@@ -8,7 +8,7 @@ import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { papers } from "@/db/schema";
 import {
-  confirmPaperMeta, META_ALREADY_CONFIRMED_ERROR, META_NOT_CONFIRMABLE_ERROR,
+  confirmPaperMeta, unconfirmPaperMeta, META_ALREADY_CONFIRMED_ERROR, META_NOT_CONFIRMABLE_ERROR, META_NOT_CONFIRMED_ERROR,
 } from "@/app/api/papers/[id]/meta-confirm/logic";
 
 describe("confirmPaperMeta", () => {
@@ -70,5 +70,43 @@ describe("confirmPaperMeta", () => {
     const db = await createTestDb();
     const result = await confirmPaperMeta(db, "00000000-0000-0000-0000-000000000000");
     expect(result).toEqual({ ok: false, status: 404, error: "not_found", message: "논문 없음" }); // 오류 계약(감사 B6)
+  });
+});
+
+// 인박스 수집 복구 흐름의 최근 결정 [되돌리기] — POST { undo: true }(2026-10-04 인박스 스펙 §2 repair 행).
+describe("unconfirmPaperMeta — [맞음] 되돌리기", () => {
+  it("확인한 title_match 메타의 확인 시각을 비운다 — 논문은 다시 메타 확인 단계로", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ status: "ready", metaSource: "title_match", metaConfirmedAt: null }).returning();
+    expect(await confirmPaperMeta(db, p.id)).toEqual({ ok: true });
+
+    expect(await unconfirmPaperMeta(db, p.id)).toEqual({ ok: true });
+
+    const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(after.metaConfirmedAt).toBeNull();
+    expect(await confirmPaperMeta(db, p.id)).toEqual({ ok: true }); // 다시 확인할 수 있다
+  });
+
+  it("확인하지 않은 메타는 409(되돌릴 것 없음)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ status: "ready", metaSource: "title_match", metaConfirmedAt: null }).returning();
+    expect(await unconfirmPaperMeta(db, p.id)).toEqual({ ok: false, status: 409, error: META_NOT_CONFIRMED_ERROR });
+  });
+
+  it("manual의 확인 시각은 비우지 않는다 — 비우면 override 래치를 만든다(409)", async () => {
+    const db = await createTestDb();
+    const at = new Date("2026-10-01T00:00:00Z");
+    const [p] = await db.insert(papers).values({ status: "ready", metaSource: "manual", metaConfirmedAt: at }).returning();
+
+    expect(await unconfirmPaperMeta(db, p.id)).toEqual({ ok: false, status: 409, error: META_NOT_CONFIRMABLE_ERROR });
+
+    const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(after.metaConfirmedAt?.toISOString()).toBe(at.toISOString());
+  });
+
+  it("없는 논문 → 404", async () => {
+    const db = await createTestDb();
+    expect(await unconfirmPaperMeta(db, "00000000-0000-0000-0000-000000000000"))
+      .toEqual({ ok: false, status: 404, error: "not_found", message: "논문 없음" });
   });
 });

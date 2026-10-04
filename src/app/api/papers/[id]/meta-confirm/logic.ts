@@ -12,7 +12,7 @@
  * 쓰기는 가드 UPDATE(`… ∧ meta_confirmed_at IS NULL`)로 — 카드를 두 탭에서 동시에 누른 경우
  * 읽고-쓰기 사이의 경합을 0행 → 409로 닫는다(§4 공통 "이미 처리된 행은 409").
  */
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import { papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 
@@ -42,5 +42,33 @@ export async function confirmPaperMeta(db: Db, paperId: string): Promise<MetaCon
     .where(and(eq(papers.id, paperId), isNull(papers.metaConfirmedAt)))
     .returning({ id: papers.id });
   if (updated.length === 0) return { ok: false, status: 409, error: META_ALREADY_CONFIRMED_ERROR };
+  return { ok: true };
+}
+
+export const META_NOT_CONFIRMED_ERROR = "확인되지 않은 메타입니다 — 되돌릴 것이 없습니다";
+
+/**
+ * [맞음] 되돌리기({ undo: true } — 2026-10-04 인박스 스펙 §2 repair 행 "맞음 → 되돌림(확인 시각 비움)").
+ * 확인 시각을 비우면 논문은 다시 메타 확인 카드로 선다(getJourneyStage).
+ *
+ * 대상은 **title_match 행만**이다 — 확인과 같은 거름망. `manual`의 확인 시각은 metadata 스텝이 쓴 것이고, 그것을 비우면
+ * override 재해소 대기 래치(manual ∧ 미확인)를 **만들어** 버린다(위 머리 주석). arxiv_id 경로는 처음부터 묻지 않았다.
+ * 순서: 존재(404) → 대상 아님(409) → 미확인(409) → 가드 UPDATE(`… ∧ meta_confirmed_at IS NOT NULL`, 0행 → 409).
+ */
+export async function unconfirmPaperMeta(db: Db, paperId: string): Promise<MetaConfirmResult> {
+  const [paper] = await db
+    .select({ metaSource: papers.metaSource, metaConfirmedAt: papers.metaConfirmedAt })
+    .from(papers)
+    .where(eq(papers.id, paperId));
+  if (!paper) return { ok: false, status: 404, error: "not_found", message: "논문 없음" };
+  if (paper.metaSource !== "title_match") return { ok: false, status: 409, error: META_NOT_CONFIRMABLE_ERROR };
+  if (paper.metaConfirmedAt === null) return { ok: false, status: 409, error: META_NOT_CONFIRMED_ERROR };
+
+  const updated = await db
+    .update(papers)
+    .set({ metaConfirmedAt: null })
+    .where(and(eq(papers.id, paperId), eq(papers.metaSource, "title_match"), isNotNull(papers.metaConfirmedAt)))
+    .returning({ id: papers.id });
+  if (updated.length === 0) return { ok: false, status: 409, error: META_NOT_CONFIRMED_ERROR };
   return { ok: true };
 }
