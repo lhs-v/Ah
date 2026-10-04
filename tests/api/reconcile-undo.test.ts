@@ -8,7 +8,7 @@ import { describe, it, expect } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { citations, papers } from "@/db/schema";
-import { decideCitation, undoCitationDecision, parseCitationPrev } from "@/app/api/reconcile/decide";
+import { decideCitation, decideCitationIdentity, undoCitationDecision, parseCitationPrev } from "@/citations/decide";
 import { parseReconcileUndo } from "@/app/api/reconcile/validate";
 import { buildCitationsForCorpus } from "@/citations/build";
 
@@ -94,6 +94,27 @@ describe("undoCitationDecision", () => {
     await decideCitation(db, A, B, "nominal");
     await undoCitationDecision(db, A, B);
     expect(sig(await read(db))).toEqual({ matchKey: "fuzzy" });
+  });
+
+  it("LLM 판정(decidedBy llm — verify.citation이 같은 함수로 낸 것)을 되돌리면 → pending · identityLlm.overruled · decidedBy 제거", async () => {
+    const db = await createTestDb();
+    await seed(db, { status: "pending", tier: "nominal", signals: { excerpt: "…Vaswani…" } });
+    const identityLlm = { verdict: "same", reason: "제목·저자 일치", at: "2026-10-04T00:00:00.000Z", excerptHash: "abc", attempts: 1 };
+    expect(await decideCitationIdentity(db, A, B, true, { identityLlm, decidedBy: "llm" })).toBe("approved");
+    expect(sig(await read(db))).toMatchObject({ decidedBy: "llm", identityLlm, prev: { status: "pending", tier: "nominal" } });
+    expect(await undoCitationDecision(db, A, B)).toBe("pending");
+    const r = sig(await read(db));
+    expect(r.identityLlm).toEqual({ ...identityLlm, overruled: true }); // 판정 기록은 남기고 표지만
+    expect(r.decidedBy).toBeUndefined();
+    expect(r.excerpt).toBe("…Vaswani…");
+  });
+
+  it("사람 판정 되돌리기는 overruled를 세우지 않는다(LLM이 못 정한 쌍을 사람이 판정했다가 무른 경우)", async () => {
+    const db = await createTestDb();
+    await seed(db, { status: "pending", tier: "nominal", signals: { identityLlm: { verdict: "unsure", reason: "r", at: "x", excerptHash: "h", attempts: 1 } } });
+    await decideCitation(db, A, B, true);
+    await undoCitationDecision(db, A, B);
+    expect((sig(await read(db)).identityLlm as Record<string, unknown>).overruled).toBeUndefined();
   });
 
   it("prev 없는 판정(이 기능 전의 승인) · 미판정 행 · 없는 쌍 → not_found", async () => {

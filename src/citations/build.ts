@@ -333,9 +333,11 @@ async function applyFound(
         const userTier = prevSig.userTier === "load" || prevSig.userTier === "nominal" ? (prevSig.userTier as "load" | "nominal") : null;
         const signals: Record<string, unknown> = { ...tierIn, matchKey: f.matchKey, needsLlm: false };
         if (userTier) signals.userTier = userTier;
-        // 판정 이력 보존 — prev(사용자 판정 직전 상태, 2026-10-04 인박스 되돌리기 — src/app/api/reconcile/decide.ts)도 옮겨 실어
+        // 판정 이력 보존 — prev(사용자 판정 직전 상태, 2026-10-04 인박스 되돌리기 — src/citations/decide.ts)도 옮겨 실어
         // 재구축 뒤에도 판정을 되돌릴 수 있게 한다. rejected 행은 위에서 통째로 건너뛰므로 prev가 그대로 남는다.
-        for (const k of ["llmJudged", "llmTier", "llmConfidence", "prev"] as const) {
+        // LLM 인용 확인(verify.citation — 스펙 §7)의 판정 기록(identityLlm)·판정 주체(decidedBy)도 같은 이력이라 잇는다 —
+        // 되돌리기가 decidedBy로 overruled를 세우고, 인박스 scope=llm 목록이 decidedBy로 LLM 판정을 고른다.
+        for (const k of ["llmJudged", "llmTier", "llmConfidence", "prev", "identityLlm", "decidedBy"] as const) {
           if (prevSig[k] !== undefined) signals[k] = prevSig[k];
         }
         // 대조 재료(excerpt·matchEvidence)도 남긴다 — 판정을 되돌리면 신원 카드에 다시 서는데, 그때 "(발췌 없음)"이면 근거가 사라진다.

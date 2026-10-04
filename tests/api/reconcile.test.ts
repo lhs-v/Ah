@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { parseReconcileDecision } from "@/app/api/reconcile/validate";
-import { decideCitation } from "@/app/api/reconcile/decide";
+import { decideCitation } from "@/citations/decide";
 import { createTestDb } from "../helpers/db";
 import { papers, citations } from "@/db/schema";
 import { loadGraph2 } from "@/graph/query2";

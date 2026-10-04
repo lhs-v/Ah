@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db/client";
 import { parseReconcileDecision } from "./validate";
-import { decideCitation } from "./decide";
+import { decideCitation } from "@/citations/decide";
 
 export const dynamic = "force-dynamic";
 
