@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { reverifyAuthor, revertAuthorIdentity, setAuthorS2Id } from "@/app/authors/author-client";
+import { reverifyAuthor, revertAuthorIdentity, setAuthorS2Id, type AuthorClientResult } from "@/app/authors/author-client";
 import { reverifyMessage } from "@/app/authors/author-labels";
 
 // 정체성 블록의 사용자 경로 3종(저자 스펙 §5.3 actor user) — 수동 S2 id 지정 · 원장 행 되돌리기 · 재검증.
@@ -15,8 +15,19 @@ const smallBtn: React.CSSProperties = {
   background: "var(--surface)", color: "var(--muted)", cursor: "pointer",
 };
 
-export function AuthorS2IdForm(props: { authorId: string; currentS2Id: string | null }) {
-  const { authorId, currentS2Id } = props;
+/**
+ * 수동 S2 id 지정 폼 — 저자 페이지 정체성 블록과 인박스 저자 카드(src/app/inbox/author-card.tsx)가 같이 쓴다(같은 API).
+ *   onSubmit 없음(저자 페이지): 응답을 기다려 인라인 오류 또는 router.refresh.
+ *   onSubmit 있음(인박스): 요청 Promise를 호출자에게 넘기고 끝 — 무대가 낙관 갱신·오류 줄·refresh를 맡는다.
+ * inputId = 입력칸 id(인박스 무대의 1번 행동이 이 칸에 포커스한다). 입력칸에서 Enter = 지정.
+ */
+export function AuthorS2IdForm(props: {
+  authorId: string;
+  currentS2Id: string | null;
+  inputId?: string;
+  onSubmit?: (pending: Promise<AuthorClientResult<{ ok: true }>>, s2AuthorId: string) => void;
+}) {
+  const { authorId, currentS2Id, inputId, onSubmit } = props;
   const router = useRouter();
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
@@ -25,6 +36,7 @@ export function AuthorS2IdForm(props: { authorId: string; currentS2Id: string | 
   async function submit() {
     const v = value.trim();
     if (busy || v === "" || v === currentS2Id) return;
+    if (onSubmit) { onSubmit(setAuthorS2Id(authorId, v), v); return; }
     setBusy(true);
     setError(null);
     const r = await setAuthorS2Id(authorId, v);
@@ -37,8 +49,10 @@ export function AuthorS2IdForm(props: { authorId: string; currentS2Id: string | 
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
       <input
+        id={inputId}
         value={value}
         onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); } }}
         placeholder="S2 author id 수동 지정"
         style={{ padding: "0.2rem 0.4rem", fontSize: 12, background: "var(--bg, #0d1220)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", width: 160 }}
       />

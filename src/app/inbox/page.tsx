@@ -1,16 +1,14 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { asc, eq } from "drizzle-orm";
 import { db } from "@/db/client";
-import { authors } from "@/db/schema";
 import { loadJourneyQueue } from "@/journey/queue";
 import { loadJourneyCardData } from "@/journey/card-data";
 import { loadInboxCounts, type InboxCounts } from "@/inbox/counts";
 import { loadCitationDeck } from "@/inbox/load-citation";
+import { loadAuthorDeck } from "@/inbox/load-author";
 import { STREAM_META, firstStream, inboxHref, parseStream, type StreamKey } from "@/inbox/streams";
 import { backLabel, backLinkRedundant, isInternalFrom, withFrom } from "@/app/nav-back";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
-import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { tFull } from "@/app/terms";
 import { CONTENT_MAX_W, FS, GAP, PAGE_PAD } from "@/app/home/home-scale";
 import { resolveJourneyView, focusedPaperId } from "./journey-view";
@@ -54,10 +52,12 @@ export default async function InboxPage(props: {
     );
   } else if (stream === "citation") {
     stage = <InboxStage stream="citation" from={from} mode="cards" items={await loadCitationDeck(db)} />;
+  } else if (stream === "author") {
+    stage = <InboxStage stream="author" from={from} mode="cards" items={await loadAuthorDeck(db)} />;
   } else {
     stage = (
       <InboxStage stream={stream} from={from} mode="handoff">
-        <InterimHandoff stream={stream} count={counts[stream]} href={await interimHref(stream, counts)} />
+        <InterimHandoff stream={stream} count={counts[stream]} href={interimHref(stream, counts)} />
       </InboxStage>
     );
   }
@@ -80,29 +80,18 @@ export default async function InboxPage(props: {
 
 // ── 임시: 아직 카드가 없는 흐름(태스크 3~5에서 제거) ────────────────────────────────────────────
 // 카드 자리에 기존 처리 화면으로 가는 **실제 링크**를 둔다(자리표시자 금지). 0건이면 빈 상태 그대로.
-//   author  → 첫 모호 저자의 페이지(정체성 블록에서 S2 id 지정·재검증) — 태스크 3
 //   venue   → /venues/confirm — 태스크 4
 //   concept → /concepts/proposals · alias → /institutions(미귀속 표기 표) — 태스크 5
-// 카드 무대가 있는 흐름(citation)과 감싼 흐름(repair)은 위 분기가 먼저 받는다 — 무대 등록표(inbox-stage.tsx CARDS)와 같은 흐름.
-type InterimStream = Exclude<StreamKey, "repair" | "citation">;
+// 카드 무대가 있는 흐름(citation·author)과 감싼 흐름(repair)은 위 분기가 먼저 받는다 — 무대 등록표(inbox-stage.tsx CARDS)와 같은 흐름.
+type InterimStream = Exclude<StreamKey, "repair" | "citation" | "author">;
 const INTERIM_LABEL: Record<InterimStream, string> = {
-  author: "저자 페이지에서 지정·재검증",
   alias: "기관 목록의 미귀속 표기 표에서 처리",
   venue: "출처 확정 화면에서 처리",
   concept: "개념 제안 화면에서 처리",
 };
 
-async function interimHref(stream: InterimStream, counts: InboxCounts): Promise<string | null> {
+function interimHref(stream: InterimStream, counts: InboxCounts): string | null {
   if (counts[stream] === 0) return null;
-  if (stream === "author") {
-    const [a] = await db
-      .select({ slug: authors.slug })
-      .from(authors)
-      .where(eq(authors.identityVerdict, "ambiguous"))
-      .orderBy(asc(authors.slug))
-      .limit(1);
-    return a ? ENTITY_PAGE_HREF.author(a.slug) : null;
-  }
   if (stream === "alias") return "/institutions";
   if (stream === "venue") return "/venues/confirm";
   return "/concepts/proposals";

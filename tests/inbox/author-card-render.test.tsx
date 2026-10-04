@@ -1,0 +1,79 @@
+/**
+ * 인박스 무대 + 저자 신원 흐름 카드 정적 렌더(스펙 §2 author 행 · §3) — stage-render.test.tsx와 같은 기법.
+ *   ① 질문 · i / N · 근거(이름 · S2 프로필 링크 · 서재 논문 3 + 나머지 · 겹침 문장 · 원장 사유 · 저자 페이지 링크)
+ *   ② 행동 둘(1 S2 id 지정 · 2 재검증 요청), 강조는 1번만, 둘 다 "되돌릴 수 없음"
+ *   ③ 지정 입력은 저자 페이지와 같은 폼(AuthorS2IdForm) — 1번 행동이 포커스할 입력칸 id가 선다
+ *   ④ 겹침 문장의 갈래(스냅샷 없음·판정 불가)
+ */
+import { describe, it, expect } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import InboxStage from "@/app/inbox/inbox-stage";
+import { overlapText } from "@/app/inbox/author-card";
+import type { AuthorItem } from "@/inbox/load-author";
+import { STREAM_META } from "@/inbox/streams";
+
+const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
+const render = (el: React.ReactElement) =>
+  renderToStaticMarkup(<AppRouterContext.Provider value={routerStub}>{el}</AppRouterContext.Provider>);
+
+const item: AuthorItem = {
+  authorId: "00000000-0000-4000-8000-000000000001", slug: "jane-doe", name: "Jane Doe", s2AuthorId: "1701686",
+  s2Url: "https://www.semanticscholar.org/author/1701686", pageHref: "/authors/jane-doe",
+  libraryCount: 5, paperTitles: ["Paper One", "Paper Two", "Paper Three"], morePapers: 2,
+  overlap: { k: 1, n: 5, undecidable: false }, reason: "동명이인 의심 — 분야가 다르다",
+  reverifyPending: false, snapshotPresent: true,
+};
+const other: AuthorItem = { ...item, authorId: "00000000-0000-4000-8000-000000000002", slug: "x", name: "X" };
+
+describe("InboxStage — 저자 신원 카드", () => {
+  const html = render(<InboxStage stream="author" from={null} mode="cards" items={[item, other]} />);
+
+  it("질문 · i / N · 판단하면 줄", () => {
+    expect(html).toContain(STREAM_META.author.question);
+    expect(html).toContain("1 / 2");
+    expect(html).toContain(STREAM_META.author.effect);
+  });
+  it("근거: 이름 · S2 프로필(외부) · 서재 논문 3 + 나머지 · 겹침 · 원장 사유 · 저자 페이지(인박스 복귀)", () => {
+    expect(html).toContain("Jane Doe");
+    expect(html).toContain('href="https://www.semanticscholar.org/author/1701686" target="_blank"');
+    expect(html).toContain("서재 논문 5편");
+    expect(html).toContain("Paper Three");
+    expect(html).toContain("외 2편");
+    expect(html).toContain("서재 5편 중 1편이 S2 목록과 일치");
+    expect(html).toContain("동명이인 의심 — 분야가 다르다");
+    expect(html).toContain(`href="/authors/jane-doe?from=%2Finbox%3Fstream%3Dauthor"`);
+    expect(html).not.toContain("재검증 요청됨");
+  });
+  it("행동: 1 S2 id 지정(강조) · 2 재검증 요청, 강조는 하나, 둘 다 되돌릴 수 없음", () => {
+    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>S2 id 지정<\/button><span[^>]*>되돌릴 수 없음/);
+    expect(html).toMatch(/<kbd[^>]*>2<\/kbd>재검증 요청<\/button><span[^>]*>되돌릴 수 없음/);
+    expect(html.match(/border:1px solid var\(--accent-gold\)/g)).toHaveLength(1);
+  });
+  it("지정 입력 = 저자 페이지와 같은 폼, 1번 행동이 포커스할 입력칸 id", () => {
+    expect(html).toContain(`id="inbox-author-s2-${item.authorId}"`);
+    expect(html).toContain('placeholder="S2 author id 수동 지정"');
+  });
+});
+
+describe("저자 카드 — 갈래", () => {
+  it("재검증 대기·S2 id 없음이면 그렇게 적고 S2 링크를 그리지 않는다", () => {
+    const html = render(
+      <InboxStage stream="author" from={null} mode="cards" items={[{ ...item, s2AuthorId: null, s2Url: null, reverifyPending: true, reason: null, overlap: null }]} />,
+    );
+    expect(html).toContain("재검증 요청됨");
+    expect(html).toContain("S2 id —");
+    expect(html).not.toContain("semanticscholar.org");
+    expect(html).not.toContain("최근 판정 사유");
+  });
+  it("겹침 문장: 스냅샷 없음 · 절단 · 서재 0편", () => {
+    expect(overlapText(null)).toContain("겹침을 셀 수 없음");
+    expect(overlapText({ k: 2, n: 4, undecidable: true })).toBe("서재 4편 중 2편이 S2 목록과 일치 — 판정 불가(S2 목록이 잘림)");
+    expect(overlapText({ k: 0, n: 0, undecidable: true })).toContain("판정 불가(서재 0편)");
+  });
+  it("빈 흐름은 진행할 목록 없음 + emptyNote", () => {
+    const html = render(<InboxStage stream="author" from={null} mode="cards" items={[]} />);
+    expect(html).toContain("진행할 목록 없음");
+    expect(html).toContain(STREAM_META.author.emptyNote);
+  });
+});
