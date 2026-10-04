@@ -11,8 +11,10 @@ import { createTestDb } from "../helpers/db";
 import { papers, venues } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import {
-  VENUE_ARXIV_HREF, VENUE_LLM_HREF, countVenueLlmRecent, loadVenueDeck, parseVenueScope, venueLlmLabel, venueOptionalLabel,
+  VENUE_ARXIV_HREF, VENUE_LLM_HREF, VENUE_LLM_TURN_HREF, countVenueLlmRecent, loadVenueDeck, parseVenueScope, venueLlmLabel,
+  venueLlmTurnLabel, venueOptionalLabel,
 } from "@/inbox/load-venue";
+import { citationLlmTurnLabel } from "@/inbox/load-citation";
 import { loadVenueGap } from "@/ops/venue-confirm";
 import { saveJobPolicy } from "@/jobs/policy";
 
@@ -54,6 +56,21 @@ describe("loadVenueDeck", () => {
     expect(items.every((i) => i.scope === "arxiv" && i.suggestions.length === 0)).toBe(true);
     expect(items[0].allVenues.map((v) => v.shortName)).toEqual(["ACL", "ICML"]);
     expect(arxivCount).toBe(2);
+  });
+
+  it("기계 차례 줄(리뷰 F2): llmTurn = 잡 켜짐일 때 LLM이 아직 안 본 미연결 후보 수(출처 없는 논문 재확인분 제외) · 꺼지면 0 · 문구·목적지(인용 줄과 한 벌)", async () => {
+    const { db } = await seed();
+    const on = await loadVenueDeck(db, "unlinked");
+    expect(on.llmTurn).toBe(2); // 미연결 후보 둘 — arXiv 전용·문자열 없음 둘은 세지 않는다
+    expect((await loadVenueDeck(db, "arxiv")).llmTurn).toBe(2); // 덱과 무관한 수(page는 대기 목록에서만 그린다)
+    await saveJobPolicy(db, "verify.venue", { enabled: false });
+    expect((await loadVenueDeck(db, "unlinked")).llmTurn).toBe(0);
+    expect(venueLlmTurnLabel(2)).toBe("LLM 확인 차례 2편 — 출처 검증 잡이 처리합니다");
+    expect(VENUE_LLM_TURN_HREF).toBe("/status/jobs");
+    expect(venueLlmTurnLabel(3).replace("편", "쌍").replace("출처", "인용")).toBe(citationLlmTurnLabel(3)); // 같은 틀
+    const page = fs.readFileSync(path.join(process.cwd(), "src/app/inbox/page.tsx"), "utf8");
+    expect(page).toContain("<LlmTurnLine href={VENUE_LLM_TURN_HREF} label={venueLlmTurnLabel(deck.llmTurn)} />");
+    expect(page).toContain("<LlmTurnLine href={CITATION_LLM_TURN_HREF} label={citationLlmTurnLabel(llmTurn)} />");
   });
 
   it("출처 검증 잡이 켜져 있으면(기본) 대기 = LLM이 끝내지 못한 미연결 후보만 — LLM 기록을 싣는다(스펙 §7)", async () => {

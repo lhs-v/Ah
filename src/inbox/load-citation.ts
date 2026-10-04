@@ -19,7 +19,7 @@ import { authors, citationMentions, citations, paperAuthors, papers } from "@/db
 import {
   CITATION_IMPORTANCE_OPTIONAL, CITATION_LLM_DECIDED, citationAwaitingLlm, citationAwaitingUser, loadCitationJobOn,
 } from "@/citations/awaiting";
-import { inboxHref } from "@/inbox/streams";
+import { LLM_TURN_HREF, inboxHref, llmTurnLabel } from "@/inbox/streams";
 import { yearStr } from "@/lib/year";
 import { cmpStr } from "@/lib/cmp";
 
@@ -65,12 +65,13 @@ export function citationLlmLabel(n: number): string {
   return `${citationLlmCountLabel(n)} — 살펴보기`;
 }
 
-/** 기계 차례 줄의 목적지 — 인용 검증 잡의 켜기·상한·[지금 실행]이 있는 곳. */
-export const CITATION_LLM_TURN_HREF = "/status/jobs";
+/** 기계 차례 줄의 목적지 — 인용 검증 잡의 켜기·상한·[지금 실행]이 있는 곳(출처 흐름 줄과 한 벌 — streams.ts LLM_TURN_HREF). */
+export const CITATION_LLM_TURN_HREF = LLM_TURN_HREF;
 
-/** 기계 차례 줄 문구(인용 흐름 아래) — 데몬이 멈춰 있어도 LLM이 안 본 대기 쌍이 화면 어디엔가 보이게(리뷰 4). */
+/** 기계 차례 줄 문구(인용 흐름 아래) — 데몬이 멈춰 있어도 LLM이 안 본 대기 쌍이 화면 어디엔가 보이게(리뷰 4). 문구 틀은 출처 흐름과
+ *  한 벌(streams.ts llmTurnLabel). */
 export function citationLlmTurnLabel(n: number): string {
-  return `LLM 확인 차례 ${n}쌍 — 인용 검증 잡이 처리합니다`;
+  return llmTurnLabel(n, "쌍", "인용 검증");
 }
 
 /** 기계 차례인 쌍 수 — /status "인용 검증 대기"와 같은 술어(citationAwaitingLlm — 잡이 꺼져 있으면 0: 그 쌍들은 사람 차례로 덱에 있다). */

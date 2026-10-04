@@ -18,7 +18,7 @@ import type { Db } from "@/db/client";
 import { papers, venues } from "@/db/schema";
 import { loadVenueConfirmDeck, type VenueConfirmItem, type VenueLlmRecord } from "@/ops/venue-confirm";
 import { VENUE_LLM_ASSIGNED } from "@/ops/venue-awaiting";
-import { inboxHref } from "@/inbox/streams";
+import { LLM_TURN_HREF, inboxHref, llmTurnLabel } from "@/inbox/streams";
 import { cmpStr } from "@/lib/cmp";
 
 export type VenueScope = "unlinked" | "arxiv" | "llm";
@@ -53,6 +53,14 @@ export function venueLlmCountLabel(n: number): string {
 /** LLM 지정 선택 목록 링크 문구(출처 흐름 아래 줄). */
 export function venueLlmLabel(n: number): string {
   return `${venueLlmCountLabel(n)} — 살펴보기`;
+}
+
+/** 기계 차례 줄의 목적지(인용 흐름과 한 벌 — streams.ts LLM_TURN_HREF). */
+export const VENUE_LLM_TURN_HREF = LLM_TURN_HREF;
+
+/** 기계 차례 줄 문구(출처 흐름 아래) — 데몬이 멈춰 있어도 LLM이 아직 안 본 미연결 후보가 화면 어디엔가 보이게. 인용 줄과 같은 틀. */
+export function venueLlmTurnLabel(n: number): string {
+  return llmTurnLabel(n, "편", "출처 검증");
 }
 
 const llmRecent = (now: Date) =>
@@ -98,13 +106,15 @@ async function loadVenueLlmItems(db: Db, now: Date): Promise<VenueItem[]> {
   });
 }
 
-/** 고른 범위의 카드(대기·arXiv는 덱 정렬 그대로 — 제목 사전순, llm은 최근 확인 먼저) + 선택 목록 둘의 수(대기 목록 아래 줄). */
+/** 고른 범위의 카드(대기·arXiv는 덱 정렬 그대로 — 제목 사전순, llm은 최근 확인 먼저) + 대기 목록 아래 줄의 수 셋
+ *  (llmTurn = 기계 차례인 미연결 후보 — 잡이 꺼져 있으면 0 · llmCount = 최근 LLM 지정 · arxivCount = 출처가 없는 논문). scope=llm은 줄이
+ *  없어 llmTurn·arxivCount를 읽지 않는다(0). */
 export async function loadVenueDeck(
   db: Db, scope: VenueScope, now: Date = new Date(),
-): Promise<{ items: VenueItem[]; arxivCount: number; llmCount: number }> {
+): Promise<{ items: VenueItem[]; arxivCount: number; llmCount: number; llmTurn: number }> {
   if (scope === "llm") {
     const items = await loadVenueLlmItems(db, now);
-    return { items, arxivCount: 0, llmCount: items.length };
+    return { items, arxivCount: 0, llmCount: items.length, llmTurn: 0 };
   }
   const [deck, llmCount] = await Promise.all([loadVenueConfirmDeck(db), countVenueLlmRecent(db, now)]);
   const src = scope === "arxiv" ? deck.unpublished : deck.unlinked;
@@ -112,5 +122,6 @@ export async function loadVenueDeck(
     items: src.map((it) => ({ ...it, scope, allVenues: deck.allVenues, assigned: null })),
     arxivCount: deck.unpublished.length,
     llmCount,
+    llmTurn: deck.llmTurn,
   };
 }

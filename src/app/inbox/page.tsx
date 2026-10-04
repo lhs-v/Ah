@@ -11,7 +11,8 @@ import { loadAuthorDeck } from "@/inbox/load-author";
 import { loadConceptDeck } from "@/inbox/load-concept";
 import { loadAliasDeck } from "@/inbox/load-alias";
 import {
-  VENUE_ARXIV_HREF, VENUE_LLM_HREF, loadVenueDeck, parseVenueScope, venueLlmCountLabel, venueLlmLabel, venueOptionalLabel,
+  VENUE_ARXIV_HREF, VENUE_LLM_HREF, VENUE_LLM_TURN_HREF, loadVenueDeck, parseVenueScope, venueLlmCountLabel, venueLlmLabel,
+  venueLlmTurnLabel, venueOptionalLabel,
 } from "@/inbox/load-venue";
 import { firstStream, parseStream, type StreamKey } from "@/inbox/streams";
 import { backLabel, backLinkRedundant, isInternalFrom, withFrom } from "@/app/nav-back";
@@ -21,7 +22,7 @@ import { CONTENT_MAX_W, FS, GAP, PAGE_PAD } from "@/app/home/home-scale";
 import AbsorbedNotices from "@/app/home/absorbed-notice";
 import InboxRail from "./inbox-rail";
 import InboxStage from "./inbox-stage";
-import { LeadMissingLine, exitTarget, mutedLine, streamHref } from "./stage-parts";
+import { LeadMissingLine, LlmTurnLine, exitTarget, mutedLine, streamHref } from "./stage-parts";
 
 // /inbox = 사람이 판단해야 끝나는 일의 유일한 처리 화면(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §0 H1 · §3).
 // 왼쪽 레일(여섯 흐름 — loadInboxCounts 한 벌) + 오른쪽 무대(그 흐름의 카드 한 장). 서버는 수 + **고른 흐름 하나**의 데이터만 읽는다.
@@ -95,11 +96,7 @@ export default async function InboxPage(props: {
           stream="citation" items={await loadCitationDeck(db)}
           below={llmRecent > 0 || llmTurn > 0 ? (
             <>
-              {llmTurn > 0 && (
-                <p style={mutedLine}>
-                  <Link href={CITATION_LLM_TURN_HREF} style={{ color: "var(--link)" }}>{citationLlmTurnLabel(llmTurn)} →</Link>
-                </p>
-              )}
+              {llmTurn > 0 && <LlmTurnLine href={CITATION_LLM_TURN_HREF} label={citationLlmTurnLabel(llmTurn)} />}
               {llmRecent > 0 && (
                 <p style={mutedLine}>
                   <Link href={keep(CITATION_LLM_HREF)} style={{ color: "var(--link)" }}>{citationLlmLabel(llmRecent)} →</Link>
@@ -125,7 +122,7 @@ export default async function InboxPage(props: {
         stream="venue" items={deck.items}
         above={
           <p style={mutedLine}>
-            {venueLlmCountLabel(deck.llmCount)}. 판단 대기가 아닌 선택 목록입니다 — 되돌린 논문은 출처 확정으로 갑니다.{" "}
+            {venueLlmCountLabel(deck.llmCount)}. 판단 대기가 아닌 선택 목록입니다 — 지정을 취소한 논문은 출처 확정으로 갑니다.{" "}
             <Link href={streamHref("venue", from)} style={{ color: "var(--link)" }}>← 대기 목록으로</Link>
           </p>
         }
@@ -141,10 +138,13 @@ export default async function InboxPage(props: {
         }
       />
     ) : (
+      // 아래 줄(있을 때만): 기계 차례(LLM이 아직 안 본 미연결 후보 — 데몬이 멈춰 있어도 어디엔가 보이게, 잡 관리로 · 인용 흐름과 같은 줄) ·
+      // 최근 LLM 지정 목록 · 출처가 없는 논문 선택 목록.
       <InboxStage
         stream="venue" items={deck.items}
-        below={deck.arxivCount > 0 || deck.llmCount > 0 ? (
+        below={deck.arxivCount > 0 || deck.llmCount > 0 || deck.llmTurn > 0 ? (
           <>
+            {deck.llmTurn > 0 && <LlmTurnLine href={VENUE_LLM_TURN_HREF} label={venueLlmTurnLabel(deck.llmTurn)} />}
             {deck.llmCount > 0 && (
               <p style={mutedLine}>
                 <Link href={keep(VENUE_LLM_HREF)} style={{ color: "var(--link)" }}>{venueLlmLabel(deck.llmCount)} →</Link>

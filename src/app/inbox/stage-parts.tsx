@@ -58,6 +58,16 @@ export function LeadMissingLine({ paperId }: { paperId: string }) {
   );
 }
 
+/** 기계 차례 줄(인용·출처 흐름 아래 — 스펙 §7) — LLM 검증 잡이 아직 안 본 대기 수와 잡 관리 링크. 문구는 streams.ts llmTurnLabel 한 벌
+ *  (흐름별 로더의 citationLlmTurnLabel·venueLlmTurnLabel이 그것을 부른다). 수가 0이면 부르는 쪽이 줄을 그리지 않는다. */
+export function LlmTurnLine({ href, label }: { href: string; label: string }) {
+  return (
+    <p style={mutedLine}>
+      <Link href={href} style={{ color: "var(--link)" }}>{label} →</Link>
+    </p>
+  );
+}
+
 /** 0건 흐름 — "진행할 목록 없음" + 이 흐름이 무엇인지 한 줄(스펙 H3·§3). */
 export function StageEmpty({ stream }: { stream: StreamKey }) {
   return (

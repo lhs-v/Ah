@@ -94,6 +94,15 @@ export function parseStream(v: string | undefined): StreamKey | null {
   return v != null && (STREAM_KEYS as readonly string[]).includes(v) ? (v as StreamKey) : null;
 }
 
+/** 기계 차례 줄의 목적지 — LLM 검증 잡의 켜기·상한·[지금 실행]이 있는 곳(인용·출처 흐름 아래 줄 — 스펙 §7). */
+export const LLM_TURN_HREF = "/status/jobs";
+
+/** 기계 차례 줄 문구 한 벌(인용 "쌍"·출처 "편") — 데몬이 멈춰 있어도 LLM이 아직 안 본 대기가 화면 어디엔가 보이게(스펙 §7).
+ *  jobLabel = 그 잡의 표 이름(registry-meta JOB_META.label — 이 모듈은 import 0이라 부르는 쪽이 넘긴다). */
+export function llmTurnLabel(n: number, unit: string, jobLabel: string): string {
+  return `LLM 확인 차례 ${n}${unit} — ${jobLabel} 잡이 처리합니다`;
+}
+
 /** 수가 있는 첫 흐름(STREAM_KEYS 순서). 전부 0이면 첫 흐름 — 빈 상태도 자리는 같다(스펙 §3). */
 export function firstStream(counts: Record<StreamKey, number>): StreamKey {
   return STREAM_KEYS.find((k) => counts[k] > 0) ?? STREAM_KEYS[0];

@@ -62,6 +62,9 @@ export type VenueConfirmDeck = {
   unlinked: VenueConfirmItem[];
   unpublished: VenueConfirmItem[];
   allVenues: { venueId: string; shortName: string }[];
+  /** 기계 차례인 미연결 후보 수(잡이 켜져 있을 때만 — 꺼져 있으면 0: 그 논문들은 unlinked에 있다). 출처가 없는 논문의 재확인분은
+   *  세지 않는다(그것은 선택 목록의 일이다). 인박스 출처 흐름 아래 "LLM 확인 차례" 줄의 수. */
+  llmTurn: number;
 };
 
 /** arXiv-only(미게재) 정본 확정 대상 여부: 정본 미연결 + venue 문자열이 없거나 arxiv/저장소류.
@@ -197,7 +200,8 @@ export async function loadVenueConfirmDeck(db: Db): Promise<VenueConfirmDeck> {
   const allVenues = allVenuesRaw
     .map((v) => ({ venueId: v.venueId, shortName: v.shortName }))
     .sort((a, b) => cmpStr(a.shortName, b.shortName)); // 드롭다운용 사전순
-  if (gap.unlinked.length === 0 && gap.unpublished.length === 0) return { unlinked: [], unpublished: [], allVenues };
+  const llmTurn = gap.jobOn ? gap.llmTurn.filter((t) => t.section === "unlinked").length : 0;
+  if (gap.unlinked.length === 0 && gap.unpublished.length === 0) return { unlinked: [], unpublished: [], allVenues, llmTurn };
   const existing = allVenuesRaw.map((v) => ({ venueId: v.venueId, shortName: v.shortName, slug: v.slug, fullName: v.fullName }));
   // 발표 연도 힌트: publicationDate의 연(게재 연도 입력 프리필 아님 — 힌트/플레이스홀더). venueYear는 여기선 안 씀
   //   (정본 미연결이라 venueYear도 대개 null이고, 게재 연도는 사용자가 확정 시 직접 입력).
@@ -223,5 +227,5 @@ export async function loadVenueConfirmDeck(db: Db): Promise<VenueConfirmDeck> {
     suggestions: [] as VenueSuggestion[], // 원문이 게재처가 아니라 자동 매칭 불가 — 수기만
     llm: llmRecordOf(r),
   }));
-  return { unlinked, unpublished, allVenues };
+  return { unlinked, unpublished, allVenues, llmTurn };
 }

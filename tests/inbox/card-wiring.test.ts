@@ -2,12 +2,13 @@
  * 인박스 카드의 요청 배선 — run()·local 처리기·되돌리기가 어느 API에 무엇을 보내는지 fetch 스텁으로 핀한다
  * (정적 렌더 테스트는 버튼 글자만 본다 — 본문을 바꿔도 렌더는 통과한다).
  *   repair: 메타 맞음 → meta-confirm {} · 되돌리기 {undo:true} · 다른 논문 → retry {arxivId, override:true} · 실패 재시도 → retry {}
- *   venue: assign → 응답 createdVenue면 되돌리기가 unassign {paperId, createdVenueId}, 아니면 {paperId}만
+ *   venue: assign → 응답 createdVenue면 되돌리기가 unassign {paperId, createdVenueId}, 아니면 {paperId}만 · LLM 지정 취소 → 무르기는
+ *          같은 출처 id로(해제가 빈 출처를 지웠으면 create {약칭·정식 이름·종류}로)
  *   author: 맞다 → identity {action:"confirm"}(되돌리기 없음)
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { repairCard, retry } from "@/app/inbox/repair-card";
-import { assign } from "@/app/inbox/venue-card";
+import { assign, undoLlm } from "@/app/inbox/venue-card";
 import { authorCard } from "@/app/inbox/author-card";
 import type { RepairItem } from "@/inbox/load-repair";
 import type { AuthorItem } from "@/inbox/load-author";
@@ -85,6 +86,28 @@ describe("출처 확정 카드 배선", () => {
     await undoOf(await assign(it0, { body: { venueId: "v1" }, label: "ICML" }, null));
     expect(calls[0].body).toEqual({ paperId: "p1", venueId: "v1" });
     expect(calls[1]).toEqual({ url: "/api/venues/unassign", method: "POST", body: { paperId: "p1" } });
+  });
+  // LLM 지정 취소(scope=llm — 스펙 §7): unassign {paperId} → 그 취소를 무르면 같은 지정을 사람 지정으로. 해제가 그 지정이 만든 빈 출처를
+  // 지웠으면(응답 removedVenue) 지운 id 대신 같은 약칭·정식 이름·종류로 새로 만든다(지운 id를 보내면 FK 오류 — 리뷰 F3).
+  const llmIt = { paperId: "p2", title: "Flash", assigned: { venueId: "v-tmlr", shortName: "TMLR", year: 2024, note: "oral" } };
+  it("LLM 지정 취소 → 무르기 = 같은 출처 id로 사람 지정(연도·비고 그대로)", async () => {
+    const calls = stubFetch((url) => (url === "/api/venues/unassign" ? { ok: true, removedVenue: null } : { ok: true, venueId: "v-tmlr", createdVenue: false }));
+    const r = await undoLlm(llmIt);
+    expect(r).toMatchObject({ ok: true, summary: "Flash · LLM 지정 취소(출처 확정으로)" });
+    await undoOf(r);
+    expect(calls).toEqual([
+      { url: "/api/venues/unassign", method: "POST", body: { paperId: "p2" } },
+      { url: "/api/venues/assign", method: "POST", body: { paperId: "p2", venueId: "v-tmlr", year: 2024, note: "oral" } },
+    ]);
+  });
+  it("해제가 빈 출처를 지웠으면 무르기는 create {약칭·정식 이름·종류}로 — 지운 id를 보내지 않는다", async () => {
+    const removedVenue = { shortName: "TMLR", fullName: "Transactions on ML Research", kind: "journal" };
+    const calls = stubFetch((url) => (url === "/api/venues/unassign" ? { ok: true, removedVenue } : { ok: true, venueId: "v-new", createdVenue: true }));
+    await undoOf(await undoLlm(llmIt));
+    expect(calls[1]).toEqual({
+      url: "/api/venues/assign", method: "POST",
+      body: { paperId: "p2", create: removedVenue, year: 2024, note: "oral" },
+    });
   });
 });
 

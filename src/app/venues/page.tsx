@@ -38,7 +38,8 @@ export default async function VenuesPage(props: { searchParams: Promise<Record<s
       {/* W1-A2: 렌즈에서 인박스 출처 확정 흐름으로 가는 상시 진입로 — 확정 대기가 있을 때만 노출 */}
       {candidateCount > 0 && (
         <p style={{ fontSize: 13, marginTop: 0 }}>
-          <Link href={withFrom(inboxHref("venue"), "/venues")} style={{ color: "var(--link)" }}>출처 미연결 {candidateCount}건 확정 →</Link>
+          {/* 수 = 사람 차례(인박스 스펙 §7 — 출처 검증 잡이 켜져 있으면 LLM 차례인 미연결 후보는 세지 않는다)라 "미연결 N건"이라 부르지 않는다. */}
+          <Link href={withFrom(inboxHref("venue"), "/venues")} style={{ color: "var(--link)" }}>출처 확정 대기 {candidateCount}건 →</Link>
         </p>
       )}
       <VenueListBody rows={rows} anchors={anchorsView.anchors} view={view} />

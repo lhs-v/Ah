@@ -9,10 +9,13 @@
  *   1~3 제안(있는 만큼) → 연도 확인 단계 · 마지막 "목록·새 출처" → 기존 출처 select / 새 출처(약칭·종류) → 연도 확인 단계.
  *   확인 단계의 [확정](Enter)이 POST /api/venues/assign(assignVenueByUser — user 소스, 지도 즉시 반영)을 decide()로 보고한다.
  * 연도 = 게재 연도(venueYear — 그 학회 몇 년 회차, 발표 연도와 다를 수 있다). 발표 연도는 자리 힌트로만, 빈칸이면 연도 없이.
- * 되돌리기 = POST /api/venues/unassign(사용자 지정만 해제 — 미연결로. 이번 지정이 새로 만든 출처면 createdVenueId를 실어 빈 출처 행도 지운다).
- * LLM 출처 확인(verify.venue — 스펙 §7): 대기·arXiv 카드에 LLM이 남긴 기록 한 줄(venueLlmNote — 못 정함의 사유·되돌린 논문·
- *   출처 없음(날짜)) + 근거 URL 링크. `?scope=llm` 카드(LLM이 최근 30일에 지정한 출처 — 선택)는 근거가 LLM 지정 한 줄이고 행동은
- *   [되돌리기] 하나(unassign — llm 원천도 풀고 overruled를 세운다). 최근 결정 줄의 되돌리기는 같은 지정을 사람 지정으로 다시 낸다.
+ * 되돌리기 = POST /api/venues/unassign(사람·LLM 지정분만 해제 — 미연결로. 이번 지정이 새로 만든 출처면 createdVenueId를 실어 빈 출처 행도 지운다).
+ * LLM 출처 확인(verify.venue — 스펙 §7): 대기·arXiv 카드에 LLM이 남긴 기록 한 줄(venueLlmNote — 못 정함의 사유·취소한 지정·
+ *   판정 못 함·출처 없음(날짜)) + 근거 URL 링크. `?scope=llm` 카드(LLM이 최근 30일에 지정한 출처 — 선택)는 근거가 LLM 지정 한 줄이고
+ *   행동은 [LLM 지정 취소] 하나(unassign — llm 원천도 풀고 overruled를 세운다). 최근 결정 줄의 [되돌리기]는 그 취소를 무르는 것 — 같은
+ *   지정을 사람 지정으로 다시 낸다(해제가 그 지정이 만든 빈 출처를 지웠으면 같은 약칭·정식 이름·종류로 새로 만들어 — removedVenue).
+ *   카드 id는 덱(scope) 접두 — 같은 흐름 키(venue)의 무대 숨김이 대기·arXiv·llm 덱 사이에서 겹치지 않게(취소한 논문이 대기 목록에서
+ *   숨지 않는다 — 인용 카드의 `llm|` 접두와 같은 생각).
  *
  * 행동 → 카드 안 단계: 행동은 전부 local(계약 registerLocal) — 제안마다 `suggest:<venueId>`(그 제안으로 확인 단계 열기), 마지막
  * `list`(확인 단계를 닫고 목록 select에 포커스). 처리기는 Evidence가 마운트 동안 등록한다(확인 단계 상태가 Evidence에 있다).
@@ -109,7 +112,7 @@ export function venueLlmNote(it: VenueItem): string | null {
   if (llm.overruled) return "LLM 지정을 되돌린 논문 — LLM은 다시 묻지 않는다";
   if (llm.verdict === "unsure") return `LLM이 못 정함${reason}`;
   if (llm.verdict === "unpublished") return `LLM이 출처를 찾지 못함(원문 출처 표기와 어긋남)${reason}`;
-  if (llm.verdict == null && llm.attempts > 0) return `LLM이 답을 읽지 못했다(시도 ${llm.attempts}회)`;
+  if (llm.verdict == null && llm.attempts > 0) return `LLM이 판정하지 못했다(시도 ${llm.attempts}회)`;
   return null;
 }
 
@@ -131,19 +134,28 @@ function LlmLine({ it }: { it: VenueItem }) {
   );
 }
 
-/** LLM 지정 되돌리기(scope=llm 카드의 유일한 행동) — 기존 unassign(llm 원천도 푼다 — overruled가 서 사람 대기로). 최근 결정 줄의
- *  되돌리기 = 같은 출처·연도·비고를 사람 지정으로 다시 낸다(그 지정은 user 원천이라 LLM 목록에는 다시 서지 않는다). */
-async function undoLlm(it: VenueItem): Promise<StageResult> {
+/** 해제 응답의 지운 출처(unassign — 그 지정이 만든 빈 출처 행을 지웠을 때만). */
+type RemovedVenue = { shortName: string; fullName: string; kind: string };
+
+/** LLM 지정 취소(scope=llm 카드의 유일한 행동) — 기존 unassign(llm 원천도 푼다 — overruled가 서 사람 대기로). 최근 결정 줄의
+ *  되돌리기 = 같은 출처·연도·비고를 사람 지정으로 다시 낸다(그 지정은 user 원천이라 LLM 목록에는 다시 서지 않는다). 해제가 그 지정이
+ *  만든 빈 출처 행을 지웠으면(응답 removedVenue) 지운 id를 다시 보내면 FK 오류라, 같은 약칭·정식 이름·종류로 새로 만들어 지정한다.
+ *  테스트가 요청 배선을 핀하려고 내보낸다. */
+export async function undoLlm(it: Pick<VenueItem, "paperId" | "title" | "assigned">): Promise<StageResult> {
   const a = it.assigned;
-  const r = await apiCall("/api/venues/unassign", "POST", { paperId: it.paperId });
+  const r = await apiCall<{ removedVenue?: RemovedVenue | null }>("/api/venues/unassign", "POST", { paperId: it.paperId });
   if (!r.ok) return { ok: false, error: r.error };
+  const removed = r.data?.removedVenue ?? null;
   return {
     ok: true,
-    summary: `${short(it.title ?? "(제목 없음)")} · LLM 지정 되돌림(출처 확정으로)`,
+    summary: `${short(it.title ?? "(제목 없음)")} · LLM 지정 취소(출처 확정으로)`,
     undo: a
       ? async (): Promise<UndoResult> => {
+          const target = removed
+            ? { create: { shortName: removed.shortName, fullName: removed.fullName, kind: removed.kind } }
+            : { venueId: a.venueId };
           const u = await apiCall("/api/venues/assign", "POST", {
-            paperId: it.paperId, venueId: a.venueId, year: a.year ?? undefined, note: a.note ?? undefined,
+            paperId: it.paperId, ...target, year: a.year ?? undefined, note: a.note ?? undefined,
           });
           return u.ok ? { ok: true } : { ok: false, error: u.error };
         }
@@ -264,7 +276,7 @@ function VenueEvidence({ item: it, from, decide, registerLocal }: EvidenceProps<
   );
 }
 
-/** scope=llm 카드의 근거 — 제목 · LLM 지정 한 줄(근거 URL) · 원문 출처 표기. 고르기 UI는 없다(행동은 되돌리기 하나). */
+/** scope=llm 카드의 근거 — 제목 · LLM 지정 한 줄(근거 URL) · 원문 출처 표기. 고르기 UI는 없다(행동은 LLM 지정 취소 하나). */
 function LlmEvidence({ item: it, from }: EvidenceProps<VenueItem>) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner, fontSize: FS[0], lineHeight: 1.5 }}>
@@ -282,7 +294,7 @@ function LlmEvidence({ item: it, from }: EvidenceProps<VenueItem>) {
 
 function actions(it: VenueItem): StageAction[] {
   if (it.scope === "llm") {
-    return [{ label: "되돌리기", title: "출처를 미연결로 — LLM은 이 논문을 다시 묻지 않고 출처 확정(사람)으로 보낸다", run: () => undoLlm(it) }];
+    return [{ label: "LLM 지정 취소", title: "출처를 미연결로 — LLM은 이 논문을 다시 묻지 않고 출처 확정(사람)으로 보낸다", run: () => undoLlm(it) }];
   }
   return [
     ...it.suggestions.slice(0, MAX_SUGGESTIONS).map((s): StageAction => ({
@@ -299,7 +311,8 @@ function actions(it: VenueItem): StageAction[] {
 }
 
 export const venueCard: StreamCard<VenueItem> = {
-  idOf: (it) => it.paperId,
+  // 덱(scope) 접두 — 머리 주석. 덱 안에서는 논문 한 편이 한 장이라 유일하고, 재조회 뒤에도 같다.
+  idOf: (it) => `${it.scope}:${it.paperId}`,
   label: (it) => short(it.title ?? "(제목 없음)"),
   question: (it) => (it.scope === "llm" ? "LLM의 이 출처 지정이 맞는가?" : STREAM_META.venue.question),
   // 꼬리표는 인용 중요도 카드와 같은 말 — 무엇의 선택 목록인지는 카드 위 줄(page.tsx venueOptionalLabel·venueLlmCountLabel)이 말한다.
