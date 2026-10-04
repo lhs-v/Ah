@@ -16,7 +16,7 @@ import { t, tFull, tKo } from "@/app/terms";
 import { fmtAbs, fmtDate, fmtWhen } from "@/app/format-time";
 import { INSTITUTION_ENTITY_MIN_PAPERS, INSTITUTION_PROMOTE_BATCH } from "@/db/schema";
 import { CITATION_VERIFY_BATCH } from "@/verify/citation/select";
-import { VENUE_RECHECK_DAYS, VENUE_VERIFY_JOB } from "@/ops/venue-awaiting";
+import { VENUE_VERIFY_JOB } from "@/ops/venue-awaiting";
 import { STREAM_KEYS, STREAM_META, inboxHref } from "@/inbox/streams";
 import { ingestStepLabel } from "@/ingest/step-labels";
 
@@ -156,7 +156,7 @@ export default async function StatusPage() {
     // 못한 미연결 후보는 위 출처 확정 흐름 카드가 센다(겹치지 않는다). 잡이 꺼져 있으면 0이고 미연결 후보는 출처 확정으로 간다.
     { label: "출처 검증 대기", n: queue.venueVerifyPending.unlinked + queue.venueVerifyPending.unpublished, href: null,
       hint: queue.venueVerifyJobOn
-        ? `LLM 출처 확인 — 출처 미연결 후보 중 LLM이 아직 보지 않은 논문 ${queue.venueVerifyPending.unlinked}편 · 출처가 없는 논문 중 안 봤거나 본 지 ${VENUE_RECHECK_DAYS}일 지난 논문 ${queue.venueVerifyPending.unpublished}편(1편이 LLM 호출 1회 — 미연결 후보가 먼저). ${venueJobName} 잡이 시간당 상한만큼 처리하고, 못 정한 미연결 후보만 출처 확정에 남깁니다`
+        ? `LLM 출처 확인 — 출처 미연결 후보 중 LLM이 아직 보지 않은 논문 ${queue.venueVerifyPending.unlinked}편 · 출처가 없는 논문 중 LLM이 볼 차례인 ${queue.venueVerifyPending.unpublished}편(1편이 LLM 호출 1회 — 미연결 후보가 먼저). ${venueJobName} 잡이 시간당 상한만큼 처리하고, 못 정한 미연결 후보만 출처 확정에 남깁니다`
         : `${venueJobName} 잡이 꺼져 있어 출처 미연결 후보 전부가 출처 확정(사람)으로 갑니다 — 켜면 LLM이 먼저 확인합니다` },
     // 성장 임계 카운터(S-Task A4 · ARCHITECTURE §4 🟡→G1) — 대기열이 아니라 성장 축(총 행수).
     // 임계 감시를 사람 기억에서 화면으로: 처방과 임계는 hint에(정본은 ARCHITECTURE 위험 대장).

@@ -60,7 +60,8 @@ export type StatusQueue = {
   citationVerifyPending: number;
   citationVerifyJobOn: boolean;
   // 출처 검증 대기(2026-10-04 인박스 스펙 §7 — verify.venue의 백로그). 단위는 **논문**(1편 = LLM 호출 1회). 기계 차례 = loadVenueGap().llmTurn
-  // (검증기 선별과 같은 함수 — venue-awaiting venueLlmTurn) — ① 출처 미연결 후보(unlinked) ② 출처가 없는 논문(unpublished, 90일 재확인 포함).
+  // (검증기 선별과 같은 함수 — venue-awaiting venueLlmTurn) — ① 출처 미연결 후보(unlinked) ② 출처가 없는 논문(unpublished — 첫 확인은 전부 한 번,
+  // 재확인은 90일마다 발표 3년 이내 논문만·"출처 없음" 2회 연속이면 중단: venue-awaiting.ts VENUE_RECHECK_* 상수).
   // 잡이 꺼져 있으면 둘 다 0이다: 미연결 후보는 사람 차례로 인박스 출처 확정 수(streams.venue)에 들어 있다(두 수가 겹치지 않게).
   venueVerifyPending: { unlinked: number; unpublished: number };
   venueVerifyJobOn: boolean;

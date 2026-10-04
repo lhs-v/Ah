@@ -7,7 +7,8 @@
  * 새로 생기거나 바뀐 때뿐이라, 회차는 **바뀐 학회 전부**를 그 자리에서 읽고(학회당 약 1분 — 상한 없음) 그 밖에는 아무것도 묻지 않는다.
  * 전에는 ① 회차당 스캔 3개 상한(12개가 8주 밀림) ② 스캔 뒤 "출처 없는 최근 5편 × 전 학회 /filter 재조회"(목록이 그대로인 학회에
  * 매 회차 같은 답을 다시 물어 회차가 한 시간을 넘겼고, 그동안 데몬의 다른 잡이 전부 섰다)가 있었다 — 둘 다 걷었다.
- * 업로드 단건 조회(resolveVenueForPaper)가 실패해 놓친 논문은 출처 검증 잡(verify.venue — 출처 없는 논문 90일 재확인)이 받는다. */
+ * 업로드 단건 조회(resolveVenueForPaper)가 실패해 놓친 논문은 출처 검증 잡(verify.venue — 출처 없는 논문의 첫 확인은 전부 한 번,
+ * 재확인은 90일마다 발표 3년 이내 논문만·"출처 없음" 2회 연속이면 중단: src/ops/venue-awaiting.ts)이 받는다. */
 import { and, eq, notInArray } from "drizzle-orm";
 import { papers, conferenceSyncs, venues } from "@/db/schema";
 import type { Db } from "@/db/client";
