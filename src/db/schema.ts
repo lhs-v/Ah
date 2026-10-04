@@ -939,6 +939,10 @@ export const benchmarks = pgTable("benchmarks", {
   // ("AIME 2024" vs "AIME24") 같은 HF id면 같은 벤치마크다 — dedup 게이트가 이 컬럼을 본다.
   // null = Pass D가 아직 못 찾았거나 HF에 없는 벤치마크(둘을 가르지 않는다 — links가 null이면 미탐색).
   hfId: text("hf_id").unique(),
+  // 절 보강이 hfId를 **웹에서 찾아본** 마지막 시각(10-05) — "찾아봤지만 없었다"·"다른 벤치마크가 선점해 포기"를 적는 칸이다.
+  // 이 칸이 없던 동안 links만 찬 벤치마크(실DB 44종)가 보강 때마다 같은 검색을 되풀이했다. 채웠을 때도 같이 찍는다.
+  // null = 아직 찾아본 적 없음. 읽는 곳: src/notes/run-enrich.ts benchmarkNeedsLinkSearch(재확인 간격 BENCH_HF_RECHECK_DAYS).
+  hfCheckedAt: timestamp("hf_checked_at"),
   // 원본 링크 카드(공식 페이지·HF·GitHub·원 논문). null = 아직 안 채워짐 — 미탐색이든 "탐색했는데
   // 못 찾음"이든 null이다: 인입(ingest-enrich.ts)이 빈 배열을 **저장하지 않는다**. []가 남으면 아래
   // "비어 있을 때만" 가드가 그 행을 영구히 채워진 것으로 보아 이후 탐색 성공이 못 들어온다(링크

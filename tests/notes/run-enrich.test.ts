@@ -17,7 +17,7 @@ import { sourceHashOf } from "@/notes/ingest-note";
 import { selectEnrichTargetsWithStats, type EnrichTarget } from "@/classify/enrich-targets";
 import {
   runEnrich, enrichStartLine, enrichDoneLine, capEnrichTarget, ENRICH_MAX_PAPERS, enrichAllowedTools,
-  benchmarkNeedsLinkSearch, emptyEnrichTally, addEnrichResult, addEnrichFailure,
+  benchmarkNeedsLinkSearch, BENCH_HF_RECHECK_DAYS, emptyEnrichTally, addEnrichResult, addEnrichFailure,
 } from "@/notes/run-enrich";
 
 /** 코드포인트 정렬 = 번호 순서(게이트가 그 순서로 실어 보낸다 — baselinePaperIds는 이력에 그대로 저장된다). */
@@ -394,13 +394,93 @@ describe("runEnrich — benchmark 종의 도구 의사(WebSearch)", () => {
    * 채울 것이 남은 벤치마크만 검색한다(10-04). 인입은 비어 있을 때만 채우므로 둘 다 찬 벤치마크의 검색 결과는 버려졌다
    * (활성 137종 전부가 links 보유 — 매 보강이 웹 검색을 돌리고 결과를 버렸다).
    */
-  it("benchmarkNeedsLinkSearch: links나 hfId가 비었으면 true · 둘 다 찼으면 false · 행이 없으면 true(종전 동작)", () => {
+  it("benchmarkNeedsLinkSearch: links가 비면 항상 true · 둘 다 찼으면 false · hfId만 비면 찾아본 적 없거나 180일이 지났을 때만 · 행이 없으면 true", () => {
     const link = [{ kind: "hf", url: "https://huggingface.co/datasets/openai/humaneval", reason: "r" }];
-    expect(benchmarkNeedsLinkSearch({ links: null, hfId: null })).toBe(true);
-    expect(benchmarkNeedsLinkSearch({ links: null, hfId: "openai/humaneval" })).toBe(true);
-    expect(benchmarkNeedsLinkSearch({ links: link, hfId: null })).toBe(true); // 표지 없음 — hfId만 빈 벤치마크는 계속 검색한다
-    expect(benchmarkNeedsLinkSearch({ links: link, hfId: "openai/humaneval" })).toBe(false);
-    expect(benchmarkNeedsLinkSearch(undefined)).toBe(true);
+    const now = new Date("2026-10-05T00:00:00Z");
+    const ago = (days: number) => new Date(now.getTime() - days * 86_400_000);
+    expect(BENCH_HF_RECHECK_DAYS).toBe(180);
+    expect(benchmarkNeedsLinkSearch({ links: null, hfId: null, hfCheckedAt: null }, now)).toBe(true);
+    expect(benchmarkNeedsLinkSearch({ links: null, hfId: "openai/humaneval", hfCheckedAt: ago(1) }, now)).toBe(true);
+    expect(benchmarkNeedsLinkSearch({ links: null, hfId: null, hfCheckedAt: ago(1) }, now)).toBe(true); // links가 비면 표지와 무관
+    expect(benchmarkNeedsLinkSearch({ links: link, hfId: null, hfCheckedAt: null }, now)).toBe(true);   // 아직 찾아본 적 없다
+    expect(benchmarkNeedsLinkSearch({ links: link, hfId: null, hfCheckedAt: ago(1) }, now)).toBe(false); // 찾아봤지만 없었다
+    expect(benchmarkNeedsLinkSearch({ links: link, hfId: null, hfCheckedAt: ago(179) }, now)).toBe(false);
+    expect(benchmarkNeedsLinkSearch({ links: link, hfId: null, hfCheckedAt: ago(180) }, now)).toBe(true); // 재확인
+    expect(benchmarkNeedsLinkSearch({ links: link, hfId: "openai/humaneval", hfCheckedAt: null }, now)).toBe(false);
+    expect(benchmarkNeedsLinkSearch(undefined, now)).toBe(true);
+  });
+
+  /**
+   * "찾아봤지만 없었다" 표지(10-05) — links만 찬 벤치마크(실DB 44종)가 보강 때마다 같은 검색을 되풀이하던 것을 끊는다.
+   * 같은 target으로 runEnrich를 거듭 불러 회차를 흉내 낸다(게이트 재선정은 이 테스트의 관심이 아니다).
+   */
+  describe("hf_checked_at — 못 채운 검색을 되풀이하지 않는다", () => {
+    const kept = [{ kind: "official" as const, url: "https://example.org/humaneval", reason: "사람이 확인한 공식 페이지" }];
+    const NO_HF = JSON.stringify(Object.fromEntries(ENRICH_SECTION_KEYS.map((k) => [k, "no_change"]))); // hfId·links 없는 답
+    const T0 = new Date("2026-10-05T00:00:00Z");
+    const after = (days: number) => () => new Date(T0.getTime() + days * 86_400_000);
+    const hfCheckedAt = async (db: TestDb, id: string) =>
+      (await db.select({ at: benchmarks.hfCheckedAt }).from(benchmarks).where(eq(benchmarks.id, id)))[0].at;
+
+    it("답에 hfId가 없으면 시각만 찍는다 → 다음 보강은 검색 없이 · 180일 뒤 다시 검색", async () => {
+      const db = await createTestDb();
+      const b = await seedBenchmark(db, "humaneval");
+      await db.update(benchmarks).set({ links: kept }).where(eq(benchmarks.id, b.id));
+      const target = await onlyTarget(db);
+      const llm = toolRecorder(NO_HF);
+
+      const r1 = await runEnrich(db, target, { callLlm: llm.call, now: after(0) });
+      expect(llm.calls[0].tools).toEqual(["WebSearch"]);
+      expect(r1.benchmark).toEqual({ linksFilled: false, hfIdFilled: false, hfIdConflict: false });
+      expect(await hfCheckedAt(db, b.id)).toEqual(T0);
+
+      const r2 = await runEnrich(db, target, { callLlm: llm.call, now: after(30) });
+      expect(llm.calls[1].tools).toBeUndefined();
+      expect(llm.calls[1].prompt).not.toContain("WebSearch");
+      expect(r2.benchmark).toBeNull();
+      expect(await hfCheckedAt(db, b.id)).toEqual(T0); // 묻지 않은 회차는 시각을 건드리지 않는다
+
+      await runEnrich(db, target, { callLlm: llm.call, now: after(180) });
+      expect(llm.calls[2].tools).toEqual(["WebSearch"]);
+      expect(await hfCheckedAt(db, b.id)).toEqual(after(180)());
+    });
+
+    it("충돌로 포기해도 찍는다(다음에도 같은 결과다) · 채웠으면 hfId와 함께 찍는다", async () => {
+      const db = await createTestDb();
+      const b = await seedBenchmark(db, "humaneval");
+      await db.update(benchmarks).set({ links: kept }).where(eq(benchmarks.id, b.id));
+      const [taker] = await db.insert(benchmarks).values({ name: "선점", slug: "taker", origin: "cwc", hfId: "openai/humaneval" }).returning();
+      const target = await onlyTarget(db);
+      const llm = toolRecorder(PROPOSE_BENCH);
+
+      const r1 = await runEnrich(db, target, { callLlm: llm.call, now: after(0) });
+      expect(r1.benchmark).toMatchObject({ hfIdFilled: false, hfIdConflict: true });
+      expect(await hfCheckedAt(db, b.id)).toEqual(T0);
+      await runEnrich(db, target, { callLlm: llm.call, now: after(1) });
+      expect(llm.calls[1].tools).toBeUndefined();
+
+      // 선점이 풀린 뒤(병합 등) 재확인 회차가 채운다 — 시각도 함께.
+      await db.update(benchmarks).set({ hfId: null }).where(eq(benchmarks.id, taker.id));
+      const r3 = await runEnrich(db, target, { callLlm: llm.call, now: after(200) });
+      expect(r3.benchmark).toMatchObject({ hfIdFilled: true, hfIdConflict: false });
+      const [row] = await db.select().from(benchmarks).where(eq(benchmarks.id, b.id));
+      expect([row.hfId, row.hfCheckedAt]).toEqual(["openai/humaneval", after(200)()]);
+    });
+
+    it("links가 빈 벤치마크는 표지가 있어도 항상 검색한다 · 못 읽은 답은 표지를 찍지 않는다", async () => {
+      const db = await createTestDb();
+      const b = await seedBenchmark(db, "humaneval");
+      const target = await onlyTarget(db);
+      const broken = toolRecorder("{ 이건 JSON이 아니다 ");
+      await runEnrich(db, target, { callLlm: broken.call, now: after(0) });
+      expect(await hfCheckedAt(db, b.id)).toBeNull();
+
+      const llm = toolRecorder(NO_HF);
+      await runEnrich(db, target, { callLlm: llm.call, now: after(1) });
+      expect(await hfCheckedAt(db, b.id)).toEqual(after(1)());
+      await runEnrich(db, target, { callLlm: llm.call, now: after(2) });
+      expect(llm.calls.map((c) => c.tools)).toEqual([["WebSearch"], ["WebSearch"]]); // links가 비어 있다
+    });
   });
 
   it("links·hfId가 둘 다 찬 벤치마크는 도구 없이(undefined)·links 지시 없이 절만 묻는다 — 기존 값은 그대로, 결과의 benchmark 칸은 null", async () => {

@@ -52,7 +52,14 @@ export type IngestEnrichResult = SectionWriteTally & {
   benchmark: null | { linksFilled: boolean; hfIdFilled: boolean; hfIdConflict: boolean };
 };
 
-export async function ingestEnrich(db: Db, target: EnrichTarget, raw: string): Promise<IngestEnrichResult> {
+/**
+ * `opts.linkSearched`(10-05) = 이 회차가 벤치마크에게 links·hfId 웹 검색을 **시켰는가**(run-enrich.ts benchmarkNeedsLinkSearch).
+ * 참이고 답을 읽었으면 `benchmarks.hf_checked_at`을 찍는다 — hfId를 채웠든, 답에 없었든, 충돌로 포기했든 "찾아봤다"는 같은 사실이다.
+ * 기본 false: 묻지 않은 회차의 출력으로 "찾아봤다"를 적지 않는다.
+ */
+export async function ingestEnrich(
+  db: Db, target: EnrichTarget, raw: string, opts: { linkSearched?: boolean; now?: Date } = {},
+): Promise<IngestEnrichResult> {
   const out = parseEnrichOutput(raw, target.kind);
   /**
    * 이 변경을 촉발한 논문. 새 논문이 **정확히 한 편**일 때만 그 논문을 적고, 여럿이면 null이다 —
@@ -138,6 +145,12 @@ export async function ingestEnrich(db: Db, target: EnrichTarget, raw: string): P
             .returning({ id: benchmarks.id });
           bm.hfIdFilled = filled.length > 0;
         }
+      }
+      // "hfId를 찾아봤다" 표지 — 검색을 시킨 회차가 **읽을 수 있는 답**을 냈을 때만 찍는다. 못 읽은 답(JSON 고장 — 파서가 전 칸
+      // null로 착지시킨다)은 찾아봤는지 알 수 없어 찍지 않는다: 찍으면 고장 한 번이 재확인 간격만큼 검색을 막는다.
+      const readable = out.links != null || out.hfId != null || PROMPT_SECTION_KEYS[target.kind].some((k) => out[k] != null);
+      if (opts.linkSearched && readable) {
+        await tx.update(benchmarks).set({ hfCheckedAt: opts.now ?? new Date() }).where(eq(benchmarks.id, target.id));
       }
       result.benchmark = bm;
     }

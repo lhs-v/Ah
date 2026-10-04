@@ -1,0 +1,1 @@
+ALTER TABLE "benchmarks" ADD COLUMN "hf_checked_at" timestamp;
