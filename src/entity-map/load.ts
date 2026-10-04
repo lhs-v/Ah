@@ -29,6 +29,7 @@ import { institutionMovements } from "@/institutions/movement";
 import { aliasKey, loadAliasMap, loadInstitutionsById, resolveMerged, type InstitutionRow } from "@/institutions/rebuild";
 import { buildEntityMap, type BuildInput } from "./build";
 import { cmpStr } from "@/lib/cmp";
+import { CONFIRMED_CITATION_STATUSES } from "@/citations/tier";
 import type { EntityMap, Lens } from "./types";
 import { yearOf } from "@/lib/year";
 
@@ -97,7 +98,7 @@ export async function loadEntityMap(db: Db, lens: Lens, opts: { collapseParents:
     loadPaperAnchors(db),
     loadInstitutionsById(db),
     db.select({ citing: citations.citingId, cited: citations.citedId }).from(citations)
-      .where(and(eq(citations.tier, "load"), inArray(citations.status, ["auto", "approved"]))),
+      .where(and(eq(citations.tier, "load"), inArray(citations.status, CONFIRMED_CITATION_STATUSES))),
   ]);
   const ready = new Set(paperRows.map((p) => p.id));
   const paperList: BuildInput["papers"] = paperRows

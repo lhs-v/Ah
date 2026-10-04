@@ -10,9 +10,10 @@
  */
 
 import { cmpStr } from "@/lib/cmp";
-import { desc } from "drizzle-orm";
+import { desc, inArray } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { papers, citations } from "@/db/schema";
+import { CONFIRMED_CITATION_STATUSES } from "@/citations/tier";
 
 /** 점수 입력 1건 — 순수 함수 테스트를 위한 최소 형태. */
 export type NextReadInput = {
@@ -61,9 +62,12 @@ export type NextReadItem = {
 
 /** 서재 내부 피인용 수(citations.citedId 빈도 — 서재 안에서 이 논문을 인용한 논문 수). 다음 읽기 점수와 홈 스포트라이트
  *  (인용 급증·출처/순위 변동의 "서재 N편이 인용"·안 연 허브)가 같은 정의를 쓴다 — 두 벌이면 같은 논문의 "서재 내 피인용"이
- *  화면마다 갈린다. */
+ *  화면마다 갈린다. 확정된 인용(CONFIRMED_CITATION_STATUSES — 지도·계보와 같은 술어)만 센다: 사람이 거절한 것·판정 대기는 빠진다. */
 export async function internalCitationCounts(db: Db): Promise<Map<string, number>> {
-  const rows = await db.select({ citedId: citations.citedId }).from(citations);
+  const rows = await db
+    .select({ citedId: citations.citedId })
+    .from(citations)
+    .where(inArray(citations.status, CONFIRMED_CITATION_STATUSES));
   const internal = new Map<string, number>();
   for (const c of rows) internal.set(c.citedId, (internal.get(c.citedId) ?? 0) + 1);
   return internal;

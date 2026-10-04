@@ -3,6 +3,7 @@ import { papers, paperReferences, citations } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { monthValue } from "./query2";
 import { ensureCrossFor } from "@/insights/cross-attention";
+import { CONFIRMED_CITATION_STATUSES } from "@/citations/tier";
 
 type EdgeLike = { srcId: string; dstId: string; type: string };
 
@@ -74,7 +75,7 @@ export async function loadLineage(db: Db, paperId: string): Promise<Lineage | nu
       .where(
         and(
           or(eq(citations.citingId, paperId), eq(citations.citedId, paperId)),
-          inArray(citations.status, ["auto", "approved"]),
+          inArray(citations.status, CONFIRMED_CITATION_STATUSES),
         ),
       )
   ).map((r) => ({ srcId: r.citingId, dstId: r.citedId, type: "citation" as const }));

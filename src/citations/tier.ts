@@ -11,6 +11,10 @@ export type TierSignals = {
 };
 export type TierResult = { tier: "load" | "nominal"; grade: number; needsLlm: boolean };
 
+/** "확정된 인용"의 상태 — 자동 확정(auto)과 사람이 승인한 것(approved). 지도·계보·서재 내 피인용 수가 이 한 벌을 쓴다
+ *  (두 벌이면 같은 논문의 "서재 N편이 인용"이 화면마다 갈린다). 사람이 거절한 것(rejected)·판정 대기(pending)는 세지 않는다. */
+export const CONFIRMED_CITATION_STATUSES = ["auto", "approved"] as const;
+
 /** 명목 확정의 "맥락 절" — 언급이 이 절들에만 있으면 배경 인용의 긍정 증거(2026-09-24 사용자 결정). `other`는 미지라 제외. */
 export const NOMINAL_CONTEXT_SECTIONS: readonly Section[] = ["intro", "related"];
 

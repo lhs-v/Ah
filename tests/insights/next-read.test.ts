@@ -84,4 +84,20 @@ describe("internalCitationCounts — 서재 내부 피인용(citedId 빈도) 한
     expect(m.get(a.id)).toBe(1);
     expect(m.has(b.id)).toBe(false);
   });
+
+  it("확정된 인용(auto·approved)만 센다 — 거절(rejected)·판정 대기(pending)는 지도·계보처럼 빠진다", async () => {
+    const db = await createTestDb();
+    const ps = await db.insert(papers).values(["T", "W", "X", "Y", "Z"].map((title) => ({ title }))).returning();
+    const [t, w, x, y, z] = ps;
+    await db.insert(citations).values([
+      { citingId: w.id, citedId: t.id, origin: "local", status: "auto" },
+      { citingId: x.id, citedId: t.id, origin: "local", status: "approved" },
+      { citingId: y.id, citedId: t.id, origin: "local", status: "pending" },
+      { citingId: z.id, citedId: t.id, origin: "local", status: "rejected" },
+      { citingId: t.id, citedId: w.id, origin: "local", status: "rejected" },
+    ]);
+    const m = await internalCitationCounts(db);
+    expect(m.get(t.id)).toBe(2);
+    expect(m.has(w.id)).toBe(false);
+  });
 });
