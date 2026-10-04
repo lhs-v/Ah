@@ -15,3 +15,12 @@ export function parseReconcileDecision(
   if (b.tier === "load" || b.tier === "nominal") return { citingId: b.citingId, citedId: b.citedId, decision: b.tier };
   return null;
 }
+
+/** 되돌리기 바디 — { citingId, citedId }(판정과 같은 쌍 규칙). */
+export function parseReconcileUndo(body: unknown): { citingId: string; citedId: string } | null {
+  if (!body || typeof body !== "object") return null;
+  const b = body as Record<string, unknown>;
+  if (typeof b.citingId !== "string" || typeof b.citedId !== "string") return null;
+  if (b.citingId === "" || b.citedId === "" || b.citingId === b.citedId) return null;
+  return { citingId: b.citingId, citedId: b.citedId };
+}

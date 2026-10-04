@@ -333,8 +333,10 @@ async function applyFound(
         const userTier = prevSig.userTier === "load" || prevSig.userTier === "nominal" ? (prevSig.userTier as "load" | "nominal") : null;
         const signals: Record<string, unknown> = { ...tierIn, matchKey: f.matchKey, needsLlm: false };
         if (userTier) signals.userTier = userTier;
-        for (const k of ["llmJudged", "llmTier", "llmConfidence"] as const) {
-          if (prevSig[k] !== undefined) signals[k] = prevSig[k]; // 판정 이력 보존
+        // 판정 이력 보존 — prev(사용자 판정 직전 상태, 2026-10-04 인박스 되돌리기 — src/app/api/reconcile/decide.ts)도 옮겨 실어
+        // 재구축 뒤에도 판정을 되돌릴 수 있게 한다. rejected 행은 위에서 통째로 건너뛰므로 prev가 그대로 남는다.
+        for (const k of ["llmJudged", "llmTier", "llmConfidence", "prev"] as const) {
+          if (prevSig[k] !== undefined) signals[k] = prevSig[k];
         }
         await tx
           .update(citations)
