@@ -47,7 +47,8 @@ export default function TriageChip({
 }: {
   notices: AbsorbedNotice[];
   first: JourneyCardData | null;
-  /** 여정 큐 논문 수(= nav 뱃지의 inbox 칸) — 모양을 가르는 유일한 술어다. */
+  /** 여정 큐 논문 수(= 인박스 수집 복구 흐름의 수 loadInboxCounts.repair — nav 뱃지는 여섯 흐름의 합) — 모양을 가르는
+   *  유일한 술어다. */
   remaining: number;
   /** 칩 분기의 초기 펼침 — 정적 렌더 테스트가 펼친 마크업을 보기 위한 이음새(기본 접힘). */
   initialOpen?: boolean;

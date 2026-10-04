@@ -1,7 +1,7 @@
 /**
  * 인박스 카드 무대 계약(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §0 H4·H5 · §3) — 흐름 카드가 지켜야 할 것의 정본.
  *
- * 무대(inbox-stage.tsx)와 흐름 카드(citation·author·venue·repair, 이후 concept·alias)는 이 타입으로만 만난다.
+ * 무대(inbox-stage.tsx)와 흐름 카드 여섯(repair·author·alias·citation·venue·concept — 무대 등록표 CARDS)은 이 타입으로만 만난다.
  * 흐름 카드는 무대의 상태·키·API 배선을 모른다. 무대는 카드의 근거 모양·API 주소를 모른다.
  *
  * ── 카드가 하는 것(네 가지뿐) ─────────────────────────────────────────────────────────

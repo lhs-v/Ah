@@ -4,9 +4,9 @@
 // 2026-09-20 개념 층 K6 — 이 블록이 세는 것은 이제 **복구·메타 확인 둘**뿐이다(정리 단계 폐지).
 //   술어(remaining = 여정 큐 items.length)는 그대로라 코드가 아니라 뜻만 줄었다.
 //   흡수 알림(확인만) → 여정 큐 **첫 논문** 한 장(펼쳐진 inline 카드) → "남은 N편 → 차례로 처리".
-//   목록을 여기 펴지 않는 이유(D1·D7): 홈은 "지금 한 편"이고 목록·한 편 모드는 /inbox가 가진다.
+//   목록을 여기 펴지 않는 이유(D1·D7): 홈은 "지금 한 편"이고 나머지는 /inbox 수집 복구 흐름(카드 무대)이 가진다.
 //   처리하면 onDone → router.refresh()로 서버가 큐를 다시 계산한다(다음 논문이 올라오거나 블록이
-//   "정리할 것 없음"으로 접힌다) — 낙관 갱신은 /inbox 큐의 일이고 여기선 한 장뿐이라 이득이 없다.
+//   "정리할 것 없음"으로 접힌다) — 낙관 갱신은 /inbox 무대의 일이고 여기선 한 장뿐이라 이득이 없다.
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -27,7 +27,8 @@ export default function TriageBlock({
    *  loadJourneyCardData는 items[0]이 있어도 null을 돌려줄 수 있다(그 사이 논문이 지워졌거나
    *  단계가 done으로 넘어간 경우). "비었다"의 술어는 remaining 하나뿐이다. */
   first: JourneyCardData | null;
-  /** 여정 큐 논문 수(= nav 뱃지의 inbox 칸과 같은 수) — 화면에 선 1편을 포함한 총수다. */
+  /** 여정 큐 논문 수(= 인박스 수집 복구 흐름의 수 loadInboxCounts.repair — nav 뱃지는 여섯 흐름의 합이라 그 한 칸) —
+   *  화면에 선 1편을 포함한 총수다. */
   remaining: number;
 }) {
   const router = useRouter();

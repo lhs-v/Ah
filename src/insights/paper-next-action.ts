@@ -64,7 +64,8 @@ export function getPaperNextAction(input: PaperNextActionInput): PaperNextAction
     };
   }
 
-  // 도착 확인(§4.B) — /inbox?paper=의 여정 카드 한 편 모드가 이 카드를 연다.
+  // 도착 확인(§4.B) — /inbox?paper=는 인박스 수집 복구 흐름으로 가고 이 논문의 메타 확인 카드가 맨 앞에 선다
+  // (구 여정 카드 한 편 모드는 2026-10-04 인박스 무대로 대체 — src/app/inbox/page.tsx).
   if (stage === "confirm_meta") {
     return {
       kind: "triage",

@@ -5,7 +5,7 @@
  * body는 **화이트리스트 두 형태 중 정확히 하나**: { institutionId }(기존 기관 — uuid, 또는 **null = "기관 아님"**:
  * 2026-10-04 인박스 alias 흐름의 사람 판정. 원장 action 'skip'·actor 'user', ①②를 건너뛴다) |
  * { newInstitution: { name, parentSlug? } }(새 기관). 둘 다 싣거나 둘 다 없으면 400 —
- * identity/route.ts의 `action은 setS2만 허용됩니다`와 같은 규율(어휘 밖은 DB에 묻기 전에 끊는다).
+ * identity/route.ts의 `action은 setS2·confirm만 허용됩니다`와 같은 규율(어휘 밖은 DB에 묻기 전에 끊는다).
  *
  * 한 트랜잭션(스펙 §6 "재구축 — 한 트랜잭션"):
  *   ① institutions **전량 1회 읽기** → 계층 노드 맵(id → parent/merged) · 점유 slug 집합 · slug→id.
