@@ -9,8 +9,8 @@
  *    ids 밖 값 import가 없어야 이 규율이 끝까지 선다 — 그 둘도 같이 본다.
  * ② /status 축소(§6 끝): 정책 카드·수동 실행·제안 카드가 빠지고 "잡 관리 →" 링크가 선다. 구 CLI `--stage`
  *    안내도 없다(T10 트립와이어 선행).
- * ③ 제안 카드 이사: 옛 경로 파일 없음 · 새 파일은 run:curate 라우트를 부르고 구 curate-now를 안 부른다.
- *    (2차 이사 — /status/jobs → /concepts/proposals 전용 화면: tests/home/concept-proposals-structure.test.tsx.)
+ * ③ 제안 카드 이사: 옛 경로 파일 없음(2차 이사 /concepts/proposals 전용 화면 → 2026-10-04 인박스 개념 제안 흐름 — 진입점은
+ *    tests/home/concept-proposals-structure.test.tsx).
  * ④ 잡 관리 page.tsx는 서버 컴포넌트(로더 직접 호출)다.
  * (한계: `import "x";` 부수효과 import는 보지 않는다 — 이 폴더에는 없다.)
  */
@@ -52,7 +52,7 @@ const isClient = (f: string) => fs.readFileSync(path.join(DIR, f), "utf8").trimS
 const CHECKED = new Set([...files.filter(isClient), "labels.ts"]);
 
 describe("클라 번들 규율", () => {
-  it("검사 대상이 실제로 있다(클라 4 + labels — 제안 카드는 /concepts/proposals로, 주기 새로고침은 공용 @/app/auto-refresh로 이사)", () => {
+  it("검사 대상이 실제로 있다(클라 4 + labels — 제안 카드는 인박스 개념 제안 흐름으로, 주기 새로고침은 공용 @/app/auto-refresh로 이사)", () => {
     for (const f of ["status-strip.tsx", "llm-policy-card.tsx", "job-row.tsx", "history-table.tsx", "labels.ts"]) {
       expect(CHECKED.has(f)).toBe(true);
     }
@@ -102,11 +102,11 @@ describe("/status 축소", () => {
 });
 
 describe("큐레이터 제안 카드 이사", () => {
-  it("옛 경로 파일이 없고, 새 파일은 run:curate 라우트를 부른다", () => {
+  // 2026-10-04 인박스 — 제안 카드는 인박스 개념 제안 흐름(src/app/inbox/concept-card.tsx)으로, 구 전용 화면은 redirect.
+  // [지금 큐레이션]은 잡 표 curate 행 [지금 실행]이 맡는다(인박스에 두지 않는다).
+  it("옛 경로 파일이 없다(/status · /concepts/proposals)", () => {
     expect(fs.existsSync(path.join(ROOT, "src/app/status/curate-proposals.tsx"))).toBe(false);
-    const src = read("src/app/concepts/proposals/curate-proposals.tsx");
-    expect(src).toContain("/api/jobs/curate/run");
-    expect(src).not.toContain("/api/notes/curate-now");
+    expect(fs.existsSync(path.join(ROOT, "src/app/concepts/proposals/curate-proposals.tsx"))).toBe(false);
   });
 });
 
@@ -115,7 +115,7 @@ describe("잡 관리 page.tsx", () => {
     const src = read("src/app/status/jobs/page.tsx");
     expect(src.trimStart().startsWith('"use client"')).toBe(false);
     expect(src).toContain("loadJobsState(db");
-    // 30초 새로고침 — 공용 부품(개념 제안 화면과 한 벌). 옛 jobs 전용 자리 파일은 없다.
+    // 30초 새로고침 — 공용 부품(@/app/auto-refresh). 옛 jobs 전용 자리 파일은 없다.
     expect(src).toContain('import AutoRefresh from "@/app/auto-refresh"');
     expect(src).toContain("<AutoRefresh everyMs={JOBS_REFRESH_MS} />");
     expect(fs.existsSync(path.join(DIR, "auto-refresh.tsx"))).toBe(false);
