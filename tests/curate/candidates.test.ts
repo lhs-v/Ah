@@ -4,7 +4,7 @@ import { curatePairVerdicts, entitySections, methodEmbeddings, methods, paperMet
 import {
   CURATE_BATCH_MAX, CURATE_FRESH_MAX_BATCHES, CURATE_FRESH_TARGET_DAYS, CURATE_FRESH_TARGET_ROUNDS, CURATE_PAIR_MIN_SIM,
   CURATE_PAPERS_PER_CANDIDATE,
-  collectCandidates, countFreshBacklog, freshBatchesFor,
+  collectCandidates, countFreshBacklog, freshBatchesFor, freshCyclePlan,
 } from "@/curate/candidates";
 
 /** 개념 한 개 + 링크 n편. 링크 수가 후보 분류(single)와 paperCount의 유일한 재료다. */
@@ -400,6 +400,19 @@ describe("fresh 묶음 수 — 백로그와 나이에서 계산한다", () => {
     const loaded = simulate(1000, { 1: 100, 2: 100, 3: 100 });
     expect(loaded.slice(0, 5).reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(1000);
     expect(loaded.length).toBeLessThanOrEqual(8); // 마지막 유입(3회차)도 그 뒤 다섯 회차 안에 끝난다
+  });
+
+  it("freshCyclePlan — 같은 식을 주기마다 굴려 센 회차 수(운영 화면 '소요' 줄의 재료) · 입력 순서 무관 · 없으면 0", () => {
+    expect(freshCyclePlan(born(269, T0), T0, 7)).toEqual({ batches: 2, rounds: 5, capped: false });
+    expect(freshCyclePlan(born(1000, T0), T0, 7)).toEqual({ batches: 7, rounds: 5, capped: false });
+    expect(freshCyclePlan(born(40, T0), T0, 7)).toEqual({ batches: 2, rounds: 1, capped: false });
+    expect(freshCyclePlan([], T0, 7)).toEqual({ batches: 0, rounds: 0, capped: false });
+    // 주기가 길면 회차당 몫이 커진다(기한 35일은 그대로) · 기한이 지난 백로그는 한 회차.
+    expect(freshCyclePlan(born(269, T0), T0, 14).rounds).toBe(3);
+    expect(freshCyclePlan(born(269, at(-40)), T0, 7)).toEqual({ batches: 9, rounds: 1, capped: false });
+    // 섞인 나이를 뒤섞어 줘도 오래된 것부터 실린다 — 정렬한 입력과 같은 답.
+    const mixed = [...born(100, T0), ...born(90, at(-40)), ...born(100, at(-10))];
+    expect(freshCyclePlan(mixed, T0, 7)).toEqual(freshCyclePlan([...mixed].reverse(), T0, 7));
   });
 
   it("안전판 — 한 회차 40장을 넘는 몫은 40장으로 자르고 capped를 싣는다", () => {

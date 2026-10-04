@@ -344,6 +344,46 @@ describe("loadJobsState — 표 데이터", () => {
     expect(job(s, "authors").coverage).toMatchObject({ achievableDays: 7, budgetBound: false }); // 예산 없음 · 매일 한 회차 → 목표 그대로
   });
 
+  /** 한 바퀴에 얼마나 걸리나(10-05) — curate는 회차 선별과 같은 함수를 굴린 회차 수, 시간당 상한 잡은 백로그 ÷ 상한. */
+  it("소요 — curate: 안 본 개념을 유효 주기로 굴린 회차 수 · 없으면 0 · 로더가 던지면 그 줄만 빈다", async () => {
+    const db = await createTestDb();
+    // 방금 생긴 269종 — 주기 7일이면 60·60·60·60·29로 다섯 회차(tests/curate/candidates.test.ts의 표와 같은 수).
+    const fresh = Array.from({ length: 269 }, () => NOW);
+    const s = await load(db, { loadFreshCreatedAts: async () => fresh });
+    expect(job(s, "curate").pace).toEqual({ kind: "curate", fresh: 269, batches: 2, batchSize: 30, rounds: 5, days: 35, more: false });
+    // 주기를 14일로 늘리면 회차마다 몫이 커진다(기한 35일은 그대로) — 세 회차.
+    await db.insert(jobPolicy).values({ jobId: "curate", intervalDays: 14 });
+    expect(job(await load(db, { loadFreshCreatedAts: async () => fresh }), "curate").pace).toMatchObject({ rounds: 3, days: 42 });
+    // 실제 로더(빈 DB) — 안 본 개념 없음.
+    expect(job(await load(db), "curate").pace).toEqual({ kind: "curate", fresh: 0, batches: 0, batchSize: 30, rounds: 0, days: 0, more: false });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const broken = await load(db, { loadFreshCreatedAts: async () => { throw new Error("methods down"); } });
+    expect(job(broken, "curate")).not.toHaveProperty("pace");
+    expect(broken.jobs).toHaveLength(JOB_ORDER.length);
+    errSpy.mockRestore();
+  });
+
+  it("소요 — 시간당 상한이 있는 LLM 잡: ⌈백로그 ÷ 상한⌉시간 · 백로그 0·상한 없음·수확 잡이면 줄 없음 · 창이 하루 일부면 날수", async () => {
+    const db = await createTestDb();
+    await db.insert(jobPolicy).values([{ jobId: "note", perHour: 5 }, { jobId: "verify.author", perHour: 4 }]);
+    const hasWork = async (id: JobId) => (id === "note" ? 12 : id === "verify.author" ? 500 : id === "spotlight" ? 3 : 0);
+    const s = await load(db, { hasWork });
+    expect(job(s, "note").pace).toEqual({
+      kind: "rate", backlog: 12, unit: JOB_META.note.unit, perHour: 5, hours: 3, windowHours: null, days: null, atLeast: false,
+    });
+    // 검증 잡의 백로그는 VERIFY_COUNT_PEEK(500)까지만 센다 — 닿으면 "이상".
+    expect(job(s, "verify.author").pace).toMatchObject({ backlog: 500, hours: 125, atLeast: true });
+    expect(job(s, "suggest")).not.toHaveProperty("pace");   // 백로그 0
+    expect(job(s, "spotlight")).not.toHaveProperty("pace"); // LLM 잡이 아니다
+    expect(job(s, "s2")).not.toHaveProperty("pace");
+    // 조용한 시간 창 22~4시(6시간) — 창을 지키는 잡은 그만큼 날수가 는다.
+    await loadLlmPolicy(db);
+    await db.update(llmPolicy).set({ windowStartHour: 22, windowEndHour: 4 });
+    const w = await load(db, { hasWork });
+    expect(job(w, "note").pace).toMatchObject(JOB_META.note.usesWindow ? { hours: 3, windowHours: 6, days: 1 } : { windowHours: null, days: null });
+    expect(job(w, "verify.author").pace).toMatchObject({ hours: 125, windowHours: 6, days: 21 });
+  });
+
   it("오늘 호출 = Task 7 todayLlmCalls 한 벌(llmClaude+llmCodex · 로컬 자정 이후 — R35) · 상한 = llm_policy.daily_cap", async () => {
     const db = await createTestDb();
     await loadLlmPolicy(db); // 기본 행

@@ -10,7 +10,7 @@ import {
   JOBS_REFRESH_MS, HISTORY_LIMIT, RECENT_PER_JOB, ROW_STATUS_VIEW, GROUP_ORDER, GROUP_LABEL,
   describeLines, runStatusView, fmtRunDuration, providerModelText, groupRows, filterRuns,
   historyJobOptions, nextText, providerState, llmPatchOf, providerField, withProviderField, jobPolicyPatchOf,
-  PROVIDERS, daemonStripView, DAEMON_TERMS, failingJobsView, FAILING_NAMES_SHOWN, coverageLine,
+  PROVIDERS, daemonStripView, DAEMON_TERMS, failingJobsView, FAILING_NAMES_SHOWN, coverageLine, paceLine,
   type LlmPolicyForm, type JobPolicyDraft, type OverrideDraft, type FailingInput,
 } from "@/app/status/jobs/labels";
 import { LLM_PROVIDERS } from "@/jobs/llm-vocab";
@@ -296,5 +296,35 @@ describe("coverageLine — 펼침의 범위 줄(수확 커버리지)", () => {
     expect(coverageLine(c({ targets: 300, achievableDays: 12, budgetBound: false })))
       .toBe("대상 300 · 가장 오래된 수확 3일 전 · 목표 10일 · 지금 주기로는 12일");
     expect(coverageLine(c({ achievableDays: 10, budgetBound: true }))).toBe("대상 95 · 가장 오래된 수확 3일 전 · 목표 10일"); // 목표 안이면 어느 쪽도 없다
+  });
+});
+
+describe("paceLine — 펼침의 소요 줄(한 바퀴에 얼마나 걸리나)", () => {
+  type Pace = NonNullable<JobRowView["pace"]>;
+  const curate = (over: Partial<Extract<Pace, { kind: "curate" }>> = {}): Pace => ({
+    kind: "curate", fresh: 269, batches: 2, batchSize: 30, rounds: 5, days: 35, more: false, ...over,
+  });
+  const rate = (over: Partial<Extract<Pace, { kind: "rate" }>> = {}): Pace => ({
+    kind: "rate", backlog: 12, unit: "논문", perHour: 5, hours: 3, windowHours: null, days: null, atLeast: false, ...over,
+  });
+  it("curate — 안 본 개념 수 · 이번 회차 장 수 · 지금 주기로 몇 회차(며칠)", () => {
+    expect(paceLine(curate())).toBe("안 본 개념 269종 · 이번 회차 2장(30종씩) · 지금 주기로 약 5회차(약 35일)에 한 바퀴");
+    expect(paceLine(curate({ fresh: 40, batches: 2, rounds: 1, days: 7 })))
+      .toBe("안 본 개념 40종 · 이번 회차 2장(30종씩) · 지금 주기로 약 1회차(약 7일)에 한 바퀴");
+  });
+  it("curate — 안 본 개념이 없으면 그 사실만 · 굴림 상한 안에 안 끝나면 '이상'", () => {
+    expect(paceLine(curate({ fresh: 0, batches: 0, rounds: 0, days: 0 }))).toBe("안 본 개념 없음");
+    expect(paceLine(curate({ fresh: 300000, batches: 40, rounds: 200, days: 1400, more: true })))
+      .toBe("안 본 개념 300000종 · 이번 회차 40장(30종씩) · 지금 주기로 약 200회차 이상(약 1400일 이상)에 한 바퀴");
+  });
+  it("시간당 상한 잡 — 백로그(잡의 단위 낱말) · 시간당 최대 · 약 몇 시간", () => {
+    expect(paceLine(rate())).toBe("백로그 논문 12 · 시간당 최대 5 → 약 3시간");
+    expect(paceLine(rate({ unit: "묶음", backlog: 3, hours: 1 }))).toBe("백로그 묶음 3 · 시간당 최대 5 → 약 1시간");
+  });
+  it("조용한 시간 창이 하루 일부만 열려 있으면 그만큼 늘린 날수를 덧붙인다 · 세는 상한에 닿았으면 '이상'", () => {
+    expect(paceLine(rate({ backlog: 60, hours: 12, windowHours: 6, days: 2 })))
+      .toBe("백로그 논문 60 · 시간당 최대 5 → 약 12시간 · 창 안에서(하루 6시간 — 약 2일)");
+    expect(paceLine(rate({ unit: "저자", backlog: 500, hours: 100, atLeast: true })))
+      .toBe("백로그 저자 500 이상 · 시간당 최대 5 → 약 100시간 이상");
   });
 });

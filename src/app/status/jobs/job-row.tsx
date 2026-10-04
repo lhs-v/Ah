@@ -31,7 +31,7 @@ import { TONE_COLOR } from "@/jobs/status-vocab";
 import { fmtAbs, fmtWhen } from "@/app/format-time";
 import type { JobRowView, RunView } from "@/jobs/view";
 import {
-  JOB_GRID, PROVIDERS, RECENT_PER_JOB, ROW_STATUS_VIEW, coverageLine, describeLines, doneStatusView, initialDraft,
+  JOB_GRID, PROVIDERS, RECENT_PER_JOB, ROW_STATUS_VIEW, coverageLine, paceLine, describeLines, doneStatusView, initialDraft,
   jobPolicyPatchOf, nextText, providerModelText, rateOf, runStatusView,
   type JobPolicyDraft, type OverrideDraft, type Provider,
 } from "./labels";
@@ -320,6 +320,13 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
                 <dd data-coverage={row.coverage.state} style={{ margin: 0, ...(row.coverage.state === "stale" ? { color: TONE_COLOR.warn } : {}) }}>
                   {coverageLine(row.coverage)}
                 </dd>
+              </>
+            )}
+            {/* 한 바퀴에 얼마나 걸리나(curate·시간당 상한이 있는 LLM 잡) — 범위 줄과 같은 자리·같은 모양의 한 줄. */}
+            {row.pace && (
+              <>
+                <dt style={{ color: "var(--muted)" }}>소요</dt>
+                <dd data-pace={row.pace.kind} style={{ margin: 0 }}>{paceLine(row.pace)}</dd>
               </>
             )}
           </dl>

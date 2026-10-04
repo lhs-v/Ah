@@ -86,6 +86,36 @@ export function freshBatchesFor(createdAts: readonly Date[], now: Date): { batch
     : { batches: wanted, capped: false };
 }
 
+/** 회차를 굴려 보는 걸음 상한(안전판) — 안전판 40장에 걸린 거대한 백로그도 이 안에 끝나지 않으면 "그 이상"으로 답한다. */
+const FRESH_CYCLE_MAX_ROUNDS = 200;
+
+/**
+ * 지금의 fresh 백로그가 **몇 회차에 다 실리는가** — `freshBatchesFor`를 주기(intervalDays)마다 실제로 굴려 센다(오래된 것부터 실린다 —
+ * collectCandidates의 정렬). 운영 화면의 "한 바퀴" 줄이 읽는다(src/jobs/view.ts) — 회차 선별과 **같은 함수**라 화면과 실제가 갈리지 않는다.
+ * batches = 지금 회차를 돌리면 싣는 장 수, rounds = 다 실릴 때까지의 회차 수(새 개념 유입은 모른다 — 지금 있는 것만). fresh가 없으면 둘 다 0.
+ * 쌍 카드에 선 개념의 회차 내 배제(collectCandidates)는 반영하지 않는다 — 그 개념은 쌍 호출로 이미 실린 것이라 수가 줄 뿐이다.
+ */
+export function freshCyclePlan(
+  createdAts: readonly Date[], now: Date, intervalDays: number,
+): { batches: number; rounds: number; capped: boolean } {
+  let left = [...createdAts].sort((a, b) => a.getTime() - b.getTime());
+  const batches = freshBatchesFor(left, now).batches;
+  let rounds = 0;
+  while (left.length > 0 && rounds < FRESH_CYCLE_MAX_ROUNDS) {
+    const at = new Date(now.getTime() + rounds * intervalDays * DAY_MS);
+    left = left.slice(freshBatchesFor(left, at).batches * CURATE_BATCH_MAX);
+    rounds++;
+  }
+  return { batches, rounds, capped: left.length > 0 };
+}
+
+/** fresh 백로그 개념들의 생성 시각 — 한 칸짜리 읽기 한 번(운영 화면의 "한 바퀴" 줄 재료 — freshCyclePlan). */
+export async function loadFreshCreatedAts(db: Db): Promise<Date[]> {
+  const rows = await db.select({ at: methods.createdAt }).from(methods)
+    .where(and(eq(methods.status, "active"), isNull(methods.curatedAt)));
+  return rows.map((r) => r.at);
+}
+
 /** 아직 한 번도 카드에 안 실린 활성 개념 수(fresh 백로그) — 회차 요약의 "안 본 개념 남음" 재료(src/curate/run.ts). */
 export async function countFreshBacklog(db: Db): Promise<number> {
   const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(methods)

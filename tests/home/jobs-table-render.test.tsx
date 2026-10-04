@@ -188,6 +188,15 @@ describe("JobRow", () => {
     expect(renderRow(rowOf("note"))).not.toContain("범위");
   });
 
+  it("소요 줄 — pace가 있는 잡만, 범위 줄과 같은 자리·같은 모양(dt·dd 한 줄) · 없으면 줄 자체가 없다", () => {
+    const curate = renderRow(rowOf("curate", { pace: { kind: "curate", fresh: 269, batches: 2, batchSize: 30, rounds: 5, days: 35, more: false } }));
+    expect(curate).toContain("<dt style=\"color:var(--muted)\">소요</dt>");
+    expect(curate).toMatch(/data-pace="curate" style="margin:0">안 본 개념 269종 · 이번 회차 2장\(30종씩\) · 지금 주기로 약 5회차\(약 35일\)에 한 바퀴</);
+    const note = renderRow(rowOf("note", { pace: { kind: "rate", backlog: 12, unit: "논문", perHour: 5, hours: 3, windowHours: null, days: null, atLeast: false } }));
+    expect(note).toMatch(/data-pace="rate" style="margin:0">백로그 논문 12 · 시간당 최대 5 → 약 3시간</);
+    expect(renderRow(rowOf("note"))).not.toContain("소요");
+  });
+
   it("최근 회차는 5개까지", () => {
     const html = renderRow(rowOf("note"), Array.from({ length: 7 }, (_, i) => run(i + 1, "note")));
     expect(html.match(/data-run="/g) ?? []).toHaveLength(5);
