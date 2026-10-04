@@ -1,7 +1,7 @@
 /**
  * 출처 확정 흐름 로더(src/inbox/load-venue.ts) — 스펙 §2 venue 행 · §0 H6.
  *   ① 기본(unlinked) = 대기 수(loadInboxCounts.venue)와 같은 집합, 제안(일치 종류) 첨부
- *   ② scope=arxiv = 게재처가 없는 논문(선택 목록 — 제안 없음), arxivCount는 범위와 무관하게 그 수
+ *   ② scope=arxiv = 출처가 없는 논문(선택 목록 — 제안 없음), arxivCount는 범위와 무관하게 그 수
  *   ③ 카드마다 정본 출처 전체 목록(사전순) ④ ?scope= 해석 · 선택 목록 문구 한 벌(venueOptionalLabel)
  */
 import { describe, it, expect } from "vitest";
@@ -41,7 +41,7 @@ describe("loadVenueDeck", () => {
     expect(arxivCount).toBe(2);
   });
 
-  it("scope=arxiv = 게재처가 없는 논문(제안 없음), 카드마다 출처 전체 목록(사전순)", async () => {
+  it("scope=arxiv = 출처가 없는 논문(제안 없음), 카드마다 출처 전체 목록(사전순)", async () => {
     const { db } = await seed();
     const { items, arxivCount } = await loadVenueDeck(db, "arxiv");
     expect(items.map((i) => i.title)).toEqual(["arXiv 전용", "문자열 없음"]);
@@ -57,7 +57,7 @@ describe("loadVenueDeck", () => {
     expect(VENUE_ARXIV_HREF).toBe("/inbox?stream=venue&scope=arxiv");
   });
   it("선택 목록 문구는 한 벌 — 대기 목록 아래 링크 줄과 scope=arxiv 머리 줄이 같은 함수를 쓴다", () => {
-    expect(venueOptionalLabel(35)).toBe("게재처가 없는 논문 35편 — 원하면 지정");
+    expect(venueOptionalLabel(35)).toBe("출처가 없는 논문 35편 — 원하면 지정"); // 용어 "출처" 한 낱말(감사 B5 A98)
     const page = fs.readFileSync(path.join(process.cwd(), "src/app/inbox/page.tsx"), "utf8");
     expect(page.match(/venueOptionalLabel\(deck\.arxivCount\)/g)).toHaveLength(2);
     expect(page).not.toContain("arXiv 논문 {deck.arxivCount}");

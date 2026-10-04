@@ -54,8 +54,13 @@ describe("confirmStepKey — 출처 확정 카드 확인 단계 연도 입력(�
     expect(confirmStepKey("Enter", true)).toBeNull();
     expect(confirmStepKey("2", false)).toBeNull();
   });
-  it("확인 단계 입력이 이 판정을 onKeyDown으로 쓴다(무대 키는 입력 포커스를 무시하므로)", () => {
+  it("자동 반복은 무시 — Enter를 누르고 있어도 연도 없이 확정되지 않는다(최종 리뷰 F2)", () => {
+    expect(confirmStepKey("Enter", false, true)).toBeNull();
+    expect(confirmStepKey("Escape", false, true)).toBeNull();
+    expect(confirmStepKey("Enter", false, false)).toBe("confirm");
+  });
+  it("확인 단계 입력이 이 판정을 onKeyDown으로 쓴다(무대 키는 입력 포커스를 무시하므로) — 반복 표지까지 넘긴다", () => {
     expect(fs.readFileSync(path.join(process.cwd(), "src/app/inbox/venue-card.tsx"), "utf8"))
-      .toContain("confirmStepKey(e.key, e.nativeEvent.isComposing)");
+      .toContain("confirmStepKey(e.key, e.nativeEvent.isComposing, e.repeat)");
   });
 });

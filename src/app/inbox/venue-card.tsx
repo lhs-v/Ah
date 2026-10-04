@@ -66,7 +66,7 @@ function ConfirmStep({ it, pending, onConfirm, onCancel }: {
           style={field}
           autoFocus
           onKeyDown={(e) => {
-            const k = confirmStepKey(e.key, e.nativeEvent.isComposing);
+            const k = confirmStepKey(e.key, e.nativeEvent.isComposing, e.repeat); // 자동 반복은 무시(누르고 있는 Enter로 확정 안 됨)
             if (!k) return;
             e.preventDefault();
             if (k === "confirm") onConfirm(y);
