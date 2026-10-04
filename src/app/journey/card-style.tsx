@@ -4,13 +4,13 @@
 // 카드 2종(repair·meta)·목록 행·논문 페이지 collapsed가 같은 문법을 쓰게 하는 한 곳.
 import type { CSSProperties, ReactNode } from "react";
 
-export function Card({ children, emphasis = false }: { children: ReactNode; emphasis?: boolean }) {
+export function Card({ children }: { children: ReactNode }) {
   return (
     <article
       style={{
         border: "1px solid var(--border)",
         borderRadius: 8,
-        padding: emphasis ? "1rem 1.1rem" : "0.7rem 0.8rem",
+        padding: "0.7rem 0.8rem",
         marginBottom: 8,
         background: "var(--surface)",
       }}

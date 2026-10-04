@@ -3,7 +3,6 @@
 // 복구 카드(스펙 §4.A) — 구 app/inbox/inbox-client.tsx의 ④ 재개 대기 행을 그대로 옮긴 것.
 // API 무변: arXiv 재해소는 POST /api/papers/[id]/retry, PDF 첨부는 POST /api/papers/[id]/attach.
 import { useState } from "react";
-import type { RefObject } from "react";
 import { btn, chip, inputStyle } from "./card-style";
 import type { JourneyCardData } from "@/journey/card-data";
 import { ingestStepLabel } from "@/ingest/step-labels";
@@ -40,12 +39,10 @@ export function RepairEvidence({ paper }: { paper: RepairData["paper"] }) {
 }
 
 export default function RepairCard({
-  data, onDone, primaryActionRef,
+  data, onDone,
 }: {
   data: RepairData;
   onDone?: (paperId: string) => void;
-  /** 한 편 모드 Enter가 누를 기본 버튼 — 여기서는 [재해소]다(본문이 없으면 그 버튼 자체가 없다). */
-  primaryActionRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const paper = data.paper;
   const [arxivId, setArxivId] = useState("");
@@ -93,7 +90,7 @@ export default function RepairCard({
               aria-label="arXiv ID 수동 입력"
               style={{ ...inputStyle, minWidth: 170 }}
             />
-            <button ref={primaryActionRef} onClick={retry} disabled={busy} style={btn("approve")}>
+            <button onClick={retry} disabled={busy} style={btn("approve")}>
               {arxivId.trim() ? "arXiv로 재해소" : "제목 재검색"}
             </button>
           </>

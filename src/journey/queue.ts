@@ -1,11 +1,12 @@
 /**
  * 여정 큐 로더(스펙 §6.1) — "아직 안 끝난 논문 목록"의 단일 원천.
  *
- * 비용 설계: papers 투영 1방(+노트 left join). 논문마다 카드를 읽지
- * 않는다(카드 데이터는 화면이 펼친 한 편만 loadJourneyCardData로 읽는다 — §6.1 D-T4-4).
+ * 비용 설계: papers 투영 1방(+노트 left join). 논문마다 카드를 읽지 않는다(카드 데이터는 화면이 필요한 만큼만 —
+ * Home·논문 페이지는 한 편, 인박스 수집 복구 흐름은 앞 N편을 묶어 loadJourneyCardsData로).
  * 단계 규칙·노트 대기 술어는 여기 적지 않는다 — getJourneyStage·isAwaitingNotes(T1) 한 원천.
  *
- * 소비처: /inbox(목록) · nav 뱃지·홈 판단 대기·/status(loadInboxCounts의 repair 흐름) · Home 정리 블록(T5). 홈 요청에서는 cache()로 한 번.
+ * 소비처: /inbox 수집 복구 흐름(src/inbox/load-repair.ts) · nav 뱃지·홈 판단 대기·/status(loadInboxCounts의 repair 흐름) ·
+ * Home 정리 블록(T5). 한 요청에서는 cache()로 한 번.
  */
 import { cache } from "react";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";

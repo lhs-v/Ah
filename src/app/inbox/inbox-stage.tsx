@@ -139,7 +139,7 @@ export default function InboxStage({ stream, from, mode, items, children, above,
     return true;
   };
 
-  // 키 — 리스너는 한 번만 붙고 최신 값은 ref로 읽는다(useDeckKeys와 같은 규율, M-7).
+  // 키 — 리스너는 한 번만 붙고 최신 값은 ref로 읽는다(M-7 — 렌더마다 떼였다 붙지 않게).
   const latest = useRef({ run, mode });
   useEffect(() => { latest.current = { run, mode }; });
   useEffect(() => {

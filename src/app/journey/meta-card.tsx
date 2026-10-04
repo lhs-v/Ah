@@ -4,7 +4,6 @@
 //   [맞음]      → POST /api/papers/[id]/meta-confirm
 //   [다른 논문] → POST /api/papers/[id]/retry { arxivId, override: true }(힌트를 먼저 시도하는 경로)
 import { useState } from "react";
-import type { RefObject } from "react";
 import { btn, errLine, inputStyle } from "./card-style";
 import type { JourneyCardData } from "@/journey/card-data";
 import { apiCall, serverError } from "@/app/api-call";
@@ -41,12 +40,10 @@ export function MetaEvidence({ paper: p }: { paper: MetaData["paper"] }) {
 }
 
 export default function MetaCard({
-  data, onDone, primaryActionRef,
+  data, onDone,
 }: {
   data: MetaData;
   onDone?: (paperId: string) => void;
-  /** 한 편 모드 Enter가 누를 기본 버튼 — 여기서는 [맞음]이다. */
-  primaryActionRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const p = data.paper;
   const [arxivId, setArxivId] = useState(p.arxivId ?? "");
@@ -78,7 +75,7 @@ export default function MetaCard({
     <div>
       <MetaEvidence paper={p} />
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
-        <button ref={primaryActionRef} onClick={() => post(`/api/papers/${p.id}/meta-confirm`, {})} disabled={busy} style={btn("approve")}>
+        <button onClick={() => post(`/api/papers/${p.id}/meta-confirm`, {})} disabled={busy} style={btn("approve")}>
           맞음
         </button>
         <input

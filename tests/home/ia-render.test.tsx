@@ -32,9 +32,9 @@ describe("렌즈 탭 6칸", () => {
   });
 });
 
+// 옛 운영 덱(/venues/confirm·/inbox 여정 큐)은 2026-10-04 인박스 무대로 대체됐다 — 인박스의 복귀처는 ?from 또는 홈(page.tsx).
 describe("운영 덱 되돌아가기 기본 목적지 = /status(A93)", () => {
   it.each([
-    ["inbox/journey-queue-client.tsx", 'backTarget(from, "/status")'],
     ["gaps/page.tsx", 'backTarget(from, "/status")'],
   ])("%s", (file, needle) => {
     expect(read(file)).toContain(needle);

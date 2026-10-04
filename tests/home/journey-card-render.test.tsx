@@ -2,7 +2,7 @@
  * JourneyCard 정적 렌더(entity-feed-render.test.tsx 기법 — renderToStaticMarkup + AppRouterContext 스텁).
  * 잡는 계약:
  *   ① 단계 2종이 각자 카드를 그린다(라우팅 표가 죽으면 빈 카드가 조용히 뜬다)
- *   ② variant 3종 — collapsed는 제목 줄 + 펼치기만, focus는 큰 카드, inline은 펼친 카드
+ *   ② variant 2종 — collapsed는 제목 줄 + 펼치기만, inline은 펼친 카드(구 focus는 인박스 무대가 대신 — 2026-10-04)
  * 상호작용(클릭) 자체는 node 환경이라 재현하지 않는다.
  */
 import { describe, it, expect } from "vitest";
@@ -14,7 +14,7 @@ import type { JourneyCardData } from "@/journey/card-data";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 
-const render = (data: JourneyCardData, variant: "inline" | "focus" | "collapsed") =>
+const render = (data: JourneyCardData, variant: "inline" | "collapsed") =>
   renderToStaticMarkup(
     <AppRouterContext.Provider value={routerStub}>
       <JourneyCard data={data} variant={variant} from="/inbox" />
@@ -79,7 +79,7 @@ describe("JourneyCard — 단계 2종", () => {
   //  바꾸기·빼기 손잡이는 논문 페이지 칩 옆이다.)
 });
 
-describe("JourneyCard — variant 3종", () => {
+describe("JourneyCard — variant 2종", () => {
   it("collapsed는 제목 줄과 펼치기만이다(본문 손잡이 없음)", () => {
     const html = render(meta, "collapsed");
     expect(html).toContain("Attention Is All You Need");
@@ -87,11 +87,15 @@ describe("JourneyCard — variant 3종", () => {
     expect(html).not.toContain("맞음");
   });
 
-  it("focus는 큰 카드로 본문을 편다(collapsed와 다른 화면)", () => {
-    const html = render(meta, "focus");
-    expect(html).toContain("Attention Is All You Need"); // focus도 제목 머리줄
+  it("inline은 제목 머리줄과 본문 손잡이를 편다(collapsed와 다른 화면)", () => {
+    const html = render(meta, "inline");
+    expect(html).toContain("Attention Is All You Need");
     expect(html).toContain("맞음");
     expect(html).not.toContain("펼치기");
+  });
+
+  it("collapsed의 인박스 링크는 그 논문을 가리킨다(인박스가 그 카드를 맨 앞에 세운다)", () => {
+    expect(render(meta, "collapsed")).toContain('href="/inbox?paper=p2&amp;from=%2Finbox"');
   });
 
   it("done 단계는 아무것도 그리지 않는다(큐에서 사라진 논문)", () => {
