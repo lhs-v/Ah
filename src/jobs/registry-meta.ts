@@ -29,7 +29,7 @@ export type JobMeta = {
   /** 조용한 시간 창을 지키는가(즉시 잡·수확은 false). */
   usesWindow: boolean;
   /** 웹 표의 backlog 칸이 이 잡의 `hasWork(webCtx)`를 불러도 될 만큼 싼가(판정 R40). 즉시·검증 잡과 spotlight(존재 질의
-   *  여섯 줄)만 true — 나머지(enrich·curate·수확)는 전수 스캔·외부 호출이 껴 있어 화면 요청마다 돌리면 비싸다.
+   *  일곱 줄)만 true — 나머지(enrich·curate·수확)는 전수 스캔·외부 호출이 껴 있어 화면 요청마다 돌리면 비싸다.
    *  false인 잡은 T7이 backlog 칸을 "—"로 그린다. true인 잡은 데몬도 판정마다 캐시 없이 다시 센다(state.ts). */
   cheapBacklog: boolean;
   /** 요약 문장의 단위(summarizeRun — T7). */
@@ -202,15 +202,15 @@ export const JOB_META: Record<JobId, JobMeta> = {
     // 7 → 14(10-03): 새 논문의 쌍은 인입 graph 단계가 즉시 계산해 주기가 신선도를 정하지 않는다 — 남은 몫은 재수확·규칙 변경 반영.
     defaults: { enabled: true, intervalDays: 14 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
   },
-  // 출처: src/spotlight/run.ts 머리주석(collect → filter → score → store · 수집기 격리) · spotlightHasWork(원천 여섯 · 24시간 —
+  // 출처: src/spotlight/run.ts 머리주석(collect → filter → score → store · 수집기 격리) · spotlightHasWork(원천 일곱 · 24시간 —
   //       새 개념·인용 재구축·메모·하이라이트·방문은 탐침 밖이라 24시간 쪽) ·
   //       src/jobs/runners/spotlight.ts(batch 모드의 회차 잡 · 수집기 전부 실패 = failed → 회차 잡 백오프 jobBackoffUntil)
   spotlight: {
     id: "spotlight", group: "harvest", mode: "batch", label: "스포트라이트", unit: "회차",
     describe: {
-      what: "개념 원장·절 이력·저자와 기관 원장·변경 소식과 서재 재료에서 홈 스포트라이트 후보 카드를 종류별 수집기로 다시 모아, 거르고 기본 점수를 매겨 카드 표에 넣고 이번에 안 나온 카드는 닫는다. LLM·외부 호출은 없다.",
+      what: "개념 원장·절 이력·저자와 기관 원장·변경 소식·LLM 인용 판정과 서재 재료에서 홈 스포트라이트 후보 카드를 종류별 수집기로 다시 모아, 거르고 기본 점수를 매겨 카드 표에 넣고 이번에 안 나온 카드는 닫는다. LLM·외부 호출은 없다.",
       when: `마지막 성공 회차가 시작된 뒤 원천 표에 카드를 바꿀 새 행이 생겼거나 24시간이 지났을 때, 조용한 시간과 무관하게 시간당 상한까지. ${HARVEST_RETRY}`,
-      why: "홈은 요청마다 무거운 계산을 하지 않고 카드 표만 읽는다. 개념 원장·정의 절 이력·저자와 기관 원장·변경 소식에 새 행이 생기거나 주간 저자 수확이 돌면 다음 판정에 돌고, 새 개념·인용 재구축·메모·하이라이트·방문처럼 그 밖에서 바뀌는 재료는 최대 24시간 뒤에 반영된다. 수집기 하나가 실패해도 그 종류만 건너뛴다.",
+      why: "홈은 요청마다 무거운 계산을 하지 않고 카드 표만 읽는다. 개념 원장·정의 절 이력·저자와 기관 원장·변경 소식에 새 행이 생기거나 LLM이 인용을 판정하거나 주간 저자 수확이 돌면 다음 판정에 돌고, 새 개념·인용 재구축·메모·하이라이트·방문처럼 그 밖에서 바뀌는 재료는 최대 24시간 뒤에 반영된다. 수집기 하나가 실패해도 그 종류만 건너뛴다.",
     },
     defaults: { enabled: true, perHour: 12 }, usesProvider: false, usesWindow: false, cheapBacklog: true,
   },

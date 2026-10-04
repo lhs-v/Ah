@@ -22,8 +22,10 @@
 import { and, desc, eq, gt, inArray, isNotNull, ne, notInArray, or } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import {
-  authorIdentityRevisions, authors, entityRevisions, highlights, institutionAliasRevisions, jobRuns, methodRevisions, paperEvents, papers,
+  authorIdentityRevisions, authors, citations, entityRevisions, highlights, institutionAliasRevisions, jobRuns, methodRevisions, paperEvents,
+  papers,
 } from "@/db/schema";
+import { CITATION_LLM_DECIDED } from "@/citations/awaiting";
 import { COLLECTORS } from "@/spotlight/collectors";
 import { buildCollectCtx, type CollectCtx, type Collector } from "@/spotlight/collectors/ctx";
 import { definitionRevisionRows } from "@/spotlight/collectors/library";
@@ -38,7 +40,7 @@ export type SpotlightRunSummary = {
   collected: number; kept: number; inserted: number; updated: number; expired: number; failedCollectors: string[];
 };
 
-/** 새 행이 없어도 이만큼 지나면 다시 돈다 — 발견 갈래(서재 재료로 계산)·내 기록(방문·메모)은 원천 표 여섯 밖에서 바뀐다. */
+/** 새 행이 없어도 이만큼 지나면 다시 돈다 — 발견 갈래(서재 재료로 계산)·내 기록(방문·메모)은 원천 표 일곱 밖에서 바뀐다. */
 export const SPOTLIGHT_STALE_MS = 24 * 60 * 60_000;
 /** 닫힌(expired) 카드를 남겨 두는 날수 — 그 안에 같은 키가 다시 나오면 노출 기록을 이어 되살리고(store 불변식 ③), 넘으면
  *  회차 끝에 지운다(purgeExpired). 가장 긴 반감기(5일)의 만료 문턱(×5.6 ≈ 28일)보다 길게 — 감쇠로 닫힌 카드가 다시 나올 창. */
@@ -126,19 +128,21 @@ export async function runSpotlight(
 }
 
 /**
- * 돌 일이 있나 — 성공 회차가 없다 ∨ 마지막 성공 회차 **시작**에서 24시간이 지났다 ∨ 그 시작 뒤 원천 표 여섯에
+ * 돌 일이 있나 — 성공 회차가 없다 ∨ 마지막 성공 회차 **시작**에서 24시간이 지났다 ∨ 그 시작 뒤 원천 표 일곱에
  * **카드를 바꿀 수 있는** 새 행이 있다(R34·R45 — 각 수집기가 카드로 읽는 행과 그 행을 되돌리는 행):
  *   method_revisions 전부 · entity_revisions 중 definition_change가 읽는 행 = 개념·태스크의 정의 절 update·user_edit
  *   (술어는 library.ts definitionRevisionRows 한 벌 — 사람이 그날 마지막으로 고치면 그날 카드가 빠진다, afterLastHuman) ·
  *   author_identity_revisions correct·revert · institution_alias_revisions 결정이 바뀐 행(승격·재지정 중 before ≠ after,
  *   첫 결정·같은 기관 재선택·건너뜀은 아니다)과 revert · paper_events 중 absorbed_duplicate(홈 흡수 알림 — 카드 아님) 밖 전부 ·
  *   authors 중 author_fetched_at이 그 뒤인 행(주간 authors 수확이 profile_snapshot을 바꿨다 — author_profile이 읽는다. 24시간을
- *   기다리지 않게. 행 단위 판정은 하지 않는다: 수확은 주 1회라 헛도는 회차가 드물다).
+ *   기다리지 않게. 행 단위 판정은 하지 않는다: 수확은 주 1회라 헛도는 회차가 드물다) ·
+ *   citations 중 decided_at이 그 뒤인 LLM 판정(CITATION_LLM_DECIDED — citation_verified가 읽는 술어. 사람의 되돌리기는 decided_at을
+ *   지워 흔적이 없으므로 24시간 쪽으로 반영된다).
  * no_change·verify·skip이나 정의가 아닌 절·저자/기관/벤치마크의 절 행에 반응하면 enrich·verify가 단위 하나를 끝낼
  * 때마다 시간당 상한까지 헛돌고, 이력 화면이 spotlight 행으로 덮인다.
  * 기준이 끝이 아니라 시작인 이유: 회차가 원천을 읽는 동안 들어온 행(created_at이 시작과 끝 사이)을 끝 기준으로 재면
  * 영영 놓친다. 셈은 표마다 `limit 1` 존재 질의라 싸다 — cheapBacklog 잡이라 데몬이 판정 조립마다(30초 안전망마다)
- * 부르고, 웹 잡 표(/status/jobs, 30초 새로고침)도 행마다 부른다. 그래서 탐침은 **직렬·단락**이다: 동시에 쏘면 연결 여섯을
+ * 부르고, 웹 잡 표(/status/jobs, 30초 새로고침)도 행마다 부른다. 그래서 탐침은 **직렬·단락**이다: 동시에 쏘면 연결 일곱을
  * 한꺼번에 잡아 웹 풀(max 8)을 먹는다(jobs/view.ts "병렬로 풀지 않는다"와 같은 규율) — 하나씩 묻고 참이 나오면 멈춘다.
  * 캐시하지 않는다(스펙 §2 "별도 신호 배선 없음").
  */
@@ -165,6 +169,9 @@ export async function spotlightHasWork(db: Db, now: Date): Promise<boolean> {
     () => db.select({ id: paperEvents.id }).from(paperEvents)
       .where(and(gt(paperEvents.createdAt, since), notInArray(paperEvents.kind, ["absorbed_duplicate"]))).limit(1),
     () => db.select({ id: authors.id }).from(authors).where(gt(authors.authorFetchedAt, since)).limit(1),
+    // LLM 인용 판정(citation_verified가 읽는 술어 한 벌 — CITATION_LLM_DECIDED). 되돌리기는 decided_at을 지워 흔적이 없다 — 24시간 쪽.
+    () => db.select({ id: citations.citedId }).from(citations)
+      .where(and(gt(citations.decidedAt, since), CITATION_LLM_DECIDED)).limit(1),
   ];
   for (const probe of probes) if ((await probe()).length > 0) return true;
   return false;

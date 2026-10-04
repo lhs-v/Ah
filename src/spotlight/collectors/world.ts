@@ -95,9 +95,13 @@ const paperEventsCollector: Collector = {
           magnitudeRaw: Math.log10(threshold), // 크기 = 문턱 자릿수
         });
       } else {
+        // 출처 지정의 원천(applyVenue 방출 detail.source) — LLM(verify.venue)이 지정했으면 근거 조각이 "LLM 확인"을 말하고(text.ts),
+        // 행위자도 llm이다(filters는 user만 뺀다 — 거르기는 그대로). 원천이 없는 행(rank_change·옛 소식)은 system.
+        const byLlm = r.kind === "venue_change" && d.source === "llm";
         out.push({
           ...base, key: paperEventCardKey("venue_rank", r.paperId, r.id), kind: "venue_rank",
-          payload: { title, line: eventLine(r.title), citedInLibrary },
+          ...(byLlm ? { actor: "llm" as const } : {}),
+          payload: { title, line: eventLine(r.title), citedInLibrary, ...(byLlm ? { byLlm: true as const } : {}) },
           magnitudeRaw: 1, // 크기 = 1.0 고정(스펙 §3 — 게재 확인·라벨 해제·순위 변동을 한 척도로 견주지 않는다)
         });
       }

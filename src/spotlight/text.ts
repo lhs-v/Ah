@@ -98,6 +98,20 @@ const BUILD: { [K in KindId]: Builder<K> } = {
   institution_change: (p) => plain(
     p.name, `${quote(p.fromName)}${p.fromOthers > 0 ? ` 외 ${num(p.fromOthers)}곳` : ""}에서 옮김`, `논문 ${num(p.papers)}편에 연결`,
   ),
+  // 하루치 LLM 인용 판정 — 대상은 목적지(인박스 `?stream=citation&scope=llm` 선택 목록 — 그 목록의 이름 "LLM이 확인한 인용 N건(최근 30일)",
+  // inbox/load-citation.ts citationLlmCountLabel과 같은 낱말). 변화 값은 판정 수와 그중 "아님"(인용 선이 끊긴 쌍)의 수 — 한쪽뿐이면 "모두".
+  // 근거는 그날 판정이 가장 많은 피인용 논문(+ 그 밖의 수) — 제목이 없으면 지어내지 않는다.
+  citation_verified: (p) => {
+    const total = p.confirmed + p.rejected;
+    const payload = p.rejected === 0 ? `${num(total)}건 모두 맞음`
+      : p.confirmed === 0 ? `${num(total)}건 모두 아님`
+      : `${num(total)}건(아님 ${num(p.rejected)}건)`;
+    const others = p.citedPapers - 1;
+    return plain(
+      "LLM이 확인한 인용", payload,
+      p.sampleTitle ? `${clip(p.sampleTitle, REASON_TITLE_MAX_CHARS)}${others > 0 ? ` 외 ${num(others)}편` : ""}의 피인용` : "",
+    );
+  },
 
   // ── 바깥 변화 — 대상은 논문·저자, 변화 값은 수치, 근거는 서재와의 연결(없으면 크기 — 그것도 없으면 빈 문자열)
   // 기간("N일 사이(MM-DD~MM-DD)", 같은 날이면 "당일(MM-DD)")을 앞에 — "+445"가 하루 사이인지 석 달 사이인지에 따라 뜻이 다르다. 기록이 없으면 붙이지 않는다.
@@ -118,7 +132,11 @@ const BUILD: { [K in KindId]: Builder<K> } = {
     const period = citationPeriod(p.fromAt, p.toAt);
     return plain(p.title, `피인용 ${num(p.threshold)} 돌파`, `${period ? `${periodSpan(period)} · ` : ""}지금 ${num(p.to)}회`);
   },
-  venue_rank: (p) => plain(p.title, p.line, p.citedInLibrary > 0 ? `서재 ${num(p.citedInLibrary)}편이 인용` : ""),
+  // 출처 지정의 원천이 LLM(verify.venue)이면 근거 앞에 "LLM 확인" — 종류(venue_rank)는 자동 표지가 없는 바깥 변화 갈래라, LLM이 서재의
+  // 사실을 바꾼 소식임을 이 한 낱말이 말한다(인박스 스펙 §7 — 출처의 알림은 이 카드가 맡는다).
+  venue_rank: (p) => plain(p.title, p.line, [
+    p.byLlm === true ? "LLM 확인" : "", p.citedInLibrary > 0 ? `서재 ${num(p.citedInLibrary)}편이 인용` : "",
+  ].filter((s) => s !== "").join(" · ")),
   author_profile: (p) => {
     const parts: string[] = [];
     if (p.hIndexDelta != null && p.hIndexDelta !== 0) parts.push(`h-index ${signed(p.hIndexDelta)}`);

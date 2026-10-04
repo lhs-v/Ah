@@ -55,6 +55,7 @@ describe("종류별 반감기·원복 주기(R4·R27)", () => {
   it("halfLifeOf — 종류 예외(null 포함)가 갈래 값보다 앞선다", () => {
     expect(Object.fromEntries(KIND_IDS.map((k) => [k, halfLifeOf(k)]))).toEqual({
       concept_merge: 5, concept_rename: 5, concept_new: 5, definition_change: 5, author_corrected: 5, institution_change: 5,
+      citation_verified: 5,
       citation_surge: 3, citation_milestone: 3, venue_rank: 3, author_profile: 3,
       gap: null, unopened_hub: null, author_move: null, anchor_bridge: null,
       why_note: null, highlight: null, // 갈래 mine(7)이 아니라 종류 예외 null — `??`였다면 7로 떨어진다
@@ -64,6 +65,7 @@ describe("종류별 반감기·원복 주기(R4·R27)", () => {
   it("seenRecoverDaysOf — 종류 예외 · 없으면 발견 갈래 14 · 그 밖 null", () => {
     expect(Object.fromEntries(KIND_IDS.map((k) => [k, seenRecoverDaysOf(k)]))).toEqual({
       concept_merge: null, concept_rename: null, concept_new: null, definition_change: null, author_corrected: null, institution_change: null,
+      citation_verified: null,
       citation_surge: null, citation_milestone: null, venue_rank: null, author_profile: null,
       gap: 14, unopened_hub: 14, author_move: 14, anchor_bridge: 14,
       why_note: 14, highlight: 7,

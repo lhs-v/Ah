@@ -12,9 +12,10 @@
 export const FAMILIES = ["library", "world", "discovery", "mine"] as const;
 export type Family = (typeof FAMILIES)[number];
 
-/** 1차 종류 16종(스펙 §3). 순서 = 표 순서(갈래별로 모여 있다). spotlight_cards.kind·spotlight_prefs.kind의 TS enum(DDL은 text). */
+/** 종류 17종(스펙 §3 — 1차 16종 + citation_verified, 2026-10-04 인박스 스펙 §7). 순서 = 표 순서(갈래별로 모여 있다 — 새 종류는
+ *  자기 갈래의 끝에). spotlight_cards.kind·spotlight_prefs.kind의 TS enum(DDL은 text — 종류를 더해도 마이그레이션 없음). */
 export const KIND_IDS = [
-  "concept_merge", "concept_rename", "concept_new", "definition_change", "author_corrected", "institution_change",
+  "concept_merge", "concept_rename", "concept_new", "definition_change", "author_corrected", "institution_change", "citation_verified",
   "citation_surge", "citation_milestone", "venue_rank", "author_profile",
   "gap", "unopened_hub", "author_move", "anchor_bridge",
   "why_note", "highlight",
@@ -52,6 +53,8 @@ export const KIND_META: Record<KindId, KindMeta> = {
   definition_change:  { id: "definition_change",  family: "library",   base: 0.4,  label: "정의가 크게 바뀜",  auto: true },
   author_corrected:   { id: "author_corrected",   family: "library",   base: 0.5,  label: "저자 신원 교정",    auto: true },
   institution_change: { id: "institution_change", family: "library",   base: 0.5,  label: "기관 재지정",        auto: true }, // 첫 결정(승격)은 카드가 아니다(R45)
+  // LLM 인용 검증(verify.citation)의 하루치 판정 — 기관 재지정·저자 교정과 같은 급(LLM이 서재의 사실을 바꿨다). 인박스 스펙 §7 알림 행.
+  citation_verified:  { id: "citation_verified",  family: "library",   base: 0.5,  label: "인용 자동 확인",    auto: true },
   citation_surge:     { id: "citation_surge",     family: "world",     base: 0.9,  label: "인용 급증",         auto: false },
   citation_milestone: { id: "citation_milestone", family: "world",     base: 0.8,  label: "기록 갱신",         auto: false },
   venue_rank:         { id: "venue_rank",         family: "world",     base: 0.6,  label: "출처·순위 변동",    auto: false },
@@ -76,7 +79,9 @@ export const FAMILY_LABEL: Record<Family, string> = {
   library: "서재가 바뀜", world: "바깥 변화", discovery: "서재 안 발견", mine: "내 기록",
 };
 
-/** 카드 대상 종류 — external = 서재 밖 논문(gap). spotlight_cards.subject_kind·entity_visits.entity_kind의 TS enum.
+/** 카드 대상 종류 — external = 상세 페이지가 없는 대상(subject_id null): 서재 밖 논문(gap) · 하루치 LLM 인용 판정(citation_verified —
+ *  대상이 논문 하나가 아니라 인박스 선택 목록이다). 덱은 id 대신 카드 키를 대상으로 본다(select.ts subjectOf), 방문은 세지 않는다.
+ *  spotlight_cards.subject_kind·entity_visits.entity_kind의 TS enum.
  *  benchmark는 방문 기록 전용이다(스펙 §7 — 벤치마크 상세도 방문 대상, R1). 수집기는 benchmark 대상 카드를 만들지 않는다. */
 export const SUBJECT_KINDS = ["paper", "method", "task", "author", "institution", "benchmark", "external"] as const;
 export type SubjectKind = (typeof SUBJECT_KINDS)[number];

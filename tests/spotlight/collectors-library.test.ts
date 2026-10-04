@@ -1,5 +1,5 @@
 /**
- * 수집기 — 서재가 바뀜 6종(스포트라이트 스펙 §3 library 6행) + 수집기 공용 헬퍼(ctx).
+ * 수집기 — 서재가 바뀜 7종(스포트라이트 스펙 §3 library 7행) + 수집기 공용 헬퍼(ctx).
  * 종류마다 PGlite에 최소 행을 심어 본다: 후보가 나온다 · 사람이 한 변경은 actor "user"로 실려 filterDrafts가 뺀다 ·
  * 되돌려진 변경은 나오지 않는다 · 일괄 적재분(처음 채움)은 나오지 않는다 · 흡수·폐기된 대상은 subjectAlive=false.
  * 수집기는 판단하지 않고 싣는다 — 빼는 것은 filters의 몫이다(스펙 §2 "순위와 보여도 되는가는 별개").
@@ -8,13 +8,14 @@ import { describe, it, expect } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
 import {
-  authorIdentityRevisions, authors, entityRevisions, institutionAliasRevisions, institutionAliases, institutions,
+  authorIdentityRevisions, authors, citations, entityRevisions, institutionAliasRevisions, institutionAliases, institutions,
   methodRevisions, methods, paperAuthors, paperInstitutions, paperMethods, papers, tasks,
 } from "@/db/schema";
+import { cmpStr } from "@/lib/cmp";
 import { loadPaperAnchors } from "@/anchors/load";
 import { DAY_MS, anchorKeyOf, buildCollectCtx, localDayKey, lookbackStart } from "@/spotlight/collectors/ctx";
 import {
-  COSMETIC_MERGE_DEMOTE, LIBRARY_COLLECTORS, authorCorrectionVerify, authorOverlap, changedRatio, institutionVerify, isCosmeticRename,
+  CITATION_VERIFIED_VERIFY, COSMETIC_MERGE_DEMOTE, LIBRARY_COLLECTORS, authorCorrectionVerify, authorOverlap, changedRatio, institutionVerify, isCosmeticRename,
 } from "@/spotlight/collectors/library";
 import { filterDrafts } from "@/spotlight/filters";
 import { KIND_IDS, KIND_META, type KindId } from "@/spotlight/kinds";
@@ -645,6 +646,68 @@ describe("institution_change — 결정이 바뀐 것만(R45: before_id 있음 �
   });
 });
 
+describe("citation_verified — LLM 인용 판정(CITATION_LLM_DECIDED) · 로컬 날짜 하루 = 한 장", () => {
+  async function pair(db: TestDb, citingId: string, citedId: string, over: Partial<typeof citations.$inferInsert>) {
+    await db.insert(citations).values({ citingId, citedId, origin: "local", status: "pending", ...over });
+  }
+  const llm = (status: "approved" | "rejected", decidedAt: Date) =>
+    ({ status, decidedAt, signals: { decidedBy: "llm", identityLlm: { verdict: status === "approved" ? "same" : "different" } } });
+
+  it("하루 한 장 — 확인·아님 수 · 시각 = 그날 마지막 판정 · 대표 제목 = 판정이 가장 많은 피인용 논문 · 목적지 = 선택 목록", async () => {
+    const db = await createTestDb();
+    const [a, b, c, x, y] = [await paper(db, "A"), await paper(db, "B"), await paper(db, "C"), await paper(db, "X"), await paper(db, "Y")];
+    await pair(db, a.id, x.id, llm("approved", sameDay(9)));
+    await pair(db, b.id, x.id, llm("rejected", sameDay(11)));
+    await pair(db, c.id, y.id, llm("approved", sameDay(10)));
+    await pair(db, a.id, y.id, llm("approved", sameDay(15, 2))); // 그제 — 다른 장
+    const ds = only(await collect(db), "citation_verified");
+    expect(ds.map((d) => d.key).sort()).toEqual([
+      `citation_verified:${localDayKey(sameDay(9))}`, `citation_verified:${localDayKey(sameDay(15, 2))}`,
+    ].sort());
+    const day = ds.find((d) => d.key === `citation_verified:${localDayKey(sameDay(9))}`)!;
+    expect(day).toMatchObject({
+      kind: "citation_verified", subjectKind: "external", subjectId: null,
+      payload: { confirmed: 2, rejected: 1, sampleTitle: "X", citedPapers: 2 },
+      href: "/inbox?stream=citation&scope=llm", occurredAt: sameDay(11), magnitudeRaw: 3,
+      verify: CITATION_VERIFIED_VERIFY, actor: "llm", subjectAlive: true,
+    });
+    expect(day.paperIds).toEqual([x.id, y.id].sort(cmpStr));
+    expect(day.anchorKey).toBe("residual"); // 벡터 없는 논문들 — 피인용 논문으로 anchorKeyOf
+    expect(filterDrafts(ds).kept).toHaveLength(2); // external·null 대상이어도 목적지 없음으로 빠지지 않는다
+  });
+
+  it("사람 판정·되돌린 판정(pending)·규칙 확정·창 밖은 빠진다 — LLM 판정이 없으면 카드 없음", async () => {
+    const db = await createTestDb();
+    const [a, b, c, d, x] = [await paper(db, "A"), await paper(db, "B"), await paper(db, "C"), await paper(db, "D"), await paper(db, "X")];
+    await pair(db, a.id, x.id, { status: "approved", decidedAt: ago(1), signals: {} }); // 사람 판정
+    // 되돌린 LLM 판정 — undo가 pending으로 돌리고 decidedBy를 지운다(decided_at null). 지워지지 않은 행이 있어도 status가 가른다.
+    await pair(db, b.id, x.id, { status: "pending", decidedAt: null, signals: { identityLlm: { verdict: "same", overruled: true } } });
+    await pair(db, c.id, x.id, { status: "pending", decidedAt: ago(1), signals: { decidedBy: "llm" } });
+    await pair(db, d.id, x.id, { status: "auto", signals: {} });
+    expect(only(await collect(db), "citation_verified")).toEqual([]);
+    await pair(db, d.id, a.id, llm("rejected", ago(OUTSIDE_WINDOW_DAYS))); // 창(≈28.2일) 밖
+    expect(only(await collect(db), "citation_verified")).toEqual([]);
+  });
+
+  it("대표 제목 — 동률은 제목 순 · 제목 없는 논문은 건너뛴다(전부 없으면 null)", async () => {
+    const db = await createTestDb();
+    const [a, b] = [await paper(db, "A"), await paper(db, "B")];
+    const [untitled] = await db.insert(papers).values({ title: null, createdAt: ago(30) }).returning();
+    const [beta, alpha] = [await paper(db, "Beta"), await paper(db, "Alpha")];
+    await pair(db, a.id, beta.id, llm("approved", sameDay(9)));
+    await pair(db, a.id, alpha.id, llm("approved", sameDay(10)));
+    await pair(db, a.id, untitled.id, llm("approved", sameDay(11)));
+    await pair(db, b.id, untitled.id, llm("rejected", sameDay(12)));
+    const [only1] = only(await collect(db), "citation_verified");
+    // 판정이 가장 많은 것은 제목 없는 논문(2) — 동률 후보가 그것뿐이라 대표 제목이 없다(다음 순위로 내려가지 않는다)
+    expect(only1.payload).toEqual({ confirmed: 3, rejected: 1, sampleTitle: null, citedPapers: 3 });
+    await pair(db, b.id, beta.id, llm("approved", sameDay(13)));
+    await pair(db, b.id, alpha.id, llm("approved", sameDay(14)));
+    const [again] = only(await collect(db), "citation_verified");
+    expect(again.payload).toMatchObject({ sampleTitle: "Alpha" }); // 셋이 2:2:2 — 제목 없는 것을 빼고 제목 순
+  });
+});
+
 describe("결정론 · 구성", () => {
   it("같은 시각의 행이 여럿이어도 같은 DB를 두 번 모으면 같은 키 · 같은 재료 · 같은 순서", async () => {
     const db = await createTestDb();
@@ -674,10 +737,10 @@ describe("결정론 · 구성", () => {
     expect(b).toEqual(a);
   });
 
-  it("LIBRARY_COLLECTORS의 kinds가 서재 갈래 6종을 정확히 한 번씩 덮는다", () => {
+  it("LIBRARY_COLLECTORS의 kinds가 서재 갈래 7종을 정확히 한 번씩 덮는다", () => {
     const covered = LIBRARY_COLLECTORS.flatMap((c) => c.kinds).sort();
     const library = KIND_IDS.filter((k) => KIND_META[k].family === "library").sort();
-    expect(library).toHaveLength(6);
+    expect(library).toHaveLength(7);
     expect(covered).toEqual(library);
   });
 });

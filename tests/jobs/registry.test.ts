@@ -5,7 +5,7 @@
  *   ③ VERIFIER_FACTORIES 이름 ↔ verify.* 잡 1:1(검증기를 꽂고 잡을 빠뜨리면 빨강)
  *   ④ 수확 6잡은 HARVEST_RUNNERS를, spotlight는 spotlightRunners를 그대로 싣는다
  *   ⑤ cheapBacklog 잡(웹 상태 표가 렌더마다 hasWork를 부르는 잡) = note·suggest·verify.*·spotlight — spotlight만 회차 잡이고
- *      그 hasWork는 존재 질의 여섯 줄이다. 비싼 hasWork(enrich 전수 스캔·authors 6표 로드)를 가진 잡이 여기 끼면 빨강.
+ *      그 hasWork는 존재 질의 일곱 줄이다. 비싼 hasWork(enrich 전수 스캔·authors 6표 로드)를 가진 잡이 여기 끼면 빨강.
  */
 import { describe, it, expect } from "vitest";
 import { JOB_IDS } from "@/jobs/ids";

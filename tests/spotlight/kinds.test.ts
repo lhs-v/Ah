@@ -1,5 +1,5 @@
 /**
- * 스포트라이트 종류 정본(스펙 §2·§3) — 16종·4갈래의 값과 순수성.
+ * 스포트라이트 종류 정본(스펙 §2·§3) — 17종·4갈래의 값과 순수성(17번째 citation_verified — 2026-10-04 인박스 스펙 §7).
  *
  * 값을 리터럴로 다시 적는 이유: 기본값·반감기는 스펙 §3 표가 정본이다. kinds.ts 한 줄이 바뀌면 덱의 균형이 바뀌므로
  * 바꾸려면 이 표도 같이 고쳐야 한다(의도한 변경만 통과한다).
@@ -15,11 +15,12 @@ import {
 } from "@/spotlight/kinds";
 
 describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
-  it("16종 · 기본값 = 스펙 §3 표 · KIND_META 키 = KIND_IDS", () => {
-    expect(KIND_IDS).toHaveLength(16);
-    expect(new Set(KIND_IDS).size).toBe(16);
+  it("17종 · 기본값 = 스펙 §3 표 · KIND_META 키 = KIND_IDS", () => {
+    expect(KIND_IDS).toHaveLength(17);
+    expect(new Set(KIND_IDS).size).toBe(17);
     expect(Object.fromEntries(KIND_IDS.map((k) => [k, KIND_META[k].base]))).toEqual({
       concept_merge: 1.0, concept_rename: 0.7, concept_new: 0.6, definition_change: 0.4, author_corrected: 0.5, institution_change: 0.5,
+      citation_verified: 0.5,
       citation_surge: 0.9, citation_milestone: 0.8, venue_rank: 0.6, author_profile: 0.5,
       gap: 0.6, unopened_hub: 0.45, author_move: 0.4, anchor_bridge: 0.4,
       why_note: 0.7, highlight: 0.7,
@@ -28,15 +29,15 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
     for (const k of KIND_IDS) expect(KIND_META[k].id).toBe(k);
   });
 
-  it("갈래 — KIND_IDS 순서대로 library 6 · world 4 · discovery 4 · mine 2", () => {
+  it("갈래 — KIND_IDS 순서대로 library 7 · world 4 · discovery 4 · mine 2", () => {
     expect(KIND_IDS.map((k) => KIND_META[k].family)).toEqual([
-      ...Array(6).fill("library"), ...Array(4).fill("world"), ...Array(4).fill("discovery"), ...Array(2).fill("mine"),
+      ...Array(7).fill("library"), ...Array(4).fill("world"), ...Array(4).fill("discovery"), ...Array(2).fill("mine"),
     ]);
   });
 
-  it("자동 표지 — 서재가 바뀜 6종만(LLM·큐레이터가 한 변경, 스펙 §5 요소 5)", () => {
+  it("자동 표지 — 서재가 바뀜 7종만(LLM·큐레이터가 한 변경, 스펙 §5 요소 5)", () => {
     expect(KIND_IDS.filter((k) => KIND_META[k].auto)).toEqual([
-      "concept_merge", "concept_rename", "concept_new", "definition_change", "author_corrected", "institution_change",
+      "concept_merge", "concept_rename", "concept_new", "definition_change", "author_corrected", "institution_change", "citation_verified",
     ]);
   });
 
@@ -44,11 +45,12 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
     expect(Object.fromEntries(KIND_IDS.map((k) => [k, KIND_META[k].label]))).toEqual({
       concept_merge: "개념 병합", concept_rename: "개념 개명", concept_new: "뒤늦게 생긴 개념", definition_change: "정의가 크게 바뀜",
       author_corrected: "저자 신원 교정", institution_change: "기관 재지정", // 승격(첫 결정) 카드는 없다(R45)
+      citation_verified: "인용 자동 확인",
       citation_surge: "인용 급증", citation_milestone: "기록 갱신", venue_rank: "출처·순위 변동", author_profile: "저자 프로필 변화",
       gap: "수집 후보", unopened_hub: "서재의 중심 논문", author_move: "기관을 옮긴 저자", anchor_bridge: "두 앵커에 걸침",
       why_note: "왜 보나 메모", highlight: "하이라이트 회수",
     });
-    expect(new Set(KIND_IDS.map((k) => KIND_META[k].label)).size).toBe(16);
+    expect(new Set(KIND_IDS.map((k) => KIND_META[k].label)).size).toBe(17);
   });
 
   it("갈래 표 — 반감기(일)·글리프·낱말", () => {
@@ -62,7 +64,7 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
     // 갈래 값(mine 7일)이 아니라 null — 내 기록은 늙지 않고, 수집기가 더 내지 않으면 expireMissing이 닫는다.
     expect(KIND_META.why_note).toMatchObject({ halfLifeDays: null, seenRecoverDays: 14 });
     expect(KIND_META.highlight).toMatchObject({ halfLifeDays: null, seenRecoverDays: 7 });
-    // 나머지 14종은 선택 칸이 없다(undefined = 갈래 규칙을 따른다). null과 undefined를 섞지 않는다(R27 — `??` 금지의 근거).
+    // 나머지 15종은 선택 칸이 없다(undefined = 갈래 규칙을 따른다). null과 undefined를 섞지 않는다(R27 — `??` 금지의 근거).
     for (const k of KIND_IDS.filter((k) => k !== "why_note" && k !== "highlight")) {
       expect(KIND_META[k].halfLifeDays).toBeUndefined();
       expect(KIND_META[k].seenRecoverDays).toBeUndefined();

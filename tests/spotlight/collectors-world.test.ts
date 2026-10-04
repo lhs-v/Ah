@@ -126,6 +126,29 @@ describe("paper_events — citation_surge · citation_milestone · venue_rank", 
     expect(ds.map((d) => (d.payload as { fromAt: string | null }).fromAt)).toEqual([null, null]);
   });
 
+  it("출처 지정의 원천이 LLM(detail.source='llm')이면 byLlm·actor llm — 그 밖 원천·원천 없는 행은 키 없음·system", async () => {
+    const db = await createTestDb();
+    const p = await paper(db, "P");
+    const [llm] = await db.insert(paperEvents).values({
+      paperId: p.id, kind: "venue_change", title: "P — ICML 2023 게재 확인", detail: { source: "llm", toVenueId: "v" }, createdAt: ago(1),
+    }).returning();
+    const [s2] = await db.insert(paperEvents).values({
+      paperId: p.id, kind: "venue_change", title: "P — NeurIPS 2022 게재 확인", detail: { source: "s2" }, createdAt: ago(2),
+    }).returning();
+    const [rank] = await db.insert(paperEvents).values({
+      paperId: p.id, kind: "rank_change", title: "P — X #2→#1", detail: { source: "llm" }, createdAt: ago(3), // 순위 소식은 원천을 읽지 않는다
+    }).returning();
+    const byKey = new Map((await collect(db)).map((d) => [d.key, d]));
+    expect(byKey.get(`venue_rank:${p.id}:${llm.id}`)).toMatchObject({
+      actor: "llm", payload: { title: "P", line: "ICML 2023 게재 확인", citedInLibrary: 0, byLlm: true },
+    });
+    for (const id of [s2.id, rank.id]) {
+      const d = byKey.get(`venue_rank:${p.id}:${id}`)!;
+      expect(d.actor).toBe("system");
+      expect(d.payload).not.toHaveProperty("byLlm");
+    }
+  });
+
   it("같은 DB면 같은 순서로 낸다(결정론)", async () => {
     const db = await createTestDb();
     const p = await paper(db, "P");

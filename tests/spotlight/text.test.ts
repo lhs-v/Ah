@@ -1,5 +1,5 @@
 /**
- * 카드 재료 → 화면 문장(스펙 §5 요소 6 대상 · 7 변화 값 · 8 근거 조각) — 16종 전부의 견본을 못박는다.
+ * 카드 재료 → 화면 문장(스펙 §5 요소 6 대상 · 7 변화 값 · 8 근거 조각) — 17종 전부의 견본을 못박는다.
  * 규칙: 숫자는 en-US 천 단위 쉼표 · 증감은 부호 포함("+445")·색 톤 · 변화는 "이전 → 이후" · 인용(메모·하이라이트)은
  * 굽은 따옴표, 60자 넘으면 말줄임 · 근거 조각 안의 논문 제목은 40자에서 말줄임 · 날짜는 연도 포함(YYYY-MM-DD) ·
  * 근거 조각은 "왜 눈여겨볼 만한가"의 단서이고 종류 낱말을 되풀이하지 않는다 — 단서가 없으면 빈 문자열(R40·R41).
@@ -42,6 +42,8 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
     want: S("Naman Goyal", "서재 8편 다시 연결", "겹친 논문 3/4편으로 확인") },
   { kind: "institution_change", payload: { name: "Google DeepMind", fromName: "DeepMind", fromOthers: 0, papers: 6 },
     want: S("Google DeepMind", "“DeepMind”에서 옮김", "논문 6편에 연결") },
+  { kind: "citation_verified", payload: { confirmed: 5, rejected: 2, sampleTitle: GPT3, citedPapers: 4 },
+    want: S("LLM이 확인한 인용", "7건(아님 2건)", `${GPT3} 외 3편의 피인용`) },
   // 기간(fromAt~toAt)은 아래 "기간" 묶음이 본다 — 견본은 기록이 없는 옛 이벤트 꼴(fromAt null)
   { kind: "citation_surge", payload: { title: PPO, from: 31090, to: 31535, citedInLibrary: 7, ...NO_PERIOD },
     want: S(PPO, "31,090 → 31,535", "서재 7편이 인용", { text: "+445", tone: "up" }) },
@@ -69,8 +71,11 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
     want: S("Attention Is All You Need", "“Self-attention could yield more interpretable models.”", "2026-09-21에 밑줄") },
 ];
 
-describe("cardText — 16종 견본", () => {
-  it("견본이 16종 전부를 KIND_IDS 순서로 한 번씩 덮는다", () => {
+/** 종류의 견본 재료 — 번호(SAMPLES[i])로 집으면 종류를 더할 때마다 다른 견본을 가리킨다. */
+const sampleOf = (kind: KindId): CardPayload => SAMPLES.find((s) => s.kind === kind)!.payload;
+
+describe("cardText — 17종 견본", () => {
+  it("견본이 17종 전부를 KIND_IDS 순서로 한 번씩 덮는다", () => {
     expect(SAMPLES.map((s) => s.kind)).toEqual([...KIND_IDS]);
   });
   for (const s of SAMPLES) {
@@ -95,7 +100,7 @@ describe("cardText — 경계", () => {
     expect(t("citation_surge", surge({ from: 0, to: 20, citedInLibrary: 0 })).reason).toBe("");
   });
 
-  it("근거 조각은 종류 낱말(KIND_META.label)을 되풀이하지 않는다 — 16종 견본 전부", () => {
+  it("근거 조각은 종류 낱말(KIND_META.label)을 되풀이하지 않는다 — 17종 견본 전부", () => {
     for (const s of SAMPLES) expect(s.want.reason.includes(KIND_META[s.kind].label)).toBe(false);
   });
 
@@ -162,6 +167,22 @@ describe("cardText — 경계", () => {
   it("venue_rank — 서재 인용 0이면 빈 근거", () => {
     expect(t("venue_rank", { title: "V", line: "#3 → #1", citedInLibrary: 1500 }).reason).toBe("서재 1,500편이 인용");
     expect(t("venue_rank", { title: "V", line: "#3 → #1", citedInLibrary: 0 }).reason).toBe("");
+  });
+
+  it("venue_rank — 원천이 LLM(byLlm)이면 근거 앞에 'LLM 확인'(자동 표지가 없는 갈래라 이 낱말이 말한다) · 서재 인용 0이면 그것만", () => {
+    const line = "ICML 2023 게재 확인";
+    expect(t("venue_rank", { title: "V", line, citedInLibrary: 3, byLlm: true })).toEqual(S("V", line, "LLM 확인 · 서재 3편이 인용"));
+    expect(t("venue_rank", { title: "V", line, citedInLibrary: 0, byLlm: true }).reason).toBe("LLM 확인");
+  });
+
+  it("citation_verified — 대상은 목적지(선택 목록) 이름 · 한쪽뿐이면 '모두' · 제목 없으면 빈 근거 · 하나뿐이면 '외' 없음", () => {
+    const v = (confirmed: number, rejected: number, sampleTitle: string | null = "P", citedPapers = 1) =>
+      t("citation_verified", { confirmed, rejected, sampleTitle, citedPapers });
+    expect(v(3, 0)).toEqual(S("LLM이 확인한 인용", "3건 모두 맞음", "P의 피인용"));
+    expect(v(0, 2).payload).toBe("2건 모두 아님");
+    expect(v(1200, 34).payload).toBe("1,234건(아님 34건)");
+    expect(v(1, 1, null, 2).reason).toBe(""); // 대표 제목이 없으면 지어내지 않는다
+    expect(v(1, 0, "가".repeat(41), 3).reason).toBe(`${"가".repeat(40)}… 외 2편의 피인용`);
   });
 
   it("concept_new — 첫 논문 없으면 빈 근거 · 긴 제목은 40자에서 말줄임", () => {
@@ -277,7 +298,7 @@ describe("cardChars — 장당 시간 재료(대상 + 변화 값 + 증감 + 근�
     expect(cardChars(S("가".repeat(50), "", ""))).toBe(SUBJECT_UNITS_MAX);
   });
   it("견본 — 인용 급증 PPO = 8 + 4 + 2 + 8", () => {
-    expect(cardChars(t("citation_surge", SAMPLES[6].payload))).toBe(22);
+    expect(cardChars(t("citation_surge", sampleOf("citation_surge")))).toBe(22);
   });
   it("영어 제목 카드는 6~9초대 — 영어 제목 글자 수를 한국어 속도로 세어 늘 상한(12초)에 닿던 것을 바로잡는다", () => {
     const english = SAMPLES.filter((s) => /^[A-Za-z]/.test(s.want.subject));
@@ -287,7 +308,7 @@ describe("cardChars — 장당 시간 재료(대상 + 변화 값 + 증감 + 근�
       expect({ kind: s.kind, ok: ms >= 6000 && ms < 10000 }).toEqual({ kind: s.kind, ok: true });
     }
     // 실측 꼴: 제목 글자 수(코드 포인트)로 세면 PPO 인용 급증은 67자 → 상한 12초였다
-    expect(dwellMs(cardChars(t("citation_surge", SAMPLES[6].payload)))).toBe(6000);
+    expect(dwellMs(cardChars(t("citation_surge", sampleOf("citation_surge"))))).toBe(6000);
   });
   it("긴 한국어 메모 카드는 영어 제목 카드보다 길게 머문다", () => {
     const memo = t("why_note", { title: BERT, note: "사전학습 계열 비교용으로 담았고 다음 주 세미나에서 인코더 쪽 근거로 다시 읽을 것", addedAt: "2026-09-19T11:29:52.039Z" });

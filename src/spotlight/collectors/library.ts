@@ -1,11 +1,12 @@
 /**
- * 수집기 — 서재가 바뀜 갈래(홈 스포트라이트 스펙 §3 library 6행). 원천은 큐레이터·검증기·절 보강이 남긴 원장이다:
+ * 수집기 — 서재가 바뀜 갈래(홈 스포트라이트 스펙 §3 library 7행). 원천은 큐레이터·검증기·절 보강이 남긴 원장이다:
  *   concept_merge·concept_rename  method_revisions(applied ∧ reverted_by null) — 한 질의, 수집기 하나
  *   concept_new                   methods.created_by='auto' ∧ 생성 시각 > 첫 논문 적재 + 24시간
  *   definition_change             entity_revisions(개념·태스크 definition 절 · update/user_edit) — 대상·하루로 묶어 비율 ≥ 0.3
  *   author_corrected              author_identity_revisions action=correct ∧ reverted_by_id null
  *   institution_change            institution_alias_revisions promote·reassign ∧ before_id 있음 ∧ ≠ after_id ∧ reverted_by_id null
  *                                 — 이후 기관·하루로 묶음(R45)
+ *   citation_verified             citations CITATION_LLM_DECIDED(LLM 인용 검증의 승인·거절) — decided_at 로컬 날짜 하루로 묶음
  *
  * 일괄 적재 규칙(스펙 §3 "처음 채움은 변화가 아니다"): 09-18~19 일괄 적재로 개념·절·별칭이 한꺼번에 생겼다. 개념은
  * "첫 논문과 함께 생겼나"(+24시간), 정의는 create를 빼고 update만, 기관은 **첫 결정(before_id null)을 통째로** 뺀다 —
@@ -21,11 +22,14 @@
  */
 import { and, asc, eq, gte, inArray, isNotNull, isNull, ne, type SQL } from "drizzle-orm";
 import {
-  authorIdentityRevisions, authors, entityRevisions, institutionAliasRevisions,
+  authorIdentityRevisions, authors, citations, entityRevisions, institutionAliasRevisions,
   institutions, methodRevisions, methods, papers, tasks,
 } from "@/db/schema";
 import type { CardDraft } from "@/spotlight/types";
 import { resolveMerged } from "@/institutions/rebuild";
+import { CITATION_LLM_DECIDED } from "@/citations/awaiting";
+import { CITATION_LLM_HREF } from "@/inbox/load-citation";
+import { cmpStr } from "@/lib/cmp";
 import {
   DAY_MS, anchorKeyOf, hrefOf, linkedPaperIds, localDayKey, lookbackStart, round2, str, type Collector,
 } from "./ctx";
@@ -39,6 +43,9 @@ export const CONCEPT_VERIFY = 1.0;
 /** 표기만 다른 병합(isCosmeticRename)의 낮춤 배수 — 표기 정리는 개명(기본값 0.7)보다 아래에 둔다(1.0 × 0.6). 새 개념이
  *  합쳐진 병합이 첫 장이어야 한다. */
 export const COSMETIC_MERGE_DEMOTE = 0.6;
+/** LLM 인용 판정(citation_verified)의 확인 가치 — 원장에 확신 재료는 없지만 틀릴 수 있는 자동 판정이라 사람이 한 번 훑어볼 가치를
+ *  둔다(기관 재지정의 안전장치 흔적과 같은 1.1). */
+export const CITATION_VERIFIED_VERIFY = 1.1;
 
 const UNKNOWN = "(알 수 없음)"; // curate/history.ts 라벨 폴백과 같은 말
 
@@ -465,4 +472,65 @@ const institutionChange: Collector = {
   },
 };
 
-export const LIBRARY_COLLECTORS: Collector[] = [conceptLedger, conceptNew, definitionChange, authorCorrected, institutionChange];
+/**
+ * citation_verified — LLM 인용 검증(verify.citation)이 판정한 쌍을 **로컬 날짜 하루 = 한 장**으로(인박스 스펙 §7 알림 행 — 틀릴 수 있는
+ * 자동 판정을 조용히 바꾸지 않고 알린다). 원천 = CITATION_LLM_DECIDED(approved·rejected ∧ signals.decidedBy='llm' — 인박스
+ * `?scope=llm` 선택 목록과 같은 술어) ∧ decided_at이 되돌아볼 창 안. 사람이 되돌린 쌍은 status가 pending으로 돌아가고 decidedBy가
+ * 지워져 자연히 빠진다(그날 판정이 모두 되돌려지면 카드도 다음 회차에 닫힌다).
+ * 대상이 논문 하나가 아니라 그날의 판정 묶음이고 목적지는 인박스 선택 목록이다 — 상세 페이지가 없는 대상이라 external·subjectId null
+ * (gap과 같은 길: 덱은 카드 키를 대상으로 보고, 방문은 세지 않는다). 키 = 날짜라 하루가 한 장이다.
+ * 재료는 판정 수(확인·아님)와 근거 조각의 대표 피인용 논문(그날 판정이 가장 많은 논문 — 동률은 제목 → id) · 그날의 피인용 논문 수.
+ */
+const citationVerified: Collector = {
+  name: "citation_verified",
+  kinds: ["citation_verified"],
+  async collect({ db, now, anchors }) {
+    const since = lookbackStart("citation_verified", now);
+    const rows = await db.select({ citedId: citations.citedId, status: citations.status, decidedAt: citations.decidedAt })
+      .from(citations)
+      .where(and(
+        CITATION_LLM_DECIDED,
+        isNotNull(citations.decidedAt), // 판정 함수가 늘 찍는다 — 시각 없는 행은 날짜를 지어내지 않고 뺀다
+        since ? gte(citations.decidedAt, since) : undefined,
+      )).orderBy(asc(citations.decidedAt), asc(citations.citingId), asc(citations.citedId));
+    if (rows.length === 0) return [];
+    type Row = (typeof rows)[number] & { decidedAt: Date };
+    const groups = groupBy(rows as Row[], (r) => localDayKey(r.decidedAt));
+
+    // 대표 제목 후보 = 날마다 판정이 가장 많은 피인용 논문들 — 동률 전부의 제목을 한 질의로 읽고 제목 → id로 가른다.
+    const perDay = [...groups.entries()].map(([day, g]) => {
+      const counts = new Map<string, number>();
+      for (const r of g) counts.set(r.citedId, (counts.get(r.citedId) ?? 0) + 1);
+      const top = Math.max(...counts.values());
+      return { day, g, counts, tied: [...counts].filter(([, n]) => n === top).map(([id]) => id) };
+    });
+    const titleIds = [...new Set(perDay.flatMap((d) => d.tied))];
+    const titleById = new Map((await db.select({ id: papers.id, title: papers.title }).from(papers)
+      .where(inArray(papers.id, titleIds))).map((p) => [p.id, p.title]));
+
+    return perDay.map(({ day, g, counts, tied }): CardDraft => {
+      const confirmed = g.filter((r) => r.status === "approved").length;
+      const rejected = g.length - confirmed; // 술어가 approved·rejected만 집는다
+      const paperIds = [...counts.keys()].sort(cmpStr);
+      const named = tied.flatMap((id) => {
+        const t = titleById.get(id)?.trim();
+        return t ? [{ id, title: t }] : [];
+      }).sort((a, b) => cmpStr(a.title, b.title) || cmpStr(a.id, b.id));
+      return {
+        key: `citation_verified:${day}`, kind: "citation_verified",
+        subjectKind: "external", subjectId: null,
+        payload: { confirmed, rejected, sampleTitle: named[0]?.title ?? null, citedPapers: paperIds.length },
+        href: CITATION_LLM_HREF, anchorKey: anchorKeyOf(anchors, paperIds),
+        occurredAt: g[g.length - 1].decidedAt, // 그날 마지막 판정(시간순 질의)
+        magnitudeRaw: g.length, // 크기 = 그날 판정 수(확인 + 아님)
+        verify: CITATION_VERIFIED_VERIFY, paperIds,
+        actor: "llm", // decidedBy='llm' — 사람 판정은 이 술어에 들지 않는다
+        subjectAlive: true, // 목적지는 인박스 선택 목록 — 늘 있다
+      };
+    });
+  },
+};
+
+export const LIBRARY_COLLECTORS: Collector[] = [
+  conceptLedger, conceptNew, definitionChange, authorCorrected, institutionChange, citationVerified,
+];

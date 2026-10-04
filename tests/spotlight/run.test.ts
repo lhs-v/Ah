@@ -4,12 +4,12 @@
  * 신선도가 만료 문턱 아래인 일은 카드가 아니다 · 숨긴 카드의 키는 점수 전에 빠진다(R43) · 수집기 전부가 같은 ctx 객체를 받는다 ·
  * 선언한 kinds 밖의 초안은 버린다(만료 범위 밖에 영구히 남지 않게) · 거르기에서 빠진 키의 기존 카드는 닫힌다 ·
  * 거리 요인 배선(핀·하이라이트·메모·앵커·방문 — 내 기록 갈래는 자기 근거로 거리를 올리지 않는다) ·
- * hasWork(원천 새 행 ∨ 성공 없음 ∨ 24시간 — 새 행은 카드를 바꿀 수 있는 행만, R34·R45 · 저자 스냅숏 수확 시각 포함).
+ * hasWork(원천 새 행 ∨ 성공 없음 ∨ 24시간 — 새 행은 카드를 바꿀 수 있는 행만, R34·R45 · 저자 스냅숏 수확 시각 · LLM 인용 판정 포함).
  */
 import { describe, it, expect, vi } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
 import {
-  anchors, authorIdentityRevisions, authors, entityRevisions, highlights, institutionAliasRevisions, institutionAliases, jobRuns,
+  anchors, authorIdentityRevisions, authors, citations, entityRevisions, highlights, institutionAliasRevisions, institutionAliases, jobRuns,
   methodRevisions, methods, paperEvents, papers,
 } from "@/db/schema";
 import { EXPIRED_KEEP_DAYS, SPOTLIGHT_STALE_MS, runSpotlight, spotlightHasWork } from "@/spotlight/run";
@@ -276,7 +276,7 @@ describe("runSpotlight — 한 회차", () => {
       .toEqual(Object.fromEntries(cases.map(([d, want]) => [d.key, want])));
   });
 
-  it("기본 수집기 목록(COLLECTORS — 수집기 13개 · 종류 16)이 빈 서재에서 던지지 않고 0장", async () => {
+  it("기본 수집기 목록(COLLECTORS — 수집기 14개 · 종류 17)이 빈 서재에서 던지지 않고 0장", async () => {
     const db = await createTestDb();
     expect(await runSpotlight(db, { now: NOW })).toEqual({
       collected: 0, kept: 0, inserted: 0, updated: 0, expired: 0, failedCollectors: [],
@@ -369,6 +369,13 @@ describe("spotlightHasWork — 원천 새 행 ∨ 성공 회차 없음 ∨ 24시
     ["authors.author_fetched_at", async (db, at) => {
       await db.insert(authors).values({ name: "A", slug: "a", authorFetchedAt: at });
     }],
+    // LLM 인용 판정(citation_verified — CITATION_LLM_DECIDED)이 그 뒤에 내려졌다.
+    ["citations LLM 판정(decidedBy llm)", async (db, at) => {
+      await db.insert(citations).values({
+        citingId: await paper(db), citedId: await paper(db), origin: "local", status: "rejected",
+        signals: { decidedBy: "llm" }, decidedAt: at,
+      });
+    }],
   ];
   for (const [name, seed] of SOURCES) {
     it(`원천 ${name}이 성공 회차 시작 뒤 생기면 돈다`, async () => {
@@ -423,6 +430,14 @@ describe("spotlightHasWork — 원천 새 행 ∨ 성공 회차 없음 ∨ 24시
       await db.insert(authors).values([
         { name: "A", slug: "a", authorFetchedAt: new Date(at.getTime() - HOUR) },
         { name: "B", slug: "b", authorFetchedAt: null },
+      ]);
+    }],
+    // 사람 판정(decidedBy 없음)·LLM 판정이 되돌려져 pending으로 돌아간 행(decidedBy가 남아 있어도 status가 pending)은 카드 재료가 아니다.
+    ["citations 사람 판정 · pending 행", async (db, at) => {
+      const [a, b, c] = [await paper(db), await paper(db), await paper(db)];
+      await db.insert(citations).values([
+        { citingId: a, citedId: b, origin: "local", status: "approved", signals: {}, decidedAt: at },
+        { citingId: a, citedId: c, origin: "local", status: "pending", signals: { decidedBy: "llm" }, decidedAt: at },
       ]);
     }],
   ];
