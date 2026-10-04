@@ -131,4 +131,21 @@ describe("POST /api/concepts/proposals/[revisionId]", () => {
 
     expect((await db.select().from(methodRevisions).where(eq(methodRevisions.id, split.id)))[0].status).toBe("dismissed");
   });
+
+  it("undismiss 200(dismissed → proposed) · 두 번째 409 · 다른 키와 함께면 400 — 인박스 무시 되돌리기", async () => {
+    const db = await dbPromise;
+    const [m] = await db.insert(methods).values({ slug: "prop-2", name: "Prop2" }).returning();
+    const [split] = await db.insert(methodRevisions).values({
+      methodId: m.id, action: "split", status: "proposed", actor: "llm",
+      after: { into: [{ name: "Prop2 A", paperIds: [] }] }, reason: "r",
+    }).returning();
+    const ctx = (revisionId: string) => ({ params: Promise.resolve({ revisionId }) });
+    const url = "http://localhost/api/concepts/proposals/x";
+
+    expect((await proposalPOST(post(url, { dismiss: true }), ctx(split.id))).status).toBe(200);
+    expect((await proposalPOST(post(url, { dismiss: true, undismiss: true }), ctx(split.id))).status).toBe(400);
+    expect((await proposalPOST(post(url, { undismiss: true }), ctx(split.id))).status).toBe(200);
+    expect((await db.select().from(methodRevisions).where(eq(methodRevisions.id, split.id)))[0].status).toBe("proposed");
+    expect((await proposalPOST(post(url, { undismiss: true }), ctx(split.id))).status).toBe(409);
+  });
 });

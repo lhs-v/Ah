@@ -1,5 +1,5 @@
 /**
- * 큐레이터 제안의 목록·적용·무시(개념 층 스펙 §3.2·§5 표 2행 · 코디네이터 판정 R1).
+ * 큐레이터 제안의 목록·적용·무시·무시 되돌리기(개념 층 스펙 §3.2·§5 표 2행 · 코디네이터 판정 R1 · 2026-10-04 인박스 §2 concept 행).
  *
  * 제안은 두 갈래로 들어온다: ① 손실이 커서 애초에 자동으로 하지 않는 **split·discard**(K3) ② 안전장치
  * (사용자 흔적·cwc 쌍 — §3.2)가 **강등한 merge·rename**. 목록은 둘을 가르지 않고 `status='proposed'` 전부를
@@ -68,8 +68,9 @@ function readGuard(evidence: unknown): ProposalGuard | null {
   return PROPOSAL_GUARDS.includes(g as ProposalGuard) ? (g as ProposalGuard) : null;
 }
 
-/** 원장 merge 행의 `after.to`(R8 정본 키) — 없거나 문자열이 아니면 null. `after.mergedIntoId`는 금지 키라 보지 않는다. */
-const readAfterTo = (after: unknown): string | null => {
+/** 원장 merge 행의 `after.to`(R8 정본 키) — 없거나 문자열이 아니면 null. `after.mergedIntoId`는 금지 키라 보지 않는다.
+ *  인박스 개념 카드 로더(src/inbox/load-concept.ts)가 "무엇으로"를 풀 때 같은 함수를 쓴다(적용과 표시가 같은 키를 읽는다). */
+export const readAfterTo = (after: unknown): string | null => {
   const to = (after as { to?: unknown } | null)?.to;
   return typeof to === "string" && to !== "" ? to : null;
 };
@@ -141,8 +142,9 @@ function pickMethodSlug(name: string, taken: ReadonlySet<string>): string {
   return pickFreeConceptSlug(methodSlugBase(name), taken);
 }
 
-/** split 제안의 after(T5 소유 형상) — 이름이 빈 조각·paperIds 아닌 값은 버린다. */
-function parseSplitInto(after: unknown): { name: string; paperIds: string[] }[] {
+/** split 제안의 after(T5 소유 형상) — 이름이 빈 조각·paperIds 아닌 값은 버린다.
+ *  인박스 개념 카드 로더가 조각 목록을 그릴 때 같은 함수를 쓴다(적용이 만들 조각과 카드가 보여 주는 조각이 같다). */
+export function parseSplitInto(after: unknown): { name: string; paperIds: string[] }[] {
   const into = (after as { into?: unknown } | null)?.into;
   if (!Array.isArray(into)) return [];
   const out: { name: string; paperIds: string[] }[] = [];
@@ -273,6 +275,28 @@ export async function dismissProposal(db: Db, revisionId: string): Promise<Propo
     if (row.status !== "proposed") return { ok: false, status: 409, error: NOT_PROPOSED_ERROR };
     // action을 가리지 않는다 — 강등된 merge·rename 제안도 치울 수 있어야 /status가 비워진다(머리주석).
     await tx.update(methodRevisions).set({ status: "dismissed" }).where(eq(methodRevisions.id, row.id));
+    return { ok: true };
+  });
+}
+
+export const NOT_DISMISSED_ERROR = "무시한 제안만 되돌릴 수 있습니다";
+export const CONCEPT_NOT_ACTIVE_ERROR = "그 사이 개념이 병합·폐기돼 제안을 되살릴 수 없습니다";
+
+/**
+ * 무시 되돌리기(2026-10-04 인박스 스펙 §2 concept 행 "무시 → 되돌림(신설)") — dismissed → proposed. 인박스 최근 결정의
+ * [되돌리기]가 부른다. 가드 둘: dismissed가 아니면 409(무시하지 않은 행·이미 되살린 행·적용된 행), 그 사이 대상 개념이
+ * active가 아니게 됐으면 409(되살려도 listProposals가 걸러 카드가 서지 않고 [적용]은 어차피 409다 — 거짓 성공을 내지 않는다).
+ * 적용·무시와 같은 잠금 술어(loadProposal — FOR UPDATE)를 쓴다.
+ */
+export async function undismissProposal(db: Db, revisionId: string): Promise<ProposalResult> {
+  if (!isUuid(revisionId)) return { ok: false, status: 404, error: PROPOSAL_NOT_FOUND };
+  return db.transaction(async (tx): Promise<ProposalResult> => {
+    const row = await loadProposal(tx, revisionId);
+    if (!row) return { ok: false, status: 404, error: PROPOSAL_NOT_FOUND };
+    if (row.status !== "dismissed") return { ok: false, status: 409, error: NOT_DISMISSED_ERROR };
+    const [target] = await tx.select({ status: methods.status }).from(methods).where(eq(methods.id, row.methodId)).limit(1);
+    if (!target || target.status !== "active") return { ok: false, status: 409, error: CONCEPT_NOT_ACTIVE_ERROR };
+    await tx.update(methodRevisions).set({ status: "proposed" }).where(eq(methodRevisions.id, row.id));
     return { ok: true };
   });
 }

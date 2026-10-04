@@ -13,6 +13,7 @@ import { entitySections, methodRevisions, methods, paperMethods, papers } from "
 import {
   EMPTY_SPLIT_ERROR, MERGE_TARGET_INVALID, NOT_PROPOSED_ERROR, PROPOSAL_NOT_FOUND, RENAME_NAME_MISSING,
   applyProposal, dismissProposal, listProposals,
+  CONCEPT_NOT_ACTIVE_ERROR, NOT_DISMISSED_ERROR, undismissProposal,
 } from "@/curate/proposals";
 import { revertMethodRevision } from "@/curate/revert";
 
@@ -418,5 +419,50 @@ describe("applyProposal — 강등된 merge·rename 제안(R1: 사람이 누르�
     expect((await methodRow(db, goneFrom.id)).mergedIntoId).toBeNull();
     expect((await methodRow(db, goneTo.id)).status).toBe("discarded");
     expect((await db.select().from(methodRevisions)).every((r) => r.status === "proposed")).toBe(true);
+  });
+});
+
+// 2026-10-04 인박스 스펙 §2 concept 행 — "무시 → 되돌림(신설)". 인박스 최근 결정의 [되돌리기]가 부른다.
+describe("undismissProposal — 무시 되돌리기(dismissed → proposed)", () => {
+  it("무시한 제안을 다시 제안으로 — 목록에 다시 선다", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "attention", "Attention");
+    const [split] = await db.insert(methodRevisions).values({
+      methodId: m.id, action: "split", status: "proposed", actor: "llm",
+      after: { into: [{ name: "Self-Attention", paperIds: [] }] }, reason: "r",
+    }).returning();
+    expect(await dismissProposal(db, split.id)).toEqual({ ok: true });
+    expect(await listProposals(db)).toEqual([]);
+
+    expect(await undismissProposal(db, split.id)).toEqual({ ok: true });
+    expect((await listProposals(db)).map((r) => r.revisionId)).toEqual([split.id]);
+  });
+
+  it("dismissed가 아니면 409(제안·적용·이미 되살린 행) · 없는 행·uuid 밖 404 — 무쓰기", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "attention", "Attention");
+    const [proposed] = await db.insert(methodRevisions).values({
+      methodId: m.id, action: "discard", status: "proposed", actor: "llm", reason: "r",
+    }).returning();
+    const [applied] = await db.insert(methodRevisions).values({
+      methodId: m.id, action: "rename", status: "applied", actor: "llm", reason: "r",
+    }).returning();
+    expect(await undismissProposal(db, proposed.id)).toEqual({ ok: false, status: 409, error: NOT_DISMISSED_ERROR });
+    expect(await undismissProposal(db, applied.id)).toEqual({ ok: false, status: 409, error: NOT_DISMISSED_ERROR });
+    expect(await undismissProposal(db, "00000000-0000-0000-0000-000000000000")).toEqual({ ok: false, status: 404, error: PROPOSAL_NOT_FOUND });
+    expect(await undismissProposal(db, "x")).toEqual({ ok: false, status: 404, error: PROPOSAL_NOT_FOUND });
+    expect((await db.select().from(methodRevisions).where(eq(methodRevisions.id, applied.id)))[0].status).toBe("applied");
+  });
+
+  it("그 사이 개념이 active가 아니게 됐으면 409 — 행은 dismissed 그대로", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "attention", "Attention");
+    const [split] = await db.insert(methodRevisions).values({
+      methodId: m.id, action: "split", status: "dismissed", actor: "llm",
+      after: { into: [{ name: "Self-Attention", paperIds: [] }] }, reason: "r",
+    }).returning();
+    await db.update(methods).set({ status: "discarded" }).where(eq(methods.id, m.id));
+    expect(await undismissProposal(db, split.id)).toEqual({ ok: false, status: 409, error: CONCEPT_NOT_ACTIVE_ERROR });
+    expect((await db.select().from(methodRevisions).where(eq(methodRevisions.id, split.id)))[0].status).toBe("dismissed");
   });
 });
