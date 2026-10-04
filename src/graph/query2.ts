@@ -2,6 +2,7 @@ import { sql, eq, asc, inArray } from "drizzle-orm";
 import { papers, edges, paperReception, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods, repoStats, venues, authors, paperAuthors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { nodeAlias } from "./node-alias";
+import { CONFIRMED_CITATION_STATUSES } from "@/citations/tier";
 // 기관 스펙 §7: 소속 표기 정규화는 별칭 원장(institution_aliases) 한 벌 — 구 normalizeOrg(부분 문자열 사슬)는 흡수·삭제.
 import { aliasDisplayName, loadAliasMap, loadInstitutionsById } from "@/institutions/rebuild";
 // 앵커 묶음(스펙 §3): 노드의 색·상위 그룹은 앵커 소속이 든다 — loadPaperAnchors를 요청당 1회(A7 저장 없음).
@@ -131,7 +132,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       .select({ paperId: paperReception.paperId, n: sql<number>`count(*)::int` })
       .from(paperReception)
       .groupBy(paperReception.paperId),
-    db.select().from(citations).where(inArray(citations.status, ["auto", "approved"])),
+    db.select().from(citations).where(inArray(citations.status, CONFIRMED_CITATION_STATUSES)),
     db.select().from(paperTasks),
     db.select().from(tasks),
     db.select().from(areas),

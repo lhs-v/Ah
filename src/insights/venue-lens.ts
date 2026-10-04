@@ -6,6 +6,7 @@ import { sql, eq, inArray, and } from "drizzle-orm";
 import { papers, venues, citations } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { NONE_SLUG, UNPUBLISHED } from "./venue-constants";
+import { CONFIRMED_CITATION_STATUSES } from "@/citations/tier";
 import { yearOf } from "@/lib/year";
 import { loadPaperAnchors, type AnchorsView } from "@/anchors/load";
 import { anchorDistFields, maxYear, type AnchorDistFields } from "@/anchors/distribution";
@@ -120,7 +121,7 @@ export async function loadVenueLens(db: Db, view?: AnchorsView): Promise<VenueLe
       .from(citations)
       .innerJoin(papers, eq(papers.id, citations.citedId))
       .leftJoin(venues, eq(venues.id, papers.venueId))
-      .where(and(eq(citations.tier, "load"), inArray(citations.status, ["auto", "approved"])))
+      .where(and(eq(citations.tier, "load"), inArray(citations.status, CONFIRMED_CITATION_STATUSES)))
       .groupBy(venues.slug),
     view ? Promise.resolve(view) : loadPaperAnchors(db),
   ]);

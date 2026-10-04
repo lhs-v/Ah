@@ -10,6 +10,7 @@ import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { papers, citations, tasks, methods, benchmarks, classifyInbox } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { NOTE_CHANNELS, NOTE_INBOX_KINDS, linkedEntitySlugs } from "./note-channels";
+import { CONFIRMED_CITATION_STATUSES } from "@/citations/tier";
 
 const NEIGHBOR_CAP = 12;
 
@@ -33,7 +34,7 @@ export async function buildFactPackage(db: Db, paperId: string): Promise<FactPac
   const rows = await db
     .select({ citingId: citations.citingId, citedId: citations.citedId })
     .from(citations)
-    .where(and(or(eq(citations.citingId, paperId), eq(citations.citedId, paperId)), inArray(citations.status, ["auto", "approved"])));
+    .where(and(or(eq(citations.citingId, paperId), eq(citations.citedId, paperId)), inArray(citations.status, CONFIRMED_CITATION_STATUSES)));
   const ids = [...new Set(rows.map((r) => (r.citingId === paperId ? r.citedId : r.citingId)))].slice(0, NEIGHBOR_CAP);
   if (ids.length === 0) return { neighbors: [] };
   const metas = await db
