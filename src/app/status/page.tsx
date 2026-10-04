@@ -15,9 +15,10 @@ import { withFrom } from "@/app/nav-back";
 import { t, tFull, tKo } from "@/app/terms";
 import { fmtAbs, fmtDate, fmtWhen } from "@/app/format-time";
 import { INSTITUTION_ENTITY_MIN_PAPERS, INSTITUTION_PROMOTE_BATCH } from "@/db/schema";
+import { STREAM_KEYS, STREAM_META, inboxHref } from "@/inbox/streams";
 
 // §10 상태 탭 — 유지보수 가시성(주목적과 분리): 대기열 잔량·신선도 3색·잡 이력 20. 실행 구조 리뉴얼(§6)로
-// LLM 정책 카드·실행 버튼은 /status/jobs(잡 관리)로, 큐레이터 제안은 /concepts/proposals(개념 제안)로 이사했다 — 여기는 "잘 돌고 있나"만 본다.
+// LLM 정책 카드·실행 버튼은 /status/jobs(잡 관리)로, 사람 판단(큐레이터 제안 포함)은 인박스(/inbox?stream=…)로 모였다 — 여기는 "잘 돌고 있나"만 본다.
 // 글로벌 내비 제외(주목적 아님) — 홈 상태 줄의 "운영 상태 →"·경보 줄 + ⌘K 등록으로 진입.
 export const dynamic = "force-dynamic";
 
@@ -68,10 +69,10 @@ function runRow(r: RunView, now: number) {
 }
 
 type QueueItem = { label: string; n: number; href: string | null; hint?: string };
-// auto-fill(구 auto-fit): 카드가 열 수보다 많은 논문 덱 격자는 같은 모양이고, 카드 한 장뿐인 "개념 정리" 묶음이 한 줄을 다 먹지 않는다.
+// auto-fill(구 auto-fit): 카드 수와 무관하게 열 폭이 같다(카드가 적은 줄도 한 줄을 다 먹지 않는다).
 const QUEUE_GRID: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 10 };
 
-/** 대기열 카드 한 장 — 논문 덱 격자와 "개념 정리" 묶음이 같은 카드를 쓴다. */
+/** 대기열 카드 한 장 — 인박스 흐름 카드와 지표 카드가 같은 카드를 쓴다. */
 function QueueCard({ q }: { q: QueueItem }) {
   const cardStyle: React.CSSProperties = { background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.6rem 0.8rem", display: "block" };
   const num = <div style={{ fontSize: 22, fontWeight: 600, color: q.n > 0 ? "var(--text)" : "var(--muted)" }}>{q.n}</div>;
@@ -108,17 +109,19 @@ export default async function StatusPage() {
   // LLM 큐 카드(판정·노트·연결 제안·보강·검증)의 해소 경로는 실행 구조 리뉴얼(§6)로 전부 **잡 관리**
   // (/status/jobs)에 모였다 — 구 노트 정책 카드·실행 버튼 8개가 거기서 잡별 스위치·상한·[지금 실행]이
   // 됐다. hint의 잡 이름은 JOB_META 라벨을 그대로 끌어 쓴다(두 화면이 같은 잡을 다른 이름으로 부르지 않게).
-  // needsLlm(규칙 미판정)은 status=auto라 뱃지 총량 밖이지만 /reconcile 인용 중요도 덱이 골라 보여준다(2026-09-24 judge 은퇴).
+  // 인박스 여섯 흐름(2026-10-04 인박스 스펙 H8): 수는 nav 뱃지·홈 판단 대기와 같은 loadInboxCounts, 순서는 STREAM_KEYS,
+  //   이름은 STREAM_META.label, 목적지는 그 흐름의 인박스(inboxHref). 0건 흐름도 카드가 선다(인박스 레일과 같은 규칙 — H3).
+  // needsLlm(규칙 미판정)은 status=auto라 인용 확인 흐름 수 밖이지만 그 흐름 뒤의 "중요도" 선택 카드가 골라 보여준다(스펙 §2 citation).
   // 형식 미인식은 전용 목록 화면이 아직 없어 지표로 둔다(07-19 리뷰).
-  // 출처 정본 후보: /venues/confirm 카드 덱으로 하나씩 확정(07-20 — 논문 상세 순회 대체, 인용 확인과 동형).
   const jobName = (id: keyof typeof JOB_META) => `잡 관리의 '${JOB_META[id].label}'`;
+  const streamItems: QueueItem[] = STREAM_KEYS.map((k) => ({
+    // W2-1(?from=): 인박스로 들어가면 백링크가 상태로 복귀하도록 from 부착.
+    label: STREAM_META[k].label, n: queue.streams[k], href: withFrom(inboxHref(k), "/status"),
+  }));
   const queueItems: QueueItem[] = [
-    // W2-1(?from=): 덱으로 들어가면 백링크가 상태로 복귀하도록 from 부착.
-    { label: tKo("citationReview"), n: queue.citations, href: withFrom("/reconcile", "/status") },
-    { label: `${tKo("inbox")} 여정`, n: queue.classify, href: withFrom("/inbox", "/status"), hint: "복구 → 메타 확인 → 정리가 아직 안 끝난 논문 수(카드 수가 아니다)" },
-    { label: "규칙 미판정 인용", n: queue.needsLlm, href: withFrom("/reconcile", "/status"), hint: "본문 언급·S2 신호가 없어 규칙이 성격을 못 정한 인용 — 명목(nominal)으로 둔 채 지도에 잉크 없음. 실제로 기대는 인용이면 인용 확인에서 load로 올린다(선택)" },
+    ...streamItems,
+    { label: "규칙 미판정 인용", n: queue.needsLlm, href: withFrom(inboxHref("citation"), "/status"), hint: "본문 언급·S2 신호가 없어 규칙이 성격을 못 정한 인용 — 명목(nominal)으로 둔 채 지도에 잉크 없음. 실제로 기대는 인용이면 인용 확인에서 load로 올린다(선택)" },
     { label: "형식 미인식", n: queue.unrecognizedStyle, href: null, hint: "본문에서 인용 형식을 못 읽은 논문 수(멘션 감지기 사각지대)" },
-    { label: tKo("venueConfirm"), n: queue.venueCandidates, href: withFrom("/venues/confirm", "/status"), hint: "원문 출처 문자열은 있으나 정본 미연결 — 카드로 하나씩 확정(제안 원클릭·지도 즉시 반영)" },
     // G-3 F: gaps의 정면 거처 = Status(규약 2 — 구 홈 더보기·서재 보조 링크 제거의 수렴점).
     //   수집 후보라 뱃지 총량(트리아지 3덱)엔 미포함 — 여기 행으로만 상시 가시화.
     { label: `${t("gaps")} — 수집 후보`, n: queue.gaps, href: withFrom("/gaps", "/status") },
@@ -150,11 +153,6 @@ export default async function StatusPage() {
     { label: "절 이력 총량", n: queue.revisionsTotal, href: null, hint: "entity_revisions 총 행수 — no_change까지 남겨 단조 증가(R17). 수천 행이면 /status·게이트의 전량 스캔을 DISTINCT ON+인덱스로 바꿀 임계(R12)" },
     { label: "인박스 총량", n: queue.inboxTotal, href: null, hint: "classify_inbox 총 행수 — approved/rejected도 잔존해 단조 증가. jsonb 전량 스캔 2곳(R13)의 비용 축 — 눈에 띄게 커지면 payload paperId 컬럼 승격(G2)" },
   ];
-  // 개념 정리 묶음(2026-10 사용자 결정) — 큐레이터 제안은 논문을 한 장씩 넘기는 덱(위 인용 확인·여정·출처 확정)과 성질이 달라
-  // 같은 격자에 섞지 않는다. 전용 화면 /concepts/proposals로 곧장(audit A97 — nav 뱃지 합산은 그대로 포함).
-  const conceptItems: QueueItem[] = [
-    { label: tKo("conceptProposals"), n: queue.curateProposals, href: withFrom("/concepts/proposals", "/status"), hint: "개념 분리·폐기와 안전장치에 걸린 병합·개명 — [적용]/[무시]로 사람이 판단" },
-  ];
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem", display: "flex", flexDirection: "column", gap: 20 }}>
@@ -162,27 +160,21 @@ export default async function StatusPage() {
         {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
         <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <h1 style={{ marginBottom: 4 }}>{tFull("status")}</h1>
-          {/* 실행 구조 리뉴얼 §6 — 잡 켜기/끄기·지금 실행·LLM 정책의 거처(큐레이터 제안은 /concepts/proposals — 아래 "개념 정리"). */}
+          {/* 실행 구조 리뉴얼 §6 — 잡 켜기/끄기·지금 실행·LLM 정책의 거처(사람 판단은 인박스 — 아래 대기열의 흐름 카드). */}
           <Link href="/status/jobs" style={{ fontSize: 13, color: "var(--link)", textDecoration: "none" }}>잡 관리 →</Link>
         </div>
         <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
           서재가 잘 갱신되고 있는지 한눈에 — 대기열·신선도·최근 이력. 잡 켜기/끄기·지금 실행·LLM 정책은
-          잡 관리에서, 큐레이터 제안은 개념 제안 화면에서 다룹니다. 신선도 3색은 소스별 주기(아래 주기 N일) 기준입니다.
+          잡 관리에서, 사람이 판단할 일은 {tKo("inbox")}에서 다룹니다. 신선도 3색은 소스별 주기(아래 주기 N일) 기준입니다.
         </p>
       </div>
 
-      {/* ③ 대기열 잔량 — W2-2: 최상단 승격("대기열 한눈에"). nav 뱃지 합산과 같은 계산(SSOT)이라
-          뱃지를 보고 들어온 사용자가 첫 화면에서 3덱 잔량과 딥링크를 바로 본다. */}
+      {/* ③ 대기열 잔량 — W2-2: 최상단 승격("대기열 한눈에"). 앞 여섯 카드는 nav 뱃지 합산과 같은 계산(SSOT)이라
+          뱃지를 보고 들어온 사용자가 첫 화면에서 흐름별 잔량과 인박스 딥링크를 바로 본다. */}
       <section>
         <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>대기열</h2>
         <div style={QUEUE_GRID}>
           {queueItems.map((q) => <QueueCard key={q.label} q={q} />)}
-        </div>
-        <h3 style={{ fontSize: 13, fontWeight: 600, color: "var(--muted)", margin: "14px 0 8px", paddingTop: 10, borderTop: "1px solid var(--border)" }}>
-          개념 정리
-        </h3>
-        <div style={QUEUE_GRID}>
-          {conceptItems.map((q) => <QueueCard key={q.label} q={q} />)}
         </div>
       </section>
 

@@ -1,0 +1,58 @@
+/**
+ * 인박스 남은 수(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §0 H8 · §2 "대기 술어") — 여섯 흐름의 대기 술어 **한 벌**.
+ *
+ * 내비 뱃지(layout)·홈 판단 대기·/status 대기열·인박스 레일이 이것만 읽는다(구 loadOpsQueueCounts를 대체 — 그것은
+ * 인용·여정·출처·개념 넷만 셌고 뱃지는 출처를 뺐으며, 저자·표기는 어디에도 없었다).
+ *
+ *   repair   loadJourneyQueue.remaining(여정에 남은 **논문 수** — 카드 수가 아니다, §6.1)
+ *   author   authors.identity_verdict = 'ambiguous'
+ *   alias    institution_aliases: institution_id IS NULL ∧ source = 'pending' ∧ verify_attempts ≥ INSTITUTION_VERIFY_MAX_ATTEMPTS
+ *            (자동 처리가 포기한 것만 — 아직 시도 중인 pending은 기계 몫이고 "기관 아님" 판정은 끝난 일이다, H6)
+ *   citation citations.status = 'pending'("중요도" 선택 카드는 세지 않는다)
+ *   venue    loadVenueGap(db).unlinked — 출처 확정 덱과 **같은 함수**(mapStatus=active 포함). arXiv 전용은 세지 않는다(H6)
+ *   concept  listProposals 길이 — 개념 제안 화면과 같은 셈(묵은 제안 여과까지)
+ *
+ * 비용: count 3방 + 여정 큐 1방(요청 단위 cache — 홈의 loadHomeData와 나눠 쓴다) + 정본 미연결·active 행 1방 + 제안 2방.
+ * layout이 매 요청 부르므로 요청당 1회로 묶는다(React cache — 감사 G-3 규율).
+ */
+import { cache } from "react";
+import { and, count, eq, gte, isNull } from "drizzle-orm";
+import type { Db } from "@/db/client";
+import { authors, citations, institutionAliases, INSTITUTION_VERIFY_MAX_ATTEMPTS } from "@/db/schema";
+import { loadJourneyQueue } from "@/journey/queue";
+import { loadVenueGap } from "@/ops/venue-confirm";
+import { STREAM_KEYS, type StreamKey } from "./streams";
+
+export type InboxCounts = Record<StreamKey, number>;
+
+export const loadInboxCounts = cache(async function loadInboxCounts(db: Db): Promise<InboxCounts> {
+  const journey = await loadJourneyQueue(db);
+  const [author] = await db.select({ n: count() }).from(authors).where(eq(authors.identityVerdict, "ambiguous"));
+  const [alias] = await db
+    .select({ n: count() })
+    .from(institutionAliases)
+    .where(and(
+      isNull(institutionAliases.institutionId),
+      eq(institutionAliases.source, "pending"),
+      gte(institutionAliases.verifyAttempts, INSTITUTION_VERIFY_MAX_ATTEMPTS),
+    ));
+  const [citation] = await db.select({ n: count() }).from(citations).where(eq(citations.status, "pending"));
+  const venueGap = await loadVenueGap(db);
+  // 동적 import — curate/proposals는 적용 경로(mergeMethod·앵커 이동)까지 싣는다. layout이 매 요청 이 함수를 부르므로
+  // 그 그래프를 모든 페이지 모듈 그래프에 얹지 않는다(status-data loadStatusData의 jobs/view 동적 import와 같은 이유).
+  const { listProposals } = await import("@/curate/proposals");
+  const proposals = await listProposals(db);
+  return {
+    repair: journey.remaining,
+    author: Number(author?.n ?? 0),
+    alias: Number(alias?.n ?? 0),
+    citation: Number(citation?.n ?? 0),
+    venue: venueGap.unlinked.length,
+    concept: proposals.length,
+  };
+});
+
+/** 여섯 흐름의 합 = 내비 뱃지(스펙 H8 — 흐름을 빼고 더하지 않는다). 순수. */
+export function inboxTotal(c: InboxCounts): number {
+  return STREAM_KEYS.reduce((sum, k) => sum + c[k], 0);
+}

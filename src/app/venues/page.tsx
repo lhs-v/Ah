@@ -1,10 +1,8 @@
 import Link from "next/link";
-import { isNull } from "drizzle-orm";
 import { db } from "@/db/client";
-import { papers } from "@/db/schema";
 import { loadVenueLens } from "@/insights/venue-lens";
 import { loadPaperAnchors } from "@/anchors/load";
-import { isVenueCandidate } from "@/ops/status-data";
+import { loadVenueGap } from "@/ops/venue-confirm";
 import { withFrom } from "@/app/nav-back";
 import { tFull } from "@/app/terms";
 import LensTabs from "@/app/lens-tabs";
@@ -22,9 +20,8 @@ export default async function VenuesPage(props: { searchParams: Promise<Record<s
   const anchorsView = await loadPaperAnchors(db);
   const rows = await loadVenueLens(db, anchorsView);
   const totalPapers = rows.reduce((s, r) => s + r.paperCount, 0);
-  // W1-A2: 확정 대기(정본 미연결·유의미 문자열) 건수 — /status 대기열과 같은 술어(isVenueCandidate) 재사용.
-  const unassignedRows = await db.select({ venue: papers.venue }).from(papers).where(isNull(papers.venueId));
-  const candidateCount = unassignedRows.filter((r) => isVenueCandidate(null, r.venue)).length;
+  // W1-A2: 확정 대기 건수 — 출처 확정 덱·인박스 venue 흐름 수와 같은 집합(loadVenueGap 한 벌 — 2026-10-04 인박스 스펙 §2).
+  const candidateCount = (await loadVenueGap(db)).unlinked.length;
 
   return (
     <AnchorRailMain>

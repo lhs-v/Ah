@@ -12,7 +12,17 @@ import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { papers, venues } from "@/db/schema";
 import { venueSlug } from "@/ingest/venues";
-import { isVenueCandidate } from "./status-data";
+
+/** venue 수동 확정 후보 여부(§9): 정본 미연결 + 원문 문자열이 유의미(arXiv/저장소류 아님). 순수.
+ *  2026-10-04 인박스: status-data에서 이리로 옮겼다 — 술어와 그것을 쓰는 집합(loadVenueGap)이 한 모듈에 있어야
+ *  인박스 수(src/inbox/counts.ts)가 status-data를 거치지 않고 덱과 같은 함수를 쓴다(순환 import 없음). */
+export function isVenueCandidate(venueId: string | null, venue: string | null): boolean {
+  if (venueId != null) return false; // 이미 정본 연결됨
+  const v = (venue ?? "").trim().toLowerCase();
+  if (v === "") return false; // 미게재(문자열 없음) — 후보 아님
+  if (v.startsWith("arxiv") || v.includes("arxiv.org")) return false; // 프리프린트 저장소는 게재처 아님
+  return true;
+}
 
 /** 확정 카드 1건 — 논문 + 원문 venue 문자열 + 자동 매칭 제안(기존 venue 후보). */
 export type VenueConfirmItem = {
@@ -95,12 +105,14 @@ export function suggestVenues(
   return out.slice(0, maxN);
 }
 
-/** venue 확정 덱 로드(§9 운영탭, 07-20) — 정본 미연결 논문을 두 섹션으로.
- *  unlinked = 게재처 문자열 유의미(isVenueCandidate·상태 탭 카운트와 같은 집합) → 자동 매칭 제안 첨부.
- *  unpublished = arXiv-only/빈 문자열(isUnpublishedVenueTarget) → 제안 없이 수기 확정("사실 이건 어디 실렸다").
+export type VenueGapRow = { id: string; title: string | null; venue: string | null; publicationDate: string | null };
+
+/** 정본 미연결 논문 두 섹션의 **한 벌 정의** — 덱(loadVenueConfirmDeck)과 인박스 venue 흐름 수(loadInboxCounts =
+ *  unlinked 길이)가 이 함수 하나를 쓴다(2026-10-04 인박스 스펙 §2 — 전엔 상태 탭 수만 mapStatus 필터가 없어 덱과 갈렸다).
+ *  unlinked = 게재처 문자열 유의미(isVenueCandidate) · unpublished = arXiv-only/빈 문자열(isUnpublishedVenueTarget).
  *  둘은 상호배타·합집합 = 정본 미연결 전체. 지도에 실제 뜨는 논문만(mapStatus=active — 지도 venuePos와 동일 필터).
- *  파생 사본 0 — 매 호출 직독. 정렬: 제목 사전순(결정적·안정 커서). */
-export async function loadVenueConfirmDeck(db: Db): Promise<VenueConfirmDeck> {
+ *  정렬 없음(덱이 정렬한다). */
+export async function loadVenueGap(db: Db): Promise<{ unlinked: VenueGapRow[]; unpublished: VenueGapRow[] }> {
   const rows = await db
     .select({
       id: papers.id,
@@ -110,11 +122,22 @@ export async function loadVenueConfirmDeck(db: Db): Promise<VenueConfirmDeck> {
     })
     .from(papers)
     .where(and(isNull(papers.venueId), eq(papers.mapStatus, "active")));
+  return {
+    unlinked: rows.filter((r) => isVenueCandidate(null, r.venue)),
+    unpublished: rows.filter((r) => isUnpublishedVenueTarget(null, r.venue)),
+  };
+}
+
+/** venue 확정 덱 로드(§9 운영탭, 07-20) — 정본 미연결 논문을 두 섹션으로(집합은 loadVenueGap 한 벌).
+ *  unlinked → 자동 매칭 제안 첨부. unpublished → 제안 없이 수기 확정("사실 이건 어디 실렸다").
+ *  파생 사본 0 — 매 호출 직독. 정렬: 제목 사전순(결정적·안정 커서). */
+export async function loadVenueConfirmDeck(db: Db): Promise<VenueConfirmDeck> {
+  const gap = await loadVenueGap(db);
   const allVenuesRaw = await db.select({ venueId: venues.id, shortName: venues.shortName, slug: venues.slug, fullName: venues.fullName }).from(venues);
   const allVenues = allVenuesRaw
     .map((v) => ({ venueId: v.venueId, shortName: v.shortName }))
     .sort((a, b) => cmpStr(a.shortName, b.shortName)); // 드롭다운용 사전순
-  if (rows.length === 0) return { unlinked: [], unpublished: [], allVenues };
+  if (gap.unlinked.length === 0 && gap.unpublished.length === 0) return { unlinked: [], unpublished: [], allVenues };
   const existing = allVenuesRaw.map((v) => ({ venueId: v.venueId, shortName: v.shortName, slug: v.slug, fullName: v.fullName }));
   // 발표 연도 힌트: publicationDate의 연(게재 연도 입력 프리필 아님 — 힌트/플레이스홀더). venueYear는 여기선 안 씀
   //   (정본 미연결이라 venueYear도 대개 null이고, 게재 연도는 사용자가 확정 시 직접 입력).
@@ -123,14 +146,14 @@ export async function loadVenueConfirmDeck(db: Db): Promise<VenueConfirmDeck> {
     return m ? Number(m[0]) : null;
   };
   const byTitle = (a: { title: string | null }, b: { title: string | null }) => cmpStr(a.title ?? "", b.title ?? "");
-  const unlinked = rows.filter((r) => isVenueCandidate(null, r.venue)).sort(byTitle).map((r) => ({
+  const unlinked = [...gap.unlinked].sort(byTitle).map((r) => ({
     paperId: r.id,
     title: r.title,
     venueText: (r.venue ?? "").trim(),
     pubYear: pubYearOf(r.publicationDate),
     suggestions: suggestVenues(r.venue ?? "", existing),
   }));
-  const unpublished = rows.filter((r) => isUnpublishedVenueTarget(null, r.venue)).sort(byTitle).map((r) => ({
+  const unpublished = [...gap.unpublished].sort(byTitle).map((r) => ({
     paperId: r.id,
     title: r.title,
     venueText: (r.venue ?? "").trim(), // 빈 문자열 또는 "arXiv"류

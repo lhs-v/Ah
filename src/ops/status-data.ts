@@ -1,15 +1,14 @@
 /**
  * §10 상태 탭 데이터 — 신선도 카드·이력·대기열 잔량의 단일 로더.
  *
- * 대기열(③): 인용 확인·인박스 여정·needsLlm·형식 미인식·venue 수동 확정 후보. 각 화면 딥링크.
+ * 대기열(③): 인박스 여섯 흐름(loadInboxCounts — 내비 뱃지·홈과 같은 수) + 지표(needsLlm·형식 미인식·노트·검증 대기·성장 카운터).
  *  - unrecognizedStyle은 rebuild 결과라 매 렌더 재계산이 부담 → 가장 최근 rebuild job_run.summary에서
  *    읽는다(§8 "영속 기록은 §10 job_runs" 그대로 — job_runs가 이 값의 영속 저장소).
  */
-import { cache } from "react";
-import { and, count, desc, eq, isNotNull, isNull, or } from "drizzle-orm";
+import { and, count, desc, eq, isNotNull, or } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { citations, classifyInbox, entityRevisions, papers, jobRuns, ingestJobs } from "@/db/schema";
-import { loadJourneyQueue } from "@/journey/queue";
+import { loadInboxCounts, type InboxCounts } from "@/inbox/counts";
 import { buildFreshnessCards, freshnessIntervalDays, FRESHNESS_SOURCES, type FreshnessCard, type FreshnessSource } from "./schedule";
 import { recentRuns, lastFreshBySource, type JobRunRow, type RebuildRunSummary } from "./job-runs";
 import { loadJobPolicies } from "@/jobs/policy";
@@ -19,22 +18,12 @@ import { selectEnrichTargetsWithStats } from "@/classify/enrich-targets";
 import { countAuthorVerifyTargets } from "@/verify/author/select";
 import { countInstitutionVerifyTargets } from "@/verify/institution/select";
 
-/** venue 수동 확정 후보 여부(§9): 정본 미연결 + 원문 문자열이 유의미(arXiv/저장소류 아님). 순수. */
-export function isVenueCandidate(venueId: string | null, venue: string | null): boolean {
-  if (venueId != null) return false; // 이미 정본 연결됨
-  const v = (venue ?? "").trim().toLowerCase();
-  if (v === "") return false; // 미게재(문자열 없음) — 후보 아님
-  if (v.startsWith("arxiv") || v.includes("arxiv.org")) return false; // 프리프린트 저장소는 게재처 아님
-  return true;
-}
-
 export type StatusQueue = {
-  citations: number; // 인용 확인 pending
-  classify: number; // 여정에 남은 논문 수(카드 수 아님 — §6.1)
+  // 인박스 여섯 흐름의 남은 수(2026-10-04 인박스 스펙 H8) — 내비 뱃지·홈 판단 대기와 같은 loadInboxCounts 한 벌.
+  // (구 citations·classify·venueCandidates·curateProposals 네 칸을 대체 — 출처 수는 이제 덱과 같은 집합이다.)
+  streams: InboxCounts;
   needsLlm: number; // signals.needsLlm && !llmJudged
   unrecognizedStyle: number; // 최근 rebuild가 보고한 형식 미인식 논문 수
-  venueCandidates: number; // 정본 미연결 + 유의미 venue 문자열
-  curateProposals: number; // 큐레이터 제안(listProposals — /concepts/proposals, audit A97)
   gaps: number; // Citation Gaps 수집 후보 수(G-3 F — gaps의 정면 거처=/status)
   // 노트 큐는 두 갈래다(합치지 않는다 — 소진 수단도 의미도 다르다). 이름을 A/B로 대칭시킨 이유:
   // 한쪽만 `notesPending`이면 나중에 어느 pass인지 헷갈려 다시 합쳐지는 압력이 생긴다.
@@ -80,49 +69,6 @@ export type FailedPaper = {
   paperStatus: string; // 논문 자체 status(failed면 본문도 못 만든 것 — critical 실패)
 };
 
-// ── 운영 대기열 카운트(W2-2, C2) — nav 뱃지와 /status가 공유하는 단일 계산(SSOT) ──────────
-// 뱃지 합산 대상 = 사람 몫 3덱(인용 확인 · 인박스 여정 · 큐레이터 제안 — 셋째는 audit A97). venue 후보는 **별도 키**다(§6.1) —
-// 게재처 확정은 카드가 하나씩 뜨는 /status 덱이고 여정과 단위가 달라(논문 vs 게재처 문자열) 합치면
-// "지금 몇 편 남았나"를 속인다. 인박스 수는 카드 수가 아니라 **여정에 남은 논문 수**다(loadJourneyQueue).
-// needsLlm(/reconcile 인용 중요도 덱 — 선택)·unrecognizedStyle(지표)은 화면 행동이 없어 뱃지 총량에서 제외 —
-// /status 대기열 표에는 그대로 남는다.
-export type OpsQueueCounts = {
-  citations: number; // 인용 확인 pending → /reconcile
-  inbox: number;     // 여정에 남은 논문 수 → /inbox
-  venue: number;     // 정본 미연결 후보 → /venues/confirm (뱃지 합산 제외)
-  // 큐레이터 제안(audit A97) — 사람이 [적용]/[무시]로 비워야 하는 덱인데 뱃지·대기열 어디에도 없었다.
-  // 계산은 /concepts/proposals 화면과 같은 listProposals 한 벌(묵은 제안 여과까지 같다 — 화면과 숫자가 갈리지 않게).
-  // 덱 순환(queue-cycle)에는 넣지 않는다 — 덱 빈 상태가 "따로 볼 것" 별도 줄로 말한다(ops-next-queue).
-  curate: number;    // → /concepts/proposals (뱃지 합산 포함)
-};
-
-/** 덱 잔량 — layout(nav 뱃지)·status·덱 순환 링크가 재사용(계산 이중화 금지). */
-// 감사 G-3: layout(nav 뱃지)과 홈 page(상태 한 줄)가 요청당 각 1회씩 총 2회 실행하던 것을
-// React cache()로 요청 단위 dedupe — 계산 SSOT(함수 공유)에 실행 dedupe까지.
-export const loadOpsQueueCounts = cache(async function loadOpsQueueCounts(db: Db): Promise<OpsQueueCounts> {
-  const [citPending] = await db.select({ n: count() }).from(citations).where(eq(citations.status, "pending"));
-  // 인박스 수의 원천은 여정 큐 한 곳이다(§6.1) — 카드 수를 따로 세면 /inbox 목록이 말하는 "남은 N편"과
-  // nav 뱃지가 갈라진다(제안 3장이 한 논문에서 나오면 3 vs 1).
-  const journey = await loadJourneyQueue(db);
-  // venue 후보: venueId null 행만 읽어 원문 문자열로 판정(isVenueCandidate 순수 술어 — §9와 동일).
-  const venueRows = await db.select({ venue: papers.venue }).from(papers).where(isNull(papers.venueId));
-  // 동적 import — curate/proposals는 적용 경로(mergeMethod·앵커 이동)까지 싣는다. layout이 매 요청 이 함수를 부르므로
-  // 그 그래프를 모든 페이지 모듈 그래프에 얹지 않는다(아래 loadStatusData의 jobs/view 동적 import와 같은 이유).
-  const { listProposals } = await import("@/curate/proposals");
-  const proposals = await listProposals(db);
-  return {
-    citations: Number(citPending?.n ?? 0),
-    inbox: journey.remaining,
-    venue: venueRows.filter((r) => isVenueCandidate(null, r.venue)).length,
-    curate: proposals.length,
-  };
-});
-
-/** nav 뱃지 총량 — 사람 몫 3덱 합산(인용 확인·인박스 여정·큐레이터 제안 — venue 제외, 순수). */
-export function opsBadgeTotal(c: OpsQueueCounts): number {
-  return c.citations + c.inbox + c.curate;
-}
-
 export type StatusData = {
   freshness: FreshnessCard[];
   runs: JobRunRow[];
@@ -134,8 +80,7 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   // 신선도 카드 = /status/jobs와 같은 원천(audit A35): 간격은 유효 정책(loadJobPolicies — 덮어쓰기 ∪ 메타 기본값,
   // /status/jobs cadence·데몬 periodicDue와 같은 resolveJobPolicy), 마지막 수확은 종결된 ok ∪ partial, "예정"은
   // /status/jobs 잡 행 next.at과 같은 함수(view.ts runTimingOf·periodicNextAt — 성공은 ok만 · partial 백오프 포함).
-  // view.ts·레지스트리는 동적 import — 이 모듈은 layout(nav 뱃지 loadOpsQueueCounts)도 import하므로 잡 러너
-  // 그래프를 매 페이지 모듈 그래프에 싣지 않는다.
+  // view.ts·레지스트리는 동적 import — 잡 러너 그래프를 이 모듈의 정적 그래프에 싣지 않는다(구 layout 소비 시절의 규율 유지).
   const [{ runTimingOf, periodicNextAt, daemonLockHeld }, { JOB_REGISTRY }, { isRoundJob, RUN_FACT_ROWS }] = await Promise.all([
     import("@/jobs/view"), import("@/jobs/registry"), import("@/jobs/state"),
   ]);
@@ -159,11 +104,11 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   const freshness = buildFreshnessCards(lastAt, now, intervalOf, { partial, nextAt });
   const runs = await recentRuns(db, 20);
 
-  // 덱 잔량은 nav 뱃지와 같은 계산을 재사용(W2-2 SSOT — 이중화 금지).
-  const deck = await loadOpsQueueCounts(db);
+  // 인박스 여섯 흐름의 수는 nav 뱃지·홈과 같은 계산을 재사용(스펙 H8 — 이중화 금지).
+  const streams = await loadInboxCounts(db);
 
   // Citation Gaps 수집 후보 수(G-3 F): citationGaps는 paper_references 전량 로드 집계라
-  // 매 렌더 도는 loadOpsQueueCounts(nav 뱃지 — layout 매 요청)에 넣기엔 무겁다(비용 판단).
+  // 매 렌더 도는 loadInboxCounts(nav 뱃지 — layout 매 요청)에 넣기엔 무겁다(비용 판단).
   // /status 방문 시에만 계산하고 뱃지 총량엔 미포함(트리아지 덱이 아니라 성장 후보 목록).
   const gapsCount = (await citationGaps(db, Number.MAX_SAFE_INTEGER)).length;
 
@@ -257,12 +202,9 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
     freshness,
     runs,
     queue: {
-      citations: deck.citations,
-      classify: deck.inbox,
+      streams,
       needsLlm,
       unrecognizedStyle,
-      venueCandidates: deck.venue,
-      curateProposals: deck.curate,
       gaps: gapsCount,
       notesPendingA,
       notesPendingB,

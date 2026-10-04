@@ -1,0 +1,97 @@
+/**
+ * 인박스 흐름 정의(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §0 H2 · §2) — 사람이 판단해야 끝나는 일의 여섯 흐름.
+ *
+ * import 0(순수) — 레일·카드(클라)·홈 판단 대기·/status 대기열·내비 뱃지가 같이 읽는다. 수는 여기 없다(src/inbox/counts.ts).
+ *
+ *   순서 = 막혀 있는 것의 크기(H2) · 고정(자리 기억):
+ *     ① 서재에 못 들어온 논문 — repair
+ *     ② 누구·어디인지 모름   — author · alias
+ *     ③ 연결이 맞는지        — citation · venue
+ *     ④ 어휘 정리           — concept
+ *
+ * 문구의 정본은 스펙 §2 표("질문"·"바뀌는 것")다. 용어 표(src/app/terms.ts)에 이미 있는 이름(인용 확인·출처 확정·개념 제안)은
+ * 그 값과 같은 낱말을 쓴다 — import 0이라 값을 끌어오지 않고 테스트(tests/inbox/streams.test.ts)가 둘이 같음을 핀한다.
+ */
+
+export const STREAM_KEYS = ["repair", "author", "alias", "citation", "venue", "concept"] as const;
+export type StreamKey = (typeof STREAM_KEYS)[number];
+
+/** 레일 묶음 — 순서·소속 고정(스펙 §0 H2). 여섯 흐름이 정확히 한 번씩 나온다(테스트가 핀한다). */
+export const STREAM_GROUPS: readonly { key: string; label: string; streams: readonly StreamKey[] }[] = [
+  { key: "intake", label: "서재에 못 들어온 논문", streams: ["repair"] },
+  { key: "identity", label: "누구·어디인지 모름", streams: ["author", "alias"] },
+  { key: "links", label: "연결이 맞는지", streams: ["citation", "venue"] },
+  { key: "vocabulary", label: "어휘 정리", streams: ["concept"] },
+];
+
+/**
+ * 흐름별 고정 문구.
+ *   label     레일·홈 판단 대기·/status 대기열의 이름
+ *   question  카드 질문 한 문장(스펙 §2 "질문")
+ *   effect    카드 아래 "판단하면: …" 한 줄 — 접두까지 담은 완성 문장이다(무대는 그대로 적는다)
+ *   emptyNote 0건일 때 "진행할 목록 없음" 아래에 적는, 이 흐름이 무엇인지 한 줄(대기 술어를 사람 말로)
+ *
+ * repair의 question은 메타 확인 카드의 질문이다. 같은 흐름의 수집 복구 카드("왜 못 들어왔나")는 단계마다 근거가 달라
+ * 카드가 단계별로 적는다(스펙 §2 repair 행의 두 질문 — 태스크 4).
+ */
+export const STREAM_META: Record<StreamKey, { label: string; question: string; effect: string; emptyNote: string }> = {
+  repair: {
+    label: "수집 복구·메타 확인",
+    question: "이 서지가 이 PDF의 논문인가?",
+    effect: "판단하면: 논문이 서재에 들어온다",
+    // 술어 = getJourneyStage ∈ {repair, confirm_meta}(src/journey/stage.ts) — 실패·검토 대기·PDF 없음 / 제목 검색 메타 미확인.
+    emptyNote: "PDF가 없거나 처리에 실패한 논문, 제목 검색으로 붙은 서지를 아직 확인하지 않은 논문이 여기로 온다",
+  },
+  author: {
+    label: "저자 신원 모호",
+    question: "이 S2 프로필이 서재의 이 저자인가?",
+    effect: "판단하면: 저자 프로필·지표와 저자 프로필 변화 카드가 풀린다",
+    // 술어 = authors.identity_verdict = 'ambiguous'(저자 검증기 apply가 세운다 — src/verify/author/apply.ts).
+    emptyNote: "검증기가 S2 프로필과 같은 사람인지 확정하지 못한 저자가 여기로 온다",
+  },
+  alias: {
+    label: "소속 표기",
+    question: "이 표기는 어느 기관인가?",
+    effect: "판단하면: 그 표기가 기관 페이지·이동 그래프·저자 소속에 반영된다",
+    // 술어 = institution_id IS NULL ∧ source='pending' ∧ verify_attempts ≥ INSTITUTION_VERIFY_MAX_ATTEMPTS.
+    // "기관 아님" 판정(llm·manual)은 기계가 끝낸 것이라 여기 오지 않는다(스펙 H6).
+    emptyNote: "자동 처리가 재시도 상한까지 실패해 어느 기관으로도 접지 못한 소속 표기가 여기로 온다",
+  },
+  citation: {
+    label: "인용 확인",
+    question: "이 참고문헌이 서재의 이 논문인가?",
+    effect: "판단하면: 지도의 인용 선과 서재 내 피인용 수가 확정된다",
+    // 술어 = citations.status = 'pending'(재구축이 certainty가 certain이 아닌 매칭을 pending으로 둔다 — src/citations/build.ts).
+    emptyNote: "규칙이 확정하지 못한 참고문헌 매칭이 여기로 온다",
+  },
+  venue: {
+    label: "출처 확정",
+    question: "이 논문은 어디에 실렸나?",
+    effect: "판단하면: 지도의 출처 축과 출처 소식에 잡힌다",
+    // 술어 = venue_id IS NULL ∧ map_status='active' ∧ isVenueCandidate(src/ops/venue-confirm.ts loadVenueGap의 unlinked).
+    // arXiv 전용·출처 문자열 없는 논문은 대기가 아니다(스펙 H6 — 원하면 하는 선택 목록).
+    emptyNote: "출처 문자열은 있는데 정본 출처에 연결되지 않은 지도 위 논문이 여기로 온다",
+  },
+  concept: {
+    label: "개념 제안",
+    question: "이 정리를 적용할까?",
+    effect: "판단하면: 개념 페이지와 논문 링크가 바뀐다",
+    // 술어 = listProposals(src/curate/proposals.ts) — 처음부터 자동으로 하지 않는 분리·폐기 + 안전장치가 강등한 병합·개명.
+    emptyNote: "큐레이터가 자동으로 하지 않고 넘긴 개념 병합·개명·분리·폐기 제안이 여기로 온다",
+  },
+};
+
+/** 인박스 주소 — 흐름 없이는 "/inbox"(첫 흐름은 화면이 고른다). */
+export function inboxHref(stream?: StreamKey): string {
+  return stream ? `/inbox?stream=${stream}` : "/inbox";
+}
+
+/** ?stream= 값 해석 — 여섯 키 밖(오타·옛 값·빈 값)은 null. */
+export function parseStream(v: string | undefined): StreamKey | null {
+  return v != null && (STREAM_KEYS as readonly string[]).includes(v) ? (v as StreamKey) : null;
+}
+
+/** 수가 있는 첫 흐름(STREAM_KEYS 순서). 전부 0이면 첫 흐름 — 빈 상태도 자리는 같다(스펙 §3). */
+export function firstStream(counts: Record<StreamKey, number>): StreamKey {
+  return STREAM_KEYS.find((k) => counts[k] > 0) ?? STREAM_KEYS[0];
+}

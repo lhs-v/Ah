@@ -5,7 +5,7 @@
  * 않는다(카드 데이터는 화면이 펼친 한 편만 loadJourneyCardData로 읽는다 — §6.1 D-T4-4).
  * 단계 규칙·노트 대기 술어는 여기 적지 않는다 — getJourneyStage·isAwaitingNotes(T1) 한 원천.
  *
- * 소비처: /inbox(목록) · nav 뱃지·/status(loadOpsQueueCounts) · Home 정리 블록(T5). 홈 요청에서는 cache()로 한 번.
+ * 소비처: /inbox(목록) · nav 뱃지·홈 판단 대기·/status(loadInboxCounts의 repair 흐름) · Home 정리 블록(T5). 홈 요청에서는 cache()로 한 번.
  */
 import { cache } from "react";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
@@ -24,8 +24,8 @@ export type JourneyQueue = {
 /** 목록 정렬의 첫 키 — 단계 순서는 여정 §3.1 고정 순서다(화면이 임의로 바꾸지 않는다). */
 const STAGE_RANK: Record<Exclude<JourneyStage, "done">, number> = { repair: 0, confirm_meta: 1 };
 
-// 2026-10-02 홈 재설계(스펙 §1): 홈 한 요청이 이 큐를 두 번 계산했다 — loadHomeData(정리 칩 재료)와 loadOpsQueueCounts
-// (판단 대기·nav 뱃지). React cache()로 요청 단위 dedupe한다(loadOpsQueueCounts와 같은 규율 — 감사 G-3). 요청 밖(데몬·
+// 2026-10-02 홈 재설계(스펙 §1): 홈 한 요청이 이 큐를 두 번 계산했다 — loadHomeData(정리 칩 재료)와 loadInboxCounts
+// (판단 대기·nav 뱃지). React cache()로 요청 단위 dedupe한다(loadInboxCounts와 같은 규율 — 감사 G-3). 요청 밖(데몬·
 // 테스트)에서는 cache가 그냥 함수를 부른다. 반환 객체는 같은 요청의 소비처가 나눠 쓰므로 고치지 않는다(읽기 전용).
 export const loadJourneyQueue = cache(async function loadJourneyQueue(db: Db): Promise<JourneyQueue> {
   const rows = await db

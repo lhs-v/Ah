@@ -23,6 +23,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { withFrom } from "@/app/nav-back";
+import { inboxHref } from "@/inbox/streams";
 import { tFull } from "@/app/terms";
 import JourneyCard from "@/app/journey/journey-card";
 import type { JourneyCardData } from "@/journey/card-data";
@@ -82,7 +83,7 @@ export default function TriageChip({
           <span style={{ color: "var(--muted)" }}>{tFull("triage")}</span>
           정리 대기 {remaining}편 {open ? "· 접기" : "· 여기서 처리"}
         </button>
-        <Link href={withFrom("/inbox?mode=focus", "/")} style={{ fontSize: FS[0], color: "var(--link)", textDecoration: "none" }}>
+        <Link href={withFrom(inboxHref("repair"), "/")} style={{ fontSize: FS[0], color: "var(--link)", textDecoration: "none" }}>
           차례로 처리 →
         </Link>
       </div>
@@ -93,7 +94,7 @@ export default function TriageChip({
       )}
       {open && !first && (
         <span style={{ fontSize: FS[0], color: "var(--muted)" }}>
-          카드를 불러오지 못했습니다 — <Link href={withFrom("/inbox", "/")} style={{ color: "var(--link)" }}>인박스에서 보기 →</Link>
+          카드를 불러오지 못했습니다 — <Link href={withFrom(inboxHref("repair"), "/")} style={{ color: "var(--link)" }}>인박스에서 보기 →</Link>
         </span>
       )}
     </section>

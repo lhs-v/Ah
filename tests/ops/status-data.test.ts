@@ -1,7 +1,10 @@
-/** §10 상태 탭 데이터 — venue 후보 순수 술어 + 대기열 카운트 통합(신선도·이력 포함). */
+/** §10 상태 탭 데이터 — venue 후보 순수 술어 + 대기열 카운트 통합(신선도·이력 포함).
+ *  인박스 여섯 흐름의 술어 자체는 tests/inbox/counts.test.ts가 핀한다 — 여기는 /status가 그 수를 그대로 싣는지만. */
 import { describe, it, expect } from "vitest";
 import { createTestDb, seedMinimalNote } from "../helpers/db";
-import { isVenueCandidate, loadStatusData, loadOpsQueueCounts, opsBadgeTotal } from "@/ops/status-data";
+import { loadStatusData } from "@/ops/status-data";
+import { isVenueCandidate } from "@/ops/venue-confirm";
+import { loadInboxCounts } from "@/inbox/counts";
 import {
   jobRuns, papers, citations, classifyInbox, ingestJobs, paperReferences, paperNotes,
   methods, methodRevisions, tasks, paperMethods, paperTasks, entityRevisions, authors, paperAuthors,
@@ -40,7 +43,7 @@ describe("loadStatusData 대기열 카운트", () => {
     const db = await createTestDb();
     await db.insert(papers).values([
       { id: A, title: "정본 연결됨", status: "ready" }, // venue 없음 → 후보 아님
-      { id: B, title: "후보 논문", venue: "Nature MI", status: "ready" }, // venueId null + 유의미 → 후보
+      { id: B, title: "후보 논문", venue: "Nature MI", status: "ready", mapStatus: "active" }, // venueId null + 유의미 + 지도 위 → 후보
       { id: C, title: "arXiv 직행", venue: "arXiv.org", status: "ready" }, // arXiv → 후보 아님
       { id: D, title: "미게재", status: "ready" }, // venue null → 후보 아님
     ]);
@@ -55,12 +58,14 @@ describe("loadStatusData 대기열 카운트", () => {
     ]);
 
     const data = await loadStatusData(db);
-    expect(data.queue.citations).toBe(1);
+    expect(data.queue.streams.citation).toBe(1);
     // 여정에 남은 논문 수(§6.1 — 카드 수가 아니다): A~D 넷 다 pdf가 없어 repair 단계에 선다.
-    expect(data.queue.classify).toBe(4);
+    expect(data.queue.streams.repair).toBe(4);
     expect(data.queue.needsLlm).toBe(1); // llmJudged=true 하나 제외
-    expect(data.queue.venueCandidates).toBe(1); // B만
+    expect(data.queue.streams.venue).toBe(1); // B만
     expect(data.queue.unrecognizedStyle).toBe(0); // rebuild 이력 없음
+    // /status의 흐름 수 = nav 뱃지·홈과 같은 loadInboxCounts 한 벌(인박스 스펙 H8).
+    expect(data.queue.streams).toEqual(await loadInboxCounts(db));
   });
 
   // (구 "classify pending은 note_*도 포함…" it은 삭제 — 카드 수 계산 자체가 폐지됐다. 뱃지의 단위가
@@ -78,8 +83,8 @@ describe("loadStatusData 대기열 카운트", () => {
       { kind: "note_concept_link", status: "pending", payload: { paperId: p.id, slug: "b", isNew: true } },
       { kind: "note_task_link", status: "pending", payload: { paperId: p.id, slug: "c", isNew: false } },
     ]);
-    const counts = await loadOpsQueueCounts(db);
-    expect(counts.inbox).toBe(1);
+    const counts = await loadInboxCounts(db);
+    expect(counts.repair).toBe(1);
   });
 
   it("큐레이터 제안 수를 listProposals와 같은 셈으로 센다 — 묵은(대상 폐기) 제안은 빠진다(audit A97)", async () => {
@@ -91,14 +96,9 @@ describe("loadStatusData 대기열 카운트", () => {
       { methodId: gone.id, action: "discard", status: "proposed", actor: "llm", after: {}, reason: "r" },
       { methodId: live.id, action: "split", status: "dismissed", actor: "llm", after: {}, reason: "r" },
     ]);
-    const counts = await loadOpsQueueCounts(db);
-    expect(counts.curate).toBe(1);
-    expect(opsBadgeTotal(counts)).toBe(counts.citations + counts.inbox + 1);
-    expect((await loadStatusData(db)).queue.curateProposals).toBe(1);
-  });
-
-  it("nav 뱃지 합산에서 venue 후보는 빠진다(§6.1 — 게재처 확정은 /status 카드만)", () => {
-    expect(opsBadgeTotal({ citations: 2, inbox: 3, venue: 7, curate: 0 })).toBe(5);
+    const counts = await loadInboxCounts(db);
+    expect(counts.concept).toBe(1);
+    expect((await loadStatusData(db)).queue.streams.concept).toBe(1);
   });
 
   it("Citation Gaps 수집 후보(코퍼스 밖 참고문헌·문헌 단위)를 함께 센다 (G-3 F)", async () => {
@@ -351,7 +351,7 @@ describe("loadStatusData 대기열 카운트", () => {
     expect(data.queue.revisionsTotal).toBe(3);
     expect(data.queue.inboxTotal).toBe(3);
     // 대기열 숫자는 **논문 수**라 논문 0편인 여기선 0이다 — 행 3개(성장 축)와 갈라져 있음을 못박는다.
-    expect(data.queue.classify).toBe(0);
+    expect(data.queue.streams.repair).toBe(0);
   });
 
   it("신선도 카드 4개(s2·cwc·github·conferences) + 이력을 함께 반환", async () => {

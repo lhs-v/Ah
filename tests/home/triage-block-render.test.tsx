@@ -3,7 +3,7 @@
  * 잡는 계약 넷:
  *   ① 흡수 알림은 카드가 아니라 한 줄이고 [닫기]가 붙는다(무음 흡수를 사람이 알 유일한 자리).
  *   ② 여정 큐 첫 논문은 펼쳐진 inline 카드로 선다(홈에서 바로 한 편이 끝난다).
- *   ③ 나머지는 "남은 N편 → 차례로 처리"(/inbox?mode=focus) 링크 하나로만 — 목록을 홈에 펴지 않는다.
+ *   ③ 나머지는 "남은 N편 → 차례로 처리"(인박스 repair 흐름 — /inbox?stream=repair) 링크 하나로만 — 목록을 홈에 펴지 않는다.
  *   ④ 0편이면 "정리할 것 없음" 한 줄(빈 껍데기·가짜 할 일 금지).
  * 카드 내부 문법은 T4(JourneyCard) 소유라 여기서 검사하지 않는다 — 제목이 실렸는지까지다.
  */
@@ -50,7 +50,7 @@ describe("TriageBlock — 정리 블록(§6.3)", () => {
     expect(html).toContain("Attention Is All You Need");
     expect(html).toContain("남은 2편"); // remaining 3 - 화면에 선 1편
     expect(html).toContain("차례로 처리");
-    expect(html).toContain("/inbox?mode=focus");
+    expect(html).toContain("/inbox?stream=repair");
   });
 
   it("남은 편이 없으면(1편뿐) 편수 없이 링크만", () => {
@@ -68,14 +68,14 @@ describe("TriageBlock — 정리 블록(§6.3)", () => {
     expect(html).not.toContain("정리할 것 없음");
     expect(html).toContain("정리할 2편"); // 화면에 선 카드가 없으므로 총수 그대로
     expect(html).toContain("차례로 처리");
-    expect(html).toContain("/inbox?mode=focus");
+    expect(html).toContain("/inbox?stream=repair");
   });
 
   it("0편이면 '정리할 것 없음' 한 줄 — 카드도 링크도 없다", () => {
     const html = render({ notices: [], first: null, remaining: 0 });
     expect(html).toContain("정리할 것 없음");
     expect(html).not.toContain("차례로 처리");
-    expect(html).not.toContain("mode=focus");
+    expect(html).not.toContain("stream=repair");
   });
 
   it("블록 라벨은 terms.ts 단일 원천(Triage(정리))", () => {

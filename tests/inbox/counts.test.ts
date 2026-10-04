@@ -1,0 +1,125 @@
+/**
+ * 인박스 남은 수(2026-10-04 인박스 스펙 §2 "대기 술어" · H6 · H8) — 여섯 술어 한 벌.
+ *   repair = 여정 큐 remaining · author = identity_verdict 'ambiguous' · alias = 미귀속 ∧ pending ∧ 시도 ≥ 상한 ·
+ *   citation = status 'pending' · venue = 출처 확정 덱의 unlinked와 같은 집합(mapStatus=active 포함) · concept = listProposals.
+ *   기계가 끝낸 것(기관 아님 판정)·아직 기계 몫(상한 전 pending)·선택 사항(arXiv 전용)은 세지 않는다.
+ */
+import { describe, it, expect } from "vitest";
+import { createTestDb } from "../helpers/db";
+import { loadInboxCounts, inboxTotal, type InboxCounts } from "@/inbox/counts";
+import { loadVenueConfirmDeck } from "@/ops/venue-confirm";
+import { listProposals } from "@/curate/proposals";
+import { loadJourneyQueue } from "@/journey/queue";
+import {
+  authors, citations, institutionAliases, institutions, methodRevisions, methods, papers, INSTITUTION_VERIFY_MAX_ATTEMPTS,
+} from "@/db/schema";
+
+const P1 = "11111111-1111-1111-1111-111111111111";
+const P2 = "22222222-2222-2222-2222-222222222222";
+const P3 = "33333333-3333-3333-3333-333333333333";
+const P4 = "44444444-4444-4444-4444-444444444444";
+const P5 = "55555555-5555-5555-5555-555555555555";
+
+describe("loadInboxCounts", () => {
+  it("빈 서재 — 여섯 흐름 모두 0", async () => {
+    const db = await createTestDb();
+    expect(await loadInboxCounts(db)).toEqual({ repair: 0, author: 0, alias: 0, citation: 0, venue: 0, concept: 0 });
+  });
+
+  it("author — identity_verdict 'ambiguous'만(확정·교정·되돌림·미검증은 아니다)", async () => {
+    const db = await createTestDb();
+    await db.insert(authors).values([
+      { name: "A", slug: "a", identityVerdict: "ambiguous" },
+      { name: "B", slug: "b", identityVerdict: "ambiguous" },
+      { name: "C", slug: "c", identityVerdict: "confirmed" },
+      { name: "D", slug: "d", identityVerdict: "corrected" },
+      { name: "E", slug: "e", identityVerdict: "reverted" },
+      { name: "F", slug: "f" },
+    ]);
+    expect((await loadInboxCounts(db)).author).toBe(2);
+  });
+
+  it("alias — 자동 처리가 포기한 표기만(상한 전 pending·기관 아님 판정·접힌 표기는 아니다 — H6)", async () => {
+    const db = await createTestDb();
+    const [inst] = await db.insert(institutions).values({ slug: "mit", name: "MIT" }).returning();
+    const MAX = INSTITUTION_VERIFY_MAX_ATTEMPTS;
+    await db.insert(institutionAliases).values([
+      { raw: "gave up", source: "pending", layer: "author_affiliation", verifyAttempts: MAX },
+      { raw: "gave up harder", source: "pending", layer: "paper_org", verifyAttempts: MAX + 2 },
+      { raw: "still trying", source: "pending", layer: "author_affiliation", verifyAttempts: MAX - 1 },
+      { raw: "not an institution", source: "llm", layer: "author_affiliation", verifyAttempts: MAX },
+      { raw: "manual skip", source: "manual", layer: "author_affiliation", verifyAttempts: MAX },
+      { raw: "MIT", source: "rule", layer: "author_affiliation", institutionId: inst.id },
+    ]);
+    expect((await loadInboxCounts(db)).alias).toBe(2);
+  });
+
+  it("citation — status 'pending'만(auto·approved·rejected는 아니다)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      { id: P1, title: "1", status: "ready" }, { id: P2, title: "2", status: "ready" },
+      { id: P3, title: "3", status: "ready" }, { id: P4, title: "4", status: "ready" },
+    ]);
+    await db.insert(citations).values([
+      { citingId: P2, citedId: P1, status: "pending", origin: "local" },
+      { citingId: P3, citedId: P1, status: "pending", origin: "local" },
+      { citingId: P4, citedId: P1, status: "auto", origin: "local", signals: { needsLlm: true } }, // 중요도 카드 — 수 밖
+      { citingId: P4, citedId: P2, status: "approved", origin: "local" },
+      { citingId: P4, citedId: P3, status: "rejected", origin: "local" },
+    ]);
+    expect((await loadInboxCounts(db)).citation).toBe(2);
+  });
+
+  it("venue — 출처 확정 덱의 unlinked와 같은 집합(지도 위·유의미 문자열·정본 미연결). arXiv 전용·지도 밖은 세지 않는다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      { id: P1, title: "후보", venue: "ICML", status: "ready", mapStatus: "active" },
+      { id: P2, title: "후보 2", venue: "Nature Machine Intelligence", status: "ready", mapStatus: "active" },
+      { id: P3, title: "arXiv 전용", venue: "arXiv.org", status: "ready", mapStatus: "active" }, // 선택 목록(H6)
+      { id: P4, title: "도착 라운지", venue: "NeurIPS", status: "ready", mapStatus: "pending_entry" }, // 지도 밖 — 덱에도 없다
+      { id: P5, title: "보관", venue: "ACL", status: "ready", mapStatus: "shelved" },
+    ]);
+    const counts = await loadInboxCounts(db);
+    const deck = await loadVenueConfirmDeck(db);
+    expect(counts.venue).toBe(2);
+    expect(counts.venue).toBe(deck.unlinked.length); // 수와 덱이 같은 함수(loadVenueGap)
+    expect(deck.unpublished.map((r) => r.paperId)).toEqual([P3]);
+  });
+
+  it("concept — listProposals와 같은 셈(묵은 제안·무시한 제안은 빠진다)", async () => {
+    const db = await createTestDb();
+    const [live] = await db.insert(methods).values({ name: "Live", slug: "live" }).returning();
+    const [gone] = await db.insert(methods).values({ name: "Gone", slug: "gone", status: "discarded" }).returning();
+    await db.insert(methodRevisions).values([
+      { methodId: live.id, action: "discard", status: "proposed", actor: "llm", after: {}, reason: "r" },
+      { methodId: live.id, action: "split", status: "proposed", actor: "llm", after: {}, reason: "r" },
+      { methodId: gone.id, action: "discard", status: "proposed", actor: "llm", after: {}, reason: "r" },
+      { methodId: live.id, action: "split", status: "dismissed", actor: "llm", after: {}, reason: "r" },
+    ]);
+    const counts = await loadInboxCounts(db);
+    expect(counts.concept).toBe(2);
+    expect(counts.concept).toBe((await listProposals(db)).length);
+  });
+
+  it("repair — 여정 큐에 남은 논문 수(카드 수가 아니다)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      { id: P1, title: "PDF 없음", status: "ready" }, // repair
+      { id: P2, title: "실패", status: "failed", pdfPath: "/b.pdf" }, // repair
+      { id: P3, title: "메타 미확인", status: "ready", pdfPath: "/c.pdf", metaSource: "title_match" }, // confirm_meta
+      { id: P4, title: "끝", status: "ready", pdfPath: "/d.pdf", metaSource: "arxiv_id" }, // done
+    ]);
+    const counts = await loadInboxCounts(db);
+    expect(counts.repair).toBe(3);
+    expect(counts.repair).toBe((await loadJourneyQueue(db)).remaining);
+  });
+});
+
+describe("inboxTotal", () => {
+  it("여섯 흐름의 합 = 내비 뱃지(흐름을 빼고 더하지 않는다 — H8)", () => {
+    const c: InboxCounts = { repair: 1, author: 18, alias: 2, citation: 29, venue: 3, concept: 4 };
+    expect(inboxTotal(c)).toBe(57);
+    expect(inboxTotal({ repair: 0, author: 0, alias: 0, citation: 0, venue: 0, concept: 0 })).toBe(0);
+    expect(inboxTotal({ repair: 0, author: 0, alias: 0, citation: 0, venue: 7, concept: 0 })).toBe(7); // 출처도 센다(구 뱃지는 뺐다)
+  });
+});

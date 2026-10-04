@@ -4,18 +4,16 @@ import "katex/dist/katex.min.css";
 import Nav from "./nav";
 import CommandPalette from "./command-palette";
 import { db } from "@/db/client";
-import { loadOpsQueueCounts, opsBadgeTotal } from "@/ops/status-data";
+import { loadInboxCounts, inboxTotal } from "@/inbox/counts";
 
 // G-2b 표시명: 컨셉=관측소(스펙 §3) — 표시 문자열만 Paper Observatory, 저장소·경로·UA 등 비표시 명칭은 유지.
 export const metadata = { title: "Paper Observatory" };
-// nav 뱃지(W2-2, C2): 인용 확인 + 인박스 여정 + 큐레이터 제안(audit A97)(게재처 확정은 제외 — /status 카드만, §6.1) —
-// /status 대기열과 같은 계산(loadOpsQueueCounts) 재사용(SSOT). 매 요청 최신값.
-// 비용: 가벼운 count 1 + 여정 큐 1방(+pending group by) + venueId null 행 문자열 판정 1
-// (수백 편 규모 — layout 매 렌더 허용 범위).
+// nav 뱃지 = 인박스 여섯 흐름의 합(2026-10-04 인박스 스펙 H8) — 홈 판단 대기·/status 대기열과 같은 계산(loadInboxCounts)
+// 재사용(SSOT). 매 요청 최신값. 비용은 counts.ts 머리 주석(count 몇 방 + 여정 큐 + 정본 미연결 행 — layout 매 렌더 허용 범위).
 export const dynamic = "force-dynamic";
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const inboxCount = await loadOpsQueueCounts(db).then(opsBadgeTotal).catch(() => 0);
+  const inboxCount = await loadInboxCounts(db).then(inboxTotal).catch(() => 0);
   return (
     <html lang="ko">
       <body>

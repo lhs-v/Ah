@@ -5,7 +5,8 @@
  * ① 페이지 구조: 서버 컴포넌트·force-dynamic·제안 로더·curate 마지막 회차(잡 표 "마지막"과 같은 재료 — 종결 회차)·제목 terms 한 벌.
  * ② 제안 카드 이사: 옛 경로(/status/jobs/curate-proposals.tsx) 없음 · 새 파일은 같은 두 라우트를 부른다 · 클라 번들 규율.
  * ③ 빈 상태: 한 줄 + /concepts로 돌아가는 링크(막다른 화면 금지 — "무엇이 올라오나"는 머리 한 곳) · 마지막 회차 실패는 실패라고.
- * ④ 진입점: /status/jobs #curate는 한 줄(앵커 id 유지) · /status 대기열은 "개념 정리" 묶음 · ⌘K · 옛 딥링크 grep 0.
+ * ④ 진입점: /status/jobs #curate는 한 줄(앵커 id 유지) · /status 대기열·⌘K는 인박스 concept 흐름(2026-10-04 인박스 태스크 1 —
+ *    구 "개념 정리" 묶음은 인박스 여섯 흐름 카드로 접혔다) · 옛 딥링크 grep 0.
  */
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
@@ -116,15 +117,16 @@ describe("진입점", () => {
     expect(src).not.toContain("<CurateProposals");
     expect(src).toContain('withFrom("/concepts/proposals", "/status/jobs")');
   });
-  it("/status 대기열 — 큐레이터 제안은 논문 덱과 갈라 '개념 정리' 묶음으로, 새 주소로", () => {
+  it("/status 대기열 — 큐레이터 제안은 인박스 흐름 카드 하나(concept)로, 인박스 주소로", () => {
     const src = read("src/app/status/page.tsx");
-    expect(src).toContain("개념 정리");
-    expect(src).toContain('withFrom("/concepts/proposals", "/status")');
-    expect(src).toContain('tKo("conceptProposals")');
+    expect(src).not.toContain("개념 정리");
+    expect(src).not.toContain('withFrom("/concepts/proposals", "/status")');
+    expect(src).toContain("STREAM_KEYS.map(");
+    expect(src).toContain('withFrom(inboxHref(k), "/status")');
     expect(tKo("conceptProposals")).toBe("개념 제안");
   });
-  it("⌘K 페이지 항목", () => {
-    expect(read("src/app/api/palette/route.ts")).toContain('href: "/concepts/proposals"');
+  it("⌘K 페이지 항목 — 인박스 concept 흐름", () => {
+    expect(read("src/app/api/palette/route.ts")).toContain('href: inboxHref("concept")');
   });
   it("옛 딥링크(/status/jobs#curate)가 사이트에 남지 않았다", () => {
     const hits: string[] = [];

@@ -192,13 +192,13 @@ describe("홈 페이지 — 로더는 한 번씩(2026-10-02 §1 중복 읽기 �
   const code = codeLines(page).join("\n");
   const calls = (name: string) => (code.match(new RegExp(`\\b${name}\\(`, "g")) ?? []).length;
 
-  it("loadHomeData · loadHomeSpotlight · loadHomeAlert · loadOpsQueueCounts를 한 번씩 부른다", () => {
+  it("loadHomeData · loadHomeSpotlight · loadHomeAlert · loadInboxCounts를 한 번씩 부른다", () => {
     expect({
       loadHomeData: calls("loadHomeData"),
       loadHomeSpotlight: calls("loadHomeSpotlight"),
       loadHomeAlert: calls("loadHomeAlert"),
-      loadOpsQueueCounts: calls("loadOpsQueueCounts"),
-    }).toEqual({ loadHomeData: 1, loadHomeSpotlight: 1, loadHomeAlert: 1, loadOpsQueueCounts: 1 });
+      loadInboxCounts: calls("loadInboxCounts"),
+    }).toEqual({ loadHomeData: 1, loadHomeSpotlight: 1, loadHomeAlert: 1, loadInboxCounts: 1 });
     // 난수는 요청 시점에 주입한다 — 순수 모듈(select)은 Math.random을 부르지 않는다.
     expect(code).toContain("loadHomeSpotlight(db, now, Math.random)");
   });
@@ -207,14 +207,17 @@ describe("홈 페이지 — 로더는 한 번씩(2026-10-02 §1 중복 읽기 �
     expect(code).not.toMatch(/@\/db\/schema|\.from\(papers\)/);
   });
 
-  it("여정 큐는 요청 단위 cache() — home-data와 loadOpsQueueCounts(nav 뱃지 공유)가 한 번을 나눠 쓴다", () => {
+  it("여정 큐는 요청 단위 cache() — home-data와 loadInboxCounts(nav 뱃지 공유)가 한 번을 나눠 쓴다", () => {
     expect(fs.readFileSync(path.join(ROOT, "src", "journey", "queue.ts"), "utf8")).toMatch(
       /export const loadJourneyQueue = cache\(async function loadJourneyQueue\(/,
+    );
+    expect(fs.readFileSync(path.join(ROOT, "src", "inbox", "counts.ts"), "utf8")).toMatch(
+      /export const loadInboxCounts = cache\(async function loadInboxCounts\(/,
     );
   });
 
   it("곁가지 로더(스포트라이트·경보·판단 대기)만 실패를 그 자리 비움으로 삼킨다 — 읽기 재료는 삼키지 않는다(R22)", () => {
-    for (const name of ["loadHomeSpotlight", "loadHomeAlert", "loadOpsQueueCounts"]) {
+    for (const name of ["loadHomeSpotlight", "loadHomeAlert", "loadInboxCounts"]) {
       const caught = new RegExp(`\\b${name}\\([^)]*\\)\\.catch\\(emptyOnFail\\(`).test(code);
       expect({ name, caught }).toEqual({ name, caught: true });
     }

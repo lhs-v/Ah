@@ -21,6 +21,7 @@ import {
 import { conceptList } from "@/classify/lens-queries";
 import { nodeAlias } from "@/graph/node-alias";
 import { t } from "@/app/terms";
+import { inboxHref } from "@/inbox/streams";
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
 import { institutionPaletteItems } from "./institutions";
 import { authorPaletteItems } from "./authors";
@@ -170,15 +171,17 @@ export async function GET(req?: Request) {
     { label: t("gaps"), href: "/gaps", keywords: "gaps 빈틈 인용 빈틈 수집 후보" },
     { label: t("authors"), href: "/authors", keywords: "authors 저자" },
     { label: t("institutions"), href: "/institutions", keywords: "institutions 기관 organization 소속" },
-    { label: t("citationReview"), href: "/reconcile", keywords: "reconcile 대사 대조 재검토 인용 확인" },
+    // 판단 화면은 인박스 한 곳(2026-10-04 인박스 스펙 H1) — 흐름 항목은 그 흐름의 인박스로 간다(inboxHref).
+    //   옛 경로 이름(reconcile·confirm·proposals)은 검색 별칭으로만 남긴다.
+    { label: t("citationReview"), href: inboxHref("citation"), keywords: "reconcile 대사 대조 재검토 인용 확인" },
     // W1-A1: 운영 덱 2면(분류 인박스·게재처 확정)이 ⌘K에서 빠져 있던 것 보강.
-    { label: t("inbox"), href: "/inbox", keywords: "inbox 인박스 분류 트리아지" },
-    { label: t("venueConfirm"), href: "/venues/confirm", keywords: "venues confirm 출처 확정 게재처 정본" },
+    { label: t("inbox"), href: inboxHref(), keywords: "inbox 인박스 분류 트리아지 판단 대기" },
+    { label: t("venueConfirm"), href: inboxHref("venue"), keywords: "venues confirm 출처 확정 게재처 정본" },
     { label: t("status"), href: "/status", keywords: "status 상태 운영 상태 자동화 작업 신선도 스케줄 job 러너" },
     // audit A96: 잡 관리(켜기·상한·[지금 실행])는 /status 안 링크로만 닿았다.
     { label: t("jobs"), href: "/status/jobs", keywords: "jobs job 잡 관리 데몬 상한 지금 실행 curate llm 정책" },
     // 큐레이터 제안 전용 화면(2026-10 — 잡 관리에서 이사). "큐레이터 제안" 옛 이름도 검색 별칭으로 남긴다.
-    { label: t("conceptProposals"), href: "/concepts/proposals", keywords: "concept proposals 개념 제안 큐레이터 제안 curate 병합 폐기 분리 개명" },
+    { label: t("conceptProposals"), href: inboxHref("concept"), keywords: "concept proposals 개념 제안 큐레이터 제안 curate 병합 폐기 분리 개명" },
     { label: t("review"), href: "/review", keywords: "review 리뷰 기억 회수 하이라이트 메모 복습" },
     // 앵커 공간: 앵커 관리(순서·색·승격 미리보기) — 레일·지도 범례 링크 말고도 ⌘K에서 바로.
     { label: t("anchors"), href: "/anchors", keywords: "anchors anchor 앵커 관리 축 순서 색 승격 미리보기" },

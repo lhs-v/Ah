@@ -11,6 +11,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { withFrom } from "@/app/nav-back";
+import { inboxHref } from "@/inbox/streams";
 import { tFull } from "@/app/terms";
 import JourneyCard from "@/app/journey/journey-card";
 import type { JourneyCardData } from "@/journey/card-data";
@@ -56,7 +57,7 @@ export default function TriageBlock({
           {first && (
             <JourneyCard key={first.paper.id} data={first} variant="inline" from="/" onDone={() => router.refresh()} />
           )}
-          <Link href={withFrom("/inbox?mode=focus", "/")} style={{ fontSize: 12, color: "var(--link)" }}>
+          <Link href={withFrom(inboxHref("repair"), "/")} style={{ fontSize: 12, color: "var(--link)" }}>
             {linkLabel}
           </Link>
         </>

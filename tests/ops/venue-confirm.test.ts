@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { suggestVenues, venueMatchTokens, isUnpublishedVenueTarget } from "@/ops/venue-confirm";
-import { isVenueCandidate } from "@/ops/status-data";
+import { suggestVenues, venueMatchTokens, isUnpublishedVenueTarget, isVenueCandidate } from "@/ops/venue-confirm";
 
 const V = (shortName: string, slug: string, venueId = shortName) => ({ venueId, shortName, slug });
 

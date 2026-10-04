@@ -135,7 +135,7 @@ export async function loadHomeData(db: Db, now: Date = new Date()): Promise<Home
   // 다음 읽기 후보(무저장 — 요청 시 계산). 클라 필터로 일부가 빠지므로 5편 여유.
   const nextRead = await loadNextReadCandidates(db, 5);
 
-  // 여정 큐(§6.1 로더 재사용 — 규칙 이중 기술 금지). 요청 단위 cache()라 loadOpsQueueCounts와 한 번을 나눠 쓴다.
+  // 여정 큐(§6.1 로더 재사용 — 규칙 이중 기술 금지). 요청 단위 cache()라 loadInboxCounts와 한 번을 나눠 쓴다.
   //   첫 논문만 카드 데이터를 마저 읽는다: 홈은 한 장만 펼치므로 N편 전부의 카드를 조립할 이유가 없다(나머지는 /inbox가 연다).
   const journey = await loadJourneyQueue(db);
   const firstPaperId = journey.items[0]?.paperId ?? null;

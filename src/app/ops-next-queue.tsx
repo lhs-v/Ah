@@ -10,13 +10,16 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import type { OpsQueueCounts } from "@/ops/status-data";
+import type { StreamKey } from "@/inbox/streams";
 import { nextQueueTarget } from "@/ops/queue-cycle";
 import { apiCall } from "@/app/api-call";
 import { tKo } from "@/app/terms";
 
+/** 흐름별 남은 수(GET /api/ops/queue = loadInboxCounts — 2026-10-04 인박스 태스크 1의 최소 연결). */
+type StreamCounts = Record<StreamKey, number>;
+
 /** 상태 없는 몸통(렌더 테스트 경계) — counts null = 아직 못 읽었거나 실패(운영 상태 링크 폴백만). */
-export function OpsNextQueueView({ currentHref, counts }: { currentHref: string; counts: OpsQueueCounts | null }) {
+export function OpsNextQueueView({ currentHref, counts }: { currentHref: string; counts: StreamCounts | null }) {
   const next = counts ? nextQueueTarget(currentHref, counts) : null;
   return (
     <>
@@ -28,11 +31,11 @@ export function OpsNextQueueView({ currentHref, counts }: { currentHref: string;
       ) : (
         <Link href="/status" style={{ color: "var(--link)" }}>← 운영 상태로</Link>
       )}
-      {counts != null && counts.curate > 0 && (
+      {counts != null && counts.concept > 0 && (
         <span style={{ display: "block", marginTop: 6, fontSize: 13, color: "var(--muted)" }}>
           따로 볼 것:{" "}
           <Link href="/concepts/proposals" style={{ color: "var(--link)" }}>
-            {tKo("conceptProposals")} {counts.curate}건 →
+            {tKo("conceptProposals")} {counts.concept}건 →
           </Link>
         </span>
       )}
@@ -41,10 +44,10 @@ export function OpsNextQueueView({ currentHref, counts }: { currentHref: string;
 }
 
 export default function OpsNextQueue({ currentHref }: { currentHref: string }) {
-  const [counts, setCounts] = useState<OpsQueueCounts | null>(null);
+  const [counts, setCounts] = useState<StreamCounts | null>(null);
   useEffect(() => {
     let cancelled = false;
-    void apiCall<OpsQueueCounts>("/api/ops/queue", "GET").then((r) => {
+    void apiCall<StreamCounts>("/api/ops/queue", "GET").then((r) => {
       if (!cancelled && r.ok) setCounts(r.data);
     });
     return () => {

@@ -61,7 +61,7 @@ describe("TriageChip — 렌더 3분기", () => {
     const html = render({ notices: [], first: firstCard, remaining: 3 });
     expect(html).toContain("Attention Is All You Need");
     expect(html).toContain("차례로 처리");
-    expect(html).toContain("/inbox?mode=focus");
+    expect(html).toContain("/inbox?stream=repair");
   });
 
   it("4편 이상이면 기본은 카드 없이 칩 한 줄 — 클릭 영역 32px, 펼치기 토글 + 차례로 처리 링크", () => {
@@ -71,7 +71,7 @@ describe("TriageChip — 렌더 3분기", () => {
     expect(html).toContain("여기서 처리");           // 칩 = 토글 버튼
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain("차례로 처리");
-    expect(html).toContain("/inbox?mode=focus");
+    expect(html).toContain("/inbox?stream=repair");
     expect(html).toContain(`min-height:${CHIP_MIN_H}px`);
   });
 

@@ -45,7 +45,7 @@ export const TERM = {
   conceptProposals: { en: "Concept Proposals", ko: "개념 제안" },
   // 스포트라이트(2026-10-02 홈 재설계 §5·§7) — /spotlight h1·백링크(nav-back)·⌘K, 홈 왼쪽 목록 제목("서재 소식").
   spotlight: { en: "Spotlight", ko: "서재 소식" },
-  // 홈 오른쪽 "판단 대기" 블록 제목(스펙 §5 요소 12) — 인용 확인·인박스 여정·출처 확정·개념 제안 수.
+  // 홈 오른쪽 "판단 대기" 블록 제목(스펙 §5 요소 12) — 인박스 여섯 흐름의 수(src/inbox/streams.ts). nav 뱃지 툴팁도 이 낱말.
   pending: { en: "Pending", ko: "판단 대기" },
 } as const;
 

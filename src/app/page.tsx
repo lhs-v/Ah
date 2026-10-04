@@ -12,7 +12,7 @@
 // 배치는 HomeLayout(순수)이 갖는다 — 이 파일은 데이터만 모은다.
 
 import { db } from "@/db/client";
-import { loadOpsQueueCounts, type OpsQueueCounts } from "@/ops/status-data";
+import { loadInboxCounts, type InboxCounts } from "@/inbox/counts";
 import { loadHomeSpotlight } from "@/spotlight/load";
 import { loadHomeAlert } from "@/spotlight/alerts";
 import type { CardView } from "@/spotlight/types";
@@ -31,7 +31,7 @@ import { CONTENT_MAX_W, GAP } from "./home/home-scale";
 
 export const dynamic = "force-dynamic";
 
-const NO_COUNTS: OpsQueueCounts = { citations: 0, inbox: 0, venue: 0, curate: 0 };
+const NO_COUNTS: InboxCounts = { repair: 0, author: 0, alias: 0, citation: 0, venue: 0, concept: 0 };
 const NO_SPOTLIGHT: { deck: CardView[] } = { deck: [] };
 
 /** 곁가지 로더의 실패는 그 자리가 비는 것으로 끝낸다 — 홈 전체를 세우지 않는다(R22). 무음은 금지라 한 줄은 남긴다.
@@ -52,7 +52,7 @@ export default async function Home() {
   const spotlight = await loadHomeSpotlight(db, now, Math.random).catch(emptyOnFail("스포트라이트", NO_SPOTLIGHT));
   const alert = await loadHomeAlert(db, now).catch(emptyOnFail("경보", null));
   // nav 뱃지(layout)와 같은 호출 — React cache()라 이 요청에서 한 번만 돈다.
-  const counts = await loadOpsQueueCounts(db).catch(emptyOnFail("판단 대기", NO_COUNTS));
+  const counts = await loadInboxCounts(db).catch(emptyOnFail("판단 대기", NO_COUNTS));
 
   // 덱 0장 = 자리 없음(§4) — null을 넘기면 HomeLayout이 왼쪽 열을 읽기에 내준다.
   const stage = spotlight.deck.length > 0 ? <SpotlightStage deck={spotlight.deck} /> : null;

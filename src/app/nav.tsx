@@ -3,13 +3,13 @@
 // 글로벌 내비(G-3 C) — 상단 고정 바 5칸: Home·Library·Graph·Explore·Inbox + 우측 ⌘K.
 // 탭 목록은 nav-tabs.ts 단일 원천(슬림 변형 slim-nav.tsx와 공유), 라벨은 terms.ts(t) 소비.
 // Explore는 /tasks·/concepts·/venues·/authors 어디서든 active(클릭 목적지=/tasks, Fields 기본 탭).
-// (/status는 주목적 아님 — 내비 제외. 진입은 홈 상태 줄의 "대기열 N" 링크·⌘K "Status", /status/jobs는 /status 안의 링크·⌘K "Jobs". §10 · audit A96.)
+// (/status는 주목적 아님 — 내비 제외. 진입은 홈 상태 줄의 "운영 상태 →" 링크·⌘K "Status", /status/jobs는 /status 안의 링크·⌘K "Jobs". §10 · audit A96.)
 // ⌘K 버튼은 커스텀 이벤트("palette:open")를 던져 CommandPalette가 연다(느슨한 결합).
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { NAV_TABS, NAV_BAR_H, isNavTabActive } from "./nav-tabs";
-import { t } from "./terms";
+import { t, tKo } from "./terms";
 
 export default function Nav({ inboxCount = 0 }: { inboxCount?: number }) {
   const pathname = usePathname();
@@ -58,12 +58,11 @@ export default function Nav({ inboxCount = 0 }: { inboxCount?: number }) {
           >
             {t(l.term)}
             {showBadge && (
-              // W2-2: 수치 = 사람 몫 2덱 합산(인용 확인 + 인박스 여정) — 총량을 속이지 않는다.
-              // 게재처 확정(venue)은 단위가 달라 합산에서 빠졌다(§6.1) — /status 카드만.
-              //   목적지는 인박스 유지(클릭 후 남은 덱은 빈 상태의 "다음 대기열 →" 순환이 잇는다).
+              // 수치 = 인박스 여섯 흐름의 합(2026-10-04 인박스 스펙 H8 — layout이 loadInboxCounts·inboxTotal로 준다).
+              //   흐름을 빼고 더하지 않는다: 뱃지·홈 판단 대기·/status 대기열·인박스 레일이 같은 수를 말한다.
               <span
-                title="인용 확인 + 인박스 여정 대기 합계"
-                aria-label={`운영 대기 총 ${inboxCount}건`}
+                title={`${tKo("pending")} 합계(인박스 여섯 흐름)`}
+                aria-label={`${tKo("pending")} 총 ${inboxCount}건`}
                 style={{
                   fontSize: 11,
                   fontWeight: 600,
