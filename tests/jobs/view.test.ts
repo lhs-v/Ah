@@ -319,7 +319,7 @@ describe("loadJobsState — 표 데이터", () => {
       oldestDays: 23, never: 1, stale: 2, targets: 3, targetDays: 10, achievableDays: 10, budgetBound: false, state: "stale",
     });
     expect(job(s, "cwc").coverage).toEqual({
-      oldestDays: null, never: 0, stale: 0, targets: 0, targetDays: 7, achievableDays: 7, budgetBound: false, state: "ok",
+      oldestDays: null, never: 0, stale: 0, targets: 0, targetDays: 14, achievableDays: 14, budgetBound: false, state: "ok",
     });
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const broken = await load(db, { loadCoverage: async () => { throw new Error("coverage down"); } });
@@ -335,7 +335,7 @@ describe("loadJobsState — 표 데이터", () => {
     const base = { oldestAt: null, never: 0, stale: 0, roundSize: 1, budget: null, achievableDays: 1 };
     const fake = {
       s2: { ...base, job: "s2", targets: 0, targetDays: 10, achievableDays: 10 },
-      cwc: { ...base, job: "cwc", targets: 0, targetDays: 7, achievableDays: 7 },
+      cwc: { ...base, job: "cwc", targets: 0, targetDays: 14, achievableDays: 14 },
       github: { ...base, job: "github", targets: 300, targetDays: 4, roundSize: 75, budget: 50, achievableDays: 6 },
       authors: { ...base, job: "authors", targets: 0, targetDays: 7, achievableDays: 7 },
     } as const;

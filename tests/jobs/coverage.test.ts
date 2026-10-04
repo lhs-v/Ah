@@ -20,8 +20,9 @@ const cov = (over: Partial<Coverage>): Coverage => ({
 });
 
 describe("목표 표", () => {
-  it("s2 10 · cwc 7 · github 4 · authors 7일", () => {
-    expect(TARGET_MAX_AGE_DAYS).toEqual({ s2: 10, cwc: 7, github: 4, authors: 7 });
+  it("s2 10 · cwc 14 · github 4 · authors 7일", () => {
+    expect(TARGET_MAX_AGE_DAYS).toEqual({ s2: 10, cwc: 14, github: 4, authors: 7 });
+    expect(roundSizeFor(96, TARGET_MAX_AGE_DAYS.cwc, 1)).toBe(7); // cwc 14(10-05): 96편이면 매일 7편
   });
 });
 

@@ -140,8 +140,8 @@ export const JOB_META: Record<JobId, JobMeta> = {
     id: "cwc", group: "harvest", mode: "periodic", label: "CWC 리더보드", unit: "회차",
     describe: {
       what: "CWC에서 arXiv 논문(가장 오래 안 본 순)의 태스크·메서드·평가·코드 저장소를 받아 오고(순위는 수확 회차마다 이력에 한 점 — 하루에 한 점까지), 실려 온 벤치마크 문자열을 엔티티·링크로 승격한다.",
-      when: `마지막 성공에서 1일마다 한 회차 — 회차 크기는 ⌈대상 × 주기 ÷ 목표 7일⌉이라 논문마다 7일 안에 다시 본다. ${HARVEST_RETRY}`,
-      why: "리더보드·평가·저장소가 벤치마크 어휘와 GitHub 수확의 재료다. 커서 없이 오래된 순 재호출만으로 서재 전체를 돈다.",
+      when: `마지막 성공에서 1일마다 한 회차 — 회차 크기는 ⌈대상 × 주기 ÷ 목표 14일⌉이라 논문마다 14일 안에 다시 본다. ${HARVEST_RETRY}`,
+      why: "리더보드·평가·저장소가 벤치마크 어휘와 GitHub 수확의 재료다. 커서 없이 오래된 순 재호출만으로 서재 전체를 돈다. 리더보드 순위는 며칠 단위로 바뀌지 않아 목표를 2주로 둔다.",
     },
     // 매일 한 회차 — 회차 크기가 서재 크기와 주기를 따라간다(주기를 늘리면 한 회차가 그 날수만큼 커진다 — 사용자 결정 10-03 "상한 × 주기 ≥ 대상 수").
     defaults: { enabled: true, intervalDays: 1 }, usesProvider: false, usesWindow: false, cheapBacklog: false,

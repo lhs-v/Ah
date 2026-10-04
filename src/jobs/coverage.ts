@@ -20,8 +20,10 @@ import { authorProfileTargets } from "@/ingest/harvest";
  *  목표⌉다(authors는 10-04부터 — 전에는 7일마다 대상 전원을 한 회차에 돌았다). 상수가 아니라 목표가 정본인 이유: 상한 숫자는
  *  서재가 커지면 조용히 뜻을 잃는다(10-03: s2 주 10편 = 한 논문 열 주에 한 번). 균등 정책(Cho & Garcia-Molina 2003 — 평균
  *  신선도에서 비례 정책을 이긴다)이라 대상마다 같은 목표. 예산이 수요에 못 미칠 때(√배분, arXiv 2001.11500)는 아직 멀다 —
- *  그때는 achievableDays가 알려 준다. */
-export const TARGET_MAX_AGE_DAYS = { s2: 10, cwc: 7, github: 4, authors: 7 } as const;
+ *  그때는 achievableDays가 알려 준다.
+ *  cwc가 14인 이유(사용자 결정 10-05, 종전 7): 리더보드 순위는 며칠 단위로 바뀌지 않는다 — 목표를 두 배로 늘려 요청이 절반이다
+ *  (회차 크기는 roundSizeFor가 따라 준다: 96편이면 매일 7편). */
+export const TARGET_MAX_AGE_DAYS = { s2: 10, cwc: 14, github: 4, authors: 7 } as const;
 export type CoverageJob = keyof typeof TARGET_MAX_AGE_DAYS;
 export const COVERAGE_JOBS = Object.keys(TARGET_MAX_AGE_DAYS) as CoverageJob[];
 

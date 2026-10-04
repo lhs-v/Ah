@@ -133,7 +133,7 @@ describe("POST /api/harvest — 조립 단일 원천(수확 잡 회차와 deps �
     expect(calls).toHaveLength(2);
     expect(calls[0][1]).toBe(calls[1][1]);
     expect(calls[0][2]).toBe(20);
-    expect(calls[1][2]).toBe(3); // ⌈15 × 1일 ÷ 목표 7일⌉
+    expect(calls[1][2]).toBe(2); // ⌈15 × 1일 ÷ 목표 14일⌉
   });
 
   it("github: 동일 deps + limit 노브", async () => {
