@@ -7,9 +7,10 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  ACTION_MAX, EMPTY_STAGE, RECENT_MAX, START_CURSOR, addId, cursorAfterHide, cursorAfterSkip, cursorStep, decideFail, decideStart,
-  lastUndoable, neighborStream, pushRecent, registerLocalIn, removeId, resolveCursor, runLocal, skipCurrent, skipToBack,
-  stageActions, stageKeyAction, stagePosition, stepPrev, undoDone, undoFail, visibleOrder, type LocalRegistry, type StageState,
+  ACTION_MAX, EMPTY_STAGE, RECENT_MAX, START_CURSOR, addId, allowsAct, cursorAfterHide, cursorAfterSkip, cursorStep, decideFail,
+  decideSettled, decideStart, lastUndoable, markUndone, neighborStream, pushRecent, registerLocalIn, removeId, resolveCursor, runLocal,
+  serverArrived, skipCurrent, skipToBack, stageActions, stageKeyAction, stagePosition, stepPrev, undoDone, undoFail, visibleOrder,
+  type LocalRegistry, type StageState,
 } from "@/app/inbox/inbox-stage-logic";
 import { exitTarget } from "@/app/inbox/stage-parts";
 import { STREAM_KEYS } from "@/inbox/streams";
@@ -30,6 +31,11 @@ describe("visibleOrder — 서버 순서 − 숨김, 건너뛴 것은 건너뛴 
   it("skipToBack — 이미 건너뛴 것을 또 건너뛰면 다시 맨 뒤로", () => {
     expect(skipToBack(["a", "b"], "a")).toEqual(["b", "a"]);
     expect(skipToBack([], "x")).toEqual(["x"]);
+  });
+  it("건너뛴 대기 카드는 대기 구간의 끝(선택 카드 앞), 건너뛴 선택 카드는 맨 끝", () => {
+    const opt = (id: string) => id.startsWith("o");
+    expect(visibleOrder(["a", "b", "o1", "o2"], ["a"], [], opt)).toEqual(["b", "a", "o1", "o2"]);
+    expect(visibleOrder(["a", "b", "o1", "o2"], ["o1", "a"], [], opt)).toEqual(["b", "a", "o2", "o1"]);
   });
 });
 
@@ -57,6 +63,20 @@ describe("커서 — id 고정, 사라졌을 때만 같은 자리", () => {
     expect(cursorAfterSkip(before, { id: "a", index: 0 })).toEqual({ id: "b", index: 0 });
     expect(cursorAfterSkip(before, { id: "c", index: 2 })).toEqual({ id: "a", index: 0 });
   });
+  it("건너뛰기(j) — 선택 카드가 있으면 대기 카드는 대기 구간 끝으로, 커서는 그 순서의 같은 자리(자기면 다음)", () => {
+    const opt = (id: string) => id.startsWith("o");
+    const order = ["a", "b", "o1"];
+    expect(cursorAfterSkip(order, { id: "a", index: 0 }, opt)).toEqual({ id: "b", index: 0 });
+    // 대기 구간의 마지막(b)을 건너뛰면 그 자리에 b가 그대로 서므로 다음 자리(선택 카드)로
+    expect(cursorAfterSkip(["a", "b", "o1"], { id: "b", index: 1 }, opt)).toEqual({ id: "o1", index: 2 });
+    // 맨 끝(선택)이면 처음으로 감는다
+    expect(cursorAfterSkip(["a", "b", "o1"], { id: "o1", index: 2 }, opt)).toEqual({ id: "a", index: 0 });
+    // 상태 전이로 — 건너뛴 a는 선택 카드 앞에 선다
+    const s = skipCurrent(EMPTY_STAGE, "citation", order, { id: "a", index: 0 }, opt);
+    const seen = visibleOrder(order, s.skipped.citation ?? [], [], opt);
+    expect(seen).toEqual(["b", "a", "o1"]);
+    expect(resolveCursor(seen, s.cursors.citation ?? START_CURSOR)).toEqual({ id: "b", index: 0 });
+  });
   it("이전(k): 한 칸 앞, 처음 자리에서는 맨 뒤(건너뛴 카드가 모인 곳)", () => {
     expect(cursorStep(["b", "c", "a"], 0, -1)).toEqual({ id: "a", index: 2 });
     expect(cursorStep(["b", "c", "a"], 2, -1)).toEqual({ id: "c", index: 1 });
@@ -81,22 +101,61 @@ describe("상태 전이 — 낙관 숨김 → 성공/실패 → 되돌린 카드
     const s1 = decideStart(EMPTY_STAGE, "citation", order, cur);
     expect(view(s1, ["c", "b"])).toEqual({ id: "b", index: 1 });
   });
-  it("실패: 카드를 제자리로(지금 카드로) + 오류 한 줄", () => {
-    const s2 = decideFail(decideStart(EMPTY_STAGE, "citation", order, cur), "citation", cur, "pending 상태의 해당 쌍 없음");
+  const landed = cursorAfterHide(order, cur);
+  it("실패(아직 넘기지 않음): 카드를 제자리로(지금 카드로) + 오류 한 줄", () => {
+    const s2 = decideFail(decideStart(EMPTY_STAGE, "citation", order, cur), "citation", { at: cur, landed, msg: "pending 상태의 해당 쌍 없음", label: "A → B" });
     expect(s2.hidden.citation).toEqual([]);
     expect(view(s2)).toEqual({ id: "a", index: 0 });
     expect(s2.errors.citation).toBe("저장 실패 — 카드를 되돌렸습니다(pending 상태의 해당 쌍 없음)");
   });
-  it("되돌리기 성공: 숨김·건너뜀을 풀고 그 카드가 지금 카드 — 재조회가 다시 싣기 전에는 같은 자리의 카드", () => {
-    let s = decideStart(EMPTY_STAGE, "citation", order, cur);
-    s = skipCurrent(s, "citation", ["b", "c"], { id: "b", index: 0 });
-    s = undoDone(s, "citation", "a");
-    expect(s.hidden.citation).toEqual([]);
-    expect(view(s, ["b", "c"])).toEqual({ id: "c", index: 0 }); // 서버가 아직 a를 안 실었다 — 자리 0(b는 건너뛴 맨 뒤)
-    expect(view(s, ["a", "b", "c"])).toEqual({ id: "a", index: 0 });
+  it("실패(이미 다른 카드로 넘어감): 커서는 그대로, 실패한 카드는 원래 순서 자리로 덱에 돌아오고 오류 줄에 카드 이름", () => {
+    let s = decideStart(EMPTY_STAGE, "citation", order, cur); // b가 선다
+    s = skipCurrent(s, "citation", ["b", "c"], { id: "b", index: 0 }); // 사용자가 j — c를 본다
+    s = decideFail(s, "citation", { at: cur, landed, msg: "500", label: "A → B" });
+    expect(view(s)).toEqual({ id: "c", index: 1 }); // 보던 c 그대로(a가 앞에 돌아와 자리만 밀림)
+    expect(visibleOrder(order, s.skipped.citation ?? [], s.hidden.citation ?? [])).toEqual(["a", "c", "b"]);
+    expect(s.errors.citation).toBe("저장 실패: A → B — 덱에 되돌렸습니다(500)");
   });
-  it("되돌리기 실패: 그 결정의 흐름에 오류 한 줄", () => {
-    expect(undoFail(EMPTY_STAGE, "venue", "not_found").errors).toEqual({ venue: "되돌리지 못했습니다(not_found)" });
+  it("실패(그 사이 다른 결정으로 넘어감)도 커서를 옮기지 않는다", () => {
+    let s = decideStart(EMPTY_STAGE, "citation", order, cur); // a 결정 중, b가 선다
+    s = decideStart(s, "citation", ["b", "c"], { id: "b", index: 0 }); // b 결정 중, c가 선다
+    s = decideFail(s, "citation", { at: cur, landed, msg: "x", label: "A" });
+    expect(view(s)).toEqual({ id: "c", index: 1 });
+  });
+  it("되돌리기 성공: 숨김·건너뜀을 풀어 덱에 돌려놓고, 보고 있는 카드는 바꾸지 않는다", () => {
+    let s = decideStart(EMPTY_STAGE, "citation", order, cur); // b가 선다
+    s = undoDone(s, "citation", "a", 1);
+    expect(s.hidden.citation).toEqual([]);
+    expect(view(s, ["b", "c"])).toEqual({ id: "b", index: 0 }); // 서버가 아직 a를 안 실었다
+    expect(view(s, ["a", "b", "c"])).toEqual({ id: "b", index: 1 }); // a가 원래 자리로 돌아와도 보던 b 그대로
+  });
+  it("되돌리기 성공: 덱이 비어 있었으면(커서 id 없음) 돌아온 카드가 선다", () => {
+    let s = decideStart(EMPTY_STAGE, "citation", ["a"], { id: "a", index: 0 });
+    s = undoDone(s, "citation", "a", 1);
+    expect(view(s, ["a"])).toEqual({ id: "a", index: 0 });
+  });
+  it("되돌리기 실패: 흐름과 무관하게 그 결정(seq) 아래 한 줄 — 결정 흐름의 오류 칸은 건드리지 않는다, 성공하면 지운다", () => {
+    const s = undoFail(EMPTY_STAGE, 7, "not_found");
+    expect(s.undoError).toEqual({ seq: 7, message: "되돌리지 못했습니다(not_found)" });
+    expect(s.errors).toEqual({});
+    expect(undoDone(s, "venue", "p", 7).undoError).toBeNull();
+    expect(undoDone(s, "venue", "p", 8).undoError).toEqual(s.undoError); // 다른 결정의 성공은 그 오류를 지우지 않는다
+  });
+  it("서버 재조회분에 여전히 있는 카드는 감춤에서 푼다(결정 성공 뒤의 재조회만 — 옛 journey-view 핀)", () => {
+    let s = decideStart(EMPTY_STAGE, "repair", ["r1", "r2"], { id: "r1", index: 0 });
+    // 결정 진행 중에는 새 목록이 와도 숨긴 채(진행 중·실패 복귀 로직은 그대로)
+    expect(serverArrived(s, "repair", ["r1", "r2"], 2).hidden.repair).toEqual(["r1"]);
+    s = decideSettled(s, "repair", "r1", 2); // 세대 2에서 성공
+    // 성공 시점의 목록(세대 2)으로는 풀지 않는다 — 그보다 새 목록이 결정 뒤의 재조회다
+    expect(serverArrived(s, "repair", ["r1", "r2"], 2).hidden.repair).toEqual(["r1"]);
+    const after = serverArrived(s, "repair", ["r1", "r2"], 3); // 재조회에도 r1이 있다(예: 다시 시도 → 처리 중)
+    expect(after.hidden.repair).toEqual([]);
+    expect(after.settled.repair).toEqual([]);
+    expect(resolveCursor(visibleOrder(["r1", "r2"], [], after.hidden.repair ?? []), after.cursors.repair ?? START_CURSOR))
+      .toEqual({ id: "r2", index: 1 }); // 보던 카드는 그대로, r1은 덱에 다시 선다
+    const gone = serverArrived(s, "repair", ["r2"], 3); // 재조회에서 빠졌으면 숨김은 무해하게 남는다
+    expect(gone.hidden.repair).toEqual(["r1"]);
+    expect(gone.settled.repair).toEqual([]);
   });
   it("건너뛰기·이전", () => {
     const s = skipCurrent(EMPTY_STAGE, "citation", order, cur);
@@ -141,6 +200,13 @@ describe("최근 결정", () => {
     type E = { seq: number; undo?: () => void };
     expect(lastUndoable<E>([{ seq: 3 }, { seq: 2, undo }, { seq: 1, undo }])).toEqual({ seq: 2, undo });
     expect(lastUndoable<E>([{ seq: 1 }])).toBeNull();
+  });
+  it("되돌린 결정은 줄이 남고(덱으로 돌아옴) u의 대상에서 빠진다", () => {
+    const undo = () => {};
+    type E = { seq: number; undo?: () => void; undone?: boolean };
+    const xs = markUndone<E>([{ seq: 2, undo }, { seq: 1, undo }], 2);
+    expect(xs).toEqual([{ seq: 2, undo, undone: true }, { seq: 1, undo }]);
+    expect(lastUndoable(xs)).toEqual({ seq: 1, undo });
   });
 });
 
@@ -208,11 +274,21 @@ describe("stageKeyAction", () => {
     expect(key("l")).toEqual({ kind: "stream", delta: 1 });
     expect(key("1")).toEqual({ kind: "act", index: 0 });
     expect(key("4")).toEqual({ kind: "act", index: 3 });
-    expect(key("Enter")).toEqual({ kind: "act", index: 0 });
+    expect(key("Enter")).toEqual({ kind: "act", index: 0, enter: true });
     expect(key("u")).toEqual({ kind: "undo" });
     expect(key("Escape")).toEqual({ kind: "exit" });
     expect(key("5")).toBeNull();
     expect(key("x")).toBeNull();
+  });
+  it("Enter = 1번(되돌릴 수 있을 때만) — 되돌릴 수 없는 행동은 숫자 키·클릭만", () => {
+    const enter = { kind: "act", index: 0, enter: true } as const;
+    const one = { kind: "act", index: 0 } as const;
+    expect(allowsAct(enter, { irreversible: true })).toBe(false);
+    expect(allowsAct(enter, {})).toBe(true);
+    expect(allowsAct(one, { irreversible: true })).toBe(true);
+    const src = fs.readFileSync(path.join(process.cwd(), "src/app/inbox/inbox-stage.tsx"), "utf8");
+    expect(src).toContain("if (!allowsAct(a, act)) return false;"); // preventDefault도 하지 않는다(run이 false)
+    expect(src).toContain("1번(되돌릴 수 있을 때)"); // 키 안내가 사실대로
   });
   it("입력·textarea·select·contenteditable 포커스 중에는 아무 키도 가로채지 않는다", () => {
     for (const t of [el("INPUT"), el("TEXTAREA"), el("SELECT"), el("DIV", { isContentEditable: true })]) {
@@ -222,7 +298,7 @@ describe("stageKeyAction", () => {
   it("버튼·링크 포커스의 Enter는 그 요소의 것 — 숫자 키·j는 통한다", () => {
     for (const t of [el("BUTTON"), el("A")]) {
       expect(key("Enter", t)).toBeNull();
-      expect(key("1", t)).toEqual({ kind: "act", index: 0 });
+      expect(key("1", t)).toEqual({ kind: "act", index: 0 }); // 숫자 키에는 enter 표지가 없다
       expect(key("j", t)).toEqual({ kind: "next" });
     }
   });

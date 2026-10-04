@@ -178,6 +178,7 @@ function actions(it: ConceptItem): StageAction[] {
 
 export const conceptCard: StreamCard<ConceptItem> = {
   idOf: (it) => it.revisionId, // 원장 행 — 흐름 안에서 유일, 재조회 뒤에도 같다
+  label: (it) => `${short(it.methodName)} · ${ACTION_LABEL[it.action]}`,
   actions,
   Evidence: ({ item, from }) => <ConceptEvidence it={item} from={from} />,
 };

@@ -123,6 +123,7 @@ function actions(it: AliasItem): StageAction[] {
 
 export const aliasCard: StreamCard<AliasItem> = {
   idOf: (it) => it.raw, // 표기 원문(pk) — 흐름 안에서 유일, 재조회 뒤에도 같다
+  label: (it) => `"${short(it.raw)}"`,
   actions,
   Evidence: (props) => <AliasEvidence {...props} />,
 };

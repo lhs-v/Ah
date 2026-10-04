@@ -199,6 +199,7 @@ function actions(it: RepairItem): StageAction[] {
 
 export const repairCard: StreamCard<RepairItem> = {
   idOf: (it) => `${it.stage}:${it.paper.id}`,
+  label: (it) => short(it.paper.title),
   question: (it) => (it.stage === "confirm_meta" ? STREAM_META.repair.question : REPAIR_QUESTION),
   tag: (it) => STAGE_LABEL[it.stage],
   actions,

@@ -6,10 +6,14 @@
  * 여섯 흐름이 모두 카드(CARDS 등록표)다 — 이 파일이 카드 틀을 그린다. (구 모드 둘 — 여정 큐 화면을 감싸던 passthrough·
  * 카드가 없던 흐름의 임시 안내 handoff — 는 태스크 4·6에서 지웠다.)
  *
- * 상태(StageState — 흐름별 맵, 흐름을 오가도 이번 방문 동안 남는다): 숨김(결정 중·결정됨) · 건너뜀(맨 뒤로) · 커서(카드 id 고정) ·
- * 오류 한 줄(그 흐름에서만 보인다). 최근 결정은 흐름 공용. 전이는 전부 inbox-stage-logic의 순수 함수(decideStart·decideFail·
+ * 상태(StageState — 흐름별 맵, 흐름을 오가도 이번 방문 동안 남는다): 숨김(결정 중·결정됨) · 건너뜀(제 구간의 끝으로) ·
+ * 커서(카드 id 고정) · 재조회 대기(성공한 결정) · 오류 한 줄(그 흐름에서만 보인다) · 되돌리기 오류(최근 결정 줄 아래 — 흐름 무관).
+ * 최근 결정은 흐름 공용. 전이는 전부 inbox-stage-logic의 순수 함수(decideStart·decideFail·decideSettled·serverArrived·
  * undoDone·undoFail·skipCurrent·stepPrev). local 행동 등록표(계약 registerLocal)는 카드 id별 ref.
  * 서버 목록(items)은 결정·되돌리기 뒤(성공·실패 모두) router.refresh()로 다시 온다 — 숨김이 재조회 전후의 차이를 덮는다.
+ * 목록이 올 때마다 세대(gen)를 하나 올리고, 그보다 앞서 성공한 결정의 카드가 새 목록에도 있으면 숨김에서 푼다(serverArrived).
+ * 한계: 결정 전에 띄운 다른 재조회가 결정 뒤에 도착하면 그 카드가 한 번 다시 섰다가 다음 재조회에 사라질 수 있다(커서는 id 고정이라
+ * 보던 카드는 바뀌지 않는다).
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
@@ -17,8 +21,9 @@ import { STREAM_META, type StreamKey } from "@/inbox/streams";
 import { FS, FS_BADGE, GAP, CHIP_MIN_H } from "@/app/home/home-scale";
 import type { RegisterLocal, StageResult, StreamCard, UndoResult } from "./stage-contract";
 import {
-  EMPTY_STAGE, START_CURSOR, decideFail, decideStart, lastUndoable, neighborStream, pushRecent, registerLocalIn,
-  resolveCursor, runLocal, skipCurrent, stageActions, stageKeyAction, stagePosition, stepPrev, undoDone, undoFail, visibleOrder,
+  EMPTY_STAGE, START_CURSOR, allowsAct, cursorAfterHide, decideFail, decideSettled, decideStart, lastUndoable, markUndone,
+  neighborStream, pushRecent, registerLocalIn, resolveCursor, runLocal, serverArrived, skipCurrent, stageActions, stageKeyAction,
+  stagePosition, stepPrev, undoDone, undoFail, visibleOrder,
   type LocalRegistry, type ShownAction, type StageKeyAction, type StageState,
 } from "./inbox-stage-logic";
 import type { KeyTargetLike } from "@/app/journey/journey-keys";
@@ -45,6 +50,8 @@ const CARDS: Record<StreamKey, StreamCard<any>> = {
 type Recent = {
   seq: number; stream: StreamKey; id: string; summary: string;
   undo?: () => Promise<UndoResult>;
+  /** 되돌렸다 — 줄은 남고 "덱으로 돌아옴"(markUndone). */
+  undone?: boolean;
 };
 
 export default function InboxStage({ stream, from, items, above, below }: {
@@ -67,8 +74,22 @@ export default function InboxStage({ stream, from, items, above, below }: {
   // local 행동 등록표(계약 registerLocal) — 카드 id별. 렌더와 무관한 배선이라 ref.
   const locals = useRef<LocalRegistry>(new Map());
 
+  // 서버 목록 세대 — 목록(items)이 올 때마다 하나 올린다. 성공한 결정은 그때의 세대를 적어 두고, 더 새 목록이 오면
+  // 그것이 결정 뒤의 재조회다(serverArrived — 여전히 목록에 있는 카드는 숨김에서 푼다).
+  const gen = useRef(0);
+  useEffect(() => {
+    gen.current += 1;
+    const g = gen.current;
+    const ids = items.map((it) => card.idOf(it));
+    setSt((x) => serverArrived(x, stream, ids, g));
+  }, [items, stream, card]);
+
   const byId = new Map(items.map((it) => [card.idOf(it), it] as const));
-  const order = visibleOrder([...byId.keys()], st.skipped[stream] ?? [], st.hidden[stream] ?? []);
+  const isOptional = (id: string) => {
+    const it = byId.get(id);
+    return it !== undefined && card.optional != null && card.optional(it);
+  };
+  const order = visibleOrder([...byId.keys()], st.skipped[stream] ?? [], st.hidden[stream] ?? [], isOptional);
   const cur = resolveCursor(order, st.cursors[stream] ?? START_CURSOR);
   const item = cur ? byId.get(cur.id) : undefined;
   const actions: ShownAction[] = item !== undefined ? stageActions(card.actions(item)) : [];
@@ -80,15 +101,18 @@ export default function InboxStage({ stream, from, items, above, below }: {
     [curId],
   );
 
-  // 결정 보고(낙관): 카드를 즉시 숨기고 그 자리에 서는 카드로(id 고정). 실패하면 제자리로 되돌리고 오류 한 줄.
-  // 성공·실패 모두 서버 목록을 다시 읽는다 — 실패가 "이미 다른 곳에서 판정됨"(404)이면 재조회가 그 카드를 걷어 낸다.
+  // 결정 보고(낙관): 카드를 즉시 숨기고 그 자리에 서는 카드로(id 고정). 실패하면 덱에 되돌리고 오류 한 줄(사용자가 이미
+  // 넘어갔으면 커서는 그대로 — decideFail). 성공·실패 모두 서버 목록을 다시 읽는다 — 실패가 "이미 다른 곳에서 판정됨"(404)이면
+  // 재조회가 그 카드를 걷어 낸다. 성공한 카드는 재조회까지 숨긴 채 기다린다(decideSettled → serverArrived).
   const settle = (pending: Promise<StageResult>) => {
-    if (!cur) return;
+    if (!cur || item === undefined) return;
     const at = cur;
     const s = stream;
+    const landed = cursorAfterHide(order, at); // decideStart가 세우는 커서와 같은 계산
+    const label = card.label(item);
     setSt((x) => decideStart(x, s, order, at));
     const fail = (msg: string) => {
-      setSt((x) => decideFail(x, s, at, msg));
+      setSt((x) => decideFail(x, s, { at, landed, msg, label }));
       router.refresh();
     };
     pending.then(
@@ -96,6 +120,7 @@ export default function InboxStage({ stream, from, items, above, below }: {
         if (!r.ok) return fail(r.error);
         seq.current += 1;
         setRecent((xs) => pushRecent(xs, { seq: seq.current, stream: s, id: at.id, summary: r.summary, undo: r.undo }));
+        setSt((x) => decideSettled(x, s, at.id, gen.current));
         router.refresh();
       },
       (e: unknown) => fail(e instanceof Error ? e.message : String(e)),
@@ -110,19 +135,20 @@ export default function InboxStage({ stream, from, items, above, below }: {
     settle(a.run());
   };
 
-  // 되돌리기: 서버 확인 뒤에 반영(낙관 아님 — 드문 경로). 되돌린 카드는 그 흐름의 지금 카드가 된다. 실패해도 재조회한다(F2).
+  // 되돌리기: 서버 확인 뒤에 반영(낙관 아님 — 드문 경로). 되돌린 카드는 덱에 돌아오고(보고 있는 카드는 그대로) 줄에
+  // "덱으로 돌아옴". 실패는 그 결정 줄 아래 한 줄(흐름 무관). 실패해도 재조회한다.
   const undo = async (e: Recent) => {
-    if (!e.undo || undoing.includes(e.seq)) return;
+    if (!e.undo || e.undone || undoing.includes(e.seq)) return;
     setUndoing((xs) => [...xs, e.seq]);
     const r = await e.undo();
     setUndoing((xs) => xs.filter((x) => x !== e.seq));
     if (!r.ok) {
-      setSt((x) => undoFail(x, e.stream, r.error));
+      setSt((x) => undoFail(x, e.seq, r.error));
       router.refresh();
       return;
     }
-    setRecent((xs) => xs.filter((x) => x.seq !== e.seq));
-    setSt((x) => undoDone(x, e.stream, e.id));
+    setRecent((xs) => markUndone(xs, e.seq));
+    setSt((x) => undoDone(x, e.stream, e.id, e.seq));
     router.refresh();
   };
 
@@ -131,10 +157,11 @@ export default function InboxStage({ stream, from, items, above, below }: {
     if (a.kind === "exit") { router.push(exitTarget(from)); return true; }
     if (a.kind === "undo") { const e = lastUndoable(recent); if (!e) return false; void undo(e); return true; }
     if (!cur) return false;
-    if (a.kind === "next") { setSt((x) => skipCurrent(x, stream, order, cur)); return true; }
+    if (a.kind === "next") { setSt((x) => skipCurrent(x, stream, order, cur, isOptional)); return true; }
     if (a.kind === "prev") { setSt((x) => stepPrev(x, stream, order, cur)); return true; }
     const act = actions[a.index];
     if (!act) return false;
+    if (!allowsAct(a, act)) return false; // Enter는 되돌릴 수 없는 행동을 확정하지 않는다(숫자 키·클릭만)
     trigger(act);
     return true;
   };
@@ -159,13 +186,12 @@ export default function InboxStage({ stream, from, items, above, below }: {
   const question = item !== undefined && card.question ? card.question(item) : meta.question;
   const tag = item !== undefined && card.tag ? card.tag(item) : null;
   const Evidence = card.Evidence;
-  const isOptional = (id: string) => {
-    const it = byId.get(id);
-    return it !== undefined && card.optional != null && card.optional(it);
-  };
+  // 대기 0건 ∧ 선택 카드만 남음(선택이 대기 뒤에 이어지는 흐름 — 인용 중요도): 레일과 같은 말을 카드 위에 먼저 적는다.
+  const waitingEmpty = card.optionalTrailing === true && order.length > 0 && order.every(isOptional);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: GAP.block, minWidth: 0 }}>
       {above}
+      {waitingEmpty && <StageEmpty stream={stream} />}
       <section aria-label={meta.label} style={cardFrame}>
         <div style={{ display: "flex", alignItems: "baseline", gap: GAP.inner, flexWrap: "wrap" }}>
           <h2 style={questionStyle}>{question}</h2>
@@ -215,7 +241,7 @@ export default function InboxStage({ stream, from, items, above, below }: {
               <li
                 key={e.seq}
                 style={{
-                  display: "flex", alignItems: "center", gap: GAP.inner, minHeight: CHIP_MIN_H,
+                  display: "flex", alignItems: "center", gap: GAP.inner, minHeight: CHIP_MIN_H, flexWrap: "wrap",
                   borderBottom: "1px solid var(--border)", fontSize: FS[0],
                 }}
               >
@@ -223,7 +249,9 @@ export default function InboxStage({ stream, from, items, above, below }: {
                 <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={e.summary}>
                   {e.summary}
                 </span>
-                {e.undo ? (
+                {e.undone ? (
+                  <span style={{ fontSize: FS_BADGE, color: "var(--muted)" }}>덱으로 돌아옴</span>
+                ) : e.undo ? (
                   <button
                     type="button"
                     disabled={undoing.includes(e.seq)}
@@ -234,6 +262,9 @@ export default function InboxStage({ stream, from, items, above, below }: {
                   </button>
                 ) : (
                   <span style={{ fontSize: FS_BADGE, color: "var(--muted)" }}>되돌릴 수 없음</span>
+                )}
+                {st.undoError?.seq === e.seq && (
+                  <p role="alert" style={{ margin: 0, flexBasis: "100%", fontSize: FS[0], color: "var(--err)" }}>{st.undoError.message}</p>
                 )}
               </li>
             ))}
@@ -249,7 +280,7 @@ function KeyHint() {
   return (
     <p style={{ ...mutedLine, fontSize: FS_BADGE }}>
       키: <Kbd>j</Kbd> 건너뛰기 · <Kbd>k</Kbd> 이전 · <Kbd>h</Kbd>/<Kbd>l</Kbd> 흐름 · <Kbd>1</Kbd>~<Kbd>4</Kbd> 행동 ·{" "}
-      <Kbd>Enter</Kbd> 1번 · <Kbd>u</Kbd> 되돌리기 · <Kbd>Esc</Kbd> 나가기
+      <Kbd>Enter</Kbd> 1번(되돌릴 수 있을 때) · <Kbd>u</Kbd> 되돌리기 · <Kbd>Esc</Kbd> 나가기
     </p>
   );
 }

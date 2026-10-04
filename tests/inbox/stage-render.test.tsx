@@ -77,6 +77,26 @@ describe("InboxStage — 중요도 카드(선택)", () => {
     expect(html).toContain("We follow prior work [3].");
     expect(html).not.toMatch(/건너뛰기 <kbd/); // 한 장뿐이면 건너뛰기 버튼이 없다
   });
+  it("대기 0건 ∧ 선택 카드만: 카드 위에 '진행할 목록 없음'(대기 기준 — 레일과 같은 말)을 먼저, 그 아래 선택 카드", () => {
+    const empty = html.indexOf("진행할 목록 없음");
+    expect(empty).toBeGreaterThanOrEqual(0);
+    expect(empty).toBeLessThan(html.indexOf("이 인용은 하중인가 명목인가?"));
+  });
+  it("대기 카드가 있으면 그 줄은 없다", () => {
+    expect(render(<InboxStage stream="citation" from={null} items={[identity, importance]} />)).not.toContain("진행할 목록 없음");
+  });
+  it("출처 scope=arxiv(선택 목록이 따로인 흐름)는 지금 모양 그대로 — 그 줄을 무대가 더하지 않는다", () => {
+    const arxiv = {
+      paperId: "p1", title: "Only arXiv", venueText: null, pubYear: 2024, scope: "arxiv", suggestions: [], allVenues: [],
+    };
+    expect(render(<InboxStage stream="venue" from={null} items={[arxiv]} />)).not.toContain("진행할 목록 없음");
+  });
+});
+
+describe("InboxStage — 키 안내", () => {
+  it("Enter는 되돌릴 수 있을 때만 1번", () => {
+    expect(render(<InboxStage stream="citation" from={null} items={[identity]} />)).toMatch(/<kbd[^>]*>Enter<\/kbd> 1번\(되돌릴 수 있을 때\)/);
+  });
 });
 
 describe("InboxStage — 빈 상태", () => {

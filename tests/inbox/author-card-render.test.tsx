@@ -1,7 +1,8 @@
 /**
  * 인박스 무대 + 저자 신원 흐름 카드 정적 렌더(스펙 §2 author 행 · §3) — stage-render.test.tsx와 같은 기법.
  *   ① 질문 · i / N · 근거(이름 · S2 프로필 링크 · 서재 논문 3 + 나머지 · 겹침 문장 · 원장 사유 · 저자 페이지 링크)
- *   ② 행동 셋(1 맞다 · 2 다른 프로필 · 3 재검증 요청), 강조는 1번(맞다)만, "되돌릴 수 없음"은 2·3에만
+ *   ② 행동 셋(1 맞다 · 2 다른 프로필 · 3 재검증 요청), 강조는 1번(맞다)만, 셋 다 "되돌릴 수 없음"(인박스에서는 — 맞다도
+ *      검증기를 깨운다. 고치는 길은 요약이 적는다)
  *   ③ S2 id가 없는 저자는 맞다가 없다(행동 둘 — 숫자 키 1·2)
  *   ④ 다른 프로필 입력은 저자 페이지와 같은 폼(AuthorS2IdForm) — 그 행동이 포커스할 입력칸 id가 선다
  *   ⑤ 겹침 문장의 갈래(스냅샷 없음·판정 불가)
@@ -45,8 +46,8 @@ describe("InboxStage — 저자 신원 카드", () => {
     expect(html).toContain("동명이인 의심 — 분야가 다르다");
     expect(html).toContain(`href="/authors/jane-doe?from=%2Finbox%3Fstream%3Dauthor"`);
   });
-  it("행동: 1 맞다(강조 · 되돌릴 수 없음 표시 없음) · 2 다른 프로필 · 3 재검증 요청(둘 다 되돌릴 수 없음)", () => {
-    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>맞다<\/button><\/span>/); // 버튼 바로 뒤에 표시가 없다
+  it("행동: 1 맞다(강조 · 되돌릴 수 없음 — 검증기를 깨운다, Enter로 확정되지 않는다) · 2 다른 프로필 · 3 재검증 요청(셋 다 되돌릴 수 없음)", () => {
+    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>맞다<\/button><span[^>]*>되돌릴 수 없음/);
     expect(html).toMatch(/<kbd[^>]*>2<\/kbd>다른 프로필<\/button><span[^>]*>되돌릴 수 없음/);
     expect(html).toMatch(/<kbd[^>]*>3<\/kbd>재검증 요청<\/button><span[^>]*>되돌릴 수 없음/);
     expect(html).toMatch(/border:1px solid var\(--accent-gold\)[^>]*><kbd[^>]*>1<\/kbd>맞다/);

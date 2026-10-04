@@ -213,6 +213,7 @@ function actions(it: VenueItem): StageAction[] {
 
 export const venueCard: StreamCard<VenueItem> = {
   idOf: (it) => it.paperId,
+  label: (it) => short(it.title ?? "(제목 없음)"),
   // 꼬리표는 인용 중요도 카드와 같은 말 — 무엇의 선택 목록인지는 카드 위 줄(page.tsx venueOptionalLabel)이 말한다.
   tag: (it) => (it.scope === "arxiv" ? "선택(대기 수에 넣지 않음)" : null),
   optional: (it) => it.scope === "arxiv",

@@ -6,9 +6,9 @@
  * 질문 "이 S2 프로필이 서재의 이 저자인가?" — 근거: 이름 · S2 프로필(외부) · 서재 논문(제목 3 + 나머지 수) · 겹침 k/N(저자 상세와
  * 같은 computeOverlap — 로더 주석) · 최신 원장 사유 · 저자 페이지(정체성 블록 = 기록 화면).
  * 행동(배열 순서 = 숫자 키):
- *   맞다        — 지금 S2 프로필로 확정(POST /api/authors/[id]/identity {action:"confirm"}). 강조. 무대 undo는 없지만 다시 지정·재검증으로
- *                 고칠 수 있어 행동 버튼엔 "되돌릴 수 없음"을 달지 않는다. 최근 결정 줄은 undo가 없으니 무대가 "되돌릴 수 없음"을 붙이고,
- *                 요약이 고치는 길을 적는다("확정 — 고치려면 저자 페이지에서 다시 지정·재검증"). S2 id가 없는 저자에겐 내지 않는다.
+ *   맞다        — 지금 S2 프로필로 확정(POST /api/authors/[id]/identity {action:"confirm"}). 강조. 검증기를 깨우고 인박스에서는
+ *                 되돌릴 수 없다 — 버튼 옆 "되돌릴 수 없음"(누르기 전 표시 · Enter로 확정되지 않는다 — 숫자 키·클릭만). 요약이 고치는
+ *                 길을 적는다("확정 — 고치려면 저자 페이지에서 다시 지정·재검증"). S2 id가 없는 저자에겐 내지 않는다.
  *   다른 프로필 — S2 id 입력이 필요해 local 행동(계약 registerLocal — Evidence가 입력칸 포커스를 등록)이고, 제출은 저자 페이지와 **같은 폼**(AuthorS2IdForm — 같은 API
  *                 {action:"setS2"})이 decide()로 보고한다. 되돌릴 수 없음(되돌리기 = 다시 지정 — 사용자 행은 원장 되돌리기 대상이 아니다).
  *   재검증 요청 — POST /api/authors/[id]/reverify(author-client reverifyAuthor — 저자 페이지 버튼과 같은 래퍼·같은 응답 문구).
@@ -104,6 +104,7 @@ function actions(it: AuthorItem): StageAction[] {
   const confirmAction: StageAction[] = it.s2AuthorId == null ? [] : [{
     label: "맞다",
     title: "지금 S2 프로필로 확정 — 저자 프로필(정의·링크·소속)을 검증기가 다음 회차에 쓴다",
+    irreversible: true, // 검증기를 깨운다 — 고치는 길은 저자 페이지(요약에 적는다)
     run: () => confirm(it),
   }];
   return [
@@ -125,6 +126,7 @@ function actions(it: AuthorItem): StageAction[] {
 
 export const authorCard: StreamCard<AuthorItem> = {
   idOf: (it) => it.authorId,
+  label: (it) => it.name,
   actions,
   Evidence: AuthorEvidence,
 };
