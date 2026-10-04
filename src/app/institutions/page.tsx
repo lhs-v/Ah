@@ -1,8 +1,6 @@
 import Link from "next/link";
 import { db } from "@/db/client";
-import { asc, isNull } from "drizzle-orm";
-import { institutions } from "@/db/schema";
-import { institutionAliasSummary, institutionList, orphanAliases } from "@/classify/lens-queries";
+import { aliasReassignTargets, institutionAliasSummary, institutionList, orphanAliases } from "@/classify/lens-queries";
 import { collapseToParent, institutionMovements } from "@/institutions/movement";
 import { tFull } from "@/app/terms";
 import { backLabel, backLinkRedundant, backTarget } from "@/app/nav-back";
@@ -45,13 +43,9 @@ export default async function InstitutionsPage(props: { searchParams: Promise<Re
 
   const muted: React.CSSProperties = { fontSize: 13, color: "var(--muted)" };
 
-  // 미귀속 표기의 재지정 대상 = 흡수되지 않은 기관 전량(상세 페이지와 같은 집합 — T5 PATCH 가드와 한 쌍).
+  // 미귀속 표기의 재지정 대상 = 흡수되지 않은 기관 전량(aliasReassignTargets — 상세 페이지·인박스 alias 카드와 같은 목록).
   // 미귀속 행이 없으면 절 자체를 그리지 않으므로 조회도 하지 않는다.
-  const institutionOptions = orphans.length === 0 ? [] : await db
-    .select({ institutionId: institutions.id, name: institutions.name })
-    .from(institutions)
-    .where(isNull(institutions.mergedIntoId))
-    .orderBy(asc(institutions.name));
+  const institutionOptions = orphans.length === 0 ? [] : await aliasReassignTargets(db);
 
   return (
     <AnchorRailMain>

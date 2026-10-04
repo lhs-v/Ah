@@ -13,6 +13,7 @@ import { InstitutionPapers, InstitutionAuthors, InstitutionMoves } from "@/app/i
 import { TrajectoryBars } from "@/app/institutions/trajectory-bars";
 import { MovementGraph } from "@/app/institutions/movement-graph";
 import { AliasTable } from "@/app/institutions/alias-table";
+import { reassignChoice } from "@/app/institutions/institution-labels";
 import { buildMovementGraph, layoutMovementGraph } from "@/app/institutions/movement-layout";
 import { backTarget, withFrom } from "@/app/nav-back";
 import type { InstitutionDetail } from "@/classify/lens-queries";
@@ -179,6 +180,22 @@ describe("AliasTable — ⑨", () => {
     const html = render(<AliasTable rows={[]} institutions={[]} />);
     expect(html).toContain("이 기관으로 접힌 표기가 없습니다");
     expect(html).not.toContain("<table");
+  });
+});
+
+// 재지정 폼(alias-reassign-form — 표와 인박스 alias 카드가 같이 쓴다)의 선택 → PATCH 본문 조립(institution-labels reassignChoice).
+describe("reassignChoice — 재지정 폼 본문", () => {
+  const options = [{ value: "g", label: "Google" }, { value: "__new__", label: "새 기관…" }];
+  it("고른 것이 없으면 null(제출 없음) · 기존 기관은 institutionId + 이름", () => {
+    expect(reassignChoice("", "", "", options)).toBeNull();
+    expect(reassignChoice("g", "", "", options)).toEqual({ ok: true, body: { institutionId: "g" }, label: "Google" });
+  });
+  it("새 기관 — 이름 trim · 빈 상위는 null(최상위) · 이름이 비면 오류 문구", () => {
+    expect(reassignChoice("__new__", "  Fresh Lab ", " ", options))
+      .toEqual({ ok: true, body: { newInstitution: { name: "Fresh Lab", parentSlug: null } }, label: "Fresh Lab" });
+    expect(reassignChoice("__new__", "X", "alphabet", options))
+      .toEqual({ ok: true, body: { newInstitution: { name: "X", parentSlug: "alphabet" } }, label: "X" });
+    expect(reassignChoice("__new__", "  ", "", options)).toEqual({ ok: false, error: "새 기관 이름을 입력하세요" });
   });
 });
 

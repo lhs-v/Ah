@@ -5,12 +5,14 @@ import { useRouter } from "next/navigation";
 import type { InstitutionAliasRow } from "@/classify/lens-queries";
 import { reassignAlias, repromoteAliases, revertAlias } from "@/app/institutions/institution-client";
 import {
-  ALIAS_LAYER_LABEL, ALIAS_SOURCE_LABEL, NEW_INSTITUTION_VALUE, aliasReassignOptions, aliasStatusBadge,
+  ALIAS_LAYER_LABEL, ALIAS_SOURCE_LABEL, aliasReassignOptions, aliasStatusBadge,
 } from "@/app/institutions/institution-labels";
+import { AliasReassignForm, type AliasReassignFormStyles } from "@/app/institutions/alias-reassign-form";
 import { fmtAbs } from "@/app/format-time";
 
 // 별칭(표기) 표 ⑨(기관 스펙 §8·§6) — 이 기관으로 접힌 raw 전량 + 사용자 경로 3종.
 //   재지정: 기존 기관 select 또는 "새 기관…"(이름 + 상위 slug) → PATCH. 서버가 원장 행·재구축까지 한 트랜잭션.
+//          폼은 인박스 alias 카드와 같은 한 벌(alias-reassign-form.tsx — 2026-10-04).
 //   되돌리기: 최신 원장 행 1개(canRevert — 되돌린 행·revert 행은 서버가 먼저 닫는다, D8)·window.confirm 1회
 //            (author-identity-controls.tsx:59 관례 — 원장 행이 남는 사용자 명시 행위).
 //   재시도: pending(특히 3회 소진) 행 **또는 미귀속 행(institution_id IS NULL)**을 다음 승격 회차 큐로 되돌린다.
@@ -26,12 +28,14 @@ const smallBtn: React.CSSProperties = {
 const TD: React.CSSProperties = { padding: "4px 8px", verticalAlign: "top" };
 const TH: React.CSSProperties = { padding: "4px 8px" };
 
+const FIELD: React.CSSProperties = { fontSize: 12, padding: "0.1rem 0.3rem", background: "var(--bg, #0d1220)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)" };
+const FORM_STYLES: AliasReassignFormStyles = {
+  select: FIELD, name: { ...FIELD, width: 140 }, parent: { ...FIELD, width: 120 }, button: smallBtn,
+};
+
 function AliasRow(props: { row: InstitutionAliasRow; options: { value: string; label: string }[] }) {
   const { row, options } = props;
   const router = useRouter();
-  const [target, setTarget] = useState("");
-  const [newName, setNewName] = useState("");
-  const [newParent, setNewParent] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const badge = aliasStatusBadge(row);
@@ -44,18 +48,6 @@ function AliasRow(props: { row: InstitutionAliasRow; options: { value: string; l
     setBusy(false);
     if (!r.ok) { setError(r.error); return; }
     router.refresh();
-  }
-
-  function apply() {
-    if (target === "") return;
-    if (target === NEW_INSTITUTION_VALUE) {
-      const name = newName.trim();
-      if (name === "") { setError("새 기관 이름을 입력하세요"); return; }
-      const parentSlug = newParent.trim();
-      void run(() => reassignAlias(row.raw, { newInstitution: { name, parentSlug: parentSlug === "" ? null : parentSlug } }));
-      return;
-    }
-    void run(() => reassignAlias(row.raw, { institutionId: target }));
   }
 
   function revert() {
@@ -77,25 +69,11 @@ function AliasRow(props: { row: InstitutionAliasRow; options: { value: string; l
       <td style={{ ...TD, color: "var(--muted)" }}>{row.decidedAt ? fmtAbs(row.decidedAt) : "—"}</td>
       <td style={TD}>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-          <select
-            value={target}
-            onChange={(e) => setTarget(e.target.value)}
-            style={{ fontSize: 12, padding: "0.1rem 0.3rem", background: "var(--bg, #0d1220)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)" }}
-          >
-            <option value="">재지정…</option>
-            {options.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </select>
-          {target === NEW_INSTITUTION_VALUE && (
-            <>
-              <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="새 기관 이름"
-                style={{ fontSize: 12, padding: "0.1rem 0.3rem", background: "var(--bg, #0d1220)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", width: 140 }} />
-              <input value={newParent} onChange={(e) => setNewParent(e.target.value)} placeholder="상위 slug(선택)"
-                style={{ fontSize: 12, padding: "0.1rem 0.3rem", background: "var(--bg, #0d1220)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", width: 120 }} />
-            </>
-          )}
-          <button onClick={apply} disabled={busy || target === ""} style={smallBtn}>적용</button>
+          <AliasReassignForm
+            options={options} busy={busy} placeholder="재지정…" styles={FORM_STYLES}
+            onSubmit={(body) => void run(() => reassignAlias(row.raw, body))}
+            onError={setError}
+          />
           {row.canRevert && <button onClick={revert} disabled={busy} style={smallBtn}>되돌리기</button>}
           {(row.source === "pending" || row.institutionId == null) && (
             <button onClick={() => void run(() => repromoteAliases([row.raw]))} disabled={busy} style={smallBtn}>재시도</button>

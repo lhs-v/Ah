@@ -25,6 +25,26 @@ export function aliasReassignOptions(list: readonly { institutionId: string; nam
     { value: NEW_INSTITUTION_VALUE, label: "새 기관…" },
   ];
 }
+/**
+ * 재지정 폼(alias-reassign-form.tsx — 기관 표 ⑨·미귀속 표·인박스 alias 카드가 같이 쓴다)의 선택 → PATCH 본문 + 결정 요약 이름.
+ * 고른 것이 없으면 null(제출하지 않는다), 새 기관인데 이름이 비면 오류 문구. 상위 slug는 비면 null(최상위).
+ */
+export type ReassignChoice =
+  | { ok: true; body: { institutionId: string } | { newInstitution: { name: string; parentSlug: string | null } }; label: string }
+  | { ok: false; error: string };
+export function reassignChoice(
+  target: string, newName: string, newParent: string, options: readonly { value: string; label: string }[],
+): ReassignChoice | null {
+  if (target === "") return null;
+  if (target === NEW_INSTITUTION_VALUE) {
+    const name = newName.trim();
+    if (name === "") return { ok: false, error: "새 기관 이름을 입력하세요" };
+    const parentSlug = newParent.trim();
+    return { ok: true, body: { newInstitution: { name, parentSlug: parentSlug === "" ? null : parentSlug } }, label: name };
+  }
+  return { ok: true, body: { institutionId: target }, label: options.find((o) => o.value === target)?.label ?? target };
+}
+
 /** pending 배지(§8) — 나머지 source는 표의 '출처' 칸이 이미 말하므로 배지를 겹치지 않는다. */
 export function aliasStatusBadge(row: InstitutionAliasRow): string | null {
   if (row.source !== "pending") return null;

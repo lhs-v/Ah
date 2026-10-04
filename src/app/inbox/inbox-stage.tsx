@@ -5,7 +5,8 @@
  *
  * 모드(inbox-stage-logic StageMode):
  *   cards       흐름 카드(CARDS 등록표) — 이 파일이 카드 틀을 그린다
- *   handoff     아직 카드가 없는 흐름 — 서버가 그린 임시 안내(children)를 감싸고 h/l·Esc만 받는다(태스크 5에서 사라진다)
+ *   handoff     아직 카드가 없는 흐름 — 서버가 그린 임시 안내(children)를 감싸고 h/l·Esc만 받는다. 태스크 5에서 여섯 흐름이 모두
+ *               카드가 돼 page는 더 쓰지 않는다(무대 로직 StageMode·keyAllowed와 함께 걷어 낼 차례 — 그 파일은 이번에 손대지 않았다).
  *   (구 passthrough — 기존 여정 큐 화면을 감싸던 모드 — 는 태스크 4가 수집 복구를 카드(repair-card.tsx)로 옮기며 지웠다.)
  *
  * 상태(StageState — 흐름별 맵, 흐름을 오가도 이번 방문 동안 남는다): 숨김(결정 중·결정됨) · 건너뜀(맨 뒤로) · 커서(카드 id 고정) ·
@@ -30,16 +31,18 @@ import { authorCard } from "./author-card";
 import { venueCard } from "./venue-card";
 import { repairCard } from "./repair-card";
 import { conceptCard } from "./concept-card";
+import { aliasCard } from "./alias-card";
 
-/** 흐름 카드 등록표 — 카드가 있는 흐름만. 없는 흐름은 page가 handoff로 그린다
- *  (page는 "use client" 모듈의 값을 부를 수 없어 흐름 키로 직접 고른다 — 여기와 page의 분기가 같은 흐름을 말해야 한다). */
+/** 흐름 카드 등록표 — 여섯 흐름 전부(태스크 5에서 마지막 둘 concept·alias가 카드가 됐다 — Record라 빠지면 tsc가 막는다).
+ *  page는 "use client" 모듈의 값을 부를 수 없어 흐름 키로 로더를 직접 고른다 — 여기와 page의 분기가 같은 흐름을 말해야 한다. */
 // 값 타입이 any인 이유: 흐름마다 카드 데이터 타입이 다르고, 서버 로더가 흐름 키로 그 타입의 배열을 싣는다(page.tsx).
-const CARDS: Partial<Record<StreamKey, StreamCard<any>>> = {
+const CARDS: Record<StreamKey, StreamCard<any>> = {
   citation: citationCard,
   author: authorCard,
   venue: venueCard,
   repair: repairCard,
   concept: conceptCard,
+  alias: aliasCard,
 };
 
 type Recent = {

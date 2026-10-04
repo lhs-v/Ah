@@ -1,13 +1,14 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { db } from "@/db/client";
-import { loadInboxCounts, type InboxCounts } from "@/inbox/counts";
+import { loadInboxCounts } from "@/inbox/counts";
 import { loadRepairDeck } from "@/inbox/load-repair";
 import { loadCitationDeck } from "@/inbox/load-citation";
 import { loadAuthorDeck } from "@/inbox/load-author";
 import { loadConceptDeck } from "@/inbox/load-concept";
+import { loadAliasDeck } from "@/inbox/load-alias";
 import { VENUE_ARXIV_HREF, loadVenueDeck, parseVenueScope } from "@/inbox/load-venue";
-import { STREAM_META, firstStream, inboxHref, parseStream, type StreamKey } from "@/inbox/streams";
+import { firstStream, parseStream, type StreamKey } from "@/inbox/streams";
 import { backLabel, backLinkRedundant, isInternalFrom, withFrom } from "@/app/nav-back";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
@@ -15,7 +16,7 @@ import { CONTENT_MAX_W, FS, GAP, PAGE_PAD } from "@/app/home/home-scale";
 import { AbsorbedNotices } from "./repair-card";
 import InboxRail from "./inbox-rail";
 import InboxStage from "./inbox-stage";
-import { StageEmpty, cardFrame, exitTarget, mutedLine, questionStyle, streamHref } from "./stage-parts";
+import { exitTarget, mutedLine, streamHref } from "./stage-parts";
 
 // /inbox = 사람이 판단해야 끝나는 일의 유일한 처리 화면(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §0 H1 · §3).
 // 왼쪽 레일(여섯 흐름 — loadInboxCounts 한 벌) + 오른쪽 무대(그 흐름의 카드 한 장). 서버는 수 + **고른 흐름 하나**의 데이터만 읽는다.
@@ -89,11 +90,9 @@ export default async function InboxPage(props: {
       />
     );
   } else {
-    stage = (
-      <InboxStage stream={stream} from={from} mode="handoff">
-        <InterimHandoff stream={stream} count={counts[stream]} href={interimHref(stream, counts)} />
-      </InboxStage>
-    );
+    // 소속 표기(남은 한 흐름 — 여섯 흐름이 모두 카드다: 무대 등록표 inbox-stage.tsx CARDS와 같은 흐름).
+    const alias: "alias" = stream;
+    stage = <InboxStage stream={alias} from={from} mode="cards" items={await loadAliasDeck(db)} />;
   }
 
   return (
@@ -109,41 +108,5 @@ export default async function InboxPage(props: {
         <div style={{ minWidth: 0 }}>{stage}</div>
       </div>
     </main>
-  );
-}
-
-// ── 임시: 아직 카드가 없는 흐름(태스크 5에서 제거) ─────────────────────────────────────────────
-// 카드 자리에 기존 처리 화면으로 가는 **실제 링크**를 둔다(자리표시자 금지). 0건이면 빈 상태 그대로.
-//   alias → /institutions(미귀속 표기 표) — 태스크 5
-// 카드 무대가 있는 흐름은 위 분기가 먼저 받는다 — 무대 등록표(inbox-stage.tsx CARDS)와 같은 흐름.
-type InterimStream = Exclude<StreamKey, "repair" | "citation" | "author" | "venue" | "concept">;
-const INTERIM_LABEL: Record<InterimStream, string> = {
-  alias: "기관 목록의 미귀속 표기 표에서 처리",
-};
-
-function interimHref(stream: InterimStream, counts: InboxCounts): string | null {
-  if (counts[stream] === 0) return null;
-  return "/institutions";
-}
-
-function InterimHandoff({ stream, count, href }: { stream: InterimStream; count: number; href: string | null }) {
-  const meta = STREAM_META[stream];
-  return (
-    <section aria-label={meta.label} style={cardFrame}>
-      <div style={{ display: "flex", alignItems: "baseline", gap: GAP.inner, flexWrap: "wrap" }}>
-        <h2 style={questionStyle}>{meta.question}</h2>
-        {count > 0 && <span style={{ ...mutedLine, marginLeft: "auto", fontVariantNumeric: "tabular-nums" }}>{count}건</span>}
-      </div>
-      {href == null ? (
-        <StageEmpty stream={stream} />
-      ) : (
-        <>
-          <p style={{ margin: 0, fontSize: FS[1] }}>
-            <Link href={withFrom(href, inboxHref(stream))} style={{ color: "var(--link)" }}>{INTERIM_LABEL[stream]} →</Link>
-          </p>
-          <p style={mutedLine}>{meta.effect}</p>
-        </>
-      )}
-    </section>
   );
 }

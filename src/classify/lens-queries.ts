@@ -1228,6 +1228,16 @@ export async function orphanAliases(db: Db): Promise<InstitutionAliasRow[]> {
   return decorateAliasRows(db, rows);
 }
 
+/** 별칭 재지정 대상 — 흡수되지 않은 기관 전량, 이름 오름(재지정 PATCH 가드와 같은 집합 — 흡수된 기관으로는 409).
+ *  기관 상세 ⑨ 표·/institutions 미귀속 표·인박스 alias 카드(src/inbox/load-alias.ts)가 같은 select 목록을 쓴다. */
+export async function aliasReassignTargets(db: Db): Promise<{ institutionId: string; name: string }[]> {
+  return db
+    .select({ institutionId: institutions.id, name: institutions.name })
+    .from(institutions)
+    .where(isNull(institutions.mergedIntoId))
+    .orderBy(asc(institutions.name));
+}
+
 /** 기관 상세: slug 미존재 시 null(page가 notFound). 흡수된 기관도 페이지가 있어야 "흡수처로" 안내가 설 자리가
  *  있다(저자가 ambiguous에도 페이지를 주는 것과 같은 판단 — authorDetail 도크).
  *  pre: 같은 요청에서 이미 읽은 기관 전량·별칭 맵(loadInstitutionContext) — 넘기면 이동·궤적까지 그 값을 나눠 쓰고,

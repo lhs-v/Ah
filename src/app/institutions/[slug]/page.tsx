@@ -1,9 +1,8 @@
 import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
-import { asc, isNull } from "drizzle-orm";
 import { db } from "@/db/client";
-import { SECTION_KEYS, institutions } from "@/db/schema";
-import { institutionDetail } from "@/classify/lens-queries";
+import { SECTION_KEYS } from "@/db/schema";
+import { aliasReassignTargets, institutionDetail } from "@/classify/lens-queries";
 import { latestLlmReview, loadEntityHistory } from "@/classify/entity-history";
 import { providerPausedFor } from "@/jobs/manual-request";
 import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
@@ -65,12 +64,8 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
 
   const lockedSectionCount = SECTION_KEYS.filter((k) => detail.sections[k]?.lockedAt != null).length;
 
-  // 재지정 대상 = 흡수되지 않은 기관 전량(T5 PATCH 가드와 같은 집합 — 흡수된 기관으로는 재지정 409).
-  const institutionOptions = await db
-    .select({ institutionId: institutions.id, name: institutions.name })
-    .from(institutions)
-    .where(isNull(institutions.mergedIntoId))
-    .orderBy(asc(institutions.name));
+  // 재지정 대상 = 흡수되지 않은 기관 전량(T5 PATCH 가드와 같은 집합 — 흡수된 기관으로는 재지정 409). 목록 로더 한 벌.
+  const institutionOptions = await aliasReassignTargets(db);
 
   const label = backLabel(back); // "/institutions"도 nav-back 표에 있다(audit A24)
 

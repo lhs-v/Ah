@@ -1,5 +1,5 @@
 /**
- * 인박스 공용 조각(스펙 §3) — 무대(클라)·레일(서버)·임시 안내(서버 page)가 같이 쓰는 표시 부품과 흐름 주소.
+ * 인박스 공용 조각(스펙 §3) — 무대(클라)·레일(서버)·page(서버)가 같이 쓰는 표시 부품과 흐름 주소.
  * 순수 — 상태 없음, 서버 모듈 import 없음(클라 번들에 들어간다). 치수는 home-scale.ts, 색은 globals.css 변수만.
  */
 import type { CSSProperties, ReactNode } from "react";
