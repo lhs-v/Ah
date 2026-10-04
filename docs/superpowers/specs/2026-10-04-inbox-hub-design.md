@@ -24,12 +24,12 @@
 
 | 흐름(`stream`) | 한 건 | 대기 술어(= 수) | 질문 | 근거(카드) | 행동(키) | 바뀌는 것 | 되돌리기 |
 |---|---|---|---|---|---|---|---|
-| `repair` 수집 복구·메타 확인 | 논문 | `getJourneyStage ∈ {repair, confirm_meta}`(지금 그대로) + 흡수 알림(확인만) | "이 서지가 이 PDF의 논문인가?" / "왜 못 들어왔나" | 서지 vs 본문 추정 제목 · 실패 사유 | 메타: 1 맞음 · 2 다른 논문(arXiv ID 입력) / 복구: 1 다시 시도 · 2 PDF 올리기 | 논문이 서재에 들어온다 | 맞음 → 되돌림(확인 시각 비움). 재시도·업로드는 되돌릴 수 없음 |
-| `author` 저자 신원 모호 | 저자 | `identity_verdict = 'ambiguous' ∧ identity_checked_at IS NOT NULL`(재검증 대기는 검증기 차례 — 수·카드 로더가 같은 술어 `AMBIGUOUS_AWAITING_USER`) | "이 S2 프로필이 서재의 이 저자인가?" | 이름 · 서재 논문(제목 3편) · 겹침 k/N · 최신 원장 사유 · S2 프로필 링크 · 저자 페이지 | 1 맞다(확정 — `identity {action:"confirm"}`: confirmed · 갱신 요청) · 2 다른 프로필(S2 id 입력 — 저자 페이지와 같은 지정 폼) · 3 재검증 요청. S2 id가 없는 저자는 1이 없다(2·3이 1·2로) | 프로필·지표·저자 프로필 변화 카드가 풀린다 | 인박스에서는 되돌릴 수 없음 — 저자 페이지에서 다시 지정·재검증(맞다는 누르기 전 "되돌릴 수 없음" 표시 없이 결정 요약이 고치는 길을 적는다 · 다른 프로필·재검증은 누르기 전 표시) |
-| `alias` 소속 표기 | 표기 문자열 | `institution_id IS NULL ∧ source = 'pending' ∧ verify_attempts ≥ 상한`(자동 처리가 포기한 것) | "이 표기는 어느 기관인가?" | 표기 · 층 · 붙은 서재 논문(제목) | 1 기관 고르기 · 2 새 기관 · 3 기관 아님 · 4 다시 자동 처리 | 기관 페이지·이동 그래프·저자 소속 | 재지정 → 되돌림(기존 revert) |
-| `citation` 인용 확인 | 인용 쌍 | `citations.status = 'pending'`(뒤에 "중요도" 선택 카드가 이어진다 — 수에는 미포함) | "이 참고문헌이 서재의 이 논문인가?" | 참고문헌 발췌 ↔ 서재 논문 · 매칭 칩 | 1 맞다 · 2 아니다 | 지도의 인용 선 · 서재 내 피인용 수 | 되돌림(대기로) — 신설 |
-| `venue` 출처 확정 | 논문 | `venue_id IS NULL ∧ map_status = 'active' ∧ isVenueCandidate`(덱과 같은 집합으로 통일) | "이 논문은 어디에 실렸나?" | 원문 출처 문자열 · 제안(일치 종류) | 1~3 제안 · 4 목록·새 출처 → 연도 확인 | 지도의 출처 축 · 출처 소식 | 되돌림(미연결로) — 신설 |
-| `concept` 개념 제안 | 큐레이터 제안 | `listProposals`(지금 그대로) | "이 정리를 적용할까?" | 동작 · **무엇에서 무엇으로**(before → after) · 사유 · 영향 논문 수 | 1 적용 · 2 무시 | 개념 페이지·링크 | 병합·개명 → 되돌림(기존) · 무시 → 되돌림(신설) · 분리·폐기 → 되돌릴 수 없음(누르기 전 표시) |
+| `repair` 수집 복구·메타 확인 | 논문 | `getJourneyStage ∈ {repair, confirm_meta}`(지금 그대로) + 흡수 알림(확인만) | "이 서지가 이 PDF의 논문인가?" / "왜 못 들어왔나" | 서지 vs 본문 추정 제목 · 실패 사유 | 메타: 1 맞음 · 2 다른 논문(arXiv ID 입력) / 복구: 1 다시 시도(실패 단계 재실행, 또는 arXiv ID·제목으로 서지 재검색) · 2 PDF 올리기 — PDF만 남은 갈래는 PDF 올리기 하나(`src/journey/repair-mode.ts`) | 논문이 서재에 들어온다 | 맞음 → 되돌림(`meta-confirm {undo:true}` — 확인 시각 비움). 다른 논문·재시도·업로드는 되돌릴 수 없음(누르기 전 표시) |
+| `author` 저자 신원 모호 | 저자 | `identity_verdict = 'ambiguous' ∧ identity_checked_at IS NOT NULL`(재검증 대기는 검증기 차례 — 수·카드 로더가 같은 술어 `AMBIGUOUS_AWAITING_USER`) | "이 S2 프로필이 서재의 이 저자인가?" | 이름 · 서재 논문(제목 3편) · 겹침 k/N · 최신 원장 사유 · S2 프로필 링크 · 저자 페이지 | 1 맞다(확정 — `identity {action:"confirm"}`: confirmed · 갱신 요청 · 검증기 잡 수동 요청(`requestJobRun verify.author` — 갱신 버튼과 같은 한 쌍)) · 2 다른 프로필(S2 id 입력 — 저자 페이지와 같은 지정 폼) · 3 재검증 요청. S2 id가 없는 저자는 1이 없다(2·3이 1·2로). 저자 페이지 정체성 블록에도 같은 확정 버튼([맞다 — 이 프로필로 확정], ambiguous ∧ S2 id) | 프로필·지표와 저자 프로필 변화 카드가 풀린다 | 인박스에서는 되돌릴 수 없음 — 저자 페이지에서 다시 지정·재검증(맞다는 누르기 전 "되돌릴 수 없음" 표시 없이 결정 요약이 고치는 길을 적는다 · 다른 프로필·재검증은 누르기 전 표시) |
+| `alias` 소속 표기 | 표기 문자열 | `institution_id IS NULL ∧ source = 'pending' ∧ verify_attempts ≥ 상한`(자동 처리가 포기한 것) | "이 표기는 어느 기관인가?" | 표기 · 층 · 붙은 서재 논문(제목) | 1 기관 고르기 · 2 새 기관 · 3 기관 아님(사람 판정) · 4 다시 자동 처리 | 기관 페이지·이동 그래프·저자 소속 | 고르기·새 기관·기관 아님 → 되돌림(기존 revert — 사람 판정 행은 `evidence.prev`로 판단 전 상태 통째 복원, 그때 만든 새 기관이 비었으면 삭제). 다시 자동 처리는 되돌릴 수 없음 |
+| `citation` 인용 확인 | 인용 쌍 | `citations.status = 'pending'`(뒤에 "중요도" 선택 카드가 이어진다 — 수에는 미포함) | "이 참고문헌이 서재의 이 논문인가?" | 참고문헌 발췌 ↔ 서재 논문 · 매칭 칩 | 1 맞다 · 2 아니다(중요도 카드: 1 load(하중) · 2 nominal(명목)) | 지도의 인용 선 · 서재 내 피인용 수 | 되돌림(판정 전 상태로 — `POST /api/reconcile/undo`, `signals.prev`의 status·tier 복원) — 신설 |
+| `venue` 출처 확정 | 논문 | `venue_id IS NULL ∧ map_status = 'active' ∧ isVenueCandidate`(덱과 같은 집합으로 통일) | "이 논문은 어디에 실렸나?" | 원문 출처 문자열 · 제안(일치 종류) | 1~3 제안 · 4 목록·새 출처 → 연도 확인(제안이 없으면 목록·새 출처가 1) | 지도의 출처 축 · 출처 소식 | 되돌림(미연결로 — `POST /api/venues/unassign`: 사용자 지정분만, 그 지정의 출처 소식 삭제·게재 확인 카드 닫기, 그때 새로 만든 출처가 비었으면 삭제 — 한 트랜잭션) — 신설 |
+| `concept` 개념 제안 | 큐레이터 제안 | `listProposals`(지금 그대로) | "이 정리를 적용할까?" | 동작 · **무엇에서 무엇으로**(before → after) · 사유 · 영향 논문 수 | 1 적용 · 2 무시 | 개념 페이지·링크 | 병합·개명 → 되돌림(기존 `/api/concepts/[id]/revert`) · 무시 → 되돌림(신설 — `{undismiss:true}`: dismissed → proposed, 병합 제안은 흡수처도 살아 있어야) · 분리·폐기 → 되돌릴 수 없음(누르기 전 표시) |
 
 게재처가 없는 논문(정본 미연결이고 대기 후보도 아닌 것 — arXiv 전용 + 출처 문자열이 없는 업로드, 실측 35편)의 출처 지정은 대기가 아니다: `venue` 흐름 아래 "게재처가 없는 논문 N편 — 원하면 지정" 한 줄로 들어가는 선택 목록(`scope=arxiv` — 주소 호환으로 값은 그대로). 소속 표기의 "기관 아님" 판정·규칙 판정은 `/institutions`의 표기 표에 기록으로 남는다(처리는 인박스가 아니라 그 표의 기존 버튼 — 기록 화면).
 
@@ -62,12 +62,12 @@
 
 ## §4 구조
 
-- `src/inbox/streams.ts`(순수) — 흐름 정의(키·묶음·이름·질문·"판단하면" 문구·행동 목록). 레일·카드·홈·`/status`가 같이 읽는다.
-- `src/inbox/counts.ts` — `loadInboxCounts(db)`: 여섯 술어 한 벌(§2). `loadOpsQueueCounts`를 대체한다(뱃지·홈·`/status`·덱 순환이 쓰던 것).
-- `src/inbox/load.ts` — `loadStream(db, key, { cursor })`: 그 흐름의 카드 데이터(한 번에 한 흐름, 앞 N장).
-- `src/app/inbox/` — 레일(서버) + 카드 무대(클라) + 흐름별 카드 6개. 기존 `JourneyCard`·reconcile/venue 카드의 근거 표시부를 옮겨 온다(복제 금지 — 옮기고 옛 화면을 지운다).
-- 되돌리기 API(신설): 인용(`decided → pending`, 이전 tier 복원) · 메타 확인 취소 · 출처 해제(사용자 지정분만) · 개념 제안 무시 취소. 기존: 개념 병합·개명, 소속 표기 revert.
-- 옛 경로: `/reconcile`·`/venues/confirm`·`/concepts/proposals` → `redirect("/inbox?stream=…")`. `OpsNextQueue`·`queue-cycle`은 레일이 대신하므로 지운다. 저자 페이지의 정체성 블록·기관 페이지의 표기 표는 **기록**으로 남는다(같은 API).
+- `src/inbox/streams.ts`(순수, import 0) — 흐름 정의(`STREAM_KEYS`·`STREAM_GROUPS`·`STREAM_META`: 이름·질문·"판단하면" 문구·빈 흐름 설명) + `inboxHref`·`parseStream`·`firstStream`. 레일·카드(클라)·홈·`/status`·뱃지·⌘K가 같이 읽는다. 행동 목록은 여기가 아니라 카드가 선언한다.
+- `src/inbox/counts.ts` — `loadInboxCounts(db)`(React `cache` — 요청당 1회, 여섯 질의 `Promise.all`): 여섯 술어 한 벌(§2) · `inboxTotal` = 뱃지. 구 `loadOpsQueueCounts`를 대체했다(내비 뱃지·홈 판단 대기·`/status` 대기열·인박스 레일·`/venues` 미연결 줄).
+- `src/inbox/load-{repair,author,alias,citation,venue,concept}.ts` — 흐름별 카드 데이터 로더(한 번에 한 흐름). 대기 술어는 수와 같은 상수·함수를 쓴다(`AMBIGUOUS_AWAITING_USER`·`ALIAS_AWAITING_USER`·`loadVenueGap`·`listProposals`·`loadJourneyQueue`). `load-venue.ts`의 `venueOptionalLabel`이 선택 목록 문구 한 벌. `GET /api/reconcile`은 `load-citation`을 같이 쓴다.
+- `src/app/inbox/` — `page.tsx`(서버: `?stream=`·`?scope=arxiv`·옛 `?paper=`/`?mode=focus`/`?expand=` → 수집 복구) · `inbox-rail.tsx`(서버) · `inbox-stage.tsx`(클라 무대: 카드 등록표 `CARDS` — 여섯 흐름 전부) · `inbox-stage-logic.ts`(순수: 순서·건너뛰기·결정/되돌리기 전이·키 매핑) · `stage-contract.ts`(카드 계약 — 근거 `Evidence` · 행동 선언 · 결정 보고 `StageResult`·`registerLocal`) · `stage-parts.tsx` · 카드 6개(`repair-card`·`author-card`·`alias-card`·`citation-card`·`venue-card`·`concept-card`) · `confirm-keys.ts`(출처 연도 확인 단계 키). 옛 `/reconcile` 카드·`/venues/confirm` 덱·여정 큐·개념 제안 목록의 근거 표시부는 옮겨 오고 옛 코드를 지웠다.
+- 되돌리기 API(신설): 인용 `POST /api/reconcile/undo`(`signals.prev`로 판정 전 status·tier) · 메타 확인 취소 `POST /api/papers/[id]/meta-confirm {undo:true}` · 출처 해제 `POST /api/venues/unassign`(사용자 지정분만) · 개념 제안 무시 취소 `POST /api/concepts/proposals/[id] {undismiss:true}`. 기존: 개념 병합·개명 revert, 소속 표기 revert(사람 판정 행은 판단 전 상태로).
+- 옛 경로: `/reconcile`·`/venues/confirm`·`/concepts/proposals` → `redirect("/inbox?stream=…")`(받은 `?from=`은 잇는다 — 옛 북마크용으로만 남는다). 덱 순환(`queue-cycle`·`OpsNextQueue`·`/api/ops/queue`)과 무대의 임시 안내 모드(`handoff`)는 지웠다(은퇴 이름 `tests/jobs/retired-names.test.ts`). 옛 경로는 `?from=` 복귀처가 아니다(`nav-back`). 저자 페이지의 정체성 블록(확정·지정·재검증)·기관 페이지의 표기 표는 **기록** 화면으로 남는다(같은 API).
 - 홈 "판단 대기": 같은 흐름 목록·같은 수(행 링크는 `/inbox?stream=…`). 홈은 0건 행을 지금처럼 숨긴다(홈은 "지금 할 것"만 — 전체 상태는 인박스가 말한다).
 
 ## §5 진행 묶음
@@ -85,6 +85,7 @@
 - 인용 "중요도" 선택 카드의 수 표시 — 지금 0건이라 보류.
 - 빈 흐름의 "마지막으로 판단한 날" — 흐름마다 판정 시각의 원천이 달라(인용 decided_at · 출처 지정 소식 · 저자 원장 …) 한 줄을 위해 여섯 질의를 더 해야 한다. 쓰다가 필요해지면.
 - 저자 모호 카드에 후보 S2 프로필 목록 — 검증기가 후보를 원장에 남기지 않는다(ambiguous 경로). 남기게 하면 "고르기"가 된다.
+- 옛 경로 redirect 세 페이지(`/reconcile`·`/venues/confirm`·`/concepts/proposals`)의 삭제 시점 — 옛 북마크용이라 지금은 남긴다(지울 때 `/concepts/proposals`의 개념 slug 예약어 `proposals`도 함께 정리 — `src/notes/reserved-concept-slugs.ts`).
 
 [^superhuman]: Superhuman, Split Inbox. https://blog.superhuman.com/how-to-split-your-inbox-in-superhuman/
 [^linear]: Linear Docs, Triage. https://linear.app/docs/triage
