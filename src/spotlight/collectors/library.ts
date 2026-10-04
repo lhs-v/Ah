@@ -425,9 +425,9 @@ const institutionChange: Collector = {
     }
     const mergedInto = new Map([...instById.values()].map((i) => [i.id, i.mergedIntoId] as const));
     const targetOf = (r: Row) => resolveMerged(r.afterId, mergedInto);
-    // 별칭이 흡수처 자신에게서 떠났다가 그 흡수처로 접힌 행(A → B, 뒤에 B가 A에 흡수)은 결정이 제자리로 돌아온 것이라
-    // 변화가 아니다. 흡수되지 않은 기관으로 간 행은 질의(before ≠ after)가 이미 이 경우를 뺐다.
-    const kept = (rows as Row[]).filter((r) => targetOf(r) !== r.beforeId);
+    // 이전·이후 기관을 둘 다 흡수처로 풀어 같으면 변화가 아니다 — 결정이 제자리로 접힌 것이다(A → B, 뒤에 B가 A에 흡수 ·
+    // A·B가 둘 다 C에 흡수 · 이전 기관이 이후 기관에 흡수). 지금 기준으로 같은 기관 안에서 옮긴 별칭을 "옮김"이라 하지 않는다.
+    const kept = (rows as Row[]).filter((r) => targetOf(r) !== resolveMerged(r.beforeId, mergedInto));
     // 키 규칙은 그대로(이후 기관 + 로컬 날짜) — 이후 기관이 흡수처라, 같은 흡수처로 모이는 재지정은 한 장이 된다.
     const groups = groupBy(kept, (r) => `${targetOf(r)}:${localDayKey(r.createdAt)}`);
     const links = await linkedPaperIds(db, "institution", kept.map(targetOf));

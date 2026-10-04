@@ -633,6 +633,16 @@ describe("institution_change — 결정이 바뀐 것만(R45: before_id 있음 �
     await db.insert(institutionAliasRevisions).values(rev("g", lab.id, gone.id, ago(2)));
     expect(only(await collect(db), "institution_change")).toEqual([]);
   });
+
+  it("이전(A)·이후(B)가 둘 다 같은 흡수처(C)로 접히면 카드 없음 — 이전 쪽도 흡수처로 풀어 비교한다", async () => {
+    const db = await createTestDb();
+    const c = await inst(db, "c-univ", "C Univ");
+    const a = await inst(db, "a-lab", "A Lab", { mergedIntoId: c.id });
+    const b = await inst(db, "b-lab", "B Lab", { mergedIntoId: c.id });
+    await alias(db, "ab", c.id);
+    await db.insert(institutionAliasRevisions).values(rev("ab", a.id, b.id, ago(2)));
+    expect(only(await collect(db), "institution_change")).toEqual([]);
+  });
 });
 
 describe("결정론 · 구성", () => {
