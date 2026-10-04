@@ -19,9 +19,12 @@
  *   · approved 행은 재구축이 signals를 새로 짜되 판정 이력 키(userTier·llm*·identityLlm·decidedBy)와 함께 prev를 옮겨 싣는다 → 재구축 뒤에도 되돌릴 수 있다.
  *   · 되돌린 행은 다시 pending/auto(prev 없음)라 재구축의 일반 대상이다(신호·티어 재산정, 재발견 안 되면 스테일 정리).
  */
-import { and, eq, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, gte, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import { citations } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { citationVerifiedCardKey, localDayKey } from "@/spotlight/kinds";
+import { expireByKeys } from "@/spotlight/store";
+import { CITATION_LLM_DECIDED } from "./awaiting";
 
 /** 판정 값 — boolean = 신원(승인/거절), 문자열 = 성격 티어(07-18 결정 2형). 바디 검증(src/app/api/reconcile/validate.ts)이 이 타입을
  *  가져다 쓴다(도메인 → 라우트 방향 — 리뷰 11). */
@@ -55,9 +58,17 @@ export function parseCitationPrev(v: unknown): CitationPrev | null {
   return { status: p.status, tier: p.tier, ...(signals ? { signals } : {}) };
 }
 
+/** 지금 행의 발췌가 이 원문과 같다(발췌 없음 = 빈 문자열) — LLM 판정 쓰기의 가드(읽은 뒤 재구축이 발췌를 바꿨으면 옛 판정을 붙이지 않는다). */
+export function sameExcerptSql(excerpt: string): SQL {
+  return sql`coalesce(${citations.signals} ->> 'excerpt', '') = ${excerpt}::text`;
+}
+
 /**
  * 신원 판정(승인·거절) 한 벌 — pending 가드 UPDATE **한 문장**(읽기 없음) + `signals.prev = { status: "pending", tier }`. `extra`는 signals에
  * 덧붙일 키(LLM 판정의 identityLlm·decidedBy — 사람 판정은 없음). 이미 pending이 아니면(사람·재구축·다른 회차) 덮지 않고 not_pending.
+ * `opts.expectedExcerpt`(LLM 인입만 — 판정 때 읽은 발췌 원문, 없으면 빈 문자열)가 있으면 지금 행의 발췌가 그것과 같을 때만 쓴다
+ * (SELECT와 UPDATE 사이에 재구축이 발췌를 바꿨으면 옛 발췌로 낸 판정이 새 발췌에 붙지 않게 — 그때도 not_pending). 사람 판정은 넘기지 않는다
+ * (사람은 화면에 보이는 지금 카드를 판정한다).
  * db는 트랜잭션이어도 된다(LLM 인입이 묶음 전체를 한 트랜잭션으로 부른다).
  */
 export async function decideCitationIdentity(
@@ -66,8 +77,12 @@ export async function decideCitationIdentity(
   citedId: string,
   approve: boolean,
   extra: Record<string, unknown> = {},
+  opts: { expectedExcerpt?: string } = {},
 ): Promise<"approved" | "rejected" | "not_pending"> {
-  const wherePending = and(eq(citations.citingId, citingId), eq(citations.citedId, citedId), eq(citations.status, "pending"));
+  const wherePending = and(
+    eq(citations.citingId, citingId), eq(citations.citedId, citedId), eq(citations.status, "pending"),
+    opts.expectedExcerpt !== undefined ? sameExcerptSql(opts.expectedExcerpt) : undefined,
+  );
   // prev는 갱신 문장 안에서 **지금 행의** tier로 만든다(읽은 뒤 재구축이 tier를 바꿨어도 되돌리기가 판정 직전 값으로 간다).
   const prevSql = sql`jsonb_build_object('prev', jsonb_build_object('status', 'pending', 'tier', ${citations.tier}))`;
   const [updated] = await db
@@ -117,12 +132,15 @@ export async function decideCitation(
 /**
  * 판정 되돌리기 — approved·rejected이고 signals.prev가 있는 쌍만. prev의 status·tier로 돌리고, 성격 확정이 덮어쓴 신호 키를
  * 판정 전 값으로(없던 키는 지운다), decided_at null, prev 제거. LLM 판정(decidedBy "llm")이었으면 identityLlm.overruled = true ·
- * decidedBy 제거(사람 대기로 — 머리 주석). 결과: 복원된 status 또는 not_found(판정 없음·prev 없음).
+ * decidedBy 제거(사람 대기로 — 머리 주석)하고, 그 판정 날짜(로컬)의 스포트라이트 citation_verified 카드를 닫는다(closeCitationVerifiedCard).
+ * 결과: 복원된 status 또는 not_found(판정 없음·prev 없음).
  */
-export async function undoCitationDecision(db: Db, citingId: string, citedId: string): Promise<"pending" | "auto" | "not_found"> {
+export async function undoCitationDecision(
+  db: Db, citingId: string, citedId: string, now: Date = new Date(),
+): Promise<"pending" | "auto" | "not_found"> {
   const pair = and(eq(citations.citingId, citingId), eq(citations.citedId, citedId));
   const [row] = await db
-    .select({ signals: citations.signals, status: citations.status })
+    .select({ signals: citations.signals, status: citations.status, decidedAt: citations.decidedAt })
     .from(citations)
     .where(and(pair, inArray(citations.status, ["approved", "rejected"])));
   if (!row) return "not_found";
@@ -147,5 +165,23 @@ export async function undoCitationDecision(db: Db, citingId: string, citedId: st
     .set({ status: prev.status, tier: prev.tier, signals, decidedAt: null })
     .where(and(pair, eq(citations.status, row.status)))
     .returning();
-  return updated ? prev.status : "not_found";
+  if (!updated) return "not_found";
+  if (sig.decidedBy === "llm" && row.decidedAt != null) await closeCitationVerifiedCard(db, row.decidedAt, now);
+  return prev.status;
+}
+
+/**
+ * LLM 판정을 되돌린 날의 스포트라이트 카드(citation_verified — 로컬 날짜 하루 = 한 장, 키 citationVerifiedCardKey)를 바로 닫는다. 다음 잡
+ * 회차를 기다리면 사실이 아닌 수("N건 확인")가 그때까지(되돌리기는 흔적이 없어 최대 24시간) 남는다.
+ *   · 그날 LLM 판정이 더 남아 있지 않다 → 재료가 사라졌다: expireByKeys(active·숨김 모두 — 출처 지정 해제가 소식 카드를 닫는 것과 같은 길).
+ *   · 남아 있다 → active만 닫는다. 다음 회차에 같은 키가 줄어든 수로 되살아난다(store 불변식 ③). 숨긴 카드는 그대로 둔다 — 닫으면 다음
+ *     회차의 되살림이 숨김을 풀어 버린다(불변식 ②).
+ */
+async function closeCitationVerifiedCard(db: Db, decidedAt: Date, now: Date): Promise<void> {
+  const dayStart = new Date(decidedAt.getFullYear(), decidedAt.getMonth(), decidedAt.getDate());
+  const dayEnd = new Date(decidedAt.getFullYear(), decidedAt.getMonth(), decidedAt.getDate() + 1);
+  const [left] = await db.select({ id: citations.citingId }).from(citations)
+    .where(and(CITATION_LLM_DECIDED, gte(citations.decidedAt, dayStart), lt(citations.decidedAt, dayEnd))).limit(1);
+  const key = citationVerifiedCardKey(localDayKey(decidedAt));
+  await expireByKeys(db, [key], now, left ? { activeOnly: true } : {});
 }

@@ -235,6 +235,19 @@ function carryIdentityLlmSql(nextExcerpt: unknown): SQL {
     else '{}'::jsonb end)`;
 }
 
+/**
+ * approved 행을 다시 쓸 때 판정 기록 키 — prev(사용자 판정 직전 상태 — 되돌리기의 재료, src/citations/decide.ts)·identityLlm(LLM 인용 확인
+ * 기록 — 스펙 §7)·decidedBy(판정 주체 — 되돌리기가 overruled를 세우고 인박스 scope=llm 목록이 LLM 판정을 고른다) — 를 **스냅숏이 아니라
+ * 갱신 문장 안의 지금 행 값**으로 잇는다(carryIdentityLlmSql과 같은 이유 — 리뷰 8): 재구축이 스냅숏을 읽은 뒤 사람이 LLM 판정을 취소하고
+ * 다시 승인했으면 스냅숏의 decidedBy "llm"·옛 prev가 되살아나면 안 된다. 행에 없던 키는 싣지 않는다(키별 case — jsonb_strip_nulls는
+ * 안쪽 null까지 걷어 기록을 바꾼다). 반환 jsonb는 새 signals 뒤에 `||`로 붙인다.
+ */
+const CARRY_DECISION_SQL: SQL = sql.join(
+  (["prev", "identityLlm", "decidedBy"] as const).map((k) =>
+    sql`(case when ${citations.signals} -> ${k}::text is not null then jsonb_build_object(${k}::text, ${citations.signals} -> ${k}::text) else '{}'::jsonb end)`),
+  sql` || `,
+);
+
 /** 2패스: 삼각형 → 티어 → upsert(사용자 판정 존중) → 스테일 정리. scopePaperId가 있으면(증분) 스테일은 그 논문이
  * 낀 쌍에만, 삼각형은 이번 쌍 ∪ 기존 행(그 논문이 안 낀 쌍)으로 — buildCitationsForPaper 머리주석의 계약.
  * startedAt = 1패스가 papers를 읽기 전 시각 — 그 뒤에 생긴 행은 스테일 후보가 아니다(아래 stale 주석). */
@@ -351,11 +364,8 @@ async function applyFound(
         const userTier = prevSig.userTier === "load" || prevSig.userTier === "nominal" ? (prevSig.userTier as "load" | "nominal") : null;
         const signals: Record<string, unknown> = { ...tierIn, matchKey: f.matchKey, needsLlm: false };
         if (userTier) signals.userTier = userTier;
-        // 판정 이력 보존 — prev(사용자 판정 직전 상태, 2026-10-04 인박스 되돌리기 — src/citations/decide.ts)도 옮겨 실어
-        // 재구축 뒤에도 판정을 되돌릴 수 있게 한다. rejected 행은 위에서 통째로 건너뛰므로 prev가 그대로 남는다.
-        // LLM 인용 확인(verify.citation — 스펙 §7)의 판정 기록(identityLlm)·판정 주체(decidedBy)도 같은 이력이라 잇는다 —
-        // 되돌리기가 decidedBy로 overruled를 세우고, 인박스 scope=llm 목록이 decidedBy로 LLM 판정을 고른다.
-        for (const k of ["llmJudged", "llmTier", "llmConfidence", "prev", "identityLlm", "decidedBy"] as const) {
+        // 판정 이력 보존(구 judge — 2026-09-24 은퇴 뒤 바뀌지 않는 이력이라 스냅숏에서).
+        for (const k of ["llmJudged", "llmTier", "llmConfidence"] as const) {
           if (prevSig[k] !== undefined) signals[k] = prevSig[k];
         }
         // 대조 재료(excerpt·matchEvidence)도 남긴다 — 판정을 되돌리면 신원 카드에 다시 서는데, 그때 "(발췌 없음)"이면 근거가 사라진다.
@@ -364,7 +374,7 @@ async function applyFound(
         if (prevSig.matchEvidence !== undefined) signals.matchEvidence = f.matchEvidence ?? prevSig.matchEvidence;
         await tx
           .update(citations)
-          .set({ tier: userTier ?? t.tier, grade: t.grade, signals, origin: f.origin })
+          .set({ tier: userTier ?? t.tier, grade: t.grade, signals: sql`${JSON.stringify(signals)}::jsonb || ${CARRY_DECISION_SQL}`, origin: f.origin })
           .where(and(eq(citations.citingId, f.citing), eq(citations.citedId, f.cited), sql`${citations.status} = 'approved'`));
         countDiff(pk, userTier ?? t.tier, t.grade);
         await writeMentions(f);

@@ -91,12 +91,9 @@ export function lookbackStartOf(kinds: readonly KindId[], now: Date): Date | nul
   return earliest;
 }
 
-/** 로컬 달력 날짜 키 YYYY-MM-DD(옛 홈 도착 격자의 dayKey와 같은 규칙 — 격자는 2026-10-02에 내려갔다). 데몬이 홈 모듈을
- *  import하지 않게 여기 한 줄로 둔다("개념당 하루 1장"의 하루 = 사용자의 달력 하루). */
-export function localDayKey(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
+/** 로컬 달력 날짜 키 YYYY-MM-DD(옛 홈 도착 격자의 dayKey와 같은 규칙 — 격자는 2026-10-02에 내려갔다). 정본은 순수 kinds.ts
+ *  (카드를 잡 밖에서 닫는 인용 판정 되돌리기도 같은 하루를 쓴다) — 수집기가 찾던 자리에서 재수출한다. */
+export { localDayKey } from "@/spotlight/kinds";
 
 /**
  * 목적지 경로 — 순수 모듈 src/lib/entity-href.ts 한 벌(app/entity-kind-ui.ts ENTITY_PAGE_HREF도 같은 것을 쓴다). 그 화면 표를

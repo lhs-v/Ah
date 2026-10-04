@@ -26,6 +26,7 @@ import {
   institutions, methodRevisions, methods, papers, tasks,
 } from "@/db/schema";
 import type { CardDraft } from "@/spotlight/types";
+import { citationVerifiedCardKey } from "@/spotlight/kinds";
 import { resolveMerged } from "@/institutions/rebuild";
 import { CITATION_LLM_DECIDED } from "@/citations/awaiting";
 import { CITATION_LLM_HREF } from "@/inbox/load-citation";
@@ -517,7 +518,7 @@ const citationVerified: Collector = {
         return t ? [{ id, title: t }] : [];
       }).sort((a, b) => cmpStr(a.title, b.title) || cmpStr(a.id, b.id));
       return {
-        key: `citation_verified:${day}`, kind: "citation_verified",
+        key: citationVerifiedCardKey(day), kind: "citation_verified", // 되돌리기(citations/decide.ts)가 같은 키로 닫는다
         subjectKind: "external", subjectId: null,
         payload: { confirmed, rejected, sampleTitle: named[0]?.title ?? null, citedPapers: paperIds.length },
         href: CITATION_LLM_HREF, anchorKey: anchorKeyOf(anchors, paperIds),

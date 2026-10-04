@@ -5,10 +5,11 @@
 import { describe, it, expect } from "vitest";
 import { and, count, eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { citations } from "@/db/schema";
-import { applyCitationVerdict, noteCitationAttempt } from "@/verify/citation/apply";
+import { citations, spotlightCards } from "@/db/schema";
+import { CITATION_NO_EXCERPT_REASON, applyCitationVerdict, noteCitationAttempt } from "@/verify/citation/apply";
 import { excerptHashOf, selectCitationTargets } from "@/verify/citation/select";
-import { undoCitationDecision, parseCitationPrev } from "@/citations/decide";
+import { decideCitationIdentity, undoCitationDecision, parseCitationPrev } from "@/citations/decide";
+import { citationVerifiedCardKey, localDayKey } from "@/spotlight/kinds";
 import { citationAwaitingUser } from "@/citations/awaiting";
 import { decision, seedPair, targetOf, type SeededPair } from "./citation-fixture";
 
@@ -122,6 +123,72 @@ describe("applyCitationVerdict", () => {
     expect(sig(r).decidedBy).toBeUndefined();
     expect((await selectCitationTargets(db, 5)).verify).toEqual([]);
     expect(await userCount(db)).toBe(1);
+  });
+
+  it("발췌 없는 pending 쌍 — same·different 답도 못 정함으로(매칭 근거만으로는 확정하지 않는다 · 사람 대기)", async () => {
+    const db = await createTestDb();
+    const a = await seedPair(db, { signals: { matchKey: "fuzzy", matchEvidence: { surname: "x", year: 2019 } } });
+    const b = await seedPair(db, { signals: { matchKey: "fuzzy", excerpt: "  " } });
+    const t = await targetOf(db, "cite-n", [a, b]);
+    const r = await applyCitationVerdict(db, t, { decisions: [decision(t, 1, "same", "성·연도 일치"), decision(t, 2, "different", "다른 해")], dropped: 0 }, NOW);
+    expect(r).toMatchObject({ outcome: "citationsChecked", same: 0, different: 0, unsure: 2, cards: 0 });
+    for (const [p, why] of [[a, "성·연도 일치"], [b, "다른 해"]] as const) {
+      const row = await read(db, p);
+      expect(row.status).toBe("pending");
+      expect(sig(row).identityLlm).toMatchObject({ verdict: "unsure", reason: `${CITATION_NO_EXCERPT_REASON} — ${why}`, attempts: 1 });
+      expect(sig(row).decidedBy).toBeUndefined();
+    }
+    expect(await userCount(db)).toBe(2);
+  });
+
+  it("발췌 가드(decideCitationIdentity expectedExcerpt) — 지금 행의 발췌가 읽은 원문과 다르면 쓰지 않는다(not_pending) · 사람 판정 경로는 가드 없음", async () => {
+    const db = await createTestDb();
+    const a = await seedPair(db, { signals: { excerpt: "새 발췌" } });
+    const extra = { identityLlm: { verdict: "same" }, decidedBy: "llm" };
+    expect(await decideCitationIdentity(db, a.citingId, a.citedId, true, extra, { expectedExcerpt: "옛 발췌" })).toBe("not_pending");
+    expect(await read(db, a)).toMatchObject({ status: "pending", decidedAt: null, signals: { excerpt: "새 발췌" } });
+    expect(await decideCitationIdentity(db, a.citingId, a.citedId, true, extra, { expectedExcerpt: "새 발췌" })).toBe("approved");
+    const b = await seedPair(db, { signals: { matchKey: "fuzzy" } }); // 발췌 없음 = 빈 문자열과 같다
+    expect(await decideCitationIdentity(db, b.citingId, b.citedId, false, extra, { expectedExcerpt: "x" })).toBe("not_pending");
+    expect(await decideCitationIdentity(db, b.citingId, b.citedId, false, extra, { expectedExcerpt: "" })).toBe("rejected");
+    const c = await seedPair(db);
+    expect(await decideCitationIdentity(db, c.citingId, c.citedId, true)).toBe("approved"); // 사람
+  });
+
+  it("noteCitationAttempt — 발췌가 선별 때와 다른 쌍은 시도를 세지 않는다(모델이 본 발췌가 아니다)", async () => {
+    const db = await createTestDb();
+    const a = await seedPair(db, { signals: { excerpt: "옛 발췌" } });
+    const b = await seedPair(db);
+    const t = await targetOf(db, "cite-x", [a, b]);
+    await db.update(citations).set({ signals: { excerpt: "새 발췌" } }).where(eq(citations.citingId, a.citingId));
+    await noteCitationAttempt(db, t, "unparsed");
+    expect(sig(await read(db, a)).identityLlm).toBeUndefined();
+    expect(sig(await read(db, b)).identityLlm).toEqual({ attempts: 1 });
+  });
+
+  it("LLM 판정을 되돌리면 그날(로컬)의 citation_verified 카드를 닫는다 — 남은 판정이 있으면 active만(숨김은 그대로) · 남은 게 없으면 숨김까지 · 사람 판정 되돌리기는 손대지 않는다", async () => {
+    const db = await createTestDb();
+    const [a, b, c] = [await seedPair(db), await seedPair(db), await seedPair(db)];
+    const t = await targetOf(db, "cite-v", [a, b, c]);
+    await applyCitationVerdict(db, t, { decisions: [decision(t, 1, "same"), decision(t, 2, "same"), decision(t, 3, "different")], dropped: 0 }, NOW);
+    const key = citationVerifiedCardKey(localDayKey((await read(db, a)).decidedAt!));
+    await db.insert(spotlightCards).values({
+      key, kind: "citation_verified", family: "library", subjectKind: "external", payload: { confirmed: 2, rejected: 1, sampleTitle: null, citedPapers: 3 },
+      href: "/inbox?stream=citation&scope=llm", occurredAt: NOW, factors: { kind: 0.5, magnitude: 1, rarity: 1, distance: 1, verify: 1.1 }, baseScore: 0.5,
+    });
+    const card = async () => (await db.select().from(spotlightCards).where(eq(spotlightCards.key, key)))[0];
+    const human = await seedPair(db);
+    await decideCitationIdentity(db, human.citingId, human.citedId, true);
+    await undoCitationDecision(db, human.citingId, human.citedId); // 사람 판정 — 카드와 무관
+    expect((await card()).status).toBe("active");
+
+    await undoCitationDecision(db, a.citingId, a.citedId); // b·c가 남았다 — active만 닫는다(다음 회차에 줄어든 수로 되살아난다)
+    expect((await card()).status).toBe("expired");
+    await db.update(spotlightCards).set({ status: "dismissed" }).where(eq(spotlightCards.key, key));
+    await undoCitationDecision(db, b.citingId, b.citedId); // c가 남았다 — 숨김은 그대로
+    expect((await card()).status).toBe("dismissed");
+    await undoCitationDecision(db, c.citingId, c.citedId); // 남은 게 없다 — 재료가 사라졌으니 숨김까지 닫는다
+    expect((await card()).status).toBe("expired");
   });
 
   it("noteCitationAttempt — 파싱 실패(unparsed)만 pending 쌍 시도 +1 · 호출 실패(failed)는 시도를 태우지 않는다 · 3회면 사람 대기", async () => {

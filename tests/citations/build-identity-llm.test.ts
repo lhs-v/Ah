@@ -101,6 +101,26 @@ describe("buildCitationsForCorpus — identityLlm 잇기", () => {
     expect(sig(await read(db)).identityLlm).toEqual(llm);
   });
 
+  it("⑤ approved 행도 지금 행에서 잇는다 — 재구축이 스냅숏을 읽은 뒤 사람이 LLM 판정을 취소하고 다시 승인하면 decidedBy 'llm'·옛 prev가 되살아나지 않는다", async () => {
+    const db = await fuzzyCorpus();
+    const identityLlm = { verdict: "same", reason: "같은 논문", at: "2026-10-04T00:00:00.000Z", excerptHash: "h", attempts: 1 };
+    expect(await decideCitationIdentity(db, A, B, true, { identityLlm, decidedBy: "llm" })).toBe("approved");
+    const llmPrevTier = (sig(await read(db)).prev as { tier: "load" | "nominal" }).tier;
+    const humanPrevTier = llmPrevTier === "load" ? "nominal" : "load"; // 사람 판정의 prev를 LLM 판정의 prev와 가려 보려고 tier를 바꿔 둔다
+    // 스냅숏(approved · decidedBy llm · LLM의 prev)을 읽은 직후: 사람이 LLM 판정을 취소(→ pending · overruled)하고 사람 판정으로 다시 승인
+    const racing = afterCitationsRead(db, async () => {
+      expect(await undoCitationDecision(db, A, B)).toBe("pending");
+      await db.update(citations).set({ tier: humanPrevTier }).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+      expect(await decideCitationIdentity(db, A, B, true)).toBe("approved");
+    });
+    await buildCitationsForCorpus(racing);
+    const r = await read(db);
+    expect(r.status).toBe("approved");
+    expect(sig(r).decidedBy).toBeUndefined(); // 스냅숏의 "llm"이 되살아나지 않는다 — 인박스 scope=llm 목록·스포트라이트에서 빠진다
+    expect(sig(r).identityLlm).toMatchObject({ verdict: "same", overruled: true });
+    expect(sig(r).prev).toEqual({ status: "pending", tier: humanPrevTier }); // 사람 판정의 prev(되돌리면 사람 판정 직전으로)
+  });
+
   it("③ LLM이 승인한 행 — 재구축이 identityLlm·decidedBy를 잇고, 그 뒤 되돌리면 overruled로 사람 대기", async () => {
     const db = await fuzzyCorpus();
     const identityLlm = { verdict: "same", reason: "같은 논문", at: "2026-10-04T00:00:00.000Z", excerptHash: "h", attempts: 1 };

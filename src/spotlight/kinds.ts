@@ -105,3 +105,16 @@ export function visitKey(kind: SubjectKind, id: string): string {
 export function paperEventCardKey(kind: "citation_surge" | "citation_milestone" | "venue_rank", paperId: string, eventId: string): string {
   return `${kind}:${paperId}:${eventId}`;
 }
+
+/** 로컬 달력 날짜 키 YYYY-MM-DD("개념당 하루 1장"·"LLM 인용 판정 하루 1장"의 하루 = 사용자의 달력 하루). 수집기(collectors/ctx.ts가 재수출)와
+ *  카드를 잡 밖에서 닫는 쪽(인용 판정 되돌리기 — src/citations/decide.ts)이 같은 하루를 써야 해서 import 0인 여기 둔다. */
+export function localDayKey(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** LLM 인용 판정 하루치 카드의 키 `citation_verified:<로컬 날짜>`(collectors/library.ts). LLM 판정을 되돌리는 쪽(src/citations/decide.ts
+ *  undoCitationDecision)이 같은 키로 그날 카드를 닫아야 해서 여기 한 벌을 둔다. */
+export function citationVerifiedCardKey(day: string): string {
+  return `citation_verified:${day}`;
+}

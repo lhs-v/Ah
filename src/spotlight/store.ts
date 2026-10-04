@@ -96,15 +96,18 @@ export async function expireMissing(db: Db, keepKeys: string[], kinds: KindId[],
  * upsert도 노출 기록도 그 행의 updated_at을 바꾸지 않는다: 되살아나면 active가 된다).
  */
 /**
- * 재료가 사라진 카드를 키로 닫는다(잡 밖 — 출처 지정 해제가 그 지정의 게재 확인 소식을 지울 때, src/ingest/venues.ts).
+ * 재료가 사라진 카드를 키로 닫는다(잡 밖 — 출처 지정 해제가 그 지정의 게재 확인 소식을 지울 때, src/ingest/venues.ts · LLM 인용 판정을
+ * 되돌릴 때 그날의 citation_verified 카드, src/citations/decide.ts).
  * 다음 잡 회차(expireMissing)를 기다리면 사실이 아닌 카드가 그때까지(최대 하루) 남는다. active·dismissed 둘 다 닫는다 —
  * 재료가 없어진 키는 다시 나오지 않으므로 불변식 ③(되살림)이 걸리지 않고, 숨김을 남겨 두면 기록 초기화가 거짓 소식을 되살린다.
  * 반환 = 닫은 행 수. 트랜잭션 안에서 부를 수 있게 Db를 받는다(호출부가 tx를 넘긴다).
+ * `opts.activeOnly` — 재료가 **줄었을 뿐** 같은 키가 다음 회차에 다시 나오는 경우(인용 판정 되돌리기가 그날 카드를 닫을 때 — 남은 판정이
+ * 있다): active만 닫는다. 숨긴 카드까지 닫으면 다음 회차의 되살림(③)이 숨김을 풀어 버린다(②).
  */
-export async function expireByKeys(db: Db, keys: string[], now: Date): Promise<number> {
+export async function expireByKeys(db: Db, keys: string[], now: Date, opts: { activeOnly?: boolean } = {}): Promise<number> {
   if (keys.length === 0) return 0;
   const rows = await db.update(spotlightCards).set({ status: "expired", updatedAt: now })
-    .where(and(inArray(spotlightCards.key, keys), inArray(spotlightCards.status, ["active", "dismissed"])))
+    .where(and(inArray(spotlightCards.key, keys), inArray(spotlightCards.status, opts.activeOnly ? ["active"] : ["active", "dismissed"])))
     .returning({ id: spotlightCards.id });
   return rows.length;
 }
