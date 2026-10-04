@@ -22,11 +22,11 @@
 // 9주가 걸렸고 그 사이 새 개념이 계속 생겼다. 고정 "회차당 1장"을 대상 수에서 계산한다(`freshBatchesFor` —
 // src/jobs/coverage.ts roundSizeFor와 같은 생각: 고정 숫자 대신 대상 ÷ 목표). 한 장의 크기 30은 프롬프트 크기 제약이라 그대로다.
 //
-// ── 규모와 무관하게 4주에 한 바퀴(2026-10-05 사용자 결정) ──
+// ── 규모와 무관하게 5회차(5주)에 한 바퀴(2026-10-05 사용자 결정) ──
 // 10-04의 식은 장 수를 회차 호출 상한 6으로 잘라, 백로그가 커질수록 소진 회차 수가 늘었다(269종 4회차, 1,000종이면 더). 상한을 풀고
-// "남은 것의 1/4"만 실으면 이번엔 등비수열이라 끝나지 않는다(1,000종 9회차). 그래서 몫을 **개념의 나이**에서 계산한다: 개념마다
-// "기한(생성 + 28일)까지 남은 회차 수" r(4→1)을 구해 1/r씩 싣는다 — 한꺼번에 생긴 백로그는 1/4 · 남은 것의 1/3 · 1/2 · 전부로 정확히
-// 네 회차에 끝나고, 기억할 상태가 없다(`methods.created_at`만 본다 — 회차가 밀리거나 주기가 바뀌어도 기한은 그대로다).
+// "남은 것의 1/N"만 실으면 이번엔 등비수열이라 끝나지 않는다. 그래서 몫을 **개념의 나이**에서 계산한다: 개념마다
+// "기한(생성 + 35일)까지 남은 회차 수" r(5→1)을 구해 1/r씩 싣는다 — 한꺼번에 생긴 백로그는 1/5 · 남은 것의 1/4 · 1/3 · 1/2 · 전부로
+// 정확히 다섯 회차에 끝나고, 기억할 상태가 없다(`methods.created_at`만 본다 — 회차가 밀리거나 주기가 바뀌어도 기한은 그대로다).
 import { cmpStr } from "@/lib/cmp";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { curatePairVerdicts, methodEmbeddings, methods, paperMethods, papers } from "@/db/schema";
@@ -40,19 +40,19 @@ export const CURATE_PAIR_MIN_SIM = 0.86;
 export const CURATE_BATCH_MAX = 30;
 /**
  * 새 개념이 생긴 뒤 처음 카드에 실리기까지의 **목표 최대 나이**(일)와 그 안에 나눠 싣는 회차 수 — 사용자 결정(10-05) "규모에 상관없이
- * 약 4주(= 4회차, 주기 7일)에 한 바퀴". 한 걸음(28 ÷ 4 = 7일)이 curate 잡의 기본 주기와 같다. 주기를 바꿔도 기한(28일)은 그대로다 —
+ * 약 5회차(주기 7일이면 5주)에 한 바퀴". 한 걸음(35 ÷ 5 = 7일)이 curate 잡의 기본 주기와 같다. 주기를 바꿔도 기한(35일)은 그대로다 —
  * 주기가 길면 회차당 몫이 커지고(남은 회차 수가 빨리 준다), 짧으면 같은 몫을 더 자주 실어 일찍 끝난다.
  */
-export const CURATE_FRESH_TARGET_DAYS = 28;
-export const CURATE_FRESH_TARGET_ROUNDS = 4;
+export const CURATE_FRESH_TARGET_DAYS = 35;
+export const CURATE_FRESH_TARGET_ROUNDS = 5;
 /**
- * 이 장 수 이하의 백로그는 나누지 않고 그 회차에 전부 싣는다 — 평소 한 주에 생기는 새 개념 수십 종을 네 주에 걸쳐 볼 이유가 없다
+ * 이 장 수 이하의 백로그는 나누지 않고 그 회차에 전부 싣는다 — 평소 한 주에 생기는 새 개념 수십 종을 다섯 주에 걸쳐 볼 이유가 없다
  * (나눠 봐야 회차마다 한 장이라 호출 수는 같고 기다림만 는다).
  */
 export const CURATE_FRESH_ALL_AT_ONCE_BATCHES = 2;
 /**
  * 회차당 fresh 장 수의 **안전판**(배선 고장 방어 — 평소에는 닿지 않는다). 40장 = 1,200종을 한 회차에 싣는다는 것은 한꺼번에 생긴 백로그가
- * 4,800종이거나(서재 전체 개념의 여러 배) `curated_at` 도장이 안 찍히고 있다는 뜻이다. 닿으면 그 회차는 40장만 싣고 로그 한 줄을 남긴다
+ * 6,000종이거나(서재 전체 개념의 여러 배) `curated_at` 도장이 안 찍히고 있다는 뜻이다. 닿으면 그 회차는 40장만 싣고 로그 한 줄을 남긴다
  * (runCurate — 나머지는 요약의 "안 본 개념 남음"으로 보인다). 장 한 장이 후보 30장짜리 LLM 호출 하나라 회차 길이가 장 수에 비례한다.
  */
 export const CURATE_FRESH_MAX_BATCHES = 40;
@@ -60,9 +60,9 @@ export const CURATE_FRESH_MAX_BATCHES = 40;
 const DAY_MS = 86_400_000;
 
 /**
- * 이번 회차의 fresh 묶음 수(머리주석 "규모와 무관하게 4주에 한 바퀴"). 입력은 fresh 개념들의 생성 시각(순서 무관)과 지금.
+ * 이번 회차의 fresh 묶음 수(머리주석 "규모와 무관하게 5회차에 한 바퀴"). 입력은 fresh 개념들의 생성 시각(순서 무관)과 지금.
  *   · 백로그가 `CURATE_FRESH_ALL_AT_ONCE_BATCHES`장 이하면 전부.
- *   · 그보다 크면 개념마다 기한까지 남은 회차 수 r = ⌈(28일 − 나이) ÷ 7일⌉(1~4)을 구해 몫 Σ 1/r 을 장 단위로 올림한다
+ *   · 그보다 크면 개념마다 기한까지 남은 회차 수 r = ⌈(35일 − 나이) ÷ 7일⌉(1~5)을 구해 몫 Σ 1/r 을 장 단위로 올림한다
  *     (기한이 지난 개념은 r = 1 — 전부 싣는다. 싣는 순서가 오래된 것부터라 r = 1인 개념은 반드시 이 회차에 든다).
  *   · 안전판 `CURATE_FRESH_MAX_BATCHES`에 닿으면 `capped`.
  * fresh가 없으면 0장.
@@ -78,7 +78,7 @@ export function freshBatchesFor(createdAts: readonly Date[], now: Date): { batch
       const leftMs = CURATE_FRESH_TARGET_DAYS * DAY_MS - (now.getTime() - at.getTime());
       share += 1 / Math.min(CURATE_FRESH_TARGET_ROUNDS, Math.max(1, Math.ceil(leftMs / stepMs)));
     }
-    // 부동소수 합의 꼬리(예: 0.25 × 120 = 30.000000000000004)가 장을 하나 더 만들지 않게 반올림 뒤 올림한다.
+    // 부동소수 합의 꼬리(1/3·1/5의 합이 정수 장 경계를 살짝 넘는 경우)가 장을 하나 더 만들지 않게 반올림 뒤 올림한다.
     wanted = Math.min(all, Math.max(1, Math.ceil(Math.round(share * 1e6) / 1e6 / CURATE_BATCH_MAX)));
   }
   return wanted > CURATE_FRESH_MAX_BATCHES

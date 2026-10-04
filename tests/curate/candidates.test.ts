@@ -338,9 +338,9 @@ describe("collectCandidates — 묶음별 상한·회차 내 배제", () => {
 });
 
 /**
- * 규모와 무관하게 4주에 한 바퀴(10-05) — fresh 묶음 수는 백로그와 **개념의 나이**에서 계산한다: 개념마다 기한(생성 + 28일)까지 남은
- * 회차 수 r(4→1)의 1/r씩 싣는다. 종전(10-04) 식은 회차 호출 상한 6에 잘려 백로그가 클수록 회차 수가 늘었고, 상한 없이 "남은 것의 1/4"만
- * 실으면 등비수열이라 끝나지 않는다.
+ * 규모와 무관하게 5회차(5주)에 한 바퀴(10-05) — fresh 묶음 수는 백로그와 **개념의 나이**에서 계산한다: 개념마다 기한(생성 + 35일)까지
+ * 남은 회차 수 r(5→1)의 1/r씩 싣는다. 종전(10-04) 식은 회차 호출 상한 6에 잘려 백로그가 클수록 회차 수가 늘었고, 상한 없이 "남은 것의
+ * 1/5"만 실으면 등비수열이라 끝나지 않는다.
  */
 describe("fresh 묶음 수 — 백로그와 나이에서 계산한다", () => {
   const DAY = 86_400_000;
@@ -363,9 +363,9 @@ describe("fresh 묶음 수 — 백로그와 나이에서 계산한다", () => {
     return loaded;
   }
 
-  it("상수: 목표 28일 · 4회차 · 안전판 40장", () => {
-    expect(CURATE_FRESH_TARGET_DAYS).toBe(28);
-    expect(CURATE_FRESH_TARGET_ROUNDS).toBe(4);
+  it("상수: 목표 35일 · 5회차 · 안전판 40장", () => {
+    expect(CURATE_FRESH_TARGET_DAYS).toBe(35);
+    expect(CURATE_FRESH_TARGET_ROUNDS).toBe(5);
     expect(CURATE_FRESH_MAX_BATCHES).toBe(40);
   });
 
@@ -377,34 +377,35 @@ describe("fresh 묶음 수 — 백로그와 나이에서 계산한다", () => {
     expect(freshBatchesFor(born(60, T0), T0).batches).toBe(2);
   });
 
-  it("방금 생긴 큰 백로그는 1/4을 장 단위로 올려 싣고, 나이가 들수록 몫이 커져 기한(28일)이 지난 개념은 전부 싣는다", () => {
-    expect(freshBatchesFor(born(120, T0), T0).batches).toBe(1);          // 120 ÷ 4 = 30 → 1장
-    expect(freshBatchesFor(born(121, T0), T0).batches).toBe(2);          // 30.25 → 2장
-    expect(freshBatchesFor(born(120, T0), at(8)).batches).toBe(2);       // 남은 회차 3 → 40종 → 2장
-    expect(freshBatchesFor(born(120, T0), at(15)).batches).toBe(2);      // 남은 회차 2 → 60종 → 2장
-    expect(freshBatchesFor(born(120, T0), at(22)).batches).toBe(4);      // 남은 회차 1 → 전부
-    expect(freshBatchesFor(born(120, T0), at(60)).batches).toBe(4);      // 기한이 지났다 → 전부
-    // 섞인 나이: 기한 지난 90종(전부) + 방금 생긴 120종(1/4 = 30) = 120종 → 4장
-    expect(freshBatchesFor([...born(90, at(-40)), ...born(120, T0)], T0).batches).toBe(4);
+  it("방금 생긴 큰 백로그는 1/5을 장 단위로 올려 싣고, 나이가 들수록 몫이 커져 기한(35일)이 지난 개념은 전부 싣는다", () => {
+    expect(freshBatchesFor(born(150, T0), T0).batches).toBe(1);          // 150 ÷ 5 = 30 → 1장
+    expect(freshBatchesFor(born(151, T0), T0).batches).toBe(2);          // 30.2 → 2장
+    expect(freshBatchesFor(born(150, T0), at(8)).batches).toBe(2);       // 남은 회차 4 → 37.5종 → 2장
+    expect(freshBatchesFor(born(150, T0), at(15)).batches).toBe(2);      // 남은 회차 3 → 50종 → 2장
+    expect(freshBatchesFor(born(150, T0), at(22)).batches).toBe(3);      // 남은 회차 2 → 75종 → 3장
+    expect(freshBatchesFor(born(150, T0), at(29)).batches).toBe(5);      // 남은 회차 1 → 전부
+    expect(freshBatchesFor(born(150, T0), at(60)).batches).toBe(5);      // 기한이 지났다 → 전부
+    // 섞인 나이: 기한 지난 90종(전부) + 방금 생긴 150종(1/5 = 30) = 120종 → 4장
+    expect(freshBatchesFor([...born(90, at(-40)), ...born(150, T0)], T0).batches).toBe(4);
   });
 
-  it("한꺼번에 생긴 백로그는 규모와 무관하게 네 회차에 끝난다 — 269종 · 1,000종 · 3,000종의 회차별 실은 수", () => {
-    expect(simulate(269)).toEqual([90, 60, 60, 59]);
-    expect(simulate(1000)).toEqual([270, 270, 240, 220]);
-    expect(simulate(3000)).toEqual([750, 750, 750, 750]);
+  it("한꺼번에 생긴 백로그는 규모와 무관하게 다섯 회차에 끝난다 — 269종 · 1,000종 · 3,000종의 회차별 실은 수", () => {
+    expect(simulate(269)).toEqual([60, 60, 60, 60, 29]);
+    expect(simulate(1000)).toEqual([210, 210, 210, 210, 160]);
+    expect(simulate(3000)).toEqual([600, 600, 600, 600, 600]);
     expect(simulate(100)).toEqual([30, 30, 40]); // 작은 백로그는 남은 것이 두 장 이하가 되는 회차에 일찍 끝난다
   });
 
-  it("새 개념이 매주 들어와도 처음 백로그는 네 회차 안에 다 실린다(오래된 것부터) — 회차당 몫이 유입을 따라 는다", () => {
+  it("새 개념이 매주 들어와도 처음 백로그는 다섯 회차 안에 다 실린다(오래된 것부터) — 회차당 몫이 유입을 따라 는다", () => {
     const loaded = simulate(1000, { 1: 100, 2: 100, 3: 100 });
-    expect(loaded.slice(0, 4).reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(1000);
-    expect(loaded.length).toBeLessThanOrEqual(7); // 마지막 유입(3회차)도 그 뒤 네 회차 안에 끝난다
+    expect(loaded.slice(0, 5).reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(1000);
+    expect(loaded.length).toBeLessThanOrEqual(8); // 마지막 유입(3회차)도 그 뒤 다섯 회차 안에 끝난다
   });
 
   it("안전판 — 한 회차 40장을 넘는 몫은 40장으로 자르고 capped를 싣는다", () => {
     expect(freshBatchesFor(born(1200, at(-40)), T0)).toEqual({ batches: 40, capped: false });
     expect(freshBatchesFor(born(1201, at(-40)), T0)).toEqual({ batches: 40, capped: true });
-    expect(freshBatchesFor(born(4801, T0), T0)).toEqual({ batches: 40, capped: true });
+    expect(freshBatchesFor(born(6001, T0), T0)).toEqual({ batches: 40, capped: true });
   });
 
   it("collectCandidates — 큰 백로그는 여러 장 분량을 오래된 순으로 돌려주고, 장 수는 pairs·single 묶음과 무관하다", async () => {
@@ -415,14 +416,14 @@ describe("fresh 묶음 수 — 백로그와 나이에서 계산한다", () => {
     }
     await seedConcept(db, { slug: "one-shown", createdAt: OLD, curatedAt: MID, links: 1 });
     expect(await countFreshBacklog(db)).toBe(130);
-    // 생긴 지 하루: 130 ÷ 4 = 32.5종 → 2장.
+    // 생긴 지 하루: 130 ÷ 5 = 26종 → 1장.
     const young = await collectCandidates(db, MODEL, { now });
-    expect(young.fresh).toHaveLength(2 * CURATE_BATCH_MAX);
-    expect([young.fresh[0].slug, young.fresh.at(-1)!.slug]).toEqual(["fresh-001", "fresh-060"]);
+    expect(young.fresh).toHaveLength(CURATE_BATCH_MAX);
+    expect([young.fresh[0].slug, young.fresh.at(-1)!.slug]).toEqual(["fresh-001", "fresh-030"]);
     expect(young.single.map((x) => x.slug)).toEqual(["one-shown"]);
     expect(young.freshCapped).toBeUndefined();
-    // 기한(28일)이 지났다: 전부.
-    const overdue = await collectCandidates(db, MODEL, { now: new Date(OLD.getTime() + 30 * DAY) });
+    // 기한(35일)이 지났다: 전부.
+    const overdue = await collectCandidates(db, MODEL, { now: new Date(OLD.getTime() + 40 * DAY) });
     expect(overdue.fresh).toHaveLength(130);
   });
 
