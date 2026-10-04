@@ -9,8 +9,8 @@
  * 보던 카드가 다른 카드로 바뀌지 않는다(읽지 않은 카드에 숫자 키가 적용되지 않게). 그 id가 사라졌을 때만(다른 곳에서 판정)
  * 같은 자리의 카드로 잇는다. 결정 실패·되돌리기로 카드가 덱에 돌아와도 사용자가 이미 다른 카드를 보고 있으면 커서는 그대로다.
  * 건너뛰기·숨김은 이번 방문 동안만 산다(무대 상태 — 저장하지 않는다, 스펙 H9 "미루기 없음").
- * 숨김은 결정이 성공한 뒤의 **첫 재조회**까지만 산다 — 그 재조회에도 서버 목록에 남은 카드(예: 다시 시도 → 처리 중인 복구 카드)는
- * 숨김에서 풀려 덱에 다시 선다(레일 수에는 있는데 카드로는 안 보이는 일이 없게).
+ * 결정한 카드는 방문 동안 숨김에 남는다 — 재조회에 서버 목록에 남아 있어도 다시 서지 않는다(결정 전에 출발한 재조회가 결정 뒤에
+ * 도착하면 방금 처리한 카드가 다시 서서 두 번째 판정이 나갈 수 있다). 덱에 돌아오는 길은 결정 실패와 되돌리기뿐이다.
  */
 import { hasCommandModifier, keyBelongsToTarget, type KeyTargetLike } from "@/app/journey/journey-keys";
 import { STREAM_KEYS, type StreamKey } from "@/inbox/streams";
@@ -102,20 +102,16 @@ export function removeId(m: StreamIds, s: StreamKey, id: string): StreamIds {
 }
 
 // ── 무대 상태와 전이(흐름별) ──────────────────────────────────────────────────────────────
-/** 성공한 결정이 재조회를 기다리는 카드 — gen = 성공 시점의 서버 목록 세대(그보다 새 목록이 오면 그것이 결정 뒤의 재조회다). */
-export type Settled = { id: string; gen: number };
-
-/** 무대 상태 — 흐름별 숨김·건너뜀·커서·재조회 대기·오류 한 줄(결정 오류는 그 흐름에서만 보인다) + 되돌리기 오류(흐름 무관 —
+/** 무대 상태 — 흐름별 숨김·건너뜀·커서·오류 한 줄(결정 오류는 그 흐름에서만 보인다) + 되돌리기 오류(흐름 무관 —
  *  최근 결정 줄의 그 결정 아래에 선다). */
 export type StageState = {
   hidden: StreamIds;
   skipped: StreamIds;
   cursors: Partial<Record<StreamKey, StageCursor>>;
-  settled: Partial<Record<StreamKey, Settled[]>>;
   errors: Partial<Record<StreamKey, string>>;
   undoError: { seq: number; message: string } | null;
 };
-export const EMPTY_STAGE: StageState = { hidden: {}, skipped: {}, cursors: {}, settled: {}, errors: {}, undoError: null };
+export const EMPTY_STAGE: StageState = { hidden: {}, skipped: {}, cursors: {}, errors: {}, undoError: null };
 
 const withCursor = (s: StageState, k: StreamKey, c: StageCursor) => ({ ...s.cursors, [k]: c });
 const withError = (s: StageState, k: StreamKey, e: string | null) => {
@@ -144,32 +140,13 @@ export function decideFail(s: StageState, k: StreamKey, f: { at: Cur; landed: St
   }
   return { ...s, hidden, errors: withError(s, k, `저장 실패: ${f.label} — 덱에 되돌렸습니다(${f.msg})`) };
 }
-/** 결정 성공 — 그 카드는 결정 뒤의 첫 재조회(gen보다 새 서버 목록)까지 숨긴 채 기다린다(serverArrived). */
-export function decideSettled(s: StageState, k: StreamKey, id: string, gen: number): StageState {
-  return { ...s, settled: { ...s.settled, [k]: [...(s.settled[k] ?? []).filter((x) => x.id !== id), { id, gen }] } };
-}
 /**
- * 서버 목록 도착(세대 gen) — 그보다 앞서 성공한 결정의 카드가 **여전히 목록에 있으면** 숨김에서 푼다(결정 뒤에도 서버가 계속
- * 싣는 카드 — 예: 다시 시도 뒤 처리 중인 복구 카드. 레일 수에는 있는데 카드로는 안 보이면 안 된다). 목록에서 빠졌으면 숨김은
- * 무해하게 남는다(visibleOrder가 서버에 없는 id를 무시). 결정 진행 중인 카드(settled 아님)는 건드리지 않는다.
- */
-export function serverArrived(s: StageState, k: StreamKey, serverIds: readonly string[], gen: number): StageState {
-  const pend = s.settled[k] ?? [];
-  const due = pend.filter((x) => x.gen < gen);
-  if (due.length === 0) return s;
-  const live = new Set(serverIds);
-  let hidden = s.hidden;
-  for (const x of due) if (live.has(x.id)) hidden = removeId(hidden, k, x.id);
-  return { ...s, hidden, settled: { ...s.settled, [k]: pend.filter((x) => x.gen >= gen) } };
-}
-/**
- * 되돌리기 성공 — 그 카드를 숨김·건너뜀·재조회 대기에서 풀어 덱에 돌려놓는다(자리는 서버 순서). 지금 보고 있는 카드는 바꾸지
+ * 되돌리기 성공 — 그 카드를 숨김·건너뜀에서 풀어 덱에 돌려놓는다(자리는 서버 순서). 지금 보고 있는 카드는 바꾸지
  * 않는다(커서 그대로 — 최근 결정 줄이 "덱으로 돌아옴"이라 적는다). 그 결정의 되돌리기 오류는 지운다.
  */
 export function undoDone(s: StageState, k: StreamKey, id: string, seq: number): StageState {
   return {
     ...s, hidden: removeId(s.hidden, k, id), skipped: removeId(s.skipped, k, id),
-    settled: { ...s.settled, [k]: (s.settled[k] ?? []).filter((x) => x.id !== id) },
     undoError: s.undoError?.seq === seq ? null : s.undoError,
   };
 }

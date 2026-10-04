@@ -7,13 +7,13 @@
  * 카드가 없던 흐름의 임시 안내 handoff — 는 태스크 4·6에서 지웠다.)
  *
  * 상태(StageState — 흐름별 맵, 흐름을 오가도 이번 방문 동안 남는다): 숨김(결정 중·결정됨) · 건너뜀(제 구간의 끝으로) ·
- * 커서(카드 id 고정) · 재조회 대기(성공한 결정) · 오류 한 줄(그 흐름에서만 보인다) · 되돌리기 오류(최근 결정 줄 아래 — 흐름 무관).
- * 최근 결정은 흐름 공용. 전이는 전부 inbox-stage-logic의 순수 함수(decideStart·decideFail·decideSettled·serverArrived·
- * undoDone·undoFail·skipCurrent·stepPrev). local 행동 등록표(계약 registerLocal)는 카드 id별 ref.
+ * 커서(카드 id 고정) · 오류 한 줄(그 흐름에서만 보인다) · 되돌리기 오류(최근 결정 줄 아래 — 흐름 무관).
+ * 최근 결정은 흐름 공용. 전이는 전부 inbox-stage-logic의 순수 함수(decideStart·decideFail·undoDone·undoFail·skipCurrent·
+ * stepPrev). local 행동 등록표(계약 registerLocal)는 카드 id별 ref.
  * 서버 목록(items)은 결정·되돌리기 뒤(성공·실패 모두) router.refresh()로 다시 온다 — 숨김이 재조회 전후의 차이를 덮는다.
- * 목록이 올 때마다 세대(gen)를 하나 올리고, 그보다 앞서 성공한 결정의 카드가 새 목록에도 있으면 숨김에서 푼다(serverArrived).
- * 한계: 결정 전에 띄운 다른 재조회가 결정 뒤에 도착하면 그 카드가 한 번 다시 섰다가 다음 재조회에 사라질 수 있다(커서는 id 고정이라
- * 보던 카드는 바뀌지 않는다).
+ * 결정한 카드는 방문 동안 숨김에 남는다: 재조회(결정 전에 출발해 결정 뒤에 도착한 것 포함)에 그 카드가 남아 있어도 다시 세우지
+ * 않는다 — 방금 처리한 카드가 다시 서면 두 번째 판정이 나간다. 결정 뒤에도 서버가 계속 싣는 카드는 레일 수에는 들고 이번
+ * 방문에는 카드로 보이지 않는다(다시 들어오면 선다). 덱에 돌아오는 길은 결정 실패와 되돌리기뿐이다.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
@@ -21,8 +21,8 @@ import { STREAM_META, type StreamKey } from "@/inbox/streams";
 import { FS, FS_BADGE, GAP, CHIP_MIN_H } from "@/app/home/home-scale";
 import type { RegisterLocal, StageResult, StreamCard, UndoResult } from "./stage-contract";
 import {
-  EMPTY_STAGE, START_CURSOR, allowsAct, cursorAfterHide, decideFail, decideSettled, decideStart, lastUndoable, markUndone,
-  neighborStream, pushRecent, registerLocalIn, resolveCursor, runLocal, serverArrived, skipCurrent, stageActions, stageKeyAction,
+  EMPTY_STAGE, START_CURSOR, allowsAct, cursorAfterHide, decideFail, decideStart, lastUndoable, markUndone,
+  neighborStream, pushRecent, registerLocalIn, resolveCursor, runLocal, skipCurrent, stageActions, stageKeyAction,
   stagePosition, stepPrev, undoDone, undoFail, visibleOrder,
   type LocalRegistry, type ShownAction, type StageKeyAction, type StageState,
 } from "./inbox-stage-logic";
@@ -74,16 +74,6 @@ export default function InboxStage({ stream, from, items, above, below }: {
   // local 행동 등록표(계약 registerLocal) — 카드 id별. 렌더와 무관한 배선이라 ref.
   const locals = useRef<LocalRegistry>(new Map());
 
-  // 서버 목록 세대 — 목록(items)이 올 때마다 하나 올린다. 성공한 결정은 그때의 세대를 적어 두고, 더 새 목록이 오면
-  // 그것이 결정 뒤의 재조회다(serverArrived — 여전히 목록에 있는 카드는 숨김에서 푼다).
-  const gen = useRef(0);
-  useEffect(() => {
-    gen.current += 1;
-    const g = gen.current;
-    const ids = items.map((it) => card.idOf(it));
-    setSt((x) => serverArrived(x, stream, ids, g));
-  }, [items, stream, card]);
-
   const byId = new Map(items.map((it) => [card.idOf(it), it] as const));
   const isOptional = (id: string) => {
     const it = byId.get(id);
@@ -103,7 +93,7 @@ export default function InboxStage({ stream, from, items, above, below }: {
 
   // 결정 보고(낙관): 카드를 즉시 숨기고 그 자리에 서는 카드로(id 고정). 실패하면 덱에 되돌리고 오류 한 줄(사용자가 이미
   // 넘어갔으면 커서는 그대로 — decideFail). 성공·실패 모두 서버 목록을 다시 읽는다 — 실패가 "이미 다른 곳에서 판정됨"(404)이면
-  // 재조회가 그 카드를 걷어 낸다. 성공한 카드는 재조회까지 숨긴 채 기다린다(decideSettled → serverArrived).
+  // 재조회가 그 카드를 걷어 낸다. 성공한 카드는 방문 동안 숨김에 남는다(재조회에 남아 있어도 다시 서지 않는다).
   const settle = (pending: Promise<StageResult>) => {
     if (!cur || item === undefined) return;
     const at = cur;
@@ -120,7 +110,6 @@ export default function InboxStage({ stream, from, items, above, below }: {
         if (!r.ok) return fail(r.error);
         seq.current += 1;
         setRecent((xs) => pushRecent(xs, { seq: seq.current, stream: s, id: at.id, summary: r.summary, undo: r.undo }));
-        setSt((x) => decideSettled(x, s, at.id, gen.current));
         router.refresh();
       },
       (e: unknown) => fail(e instanceof Error ? e.message : String(e)),

@@ -8,8 +8,8 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   ACTION_MAX, EMPTY_STAGE, RECENT_MAX, START_CURSOR, addId, allowsAct, cursorAfterHide, cursorAfterSkip, cursorStep, decideFail,
-  decideSettled, decideStart, lastUndoable, markUndone, neighborStream, pushRecent, registerLocalIn, removeId, resolveCursor, runLocal,
-  serverArrived, skipCurrent, skipToBack, stageActions, stageKeyAction, stagePosition, stepPrev, undoDone, undoFail, visibleOrder,
+  decideStart, lastUndoable, markUndone, neighborStream, pushRecent, registerLocalIn, removeId, resolveCursor, runLocal,
+  skipCurrent, skipToBack, stageActions, stageKeyAction, stagePosition, stepPrev, undoDone, undoFail, visibleOrder,
   type LocalRegistry, type StageState,
 } from "@/app/inbox/inbox-stage-logic";
 import { exitTarget } from "@/app/inbox/stage-parts";
@@ -89,6 +89,8 @@ describe("상태 전이 — 낙관 숨김 → 성공/실패 → 되돌린 카드
   const cur = { id: "a", index: 0 };
   const view = (s: StageState, server = order) =>
     resolveCursor(visibleOrder(server, s.skipped.citation ?? [], s.hidden.citation ?? []), s.cursors.citation ?? START_CURSOR);
+  const view0 = (s: StageState, server: string[]) =>
+    resolveCursor(visibleOrder(server, s.skipped.repair ?? [], s.hidden.repair ?? []), s.cursors.repair ?? START_CURSOR);
 
   it("결정 즉시: 카드를 숨기고 다음 카드(id 고정), 그 흐름의 오류는 지운다", () => {
     const s0: StageState = { ...EMPTY_STAGE, errors: { citation: "옛 오류", venue: "출처 오류" } };
@@ -141,21 +143,14 @@ describe("상태 전이 — 낙관 숨김 → 성공/실패 → 되돌린 카드
     expect(undoDone(s, "venue", "p", 7).undoError).toBeNull();
     expect(undoDone(s, "venue", "p", 8).undoError).toEqual(s.undoError); // 다른 결정의 성공은 그 오류를 지우지 않는다
   });
-  it("서버 재조회분에 여전히 있는 카드는 감춤에서 푼다(결정 성공 뒤의 재조회만 — 옛 journey-view 핀)", () => {
-    let s = decideStart(EMPTY_STAGE, "repair", ["r1", "r2"], { id: "r1", index: 0 });
-    // 결정 진행 중에는 새 목록이 와도 숨긴 채(진행 중·실패 복귀 로직은 그대로)
-    expect(serverArrived(s, "repair", ["r1", "r2"], 2).hidden.repair).toEqual(["r1"]);
-    s = decideSettled(s, "repair", "r1", 2); // 세대 2에서 성공
-    // 성공 시점의 목록(세대 2)으로는 풀지 않는다 — 그보다 새 목록이 결정 뒤의 재조회다
-    expect(serverArrived(s, "repair", ["r1", "r2"], 2).hidden.repair).toEqual(["r1"]);
-    const after = serverArrived(s, "repair", ["r1", "r2"], 3); // 재조회에도 r1이 있다(예: 다시 시도 → 처리 중)
-    expect(after.hidden.repair).toEqual([]);
-    expect(after.settled.repair).toEqual([]);
-    expect(resolveCursor(visibleOrder(["r1", "r2"], [], after.hidden.repair ?? []), after.cursors.repair ?? START_CURSOR))
-      .toEqual({ id: "r2", index: 1 }); // 보던 카드는 그대로, r1은 덱에 다시 선다
-    const gone = serverArrived(s, "repair", ["r2"], 3); // 재조회에서 빠졌으면 숨김은 무해하게 남는다
-    expect(gone.hidden.repair).toEqual(["r1"]);
-    expect(gone.settled.repair).toEqual([]);
+  it("결정한 카드는 재조회에 남아 있어도 다시 서지 않는다(결정 전에 출발한 재조회가 늦게 와도 — 두 번째 판정 방지)", () => {
+    const s = decideStart(EMPTY_STAGE, "repair", ["r1", "r2"], { id: "r1", index: 0 });
+    // 서버 목록이 여전히 r1을 실어도 숨김은 방문 동안 남는다 — 마지막 카드였어도 지금 카드가 되지 않는다
+    expect(view0(s, ["r1", "r2"])).toEqual({ id: "r2", index: 0 });
+    expect(view0(s, ["r1"])).toBeNull();
+    expect(s.hidden.repair).toEqual(["r1"]);
+    // 덱에 돌아오는 길은 되돌리기(와 결정 실패)뿐
+    expect(view0(undoDone(s, "repair", "r1", 1), ["r1", "r2"])).toEqual({ id: "r2", index: 1 });
   });
   it("건너뛰기·이전", () => {
     const s = skipCurrent(EMPTY_STAGE, "citation", order, cur);
