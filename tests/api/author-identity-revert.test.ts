@@ -11,7 +11,7 @@ import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { authors, authorIdentityRevisions, type IdentitySnapshot } from "@/db/schema";
-import { NEWER_ROW_FIRST, revertIdentityRevision } from "@/app/api/authors/[id]/identity-revert/logic";
+import { HUMAN_AFTER, NEWER_ROW_FIRST, revertIdentityRevision } from "@/app/api/authors/[id]/identity-revert/logic";
 
 const NIL = "00000000-0000-0000-0000-000000000000";
 const at = (day: number) => new Date(`2026-09-${String(day).padStart(2, "0")}T00:00:00Z`);
@@ -115,6 +115,27 @@ describe("revertIdentityRevision — 검증", () => {
     // 최신 행(correct)부터는 통과하고, 그 뒤엔 verify 행도 열린다(스택).
     expect((await revertIdentityRevision(db, a.id, correctRow.id)).ok).toBe(true);
     expect((await revertIdentityRevision(db, a.id, verifyRow.id)).ok).toBe(true);
+  });
+
+  it("사람 확정(확인·지정) 뒤의 llm 행은 409 — 사람이 확정한 정체성을 옛 before로 덮지 않는다(무쓰기)", async () => {
+    for (const human of [{ action: "verify" as const }, { action: "correct" as const }]) {
+      const db = await createTestDb();
+      const a = await seedNormalized(db);
+      const llmRow = await rev(db, a.id, { action: "verify", before: snap({ s2AuthorId: "1701686", name: "I. Sutskever" }), at: at(3) });
+      await rev(db, a.id, { action: human.action, actor: "user", before: snap({ name: "x" }), at: at(4) });
+      expect(await revertIdentityRevision(db, a.id, llmRow.id)).toEqual({ ok: false, status: 409, error: HUMAN_AFTER });
+      expect((await authorRow(db, a.id)).name).toBe("Ilya Sutskever");
+      expect((await revRow(db, llmRow.id)).revertedById).toBeNull();
+    }
+  });
+
+  it("사람 되돌리기 행(revert)은 사람 확정이 아니다 — 그 앞의 llm 행은 스택대로 열린다", async () => {
+    const db = await createTestDb();
+    const a = await seedNormalized(db);
+    const older = await rev(db, a.id, { action: "verify", before: snap({ s2AuthorId: "1701686", name: "I. Sutskever" }), at: at(3) });
+    const newer = await rev(db, a.id, { action: "profile_set", before: snap({ s2AuthorId: "1701686", name: "Ilya Sutskever" }), at: at(4) });
+    expect((await revertIdentityRevision(db, a.id, newer.id)).ok).toBe(true);
+    expect((await revertIdentityRevision(db, a.id, older.id)).ok).toBe(true);
   });
 
   it("before 스냅샷이 없는 행은 400 — 복원할 것이 없다", async () => {

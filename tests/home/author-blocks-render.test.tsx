@@ -209,6 +209,22 @@ describe("AuthorIdentityBlock — ⑧", () => {
     expect(html).toContain("사용자 확인 — 지금 S2 프로필이 이 저자");
     expect(html).not.toContain(">되돌리기<");
   });
+  it("사람 확정(확인·지정) 뒤의 llm 행에는 [되돌리기]가 없다 — API 409(HUMAN_AFTER)와 같은 규칙", () => {
+    for (const human of [{ action: "verify" as const }, { action: "correct" as const }]) {
+      const html = render(<AuthorIdentityBlock detail={{ ...detail, identityRevisions: [
+        rev({ id: "00000000-0000-4000-8000-0000000000c2", actor: "user", action: human.action, createdAt: new Date("2026-09-11T03:00:00Z") }),
+        rev({ id: "00000000-0000-4000-8000-0000000000c1" }), // 그 앞의 llm verify — 미되돌림
+      ] }} />);
+      expect(html).not.toContain(">되돌리기<");
+    }
+    // 사람 되돌리기 행(revert)은 확정이 아니다 — 그 앞의 미되돌림 llm 행에는 버튼이 선다(스택).
+    const html = render(<AuthorIdentityBlock detail={{ ...detail, identityRevisions: [
+      rev({ id: "00000000-0000-4000-8000-0000000000d3", action: "revert", actor: "user", createdAt: new Date("2026-09-11T03:00:00Z") }),
+      rev({ id: "00000000-0000-4000-8000-0000000000d2", action: "profile_set", revertedById: "00000000-0000-4000-8000-0000000000d3" }),
+      rev({ id: "00000000-0000-4000-8000-0000000000d1" }),
+    ] }} />);
+    expect((html.match(/>되돌리기</g) ?? [])).toHaveLength(1);
+  });
   it("재검증 버튼은 ambiguous·reverted·attempts≥3에서만 · 겹침 판정 불가(절단)", () => {
     expect(render(<AuthorIdentityBlock detail={{ ...detail, identityVerdict: "ambiguous" }} />)).toContain("정체성 재검증");
     expect(render(<AuthorIdentityBlock detail={{ ...detail, identityVerdict: "reverted" }} />)).toContain("정체성 재검증");

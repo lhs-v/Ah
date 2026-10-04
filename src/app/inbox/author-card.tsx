@@ -7,7 +7,8 @@
  * 같은 computeOverlap — 로더 주석) · 최신 원장 사유 · 저자 페이지(정체성 블록 = 기록 화면).
  * 행동(배열 순서 = 숫자 키):
  *   맞다        — 지금 S2 프로필로 확정(POST /api/authors/[id]/identity {action:"confirm"}). 강조. 무대 undo는 없지만 다시 지정·재검증으로
- *                 고칠 수 있어 "되돌릴 수 없음"을 달지 않는다(결정 요약에 "저자 페이지에서 고칠 수 있음"). S2 id가 없는 저자에겐 내지 않는다.
+ *                 고칠 수 있어 행동 버튼엔 "되돌릴 수 없음"을 달지 않는다. 최근 결정 줄은 undo가 없으니 무대가 "되돌릴 수 없음"을 붙이고,
+ *                 요약이 고치는 길을 적는다("확정 — 고치려면 저자 페이지에서 다시 지정·재검증"). S2 id가 없는 저자에겐 내지 않는다.
  *   다른 프로필 — S2 id 입력이 필요해 local 행동(계약 registerLocal — Evidence가 입력칸 포커스를 등록)이고, 제출은 저자 페이지와 **같은 폼**(AuthorS2IdForm — 같은 API
  *                 {action:"setS2"})이 decide()로 보고한다. 되돌릴 수 없음(되돌리기 = 다시 지정 — 사용자 행은 원장 되돌리기 대상이 아니다).
  *   재검증 요청 — POST /api/authors/[id]/reverify(author-client reverifyAuthor — 저자 페이지 버튼과 같은 래퍼·같은 응답 문구).
@@ -45,7 +46,7 @@ function AuthorEvidence({ item: it, from, decide, registerLocal }: EvidenceProps
   // 지정 제출 → 무대 결정 보고(폼은 요청만 띄우고 끝 — 낙관 갱신·오류 줄은 무대 몫). 제출 시점에 동기로 부른다(계약).
   const report = (pending: Promise<AuthorClientResult<{ ok: true }>>, v: string) =>
     decide(pending.then((r): StageResult =>
-      r.ok ? { ok: true, summary: `${it.name} — S2 id ${v} 지정(되돌리기 = 다시 지정)` } : { ok: false, error: r.error }));
+      r.ok ? { ok: true, summary: `${it.name} — S2 id ${v} 지정 — 고치려면 다시 지정` } : { ok: false, error: r.error }));
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner, fontSize: FS[0], lineHeight: 1.5 }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: GAP.inner, flexWrap: "wrap" }}>
@@ -87,14 +88,14 @@ function AuthorEvidence({ item: it, from, decide, registerLocal }: EvidenceProps
 async function reverify(it: AuthorItem): Promise<StageResult> {
   const r = await reverifyAuthor(it.authorId);
   if (!r.ok) return { ok: false, error: r.error };
-  return { ok: true, summary: `${it.name} — ${reverifyMessage(r.data.warning, it.snapshotPresent)}(되돌릴 수 없음 — 검증기가 다시 판정)` };
+  return { ok: true, summary: `${it.name} — ${reverifyMessage(r.data.warning, it.snapshotPresent)}` };
 }
 
 /** 맞다 → 무대 결정 보고. 무대 undo는 없다 — 고치는 길은 저자 페이지의 다시 지정·재검증(요약에 적는다). */
 async function confirm(it: AuthorItem): Promise<StageResult> {
   const r = await confirmAuthorIdentity(it.authorId);
   if (!r.ok) return { ok: false, error: r.error };
-  return { ok: true, summary: `${it.name} — S2 프로필 ${it.s2AuthorId} 맞다(확정 · 저자 페이지에서 다시 지정·재검증으로 고칠 수 있음)` };
+  return { ok: true, summary: `${it.name} — S2 프로필 ${it.s2AuthorId} 확정 — 고치려면 저자 페이지에서 다시 지정·재검증` };
 }
 
 function actions(it: AuthorItem): StageAction[] {
@@ -107,7 +108,7 @@ function actions(it: AuthorItem): StageAction[] {
     ...confirmAction,
     {
       label: it.s2AuthorId == null ? "S2 id 지정" : "다른 프로필", // 지금 프로필이 없으면 "다른"이 아니다
-      title: "아래 입력칸에 맞는 S2 author id를 넣고 Enter — 정체성 교체 · 지표·프로필 재수확 예약(되돌리기 = 다시 지정)",
+      title: "아래 입력칸에 맞는 S2 author id를 넣고 Enter — 정체성 교체 · 지표·프로필 재수확 예약(고치려면 다시 지정)",
       irreversible: true,
       local: OTHER_KEY,
     },

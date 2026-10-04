@@ -14,6 +14,7 @@ import { paperAuthors, paperInstitutions, paperMethods, paperTasks } from "@/db/
 import { loadPaperAnchors, type AnchorsView } from "@/anchors/load";
 import { dominantAnchorKey, entityAnchorShare } from "@/anchors/distribution";
 import { cmpStr } from "@/lib/cmp";
+import { ENTITY_HREF } from "@/lib/entity-href";
 import { internalCitationCounts } from "@/insights/next-read";
 import type { KindId } from "@/spotlight/kinds";
 import { EXPIRE_FRESHNESS, halfLifeOf } from "@/spotlight/score";
@@ -98,17 +99,11 @@ export function localDayKey(d: Date): string {
 }
 
 /**
- * 목적지 경로 — app/entity-kind-ui.ts ENTITY_PAGE_HREF와 **같은 문법**이다. 그 표를 import하지 않는 이유: 그 파일은
- * 렌더러(app/lens-markdown — React)를 같이 끌고 와 데몬 프로세스에 화면 모듈이 실린다. `?from=` 복귀 꼬리는
+ * 목적지 경로 — 순수 모듈 src/lib/entity-href.ts 한 벌(app/entity-kind-ui.ts ENTITY_PAGE_HREF도 같은 것을 쓴다). 그 화면 표를
+ * import하지 않는 이유: 렌더러(app/lens-markdown — React)를 같이 끌고 와 데몬 프로세스에 화면 모듈이 실린다. `?from=` 복귀 꼬리는
  * 저장하지 않는다 — 카드는 홈과 /spotlight 두 곳에서 열리고, 복귀 좌표는 그리는 쪽이 안다.
  */
-export const hrefOf = {
-  paper: (id: string) => `/papers/${id}`,
-  method: (slug: string) => `/concepts/${slug}`,
-  task: (slug: string) => `/tasks/${slug}`,
-  author: (slug: string) => `/authors/${slug}`,
-  institution: (slug: string) => `/institutions/${slug}`,
-} as const;
+export const hrefOf = ENTITY_HREF;
 
 export type LinkKind = "method" | "task" | "author" | "institution";
 

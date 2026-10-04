@@ -21,7 +21,7 @@
  * **identity_checked_at 유지** — 내리면 최초 버킷에 재선정되어 같은 교정을 다시 한다(자동 재교정 루프).
  * 재검증은 사용자 명시 행위(reverify API)로만.
  */
-import { and, eq, gt, inArray, isNull, or } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, ne, or } from "drizzle-orm";
 import { authorIdentityRevisions, authors, type IdentitySnapshot } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { ENTITY_NOT_FOUND } from "@/classify/entity-kind-tables";
@@ -37,6 +37,9 @@ const REVERTIBLE_ACTIONS = ["verify", "correct", "profile_set"] as const;
 
 /** 스택 규율 위반 문구 — 화면(정체성 블록)은 애초에 최신 1행에만 버튼을 다니, 이건 경쟁 창의 방어선이다. */
 export const NEWER_ROW_FIRST = "먼저 최신 행을 되돌리세요";
+
+/** 사람 확정 뒤의 자동 판정 되돌리기 거절 문구(2026-10-04 인박스 태스크 3·4 리뷰). */
+export const HUMAN_AFTER = "사람이 확정한 뒤의 자동 판정은 되돌릴 수 없습니다 — 다시 지정하거나 재검증하세요";
 
 export async function revertIdentityRevision(db: Db, authorId: string, revisionId: unknown): Promise<RevertResult> {
   if (!isUuid(authorId)) return { ok: false, status: 404, error: "not_found" }; // 경로 id 형식 오류 = 404(감사 A74 판정)
@@ -78,6 +81,23 @@ export async function revertIdentityRevision(db: Db, authorId: string, revisionI
       ))
       .limit(1);
     if (newer) return { ok: false, status: 409, error: NEWER_ROW_FIRST };
+    // 사람 확정 뒤 — 대상보다 뒤에 사람이 확정한 행(actor user ∧ action ≠ revert: 사람 확인·지정)이 있으면 무쓰기 409.
+    // 그 앞의 자동 판정을 되감으면 사람이 확정한 정체성을 옛 before로 덮는다. 화면(author-labels newestRevertibleRevisionId)도
+    // 같은 규칙으로 버튼을 달지 않는다 — 이건 경쟁 창·직접 호출의 방어선이다.
+    const [human] = await tx
+      .select({ id: authorIdentityRevisions.id })
+      .from(authorIdentityRevisions)
+      .where(and(
+        eq(authorIdentityRevisions.authorId, authorId),
+        eq(authorIdentityRevisions.actor, "user"),
+        ne(authorIdentityRevisions.action, "revert"),
+        or(
+          gt(authorIdentityRevisions.createdAt, target.createdAt),
+          and(eq(authorIdentityRevisions.createdAt, target.createdAt), gt(authorIdentityRevisions.id, target.id)),
+        ),
+      ))
+      .limit(1);
+    if (human) return { ok: false, status: 409, error: HUMAN_AFTER };
 
     const restored = target.before;
     if (restored == null) return { ok: false, status: 400, error: "복원할 before 스냅샷이 없는 행입니다" };

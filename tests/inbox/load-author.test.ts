@@ -42,6 +42,8 @@ describe("loadAuthorDeck", () => {
     await db.insert(authorIdentityRevisions).values([
       { authorId: many.id, action: "verify", verdict: "confirmed", reason: "옛 사유", actor: "llm", createdAt: new Date("2026-09-01T00:00:00Z") },
       { authorId: many.id, action: "verify", verdict: "ambiguous", reason: "동명이인 의심", actor: "llm", createdAt: new Date("2026-09-20T00:00:00Z") },
+      // 사람 행(되돌리기·지정)이 더 최신이어도 근거 사유는 검증기 행의 것이다.
+      { authorId: many.id, action: "revert", verdict: null, reason: "사용자 되돌리기 #x", actor: "user", createdAt: new Date("2026-09-25T00:00:00Z") },
     ]);
 
     const deck = await loadAuthorDeck(db);
@@ -60,6 +62,14 @@ describe("loadAuthorDeck", () => {
     expect((await authorDetail(db, "many"))!.overlap).toEqual(m.overlap);
     expect(deck[1]).toMatchObject({ overlap: { k: 0, n: 1, undecidable: true }, reason: null, morePapers: 0 });
     expect(deck[2]).toMatchObject({ overlap: null, s2Url: null, s2AuthorId: null, snapshotPresent: false, paperTitles: ["P1"] });
+  });
+
+  it("제목 없는 서재 논문은 다른 화면과 같은 \"(제목 없음)\"", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: null }).returning();
+    const [a] = await db.insert(authors).values({ name: "N", slug: "n", identityVerdict: "ambiguous", identityCheckedAt: new Date() }).returning();
+    await db.insert(paperAuthors).values({ paperId: p.id, authorId: a.id, position: 0 });
+    expect((await loadAuthorDeck(db))[0].paperTitles).toEqual(["(제목 없음)"]);
   });
 
   it("비면 빈 배열", async () => {

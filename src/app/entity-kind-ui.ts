@@ -18,6 +18,7 @@
 import type { ReactElement } from "react";
 import type { EntityKind } from "@/classify/entity-description";
 import { ConceptMarkdown, TaskMarkdown } from "@/app/lens-markdown";
+import { ENTITY_HREF } from "@/lib/entity-href";
 
 /**
  * kind → 엔티티 페이지 href 빌더(/concepts·/tasks·/benchmarks). 소비처: 절 블록의 backPath
@@ -25,12 +26,14 @@ import { ConceptMarkdown, TaskMarkdown } from "@/app/lens-markdown";
  * 함수 형태인 이유: 경로 조립(`/concepts/${slug}`)을 소비처마다 복제하면 접두만 테이블화한 보람이
  * 없다 — href 문법 전체가 여기 한 곳이다.
  */
+// 경로 문법 자체는 순수 모듈 src/lib/entity-href.ts 한 벌(렌더러를 끌고 오지 않는 서버 로더·데몬도 같은 문법을 쓴다).
+// 여기는 Record<EntityKind, …>로 kind 전수를 컴파일에서 강제하는 표다.
 export const ENTITY_PAGE_HREF: Record<EntityKind, (slug: string) => string> = {
-  method: (slug) => `/concepts/${slug}`,
-  task: (slug) => `/tasks/${slug}`,
-  benchmark: (slug) => `/benchmarks/${slug}`,
-  author: (slug) => `/authors/${slug}`, // 저자 사이클 §9 — /authors/[slug](T7 신설). slug는 생성 후 불변(schema 주석).
-  institution: (slug) => `/institutions/${slug}`, // 기관 사이클 §8 — /institutions/[slug](T6 신설). slug는 생성 후 불변(schema 주석).
+  method: ENTITY_HREF.method,
+  task: ENTITY_HREF.task,
+  benchmark: ENTITY_HREF.benchmark,
+  author: ENTITY_HREF.author, // 저자 사이클 §9 — /authors/[slug](T7 신설).
+  institution: ENTITY_HREF.institution, // 기관 사이클 §8 — /institutions/[slug](T6 신설).
 };
 
 /**

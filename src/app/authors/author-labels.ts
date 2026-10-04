@@ -19,6 +19,24 @@ export const IDENTITY_ACTION_LABEL: Record<IdentityAction, string> = {
 /** 사람이 "지금 S2 프로필이 맞다"로 확정한 행(action verify · actor user — identity confirm API)의 라벨. */
 export const USER_CONFIRM_LABEL = "사람 확인";
 
+/** 사람이 정체성을 확정한 행인가 — actor user ∧ action ≠ revert(사람 확인 verify · 지정 correct). 되돌리기 행은 확정이 아니라
+ *  llm 행을 되감은 기록이라 빠진다. 이 행보다 앞선 자동 판정은 되돌릴 수 없다(identity-revert/logic.ts HUMAN_AFTER — 같은 술어). */
+export function isHumanDecision(r: { action: IdentityAction; actor: "llm" | "user" }): boolean {
+  return r.actor === "user" && r.action !== "revert";
+}
+
+/** 정체성 블록의 [되돌리기]를 달 행 — 최신순 목록에서 아직 서 있는 가장 최신 llm 행(verify·correct·profile_set). 단 그보다
+ *  뒤에(목록에서 앞에) 사람 확정 행이 있으면 없다(null) — 버튼을 눌러야 409를 아는 일이 없게, 서버(identity-revert)와 같은 규칙. */
+export function newestRevertibleRevisionId(
+  rowsNewestFirst: readonly { id: string; action: IdentityAction; actor: "llm" | "user"; revertedById: string | null }[],
+): string | null {
+  for (const r of rowsNewestFirst) {
+    if (isHumanDecision(r)) return null;
+    if (r.actor === "llm" && r.action !== "revert" && r.revertedById == null) return r.id;
+  }
+  return null;
+}
+
 /** 원장 행 라벨 — action 라벨에 actor를 얹는다: verify를 사람이 남겼으면 검증기 판정이 아니라 사람 확인이다. */
 export function identityRowLabel(r: { action: IdentityAction; actor: "llm" | "user" }): string {
   return r.action === "verify" && r.actor === "user" ? USER_CONFIRM_LABEL : IDENTITY_ACTION_LABEL[r.action];

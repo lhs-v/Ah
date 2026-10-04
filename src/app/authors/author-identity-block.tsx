@@ -3,22 +3,22 @@
 //   • [되돌리기] 노출 = 그 술어(actor llm ∧ action ∈ {verify, correct, profile_set} ∧ reverted_by_id null)를
 //     만족하는 **최신 1행에만** — 되돌리기는 스택이다(logic.ts NEWER_ROW_FIRST: 옛 행만 되감으면 뒤 행이
 //     세운 지표·verdict가 남아 원장이 현실과 갈라진다). 목록은 이미 최신순이라 첫 일치가 그 행이다.
+//     그보다 뒤에 사람 확정 행(확인·지정)이 있으면 버튼을 달지 않는다(logic.ts HUMAN_AFTER — 같은 규칙).
 //   • reverted_by_id ≠ null → "되돌림" 배지·버튼 숨김.
 //   • 재검증 버튼 = ambiguous·reverted·attempts ≥ 3(사용자 명시 행위 — 그 밖엔 자동 재교정 루프 차단이 우선).
 // 서버 순수 렌더 + 클라 조각 3종(author-identity-controls.tsx)을 자리마다 심는다.
 
 import type { AuthorDetail } from "@/classify/lens-queries";
 import { fmtAbs } from "@/app/format-time";
-import { identityRowLabel, summarizeIdentityChange } from "@/app/authors/author-labels";
+import { identityRowLabel, newestRevertibleRevisionId, summarizeIdentityChange } from "@/app/authors/author-labels";
 import { AuthorReverifyButton, AuthorRevertButton, AuthorS2IdForm } from "@/app/authors/author-identity-controls";
 
 export function AuthorIdentityBlock({ detail: d }: { detail: AuthorDetail }) {
   const muted: React.CSSProperties = { fontSize: 12, color: "var(--muted)" };
   const showReverify = d.identityVerdict === "ambiguous" || d.identityVerdict === "reverted" || d.verifyAttempts >= 3;
-  // 목록은 원장 최신순(lens-queries orderBy desc createdAt) — 첫 일치 = 아직 서 있는 가장 최신 llm 행.
-  const newestRevertibleId = d.identityRevisions.find(
-    (r) => r.actor === "llm" && (r.action === "verify" || r.action === "correct" || r.action === "profile_set") && r.revertedById == null,
-  )?.id ?? null;
+  // 목록은 원장 최신순(lens-queries orderBy desc createdAt) — 첫 일치 = 아직 서 있는 가장 최신 llm 행. 그보다 뒤에 사람 확정
+  // 행이 있으면 버튼 없음(서버 identity-revert가 409로 막는 것과 같은 규칙 — author-labels newestRevertibleRevisionId).
+  const newestRevertibleId = newestRevertibleRevisionId(d.identityRevisions);
   const overlapText = d.overlap == null
     ? "겹침 — (스냅샷 없음)"
     : d.overlap.undecidable ? `겹침 판정 불가(절단) · ${d.overlap.k}/${d.overlap.n}` : `겹침 ${d.overlap.k}/${d.overlap.n}`;
