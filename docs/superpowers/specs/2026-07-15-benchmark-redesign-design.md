@@ -408,14 +408,16 @@ arXiv journal-ref는 저자 수기라 불채용.
 **07-18 구현·리뷰 이력(커밋 78a1475 + 후속)**: 기반 구현 완료 — 소비자 3종은 다음 백로그.
 - 문언 개정: 업로드 단건은 "로컬 조인 우선" 대신 **항상 /filter 순회**(수락 목록 비저장 —
   라벨만 정본에 기록. 학회당 1요청·게이트 1.2s). 백필은 .probe가 아니라 POST {conferences:true,
-  maxScans:99} 1회(주간 기본 상한 3 + deferred 이월). datasets-server 429 실측 → 게이트+
+  maxScans:99} 1회(주간 기본 상한 3 + deferred 이월 — **10-04 개정: 상한 기본 없음**, 바뀐 학회는 그 회차에 전부 읽는다(학회당
+  약 1분 — 상한 3은 미스캔 12개를 8주 밀리게 했다). maxScans는 노브로만 남는다). datasets-server 429 실측 → 게이트+
   Retry-After 백오프. venueYear 폴백(출판연도) 폐지 — ICLR류 전년 arXiv 관례에서 "ICLR 2024"
   오표기 경로라 무연도가 안전.
 - 4관점 리뷰 반영: 페이징 종료를 원시 행 수(rawCount)로(비-arXiv 100행 연속의 조기 종료+sha
   박제 결손 방지) · applyVenue CAS형 단일 UPDATE(병주 시 약한 소스 역전 창 제거) ·
   arXiv.org 가드를 부품(upsertVenueFromS2→null)에 내장(우회 재유입 봉쇄 — 실측 28편 오염
   정리) · 철회 스테일 해제(완주 스캔 미적중 라벨 회수) · 주간 미라벨 재시도 5편(종료 학회
-  sha 불변 × 업로드 단건 실패의 영구 유실 구멍) · pickShortName 영숫자 한정(NAACL-HLT 분열
+  sha 불변 × 업로드 단건 실패의 영구 유실 구멍 — **10-04 폐지**: 같은 5편을 매 회차 전 학회에 /filter로 다시 물어 회차가 한 시간을
+  넘겼고 그동안 데몬의 다른 잡이 섰다. 그 구멍은 출처 검증 잡 verify.venue의 출처 없는 논문 90일 재확인이 받는다. 요청마다 30초 상한도 추가) · pickShortName 영숫자 한정(NAACL-HLT 분열
   방지) · vN 접미 제거 · upsertVenue 동시 삽입 onConflict.
 - 백필 실측: 학회 10/10 완주 — conferences 채널 3편(LLaDA NeurIPS 2025 oral·Titans/
   Illusion poster), S2 적용 88·게이트 차단 3·실패 0. NeurIPS 이중 표기 정본 수렴.

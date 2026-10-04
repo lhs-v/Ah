@@ -1,8 +1,14 @@
 /** ai-conferences 조인(§9, 07-18) — 학회별 accepted 목록(HF ai-conferences 데이터셋)과 서재를
  * arxiv_id로 조인해 "ICLR 2025 · oral" 라벨을 만든다. 비용 재설계(§9): 정기 회차(conferences 잡 14일)는 목록 1 + sha ~10요청
  * (변경 감지만), 전량 스캔(학회당 rows 페이징 ~25요청)은 신규 학회·리비전 변경 시에만.
- * 실측 검증(07-18): CWC /conferences/ 10개(tier-a)·hub API sha·datasets-server /rows·/filter where. */
-import { and, desc, eq, isNotNull, isNull, notInArray } from "drizzle-orm";
+ * 실측 검증(07-18): CWC /conferences/ 10개(tier-a)·hub API sha·datasets-server /rows·/filter where.
+ *
+ * 목적(2026-10-04 정리): arXiv에만 있던 서재 논문이 학회에 채택되면 잡아서 출처를 붙인다. 그 일이 생기는 때는 채택 목록이
+ * 새로 생기거나 바뀐 때뿐이라, 회차는 **바뀐 학회 전부**를 그 자리에서 읽고(학회당 약 1분 — 상한 없음) 그 밖에는 아무것도 묻지 않는다.
+ * 전에는 ① 회차당 스캔 3개 상한(12개가 8주 밀림) ② 스캔 뒤 "출처 없는 최근 5편 × 전 학회 /filter 재조회"(목록이 그대로인 학회에
+ * 매 회차 같은 답을 다시 물어 회차가 한 시간을 넘겼고, 그동안 데몬의 다른 잡이 전부 섰다)가 있었다 — 둘 다 걷었다.
+ * 업로드 단건 조회(resolveVenueForPaper)가 실패해 놓친 논문은 출처 검증 잡(verify.venue — 출처 없는 논문 90일 재확인)이 받는다. */
+import { and, eq, notInArray } from "drizzle-orm";
 import { papers, conferenceSyncs, venues } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { upsertVenue, applyVenue, venueSlug } from "./venues";
@@ -20,18 +26,11 @@ export type ConfDeps = {
    * 필터 후(rows) 길이로 판정하면 비-arXiv 행 100개 연속 페이지에서 조기 종료 후 sha까지
    * 기록돼 잔여분이 리비전 변경 전까지 무음 결손된다. */
   rowsPage: (hfDataset: string, offset: number, length: number) => Promise<{ rows: ConfRow[]; total: number; rawCount: number }>;
-  /** 미라벨 재시도용(정기 회차) — cwc 스텝 단건 실패의 영구 유실 방지 안전망(07-18 리뷰). */
-  filter?: (hfDataset: string, arxivId: string) => Promise<ConfRow | null>;
 };
 export type ConfReport = {
   conferences: number; scanned: string[]; deferred: number;
-  matched: number; labeled: number; unlabeled: number; retried: number; errors: string[];
+  matched: number; labeled: number; errors: string[];
 };
-/** 정기 회차 미라벨 재시도 상한 — 최근 업로드분 위주(학회당 /filter라 편당 ~10요청). */
-export const RETRY_UNLABELED_LIMIT = 5;
-
-/** 정기 회차 1회당 전량 스캔 상한 — datasets-server 예의(첫 백필은 수동 POST가 99로 호출해 1회 완주). */
-export const DEFAULT_MAX_SCANS = 3;
 const PAGE_LEN = 100;
 
 // ─── 순수 매핑 ───────────────────────────────────────────────────────────────
@@ -68,16 +67,19 @@ export function toConfRows(rowsJson: any): ConfRow[] {
 // ─── 수확 ───────────────────────────────────────────────────────────────────
 
 /** 학회 라벨 수확 — 목록 최신화 → sha 비교 → 신규/변경 학회만 전량 스캔 → 서재 조인.
- * sha는 스캔 "성공" 시에만 기록(중간 실패 시 다음 주기에 재시도되도록). */
+ * sha는 스캔 "성공" 시에만 기록(중간 실패 시 다음 주기에 재시도되도록).
+ * maxScans = 한 회차 스캔 수 상한(운영 노브 — 기본 없음: 바뀐 학회는 그 회차에 전부 읽는다). 넘친 학회는 deferred로 이월. */
 export async function harvestConferences(db: Db, deps: ConfDeps, opts?: { maxScans?: number }): Promise<ConfReport> {
-  const report: ConfReport = { conferences: 0, scanned: [], deferred: 0, matched: 0, labeled: 0, unlabeled: 0, retried: 0, errors: [] };
-  const maxScans = opts?.maxScans ?? DEFAULT_MAX_SCANS;
+  const report: ConfReport = { conferences: 0, scanned: [], deferred: 0, matched: 0, labeled: 0, errors: [] };
+  const maxScans = opts?.maxScans ?? Number.POSITIVE_INFINITY;
   const list = await deps.list();
   report.conferences = list.length;
   const syncs = await db.select().from(conferenceSyncs);
   const syncOf = new Map(syncs.map((s) => [s.slug, s]));
-  const lib = await db.select({ id: papers.id, arxivId: papers.arxivId }).from(papers);
-  const byArxiv = new Map(lib.filter((p) => p.arxivId).map((p) => [p.arxivId!, p.id]));
+  // 대조 대상 = arXiv 번호가 있고 사람이 출처를 정하지 않은 논문. 사람이 정한 출처는 어떤 자동 원천도 덮지 못하므로(applyVenue
+  // 우선순위) 볼 이유가 없다. 이미 학회 라벨인 논문은 남긴다 — 이번 스캔에서 빠졌는지(철회)를 matchedIds로 가린다.
+  const lib = await db.select({ id: papers.id, arxivId: papers.arxivId, venueSource: papers.venueSource }).from(papers);
+  const byArxiv = new Map(lib.filter((p) => p.arxivId && p.venueSource !== "user").map((p) => [p.arxivId!, p.id]));
 
   for (const conf of list) {
     // 목록 메타 최신화(sha는 여기서 건드리지 않는다)
@@ -155,24 +157,6 @@ export async function harvestConferences(db: Db, deps: ConfDeps, opts?: { maxSca
     }
   }
 
-  // 미라벨 재시도(07-18 리뷰): 종료된 학회는 sha가 안 바뀌어 재스캔이 없다 — 업로드 cwc 스텝의
-  // /filter 단건이 실패하면 라벨이 영구 유실되던 구멍을 정기 회차가 소량(최근 업로드 순) 메운다.
-  if (deps.filter) {
-    const unlabeled = await db
-      .select({ id: papers.id })
-      .from(papers)
-      .where(and(isNull(papers.venueId), isNotNull(papers.arxivId)))
-      .orderBy(desc(papers.createdAt))
-      .limit(RETRY_UNLABELED_LIMIT);
-    report.unlabeled = unlabeled.length;
-    for (const p of unlabeled) {
-      try {
-        if (await resolveVenueForPaper(db, deps.filter, p.id)) report.retried++;
-      } catch {
-        // 개별 실패 무시 — 다음 주기 재시도
-      }
-    }
-  }
   return report;
 }
 
@@ -184,7 +168,7 @@ export async function resolveVenueForPaper(
 ): Promise<boolean> {
   const [p] = await db.select({ arxivId: papers.arxivId, venueSource: papers.venueSource }).from(papers).where(eq(papers.id, paperId));
   if (!p?.arxivId) return false;
-  if (p.venueSource === "conferences") return false; // 이미 확정 라벨 — 전 학회 재조회 낭비 방지
+  if (p.venueSource === "conferences" || p.venueSource === "user") return false; // 이미 확정(학회 라벨·사람 지정) — 전 학회 재조회 낭비 방지
   const syncs = await db.select().from(conferenceSyncs);
   for (const s of syncs) {
     let row: ConfRow | null = null;
@@ -209,11 +193,23 @@ const UA = { "user-agent": "paper-wiki/1.0 (personal library)" };
 // 리포 관례(cwcGet)대로 게이트+백오프. 백필 250요청 × 1.2s ≈ 5분(1회성), 정기 회차 상시는 ~11요청.
 const dsGate = makeRateGate(1200);
 const DS_MAX_RETRIES = 5;
+/** 요청 한 건의 시간 상한 — 응답 없는 연결이 회차(= 데몬 전체)를 붙잡지 않게. 넘기면 재시도 대상(5xx와 같은 취급). */
+const DS_TIMEOUT_MS = 30_000;
 
 async function getJson(url: string): Promise<any> {
   for (let attempt = 0; ; attempt++) {
     await dsGate();
-    const res = await fetch(url, { headers: UA });
+    let res: Response;
+    try {
+      res = await fetch(url, { headers: UA, signal: AbortSignal.timeout(DS_TIMEOUT_MS) });
+    } catch (e) {
+      // 시간 초과·연결 실패 — 재시도 여유가 있으면 물러났다 다시, 없으면 그 사유로 던진다(스캔이 errors에 적고 sha를 남기지 않는다).
+      if (attempt < DS_MAX_RETRIES) {
+        await new Promise((r) => setTimeout(r, retryDelayMs(attempt)));
+        continue;
+      }
+      throw new Error(`fetch 실패 ${url.slice(0, 80)}: ${String(e).slice(0, 80)}`);
+    }
     if (res.ok) return res.json();
     if ((res.status === 429 || res.status >= 500) && attempt < DS_MAX_RETRIES) {
       // Retry-After가 오면 존중, 없으면 지수 백오프(S2 곡선 재사용)

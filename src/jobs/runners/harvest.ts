@@ -38,7 +38,7 @@ import {
 import { cwcPaperByArxiv, cwcEvalsByPaper, cwcLeaderboardCount, cwcAreasWithTasks, cwcMethodsPage } from "@/ingest/cwc";
 import { harvestGithubStats, ghFetchRepo, githubBatchLimit, type GithubDeps, type GithubReport } from "@/ingest/github";
 import {
-  harvestConferences, cwcConferenceList, hfDatasetSha, hfRowsPage, hfFilterArxiv, type ConfDeps, type ConfReport,
+  harvestConferences, cwcConferenceList, hfDatasetSha, hfRowsPage, type ConfDeps, type ConfReport,
 } from "@/ingest/conferences";
 import { buildCitationsForCorpus, type BuildReport } from "@/citations/build";
 import { formatRunError } from "@/ops/job-runs";
@@ -60,7 +60,7 @@ export function s2FillDeps(paceMs: number): S2FillDeps {
 /** 저자 프로필 수확 2연쇄(details·papers) 조립 — harvestAuthorProfiles의 deps 인자. */
 export const authorHarvestDeps: AuthorHarvestDeps = { details: s2AuthorDetails, papers: s2AuthorPapers };
 export const cwcHarvestDeps: CwcHarvestDeps = { paper: cwcPaperByArxiv, evalsByPaper: cwcEvalsByPaper, leaderboardCount: cwcLeaderboardCount };
-export const confHarvestDeps: ConfDeps = { list: cwcConferenceList, sha: hfDatasetSha, rowsPage: hfRowsPage, filter: hfFilterArxiv };
+export const confHarvestDeps: ConfDeps = { list: cwcConferenceList, sha: hfDatasetSha, rowsPage: hfRowsPage };
 export const githubHarvestDeps: GithubDeps = { fetchRepo: ghFetchRepo };
 
 /** CWC 분류·메서드·벤치마크 수동 전체 재시드(/api/harvest cwcSync 분기 전용 — 잡 아님). 반환이 곧 응답 JSON. */
@@ -221,9 +221,9 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
       hasWork: always,
       runRound: guarded(async ({ db }) => {
         const r = await fns.conferences(db);
-        return settle(r.scanned.length + r.retried, {
+        return settle(r.scanned.length, {
           conferences: r.conferences, scanned: r.scanned.length, deferred: r.deferred, matched: r.matched,
-          labeled: r.labeled, unlabeled: r.unlabeled, retried: r.retried, errors: r.errors.length,
+          labeled: r.labeled, errors: r.errors.length,
         }, r.errors);
       }),
     },

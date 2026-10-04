@@ -84,6 +84,18 @@ describe("harvestConferences", () => {
     expect(deps2.rowsCalls).toEqual([]); // rows 요청 자체가 없다 — 주간 11요청 설계의 근거
   });
 
+  it("기본은 상한 없음 — 바뀐 학회를 그 회차에 전부 읽는다(10-04: 상한 3이 12개를 8주 밀리게 했다)", async () => {
+    const db = await createTestDb();
+    const many = Array.from({ length: 7 }, (_, i) => ({
+      slug: `conf-${i}`, hfDataset: `ai-conferences/C${i}`, shortName: `C${i}`, year: 2026, paperCount: 0,
+    }));
+    const deps = mkDeps({ list: async () => many, rowsPage: async () => ({ rows: [], total: 0, rawCount: 0 }) });
+    const r = await harvestConferences(db, deps);
+    expect(r.scanned).toHaveLength(7);
+    expect(r.deferred).toBe(0);
+    expect((await db.select().from(conferenceSyncs)).every((s) => s.sha != null)).toBe(true);
+  });
+
   it("maxScans 상한 초과분은 이월(deferred) — sha 미기록이라 다음 주기 재시도", async () => {
     const db = await createTestDb();
     const deps = mkDeps();
@@ -130,18 +142,28 @@ describe("07-18 리뷰 회귀 — 페이징·철회·재시도", () => {
     expect(p.venueSource).toBeNull();
   });
 
-  it("미라벨 재시도 — deps.filter가 있으면 venueId null 논문을 소량 /filter로 메운다", async () => {
+  it("스캔 밖에서는 아무것도 묻지 않는다 — 출처 없는 논문의 전 학회 재조회 단계가 없다(10-04: 회차가 한 시간을 넘긴 원인)", async () => {
     const db = await createTestDb();
     await db.insert(papers).values({ id: B, title: "Missed at upload", status: "ready", arxivId: "2502.22222" });
-    const deps = mkDeps({
-      list: async () => [{ slug: "neurips-2025", hfDataset: "ai-conferences/NeurIPS2025", shortName: "NeurIPS", year: 2025, paperCount: 1 }],
-      rowsPage: async () => ({ rows: [], total: 0, rawCount: 0 }), // 스캔은 미적중
-      filter: async (_ds, id) => (id === "2502.22222" ? { arxivId: id, type: "oral" } : null),
-    });
-    const r = await harvestConferences(db, deps);
-    expect(r.retried).toBe(1);
-    const [p] = await db.select().from(papers).where(eq(papers.id, B));
-    expect(p.venueNote).toBe("oral");
+    const deps = mkDeps();
+    await harvestConferences(db, deps);        // 첫 회차 — 두 학회 스캔
+    const again = mkDeps();
+    const r = await harvestConferences(db, again); // sha 동일 — 요청은 sha 확인뿐
+    expect(r.scanned).toEqual([]);
+    expect(again.rowsCalls).toEqual([]);
+    expect(Object.keys(again)).not.toContain("filter");
+    expect(r).not.toHaveProperty("retried");
+  });
+
+  it("사람이 출처를 정한 논문은 대조 대상이 아니다 — 채택 목록에 있어도 세지 않고 건드리지 않는다", async () => {
+    const db = await createTestDb();
+    const [v] = await db.insert(venues).values({ slug: "tmlr", shortName: "TMLR", fullName: "TMLR", kind: "journal" }).returning();
+    await db.insert(papers).values({ id: A, title: "User decided", status: "ready", arxivId: "2501.11111", venueId: v.id, venueSource: "user" });
+    const r = await harvestConferences(db, mkDeps());
+    expect(r.matched).toBe(0);
+    const [p] = await db.select().from(papers).where(eq(papers.id, A));
+    expect(p.venueId).toBe(v.id);
+    expect(p.venueSource).toBe("user");
   });
 });
 

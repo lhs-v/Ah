@@ -18,7 +18,7 @@ export const dynamic = "force-dynamic";
  *
  * S-Task B1: 이 라우트는 분기·노브(limit/paceMs/maxScans)만 갖고, 수확 deps 조립은 전부
  * @/jobs/runners/harvest(수확 잡 러너)의 단일 원천에 위임한다 — 여기서 deps를 다시 조립하면(과거 conferences
- * filter 누락 표류) tests/api/harvest-route.test.ts의 동일성 핀이 빨개진다. */
+ * deps 표류) tests/api/harvest-route.test.ts의 동일성 핀이 빨개진다. */
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
@@ -40,8 +40,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(report);
     }
 
-    // §9 학회 라벨(07-18): POST {conferences:true, maxScans?} — 첫 실행(백필)은 maxScans 99로
-    // 전 학회 1회 완주, 이후는 sha 변경분만. 잡 회차 기본은 harvestConferences DEFAULT_MAX_SCANS.
+    // §9 학회 라벨(07-18): POST {conferences:true, maxScans?} — sha가 바뀐 학회만 스캔한다. maxScans는 한 번에 읽을 학회 수를
+    // 줄이고 싶을 때의 노브(기본 없음 — 잡 회차와 같이 바뀐 학회 전부, 10-04).
     if (body?.conferences === true) {
       const maxScans = typeof body?.maxScans === "number" ? body.maxScans : undefined;
       const report = await harvestConferences(db, confHarvestDeps, maxScans != null ? { maxScans } : undefined);

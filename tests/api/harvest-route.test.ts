@@ -2,7 +2,7 @@
  * POST /api/harvest — 수확 조립 단일 원천 핀(S-Task B1 · ARCHITECTURE 위험 R2, 라우트 실물 관통).
  *
  * 존재 이유(08-22 실측): 조립이 두 곳(구 주간 스텝·이 라우트)으로 갈라져 수동 conferences 분기가
- * filter(hfFilterArxiv — 미라벨 재시도 안전망)를 빠뜨린 채 표류했다. 로직 단위 테스트는 라우트의
+ * deps 한 칸(당시의 미라벨 재시도용 filter — 그 단계는 10-04에 걷었다)을 빠뜨린 채 표류했다. 로직 단위 테스트는 라우트의
  * 독자 조립을 지나치므로, classify-route-dispatch와 같은 기법(vi.mock @/db/client → PGlite)으로
  * 라우트 POST를 그대로 부르고, 각 수확 함수가 **수확 잡 회차(JOB_REGISTRY[id].runRound)와 동일한 deps
  * (동일 참조 ===)**를 받는지 단언한다 — 어느 진입점이든 독자 조립을 되살리면 여기서 빨개진다.
@@ -64,7 +64,7 @@ import { harvestBatch, harvestAuthorProfiles } from "@/ingest/harvest";
 import { s2AuthorDetails, s2AuthorPapers } from "@/ingest/semantic-scholar";
 import { harvestCwcBatch } from "@/ingest/harvest-cwc";
 import { harvestGithubStats } from "@/ingest/github";
-import { harvestConferences, hfFilterArxiv } from "@/ingest/conferences";
+import { harvestConferences } from "@/ingest/conferences";
 import { eq } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { createTestDb } from "../helpers/db";
@@ -95,7 +95,7 @@ beforeEach(() => {
 });
 
 describe("POST /api/harvest — 조립 단일 원천(수확 잡 회차와 deps 동일성)", () => {
-  it("conferences: 수동 라우트가 잡 회차와 같은 deps를 받는다 — filter(미라벨 재시도 안전망) 포함", async () => {
+  it("conferences: 수동 라우트가 잡 회차와 같은 deps를 받는다", async () => {
     const res = await post({ conferences: true });
     expect(res.status).toBe(200);
     await jobRound("conferences");
@@ -104,8 +104,8 @@ describe("POST /api/harvest — 조립 단일 원천(수확 잡 회차와 deps �
     expect(calls).toHaveLength(2);
     const routeDeps = calls[0][1];
     const jobDeps = calls[1][1];
-    // 표류 실사고의 핀: 수동 경로에도 미라벨 재시도 안전망이 배선된다.
-    expect(routeDeps.filter).toBe(hfFilterArxiv);
+    // 미라벨 재조회 단계는 10-04에 걷었다 — 두 경로 모두 filter를 넘기지 않는다.
+    expect(routeDeps).not.toHaveProperty("filter");
     // 조립 단일 원천: 두 진입점이 동일 참조를 넘긴다.
     expect(routeDeps).toBe(jobDeps);
   });
