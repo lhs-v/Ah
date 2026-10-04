@@ -77,6 +77,18 @@ describe("개념 제안 카드 — 동작별", () => {
     expect(html).toMatch(/<kbd[^>]*>1<\/kbd>적용<\/button><span[^>]*>되돌릴 수 없음<\/span>/);
     expect(html.match(/되돌릴 수 없음/g)).toHaveLength(1); // 무시는 되돌릴 수 있다
   });
+  it("분리: 원 개념에 남는 논문이 있으면 '카탈로그에서 내린다'를 적지 않는다(조각 중복은 로더가 한 번만 센다)", () => {
+    const html = one({ ...split, after: { kind: "split", parts: [{ name: "A", paperCount: 1 }, { name: "B", paperCount: 0 }] }, paperCount: 2 });
+    expect(html).toContain("조각으로 옮겨 갈 논문 1편");
+    expect(html).not.toContain("카탈로그에서 내린다");
+  });
+  it("guard: cwc_pair 라벨 · 분리·폐기는 guard 라벨이 없다", () => {
+    expect(one({ ...rename, guard: "cwc_pair" })).toContain("CWC 개념끼리라 자동으로 하지 않고 제안으로 넘겼다");
+    for (const it of [split, discard]) {
+      const html = one(it);
+      expect(html).not.toContain("자동으로 하지 않고 제안으로 넘겼다");
+    }
+  });
   it("폐기: 개념에서 뺀다 · 끊길 링크 수 · 적용은 되돌릴 수 없음", () => {
     const html = one(discard);
     expect(html).toContain("개념에서 뺀다");

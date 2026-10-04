@@ -81,6 +81,19 @@ describe("loadConceptDeck", () => {
     expect(JSON.stringify(deck)).not.toContain("Old Attention Name");
   });
 
+  it("분리 조각 사이 중복은 적용 순서대로 한 번만 센다(앞 조각이 가져간 논문은 뒤 조각에서 0) — 적용 결과와 같다", async () => {
+    const db = await createTestDb();
+    const ps = await db.insert(papers).values([{ title: "P1", status: "ready" as const }, { title: "P2", status: "ready" as const }]).returning();
+    const m = await seedMethod(db, "mixed", "Mixed");
+    await db.insert(paperMethods).values(ps.map((p) => ({ paperId: p.id, methodId: m.id, source: "note" as const })));
+    await db.insert(methodRevisions).values({
+      methodId: m.id, action: "split", status: "proposed", actor: "llm",
+      after: { into: [{ name: "A", paperIds: [ps[0].id] }, { name: "B", paperIds: [ps[0].id] }] }, reason: "r", createdAt: at(3),
+    });
+    const [d] = await loadConceptDeck(db);
+    expect(d).toMatchObject({ paperCount: 2, after: { kind: "split", parts: [{ name: "A", paperCount: 1 }, { name: "B", paperCount: 0 }] } });
+  });
+
   it("개명 이름이 비면 null(적용은 409 — 카드가 그렇게 적는다)", async () => {
     const db = await createTestDb();
     const b = await seedMethod(db, "b", "B");

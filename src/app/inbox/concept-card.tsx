@@ -9,6 +9,9 @@
  * 되돌리기: 병합·개명 적용 → POST /api/concepts/[id]/revert { revisionId }(적용이 같은 원장 행을 applied로 굳힌다 — 그 행을 되감는다.
  *   경로 id는 제안 대상 개념 = 병합의 from이라 라우트의 주인 검사를 통과한다) · 분리·폐기 적용은 되돌릴 수 없다(누르기 전에 표시) ·
  *   무시 → { undismiss: true }(dismissed → proposed).
+ *   계약 예외: 병합·개명 적용을 되돌리면 원장 행이 reverted가 돼 이 제안 카드는 **다시 서지 않는다**(무대 계약의 "되돌린 카드는
+ *   다시 지금 카드가 된다"가 여기선 성립하지 않는다 — 다음 큐레이션 회차가 같은 정리를 다시 제안으로 낸다). 최근 결정 줄의 요약이
+ *   누르기 전에 그렇게 적는다(UndoResult에는 문구 칸이 없다).
  */
 import Link from "next/link";
 import { withFrom } from "@/app/nav-back";
@@ -134,7 +137,9 @@ async function apply(it: ConceptItem): Promise<StageResult> {
   if (!r.ok) return { ok: false, error: r.error };
   return {
     ok: true,
-    summary: `${short(it.methodName)} · ${ACTION_LABEL[it.action]} 적용`,
+    summary: REVERTIBLE.has(it.action)
+      ? `${short(it.methodName)} · ${ACTION_LABEL[it.action]} 적용 — 되돌리면 적용만 무른다(제안은 다음 큐레이션에서 다시 온다)`
+      : `${short(it.methodName)} · ${ACTION_LABEL[it.action]} 적용`,
     undo: REVERTIBLE.has(it.action)
       ? async (): Promise<UndoResult> => {
           const u = await apiCall(`/api/concepts/${it.methodId}/revert`, "POST", { revisionId: it.revisionId });
@@ -162,7 +167,7 @@ function actions(it: ConceptItem): StageAction[] {
     {
       label: "적용",
       title: REVERTIBLE.has(it.action)
-        ? "제안대로 개념을 고친다 — 최근 결정·개념 페이지 변경 이력에서 되돌릴 수 있다"
+        ? "제안대로 개념을 고친다 — 최근 결정·개념 페이지 변경 이력에서 되돌릴 수 있다(되돌려도 이 제안 카드는 다시 서지 않는다)"
         : "제안대로 개념을 고친다 — 분리·폐기는 되돌릴 수 없다",
       irreversible: !REVERTIBLE.has(it.action),
       run: () => apply(it),

@@ -7,7 +7,8 @@
  *     merge   흡수처(after.to — readAfterTo, 적용과 같은 키)의 **지금** 이름·slug. 제안 행의 toName은 적립 시점 이름이라 그 사이
  *             개명됐으면 거짓이다(proposals.ts 머리주석) — 개념 행을 다시 읽는다(toName은 읽지 않는다).
  *     rename  after.name(trim). 없거나 비면 null(적용은 409 RENAME_NAME_MISSING — 카드가 그렇게 적는다).
- *     split   after.into 조각(parseSplitInto — 적용이 만들 조각과 같은 함수) + 조각마다 옮겨질 논문 수(그 개념에 지금 연결된
+ *     split   after.into 조각(parseSplitInto — 적용이 만들 조각과 같은 함수) + 조각마다 옮겨질 논문 수(적용 순서대로 — 앞 조각이
+ *             가져간 논문은 뒤 조각에서 세지 않는다 · 그 개념에 지금 연결된
  *             paperIds만 — 적용의 update 이동이 0행인 것은 세지 않는다).
  *     discard 개념에서 뺀다(링크 전량 삭제).
  *   영향 논문 수 = 그 개념의 paper_methods 수. merge는 옮겨질 수 = 흡수처에 이미 있는 논문을 뺀 것(collectMergeEvidence와 같은
@@ -19,7 +20,7 @@ import { inArray } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { methods, paperMethods } from "@/db/schema";
 import { listProposals, parseSplitInto, readAfterTo, type ProposalAction, type ProposalGuard } from "@/curate/proposals";
-import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
+import { ENTITY_HREF } from "@/lib/entity-href";
 import { isUuid } from "@/lib/uuid";
 
 export type ConceptAfter =
@@ -43,6 +44,23 @@ export type ConceptItem = {
   /** merge만 — 흡수처로 옮겨질 논문 수(흡수처에 이미 있는 논문 제외). 그 밖은 null. */
   movedCount: number | null;
 };
+
+/**
+ * 분리 조각마다 옮겨 갈 논문 수 — 적용(applyProposal split)과 같은 순서·같은 결과로 센다: 조각을 차례로 돌며 원 개념의 링크를
+ * update로 옮기므로, 앞 조각이 가져간 논문은 뒤 조각에서 0행이다(claimed). 원 개념에 지금 없는 논문도 0행이다(own).
+ */
+function splitParts(after: unknown, own: ReadonlySet<string>): { name: string; paperCount: number }[] {
+  const claimed = new Set<string>();
+  return parseSplitInto(after).map((p) => {
+    let n = 0;
+    for (const id of p.paperIds) {
+      if (!own.has(id) || claimed.has(id)) continue;
+      claimed.add(id);
+      n += 1;
+    }
+    return { name: p.name, paperCount: n };
+  });
+}
 
 export async function loadConceptDeck(db: Db): Promise<ConceptItem[]> {
   const rows = await listProposals(db);
@@ -82,7 +100,7 @@ export async function loadConceptDeck(db: Db): Promise<ConceptItem[]> {
       after = {
         kind: "merge",
         toName: row?.name ?? null,
-        toHref: row ? ENTITY_PAGE_HREF.method(encodeURIComponent(row.slug)) : null,
+        toHref: row ? ENTITY_HREF.method(encodeURIComponent(row.slug)) : null,
       };
       const toPapers = to != null ? papers(to) : new Set<string>();
       movedCount = [...own].filter((p) => !toPapers.has(p)).length;
@@ -92,14 +110,14 @@ export async function loadConceptDeck(db: Db): Promise<ConceptItem[]> {
     } else if (r.action === "split") {
       after = {
         kind: "split",
-        parts: parseSplitInto(r.after).map((p) => ({ name: p.name, paperCount: new Set(p.paperIds.filter((id) => own.has(id))).size })),
+        parts: splitParts(r.after, own),
       };
     } else {
       after = { kind: "discard" };
     }
     return {
       revisionId: r.revisionId, methodId: r.methodId, methodName: r.methodName,
-      pageHref: ENTITY_PAGE_HREF.method(encodeURIComponent(r.methodSlug)),
+      pageHref: ENTITY_HREF.method(encodeURIComponent(r.methodSlug)),
       action: r.action, reason: r.reason, guard: r.guard, after, paperCount: own.size, movedCount,
     };
   });
