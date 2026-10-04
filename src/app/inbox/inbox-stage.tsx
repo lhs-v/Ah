@@ -25,6 +25,7 @@ import type { KeyTargetLike } from "@/app/journey/journey-keys";
 import { Kbd, StageEmpty, actionButton, cardFrame, mutedLine, questionStyle, streamHref } from "./stage-parts";
 import { citationCard } from "./citation-card";
 import { authorCard } from "./author-card";
+import { venueCard } from "./venue-card";
 
 /** 흐름 카드 등록표 — 카드가 있는 흐름만. 없는 흐름은 page가 handoff·passthrough로 그린다
  *  (page는 "use client" 모듈의 값을 부를 수 없어 흐름 키로 직접 고른다 — 여기와 page의 분기가 같은 흐름을 말해야 한다). */
@@ -32,6 +33,7 @@ import { authorCard } from "./author-card";
 const CARDS: Partial<Record<StreamKey, StreamCard<any>>> = {
   citation: citationCard,
   author: authorCard,
+  venue: venueCard,
 };
 
 type Recent = {
@@ -39,7 +41,7 @@ type Recent = {
   undo?: () => Promise<UndoResult>;
 };
 
-export default function InboxStage({ stream, from, mode, items, children }: {
+export default function InboxStage({ stream, from, mode, items, children, above, below }: {
   stream: StreamKey;
   /** 받은 유효한 ?from(없으면 null) — Esc 목적지·흐름 이동 링크에 잇는다. */
   from: string | null;
@@ -47,6 +49,10 @@ export default function InboxStage({ stream, from, mode, items, children }: {
   /** cards 모드의 카드 데이터(서버 로더 순서 그대로). */
   items?: unknown[];
   children?: ReactNode;
+  /** cards 모드에서 카드 위·아래에 서는 흐름 줄(서버가 그린다 — 출처 확정의 선택 목록 링크, 수집 복구의 흡수 알림·노트 대기 상태 등).
+   *  카드 상태와 무관한 흐름 단위 정보라 빈 상태에도 선다. */
+  above?: ReactNode;
+  below?: ReactNode;
 }) {
   const router = useRouter();
   const card = mode === "cards" ? CARDS[stream] : undefined;
@@ -159,6 +165,7 @@ export default function InboxStage({ stream, from, mode, items, children }: {
   const Evidence = card?.Evidence;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: GAP.block, minWidth: 0 }}>
+      {above}
       <section aria-label={meta.label} style={cardFrame}>
         <div style={{ display: "flex", alignItems: "baseline", gap: GAP.inner, flexWrap: "wrap" }}>
           <h2 style={questionStyle}>{question}</h2>
@@ -194,6 +201,7 @@ export default function InboxStage({ stream, from, mode, items, children }: {
           </>
         )}
       </section>
+      {below}
       <KeyHint mode="cards" />
       <section aria-label="최근 결정" style={{ display: "flex", flexDirection: "column", gap: GAP.inner }}>
         <span style={{ fontSize: FS_BADGE, letterSpacing: 0.8, color: "var(--muted)" }}>최근 결정 — 이번 방문</span>

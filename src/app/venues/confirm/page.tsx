@@ -15,7 +15,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useDeckKeys } from "@/app/journey/journey-keys";
-import { confirmStepKey } from "./confirm-keys";
+import { confirmStepKey } from "@/app/inbox/confirm-keys";
 import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-back";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";

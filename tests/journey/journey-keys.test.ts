@@ -6,7 +6,7 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { journeyKeyAction, runDeckKey } from "@/app/journey/journey-keys";
-import { confirmStepKey } from "@/app/venues/confirm/confirm-keys";
+import { confirmStepKey } from "@/app/inbox/confirm-keys";
 
 const el = (tagName: string, extra: Record<string, unknown> = {}) => ({ tagName, isContentEditable: false, ...extra });
 
@@ -88,15 +88,15 @@ describe("runDeckKey — 덱 공용 키(감사 B5 A110: /inbox·/reconcile·/ven
   });
 });
 
-describe("confirmStepKey — /venues/confirm 확인 단계 연도 입력(감사 B5 리뷰)", () => {
+describe("confirmStepKey — 출처 확정 카드 확인 단계 연도 입력(감사 B5 리뷰 · 2026-10-04 인박스로 옮김)", () => {
   it("Enter = 확정 · Esc = 취소 · IME 조합 중·그 밖 키는 무시", () => {
     expect(confirmStepKey("Enter", false)).toBe("confirm");
     expect(confirmStepKey("Escape", false)).toBe("cancel");
     expect(confirmStepKey("Enter", true)).toBeNull();
     expect(confirmStepKey("2", false)).toBeNull();
   });
-  it("확인 단계 입력이 이 판정을 onKeyDown으로 쓴다(덱 공용 키는 입력 포커스를 무시하므로)", () => {
-    expect(fs.readFileSync(path.join(process.cwd(), "src/app/venues/confirm/page.tsx"), "utf8"))
+  it("확인 단계 입력이 이 판정을 onKeyDown으로 쓴다(무대 키는 입력 포커스를 무시하므로)", () => {
+    expect(fs.readFileSync(path.join(process.cwd(), "src/app/inbox/venue-card.tsx"), "utf8"))
       .toContain("confirmStepKey(e.key, e.nativeEvent.isComposing)");
   });
 });

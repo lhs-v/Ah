@@ -6,6 +6,7 @@ import { loadJourneyCardData } from "@/journey/card-data";
 import { loadInboxCounts, type InboxCounts } from "@/inbox/counts";
 import { loadCitationDeck } from "@/inbox/load-citation";
 import { loadAuthorDeck } from "@/inbox/load-author";
+import { VENUE_ARXIV_HREF, loadVenueDeck, parseVenueScope } from "@/inbox/load-venue";
 import { STREAM_META, firstStream, inboxHref, parseStream, type StreamKey } from "@/inbox/streams";
 import { backLabel, backLinkRedundant, isInternalFrom, withFrom } from "@/app/nav-back";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
@@ -15,11 +16,12 @@ import { resolveJourneyView, focusedPaperId } from "./journey-view";
 import JourneyQueueClient from "./journey-queue-client";
 import InboxRail from "./inbox-rail";
 import InboxStage from "./inbox-stage";
-import { StageEmpty, cardFrame, mutedLine, questionStyle } from "./stage-parts";
+import { StageEmpty, cardFrame, mutedLine, questionStyle, streamHref } from "./stage-parts";
 
 // /inbox = 사람이 판단해야 끝나는 일의 유일한 처리 화면(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §0 H1 · §3).
 // 왼쪽 레일(여섯 흐름 — loadInboxCounts 한 벌) + 오른쪽 무대(그 흐름의 카드 한 장). 서버는 수 + **고른 흐름 하나**의 데이터만 읽는다.
 //   ?stream=<key>  고른 흐름. 없으면 수가 있는 첫 흐름(전부 0이면 첫 흐름).
+//   ?scope=arxiv   출처 확정(venue)의 선택 목록 — 게재처 없는 arXiv 논문(대기 수 밖, 스펙 H6).
 //   ?paper= · ?mode=focus · ?expand=  여정 큐의 기존 링크 계약(insights/paper-next-action.ts 등) — 흐름 없이 와도 수집 복구로 간다.
 //   ?from=  복귀처(nav-back 규약) — Esc·백링크, 흐름을 옮겨도 이어 붙는다.
 export const dynamic = "force-dynamic";
@@ -54,6 +56,33 @@ export default async function InboxPage(props: {
     stage = <InboxStage stream="citation" from={from} mode="cards" items={await loadCitationDeck(db)} />;
   } else if (stream === "author") {
     stage = <InboxStage stream="author" from={from} mode="cards" items={await loadAuthorDeck(db)} />;
+  } else if (stream === "venue") {
+    // 출처 확정 — 기본은 대기 목록(미연결), ?scope=arxiv는 대기 수에 넣지 않는 선택 목록(스펙 H6).
+    const scope = parseVenueScope(one(searchParams.scope));
+    const deck = await loadVenueDeck(db, scope);
+    const keep = (href: string) => (from ? withFrom(href, from) : href);
+    stage = scope === "arxiv" ? (
+      <InboxStage
+        stream="venue" from={from} mode="cards" items={deck.items}
+        above={
+          <p style={mutedLine}>
+            게재처 없는 arXiv 논문 {deck.arxivCount}편 — 대기가 아니라 원하면 지정하는 선택 목록입니다.{" "}
+            <Link href={streamHref("venue", from)} style={{ color: "var(--link)" }}>← 대기 목록으로</Link>
+          </p>
+        }
+      />
+    ) : (
+      <InboxStage
+        stream="venue" from={from} mode="cards" items={deck.items}
+        below={deck.arxivCount > 0 ? (
+          <p style={mutedLine}>
+            <Link href={keep(VENUE_ARXIV_HREF)} style={{ color: "var(--link)" }}>
+              게재처 없는 arXiv 논문 {deck.arxivCount}편 — 원하면 지정 →
+            </Link>
+          </p>
+        ) : undefined}
+      />
+    );
   } else {
     stage = (
       <InboxStage stream={stream} from={from} mode="handoff">
@@ -78,22 +107,19 @@ export default async function InboxPage(props: {
   );
 }
 
-// ── 임시: 아직 카드가 없는 흐름(태스크 3~5에서 제거) ────────────────────────────────────────────
+// ── 임시: 아직 카드가 없는 흐름(태스크 5에서 제거) ─────────────────────────────────────────────
 // 카드 자리에 기존 처리 화면으로 가는 **실제 링크**를 둔다(자리표시자 금지). 0건이면 빈 상태 그대로.
-//   venue   → /venues/confirm — 태스크 4
 //   concept → /concepts/proposals · alias → /institutions(미귀속 표기 표) — 태스크 5
-// 카드 무대가 있는 흐름(citation·author)과 감싼 흐름(repair)은 위 분기가 먼저 받는다 — 무대 등록표(inbox-stage.tsx CARDS)와 같은 흐름.
-type InterimStream = Exclude<StreamKey, "repair" | "citation" | "author">;
+// 카드 무대가 있는 흐름(citation·author·venue)과 감싼 흐름(repair)은 위 분기가 먼저 받는다 — 무대 등록표(inbox-stage.tsx CARDS)와 같은 흐름.
+type InterimStream = Exclude<StreamKey, "repair" | "citation" | "author" | "venue">;
 const INTERIM_LABEL: Record<InterimStream, string> = {
   alias: "기관 목록의 미귀속 표기 표에서 처리",
-  venue: "출처 확정 화면에서 처리",
   concept: "개념 제안 화면에서 처리",
 };
 
 function interimHref(stream: InterimStream, counts: InboxCounts): string | null {
   if (counts[stream] === 0) return null;
   if (stream === "alias") return "/institutions";
-  if (stream === "venue") return "/venues/confirm";
   return "/concepts/proposals";
 }
 
