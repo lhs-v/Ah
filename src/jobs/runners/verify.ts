@@ -29,7 +29,7 @@ import {
 import type { JobId } from "@/jobs/ids";
 import { asLimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
-import { unitCooldown } from "./cooldown";
+import { noteUnitFailure, noteUnitSuccess, unitCooldown, unitSkipIds } from "./cooldown";
 import { trackLlm, blockedUnit, emptyUnit } from "./common";
 import type { JobCtx, JobRunners, UnitResult } from "./types";
 
@@ -66,7 +66,10 @@ async function runVerifyUnit(
   ctx: JobCtx, job: JobId, kind: VerifyKind, build: () => AnyVerifier,
 ): Promise<UnitResult> {
   const cd = unitCooldown(job);
-  const skip = new Set(ctx.manual ? [] : cd.activeIds(new Date()));
+  // 억제 중 ∪ 포기된 대상을 뺀다(수동 회차는 빈 목록 — cooldown.ts).
+  const skip = new Set(await unitSkipIds(ctx.db, job, new Date(), { manual: ctx.manual, log: ctx.log }));
+  /** 실패·파싱 실패 — 억제하고 연속 실패 수를 올린다(재시작 뒤에도 기억, 상한에 닿으면 포기). */
+  const failedUnit = (ref: string, error: string) => noteUnitFailure(ctx.db, job, ref, error, new Date(), ctx.log);
 
   let v: AnyVerifier;
   let sel: VerifierSelection<unknown>;
@@ -126,18 +129,20 @@ async function runVerifyUnit(
       tally = addPassVUnparsed(tally);
       ctx.log(`파싱 실패 ${ref} — 대상 유지 · 잠시 건너뛴다`);
       await noteAttemptSafe(ctx, verifier, target, "unparsed", ref);
-      cd.add(ref, new Date());
+      await failedUnit(ref, "파싱 실패");
       return finish(okOrPartial()); // 판정 없음 ≠ 실패(vUnparsed 칸이 말한다)
     }
     const r = await verifier.apply(ctx.db, target, verdict);
     tally = addPassVResult(tally, r);
     ctx.log(passVTargetLine(ref, r, verifier.resultLogParts(r)));
     if (r.outcome === "failed") { // 던지지 않는 착지(전이 가드 0행 = 사람 우선) — noteAttempt는 부르지 않는다
-      cd.add(ref, new Date());
+      await failedUnit(ref, r.failReason ?? "사유 미상");
       return finish("failed", r.failReason ?? "사유 미상");
     }
-    // 성공 착지지만 답을 미뤘다(다음에 다시 — 예: 출처 근거 URL이 아직 안 열림) — 실패가 아니니 단위는 ok, 억제만 실패와 같이.
+    // 성공 착지지만 답을 미뤘다(다음에 다시 — 예: 출처 근거 URL이 아직 안 열림) — 실패가 아니니 단위는 ok, 억제만 실패와 같이
+    // (메모리 책만 — 연속 실패 수에는 넣지 않는다: 미룸은 실패가 아니라 포기 상한을 태우면 안 된다).
     if (r.retryLater === true) cd.add(ref, new Date());
+    else await noteUnitSuccess(ctx.db, job, ref, ctx.log);
     return finish(okOrPartial());
   } catch (e) {
     const limit = asLimitError(e);
@@ -146,7 +151,7 @@ async function runVerifyUnit(
     const error = formatRunError(e);
     ctx.log(`실패 ${ref}: ${error}`);
     await noteAttemptSafe(ctx, verifier, target, "failed", ref);
-    cd.add(ref, new Date());
+    await failedUnit(ref, error);
     return finish("failed", error);
   }
 }
@@ -166,7 +171,7 @@ export function createVerifyRunners(kind: VerifyKind, opts: VerifyRunnerOpts = {
     async hasWork(ctx) {
       try {
         const v = build();
-        const skip = new Set(unitCooldown(job).activeIds(new Date()));
+        const skip = new Set(await unitSkipIds(ctx.db, job, new Date(), { log: ctx.log }));
         const sel = await v.select(ctx.db, VERIFY_COUNT_PEEK);
         // 단위 수로 센다(최종 리뷰 m9 — JobRunners.hasWork 계약 "지금 처리 가능한 단위 수"): auto 버킷은 대상이 몇이든
         // runOne 한 번이 전부 비우므로 있으면 1, verify 버킷은 대상 1종 = 1단위. 대상 수로 세면 화면 "백로그 N"과 판정

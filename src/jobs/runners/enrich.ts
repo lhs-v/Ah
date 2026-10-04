@@ -15,7 +15,7 @@ import {
 } from "@/notes/run-enrich";
 import { asLimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
-import { unitCooldown } from "./cooldown";
+import { noteUnitFailure, noteUnitSuccess, unitSkipIds } from "./cooldown";
 import { trackLlm, blockedUnit, emptyUnit } from "./common";
 import type { JobRunners } from "./types";
 
@@ -28,14 +28,14 @@ const keyOf = (t: Pick<EnrichTarget, "kind" | "id">) => `${t.kind}:${t.id}`;
 
 export const enrichRunners: JobRunners = {
   async hasWork(ctx) {
-    const skip = new Set(unitCooldown(JOB).activeIds(new Date()));
+    const skip = new Set(await unitSkipIds(ctx.db, JOB, new Date(), { log: ctx.log }));
     const { targets } = await selectEnrichTargetsWithStats(ctx.db, COUNT_ALL);
     return targets.filter((t) => !skip.has(keyOf(t))).length;
   },
 
   async runOne(ctx) {
-    const cd = unitCooldown(JOB);
-    const skip = new Set(ctx.manual ? [] : cd.activeIds(new Date()));
+    // 억제 중 ∪ 포기된 종을 뺀다(수동 회차는 빈 목록 — cooldown.ts).
+    const skip = new Set(await unitSkipIds(ctx.db, JOB, new Date(), { manual: ctx.manual, log: ctx.log }));
     const { targets } = await selectEnrichTargetsWithStats(ctx.db, skip.size + 1);
     const target = targets.find((t) => !skip.has(keyOf(t)));
     if (target === undefined) { ctx.log("enrich — 대상 없음"); return emptyUnit(); }
@@ -50,12 +50,13 @@ export const enrichRunners: JobRunners = {
       const tally = addEnrichResult(emptyEnrichTally(1), r);
       ctx.log(enrichDoneLine(target, r));
       if (tally.dSectionSumMismatch > 0) ctx.log(`⚠ 절 집계 불일치 ${unitId}`);
+      await noteUnitSuccess(ctx.db, JOB, keyOf(target), ctx.log);
       return { status: "ok", unitId, counters: { ...tally, ...llm.counters() }, ...llm.stamp() };
     } catch (e) {
       const limit = asLimitError(e); // 개념 단위 격리 대상이 아니다 — 다음 종도 같은 벽을 맞는다
       if (limit) return blockedUnit(unitId, limit, { ...emptyEnrichTally(1), ...llm.counters() });
-      cd.add(keyOf(target), new Date());
       const error = formatRunError(e);
+      await noteUnitFailure(ctx.db, JOB, keyOf(target), error, new Date(), ctx.log);
       ctx.log(`실패 ${unitId}: ${error} · 이 종은 잠시 건너뛴다`);
       return {
         status: "failed", unitId,

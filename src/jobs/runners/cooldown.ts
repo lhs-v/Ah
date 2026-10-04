@@ -5,18 +5,42 @@
  * 뽑힌다(구 run-verify의 R2 논증 — "예산을 1씩 쪼개면 실패한 top-1이 매 호출 다시 뽑힌다"). 그래서
  * 실패한 단위를 지수 백오프로 잠시 빼 둔다. 규칙·만료는 notes/failure-cooldown.ts(순수) 그대로다.
  *
- * 왜 모듈 상태인가: JobCtx(데몬이 조립)에 칸을 늘리지 않고, 데몬 프로세스 한 벌의 "예의"로 둔다 — 재시작하면
- * 한 번 더 해 보는 것이 맞다(failure-cooldown 헤더와 같은 판단). 잡마다 따로 두는 이유는 키 공간이 달라서다
- * (note·suggest = 논문 id · enrich = `kind:id` · verify = `name/label`) — 같은 논문이 note에서 실패해도
- * suggest 큐의 그 논문은 굶기지 않는다.
- * 비우는 자리(데몬): `run:<id>` 수동 신호 → clearUnitCooldowns(id) · `resume:<provider>` → clearUnitCooldowns().
- * 한도(blocked)는 여기 오지 않는다 — 대상 탓이 아니라 공급자의 벽이다.
+ * 두 층이다(2026-10-05):
+ *   · 메모리 책(잡마다 한 벌) — 대기 곡선(failureWaitMs)의 계산 자리. JobCtx(데몬이 조립)에 칸을 늘리지 않는 모듈 상태다.
+ *   · DB 표 `job_unit_failures` — 단위별 **연속** 실패 수. 메모리뿐이던 동안 데몬이 재시작할 때마다(로그상 44회) 억제가 0이 되어
+ *     결정적으로 실패하는 단위가 재시작마다 다시 시도됐다. 실패 시 +1(noteUnitFailure), 성공 시 행 삭제(noteUnitSuccess), 그리고
+ *     프로세스가 그 잡의 억제를 처음 조회할 때 표로 메모리 책을 시드한다(unitSkipIds) — 곡선은 메모리 책의 것 그대로다.
+ *   연속 실패가 `UNIT_FAILURE_GIVE_UP`에 닿은 단위는 **포기**한다(선별에서 뺀다). 수동 회차([지금 실행] — ctx.manual)는 억제도 포기도
+ *   보지 않고 한 번 시도하며, 성공하면 행이 지워져 포기가 풀린다.
+ * 표를 못 읽고 못 쓰면(마이그레이션 전·DB 오류) 메모리 책만으로 종전처럼 돈다 — 억제 기록이 단위를 죽이면 안 된다.
+ *
+ * 잡마다 따로 두는 이유는 키 공간이 달라서다(note·suggest = 논문 id · enrich = `kind:id` · verify = `name/label`) — 같은 논문이
+ * note에서 실패해도 suggest 큐의 그 논문은 굶기지 않는다.
+ * 비우는 자리(데몬): `run:<id>` 수동 신호 → clearUnitCooldowns(id) · `resume:<provider>` → clearUnitCooldowns(). 메모리 책만 비운다
+ * (표의 연속 실패 수는 사실이라 그대로다 — 포기된 단위는 수동 회차가 성공시켜야 풀린다).
+ * 한도(blocked)·공급자 정지는 여기 오지 않는다 — 대상 탓이 아니라 공급자의 벽이다(러너가 blockedUnit으로 먼저 착지한다).
  */
-import { NOTE_RUNNER_FAIL_COOLDOWN_MS } from "@/db/schema";
+import { and, eq, sql } from "drizzle-orm";
+import { NOTE_RUNNER_FAIL_COOLDOWN_MS, jobUnitFailures } from "@/db/schema";
+import type { Db } from "@/db/client";
 import { createFailureCooldown, type FailureCooldown } from "@/notes/failure-cooldown";
+import { formatRunError } from "@/ops/job-runs";
 import type { JobId } from "@/jobs/ids";
 
+/**
+ * 같은 단위가 이만큼 **연속** 실패하면 더 시도하지 않는다. 5인 이유: 대기 곡선이 1·2·4·8·16시간이라 다섯 번이면 하루 넘게 다섯 번을
+ * 서로 다른 때에 해 본 것이다 — 일시 장애(환경·네트워크)는 그 안에 풀리고, 그래도 실패하면 대상 자체의 결정적 고장으로 본다.
+ * 검증 잡의 DB 시도 상한(3 — src/verify/attempt.ts)보다 느슨하게 둔다: 이쪽은 그 상한이 없는 잡(note·suggest·enrich·verify.benchmark)의 안전판이다.
+ */
+export const UNIT_FAILURE_GIVE_UP = 5;
+
+const LAST_ERROR_MAX = 500;
+
 const books = new Map<JobId, FailureCooldown>();
+/** 잡별로 "이 DB에서 시드했다" — 프로세스당 한 번(테스트는 DB를 새로 만들어 서로 새지 않는다). 비우기(clear) 뒤에 다시 시드하지 않는다. */
+const seeded = new Map<JobId, WeakSet<Db>>();
+
+type Log = (m: string) => void;
 
 export function unitCooldown(job: JobId): FailureCooldown {
   let book = books.get(job);
@@ -27,11 +51,72 @@ export function unitCooldown(job: JobId): FailureCooldown {
   return book;
 }
 
-/** job을 주면 그 잡만, 없으면 전부 — 실패 횟수도 0으로(사람이 "지금 다시"라고 했다). */
+/** job을 주면 그 잡만, 없으면 전부 — 실패 횟수도 0으로(사람이 "지금 다시"라고 했다). 메모리 책만이다(파일 머리). */
 export function clearUnitCooldowns(job?: JobId): void {
   if (job === undefined) {
     for (const book of books.values()) book.clear();
     return;
   }
   books.get(job)?.clear();
+}
+
+/**
+ * 선별에서 뺄 단위 id — 억제 중(메모리 책) ∪ 포기(표의 연속 실패 ≥ UNIT_FAILURE_GIVE_UP). 수동 회차는 빈 목록.
+ * 이 프로세스가 그 잡을 처음 조회하면 표로 메모리 책을 시드한다(재시작 뒤에도 대기가 이어진다 — 만료·상한은 책의 규칙).
+ */
+export async function unitSkipIds(
+  db: Db, job: JobId, now: Date, opts: { manual?: boolean; log?: Log } = {},
+): Promise<string[]> {
+  const book = unitCooldown(job);
+  let rows: { unitId: string; failures: number; lastFailedAt: Date }[] = [];
+  try {
+    rows = await db
+      .select({ unitId: jobUnitFailures.unitId, failures: jobUnitFailures.failures, lastFailedAt: jobUnitFailures.lastFailedAt })
+      .from(jobUnitFailures)
+      .where(eq(jobUnitFailures.job, job));
+    let done = seeded.get(job);
+    if (done === undefined) { done = new WeakSet(); seeded.set(job, done); }
+    if (!done.has(db)) {
+      for (const r of rows) book.restore(r.unitId, r.lastFailedAt, r.failures);
+      done.add(db);
+    }
+  } catch (e) {
+    opts.log?.(`실패 기억 읽기 실패(${job}): ${formatRunError(e)} — 이 프로세스의 억제만 본다`);
+  }
+  if (opts.manual) return [];
+  const skip = new Set(book.activeIds(now));
+  for (const r of rows) if (r.failures >= UNIT_FAILURE_GIVE_UP) skip.add(r.unitId);
+  return [...skip];
+}
+
+/** 단위가 실패했다 — 메모리 책에 넣고 표의 연속 실패 수를 1 올린다. 포기 상한에 닿는 순간 로그 한 줄. */
+export async function noteUnitFailure(
+  db: Db, job: JobId, unitId: string, error: string, now: Date, log?: Log,
+): Promise<void> {
+  unitCooldown(job).add(unitId, now);
+  try {
+    const lastError = error.slice(0, LAST_ERROR_MAX);
+    const [row] = await db
+      .insert(jobUnitFailures)
+      .values({ job, unitId, failures: 1, lastFailedAt: now, lastError })
+      .onConflictDoUpdate({
+        target: [jobUnitFailures.job, jobUnitFailures.unitId],
+        set: { failures: sql`${jobUnitFailures.failures} + 1`, lastFailedAt: now, lastError },
+      })
+      .returning({ failures: jobUnitFailures.failures });
+    if (row?.failures === UNIT_FAILURE_GIVE_UP) {
+      log?.(`포기 ${job} ${unitId} — 연속 실패 ${UNIT_FAILURE_GIVE_UP}회, 더 시도하지 않는다([지금 실행]은 한 번 더 시도한다)`);
+    }
+  } catch (e) {
+    log?.(`실패 기억 쓰기 실패(${job} ${unitId}): ${formatRunError(e)}`);
+  }
+}
+
+/** 단위가 성공했다 — 연속 실패가 끊겼으니 표의 행을 지운다(포기 표지도 함께 풀린다). */
+export async function noteUnitSuccess(db: Db, job: JobId, unitId: string, log?: Log): Promise<void> {
+  try {
+    await db.delete(jobUnitFailures).where(and(eq(jobUnitFailures.job, job), eq(jobUnitFailures.unitId, unitId)));
+  } catch (e) {
+    log?.(`실패 기억 지우기 실패(${job} ${unitId}): ${formatRunError(e)}`);
+  }
 }

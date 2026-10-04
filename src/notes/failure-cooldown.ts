@@ -5,8 +5,9 @@
  * 회차 = 프로세스였을 땐 작업 스케줄러의 매시 재기동이 그 사이에 강제 간격을 줬지만, 데몬은 30초 안전망이 곧바로
  * 다시 판정하므로 "결정적으로 실패하는 1편"이 백오프 없는 연속 LLM 호출을 만든다(구독을 태운다).
  *
- * 왜 DB가 아니라 메모리인가: 이건 이력이 아니라 **이 프로세스의 예의**다. 재시작하면 한 번 더 해
- * 보는 것이 맞고(환경 문제였을 수 있다), 스키마는 닫혀 있다(새 컬럼 금지). 사람이 /status에서
+ * 이 모듈은 메모리 책(대기 곡선의 계산 자리)이다. 처음엔 이것뿐이었는데("재시작하면 한 번 더 해 보는 것이 맞다"), 데몬 재시작이
+ * 잦아(로그상 44회) 결정적으로 실패하는 단위가 재시작마다 다시 시도됐다 — 10-05부터 연속 실패 수를 `job_unit_failures`에 남기고
+ * 재시작 뒤 restore()로 이 책을 시드한다(src/jobs/runners/cooldown.ts — 곡선·상한은 여기 것 그대로). 사람이 /status에서
  * [지금 실행]·[재개]를 누르면 "지금 다시 해 보라"는 뜻이므로 호출부가 clear()로 전부 비운다.
  *
  * 한도(LimitError)는 여기 오지 않는다 — 그건 논문의 문제가 아니라 공급자의 벽이라 정책 일시정지가
@@ -23,6 +24,9 @@ import { NOTE_RUNNER_FAIL_COOLDOWN_MAX_MS } from "@/db/schema";
 export type FailureCooldown = {
   /** 이 논문이 방금 실패했다. 같은 id를 다시 넣으면 **횟수가 1 오르고** 그 시각부터 새로 센다. */
   add(id: string, now: Date): void;
+  /** 저장된 실패 기억을 되살린다(데몬 재시작 뒤 시드 — src/jobs/runners/cooldown.ts). 횟수를 올리지 않고 그대로 놓는다 —
+   *  이미 더 새로운 기록이 있으면 건드리지 않는다. 대기·만료는 add로 쌓인 기록과 같은 규칙(failureWaitMs·상한)이다. */
+  restore(id: string, lastFailedAt: Date, failures: number): void;
   /** 아직 억제 중인가(경계는 열려 있다 — 정확히 주기가 지나면 다시 시도한다). */
   shouldSkip(id: string, now: Date): boolean;
   /** 아직 억제 중인 id 전부(만료된 것은 빠진다) — 백로그 판정에서 `not in`으로 빼기 위한 창.
@@ -66,6 +70,11 @@ export function createFailureCooldown(
       // 상한까지 조용했던 기록은 잇지 않는다(위 stale 논증 — 자기 자신도 같은 규칙).
       const n = prev && !stale(prev, now) ? prev.n + 1 : 1;
       failed.set(id, { at: now.getTime(), n });
+    },
+    restore(id, lastFailedAt, failures) {
+      const prev = failed.get(id);
+      if (prev != null && prev.at >= lastFailedAt.getTime()) return;
+      failed.set(id, { at: lastFailedAt.getTime(), n: Math.max(1, failures) });
     },
     shouldSkip(id, now) {
       const e = failed.get(id);

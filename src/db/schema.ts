@@ -1212,6 +1212,20 @@ export const jobRuns = pgTable("job_runs", {
   index("job_runs_job_started_idx").on(t.job, t.startedAt),
 ]);
 
+// ── 단위 실패 기억(2026-10-05) — 실패 억제를 데몬 재시작 뒤에도 잇는다 ─────────────────
+// 단위(논문·엔티티·검증 대상)별 **연속** 실패 수. 종전의 실패 억제는 프로세스 메모리뿐이라(src/jobs/runners/cooldown.ts) 데몬이
+// 재시작할 때마다(로그상 44회) 0이 되어, 결정적으로 실패하는 단위가 재시작마다 다시 시도됐다(note가 가장 비싼 호출이다).
+// 실패 시 upsert(+1), 성공 시 행 삭제 — 행이 있다는 것이 "지금 연속 실패 중"이다. 한도·공급자 정지로 인한 중단(blocked)은 세지 않는다.
+// unit_id는 잡마다 어휘가 다르다(note·suggest = 논문 id · enrich = `kind:id` · verify.* = `name/label`) — 그래서 FK가 없다.
+// 읽고 쓰는 곳은 cooldown.ts 한 벌(메모리 억제 시드 + 포기 상한 UNIT_FAILURE_GIVE_UP).
+export const jobUnitFailures = pgTable("job_unit_failures", {
+  job: text("job").notNull(),
+  unitId: text("unit_id").notNull(),
+  failures: integer("failures").notNull(),
+  lastFailedAt: timestamp("last_failed_at").notNull(),
+  lastError: text("last_error"),
+}, (t) => [primaryKey({ columns: [t.job, t.unitId] })]);
+
 // ── Pass D 절 저장소(2026-08-04 · benchmark kind는 2026-08-12) ─────────────
 // 개념·분야·벤치마크 페이지 내용을 **절 단위**로 저장한다. 절마다 잠금·출처·버전이 따로 필요해
 // 컬럼으로는 절이 늘 때마다 스키마가 늘어난다(설계 §4).

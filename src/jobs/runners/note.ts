@@ -13,7 +13,7 @@
  *
  * counters 키(단위당): note = doneA(1)·deposited·autoApplied·skippedRejected·skippedUnknown·failed(실패 시 1) + LLM 3키 ·
  * suggest = doneB(1)·같은 넷·failed + LLM 3키. **note 단위는 doneA:1 ∧ failed:1이 함께 나올 수 있다** — 노트는
- * 저장됐고 이어 붙인 suggest 단계가 실패한 경우다. 그 억제는 suggest 책(unitCooldown("suggest"))에 넣는다:
+ * 저장됐고 이어 붙인 suggest 단계가 실패한 경우다. 그 억제는 suggest 책(noteUnitFailure(…"suggest"))에 넣는다:
  * 그 논문은 이미 note 큐를 떠나 suggest 큐에 있으므로 note 책에 넣으면 아무것도 막지 못하고 suggest 잡이
  * 같은 실패를 바로 되풀이한다.
  *
@@ -32,7 +32,7 @@ import { loadSuggestInput, type SuggestInput } from "@/notes/suggest-input";
 import { countPaperQueue, nextPaperTarget, type PaperQueue } from "@/notes/select-targets";
 import { asLimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
-import { unitCooldown } from "./cooldown";
+import { noteUnitFailure, noteUnitSuccess, unitSkipIds } from "./cooldown";
 import {
   trackLlm, replyLabel, replyEffort, blockedUnit, emptyUnit, type LlmTracker,
 } from "./common";
@@ -78,8 +78,8 @@ function suggestDoneLine(title: string | null, r: IngestSuggestionsResult): stri
 }
 
 async function runPaperUnit(ctx: JobCtx, queue: PaperQueue): Promise<UnitResult> {
-  const cd = unitCooldown(queue);
-  const t = await nextPaperTarget(ctx.db, queue, ctx.manual ? [] : cd.activeIds(new Date()));
+  // 억제 중 ∪ 포기된 논문을 뺀다(수동 회차는 빈 목록 — cooldown.ts).
+  const t = await nextPaperTarget(ctx.db, queue, await unitSkipIds(ctx.db, queue, new Date(), { manual: ctx.manual, log: ctx.log }));
   if (t == null) { ctx.log(`${queue} — 대상 없음`); return emptyUnit(); }
 
   const llm = trackLlm(ctx);
@@ -102,6 +102,7 @@ async function runPaperUnit(ctx: JobCtx, queue: PaperQueue): Promise<UnitResult>
       counters.doneA = 1;
       if (ctx.shouldStop()) {
         ctx.log(`완료(정리 노트만) ${p.title} — 종료 요청, 연결 제안은 suggest 잡이 잇는다`);
+        await noteUnitSuccess(ctx.db, "note", t.id, ctx.log);
         return finish("ok");
       }
     } else {
@@ -117,6 +118,7 @@ async function runPaperUnit(ctx: JobCtx, queue: PaperQueue): Promise<UnitResult>
     counters.skippedRejected = r.skippedRejected;
     counters.skippedUnknown = r.skippedUnknown;
     ctx.log(suggestDoneLine(p.title, r));
+    await noteUnitSuccess(ctx.db, queue, t.id, ctx.log);
     return finish("ok");
   } catch (e) {
     // 한도는 논문 단위 격리 대상이 아니다 — 억제에 넣으면 재개 뒤 그 논문만 더 굶는다.
@@ -124,9 +126,10 @@ async function runPaperUnit(ctx: JobCtx, queue: PaperQueue): Promise<UnitResult>
     if (limit) return blockedUnit(t.id, limit, { ...counters, ...llm.counters() });
     counters.failed = 1;
     // note 단계가 끝난 뒤(doneA=1) 이어 붙인 suggest에서 났으면 suggest 책 — 논문은 이미 suggest 큐에 있다(파일 머리).
-    const book = queue === "note" && counters.doneA === 1 ? unitCooldown("suggest") : cd;
-    book.add(t.id, new Date());
+    const noteDone = queue === "note" && counters.doneA === 1;
     const error = formatRunError(e);
+    if (noteDone) await noteUnitSuccess(ctx.db, "note", t.id, ctx.log); // 노트 단계는 성공했다 — note의 연속 실패는 끊겼다
+    await noteUnitFailure(ctx.db, noteDone ? "suggest" : queue, t.id, error, new Date(), ctx.log);
     ctx.log(`실패 ${t.id}: ${error} · 이 논문은 잠시 건너뛴다(실패가 반복될수록 간격이 2배씩 — [지금 실행]을 누르면 즉시)`);
     return finish("failed", error);
   }
@@ -134,11 +137,11 @@ async function runPaperUnit(ctx: JobCtx, queue: PaperQueue): Promise<UnitResult>
 
 // hasWork = countPaperQueue 1문장 — note·suggest는 cheapBacklog 잡(웹 상태 표가 렌더마다 부른다).
 export const noteRunners: JobRunners = {
-  hasWork: (ctx) => countPaperQueue(ctx.db, "note", unitCooldown("note").activeIds(new Date())),
+  hasWork: async (ctx) => countPaperQueue(ctx.db, "note", await unitSkipIds(ctx.db, "note", new Date(), { log: ctx.log })),
   runOne: (ctx) => runPaperUnit(ctx, "note"),
 };
 
 export const suggestRunners: JobRunners = {
-  hasWork: (ctx) => countPaperQueue(ctx.db, "suggest", unitCooldown("suggest").activeIds(new Date())),
+  hasWork: async (ctx) => countPaperQueue(ctx.db, "suggest", await unitSkipIds(ctx.db, "suggest", new Date(), { log: ctx.log })),
   runOne: (ctx) => runPaperUnit(ctx, "suggest"),
 };
