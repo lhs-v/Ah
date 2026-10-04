@@ -131,11 +131,10 @@ export function stageKeyAction(e: StageKeyEvent): StageKeyAction | null {
  * 무대 모드별로 받는 키.
  *   cards       카드 무대 — 전부
  *   handoff     아직 카드가 없는 흐름의 임시 안내(기존 처리 화면 링크) — 흐름 이동·나가기만
- *   passthrough 기존 화면을 감싼 흐름(수집 복구 — 여정 큐가 j/k/Enter/Esc를 쓴다) — 흐름 이동만
+ * (구 passthrough — 여정 큐 화면을 감싸던 모드 — 는 수집 복구가 카드가 되며 지웠다, 태스크 4.)
  */
-export type StageMode = "cards" | "handoff" | "passthrough";
+export type StageMode = "cards" | "handoff";
 export function keyAllowed(a: StageKeyAction, mode: StageMode): boolean {
   if (mode === "cards") return true;
-  if (a.kind === "stream") return true;
-  return mode === "handoff" && a.kind === "exit";
+  return a.kind === "stream" || a.kind === "exit";
 }

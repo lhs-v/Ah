@@ -23,11 +23,11 @@ const render = (data: JourneyCardData, variant: "inline" | "focus" | "collapsed"
 
 const repair: JourneyCardData = {
   stage: "repair",
-  paper: { id: "p1", title: "Stalled Paper", status: "needs_review", arxivId: null, hasPdf: true },
+  paper: { id: "p1", title: "Stalled Paper", status: "needs_review", arxivId: null, hasPdf: true, failure: null },
 };
 const repairNoPdf: JourneyCardData = {
   stage: "repair",
-  paper: { id: "p0", title: "No Body", status: "needs_review", arxivId: null, hasPdf: false },
+  paper: { id: "p0", title: "No Body", status: "needs_review", arxivId: null, hasPdf: false, failure: null },
 };
 const meta: JourneyCardData = {
   stage: "confirm_meta",
@@ -52,6 +52,17 @@ describe("JourneyCard — 단계 2종", () => {
     expect(html).toContain("본문(PDF)이 없습니다");
     expect(html).toContain("PDF 업로드");
     expect(html).not.toContain("arXiv ID");
+    expect(html).not.toContain("멈춘 단계");
+  });
+
+  it("repair: 실패 논문은 멈춘 단계·오류를 근거로 낸다(인박스 복구 카드와 같은 표시부)", () => {
+    const html = render({
+      stage: "repair",
+      paper: { id: "p3", title: "Broken", status: "failed", arxivId: null, hasPdf: true, failure: { step: "metadata", error: "S2 429" } },
+    }, "inline");
+    expect(html).toContain("실패");
+    expect(html).toMatch(/멈춘 단계: <span[^>]*>메타데이터<\/span>/);
+    expect(html).toContain("S2 429");
   });
 
   it("confirm_meta: 서지 + 본문 추정 제목 + [맞음]·[다른 논문]", () => {

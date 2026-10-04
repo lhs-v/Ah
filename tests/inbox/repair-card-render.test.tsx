@@ -1,0 +1,95 @@
+/**
+ * 인박스 무대 + 수집 복구·메타 확인 흐름 카드 정적 렌더(스펙 §2 repair 행 · §3) — stage-render.test.tsx와 같은 기법.
+ *   ① 메타 확인: 질문(STREAM_META.repair.question) · 근거(붙은 서지 vs 본문 추정 제목 — 여정 카드와 같은 표시부) ·
+ *      1 맞음(강조, 되돌릴 수 있음) · 2 다른 논문(되돌릴 수 없음) · arXiv ID 입력칸
+ *   ② 복구: 질문 "왜 못 들어왔나?" · 근거(멈춘 사유·단계·오류) · 본문 있음 → 1 다시 시도 · 2 PDF 올리기(둘 다 되돌릴 수 없음),
+ *      본문 없음 → 1 PDF 올리기뿐 · 숨은 파일 입력
+ *   ③ 흡수 알림 줄(닫기) — 카드 위 흐름 줄 ④ 빈 흐름
+ */
+import { describe, it, expect } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import InboxStage from "@/app/inbox/inbox-stage";
+import { AbsorbedNotices, REPAIR_QUESTION } from "@/app/inbox/repair-card";
+import type { RepairItem } from "@/inbox/load-repair";
+import { STREAM_META } from "@/inbox/streams";
+
+const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
+const render = (el: React.ReactElement) =>
+  renderToStaticMarkup(<AppRouterContext.Provider value={routerStub}>{el}</AppRouterContext.Provider>);
+
+const meta: RepairItem = {
+  stage: "confirm_meta",
+  paper: {
+    id: "p-meta", title: "Attention Is All You Need", authors: ["A", "B"], year: "2017", venue: "NeurIPS",
+    arxivId: "1706.03762", s2Id: "s2-1", guessedTitle: "Attention Is All You Need",
+  },
+};
+const failed: RepairItem = {
+  stage: "repair",
+  paper: { id: "p-fail", title: "Broken", status: "failed", arxivId: null, hasPdf: true, failure: { step: "extract", error: "pdf parse error" } },
+};
+const noPdf: RepairItem = {
+  stage: "repair",
+  paper: { id: "p-nopdf", title: "No Body", status: "needs_review", arxivId: null, hasPdf: false, failure: null },
+};
+
+describe("InboxStage — 메타 확인 카드", () => {
+  const html = render(<InboxStage stream="repair" from={null} mode="cards" items={[meta, failed]} />);
+  it("질문 · 단계 꼬리표 · i / N · 판단하면 줄", () => {
+    expect(html).toContain(STREAM_META.repair.question);
+    expect(html).toContain("메타 확인");
+    expect(html).toContain("1 / 2");
+    expect(html).toContain(STREAM_META.repair.effect);
+  });
+  it("근거: 붙은 서지 vs 본문 추정 제목 · 논문 페이지(인박스 복귀)", () => {
+    expect(html).toContain("A, B · 2017 · NeurIPS");
+    expect(html).toContain("본문 추정 제목");
+    expect(html).toContain(`href="/papers/p-meta?from=%2Finbox%3Fstream%3Drepair"`);
+  });
+  it("행동: 1 맞음(강조·되돌릴 수 있음) · 2 다른 논문(되돌릴 수 없음) · arXiv 입력칸(2번이 포커스)", () => {
+    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>맞음<\/button><\/span>/);
+    expect(html).toMatch(/<kbd[^>]*>2<\/kbd>다른 논문<\/button><span[^>]*>되돌릴 수 없음/);
+    expect(html.match(/border:1px solid var\(--accent-gold\)/g)).toHaveLength(1);
+    expect(html).toContain('id="inbox-repair-arxiv-p-meta"');
+    expect(html).toContain('value="1706.03762"');
+  });
+});
+
+describe("InboxStage — 복구 카드", () => {
+  it("본문 있음: 질문 · 멈춘 단계·오류 · 1 다시 시도 · 2 PDF 올리기(둘 다 되돌릴 수 없음)", () => {
+    const html = render(<InboxStage stream="repair" from={null} mode="cards" items={[failed]} />);
+    expect(html).toContain(REPAIR_QUESTION);
+    expect(html).toContain("복구");
+    expect(html).toMatch(/멈춘 단계: <span[^>]*>텍스트 추출<\/span>/);
+    expect(html).toContain("pdf parse error");
+    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>다시 시도<\/button><span[^>]*>되돌릴 수 없음/);
+    expect(html).toMatch(/<kbd[^>]*>2<\/kbd>PDF 올리기<\/button><span[^>]*>되돌릴 수 없음/);
+    expect(html).toContain('id="inbox-repair-arxiv-p-fail"');
+    expect(html).toContain('id="inbox-repair-file-p-fail"');
+  });
+  it("본문 없음: 1 PDF 올리기뿐(재해소 손잡이 없음)", () => {
+    const html = render(<InboxStage stream="repair" from={null} mode="cards" items={[noPdf]} />);
+    expect(html).toContain("본문(PDF)이 없습니다");
+    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>PDF 올리기<\/button>/);
+    expect(html).not.toContain("다시 시도");
+    expect(html).not.toContain("inbox-repair-arxiv-");
+  });
+});
+
+describe("수집 복구 흐름 줄", () => {
+  it("흡수 알림: 제목·업로드 날짜·닫기, 없으면 아무것도", () => {
+    const html = render(
+      <AbsorbedNotices notices={[{ eventId: "e1", paperId: "p1", title: "Dup", uploadedAt: new Date("2026-09-03T03:00:00Z") }]} />,
+    );
+    expect(html).toContain("같은 논문이 이미 있어 흡수했습니다 — Dup(2026-09-03 업로드)");
+    expect(html).toContain("닫기");
+    expect(render(<AbsorbedNotices notices={[]} />)).toBe("");
+  });
+  it("빈 흐름은 진행할 목록 없음 + emptyNote, 아래 줄(노트 대기)은 선다", () => {
+    const html = render(<InboxStage stream="repair" from={null} mode="cards" items={[]} below={<p>정리 노트를 기다리는 논문 2편</p>} />);
+    expect(html).toContain("진행할 목록 없음");
+    expect(html).toContain(STREAM_META.repair.emptyNote);
+    expect(html).toContain("정리 노트를 기다리는 논문 2편");
+  });
+});

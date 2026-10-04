@@ -1,0 +1,57 @@
+/**
+ * 수집 복구·메타 확인 흐름 로더(src/inbox/load-repair.ts) — 스펙 §2 repair 행.
+ *   ① 순서·집합 = 여정 큐(대기 수 loadInboxCounts.repair와 같은 함수), 카드 재료 = 여정 카드 로더(여러 편)
+ *   ② 옛 링크(?paper=·?expand=)의 논문이 맨 앞 — 큐에 없으면 순서 그대로
+ *   ③ 앞 REPAIR_CARD_LIMIT장만, total은 전체 ④ 흡수 알림·노트 대기는 카드가 아니다(수 밖)
+ */
+import { describe, it, expect } from "vitest";
+import { createTestDb } from "../helpers/db";
+import { paperEvents, papers } from "@/db/schema";
+import { REPAIR_CARD_LIMIT, loadRepairDeck, orderWithLead } from "@/inbox/load-repair";
+import { loadInboxCounts } from "@/inbox/counts";
+
+const T = (iso: string) => new Date(iso);
+
+describe("orderWithLead", () => {
+  it("lead를 맨 앞으로, 없거나 큐 밖이면 그대로", () => {
+    expect(orderWithLead(["a", "b", "c"], "c")).toEqual(["c", "a", "b"]);
+    expect(orderWithLead(["a", "b"], null)).toEqual(["a", "b"]);
+    expect(orderWithLead(["a", "b"], "zz")).toEqual(["a", "b"]);
+  });
+});
+
+describe("loadRepairDeck", () => {
+  it("큐 순서(복구 → 메타 확인)대로 카드, lead가 맨 앞, total = 대기 수, 흡수 알림·노트 대기는 따로", async () => {
+    const db = await createTestDb();
+    const [meta, rep, , absorbed] = await db.insert(papers).values([
+      { title: "meta", status: "ready", pdfPath: "/m.pdf", metaSource: "title_match", createdAt: T("2026-09-01T00:00:00Z") },
+      { title: "repair", status: "failed", createdAt: T("2026-09-02T00:00:00Z") },
+      { title: "awaiting", status: "ready", pdfPath: "/w.pdf", metaSource: "arxiv_id", fullText: "body", mapStatus: "active" },
+      { title: "absorbed", status: "ready", pdfPath: "/a.pdf", metaSource: "arxiv_id" },
+    ]).returning();
+    await db.insert(paperEvents).values({ paperId: absorbed.id, kind: "absorbed_duplicate", title: "흡수", detail: { uploadedAt: "2026-09-03T00:00:00Z" } });
+
+    const deck = await loadRepairDeck(db);
+    expect(deck.items.map((c) => [c.paper.id, c.stage])).toEqual([[rep.id, "repair"], [meta.id, "confirm_meta"]]);
+    expect(deck.total).toBe((await loadInboxCounts(db)).repair);
+    expect(deck.absorbedNotices.map((n) => n.paperId)).toEqual([absorbed.id]);
+    expect(deck.awaitingNotes).toBe(1); // awaiting — 본문 있고 노트 없는 ready 논문(판단 아님, 카드 아님)
+
+    const led = await loadRepairDeck(db, meta.id);
+    expect(led.items.map((c) => c.paper.id)).toEqual([meta.id, rep.id]);
+  });
+
+  it(`앞 ${REPAIR_CARD_LIMIT}장만 싣고 total은 전체 — lead는 상한 밖이어도 맨 앞`, async () => {
+    const db = await createTestDb();
+    const rows = await db.insert(papers).values(
+      Array.from({ length: REPAIR_CARD_LIMIT + 3 }, (_, i) => ({
+        title: `p${i}`, status: "needs_review" as const, createdAt: new Date(Date.UTC(2026, 8, 1, 0, i)),
+      })),
+    ).returning();
+    const last = rows[rows.length - 1];
+    const deck = await loadRepairDeck(db, last.id);
+    expect(deck.items).toHaveLength(REPAIR_CARD_LIMIT);
+    expect(deck.total).toBe(REPAIR_CARD_LIMIT + 3);
+    expect(deck.items[0].paper.id).toBe(last.id);
+  });
+});

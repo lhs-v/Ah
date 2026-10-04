@@ -16,6 +16,7 @@ import { t, tFull, tKo } from "@/app/terms";
 import { fmtAbs, fmtDate, fmtWhen } from "@/app/format-time";
 import { INSTITUTION_ENTITY_MIN_PAPERS, INSTITUTION_PROMOTE_BATCH } from "@/db/schema";
 import { STREAM_KEYS, STREAM_META, inboxHref } from "@/inbox/streams";
+import { ingestStepLabel } from "@/ingest/step-labels";
 
 // §10 상태 탭 — 유지보수 가시성(주목적과 분리): 대기열 잔량·신선도 3색·잡 이력 20. 실행 구조 리뉴얼(§6)로
 // LLM 정책 카드·실행 버튼은 /status/jobs(잡 관리)로, 사람 판단(큐레이터 제안 포함)은 인박스(/inbox?stream=…)로 모였다 — 여기는 "잘 돌고 있나"만 본다.
@@ -29,18 +30,7 @@ const COLOR: Record<Freshness, string> = {
 };
 const STATUS_LABEL: Record<Freshness, string> = { fresh: "신선", warn: "주의", stale: "지연" };
 
-// 인제스트 스텝 한글 라벨 — 실패 논문 표시용.
-const STEP_LABEL: Record<string, string> = {
-  fetch_pdf: "PDF 받기",
-  extract: "텍스트 추출",
-  metadata: "메타데이터",
-  embed: "임베딩",
-  reception: "인용 수집",
-  references: "참고문헌",
-  graph: "지도 반영",
-  wiki: "위키",
-  cwc: "CWC 연동",
-};
+// 인제스트 스텝 한글 라벨(실패 논문 표시용)은 src/ingest/step-labels.ts 한 벌 — 인박스 수집 복구 카드와 같이 쓴다.
 
 // fmtWhen·fmtAbs는 format-time.ts로 추출 — 절 블록(entity-sections-view)과 표기 단일 원천.
 
@@ -257,7 +247,7 @@ export default async function StatusPage() {
                     {p.steps.map((s, i) => (
                       <span key={s.step}>
                         {i > 0 && " · "}
-                        <span style={{ color: "var(--err)" }}>{STEP_LABEL[s.step] ?? s.step}</span>
+                        <span style={{ color: "var(--err)" }}>{ingestStepLabel(s.step)}</span>
                         {s.error && <span title={s.error}> — {s.error.slice(0, 60)}</span>}
                       </span>
                     ))}

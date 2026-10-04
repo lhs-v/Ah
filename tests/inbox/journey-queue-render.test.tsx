@@ -27,7 +27,7 @@ const queue: JourneyQueue = {
 };
 const repairCard: JourneyCardData = {
   stage: "repair",
-  paper: { id: "p1", title: "Repair Me", status: "needs_review", arxivId: null, hasPdf: true },
+  paper: { id: "p1", title: "Repair Me", status: "needs_review", arxivId: null, hasPdf: true, failure: null },
 };
 
 const render = (view: Parameters<typeof JourneyQueueClient>[0]["view"], card: JourneyCardData | null) =>

@@ -5,8 +5,8 @@
  *
  * 모드(inbox-stage-logic StageMode):
  *   cards       흐름 카드(CARDS 등록표) — 이 파일이 카드 틀을 그린다
- *   handoff     아직 카드가 없는 흐름 — 서버가 그린 임시 안내(children)를 감싸고 h/l·Esc만 받는다(태스크 3~5에서 사라진다)
- *   passthrough 기존 화면을 감싼 흐름(수집 복구 — 태스크 4가 카드로 옮긴다) — children 그대로, h/l만 받는다
+ *   handoff     아직 카드가 없는 흐름 — 서버가 그린 임시 안내(children)를 감싸고 h/l·Esc만 받는다(태스크 5에서 사라진다)
+ *   (구 passthrough — 기존 여정 큐 화면을 감싸던 모드 — 는 태스크 4가 수집 복구를 카드(repair-card.tsx)로 옮기며 지웠다.)
  *
  * 상태(흐름별 맵 — 흐름을 오가도 이번 방문 동안 남는다): 숨김(결정 중·결정됨) · 건너뜀(맨 뒤로) · 커서 · 최근 결정(흐름 공용).
  * 서버 목록(items)은 결정·되돌리기 성공 뒤 router.refresh()로 다시 온다 — 숨김이 재조회 전후의 차이를 덮는다.
@@ -26,14 +26,16 @@ import { Kbd, StageEmpty, actionButton, cardFrame, mutedLine, questionStyle, str
 import { citationCard } from "./citation-card";
 import { authorCard } from "./author-card";
 import { venueCard } from "./venue-card";
+import { repairCard } from "./repair-card";
 
-/** 흐름 카드 등록표 — 카드가 있는 흐름만. 없는 흐름은 page가 handoff·passthrough로 그린다
+/** 흐름 카드 등록표 — 카드가 있는 흐름만. 없는 흐름은 page가 handoff로 그린다
  *  (page는 "use client" 모듈의 값을 부를 수 없어 흐름 키로 직접 고른다 — 여기와 page의 분기가 같은 흐름을 말해야 한다). */
 // 값 타입이 any인 이유: 흐름마다 카드 데이터 타입이 다르고, 서버 로더가 흐름 키로 그 타입의 배열을 싣는다(page.tsx).
 const CARDS: Partial<Record<StreamKey, StreamCard<any>>> = {
   citation: citationCard,
   author: authorCard,
   venue: venueCard,
+  repair: repairCard,
 };
 
 type Recent = {
@@ -252,13 +254,9 @@ function KeyHint({ mode }: { mode: StageMode }) {
           <Kbd>j</Kbd> 건너뛰기 · <Kbd>k</Kbd> 이전 · <Kbd>h</Kbd>/<Kbd>l</Kbd> 흐름 · <Kbd>1</Kbd>~<Kbd>4</Kbd> 행동 ·{" "}
           <Kbd>Enter</Kbd> 1번 · <Kbd>u</Kbd> 되돌리기 · <Kbd>Esc</Kbd> 나가기
         </>
-      ) : mode === "handoff" ? (
-        <>
-          <Kbd>h</Kbd>/<Kbd>l</Kbd> 흐름 · <Kbd>Esc</Kbd> 나가기
-        </>
       ) : (
         <>
-          <Kbd>h</Kbd>/<Kbd>l</Kbd> 흐름
+          <Kbd>h</Kbd>/<Kbd>l</Kbd> 흐름 · <Kbd>Esc</Kbd> 나가기
         </>
       )}
     </p>

@@ -141,10 +141,9 @@ describe("stageKeyAction", () => {
 });
 
 describe("모드별 키", () => {
-  it("cards는 전부, handoff는 흐름·나가기, passthrough는 흐름만(여정 큐가 j/k/Enter/Esc를 쓴다)", () => {
+  it("cards는 전부, handoff는 흐름·나가기만", () => {
     const all = ["j", "k", "h", "1", "u", "Escape"].map((k) => key(k)!);
     expect(all.every((a) => keyAllowed(a, "cards"))).toBe(true);
     expect(all.filter((a) => keyAllowed(a, "handoff")).map((a) => a.kind)).toEqual(["stream", "exit"]);
-    expect(all.filter((a) => keyAllowed(a, "passthrough")).map((a) => a.kind)).toEqual(["stream"]);
   });
 });

@@ -1,9 +1,8 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { db } from "@/db/client";
-import { loadJourneyQueue } from "@/journey/queue";
-import { loadJourneyCardData } from "@/journey/card-data";
 import { loadInboxCounts, type InboxCounts } from "@/inbox/counts";
+import { loadRepairDeck } from "@/inbox/load-repair";
 import { loadCitationDeck } from "@/inbox/load-citation";
 import { loadAuthorDeck } from "@/inbox/load-author";
 import { VENUE_ARXIV_HREF, loadVenueDeck, parseVenueScope } from "@/inbox/load-venue";
@@ -12,8 +11,7 @@ import { backLabel, backLinkRedundant, isInternalFrom, withFrom } from "@/app/na
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import { CONTENT_MAX_W, FS, GAP, PAGE_PAD } from "@/app/home/home-scale";
-import { resolveJourneyView, focusedPaperId } from "./journey-view";
-import JourneyQueueClient from "./journey-queue-client";
+import { AbsorbedNotices } from "./repair-card";
 import InboxRail from "./inbox-rail";
 import InboxStage from "./inbox-stage";
 import { StageEmpty, cardFrame, mutedLine, questionStyle, streamHref } from "./stage-parts";
@@ -22,7 +20,8 @@ import { StageEmpty, cardFrame, mutedLine, questionStyle, streamHref } from "./s
 // 왼쪽 레일(여섯 흐름 — loadInboxCounts 한 벌) + 오른쪽 무대(그 흐름의 카드 한 장). 서버는 수 + **고른 흐름 하나**의 데이터만 읽는다.
 //   ?stream=<key>  고른 흐름. 없으면 수가 있는 첫 흐름(전부 0이면 첫 흐름).
 //   ?scope=arxiv   출처 확정(venue)의 선택 목록 — 게재처 없는 arXiv 논문(대기 수 밖, 스펙 H6).
-//   ?paper= · ?mode=focus · ?expand=  여정 큐의 기존 링크 계약(insights/paper-next-action.ts 등) — 흐름 없이 와도 수집 복구로 간다.
+//   ?paper= · ?mode=focus · ?expand=  옛 여정 큐 링크 계약(insights/paper-next-action.ts·논문 페이지 collapsed 카드) — 흐름 없이 와도
+//                  수집 복구로 가고, ?paper=·?expand=가 가리킨 논문 카드가 맨 앞에 선다(목록·한 편 모드는 무대가 대신한다).
 //   ?from=  복귀처(nav-back 규약) — Esc·백링크, 흐름을 옮겨도 이어 붙는다.
 export const dynamic = "force-dynamic";
 
@@ -42,15 +41,18 @@ export default async function InboxPage(props: {
 
   let stage: ReactNode;
   if (stream === "repair") {
-    // 수집 복구·메타 확인 — 기존 여정 큐 화면을 그대로 감싼다(동작 보존). 태스크 4가 무대 카드로 옮긴다.
-    const queue = await loadJourneyQueue(db);
-    const view = resolveJourneyView(journeyParams, queue.items);
-    const targetId = focusedPaperId(view);
-    const card = targetId ? await loadJourneyCardData(db, targetId) : null;
+    // 수집 복구·메타 확인 — 옛 링크(?paper=·?expand=)가 가리킨 논문 카드를 맨 앞에. 흡수 알림은 카드 위, 상한·노트 대기는 아래 한 줄.
+    const deck = await loadRepairDeck(db, journeyParams.paper ?? journeyParams.expand);
+    const status = [
+      deck.total > deck.items.length ? `앞 ${deck.items.length}편을 싣는다 — 처리하면 다음 편이 이어서 온다(전체 ${deck.total}편)` : null,
+      deck.awaitingNotes > 0 ? `정리 노트를 기다리는 논문 ${deck.awaitingNotes}편 — 판단할 것 없음(노트가 나오면 개념·벤치마크 연결이 자동으로 붙는다)` : null,
+    ].filter((s): s is string => s != null);
     stage = (
-      <InboxStage stream="repair" from={from} mode="passthrough">
-        <JourneyQueueClient view={view} queue={queue} card={card} embedded />
-      </InboxStage>
+      <InboxStage
+        stream="repair" from={from} mode="cards" items={deck.items}
+        above={deck.absorbedNotices.length > 0 ? <AbsorbedNotices notices={deck.absorbedNotices} /> : undefined}
+        below={status.length > 0 ? <>{status.map((s) => <p key={s} style={mutedLine}>{s}</p>)}</> : undefined}
+      />
     );
   } else if (stream === "citation") {
     stage = <InboxStage stream="citation" from={from} mode="cards" items={await loadCitationDeck(db)} />;

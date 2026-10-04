@@ -11,6 +11,35 @@ import { apiCall, serverError } from "@/app/api-call";
 
 type MetaData = Extract<JourneyCardData, { stage: "confirm_meta" }>;
 
+/** 근거 표시부 — 붙은 서지(제목·저자·연도·원문 출처·arXiv·S2) vs 본문 추정 제목. 이 카드와 인박스 수집 복구 흐름 카드
+ *  (app/inbox/repair-card.tsx — 행동은 무대가 그린다)가 같이 쓴다. */
+export function MetaEvidence({ paper: p }: { paper: MetaData["paper"] }) {
+  return (
+    <>
+      <div style={{ fontSize: 13, color: "var(--text)" }}>
+        <strong style={{ fontSize: 14 }}>{p.title ?? "(제목 없음)"}</strong>
+        <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
+          {[p.authors.join(", "), p.year, p.venue].filter(Boolean).join(" · ") || "서지 정보 없음"}
+        </div>
+        <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>
+          {p.arxivId ? `arXiv:${p.arxivId}` : "arXiv ID 없음"}
+          {p.s2Id && (
+            <>
+              {" · "}
+              <a href={`https://www.semanticscholar.org/paper/${p.s2Id}`} target="_blank" rel="noreferrer" style={{ color: "var(--link)" }}>
+                S2
+              </a>
+            </>
+          )}
+        </div>
+      </div>
+      <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>
+        본문 추정 제목: <span style={{ color: "var(--text)" }}>{p.guessedTitle ?? "(본문 첫 장 없음)"}</span>
+      </div>
+    </>
+  );
+}
+
 export default function MetaCard({
   data, onDone, primaryActionRef,
 }: {
@@ -47,26 +76,7 @@ export default function MetaCard({
 
   return (
     <div>
-      <div style={{ fontSize: 13, color: "var(--text)" }}>
-        <strong style={{ fontSize: 14 }}>{p.title ?? "(제목 없음)"}</strong>
-        <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
-          {[p.authors.join(", "), p.year, p.venue].filter(Boolean).join(" · ") || "서지 정보 없음"}
-        </div>
-        <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>
-          {p.arxivId ? `arXiv:${p.arxivId}` : "arXiv ID 없음"}
-          {p.s2Id && (
-            <>
-              {" · "}
-              <a href={`https://www.semanticscholar.org/paper/${p.s2Id}`} target="_blank" rel="noreferrer" style={{ color: "var(--link)" }}>
-                S2
-              </a>
-            </>
-          )}
-        </div>
-      </div>
-      <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>
-        본문 추정 제목: <span style={{ color: "var(--text)" }}>{p.guessedTitle ?? "(본문 첫 장 없음)"}</span>
-      </div>
+      <MetaEvidence paper={p} />
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
         <button ref={primaryActionRef} onClick={() => post(`/api/papers/${p.id}/meta-confirm`, {})} disabled={busy} style={btn("approve")}>
           맞음
