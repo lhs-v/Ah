@@ -52,8 +52,9 @@ describe("InboxStage — 저자 신원 카드", () => {
     expect(html).toMatch(/border:1px solid var\(--accent-gold\)[^>]*><kbd[^>]*>1<\/kbd>맞다/);
     expect(html.match(/border:1px solid var\(--accent-gold\)/g)).toHaveLength(1);
   });
-  it("다른 프로필 입력 = 저자 페이지와 같은 폼, 그 행동이 포커스할 입력칸 id", () => {
-    expect(html).toContain(`id="inbox-author-s2-${item.authorId}"`);
+  it("다른 프로필 입력 = 저자 페이지와 같은 폼(2번 행동은 local — registerLocal로 이 칸에 포커스, DOM id 우회 없음)", () => {
+    expect(html).toContain('aria-label="S2 author id"');
+    expect(html).not.toContain("inbox-author-s2-");
     expect(html).toContain('placeholder="S2 author id 수동 지정"');
     expect(html).toContain("다른 프로필의 S2 id");
   });

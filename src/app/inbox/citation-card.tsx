@@ -189,6 +189,7 @@ export const citationCard: StreamCard<CitationItem> = {
   idOf: (it) => `${it.citingId}|${it.citedId}`, // 인용 쌍 — 흐름 안에서 유일, 재조회 뒤에도 같다
   question: (it) => (it.kind === "identity" ? STREAM_META.citation.question : "이 인용은 하중인가 명목인가?"),
   tag: (it) => (it.kind === "importance" ? "인용 중요도 — 선택(대기 수에 넣지 않음)" : null),
+  optional: (it) => it.kind === "importance", // 로더가 신원 카드 뒤에 싣는다
   actions,
   Evidence: ({ item, from }) =>
     item.kind === "identity" ? <IdentityEvidence it={item} from={from} /> : <ImportanceEvidence it={item} from={from} />,

@@ -14,7 +14,7 @@ import { CONTENT_MAX_W, FS, GAP, PAGE_PAD } from "@/app/home/home-scale";
 import { AbsorbedNotices } from "./repair-card";
 import InboxRail from "./inbox-rail";
 import InboxStage from "./inbox-stage";
-import { StageEmpty, cardFrame, mutedLine, questionStyle, streamHref } from "./stage-parts";
+import { StageEmpty, cardFrame, exitTarget, mutedLine, questionStyle, streamHref } from "./stage-parts";
 
 // /inbox = 사람이 판단해야 끝나는 일의 유일한 처리 화면(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §0 H1 · §3).
 // 왼쪽 레일(여섯 흐름 — loadInboxCounts 한 벌) + 오른쪽 무대(그 흐름의 카드 한 장). 서버는 수 + **고른 흐름 하나**의 데이터만 읽는다.
@@ -37,7 +37,7 @@ export default async function InboxPage(props: {
   const stream: StreamKey =
     parseStream(one(searchParams.stream) ?? undefined)
     ?? (journeyParams.paper || journeyParams.mode || journeyParams.expand ? "repair" : firstStream(counts));
-  const back = from ?? "/";
+  const back = exitTarget(from); // 무대의 Esc와 같은 곳
 
   let stage: ReactNode;
   if (stream === "repair") {

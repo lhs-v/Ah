@@ -1,36 +1,51 @@
 /**
  * 인박스 카드 무대 계약(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §0 H4·H5 · §3) — 흐름 카드가 지켜야 할 것의 정본.
  *
- * 무대(inbox-stage.tsx)와 흐름 카드(citation-card.tsx · 이후 author·venue·repair·concept·alias)는 이 타입으로만 만난다.
+ * 무대(inbox-stage.tsx)와 흐름 카드(citation·author·venue·repair, 이후 concept·alias)는 이 타입으로만 만난다.
  * 흐름 카드는 무대의 상태·키·API 배선을 모른다. 무대는 카드의 근거 모양·API 주소를 모른다.
  *
  * ── 카드가 하는 것(세 가지뿐) ─────────────────────────────────────────────────────────
  *   ① 근거 렌더 — `Evidence` 컴포넌트. 질문 아래·행동 위에 들어간다. 카드 틀(테두리·질문·i / N·버튼 줄·"판단하면" 줄)은
- *      무대가 그리므로 Evidence는 근거만 그린다. 한 화면에 카드는 한 장이라 Evidence는 지금 카드에만 마운트된다.
+ *      무대가 그리므로 Evidence는 근거(와 카드 안 단계 — 입력칸·확인 단계)만 그린다. Evidence는 지금 카드에만 마운트되고
+ *      카드가 바뀌면 다시 마운트된다(카드 id가 key).
  *   ② 행동 목록 선언 — `actions(item)`. 배열 순서가 숫자 키다(0번 = 키 1, … 최대 4개 — 넘치면 무대가 자른다).
  *      · label         버튼 글자(무대가 숫자 키를 앞에 붙인다)
  *      · emphasis      강조 여부 — **1번만** 강조될 수 있다(스펙 §3 "강조는 1번 하나"). 1번의 기본값은 true,
  *                      false로 끌 수 있다. 2번 이후의 true는 무대가 무시한다.
  *      · irreversible  되돌릴 수 없는 행동이면 true — 무대가 버튼 옆에 "되돌릴 수 없음"을 누르기 **전에** 적는다(H5).
- *      · run()         누르면(클릭·숫자 키·Enter=1번) 무대가 부른다.
- *                        Promise<StageResult> → 결정이다. 무대가 낙관 갱신을 맡는다(아래).
- *                        "local"            → 결정이 아니라 카드 안의 다음 단계(입력칸 포커스·확인 단계 열기 등).
- *                                             무대는 아무것도 하지 않는다 — 카드가 나중에 decide()로 보고한다.
+ *      · 동작은 둘 중 하나:
+ *          run()       바로 결정한다 — Promise<StageResult>를 돌려준다. 무대가 낙관 갱신을 맡는다(아래).
+ *          local: 키   카드 안 단계로 넘어간다(입력칸 포커스·확인 단계 열기·파일 선택 열기·입력값으로 제출).
+ *                      Evidence가 `registerLocal(키, 처리기)`로 등록한 처리기를 무대가 부른다. 처리기는 Evidence의 상태·ref에
+ *                      닿을 수 있고, 결정이 나면 `decide()`로 보고한다. **이것이 행동 → 카드 안 상태의 유일한 통로다**
+ *                      (모듈 전역 맵·document.getElementById 우회 금지). 무대는 등록을 카드 id별로 보관하고, Evidence가
+ *                      내려가면(registerLocal이 돌려준 해제 함수 — useEffect 정리) 지운다.
  *   ③ 결정 보고 — run()의 Promise 또는 Evidence가 받은 `decide(promise)`로. 결과는 StageResult:
  *      · { ok: true, summary, undo? } — summary = 최근 결정 줄의 한 줄 요약("A → B 맞다").
  *                                       undo = 되돌리기 콜백(없으면 그 결정은 되돌릴 수 없다 — 최근 결정 줄에 그렇게 적힌다).
  *      · { ok: false, error }          — 저장 실패 한 줄(서버 문구).
+ *      `decide()`는 제출 시점에 **동기로** 부른다 — 요청 Promise를 만들자마자 넘긴다. await 뒤에 부르면 그 사이 지금 카드가
+ *      바뀌었을 수 있어(건너뛰기·다른 결정) 무대가 엉뚱한 카드를 숨긴다.
+ *   (선택) optional(item) — 대기 수에 들지 않는 선택 카드(인용 중요도 · 출처 scope=arxiv)면 true. 무대가 "i / N"을 대기 구간과
+ *      "선택 i / M" 구간으로 따로 센다. 선택 카드는 로더가 대기 카드 뒤에 싣는다.
  *
  * ── 무대가 하는 것(카드는 하지 않는다) ─────────────────────────────────────────────────
  *   · 키: j 건너뛰기(이번 방문 동안 맨 뒤로) · k 이전 · h/l 흐름 이동 · 1~4 행동 · Enter = 1번 · u 마지막 결정 되돌리기 ·
  *     Esc = ?from 또는 홈. 입력 포커스 중·⌘/Ctrl/Alt 조합은 무시(journey-keys 규칙 — 카드의 입력칸에 그대로 타이핑된다).
- *   · 낙관 갱신: 결정을 보고받는 즉시 다음 카드. 실패하면 그 카드를 제자리로 되돌리고 오류 한 줄.
- *     성공하면 router.refresh()로 레일 수·내비 뱃지·서버 목록을 맞춘다.
+ *     키 자동 반복은 행동·되돌리기를 내지 않는다. 한글 입력 상태에서도 j/k/h/l/u는 물리 키(e.code)로 통한다.
+ *   · 낙관 갱신: 결정을 보고받는 즉시 다음 카드(커서는 그 카드 id에 고정 — 재조회로 서버 순서가 바뀌어도 보던 카드가 남는다).
+ *     실패하면 그 카드를 제자리로 되돌리고 오류 한 줄(흐름별). 성공·실패 모두 router.refresh()로 레일 수·서버 목록을 맞춘다.
  *   · 최근 결정(이번 방문, 최대 10) + [되돌리기]. 되돌린 카드는 다시 지금 카드가 된다.
- *   · "i / N"·빈 상태("진행할 목록 없음" + STREAM_META.emptyNote)·"판단하면: …"(STREAM_META.effect).
+ *   · "i / N"(선택 구간은 "선택 i / M")·빈 상태("진행할 목록 없음" + STREAM_META.emptyNote)·"판단하면: …"(STREAM_META.effect).
+ *   · 행동 버튼 줄은 카드마다 다시 그린다(누른 버튼의 포커스가 다음 카드로 넘어가 Enter·Space가 그 카드를 판정하지 않게).
+ *
+ * ── 흐름 단위 칸(page.tsx → InboxStage props) ────────────────────────────────────────
+ *   above·below — 카드 상자 위·아래에 서는 흐름 단위 줄(서버가 그린다). 카드 상태와 무관해 빈 상태에도 선다.
+ *     예: 수집 복구의 흡수 알림(above)·노트 대기 상태(below), 출처 확정의 "게재처 없는 arXiv 논문 N편" 선택 목록 링크(below).
+ *     카드 하나에 딸린 것은 여기가 아니라 Evidence에 둔다.
  *
  * 카드 데이터는 서버 로더(src/inbox/load-*.ts)가 직렬화 가능한 배열로 싣고, 무대는 idOf로 카드를 식별한다
- * (흐름 안에서 유일하고 서버 재조회 뒤에도 같은 값 — 낙관 갱신·되돌리기가 이 값으로 카드를 찾는다).
+ * (흐름 안에서 유일하고 서버 재조회 뒤에도 같은 값 — 낙관 갱신·되돌리기·registerLocal이 이 값으로 카드를 찾는다).
  * 계약 타입만 둔다(import는 타입뿐 — 서버·클라 어디서 읽어도 런타임 의존이 없다).
  */
 import type { ComponentType } from "react";
@@ -43,23 +58,29 @@ export type StageResult =
   | { ok: true; summary: string; undo?: () => Promise<UndoResult> }
   | { ok: false; error: string };
 
-/** 행동 하나(배열 순서 = 숫자 키). */
-export type StageAction = {
+type ActionBase = {
   label: string;
   /** 버튼 툴팁(선택) — 행동의 결과를 한 줄로. */
   title?: string;
   /** 1번만 의미가 있다(기본 true). */
   emphasis?: boolean;
   irreversible?: boolean;
-  run: () => Promise<StageResult> | "local";
 };
+/** 행동 하나(배열 순서 = 숫자 키) — 바로 결정(run)하거나 카드 안 단계(local)로. */
+export type StageAction =
+  | (ActionBase & { run: () => Promise<StageResult>; local?: undefined })
+  | (ActionBase & { local: string; run?: undefined });
+
+/** Evidence가 local 행동의 처리기를 등록한다. 돌려준 함수 = 해제(useEffect 정리에서 부른다). */
+export type RegisterLocal = (key: string, handler: () => void) => () => void;
 
 /** Evidence가 받는 것. from = 지금 흐름의 인박스 주소(카드 안 링크의 ?from= 값). */
 export type EvidenceProps<T> = {
   item: T;
   from: string;
-  /** 카드 안 단계(입력·확인)를 거친 결정을 보고한다 — run()의 Promise와 같은 경로로 처리된다. */
+  /** 결정 보고 — 제출 시점에 동기로 부른다(머리 주석). run()의 Promise와 같은 경로로 처리된다. */
   decide: (pending: Promise<StageResult>) => void;
+  registerLocal: RegisterLocal;
 };
 
 /** 흐름 카드 — 무대의 카드 등록표(inbox-stage.tsx CARDS)에 흐름 키로 오른다. */
@@ -69,6 +90,8 @@ export type StreamCard<T> = {
   question?: (item: T) => string;
   /** 질문 옆 작은 꼬리표(선택 카드 표시 등). null이면 없음. */
   tag?: (item: T) => string | null;
+  /** 대기 수에 들지 않는 선택 카드인가(없으면 전부 대기). */
+  optional?: (item: T) => boolean;
   actions: (item: T) => StageAction[];
   Evidence: ComponentType<EvidenceProps<T>>;
 };

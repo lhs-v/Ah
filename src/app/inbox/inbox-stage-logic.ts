@@ -1,10 +1,12 @@
 /**
- * 인박스 무대 순수 로직(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §3) — 카드 순서·건너뛰기·지금 카드·결정 이력·키 → 행동.
+ * 인박스 무대 순수 로직(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §3) — 카드 순서·건너뛰기·지금 카드·결정·되돌리기의 상태 전이·
+ * 결정 이력·"i / N"·행동 선언 → 숫자 키·키 → 행동·local 행동 등록표.
  * 무대(inbox-stage.tsx)는 이 함수들로 상태를 옮기고 화면만 그린다. 테스트: tests/inbox/stage-logic.test.ts.
  *
  * 순서 모델: 서버가 준 순서(serverIds)에서 숨긴 것(결정 중·결정됨)을 빼고, 건너뛴 것은 건너뛴 순서대로 맨 뒤에 둔다.
- * 지금 카드는 id로 기억하고(목록이 바뀌어도 같은 카드), 그 id가 사라졌으면(결정·재조회) 같은 자리의 카드로 잇는다.
- * 건너뛰기·숨김은 이번 방문 동안만 산다(무대 상태 — 저장하지 않는다, 스펙 H9 "미루기 없음").
+ * 지금 카드는 id로 기억한다 — 결정·건너뛰기 뒤에도 **그때 화면에 서는 카드의 id**로 고정해서, 재조회로 서버 순서가 바뀌어도
+ * 보던 카드가 다른 카드로 바뀌지 않는다(읽지 않은 카드에 숫자 키가 적용되지 않게). 그 id가 사라졌을 때만(다른 곳에서 판정)
+ * 같은 자리의 카드로 잇는다. 건너뛰기·숨김은 이번 방문 동안만 산다(무대 상태 — 저장하지 않는다, 스펙 H9 "미루기 없음").
  */
 import { hasCommandModifier, keyBelongsToTarget, type KeyTargetLike } from "@/app/journey/journey-keys";
 import { STREAM_KEYS, type StreamKey } from "@/inbox/streams";
@@ -33,9 +35,10 @@ export function skipToBack(skipped: readonly string[], id: string): string[] {
 /** 무대가 기억하는 커서 — id가 우선, 없거나 사라졌으면 index 자리. */
 export type StageCursor = { id: string | null; index: number };
 export const START_CURSOR: StageCursor = { id: null, index: 0 };
+type Cur = { id: string; index: number };
 
 /** 지금 카드 — 빈 목록이면 null. */
-export function resolveCursor(order: readonly string[], c: StageCursor): { id: string; index: number } | null {
+export function resolveCursor(order: readonly string[], c: StageCursor): Cur | null {
   if (order.length === 0) return null;
   if (c.id != null) {
     const i = order.indexOf(c.id);
@@ -45,15 +48,28 @@ export function resolveCursor(order: readonly string[], c: StageCursor): { id: s
   return { id: order[index], index };
 }
 
-/**
- * 건너뛰기(j) 뒤의 커서 — 지금 카드는 맨 뒤로 가고, 같은 자리에 다음 카드가 선다.
- * 마지막 자리였으면(맨 뒤로 보내도 그대로) 처음으로 감는다 — 누를 때마다 다른 카드가 보인다.
- */
-export function cursorAfterSkip(orderBefore: readonly string[], index: number): StageCursor {
-  return { id: null, index: index >= orderBefore.length - 1 ? 0 : index };
+/** 지금 카드를 숨긴(결정) 뒤 서는 카드 — 같은 자리의 다음 카드, 끝이었으면 그 앞. id로 고정한다. */
+export function cursorAfterHide(order: readonly string[], cur: Cur): StageCursor {
+  const rest = order.filter((x) => x !== cur.id);
+  if (rest.length === 0) return { id: null, index: 0 };
+  const index = Math.min(cur.index, rest.length - 1);
+  return { id: rest[index], index };
 }
 
-/** 이전(k) — 한 칸 앞, 처음이면 맨 뒤(= 방금 건너뛴 카드)로 감는다. */
+/**
+ * 건너뛰기(j) 뒤의 커서 — 지금 카드는 맨 뒤로 가고, 같은 자리에 다음 카드가 선다(id로 고정).
+ * 마지막 자리였으면(맨 뒤로 보내도 그대로) 처음으로 감는다 — 누를 때마다 다른 카드가 보인다.
+ */
+export function cursorAfterSkip(order: readonly string[], cur: Cur): StageCursor {
+  const after = [...order.filter((x) => x !== cur.id), cur.id];
+  const index = cur.index >= order.length - 1 ? 0 : cur.index;
+  return { id: after[index], index };
+}
+
+/**
+ * 이전(k) — 보이는 순서에서 한 칸 앞. 처음 자리에서는 맨 뒤로 감는다(맨 뒤에는 건너뛴 카드가 건너뛴 순서대로 모여 있다 —
+ * 처음 자리에서 j 뒤 k면 방금 건너뛴 카드가 돌아오지만, 그 밖의 자리에서는 바로 앞 카드다).
+ */
 export function cursorStep(order: readonly string[], index: number, delta: 1 | -1): StageCursor {
   if (order.length === 0) return START_CURSOR;
   const i = (index + delta + order.length) % order.length;
@@ -71,6 +87,54 @@ export function removeId(m: StreamIds, s: StreamKey, id: string): StreamIds {
   return cur.includes(id) ? { ...m, [s]: cur.filter((x) => x !== id) } : m;
 }
 
+// ── 무대 상태와 전이(흐름별) ──────────────────────────────────────────────────────────────
+/** 무대 상태 — 흐름별 숨김·건너뜀·커서·오류 한 줄(오류는 그 흐름에서만 보인다). */
+export type StageState = {
+  hidden: StreamIds;
+  skipped: StreamIds;
+  cursors: Partial<Record<StreamKey, StageCursor>>;
+  errors: Partial<Record<StreamKey, string>>;
+};
+export const EMPTY_STAGE: StageState = { hidden: {}, skipped: {}, cursors: {}, errors: {} };
+
+const withCursor = (s: StageState, k: StreamKey, c: StageCursor) => ({ ...s.cursors, [k]: c });
+const withError = (s: StageState, k: StreamKey, e: string | null) => {
+  const errors = { ...s.errors };
+  if (e == null) delete errors[k]; else errors[k] = e;
+  return errors;
+};
+
+/** 결정 보고 즉시(낙관) — 지금 카드를 숨기고 그 자리에 서는 카드로 커서를 고정, 그 흐름의 오류를 지운다. */
+export function decideStart(s: StageState, k: StreamKey, order: readonly string[], cur: Cur): StageState {
+  return { ...s, hidden: addId(s.hidden, k, cur.id), cursors: withCursor(s, k, cursorAfterHide(order, cur)), errors: withError(s, k, null) };
+}
+/** 결정 실패 — 카드를 제자리로 되돌리고(지금 카드로) 오류 한 줄. */
+export function decideFail(s: StageState, k: StreamKey, cur: Cur, msg: string): StageState {
+  return {
+    ...s, hidden: removeId(s.hidden, k, cur.id), cursors: withCursor(s, k, { id: cur.id, index: cur.index }),
+    errors: withError(s, k, `저장 실패 — 카드를 되돌렸습니다(${msg})`),
+  };
+}
+/** 되돌리기 성공 — 숨김·건너뜀에서 풀고 그 카드를 지금 카드로(재조회가 카드를 다시 싣기 전에는 같은 자리의 카드가 선다). */
+export function undoDone(s: StageState, k: StreamKey, id: string): StageState {
+  return {
+    ...s, hidden: removeId(s.hidden, k, id), skipped: removeId(s.skipped, k, id),
+    cursors: withCursor(s, k, { id, index: s.cursors[k]?.index ?? 0 }), errors: withError(s, k, null),
+  };
+}
+/** 되돌리기 실패 — 그 결정의 흐름에 오류 한 줄. */
+export function undoFail(s: StageState, k: StreamKey, msg: string): StageState {
+  return { ...s, errors: withError(s, k, `되돌리지 못했습니다(${msg})`) };
+}
+/** 건너뛰기(j). */
+export function skipCurrent(s: StageState, k: StreamKey, order: readonly string[], cur: Cur): StageState {
+  return { ...s, skipped: { ...s.skipped, [k]: skipToBack(s.skipped[k] ?? [], cur.id) }, cursors: withCursor(s, k, cursorAfterSkip(order, cur)) };
+}
+/** 이전(k). */
+export function stepPrev(s: StageState, k: StreamKey, order: readonly string[], cur: Cur): StageState {
+  return { ...s, cursors: withCursor(s, k, cursorStep(order, cur.index, -1)) };
+}
+
 /** 최근 결정 — 새것이 위, 최대 RECENT_MAX. */
 export function pushRecent<T>(list: readonly T[], entry: T, max: number = RECENT_MAX): T[] {
   return [entry, ...list].slice(0, max);
@@ -86,15 +150,45 @@ export function stageActions(actions: readonly StageAction[]): ShownAction[] {
   return actions.slice(0, ACTION_MAX).map((a, i) => ({ ...a, n: i + 1, emphasized: i === 0 && a.emphasis !== false }));
 }
 
+/**
+ * "i / N" — 대기 카드와 선택 카드(대기 수 밖 — 계약 optional)를 따로 센다. 지금 카드가 대기면 대기 안의 자리 / 대기 수,
+ * 선택이면 "선택 i / M". 레일 수(대기만 센다)와 N이 같은 말을 한다.
+ */
+export function stagePosition(order: readonly string[], isOptional: (id: string) => boolean, index: number): string {
+  const id = order[index];
+  const opt = isOptional(id);
+  const section = order.filter((x) => isOptional(x) === opt);
+  const label = `${section.indexOf(id) + 1} / ${section.length}`;
+  return opt ? `선택 ${label}` : label;
+}
+
 /** h/l — 흐름 순서(STREAM_KEYS)에서 이웃. 끝에서는 반대 끝으로 감는다. */
 export function neighborStream(s: StreamKey, delta: 1 | -1): StreamKey {
   const i = STREAM_KEYS.indexOf(s);
   return STREAM_KEYS[(i + delta + STREAM_KEYS.length) % STREAM_KEYS.length];
 }
 
-/** "i / N" — 지금 카드의 자리와 보이는 카드 수. */
-export function positionLabel(index: number, total: number): string {
-  return `${index + 1} / ${total}`;
+// ── local 행동 등록표(계약 registerLocal) ────────────────────────────────────────────────
+/** 카드 id → (local 키 → 처리기). 무대가 ref 하나로 들고, Evidence가 마운트 동안 등록·정리한다. */
+export type LocalRegistry = Map<string, Map<string, () => void>>;
+/** 등록 — 해제 함수를 돌려준다(같은 처리기일 때만 지운다: 다시 마운트된 Evidence의 새 등록을 옛 정리가 지우지 않게). */
+export function registerLocalIn(reg: LocalRegistry, cardId: string, key: string, handler: () => void): () => void {
+  const m = reg.get(cardId) ?? new Map<string, () => void>();
+  m.set(key, handler);
+  reg.set(cardId, m);
+  return () => {
+    const cur = reg.get(cardId);
+    if (cur?.get(key) !== handler) return;
+    cur.delete(key);
+    if (cur.size === 0) reg.delete(cardId);
+  };
+}
+/** local 행동 실행 — 등록된 처리기가 있으면 부르고 true. */
+export function runLocal(reg: LocalRegistry, cardId: string, key: string): boolean {
+  const h = reg.get(cardId)?.get(key);
+  if (!h) return false;
+  h();
+  return true;
 }
 
 export type StageKeyAction =
@@ -105,16 +199,35 @@ export type StageKeyAction =
   | { kind: "undo" }
   | { kind: "exit" };
 
-export type StageKeyEvent = { key: string; target: KeyTargetLike; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean };
+export type StageKeyEvent = {
+  key: string; target: KeyTargetLike;
+  /** 물리 키(KeyboardEvent.code) — 한글 입력 상태에서 e.key가 "ㅓ"·"Process"일 때 글자 키를 읽는다. */
+  code?: string;
+  /** 키를 누르고 있어 자동 반복된 이벤트. */
+  repeat?: boolean;
+  metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean;
+};
+
+/** 글자 키의 물리 위치 — e.key가 라틴 글자가 아닐 때만 본다(Shift+J 같은 대문자는 그대로 무시). */
+const CODE_LETTER: Record<string, string> = { KeyJ: "j", KeyK: "k", KeyH: "h", KeyL: "l", KeyU: "u" };
 
 /**
  * 키 → 무대 행동. 입력 포커스·수정키 규칙은 journey-keys 한 벌(keyBelongsToTarget·hasCommandModifier):
  * 입력칸에서는 아무 키도 가로채지 않고, 버튼·링크 포커스의 Enter는 그 요소의 것이다.
+ * 자동 반복은 행동(1~4·Enter)·되돌리기(u)를 내지 않는다 — 누르고 있는 동안 결정(되돌릴 수 없는 것 포함)이 연달아 나가지 않게.
+ * 이동 키(j/k/h/l)의 반복은 그대로 통한다.
  */
 export function stageKeyAction(e: StageKeyEvent): StageKeyAction | null {
   if (hasCommandModifier(e)) return null;
   if (keyBelongsToTarget(e.key, e.target)) return null;
-  switch (e.key) {
+  const key = /^[A-Za-z]$/.test(e.key) ? e.key : (CODE_LETTER[e.code ?? ""] ?? e.key);
+  const a = keyToAction(key);
+  if (a && e.repeat === true && (a.kind === "act" || a.kind === "undo")) return null;
+  return a;
+}
+
+function keyToAction(key: string): StageKeyAction | null {
+  switch (key) {
     case "j": return { kind: "next" };
     case "k": return { kind: "prev" };
     case "h": return { kind: "stream", delta: -1 };
@@ -122,7 +235,7 @@ export function stageKeyAction(e: StageKeyEvent): StageKeyAction | null {
     case "u": return { kind: "undo" };
     case "Escape": return { kind: "exit" };
     case "Enter": return { kind: "act", index: 0 };
-    case "1": case "2": case "3": case "4": return { kind: "act", index: Number(e.key) - 1 };
+    case "1": case "2": case "3": case "4": return { kind: "act", index: Number(key) - 1 };
     default: return null;
   }
 }

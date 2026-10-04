@@ -53,8 +53,9 @@ describe("InboxStage — 출처 확정 카드", () => {
     expect(html.match(/border:1px solid var\(--accent-gold\)/g)).toHaveLength(1);
     expect(html).not.toContain("되돌릴 수 없음");
   });
-  it("목록 select(전체 출처, 1번이 포커스할 id) · 새 출처 약칭·종류 — 확인 단계는 아직 닫혀 있다", () => {
-    expect(html).toContain('id="inbox-venue-pick-p1"');
+  it("목록 select(전체 출처 — 4번이 registerLocal로 포커스) · 새 출처 약칭·종류 — 확인 단계는 아직 닫혀 있다", () => {
+    expect(html).toContain('aria-label="기존 출처 목록"');
+    expect(html).not.toContain("inbox-venue-pick-");
     expect(html).toContain('<option value="v-acl">ACL</option>');
     expect(html).toContain('placeholder="약칭 (예: TMLR)"');
     expect(html).toContain('<option value="journal">저널</option>');
@@ -73,6 +74,7 @@ describe("출처 확정 카드 — 갈래", () => {
     const html = render(<InboxStage stream="venue" from={null} mode="cards" items={[arxiv]} />);
     expect(html).toContain("게재처 없는 arXiv 논문 — 선택(대기 수에 넣지 않음)");
     expect(html).toContain("자동 제안은 없습니다");
+    expect(html).toContain("선택 1 / 1"); // 대기 수 밖 — 선택 구간으로 센다
   });
   it("빈 흐름은 진행할 목록 없음 + emptyNote, 위·아래 줄은 그대로 선다", () => {
     const html = render(<InboxStage stream="venue" from={null} mode="cards" items={[]} above={<p>위 줄</p>} />);

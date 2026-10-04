@@ -6,6 +6,8 @@
  * 키·낙관 갱신은 순수 로직(tests/inbox/stage-logic.test.ts)이 핀한다 — 여기서는 DOM 이벤트를 돌리지 않는다.
  */
 import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import InboxStage from "@/app/inbox/inbox-stage";
@@ -33,7 +35,8 @@ describe("InboxStage — 인용 흐름 카드", () => {
 
   it("질문 · i / N · 판단하면 줄", () => {
     expect(html).toContain(STREAM_META.citation.question);
-    expect(html).toContain("1 / 2");
+    expect(html).toContain("1 / 1"); // 중요도(선택) 카드는 N에 들지 않는다 — 레일 수(pending)와 같은 말
+    expect(html).not.toContain("1 / 2");
     expect(html).toContain(STREAM_META.citation.effect);
   });
   it("근거: 발췌의 매칭 성 강조 · 서재 서지 · 매칭 칩 · 링크는 인박스를 복귀처로", () => {
@@ -51,6 +54,12 @@ describe("InboxStage — 인용 흐름 카드", () => {
     expect(html).toMatch(/건너뛰기 <kbd/); // 건너뛰기 버튼(키 안내 줄은 "</kbd> 건너뛰기")
     expect(html).not.toContain("되돌릴 수 없음"); // 인용 판정은 되돌릴 수 있다
   });
+  it("행동 줄은 카드 id로 다시 그리고 누른 버튼의 포커스를 놓는다(F1 — 포커스가 남으면 다음 카드에서 Enter·Space가 그 행동을 누른다)", () => {
+    expect(html).toContain('data-stage-actions="c1|d1"');
+    const src = fs.readFileSync(path.join(process.cwd(), "src/app/inbox/inbox-stage.tsx"), "utf8");
+    expect(src).toMatch(/<div key=\{cur!\.id\} data-stage-actions=/);
+    expect(src).toContain("onClick={(e) => { e.currentTarget.blur(); trigger(a); }}");
+  });
   it("최근 결정 줄과 키 안내", () => {
     expect(html).toContain("최근 결정");
     expect(html).toContain("아직 없음");
@@ -63,6 +72,7 @@ describe("InboxStage — 중요도 카드(선택)", () => {
   it("질문·꼬리표·행동이 다르다", () => {
     expect(html).toContain("이 인용은 하중인가 명목인가?");
     expect(html).toContain("선택(대기 수에 넣지 않음)");
+    expect(html).toContain("선택 1 / 1");
     expect(html).toMatch(/<kbd[^>]*>1<\/kbd>load\(하중\)/);
     expect(html).toMatch(/<kbd[^>]*>2<\/kbd>nominal\(명목\)/);
     expect(html).toContain("We follow prior work [3].");

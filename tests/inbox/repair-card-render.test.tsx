@@ -51,7 +51,7 @@ describe("InboxStage — 메타 확인 카드", () => {
     expect(html).toMatch(/<kbd[^>]*>1<\/kbd>맞음<\/button><\/span>/);
     expect(html).toMatch(/<kbd[^>]*>2<\/kbd>다른 논문<\/button><span[^>]*>되돌릴 수 없음/);
     expect(html.match(/border:1px solid var\(--accent-gold\)/g)).toHaveLength(1);
-    expect(html).toContain('id="inbox-repair-arxiv-p-meta"');
+    expect(html).toContain('aria-label="올바른 arXiv ID"'); // 2번(local)이 registerLocal로 포커스하는 칸
     expect(html).toContain('value="1706.03762"');
   });
 });
@@ -65,8 +65,9 @@ describe("InboxStage — 복구 카드", () => {
     expect(html).toContain("pdf parse error");
     expect(html).toMatch(/<kbd[^>]*>1<\/kbd>다시 시도<\/button><span[^>]*>되돌릴 수 없음/);
     expect(html).toMatch(/<kbd[^>]*>2<\/kbd>PDF 올리기<\/button><span[^>]*>되돌릴 수 없음/);
-    expect(html).toContain('id="inbox-repair-arxiv-p-fail"');
-    expect(html).toContain('id="inbox-repair-file-p-fail"');
+    expect(html).toContain('aria-label="arXiv ID 수동 입력"'); // 1번(local)이 이 칸의 값으로 제출
+    expect(html).toContain('aria-label="PDF 파일 선택"');      // 2번(local)이 여는 파일 선택
+    expect(html).not.toContain("inbox-repair-");              // DOM id 우회 없음(계약 registerLocal)
   });
   it("본문 없음: 1 PDF 올리기뿐(재해소 손잡이 없음)", () => {
     const html = render(<InboxStage stream="repair" from={null} mode="cards" items={[noPdf]} />);

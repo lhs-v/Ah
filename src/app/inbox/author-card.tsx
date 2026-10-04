@@ -8,11 +8,12 @@
  * 행동(배열 순서 = 숫자 키):
  *   맞다        — 지금 S2 프로필로 확정(POST /api/authors/[id]/identity {action:"confirm"}). 강조. 무대 undo는 없지만 다시 지정·재검증으로
  *                 고칠 수 있어 "되돌릴 수 없음"을 달지 않는다(결정 요약에 "저자 페이지에서 고칠 수 있음"). S2 id가 없는 저자에겐 내지 않는다.
- *   다른 프로필 — S2 id 입력이 필요해 run()은 "local"(입력칸 포커스)이고, 제출은 저자 페이지와 **같은 폼**(AuthorS2IdForm — 같은 API
+ *   다른 프로필 — S2 id 입력이 필요해 local 행동(계약 registerLocal — Evidence가 입력칸 포커스를 등록)이고, 제출은 저자 페이지와 **같은 폼**(AuthorS2IdForm — 같은 API
  *                 {action:"setS2"})이 decide()로 보고한다. 되돌릴 수 없음(되돌리기 = 다시 지정 — 사용자 행은 원장 되돌리기 대상이 아니다).
  *   재검증 요청 — POST /api/authors/[id]/reverify(author-client reverifyAuthor — 저자 페이지 버튼과 같은 래퍼·같은 응답 문구).
  *                 저자 페이지의 확인창 대신 무대의 "되돌릴 수 없음" 표시가 누르기 전에 알린다. 검증기가 다시 판정하므로 되돌릴 수 없다.
  */
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { withFrom } from "@/app/nav-back";
 import { confirmAuthorIdentity, reverifyAuthor, type AuthorClientResult } from "@/app/authors/author-client";
@@ -27,8 +28,8 @@ import { mutedLine } from "./stage-parts";
 const fieldLabel = { fontSize: FS_BADGE, color: "var(--muted)" } as const;
 const linkStyle = { color: "var(--link)" } as const;
 
-/** "다른 프로필" 행동이 포커스하는 입력칸 id(저자마다 유일). */
-const inputIdOf = (it: AuthorItem) => `inbox-author-s2-${it.authorId}`;
+/** "다른 프로필" 행동의 local 키 — Evidence가 입력칸 포커스 처리기를 등록한다(계약 registerLocal). */
+const OTHER_KEY = "other-profile";
 
 /** 겹침 한 줄 — 저자 상세 정체성 블록과 같은 숫자(computeOverlap), 문장으로. */
 export function overlapText(o: OverlapResult | null): string {
@@ -38,8 +39,10 @@ export function overlapText(o: OverlapResult | null): string {
   return `${base} — 판정 불가(${o.n === 0 ? "서재 0편" : "S2 목록이 잘림"})`;
 }
 
-function AuthorEvidence({ item: it, from, decide }: EvidenceProps<AuthorItem>) {
-  // 지정 제출 → 무대 결정 보고(폼은 요청만 띄우고 끝 — 낙관 갱신·오류 줄은 무대 몫).
+function AuthorEvidence({ item: it, from, decide, registerLocal }: EvidenceProps<AuthorItem>) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => registerLocal(OTHER_KEY, () => inputRef.current?.focus()), [registerLocal]);
+  // 지정 제출 → 무대 결정 보고(폼은 요청만 띄우고 끝 — 낙관 갱신·오류 줄은 무대 몫). 제출 시점에 동기로 부른다(계약).
   const report = (pending: Promise<AuthorClientResult<{ ok: true }>>, v: string) =>
     decide(pending.then((r): StageResult =>
       r.ok ? { ok: true, summary: `${it.name} — S2 id ${v} 지정(되돌리기 = 다시 지정)` } : { ok: false, error: r.error }));
@@ -74,7 +77,7 @@ function AuthorEvidence({ item: it, from, decide }: EvidenceProps<AuthorItem>) {
       )}
       <div style={{ display: "flex", alignItems: "center", gap: GAP.inner, flexWrap: "wrap" }}>
         <span style={fieldLabel}>{it.s2AuthorId == null ? "S2 id" : "다른 프로필의 S2 id"}</span>
-        <AuthorS2IdForm authorId={it.authorId} currentS2Id={it.s2AuthorId} inputId={inputIdOf(it)} onSubmit={report} />
+        <AuthorS2IdForm authorId={it.authorId} currentS2Id={it.s2AuthorId} inputRef={inputRef} onSubmit={report} />
       </div>
     </div>
   );
@@ -106,10 +109,7 @@ function actions(it: AuthorItem): StageAction[] {
       label: it.s2AuthorId == null ? "S2 id 지정" : "다른 프로필", // 지금 프로필이 없으면 "다른"이 아니다
       title: "아래 입력칸에 맞는 S2 author id를 넣고 Enter — 정체성 교체 · 지표·프로필 재수확 예약(되돌리기 = 다시 지정)",
       irreversible: true,
-      run: () => {
-        document.getElementById(inputIdOf(it))?.focus();
-        return "local";
-      },
+      local: OTHER_KEY,
     },
     {
       label: "재검증 요청",

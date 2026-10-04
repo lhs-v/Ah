@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type Ref } from "react";
 import { useRouter } from "next/navigation";
 import { reverifyAuthor, revertAuthorIdentity, setAuthorS2Id, type AuthorClientResult } from "@/app/authors/author-client";
 import { reverifyMessage } from "@/app/authors/author-labels";
@@ -19,15 +19,15 @@ const smallBtn: React.CSSProperties = {
  * 수동 S2 id 지정 폼 — 저자 페이지 정체성 블록과 인박스 저자 카드(src/app/inbox/author-card.tsx)가 같이 쓴다(같은 API).
  *   onSubmit 없음(저자 페이지): 응답을 기다려 인라인 오류 또는 router.refresh.
  *   onSubmit 있음(인박스): 요청 Promise를 호출자에게 넘기고 끝 — 무대가 낙관 갱신·오류 줄·refresh를 맡는다.
- * inputId = 입력칸 id(인박스 무대의 1번 행동이 이 칸에 포커스한다). 입력칸에서 Enter = 지정.
+ * inputRef = 입력칸 ref(인박스 저자 카드의 "다른 프로필" 행동이 무대 계약 registerLocal로 이 칸에 포커스한다). 입력칸에서 Enter = 지정.
  */
 export function AuthorS2IdForm(props: {
   authorId: string;
   currentS2Id: string | null;
-  inputId?: string;
+  inputRef?: Ref<HTMLInputElement>;
   onSubmit?: (pending: Promise<AuthorClientResult<{ ok: true }>>, s2AuthorId: string) => void;
 }) {
-  const { authorId, currentS2Id, inputId, onSubmit } = props;
+  const { authorId, currentS2Id, inputRef, onSubmit } = props;
   const router = useRouter();
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
@@ -49,7 +49,8 @@ export function AuthorS2IdForm(props: {
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
       <input
-        id={inputId}
+        ref={inputRef}
+        aria-label="S2 author id"
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); } }}

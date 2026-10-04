@@ -5,14 +5,14 @@
  * 근거·확인 단계는 구 /venues/confirm 덱(07-20 — 그 화면은 이 흐름으로 redirect)의 ConfirmCard·ConfirmStep에서 옮겼다.
  *
  * 질문 "이 논문은 어디에 실렸나?" — 근거: 제목(논문 페이지) · 원문 출처 문자열 · 제안마다 일치 종류(정확·접두·토큰).
- * 행동(전부 run() = "local" — 바로 확정하지 않는다, 07-20 "특히 토큰 일치는 약한 매칭 오확정 방지"):
+ * 행동(전부 local — 바로 확정하지 않는다, 07-20 "특히 토큰 일치는 약한 매칭 오확정 방지"):
  *   1~3 제안(있는 만큼) → 연도 확인 단계 · 마지막 "목록·새 출처" → 기존 출처 select / 새 출처(약칭·종류) → 연도 확인 단계.
  *   확인 단계의 [확정](Enter)이 POST /api/venues/assign(assignVenueByUser — user 소스, 지도 즉시 반영)을 decide()로 보고한다.
  * 연도 = 게재 연도(venueYear — 그 학회 몇 년 회차, 발표 연도와 다를 수 있다). 발표 연도는 자리 힌트로만, 빈칸이면 연도 없이.
  * 되돌리기 = POST /api/venues/unassign(사용자 지정만 해제 — 미연결로).
  *
- * 행동 → 카드 안 단계: 행동 목록(actions)은 무대가 부르고 확인 단계 상태는 Evidence가 갖는다. 둘을 잇는 것은 논문 id로 등록한
- * 여닫이(openers) — Evidence가 마운트 동안 등록하고, 행동의 run()이 그것을 부른다(무대에 카드는 한 장이라 등록도 한 장).
+ * 행동 → 카드 안 단계: 행동은 전부 local(계약 registerLocal) — 제안마다 `suggest:<venueId>`(그 제안으로 확인 단계 열기), 마지막
+ * `list`(확인 단계를 닫고 목록 select에 포커스). 처리기는 Evidence가 마운트 동안 등록한다(확인 단계 상태가 Evidence에 있다).
  */
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -39,9 +39,9 @@ const field = {
 } as const;
 const row = { display: "flex", gap: GAP.inner, alignItems: "center", flexWrap: "wrap" } as const;
 
-/** 행동 → Evidence 여닫이(논문 id별). "list" = 확인 단계를 닫고 목록 select로. */
-const openers = new Map<string, (next: Pending | "list") => void>();
-const pickIdOf = (it: VenueItem) => `inbox-venue-pick-${it.paperId}`;
+/** local 행동 키 — 제안 하나로 확인 단계 열기 / 목록·새 출처로. */
+const suggestKey = (venueId: string) => `suggest:${venueId}`;
+const LIST_KEY = "list";
 
 /** 확인 단계 — "○○로 확정?" + 게재 연도 + 확정/취소(구 ConfirmStep). 연도를 여기서 받아 선택부에서 빠뜨릴 위험을 없앤다(07-20). */
 function ConfirmStep({ it, pending, onConfirm, onCancel }: {
@@ -98,7 +98,7 @@ async function assign(it: VenueItem, p: Pending, year: number | null): Promise<S
   };
 }
 
-function VenueEvidence({ item: it, from, decide }: EvidenceProps<VenueItem>) {
+function VenueEvidence({ item: it, from, decide, registerLocal }: EvidenceProps<VenueItem>) {
   const [pending, setPending] = useState<Pending | null>(null);
   const [pick, setPick] = useState("");
   const [newName, setNewName] = useState("");
@@ -106,16 +106,15 @@ function VenueEvidence({ item: it, from, decide }: EvidenceProps<VenueItem>) {
   const [focusPick, setFocusPick] = useState(0);
   const pickRef = useRef<HTMLSelectElement | null>(null);
 
+  const suggestions = it.suggestions.slice(0, MAX_SUGGESTIONS);
+  // local 행동 처리기(계약 registerLocal) — 제안 → 확인 단계, 목록 → select 포커스. 카드가 바뀌면 Evidence째 다시 마운트된다.
   useEffect(() => {
-    openers.set(it.paperId, (next) => {
-      if (next === "list") { setPending(null); setFocusPick((n) => n + 1); }
-      else setPending(next);
-    });
-    return () => { openers.delete(it.paperId); };
-  }, [it.paperId]);
+    const offs = suggestions.map((s) => registerLocal(suggestKey(s.venueId), () => setPending({ body: { venueId: s.venueId }, label: s.shortName })));
+    offs.push(registerLocal(LIST_KEY, () => { setPending(null); setFocusPick((n) => n + 1); }));
+    return () => { for (const off of offs) off(); };
+  }, [registerLocal, it.suggestions]); // suggestions는 it.suggestions에서 파생(같은 카드 안에서 바뀌지 않는다)
   useEffect(() => { if (focusPick > 0) pickRef.current?.focus(); }, [focusPick]);
 
-  const suggestions = it.suggestions.slice(0, MAX_SUGGESTIONS);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner, fontSize: FS[0], lineHeight: 1.5 }}>
       <Link href={withFrom(`/papers/${it.paperId}`, from)} style={{ color: "var(--text)", fontWeight: 700, textDecoration: "none", fontSize: FS[1] }}>
@@ -155,7 +154,7 @@ function VenueEvidence({ item: it, from, decide }: EvidenceProps<VenueItem>) {
         <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner }}>
           <div style={row}>
             <span style={fieldLabel}>기존 출처</span>
-            <select id={pickIdOf(it)} ref={pickRef} value={pick} onChange={(e) => setPick(e.target.value)} style={field}>
+            <select ref={pickRef} aria-label="기존 출처 목록" value={pick} onChange={(e) => setPick(e.target.value)} style={field}>
               <option value="">목록에서 선택…</option>
               {it.allVenues.map((v) => <option key={v.venueId} value={v.venueId}>{v.shortName}</option>)}
             </select>
@@ -196,20 +195,16 @@ function VenueEvidence({ item: it, from, decide }: EvidenceProps<VenueItem>) {
 }
 
 function actions(it: VenueItem): StageAction[] {
-  const open = (next: Pending | "list"): "local" => {
-    openers.get(it.paperId)?.(next);
-    return "local";
-  };
   return [
     ...it.suggestions.slice(0, MAX_SUGGESTIONS).map((s): StageAction => ({
       label: s.shortName,
       title: `${MATCH_LABEL[s.match]} (${s.slug}) — 누르면 게재 연도를 확인한 뒤 확정`,
-      run: () => open({ body: { venueId: s.venueId }, label: s.shortName }),
+      local: suggestKey(s.venueId),
     })),
     {
       label: "목록·새 출처",
       title: "기존 출처 목록에서 고르거나 새 출처(약칭·종류)를 만들어 — 게재 연도를 확인한 뒤 확정",
-      run: () => open("list"),
+      local: LIST_KEY,
     },
   ];
 }
@@ -217,6 +212,7 @@ function actions(it: VenueItem): StageAction[] {
 export const venueCard: StreamCard<VenueItem> = {
   idOf: (it) => it.paperId,
   tag: (it) => (it.scope === "arxiv" ? "게재처 없는 arXiv 논문 — 선택(대기 수에 넣지 않음)" : null),
+  optional: (it) => it.scope === "arxiv",
   actions,
   Evidence: VenueEvidence,
 };

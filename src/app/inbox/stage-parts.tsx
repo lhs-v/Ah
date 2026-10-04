@@ -12,6 +12,11 @@ export function streamHref(k: StreamKey, from: string | null): string {
   return from ? withFrom(inboxHref(k), from) : inboxHref(k);
 }
 
+/** 인박스를 나가는 곳 — Esc(무대)와 백링크(page)가 같이 쓴다. 받은 유효한 ?from, 없으면 홈(스펙 §3 "Esc 들어온 곳으로"). */
+export function exitTarget(from: string | null): string {
+  return from ?? "/";
+}
+
 /** 카드 상자 — 질문 → 근거 → 행동 → "판단하면" 줄이 세로로 선다. */
 export const cardFrame: CSSProperties = {
   border: "1px solid var(--border)", borderRadius: RADIUS, padding: GAP.block,

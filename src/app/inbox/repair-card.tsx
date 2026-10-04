@@ -7,16 +7,17 @@
  *
  *   메타 확인(confirm_meta) — "이 서지가 이 PDF의 논문인가?"(STREAM_META.repair.question)
  *     1 맞음 → POST /api/papers/[id]/meta-confirm. 되돌리기 = 같은 API { undo: true }(확인 시각 비움).
- *     2 다른 논문 → "local"(arXiv ID 입력칸 포커스) → 제출이 POST /api/papers/[id]/retry { arxivId, override: true }를 decide()로.
+ *     2 다른 논문 → local(arXiv ID 입력칸 포커스) → 제출이 POST /api/papers/[id]/retry { arxivId, override: true }를 decide()로.
  *       재해소를 다시 돌리므로 되돌릴 수 없음.
  *   복구(repair) — "왜 못 들어왔나?" 근거 = 멈춘 사유(메타 미해소·실패 + 본문 유무 + 실패 단계·오류).
- *     본문이 있으면 1 다시 시도(POST retry — arXiv ID를 넣었으면 그 ID로, 아니면 제목 재검색) · 2 PDF 올리기.
+ *     본문이 있으면 1 다시 시도(local — 입력칸의 arXiv ID로, 비었으면 제목 재검색 POST retry를 decide()로) · 2 PDF 올리기.
  *     본문이 없으면 1 PDF 올리기뿐(재해소로는 풀리지 않는다 — 실패 잡이 없어 retry가 404, 구 카드와 같은 판단).
- *     PDF 올리기 = "local"(파일 선택 열기) → 고른 파일이 POST /api/papers/[id]/attach를 decide()로. 둘 다 되돌릴 수 없음.
+ *     PDF 올리기 = local(파일 선택 열기) → 고른 파일이 POST /api/papers/[id]/attach를 decide()로. 둘 다 되돌릴 수 없음.
+ *   local 행동은 전부 계약 registerLocal로 — Evidence가 입력칸·파일 선택 ref와 입력값에 닿는 처리기를 등록한다.
  *
  * 카드 id = 단계:논문 — 재시도 뒤 같은 논문이 다음 단계(메타 확인)로 전진하면 새 카드로 다시 선다(숨김은 이전 단계 카드만).
  */
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { withFrom } from "@/app/nav-back";
@@ -40,8 +41,8 @@ const field = {
 } as const;
 const row = { display: "flex", gap: GAP.inner, alignItems: "center", flexWrap: "wrap" } as const;
 
-const arxivInputId = (it: RepairItem) => `inbox-repair-arxiv-${it.paper.id}`;
-const fileInputId = (it: RepairItem) => `inbox-repair-file-${it.paper.id}`;
+/** local 행동 키(계약 registerLocal) — Evidence가 입력칸·파일 선택·입력값 제출 처리기를 등록한다. */
+const LOCAL = { other: "other-paper", pickFile: "pick-file", retry: "retry" } as const;
 const short = (t: string | null, n = 40) => { const s = t ?? "(제목 없음)"; return s.length > n ? `${s.slice(0, n)}…` : s; };
 
 /** POST → 결정 보고(연결 끊김은 status 0 — 서버 문구 대신 그렇게 적는다). */
@@ -71,8 +72,22 @@ function upload(it: RepairItem, file: File): Promise<StageResult> {
   return post(`/api/papers/${it.paper.id}/attach`, form, `${short(it.paper.title)} — PDF 올림(${file.name})`);
 }
 
-function RepairEvidenceCard({ item: it, from, decide }: EvidenceProps<RepairItem>) {
+function RepairEvidenceCard({ item: it, from, decide, registerLocal }: EvidenceProps<RepairItem>) {
   const [arxivId, setArxivId] = useState(it.stage === "confirm_meta" ? (it.paper.arxivId ?? "") : "");
+  const arxivRef = useRef<HTMLInputElement | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  // local 행동 처리기 — 다른 논문(입력칸 포커스) · PDF 올리기(파일 선택 열기) · 다시 시도(지금 입력값으로 제출 — decide는 동기로).
+  // 처리기는 카드마다 한 번 등록하고, 입력값·decide는 최신 값을 ref로 읽는다.
+  const live = useRef({ decide, arxivId });
+  useEffect(() => { live.current = { decide, arxivId }; });
+  useEffect(() => {
+    const offs = [
+      registerLocal(LOCAL.other, () => arxivRef.current?.focus()),
+      registerLocal(LOCAL.pickFile, () => fileRef.current?.click()),
+      registerLocal(LOCAL.retry, () => live.current.decide(retry(it, live.current.arxivId.trim(), false))),
+    ];
+    return () => { for (const off of offs) off(); };
+  }, [registerLocal, it]);
   const submitOther = (e: FormEvent) => {
     e.preventDefault();
     const v = arxivId.trim();
@@ -84,7 +99,7 @@ function RepairEvidenceCard({ item: it, from, decide }: EvidenceProps<RepairItem
   };
   const fileInput = (
     <input
-      id={fileInputId(it)}
+      ref={fileRef}
       type="file"
       accept="application/pdf,.pdf"
       aria-label="PDF 파일 선택"
@@ -102,7 +117,7 @@ function RepairEvidenceCard({ item: it, from, decide }: EvidenceProps<RepairItem
           <div><MetaEvidence paper={it.paper} /></div>
           <form onSubmit={submitOther} style={row}>
             <span style={fieldLabel}>다른 논문이면 맞는 arXiv ID</span>
-            <input id={arxivInputId(it)} value={arxivId} onChange={(e) => setArxivId(e.target.value)} placeholder="올바른 arXiv ID" aria-label="올바른 arXiv ID" style={field} />
+            <input ref={arxivRef} value={arxivId} onChange={(e) => setArxivId(e.target.value)} placeholder="올바른 arXiv ID" aria-label="올바른 arXiv ID" style={field} />
             <button type="submit" disabled={arxivId.trim() === ""} style={{ ...actionButton(false), color: arxivId.trim() ? "var(--text)" : "var(--muted)" }}>
               이 ID로 다시 찾기
             </button>
@@ -114,7 +129,7 @@ function RepairEvidenceCard({ item: it, from, decide }: EvidenceProps<RepairItem
           {it.paper.hasPdf && (
             <form onSubmit={submitRetry} style={row}>
               <span style={fieldLabel}>arXiv ID(선택 — 비우면 제목으로 다시 찾는다)</span>
-              <input id={arxivInputId(it)} value={arxivId} onChange={(e) => setArxivId(e.target.value)} placeholder="arXiv ID (예: 2401.00001)" aria-label="arXiv ID 수동 입력" style={field} />
+              <input ref={arxivRef} value={arxivId} onChange={(e) => setArxivId(e.target.value)} placeholder="arXiv ID (예: 2401.00001)" aria-label="arXiv ID 수동 입력" style={field} />
             </form>
           )}
           {fileInput}
@@ -124,14 +139,12 @@ function RepairEvidenceCard({ item: it, from, decide }: EvidenceProps<RepairItem
   );
 }
 
-const inputValue = (id: string) => ((document.getElementById(id) as HTMLInputElement | null)?.value ?? "").trim();
-
 function actions(it: RepairItem): StageAction[] {
   const pickFile: StageAction = {
     label: "PDF 올리기",
     title: "PDF 파일을 골라 이 논문에 붙인다 — 본문 추출부터 다시 돈다",
     irreversible: true,
-    run: () => { document.getElementById(fileInputId(it))?.click(); return "local"; },
+    local: LOCAL.pickFile,
   };
   if (it.stage === "confirm_meta") {
     return [
@@ -140,7 +153,7 @@ function actions(it: RepairItem): StageAction[] {
         label: "다른 논문",
         title: "아래 입력칸에 맞는 arXiv ID를 넣고 Enter — 그 ID로 서지를 다시 찾는다",
         irreversible: true,
-        run: () => { document.getElementById(arxivInputId(it))?.focus(); return "local"; },
+        local: LOCAL.other,
       },
     ];
   }
@@ -150,7 +163,7 @@ function actions(it: RepairItem): StageAction[] {
       label: "다시 시도",
       title: "아래에 arXiv ID를 넣었으면 그 ID로, 비었으면 제목으로 서지를 다시 찾는다",
       irreversible: true,
-      run: () => retry(it, inputValue(arxivInputId(it)), false),
+      local: LOCAL.retry, // 입력값이 Evidence 상태에 있다 — 처리기가 그 값으로 제출한다
     },
     pickFile,
   ];

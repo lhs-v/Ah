@@ -8,21 +8,23 @@
  *   handoff     아직 카드가 없는 흐름 — 서버가 그린 임시 안내(children)를 감싸고 h/l·Esc만 받는다(태스크 5에서 사라진다)
  *   (구 passthrough — 기존 여정 큐 화면을 감싸던 모드 — 는 태스크 4가 수집 복구를 카드(repair-card.tsx)로 옮기며 지웠다.)
  *
- * 상태(흐름별 맵 — 흐름을 오가도 이번 방문 동안 남는다): 숨김(결정 중·결정됨) · 건너뜀(맨 뒤로) · 커서 · 최근 결정(흐름 공용).
- * 서버 목록(items)은 결정·되돌리기 성공 뒤 router.refresh()로 다시 온다 — 숨김이 재조회 전후의 차이를 덮는다.
+ * 상태(StageState — 흐름별 맵, 흐름을 오가도 이번 방문 동안 남는다): 숨김(결정 중·결정됨) · 건너뜀(맨 뒤로) · 커서(카드 id 고정) ·
+ * 오류 한 줄(그 흐름에서만 보인다). 최근 결정은 흐름 공용. 전이는 전부 inbox-stage-logic의 순수 함수(decideStart·decideFail·
+ * undoDone·undoFail·skipCurrent·stepPrev). local 행동 등록표(계약 registerLocal)는 카드 id별 ref.
+ * 서버 목록(items)은 결정·되돌리기 뒤(성공·실패 모두) router.refresh()로 다시 온다 — 숨김이 재조회 전후의 차이를 덮는다.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { STREAM_META, type StreamKey } from "@/inbox/streams";
 import { FS, FS_BADGE, GAP, CHIP_MIN_H } from "@/app/home/home-scale";
-import type { StageResult, StreamCard, UndoResult } from "./stage-contract";
+import type { RegisterLocal, StageResult, StreamCard, UndoResult } from "./stage-contract";
 import {
-  START_CURSOR, addId, cursorAfterSkip, cursorStep, keyAllowed, lastUndoable, neighborStream, positionLabel, pushRecent,
-  removeId, resolveCursor, skipToBack, stageActions, stageKeyAction, visibleOrder,
-  type ShownAction, type StageCursor, type StageKeyAction, type StageMode, type StreamIds,
+  EMPTY_STAGE, START_CURSOR, decideFail, decideStart, keyAllowed, lastUndoable, neighborStream, pushRecent, registerLocalIn,
+  resolveCursor, runLocal, skipCurrent, stageActions, stageKeyAction, stagePosition, stepPrev, undoDone, undoFail, visibleOrder,
+  type LocalRegistry, type ShownAction, type StageKeyAction, type StageMode, type StageState,
 } from "./inbox-stage-logic";
 import type { KeyTargetLike } from "@/app/journey/journey-keys";
-import { Kbd, StageEmpty, actionButton, cardFrame, mutedLine, questionStyle, streamHref } from "./stage-parts";
+import { Kbd, StageEmpty, actionButton, cardFrame, exitTarget, mutedLine, questionStyle, streamHref } from "./stage-parts";
 import { citationCard } from "./citation-card";
 import { authorCard } from "./author-card";
 import { venueCard } from "./venue-card";
@@ -58,40 +60,43 @@ export default function InboxStage({ stream, from, mode, items, children, above,
 }) {
   const router = useRouter();
   const card = mode === "cards" ? CARDS[stream] : undefined;
-  const [hidden, setHidden] = useState<StreamIds>({});
-  const [skipped, setSkipped] = useState<StreamIds>({});
-  const [cursors, setCursors] = useState<Partial<Record<StreamKey, StageCursor>>>({});
+  const [st, setSt] = useState<StageState>(EMPTY_STAGE);
   const [recent, setRecent] = useState<Recent[]>([]);
   const [undoing, setUndoing] = useState<number[]>([]);
-  const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
+  // local 행동 등록표(계약 registerLocal) — 카드 id별. 렌더와 무관한 배선이라 ref.
+  const locals = useRef<LocalRegistry>(new Map());
 
   const list = card ? (items ?? []) : [];
   const byId = new Map(list.map((it) => [card!.idOf(it), it] as const));
-  const order = visibleOrder([...byId.keys()], skipped[stream] ?? [], hidden[stream] ?? []);
-  const cur = resolveCursor(order, cursors[stream] ?? START_CURSOR);
+  const order = visibleOrder([...byId.keys()], st.skipped[stream] ?? [], st.hidden[stream] ?? []);
+  const cur = resolveCursor(order, st.cursors[stream] ?? START_CURSOR);
   const item = cur ? byId.get(cur.id) : undefined;
   const actions: ShownAction[] = card && item !== undefined ? stageActions(card.actions(item)) : [];
-  const setCursor = (s: StreamKey, c: StageCursor) => setCursors((m) => ({ ...m, [s]: c }));
+  const error = st.errors[stream] ?? null;
+  const curId = cur?.id ?? null;
+  // 지금 카드의 Evidence가 받는 등록 함수 — 카드 id가 바뀔 때만 새로 만든다(Evidence의 등록 effect가 카드마다 한 번 돈다).
+  const registerLocal = useMemo<RegisterLocal>(
+    () => (key, handler) => (curId == null ? () => {} : registerLocalIn(locals.current, curId, key, handler)),
+    [curId],
+  );
 
-  // 결정 보고(낙관): 카드를 즉시 숨기고 같은 자리의 다음 카드로. 실패하면 제자리로 되돌리고 오류 한 줄.
+  // 결정 보고(낙관): 카드를 즉시 숨기고 그 자리에 서는 카드로(id 고정). 실패하면 제자리로 되돌리고 오류 한 줄.
+  // 성공·실패 모두 서버 목록을 다시 읽는다 — 실패가 "이미 다른 곳에서 판정됨"(404)이면 재조회가 그 카드를 걷어 낸다.
   const settle = (pending: Promise<StageResult>) => {
     if (!cur) return;
-    const { id, index } = cur;
+    const at = cur;
     const s = stream;
-    setError(null);
-    setHidden((m) => addId(m, s, id));
-    setCursor(s, { id: null, index });
+    setSt((x) => decideStart(x, s, order, at));
     const fail = (msg: string) => {
-      setHidden((m) => removeId(m, s, id));
-      setCursor(s, { id, index });
-      setError(`저장 실패 — 카드를 되돌렸습니다(${msg})`);
+      setSt((x) => decideFail(x, s, at, msg));
+      router.refresh();
     };
     pending.then(
       (r) => {
         if (!r.ok) return fail(r.error);
         seq.current += 1;
-        setRecent((xs) => pushRecent(xs, { seq: seq.current, stream: s, id, summary: r.summary, undo: r.undo }));
+        setRecent((xs) => pushRecent(xs, { seq: seq.current, stream: s, id: at.id, summary: r.summary, undo: r.undo }));
         router.refresh();
       },
       (e: unknown) => fail(e instanceof Error ? e.message : String(e)),
@@ -99,40 +104,36 @@ export default function InboxStage({ stream, from, mode, items, children, above,
   };
 
   const trigger = (a: ShownAction) => {
-    const r = a.run();
-    if (r !== "local") settle(r);
+    if (a.local != null) {
+      if (cur) runLocal(locals.current, cur.id, a.local);
+      return;
+    }
+    settle(a.run());
   };
 
-  // 되돌리기: 서버 확인 뒤에 반영(낙관 아님 — 드문 경로). 되돌린 카드는 그 흐름의 지금 카드가 된다.
+  // 되돌리기: 서버 확인 뒤에 반영(낙관 아님 — 드문 경로). 되돌린 카드는 그 흐름의 지금 카드가 된다. 실패해도 재조회한다(F2).
   const undo = async (e: Recent) => {
     if (!e.undo || undoing.includes(e.seq)) return;
     setUndoing((xs) => [...xs, e.seq]);
-    setError(null);
     const r = await e.undo();
     setUndoing((xs) => xs.filter((x) => x !== e.seq));
     if (!r.ok) {
-      setError(`되돌리지 못했습니다(${r.error})`);
+      setSt((x) => undoFail(x, e.stream, r.error));
+      router.refresh();
       return;
     }
     setRecent((xs) => xs.filter((x) => x.seq !== e.seq));
-    setHidden((m) => removeId(m, e.stream, e.id));
-    setSkipped((m) => removeId(m, e.stream, e.id));
-    setCursors((m) => ({ ...m, [e.stream]: { id: e.id, index: m[e.stream]?.index ?? 0 } }));
+    setSt((x) => undoDone(x, e.stream, e.id));
     router.refresh();
   };
 
-  const exitTo = from ?? "/";
   const run = (a: StageKeyAction): boolean => {
     if (a.kind === "stream") { router.push(streamHref(neighborStream(stream, a.delta), from)); return true; }
-    if (a.kind === "exit") { router.push(exitTo); return true; }
+    if (a.kind === "exit") { router.push(exitTarget(from)); return true; }
     if (a.kind === "undo") { const e = lastUndoable(recent); if (!e) return false; void undo(e); return true; }
     if (!cur) return false;
-    if (a.kind === "next") {
-      setSkipped((m) => ({ ...m, [stream]: skipToBack(m[stream] ?? [], cur.id) }));
-      setCursor(stream, cursorAfterSkip(order, cur.index));
-      return true;
-    }
-    if (a.kind === "prev") { setCursor(stream, cursorStep(order, cur.index, -1)); return true; }
+    if (a.kind === "next") { setSt((x) => skipCurrent(x, stream, order, cur)); return true; }
+    if (a.kind === "prev") { setSt((x) => stepPrev(x, stream, order, cur)); return true; }
     const act = actions[a.index];
     if (!act) return false;
     trigger(act);
@@ -144,7 +145,10 @@ export default function InboxStage({ stream, from, mode, items, children, above,
   useEffect(() => { latest.current = { run, mode }; });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const a = stageKeyAction({ key: e.key, target: e.target as KeyTargetLike, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey });
+      const a = stageKeyAction({
+        key: e.key, code: e.code, repeat: e.repeat, target: e.target as KeyTargetLike,
+        metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey,
+      });
       if (!a || !keyAllowed(a, latest.current.mode)) return;
       if (latest.current.run(a)) e.preventDefault();
     };
@@ -165,6 +169,10 @@ export default function InboxStage({ stream, from, mode, items, children, above,
   const question = item !== undefined && card?.question ? card.question(item) : meta.question;
   const tag = item !== undefined && card?.tag ? card.tag(item) : null;
   const Evidence = card?.Evidence;
+  const isOptional = (id: string) => {
+    const it = byId.get(id);
+    return it !== undefined && card?.optional != null && card.optional(it);
+  };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: GAP.block, minWidth: 0 }}>
       {above}
@@ -173,7 +181,7 @@ export default function InboxStage({ stream, from, mode, items, children, above,
           <h2 style={questionStyle}>{question}</h2>
           {cur && (
             <span style={{ ...mutedLine, marginLeft: "auto", fontVariantNumeric: "tabular-nums" }}>
-              {positionLabel(cur.index, order.length)}
+              {stagePosition(order, isOptional, cur.index)}
             </span>
           )}
         </div>
@@ -183,18 +191,20 @@ export default function InboxStage({ stream, from, mode, items, children, above,
           <StageEmpty stream={stream} />
         ) : (
           <>
-            <Evidence key={cur!.id} item={item} from={streamHref(stream, null)} decide={settle} />
-            <div style={{ display: "flex", gap: GAP.inner, flexWrap: "wrap", alignItems: "center" }}>
+            <Evidence key={cur!.id} item={item} from={streamHref(stream, null)} decide={settle} registerLocal={registerLocal} />
+            {/* 행동 줄은 카드 id로 다시 마운트하고 누른 버튼의 포커스를 놓는다 — 포커스가 남으면 다음 카드에서 Enter·Space가
+                그 버튼(= 같은 자리의 행동)을 눌러 읽지 않은 카드를 판정한다(구 /reconcile은 카드째 key로 재마운트했다). */}
+            <div key={cur!.id} data-stage-actions={cur!.id} style={{ display: "flex", gap: GAP.inner, flexWrap: "wrap", alignItems: "center" }}>
               {actions.map((a) => (
                 <span key={a.n} style={{ display: "inline-flex", alignItems: "center", gap: GAP.inner }}>
-                  <button type="button" title={a.title} onClick={() => trigger(a)} style={actionButton(a.emphasized)}>
+                  <button type="button" title={a.title} onClick={(e) => { e.currentTarget.blur(); trigger(a); }} style={actionButton(a.emphasized)}>
                     <Kbd>{a.n}</Kbd>{a.label}
                   </button>
                   {a.irreversible && <span style={{ fontSize: FS_BADGE, color: "var(--muted)" }}>되돌릴 수 없음</span>}
                 </span>
               ))}
               {order.length > 1 && (
-                <button type="button" onClick={() => run({ kind: "next" })} style={{ ...actionButton(false), marginLeft: "auto", color: "var(--muted)" }}>
+                <button type="button" onClick={(e) => { e.currentTarget.blur(); run({ kind: "next" }); }} style={{ ...actionButton(false), marginLeft: "auto", color: "var(--muted)" }}>
                   건너뛰기 <Kbd>j</Kbd>
                 </button>
               )}
