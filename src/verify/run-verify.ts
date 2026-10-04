@@ -14,7 +14,7 @@
  * 헤더), 앞 단위의 apply가 커밋된 뒤 다음 단위의 buildPrompt가 불리는 데몬의 직렬 걸음 자체가 "생성 즉시 어휘
  * 반영"의 구현이다.
  */
-import type { VerifierDeps, VerifyOutcome, VerifyOutcomeKind } from "@/verify/verifier";
+import type { VerifierDeps, VerifyItemKind, VerifyOutcome, VerifyOutcomeKind } from "@/verify/verifier";
 import { defaultHttpCheck } from "@/verify/http-check";
 import { s2AuthorDetails } from "@/ingest/semantic-scholar";
 
@@ -50,7 +50,8 @@ export function closeVerifierDeps(deps: VerifierDepsOverrides): VerifierDeps {
  * targetsV = doneV + failedV + vUnparsed. 저자 3칸(vProfiled·vCorrected·vAmbiguous — 저자 스펙 §4.6)은
  * doneV에 합산되되 판정 종류가 벤치마크와 달라 칸을 가른다(E3 이월 "공용 합산" 해소); failedV·
  * vUnparsed는 공용 유지(단위 동일 — 로그 ref가 kind를 말한다). 기관 1칸(vPromoted — 기관 스펙 §5.5, 단위 승격
- * 묶음)도 같은 규율.
+ * 묶음)도 같은 규율. 인용 5칸(인박스 스펙 §7): vCitationBatches(단위 묶음 — doneV에 합산) + 쌍 단위 4칸 vSame·vDifferent·vUnsure·
+ * vUnread(VerifyOutcome.items — 단위가 쌍이라 doneV·targetsV에 합산하지 않는다).
  */
 export type PassVTally = {
   targetsV: number;
@@ -67,6 +68,11 @@ export type PassVTally = {
   vCorrected: number;
   vAmbiguous: number;
   vPromoted: number;
+  vCitationBatches: number;
+  vSame: number;
+  vDifferent: number;
+  vUnsure: number;
+  vUnread: number;
 };
 
 export function emptyPassVTally(targetsV: number): PassVTally {
@@ -75,6 +81,7 @@ export function emptyPassVTally(targetsV: number): PassVTally {
     vCreated: 0, vFolded: 0, vOriginPaper: 0, vRejected: 0,
     vAutoApproved: 0, vListRejected: 0, vUnparsed: 0,
     vProfiled: 0, vCorrected: 0, vAmbiguous: 0, vPromoted: 0,
+    vCitationBatches: 0, vSame: 0, vDifferent: 0, vUnsure: 0, vUnread: 0,
   };
 }
 
@@ -85,12 +92,23 @@ const OUTCOME_KEY = {
   rejected: "vRejected", autoApproved: "vAutoApproved", autoRejected: "vListRejected",
   profiled: "vProfiled", corrected: "vCorrected", ambiguous: "vAmbiguous", // 저자(저자 스펙 §4.6)
   promoted: "vPromoted", // 기관(기관 스펙 §5.5)
+  citationsChecked: "vCitationBatches", // 인용(인박스 스펙 §7)
 } as const satisfies Record<Exclude<VerifyOutcomeKind, "failed">, keyof PassVTally>;
 
+/** 항목 단위 판정 수 → 요약 키(verifier.ts VerifyItemKind 도크). */
+const ITEM_KEY = {
+  same: "vSame", different: "vDifferent", unsure: "vUnsure", unread: "vUnread",
+} as const satisfies Record<VerifyItemKind, keyof PassVTally>;
+
 export function addPassVResult(t: PassVTally, r: VerifyOutcome): PassVTally {
-  if (r.outcome === "failed") return addPassVFailure(t); // 던지지 않는 실패 착지 — 예외와 한 칸 합산
+  // 항목 수는 착지 여부와 무관하게 더한다 — 실패 착지(사람 우선)는 항목이 0이라 바뀌지 않는다.
+  const withItems = { ...t };
+  for (const [k, n] of Object.entries(r.items ?? {}) as [VerifyItemKind, number | undefined][]) {
+    if (typeof n === "number" && n > 0) withItems[ITEM_KEY[k]] += n;
+  }
+  if (r.outcome === "failed") return addPassVFailure(withItems); // 던지지 않는 실패 착지 — 예외와 한 칸 합산
   const key = OUTCOME_KEY[r.outcome];
-  return { ...t, doneV: t.doneV + 1, [key]: t[key] + 1 };
+  return { ...withItems, doneV: withItems.doneV + 1, [key]: withItems[key] + 1 };
 }
 
 /** 한 종이 예외로 끝났다(종 단위 격리 — D의 addEnrichFailure 동형). */
@@ -120,6 +138,7 @@ export function passVTargetLine(ref: string, r: VerifyOutcome, extras: readonly 
     autoApproved: "어휘 일치 승인(호출 0)", autoRejected: "명부 일치 거절(호출 0)",
     profiled: "프로필", corrected: "교정", ambiguous: "모호", // 저자(저자 스펙 §4.6) — kind는 ref가 말한다
     promoted: "승격", // 기관(기관 스펙 §5.5) — slug 자리는 batchId
+    citationsChecked: "인용 확인", // 인용(인박스 스펙 §7) — slug 자리는 batchId, 쌍 판정 수는 extras(resultLogParts)
   };
   return [`완료(Pass V) ${ref} → ${label[r.outcome]}(${r.slug}) — 카드 ${r.cards}장`, ...extras].join("·");
 }

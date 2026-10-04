@@ -15,6 +15,7 @@ import { withFrom } from "@/app/nav-back";
 import { t, tFull, tKo } from "@/app/terms";
 import { fmtAbs, fmtDate, fmtWhen } from "@/app/format-time";
 import { INSTITUTION_ENTITY_MIN_PAPERS, INSTITUTION_PROMOTE_BATCH } from "@/db/schema";
+import { CITATION_VERIFY_BATCH } from "@/verify/citation/select";
 import { STREAM_KEYS, STREAM_META, inboxHref } from "@/inbox/streams";
 import { ingestStepLabel } from "@/ingest/step-labels";
 
@@ -140,6 +141,13 @@ export default async function StatusPage() {
     // 실패한 표기는 기계 몫이 끝난 것이라 위 인박스 소속 표기 흐름 카드가 센다 — 여기 승격 대기와 겹치지 않는다).
     { label: "기관 검증 대기", n: queue.institutionVerifyPending.promote + queue.institutionVerifyPending.profile, href: null,
       hint: `기관 검증 — 승격 대기 ${queue.institutionVerifyPending.promote}표기(아직 어느 기관으로도 못 접은 원문 소속 표기 · ${INSTITUTION_PROMOTE_BATCH}건 묶음이 LLM 호출 1회 = 남은 호출 ${Math.ceil(queue.institutionVerifyPending.promote / INSTITUTION_PROMOTE_BATCH)}회) · 프로필 대기 ${queue.institutionVerifyPending.profile}곳(서재 ${INSTITUTION_ENTITY_MIN_PAPERS}편+ 기관의 첫 프로필 + 갱신 요청 — 1곳이 호출 1회). ${jobName("verify.institution")} 잡이 시간당 상한만큼 처리합니다(벤치마크·저자 검증과 예산을 나누지 않습니다)` },
+    // 인용 검증 대기(2026-10-04 인박스 스펙 §7) — verify.citation의 기계 차례인 쌍 수(status-data.ts StatusQueue.citationVerifyPending).
+    // 단위가 쌍이고 20쌍 묶음이 호출 1회라 hint가 남은 호출 수로 접는다(기관 승격 카드와 같은 규율). href가 null인 이유: 비우는 수단이
+    // 잡 회차다 — LLM이 못 정한 쌍은 위 인용 확인 흐름 카드가 센다(겹치지 않는다). 잡이 꺼져 있으면 0이고 그 쌍들은 인용 확인으로 간다.
+    { label: "인용 검증 대기", n: queue.citationVerifyPending, href: null,
+      hint: queue.citationVerifyJobOn
+        ? `LLM 인용 확인 — 규칙이 신원을 확정하지 못했고 LLM이 아직 보지 않은 인용 쌍 수(${CITATION_VERIFY_BATCH}쌍 묶음이 LLM 호출 1회 = 남은 호출 ${Math.ceil(queue.citationVerifyPending / CITATION_VERIFY_BATCH)}회). ${jobName("verify.citation")} 잡이 시간당 상한만큼 처리하고, 못 정한 쌍만 인용 확인에 남깁니다`
+        : `${jobName("verify.citation")} 잡이 꺼져 있어 대기 쌍 전부가 인용 확인(사람)으로 갑니다 — 켜면 LLM이 먼저 판정합니다` },
     // 성장 임계 카운터(S-Task A4 · ARCHITECTURE §4 🟡→G1) — 대기열이 아니라 성장 축(총 행수).
     // 임계 감시를 사람 기억에서 화면으로: 처방과 임계는 hint에(정본은 ARCHITECTURE 위험 대장).
     { label: "절 이력 총량", n: queue.revisionsTotal, href: null, hint: "entity_revisions 총 행수 — no_change까지 남겨 단조 증가(R17). 수천 행이면 /status·게이트의 전량 스캔을 DISTINCT ON+인덱스로 바꿀 임계(R12)" },

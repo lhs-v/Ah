@@ -217,6 +217,19 @@ function buildPairsForCiting(ctx: BuildContext, citing: CitingRow, keys: CorpusP
   return found;
 }
 
+/**
+ * pending 행을 다시 쓸 때 LLM 인용 확인 기록(signals.identityLlm — 2026-10-04 인박스 스펙 §7)을 잇는 규칙 한 벌. excerpt·matchEvidence
+ * 보존과 같은 자리다. 발췌가 판정 때와 같으면 그대로 잇는다(판정·사유·시도 수). 발췌가 바뀌면 지운다 — 재료가 바뀌었으니 LLM이 다시
+ * 본다. 단 사람이 LLM 판정을 뒤집은 표지(overruled)는 남긴다 — 사람이 이긴 쌍을 재료가 바뀌었다고 기계에 되돌려주지 않는다(보수적).
+ * 기록이 없으면 undefined.
+ */
+function carryIdentityLlm(prevSig: Record<string, unknown>, nextExcerpt: unknown): unknown {
+  const llm = prevSig.identityLlm;
+  if (!llm || typeof llm !== "object") return undefined;
+  if ((prevSig.excerpt ?? null) === (nextExcerpt ?? null)) return llm;
+  return (llm as Record<string, unknown>).overruled === true ? { overruled: true } : undefined;
+}
+
 /** 2패스: 삼각형 → 티어 → upsert(사용자 판정 존중) → 스테일 정리. scopePaperId가 있으면(증분) 스테일은 그 논문이
  * 낀 쌍에만, 삼각형은 이번 쌍 ∪ 기존 행(그 논문이 안 낀 쌍)으로 — buildCitationsForPaper 머리주석의 계약.
  * startedAt = 1패스가 papers를 읽기 전 시각 — 그 뒤에 생긴 행은 스테일 후보가 아니다(아래 stale 주석). */
@@ -382,6 +395,11 @@ async function applyFound(
           delete mergedSignals.excerpt;
           delete mergedSignals.matchEvidence;
         }
+        // LLM 인용 확인 기록 — 위 대조 재료와 같은 규칙(pending이면 잇되 발췌가 바뀌면 지우고, auto면 지운다).
+        const llmCarried = statusOut === "pending" ? carryIdentityLlm(prev.signals, mergedSignals.excerpt) : undefined;
+        if (llmCarried !== undefined) mergedSignals.identityLlm = llmCarried;
+        else delete mergedSignals.identityLlm;
+        delete mergedSignals.decidedBy; // 판정 주체는 approved·rejected 행에만 뜻이 있다(auto/pending엔 남기지 않는다)
         await tx
           .insert(citations)
           .values({ citingId: f.citing, citedId: f.cited, tier: tierOut, grade: 0, signals: mergedSignals, origin: f.origin, status: statusOut })
@@ -413,6 +431,11 @@ async function applyFound(
       // probable(pending)일 때만 excerpt·매칭 근거 포함 — auto는 인박스 불필요
       if (status === "pending" && f.excerpt != null) signals.excerpt = f.excerpt;
       if (status === "pending" && f.matchEvidence) signals.matchEvidence = f.matchEvidence;
+      // LLM 인용 확인 기록(스펙 §7)도 pending일 때만 잇는다 — 발췌가 바뀌면 지운다(carryIdentityLlm).
+      if (status === "pending") {
+        const llm = carryIdentityLlm((prevOf.get(pk)?.signals ?? {}) as Record<string, unknown>, signals.excerpt);
+        if (llm !== undefined) signals.identityLlm = llm;
+      }
       await tx
         .insert(citations)
         .values({

@@ -29,6 +29,7 @@ const RUNNERS: Record<JobId, JobRunners> = {
   "verify.benchmark": createVerifyRunners("benchmark"),
   "verify.author": createVerifyRunners("author"),
   "verify.institution": createVerifyRunners("institution"),
+  "verify.citation": createVerifyRunners("citation"),
   curate: curateRunners,
   ...HARVEST_RUNNERS,
   spotlight: spotlightRunners,

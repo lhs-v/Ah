@@ -8,7 +8,7 @@ import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { benchmarks, classifyInbox, papers } from "@/db/schema";
 import { selectBenchmarkTargets } from "@/verify/benchmark/select";
-import { emptyPassVTally, passVTargetLine } from "@/verify/run-verify";
+import { addPassVResult, emptyPassVTally, passVTargetLine } from "@/verify/run-verify";
 // E-Task 3 이사(기계적 경로 수정): 벤치마크 조립(createBenchmarkVerifier·defaultHttpCheck·타임아웃)은
 // run-verify에서 benchmark/factory.ts로, 죽은 VERIFIERS 목록은 팩토리 목록 VERIFIER_FACTORIES로.
 import { createBenchmarkVerifier, defaultHttpCheck, HTTP_CHECK_TIMEOUT_MS } from "@/verify/benchmark/factory";
@@ -203,22 +203,23 @@ describe("verify.benchmark 잡 러너 — 실 검증기 배선(순서·순차·�
     expect(ctx.logs.some((l) => l.includes("실패 V 큐 선별(benchmark):"))).toBe(true); // 조용한 스킵 금지
   });
 
-  it("VERIFIER_FACTORIES 등록: 벤치마크 → 저자 → 기관(러너는 이름으로 고른다 — verify.<kind>)", () => {
+  it("VERIFIER_FACTORIES 등록: 벤치마크 → 저자 → 기관 → 인용(러너는 이름으로 고른다 — verify.<kind>)", () => {
     // 목록이 인스턴스가 아니라 팩토리인 계약(deps 주입 — 테스트 스텁 가능)은 이 조립 호출 자체가 핀이다.
-    expect(VERIFIER_FACTORIES).toHaveLength(3);
+    expect(VERIFIER_FACTORIES).toHaveLength(4);
     expect(VERIFIER_FACTORIES[0]({ httpCheck: httpOk }).name).toBe("benchmark");
     expect(VERIFIER_FACTORIES[1]({ httpCheck: httpOk }).name).toBe("author");
     expect(VERIFIER_FACTORIES[2]({ httpCheck: httpOk }).name).toBe("institution");
+    expect(VERIFIER_FACTORIES[3]({ httpCheck: httpOk }).name).toBe("citation");
   });
 });
 
 describe("요약 키 계약(NoteRunSummary — 의식적 확장)", () => {
-  it("요약 키: targetsV·doneV·failedV·vCreated·vFolded·vOriginPaper·vRejected·vAutoApproved·vListRejected·vUnparsed + 저자 3칸(vProfiled·vCorrected·vAmbiguous) + 기관 1칸(vPromoted) — satisfies 계약 갱신", () => {
+  it("요약 키: targetsV·doneV·failedV·vCreated·vFolded·vOriginPaper·vRejected·vAutoApproved·vListRejected·vUnparsed + 저자 3칸(vProfiled·vCorrected·vAmbiguous) + 기관 1칸(vPromoted) + 인용 5칸(vCitationBatches·vSame·vDifferent·vUnsure·vUnread) — satisfies 계약 갱신", () => {
     const tally = emptyPassVTally(3);
     expect(Object.keys(tally).sort()).toEqual([
       "doneV", "failedV", "targetsV",
-      "vAmbiguous", "vAutoApproved", "vCorrected", "vCreated", "vFolded", "vListRejected",
-      "vOriginPaper", "vProfiled", "vPromoted", "vRejected", "vUnparsed",
+      "vAmbiguous", "vAutoApproved", "vCitationBatches", "vCorrected", "vCreated", "vDifferent", "vFolded", "vListRejected",
+      "vOriginPaper", "vProfiled", "vPromoted", "vRejected", "vSame", "vUnparsed", "vUnread", "vUnsure",
     ]);
     // 컴파일 타임 핀 — 잡 러너 counters의 `...tally` 전개와 같은 형태. 키가 한쪽에서 바뀌면 tsc가
     // 여기서 터진다(satisfies — outcome→키 매핑의 원천은 verifier.ts VerifyOutcomeKind 도크(E-Task 3 승격)).
@@ -250,6 +251,20 @@ describe("passVTargetLine — 로그 진실성", () => {
   it("passVTargetLine — 기관 outcome promoted 라벨 '승격'(단위 = 묶음 1 · slug 자리는 batchId)", () => {
     expect(passVTargetLine("institution/promote-abcd1234", { outcome: "promoted", slug: "promote-abcd1234", cards: 20 }, ["기존 3", "신규 2", "기관 아님 1"]))
       .toBe("완료(Pass V) institution/promote-abcd1234 → 승격(promote-abcd1234) — 카드 20장·기존 3·신규 2·기관 아님 1");
+  });
+
+  it("passVTargetLine — 인용 outcome citationsChecked 라벨 '인용 확인'(단위 = 묶음 1 · slug 자리는 batchId)", () => {
+    expect(passVTargetLine("citation/cite-abcd1234", { outcome: "citationsChecked", slug: "cite-abcd1234", cards: 3 }, ["확인 2", "아님 1", "못 정함 1", "못 읽음 0"]))
+      .toBe("완료(Pass V) citation/cite-abcd1234 → 인용 확인(cite-abcd1234) — 카드 3장·확인 2·아님 1·못 정함 1·못 읽음 0");
+  });
+
+  it("addPassVResult — items(쌍 단위)는 같은 이름 칸에 더하고 doneV·targetsV에는 합치지 않는다 · failed 착지도 items를 더한다(0이면 그대로)", () => {
+    const t1 = addPassVResult(emptyPassVTally(1), { outcome: "citationsChecked", slug: "b", cards: 3, items: { same: 2, different: 1, unsure: 4, unread: 1 } });
+    expect(t1).toMatchObject({ targetsV: 1, doneV: 1, vCitationBatches: 1, vSame: 2, vDifferent: 1, vUnsure: 4, vUnread: 1, failedV: 0 });
+    const t2 = addPassVResult(t1, { outcome: "failed", slug: "b", cards: 0, items: { same: 0 }, failReason: "사람 우선" });
+    expect(t2).toMatchObject({ doneV: 1, failedV: 1, vSame: 2 });
+    // items가 없는 검증기(벤치마크·저자·기관)는 쌍 칸이 0 그대로 — 바이트 불변
+    expect(addPassVResult(emptyPassVTally(1), { outcome: "promoted", slug: "p", cards: 2 })).toMatchObject({ vPromoted: 1, vSame: 0, vUnread: 0 });
   });
 
   it("passVTargetLine — hfId 충돌은 'hfId 충돌로 포기'로 말한다(스펙 §9 grep 재료·enrichDoneLine 동형)", () => {

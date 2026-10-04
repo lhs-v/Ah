@@ -98,6 +98,11 @@ function inVocabOr(v: string | null, vocab: readonly string[], fallbackValue: st
  * 메타 + 잡 행(없으면 undefined) + 전역 → 유효 정책. 검증을 우회한 행(모드에 안 맞는 칸·어휘 밖 provider·
  * 그 provider 어휘 밖의 model/effort·공급자 안 쓰는 잡의 덮어쓰기)도 여기서 무시돼 판정이 엉뚱한 값을 보지 않는다.
  */
+/** 켜짐 해석 한 벌 — 행이 있으면 행, 없으면 메타 기본값. resolveJobPolicy와 loadJobEnabled가 같이 쓴다. */
+function effectiveEnabled(meta: JobMeta, row: Pick<JobPolicyRow, "enabled"> | undefined): boolean {
+  return row?.enabled ?? meta.defaults.enabled;
+}
+
 export function resolveJobPolicy(meta: JobMeta, row: JobPolicyRow | undefined, llm: LlmPolicy): EffectiveJobPolicy {
   const periodic = meta.mode === "periodic";
   const override = meta.usesProvider && row != null && isLlmProvider(row.provider) ? row : null;
@@ -109,7 +114,7 @@ export function resolveJobPolicy(meta: JobMeta, row: JobPolicyRow | undefined, l
   const fallbackSlots = fallbackProvider ? globalSlots(llm, fallbackProvider) : { model: null, effort: null };
   return {
     jobId: meta.id,
-    enabled: row?.enabled ?? meta.defaults.enabled,
+    enabled: effectiveEnabled(meta, row),
     perHour: periodic ? null : (row?.perHour ?? meta.defaults.perHour ?? null),
     intervalDays: periodic ? (row?.intervalDays ?? meta.defaults.intervalDays ?? null) : null,
     provider,
@@ -144,7 +149,14 @@ export async function loadJobPolicyRows(db: Db): Promise<Partial<Record<JobId, J
   return out;
 }
 
-/** 14잡(judge 은퇴 · spotlight 추가) 전부의 유효 정책. llm을 이미 읽었으면 넘겨 한 번 덜 읽는다(데몬 틱마다 부른다). */
+/** 한 잡의 유효 켜짐만(resolveJobPolicy의 enabled와 같은 해석). 전역 행(llm_policy)을 읽지 않는다 — 읽기가 행을 만들 수 있는
+ *  loadLlmPolicy를 매 요청 수(인박스 인용 대기 술어 — src/citations/awaiting.ts loadCitationJobOn)에 끼우지 않으려고. */
+export async function loadJobEnabled(db: Db, jobId: JobId): Promise<boolean> {
+  const [row] = await db.select({ enabled: jobPolicy.enabled }).from(jobPolicy).where(eq(jobPolicy.jobId, jobId));
+  return effectiveEnabled(JOB_META[jobId], row);
+}
+
+/** 15잡(judge 은퇴 · spotlight·verify.citation 추가) 전부의 유효 정책. llm을 이미 읽었으면 넘겨 한 번 덜 읽는다(데몬 틱마다 부른다). */
 export async function loadJobPolicies(db: Db, llm?: LlmPolicy): Promise<Record<JobId, EffectiveJobPolicy>> {
   const global = llm ?? (await loadLlmPolicy(db));
   const rows = await loadJobPolicyRows(db);

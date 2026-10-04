@@ -100,6 +100,17 @@ export const JOB_META: Record<JobId, JobMeta> = {
     },
     defaults: { enabled: true, perHour: 5 }, usesProvider: true, usesWindow: true, cheapBacklog: true,
   },
+  // 출처: src/verify/citation/select.ts(CITATION_AWAITING_LLM · CITATION_VERIFY_BATCH(20)씩) · apply.ts(same→승인·different→거절·unsure→대기 —
+  //       사람 판정과 같은 decideCitationIdentity) · src/citations/awaiting.ts(잡이 꺼지면 pending 전부가 사람 대기) · 인박스 스펙 §7
+  "verify.citation": {
+    id: "verify.citation", group: "llm", mode: "batch", label: "인용 검증", unit: "묶음",
+    describe: {
+      what: "규칙이 신원을 확정하지 못한 인용 쌍(참고문헌 발췌가 서재의 그 논문인지)을 20쌍씩 묶어 LLM이 같은 논문·다른 논문·못 정함으로 판정한다. 같으면 승인, 다르면 거절하고 못 정한 쌍만 인박스 인용 확인에 남긴다. 웹 검색 없이 발췌·매칭 근거·서재 서지만 본다.",
+      when: "LLM이 아직 보지 않은 대기 쌍(자동 시도 3회 미만, 사람이 되돌린 쌍 제외)이 있을 때, 조용한 시간 창 안에서 시간당 상한까지. 끄면 대기 쌍 전부가 인박스 인용 확인으로 간다.",
+      why: "인용 확인은 정답이 있는 사실 확인이라 기계가 먼저 판정하고 못 정한 것만 사람이 본다. 판정은 사람 판정과 같은 되돌리기 경로를 타서, 인박스의 LLM 판정 목록에서 되돌린 쌍은 다시 묻지 않고 사람 대기로 간다.",
+    },
+    defaults: { enabled: true, perHour: 5 }, usesProvider: true, usesWindow: true, cheapBacklog: true,
+  },
   // 출처: src/curate/run.ts 머리주석(묶음당 호출 ≤3) · src/curate/candidates.ts(fresh·single·pairs) · schedule.ts 구 간격 표(curate 7일)
   curate: {
     id: "curate", group: "llm", mode: "periodic", label: "개념 큐레이션", unit: "회차",
@@ -196,7 +207,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
 
 /** 화면 표 순서 — LLM 그룹(호출 흐름 순) → 수확 그룹(구 주간 스텝 순 → 그 산출을 읽는 spotlight). 판정 동률 타이브레이크(T3)도 이 순서. */
 export const JOB_ORDER: readonly JobId[] = [
-  "note", "suggest", "enrich", "verify.benchmark", "verify.author", "verify.institution", "curate",
+  "note", "suggest", "enrich", "verify.benchmark", "verify.author", "verify.institution", "verify.citation", "curate",
   "cwc", "github", "conferences", "s2", "authors", "rebuild", "spotlight",
 ];
 

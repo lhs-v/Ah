@@ -6,6 +6,7 @@ import { loadStatusData } from "@/ops/status-data";
 import { isVenueCandidate } from "@/ops/venue-confirm";
 import { loadInboxCounts } from "@/inbox/counts";
 import { loadCitationDeck } from "@/inbox/load-citation";
+import { saveJobPolicy } from "@/jobs/policy";
 import {
   jobRuns, papers, citations, classifyInbox, ingestJobs, paperReferences, paperNotes,
   methods, methodRevisions, tasks, paperMethods, paperTasks, entityRevisions, authors, paperAuthors,
@@ -49,7 +50,7 @@ describe("loadStatusData 대기열 카운트", () => {
       { id: D, title: "미게재", status: "ready" }, // venue null → 후보 아님
     ]);
     await db.insert(citations).values([
-      { citingId: B, citedId: A, status: "pending", origin: "local" },
+      { citingId: B, citedId: A, status: "pending", origin: "local", signals: { identityLlm: { verdict: "unsure" } } }, // LLM이 못 정함 → 사람 차례
       { citingId: C, citedId: A, status: "auto", origin: "local", signals: { needsLlm: true } },
       { citingId: D, citedId: A, status: "auto", origin: "local", signals: { needsLlm: true, llmJudged: true } }, // 판정됨 → 제외
     ]);
@@ -138,7 +139,7 @@ describe("loadStatusData 대기열 카운트", () => {
       { id: C, title: "C", status: "ready" }, { id: D, title: "D", status: "ready" },
     ]);
     await db.insert(citations).values([
-      { citingId: B, citedId: A, status: "pending", origin: "local", signals: { needsLlm: true } }, // 신원 카드(대기) — 미판정 수 밖
+      { citingId: B, citedId: A, status: "pending", origin: "local", signals: { needsLlm: true, identityLlm: { verdict: "unsure" } } }, // 신원 카드(대기) — 미판정 수 밖
       { citingId: C, citedId: A, status: "auto", origin: "local", signals: { needsLlm: true } },    // 선택 카드
       { citingId: D, citedId: A, status: "auto", origin: "local", signals: { needsLlm: true } },    // 선택 카드
       { citingId: D, citedId: B, status: "approved", origin: "local", signals: { needsLlm: true } }, // 판정됨 — 둘 다 밖
@@ -347,6 +348,29 @@ describe("loadStatusData 대기열 카운트", () => {
     // 승격 2(attempts 3 제외·rule 제외 — **표기 수 단위**, D4) · 프로필 1(gdm만 — tiny는 2편·absorbed는 흡수)
     expect(data.queue.institutionVerifyPending).toEqual({ promote: 2, profile: 1 });
     expect(data.queue.notesPendingD).toBe(0); // institution kind도 절 보강 큐 밖(ENRICH_SCHEDULE on_demand — §9 짝 단언)
+  });
+
+  // 인박스 스펙 §7 — verify.citation의 백로그(기계 차례인 쌍). 사람 차례(streams.citation)와 겹치지 않는다: 켜져 있으면 pending =
+  // 기계 차례 + 사람 차례, 꺼져 있으면 기계 차례 0이고 pending 전부가 사람 차례.
+  it("인용 검증 대기 — 기계 차례인 쌍 수(잡 켜짐) · 꺼지면 0이고 그 쌍들은 인용 확인 수로 간다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      { id: A, title: "A", status: "ready" }, { id: B, title: "B", status: "ready" },
+      { id: C, title: "C", status: "ready" }, { id: D, title: "D", status: "ready" },
+    ]);
+    await db.insert(citations).values([
+      { citingId: B, citedId: A, status: "pending", origin: "local" },
+      { citingId: C, citedId: A, status: "pending", origin: "local", signals: { identityLlm: { attempts: 2 } } },
+      { citingId: D, citedId: A, status: "pending", origin: "local", signals: { identityLlm: { verdict: "unsure" } } },
+      { citingId: D, citedId: B, status: "approved", origin: "local", signals: { decidedBy: "llm" } },
+    ]);
+    const on = await loadStatusData(db);
+    expect(on.queue).toMatchObject({ citationVerifyPending: 2, citationVerifyJobOn: true });
+    expect(on.queue.streams.citation).toBe(1);
+    await saveJobPolicy(db, "verify.citation", { enabled: false });
+    const off = await loadStatusData(db);
+    expect(off.queue).toMatchObject({ citationVerifyPending: 0, citationVerifyJobOn: false });
+    expect(off.queue.streams.citation).toBe(3);
   });
 
   // S-Task A4(G1 편입) — ARCHITECTURE §4 🟡의 성장 축 두 개를 사람 기억에서 화면으로.

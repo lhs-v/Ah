@@ -1,6 +1,6 @@
 /**
  * 잡 레지스트리 전수 핀(설계 §2·§9) — 화면·데몬·이력·API가 전부 이 표를 읽는다.
- *   ① 14 id 전수 = JOB_IDS(구 judge는 2026-09-24 은퇴), 메타는 JOB_META 그대로(레지스트리가 메타를 바꾸지 않는다)
+ *   ① 15 id 전수 = JOB_IDS(구 judge는 2026-09-24 은퇴), 메타는 JOB_META 그대로(레지스트리가 메타를 바꾸지 않는다)
  *   ② 실행 입구 짝: runRound가 있으면 회차(주기 잡 — 수확 6·curate — 와 일감 회차 잡 spotlight), 없으면 runOne(즉시·배치) — 데몬 디스패치 규칙
  *   ③ VERIFIER_FACTORIES 이름 ↔ verify.* 잡 1:1(검증기를 꽂고 잡을 빠뜨리면 빨강)
  *   ④ 수확 6잡은 HARVEST_RUNNERS를, spotlight는 spotlightRunners를 그대로 싣는다
@@ -58,7 +58,7 @@ describe("JOB_REGISTRY", () => {
   it("⑤ cheapBacklog = note·suggest·verify.*·spotlight(R40)", () => {
     const cheap = JOB_IDS.filter((id) => JOB_REGISTRY[id].cheapBacklog);
     expect([...cheap].sort()).toEqual(
-      ["note", "suggest", "verify.benchmark", "verify.author", "verify.institution", "spotlight"].sort(),
+      ["note", "suggest", "verify.benchmark", "verify.author", "verify.institution", "verify.citation", "spotlight"].sort(),
     );
   });
 });

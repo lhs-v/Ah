@@ -119,9 +119,9 @@ describe("verify.<kind> — auto 버킷 일부 실패(수정 라운드 1 m3)", (
 });
 
 describe("verify.<kind> — 실 VERIFIER_FACTORIES(수정 라운드 1 m4)", () => {
-  it("빈 DB에서 세 kind 모두 hasWork 0 · 실패 로그 없음(조립·선별이 kind 이름과 맞물린다)", async () => {
+  it("빈 DB에서 네 kind 모두 hasWork 0 · 실패 로그 없음(조립·선별이 kind 이름과 맞물린다)", async () => {
     const db = await createTestDb();
-    for (const kind of ["benchmark", "author", "institution"] as const) {
+    for (const kind of ["benchmark", "author", "institution", "citation"] as const) {
       const ctx = mkCtx(db, `verify.${kind}`);
       expect(await createVerifyRunners(kind).hasWork(ctx), kind).toBe(0);
       expect(ctx.logs, kind).toEqual([]);

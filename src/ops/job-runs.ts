@@ -70,6 +70,9 @@ export type NoteRunSummary = {
   vProfiled: number; vCorrected: number; vAmbiguous: number;
   /** 기관 검증기 칸(기관 스펙 §5.5) — 승격 묶음 단위. 프로필은 vProfiled 공용. */
   vPromoted: number;
+  /** 인용 검증기 칸(2026-10-04 인박스 스펙 §7) — 묶음 단위 vCitationBatches(doneV에 합산) + 쌍 단위 판정 4칸(확인·아님·못 정함·못 읽음 —
+   *  단위가 쌍이라 doneV·targetsV와 합치지 않는다). */
+  vCitationBatches: number; vSame: number; vDifferent: number; vUnsure: number; vUnread: number;
   /** LLM 공급자별 호출 수·폴백 횟수(이중화 설계 §6) — 단위가 "LLM 호출 1회"라 논문·개념·검증
    *  어느 칸에도 안 합친다. llmClaude+llmCodex = 그 회차의 총 호출 수이고, llmFallbacks는 **그 합계의
    *  부분집합**이다 — 주 공급자가 죽어 보조가 답한 횟수(그 호출도 보조 쪽 칸에 이미 세어져 있다).

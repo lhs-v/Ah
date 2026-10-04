@@ -79,6 +79,11 @@ const VERIFY_AUTHOR: Vocab<PassVTally> = [
 const VERIFY_INSTITUTION: Vocab<PassVTally> = [
   ["doneV", "검증"], ["vPromoted", "기관 승격"], ["vProfiled", "기관 프로필"], ...VERIFY_FAIL,
 ];
+// 인용(인박스 스펙 §7): "검증" = 묶음 수(vCitationBatches와 같은 값이라 그 칸은 싣지 않는다), 뒤 네 칸은 **쌍** 수.
+// 못 읽음 = 묶음 응답에서 답이 빠진 쌍(시도 수가 오른다) — 묶음 전체가 안 읽힌 것은 VERIFY_FAIL의 "검증 파싱실패"가 센다.
+const VERIFY_CITATION: Vocab<PassVTally> = [
+  ["doneV", "검증"], ["vSame", "확인"], ["vDifferent", "아님"], ["vUnsure", "못 정함"], ["vUnread", "못 읽음"], ...VERIFY_FAIL,
+];
 // 라벨 "건너뜀"(최종 리뷰 m6): 안전장치 강등분은 `제안`이 세고, 이 칸은 회차가 손대지 않은 항목(중복·부재·실패)이다.
 // "출력 못 읽음"(수정 라운드 1 C): 그 묶음은 노출 도장도 "다르다" 기억도 안 남겨 다음 회차가 같은 후보를 다시 본다.
 // "임베딩 건너뜀"(embed-fix): 회차 ①에서 임베딩 갱신에 실패해 건너뛴 개념·태스크 앵커 수 — 마지막 건의 이름·사유는 lastError 칸.
@@ -152,7 +157,7 @@ function curateHead(s: Record<string, unknown>): string[] {
   return parts;
 }
 
-/** job_runs.job 어휘 전부의 요약 규칙(현행 14 + 구 4 — Record라 하나라도 빠지면 tsc 빨강). */
+/** job_runs.job 어휘 전부의 요약 규칙(현행 15 + 구 4 — Record라 하나라도 빠지면 tsc 빨강). */
 export const SUMMARY_RULES: Record<JobRunName, SummaryRule> = {
   note: { counters: NOTE },
   suggest: { counters: SUGGEST },
@@ -160,6 +165,7 @@ export const SUMMARY_RULES: Record<JobRunName, SummaryRule> = {
   "verify.benchmark": { counters: VERIFY_BENCHMARK },
   "verify.author": { counters: VERIFY_AUTHOR },
   "verify.institution": { counters: VERIFY_INSTITUTION },
+  "verify.citation": { counters: VERIFY_CITATION },
   curate: { counters: CURATE, head: curateHead },
   cwc: { counters: CWC },
   github: { counters: GITHUB },

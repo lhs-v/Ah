@@ -25,8 +25,8 @@ const confirmedJson = JSON.stringify({
 });
 
 describe("createAuthorVerifier", () => {
-  it("등록: VERIFIER_FACTORIES = [benchmark, author, institution](목록 순서 = 예산 우선) · name/allowedTools/targetLabel/cardCount/targetNote", async () => {
-    expect(VERIFIER_FACTORIES.map((f) => f(deps).name)).toEqual(["benchmark", "author", "institution"]);
+  it("등록: VERIFIER_FACTORIES = [benchmark, author, institution, citation] · name/allowedTools/targetLabel/cardCount/targetNote", async () => {
+    expect(VERIFIER_FACTORIES.map((f) => f(deps).name)).toEqual(["benchmark", "author", "institution", "citation"]);
     const v = createAuthorVerifier(deps);
     expect(v.allowedTools).toEqual(["WebSearch"]);
     await seedAuthor(db, "n", { papers: 4, over: { profileSnapshot: snapshotHitting("n", 4) } });

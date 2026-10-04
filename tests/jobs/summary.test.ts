@@ -61,6 +61,14 @@ describe("summarizeRun — 잡별 라벨 표", () => {
     expect(summarizeRun("verify.benchmark", { vUnparsed: 2 } satisfies Partial<PassVTally>, 0)).toBe("검증 파싱실패 2");
   });
 
+  it("verify.citation(인박스 스펙 §7): 묶음 머리 + 검증(묶음 수) + 쌍 단위 확인·아님·못 정함·못 읽음 — vCitationBatches는 검증과 같은 값이라 싣지 않는다", () => {
+    expect(summarizeRun("verify.citation", { doneV: 2, vCitationBatches: 2, vSame: 30, vDifferent: 4, vUnsure: 5, vUnread: 1 } satisfies Partial<PassVTally>, 2))
+      .toBe(`${lead("verify.citation", 2)} · 검증 2 · 확인 30 · 아님 4 · 못 정함 5 · 못 읽음 1`);
+    expect(summarizeRun("verify.citation", { vUnparsed: 1, failedV: 1 } satisfies Partial<PassVTally>, 2))
+      .toBe(`${lead("verify.citation", 2)} · 검증 실패 1 · 검증 파싱실패 1`);
+    expect(summarizeRun("verify.institution", { vSame: 3 } satisfies Partial<PassVTally>, 0)).toBe("완료"); // 인용 칸이 남의 줄에 새지 않는다
+  });
+
   it("curate: 후보·호출·병합·개명·제안·건너뜀·못 읽음 — 새 행 called는 0/1(Task 4 curateCounters), 과거 행은 불리언 · 주기 잡이라 단위 머리가 없다", () => {
     const round = {
       candidates: 7, called: 1, calls: 3, unreadable: 0, merged: 2, renamed: 1, proposed: 1, skipped: 3,
@@ -227,7 +235,7 @@ describe("summarizeRun — 상태별 공통 규칙", () => {
 });
 
 describe("표 전수", () => {
-  it("SUMMARY_RULES는 job_runs.job 어휘 전부(현행 14 + 구 4)를 정확히 덮는다 — 구 표는 LEGACY_JOB_NAMES로 펼쳤다", () => {
+  it("SUMMARY_RULES는 job_runs.job 어휘 전부(현행 15 + 구 4)를 정확히 덮는다 — 구 표는 LEGACY_JOB_NAMES로 펼쳤다", () => {
     expect(Object.keys(SUMMARY_RULES).sort()).toEqual([...JOB_RUN_NAMES].sort());
     for (const name of LEGACY_JOB_NAMES) expect(SUMMARY_RULES[name].counters.length).toBeGreaterThan(0);
     expect(JOB_RUN_NAMES.length).toBe(JOB_IDS.length + LEGACY_JOB_NAMES.length);

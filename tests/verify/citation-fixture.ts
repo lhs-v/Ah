@@ -1,0 +1,36 @@
+// 인용 검증기 테스트 공용 시드(2026-10-04 인박스 스펙 §7) — PGlite 실DB. 논문 두 편(인용하는·서재) + citations 1행.
+import { citations, papers } from "@/db/schema";
+import type { TestDb } from "../helpers/db";
+
+export type SeededPair = { citingId: string; citedId: string };
+
+let seq = 0;
+
+/** 논문 한 편 — 제목·연도·arXiv(옵션). */
+export async function seedPaperRow(db: TestDb, title: string, opts: { date?: string; arxivId?: string | null; venue?: string | null } = {}): Promise<string> {
+  const [p] = await db.insert(papers).values({
+    title, publicationDate: opts.date ?? "2020-01", arxivId: opts.arxivId ?? null, venue: opts.venue ?? null, status: "ready",
+  }).returning({ id: papers.id });
+  return p.id;
+}
+
+/** 인용 쌍 1행(기본 pending · 발췌·매칭 근거 동반). createdAt을 주면 선별 순서를 고정한다. */
+export async function seedPair(
+  db: TestDb,
+  opts: {
+    status?: "pending" | "auto" | "approved" | "rejected";
+    signals?: Record<string, unknown>;
+    createdAt?: Date;
+    citingTitle?: string; citedTitle?: string;
+  } = {},
+): Promise<SeededPair> {
+  seq++;
+  const citingId = await seedPaperRow(db, opts.citingTitle ?? `citing-${seq}`, { date: "2023-01" });
+  const citedId = await seedPaperRow(db, opts.citedTitle ?? `cited-${seq}`, { date: "2019-01" });
+  await db.insert(citations).values({
+    citingId, citedId, origin: "local", tier: "nominal", status: opts.status ?? "pending",
+    signals: opts.signals ?? { matchKey: "fuzzy", excerpt: `[${seq}] Someone. Cited ${seq}. 2019.` },
+    ...(opts.createdAt ? { createdAt: opts.createdAt } : {}),
+  });
+  return { citingId, citedId };
+}

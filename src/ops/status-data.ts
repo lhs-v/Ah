@@ -8,7 +8,7 @@
 import { and, count, desc, eq, isNotNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { citations, classifyInbox, entityRevisions, papers, jobRuns, ingestJobs } from "@/db/schema";
-import { CITATION_IMPORTANCE_OPTIONAL } from "@/citations/awaiting";
+import { CITATION_IMPORTANCE_OPTIONAL, citationAwaitingLlm, loadCitationJobOn } from "@/citations/awaiting";
 import { loadInboxCounts, type InboxCounts } from "@/inbox/counts";
 import { buildFreshnessCards, freshnessIntervalDays, FRESHNESS_SOURCES, type FreshnessCard, type FreshnessSource } from "./schedule";
 import { recentRuns, lastFreshBySource, type JobRunRow, type RebuildRunSummary } from "./job-runs";
@@ -53,6 +53,11 @@ export type StatusQueue = {
   // 이 검증기는 VERIFIER_FACTORIES에서 벤치마크·저자 **뒤**(셋째)라 회당 검증 예산이 앞 둘에 다 먹히면
   // 가장 먼저 굶는다(스펙 §12 "pending 폭주로 예산 점유") — 그 굶김을 사람이 보는 유일한 화면 자리.
   institutionVerifyPending: { promote: number; profile: number };
+  // 인용 검증 대기(2026-10-04 인박스 스펙 §7 — verify.citation의 백로그). 단위는 **쌍**(20쌍 묶음 = LLM 호출 1회 — 화면 hint가
+  // 남은 호출 수로 접는다). 기계 차례인 수 = citationAwaitingLlm(잡 켜짐) — 검증기 선별(CITATION_AWAITING_LLM)과 같은 술어.
+  // 잡이 꺼져 있으면 0이다: 그 쌍들은 사람 차례로 인박스 인용 확인 수(streams.citation)에 들어 있다(두 수가 겹치지 않게).
+  citationVerifyPending: number;
+  citationVerifyJobOn: boolean;
   // ── 성장 임계 카운터(S-Task A4 · ARCHITECTURE §4 🟡 → G1) — 대기열이 아니라 성장 축이라
   // 상태 불문 **총 행수**다. 임계 도달 시의 처방이 각 저장소 도크에 적혀 있고, 이 두 숫자가 그
   // "도달했는가"를 사람 기억 대신 화면이 답하게 한다.
@@ -147,6 +152,11 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   // paper_institutions 상관 count 1회라 D 스캔(위 도크)과 달리 jsonb payload를 끌어오지 않는다.
   const institutionVerifyPending = await countInstitutionVerifyTargets(db);
 
+  // 인용 검증 대기 — 기계 차례인 쌍 수(count 1방 · 켜짐은 job_policy 1행). 사람 차례는 위 streams.citation(같은 awaiting.ts 한 벌).
+  const citationVerifyJobOn = await loadCitationJobOn(db);
+  const [citationVerifyRow] = await db.select({ n: count() }).from(citations).where(citationAwaitingLlm(citationVerifyJobOn));
+  const citationVerifyPending = Number(citationVerifyRow?.n ?? 0);
+
   // 성장 임계 카운터(A4) — count(*) 두 개라 가볍다(위 D 스캔과 달리 payload를 끌어오지 않는다).
   const [revTotal] = await db.select({ n: count() }).from(entityRevisions);
   const [inboxTotalRow] = await db.select({ n: count() }).from(classifyInbox);
@@ -207,6 +217,8 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
       baselinePolluted: enrichStats.baselinePolluted,
       authorVerifyPending,
       institutionVerifyPending,
+      citationVerifyPending,
+      citationVerifyJobOn,
       revisionsTotal: Number(revTotal?.n ?? 0),
       inboxTotal: Number(inboxTotalRow?.n ?? 0),
     },

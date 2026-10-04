@@ -1,7 +1,7 @@
 /**
  * 인박스 남은 수(2026-10-04 인박스 스펙 §2 "대기 술어" · H6 · H8) — 여섯 술어 한 벌.
  *   repair = 여정 큐 remaining · author = identity_verdict 'ambiguous' ∧ identity_checked_at NOT NULL · alias = 미귀속 ∧ pending ∧ 시도 ≥ 상한 ·
- *   citation = status 'pending' · venue = 출처 확정 덱의 unlinked와 같은 집합(mapStatus=active 포함) · concept = listProposals.
+ *   citation = pending 중 사람 차례(인용 검증 잡 켜짐/꺼짐 — 스펙 §7) · venue = 출처 확정 덱의 unlinked와 같은 집합(mapStatus=active 포함) · concept = listProposals.
  *   기계가 끝낸 것(기관 아님 판정)·아직 기계 몫(상한 전 pending)·선택 사항(arXiv 전용)은 세지 않는다.
  */
 import { describe, it, expect } from "vitest";
@@ -11,6 +11,7 @@ import { loadAuthorDeck } from "@/inbox/load-author";
 import { loadVenueConfirmDeck } from "@/ops/venue-confirm";
 import { listProposals } from "@/curate/proposals";
 import { loadJourneyQueue } from "@/journey/queue";
+import { saveJobPolicy } from "@/jobs/policy";
 import {
   authors, citations, institutionAliases, institutions, methodRevisions, methods, papers, INSTITUTION_VERIFY_MAX_ATTEMPTS,
 } from "@/db/schema";
@@ -58,20 +59,24 @@ describe("loadInboxCounts", () => {
     expect((await loadInboxCounts(db)).alias).toBe(2);
   });
 
-  it("citation — status 'pending'만(auto·approved·rejected는 아니다)", async () => {
+  it("citation — pending 중 사람 차례(스펙 §7): 인용 검증 잡이 켜져 있으면 LLM이 못 정함·시도 소진·되돌림만, 꺼져 있으면 pending 전부(auto·approved·rejected는 아니다)", async () => {
     const db = await createTestDb();
     await db.insert(papers).values([
       { id: P1, title: "1", status: "ready" }, { id: P2, title: "2", status: "ready" },
-      { id: P3, title: "3", status: "ready" }, { id: P4, title: "4", status: "ready" },
+      { id: P3, title: "3", status: "ready" }, { id: P4, title: "4", status: "ready" }, { id: P5, title: "5", status: "ready" },
     ]);
     await db.insert(citations).values([
-      { citingId: P2, citedId: P1, status: "pending", origin: "local" },
-      { citingId: P3, citedId: P1, status: "pending", origin: "local" },
+      { citingId: P2, citedId: P1, status: "pending", origin: "local" }, // LLM 차례(아직 안 봄)
+      { citingId: P3, citedId: P1, status: "pending", origin: "local", signals: { identityLlm: { verdict: "unsure", reason: "r" } } },
+      { citingId: P3, citedId: P2, status: "pending", origin: "local", signals: { identityLlm: { attempts: 3 } } },
+      { citingId: P5, citedId: P1, status: "pending", origin: "local", signals: { identityLlm: { verdict: "same", overruled: true } } },
       { citingId: P4, citedId: P1, status: "auto", origin: "local", signals: { needsLlm: true } }, // 중요도 카드 — 수 밖
       { citingId: P4, citedId: P2, status: "approved", origin: "local" },
       { citingId: P4, citedId: P3, status: "rejected", origin: "local" },
     ]);
-    expect((await loadInboxCounts(db)).citation).toBe(2);
+    expect((await loadInboxCounts(db)).citation).toBe(3); // 잡 기본값 켜짐 — LLM 차례 1건은 세지 않는다(H6)
+    await saveJobPolicy(db, "verify.citation", { enabled: false });
+    expect((await loadInboxCounts(db)).citation).toBe(4); // 꺼지면 pending 전부(LLM 잡 이전과 같은 동작)
   });
 
   it("venue — 출처 확정 덱의 unlinked와 같은 집합(지도 위·유의미 문자열·정본 미연결). arXiv 전용·지도 밖은 세지 않는다", async () => {

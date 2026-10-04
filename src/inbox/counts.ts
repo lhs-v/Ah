@@ -10,19 +10,20 @@
  *   alias    institution_aliases: institution_id IS NULL ∧ source = 'pending' ∧ verify_attempts ≥ INSTITUTION_VERIFY_MAX_ATTEMPTS
  *            (자동 처리가 포기한 것만 — 아직 시도 중인 pending은 기계 몫이고 "기관 아님" 판정은 끝난 일이다, H6) —
  *            verify/institution/select ALIAS_AWAITING_USER 한 벌(카드 로더 load-alias.ts와 같은 상수)
- *   citation citations.status = 'pending'("중요도" 선택 카드는 세지 않는다) — citations/awaiting CITATION_AWAITING_USER 한 벌
- *            (카드 로더 load-citation.ts와 같은 상수)
+ *   citation pending 중 사람 차례 — verify.citation 잡이 켜져 있으면 LLM이 끝내지 못한 것(unsure·시도 소진·사람이 LLM을 뒤집음)만,
+ *            꺼져 있으면 pending 전부(스펙 §7). "중요도" 선택 카드는 세지 않는다 — citations/awaiting citationAwaitingUser 한 벌
+ *            (카드 로더 load-citation.ts와 같은 술어 · 켜짐 판정 loadCitationJobOn)
  *   venue    loadVenueGap(db).unlinked — 출처 확정 덱과 **같은 함수**(mapStatus=active 포함). arXiv 전용은 세지 않는다(H6)
  *   concept  listProposals 길이 — 개념 제안 화면과 같은 셈(묵은 제안 여과까지)
  *
- * 비용: count 3방 + 여정 큐 1방(요청 단위 cache — 홈의 loadHomeData와 나눠 쓴다) + 정본 미연결·active 행 1방 + 제안 2방.
+ * 비용: count 3방(+ 인용 잡 켜짐 job_policy 1행) + 여정 큐 1방(요청 단위 cache — 홈의 loadHomeData와 나눠 쓴다) + 정본 미연결·active 행 1방 + 제안 2방.
  * layout이 매 요청 부르므로 요청당 1회로 묶는다(React cache — 감사 G-3 규율).
  */
 import { cache } from "react";
 import { count } from "drizzle-orm";
 import { AMBIGUOUS_AWAITING_USER } from "@/verify/author/identity-guards";
 import { ALIAS_AWAITING_USER } from "@/verify/institution/select";
-import { CITATION_AWAITING_USER } from "@/citations/awaiting";
+import { citationAwaitingUser, loadCitationJobOn } from "@/citations/awaiting";
 import type { Db } from "@/db/client";
 import { authors, citations, institutionAliases } from "@/db/schema";
 import { loadJourneyQueue } from "@/journey/queue";
@@ -37,7 +38,7 @@ export const loadInboxCounts = cache(async function loadInboxCounts(db: Db): Pro
     loadJourneyQueue(db),
     db.select({ n: count() }).from(authors).where(AMBIGUOUS_AWAITING_USER),
     db.select({ n: count() }).from(institutionAliases).where(ALIAS_AWAITING_USER),
-    db.select({ n: count() }).from(citations).where(CITATION_AWAITING_USER),
+    loadCitationJobOn(db).then((on) => db.select({ n: count() }).from(citations).where(citationAwaitingUser(on))),
     loadVenueGap(db),
     // 동적 import — curate/proposals는 적용 경로(mergeMethod·앵커 이동)까지 싣는다. layout이 매 요청 이 함수를 부르므로
     // 그 그래프를 모든 페이지 모듈 그래프에 얹지 않는다(status-data loadStatusData의 jobs/view 동적 import와 같은 이유).
