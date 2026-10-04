@@ -6,6 +6,7 @@ import { authors } from "@/db/schema";
 import { loadJourneyQueue } from "@/journey/queue";
 import { loadJourneyCardData } from "@/journey/card-data";
 import { loadInboxCounts, type InboxCounts } from "@/inbox/counts";
+import { loadCitationDeck } from "@/inbox/load-citation";
 import { STREAM_META, firstStream, inboxHref, parseStream, type StreamKey } from "@/inbox/streams";
 import { backLabel, backLinkRedundant, isInternalFrom, withFrom } from "@/app/nav-back";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
@@ -51,6 +52,8 @@ export default async function InboxPage(props: {
         <JourneyQueueClient view={view} queue={queue} card={card} embedded />
       </InboxStage>
     );
+  } else if (stream === "citation") {
+    stage = <InboxStage stream="citation" from={from} mode="cards" items={await loadCitationDeck(db)} />;
   } else {
     stage = (
       <InboxStage stream={stream} from={from} mode="handoff">
@@ -80,12 +83,11 @@ export default async function InboxPage(props: {
 //   author  → 첫 모호 저자의 페이지(정체성 블록에서 S2 id 지정·재검증) — 태스크 3
 //   venue   → /venues/confirm — 태스크 4
 //   concept → /concepts/proposals · alias → /institutions(미귀속 표기 표) — 태스크 5
-//   citation → /reconcile — 이 태스크의 인용 흐름 카드가 대신한다(다음 커밋)
-type InterimStream = Exclude<StreamKey, "repair">;
+// 카드 무대가 있는 흐름(citation)과 감싼 흐름(repair)은 위 분기가 먼저 받는다 — 무대 등록표(inbox-stage.tsx CARDS)와 같은 흐름.
+type InterimStream = Exclude<StreamKey, "repair" | "citation">;
 const INTERIM_LABEL: Record<InterimStream, string> = {
   author: "저자 페이지에서 지정·재검증",
   alias: "기관 목록의 미귀속 표기 표에서 처리",
-  citation: "인용 확인 화면에서 처리",
   venue: "출처 확정 화면에서 처리",
   concept: "개념 제안 화면에서 처리",
 };
@@ -102,7 +104,6 @@ async function interimHref(stream: InterimStream, counts: InboxCounts): Promise<
     return a ? ENTITY_PAGE_HREF.author(a.slug) : null;
   }
   if (stream === "alias") return "/institutions";
-  if (stream === "citation") return "/reconcile";
   if (stream === "venue") return "/venues/confirm";
   return "/concepts/proposals";
 }

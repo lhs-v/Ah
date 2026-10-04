@@ -23,11 +23,14 @@ import {
 } from "./inbox-stage-logic";
 import type { KeyTargetLike } from "@/app/journey/journey-keys";
 import { Kbd, StageEmpty, actionButton, cardFrame, mutedLine, questionStyle, streamHref } from "./stage-parts";
+import { citationCard } from "./citation-card";
 
 /** 흐름 카드 등록표 — 카드가 있는 흐름만. 없는 흐름은 page가 handoff·passthrough로 그린다
  *  (page는 "use client" 모듈의 값을 부를 수 없어 흐름 키로 직접 고른다 — 여기와 page의 분기가 같은 흐름을 말해야 한다). */
 // 값 타입이 any인 이유: 흐름마다 카드 데이터 타입이 다르고, 서버 로더가 흐름 키로 그 타입의 배열을 싣는다(page.tsx).
-const CARDS: Partial<Record<StreamKey, StreamCard<any>>> = {};
+const CARDS: Partial<Record<StreamKey, StreamCard<any>>> = {
+  citation: citationCard,
+};
 
 type Recent = {
   seq: number; stream: StreamKey; id: string; summary: string;
