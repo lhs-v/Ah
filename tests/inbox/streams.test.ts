@@ -52,6 +52,13 @@ describe("STREAM_META", () => {
     expect(STREAM_META.concept.question).toBe("이 정리를 적용할까?");
   });
 
+  it("문구 다듬기(태스크 6) — 낱말 중복 없음 · 주어가 있다 · 빈 흐름 설명이 술어를 다 말한다", () => {
+    expect(STREAM_META.author.effect).toBe("판단하면: 프로필·지표와 저자 프로필 변화 카드가 풀린다");
+    expect(STREAM_META.venue.effect).toBe("판단하면: 그 논문이 지도의 출처 축과 출처 소식에 잡힌다");
+    // repair 술어(getJourneyStage ∈ {repair, confirm_meta})의 검토 대기(review)까지 — "수집에 실패했거나 검토를 기다리는"
+    expect(STREAM_META.repair.emptyNote).toContain("수집에 실패했거나 검토를 기다리는 논문");
+  });
+
   it("용어 표에 이미 있는 이름은 같은 낱말(terms.ts — 화면마다 다른 이름 금지)", () => {
     expect(STREAM_META.citation.label).toBe(tKo("citationReview"));
     expect(STREAM_META.venue.label).toBe(tKo("venueConfirm"));

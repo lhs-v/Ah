@@ -61,7 +61,7 @@ export default function Nav({ inboxCount = 0 }: { inboxCount?: number }) {
               // 수치 = 인박스 여섯 흐름의 합(2026-10-04 인박스 스펙 H8 — layout이 loadInboxCounts·inboxTotal로 준다).
               //   흐름을 빼고 더하지 않는다: 뱃지·홈 판단 대기·/status 대기열·인박스 레일이 같은 수를 말한다.
               <span
-                title={`${tKo("pending")} 합계(인박스 여섯 흐름)`}
+                title={`${tKo("pending")} ${inboxCount}건 — ${tKo("inbox")}에서 처리`}
                 aria-label={`${tKo("pending")} 총 ${inboxCount}건`}
                 style={{
                   fontSize: 11,

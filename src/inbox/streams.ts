@@ -40,12 +40,12 @@ export const STREAM_META: Record<StreamKey, { label: string; question: string; e
     question: "이 서지가 이 PDF의 논문인가?",
     effect: "판단하면: 논문이 서재에 들어온다",
     // 술어 = getJourneyStage ∈ {repair, confirm_meta}(src/journey/stage.ts) — 실패·검토 대기·PDF 없음 / 제목 검색 메타 미확인.
-    emptyNote: "PDF가 없거나 처리에 실패한 논문, 제목 검색으로 붙은 서지를 아직 확인하지 않은 논문이 여기로 온다",
+    emptyNote: "PDF가 없거나 수집에 실패했거나 검토를 기다리는 논문, 제목 검색으로 붙은 서지를 아직 확인하지 않은 논문이 여기로 온다",
   },
   author: {
     label: "저자 신원 모호",
     question: "이 S2 프로필이 서재의 이 저자인가?",
-    effect: "판단하면: 저자 프로필·지표와 저자 프로필 변화 카드가 풀린다",
+    effect: "판단하면: 프로필·지표와 저자 프로필 변화 카드가 풀린다",
     // 술어 = authors.identity_verdict = 'ambiguous'(저자 검증기 apply가 세운다 — src/verify/author/apply.ts).
     emptyNote: "검증기가 S2 프로필과 같은 사람인지 확정하지 못한 저자가 여기로 온다",
   },
@@ -67,7 +67,7 @@ export const STREAM_META: Record<StreamKey, { label: string; question: string; e
   venue: {
     label: "출처 확정",
     question: "이 논문은 어디에 실렸나?",
-    effect: "판단하면: 지도의 출처 축과 출처 소식에 잡힌다",
+    effect: "판단하면: 그 논문이 지도의 출처 축과 출처 소식에 잡힌다",
     // 술어 = venue_id IS NULL ∧ map_status='active' ∧ isVenueCandidate(src/ops/venue-confirm.ts loadVenueGap의 unlinked).
     // arXiv 전용·출처 문자열 없는 논문은 대기가 아니다(스펙 H6 — 원하면 하는 선택 목록).
     emptyNote: "출처 문자열은 있는데 정본 출처에 연결되지 않은 지도 위 논문이 여기로 온다",

@@ -30,15 +30,17 @@ import { STREAM_KEYS, type StreamKey } from "./streams";
 export type InboxCounts = Record<StreamKey, number>;
 
 export const loadInboxCounts = cache(async function loadInboxCounts(db: Db): Promise<InboxCounts> {
-  const journey = await loadJourneyQueue(db);
-  const [author] = await db.select({ n: count() }).from(authors).where(AMBIGUOUS_AWAITING_USER);
-  const [alias] = await db.select({ n: count() }).from(institutionAliases).where(ALIAS_AWAITING_USER);
-  const [citation] = await db.select({ n: count() }).from(citations).where(eq(citations.status, "pending"));
-  const venueGap = await loadVenueGap(db);
-  // 동적 import — curate/proposals는 적용 경로(mergeMethod·앵커 이동)까지 싣는다. layout이 매 요청 이 함수를 부르므로
-  // 그 그래프를 모든 페이지 모듈 그래프에 얹지 않는다(status-data loadStatusData의 jobs/view 동적 import와 같은 이유).
-  const { listProposals } = await import("@/curate/proposals");
-  const proposals = await listProposals(db);
+  // 여섯 질의는 서로 독립이라 한꺼번에 띄운다(layout이 매 요청 기다리는 시간 = 가장 느린 하나).
+  const [journey, [author], [alias], [citation], venueGap, proposals] = await Promise.all([
+    loadJourneyQueue(db),
+    db.select({ n: count() }).from(authors).where(AMBIGUOUS_AWAITING_USER),
+    db.select({ n: count() }).from(institutionAliases).where(ALIAS_AWAITING_USER),
+    db.select({ n: count() }).from(citations).where(eq(citations.status, "pending")),
+    loadVenueGap(db),
+    // 동적 import — curate/proposals는 적용 경로(mergeMethod·앵커 이동)까지 싣는다. layout이 매 요청 이 함수를 부르므로
+    // 그 그래프를 모든 페이지 모듈 그래프에 얹지 않는다(status-data loadStatusData의 jobs/view 동적 import와 같은 이유).
+    import("@/curate/proposals").then(({ listProposals }) => listProposals(db)),
+  ]);
   return {
     repair: journey.remaining,
     author: Number(author?.n ?? 0),

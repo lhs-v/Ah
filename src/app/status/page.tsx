@@ -66,7 +66,7 @@ const QUEUE_GRID: React.CSSProperties = { display: "grid", gridTemplateColumns: 
 function QueueCard({ q }: { q: QueueItem }) {
   const cardStyle: React.CSSProperties = { background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.6rem 0.8rem", display: "block" };
   const num = <div style={{ fontSize: 22, fontWeight: 600, color: q.n > 0 ? "var(--text)" : "var(--muted)" }}>{q.n}</div>;
-  // 딥링크는 그 화면에서 처리 가능한 것만(인용 확인·여정) — 링크 색·화살표·커서로 구분.
+  // 딥링크는 그 화면에서 처리 가능한 것만(인박스 흐름·인용 빈틈) — 링크 색·화살표·커서로 구분.
   if (q.href) {
     return (
       <Link href={q.href} style={{ ...cardStyle, textDecoration: "none", cursor: "pointer" }}>
@@ -90,7 +90,7 @@ export default async function StatusPage() {
   const runs = runRows.map(toRunView);
   // 변경 소식(G-3): NewsCard 폐지 후 paper_events 목록의 정면 거처(최근 14일). 홈은 2026-10-02부터 이 목록으로 잇지 않고
   //   스포트라이트가 같은 표를 카드로 읽는다 — 여기는 홈 상태 줄 "운영 상태 →"로 들어와 보는 원장이다.
-  //   중복 흡수 알림(absorbed_duplicate)은 loadRecentEvents가 뺀다(인박스 여정의 몫).
+  //   중복 흡수 알림(absorbed_duplicate)은 loadRecentEvents가 뺀다(인박스 수집 복구 흐름의 흡수 알림 줄 몫).
   const events = await loadRecentEvents(db, 14, 15);
   // 페이지 갱신(§7-6): 내부 피드 — 위 events(외부發)와 축이 다른 별도 창(entity-feed.tsx 도크).
   const feed = await recentEntityRevisions(db, 15);
@@ -113,7 +113,7 @@ export default async function StatusPage() {
     { label: "규칙 미판정 인용", n: queue.needsLlm, href: withFrom(inboxHref("citation"), "/status"), hint: "본문 언급·S2 신호가 없어 규칙이 성격을 못 정한 인용 — 명목(nominal)으로 둔 채 지도에 잉크 없음. 실제로 기대는 인용이면 인용 확인에서 load로 올린다(선택)" },
     { label: "형식 미인식", n: queue.unrecognizedStyle, href: null, hint: "본문에서 인용 형식을 못 읽은 논문 수(멘션 감지기 사각지대)" },
     // G-3 F: gaps의 정면 거처 = Status(규약 2 — 구 홈 더보기·서재 보조 링크 제거의 수렴점).
-    //   수집 후보라 뱃지 총량(트리아지 3덱)엔 미포함 — 여기 행으로만 상시 가시화.
+    //   수집 후보라 뱃지 총량(인박스 여섯 흐름의 합)엔 미포함 — 여기 행으로만 상시 가시화.
     { label: `${t("gaps")} — 수집 후보`, n: queue.gaps, href: withFrom("/gaps", "/status") },
     { label: "노트 생성 대기", n: queue.notesPendingA, href: null, hint: `본문 → 노트(정리 노트). ${jobName("note")} 잡이 논문 도착 즉시·백로그를 처리합니다 — 끄기·상한·[지금 실행]은 잡 관리에서` },
     // 연결 제안 큐를 정리 노트와 별도 카드로 세우는 이유: SUGGEST_PROMPT_VERSION을 올리면 노트가 있는 논문 전량이 B 큐로
@@ -135,7 +135,8 @@ export default async function StatusPage() {
     // 묶음 수가 아니다, D4 / 프로필=**기관 수**)는 hint가 갈라서 말한다(합만 보면 남은 호출 수를 오독한다 —
     // 승격 200표기는 호출 10회). 그래서 hint가 표기 수를 ceil(promote / INSTITUTION_PROMOTE_BATCH)로 한 번 더 접어
     // **남은 호출 수**까지 적는다. href가 null인 이유: 승격 백로그를 비우는 수단이 화면이 아니라 잡 회차다
-    // (/institutions 별칭 표는 **판정 뒤** 훑어보고 되돌리는 자리라 대기열 딥링크가 아니다).
+    // (/institutions 별칭 표는 **판정 뒤** 훑어보고 되돌리는 자리라 대기열 딥링크가 아니다. 자동 처리가 재시도 상한까지
+    // 실패한 표기는 기계 몫이 끝난 것이라 위 인박스 소속 표기 흐름 카드가 센다 — 여기 승격 대기와 겹치지 않는다).
     { label: "기관 검증 대기", n: queue.institutionVerifyPending.promote + queue.institutionVerifyPending.profile, href: null,
       hint: `기관 검증 — 승격 대기 ${queue.institutionVerifyPending.promote}표기(아직 어느 기관으로도 못 접은 원문 소속 표기 · ${INSTITUTION_PROMOTE_BATCH}건 묶음이 LLM 호출 1회 = 남은 호출 ${Math.ceil(queue.institutionVerifyPending.promote / INSTITUTION_PROMOTE_BATCH)}회) · 프로필 대기 ${queue.institutionVerifyPending.profile}곳(서재 ${INSTITUTION_ENTITY_MIN_PAPERS}편+ 기관의 첫 프로필 + 갱신 요청 — 1곳이 호출 1회). ${jobName("verify.institution")} 잡이 시간당 상한만큼 처리합니다(벤치마크·저자 검증과 예산을 나누지 않습니다)` },
     // 성장 임계 카운터(S-Task A4 · ARCHITECTURE §4 🟡→G1) — 대기열이 아니라 성장 축(총 행수).
