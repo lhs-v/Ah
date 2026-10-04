@@ -7,11 +7,12 @@ import { apiCall, type EntityApiResult } from "@/app/api-call";
  *  한 번 더 풀면 "50% Institute" 같은 raw가 URIError로 500이 된다). 공백·/·%가 든 raw가 여기로 온다. */
 const aliasPath = (raw: string) => `/api/institutions/aliases/${encodeURIComponent(raw)}`;
 
-/** 재지정 — 기존 기관 또는 새 기관(이름·상위 slug). 서버가 원장 행·aliases·재구축까지 한 트랜잭션(§6). */
-export function reassignAlias(
-  raw: string,
-  body: { institutionId: string } | { newInstitution: { name: string; parentSlug?: string | null } },
-): Promise<EntityApiResult<{ ok: true }>> {
+/** 재지정 — 기존 기관 또는 새 기관(이름·상위 slug), institutionId: null은 "기관 아님". 서버가 원장 행·aliases·재구축까지
+ *  한 트랜잭션(§6). */
+export type ReassignAliasBody =
+  | { institutionId: string | null }
+  | { newInstitution: { name: string; parentSlug?: string | null } };
+export function reassignAlias(raw: string, body: ReassignAliasBody): Promise<EntityApiResult<{ ok: true }>> {
   return apiCall(aliasPath(raw), "PATCH", body);
 }
 /** 되돌리기 — 최신 원장 행만(§3.3 · D8 revert의 revert 금지는 서버 409, 화면은 canRevert로 먼저 닫는다). */

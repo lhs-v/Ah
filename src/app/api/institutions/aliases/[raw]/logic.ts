@@ -2,7 +2,8 @@
  * PATCH /api/institutions/aliases/[raw] 본체(기관 스펙 §6 표 2행) — 사람이 별칭의 귀속을 정한다.
  * LLM 승격(§5.5 promote)의 수동 탈출구이자 교정 경로다.
  *
- * body는 **화이트리스트 두 형태 중 정확히 하나**: { institutionId }(기존 기관) |
+ * body는 **화이트리스트 두 형태 중 정확히 하나**: { institutionId }(기존 기관 — uuid, 또는 **null = "기관 아님"**:
+ * 2026-10-04 인박스 alias 흐름의 사람 판정. 원장 action 'skip'·actor 'user', ①②를 건너뛴다) |
  * { newInstitution: { name, parentSlug? } }(새 기관). 둘 다 싣거나 둘 다 없으면 400 —
  * identity/route.ts의 `action은 setS2만 허용됩니다`와 같은 규율(어휘 밖은 DB에 묻기 전에 끊는다).
  *
@@ -42,23 +43,26 @@ import { resolveHierarchy, type HierarchyNode } from "@/institutions/hierarchy-g
 import { loadAliasForUpdate, ALIAS_NOT_FOUND } from "../../institution-api";
 import { isUuid } from "@/lib/uuid";
 
-export type ReassignBody = { institutionId: string } | { newInstitution: { name: string; parentSlug?: string | null } };
+/** institutionId: null = "기관 아님"(사람 판정 — 2026-10-04 인박스 alias 흐름의 3번 행동). */
+export type ReassignBody = { institutionId: string | null } | { newInstitution: { name: string; parentSlug?: string | null } };
 export type ReassignResult =
-  | { ok: true; raw: string; institutionId: string; slug: string; revisionId: string; links: number }
+  | { ok: true; raw: string; institutionId: string | null; slug: string | null; revisionId: string; links: number }
   | { ok: false; status: 400 | 404 | 409; error: string; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 export const MERGED_TARGET_ERROR = "흡수된 기관으로는 재지정할 수 없습니다 — 흡수처 기관을 고르세요";
 export const MERGED_PARENT_ERROR = "흡수된 기관은 상위 기관으로 지정할 수 없습니다 — 흡수처 기관을 고르세요";
 export const DEPTH_EXCEEDED_ERROR = "상위 기관 깊이 초과 — 최대 2단계입니다";
-const BODY_SHAPE_ERROR = "body는 { institutionId } 또는 { newInstitution: { name, parentSlug? } } 하나여야 합니다";
+const BODY_SHAPE_ERROR = "body는 { institutionId }(uuid 또는 null — 기관 아님) 또는 { newInstitution: { name, parentSlug? } } 하나여야 합니다";
 
-/** 화이트리스트 — 정확히 한 형태. 형식 오류는 DB·트랜잭션 앞에서 끊는다. */
-function readBody(body: unknown): ReassignBody | null {
+/** 화이트리스트 — 정확히 한 형태. 형식 오류는 DB·트랜잭션 앞에서 끊는다. institutionId는 uuid 또는 **명시적 null**
+ *  ("기관 아님" — 키가 없거나 undefined는 형식 오류: 빠뜨린 값이 조용히 "기관 아님"이 되면 안 된다). */
+type ParsedBody = { notInstitution: true } | { institutionId: string } | { newInstitution: { name: string; parentSlug: string | null } };
+function readBody(body: unknown): ParsedBody | null {
   if (typeof body !== "object" || body == null) return null;
   const b = body as { institutionId?: unknown; newInstitution?: unknown };
   const hasId = "institutionId" in b, hasNew = "newInstitution" in b;
   if (hasId === hasNew) return null;                       // 둘 다 또는 둘 다 아님
-  if (hasId) return isUuid(b.institutionId) ? { institutionId: b.institutionId } : null;
+  if (hasId) return b.institutionId === null ? { notInstitution: true } : isUuid(b.institutionId) ? { institutionId: b.institutionId } : null;
   const n = b.newInstitution as { name?: unknown; parentSlug?: unknown } | null;
   if (typeof n !== "object" || n == null) return null;
   if (typeof n.name !== "string" || n.name.trim() === "") return null;
@@ -76,6 +80,20 @@ export async function reassignAlias(db: Db, raw: unknown, body: unknown): Promis
   return db.transaction(async (tx): Promise<ReassignResult> => {
     const alias = await loadAliasForUpdate(tx, raw); // FOR UPDATE — 러너 가드 UPDATE와의 경쟁 창을 닫는다(before_id 정합)
     if (alias == null) return { ok: false, status: 404, error: "not_found", message: ALIAS_NOT_FOUND };
+
+    // "기관 아님"(institutionId: null) — 기관을 고르지 않으니 ①②가 없다. 별칭·원장·재구축은 재지정과 같은 꼴이고,
+    // 원장 action은 LLM의 "기관 아님"과 같은 'skip'(어휘 §3.3 — skip → institution_id null)에 actor 'user'.
+    // manual이라 승격 버킷·인박스 대기에 다시 들지 않는다. 되돌리기(revert)는 skip 행도 되감는다(before_id 복원).
+    if ("notInstitution" in parsed) {
+      await tx.update(institutionAliases)
+        .set({ institutionId: null, source: "manual", decidedAt: new Date(), verifyAttempts: 0 })
+        .where(eq(institutionAliases.raw, raw));
+      const [rev] = await tx.insert(institutionAliasRevisions).values({
+        raw, action: "skip", beforeId: alias.institutionId, afterId: null, reason: "사용자 판정: 기관 아님", actor: "user", evidence: null,
+      }).returning({ id: institutionAliasRevisions.id });
+      const { links } = await rebuildPaperInstitutions(tx);
+      return { ok: true, raw, institutionId: null, slug: null, revisionId: rev.id, links };
+    }
 
     // ① 기관 전량 1회 읽기 — 대상 조회·계층 노드·점유 slug를 한 스냅샷에서 뽑는다(T4 apply와 같은 조립).
     const rows = await tx

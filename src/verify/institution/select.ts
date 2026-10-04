@@ -11,7 +11,7 @@
  * 상수는 schema.ts 한 원천(D21: T6 별칭 표 배지 "자동 처리 3회 실패"·institutionAliasSummary가 같은 값을 import. 여기 재선언 금지).
  */
 import { createHash } from "node:crypto";
-import { and, asc, desc, eq, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { INSTITUTION_ENTITY_MIN_PAPERS, INSTITUTION_PROMOTE_BATCH, INSTITUTION_VERIFY_MAX_ATTEMPTS, institutionAliases, institutions, paperInstitutions } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { VerifierSelection } from "@/verify/verifier";
@@ -27,6 +27,18 @@ export type ProfileTarget = Extract<InstitutionTarget, { mode: "initial" | "refr
 export function promoteBatchId(raws: readonly string[]): string {
   return `promote-${createHash("sha1").update(raws.join("\n")).digest("hex").slice(0, 8)}`;
 }
+
+/**
+ * 승격 버킷의 짝 — 자동 처리가 재시도 상한까지 실패해 **사람 차례**가 된 표기: institution_id IS NULL ∧ source='pending' ∧
+ * verify_attempts ≥ INSTITUTION_VERIFY_MAX_ATTEMPTS. 인박스 alias 흐름의 대기 술어 **한 벌** — 수(src/inbox/counts.ts)와
+ * 카드 로더(src/inbox/load-alias.ts)가 이 상수를 함께 쓴다(2026-10-04 인박스 스펙 §2 alias 행). "기관 아님" 판정(llm·manual)은
+ * 기계가 끝낸 것이라 들지 않는다(H6).
+ */
+export const ALIAS_AWAITING_USER = and(
+  isNull(institutionAliases.institutionId),
+  eq(institutionAliases.source, "pending"),
+  gte(institutionAliases.verifyAttempts, INSTITUTION_VERIFY_MAX_ATTEMPTS),
+);
 
 /** 서재 편수 — 상관 서브쿼리(paper_institutions 카운트). 최초 버킷 술어·정렬·반환 셋 다 이 식. */
 const libraryCount = sql<number>`(select count(*) from ${paperInstitutions} where ${paperInstitutions.institutionId} = ${institutions.id})`;

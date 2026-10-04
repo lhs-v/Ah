@@ -1,6 +1,6 @@
 /**
  * PATCH /api/institutions/aliases/[raw] — 별칭 재지정(기관 스펙 §6 표 2행). body 두 형태:
- * { institutionId } | { newInstitution: { name, parentSlug? } }. 한 트랜잭션에서
+ * { institutionId }(null = 기관 아님 — 2026-10-04 인박스) | { newInstitution: { name, parentSlug? } }. 한 트랜잭션에서
  * aliases UPDATE(source=manual·decided_at=now·attempts 0) + revisions(reassign·actor user·before/after)
  * + (새 기관이면) institutions INSERT(pickInstitutionSlug 충돌 -N · resolveHierarchy 깊이 가드)
  * + rebuildPaperInstitutions.
@@ -13,6 +13,7 @@ import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { authors, institutionAliases, institutionAliasRevisions, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
 import { reassignAlias, DEPTH_EXCEEDED_ERROR, MERGED_PARENT_ERROR, MERGED_TARGET_ERROR } from "@/app/api/institutions/aliases/[raw]/logic";
+import { revertAlias } from "@/app/api/institutions/aliases/[raw]/revert/logic";
 import { ALIAS_NOT_FOUND, aliasForUpdateQuery } from "@/app/api/institutions/institution-api";
 
 const NIL = "00000000-0000-0000-0000-000000000000";
@@ -44,11 +45,14 @@ describe("reassignAlias — 입력 검증(무쓰기)", () => {
     expect((await reassignAlias(db, "", { institutionId: NIL })).ok).toBe(false);
     expect(await reassignAlias(db, RAW, {})).toEqual({
       ok: false, status: 400,
-      error: "body는 { institutionId } 또는 { newInstitution: { name, parentSlug? } } 하나여야 합니다",
+      error: "body는 { institutionId }(uuid 또는 null — 기관 아님) 또는 { newInstitution: { name, parentSlug? } } 하나여야 합니다",
     });
     // 둘 다 실으면 400 — 화이트리스트는 "정확히 하나"다
     expect((await reassignAlias(db, RAW, { institutionId: NIL, newInstitution: { name: "X" } })).ok).toBe(false);
+    expect((await reassignAlias(db, RAW, { institutionId: null, newInstitution: { name: "X" } })).ok).toBe(false);
     expect((await reassignAlias(db, RAW, { institutionId: "not-uuid" })).ok).toBe(false);
+    // "기관 아님"은 **명시적 null**뿐 — 빠뜨린 값(undefined)이 조용히 기관 아님이 되지 않는다
+    expect((await reassignAlias(db, RAW, { institutionId: undefined })).ok).toBe(false);
     expect((await reassignAlias(db, RAW, { newInstitution: { name: "   " } })).ok).toBe(false);
   });
 
@@ -104,6 +108,39 @@ describe("reassignAlias — 기존 기관으로", () => {
     expect((await aliasRow(db, RAW)).source).toBe("manual");
     const [rev] = await revRows(db, RAW);
     expect([rev.beforeId, rev.afterId]).toEqual([i.id, i.id]);
+  });
+});
+
+// 2026-10-04 인박스 alias 흐름 3번 행동 — 재지정 API의 가장 작은 확장(institutionId: null).
+describe("reassignAlias — 기관 아님(institutionId: null)", () => {
+  it("institution_id null · source=manual · attempts 0 · 원장 skip·user(before=이전 값) · 재구축으로 링크가 빠진다", async () => {
+    const db = await createTestDb();
+    const wrong = await seedInst(db, { slug: "meta", name: "Meta" });
+    await db.insert(institutionAliases).values({ raw: RAW, institutionId: wrong.id, source: "llm", layer: "author_affiliation", verifyAttempts: 1 });
+    const paper = await seedPaperWith(db, RAW);
+    await reassignAlias(db, RAW, { institutionId: wrong.id }); // 링크를 한 번 세운다
+    expect(await db.select().from(paperInstitutions).where(eq(paperInstitutions.paperId, paper.id))).toHaveLength(1);
+
+    const r = await reassignAlias(db, RAW, { institutionId: null });
+    expect(r).toMatchObject({ ok: true, raw: RAW, institutionId: null, slug: null, links: 0 });
+    const alias = await aliasRow(db, RAW);
+    expect([alias.institutionId, alias.source, alias.verifyAttempts]).toEqual([null, "manual", 0]);
+    expect(alias.decidedAt).toBeInstanceOf(Date);
+    const rows = await revRows(db, RAW);
+    expect(rows.find((x) => x.action === "skip")).toMatchObject({ actor: "user", beforeId: wrong.id, afterId: null });
+    expect(await db.select().from(paperInstitutions).where(eq(paperInstitutions.paperId, paper.id))).toEqual([]);
+
+    // 되돌리기 = 기존 revert(최신 행 — skip도 되감는다): 이전 기관으로 복원·링크 재구축.
+    expect(await revertAlias(db, RAW)).toMatchObject({ ok: true, restoredId: wrong.id, links: 1 });
+    expect((await aliasRow(db, RAW)).institutionId).toBe(wrong.id);
+  });
+
+  it("자동 처리가 포기한 pending 표기도 — 기관 테이블은 건드리지 않는다", async () => {
+    const db = await createTestDb();
+    await db.insert(institutionAliases).values({ raw: RAW, institutionId: null, source: "pending", layer: "paper_org", verifyAttempts: 3 });
+    expect((await reassignAlias(db, RAW, { institutionId: null })).ok).toBe(true);
+    expect((await aliasRow(db, RAW)).source).toBe("manual");
+    expect(await db.select().from(institutions)).toEqual([]);
   });
 });
 
