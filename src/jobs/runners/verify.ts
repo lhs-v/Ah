@@ -12,7 +12,8 @@
  *   ① 한도: 구 루프는 종 단위 try가 LimitError까지 삼켜 "verify만 도는 회차"가 한도를 못 봤다(구 drainBatch
  *      말미의 알려진 한계). 여기서는 asLimitError → blocked다(noteAttempt·억제 없음 — 대상 탓이 아니다).
  *   ② 억제: 구 루프는 "파싱 실패 → **다음 회차** 재선정"을 예산 일괄 지급으로 지켰다(R2). 한 단위씩 도는
- *      러너엔 회차가 없으니, 파싱 실패·예외·던지지 않는 failed 착지 모두 그 대상을 잠시 억제한다(키 `name/label`).
+ *      러너엔 회차가 없으니, 파싱 실패·예외·던지지 않는 failed 착지 모두 그 대상을 잠시 억제한다(키 `name/label`). 성공 착지라도
+ *      답을 미룬 결과(VerifyOutcome.retryLater — 출처 근거 URL 재시도)는 같이 억제한다(단위 상태는 ok — 실패 경보를 켜지 않는다).
  *      벤치마크는 noteAttempt가 없어 카드가 pending 그대로라, 억제가 없으면 같은 카드가 매 판정 top-1이다.
  * 구 루프와 그 대상 셈은 은퇴했다 — verify/run-verify.ts에는 이 러너와 요약 계약이 함께 무는 조각(집계·결과 로그·
  * 의존 닫기)만 남았다.
@@ -135,6 +136,8 @@ async function runVerifyUnit(
       cd.add(ref, new Date());
       return finish("failed", r.failReason ?? "사유 미상");
     }
+    // 성공 착지지만 답을 미뤘다(다음에 다시 — 예: 출처 근거 URL이 아직 안 열림) — 실패가 아니니 단위는 ok, 억제만 실패와 같이.
+    if (r.retryLater === true) cd.add(ref, new Date());
     return finish(okOrPartial());
   } catch (e) {
     const limit = asLimitError(e);

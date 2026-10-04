@@ -73,6 +73,8 @@ describe("summarizeRun — 잡별 라벨 표", () => {
     expect(summarizeRun("verify.venue", { doneV: 3, vVenueAssigned: 1, vVenueUnpublished: 1, vVenueUnsure: 1 } satisfies Partial<PassVTally>, 3))
       .toBe(`${lead("verify.venue", 3)} · 검증 3 · 확정 1 · 출처 없음 1 · 못 정함 1`);
     expect(summarizeRun("verify.venue", { vUnparsed: 1 } satisfies Partial<PassVTally>, 1)).toBe(`${lead("verify.venue", 1)} · 검증 파싱실패 1`);
+    // 근거 URL 재시도 — 실패 칸이 아니라 "다시 볼 것"(검증 수에 든다)
+    expect(summarizeRun("verify.venue", { doneV: 1, vVenueRetry: 1 } satisfies Partial<PassVTally>, 1)).toBe(`${lead("verify.venue", 1)} · 검증 1 · 다시 볼 것 1`);
     expect(summarizeRun("verify.citation", { vVenueAssigned: 2 } satisfies Partial<PassVTally>, 0)).toBe("완료");
   });
 

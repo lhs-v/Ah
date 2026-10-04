@@ -81,18 +81,21 @@ describe("verify.venue 잡 러너 — 주입 callLlm·httpCheck 한 회차", () 
     expect(deck.llmCount).toBe(0);
   });
 
-  it("근거 URL이 죽었으면 재시도(failed · 시도 + 1) — 셋째에 못 정함으로 사람 대기(사유 '근거 URL 확인 실패: url' · URL 보존)", async () => {
+  it("근거 URL이 죽었으면 재시도(실패가 아니라 '다시 볼 것' · 단위 ok · 시도 + 1 · 그 논문만 억제) — 셋째에 못 정함으로 사람 대기(사유 '근거 URL 확인 실패: url' · URL 보존)", async () => {
     await seedVenueRow(db, "ICML");
-    await seedVenuePaper(db);
+    const id = await seedVenuePaper(db);
     const r = runner(false);
     for (let i = 1; i <= 2; i++) {
-      const u = await r.runOne!(mkCtx(db, "verify.venue", { callLlm: scriptedLlm(reply(assignedJson)).fn, manual: true }));
-      expect(u.status).toBe("failed");
-      expect(u.counters).toMatchObject({ failedV: 1, doneV: 0, vVenueUnsure: 0 });
+      const ctx = mkCtx(db, "verify.venue", { callLlm: scriptedLlm(reply(assignedJson)).fn, manual: true });
+      const u = await r.runOne!(ctx);
+      expect(u.status).toBe("ok"); // 홈 "실패 중" 경보를 켜지 않는다
+      expect(u.counters).toMatchObject({ failedV: 0, doneV: 1, vVenueRetry: 1, vVenueUnsure: 0 });
+      expect(ctx.logs).toContain(`완료(Pass V) venue/${id} → 다시 볼 것(${id}) — 카드 0장·근거 URL 확인 실패: https://icml.cc/p(시도 ${i}/3) — 다음 회차에 다시`);
       expect((await loadInboxCounts(db)).venue).toBe(0); // 아직 기계 차례
+      expect(await r.hasWork(mkCtx(db, "verify.venue"))).toBe(0); // 단위 억제 — 같은 논문을 곧바로 다시 부르지 않는다
     }
     const u3 = await r.runOne!(mkCtx(db, "verify.venue", { callLlm: scriptedLlm(reply(assignedJson)).fn, manual: true }));
-    expect(u3.counters).toMatchObject({ doneV: 1, vVenueUnsure: 1, vVenueAssigned: 0 });
+    expect(u3.counters).toMatchObject({ doneV: 1, vVenueUnsure: 1, vVenueAssigned: 0, vVenueRetry: 0 });
     const deck = await loadVenueDeck(db, "unlinked");
     expect(deck.items[0].llm).toMatchObject({ verdict: "unsure", reason: "근거 URL 확인 실패: https://icml.cc/p", url: "https://icml.cc/p", attempts: 0 });
   });

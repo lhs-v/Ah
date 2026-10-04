@@ -52,7 +52,8 @@ export function closeVerifierDeps(deps: VerifierDepsOverrides): VerifierDeps {
  * vUnparsed는 공용 유지(단위 동일 — 로그 ref가 kind를 말한다). 기관 1칸(vPromoted — 기관 스펙 §5.5, 단위 승격
  * 묶음)도 같은 규율. 인용 5칸(인박스 스펙 §7): vCitationBatches(단위 묶음 — doneV에 합산) + 쌍 단위 4칸 vSame·vDifferent·vUnsure·
  * vUnread(VerifyOutcome.items — 단위가 쌍이라 doneV·targetsV에 합산하지 않는다). 출처 3칸(인박스 스펙 §7): vVenueAssigned·
- * vVenueUnpublished·vVenueUnsure(단위 논문 — doneV에 합산, 저자 3칸과 같은 규율).
+ * vVenueUnpublished·vVenueUnsure(단위 논문 — doneV에 합산, 저자 3칸과 같은 규율) + vVenueRetry(다시 볼 것 — 근거 URL이 아직 안 열려
+ * 답을 미룬 논문. 실패가 아니라 성공 착지라 doneV에 합산 — verifier.ts VerifyOutcomeKind 도크).
  */
 export type PassVTally = {
   targetsV: number;
@@ -77,6 +78,7 @@ export type PassVTally = {
   vVenueAssigned: number;
   vVenueUnpublished: number;
   vVenueUnsure: number;
+  vVenueRetry: number;
 };
 
 export function emptyPassVTally(targetsV: number): PassVTally {
@@ -86,7 +88,7 @@ export function emptyPassVTally(targetsV: number): PassVTally {
     vAutoApproved: 0, vListRejected: 0, vUnparsed: 0,
     vProfiled: 0, vCorrected: 0, vAmbiguous: 0, vPromoted: 0,
     vCitationBatches: 0, vSame: 0, vDifferent: 0, vUnsure: 0, vUnread: 0,
-    vVenueAssigned: 0, vVenueUnpublished: 0, vVenueUnsure: 0,
+    vVenueAssigned: 0, vVenueUnpublished: 0, vVenueUnsure: 0, vVenueRetry: 0,
   };
 }
 
@@ -99,6 +101,7 @@ const OUTCOME_KEY = {
   promoted: "vPromoted", // 기관(기관 스펙 §5.5)
   citationsChecked: "vCitationBatches", // 인용(인박스 스펙 §7)
   venueAssigned: "vVenueAssigned", venueUnpublished: "vVenueUnpublished", venueUnsure: "vVenueUnsure", // 출처(인박스 스펙 §7)
+  venueRetry: "vVenueRetry", // 출처 — 다시 볼 것(근거 URL 확인 재시도)
 } as const satisfies Record<Exclude<VerifyOutcomeKind, "failed">, keyof PassVTally>;
 
 /** 항목 단위 판정 수 → 요약 키(verifier.ts VerifyItemKind 도크). */
@@ -146,6 +149,7 @@ export function passVTargetLine(ref: string, r: VerifyOutcome, extras: readonly 
     promoted: "승격", // 기관(기관 스펙 §5.5) — slug 자리는 batchId
     citationsChecked: "인용 확인", // 인용(인박스 스펙 §7) — slug 자리는 batchId, 쌍 판정 수는 extras(resultLogParts)
     venueAssigned: "출처 확정", venueUnpublished: "출처 없음", venueUnsure: "출처 못 정함", // 출처(인박스 스펙 §7) — slug 자리는 논문 id
+    venueRetry: "다시 볼 것", // 출처 — 근거 URL 확인 재시도(사유·시도 수는 extras)
   };
   return [`완료(Pass V) ${ref} → ${label[r.outcome]}(${r.slug}) — 카드 ${r.cards}장`, ...extras].join("·");
 }

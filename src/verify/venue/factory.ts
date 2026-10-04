@@ -2,7 +2,7 @@
  * 출처 검증기 조립(팩토리 — 2026-10-04 인박스 스펙 §7 verify.venue). 벤치마크 factory.ts 관례: buildPrompt가 프롬프트에 실은 기존
  * 출처 id(slug) 목록을 클로저로 기억해 parse가 화이트리스트로 쓰고(어휘 드리프트 방지), 외부 의존(httpCheck — 근거 URL 실측)도
  * 여기서 닫는다. 도구 = 웹 검색(allowedTools ["WebSearch"] — 게재처는 서재 밖의 사실이다). 계약 적합 핀은 verifier.ts VERIFIER_FACTORIES 등록.
- * resultLogParts: 붙인 출처(약칭 연도 비고) · "새 출처" · 강등 사유 — 있을 때만.
+ * resultLogParts: 붙인 출처(약칭 연도 비고) · "새 출처" · 강등 사유 · 답을 미룬 까닭(근거 URL 재시도) — 있을 때만.
  */
 import type { Db } from "@/db/client";
 import type { VerifierSelection } from "@/verify/verifier";
@@ -61,6 +61,7 @@ export function createVenueVerifier(deps: VenueApplyDeps): VenueVerifier {
       if (r.venueLabel) parts.push(r.venueLabel);
       if (r.createdVenue) parts.push("새 출처");
       if (r.demoted) parts.push(`강등: ${r.demoted}`);
+      if (r.retry) parts.push(r.retry);
       return parts;
     },
   };

@@ -37,12 +37,15 @@ describe("applyVenueVerdict — assigned", () => {
     expect((ev.detail as { source: string }).source).toBe("llm");
   });
 
-  it("근거 URL이 열리지 않으면 답이 아니라 재시도 — 시도 + 1·failed(아무 답도 남기지 않음) · 상한에 닿으면 못 정함(사유 '근거 URL 확인 실패: url' · URL 보존 · 시도 0)", async () => {
+  it("근거 URL이 열리지 않으면 답이 아니라 재시도 — 시도 + 1·venueRetry(성공 착지 + retryLater · 아무 답도 남기지 않음) · 상한에 닿으면 못 정함(사유 '근거 URL 확인 실패: url' · URL 보존 · 시도 0)", async () => {
     await seedVenueRow(db, "ICML");
     const id = await seedVenuePaper(db);
     for (let i = 1; i <= 2; i++) {
       const r = await applyVenueVerdict(db, target(id), assigned({ kind: "existing", id: "icml" }), dead, NOW);
-      expect(r).toMatchObject({ outcome: "failed", failReason: `근거 URL 확인 실패: https://icml.cc/p(시도 ${i}/3) — 다음 회차에 다시` });
+      expect(r).toMatchObject({
+        outcome: "venueRetry", cards: 0, retryLater: true, venueLabel: null, demoted: null,
+        retry: `근거 URL 확인 실패: https://icml.cc/p(시도 ${i}/3) — 다음 회차에 다시`,
+      });
       expect(await row(id)).toMatchObject({ venueId: null, venueCheck: null, venueCheckedAt: null, venueVerifyAttempts: i });
     }
     const r3 = await applyVenueVerdict(db, target(id), assigned({ kind: "existing", id: "icml" }), dead, NOW);

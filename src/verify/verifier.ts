@@ -58,7 +58,9 @@ export type VerifierSelection<T> = {
  * 인용 검증기(2026-10-04 인박스 스펙 §7): citationsChecked→vCitationBatches(묶음 단위 — 20쌍 = 호출 1). 쌍 단위 판정 수는
  * outcome이 아니라 `items`(VerifyItemKind — same·different·unsure·unread → vSame·vDifferent·vUnsure·vUnread)로 싣는다.
  * 출처 검증기(2026-10-04 인박스 스펙 §7 verify.venue): 답 셋이 곧 outcome — venueAssigned(출처를 붙임)·venueUnpublished(게재처 없음)·
- * venueUnsure(못 정함 — 근거 URL 실측 실패로 강등된 것 포함) → vVenueAssigned·vVenueUnpublished·vVenueUnsure(단위 논문 — doneV에 합산).
+ * venueUnsure(못 정함 — 근거 URL 실측 실패가 상한에 닿아 강등된 것 포함) → vVenueAssigned·vVenueUnpublished·vVenueUnsure(단위 논문 — doneV에 합산).
+ * 넷째 venueRetry(다시 볼 것 — 근거 URL이 아직 열리지 않아 답을 미뤘다: 시도 + 1) → vVenueRetry. 실패가 아니라 "다음에 다시"라 성공 착지
+ * (doneV에 합산 · 단위 ok)이고 `retryLater`로 러너가 그 대상을 잠시 억제한다(학술 사이트의 봇 403이 홈 "실패 중" 경보를 켜지 않게).
  * 어휘 확장의 tsc 자리: run-verify.ts OUTCOME_KEY(satisfies)·ITEM_KEY(satisfies)·passVTargetLine 라벨 Record.
  */
 export type VerifyOutcomeKind =
@@ -66,7 +68,8 @@ export type VerifyOutcomeKind =
   | "profiled" | "corrected" | "ambiguous"
   | "promoted" // 기관(기관 스펙 §5.5) — 승격 묶음 1 = 호출 1 = 착지 1 → vPromoted. 프로필은 profiled(vProfiled 공용 — ref `institution/<slug>`)
   | "citationsChecked" // 인용(인박스 스펙 §7) — 묶음 1 = 호출 1 = 착지 1 → vCitationBatches. 쌍 판정 수는 items
-  | "venueAssigned" | "venueUnpublished" | "venueUnsure"; // 출처(인박스 스펙 §7) — 논문 1 = 호출 1 = 착지 1 → vVenueAssigned·vVenueUnpublished·vVenueUnsure
+  | "venueAssigned" | "venueUnpublished" | "venueUnsure" // 출처(인박스 스펙 §7) — 논문 1 = 호출 1 = 착지 1 → vVenueAssigned·vVenueUnpublished·vVenueUnsure
+  | "venueRetry"; // 출처 — 근거 URL이 아직 안 열려 답을 미룸(retryLater) → vVenueRetry
 
 /**
  * 묶음 대상의 **항목 단위** 판정 수(인용 검증기 — 묶음 1 = 쌍 20). 대상 단위 outcome 하나로는 "몇 쌍이 확인·아님·못 정함·못 읽음인가"를
@@ -91,6 +94,9 @@ export type VerifyOutcome = {
   failReason?: string;
   /** (옵셔널) 묶음 대상의 항목 단위 판정 수(VerifyItemKind 도크) — 인용 검증기만 싣는다. */
   items?: Partial<Record<VerifyItemKind, number>>;
+  /** (옵셔널) 성공 착지지만 답이 아직 없다 — 러너가 그 대상을 잠시 억제한다(실패 착지와 같은 단위 억제, 단위 상태는 ok).
+   *  출처 검증기의 venueRetry만 싣는다(미기재 = 억제 없음 — 다른 검증기 바이트 불변). */
+  retryLater?: boolean;
 };
 
 /**

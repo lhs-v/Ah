@@ -215,13 +215,13 @@ describe("verify.benchmark 잡 러너 — 실 검증기 배선(순서·순차·�
 });
 
 describe("요약 키 계약(NoteRunSummary — 의식적 확장)", () => {
-  it("요약 키: targetsV·doneV·failedV·vCreated·vFolded·vOriginPaper·vRejected·vAutoApproved·vListRejected·vUnparsed + 저자 3칸(vProfiled·vCorrected·vAmbiguous) + 기관 1칸(vPromoted) + 인용 5칸(vCitationBatches·vSame·vDifferent·vUnsure·vUnread) + 출처 3칸(vVenueAssigned·vVenueUnpublished·vVenueUnsure) — satisfies 계약 갱신", () => {
+  it("요약 키: targetsV·doneV·failedV·vCreated·vFolded·vOriginPaper·vRejected·vAutoApproved·vListRejected·vUnparsed + 저자 3칸(vProfiled·vCorrected·vAmbiguous) + 기관 1칸(vPromoted) + 인용 5칸(vCitationBatches·vSame·vDifferent·vUnsure·vUnread) + 출처 4칸(vVenueAssigned·vVenueUnpublished·vVenueUnsure·vVenueRetry) — satisfies 계약 갱신", () => {
     const tally = emptyPassVTally(3);
     expect(Object.keys(tally).sort()).toEqual([
       "doneV", "failedV", "targetsV",
       "vAmbiguous", "vAutoApproved", "vCitationBatches", "vCorrected", "vCreated", "vDifferent", "vFolded", "vListRejected",
       "vOriginPaper", "vProfiled", "vPromoted", "vRejected", "vSame", "vUnparsed", "vUnread", "vUnsure",
-      "vVenueAssigned", "vVenueUnpublished", "vVenueUnsure",
+      "vVenueAssigned", "vVenueRetry", "vVenueUnpublished", "vVenueUnsure",
     ]);
     // 컴파일 타임 핀 — 잡 러너 counters의 `...tally` 전개와 같은 형태. 키가 한쪽에서 바뀌면 tsc가
     // 여기서 터진다(satisfies — outcome→키 매핑의 원천은 verifier.ts VerifyOutcomeKind 도크(E-Task 3 승격)).
@@ -266,6 +266,10 @@ describe("passVTargetLine — 로그 진실성", () => {
     expect(passVTargetLine("venue/p1", { outcome: "venueUnpublished", slug: "p1", cards: 1 }, [])).toBe("완료(Pass V) venue/p1 → 출처 없음(p1) — 카드 1장");
     const t = addPassVResult(addPassVResult(emptyPassVTally(2), { outcome: "venueAssigned", slug: "a", cards: 1 }), { outcome: "venueUnsure", slug: "b", cards: 1 });
     expect(t).toMatchObject({ doneV: 2, vVenueAssigned: 1, vVenueUnsure: 1, vVenueUnpublished: 0 });
+    // 넷째 venueRetry(다시 볼 것) — 실패가 아니라 성공 착지(doneV + 1 · failedV 0)
+    expect(passVTargetLine("venue/p1", { outcome: "venueRetry", slug: "p1", cards: 0, retryLater: true }, ["근거 URL 확인 실패: u(시도 1/3) — 다음 회차에 다시"]))
+      .toBe("완료(Pass V) venue/p1 → 다시 볼 것(p1) — 카드 0장·근거 URL 확인 실패: u(시도 1/3) — 다음 회차에 다시");
+    expect(addPassVResult(t, { outcome: "venueRetry", slug: "c", cards: 0, retryLater: true })).toMatchObject({ doneV: 3, vVenueRetry: 1, failedV: 0 });
   });
 
   it("addPassVResult — items(쌍 단위)는 같은 이름 칸에 더하고 doneV·targetsV에는 합치지 않는다 · failed 착지도 items를 더한다(0이면 그대로)", () => {
@@ -314,7 +318,7 @@ describe("defaultHttpCheck — 던지지 않는 계약(실 네트워크 0 — gl
 
   it("3xx도 true — redirect 추적 뒤 남는 304류(res.ok는 2xx 전용이라 그걸로 좁히면 여기가 빨개진다)", async () => {
     // V-Task 5 리뷰 minor 3: 200/404/500만으로는 `< 400` 경계의 3xx 절반이 미핀이었다.
-    // redirect:"follow"라 3xx가 최종 응답으로 남는 경우는 Location 없는 304/302류 — 스펙 §4
+    // 리다이렉트는 손으로 따라가므로(Location이 있으면 다음 홉) 3xx가 최종 응답으로 남는 경우는 Location 없는 304/302류 — 스펙 §4
     // "2xx/3xx만 통과"의 3xx 쪽 실물 핀.
     vi.stubGlobal("fetch", async () => ({ status: 304, ok: false, body: null }) as unknown as Response);
     expect(await defaultHttpCheck("https://cached.test")).toBe(true);
@@ -327,7 +331,7 @@ describe("defaultHttpCheck — 던지지 않는 계약(실 네트워크 0 — gl
     await expect(defaultHttpCheck("https://slow.test")).resolves.toBe(false);
   });
 
-  it("GET·리다이렉트 추적·8초 타임아웃 시그널을 싣는다", async () => {
+  it("GET·리다이렉트는 손으로(manual — 홉마다 SSRF 관문을 다시 본다)·8초 타임아웃 시그널을 싣는다", async () => {
     let captured: RequestInit | undefined;
     vi.stubGlobal("fetch", async (_url: string | URL, init?: RequestInit) => {
       captured = init;
@@ -335,7 +339,7 @@ describe("defaultHttpCheck — 던지지 않는 계약(실 네트워크 0 — gl
     });
     await defaultHttpCheck("https://spec.test");
     expect(captured?.method).toBe("GET");
-    expect(captured?.redirect).toBe("follow");
+    expect(captured?.redirect).toBe("manual");
     expect(captured?.signal).toBeInstanceOf(AbortSignal);
     expect(HTTP_CHECK_TIMEOUT_MS).toBe(8_000);
   });

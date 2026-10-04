@@ -84,11 +84,12 @@ const VERIFY_INSTITUTION: Vocab<PassVTally> = [
 const VERIFY_CITATION: Vocab<PassVTally> = [
   ["doneV", "검증"], ["vSame", "확인"], ["vDifferent", "아님"], ["vUnsure", "못 정함"], ["vUnread", "못 읽음"], ...VERIFY_FAIL,
 ];
-// 출처(인박스 스펙 §7): 단위 논문 1편 = 호출 1. "검증" = 답이 착지한 논문 수(doneV — 아래 세 칸의 합).
+// 출처(인박스 스펙 §7): 단위 논문 1편 = 호출 1. "검증" = 착지한 논문 수(doneV — 아래 네 칸의 합).
 // 확정 = 출처를 붙임(근거 URL 실측 통과) · 출처 없음 = 아직 어디에도 실리지 않음(화면 용어 "출처" 한 낱말 — 감사 B5 A98) · 못 정함 = LLM이
-// 못 정했거나 근거 URL이 열리지 않음.
+// 못 정했거나 근거 URL이 끝내 열리지 않음 · 다시 볼 것 = 근거 URL이 아직 안 열려 답을 미룸(실패가 아니다 — 시도 상한까지 다음 회차에 다시).
 const VERIFY_VENUE: Vocab<PassVTally> = [
-  ["doneV", "검증"], ["vVenueAssigned", "확정"], ["vVenueUnpublished", "출처 없음"], ["vVenueUnsure", "못 정함"], ...VERIFY_FAIL,
+  ["doneV", "검증"], ["vVenueAssigned", "확정"], ["vVenueUnpublished", "출처 없음"], ["vVenueUnsure", "못 정함"], ["vVenueRetry", "다시 볼 것"],
+  ...VERIFY_FAIL,
 ];
 // 라벨 "건너뜀"(최종 리뷰 m6): 안전장치 강등분은 `제안`이 세고, 이 칸은 회차가 손대지 않은 항목(중복·부재·실패)이다.
 // "출력 못 읽음"(수정 라운드 1 C): 그 묶음은 노출 도장도 "다르다" 기억도 안 남겨 다음 회차가 같은 후보를 다시 본다.

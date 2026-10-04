@@ -90,6 +90,7 @@ export function assembleVenuePrompt(input: VenuePromptInput): string {
       "- year가 논문 재료의 year보다 2년 이상 이르면 다른 논문(같은 제목의 옛 글·다른 판)을 본 것일 수 있다 — 확인되지 않으면 unsure.",
       "- year는 그 학회 회차·저널 게재 연도(arXiv 게시 연도가 아니다). 확인 못 하면 null. note는 oral·spotlight·poster·findings처럼 발표 형식이 확인될 때만, 아니면 null.",
       "- url은 게재를 직접 보여 주는 페이지(학회 accepted papers·proceedings·저널 논문 페이지·DBLP 항목). 실제로 열리는지 확인한다 — 열리지 않으면 지정하지 않는다.",
+      "- 근거 URL은 봇에게 열리는 페이지(학회 proceedings·OpenReview의 accept 표기·ACL Anthology·PMLR·DBLP의 학회 항목)를 우선하라.",
       "- unpublished: 찾아봐도 프리프린트뿐이고 게재 기록이 없다(나중에 다시 확인한다). url이 있으면 근거로 적는다.",
       "- unsure: 재료가 모자라거나 출처가 엇갈려 정할 수 없다. 추측해서 assigned를 고르지 마라.",
       "- reason은 한국어 한 문장 — 무엇을 보고 그렇게 판정했는지.",

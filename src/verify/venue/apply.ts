@@ -10,8 +10,9 @@
  *          OpenReview·SSRN·bioRxiv …)면 **게재처 없음(unpublished)** — 저장소에만 있다 = 아직 실리지 않았다(사유 "저장소(…)는 출처가 아니다").
  *          DBLP는 arXiv 전용 논문을 "CoRR abs/…"로 적어 모델이 CoRR를 출처로 낼 수 있다.
  *        · 목록의 출처가 사라짐 · 게재 연도가 논문 연도(publicationDate)보다 VENUE_YEAR_EARLY_GAP년 이상 이름 → "못 정함"으로 강등.
- *   ④ 근거 URL이 열리지 않았다 → **답이 아니라 재시도**(일시적 네트워크·봇 차단 403일 수 있다): 판정 못 한 시도 + 1, 던지지 않는 failed
- *      (러너의 단위 억제가 잠시 쉬게 한다). 상한(VENUE_LLM_MAX_ATTEMPTS)에 닿으면 "못 정함" 답으로 남긴다 — 사유 "근거 URL 확인 실패: <url>",
+ *   ④ 근거 URL이 열리지 않았다 → **답이 아니라 재시도**(일시적 네트워크·봇 차단 403일 수 있다): 판정 못 한 시도 + 1, outcome venueRetry
+ *      (성공 착지 + retryLater — 러너가 단위를 ok로 남기고 그 논문만 잠시 억제한다. 실패 착지였을 때는 학술 사이트의 흔한 봇 403이 홈
+ *      "실패 중" 경보를 켰다). 상한(VENUE_LLM_MAX_ATTEMPTS)에 닿으면 "못 정함" 답으로 남긴다 — 사유 "근거 URL 확인 실패: <url>",
  *      URL은 venue_check.url에 보존(사람이 카드에서 눌러 본다).
  *   ⑤ assigned: 기존 출처(목록 id = slug) 또는 새 출처 → applyVenue(원천 llm — 우선순위 seed < s2 < llm < conferences < user, 실제 변화면
  *      venue_change 소식). 새 출처는 오접기·중복을 막는다:
@@ -22,7 +23,8 @@
  *      applyVenue가 거부하면(더 강한 원천) 트랜잭션째 되돌리고 failed(새로 만든 출처 행도 남지 않는다).
  *   ⑥ 모든 답은 papers.venue_checked_at = now · venue_check = { verdict, reason, url?, createdVenue?, venueText(판정 때 원문) } ·
  *      venue_verify_attempts = 0(답이 났다)에 남긴다.
- * 반환 outcome = 실제로 남긴 답(venueAssigned·venueUnpublished·venueUnsure → vVenueAssigned·vVenueUnpublished·vVenueUnsure).
+ * 반환 outcome = 실제로 남긴 답(venueAssigned·venueUnpublished·venueUnsure → vVenueAssigned·vVenueUnpublished·vVenueUnsure) 또는
+ * 답을 미룸(venueRetry → vVenueRetry "다시 볼 것").
  * noteVenueAttempt = 러너의 noteAttempt 훅. **cause "unparsed"(LLM이 답했는데 못 읽음)만** 판정 못 한 시도 + 1 — cause "failed"(호출 자체의
  * 실패 — 공급자 오류·OAuth 만료 등 · buildPrompt/apply 예외)는 논문 탓이 아니라 시도를 태우지 않는다(인용 noteCitationAttempt와 같은 규칙 —
  * 러너의 단위 억제가 재시도 빈도를 묶는다). 상한에 닿으면: 출처가 없는 논문은 "못 정함(답을 읽지 못함)" 답으로 남겨 90일 재확인 고리에
@@ -51,6 +53,8 @@ export type VenueApplyResult = VerifyOutcome & {
   createdVenue: boolean;
   /** 강등 사유(근거 URL 확인 실패가 상한에 닿음 · 쓸 수 없는 새 약칭 · 목록의 출처가 사라짐 · 게재 연도가 이름 · 저장소는 출처가 아님) — 없으면 null. */
   demoted: string | null;
+  /** 답을 미룬 까닭(근거 URL이 아직 안 열림 · 시도 n/상한) — venueRetry 착지만. */
+  retry?: string;
 };
 
 const OUTCOME = { assigned: "venueAssigned", unpublished: "venueUnpublished", unsure: "venueUnsure" } as const satisfies
@@ -151,7 +155,11 @@ export async function applyVenueVerdict(
         if (b?.answered) {
           return { outcome: "venueUnsure", slug: target.paperId, cards: 1, venueLabel: null, createdVenue: false, demoted: reason };
         }
-        return failed(target, `${reason}(시도 ${b?.attempts ?? "?"}/${VENUE_LLM_MAX_ATTEMPTS}) — 다음 회차에 다시`);
+        return {
+          outcome: "venueRetry", slug: target.paperId, cards: 0, retryLater: true,
+          venueLabel: null, createdVenue: false, demoted: null,
+          retry: `${reason}(시도 ${b?.attempts ?? "?"}/${VENUE_LLM_MAX_ATTEMPTS}) — 다음 회차에 다시`,
+        };
       }
 
       let venueLabel: string | null = null;
