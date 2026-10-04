@@ -5,6 +5,7 @@ import { loadInboxCounts, type InboxCounts } from "@/inbox/counts";
 import { loadRepairDeck } from "@/inbox/load-repair";
 import { loadCitationDeck } from "@/inbox/load-citation";
 import { loadAuthorDeck } from "@/inbox/load-author";
+import { loadConceptDeck } from "@/inbox/load-concept";
 import { VENUE_ARXIV_HREF, loadVenueDeck, parseVenueScope } from "@/inbox/load-venue";
 import { STREAM_META, firstStream, inboxHref, parseStream, type StreamKey } from "@/inbox/streams";
 import { backLabel, backLinkRedundant, isInternalFrom, withFrom } from "@/app/nav-back";
@@ -58,6 +59,8 @@ export default async function InboxPage(props: {
     stage = <InboxStage stream="citation" from={from} mode="cards" items={await loadCitationDeck(db)} />;
   } else if (stream === "author") {
     stage = <InboxStage stream="author" from={from} mode="cards" items={await loadAuthorDeck(db)} />;
+  } else if (stream === "concept") {
+    stage = <InboxStage stream="concept" from={from} mode="cards" items={await loadConceptDeck(db)} />;
   } else if (stream === "venue") {
     // 출처 확정 — 기본은 대기 목록(미연결), ?scope=arxiv는 대기 수에 넣지 않는 선택 목록(스펙 H6).
     const scope = parseVenueScope(one(searchParams.scope));
@@ -111,18 +114,16 @@ export default async function InboxPage(props: {
 
 // ── 임시: 아직 카드가 없는 흐름(태스크 5에서 제거) ─────────────────────────────────────────────
 // 카드 자리에 기존 처리 화면으로 가는 **실제 링크**를 둔다(자리표시자 금지). 0건이면 빈 상태 그대로.
-//   concept → /concepts/proposals · alias → /institutions(미귀속 표기 표) — 태스크 5
-// 카드 무대가 있는 흐름(citation·author·venue)과 감싼 흐름(repair)은 위 분기가 먼저 받는다 — 무대 등록표(inbox-stage.tsx CARDS)와 같은 흐름.
-type InterimStream = Exclude<StreamKey, "repair" | "citation" | "author" | "venue">;
+//   alias → /institutions(미귀속 표기 표) — 태스크 5
+// 카드 무대가 있는 흐름은 위 분기가 먼저 받는다 — 무대 등록표(inbox-stage.tsx CARDS)와 같은 흐름.
+type InterimStream = Exclude<StreamKey, "repair" | "citation" | "author" | "venue" | "concept">;
 const INTERIM_LABEL: Record<InterimStream, string> = {
   alias: "기관 목록의 미귀속 표기 표에서 처리",
-  concept: "개념 제안 화면에서 처리",
 };
 
 function interimHref(stream: InterimStream, counts: InboxCounts): string | null {
   if (counts[stream] === 0) return null;
-  if (stream === "alias") return "/institutions";
-  return "/concepts/proposals";
+  return "/institutions";
 }
 
 function InterimHandoff({ stream, count, href }: { stream: InterimStream; count: number; href: string | null }) {
