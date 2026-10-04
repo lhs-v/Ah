@@ -173,6 +173,36 @@ describe("entryExcerpt — 항목 경계 발췌(07-18 사용자 실측: 이웃 �
   });
 });
 
+describe("entryExcerpt — 연도-선행 서지(ACL 양식 — 2026-10-04 LLaMA 참고문헌 실측: 제목이 빠진 발췌)", () => {
+  const acl =
+    "Ben Wang. 2021. Mesh-Transformer-JAX: Model-Parallel Implementation of Transformer Lan- guage Model. " +
+    "https://github.com/kingoflolz/ mesh-transformer-jax. " +
+    "Xuezhi Wang, Jason Wei, Dale Schuurmans, Quoc Le, Ed Chi, Sharan Narang, Aakanksha Chowd- hery, and Denny Zhou. 2022. " +
+    "Self-consistency improves chain of thought reasoning in language models. arXiv preprint arXiv:2203.11171. " +
+    "Jason Wei, Maarten Bosma, Vincent Zhao, and Quoc V. Le. 2021. Finetuned language models are zero-shot learners. arXiv preprint arXiv:2109.01652.";
+  it("저자가 많아 연도가 성에서 40자 넘게 떨어져도 제목까지 싣는다 — 앞 항목 꼬리·다음 항목 미혼입", () => {
+    const ex = entryExcerpt(acl, acl.indexOf("Wei"));
+    expect(ex.startsWith("Xuezhi Wang, Jason Wei")).toBe(true); // 이름 목록의 처음부터(앞 항목의 URL·제목 없음)
+    expect(ex).toContain("2022.");
+    expect(ex).toContain("Self-consistency improves chain of thought reasoning");
+    expect(ex).toContain("arXiv:2203.11171");
+    expect(ex).not.toContain("mesh-transformer");
+    expect(ex).not.toContain("Maarten Bosma"); // 다음 항목의 저자
+    expect(ex).not.toContain("Finetuned");
+  });
+  it("마지막 항목(뒤에 연도가 없다)도 제목을 싣는다", () => {
+    const ex = entryExcerpt(acl, acl.lastIndexOf("Jason Wei") + 6);
+    expect(ex.startsWith("Jason Wei, Maarten Bosma")).toBe(true);
+    expect(ex).toContain("Finetuned language models are zero-shot learners");
+  });
+  it("연도-종결 서지는 그대로 종결 연도 경계(이 규칙이 가로채지 않는다)", () => {
+    const ay = "Alpha, A. Other unrelated agents work here. In ICML, 2024. Wang, C. CodeT5 plus open code models. arXiv, 2023. Echo, E. Third entry text. 2022.";
+    const ex = entryExcerpt(ay, ay.indexOf("Wang"));
+    expect(ex.endsWith("2023.")).toBe(true);
+    expect(ex).not.toContain("Third");
+  });
+});
+
 describe("회귀 — v1 지원 형태 전부 유지", () => {
   it("괄호·서술형·단독 저자", () => {
     expect(hits("shown in (Vaswani et al., 2017).", authorYearRegexes("Vaswani", [2017]))).toHaveLength(1);

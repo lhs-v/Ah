@@ -56,12 +56,68 @@ export function numericMarkerRegex(n: number): RegExp {
   return new RegExp(`\\[[^\\]]*\\b${n}\\b[^\\]]*\\]`);
 }
 
+const NAME_PARTICLES = new Set(["and", "et", "al", "de", "van", "von", "der", "den", "la", "le", "da", "di", "del", "dos", "bin", "ibn"]);
+
+/** 저자 이름만으로 된 조각인가 — 숫자·URL이 없고, 소문자로 시작하는 낱말이 이름 접속어·전치 성분(and·et al·van·de…)뿐이다.
+ *  제목·학회명은 소문자 낱말("of"·"for"·"preprint")이나 숫자가 섞여 걸러진다. PDF 줄바꿈 하이픈("Chowd- hery")은 붙여서 본다. */
+function namesOnly(seg: string): boolean {
+  if (/\d|:\/\//.test(seg)) return false;
+  for (const raw of seg.replace(/(\p{L})- (\p{L})/gu, "$1$2").split(/\s+/)) {
+    const w = raw.replace(/[^\p{L}]/gu, "");
+    if (w && /^\p{Ll}/u.test(w) && !NAME_PARTICLES.has(w)) return false;
+  }
+  return true;
+}
+
+/** from에서 뒤로, ". " 문장 경계를 하나씩 넘으며 [경계 뒤, to) 조각이 이름뿐인 동안 넓힌다 — 이름 목록이 시작하는 자리.
+ *  이니셜("J. Smith")의 마침표도 경계로 세지만 조각이 계속 이름뿐이라 그냥 지나간다. floor보다 앞으로는 가지 않는다. */
+function nameRunStart(text: string, from: number, to: number, floor: number): number {
+  let start = from;
+  for (let p = text.lastIndexOf(". ", from - 1); p >= floor; p = text.lastIndexOf(". ", p - 1)) {
+    if (!namesOnly(text.slice(p + 2, to))) break;
+    start = p + 2;
+  }
+  return start;
+}
+
+/**
+ * 연도-선행 서지("저자들. 2022. 제목. 학회." — ACL·EMNLP 양식)의 항목 발췌. 그 양식이 아니면 null.
+ *
+ * 왜 따로인가(2026-10-04 실측 — LLaMA 참고문헌의 Wang·Wei·…·Zhou 8인 항목): 종결 연도 경계 규칙은 "항목이 연도로 끝난다"를
+ * 전제해, 저자가 많아 연도가 성에서 40자 넘게 떨어지면 저자 목록 바로 뒤 연도에서 잘랐다 — 발췌에 제목이 없어 LLM도 사람도
+ * 대조할 수 없었다. 이 양식에서 "YYYY."는 항목의 끝이 아니라 머리(저자 뒤)다.
+ *
+ * 판별: 성 뒤 첫 "YYYY."가 마침표 바로 뒤에 오고(". 2022."), 성과 그 연도 사이가 이름뿐이다.
+ * 시작 = 성을 품은 이름 목록의 시작(앞 항목의 제목·학회·URL 미혼입). 끝 = 다음 항목의 이름 목록 직전(다음 "YYYY."에서 거꾸로) —
+ * 다음 연도가 멀거나 없으면 연도 뒤 300자.
+ */
+function yearFirstExcerpt(refsText: string, at: number): string | null {
+  const years = [...refsText.slice(at, at + 1200).matchAll(/(?:19|20)\d{2}[a-z]?\.(?=\s|$)/g)];
+  const first = years[0];
+  if (first == null) return null;
+  const s = at + first.index!;
+  if (s - at > 500 || !/\.\s+$/.test(refsText.slice(Math.max(0, s - 3), s)) || !namesOnly(refsText.slice(at, s))) return null;
+  const e = s + first[0].length;
+  const lo = nameRunStart(refsText, at, at, Math.max(0, at - 300));
+  let hi = Math.min(refsText.length, e + 300);
+  const next = years[1];
+  if (next != null) {
+    const s2 = at + next.index!;
+    if (s2 - e <= 600) {
+      const cut = nameRunStart(refsText, s2, s2, e);
+      hi = cut < s2 ? cut : Math.min(hi, s2); // 이름 목록을 못 찾으면(같은 항목 안의 연도일 수 있다) 그 연도 앞까지
+    }
+  }
+  return refsText.slice(lo, Math.min(hi, lo + 700)).replace(/\s+/g, " ").trim();
+}
+
 /** 항목 경계 발췌(07-18 사용자 실측 — Youtu-LLM 카드에 [73]·[74]가 같이 보여 어느 항목인지
  * 헷갈림): 성 앵커(at)를 품은 "한 항목"만 자른다. 서지 형식 3종 전부 고려(사용자 07-18):
  *  ① 번호식 [74]·② 알파 라벨식 [VSP+17] — 직전 라벨 토큰(포함: 어느 항목인지 라벨이 보이게)부터
  *    다음 토큰 직전까지.
  *  ③ 저자-연도식 — 항목은 대개 종결 연도("…, 2023. ")로 끝난다: 직전 종결 연도 뒤에서 시작,
  *    앵커 뒤 첫 종결 연도(40자+ 거리 — 연도-선행 스타일의 조기 절단 방지)까지.
+ *    연도-선행 양식("저자들. 2022. 제목. 학회." — ACL·EMNLP)은 yearFirstExcerpt가 먼저 받는다(연도가 항목의 머리다).
  *  어긋나면 비대칭 창(앞 100·뒤 300) 폴백 — 화면의 성 금색 강조가 형식 무관 안전망. */
 export function entryExcerpt(refsText: string, at: number): string {
   // ①·② 라벨 토큰 경계 — 숫자·알파 라벨 공용 패턴
@@ -81,6 +137,8 @@ export function entryExcerpt(refsText: string, at: number): string {
     return refsText.slice(start, Math.min(hi, start + 700)).replace(/\s+/g, " ").trim();
   }
   // ③ 저자-연도식 — 종결 연도 경계. APA "(2023)."는 닫는 괄호가 껴 미매치(의도 — 연도-선행 스타일 보호).
+  const head = yearFirstExcerpt(refsText, at);
+  if (head != null) return head;
   let lo = Math.max(0, at - 100);
   let hi = at + 300;
   for (const m of refsText.matchAll(/(?:19|20)\d{2}[a-z]?\.(?=\s|$)/g)) {

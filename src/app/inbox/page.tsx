@@ -4,17 +4,20 @@ import { db } from "@/db/client";
 import { loadInboxCounts } from "@/inbox/counts";
 import { loadRepairDeck } from "@/inbox/load-repair";
 import {
-  CITATION_LLM_HREF, CITATION_LLM_TURN_HREF, citationLlmCountLabel, citationLlmLabel, citationLlmTurnLabel, countCitationAwaitingLlm,
-  countCitationLlmRecent, loadCitationDeck, loadCitationLlmDeck, parseCitationScope,
+  CITATION_LLM_HREF, citationLlmCountLabel, citationLlmLabel, countCitationLlmRecent, loadCitationDeck, loadCitationLlmDeck,
+  parseCitationScope,
 } from "@/inbox/load-citation";
 import { loadAuthorDeck } from "@/inbox/load-author";
 import { loadConceptDeck } from "@/inbox/load-concept";
 import { loadAliasDeck } from "@/inbox/load-alias";
 import {
-  VENUE_ARXIV_HREF, VENUE_LLM_HREF, VENUE_LLM_TURN_HREF, loadVenueDeck, parseVenueScope, venueLlmCountLabel, venueLlmLabel,
-  venueLlmTurnLabel, venueOptionalLabel,
+  VENUE_ARXIV_HREF, VENUE_LLM_HREF, loadVenueDeck, parseVenueScope, venueLlmCountLabel, venueLlmLabel, venueOptionalLabel,
 } from "@/inbox/load-venue";
-import { firstStream, parseStream, type StreamKey } from "@/inbox/streams";
+import {
+  LLM_TURN_SCOPE, LLM_TURN_UNIT, llmTurnListHref, loadInboxLlmTurn, loadLlmTurnList, loadLlmTurnState, type LlmTurnStream,
+} from "@/inbox/llm-turn";
+import { llmTurnText } from "@/inbox/llm-turn-text";
+import { LLM_TURN_HREF, firstStream, parseStream, type StreamKey } from "@/inbox/streams";
 import { backLabel, backLinkRedundant, isInternalFrom, withFrom } from "@/app/nav-back";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
@@ -22,7 +25,7 @@ import { CONTENT_MAX_W, FS, GAP, PAGE_PAD } from "@/app/home/home-scale";
 import AbsorbedNotices from "@/app/home/absorbed-notice";
 import InboxRail from "./inbox-rail";
 import InboxStage from "./inbox-stage";
-import { LeadMissingLine, LlmTurnLine, exitTarget, mutedLine, streamHref } from "./stage-parts";
+import { LeadMissingLine, LlmTurnLine, LlmTurnList, exitTarget, mutedLine, streamHref } from "./stage-parts";
 
 // /inbox = 사람이 판단해야 끝나는 일의 유일한 처리 화면(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §0 H1 · §3).
 // 왼쪽 레일(여섯 흐름 — loadInboxCounts 한 벌) + 오른쪽 무대(그 흐름의 카드 한 장). 서버는 수 + **고른 흐름 하나**의 데이터만 읽는다.
@@ -30,6 +33,7 @@ import { LeadMissingLine, LlmTurnLine, exitTarget, mutedLine, streamHref } from 
 //   ?scope=arxiv   출처 확정(venue)의 선택 목록 — 출처가 없는 논문(arXiv 전용 + 출처 문자열 없는 업로드, 대기 수 밖, 스펙 H6).
 //   ?scope=llm     인용 확인(citation)의 선택 목록 — LLM(verify.citation)이 최근 30일에 판정한 쌍(대기 수 밖, 스펙 §7).
 //                  출처 확정(venue)에서는 LLM(verify.venue)이 최근 30일에 지정한 출처(대기 수 밖, 스펙 §7) — 같은 모양.
+//   ?scope=turn    인용·출처의 기계 차례 목록 — LLM 검증 잡이 볼 차례인 대기(읽기 전용 — 판단할 것이 없다, src/inbox/llm-turn.ts).
 //   ?paper= · ?mode=focus · ?expand=  옛 여정 큐 링크 계약(insights/paper-next-action.ts·논문 페이지 collapsed 카드) — 흐름 없이 와도
 //                  수집 복구로 가고, ?paper=·?expand=가 가리킨 논문 카드가 맨 앞에 선다(목록·한 편 모드는 무대가 대신한다).
 //   ?from=  복귀처(nav-back 규약) — 백링크, 흐름을 옮겨도(레일) 이어 붙는다.
@@ -48,6 +52,27 @@ export default async function InboxPage(props: {
     parseStream(one(searchParams.stream) ?? undefined)
     ?? (journeyParams.paper || journeyParams.mode || journeyParams.expand ? "repair" : firstStream(counts));
   const back = exitTarget(from);
+  // 기계 차례(LLM 검증 잡이 볼 차례) — 레일의 "LLM n"과 인용·출처 흐름 아래 상태 줄이 같은 수를 읽는다. 상태 줄은 수가 0이어도 그린다:
+  // 카드가 안 뜨는 것이 "LLM이 다 봐서"인지 "LLM이 안 돌아서"인지를 화면이 말해야 한다(10-04 사용자).
+  const llmTurn = await loadInboxLlmTurn(db);
+  const now = new Date();
+  const turnText = async (s: LlmTurnStream) => llmTurnText(llmTurn[s], LLM_TURN_UNIT[s], await loadLlmTurnState(db, s, now), now.getTime());
+  const turnLine = async (s: LlmTurnStream) => (
+    <LlmTurnLine
+      text={await turnText(s)} jobsHref={LLM_TURN_HREF}
+      listHref={llmTurn[s] > 0 ? (from ? withFrom(llmTurnListHref(s), from) : llmTurnListHref(s)) : null}
+    />
+  );
+  const turnList = async (s: LlmTurnStream) => (
+    <div style={{ display: "flex", flexDirection: "column", gap: GAP.block }}>
+      <p style={mutedLine}>
+        {await turnText(s)}. 판단 대기가 아닙니다 — LLM이 정하지 못한 것만 대기 목록에 올라옵니다.{" "}
+        <Link href={streamHref(s, from)} style={{ color: "var(--link)" }}>← 대기 목록으로</Link>
+      </p>
+      <LlmTurnList rows={await loadLlmTurnList(db, s)} from={llmTurnListHref(s)} />
+    </div>
+  );
+  const scopeRaw = one(searchParams.scope);
 
   let stage: ReactNode;
   if (stream === "repair") {
@@ -75,7 +100,9 @@ export default async function InboxPage(props: {
   } else if (stream === "citation") {
     // 인용 확인 — 기본은 대기 목록(사람 차례), ?scope=llm은 LLM이 최근 30일에 판정한 쌍의 선택 목록(대기 수 밖 — 스펙 §7).
     const keep = (href: string) => (from ? withFrom(href, from) : href);
-    if (parseCitationScope(one(searchParams.scope)) === "llm") {
+    if (scopeRaw === LLM_TURN_SCOPE) {
+      stage = await turnList("citation");
+    } else if (parseCitationScope(scopeRaw) === "llm") {
       const items = await loadCitationLlmDeck(db);
       stage = (
         <InboxStage
@@ -89,21 +116,21 @@ export default async function InboxPage(props: {
         />
       );
     } else {
-      // 아래 두 줄(있을 때만): 기계 차례(LLM이 아직 안 본 쌍 — 데몬이 멈춰 있어도 어디엔가 보이게, 잡 관리로) · 최근 LLM 판정 목록.
-      const [llmRecent, llmTurn] = await Promise.all([countCitationLlmRecent(db), countCitationAwaitingLlm(db)]);
+      // 아래 줄: 기계 차례 상태(늘 — 수·지금 상태·마지막 회차) · 최근 LLM 판정 목록(있을 때만).
+      const llmRecent = await countCitationLlmRecent(db);
       stage = (
         <InboxStage
           stream="citation" items={await loadCitationDeck(db)}
-          below={llmRecent > 0 || llmTurn > 0 ? (
+          below={
             <>
-              {llmTurn > 0 && <LlmTurnLine href={CITATION_LLM_TURN_HREF} label={citationLlmTurnLabel(llmTurn)} />}
+              {await turnLine("citation")}
               {llmRecent > 0 && (
                 <p style={mutedLine}>
                   <Link href={keep(CITATION_LLM_HREF)} style={{ color: "var(--link)" }}>{citationLlmLabel(llmRecent)} →</Link>
                 </p>
               )}
             </>
-          ) : undefined}
+          }
         />
       );
     }
@@ -114,10 +141,10 @@ export default async function InboxPage(props: {
   } else if (stream === "venue") {
     // 출처 확정 — 기본은 대기 목록(미연결 중 사람 차례), ?scope=arxiv는 대기 수에 넣지 않는 선택 목록(스펙 H6),
     // ?scope=llm은 LLM이 최근 30일에 지정한 출처의 선택 목록(스펙 §7 — 인용 scope=llm과 같은 모양).
-    const scope = parseVenueScope(one(searchParams.scope));
+    const scope = parseVenueScope(scopeRaw);
     const deck = await loadVenueDeck(db, scope);
     const keep = (href: string) => (from ? withFrom(href, from) : href);
-    stage = scope === "llm" ? (
+    stage = scopeRaw === LLM_TURN_SCOPE ? await turnList("venue") : scope === "llm" ? (
       <InboxStage
         stream="venue" items={deck.items}
         above={
@@ -138,13 +165,12 @@ export default async function InboxPage(props: {
         }
       />
     ) : (
-      // 아래 줄(있을 때만): 기계 차례(LLM이 아직 안 본 미연결 후보 — 데몬이 멈춰 있어도 어디엔가 보이게, 잡 관리로 · 인용 흐름과 같은 줄) ·
-      // 최근 LLM 지정 목록 · 출처가 없는 논문 선택 목록.
+      // 아래 줄: 기계 차례 상태(늘 — 인용 흐름과 같은 줄) · 최근 LLM 지정 목록 · 출처가 없는 논문 선택 목록(둘은 있을 때만).
       <InboxStage
         stream="venue" items={deck.items}
-        below={deck.arxivCount > 0 || deck.llmCount > 0 || deck.llmTurn > 0 ? (
+        below={
           <>
-            {deck.llmTurn > 0 && <LlmTurnLine href={VENUE_LLM_TURN_HREF} label={venueLlmTurnLabel(deck.llmTurn)} />}
+            {await turnLine("venue")}
             {deck.llmCount > 0 && (
               <p style={mutedLine}>
                 <Link href={keep(VENUE_LLM_HREF)} style={{ color: "var(--link)" }}>{venueLlmLabel(deck.llmCount)} →</Link>
@@ -158,7 +184,7 @@ export default async function InboxPage(props: {
               </p>
             )}
           </>
-        ) : undefined}
+        }
       />
     );
   } else {
@@ -176,7 +202,7 @@ export default async function InboxPage(props: {
       )}
       <h1 style={{ marginTop: 0, marginBottom: GAP.block }}>{tFull("inbox")}</h1>
       <div className="inbox-cols">
-        <InboxRail counts={counts} current={stream} from={from} />
+        <InboxRail counts={counts} llmTurn={llmTurn} current={stream} from={from} />
         <div style={{ minWidth: 0 }}>{stage}</div>
       </div>
     </main>

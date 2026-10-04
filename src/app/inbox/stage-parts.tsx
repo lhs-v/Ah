@@ -58,13 +58,29 @@ export function LeadMissingLine({ paperId }: { paperId: string }) {
   );
 }
 
-/** 기계 차례 줄(인용·출처 흐름 아래 — 스펙 §7) — LLM 검증 잡이 아직 안 본 대기 수와 잡 관리 링크. 문구는 streams.ts llmTurnLabel 한 벌
- *  (흐름별 로더의 citationLlmTurnLabel·venueLlmTurnLabel이 그것을 부른다). 수가 0이면 부르는 쪽이 줄을 그리지 않는다. */
-export function LlmTurnLine({ href, label }: { href: string; label: string }) {
+/** 기계 차례 줄(인용·출처 흐름 아래 — 스펙 §7) — LLM 검증 잡이 볼 차례인 수·지금 상태·마지막 회차 한 문장(문구는 src/inbox/llm-turn-text.ts
+ *  llmTurnText)과 대기 목록(수가 있을 때만)·잡 관리 링크. 수가 0이어도 그린다 — "다 봤다"와 "안 돌았다"를 가른다. */
+export function LlmTurnLine({ text, listHref, jobsHref }: { text: string; listHref: string | null; jobsHref: string }) {
   return (
     <p style={mutedLine}>
-      <Link href={href} style={{ color: "var(--link)" }}>{label} →</Link>
+      {text}
+      {listHref != null && <>{" · "}<Link href={listHref} style={{ color: "var(--link)" }}>대기 목록 →</Link></>}
+      {" · "}<Link href={jobsHref} style={{ color: "var(--link)" }}>잡 관리 →</Link>
     </p>
+  );
+}
+
+/** 기계 차례 목록(`?scope=turn` — 읽기 전용). 판단할 것이 없는 목록이라 카드·행동이 없다: 논문 제목(링크) + 무엇을 확인하려는지 한 마디. */
+export function LlmTurnList({ rows, from }: { rows: readonly { key: string; paperId: string; title: string; note: string }[]; from: string }) {
+  return (
+    <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: GAP.inner }}>
+      {rows.map((r) => (
+        <li key={r.key} style={{ minWidth: 0 }}>
+          <Link href={withFrom(`/papers/${encodeURIComponent(r.paperId)}`, from)} style={{ fontSize: FS[0], color: "var(--link)" }}>{r.title}</Link>
+          <div style={mutedLine}>{r.note}</div>
+        </li>
+      ))}
+    </ul>
   );
 }
 

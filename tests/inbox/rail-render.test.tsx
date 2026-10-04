@@ -31,6 +31,16 @@ describe("InboxRail", () => {
     expect(html.match(/aria-current="page"/g)).toHaveLength(1);
     expect(html).toMatch(/aria-current="page"[^>]*href="\/inbox\?stream=citation"/);
   });
+  it("기계 차례가 있는 흐름은 사람 대기 수 앞에 'LLM n' — 합계에는 더하지 않고, 0이면 적지 않는다(10-04: '없음'이 '다 끝남'으로 읽혔다)", () => {
+    const h = renderToStaticMarkup(
+      <InboxRail counts={counts({ citation: 1 })} llmTurn={{ citation: 9, venue: 36 }} current="venue" from={null} />,
+    );
+    expect(h).toMatch(/>LLM 9<\/span><span[^>]*>1<\/span>/);       // 인용: LLM 9 · 사람 1
+    expect(h).toMatch(/>LLM 36<\/span><span[^>]*>없음<\/span>/);   // 출처: 사람 몫은 없지만 기계가 보는 중
+    expect(h.match(/>LLM \d+</g)).toHaveLength(2);
+    expect(h).toContain("1건"); // 합계는 사람 대기만
+    expect(html).not.toContain(">LLM ");
+  });
   it("from을 흐름 링크에 잇는다", () => {
     const h = renderToStaticMarkup(<InboxRail counts={counts()} current="repair" from="/status" />);
     expect(h).toContain(`href="/inbox?stream=venue&amp;from=%2Fstatus"`);

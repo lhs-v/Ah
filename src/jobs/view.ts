@@ -421,6 +421,16 @@ export async function loadDaemonView(db: Db, now: Date = new Date(), lockHeld?: 
   };
 }
 
+/** 잡 하나의 지금 상태 + 데몬 칸 — 인박스의 기계 차례 줄(인용·출처 흐름)이 읽는다. /status/jobs 잡 표의 그 행과 **같은 조립**(jobRow)이라
+ *  두 화면이 같은 회차를 같은 말로 적는다. 백로그는 세지 않는다(부르는 쪽이 자기 술어로 센 수를 이미 쥐고 있다). */
+export async function loadJobTurn(db: Db, id: JobId, now: Date = new Date()): Promise<{ row: JobRowView; daemon: DaemonView }> {
+  const llm = await loadLlmPolicy(db);
+  const policies = await loadJobPolicies(db, llm);
+  const lockHeld = await daemonLockHeld(db);
+  const row = await jobRow(db, id, now, llm, policies[id], lockHeld, NO_ROW, async () => 0, undefined);
+  return { row, daemon: await loadDaemonView(db, now, lockHeld) };
+}
+
 export async function loadJobsState(
   db: Db, now: Date = new Date(), deps: LoadJobsStateDeps = {},
 ): Promise<JobsStateView> {

@@ -7,7 +7,7 @@ import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { authors, citationMentions, citations, paperAuthors, papers } from "@/db/schema";
 import {
-  CITATION_LLM_HREF, CITATION_LLM_TURN_HREF, citationLlmLabel, citationLlmTurnLabel, countCitationAwaitingLlm, countCitationLlmRecent,
+  CITATION_LLM_HREF, citationLlmLabel, countCitationAwaitingLlm, countCitationLlmRecent,
   loadCitationDeck, loadCitationLlmDeck, parseCitationScope,
 } from "@/inbox/load-citation";
 import { saveJobPolicy } from "@/jobs/policy";
@@ -79,8 +79,6 @@ describe("countCitationAwaitingLlm — 인용 흐름 아래 '기계 차례' 줄(
     await saveJobPolicy(db, "verify.citation", { enabled: false });
     expect(await countCitationAwaitingLlm(db)).toBe(0);
     expect((await loadCitationDeck(db)).filter((d) => d.kind === "identity")).toHaveLength(3);
-    expect(citationLlmTurnLabel(2)).toBe("LLM 확인 차례 2쌍 — 인용 검증 잡이 처리합니다");
-    expect(CITATION_LLM_TURN_HREF).toBe("/status/jobs");
   });
 });
 
