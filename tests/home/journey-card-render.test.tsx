@@ -78,6 +78,17 @@ describe("JourneyCard — 단계 2종", () => {
     expect(html).not.toContain("메타를 해소하면");
   });
 
+  it("repair: 처리 중(본문 없이 기계가 돌리는 중)은 '처리 중 — 끝나면 사라진다'만, 손잡이 없음(최종 리뷰 S1)", () => {
+    const html = render({
+      stage: "repair",
+      paper: { id: "p5", title: "Fetching", status: "processing", arxivId: "2401.00001", hasPdf: false, failure: null },
+    }, "inline");
+    expect(html).toContain("처리 중 — 끝나면 사라진다");
+    expect(html).not.toContain("PDF 업로드");
+    expect(html).not.toContain("다시 시도");
+    expect(html).not.toContain("arXiv ID");
+  });
+
   it("confirm_meta: 서지 + 본문 추정 제목 + [맞음]·[다른 논문]", () => {
     const html = render(meta, "inline");
     expect(html).toContain("A, B, C");

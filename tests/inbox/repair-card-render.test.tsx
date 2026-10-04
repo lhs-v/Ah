@@ -8,10 +8,13 @@
  *   ③ 흡수 알림 줄(닫기) — 카드 위 흐름 줄 ④ 빈 흐름
  */
 import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import InboxStage from "@/app/inbox/inbox-stage";
-import { AbsorbedNotices, REPAIR_QUESTION } from "@/app/inbox/repair-card";
+import { REPAIR_QUESTION, isSameArxivId } from "@/app/inbox/repair-card";
+import AbsorbedNotices from "@/app/home/absorbed-notice";
 import type { RepairItem } from "@/inbox/load-repair";
 import { STREAM_META } from "@/inbox/streams";
 
@@ -57,7 +60,17 @@ describe("InboxStage — 메타 확인 카드", () => {
     expect(html).toMatch(/<kbd[^>]*>2<\/kbd>다른 논문<\/button><span[^>]*>되돌릴 수 없음/);
     expect(html.match(/border:1px solid var\(--accent-gold\)/g)).toHaveLength(1);
     expect(html).toContain('aria-label="올바른 arXiv ID"'); // 2번(local)이 registerLocal로 포커스하는 칸
-    expect(html).toContain('value="1706.03762"');
+  });
+  it("다른 논문 입력칸은 비어 있다(지금 ID로 미리 채우지 않는다) — 지금 ID와 같은 값은 제출을 막는다(최종 리뷰 S10a)", () => {
+    expect(html).not.toContain('value="1706.03762"');
+    expect(isSameArxivId("1706.03762", "1706.03762")).toBe(true);
+    expect(isSameArxivId(" 1706.03762 ", "1706.03762")).toBe(true);
+    expect(isSameArxivId("2401.00001", "1706.03762")).toBe(false);
+    expect(isSameArxivId("", "1706.03762")).toBe(false);
+    expect(isSameArxivId("1706.03762", null)).toBe(false);
+    const src = fs.readFileSync(path.join(process.cwd(), "src/app/inbox/repair-card.tsx"), "utf8");
+    expect(src).toContain("if (otherId && !sameAsCurrent) decide(retry(it, otherId, true));");
+    expect(src).toContain("지금 붙은 arXiv ID와 같습니다 — 다른 논문의 ID를 넣으세요");
   });
 });
 
@@ -97,16 +110,38 @@ describe("InboxStage — 복구 카드", () => {
     expect(html).not.toContain("다시 시도");
     expect(html).not.toContain("inbox-repair-arxiv-");
   });
+  it("처리 중(본문 없이 기계가 돌리는 중 — 다시 시도 직후 등): '처리 중 — 끝나면 사라진다', 행동 없음(최종 리뷰 S1)", () => {
+    const processing: RepairItem = {
+      stage: "repair", paper: { id: "p-proc", title: "Fetching", status: "processing", arxivId: "2401.00001", hasPdf: false, failure: null },
+    };
+    const html = render(<InboxStage stream="repair" from={null} items={[processing]} />);
+    expect(html).toContain("처리 중 — 끝나면 사라진다");
+    expect(html).toMatch(/data-stage-actions="repair:p-proc"[^>]*><\/div>/); // 행동 줄이 비었다
+    expect(html).not.toContain("PDF 올리기");
+    expect(html).not.toContain('aria-label="PDF 파일 선택"');
+  });
+  it("입력칸 스타일은 stage-parts의 field 한 벌(카드 셋이 복제하지 않는다 — 최종 리뷰 S10c)", () => {
+    for (const f of ["repair-card.tsx", "venue-card.tsx", "alias-card.tsx"]) {
+      const src = fs.readFileSync(path.join(process.cwd(), "src/app/inbox", f), "utf8");
+      expect(src).not.toMatch(/const field = \{\s*height: CHIP_MIN_H/);
+      expect(src).toMatch(/import \{[^}]*\bfield\b[^}]*\} from "\.\/stage-parts"/);
+    }
+  });
 });
 
 describe("수집 복구 흐름 줄", () => {
-  it("흡수 알림: 제목·업로드 날짜·닫기, 없으면 아무것도", () => {
+  it("흡수 알림: 홈 정리 블록과 같은 컴포넌트 한 벌(최종 리뷰 S10b) — 제목(이 흐름을 복귀처로)·흡수 문구·닫기, 없으면 아무것도", () => {
     const html = render(
-      <AbsorbedNotices notices={[{ eventId: "e1", paperId: "p1", title: "Dup", uploadedAt: new Date("2026-09-03T03:00:00Z") }]} />,
+      <AbsorbedNotices notices={[{ eventId: "e1", paperId: "p1", title: "Dup", uploadedAt: new Date("2026-09-03T03:00:00Z") }]} from="/inbox?stream=repair" />,
     );
-    expect(html).toContain("같은 논문이 이미 있어 흡수했습니다 — Dup(2026-09-03 업로드)");
+    expect(html).toContain("Dup");
+    expect(html).toContain("같은 논문이라 기존 논문에 흡수했습니다");
+    expect(html).toContain(`href="/papers/p1?from=%2Finbox%3Fstream%3Drepair"`);
     expect(html).toContain("닫기");
     expect(render(<AbsorbedNotices notices={[]} />)).toBe("");
+    const page = fs.readFileSync(path.join(process.cwd(), "src/app/inbox/page.tsx"), "utf8");
+    expect(page).toContain('import AbsorbedNotices from "@/app/home/absorbed-notice"');
+    expect(fs.readFileSync(path.join(process.cwd(), "src/app/inbox/repair-card.tsx"), "utf8")).not.toContain("export function AbsorbedNotices");
   });
   it("빈 흐름은 진행할 목록 없음 + emptyNote, 아래 줄(노트 대기)은 선다", () => {
     const html = render(<InboxStage stream="repair" from={null} items={[]} below={<p>정리 노트를 기다리는 논문 2편</p>} />);

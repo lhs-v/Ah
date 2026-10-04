@@ -20,9 +20,9 @@ import { withFrom } from "@/app/nav-back";
 import { apiCall } from "@/app/api-call";
 import type { VenueItem } from "@/inbox/load-venue"; // 타입만(로더는 서버 모듈)
 import type { VenueSuggestion } from "@/ops/venue-confirm";
-import { BAR_W, CHIP_MIN_H, FS, FS_BADGE, GAP, RADIUS } from "@/app/home/home-scale";
+import { BAR_W, FS, FS_BADGE, GAP } from "@/app/home/home-scale";
 import type { EvidenceProps, StageAction, StageResult, StreamCard, UndoResult } from "./stage-contract";
-import { actionButton, mutedLine } from "./stage-parts";
+import { actionButton, field, mutedLine } from "./stage-parts";
 import { confirmStepKey } from "./confirm-keys";
 
 type AssignBody = { venueId?: string; create?: { shortName: string; kind?: string } };
@@ -33,10 +33,6 @@ export const MATCH_LABEL: Record<VenueSuggestion["match"], string> = { exact: "�
 const MAX_SUGGESTIONS = 3;
 
 const fieldLabel = { fontSize: FS_BADGE, color: "var(--muted)" } as const;
-const field = {
-  height: CHIP_MIN_H, padding: `0 ${GAP.inner}px`, borderRadius: RADIUS, fontSize: FS[0], fontFamily: "inherit",
-  border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)",
-} as const;
 const row = { display: "flex", gap: GAP.inner, alignItems: "center", flexWrap: "wrap" } as const;
 
 /** local 행동 키 — 제안 하나로 확인 단계 열기 / 목록·새 출처로. */

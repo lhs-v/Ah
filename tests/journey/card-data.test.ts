@@ -54,6 +54,14 @@ describe("loadJourneyCardData — repair", () => {
     expect(data.paper.status).toBe("failed");
     expect(data.paper.hasPdf).toBe(false);
   });
+
+  it("pdf 없이 처리 중인 논문(다시 시도 직후 등)은 status processing으로 내려간다 — 카드가 행동 없이 '처리 중'(최종 리뷰 S1)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "Fetching", status: "processing", pdfPath: null }).returning();
+    const data = await loadJourneyCardData(db, p.id);
+    if (data?.stage !== "repair") throw new Error("unreachable");
+    expect(data.paper.status).toBe("processing");
+  });
 });
 
 describe("loadJourneyCardData — confirm_meta", () => {

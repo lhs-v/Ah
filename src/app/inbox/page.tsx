@@ -13,7 +13,7 @@ import { backLabel, backLinkRedundant, isInternalFrom, withFrom } from "@/app/na
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import { CONTENT_MAX_W, FS, GAP, PAGE_PAD } from "@/app/home/home-scale";
-import { AbsorbedNotices } from "./repair-card";
+import AbsorbedNotices from "@/app/home/absorbed-notice";
 import InboxRail from "./inbox-rail";
 import InboxStage from "./inbox-stage";
 import { exitTarget, mutedLine, streamHref } from "./stage-parts";
@@ -43,7 +43,8 @@ export default async function InboxPage(props: {
 
   let stage: ReactNode;
   if (stream === "repair") {
-    // 수집 복구·메타 확인 — 옛 링크(?paper=·?expand=)가 가리킨 논문 카드를 맨 앞에. 흡수 알림은 카드 위, 상한·노트 대기는 아래 한 줄.
+    // 수집 복구·메타 확인 — 옛 링크(?paper=·?expand=)가 가리킨 논문 카드를 맨 앞에. 흡수 알림은 카드 위(홈 정리 블록과 같은
+    // 컴포넌트 — 제목 링크의 복귀처만 이 흐름), 상한·노트 대기는 아래 한 줄.
     const deck = await loadRepairDeck(db, journeyParams.paper ?? journeyParams.expand);
     const status = [
       deck.total > deck.items.length ? `앞 ${deck.items.length}편을 싣는다 — 처리하면 다음 편이 이어서 온다(전체 ${deck.total}편)` : null,
@@ -52,7 +53,7 @@ export default async function InboxPage(props: {
     stage = (
       <InboxStage
         stream="repair" from={from} items={deck.items}
-        above={deck.absorbedNotices.length > 0 ? <AbsorbedNotices notices={deck.absorbedNotices} /> : undefined}
+        above={deck.absorbedNotices.length > 0 ? <AbsorbedNotices notices={deck.absorbedNotices} from={streamHref("repair", null)} /> : undefined}
         below={status.length > 0 ? <>{status.map((s) => <p key={s} style={mutedLine}>{s}</p>)}</> : undefined}
       />
     );

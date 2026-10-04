@@ -6,19 +6,23 @@
 //   rerun_failed  [다시 시도](실패한 잡 재실행 — arXiv 입력칸 없음) + PDF 업로드
 //   resolve_meta  arXiv ID 입력 + [arXiv로 재해소 | 제목 재검색]
 //   upload_only   PDF 업로드뿐
+//   processing    행동 없음 — "처리 중 — 끝나면 사라진다"(기계 차례)
 import { useState } from "react";
 import { btn, chip, inputStyle } from "./card-style";
 import type { JourneyCardData } from "@/journey/card-data";
-import { repairMode } from "@/journey/repair-mode";
+import { PROCESSING_NOTE, repairMode } from "@/journey/repair-mode";
 import { ingestStepLabel } from "@/ingest/step-labels";
 import { apiCall } from "@/app/api-call";
 import { FS, FS_BADGE, GAP } from "@/app/home/home-scale";
 
 type RepairData = Extract<JourneyCardData, { stage: "repair" }>;
 
+const STATUS_CHIP: Record<RepairData["paper"]["status"], string> = { needs_review: "메타 미해소", failed: "실패", processing: "처리 중" };
+
 /** 본문 유무 한 줄 — 갈래마다 다음에 무엇이 이어지는지. */
 function bodyLine(paper: RepairData["paper"]): string {
   const mode = repairMode(paper);
+  if (mode === "processing") return PROCESSING_NOTE;
   if (mode === "resolve_meta") return "본문은 있습니다 — 메타를 해소하면 이어집니다";
   if (mode === "upload_only" || !paper.hasPdf) return "본문(PDF)이 없습니다";
   return "본문은 있습니다";
@@ -31,8 +35,8 @@ export function RepairEvidence({ paper }: { paper: RepairData["paper"] }) {
   return (
     <>
       <div style={{ display: "flex", alignItems: "center", gap: GAP.inner, flexWrap: "wrap" }}>
-        <span style={chip(paper.status === "needs_review" ? "gold" : "err")}>
-          {paper.status === "needs_review" ? "메타 미해소" : "실패"}
+        <span style={chip(paper.status === "failed" ? "err" : "gold")}>
+          {STATUS_CHIP[paper.status]}
         </span>
         {/* 제목을 카드가 직접 낸다 — 이 카드는 목록 행 밖(인박스 무대·Home·논문 페이지)에서도 서고,
             그때 "어느 논문이 멈췄나"를 말해 주는 것은 이 줄뿐이다(meta-card와 같은 관례). */}
@@ -119,7 +123,7 @@ export default function RepairCard({
         {mode === "rerun_failed" && (
           <button onClick={retry} disabled={busy} style={btn("approve")}>다시 시도</button>
         )}
-        {mode !== "resolve_meta" && (
+        {(mode === "rerun_failed" || mode === "upload_only") && (
           <label style={{ ...btn(mode === "upload_only" ? "approve" : "reject"), display: "inline-flex", alignItems: "center" }}>
             PDF 업로드
             <input

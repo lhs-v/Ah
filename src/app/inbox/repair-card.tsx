@@ -8,13 +8,15 @@
  *   메타 확인(confirm_meta) — "이 서지가 이 PDF의 논문인가?"(STREAM_META.repair.question)
  *     1 맞음 → POST /api/papers/[id]/meta-confirm. 되돌리기 = 같은 API { undo: true }(확인 시각 비움).
  *     2 다른 논문 → local(arXiv ID 입력칸 포커스) → 제출이 POST /api/papers/[id]/retry { arxivId, override: true }를 decide()로.
- *       재해소를 다시 돌리므로 되돌릴 수 없음.
+ *       재해소를 다시 돌리므로 되돌릴 수 없음. 입력칸은 비워 둔다(지금 ID로 미리 채우지 않는다) — 지금 ID와 같은 값은 제출을
+ *       막고 한 줄 안내(같은 서지로 되돌릴 수 없는 재해소만 나가므로).
  *   복구(repair) — "왜 못 들어왔나?" 근거 = 멈춘 사유(메타 미해소·실패 + 본문 유무 + 실패 단계·오류). 갈래는 repairMode
  *   (src/journey/repair-mode.ts — 여정 RepairCard와 한 벌, 서버 retry가 실제로 하는 일에 맞춘다):
  *     실패(failed)               1 다시 시도(run — POST retry {}: 서버가 실패한 잡을 다시 돌린다, arXiv ID는 쓰지 않아 입력칸 없음) ·
  *                                2 PDF 올리기. 본문 유무와 무관(fetch_pdf 실패도 재시도가 된다).
  *     메타 미해소 ∧ 본문 있음      1 다시 시도(local — 입력칸의 arXiv ID로, 비었으면 제목 재검색 POST retry를 decide()로) · 2 PDF 올리기.
  *     본문 없음 ∧ 실패 아님        1 PDF 올리기뿐(재해소로는 본문이 생기지 않는다 — retry는 실패 잡이 없어 404).
+ *     처리 중(processing ∧ 본문 없음) 행동 없음 — 기계가 돌리는 중(다시 시도 직후 등). 근거가 "처리 중 — 끝나면 사라진다".
  *     PDF 올리기 = local(파일 선택 열기) → 고른 파일이 POST /api/papers/[id]/attach를 decide()로. 전부 되돌릴 수 없음.
  *   local 행동은 전부 계약 registerLocal로 — Evidence가 입력칸·파일 선택 ref와 입력값에 닿는 처리기를 등록한다.
  *
@@ -22,28 +24,22 @@
  */
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { withFrom } from "@/app/nav-back";
 import { apiCall } from "@/app/api-call";
-import { fmtYmd } from "@/app/format-time";
 import { MetaEvidence } from "@/app/journey/meta-card";
 import { RepairEvidence } from "@/app/journey/repair-card";
 import { STAGE_LABEL } from "@/app/journey/card-style";
 import { repairMode } from "@/journey/repair-mode";
 import { ingestStepLabel } from "@/ingest/step-labels";
-import type { RepairItem, RepairDeck } from "@/inbox/load-repair"; // 타입만(로더는 서버 모듈)
+import type { RepairItem } from "@/inbox/load-repair"; // 타입만(로더는 서버 모듈)
 import { STREAM_META } from "@/inbox/streams";
-import { CHIP_MIN_H, FS, FS_BADGE, GAP, RADIUS } from "@/app/home/home-scale";
+import { FS_BADGE, GAP } from "@/app/home/home-scale";
 import type { EvidenceProps, StageAction, StageResult, StreamCard, UndoResult } from "./stage-contract";
-import { actionButton, mutedLine } from "./stage-parts";
+import { actionButton, field, mutedLine } from "./stage-parts";
 
 export const REPAIR_QUESTION = "왜 못 들어왔나?";
 
 const fieldLabel = { fontSize: FS_BADGE, color: "var(--muted)" } as const;
-const field = {
-  height: CHIP_MIN_H, padding: `0 ${GAP.inner}px`, borderRadius: RADIUS, fontSize: FS[0], fontFamily: "inherit",
-  border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)",
-} as const;
 const row = { display: "flex", gap: GAP.inner, alignItems: "center", flexWrap: "wrap" } as const;
 
 /** local 행동 키(계약 registerLocal) — Evidence가 입력칸·파일 선택·입력값 제출 처리기를 등록한다. */
@@ -63,6 +59,12 @@ function confirmMeta(it: RepairItem): Promise<StageResult> {
     const u = await apiCall(`/api/papers/${id}/meta-confirm`, "POST", { undo: true });
     return u.ok ? { ok: true } : { ok: false, error: u.error };
   });
+}
+
+/** "다른 논문" 입력이 지금 붙은 arXiv ID와 같은가(빈 입력은 아니다) — 같으면 제출을 막는다. 테스트가 핀하려고 내보낸다. */
+export function isSameArxivId(input: string, current: string | null): boolean {
+  const v = input.trim();
+  return v !== "" && current != null && v === current.trim();
 }
 
 /** retry POST → 결정 보고. local 처리기(다른 논문·다시 시도)가 부른다 — 테스트가 요청 배선을 핀하려고 내보낸다. */
@@ -85,7 +87,8 @@ function upload(it: RepairItem, file: File): Promise<StageResult> {
 }
 
 function RepairEvidenceCard({ item: it, from, decide, registerLocal }: EvidenceProps<RepairItem>) {
-  const [arxivId, setArxivId] = useState(it.stage === "confirm_meta" ? (it.paper.arxivId ?? "") : "");
+  // 비워 둔다 — 지금 arXiv ID로 미리 채우면 그대로 제출해 같은 ID로 되돌릴 수 없는 재해소가 나간다(최종 리뷰 S10a).
+  const [arxivId, setArxivId] = useState("");
   const arxivRef = useRef<HTMLInputElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   // local 행동 처리기 — 다른 논문(입력칸 포커스) · PDF 올리기(파일 선택 열기) · 다시 시도(지금 입력값으로 제출 — decide는 동기로).
@@ -100,10 +103,12 @@ function RepairEvidenceCard({ item: it, from, decide, registerLocal }: EvidenceP
     ];
     return () => { for (const off of offs) off(); };
   }, [registerLocal, it]);
+  // 다른 논문 — 지금 붙은 ID와 같은 값은 "다른 논문"이 아니다(같은 서지로 되돌릴 수 없는 재해소만 나간다): 제출을 막고 한 줄 안내.
+  const otherId = arxivId.trim();
+  const sameAsCurrent = it.stage === "confirm_meta" && isSameArxivId(otherId, it.paper.arxivId);
   const submitOther = (e: FormEvent) => {
     e.preventDefault();
-    const v = arxivId.trim();
-    if (v) decide(retry(it, v, true));
+    if (otherId && !sameAsCurrent) decide(retry(it, otherId, true));
   };
   const submitRetry = (e: FormEvent) => {
     e.preventDefault();
@@ -134,10 +139,11 @@ function RepairEvidenceCard({ item: it, from, decide, registerLocal }: EvidenceP
           <form onSubmit={submitOther} style={row}>
             <span style={fieldLabel}>다른 논문이면 맞는 arXiv ID</span>
             <input ref={arxivRef} value={arxivId} onChange={(e) => setArxivId(e.target.value)} placeholder="올바른 arXiv ID" aria-label="올바른 arXiv ID" style={field} />
-            <button type="submit" disabled={arxivId.trim() === ""} style={{ ...actionButton(false), color: arxivId.trim() ? "var(--text)" : "var(--muted)" }}>
+            <button type="submit" disabled={otherId === "" || sameAsCurrent} style={{ ...actionButton(false), color: otherId && !sameAsCurrent ? "var(--text)" : "var(--muted)" }}>
               이 ID로 다시 찾기
             </button>
           </form>
+          {sameAsCurrent && <p style={mutedLine}>지금 붙은 arXiv ID와 같습니다 — 다른 논문의 ID를 넣으세요</p>}
         </>
       ) : (
         <>
@@ -148,7 +154,7 @@ function RepairEvidenceCard({ item: it, from, decide, registerLocal }: EvidenceP
               <input ref={arxivRef} value={arxivId} onChange={(e) => setArxivId(e.target.value)} placeholder="arXiv ID (예: 2401.00001)" aria-label="arXiv ID 수동 입력" style={field} />
             </form>
           )}
-          {fileInput}
+          {repairMode(it.paper) !== "processing" && fileInput}
         </>
       )}
     </div>
@@ -174,6 +180,7 @@ function actions(it: RepairItem): StageAction[] {
     ];
   }
   const mode = repairMode(it.paper);
+  if (mode === "processing") return []; // 기계가 돌리는 중 — 행동 없음(근거가 "처리 중 — 끝나면 사라진다"를 적는다)
   if (mode === "upload_only") return [pickFile];
   if (mode === "rerun_failed") {
     return [
@@ -206,36 +213,5 @@ export const repairCard: StreamCard<RepairItem> = {
   Evidence: RepairEvidenceCard,
 };
 
-/** 흡수 알림(absorbed_duplicate 미확인) — 판단이 아니라 알림이라 대기 수 밖. 카드 위 한 줄씩, [닫기] = POST events/ack. */
-export function AbsorbedNotices({ notices }: { notices: RepairDeck["absorbedNotices"] }) {
-  const router = useRouter();
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string[]>([]);
-  if (notices.length === 0) return null;
-  const ack = async (paperId: string, eventId: string) => {
-    setBusy((xs) => [...xs, eventId]);
-    setError(null);
-    const r = await apiCall(`/api/papers/${paperId}/events/ack`, "POST", { eventId });
-    setBusy((xs) => xs.filter((x) => x !== eventId));
-    if (!r.ok) { setError(`닫지 못했습니다(${r.error})`); return; }
-    router.refresh();
-  };
-  return (
-    <section aria-label="흡수 알림" style={{ display: "flex", flexDirection: "column", gap: GAP.inner }}>
-      {notices.map((n) => (
-        <p key={n.eventId} style={{ ...mutedLine, display: "flex", gap: GAP.inner, alignItems: "baseline", flexWrap: "wrap" }}>
-          <span>같은 논문이 이미 있어 흡수했습니다 — {n.title ?? "(제목 없음)"}({fmtYmd(new Date(n.uploadedAt))} 업로드)</span>
-          <button
-            type="button"
-            disabled={busy.includes(n.eventId)}
-            onClick={() => void ack(n.paperId, n.eventId)}
-            style={{ background: "none", border: 0, padding: 0, fontFamily: "inherit", fontSize: FS[0], color: "var(--link)", cursor: "pointer" }}
-          >
-            닫기
-          </button>
-        </p>
-      ))}
-      {error && <p role="alert" style={{ ...mutedLine, color: "var(--err)" }}>{error}</p>}
-    </section>
-  );
-}
+// 흡수 알림(absorbed_duplicate 미확인)은 여기 없다 — 홈 정리 블록과 같은 컴포넌트(src/app/home/absorbed-notice.tsx) 한 벌을
+// page.tsx가 카드 위 줄(above)로 세운다(최종 리뷰 S10b).

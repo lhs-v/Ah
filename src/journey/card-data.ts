@@ -19,6 +19,7 @@ import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { papers, paperAuthors, authors, ingestJobs } from "@/db/schema";
 import { getJourneyStage } from "@/journey/stage";
+import type { RepairStatus } from "@/journey/repair-mode";
 import { guessTitle } from "@/ingest/firstpage";
 import { yearStr } from "@/lib/year";
 
@@ -28,7 +29,7 @@ import { yearStr } from "@/lib/year";
 export type JourneyFailure = { step: string; error: string | null };
 
 export type JourneyCardData =
-  | { stage: "repair"; paper: { id: string; title: string | null; status: "needs_review" | "failed"; arxivId: string | null; hasPdf: boolean; failure: JourneyFailure | null } }
+  | { stage: "repair"; paper: { id: string; title: string | null; status: RepairStatus; arxivId: string | null; hasPdf: boolean; failure: JourneyFailure | null } }
   | { stage: "confirm_meta"; paper: { id: string; title: string | null; authors: string[]; year: string | null; venue: string | null; arxivId: string | null; s2Id: string | null; guessedTitle: string | null } }
   | { stage: "done"; paper: { id: string; title: string | null } };
 
@@ -97,9 +98,10 @@ export async function loadJourneyCardsData(db: Db, paperIds: string[]): Promise<
         stage: "repair",
         paper: {
           id: paper.id, title: paper.title,
-          // repair는 status 둘 외에 "ready인데 pdf가 없는" 갈래도 포함한다(§3.1) — 카드 어휘는 둘뿐이라
-          // failed가 아니면 "메타 미해소"로 내린다(구 inbox-client ④ 행의 표기와 같은 뜻).
-          status: paper.status === "failed" ? "failed" : "needs_review",
+          // repair는 status 둘 외에 "ready인데 pdf가 없는" 갈래와 "처리 중인데 pdf가 아직 없는" 갈래도 포함한다(§3.1).
+          // 처리 중은 그대로 processing(기계 차례 — 카드가 행동 없이 "처리 중"이라 적는다, repair-mode). 그 밖은 failed가
+          // 아니면 "메타 미해소"로 내린다(구 inbox-client ④ 행의 표기와 같은 뜻).
+          status: paper.status === "failed" ? "failed" : paper.status === "processing" ? "processing" : "needs_review",
           arxivId: paper.arxivId, hasPdf: paper.pdfPath != null,
           failure: failureOf.get(paper.id) ?? null,
         },

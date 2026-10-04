@@ -24,7 +24,7 @@
 
 | 흐름(`stream`) | 한 건 | 대기 술어(= 수) | 질문 | 근거(카드) | 행동(키) | 바뀌는 것 | 되돌리기 |
 |---|---|---|---|---|---|---|---|
-| `repair` 수집 복구·메타 확인 | 논문 | `getJourneyStage ∈ {repair, confirm_meta}`(지금 그대로) + 흡수 알림(확인만) | "이 서지가 이 PDF의 논문인가?" / "왜 못 들어왔나" | 서지 vs 본문 추정 제목 · 실패 사유 | 메타: 1 맞음 · 2 다른 논문(arXiv ID 입력) / 복구: 1 다시 시도(실패 단계 재실행, 또는 arXiv ID·제목으로 서지 재검색) · 2 PDF 올리기 — PDF만 남은 갈래는 PDF 올리기 하나(`src/journey/repair-mode.ts`) | 논문이 서재에 들어온다 | 맞음 → 되돌림(`meta-confirm {undo:true}` — 확인 시각 비움). 다른 논문·재시도·업로드는 되돌릴 수 없음(누르기 전 표시) |
+| `repair` 수집 복구·메타 확인 | 논문 | `getJourneyStage ∈ {repair, confirm_meta}`(지금 그대로) + 흡수 알림(확인만) | "이 서지가 이 PDF의 논문인가?" / "왜 못 들어왔나" | 서지 vs 본문 추정 제목 · 실패 사유 | 메타: 1 맞음 · 2 다른 논문(arXiv ID 입력 — 칸은 비워 두고, 지금 ID와 같은 값은 제출을 막는다) / 복구: 1 다시 시도(실패 단계 재실행, 또는 arXiv ID·제목으로 서지 재검색) · 2 PDF 올리기 — PDF만 남은 갈래는 PDF 올리기 하나, 처리 중(processing ∧ PDF 없음)은 행동 없이 "처리 중 — 끝나면 사라진다"(`src/journey/repair-mode.ts`). 흡수 알림은 홈 정리 블록과 같은 컴포넌트 | 논문이 서재에 들어온다 | 맞음 → 되돌림(`meta-confirm {undo:true}` — 확인 시각 비움). 다른 논문·재시도·업로드는 되돌릴 수 없음(누르기 전 표시) |
 | `author` 저자 신원 모호 | 저자 | `identity_verdict = 'ambiguous' ∧ identity_checked_at IS NOT NULL`(재검증 대기는 검증기 차례 — 수·카드 로더가 같은 술어 `AMBIGUOUS_AWAITING_USER`) | "이 S2 프로필이 서재의 이 저자인가?" | 이름 · 서재 논문(제목 3편) · 겹침 k/N · 최신 원장 사유 · S2 프로필 링크 · 저자 페이지 | 1 맞다(확정 — `identity {action:"confirm"}`: confirmed · 갱신 요청 · 검증기 잡 수동 요청(`requestJobRun verify.author` — 갱신 버튼과 같은 한 쌍)) · 2 다른 프로필(S2 id 입력 — 저자 페이지와 같은 지정 폼) · 3 재검증 요청. S2 id가 없는 저자는 1이 없다(2·3이 1·2로). 저자 페이지 정체성 블록에도 같은 확정 버튼([맞다 — 이 프로필로 확정], ambiguous ∧ S2 id) | 프로필·지표와 저자 프로필 변화 카드가 풀린다 | 인박스에서는 되돌릴 수 없음 — 저자 페이지에서 다시 지정·재검증(셋 다 누르기 전 "되돌릴 수 없음" 표시 — 맞다도 검증기를 깨우므로 Enter로 확정되지 않는다. 맞다의 결정 요약이 고치는 길을 적는다) |
 | `alias` 소속 표기 | 표기 문자열 | `institution_id IS NULL ∧ source = 'pending' ∧ verify_attempts ≥ 상한`(자동 처리가 포기한 것) | "이 표기는 어느 기관인가?" | 표기 · 층 · 붙은 서재 논문(제목) | 1 기관 고르기 · 2 새 기관 · 3 기관 아님(사람 판정) · 4 다시 자동 처리 | 기관 페이지·이동 그래프·저자 소속 | 고르기·새 기관·기관 아님 → 되돌림(기존 revert — 사람 판정 행은 `evidence.prev`로 판단 전 상태 통째 복원, 그때 만든 새 기관이 비었으면 삭제. 카드는 PATCH 응답의 `revisionId`를 실어 "그 결정"만 무른다 — 그 뒤에 다른 결정이 있으면 409). 다시 자동 처리는 되돌릴 수 없음 |
 | `citation` 인용 확인 | 인용 쌍 | `citations.status = 'pending'`(뒤에 "중요도" 선택 카드가 이어진다 — 수에는 미포함) | "이 참고문헌이 서재의 이 논문인가?" | 참고문헌 발췌 ↔ 서재 논문 · 매칭 칩 | 1 맞다 · 2 아니다(중요도 카드: 1 load(하중) · 2 nominal(명목)) | 지도의 인용 선 · 서재 내 피인용 수 | 되돌림(판정 전 상태로 — `POST /api/reconcile/undo`, `signals.prev`의 status·tier 복원) — 신설 |
@@ -86,6 +86,7 @@
 - 인용 "중요도" 선택 카드의 수 표시 — 지금 0건이라 보류.
 - 빈 흐름의 "마지막으로 판단한 날" — 흐름마다 판정 시각의 원천이 달라(인용 decided_at · 출처 지정 소식 · 저자 원장 …) 한 줄을 위해 여섯 질의를 더 해야 한다. 쓰다가 필요해지면.
 - 저자 모호 카드에 후보 S2 프로필 목록 — 검증기가 후보를 원장에 남기지 않는다(ambiguous 경로). 남기게 하면 "고르기"가 된다.
+- `getJourneyStage`가 처리 중(processing ∧ pdf 없음)도 repair로 센다 — H6(기계가 끝내지 못한 것만)과 어긋남. 지금은 카드가 행동 없이 "처리 중 — 끝나면 사라진다"고 적고 수에는 든다.
 - 옛 경로 redirect 세 페이지(`/reconcile`·`/venues/confirm`·`/concepts/proposals`)의 삭제 시점 — 옛 북마크용이라 지금은 남긴다(지울 때 `/concepts/proposals`의 개념 slug 예약어 `proposals`도 함께 정리 — `src/notes/reserved-concept-slugs.ts`).
 
 [^superhuman]: Superhuman, Split Inbox. https://blog.superhuman.com/how-to-split-your-inbox-in-superhuman/

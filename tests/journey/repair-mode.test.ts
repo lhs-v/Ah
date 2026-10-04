@@ -14,4 +14,7 @@ describe("repairMode", () => {
     expect(repairMode({ status: "needs_review", hasPdf: true })).toBe("resolve_meta");
     expect(repairMode({ status: "needs_review", hasPdf: false })).toBe("upload_only");
   });
+  it("처리 중(본문 없이 기계가 돌리는 중 — 다시 시도 직후 등)은 행동 없는 processing", () => {
+    expect(repairMode({ status: "processing", hasPdf: false })).toBe("processing");
+  });
 });

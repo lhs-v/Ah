@@ -5,7 +5,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { STREAM_META, inboxHref, type StreamKey } from "@/inbox/streams";
 import { withFrom } from "@/app/nav-back";
-import { BUTTON_H, BUTTON_PAD_X, FS, FS_BADGE, GAP, RADIUS, TAG_RADIUS } from "@/app/home/home-scale";
+import { BUTTON_H, BUTTON_PAD_X, CHIP_MIN_H, FS, FS_BADGE, GAP, RADIUS, TAG_RADIUS } from "@/app/home/home-scale";
 
 /** 흐름 주소 — 받은 from이 있으면 이어 붙인다(레일 줄·h/l — 흐름을 옮겨도 Esc의 복귀처를 잃지 않는다). */
 export function streamHref(k: StreamKey, from: string | null): string {
@@ -27,6 +27,12 @@ export const cardFrame: CSSProperties = {
 export const questionStyle: CSSProperties = { margin: 0, fontSize: FS[2], fontWeight: 600, lineHeight: 1.3 };
 
 export const mutedLine: CSSProperties = { margin: 0, fontSize: FS[0], color: "var(--muted)", lineHeight: 1.5 };
+
+/** 카드 안 입력칸·select 한 벌(출처·수집 복구·소속 표기 카드가 같이 쓴다 — 셋에 복제돼 있던 것). */
+export const field: CSSProperties = {
+  height: CHIP_MIN_H, padding: `0 ${GAP.inner}px`, borderRadius: RADIUS, fontSize: FS[0], fontFamily: "inherit",
+  border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)",
+};
 
 /** 행동 버튼 — 강조(1번)는 금색 테두리·굵게. */
 export function actionButton(emphasized: boolean): CSSProperties {

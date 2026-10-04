@@ -22,18 +22,16 @@ import { reassignAlias, repromoteAliases, revertAlias, type ReassignAliasBody } 
 import { ALIAS_LAYER_LABEL } from "@/app/institutions/institution-labels";
 import { AliasReassignForm, type AliasReassignFormHandle, type AliasReassignFormStyles } from "@/app/institutions/alias-reassign-form";
 import type { AliasItem } from "@/inbox/load-alias"; // 타입만(로더는 서버 모듈)
-import { BAR_W, CHIP_MIN_H, COL_MIN_W, FS, FS_BADGE, GAP, RADIUS } from "@/app/home/home-scale";
+import { BAR_W, COL_MIN_W, FS, FS_BADGE, GAP } from "@/app/home/home-scale";
 import type { EvidenceProps, StageAction, StageResult, StreamCard, UndoResult } from "./stage-contract";
-import { actionButton, mutedLine } from "./stage-parts";
+import { actionButton, field as baseField, mutedLine } from "./stage-parts";
 
 const PICK_KEY = "pick";
 const NEW_KEY = "new";
 
 const fieldLabel = { fontSize: FS_BADGE, color: "var(--muted)" } as const;
-const field = {
-  height: CHIP_MIN_H, padding: `0 ${GAP.inner}px`, borderRadius: RADIUS, fontSize: FS[0], fontFamily: "inherit",
-  border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)", maxWidth: "100%",
-} as const;
+// 입력칸 한 벌(stage-parts field) + 좁은 화면에서 줄 폭을 넘지 않게.
+const field = { ...baseField, maxWidth: "100%" } as const;
 const FORM_STYLES: AliasReassignFormStyles = {
   // 좁은 화면(375px)에서 카드 밖으로 넘치지 않게 — 줄 폭을 따르고 최대 폭만 칸 최소 폭 상수로 묶는다.
   select: { ...field, minWidth: 0, width: "100%", maxWidth: COL_MIN_W }, name: field, parent: field, button: actionButton(false),
