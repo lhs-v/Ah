@@ -1,9 +1,10 @@
 /** venue 정본 관리(§9, 07-18) — 모든 채널(S2 publicationVenue·ai-conferences·시드·user)이 여기로 수렴.
  * 우선순위 게이트(applyVenue)가 papers.venue* 쓰기 지점: user > conferences > s2 > seed.
- * 명시 예외 하나: conferences 철회 스테일 해제(bulk 라벨 회수 — conferences.ts, 소식 방출 동반).
+ * 명시 예외 둘: conferences 철회 스테일 해제(bulk 라벨 회수 — conferences.ts, 소식 방출 동반) · 사용자 지정 해제
+ * (unassignVenueByUser — user 소스만, 인박스 출처 흐름의 되돌리기).
  * venues.slug = 약칭 소문자 정규화 — 채널 간 같은 학회가 같은 행으로 만나는 키. */
-import { and, eq, sql } from "drizzle-orm";
-import { papers, venues } from "@/db/schema";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { paperEvents, papers, venues } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { S2PublicationVenue } from "./semantic-scholar";
 import { emitPaperEvent, paperOlderThan, NEWS_MIN_PAPER_AGE_DAYS } from "@/events/paper-events";
@@ -171,4 +172,45 @@ export async function assignVenueByUser(db: Db, input: UserVenueInput): Promise<
   }
   if (!venueId) return false;
   return applyVenue(db, input.paperId, { venueId, source: "user", year: input.year ?? null, note: input.note ?? null });
+}
+
+export type UnassignVenueResult =
+  | { ok: true; removedEvent: boolean }
+  | { ok: false; status: 404 | 409; error: string; message?: string };
+
+export const VENUE_NOT_USER_ERROR = "사용자가 지정한 출처가 아닙니다 — 되돌릴 것이 없습니다";
+
+/** 사용자 지정 해제(2026-10-04 인박스 스펙 §2 venue 행 "되돌림(미연결로)") — assignVenueByUser의 되돌리기.
+ *  user 소스로 쓴 지정만 푼다: venue_id·venue_year·venue_note·venue_source를 null로(인박스 출처 흐름의 카드는 전부 미연결에서
+ *  왔다 — 그 원상). 자동 채널(s2·conferences·seed)이 쓴 출처는 409 — 사람이 되돌릴 대상이 아니다(우선순위 게이트 밖 쓰기 금지).
+ *  쓰기는 가드 UPDATE(`venue_source='user' ∧ venue_id = 읽은 값`)로 — 읽고-쓰기 사이에 다시 지정됐으면 0행 → 409.
+ *  그 지정이 남긴 venue_change 소식(applyVenue — 논문 나이 7일+일 때만 방출)도 지운다: 이 논문 · source=user · 같은 출처로 간
+ *  가장 최근 한 건(지정 시각을 따로 남기지 않으므로 "가장 최근"이 그 지정의 소식이다). 해제된 게재 확인 소식이 홈에 남지 않게. */
+export async function unassignVenueByUser(db: Db, paperId: string): Promise<UnassignVenueResult> {
+  const [paper] = await db
+    .select({ venueId: papers.venueId, venueSource: papers.venueSource })
+    .from(papers)
+    .where(eq(papers.id, paperId));
+  if (!paper) return { ok: false, status: 404, error: "not_found", message: "논문 없음" };
+  if (paper.venueSource !== "user" || paper.venueId == null) return { ok: false, status: 409, error: VENUE_NOT_USER_ERROR };
+  const venueId = paper.venueId;
+  const rows = await db
+    .update(papers)
+    .set({ venueId: null, venueYear: null, venueNote: null, venueSource: null })
+    .where(and(eq(papers.id, paperId), eq(papers.venueSource, "user"), eq(papers.venueId, venueId)))
+    .returning({ id: papers.id });
+  if (rows.length === 0) return { ok: false, status: 409, error: VENUE_NOT_USER_ERROR };
+  const [ev] = await db
+    .select({ id: paperEvents.id })
+    .from(paperEvents)
+    .where(and(
+      eq(paperEvents.paperId, paperId),
+      eq(paperEvents.kind, "venue_change"),
+      sql`${paperEvents.detail}->>'source' = 'user'`,
+      sql`${paperEvents.detail}->>'toVenueId' = ${venueId}`,
+    ))
+    .orderBy(desc(paperEvents.createdAt))
+    .limit(1);
+  if (ev) await db.delete(paperEvents).where(eq(paperEvents.id, ev.id));
+  return { ok: true, removedEvent: ev != null };
 }
