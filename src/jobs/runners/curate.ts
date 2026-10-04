@@ -1,5 +1,5 @@
 /**
- * curate 잡 러너(실행 구조 리뉴얼) — 큐레이터 한 회차 = runRound(묶음별 호출 — 회차 상한 CURATE_MAX_CALLS_PER_ROUND — 은 runCurate 소관).
+ * curate 잡 러너(실행 구조 리뉴얼) — 큐레이터 한 회차 = runRound(묶음별 호출 — 안 본 개념의 장 수는 candidates.ts freshBatchesFor — 은 runCurate 소관).
  *
  * 무엇을 옮겼나: 구 drainCurate 몸통 — runCurate 배선(embed·callLlm·shouldStop)·완료 줄·한도 시 0칸 요약
  * (called=true: 부르다 막힌 것이지 안 부른 게 아니다 — CurateRunSummary.calls 도크).
@@ -9,7 +9,7 @@
  * 이미 "언제 또 돌까"를 답한다 — 후보 0이면 회차가 호출 0으로 곧 끝난다(§3.1 일감이 호출 수를 정한다).
  */
 import { runCurate, type CurateRunSummary } from "@/curate/run";
-import { CURATE_MAX_CALLS_PER_ROUND, countFreshBacklog } from "@/curate/candidates";
+import { countFreshBacklog } from "@/curate/candidates";
 import type { EmbedFailure } from "@/curate/embed";
 import { asLimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
@@ -52,12 +52,13 @@ export const curateRunners: JobRunners = {
   async runRound(ctx) {
     const llm = trackLlm(ctx);
     const embedFailures: EmbedFailure[] = [];
-    ctx.log(`큐레이션 — 후보 수집 → 묶음별 호출(≤${CURATE_MAX_CALLS_PER_ROUND}) → 적용`);
+    ctx.log("큐레이션 — 후보 수집 → 묶음별 호출 → 적용");
     try {
       const s = await runCurate(ctx.db, {
         embed: ctx.embed,
         callLlm: (prompt) => llm.text(prompt),
         shouldStop: ctx.shouldStop,
+        log: ctx.log,
         onEmbedFailure: (f) => {
           embedFailures.push(f);
           ctx.log(`임베딩 건너뜀 — ${describeEmbedFailure(f)}`);

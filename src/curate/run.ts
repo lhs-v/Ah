@@ -6,8 +6,8 @@
  * 상한 30이 세 묶음의 경쟁이 되고, 09-20 첫 회차 실측처럼 쌍 4 + 단일 26이 자리를 다 먹으면 새 개념은
  * 한 장도 못 들어간다. 묶음을 갈라야 각자의 30이 보장된다. 순서는 pairs → fresh → single이고,
  * 앞 호출의 카드에 선 개념은 뒤 묶음에서 이미 빠져 있다(collectCandidates의 회차 내 배제).
- * fresh는 백로그가 한 장(30종)을 넘으면 **여러 장**이다(10-04 — 장 수는 candidates.ts freshBatchesFor가 백로그에서 계산,
- * 회차 호출 상한 CURATE_MAX_CALLS_PER_ROUND) — 고정 "회차당 1장"으로는 안 본 개념이 주기만으로 줄지 않았다.
+ * fresh는 백로그가 한 장(30종)을 넘으면 **여러 장**이다(10-04 — 장 수는 candidates.ts freshBatchesFor가 백로그와 개념의 나이에서
+ * 계산: 규모와 무관하게 생긴 지 4주 안에 한 바퀴, 안전판 CURATE_FRESH_MAX_BATCHES) — 고정 "회차당 1장"으로는 안 본 개념이 주기만으로 줄지 않았다.
  *
  * 왜 별도 모듈인가: 부르는 입구가 둘(데몬의 주기 틱 · 사람의 [지금 큐레이션])인데 데몬 파일
  * (scripts/note-run.ts)은 import하면 프로세스가 도는 파일이라 테스트가 못 닿는다 — run-enrich·
@@ -19,7 +19,7 @@ import type { Db } from "@/db/client";
 import { curatePairVerdicts, methodEmbeddings, methods } from "@/db/schema";
 import { embedModelName } from "@/embeddings/model";
 import { embedFailureGuard, refreshMethodEmbedding, refreshTaskAnchorDefs, type EmbedFailure } from "./embed";
-import { CURATE_BATCH_MAX, collectCandidates, countFreshBacklog, pairVerdictKey, type CurateCandidates } from "./candidates";
+import { CURATE_BATCH_MAX, CURATE_FRESH_MAX_BATCHES, collectCandidates, countFreshBacklog, pairVerdictKey, type CurateCandidates } from "./candidates";
 import { buildCuratePrompt } from "./prompt";
 import { parseCurateOutput, type CurateParse } from "./parse";
 import { applyCurateDecision } from "./apply";
@@ -29,7 +29,7 @@ export type CurateRunSummary = {
   /** 이 회차가 LLM에 보낸 후보 수(세 묶음 합계 — 쌍은 1건이 1). 0이면 called=false. */
   candidates: number;
   called: boolean;
-  /** 실제로 나간 LLM 호출 수 = **비어 있지 않은 묶음 수**(0~CURATE_MAX_CALLS_PER_ROUND — fresh는 여러 장일 수 있다).
+  /** 실제로 나간 LLM 호출 수 = **비어 있지 않은 묶음 수**(pairs·single 한 장씩 + fresh 여러 장 — ≤ CURATE_FRESH_MAX_BATCHES).
    *  둘을 함께 싣는 이유: 후보 수만으로는 "한 묶음이 30을 채웠나, 세 묶음이 10씩 나눠 가졌나"를
    *  이력에서 못 읽는데, 그 차이가 곧 다음 주에 무엇이 굶는가다.
    *
@@ -69,6 +69,8 @@ export type CurateDeps = {
   shouldStop?: () => boolean;
   /** ①에서 한 건을 건너뛸 때마다 부른다(개념·태스크 앵커 — 이름과 사유). 러너가 로그 한 줄로 남긴다. */
   onEmbedFailure?: (f: EmbedFailure) => void;
+  /** 회차 로그 한 줄(러너가 ctx.log를 넘긴다) — 지금은 fresh 장 수가 안전판에 잘렸을 때만 쓴다. */
+  log?: (line: string) => void;
 };
 
 /** 후보 묶음 전체의 id 집합 — 파서가 미지 id를 드롭하는 기준(§3.2). */
@@ -146,6 +148,9 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
   const excludeFromPairs = new Set(guard.failures.filter((f) => f.kind === "method").map((f) => f.id));
   const candidates = await collectCandidates(db, model, { excludeFromPairs });
   const n = candidates.fresh.length + candidates.single.length + candidates.pairs.length;
+  if (candidates.freshCapped) {
+    deps.log?.(`안 본 개념 묶음이 안전판 ${CURATE_FRESH_MAX_BATCHES}장에 잘렸다 — 이번 회차는 ${candidates.fresh.length}종만 싣는다(배선 점검: curated_at 도장)`);
+  }
 
   // ③ 후보 0이면 호출하지 않는다(§3.1 — 시계가 아니라 일감이 호출 수를 정한다).
   if (n === 0) {
