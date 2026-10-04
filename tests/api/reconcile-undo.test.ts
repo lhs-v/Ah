@@ -130,6 +130,17 @@ describe("재구축과의 맞물림(src/citations/build.ts)", () => {
     expect(await undoCitationDecision(db, A, B)).toBe("pending");
   });
 
+  it("approved 행: 판정 때의 대조 재료(excerpt·matchEvidence)를 재구축이 잇는다 → 되돌린 신원 카드에 발췌가 남는다", async () => {
+    const db = await corpus();
+    const ev = { surname: "Vaswani", year: 2017, titleTokensHit: 3, titleTokensTotal: 4 };
+    await db.update(citations).set({ signals: { ...sig(await read(db)), excerpt: "[2] A. Vaswani et al.", matchEvidence: ev } });
+    await decideCitation(db, A, B, true);
+    await buildCitationsForCorpus(db);
+    expect(sig(await read(db))).toMatchObject({ excerpt: expect.any(String), matchEvidence: expect.anything() });
+    await undoCitationDecision(db, A, B);
+    expect(sig(await read(db)).excerpt).toEqual(expect.any(String));
+  });
+
   it("rejected 행: 재구축이 건너뛰므로 prev가 그대로 → 되돌릴 수 있다", async () => {
     const db = await corpus();
     await decideCitation(db, A, B, false);

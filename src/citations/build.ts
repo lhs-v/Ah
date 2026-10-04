@@ -338,6 +338,10 @@ async function applyFound(
         for (const k of ["llmJudged", "llmTier", "llmConfidence", "prev"] as const) {
           if (prevSig[k] !== undefined) signals[k] = prevSig[k];
         }
+        // 대조 재료(excerpt·matchEvidence)도 남긴다 — 판정을 되돌리면 신원 카드에 다시 서는데, 그때 "(발췌 없음)"이면 근거가 사라진다.
+        // 판정 때 있던 칸만 잇는다(성격 확정으로 올라온 행에 새로 붙이지 않는다). 이번 탐지가 새 값을 냈으면 새 값, 아니면 그때의 값.
+        if (prevSig.excerpt !== undefined) signals.excerpt = f.excerpt ?? prevSig.excerpt;
+        if (prevSig.matchEvidence !== undefined) signals.matchEvidence = f.matchEvidence ?? prevSig.matchEvidence;
         await tx
           .update(citations)
           .set({ tier: userTier ?? t.tier, grade: t.grade, signals, origin: f.origin })

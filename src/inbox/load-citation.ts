@@ -72,12 +72,15 @@ export async function loadCitationDeck(db: Db): Promise<CitationItem[]> {
         .groupBy(paperAuthors.paperId)
     : [];
   const countOf = new Map(countRows.map((c) => [c.paperId, Number(c.n)]));
-  const citingIds = [...new Set(rows.map((r) => r.citingId))];
-  const mentionRows = citingIds.length
+  // 멘션은 덱의 쌍만 — 인용하는 논문 단위로 읽으면 그 논문의 다른 참고문헌 멘션까지 전부 온다(결정마다 refresh로 다시 읽는다).
+  const mentionRows = rows.length
     ? await db
         .select({ citingId: citationMentions.citingId, citedId: citationMentions.citedId, sentence: citationMentions.sentence })
         .from(citationMentions)
-        .where(inArray(citationMentions.citingId, citingIds))
+        .where(sql`(${citationMentions.citingId}, ${citationMentions.citedId}) in (${sql.join(
+          rows.map((r) => sql`(${r.citingId}::uuid, ${r.citedId}::uuid)`),
+          sql`, `,
+        )})`)
         .orderBy(asc(citationMentions.ord))
     : [];
   const mentionsOf = new Map<string, string[]>();
