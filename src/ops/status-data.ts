@@ -5,9 +5,10 @@
  *  - unrecognizedStyle은 rebuild 결과라 매 렌더 재계산이 부담 → 가장 최근 rebuild job_run.summary에서
  *    읽는다(§8 "영속 기록은 §10 job_runs" 그대로 — job_runs가 이 값의 영속 저장소).
  */
-import { and, count, desc, eq, isNotNull, or } from "drizzle-orm";
+import { and, count, desc, eq, isNotNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { citations, classifyInbox, entityRevisions, papers, jobRuns, ingestJobs } from "@/db/schema";
+import { CITATION_IMPORTANCE_OPTIONAL } from "@/citations/awaiting";
 import { loadInboxCounts, type InboxCounts } from "@/inbox/counts";
 import { buildFreshnessCards, freshnessIntervalDays, FRESHNESS_SOURCES, type FreshnessCard, type FreshnessSource } from "./schedule";
 import { recentRuns, lastFreshBySource, type JobRunRow, type RebuildRunSummary } from "./job-runs";
@@ -22,7 +23,7 @@ export type StatusQueue = {
   // 인박스 여섯 흐름의 남은 수(2026-10-04 인박스 스펙 H8) — 내비 뱃지·홈 판단 대기와 같은 loadInboxCounts 한 벌.
   // (구 citations·classify·venueCandidates·curateProposals 네 칸을 대체 — 출처 수는 이제 덱과 같은 집합이다.)
   streams: InboxCounts;
-  needsLlm: number; // signals.needsLlm && !llmJudged
+  needsLlm: number; // 규칙 미판정 인용 = 인박스 인용 흐름의 중요도 선택 카드 수(CITATION_IMPORTANCE_OPTIONAL)
   unrecognizedStyle: number; // 최근 rebuild가 보고한 형식 미인식 논문 수
   gaps: number; // Citation Gaps 수집 후보 수(G-3 F — gaps의 정면 거처=/status)
   // 노트 큐는 두 갈래다(합치지 않는다 — 소진 수단도 의미도 다르다). 이름을 A/B로 대칭시킨 이유:
@@ -150,17 +151,11 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   const [revTotal] = await db.select({ n: count() }).from(entityRevisions);
   const [inboxTotalRow] = await db.select({ n: count() }).from(classifyInbox);
 
-  // needsLlm(규칙 미판정): 인박스 인용 확인 흐름의 중요도 카드 술어(src/inbox/load-citation.ts — GET /api/reconcile도 같은 로더)와 완전 일치 — status in (auto,pending) 사전 필터 + signals 검사
-  // (llmJudged 행은 구 judge 잡(2026-09-24 은퇴)이 판정을 끝낸 이력이라 제외). status 필터 없으면 rejected 회색지대 인용
-  // (거절해도 signals.needsLlm 잔존 — decide.ts)이 과다 계상돼 "미판정"이 부풀려진다(07-19 리뷰).
-  const sigRows = await db
-    .select({ signals: citations.signals })
-    .from(citations)
-    .where(or(eq(citations.status, "auto"), eq(citations.status, "pending")));
-  const needsLlm = sigRows.filter((r) => {
-    const s = (r.signals ?? {}) as Record<string, unknown>;
-    return s.needsLlm === true && s.llmJudged !== true;
-  }).length;
+  // needsLlm(규칙 미판정): 인박스 인용 확인 흐름의 중요도 선택 카드와 **같은 상수**(src/citations/awaiting.ts
+  // CITATION_IMPORTANCE_OPTIONAL — 카드 로더 src/inbox/load-citation.ts) — 그래서 이 수 = 그 흐름의 선택 카드 수다.
+  // (pending ∧ needsLlm은 신원 카드라 여기 세지 않는다. llmJudged 행·거절 행이 빠지는 이유는 그 상수의 주석.)
+  const [needsLlmRow] = await db.select({ n: count() }).from(citations).where(CITATION_IMPORTANCE_OPTIONAL);
+  const needsLlm = Number(needsLlmRow?.n ?? 0);
 
   // unrecognizedStyle: 최근 rebuild job_run.summary.unrecognizedStyle 배열 길이(없으면 0).
   const [lastRebuild] = await db

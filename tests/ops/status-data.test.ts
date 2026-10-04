@@ -5,6 +5,7 @@ import { createTestDb, seedMinimalNote } from "../helpers/db";
 import { loadStatusData } from "@/ops/status-data";
 import { isVenueCandidate } from "@/ops/venue-confirm";
 import { loadInboxCounts } from "@/inbox/counts";
+import { loadCitationDeck } from "@/inbox/load-citation";
 import {
   jobRuns, papers, citations, classifyInbox, ingestJobs, paperReferences, paperNotes,
   methods, methodRevisions, tasks, paperMethods, paperTasks, entityRevisions, authors, paperAuthors,
@@ -128,6 +129,25 @@ describe("loadStatusData 대기열 카운트", () => {
     ]);
     const data = await loadStatusData(db);
     expect(data.queue.needsLlm).toBe(0); // status 필터로 제외
+  });
+
+  it("'규칙 미판정 인용' 수 = 인박스 인용 흐름의 중요도 선택 카드 수(같은 상수 — pending ∧ needsLlm은 신원 카드라 세지 않는다)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      { id: A, title: "A", status: "ready" }, { id: B, title: "B", status: "ready" },
+      { id: C, title: "C", status: "ready" }, { id: D, title: "D", status: "ready" },
+    ]);
+    await db.insert(citations).values([
+      { citingId: B, citedId: A, status: "pending", origin: "local", signals: { needsLlm: true } }, // 신원 카드(대기) — 미판정 수 밖
+      { citingId: C, citedId: A, status: "auto", origin: "local", signals: { needsLlm: true } },    // 선택 카드
+      { citingId: D, citedId: A, status: "auto", origin: "local", signals: { needsLlm: true } },    // 선택 카드
+      { citingId: D, citedId: B, status: "approved", origin: "local", signals: { needsLlm: true } }, // 판정됨 — 둘 다 밖
+    ]);
+    const optional = (await loadCitationDeck(db)).filter((it) => it.kind === "importance").length;
+    const data = await loadStatusData(db);
+    expect(optional).toBe(2);
+    expect(data.queue.needsLlm).toBe(optional);
+    expect(data.queue.streams.citation).toBe(1);
   });
 
   it("unrecognizedStyle은 최근 rebuild job_run.summary에서 읽는다", async () => {

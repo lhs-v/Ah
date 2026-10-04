@@ -280,6 +280,36 @@ describe("buildCitationsForCorpus — 탐지→기록→마커→티어 (§2.1~2
     // removedStale 집계: A→B, C→B 두 건
     expect(report.removedStale).toBe(2);
   });
+
+  it("스테일 정리 경합 가드: 스냅숏 뒤(쓰기 트랜잭션 전) 사용자가 승인한 스테일 행은 멘션과 함께 남는다(최종 리뷰 S9)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      { id: A, title: "New LLM", publicationDate: "2020-06", status: "ready", fullText: "no references here at all" },
+      { id: B, title: "Attention Is All You Need", publicationDate: "2017-06", arxivId: "1706.03762", status: "ready" },
+    ]);
+    // 지난 재구축이 남긴 pending 쌍 — 이번 탐지에는 없으므로 스냅숏 기준 스테일 후보다.
+    await db.insert(citations).values({ citingId: A, citedId: B, tier: "nominal", grade: 0, signals: {}, origin: "local", status: "pending" });
+    await db.insert(citationMentions).values({ citingId: A, citedId: B, ord: 0, sentence: "kept", section: "other" });
+    const pair = and(eq(citations.citingId, A), eq(citations.citedId, B));
+    // 경합 재현: 빌더가 스냅숏을 읽은 뒤 쓰기 트랜잭션을 열기 직전에 사용자가 그 쌍을 승인한다(인박스 맞다).
+    const raced = new Proxy(db, {
+      get(t, p) {
+        if (p === "transaction") {
+          return async (...args: Parameters<typeof db.transaction>) => {
+            await t.update(citations).set({ status: "approved", decidedAt: new Date() }).where(pair);
+            return t.transaction(...args);
+          };
+        }
+        const v = Reflect.get(t, p);
+        return typeof v === "function" ? v.bind(t) : v;
+      },
+    });
+    const report = await buildCitationsForCorpus(raced);
+    const [row] = await db.select().from(citations).where(pair);
+    expect(row?.status).toBe("approved");
+    expect(await db.select().from(citationMentions).where(and(eq(citationMentions.citingId, A), eq(citationMentions.citedId, B)))).toHaveLength(1);
+    expect(report.removedStale).toBe(0);
+  });
 });
 
 // ── C1 회귀: build가 구 judge 확정(2026-09-24 은퇴 — 이력 50행)을 되돌리면 안 됨 ─────────────────

@@ -1,17 +1,19 @@
 /**
- * 인용 확인 흐름의 카드 데이터(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §2 citation 행) — 인박스 로더와 GET /api/reconcile이
- * 같이 쓴다(조회 한 벌 — 구 라우트 GET 본문을 옮겼다).
+ * 인용 확인 흐름의 카드 데이터(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §2 citation 행) — 인박스 로더(구 GET /api/reconcile
+ * 본문을 옮겼다 — 그 GET은 소비처가 없어 지웠다).
  *
- * 두 질문, 한 덱(신원 먼저 · 중요도 뒤):
- *   identity    status='pending' — 3층 퍼지·짧은 제목 probable 매칭. "이 참고문헌이 서재의 이 논문인가?" — 대기 수(citation)에 든다.
- *   importance  status='auto' ∧ signals.needsLlm ∧ 구 judge 판정 없음 — 연결은 확실하나 규칙이 성격을 못 정한 쌍(2026-09-24 judge
- *               은퇴 뒤의 공급원, 술어는 src/ops/status-data.ts needsLlm 셈과 한 벌). "하중인가 명목인가?" — 선택(대기 수 밖).
+ * 두 질문, 한 덱(신원 먼저 · 중요도 뒤). 술어는 src/citations/awaiting.ts 한 벌:
+ *   identity    CITATION_AWAITING_USER(status='pending') — 3층 퍼지·짧은 제목 probable 매칭. "이 참고문헌이 서재의 이 논문인가?" —
+ *               대기 수(counts.ts citation)와 같은 상수.
+ *   importance  CITATION_IMPORTANCE_OPTIONAL(auto ∧ needsLlm ∧ 구 judge 판정 없음) — 연결은 확실하나 규칙이 성격을 못 정한 쌍.
+ *               "하중인가 명목인가?" — 선택(대기 수 밖). /status "규칙 미판정 인용" 수(status-data needsLlm)와 같은 상수.
  * 순서: 질문별로 묶고, 그 안은 인용하는 논문 제목 → 인용된 논문 제목(같은 논문의 참고문헌이 이어 나온다 — 맥락 전환을 줄인다).
  * 피인용 서지(1저자·저자 수·연도·arXiv)를 동봉한다(07-18 대조 UI — 발췌와 나란히). 중요도 판단 재료로 본문 멘션 문장 최대 3.
  */
 import { and, asc, count, eq, inArray, or, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { authors, citationMentions, citations, paperAuthors, papers } from "@/db/schema";
+import { CITATION_AWAITING_USER, CITATION_IMPORTANCE_OPTIONAL } from "@/citations/awaiting";
 import { yearStr } from "@/lib/year";
 import { cmpStr } from "@/lib/cmp";
 
@@ -41,12 +43,7 @@ export async function loadCitationDeck(db: Db): Promise<CitationItem[]> {
   const rows = await db
     .select()
     .from(citations)
-    .where(
-      or(
-        eq(citations.status, "pending"),
-        and(eq(citations.status, "auto"), sql`(${citations.signals} -> 'needsLlm') = 'true'::jsonb`, sql`(${citations.signals} -> 'llmJudged') is distinct from 'true'::jsonb`),
-      ),
-    );
+    .where(or(CITATION_AWAITING_USER, CITATION_IMPORTANCE_OPTIONAL));
   const ids = [...new Set(rows.flatMap((r) => [r.citingId, r.citedId]))];
   const metaRows = ids.length
     ? await db

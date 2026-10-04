@@ -429,10 +429,13 @@ async function applyFound(
       if (status === "auto") report.auto++; else report.pending++;
     }
     // 스테일 정리: 재발견되지 않은 auto/pending 행과 그 멘션을 제거해 재구축을 완결한다(§2.8·S-3).
+    // 스테일 목록은 스냅숏(existing)에서 골랐다 — 그 뒤 사용자가 승인·거절한 행은 upsert와 같은 notUserDecided 가드로 지우지
+    // 않는다(최종 리뷰 S9). 행이 실제로 지워졌을 때만 멘션을 지우고 센다(남은 판정 행의 증거 문장을 보존).
     for (const s of stale) {
-      const w = and(eq(citations.citingId, s.citingId), eq(citations.citedId, s.citedId));
+      const w = and(eq(citations.citingId, s.citingId), eq(citations.citedId, s.citedId), notUserDecided);
+      const gone = await tx.delete(citations).where(w).returning({ citingId: citations.citingId });
+      if (gone.length === 0) continue;
       await tx.delete(citationMentions).where(and(eq(citationMentions.citingId, s.citingId), eq(citationMentions.citedId, s.citedId)));
-      await tx.delete(citations).where(w);
       report.removedStale++;
     }
   });

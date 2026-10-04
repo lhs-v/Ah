@@ -1,5 +1,5 @@
 /**
- * 인용 확인 흐름 로더(src/inbox/load-citation.ts) — 인박스와 GET /api/reconcile이 같이 쓰는 조회 한 벌.
+ * 인용 확인 흐름 로더(src/inbox/load-citation.ts) — 술어는 src/citations/awaiting.ts 한 벌(수·/status 미판정 수와 같은 상수).
  *   ① 신원(pending) 먼저, 뒤에 중요도(auto ∧ needsLlm ∧ 구 judge 판정 없음) ② 그 밖(판정됨·규칙 확정 auto·judge 이력)은 빠진다
  *   ③ 질문 안 순서 = 인용하는 논문 제목 → 인용된 논문 제목 ④ 피인용 서지(1저자·저자 수·연도·arXiv)·멘션(최대 3) 동봉
  */

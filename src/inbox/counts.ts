@@ -10,7 +10,8 @@
  *   alias    institution_aliases: institution_id IS NULL ∧ source = 'pending' ∧ verify_attempts ≥ INSTITUTION_VERIFY_MAX_ATTEMPTS
  *            (자동 처리가 포기한 것만 — 아직 시도 중인 pending은 기계 몫이고 "기관 아님" 판정은 끝난 일이다, H6) —
  *            verify/institution/select ALIAS_AWAITING_USER 한 벌(카드 로더 load-alias.ts와 같은 상수)
- *   citation citations.status = 'pending'("중요도" 선택 카드는 세지 않는다)
+ *   citation citations.status = 'pending'("중요도" 선택 카드는 세지 않는다) — citations/awaiting CITATION_AWAITING_USER 한 벌
+ *            (카드 로더 load-citation.ts와 같은 상수)
  *   venue    loadVenueGap(db).unlinked — 출처 확정 덱과 **같은 함수**(mapStatus=active 포함). arXiv 전용은 세지 않는다(H6)
  *   concept  listProposals 길이 — 개념 제안 화면과 같은 셈(묵은 제안 여과까지)
  *
@@ -18,9 +19,10 @@
  * layout이 매 요청 부르므로 요청당 1회로 묶는다(React cache — 감사 G-3 규율).
  */
 import { cache } from "react";
-import { count, eq } from "drizzle-orm";
+import { count } from "drizzle-orm";
 import { AMBIGUOUS_AWAITING_USER } from "@/verify/author/identity-guards";
 import { ALIAS_AWAITING_USER } from "@/verify/institution/select";
+import { CITATION_AWAITING_USER } from "@/citations/awaiting";
 import type { Db } from "@/db/client";
 import { authors, citations, institutionAliases } from "@/db/schema";
 import { loadJourneyQueue } from "@/journey/queue";
@@ -35,7 +37,7 @@ export const loadInboxCounts = cache(async function loadInboxCounts(db: Db): Pro
     loadJourneyQueue(db),
     db.select({ n: count() }).from(authors).where(AMBIGUOUS_AWAITING_USER),
     db.select({ n: count() }).from(institutionAliases).where(ALIAS_AWAITING_USER),
-    db.select({ n: count() }).from(citations).where(eq(citations.status, "pending")),
+    db.select({ n: count() }).from(citations).where(CITATION_AWAITING_USER),
     loadVenueGap(db),
     // 동적 import — curate/proposals는 적용 경로(mergeMethod·앵커 이동)까지 싣는다. layout이 매 요청 이 함수를 부르므로
     // 그 그래프를 모든 페이지 모듈 그래프에 얹지 않는다(status-data loadStatusData의 jobs/view 동적 import와 같은 이유).

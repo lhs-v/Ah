@@ -101,7 +101,8 @@ export default async function StatusPage() {
   // 됐다. hint의 잡 이름은 JOB_META 라벨을 그대로 끌어 쓴다(두 화면이 같은 잡을 다른 이름으로 부르지 않게).
   // 인박스 여섯 흐름(2026-10-04 인박스 스펙 H8): 수는 nav 뱃지·홈 판단 대기와 같은 loadInboxCounts, 순서는 STREAM_KEYS,
   //   이름은 STREAM_META.label, 목적지는 그 흐름의 인박스(inboxHref). 0건 흐름도 카드가 선다(인박스 레일과 같은 규칙 — H3).
-  // needsLlm(규칙 미판정)은 status=auto라 인용 확인 흐름 수 밖이지만 그 흐름 뒤의 "중요도" 선택 카드가 골라 보여준다(스펙 §2 citation).
+  // needsLlm(규칙 미판정)은 status=auto라 인용 확인 흐름 수 밖이지만 그 흐름 뒤의 "중요도" 선택 카드가 골라 보여준다(스펙 §2 citation)
+  //   — 이 수 = 그 선택 카드 수(같은 상수 src/citations/awaiting.ts CITATION_IMPORTANCE_OPTIONAL).
   // 형식 미인식은 전용 목록 화면이 아직 없어 지표로 둔다(07-19 리뷰).
   const jobName = (id: keyof typeof JOB_META) => `잡 관리의 '${JOB_META[id].label}'`;
   const streamItems: QueueItem[] = STREAM_KEYS.map((k) => ({

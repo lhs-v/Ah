@@ -19,7 +19,7 @@ describe("apiCall GET", () => {
     vi.stubGlobal("fetch", respond(404, { error: "not_found", message: "논문 없음" })); // lineage 404 본문(오류 계약 감사 B6)
     expect(await apiCall("/api/papers/x/lineage", "GET")).toMatchObject({ ok: false, error: "논문 없음", status: 404 }); // 코드가 아니라 화면 문구(api-error-text)
     vi.stubGlobal("fetch", respond(500, {}));
-    expect(await apiCall("/api/reconcile", "GET")).toMatchObject({ ok: false, error: "요청 실패 (HTTP 500)", status: 500 });
+    expect(await apiCall("/api/papers/x/lineage", "GET")).toMatchObject({ ok: false, error: "요청 실패 (HTTP 500)", status: 500 });
   });
 
   it("200은 ok:true + 본문, 요청에 body를 싣지 않는다", async () => {
@@ -40,7 +40,7 @@ describe("오류를 빈 화면으로 삼키지 않는다(소스 트립와이어)
 
   it("상태 확인 없는 `.then((r) => r.json())`이 없다", () => {
     const bad = [...SITES, "src/app/graph/graph3-client.tsx"].filter((f) =>
-      /fetch\("\/api\/(?:reconcile|graph\/stats)"\)\.then\(\(r\) => r\.json\(\)\)|\/lineage`\)\s*\.then\(\(r\) => r\.json\(\)\)/.test(read(f)));
+      /fetch\("\/api\/graph\/stats"\)\.then\(\(r\) => r\.json\(\)\)|\/lineage`\)\s*\.then\(\(r\) => r\.json\(\)\)/.test(read(f)));
     expect(bad).toEqual([]);
   });
 

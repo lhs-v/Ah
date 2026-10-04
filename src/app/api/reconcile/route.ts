@@ -1,20 +1,12 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db/client";
-import { loadCitationDeck } from "@/inbox/load-citation";
 import { parseReconcileDecision } from "./validate";
 import { decideCitation } from "./decide";
 
 export const dynamic = "force-dynamic";
 
-/** 인용 확인 목록 — 인박스 인용 흐름과 같은 조회 한 벌(src/inbox/load-citation.ts: 신원 pending 먼저, 뒤에 중요도 선택 카드). */
-export async function GET() {
-  try {
-    return NextResponse.json(await loadCitationDeck(db));
-  } catch (e) {
-    return NextResponse.json({ error: String(e instanceof Error ? e.message : e).slice(0, 500) }, { status: 500 });
-  }
-}
-
+// 인용 판정(인박스 인용 흐름 카드가 부른다). 목록 GET은 지웠다(2026-10-04 최종 리뷰 S8 — 제품 소비처 0, 목록은 인박스 서버 로더
+// src/inbox/load-citation.ts가 직접 읽는다). 되돌리기는 ./undo.
 export async function POST(req: Request) {
   const parsed = parseReconcileDecision(await req.json().catch(() => null));
   if (!parsed) return NextResponse.json({ error: "citingId·citedId + (approve | tier) 필요" }, { status: 400 });
