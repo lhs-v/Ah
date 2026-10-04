@@ -48,8 +48,11 @@ export type CardDraft<K extends KindId = KindId> = {
   paperIds: string[];          // 거리 계산용 연결 논문
   actor: "llm" | "user" | "system"; // filters가 user를 뺀다
   subjectAlive: boolean;       // 목적지가 살아 있나(폐기·흡수면 false)
+  /** 낮춤 배수 0~1(없으면 1) — 소식이긴 하나 첫 장을 차지하면 안 되는 카드(표기만 다른 병합 등). 기본 점수에 곱한다. */
+  demote?: number;
 };
-export type CardFactors = { kind: number; magnitude: number; rarity: number; distance: number; verify: number };
+/** demote는 수집기가 낮춘 카드에만 있다(10-04 — jsonb라 옛 행엔 키가 없다. 읽는 쪽은 없으면 1). */
+export type CardFactors = { kind: number; magnitude: number; rarity: number; distance: number; verify: number; demote?: number };
 export type ScoredDraft = CardDraft & { family: Family; factors: CardFactors; baseScore: number };
 
 /** 저장 행. */

@@ -139,6 +139,13 @@ describe("요인 내역 — 스펙 §7 '종류 0.9 × 크기 1.3 × … = 기본
       live: "× 신선도 0.5 × 본 횟수 1.0 × 내 조절 1.0 × 안 가본 곳 1.0 = 0.42",
     });
   });
+  it("factorLine — 낮춤(factors.demote)은 1이 아닐 때만 확인 뒤에 한 항(옛 행·1.0이면 다섯 그대로)", () => {
+    const base = { kind: 1, magnitude: 1, rarity: 1, distance: 1, verify: 1 };
+    expect(factorLine(row(view({}), { factors: { ...base, demote: 0.6 }, baseScore: 0.6 })).base)
+      .toBe("종류 1.0 × 크기 1.0 × 드묾 1.0 × 거리 1.0 × 확인 1.0 × 낮춤 0.6 = 기본 0.60");
+    expect(factorLine(row(view({}), { factors: { ...base, demote: 1 }, baseScore: 1 })).base)
+      .toBe("종류 1.0 × 크기 1.0 × 드묾 1.0 × 거리 1.0 × 확인 1.0 = 기본 1.00");
+  });
   it("fmtFactor — 소수 둘째 자리, 끝 0 하나만 뗀다(1.0 · 0.5 · 1.15 · 0.25 — 자릿수가 들쭉날쭉하지 않게)", () => {
     expect([1, 0.5, 1.15, 0.25, 0.7071, 1.3].map(fmtFactor)).toEqual(["1.0", "0.5", "1.15", "0.25", "0.71", "1.3"]);
   });

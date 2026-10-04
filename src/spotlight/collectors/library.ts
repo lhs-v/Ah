@@ -36,6 +36,9 @@ export const CONCEPT_NEW_LATE_MS = DAY_MS;
 export const DEFINITION_CHANGE_MIN_RATIO = 0.3;
 /** 개념 병합·개명의 확인 가치 — 원장에 유사도·확신이 없어 중립(머리주석). */
 export const CONCEPT_VERIFY = 1.0;
+/** 표기만 다른 병합(isCosmeticRename)의 낮춤 배수 — 표기 정리는 개명(기본값 0.7)보다 아래에 둔다(1.0 × 0.6). 새 개념이
+ *  합쳐진 병합이 첫 장이어야 한다. */
+export const COSMETIC_MERGE_DEMOTE = 0.6;
 
 const UNKNOWN = "(알 수 없음)"; // curate/history.ts 라벨 폴백과 같은 말
 
@@ -146,7 +149,7 @@ export function institutionVerify(evidence: unknown): number {
  * 표기만 바뀐 개명인가 — 두 이름에서 글자·숫자(\p{L}\p{M}\p{N})만 남기고 소문자로 접은 값이 같으면 true.
  * 왜: 실 서재의 개명 대부분이 "Self Attention → Self-Attention", "Flash Attention → FlashAttention", "ElMo → ELMo",
  * "… Trpo → … (TRPO)"처럼 띄어쓰기·하이픈·대소문자·괄호만 바뀐 것이었다 — 찾던 이름이 달라진 것이 아니라서 소식이
- * 못 된다. 병합에는 쓰지 않는다(다른 개념이 흡수됐다는 사실 자체가 소식). 접힌 값이 비면(기호뿐·빈 이름) 같다고 말할
+ * 못 된다. 병합은 이것으로 거르지 않는다(다른 개념이 흡수됐다는 사실 자체가 소식) — 낮추기만 한다(COSMETIC_MERGE_DEMOTE). 접힌 값이 비면(기호뿐·빈 이름) 같다고 말할
  * 근거가 없어 false — 비교는 두 이름이 모두 글자를 가질 때만 한다.
  */
 export function isCosmeticRename(from: string, to: string): boolean {
@@ -210,15 +213,15 @@ const conceptLedger: Collector = {
       if (r.action === "merge") {
         const moved = (r.evidence as { paperIds?: unknown } | null)?.paperIds;
         const papersMoved = Array.isArray(moved) ? moved.length : 0; // 크기 = 이관된 논문 수(스펙 §3)
+        const fromName = str(before.fromName) ?? byId.get(r.methodId)?.name ?? null;
+        // 대상 이름은 **현재** 이름 — 병합 뒤 흡수처가 개명되면 이력의 after.toName은 옛 이름이다. 이력은 폴백.
+        const toName = subject?.name ?? str(after.toName) ?? null;
         out.push({
           ...common, key: `concept_merge:${subjectId}:${r.id}`, kind: "concept_merge",
-          payload: {
-            fromName: str(before.fromName) ?? byId.get(r.methodId)?.name ?? UNKNOWN,
-            // 대상 이름은 **현재** 이름 — 병합 뒤 흡수처가 개명되면 이력의 after.toName은 옛 이름이다. 이력은 폴백.
-            toName: subject?.name ?? str(after.toName) ?? UNKNOWN,
-            papers: papersMoved,
-          },
+          payload: { fromName: fromName ?? UNKNOWN, toName: toName ?? UNKNOWN, papers: papersMoved },
           magnitudeRaw: papersMoved,
+          // 표기만 다른 병합은 거르지 않고(흡수 사실 자체가 소식) 낮춘다 — 이름을 모르면 가를 근거가 없어 그대로.
+          ...(fromName != null && toName != null && isCosmeticRename(fromName, toName) ? { demote: COSMETIC_MERGE_DEMOTE } : {}),
         });
       } else {
         const fromName = str(before.name);

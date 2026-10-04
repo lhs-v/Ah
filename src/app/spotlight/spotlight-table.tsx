@@ -41,7 +41,7 @@ export type HiddenRow = { id: string; kindLabel: string; glyph: string; subject:
 export type RecordCounts = { seen: number; clicked: number; visited: number };
 
 /** 기본 점수 요인(잡이 계산 — 스펙 §3 "요인" 첫 표)과 요청 시 요인(둘째 표) — 낱말은 스펙 §7 요인 내역 예 그대로. */
-const BASE_FACTORS: readonly (readonly [keyof CardFactors, string])[] = [
+const BASE_FACTORS: readonly (readonly [Exclude<keyof CardFactors, "demote">, string])[] = [
   ["kind", "종류"], ["magnitude", "크기"], ["rarity", "드묾"], ["distance", "거리"], ["verify", "확인"],
 ];
 const LIVE_FACTORS: readonly (readonly [keyof LiveFactors, string])[] = [
@@ -65,8 +65,11 @@ type Terms = { base: Term[]; baseScore: number; live: Term[]; score: number };
 /** 곱셈식의 항. kind(종류 기본값)는 곱하는 배수가 아니라 출발값이라 "영향 없음"으로 흐리게 하지 않는다. */
 function factorTerms(r: Pick<SpotlightRow, "factors" | "baseScore" | "live" | "score">): Terms {
   const term = (label: string, value: number, multiplier: boolean): Term => ({ label, value, neutral: multiplier && fmtFactor(value) === "1.0" });
+  // 낮춤(demote)은 수집기가 낮춘 카드에만 있다(옛 행·보통 카드엔 키가 없다) — 1이 아닐 때만 확인 뒤에 한 항으로 붙인다.
+  const demote = r.factors.demote;
+  const demoteTerm = demote != null && fmtFactor(demote) !== "1.0" ? [term("낮춤", demote, true)] : [];
   return {
-    base: BASE_FACTORS.map(([k, label]) => term(label, r.factors[k], k !== "kind")),
+    base: [...BASE_FACTORS.map(([k, label]) => term(label, r.factors[k], k !== "kind")), ...demoteTerm],
     baseScore: r.baseScore,
     live: LIVE_FACTORS.map(([k, label]) => term(label, r.live[k], true)),
     score: r.score,

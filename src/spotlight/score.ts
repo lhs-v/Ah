@@ -94,6 +94,8 @@ function median(xs: number[]): number {
  * 중앙값은 유한한 원값만으로 잰다 — NaN이 정렬 비교를 흐리면 입력 순서마다 다른 중앙값이 나온다. 원값이 유한하지 않은
  * 초안의 크기는 1.0(점수를 지어내지 않는다). 드묾은 원값과 무관하게 그 종류의 장수 전부를 센다.
  * 입력 순서를 지키고, 초안의 칸을 전부 보존한 새 객체를 낸다.
+ * 수집기가 낮춘 초안(draft.demote — 0~1, 유한하지 않으면 1)은 그 배수를 기본 점수에 곱하고 factors.demote로 남긴다(10-04).
+ * 낮추지 않은 초안의 factors에는 키를 두지 않는다 — 저장 행 모양이 그대로이고, 읽는 쪽은 없으면 1이다.
  */
 export function scoreDrafts(
   drafts: CardDraft[],
@@ -118,8 +120,9 @@ export function scoreDrafts(
       rarity: rarityFactor(n),
       distance: distanceFactor(sig(d)),
       verify: clamp(Number.isFinite(d.verify) ? d.verify : 1, 1, VERIFY_MAX),
+      ...(d.demote !== undefined ? { demote: clamp(Number.isFinite(d.demote) ? d.demote : 1, 0, 1) } : {}),
     };
-    const baseScore = factors.kind * factors.magnitude * factors.rarity * factors.distance * factors.verify;
+    const baseScore = factors.kind * factors.magnitude * factors.rarity * factors.distance * factors.verify * (factors.demote ?? 1);
     return { ...d, family: KIND_META[d.kind].family, factors, baseScore };
   });
 }

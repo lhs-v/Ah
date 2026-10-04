@@ -14,7 +14,7 @@ import {
 import { loadPaperAnchors } from "@/anchors/load";
 import { DAY_MS, anchorKeyOf, buildCollectCtx, localDayKey, lookbackStart } from "@/spotlight/collectors/ctx";
 import {
-  LIBRARY_COLLECTORS, authorCorrectionVerify, authorOverlap, changedRatio, institutionVerify, isCosmeticRename,
+  COSMETIC_MERGE_DEMOTE, LIBRARY_COLLECTORS, authorCorrectionVerify, authorOverlap, changedRatio, institutionVerify, isCosmeticRename,
 } from "@/spotlight/collectors/library";
 import { filterDrafts } from "@/spotlight/filters";
 import { KIND_IDS, KIND_META, type KindId } from "@/spotlight/kinds";
@@ -252,6 +252,23 @@ describe("concept_merge · concept_rename — method_revisions(applied ∧ 되�
     });
     const [d] = only(await collect(db2), "concept_merge");
     expect(d.payload).toMatchObject({ fromName: "Trpo", toName: "Trust Region Policy Optimization (TRPO)" });
+  });
+
+  it("표기만 다른 병합은 거르지 않고 낮춘다(demote = COSMETIC_MERGE_DEMOTE) — 다른 개념이 합쳐진 병합에는 붙지 않는다", async () => {
+    const db = await createTestDb();
+    const { to, rev } = await mergeFixture(db); // From X → To Y — 이름이 다르다
+    const cosmetic = await method(db, "self-attention", { name: "Self-Attention" });
+    const gone = await method(db, "self-attn-dup", { status: "merged", name: "Self Attention" });
+    const [crev] = await db.insert(methodRevisions).values({
+      methodId: gone.id, action: "merge", status: "applied", actor: "llm",
+      before: { fromName: "Self Attention" }, after: { to: cosmetic.id, toName: "Self-Attention" }, evidence: { paperIds: [] }, createdAt: ago(1),
+    }).returning();
+    const ds = only(await collect(db), "concept_merge");
+    expect(ds.find((d) => d.key === `concept_merge:${cosmetic.id}:${crev.id}`)).toMatchObject({
+      payload: { fromName: "Self Attention", toName: "Self-Attention" }, demote: COSMETIC_MERGE_DEMOTE,
+    });
+    expect(ds.find((d) => d.key === `concept_merge:${to.id}:${rev.id}`)).not.toHaveProperty("demote");
+    expect(COSMETIC_MERGE_DEMOTE).toBe(0.6);
   });
 
   it("개명 카드의 대상 이름도 현재 이름 · 표기만 바뀐 개명(띄어쓰기·하이픈·대소문자·괄호)은 나오지 않는다", async () => {

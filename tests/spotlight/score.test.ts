@@ -132,6 +132,20 @@ describe("기본 점수 요인", () => {
     expect(out[3]).toMatchObject({ family: "discovery", magnitudeRaw: 25, actor: "llm", href: "/papers/g" });
   });
 
+  it("scoreDrafts — 낮춤(demote): 기본 점수에 곱하고 factors.demote로 남긴다 · 없으면 1(키 없음) · 0~1 clamp", () => {
+    const out = scoreDrafts([
+      draft("d", "concept_merge", 1, { demote: 0.6 }), draft("n", "gap", 1),
+      draft("hi", "venue_rank", 1, { demote: 1.5 }), draft("bad", "highlight", 1, { demote: Number.NaN }),
+    ], () => NO_SIG);
+    expect(out[0].factors).toEqual({ kind: 1.0, magnitude: 1, rarity: 1, distance: 1, verify: 1, demote: 0.6 });
+    expect(out[0].baseScore).toBeCloseTo(1.0 * 0.6, 10);
+    expect(out[1].factors).not.toHaveProperty("demote"); // 옛 행과 같은 모양 — 읽는 쪽은 없으면 1
+    expect(out[1].factors.demote ?? 1).toBe(1);
+    expect(out[1].baseScore).toBeCloseTo(KIND_META.gap.base, 10);
+    expect([out[2].factors.demote, out[3].factors.demote]).toEqual([1, 1]);
+    expect(out[2].baseScore).toBeCloseTo(KIND_META.venue_rank.base, 10);
+  });
+
   it("scoreDrafts — 짝수 장의 중앙값은 가운데 둘의 평균", () => {
     const out = scoreDrafts([draft("x", "citation_surge", 1), draft("y", "citation_surge", 3)], () => NO_SIG);
     expect(out[0].factors.magnitude).toBeCloseTo(0.70752, 4); // 중앙값 2: 1 + 0.5·log₂(2/3)
