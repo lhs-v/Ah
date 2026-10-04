@@ -34,7 +34,6 @@ describe("렌즈 탭 6칸", () => {
 
 describe("운영 덱 되돌아가기 기본 목적지 = /status(A93)", () => {
   it.each([
-    ["venues/confirm/page.tsx", 'backTarget(new URLSearchParams(window.location.search).get("from"), "/status")'],
     ["inbox/journey-queue-client.tsx", 'backTarget(from, "/status")'],
     ["gaps/page.tsx", 'backTarget(from, "/status")'],
   ])("%s", (file, needle) => {

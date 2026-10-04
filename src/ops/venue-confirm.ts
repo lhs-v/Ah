@@ -6,6 +6,8 @@
  *
  * 파편화 없음: 지도(query2)는 papers.venueId를 매 렌더 직독 → 확정 즉시 자동 반영. 이 모듈은 후보를
  *  뽑고 자동 매칭을 제안할 뿐, 파생 사본을 만들지 않는다. 순수부(제안 매칭)는 테스트 가능.
+ * 2026-10-04 인박스: 덱 화면(/venues/confirm)과 그 GET API는 인박스 출처 확정 흐름(src/inbox/load-venue.ts — 이 로더를 그대로
+ *  쓴다)으로 옮겨 지웠다. 소비처 = 인박스 로더 · 인박스 수(loadVenueGap).
  */
 import { cmpStr } from "@/lib/cmp";
 import { and, eq, isNull } from "drizzle-orm";
