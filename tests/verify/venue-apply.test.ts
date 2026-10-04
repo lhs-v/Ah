@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { paperEvents, papers, venues } from "@/db/schema";
-import { applyVenueVerdict, noteVenueAttempt } from "@/verify/venue/apply";
+import { applyVenueVerdict, noteVenueAttempt, nonVenueReason } from "@/verify/venue/apply";
 import type { VenueTarget } from "@/verify/venue/select";
 import type { VenueVerdict } from "@/verify/venue/parse";
 import { seedVenuePaper, seedVenueRow } from "./venue-fixture";
@@ -88,7 +88,7 @@ describe("applyVenueVerdict — assigned", () => {
     expect((await row(a)).venueCheck).toMatchObject({ verdict: "assigned", createdVenue: true });
 
     const b = await seedVenuePaper(db);
-    const r2 = await applyVenueVerdict(db, target(b), assigned({ kind: "new", shortName: "T.M.L.R", name: "x", venueKind: "journal" }), ok, NOW);
+    const r2 = await applyVenueVerdict(db, target(b), assigned({ kind: "new", shortName: "T.M.L.R", name: "T.M.L.R journal", venueKind: "journal" }), ok, NOW);
     expect(r2).toMatchObject({ createdVenue: false, venueLabel: "TMLR 2023 oral" });
     expect((await row(b)).venueId).toBe(tmlr.id);
     expect(await db.select().from(venues)).toHaveLength(1);
@@ -103,20 +103,24 @@ describe("applyVenueVerdict — assigned", () => {
     expect(await db.select().from(venues)).toEqual([]);
   });
 
-  it("프리프린트 저장소를 새 출처로 내면(CoRR — DBLP의 arXiv 전용 표기 · arXiv · 이름만 저장소) 게재처 없음 — 출처 행을 만들지도 붙이지도 않는다 · URL을 기다리지 않는다", async () => {
+  it("출처가 아닌 곳을 새 출처로 내면(CoRR — DBLP의 arXiv 전용 표기 · arXiv · 이름만 저장소 · GitHub · Hugging Face Papers · 블로그) 게재처 없음 — 출처 행을 만들지도 붙이지도 않는다 · URL을 기다리지 않는다", async () => {
     const urls: string[] = [];
     const deadSpy = { httpCheck: async (u: string) => { urls.push(u); return false; } };
-    for (const [shortName, name] of [["CoRR", "Computing Research Repository"], ["arXiv", "arXiv"], ["C.o.R.R", "x"], ["OR", "OpenReview.net"]]) {
+    const cases = [
+      ["CoRR", "Computing Research Repository"], ["arXiv", "arXiv"], ["C.o.R.R", "C.o.R.R"], ["OR", "OpenReview.net"],
+      ["GitHub", "GitHub"], ["HF Papers", "Hugging Face Papers"], ["OpenAI", "OpenAI Blog"],
+    ];
+    for (const [shortName, name] of cases) {
       const id = await seedVenuePaper(db, { attempts: 1 });
       const r = await applyVenueVerdict(db, target(id), assigned({ kind: "new", shortName, name, venueKind: "other" }), deadSpy, NOW);
-      expect(r, shortName).toMatchObject({ outcome: "venueUnpublished", venueLabel: null, createdVenue: false, demoted: `저장소(${shortName})는 출처가 아니다` });
+      expect(r, shortName).toMatchObject({ outcome: "venueUnpublished", venueLabel: null, createdVenue: false, demoted: nonVenueReason(shortName) });
       const p = await row(id);
       expect(p, shortName).toMatchObject({ venueId: null, venueSource: null, venueVerifyAttempts: 0, venueCheckedAt: NOW });
       expect(p.venueCheck, shortName).toEqual({
-        verdict: "unpublished", reason: `저장소(${shortName})는 출처가 아니다 — accepted 목록`, url: "https://icml.cc/p", venueText: "Proc. ICML",
+        verdict: "unpublished", reason: `"${shortName}"는 출처가 아니다(저장소·색인·SNS) — accepted 목록`, url: "https://icml.cc/p", venueText: "Proc. ICML",
       });
     }
-    expect(urls).toHaveLength(4); // 실측은 트랜잭션 밖에서 먼저 돈다 — 그래도 실패가 재시도로 가지 않는다(시도 0)
+    expect(urls).toHaveLength(cases.length); // 실측은 트랜잭션 밖에서 먼저 돈다 — 그래도 실패가 재시도로 가지 않는다(시도 0)
     expect(await db.select().from(venues)).toEqual([]);
   });
 
@@ -124,7 +128,7 @@ describe("applyVenueVerdict — assigned", () => {
     await seedVenueRow(db, "CoRR", "other");
     const id = await seedVenuePaper(db);
     const r = await applyVenueVerdict(db, target(id), assigned({ kind: "existing", id: "corr" }), ok, NOW);
-    expect(r).toMatchObject({ outcome: "venueUnpublished", venueLabel: null, demoted: "저장소(CoRR)는 출처가 아니다" });
+    expect(r).toMatchObject({ outcome: "venueUnpublished", venueLabel: null, demoted: '"CoRR"는 출처가 아니다(저장소·색인·SNS)' });
     expect(await row(id)).toMatchObject({ venueId: null, venueSource: null, venueCheck: { verdict: "unpublished" } });
     expect(await db.select().from(paperEvents)).toEqual([]);
   });

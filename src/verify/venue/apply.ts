@@ -6,8 +6,9 @@
  *   ② 트랜잭션: 논문 재독 → 가드(사라짐 · 그 사이 출처가 생김(사람·학회 수확·S2 — venue_id not null) · 사람이 LLM 지정을 뒤집음
  *      (overruled)) 중 하나면 아무것도 쓰지 않고 던지지 않는 failed(사람 우선 — 러너는 noteAttempt를 부르지 않는다).
  *   ③ assigned의 판독(읽기만 — 아래 둘이면 URL을 기다리지 않고 그 답으로 남긴다):
- *        · 고른 출처(기존 목록의 것이든 새 이름이든 — slug·약칭·정식 이름)가 프리프린트 저장소(parse.ts isRepositoryVenue — arXiv·CoRR·
- *          OpenReview·SSRN·bioRxiv …)면 **게재처 없음(unpublished)** — 저장소에만 있다 = 아직 실리지 않았다(사유 "저장소(…)는 출처가 아니다").
+ *        · 고른 출처(기존 목록의 것이든 새 이름이든 — slug·약칭·정식 이름)가 출처가 아닌 곳(parse.ts isNonVenueSource — 프리프린트 저장소
+ *          arXiv·CoRR·OpenReview·SSRN·bioRxiv … · 코드 저장소·논문 색인·SNS·블로그)이면 **게재처 없음(unpublished)** — 거기에만 있다 = 아직
+ *          실리지 않았다(사유 nonVenueReason — `"<이름>"는 출처가 아니다(저장소·색인·SNS)`).
  *          DBLP는 arXiv 전용 논문을 "CoRR abs/…"로 적어 모델이 CoRR를 출처로 낼 수 있다.
  *        · 목록의 출처가 사라짐 · 게재 연도가 논문 연도(publicationDate)보다 VENUE_YEAR_EARLY_GAP년 이상 이름 → "못 정함"으로 강등.
  *   ④ 근거 URL이 열리지 않았다 → **답이 아니라 재시도**(일시적 네트워크·봇 차단 403일 수 있다): 판정 못 한 시도 + 1, outcome venueRetry
@@ -39,7 +40,7 @@ import { NONE_SLUG } from "@/insights/venue-constants";
 import { VENUE_LLM_MAX_ATTEMPTS, venueTextOf } from "@/ops/venue-awaiting";
 import { yearOf } from "@/lib/year";
 import type { VenueTarget } from "./select";
-import { isRepositoryVenue, type VenueVerdict } from "./parse";
+import { isNonVenueSource, type VenueVerdict } from "./parse";
 
 export type VenueApplyDeps = {
   /** URL 생사 실측 — true = 2xx/3xx. 던지지 않는 계약(src/verify/http-check.ts). */
@@ -51,7 +52,7 @@ export type VenueApplyResult = VerifyOutcome & {
   venueLabel: string | null;
   /** 이번 지정이 출처 행을 새로 만들었는가. */
   createdVenue: boolean;
-  /** 강등 사유(근거 URL 확인 실패가 상한에 닿음 · 쓸 수 없는 새 약칭 · 목록의 출처가 사라짐 · 게재 연도가 이름 · 저장소는 출처가 아님) — 없으면 null. */
+  /** 강등 사유(근거 URL 확인 실패가 상한에 닿음 · 쓸 수 없는 새 약칭 · 목록의 출처가 사라짐 · 게재 연도가 이름 · 저장소·색인·SNS는 출처가 아님) — 없으면 null. */
   demoted: string | null;
   /** 답을 미룬 까닭(근거 URL이 아직 안 열림 · 시도 n/상한) — venueRetry 착지만. */
   retry?: string;
@@ -63,6 +64,9 @@ const OUTCOME = { assigned: "venueAssigned", unpublished: "venueUnpublished", un
 /** 게재 연도가 논문 연도(publicationDate — 대개 arXiv 게시)보다 이만큼 이상 이르면 못 정함 — 같은 제목의 옛 글·다른 판을 본 것일 수 있다.
  *  1년은 흔하다(학회 회차가 해를 넘기거나 게재 뒤 arXiv에 올린다). */
 export const VENUE_YEAR_EARLY_GAP = 2;
+
+/** 출처가 아닌 곳을 고른 지정의 사유(답은 unpublished). */
+export const nonVenueReason = (name: string): string => `"${name}"는 출처가 아니다(저장소·색인·SNS)`;
 
 /** 상한에 닿은 출처가 없는 논문의 답(답을 못 읽음 — 90일 뒤 다시 본다). */
 export const VENUE_UNREAD_REASON = "답을 읽지 못함";
@@ -127,29 +131,29 @@ export async function applyVenueVerdict(
       if (p.venueId != null) return failed(target, "그 사이 출처가 생겼다(사람·학회 수확 우선)");
       if (p.venueCheck?.overruled === true) return failed(target, "사람이 LLM 지정을 되돌린 논문이다(사람 대기)");
 
-      // ③ 지정의 판독(읽기만) — 프리프린트 저장소(게재처 없음으로)·목록의 출처가 사라짐·게재 연도가 논문보다 이름(못 정함으로).
+      // ③ 지정의 판독(읽기만) — 출처가 아닌 곳(저장소·색인·SNS — 게재처 없음으로)·목록의 출처가 사라짐·게재 연도가 논문보다 이름(못 정함으로).
       let demoted: string | null = null;
-      let repository: string | null = null;
+      let nonVenue: string | null = null;
       let existing: { id: string; shortName: string } | null = null;
       if (verdict.verdict === "assigned") {
         if (verdict.venue.kind === "existing") {
           const [v] = await tx.select({ id: venues.id, slug: venues.slug, shortName: venues.shortName, fullName: venues.fullName })
             .from(venues).where(eq(venues.slug, verdict.venue.id));
           if (!v) demoted = "목록의 출처가 사라졌다";
-          else if ([v.slug, v.shortName, v.fullName].some(isRepositoryVenue)) repository = v.shortName;
+          else if ([v.slug, v.shortName, v.fullName].some(isNonVenueSource)) nonVenue = v.shortName;
           else existing = { id: v.id, shortName: v.shortName };
-        } else if ([verdict.venue.shortName, verdict.venue.name, venueSlug(verdict.venue.shortName)].some(isRepositoryVenue)) {
-          repository = verdict.venue.shortName;
+        } else if ([verdict.venue.shortName, verdict.venue.name, venueSlug(verdict.venue.shortName)].some(isNonVenueSource)) {
+          nonVenue = verdict.venue.shortName;
         }
         const paperYear = yearOf(p.pub);
-        if (demoted == null && repository == null && verdict.year != null && paperYear != null
+        if (demoted == null && nonVenue == null && verdict.year != null && paperYear != null
           && paperYear - verdict.year >= VENUE_YEAR_EARLY_GAP) {
           demoted = `게재 연도 ${verdict.year}가 논문 연도 ${paperYear}보다 이르다`;
         }
       }
 
-      // ④ 근거 URL 확인 실패 — 재시도(상한이면 못 정함 답). 위에서 이미 답이 갈린 지정(저장소·강등)은 URL을 기다리지 않는다.
-      if (urlDead && verdict.verdict === "assigned" && demoted == null && repository == null) {
+      // ④ 근거 URL 확인 실패 — 재시도(상한이면 못 정함 답). 위에서 이미 답이 갈린 지정(출처가 아닌 곳·강등)은 URL을 기다리지 않는다.
+      if (urlDead && verdict.verdict === "assigned" && demoted == null && nonVenue == null) {
         const reason = venueUrlFailReason(verdict.url);
         const b = await bumpAttempt(tx as Db, target.paperId, { verdict: "unsure", reason, url: verdict.url }, now);
         if (b?.answered) {
@@ -164,7 +168,7 @@ export async function applyVenueVerdict(
 
       let venueLabel: string | null = null;
       let createdVenue = false;
-      if (verdict.verdict === "assigned" && demoted == null && repository == null) {
+      if (verdict.verdict === "assigned" && demoted == null && nonVenue == null) {
         let venueId: string | null = null;
         let shortName = "";
         if (existing) {
@@ -173,7 +177,7 @@ export async function applyVenueVerdict(
           const same = await sameNamedVenue(tx as Db, [verdict.venue.shortName, verdict.venue.name]);
           const slug = venueSlug(verdict.venue.shortName);
           if (same) {
-            venueId = same.id; shortName = same.shortName; // 이름이 같은 기존 출처로 접는다(이름이 같으니 저장소가 아니다 — 위에서 걸렀다)
+            venueId = same.id; shortName = same.shortName; // 이름이 같은 기존 출처로 접는다(이름이 같으니 출처가 아닌 곳이 아니다 — 위에서 걸렀다)
           } else if (!slug || slug === NONE_SLUG) {
             demoted = "새 출처 약칭을 쓸 수 없다";
           } else {
@@ -194,10 +198,10 @@ export async function applyVenueVerdict(
         }
       }
 
-      // 저장소에만 있다 = 게재처 없음(unpublished) · 강등 = 못 정함(unsure). 둘 다 사유 앞에 까닭을 붙인다.
-      if (repository != null) demoted = `저장소(${repository})는 출처가 아니다`;
+      // 출처가 아닌 곳에만 있다 = 게재처 없음(unpublished) · 강등 = 못 정함(unsure). 둘 다 사유 앞에 까닭을 붙인다.
+      if (nonVenue != null) demoted = nonVenueReason(nonVenue);
       const final: VenueCheck["verdict"] = verdict.verdict !== "assigned" ? verdict.verdict
-        : repository != null ? "unpublished" : demoted != null ? "unsure" : "assigned";
+        : nonVenue != null ? "unpublished" : demoted != null ? "unsure" : "assigned";
       const check: VenueCheck = {
         verdict: final,
         reason: demoted != null ? `${demoted} — ${verdict.reason}` : verdict.reason,

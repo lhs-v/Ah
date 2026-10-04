@@ -1,7 +1,7 @@
 // 출처 verdict 파서(2026-10-04 인박스 스펙 §7 verify.venue) — 던지지 않고 빈손(null) 착지 · 기존 출처는 프롬프트에 실은 id만 ·
 // assigned는 근거 URL 필수 · 새 출처는 약칭·종류 어휘 · 연도 범위 · 비고는 선택.
 import { describe, it, expect } from "vitest";
-import { VENUE_REASON_MAX, isRepositoryVenue, parseVenueVerdict, splitShortNameYear } from "@/verify/venue/parse";
+import { VENUE_REASON_MAX, isNonVenueSource, parseVenueVerdict, splitShortNameYear } from "@/verify/venue/parse";
 
 const ctx = { venueIds: ["icml", "neurips"], now: new Date("2026-10-04T00:00:00Z") };
 const j = (o: unknown) => JSON.stringify(o);
@@ -72,14 +72,24 @@ describe("parseVenueVerdict", () => {
     expect(parseVenueVerdict(nv("AAAI'24", null), ctx)).toMatchObject({ venue: { shortName: "AAAI" }, year: 2024 });
     expect(parseVenueVerdict(nv("ICML-24", 2023), ctx)).toMatchObject({ venue: { shortName: "ICML" }, year: 2023 });
   });
-  it("isRepositoryVenue — 프리프린트 저장소(대소문자·구두점 무시 · 이름·약칭·slug 무엇이든) · 비슷하게 시작하는 다른 이름은 아니다", () => {
+  it("isNonVenueSource — 프리프린트 저장소(대소문자·구두점 무시 · 이름·약칭·slug 무엇이든) · 비슷하게 시작하는 다른 이름은 아니다", () => {
     for (const s of [
       "arXiv", "arxiv.org", "CoRR", "CoRR abs/2301.00001", "corr", "OpenReview.net", "openreviewnet", "SSRN Electronic Journal", "bioRxiv",
       "medRxiv", "ChemRxiv", "TechRxiv", "PsyArXiv", "Research Square", "researchsquare", "Preprints.org", "HAL", "hal-01234567",
       "Zenodo", "OSF Preprints", "osf.io",
-    ]) expect(isRepositoryVenue(s), s).toBe(true);
+    ]) expect(isNonVenueSource(s), s).toBe(true);
     for (const s of ["ICML", "NeurIPS", "Corrosion Science", "Halifax Workshop", "TMLR", "한국어만", "", "Transactions on ML Research"]) {
-      expect(isRepositoryVenue(s), s).toBe(false);
+      expect(isNonVenueSource(s), s).toBe(false);
+    }
+  });
+  it("isNonVenueSource — 코드 저장소·논문 색인·SNS·블로그도 출처가 아니다 · 일반 낱말과 겹치는 이름(X·Medium)은 전체가 그것일 때만", () => {
+    for (const s of [
+      "GitHub", "github.com", "github.io", "Hugging Face", "Hugging Face Papers", "huggingface.co", "hf.co", "Papers with Code", "paperswithcode",
+      "Semantic Scholar", "ResearchGate", "Google Scholar", "scholar.google.com", "DBLP", "dblp.org", "Academia.edu", "YouTube", "Twitter",
+      "X", "x.com", "Medium", "medium.com", "OpenAI Blog", "BAIR Blog", "someone.blogspot.com", "Google AI Blog",
+    ]) expect(isNonVenueSource(s), s).toBe(true);
+    for (const s of ["X-Ray Spectrometry", "Medium Aevum", "XAI Workshop", "Scholarly Communication", "Academia Sinica Workshop", "ICLR Blogpost Track"]) {
+      expect(isNonVenueSource(s), s).toBe(s === "ICLR Blogpost Track"); // "blog"가 든 낱말은 보수적으로 출처 아님(ICLR 블로그 트랙도 — 사람이 정한다)
     }
   });
   it("사유는 앞뒤 공백을 걷고 300자로 자른다(S1)", () => {

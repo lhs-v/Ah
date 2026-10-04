@@ -81,25 +81,40 @@ export function splitShortNameYear(shortName: string): { shortName: string; year
   return { shortName: s, year: null };
 }
 
-/** 프리프린트 저장소의 머리 낱말(첫 낱말이 이것이면 저장소) — "CoRR abs/…"(DBLP가 arXiv 전용 논문에 붙이는 표기)·"SSRN Electronic Journal"·
- *  "HAL"·"OSF Preprints"·"Preprints.org"·"Zenodo"·"OpenReview.net". */
-const REPOSITORY_HEAD_WORDS = new Set(["corr", "openreview", "ssrn", "hal", "zenodo", "osf", "preprints", "researchsquare"]);
-/** 낱말을 붙인 꼴의 접두(slug "researchsquare"·"openreviewnet" 등). */
-const REPOSITORY_PREFIXES = ["arxiv", "openreview", "ssrn", "researchsquare", "zenodo", "preprintsorg", "osfio", "osfpreprints"];
+/** 출처가 아닌 곳의 머리 낱말(첫 낱말이 이것이면 출처가 아니다):
+ *  · 프리프린트 저장소 — "CoRR abs/…"(DBLP가 arXiv 전용 논문에 붙이는 표기)·"SSRN Electronic Journal"·"HAL"·"OSF Preprints"·"Preprints.org"·
+ *    "Zenodo"·"OpenReview.net"
+ *  · 코드 저장소·논문 색인·SNS — "GitHub"·"Hugging Face"(Papers 포함)·"DBLP"·"ResearchGate"·"YouTube"·"Twitter". */
+const NON_VENUE_HEAD_WORDS = new Set([
+  "corr", "openreview", "ssrn", "hal", "zenodo", "osf", "preprints", "researchsquare",
+  "github", "huggingface", "dblp", "researchgate", "youtube", "twitter",
+]);
+/** 낱말을 붙인 꼴의 접두(slug "researchsquare"·"openreviewnet"·"paperswithcode"·"googlescholar" 등 — 두 낱말 이름도 여기서 잡는다). */
+const NON_VENUE_PREFIXES = [
+  "arxiv", "openreview", "ssrn", "researchsquare", "zenodo", "preprintsorg", "osfio", "osfpreprints",
+  "huggingface", "hfco", "paperswithcode", "semanticscholar", "googlescholar", "scholargoogle", "academiaedu", "mediumcom", "xcom",
+];
+/** 낱말 전체가 이것일 때만(일반 낱말이라 접두로 보면 오독한다 — "X-Ray Spectrometry"·"Medium Ævum"). */
+const NON_VENUE_EXACT = new Set(["x", "medium"]);
 
 /**
- * 프리프린트 저장소인가(인박스 스펙 §7 verify.venue — 저장소는 출처가 아니다: 거기에만 있으면 게재처가 없다). 이름·약칭·slug 무엇이든
- * 받고 대소문자·구두점을 무시한다(낱말 = 영숫자 덩어리). 저장소 = …rxiv로 끝나는 낱말(arXiv·bioRxiv·medRxiv·ChemRxiv·TechRxiv·PsyArXiv…) ·
- * 첫 낱말이 CoRR·OpenReview·SSRN·HAL·Zenodo·OSF·Preprints·ResearchSquare · 붙여 쓴 꼴의 접두(REPOSITORY_PREFIXES). 첫 낱말만 보는
- * 이유: "corr"·"hal"로 **시작하는** 다른 이름(Corrosion Science·Halifax …)을 저장소로 오독하지 않게.
+ * 출처(게재처)가 아닌 곳인가(인박스 스펙 §7 verify.venue — 거기에만 있으면 게재처가 없다). 이름·약칭·slug 무엇이든 받고 대소문자·구두점을
+ * 무시한다(낱말 = 영숫자 덩어리). 출처가 아닌 곳 =
+ *   · 프리프린트 저장소 — …rxiv로 끝나는 낱말(arXiv·bioRxiv·medRxiv·ChemRxiv·TechRxiv·PsyArXiv…) · CoRR·OpenReview·SSRN·HAL·Zenodo·OSF·
+ *     Preprints·ResearchSquare
+ *   · 코드 저장소·논문 색인·SNS·블로그 — GitHub·Hugging Face(Papers)·Papers with Code·Semantic Scholar·ResearchGate·Google Scholar·DBLP·
+ *     Academia.edu·YouTube·Twitter/X·Medium · "blog"가 든 낱말(OpenAI Blog·blogspot …)
+ * 첫 낱말(NON_VENUE_HEAD_WORDS)·붙여 쓴 꼴의 접두(NON_VENUE_PREFIXES)·전체 일치(NON_VENUE_EXACT)로 본다. 첫 낱말만 보는 이유: "corr"·"hal"로
+ * **시작하는** 다른 이름(Corrosion Science·Halifax …)을 오독하지 않게.
  */
-export function isRepositoryVenue(nameOrSlug: string): boolean {
+export function isNonVenueSource(nameOrSlug: string): boolean {
   const words = nameOrSlug.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w !== "");
   if (words.length === 0) return false;
-  if (words.some((w) => w.endsWith("rxiv"))) return true;
-  if (REPOSITORY_HEAD_WORDS.has(words[0])) return true;
+  if (words.some((w) => w.endsWith("rxiv") || w.includes("blog"))) return true;
+  if (NON_VENUE_HEAD_WORDS.has(words[0])) return true;
   const compact = words.join("");
-  return REPOSITORY_PREFIXES.some((p) => compact.startsWith(p));
+  if (NON_VENUE_EXACT.has(compact)) return true;
+  return NON_VENUE_PREFIXES.some((p) => compact.startsWith(p));
 }
 
 export function parseVenueVerdict(raw: string, ctx: ParseVenueVerdictCtx): VenueVerdict | null {

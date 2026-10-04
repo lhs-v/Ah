@@ -87,6 +87,7 @@ export function assembleVenuePrompt(input: VenuePromptInput): string {
       "- 새 출처의 약칭에 연도를 넣지 마라(NeurIPS 2023이 아니라 NeurIPS — 연도는 year 칸에).",
       "- 본회의와 워크숍을 구별하라(워크숍 논문을 본회의로 적지 마라).",
       "- 프리프린트 저장소(arXiv·CoRR·OpenReview 투고(심사 중·거절)·SSRN·bioRxiv 등)는 출처가 아니다 — 그것뿐이면 unpublished.",
+      "- 코드 저장소(GitHub·Hugging Face 등)·논문 색인(DBLP·Google Scholar 등)·SNS·블로그·영상도 출처가 아니다 — 거기서 찾은 것은 근거일 뿐, 게재처가 따로 확인되지 않으면 unpublished.",
       "- year가 논문 재료의 year보다 2년 이상 이르면 다른 논문(같은 제목의 옛 글·다른 판)을 본 것일 수 있다 — 확인되지 않으면 unsure.",
       "- year는 그 학회 회차·저널 게재 연도(arXiv 게시 연도가 아니다). 확인 못 하면 null. note는 oral·spotlight·poster·findings처럼 발표 형식이 확인될 때만, 아니면 null.",
       "- url은 게재를 직접 보여 주는 페이지(학회 accepted papers·proceedings·저널 논문 페이지·DBLP 항목). 실제로 열리는지 확인한다 — 열리지 않으면 지정하지 않는다.",
