@@ -125,7 +125,7 @@ describe("harvestGithubStats — 배치·상한·레이트 중단", () => {
     expect(fetchRepo.mock.calls.map((c) => (c as unknown[])[0])).toEqual(["flaky/repo", "flaky/repo"]);
   });
 
-  it("사라진 레포({ gone } — 404·451): 행이 없으면 별 0·지금으로 넣고, 있으면 fetched_at만 — 이력 점 없음·다음 회차 머리에서 빠진다", async () => {
+  it("사라진 레포({ gone } — 404·451): 행이 없으면 별 0으로 넣고, 있으면 별은 두고 시각·gone_at을 찍고 속도·prev를 비운다 — 이력 점 없음·다음 회차 머리에서 빠진다", async () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ title: "P" }).returning();
     await db.insert(paperRepos).values([
@@ -142,14 +142,43 @@ describe("harvestGithubStats — 배치·상한·레이트 중단", () => {
     const first = await harvestGithubStats(db, { fetchRepo }, 2, t0);
     expect([first.done, first.gone, first.skipped, first.points]).toEqual([0, 2, 0, 0]);
     const [neverSeen] = await db.select().from(repoStats).where(eq(repoStats.repoKey, "new/gone"));
-    expect(neverSeen).toMatchObject({ stars: 0, fetchedAt: t0, prevStars: null, starsPerHour: null });
+    expect(neverSeen).toMatchObject({ stars: 0, fetchedAt: t0, goneAt: t0, prevStars: null, starsPerHour: null });
     const [seen] = await db.select().from(repoStats).where(eq(repoStats.repoKey, "old/gone"));
-    expect(seen).toMatchObject({ stars: 50, fetchedAt: t0, prevStars: 40, prevFetchedAt: prev.prevFetchedAt, starsPerHour: 0.2 }); // 회전 없음
+    // 별은 그대로 · 속도·prev는 비운다(사라진 레포가 크는 혜성으로 읽히지 않게)
+    expect(seen).toMatchObject({ stars: 50, fetchedAt: t0, goneAt: t0, prevStars: null, prevFetchedAt: null, starsPerHour: null });
     expect(await db.select().from(repoStarHistory)).toHaveLength(0);
 
     const second = await harvestGithubStats(db, { fetchRepo }, 1, new Date(t0.getTime() + H));
     expect(fetchRepo.mock.calls.at(-1)?.[0]).toBe("ok/repo"); // 사라진 둘은 머리에서 빠졌다
     expect(second.done).toBe(1);
+  });
+
+  it("사라졌다 돌아온 레포는 부트스트랩(속도·prev null)·gone_at null — 별 0이나 멈춘 창에서 회전하면 속도가 튄다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "P" }).returning();
+    await db.insert(paperRepos).values([
+      { paperId: p.id, url: "u1", owner: "back", name: "seen", stars: 1, isOfficial: true },
+      { paperId: p.id, url: "u2", owner: "back", name: "never", stars: 1, isOfficial: true },
+    ]);
+    const t0 = new Date(Date.UTC(2026, 9, 1, 3));
+    await db.insert(repoStats).values({ repoKey: "back/seen", stars: 50, fetchedAt: new Date(t0.getTime() - 48 * H), prevStars: 40, prevFetchedAt: new Date(t0.getTime() - 96 * H), starsPerHour: 0.2 });
+    let gone = true;
+    const fetchRepo = vi.fn(async () => (gone ? { gone: true as const } : { stars: 900, pushedAt: null, rateRemaining: 50 }));
+
+    await harvestGithubStats(db, { fetchRepo }, 10, t0); // 둘 다 사라짐 — back/never는 별 0 행이 생긴다
+    gone = false;
+    const t1 = new Date(t0.getTime() + 48 * H);
+    const back = await harvestGithubStats(db, { fetchRepo }, 10, t1);
+    expect(back.done).toBe(2);
+    for (const key of ["back/seen", "back/never"]) {
+      const [row] = await db.select().from(repoStats).where(eq(repoStats.repoKey, key));
+      expect(row).toMatchObject({ stars: 900, fetchedAt: t1, goneAt: null, prevStars: null, prevFetchedAt: null, starsPerHour: null });
+    }
+    // 그 다음 정상 회차는 돌아온 뒤의 창으로 속도를 잰다
+    const t2 = new Date(t1.getTime() + 10 * H);
+    await harvestGithubStats(db, { fetchRepo }, 10, t2);
+    const [again] = await db.select().from(repoStats).where(eq(repoStats.repoKey, "back/seen"));
+    expect([again.prevStars, again.starsPerHour]).toEqual([900, 0]);
   });
 
   it("이력 점(0061): 첫 수확에 레포마다 한 점 · 24시간 안 재수확은 점 없음 · 하루 뒤 둘째 점", async () => {

@@ -101,27 +101,32 @@ export async function harvestGithubStats(db: Db, deps: GithubDeps, limit: number
     const info = await deps.fetchRepo(key);
     if (!info) { report.skipped++; continue; } // 일시 실패 — 시각을 안 찍어 다음 회차가 다시 머리에서 집는다
     if ("gone" in info) {
-      // 사라진 레포(404·451) — 시도 시각만 찍어 stale-first 머리에서 뺀다(cwc 미발견 분기와 같은 뜻). 안 찍으면 매 회차
-      // 머리 자리를 먹고 커버리지의 "가장 오래된 수확"을 붙잡는다. 기존 행이면 fetched_at만(별·prev·속도 그대로 — 회전 없음),
-      // 없으면 한 번도 못 본 사라진 레포라 별 0으로 넣는다 — 0은 "모름"의 자리표시가 아니라 "없다"다. 이력 점은 남기지 않는다.
+      // 사라진 레포(404·451) — 시도 시각을 찍어 stale-first 머리에서 뺀다(cwc 미발견 분기와 같은 뜻). 안 찍으면 매 회차
+      // 머리 자리를 먹고 커버리지의 "가장 오래된 수확"을 붙잡는다. gone_at을 찍고 속도·prev를 비운다 — 별은 기존 값 그대로,
+      // 행이 없으면 한 번도 못 본 사라진 레포라 별 0으로 넣는다(0은 "모름"의 자리표시가 아니라 "없다"). 이력 점은 남기지 않는다.
+      // 속도를 비우는 이유: 사라진 레포에 지난 속도가 남으면 지도가 아직 크는 혜성으로 읽는다.
       const at = now ?? new Date();
+      const cleared = { fetchedAt: at, goneAt: at, starsPerHour: null, prevStars: null, prevFetchedAt: null };
       await db
         .insert(repoStats)
-        .values({ repoKey: key, stars: 0, fetchedAt: at })
-        .onConflictDoUpdate({ target: repoStats.repoKey, set: { fetchedAt: at } });
+        .values({ repoKey: key, stars: 0, ...cleared })
+        .onConflictDoUpdate({ target: repoStats.repoKey, set: cleared });
       report.gone++;
       continue;
     }
     report.rateRemaining = info.rateRemaining;
     const at = now ?? new Date(); // 스냅숏 회전과 이력 점이 같은 시각을 쓴다
     const [existing] = await db.select().from(repoStats).where(eq(repoStats.repoKey, key));
-    const next = rotateSnapshot(existing ?? null, info.stars, at);
+    // 사라졌다 돌아온 레포(gone_at 있음)는 부트스트랩으로 다룬다(속도·prev null) — 기존 창은 별 0(한 번도 못 본 사라진 레포)
+    // 이거나 사라지기 전에 멈춘 값이라, 거기서 회전하면 (N−0)/dt·(N−옛 별)/긴 dt가 튀어 지도의 혜성 상위 20%에 거짓으로 든다.
+    const next = rotateSnapshot(existing && existing.goneAt == null ? existing : null, info.stars, at);
+    const seen = { pushedAt: info.pushedAt ? new Date(info.pushedAt) : null, goneAt: null };
     await db
       .insert(repoStats)
-      .values({ repoKey: key, ...next, pushedAt: info.pushedAt ? new Date(info.pushedAt) : null })
+      .values({ repoKey: key, ...next, ...seen })
       .onConflictDoUpdate({
         target: repoStats.repoKey,
-        set: { ...next, pushedAt: info.pushedAt ? new Date(info.pushedAt) : null },
+        set: { ...next, ...seen },
       });
     if (dueForPoint(lastPointOf.get(key), at)) {
       // onConflictDoNothing — 같은 시각 pk 충돌(이론상) 방어. 2점 창과 달리 덮어쓰지 않고 덧붙이기만 한다.

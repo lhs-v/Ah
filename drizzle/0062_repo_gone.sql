@@ -1,0 +1,1 @@
+ALTER TABLE "repo_stats" ADD COLUMN "gone_at" timestamp;

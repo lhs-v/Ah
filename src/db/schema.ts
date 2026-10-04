@@ -164,6 +164,7 @@ export const repoStats = pgTable("repo_stats", {
   prevFetchedAt: timestamp("prev_fetched_at"),
   starsPerHour: doublePrecision("stars_per_hour"), // prev 없으면 null(부트스트랩 중)
   pushedAt: timestamp("pushed_at"), // 마지막 커밋 — "죽은 별" 판별 예비(F-후보)
+  goneAt: timestamp("gone_at"), // 0062 — 마지막 수확이 404·451(사라짐)이면 그 시각, 다시 보이면 null(돌아온 레포는 속도 창을 새로 연다)
 });
 
 // 별 수 관측 이력(10-03 — 예전 repo_stats 머리 주석의 "이력화는 F-후보"의 실체): 수확 한 번 = 한 점. repo_stats(2점 창·현재값)는
