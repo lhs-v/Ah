@@ -190,6 +190,14 @@ describe("entryExcerpt — 연도-선행 서지(ACL 양식 — 2026-10-04 LLaMA 
     expect(ex).not.toContain("Maarten Bosma"); // 다음 항목의 저자
     expect(ex).not.toContain("Finetuned");
   });
+  it("항목 사이가 줄바꿈인 원문(PDF 텍스트 그대로)에서도 같은 경계 — 10-04 재구축 실측: 공백 한 칸만 찾아 다음 항목 저자가 섞였다", () => {
+    const raw = acl.replace(/\. (?=[A-Z])/g, ".\n").replace(/, (?=Sharan|Maarten)/g, ",\n");
+    const ex = entryExcerpt(raw, raw.indexOf("Wei"));
+    expect(ex.startsWith("Xuezhi Wang, Jason Wei")).toBe(true);
+    expect(ex).toContain("Self-consistency improves chain of thought reasoning");
+    expect(ex).not.toContain("mesh-transformer");
+    expect(ex).not.toContain("Maarten Bosma");
+  });
   it("마지막 항목(뒤에 연도가 없다)도 제목을 싣는다", () => {
     const ex = entryExcerpt(acl, acl.lastIndexOf("Jason Wei") + 6);
     expect(ex.startsWith("Jason Wei, Maarten Bosma")).toBe(true);

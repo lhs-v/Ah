@@ -72,10 +72,12 @@ function namesOnly(seg: string): boolean {
 /** from에서 뒤로, ". " 문장 경계를 하나씩 넘으며 [경계 뒤, to) 조각이 이름뿐인 동안 넓힌다 — 이름 목록이 시작하는 자리.
  *  이니셜("J. Smith")의 마침표도 경계로 세지만 조각이 계속 이름뿐이라 그냥 지나간다. floor보다 앞으로는 가지 않는다. */
 function nameRunStart(text: string, from: number, to: number, floor: number): number {
+  // 경계는 마침표 + 공백류 — 참고문헌 원문은 항목 사이가 줄바꿈이다(". "만 찾으면 실제 PDF 텍스트에서 경계를 하나도 못 찾는다).
+  const bounds = [...text.slice(floor, from).matchAll(/\.\s+/g)].map((m) => floor + m.index! + m[0].length).filter((b) => b <= from);
   let start = from;
-  for (let p = text.lastIndexOf(". ", from - 1); p >= floor; p = text.lastIndexOf(". ", p - 1)) {
-    if (!namesOnly(text.slice(p + 2, to))) break;
-    start = p + 2;
+  for (let i = bounds.length - 1; i >= 0; i--) {
+    if (!namesOnly(text.slice(bounds[i], to))) break;
+    start = bounds[i];
   }
   return start;
 }
