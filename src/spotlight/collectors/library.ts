@@ -417,10 +417,14 @@ const institutionChange: Collector = {
     };
     await load([...new Set(rows.flatMap((r) => [r.afterId!, r.beforeId!]))]);
     // 흡수처 사다리 — 그 뒤 흡수된 기관으로 간 재지정은 흡수처의 소식이다(기관 페이지도 흡수처로 리다이렉트한다).
-    // 연쇄 병합이면 끝까지 읽는다(처음 알게 된 흡수처만 더 읽고, 순환은 resolveMerged가 멈춘다).
+    // 연쇄 병합이면 끝까지 읽는다(처음 알게 된 흡수처만 더 읽고, 순환은 resolveMerged가 멈춘다). 이미 요청한 id는 다시 묻지
+    // 않는다 — 행이 없는 흡수처(지워진 행)는 instById에 끝내 안 들어와, 그것만 보면 같은 id를 영영 다시 묻는다.
+    const asked = new Set(instById.keys());
+    for (const r of rows as Row[]) { asked.add(r.afterId); asked.add(r.beforeId); }
     for (;;) {
-      const next = [...new Set([...instById.values()].map((i) => i.mergedIntoId).filter((id): id is string => id != null && !instById.has(id)))];
+      const next = [...new Set([...instById.values()].map((i) => i.mergedIntoId).filter((id): id is string => id != null && !asked.has(id)))];
       if (next.length === 0) break;
+      for (const id of next) asked.add(id);
       await load(next);
     }
     const mergedInto = new Map([...instById.values()].map((i) => [i.id, i.mergedIntoId] as const));
