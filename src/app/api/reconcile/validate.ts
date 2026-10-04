@@ -2,8 +2,9 @@
  * 결정 2형(07-18 사용자 발각 — B 섹션 거절이 실존 간선을 파괴하던 결함):
  *  신원(A): { approve: boolean } — 승인/거절(거절=연결 영구 억제)
  *  성격(B): { tier: "load"|"nominal" } — 질문이 "하중인가 명목인가"이므로 답도 그 둘.
- * decision: boolean = 신원, 문자열 = 성격 티어. */
-export type ReconcileDecisionValue = boolean | "load" | "nominal";
+ * decision: boolean = 신원, 문자열 = 성격 티어 — 타입 정본은 인용 도메인(src/citations/decide.ts — 타입만 가져온다: 런타임 import 0). */
+import type { ReconcileDecisionValue } from "@/citations/decide";
+export type { ReconcileDecisionValue };
 export function parseReconcileDecision(
   body: unknown,
 ): { citingId: string; citedId: string; decision: ReconcileDecisionValue } | null {

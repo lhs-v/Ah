@@ -1,6 +1,24 @@
 // 인용 검증기 테스트 공용 시드(2026-10-04 인박스 스펙 §7) — PGlite 실DB. 논문 두 편(인용하는·서재) + citations 1행.
+import { and, eq } from "drizzle-orm";
 import { citations, papers } from "@/db/schema";
 import type { TestDb } from "../helpers/db";
+import { excerptHashOf, pairCheckKeyOf, type CitationTarget } from "@/verify/citation/select";
+import type { CitationDecision, CitationVerdictKind } from "@/verify/citation/parse";
+
+/** 쌍들 → 검증 대상(선별과 같은 모양 — 지금 행의 발췌 지문 동반. 행이 없으면 빈 발췌의 지문). */
+export async function targetOf(db: TestDb, batchId: string, pairs: readonly SeededPair[]): Promise<CitationTarget> {
+  const out = [];
+  for (const p of pairs) {
+    const [r] = await db.select({ signals: citations.signals }).from(citations)
+      .where(and(eq(citations.citingId, p.citingId), eq(citations.citedId, p.citedId)));
+    out.push({ ...p, excerptHash: excerptHashOf((r?.signals as Record<string, unknown> | undefined)?.excerpt) });
+  }
+  return { batchId, pairs: out };
+}
+
+/** 파서가 세웠을 판정 — 묶음 자리(1부터)와 그 쌍의 대조 키. */
+export const decision = (target: CitationTarget, index: number, verdict: CitationVerdictKind, reason = "r"): CitationDecision =>
+  ({ index, key: pairCheckKeyOf(target.pairs[index - 1]), verdict, reason });
 
 export type SeededPair = { citingId: string; citedId: string };
 

@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { papers, paperReferences, citations, citationMentions, paperAuthors, authors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { monthValue } from "@/graph/query2";
@@ -221,13 +221,18 @@ function buildPairsForCiting(ctx: BuildContext, citing: CitingRow, keys: CorpusP
  * pending 행을 다시 쓸 때 LLM 인용 확인 기록(signals.identityLlm — 2026-10-04 인박스 스펙 §7)을 잇는 규칙 한 벌. excerpt·matchEvidence
  * 보존과 같은 자리다. 발췌가 판정 때와 같으면 그대로 잇는다(판정·사유·시도 수). 발췌가 바뀌면 지운다 — 재료가 바뀌었으니 LLM이 다시
  * 본다. 단 사람이 LLM 판정을 뒤집은 표지(overruled)는 남긴다 — 사람이 이긴 쌍을 재료가 바뀌었다고 기계에 되돌려주지 않는다(보수적).
- * 기록이 없으면 undefined.
+ * **스냅숏이 아니라 갱신 문장 안에서 지금 행 값**으로 잇는다(리뷰 8): 재구축이 스냅숏을 읽은 뒤 검증기가 판정·시도를 적었으면 그
+ * 기록이 살아야 한다. 반환 SQL = upsert의 SET에서 새 signals 뒤에 `||`로 붙일 jsonb 조각(잇지 않으면 빈 객체). ON CONFLICT DO UPDATE의
+ * SET에서 `citations.signals`는 기존 행이다.
  */
-function carryIdentityLlm(prevSig: Record<string, unknown>, nextExcerpt: unknown): unknown {
-  const llm = prevSig.identityLlm;
-  if (!llm || typeof llm !== "object") return undefined;
-  if ((prevSig.excerpt ?? null) === (nextExcerpt ?? null)) return llm;
-  return (llm as Record<string, unknown>).overruled === true ? { overruled: true } : undefined;
+function carryIdentityLlmSql(nextExcerpt: unknown): SQL {
+  const cur = sql`${citations.signals} -> 'identityLlm'`;
+  const next = typeof nextExcerpt === "string" ? nextExcerpt : "";
+  return sql`(case
+    when ${cur} is null or jsonb_typeof(${cur}) <> 'object' then '{}'::jsonb
+    when coalesce(${citations.signals} ->> 'excerpt', '') = ${next}::text then jsonb_build_object('identityLlm', ${cur})
+    when (${cur} -> 'overruled') = 'true'::jsonb then '{"identityLlm": {"overruled": true}}'::jsonb
+    else '{}'::jsonb end)`;
 }
 
 /** 2패스: 삼각형 → 티어 → upsert(사용자 판정 존중) → 스테일 정리. scopePaperId가 있으면(증분) 스테일은 그 논문이
@@ -395,11 +400,13 @@ async function applyFound(
           delete mergedSignals.excerpt;
           delete mergedSignals.matchEvidence;
         }
-        // LLM 인용 확인 기록 — 위 대조 재료와 같은 규칙(pending이면 잇되 발췌가 바뀌면 지우고, auto면 지운다).
-        const llmCarried = statusOut === "pending" ? carryIdentityLlm(prev.signals, mergedSignals.excerpt) : undefined;
-        if (llmCarried !== undefined) mergedSignals.identityLlm = llmCarried;
-        else delete mergedSignals.identityLlm;
+        // LLM 인용 확인 기록 — 위 대조 재료와 같은 규칙(pending이면 지금 행 값에서 잇되 발췌가 바뀌면 지우고, auto면 지운다 —
+        // carryIdentityLlmSql). 스냅숏의 identityLlm은 쓰지 않는다.
+        delete mergedSignals.identityLlm;
         delete mergedSignals.decidedBy; // 판정 주체는 approved·rejected 행에만 뜻이 있다(auto/pending엔 남기지 않는다)
+        const mergedSet = statusOut === "pending"
+          ? sql`${JSON.stringify(mergedSignals)}::jsonb || ${carryIdentityLlmSql(mergedSignals.excerpt)}`
+          : mergedSignals;
         await tx
           .insert(citations)
           .values({ citingId: f.citing, citedId: f.cited, tier: tierOut, grade: 0, signals: mergedSignals, origin: f.origin, status: statusOut })
@@ -408,7 +415,7 @@ async function applyFound(
             // decidedAt: null — auto/pending은 정의상 미판정. 사용자 판정 후 rebuild가 pending으로
             // 되돌릴 때 decided_at 잔존이 "pending인데 decided" 모순을 남기던 것(07-19 점검) 근본 차단.
             // setWhere(notUserDecided)가 approved/rejected는 보호하므로 사용자 판정은 안 덮인다.
-            set: { tier: tierOut, grade: 0, signals: mergedSignals, origin: f.origin, status: statusOut, decidedAt: null },
+            set: { tier: tierOut, grade: 0, signals: mergedSet, origin: f.origin, status: statusOut, decidedAt: null },
             setWhere: notUserDecided,
           });
         countDiff(pk, tierOut, 0);
@@ -431,11 +438,9 @@ async function applyFound(
       // probable(pending)일 때만 excerpt·매칭 근거 포함 — auto는 인박스 불필요
       if (status === "pending" && f.excerpt != null) signals.excerpt = f.excerpt;
       if (status === "pending" && f.matchEvidence) signals.matchEvidence = f.matchEvidence;
-      // LLM 인용 확인 기록(스펙 §7)도 pending일 때만 잇는다 — 발췌가 바뀌면 지운다(carryIdentityLlm).
-      if (status === "pending") {
-        const llm = carryIdentityLlm((prevOf.get(pk)?.signals ?? {}) as Record<string, unknown>, signals.excerpt);
-        if (llm !== undefined) signals.identityLlm = llm;
-      }
+      // LLM 인용 확인 기록(스펙 §7)도 pending일 때만 잇는다 — 지금 행 값에서, 발췌가 바뀌면 지운다(carryIdentityLlmSql).
+      // 새 행(충돌 없음)엔 기록이 없으니 values는 그대로다.
+      const signalsSet = status === "pending" ? sql`${JSON.stringify(signals)}::jsonb || ${carryIdentityLlmSql(signals.excerpt)}` : signals;
       await tx
         .insert(citations)
         .values({
@@ -446,7 +451,7 @@ async function applyFound(
         .onConflictDoUpdate({
           target: [citations.citingId, citations.citedId],
           // decidedAt: null — auto/pending은 미판정(위 G3 분기와 동일 정합, 07-19 점검).
-          set: { tier: t.tier, grade: t.grade, signals, origin: f.origin, status, decidedAt: null },
+          set: { tier: t.tier, grade: t.grade, signals: signalsSet, origin: f.origin, status, decidedAt: null },
           setWhere: notUserDecided,
         });
       countDiff(pk, t.tier, t.grade);

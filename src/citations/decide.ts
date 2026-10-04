@@ -19,10 +19,22 @@
  *   · approved 행은 재구축이 signals를 새로 짜되 판정 이력 키(userTier·llm*·identityLlm·decidedBy)와 함께 prev를 옮겨 싣는다 → 재구축 뒤에도 되돌릴 수 있다.
  *   · 되돌린 행은 다시 pending/auto(prev 없음)라 재구축의 일반 대상이다(신호·티어 재산정, 재발견 안 되면 스테일 정리).
  */
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { citations } from "@/db/schema";
 import type { Db } from "@/db/client";
-import type { ReconcileDecisionValue } from "@/app/api/reconcile/validate";
+
+/** 판정 값 — boolean = 신원(승인/거절), 문자열 = 성격 티어(07-18 결정 2형). 바디 검증(src/app/api/reconcile/validate.ts)이 이 타입을
+ *  가져다 쓴다(도메인 → 라우트 방향 — 리뷰 11). */
+export type ReconcileDecisionValue = boolean | "load" | "nominal";
+
+/**
+ * signals 갱신은 **바꾸는 키만** jsonb로 병합한다(리뷰 8): 읽은 signals를 통째로 다시 쓰면 읽기와 쓰기 사이에 재구축이 쓴 신호(멘션 수·
+ * 대조 재료·identityLlm)를 옛 값으로 덮는다. `drop` 키를 빼고 `add` 객체를 얹는다 — 가드 UPDATE 한 문장 안에서 현재 행에 적용된다.
+ */
+function patchSignals(add: Record<string, unknown>, drop: readonly string[] = []): SQL {
+  const base = drop.reduce<SQL>((acc, k) => sql`(${acc} - ${k}::text)`, sql`${citations.signals}`);
+  return sql`(${base} || ${JSON.stringify(add)}::jsonb)`; // 괄호 — 바깥에서 `-`(||보다 우선순위가 높다)를 이어 붙여도 이 덩어리에 걸리게
+}
 
 /** 성격 확정이 덮어쓰는 신호 키 — 되돌리기가 판정 전 값으로 돌린다. */
 export const PREV_SIGNAL_KEYS = ["needsLlm", "userTier"] as const;
@@ -44,8 +56,8 @@ export function parseCitationPrev(v: unknown): CitationPrev | null {
 }
 
 /**
- * 신원 판정(승인·거절) 한 벌 — pending 가드 UPDATE + `signals.prev = { status: "pending", tier }`. `extra`는 signals에 덧붙일 키
- * (LLM 판정의 identityLlm·decidedBy — 사람 판정은 없음). 읽은 뒤 상태가 바뀌었으면(사람·재구축·다른 회차) 덮지 않고 not_pending.
+ * 신원 판정(승인·거절) 한 벌 — pending 가드 UPDATE **한 문장**(읽기 없음) + `signals.prev = { status: "pending", tier }`. `extra`는 signals에
+ * 덧붙일 키(LLM 판정의 identityLlm·decidedBy — 사람 판정은 없음). 이미 pending이 아니면(사람·재구축·다른 회차) 덮지 않고 not_pending.
  * db는 트랜잭션이어도 된다(LLM 인입이 묶음 전체를 한 트랜잭션으로 부른다).
  */
 export async function decideCitationIdentity(
@@ -56,15 +68,14 @@ export async function decideCitationIdentity(
   extra: Record<string, unknown> = {},
 ): Promise<"approved" | "rejected" | "not_pending"> {
   const wherePending = and(eq(citations.citingId, citingId), eq(citations.citedId, citedId), eq(citations.status, "pending"));
-  const [row] = await db.select({ signals: citations.signals, tier: citations.tier }).from(citations).where(wherePending);
-  if (!row) return "not_pending";
-  const prev: CitationPrev = { status: "pending", tier: row.tier };
+  // prev는 갱신 문장 안에서 **지금 행의** tier로 만든다(읽은 뒤 재구축이 tier를 바꿨어도 되돌리기가 판정 직전 값으로 간다).
+  const prevSql = sql`jsonb_build_object('prev', jsonb_build_object('status', 'pending', 'tier', ${citations.tier}))`;
   const [updated] = await db
     .update(citations)
     .set({
       status: approve ? "approved" : "rejected",
       decidedAt: new Date(),
-      signals: { ...((row.signals ?? {}) as Record<string, unknown>), ...extra, prev },
+      signals: sql`${patchSignals(extra)} || ${prevSql}`,
     })
     .where(wherePending)
     .returning();
@@ -85,16 +96,14 @@ export async function decideCitation(
     // 대상은 pending(구 judge 승격 행) **또는 auto 규칙 미판정 행**(2026-09-24 judge 은퇴 — 인용 중요도 카드가 auto 회색지대를
     // 보여주므로 여기서도 받는다. 신원은 certain이라 approved로 올려도 연결 사실은 그대로다).
     const whereNature = and(pair, or(eq(citations.status, "pending"), eq(citations.status, "auto")));
-    const [row] = await db.select({ signals: citations.signals, status: citations.status, tier: citations.tier }).from(citations).where(whereNature);
+    const [row] = await db.select({ status: citations.status }).from(citations).where(whereNature);
     if (!row) return "not_pending";
-    const before = (row.signals ?? {}) as Record<string, unknown>;
-    const prevSignals: Record<string, unknown> = {};
-    for (const k of PREV_SIGNAL_KEYS) if (before[k] !== undefined) prevSignals[k] = before[k];
-    const prev: CitationPrev = { status: row.status as CitationPrev["status"], tier: row.tier, signals: prevSignals };
-    const signals = { ...before, needsLlm: false, userTier: decision, prev };
+    // prev = 지금 행의 status·tier + 덮어쓸 신호 키 중 **있던 것만**(jsonb_strip_nulls — 없던 키는 없음으로 복원) — 갱신 문장 안에서 만든다.
+    const prevSql = sql`jsonb_build_object('prev', jsonb_build_object('status', ${citations.status}, 'tier', ${citations.tier},
+      'signals', jsonb_strip_nulls(jsonb_build_object(${sql.join(PREV_SIGNAL_KEYS.map((k) => sql`${k}::text, ${citations.signals} -> ${k}::text`), sql`, `)}))))`;
     const [updated] = await db
       .update(citations)
-      .set({ status: "approved", tier: decision, signals, decidedAt: new Date() })
+      .set({ status: "approved", tier: decision, signals: sql`${patchSignals({ needsLlm: false, userTier: decision })} || ${prevSql}`, decidedAt: new Date() })
       .where(and(pair, eq(citations.status, row.status))) // 읽은 뒤 상태가 바뀌었으면(재구축·다른 탭) 덮지 않는다
       .returning();
     if (!updated) return "not_pending";
@@ -120,18 +129,18 @@ export async function undoCitationDecision(db: Db, citingId: string, citedId: st
   const sig = (row.signals ?? {}) as Record<string, unknown>;
   const prev = parseCitationPrev(sig.prev);
   if (!prev) return "not_found";
-  const signals: Record<string, unknown> = { ...sig };
-  delete signals.prev;
+  const drop: string[] = ["prev"];
+  const add: Record<string, unknown> = {};
   if (row.status === "approved" && prev.signals) {
-    // 성격 확정이었다(prev.signals가 있다) — 덮어쓴 키를 판정 전으로.
-    for (const k of PREV_SIGNAL_KEYS) delete signals[k];
-    Object.assign(signals, prev.signals);
+    // 성격 확정이었다(prev.signals가 있다) — 덮어쓴 키를 판정 전으로(있던 것만 되살리고 없던 키는 지운 채로).
+    drop.push(...PREV_SIGNAL_KEYS);
+    Object.assign(add, prev.signals);
   }
+  let signals = patchSignals(add, drop);
   if (sig.decidedBy === "llm") {
-    // 사람이 LLM 판정을 뒤집었다 — LLM은 이 쌍을 다시 판정하지 않는다(판정 기록은 남기고 표지만 세운다).
-    const llm = sig.identityLlm && typeof sig.identityLlm === "object" ? (sig.identityLlm as Record<string, unknown>) : {};
-    signals.identityLlm = { ...llm, overruled: true };
-    delete signals.decidedBy;
+    // 사람이 LLM 판정을 뒤집었다 — LLM은 이 쌍을 다시 판정하지 않는다(판정 기록은 지금 행 값 그대로 두고 표지만 세운다).
+    signals = sql`(${signals} - 'decidedBy'::text) || jsonb_build_object('identityLlm',
+      coalesce(${citations.signals} -> 'identityLlm', '{}'::jsonb) || '{"overruled": true}'::jsonb)`;
   }
   const [updated] = await db
     .update(citations)

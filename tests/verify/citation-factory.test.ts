@@ -10,7 +10,7 @@ import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import type { CallLlm } from "@/jobs/runners/types";
 import { mkCtx, reply, scriptedLlm } from "../jobs/runners/ctx-fixture";
 import { createCitationVerifier } from "@/verify/citation/factory";
-import { selectCitationTargets } from "@/verify/citation/select";
+import { pairCheckKeyOf, selectCitationTargets } from "@/verify/citation/select";
 import { citationAwaitingUser } from "@/citations/awaiting";
 import { seedPair } from "./citation-fixture";
 
@@ -29,20 +29,22 @@ describe("createCitationVerifier", () => {
     expect(v.targetLabel(batch)).toMatch(/^cite-[0-9a-f]{8}$/);
     expect(v.cardCount(batch)).toBe(2);
     expect(v.targetNote(batch)).toBe("인용 2쌍");
-    expect(v.parse(JSON.stringify({ pairs: [{ id: 1, verdict: "same", reason: "r" }] }))).toBeNull();
-    expect(v.resultLogParts({ outcome: "citationsChecked", slug: "b", cards: 1, same: 1, different: 0, unsure: 0, unread: 1, skipped: 2, dropped: 0 }))
-      .toEqual(["확인 1", "아님 0", "못 정함 0", "못 읽음 1", "건너뜀 2"]);
+    expect(v.parse(JSON.stringify({ pairs: [{ id: "P1", key: pairCheckKeyOf(batch.pairs[0]), verdict: "same", reason: "r" }] }))).toBeNull();
+    expect(v.resultLogParts({ outcome: "citationsChecked", slug: "b", cards: 1, same: 1, different: 0, unsure: 0, unread: 1, skipped: 2, stale: 1, dropped: 0 }))
+      .toEqual(["확인 1", "아님 0", "못 정함 0", "못 읽음 1", "건너뜀 2", "발췌 바뀜 1"]);
   });
 });
 
 describe("verify.citation 잡 러너 — 주입 callLlm 한 회차", () => {
   it("정상: 호출 1(도구 없음) · counters(묶음 1 + 쌍 4칸 + 공급자 칸) · 결과 로그 · 일부만 읽힌 묶음은 그 쌍만 적용", async () => {
-    const a = await seedPair(db);
-    const b = await seedPair(db);
-    const c = await seedPair(db);
+    const at = (s: number) => new Date(Date.UTC(2026, 9, 1, 0, 0, s)); // 묶음 순서(P1·P2·P3)를 고정
+    const a = await seedPair(db, { createdAt: at(1) });
+    const b = await seedPair(db, { createdAt: at(2) });
+    const c = await seedPair(db, { createdAt: at(3) });
     const llm = scriptedLlm(reply(JSON.stringify({ pairs: [
-      { id: 1, verdict: "same", reason: "같은 논문" },
-      { id: 2, verdict: "unsure", reason: "발췌 잘림" },
+      { id: "P1", key: pairCheckKeyOf(a), verdict: "same", reason: "같은 논문" },
+      { id: "P2", key: pairCheckKeyOf(b), verdict: "unsure", reason: "발췌 잘림" },
+      { id: "P3", key: pairCheckKeyOf(a), verdict: "different", reason: "다른 쌍의 키 — 버려진다" },
     ] })));
     const ctx = mkCtx(db, "verify.citation", { callLlm: llm.fn });
     expect(await runner().hasWork(ctx)).toBe(1);
@@ -57,7 +59,7 @@ describe("verify.citation 잡 러너 — 주입 callLlm 한 회차", () => {
       targetsV: 1, doneV: 1, vCitationBatches: 1, vSame: 1, vDifferent: 0, vUnsure: 1, vUnread: 1, failedV: 0, vUnparsed: 0, llmClaude: 1,
     });
     expect(ctx.logs.some((l) => /^Pass V: citation\/cite-[0-9a-f]{8} — 인용 3쌍$/.test(l))).toBe(true);
-    expect(ctx.logs.some((l) => /완료\(Pass V\) citation\/cite-[0-9a-f]{8} → 인용 확인\(cite-[0-9a-f]{8}\) — 카드 1장·확인 1·아님 0·못 정함 1·못 읽음 1$/.test(l))).toBe(true);
+    expect(ctx.logs.some((l) => /완료\(Pass V\) citation\/cite-[0-9a-f]{8} → 인용 확인\(cite-[0-9a-f]{8}\) — 카드 1장·확인 1·아님 0·못 정함 1·못 읽음 1·폐기 1$/.test(l))).toBe(true);
     const status = async (p: typeof a) => (await db.select().from(citations).where(eq(citations.citingId, p.citingId)))[0].status;
     expect([await status(a), await status(b), await status(c)]).toEqual(["approved", "pending", "pending"]);
     expect(await userCount()).toBe(1); // b(unsure) — c는 시도 1이라 아직 기계 몫
@@ -74,5 +76,20 @@ describe("verify.citation 잡 러너 — 주입 callLlm 한 회차", () => {
     }
     expect(await r.hasWork(mkCtx(db, "verify.citation", { manual: true }))).toBe(0);
     expect(await userCount()).toBe(2);
+  });
+
+  it("공급자 장애(callLlm 던짐 — OAuth 만료 등)는 시도를 태우지 않는다 · failedV · 쌍은 기계 차례 그대로", async () => {
+    const a = await seedPair(db);
+    const r = runner();
+    const llm = scriptedLlm(() => { throw new Error("OAuth token expired"); });
+    for (let i = 1; i <= 3; i++) {
+      const u = await r.runOne!(mkCtx(db, "verify.citation", { callLlm: llm.fn, manual: true }));
+      expect(u).toMatchObject({ status: "failed", counters: { failedV: 1 } });
+    }
+    const [row] = await db.select().from(citations).where(eq(citations.citingId, a.citingId));
+    expect((row.signals as Record<string, unknown>).identityLlm).toBeUndefined();
+    // 러너의 단위 억제가 재시도 빈도를 묶는다(hasWork는 억제 중인 묶음을 세지 않는다) — 쌍은 여전히 기계 차례다
+    expect((await selectCitationTargets(db, 5)).verify).toHaveLength(1);
+    expect(await userCount()).toBe(0);
   });
 });

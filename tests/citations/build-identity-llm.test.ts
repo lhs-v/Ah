@@ -33,6 +33,31 @@ const read = async (db: TestDb) =>
 const sig = (r: { signals: unknown }) => r.signals as Record<string, unknown>;
 const setLlm = async (db: TestDb, identityLlm: Record<string, unknown>) =>
   db.update(citations).set({ signals: { ...sig(await read(db)), identityLlm } });
+/** `citations`를 읽는 첫 select가 끝난 직후 `after`를 한 번 돌리는 db(재구축의 스냅숏 ↔ upsert 사이 경합 재현). */
+function afterCitationsRead(db: TestDb, after: () => Promise<unknown>): TestDb {
+  let fired = false;
+  const wrap = (b: object, armed: boolean): object => new Proxy(b, {
+    get(t, p, r) {
+      const v = Reflect.get(t, p, r) as unknown;
+      if (armed && p === "then" && typeof v === "function") {
+        return (res: (x: unknown) => unknown, rej: (e: unknown) => unknown) =>
+          (v as (a: unknown) => Promise<unknown>).call(t, async (x: unknown) => { if (!fired) { fired = true; await after(); } return x; }).then(res, rej);
+      }
+      if (typeof v !== "function") return v;
+      return (...a: unknown[]) => {
+        const out = (v as (...x: unknown[]) => unknown).apply(t, a);
+        return out && typeof out === "object" ? wrap(out, armed || (p === "from" && a[0] === citations)) : out;
+      };
+    },
+  });
+  return new Proxy(db, {
+    get(t, p, r) {
+      const v = Reflect.get(t, p, r) as unknown;
+      if (p === "select" && typeof v === "function") return (...a: unknown[]) => wrap((v as (...x: unknown[]) => object).apply(t, a), false);
+      return typeof v === "function" ? (v as (...x: unknown[]) => unknown).bind(t) : v;
+    },
+  }) as TestDb;
+}
 const awaitingLlm = async (db: TestDb) => (await db.select().from(citations).where(CITATION_AWAITING_LLM)).length;
 
 describe("buildCitationsForCorpus — identityLlm 잇기", () => {
@@ -65,6 +90,15 @@ describe("buildCitationsForCorpus — identityLlm 잇기", () => {
     await buildCitationsForCorpus(db);
     expect(sig(await read(db)).identityLlm).toEqual({ overruled: true });
     expect(await awaitingLlm(db)).toBe(0);
+  });
+
+  it("④ 스냅숏이 아니라 지금 행에서 잇는다 — 재구축이 citations를 읽은 뒤 검증기가 적은 판정·시도가 살아남는다(리뷰 8)", async () => {
+    const db = await fuzzyCorpus();
+    const llm = { verdict: "unsure", reason: "검증기가 방금 적음", attempts: 1 };
+    // citations 스냅숏 읽기가 끝난 직후에 검증기 인입이 끼어든다
+    const racing = afterCitationsRead(db, () => setLlm(db, llm));
+    await buildCitationsForCorpus(racing);
+    expect(sig(await read(db)).identityLlm).toEqual(llm);
   });
 
   it("③ LLM이 승인한 행 — 재구축이 identityLlm·decidedBy를 잇고, 그 뒤 되돌리면 overruled로 사람 대기", async () => {

@@ -57,6 +57,71 @@ describe("판정이 prev를 남긴다", () => {
   });
 });
 
+/** 읽기(select)가 끝난 직후 `after`를 돌리는 db — 판정의 "읽고 쓰는 사이"에 재구축이 신호를 쓰는 경합을 재현한다. */
+function racing(db: TestDb, after: () => Promise<unknown>): TestDb {
+  let fired = false;
+  const wrap = (b: object): object => new Proxy(b, {
+    get(t, p, r) {
+      const v = Reflect.get(t, p, r) as unknown;
+      if (p === "then" && typeof v === "function") {
+        return (res: (x: unknown) => unknown, rej: (e: unknown) => unknown) =>
+          (v as (a: unknown, b: unknown) => Promise<unknown>).call(t, async (x: unknown) => { if (!fired) { fired = true; await after(); } return x; }, undefined).then(res, rej);
+      }
+      if (typeof v !== "function") return v;
+      return (...a: unknown[]) => {
+        const out = (v as (...x: unknown[]) => unknown).apply(t, a);
+        return out && typeof out === "object" ? wrap(out) : out;
+      };
+    },
+  });
+  return new Proxy(db, {
+    get(t, p, r) {
+      const v = Reflect.get(t, p, r) as unknown;
+      return p === "select" && typeof v === "function" ? (...a: unknown[]) => wrap((v as (...x: unknown[]) => object).apply(t, a)) : v;
+    },
+  }) as TestDb;
+}
+
+describe("판정·되돌리기는 바꾸는 키만 병합한다(리뷰 8 — 읽고 쓰는 사이 재구축이 쓴 신호를 덮지 않는다)", () => {
+  it("신원 판정은 읽기 없는 한 문장 — 경합 창이 없다 · 다른 신호 키는 그대로", async () => {
+    const db = await createTestDb();
+    await seed(db, { status: "pending", tier: "nominal", signals: { excerpt: "…", mentionCount: 2 } });
+    let fired = false;
+    expect(await decideCitation(racing(db, async () => { fired = true; }), A, B, true)).toBe("approved");
+    expect(fired).toBe(false);
+    expect(sig(await read(db))).toEqual({ excerpt: "…", mentionCount: 2, prev: { status: "pending", tier: "nominal" } });
+  });
+
+  it("성격 확정: 읽은 뒤 재구축이 쓴 신호(mentionCount·needsLlm)·tier가 살아남고, prev는 판정 직전(지금) 값", async () => {
+    const db = await createTestDb();
+    await seed(db, { status: "auto", tier: "nominal", signals: { needsLlm: true } });
+    const rebuild = () => db.update(citations).set({ tier: "load", signals: { needsLlm: true, mentionCount: 9 } });
+    expect(await decideCitation(racing(db, rebuild), A, B, "nominal")).toBe("approved");
+    const r = await read(db);
+    expect(sig(r)).toMatchObject({
+      mentionCount: 9, needsLlm: false, userTier: "nominal",
+      prev: { status: "auto", tier: "load", signals: { needsLlm: true } },
+    });
+    expect(await undoCitationDecision(db, A, B)).toBe("auto");
+    expect(await read(db)).toMatchObject({ tier: "load", signals: { needsLlm: true, mentionCount: 9 } });
+  });
+
+  it("되돌리기: 읽은 뒤 재구축이 쓴 신호가 살아남고, LLM 판정이면 identityLlm은 지금 행 값에 overruled만 얹는다", async () => {
+    const db = await createTestDb();
+    await seed(db, { status: "pending", tier: "nominal" });
+    await decideCitationIdentity(db, A, B, true, { identityLlm: { verdict: "same", reason: "r" }, decidedBy: "llm" });
+    const rebuild = async () => {
+      const cur = sig(await read(db));
+      await db.update(citations).set({ signals: { ...cur, mentionCount: 4, identityLlm: { verdict: "same", reason: "r", attempts: 1 } } });
+    };
+    expect(await undoCitationDecision(racing(db, rebuild), A, B)).toBe("pending");
+    const s = sig(await read(db));
+    expect(s).toMatchObject({ mentionCount: 4, identityLlm: { verdict: "same", reason: "r", attempts: 1, overruled: true } });
+    expect(s.prev).toBeUndefined();
+    expect(s.decidedBy).toBeUndefined();
+  });
+});
+
 describe("undoCitationDecision", () => {
   it("신원 승인 되돌리기 → pending · tier 복원 · decided_at null · prev 제거, 다시 판정할 수 있다", async () => {
     const db = await createTestDb();
