@@ -329,6 +329,21 @@ describe("loadJobsState — 표 데이터", () => {
     errSpy.mockRestore();
   });
 
+  it("커버리지 '예산으로는 P일'은 그 잡의 유효 주기로 다시 잰다 — github 주기 3·대상 300·예산 50 → 18일(캐시 값은 매일 기준 6)", async () => {
+    const db = await createTestDb();
+    await db.insert(jobPolicy).values({ jobId: "github", intervalDays: 3 });
+    const base = { oldestAt: null, never: 0, stale: 0, roundSize: 1, budget: null, achievableDays: 1 };
+    const fake = {
+      s2: { ...base, job: "s2", targets: 0, targetDays: 10, achievableDays: 10 },
+      cwc: { ...base, job: "cwc", targets: 0, targetDays: 7, achievableDays: 7 },
+      github: { ...base, job: "github", targets: 300, targetDays: 4, roundSize: 75, budget: 50, achievableDays: 6 },
+      authors: { ...base, job: "authors", targets: 0, targetDays: 7, achievableDays: 7 },
+    } as const;
+    const s = await load(db, { loadCoverage: async () => fake });
+    expect(job(s, "github").coverage?.achievableDays).toBe(18);
+    expect(job(s, "authors").coverage?.achievableDays).toBe(7); // 예산 없음 — 주기(기본 7일)와 무관하게 목표
+  });
+
   it("오늘 호출 = Task 7 todayLlmCalls 한 벌(llmClaude+llmCodex · 로컬 자정 이후 — R35) · 상한 = llm_policy.daily_cap", async () => {
     const db = await createTestDb();
     await loadLlmPolicy(db); // 기본 행

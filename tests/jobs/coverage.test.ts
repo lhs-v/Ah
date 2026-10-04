@@ -43,6 +43,12 @@ describe("achievableDaysFor", () => {
     expect(achievableDaysFor(97, 4, 50)).toBe(4);
     expect(achievableDaysFor(300, 4, 50)).toBe(6);
   });
+  it("주기 반영 — 한 바퀴 = ⌈대상 ÷ 예산⌉ 회차 × 주기: github 주기 3·대상 300·예산 50 → 18일 · 예산 없으면 주기와 무관하게 목표", () => {
+    expect(achievableDaysFor(300, 4, 50, 3)).toBe(18);
+    expect(achievableDaysFor(300, 4, 50, 1)).toBe(achievableDaysFor(300, 4, 50)); // 기본 1 = 종전 값
+    expect(achievableDaysFor(97, 4, 50, 3)).toBe(6); // 2회차 × 3일
+    expect(achievableDaysFor(300, 10, null, 3)).toBe(10);
+  });
 });
 
 describe("coverageState — 묵은 대상의 비율(2개 이상 ∧ 대상의 1/10 이상)", () => {

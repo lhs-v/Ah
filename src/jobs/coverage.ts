@@ -49,10 +49,11 @@ export function roundSizeFor(targets: number, targetDays: number, intervalDays: 
   return Math.max(1, Math.ceil((targets * intervalDays) / targetDays));
 }
 
-/** 예산으로 실제 지킬 수 있는 최대 나이(일). 예산이 없으면 목표 그대로, 있으면 한 바퀴에 드는 날수와 목표 중 큰 쪽. */
-export function achievableDaysFor(targets: number, targetDays: number, budget: number | null): number {
+/** 예산으로 실제 지킬 수 있는 최대 나이(일). 예산이 없으면 목표 그대로, 있으면 한 바퀴에 드는 날수와 목표 중 큰 쪽.
+ *  한 바퀴 = ⌈대상 ÷ 회차 예산⌉ 회차 × 주기(intervalDays마다 한 회차 — 주기를 늘리면 예산에 묶인 바퀴도 그만큼 길어진다). */
+export function achievableDaysFor(targets: number, targetDays: number, budget: number | null, intervalDays: number = 1): number {
   if (budget == null) return targetDays;
-  return Math.max(targetDays, Math.ceil(targets / budget));
+  return Math.max(targetDays, Math.ceil(targets / budget) * intervalDays);
 }
 
 /** 화면·경보의 "N일 전" — 올림이다: "N일 전"은 N일까지 묵었다는 뜻이라, 두 배를 넘긴 대상이 글에서도 목표의 두 배보다 크게
@@ -175,6 +176,7 @@ export async function loadCoverage(
       // authors는 회차 상한이 없다(harvestAuthorProfiles가 매 회차 대상 전부) — 계산값이 아니라 실제 회차 크기를 싣는다.
       roundSize: job === "authors" ? f.targets : roundSizeFor(f.targets, targetDays),
       budget,
+      // 매일 한 회차 기준 — 캐시라 잡의 주기를 모른다. 화면(view.ts coverageViewOf)이 유효 주기로 다시 계산한다.
       achievableDays: achievableDaysFor(f.targets, targetDays, budget),
     };
   }
