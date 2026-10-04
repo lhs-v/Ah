@@ -69,3 +69,22 @@ export function inboxTotal(c: InboxCounts): number;               // 여섯 흐�
 - 남은 옛 링크 전수(`grep`: `/reconcile`·`/venues/confirm`·`/concepts/proposals`·`mode=focus`)를 `inboxHref`로. `?from=` 백링크 규약(`nav-back.ts`) 유지.
 - `/status` 대기열 문구의 낡은 낱말("정리" 단계 등), `terms.ts` 용어 정리.
 - `docs/ARCHITECTURE.md`: §1의 해당 도메인 문단에 인박스 허브 구절, §5에 한 줄(새 절 금지). 스펙을 구현 결과로 현행화.
+
+## Task 7 — `verify.citation`(LLM 인용 확인) · 브랜치 `llm-verify-links`
+스펙 §7. ARCHITECTURE §2 "새 검증기(E3)"·"새 잡(L1)" 체크리스트의 자리를 **전부** 채운다(빠진 자리 0 — 체크리스트 항목별로 한 일을 보고).
+- `src/verify/citation/{select,prompt,parse,apply,factory}.ts` + `VERIFIER_FACTORIES`·`VerifyKind` 등록. 대상 = 20쌍 묶음. 순수 조각(프롬프트 조립·파서·판정 적용 계획)은 단위 테스트, 인입은 PGlite.
+- 잡: `JOB_IDS`·`JOB_META`(describe 3줄·기본값)·`RUNNERS`·`SUMMARY_RULES`·`JOB_ORDER`·counters/요약 어휘(확인·아님·못 정함).
+- 술어: `src/citations/awaiting.ts`에 `CITATION_AWAITING_LLM`·`CITATION_AWAITING_USER`(잡이 꺼져 있으면 pending 전부가 사람 대기)를 두고 counts·로더·status-data·검증기 select가 함께 쓴다.
+- 인박스: 인용 카드에 LLM 사유 한 줄(unsure일 때), `scope=llm` 선택 목록(최근 30일 LLM 판정 + [되돌리기] — `overruled` 표지), `/status` 대기열에 "인용 검증 대기".
+- 재구축(`src/citations/build.ts`): pending 행 signals 재작성 시 `identityLlm` 보존(발췌가 바뀌면 삭제).
+- 테스트는 `callLlm` 주입(실 LLM·실 네트워크 금지).
+
+## Task 8 — `verify.venue`(LLM 출처 확정)
+- 마이그레이션 0063(추가만): `papers.venue_checked_at timestamp`·`venue_check jsonb`·`venue_verify_attempts integer default 0`.
+- `src/verify/venue/*` + 등록·잡 4자리. 웹 검색 + `http-check`. `applyVenue`에 원천 `llm`(PRIORITY·SQL case·`VenueSource` 타입·배지 `metaSourceBadge`류가 있으면 같이), `unassign`을 `llm` 원천에도.
+- 술어: 출처 대기(사람) = 후보 ∧ (unsure ∨ 시도 소진 ∨ 잡 꺼짐) — `loadVenueGap`·counts·로더 한 벌. 출처 없는 논문 선택 목록은 그대로 + `scope=llm`.
+- 카드: LLM 사유·근거 URL 표시.
+
+## Task 9 — 알림·문서
+- 스포트라이트 종류 `citation_verified`(17번째 — `kinds.ts`·`types.ts`·수집기 `library.ts`·`text.ts`·탐침·테스트 핀 16→17, 스펙 2026-10-02 §3 표에 한 행).
+- ARCHITECTURE: §2 체크리스트에 이번 추가 실측 한 줄씩(E3·L1), §5 한 줄, 소유권 표. 스펙 §7 현행화.

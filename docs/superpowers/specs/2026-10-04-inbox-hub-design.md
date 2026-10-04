@@ -89,6 +89,25 @@
 - `getJourneyStage`는 처리 중(processing ∧ pdf 없음)도 repair로 판정한다(논문 페이지의 카드가 "처리 중 — 끝나면 사라진다"로 말한다). 대기 큐(`loadJourneyQueue`)는 processing을 세우지 않으므로 인박스 수·카드에는 들지 않는다(H6). 단계 판정 자체를 나누는 일은 남아 있다.
 - 옛 경로 redirect 세 페이지(`/reconcile`·`/venues/confirm`·`/concepts/proposals`)의 삭제 시점 — 옛 북마크용이라 지금은 남긴다(지울 때 `/concepts/proposals`의 개념 slug 예약어 `proposals`도 함께 정리 — `src/notes/reserved-concept-slugs.ts`).
 
+## §7 LLM 검증 잡 — 인용 확인·출처 확정(사용자 결정 2026-10-04)
+
+인용 확인과 출처 확정은 정답이 있는 사실 확인이다 — 사람이 하기 전에 LLM 잡이 먼저 판정하고, **LLM이 못 정한 것만** 인박스에 남긴다(H6의 연장). 기존 검증기 계약(`src/verify/verifier.ts` — 선별 → 프롬프트 → 파서 → 한 트랜잭션 인입, 러너 `createVerifyRunners`)을 그대로 쓴다. ARCHITECTURE §2의 "새 검증기"·"새 잡" 체크리스트가 자리 목록의 정본이다.
+
+| | `verify.citation` | `verify.venue` |
+|---|---|---|
+| 대상 | `citations.status='pending'` ∧ 아직 LLM이 안 본 쌍(또는 발췌가 바뀐 쌍) ∧ 시도 < 3. 한 호출에 20쌍 묶음(기관 승격 묶음과 같은 모양) | ① 출처 미연결 후보(`loadVenueGap().unlinked`) 중 아직 안 본 논문 ② 출처가 없는 논문(`unpublished`) 중 안 봤거나 본 지 90일 지난 논문(나중에 게재될 수 있다). 논문 한 편 = 한 호출 |
+| 도구 | 없음(재료가 다 있다: 참고문헌 발췌·매칭 근거 ↔ 서재 논문의 제목·저자·연도·arXiv id) | 웹 검색(`allowedTools: ["WebSearch"]` — 벤치마크 검증기 관례) + 근거 URL의 HTTP 실측(`src/verify/http-check.ts`) |
+| 답 | 쌍마다 `same` / `different` / `unsure` + 사유 한 문장 | `assigned`(기존 출처 id 또는 새 출처 {약칭·종류} + 게재 연도 + 근거 URL) / `unpublished`(게재처 없음 — 지금은) / `unsure` + 사유 |
+| 인입 | same → `approved` · different → `rejected`(둘 다 `signals.prev` 저장 — 사람 판정과 같은 되돌리기 경로, `signals.identityLlm = {verdict, reason, at}`·`decidedBy: "llm"`) · unsure → `pending` 유지 + `identityLlm.verdict='unsure'`. UPDATE는 `status='pending'` 가드(사람이 먼저 판정했으면 건드리지 않는다) | assigned → `applyVenue`에 새 원천 `llm`(우선순위 seed < s2 < **llm** < conferences < user — 사람과 학회 수확이 이긴다) + 기존 `venue_change` 소식(스포트라이트 `venue_rank` 카드가 알린다) · 모든 답은 `papers.venue_checked_at`·`venue_check`(jsonb: verdict·reason·url)에 남긴다(마이그레이션 0063, 추가만) |
+| 사람 대기(인박스) | `pending` ∧ (LLM이 `unsure` ∨ 시도 3회 소진 ∨ 잡이 꺼져 있음) — 카드에 LLM의 사유를 보인다 | 미연결 후보 ∧ (LLM이 `unsure` ∨ 시도 소진 ∨ 잡이 꺼져 있음) — 카드에 사유 |
+| 사람이 뒤집기 | `/inbox?stream=citation&scope=llm`(선택 목록 — 최근 30일 LLM 판정, [되돌리기] = 기존 `/api/reconcile/undo`; 되돌린 쌍은 `identityLlm.overruled`가 서서 LLM이 다시 판정하지 않고 사람 대기로 간다) | 기존 출처 해제(`unassign`)를 `llm` 원천에도 허용 — 해제하면 `venue_check.overruled`가 서서 사람 대기로 간다. 진입: `/inbox?stream=venue&scope=llm` |
+| 알림 | 스포트라이트 새 종류 `citation_verified`(서재가 바뀜 갈래 — 하루 한 장 "인용 N건 자동 확인(M건 아님)", 목적지 = 위 선택 목록) | 기존 `venue_rank` 카드 |
+| 재구축과의 맞물림 | 재구축이 `pending` 행의 signals를 다시 쓸 때 `identityLlm`을 잇는다(발췌가 바뀌면 지운다 — 다시 본다). approved·rejected 존중은 기존 그대로 | 학회 수확·S2가 나중에 출처를 주면 우선순위 규칙대로(conferences가 llm을 이긴다) |
+
+잡 정의: 둘 다 `group: "llm"`·`mode: "batch"`·`usesProvider: true`·`usesWindow: true`(조용한 시간 준수)·기본 `perHour` 5(검증기 관례). `/status/jobs` 표·LLM 정책 카드·요약 어휘·`JOB_ORDER`·`/status` 대기열("인용 검증 대기"·"출처 검증 대기" — 기계 차례인 수)에 든다.
+
+안전장치: 07-20 사고(낱말 겹침 자동 매칭이 TMLR을 JMLR로 확정) 때문에 세운 "확인 없이 확정 금지"는 **규칙 기반 제안**에 대한 것이다 — LLM 판정은 근거 URL 실측·원장·되돌리기·사람 우선 가드·알림 카드를 갖춘 별도 경로다. 새 출처를 만들 때는 약칭이 기존 출처와 겹치면 기존 것으로 접는다(`upsertVenue`).
+
 [^superhuman]: Superhuman, Split Inbox. https://blog.superhuman.com/how-to-split-your-inbox-in-superhuman/
 [^linear]: Linear Docs, Triage. https://linear.app/docs/triage
 [^prodigy]: Prodigy, Web application. https://prodi.gy/docs/api-web-app
