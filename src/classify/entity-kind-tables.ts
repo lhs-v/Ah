@@ -151,6 +151,8 @@ export const ENTITY_NOT_FOUND: Record<EntityKind, string> = {
  * kind별 Pass D 도구 정책(벤치마크 엔티티 Task 5) — benchmark 종만 WebSearch를 허용한다:
  * links·hfId 수집이 그 프롬프트의 요구다(buildEnrichPrompt 벤치마크 변형). 개념·분야는 undefined =
  * `--allowedTools` 플래그 자체가 안 붙는다(buildClaudeArgs 계약 — 기존 호출과 바이트 동일).
+ * 벤치마크도 **채울 것이 남았을 때만** 이 도구를 싣는다(10-04 — links·hfId가 둘 다 찬 벤치마크는 그 지시도 도구도 없이 절만
+ * 묻는다: run-enrich.ts benchmarkNeedsLinkSearch). 이 표는 "그 kind가 쓸 수 있는 도구"이고, 회차별 판단은 그쪽이다.
  * undefined도 **명시 항목**이다 — 새 kind가 오면 "도구를 줄 것인가"를 여기서 반드시 답하게 된다.
  * 소비 판단 함수는 run-enrich.ts의 enrichAllowedTools(테스트가 닿는 층 — 그쪽 도크가 배치 근거).
  */

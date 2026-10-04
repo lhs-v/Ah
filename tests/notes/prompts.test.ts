@@ -426,6 +426,31 @@ describe("buildEnrichPrompt", () => {
       for (const k of BENCHMARK_LINK_KINDS) expect(line).toContain(`"${k}"`);
     });
 
+    // 10-04 — 인입은 비어 있을 때만 채우므로, links·hfId가 이미 찬 벤치마크에게 검색을 시키면 결과가 버려진다.
+    // 호출자(runEnrich)가 benchmarkLinkSearch: false를 주면 지시 문단과 출력 스키마 두 칸이 **함께** 빠진다 — 절은 그대로 묻는다.
+    it("benchmarkLinkSearch: false면 links 지시·출력 스키마가 빠지고 절 질문·명사·CWC 문구는 그대로다", () => {
+      const p = buildEnrichPrompt({ target: bench(), excerpts: [], benchmarkLinkSearch: false });
+      expect(p).not.toContain("WebSearch");
+      expect(p).not.toContain("추측 URL 금지");
+      expect(p).not.toContain("hfId");
+      const line = formatLine(p);
+      expect(line).not.toContain('"links"');
+      for (const k of ENRICH_SECTION_KEYS) expect(line).toContain(`"${k}"`);
+      expect(p).toContain("# 벤치마크: HumanEval");
+      expect(p).toContain("무엇을 어떻게 측정하는가");
+      expect(p).toContain("벤치마크에는 CWC 원문 층이 없다");
+      // 기본값(미지정)과 true는 같은 프롬프트다 — 기존 호출자는 한 글자도 안 바뀐다.
+      expect(buildEnrichPrompt({ target: bench(), excerpts: [], benchmarkLinkSearch: true }))
+        .toBe(buildEnrichPrompt({ target: bench(), excerpts: [] }));
+    });
+
+    it("benchmarkLinkSearch는 개념·분야 프롬프트를 바꾸지 않는다(무시된다)", () => {
+      for (const flag of [true, false]) {
+        expect(buildEnrichPrompt({ target: target(), excerpts: [], benchmarkLinkSearch: flag }))
+          .toBe(buildEnrichPrompt({ target: target(), excerpts: [] }));
+      }
+    });
+
     it("벤치마크에는 CWC 원문 층이 없다고 정직하게 말한다(분야의 '설명이 없다' 문구를 빌리지 않는다)", () => {
       const p = buildEnrichPrompt({ target: bench(), excerpts: [] });
       expect(p).toContain("벤치마크에는 CWC 원문 층이 없다");

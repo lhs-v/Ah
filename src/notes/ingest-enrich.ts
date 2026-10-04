@@ -42,7 +42,8 @@ import { ENRICH_PROMPT_VERSION } from "./prompts";
  */
 export type IngestEnrichResult = SectionWriteTally & {
   /**
-   * benchmark 전용 links·hfId 인입 결과(Task 5) — benchmark가 아니면 null. 절 여섯 칸(단위: 절)과
+   * benchmark 전용 links·hfId 인입 결과(Task 5) — benchmark가 아니면 null(runEnrich는 links·hfId를 **묻지 않은** 벤치마크
+   * 회차도 null로 돌려준다 — run-enrich.ts benchmarkNeedsLinkSearch). 절 여섯 칸(단위: 절)과
    * 합산되지 않고 `EnrichTally`에도 안 올라간다(job_runs.summary의 키 집합은 계약이라 가볍게 못 늘린다
    * — NoteRunSummary satisfies) — 소비처는 러너 로그 한 줄(`enrichDoneLine`)이다.
    * `hfIdConflict` = 다른 벤치마크가 이미 그 hfId를 갖고 있어 **그 필드만 포기**했다(아래 판정부의

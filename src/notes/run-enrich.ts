@@ -43,7 +43,9 @@
  * 버전 추적으로 바꾸려면 이력 스키마가 달라져야 하고 그건 상한이 정할 일이 아니다. **대신 로그가
  * 이 차이를 말해야 한다** — 그래서 이월이 `deferredNew`/`deferredSeen` 두 칸이고 문장도 둘이다.
  */
+import { eq } from "drizzle-orm";
 import type { Db } from "@/db/client";
+import { benchmarks } from "@/db/schema";
 import type { EnrichTarget } from "@/classify/enrich-targets";
 import type { EntityKind } from "@/classify/entity-description";
 import { ENRICH_ALLOWED_TOOLS, ENRICH_SECTION_KEYS } from "@/classify/entity-kind-tables";
@@ -130,6 +132,20 @@ export function enrichAllowedTools(kind: EntityKind): readonly string[] | undefi
   return ENRICH_ALLOWED_TOOLS[kind];
 }
 
+/**
+ * 이 벤치마크에게 links·hfId 웹 검색을 시킬 것인가 — **채울 것이 남았을 때만**(10-04). 인입은 비어 있을 때만 채우므로
+ * (ingest-enrich.ts — 사람 확인을 거친 값을 나중 LLM 출력이 덮지 않는다) 둘 다 찬 벤치마크의 검색 결과는 버려진다: 실측으로
+ * 활성 벤치마크 137종 전부가 links를 갖고 있었고, 벤치마크 보강 140회 중 101회가 "안 채움"이었다. links·hfId의 웹 확인은
+ * 벤치마크 검증기(verify.benchmark)가 생성 시점에 이미 한다.
+ *
+ * 남았다 = links가 비었거나 hfId가 비었다. ⚠ 알려진 한계: "hfId 충돌로 포기"(다른 벤치마크가 그 id를 선점 — 다음에도 같은 결과)와
+ * "HF에 없는 벤치마크"는 어디에도 기록되지 않아(표지를 둘 칸이 benchmarks에 없다) hfId만 빈 벤치마크는 보강 때마다 계속 검색한다.
+ * 행이 없으면(선별 뒤 사라짐) true — 종전 동작 그대로 두고 인입이 판단한다.
+ */
+export function benchmarkNeedsLinkSearch(row: { links: unknown[] | null; hfId: string | null } | undefined): boolean {
+  return row === undefined || row.links == null || row.hfId == null;
+}
+
 export type EnrichDeps = {
   /** `claude -p` 호출. 러너가 모델·effort를 이미 닫아 넘긴다(여기는 프롬프트만 안다).
    *  `allowedTools`(Task 5)는 runEnrich가 `enrichAllowedTools`로 판단해 넘긴다 — undefined면 도구 플래그
@@ -155,11 +171,19 @@ export async function runEnrich(db: Db, target: EnrichTarget, deps: EnrichDeps):
   // 논문에서 길어 온 개념을 "같은 논문에 함께 나온다"고 말하면 프롬프트가 거짓말을 한다.
   const related = await collectRelatedConcepts(db, capped.target, capped.shownPaperIds);
   deps.log?.(enrichStartLine(target, capped, excerpts.length));
-  const raw = await deps.callLlm(
-    buildEnrichPrompt({ target: capped.target, excerpts, related }),
-    enrichAllowedTools(capped.target.kind),
+  // 벤치마크의 links·hfId 웹 검색은 채울 것이 남았을 때만(benchmarkNeedsLinkSearch) — 아니면 그 지시 문단과 도구 없이 절만 묻는다.
+  // 프롬프트(지시·스키마)와 도구는 같은 불리언을 본다: 한쪽만 빠지면 "검색하라는데 도구가 없다" 또는 "도구는 있는데 묻지 않는다"가 된다.
+  const isBenchmark = capped.target.kind === "benchmark";
+  const linkSearch = isBenchmark && benchmarkNeedsLinkSearch(
+    (await db.select({ links: benchmarks.links, hfId: benchmarks.hfId }).from(benchmarks).where(eq(benchmarks.id, capped.target.id)).limit(1))[0],
   );
-  return ingestEnrich(db, capped.target, raw);
+  const raw = await deps.callLlm(
+    buildEnrichPrompt({ target: capped.target, excerpts, related, benchmarkLinkSearch: linkSearch }),
+    isBenchmark && !linkSearch ? undefined : enrichAllowedTools(capped.target.kind),
+  );
+  const result = await ingestEnrich(db, capped.target, raw);
+  // 묻지 않은 회차는 links·hfId 결과 칸을 비운다 — 완료 로그(enrichDoneLine)가 "안 채움"(찾아봤는데 못 채움)으로 읽히지 않게.
+  return isBenchmark && !linkSearch ? { ...result, benchmark: null } : result;
 }
 
 /**

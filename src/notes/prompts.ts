@@ -388,6 +388,9 @@ const UNTITLED_PAPER = "(제목 없음)";
  * 지시(웹 검색 — 러너가 이 종에만 WebSearch를 허용한다, run-enrich.ts `enrichAllowedTools`)와 출력
  * 스키마가 붙는다. 갈래는 전부 `isBenchmark` 뒤에 있어 **개념·분야 프롬프트는 바이트 불변**이다 —
  * 그래서 이 변형은 ENRICH_PROMPT_VERSION 상향 없이 들어간다(상수 주석의 근거).
+ * links·hfId 갈래는 **채울 것이 남은 벤치마크에만** 실린다(10-04 — `benchmarkLinkSearch`): 둘 다 찬 벤치마크는 그 문단·스키마·
+ * 웹 검색 도구 없이 절만 묻는다. 이것도 버전 상향 없음 — 절 출력 형식은 그대로고, 빠지는 것은 인입이 어차피 버리던 칸뿐이다
+ * (올리면 개념·분야·벤치마크 전량이 재보강 큐에 선다 — 상수 주석 "올릴 때 무슨 일이").
  *
  * 절 4개(개념 층 T8 · 스펙 §4): 묻는 절은 `PROMPT_SECTION_KEYS[kind]`가 정한다 — 절 보강 세 kind는
  * definition·history·usage·related 넷이고, history는 "근거는 셋뿐"의 **유일한 예외**(출처 표기 강제),
@@ -409,6 +412,10 @@ export function buildEnrichPrompt(input: {
   /** related 절의 후보(classify/enrich-neighbors.ts). 기본값 []는 "후보를 못 모았다"가 아니라
    *  "이 호출자는 그 재료를 안 준다"이고, 프롬프트는 두 경우를 같게 말한다(없으면 no_change). */
   related?: readonly NeighborConcept[];
+  /** 벤치마크 전용 — links·hfId 수집 지시(웹 검색)와 그 출력 스키마를 실을지. 기본 true(종전 그대로).
+   *  호출자(run-enrich.ts benchmarkLinkSearchNeeded)가 **채울 것이 남은 벤치마크에만** true를 준다: 인입은 비어 있을 때만
+   *  채우므로(ingest-enrich.ts) 둘 다 찬 벤치마크에게 검색을 시키면 결과가 버려진다. 개념·분야에서는 무시된다. */
+  benchmarkLinkSearch?: boolean;
 }): string {
   const { target, excerpts, related = [] } = input;
   const noun = ENRICH_NOUN[target.kind];
@@ -419,6 +426,9 @@ export function buildEnrichPrompt(input: {
   // Record로 만들면 개념·분야 칸에 "없음"을 세워야 하는데, 이 갈래들의 계약은 kind별 값이 아니라
   // "benchmark 밖으로는 한 글자도 새지 않는다"이고 그 형태는 불리언 게이트가 정직하다.
   const isBenchmark = target.kind === "benchmark";
+  // links·hfId 갈래(지시 문단 + 출력 스키마 두 칸)는 채울 것이 남은 벤치마크에만 — 둘이 함께 움직여야 한다(지시 없이 스키마만
+  // 남으면 LLM이 기억으로 URL을 지어 채운다). 절 질문·명사·CWC 문구는 isBenchmark 그대로다.
+  const wantsBenchmarkLinks = isBenchmark && (input.benchmarkLinkSearch ?? true);
 
   // 잠금 판정은 `lockedAt` 하나다(entity_sections 컬럼 주석 — `actor='user'`가 아니다). 절이 아예
   // 없으면 잠기지 않은 것이고, 빈 절도 쓸 자리다.
@@ -466,7 +476,7 @@ export function buildEnrichPrompt(input: {
   // 퇴화 입력(정상 경로에 없음 — 함수 도크)에서 `{, "links"…}` 같은 깨진 스키마를 안 만들기 위함이다.
   const format = [
     ...openKeys.map((k) => `"${k}": {"text": string, "reason": string} | "no_change"`),
-    ...(isBenchmark
+    ...(wantsBenchmarkLinks
       ? [
           `"links": [{"kind": ${BENCHMARK_LINK_KINDS.map((k) => `"${k}"`).join("|")}, "url": string, "reason": string}]`,
           `"hfId": string|null`,
@@ -491,7 +501,7 @@ export function buildEnrichPrompt(input: {
     ENRICH_EXCERPT_RULE,
     ...(openKeys.includes("history") ? [ENRICH_HISTORY_RULE] : []),
     ...(wantsRelated ? [ENRICH_RELATED_RULE] : []),
-    ...(isBenchmark ? [ENRICH_BENCHMARK_LINKS_RULE] : []),
+    ...(wantsBenchmarkLinks ? [ENRICH_BENCHMARK_LINKS_RULE] : []),
     [
       `출력 형식(JSON): {${format}}`,
       // 길이 지침. 숫자를 주지 않는 이유는 그 숫자가 곧 채워야 할 분량으로 읽히기 때문이다 —
