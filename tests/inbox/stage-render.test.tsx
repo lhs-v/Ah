@@ -56,7 +56,10 @@ describe("InboxStage — 인용 흐름 카드", () => {
   it("행동 줄은 카드 id로 다시 그리고 누른 버튼의 포커스를 놓는다(F1 — 포커스가 남으면 다음 카드에서 Enter·Space가 그 행동을 누른다)", () => {
     expect(html).toContain('data-stage-actions="c1|d1"');
     const src = fs.readFileSync(path.join(process.cwd(), "src/app/inbox/inbox-stage.tsx"), "utf8");
-    expect(src).toMatch(/<div key=\{cur!\.id\} data-stage-actions=/);
+    expect(src).toContain("<div key={`actions:${stream}:${cur!.id}`} data-stage-actions=");
+    // 근거와 행동 줄은 형제다 — key가 같으면 React가 중복 key로 옛 근거를 붙들어, 흐름·카드를 바꿔도 본문이 안 바뀐다(10-04 버그).
+    expect(src).toContain("<Evidence key={`evidence:${stream}:${cur!.id}`}");
+    expect(src).not.toMatch(/key=\{cur!\.id\}/);
     expect(src).toContain("onClick={(e) => { e.currentTarget.blur(); trigger(a); }}");
   });
   it("최근 결정 줄과 키 안내", () => {

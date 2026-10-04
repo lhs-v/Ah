@@ -196,10 +196,12 @@ export default function InboxStage({ stream, from, items, above, below }: {
           <StageEmpty stream={stream} />
         ) : (
           <>
-            <Evidence key={cur!.id} item={item} from={streamHref(stream, null)} decide={settle} registerLocal={registerLocal} />
+            {/* 근거와 행동 줄은 **형제**라 key가 서로 달라야 한다(둘 다 카드 id면 React가 중복 key로 옛 근거를 붙든다 —
+                흐름·카드를 바꿔도 본문이 안 바뀌던 10-04 버그). 흐름 키도 넣는다: 흐름이 달라도 같은 자리의 무대라서다. */}
+            <Evidence key={`evidence:${stream}:${cur!.id}`} item={item} from={streamHref(stream, null)} decide={settle} registerLocal={registerLocal} />
             {/* 행동 줄은 카드 id로 다시 마운트하고 누른 버튼의 포커스를 놓는다 — 포커스가 남으면 다음 카드에서 Enter·Space가
                 그 버튼(= 같은 자리의 행동)을 눌러 읽지 않은 카드를 판정한다(구 /reconcile은 카드째 key로 재마운트했다). */}
-            <div key={cur!.id} data-stage-actions={cur!.id} style={{ display: "flex", gap: GAP.inner, flexWrap: "wrap", alignItems: "center" }}>
+            <div key={`actions:${stream}:${cur!.id}`} data-stage-actions={cur!.id} style={{ display: "flex", gap: GAP.inner, flexWrap: "wrap", alignItems: "center" }}>
               {actions.map((a) => (
                 <span key={a.n} style={{ display: "inline-flex", alignItems: "center", gap: GAP.inner }}>
                   <button type="button" title={a.title} onClick={(e) => { e.currentTarget.blur(); trigger(a); }} style={actionButton(a.emphasized)}>
