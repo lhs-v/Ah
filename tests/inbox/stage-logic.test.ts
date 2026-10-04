@@ -1,19 +1,17 @@
 /**
  * 인박스 무대 순수 로직(스펙 §3) — 카드 순서(바꾸지 않는다)·다음/이전(감는다)·지금 카드(id 고정)·결정·되돌리기의 상태 전이·결정 이력(최대 10)·
- * "i / N"(대기·선택 구간)·행동 선언 → 숫자 키·local 행동 등록표·키 → 무대 행동(입력 포커스·수정키 규칙은 journey-keys 한 벌,
- * 자동 반복·한글 입력 상태)·나가는 곳.
+ * "i / N"(대기·선택 구간)·행동 선언 → 무대 행동·local 행동 등록표·←/→ 키(입력 포커스·수정키 규칙은 journey-keys 한 벌)·나가는 곳.
  */
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  ACTION_MAX, EMPTY_STAGE, RECENT_MAX, START_CURSOR, addId, allowsAct, cursorAfterHide, cursorStep, decideFail,
-  decideStart, lastUndoable, markUndone, moveCard, neighborStream, pushRecent, registerLocalIn, removeId, resolveCursor, runLocal,
+  ACTION_MAX, EMPTY_STAGE, RECENT_MAX, START_CURSOR, addId, cursorAfterHide, cursorStep, decideFail,
+  decideStart, markUndone, moveCard, pushRecent, registerLocalIn, removeId, resolveCursor, runLocal,
   stageActions, stageKeyAction, stagePosition, undoDone, undoFail, visibleOrder,
   type LocalRegistry, type StageState,
 } from "@/app/inbox/inbox-stage-logic";
 import { exitTarget } from "@/app/inbox/stage-parts";
-import { STREAM_KEYS } from "@/inbox/streams";
 import type { StageAction, StageResult } from "@/app/inbox/stage-contract";
 
 const el = (tagName: string, extra: Record<string, unknown> = {}) => ({ tagName, isContentEditable: false, ...extra });
@@ -189,36 +187,29 @@ describe("최근 결정", () => {
     expect(RECENT_MAX).toBe(10);
     expect(xs.map((x) => x.seq)).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3]);
   });
-  it("u = 되돌리기가 있는 가장 최근 결정", () => {
-    const undo = () => {};
-    type E = { seq: number; undo?: () => void };
-    expect(lastUndoable<E>([{ seq: 3 }, { seq: 2, undo }, { seq: 1, undo }])).toEqual({ seq: 2, undo });
-    expect(lastUndoable<E>([{ seq: 1 }])).toBeNull();
-  });
-  it("되돌린 결정은 줄이 남고(덱으로 돌아옴) u의 대상에서 빠진다", () => {
+  it("되돌린 결정은 줄이 남는다(덱으로 돌아옴)", () => {
     const undo = () => {};
     type E = { seq: number; undo?: () => void; undone?: boolean };
     const xs = markUndone<E>([{ seq: 2, undo }, { seq: 1, undo }], 2);
     expect(xs).toEqual([{ seq: 2, undo, undone: true }, { seq: 1, undo }]);
-    expect(lastUndoable(xs)).toEqual({ seq: 1, undo });
   });
 });
 
 describe("행동 선언 → 무대 행동", () => {
   const ok = (): Promise<StageResult> => Promise.resolve({ ok: true, summary: "" });
   const act = (label: string, extra: Partial<{ emphasis: boolean }> = {}): StageAction => ({ label, run: ok, ...extra });
-  it("배열 순서 = 숫자 키, 강조는 1번만(2번 이후의 emphasis는 무시)", () => {
+  it("배열 순서 = 버튼 순서, 강조는 첫 행동만(둘째 이후의 emphasis는 무시)", () => {
     const shown = stageActions([act("맞다"), act("아니다", { emphasis: true })]);
-    expect(shown.map((a) => [a.n, a.label, a.emphasized])).toEqual([[1, "맞다", true], [2, "아니다", false]]);
+    expect(shown.map((a) => [a.label, a.emphasized])).toEqual([["맞다", true], ["아니다", false]]);
   });
-  it("1번 강조는 끌 수 있다", () => {
+  it("첫 행동의 강조는 끌 수 있다", () => {
     expect(stageActions([act("지정", { emphasis: false })])[0].emphasized).toBe(false);
   });
   it("4개를 넘으면 자른다", () => {
     expect(stageActions(["1", "2", "3", "4", "5"].map((l) => act(l)))).toHaveLength(ACTION_MAX);
   });
   it("local 행동은 local 키를 그대로 싣는다", () => {
-    expect(stageActions([{ label: "다른 프로필", local: "other" }])[0]).toMatchObject({ n: 1, local: "other" });
+    expect(stageActions([{ label: "다른 프로필", local: "other" }])[0]).toMatchObject({ local: "other", emphasized: true });
   });
 });
 
@@ -245,83 +236,43 @@ describe("local 행동 등록표(계약 registerLocal)", () => {
   });
 });
 
-describe("흐름 이동(h/l)·나가는 곳", () => {
-  it("STREAM_KEYS 순서의 이웃, 끝에서는 감는다", () => {
-    expect(neighborStream("author", 1)).toBe("alias");
-    expect(neighborStream("author", -1)).toBe("repair");
-    expect(neighborStream(STREAM_KEYS[0], -1)).toBe(STREAM_KEYS[STREAM_KEYS.length - 1]);
-    expect(neighborStream(STREAM_KEYS[STREAM_KEYS.length - 1], 1)).toBe(STREAM_KEYS[0]);
-  });
-  it("Esc·백링크 = 받은 ?from, 없으면 홈", () => {
+describe("나가는 곳", () => {
+  it("백링크 = 받은 ?from, 없으면 홈", () => {
     expect(exitTarget("/status")).toBe("/status");
     expect(exitTarget(null)).toBe("/");
     const page = fs.readFileSync(path.join(process.cwd(), "src/app/inbox/page.tsx"), "utf8");
-    expect(page).toContain("exitTarget(from)"); // 백링크가 무대 Esc와 같은 함수
+    expect(page).toContain("exitTarget(from)");
   });
 });
 
-describe("stageKeyAction", () => {
-  it("키 표", () => {
-    expect(key("j")).toEqual({ kind: "next" });
-    expect(key("k")).toEqual({ kind: "prev" });
-    expect(key("h")).toEqual({ kind: "stream", delta: -1 });
-    expect(key("l")).toEqual({ kind: "stream", delta: 1 });
-    expect(key("1")).toEqual({ kind: "act", index: 0 });
-    expect(key("4")).toEqual({ kind: "act", index: 3 });
-    expect(key("Enter")).toEqual({ kind: "act", index: 0, enter: true });
-    expect(key("u")).toEqual({ kind: "undo" });
-    expect(key("Escape")).toEqual({ kind: "exit" });
-    expect(key("5")).toBeNull();
-    expect(key("x")).toBeNull();
+describe("stageKeyAction — ←/→ 카드 넘기기뿐(판정·되돌리기·흐름 이동·나가기 키 없음)", () => {
+  it("→ 다음 · ← 이전, 그 밖의 키는 없다", () => {
+    expect(key("ArrowRight")).toEqual({ kind: "next" });
+    expect(key("ArrowLeft")).toEqual({ kind: "prev" });
+    for (const k of ["1", "2", "3", "4", "Enter", " ", "u", "j", "k", "h", "l", "Escape", "ArrowUp", "ArrowDown"]) {
+      expect(key(k)).toBeNull();
+    }
   });
-  it("Enter = 1번(되돌릴 수 있을 때만) — 되돌릴 수 없는 행동은 숫자 키·클릭만", () => {
-    const enter = { kind: "act", index: 0, enter: true } as const;
-    const one = { kind: "act", index: 0 } as const;
-    expect(allowsAct(enter, { irreversible: true })).toBe(false);
-    expect(allowsAct(enter, {})).toBe(true);
-    expect(allowsAct(one, { irreversible: true })).toBe(true);
-    const src = fs.readFileSync(path.join(process.cwd(), "src/app/inbox/inbox-stage.tsx"), "utf8");
-    expect(src).toContain("if (!allowsAct(a, act)) return false;"); // preventDefault도 하지 않는다(run이 false)
-    expect(src).toContain("1번(되돌릴 수 있을 때)"); // 키 안내가 사실대로
-  });
-  it("입력·textarea·select·contenteditable 포커스 중에는 아무 키도 가로채지 않는다", () => {
+  it("입력·textarea·select·contenteditable 포커스 중에는 가로채지 않는다(커서 이동은 그 칸의 것)", () => {
     for (const t of [el("INPUT"), el("TEXTAREA"), el("SELECT"), el("DIV", { isContentEditable: true })]) {
-      for (const k of ["j", "1", "Enter", "u", "Escape", "h"]) expect(key(k, t)).toBeNull();
+      expect(key("ArrowRight", t)).toBeNull();
+      expect(key("ArrowLeft", t)).toBeNull();
     }
   });
-  it("버튼·링크 포커스의 Enter는 그 요소의 것 — 숫자 키·j는 통한다", () => {
-    for (const t of [el("BUTTON"), el("A")]) {
-      expect(key("Enter", t)).toBeNull();
-      expect(key("1", t)).toEqual({ kind: "act", index: 0 }); // 숫자 키에는 enter 표지가 없다
-      expect(key("j", t)).toEqual({ kind: "next" });
-    }
+  it("버튼·링크 포커스에서도 통한다", () => {
+    for (const t of [el("BUTTON"), el("A")]) expect(key("ArrowRight", t)).toEqual({ kind: "next" });
   });
-  it("⌘·Ctrl·Alt 조합은 전역 단축키의 몫", () => {
-    expect(key("k", el("DIV"), { metaKey: true })).toBeNull();
-    expect(key("1", el("DIV"), { ctrlKey: true })).toBeNull();
-    expect(key("l", el("DIV"), { altKey: true })).toBeNull();
-  });
-  it("자동 반복은 행동·되돌리기를 내지 않는다 — 이동은 그대로", () => {
-    for (const k of ["1", "2", "Enter", "u"]) expect(key(k, el("DIV"), { repeat: true })).toBeNull();
-    expect(key("j", el("DIV"), { repeat: true })).toEqual({ kind: "next" });
-    expect(key("l", el("DIV"), { repeat: true })).toEqual({ kind: "stream", delta: 1 });
-  });
-  it("한글 입력 상태(e.key가 자모·Process)에서도 j/k/h/l/u는 물리 키로", () => {
-    expect(key("ㅓ", el("DIV"), { code: "KeyJ" })).toEqual({ kind: "next" });
-    expect(key("Process", el("DIV"), { code: "KeyK" })).toEqual({ kind: "prev" });
-    expect(key("ㅗ", el("DIV"), { code: "KeyH" })).toEqual({ kind: "stream", delta: -1 });
-    expect(key("ㅣ", el("DIV"), { code: "KeyL" })).toEqual({ kind: "stream", delta: 1 });
-    expect(key("ㅕ", el("DIV"), { code: "KeyU" })).toEqual({ kind: "undo" });
-    expect(key("ㅕ", el("DIV"), { code: "KeyU", repeat: true })).toBeNull();
-    expect(key("ㅁ", el("DIV"), { code: "KeyA" })).toBeNull();
-  });
-  it("라틴 글자는 e.key가 이긴다 — Shift+J(대문자)는 물리 키로 j가 되지 않는다", () => {
-    expect(key("J", el("DIV"), { code: "KeyJ" })).toBeNull();
-  });
-  it("한글 입력 상태라도 입력칸 포커스면 가로채지 않는다", () => {
-    expect(key("ㅓ", el("INPUT"), { code: "KeyJ" })).toBeNull();
+  it("⌘·Ctrl·Alt 조합은 전역 단축키·브라우저의 몫", () => {
+    expect(key("ArrowLeft", el("DIV"), { metaKey: true })).toBeNull();
+    expect(key("ArrowRight", el("DIV"), { ctrlKey: true })).toBeNull();
+    expect(key("ArrowLeft", el("DIV"), { altKey: true })).toBeNull();
   });
   it("문서 자체 포커스(target 없음)는 정상", () => {
-    expect(key("j", null)).toEqual({ kind: "next" });
+    expect(key("ArrowRight", null)).toEqual({ kind: "next" });
+  });
+  it("무대에 판정 키 배선이 없다(소스 핀) — 키 이벤트는 move만 부른다", () => {
+    const src = fs.readFileSync(path.join(process.cwd(), "src/app/inbox/inbox-stage.tsx"), "utf8");
+    expect(src).toContain("if (latest.current.move(a)) e.preventDefault();");
+    expect(src).not.toMatch(/e\.code|e\.repeat|<kbd|Kbd/);
   });
 });

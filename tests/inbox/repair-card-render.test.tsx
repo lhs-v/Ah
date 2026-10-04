@@ -1,10 +1,10 @@
 /**
  * 인박스 무대 + 수집 복구·메타 확인 흐름 카드 정적 렌더(스펙 §2 repair 행 · §3) — stage-render.test.tsx와 같은 기법.
  *   ① 메타 확인: 질문(STREAM_META.repair.question) · 근거(붙은 서지 vs 본문 추정 제목 — 여정 카드와 같은 표시부) ·
- *      1 맞음(강조, 되돌릴 수 있음) · 2 다른 논문(되돌릴 수 없음) · arXiv ID 입력칸
+ *      맞음(강조, 되돌릴 수 있음) · 다른 논문(되돌릴 수 없음) · arXiv ID 입력칸
  *   ② 복구: 질문 "왜 못 들어왔나?" · 근거(멈춘 사유·단계·오류) · 갈래 셋(repairMode — 서버 retry가 하는 일):
- *      실패 → 1 다시 시도(입력칸 없음) · 2 PDF 올리기 / 메타 미해소 ∧ 본문 → 1 다시 시도(arXiv·제목) · 2 PDF 올리기 /
- *      본문 없음 ∧ 실패 아님 → 1 PDF 올리기뿐 · 숨은 파일 입력
+ *      실패 → 다시 시도(입력칸 없음) · PDF 올리기 / 메타 미해소 ∧ 본문 → 다시 시도(arXiv·제목) · PDF 올리기 /
+ *      본문 없음 ∧ 실패 아님 → PDF 올리기뿐 · 숨은 파일 입력
  *   ③ 흡수 알림 줄(닫기) — 카드 위 흐름 줄 ④ 빈 흐름
  */
 import { describe, it, expect } from "vitest";
@@ -43,7 +43,7 @@ const noPdf: RepairItem = {
 };
 
 describe("InboxStage — 메타 확인 카드", () => {
-  const html = render(<InboxStage stream="repair" from={null} items={[meta, failed]} />);
+  const html = render(<InboxStage stream="repair" items={[meta, failed]} />);
   it("질문 · 단계 꼬리표 · i / N · 판단하면 줄", () => {
     expect(html).toContain(STREAM_META.repair.question);
     expect(html).toContain("메타 확인");
@@ -55,11 +55,11 @@ describe("InboxStage — 메타 확인 카드", () => {
     expect(html).toContain("본문 추정 제목");
     expect(html).toContain(`href="/papers/p-meta?from=%2Finbox%3Fstream%3Drepair"`);
   });
-  it("행동: 1 맞음(강조·되돌릴 수 있음) · 2 다른 논문(되돌릴 수 없음) · arXiv 입력칸(2번이 포커스)", () => {
-    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>맞음<\/button><\/span>/);
-    expect(html).toMatch(/<kbd[^>]*>2<\/kbd>다른 논문<\/button><span[^>]*>되돌릴 수 없음/);
+  it("행동: 맞음(강조·되돌릴 수 있음) · 다른 논문(되돌릴 수 없음) · arXiv 입력칸([다른 논문]이 포커스)", () => {
+    expect(html).toMatch(/border:1px solid var\(--accent-gold\)[^>]*>맞음<\/button><\/span>/);
+    expect(html).toMatch(/<button[^>]*>다른 논문<\/button><span[^>]*>되돌릴 수 없음/);
     expect(html.match(/border:1px solid var\(--accent-gold\)/g)).toHaveLength(1);
-    expect(html).toContain('aria-label="올바른 arXiv ID"'); // 2번(local)이 registerLocal로 포커스하는 칸
+    expect(html).toContain('aria-label="올바른 arXiv ID"'); // [다른 논문](local)이 registerLocal로 포커스하는 칸
   });
   it("다른 논문 입력칸은 비어 있다(지금 ID로 미리 채우지 않는다) — 지금 ID와 같은 값은 제출을 막는다(최종 리뷰 S10a)", () => {
     expect(html).not.toContain('value="1706.03762"');
@@ -75,38 +75,38 @@ describe("InboxStage — 메타 확인 카드", () => {
 });
 
 describe("InboxStage — 복구 카드", () => {
-  it("실패: 멈춘 단계·오류 · 다시 시도가 하는 일 · 1 다시 시도 · 2 PDF 올리기 — arXiv 입력칸 없음(서버가 쓰지 않는다)", () => {
-    const html = render(<InboxStage stream="repair" from={null} items={[failed]} />);
+  it("실패: 멈춘 단계·오류 · 다시 시도가 하는 일 · 다시 시도 · PDF 올리기 — arXiv 입력칸 없음(서버가 쓰지 않는다)", () => {
+    const html = render(<InboxStage stream="repair" items={[failed]} />);
     expect(html).toContain(REPAIR_QUESTION);
     expect(html).toContain("복구");
     expect(html).toMatch(/멈춘 단계: <span[^>]*>텍스트 추출<\/span>/);
     expect(html).toContain("pdf parse error");
     expect(html).toContain("다시 시도하면 실패한 단계(텍스트 추출)를 다시 돌린다");
-    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>다시 시도<\/button><span[^>]*>되돌릴 수 없음/);
-    expect(html).toMatch(/<kbd[^>]*>2<\/kbd>PDF 올리기<\/button><span[^>]*>되돌릴 수 없음/);
+    expect(html).toMatch(/<button[^>]*>다시 시도<\/button><span[^>]*>되돌릴 수 없음/);
+    expect(html).toMatch(/<button[^>]*>PDF 올리기<\/button><span[^>]*>되돌릴 수 없음/);
     expect(html).not.toContain("arXiv ID 수동 입력");
-    expect(html).toContain('aria-label="PDF 파일 선택"');      // 2번(local)이 여는 파일 선택
+    expect(html).toContain('aria-label="PDF 파일 선택"');      // [PDF 올리기](local)가 여는 파일 선택
     expect(html).not.toContain("inbox-repair-");              // DOM id 우회 없음(계약 registerLocal)
   });
   it("실패는 본문이 없어도 다시 시도를 낸다(fetch_pdf 실패도 재시도가 된다)", () => {
-    const html = render(<InboxStage stream="repair" from={null} items={[{ ...failed, paper: { ...failed.paper, hasPdf: false, failure: null } }]} />);
+    const html = render(<InboxStage stream="repair" items={[{ ...failed, paper: { ...failed.paper, hasPdf: false, failure: null } }]} />);
     expect(html).toContain("본문(PDF)이 없습니다");
     expect(html).toContain("다시 시도하면 실패한 잡을 다시 돌린다");
-    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>다시 시도<\/button>/);
-    expect(html).toMatch(/<kbd[^>]*>2<\/kbd>PDF 올리기<\/button>/);
+    expect(html).toMatch(/<button[^>]*>다시 시도<\/button>/);
+    expect(html).toMatch(/<button[^>]*>PDF 올리기<\/button>/);
   });
-  it("메타 미해소 ∧ 본문 있음: 1 다시 시도(arXiv ID 또는 제목) · 2 PDF 올리기", () => {
-    const html = render(<InboxStage stream="repair" from={null} items={[resolve]} />);
+  it("메타 미해소 ∧ 본문 있음: 다시 시도(arXiv ID 또는 제목) · PDF 올리기", () => {
+    const html = render(<InboxStage stream="repair" items={[resolve]} />);
     expect(html).toContain("본문은 있습니다 — 메타를 해소하면 이어집니다");
-    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>다시 시도<\/button><span[^>]*>되돌릴 수 없음/);
-    expect(html).toMatch(/<kbd[^>]*>2<\/kbd>PDF 올리기<\/button>/);
-    expect(html).toContain('aria-label="arXiv ID 수동 입력"'); // 1번(local)이 이 칸의 값으로 제출
+    expect(html).toMatch(/<button[^>]*>다시 시도<\/button><span[^>]*>되돌릴 수 없음/);
+    expect(html).toMatch(/<button[^>]*>PDF 올리기<\/button>/);
+    expect(html).toContain('aria-label="arXiv ID 수동 입력"'); // [다시 시도](local)가 이 칸의 값으로 제출
     expect(html).not.toContain("다시 돌린다");
   });
-  it("본문 없음 ∧ 실패 아님: 1 PDF 올리기뿐(재해소 손잡이 없음)", () => {
-    const html = render(<InboxStage stream="repair" from={null} items={[noPdf]} />);
+  it("본문 없음 ∧ 실패 아님: PDF 올리기뿐(재해소 손잡이 없음)", () => {
+    const html = render(<InboxStage stream="repair" items={[noPdf]} />);
     expect(html).toContain("본문(PDF)이 없습니다");
-    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>PDF 올리기<\/button>/);
+    expect(html).toMatch(/<button[^>]*>PDF 올리기<\/button>/);
     expect(html).not.toContain("다시 시도");
     expect(html).not.toContain("inbox-repair-arxiv-");
   });
@@ -114,7 +114,7 @@ describe("InboxStage — 복구 카드", () => {
     const processing: RepairItem = {
       stage: "repair", paper: { id: "p-proc", title: "Fetching", status: "processing", arxivId: "2401.00001", hasPdf: false, failure: null },
     };
-    const html = render(<InboxStage stream="repair" from={null} items={[processing]} />);
+    const html = render(<InboxStage stream="repair" items={[processing]} />);
     expect(html).toContain("처리 중 — 끝나면 사라진다");
     expect(html).toMatch(/data-stage-actions="repair:p-proc"[^>]*><\/div>/); // 행동 줄이 비었다
     expect(html).not.toContain("PDF 올리기");
@@ -144,7 +144,7 @@ describe("수집 복구 흐름 줄", () => {
     expect(fs.readFileSync(path.join(process.cwd(), "src/app/inbox/repair-card.tsx"), "utf8")).not.toContain("export function AbsorbedNotices");
   });
   it("빈 흐름은 진행할 목록 없음 + emptyNote, 아래 줄(노트 대기)은 선다", () => {
-    const html = render(<InboxStage stream="repair" from={null} items={[]} below={<p>정리 노트를 기다리는 논문 2편</p>} />);
+    const html = render(<InboxStage stream="repair" items={[]} below={<p>정리 노트를 기다리는 논문 2편</p>} />);
     expect(html).toContain("진행할 목록 없음");
     expect(html).toContain(STREAM_META.repair.emptyNote);
     expect(html).toContain("정리 노트를 기다리는 논문 2편");

@@ -29,7 +29,7 @@ type AssignBody = { venueId?: string; create?: { shortName: string; kind?: strin
 type Pending = { body: AssignBody; label: string };
 
 export const MATCH_LABEL: Record<VenueSuggestion["match"], string> = { exact: "정확 일치", prefix: "접두 일치", token: "토큰 일치" };
-/** 행동 줄에 서는 제안 수 — 4번은 "목록·새 출처"(무대 행동 상한 4). */
+/** 행동 줄에 서는 제안 수 — 넷째 자리는 "목록·새 출처"(무대 행동 상한 4). */
 const MAX_SUGGESTIONS = 3;
 
 const fieldLabel = { fontSize: FS_BADGE, color: "var(--muted)" } as const;

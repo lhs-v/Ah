@@ -512,8 +512,8 @@ function ReaderShell({
       const s = shortcutRef.current;
       const a = s.api;
       switch (e.key) {
-        // j/k = 한 화면 스크롤(의도된 차이 — 감사 B5 A110). 한 건씩 넘기는 인박스 무대(/inbox — 옛 /reconcile·/venues/confirm
-        // 덱을 대신한다)의 j/k는 "건너뛰기/이전 카드"지만, 리더는 덱이 아니라 읽기 화면이라 현행을 유지한다.
+        // j/k = 한 화면 스크롤(감사 B5 A110). 한 건씩 넘기는 인박스 무대(/inbox)는 ←/→로 카드를 넘기고 판정 단축키가 없다 —
+        // 리더는 덱이 아니라 읽기 화면이라 현행을 유지한다.
         case "j":
         case "J":
           if (a) a.scrollByViewport(1);

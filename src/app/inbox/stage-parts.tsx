@@ -2,18 +2,18 @@
  * 인박스 공용 조각(스펙 §3) — 무대(클라)·레일(서버)·page(서버)가 같이 쓰는 표시 부품과 흐름 주소.
  * 순수 — 상태 없음, 서버 모듈 import 없음(클라 번들에 들어간다). 치수는 home-scale.ts, 색은 globals.css 변수만.
  */
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties } from "react";
 import Link from "next/link";
 import { STREAM_META, inboxHref, type StreamKey } from "@/inbox/streams";
 import { withFrom } from "@/app/nav-back";
-import { BUTTON_H, BUTTON_PAD_X, CHIP_MIN_H, FS, FS_BADGE, GAP, RADIUS, TAG_RADIUS } from "@/app/home/home-scale";
+import { BUTTON_H, BUTTON_PAD_X, CHIP_MIN_H, FS, GAP, RADIUS } from "@/app/home/home-scale";
 
-/** 흐름 주소 — 받은 from이 있으면 이어 붙인다(레일 줄·h/l — 흐름을 옮겨도 Esc의 복귀처를 잃지 않는다). */
+/** 흐름 주소 — 받은 from이 있으면 이어 붙인다(레일 줄 — 흐름을 옮겨도 백링크의 복귀처를 잃지 않는다). */
 export function streamHref(k: StreamKey, from: string | null): string {
   return from ? withFrom(inboxHref(k), from) : inboxHref(k);
 }
 
-/** 인박스를 나가는 곳 — Esc(무대)와 백링크(page)가 같이 쓴다. 받은 유효한 ?from, 없으면 홈(스펙 §3 "Esc 들어온 곳으로"). */
+/** 인박스를 나가는 곳 — 백링크(page). 받은 유효한 ?from, 없으면 홈(들어온 곳으로). */
 export function exitTarget(from: string | null): string {
   return from ?? "/";
 }
@@ -35,7 +35,7 @@ export const field: CSSProperties = {
   border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)",
 };
 
-/** 행동 버튼 — 강조(1번)는 금색 테두리·굵게. */
+/** 행동 버튼 — 강조(첫 행동)는 금색 테두리·굵게. */
 export function actionButton(emphasized: boolean): CSSProperties {
   return {
     height: BUTTON_H, padding: `0 ${BUTTON_PAD_X}px`, borderRadius: RADIUS, fontSize: FS[0], fontFamily: "inherit",
@@ -43,20 +43,6 @@ export function actionButton(emphasized: boolean): CSSProperties {
     color: emphasized ? "var(--accent-gold)" : "var(--text)", fontWeight: emphasized ? 600 : 400, cursor: "pointer",
     display: "inline-flex", alignItems: "center", gap: GAP.inner,
   };
-}
-
-/** 키 표시(숫자 키·j 등). */
-export function Kbd({ children }: { children: ReactNode }) {
-  return (
-    <kbd
-      style={{
-        fontSize: FS_BADGE, fontFamily: "inherit", border: "1px solid var(--border)", borderRadius: TAG_RADIUS,
-        padding: `0 ${GAP.inner}px`, color: "var(--muted)",
-      }}
-    >
-      {children}
-    </kbd>
-  );
 }
 
 /** ?paper=·?expand=가 가리킨 논문이 수집 복구 덱에 없을 때(처리 중 — 큐가 세우지 않는다 · 이미 끝남) 무대 위 한 줄 —

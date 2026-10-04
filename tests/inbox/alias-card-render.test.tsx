@@ -1,8 +1,8 @@
 /**
  * 인박스 무대 + 소속 표기 흐름 카드 정적 렌더(스펙 §2 alias 행 · §3) — stage-render.test.tsx와 같은 기법.
  *   ① 질문 · i / N · 근거(표기 · 층 · 시도 수 · 붙은 서재 논문 제목 3 + 외 N) · "판단하면" 줄
- *   ② 행동 1 기관 고르기(강조) · 2 새 기관 · 3 기관 아님 · 4 다시 자동 처리("되돌릴 수 없음"은 4번만)
- *   ③ 재지정 폼 = /institutions 표기 표와 같은 컴포넌트(기관 select + 새 기관… · [적용]) — 새 기관 칸은 2번을 누른 뒤에 열린다
+ *   ② 행동 기관 고르기(강조) · 새 기관 · 기관 아님 · 다시 자동 처리("되돌릴 수 없음"은 마지막만)
+ *   ③ 재지정 폼 = /institutions 표기 표와 같은 컴포넌트(기관 select + 새 기관… · [적용]) — 새 기관 칸은 [새 기관]을 누른 뒤에 열린다
  */
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
@@ -25,7 +25,7 @@ const labX: AliasItem = {
 const lone: AliasItem = { ...labX, raw: "Lone", layer: "current_affiliation", papers: [], paperCount: 0 };
 
 describe("InboxStage — 소속 표기 카드", () => {
-  const html = render(<InboxStage stream="alias" from={null} items={[labX, lone]} />);
+  const html = render(<InboxStage stream="alias" items={[labX, lone]} />);
 
   it("질문 · i / N · 판단하면 줄", () => {
     expect(html).toContain(STREAM_META.alias.question);
@@ -40,11 +40,10 @@ describe("InboxStage — 소속 표기 카드", () => {
     expect(html).toContain("Third");
     expect(html).toContain("외 2편");
   });
-  it("행동 1 기관 고르기(강조) · 2 새 기관 · 3 기관 아님 · 4 다시 자동 처리 — 되돌릴 수 없음은 4번만", () => {
-    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>기관 고르기<\/button>/);
-    expect(html).toMatch(/<kbd[^>]*>2<\/kbd>새 기관<\/button>/);
-    expect(html).toMatch(/<kbd[^>]*>3<\/kbd>기관 아님<\/button>/);
-    expect(html).toMatch(/<kbd[^>]*>4<\/kbd>다시 자동 처리<\/button><span[^>]*>되돌릴 수 없음<\/span>/);
+  it("행동 기관 고르기(강조) · 새 기관 · 기관 아님 · 다시 자동 처리(이 순서) — 되돌릴 수 없음은 마지막만", () => {
+    expect(html).toMatch(
+      /<button[^>]*>기관 고르기<\/button>[\s\S]*<button[^>]*>새 기관<\/button>[\s\S]*<button[^>]*>기관 아님<\/button>[\s\S]*<button[^>]*>다시 자동 처리<\/button><span[^>]*>되돌릴 수 없음<\/span>/,
+    );
     expect(html.match(/되돌릴 수 없음/g)).toHaveLength(1);
     expect(html.match(/border:1px solid var\(--accent-gold\)/g)).toHaveLength(1);
   });
@@ -60,12 +59,12 @@ describe("InboxStage — 소속 표기 카드", () => {
 
 describe("소속 표기 카드 — 갈래", () => {
   it("붙은 서재 논문이 없으면 그렇게 적는다", () => {
-    const html = render(<InboxStage stream="alias" from={null} items={[lone]} />);
+    const html = render(<InboxStage stream="alias" items={[lone]} />);
     expect(html).toContain("현재 소속 · 자동 처리 3회 실패");
     expect(html).toContain("붙은 서재 논문 없음");
   });
   it("빈 흐름은 진행할 목록 없음 + emptyNote", () => {
-    const html = render(<InboxStage stream="alias" from={null} items={[]} />);
+    const html = render(<InboxStage stream="alias" items={[]} />);
     expect(html).toContain("진행할 목록 없음");
     expect(html).toContain(STREAM_META.alias.emptyNote);
   });

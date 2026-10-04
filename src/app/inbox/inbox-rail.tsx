@@ -2,7 +2,7 @@
  * 인박스 레일(스펙 §3) — 서버 컴포넌트, 순수 props. 맨 위 "판단 대기 N건", 묶음 제목(작은 글자), 흐름 줄(이름 + 수 / 0이면 "없음").
  * 선택된 줄은 왼쪽 막대(좁은 화면은 금색 테두리 칩). 0건 흐름도 남는다(H3 — 비어 있으면 숨기지 않고 상태를 적는다).
  * 수는 loadInboxCounts 한 벌(내비 뱃지·홈 판단 대기·/status와 같은 값). 줄은 링크 — 받은 ?from=을 이어 붙인다
- * (흐름을 옮겨도 Esc의 복귀처를 잃지 않는다). 넓이·막대·칩 전환은 globals.css .inbox-*(960 분기)가 맡는다.
+ * (흐름을 옮겨도 백링크의 복귀처를 잃지 않는다). 넓이·막대·칩 전환은 globals.css .inbox-*(960 분기)가 맡는다.
  */
 import Link from "next/link";
 import { inboxTotal, type InboxCounts } from "@/inbox/counts";

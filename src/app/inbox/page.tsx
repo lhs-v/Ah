@@ -24,7 +24,7 @@ import { LeadMissingLine, exitTarget, mutedLine, streamHref } from "./stage-part
 //   ?scope=arxiv   출처 확정(venue)의 선택 목록 — 출처가 없는 논문(arXiv 전용 + 출처 문자열 없는 업로드, 대기 수 밖, 스펙 H6).
 //   ?paper= · ?mode=focus · ?expand=  옛 여정 큐 링크 계약(insights/paper-next-action.ts·논문 페이지 collapsed 카드) — 흐름 없이 와도
 //                  수집 복구로 가고, ?paper=·?expand=가 가리킨 논문 카드가 맨 앞에 선다(목록·한 편 모드는 무대가 대신한다).
-//   ?from=  복귀처(nav-back 규약) — Esc·백링크, 흐름을 옮겨도 이어 붙는다.
+//   ?from=  복귀처(nav-back 규약) — 백링크, 흐름을 옮겨도(레일) 이어 붙는다.
 export const dynamic = "force-dynamic";
 
 export default async function InboxPage(props: {
@@ -39,7 +39,7 @@ export default async function InboxPage(props: {
   const stream: StreamKey =
     parseStream(one(searchParams.stream) ?? undefined)
     ?? (journeyParams.paper || journeyParams.mode || journeyParams.expand ? "repair" : firstStream(counts));
-  const back = exitTarget(from); // 무대의 Esc와 같은 곳
+  const back = exitTarget(from);
 
   let stage: ReactNode;
   if (stream === "repair") {
@@ -53,7 +53,7 @@ export default async function InboxPage(props: {
     ].filter((s): s is string => s != null);
     stage = (
       <InboxStage
-        stream="repair" from={from} items={deck.items}
+        stream="repair" items={deck.items}
         above={lead && deck.leadMissing || deck.absorbedNotices.length > 0 ? (
           <>
             {/* 안전망: 가리킨 논문이 덱에 없으면(처리 중·끝남) 말없이 다른 카드를 세우지 않고 한 줄로 알린다. */}
@@ -65,11 +65,11 @@ export default async function InboxPage(props: {
       />
     );
   } else if (stream === "citation") {
-    stage = <InboxStage stream="citation" from={from} items={await loadCitationDeck(db)} />;
+    stage = <InboxStage stream="citation" items={await loadCitationDeck(db)} />;
   } else if (stream === "author") {
-    stage = <InboxStage stream="author" from={from} items={await loadAuthorDeck(db)} />;
+    stage = <InboxStage stream="author" items={await loadAuthorDeck(db)} />;
   } else if (stream === "concept") {
-    stage = <InboxStage stream="concept" from={from} items={await loadConceptDeck(db)} />;
+    stage = <InboxStage stream="concept" items={await loadConceptDeck(db)} />;
   } else if (stream === "venue") {
     // 출처 확정 — 기본은 대기 목록(미연결), ?scope=arxiv는 대기 수에 넣지 않는 선택 목록(스펙 H6).
     const scope = parseVenueScope(one(searchParams.scope));
@@ -77,7 +77,7 @@ export default async function InboxPage(props: {
     const keep = (href: string) => (from ? withFrom(href, from) : href);
     stage = scope === "arxiv" ? (
       <InboxStage
-        stream="venue" from={from} items={deck.items}
+        stream="venue" items={deck.items}
         above={
           <p style={mutedLine}>
             {venueOptionalLabel(deck.arxivCount)}. 판단 대기가 아닌 선택 목록입니다.{" "}
@@ -87,7 +87,7 @@ export default async function InboxPage(props: {
       />
     ) : (
       <InboxStage
-        stream="venue" from={from} items={deck.items}
+        stream="venue" items={deck.items}
         below={deck.arxivCount > 0 ? (
           <p style={mutedLine}>
             <Link href={keep(VENUE_ARXIV_HREF)} style={{ color: "var(--link)" }}>
@@ -100,7 +100,7 @@ export default async function InboxPage(props: {
   } else {
     // 소속 표기(남은 한 흐름 — 여섯 흐름이 모두 카드다: 무대 등록표 inbox-stage.tsx CARDS와 같은 흐름).
     const alias: "alias" = stream;
-    stage = <InboxStage stream={alias} from={from} items={await loadAliasDeck(db)} />;
+    stage = <InboxStage stream={alias} items={await loadAliasDeck(db)} />;
   }
 
   return (

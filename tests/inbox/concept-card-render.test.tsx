@@ -1,7 +1,7 @@
 /**
  * 인박스 무대 + 개념 제안 흐름 카드 정적 렌더(스펙 §2 concept 행 · §3) — stage-render.test.tsx와 같은 기법.
  *   ① 질문 · i / N · 근거(동작 · 무엇에서 → 무엇으로 · 사유 전문 · guard · 영향 논문 수 · 개념 페이지 링크) · "판단하면" 줄
- *   ② 행동 1 적용(강조) · 2 무시 — 분리·폐기의 적용만 "되돌릴 수 없음"
+ *   ② 행동 적용(강조) · 무시 — 분리·폐기의 적용만 "되돌릴 수 없음"
  *   ③ 동작별 before → after 문장(병합 "B에 합침" · 개명 "옛 → 새" · 분리 조각 목록 · 폐기 "개념에서 뺀다") · 빈 흐름
  */
 import { describe, it, expect } from "vitest";
@@ -32,10 +32,10 @@ const discard: ConceptItem = {
   ...merge, revisionId: "r-discard", methodName: "Paper Name", action: "discard", guard: null, reason: "논문 이름이다",
   after: { kind: "discard" }, paperCount: 4, movedCount: null,
 };
-const one = (it: ConceptItem) => render(<InboxStage stream="concept" from={null} items={[it]} />);
+const one = (it: ConceptItem) => render(<InboxStage stream="concept" items={[it]} />);
 
 describe("InboxStage — 개념 제안 카드(병합)", () => {
-  const html = render(<InboxStage stream="concept" from={null} items={[merge, rename]} />);
+  const html = render(<InboxStage stream="concept" items={[merge, rename]} />);
 
   it("질문 · i / N · 판단하면 줄", () => {
     expect(html).toContain(STREAM_META.concept.question);
@@ -52,9 +52,8 @@ describe("InboxStage — 개념 제안 카드(병합)", () => {
     expect(html).toContain("연결 논문 5편 — 흡수처로 옮겨 갈 논문 3편");
     expect(html).toContain(`href="/concepts/self-attn?from=%2Finbox%3Fstream%3Dconcept"`);
   });
-  it("행동 1 적용(강조) · 2 무시 — 병합 적용은 되돌릴 수 있다", () => {
-    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>적용<\/button>/);
-    expect(html).toMatch(/<kbd[^>]*>2<\/kbd>무시<\/button>/);
+  it("행동 적용(강조) · 무시 — 병합 적용은 되돌릴 수 있다", () => {
+    expect(html).toMatch(/border:1px solid var\(--accent-gold\)[^>]*>적용<\/button>[\s\S]*<button[^>]*>무시<\/button>/);
     expect(html.match(/border:1px solid var\(--accent-gold\)/g)).toHaveLength(1);
     expect(html).not.toContain("되돌릴 수 없음");
   });
@@ -74,7 +73,7 @@ describe("개념 제안 카드 — 동작별", () => {
     expect(html).toContain("<strong>Part A</strong>");
     expect(html).toContain("옮겨 갈 논문 2편");
     expect(html).toContain("조각으로 옮겨 갈 논문 3편(원 개념은 카탈로그에서 내린다)");
-    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>적용<\/button><span[^>]*>되돌릴 수 없음<\/span>/);
+    expect(html).toMatch(/<button[^>]*>적용<\/button><span[^>]*>되돌릴 수 없음<\/span>/);
     expect(html.match(/되돌릴 수 없음/g)).toHaveLength(1); // 무시는 되돌릴 수 있다
   });
   it("분리: 원 개념에 남는 논문이 있으면 '카탈로그에서 내린다'를 적지 않는다(조각 중복은 로더가 한 번만 센다)", () => {
@@ -93,10 +92,10 @@ describe("개념 제안 카드 — 동작별", () => {
     const html = one(discard);
     expect(html).toContain("개념에서 뺀다");
     expect(html).toContain("연결 논문 4편의 링크가 끊긴다");
-    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>적용<\/button><span[^>]*>되돌릴 수 없음<\/span>/);
+    expect(html).toMatch(/<button[^>]*>적용<\/button><span[^>]*>되돌릴 수 없음<\/span>/);
   });
   it("빈 흐름은 진행할 목록 없음 + emptyNote", () => {
-    const html = render(<InboxStage stream="concept" from={null} items={[]} />);
+    const html = render(<InboxStage stream="concept" items={[]} />);
     expect(html).toContain("진행할 목록 없음");
     expect(html).toContain(STREAM_META.concept.emptyNote);
   });

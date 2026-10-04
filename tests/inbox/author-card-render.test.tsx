@@ -1,9 +1,9 @@
 /**
  * 인박스 무대 + 저자 신원 흐름 카드 정적 렌더(스펙 §2 author 행 · §3) — stage-render.test.tsx와 같은 기법.
  *   ① 질문 · i / N · 근거(이름 · S2 프로필 링크 · 서재 논문 3 + 나머지 · 겹침 문장 · 원장 사유 · 저자 페이지 링크)
- *   ② 행동 셋(1 맞다 · 2 다른 프로필 · 3 재검증 요청), 강조는 1번(맞다)만, 셋 다 "되돌릴 수 없음"(인박스에서는 — 맞다도
+ *   ② 행동 셋(맞다 · 다른 프로필 · 재검증 요청), 강조는 첫 행동(맞다)만, 셋 다 "되돌릴 수 없음"(인박스에서는 — 맞다도
  *      검증기를 깨운다. 고치는 길은 요약이 적는다)
- *   ③ S2 id가 없는 저자는 맞다가 없다(행동 둘 — 숫자 키 1·2)
+ *   ③ S2 id가 없는 저자는 맞다가 없다(행동 둘)
  *   ④ 다른 프로필 입력은 저자 페이지와 같은 폼(AuthorS2IdForm) — 그 행동이 포커스할 입력칸 id가 선다
  *   ⑤ 겹침 문장의 갈래(스냅샷 없음·판정 불가)
  */
@@ -29,7 +29,7 @@ const item: AuthorItem = {
 const other: AuthorItem = { ...item, authorId: "00000000-0000-4000-8000-000000000002", slug: "x", name: "X" };
 
 describe("InboxStage — 저자 신원 카드", () => {
-  const html = render(<InboxStage stream="author" from={null} items={[item, other]} />);
+  const html = render(<InboxStage stream="author" items={[item, other]} />);
 
   it("질문 · i / N · 판단하면 줄", () => {
     expect(html).toContain(STREAM_META.author.question);
@@ -46,14 +46,14 @@ describe("InboxStage — 저자 신원 카드", () => {
     expect(html).toContain("동명이인 의심 — 분야가 다르다");
     expect(html).toContain(`href="/authors/jane-doe?from=%2Finbox%3Fstream%3Dauthor"`);
   });
-  it("행동: 1 맞다(강조 · 되돌릴 수 없음 — 검증기를 깨운다, Enter로 확정되지 않는다) · 2 다른 프로필 · 3 재검증 요청(셋 다 되돌릴 수 없음)", () => {
-    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>맞다<\/button><span[^>]*>되돌릴 수 없음/);
-    expect(html).toMatch(/<kbd[^>]*>2<\/kbd>다른 프로필<\/button><span[^>]*>되돌릴 수 없음/);
-    expect(html).toMatch(/<kbd[^>]*>3<\/kbd>재검증 요청<\/button><span[^>]*>되돌릴 수 없음/);
-    expect(html).toMatch(/border:1px solid var\(--accent-gold\)[^>]*><kbd[^>]*>1<\/kbd>맞다/);
+  it("행동: 맞다(강조 · 되돌릴 수 없음 — 검증기를 깨운다) · 다른 프로필 · 재검증 요청(셋 다 되돌릴 수 없음)", () => {
+    expect(html).toMatch(/<button[^>]*>맞다<\/button><span[^>]*>되돌릴 수 없음/);
+    expect(html).toMatch(/<button[^>]*>다른 프로필<\/button><span[^>]*>되돌릴 수 없음/);
+    expect(html).toMatch(/<button[^>]*>재검증 요청<\/button><span[^>]*>되돌릴 수 없음/);
+    expect(html).toMatch(/border:1px solid var\(--accent-gold\)[^>]*>맞다<\/button>/);
     expect(html.match(/border:1px solid var\(--accent-gold\)/g)).toHaveLength(1);
   });
-  it("다른 프로필 입력 = 저자 페이지와 같은 폼(2번 행동은 local — registerLocal로 이 칸에 포커스, DOM id 우회 없음)", () => {
+  it("다른 프로필 입력 = 저자 페이지와 같은 폼(둘째 행동은 local — registerLocal로 이 칸에 포커스, DOM id 우회 없음)", () => {
     expect(html).toContain('aria-label="S2 author id"');
     expect(html).not.toContain("inbox-author-s2-");
     expect(html).toContain('placeholder="S2 author id 수동 지정"');
@@ -64,12 +64,14 @@ describe("InboxStage — 저자 신원 카드", () => {
 describe("저자 카드 — 갈래", () => {
   it("S2 id가 없으면 맞다가 없고(행동 둘 — 1 S2 id 지정 · 2 재검증), S2 링크·사유 줄을 그리지 않는다", () => {
     const html = render(
-      <InboxStage stream="author" from={null} items={[{ ...item, s2AuthorId: null, s2Url: null, reason: null, overlap: null }]} />,
+      <InboxStage stream="author" items={[{ ...item, s2AuthorId: null, s2Url: null, reason: null, overlap: null }]} />,
     );
     expect(html).not.toContain("맞다</button>");
-    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>S2 id 지정<\/button><span[^>]*>되돌릴 수 없음/);
-    expect(html).toMatch(/<kbd[^>]*>2<\/kbd>재검증 요청/);
-    expect(html).not.toMatch(/<kbd[^>]*>3<\/kbd>[^<]/);
+    expect(html).toMatch(/<button[^>]*>S2 id 지정<\/button><span[^>]*>되돌릴 수 없음/);
+    expect(html).toMatch(/<button[^>]*>재검증 요청/);
+    // 행동 줄의 버튼은 둘뿐(한 장이라 이전/다음도 없다)
+    const row = html.slice(html.indexOf("data-stage-actions="), html.indexOf(STREAM_META.author.effect));
+    expect(row.match(/<button/g)).toHaveLength(2);
     expect(html).toContain("S2 id —");
     expect(html).not.toContain("semanticscholar.org");
     expect(html).not.toContain("최근 판정 사유");
@@ -80,7 +82,7 @@ describe("저자 카드 — 갈래", () => {
     expect(overlapText({ k: 0, n: 0, undecidable: true })).toContain("판정 불가(서재 0편)");
   });
   it("빈 흐름은 진행할 목록 없음 + emptyNote", () => {
-    const html = render(<InboxStage stream="author" from={null} items={[]} />);
+    const html = render(<InboxStage stream="author" items={[]} />);
     expect(html).toContain("진행할 목록 없음");
     expect(html).toContain(STREAM_META.author.emptyNote);
   });

@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * 인박스 카드 무대(스펙 §3) — 카드 한 장 + 키 + 낙관 갱신 + 최근 결정. 계약은 stage-contract.ts, 순수 로직은 inbox-stage-logic.ts.
+ * 인박스 카드 무대(스펙 §3) — 카드 한 장 + 다음/이전 + 낙관 갱신 + 최근 결정. 판정은 클릭으로만, 되돌리기는 최근 결정 줄의
+ * [되돌리기]로만(키는 ←/→ 카드 넘기기뿐 — 화면에 적지 않는다). 계약은 stage-contract.ts, 순수 로직은 inbox-stage-logic.ts.
  *
  * 여섯 흐름이 모두 카드(CARDS 등록표)다 — 이 파일이 카드 틀을 그린다. (구 모드 둘 — 여정 큐 화면을 감싸던 passthrough·
  * 카드가 없던 흐름의 임시 안내 handoff — 는 태스크 4·6에서 지웠다.)
@@ -21,13 +22,12 @@ import { STREAM_META, type StreamKey } from "@/inbox/streams";
 import { FS, FS_BADGE, GAP, CHIP_MIN_H } from "@/app/home/home-scale";
 import type { RegisterLocal, StageResult, StreamCard, UndoResult } from "./stage-contract";
 import {
-  EMPTY_STAGE, START_CURSOR, allowsAct, cursorAfterHide, decideFail, decideStart, lastUndoable, markUndone,
-  moveCard, neighborStream, pushRecent, registerLocalIn, resolveCursor, runLocal, stageActions, stageKeyAction,
-  stagePosition, undoDone, undoFail, visibleOrder,
+  EMPTY_STAGE, START_CURSOR, cursorAfterHide, decideFail, decideStart, markUndone, moveCard, pushRecent, registerLocalIn,
+  resolveCursor, runLocal, stageActions, stageKeyAction, stagePosition, undoDone, undoFail, visibleOrder,
   type LocalRegistry, type ShownAction, type StageKeyAction, type StageState,
 } from "./inbox-stage-logic";
 import type { KeyTargetLike } from "@/app/journey/journey-keys";
-import { Kbd, StageEmpty, actionButton, cardFrame, exitTarget, mutedLine, questionStyle, streamHref } from "./stage-parts";
+import { StageEmpty, actionButton, cardFrame, mutedLine, questionStyle, streamHref } from "./stage-parts";
 import { citationCard } from "./citation-card";
 import { authorCard } from "./author-card";
 import { venueCard } from "./venue-card";
@@ -54,10 +54,8 @@ type Recent = {
   undone?: boolean;
 };
 
-export default function InboxStage({ stream, from, items, above, below }: {
+export default function InboxStage({ stream, items, above, below }: {
   stream: StreamKey;
-  /** 받은 유효한 ?from(없으면 null) — Esc 목적지·흐름 이동 링크에 잇는다. */
-  from: string | null;
   /** 카드 데이터(서버 로더 순서 그대로). */
   items: unknown[];
   /** 카드 위·아래에 서는 흐름 줄(서버가 그린다 — 출처 확정의 선택 목록 링크, 수집 복구의 흡수 알림·노트 대기 상태 등).
@@ -141,34 +139,23 @@ export default function InboxStage({ stream, from, items, above, below }: {
     router.refresh();
   };
 
-  const run = (a: StageKeyAction): boolean => {
-    if (a.kind === "stream") { router.push(streamHref(neighborStream(stream, a.delta), from)); return true; }
-    if (a.kind === "exit") { router.push(exitTarget(from)); return true; }
-    if (a.kind === "undo") { const e = lastUndoable(recent); if (!e) return false; void undo(e); return true; }
-    if (!cur) return false;
-    if (a.kind === "next" || a.kind === "prev") {
-      if (order.length < 2) return false;
-      setSt((x) => moveCard(x, stream, order, cur, a.kind === "next" ? 1 : -1));
-      return true;
-    }
-    const act = actions[a.index];
-    if (!act) return false;
-    if (!allowsAct(a, act)) return false; // Enter는 되돌릴 수 없는 행동을 확정하지 않는다(숫자 키·클릭만)
-    trigger(act);
+  // 다음/이전 — [← 이전]·[다음 →] 버튼과 ←/→ 키. 한 장뿐이면 아무것도 하지 않는다(키의 preventDefault도 없다).
+  const move = (a: StageKeyAction): boolean => {
+    if (!cur || order.length < 2) return false;
+    setSt((x) => moveCard(x, stream, order, cur, a.kind === "next" ? 1 : -1));
     return true;
   };
 
-  // 키 — 리스너는 한 번만 붙고 최신 값은 ref로 읽는다(M-7 — 렌더마다 떼였다 붙지 않게).
-  const latest = useRef({ run });
-  useEffect(() => { latest.current = { run }; });
+  // ←/→ 키 — 리스너는 한 번만 붙고 최신 값은 ref로 읽는다(M-7 — 렌더마다 떼였다 붙지 않게).
+  const latest = useRef({ move });
+  useEffect(() => { latest.current = { move }; });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const a = stageKeyAction({
-        key: e.key, code: e.code, repeat: e.repeat, target: e.target as KeyTargetLike,
-        metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey,
+        key: e.key, target: e.target as KeyTargetLike, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey,
       });
       if (!a) return;
-      if (latest.current.run(a)) e.preventDefault();
+      if (latest.current.move(a)) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -203,12 +190,12 @@ export default function InboxStage({ stream, from, items, above, below }: {
                 흐름·카드를 바꿔도 본문이 안 바뀌던 10-04 버그). 흐름 키도 넣는다: 흐름이 달라도 같은 자리의 무대라서다. */}
             <Evidence key={`evidence:${stream}:${cur!.id}`} item={item} from={streamHref(stream, null)} decide={settle} registerLocal={registerLocal} />
             {/* 행동 줄은 카드 id로 다시 마운트하고 누른 버튼의 포커스를 놓는다 — 포커스가 남으면 다음 카드에서 Enter·Space가
-                그 버튼(= 같은 자리의 행동)을 눌러 읽지 않은 카드를 판정한다(구 /reconcile은 카드째 key로 재마운트했다). */}
+                (브라우저 기본 동작으로) 그 버튼(= 같은 자리의 행동)을 눌러 읽지 않은 카드를 판정한다. 판정 단축키와 무관하게 필요하다. */}
             <div key={`actions:${stream}:${cur!.id}`} data-stage-actions={cur!.id} style={{ display: "flex", gap: GAP.inner, flexWrap: "wrap", alignItems: "center" }}>
-              {actions.map((a) => (
-                <span key={a.n} style={{ display: "inline-flex", alignItems: "center", gap: GAP.inner }}>
+              {actions.map((a, i) => (
+                <span key={i} style={{ display: "inline-flex", alignItems: "center", gap: GAP.inner }}>
                   <button type="button" title={a.title} onClick={(e) => { e.currentTarget.blur(); trigger(a); }} style={actionButton(a.emphasized)}>
-                    <Kbd>{a.n}</Kbd>{a.label}
+                    {a.label}
                   </button>
                   {a.irreversible && <span style={{ fontSize: FS_BADGE, color: "var(--muted)" }}>되돌릴 수 없음</span>}
                 </span>
@@ -216,10 +203,10 @@ export default function InboxStage({ stream, from, items, above, below }: {
               {/* 다음/이전 — 순서는 그대로, 커서만 한 칸("1 / N → 2 / N"). 끝에서는 감는다. 한 장뿐이면 그리지 않는다. */}
               {order.length > 1 && (
                 <span style={{ display: "inline-flex", gap: GAP.inner, marginLeft: "auto" }}>
-                  <button type="button" onClick={(e) => { e.currentTarget.blur(); run({ kind: "prev" }); }} style={{ ...actionButton(false), color: "var(--muted)" }}>
+                  <button type="button" onClick={(e) => { e.currentTarget.blur(); move({ kind: "prev" }); }} style={{ ...actionButton(false), color: "var(--muted)" }}>
                     ← 이전
                   </button>
-                  <button type="button" onClick={(e) => { e.currentTarget.blur(); run({ kind: "next" }); }} style={{ ...actionButton(false), color: "var(--muted)" }}>
+                  <button type="button" onClick={(e) => { e.currentTarget.blur(); move({ kind: "next" }); }} style={{ ...actionButton(false), color: "var(--muted)" }}>
                     다음 →
                   </button>
                 </span>
@@ -230,7 +217,6 @@ export default function InboxStage({ stream, from, items, above, below }: {
         )}
       </section>
       {below}
-      <KeyHint />
       <section aria-label="최근 결정" style={{ display: "flex", flexDirection: "column", gap: GAP.inner }}>
         <span style={{ fontSize: FS_BADGE, letterSpacing: 0.8, color: "var(--muted)" }}>최근 결정 — 이번 방문</span>
         {recent.length === 0 ? (
@@ -272,15 +258,5 @@ export default function InboxStage({ stream, from, items, above, below }: {
         )}
       </section>
     </div>
-  );
-}
-
-/** 키 안내 한 줄. */
-function KeyHint() {
-  return (
-    <p style={{ ...mutedLine, fontSize: FS_BADGE }}>
-      키: <Kbd>j</Kbd> 다음 · <Kbd>k</Kbd> 이전 · <Kbd>h</Kbd>/<Kbd>l</Kbd> 흐름 · <Kbd>1</Kbd>~<Kbd>4</Kbd> 행동 ·{" "}
-      <Kbd>Enter</Kbd> 1번(되돌릴 수 있을 때) · <Kbd>u</Kbd> 되돌리기 · <Kbd>Esc</Kbd> 나가기
-    </p>
   );
 }

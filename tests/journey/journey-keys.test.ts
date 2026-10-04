@@ -1,5 +1,5 @@
 /**
- * 키 입력 포커스·수정키 규칙(src/app/journey/journey-keys.ts) — 인박스 무대 키(inbox-stage-logic stageKeyAction)가 쓰는 한 벌.
+ * 키 입력 포커스·수정키 규칙(src/app/journey/journey-keys.ts) — 인박스 무대 키(inbox-stage-logic stageKeyAction — ←/→)가 쓰는 한 벌.
  * 무대 키 표 자체는 tests/inbox/stage-logic.test.ts가, 출처 확정 카드 확인 단계 키는 아래 confirmStepKey가 핀한다.
  */
 import { describe, it, expect } from "vitest";
@@ -59,7 +59,7 @@ describe("confirmStepKey — 출처 확정 카드 확인 단계 연도 입력(�
     expect(confirmStepKey("Escape", false, true)).toBeNull();
     expect(confirmStepKey("Enter", false, false)).toBe("confirm");
   });
-  it("확인 단계 입력이 이 판정을 onKeyDown으로 쓴다(무대 키는 입력 포커스를 무시하므로) — 반복 표지까지 넘긴다", () => {
+  it("확인 단계 입력이 이 판정을 onKeyDown으로 쓴다(입력이 직접 받는다) — 반복 표지까지 넘긴다", () => {
     expect(fs.readFileSync(path.join(process.cwd(), "src/app/inbox/venue-card.tsx"), "utf8"))
       .toContain("confirmStepKey(e.key, e.nativeEvent.isComposing, e.repeat)");
   });

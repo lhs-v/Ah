@@ -1,6 +1,7 @@
 /**
  * 인박스 무대 + 인용 흐름 카드 정적 렌더(스펙 §3 · §2 citation 행).
- *   ① 질문 · "i / N" · 근거(발췌 ↔ 서재 서지 · 매칭 칩) · 행동(숫자 키, 강조는 1번만) · "판단하면" 줄 · 최근 결정 줄
+ *   ① 질문 · "i / N" · 근거(발췌 ↔ 서재 서지 · 매칭 칩) · 행동(클릭만 — 숫자 표시 없음, 강조는 첫 행동만) · 이전/다음 ·
+ *      "판단하면" 줄 · 최근 결정 줄(키 안내 줄 없음)
  *   ② 중요도 카드는 질문·행동이 다르고 "선택" 꼬리표 ③ 빈 흐름은 "진행할 목록 없음" + emptyNote
  * 키·낙관 갱신은 순수 로직(tests/inbox/stage-logic.test.ts)이 핀한다 — 여기서는 DOM 이벤트를 돌리지 않는다.
  */
@@ -30,7 +31,7 @@ const importance: CitationItem = {
 };
 
 describe("InboxStage — 인용 흐름 카드", () => {
-  const html = render(<InboxStage stream="citation" from={null} items={[identity, importance]} />);
+  const html = render(<InboxStage stream="citation" items={[identity, importance]} />);
 
   it("질문 · i / N · 판단하면 줄", () => {
     expect(html).toContain(STREAM_META.citation.question);
@@ -46,9 +47,10 @@ describe("InboxStage — 인용 흐름 카드", () => {
     expect(html).toContain("제목 토큰 3/4");
     expect(html).toContain(`href="/papers/c1?from=%2Finbox%3Fstream%3Dcitation"`);
   });
-  it("행동: 숫자 키 1 맞다 · 2 아니다, 강조는 1번만 · 이전/다음(강조 아님)", () => {
-    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>맞다/);
-    expect(html).toMatch(/<kbd[^>]*>2<\/kbd>아니다/);
+  it("행동: 맞다 · 아니다(숫자 표시 없음), 강조는 첫 행동만 · 이전/다음(강조 아님)", () => {
+    expect(html).toMatch(/<button[^>]*>맞다<\/button>/);
+    expect(html).toMatch(/<button[^>]*>아니다<\/button>/);
+    expect(html).not.toContain("<kbd");
     expect(html.match(/border:1px solid var\(--accent-gold\)/g)).toHaveLength(1);
     expect(html).toMatch(/<button[^>]*>← 이전<\/button><button[^>]*>다음 →<\/button>/);
     expect(html).not.toContain("건너뛰기");
@@ -63,21 +65,21 @@ describe("InboxStage — 인용 흐름 카드", () => {
     expect(src).not.toMatch(/key=\{cur!\.id\}/);
     expect(src).toContain("onClick={(e) => { e.currentTarget.blur(); trigger(a); }}");
   });
-  it("최근 결정 줄과 키 안내", () => {
+  it("최근 결정 줄 — 키 안내 줄은 없다(10-04 써 본 뒤 제거)", () => {
     expect(html).toContain("최근 결정");
     expect(html).toContain("아직 없음");
-    expect(html).toMatch(/<kbd[^>]*>u<\/kbd> 되돌리기/);
+    expect(html).not.toContain("키:");
   });
 });
 
 describe("InboxStage — 중요도 카드(선택)", () => {
-  const html = render(<InboxStage stream="citation" from={null} items={[importance]} />);
+  const html = render(<InboxStage stream="citation" items={[importance]} />);
   it("질문·꼬리표·행동이 다르다", () => {
     expect(html).toContain("이 인용은 하중인가 명목인가?");
     expect(html).toContain("선택(대기 수에 넣지 않음)");
     expect(html).toContain("선택 1 / 1");
-    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>load\(하중\)/);
-    expect(html).toMatch(/<kbd[^>]*>2<\/kbd>nominal\(명목\)/);
+    expect(html).toMatch(/<button[^>]*>load\(하중\)<\/button>/);
+    expect(html).toMatch(/<button[^>]*>nominal\(명목\)<\/button>/);
     expect(html).toContain("We follow prior work [3].");
     expect(html).not.toContain("← 이전"); // 한 장뿐이면 이전/다음 버튼이 없다
     expect(html).not.toContain("다음 →");
@@ -88,25 +90,19 @@ describe("InboxStage — 중요도 카드(선택)", () => {
     expect(empty).toBeLessThan(html.indexOf("이 인용은 하중인가 명목인가?"));
   });
   it("대기 카드가 있으면 그 줄은 없다", () => {
-    expect(render(<InboxStage stream="citation" from={null} items={[identity, importance]} />)).not.toContain("진행할 목록 없음");
+    expect(render(<InboxStage stream="citation" items={[identity, importance]} />)).not.toContain("진행할 목록 없음");
   });
   it("출처 scope=arxiv(선택 목록이 따로인 흐름)는 지금 모양 그대로 — 그 줄을 무대가 더하지 않는다", () => {
     const arxiv = {
       paperId: "p1", title: "Only arXiv", venueText: null, pubYear: 2024, scope: "arxiv", suggestions: [], allVenues: [],
     };
-    expect(render(<InboxStage stream="venue" from={null} items={[arxiv]} />)).not.toContain("진행할 목록 없음");
-  });
-});
-
-describe("InboxStage — 키 안내", () => {
-  it("Enter는 되돌릴 수 있을 때만 1번", () => {
-    expect(render(<InboxStage stream="citation" from={null} items={[identity]} />)).toMatch(/<kbd[^>]*>Enter<\/kbd> 1번\(되돌릴 수 있을 때\)/);
+    expect(render(<InboxStage stream="venue" items={[arxiv]} />)).not.toContain("진행할 목록 없음");
   });
 });
 
 describe("InboxStage — 빈 상태", () => {
   it("빈 흐름은 진행할 목록 없음 + emptyNote", () => {
-    const html = render(<InboxStage stream="citation" from={null} items={[]} />);
+    const html = render(<InboxStage stream="citation" items={[]} />);
     expect(html).toContain("진행할 목록 없음");
     expect(html).toContain(STREAM_META.citation.emptyNote);
     expect(html).not.toContain(" / ");

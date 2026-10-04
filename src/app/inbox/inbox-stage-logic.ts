@@ -1,6 +1,6 @@
 /**
  * 인박스 무대 순수 로직(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §3) — 카드 순서·다음/이전·지금 카드·결정·되돌리기의 상태 전이·
- * 결정 이력·"i / N"·행동 선언 → 무대 행동·키 → 행동·local 행동 등록표.
+ * 결정 이력·"i / N"·행동 선언 → 무대 행동·← → 키·local 행동 등록표.
  * 무대(inbox-stage.tsx)는 이 함수들로 상태를 옮기고 화면만 그린다. 테스트: tests/inbox/stage-logic.test.ts.
  *
  * 순서 모델: 서버가 준 순서(serverIds)에서 숨긴 것(결정 중·결정됨)을 빼고 대기 카드 → 선택 카드로 세운다. 순서는 바꾸지
@@ -13,12 +13,12 @@
  * 도착하면 방금 처리한 카드가 다시 서서 두 번째 판정이 나갈 수 있다). 덱에 돌아오는 길은 결정 실패와 되돌리기뿐이다.
  */
 import { hasCommandModifier, keyBelongsToTarget, type KeyTargetLike } from "@/app/journey/journey-keys";
-import { STREAM_KEYS, type StreamKey } from "@/inbox/streams";
+import type { StreamKey } from "@/inbox/streams";
 import type { StageAction } from "./stage-contract";
 
 /** 최근 결정 줄 상한(스펙 H5 "최대 10개"). */
 export const RECENT_MAX = 10;
-/** 행동 상한 — 숫자 키 1~4(스펙 H4 "행동 2~4개"). */
+/** 행동 상한(스펙 H4 "행동 2~4개"). */
 export const ACTION_MAX = 4;
 
 /** 선택 카드 판정(계약 optional) — 없으면 전부 대기. */
@@ -103,7 +103,7 @@ export function decideStart(s: StageState, k: StreamKey, order: readonly string[
 /**
  * 결정 실패 — 카드를 덱에 되돌린다(숨김 해제 — 자리는 서버 순서 그대로). landed = decideStart가 세운 커서.
  * 커서가 아직 그대로면(사용자가 넘기지 않았다) 실패한 카드를 지금 카드로 되돌리고, 사용자가 이미 다른 카드로 넘어갔으면
- * 커서는 건드리지 않고 오류 줄에 어느 카드인지(label) 적는다 — 보고 있는 카드가 바뀌어 읽지 않은 카드에 키가 가지 않게.
+ * 커서는 건드리지 않고 오류 줄에 어느 카드인지(label) 적는다 — 보고 있던 카드가 눈앞에서 바뀌지 않게.
  */
 export function decideFail(s: StageState, k: StreamKey, f: { at: Cur; landed: StageCursor; msg: string; label: string }): StageState {
   const hidden = removeId(s.hidden, k, f.at.id);
@@ -122,7 +122,7 @@ export function decideFail(s: StageState, k: StreamKey, f: { at: Cur; landed: St
 export function undoDone(s: StageState, k: StreamKey, id: string, seq: number): StageState {
   return { ...s, hidden: removeId(s.hidden, k, id), undoError: s.undoError?.seq === seq ? null : s.undoError };
 }
-/** 되돌리기 실패 — 흐름과 무관하게 최근 결정 줄의 그 결정(seq) 아래 한 줄(다른 흐름의 결정을 u로 되돌려도 보인다). */
+/** 되돌리기 실패 — 흐름과 무관하게 최근 결정 줄의 그 결정(seq) 아래 한 줄(다른 흐름에서 그 결정을 되돌려도 보인다). */
 export function undoFail(s: StageState, seq: number, msg: string): StageState {
   return { ...s, undoError: { seq, message: `되돌리지 못했습니다(${msg})` } };
 }
@@ -135,19 +135,15 @@ export function moveCard(s: StageState, k: StreamKey, order: readonly string[], 
 export function pushRecent<T>(list: readonly T[], entry: T, max: number = RECENT_MAX): T[] {
   return [entry, ...list].slice(0, max);
 }
-/** u 키가 되돌릴 결정 — 되돌리기가 있고 아직 되돌리지 않은 가장 최근 것. */
-export function lastUndoable<T extends { undo?: unknown; undone?: boolean }>(list: readonly T[]): T | null {
-  return list.find((e) => e.undo != null && e.undone !== true) ?? null;
-}
 /** 되돌린 결정 — 줄은 남기고 "덱으로 돌아옴"으로 표시한다(다시 되돌릴 수 없다). */
 export function markUndone<T extends { seq: number; undone?: boolean }>(list: readonly T[], seq: number): T[] {
   return list.map((e) => (e.seq === seq ? { ...e, undone: true } : e));
 }
 
-/** 카드가 선언한 행동 → 무대가 그리는 행동(숫자 키·강조 확정). 4개 초과는 자른다. 강조는 1번만(기본 true). */
-export type ShownAction = StageAction & { n: number; emphasized: boolean };
+/** 카드가 선언한 행동 → 무대가 그리는 행동(강조 확정). 4개 초과는 자른다. 강조는 첫 행동만(기본 true). */
+export type ShownAction = StageAction & { emphasized: boolean };
 export function stageActions(actions: readonly StageAction[]): ShownAction[] {
-  return actions.slice(0, ACTION_MAX).map((a, i) => ({ ...a, n: i + 1, emphasized: i === 0 && a.emphasis !== false }));
+  return actions.slice(0, ACTION_MAX).map((a, i) => ({ ...a, emphasized: i === 0 && a.emphasis !== false }));
 }
 
 /**
@@ -160,12 +156,6 @@ export function stagePosition(order: readonly string[], isOptional: (id: string)
   const section = order.filter((x) => isOptional(x) === opt);
   const label = `${section.indexOf(id) + 1} / ${section.length}`;
   return opt ? `선택 ${label}` : label;
-}
-
-/** h/l — 흐름 순서(STREAM_KEYS)에서 이웃. 끝에서는 반대 끝으로 감는다. */
-export function neighborStream(s: StreamKey, delta: 1 | -1): StreamKey {
-  const i = STREAM_KEYS.indexOf(s);
-  return STREAM_KEYS[(i + delta + STREAM_KEYS.length) % STREAM_KEYS.length];
 }
 
 // ── local 행동 등록표(계약 registerLocal) ────────────────────────────────────────────────
@@ -191,59 +181,24 @@ export function runLocal(reg: LocalRegistry, cardId: string, key: string): boole
   return true;
 }
 
-export type StageKeyAction =
-  | { kind: "next" }
-  | { kind: "prev" }
-  | { kind: "stream"; delta: 1 | -1 }
-  | { kind: "act"; index: number; enter?: true }
-  | { kind: "undo" }
-  | { kind: "exit" };
-
-/**
- * 키 행동이 그 행동을 실행해도 되는가 — Enter는 되돌릴 수 있는 행동만 확정한다(되돌릴 수 없는 것은 숫자 키·클릭만).
- * false면 무대는 아무것도 하지 않는다(preventDefault도 하지 않는다).
- */
-export function allowsAct(a: Extract<StageKeyAction, { kind: "act" }>, action: { irreversible?: boolean }): boolean {
-  return !(a.enter === true && action.irreversible === true);
-}
+/** 무대가 받는 키 행동 — 카드 넘기기뿐이다. 판정은 클릭으로만, 되돌리기는 최근 결정 줄의 [되돌리기]로만
+ *  (10-04 써 본 뒤 사용자 결정 — 이 규모에서 판정 단축키·키 안내는 읽을 것만 늘린다). */
+export type StageKeyAction = { kind: "next" } | { kind: "prev" };
 
 export type StageKeyEvent = {
   key: string; target: KeyTargetLike;
-  /** 물리 키(KeyboardEvent.code) — 한글 입력 상태에서 e.key가 "ㅓ"·"Process"일 때 글자 키를 읽는다. */
-  code?: string;
-  /** 키를 누르고 있어 자동 반복된 이벤트. */
-  repeat?: boolean;
   metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean;
 };
 
-/** 글자 키의 물리 위치 — e.key가 라틴 글자가 아닐 때만 본다(Shift+J 같은 대문자는 그대로 무시). */
-const CODE_LETTER: Record<string, string> = { KeyJ: "j", KeyK: "k", KeyH: "h", KeyL: "l", KeyU: "u" };
-
 /**
- * 키 → 무대 행동. 입력 포커스·수정키 규칙은 journey-keys 한 벌(keyBelongsToTarget·hasCommandModifier):
- * 입력칸에서는 아무 키도 가로채지 않고, 버튼·링크 포커스의 Enter는 그 요소의 것이다.
- * 자동 반복은 행동(1~4·Enter)·되돌리기(u)를 내지 않는다 — 누르고 있는 동안 결정(되돌릴 수 없는 것 포함)이 연달아 나가지 않게.
- * 이동 키(j/k/h/l)의 반복은 그대로 통한다.
+ * 키 → 무대 행동: → 다음 카드 · ← 이전 카드(화면에 적지 않는다). 입력 포커스·수정키 규칙은 journey-keys 한 벌
+ * (keyBelongsToTarget·hasCommandModifier) — 입력칸·select·contenteditable에서는 가로채지 않는다(커서 이동이 그 칸의 것).
+ * 자동 반복은 그대로 통한다 — 누르고 있으면 카드가 넘어갈 뿐 판정은 나가지 않는다.
  */
 export function stageKeyAction(e: StageKeyEvent): StageKeyAction | null {
   if (hasCommandModifier(e)) return null;
   if (keyBelongsToTarget(e.key, e.target)) return null;
-  const key = /^[A-Za-z]$/.test(e.key) ? e.key : (CODE_LETTER[e.code ?? ""] ?? e.key);
-  const a = keyToAction(key);
-  if (a && e.repeat === true && (a.kind === "act" || a.kind === "undo")) return null;
-  return a;
-}
-
-function keyToAction(key: string): StageKeyAction | null {
-  switch (key) {
-    case "j": return { kind: "next" };
-    case "k": return { kind: "prev" };
-    case "h": return { kind: "stream", delta: -1 };
-    case "l": return { kind: "stream", delta: 1 };
-    case "u": return { kind: "undo" };
-    case "Escape": return { kind: "exit" };
-    case "Enter": return { kind: "act", index: 0, enter: true };
-    case "1": case "2": case "3": case "4": return { kind: "act", index: Number(key) - 1 };
-    default: return null;
-  }
+  if (e.key === "ArrowRight") return { kind: "next" };
+  if (e.key === "ArrowLeft") return { kind: "prev" };
+  return null;
 }

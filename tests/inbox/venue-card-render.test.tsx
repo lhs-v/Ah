@@ -1,7 +1,7 @@
 /**
  * 인박스 무대 + 출처 확정 흐름 카드 정적 렌더(스펙 §2 venue 행 · §3) — stage-render.test.tsx와 같은 기법.
  *   ① 질문 · i / N · 근거(제목 링크 · 원문 출처 · 제안마다 일치 종류) · "판단하면" 줄
- *   ② 행동 = 제안(최대 3, 있는 만큼) + 마지막 "목록·새 출처", 강조는 1번만, 되돌릴 수 있다("되돌릴 수 없음" 없음)
+ *   ② 행동 = 제안(최대 3, 있는 만큼) + 마지막 "목록·새 출처", 강조는 첫 행동만, 되돌릴 수 있다("되돌릴 수 없음" 없음)
  *   ③ 목록 select(전체 출처) · 새 출처(약칭·종류) — 확인 단계는 누른 뒤에 열린다(정적 렌더에는 없다)
  *   ④ 선택 목록(arXiv) 카드는 꼬리표·제안 없음, 빈 흐름은 "진행할 목록 없음"
  * 확인 단계 키(Enter/Esc)는 tests/journey/journey-keys.test.ts(confirmStepKey)가 핀한다.
@@ -30,7 +30,7 @@ const linked: VenueItem = {
 const other: VenueItem = { ...linked, paperId: "p2", title: "Other", suggestions: [] };
 
 describe("InboxStage — 출처 확정 카드", () => {
-  const html = render(<InboxStage stream="venue" from={null} items={[linked, other]} below={<p>아래 줄</p>} />);
+  const html = render(<InboxStage stream="venue" items={[linked, other]} below={<p>아래 줄</p>} />);
 
   it("질문 · i / N · 판단하면 줄 · 아래 줄(흐름 단위)", () => {
     expect(html).toContain(STREAM_META.venue.question);
@@ -44,16 +44,13 @@ describe("InboxStage — 출처 확정 카드", () => {
     expect(html).toContain("토큰 일치 (icml)");
     expect(html).toContain("접두 일치 (icmlw)");
   });
-  it("행동: 제안 1~3 + 4 목록·새 출처, 강조는 1번만, 되돌릴 수 있다", () => {
-    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>ICML<\/button>/);
-    expect(html).toMatch(/<kbd[^>]*>2<\/kbd>ICMLW<\/button>/);
-    expect(html).toMatch(/<kbd[^>]*>3<\/kbd>A<\/button>/);
-    expect(html).toMatch(/<kbd[^>]*>4<\/kbd>목록·새 출처<\/button>/);
-    expect(html).not.toMatch(/<kbd[^>]*>\d<\/kbd>B4/);
+  it("행동: 제안 셋 + 마지막 목록·새 출처(이 순서), 강조는 첫 행동만, 되돌릴 수 있다", () => {
+    expect(html).toMatch(/<button[^>]*>ICML<\/button>[\s\S]*<button[^>]*>ICMLW<\/button>[\s\S]*<button[^>]*>A<\/button>[\s\S]*<button[^>]*>목록·새 출처<\/button>/);
+    expect(html).not.toMatch(/<button[^>]*>B4<\/button>/);
     expect(html.match(/border:1px solid var\(--accent-gold\)/g)).toHaveLength(1);
     expect(html).not.toContain("되돌릴 수 없음");
   });
-  it("목록 select(전체 출처 — 4번이 registerLocal로 포커스) · 새 출처 약칭·종류 — 확인 단계는 아직 닫혀 있다", () => {
+  it("목록 select(전체 출처 — 마지막 행동이 registerLocal로 포커스) · 새 출처 약칭·종류 — 확인 단계는 아직 닫혀 있다", () => {
     expect(html).toContain('aria-label="기존 출처 목록"');
     expect(html).not.toContain("inbox-venue-pick-");
     expect(html).toContain('<option value="v-acl">ACL</option>');
@@ -64,14 +61,14 @@ describe("InboxStage — 출처 확정 카드", () => {
 });
 
 describe("출처 확정 카드 — 갈래", () => {
-  it("제안이 없으면 1번이 목록·새 출처(강조)", () => {
-    const html = render(<InboxStage stream="venue" from={null} items={[other]} />);
-    expect(html).toMatch(/<kbd[^>]*>1<\/kbd>목록·새 출처<\/button>/);
+  it("제안이 없으면 첫 행동이 목록·새 출처(강조)", () => {
+    const html = render(<InboxStage stream="venue" items={[other]} />);
+    expect(html).toMatch(/border:1px solid var\(--accent-gold\)[^>]*>목록·새 출처<\/button>/);
     expect(html).not.toContain("제안 — 원문과");
   });
   it("선택 목록(arXiv) 카드: 꼬리표 · 원문이 출처 표기가 아니라는 안내 · 제안 없음", () => {
     const arxiv: VenueItem = { ...other, paperId: "p3", venueText: "arXiv.org", scope: "arxiv" };
-    const html = render(<InboxStage stream="venue" from={null} items={[arxiv]} />);
+    const html = render(<InboxStage stream="venue" items={[arxiv]} />);
     // 화면 코드에는 "게재처"를 쓰지 않는다(terms.test 문구 통일표 — 감사 B5 A98). 선택 목록의 이름은 카드 위 줄(venueOptionalLabel).
     expect(html).toContain("선택(대기 수에 넣지 않음)");
     expect(html).toContain("출처 정보 없음(원문 &quot;arXiv.org&quot; — 출처 표기가 아니다)");
@@ -79,7 +76,7 @@ describe("출처 확정 카드 — 갈래", () => {
     expect(html).toContain("선택 1 / 1"); // 대기 수 밖 — 선택 구간으로 센다
   });
   it("빈 흐름은 진행할 목록 없음 + emptyNote, 위·아래 줄은 그대로 선다", () => {
-    const html = render(<InboxStage stream="venue" from={null} items={[]} above={<p>위 줄</p>} />);
+    const html = render(<InboxStage stream="venue" items={[]} above={<p>위 줄</p>} />);
     expect(html).toContain("진행할 목록 없음");
     expect(html).toContain(STREAM_META.venue.emptyNote);
     expect(html).toContain("<p>위 줄</p>");
