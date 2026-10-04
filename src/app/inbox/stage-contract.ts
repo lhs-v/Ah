@@ -41,7 +41,7 @@
  *
  * ── 흐름 단위 칸(page.tsx → InboxStage props) ────────────────────────────────────────
  *   above·below — 카드 상자 위·아래에 서는 흐름 단위 줄(서버가 그린다). 카드 상태와 무관해 빈 상태에도 선다.
- *     예: 수집 복구의 흡수 알림(above)·노트 대기 상태(below), 출처 확정의 "게재처 없는 arXiv 논문 N편" 선택 목록 링크(below).
+ *     예: 수집 복구의 흡수 알림(above)·노트 대기 상태(below), 출처 확정의 선택 목록 링크(below — load-venue venueOptionalLabel).
  *     카드 하나에 딸린 것은 여기가 아니라 Evidence에 둔다.
  *
  * 카드 데이터는 서버 로더(src/inbox/load-*.ts)가 직렬화 가능한 배열로 싣고, 무대는 idOf로 카드를 식별한다

@@ -109,7 +109,7 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
 
   // Citation Gaps 수집 후보 수(G-3 F): citationGaps는 paper_references 전량 로드 집계라
   // 매 렌더 도는 loadInboxCounts(nav 뱃지 — layout 매 요청)에 넣기엔 무겁다(비용 판단).
-  // /status 방문 시에만 계산하고 뱃지 총량엔 미포함(트리아지 덱이 아니라 성장 후보 목록).
+  // /status 방문 시에만 계산하고 뱃지 총량엔 미포함(사람 판단 대기가 아니라 성장 후보 목록).
   const gapsCount = (await citationGaps(db, Number.MAX_SAFE_INTEGER)).length;
 
   // H-5: 노트 대기 — select*Targets(무저장 파생 큐)를 큰 limit으로 호출해 길이만 센다
@@ -150,7 +150,7 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   const [revTotal] = await db.select({ n: count() }).from(entityRevisions);
   const [inboxTotalRow] = await db.select({ n: count() }).from(classifyInbox);
 
-  // needsLlm(규칙 미판정): /reconcile GET의 인용 중요도 덱 술어와 완전 일치 — status in (auto,pending) 사전 필터 + signals 검사
+  // needsLlm(규칙 미판정): 인박스 인용 확인 흐름의 중요도 카드 술어(src/inbox/load-citation.ts — GET /api/reconcile도 같은 로더)와 완전 일치 — status in (auto,pending) 사전 필터 + signals 검사
   // (llmJudged 행은 구 judge 잡(2026-09-24 은퇴)이 판정을 끝낸 이력이라 제외). status 필터 없으면 rejected 회색지대 인용
   // (거절해도 signals.needsLlm 잔존 — decide.ts)이 과다 계상돼 "미판정"이 부풀려진다(07-19 리뷰).
   const sigRows = await db

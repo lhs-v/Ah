@@ -356,7 +356,7 @@ async function applyFound(
         // §8 G3(보존 절반): 신호 진공(규칙이 명목도 확정 못 함)이면 구 judge 판정(2026-09-24 은퇴 — 이력 50행)을 보존 —
         // tier는 "적용된" 판정(needsLlm===false)의 llmTier, 미적용(promoted)이면 기존 컬럼 값(07-18 리뷰: 신호 성립→진공
         // 회귀 시 컬럼 동결 부정합 해소). 규칙이 명목을 확정하면(t.needsLlm=false — 2026-09-24 background·intro/related
-        // 갈래) 아래 "신호 우선" 분기로 간다. 새 판정 행은 더 생기지 않는다(회색지대는 nominal·auto — /reconcile에서 사람이 올린다).
+        // 갈래) 아래 "신호 우선" 분기로 간다. 새 판정 행은 더 생기지 않는다(회색지대는 nominal·auto — 인박스 인용 확인 흐름에서 사람이 올린다).
         const applied = prev.signals.needsLlm === false;
         const llmTier = prev.signals.llmTier === "load" || prev.signals.llmTier === "nominal" ? (prev.signals.llmTier as "load" | "nominal") : null;
         const tierOut = applied && llmTier ? llmTier : prev.columnTier;

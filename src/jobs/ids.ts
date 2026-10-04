@@ -26,7 +26,7 @@ export function isJobId(x: unknown): x is JobId {
  * job_runs.job에만 남는 과거 이름 — 과거 행을 읽기 위해서만 존치한다(새 행은 T7 데몬 교체 이후 JOB_IDS만 쓴다).
  *   weekly = 은퇴한 주간 묶음 회차 · evolution = 은퇴한 진화 제안 잡 · notes = 구 노트 러너 회차(→ note)
  *   · judge = 은퇴한 Ollama 인용 판정 잡(2026-09-24 — 판정 50건 중 규칙 기본값(nominal)과 다른 결과 1건뿐. 회색지대는
- *     nominal로 두고 /reconcile에서 사람이 올린다).
+ *     nominal로 두고 인박스 인용 확인 흐름(중요도 카드)에서 사람이 올린다).
  * 나머지 구 이름(cwc·github·conferences·s2·authors·rebuild·curate)은 현행 id와 철자가 같아 JOB_IDS가 받는다.
  */
 export const LEGACY_JOB_NAMES = ["weekly", "evolution", "notes", "judge"] as const;

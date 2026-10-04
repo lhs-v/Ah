@@ -1,3 +1,4 @@
+// 옛 북마크용 redirect(/inbox?stream=venue) — 처리 UI가 아니다. 지우지 않는다(2026-10-04 인박스 태스크 6).
 import { redirect } from "next/navigation";
 import { inboxHref } from "@/inbox/streams";
 import { isInternalFrom, withFrom } from "@/app/nav-back";

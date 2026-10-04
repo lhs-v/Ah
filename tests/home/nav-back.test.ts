@@ -27,6 +27,8 @@ describe("isInternalFrom", () => {
     expect(isInternalFrom(null)).toBe(false);
     // "/libraryX"처럼 접두만 같은 미지 경로도 거부(세그먼트 경계 검사)
     expect(isInternalFrom("/libraryX")).toBe(false);
+    // 구 처리 화면은 인박스 redirect라 복귀처가 아니다(2026-10-04 인박스 — 받은 ?from=만 인박스로 잇는다).
+    expect(isInternalFrom("/reconcile")).toBe(false);
   });
 });
 
@@ -95,11 +97,10 @@ describe("backLabel", () => {
     expect(backLabel("/status")).toBe("← Status");
     expect(backLabel("/tasks/nlp")).toBe("← Tasks");
     expect(backLabel("/papers/p1")).toBe("← Paper");
-    expect(backLabel("/reconcile")).toBe("← Citation Review");
+    expect(backLabel("/inbox?stream=citation")).toBe("← Inbox"); // 구 /reconcile 등 처리 화면은 인박스 흐름이 됐다(2026-10-04)
     expect(backLabel("/benchmarks/aime-2024")).toBe("← Benchmarks");
     expect(backLabel("/review?paper=p1")).toBe("← Review");
     expect(backLabel("/status/jobs")).toBe("← Jobs"); // 두 세그먼트 목적지(감사 B5 리뷰) — "← Status"가 아니다
-    expect(backLabel("/concepts/proposals")).toBe("← Concept Proposals"); // 개념 제안 전용 화면 — "← Concepts"가 아니다
     expect(backLabel("/status")).toBe("← Status");
   });
 });

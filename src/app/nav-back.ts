@@ -21,7 +21,8 @@ const ALLOWED_PREFIXES = [
   "/venues",
   "/inbox",
   "/review",
-  "/reconcile",
+  // 구 처리 화면(/reconcile·/venues/confirm·/concepts/proposals)은 2026-10-04부터 인박스 redirect라 복귀처가 아니다 — 인박스
+  // 흐름(/inbox?stream=…)이 그 자리다(라벨 "← Inbox").
   "/gaps",
   "/authors",
   "/status",
@@ -62,8 +63,6 @@ export function backLabel(target: string): string {
   if (path === "/") return `← ${t("home")}`;
   // 두 세그먼트 목적지(감사 B5 리뷰): 잡 관리(/status/jobs)발 복귀가 "← Status"로 읽히면 다른 화면으로 가는 것처럼 보인다.
   if (path === "/status/jobs" || path.startsWith("/status/jobs/")) return `← ${t("jobs")}`;
-  // 개념 제안(/concepts/proposals)도 두 세그먼트 목적지 — 제안 카드의 개념명 링크로 간 개념 페이지가 "← Concepts"로 읽히면 목록으로 간다.
-  if (path === "/concepts/proposals") return `← ${t("conceptProposals")}`;
   const seg = `/${path.split("/")[1] ?? ""}`;
   const KEY: Record<string, TermKey> = {
     "/library": "library",
@@ -74,7 +73,6 @@ export function backLabel(target: string): string {
     "/venues": "venues",
     "/inbox": "inbox",
     "/review": "review",
-    "/reconcile": "citationReview",
     "/gaps": "gaps",
     "/authors": "authors",
     "/status": "status",

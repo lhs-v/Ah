@@ -34,14 +34,14 @@ export const TERM = {
   readingQueue: { en: "Reading Queue", ko: "읽기 큐" },
   queuePinned: { en: "Pinned", ko: "주력" },
   queueLater: { en: "Later", ko: "나중에" },
-  // 확정 목록 외 추가분(스펙 "+필요 시 추가"): 백링크 "/papers"용 · 운영 덱 게재처 확정용.
+  // 확정 목록 외 추가분(스펙 "+필요 시 추가"): 백링크 "/papers"용 · ⌘K 출처 확정 항목(인박스 venue 흐름)용.
   paper: { en: "Paper", ko: "논문" },
   venueConfirm: { en: "Venue Confirm", ko: "출처 확정" }, // 감사 B5 A98: 출처/게재처/venue → "출처" 하나(판정)
   // G-3 3라운드: 홈 우측 추천 블록명(구 관측 일지 "다음 읽기" 행의 승격형).
   nextRead: { en: "Next Read", ko: "다음 읽기" },
   review: { en: "Review", ko: "기억 회수" },
   anchors: { en: "Anchors", ko: "앵커" }, // 앵커 공간 — /anchors h1·백링크(nav-back)·⌘K 페이지 항목
-  // 큐레이터 제안 전용 화면 /concepts/proposals — h1·백링크(nav-back)·⌘K·/status 대기열 "개념 정리" 행·덱 빈 상태의 별도 줄.
+  // 큐레이터 제안 — ⌘K 항목·/status/jobs curate 절의 인박스 링크(2026-10-04: 처리는 인박스 concept 흐름, 구 전용 화면은 redirect).
   conceptProposals: { en: "Concept Proposals", ko: "개념 제안" },
   // 스포트라이트(2026-10-02 홈 재설계 §5·§7) — /spotlight h1·백링크(nav-back)·⌘K, 홈 왼쪽 목록 제목("서재 소식").
   spotlight: { en: "Spotlight", ko: "서재 소식" },

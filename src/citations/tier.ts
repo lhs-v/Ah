@@ -36,7 +36,8 @@ export function mentionSuffix(sections: readonly string[]): string {
  *  ① 빗변(구조 증거) ② S2 intent `background`(methodology→load의 대칭 갈래) ③ 언급이 intro·related 절에만 있음.
  *  2026-09-24 실측(회색지대 50쌍 → 구 Ollama 판정 49쌍 nominal): ②·③이 24쌍이라 규칙으로 흡수했다.
  * needsLlm: 하중 신호도 명목 증거도 없어 판단 근거가 진공인 회색지대만 true. 이름은 역사(구 judge 잡의 후보 표지 — 2026-09-24
- *  은퇴)이고 지금 뜻은 "규칙 미판정": 컬럼은 nominal(auto)로 두고 /reconcile 인용 중요도 덱이 이 표지를 골라 사람이 올린다. */
+ *  은퇴)이고 지금 뜻은 "규칙 미판정": 컬럼은 nominal(auto)로 두고 인박스 인용 확인 흐름의 중요도 카드(src/inbox/load-citation.ts —
+ *  선택)가 이 표지를 골라 사람이 올린다. */
 export function decideTier(s: TierSignals): TierResult {
   const sigInfluential = s.influential;
   const sigMethod = s.intents.includes("methodology");

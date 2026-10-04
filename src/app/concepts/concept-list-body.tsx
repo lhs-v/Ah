@@ -3,6 +3,7 @@ import { COMMON_CONCEPTS_KEY, type ConceptAnchorRow, type ConceptsByAnchor } fro
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { GENERIC_SHARE } from "@/anchors/vocab";
 import { withFrom } from "@/app/nav-back";
+import { inboxHref } from "@/inbox/streams";
 import {
   AnchorRail,
   AnchorSectionHead,
@@ -110,10 +111,10 @@ export function ConceptListBody(props: { data: ConceptsByAnchor; view: SectionVi
           chips={chips}
           anchorCount={data.anchors.length}
           // 제안 진입점(2026-10) — 큐레이터가 사람 판단을 기다리는 수(§3.2 강등분 포함)가 1건 이상일 때만 요약 타일 하나(좁은 폭은
-          // 요약 줄의 링크). 0이면 자리 자체가 없다. 목적지는 전용 화면 /concepts/proposals(구 머리줄 배지 → 잡 관리를 대체).
+          // 요약 줄의 링크). 0이면 자리 자체가 없다. 목적지는 인박스 개념 제안 흐름(2026-10-04 — 구 전용 화면은 redirect).
           stats={[
             { label: "개념", value: total }, { label: "2편 이상", value: multi }, { label: "공통", value: common }, { label: "앵커", value: anchored }, { label: "잔여", value: residual },
-            ...(proposalCount > 0 ? [{ label: "제안", value: `${proposalCount}건`, href: withFrom("/concepts/proposals", selfPath) }] : []),
+            ...(proposalCount > 0 ? [{ label: "제안", value: `${proposalCount}건`, href: withFrom(inboxHref("concept"), selfPath) }] : []),
           ]}
         >
           {data.anchors.length === 0 && <p style={{ ...muted, marginTop: 0 }}>앵커를 지정하면 절이 생깁니다.</p>}

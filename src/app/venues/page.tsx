@@ -2,7 +2,8 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { loadVenueLens } from "@/insights/venue-lens";
 import { loadPaperAnchors } from "@/anchors/load";
-import { loadVenueGap } from "@/ops/venue-confirm";
+import { loadInboxCounts } from "@/inbox/counts";
+import { inboxHref } from "@/inbox/streams";
 import { withFrom } from "@/app/nav-back";
 import { tFull } from "@/app/terms";
 import LensTabs from "@/app/lens-tabs";
@@ -20,8 +21,9 @@ export default async function VenuesPage(props: { searchParams: Promise<Record<s
   const anchorsView = await loadPaperAnchors(db);
   const rows = await loadVenueLens(db, anchorsView);
   const totalPapers = rows.reduce((s, r) => s + r.paperCount, 0);
-  // W1-A2: 확정 대기 건수 — 출처 확정 덱·인박스 venue 흐름 수와 같은 집합(loadVenueGap 한 벌 — 2026-10-04 인박스 스펙 §2).
-  const candidateCount = (await loadVenueGap(db)).unlinked.length;
+  // W1-A2: 확정 대기 건수 = 인박스 출처 확정 흐름의 수(loadInboxCounts — 요청당 1회 캐시라 layout의 내비 뱃지와 같은 요청에서
+  // loadVenueGap이 두 번 돌지 않는다).
+  const candidateCount = (await loadInboxCounts(db)).venue;
 
   return (
     <AnchorRailMain>
@@ -33,10 +35,10 @@ export default async function VenuesPage(props: { searchParams: Promise<Record<s
         서재를 게재 출처별로 자릅니다 — 미게재(arXiv 직행)도 나란한 한 범주입니다.
         <span style={{ marginLeft: "auto" }}>출처 {rows.length}곳 · {totalPapers}편</span>
       </p>
-      {/* W1-A2: 렌즈에서 운영 덱으로 가는 상시 진입로 — 확정 대기가 있을 때만 노출 */}
+      {/* W1-A2: 렌즈에서 인박스 출처 확정 흐름으로 가는 상시 진입로 — 확정 대기가 있을 때만 노출 */}
       {candidateCount > 0 && (
         <p style={{ fontSize: 13, marginTop: 0 }}>
-          <Link href={withFrom("/venues/confirm", "/venues")} style={{ color: "var(--link)" }}>출처 미연결 {candidateCount}건 확정 →</Link>
+          <Link href={withFrom(inboxHref("venue"), "/venues")} style={{ color: "var(--link)" }}>출처 미연결 {candidateCount}건 확정 →</Link>
         </p>
       )}
       <VenueListBody rows={rows} anchors={anchorsView.anchors} view={view} />

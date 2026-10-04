@@ -40,7 +40,7 @@ export type MapStats = {
   intentProfile: Map<string, number>; // paperId → methodology 비율
   generationDepth: Map<string, number>; // paperId → 발행연도 − median(citedYear)
   stubTop: StubEntry[];
-  pendingCitations: number; // 3층 퍼지 신원 대기(status pending — /reconcile 인용 확인 덱, §1.9)
+  pendingCitations: number; // 3층 퍼지 신원 대기(status pending — 인박스 인용 확인 흐름 — loadInboxCounts citation과 같은 술어, §1.9)
 };
 
 // ---------------------------------------------------------------------------

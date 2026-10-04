@@ -129,7 +129,7 @@ function VenueEvidence({ item: it, from, decide, registerLocal }: EvidenceProps<
         </p>
       ) : (
         <p style={mutedLine}>
-          게재처 정보 없음{it.venueText ? `(원문 "${it.venueText}" — 게재처 표기가 아니다)` : ""} — 실제로 어딘가에 실렸다면 아래에서
+          출처 정보 없음{it.venueText ? `(원문 "${it.venueText}" — 출처 표기가 아니다)` : ""} — 실제로 어딘가에 실렸다면 아래에서
           고르거나 새로 만들어 확정하세요. 자동 제안은 없습니다(원문이 출처 표기가 아니므로).
         </p>
       )}
@@ -213,7 +213,8 @@ function actions(it: VenueItem): StageAction[] {
 
 export const venueCard: StreamCard<VenueItem> = {
   idOf: (it) => it.paperId,
-  tag: (it) => (it.scope === "arxiv" ? "게재처가 없는 논문 — 선택(대기 수에 넣지 않음)" : null),
+  // 꼬리표는 인용 중요도 카드와 같은 말 — 무엇의 선택 목록인지는 카드 위 줄(page.tsx venueOptionalLabel)이 말한다.
+  tag: (it) => (it.scope === "arxiv" ? "선택(대기 수에 넣지 않음)" : null),
   optional: (it) => it.scope === "arxiv",
   actions,
   Evidence: VenueEvidence,

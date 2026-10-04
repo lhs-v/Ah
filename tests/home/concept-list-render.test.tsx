@@ -241,14 +241,14 @@ describe("ConceptListBody", () => {
     const on = render(data, null, 3);
     const side = on.slice(on.indexOf('class="anchor-rail-side"'));
     const narrow = on.slice(on.indexOf('class="anchor-rail-narrow"'), on.indexOf('class="anchor-rail-side"'));
-    const href = `href="/concepts/proposals?from=${encodeURIComponent("/concepts")}"`;
+    const href = `href="/inbox?stream=concept&amp;from=${encodeURIComponent("/concepts")}"`; // 인박스 개념 제안 흐름(2026-10-04)
     expect(side).toContain(href); // 요약 타일 부품 그대로(숫자 위·라벨 아래)
     expect(side).toMatch(/>3건<\/div><div[^>]*>제안 →<\/div>/);
     expect(narrow).toContain(href);
     expect(narrow).toContain("제안 3건 →");
     expect(on).not.toContain('href="/status/jobs"'); // 옛 거처(잡 관리) 배지는 없다
     const off = render(data, null, 0);
-    expect(off).not.toContain("/concepts/proposals");
+    expect(off).not.toContain("stream=concept");
     expect(off).not.toContain("제안");
   });
 });
