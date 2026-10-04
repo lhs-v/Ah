@@ -1,7 +1,7 @@
 // 출처 verdict 파서(2026-10-04 인박스 스펙 §7 verify.venue) — 던지지 않고 빈손(null) 착지 · 기존 출처는 프롬프트에 실은 id만 ·
 // assigned는 근거 URL 필수 · 새 출처는 약칭·종류 어휘 · 연도 범위 · 비고는 선택.
 import { describe, it, expect } from "vitest";
-import { parseVenueVerdict } from "@/verify/venue/parse";
+import { VENUE_REASON_MAX, parseVenueVerdict, splitShortNameYear } from "@/verify/venue/parse";
 
 const ctx = { venueIds: ["icml", "neurips"], now: new Date("2026-10-04T00:00:00Z") };
 const j = (o: unknown) => JSON.stringify(o);
@@ -35,8 +35,26 @@ describe("parseVenueVerdict", () => {
     expect(parseVenueVerdict(j({ ...base, venueId: null, newVenue: { shortName: "X", kind: "magazine" } }), ctx)).toBeNull();
     expect(parseVenueVerdict(j({ ...base, venueId: null, newVenue: { shortName: "", kind: "journal" } }), ctx)).toBeNull();
     expect(parseVenueVerdict(j({ ...base, year: 2028 }), ctx)).toBeNull(); // 올해 + 1(2027) 넘음
-    expect(parseVenueVerdict(j({ ...base, year: "2023" }), ctx)).toBeNull();
+    expect(parseVenueVerdict(j({ ...base, year: "twenty" }), ctx)).toBeNull();
+    expect(parseVenueVerdict(j({ ...base, year: 2023.5 }), ctx)).toBeNull();
     expect(parseVenueVerdict(j({ ...base, year: 1900 }), ctx)).toBeNull();
+  });
+  it("관용(S4): venueId는 대소문자를 가리지 않고 목록의 slug로 맞춘다 · year는 숫자 문자열도 받는다", () => {
+    expect(parseVenueVerdict(j({ ...base, venueId: "ICML", year: "2023" }), ctx)).toMatchObject({ venue: { kind: "existing", id: "icml" }, year: 2023 });
+    expect(parseVenueVerdict(j({ ...base, year: "" }), ctx)).toMatchObject({ year: null });
+  });
+  it("새 약칭 끝의 연도(S3 ii): 떼어 내고 year가 비어 있으면 그리로 옮긴다 — year가 있으면 year가 이긴다", () => {
+    const nv = (shortName: string, year: unknown) => j({ ...base, venueId: null, year, newVenue: { shortName, name: "Neural IPS", kind: "conference" } });
+    expect(parseVenueVerdict(nv("NeurIPS 2023", null), ctx)).toMatchObject({ venue: { kind: "new", shortName: "NeurIPS" }, year: 2023 });
+    expect(parseVenueVerdict(nv("ICLR-2024", 2025), ctx)).toMatchObject({ venue: { shortName: "ICLR" }, year: 2025 });
+    expect(parseVenueVerdict(nv("COLM2024", null), ctx)).toMatchObject({ venue: { shortName: "COLM" }, year: 2024 });
+    expect(parseVenueVerdict(nv("2023", null), ctx)).toMatchObject({ venue: { shortName: "2023" }, year: null }); // 떼면 빈 약칭 — 그대로
+    expect(splitShortNameYear("3DV")).toEqual({ shortName: "3DV", year: null });
+  });
+  it("사유는 앞뒤 공백을 걷고 300자로 자른다(S1)", () => {
+    const r = parseVenueVerdict(j({ verdict: "unsure", reason: `  ${"가".repeat(400)}  ` }), ctx);
+    expect(r?.reason).toHaveLength(VENUE_REASON_MAX);
+    expect(VENUE_REASON_MAX).toBe(300);
   });
   it("비고는 선택 — 너무 길거나 'null' 문자열이면 비고만 버린다", () => {
     expect(parseVenueVerdict(j({ ...base, note: "x".repeat(41) }), ctx)).toMatchObject({ note: null });

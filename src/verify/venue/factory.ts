@@ -55,7 +55,7 @@ export function createVenueVerifier(deps: VenueApplyDeps): VenueVerifier {
       if (t.section === "unlinked") return `출처 미연결 후보 ${title} · 원문 "${short(t.venueText)}"`;
       return `출처가 없는 논문 ${title} · ${t.recheck ? "재확인" : "첫 확인"}`;
     },
-    noteAttempt: (db, target) => noteVenueAttempt(db, target),
+    noteAttempt: (db, target, cause) => noteVenueAttempt(db, target, cause),
     resultLogParts(r) {
       const parts: string[] = [];
       if (r.venueLabel) parts.push(r.venueLabel);

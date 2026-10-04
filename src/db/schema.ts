@@ -31,6 +31,8 @@ export type VenueCheck = {
   url?: string;
   overruled?: boolean;
   createdVenue?: boolean;
+  /** 판정 때의 원문 출처 문자열(papers.venue, 앞뒤 공백 걷음) — 미연결 후보의 원문이 바뀌면 LLM이 다시 본다(src/ops/venue-awaiting.ts). */
+  venueText?: string;
 };
 
 export const papers = pgTable("papers", {

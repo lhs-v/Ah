@@ -20,7 +20,8 @@ export async function POST(req: NextRequest) {
     }
     const result = await unassignVenueByUser(db, paperId, { createdVenueId: body?.createdVenueId ?? null });
     if (!result.ok) return NextResponse.json(errorBody(result), { status: result.status });
-    return NextResponse.json({ ok: true });
+    // removedVenue — 이번 해제가 지운 빈 출처(약칭·정식 이름·종류). 카드가 해제를 무를 때 같은 출처를 새로 만든다(지운 id로 다시 지정하면 FK 오류).
+    return NextResponse.json({ ok: true, removedVenue: result.removedVenue });
   } catch (e) {
     return NextResponse.json({ error: String(e instanceof Error ? e.message : e).slice(0, 300) }, { status: 500 });
   }

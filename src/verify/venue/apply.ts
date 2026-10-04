@@ -2,23 +2,34 @@
  * 출처 검증 인입(2026-10-04 인박스 스펙 §7 verify.venue 열) — 논문 한 편의 답을 **한 트랜잭션**으로(verifier.ts apply 계약).
  *
  *   ① assigned면 근거 URL을 먼저 실측한다(deps.httpCheck — 벤치마크 검증기 measureLinks와 같은 주입 · 던지지 않는 계약). 네트워크는
- *      트랜잭션 밖에서 끝낸다(행 잠금을 쥔 채 기다리지 않는다). 열리지 않으면 unsure로 강등하고 사유 앞에 그 사실을 적는다.
+ *      트랜잭션 밖에서 끝낸다(행 잠금을 쥔 채 기다리지 않는다).
  *   ② 트랜잭션: 논문 재독 → 가드(사라짐 · 그 사이 출처가 생김(사람·학회 수확·S2 — venue_id not null) · 사람이 LLM 지정을 뒤집음
  *      (overruled)) 중 하나면 아무것도 쓰지 않고 던지지 않는 failed(사람 우선 — 러너는 noteAttempt를 부르지 않는다).
- *   ③ assigned: 기존 출처(목록 id = slug) 또는 새 출처(upsertVenue — 약칭이 기존 출처와 겹치면 기존 행으로 접힌다 · 빈 slug·미게재 예약 키·
- *      arXiv류 약칭은 unsure로 강등) → applyVenue(원천 llm — 우선순위 seed < s2 < llm < conferences < user, 실제 변화면 venue_change
- *      소식). applyVenue가 거부하면(더 강한 원천) 트랜잭션째 되돌리고 failed(새로 만든 출처 행도 남지 않는다).
- *   ④ 모든 답은 papers.venue_checked_at = now · venue_check = { verdict, reason, url?, createdVenue? } · venue_verify_attempts = 0
- *      (답이 났다 — 시도 칸은 "답 없이 끝난 연속 시도"다)에 남긴다.
+ *   ③ 근거 URL이 열리지 않았다 → **답이 아니라 재시도**(일시적 네트워크·봇 차단 403일 수 있다): 판정 못 한 시도 + 1, 던지지 않는 failed
+ *      (러너의 단위 억제가 잠시 쉬게 한다). 상한(VENUE_LLM_MAX_ATTEMPTS)에 닿으면 "못 정함" 답으로 남긴다 — 사유 "근거 URL 확인 실패: <url>",
+ *      URL은 venue_check.url에 보존(사람이 카드에서 눌러 본다).
+ *   ④ assigned: 기존 출처(목록 id = slug) 또는 새 출처 → applyVenue(원천 llm — 우선순위 seed < s2 < llm < conferences < user, 실제 변화면
+ *      venue_change 소식). 새 출처는 오접기·중복을 막는다:
+ *        · 새 약칭·정식 이름이 기존 출처의 약칭·정식 이름과 대소문자 무시로 같으면 그 출처로 접는다(새로 만들지 않는다).
+ *        · 아니면 upsertVenue(slug — 약칭 정규화가 기존과 겹치면 접힌다) — **patchExisting: false**: 접히는 기존 행의 정식 이름·종류를
+ *          고치지 않는다(사람이 지정을 취소해도 그 변경은 되돌려지지 않는다).
+ *        · 빈 slug·미게재 예약 키·arXiv류 약칭은 "못 정함"으로 강등.
+ *      applyVenue가 거부하면(더 강한 원천) 트랜잭션째 되돌리고 failed(새로 만든 출처 행도 남지 않는다).
+ *   ⑤ 모든 답은 papers.venue_checked_at = now · venue_check = { verdict, reason, url?, createdVenue?, venueText(판정 때 원문) } ·
+ *      venue_verify_attempts = 0(답이 났다)에 남긴다.
  * 반환 outcome = 실제로 남긴 답(venueAssigned·venueUnpublished·venueUnsure → vVenueAssigned·vVenueUnpublished·vVenueUnsure).
- * noteVenueAttempt = 러너의 noteAttempt 훅(파싱 실패·종 단위 예외) — 아직 출처가 없는 그 논문의 venue_verify_attempts + 1(단일 문장).
+ * noteVenueAttempt = 러너의 noteAttempt 훅. **cause "unparsed"(LLM이 답했는데 못 읽음)만** 판정 못 한 시도 + 1 — cause "failed"(호출 자체의
+ * 실패 — 공급자 오류·OAuth 만료 등 · buildPrompt/apply 예외)는 논문 탓이 아니라 시도를 태우지 않는다(인용 noteCitationAttempt와 같은 규칙 —
+ * 러너의 단위 억제가 재시도 빈도를 묶는다). 상한에 닿으면: 출처가 없는 논문은 "못 정함(답을 읽지 못함)" 답으로 남겨 90일 재확인 고리에
+ * 머물게 하고(영영 빠지지 않게), 미연결 후보는 시도 3회 그대로 사람 대기(인박스 카드 "LLM이 판정하지 못했다(시도 3회)").
  */
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
 import { papers, venues, type VenueCheck } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { VerifyOutcome } from "@/verify/verifier";
 import { applyVenue, upsertVenue, venueSlug } from "@/ingest/venues";
 import { NONE_SLUG } from "@/insights/venue-constants";
+import { VENUE_LLM_MAX_ATTEMPTS, venueTextOf } from "@/ops/venue-awaiting";
 import type { VenueTarget } from "./select";
 import type { VenueVerdict } from "./parse";
 
@@ -32,12 +43,17 @@ export type VenueApplyResult = VerifyOutcome & {
   venueLabel: string | null;
   /** 이번 지정이 출처 행을 새로 만들었는가. */
   createdVenue: boolean;
-  /** 강등 사유(근거 URL 실측 실패 · 쓸 수 없는 새 약칭) — 없으면 null. */
+  /** 강등 사유(근거 URL 확인 실패가 상한에 닿음 · 쓸 수 없는 새 약칭 · 목록의 출처가 사라짐) — 없으면 null. */
   demoted: string | null;
 };
 
 const OUTCOME = { assigned: "venueAssigned", unpublished: "venueUnpublished", unsure: "venueUnsure" } as const satisfies
   Record<VenueCheck["verdict"], VerifyOutcome["outcome"]>;
+
+/** 상한에 닿은 출처가 없는 논문의 답(답을 못 읽음 — 90일 뒤 다시 본다). */
+export const VENUE_UNREAD_REASON = "답을 읽지 못함";
+/** 근거 URL 확인 실패가 상한에 닿았을 때의 사유. */
+export const venueUrlFailReason = (url: string): string => `근거 URL 확인 실패: ${url}`;
 
 /** 트랜잭션을 되돌리며 빠져나오는 표지(applyVenue 거부 — 새 출처 행까지 되돌린다). */
 class GuardLost extends Error {}
@@ -46,41 +62,90 @@ function failed(target: VenueTarget, failReason: string): VenueApplyResult {
   return { outcome: "failed", slug: target.paperId, cards: 0, failReason, venueLabel: null, createdVenue: false, demoted: null };
 }
 
-export async function noteVenueAttempt(db: Db, target: VenueTarget): Promise<void> {
-  await db.update(papers)
+/**
+ * 판정 못 한 시도 + 1(아직 출처가 없는 논문만 — 단일 문장 UPDATE … RETURNING). 상한에 닿았고 limitAnswer가 있으면 그 답을 남기고 시도를
+ * 0으로(확인 시각 = now). 반환: 남긴 시도 수(논문이 없거나 출처가 생겼으면 null) · 답을 남겼는가.
+ */
+async function bumpAttempt(
+  db: Db, paperId: string, limitAnswer: Omit<VenueCheck, "venueText"> | null, now: Date,
+): Promise<{ attempts: number; answered: boolean } | null> {
+  const [r] = await db.update(papers)
     .set({ venueVerifyAttempts: sql`${papers.venueVerifyAttempts} + 1` })
-    .where(and(eq(papers.id, target.paperId), isNull(papers.venueId)));
+    .where(and(eq(papers.id, paperId), isNull(papers.venueId)))
+    .returning({ attempts: papers.venueVerifyAttempts, venue: papers.venue });
+  if (!r) return null;
+  if (limitAnswer == null || r.attempts < VENUE_LLM_MAX_ATTEMPTS) return { attempts: r.attempts, answered: false };
+  await db.update(papers)
+    .set({ venueCheckedAt: now, venueVerifyAttempts: 0, venueCheck: { ...limitAnswer, venueText: venueTextOf(r.venue) } })
+    .where(eq(papers.id, paperId));
+  return { attempts: r.attempts, answered: true };
+}
+
+export async function noteVenueAttempt(
+  db: Db, target: VenueTarget, cause: "unparsed" | "failed", now: Date = new Date(),
+): Promise<void> {
+  if (cause !== "unparsed") return; // 호출 실패는 시도를 태우지 않는다(머리 주석)
+  const limitAnswer = target.section === "unpublished" ? { verdict: "unsure" as const, reason: VENUE_UNREAD_REASON } : null;
+  await bumpAttempt(db, target.paperId, limitAnswer, now);
+}
+
+/** 새 약칭·정식 이름이 기존 출처의 약칭·정식 이름과 대소문자 무시로 같은 출처(slug 순 첫째) — 있으면 그리로 접는다. */
+async function sameNamedVenue(db: Db, names: readonly string[]): Promise<{ id: string; shortName: string } | null> {
+  const lowered = [...new Set(names.map((n) => n.trim().toLowerCase()).filter((n) => n !== ""))];
+  if (lowered.length === 0) return null;
+  const [hit] = await db.select({ id: venues.id, shortName: venues.shortName }).from(venues)
+    .where(or(...lowered.flatMap((n) => [sql`lower(${venues.shortName}) = ${n}`, sql`lower(${venues.fullName}) = ${n}`])))
+    .orderBy(asc(venues.slug)).limit(1);
+  return hit ?? null;
 }
 
 export async function applyVenueVerdict(
   db: Db, target: VenueTarget, verdict: VenueVerdict, deps: VenueApplyDeps, now: Date = new Date(),
 ): Promise<VenueApplyResult> {
   // ① 근거 URL 실측(트랜잭션 밖).
-  let demoted: string | null = null;
-  if (verdict.verdict === "assigned" && !(await deps.httpCheck(verdict.url))) demoted = "근거 URL이 열리지 않음";
+  const urlDead = verdict.verdict === "assigned" && !(await deps.httpCheck(verdict.url));
 
   try {
     return await db.transaction(async (tx): Promise<VenueApplyResult> => {
-      const [p] = await tx.select({ venueId: papers.venueId, venueCheck: papers.venueCheck }).from(papers).where(eq(papers.id, target.paperId));
+      const [p] = await tx.select({ venueId: papers.venueId, venueCheck: papers.venueCheck, venue: papers.venue })
+        .from(papers).where(eq(papers.id, target.paperId));
       if (!p) return failed(target, "논문이 사라졌다");
       if (p.venueId != null) return failed(target, "그 사이 출처가 생겼다(사람·학회 수확 우선)");
       if (p.venueCheck?.overruled === true) return failed(target, "사람이 LLM 지정을 되돌린 논문이다(사람 대기)");
 
+      // ③ 근거 URL 확인 실패 — 재시도(상한이면 못 정함 답).
+      if (urlDead && verdict.verdict === "assigned") {
+        const reason = venueUrlFailReason(verdict.url);
+        const b = await bumpAttempt(tx as Db, target.paperId, { verdict: "unsure", reason, url: verdict.url }, now);
+        if (b?.answered) {
+          return { outcome: "venueUnsure", slug: target.paperId, cards: 1, venueLabel: null, createdVenue: false, demoted: reason };
+        }
+        return failed(target, `${reason}(시도 ${b?.attempts ?? "?"}/${VENUE_LLM_MAX_ATTEMPTS}) — 다음 회차에 다시`);
+      }
+
+      let demoted: string | null = null;
       let venueLabel: string | null = null;
       let createdVenue = false;
-      if (verdict.verdict === "assigned" && demoted == null) {
+      if (verdict.verdict === "assigned") {
         let venueId: string | null = null;
         let shortName = "";
         if (verdict.venue.kind === "existing") {
           const [v] = await tx.select({ id: venues.id, shortName: venues.shortName }).from(venues).where(eq(venues.slug, verdict.venue.id));
           if (v) { venueId = v.id; shortName = v.shortName; } else demoted = "목록의 출처가 사라졌다";
         } else {
+          const same = await sameNamedVenue(tx as Db, [verdict.venue.shortName, verdict.venue.name]);
           const slug = venueSlug(verdict.venue.shortName);
-          if (!slug || slug === NONE_SLUG || slug.startsWith("arxiv")) {
+          if (same) {
+            venueId = same.id; shortName = same.shortName; // 이름이 같은 기존 출처로 접는다
+          } else if (!slug || slug === NONE_SLUG || slug.startsWith("arxiv")) {
             demoted = "새 출처 약칭을 쓸 수 없다";
           } else {
             const [existing] = await tx.select({ id: venues.id, shortName: venues.shortName }).from(venues).where(eq(venues.slug, slug));
-            venueId = await upsertVenue(tx as Db, { slug, shortName: verdict.venue.shortName, fullName: verdict.venue.name, kind: verdict.venue.venueKind });
+            venueId = await upsertVenue(
+              tx as Db,
+              { slug, shortName: verdict.venue.shortName, fullName: verdict.venue.name, kind: verdict.venue.venueKind },
+              { patchExisting: false },
+            );
             createdVenue = existing == null;
             shortName = existing?.shortName ?? verdict.venue.shortName; // 겹치면 기존 행으로 접힌다 — 표시도 기존 약칭
           }
@@ -98,6 +163,7 @@ export async function applyVenueVerdict(
         reason: demoted != null ? `${demoted} — ${verdict.reason}` : verdict.reason,
         ...(verdict.url != null ? { url: verdict.url } : {}),
         ...(createdVenue ? { createdVenue: true } : {}),
+        venueText: venueTextOf(p.venue),
       };
       await tx.update(papers)
         .set({ venueCheckedAt: now, venueCheck: check, venueVerifyAttempts: 0 })

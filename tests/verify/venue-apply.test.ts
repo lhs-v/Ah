@@ -29,7 +29,7 @@ describe("applyVenueVerdict — assigned", () => {
     expect(r).toMatchObject({ outcome: "venueAssigned", slug: id, cards: 1, venueLabel: "ICML 2023 oral", createdVenue: false, demoted: null });
     const p = await row(id);
     expect([p.venueId, p.venueYear, p.venueNote, p.venueSource]).toEqual([icml, 2023, "oral", "llm"]);
-    expect(p.venueCheck).toEqual({ verdict: "assigned", reason: "accepted 목록", url: "https://icml.cc/p" });
+    expect(p.venueCheck).toEqual({ verdict: "assigned", reason: "accepted 목록", url: "https://icml.cc/p", venueText: "Proc. ICML" });
     expect(p.venueCheckedAt).toEqual(NOW);
     expect(p.venueVerifyAttempts).toBe(0);
     const [ev] = await db.select().from(paperEvents).where(eq(paperEvents.paperId, id));
@@ -37,14 +37,43 @@ describe("applyVenueVerdict — assigned", () => {
     expect((ev.detail as { source: string }).source).toBe("llm");
   });
 
-  it("근거 URL이 열리지 않으면 못 정함으로 강등 — 출처는 붙이지 않고 사유 앞에 그 사실 · URL은 남긴다", async () => {
+  it("근거 URL이 열리지 않으면 답이 아니라 재시도 — 시도 + 1·failed(아무 답도 남기지 않음) · 상한에 닿으면 못 정함(사유 '근거 URL 확인 실패: url' · URL 보존 · 시도 0)", async () => {
     await seedVenueRow(db, "ICML");
     const id = await seedVenuePaper(db);
-    const r = await applyVenueVerdict(db, target(id), assigned({ kind: "existing", id: "icml" }), dead, NOW);
-    expect(r).toMatchObject({ outcome: "venueUnsure", venueLabel: null, demoted: "근거 URL이 열리지 않음" });
+    for (let i = 1; i <= 2; i++) {
+      const r = await applyVenueVerdict(db, target(id), assigned({ kind: "existing", id: "icml" }), dead, NOW);
+      expect(r).toMatchObject({ outcome: "failed", failReason: `근거 URL 확인 실패: https://icml.cc/p(시도 ${i}/3) — 다음 회차에 다시` });
+      expect(await row(id)).toMatchObject({ venueId: null, venueCheck: null, venueCheckedAt: null, venueVerifyAttempts: i });
+    }
+    const r3 = await applyVenueVerdict(db, target(id), assigned({ kind: "existing", id: "icml" }), dead, NOW);
+    expect(r3).toMatchObject({ outcome: "venueUnsure", venueLabel: null, demoted: "근거 URL 확인 실패: https://icml.cc/p" });
     const p = await row(id);
     expect(p.venueId).toBeNull();
-    expect(p.venueCheck).toEqual({ verdict: "unsure", reason: "근거 URL이 열리지 않음 — accepted 목록", url: "https://icml.cc/p" });
+    expect(p.venueCheck).toEqual({ verdict: "unsure", reason: "근거 URL 확인 실패: https://icml.cc/p", url: "https://icml.cc/p", venueText: "Proc. ICML" });
+    expect([p.venueCheckedAt, p.venueVerifyAttempts]).toEqual([NOW, 0]);
+  });
+
+  it("새 출처 오접기·중복 방지(S3): 이름이 기존 출처의 약칭·정식 이름과 대소문자 무시로 같으면 그 출처로 · slug로 접힐 때 기존 행을 고치지 않는다", async () => {
+    const [nips] = await db.insert(venues).values({ slug: "neurips", shortName: "NeurIPS", fullName: "Neural Information Processing Systems", kind: "conference" }).returning();
+    const a = await seedVenuePaper(db);
+    const r = await applyVenueVerdict(db, target(a), assigned({ kind: "new", shortName: "NIPS", name: "neural information processing systems", venueKind: "conference" }), ok, NOW);
+    expect(r).toMatchObject({ outcome: "venueAssigned", createdVenue: false, venueLabel: "NeurIPS 2023 oral" });
+    expect((await row(a)).venueId).toBe(nips.id);
+
+    const [tmlr] = await db.insert(venues).values({ slug: "tmlr", shortName: "TMLR", fullName: "TMLR", kind: "other" }).returning();
+    const b = await seedVenuePaper(db);
+    // slug로 접힘(T.M.L.R → tmlr) — 자리표시 정식 이름(약칭과 같음)·종류 other여도 LLM 경로는 고치지 않는다(되돌리기로 복원되지 않는 변경)
+    await applyVenueVerdict(db, target(b), assigned({ kind: "new", shortName: "T.M.L.R", name: "Transactions on ML Research", venueKind: "journal" }), ok, NOW);
+    expect((await row(b)).venueId).toBe(tmlr.id);
+    const [after] = await db.select().from(venues).where(eq(venues.id, tmlr.id));
+    expect([after.fullName, after.kind]).toEqual(["TMLR", "other"]);
+    expect(await db.select().from(venues)).toHaveLength(2);
+  });
+
+  it("답에 판정 때의 원문 출처 문자열(venueText)을 남긴다 — 원문이 바뀌면 다시 본다(S6)", async () => {
+    const id = await seedVenuePaper(db, { venue: "  Proc. ICML 2023 " });
+    await applyVenueVerdict(db, target(id), { verdict: "unsure", url: null, reason: "r" }, ok, NOW);
+    expect((await row(id)).venueCheck).toEqual({ verdict: "unsure", reason: "r", venueText: "Proc. ICML 2023" });
   });
 
   it("새 출처 — 출처 행을 만들고 createdVenue를 남긴다 · 약칭이 기존과 겹치면 기존 행으로 접힌다(createdVenue 없음)", async () => {
@@ -80,7 +109,7 @@ describe("applyVenueVerdict — unpublished · unsure", () => {
     expect(await row(id)).toMatchObject({ venueId: null, venueCheckedAt: NOW, venueVerifyAttempts: 0, venueCheck: { verdict: "unpublished", reason: "프리프린트뿐" } });
     const id2 = await seedVenuePaper(db);
     await applyVenueVerdict(db, target(id2), { verdict: "unsure", url: "https://dblp.org/x", reason: "두 학회" }, ok, NOW);
-    expect((await row(id2)).venueCheck).toEqual({ verdict: "unsure", reason: "두 학회", url: "https://dblp.org/x" });
+    expect((await row(id2)).venueCheck).toEqual({ verdict: "unsure", reason: "두 학회", url: "https://dblp.org/x", venueText: "Proc. ICML" });
   });
 });
 
@@ -111,14 +140,27 @@ describe("applyVenueVerdict — 사람·수확 우선 가드(던지지 않는 fa
 });
 
 describe("noteVenueAttempt", () => {
-  it("출처가 없는 논문의 시도 + 1 — 출처가 생긴 논문은 건드리지 않는다", async () => {
+  it("unparsed만 시도 + 1 — 호출 실패(failed)는 태우지 않는다 · 출처가 생긴 논문은 건드리지 않는다", async () => {
     const icml = await seedVenueRow(db, "ICML");
     const a = await seedVenuePaper(db, { attempts: 1 });
     const b = await seedVenuePaper(db);
     await db.update(papers).set({ venueId: icml, venueSource: "s2" }).where(eq(papers.id, b));
-    await noteVenueAttempt(db, target(a));
-    await noteVenueAttempt(db, target(b));
+    await noteVenueAttempt(db, target(a), "failed", NOW);
+    expect((await row(a)).venueVerifyAttempts).toBe(1);
+    await noteVenueAttempt(db, target(a), "unparsed", NOW);
+    await noteVenueAttempt(db, target(b), "unparsed", NOW);
     expect((await row(a)).venueVerifyAttempts).toBe(2);
     expect((await row(b)).venueVerifyAttempts).toBe(0);
+  });
+
+  it("상한: 미연결 후보는 시도 3 그대로(사람 대기) · 출처가 없는 논문은 '못 정함(답을 읽지 못함)' 답 + 시도 0 + 확인 시각(90일 재확인 고리에 남는다)", async () => {
+    const u = await seedVenuePaper(db, { attempts: 2 });
+    await noteVenueAttempt(db, target(u), "unparsed", NOW);
+    expect(await row(u)).toMatchObject({ venueVerifyAttempts: 3, venueCheck: null, venueCheckedAt: null });
+    const a = await seedVenuePaper(db, { venue: "arXiv", attempts: 2 });
+    await noteVenueAttempt(db, { ...target(a), section: "unpublished" }, "unparsed", NOW);
+    expect(await row(a)).toMatchObject({
+      venueVerifyAttempts: 0, venueCheckedAt: NOW, venueCheck: { verdict: "unsure", reason: "답을 읽지 못함", venueText: "arXiv" },
+    });
   });
 });

@@ -52,7 +52,7 @@ describe("verify.venue 잡 러너 — 주입 callLlm·httpCheck 한 회차", () 
     const u = await runner().runOne!(ctx);
     expect(llm.calls).toHaveLength(1);
     expect(llm.calls[0].allowedTools).toEqual(["WebSearch"]);
-    expect(llm.calls[0].prompt).toContain("- id icml · ICML");
+    expect(llm.calls[0].prompt).toContain('"id": "icml"');
     expect(urls).toEqual(["https://icml.cc/p"]);
     expect(u.status).toBe("ok");
     expect(u.unitId).toBe(`venue/${id}`);
@@ -81,13 +81,48 @@ describe("verify.venue 잡 러너 — 주입 callLlm·httpCheck 한 회차", () 
     expect(deck.llmCount).toBe(0);
   });
 
-  it("근거 URL이 죽었으면 못 정함 — 사람 대기로(사유 동반) · vVenueUnsure", async () => {
+  it("근거 URL이 죽었으면 재시도(failed · 시도 + 1) — 셋째에 못 정함으로 사람 대기(사유 '근거 URL 확인 실패: url' · URL 보존)", async () => {
     await seedVenueRow(db, "ICML");
     await seedVenuePaper(db);
-    const u = await runner(false).runOne!(mkCtx(db, "verify.venue", { callLlm: scriptedLlm(reply(assignedJson)).fn }));
-    expect(u.counters).toMatchObject({ doneV: 1, vVenueUnsure: 1, vVenueAssigned: 0 });
+    const r = runner(false);
+    for (let i = 1; i <= 2; i++) {
+      const u = await r.runOne!(mkCtx(db, "verify.venue", { callLlm: scriptedLlm(reply(assignedJson)).fn, manual: true }));
+      expect(u.status).toBe("failed");
+      expect(u.counters).toMatchObject({ failedV: 1, doneV: 0, vVenueUnsure: 0 });
+      expect((await loadInboxCounts(db)).venue).toBe(0); // 아직 기계 차례
+    }
+    const u3 = await r.runOne!(mkCtx(db, "verify.venue", { callLlm: scriptedLlm(reply(assignedJson)).fn, manual: true }));
+    expect(u3.counters).toMatchObject({ doneV: 1, vVenueUnsure: 1, vVenueAssigned: 0 });
     const deck = await loadVenueDeck(db, "unlinked");
-    expect(deck.items[0].llm).toMatchObject({ verdict: "unsure", reason: "근거 URL이 열리지 않음 — accepted 목록", url: "https://icml.cc/p" });
+    expect(deck.items[0].llm).toMatchObject({ verdict: "unsure", reason: "근거 URL 확인 실패: https://icml.cc/p", url: "https://icml.cc/p", attempts: 0 });
+  });
+
+  it("공급자 장애(OAuth 만료 등 예외) ×3 — 시도를 태우지 않는다(0 그대로 · 여전히 기계 차례 · 인박스 대기 0)", async () => {
+    const id = await seedVenuePaper(db);
+    const r = runner();
+    const boom = scriptedLlm(() => { throw new Error("OAuth token expired"); }).fn;
+    for (let i = 1; i <= 3; i++) {
+      const u = await r.runOne!(mkCtx(db, "verify.venue", { callLlm: boom, manual: true }));
+      expect(u.status).toBe("failed");
+    }
+    const [p] = await db.select().from(papers).where(eq(papers.id, id));
+    expect(p.venueVerifyAttempts).toBe(0);
+    // 여전히 기계 차례(선별에 남는다 — hasWork는 단위 억제 중이라 잠시 0일 수 있다: 재시도 빈도는 억제가 묶는다)
+    expect((await selectVenueTargets(db, 5)).verify.map((t) => t.paperId)).toEqual([id]);
+    expect((await loadInboxCounts(db)).venue).toBe(0);
+  });
+
+  it("출처가 없는 논문의 파싱 실패 ×3 → '못 정함(답을 읽지 못함)' 답 · 시도 0 — 90일 안엔 쉬고 90일 뒤 다시 대상(영영 빠지지 않는다)", async () => {
+    const id = await seedVenuePaper(db, { venue: "arXiv" });
+    const r = runner();
+    const llm = scriptedLlm(reply("JSON 아님")).fn;
+    for (let i = 1; i <= 3; i++) await r.runOne!(mkCtx(db, "verify.venue", { callLlm: llm, manual: true }));
+    const [p] = await db.select().from(papers).where(eq(papers.id, id));
+    expect(p.venueVerifyAttempts).toBe(0);
+    expect(p.venueCheck).toMatchObject({ verdict: "unsure", reason: "답을 읽지 못함" });
+    expect(await r.hasWork(mkCtx(db, "verify.venue", { manual: true }))).toBe(0);
+    const later = new Date(p.venueCheckedAt!.getTime() + 91 * 86_400_000);
+    expect((await selectVenueTargets(db, 5, later)).verify.map((t) => t.paperId)).toEqual([id]);
   });
 
   it("파싱 실패 ×3 → 시도 소진 → hasWork 0 · 사람 대기 · vUnparsed", async () => {

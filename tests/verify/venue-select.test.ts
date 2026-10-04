@@ -1,5 +1,6 @@
 // 출처 검증기 선별 + 누구 차례 술어(2026-10-04 인박스 스펙 §7 verify.venue) — ① 미연결 후보 중 안 본 논문 먼저 ② 출처가 없는 논문 중
-// 안 봤거나 90일 지난 논문 · overruled·시도 소진 제외 · 결정론 순서 · 잡 켜짐과 무관(데몬이 꺼진 잡을 돌리지 않는다) · 사람 차례 술어(켜짐/꺼짐).
+// 안 봤거나 90일 지난 논문 · 원문이 바뀐 미연결 후보 · overruled·시도 소진 제외 · 결정론 순서 · 잡 켜짐과 무관(데몬이 꺼진 잡을 돌리지 않는다) ·
+// 사람 차례 술어(켜짐/꺼짐).
 import { describe, it, expect, beforeEach } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { selectVenueTargets } from "@/verify/venue/select";
@@ -15,12 +16,23 @@ beforeEach(async () => { db = await createTestDb(); });
 const NOW = new Date("2026-10-04T00:00:00Z");
 const DAY = 86_400_000;
 const ago = (d: number) => new Date(NOW.getTime() - d * DAY);
-const st = (over: Partial<VenueCheckState> = {}): VenueCheckState => ({ venueCheckedAt: null, venueCheck: null, venueVerifyAttempts: 0, ...over });
+const st = (over: Partial<VenueCheckState> = {}): VenueCheckState =>
+  ({ venueCheckedAt: null, venueCheck: null, venueVerifyAttempts: 0, venue: "Proc. ICML", ...over });
 
 describe("venueLlmTurn · venueAwaitingUser — 술어 한 벌(순수)", () => {
   it("미연결 후보: 안 본 것만 기계 차례 — 본 적이 있으면(어떤 답이든) 다시 보지 않는다", () => {
     expect(venueLlmTurn("unlinked", st(), NOW)).toBe(true);
     expect(venueLlmTurn("unlinked", st({ venueCheckedAt: ago(400), venueCheck: { verdict: "unsure", reason: "r" } }), NOW)).toBe(false);
+  });
+  it("미연결 후보의 원문 출처 문자열이 판정 때와 다르면 다시 기계 차례(앞뒤 공백은 같다고 본다) · 옛 답(venueText 없음)은 비교하지 않는다 · overruled는 그대로 사람", () => {
+    const seen = (venueText: string | undefined, over: Partial<VenueCheckState> = {}) =>
+      st({ venueCheckedAt: ago(5), venueCheck: { verdict: "unsure", reason: "r", ...(venueText !== undefined ? { venueText } : {}) }, ...over });
+    expect(venueLlmTurn("unlinked", seen("arXiv", { venue: "ICML 2023" }), NOW)).toBe(true);
+    expect(venueLlmTurn("unlinked", seen("ICML 2023", { venue: "  ICML 2023 " }), NOW)).toBe(false);
+    expect(venueLlmTurn("unlinked", seen(undefined, { venue: "ICML 2023" }), NOW)).toBe(false);
+    const over = st({ venueCheckedAt: ago(5), venueCheck: { verdict: "assigned", reason: "r", overruled: true, venueText: "x" }, venue: "ICML" });
+    expect(venueLlmTurn("unlinked", over, NOW)).toBe(false);
+    expect(venueAwaitingUser(seen("arXiv", { venue: "ICML 2023" }), true)).toBe(false); // 기계가 다시 본다 — 사람 대기에서 빠진다
   });
   it("출처가 없는 논문: 안 봤거나 VENUE_RECHECK_DAYS일 지난 것", () => {
     expect(VENUE_RECHECK_DAYS).toBe(90);

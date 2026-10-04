@@ -34,7 +34,7 @@ describe("unassignVenueByUser", () => {
     expect(await assignVenueByUser(db, { paperId: p.id, venueId: icml.id, year: 2023, note: "oral" })).toBe(true);
     expect(await db.select().from(paperEvents).where(eq(paperEvents.paperId, p.id))).toHaveLength(1);
 
-    expect(await unassignVenueByUser(db, p.id)).toEqual({ ok: true, removedEvent: true, removedVenue: false });
+    expect(await unassignVenueByUser(db, p.id)).toEqual({ ok: true, removedEvent: true, removedVenue: null });
 
     const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
     expect([after.venueId, after.venueYear, after.venueNote, after.venueSource]).toEqual([null, null, null, null]);
@@ -68,7 +68,7 @@ describe("unassignVenueByUser", () => {
     const done = await assignVenueByUserResult(db, { paperId: p.id, create: { shortName: "TMLR", kind: "journal" } });
     expect(done?.createdVenue).toBe(true);
     expect(await unassignVenueByUser(db, p.id, { createdVenueId: done!.venueId }))
-      .toEqual({ ok: true, removedEvent: true, removedVenue: true });
+      .toEqual({ ok: true, removedEvent: true, removedVenue: { shortName: "TMLR", fullName: "TMLR", kind: "journal" } });
     expect(await db.select().from(venues).where(eq(venues.slug, "tmlr"))).toEqual([]);
   });
 
@@ -77,8 +77,8 @@ describe("unassignVenueByUser", () => {
     const done = await assignVenueByUserResult(db, { paperId: p.id, create: { shortName: "TMLR", kind: "journal" } });
     const again = await assignVenueByUserResult(db, { paperId: q.id, create: { shortName: "TMLR" } });
     expect(again).toEqual({ venueId: done!.venueId, createdVenue: false }); // 이미 있던 출처 — 새로 만든 게 아니다
-    expect(await unassignVenueByUser(db, p.id, { createdVenueId: done!.venueId })).toMatchObject({ ok: true, removedVenue: false });
-    expect(await unassignVenueByUser(db, q.id)).toMatchObject({ ok: true, removedVenue: false });
+    expect(await unassignVenueByUser(db, p.id, { createdVenueId: done!.venueId })).toMatchObject({ ok: true, removedVenue: null });
+    expect(await unassignVenueByUser(db, q.id)).toMatchObject({ ok: true, removedVenue: null });
     expect(await db.select().from(venues).where(eq(venues.slug, "tmlr"))).toHaveLength(1);
   });
 
@@ -124,7 +124,7 @@ describe("unassignVenueByUser", () => {
     const { db, icml, p } = await seed();
     await db.update(papers).set({ venueCheck: { verdict: "assigned", reason: "학회 페이지", url: "https://icml.cc/x" } }).where(eq(papers.id, p.id));
     expect(await applyVenue(db, p.id, { venueId: icml.id, source: "llm", year: 2023 })).toBe(true);
-    expect(await unassignVenueByUser(db, p.id)).toEqual({ ok: true, removedEvent: true, removedVenue: false });
+    expect(await unassignVenueByUser(db, p.id)).toEqual({ ok: true, removedEvent: true, removedVenue: null });
     const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
     expect([after.venueId, after.venueYear, after.venueSource]).toEqual([null, null, null]);
     expect(after.venueCheck).toEqual({ verdict: "assigned", reason: "학회 페이지", url: "https://icml.cc/x", overruled: true });
@@ -133,17 +133,27 @@ describe("unassignVenueByUser", () => {
 
   it("LLM 지정이 새로 만든 출처(venue_check.createdVenue)는 해제 뒤 0편이면 행도 지운다 — 호출자가 createdVenueId를 몰라도", async () => {
     const { db, p } = await seed();
-    const [tmlr] = await db.insert(venues).values({ slug: "tmlr", shortName: "TMLR", fullName: "TMLR", kind: "journal" }).returning();
+    const [tmlr] = await db.insert(venues).values({ slug: "tmlr", shortName: "TMLR", fullName: "Transactions on ML Research", kind: "journal" }).returning();
     await db.update(papers).set({ venueCheck: { verdict: "assigned", reason: "r", createdVenue: true } }).where(eq(papers.id, p.id));
-    await applyVenue(db, p.id, { venueId: tmlr.id, source: "llm" });
-    expect(await unassignVenueByUser(db, p.id)).toMatchObject({ ok: true, removedVenue: true });
+    await applyVenue(db, p.id, { venueId: tmlr.id, source: "llm", year: 2024 });
+    // removedVenue = 지운 행의 재료(약칭·정식 이름·종류) — 카드가 해제를 무를 때 같은 출처를 새로 만든다(지운 id는 FK 오류)
+    expect(await unassignVenueByUser(db, p.id)).toMatchObject({
+      ok: true, removedVenue: { shortName: "TMLR", fullName: "Transactions on ML Research", kind: "journal" },
+    });
     expect(await db.select().from(venues).where(eq(venues.slug, "tmlr"))).toEqual([]);
+    // 그 재료로 다시 사람 지정 — 새 출처 행이 생기고(createdVenue) FK 오류가 없다
+    const again = await assignVenueByUserResult(db, {
+      paperId: p.id, create: { shortName: "TMLR", fullName: "Transactions on ML Research", kind: "journal" }, year: 2024,
+    });
+    expect(again?.createdVenue).toBe(true);
+    const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect([after.venueId, after.venueSource, after.venueYear]).toEqual([again!.venueId, "user", 2024]);
   });
 
   it("소식 없이 지정된 경우(새 논문 — 소식 게이트 밖)도 풀고 removedEvent=false", async () => {
     const { db, icml } = await seed();
     const [fresh] = await db.insert(papers).values({ title: "새 논문", venue: "ICML" }).returning();
     await assignVenueByUser(db, { paperId: fresh.id, venueId: icml.id });
-    expect(await unassignVenueByUser(db, fresh.id)).toEqual({ ok: true, removedEvent: false, removedVenue: false });
+    expect(await unassignVenueByUser(db, fresh.id)).toEqual({ ok: true, removedEvent: false, removedVenue: null });
   });
 });

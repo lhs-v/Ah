@@ -55,14 +55,17 @@ export type VenueInput = {
 };
 
 /** venue 행 확보(멱등) — s2VenueId 우선 조회 → slug 폴백 → 생성. slug 적중 시 빈 필드 보강
- * (conferences가 먼저 만든 행(fullName=약칭 자리표시)을 S2가 정식명·s2VenueId로 채우는 경로). */
-export async function upsertVenue(db: Db, v: VenueInput): Promise<string> {
+ * (conferences가 먼저 만든 행(fullName=약칭 자리표시)을 S2가 정식명·s2VenueId로 채우는 경로).
+ * opts.patchExisting = false면 slug 적중 행을 **고치지 않는다** — LLM 출처 확인(src/verify/venue/apply.ts)이 기존 출처로 접힐 때:
+ * 그 지정을 사람이 취소해도 출처 행의 정식 이름·종류 변경은 되돌려지지 않으므로 LLM 경로는 기존 행을 건드리지 않는다. */
+export async function upsertVenue(db: Db, v: VenueInput, opts: { patchExisting?: boolean } = {}): Promise<string> {
   if (v.s2VenueId) {
     const [byS2] = await db.select({ id: venues.id }).from(venues).where(eq(venues.s2VenueId, v.s2VenueId));
     if (byS2) return byS2.id;
   }
   const [bySlug] = await db.select().from(venues).where(eq(venues.slug, v.slug));
   if (bySlug) {
+    if (opts.patchExisting === false) return bySlug.id;
     const patch: Partial<{ s2VenueId: string; fullName: string; url: string; kind: VenueKind }> = {};
     if (!bySlug.s2VenueId && v.s2VenueId) patch.s2VenueId = v.s2VenueId;
     if (bySlug.fullName === bySlug.shortName && v.fullName !== v.shortName) patch.fullName = v.fullName;
@@ -197,8 +200,11 @@ export async function assignVenueByUserResult(
   return ok ? { venueId, createdVenue } : null;
 }
 
+/** 해제가 지운 빈 출처 행(되돌리기를 무를 때 같은 출처를 새로 만들 재료 — 지운 id를 다시 보내면 FK 오류다). */
+export type RemovedVenue = { shortName: string; fullName: string; kind: VenueKind };
+
 export type UnassignVenueResult =
-  | { ok: true; removedEvent: boolean; removedVenue: boolean }
+  | { ok: true; removedEvent: boolean; removedVenue: RemovedVenue | null }
   | { ok: false; status: 404 | 409; error: string; message?: string };
 
 export const VENUE_NOT_USER_ERROR = "사람이나 LLM이 지정한 출처가 아닙니다 — 되돌릴 것이 없습니다";
@@ -221,6 +227,7 @@ const UNASSIGNABLE: readonly VenueSource[] = ["user", "llm"];
  *    llm 지정은 인입이 venue_check.createdVenue에 같은 사실을 남겨 두므로 그것을 쓴다(호출자가 모른다).
  *    해제하는 출처가 그것이고 해제 뒤 그 출처를 쓰는 논문이 0편이며 S2 연결(s2_venue_id)이 없으면 출처 행도 지운다(빈 출처가
  *    목록·select에 남지 않게). 논문이 남아 있으면 지우지 않는다 — 다른 지정이 그 사이 같은 출처를 쓰기 시작했을 수 있다.
+ *    지웠으면 결과 removedVenue에 그 행의 약칭·정식 이름·종류를 싣는다(카드가 해제를 무를 때 같은 출처를 새로 만든다 — 지운 id는 없다).
  *  논문 UPDATE · 소식 DELETE · 카드 닫기 · 출처 DELETE는 한 트랜잭션이다(중간 실패로 반쯤 되돌린 상태를 남기지 않는다). */
 export async function unassignVenueByUser(
   db: Db, paperId: string, opts: { createdVenueId?: string | null; now?: Date } = {},
@@ -264,12 +271,13 @@ export async function unassignVenueByUser(
       await expireByKeys(tx as Db, [paperEventCardKey("venue_rank", paperId, ev.id)], now);
     }
     const createdVenueId = byLlm ? (paper.venueCheck?.createdVenue === true ? venueId : null) : opts.createdVenueId;
-    let removedVenue = false;
+    let removedVenue: RemovedVenue | null = null;
     if (createdVenueId != null && createdVenueId === venueId) {
       const [{ n }] = await tx.select({ n: count() }).from(papers).where(eq(papers.venueId, venueId));
       if (Number(n) === 0) {
-        const gone = await tx.delete(venues).where(and(eq(venues.id, venueId), isNull(venues.s2VenueId))).returning({ id: venues.id });
-        removedVenue = gone.length > 0;
+        const [gone] = await tx.delete(venues).where(and(eq(venues.id, venueId), isNull(venues.s2VenueId)))
+          .returning({ shortName: venues.shortName, fullName: venues.fullName, kind: venues.kind });
+        removedVenue = gone ?? null;
       }
     }
     return { ok: true, removedEvent: ev != null, removedVenue };
