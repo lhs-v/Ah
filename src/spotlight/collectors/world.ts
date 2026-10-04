@@ -4,7 +4,8 @@
  *   author_profile                                      서재 3편 이상 저자의 diffAuthorSnapshots(스포트라이트 자체 기준선 이후)
  * 방출 쪽(수확)이 이미 일괄 적재·첫 관측·이미 낸 수위의 재통과를 거른 소식만 paper_events에 남기므로 여기서 다시 문턱을 걸지 않는다.
  * absorbed_duplicate는 종류가 아니다 — 인박스 흡수 알림이 맡는다(질의에서 빠진다, 스펙 §3).
- * 바깥에서 온 사실이라 actor는 "system", 확인 가치는 중립(1.0)이다.
+ * 바깥에서 온 사실이라 actor는 "system", 확인 가치는 중립(1.0)이다 — 예외는 출처 지정 소식의 원천(detail.source): llm이면 "llm",
+ * 사람이 직접 지정했으면(user) "user"(거르기가 뺀다).
  * author_profile 수집기는 유일하게 쓰기를 한다(자기 기준선 spotlight_author_baselines — 수집기 읽기 전용 규율의 명시적 예외).
  * 기준선은 이 수집기만 읽고 쓰는 비교 기준이라, 회차 밖 누구도 그 값에 기대지 않는다.
  */
@@ -95,12 +96,14 @@ const paperEventsCollector: Collector = {
           magnitudeRaw: Math.log10(threshold), // 크기 = 문턱 자릿수
         });
       } else {
-        // 출처 지정의 원천(applyVenue 방출 detail.source) — LLM(verify.venue)이 지정했으면 근거 조각이 "LLM 확인"을 말하고(text.ts),
-        // 행위자도 llm이다(filters는 user만 뺀다 — 거르기는 그대로). 원천이 없는 행(rank_change·옛 소식)은 system.
-        const byLlm = r.kind === "venue_change" && d.source === "llm";
+        // 출처 지정의 원천(applyVenue 방출 detail.source) — LLM(verify.venue)이 지정했으면 근거 조각이 "LLM 확인"을 말하고(text.ts)
+        // 행위자도 llm이다. 사람이 직접 지정했으면(source "user") 행위자 user — 내가 한 일이라 카드가 아니다(filters.ts가 뺀다).
+        // 그 밖 원천(s2·conferences·seed)과 원천이 없는 행(rank_change·옛 소식)은 system.
+        const source = r.kind === "venue_change" ? d.source : undefined;
+        const byLlm = source === "llm";
         out.push({
           ...base, key: paperEventCardKey("venue_rank", r.paperId, r.id), kind: "venue_rank",
-          ...(byLlm ? { actor: "llm" as const } : {}),
+          ...(byLlm ? { actor: "llm" as const } : source === "user" ? { actor: "user" as const } : {}),
           payload: { title, line: eventLine(r.title), citedInLibrary, ...(byLlm ? { byLlm: true as const } : {}) },
           magnitudeRaw: 1, // 크기 = 1.0 고정(스펙 §3 — 게재 확인·라벨 해제·순위 변동을 한 척도로 견주지 않는다)
         });

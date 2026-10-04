@@ -11,6 +11,7 @@ import {
 } from "@/db/schema";
 import { DAY_MS, buildCollectCtx, lookbackStart, lookbackStartOf } from "@/spotlight/collectors/ctx";
 import { WORLD_COLLECTORS, eventLine } from "@/spotlight/collectors/world";
+import { filterDrafts } from "@/spotlight/filters";
 import { COLLECTORS } from "@/spotlight/collectors";
 import { KIND_IDS, KIND_META, type KindId } from "@/spotlight/kinds";
 import type { CardDraft } from "@/spotlight/types";
@@ -147,6 +148,29 @@ describe("paper_events — citation_surge · citation_milestone · venue_rank", 
       expect(d.actor).toBe("system");
       expect(d.payload).not.toHaveProperty("byLlm");
     }
+  });
+
+  it("사람이 직접 한 출처 지정(detail.source='user')은 actor user — 거르기가 'user'로 빼서 카드가 되지 않는다 · LLM·S2 소식은 남는다", async () => {
+    const db = await createTestDb();
+    const p = await paper(db, "P");
+    const [user] = await db.insert(paperEvents).values({
+      paperId: p.id, kind: "venue_change", title: "P — TMLR 2024 게재 확인", detail: { source: "user", toVenueId: "v" }, createdAt: ago(1),
+    }).returning();
+    const [llm] = await db.insert(paperEvents).values({
+      paperId: p.id, kind: "venue_change", title: "P — ICML 2023 게재 확인", detail: { source: "llm" }, createdAt: ago(1),
+    }).returning();
+    const [s2] = await db.insert(paperEvents).values({
+      paperId: p.id, kind: "venue_change", title: "P — NeurIPS 2022 게재 확인", detail: { source: "s2" }, createdAt: ago(2),
+    }).returning();
+    const ds = await collect(db);
+    const userKey = `venue_rank:${p.id}:${user.id}`;
+    expect(ds.find((d) => d.key === userKey)).toMatchObject({ actor: "user" });
+    expect(ds.find((d) => d.key === userKey)!.payload).not.toHaveProperty("byLlm");
+    const { kept, dropped } = filterDrafts(ds);
+    expect(dropped).toEqual([{ key: userKey, why: "user" }]);
+    expect(kept.map((d) => [d.key, d.actor]).sort()).toEqual([
+      [`venue_rank:${p.id}:${llm.id}`, "llm"], [`venue_rank:${p.id}:${s2.id}`, "system"],
+    ].sort());
   });
 
   it("같은 DB면 같은 순서로 낸다(결정론)", async () => {
