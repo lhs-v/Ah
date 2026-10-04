@@ -112,7 +112,7 @@ export type CoverageView = {
 };
 
 export function coverageViewOf(c: Coverage, now: Date, intervalDays: number = 1): CoverageView {
-  const cycle = coverageCycle(c.job, c.targets, c.targetDays, c.budget, intervalDays);
+  const cycle = coverageCycle(c.targets, c.targetDays, c.budget, intervalDays);
   return {
     oldestDays: c.oldestAt == null ? null : ageDays(c.oldestAt, now),
     never: c.never,

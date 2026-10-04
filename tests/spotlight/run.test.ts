@@ -365,7 +365,7 @@ describe("spotlightHasWork — 원천 새 행 ∨ 성공 회차 없음 ∨ 24시
     ["paper_events venue_change", async (db, at) => {
       await db.insert(paperEvents).values({ paperId: await paper(db), kind: "venue_change", title: "P — x", createdAt: at });
     }],
-    // 주간 authors 수확이 profile_snapshot을 바꿨다 — author_profile이 24시간을 기다리지 않게.
+    // authors 수확이 profile_snapshot을 바꿨다 — author_profile이 24시간을 기다리지 않게.
     ["authors.author_fetched_at", async (db, at) => {
       await db.insert(authors).values({ name: "A", slug: "a", authorFetchedAt: at });
     }],

@@ -59,7 +59,7 @@ export function AuthorOutsideTables(props: { outside: AuthorDetail["outside"]; s
     <section style={{ marginTop: 20 }}>
       <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>서재 밖 논문</h2>
       {outside == null || snapshot == null ? (
-        <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>서재 밖 논문 스냅샷이 아직 없습니다 — 저자 프로필 잡(7일 주기 · 잡 관리에서 [지금 실행]) 뒤에 채워집니다.</p>
+        <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>서재 밖 논문 스냅샷이 아직 없습니다 — 저자 프로필 잡(매일 한 회차 · 잡 관리에서 [지금 실행]) 뒤에 채워집니다.</p>
       ) : (
         <>
           <OutsideTable title="인용 상위 10" rows={outside.topCited} backPath={backPath} />

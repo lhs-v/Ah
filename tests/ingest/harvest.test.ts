@@ -426,6 +426,51 @@ describe("harvestAuthorProfiles — Top ∪ 서재 3편+ · 2호출/저자 · �
     expect(got.profileSnapshot).toBeNull();
   });
 
+  it("limit — author_fetched_at 오래된 순(null 먼저)·동률은 id로 머리 limit명만 돈다 · limit 없으면 전부", async () => {
+    const db = await createTestDb();
+    const as = await seedShelf(db, ["never-a", "never-b", "old", "mid", "fresh"], 3);
+    const idOf = (n: string) => as.find((a) => a.name === n)!.id;
+    const DAY = 86_400_000;
+    for (const [name, days] of [["old", 9], ["mid", 5], ["fresh", 1]] as const) {
+      await db.update(authors).set({ authorFetchedAt: new Date(Date.now() - days * DAY) }).where(eq(authors.id, idOf(name)));
+    }
+    const deps = authorDeps();
+    expect(await harvestAuthorProfiles(db, deps, 0, 3)).toBe(3);
+    // 미수확 둘(동률 — id 오름차순) → 가장 오래된 old. mid·fresh는 이번 회차 밖.
+    const nevers = [idOf("never-a"), idOf("never-b")].sort().map((id) => `s2-${as.find((a) => a.id === id)!.name}`);
+    expect(vi.mocked(deps.details).mock.calls.map((c) => c[0])).toEqual([...nevers, "s2-old"]);
+    // 다음 회차 — 방금 받은 셋은 꼬리로 가고 mid → fresh가 머리.
+    const next = authorDeps();
+    expect(await harvestAuthorProfiles(db, next, 0, 2)).toBe(2);
+    expect(vi.mocked(next.details).mock.calls.map((c) => c[0])).toEqual(["s2-mid", "s2-fresh"]);
+    // limit 없음 = 전부(수동 수확 /api/harvest).
+    const all = authorDeps();
+    expect(await harvestAuthorProfiles(db, all, 0)).toBe(5);
+  });
+
+  it("일시 실패한 저자는 시각을 안 찍어 다음 회차 머리에 다시 온다 — 전원을 다시 받지 않는다", async () => {
+    const db = await createTestDb();
+    const as = await seedShelf(db, ["flaky", "b", "c", "d"], 3);
+    const DAY = 86_400_000;
+    // flaky가 가장 오래됨 → 첫 회차 머리.
+    for (const [i, a] of as.entries()) {
+      await db.update(authors).set({ authorFetchedAt: new Date(Date.now() - (a.name === "flaky" ? 30 : 10 - i) * DAY) }).where(eq(authors.id, a.id));
+    }
+    const failing = authorDeps({
+      details: vi.fn(async (id: string) => { if (id === "s2-flaky") throw new Error("Semantic Scholar 429: slow"); return DETAILS; }),
+    });
+    expect(await harvestAuthorProfiles(db, failing, 0, 2)).toBe(1);
+    const first = vi.mocked(failing.details).mock.calls.map((c) => c[0]);
+    expect(first[0]).toBe("s2-flaky");
+    expect(first).toHaveLength(2);
+    // 다음 회차: 실패한 flaky가 다시 맨 앞, 그 뒤는 아직 안 돈 저자(첫 회차에 받은 저자는 꼬리).
+    const ok = authorDeps();
+    expect(await harvestAuthorProfiles(db, ok, 0, 2)).toBe(2);
+    const second = vi.mocked(ok.details).mock.calls.map((c) => c[0]);
+    expect(second[0]).toBe("s2-flaky");
+    expect(second[1]).not.toBe(first[1]);
+  });
+
   it("details가 던지면(일시적 — 429·5xx·네트워크) author_fetched_at을 안 찍는다", async () => {
     const db = await createTestDb();
     const [a] = await seedShelf(db, ["flaky"], 3);

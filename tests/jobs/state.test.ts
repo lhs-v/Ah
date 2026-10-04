@@ -64,15 +64,15 @@ describe("buildSchedulerInput", () => {
   it("판정 R8 — 주기 잡은 도래 전이면 세지 않는다(수동이면 센다) · 이력 없음 = 도래", async () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values([
-      { job: "authors", startedAt: ago(24), finishedAt: ago(23), status: "ok" as const },
+      { job: "conferences", startedAt: ago(24), finishedAt: ago(23), status: "ok" as const },
       { job: "cwc", startedAt: ago(24), finishedAt: ago(23), status: "ok" as const },
     ]);
     await requestManual(db, "cwc");
     const seen: JobId[] = [];
     const s = await buildSchedulerInput(db, createDaemonMemory(),
-      { now: NOW, registry: fakeRegistry({ authors: 5, cwc: 1, github: 1 }, seen) });
-    expect(seen).not.toContain("authors"); // 어제 성공 — 7일 주기 미도래(authors hasWork는 표 6개 전량 로드)
-    expect(byId(s.jobs, "authors").hasWork).toBe(0);
+      { now: NOW, registry: fakeRegistry({ conferences: 5, cwc: 1, github: 1 }, seen) });
+    expect(seen).not.toContain("conferences"); // 어제 성공 — 14일 주기 미도래(비싼 hasWork를 도래 전에 부르지 않는다)
+    expect(byId(s.jobs, "conferences").hasWork).toBe(0);
     expect(byId(s.jobs, "cwc").hasWork).toBe(1);    // 미도래지만 수동
     expect(byId(s.jobs, "github").hasWork).toBe(1); // 이력 없음 = 도래
   });

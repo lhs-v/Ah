@@ -341,7 +341,7 @@ describe("loadJobsState — 표 데이터", () => {
     } as const;
     const s = await load(db, { loadCoverage: async () => fake });
     expect(job(s, "github").coverage).toMatchObject({ achievableDays: 18, budgetBound: true });
-    expect(job(s, "authors").coverage).toMatchObject({ achievableDays: 7, budgetBound: false }); // 예산 없음 · 주기(기본 7일) = 목표
+    expect(job(s, "authors").coverage).toMatchObject({ achievableDays: 7, budgetBound: false }); // 예산 없음 · 매일 한 회차 → 목표 그대로
   });
 
   it("오늘 호출 = Task 7 todayLlmCalls 한 벌(llmClaude+llmCodex · 로컬 자정 이후 — R35) · 상한 = llm_policy.daily_cap", async () => {

@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull, sql as dsql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, sql as dsql } from "drizzle-orm";
 import { papers, paperReferences, paperReception, paperAuthors, authors, AUTHOR_ENTITY_MIN_PAPERS } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { resolveAuthor } from "./authors";
@@ -170,18 +170,34 @@ export async function authorProfileTargets(db: Db): Promise<Map<string, string>>
 }
 
 /** 저자 상세·프로필 스냅샷 수확(저자 스펙 §8.2) — 대상은 **Top(전역+앵커별 합집합) ∪ 서재 3편+
- * (s2 보유)** 한정(110×2 ≈ 4분/주; 전 저자 4,050 크롤은 여전히 금지). 스펙의 셋째 버킷
+ * (s2 보유)** 한정(전 저자 4,050 크롤은 여전히 금지). 순서는 **author_fetched_at 오래된 순(null 먼저), 동률은 id** —
+ * `limit`이 있으면 그 머리 limit명만 돈다(수확 잡 authors의 회차 크기 — src/jobs/coverage.ts roundSizeFor. 없으면 전부:
+ * 수동 수확 /api/harvest). 일시 실패한 저자는 시각을 안 찍으므로 다음 회차 머리에 다시 온다 — 10-04까지는 7일마다 대상
+ * 전원(123명 × 2호출 ≈ 20~25분)을 한 회차에 돌아 그동안 데몬을 독점했고, 1건만 실패해도 전원을 처음부터 다시 받았다. 스펙의 셋째 버킷
  * "author_fetched_at IS NULL ∧ s2 ∧ 3편+"(교정 직후 재수확)는 둘째의 부분집합이라 — 교정은 s2 id를
  * 바꿀 뿐 편수는 불변 — 별도 술어 없이 자동 포함된다(테스트가 그 사실을 핀). 저자마다 details+papers
  * 2호출(s2Gate 1rps 자동 상속·개별 실패 무시·paceMs), 둘 다 성공해야 한 UPDATE로 지표 3·s2 소속·
  * 홈페이지·author_fetched_at·profile_snapshot을 쓴다(부분 기록 없음). 3편 도달 자동 편입 = 매 실행의
  * count 계산(플래그 없음). **반환은 number(갱신 저자 수)** — 수확 잡 authors 회차(src/jobs/runners/harvest.ts)의 단위 수·
  * job-runs toSummary `{value}`·summarizeRun pick('value')가 이 형상에 묶여 있다. */
-export async function harvestAuthorProfiles(db: Db, deps: AuthorHarvestDeps, paceMs: number): Promise<number> {
+export async function harvestAuthorProfiles(db: Db, deps: AuthorHarvestDeps, paceMs: number, limit?: number): Promise<number> {
   const targets = await authorProfileTargets(db);
+  if (targets.size === 0) return 0;
+  // 오래된 순(null 먼저) → id. 대상 집합이 SQL 술어 하나가 아니라(Top ∪ 3편+) 시각만 따로 읽어 여기서 정렬한다.
+  const stamps = await db
+    .select({ id: authors.id, at: authors.authorFetchedAt })
+    .from(authors)
+    .where(inArray(authors.id, [...targets.keys()]));
+  const atOf = new Map(stamps.map((r) => [r.id, r.at?.getTime() ?? null]));
+  const queue = [...targets]
+    .map(([id, s2AuthorId]) => ({ id, s2AuthorId, at: atOf.get(id) ?? null }))
+    .sort((a, b) =>
+      a.at === b.at ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+        : a.at == null ? -1 : b.at == null ? 1 : a.at - b.at)
+    .slice(0, limit ?? targets.size);
 
   let updated = 0;
-  for (const [id, s2AuthorId] of targets) {
+  for (const { id, s2AuthorId } of queue) {
     try {
       const d = await deps.details(s2AuthorId);
       if (!d) {

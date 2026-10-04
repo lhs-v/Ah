@@ -99,15 +99,19 @@ describe("harvest runRound — 전부 성공이면 ok", () => {
     expect((await r.authors.runRound(ctxOf(NODB))).counters.retries).toBe(2);
     expect(s2Retries.reset).toHaveBeenCalledTimes(2);
   });
-  it("회차 크기용 주기 — 정책 intervalDays를 넘기고, 정책이 비면 메타 기본값(cwc·github·s2)", async () => {
+  it("회차 크기용 주기 — 정책 intervalDays를 넘기고, 정책이 비면 메타 기본값(cwc·github·s2·authors)", async () => {
     const f = fns();
     const r = createHarvestRunners(f);
     await r.cwc.runRound(ctxOf(NODB, { intervalDays: 7 }));
     await r.github.runRound(ctxOf(NODB, { intervalDays: 3 }));
     await r.s2.runRound(ctxOf(NODB, { intervalDays: null }));
+    await r.authors.runRound(ctxOf(NODB, { intervalDays: 2 }));
+    await r.authors.runRound(ctxOf(NODB, { intervalDays: null }));
     expect(vi.mocked(f.cwcBatch)).toHaveBeenCalledWith(NODB, 7);
     expect(vi.mocked(f.github)).toHaveBeenCalledWith(NODB, 3);
     expect(vi.mocked(f.s2Batch)).toHaveBeenCalledWith(NODB, JOB_META.s2.defaults.intervalDays);
+    expect(vi.mocked(f.authors).mock.calls.map((c) => c[2])).toEqual([2, JOB_META.authors.defaults.intervalDays]);
+    expect(JOB_META.authors.defaults.intervalDays).toBe(1);
   });
 });
 

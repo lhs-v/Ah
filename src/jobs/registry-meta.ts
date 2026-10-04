@@ -180,16 +180,17 @@ export const JOB_META: Record<JobId, JobMeta> = {
     // 매일 한 회차 — 회차 크기가 서재 크기와 주기를 따라간다(주기를 늘리면 한 회차가 그 날수만큼 커진다 — 사용자 결정 10-03 "상한 × 주기 ≥ 대상 수").
     defaults: { enabled: true, intervalDays: 1 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
   },
-  // 출처: src/ingest/harvest.ts harvestAuthorProfiles 머리주석(Top ∪ 서재 3편+ · 저자당 2호출 · 둘 다 성공해야 기록 · 전 저자 크롤 금지) ·
-  //       src/jobs/coverage.ts(목표 최대 나이 7일 — 회차 상한이 없어 주기가 곧 목표다)
+  // 출처: src/ingest/harvest.ts harvestAuthorProfiles 머리주석(Top ∪ 서재 3편+ · author_fetched_at 오래된 순 · 저자당 2호출 · 둘 다 성공해야 기록 ·
+  //       전 저자 크롤 금지) · src/jobs/coverage.ts(목표 최대 나이 7일 → 회차 크기 ⌈대상 × 주기 ÷ 목표⌉, 10-04)
   authors: {
     id: "authors", group: "harvest", mode: "periodic", label: "저자 프로필", unit: "회차",
     describe: {
-      what: "Top 저자와 서재 논문 3편 이상 저자(S2 id 보유)의 상세·논문 목록 스냅숏을 S2에서 받는다. 저자당 2호출이고 둘 다 성공해야 기록한다.",
-      when: `마지막 성공에서 7일마다 한 회차, 대상 저자가 없으면 돌지 않는다. 회차마다 대상 전부를 돌아 주기가 곧 목표 7일이다. ${HARVEST_RETRY}`,
-      why: "지표·소속·프로필 스냅숏이 저자 검증과 저자 페이지의 재료다. 전 저자 크롤은 금지라 대상을 좁혀 둔다.",
+      what: "Top 저자와 서재 논문 3편 이상 저자(S2 id 보유)의 상세·논문 목록 스냅숏을 가장 오래 안 본 저자부터 한 회차 크기만큼 S2에서 받는다. 저자당 2호출이고 둘 다 성공해야 기록한다.",
+      when: `마지막 성공에서 1일마다 한 회차, 대상 저자가 없으면 돌지 않는다 — 회차 크기는 ⌈대상 × 주기 ÷ 목표 7일⌉이라 저자마다 7일 안에 다시 본다(10-04까지는 7일마다 대상 전부를 한 회차에 돌았다). S2가 일부를 거절하면(429·5xx·네트워크) 부분으로 남기고 다음 틱에 이어 간다 — 실패한 저자가 다음 회차의 맨 앞이다. ${HARVEST_RETRY}`,
+      why: "지표·소속·프로필 스냅숏이 저자 검증과 저자 페이지의 재료다. 전 저자 크롤은 금지라 대상을 좁혀 두고, 한 회차가 상주 실행기를 오래 붙잡지 않도록 대상을 이레에 나눠 돈다.",
     },
-    defaults: { enabled: true, intervalDays: 7 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
+    // s2와 같은 이유(매일 한 회차 · 회차 크기는 coverage.ts가 계산). 7 → 1(10-04): 대상 전원을 한 회차에 돌면 20~25분 동안 데몬의 다른 잡이 전부 섰다.
+    defaults: { enabled: true, intervalDays: 1 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
   },
   // 출처: src/citations/build.ts buildCitationsForCorpus 머리주석(LLM 0콜·S2 0콜 · approved/rejected 신원 불변 · needsLlm은 build가 싣는다) ·
   //       buildCitationsForPaper 머리주석(인입 graph 단계의 증분 — 그 논문이 낀 쌍만, 10-03)
@@ -211,7 +212,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
     describe: {
       what: "개념 원장·절 이력·저자와 기관 원장·변경 소식·LLM 인용 판정과 서재 재료에서 홈 스포트라이트 후보 카드를 종류별 수집기로 다시 모아, 거르고 기본 점수를 매겨 카드 표에 넣고 이번에 안 나온 카드는 닫는다. LLM·외부 호출은 없다.",
       when: `마지막 성공 회차가 시작된 뒤 원천 표에 카드를 바꿀 새 행이 생겼거나 24시간이 지났을 때, 조용한 시간과 무관하게 시간당 상한까지. ${HARVEST_RETRY}`,
-      why: "홈은 요청마다 무거운 계산을 하지 않고 카드 표만 읽는다. 개념 원장·정의 절 이력·저자와 기관 원장·변경 소식에 새 행이 생기거나 LLM이 인용을 판정하거나 주간 저자 수확이 돌면 다음 판정에 돌고, 새 개념·인용 재구축·메모·하이라이트·방문처럼 그 밖에서 바뀌는 재료는 최대 24시간 뒤에 반영된다. 수집기 하나가 실패해도 그 종류만 건너뛴다.",
+      why: "홈은 요청마다 무거운 계산을 하지 않고 카드 표만 읽는다. 개념 원장·정의 절 이력·저자와 기관 원장·변경 소식에 새 행이 생기거나 LLM이 인용을 판정하거나 저자 프로필 수확이 돌면 다음 판정에 돌고, 새 개념·인용 재구축·메모·하이라이트·방문처럼 그 밖에서 바뀌는 재료는 최대 24시간 뒤에 반영된다. 수집기 하나가 실패해도 그 종류만 건너뛴다.",
     },
     defaults: { enabled: true, perHour: 12 }, usesProvider: false, usesWindow: false, cheapBacklog: true,
   },

@@ -60,7 +60,7 @@ export function reverifyMessage(warning: string | undefined, snapshotPresent: bo
   const tail = warning
     ?? (snapshotPresent
       ? "다음 러너 회차에 처리됩니다"
-      : "재수확 대기(저자 프로필 잡 — 7일 주기 · 잡 관리에서 [지금 실행] — 뒤 선정)");
+      : "재수확 대기(저자 프로필 잡 — 매일 한 회차 · 잡 관리에서 [지금 실행] — 뒤 선정)");
   return `재검증을 요청했습니다 — ${tail}`;
 }
 

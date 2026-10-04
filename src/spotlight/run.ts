@@ -134,8 +134,8 @@ export async function runSpotlight(
  *   (술어는 library.ts definitionRevisionRows 한 벌 — 사람이 그날 마지막으로 고치면 그날 카드가 빠진다, afterLastHuman) ·
  *   author_identity_revisions correct·revert · institution_alias_revisions 결정이 바뀐 행(승격·재지정 중 before ≠ after,
  *   첫 결정·같은 기관 재선택·건너뜀은 아니다)과 revert · paper_events 중 absorbed_duplicate(홈 흡수 알림 — 카드 아님) 밖 전부 ·
- *   authors 중 author_fetched_at이 그 뒤인 행(주간 authors 수확이 profile_snapshot을 바꿨다 — author_profile이 읽는다. 24시간을
- *   기다리지 않게. 행 단위 판정은 하지 않는다: 수확은 주 1회라 헛도는 회차가 드물다) ·
+ *   authors 중 author_fetched_at이 그 뒤인 행(authors 수확이 profile_snapshot을 바꿨다 — author_profile이 읽는다. 24시간을
+ *   기다리지 않게. 행 단위 판정은 하지 않는다: 수확은 하루 한 회차라 헛도는 회차가 하루 한 번까지다) ·
  *   citations 중 decided_at이 그 뒤인 LLM 판정(CITATION_LLM_DECIDED — citation_verified가 읽는 술어. 사람의 되돌리기는 decided_at을
  *   지워 흔적이 없으므로 24시간 쪽으로 반영된다).
  * no_change·verify·skip이나 정의가 아닌 절·저자/기관/벤치마크의 절 행에 반응하면 enrich·verify가 단위 하나를 끝낼

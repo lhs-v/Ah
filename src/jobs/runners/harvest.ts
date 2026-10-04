@@ -97,7 +97,7 @@ export type HarvestFns = {
   seedAliases: (db: Db) => Promise<unknown>;
   /** authors는 deps를 러너가 감싸 실패를 센다(harvestAuthorProfiles는 개별 실패를 삼키고 number만 돌려준다). */
   authorDeps: AuthorHarvestDeps;
-  authors: (db: Db, deps: AuthorHarvestDeps) => Promise<number>;
+  authors: (db: Db, deps: AuthorHarvestDeps, intervalDays: number) => Promise<number>;
   rebuild: (db: Db) => Promise<BuildReport>;
   /** S2 요청 층의 재시도 눈금(semantic-scholar.ts 모듈 카운터) — s2·authors 회차가 시작에 reset, 끝에 count를 읽어
    *  counters.retries로 남긴다(S2가 그 회차에 얼마나 거절했는지가 이력에 보인다). */
@@ -108,7 +108,8 @@ export type HarvestFns = {
  *  기본은 매일 한 회차, 사람이 주기를 늘리면 한 회차가 그 날수만큼의 몫을 져 목표 안에 대상 전부를 돈다). 상수이던 동안 서재가
  *  커지면 한 바퀴가 조용히 길어졌다(10-03: s2 주 10편 = 한 논문 열 주에 한 번). github은 레이트 예산(githubBatchLimit — 토큰
  *  유무별)을 넘지 않는다 — 모자라면 예산만큼이고, 그때 실제로 지킬 수 있는 나이는 화면의 커버리지 줄(achievableDays)이 말한다.
- *  s2 폴백 채움 10은 그대로(대상이 아니라 회전 두드림), authors는 상한 없이 매 회차 대상 전부다. */
+ *  s2 폴백 채움 10은 그대로(대상이 아니라 회전 두드림). authors도 10-04부터 같은 식이다(전에는 7일마다 대상 전원을 한 회차에
+ *  돌아 20~25분 동안 데몬을 독점했다). */
 export const REAL_HARVEST_FNS: HarvestFns = {
   cwcBatch: async (db, intervalDays) =>
     harvestCwcBatch(db, cwcHarvestDeps, roundSizeFor(await countTargets(db, "cwc"), TARGET_MAX_AGE_DAYS.cwc, intervalDays)),
@@ -123,7 +124,9 @@ export const REAL_HARVEST_FNS: HarvestFns = {
     harvestBatch(db, s2HarvestDeps(S2_PACE_MS), roundSizeFor(await countTargets(db, "s2"), TARGET_MAX_AGE_DAYS.s2, intervalDays)),
   seedAliases: (db) => applySeedAliases(db),
   authorDeps: authorHarvestDeps,
-  authors: (db, deps) => harvestAuthorProfiles(db, deps, S2_PACE_MS),
+  authors: async (db, deps, intervalDays) =>
+    harvestAuthorProfiles(db, deps, S2_PACE_MS,
+      roundSizeFor(await countTargets(db, "authors"), TARGET_MAX_AGE_DAYS.authors, intervalDays)),
   rebuild: (db) => buildCitationsForCorpus(db),
   s2Retries: { reset: resetS2RetryCount, count: s2RetryCount },
 };
@@ -253,10 +256,12 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
     },
     authors: {
       hasWork: async ({ db }) => (await authorProfileTargets(db)).size,
-      runRound: guarded(async ({ db }) => {
+      runRound: guarded(async ({ db, policy }) => {
         fns.s2Retries.reset();
         const { errors, watch } = failureWatcher();
-        const updated = await fns.authors(db, { details: watch(fns.authorDeps.details), papers: watch(fns.authorDeps.papers) });
+        const updated = await fns.authors(
+          db, { details: watch(fns.authorDeps.details), papers: watch(fns.authorDeps.papers) }, intervalOf("authors", policy),
+        );
         return settle(updated, { updated, failed: errors.length, retries: fns.s2Retries.count() }, errors);
       }),
     },

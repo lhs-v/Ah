@@ -16,8 +16,8 @@ import { authors, papers, repoStats } from "@/db/schema";
 import { githubBatchLimit, githubTargets } from "@/ingest/github";
 import { authorProfileTargets } from "@/ingest/harvest";
 
-/** 수확 잡의 목표 최대 나이(일) — 어떤 대상도 이보다 오래 묵지 않는다. s2·cwc·github는 매일 한 회차에 회차 크기 = ⌈대상 × 주기 ÷
- *  목표⌉, authors는 회차 상한이 없어(7일 주기마다 대상 전부) 주기가 곧 목표다. 상수가 아니라 목표가 정본인 이유: 상한 숫자는
+/** 수확 잡의 목표 최대 나이(일) — 어떤 대상도 이보다 오래 묵지 않는다. 네 잡 모두 매일 한 회차에 회차 크기 = ⌈대상 × 주기 ÷
+ *  목표⌉다(authors는 10-04부터 — 전에는 7일마다 대상 전원을 한 회차에 돌았다). 상수가 아니라 목표가 정본인 이유: 상한 숫자는
  *  서재가 커지면 조용히 뜻을 잃는다(10-03: s2 주 10편 = 한 논문 열 주에 한 번). 균등 정책(Cho & Garcia-Molina 2003 — 평균
  *  신선도에서 비례 정책을 이긴다)이라 대상마다 같은 목표. 예산이 수요에 못 미칠 때(√배분, arXiv 2001.11500)는 아직 멀다 —
  *  그때는 achievableDays가 알려 준다. */
@@ -34,7 +34,7 @@ export type Coverage = {
   /** 수확 시각이 now − 2 × 목표보다 이른 대상 수(never는 세지 않는다 — 수확 시각이 없다). */
   stale: number;
   targetDays: number;
-  /** 매일 한 회차 기준 회차 크기(실제 회차는 정책 주기를 곱한다 — 러너). authors는 상한이 없어 대상 전부. */
+  /** 매일 한 회차 기준 회차 크기(실제 회차는 정책 주기를 곱한다 — 러너). */
   roundSize: number;
   /** 회차당 외부 예산(github만 — 무인증 레이트 한도). */
   budget: number | null;
@@ -49,15 +49,15 @@ export function roundSizeFor(targets: number, targetDays: number, intervalDays: 
   return Math.max(1, Math.ceil((targets * intervalDays) / targetDays));
 }
 
-/** 실제로 지킬 수 있는 최대 나이(일)와 그 원인. 한 회차 = 회차 크기(authors는 대상 전부 — 상한 없음)를 예산으로 자른 것,
+/** 실제로 지킬 수 있는 최대 나이(일)와 그 원인. 한 회차 = 회차 크기(roundSizeFor)를 예산으로 자른 것,
  *  한 바퀴 = ⌈대상 ÷ 한 회차⌉ 회차 × 주기(intervalDays마다 한 회차). achievableDays = 목표와 한 바퀴 중 큰 쪽.
  *  budgetBound = 예산이 실제로 회차를 잘랐다(budget 있음 ∧ 회차 크기 > budget) — 화면이 "예산으로는"과 "지금 주기로는"을
  *  가르는 근거다. 매일 한 회차(주기 1)면 예산에 안 묶인 잡의 한 바퀴는 언제나 목표 안이다(회차 크기 = ⌈대상 ÷ 목표⌉). 주기가
  *  길면 회차가 그 몫을 지되 회차 사이 간격만큼 나이가 계단으로 늘어(목표 10·주기 3이면 4회차 × 3 = 12일) 목표를 넘을 수 있다. */
 export function coverageCycle(
-  job: CoverageJob, targets: number, targetDays: number, budget: number | null, intervalDays: number = 1,
+  targets: number, targetDays: number, budget: number | null, intervalDays: number = 1,
 ): { achievableDays: number; budgetBound: boolean } {
-  const wanted = job === "authors" ? Math.max(1, targets) : roundSizeFor(targets, targetDays, intervalDays);
+  const wanted = roundSizeFor(targets, targetDays, intervalDays);
   const perRound = budget != null && wanted > budget ? budget : wanted;
   const budgetBound = perRound !== wanted;
   const cycleDays = Math.ceil(targets / perRound) * intervalDays;
@@ -128,7 +128,8 @@ async function targetFacts(db: Db, job: CoverageJob, now: Date): Promise<Facts> 
       return { targets: keys.length, oldestAt: r.oldestAt ?? null, never: keys.length - r.fetched, stale: r.stale };
     }
     case "authors": {
-      // 출처: src/ingest/harvest.ts harvestAuthorProfiles(대상 = authorProfileTargets · 성공·404 시 author_fetched_at 기록).
+      // 출처: src/ingest/harvest.ts harvestAuthorProfiles(대상 = authorProfileTargets · author_fetched_at 오래된 순(null 먼저) ·
+      // 성공·404 시 author_fetched_at 기록).
       const ids = [...(await authorProfileTargets(db)).keys()];
       if (ids.length === 0) return { targets: 0, oldestAt: null, never: 0, stale: 0 };
       const [r] = await db
@@ -181,11 +182,10 @@ export async function loadCoverage(
     const budget = job === "github" ? githubBatchLimit() : null;
     out[job] = {
       job, ...f, targetDays,
-      // authors는 회차 상한이 없다(harvestAuthorProfiles가 매 회차 대상 전부) — 계산값이 아니라 실제 회차 크기를 싣는다.
-      roundSize: job === "authors" ? f.targets : roundSizeFor(f.targets, targetDays),
+      roundSize: roundSizeFor(f.targets, targetDays),
       budget,
       // 매일 한 회차 기준 — 캐시라 잡의 주기를 모른다. 화면(view.ts coverageViewOf)이 유효 주기로 다시 계산한다.
-      achievableDays: coverageCycle(job, f.targets, targetDays, budget).achievableDays,
+      achievableDays: coverageCycle(f.targets, targetDays, budget).achievableDays,
     };
   }
   coverageCache.set(db, { at: now, value: out });

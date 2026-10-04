@@ -60,6 +60,7 @@ vi.mock("@/ingest/cwc", async (importOriginal) => {
 import { POST } from "@/app/api/harvest/route";
 import { JOB_REGISTRY, type JobCtx } from "@/jobs/registry";
 import { authorHarvestDeps, REAL_HARVEST_FNS } from "@/jobs/runners/harvest";
+import { TARGET_MAX_AGE_DAYS, countTargets, roundSizeFor } from "@/jobs/coverage";
 import { harvestBatch, harvestAuthorProfiles } from "@/ingest/harvest";
 import { s2AuthorDetails, s2AuthorPapers } from "@/ingest/semantic-scholar";
 import { harvestCwcBatch } from "@/ingest/harvest-cwc";
@@ -224,5 +225,8 @@ describe("POST /api/harvest — 조립 단일 원천(수확 잡 회차와 deps �
     expect(calls[0][1].details).toBe(s2AuthorDetails);
     expect(calls[0][1].papers).toBe(s2AuthorPapers);
     expect(calls[0][2]).toBe(1100);
+    // 회차 크기(10-04): 수동은 limit 없이 전부, 잡 회차는 ⌈대상 × 주기 ÷ 목표 최대 나이⌉(coverage.ts — 고정 숫자가 아니다).
+    expect(calls[0][3]).toBeUndefined();
+    expect(calls[1][3]).toBe(roundSizeFor(await countTargets(await dbPromise, "authors"), TARGET_MAX_AGE_DAYS.authors, 1));
   });
 });

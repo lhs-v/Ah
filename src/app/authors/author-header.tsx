@@ -14,7 +14,7 @@ import { AUTO_FAILED_BADGE, identityBadge, s2AuthorUrl } from "@/app/authors/aut
 export function AuthorHeader(props: { detail: AuthorDetail; latestReason: string | null }) {
   const { detail: d, latestReason } = props;
   const muted: React.CSSProperties = { fontSize: 13, color: "var(--muted)" };
-  // 교정·되돌리기는 C 컬럼(지표·스냅샷)을 null로만 만든다(스펙 §5.1) — 그 뒤 authors 잡(7일 주기) 회차 전까지 "재수확 대기".
+  // 교정·되돌리기는 C 컬럼(지표·스냅샷)을 null로만 만든다(스펙 §5.1) — 그 뒤 authors 잡(매일 한 회차 — 미수확 저자가 맨 앞) 회차 전까지 "재수확 대기".
   const awaitingHarvest = d.authorFetchedAt == null && (d.identityVerdict === "corrected" || d.identityVerdict === "reverted");
   const autoFailed = d.verifyAttempts >= 3 && d.profileRefreshRequestedAt == null;
   // 기관 사이클 §8: 소속 문자열이 **표기 원장으로 접힌 경우에만** 기관 페이지로 건다(이름 추측 금지).
@@ -41,7 +41,7 @@ export function AuthorHeader(props: { detail: AuthorDetail; latestReason: string
       </div>
       <div style={{ ...muted, marginTop: 6, display: "flex", gap: 12, flexWrap: "wrap" }}>
         {awaitingHarvest ? (
-          <span>지표 재수확 대기(저자 프로필 잡 — 7일 주기 · 잡 관리에서 [지금 실행])</span>
+          <span>지표 재수확 대기(저자 프로필 잡 — 매일 한 회차 · 잡 관리에서 [지금 실행])</span>
         ) : (
           <>
             <span>h {d.hIndex ?? "—"}</span>
