@@ -17,7 +17,7 @@ import { and, asc, count, eq, gte, inArray, or, sql, type SQL } from "drizzle-or
 import type { Db } from "@/db/client";
 import { authors, citationMentions, citations, paperAuthors, papers } from "@/db/schema";
 import {
-  CITATION_IMPORTANCE_OPTIONAL, CITATION_LLM_DECIDED, citationAwaitingUser, loadCitationJobOn,
+  CITATION_IMPORTANCE_OPTIONAL, CITATION_LLM_DECIDED, citationAwaitingLlm, citationAwaitingUser, loadCitationJobOn,
 } from "@/citations/awaiting";
 import { inboxHref } from "@/inbox/streams";
 import { yearStr } from "@/lib/year";
@@ -63,6 +63,21 @@ export function citationLlmCountLabel(n: number): string {
 /** 선택 목록 링크 문구(인용 흐름 아래 줄). */
 export function citationLlmLabel(n: number): string {
   return `${citationLlmCountLabel(n)} — 살펴보기`;
+}
+
+/** 기계 차례 줄의 목적지 — 인용 검증 잡의 켜기·상한·[지금 실행]이 있는 곳. */
+export const CITATION_LLM_TURN_HREF = "/status/jobs";
+
+/** 기계 차례 줄 문구(인용 흐름 아래) — 데몬이 멈춰 있어도 LLM이 안 본 대기 쌍이 화면 어디엔가 보이게(리뷰 4). */
+export function citationLlmTurnLabel(n: number): string {
+  return `LLM 확인 차례 ${n}쌍 — 인용 검증 잡이 처리합니다`;
+}
+
+/** 기계 차례인 쌍 수 — /status "인용 검증 대기"와 같은 술어(citationAwaitingLlm — 잡이 꺼져 있으면 0: 그 쌍들은 사람 차례로 덱에 있다). */
+export async function countCitationAwaitingLlm(db: Db): Promise<number> {
+  const on = await loadCitationJobOn(db);
+  const [row] = await db.select({ n: count() }).from(citations).where(citationAwaitingLlm(on));
+  return Number(row?.n ?? 0);
 }
 
 const llmRecent = (now: Date): SQL =>

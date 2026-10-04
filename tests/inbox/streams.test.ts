@@ -57,6 +57,8 @@ describe("STREAM_META", () => {
     expect(STREAM_META.venue.effect).toBe("판단하면: 그 논문이 지도의 출처 축과 출처 소식에 잡힌다");
     // repair 술어(getJourneyStage ∈ {repair, confirm_meta})의 검토 대기(review)까지 — "수집에 실패했거나 검토를 기다리는"
     expect(STREAM_META.repair.emptyNote).toContain("수집에 실패했거나 검토를 기다리는 논문");
+    // 인용 확인은 규칙 다음에 LLM(verify.citation)이 먼저 판정한다 — 사람에게 오는 것은 둘 다 확정하지 못한 매칭(스펙 §7)
+    expect(STREAM_META.citation.emptyNote).toBe("규칙과 LLM이 확정하지 못한 참고문헌 매칭이 여기로 온다");
   });
 
   it("용어 표에 이미 있는 이름은 같은 낱말(terms.ts — 화면마다 다른 이름 금지)", () => {

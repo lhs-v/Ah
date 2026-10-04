@@ -61,8 +61,10 @@ export const STREAM_META: Record<StreamKey, { label: string; question: string; e
     label: "인용 확인",
     question: "이 참고문헌이 서재의 이 논문인가?",
     effect: "판단하면: 지도의 인용 선과 서재 내 피인용 수가 확정된다",
-    // 술어 = citations.status = 'pending'(재구축이 certainty가 certain이 아닌 매칭을 pending으로 둔다 — src/citations/build.ts).
-    emptyNote: "규칙이 확정하지 못한 참고문헌 매칭이 여기로 온다",
+    // 술어 = citations.status = 'pending'(재구축이 certainty가 certain이 아닌 매칭을 pending으로 둔다 — src/citations/build.ts) 중 사람 차례
+    // (src/citations/awaiting.ts citationAwaitingUser — verify.citation이 켜져 있으면 LLM이 못 정함·판정 못 함(시도 소진)·사람이 LLM 판정을
+    // 취소한 것만, 꺼져 있으면 pending 전부 — 스펙 §7).
+    emptyNote: "규칙과 LLM이 확정하지 못한 참고문헌 매칭이 여기로 온다",
   },
   venue: {
     label: "출처 확정",

@@ -7,7 +7,8 @@ import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { authors, citationMentions, citations, paperAuthors, papers } from "@/db/schema";
 import {
-  CITATION_LLM_HREF, citationLlmLabel, countCitationLlmRecent, loadCitationDeck, loadCitationLlmDeck, parseCitationScope,
+  CITATION_LLM_HREF, CITATION_LLM_TURN_HREF, citationLlmLabel, citationLlmTurnLabel, countCitationAwaitingLlm, countCitationLlmRecent,
+  loadCitationDeck, loadCitationLlmDeck, parseCitationScope,
 } from "@/inbox/load-citation";
 import { saveJobPolicy } from "@/jobs/policy";
 
@@ -58,6 +59,28 @@ describe("loadCitationDeck", () => {
 
   it("비면 빈 배열", async () => {
     expect(await loadCitationDeck(await createTestDb())).toEqual([]);
+  });
+});
+
+describe("countCitationAwaitingLlm — 인용 흐름 아래 '기계 차례' 줄(데몬이 멈춰도 LLM이 안 본 쌍이 보이게 — 리뷰 4)", () => {
+  it("LLM이 아직 안 본 pending 쌍 수(사람 차례·판정됨은 빼고) · 잡이 꺼지면 0(그 쌍들은 덱에 사람 차례로 선다) · 문구·목적지", async () => {
+    const db = await createTestDb();
+    const [a, b, c] = await db.insert(papers).values([
+      { title: "A", publicationDate: "2023-01" }, { title: "B", publicationDate: "2023-01" }, { title: "C", publicationDate: "2019-01" },
+    ]).returning();
+    const base = { origin: "local" as const, tier: "nominal" as const };
+    await db.insert(citations).values([
+      { ...base, citingId: a.id, citedId: c.id, status: "pending", signals: {} },                                    // 기계 차례
+      { ...base, citingId: b.id, citedId: c.id, status: "pending", signals: { identityLlm: { attempts: 1 } } },      // 기계 차례(시도 1)
+      { ...base, citingId: a.id, citedId: b.id, status: "pending", signals: { identityLlm: { verdict: "unsure" } } }, // 사람 차례
+      { ...base, citingId: b.id, citedId: a.id, status: "approved", signals: {} },
+    ]);
+    expect(await countCitationAwaitingLlm(db)).toBe(2);
+    await saveJobPolicy(db, "verify.citation", { enabled: false });
+    expect(await countCitationAwaitingLlm(db)).toBe(0);
+    expect((await loadCitationDeck(db)).filter((d) => d.kind === "identity")).toHaveLength(3);
+    expect(citationLlmTurnLabel(2)).toBe("LLM 확인 차례 2쌍 — 인용 검증 잡이 처리합니다");
+    expect(CITATION_LLM_TURN_HREF).toBe("/status/jobs");
   });
 });
 

@@ -11,8 +11,9 @@
  *     공식 용어 칩(Highly Influential·Methods·Mentions)+빗변·구 LLM 기울기 + 본문 멘션 문장. 1 하중 · 2 명목(연결은 그대로, 티어만 —
  *     07-18 결정 2형: 승인/거절을 재사용하면 거절이 실존 간선을 파괴했다).
  *   LLM 판정(llm, `?scope=llm` 선택 목록 — 수 밖, 2026-10-04 스펙 §7): LLM(verify.citation)이 최근 30일에 승인·거절한 쌍. 근거는 신원과
- *     같고 LLM의 판정·사유 한 줄이 붙는다. 행동은 [되돌리기] 하나(기존 undo — 되돌린 쌍은 overruled가 서 LLM이 다시 묻지 않고 신원 카드로
- *     온다). 최근 결정 줄의 [되돌리기]는 같은 판정을 사람 판정으로 다시 낸다.
+ *     같고 LLM의 판정·사유 한 줄이 붙는다. 행동은 [LLM 판정 취소] 하나(기존 undo — 취소한 쌍은 overruled가 서 LLM이 다시 묻지 않고 신원
+ *     카드로 온다). 최근 결정 줄의 [되돌리기]는 그 취소를 무르는 것 — 같은 판정을 사람 판정으로 다시 낸다(이름이 다른 이유).
+ *     카드 id는 `llm|` 접두 — 같은 흐름 키(citation)의 무대 숨김이 두 덱 사이에서 겹치지 않게(취소한 쌍이 대기 목록에서 숨지 않는다).
  *   신원 카드에는 LLM이 남긴 기록 한 줄(못 정함의 사유 · 답을 못 읽음 · 사람이 뒤집음 — citationLlmNote)이 붙는다.
  * 판단은 기존 POST /api/reconcile(결정 2형). 되돌리기는 POST /api/reconcile/undo(판정 전 상태로).
  */
@@ -84,7 +85,7 @@ const titleLink = { color: "var(--text)", fontWeight: 700, textDecoration: "none
 /**
  * LLM 인용 확인(verify.citation — 스펙 §7)이 이 쌍에 남긴 기록 한 줄. 없으면 null.
  *   llm 카드: 판정(같은 논문 → 승인 / 다른 논문 → 거절)과 사유.
- *   신원 카드: 못 정함의 사유 · 사람이 LLM 판정을 되돌린 쌍 · 답을 못 읽은 쌍(시도 수) — 그래서 사람 차례가 된 이유.
+ *   신원 카드: 못 정함의 사유 · 사람이 LLM 판정을 되돌린 쌍 · 판정하지 못한 쌍(답을 못 읽은 시도 수) — 그래서 사람 차례가 된 이유.
  */
 export function citationLlmNote(it: CitationItem): string | null {
   const llm = it.signals.identityLlm;
@@ -98,7 +99,7 @@ export function citationLlmNote(it: CitationItem): string | null {
   if (it.kind !== "identity") return null;
   if (llm.overruled) return "LLM 판정을 되돌린 쌍 — LLM은 다시 묻지 않는다";
   if (llm.verdict === "unsure") return `LLM이 못 정함${reason}`;
-  if (llm.verdict == null && typeof llm.attempts === "number" && llm.attempts > 0) return `LLM이 답을 읽지 못했다(시도 ${llm.attempts}회)`;
+  if (llm.verdict == null && typeof llm.attempts === "number" && llm.attempts > 0) return `LLM이 판정하지 못했다(시도 ${llm.attempts}회)`;
   return null;
 }
 
@@ -199,7 +200,7 @@ async function decide(it: CitationItem, body: { approve: boolean } | { tier: "lo
   };
 }
 
-/** LLM 판정 되돌리기(scope=llm 카드의 유일한 행동) — 기존 undo. 최근 결정 줄의 되돌리기 = 같은 판정을 사람 판정으로 다시 낸다
+/** LLM 판정 취소(scope=llm 카드의 유일한 행동) — 기존 undo. 최근 결정 줄의 되돌리기 = 같은 판정을 사람 판정으로 다시 낸다
  *  (되돌린 쌍은 pending이라 /api/reconcile가 받는다 — 그 판정은 사람 판정이라 LLM 목록에는 다시 서지 않는다). */
 async function undoLlm(it: CitationItem): Promise<StageResult> {
   const r = await apiCall("/api/reconcile/undo", "POST", { citingId: it.citingId, citedId: it.citedId });
@@ -217,7 +218,7 @@ async function undoLlm(it: CitationItem): Promise<StageResult> {
 
 function actions(it: CitationItem): StageAction[] {
   if (it.kind === "llm") {
-    return [{ label: "되돌리기", title: "판정 전(대기)으로 — LLM은 이 쌍을 다시 묻지 않고 인용 확인(사람)으로 보낸다", run: () => undoLlm(it) }];
+    return [{ label: "LLM 판정 취소", title: "판정 전(대기)으로 — LLM은 이 쌍을 다시 묻지 않고 인용 확인(사람)으로 보낸다", run: () => undoLlm(it) }];
   }
   if (it.kind === "identity") {
     return [
@@ -232,7 +233,9 @@ function actions(it: CitationItem): StageAction[] {
 }
 
 export const citationCard: StreamCard<CitationItem> = {
-  idOf: (it) => `${it.citingId}|${it.citedId}`, // 인용 쌍 — 흐름 안에서 유일, 재조회 뒤에도 같다
+  // 인용 쌍 — 흐름 안에서 유일, 재조회 뒤에도 같다. LLM 판정 카드(scope=llm)는 `llm|` 접두: 같은 흐름 키의 무대 숨김(방문 동안 남는다)이
+  // 두 덱 사이에서 겹치면, 여기서 취소한 쌍이 대기 목록으로 가도 숨김에 걸려 보이지 않는다.
+  idOf: (it) => `${it.kind === "llm" ? "llm|" : ""}${it.citingId}|${it.citedId}`,
   label: (it) => `${short(it.citingTitle)} → ${short(it.citedTitle)}`,
   question: (it) =>
     it.kind === "identity" ? STREAM_META.citation.question

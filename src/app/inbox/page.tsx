@@ -4,8 +4,8 @@ import { db } from "@/db/client";
 import { loadInboxCounts } from "@/inbox/counts";
 import { loadRepairDeck } from "@/inbox/load-repair";
 import {
-  CITATION_LLM_HREF, citationLlmCountLabel, citationLlmLabel, countCitationLlmRecent, loadCitationDeck, loadCitationLlmDeck,
-  parseCitationScope,
+  CITATION_LLM_HREF, CITATION_LLM_TURN_HREF, citationLlmCountLabel, citationLlmLabel, citationLlmTurnLabel, countCitationAwaitingLlm,
+  countCitationLlmRecent, loadCitationDeck, loadCitationLlmDeck, parseCitationScope,
 } from "@/inbox/load-citation";
 import { loadAuthorDeck } from "@/inbox/load-author";
 import { loadConceptDeck } from "@/inbox/load-concept";
@@ -81,21 +81,31 @@ export default async function InboxPage(props: {
           stream="citation" items={items}
           above={
             <p style={mutedLine}>
-              {citationLlmCountLabel(items.length)}. 판단 대기가 아닌 선택 목록입니다 — 되돌린 쌍은 인용 확인으로 갑니다.{" "}
+              {citationLlmCountLabel(items.length)}. 판단 대기가 아닌 선택 목록입니다 — 판정을 취소한 쌍은 인용 확인으로 갑니다.{" "}
               <Link href={streamHref("citation", from)} style={{ color: "var(--link)" }}>← 대기 목록으로</Link>
             </p>
           }
         />
       );
     } else {
-      const llmRecent = await countCitationLlmRecent(db);
+      // 아래 두 줄(있을 때만): 기계 차례(LLM이 아직 안 본 쌍 — 데몬이 멈춰 있어도 어디엔가 보이게, 잡 관리로) · 최근 LLM 판정 목록.
+      const [llmRecent, llmTurn] = await Promise.all([countCitationLlmRecent(db), countCitationAwaitingLlm(db)]);
       stage = (
         <InboxStage
           stream="citation" items={await loadCitationDeck(db)}
-          below={llmRecent > 0 ? (
-            <p style={mutedLine}>
-              <Link href={keep(CITATION_LLM_HREF)} style={{ color: "var(--link)" }}>{citationLlmLabel(llmRecent)} →</Link>
-            </p>
+          below={llmRecent > 0 || llmTurn > 0 ? (
+            <>
+              {llmTurn > 0 && (
+                <p style={mutedLine}>
+                  <Link href={CITATION_LLM_TURN_HREF} style={{ color: "var(--link)" }}>{citationLlmTurnLabel(llmTurn)} →</Link>
+                </p>
+              )}
+              {llmRecent > 0 && (
+                <p style={mutedLine}>
+                  <Link href={keep(CITATION_LLM_HREF)} style={{ color: "var(--link)" }}>{citationLlmLabel(llmRecent)} →</Link>
+                </p>
+              )}
+            </>
           ) : undefined}
         />
       );
