@@ -36,7 +36,7 @@ describe("mentionSuffix", () => {
 
 describe("사본이 상수를 우회하지 않는다", () => {
   it("계보 카드·인용 검토에 리터럴 `>= 3` 강멘션 판정이 없다", () => {
-    const bad = ["src/app/graph/lineage-card.tsx", "src/app/reconcile/page.tsx"].filter((f) =>
+    const bad = ["src/app/graph/lineage-card.tsx", "src/app/inbox/citation-card.tsx"].filter((f) =>
       /mentionCount(?: \?\? 0\))? >= 3/.test(fs.readFileSync(path.join(process.cwd(), f), "utf8")));
     expect(bad).toEqual([]);
   });

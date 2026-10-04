@@ -76,11 +76,15 @@ describe("runDeckKey — 덱 공용 키(감사 B5 A110: /inbox·/reconcile·/ven
     expect(calls).toEqual([]);
   });
 
-  it("세 덱이 모두 이 훅을 부른다(소스 핀)", () => {
+  it("두 덱이 이 훅을 부르고, 인박스 무대는 같은 입력 포커스·수정키 규칙을 쓴다(소스 핀)", () => {
     const read = (p: string) => fs.readFileSync(path.join(process.cwd(), "src", "app", p), "utf8");
-    for (const f of ["inbox/journey-queue-client.tsx", "reconcile/page.tsx", "venues/confirm/page.tsx"]) {
+    for (const f of ["inbox/journey-queue-client.tsx", "venues/confirm/page.tsx"]) {
       expect(read(f)).toContain("useDeckKeys(");
     }
+    // 인용 확인 덱(구 /reconcile)은 2026-10-04 인박스 무대로 옮겼다 — 키 표는 다르고(h/l·1~4·u) 포커스 규칙은 한 벌.
+    const stage = read("inbox/inbox-stage-logic.ts");
+    expect(stage).toContain("keyBelongsToTarget(e.key, e.target)");
+    expect(stage).toContain("hasCommandModifier(e)");
   });
 });
 

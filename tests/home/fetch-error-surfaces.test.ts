@@ -34,7 +34,9 @@ describe("apiCall GET", () => {
 
 describe("오류를 빈 화면으로 삼키지 않는다(소스 트립와이어)", () => {
   const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), "utf8");
-  const SITES = ["src/app/graph/lineage-card.tsx", "src/app/reconcile/page.tsx", "src/app/venues/confirm/page.tsx"];
+  // 인용 확인 덱은 2026-10-04 인박스 인용 흐름(무대 + 카드)으로 옮겼다 — 판단 POST·실패 복귀가 거기 산다.
+  const DECKS = ["src/app/inbox/inbox-stage.tsx", "src/app/inbox/citation-card.tsx", "src/app/venues/confirm/page.tsx"];
+  const SITES = ["src/app/graph/lineage-card.tsx", ...DECKS];
 
   it("상태 확인 없는 `.then((r) => r.json())`이 없다", () => {
     const bad = [...SITES, "src/app/graph/graph3-client.tsx"].filter((f) =>
@@ -43,7 +45,7 @@ describe("오류를 빈 화면으로 삼키지 않는다(소스 트립와이어)
   });
 
   it("덱 POST 실패를 `.catch(() => {})`로 삼키지 않는다", () => {
-    const bad = ["src/app/reconcile/page.tsx", "src/app/venues/confirm/page.tsx"].filter((f) => /\.catch\(\(\) => \{\}\)/.test(read(f)));
+    const bad = DECKS.filter((f) => /\.catch\(\(\) => \{\}\)/.test(read(f)));
     expect(bad).toEqual([]);
   });
 });
