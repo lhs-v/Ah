@@ -57,29 +57,39 @@ describe("판정이 prev를 남긴다", () => {
   });
 });
 
-/** 읽기(select)가 끝난 직후 `after`를 돌리는 db — 판정의 "읽고 쓰는 사이"에 재구축이 신호를 쓰는 경합을 재현한다. */
-function racing(db: TestDb, after: () => Promise<unknown>): TestDb {
+/**
+ * 읽기(select)가 끝난 직후 `after`를 돌리는 db — 판정의 "읽고 쓰는 사이"에 재구축이 신호를 쓰는 경합을 재현한다. 판정 함수가 트랜잭션을
+ * 열면(되돌리기 — 카드 닫기와 한 트랜잭션) 그 tx도 같은 감시를 받고, `after`는 읽기가 돈 핸들(tx)을 받는다(PGlite는 연결 하나라 tx 밖
+ * 쓰기는 tx가 끝날 때까지 기다린다 — 같은 핸들로 써야 "사이"에 낀다).
+ */
+function racing(db: TestDb, after: (h: TestDb) => Promise<unknown>): TestDb {
   let fired = false;
-  const wrap = (b: object): object => new Proxy(b, {
+  const wrap = (b: object, h: TestDb): object => new Proxy(b, {
     get(t, p, r) {
       const v = Reflect.get(t, p, r) as unknown;
       if (p === "then" && typeof v === "function") {
         return (res: (x: unknown) => unknown, rej: (e: unknown) => unknown) =>
-          (v as (a: unknown, b: unknown) => Promise<unknown>).call(t, async (x: unknown) => { if (!fired) { fired = true; await after(); } return x; }, undefined).then(res, rej);
+          (v as (a: unknown, b: unknown) => Promise<unknown>).call(t, async (x: unknown) => { if (!fired) { fired = true; await after(h); } return x; }, undefined).then(res, rej);
       }
       if (typeof v !== "function") return v;
       return (...a: unknown[]) => {
         const out = (v as (...x: unknown[]) => unknown).apply(t, a);
-        return out && typeof out === "object" ? wrap(out) : out;
+        return out && typeof out === "object" ? wrap(out, h) : out;
       };
     },
   });
-  return new Proxy(db, {
+  const watch = (h: TestDb): TestDb => new Proxy(h, {
     get(t, p, r) {
       const v = Reflect.get(t, p, r) as unknown;
-      return p === "select" && typeof v === "function" ? (...a: unknown[]) => wrap((v as (...x: unknown[]) => object).apply(t, a)) : v;
+      if (p === "select" && typeof v === "function") return (...a: unknown[]) => wrap((v as (...x: unknown[]) => object).apply(t, a), t as TestDb);
+      if (p === "transaction" && typeof v === "function") {
+        return (cb: (tx: TestDb) => Promise<unknown>, ...rest: unknown[]) =>
+          (v as (...x: unknown[]) => Promise<unknown>).call(t, (tx: TestDb) => cb(watch(tx)), ...rest);
+      }
+      return v;
     },
   }) as TestDb;
+  return watch(db);
 }
 
 describe("판정·되돌리기는 바꾸는 키만 병합한다(리뷰 8 — 읽고 쓰는 사이 재구축이 쓴 신호를 덮지 않는다)", () => {
@@ -110,9 +120,9 @@ describe("판정·되돌리기는 바꾸는 키만 병합한다(리뷰 8 — 읽
     const db = await createTestDb();
     await seed(db, { status: "pending", tier: "nominal" });
     await decideCitationIdentity(db, A, B, true, { identityLlm: { verdict: "same", reason: "r" }, decidedBy: "llm" });
-    const rebuild = async () => {
-      const cur = sig(await read(db));
-      await db.update(citations).set({ signals: { ...cur, mentionCount: 4, identityLlm: { verdict: "same", reason: "r", attempts: 1 } } });
+    const rebuild = async (h: TestDb) => {
+      const cur = sig(await read(h));
+      await h.update(citations).set({ signals: { ...cur, mentionCount: 4, identityLlm: { verdict: "same", reason: "r", attempts: 1 } } });
     };
     expect(await undoCitationDecision(racing(db, rebuild), A, B)).toBe("pending");
     const s = sig(await read(db));

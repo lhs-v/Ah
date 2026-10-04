@@ -132,12 +132,19 @@ export async function decideCitation(
 /**
  * 판정 되돌리기 — approved·rejected이고 signals.prev가 있는 쌍만. prev의 status·tier로 돌리고, 성격 확정이 덮어쓴 신호 키를
  * 판정 전 값으로(없던 키는 지운다), decided_at null, prev 제거. LLM 판정(decidedBy "llm")이었으면 identityLlm.overruled = true ·
- * decidedBy 제거(사람 대기로 — 머리 주석)하고, 그 판정 날짜(로컬)의 스포트라이트 citation_verified 카드를 닫는다(closeCitationVerifiedCard).
+ * decidedBy 제거(사람 대기로 — 머리 주석)하고, 같은 트랜잭션에서 그 판정 날짜(로컬)의 스포트라이트 citation_verified 카드를 닫는다
+ * (closeCitationVerifiedCard).
  * 결과: 복원된 status 또는 not_found(판정 없음·prev 없음).
  */
 export async function undoCitationDecision(
   db: Db, citingId: string, citedId: string, now: Date = new Date(),
 ): Promise<"pending" | "auto" | "not_found"> {
+  // 되돌리기와 카드 닫기는 한 트랜잭션(출처 지정 해제 unassignVenueByUser와 같은 모양) — 카드 닫기가 던지면 되돌리기도 없던 일이 된다.
+  // 따로 커밋하면 이미 되돌린 판정이 500으로 보이고, 다시 누르면 판정이 없어 404다.
+  return db.transaction((tx) => undoInTx(tx as Db, citingId, citedId, now));
+}
+
+async function undoInTx(db: Db, citingId: string, citedId: string, now: Date): Promise<"pending" | "auto" | "not_found"> {
   const pair = and(eq(citations.citingId, citingId), eq(citations.citedId, citedId));
   const [row] = await db
     .select({ signals: citations.signals, status: citations.status, decidedAt: citations.decidedAt })

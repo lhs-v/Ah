@@ -3,7 +3,7 @@
 // 되돌리면 overruled → LLM이 다시 판정하지 않고 사람 대기로. 리뷰 반영: 대조 키가 틀린 판정은 어떤 쌍에도 붙지 않는다 · 선별 뒤 발췌가 바뀐
 // 쌍의 판정은 버린다 · 호출 실패(cause failed)는 시도를 태우지 않는다.
 import { describe, it, expect } from "vitest";
-import { and, count, eq } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { citations, spotlightCards } from "@/db/schema";
 import { CITATION_NO_EXCERPT_REASON, applyCitationVerdict, noteCitationAttempt } from "@/verify/citation/apply";
@@ -189,6 +189,21 @@ describe("applyCitationVerdict", () => {
     expect((await card()).status).toBe("dismissed");
     await undoCitationDecision(db, c.citingId, c.citedId); // 남은 게 없다 — 재료가 사라졌으니 숨김까지 닫는다
     expect((await card()).status).toBe("expired");
+  });
+
+  it("되돌리기와 카드 닫기는 한 트랜잭션 — 카드 닫기가 던지면 되돌리기도 롤백(판정 그대로 · 다시 누르면 다시 시도할 수 있다)", async () => {
+    const db = await createTestDb();
+    const a = await seedPair(db);
+    const t = await targetOf(db, "cite-tx", [a]);
+    await applyCitationVerdict(db, t, { decisions: [decision(t, 1, "same")], dropped: 0 }, NOW);
+    await db.execute(sql`alter table spotlight_cards rename to spotlight_cards_gone`); // 카드 닫기가 던지게
+    await expect(undoCitationDecision(db, a.citingId, a.citedId)).rejects.toThrow();
+    const r = await read(db, a);
+    expect(r.status).toBe("approved");
+    expect(sig(r)).toMatchObject({ decidedBy: "llm", prev: { status: "pending" } });
+    expect(sig(r).identityLlm).not.toHaveProperty("overruled");
+    await db.execute(sql`alter table spotlight_cards_gone rename to spotlight_cards`);
+    expect(await undoCitationDecision(db, a.citingId, a.citedId)).toBe("pending");
   });
 
   it("noteCitationAttempt — 파싱 실패(unparsed)만 pending 쌍 시도 +1 · 호출 실패(failed)는 시도를 태우지 않는다 · 3회면 사람 대기", async () => {
