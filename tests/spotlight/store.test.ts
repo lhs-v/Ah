@@ -15,7 +15,7 @@ import { CARD_STATUSES, FAMILIES, KIND_IDS, KIND_META, SUBJECT_KINDS, type KindI
 import type { ScoredDraft } from "@/spotlight/types";
 import { nextPref } from "@/spotlight/score";
 import {
-  bumpPref, bumpVisit, clearPref, expireCards, expireMissing, getCard, listCards, loadPrefs, loadVisits,
+  bumpPref, bumpVisit, clearPref, expireByKeys, expireCards, expireMissing, getCard, listCards, loadPrefs, loadVisits,
   markClicked, markSeen, purgeExpired, resetRecords, setCardStatus, upsertCards, visitKey,
 } from "@/spotlight/store";
 
@@ -155,6 +155,20 @@ describe("expireMissing", () => {
     expect((await byKey(db, "gap:b:1")).status).toBe("dismissed");
     expect((await byKey(db, "gap:c:1")).status).toBe("active");
     expect(await expireCards(db, [], T2)).toBe(0);
+  });
+});
+
+// 재료가 사라진 카드를 키로 닫는다(출처 지정 해제가 소식을 지울 때 — src/ingest/venues.ts unassignVenueByUser).
+describe("expireByKeys", () => {
+  it("넘긴 키의 active·dismissed를 expired로, 다른 키는 그대로, 빈 목록은 0", async () => {
+    const db = await createTestDb();
+    await upsertCards(db, [draft("venue_rank:a:1", "venue_rank"), draft("venue_rank:b:2", "venue_rank"), draft("venue_rank:c:3", "venue_rank")], T1);
+    await setCardStatus(db, (await byKey(db, "venue_rank:b:2")).id, "dismissed");
+    expect(await expireByKeys(db, [], T2)).toBe(0);
+    expect(await expireByKeys(db, ["venue_rank:a:1", "venue_rank:b:2", "venue_rank:zz:9"], T2)).toBe(2);
+    expect((await byKey(db, "venue_rank:a:1")).status).toBe("expired");
+    expect((await byKey(db, "venue_rank:b:2")).status).toBe("expired");
+    expect((await byKey(db, "venue_rank:c:3")).status).toBe("active");
   });
 });
 

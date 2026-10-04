@@ -1,5 +1,6 @@
 /** POST /api/venues/unassign — 사용자 출처 지정 해제(인박스 출처 흐름의 되돌리기, 2026-10-04 스펙 §2 venue 행).
- * body { paperId }. venue_source='user'인 지정만 푼다(아니면 409) — 검증·쓰기는 unassignVenueByUser(src/ingest/venues.ts). */
+ * body { paperId, createdVenueId? }. venue_source='user'인 지정만 푼다(아니면 409). createdVenueId = 지정 응답의 createdVenue가 참일 때
+ * 그 출처 id — 해제 뒤 빈 출처면 행도 지운다. 검증·쓰기는 unassignVenueByUser(src/ingest/venues.ts). */
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db/client";
 import { unassignVenueByUser } from "@/ingest/venues";
@@ -13,7 +14,10 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const paperId = typeof body?.paperId === "string" ? body.paperId : "";
     if (!isUuid(paperId)) return NextResponse.json({ error: "paperId 형식" }, { status: 400 });
-    const result = await unassignVenueByUser(db, paperId);
+    if (body?.createdVenueId != null && !isUuid(body.createdVenueId)) {
+      return NextResponse.json({ error: "createdVenueId 형식" }, { status: 400 });
+    }
+    const result = await unassignVenueByUser(db, paperId, { createdVenueId: body?.createdVenueId ?? null });
     if (!result.ok) return NextResponse.json(errorBody(result), { status: result.status });
     return NextResponse.json({ ok: true });
   } catch (e) {

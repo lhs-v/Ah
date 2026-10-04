@@ -94,3 +94,9 @@ export const SEEN_MIN_MS = 2000;
 export function visitKey(kind: SubjectKind, id: string): string {
   return `${kind}:${id}`;
 }
+
+/** paper_events 한 행에서 나온 카드의 키 `${kind}:${paperId}:${eventId}`(급증·기록·게재 확인 — collectors/world.ts). 소식 행을
+ *  지우는 쪽(출처 지정 해제 — src/ingest/venues.ts unassignVenueByUser)이 같은 키로 그 카드를 닫아야 해서 여기 한 벌을 둔다. */
+export function paperEventCardKey(kind: "citation_surge" | "citation_milestone" | "venue_rank", paperId: string, eventId: string): string {
+  return `${kind}:${paperId}:${eventId}`;
+}

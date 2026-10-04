@@ -95,6 +95,20 @@ export async function expireMissing(db: Db, keepKeys: string[], kinds: KindId[],
  * 표만 키운다(발견 갈래 상위 N의 경계·매일 새 키를 내는 종류). updated_at = 닫힌 시각(expireMissing이 쓴다 — 닫힌 뒤엔
  * upsert도 노출 기록도 그 행의 updated_at을 바꾸지 않는다: 되살아나면 active가 된다).
  */
+/**
+ * 재료가 사라진 카드를 키로 닫는다(잡 밖 — 출처 지정 해제가 그 지정의 게재 확인 소식을 지울 때, src/ingest/venues.ts).
+ * 다음 잡 회차(expireMissing)를 기다리면 사실이 아닌 카드가 그때까지(최대 하루) 남는다. active·dismissed 둘 다 닫는다 —
+ * 재료가 없어진 키는 다시 나오지 않으므로 불변식 ③(되살림)이 걸리지 않고, 숨김을 남겨 두면 기록 초기화가 거짓 소식을 되살린다.
+ * 반환 = 닫은 행 수. 트랜잭션 안에서 부를 수 있게 Db를 받는다(호출부가 tx를 넘긴다).
+ */
+export async function expireByKeys(db: Db, keys: string[], now: Date): Promise<number> {
+  if (keys.length === 0) return 0;
+  const rows = await db.update(spotlightCards).set({ status: "expired", updatedAt: now })
+    .where(and(inArray(spotlightCards.key, keys), inArray(spotlightCards.status, ["active", "dismissed"])))
+    .returning({ id: spotlightCards.id });
+  return rows.length;
+}
+
 /** 지정한 숨긴 카드를 expired로 닫는다(잡 — 만료 문턱을 넘긴 숨긴 사건). 반환 = 닫은 행 수. active는 건드리지 않는다. */
 export async function expireCards(db: Db, ids: string[], now: Date): Promise<number> {
   if (ids.length === 0) return 0;

@@ -72,7 +72,8 @@ describe("출처 확정 카드 — 갈래", () => {
   it("선택 목록(arXiv) 카드: 꼬리표 · 원문이 게재처가 아니라는 안내 · 제안 없음", () => {
     const arxiv: VenueItem = { ...other, paperId: "p3", venueText: "arXiv.org", scope: "arxiv" };
     const html = render(<InboxStage stream="venue" from={null} mode="cards" items={[arxiv]} />);
-    expect(html).toContain("게재처 없는 arXiv 논문 — 선택(대기 수에 넣지 않음)");
+    expect(html).toContain("게재처가 없는 논문 — 선택(대기 수에 넣지 않음)");
+    expect(html).toContain("게재처 정보 없음(원문 &quot;arXiv.org&quot; — 게재처 표기가 아니다)");
     expect(html).toContain("자동 제안은 없습니다");
     expect(html).toContain("선택 1 / 1"); // 대기 수 밖 — 선택 구간으로 센다
   });

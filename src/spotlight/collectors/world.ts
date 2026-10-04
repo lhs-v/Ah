@@ -13,7 +13,7 @@ import {
   AUTHOR_ENTITY_MIN_PAPERS, authors, paperAuthors, paperEvents, papers, spotlightAuthorBaselines, type AuthorProfileSnapshot,
 } from "@/db/schema";
 import { diffAuthorSnapshots } from "@/ingest/author-snapshot";
-import type { KindId } from "@/spotlight/kinds";
+import { paperEventCardKey, type KindId } from "@/spotlight/kinds";
 import type { CardDraft } from "@/spotlight/types";
 import { halfLifeOf } from "@/spotlight/score";
 import { DAY_MS, anchorKeyOf, hrefOf, internalCites, linkedPaperIds, lookbackStart, lookbackStartOf, num, type Collector } from "./ctx";
@@ -80,7 +80,7 @@ const paperEventsCollector: Collector = {
         const to = num(d.to);
         if (from == null || to == null) continue; // 재료가 깨진 행 — 숫자를 지어내지 않는다
         out.push({
-          ...base, key: `citation_surge:${r.paperId}:${r.id}`, kind: "citation_surge",
+          ...base, key: paperEventCardKey("citation_surge", r.paperId, r.id), kind: "citation_surge",
           payload: { title, from, to, citedInLibrary, ...period },
           // 크기 = 증가분 ÷ 이전 값(스펙 §3), 퍼센트로(R5·R28).
           magnitudeRaw: from > 0 ? ((to - from) / from) * 100 : SURGE_FROM_ZERO_PCT,
@@ -90,13 +90,13 @@ const paperEventsCollector: Collector = {
         const to = num(d.to);
         if (threshold == null || threshold <= 0 || to == null) continue;
         out.push({
-          ...base, key: `citation_milestone:${r.paperId}:${r.id}`, kind: "citation_milestone",
+          ...base, key: paperEventCardKey("citation_milestone", r.paperId, r.id), kind: "citation_milestone",
           payload: { title, threshold, to, ...period },
           magnitudeRaw: Math.log10(threshold), // 크기 = 문턱 자릿수
         });
       } else {
         out.push({
-          ...base, key: `venue_rank:${r.paperId}:${r.id}`, kind: "venue_rank",
+          ...base, key: paperEventCardKey("venue_rank", r.paperId, r.id), kind: "venue_rank",
           payload: { title, line: eventLine(r.title), citedInLibrary },
           magnitudeRaw: 1, // 크기 = 1.0 고정(스펙 §3 — 게재 확인·라벨 해제·순위 변동을 한 척도로 견주지 않는다)
         });

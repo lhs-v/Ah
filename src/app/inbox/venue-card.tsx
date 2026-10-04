@@ -9,7 +9,7 @@
  *   1~3 제안(있는 만큼) → 연도 확인 단계 · 마지막 "목록·새 출처" → 기존 출처 select / 새 출처(약칭·종류) → 연도 확인 단계.
  *   확인 단계의 [확정](Enter)이 POST /api/venues/assign(assignVenueByUser — user 소스, 지도 즉시 반영)을 decide()로 보고한다.
  * 연도 = 게재 연도(venueYear — 그 학회 몇 년 회차, 발표 연도와 다를 수 있다). 발표 연도는 자리 힌트로만, 빈칸이면 연도 없이.
- * 되돌리기 = POST /api/venues/unassign(사용자 지정만 해제 — 미연결로).
+ * 되돌리기 = POST /api/venues/unassign(사용자 지정만 해제 — 미연결로. 이번 지정이 새로 만든 출처면 createdVenueId를 실어 빈 출처 행도 지운다).
  *
  * 행동 → 카드 안 단계: 행동은 전부 local(계약 registerLocal) — 제안마다 `suggest:<venueId>`(그 제안으로 확인 단계 열기), 마지막
  * `list`(확인 단계를 닫고 목록 select에 포커스). 처리기는 Evidence가 마운트 동안 등록한다(확인 단계 상태가 Evidence에 있다).
@@ -84,15 +84,17 @@ function ConfirmStep({ it, pending, onConfirm, onCancel }: {
 
 const short = (t: string, n = 40) => (t.length > n ? `${t.slice(0, n)}…` : t);
 
-/** 지정 POST → 무대 결정 보고. 되돌리기 = 사용자 지정 해제(미연결로). */
-async function assign(it: VenueItem, p: Pending, year: number | null): Promise<StageResult> {
-  const r = await apiCall("/api/venues/assign", "POST", { paperId: it.paperId, ...p.body, year: year ?? undefined });
+/** 지정 POST → 무대 결정 보고. 되돌리기 = 사용자 지정 해제(미연결로) — 이번 지정이 출처를 새로 만들었으면(응답 createdVenue)
+ *  그 id를 함께 보내 해제 뒤 빈 출처 행도 지운다(unassignVenueByUser). 테스트가 요청 배선을 핀하려고 내보낸다. */
+export async function assign(it: Pick<VenueItem, "paperId" | "title">, p: Pending, year: number | null): Promise<StageResult> {
+  const r = await apiCall<{ venueId?: string; createdVenue?: boolean }>("/api/venues/assign", "POST", { paperId: it.paperId, ...p.body, year: year ?? undefined });
   if (!r.ok) return { ok: false, error: r.error };
+  const createdVenueId = r.data?.createdVenue === true && typeof r.data.venueId === "string" ? r.data.venueId : undefined;
   return {
     ok: true,
     summary: `${short(it.title ?? "(제목 없음)")} → ${p.label}${year != null ? ` ${year}` : ""}`,
     undo: async (): Promise<UndoResult> => {
-      const u = await apiCall("/api/venues/unassign", "POST", { paperId: it.paperId });
+      const u = await apiCall("/api/venues/unassign", "POST", createdVenueId ? { paperId: it.paperId, createdVenueId } : { paperId: it.paperId });
       return u.ok ? { ok: true } : { ok: false, error: u.error };
     },
   };
@@ -127,8 +129,8 @@ function VenueEvidence({ item: it, from, decide, registerLocal }: EvidenceProps<
         </p>
       ) : (
         <p style={mutedLine}>
-          출처 정보 없음(arXiv{it.venueText ? ` — 원문 "${it.venueText}"` : ""}) — 실제로 어딘가에 실렸다면 아래에서 고르거나 새로 만들어 확정하세요.
-          자동 제안은 없습니다(원문이 출처 표기가 아니므로).
+          게재처 정보 없음{it.venueText ? `(원문 "${it.venueText}" — 게재처 표기가 아니다)` : ""} — 실제로 어딘가에 실렸다면 아래에서
+          고르거나 새로 만들어 확정하세요. 자동 제안은 없습니다(원문이 출처 표기가 아니므로).
         </p>
       )}
       {suggestions.length > 0 && (
@@ -211,7 +213,7 @@ function actions(it: VenueItem): StageAction[] {
 
 export const venueCard: StreamCard<VenueItem> = {
   idOf: (it) => it.paperId,
-  tag: (it) => (it.scope === "arxiv" ? "게재처 없는 arXiv 논문 — 선택(대기 수에 넣지 않음)" : null),
+  tag: (it) => (it.scope === "arxiv" ? "게재처가 없는 논문 — 선택(대기 수에 넣지 않음)" : null),
   optional: (it) => it.scope === "arxiv",
   actions,
   Evidence: VenueEvidence,
