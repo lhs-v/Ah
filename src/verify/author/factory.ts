@@ -31,7 +31,7 @@ export function createAuthorVerifier(deps: VerifierDeps): AuthorVerifier {
   // s2AuthorExists 미주입은 조립 오류다 — 조용한 강등(false 폴백)이 아니라 mismatch 후보 갈래에서만 던져
   // 그 대상이 failedV로 표면화되게 한다. 러너 경로에서는 **도달 불가**(T3 closeVerifierDeps가 항상 기본값을
   // 닫아 넘긴다) — 팩토리를 직접 조립하는 테스트만 이 갈래를 본다. 주입된 함수가 던지면(S2 429/5xx —
-  // s2Get은 던진다) 그대로 통과시켜 종 단위 실패(failedV + noteAttempt "failed")로 재시도에 맡긴다.
+  // s2Get은 던진다) 그대로 통과시켜 종 단위 실패(failedV · 시도 수는 안 태운다 — verify/attempt.ts)로 재시도에 맡긴다.
   const s2AuthorExists = deps.s2AuthorExists ?? (async () => { throw new Error("VerifierDeps.s2AuthorExists 미주입"); });
   return {
     name: "author",
@@ -52,7 +52,7 @@ export function createAuthorVerifier(deps: VerifierDeps): AuthorVerifier {
     targetLabel: (target) => target.slug,
     cardCount: (target) => target.libraryPaperCount, // 도크 "대상의 단위 수(카드/논문)" — 저자는 서재 논문 수
     targetNote: (target) => `${target.mode} · 서재 ${target.libraryPaperCount}편 · 스냅샷 ${target.snapshotPresent ? "있음" : "없음"}`,
-    noteAttempt: (db, target) => noteAuthorAttempt(db, target),
+    noteAttempt: (db, target, cause) => noteAuthorAttempt(db, target, cause),
     resultLogParts(r) {
       const parts: string[] = [r.mode];
       if (r.identity != null) parts.push(`정체성 ${r.identity}`);

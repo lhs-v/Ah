@@ -288,14 +288,21 @@ describe("links HTTP 실측(§11 (9))", () => {
 });
 
 describe("noteAuthorAttempt(§4.7) · surnameMatches", () => {
-  it("verify_attempts +1(트랜잭션 밖 단일 문장) — 3회면 select 제외", async () => {
+  it("unparsed: verify_attempts +1(트랜잭션 밖 단일 문장) — 3회면 select 제외", async () => {
     const a = await seedAuthor(db, "flaky", { over: { profileSnapshot: snapshotOf() } });
     const target = await targetOf("flaky");
-    await noteAuthorAttempt(db, target); await noteAuthorAttempt(db, target);
+    await noteAuthorAttempt(db, target, "unparsed"); await noteAuthorAttempt(db, target, "unparsed");
     expect((await row(a.id)).verifyAttempts).toBe(2);
     expect((await selectAuthorTargets(db, 10)).verify.map((v) => v.slug)).toEqual(["flaky"]);
-    await noteAuthorAttempt(db, target);
+    await noteAuthorAttempt(db, target, "unparsed");
     expect((await selectAuthorTargets(db, 10)).verify).toEqual([]);
+  });
+  it("failed(호출 실패): verify_attempts 그대로 — 몇 번이든 select에 남는다", async () => {
+    const a = await seedAuthor(db, "down", { over: { profileSnapshot: snapshotOf() } });
+    const target = await targetOf("down");
+    for (let i = 0; i < 3; i++) await noteAuthorAttempt(db, target, "failed");
+    expect((await row(a.id)).verifyAttempts).toBe(0);
+    expect((await selectAuthorTargets(db, 10)).verify.map((v) => v.slug)).toEqual(["down"]);
   });
   it("surnameMatches: 마지막 토큰(대소문자·NFC·구두점 무시)이 알려진 이름 중 하나의 성과 같을 때만", () => {
     expect(surnameMatches("Ilya Sutskever", ["I. Sutskever"])).toBe(true);

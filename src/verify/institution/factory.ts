@@ -51,7 +51,7 @@ export function createInstitutionVerifier(deps: VerifierDeps): InstitutionVerifi
     targetLabel: labelOf,
     cardCount: (t) => (t.mode === "promote" ? t.raws.length : t.libraryPaperCount), // 도크 "대상의 단위 수" — 묶음은 표기 수, 프로필은 서재 논문 수
     targetNote: (t) => (t.mode === "promote" ? `promote · 표기 ${t.raws.length}건` : `${t.mode} · 서재 ${t.libraryPaperCount}편`),
-    noteAttempt: (db, target) => noteInstitutionAttempt(db, target),
+    noteAttempt: (db, target, cause) => noteInstitutionAttempt(db, target, cause),
     resultLogParts(r) {
       if (r.mode === "promote") {
         const parts = [`기존 ${r.existing}`, `신규 ${r.created}`, `기관 아님 ${r.skipped}`]; // §5.5 3칸 고정

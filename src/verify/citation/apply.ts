@@ -28,6 +28,7 @@ import { and, eq, sql, type SQL } from "drizzle-orm";
 import { citations } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { VerifyOutcome } from "@/verify/verifier";
+import { countsAsAttempt } from "@/verify/attempt";
 import { decideCitationIdentity, sameExcerptSql } from "@/citations/decide";
 import { excerptHashOf, pairCheckKeyOf, pairKeyOf, type CitationPair, type CitationTarget } from "./select";
 import { CITATION_REASON_MAX, type CitationVerdict } from "./parse";
@@ -76,7 +77,7 @@ async function bumpAttempts(db: Db, pairs: readonly PairWithExcerpt[]): Promise<
  * 아니다(프롬프트도 그 쌍을 싣지 않았다). 지금 행을 읽어 지문을 대조하고, 그 원문을 UPDATE 가드로 넘긴다(읽은 뒤의 재구축도 막는다).
  */
 export async function noteCitationAttempt(db: Db, target: CitationTarget, cause: "unparsed" | "failed"): Promise<void> {
-  if (cause !== "unparsed") return; // 호출 실패는 시도를 태우지 않는다(머리 주석)
+  if (!countsAsAttempt(cause)) return; // 호출 실패는 시도를 태우지 않는다(머리 주석 · 규칙 한 벌 — verify/attempt.ts)
   if (target.pairs.length === 0) return;
   const rows = await db.select({ citingId: citations.citingId, citedId: citations.citedId, signals: citations.signals })
     .from(citations).where(and(inPairs(target.pairs), eq(citations.status, "pending")));

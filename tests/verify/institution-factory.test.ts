@@ -45,7 +45,17 @@ describe("createInstitutionVerifier", () => {
     expect(await r.hasWork(mkCtx(db, "verify.institution", { manual: true }))).toBe(0);
     expect((await db.select().from(institutionAliases).where(eq(institutionAliases.raw, "A")))[0].source).toBe("pending"); // 전이 안 됨
   });
-  it("🔴 noteAttempt 경로 2: apply 예외(프로필 — httpCheck 스텁이 던짐)도 기관 행 +1 · failedV 집계 · 마커 안 섬", async () => {
+  it("noteAttempt 경로 2: LLM 호출 실패(공급자 고장) → 묶음 raw 전부 attempts 그대로 0 · 묶음이 탈락하지 않는다(failedV만)", async () => {
+    await seedPendingRaw(db, "A"); await seedPendingRaw(db, "B");
+    const r = instRunner();
+    for (let i = 1; i <= 3; i++) {
+      const u = await r.runOne!(mkCtx(db, "verify.institution", { callLlm: async () => { throw new Error("로그인 만료"); }, manual: true }));
+      expect(u).toMatchObject({ status: "failed", counters: { failedV: 1 } });
+    }
+    for (const raw of ["A", "B"]) expect((await db.select().from(institutionAliases).where(eq(institutionAliases.raw, raw)))[0].verifyAttempts).toBe(0);
+    expect((await selectInstitutionTargets(db, 5)).verify).toHaveLength(1); // 여전히 대상(hasWork는 단위 억제로 잠시 0)
+  });
+  it("noteAttempt 경로 2: apply 예외(프로필 — httpCheck 스텁이 던짐)도 기관 행 시도를 안 태운다 · failedV 집계 · 마커 안 섬", async () => {
     const i = await seedLibraryInstitution(db, "google", { papers: 3 });
     const raw = JSON.stringify({ sections: {}, links: [{ kind: "homepage", url: "https://x.org", reason: "r" }] });
     const ctx = mkCtx(db, "verify.institution", { callLlm: scriptedLlm(reply(raw)).fn });
@@ -53,7 +63,7 @@ describe("createInstitutionVerifier", () => {
     expect(u).toMatchObject({ status: "failed", unitId: "institution/google", counters: { failedV: 1 } });
     expect(ctx.logs.some((l) => l.startsWith("실패 institution/google"))).toBe(true);
     const [x] = await db.select().from(institutions).where(eq(institutions.id, i.id));
-    expect(x.verifyAttempts).toBe(1); expect(x.profileCheckedAt).toBeNull();
+    expect(x.verifyAttempts).toBe(0); expect(x.profileCheckedAt).toBeNull();
   });
   it("정상 경로: 승격 묶음이 먼저 → vPromoted 1 · 결과 로그 '승격(promote-…)'·'기존 1'", async () => {
     await seedLibraryInstitution(db, "google", { papers: 3 });

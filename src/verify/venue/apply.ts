@@ -36,6 +36,7 @@ import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
 import { papers, venues, type VenueCheck } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { VerifyOutcome } from "@/verify/verifier";
+import { countsAsAttempt } from "@/verify/attempt";
 import { applyVenue, upsertVenue, venueSlug } from "@/ingest/venues";
 import { NONE_SLUG } from "@/insights/venue-constants";
 import { VENUE_LLM_MAX_ATTEMPTS, venueTextOf, venueUnpublishedStreak } from "@/ops/venue-awaiting";
@@ -103,7 +104,7 @@ async function bumpAttempt(
 export async function noteVenueAttempt(
   db: Db, target: VenueTarget, cause: "unparsed" | "failed", now: Date = new Date(),
 ): Promise<void> {
-  if (cause !== "unparsed") return; // 호출 실패는 시도를 태우지 않는다(머리 주석)
+  if (!countsAsAttempt(cause)) return; // 호출 실패는 시도를 태우지 않는다(머리 주석 · 규칙 한 벌 — verify/attempt.ts)
   const limitAnswer = target.section === "unpublished" ? { verdict: "unsure" as const, reason: VENUE_UNREAD_REASON } : null;
   await bumpAttempt(db, target.paperId, limitAnswer, now);
 }

@@ -29,6 +29,7 @@ import { rebuildPaperInstitutions, resolveMerged } from "@/institutions/rebuild"
 import { institutionSlugBase, pickInstitutionSlug } from "@/institutions/slug";
 import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
 import type { VerifyOutcome } from "@/verify/verifier";
+import { countsAsAttempt, type AttemptCause } from "@/verify/attempt";
 import type { InstitutionVerdict, ProfileVerdict, PromoteVerdict } from "./parse";
 import { INSTITUTION_PROFILE_VERSION } from "./prompt";
 import type { InstitutionTarget, ProfileTarget, PromoteTarget } from "./select";
@@ -49,7 +50,10 @@ export type InstitutionApplyResult = VerifyOutcome & {
 
 const ZERO = { existing: 0, created: 0, skipped: 0, demoted: 0, requeued: 0, omitted: 0, dropped: 0, mergedResolved: 0, links: 0, droppedLinks: 0, skippedLocked: 0, changes: 0 };
 
-export async function noteInstitutionAttempt(db: Db, target: InstitutionTarget): Promise<void> {
+export async function noteInstitutionAttempt(db: Db, target: InstitutionTarget, cause: AttemptCause): Promise<void> {
+  // 호출 실패(공급자 오류·로그인 만료·apply 예외)는 표기·기관 탓이 아니라 시도를 태우지 않는다 — 못 읽은 답만 센다(규칙 한 벌 —
+  // verify/attempt.ts). 안 그러면 promote 묶음은 호출 실패 한 번에 표기 20개가 한꺼번에 +1 된다.
+  if (!countsAsAttempt(cause)) return;
   // 롤백된 트랜잭션 밖 단일 문장(§5.6) — promote는 묶음 raw 중 **아직 pending인 행만**(§3.2 "attempts는 pending에만 의미" —
   // 호출 창에서 사람이 manual로 재지정했거나 다른 회차가 이미 결정한 행은 세지 않는다: 되돌리기로 pending에 복귀했을 때
   // 부풀린 값이 T6 "3회 실패" 배지를 오표시하지 않게. applyPromote의 omitted UPDATE와 같은 필터), profile은 기관 행.

@@ -14,7 +14,7 @@
  * | 인입 `apply(db, target, verdict)` | 판정의 적용(모든 쓰기)을 **한 트랜잭션**으로. 실패 시 전체 롤백 → 대상이 다음 회차에 재선정. 외부 의존(HTTP 실측 등)은 검증기 조립 시점에 닫는다(주입 — 계약 시그니처에 안 실린다). 반환은 공통 `VerifyOutcome`(러너 집계 재료). |
  * | auto 인입 `applyAutoApprove`/`applyAutoReject`(db, target) | 선별 auto 2버킷의 *실행*(호출 0) — E-Task 3에서 계약 승격(전에는 run-verify가 applyBenchmarkAuto*를 직수입). 인입과 같은 트랜잭션·반환 규율. |
  * | 로그 훅 `targetLabel`·`cardCount`·`resultLogParts` | 러너 로그의 검증기별 재료: 대상 식별자(로그 접두는 러너가 `name/label`로 조립 — kind 접두 규율의 단일 자리)·카드 수(진행 로그)·요약 키 밖 확장 관측(droppedLinks류 — 결과 로그 뒤에 이어 붙는 조각들). **훅은 던지지 않아야 한다** — 던지면 러너가 그 단위(대상)만 실패로 착지시킨다(격리 — 회차·다른 검증기는 산다). 조립(팩토리)도 같은 규율 — 던지면 그 검증기만 스킵된다. |
- * | (옵셔널) `targetNote`·`noteAttempt` | 저자 스펙 §4.7·§4.8에서 추가. `targetNote(target)`은 진행 로그의 대상 설명(없으면 러너가 "카드 N장"), `noteAttempt(db, target, cause)`는 재시도 기록(파싱 실패·종 단위 예외 두 경로에서 러너가 try로 감싸 호출 — 저자: `verify_attempts + 1`). **미구현 = 무동작·로그 바이트 불변**(벤치마크). |
+ * | (옵셔널) `targetNote`·`noteAttempt` | 저자 스펙 §4.7·§4.8에서 추가. `targetNote(target)`은 진행 로그의 대상 설명(없으면 러너가 "카드 N장"), `noteAttempt(db, target, cause)`는 재시도 기록(파싱 실패·종 단위 예외 두 경로에서 러너가 try로 감싸 호출 — 시도 수는 **파싱 실패(cause "unparsed")만** 올린다: 규칙 한 벌 `src/verify/attempt.ts`). **미구현 = 무동작·로그 바이트 불변**(벤치마크). |
  *
  * **수렴은 대상 상태 전이가 담보한다**(검증 라인 스펙 §3 · 저자 스펙 §4.7) — 카드 status 전이(벤치마크:
  * approved/rejected로 전이되면 select에서 빠진다) **또는 엔티티 행 마커**(저자: identity_checked_at·
@@ -134,7 +134,8 @@ export type Verifier<T, V> = {
    *  로그 바이트 불변. 로그 훅 3종과 같은 무던짐 계약(러너 try 안에서 호출). */
   targetNote?(target: T): string;
   /** (옵셔널 — 저자 스펙 §4.7) 재시도 기록 훅. 러너가 **두 경로**에서 부른다: 파서 빈손(cause
-   *  "unparsed")·종 단위 예외(cause "failed" — callLlm·buildPrompt·apply 던짐). 저자 구현은 롤백된
+   *  "unparsed")·종 단위 예외(cause "failed" — callLlm·buildPrompt·apply 던짐). 시도 수는 "unparsed"만
+   *  올린다(countsAsAttempt — src/verify/attempt.ts: 호출 실패는 대상 탓이 아니다 · 네 검증기 공용). 저자 구현은 롤백된
    *  트랜잭션 밖 단일 문장 `UPDATE authors SET verify_attempts = verify_attempts + 1`(select 술어
    *  `< 3`이 기아를 끝낸다). apply의 **던지지 않는** failed 착지(전이 가드 0행 = 사람 우선)에는 부르지
    *  않는다 — 사람이 이긴 것은 실패가 아니다. 훅 자체의 예외는 러너가 삼키고 로그만 남긴다(훅이
@@ -151,7 +152,7 @@ export type VerifierDeps = {
   /** S2 저자 id 실재 확인(저자 검증기 mismatch 후보 사전 확인 (i) — 저자 스펙 §5.1). 러너 기본값은
    *  `s2AuthorDetails(id) != null`(K→C 수입 1건 — §1 경계 등재는 T8). 404 = false. 그 밖의 S2 오류는
    *  httpCheck와 달리 **던진다**(s2Get 계약 통과) — 일시 장애를 "실재 없음"으로 오판해 ambiguous로
-   *  영구 착지시키지 않고 종 단위 실패(failedV + noteAttempt "failed")로 재시도에 맡긴다. 옵셔널인
+   *  영구 착지시키지 않고 종 단위 실패(failedV — 시도 수는 안 태운다)로 재시도에 맡긴다. 옵셔널인
    *  이유: 벤치마크 팩토리(BenchmarkApplyDeps)는 httpCheck만 알고, 러너가 항상 닫아 넘긴다. */
   s2AuthorExists?: (id: string) => Promise<boolean>;
 };

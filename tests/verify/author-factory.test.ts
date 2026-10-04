@@ -52,7 +52,18 @@ describe("createAuthorVerifier", () => {
     expect((await db.select().from(authors).where(eq(authors.id, a.id)))[0].identityCheckedAt).toBeNull(); // 마커 안 섬
   });
 
-  it("🔴 noteAttempt 경로 2: apply 예외(주입된 s2AuthorExists 스텁이 던짐 — S2 5xx 흉내 + mismatch 후보)도 +1 · failedV 집계 · 마커 안 섬", async () => {
+  it("noteAttempt 경로 2: LLM 호출 실패(공급자 고장) ×3 → verify_attempts 그대로 0 · 대상이 탈락하지 않는다(failedV만)", async () => {
+    const a = await seedAuthor(db, "down", { over: { profileSnapshot: snapshotHitting("down", 3) } });
+    const r = authorRunner();
+    for (let i = 1; i <= 3; i++) {
+      const u = await r.runOne!(mkCtx(db, "verify.author", { callLlm: async () => { throw new Error("로그인 만료"); }, manual: true }));
+      expect(u).toMatchObject({ status: "failed", unitId: "author/down", counters: { failedV: 1 } });
+    }
+    expect((await db.select().from(authors).where(eq(authors.id, a.id)))[0].verifyAttempts).toBe(0);
+    expect((await selectAuthorTargets(db, 5)).verify.map((t) => t.slug)).toEqual(["down"]); // 여전히 대상(hasWork는 단위 억제로 잠시 0)
+  });
+
+  it("noteAttempt 경로 2: apply 예외(주입된 s2AuthorExists 스텁이 던짐 — S2 5xx 흉내 + mismatch 후보)도 시도를 안 태운다 · failedV 집계 · 마커 안 섬", async () => {
     // 러너(closeVerifierDeps)는 미주입이면 실 s2AuthorDetails를 닫아 넘기므로 '미주입' 경로는 러너에서 도달 불가·
     // 실 네트워크 금지 — 던지는 스텁을 VerifyRunnerOpts.s2AuthorExists로 명시 주입해 예외 경로를 만든다.
     const a = await seedAuthor(db, "boom", { over: { profileSnapshot: snapshotHitting("boom", 1) } });
@@ -62,7 +73,7 @@ describe("createAuthorVerifier", () => {
     expect(u).toMatchObject({ status: "failed", unitId: "author/boom", counters: { failedV: 1 } });
     expect(ctx.logs.some((l) => l.startsWith("실패 author/boom"))).toBe(true);
     const [x] = await db.select().from(authors).where(eq(authors.id, a.id));
-    expect(x.verifyAttempts).toBe(1);
+    expect(x.verifyAttempts).toBe(0);
     expect(x.identityCheckedAt).toBeNull();
   });
 

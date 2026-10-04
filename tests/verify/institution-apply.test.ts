@@ -138,21 +138,29 @@ describe("promote — 가드·판정별 인입·재구축(§5.5)", () => {
     expect(o.source).toBe("pending"); expect(o.verifyAttempts).toBe(1);
     expect((await alias("raced")).source).toBe("manual"); expect(await ledger("raced")).toEqual([]);
   });
-  it("noteInstitutionAttempt: promote는 묶음 raw 전부 +1 · profile은 기관 행 +1(§5.6)", async () => {
+  it("noteInstitutionAttempt(unparsed): promote는 묶음 raw 전부 +1 · profile은 기관 행 +1(§5.6)", async () => {
     await seedPendingRaw(db, "A"); await seedPendingRaw(db, "B");
     const i = await seedLibraryInstitution(db, "google", { papers: 3 });
-    await noteInstitutionAttempt(db, await promoteTarget());
+    await noteInstitutionAttempt(db, await promoteTarget(), "unparsed");
     expect((await alias("A")).verifyAttempts).toBe(1); expect((await alias("B")).verifyAttempts).toBe(1);
     expect((await inst("google")).verifyAttempts).toBe(0);
-    await noteInstitutionAttempt(db, await profileTarget("google"));
+    await noteInstitutionAttempt(db, await profileTarget("google"), "unparsed");
     expect((await inst("google")).verifyAttempts).toBe(1);
     void i;
+  });
+  it("noteInstitutionAttempt(failed — 호출 실패): 묶음 raw도 기관 행도 시도 수 그대로", async () => {
+    await seedPendingRaw(db, "A"); await seedPendingRaw(db, "B");
+    await seedLibraryInstitution(db, "google", { papers: 3 });
+    await noteInstitutionAttempt(db, await promoteTarget(), "failed");
+    await noteInstitutionAttempt(db, await profileTarget("google"), "failed");
+    expect((await alias("A")).verifyAttempts).toBe(0); expect((await alias("B")).verifyAttempts).toBe(0);
+    expect((await inst("google")).verifyAttempts).toBe(0);
   });
   it("noteInstitutionAttempt(promote): 호출 창에서 사람이 manual로 재지정한 raw는 세지 않는다 — pending 행만 +1(§3.2 attempts는 pending에만 의미)", async () => {
     await seedPendingRaw(db, "A"); await seedPendingRaw(db, "B");
     const target = await promoteTarget();
     await db.update(institutionAliases).set({ source: "manual", decidedAt: new Date() }).where(eq(institutionAliases.raw, "B")); // 선별 뒤 사람이 먼저
-    await noteInstitutionAttempt(db, target);
+    await noteInstitutionAttempt(db, target, "unparsed");
     expect((await alias("A")).verifyAttempts).toBe(1);
     expect((await alias("B")).verifyAttempts).toBe(0); expect((await alias("B")).source).toBe("manual");
   });

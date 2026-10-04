@@ -17,6 +17,7 @@ import type { Db } from "@/db/client";
 import { applySectionProposals, type SectionWriteTally } from "@/classify/section-write";
 import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
 import type { VerifyOutcome } from "@/verify/verifier";
+import { countsAsAttempt, type AttemptCause } from "@/verify/attempt";
 import { computeOverlap, type OverlapResult } from "./local-evidence";
 import { NOT_AMBIGUOUS, s2IdTakenByOther } from "./identity-guards";
 import { AUTHOR_PROFILE_VERSION } from "./prompt";
@@ -80,7 +81,9 @@ function normalizeName(row: AuthorRow, canonicalName: string | null, llmAliases:
   return { name, aliases, rejected };
 }
 
-export async function noteAuthorAttempt(db: Db, target: AuthorTarget): Promise<void> {
+export async function noteAuthorAttempt(db: Db, target: AuthorTarget, cause: AttemptCause): Promise<void> {
+  // 호출 실패(공급자 오류·로그인 만료·apply 예외)는 저자 탓이 아니라 시도를 태우지 않는다 — 못 읽은 답만 센다(규칙 한 벌 — verify/attempt.ts).
+  if (!countsAsAttempt(cause)) return;
   // 롤백된 트랜잭션 밖 단일 문장(§4.7) — 세 버킷 술어 verify_attempts < 3이 기아를 끝낸다.
   await db.update(authors).set({ verifyAttempts: sql`${authors.verifyAttempts} + 1` }).where(eq(authors.id, target.authorId));
 }
