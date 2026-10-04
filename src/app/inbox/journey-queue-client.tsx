@@ -22,8 +22,12 @@ import { apiCall } from "@/app/api-call";
 const day = (d: Date) => fmtYmd(new Date(d)); // 로컬 날짜(감사 A72 — UTC 자르기는 KST 새벽 행을 전날로 보였다)
 
 export default function JourneyQueueClient({
-  view, queue, card,
-}: { view: JourneyView; queue: JourneyQueue; card: JourneyCardData | null }) {
+  view, queue, card, embedded = false,
+}: {
+  view: JourneyView; queue: JourneyQueue; card: JourneyCardData | null;
+  /** 인박스 무대 안(stream=repair)에 감길 때 — 바깥 page가 main·백링크·제목을 그리므로 여기서는 생략한다(태스크 4가 카드로 옮길 때까지). */
+  embedded?: boolean;
+}) {
   const router = useRouter();
   // ?from= 규약(W2-1) — 마운트 후 window 1회 시딩(useSearchParams Suspense 경계 회피, 구 인박스와 동일).
   // 폴백은 /status(감사 B5 A93 — 운영 덱 세 곳과 /gaps의 되돌아가기 기본 목적지 통일, 구 "/").
@@ -83,14 +87,15 @@ export default function JourneyQueueClient({
     router.refresh();
   };
 
+  const Shell = embedded ? "div" : "main";
   return (
-    <main style={{ maxWidth: 820, margin: "0 auto", padding: "1rem" }}>
-      {!backLinkRedundant(back, NAV_TAB_HREFS) && (
+    <Shell style={embedded ? undefined : { maxWidth: 820, margin: "0 auto", padding: "1rem" }}>
+      {!embedded && !backLinkRedundant(back, NAV_TAB_HREFS) && (
         <p style={{ fontSize: 13, marginTop: 0 }}>
           <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
         </p>
       )}
-      <h1 style={{ marginTop: 0, marginBottom: 4 }}>{tFull("inbox")}</h1>
+      {!embedded && <h1 style={{ marginTop: 0, marginBottom: 4 }}>{tFull("inbox")}</h1>}
 
       {queue.absorbedNotices.map((n) => (
         <p key={n.eventId} style={{ fontSize: 12, color: "var(--muted)", margin: "6px 0" }}>
@@ -169,6 +174,6 @@ export default function JourneyQueueClient({
           )}
         </>
       )}
-    </main>
+    </Shell>
   );
 }

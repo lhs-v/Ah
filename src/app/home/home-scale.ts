@@ -87,3 +87,15 @@ export const ROW_BAR_ALPHA = 0.6;
 export const LIST_ROW_H = 48;
 /** 목록 행 오른쪽 끝 시각 칸 폭 — 고정이라 시각이 한 세로줄로 선다(정렬 = 훑기). "12분 전"·"09-26"이 들어가는 폭. */
 export const LIST_TIME_W = 56;
+
+// ── 인박스(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §3) ───────────────────────────────────────
+// 레일 줄 높이·수 칸은 홈 판단 대기와 같은 값(PENDING_ROW_H·PENDING_COUNT_W — 같은 흐름 목록을 두 화면이 같은 모양으로).
+// 2단 분기는 TWO_COL_MIN_W(960 — 아래면 레일이 위 가로 칩 줄). CSS(globals.css .inbox-*)가 같은 숫자를 적고
+// tests/inbox/rail-render.test.tsx가 대조한다.
+/**
+ * 레일 폭 — 흐름 줄 하나(막대 BAR_W + 여백 GAP.inner×2 + 최장 이름 "수집 복구·메타 확인" 13px×10자 ≈ 130 + 간격 GAP.inner +
+ * 수 칸 PENDING_COUNT_W ≈ 197)와 최장 묶음 제목("서재에 못 들어온 논문" 11px)이 한 줄에 드는 폭. 8pt 그리드로 올림.
+ */
+export const INBOX_RAIL_W = 224;
+/** 페이지 좌우·위 여백 — 8pt 두 칸(좁은 화면 16px 거터). 판단 화면들이 따로 적던 "1rem"의 자리. */
+export const PAGE_PAD = 16;

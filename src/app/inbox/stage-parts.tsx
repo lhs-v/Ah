@@ -1,0 +1,58 @@
+/**
+ * 인박스 공용 조각(스펙 §3) — 무대(클라)·레일(서버)·임시 안내(서버 page)가 같이 쓰는 표시 부품과 흐름 주소.
+ * 순수 — 상태 없음, 서버 모듈 import 없음(클라 번들에 들어간다). 치수는 home-scale.ts, 색은 globals.css 변수만.
+ */
+import type { CSSProperties, ReactNode } from "react";
+import { STREAM_META, inboxHref, type StreamKey } from "@/inbox/streams";
+import { withFrom } from "@/app/nav-back";
+import { BUTTON_H, BUTTON_PAD_X, FS, FS_BADGE, GAP, RADIUS, TAG_RADIUS } from "@/app/home/home-scale";
+
+/** 흐름 주소 — 받은 from이 있으면 이어 붙인다(레일 줄·h/l — 흐름을 옮겨도 Esc의 복귀처를 잃지 않는다). */
+export function streamHref(k: StreamKey, from: string | null): string {
+  return from ? withFrom(inboxHref(k), from) : inboxHref(k);
+}
+
+/** 카드 상자 — 질문 → 근거 → 행동 → "판단하면" 줄이 세로로 선다. */
+export const cardFrame: CSSProperties = {
+  border: "1px solid var(--border)", borderRadius: RADIUS, padding: GAP.block,
+  display: "flex", flexDirection: "column", gap: GAP.inner, minWidth: 0,
+};
+
+/** 카드 질문 — 화면에서 가장 큰 글자(스펙 §3). */
+export const questionStyle: CSSProperties = { margin: 0, fontSize: FS[2], fontWeight: 600, lineHeight: 1.3 };
+
+export const mutedLine: CSSProperties = { margin: 0, fontSize: FS[0], color: "var(--muted)", lineHeight: 1.5 };
+
+/** 행동 버튼 — 강조(1번)는 금색 테두리·굵게. */
+export function actionButton(emphasized: boolean): CSSProperties {
+  return {
+    height: BUTTON_H, padding: `0 ${BUTTON_PAD_X}px`, borderRadius: RADIUS, fontSize: FS[0], fontFamily: "inherit",
+    border: `1px solid ${emphasized ? "var(--accent-gold)" : "var(--border)"}`, background: "var(--surface)",
+    color: emphasized ? "var(--accent-gold)" : "var(--text)", fontWeight: emphasized ? 600 : 400, cursor: "pointer",
+    display: "inline-flex", alignItems: "center", gap: GAP.inner,
+  };
+}
+
+/** 키 표시(숫자 키·j 등). */
+export function Kbd({ children }: { children: ReactNode }) {
+  return (
+    <kbd
+      style={{
+        fontSize: FS_BADGE, fontFamily: "inherit", border: "1px solid var(--border)", borderRadius: TAG_RADIUS,
+        padding: `0 ${GAP.inner}px`, color: "var(--muted)",
+      }}
+    >
+      {children}
+    </kbd>
+  );
+}
+
+/** 0건 흐름 — "진행할 목록 없음" + 이 흐름이 무엇인지 한 줄(스펙 H3·§3). */
+export function StageEmpty({ stream }: { stream: StreamKey }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner, padding: `${GAP.block}px 0` }}>
+      <span style={{ fontSize: FS[1], color: "var(--muted)" }}>진행할 목록 없음</span>
+      <span style={mutedLine}>{STREAM_META[stream].emptyNote}</span>
+    </div>
+  );
+}

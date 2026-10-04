@@ -5,7 +5,7 @@
 // **입력 포커스 중에는 전부 무시한다** — 팔레트의 ⌘K는 전역 관례라 가로채지만, 여기 j·k는
 // "왜 보는가" 한 줄·거절 사유·표시명 입력에 그대로 타이핑돼야 한다.
 //
-// 덱 공용(감사 B5 A110): 한 건씩 넘기는 덱 세 곳(/inbox 한 편 모드 · /reconcile · /venues/confirm)이 같은 키를 쓴다 —
+// 덱 공용(감사 B5 A110): 한 건씩 넘기는 덱(/inbox 수집 복구 한 편 모드 · /venues/confirm)이 같은 키를 쓴다 —
 // useDeckKeys가 그 공용 훅이다(j/k = 이전·다음 카드, Enter = 카드의 기본 판단 버튼 클릭, Esc = 나가기).
 // 판정(journeyKeyAction)과 배선(useJourneyKeys)은 그대로이고, 덱마다 달랐던 "활성일 때만·기본 버튼 ref 클릭"만 한 벌로 모았다.
 // 리더(/papers/[id])의 j/k는 스크롤이라 이 훅을 쓰지 않는다(리더는 읽기 화면이지 덱이 아니다 — 의도된 차이).
@@ -21,12 +21,26 @@ const TYPING_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT"]);
 // 다른 버튼에 포커스를 두고 Enter를 치면 preventDefault 뒤 [맞음]이 눌렸다). j/k/Esc는 그대로 통한다.
 const ENTER_NATIVE_TAGS = new Set(["BUTTON", "A"]);
 
+/**
+ * 입력 포커스 규칙(덱 공용) — 이 키를 포커스 대상에게 맡겨야 하면 true(덱이 가로채지 않는다).
+ * 입력·textarea·select·contenteditable은 모든 키를, 버튼·링크는 Enter만 가져간다. 인박스 무대 키
+ * (src/app/inbox/inbox-stage-logic.ts stageKeyAction)도 같은 규칙을 쓴다.
+ */
+export function keyBelongsToTarget(key: string, target: KeyTargetLike): boolean {
+  if (!target) return false;
+  if (target.isContentEditable === true) return true;
+  const tag = target.tagName?.toUpperCase();
+  if (tag && TYPING_TAGS.has(tag)) return true;
+  return key === "Enter" && tag != null && ENTER_NATIVE_TAGS.has(tag);
+}
+
+/** 수정키 규칙(덱 공용) — ⌘·Ctrl·Alt가 눌렸으면 전역 단축키(⌘K 등)의 몫이라 덱은 손대지 않는다. */
+export function hasCommandModifier(e: { metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean }): boolean {
+  return e.metaKey === true || e.ctrlKey === true || e.altKey === true;
+}
+
 export function journeyKeyAction(key: string, target: KeyTargetLike): JourneyKeyAction | null {
-  if (target) {
-    if (target.isContentEditable === true) return null;
-    if (target.tagName && TYPING_TAGS.has(target.tagName.toUpperCase())) return null;
-    if (key === "Enter" && target.tagName && ENTER_NATIVE_TAGS.has(target.tagName.toUpperCase())) return null;
-  }
+  if (keyBelongsToTarget(key, target)) return null;
   if (key === "j") return "next";
   if (key === "k") return "prev";
   if (key === "Enter") return "confirm";
@@ -73,7 +87,7 @@ export function useJourneyKeys(handlers: {
 }): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return; // ⌘K 등 전역 단축키와 겹치지 않는다
+      if (hasCommandModifier(e)) return; // ⌘K 등 전역 단축키와 겹치지 않는다
       const action = journeyKeyAction(e.key, e.target as KeyTargetLike);
       if (!action) return;
       const fn = action === "next" ? handlers.onNext

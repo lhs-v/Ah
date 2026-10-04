@@ -183,6 +183,70 @@ body {
   background: var(--surface);
 }
 
+/* 인박스 레일 + 카드 무대(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §3). 값의 정본은 home-scale.ts —
+   24 = GAP.block · 32 = GAP.column · 8 = GAP.inner · 224 = INBOX_RAIL_W · 3 = BAR_W · 6 = RADIUS · 960 = TWO_COL_MIN_W.
+   tests/inbox/rail-render.test.tsx가 숫자를 대조한다. 좁은 화면(기본): 레일이 위 가로 칩 줄, 묶음 제목은 접는다. */
+.inbox-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+}
+.inbox-rail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.inbox-rail-total {
+  flex-basis: 100%;
+}
+.inbox-rail-group {
+  display: contents;
+}
+.inbox-rail-label {
+  display: none;
+}
+.inbox-rail-row {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.inbox-rail-row[aria-current="page"] {
+  border-color: var(--accent-gold);
+  background: var(--surface);
+}
+.inbox-rail-row:hover {
+  background: var(--surface);
+}
+@media (min-width: 960px) {
+  .inbox-cols {
+    grid-template-columns: 224px minmax(0, 1fr);
+    gap: 32px;
+    align-items: start;
+  }
+  .inbox-rail {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 24px;
+  }
+  .inbox-rail-group {
+    display: flex;
+    flex-direction: column;
+  }
+  .inbox-rail-label {
+    display: block;
+    margin-bottom: 8px;
+  }
+  .inbox-rail-row {
+    border: 0;
+    border-left: 3px solid transparent;
+    border-radius: 0;
+  }
+  .inbox-rail-row[aria-current="page"] {
+    border-left-color: var(--accent-gold);
+  }
+}
+
 /* 정리 노트 뷰(H-1b) — md 구조화 렌더: 표·코드·인용의 읽기 스타일(줄글+도표 혼합). */
 .note-view table {
   border-collapse: collapse;
