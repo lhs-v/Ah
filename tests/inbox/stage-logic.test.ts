@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   ACTION_MAX, EMPTY_STAGE, RECENT_MAX, START_CURSOR, addId, cursorAfterHide, cursorAfterSkip, cursorStep, decideFail, decideStart,
-  keyAllowed, lastUndoable, neighborStream, pushRecent, registerLocalIn, removeId, resolveCursor, runLocal, skipCurrent, skipToBack,
+  lastUndoable, neighborStream, pushRecent, registerLocalIn, removeId, resolveCursor, runLocal, skipCurrent, skipToBack,
   stageActions, stageKeyAction, stagePosition, stepPrev, undoDone, undoFail, visibleOrder, type LocalRegistry, type StageState,
 } from "@/app/inbox/inbox-stage-logic";
 import { exitTarget } from "@/app/inbox/stage-parts";
@@ -253,13 +253,5 @@ describe("stageKeyAction", () => {
   });
   it("문서 자체 포커스(target 없음)는 정상", () => {
     expect(key("j", null)).toEqual({ kind: "next" });
-  });
-});
-
-describe("모드별 키", () => {
-  it("cards는 전부, handoff는 흐름·나가기만", () => {
-    const all = ["j", "k", "h", "1", "u", "Escape"].map((k) => key(k)!);
-    expect(all.every((a) => keyAllowed(a, "cards"))).toBe(true);
-    expect(all.filter((a) => keyAllowed(a, "handoff")).map((a) => a.kind)).toEqual(["stream", "exit"]);
   });
 });

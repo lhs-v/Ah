@@ -51,17 +51,17 @@ export default async function InboxPage(props: {
     ].filter((s): s is string => s != null);
     stage = (
       <InboxStage
-        stream="repair" from={from} mode="cards" items={deck.items}
+        stream="repair" from={from} items={deck.items}
         above={deck.absorbedNotices.length > 0 ? <AbsorbedNotices notices={deck.absorbedNotices} /> : undefined}
         below={status.length > 0 ? <>{status.map((s) => <p key={s} style={mutedLine}>{s}</p>)}</> : undefined}
       />
     );
   } else if (stream === "citation") {
-    stage = <InboxStage stream="citation" from={from} mode="cards" items={await loadCitationDeck(db)} />;
+    stage = <InboxStage stream="citation" from={from} items={await loadCitationDeck(db)} />;
   } else if (stream === "author") {
-    stage = <InboxStage stream="author" from={from} mode="cards" items={await loadAuthorDeck(db)} />;
+    stage = <InboxStage stream="author" from={from} items={await loadAuthorDeck(db)} />;
   } else if (stream === "concept") {
-    stage = <InboxStage stream="concept" from={from} mode="cards" items={await loadConceptDeck(db)} />;
+    stage = <InboxStage stream="concept" from={from} items={await loadConceptDeck(db)} />;
   } else if (stream === "venue") {
     // 출처 확정 — 기본은 대기 목록(미연결), ?scope=arxiv는 대기 수에 넣지 않는 선택 목록(스펙 H6).
     const scope = parseVenueScope(one(searchParams.scope));
@@ -69,7 +69,7 @@ export default async function InboxPage(props: {
     const keep = (href: string) => (from ? withFrom(href, from) : href);
     stage = scope === "arxiv" ? (
       <InboxStage
-        stream="venue" from={from} mode="cards" items={deck.items}
+        stream="venue" from={from} items={deck.items}
         above={
           <p style={mutedLine}>
             게재처 없는 arXiv 논문 {deck.arxivCount}편 — 대기가 아니라 원하면 지정하는 선택 목록입니다.{" "}
@@ -79,7 +79,7 @@ export default async function InboxPage(props: {
       />
     ) : (
       <InboxStage
-        stream="venue" from={from} mode="cards" items={deck.items}
+        stream="venue" from={from} items={deck.items}
         below={deck.arxivCount > 0 ? (
           <p style={mutedLine}>
             <Link href={keep(VENUE_ARXIV_HREF)} style={{ color: "var(--link)" }}>
@@ -92,7 +92,7 @@ export default async function InboxPage(props: {
   } else {
     // 소속 표기(남은 한 흐름 — 여섯 흐름이 모두 카드다: 무대 등록표 inbox-stage.tsx CARDS와 같은 흐름).
     const alias: "alias" = stream;
-    stage = <InboxStage stream={alias} from={from} mode="cards" items={await loadAliasDeck(db)} />;
+    stage = <InboxStage stream={alias} from={from} items={await loadAliasDeck(db)} />;
   }
 
   return (

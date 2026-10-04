@@ -3,11 +3,8 @@
 /**
  * 인박스 카드 무대(스펙 §3) — 카드 한 장 + 키 + 낙관 갱신 + 최근 결정. 계약은 stage-contract.ts, 순수 로직은 inbox-stage-logic.ts.
  *
- * 모드(inbox-stage-logic StageMode):
- *   cards       흐름 카드(CARDS 등록표) — 이 파일이 카드 틀을 그린다
- *   handoff     아직 카드가 없는 흐름 — 서버가 그린 임시 안내(children)를 감싸고 h/l·Esc만 받는다. 태스크 5에서 여섯 흐름이 모두
- *               카드가 돼 page는 더 쓰지 않는다(무대 로직 StageMode·keyAllowed와 함께 걷어 낼 차례 — 그 파일은 이번에 손대지 않았다).
- *   (구 passthrough — 기존 여정 큐 화면을 감싸던 모드 — 는 태스크 4가 수집 복구를 카드(repair-card.tsx)로 옮기며 지웠다.)
+ * 여섯 흐름이 모두 카드(CARDS 등록표)다 — 이 파일이 카드 틀을 그린다. (구 모드 둘 — 여정 큐 화면을 감싸던 passthrough·
+ * 카드가 없던 흐름의 임시 안내 handoff — 는 태스크 4·6에서 지웠다.)
  *
  * 상태(StageState — 흐름별 맵, 흐름을 오가도 이번 방문 동안 남는다): 숨김(결정 중·결정됨) · 건너뜀(맨 뒤로) · 커서(카드 id 고정) ·
  * 오류 한 줄(그 흐름에서만 보인다). 최근 결정은 흐름 공용. 전이는 전부 inbox-stage-logic의 순수 함수(decideStart·decideFail·
@@ -20,9 +17,9 @@ import { STREAM_META, type StreamKey } from "@/inbox/streams";
 import { FS, FS_BADGE, GAP, CHIP_MIN_H } from "@/app/home/home-scale";
 import type { RegisterLocal, StageResult, StreamCard, UndoResult } from "./stage-contract";
 import {
-  EMPTY_STAGE, START_CURSOR, decideFail, decideStart, keyAllowed, lastUndoable, neighborStream, pushRecent, registerLocalIn,
+  EMPTY_STAGE, START_CURSOR, decideFail, decideStart, lastUndoable, neighborStream, pushRecent, registerLocalIn,
   resolveCursor, runLocal, skipCurrent, stageActions, stageKeyAction, stagePosition, stepPrev, undoDone, undoFail, visibleOrder,
-  type LocalRegistry, type ShownAction, type StageKeyAction, type StageMode, type StageState,
+  type LocalRegistry, type ShownAction, type StageKeyAction, type StageState,
 } from "./inbox-stage-logic";
 import type { KeyTargetLike } from "@/app/journey/journey-keys";
 import { Kbd, StageEmpty, actionButton, cardFrame, exitTarget, mutedLine, questionStyle, streamHref } from "./stage-parts";
@@ -50,21 +47,19 @@ type Recent = {
   undo?: () => Promise<UndoResult>;
 };
 
-export default function InboxStage({ stream, from, mode, items, children, above, below }: {
+export default function InboxStage({ stream, from, items, above, below }: {
   stream: StreamKey;
   /** 받은 유효한 ?from(없으면 null) — Esc 목적지·흐름 이동 링크에 잇는다. */
   from: string | null;
-  mode: StageMode;
-  /** cards 모드의 카드 데이터(서버 로더 순서 그대로). */
-  items?: unknown[];
-  children?: ReactNode;
-  /** cards 모드에서 카드 위·아래에 서는 흐름 줄(서버가 그린다 — 출처 확정의 선택 목록 링크, 수집 복구의 흡수 알림·노트 대기 상태 등).
+  /** 카드 데이터(서버 로더 순서 그대로). */
+  items: unknown[];
+  /** 카드 위·아래에 서는 흐름 줄(서버가 그린다 — 출처 확정의 선택 목록 링크, 수집 복구의 흡수 알림·노트 대기 상태 등).
    *  카드 상태와 무관한 흐름 단위 정보라 빈 상태에도 선다. */
   above?: ReactNode;
   below?: ReactNode;
 }) {
   const router = useRouter();
-  const card = mode === "cards" ? CARDS[stream] : undefined;
+  const card = CARDS[stream];
   const [st, setSt] = useState<StageState>(EMPTY_STAGE);
   const [recent, setRecent] = useState<Recent[]>([]);
   const [undoing, setUndoing] = useState<number[]>([]);
@@ -72,12 +67,11 @@ export default function InboxStage({ stream, from, mode, items, children, above,
   // local 행동 등록표(계약 registerLocal) — 카드 id별. 렌더와 무관한 배선이라 ref.
   const locals = useRef<LocalRegistry>(new Map());
 
-  const list = card ? (items ?? []) : [];
-  const byId = new Map(list.map((it) => [card!.idOf(it), it] as const));
+  const byId = new Map(items.map((it) => [card.idOf(it), it] as const));
   const order = visibleOrder([...byId.keys()], st.skipped[stream] ?? [], st.hidden[stream] ?? []);
   const cur = resolveCursor(order, st.cursors[stream] ?? START_CURSOR);
   const item = cur ? byId.get(cur.id) : undefined;
-  const actions: ShownAction[] = card && item !== undefined ? stageActions(card.actions(item)) : [];
+  const actions: ShownAction[] = item !== undefined ? stageActions(card.actions(item)) : [];
   const error = st.errors[stream] ?? null;
   const curId = cur?.id ?? null;
   // 지금 카드의 Evidence가 받는 등록 함수 — 카드 id가 바뀔 때만 새로 만든다(Evidence의 등록 effect가 카드마다 한 번 돈다).
@@ -146,37 +140,28 @@ export default function InboxStage({ stream, from, mode, items, children, above,
   };
 
   // 키 — 리스너는 한 번만 붙고 최신 값은 ref로 읽는다(M-7 — 렌더마다 떼였다 붙지 않게).
-  const latest = useRef({ run, mode });
-  useEffect(() => { latest.current = { run, mode }; });
+  const latest = useRef({ run });
+  useEffect(() => { latest.current = { run }; });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const a = stageKeyAction({
         key: e.key, code: e.code, repeat: e.repeat, target: e.target as KeyTargetLike,
         metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey,
       });
-      if (!a || !keyAllowed(a, latest.current.mode)) return;
+      if (!a) return;
       if (latest.current.run(a)) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  if (mode !== "cards") {
-    return (
-      <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner, minWidth: 0 }}>
-        <KeyHint mode={mode} />
-        {children}
-      </div>
-    );
-  }
-
   const meta = STREAM_META[stream];
-  const question = item !== undefined && card?.question ? card.question(item) : meta.question;
-  const tag = item !== undefined && card?.tag ? card.tag(item) : null;
-  const Evidence = card?.Evidence;
+  const question = item !== undefined && card.question ? card.question(item) : meta.question;
+  const tag = item !== undefined && card.tag ? card.tag(item) : null;
+  const Evidence = card.Evidence;
   const isOptional = (id: string) => {
     const it = byId.get(id);
-    return it !== undefined && card?.optional != null && card.optional(it);
+    return it !== undefined && card.optional != null && card.optional(it);
   };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: GAP.block, minWidth: 0 }}>
@@ -192,7 +177,7 @@ export default function InboxStage({ stream, from, mode, items, children, above,
         </div>
         {tag && <span style={{ fontSize: FS_BADGE, color: "var(--muted)" }}>{tag}</span>}
         {error && <p role="alert" style={{ margin: 0, fontSize: FS[0], color: "var(--err)" }}>{error}</p>}
-        {item === undefined || !Evidence ? (
+        {item === undefined ? (
           <StageEmpty stream={stream} />
         ) : (
           <>
@@ -219,7 +204,7 @@ export default function InboxStage({ stream, from, mode, items, children, above,
         )}
       </section>
       {below}
-      <KeyHint mode="cards" />
+      <KeyHint />
       <section aria-label="최근 결정" style={{ display: "flex", flexDirection: "column", gap: GAP.inner }}>
         <span style={{ fontSize: FS_BADGE, letterSpacing: 0.8, color: "var(--muted)" }}>최근 결정 — 이번 방문</span>
         {recent.length === 0 ? (
@@ -259,21 +244,12 @@ export default function InboxStage({ stream, from, mode, items, children, above,
   );
 }
 
-/** 키 안내 한 줄 — 모드가 받는 키만 적는다. */
-function KeyHint({ mode }: { mode: StageMode }) {
+/** 키 안내 한 줄. */
+function KeyHint() {
   return (
     <p style={{ ...mutedLine, fontSize: FS_BADGE }}>
-      키:{" "}
-      {mode === "cards" ? (
-        <>
-          <Kbd>j</Kbd> 건너뛰기 · <Kbd>k</Kbd> 이전 · <Kbd>h</Kbd>/<Kbd>l</Kbd> 흐름 · <Kbd>1</Kbd>~<Kbd>4</Kbd> 행동 ·{" "}
-          <Kbd>Enter</Kbd> 1번 · <Kbd>u</Kbd> 되돌리기 · <Kbd>Esc</Kbd> 나가기
-        </>
-      ) : (
-        <>
-          <Kbd>h</Kbd>/<Kbd>l</Kbd> 흐름 · <Kbd>Esc</Kbd> 나가기
-        </>
-      )}
+      키: <Kbd>j</Kbd> 건너뛰기 · <Kbd>k</Kbd> 이전 · <Kbd>h</Kbd>/<Kbd>l</Kbd> 흐름 · <Kbd>1</Kbd>~<Kbd>4</Kbd> 행동 ·{" "}
+      <Kbd>Enter</Kbd> 1번 · <Kbd>u</Kbd> 되돌리기 · <Kbd>Esc</Kbd> 나가기
     </p>
   );
 }

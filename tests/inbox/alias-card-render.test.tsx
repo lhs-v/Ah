@@ -25,7 +25,7 @@ const labX: AliasItem = {
 const lone: AliasItem = { ...labX, raw: "Lone", layer: "current_affiliation", papers: [], paperCount: 0 };
 
 describe("InboxStage — 소속 표기 카드", () => {
-  const html = render(<InboxStage stream="alias" from={null} mode="cards" items={[labX, lone]} />);
+  const html = render(<InboxStage stream="alias" from={null} items={[labX, lone]} />);
 
   it("질문 · i / N · 판단하면 줄", () => {
     expect(html).toContain(STREAM_META.alias.question);
@@ -60,12 +60,12 @@ describe("InboxStage — 소속 표기 카드", () => {
 
 describe("소속 표기 카드 — 갈래", () => {
   it("붙은 서재 논문이 없으면 그렇게 적는다", () => {
-    const html = render(<InboxStage stream="alias" from={null} mode="cards" items={[lone]} />);
+    const html = render(<InboxStage stream="alias" from={null} items={[lone]} />);
     expect(html).toContain("현재 소속 · 자동 처리 3회 실패");
     expect(html).toContain("붙은 서재 논문 없음");
   });
   it("빈 흐름은 진행할 목록 없음 + emptyNote", () => {
-    const html = render(<InboxStage stream="alias" from={null} mode="cards" items={[]} />);
+    const html = render(<InboxStage stream="alias" from={null} items={[]} />);
     expect(html).toContain("진행할 목록 없음");
     expect(html).toContain(STREAM_META.alias.emptyNote);
   });

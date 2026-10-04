@@ -32,10 +32,10 @@ const discard: ConceptItem = {
   ...merge, revisionId: "r-discard", methodName: "Paper Name", action: "discard", guard: null, reason: "논문 이름이다",
   after: { kind: "discard" }, paperCount: 4, movedCount: null,
 };
-const one = (it: ConceptItem) => render(<InboxStage stream="concept" from={null} mode="cards" items={[it]} />);
+const one = (it: ConceptItem) => render(<InboxStage stream="concept" from={null} items={[it]} />);
 
 describe("InboxStage — 개념 제안 카드(병합)", () => {
-  const html = render(<InboxStage stream="concept" from={null} mode="cards" items={[merge, rename]} />);
+  const html = render(<InboxStage stream="concept" from={null} items={[merge, rename]} />);
 
   it("질문 · i / N · 판단하면 줄", () => {
     expect(html).toContain(STREAM_META.concept.question);
@@ -84,7 +84,7 @@ describe("개념 제안 카드 — 동작별", () => {
     expect(html).toMatch(/<kbd[^>]*>1<\/kbd>적용<\/button><span[^>]*>되돌릴 수 없음<\/span>/);
   });
   it("빈 흐름은 진행할 목록 없음 + emptyNote", () => {
-    const html = render(<InboxStage stream="concept" from={null} mode="cards" items={[]} />);
+    const html = render(<InboxStage stream="concept" from={null} items={[]} />);
     expect(html).toContain("진행할 목록 없음");
     expect(html).toContain(STREAM_META.concept.emptyNote);
   });

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { ACTION, TERM, t, tFull, tKo } from "@/app/terms";
-import { QUEUE_DECKS } from "@/ops/queue-cycle";
 
 describe("TERM", () => {
   it("모든 키의 en/ko가 비어 있지 않다", () => {
@@ -41,10 +40,6 @@ describe("문구 통일표(감사 B5 항목 4 — A98·A99·A100·A102·A104)", 
 
   it("논문 열기 동작 문구는 한 라벨", () => {
     expect(ACTION.openPaper).toBe("논문 열기 →");
-  });
-
-  it("덱 순환 라벨은 terms에서 온다(구 하드코딩 '출처 확정'이 terms '게재처 확정'과 갈렸다)", () => {
-    expect(QUEUE_DECKS.map((d) => d.label)).toEqual([tKo("citationReview"), `${tKo("inbox")} 여정`, tKo("venueConfirm")]);
   });
 
   it("화면 코드에 옛 문구·CLI 명령이 남지 않는다(주석 제외)", () => {

@@ -30,7 +30,7 @@ const linked: VenueItem = {
 const other: VenueItem = { ...linked, paperId: "p2", title: "Other", suggestions: [] };
 
 describe("InboxStage — 출처 확정 카드", () => {
-  const html = render(<InboxStage stream="venue" from={null} mode="cards" items={[linked, other]} below={<p>아래 줄</p>} />);
+  const html = render(<InboxStage stream="venue" from={null} items={[linked, other]} below={<p>아래 줄</p>} />);
 
   it("질문 · i / N · 판단하면 줄 · 아래 줄(흐름 단위)", () => {
     expect(html).toContain(STREAM_META.venue.question);
@@ -65,20 +65,20 @@ describe("InboxStage — 출처 확정 카드", () => {
 
 describe("출처 확정 카드 — 갈래", () => {
   it("제안이 없으면 1번이 목록·새 출처(강조)", () => {
-    const html = render(<InboxStage stream="venue" from={null} mode="cards" items={[other]} />);
+    const html = render(<InboxStage stream="venue" from={null} items={[other]} />);
     expect(html).toMatch(/<kbd[^>]*>1<\/kbd>목록·새 출처<\/button>/);
     expect(html).not.toContain("제안 — 원문과");
   });
   it("선택 목록(arXiv) 카드: 꼬리표 · 원문이 게재처가 아니라는 안내 · 제안 없음", () => {
     const arxiv: VenueItem = { ...other, paperId: "p3", venueText: "arXiv.org", scope: "arxiv" };
-    const html = render(<InboxStage stream="venue" from={null} mode="cards" items={[arxiv]} />);
+    const html = render(<InboxStage stream="venue" from={null} items={[arxiv]} />);
     expect(html).toContain("게재처가 없는 논문 — 선택(대기 수에 넣지 않음)");
     expect(html).toContain("게재처 정보 없음(원문 &quot;arXiv.org&quot; — 게재처 표기가 아니다)");
     expect(html).toContain("자동 제안은 없습니다");
     expect(html).toContain("선택 1 / 1"); // 대기 수 밖 — 선택 구간으로 센다
   });
   it("빈 흐름은 진행할 목록 없음 + emptyNote, 위·아래 줄은 그대로 선다", () => {
-    const html = render(<InboxStage stream="venue" from={null} mode="cards" items={[]} above={<p>위 줄</p>} />);
+    const html = render(<InboxStage stream="venue" from={null} items={[]} above={<p>위 줄</p>} />);
     expect(html).toContain("진행할 목록 없음");
     expect(html).toContain(STREAM_META.venue.emptyNote);
     expect(html).toContain("<p>위 줄</p>");

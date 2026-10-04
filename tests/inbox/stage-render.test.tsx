@@ -2,7 +2,6 @@
  * 인박스 무대 + 인용 흐름 카드 정적 렌더(스펙 §3 · §2 citation 행).
  *   ① 질문 · "i / N" · 근거(발췌 ↔ 서재 서지 · 매칭 칩) · 행동(숫자 키, 강조는 1번만) · "판단하면" 줄 · 최근 결정 줄
  *   ② 중요도 카드는 질문·행동이 다르고 "선택" 꼬리표 ③ 빈 흐름은 "진행할 목록 없음" + emptyNote
- *   ④ handoff는 children을 감싸고 받는 키만 안내한다
  * 키·낙관 갱신은 순수 로직(tests/inbox/stage-logic.test.ts)이 핀한다 — 여기서는 DOM 이벤트를 돌리지 않는다.
  */
 import { describe, it, expect } from "vitest";
@@ -31,7 +30,7 @@ const importance: CitationItem = {
 };
 
 describe("InboxStage — 인용 흐름 카드", () => {
-  const html = render(<InboxStage stream="citation" from={null} mode="cards" items={[identity, importance]} />);
+  const html = render(<InboxStage stream="citation" from={null} items={[identity, importance]} />);
 
   it("질문 · i / N · 판단하면 줄", () => {
     expect(html).toContain(STREAM_META.citation.question);
@@ -68,7 +67,7 @@ describe("InboxStage — 인용 흐름 카드", () => {
 });
 
 describe("InboxStage — 중요도 카드(선택)", () => {
-  const html = render(<InboxStage stream="citation" from={null} mode="cards" items={[importance]} />);
+  const html = render(<InboxStage stream="citation" from={null} items={[importance]} />);
   it("질문·꼬리표·행동이 다르다", () => {
     expect(html).toContain("이 인용은 하중인가 명목인가?");
     expect(html).toContain("선택(대기 수에 넣지 않음)");
@@ -80,17 +79,11 @@ describe("InboxStage — 중요도 카드(선택)", () => {
   });
 });
 
-describe("InboxStage — 빈 상태·감싸기", () => {
+describe("InboxStage — 빈 상태", () => {
   it("빈 흐름은 진행할 목록 없음 + emptyNote", () => {
-    const html = render(<InboxStage stream="citation" from={null} mode="cards" items={[]} />);
+    const html = render(<InboxStage stream="citation" from={null} items={[]} />);
     expect(html).toContain("진행할 목록 없음");
     expect(html).toContain(STREAM_META.citation.emptyNote);
     expect(html).not.toContain(" / ");
-  });
-  it("handoff는 흐름·나가기 키만 안내하고 children을 그대로 싣는다", () => {
-    const h = render(<InboxStage stream="concept" from={null} mode="handoff"><p>안내</p></InboxStage>);
-    expect(h).toContain("<p>안내</p>");
-    expect(h).toContain("Esc");
-    expect(h).not.toContain("되돌리기");
   });
 });

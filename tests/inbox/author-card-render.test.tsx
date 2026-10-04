@@ -28,7 +28,7 @@ const item: AuthorItem = {
 const other: AuthorItem = { ...item, authorId: "00000000-0000-4000-8000-000000000002", slug: "x", name: "X" };
 
 describe("InboxStage — 저자 신원 카드", () => {
-  const html = render(<InboxStage stream="author" from={null} mode="cards" items={[item, other]} />);
+  const html = render(<InboxStage stream="author" from={null} items={[item, other]} />);
 
   it("질문 · i / N · 판단하면 줄", () => {
     expect(html).toContain(STREAM_META.author.question);
@@ -63,7 +63,7 @@ describe("InboxStage — 저자 신원 카드", () => {
 describe("저자 카드 — 갈래", () => {
   it("S2 id가 없으면 맞다가 없고(행동 둘 — 1 S2 id 지정 · 2 재검증), S2 링크·사유 줄을 그리지 않는다", () => {
     const html = render(
-      <InboxStage stream="author" from={null} mode="cards" items={[{ ...item, s2AuthorId: null, s2Url: null, reason: null, overlap: null }]} />,
+      <InboxStage stream="author" from={null} items={[{ ...item, s2AuthorId: null, s2Url: null, reason: null, overlap: null }]} />,
     );
     expect(html).not.toContain("맞다</button>");
     expect(html).toMatch(/<kbd[^>]*>1<\/kbd>S2 id 지정<\/button><span[^>]*>되돌릴 수 없음/);
@@ -79,7 +79,7 @@ describe("저자 카드 — 갈래", () => {
     expect(overlapText({ k: 0, n: 0, undecidable: true })).toContain("판정 불가(서재 0편)");
   });
   it("빈 흐름은 진행할 목록 없음 + emptyNote", () => {
-    const html = render(<InboxStage stream="author" from={null} mode="cards" items={[]} />);
+    const html = render(<InboxStage stream="author" from={null} items={[]} />);
     expect(html).toContain("진행할 목록 없음");
     expect(html).toContain(STREAM_META.author.emptyNote);
   });

@@ -239,15 +239,3 @@ function keyToAction(key: string): StageKeyAction | null {
     default: return null;
   }
 }
-
-/**
- * 무대 모드별로 받는 키.
- *   cards       카드 무대 — 전부
- *   handoff     아직 카드가 없는 흐름의 임시 안내(기존 처리 화면 링크) — 흐름 이동·나가기만
- * (구 passthrough — 여정 큐 화면을 감싸던 모드 — 는 수집 복구가 카드가 되며 지웠다, 태스크 4.)
- */
-export type StageMode = "cards" | "handoff";
-export function keyAllowed(a: StageKeyAction, mode: StageMode): boolean {
-  if (mode === "cards") return true;
-  return a.kind === "stream" || a.kind === "exit";
-}
