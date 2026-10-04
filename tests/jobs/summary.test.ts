@@ -155,6 +155,12 @@ describe("summarizeRun — 잡별 라벨 표", () => {
 
   it("authors: 프로필 갱신 수 — 새 행 {updated, failed}(Task 5), 과거 행은 숫자 원반환 {value}", () => {
     expect(summarizeRun("authors", { updated: 12, failed: 1 }, 12)).toBe("프로필 12 · 실패 1");
+    // 재시도(10-04) — S2 요청 층이 물러났다 다시 두드린 수. 0이면 줄에 안 나온다.
+    expect(summarizeRun("authors", { updated: 12, failed: 0, retries: 0 }, 12)).toBe("프로필 12");
+    expect(summarizeRun("authors", { updated: 12, failed: 1, retries: 3 }, 12)).toBe("프로필 12 · 실패 1 · 재시도 3");
+    expect(summarizeRun("s2", { filled: 0, done: 3, skipped: 0, missing: 0, failed: 1, remaining: 2, retries: 4 }, 3))
+      .toBe("수확 3 · 실패 1 · 남음 2 · 재시도 4");
+    expect(summarizeRun("s2", { filled: 0, done: 3, skipped: 0, missing: 0, failed: 0, remaining: 0, retries: 0 }, 3)).toBe("수확 3");
     expect(summarizeRun("authors", { value: 12 } satisfies ValueRunSummary, 0)).toBe("프로필 12");
   });
 

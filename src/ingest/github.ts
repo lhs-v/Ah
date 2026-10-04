@@ -12,6 +12,8 @@ import type { Db } from "@/db/client";
 import { dueForPoint } from "./history-gap";
 
 const GH_UA = "PaperWiki/0.1 (personal research library)";
+/** 요청 한 건의 시간 상한(ms). */
+const GH_TIMEOUT_MS = 30_000;
 /** 남은 레이트가 이 값 미만이면 중단 — 같은 IP의 다른 용무(사용자 브라우징 등) 예산을 남긴다. */
 export const RATE_STOP_THRESHOLD = 5;
 /** 회전 최소 창(ms) — 이보다 짧은 재실행은 0-창 발산 방지를 위해 현재값만 갱신.
@@ -36,7 +38,8 @@ export async function ghFetchRepo(repoKey: string): Promise<GhRepoInfo | GhRepoG
   if (token) headers.Authorization = `Bearer ${token}`;
   let res: Response;
   try {
-    res = await fetch(`https://api.github.com/repos/${repoKey}`, { headers });
+    // 30초 상한 — 응답 없는 연결이 회차(= 데몬 전체)를 붙잡지 않게. 시간 초과도 fetch가 던져 아래 null(일시 실패 — 건너뜀)로 간다.
+    res = await fetch(`https://api.github.com/repos/${repoKey}`, { headers, signal: AbortSignal.timeout(GH_TIMEOUT_MS) });
   } catch {
     return null;
   }

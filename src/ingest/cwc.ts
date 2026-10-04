@@ -222,6 +222,9 @@ const CWC_UA = "PaperWiki/0.1 (personal research library)";
 // 문서화된 리밋 없음 — 예의상 ~3rps + 429/5xx 백오프(S2 곡선 재사용).
 const cwcGate = makeRateGate(350); // 350ms ≈ 2.8rps 상한
 const CWC_MAX_RETRIES = 5;
+/** 요청 한 건의 시간 상한 — 응답 없는 연결이 회차(= 데몬 전체)를 붙잡지 않게. 넘기면 fetch가 던진다(재시도 없이 호출부의
+ *  실패 경로로 — 수확은 그 논문을 실패로 적고 시각을 안 찍어 다음 회차가 다시 집는다). */
+const CWC_TIMEOUT_MS = 30_000;
 
 /** 내부 CWC HTTP 게이트:
  * - 404 → null (미등록 — 정상)
@@ -231,7 +234,7 @@ const CWC_MAX_RETRIES = 5;
 async function cwcGet(path: string): Promise<any | null> {
   for (let attempt = 0; ; attempt++) {
     await cwcGate();
-    const res = await fetch(`${CWC_BASE}${path}`, { headers: { "User-Agent": CWC_UA } });
+    const res = await fetch(`${CWC_BASE}${path}`, { headers: { "User-Agent": CWC_UA }, signal: AbortSignal.timeout(CWC_TIMEOUT_MS) });
     if (res.ok) return res.json();
     if (res.status === 404) return null;
     const body = await res.text().catch(() => "");

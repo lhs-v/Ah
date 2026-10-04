@@ -49,6 +49,7 @@ function fns(over: Partial<HarvestFns> = {}): HarvestFns {
       auto: 10, pending: 2, skippedSameMonth: 0, s2Only: 1, removedStale: 0,
       tierChanged: 0, gradeChanged: 0, zeroMentionPairs: 3, unrecognizedStyle: ["x"],
     })),
+    s2Retries: { reset: vi.fn(), count: vi.fn(() => 0) },
     ...over,
   };
 }
@@ -64,8 +65,8 @@ describe("harvest runRound — 전부 성공이면 ok", () => {
       status: "ok", unitCount: 1,
       counters: { conferences: 4, scanned: 1, deferred: 0, matched: 7, labeled: 5, errors: 0 },
     });
-    expect(await r.s2.runRound(ctx)).toEqual({ status: "ok", unitCount: 10, counters: { filled: 2, done: 8, skipped: 0, missing: 1, failed: 0, remaining: 0 } });
-    expect(await r.authors.runRound(ctx)).toEqual({ status: "ok", unitCount: 4, counters: { updated: 4, failed: 0 } });
+    expect(await r.s2.runRound(ctx)).toEqual({ status: "ok", unitCount: 10, counters: { filled: 2, done: 8, skipped: 0, missing: 1, failed: 0, remaining: 0, retries: 0 } });
+    expect(await r.authors.runRound(ctx)).toEqual({ status: "ok", unitCount: 4, counters: { updated: 4, failed: 0, retries: 0 } });
     expect(await r.rebuild.runRound(ctx)).toEqual({
       status: "ok", unitCount: 1,
       counters: {
@@ -83,6 +84,20 @@ describe("harvest runRound — 전부 성공이면 ok", () => {
     expect(order(f.cwcBatch)).toBeLessThan(order(f.seedBenchmarks));
     expect(order(f.s2Fill)).toBeLessThan(order(f.s2Batch));
     expect(order(f.s2Batch)).toBeLessThan(order(f.seedAliases));
+  });
+  it("S2 재시도 수 — s2·authors 회차가 시작에 리셋하고 끝에 읽어 counters.retries로 싣는다", async () => {
+    // 회차 동안 S2 요청 층이 3번 물러났다고 치는 눈금 — 수확 함수가 도는 동안 오른다.
+    let n = 99; // 앞 회차가 남긴 값 — 리셋이 지워야 한다
+    const s2Retries = { reset: vi.fn(() => { n = 0; }), count: vi.fn(() => n) };
+    const f = fns({
+      s2Retries,
+      s2Batch: vi.fn(async () => { n += 3; return { done: 8, skipped: 0, missing: 0, failed: [], remaining: 0 }; }),
+      authors: vi.fn(async () => { n += 2; return 4; }),
+    });
+    const r = createHarvestRunners(f);
+    expect((await r.s2.runRound(ctxOf(NODB))).counters.retries).toBe(3);
+    expect((await r.authors.runRound(ctxOf(NODB))).counters.retries).toBe(2);
+    expect(s2Retries.reset).toHaveBeenCalledTimes(2);
   });
   it("회차 크기용 주기 — 정책 intervalDays를 넘기고, 정책이 비면 메타 기본값(cwc·github·s2)", async () => {
     const f = fns();
@@ -142,9 +157,9 @@ describe("harvest runRound — 부분 실패는 partial(일시적인 것만)", (
       authors: vi.fn(async (_db: Db, deps: AuthorHarvestDeps) => { await deps.details("s2-a").catch(() => null); return 0; }),
     });
     const a = await createHarvestRunners(throwing("Semantic Scholar 429: x")).authors.runRound(ctxOf(NODB));
-    expect([a.status, a.counters]).toEqual(["partial", { updated: 0, failed: 1 }]);
+    expect([a.status, a.counters]).toEqual(["partial", { updated: 0, failed: 1, retries: 0 }]);
     const b = await createHarvestRunners(throwing("bad json")).authors.runRound(ctxOf(NODB));
-    expect([b.status, b.counters]).toEqual(["ok", { updated: 0, failed: 1 }]);
+    expect([b.status, b.counters]).toEqual(["ok", { updated: 0, failed: 1, retries: 0 }]);
   });
   it("스텝 전체가 던지면 failed — runRound는 던지지 않는다", async () => {
     const r = createHarvestRunners(fns({ cwcBatch: vi.fn(async () => { throw new Error("CWC 403: UA"); }) }));

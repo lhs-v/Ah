@@ -30,7 +30,9 @@ import {
   type HarvestDeps, type HarvestReport, type AuthorHarvestDeps, type S2FillDeps,
 } from "@/ingest/harvest";
 import { applySeedAliases } from "@/institutions/seed";
-import { s2ById, s2ByArxivId, s2References, s2CitationContexts, s2AuthorDetails, s2AuthorPapers } from "@/ingest/semantic-scholar";
+import {
+  s2ById, s2ByArxivId, s2References, s2CitationContexts, s2AuthorDetails, s2AuthorPapers, s2RetryCount, resetS2RetryCount,
+} from "@/ingest/semantic-scholar";
 import {
   harvestCwcBatch, seedCwcBenchmarks, syncCwcTaxonomy, seedCwcMethods, logCwcDescriptionChanges,
   type CwcHarvestDeps, type CwcHarvestReport,
@@ -97,6 +99,9 @@ export type HarvestFns = {
   authorDeps: AuthorHarvestDeps;
   authors: (db: Db, deps: AuthorHarvestDeps) => Promise<number>;
   rebuild: (db: Db) => Promise<BuildReport>;
+  /** S2 요청 층의 재시도 눈금(semantic-scholar.ts 모듈 카운터) — s2·authors 회차가 시작에 reset, 끝에 count를 읽어
+   *  counters.retries로 남긴다(S2가 그 회차에 얼마나 거절했는지가 이력에 보인다). */
+  s2Retries: { reset: () => void; count: () => number };
 };
 
 /** 실전 조립 — 회차 크기는 상수가 아니라 실행 때 계산한다: ⌈대상 × 주기 ÷ 목표 최대 나이⌉(src/jobs/coverage.ts TARGET_MAX_AGE_DAYS —
@@ -120,6 +125,7 @@ export const REAL_HARVEST_FNS: HarvestFns = {
   authorDeps: authorHarvestDeps,
   authors: (db, deps) => harvestAuthorProfiles(db, deps, S2_PACE_MS),
   rebuild: (db) => buildCitationsForCorpus(db),
+  s2Retries: { reset: resetS2RetryCount, count: s2RetryCount },
 };
 
 // ─── 판정 ──────────────────────────────────────────────────────────────────
@@ -230,6 +236,7 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
     s2: {
       hasWork: ({ db, policy }) => s2Backlog(db, policy.intervalDays ?? 7),
       runRound: guarded(async ({ db, policy }) => {
+        fns.s2Retries.reset();
         // 폴백 논문을 먼저 두드린다 — 성공하면 s2Id가 생겨 바로 아래 재수확 대상으로 합류한다.
         const fill = failureWatcher();
         const filled = await fns.s2Fill(db, { ...fns.s2FillDeps, byArxivId: fill.watch(fns.s2FillDeps.byArxivId) });
@@ -240,15 +247,17 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
         const errors = [...fill.errors, ...r.failed.map((f) => f.error)];
         return settle(filled + r.done, {
           filled, done: r.done, skipped: r.skipped, missing: r.missing, failed: errors.length, remaining: r.remaining,
+          retries: fns.s2Retries.count(),
         }, errors);
       }),
     },
     authors: {
       hasWork: async ({ db }) => (await authorProfileTargets(db)).size,
       runRound: guarded(async ({ db }) => {
+        fns.s2Retries.reset();
         const { errors, watch } = failureWatcher();
         const updated = await fns.authors(db, { details: watch(fns.authorDeps.details), papers: watch(fns.authorDeps.papers) });
-        return settle(updated, { updated, failed: errors.length }, errors);
+        return settle(updated, { updated, failed: errors.length, retries: fns.s2Retries.count() }, errors);
       }),
     },
     rebuild: {

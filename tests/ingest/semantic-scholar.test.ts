@@ -10,6 +10,8 @@ import {
   s2AuthorDetails,
   s2AuthorPapers,
   toAuthorPaperSnap,
+  s2RetryCount,
+  resetS2RetryCount,
 } from "@/ingest/semantic-scholar";
 
 describe("makeRateGate — 전역 S2 레이트 게이트 (키 계약: 전 엔드포인트 합산 1rps)", () => {
@@ -238,6 +240,60 @@ describe("retryDelayMs — 429/5xx 지수 백오프 곡선", () => {
     expect([0, 1, 2, 3, 4, 5, 9].map(retryDelayMs)).toEqual([
       5000, 10000, 20000, 40000, 60000, 60000, 60000,
     ]);
+  });
+});
+
+describe("s2Get 재시도 — 상한 2회(5 + 10초)·30초 시간 상한·재시도 수 눈금(10-04: 요청 하나가 데몬을 오래 붙잡지 않게)", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  /** 실 클라이언트를 부르고 백오프(setTimeout)를 가짜 시계로 소진시킨다. setTimeout만 가짜로 — Date까지 가짜면 전역 레이트
+   *  게이트(lastAt)가 미래 시각을 기억해 뒤 테스트가 그만큼 실제로 기다린다. */
+  async function settle<T>(call: () => Promise<T>): Promise<{ value?: T; error?: string }> {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const out: { value?: T; error?: string } = {};
+    const p = call().then((v) => { out.value = v; }, (e: unknown) => { out.error = String(e); });
+    await vi.runAllTimersAsync();
+    await p;
+    return out;
+  }
+  it("429가 이어지면 3번 두드리고(첫 요청 + 재시도 2) 던진다 — 재시도 수 2", async () => {
+    const fetchMock = vi.fn(async () => new Response("slow down", { status: 429 }));
+    vi.stubGlobal("fetch", fetchMock);
+    resetS2RetryCount();
+    const out = await settle(() => s2ByArxivId("2401.00001"));
+    expect(out.error).toBe("Error: Semantic Scholar 429: slow down");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(s2RetryCount()).toBe(2);
+  });
+  it("5xx 한 번 뒤 성공 — 값을 돌려주고 재시도 수 1 · 리셋하면 0", async () => {
+    let n = 0;
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      n++ === 0 ? new Response("unavailable", { status: 503 }) : new Response(JSON.stringify(S2_PAPER))));
+    resetS2RetryCount();
+    const out = await settle(() => s2ByArxivId("1706.03762"));
+    expect(out.value?.title).toBe("Attention Is All You Need");
+    expect(s2RetryCount()).toBe(1);
+    resetS2RetryCount();
+    expect(s2RetryCount()).toBe(0);
+  });
+  it("fetch가 던지면(시간 초과·연결 실패) 재시도하고, 소진되면 받은 예외 그대로 던진다", async () => {
+    const timeout = () => Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+    const fetchMock = vi.fn(async () => { throw timeout(); });
+    vi.stubGlobal("fetch", fetchMock);
+    resetS2RetryCount();
+    const out = await settle(() => s2ByArxivId("2401.00001"));
+    expect(out.error).toBe("TimeoutError: The operation was aborted due to timeout");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(s2RetryCount()).toBe(2);
+  });
+  it("요청마다 시간 상한 신호를 싣는다 · 404·그 밖의 4xx는 재시도하지 않는다", async () => {
+    const fetchMock = vi.fn(async () => new Response("bad", { status: 400 }));
+    vi.stubGlobal("fetch", fetchMock);
+    resetS2RetryCount();
+    await expect(s2ByArxivId("2401.00001")).rejects.toThrow("Semantic Scholar 400");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(s2RetryCount()).toBe(0);
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 });
 

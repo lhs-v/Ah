@@ -50,10 +50,10 @@ type Loose<T> = { [K in keyof T]?: unknown };
 type AbortedRunSummary = typeof ABORTED_RUN_SUMMARY;
 
 // ── 생산자 타입이 없는 새 counters 키(R36) — 이름은 Task 5 runners/harvest.ts의 counters 리터럴 그대로 ──
-/** s2 회차: 새 행 = { filled, done, skipped, missing(10-04~), failed, remaining } · 0051 이전 구 주간 s2 스텝 행 = 리포트 + s2Filled. */
-type S2Counters = HarvestReport & { filled: number; s2Filled: number };
-/** authors 회차: 새 행 = { updated, failed } · 0051 이전 행 = 숫자 원반환 {value}(은퇴한 구 잡 래퍼가 감싼 형상). */
-type AuthorsCounters = ValueRunSummary & { updated: number; failed: number };
+/** s2 회차: 새 행 = { filled, done, skipped, missing(10-04~), failed, remaining, retries(10-04~) } · 0051 이전 구 주간 s2 스텝 행 = 리포트 + s2Filled. */
+type S2Counters = HarvestReport & { filled: number; s2Filled: number; retries: number };
+/** authors 회차: 새 행 = { updated, failed, retries(10-04~) } · 0051 이전 행 = 숫자 원반환 {value}(은퇴한 구 잡 래퍼가 감싼 형상). */
+type AuthorsCounters = ValueRunSummary & { updated: number; failed: number; retries: number };
 
 export type SummaryRule = {
   /** 순서대로 `라벨 N` — 숫자는 그대로, 배열은 길이(과거 수확 리포트의 failed·errors 목록). 0·빈 값은 싣지 않는다. */
@@ -105,16 +105,18 @@ const REBUILD: Vocab<RebuildRunSummary> = [["auto", "확정"], ["pending", "대�
 const CWC: Vocab<CwcHarvestReport> = [["done", "수확"], ["failed", "실패"], ["remaining", "남음"]];
 /** s2 회차 = 폴백 논문 S2 채움 → 재수확(Task 5 runners/harvest.ts). filled·s2Filled는 한 행에 같이 오지 않는다.
  *  missing = S2가 모른다고 확정한 논문(10-04 — 시도 시각만 찍고 건너뜀). 과거 행엔 키가 없어 줄이 안 바뀐다. skipped(식별자
- *  방어 칸 — 예전엔 s2Id 없는 논문)는 싣지 않는다(종전 그대로). */
+ *  방어 칸 — 예전엔 s2Id 없는 논문)는 싣지 않는다(종전 그대로).
+ *  retries = S2 요청 층이 물러났다 다시 두드린 수(10-04 — semantic-scholar.ts s2RetryCount). 0이면 줄에 안 나온다. */
 const S2: Vocab<S2Counters> = [
   ["done", "수확"], ["filled", "폴백 채움"], ["s2Filled", "폴백 채움"], ["missing", "S2에 없음"], ["failed", "실패"], ["remaining", "남음"],
+  ["retries", "재시도"],
 ];
 /** points = 이력 점(0061 repo_star_history) — 과거 행엔 키가 없고 0도 안 싣는다(24시간 안 재수확).
  *  gone = 사라진 레포(404·451 — 10-04, 시도 시각만 찍음) · skipped = 일시 실패. */
 const GITHUB: Vocab<GithubReport> = [["done", "갱신"], ["gone", "사라짐"], ["skipped", "건너뜀"], ["points", "점"]];
 const CONFERENCES: Vocab<ConfReport> = [["labeled", "라벨"], ["matched", "매칭"], ["errors", "스캔 오류"]];
-/** updated(새 행)·value(과거 행)는 한 행에 같이 오지 않는다. */
-const AUTHORS: Vocab<AuthorsCounters> = [["updated", "프로필"], ["value", "프로필"], ["failed", "실패"]];
+/** updated(새 행)·value(과거 행)는 한 행에 같이 오지 않는다. retries = S2 요청 층 재시도 수(10-04, s2와 같은 눈금). */
+const AUTHORS: Vocab<AuthorsCounters> = [["updated", "프로필"], ["value", "프로필"], ["failed", "실패"], ["retries", "재시도"]];
 /** spotlight 회차(홈 스포트라이트 — runners/spotlight.ts counters). kept는 싣지 않는다(후보 − 거름이라 새 카드·유지가 이미 말한다).
  *  updated의 라벨은 "유지"다 — 이미 있던 카드를 다시 쓴 수라 매 회차 활성 카드 수와 같다("갱신"이면 바뀐 것처럼 읽힌다).
  *  failedCollectors는 counters에서 수(숫자)지만 키를 생산자 타입에 묶는다 — countOf가 배열이 와도 길이로 센다.

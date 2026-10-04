@@ -162,6 +162,13 @@ describe("cwcGet 계열 — UA·404·경로", () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toContain("/papers/arxiv/1706.03762?include_resources=true");
     expect((init.headers as Record<string, string>)["User-Agent"]).toContain("PaperWiki");
+    expect(init.signal).toBeInstanceOf(AbortSignal); // 30초 시간 상한(10-04)
+  });
+  it("시간 초과(fetch가 던짐)는 그대로 던진다 — 수확이 그 논문을 실패로 적고 다음 회차가 다시 집는다", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+    }));
+    await expect(cwcPaperByArxiv("1706.03762")).rejects.toThrow("aborted due to timeout");
   });
   it("404면 null (CWC 미등록 — 정상 상태)", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("nf", { status: 404 })));

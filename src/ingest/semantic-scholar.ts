@@ -110,21 +110,51 @@ export function retryDelayMs(attempt: number): number {
   return Math.min(5000 * 2 ** attempt, 60_000);
 }
 
-// 요청 층 재시도 상한 — 소진돼 죽은 논문은 harvestBatch 큐(fetchedAt null)가 다음 라운드에 다시 집는다.
-const S2_MAX_RETRIES = 8;
+// 요청 층 재시도 상한 — 요청 하나가 물러나는 시간은 최악 5 + 10초다(10-04: 8 → 2. 8회일 때는 요청 하나가 약 315초까지 버텨
+// 10편 회차가 151~876초로 들쭉날쭉했고, 그동안 데몬의 다른 잡이 전부 섰다 — 데몬은 한 번에 한 회차만 돈다).
+// 소진돼 던진 대상은 수확 큐가 다음 회차에 다시 집는다: s2 재수확은 s2_fetched_at 오래된 순(실패하면 시각을 안 찍는다),
+// 저자 프로필은 author_fetched_at 오래된 순(같은 구조), 논문 인입은 단계 재시도 3회. 회차 안에서 오래 버티는 것보다
+// 다음 회차로 넘기는 편이 데몬을 덜 막는다.
+const S2_MAX_RETRIES = 2;
+/** 요청 한 건의 시간 상한 — 응답 없는 연결이 회차(= 데몬 전체)를 붙잡지 않게. 넘기면 재시도 대상(5xx와 같은 취급). */
+const S2_TIMEOUT_MS = 30_000;
+
+// 재시도 횟수(물러났다 다시 두드린 수) — 프로세스 전역 누계. s2·authors 회차가 시작에 리셋하고 끝에 읽어 counters.retries로 남긴다
+// (데몬은 한 번에 한 회차라 회차 사이에 섞이지 않는다. 같은 프로세스의 인입이 겹치면 그 재시도도 같이 세인다 — S2가 얼마나
+// 거절하는지 보는 눈금이라 그대로 둔다).
+let s2Retries = 0;
+export function s2RetryCount(): number {
+  return s2Retries;
+}
+export function resetS2RetryCount(): void {
+  s2Retries = 0;
+}
 
 async function s2Get(path: string): Promise<any | null> {
   for (let attempt = 0; ; attempt++) {
     await s2Gate();
     const headers: Record<string, string> = {};
     if (process.env.S2_API_KEY) headers["x-api-key"] = process.env.S2_API_KEY;
-    const res = await fetch(`${S2_BASE}${path}`, { headers });
+    let res: Response;
+    try {
+      res = await fetch(`${S2_BASE}${path}`, { headers, signal: AbortSignal.timeout(S2_TIMEOUT_MS) });
+    } catch (e) {
+      // 시간 초과·연결 실패 — 재시도 여유가 있으면 물러났다 다시, 없으면 받은 예외 그대로 던진다(수확 러너의 일시 실패 판정이
+      // "fetch failed"·"TimeoutError" 어휘를 읽는다 — runners/harvest.ts NETWORK).
+      if (attempt < S2_MAX_RETRIES) {
+        s2Retries++;
+        await new Promise((r) => setTimeout(r, retryDelayMs(attempt)));
+        continue;
+      }
+      throw e;
+    }
     if (res.ok) return res.json();
     if (res.status === 404) return null;
     const body = await res.text().catch(() => "");
-    // 스로틀(429)·서버 오류(5xx)는 그 자리에서 물러났다 다시 두드린다 — 연쇄를 죽이고
-    // 논문을 처음부터 다시 도는 것보다 훨씬 싸다(07-14 부하 스로틀 실측: 통과율 10~20%).
+    // 스로틀(429)·서버 오류(5xx)는 그 자리에서 물러났다 다시 두드린다 — 짧은 거절은 여기서 넘기고,
+    // 길게 이어지는 거절은 상한에서 던져 다음 회차로 넘긴다.
     if ((res.status === 429 || res.status >= 500) && attempt < S2_MAX_RETRIES) {
+      s2Retries++;
       await new Promise((r) => setTimeout(r, retryDelayMs(attempt)));
       continue;
     }

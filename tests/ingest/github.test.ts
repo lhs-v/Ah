@@ -25,6 +25,11 @@ describe("ghFetchRepo — 응답 분류(결정적 gone · 일시 null · 성공)
     }
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed"); }));
     expect(await ghFetchRepo("o/r")).toBeNull();
+    // 시간 초과(30초 상한 — 10-04)도 fetch가 던지는 같은 경로다.
+    const timedOut = vi.fn(async () => { throw Object.assign(new Error("aborted due to timeout"), { name: "TimeoutError" }); });
+    vi.stubGlobal("fetch", timedOut);
+    expect(await ghFetchRepo("o/r")).toBeNull();
+    expect((timedOut.mock.calls[0] as unknown as [string, RequestInit])[1].signal).toBeInstanceOf(AbortSignal);
     vi.stubGlobal("fetch", status(200, JSON.stringify({ name: "r" })));
     expect(await ghFetchRepo("o/r")).toBeNull();
   });
