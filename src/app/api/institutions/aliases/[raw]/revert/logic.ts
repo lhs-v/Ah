@@ -26,12 +26,17 @@
  * 그 칸이 있으면 별칭 상태를 **통째로** 복원한다(무르기는 판단 전으로 — 자동 처리가 포기한 표기는 다시 인박스 대기). 칸이 없는
  * 옛 행·LLM 행은 위 규칙 그대로. 그 재지정이 새 기관을 만들었고(evidence.created) 그 기관이 이제 비었으면 함께 지운다.
  * 끝에 rebuildPaperInstitutions(파생의 원천 한 곳 — §3.4).
+ *
+ * revisionId(선택 — 2026-10-04 인박스 최종 리뷰 S4): 인박스 카드의 되돌리기는 자기 결정(PATCH 응답의 원장 행 id)을 싣는다.
+ * 그 행이 지금 최신이 아니면(그 뒤에 표·자동 처리가 다른 결정을 쌓았다) 409 NEWER_DECISION_ERROR — "최신 행"을 무르면
+ * 사용자가 누른 그 결정이 아니라 남의 결정을 무르게 된다. revisionId가 없으면(기관 페이지 표) 위 규칙 그대로.
  */
 import { and, count, desc, eq, or } from "drizzle-orm";
 import { entitySections, institutionAliases, institutionAliasRevisions, institutions, paperInstitutions } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { rebuildPaperInstitutions } from "@/institutions/rebuild";
 import { loadAliasForUpdate, readAliasPrevState, ALIAS_NOT_FOUND } from "../../../institution-api";
+import { isUuid } from "@/lib/uuid";
 
 export type RevertAliasResult =
   | { ok: true; raw: string; revisionId: string; restoredId: string | null; links: number; removedInstitution: boolean }
@@ -39,11 +44,16 @@ export type RevertAliasResult =
 
 export const NO_REVERTIBLE_ROW = "되돌릴 수 있는 원장 행이 없습니다(아직 되돌리지 않은 promote/reassign/skip 행만)";
 export const REVERT_OF_REVERT_ERROR = "되돌리기 행은 다시 되돌릴 수 없습니다 — 새로 재지정하세요";
+export const NEWER_DECISION_ERROR = "그 뒤에 다른 결정이 있습니다";
 
-export async function revertAlias(db: Db, raw: unknown): Promise<RevertAliasResult> {
+export async function revertAlias(db: Db, raw: unknown, revisionId?: unknown): Promise<RevertAliasResult> {
   if (typeof raw !== "string" || raw.trim() === "") {
     return { ok: false, status: 400, error: "raw는 비어 있지 않은 문자열이어야 합니다" };
   }
+  if (revisionId !== undefined && revisionId !== null && !isUuid(revisionId)) {
+    return { ok: false, status: 400, error: "revisionId는 uuid여야 합니다" };
+  }
+  const expected = typeof revisionId === "string" ? revisionId : null;
   return db.transaction(async (tx): Promise<RevertAliasResult> => {
     const alias = await loadAliasForUpdate(tx, raw); // FOR UPDATE — 러너 가드 UPDATE와의 경쟁 창을 닫는다(before_id 정합)
     if (alias == null) return { ok: false, status: 404, error: "not_found", message: ALIAS_NOT_FOUND };
@@ -53,6 +63,7 @@ export async function revertAlias(db: Db, raw: unknown): Promise<RevertAliasResu
       .orderBy(desc(institutionAliasRevisions.createdAt))
       .limit(1);
     if (!latest) return { ok: false, status: 404, error: "not_found", message: NO_REVERTIBLE_ROW };
+    if (expected != null && latest.id !== expected) return { ok: false, status: 409, error: NEWER_DECISION_ERROR };
     if (latest.action === "revert") return { ok: false, status: 409, error: REVERT_OF_REVERT_ERROR };
     if (latest.revertedById != null) return { ok: false, status: 404, error: "not_found", message: NO_REVERTIBLE_ROW };
 

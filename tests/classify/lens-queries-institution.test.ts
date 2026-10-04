@@ -4,7 +4,10 @@
  * 계약이다(현재 소속 층은 축이 달라 세지 않는다 — 저자 표가 "→ 현재 X"로 따로 말한다).
  */
 import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import { eq } from "drizzle-orm";
+import { loadInboxCounts } from "@/inbox/counts";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { institutionList, institutionDetail, institutionAliasSummary, orphanAliases, authorDetail } from "@/classify/lens-queries";
 import {
@@ -119,6 +122,22 @@ describe("institutionAliasSummary — 승격 회차 진행 표시(스펙 §11 �
       { raw: "Reverted", action: "revert", beforeId: null, afterId: null, actor: "user", createdAt: t(2) },
     ]);
     expect(await institutionAliasSummary(db)).toEqual({ pending: 0, failed: 0, notInstitution: 2 });
+  });
+
+  // 최종 리뷰 S5 — "3회 실패" = 인박스 alias 흐름의 대기 수(같은 술어 ALIAS_AWAITING_USER), 화면은 그 흐름으로 잇는다.
+  it("3회 실패 = 인박스 alias 수(이미 기관에 붙은 pending은 대기가 아니라 세지 않는다) · /institutions가 그 흐름으로 링크", async () => {
+    const db = await createTestDb();
+    const [inst] = await db.insert(institutions).values({ slug: "meta", name: "Meta" }).returning();
+    await db.insert(institutionAliases).values([
+      { raw: "Given Up", institutionId: null, source: "pending", layer: "author_affiliation", verifyAttempts: 3 },
+      { raw: "Stale Pending", institutionId: inst.id, source: "pending", layer: "author_affiliation", verifyAttempts: 3 },
+      { raw: "Trying", institutionId: null, source: "pending", layer: "author_affiliation", verifyAttempts: 1 },
+    ]);
+    const summary = await institutionAliasSummary(db);
+    expect(summary.failed).toBe(1);
+    expect(summary.failed).toBe((await loadInboxCounts(db)).alias);
+    const page = fs.readFileSync(path.join(process.cwd(), "src/app/institutions/page.tsx"), "utf8");
+    expect(page).toContain('withFrom(inboxHref("alias"), "/institutions")');
   });
 });
 

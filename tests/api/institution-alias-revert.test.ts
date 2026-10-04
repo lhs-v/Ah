@@ -18,7 +18,7 @@ import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { authors, institutionAliases, institutionAliasRevisions, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
-import { revertAlias, NO_REVERTIBLE_ROW, REVERT_OF_REVERT_ERROR } from "@/app/api/institutions/aliases/[raw]/revert/logic";
+import { revertAlias, NEWER_DECISION_ERROR, NO_REVERTIBLE_ROW, REVERT_OF_REVERT_ERROR } from "@/app/api/institutions/aliases/[raw]/revert/logic";
 import { reassignAlias } from "@/app/api/institutions/aliases/[raw]/logic";
 import { ALIAS_AWAITING_USER } from "@/verify/institution/select";
 import { ALIAS_NOT_FOUND } from "@/app/api/institutions/institution-api";
@@ -218,5 +218,34 @@ describe("revertAlias — 사람 판정의 직전 상태 복원(evidence.prev)",
 
     expect(await revertAlias(db, RAW)).toMatchObject({ ok: true, removedInstitution: false });
     expect(await db.select().from(institutions).where(eq(institutions.id, id))).toHaveLength(1);
+  });
+});
+
+// 최종 리뷰 S4 — 인박스 카드의 되돌리기는 "그 결정"만 무른다: PATCH 응답의 revisionId를 싣고, 그 행이 최신이 아니면 409.
+describe("revertAlias — revisionId(그 결정인지 확인)", () => {
+  it("그 뒤에 다른 결정이 있으면 409(무쓰기) · 그 결정이 최신이면 되돌린다 · 없으면(표) 지금처럼 최신 행", async () => {
+    const db = await createTestDb();
+    const meta = await seedInst(db, "meta");
+    const dm = await seedInst(db, "google-deepmind");
+    await db.insert(institutionAliases).values({ raw: RAW, institutionId: null, source: "pending", layer: "author_affiliation", verifyAttempts: 3 });
+    const first = await reassignAlias(db, RAW, { institutionId: meta.id }); // 인박스 카드의 결정
+    const second = await reassignAlias(db, RAW, { institutionId: dm.id });  // 그 뒤 기관 페이지 표의 결정
+    if (!first.ok || !second.ok) throw new Error("seed");
+
+    expect(await revertAlias(db, RAW, first.revisionId)).toEqual({ ok: false, status: 409, error: NEWER_DECISION_ERROR });
+    expect((await aliasRow(db)).institutionId).toBe(dm.id); // 무쓰기
+    expect(await revertAlias(db, RAW, second.revisionId)).toMatchObject({ ok: true, restoredId: meta.id });
+    expect((await aliasRow(db)).institutionId).toBe(meta.id);
+  });
+  it("revisionId 형식 오류는 400(DB에 묻기 전)", async () => {
+    const db = await createTestDb();
+    expect(await revertAlias(db, RAW, "not-a-uuid")).toMatchObject({ ok: false, status: 400 });
+    expect(await revertAlias(db, RAW, 7)).toMatchObject({ ok: false, status: 400 });
+  });
+  it("route는 본문 { revisionId }를 logic에 넘기고, 본문이 없으면(표) 넘기지 않는다", async () => {
+    const fs = await import("node:fs");
+    const src = fs.readFileSync("src/app/api/institutions/aliases/[raw]/revert/route.ts", "utf8");
+    expect(src).toContain("revertAlias(db, raw, revisionId)");
+    expect(src).toContain("await req.json().catch(() => null)");
   });
 });

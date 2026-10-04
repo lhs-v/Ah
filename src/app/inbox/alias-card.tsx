@@ -9,8 +9,9 @@
  *   3 기관 아님 — 같은 PATCH { institutionId: null }(원장 skip·user).
  *   4 다시 자동 처리 — POST /api/institutions/aliases/repromote(source='pending'·attempts 0 — 다음 승격 회차가 다시 묻는다).
  *     되돌릴 수 없다(기계 차례로 넘긴다).
- * 되돌리기: 재지정·기관 아님 → POST /api/institutions/aliases/[raw]/revert(최신 원장 행 — 원장 evidence.prev로 직전 상태를 통째로
- *   복원해 이 표기는 다시 인박스 대기가 된다. 그 재지정이 만든 새 기관이 비면 함께 지운다).
+ * 되돌리기: 재지정·기관 아님 → POST /api/institutions/aliases/[raw]/revert { revisionId }(그 결정의 원장 행 — 그 뒤에 다른
+ *   결정이 있으면 409. 원장 evidence.prev로 직전 상태를 통째로 복원해 이 표기는 다시 인박스 대기가 된다. 그 재지정이 만든 새
+ *   기관이 비면 함께 지운다).
  */
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -40,15 +41,17 @@ const FORM_STYLES: AliasReassignFormStyles = {
 
 const short = (t: string, n = 40) => (t.length > n ? `${t.slice(0, n)}…` : t);
 
-/** 결정 → 무대 보고. 되돌리기 = 최신 원장 행 revert(재지정·기관 아님 공통). */
-async function settle(it: AliasItem, call: Promise<EntityApiResult<unknown>>, verdict: string): Promise<StageResult> {
+/** 결정 → 무대 보고. 되돌리기 = 그 결정의 원장 행 revert(재지정·기관 아님 공통) — PATCH 응답의 revisionId를 실어 보내,
+ *  그 뒤에 다른 결정(기관 페이지 표·자동 처리)이 쌓였으면 서버가 409로 막는다(엉뚱한 결정을 무르지 않게). */
+async function settle(it: AliasItem, call: Promise<EntityApiResult<{ revisionId?: unknown }>>, verdict: string): Promise<StageResult> {
   const r = await call;
   if (!r.ok) return { ok: false, error: r.error };
+  const revisionId = typeof r.data?.revisionId === "string" ? r.data.revisionId : undefined;
   return {
     ok: true,
     summary: `"${short(it.raw)}" → ${verdict}`,
     undo: async (): Promise<UndoResult> => {
-      const u = await revertAlias(it.raw);
+      const u = await revertAlias(it.raw, revisionId);
       return u.ok ? { ok: true } : { ok: false, error: u.error };
     },
   };

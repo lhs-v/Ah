@@ -3,7 +3,7 @@
  *   concept: 적용 {apply:true} · 무시 {dismiss:true} · 무시 되돌리기 {undismiss:true} · 병합/개명 적용 되돌리기
  *            /api/concepts/${methodId}/revert {revisionId} · 분리·폐기 적용은 되돌리기 없음
  *   alias:   재지정 폼 [적용] → PATCH aliases/[raw](기관 id·새 기관) · 기관 아님 {institutionId:null} · 다시 자동 처리
- *            repromote {raws:[raw]}(되돌리기 없음) · 되돌리기 → aliases/[raw]/revert
+ *            repromote {raws:[raw]}(되돌리기 없음) · 되돌리기 → aliases/[raw]/revert {revisionId}(PATCH 응답의 원장 행)
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { conceptCard } from "@/app/inbox/concept-card";
@@ -91,29 +91,34 @@ describe("소속 표기 카드 배선", () => {
     const [pick, fresh] = aliasCard.actions(alias);
     expect([pick.local, fresh.local]).toEqual(["pick", "new"]);
   });
-  it("재지정 폼 [적용](기존 기관) → PATCH {institutionId} · 되돌리기 → revert", async () => {
-    const calls = stubFetch();
+  it("재지정 폼 [적용](기존 기관) → PATCH {institutionId} · 되돌리기 → revert {revisionId}(그 결정의 원장 행 — S4)", async () => {
+    const calls = stubFetch(() => ({ ok: true, revisionId: "rev-a" }));
     const r = await reassign(alias, { institutionId: "inst-1" }, "Google");
     expect(r).toMatchObject({ ok: true, summary: '"Lab X/50%" → Google' });
     await undoOf(r);
     expect(calls).toEqual([
       { url: aliasPath, method: "PATCH", body: { institutionId: "inst-1" } },
-      { url: `${aliasPath}/revert`, method: "POST", body: undefined },
+      { url: `${aliasPath}/revert`, method: "POST", body: { revisionId: "rev-a" } },
     ]);
+  });
+  it("PATCH 응답에 revisionId가 없으면(옛 응답) 본문 없이 — 서버가 최신 행을 고른다", async () => {
+    const calls = stubFetch();
+    await undoOf(await reassign(alias, { institutionId: "inst-1" }, "Google"));
+    expect(calls[1]).toEqual({ url: `${aliasPath}/revert`, method: "POST", body: undefined });
   });
   it("재지정 폼 [적용](새 기관) → PATCH {newInstitution}", async () => {
     const calls = stubFetch();
     await reassign(alias, { newInstitution: { name: "Fresh Lab", parentSlug: null } }, "Fresh Lab");
     expect(calls).toEqual([{ url: aliasPath, method: "PATCH", body: { newInstitution: { name: "Fresh Lab", parentSlug: null } } }]);
   });
-  it("기관 아님 → PATCH {institutionId:null} · 되돌리기 → revert", async () => {
-    const calls = stubFetch();
+  it("기관 아님 → PATCH {institutionId:null} · 되돌리기 → revert {revisionId}", async () => {
+    const calls = stubFetch(() => ({ ok: true, revisionId: "rev-b" }));
     const a = aliasCard.actions(alias)[2];
     expect(a.label).toBe("기관 아님");
     await undoOf(await runOf(a));
     expect(calls).toEqual([
       { url: aliasPath, method: "PATCH", body: { institutionId: null } },
-      { url: `${aliasPath}/revert`, method: "POST", body: undefined },
+      { url: `${aliasPath}/revert`, method: "POST", body: { revisionId: "rev-b" } },
     ]);
   });
   it("다시 자동 처리 → repromote {raws:[raw]}, 되돌릴 수 없음", async () => {

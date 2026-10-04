@@ -3,7 +3,8 @@ import { db } from "@/db/client";
 import { aliasReassignTargets, institutionAliasSummary, institutionList, orphanAliases } from "@/classify/lens-queries";
 import { collapseToParent, institutionMovements } from "@/institutions/movement";
 import { tFull } from "@/app/terms";
-import { backLabel, backLinkRedundant, backTarget } from "@/app/nav-back";
+import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-back";
+import { inboxHref } from "@/inbox/streams";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import LensTabs, { LENSES } from "@/app/lens-tabs";
 import { AliasTable } from "@/app/institutions/alias-table";
@@ -69,9 +70,14 @@ export default async function InstitutionsPage(props: { searchParams: Promise<Re
             <div style={{ marginTop: 20 }}>
               <MovementGraph raw={raw} collapsed={collapsed} />
             </div>
-            {/* 승격 회차 진행 한 줄(§11 운영) — /status 카드(T7)와 같은 사실을 여기서도 한 줄로 말한다. */}
+            {/* 승격 회차 진행 한 줄(§11 운영) — /status 카드(T7)와 같은 사실을 여기서도 한 줄로 말한다.
+                "3회 실패" = 인박스 소속 표기 흐름의 대기 수(같은 술어 ALIAS_AWAITING_USER) — 그 흐름으로 잇는다. */}
             <p style={{ ...muted, marginTop: 16 }}>
-              표기: 자동 처리 대기 {aliasSummary.pending} · 3회 실패 {aliasSummary.failed} · 기관 아님 {aliasSummary.notInstitution}
+              표기: 자동 처리 대기 {aliasSummary.pending} ·{" "}
+              <Link href={withFrom(inboxHref("alias"), "/institutions")} style={{ color: "var(--link)" }}>
+                3회 실패 {aliasSummary.failed}
+              </Link>{" "}
+              · 기관 아님 {aliasSummary.notInstitution}
             </p>
 
             {/* 미귀속 표기(institution_id IS NULL) — 기관별 별칭 표는 기관 문맥이라 승격 대기·"기관 아님" 행이 갈 곳이

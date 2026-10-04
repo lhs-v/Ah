@@ -12,12 +12,14 @@ const aliasPath = (raw: string) => `/api/institutions/aliases/${encodeURICompone
 export type ReassignAliasBody =
   | { institutionId: string | null }
   | { newInstitution: { name: string; parentSlug?: string | null } };
-export function reassignAlias(raw: string, body: ReassignAliasBody): Promise<EntityApiResult<{ ok: true }>> {
+export function reassignAlias(raw: string, body: ReassignAliasBody): Promise<EntityApiResult<{ ok: true; revisionId: string }>> {
   return apiCall(aliasPath(raw), "PATCH", body);
 }
-/** 되돌리기 — 최신 원장 행만(§3.3 · D8 revert의 revert 금지는 서버 409, 화면은 canRevert로 먼저 닫는다). */
-export function revertAlias(raw: string): Promise<EntityApiResult<{ ok: true }>> {
-  return apiCall(`${aliasPath(raw)}/revert`, "POST");
+/** 되돌리기 — 최신 원장 행만(§3.3 · D8 revert의 revert 금지는 서버 409, 화면은 canRevert로 먼저 닫는다).
+ *  revisionId(선택 — 인박스 카드가 PATCH 응답의 원장 행 id를 싣는다): 그 행이 더 이상 최신이 아니면 서버가 409("그 뒤에 다른
+ *  결정이 있습니다") — "그 결정"만 무른다. 없으면(기관 페이지 표) 지금처럼 최신 행. */
+export function revertAlias(raw: string, revisionId?: string): Promise<EntityApiResult<{ ok: true }>> {
+  return apiCall(`${aliasPath(raw)}/revert`, "POST", revisionId ? { revisionId } : undefined);
 }
 /** 재시도 — source='pending'·attempts 0으로 되돌려 다음 승격 회차에 다시 묻는다(§6). */
 export function repromoteAliases(raws: string[]): Promise<EntityApiResult<{ ok: true; count: number }>> {

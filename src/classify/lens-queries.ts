@@ -9,7 +9,8 @@
  * 정렬은 전부 결정론(nulls 명시). 색은 앵커 position 팔레트(src/anchors/palette.ts) — 새 색 발명 금지.
  */
 
-import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { ALIAS_AWAITING_USER } from "@/verify/institution/select";
 import {
   papers,
   paperTasks,
@@ -1117,16 +1118,20 @@ export async function institutionList(db: Db, view?: AnchorsView): Promise<Insti
 }
 
 /** 승격 회차 진행 한 줄(스펙 §11 운영 — "pending 수 실측"을 화면이 답한다). 상한은 schema 상수(D21).
+ *  "3회 실패"(failed) = 인박스 소속 표기 흐름의 대기 술어 ALIAS_AWAITING_USER 한 벌(verify/institution/select — 인박스 alias 수와
+ *  같은 수, 2026-10-04 최종 리뷰 S5). 화면은 이 숫자를 그 흐름으로 잇는다.
  *  "기관 아님" = LLM 판정(llm·null) + 사람 판정(manual·null 중 원장 최신 행이 actor user·action skip — 2026-10-04 인박스 alias
  *  흐름의 3번 행동). 되돌려 미귀속이 된 manual·null(최신 행이 revert)은 원장으로 갈라 세지 않는다. */
 export async function institutionAliasSummary(db: Db): Promise<{ pending: number; failed: number; notInstitution: number }> {
   const rows = await db
     .select({ raw: institutionAliases.raw, source: institutionAliases.source, institutionId: institutionAliases.institutionId, verifyAttempts: institutionAliases.verifyAttempts })
     .from(institutionAliases);
-  let pending = 0, failed = 0, notInstitution = 0;
+  const [awaiting] = await db.select({ n: count() }).from(institutionAliases).where(ALIAS_AWAITING_USER);
+  const failed = Number(awaiting?.n ?? 0);
+  let pending = 0, notInstitution = 0;
   const manualNull: string[] = [];
   for (const r of rows) {
-    if (r.source === "pending") { if (r.verifyAttempts >= INSTITUTION_VERIFY_MAX_ATTEMPTS) failed += 1; else pending += 1; }
+    if (r.source === "pending") { if (r.verifyAttempts < INSTITUTION_VERIFY_MAX_ATTEMPTS) pending += 1; }
     else if (r.source === "llm" && r.institutionId == null) notInstitution += 1;
     else if (r.source === "manual" && r.institutionId == null) manualNull.push(r.raw);
   }
