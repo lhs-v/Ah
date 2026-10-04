@@ -1,12 +1,13 @@
 /**
  * 인박스 남은 수(2026-10-04 인박스 스펙 §2 "대기 술어" · H6 · H8) — 여섯 술어 한 벌.
- *   repair = 여정 큐 remaining · author = identity_verdict 'ambiguous' · alias = 미귀속 ∧ pending ∧ 시도 ≥ 상한 ·
+ *   repair = 여정 큐 remaining · author = identity_verdict 'ambiguous' ∧ identity_checked_at NOT NULL · alias = 미귀속 ∧ pending ∧ 시도 ≥ 상한 ·
  *   citation = status 'pending' · venue = 출처 확정 덱의 unlinked와 같은 집합(mapStatus=active 포함) · concept = listProposals.
  *   기계가 끝낸 것(기관 아님 판정)·아직 기계 몫(상한 전 pending)·선택 사항(arXiv 전용)은 세지 않는다.
  */
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { loadInboxCounts, inboxTotal, type InboxCounts } from "@/inbox/counts";
+import { loadAuthorDeck } from "@/inbox/load-author";
 import { loadVenueConfirmDeck } from "@/ops/venue-confirm";
 import { listProposals } from "@/curate/proposals";
 import { loadJourneyQueue } from "@/journey/queue";
@@ -26,17 +27,20 @@ describe("loadInboxCounts", () => {
     expect(await loadInboxCounts(db)).toEqual({ repair: 0, author: 0, alias: 0, citation: 0, venue: 0, concept: 0 });
   });
 
-  it("author — identity_verdict 'ambiguous'만(확정·교정·되돌림·미검증은 아니다)", async () => {
+  it("author — ambiguous ∧ checked만(확정·교정·되돌림·미검증·재검증 대기는 아니다) · 카드 로더와 같은 집합", async () => {
     const db = await createTestDb();
+    const checked = new Date("2026-09-01T00:00:00Z");
     await db.insert(authors).values([
-      { name: "A", slug: "a", identityVerdict: "ambiguous" },
-      { name: "B", slug: "b", identityVerdict: "ambiguous" },
+      { name: "A", slug: "a", identityVerdict: "ambiguous", identityCheckedAt: checked },
+      { name: "B", slug: "b", identityVerdict: "ambiguous", identityCheckedAt: checked },
+      { name: "G", slug: "g", identityVerdict: "ambiguous" }, // 재검증 요청됨(checked null) — 검증기 차례
       { name: "C", slug: "c", identityVerdict: "confirmed" },
       { name: "D", slug: "d", identityVerdict: "corrected" },
       { name: "E", slug: "e", identityVerdict: "reverted" },
       { name: "F", slug: "f" },
     ]);
     expect((await loadInboxCounts(db)).author).toBe(2);
+    expect((await loadAuthorDeck(db)).map((d) => d.slug)).toEqual(["a", "b"]); // 술어 한 벌(AMBIGUOUS_AWAITING_USER)
   });
 
   it("alias — 자동 처리가 포기한 표기만(상한 전 pending·기관 아님 판정·접힌 표기는 아니다 — H6)", async () => {

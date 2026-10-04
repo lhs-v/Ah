@@ -2,7 +2,7 @@
  * 정체성 교정의 결정론 사전 확인 술어 — 저자 검증기 apply(§5.1 mismatch 갈래)와 수동 S2 id 지정 API(§5.3 setS2)가
  * **같은 함수**를 쓴다(K 안에 같은 술어 2벌 금지 — 리뷰가 잡은 자리). tx도 Db로 받는다(benchmark/apply.ts 관례).
  */
-import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { authors } from "@/db/schema";
 import type { Db } from "@/db/client";
 
@@ -16,6 +16,13 @@ import type { Db } from "@/db/client";
  * NULL(아직 판정 없음)은 **통과해야 한다** — SQL `ne`는 NULL 행을 떨구므로 isNull과 or로 묶는다.
  */
 export const NOT_AMBIGUOUS = or(isNull(authors.identityVerdict), ne(authors.identityVerdict, "ambiguous"));
+
+/**
+ * "사람 판단 차례" — 검증기가 모호로 끝냈고(ambiguous) 재검증 대기가 아니다(identity_checked_at NOT NULL — 재검증 API만 내린다:
+ * 내려가 있으면 검증기 최초 버킷 차례지 사람 차례가 아니다). 인박스 author 흐름의 대기 술어 **한 벌** — 수(src/inbox/counts.ts)와
+ * 카드 로더(src/inbox/load-author.ts)가 이 상수를 함께 쓴다(2026-10-04 인박스 스펙 §2 author 행).
+ */
+export const AMBIGUOUS_AWAITING_USER = and(eq(authors.identityVerdict, "ambiguous"), isNotNull(authors.identityCheckedAt));
 
 /**
  * 사전 확인 (ii)(스펙 §5.1) — 후보 id가 **다른** authors 행의 s2_author_id·s2_id_aliases 어디에도 없는가.

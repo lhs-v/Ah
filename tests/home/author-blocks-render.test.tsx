@@ -200,6 +200,15 @@ describe("AuthorIdentityBlock — ⑧", () => {
     // 버튼이 붙은 행 = 최신(첫) 행 — 목록 순서상 '교정' 라벨보다 '되돌리기'가 먼저 오는 것으로 확인.
     expect(html.indexOf(">되돌리기<")).toBeLessThan(html.lastIndexOf("성 일치 정규화"));
   });
+  it("사람 확인 행(action verify · actor user — 인박스 '맞다')은 '사람 확인'으로 읽히고 [되돌리기]가 없다", () => {
+    const html = render(<AuthorIdentityBlock detail={{ ...detail, identityRevisions: [
+      rev({ actor: "user", reason: "사용자 확인 — 지금 S2 프로필이 이 저자" }),
+    ] }} />);
+    expect(html).toContain(">사람 확인<");
+    expect(html).not.toContain(">검증<");
+    expect(html).toContain("사용자 확인 — 지금 S2 프로필이 이 저자");
+    expect(html).not.toContain(">되돌리기<");
+  });
   it("재검증 버튼은 ambiguous·reverted·attempts≥3에서만 · 겹침 판정 불가(절단)", () => {
     expect(render(<AuthorIdentityBlock detail={{ ...detail, identityVerdict: "ambiguous" }} />)).toContain("정체성 재검증");
     expect(render(<AuthorIdentityBlock detail={{ ...detail, identityVerdict: "reverted" }} />)).toContain("정체성 재검증");

@@ -5,16 +5,17 @@
  *
  * 질문 "이 S2 프로필이 서재의 이 저자인가?" — 근거: 이름 · S2 프로필(외부) · 서재 논문(제목 3 + 나머지 수) · 겹침 k/N(저자 상세와
  * 같은 computeOverlap — 로더 주석) · 최신 원장 사유 · 저자 페이지(정체성 블록 = 기록 화면).
- * 행동:
- *   1 S2 id 지정 — 입력이 필요해 run()은 "local"(입력칸 포커스)이고, 제출은 저자 페이지와 **같은 폼**(AuthorS2IdForm — 같은 API
- *     POST /api/authors/[id]/identity {action:"setS2"})이 decide()로 보고한다. 되돌릴 수 없음(되돌리기 = 다시 지정 — 사용자 지정은
- *     원장 되돌리기 대상이 아니다).
- *   2 재검증 요청 — POST /api/authors/[id]/reverify(author-client reverifyAuthor — 저자 페이지 버튼과 같은 래퍼·같은 응답 문구).
- *     저자 페이지의 확인창 대신 무대의 "되돌릴 수 없음" 표시가 누르기 전에 알린다. 검증기가 다시 판정하므로 되돌릴 수 없다.
+ * 행동(배열 순서 = 숫자 키):
+ *   맞다        — 지금 S2 프로필로 확정(POST /api/authors/[id]/identity {action:"confirm"}). 강조. 무대 undo는 없지만 다시 지정·재검증으로
+ *                 고칠 수 있어 "되돌릴 수 없음"을 달지 않는다(결정 요약에 "저자 페이지에서 고칠 수 있음"). S2 id가 없는 저자에겐 내지 않는다.
+ *   다른 프로필 — S2 id 입력이 필요해 run()은 "local"(입력칸 포커스)이고, 제출은 저자 페이지와 **같은 폼**(AuthorS2IdForm — 같은 API
+ *                 {action:"setS2"})이 decide()로 보고한다. 되돌릴 수 없음(되돌리기 = 다시 지정 — 사용자 행은 원장 되돌리기 대상이 아니다).
+ *   재검증 요청 — POST /api/authors/[id]/reverify(author-client reverifyAuthor — 저자 페이지 버튼과 같은 래퍼·같은 응답 문구).
+ *                 저자 페이지의 확인창 대신 무대의 "되돌릴 수 없음" 표시가 누르기 전에 알린다. 검증기가 다시 판정하므로 되돌릴 수 없다.
  */
 import Link from "next/link";
 import { withFrom } from "@/app/nav-back";
-import { reverifyAuthor, type AuthorClientResult } from "@/app/authors/author-client";
+import { confirmAuthorIdentity, reverifyAuthor, type AuthorClientResult } from "@/app/authors/author-client";
 import { reverifyMessage } from "@/app/authors/author-labels";
 import { AuthorS2IdForm } from "@/app/authors/author-identity-controls";
 import type { AuthorItem } from "@/inbox/load-author"; // 타입만(로더는 서버 모듈)
@@ -26,7 +27,7 @@ import { mutedLine } from "./stage-parts";
 const fieldLabel = { fontSize: FS_BADGE, color: "var(--muted)" } as const;
 const linkStyle = { color: "var(--link)" } as const;
 
-/** 1번 행동이 포커스하는 입력칸 id(저자마다 유일). */
+/** "다른 프로필" 행동이 포커스하는 입력칸 id(저자마다 유일). */
 const inputIdOf = (it: AuthorItem) => `inbox-author-s2-${it.authorId}`;
 
 /** 겹침 한 줄 — 저자 상세 정체성 블록과 같은 숫자(computeOverlap), 문장으로. */
@@ -71,9 +72,8 @@ function AuthorEvidence({ item: it, from, decide }: EvidenceProps<AuthorItem>) {
           <span style={fieldLabel}>최근 판정 사유 </span>{it.reason}
         </p>
       )}
-      {it.reverifyPending && <p style={mutedLine}>재검증 요청됨 — 검증기 다음 회차 대기</p>}
       <div style={{ display: "flex", alignItems: "center", gap: GAP.inner, flexWrap: "wrap" }}>
-        <span style={fieldLabel}>맞는 S2 id</span>
+        <span style={fieldLabel}>{it.s2AuthorId == null ? "S2 id" : "다른 프로필의 S2 id"}</span>
         <AuthorS2IdForm authorId={it.authorId} currentS2Id={it.s2AuthorId} inputId={inputIdOf(it)} onSubmit={report} />
       </div>
     </div>
@@ -87,11 +87,24 @@ async function reverify(it: AuthorItem): Promise<StageResult> {
   return { ok: true, summary: `${it.name} — ${reverifyMessage(r.data.warning, it.snapshotPresent)}(되돌릴 수 없음 — 검증기가 다시 판정)` };
 }
 
+/** 맞다 → 무대 결정 보고. 무대 undo는 없다 — 고치는 길은 저자 페이지의 다시 지정·재검증(요약에 적는다). */
+async function confirm(it: AuthorItem): Promise<StageResult> {
+  const r = await confirmAuthorIdentity(it.authorId);
+  if (!r.ok) return { ok: false, error: r.error };
+  return { ok: true, summary: `${it.name} — S2 프로필 ${it.s2AuthorId} 맞다(확정 · 저자 페이지에서 다시 지정·재검증으로 고칠 수 있음)` };
+}
+
 function actions(it: AuthorItem): StageAction[] {
+  const confirmAction: StageAction[] = it.s2AuthorId == null ? [] : [{
+    label: "맞다",
+    title: "지금 S2 프로필로 확정 — 저자 프로필(정의·링크·소속)을 검증기가 다음 회차에 쓴다",
+    run: () => confirm(it),
+  }];
   return [
+    ...confirmAction,
     {
-      label: "S2 id 지정",
-      title: "아래 입력칸에 맞는 S2 author id를 넣고 Enter — 정체성 확정 · 지표·프로필 재수확 예약(되돌리기 = 다시 지정)",
+      label: it.s2AuthorId == null ? "S2 id 지정" : "다른 프로필", // 지금 프로필이 없으면 "다른"이 아니다
+      title: "아래 입력칸에 맞는 S2 author id를 넣고 Enter — 정체성 교체 · 지표·프로필 재수확 예약(되돌리기 = 다시 지정)",
       irreversible: true,
       run: () => {
         document.getElementById(inputIdOf(it))?.focus();

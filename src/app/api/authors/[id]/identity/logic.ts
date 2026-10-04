@@ -17,8 +17,10 @@
  * `s2AuthorExists: async () => true`를 주입해 실제로는 (ii) 점유 확인만 한다. 오입력 id는 다음 authors 잡
  * 수확이 404로 드러낸다(지표 null 유지 → 페이지 "재수확 대기"). logic·테스트는 주입형이라 실호출
  * deps를 넣으면 (i)가 그대로 산다.
+ *
+ * { action: 'confirm' }(2026-10-04 인박스) — 지금 S2 프로필이 맞다는 사람 확정. 아래 confirmAuthorIdentity 주석.
  */
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { authorIdentityRevisions, authors, type IdentitySnapshot } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { ENTITY_NOT_FOUND } from "@/classify/entity-kind-tables";
@@ -90,4 +92,57 @@ export async function setAuthorS2Id(
     return rev.id;
   });
   return { ok: true, s2AuthorId, revisionId };
+}
+
+export type ConfirmResult =
+  | { ok: true; revisionId: string }
+  | { ok: false; status: 400 | 404 | 409; error: string; message?: string };
+
+/** 사람 확인의 원장 사유 — 저자 페이지 이력 행이 이 문구로 읽힌다(evidence.source = "user"). */
+export const USER_CONFIRM_REASON = "사용자 확인 — 지금 S2 프로필이 이 저자";
+
+/**
+ * POST /api/authors/[id]/identity { action: "confirm" } — 검증기가 모호(ambiguous)로 남긴 저자를 사람이 "지금 S2 프로필이 맞다"로
+ * 확정한다(2026-10-04 인박스 스펙 §2 author 행 1번 행동). setS2의 "같은 id면 400" 때문에 그렇다고 말할 길이 없던 자리.
+ *
+ * 가드: ambiguous가 아니면 409(확정할 모호함이 없다 — 경쟁 창도 UPDATE WHERE가 다시 막는다) · S2 id가 없으면 400(확정할 프로필이 없다 —
+ * 지정이 탈출구). 통과 시 한 트랜잭션:
+ *   identity_verdict 'confirmed' · identity_checked_at 없으면 세움(setS2와 같은 이유 — 러너 initial이 사람 판정을 덮지 못하게) ·
+ *   verify_attempts 0 · profile_refresh_requested_at = now(모호한 동안 usage 전용으로 생략된 정의·링크·소속을 검증기 refresh 버킷이
+ *   쓰게 — select 버킷 1 술어 checked ∧ requested ∧ ¬ambiguous) · 원장 verify 행(actor user · verdict confirmed · before = after).
+ * s2 id·지표·스냅샷은 건드리지 않는다(정체성이 바뀌지 않았다). 원장 행은 user 행이라 원장 되돌리기 대상이 아니다
+ * (identity-revert 술어 actor='llm') — 고치려면 다시 지정하거나 재검증한다.
+ */
+export async function confirmAuthorIdentity(db: Db, authorId: string): Promise<ConfirmResult> {
+  if (!isUuid(authorId)) return { ok: false, status: 404, error: "not_found" };
+  const row = await loadAuthorIdentity(db, authorId);
+  if (row == null) return { ok: false, status: 404, error: "not_found", message: ENTITY_NOT_FOUND.author };
+  if (row.identityVerdict !== "ambiguous") return { ok: false, status: 409, error: "모호 판정인 저자만 확인할 수 있습니다" };
+  if (row.s2AuthorId == null) return { ok: false, status: 400, error: "S2 id가 없어 확인할 프로필이 없습니다 — S2 id를 지정하세요" };
+
+  const snap = identitySnapshotOf(row);
+  const revisionId = await db.transaction(async (tx) => {
+    const now = new Date();
+    const updated = await tx
+      .update(authors)
+      .set({
+        identityVerdict: "confirmed",
+        identityCheckedAt: row.identityCheckedAt ?? now,
+        verifyAttempts: 0,
+        profileRefreshRequestedAt: now,
+      })
+      .where(and(eq(authors.id, authorId), eq(authors.identityVerdict, "ambiguous")))
+      .returning({ id: authors.id });
+    if (updated.length === 0) return null; // 읽은 뒤 판정이 바뀌었다(러너·다른 탭) — 무쓰기
+    const [rev] = await tx
+      .insert(authorIdentityRevisions)
+      .values({
+        authorId, action: "verify", verdict: "confirmed", before: snap, after: snap,
+        reason: USER_CONFIRM_REASON, evidence: { s2AuthorId: row.s2AuthorId, source: "user" }, actor: "user",
+      })
+      .returning({ id: authorIdentityRevisions.id });
+    return rev.id;
+  });
+  if (revisionId == null) return { ok: false, status: 409, error: "모호 판정인 저자만 확인할 수 있습니다" };
+  return { ok: true, revisionId };
 }

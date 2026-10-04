@@ -5,7 +5,8 @@
  * 인용·여정·출처·개념 넷만 셌고 뱃지는 출처를 뺐으며, 저자·표기는 어디에도 없었다).
  *
  *   repair   loadJourneyQueue.remaining(여정에 남은 **논문 수** — 카드 수가 아니다, §6.1)
- *   author   authors.identity_verdict = 'ambiguous'
+ *   author   authors.identity_verdict = 'ambiguous' ∧ identity_checked_at IS NOT NULL(재검증 대기는 검증기 차례) —
+ *            identity-guards AMBIGUOUS_AWAITING_USER 한 벌(카드 로더 load-author.ts와 같은 상수)
  *   alias    institution_aliases: institution_id IS NULL ∧ source = 'pending' ∧ verify_attempts ≥ INSTITUTION_VERIFY_MAX_ATTEMPTS
  *            (자동 처리가 포기한 것만 — 아직 시도 중인 pending은 기계 몫이고 "기관 아님" 판정은 끝난 일이다, H6)
  *   citation citations.status = 'pending'("중요도" 선택 카드는 세지 않는다)
@@ -17,6 +18,7 @@
  */
 import { cache } from "react";
 import { and, count, eq, gte, isNull } from "drizzle-orm";
+import { AMBIGUOUS_AWAITING_USER } from "@/verify/author/identity-guards";
 import type { Db } from "@/db/client";
 import { authors, citations, institutionAliases, INSTITUTION_VERIFY_MAX_ATTEMPTS } from "@/db/schema";
 import { loadJourneyQueue } from "@/journey/queue";
@@ -27,7 +29,7 @@ export type InboxCounts = Record<StreamKey, number>;
 
 export const loadInboxCounts = cache(async function loadInboxCounts(db: Db): Promise<InboxCounts> {
   const journey = await loadJourneyQueue(db);
-  const [author] = await db.select({ n: count() }).from(authors).where(eq(authors.identityVerdict, "ambiguous"));
+  const [author] = await db.select({ n: count() }).from(authors).where(AMBIGUOUS_AWAITING_USER);
   const [alias] = await db
     .select({ n: count() })
     .from(institutionAliases)

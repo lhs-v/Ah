@@ -1,5 +1,5 @@
 /**
- * 저자 API 4종(+취소)의 클라 래퍼 — **직렬화를 타입이 있는 자리에 가둔다**(entity-sections-client.ts·
+ * 저자 API 4종(+취소·확인)의 클라 래퍼 — **직렬화를 타입이 있는 자리에 가둔다**(entity-sections-client.ts·
  * entity-refresh-client.ts와 같은 관례). 컴포넌트가 fetch·JSON.stringify를 직접 쓰지 않는다.
  * 반환은 throw가 아니라 { ok:false, error } — 버튼 옆 인라인 문구로 보여야 해서(래퍼 계약).
  * DB를 import하지 않는다(클라 번들). 엔드포인트는 T6 `src/app/api/authors/[id]/{refresh,identity,identity-revert,reverify}`.
@@ -16,6 +16,10 @@ export type { RunNowOk };
 /** 수동 S2 id 지정(§5.3) — { action:"setS2", s2AuthorId }. */
 export function setAuthorS2Id(authorId: string, s2AuthorId: string): Promise<AuthorClientResult<{ ok: true }>> {
   return apiCall(`/api/authors/${authorId}/identity`, "POST", { action: "setS2", s2AuthorId });
+}
+/** 모호 판정 저자의 지금 S2 프로필이 맞다(인박스 스펙 §2 author 1번 행동) — { action:"confirm" }. */
+export function confirmAuthorIdentity(authorId: string): Promise<AuthorClientResult<{ ok: true; revisionId: string }>> {
+  return apiCall(`/api/authors/${authorId}/identity`, "POST", { action: "confirm" });
 }
 /** 원장 행 단위 되돌리기(§5.3) — { revisionId }. */
 export function revertAuthorIdentity(authorId: string, revisionId: string): Promise<AuthorClientResult<{ ok: true }>> {

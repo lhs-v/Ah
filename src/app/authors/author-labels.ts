@@ -16,6 +16,14 @@ export const IDENTITY_ACTION_LABEL: Record<IdentityAction, string> = {
   verify: "검증", correct: "교정", profile_set: "프로필 저장", revert: "되돌림", // 행 라벨(명사) — 버튼 "되돌리기"(동사)와 문자열을 갈라 렌더 단언이 섞이지 않게
 };
 
+/** 사람이 "지금 S2 프로필이 맞다"로 확정한 행(action verify · actor user — identity confirm API)의 라벨. */
+export const USER_CONFIRM_LABEL = "사람 확인";
+
+/** 원장 행 라벨 — action 라벨에 actor를 얹는다: verify를 사람이 남겼으면 검증기 판정이 아니라 사람 확인이다. */
+export function identityRowLabel(r: { action: IdentityAction; actor: "llm" | "user" }): string {
+  return r.action === "verify" && r.actor === "user" ? USER_CONFIRM_LABEL : IDENTITY_ACTION_LABEL[r.action];
+}
+
 /** null(identity_checked_at 전) = 미검증. */
 export function identityBadge(verdict: IdentityVerdict | null): string {
   return verdict == null ? "미검증" : IDENTITY_VERDICT_LABEL[verdict];

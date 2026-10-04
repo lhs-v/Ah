@@ -8,7 +8,7 @@ import { describe, it, expect, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { authors, authorIdentityRevisions } from "@/db/schema";
-import { setAuthorS2Id } from "@/app/api/authors/[id]/identity/logic";
+import { USER_CONFIRM_REASON, confirmAuthorIdentity, setAuthorS2Id } from "@/app/api/authors/[id]/identity/logic";
 
 const NIL = "00000000-0000-0000-0000-000000000000";
 const at = (day: number) => new Date(`2026-09-${String(day).padStart(2, "0")}T00:00:00Z`);
@@ -162,5 +162,54 @@ describe("setAuthorS2Id — 정상 경로(한 트랜잭션)", () => {
     const row = await authorRow(db, a.id);
     expect(row.s2AuthorId).toBe("777");
     expect(row.s2IdAliases).toEqual([]);
+  });
+});
+
+// { action: "confirm" } — 모호 판정 저자의 지금 S2 프로필이 맞다(2026-10-04 인박스 스펙 §2 author 1번 행동).
+describe("confirmAuthorIdentity", () => {
+  it("확정: verdict confirmed · checked 유지 · attempts 0 · 갱신 요청 칸 now · s2 id·지표·스냅샷 무변 · 원장 verify(user·confirmed) 1행", async () => {
+    const db = await createTestDb();
+    const a = await seedAuthor(db);
+    const before = Date.now();
+    const r = await confirmAuthorIdentity(db, a.id);
+    expect(r.ok).toBe(true);
+
+    const row = await authorRow(db, a.id);
+    expect(row.identityVerdict).toBe("confirmed");
+    expect(row.identityCheckedAt).toEqual(at(2));
+    expect(row.verifyAttempts).toBe(0);
+    expect(row.profileRefreshRequestedAt).toBeInstanceOf(Date);
+    expect(row.profileRefreshRequestedAt!.getTime()).toBeGreaterThanOrEqual(before - 1000);
+    expect(row.s2AuthorId).toBe("39589154");
+    expect(row.hIndex).toBe(2);
+    expect(row.profileSnapshot).not.toBeNull();
+
+    const rows = await ledger(db, a.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe((r as { ok: true; revisionId: string }).revisionId);
+    expect(rows[0]).toMatchObject({ action: "verify", verdict: "confirmed", actor: "user", reason: USER_CONFIRM_REASON, revertedById: null });
+    expect(rows[0].before).toEqual(rows[0].after);
+    expect(rows[0].evidence).toEqual({ s2AuthorId: "39589154", source: "user" });
+  });
+
+  it("가드: ambiguous가 아니면 409 · S2 id가 없으면 400 — 둘 다 무쓰기", async () => {
+    const db = await createTestDb();
+    const a = await seedAuthor(db);
+    await confirmAuthorIdentity(db, a.id); // 이제 confirmed
+    const again = await confirmAuthorIdentity(db, a.id);
+    expect(again).toMatchObject({ ok: false, status: 409 });
+    expect(await ledger(db, a.id)).toHaveLength(1);
+
+    const db2 = await createTestDb();
+    const b = await seedAuthor(db2, { s2: null });
+    expect(await confirmAuthorIdentity(db2, b.id)).toMatchObject({ ok: false, status: 400 });
+    expect((await authorRow(db2, b.id)).identityVerdict).toBe("ambiguous");
+    expect(await ledger(db2, b.id)).toHaveLength(0);
+  });
+
+  it("경로 id 형식 오류·없는 저자 404", async () => {
+    const db = await createTestDb();
+    expect(await confirmAuthorIdentity(db, "x")).toEqual({ ok: false, status: 404, error: "not_found" });
+    expect(await confirmAuthorIdentity(db, NIL)).toMatchObject({ ok: false, status: 404, error: "not_found" });
   });
 });

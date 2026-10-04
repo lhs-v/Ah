@@ -9,7 +9,7 @@
 
 import type { AuthorDetail } from "@/classify/lens-queries";
 import { fmtAbs } from "@/app/format-time";
-import { IDENTITY_ACTION_LABEL, summarizeIdentityChange } from "@/app/authors/author-labels";
+import { identityRowLabel, summarizeIdentityChange } from "@/app/authors/author-labels";
 import { AuthorReverifyButton, AuthorRevertButton, AuthorS2IdForm } from "@/app/authors/author-identity-controls";
 
 export function AuthorIdentityBlock({ detail: d }: { detail: AuthorDetail }) {
@@ -38,7 +38,7 @@ export function AuthorIdentityBlock({ detail: d }: { detail: AuthorDetail }) {
         return (
           <div key={r.id} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
             <span style={{ ...muted, flex: "0 0 84px" }}>{fmtAbs(r.createdAt)}</span>
-            <span style={{ flex: "0 0 72px", fontSize: 12, color: "var(--text)" }}>{IDENTITY_ACTION_LABEL[r.action]}</span>
+            <span style={{ flex: "0 0 72px", fontSize: 12, color: "var(--text)" }}>{identityRowLabel(r)}</span>
             <span style={{ ...muted, flex: "0 0 40px" }}>{r.actor}</span>
             <span style={{ ...muted, flex: "1 1 auto", minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={detailText}>{detailText}</span>
             {r.revertedById != null && <span style={{ ...muted, flex: "0 0 auto" }}>되돌림</span>}

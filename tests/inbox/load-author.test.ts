@@ -1,6 +1,6 @@
 /**
  * 저자 신원 흐름 로더(src/inbox/load-author.ts) — 스펙 §2 author 행.
- *   ① ambiguous만 ② 서재 편수 내림 → slug ③ 겹침 = 저자 상세(authorDetail)와 같은 computeOverlap·같은 입력 — 두 값이 같다
+ *   ① ambiguous ∧ checked만(재검증 대기 제외 — counts와 같은 술어) ② 서재 편수 내림 → slug ③ 겹침 = 저자 상세(authorDetail)와 같은 computeOverlap·같은 입력 — 두 값이 같다
  *   ④ 제목 최대 3 + 나머지 수(상세 타임라인 순) ⑤ 최신 원장 사유 · S2 프로필 URL · 저자 페이지 주소 · 스냅샷 없으면 겹침 null
  */
 import { describe, it, expect } from "vitest";
@@ -15,7 +15,7 @@ const snap = (s2Ids: string[], truncated = false): AuthorProfileSnapshot => ({
 });
 
 describe("loadAuthorDeck", () => {
-  it("ambiguous만, 편수 내림 → slug, 겹침·제목·사유·링크", async () => {
+  it("ambiguous ∧ checked만, 편수 내림 → slug, 겹침·제목·사유·링크", async () => {
     const db = await createTestDb();
     const ps = await db.insert(papers).values([
       { title: "P1", publicationDate: "2019-01", s2Id: "s-1" },
@@ -24,18 +24,20 @@ describe("loadAuthorDeck", () => {
       { title: "P4", publicationDate: "2022-01", s2Id: "s-4" },
       { title: "P5", publicationDate: null, s2Id: "s-5" },
     ]).returning();
-    const [many, fewB, fewA, sure] = await db.insert(authors).values([
+    const [many, fewB, fewA, sure, waiting] = await db.insert(authors).values([
       { name: "Many Papers", slug: "many", s2AuthorId: "111", identityVerdict: "ambiguous", identityCheckedAt: new Date(),
         profileSnapshot: { ...snap(["s-1", "s-4"]), recent: [{ s2Id: "x", arxivId: "2101.00003", title: "P3", year: 2021, venue: null, citationCount: 1 }] } },
-      { name: "Bee", slug: "bee", identityVerdict: "ambiguous" },                       // 스냅샷 없음 · s2 id 없음 · 재검증 대기
+      { name: "Bee", slug: "bee", identityVerdict: "ambiguous", identityCheckedAt: new Date() }, // 스냅샷 없음 · s2 id 없음
       { name: "Ay", slug: "ay", s2AuthorId: "222", identityVerdict: "ambiguous", identityCheckedAt: new Date(), profileSnapshot: snap([], true) },
-      { name: "Sure", slug: "sure", identityVerdict: "confirmed" },                     // 대상 밖
+      { name: "Sure", slug: "sure", identityVerdict: "confirmed", identityCheckedAt: new Date() }, // 대상 밖(확정)
+      { name: "Waiting", slug: "waiting", identityVerdict: "ambiguous" },                          // 대상 밖(재검증 대기 — 검증기 차례)
     ]).returning();
     await db.insert(paperAuthors).values([
       ...ps.map((p, i) => ({ paperId: p.id, authorId: many.id, position: i })),
       { paperId: ps[0].id, authorId: fewB.id, position: 1 },
       { paperId: ps[1].id, authorId: fewA.id, position: 1 },
       { paperId: ps[0].id, authorId: sure.id, position: 2 },
+      ...ps.map((p, i) => ({ paperId: p.id, authorId: waiting.id, position: 10 + i })), // 편수가 많아도 빠진다
     ]);
     await db.insert(authorIdentityRevisions).values([
       { authorId: many.id, action: "verify", verdict: "confirmed", reason: "옛 사유", actor: "llm", createdAt: new Date("2026-09-01T00:00:00Z") },
@@ -52,12 +54,12 @@ describe("loadAuthorDeck", () => {
       reason: "동명이인 의심",
       s2Url: "https://www.semanticscholar.org/author/111",
       pageHref: "/authors/many",
-      reverifyPending: false, snapshotPresent: true,
+      snapshotPresent: true,
     });
     // 저자 상세와 같은 함수·같은 입력 — 화면 두 곳의 k/N이 같다.
     expect((await authorDetail(db, "many"))!.overlap).toEqual(m.overlap);
     expect(deck[1]).toMatchObject({ overlap: { k: 0, n: 1, undecidable: true }, reason: null, morePapers: 0 });
-    expect(deck[2]).toMatchObject({ overlap: null, s2Url: null, s2AuthorId: null, reverifyPending: true, snapshotPresent: false, paperTitles: ["P1"] });
+    expect(deck[2]).toMatchObject({ overlap: null, s2Url: null, s2AuthorId: null, snapshotPresent: false, paperTitles: ["P1"] });
   });
 
   it("비면 빈 배열", async () => {
