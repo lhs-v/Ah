@@ -180,8 +180,13 @@ export type CwcHarvestReport = {
 
 /** 한 논문의 CWC 전량 재수확 — 멱등(전량 교체). 404=미등록 확정(완료로 기록).
  * cwcFetchedAt은 연결 저장까지 전부 성공한 뒤에만(S2 수확과 동일 원칙).
- * now = 순위 이력 점의 시각(테스트 주입용 — 생략하면 지금). */
-export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: string, now: Date = new Date()): Promise<void> {
+ * now = 순위 이력 점의 시각(테스트 주입용 — 생략하면 지금).
+ * totals = (dataset|task) → 리더보드 총수 메모. 생략하면 이 호출 안에서만 유효한 새 메모다(인입 단건 경로). 배치(harvestCwcBatch)는
+ *   회차 하나의 메모를 넘긴다 — 같은 (dataset, task)를 여러 논문이 갖는다(10-05 실측: 저장된 쌍 508개 중 고유 207개). */
+export async function harvestCwcPaper(
+  db: Db, deps: CwcHarvestDeps, paperId: string, now: Date = new Date(),
+  totals: Map<string, number | null> = new Map(),
+): Promise<void> {
   const [p] = await db.select().from(papers).where(eq(papers.id, paperId));
   if (!p?.arxivId) throw new Error("no arxivId");
   const meta = await deps.paper(p.arxivId);
@@ -210,7 +215,7 @@ export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: str
     try {
       const rows = await deps.evalsByPaper(meta.cwcId);
       if (deps.leaderboardCount) {
-        const totals = new Map<string, number | null>();
+        // 메모는 호출자가 준 것(회차 범위) 또는 이 호출의 것 — 요청이 던지면 메모에 남지 않아 다음 논문이 다시 묻는다.
         for (const r of rows) {
           if (r.datasetId == null || r.taskId == null) continue;
           const key = `${r.datasetId}|${r.taskId}`;
@@ -335,12 +340,14 @@ export async function harvestCwcBatch(db: Db, deps: CwcHarvestDeps, limit: numbe
     .orderBy(dsql`${papers.cwcFetchedAt} asc nulls first`)
     .limit(limit);
   const report: CwcHarvestReport = { done: 0, skipped: 0, failed: [], remaining: 0 };
+  // 리더보드 총수 메모는 회차 범위다 — 논문마다 새로 만들면 같은 (dataset, task)를 회차 안에서 여러 번 묻는다.
+  const totals = new Map<string, number | null>();
   for (const t of targets) {
     // where가 걸러 평시 0 — where 회귀(무력화) 대비 이중 방어 + 빈 문자열 등 falsy 식별자
     // 방어(리포트 skipped 계약 유지). select 후 경합 소실은 여기 아닌 harvestCwcPaper throw→failed로 간다.
     if (!t.arxivId) { report.skipped++; continue; }
     try {
-      await harvestCwcPaper(db, deps, t.id);
+      await harvestCwcPaper(db, deps, t.id, new Date(), totals);
       report.done++;
     } catch (e) {
       report.failed.push({ id: t.id, error: String(e).slice(0, 200) });

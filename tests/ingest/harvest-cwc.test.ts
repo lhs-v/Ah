@@ -778,3 +778,48 @@ describe("harvestCwcPaper — 순위 관측 이력(paper_rank_history, 0061)", (
     expect(await db.select().from(paperRankHistory)).toHaveLength(0);
   });
 });
+
+/**
+ * 리더보드 총수 메모의 범위(10-05) — 종전에는 논문 한 편 안에서만 유효해, 같은 (dataset, task)를 가진 논문이 회차 안에 여럿이면
+ * 그 수만큼 같은 질문을 했다(실측: 저장된 쌍 508개 중 고유 207개). 배치는 회차 하나의 메모를 쓴다.
+ */
+describe("리더보드 총수 메모 — 회차 범위", () => {
+  const ev = (datasetId: string, taskId: string): BenchEval => ({
+    datasetId, taskId, dataset: datasetId, datasetSlug: datasetId, task: taskId,
+    rank: 1, metric: "BLEU", value: "1", model: "M", additionalData: false, evaluatedOn: null,
+  });
+  const totalsOf = async (db: Awaited<ReturnType<typeof createTestDb>>, id: string) =>
+    (((await db.select({ e: papers.benchEvals }).from(papers).where(eq(papers.id, id)))[0].e ?? []) as BenchEval[]).map((e) => e.total);
+
+  it("harvestCwcBatch: 두 논문이 같은 (dataset, task)를 가지면 총수 요청은 1번 — 둘 다 그 총수를 받는다", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(papers).values({ title: "A", arxivId: "2401.00001" }).returning();
+    const [b] = await db.insert(papers).values({ title: "B", arxivId: "2401.00002" }).returning();
+    const asked: string[] = [];
+    const report = await harvestCwcBatch(db, {
+      paper: async (arxivId) => ({ ...CWC_PAPER, cwcId: `cwc-${arxivId}` }),
+      // A: (d1,t1)·(d2,t1) · B: (d1,t1)·(d3,t1) — 고유 쌍 셋.
+      evalsByPaper: async (cwcId) => (cwcId.endsWith("00001") ? [ev("d1", "t1"), ev("d2", "t1")] : [ev("d1", "t1"), ev("d3", "t1")]),
+      leaderboardCount: async (d, t) => { asked.push(`${d}|${t}`); return d === "d1" ? 40 : 7; },
+    }, 10);
+    expect(report.done).toBe(2);
+    expect(asked.sort()).toEqual(["d1|t1", "d2|t1", "d3|t1"]);
+    expect(await totalsOf(db, a.id)).toEqual([40, 7]);
+    expect(await totalsOf(db, b.id)).toEqual([40, 7]);
+  });
+
+  it("단건 경로(harvestCwcPaper)는 그 호출 안에서만 — 호출마다 다시 묻는다", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(papers).values({ title: "A", arxivId: "2401.00001" }).returning();
+    let asked = 0;
+    const deps: CwcHarvestDeps = {
+      paper: async () => CWC_PAPER,
+      evalsByPaper: async () => [ev("d1", "t1"), ev("d1", "t1")],
+      leaderboardCount: async () => { asked++; return 40; },
+    };
+    await harvestCwcPaper(db, deps, a.id);
+    expect(asked).toBe(1); // 한 편 안의 같은 쌍은 한 번(종전 동작)
+    await harvestCwcPaper(db, deps, a.id);
+    expect(asked).toBe(2);
+  });
+});
