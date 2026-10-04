@@ -1,7 +1,7 @@
-/** venue 정본 관리(§9, 07-18) — 모든 채널(S2 publicationVenue·ai-conferences·시드·user)이 여기로 수렴.
- * 우선순위 게이트(applyVenue)가 papers.venue* 쓰기 지점: user > conferences > s2 > seed.
- * 명시 예외 둘: conferences 철회 스테일 해제(bulk 라벨 회수 — conferences.ts, 소식 방출 동반) · 사용자 지정 해제
- * (unassignVenueByUser — user 소스만, 인박스 출처 흐름의 되돌리기).
+/** venue 정본 관리(§9, 07-18) — 모든 채널(S2 publicationVenue·ai-conferences·시드·LLM 확인·user)이 여기로 수렴.
+ * 우선순위 게이트(applyVenue)가 papers.venue* 쓰기 지점: user > conferences > llm > s2 > seed.
+ * 명시 예외 둘: conferences 철회 스테일 해제(bulk 라벨 회수 — conferences.ts, 소식 방출 동반) · 사람의 지정 해제
+ * (unassignVenueByUser — user·llm 소스만, 인박스 출처 흐름의 되돌리기 · LLM 지정 되돌리기).
  * venues.slug = 약칭 소문자 정규화 — 채널 간 같은 학회가 같은 행으로 만나는 키. */
 import { and, count, desc, eq, isNull, sql } from "drizzle-orm";
 import { paperEvents, papers, venues } from "@/db/schema";
@@ -13,10 +13,18 @@ import { emitPaperEvent, paperOlderThan, NEWS_MIN_PAPER_AGE_DAYS } from "@/event
 import { NONE_SLUG } from "@/insights/venue-constants";
 
 export type VenueKind = "conference" | "journal" | "workshop" | "other";
-export type VenueSource = "seed" | "s2" | "conferences" | "user";
+export type VenueSource = "seed" | "s2" | "llm" | "conferences" | "user";
 
-/** 우선순위(§9): 사람 판단(user — §6.5 ③, 07-18) > 정형·확정(conferences) > 광범·지연(s2) > 시드. */
-const PRIORITY: Record<VenueSource, number> = { seed: 1, s2: 2, conferences: 3, user: 4 };
+/** 우선순위(§9): 사람 판단(user — §6.5 ③, 07-18) > 정형·확정(conferences) > LLM 출처 확인(llm — 근거 URL 실측 동반, 2026-10-04
+ *  인박스 스펙 §7 verify.venue) > 광범·지연(s2) > 시드. 아래 SQL case가 같은 숫자를 쓴다(PRIORITY_CASE — 한 벌). */
+export const VENUE_SOURCE_PRIORITY: Record<VenueSource, number> = { seed: 1, s2: 2, llm: 3, conferences: 4, user: 5 };
+const PRIORITY = VENUE_SOURCE_PRIORITY;
+
+/** papers.venue_source → 우선순위 숫자(SQL — PRIORITY에서 만든다: 숫자를 두 군데 적지 않는다). 모르는 값·null = 0.
+ *  리터럴로 싣는다(sql.raw — 값은 이 파일의 고정 상수뿐): 바인드 파라미터로 실으면 THEN 절의 타입이 text로 추론돼 coalesce(…, 0)이 깨진다. */
+const PRIORITY_CASE = sql`coalesce(case ${papers.venueSource} ${sql.raw(
+  (Object.entries(PRIORITY) as [VenueSource, number][]).map(([s, n]) => `when '${s}' then ${n}`).join(" "),
+)} end, 0)`;
 
 const upperRatio = (s: string) => (s.length ? [...s].filter((c) => c >= "A" && c <= "Z").length / s.length : 0);
 
@@ -124,7 +132,7 @@ export async function applyVenue(
     .where(
       and(
         eq(papers.id, paperId),
-        sql`coalesce(case ${papers.venueSource} when 'user' then 4 when 'conferences' then 3 when 's2' then 2 when 'seed' then 1 end, 0) <= ${PRIORITY[input.source]}`,
+        sql`${PRIORITY_CASE} <= ${PRIORITY[input.source]}`,
       ),
     )
     .returning({ id: papers.id });
@@ -159,7 +167,7 @@ export type UserVenueInput = {
 };
 
 /** venue 수동 확정(§9, 07-18 사용자 제안) — 기존 정본 선택 또는 신규 생성 후 user 소스로 적용.
- * user(4)는 최상 우선순위 — 어떤 자동 채널도 못 덮는다(§6.5 ③). */
+ * user(5)는 최상 우선순위 — 어떤 자동 채널(LLM 확인 포함)도 못 덮는다(§6.5 ③). */
 export async function assignVenueByUser(db: Db, input: UserVenueInput): Promise<boolean> {
   return (await assignVenueByUserResult(db, input)) != null;
 }
@@ -193,18 +201,24 @@ export type UnassignVenueResult =
   | { ok: true; removedEvent: boolean; removedVenue: boolean }
   | { ok: false; status: 404 | 409; error: string; message?: string };
 
-export const VENUE_NOT_USER_ERROR = "사용자가 지정한 출처가 아닙니다 — 되돌릴 것이 없습니다";
+export const VENUE_NOT_USER_ERROR = "사람이나 LLM이 지정한 출처가 아닙니다 — 되돌릴 것이 없습니다";
 
-/** 사용자 지정 해제(2026-10-04 인박스 스펙 §2 venue 행 "되돌림(미연결로)") — assignVenueByUser의 되돌리기.
- *  user 소스로 쓴 지정만 푼다: venue_id·venue_year·venue_note·venue_source를 null로(인박스 출처 흐름의 카드는 전부 미연결에서
+/** 사람이 풀 수 있는 지정의 원천 — 사람 자신의 지정(user)과 LLM 출처 확인의 지정(llm — 인박스 스펙 §7). */
+const UNASSIGNABLE: readonly VenueSource[] = ["user", "llm"];
+
+/** 지정 해제(2026-10-04 인박스 스펙 §2 venue 행 "되돌림(미연결로)" · §7 "사람이 뒤집기") — assignVenueByUser와 LLM 지정의 되돌리기.
+ *  user·llm 소스로 쓴 지정만 푼다: venue_id·venue_year·venue_note·venue_source를 null로(인박스 출처 흐름의 카드는 전부 미연결에서
  *  왔다 — 그 원상). 자동 채널(s2·conferences·seed)이 쓴 출처는 409 — 사람이 되돌릴 대상이 아니다(우선순위 게이트 밖 쓰기 금지).
- *  쓰기는 가드 UPDATE(`venue_source='user' ∧ venue_id = 읽은 값`)로 — 읽고-쓰기 사이에 다시 지정됐으면 0행 → 409.
+ *  쓰기는 가드 UPDATE(`venue_source = 읽은 원천 ∧ venue_id = 읽은 값`)로 — 읽고-쓰기 사이에 다시 지정됐으면 0행 → 409.
+ *  llm 지정을 풀면 venue_check.overruled = true를 함께 쓴다 — LLM이 그 논문을 다시 판정하지 않고 사람 대기로 간다
+ *  (src/ops/venue-awaiting.ts). 이름은 그대로 둔다(호출처·API 계약 불변 — "사람이 하는 해제"라는 뜻은 그대로다).
  *  그 지정이 남긴 venue_change 소식(applyVenue — 논문 나이 7일+일 때만 방출)도 지우고, 그 소식에서 나온 스포트라이트 카드
  *  (venue_rank — 키는 paperEventCardKey 한 벌)를 expired로 닫는다(다음 잡 회차까지 거짓 "게재 확인"이 홈에 남지 않게).
- *    지울 소식 = 이 논문 · source=user · 같은 출처로 간 **가장 최근** 한 건. 한계: 지정 시각을 따로 남기지 않으므로, 같은 출처로
+ *    지울 소식 = 이 논문 · source=그 원천 · 같은 출처로 간 **가장 최근** 한 건. 한계: 지정 시각을 따로 남기지 않으므로, 같은 출처로
  *    여러 번 지정한 이력이 있으면(지정 → 해제 없이 다른 데로 → 다시 같은 데로) 가장 최근 것만 지우고 앞의 것은 남는다 — 그 앞의
  *    것은 당시엔 사실이었던 소식이다.
  *  opts.createdVenueId — 이번 지정이 출처 행을 **새로 만들었다**고 지정 응답(assignVenueByUserResult.createdVenue)이 알려 준 id.
+ *    llm 지정은 인입이 venue_check.createdVenue에 같은 사실을 남겨 두므로 그것을 쓴다(호출자가 모른다).
  *    해제하는 출처가 그것이고 해제 뒤 그 출처를 쓰는 논문이 0편이며 S2 연결(s2_venue_id)이 없으면 출처 행도 지운다(빈 출처가
  *    목록·select에 남지 않게). 논문이 남아 있으면 지우지 않는다 — 다른 지정이 그 사이 같은 출처를 쓰기 시작했을 수 있다.
  *  논문 UPDATE · 소식 DELETE · 카드 닫기 · 출처 DELETE는 한 트랜잭션이다(중간 실패로 반쯤 되돌린 상태를 남기지 않는다). */
@@ -214,16 +228,24 @@ export async function unassignVenueByUser(
   const now = opts.now ?? new Date();
   return db.transaction(async (tx): Promise<UnassignVenueResult> => {
     const [paper] = await tx
-      .select({ venueId: papers.venueId, venueSource: papers.venueSource })
+      .select({ venueId: papers.venueId, venueSource: papers.venueSource, venueCheck: papers.venueCheck })
       .from(papers)
       .where(eq(papers.id, paperId));
     if (!paper) return { ok: false, status: 404, error: "not_found", message: "논문 없음" };
-    if (paper.venueSource !== "user" || paper.venueId == null) return { ok: false, status: 409, error: VENUE_NOT_USER_ERROR };
+    const source = paper.venueSource as VenueSource | null;
+    if (source == null || !UNASSIGNABLE.includes(source) || paper.venueId == null) {
+      return { ok: false, status: 409, error: VENUE_NOT_USER_ERROR };
+    }
     const venueId = paper.venueId;
+    const byLlm = source === "llm";
     const rows = await tx
       .update(papers)
-      .set({ venueId: null, venueYear: null, venueNote: null, venueSource: null })
-      .where(and(eq(papers.id, paperId), eq(papers.venueSource, "user"), eq(papers.venueId, venueId)))
+      .set({
+        venueId: null, venueYear: null, venueNote: null, venueSource: null,
+        // 사람이 LLM을 뒤집었다 — 답(verdict·reason·url)은 이력으로 남기고 표지만 더한다.
+        ...(byLlm ? { venueCheck: sql`coalesce(${papers.venueCheck}, '{}'::jsonb) || '{"overruled": true}'::jsonb` } : {}),
+      })
+      .where(and(eq(papers.id, paperId), eq(papers.venueSource, source), eq(papers.venueId, venueId)))
       .returning({ id: papers.id });
     if (rows.length === 0) return { ok: false, status: 409, error: VENUE_NOT_USER_ERROR };
     const [ev] = await tx
@@ -232,7 +254,7 @@ export async function unassignVenueByUser(
       .where(and(
         eq(paperEvents.paperId, paperId),
         eq(paperEvents.kind, "venue_change"),
-        sql`${paperEvents.detail}->>'source' = 'user'`,
+        sql`${paperEvents.detail}->>'source' = ${source}`,
         sql`${paperEvents.detail}->>'toVenueId' = ${venueId}`,
       ))
       .orderBy(desc(paperEvents.createdAt))
@@ -241,8 +263,9 @@ export async function unassignVenueByUser(
       await tx.delete(paperEvents).where(eq(paperEvents.id, ev.id));
       await expireByKeys(tx as Db, [paperEventCardKey("venue_rank", paperId, ev.id)], now);
     }
+    const createdVenueId = byLlm ? (paper.venueCheck?.createdVenue === true ? venueId : null) : opts.createdVenueId;
     let removedVenue = false;
-    if (opts.createdVenueId != null && opts.createdVenueId === venueId) {
+    if (createdVenueId != null && createdVenueId === venueId) {
       const [{ n }] = await tx.select({ n: count() }).from(papers).where(eq(papers.venueId, venueId));
       if (Number(n) === 0) {
         const gone = await tx.delete(venues).where(and(eq(venues.id, venueId), isNull(venues.s2VenueId))).returning({ id: venues.id });

@@ -1,6 +1,7 @@
-/** POST /api/venues/unassign — 사용자 출처 지정 해제(인박스 출처 흐름의 되돌리기, 2026-10-04 스펙 §2 venue 행).
- * body { paperId, createdVenueId? }. venue_source='user'인 지정만 푼다(아니면 409). createdVenueId = 지정 응답의 createdVenue가 참일 때
- * 그 출처 id — 해제 뒤 빈 출처면 행도 지운다. 검증·쓰기는 unassignVenueByUser(src/ingest/venues.ts). */
+/** POST /api/venues/unassign — 출처 지정 해제(인박스 출처 흐름의 되돌리기, 2026-10-04 스펙 §2 venue 행 · §7 LLM 지정 되돌리기).
+ * body { paperId, createdVenueId? }. venue_source ∈ {user, llm}인 지정만 푼다(아니면 409) — llm 지정을 풀면 venue_check.overruled가
+ * 서서 LLM이 다시 판정하지 않고 사람 대기로 간다. createdVenueId = 지정 응답의 createdVenue가 참일 때 그 출처 id — 해제 뒤 빈 출처면
+ * 행도 지운다(llm 지정은 venue_check.createdVenue를 쓴다). 검증·쓰기는 unassignVenueByUser(src/ingest/venues.ts). */
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db/client";
 import { unassignVenueByUser } from "@/ingest/venues";

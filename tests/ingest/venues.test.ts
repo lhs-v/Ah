@@ -1,7 +1,7 @@
 /** venue 정본(§9) — 약칭 선정·멱등 upsert·우선순위 게이트. */
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { pickShortName, venueSlug, normalizeKind, upsertVenue, upsertVenueFromS2, applyVenue, applyS2Venue, assignVenueByUser } from "@/ingest/venues";
+import { pickShortName, venueSlug, normalizeKind, upsertVenue, upsertVenueFromS2, applyVenue, applyS2Venue, assignVenueByUser, VENUE_SOURCE_PRIORITY } from "@/ingest/venues";
 import { papers, venues, paperEvents } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
@@ -91,7 +91,29 @@ describe("applyVenue — 우선순위 게이트(conferences > s2 > seed)", () =>
     expect(p.venueNote).toBe("spotlight");
   });
 
-  it("user(4)는 최상 — conferences 위에 쓰고, 자동 채널이 못 덮는다(§6.5 ③)", async () => {
+  it("llm(3 — 인박스 스펙 §7 LLM 출처 확인)은 s2·seed를 이기고 conferences·user에 진다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ id: A, title: "P", status: "ready" });
+    const v1 = await upsertVenue(db, { slug: "neurips", shortName: "NeurIPS", fullName: "NeurIPS", kind: "conference" });
+    const v2 = await upsertVenue(db, { slug: "iclr", shortName: "ICLR", fullName: "ICLR", kind: "conference" });
+    expect(VENUE_SOURCE_PRIORITY).toEqual({ seed: 1, s2: 2, llm: 3, conferences: 4, user: 5 });
+    await applyVenue(db, A, { venueId: v1, source: "s2" });
+    expect(await applyVenue(db, A, { venueId: v2, source: "llm", year: 2024, note: "oral" })).toBe(true); // s2 위에 쓴다
+    expect(await applyVenue(db, A, { venueId: v1, source: "s2" })).toBe(false); // s2·seed는 llm을 못 덮는다
+    expect(await applyVenue(db, A, { venueId: v1, source: "seed" })).toBe(false);
+    let [p] = await db.select().from(papers).where(eq(papers.id, A));
+    expect([p.venueId, p.venueYear, p.venueNote, p.venueSource]).toEqual([v2, 2024, "oral", "llm"]);
+    expect(await applyVenue(db, A, { venueId: v1, source: "conferences", year: 2024 })).toBe(true); // 학회 수확이 이긴다
+    expect(await applyVenue(db, A, { venueId: v2, source: "llm" })).toBe(false);
+    [p] = await db.select().from(papers).where(eq(papers.id, A));
+    expect(p.venueSource).toBe("conferences");
+    const B = "22222222-2222-2222-2222-222222222222";
+    await db.insert(papers).values({ id: B, title: "Q", status: "ready" });
+    await applyVenue(db, B, { venueId: v1, source: "user" });
+    expect(await applyVenue(db, B, { venueId: v2, source: "llm" })).toBe(false); // 사람이 이긴다
+  });
+
+  it("user(5)는 최상 — conferences 위에 쓰고, 자동 채널이 못 덮는다(§6.5 ③)", async () => {
     const db = await createTestDb();
     await db.insert(papers).values({ id: A, title: "P", status: "ready" });
     const v1 = await upsertVenue(db, { slug: "neurips", shortName: "NeurIPS", fullName: "NeurIPS", kind: "conference" });
