@@ -281,11 +281,13 @@ export async function dismissProposal(db: Db, revisionId: string): Promise<Propo
 
 export const NOT_DISMISSED_ERROR = "무시한 제안만 되돌릴 수 있습니다";
 export const CONCEPT_NOT_ACTIVE_ERROR = "그 사이 개념이 병합·폐기돼 제안을 되살릴 수 없습니다";
+export const MERGE_TARGET_GONE_ERROR = "그 사이 병합 대상 개념이 병합·폐기돼 제안을 되살릴 수 없습니다";
 
 /**
  * 무시 되돌리기(2026-10-04 인박스 스펙 §2 concept 행 "무시 → 되돌림(신설)") — dismissed → proposed. 인박스 최근 결정의
- * [되돌리기]가 부른다. 가드 둘: dismissed가 아니면 409(무시하지 않은 행·이미 되살린 행·적용된 행), 그 사이 대상 개념이
- * active가 아니게 됐으면 409(되살려도 listProposals가 걸러 카드가 서지 않고 [적용]은 어차피 409다 — 거짓 성공을 내지 않는다).
+ * [되돌리기]가 부른다. 가드 셋: dismissed가 아니면 409(무시하지 않은 행·이미 되살린 행·적용된 행), 그 사이 대상 개념이
+ * active가 아니게 됐으면 409, 병합 제안의 흡수처(after.to)가 active가 아니면 409(어느 쪽이든 되살려도 listProposals가 걸러
+ * 카드가 서지 않고 [적용]은 어차피 409다 — 거짓 성공·유령 제안을 내지 않는다).
  * 적용·무시와 같은 잠금 술어(loadProposal — FOR UPDATE)를 쓴다.
  */
 export async function undismissProposal(db: Db, revisionId: string): Promise<ProposalResult> {
@@ -296,6 +298,15 @@ export async function undismissProposal(db: Db, revisionId: string): Promise<Pro
     if (row.status !== "dismissed") return { ok: false, status: 409, error: NOT_DISMISSED_ERROR };
     const [target] = await tx.select({ status: methods.status }).from(methods).where(eq(methods.id, row.methodId)).limit(1);
     if (!target || target.status !== "active") return { ok: false, status: 409, error: CONCEPT_NOT_ACTIVE_ERROR };
+    // 병합 제안은 흡수처도 살아 있어야 한다 — listProposals의 targetAlive와 같은 술어(되살려도 목록이 걸러 카드가 서지 않는
+    // 유령 제안을 만들지 않는다).
+    if (row.action === "merge") {
+      const to = readAfterTo(row.after);
+      const [toRow] = to != null && isUuid(to)
+        ? await tx.select({ status: methods.status }).from(methods).where(eq(methods.id, to)).limit(1)
+        : [];
+      if (!toRow || toRow.status !== "active") return { ok: false, status: 409, error: MERGE_TARGET_GONE_ERROR };
+    }
     await tx.update(methodRevisions).set({ status: "proposed" }).where(eq(methodRevisions.id, row.id));
     return { ok: true };
   });

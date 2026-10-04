@@ -11,9 +11,9 @@ import { and, eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { entitySections, methodRevisions, methods, paperMethods, papers } from "@/db/schema";
 import {
-  EMPTY_SPLIT_ERROR, MERGE_TARGET_INVALID, NOT_PROPOSED_ERROR, PROPOSAL_NOT_FOUND, RENAME_NAME_MISSING,
-  applyProposal, dismissProposal, listProposals,
-  CONCEPT_NOT_ACTIVE_ERROR, NOT_DISMISSED_ERROR, undismissProposal,
+  CONCEPT_NOT_ACTIVE_ERROR, EMPTY_SPLIT_ERROR, MERGE_TARGET_GONE_ERROR, MERGE_TARGET_INVALID, NOT_DISMISSED_ERROR, NOT_PROPOSED_ERROR,
+  PROPOSAL_NOT_FOUND, RENAME_NAME_MISSING,
+  applyProposal, dismissProposal, listProposals, undismissProposal,
 } from "@/curate/proposals";
 import { revertMethodRevision } from "@/curate/revert";
 
@@ -464,5 +464,24 @@ describe("undismissProposal — 무시 되돌리기(dismissed → proposed)", ()
     await db.update(methods).set({ status: "discarded" }).where(eq(methods.id, m.id));
     expect(await undismissProposal(db, split.id)).toEqual({ ok: false, status: 409, error: CONCEPT_NOT_ACTIVE_ERROR });
     expect((await db.select().from(methodRevisions).where(eq(methodRevisions.id, split.id)))[0].status).toBe("dismissed");
+  });
+
+  it("병합 제안은 흡수처도 active여야 — 아니면 409(유령 제안을 되살리지 않는다), 살아 있으면 목록에 다시 선다", async () => {
+    const db = await createTestDb();
+    const from = await seedMethod(db, "from", "From");
+    const to = await seedMethod(db, "to", "To");
+    const gone = await seedMethod(db, "gone", "Gone");
+    await db.update(methods).set({ status: "merged", mergedIntoId: to.id }).where(eq(methods.id, gone.id));
+    const [toGone] = await db.insert(methodRevisions).values({
+      methodId: from.id, action: "merge", status: "dismissed", actor: "llm", after: { to: gone.id, toName: "Gone" }, reason: "r",
+    }).returning();
+    const [toAlive] = await db.insert(methodRevisions).values({
+      methodId: from.id, action: "merge", status: "dismissed", actor: "llm", after: { to: to.id, toName: "To" }, reason: "r",
+    }).returning();
+
+    expect(await undismissProposal(db, toGone.id)).toEqual({ ok: false, status: 409, error: MERGE_TARGET_GONE_ERROR });
+    expect((await db.select().from(methodRevisions).where(eq(methodRevisions.id, toGone.id)))[0].status).toBe("dismissed");
+    expect(await undismissProposal(db, toAlive.id)).toEqual({ ok: true });
+    expect((await listProposals(db)).map((r) => r.revisionId)).toEqual([toAlive.id]);
   });
 });
