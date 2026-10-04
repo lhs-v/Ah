@@ -12,8 +12,11 @@
 import { cmpStr } from "@/lib/cmp";
 import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { papers, venues } from "@/db/schema";
+import { papers, venues, type VenueCheck } from "@/db/schema";
 import { venueSlug } from "@/ingest/venues";
+import {
+  loadVenueJobOn, venueAwaitingUser, venueLlmTurn, type VenueCheckState, type VenueGapSection,
+} from "@/ops/venue-awaiting";
 
 /** venue 수동 확정 후보 여부(§9): 정본 미연결 + 원문 문자열이 유의미(arXiv/저장소류 아님). 순수.
  *  2026-10-04 인박스: status-data에서 이리로 옮겼다 — 술어와 그것을 쓰는 집합(loadVenueGap)이 한 모듈에 있어야
@@ -33,7 +36,25 @@ export type VenueConfirmItem = {
   venueText: string; // 원문 채널이 준 게재처 문자열(미게재 섹션은 빈 문자열 또는 "arXiv")
   pubYear: number | null; // 발표 연도(publicationDate 연) — 게재 연도(venueYear) 입력의 힌트일 뿐, 확정값 아님.
   suggestions: VenueSuggestion[]; // 기존 venue 중 원문과 근접한 후보(신뢰 내림 — 미게재 섹션은 항상 [])
+  /** LLM 출처 확인(verify.venue — 인박스 스펙 §7)이 남긴 기록(없으면 null) — 카드의 사유 한 줄·선택 목록의 "LLM 확인" 표시 재료. */
+  llm: VenueLlmRecord | null;
 };
+
+/** 카드에 싣는 LLM 기록(직렬화 가능 — at은 ISO 문자열). attempts = 답 없이 끝난 시도 수. */
+export type VenueLlmRecord = {
+  verdict: VenueCheck["verdict"] | null; reason: string | null; url: string | null; at: string | null;
+  overruled: boolean; attempts: number;
+};
+
+function llmRecordOf(r: VenueCheckState): VenueLlmRecord | null {
+  const c = r.venueCheck;
+  if (c == null && r.venueVerifyAttempts === 0) return null;
+  return {
+    verdict: c?.verdict ?? null, reason: c?.reason ?? null, url: c?.url ?? null,
+    at: r.venueCheckedAt ? r.venueCheckedAt.toISOString() : null,
+    overruled: c?.overruled === true, attempts: r.venueVerifyAttempts,
+  };
+}
 /** 확정 덱 = 성격 다른 두 섹션(07-20 사용자 — reconcile 신원/성격 분리와 동형) + 전체 venue 목록(드롭다운).
  *  unlinked = 게재처 문자열은 있는데 정본 미연결(자동 제안 있음) · unpublished = arXiv-only(제안 없음·수기만).
  *  allVenues = 정본 전량(제안에 없는 기존 출처를 드롭다운에서 고르게 — 중복 생성 방지, 허브 VenueConnect와 동등). */
@@ -107,31 +128,68 @@ export function suggestVenues(
   return out.slice(0, maxN);
 }
 
-export type VenueGapRow = { id: string; title: string | null; venue: string | null; publicationDate: string | null };
+export type VenueGapRow = VenueCheckState & {
+  id: string; title: string | null; venue: string | null; publicationDate: string | null; createdAt: Date;
+};
+
+export type VenueGap = {
+  /** 출처 미연결 후보 전부(게재처 문자열 유의미 — isVenueCandidate). */
+  unlinked: VenueGapRow[];
+  /** 출처가 없는 논문(arXiv-only/빈 문자열 — isUnpublishedVenueTarget). 선택 목록(H6). */
+  unpublished: VenueGapRow[];
+  /** verify.venue 잡이 켜져 있는가(loadVenueJobOn). */
+  jobOn: boolean;
+  /** 사람 차례 = unlinked ∧ venueAwaitingUser(잡 켜짐) — 인박스 출처 흐름의 대기 수·카드. */
+  awaitingUser: VenueGapRow[];
+  /** 기계 차례 = venueLlmTurn — ① unlinked 먼저 ② unpublished(잡 켜짐과 무관 — 검증기 선별 재료, 결정론 순서). */
+  llmTurn: { section: VenueGapSection; row: VenueGapRow }[];
+};
+
+/** 기계 차례 순서 — 안 본 것 먼저 → 오래전에 본 것 → 수집 순(created_at) → id. 결정론(검증기 select 계약). */
+function llmOrder(a: VenueGapRow, b: VenueGapRow): number {
+  const at = (r: VenueGapRow) => (r.venueCheckedAt == null ? -1 : r.venueCheckedAt.getTime());
+  return at(a) - at(b) || a.createdAt.getTime() - b.createdAt.getTime() || cmpStr(a.id, b.id);
+}
 
 /** 정본 미연결 논문 두 섹션의 **한 벌 정의** — 덱(loadVenueConfirmDeck)과 인박스 venue 흐름 수(loadInboxCounts =
- *  unlinked 길이)가 이 함수 하나를 쓴다(2026-10-04 인박스 스펙 §2 — 전엔 상태 탭 수만 mapStatus 필터가 없어 덱과 갈렸다).
+ *  awaitingUser 길이)·검증기 선별(llmTurn)·/status "출처 검증 대기"가 이 함수 하나를 쓴다(2026-10-04 인박스 스펙 §2·§7 — 전엔 상태
+ *  탭 수만 mapStatus 필터가 없어 덱과 갈렸다).
  *  unlinked = 게재처 문자열 유의미(isVenueCandidate) · unpublished = arXiv-only/빈 문자열(isUnpublishedVenueTarget).
  *  둘은 상호배타·합집합 = 정본 미연결 전체. 지도에 실제 뜨는 논문만(mapStatus=active — 지도 venuePos와 동일 필터).
- *  정렬 없음(덱이 정렬한다). */
-export async function loadVenueGap(db: Db): Promise<{ unlinked: VenueGapRow[]; unpublished: VenueGapRow[] }> {
-  const rows = await db
-    .select({
-      id: papers.id,
-      title: papers.title,
-      venue: papers.venue,
-      publicationDate: papers.publicationDate,
-    })
-    .from(papers)
-    .where(and(isNull(papers.venueId), eq(papers.mapStatus, "active")));
+ *  누구 차례인지는 src/ops/venue-awaiting.ts 술어 한 벌. unlinked·unpublished·awaitingUser는 정렬 없음(덱이 정렬한다). */
+export async function loadVenueGap(db: Db, now: Date = new Date()): Promise<VenueGap> {
+  const [rows, jobOn] = await Promise.all([
+    db
+      .select({
+        id: papers.id,
+        title: papers.title,
+        venue: papers.venue,
+        publicationDate: papers.publicationDate,
+        createdAt: papers.createdAt,
+        venueCheckedAt: papers.venueCheckedAt,
+        venueCheck: papers.venueCheck,
+        venueVerifyAttempts: papers.venueVerifyAttempts,
+      })
+      .from(papers)
+      .where(and(isNull(papers.venueId), eq(papers.mapStatus, "active"))),
+    loadVenueJobOn(db),
+  ]);
+  const unlinked = rows.filter((r) => isVenueCandidate(null, r.venue));
+  const unpublished = rows.filter((r) => isUnpublishedVenueTarget(null, r.venue));
+  const turn = (section: VenueGapSection, list: VenueGapRow[]) =>
+    list.filter((r) => venueLlmTurn(section, r, now)).sort(llmOrder).map((row) => ({ section, row }));
   return {
-    unlinked: rows.filter((r) => isVenueCandidate(null, r.venue)),
-    unpublished: rows.filter((r) => isUnpublishedVenueTarget(null, r.venue)),
+    unlinked,
+    unpublished,
+    jobOn,
+    awaitingUser: unlinked.filter((r) => venueAwaitingUser(r, jobOn)),
+    llmTurn: [...turn("unlinked", unlinked), ...turn("unpublished", unpublished)],
   };
 }
 
 /** venue 확정 덱 로드(§9 운영탭, 07-20) — 정본 미연결 논문을 두 섹션으로(집합은 loadVenueGap 한 벌).
- *  unlinked → 자동 매칭 제안 첨부. unpublished → 제안 없이 수기 확정("사실 이건 어디 실렸다").
+ *  unlinked → 사람 차례(gap.awaitingUser — LLM 출처 확인이 켜져 있으면 LLM이 끝내지 못한 것만)에 자동 매칭 제안 첨부.
+ *  unpublished → 제안 없이 수기 확정("사실 이건 어디 실렸다"). 두 섹션 모두 LLM 기록(llm)을 싣는다.
  *  파생 사본 0 — 매 호출 직독. 정렬: 제목 사전순(결정적·안정 커서). */
 export async function loadVenueConfirmDeck(db: Db): Promise<VenueConfirmDeck> {
   const gap = await loadVenueGap(db);
@@ -148,12 +206,14 @@ export async function loadVenueConfirmDeck(db: Db): Promise<VenueConfirmDeck> {
     return m ? Number(m[0]) : null;
   };
   const byTitle = (a: { title: string | null }, b: { title: string | null }) => cmpStr(a.title ?? "", b.title ?? "");
-  const unlinked = [...gap.unlinked].sort(byTitle).map((r) => ({
+  // 대기 섹션 = 사람 차례만(venue-awaiting venueAwaitingUser — 잡이 켜져 있으면 LLM이 끝내지 못한 것, 꺼져 있으면 미연결 후보 전부).
+  const unlinked = [...gap.awaitingUser].sort(byTitle).map((r) => ({
     paperId: r.id,
     title: r.title,
     venueText: (r.venue ?? "").trim(),
     pubYear: pubYearOf(r.publicationDate),
     suggestions: suggestVenues(r.venue ?? "", existing),
+    llm: llmRecordOf(r),
   }));
   const unpublished = [...gap.unpublished].sort(byTitle).map((r) => ({
     paperId: r.id,
@@ -161,6 +221,7 @@ export async function loadVenueConfirmDeck(db: Db): Promise<VenueConfirmDeck> {
     venueText: (r.venue ?? "").trim(), // 빈 문자열 또는 "arXiv"류
     pubYear: pubYearOf(r.publicationDate),
     suggestions: [] as VenueSuggestion[], // 원문이 게재처가 아니라 자동 매칭 불가 — 수기만
+    llm: llmRecordOf(r),
   }));
   return { unlinked, unpublished, allVenues };
 }

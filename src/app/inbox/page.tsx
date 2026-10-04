@@ -10,7 +10,9 @@ import {
 import { loadAuthorDeck } from "@/inbox/load-author";
 import { loadConceptDeck } from "@/inbox/load-concept";
 import { loadAliasDeck } from "@/inbox/load-alias";
-import { VENUE_ARXIV_HREF, loadVenueDeck, parseVenueScope, venueOptionalLabel } from "@/inbox/load-venue";
+import {
+  VENUE_ARXIV_HREF, VENUE_LLM_HREF, loadVenueDeck, parseVenueScope, venueLlmCountLabel, venueLlmLabel, venueOptionalLabel,
+} from "@/inbox/load-venue";
 import { firstStream, parseStream, type StreamKey } from "@/inbox/streams";
 import { backLabel, backLinkRedundant, isInternalFrom, withFrom } from "@/app/nav-back";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
@@ -26,6 +28,7 @@ import { LeadMissingLine, exitTarget, mutedLine, streamHref } from "./stage-part
 //   ?stream=<key>  고른 흐름. 없으면 수가 있는 첫 흐름(전부 0이면 첫 흐름).
 //   ?scope=arxiv   출처 확정(venue)의 선택 목록 — 출처가 없는 논문(arXiv 전용 + 출처 문자열 없는 업로드, 대기 수 밖, 스펙 H6).
 //   ?scope=llm     인용 확인(citation)의 선택 목록 — LLM(verify.citation)이 최근 30일에 판정한 쌍(대기 수 밖, 스펙 §7).
+//                  출처 확정(venue)에서는 LLM(verify.venue)이 최근 30일에 지정한 출처(대기 수 밖, 스펙 §7) — 같은 모양.
 //   ?paper= · ?mode=focus · ?expand=  옛 여정 큐 링크 계약(insights/paper-next-action.ts·논문 페이지 collapsed 카드) — 흐름 없이 와도
 //                  수집 복구로 가고, ?paper=·?expand=가 가리킨 논문 카드가 맨 앞에 선다(목록·한 편 모드는 무대가 대신한다).
 //   ?from=  복귀처(nav-back 규약) — 백링크, 흐름을 옮겨도(레일) 이어 붙는다.
@@ -102,11 +105,22 @@ export default async function InboxPage(props: {
   } else if (stream === "concept") {
     stage = <InboxStage stream="concept" items={await loadConceptDeck(db)} />;
   } else if (stream === "venue") {
-    // 출처 확정 — 기본은 대기 목록(미연결), ?scope=arxiv는 대기 수에 넣지 않는 선택 목록(스펙 H6).
+    // 출처 확정 — 기본은 대기 목록(미연결 중 사람 차례), ?scope=arxiv는 대기 수에 넣지 않는 선택 목록(스펙 H6),
+    // ?scope=llm은 LLM이 최근 30일에 지정한 출처의 선택 목록(스펙 §7 — 인용 scope=llm과 같은 모양).
     const scope = parseVenueScope(one(searchParams.scope));
     const deck = await loadVenueDeck(db, scope);
     const keep = (href: string) => (from ? withFrom(href, from) : href);
-    stage = scope === "arxiv" ? (
+    stage = scope === "llm" ? (
+      <InboxStage
+        stream="venue" items={deck.items}
+        above={
+          <p style={mutedLine}>
+            {venueLlmCountLabel(deck.llmCount)}. 판단 대기가 아닌 선택 목록입니다 — 되돌린 논문은 출처 확정으로 갑니다.{" "}
+            <Link href={streamHref("venue", from)} style={{ color: "var(--link)" }}>← 대기 목록으로</Link>
+          </p>
+        }
+      />
+    ) : scope === "arxiv" ? (
       <InboxStage
         stream="venue" items={deck.items}
         above={
@@ -119,12 +133,21 @@ export default async function InboxPage(props: {
     ) : (
       <InboxStage
         stream="venue" items={deck.items}
-        below={deck.arxivCount > 0 ? (
-          <p style={mutedLine}>
-            <Link href={keep(VENUE_ARXIV_HREF)} style={{ color: "var(--link)" }}>
-              {venueOptionalLabel(deck.arxivCount)} →
-            </Link>
-          </p>
+        below={deck.arxivCount > 0 || deck.llmCount > 0 ? (
+          <>
+            {deck.llmCount > 0 && (
+              <p style={mutedLine}>
+                <Link href={keep(VENUE_LLM_HREF)} style={{ color: "var(--link)" }}>{venueLlmLabel(deck.llmCount)} →</Link>
+              </p>
+            )}
+            {deck.arxivCount > 0 && (
+              <p style={mutedLine}>
+                <Link href={keep(VENUE_ARXIV_HREF)} style={{ color: "var(--link)" }}>
+                  {venueOptionalLabel(deck.arxivCount)} →
+                </Link>
+              </p>
+            )}
+          </>
         ) : undefined}
       />
     );

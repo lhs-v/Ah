@@ -32,7 +32,7 @@ import { unitCooldown } from "./cooldown";
 import { trackLlm, blockedUnit, emptyUnit } from "./common";
 import type { JobCtx, JobRunners, UnitResult } from "./types";
 
-export type VerifyKind = "benchmark" | "author" | "institution" | "citation";
+export type VerifyKind = "benchmark" | "author" | "institution" | "citation" | "venue";
 
 /** hasWork가 보는 verify 버킷 상한 — 선별은 순수 읽기 SQL 3~4문장(네트워크 0)이라 크게 둔다(표시 "백로그 N"의 재료).
  *  verify.*는 cheapBacklog 잡이다 — 웹 상태 표가 렌더마다 이 hasWork를 부르므로 select에 네트워크·LLM을 넣으면 안 된다. */

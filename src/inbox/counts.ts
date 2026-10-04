@@ -13,10 +13,12 @@
  *   citation pending 중 사람 차례 — verify.citation 잡이 켜져 있으면 LLM이 끝내지 못한 것(unsure·시도 소진·사람이 LLM을 뒤집음)만,
  *            꺼져 있으면 pending 전부(스펙 §7). "중요도" 선택 카드는 세지 않는다 — citations/awaiting citationAwaitingUser 한 벌
  *            (카드 로더 load-citation.ts와 같은 술어 · 켜짐 판정 loadCitationJobOn)
- *   venue    loadVenueGap(db).unlinked — 출처 확정 덱과 **같은 함수**(mapStatus=active 포함). arXiv 전용은 세지 않는다(H6)
+ *   venue    loadVenueGap(db).awaitingUser — 출처 미연결 후보 중 사람 차례(verify.venue 잡이 켜져 있으면 LLM이 끝내지 못한 것(답함·시도
+ *            소진·사람이 LLM 지정을 뒤집음)만, 꺼져 있으면 후보 전부 — 스펙 §7). 출처 확정 덱과 **같은 함수**(mapStatus=active 포함 ·
+ *            술어는 ops/venue-awaiting venueAwaitingUser 한 벌). 출처가 없는 논문은 세지 않는다(H6)
  *   concept  listProposals 길이 — 개념 제안 화면과 같은 셈(묵은 제안 여과까지)
  *
- * 비용: count 3방(+ 인용 잡 켜짐 job_policy 1행) + 여정 큐 1방(요청 단위 cache — 홈의 loadHomeData와 나눠 쓴다) + 정본 미연결·active 행 1방 + 제안 2방.
+ * 비용: count 3방(+ 인용 잡 켜짐 job_policy 1행) + 여정 큐 1방(요청 단위 cache — 홈의 loadHomeData와 나눠 쓴다) + 정본 미연결·active 행 1방(+ 출처 잡 켜짐 job_policy 1행) + 제안 2방.
  * layout이 매 요청 부르므로 요청당 1회로 묶는다(React cache — 감사 G-3 규율).
  */
 import { cache } from "react";
@@ -49,7 +51,7 @@ export const loadInboxCounts = cache(async function loadInboxCounts(db: Db): Pro
     author: Number(author?.n ?? 0),
     alias: Number(alias?.n ?? 0),
     citation: Number(citation?.n ?? 0),
-    venue: venueGap.unlinked.length,
+    venue: venueGap.awaitingUser.length,
     concept: proposals.length,
   };
 });

@@ -16,6 +16,7 @@ import { t, tFull, tKo } from "@/app/terms";
 import { fmtAbs, fmtDate, fmtWhen } from "@/app/format-time";
 import { INSTITUTION_ENTITY_MIN_PAPERS, INSTITUTION_PROMOTE_BATCH } from "@/db/schema";
 import { CITATION_VERIFY_BATCH } from "@/verify/citation/select";
+import { VENUE_RECHECK_DAYS, VENUE_VERIFY_JOB } from "@/ops/venue-awaiting";
 import { STREAM_KEYS, STREAM_META, inboxHref } from "@/inbox/streams";
 import { ingestStepLabel } from "@/ingest/step-labels";
 
@@ -106,6 +107,8 @@ export default async function StatusPage() {
   //   — 이 수 = 그 선택 카드 수(같은 상수 src/citations/awaiting.ts CITATION_IMPORTANCE_OPTIONAL).
   // 형식 미인식은 전용 목록 화면이 아직 없어 지표로 둔다(07-19 리뷰).
   const jobName = (id: keyof typeof JOB_META) => `잡 관리의 '${JOB_META[id].label}'`;
+  // 잡 id 리터럴을 한글 문구 안에 두지 않는다(tests/home/terms.test.ts의 소문자 venue 검사 — 식별자는 문구 밖에서 꺼낸다).
+  const venueJobName = jobName(VENUE_VERIFY_JOB);
   const streamItems: QueueItem[] = STREAM_KEYS.map((k) => ({
     // W2-1(?from=): 인박스로 들어가면 백링크가 상태로 복귀하도록 from 부착.
     label: STREAM_META[k].label, n: queue.streams[k], href: withFrom(inboxHref(k), "/status"),
@@ -148,6 +151,13 @@ export default async function StatusPage() {
       hint: queue.citationVerifyJobOn
         ? `LLM 인용 확인 — 규칙이 신원을 확정하지 못했고 LLM이 아직 보지 않은 인용 쌍 수(${CITATION_VERIFY_BATCH}쌍 묶음이 LLM 호출 1회 = 남은 호출 ${Math.ceil(queue.citationVerifyPending / CITATION_VERIFY_BATCH)}회). ${jobName("verify.citation")} 잡이 시간당 상한만큼 처리하고, 못 정한 쌍만 인용 확인에 남깁니다`
         : `${jobName("verify.citation")} 잡이 꺼져 있어 대기 쌍 전부가 인용 확인(사람)으로 갑니다 — 켜면 LLM이 먼저 판정합니다` },
+    // 출처 검증 대기(2026-10-04 인박스 스펙 §7) — verify.venue의 기계 차례인 논문 수(status-data.ts StatusQueue.venueVerifyPending) — 두 갈래의
+    // **합**(기관 검증 카드와 같은 규율 — hint가 가른다). 단위 논문 1편 = 호출 1회. href가 null인 이유: 비우는 수단이 잡 회차다 — LLM이 끝내지
+    // 못한 미연결 후보는 위 출처 확정 흐름 카드가 센다(겹치지 않는다). 잡이 꺼져 있으면 0이고 미연결 후보는 출처 확정으로 간다.
+    { label: "출처 검증 대기", n: queue.venueVerifyPending.unlinked + queue.venueVerifyPending.unpublished, href: null,
+      hint: queue.venueVerifyJobOn
+        ? `LLM 출처 확인 — 출처 미연결 후보 중 LLM이 아직 보지 않은 논문 ${queue.venueVerifyPending.unlinked}편 · 출처가 없는 논문 중 안 봤거나 본 지 ${VENUE_RECHECK_DAYS}일 지난 논문 ${queue.venueVerifyPending.unpublished}편(1편이 LLM 호출 1회 — 미연결 후보가 먼저). ${venueJobName} 잡이 시간당 상한만큼 처리하고, 못 정한 미연결 후보만 출처 확정에 남깁니다`
+        : `${venueJobName} 잡이 꺼져 있어 출처 미연결 후보 전부가 출처 확정(사람)으로 갑니다 — 켜면 LLM이 먼저 확인합니다` },
     // 성장 임계 카운터(S-Task A4 · ARCHITECTURE §4 🟡→G1) — 대기열이 아니라 성장 축(총 행수).
     // 임계 감시를 사람 기억에서 화면으로: 처방과 임계는 hint에(정본은 ARCHITECTURE 위험 대장).
     { label: "절 이력 총량", n: queue.revisionsTotal, href: null, hint: "entity_revisions 총 행수 — no_change까지 남겨 단조 증가(R17). 수천 행이면 /status·게이트의 전량 스캔을 DISTINCT ON+인덱스로 바꿀 임계(R12)" },

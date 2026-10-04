@@ -18,6 +18,7 @@ import { selectNoteTargets, selectSuggestTargets } from "@/notes/select-targets"
 import { selectEnrichTargetsWithStats } from "@/classify/enrich-targets";
 import { countAuthorVerifyTargets } from "@/verify/author/select";
 import { countInstitutionVerifyTargets } from "@/verify/institution/select";
+import { loadVenueGap } from "@/ops/venue-confirm";
 
 export type StatusQueue = {
   // 인박스 여섯 흐름의 남은 수(2026-10-04 인박스 스펙 H8) — 내비 뱃지·홈 판단 대기와 같은 loadInboxCounts 한 벌.
@@ -58,6 +59,11 @@ export type StatusQueue = {
   // 잡이 꺼져 있으면 0이다: 그 쌍들은 사람 차례로 인박스 인용 확인 수(streams.citation)에 들어 있다(두 수가 겹치지 않게).
   citationVerifyPending: number;
   citationVerifyJobOn: boolean;
+  // 출처 검증 대기(2026-10-04 인박스 스펙 §7 — verify.venue의 백로그). 단위는 **논문**(1편 = LLM 호출 1회). 기계 차례 = loadVenueGap().llmTurn
+  // (검증기 선별과 같은 함수 — venue-awaiting venueLlmTurn) — ① 출처 미연결 후보(unlinked) ② 출처가 없는 논문(unpublished, 90일 재확인 포함).
+  // 잡이 꺼져 있으면 둘 다 0이다: 미연결 후보는 사람 차례로 인박스 출처 확정 수(streams.venue)에 들어 있다(두 수가 겹치지 않게).
+  venueVerifyPending: { unlinked: number; unpublished: number };
+  venueVerifyJobOn: boolean;
   // ── 성장 임계 카운터(S-Task A4 · ARCHITECTURE §4 🟡 → G1) — 대기열이 아니라 성장 축이라
   // 상태 불문 **총 행수**다. 임계 도달 시의 처방이 각 저장소 도크에 적혀 있고, 이 두 숫자가 그
   // "도달했는가"를 사람 기억 대신 화면이 답하게 한다.
@@ -157,6 +163,12 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   const [citationVerifyRow] = await db.select({ n: count() }).from(citations).where(citationAwaitingLlm(citationVerifyJobOn));
   const citationVerifyPending = Number(citationVerifyRow?.n ?? 0);
 
+  // 출처 검증 대기 — 기계 차례인 논문 수(정본 미연결·active 행 1방 + 켜짐 job_policy 1행). 사람 차례는 위 streams.venue(같은 loadVenueGap 한 벌).
+  const venueGap = await loadVenueGap(db, nowDate);
+  const venueVerifyJobOn = venueGap.jobOn;
+  const venueTurn = (s: "unlinked" | "unpublished") => (venueVerifyJobOn ? venueGap.llmTurn.filter((t) => t.section === s).length : 0);
+  const venueVerifyPending = { unlinked: venueTurn("unlinked"), unpublished: venueTurn("unpublished") };
+
   // 성장 임계 카운터(A4) — count(*) 두 개라 가볍다(위 D 스캔과 달리 payload를 끌어오지 않는다).
   const [revTotal] = await db.select({ n: count() }).from(entityRevisions);
   const [inboxTotalRow] = await db.select({ n: count() }).from(classifyInbox);
@@ -219,6 +231,8 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
       institutionVerifyPending,
       citationVerifyPending,
       citationVerifyJobOn,
+      venueVerifyPending,
+      venueVerifyJobOn,
       revisionsTotal: Number(revTotal?.n ?? 0),
       inboxTotal: Number(inboxTotalRow?.n ?? 0),
     },

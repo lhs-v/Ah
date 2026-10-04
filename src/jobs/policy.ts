@@ -156,7 +156,7 @@ export async function loadJobEnabled(db: Db, jobId: JobId): Promise<boolean> {
   return effectiveEnabled(JOB_META[jobId], row);
 }
 
-/** 15잡(judge 은퇴 · spotlight·verify.citation 추가) 전부의 유효 정책. llm을 이미 읽었으면 넘겨 한 번 덜 읽는다(데몬 틱마다 부른다). */
+/** 16잡(judge 은퇴 · spotlight·verify.citation·verify.venue 추가) 전부의 유효 정책. llm을 이미 읽었으면 넘겨 한 번 덜 읽는다(데몬 틱마다 부른다). */
 export async function loadJobPolicies(db: Db, llm?: LlmPolicy): Promise<Record<JobId, EffectiveJobPolicy>> {
   const global = llm ?? (await loadLlmPolicy(db));
   const rows = await loadJobPolicyRows(db);

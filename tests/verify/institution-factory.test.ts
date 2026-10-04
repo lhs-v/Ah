@@ -22,8 +22,8 @@ const promoteJson = (raw: string) => JSON.stringify({ decisions: [{ raw, action:
 const profileJson = JSON.stringify({ sections: { definition: { text: "소개(출처: 홈페이지)", reason: "첫 프로필" }, usage: "no_change" }, links: [] });
 
 describe("createInstitutionVerifier", () => {
-  it("등록: VERIFIER_FACTORIES = [benchmark, author, institution, citation] · name/allowedTools/targetLabel/cardCount/targetNote", async () => {
-    expect(VERIFIER_FACTORIES.map((f) => f(deps).name)).toEqual(["benchmark", "author", "institution", "citation"]);
+  it("등록: VERIFIER_FACTORIES = [benchmark, author, institution, citation, venue] · name/allowedTools/targetLabel/cardCount/targetNote", async () => {
+    expect(VERIFIER_FACTORIES.map((f) => f(deps).name)).toEqual(["benchmark", "author", "institution", "citation", "venue"]);
     const v = createInstitutionVerifier(deps);
     expect(v.allowedTools).toEqual(["WebSearch"]);
     await seedPendingRaw(db, "Google Brain"); await seedPendingRaw(db, "Meta");

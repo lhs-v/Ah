@@ -88,11 +88,27 @@ describe("loadInboxCounts", () => {
       { id: P4, title: "도착 라운지", venue: "NeurIPS", status: "ready", mapStatus: "pending_entry" }, // 지도 밖 — 덱에도 없다
       { id: P5, title: "보관", venue: "ACL", status: "ready", mapStatus: "shelved" },
     ]);
+    await saveJobPolicy(db, "verify.venue", { enabled: false }); // 출처 검증 잡이 꺼져 있으면 미연결 후보 전부가 사람 대기(LLM 잡 이전 동작)
     const counts = await loadInboxCounts(db);
     const deck = await loadVenueConfirmDeck(db);
     expect(counts.venue).toBe(2);
     expect(counts.venue).toBe(deck.unlinked.length); // 수와 덱이 같은 함수(loadVenueGap)
     expect(deck.unpublished.map((r) => r.paperId)).toEqual([P3]);
+  });
+
+  it("venue — 출처 검증 잡이 켜져 있으면(기본) 미연결 후보 중 사람 차례만(스펙 §7): LLM이 답함·시도 소진·사람이 LLM 지정을 뒤집음 · 안 본 것은 LLM 차례", async () => {
+    const db = await createTestDb();
+    const seen = new Date("2026-10-01T00:00:00Z");
+    await db.insert(papers).values([
+      { id: P1, title: "안 봄", venue: "ICML", status: "ready", mapStatus: "active" }, // LLM 차례 — 세지 않는다(H6)
+      { id: P2, title: "못 정함", venue: "ICML", status: "ready", mapStatus: "active", venueCheckedAt: seen, venueCheck: { verdict: "unsure", reason: "r" } },
+      { id: P3, title: "시도 소진", venue: "ICML", status: "ready", mapStatus: "active", venueVerifyAttempts: 3 },
+      { id: P4, title: "되돌림", venue: "ICML", status: "ready", mapStatus: "active", venueCheckedAt: seen, venueCheck: { verdict: "assigned", reason: "r", overruled: true } },
+      { id: P5, title: "arXiv 전용 — 안 봄", venue: "arXiv", status: "ready", mapStatus: "active" }, // 선택 목록 — 어느 쪽 대기도 아니다
+    ]);
+    const deck = await loadVenueConfirmDeck(db);
+    expect((await loadInboxCounts(db)).venue).toBe(3);
+    expect(deck.unlinked.map((r) => r.title).sort()).toEqual(["되돌림", "못 정함", "시도 소진"].sort());
   });
 
   it("concept — listProposals와 같은 셈(묵은 제안·무시한 제안은 빠진다)", async () => {

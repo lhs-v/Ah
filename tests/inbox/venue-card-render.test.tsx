@@ -10,6 +10,7 @@ import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import InboxStage from "@/app/inbox/inbox-stage";
+import { venueLlmNote } from "@/app/inbox/venue-card";
 import type { VenueItem } from "@/inbox/load-venue";
 import { STREAM_META } from "@/inbox/streams";
 
@@ -26,6 +27,7 @@ const linked: VenueItem = {
     { venueId: "v-a", shortName: "A", slug: "a", match: "token" },
     { venueId: "v-b", shortName: "B4", slug: "b4", match: "token" }, // 넷째 제안 — 행동 줄에 서지 않는다
   ],
+  llm: null, assigned: null,
 };
 const other: VenueItem = { ...linked, paperId: "p2", title: "Other", suggestions: [] };
 
@@ -75,10 +77,65 @@ describe("출처 확정 카드 — 갈래", () => {
     expect(html).toContain("자동 제안은 없습니다");
     expect(html).toContain("선택 1 / 1"); // 대기 수 밖 — 선택 구간으로 센다
   });
+  it("LLM 기록 없는 카드에는 LLM 줄이 없다", () => {
+    expect(render(<InboxStage stream="venue" items={[other]} />)).not.toContain("LLM");
+  });
   it("빈 흐름은 진행할 목록 없음 + emptyNote, 위·아래 줄은 그대로 선다", () => {
     const html = render(<InboxStage stream="venue" items={[]} above={<p>위 줄</p>} />);
     expect(html).toContain("진행할 목록 없음");
     expect(html).toContain(STREAM_META.venue.emptyNote);
     expect(html).toContain("<p>위 줄</p>");
+  });
+});
+
+// LLM 출처 확인(verify.venue — 2026-10-04 인박스 스펙 §7): 카드의 LLM 기록 한 줄 · arXiv 목록의 "LLM 확인" 표시 · ?scope=llm 카드.
+const llmRec = (over: Partial<NonNullable<VenueItem["llm"]>>): NonNullable<VenueItem["llm"]> => ({
+  verdict: null, reason: null, url: null, at: null, overruled: false, attempts: 0, ...over,
+});
+const AT = new Date(2026, 9, 1, 12).toISOString(); // 로컬 2026-10-01 정오(fmtYmd는 로컬 날짜)
+
+describe("venueLlmNote — LLM 기록 한 줄", () => {
+  it("대기 카드: 못 정함 사유 · 되돌린 논문 · 출처를 못 찾음 · 답 못 읽음(시도 수) · 기록 없음은 null", () => {
+    expect(venueLlmNote({ ...linked, llm: llmRec({ verdict: "unsure", reason: "학회 두 곳에 같은 제목" }) })).toBe("LLM이 못 정함 — 학회 두 곳에 같은 제목");
+    expect(venueLlmNote({ ...linked, llm: llmRec({ verdict: "assigned", overruled: true }) })).toBe("LLM 지정을 되돌린 논문 — LLM은 다시 묻지 않는다");
+    expect(venueLlmNote({ ...linked, llm: llmRec({ verdict: "unpublished", reason: "프리프린트뿐" }) })).toBe("LLM이 출처를 찾지 못함(원문 출처 표기와 어긋남) — 프리프린트뿐");
+    expect(venueLlmNote({ ...linked, llm: llmRec({ attempts: 3 }) })).toBe("LLM이 답을 읽지 못했다(시도 3회)");
+    expect(venueLlmNote(linked)).toBeNull();
+  });
+  it("arXiv 목록: LLM 확인: 출처 없음(날짜) · 못 정함(날짜)", () => {
+    const arxiv: VenueItem = { ...other, scope: "arxiv", llm: llmRec({ verdict: "unpublished", reason: "r", at: AT }) };
+    expect(venueLlmNote(arxiv)).toBe("LLM 확인: 출처 없음(2026-10-01)");
+    expect(venueLlmNote({ ...arxiv, llm: llmRec({ verdict: "unsure", at: AT }) })).toBe("LLM이 못 정함(2026-10-01)");
+  });
+});
+
+describe("InboxStage — 출처 카드 × LLM", () => {
+  it("unsure 대기 카드: 사유 줄 + 근거 URL 링크 · 행동은 그대로", () => {
+    const it0: VenueItem = { ...linked, llm: llmRec({ verdict: "unsure", reason: "근거 URL이 열리지 않음 — 학회 페이지", url: "https://icml.cc/x", at: AT }) };
+    const html = render(<InboxStage stream="venue" items={[it0]} />);
+    expect(html).toContain("LLM이 못 정함 — 근거 URL이 열리지 않음 — 학회 페이지");
+    expect(html).toContain('href="https://icml.cc/x"');
+    expect(html).toMatch(/<button[^>]*>목록·새 출처<\/button>/);
+  });
+  it("arXiv 목록 카드: LLM 확인: 출처 없음(날짜)", () => {
+    const arxiv: VenueItem = { ...other, paperId: "p9", venueText: "arXiv", scope: "arxiv", llm: llmRec({ verdict: "unpublished", reason: "r", at: AT }) };
+    expect(render(<InboxStage stream="venue" items={[arxiv]} />)).toContain("LLM 확인: 출처 없음(2026-10-01)");
+  });
+  it("?scope=llm 카드: 질문 · 꼬리표 · LLM 지정 한 줄(출처·연도·비고·사유) · 근거 URL · 행동 [되돌리기] 하나 · 선택 구간 · '진행할 목록 없음' 없음", () => {
+    const llmItem: VenueItem = {
+      ...other, paperId: "p7", title: "Flash", venueText: "NeurIPS", scope: "llm",
+      llm: llmRec({ verdict: "assigned", reason: "학회 accepted 목록", url: "https://neurips.cc/p7", at: AT }),
+      assigned: { venueId: "v-n", shortName: "NeurIPS", year: 2022, note: "oral" },
+    };
+    const html = render(<InboxStage stream="venue" items={[llmItem]} above={<p>위 줄</p>} />);
+    expect(html).toContain("LLM의 이 출처 지정이 맞는가?");
+    expect(html).toContain("LLM 지정 — 선택(대기 수에 넣지 않음)");
+    expect(html).toContain("LLM 지정: NeurIPS 2022 oral — 학회 accepted 목록");
+    expect(html).toContain('href="https://neurips.cc/p7"');
+    expect(html.match(/<button[^>]*>되돌리기<\/button>/g)).toHaveLength(1);
+    expect(html).not.toMatch(/<button[^>]*>목록·새 출처<\/button>/);
+    expect(html).not.toContain('aria-label="기존 출처 목록"');
+    expect(html).toContain("선택 1 / 1");
+    expect(html).not.toContain("진행할 목록 없음");
   });
 });

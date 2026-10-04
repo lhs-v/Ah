@@ -45,7 +45,8 @@ describe("loadStatusData 대기열 카운트", () => {
     const db = await createTestDb();
     await db.insert(papers).values([
       { id: A, title: "정본 연결됨", status: "ready" }, // venue 없음 → 후보 아님
-      { id: B, title: "후보 논문", venue: "Nature MI", status: "ready", mapStatus: "active" }, // venueId null + 유의미 + 지도 위 → 후보
+      // venueId null + 유의미 + 지도 위 → 후보. LLM 출처 확인이 못 정함 → 사람 차례(인박스 스펙 §7 — 안 봤으면 기계 차례)
+      { id: B, title: "후보 논문", venue: "Nature MI", status: "ready", mapStatus: "active", venueCheckedAt: new Date(), venueCheck: { verdict: "unsure", reason: "r" } },
       { id: C, title: "arXiv 직행", venue: "arXiv.org", status: "ready" }, // arXiv → 후보 아님
       { id: D, title: "미게재", status: "ready" }, // venue null → 후보 아님
     ]);
@@ -371,6 +372,27 @@ describe("loadStatusData 대기열 카운트", () => {
     const off = await loadStatusData(db);
     expect(off.queue).toMatchObject({ citationVerifyPending: 0, citationVerifyJobOn: false });
     expect(off.queue.streams.citation).toBe(3);
+  });
+
+  // 인박스 스펙 §7 — verify.venue의 백로그(기계 차례인 논문). 미연결 후보는 기계 차례 + 사람 차례(streams.venue)로 나뉘어 겹치지 않고,
+  // 출처가 없는 논문은 기계 차례만 센다(사람 대기가 아니다 — H6). 꺼지면 둘 다 0이고 미연결 후보 전부가 사람 차례.
+  it("출처 검증 대기 — 미연결 후보 중 안 본 논문 + 출처 없는 논문 중 안 봤거나 90일 지난 논문(잡 켜짐) · 꺼지면 0", async () => {
+    const db = await createTestDb();
+    const now = Date.parse("2026-10-04T00:00:00Z");
+    const day = 86_400_000;
+    await db.insert(papers).values([
+      { id: A, title: "후보 안 봄", venue: "ICML", status: "ready", mapStatus: "active" },
+      { id: B, title: "후보 못 정함", venue: "ICML", status: "ready", mapStatus: "active", venueCheckedAt: new Date(now - day), venueCheck: { verdict: "unsure", reason: "r" } },
+      { id: C, title: "arXiv 91일 전", venue: "arXiv", status: "ready", mapStatus: "active", venueCheckedAt: new Date(now - 91 * day), venueCheck: { verdict: "unpublished", reason: "r" } },
+      { id: D, title: "arXiv 10일 전", venue: "arXiv", status: "ready", mapStatus: "active", venueCheckedAt: new Date(now - 10 * day), venueCheck: { verdict: "unpublished", reason: "r" } },
+    ]);
+    const on = await loadStatusData(db, now);
+    expect(on.queue).toMatchObject({ venueVerifyPending: { unlinked: 1, unpublished: 1 }, venueVerifyJobOn: true });
+    expect(on.queue.streams.venue).toBe(1);
+    await saveJobPolicy(db, "verify.venue", { enabled: false });
+    const off = await loadStatusData(db, now);
+    expect(off.queue).toMatchObject({ venueVerifyPending: { unlinked: 0, unpublished: 0 }, venueVerifyJobOn: false });
+    expect(off.queue.streams.venue).toBe(2);
   });
 
   // S-Task A4(G1 편입) — ARCHITECTURE §4 🟡의 성장 축 두 개를 사람 기억에서 화면으로.

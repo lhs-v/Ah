@@ -203,23 +203,25 @@ describe("verify.benchmark 잡 러너 — 실 검증기 배선(순서·순차·�
     expect(ctx.logs.some((l) => l.includes("실패 V 큐 선별(benchmark):"))).toBe(true); // 조용한 스킵 금지
   });
 
-  it("VERIFIER_FACTORIES 등록: 벤치마크 → 저자 → 기관 → 인용(러너는 이름으로 고른다 — verify.<kind>)", () => {
+  it("VERIFIER_FACTORIES 등록: 벤치마크 → 저자 → 기관 → 인용 → 출처(러너는 이름으로 고른다 — verify.<kind>)", () => {
     // 목록이 인스턴스가 아니라 팩토리인 계약(deps 주입 — 테스트 스텁 가능)은 이 조립 호출 자체가 핀이다.
-    expect(VERIFIER_FACTORIES).toHaveLength(4);
+    expect(VERIFIER_FACTORIES).toHaveLength(5);
     expect(VERIFIER_FACTORIES[0]({ httpCheck: httpOk }).name).toBe("benchmark");
     expect(VERIFIER_FACTORIES[1]({ httpCheck: httpOk }).name).toBe("author");
     expect(VERIFIER_FACTORIES[2]({ httpCheck: httpOk }).name).toBe("institution");
     expect(VERIFIER_FACTORIES[3]({ httpCheck: httpOk }).name).toBe("citation");
+    expect(VERIFIER_FACTORIES[4]({ httpCheck: httpOk }).name).toBe("venue");
   });
 });
 
 describe("요약 키 계약(NoteRunSummary — 의식적 확장)", () => {
-  it("요약 키: targetsV·doneV·failedV·vCreated·vFolded·vOriginPaper·vRejected·vAutoApproved·vListRejected·vUnparsed + 저자 3칸(vProfiled·vCorrected·vAmbiguous) + 기관 1칸(vPromoted) + 인용 5칸(vCitationBatches·vSame·vDifferent·vUnsure·vUnread) — satisfies 계약 갱신", () => {
+  it("요약 키: targetsV·doneV·failedV·vCreated·vFolded·vOriginPaper·vRejected·vAutoApproved·vListRejected·vUnparsed + 저자 3칸(vProfiled·vCorrected·vAmbiguous) + 기관 1칸(vPromoted) + 인용 5칸(vCitationBatches·vSame·vDifferent·vUnsure·vUnread) + 출처 3칸(vVenueAssigned·vVenueUnpublished·vVenueUnsure) — satisfies 계약 갱신", () => {
     const tally = emptyPassVTally(3);
     expect(Object.keys(tally).sort()).toEqual([
       "doneV", "failedV", "targetsV",
       "vAmbiguous", "vAutoApproved", "vCitationBatches", "vCorrected", "vCreated", "vDifferent", "vFolded", "vListRejected",
       "vOriginPaper", "vProfiled", "vPromoted", "vRejected", "vSame", "vUnparsed", "vUnread", "vUnsure",
+      "vVenueAssigned", "vVenueUnpublished", "vVenueUnsure",
     ]);
     // 컴파일 타임 핀 — 잡 러너 counters의 `...tally` 전개와 같은 형태. 키가 한쪽에서 바뀌면 tsc가
     // 여기서 터진다(satisfies — outcome→키 매핑의 원천은 verifier.ts VerifyOutcomeKind 도크(E-Task 3 승격)).
@@ -256,6 +258,14 @@ describe("passVTargetLine — 로그 진실성", () => {
   it("passVTargetLine — 인용 outcome citationsChecked 라벨 '인용 확인'(단위 = 묶음 1 · slug 자리는 batchId)", () => {
     expect(passVTargetLine("citation/cite-abcd1234", { outcome: "citationsChecked", slug: "cite-abcd1234", cards: 3 }, ["확인 2", "아님 1", "못 정함 1", "못 읽음 0"]))
       .toBe("완료(Pass V) citation/cite-abcd1234 → 인용 확인(cite-abcd1234) — 카드 3장·확인 2·아님 1·못 정함 1·못 읽음 0");
+  });
+
+  it("passVTargetLine·addPassVResult — 출처 outcome 셋(인박스 스펙 §7): 출처 확정·출처 없음·출처 못 정함 → 같은 이름 칸 + doneV", () => {
+    expect(passVTargetLine("venue/p1", { outcome: "venueAssigned", slug: "p1", cards: 1 }, ["ICML 2023 oral"]))
+      .toBe("완료(Pass V) venue/p1 → 출처 확정(p1) — 카드 1장·ICML 2023 oral");
+    expect(passVTargetLine("venue/p1", { outcome: "venueUnpublished", slug: "p1", cards: 1 }, [])).toBe("완료(Pass V) venue/p1 → 출처 없음(p1) — 카드 1장");
+    const t = addPassVResult(addPassVResult(emptyPassVTally(2), { outcome: "venueAssigned", slug: "a", cards: 1 }), { outcome: "venueUnsure", slug: "b", cards: 1 });
+    expect(t).toMatchObject({ doneV: 2, vVenueAssigned: 1, vVenueUnsure: 1, vVenueUnpublished: 0 });
   });
 
   it("addPassVResult — items(쌍 단위)는 같은 이름 칸에 더하고 doneV·targetsV에는 합치지 않는다 · failed 착지도 items를 더한다(0이면 그대로)", () => {

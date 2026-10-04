@@ -69,6 +69,13 @@ describe("summarizeRun — 잡별 라벨 표", () => {
     expect(summarizeRun("verify.institution", { vSame: 3 } satisfies Partial<PassVTally>, 0)).toBe("완료"); // 인용 칸이 남의 줄에 새지 않는다
   });
 
+  it("verify.venue(인박스 스펙 §7): 논문 머리 + 검증 + 확정·출처 없음·못 정함 — 인용 칸은 남의 줄에 새지 않는다", () => {
+    expect(summarizeRun("verify.venue", { doneV: 3, vVenueAssigned: 1, vVenueUnpublished: 1, vVenueUnsure: 1 } satisfies Partial<PassVTally>, 3))
+      .toBe(`${lead("verify.venue", 3)} · 검증 3 · 확정 1 · 출처 없음 1 · 못 정함 1`);
+    expect(summarizeRun("verify.venue", { vUnparsed: 1 } satisfies Partial<PassVTally>, 1)).toBe(`${lead("verify.venue", 1)} · 검증 파싱실패 1`);
+    expect(summarizeRun("verify.citation", { vVenueAssigned: 2 } satisfies Partial<PassVTally>, 0)).toBe("완료");
+  });
+
   it("curate: 후보·호출·병합·개명·제안·건너뜀·못 읽음 — 새 행 called는 0/1(Task 4 curateCounters), 과거 행은 불리언 · 주기 잡이라 단위 머리가 없다", () => {
     const round = {
       candidates: 7, called: 1, calls: 3, unreadable: 0, merged: 2, renamed: 1, proposed: 1, skipped: 3,
@@ -235,7 +242,7 @@ describe("summarizeRun — 상태별 공통 규칙", () => {
 });
 
 describe("표 전수", () => {
-  it("SUMMARY_RULES는 job_runs.job 어휘 전부(현행 15 + 구 4)를 정확히 덮는다 — 구 표는 LEGACY_JOB_NAMES로 펼쳤다", () => {
+  it("SUMMARY_RULES는 job_runs.job 어휘 전부(현행 16 + 구 4)를 정확히 덮는다 — 구 표는 LEGACY_JOB_NAMES로 펼쳤다", () => {
     expect(Object.keys(SUMMARY_RULES).sort()).toEqual([...JOB_RUN_NAMES].sort());
     for (const name of LEGACY_JOB_NAMES) expect(SUMMARY_RULES[name].counters.length).toBeGreaterThan(0);
     expect(JOB_RUN_NAMES.length).toBe(JOB_IDS.length + LEGACY_JOB_NAMES.length);

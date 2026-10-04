@@ -29,6 +29,7 @@ import { createBenchmarkVerifier } from "@/verify/benchmark/factory";
 import { createAuthorVerifier } from "@/verify/author/factory";
 import { createInstitutionVerifier } from "@/verify/institution/factory";
 import { createCitationVerifier } from "@/verify/citation/factory";
+import { createVenueVerifier } from "@/verify/venue/factory";
 
 /**
  * 선별의 3버킷(스펙 §4). 각 버킷 안 순서는 결정론(select 계약). autoApprove·autoReject도 T를 그대로
@@ -56,13 +57,16 @@ export type VerifierSelection<T> = {
  * 공용(로그 ref institution/<slug>가 kind를 말한다).
  * 인용 검증기(2026-10-04 인박스 스펙 §7): citationsChecked→vCitationBatches(묶음 단위 — 20쌍 = 호출 1). 쌍 단위 판정 수는
  * outcome이 아니라 `items`(VerifyItemKind — same·different·unsure·unread → vSame·vDifferent·vUnsure·vUnread)로 싣는다.
+ * 출처 검증기(2026-10-04 인박스 스펙 §7 verify.venue): 답 셋이 곧 outcome — venueAssigned(출처를 붙임)·venueUnpublished(게재처 없음)·
+ * venueUnsure(못 정함 — 근거 URL 실측 실패로 강등된 것 포함) → vVenueAssigned·vVenueUnpublished·vVenueUnsure(단위 논문 — doneV에 합산).
  * 어휘 확장의 tsc 자리: run-verify.ts OUTCOME_KEY(satisfies)·ITEM_KEY(satisfies)·passVTargetLine 라벨 Record.
  */
 export type VerifyOutcomeKind =
   | "created" | "folded" | "originPaper" | "rejected" | "autoApproved" | "autoRejected" | "failed"
   | "profiled" | "corrected" | "ambiguous"
   | "promoted" // 기관(기관 스펙 §5.5) — 승격 묶음 1 = 호출 1 = 착지 1 → vPromoted. 프로필은 profiled(vProfiled 공용 — ref `institution/<slug>`)
-  | "citationsChecked"; // 인용(인박스 스펙 §7) — 묶음 1 = 호출 1 = 착지 1 → vCitationBatches. 쌍 판정 수는 items
+  | "citationsChecked" // 인용(인박스 스펙 §7) — 묶음 1 = 호출 1 = 착지 1 → vCitationBatches. 쌍 판정 수는 items
+  | "venueAssigned" | "venueUnpublished" | "venueUnsure"; // 출처(인박스 스펙 §7) — 논문 1 = 호출 1 = 착지 1 → vVenueAssigned·vVenueUnpublished·vVenueUnsure
 
 /**
  * 묶음 대상의 **항목 단위** 판정 수(인용 검증기 — 묶음 1 = 쌍 20). 대상 단위 outcome 하나로는 "몇 쌍이 확인·아님·못 정함·못 읽음인가"를
@@ -156,11 +160,12 @@ export type VerifierFactory = (deps: VerifierDeps) => Verifier<unknown, unknown>
  * createVerifyRunners)가 이 목록에서 **이름(kind)으로** 자기 검증기 하나를 고른다 — 검증기마다 잡 하나(verify.<kind>)라
  * 목록 순서는 더 이상 예산 우선순위가 아니다(실행 구조 리뉴얼 — 각 잡이 자기 시간당 상한을 갖고 라운드로빈이 교대).
  * 저자 검증기(2026-09)가 둘째로 꽂혔다 — 기관 검증기(2026-09 T4)가 셋째로 꽂혔다 — 같은 한 줄(스펙 §2 확장성 실증 2회).
- * 인용 검증기(2026-10-04 인박스 스펙 §7)가 넷째로 꽂혔다 — 같은 한 줄 + 잡 verify.citation(ARCHITECTURE §2 L1).
+ * 인용 검증기(2026-10-04 인박스 스펙 §7)가 넷째로 꽂혔다 — 같은 한 줄 + 잡 verify.citation(ARCHITECTURE §2 L1). 출처 검증기가 다섯째.
  */
 export const VERIFIER_FACTORIES: readonly VerifierFactory[] = [
   createBenchmarkVerifier,
   createAuthorVerifier, // 저자 사이클 T5 — 벤치마크 뒤(목록 순서 = 예산 우선, 스펙 §4.1)
   createInstitutionVerifier, // 기관 사이클 T4 — 저자 뒤(기관 스펙 §5.1: benchmark → author → institution)
   createCitationVerifier, // 인박스 스펙 §7 — 잡이 갈려 있어 순서는 우선순위가 아니다(라운드로빈)
+  createVenueVerifier, // 인박스 스펙 §7 — 다섯째, 같은 한 줄 + 잡 verify.venue
 ];

@@ -51,7 +51,8 @@ export function closeVerifierDeps(deps: VerifierDepsOverrides): VerifierDeps {
  * doneV에 합산되되 판정 종류가 벤치마크와 달라 칸을 가른다(E3 이월 "공용 합산" 해소); failedV·
  * vUnparsed는 공용 유지(단위 동일 — 로그 ref가 kind를 말한다). 기관 1칸(vPromoted — 기관 스펙 §5.5, 단위 승격
  * 묶음)도 같은 규율. 인용 5칸(인박스 스펙 §7): vCitationBatches(단위 묶음 — doneV에 합산) + 쌍 단위 4칸 vSame·vDifferent·vUnsure·
- * vUnread(VerifyOutcome.items — 단위가 쌍이라 doneV·targetsV에 합산하지 않는다).
+ * vUnread(VerifyOutcome.items — 단위가 쌍이라 doneV·targetsV에 합산하지 않는다). 출처 3칸(인박스 스펙 §7): vVenueAssigned·
+ * vVenueUnpublished·vVenueUnsure(단위 논문 — doneV에 합산, 저자 3칸과 같은 규율).
  */
 export type PassVTally = {
   targetsV: number;
@@ -73,6 +74,9 @@ export type PassVTally = {
   vDifferent: number;
   vUnsure: number;
   vUnread: number;
+  vVenueAssigned: number;
+  vVenueUnpublished: number;
+  vVenueUnsure: number;
 };
 
 export function emptyPassVTally(targetsV: number): PassVTally {
@@ -82,6 +86,7 @@ export function emptyPassVTally(targetsV: number): PassVTally {
     vAutoApproved: 0, vListRejected: 0, vUnparsed: 0,
     vProfiled: 0, vCorrected: 0, vAmbiguous: 0, vPromoted: 0,
     vCitationBatches: 0, vSame: 0, vDifferent: 0, vUnsure: 0, vUnread: 0,
+    vVenueAssigned: 0, vVenueUnpublished: 0, vVenueUnsure: 0,
   };
 }
 
@@ -93,6 +98,7 @@ const OUTCOME_KEY = {
   profiled: "vProfiled", corrected: "vCorrected", ambiguous: "vAmbiguous", // 저자(저자 스펙 §4.6)
   promoted: "vPromoted", // 기관(기관 스펙 §5.5)
   citationsChecked: "vCitationBatches", // 인용(인박스 스펙 §7)
+  venueAssigned: "vVenueAssigned", venueUnpublished: "vVenueUnpublished", venueUnsure: "vVenueUnsure", // 출처(인박스 스펙 §7)
 } as const satisfies Record<Exclude<VerifyOutcomeKind, "failed">, keyof PassVTally>;
 
 /** 항목 단위 판정 수 → 요약 키(verifier.ts VerifyItemKind 도크). */
@@ -139,6 +145,7 @@ export function passVTargetLine(ref: string, r: VerifyOutcome, extras: readonly 
     profiled: "프로필", corrected: "교정", ambiguous: "모호", // 저자(저자 스펙 §4.6) — kind는 ref가 말한다
     promoted: "승격", // 기관(기관 스펙 §5.5) — slug 자리는 batchId
     citationsChecked: "인용 확인", // 인용(인박스 스펙 §7) — slug 자리는 batchId, 쌍 판정 수는 extras(resultLogParts)
+    venueAssigned: "출처 확정", venueUnpublished: "출처 없음", venueUnsure: "출처 못 정함", // 출처(인박스 스펙 §7) — slug 자리는 논문 id
   };
   return [`완료(Pass V) ${ref} → ${label[r.outcome]}(${r.slug}) — 카드 ${r.cards}장`, ...extras].join("·");
 }

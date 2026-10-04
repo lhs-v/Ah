@@ -9,8 +9,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { createTestDb } from "../helpers/db";
 import { papers, venues } from "@/db/schema";
-import { VENUE_ARXIV_HREF, loadVenueDeck, parseVenueScope, venueOptionalLabel } from "@/inbox/load-venue";
+import { eq } from "drizzle-orm";
+import {
+  VENUE_ARXIV_HREF, VENUE_LLM_HREF, countVenueLlmRecent, loadVenueDeck, parseVenueScope, venueLlmLabel, venueOptionalLabel,
+} from "@/inbox/load-venue";
 import { loadVenueGap } from "@/ops/venue-confirm";
+import { saveJobPolicy } from "@/jobs/policy";
 
 async function seed() {
   const db = await createTestDb();
@@ -30,11 +34,13 @@ async function seed() {
 }
 
 describe("loadVenueDeck", () => {
-  it("기본 = 대기 목록(loadVenueGap unlinked와 같은 집합), 제목순, 제안 첨부, arXiv 수", async () => {
+  it("기본 = 대기 목록(출처 검증 잡이 꺼져 있으면 loadVenueGap unlinked 전부), 제목순, 제안 첨부, arXiv 수", async () => {
     const { db, icml } = await seed();
+    await saveJobPolicy(db, "verify.venue", { enabled: false });
     const { items, arxivCount } = await loadVenueDeck(db, "unlinked");
     expect(items.map((i) => i.title)).toEqual(["A 미연결", "B 미연결"]);
     expect(items.length).toBe((await loadVenueGap(db)).unlinked.length);
+    expect(items.every((i) => i.llm === null && i.assigned === null)).toBe(true);
     const b = items[1];
     expect(b).toMatchObject({ scope: "unlinked", venueText: "ICML 2023", pubYear: 2023 });
     expect(b.suggestions[0]).toMatchObject({ venueId: icml.id, shortName: "ICML" });
@@ -50,11 +56,53 @@ describe("loadVenueDeck", () => {
     expect(arxivCount).toBe(2);
   });
 
-  it("?scope= 해석과 선택 목록 주소", () => {
+  it("출처 검증 잡이 켜져 있으면(기본) 대기 = LLM이 끝내지 못한 미연결 후보만 — LLM 기록을 싣는다(스펙 §7)", async () => {
+    const { db } = await seed();
+    expect((await loadVenueDeck(db, "unlinked")).items).toEqual([]); // 둘 다 아직 LLM 차례
+    const at = new Date("2026-10-01T03:00:00Z");
+    await db.update(papers).set({ venueCheckedAt: at, venueCheck: { verdict: "unsure", reason: "두 학회", url: "https://x.org/a" } })
+      .where(eq(papers.title, "A 미연결"));
+    const { items } = await loadVenueDeck(db, "unlinked");
+    expect(items.map((i) => i.title)).toEqual(["A 미연결"]);
+    expect(items[0].llm).toEqual({ verdict: "unsure", reason: "두 학회", url: "https://x.org/a", at: at.toISOString(), overruled: false, attempts: 0 });
+  });
+
+  it("scope=llm = LLM이 최근 30일에 지정한 출처(최근 먼저) — 지정 출처·연도·비고 · 30일 지난 것·사람 지정은 빠진다 · 대기 목록의 llmCount와 같은 수", async () => {
+    const { db, icml } = await seed();
+    const now = new Date("2026-10-04T00:00:00Z");
+    const day = 86_400_000;
+    await db.insert(papers).values([
+      { title: "LLM 최근", venue: "ICML", venueId: icml.id, venueSource: "llm", venueYear: 2023, venueNote: "oral",
+        venueCheckedAt: new Date(now.getTime() - 2 * day), venueCheck: { verdict: "assigned", reason: "accepted 목록", url: "https://icml.cc/a" } },
+      { title: "LLM 더 최근", venue: "ICML", venueId: icml.id, venueSource: "llm", venueCheckedAt: new Date(now.getTime() - day),
+        venueCheck: { verdict: "assigned", reason: "r" } },
+      { title: "LLM 오래됨", venue: "ICML", venueId: icml.id, venueSource: "llm", venueCheckedAt: new Date(now.getTime() - 40 * day),
+        venueCheck: { verdict: "assigned", reason: "r" } },
+      { title: "사람 지정", venue: "ICML", venueId: icml.id, venueSource: "user", venueCheckedAt: new Date(now.getTime() - day),
+        venueCheck: { verdict: "unsure", reason: "r" } },
+    ]);
+    const { items, llmCount } = await loadVenueDeck(db, "llm", now);
+    expect(items.map((i) => i.title)).toEqual(["LLM 더 최근", "LLM 최근"]);
+    expect(llmCount).toBe(2);
+    expect(items[1]).toMatchObject({
+      scope: "llm", assigned: { venueId: icml.id, shortName: "ICML", year: 2023, note: "oral" },
+      llm: { verdict: "assigned", reason: "accepted 목록", url: "https://icml.cc/a" },
+    });
+    expect((await loadVenueDeck(db, "unlinked", now)).llmCount).toBe(2);
+    expect(await countVenueLlmRecent(db, now)).toBe(2);
+  });
+
+  it("?scope= 해석과 선택 목록 주소 · 문구", () => {
     expect(parseVenueScope("arxiv")).toBe("arxiv");
+    expect(parseVenueScope("llm")).toBe("llm");
     expect(parseVenueScope(null)).toBe("unlinked");
     expect(parseVenueScope("ARXIV")).toBe("unlinked");
     expect(VENUE_ARXIV_HREF).toBe("/inbox?stream=venue&scope=arxiv");
+    expect(VENUE_LLM_HREF).toBe("/inbox?stream=venue&scope=llm");
+    expect(venueLlmLabel(3)).toBe("LLM이 확정한 출처 3건(최근 30일) — 살펴보기");
+    const page = fs.readFileSync(path.join(process.cwd(), "src/app/inbox/page.tsx"), "utf8");
+    expect(page).toContain("venueLlmLabel(deck.llmCount)");
+    expect(page).toContain("venueLlmCountLabel(deck.llmCount)");
   });
   it("선택 목록 문구는 한 벌 — 대기 목록 아래 링크 줄과 scope=arxiv 머리 줄이 같은 함수를 쓴다", () => {
     expect(venueOptionalLabel(35)).toBe("출처가 없는 논문 35편 — 원하면 지정"); // 용어 "출처" 한 낱말(감사 B5 A98)
