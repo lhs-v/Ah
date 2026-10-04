@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { papers, citations, paperReception, paperReferences, paperTasks, tasks, areas } from "@/db/schema";
 import { computeMapStats } from "@/graph/map-stats";
+import { loadInboxCounts } from "@/inbox/counts";
+import { eq } from "drizzle-orm";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
 
@@ -168,10 +170,14 @@ describe("computeMapStats — 6키 통계 집계 (PGlite)", () => {
     expect(top.citers).toBe(3);
   });
 
-  it("pendingCitations — status='pending' 수 (재검토 인박스 대기)", async () => {
+  it("pendingCitations — 인박스 인용 확인 대기와 같은 술어(pending 중 사람 차례 — 인박스 스펙 §7)", async () => {
     const { db } = await seedDb();
+    // 시드에 pending 1건(p4→p1) — LLM이 아직 안 봤으니 기계 차례(인용 검증 잡 기본 켜짐) → 0
+    expect((await computeMapStats(db)).pendingCitations).toBe(0);
+    // LLM이 못 정함 → 사람 차례
+    await db.update(citations).set({ signals: { identityLlm: { verdict: "unsure", reason: "r" } } }).where(eq(citations.status, "pending"));
     const stats = await computeMapStats(db);
-    // 시드에 pending 1건(p4→p1) — 나머지는 auto
     expect(stats.pendingCitations).toBe(1);
+    expect(stats.pendingCitations).toBe((await loadInboxCounts(db)).citation);
   });
 });

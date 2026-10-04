@@ -2,7 +2,9 @@
  * 특이점 지도 통계 집계 (E-2 §1.9)
  * 전량 메모리 로드 후 TS 순수 함수로 집계 — 96편 규모에서 DB 쿼리 최적화 불필요.
  */
+import { count } from "drizzle-orm";
 import { papers, citations, paperReception, paperReferences } from "@/db/schema";
+import { citationAwaitingUser, loadCitationJobOn } from "@/citations/awaiting";
 import type { Db } from "@/db/client";
 // G-1·앵커 묶음: 논문 → 앵커 소속은 query2(지도 노드)와 같은 로더 한 벌 — 규칙이 두 곳에서 갈라지지 않게.
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
@@ -40,7 +42,7 @@ export type MapStats = {
   intentProfile: Map<string, number>; // paperId → methodology 비율
   generationDepth: Map<string, number>; // paperId → 발행연도 − median(citedYear)
   stubTop: StubEntry[];
-  pendingCitations: number; // 3층 퍼지 신원 대기(status pending — 인박스 인용 확인 흐름 — loadInboxCounts citation과 같은 술어, §1.9)
+  pendingCitations: number; // 인용 확인 대기 — 인박스 인용 흐름의 대기 수(pending 중 사람 차례 — loadInboxCounts citation과 같은 술어 citationAwaitingUser, §1.9 · 인박스 스펙 §7)
 };
 
 // ---------------------------------------------------------------------------
@@ -224,9 +226,12 @@ export async function computeMapStats(db: Db): Promise<MapStats> {
     .sort((a, b) => b.citers - a.citers)
     .slice(0, 10);
 
-  // ── pendingCitations (인용 확인 대기 = status pending 신원 수) ──
-  //   citations.status === "pending"(3층 퍼지 회색지대) 수. 전량 로드된 citationRows에서 집계.
-  const pendingCitations = citationRows.filter((c) => c.status === "pending").length;
+  // ── pendingCitations (인용 확인 대기 = 인박스 인용 흐름의 대기 수) ──
+  //   pending 중 **사람 차례**(2026-10-04 인박스 스펙 §7 — verify.citation이 켜져 있으면 LLM이 끝내지 못한 것만, 꺼져 있으면 pending
+  //   전부). 인박스 수(loadInboxCounts citation)와 같은 술어 한 벌(src/citations/awaiting.ts citationAwaitingUser)이라 SQL로 센다 —
+  //   전량 로드한 citationRows로 status만 보면 LLM 차례인 쌍까지 "확인 대기"로 셌다.
+  const [pendingRow] = await db.select({ n: count() }).from(citations).where(citationAwaitingUser(await loadCitationJobOn(db)));
+  const pendingCitations = Number(pendingRow?.n ?? 0);
 
   return { yearHistogram, areaCounts, divergenceTop, intentProfile, generationDepth, stubTop, pendingCitations };
 }
