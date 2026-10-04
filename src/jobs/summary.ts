@@ -163,7 +163,7 @@ function curateHead(s: Record<string, unknown>): string[] {
   return parts;
 }
 
-/** job_runs.job 어휘 전부의 요약 규칙(현행 16 + 구 4 — Record라 하나라도 빠지면 tsc 빨강). */
+/** job_runs.job 어휘 전부의 요약 규칙(현행 `JOB_IDS` 전부 + 구 `LEGACY_JOB_NAMES` — Record라 하나라도 빠지면 tsc 빨강). */
 export const SUMMARY_RULES: Record<JobRunName, SummaryRule> = {
   note: { counters: NOTE },
   suggest: { counters: SUGGEST },

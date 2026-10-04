@@ -73,7 +73,7 @@ export const STREAM_META: Record<StreamKey, { label: string; question: string; e
     // 술어 = venue_id IS NULL ∧ map_status='active' ∧ isVenueCandidate 중 사람 차례(src/ops/venue-confirm.ts loadVenueGap의 awaitingUser —
     // verify.venue가 켜져 있으면 LLM이 끝내지 못한 것만, 스펙 §7 · 술어는 src/ops/venue-awaiting.ts).
     // arXiv 전용·출처 문자열 없는 논문은 대기가 아니다(스펙 H6 — 원하면 하는 선택 목록).
-    emptyNote: "출처 문자열은 있는데 정본 출처에 연결되지 않은 지도 위 논문이 여기로 온다",
+    emptyNote: "출처 문자열은 있는데 정본 출처에 연결되지 않았고 LLM도 정하지 못한 지도 위 논문이 여기로 온다",
   },
   concept: {
     label: "개념 제안",
