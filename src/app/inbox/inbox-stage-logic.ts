@@ -1,14 +1,14 @@
 /**
- * 인박스 무대 순수 로직(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §3) — 카드 순서·건너뛰기·지금 카드·결정·되돌리기의 상태 전이·
- * 결정 이력·"i / N"·행동 선언 → 숫자 키·키 → 행동·local 행동 등록표.
+ * 인박스 무대 순수 로직(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §3) — 카드 순서·다음/이전·지금 카드·결정·되돌리기의 상태 전이·
+ * 결정 이력·"i / N"·행동 선언 → 무대 행동·키 → 행동·local 행동 등록표.
  * 무대(inbox-stage.tsx)는 이 함수들로 상태를 옮기고 화면만 그린다. 테스트: tests/inbox/stage-logic.test.ts.
  *
- * 순서 모델: 서버가 준 순서(serverIds)에서 숨긴 것(결정 중·결정됨)을 빼고, 건너뛴 것은 건너뛴 순서대로 **제 구간의 끝**에 둔다
- * (대기 카드는 대기 구간 끝 — 선택 카드 뒤로 밀리지 않는다, 선택 카드는 맨 끝).
- * 지금 카드는 id로 기억한다 — 결정·건너뛰기 뒤에도 **그때 화면에 서는 카드의 id**로 고정해서, 재조회로 서버 순서가 바뀌어도
- * 보던 카드가 다른 카드로 바뀌지 않는다(읽지 않은 카드에 숫자 키가 적용되지 않게). 그 id가 사라졌을 때만(다른 곳에서 판정)
+ * 순서 모델: 서버가 준 순서(serverIds)에서 숨긴 것(결정 중·결정됨)을 빼고 대기 카드 → 선택 카드로 세운다. 순서는 바꾸지
+ * 않는다 — 다음/이전은 커서만 한 칸 옮긴다(끝에서는 반대 끝으로 감는다, 스펙 H9 "다음/이전으로 넘긴다").
+ * 지금 카드는 id로 기억한다 — 결정·다음/이전 뒤에도 **그때 화면에 서는 카드의 id**로 고정해서, 재조회로 서버 순서가 바뀌어도
+ * 보던 카드가 다른 카드로 바뀌지 않는다(읽지 않은 카드를 판정하지 않게). 그 id가 사라졌을 때만(다른 곳에서 판정)
  * 같은 자리의 카드로 잇는다. 결정 실패·되돌리기로 카드가 덱에 돌아와도 사용자가 이미 다른 카드를 보고 있으면 커서는 그대로다.
- * 건너뛰기·숨김은 이번 방문 동안만 산다(무대 상태 — 저장하지 않는다, 스펙 H9 "미루기 없음").
+ * 커서·숨김은 이번 방문 동안만 산다(무대 상태 — 저장하지 않는다, 스펙 H9 "미루기 없음").
  * 결정한 카드는 방문 동안 숨김에 남는다 — 재조회에 서버 목록에 남아 있어도 다시 서지 않는다(결정 전에 출발한 재조회가 결정 뒤에
  * 도착하면 방금 처리한 카드가 다시 서서 두 번째 판정이 나갈 수 있다). 덱에 돌아오는 길은 결정 실패와 되돌리기뿐이다.
  */
@@ -25,22 +25,11 @@ export const ACTION_MAX = 4;
 export type IsOptional = (id: string) => boolean;
 const NONE_OPTIONAL: IsOptional = () => false;
 
-/** 보이는 순서 = 서버 순서 − 숨김, 건너뛴 것은 건너뛴 순서대로 제 구간의 끝(대기 → 건너뛴 대기 → 선택 → 건너뛴 선택). */
-export function visibleOrder(
-  serverIds: readonly string[], skipped: readonly string[], hidden: readonly string[], isOptional: IsOptional = NONE_OPTIONAL,
-): string[] {
+/** 보이는 순서 = 서버 순서 − 숨김, 대기 카드 → 선택 카드(각 구간 안은 서버 순서 그대로). */
+export function visibleOrder(serverIds: readonly string[], hidden: readonly string[], isOptional: IsOptional = NONE_OPTIONAL): string[] {
   const hide = new Set(hidden);
   const live = serverIds.filter((id) => !hide.has(id));
-  const liveSet = new Set(live);
-  const back = skipped.filter((id) => liveSet.has(id));
-  const backSet = new Set(back);
-  const ordered = [...live.filter((id) => !backSet.has(id)), ...back];
-  return [...ordered.filter((id) => !isOptional(id)), ...ordered.filter((id) => isOptional(id))];
-}
-
-/** 건너뛴 목록에 id를 맨 뒤로(이미 있으면 옮긴다). */
-export function skipToBack(skipped: readonly string[], id: string): string[] {
-  return [...skipped.filter((x) => x !== id), id];
+  return [...live.filter((id) => !isOptional(id)), ...live.filter((id) => isOptional(id))];
 }
 
 /** 무대가 기억하는 커서 — id가 우선, 없거나 사라졌으면 index 자리. */
@@ -68,21 +57,8 @@ export function cursorAfterHide(order: readonly string[], cur: Cur): StageCursor
 }
 
 /**
- * 건너뛰기(j) 뒤의 커서 — 지금 카드는 제 구간의 끝으로 가고(visibleOrder), 같은 자리에 다음 카드가 선다(id로 고정).
- * 그 자리에 여전히 자기가 서면(구간의 마지막이었다) 다음 자리로, 맨 끝이었으면 처음으로 감는다 — 누를 때마다 다른 카드가 보인다.
- */
-export function cursorAfterSkip(order: readonly string[], cur: Cur, isOptional: IsOptional = NONE_OPTIONAL): StageCursor {
-  const rest = order.filter((x) => x !== cur.id);
-  const firstOpt = rest.findIndex((x) => isOptional(x));
-  const at = isOptional(cur.id) || firstOpt < 0 ? rest.length : firstOpt;
-  const after = [...rest.slice(0, at), cur.id, ...rest.slice(at)];
-  const index = after[cur.index] !== cur.id ? cur.index : cur.index + 1 < after.length ? cur.index + 1 : 0;
-  return { id: after[index], index };
-}
-
-/**
- * 이전(k) — 보이는 순서에서 한 칸 앞. 처음 자리에서는 맨 뒤로 감는다(맨 뒤에는 건너뛴 카드가 건너뛴 순서대로 모여 있다 —
- * 처음 자리에서 j 뒤 k면 방금 건너뛴 카드가 돌아오지만, 그 밖의 자리에서는 바로 앞 카드다).
+ * 다음(+1)·이전(−1) — 보이는 순서에서 한 칸. 끝에서는 반대 끝으로 감는다. 대기·선택 구간 경계도 순서대로 넘어간다
+ * ("3 / 3" 다음은 "선택 1 / M"). id로 고정한다.
  */
 export function cursorStep(order: readonly string[], index: number, delta: 1 | -1): StageCursor {
   if (order.length === 0) return START_CURSOR;
@@ -90,7 +66,7 @@ export function cursorStep(order: readonly string[], index: number, delta: 1 | -
   return { id: order[i], index: i };
 }
 
-/** 흐름별 id 목록 맵에 더하기·빼기(숨김·건너뛰기 상태). 순수 — 새 객체를 낸다. */
+/** 흐름별 id 목록 맵에 더하기·빼기(숨김 상태). 순수 — 새 객체를 낸다. */
 export type StreamIds = Partial<Record<StreamKey, string[]>>;
 export function addId(m: StreamIds, s: StreamKey, id: string): StreamIds {
   const cur = m[s] ?? [];
@@ -102,16 +78,15 @@ export function removeId(m: StreamIds, s: StreamKey, id: string): StreamIds {
 }
 
 // ── 무대 상태와 전이(흐름별) ──────────────────────────────────────────────────────────────
-/** 무대 상태 — 흐름별 숨김·건너뜀·커서·오류 한 줄(결정 오류는 그 흐름에서만 보인다) + 되돌리기 오류(흐름 무관 —
+/** 무대 상태 — 흐름별 숨김·커서·오류 한 줄(결정 오류는 그 흐름에서만 보인다) + 되돌리기 오류(흐름 무관 —
  *  최근 결정 줄의 그 결정 아래에 선다). */
 export type StageState = {
   hidden: StreamIds;
-  skipped: StreamIds;
   cursors: Partial<Record<StreamKey, StageCursor>>;
   errors: Partial<Record<StreamKey, string>>;
   undoError: { seq: number; message: string } | null;
 };
-export const EMPTY_STAGE: StageState = { hidden: {}, skipped: {}, cursors: {}, errors: {}, undoError: null };
+export const EMPTY_STAGE: StageState = { hidden: {}, cursors: {}, errors: {}, undoError: null };
 
 const withCursor = (s: StageState, k: StreamKey, c: StageCursor) => ({ ...s.cursors, [k]: c });
 const withError = (s: StageState, k: StreamKey, e: string | null) => {
@@ -141,29 +116,19 @@ export function decideFail(s: StageState, k: StreamKey, f: { at: Cur; landed: St
   return { ...s, hidden, errors: withError(s, k, `저장 실패: ${f.label} — 덱에 되돌렸습니다(${f.msg})`) };
 }
 /**
- * 되돌리기 성공 — 그 카드를 숨김·건너뜀에서 풀어 덱에 돌려놓는다(자리는 서버 순서). 지금 보고 있는 카드는 바꾸지
+ * 되돌리기 성공 — 그 카드를 숨김에서 풀어 덱에 돌려놓는다(자리는 서버 순서). 지금 보고 있는 카드는 바꾸지
  * 않는다(커서 그대로 — 최근 결정 줄이 "덱으로 돌아옴"이라 적는다). 그 결정의 되돌리기 오류는 지운다.
  */
 export function undoDone(s: StageState, k: StreamKey, id: string, seq: number): StageState {
-  return {
-    ...s, hidden: removeId(s.hidden, k, id), skipped: removeId(s.skipped, k, id),
-    undoError: s.undoError?.seq === seq ? null : s.undoError,
-  };
+  return { ...s, hidden: removeId(s.hidden, k, id), undoError: s.undoError?.seq === seq ? null : s.undoError };
 }
 /** 되돌리기 실패 — 흐름과 무관하게 최근 결정 줄의 그 결정(seq) 아래 한 줄(다른 흐름의 결정을 u로 되돌려도 보인다). */
 export function undoFail(s: StageState, seq: number, msg: string): StageState {
   return { ...s, undoError: { seq, message: `되돌리지 못했습니다(${msg})` } };
 }
-/** 건너뛰기(j) — 제 구간의 끝으로(대기 카드는 선택 카드 앞). */
-export function skipCurrent(s: StageState, k: StreamKey, order: readonly string[], cur: Cur, isOptional: IsOptional = NONE_OPTIONAL): StageState {
-  return {
-    ...s, skipped: { ...s.skipped, [k]: skipToBack(s.skipped[k] ?? [], cur.id) },
-    cursors: withCursor(s, k, cursorAfterSkip(order, cur, isOptional)),
-  };
-}
-/** 이전(k). */
-export function stepPrev(s: StageState, k: StreamKey, order: readonly string[], cur: Cur): StageState {
-  return { ...s, cursors: withCursor(s, k, cursorStep(order, cur.index, -1)) };
+/** 다음(+1)·이전(−1) — 그 흐름의 커서만 한 칸(순서는 그대로). */
+export function moveCard(s: StageState, k: StreamKey, order: readonly string[], cur: Cur, delta: 1 | -1): StageState {
+  return { ...s, cursors: withCursor(s, k, cursorStep(order, cur.index, delta)) };
 }
 
 /** 최근 결정 — 새것이 위, 최대 RECENT_MAX. */

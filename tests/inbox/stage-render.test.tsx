@@ -46,11 +46,12 @@ describe("InboxStage — 인용 흐름 카드", () => {
     expect(html).toContain("제목 토큰 3/4");
     expect(html).toContain(`href="/papers/c1?from=%2Finbox%3Fstream%3Dcitation"`);
   });
-  it("행동: 숫자 키 1 맞다 · 2 아니다, 강조는 1번만 · 건너뛰기", () => {
+  it("행동: 숫자 키 1 맞다 · 2 아니다, 강조는 1번만 · 이전/다음(강조 아님)", () => {
     expect(html).toMatch(/<kbd[^>]*>1<\/kbd>맞다/);
     expect(html).toMatch(/<kbd[^>]*>2<\/kbd>아니다/);
     expect(html.match(/border:1px solid var\(--accent-gold\)/g)).toHaveLength(1);
-    expect(html).toMatch(/건너뛰기 <kbd/); // 건너뛰기 버튼(키 안내 줄은 "</kbd> 건너뛰기")
+    expect(html).toMatch(/<button[^>]*>← 이전<\/button><button[^>]*>다음 →<\/button>/);
+    expect(html).not.toContain("건너뛰기");
     expect(html).not.toContain("되돌릴 수 없음"); // 인용 판정은 되돌릴 수 있다
   });
   it("행동 줄은 카드 id로 다시 그리고 누른 버튼의 포커스를 놓는다(F1 — 포커스가 남으면 다음 카드에서 Enter·Space가 그 행동을 누른다)", () => {
@@ -78,7 +79,8 @@ describe("InboxStage — 중요도 카드(선택)", () => {
     expect(html).toMatch(/<kbd[^>]*>1<\/kbd>load\(하중\)/);
     expect(html).toMatch(/<kbd[^>]*>2<\/kbd>nominal\(명목\)/);
     expect(html).toContain("We follow prior work [3].");
-    expect(html).not.toMatch(/건너뛰기 <kbd/); // 한 장뿐이면 건너뛰기 버튼이 없다
+    expect(html).not.toContain("← 이전"); // 한 장뿐이면 이전/다음 버튼이 없다
+    expect(html).not.toContain("다음 →");
   });
   it("대기 0건 ∧ 선택 카드만: 카드 위에 '진행할 목록 없음'(대기 기준 — 레일과 같은 말)을 먼저, 그 아래 선택 카드", () => {
     const empty = html.indexOf("진행할 목록 없음");

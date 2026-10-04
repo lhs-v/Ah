@@ -6,10 +6,10 @@
  * 여섯 흐름이 모두 카드(CARDS 등록표)다 — 이 파일이 카드 틀을 그린다. (구 모드 둘 — 여정 큐 화면을 감싸던 passthrough·
  * 카드가 없던 흐름의 임시 안내 handoff — 는 태스크 4·6에서 지웠다.)
  *
- * 상태(StageState — 흐름별 맵, 흐름을 오가도 이번 방문 동안 남는다): 숨김(결정 중·결정됨) · 건너뜀(제 구간의 끝으로) ·
- * 커서(카드 id 고정) · 오류 한 줄(그 흐름에서만 보인다) · 되돌리기 오류(최근 결정 줄 아래 — 흐름 무관).
- * 최근 결정은 흐름 공용. 전이는 전부 inbox-stage-logic의 순수 함수(decideStart·decideFail·undoDone·undoFail·skipCurrent·
- * stepPrev). local 행동 등록표(계약 registerLocal)는 카드 id별 ref.
+ * 상태(StageState — 흐름별 맵, 흐름을 오가도 이번 방문 동안 남는다): 숨김(결정 중·결정됨) · 커서(카드 id 고정 —
+ * 다음/이전은 커서만 옮기고 순서는 그대로) · 오류 한 줄(그 흐름에서만 보인다) · 되돌리기 오류(최근 결정 줄 아래 — 흐름 무관).
+ * 최근 결정은 흐름 공용. 전이는 전부 inbox-stage-logic의 순수 함수(decideStart·decideFail·undoDone·undoFail·moveCard).
+ * local 행동 등록표(계약 registerLocal)는 카드 id별 ref.
  * 서버 목록(items)은 결정·되돌리기 뒤(성공·실패 모두) router.refresh()로 다시 온다 — 숨김이 재조회 전후의 차이를 덮는다.
  * 결정한 카드는 방문 동안 숨김에 남는다: 재조회(결정 전에 출발해 결정 뒤에 도착한 것 포함)에 그 카드가 남아 있어도 다시 세우지
  * 않는다 — 방금 처리한 카드가 다시 서면 두 번째 판정이 나간다. 결정 뒤에도 서버가 계속 싣는 카드는 레일 수에는 들고 이번
@@ -22,8 +22,8 @@ import { FS, FS_BADGE, GAP, CHIP_MIN_H } from "@/app/home/home-scale";
 import type { RegisterLocal, StageResult, StreamCard, UndoResult } from "./stage-contract";
 import {
   EMPTY_STAGE, START_CURSOR, allowsAct, cursorAfterHide, decideFail, decideStart, lastUndoable, markUndone,
-  neighborStream, pushRecent, registerLocalIn, resolveCursor, runLocal, skipCurrent, stageActions, stageKeyAction,
-  stagePosition, stepPrev, undoDone, undoFail, visibleOrder,
+  moveCard, neighborStream, pushRecent, registerLocalIn, resolveCursor, runLocal, stageActions, stageKeyAction,
+  stagePosition, undoDone, undoFail, visibleOrder,
   type LocalRegistry, type ShownAction, type StageKeyAction, type StageState,
 } from "./inbox-stage-logic";
 import type { KeyTargetLike } from "@/app/journey/journey-keys";
@@ -79,7 +79,7 @@ export default function InboxStage({ stream, from, items, above, below }: {
     const it = byId.get(id);
     return it !== undefined && card.optional != null && card.optional(it);
   };
-  const order = visibleOrder([...byId.keys()], st.skipped[stream] ?? [], st.hidden[stream] ?? [], isOptional);
+  const order = visibleOrder([...byId.keys()], st.hidden[stream] ?? [], isOptional);
   const cur = resolveCursor(order, st.cursors[stream] ?? START_CURSOR);
   const item = cur ? byId.get(cur.id) : undefined;
   const actions: ShownAction[] = item !== undefined ? stageActions(card.actions(item)) : [];
@@ -146,8 +146,11 @@ export default function InboxStage({ stream, from, items, above, below }: {
     if (a.kind === "exit") { router.push(exitTarget(from)); return true; }
     if (a.kind === "undo") { const e = lastUndoable(recent); if (!e) return false; void undo(e); return true; }
     if (!cur) return false;
-    if (a.kind === "next") { setSt((x) => skipCurrent(x, stream, order, cur, isOptional)); return true; }
-    if (a.kind === "prev") { setSt((x) => stepPrev(x, stream, order, cur)); return true; }
+    if (a.kind === "next" || a.kind === "prev") {
+      if (order.length < 2) return false;
+      setSt((x) => moveCard(x, stream, order, cur, a.kind === "next" ? 1 : -1));
+      return true;
+    }
     const act = actions[a.index];
     if (!act) return false;
     if (!allowsAct(a, act)) return false; // Enter는 되돌릴 수 없는 행동을 확정하지 않는다(숫자 키·클릭만)
@@ -210,10 +213,16 @@ export default function InboxStage({ stream, from, items, above, below }: {
                   {a.irreversible && <span style={{ fontSize: FS_BADGE, color: "var(--muted)" }}>되돌릴 수 없음</span>}
                 </span>
               ))}
+              {/* 다음/이전 — 순서는 그대로, 커서만 한 칸("1 / N → 2 / N"). 끝에서는 감는다. 한 장뿐이면 그리지 않는다. */}
               {order.length > 1 && (
-                <button type="button" onClick={(e) => { e.currentTarget.blur(); run({ kind: "next" }); }} style={{ ...actionButton(false), marginLeft: "auto", color: "var(--muted)" }}>
-                  건너뛰기 <Kbd>j</Kbd>
-                </button>
+                <span style={{ display: "inline-flex", gap: GAP.inner, marginLeft: "auto" }}>
+                  <button type="button" onClick={(e) => { e.currentTarget.blur(); run({ kind: "prev" }); }} style={{ ...actionButton(false), color: "var(--muted)" }}>
+                    ← 이전
+                  </button>
+                  <button type="button" onClick={(e) => { e.currentTarget.blur(); run({ kind: "next" }); }} style={{ ...actionButton(false), color: "var(--muted)" }}>
+                    다음 →
+                  </button>
+                </span>
               )}
             </div>
             <p style={mutedLine}>{meta.effect}</p>
@@ -270,7 +279,7 @@ export default function InboxStage({ stream, from, items, above, below }: {
 function KeyHint() {
   return (
     <p style={{ ...mutedLine, fontSize: FS_BADGE }}>
-      키: <Kbd>j</Kbd> 건너뛰기 · <Kbd>k</Kbd> 이전 · <Kbd>h</Kbd>/<Kbd>l</Kbd> 흐름 · <Kbd>1</Kbd>~<Kbd>4</Kbd> 행동 ·{" "}
+      키: <Kbd>j</Kbd> 다음 · <Kbd>k</Kbd> 이전 · <Kbd>h</Kbd>/<Kbd>l</Kbd> 흐름 · <Kbd>1</Kbd>~<Kbd>4</Kbd> 행동 ·{" "}
       <Kbd>Enter</Kbd> 1번(되돌릴 수 있을 때) · <Kbd>u</Kbd> 되돌리기 · <Kbd>Esc</Kbd> 나가기
     </p>
   );
