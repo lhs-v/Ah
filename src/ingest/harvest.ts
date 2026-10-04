@@ -119,10 +119,15 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
   }
   await pace();
   const refs = await deps.references(p.s2Id);
-  await db.transaction(async (tx) => {
-    await tx.delete(paperReferences).where(eq(paperReferences.paperId, paperId));
-    if (refs.length) await tx.insert(paperReferences).values(refs.map((r) => ({ ...r, paperId })));
-  });
+  // S2가 1건 이상 줄 때만 갈아 끼운다(인입 references 단계 — steps.ts — 와 같은 규약). S2가 참고문헌을 모르는 논문(기술 보고서·
+  // 모델 카드류)은 PDF 서지 파싱분(source "pdf")으로 채워져 있다 — 0건 응답에 지우면 그 논문의 참고문헌과 서재 내 인용이 통째로
+  // 사라진다(10-04 실측: 그런 논문 10편, 1편은 재수확에 지워졌다가 웹 서버 부팅 백필이 되살렸다).
+  if (refs.length > 0) {
+    await db.transaction(async (tx) => {
+      await tx.delete(paperReferences).where(eq(paperReferences.paperId, paperId));
+      await tx.insert(paperReferences).values(refs.map((r) => ({ ...r, paperId })));
+    });
+  }
   await pace();
   const rec = await deps.reception(p.s2Id, RECEPTION_LIMIT);
   await db.transaction(async (tx) => {

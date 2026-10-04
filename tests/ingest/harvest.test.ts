@@ -78,6 +78,32 @@ function mockDeps(over: Partial<HarvestDeps> = {}): HarvestDeps {
   };
 }
 
+describe("harvestPaper — S2가 참고문헌 0건이면 기존 행을 지우지 않는다(10-04: PDF 폴백분이 재수확에 사라졌다)", () => {
+  it("PDF 서지 파싱분(source pdf)이 남는다 — 계량·시도 시각은 갱신", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "Tech report", s2Id: "s2-report" }).returning();
+    await db.insert(paperReferences).values([
+      { paperId: p.id, title: "Ref from PDF 1", source: "pdf" as const },
+      { paperId: p.id, title: "Ref from PDF 2", source: "pdf" as const },
+    ]);
+    await harvestPaper(db, mockDeps({ references: vi.fn(async () => []) }), p.id);
+    const refs = await db.select().from(paperReferences).where(eq(paperReferences.paperId, p.id));
+    expect(refs.map((r) => r.source)).toEqual(["pdf", "pdf"]);
+    const [got] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(got.s2FetchedAt).toBeInstanceOf(Date);
+    expect(got.citationCount).toBe(120000);
+  });
+  it("S2가 1건 이상 주면 전량 교체(PDF분 포함)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "Now indexed", s2Id: "s2-now" }).returning();
+    await db.insert(paperReferences).values({ paperId: p.id, title: "Ref from PDF", source: "pdf" as const });
+    await harvestPaper(db, mockDeps(), p.id);
+    const refs = await db.select().from(paperReferences).where(eq(paperReferences.paperId, p.id));
+    expect(refs).toHaveLength(REFS.length);
+    expect(refs.some((r) => r.source === "pdf")).toBe(false);
+  });
+});
+
 describe("harvestPaper — 씨앗 논문 전량 재수확 (§2.5)", () => {
   it("계량·저자·refs·reception을 갱신한다", async () => {
     const db = await createTestDb();
