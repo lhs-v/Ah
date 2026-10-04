@@ -13,7 +13,7 @@
  * 재지정했으면 0행 → failed 착지로 사람 판정이 이긴다.
  */
 import { eq } from "drizzle-orm";
-import { institutionAliases, institutions } from "@/db/schema";
+import { INSTITUTION_ALIAS_SOURCES, institutionAliases, institutions, type InstitutionAliasSource } from "@/db/schema";
 import type { Db } from "@/db/client";
 
 export {
@@ -65,5 +65,26 @@ export async function loadAliasForUpdate(db: Db, raw: string): Promise<typeof in
 // URIError → 500). (구 aliasRawParam 래퍼는 생산 소비자 0이라 09-25 감사 B1에서 제거 — 클라는 인라인으로 적는다.)
 
 export const ALIAS_NOT_FOUND = "해당 별칭이 없습니다";
+
+/**
+ * 사람 재지정·"기관 아님" 직전의 별칭 상태 — 원장 행 evidence.prev(jsonb, 스키마 변경 없음)에 남기고 되돌리기가 읽는다
+ * (2026-10-04 인박스: 자동 처리가 포기한 표기(source='pending' ∧ 시도 ≥ 상한)를 판단한 뒤 되돌리면 **그 상태로** —
+ * 인박스 대기에 다시 선다). 칸이 없거나 형상이 어긋난 옛 행은 null → 되돌리기는 예전대로 source='manual'.
+ */
+export type AliasPrevState = { source: InstitutionAliasSource; verifyAttempts: number; decidedAt: string | null };
+
+export function aliasPrevState(a: Pick<typeof institutionAliases.$inferSelect, "source" | "verifyAttempts" | "decidedAt">): AliasPrevState {
+  return { source: a.source, verifyAttempts: a.verifyAttempts, decidedAt: a.decidedAt ? a.decidedAt.toISOString() : null };
+}
+
+export function readAliasPrevState(evidence: unknown): AliasPrevState | null {
+  const p = (evidence as { prev?: unknown } | null)?.prev as { source?: unknown; verifyAttempts?: unknown; decidedAt?: unknown } | undefined;
+  if (p == null || typeof p !== "object") return null;
+  if (!(INSTITUTION_ALIAS_SOURCES as readonly unknown[]).includes(p.source)) return null;
+  if (typeof p.verifyAttempts !== "number" || !Number.isInteger(p.verifyAttempts) || p.verifyAttempts < 0) return null;
+  const decidedAt = p.decidedAt == null ? null : typeof p.decidedAt === "string" && !Number.isNaN(Date.parse(p.decidedAt)) ? p.decidedAt : undefined;
+  if (decidedAt === undefined) return null;
+  return { source: p.source as InstitutionAliasSource, verifyAttempts: p.verifyAttempts, decidedAt };
+}
 export const MERGED_BLOCKED_ERROR = "흡수된 기관 — 갱신은 흡수처 기관에서 하세요";
 export const PROFILE_PENDING_ERROR = "최초 프로필 대기 — 프로필 검증(러너 기관 검증기 initial)이 끝난 뒤 갱신할 수 있습니다";

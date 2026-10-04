@@ -134,7 +134,7 @@ const INSTITUTION_REUSE_NOTE = "같은 묶음의 신규 기관 재사용";
 /**
  * 기관 재지정의 확인 가치. R45 뒤 이 함수가 읽는 행은 두 갈래다: ① LLM 재승격(사용자 repromote가 별칭을 pending으로
  * 되돌리되 institution_id는 남겨, apply.ts가 그것을 before_id로 적는다) — evidence {batchId, decision, demoted}
- * ② 사용자 reassign — evidence {created} | null(demoted 없음 → 1.0, 어차피 filters가 뺀다).
+ * ② 사용자 reassign — evidence {prev, created?} | null(옛 행)(demoted 없음 → 1.0, 어차피 filters가 뺀다).
  * demoted 메모 중 **계층 강등**(parent·mergedInto 미지 slug·깊이·순환)과 **흡수 해소**("…에 흡수 — 흡수처로 해소")는
  * 안전장치가 LLM 판정을 고친 흔적이라 1.1이다. "같은 묶음의 신규 기관 재사용"은 판정을 고친 것이 아니라 한 묶음 안의
  * 중복 생성을 접은 정리라 세지 않는다.

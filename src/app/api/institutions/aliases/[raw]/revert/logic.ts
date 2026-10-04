@@ -22,16 +22,19 @@
  * 복원 = before_id 하나(+ source='manual' §3.3 명문). before_id가 null이면 "아직 못 접음"으로 되돌아가는데,
  * source는 manual이라 승격 버킷(source='pending')에 **다시 들어가지 않는다** — 자동 재판정을 원하면
  * repromote(§6 표 4행)가 그 길이다. 이 쌍이 "무르기"와 "다시 묻기"를 가른다.
+ * 예외(2026-10-04 인박스): 사람 재지정·"기관 아님" 행은 evidence.prev에 직전 source·verify_attempts·decided_at을 남긴다 —
+ * 그 칸이 있으면 별칭 상태를 **통째로** 복원한다(무르기는 판단 전으로 — 자동 처리가 포기한 표기는 다시 인박스 대기). 칸이 없는
+ * 옛 행·LLM 행은 위 규칙 그대로. 그 재지정이 새 기관을 만들었고(evidence.created) 그 기관이 이제 비었으면 함께 지운다.
  * 끝에 rebuildPaperInstitutions(파생의 원천 한 곳 — §3.4).
  */
-import { desc, eq } from "drizzle-orm";
-import { institutionAliases, institutionAliasRevisions } from "@/db/schema";
+import { and, count, desc, eq, or } from "drizzle-orm";
+import { entitySections, institutionAliases, institutionAliasRevisions, institutions, paperInstitutions } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { rebuildPaperInstitutions } from "@/institutions/rebuild";
-import { loadAliasForUpdate, ALIAS_NOT_FOUND } from "../../../institution-api";
+import { loadAliasForUpdate, readAliasPrevState, ALIAS_NOT_FOUND } from "../../../institution-api";
 
 export type RevertAliasResult =
-  | { ok: true; raw: string; revisionId: string; restoredId: string | null; links: number }
+  | { ok: true; raw: string; revisionId: string; restoredId: string | null; links: number; removedInstitution: boolean }
   | { ok: false; status: 400 | 404 | 409; error: string; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 export const NO_REVERTIBLE_ROW = "되돌릴 수 있는 원장 행이 없습니다(아직 되돌리지 않은 promote/reassign/skip 행만)";
@@ -54,8 +57,13 @@ export async function revertAlias(db: Db, raw: unknown): Promise<RevertAliasResu
     if (latest.revertedById != null) return { ok: false, status: 404, error: "not_found", message: NO_REVERTIBLE_ROW };
 
     const restoredId = latest.beforeId;
+    // evidence.prev(사람 재지정·기관 아님이 남긴 직전 상태)가 있으면 source·시도 수·결정 시각까지 그대로 — 없으면(옛 행·
+    // LLM 행) 예전 규칙(manual·0·now).
+    const prev = readAliasPrevState(latest.evidence);
     await tx.update(institutionAliases)
-      .set({ institutionId: restoredId, source: "manual", decidedAt: new Date(), verifyAttempts: 0 })
+      .set(prev
+        ? { institutionId: restoredId, source: prev.source, decidedAt: prev.decidedAt ? new Date(prev.decidedAt) : null, verifyAttempts: prev.verifyAttempts }
+        : { institutionId: restoredId, source: "manual", decidedAt: new Date(), verifyAttempts: 0 })
       .where(eq(institutionAliases.raw, raw));
 
     const [revertRow] = await tx.insert(institutionAliasRevisions).values({
@@ -67,6 +75,36 @@ export async function revertAlias(db: Db, raw: unknown): Promise<RevertAliasResu
       .where(eq(institutionAliasRevisions.id, latest.id));
 
     const { links } = await rebuildPaperInstitutions(tx);
-    return { ok: true, raw, revisionId: revertRow.id, restoredId, links };
+
+    // 그 재지정이 만든 새 기관(evidence.created · after_id)이 이제 빈 기관이면 지운다 — 출처 해제의 "새로 만든 빈 출처 삭제"
+    // (src/ingest/venues.ts unassignVenueByUser)와 같은 규칙. 재구축 **뒤**라 paper_institutions FK가 비어 있다.
+    let removedInstitution = false;
+    if (latest.action === "reassign" && latest.afterId != null && hasCreated(latest.evidence)) {
+      removedInstitution = await dropIfEmpty(tx, latest.afterId);
+    }
+    return { ok: true, raw, revisionId: revertRow.id, restoredId, links, removedInstitution };
   });
+}
+
+const hasCreated = (evidence: unknown): boolean => {
+  const c = (evidence as { created?: unknown } | null)?.created;
+  return c != null && typeof c === "object";
+};
+
+/**
+ * 빈 기관 판정 — 다른 표기·서재 논문(재구축 뒤 paper_institutions)·하위/흡수 관계가 하나도 없고, 검증기·사용자가 아직 손대지
+ * 않았을 때(프로필 미수렴·갱신 요청 없음·절 없음)만 지운다. 하나라도 있으면 남긴다(만든 뒤 쌓인 것을 되돌리기가 지우지 않는다).
+ */
+async function dropIfEmpty(tx: Db, id: string): Promise<boolean> {
+  const [inst] = await tx.select().from(institutions).where(eq(institutions.id, id)).limit(1);
+  if (!inst || inst.profileCheckedAt != null || inst.profileRefreshRequestedAt != null) return false;
+  const [{ n: aliasN }] = await tx.select({ n: count() }).from(institutionAliases).where(eq(institutionAliases.institutionId, id));
+  const [{ n: linkN }] = await tx.select({ n: count() }).from(paperInstitutions).where(eq(paperInstitutions.institutionId, id));
+  const [{ n: relN }] = await tx.select({ n: count() }).from(institutions)
+    .where(or(eq(institutions.parentId, id), eq(institutions.mergedIntoId, id)));
+  const [{ n: sectionN }] = await tx.select({ n: count() }).from(entitySections)
+    .where(and(eq(entitySections.entityKind, "institution"), eq(entitySections.entityId, id)));
+  if (Number(aliasN) + Number(linkN) + Number(relN) + Number(sectionN) > 0) return false;
+  const gone = await tx.delete(institutions).where(eq(institutions.id, id)).returning({ id: institutions.id });
+  return gone.length > 0;
 }

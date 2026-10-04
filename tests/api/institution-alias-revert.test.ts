@@ -11,13 +11,16 @@
  *   그 밖(promote·reassign·skip) → 되돌린다.
  * actor는 **가르지 않는다**(D8 — rule·llm·user 전부).
  * 복원: before_id → aliases.institution_id · source='manual'(§3.3 명문) + revert 행(actor user) +
- * 원 행 reverted_by_id + 재구축.
+ * 원 행 reverted_by_id + 재구축. 예외: 사람 재지정·기관 아님 행의 evidence.prev가 있으면 직전 source·시도 수·결정 시각까지
+ * 복원하고, 그 재지정이 만든 새 기관이 비면 지운다(2026-10-04 인박스 — 맨 아래 describe). evidence null 행은 위 규칙 그대로.
  */
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { authors, institutionAliases, institutionAliasRevisions, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
 import { revertAlias, NO_REVERTIBLE_ROW, REVERT_OF_REVERT_ERROR } from "@/app/api/institutions/aliases/[raw]/revert/logic";
+import { reassignAlias } from "@/app/api/institutions/aliases/[raw]/logic";
+import { ALIAS_AWAITING_USER } from "@/verify/institution/select";
 import { ALIAS_NOT_FOUND } from "@/app/api/institutions/institution-api";
 
 const RAW = "Google DeepMind, London";
@@ -144,5 +147,76 @@ describe("revertAlias — 복원", () => {
     await rev(db, { action: "promote", beforeId: null, afterId: meta.id, actor: "rule", at: at(1) });
     expect((await revertAlias(db, RAW)).ok).toBe(true);
     expect((await aliasRow(db)).institutionId).toBeNull();
+  });
+});
+
+// 2026-10-04 인박스 — 사람 재지정·"기관 아님"은 원장 evidence.prev에 직전 상태를 남기고, 되돌리기가 그것을 통째로 복원한다.
+// 자동 처리가 포기한 표기(pending ∧ 시도 ≥ 상한)를 인박스에서 판단한 뒤 되돌리면 인박스 대기(ALIAS_AWAITING_USER)로 돌아간다.
+describe("revertAlias — 사람 판정의 직전 상태 복원(evidence.prev)", () => {
+  const awaiting = async (db: TestDb) =>
+    (await db.select({ raw: institutionAliases.raw }).from(institutionAliases).where(ALIAS_AWAITING_USER)).map((r) => r.raw);
+  async function seedGivenUp(db: TestDb) {
+    await db.insert(institutionAliases).values({ raw: RAW, institutionId: null, source: "pending", layer: "author_affiliation", verifyAttempts: 3 });
+  }
+
+  it("포기된 표기를 기존 기관으로 재지정 → 되돌리기 — pending·시도 3·결정 시각 null로, 다시 인박스 대기", async () => {
+    const db = await createTestDb();
+    const meta = await seedInst(db, "meta");
+    await seedGivenUp(db);
+    await seedPaper(db);
+    expect((await reassignAlias(db, RAW, { institutionId: meta.id })).ok).toBe(true);
+    expect(await awaiting(db)).toEqual([]);
+
+    const r = await revertAlias(db, RAW);
+    expect(r).toMatchObject({ ok: true, restoredId: null, links: 0, removedInstitution: false });
+    const alias = await aliasRow(db);
+    expect([alias.institutionId, alias.source, alias.verifyAttempts, alias.decidedAt]).toEqual([null, "pending", 3, null]);
+    expect(await awaiting(db)).toEqual([RAW]);
+    expect(await db.select().from(institutions).where(eq(institutions.id, meta.id))).toHaveLength(1); // 기존 기관은 그대로
+  });
+
+  it("포기된 표기를 기관 아님 → 되돌리기 — 같은 복원", async () => {
+    const db = await createTestDb();
+    await seedGivenUp(db);
+    expect((await reassignAlias(db, RAW, { institutionId: null })).ok).toBe(true);
+    expect(await awaiting(db)).toEqual([]);
+    expect((await revertAlias(db, RAW)).ok).toBe(true);
+    expect(await awaiting(db)).toEqual([RAW]);
+  });
+
+  it("직전 상태가 llm 판정이면 그 source·기관·결정 시각으로", async () => {
+    const db = await createTestDb();
+    const meta = await seedInst(db, "meta");
+    const dm = await seedInst(db, "google-deepmind");
+    const decided = new Date("2026-09-01T00:00:00Z");
+    await db.insert(institutionAliases).values({ raw: RAW, institutionId: meta.id, source: "llm", layer: "author_affiliation", verifyAttempts: 1, decidedAt: decided });
+    await reassignAlias(db, RAW, { institutionId: dm.id });
+    await revertAlias(db, RAW);
+    const alias = await aliasRow(db);
+    expect([alias.institutionId, alias.source, alias.verifyAttempts, alias.decidedAt?.toISOString()]).toEqual([meta.id, "llm", 1, decided.toISOString()]);
+  });
+
+  it("새 기관을 만든 재지정 → 되돌리기 — 빈 새 기관은 지운다", async () => {
+    const db = await createTestDb();
+    await seedGivenUp(db);
+    await seedPaper(db);
+    const made = await reassignAlias(db, RAW, { newInstitution: { name: "Fresh Lab" } });
+    expect(made).toMatchObject({ ok: true, slug: "fresh-lab", links: 1 });
+
+    const r = await revertAlias(db, RAW);
+    expect(r).toMatchObject({ ok: true, links: 0, removedInstitution: true });
+    expect(await db.select().from(institutions)).toEqual([]);
+    expect(await awaiting(db)).toEqual([RAW]);
+  });
+
+  it("새 기관에 그 사이 다른 표기가 붙었으면 남긴다", async () => {
+    const db = await createTestDb();
+    await seedGivenUp(db);
+    const made = await reassignAlias(db, RAW, { newInstitution: { name: "Fresh Lab" } });
+    const id = (made as { institutionId: string }).institutionId;
+    await db.insert(institutionAliases).values({ raw: "Fresh Lab, Paris", institutionId: id, source: "manual", layer: "author_affiliation" });
+
+    expect(await revertAlias(db, RAW)).toMatchObject({ ok: true, removedInstitution: false });
+    expect(await db.select().from(institutions).where(eq(institutions.id, id))).toHaveLength(1);
   });
 });

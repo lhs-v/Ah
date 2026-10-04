@@ -9,7 +9,8 @@
  *   3 기관 아님 — 같은 PATCH { institutionId: null }(원장 skip·user).
  *   4 다시 자동 처리 — POST /api/institutions/aliases/repromote(source='pending'·attempts 0 — 다음 승격 회차가 다시 묻는다).
  *     되돌릴 수 없다(기계 차례로 넘긴다).
- * 되돌리기: 재지정·기관 아님 → POST /api/institutions/aliases/[raw]/revert(최신 원장 행 — 이전 값으로, source=manual).
+ * 되돌리기: 재지정·기관 아님 → POST /api/institutions/aliases/[raw]/revert(최신 원장 행 — 원장 evidence.prev로 직전 상태를 통째로
+ *   복원해 이 표기는 다시 인박스 대기가 된다. 그 재지정이 만든 새 기관이 비면 함께 지운다).
  */
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";

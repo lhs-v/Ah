@@ -21,7 +21,9 @@
  *      (manual은 규칙 재적용·LLM이 덮지 않는다 §3.2. attempts 0은 이 행이 repromote로 되돌아올 때
  *       깨끗한 0에서 시작하게 한다 — 승격 버킷 술어는 source='pending'이라 지금은 무해하다)
  *   ④ institution_alias_revisions INSERT — action 'reassign' · actor 'user' · before_id/after_id
- *      (되돌리기의 단위는 **행**이다 — 컬럼 이전값 하나는 2회 이상 재지정의 이력을 잃는다, 저자 §3.2 근거)
+ *      (되돌리기의 단위는 **행**이다 — 컬럼 이전값 하나는 2회 이상 재지정의 이력을 잃는다, 저자 §3.2 근거).
+ *      evidence = { prev: 직전 source·verify_attempts·decided_at(aliasPrevState), created?: 새 기관 } — 되돌리기가 prev로
+ *      별칭 상태를 통째로 복원하고(인박스에서 판단한 "포기된" 표기는 인박스 대기로 돌아간다), created가 있으면 빈 새 기관을 지운다.
  *   ⑤ rebuildPaperInstitutions(tx) — 파생 테이블의 원천은 이 함수 하나다(§3.4 "증분 갱신 없음").
  *      rebuild는 스스로 transaction을 열지만(D5) 여기선 savepoint로 접힌다.
  *
@@ -40,7 +42,7 @@ import { ENTITY_NOT_FOUND } from "@/classify/entity-kind-tables";
 import { rebuildPaperInstitutions } from "@/institutions/rebuild";
 import { pickInstitutionSlug } from "@/institutions/slug";
 import { resolveHierarchy, type HierarchyNode } from "@/institutions/hierarchy-guards";
-import { loadAliasForUpdate, ALIAS_NOT_FOUND } from "../../institution-api";
+import { aliasPrevState, loadAliasForUpdate, ALIAS_NOT_FOUND } from "../../institution-api";
 import { isUuid } from "@/lib/uuid";
 
 /** institutionId: null = "기관 아님"(사람 판정 — 2026-10-04 인박스 alias 흐름의 3번 행동). */
@@ -89,7 +91,8 @@ export async function reassignAlias(db: Db, raw: unknown, body: unknown): Promis
         .set({ institutionId: null, source: "manual", decidedAt: new Date(), verifyAttempts: 0 })
         .where(eq(institutionAliases.raw, raw));
       const [rev] = await tx.insert(institutionAliasRevisions).values({
-        raw, action: "skip", beforeId: alias.institutionId, afterId: null, reason: "사용자 판정: 기관 아님", actor: "user", evidence: null,
+        raw, action: "skip", beforeId: alias.institutionId, afterId: null, reason: "사용자 판정: 기관 아님", actor: "user",
+        evidence: { prev: aliasPrevState(alias) },
       }).returning({ id: institutionAliasRevisions.id });
       const { links } = await rebuildPaperInstitutions(tx);
       return { ok: true, raw, institutionId: null, slug: null, revisionId: rev.id, links };
@@ -139,7 +142,10 @@ export async function reassignAlias(db: Db, raw: unknown, body: unknown): Promis
     const [rev] = await tx.insert(institutionAliasRevisions).values({
       raw, action: "reassign", beforeId: alias.institutionId, afterId: target.id,
       reason: "사용자 재지정", actor: "user",
-      evidence: "newInstitution" in parsed ? { created: { slug: target.slug, name: parsed.newInstitution.name } } : null,
+      evidence: {
+        prev: aliasPrevState(alias),
+        ...("newInstitution" in parsed ? { created: { slug: target.slug, name: parsed.newInstitution.name } } : {}),
+      },
     }).returning({ id: institutionAliasRevisions.id });
 
     // ⑤ 파생 전량 재구축.
