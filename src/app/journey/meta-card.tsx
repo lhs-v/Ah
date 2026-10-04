@@ -7,6 +7,7 @@ import { useState } from "react";
 import { btn, errLine, inputStyle } from "./card-style";
 import type { JourneyCardData } from "@/journey/card-data";
 import { apiCall, serverError } from "@/app/api-call";
+import { FS, FS_BADGE, GAP } from "@/app/home/home-scale";
 
 type MetaData = Extract<JourneyCardData, { stage: "confirm_meta" }>;
 
@@ -15,12 +16,12 @@ type MetaData = Extract<JourneyCardData, { stage: "confirm_meta" }>;
 export function MetaEvidence({ paper: p }: { paper: MetaData["paper"] }) {
   return (
     <>
-      <div style={{ fontSize: 13, color: "var(--text)" }}>
-        <strong style={{ fontSize: 14 }}>{p.title ?? "(제목 없음)"}</strong>
-        <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
+      <div style={{ fontSize: FS[0], color: "var(--text)" }}>
+        <strong style={{ fontSize: FS[1] }}>{p.title ?? "(제목 없음)"}</strong>
+        <div style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 2 }}>
           {[p.authors.join(", "), p.year, p.venue].filter(Boolean).join(" · ") || "서지 정보 없음"}
         </div>
-        <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>
+        <div style={{ fontSize: FS_BADGE, color: "var(--muted)", marginTop: 2 }}>
           {p.arxivId ? `arXiv:${p.arxivId}` : "arXiv ID 없음"}
           {p.s2Id && (
             <>
@@ -32,7 +33,7 @@ export function MetaEvidence({ paper: p }: { paper: MetaData["paper"] }) {
           )}
         </div>
       </div>
-      <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>
+      <div style={{ fontSize: FS[0], color: "var(--muted)", marginTop: GAP.inner }}>
         본문 추정 제목: <span style={{ color: "var(--text)" }}>{p.guessedTitle ?? "(본문 첫 장 없음)"}</span>
       </div>
     </>

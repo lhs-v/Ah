@@ -9,10 +9,13 @@
  *     1 맞음 → POST /api/papers/[id]/meta-confirm. 되돌리기 = 같은 API { undo: true }(확인 시각 비움).
  *     2 다른 논문 → local(arXiv ID 입력칸 포커스) → 제출이 POST /api/papers/[id]/retry { arxivId, override: true }를 decide()로.
  *       재해소를 다시 돌리므로 되돌릴 수 없음.
- *   복구(repair) — "왜 못 들어왔나?" 근거 = 멈춘 사유(메타 미해소·실패 + 본문 유무 + 실패 단계·오류).
- *     본문이 있으면 1 다시 시도(local — 입력칸의 arXiv ID로, 비었으면 제목 재검색 POST retry를 decide()로) · 2 PDF 올리기.
- *     본문이 없으면 1 PDF 올리기뿐(재해소로는 풀리지 않는다 — 실패 잡이 없어 retry가 404, 구 카드와 같은 판단).
- *     PDF 올리기 = local(파일 선택 열기) → 고른 파일이 POST /api/papers/[id]/attach를 decide()로. 둘 다 되돌릴 수 없음.
+ *   복구(repair) — "왜 못 들어왔나?" 근거 = 멈춘 사유(메타 미해소·실패 + 본문 유무 + 실패 단계·오류). 갈래는 repairMode
+ *   (src/journey/repair-mode.ts — 여정 RepairCard와 한 벌, 서버 retry가 실제로 하는 일에 맞춘다):
+ *     실패(failed)               1 다시 시도(run — POST retry {}: 서버가 실패한 잡을 다시 돌린다, arXiv ID는 쓰지 않아 입력칸 없음) ·
+ *                                2 PDF 올리기. 본문 유무와 무관(fetch_pdf 실패도 재시도가 된다).
+ *     메타 미해소 ∧ 본문 있음      1 다시 시도(local — 입력칸의 arXiv ID로, 비었으면 제목 재검색 POST retry를 decide()로) · 2 PDF 올리기.
+ *     본문 없음 ∧ 실패 아님        1 PDF 올리기뿐(재해소로는 본문이 생기지 않는다 — retry는 실패 잡이 없어 404).
+ *     PDF 올리기 = local(파일 선택 열기) → 고른 파일이 POST /api/papers/[id]/attach를 decide()로. 전부 되돌릴 수 없음.
  *   local 행동은 전부 계약 registerLocal로 — Evidence가 입력칸·파일 선택 ref와 입력값에 닿는 처리기를 등록한다.
  *
  * 카드 id = 단계:논문 — 재시도 뒤 같은 논문이 다음 단계(메타 확인)로 전진하면 새 카드로 다시 선다(숨김은 이전 단계 카드만).
@@ -26,6 +29,8 @@ import { fmtYmd } from "@/app/format-time";
 import { MetaEvidence } from "@/app/journey/meta-card";
 import { RepairEvidence } from "@/app/journey/repair-card";
 import { STAGE_LABEL } from "@/app/journey/card-style";
+import { repairMode } from "@/journey/repair-mode";
+import { ingestStepLabel } from "@/ingest/step-labels";
 import type { RepairItem, RepairDeck } from "@/inbox/load-repair"; // 타입만(로더는 서버 모듈)
 import { STREAM_META } from "@/inbox/streams";
 import { CHIP_MIN_H, FS, FS_BADGE, GAP, RADIUS } from "@/app/home/home-scale";
@@ -66,6 +71,12 @@ function retry(it: RepairItem, arxivId: string, override: boolean): Promise<Stag
   return post(`/api/papers/${it.paper.id}/retry`, arxivId ? (override ? { arxivId, override: true } : { arxivId }) : {}, `${short(it.paper.title)} — ${what}`);
 }
 
+/** 실패 논문 재시도 — 서버가 실패한 잡을 다시 돌린다(본문 없음). */
+function rerunFailed(it: Extract<RepairItem, { stage: "repair" }>): Promise<StageResult> {
+  const step = it.paper.failure ? `실패한 단계 ${ingestStepLabel(it.paper.failure.step)}` : "실패한 잡";
+  return post(`/api/papers/${it.paper.id}/retry`, {}, `${short(it.paper.title)} — 다시 시도(${step})`);
+}
+
 function upload(it: RepairItem, file: File): Promise<StageResult> {
   const form = new FormData();
   form.append("file", file);
@@ -103,7 +114,11 @@ function RepairEvidenceCard({ item: it, from, decide, registerLocal }: EvidenceP
       type="file"
       accept="application/pdf,.pdf"
       aria-label="PDF 파일 선택"
-      onChange={(e) => { const f = e.target.files?.[0]; if (f) decide(upload(it, f)); }}
+      onChange={(e) => {
+        const f = e.target.files?.[0];
+        e.target.value = ""; // 실패 뒤 같은 파일을 다시 고를 수 있게(값이 같으면 change가 안 난다)
+        if (f) decide(upload(it, f));
+      }}
       style={{ display: "none" }}
     />
   );
@@ -126,7 +141,7 @@ function RepairEvidenceCard({ item: it, from, decide, registerLocal }: EvidenceP
       ) : (
         <>
           <div><RepairEvidence paper={it.paper} /></div>
-          {it.paper.hasPdf && (
+          {repairMode(it.paper) === "resolve_meta" && (
             <form onSubmit={submitRetry} style={row}>
               <span style={fieldLabel}>arXiv ID(선택 — 비우면 제목으로 다시 찾는다)</span>
               <input ref={arxivRef} value={arxivId} onChange={(e) => setArxivId(e.target.value)} placeholder="arXiv ID (예: 2401.00001)" aria-label="arXiv ID 수동 입력" style={field} />
@@ -157,7 +172,19 @@ function actions(it: RepairItem): StageAction[] {
       },
     ];
   }
-  if (!it.paper.hasPdf) return [pickFile];
+  const mode = repairMode(it.paper);
+  if (mode === "upload_only") return [pickFile];
+  if (mode === "rerun_failed") {
+    return [
+      {
+        label: "다시 시도",
+        title: "실패한 단계를 다시 돌린다(서버가 실패한 잡을 재실행 — arXiv ID는 쓰지 않는다)",
+        irreversible: true,
+        run: () => rerunFailed(it),
+      },
+      pickFile,
+    ];
+  }
   return [
     {
       label: "다시 시도",

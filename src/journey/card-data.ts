@@ -22,7 +22,9 @@ import { getJourneyStage } from "@/journey/stage";
 import { guessTitle } from "@/ingest/firstpage";
 import { yearStr } from "@/lib/year";
 
-/** 복구 카드의 "왜 못 들어왔나" — 가장 최근 실패 잡의 스텝·오류(status=failed 논문만. 오류는 앞 200자). */
+/** 복구 카드의 "왜 못 들어왔나" — 가장 최근 실패 잡의 스텝·오류(status=failed 논문만. 오류는 앞 200자).
+ *  "최근"은 잡 생성 순(created_at)이다: ingest_jobs에 실패·갱신 시각 칸이 없다(run_after는 백오프 예약 시각이라 실패 시각이 아니다).
+ *  재시도는 같은 잡 행을 다시 돌리므로(retryPaper) 한 논문의 실패 잡은 대개 스텝마다 한 행이고, 생성 순이 곧 사슬 순서다. */
 export type JourneyFailure = { step: string; error: string | null };
 
 export type JourneyCardData =

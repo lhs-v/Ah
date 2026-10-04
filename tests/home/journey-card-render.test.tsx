@@ -65,6 +65,19 @@ describe("JourneyCard — 단계 2종", () => {
     expect(html).toContain("S2 429");
   });
 
+  it("repair: 실패 논문은 [다시 시도](실패 잡 재실행)·PDF 업로드 — 서버가 쓰지 않는 arXiv 입력·제목 재검색은 없다", () => {
+    const html = render({
+      stage: "repair",
+      paper: { id: "p4", title: "Broken", status: "failed", arxivId: null, hasPdf: true, failure: { step: "embed", error: null } },
+    }, "inline");
+    expect(html).toContain("다시 시도하면 실패한 단계(임베딩)를 다시 돌린다");
+    expect(html).toMatch(/>다시 시도<\/button>/);
+    expect(html).toContain("PDF 업로드");
+    expect(html).not.toContain("arXiv ID");
+    expect(html).not.toContain("제목 재검색");
+    expect(html).not.toContain("메타를 해소하면");
+  });
+
   it("confirm_meta: 서지 + 본문 추정 제목 + [맞음]·[다른 논문]", () => {
     const html = render(meta, "inline");
     expect(html).toContain("A, B, C");
