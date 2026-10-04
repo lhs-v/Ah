@@ -15,7 +15,7 @@ import type { Db } from "@/db/client";
 import { papers, venues, type VenueCheck } from "@/db/schema";
 import { venueSlug } from "@/ingest/venues";
 import {
-  loadVenueJobOn, venueAwaitingUser, venueLlmTurn, type VenueCheckState, type VenueGapSection,
+  loadVenueJobOn, venueAwaitingUser, venueLlmTurn, venueRecheckNote, type VenueCheckState, type VenueGapSection,
 } from "@/ops/venue-awaiting";
 
 /** venue 수동 확정 후보 여부(§9): 정본 미연결 + 원문 문자열이 유의미(arXiv/저장소류 아님). 순수.
@@ -40,19 +40,22 @@ export type VenueConfirmItem = {
   llm: VenueLlmRecord | null;
 };
 
-/** 카드에 싣는 LLM 기록(직렬화 가능 — at은 ISO 문자열). attempts = 답 없이 끝난 시도 수. */
+/** 카드에 싣는 LLM 기록(직렬화 가능 — at은 ISO 문자열). attempts = 답 없이 끝난 시도 수.
+ *  recheckNote = 출처가 없는 논문의 재확인 한 마디(venue-awaiting venueRecheckNote — 중단 사유 또는 다음 재확인 날짜). 카드가 client라
+ *  로더가 문자열로 실어 내린다. 미연결 후보·LLM 지정 카드는 null. */
 export type VenueLlmRecord = {
   verdict: VenueCheck["verdict"] | null; reason: string | null; url: string | null; at: string | null;
-  overruled: boolean; attempts: number;
+  overruled: boolean; attempts: number; recheckNote: string | null;
 };
 
-function llmRecordOf(r: VenueCheckState): VenueLlmRecord | null {
+function llmRecordOf(r: VenueCheckState, section: VenueGapSection, now: Date): VenueLlmRecord | null {
   const c = r.venueCheck;
   if (c == null && r.venueVerifyAttempts === 0) return null;
   return {
     verdict: c?.verdict ?? null, reason: c?.reason ?? null, url: c?.url ?? null,
     at: r.venueCheckedAt ? r.venueCheckedAt.toISOString() : null,
     overruled: c?.overruled === true, attempts: r.venueVerifyAttempts,
+    recheckNote: section === "unpublished" ? venueRecheckNote(r, now) : null,
   };
 }
 /** 확정 덱 = 성격 다른 두 섹션(07-20 사용자 — reconcile 신원/성격 분리와 동형) + 전체 venue 목록(드롭다운).
@@ -191,8 +194,8 @@ export async function loadVenueGap(db: Db, now: Date = new Date()): Promise<Venu
  *  unlinked → 사람 차례(gap.awaitingUser — LLM 출처 확인이 켜져 있으면 LLM이 끝내지 못한 것만)에 자동 매칭 제안 첨부.
  *  unpublished → 제안 없이 수기 확정("사실 이건 어디 실렸다"). 두 섹션 모두 LLM 기록(llm)을 싣는다.
  *  파생 사본 0 — 매 호출 직독. 정렬: 제목 사전순(결정적·안정 커서). */
-export async function loadVenueConfirmDeck(db: Db): Promise<VenueConfirmDeck> {
-  const gap = await loadVenueGap(db);
+export async function loadVenueConfirmDeck(db: Db, now: Date = new Date()): Promise<VenueConfirmDeck> {
+  const gap = await loadVenueGap(db, now);
   const allVenuesRaw = await db.select({ venueId: venues.id, shortName: venues.shortName, slug: venues.slug, fullName: venues.fullName }).from(venues);
   const allVenues = allVenuesRaw
     .map((v) => ({ venueId: v.venueId, shortName: v.shortName }))
@@ -213,7 +216,7 @@ export async function loadVenueConfirmDeck(db: Db): Promise<VenueConfirmDeck> {
     venueText: (r.venue ?? "").trim(),
     pubYear: pubYearOf(r.publicationDate),
     suggestions: suggestVenues(r.venue ?? "", existing),
-    llm: llmRecordOf(r),
+    llm: llmRecordOf(r, "unlinked", now),
   }));
   const unpublished = [...gap.unpublished].sort(byTitle).map((r) => ({
     paperId: r.id,
@@ -221,7 +224,7 @@ export async function loadVenueConfirmDeck(db: Db): Promise<VenueConfirmDeck> {
     venueText: (r.venue ?? "").trim(), // 빈 문자열 또는 "arXiv"류
     pubYear: pubYearOf(r.publicationDate),
     suggestions: [] as VenueSuggestion[], // 원문이 게재처가 아니라 자동 매칭 불가 — 수기만
-    llm: llmRecordOf(r),
+    llm: llmRecordOf(r, "unpublished", now),
   }));
   return { unlinked, unpublished, allVenues };
 }

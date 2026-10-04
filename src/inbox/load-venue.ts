@@ -89,6 +89,7 @@ async function loadVenueLlmItems(db: Db, now: Date): Promise<VenueItem[]> {
     const llm: VenueLlmRecord = {
       verdict: r.check?.verdict ?? null, reason: r.check?.reason ?? null, url: r.check?.url ?? null,
       at: r.checkedAt ? r.checkedAt.toISOString() : null, overruled: r.check?.overruled === true, attempts: r.attempts,
+      recheckNote: null, // 출처가 붙은 논문 — 재확인 대상이 아니다
     };
     return {
       paperId: r.id, title: r.title, venueText: (r.venue ?? "").trim(), pubYear: m ? Number(m[0]) : null, suggestions: [], llm,
@@ -108,7 +109,7 @@ export async function loadVenueDeck(
     const items = await loadVenueLlmItems(db, now);
     return { items, arxivCount: 0, llmCount: items.length };
   }
-  const [deck, llmCount] = await Promise.all([loadVenueConfirmDeck(db), countVenueLlmRecent(db, now)]);
+  const [deck, llmCount] = await Promise.all([loadVenueConfirmDeck(db, now), countVenueLlmRecent(db, now)]);
   const src = scope === "arxiv" ? deck.unpublished : deck.unlinked;
   return {
     items: src.map((it) => ({ ...it, scope, allVenues: deck.allVenues, assigned: null })),

@@ -33,6 +33,9 @@ export type VenueCheck = {
   createdVenue?: boolean;
   /** 판정 때의 원문 출처 문자열(papers.venue, 앞뒤 공백 걷음) — 미연결 후보의 원문이 바뀌면 LLM이 다시 본다(src/ops/venue-awaiting.ts). */
   venueText?: string;
+  /** 연속 "출처 없음"(unpublished) 답 횟수 — unpublished 답에만 싣는다(다른 답이 끼면 끊긴다). 없는 옛 unpublished 기록은 1로 읽는다
+   *  (src/ops/venue-awaiting.ts venueUnpublishedStreak — 재확인 중단 판정). */
+  unpublishedStreak?: number;
 };
 
 export const papers = pgTable("papers", {

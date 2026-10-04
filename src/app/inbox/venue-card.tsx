@@ -96,6 +96,7 @@ const assignedLabel = (a: NonNullable<VenueItem["assigned"]>) => [a.shortName, a
  *   llm 카드: 지정한 출처와 사유.
  *   대기 카드(unlinked): 사람 차례가 된 이유 — 사람이 LLM 지정을 되돌림 · 못 정함 · 출처를 못 찾음(원문 표기와 어긋남) · 답을 못 읽음.
  *   선택 카드(arxiv): "LLM 확인: 출처 없음(YYYY-MM-DD)" · 못 정함(날짜) — 사유는 줄의 title. (화면 용어는 "출처" 한 낱말 — 감사 B5 A98.)
+ *     뒤에 재확인 한 마디(llm.recheckNote — "재확인 중단 — …"·"재확인 안 함 — …"·"다음 재확인 YYYY-MM-DD쯤")를 붙인다.
  */
 export function venueLlmNote(it: VenueItem): string | null {
   const llm = it.llm;
@@ -104,8 +105,10 @@ export function venueLlmNote(it: VenueItem): string | null {
   const day = llm.at ? fmtYmd(new Date(llm.at)) : null;
   if (it.scope === "llm") return it.assigned ? `LLM 지정: ${assignedLabel(it.assigned)}${reason}` : null;
   if (it.scope === "arxiv") {
-    if (llm.verdict === "unpublished") return `LLM 확인: 출처 없음${day ? `(${day})` : ""}`;
-    if (llm.verdict === "unsure") return `LLM이 못 정함${day ? `(${day})` : ""}`;
+    // 재확인 한 마디(로더가 실어 내린 문자열 — 중단 사유 또는 다음 재확인 날짜, src/ops/venue-awaiting.ts venueRecheckNote).
+    const recheck = llm.recheckNote ? ` · ${llm.recheckNote}` : "";
+    if (llm.verdict === "unpublished") return `LLM 확인: 출처 없음${day ? `(${day})` : ""}${recheck}`;
+    if (llm.verdict === "unsure") return `LLM이 못 정함${day ? `(${day})` : ""}${recheck}`;
     if (llm.overruled) return "LLM 지정을 되돌린 논문 — LLM은 다시 묻지 않는다";
     return null;
   }

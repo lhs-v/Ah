@@ -22,14 +22,15 @@
  *          고치지 않는다(사람이 지정을 취소해도 그 변경은 되돌려지지 않는다).
  *        · 빈 slug·미게재 예약 키는 "못 정함"으로 강등.
  *      applyVenue가 거부하면(더 강한 원천) 트랜잭션째 되돌리고 failed(새로 만든 출처 행도 남지 않는다).
- *   ⑥ 모든 답은 papers.venue_checked_at = now · venue_check = { verdict, reason, url?, createdVenue?, venueText(판정 때 원문) } ·
+ *   ⑥ 모든 답은 papers.venue_checked_at = now · venue_check = { verdict, reason, url?, createdVenue?, venueText(판정 때 원문),
+ *      unpublishedStreak?(unpublished 답만 — 직전도 unpublished면 +1, 아니면 1 · 재확인 중단 판정 재료 — venue-awaiting venueRecheckStop) } ·
  *      venue_verify_attempts = 0(답이 났다)에 남긴다.
  * 반환 outcome = 실제로 남긴 답(venueAssigned·venueUnpublished·venueUnsure → vVenueAssigned·vVenueUnpublished·vVenueUnsure) 또는
  * 답을 미룸(venueRetry → vVenueRetry "다시 볼 것").
  * noteVenueAttempt = 러너의 noteAttempt 훅. **cause "unparsed"(LLM이 답했는데 못 읽음)만** 판정 못 한 시도 + 1 — cause "failed"(호출 자체의
  * 실패 — 공급자 오류·OAuth 만료 등 · buildPrompt/apply 예외)는 논문 탓이 아니라 시도를 태우지 않는다(인용 noteCitationAttempt와 같은 규칙 —
  * 러너의 단위 억제가 재시도 빈도를 묶는다). 상한에 닿으면: 출처가 없는 논문은 "못 정함(답을 읽지 못함)" 답으로 남겨 90일 재확인 고리에
- * 머물게 하고(영영 빠지지 않게), 미연결 후보는 시도 3회 그대로 사람 대기(인박스 카드 "LLM이 판정하지 못했다(시도 3회)").
+ * 머물게 하고(발표 3년 이내인 동안 — venue-awaiting venueRecheckStop), 미연결 후보는 시도 3회 그대로 사람 대기(인박스 카드 "LLM이 판정하지 못했다(시도 3회)").
  */
 import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
 import { papers, venues, type VenueCheck } from "@/db/schema";
@@ -37,7 +38,7 @@ import type { Db } from "@/db/client";
 import type { VerifyOutcome } from "@/verify/verifier";
 import { applyVenue, upsertVenue, venueSlug } from "@/ingest/venues";
 import { NONE_SLUG } from "@/insights/venue-constants";
-import { VENUE_LLM_MAX_ATTEMPTS, venueTextOf } from "@/ops/venue-awaiting";
+import { VENUE_LLM_MAX_ATTEMPTS, venueTextOf, venueUnpublishedStreak } from "@/ops/venue-awaiting";
 import { yearOf } from "@/lib/year";
 import type { VenueTarget } from "./select";
 import { isNonVenueSource, type VenueVerdict } from "./parse";
@@ -208,6 +209,8 @@ export async function applyVenueVerdict(
         ...(verdict.url != null ? { url: verdict.url } : {}),
         ...(createdVenue ? { createdVenue: true } : {}),
         venueText: venueTextOf(p.venue),
+        // 연속 "출처 없음" 횟수 — 직전 기록도 unpublished면 +1(옛 기록은 1로 읽는다), 아니면 1. 다른 답은 싣지 않는다(끊긴다).
+        ...(final === "unpublished" ? { unpublishedStreak: venueUnpublishedStreak(p.venueCheck) + 1 } : {}),
       };
       await tx.update(papers)
         .set({ venueCheckedAt: now, venueCheck: check, venueVerifyAttempts: 0 })

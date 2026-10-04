@@ -118,6 +118,7 @@ describe("applyVenueVerdict — assigned", () => {
       expect(p, shortName).toMatchObject({ venueId: null, venueSource: null, venueVerifyAttempts: 0, venueCheckedAt: NOW });
       expect(p.venueCheck, shortName).toEqual({
         verdict: "unpublished", reason: `"${shortName}"는 출처가 아니다(저장소·색인·SNS) — accepted 목록`, url: "https://icml.cc/p", venueText: "Proc. ICML",
+        unpublishedStreak: 1,
       });
     }
     expect(urls).toHaveLength(cases.length); // 실측은 트랜잭션 밖에서 먼저 돈다 — 그래도 실패가 재시도로 가지 않는다(시도 0)
@@ -159,6 +160,29 @@ describe("applyVenueVerdict — unpublished · unsure", () => {
     const id2 = await seedVenuePaper(db);
     await applyVenueVerdict(db, target(id2), { verdict: "unsure", url: "https://dblp.org/x", reason: "두 학회" }, ok, NOW);
     expect((await row(id2)).venueCheck).toEqual({ verdict: "unsure", reason: "두 학회", url: "https://dblp.org/x", venueText: "Proc. ICML" });
+  });
+
+  it("연속 '출처 없음' 횟수(unpublishedStreak): 첫 답 1 · 연속이면 +1 · 못 정함·지정이 끼면 싣지 않고 다음 출처 없음은 1부터 · 옛 기록(streak 없음)은 1로 읽어 2", async () => {
+    const unp: VenueVerdict = { verdict: "unpublished", url: null, reason: "프리프린트뿐" };
+    const streak = async (id: string) => (await row(id)).venueCheck?.unpublishedStreak;
+    const id = await seedVenuePaper(db, { venue: "arXiv" });
+    const t = { ...target(id), section: "unpublished" as const };
+    await applyVenueVerdict(db, t, unp, ok, NOW);
+    expect(await streak(id)).toBe(1);
+    await applyVenueVerdict(db, t, unp, ok, NOW);
+    expect(await streak(id)).toBe(2);
+    await applyVenueVerdict(db, t, { verdict: "unsure", url: null, reason: "두 학회" }, ok, NOW);
+    expect((await row(id)).venueCheck).toEqual({ verdict: "unsure", reason: "두 학회", venueText: "arXiv" }); // 끊긴다 — streak을 싣지 않는다
+    await applyVenueVerdict(db, t, unp, ok, NOW);
+    expect(await streak(id)).toBe(1);
+    // 옛 기록(streak 없음 ∧ unpublished)은 1로 읽는다 → 다음 출처 없음이 2
+    const old = await seedVenuePaper(db, { venue: "arXiv", checkedAt: NOW, check: { verdict: "unpublished", reason: "옛 답" } });
+    await applyVenueVerdict(db, { ...target(old), section: "unpublished" }, unp, ok, NOW);
+    expect(await streak(old)).toBe(2);
+    // 출처가 아닌 곳을 고른 지정(게재처 없음으로 남는 답)도 같은 수를 센다
+    const nv = await seedVenuePaper(db, { venue: "arXiv", checkedAt: NOW, check: { verdict: "unpublished", reason: "옛 답", unpublishedStreak: 1 } });
+    await applyVenueVerdict(db, { ...target(nv), section: "unpublished" }, assigned({ kind: "new", shortName: "CoRR", name: "Computing Research Repository", venueKind: "other" }), ok, NOW);
+    expect((await row(nv)).venueCheck).toMatchObject({ verdict: "unpublished", unpublishedStreak: 2 });
   });
 });
 

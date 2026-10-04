@@ -90,7 +90,7 @@ describe("출처 확정 카드 — 갈래", () => {
 
 // LLM 출처 확인(verify.venue — 2026-10-04 인박스 스펙 §7): 카드의 LLM 기록 한 줄 · arXiv 목록의 "LLM 확인" 표시 · ?scope=llm 카드.
 const llmRec = (over: Partial<NonNullable<VenueItem["llm"]>>): NonNullable<VenueItem["llm"]> => ({
-  verdict: null, reason: null, url: null, at: null, overruled: false, attempts: 0, ...over,
+  verdict: null, reason: null, url: null, at: null, overruled: false, attempts: 0, recheckNote: null, ...over,
 });
 const AT = new Date(2026, 9, 1, 12).toISOString(); // 로컬 2026-10-01 정오(fmtYmd는 로컬 날짜)
 
@@ -107,6 +107,14 @@ describe("venueLlmNote — LLM 기록 한 줄", () => {
     expect(venueLlmNote(arxiv)).toBe("LLM 확인: 출처 없음(2026-10-01)");
     expect(venueLlmNote({ ...arxiv, llm: llmRec({ verdict: "unsure", at: AT }) })).toBe("LLM이 못 정함(2026-10-01)");
   });
+  it("arXiv 목록: 재확인 한 마디(로더가 실은 recheckNote)를 기록 줄 뒤에 붙인다 · 대기 카드에는 붙이지 않는다", () => {
+    const stop = "재확인 중단 — 2회 연속 출처 없음";
+    const arxiv: VenueItem = { ...other, scope: "arxiv", llm: llmRec({ verdict: "unpublished", reason: "r", at: AT, recheckNote: stop }) };
+    expect(venueLlmNote(arxiv)).toBe(`LLM 확인: 출처 없음(2026-10-01) · ${stop}`);
+    expect(venueLlmNote({ ...arxiv, llm: llmRec({ verdict: "unsure", at: AT, recheckNote: "재확인 안 함 — 발표 3년 경과" }) }))
+      .toBe("LLM이 못 정함(2026-10-01) · 재확인 안 함 — 발표 3년 경과");
+    expect(venueLlmNote({ ...linked, llm: llmRec({ verdict: "unsure", reason: "두 학회", recheckNote: stop }) })).not.toContain("재확인");
+  });
 });
 
 describe("InboxStage — 출처 카드 × LLM", () => {
@@ -120,6 +128,8 @@ describe("InboxStage — 출처 카드 × LLM", () => {
   it("arXiv 목록 카드: LLM 확인: 출처 없음(날짜)", () => {
     const arxiv: VenueItem = { ...other, paperId: "p9", venueText: "arXiv", scope: "arxiv", llm: llmRec({ verdict: "unpublished", reason: "r", at: AT }) };
     expect(render(<InboxStage stream="venue" items={[arxiv]} />)).toContain("LLM 확인: 출처 없음(2026-10-01)");
+    const stopped: VenueItem = { ...arxiv, llm: llmRec({ verdict: "unpublished", reason: "r", at: AT, recheckNote: "재확인 중단 — 2회 연속 출처 없음" }) };
+    expect(render(<InboxStage stream="venue" items={[stopped]} />)).toContain("LLM 확인: 출처 없음(2026-10-01) · 재확인 중단 — 2회 연속 출처 없음");
   });
   it("카드 id는 덱(scope) 접두(리뷰 F1) — 같은 논문이 대기·arXiv·llm 덱에서 서로 다른 id(무대 숨김이 덱 사이에서 겹치지 않는다)", () => {
     const ids = (["unlinked", "arxiv", "llm"] as const).map((scope) => venueCard.idOf({ ...linked, scope }));

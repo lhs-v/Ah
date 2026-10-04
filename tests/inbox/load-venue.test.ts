@@ -71,7 +71,21 @@ describe("loadVenueDeck", () => {
       .where(eq(papers.title, "A 미연결"));
     const { items } = await loadVenueDeck(db, "unlinked");
     expect(items.map((i) => i.title)).toEqual(["A 미연결"]);
-    expect(items[0].llm).toEqual({ verdict: "unsure", reason: "두 학회", url: "https://x.org/a", at: at.toISOString(), overruled: false, attempts: 0 });
+    expect(items[0].llm).toEqual({ verdict: "unsure", reason: "두 학회", url: "https://x.org/a", at: at.toISOString(), overruled: false, attempts: 0, recheckNote: null });
+  });
+
+  it("scope=arxiv 카드의 LLM 기록은 재확인 한 마디(recheckNote)를 싣는다 — 연속 출처 없음 중단 · 발표 연도 경과 · 다음 재확인 날짜 · 안 본 논문은 기록 없음", async () => {
+    const { db } = await seed();
+    const now = new Date(2026, 9, 4, 12); // 로컬 2026-10-04 정오(fmtYmd는 로컬 날짜)
+    const at = new Date(2026, 8, 1, 12);  // 로컬 2026-09-01 정오 — + 90일 = 2026-11-30
+    await db.update(papers).set({ publicationDate: "2025-03-01", venueCheckedAt: at, venueCheck: { verdict: "unpublished", reason: "r", unpublishedStreak: 2 } })
+      .where(eq(papers.title, "arXiv 전용"));
+    const read = async () => (await loadVenueDeck(db, "arxiv", now)).items.map((i) => i.llm?.recheckNote ?? null);
+    expect(await read()).toEqual(["재확인 중단 — 2회 연속 출처 없음", null]);
+    await db.update(papers).set({ venueCheck: { verdict: "unpublished", reason: "r", unpublishedStreak: 1 } }).where(eq(papers.title, "arXiv 전용"));
+    expect(await read()).toEqual(["다음 재확인 2026-11-30쯤", null]);
+    await db.update(papers).set({ publicationDate: "2019-06-01" }).where(eq(papers.title, "arXiv 전용"));
+    expect(await read()).toEqual(["재확인 안 함 — 발표 3년 경과", null]);
   });
 
   it("scope=llm = LLM이 최근 30일에 지정한 출처(최근 먼저) — 지정 출처·연도·비고 · 30일 지난 것·사람 지정은 빠진다 · 대기 목록의 llmCount와 같은 수", async () => {

@@ -115,8 +115,9 @@ describe("verify.venue 잡 러너 — 주입 callLlm·httpCheck 한 회차", () 
     expect((await loadInboxCounts(db)).venue).toBe(0);
   });
 
-  it("출처가 없는 논문의 파싱 실패 ×3 → '못 정함(답을 읽지 못함)' 답 · 시도 0 — 90일 안엔 쉬고 90일 뒤 다시 대상(영영 빠지지 않는다)", async () => {
-    const id = await seedVenuePaper(db, { venue: "arXiv" });
+  it("출처가 없는 논문의 파싱 실패 ×3 → '못 정함(답을 읽지 못함)' 답 · 시도 0 — 90일 안엔 쉬고 90일 뒤 다시 대상(발표 3년 이내 논문 — 못 정함은 연속 출처 없음을 세지 않는다)", async () => {
+    // 러너가 실제 시계를 쓴다 — 재확인의 나이 판정(발표 3년 이내)에 걸리지 않게 올해 발표로 심는다.
+    const id = await seedVenuePaper(db, { venue: "arXiv", publicationDate: `${new Date().getFullYear()}-01-01` });
     const r = runner();
     const llm = scriptedLlm(reply("JSON 아님")).fn;
     for (let i = 1; i <= 3; i++) await r.runOne!(mkCtx(db, "verify.venue", { callLlm: llm, manual: true }));
