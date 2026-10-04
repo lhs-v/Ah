@@ -1116,15 +1116,33 @@ export async function institutionList(db: Db, view?: AnchorsView): Promise<Insti
     .sort((a, b) => b.paperCount - a.paperCount || cmpStr(a.name, b.name));
 }
 
-/** 승격 회차 진행 한 줄(스펙 §11 운영 — "pending 수 실측"을 화면이 답한다). 상한은 schema 상수(D21). */
+/** 승격 회차 진행 한 줄(스펙 §11 운영 — "pending 수 실측"을 화면이 답한다). 상한은 schema 상수(D21).
+ *  "기관 아님" = LLM 판정(llm·null) + 사람 판정(manual·null 중 원장 최신 행이 actor user·action skip — 2026-10-04 인박스 alias
+ *  흐름의 3번 행동). 되돌려 미귀속이 된 manual·null(최신 행이 revert)은 원장으로 갈라 세지 않는다. */
 export async function institutionAliasSummary(db: Db): Promise<{ pending: number; failed: number; notInstitution: number }> {
   const rows = await db
-    .select({ source: institutionAliases.source, institutionId: institutionAliases.institutionId, verifyAttempts: institutionAliases.verifyAttempts })
+    .select({ raw: institutionAliases.raw, source: institutionAliases.source, institutionId: institutionAliases.institutionId, verifyAttempts: institutionAliases.verifyAttempts })
     .from(institutionAliases);
   let pending = 0, failed = 0, notInstitution = 0;
+  const manualNull: string[] = [];
   for (const r of rows) {
     if (r.source === "pending") { if (r.verifyAttempts >= INSTITUTION_VERIFY_MAX_ATTEMPTS) failed += 1; else pending += 1; }
     else if (r.source === "llm" && r.institutionId == null) notInstitution += 1;
+    else if (r.source === "manual" && r.institutionId == null) manualNull.push(r.raw);
+  }
+  if (manualNull.length > 0) {
+    // 최신 원장 행 — 별칭 표의 canRevert와 같은 열쇠(created_at desc, D16).
+    const revs = await db
+      .select({ raw: institutionAliasRevisions.raw, action: institutionAliasRevisions.action, actor: institutionAliasRevisions.actor })
+      .from(institutionAliasRevisions)
+      .where(inArray(institutionAliasRevisions.raw, manualNull))
+      .orderBy(desc(institutionAliasRevisions.createdAt));
+    const latest = new Map<string, (typeof revs)[number]>();
+    for (const v of revs) if (!latest.has(v.raw)) latest.set(v.raw, v);
+    for (const raw of manualNull) {
+      const v = latest.get(raw);
+      if (v?.action === "skip" && v.actor === "user") notInstitution += 1;
+    }
   }
   return { pending, failed, notInstitution };
 }

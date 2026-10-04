@@ -3,10 +3,11 @@
  *
  * 대상: 자동 처리가 재시도 상한까지 실패한 표기 — ALIAS_AWAITING_USER(verify/institution/select) 한 벌을 src/inbox/counts.ts와
  * 같이 쓴다. 카드 근거 = 표기(raw) · 층 · 결정 시각 · **그 표기가 붙은 서재 논문**(제목 최대 3 + 나머지 수).
- *   표기 ↔ 논문 대응은 파생 재구축(src/institutions/rebuild.ts rebuildPaperInstitutions)과 **같은 규칙**이다: 원천은
- *   paper_authors.affiliations 배열의 원소와 papers.org, 키는 aliasKey(= trim) 하나. 셋째 층(authors.current_affiliation)은
- *   논문에 붙은 표기가 아니라 세지 않는다(재구축도 읽지 않는다). 재구축과 같은 행을 JS에서 같은 키로 맞춘다 — SQL btrim은
- *   공백만 깎아 JS trim(공백류 전부)과 갈릴 수 있다.
+ *   표기 ↔ 논문 대응은 파생 재구축(src/institutions/rebuild.ts rebuildPaperInstitutions)과 **같은 원천·같은 키**다: 원천은
+ *   paper_authors.affiliations 배열의 원소와 papers.org, 키는 aliasKey(= trim) 하나. 다만 재구축은 papers.org를 저자 소속
+ *   링크가 하나도 없는 논문에서만 쓰고, 여기는 표기가 붙은 논문 **전부**를 센다(판단 근거 — 링크 규칙이 아니다).
+ *   셋째 층(authors.current_affiliation)은 논문에 붙은 표기가 아니라 세지 않는다(재구축도 읽지 않는다). JS에서 같은 키로
+ *   맞춘다 — SQL btrim은 공백만 깎아 JS trim(공백류 전부)과 갈릴 수 있다.
  * 순서: 붙은 서재 논문 수 내림 → raw(cmpStr) — 많이 걸린 표기부터. 서재 논문 순서는 저자 카드와 같다(연도 오름 nulls last → 제목).
  * 카드마다 재지정 select 목록(aliasReassignTargets → aliasReassignOptions — /institutions 표기 표와 같은 목록·같은 옵션)을 싣는다
  * (무대 계약은 카드 데이터만 Evidence에 넘긴다 — 출처 카드의 allVenues와 같은 판단). 대상이 0이면 질의하지 않는다.

@@ -34,7 +34,8 @@ const field = {
   border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)", maxWidth: "100%",
 } as const;
 const FORM_STYLES: AliasReassignFormStyles = {
-  select: { ...field, minWidth: COL_MIN_W }, name: field, parent: field, button: actionButton(false),
+  // 좁은 화면(375px)에서 카드 밖으로 넘치지 않게 — 줄 폭을 따르고 최대 폭만 칸 최소 폭 상수로 묶는다.
+  select: { ...field, minWidth: 0, width: "100%", maxWidth: COL_MIN_W }, name: field, parent: field, button: actionButton(false),
 };
 
 const short = (t: string, n = 40) => (t.length > n ? `${t.slice(0, n)}…` : t);
@@ -52,7 +53,8 @@ async function settle(it: AliasItem, call: Promise<EntityApiResult<unknown>>, ve
     },
   };
 }
-const reassign = (it: AliasItem, body: ReassignAliasBody, label: string) => settle(it, reassignAlias(it.raw, body), label);
+/** 재지정 폼 [적용] → PATCH(local 행동 1·2의 끝 — 배선 테스트가 직접 부른다). */
+export const reassign = (it: AliasItem, body: ReassignAliasBody, label: string) => settle(it, reassignAlias(it.raw, body), label);
 
 async function repromote(it: AliasItem): Promise<StageResult> {
   const r = await repromoteAliases([it.raw]);

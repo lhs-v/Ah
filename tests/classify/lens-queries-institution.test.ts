@@ -100,6 +100,26 @@ describe("institutionAliasSummary — 승격 회차 진행 표시(스펙 §11 �
     await seedInstitutions(db);
     expect(await institutionAliasSummary(db)).toEqual({ pending: 1, failed: 1, notInstitution: 1 });
   });
+
+  // 2026-10-04 인박스 alias 흐름 — 사람의 "기관 아님"(manual·null, 원장 최신 행 skip·user)도 센다. 되돌려 미귀속이 된
+  // manual·null(최신 행 revert)과 원장 없는 manual·null은 세지 않는다.
+  it("기관 아님 = llm·null + 사람 판정(최신 원장 skip·user) — 되돌린 미귀속은 빼고", async () => {
+    const db = await createTestDb();
+    await db.insert(institutionAliases).values([
+      { raw: "Llm Skip", institutionId: null, source: "llm", layer: "author_affiliation" },
+      { raw: "User Skip", institutionId: null, source: "manual", layer: "author_affiliation" },
+      { raw: "Reverted", institutionId: null, source: "manual", layer: "author_affiliation" },
+      { raw: "No Ledger", institutionId: null, source: "manual", layer: "author_affiliation" },
+    ]);
+    const t = (d: number) => new Date(`2026-10-0${d}T00:00:00Z`);
+    await db.insert(institutionAliasRevisions).values([
+      { raw: "User Skip", action: "promote", beforeId: null, afterId: null, actor: "llm", createdAt: t(1) },
+      { raw: "User Skip", action: "skip", beforeId: null, afterId: null, actor: "user", createdAt: t(2) },
+      { raw: "Reverted", action: "skip", beforeId: null, afterId: null, actor: "user", createdAt: t(1) },
+      { raw: "Reverted", action: "revert", beforeId: null, afterId: null, actor: "user", createdAt: t(2) },
+    ]);
+    expect(await institutionAliasSummary(db)).toEqual({ pending: 0, failed: 0, notInstitution: 2 });
+  });
 });
 
 describe("institutionDetail — 상세 9블록 재료", () => {
