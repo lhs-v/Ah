@@ -135,7 +135,9 @@ export function nextText(next: JobRowView["next"], now: number): string {
 }
 
 /** 펼침의 "범위" 줄(수확 커버리지 — src/jobs/coverage.ts). 예: `대상 95 · 가장 오래된 수확 3일 전 · 목표 10일`, 목표의 두 배를
- *  넘긴 대상이 있으면 ` · 지연 k개`(경보는 비율로 따로 판정 — 몇 개는 영구 실패일 수 있다), 아직 안 본 대상이 있으면 ` · 아직 안 본 2`, 예산이 목표를 못 지키면(github 무인증) ` · 예산으로는 P일(GitHub 토큰이면 한 회차에 전부)`.
+ *  넘긴 대상이 있으면 ` · 지연 k개`(경보는 비율로 따로 판정 — 몇 개는 영구 실패일 수 있다), 아직 안 본 대상이 있으면 ` · 아직 안 본 2`,
+ *  목표를 못 지키면 그 원인대로 — 예산이 회차를 잘랐으면(budgetBound — github 무인증) ` · 예산으로는 P일(GitHub 토큰이면 한 회차에 전부)`,
+ *  아니면 주기가 길어서다(예산 없는 s2·cwc도 같다) ` · 지금 주기로는 P일`.
  *  일수는 view가 이미 계산해 내린다 — 여기는 조립만. 수확 기록이 하나도 없으면 나이 대신 "수확 기록 없음"(대상 0이면 생략). */
 export function coverageLine(c: NonNullable<JobRowView["coverage"]>): string {
   const parts = [`대상 ${c.targets}`];
@@ -144,7 +146,9 @@ export function coverageLine(c: NonNullable<JobRowView["coverage"]>): string {
   parts.push(`목표 ${c.targetDays}일`);
   if (c.stale > 0) parts.push(`지연 ${c.stale}개`);
   if (c.never > 0) parts.push(`아직 안 본 ${c.never}`);
-  if (c.achievableDays > c.targetDays) parts.push(`예산으로는 ${c.achievableDays}일(GitHub 토큰이면 한 회차에 전부)`);
+  if (c.achievableDays > c.targetDays) {
+    parts.push(c.budgetBound ? `예산으로는 ${c.achievableDays}일(GitHub 토큰이면 한 회차에 전부)` : `지금 주기로는 ${c.achievableDays}일`);
+  }
   return parts.join(" · ");
 }
 

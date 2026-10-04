@@ -1,13 +1,13 @@
 /**
  * 수확 잡 커버리지(src/jobs/coverage.ts) — 목표 최대 나이가 정본이고 회차 크기는 ⌈대상 × 주기 ÷ 목표⌉, 지연은 묵은 대상의 비율.
- * ① 순수 셋(roundSizeFor·achievableDaysFor·coverageState) ② loadCoverage의 대상·시각 술어가 각 수확기의 선택 술어와
+ * ① 순수 셋(roundSizeFor·coverageCycle·coverageState) ② loadCoverage의 대상·시각 술어가 각 수확기의 선택 술어와
  * 같은 모양인가(PGlite 작은 시드 — 어긋나면 운영 화면·홈 경보가 거짓말한다) ③ countTargets = loadCoverage의 targets(한 벌).
  */
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { authors, paperAuthors, paperRepos, papers, repoStats } from "@/db/schema";
 import {
-  COVERAGE_CACHE_TTL_MS, TARGET_MAX_AGE_DAYS, achievableDaysFor, ageDays, countTargets, coverageState, loadCoverage,
+  COVERAGE_CACHE_TTL_MS, TARGET_MAX_AGE_DAYS, ageDays, countTargets, coverageCycle, coverageState, loadCoverage,
   resetCoverageCache, roundSizeFor, type Coverage,
 } from "@/jobs/coverage";
 import { authorProfileTargets } from "@/ingest/harvest";
@@ -37,17 +37,26 @@ describe("roundSizeFor", () => {
   });
 });
 
-describe("achievableDaysFor", () => {
-  it("예산 없으면 목표 · 97/50 → max(4, 2) = 4 · 300/50 → 6", () => {
-    expect(achievableDaysFor(97, 4, null)).toBe(4);
-    expect(achievableDaysFor(97, 4, 50)).toBe(4);
-    expect(achievableDaysFor(300, 4, 50)).toBe(6);
+describe("coverageCycle — 지킬 수 있는 나이와 원인(예산이 회차를 잘랐나)", () => {
+  it("매일 한 회차: 예산 없으면 목표 · 97/50 → 회차 25 ≤ 50이라 목표 4 · 300/50 → 회차 75가 잘려 6(예산)", () => {
+    expect(coverageCycle("github", 97, 4, null)).toEqual({ achievableDays: 4, budgetBound: false });
+    expect(coverageCycle("github", 97, 4, 50)).toEqual({ achievableDays: 4, budgetBound: false });
+    expect(coverageCycle("github", 300, 4, 50)).toEqual({ achievableDays: 6, budgetBound: true });
+    expect(coverageCycle("s2", 95, 10, null)).toEqual({ achievableDays: 10, budgetBound: false });
+    expect(coverageCycle("s2", 0, 10, null)).toEqual({ achievableDays: 10, budgetBound: false });
   });
-  it("주기 반영 — 한 바퀴 = ⌈대상 ÷ 예산⌉ 회차 × 주기: github 주기 3·대상 300·예산 50 → 18일 · 예산 없으면 주기와 무관하게 목표", () => {
-    expect(achievableDaysFor(300, 4, 50, 3)).toBe(18);
-    expect(achievableDaysFor(300, 4, 50, 1)).toBe(achievableDaysFor(300, 4, 50)); // 기본 1 = 종전 값
-    expect(achievableDaysFor(97, 4, 50, 3)).toBe(6); // 2회차 × 3일
-    expect(achievableDaysFor(300, 10, null, 3)).toBe(10);
+  it("주기 반영 — github 주기 3·대상 300·예산 50 → 6회차 × 3 = 18일(예산) · 97 → 2회차 × 3 = 6일(예산)", () => {
+    expect(coverageCycle("github", 300, 4, 50, 3)).toEqual({ achievableDays: 18, budgetBound: true });
+    expect(coverageCycle("github", 97, 4, 50, 3)).toEqual({ achievableDays: 6, budgetBound: true });
+  });
+  it("예산에 안 묶여도 주기가 길면 계단으로 목표를 넘는다(주기 탓) — s2 목표 10·주기 3·대상 300 → 회차 90 · 4회차 × 3 = 12일", () => {
+    expect(coverageCycle("s2", 300, 10, null, 3)).toEqual({ achievableDays: 12, budgetBound: false });
+    expect(coverageCycle("github", 40, 4, 50, 3)).toEqual({ achievableDays: 6, budgetBound: false }); // 회차 30 ≤ 50
+    expect(coverageCycle("cwc", 70, 7, null, 7)).toEqual({ achievableDays: 7, budgetBound: false }); // 한 회차에 전부
+  });
+  it("authors는 회차 상한이 없어 한 회차 = 대상 전부 — 한 바퀴 = 주기", () => {
+    expect(coverageCycle("authors", 50, 7, null, 7)).toEqual({ achievableDays: 7, budgetBound: false });
+    expect(coverageCycle("authors", 50, 7, null, 14)).toEqual({ achievableDays: 14, budgetBound: false });
   });
 });
 

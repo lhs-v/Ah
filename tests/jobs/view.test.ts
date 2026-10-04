@@ -316,10 +316,10 @@ describe("loadJobsState — 표 데이터", () => {
     const s = await load(db);
     expect(s.jobs.filter((j) => j.coverage != null).map((j) => j.id)).toEqual(["cwc", "github", "s2", "authors"]);
     expect(job(s, "s2").coverage).toEqual({
-      oldestDays: 23, never: 1, stale: 2, targets: 3, targetDays: 10, achievableDays: 10, state: "stale",
+      oldestDays: 23, never: 1, stale: 2, targets: 3, targetDays: 10, achievableDays: 10, budgetBound: false, state: "stale",
     });
     expect(job(s, "cwc").coverage).toEqual({
-      oldestDays: null, never: 0, stale: 0, targets: 0, targetDays: 7, achievableDays: 7, state: "ok",
+      oldestDays: null, never: 0, stale: 0, targets: 0, targetDays: 7, achievableDays: 7, budgetBound: false, state: "ok",
     });
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const broken = await load(db, { loadCoverage: async () => { throw new Error("coverage down"); } });
@@ -340,8 +340,8 @@ describe("loadJobsState — 표 데이터", () => {
       authors: { ...base, job: "authors", targets: 0, targetDays: 7, achievableDays: 7 },
     } as const;
     const s = await load(db, { loadCoverage: async () => fake });
-    expect(job(s, "github").coverage?.achievableDays).toBe(18);
-    expect(job(s, "authors").coverage?.achievableDays).toBe(7); // 예산 없음 — 주기(기본 7일)와 무관하게 목표
+    expect(job(s, "github").coverage).toMatchObject({ achievableDays: 18, budgetBound: true });
+    expect(job(s, "authors").coverage).toMatchObject({ achievableDays: 7, budgetBound: false }); // 예산 없음 · 주기(기본 7일) = 목표
   });
 
   it("오늘 호출 = Task 7 todayLlmCalls 한 벌(llmClaude+llmCodex · 로컬 자정 이후 — R35) · 상한 = llm_policy.daily_cap", async () => {

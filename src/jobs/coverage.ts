@@ -49,11 +49,19 @@ export function roundSizeFor(targets: number, targetDays: number, intervalDays: 
   return Math.max(1, Math.ceil((targets * intervalDays) / targetDays));
 }
 
-/** 예산으로 실제 지킬 수 있는 최대 나이(일). 예산이 없으면 목표 그대로, 있으면 한 바퀴에 드는 날수와 목표 중 큰 쪽.
- *  한 바퀴 = ⌈대상 ÷ 회차 예산⌉ 회차 × 주기(intervalDays마다 한 회차 — 주기를 늘리면 예산에 묶인 바퀴도 그만큼 길어진다). */
-export function achievableDaysFor(targets: number, targetDays: number, budget: number | null, intervalDays: number = 1): number {
-  if (budget == null) return targetDays;
-  return Math.max(targetDays, Math.ceil(targets / budget) * intervalDays);
+/** 실제로 지킬 수 있는 최대 나이(일)와 그 원인. 한 회차 = 회차 크기(authors는 대상 전부 — 상한 없음)를 예산으로 자른 것,
+ *  한 바퀴 = ⌈대상 ÷ 한 회차⌉ 회차 × 주기(intervalDays마다 한 회차). achievableDays = 목표와 한 바퀴 중 큰 쪽.
+ *  budgetBound = 예산이 실제로 회차를 잘랐다(budget 있음 ∧ 회차 크기 > budget) — 화면이 "예산으로는"과 "지금 주기로는"을
+ *  가르는 근거다. 매일 한 회차(주기 1)면 예산에 안 묶인 잡의 한 바퀴는 언제나 목표 안이다(회차 크기 = ⌈대상 ÷ 목표⌉). 주기가
+ *  길면 회차가 그 몫을 지되 회차 사이 간격만큼 나이가 계단으로 늘어(목표 10·주기 3이면 4회차 × 3 = 12일) 목표를 넘을 수 있다. */
+export function coverageCycle(
+  job: CoverageJob, targets: number, targetDays: number, budget: number | null, intervalDays: number = 1,
+): { achievableDays: number; budgetBound: boolean } {
+  const wanted = job === "authors" ? Math.max(1, targets) : roundSizeFor(targets, targetDays, intervalDays);
+  const perRound = budget != null && wanted > budget ? budget : wanted;
+  const budgetBound = perRound !== wanted;
+  const cycleDays = Math.ceil(targets / perRound) * intervalDays;
+  return { achievableDays: Math.max(targetDays, cycleDays), budgetBound };
 }
 
 /** 화면·경보의 "N일 전" — 올림이다: "N일 전"은 N일까지 묵었다는 뜻이라, 두 배를 넘긴 대상이 글에서도 목표의 두 배보다 크게
@@ -177,7 +185,7 @@ export async function loadCoverage(
       roundSize: job === "authors" ? f.targets : roundSizeFor(f.targets, targetDays),
       budget,
       // 매일 한 회차 기준 — 캐시라 잡의 주기를 모른다. 화면(view.ts coverageViewOf)이 유효 주기로 다시 계산한다.
-      achievableDays: achievableDaysFor(f.targets, targetDays, budget),
+      achievableDays: coverageCycle(job, f.targets, targetDays, budget).achievableDays,
     };
   }
   coverageCache.set(db, { at: now, value: out });

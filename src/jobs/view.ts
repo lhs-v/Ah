@@ -47,7 +47,7 @@ import { isRoundJob, runFactsOf, RUN_FACT_ROWS } from "./state";
 import { todayLlmCalls, type BlockedReason } from "./run-record";
 import { summarizeRun } from "./summary";
 import { loadHeartbeat, tickStale } from "./heartbeat";
-import { achievableDaysFor, ageDays, coverageState, loadCoverage, TARGET_MAX_AGE_DAYS, type Coverage, type CoverageJob } from "./coverage";
+import { coverageCycle, ageDays, coverageState, loadCoverage, TARGET_MAX_AGE_DAYS, type Coverage, type CoverageJob } from "./coverage";
 
 export type JobRowStatus = "idle" | "running" | "blocked" | "off" | "backoff";
 
@@ -97,8 +97,9 @@ export type JobRowView = {
 
 /** 잡 행의 커버리지 칸 — 시각이 아니라 **일수**로 내린다(화면은 계산하지 않는다 — 판정·나이는 여기서 한 번).
  *  oldestDays = 가장 오래된 수확이 며칠 전인가(coverage.ts ageDays — 올림, 수확 기록이 없으면 null) · stale = 목표의 두 배를
- *  넘긴 대상 수 · state = coverage.ts coverageState(비율 판정) · achievableDays = 그 잡의 유효 주기로 다시 잰 값(loadCoverage는
- *  캐시라 주기를 모른 채 매일 한 회차로 잰다 — 주기 3일이면 예산에 묶인 한 바퀴도 세 배다). */
+ *  넘긴 대상 수 · state = coverage.ts coverageState(비율 판정) · achievableDays·budgetBound = 그 잡의 유효 주기로 다시 잰 값
+ *  (coverage.ts coverageCycle — loadCoverage는 캐시라 주기를 모른 채 매일 한 회차로 잰다. 주기 3일이면 예산에 묶인 한 바퀴도
+ *  세 배다). budgetBound = 예산이 회차를 잘라 늘어난 것인가(아니면 주기 때문 — 범위 줄 문구가 가른다). */
 export type CoverageView = {
   oldestDays: number | null;
   never: number;
@@ -106,17 +107,20 @@ export type CoverageView = {
   targets: number;
   targetDays: number;
   achievableDays: number;
+  budgetBound: boolean;
   state: "ok" | "stale";
 };
 
 export function coverageViewOf(c: Coverage, now: Date, intervalDays: number = 1): CoverageView {
+  const cycle = coverageCycle(c.job, c.targets, c.targetDays, c.budget, intervalDays);
   return {
     oldestDays: c.oldestAt == null ? null : ageDays(c.oldestAt, now),
     never: c.never,
     stale: c.stale,
     targets: c.targets,
     targetDays: c.targetDays,
-    achievableDays: achievableDaysFor(c.targets, c.targetDays, c.budget, intervalDays),
+    achievableDays: cycle.achievableDays,
+    budgetBound: cycle.budgetBound,
     state: coverageState(c),
   };
 }

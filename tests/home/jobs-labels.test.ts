@@ -273,7 +273,7 @@ describe("failingJobsView — 띠의 '실패 중' 칸: 최근 회차가 실패�
 
 describe("coverageLine — 펼침의 범위 줄(수확 커버리지)", () => {
   const c = (over: Partial<NonNullable<JobRowView["coverage"]>> = {}): NonNullable<JobRowView["coverage"]> => ({
-    oldestDays: 3, never: 0, stale: 0, targets: 95, targetDays: 10, achievableDays: 10, state: "ok", ...over,
+    oldestDays: 3, never: 0, stale: 0, targets: 95, targetDays: 10, achievableDays: 10, budgetBound: false, state: "ok", ...over,
   });
   it("목표의 두 배를 넘긴 대상이 있으면 지연 k개(경보 비율에 못 미쳐도 줄에는 보인다)", () => {
     expect(coverageLine(c({ oldestDays: 25, stale: 1, never: 2 })))
@@ -288,8 +288,13 @@ describe("coverageLine — 펼침의 범위 줄(수확 커버리지)", () => {
     expect(coverageLine(c({ oldestDays: null, never: 95 }))).toBe("대상 95 · 수확 기록 없음 · 목표 10일 · 아직 안 본 95");
     expect(coverageLine(c({ oldestDays: null, targets: 0 }))).toBe("대상 0 · 목표 10일");
   });
-  it("예산 부족(github 무인증) — 실제로 지킬 수 있는 날수", () => {
-    expect(coverageLine(c({ targets: 300, targetDays: 4, achievableDays: 6 })))
+  it("예산 부족(github 무인증 — 예산이 회차를 잘랐을 때만) — 실제로 지킬 수 있는 날수", () => {
+    expect(coverageLine(c({ targets: 300, targetDays: 4, achievableDays: 6, budgetBound: true })))
       .toBe("대상 300 · 가장 오래된 수확 3일 전 · 목표 4일 · 예산으로는 6일(GitHub 토큰이면 한 회차에 전부)");
+  });
+  it("예산이 아니라 주기 때문에 목표를 넘으면 '지금 주기로는' — 예산 없는 잡(s2·cwc)도 같은 문구", () => {
+    expect(coverageLine(c({ targets: 300, achievableDays: 12, budgetBound: false })))
+      .toBe("대상 300 · 가장 오래된 수확 3일 전 · 목표 10일 · 지금 주기로는 12일");
+    expect(coverageLine(c({ achievableDays: 10, budgetBound: true }))).toBe("대상 95 · 가장 오래된 수확 3일 전 · 목표 10일"); // 목표 안이면 어느 쪽도 없다
   });
 });
