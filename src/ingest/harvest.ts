@@ -22,6 +22,8 @@ export type HarvestDeps = {
 export type HarvestReport = {
   done: number;
   skipped: number;
+  /** S2가 모른다고 확정한 논문(404·본문 불량) — 시도 시각만 찍고 건너뛴 수(10-04). */
+  missing: number;
   failed: { id: string; error: string }[];
   remaining: number;
 };
@@ -29,14 +31,22 @@ const RECEPTION_LIMIT = 30;
 
 /** 한 논문의 S2 전량 재수확(§2.5) — 멱등(전량 교체·덮어쓰기).
  * 피인용 연도 히스토그램은 07-14 제외(사용자) — 대형 논문에서 요청의 3/4를 차지하던
- * 페이지네이션 제거로 편당 3요청 고정. (citationYears 컬럼·스파크라인은 07-17 완전 철거.) */
-export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): Promise<void> {
+ * 페이지네이션 제거로 편당 3요청 고정. (citationYears 컬럼·스파크라인은 07-17 완전 철거.)
+ * 반환: "done" = 3연쇄 완주 · "missing" = S2가 이 논문을 모른다고 확정(시도 시각만 찍고 건너뜀). */
+export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): Promise<"done" | "missing"> {
   // S2 1rps — 논문 사이(paceMs)만으로는 내부 3연쇄가 순간 3rps(리뷰 Important)
   const pace = () => deps.paceMs ? new Promise<void>((r) => setTimeout(r, deps.paceMs)) : Promise.resolve();
   const [p] = await db.select().from(papers).where(eq(papers.id, paperId));
   if (!p?.s2Id) throw new Error("no s2Id");
   const meta = await deps.paper(p.s2Id);
-  if (!meta) throw new Error("S2 paper miss");
+  if (!meta) {
+    // 결정적 실패 — s2ById의 null은 404(S2에서 사라진 논문)이거나 본문 형식 불량(paperId·title 없음)이라 다시 두드려도
+    // 같다. 시도 시각만 찍어 `nulls first` 머리에서 뺀다(cwc 미발견 분기와 같은 모양) — 안 찍으면 매 회차 머리 자리를 먹고
+    // 커버리지의 "가장 오래된 수확"을 붙잡는다. 다른 칸(계량·저자·refs)은 지난 값 그대로 둔다. 일시적 실패(429·5xx·네트워크)는
+    // s2Get이 던지므로 여기 오지 않고 시각도 안 찍힌다.
+    await db.update(papers).set({ s2FetchedAt: new Date() }).where(eq(papers.id, paperId));
+    return "missing";
+  }
   await db
     .update(papers)
     .set({
@@ -122,6 +132,7 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
   // 중간 실패가 '완료'로 위장돼 재수확 순번에서 빠지는 결함 방지(리뷰 Critical).
   // remaining(IS NULL)·재호출 수렴의 전제.
   await db.update(papers).set({ s2FetchedAt: new Date() }).where(eq(papers.id, paperId));
+  return "done";
 }
 
 /** 저자 프로필 수확 deps — 두 진입점(수확 잡 authors·/api/harvest {authors:true})이 같은 조립
@@ -167,7 +178,11 @@ export async function harvestAuthorProfiles(db: Db, deps: AuthorHarvestDeps, pac
   for (const [id, s2AuthorId] of targets) {
     try {
       const d = await deps.details(s2AuthorId);
-      if (d) {
+      if (!d) {
+        // 결정적 실패 — s2AuthorDetails는 404(S2에서 사라진 저자)에만 null이다(429·5xx·네트워크는 던진다). 시도 시각만 찍는다
+        // (지표·스냅숏은 지난 값 그대로) — 안 찍으면 커버리지의 "가장 오래된 수확"을 영영 붙잡는다. 갱신 수에는 넣지 않는다.
+        await db.update(authors).set({ authorFetchedAt: new Date() }).where(eq(authors.id, id));
+      } else {
         const { items, truncated } = await deps.papers(s2AuthorId);
         const now = new Date();
         await db
@@ -303,7 +318,7 @@ export async function harvestBatch(db: Db, deps: HarvestDeps, limit: number): Pr
     .where(isNotNull(papers.s2Id))
     .orderBy(dsql`${papers.s2FetchedAt} asc nulls first`)
     .limit(limit);
-  const report: HarvestReport = { done: 0, skipped: 0, failed: [], remaining: 0 };
+  const report: HarvestReport = { done: 0, skipped: 0, missing: 0, failed: [], remaining: 0 };
   for (const t of targets) {
     // where가 걸러 평시 0 — where 회귀(무력화) 대비 이중 방어 + 빈 문자열 등 falsy 식별자
     // 방어(리포트 skipped 계약 유지). select 후 경합 소실은 여기 아닌 harvestPaper throw→failed로 간다.
@@ -312,8 +327,9 @@ export async function harvestBatch(db: Db, deps: HarvestDeps, limit: number): Pr
       continue;
     }
     try {
-      await harvestPaper(db, deps, t.id);
-      report.done++;
+      // S2가 모른다고 확정한 논문은 건너뜀(missing)으로 센다 — 수확한 것도, 다시 할 실패도 아니다.
+      if ((await harvestPaper(db, deps, t.id)) === "missing") report.missing++;
+      else report.done++;
     } catch (e) {
       report.failed.push({ id: t.id, error: String(e).slice(0, 200) });
     }

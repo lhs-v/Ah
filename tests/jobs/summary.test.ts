@@ -122,12 +122,15 @@ describe("summarizeRun — 잡별 라벨 표", () => {
     expect(summarizeRun("s2", { filled: 2, done: 3, skipped: 1, failed: 0, remaining: 0 }, 5)).toBe("수확 3 · 폴백 채움 2");
     expect(summarizeRun("github", { targets: 4, done: 3, skipped: 1, rateStopped: 0, points: 3 }, 3)).toBe("갱신 3 · 건너뜀 1 · 점 3");
     expect(summarizeRun("github", { targets: 4, done: 3, skipped: 1, rateStopped: 0 }, 3)).toBe("갱신 3 · 건너뜀 1"); // 0061 전 행(points 없음)
+    // 결정적 실패 칸(10-04) — s2 missing · github gone. 이전 행엔 키가 없어 위 줄들이 그대로다.
+    expect(summarizeRun("s2", { filled: 0, done: 3, skipped: 0, missing: 2, failed: 0, remaining: 0 }, 3)).toBe("수확 3 · S2에 없음 2");
+    expect(summarizeRun("github", { targets: 4, done: 2, skipped: 1, gone: 1, rateStopped: 0, points: 2 }, 2)).toBe("갱신 2 · 사라짐 1 · 건너뜀 1 · 점 2");
     expect(summarizeRun("conferences", { conferences: 2, scanned: 0, deferred: 0, matched: 5, labeled: 4, unlabeled: 1, retried: 0, errors: 1 }, 0))
       .toBe("라벨 4 · 매칭 5 · 스캔 오류 1");
     // 과거 행 — weekly-steps가 리포트를 그대로 남겼다(failed·errors는 배열, s2 채움은 s2Filled)
     const cwc: CwcHarvestReport = { done: 5, skipped: 0, failed: [{ id: "p1", error: "x" }], remaining: 2 };
     expect(summarizeRun("cwc", cwc, 0)).toBe("수확 5 · 실패 1 · 남음 2");
-    const s2: HarvestReport & { s2Filled: number } = { done: 3, skipped: 1, failed: [], remaining: 0, s2Filled: 2 };
+    const s2: Omit<HarvestReport, "missing"> & { s2Filled: number } = { done: 3, skipped: 1, failed: [], remaining: 0, s2Filled: 2 };
     expect(summarizeRun("s2", s2, 0)).toBe("수확 3 · 폴백 채움 2");
     const conf: ConfReport = { conferences: 2, scanned: [], deferred: 0, matched: 5, labeled: 4, unlabeled: 1, retried: 0, errors: ["timeout"] };
     expect(summarizeRun("conferences", conf, 0)).toBe("라벨 4 · 매칭 5 · 스캔 오류 1");

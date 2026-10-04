@@ -19,12 +19,18 @@ export const RATE_STOP_THRESHOLD = 5;
 const MIN_WINDOW_MS = 3600_000;
 
 export type GhRepoInfo = { stars: number; pushedAt: string | null; rateRemaining: number | null };
-export type GithubDeps = { fetchRepo: (repoKey: string) => Promise<GhRepoInfo | null> };
-/** points = 이번 회차에 repo_star_history에 더한 점 수(24시간 안의 재관측은 done에만 센다). */
-export type GithubReport = { targets: number; done: number; skipped: number; rateStopped: boolean; rateRemaining: number | null; points: number };
+/** 레포가 사라졌다는 확정(404 삭제·451 법적 차단) — 다시 두드려도 같다. null(일시 실패)과 가른다. */
+export type GhRepoGone = { gone: true };
+export type GithubDeps = { fetchRepo: (repoKey: string) => Promise<GhRepoInfo | GhRepoGone | null> };
+/** points = 이번 회차에 repo_star_history에 더한 점 수(24시간 안의 재관측은 done에만 센다).
+ *  gone = 사라진 레포(시도 시각만 찍음) · skipped = 일시 실패(403 레이트·5xx·네트워크 — 시각 그대로). */
+export type GithubReport = {
+  targets: number; done: number; skipped: number; gone: number; rateStopped: boolean; rateRemaining: number | null; points: number;
+};
 
-/** GitHub REST로 레포 1개 조회. 404·오류는 null(호출부 스킵). 토큰은 선택(무인증 60/h·토큰 5,000/h). */
-export async function ghFetchRepo(repoKey: string): Promise<GhRepoInfo | null> {
+/** GitHub REST로 레포 1개 조회. 404·451은 { gone: true }(결정적), 그 밖의 오류(403 레이트·5xx·네트워크·본문 불량)는
+ *  null(일시적 — 호출부 스킵). 토큰은 선택(무인증 60/h·토큰 5,000/h). */
+export async function ghFetchRepo(repoKey: string): Promise<GhRepoInfo | GhRepoGone | null> {
   const headers: Record<string, string> = { "User-Agent": GH_UA, Accept: "application/vnd.github+json" };
   const token = process.env.GITHUB_TOKEN;
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -35,6 +41,7 @@ export async function ghFetchRepo(repoKey: string): Promise<GhRepoInfo | null> {
     return null;
   }
   const remaining = Number(res.headers.get("x-ratelimit-remaining"));
+  if (res.status === 404 || res.status === 451) return { gone: true };
   if (!res.ok) return null;
   const j = (await res.json()) as { stargazers_count?: number; pushed_at?: string | null };
   if (typeof j.stargazers_count !== "number") return null;
@@ -89,10 +96,22 @@ export async function harvestGithubStats(db: Db, deps: GithubDeps, limit: number
     .groupBy(repoStarHistory.repoKey);
   const lastPointOf = new Map(lastPointRows.map((r) => [r.repoKey, r.last] as const));
 
-  const report: GithubReport = { targets: targets.length, done: 0, skipped: 0, rateStopped: false, rateRemaining: null, points: 0 };
+  const report: GithubReport = { targets: targets.length, done: 0, skipped: 0, gone: 0, rateStopped: false, rateRemaining: null, points: 0 };
   for (const key of ordered.slice(0, Math.max(0, limit))) {
     const info = await deps.fetchRepo(key);
-    if (!info) { report.skipped++; continue; }
+    if (!info) { report.skipped++; continue; } // 일시 실패 — 시각을 안 찍어 다음 회차가 다시 머리에서 집는다
+    if ("gone" in info) {
+      // 사라진 레포(404·451) — 시도 시각만 찍어 stale-first 머리에서 뺀다(cwc 미발견 분기와 같은 뜻). 안 찍으면 매 회차
+      // 머리 자리를 먹고 커버리지의 "가장 오래된 수확"을 붙잡는다. 기존 행이면 fetched_at만(별·prev·속도 그대로 — 회전 없음),
+      // 없으면 한 번도 못 본 사라진 레포라 별 0으로 넣는다 — 0은 "모름"의 자리표시가 아니라 "없다"다. 이력 점은 남기지 않는다.
+      const at = now ?? new Date();
+      await db
+        .insert(repoStats)
+        .values({ repoKey: key, stars: 0, fetchedAt: at })
+        .onConflictDoUpdate({ target: repoStats.repoKey, set: { fetchedAt: at } });
+      report.gone++;
+      continue;
+    }
     report.rateRemaining = info.rateRemaining;
     const at = now ?? new Date(); // 스냅숏 회전과 이력 점이 같은 시각을 쓴다
     const [existing] = await db.select().from(repoStats).where(eq(repoStats.repoKey, key));

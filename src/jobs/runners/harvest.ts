@@ -10,7 +10,8 @@
  *
  * 판정(스펙 §3·§5): 대상 단위로 격리된 실패 중 **일시적인 것**(429·5xx·네트워크)이 있으면 partial —
  * 스케줄러가 백오프 없이 다음 틱에 이어 간다. 결정적 실패(404·식별자 없음)는 counters.failed로만 남기고
- * ok — 매 틱 같은 실패로 외부 API를 두드리지 않는다(다음 주기에 회전 순서대로 다시 집힌다).
+ * ok — 매 틱 같은 실패로 외부 API를 두드리지 않는다(다음 주기에 회전 순서대로 다시 집힌다). 대상이 사라졌다는
+ * 확정(S2 404 → s2 missing · GitHub 404·451 → github gone · 저자 404)은 10-04부터 수확기가 시도 시각을 찍고 실패로 세지 않는다.
  * 스텝 전체가 던지면 failed(잡 백오프 1h×2ⁿ). runRound는 던지지 않는다 — 실패도 RoundResult로 말한다.
  *
  * 주입 경계(HarvestFns): 외부 API를 부르는 함수 묶음. 테스트는 목, 실전은 REAL_HARVEST_FNS.
@@ -209,7 +210,7 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
       runRound: guarded(async ({ db, policy }) => {
         const r = await fns.github(db, intervalOf("github", policy));
         // points = repo_star_history에 더한 점 수 — /status/jobs에서 이력이 쌓이는지 보이게 남긴다.
-        const counters = { targets: r.targets, done: r.done, skipped: r.skipped, rateStopped: r.rateStopped ? 1 : 0, points: r.points };
+        const counters = { targets: r.targets, done: r.done, skipped: r.skipped, gone: r.gone, rateStopped: r.rateStopped ? 1 : 0, points: r.points };
         // 한도 근접 중단 = "한도 전 중단"(§5 partial) — GitHub 창은 1시간이라 다음 틱이 나머지를 잇는다.
         return r.rateStopped
           ? { status: "partial", unitCount: r.done, counters, error: `GitHub 한도 근접(남은 ${r.rateRemaining ?? "?"}) — 나머지는 다음 틱` }
@@ -238,7 +239,7 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
         // failed = 채움 단계에서 가로챈 실패 + 재수확 실패(키 표 R36은 그대로 — 두 단계의 합).
         const errors = [...fill.errors, ...r.failed.map((f) => f.error)];
         return settle(filled + r.done, {
-          filled, done: r.done, skipped: r.skipped, failed: errors.length, remaining: r.remaining,
+          filled, done: r.done, skipped: r.skipped, missing: r.missing, failed: errors.length, remaining: r.remaining,
         }, errors);
       }),
     },

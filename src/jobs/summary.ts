@@ -50,7 +50,7 @@ type Loose<T> = { [K in keyof T]?: unknown };
 type AbortedRunSummary = typeof ABORTED_RUN_SUMMARY;
 
 // ── 생산자 타입이 없는 새 counters 키(R36) — 이름은 Task 5 runners/harvest.ts의 counters 리터럴 그대로 ──
-/** s2 회차: 새 행 = { filled, done, skipped, failed, remaining } · 0051 이전 구 주간 s2 스텝 행 = 리포트 + s2Filled. */
+/** s2 회차: 새 행 = { filled, done, skipped, missing(10-04~), failed, remaining } · 0051 이전 구 주간 s2 스텝 행 = 리포트 + s2Filled. */
 type S2Counters = HarvestReport & { filled: number; s2Filled: number };
 /** authors 회차: 새 행 = { updated, failed } · 0051 이전 행 = 숫자 원반환 {value}(은퇴한 구 잡 래퍼가 감싼 형상). */
 type AuthorsCounters = ValueRunSummary & { updated: number; failed: number };
@@ -91,12 +91,15 @@ type LegacyJudgeSummary = { candidates: number; judged: number; applied: number;
 const LEGACY_JUDGE: Vocab<LegacyJudgeSummary> = [["promoted", "승격"], ["judged", "판정"], ["parseFailed", "파싱 실패"]];
 const REBUILD: Vocab<RebuildRunSummary> = [["auto", "확정"], ["pending", "대기"], ["unrecognizedStyle", "형식 미인식"]];
 const CWC: Vocab<CwcHarvestReport> = [["done", "수확"], ["failed", "실패"], ["remaining", "남음"]];
-/** s2 회차 = 폴백 논문 S2 채움 → 재수확(Task 5 runners/harvest.ts). filled·s2Filled는 한 행에 같이 오지 않는다. */
+/** s2 회차 = 폴백 논문 S2 채움 → 재수확(Task 5 runners/harvest.ts). filled·s2Filled는 한 행에 같이 오지 않는다.
+ *  missing = S2가 모른다고 확정한 논문(10-04 — 시도 시각만 찍고 건너뜀). 과거 행엔 키가 없어 줄이 안 바뀐다. skipped(식별자
+ *  방어 칸 — 예전엔 s2Id 없는 논문)는 싣지 않는다(종전 그대로). */
 const S2: Vocab<S2Counters> = [
-  ["done", "수확"], ["filled", "폴백 채움"], ["s2Filled", "폴백 채움"], ["failed", "실패"], ["remaining", "남음"],
+  ["done", "수확"], ["filled", "폴백 채움"], ["s2Filled", "폴백 채움"], ["missing", "S2에 없음"], ["failed", "실패"], ["remaining", "남음"],
 ];
-/** points = 이력 점(0061 repo_star_history) — 과거 행엔 키가 없고 0도 안 싣는다(24시간 안 재수확). */
-const GITHUB: Vocab<GithubReport> = [["done", "갱신"], ["skipped", "건너뜀"], ["points", "점"]];
+/** points = 이력 점(0061 repo_star_history) — 과거 행엔 키가 없고 0도 안 싣는다(24시간 안 재수확).
+ *  gone = 사라진 레포(404·451 — 10-04, 시도 시각만 찍음) · skipped = 일시 실패. */
+const GITHUB: Vocab<GithubReport> = [["done", "갱신"], ["gone", "사라짐"], ["skipped", "건너뜀"], ["points", "점"]];
 const CONFERENCES: Vocab<ConfReport> = [["labeled", "라벨"], ["matched", "매칭"], ["errors", "스캔 오류"]];
 /** updated(새 행)·value(과거 행)는 한 행에 같이 오지 않는다. */
 const AUTHORS: Vocab<AuthorsCounters> = [["updated", "프로필"], ["value", "프로필"], ["failed", "실패"]];

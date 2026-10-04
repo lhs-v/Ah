@@ -195,6 +195,46 @@ describe("harvestBatch — 순서·잔여 (§2.5)", () => {
   });
 });
 
+describe("harvestBatch — 결정적 실패에도 시도 시각(10-04 이월 정리)", () => {
+  it("S2가 모른다(paper null — 404·본문 불량)면 s2FetchedAt만 찍고 missing으로 센다 → 다음 회차 머리에서 빠진다", async () => {
+    const db = await createTestDb();
+    const [gone] = await db.insert(papers).values({ title: "사라진 논문", s2Id: "s2-gone", citationCount: 77 }).returning();
+    await db.insert(papers).values({ title: "old", s2Id: "s2-old", s2FetchedAt: new Date("2020-01-01") });
+    const paperFn = vi.fn(async (s2Id: string) => (s2Id === "s2-gone" ? null : { ...META, s2Id }));
+    const deps = mockDeps({ paper: paperFn });
+
+    const first = await harvestBatch(db, deps, 1);
+    expect([first.done, first.missing, first.failed.length, first.remaining]).toEqual([0, 1, 0, 0]);
+    const [after] = await db.select().from(papers).where(eq(papers.id, gone.id));
+    expect(after.s2FetchedAt).toBeInstanceOf(Date);
+    expect(after.citationCount).toBe(77); // 다른 칸은 지난 값 그대로
+    expect(deps.references).not.toHaveBeenCalled();
+
+    const second = await harvestBatch(db, deps, 1);
+    expect(paperFn.mock.calls.map((c) => c[0])).toEqual(["s2-gone", "s2-old"]); // 머리가 넘어갔다
+    expect(second.done).toBe(1);
+  });
+
+  it("일시적 실패(throw — 429·5xx·네트워크)는 시각을 안 찍는다 → 다음 회차가 다시 머리에서 집는다", async () => {
+    const db = await createTestDb();
+    const [flaky] = await db.insert(papers).values({ title: "흔들림", s2Id: "s2-flaky" }).returning();
+    await db.insert(papers).values({ title: "old", s2Id: "s2-old", s2FetchedAt: new Date("2020-01-01") });
+    const paperFn = vi.fn(async (s2Id: string) => {
+      if (s2Id === "s2-flaky") throw new Error("Semantic Scholar 503: busy");
+      return { ...META, s2Id };
+    });
+    const deps = mockDeps({ paper: paperFn });
+
+    const first = await harvestBatch(db, deps, 1);
+    expect([first.done, first.missing, first.failed.length]).toEqual([0, 0, 1]);
+    const [after] = await db.select().from(papers).where(eq(papers.id, flaky.id));
+    expect(after.s2FetchedAt).toBeNull();
+
+    await harvestBatch(db, deps, 1);
+    expect(paperFn.mock.calls.map((c) => c[0])).toEqual(["s2-flaky", "s2-flaky"]);
+  });
+});
+
 describe("harvestPaper — arXiv YYMM 폴백 (pubdate null 복구)", () => {
   it("S2가 publicationDate null을 줄 때 arXiv ID에서 연월 유도해 기존 null을 채운다", async () => {
     const db = await createTestDb();
@@ -347,12 +387,26 @@ describe("harvestAuthorProfiles — Top ∪ 서재 3편+ · 2호출/저자 · �
     expect(got.authorFetchedAt).toBeInstanceOf(Date);
   });
 
-  it("details가 null(404)이면 papers를 부르지 않고 미갱신", async () => {
+  it("details가 null(404 — 결정적)이면 papers를 부르지 않고 author_fetched_at만 찍는다(지표·스냅숏 그대로·갱신 수 0)", async () => {
     const db = await createTestDb();
-    await seedShelf(db, ["gone"], 3);
+    const [a] = await seedShelf(db, ["gone"], 3);
+    await db.update(authors).set({ hIndex: 3 }).where(eq(authors.id, a.id));
     const deps = authorDeps({ details: vi.fn(async () => null) });
     expect(await harvestAuthorProfiles(db, deps, 0)).toBe(0);
     expect(vi.mocked(deps.papers)).not.toHaveBeenCalled();
+    const [got] = await db.select().from(authors).where(eq(authors.id, a.id));
+    expect(got.authorFetchedAt).toBeInstanceOf(Date);
+    expect(got.hIndex).toBe(3);
+    expect(got.profileSnapshot).toBeNull();
+  });
+
+  it("details가 던지면(일시적 — 429·5xx·네트워크) author_fetched_at을 안 찍는다", async () => {
+    const db = await createTestDb();
+    const [a] = await seedShelf(db, ["flaky"], 3);
+    const deps = authorDeps({ details: vi.fn(async () => { throw new Error("Semantic Scholar 429: slow"); }) });
+    expect(await harvestAuthorProfiles(db, deps, 0)).toBe(0);
+    const [got] = await db.select().from(authors).where(eq(authors.id, a.id));
+    expect(got.authorFetchedAt).toBeNull();
   });
 });
 

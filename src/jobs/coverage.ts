@@ -67,11 +67,11 @@ const STALE_SHARE = 10;
 
 /**
  * 지연 판정 — 목표의 두 배를 넘긴 대상이 **2개 이상이고 대상의 1/10 이상**일 때만 stale. "가장 오래된 하나"로 판정하지 않는
- * 이유: 결정적 실패 대상(삭제된 레포·S2에서 사라진 논문·저자)은 수확 시각이 영영 멈추고 그런 대상은 늘 몇 개 있다 — 하나로
- * 판정하면 경보가 꺼지지 않는다. 지연 경보는 "수확 자체가 멈췄다"의 신호여야 한다.
- * 미수확(never)은 세지 않는다 — 수확 시각이 없어 얼마나 묵었는지 모르고, 새 설치·수확 직전에 경보가 뜨면 안 된다. 다만 never가
- * 오래 남는 것은 예산 부족만이 아니다: 영구 실패 대상도 수확기가 시도 시각을 찍지 않아 never로 남고, `nulls first`라 매 회차
- * 머리를 먹는다(스펙 §9 이월 — 결정적 실패에도 시도 시각을 찍게). 예산 부족은 achievableDays가 보인다.
+ * 이유: 뒤처진 대상(일시 실패가 이어져 수확 시각이 멈춘 대상 등)은 늘 몇 개 있을 수 있다 — 하나로 판정하면 경보가 꺼지지
+ * 않는다. 지연 경보는 "수확 자체가 멈췄다"의 신호여야 한다.
+ * 미수확(never)은 세지 않는다 — 수확 시각이 없어 얼마나 묵었는지 모르고, 새 설치·수확 직전에 경보가 뜨면 안 된다. 결정적 실패
+ * 대상(삭제된 레포·S2에서 사라진 논문·저자 — 404 등)은 10-04부터 수확기가 시도 시각을 찍어(cwc 미발견 분기와 같은 모양) never로
+ * 남지 않고 `nulls first` 머리도 먹지 않는다. 일시 실패(429·5xx·네트워크)는 시각을 안 찍는다. 예산 부족은 achievableDays가 보인다.
  */
 export function coverageState(c: Coverage): "ok" | "stale" {
   return c.stale >= STALE_MIN && c.stale * STALE_SHARE >= c.targets ? "stale" : "ok";
@@ -119,7 +119,7 @@ async function targetFacts(db: Db, job: CoverageJob, now: Date): Promise<Facts> 
       return { targets: keys.length, oldestAt: r.oldestAt ?? null, never: keys.length - r.fetched, stale: r.stale };
     }
     case "authors": {
-      // 출처: src/ingest/harvest.ts harvestAuthorProfiles(대상 = authorProfileTargets · 성공 시 author_fetched_at 기록).
+      // 출처: src/ingest/harvest.ts harvestAuthorProfiles(대상 = authorProfileTargets · 성공·404 시 author_fetched_at 기록).
       const ids = [...(await authorProfileTargets(db)).keys()];
       if (ids.length === 0) return { targets: 0, oldestAt: null, never: 0, stale: 0 };
       const [r] = await db

@@ -77,16 +77,48 @@ describe("harvestGithubStats — 배치·상한·레이트 중단", () => {
     expect(fetchRepo).toHaveBeenCalledTimes(1);
   });
 
-  it("404(null)는 스킵 집계 — 스냅숏 미기록", async () => {
+  it("일시 실패(null — 403 레이트·5xx·네트워크)는 스킵 집계 — 스냅숏 미기록·다음 회차가 다시 머리에서 집는다", async () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ title: "P" }).returning();
-    await db.insert(paperRepos).values({ paperId: p.id, url: "u", owner: "gone", name: "repo", stars: 1, isOfficial: true });
+    await db.insert(paperRepos).values([
+      { paperId: p.id, url: "u", owner: "flaky", name: "repo", stars: 1, isOfficial: true },
+      { paperId: p.id, url: "u2", owner: "ok", name: "repo", stars: 1, isOfficial: true },
+    ]);
+    await db.insert(repoStats).values({ repoKey: "ok/repo", stars: 9, fetchedAt: new Date("2020-01-01") });
     const fetchRepo = vi.fn(async () => null);
-    const report = await harvestGithubStats(db, { fetchRepo }, 10);
-    expect(report.done).toBe(0);
-    expect(report.skipped).toBe(1);
-    expect(await db.select().from(repoStats)).toHaveLength(0);
+    const report = await harvestGithubStats(db, { fetchRepo }, 1);
+    expect([report.done, report.skipped, report.gone]).toEqual([0, 1, 0]);
+    expect(await db.select().from(repoStats).where(eq(repoStats.repoKey, "flaky/repo"))).toHaveLength(0);
     expect(await db.select().from(repoStarHistory)).toHaveLength(0); // 이력 점도 없음
+    await harvestGithubStats(db, { fetchRepo }, 1);
+    expect(fetchRepo.mock.calls.map((c) => (c as unknown[])[0])).toEqual(["flaky/repo", "flaky/repo"]);
+  });
+
+  it("사라진 레포({ gone } — 404·451): 행이 없으면 별 0·지금으로 넣고, 있으면 fetched_at만 — 이력 점 없음·다음 회차 머리에서 빠진다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "P" }).returning();
+    await db.insert(paperRepos).values([
+      { paperId: p.id, url: "u1", owner: "new", name: "gone", stars: 1, isOfficial: true },
+      { paperId: p.id, url: "u2", owner: "old", name: "gone", stars: 1, isOfficial: true },
+      { paperId: p.id, url: "u3", owner: "ok", name: "repo", stars: 1, isOfficial: true },
+    ]);
+    const t0 = new Date(Date.UTC(2026, 9, 1, 3));
+    const prev = { stars: 50, fetchedAt: new Date(t0.getTime() - 48 * H), prevStars: 40, prevFetchedAt: new Date(t0.getTime() - 96 * H), starsPerHour: 0.2 };
+    await db.insert(repoStats).values({ repoKey: "old/gone", ...prev });
+    await db.insert(repoStats).values({ repoKey: "ok/repo", stars: 9, fetchedAt: new Date(t0.getTime() - 24 * H) });
+    const fetchRepo = vi.fn(async (key: string) => (key.endsWith("/gone") ? { gone: true as const } : { stars: 10, pushedAt: null, rateRemaining: 50 }));
+
+    const first = await harvestGithubStats(db, { fetchRepo }, 2, t0);
+    expect([first.done, first.gone, first.skipped, first.points]).toEqual([0, 2, 0, 0]);
+    const [neverSeen] = await db.select().from(repoStats).where(eq(repoStats.repoKey, "new/gone"));
+    expect(neverSeen).toMatchObject({ stars: 0, fetchedAt: t0, prevStars: null, starsPerHour: null });
+    const [seen] = await db.select().from(repoStats).where(eq(repoStats.repoKey, "old/gone"));
+    expect(seen).toMatchObject({ stars: 50, fetchedAt: t0, prevStars: 40, prevFetchedAt: prev.prevFetchedAt, starsPerHour: 0.2 }); // 회전 없음
+    expect(await db.select().from(repoStarHistory)).toHaveLength(0);
+
+    const second = await harvestGithubStats(db, { fetchRepo }, 1, new Date(t0.getTime() + H));
+    expect(fetchRepo.mock.calls.at(-1)?.[0]).toBe("ok/repo"); // 사라진 둘은 머리에서 빠졌다
+    expect(second.done).toBe(1);
   });
 
   it("이력 점(0061): 첫 수확에 레포마다 한 점 · 24시간 안 재수확은 점 없음 · 하루 뒤 둘째 점", async () => {
