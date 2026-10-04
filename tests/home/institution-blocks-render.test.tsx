@@ -87,9 +87,7 @@ describe("InstitutionHeader — ①", () => {
     expect(html).toContain("홈페이지 ↗");
     expect(html).not.toContain("프로필 없음");
   });
-  it("흡수된 기관은 흡수처 안내(갱신 버튼은 페이지가 상태기로 닫는다) · 프로필 미작성 마커", () => {
-    const merged = render(<InstitutionHeader detail={{ ...detail, mergedInto: { slug: "google", name: "Google" } }} />);
-    expect(merged).toContain("Google에 흡수됨");
+  it("프로필 미작성 마커(흡수 안내는 없다 — 흡수된 기관 페이지는 흡수처로 redirect)", () => {
     expect(render(<InstitutionHeader detail={{ ...detail, profileCheckedAt: null }} />)).toContain("프로필 없음");
   });
 });
@@ -100,8 +98,7 @@ describe("InstitutionProfileSection — ②", () => {
     expect(html).toContain("<strong>연구 조직</strong>");
     expect(html).toContain("정리됨");
   });
-  it("없으면 상태별 문구 — 흡수됨 / 최초 대기 / 그 외", () => {
-    expect(render(<InstitutionProfileSection detail={{ ...detail, mergedInto: { slug: "google", name: "Google" } }} />)).toContain("흡수된 기관 — 프로필은 흡수처에");
+  it("없으면 상태별 문구 — 최초 대기 / 그 외", () => {
     expect(render(<InstitutionProfileSection detail={{ ...detail, profileCheckedAt: null }} />)).toContain("서재 3편 이상");
     expect(render(<InstitutionProfileSection detail={detail} />)).toContain("아직 프로필이 없습니다.");
   });

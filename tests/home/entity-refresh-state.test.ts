@@ -1,11 +1,12 @@
 /**
  * 갱신 상태기 일반형(기관 스펙 §8 — 저자 author-refresh-state의 kind 매개변수화 승격본).
  * 저자 갈래는 tests/home/author-refresh-state.test.ts가 **무변으로** 지킨다 — 여기는 kind 축만 본다:
- *   ① 차단 규칙이 kind별로 다르다(author: identityVerdict ambiguous · institution: 흡수됨) ② 나머지 5상태는 공통.
+ *   ① 차단 규칙이 kind별로 다르다(author: identityVerdict ambiguous · institution: 없음 — 흡수된 기관 페이지는 흡수처로
+ *   redirect한다, 10-04) ② 나머지 5상태는 공통.
  */
 import { describe, it, expect } from "vitest";
 import {
-  entityRefreshState, AMBIGUOUS_BLOCKED_TEXT, INITIAL_PROFILE_FAILED_TEXT, MERGED_BLOCKED_TEXT,
+  entityRefreshState, AMBIGUOUS_BLOCKED_TEXT, INITIAL_PROFILE_FAILED_TEXT,
   NO_PROFILE_PENDING_TEXT, REFRESH_PENDING_HINT, type EntityRefreshInput,
 } from "@/app/entity-refresh-state";
 import { authorRefreshState } from "@/app/authors/author-refresh-state";
@@ -18,11 +19,6 @@ const base: EntityRefreshInput = {
 };
 
 describe("entityRefreshState — kind 축", () => {
-  it("institution: 흡수된 기관은 모든 상태보다 앞서 닫힌다(API 409와 한 쌍)", () => {
-    const s = entityRefreshState({ ...base, mergedInto: true, latestReview: { createdAt: at, action: "update", reason: "x" } }, fmt);
-    expect(s).toEqual({ state: "idle", text: MERGED_BLOCKED_TEXT, canRequest: false });
-    expect(MERGED_BLOCKED_TEXT).toContain("흡수처");
-  });
   it("institution: ambiguous 어휘가 없다 — identityVerdict 미지정이 정상 경로", () => {
     expect(entityRefreshState(base, fmt)).toEqual({ state: "idle", text: "아직 프로필 없음", canRequest: true });
     expect(entityRefreshState({ ...base, checkedAt: null }, fmt)).toEqual({ state: "idle", text: NO_PROFILE_PENDING_TEXT, canRequest: false });

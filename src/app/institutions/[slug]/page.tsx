@@ -50,7 +50,6 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
   const refresh = entityRefreshState({
     kind: "institution",
     checkedAt: detail.profileCheckedAt,
-    mergedInto: detail.mergedInto != null,
     profileRefreshRequestedAt: detail.profileRefreshRequestedAt,
     verifyAttempts: detail.verifyAttempts,
     runnerActiveSinceRequest: detail.runnerActiveSinceRequest,

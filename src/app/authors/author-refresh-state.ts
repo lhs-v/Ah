@@ -8,7 +8,7 @@ export { AMBIGUOUS_BLOCKED_TEXT, PROVIDER_PAUSED_WARNING, RUNNER_TIMING_NOTE } f
 
 export type AuthorRefreshState = EntityRefreshState;
 export type AuthorRefreshInput =
-  Omit<EntityRefreshInput, "kind" | "checkedAt" | "mergedInto" | "identityVerdict">
+  Omit<EntityRefreshInput, "kind" | "checkedAt" | "identityVerdict">
   & { identityCheckedAt: Date | null; identityVerdict: IdentityVerdict | null };
 
 export function authorRefreshState(i: AuthorRefreshInput, fmt: (d: Date) => string): AuthorRefreshState {

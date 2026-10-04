@@ -3,8 +3,9 @@
 //   running = job_runs "verify.<kind>" 열린 행(finishedAt null = 단위 진행 중 — 판정 R38; 버킷 행이라 요청 시각과 비교하지 않는다)
 //   done    = latestLlmReview(kind) — no_change 포함 최신 1행
 // 웹은 플래그 + 잡 수동 요청(verify.<kind>)만 세우고 상주 러너가 다음 단위로 처리한다(RUNNER_TIMING_NOTE — F-2 관례: 갱신·검증 경로는 웹이 LLM을 안 부른다 — qa 질문·해설만 예외).
-// 차단은 **모든 상태보다 앞선다**: 저자는 정체성 ambiguous(의심스러운 정체성으로 definition·links를 쓰게 된다),
-// 기관은 흡수됨(merged_into — 갱신해야 할 정본은 흡수처다). 두 갈래 다 API 409와 한 쌍이고, 탈출구를 문구가 말한다.
+// 차단은 **모든 상태보다 앞선다**: 저자는 정체성 ambiguous(의심스러운 정체성으로 definition·links를 쓰게 된다) — API 409와
+// 한 쌍이고, 탈출구를 문구가 말한다. 기관의 흡수됨 차단은 화면에 없다 — 흡수된 기관 페이지는 흡수처로 redirect한다(10-04).
+// API 쪽 흡수 409(refresh/logic.ts MERGED_BLOCKED_ERROR)는 그대로 남는다(화면 밖 호출 방어).
 // kind가 늘면 Record<RefreshKind, …> 표가 tsc에서 깨진다(entity-kind-ui.ts 전수성 규율 동형).
 
 import type { IdentityVerdict } from "@/app/authors/author-labels";
@@ -17,8 +18,6 @@ export type EntityRefreshInput = {
   checkedAt: Date | null;
   /** 저자 전용 — 기관엔 정체성 축이 없다(스펙 §8: 차단 조건이 kind마다 다르다). */
   identityVerdict?: IdentityVerdict | null;
-  /** 기관 전용 — merged_into_id not null. */
-  mergedInto?: boolean;
   profileRefreshRequestedAt: Date | null;
   verifyAttempts: number;
   runnerActiveSinceRequest: boolean;
@@ -41,8 +40,6 @@ export const PROVIDER_PAUSED_WARNING = "LLM 공급자 한도로 정지 중 — �
 export const RUNNER_TIMING_NOTE = "러너가 지금 하던 1건을 마치는 대로 처리합니다(러너가 꺼져 있으면 다음 기동 때)";
 /** 저자 차단 문구 — API 409(refresh/logic.ts AMBIGUOUS_BLOCKED_ERROR)와 같은 탈출구를 가리킨다. */
 export const AMBIGUOUS_BLOCKED_TEXT = "정체성 미확정 — 갱신 불가(S2 id 지정 또는 재검증 먼저)";
-/** 기관 차단 문구 — 흡수된 기관의 정본은 흡수처다(기관 스펙 §6 409 MERGED_BLOCKED_ERROR와 한 쌍). */
-export const MERGED_BLOCKED_TEXT = "흡수된 기관 — 갱신 불가(흡수처에서 갱신)";
 /** 최초 검증 전 idle 문구(두 kind 공용) — 버튼 안내문 노출이 이 문자열과 같은지로 갈린다. */
 export const NO_PROFILE_PENDING_TEXT = "아직 프로필 없음 · 최초 검증 대기";
 /** 기관 전용 — 최초 프로필이 상한까지 실패한 좌초 상태(§5.6 탈출구). "기다리면 된다"가 거짓이 되는 자리라
@@ -58,7 +55,6 @@ export const REFRESH_PENDING_HINT: Record<RefreshKind, string> = {
 
 export function entityRefreshState(i: EntityRefreshInput, fmt: (d: Date) => string): EntityRefreshState {
   if (i.kind === "author" && i.identityVerdict === "ambiguous") return { state: "idle", text: AMBIGUOUS_BLOCKED_TEXT, canRequest: false };
-  if (i.kind === "institution" && i.mergedInto === true) return { state: "idle", text: MERGED_BLOCKED_TEXT, canRequest: false };
   const requested = i.profileRefreshRequestedAt;
   if (requested != null && i.verifyAttempts >= 3) return { state: "failed", text: "3회 실패 — 다시 요청" };
   if (requested != null && i.runnerActiveSinceRequest) return { state: "running", text: "실행 중" };
