@@ -313,7 +313,7 @@ async function applyFound(
   // llmJudged 행도 스테일에서 제외 — 재발견 안 돼도 구 judge 확정(2026-09-24 은퇴 전 이력)은 보존한다.
   // 증분은 그 논문이 낀 쌍만 판정했으니 그 밖의 행은 스테일 후보가 아니다.
   // 이번 빌드가 시작된 뒤에 생긴 행도 제외 — 인입 큐(Next 프로세스의 graph 단계)와 rebuild 잡(데몬)은 동시에 돌아,
-  // 1패스가 papers를 읽은 뒤 들어온 논문의 증분 쌍은 이번 found에 있을 수 없다. 지우면 다음 재구축(14일)까지 사라진다.
+  // 1패스가 papers를 읽은 뒤 들어온 논문의 증분 쌍은 이번 found에 있을 수 없다. 지우면 다음 재구축(하루 뒤)까지 사라진다.
   // (시각 비교가 맞는 근거: created_at은 tz 없는 컬럼이지만 접속 세션이 UTC로 고정돼 있다 — src/db/pg-options.ts.)
   const stale = existing.filter((e) => {
     if (!inScope(e.citingId, e.citedId)) return false;

@@ -193,16 +193,16 @@ export const JOB_META: Record<JobId, JobMeta> = {
     defaults: { enabled: true, intervalDays: 1 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
   },
   // 출처: src/citations/build.ts buildCitationsForCorpus 머리주석(LLM 0콜·S2 0콜 · approved/rejected 신원 불변 · needsLlm은 build가 싣는다) ·
-  //       buildCitationsForPaper 머리주석(인입 graph 단계의 증분 — 그 논문이 낀 쌍만, 10-03)
+  //       buildCitationsForPaper 머리주석(인입 graph 단계의 증분 — 그 논문이 낀 쌍만, 10-03) · 주기 1일(10-04 — 외부 호출 0·약 2초짜리 로컬 계산)
   rebuild: {
     id: "rebuild", group: "harvest", mode: "periodic", label: "인용 재구축", unit: "회차",
     describe: {
       what: "코퍼스 전 쌍의 인용을 저장된 본문·신호로 다시 파생한다(LLM·S2 호출 0). 사람이 승인·거절한 쌍은 건드리지 않는다. 새 논문이 낀 쌍은 들어올 때 인입 체인(graph 단계)이 바로 계산하므로, 이 잡은 안전망이다.",
-      when: `마지막 성공에서 14일마다 한 회차. ${HARVEST_RETRY}`,
-      why: "S2 재수확으로 바뀐 기존 논문의 참고문헌과 탐지 규칙 변경은 그 논문 하나만 다시 봐서는 안 잡히므로 전 쌍에 반영한다. 지도의 인용 엣지가 한 원천에서 일관되게 나오게 하고, 규칙이 성격을 못 정한 인용(인용 확인의 중요도 덱)도 여기서 표시된다.",
+      when: `마지막 성공에서 1일마다 한 회차 — 외부 호출 없이 몇 초면 끝나는 로컬 계산이다. ${HARVEST_RETRY}`,
+      why: "S2 재수확으로 바뀐 기존 논문의 참고문헌과 탐지 규칙 변경은 그 논문 하나만 다시 봐서는 안 잡히므로 전 쌍에 반영한다. 계산이 싸서 매일 돈다 — S2 재수확이 매일 갈아 끼우는 참고문헌과 규칙 변경이 다음 날 반영된다. 지도의 인용 엣지가 한 원천에서 일관되게 나오게 하고, 규칙이 성격을 못 정한 인용(인용 확인의 중요도 덱)도 여기서 표시된다.",
     },
-    // 7 → 14(10-03): 새 논문의 쌍은 인입 graph 단계가 즉시 계산해 주기가 신선도를 정하지 않는다 — 남은 몫은 재수확·규칙 변경 반영.
-    defaults: { enabled: true, intervalDays: 14 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
+    // 14 → 1(10-04): 외부 호출 0·약 2초짜리 로컬 계산인데 s2 재수확(매일)·규칙 변경의 반영이 최대 14일 뒤였다. 새 논문의 쌍은 여전히 인입 graph 단계가 즉시 계산한다.
+    defaults: { enabled: true, intervalDays: 1 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
   },
   // 출처: src/spotlight/run.ts 머리주석(collect → filter → score → store · 수집기 격리) · spotlightHasWork(원천 일곱 · 24시간 —
   //       새 개념·인용 재구축·메모·하이라이트·방문은 탐침 밖이라 24시간 쪽) ·

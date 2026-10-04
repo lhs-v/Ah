@@ -44,7 +44,7 @@
 - **수입**: 없음(최상류). 커널만.
 - **세션 독립성**: **높음** — E·K·M을 몰라도 작업 가능. 계약: 멱등 전량 교체·fetchedAt 완주 후·
   source/manual 불가침·applyVenue 단일 관문·스텝 말단 인큐 · 인입 체인(metadata → embed/cwc → reception → references → graph)의
-  말단 graph 단계가 그 논문의 인용 쌍을 증분 계산(`buildCitationsForPaper` — 그 논문이 낀 쌍만, 전체 재구축 `rebuild`는 14일 안전망: s2 재수확·규칙 변경 반영).
+  말단 graph 단계가 그 논문의 인용 쌍을 증분 계산(`buildCitationsForPaper` — 그 논문이 낀 쌍만, 전체 재구축 `rebuild`는 매일 한 회차 — 외부 호출 없는 몇 초짜리 계산: s2 재수확·규칙 변경 반영).
 - **주의**: harvest-cwc가 엔티티 테이블(tasks·methods·benchmarks)에 **시드 쓰기**를 함 — E 상태에 대한
   명시적 예외 경로(§2 소유권 표). entity_sections은 절대 불가침(계약 실재). authors는 C 정본이되 K 저자 검증기가 정체성·프로필 층을 쓴다(§2 표 명시 예외) — C의 resolveAuthor가 s2_id_aliases 조회로 K 교정을 존중한다(테스트 "교정은 재수확을 이긴다"). harvest 6종(cwc·github·conferences·s2·authors·rebuild)의 스텝 본문은 실행 구조 리뉴얼(L) 사이클에서 `src/jobs/runners/harvest.ts`로 물리 이사했다(§2 규약 4 "경계 위반 파일만 점진" 적용 사례 — 수동 수확 라우트 `api/harvest`도 deps를 이 러너에서 받는다) — 무엇을·어떻게 수확하는지는 여전히 C가 정본이고, O(잡 레지스트리)는 언제 돌릴지만 정한다.
 
