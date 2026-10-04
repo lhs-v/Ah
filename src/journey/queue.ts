@@ -61,6 +61,10 @@ export const loadJourneyQueue = cache(async function loadJourneyQueue(db: Db): P
       }
       continue;
     }
+    // 처리 중(processing)인 논문은 큐에 세우지 않는다 — 기계가 돌리는 중이라 사람이 할 일이 없다(인박스 스펙 H6:
+    // "기계가 끝내지 못한 것"만 대기다). pdf가 아직 없는 업로드 직후·다시 시도 직후가 여기 걸렸다(단계 판정은
+    // 그대로 repair라 논문 페이지의 카드는 "처리 중"으로 말한다 — repair-mode.ts). 실패하면 status가 failed로 바뀌어 다시 선다.
+    if (r.status === "processing") continue;
     items.push({ paperId: r.id, title: r.title, stage, createdAt: r.createdAt });
   }
   items.sort((a, b) => STAGE_RANK[a.stage] - STAGE_RANK[b.stage] || a.createdAt.getTime() - b.createdAt.getTime());

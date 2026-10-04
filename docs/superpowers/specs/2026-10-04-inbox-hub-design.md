@@ -86,7 +86,7 @@
 - 인용 "중요도" 선택 카드의 수 표시 — 지금 0건이라 보류.
 - 빈 흐름의 "마지막으로 판단한 날" — 흐름마다 판정 시각의 원천이 달라(인용 decided_at · 출처 지정 소식 · 저자 원장 …) 한 줄을 위해 여섯 질의를 더 해야 한다. 쓰다가 필요해지면.
 - 저자 모호 카드에 후보 S2 프로필 목록 — 검증기가 후보를 원장에 남기지 않는다(ambiguous 경로). 남기게 하면 "고르기"가 된다.
-- `getJourneyStage`가 처리 중(processing ∧ pdf 없음)도 repair로 센다 — H6(기계가 끝내지 못한 것만)과 어긋남. 지금은 카드가 행동 없이 "처리 중 — 끝나면 사라진다"고 적고 수에는 든다.
+- `getJourneyStage`는 처리 중(processing ∧ pdf 없음)도 repair로 판정한다(논문 페이지의 카드가 "처리 중 — 끝나면 사라진다"로 말한다). 대기 큐(`loadJourneyQueue`)는 processing을 세우지 않으므로 인박스 수·카드에는 들지 않는다(H6). 단계 판정 자체를 나누는 일은 남아 있다.
 - 옛 경로 redirect 세 페이지(`/reconcile`·`/venues/confirm`·`/concepts/proposals`)의 삭제 시점 — 옛 북마크용이라 지금은 남긴다(지울 때 `/concepts/proposals`의 개념 slug 예약어 `proposals`도 함께 정리 — `src/notes/reserved-concept-slugs.ts`).
 
 [^superhuman]: Superhuman, Split Inbox. https://blog.superhuman.com/how-to-split-your-inbox-in-superhuman/

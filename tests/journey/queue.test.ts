@@ -5,6 +5,7 @@
  *   ③ 흡수 알림은 미확인(acknowledged_at null)만 ④ remaining === items.length
  */
 import { describe, it, expect } from "vitest";
+import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { loadJourneyQueue } from "@/journey/queue";
 import { papers, paperNotes, paperEvents, classifyInbox } from "@/db/schema";
@@ -96,6 +97,15 @@ describe("loadJourneyQueue — 노트 대기(표시 전용 보조 상태)", () =
     const q = await loadJourneyQueue(db);
     expect(q.items).toEqual([]);            // 넷 다 단계는 done이라 큐에는 안 선다
     expect(q.awaitingNotes.map((a) => a.paperId)).toEqual([live.id]);
+  });
+
+  it("처리 중(processing)인 논문은 pdf가 없어도 큐에 서지 않는다 — 기계가 돌리는 중(인박스 H6) · 실패하면 다시 선다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "uploading", status: "processing" }).returning();
+    expect((await loadJourneyQueue(db)).remaining).toBe(0);
+    await db.update(papers).set({ status: "failed" }).where(eq(papers.id, p.id));
+    const q = await loadJourneyQueue(db);
+    expect(q.items.map((i) => [i.paperId, i.stage])).toEqual([[p.id, "repair"]]);
   });
 });
 
