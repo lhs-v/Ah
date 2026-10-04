@@ -15,7 +15,7 @@ import HistoryTable from "./history-table";
 import AutoRefresh from "@/app/auto-refresh";
 import { JOBS_REFRESH_MS, RECENT_PER_JOB, llmPatchOf } from "./labels";
 
-// 잡 관리(실행 구조 리뉴얼 §6) — 데몬이 돌리는 잡 14개(LLM 7 + 수확 7 · spotlight 포함 · judge 은퇴)를 한 페이지에서 본다·켠다·당긴다.
+// 잡 관리(실행 구조 리뉴얼 §6) — 데몬이 돌리는 잡 전부(`JOB_IDS` — LLM 그룹 + 수확 그룹 · spotlight 포함 · judge 은퇴)를 한 페이지에서 본다·켠다·당긴다.
 // 구 /status가 한 화면에 겹쳐 두던 정책 카드·수동 실행 버튼이 여기로 모였다(/status는 "잘 돌고 있나"만).
 // 큐레이터 제안 카드는 인박스 개념 제안 흐름(2026-10-04 — 구 전용 화면 /concepts/proposals는 redirect)에 있다 — 여기는 건수 한 줄과 링크만.
 // 데이터는 서버 로더를 **직접** 부른다(GET /api/jobs/state와 같은 로더 — HTTP를 한 번 더 타지 않는다). 30초마다 auto-refresh가 이 서버 컴포넌트를 다시 읽는다.
