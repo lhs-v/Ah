@@ -29,13 +29,12 @@ function valueImports(src: string): string[] {
   return out;
 }
 
-describe("/concepts/proposals — 인박스로 redirect", () => {
-  it("정적 세그먼트는 남는다(/concepts/[slug]와 같은 층 — Next는 정적 세그먼트를 먼저 맞춘다) · 구 목록 코드는 없다", () => {
+describe("/concepts/proposals — 지운 화면(2026-10-05 — redirect로 남겨 뒀던 옛 경로)", () => {
+  it("전용 화면도 구 목록 코드도 없다 — 처리는 인박스 개념 제안 흐름 한 벌", () => {
     expect(fs.existsSync(path.join(ROOT, "src/app/concepts/[slug]/page.tsx"))).toBe(true);
-    expect(fs.existsSync(path.join(ROOT, "src/app/concepts/proposals/page.tsx"))).toBe(true);
+    expect(fs.existsSync(path.join(ROOT, "src/app/concepts/proposals/page.tsx"))).toBe(false);
     expect(fs.existsSync(path.join(ROOT, "src/app/concepts/proposals/curate-proposals.tsx"))).toBe(false);
     expect(fs.existsSync(path.join(ROOT, "src/app/status/jobs/curate-proposals.tsx"))).toBe(false);
-    expect(read("src/app/concepts/proposals/page.tsx")).toContain('redirect(from ? withFrom(inboxHref("concept"), from) : inboxHref("concept"))');
   });
   it("복귀 라벨 — 개념 페이지는 '← Concepts'", () => {
     expect(backLabel("/concepts/attention")).toBe("← Concepts");

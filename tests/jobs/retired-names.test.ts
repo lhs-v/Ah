@@ -208,6 +208,9 @@ describe("은퇴 이름 트립와이어(실행 구조 리뉴얼)", () => {
       // 2026-10-04 LLM 인용 확인 — 인용 판정 로직이 인용 도메인으로 이사(src/citations/decide.ts — 사람·LLM 판정 한 벌). 라우트 폴더에 두면
       // 검증기가 src/app/api를 import한다.
       "src/app/api/reconcile/decide.ts",
+      // 2026-10-05 — redirect만 남겨 뒀던 옛 처리 화면 셋(인용 확인·출처 확정 덱·개념 제안)과 그 redirect 테스트. 처리는 인박스 한 벌.
+      "src/app/reconcile/page.tsx", "src/app/venues/confirm/page.tsx", "src/app/concepts/proposals/page.tsx",
+      "tests/inbox/reconcile-redirect.test.ts", "tests/inbox/venue-confirm-redirect.test.ts", "tests/inbox/concept-proposals-redirect.test.ts",
       // 2026-09-24 문서 은퇴 — ARCHITECTURE.md가 대체(§5 머리). 옛 내용은 git 이력.
       "docs/SESSION_HANDOFF.md", "docs/superpowers/plans/ROADMAP.md",
     ];

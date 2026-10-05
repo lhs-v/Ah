@@ -21,7 +21,7 @@ const ALLOWED_PREFIXES = [
   "/venues",
   "/inbox",
   "/review",
-  // 구 처리 화면(/reconcile·/venues/confirm·/concepts/proposals)은 2026-10-04부터 인박스 redirect라 복귀처가 아니다 — 인박스
+  // 구 처리 화면(/reconcile·/venues/confirm·/concepts/proposals)은 인박스가 대신하고 2026-10-05에 지워져 복귀처가 아니다 — 인박스
   // 흐름(/inbox?stream=…)이 그 자리다(라벨 "← Inbox").
   "/gaps",
   "/authors",
