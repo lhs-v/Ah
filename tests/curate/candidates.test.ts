@@ -3,7 +3,7 @@ import { createTestDb, type TestDb } from "../helpers/db";
 import { curatePairVerdicts, entitySections, methodEmbeddings, methods, paperMethods, papers } from "@/db/schema";
 import {
   CURATE_BATCH_MAX, CURATE_FRESH_MAX_BATCHES, CURATE_FRESH_TARGET_DAYS, CURATE_FRESH_TARGET_ROUNDS, CURATE_PAIR_MIN_SIM,
-  CURATE_PAPERS_PER_CANDIDATE,
+  CURATE_PAPERS_PER_CANDIDATE, NO_TEXT_HASH,
   collectCandidates, countFreshBacklog, freshBatchesFor, freshCyclePlan,
 } from "@/curate/candidates";
 
@@ -13,6 +13,8 @@ async function seedConcept(
   opts: {
     slug: string; name?: string; createdAt?: Date; curatedAt?: Date | null; links?: number;
     status?: "active" | "merged" | "discarded"; origin?: "cwc" | "promoted" | "auto"; description?: string | null;
+    /** 개별 카드로 마지막에 실렸을 때의 본문 지문(0066) — 기본 null = 아직 개별 기록 없음. */
+    curatedTextHash?: string | null;
   },
 ): Promise<string> {
   const [m] = await db
@@ -24,6 +26,7 @@ async function seedConcept(
       origin: opts.origin ?? "cwc",
       status: opts.status ?? "active",
       curatedAt: opts.curatedAt ?? null,
+      curatedTextHash: opts.curatedTextHash ?? null,
       ...(opts.createdAt ? { createdAt: opts.createdAt } : {}),
     })
     .returning();
@@ -334,6 +337,89 @@ describe("collectCandidates — 묶음별 상한·회차 내 배제", () => {
   it("개념이 없으면 세 목록 모두 빈 배열(호출자가 호출 0으로 판단할 재료)", async () => {
     const db = await createTestDb();
     expect(await collectCandidates(db, MODEL)).toEqual({ fresh: [], single: [], pairs: [] });
+  });
+});
+
+/**
+ * single은 변화가 있을 때만(10-05 감사 결론: 답이 바뀔 수 없으면 다시 묻지 않는다) — 개별 카드(fresh·single)로 실렸을 때의 본문 지문
+ * (`methods.curated_text_hash`)이 없거나 지금 지문(`method_embeddings.text_hash`, 없으면 "")과 다를 때만 싣는다.
+ * 회차를 실제로 굴려 "한 번 서고 조용해진다"를 보는 쪽은 tests/curate/single-on-change.test.ts다 — 여기는 선별 규칙만.
+ */
+describe("collectCandidates — single은 개별로 안 봤거나 본문이 바뀐 것만", () => {
+  /** 논문 1편 ∧ 이미 실린 개념 + (선택) 임베딩 행. `seen` = 개별로 본 지문(null = 기록 없음), `now` = 지금 지문(undefined = 임베딩 없음). */
+  async function seedOne(db: TestDb, slug: string, o: { seen: string | null; now?: string; links?: number; model?: string; vector?: number[] }) {
+    const id = await seedConcept(db, { slug, createdAt: OLD, curatedAt: MID, links: o.links ?? 1, curatedTextHash: o.seen });
+    if (o.now !== undefined) {
+      // 벡터는 개념마다 다른 축 — 쌍이 생겨 single에서 빠지는 일이 없게(쌍 배제는 아래 마지막 테스트가 따로 본다).
+      await db.insert(methodEmbeddings).values({ methodId: id, model: o.model ?? MODEL, vector: o.vector ?? axis(), textHash: o.now, updatedAt: OLD });
+    }
+    return id;
+  }
+  let nextAxis = 0;
+  const axis = () => { const v = Array.from({ length: 16 }, () => 0); v[nextAxis++ % 16] = 1; return v; };
+
+  it("개별로 본 지문이 지금 지문과 같으면 싣지 않고, 다르면 싣는다 — 기록이 없으면(null) 싣는다", async () => {
+    const db = await createTestDb();
+    await seedOne(db, "same", { seen: "h1", now: "h1" });
+    await seedOne(db, "changed", { seen: "h-old", now: "h-new" });
+    await seedOne(db, "no-record", { seen: null, now: "h3" }); // 쌍 카드로만 실렸거나 이 칸이 생기기 전에 실린 개념
+
+    const c = await collectCandidates(db, MODEL);
+    expect(c.single.map((x) => x.slug).sort()).toEqual(["changed", "no-record"]);
+    // 후보는 고를 때 읽은 지문을 싣고 나간다 — runCurate가 이 값으로 도장을 찍는다.
+    expect(Object.fromEntries(c.single.map((x) => [x.slug, x.textHash]))).toEqual({ changed: "h-new", "no-record": "h3" });
+  });
+
+  it("임베딩이 없는 개념의 지문은 빈 문자열이다 — 기록 없음(null)이면 싣고, ''로 본 적 있으면 조용하고, 임베딩이 생기면 다시 싣는다", async () => {
+    const db = await createTestDb();
+    expect(NO_TEXT_HASH).toBe("");
+    await seedOne(db, "novec-new", { seen: null });
+    await seedOne(db, "novec-seen", { seen: NO_TEXT_HASH });
+    await seedOne(db, "vec-arrived", { seen: NO_TEXT_HASH, now: "h-first" });
+    await seedOne(db, "vec-lost", { seen: "h-had" }); // 임베딩 행이 사라진 것도 지문의 변화다
+
+    const c = await collectCandidates(db, MODEL);
+    expect(c.single.map((x) => x.slug).sort()).toEqual(["novec-new", "vec-arrived", "vec-lost"]);
+    expect(c.single.find((x) => x.slug === "novec-new")!.textHash).toBe(NO_TEXT_HASH);
+  });
+
+  it("논문이 2편 이상이거나 0편이면 지문이 달라도 single이 아니다", async () => {
+    const db = await createTestDb();
+    await seedOne(db, "two", { seen: "h-old", now: "h-new", links: 2 });
+    await seedOne(db, "zero", { seen: null, now: "h", links: 0 });
+    expect((await collectCandidates(db, MODEL)).single).toEqual([]);
+  });
+
+  it("지문은 모델·이번 회차 임베딩 실패와 무관하게 그 행의 text_hash다 — 쌍 재료에서 빠진 개념도 '지문 없음'이 아니다", async () => {
+    const db = await createTestDb();
+    await seedOne(db, "other-model", { seen: "h1", now: "h1", model: "legacy-embed" });
+    const failed = await seedOne(db, "embed-failed", { seen: "h2", now: "h2" });
+
+    const c = await collectCandidates(db, MODEL, { excludeFromPairs: new Set([failed]) });
+    expect(c.single).toEqual([]); // 둘 다 본 지문 그대로다 — ""로 읽었다면 둘 다 섰다
+  });
+
+  it("넘치면 가장 오래 안 본 30종만 — 변한 것만 줄을 선다(그대로인 개념은 줄에 없다)", async () => {
+    const db = await createTestDb();
+    for (let i = 1; i <= 31; i++) {
+      const slug = `changed-${String(i).padStart(2, "0")}`;
+      await seedConcept(db, { slug, createdAt: OLD, curatedAt: new Date(OLD.getTime() + i * 1000), links: 1, curatedTextHash: "옛" });
+    }
+    await seedConcept(db, { slug: "aaa-quiet", createdAt: OLD, curatedAt: OLD, links: 1, curatedTextHash: NO_TEXT_HASH }); // 가장 오래됐지만 그대로다
+
+    const c = await collectCandidates(db, MODEL);
+    expect(c.single).toHaveLength(CURATE_BATCH_MAX);
+    expect([c.single[0].slug, c.single.at(-1)!.slug]).toEqual(["changed-01", "changed-30"]);
+  });
+
+  it("이번 회차 쌍 카드에 서는 개념은 지문이 달라도 single에서 빠진다(기존 회차 내 배제) — 지문 기록은 그대로라 다음 회차에 선다", async () => {
+    const db = await createTestDb();
+    await seedOne(db, "pair-a", { seen: null, now: "ha", vector: [0, 0, 0, 1] });
+    await seedOne(db, "pair-b", { seen: "h-old", now: "hb", vector: [0, 0, 0, 1] });
+
+    const c = await collectCandidates(db, MODEL);
+    expect(c.pairs.map((p) => [p.a.slug, p.b.slug])).toEqual([["pair-a", "pair-b"]]);
+    expect(c.single).toEqual([]);
   });
 });
 

@@ -1,0 +1,1 @@
+ALTER TABLE "methods" ADD COLUMN "curated_text_hash" text;

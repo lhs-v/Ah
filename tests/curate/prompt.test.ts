@@ -18,7 +18,7 @@ const P1 = "aaaa1111-1111-1111-1111-111111111111";
 const P2 = "aaaa2222-2222-2222-2222-222222222222";
 
 const c = (over: Partial<CandidateConcept> & { id: string }): CandidateConcept => ({
-  slug: "x", name: "X", origin: "auto", paperCount: 1, definition: null, papers: [], ...over,
+  slug: "x", name: "X", origin: "auto", paperCount: 1, definition: null, papers: [], textHash: "", ...over,
 });
 
 const candidates: CurateCandidates = {
@@ -46,7 +46,8 @@ describe("buildCuratePrompt", () => {
     // 개념 중 상당수는 오래전에 생겼지만 상한에 밀려 한 번도 카드에 못 올라온 것들이다(0050).
     expect(p).toContain("아직 큐레이션 카드에 오른 적 없는 개념 1종(오래된 것부터)");
     expect(p).not.toContain("새로 생긴 개념");
-    expect(p).toContain("논문 1편에만");
+    // single 제목은 "이미 본 것을 다시"가 아니라 사실을 말한다(0066) — 개별로 안 봤거나 본문이 바뀐 것만 선다.
+    expect(p).toContain("논문 1편에만 붙은 개념 중 아직 개별로 안 봤거나 본문이 바뀐 것 1종");
     expect(p).toContain("비슷한 이름 쌍");
     // 쌍 줄이 가리키는 곳은 **바로 아래 카드**뿐이다 — 묶음별 호출이라 한 프롬프트에 앞 묶음이 없다.
     expect(p).toContain("각 줄의 두 id는 바로 아래 카드를 가리킨다");

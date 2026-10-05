@@ -811,10 +811,17 @@ export const methods = pgTable("methods", {
   // 후보 묶음 정의가 여기 걸려 있다(candidates.ts): fresh = `curated_at is null`(생성 시각이 아니라
   // **노출 여부**가 새로움의 기준이다 — 구 정의는 "지난 ok 회차 이후 생성"이라, 그 주에 상한 30에
   // 밀려 카드에 못 실린 새 개념이 다음 주에는 fresh가 아니게 되어 큐레이션에서 영영 사라졌다),
-  // single = `curated_at is not null` ∧ 링크 1편을 `curated_at` 오름차순(가장 오래 안 보인 것부터).
+  // single = `curated_at is not null` ∧ 링크 1편 ∧ **개별로 본 적이 없거나 그 뒤 본문이 바뀐 것**
+  // (아래 `curated_text_hash`가 null이거나 지금 지문과 다르다)을 `curated_at` 오름차순(가장 오래 안 보인 것부터).
   // 갱신은 **호출 성공 뒤**에만 한다(runCurate) — 부르지도 못한 회차가 노출을 기록하면 같은 굶김이
   // 다른 이름으로 돌아온다.
   curatedAt: timestamp("curated_at"),
+  // **개별 카드**(fresh·single)로 마지막에 실렸을 때의 본문 지문(0066) — `method_embeddings.text_hash`의 그 시점 값
+  // (쌍 기억 `curate_pair_verdicts`가 쓰는 것과 같은 좌표), 임베딩 행이 없었으면 빈 문자열(candidates.ts `NO_TEXT_HASH`).
+  // null = 아직 개별 기록이 없다(한 번도 안 실렸거나, **쌍 카드로만** 실렸거나, 이 칸이 생기기 전에 실렸다) — 그래서 백필하지 않는다.
+  // 쌍 카드는 "이 둘이 같은가"만 묻고 개념 하나(이름·좁음·파편)는 보지 않으므로 쌍 도장은 이 칸을 건드리지 않는다.
+  // single이 이 값을 지금 지문과 견줘 **달라졌을 때만** 다시 싣는다 — 답이 바뀔 수 없으면 다시 묻지 않는다.
+  curatedTextHash: text("curated_text_hash"),
 });
 
 export const paperMethods = pgTable("paper_methods", {

@@ -190,8 +190,8 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
 
     // 카드에 선 개념은 **호출이 성공한 순간** 노출로 친다(적용 결과와 무관하다 — 카드에 실렸다는
     // 사실 자체가 fresh·single의 좌표다). 적용이 터져도 이 도장은 남아야 같은 개념이 다음 회차의
-    // 앞줄을 다시 차지하지 않는다.
-    await markCurated(db, Array.from(knownIdsOf(bucket)));
+    // 앞줄을 다시 차지하지 않는다. 개별 카드(fresh·single)는 본문 지문도 함께 적는다 — single이 "변한 것만" 다시 싣는 근거다.
+    await markCurated(db, bucket);
     // 쌍 묶음이면 "다르다"를 기억한다 — 이 호출에서 병합 얘기가 **한 번도 안 나온** 쌍이 대상이다(0050).
     if (bucket.pairs.length > 0) await rememberDistinctPairs(db, bucket.pairs, parsed);
 
@@ -207,10 +207,31 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
   return { candidates: n, called: total.calls > 0, ...total, embedFailed, freshRemaining: await countFreshBacklog(db) };
 }
 
-/** 카드에 실린 개념에 노출 도장을 찍는다(0050) — fresh·single 정의의 유일한 좌표다. */
-async function markCurated(db: Db, ids: string[]): Promise<void> {
-  if (ids.length === 0) return;
-  await db.update(methods).set({ curatedAt: new Date() }).where(inArray(methods.id, ids));
+/**
+ * 카드에 실린 개념에 노출 도장을 찍는다(0050·0066) — fresh·single 정의의 좌표다.
+ *   · **개별 카드**(fresh·single)에 선 개념: `curated_at` + `curated_text_hash`(그 카드가 보여 준 본문의 지문).
+ *   · **쌍 카드**에만 선 개념: `curated_at`만. 쌍 카드는 "이 둘이 같은가"만 묻고 개념 하나(이름·좁음·파편)는 보지 않으므로
+ *     개별 기록을 남기지 않는다 — 그래서 쌍으로만 실린 1편짜리 개념이 다음 회차 single에 한 번 선다(candidates.ts "변화가 있을 때만").
+ * 지문은 후보가 실어 온 값(`CandidateConcept.textHash`)을 그대로 쓴다. 여기서 method_embeddings를 다시 읽으면 후보 선별과 도장 사이에
+ * 재임베딩된 본문을 "본 것"으로 적게 된다(rememberDistinctPairs가 지금 값을 읽는 것과 일부러 다르다 — 저쪽은 회차 ① 직후의 쌍 호출이
+ * 대상이고, 이쪽은 본문을 바꾸는 보강 잡이 도는 동안 fresh 여러 장을 지나온 뒤일 수 있다).
+ */
+async function markCurated(db: Db, bucket: CurateCandidates): Promise<void> {
+  const now = new Date();
+  // 지문별로 묶어 지문 하나에 UPDATE 하나 — 한 묶음이 ≤ CURATE_BATCH_MAX라 많아야 30번이다.
+  const idsByHash = new Map<string, string[]>();
+  const individual = new Set<string>();
+  for (const m of [...bucket.fresh, ...bucket.single]) {
+    if (individual.has(m.id)) continue;
+    individual.add(m.id);
+    idsByHash.set(m.textHash, [...(idsByHash.get(m.textHash) ?? []), m.id]);
+  }
+  for (const [curatedTextHash, ids] of idsByHash) {
+    await db.update(methods).set({ curatedAt: now, curatedTextHash }).where(inArray(methods.id, ids));
+  }
+  // 같은 묶음에서 개별 카드로도 선 개념은 위에서 이미 찍었다(runCurate의 묶음은 한 갈래뿐이라 지금은 겹치지 않는다).
+  const pairOnly = Array.from(new Set(bucket.pairs.flatMap((p) => [p.a.id, p.b.id]))).filter((id) => !individual.has(id));
+  if (pairOnly.length > 0) await db.update(methods).set({ curatedAt: now }).where(inArray(methods.id, pairOnly));
 }
 
 /**

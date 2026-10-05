@@ -1,7 +1,8 @@
 // 큐레이션 후보 선별 — LLM 앞의 **규칙 층**(스펙 §3.1). 개념 367개를 통째로 프롬프트에 넣지 않고
 // "정리할 이유가 있는" 것만 골라 세 묶음으로 낸다:
 //   (a) fresh  = 아직 **한 번도 카드에 안 실린** 개념(`curated_at is null`) — 자동 승인이 만든 것들이라 제일 거칠다
-//   (b) single = 논문 1편에만 붙은 개념 중 이미 실린 적 있는 것 — 파편·오타·너무 좁은 개념의 온상
+//   (b) single = 논문 1편에만 붙은 개념 중 이미 실린 적 있고 **아직 개별로 안 봤거나 그 뒤 본문이 바뀐** 것
+//                (`curated_text_hash` — 아래 "변화가 있을 때만") — 파편·오타·너무 좁은 개념의 온상
 //   (c) pairs  = 임베딩이 가까운 쌍 — 규칙 dedup(이름 토큰)이 못 잡는 "다른 이름 같은 개념"
 // 후보 0이면 호출도 0이다(§3.1 마지막 줄) — 그 판정은 호출자(T7 runCurate)가 이 결과의 합으로 한다.
 //
@@ -27,6 +28,15 @@
 // "남은 것의 1/N"만 실으면 이번엔 등비수열이라 끝나지 않는다. 그래서 몫을 **개념의 나이**에서 계산한다: 개념마다
 // "기한(생성 + 35일)까지 남은 회차 수" r(5→1)을 구해 1/r씩 싣는다 — 한꺼번에 생긴 백로그는 1/5 · 남은 것의 1/4 · 1/3 · 1/2 · 전부로
 // 정확히 다섯 회차에 끝나고, 기억할 상태가 없다(`methods.created_at`만 본다 — 회차가 밀리거나 주기가 바뀌어도 기한은 그대로다).
+//
+// ── single은 변화가 있을 때만 다시 싣는다(2026-10-05 감사 결론: 답이 바뀔 수 없으면 다시 묻지 않는다) ──
+// 종전 single은 "논문 1편 ∧ 이미 실림"을 `curated_at asc`로 30종씩 돌려, 변한 것이 없어도 같은 개념을 매주 다시 물었다(fresh 백로그가
+// 소화되면 약 200종이 영원히 회전). 그렇다고 single을 없애면 네 구멍이 생긴다: ① 쌍 카드로만 실린 개념(쌍 도장도 `curated_at`을 찍어
+// fresh가 아니게 되는데, 쌍 카드는 "이 둘이 같은가"만 묻는다) ② 보강이 본문을 다시 쓴 개념 ③ 임베딩이 없어 쌍에 못 드는 개념
+// ④ 이 기록이 생기기 전에 실린 개념. 그래서 **개별 카드(fresh·single)로 실렸을 때의 본문 지문**을 `methods.curated_text_hash`에 기억하고,
+// 그것이 없거나(null) 지금 지문과 다를 때만 싣는다. 지문 = `method_embeddings.text_hash`(쌍 기억과 같은 좌표), 임베딩 행이 없으면
+// `NO_TEXT_HASH`("") — 그래서 임베딩 없는 개념도 한 번 서고 조용해지며, 나중에 임베딩이 생기면("" → 값) 한 번 더 선다.
+// 도장은 runCurate가 **후보를 고를 때 읽은 지문**(`CandidateConcept.textHash`)으로 찍는다 — 쌍 도장은 이 칸을 건드리지 않는다.
 import { cmpStr } from "@/lib/cmp";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { curatePairVerdicts, methodEmbeddings, methods, paperMethods, papers } from "@/db/schema";
@@ -129,6 +139,12 @@ export async function countFreshBacklog(db: Db): Promise<number> {
  * 갈리는가"를 보기에 충분하고, 전체 규모는 `paperCount`가 따로 말해 준다.
  */
 export const CURATE_PAPERS_PER_CANDIDATE = 10;
+/**
+ * 임베딩 행이 없는 개념의 본문 지문 — "지문 없음"을 값으로 적는다(머리주석 "변화가 있을 때만"). `curated_text_hash`의 null("아직 개별
+ * 기록 없음")과 **다른 사실**이다: 이 값으로 도장이 찍힌 개념은 "임베딩 없이 개별로 봤다"이고, 임베딩이 생기면 지문이 달라져 한 번 더 선다.
+ * sha256 hex(`method_embeddings.text_hash`)는 빈 문자열이 될 수 없어 실제 지문과 겹치지 않는다.
+ */
+export const NO_TEXT_HASH = "";
 
 export type CandidateConcept = {
   id: string;
@@ -139,6 +155,9 @@ export type CandidateConcept = {
   definition: string | null;
   /** 근거 논문(최신순 ≤ CURATE_PAPERS_PER_CANDIDATE) — T5 split 제안의 paperIds가 여기서만 나온다. */
   papers: { id: string; title: string | null }[];
+  /** 후보를 고를 때 읽은 본문 지문(`method_embeddings.text_hash`, 없으면 `NO_TEXT_HASH`) — 프롬프트에는 안 실린다. runCurate가 개별 카드
+   *  도장(`methods.curated_text_hash`)에 **이 값 그대로** 적는다: 도장 시점에 다시 읽으면 그 사이 재임베딩된 본문을 "본 것"으로 적게 된다. */
+  textHash: string;
 };
 
 export type CurateCandidates = {
@@ -178,6 +197,7 @@ export function pairVerdictKey(idA: string, idB: string): [string, string] {
  * 싣지 않는다.** 같은 회차의 두 호출이 같은 개념을 두고 엇갈린 결정을 내면(앞이 병합해 죽인 것을
  * 뒤가 개명하려 드는 식) 뒤 결정은 어차피 버려지는데, 그 자리는 다른 후보가 썼어야 할 자리다.
  * fresh·single 사이에는 이 배제가 필요 없다 — `curated_at`의 null 여부로 두 묶음이 배타적이다.
+ * 쌍 카드에 서느라 single에서 빠진 개념은 `curated_text_hash`가 그대로라, 개별로 볼 이유가 남아 있으면 다음 회차 single에 선다.
  *
  * `excludeFromPairs`(embed-fix): 이번 회차 ①에서 임베딩 갱신이 **실패한** 개념. 쌍 비교는 해시를 보지 않고
  * 그 모델의 행이면 무엇이든 쓰므로, 실패한 개념의 행은 바뀌기 전 텍스트의 벡터다 — 새 정의를 옛 좌표로
@@ -196,6 +216,7 @@ export async function collectCandidates(
       description: methods.description,
       createdAt: methods.createdAt,
       curatedAt: methods.curatedAt,
+      curatedTextHash: methods.curatedTextHash,
     })
     .from(methods)
     .where(eq(methods.status, "active"));
@@ -222,6 +243,20 @@ export async function collectCandidates(
     papersByMethod.set(l.methodId, list);
   }
 
+  // 임베딩 행은 개념당 하나다(method_id가 pk). 본문 지문(text_hash)은 **모델·실패 여부와 무관하게** 전부 읽고, 쌍 재료(vecRows)만
+  // 아래에서 거른다 — 지문은 "그 행이 어떤 본문으로 만들어졌나"라는 사실이라 좌표계(모델)와 상관이 없고, 이번 회차 갱신이 실패한 개념을
+  // 지문 없음으로 치면 그 실패 한 번이 single 재노출 두 번(없음으로 한 번, 다음 회차 값이 생겨 또 한 번)을 만든다.
+  const embRows = await db
+    .select({
+      methodId: methodEmbeddings.methodId, model: methodEmbeddings.model,
+      vector: methodEmbeddings.vector, textHash: methodEmbeddings.textHash,
+    })
+    .from(methodEmbeddings)
+    // 활성 개념만 — merged·discarded의 잔존 벡터를 배제(rows가 이미 status='active'다).
+    .where(inArray(methodEmbeddings.methodId, rows.map((r) => r.id)));
+  /** 개념의 지금 본문 지문 — 쌍 "다르다" 기억과 single 재노출 판정이 같은 좌표를 쓴다. */
+  const hashById = new Map(embRows.map((v) => [v.methodId, v.textHash]));
+
   const byId = new Map<string, CandidateConcept>();
   for (const r of rows) {
     byId.set(r.id, {
@@ -232,26 +267,18 @@ export async function collectCandidates(
       paperCount: countByMethod.get(r.id) ?? 0,
       definition: descriptionFromSections({ description: r.description }, sections.get(r.id)).text,
       papers: papersByMethod.get(r.id) ?? [],
+      textHash: hashById.get(r.id) ?? NO_TEXT_HASH,
     });
   }
 
   // ── (c) 쌍 — 먼저 만든다. 호출 순서가 pairs 먼저라 회차 내 배제의 기준이 여기서 나온다. ──
   // 활성 개념의 임베딩 전수 비교(브루트포스 JS). 개념 수가 수백이라 O(n²)로 충분하다
   // (topKSimilar의 같은 판단 — pgvector를 들이지 않는 이유도 같다: PGlite 테스트 호환).
-  const vecRows = (await db
-    .select({ methodId: methodEmbeddings.methodId, vector: methodEmbeddings.vector, textHash: methodEmbeddings.textHash })
-    .from(methodEmbeddings)
-    .where(
-      and(
-        // 활성 개념만 — merged·discarded의 잔존 벡터를 배제(rows가 이미 status='active'다).
-        inArray(methodEmbeddings.methodId, rows.map((r) => r.id)),
-        // 다른 모델의 벡터는 좌표계가 달라 비교 자체가 성립하지 않는다(위 도크의 model 절).
-        eq(methodEmbeddings.model, model),
-      ),
-    ))
+  const vecRows = embRows
+    // 다른 모델의 벡터는 좌표계가 달라 비교 자체가 성립하지 않는다(위 도크의 model 절).
+    .filter((v) => v.model === model)
     // 이번 회차에 갱신이 실패한 개념의 옛 벡터는 쌍 재료가 아니다(위 도크의 excludeFromPairs 절).
     .filter((v) => !opts.excludeFromPairs?.has(v.methodId));
-  const hashById = new Map(vecRows.map((v) => [v.methodId, v.textHash]));
 
   // "다르다" 기억(0050) — 두 해시가 **둘 다** 판정 시점과 같은 쌍만 제외한다. 하나라도 바뀌었으면
   // 판정의 근거였던 텍스트가 아니므로 다시 묻는다(text_hash를 재임베딩 게이트로 쓰는 것과 같은 좌표).
@@ -294,10 +321,13 @@ export async function collectCandidates(
   const shown = new Set<string>();
   for (const p of cappedPairs) { shown.add(p.a.id); shown.add(p.b.id); }
 
-  // ── (b) single — 링크 1편 ∧ 이미 실린 적 있음, **가장 오래 안 보인 것부터**. ──
+  // ── (b) single — 링크 1편 ∧ 이미 실린 적 있음 ∧ **개별로 안 봤거나 그 뒤 본문이 바뀜**, 가장 오래 안 보인 것부터. ──
   // `curated_at is not null`이 구 코드의 "fresh에 든 것은 빼기"를 대신한다(두 묶음이 배타적이다).
+  // 마지막 조건이 "변화가 있을 때만"(머리주석)이다: `curated_text_hash`가 null(개별 기록 없음 — 쌍 카드로만 실렸거나 이 칸 이전의 행)이면
+  // 한 번 싣고, 값이 있으면 지금 지문과 다를 때만 싣는다(임베딩 없음 `NO_TEXT_HASH`도 값이다 — `byId`의 textHash가 이미 그렇게 읽었다).
   const single = rows
-    .filter((r) => r.curatedAt !== null && !shown.has(r.id) && (countByMethod.get(r.id) ?? 0) === 1)
+    .filter((r) => r.curatedAt !== null && !shown.has(r.id) && (countByMethod.get(r.id) ?? 0) === 1
+      && r.curatedTextHash !== byId.get(r.id)!.textHash)
     .sort((a, b) => a.curatedAt!.getTime() - b.curatedAt!.getTime() || cmpStr(a.slug, b.slug))
     .map((r) => byId.get(r.id)!)
     .slice(0, CURATE_BATCH_MAX);

@@ -135,7 +135,8 @@ export function buildCuratePrompt(c: CurateCandidates): string {
     // LLM이 "갓 만들어진 것치고는 정돈돼 있다"처럼 나이를 근거로 읽는데, 여기 서는 개념 중 상당수는
     // 오래전에 생겼지만 상한에 밀려 한 번도 카드에 못 올라온 것들이다.
     block(`아직 큐레이션 카드에 오른 적 없는 개념 ${c.fresh.length}종(오래된 것부터)`, freshLines),
-    block(`논문 1편에만 붙은 개념 ${c.single.length}종 — 고유 이름이거나 파편일 수 있다(1편이라는 사실 자체는 근거가 아니다)`, singleLines),
+    // single은 "이미 본 것을 다시"가 아니다(0066) — 개별 카드로 본 적이 없거나(쌍 카드로만 실림) 그 뒤 본문이 바뀐 것만 선다.
+    block(`논문 1편에만 붙은 개념 중 아직 개별로 안 봤거나 본문이 바뀐 것 ${c.single.length}종 — 고유 이름이거나 파편일 수 있다(1편이라는 사실 자체는 근거가 아니다)`, singleLines),
     block(
       `비슷한 이름 쌍 ${c.pairs.length}건 — 이름·정의 임베딩이 가깝다(같은 것이라는 뜻은 아니다). 각 줄의 두 id는 바로 아래 카드를 가리킨다`,
       pairLines,

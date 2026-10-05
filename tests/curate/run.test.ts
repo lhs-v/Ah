@@ -34,8 +34,8 @@ const NO_DECISION: CurateDecision = { merge: [], rename: [], split: [], discard:
 /** 정상 빈 답(읽었고 할 일이 없다) — 못 읽은 출력(unreadable=true)과 하류 행동이 다르다. */
 const READ_EMPTY: CurateParse = { decision: NO_DECISION, unreadable: false, droppedMergePairs: [] };
 const UNREADABLE: CurateParse = { decision: NO_DECISION, unreadable: true, droppedMergePairs: [] };
-const concept = (id: string, slug: string, papers: { id: string; title: string | null }[] = []): CandidateConcept =>
-  ({ id, slug, name: slug, origin: "auto", paperCount: 1, definition: null, papers });
+const concept = (id: string, slug: string, papers: { id: string; title: string | null }[] = [], textHash = ""): CandidateConcept =>
+  ({ id, slug, name: slug, origin: "auto", paperCount: 1, definition: null, papers, textHash });
 const mid = (n: number) => `${n.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`;
 const at = (day: number) => new Date(`2026-09-${String(day).padStart(2, "0")}T00:00:00Z`);
 
@@ -219,6 +219,48 @@ describe("runCurate — 카드에 실린 개념은 curated_at을 받는다", () 
       expect(at.get(id)!.getTime()).toBeGreaterThanOrEqual(before);
     }
     expect(at.get(mid(9))).toBeNull();
+  });
+
+  /**
+   * 개별 카드의 본문 지문(0066) — single이 "변한 것만" 다시 싣는 근거. 쌍 카드는 "이 둘이 같은가"만 묻고 개념 하나는 보지 않으므로
+   * 지문을 남기지 않는다(그래서 쌍으로만 실린 1편짜리가 다음 회차 single에 선다 — tests/curate/single-on-change.test.ts).
+   */
+  it("fresh·single 카드는 후보가 실어 온 지문을 curated_text_hash에 적고, 쌍 카드는 그 칸을 건드리지 않는다", async () => {
+    const db = await createTestDb();
+    await db.insert(methods).values([
+      { id: mid(1), name: "KV Cache", slug: "kv-cache" },
+      { id: mid(2), name: "RoPE", slug: "rope-scaling", curatedTextHash: "옛-지문" },
+      { id: mid(3), name: "MoE", slug: "moe" },
+      { id: mid(4), name: "Mixture of Experts", slug: "mixture-of-experts", curatedTextHash: "개별로-본-지문" },
+      { id: mid(5), name: "임베딩 없음", slug: "no-vec" },
+    ]);
+    vi.mocked(collectCandidates).mockResolvedValue({
+      // 지문은 **후보를 고를 때 읽은 값**이다 — 회차 ①이 method_embeddings에 실제로 쓴 sha256과 일부러 다른 값을 실어,
+      // 도장이 그 표를 다시 읽지 않는다는 것을 못박는다(그 사이 재임베딩된 본문을 "본 것"으로 적지 않는다).
+      fresh: [concept(mid(1), "kv-cache", [], "고를-때-지문-1"), concept(mid(5), "no-vec", [], "")],
+      single: [concept(mid(2), "rope-scaling", [], "고를-때-지문-2")],
+      pairs: [{ a: concept(mid(3), "moe", [], "쌍-지문-3"), b: concept(mid(4), "mixture-of-experts", [], "쌍-지문-4"), sim: 0.9 }],
+    });
+    await runCurate(db, deps());
+
+    const rows = new Map((await db.select({ id: methods.id, curatedAt: methods.curatedAt, hash: methods.curatedTextHash }).from(methods))
+      .map((r) => [r.id, r]));
+    expect(rows.get(mid(1))!.hash).toBe("고를-때-지문-1");
+    expect(rows.get(mid(2))!.hash).toBe("고를-때-지문-2"); // 옛 지문을 덮어쓴다
+    expect(rows.get(mid(5))!.hash).toBe("");               // 임베딩 없음도 **값**이다(null = 개별 기록 없음과 다르다)
+    expect(rows.get(mid(3))!.hash).toBeNull();             // 쌍 카드 — 개별 기록 없음 그대로
+    expect(rows.get(mid(4))!.hash).toBe("개별로-본-지문");   // 쌍 카드 — 예전 개별 기록을 지우지도 않는다
+    for (const id of [mid(1), mid(2), mid(3), mid(4), mid(5)]) expect(rows.get(id)!.curatedAt, id).toBeInstanceOf(Date);
+  });
+
+  it("못 읽은 개별 묶음은 지문도 안 찍는다 — curated_at과 같은 규율", async () => {
+    const db = await createTestDb();
+    await db.insert(methods).values([{ id: mid(2), name: "RoPE", slug: "rope-scaling", curatedAt: at(1), curatedTextHash: "옛-지문" }]);
+    vi.mocked(collectCandidates).mockResolvedValue({ ...EMPTY, single: [concept(mid(2), "rope-scaling", [], "새-지문")] });
+    vi.mocked(parseCurateOutput).mockReturnValue(UNREADABLE);
+    await runCurate(db, deps("모르겠다"));
+    const [row] = await db.select({ curatedAt: methods.curatedAt, hash: methods.curatedTextHash }).from(methods);
+    expect(row).toEqual({ curatedAt: at(1), hash: "옛-지문" });
   });
 });
 
