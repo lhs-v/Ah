@@ -8,6 +8,7 @@
 //   · 분리 적용(curate/proposals)·CWC 시드·수확(harvest-cwc) — 충돌 사다리 base → base-2 → …가 예약어도 점유로 본다.
 // 개명은 slug를 바꾸지 않으므로(name·aliases만) 생성처가 아니다.
 // /concepts 아래 정적 폴더가 늘면 여기도 같이 는다 — tests/notes/reserved-concept-slugs.test.ts 트립와이어가 지킨다.
+// proposals 화면은 2026-10-05에 지웠지만 예약은 남긴다 — 옛 북마크 /concepts/proposals가 같은 이름의 개념 페이지로 떨어지지 않게.
 
 export const RESERVED_CONCEPT_SLUGS: ReadonlySet<string> = new Set(["proposals"]);
 

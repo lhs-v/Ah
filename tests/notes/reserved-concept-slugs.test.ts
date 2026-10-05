@@ -38,7 +38,10 @@ describe("예약어 = /concepts 정적 형제 폴더(트립와이어)", () => {
       .filter((e) => e.isDirectory() && !e.name.startsWith("[") && !e.name.startsWith("(") && !e.name.startsWith("_"))
       .map((e) => e.name)
       .sort();
-    expect([...RESERVED_CONCEPT_SLUGS].sort()).toEqual(dirs);
+    // 정적 폴더는 전부 예약어여야 한다(반대는 아니다 — proposals는 2026-10-05에 화면을 지운 뒤에도 예약으로 남긴다:
+    // 옛 북마크 /concepts/proposals가 같은 이름의 개념 페이지로 떨어지지 않게).
+    for (const d of dirs) expect(RESERVED_CONCEPT_SLUGS.has(d)).toBe(true);
+    expect(RESERVED_CONCEPT_SLUGS.has("proposals")).toBe(true);
   });
 });
 
