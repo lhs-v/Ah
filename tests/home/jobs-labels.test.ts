@@ -302,7 +302,7 @@ describe("coverageLine — 펼침의 범위 줄(수확 커버리지)", () => {
 describe("paceLine — 펼침의 소요 줄(한 바퀴에 얼마나 걸리나)", () => {
   type Pace = NonNullable<JobRowView["pace"]>;
   const curate = (over: Partial<Extract<Pace, { kind: "curate" }>> = {}): Pace => ({
-    kind: "curate", fresh: 269, batches: 2, batchSize: 30, rounds: 5, days: 35, more: false, ...over,
+    kind: "curate", fresh: 269, batches: 2, batchSize: 30, rounds: 5, days: 35, more: false, recheck: 0, ...over,
   });
   const rate = (over: Partial<Extract<Pace, { kind: "rate" }>> = {}): Pace => ({
     kind: "rate", backlog: 12, unit: "논문", perHour: 5, hours: 3, windowHours: null, days: null, atLeast: false, ...over,
@@ -316,6 +316,12 @@ describe("paceLine — 펼침의 소요 줄(한 바퀴에 얼마나 걸리나)",
     expect(paceLine(curate({ fresh: 0, batches: 0, rounds: 0, days: 0 }))).toBe("안 본 개념 없음");
     expect(paceLine(curate({ fresh: 300000, batches: 40, rounds: 200, days: 1400, more: true })))
       .toBe("안 본 개념 300000종 · 이번 회차 40장(30종씩) · 지금 주기로 약 200회차 이상(약 1400일 이상)에 한 바퀴");
+  });
+  it("curate — 다시 볼 개념(이미 실렸지만 개별로 안 봤거나 본문이 바뀐 것)이 있으면 끝에 그 수 · 0이면 그 조각 없음", () => {
+    expect(paceLine(curate({ recheck: 98 })))
+      .toBe("안 본 개념 269종 · 이번 회차 2장(30종씩) · 지금 주기로 약 5회차(약 35일)에 한 바퀴 · 다시 볼 개념 98종");
+    expect(paceLine(curate({ fresh: 0, batches: 0, rounds: 0, days: 0, recheck: 3 }))).toBe("안 본 개념 없음 · 다시 볼 개념 3종");
+    expect(paceLine(curate({ recheck: 0 }))).not.toContain("다시 볼 개념");
   });
   it("시간당 상한 잡 — 백로그(잡의 단위 낱말) · 시간당 최대 · 약 몇 시간", () => {
     expect(paceLine(rate())).toBe("백로그 논문 12 · 시간당 최대 5 → 약 3시간");

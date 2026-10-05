@@ -48,7 +48,7 @@ import { todayLlmCalls, type BlockedReason } from "./run-record";
 import { summarizeRun } from "./summary";
 import { loadHeartbeat, tickStale } from "./heartbeat";
 import { coverageCycle, ageDays, coverageState, loadCoverage, TARGET_MAX_AGE_DAYS, type Coverage, type CoverageJob } from "./coverage";
-import { CURATE_BATCH_MAX, freshCyclePlan, loadFreshCreatedAts } from "@/curate/candidates";
+import { CURATE_BATCH_MAX, countRecheckBacklog, freshCyclePlan, loadFreshCreatedAts } from "@/curate/candidates";
 import { VERIFY_COUNT_PEEK } from "@/jobs/runners/verify";
 
 export type JobRowStatus = "idle" | "running" | "blocked" | "off" | "backoff";
@@ -120,14 +120,15 @@ export type CoverageView = {
  * 잡 행의 "소요" 칸 — 화면은 계산하지 않는다(수는 여기서 한 번).
  *   curate: fresh = 안 본 개념 수 · batches = 지금 회차가 싣는 장 수 · batchSize = 한 장의 개념 수(CURATE_BATCH_MAX) · rounds = 다 실릴
  *           때까지의 회차 수(회차 선별과 같은 함수 freshCyclePlan을 유효 주기로 굴린 값 — 새 개념 유입은 모른다) · days = rounds × 주기 ·
- *           more = 굴림 상한 안에 안 끝났다(rounds·days는 "이상").
+ *           more = 굴림 상한 안에 안 끝났다(rounds·days는 "이상") · recheck = 다시 볼 개념 수(이미 실렸지만 아직 개별로 안 봤거나
+ *           본문이 바뀐 것 — candidates.ts countRecheckBacklog. 다음 회차에 30종씩 여러 장으로 실린다 — 한 바퀴 계산과는 별개의 수).
  *   rate:   backlog = 지금 처리 가능한 단위 수(next.backlog와 같은 수) · unit = 잡 메타의 단위 낱말 · hours = ⌈backlog ÷ perHour⌉ ·
  *           windowHours = 조용한 시간 창이 하루 일부만 열려 있으면 그 시간 수(하루 종일이거나 창을 안 지키는 잡이면 null) ·
  *           days = ⌈hours ÷ windowHours⌉(창이 있을 때만) · atLeast = 백로그가 세는 상한(VERIFY_COUNT_PEEK)에 닿았다(수는 "이상").
  *           일일 호출 상한·공급자 정지·다른 잡과의 교대는 반영하지 않는다 — 그래서 화면은 "약"이라 적는다.
  */
 export type PaceView =
-  | { kind: "curate"; fresh: number; batches: number; batchSize: number; rounds: number; days: number; more: boolean }
+  | { kind: "curate"; fresh: number; batches: number; batchSize: number; rounds: number; days: number; more: boolean; recheck: number }
   | { kind: "rate"; backlog: number; unit: string; perHour: number; hours: number; windowHours: number | null; days: number | null; atLeast: boolean };
 
 /** 시간당 상한이 있는 LLM 잡의 소요(순수) — 백로그 0·상한 없음·주기 잡이면 null(줄 없음). */
@@ -149,12 +150,12 @@ export function ratePaceOf(
   };
 }
 
-/** curate의 소요(순수 조립) — 안 본 개념의 생성 시각들을 회차 선별과 같은 함수로 굴린다. */
-export function curatePaceOf(createdAts: readonly Date[], now: Date, intervalDays: number): PaceView {
+/** curate의 소요(순수 조립) — 안 본 개념의 생성 시각들을 회차 선별과 같은 함수로 굴린다. recheck(다시 볼 개념 수)는 받은 그대로 싣는다. */
+export function curatePaceOf(createdAts: readonly Date[], now: Date, intervalDays: number, recheck: number): PaceView {
   const plan = freshCyclePlan(createdAts, now, intervalDays);
   return {
     kind: "curate", fresh: createdAts.length, batches: plan.batches, batchSize: CURATE_BATCH_MAX,
-    rounds: plan.rounds, days: plan.rounds * intervalDays, more: plan.capped,
+    rounds: plan.rounds, days: plan.rounds * intervalDays, more: plan.capped, recheck,
   };
 }
 
@@ -217,6 +218,8 @@ export type LoadJobsStateDeps = {
   loadCoverage?: (db: Db, opts: { now?: Date }) => Promise<Record<CoverageJob, Coverage>>;
   /** 안 본 개념의 생성 시각 로더 — 기본은 curate/candidates.ts loadFreshCreatedAts. 테스트가 주입한다. */
   loadFreshCreatedAts?: (db: Db) => Promise<Date[]>;
+  /** 다시 볼 개념 수 로더 — 기본은 curate/candidates.ts countRecheckBacklog(count 질의 1개). 테스트가 주입한다. */
+  countRecheckBacklog?: (db: Db) => Promise<number>;
   /** 이력 표 필터(§5 잡 필터) — 구 값도 받는다(과거 행을 거르는 필터라서). */
   job?: JobRunName;
 };
@@ -516,11 +519,15 @@ export async function loadJobsState(
   const jobs: JobRowView[] = [];
   for (const id of JOB_ORDER) {
     const row = await jobRow(db, id, now, llm, policies[id], lockHeld, rawById.get(id) ?? NO_ROW, hasWork, coverageOf(id));
-    // "소요" 줄 — curate는 안 본 개념의 생성 시각 한 칸짜리 읽기 1개, 나머지는 이미 센 백로그의 산수. 던지면 그 줄만 비운다.
+    // "소요" 줄 — curate는 안 본 개념의 생성 시각 한 칸짜리 읽기 1개 + 다시 볼 개념 count 1개, 나머지는 이미 센 백로그의 산수. 던지면 그 줄만 비운다.
     let pace: PaceView | null = null;
     try {
       pace = id === "curate"
-        ? curatePaceOf(await (deps.loadFreshCreatedAts ?? loadFreshCreatedAts)(db), now, policies[id].intervalDays ?? JOB_META[id].defaults.intervalDays ?? 7)
+        ? curatePaceOf(
+            await (deps.loadFreshCreatedAts ?? loadFreshCreatedAts)(db), now,
+            policies[id].intervalDays ?? JOB_META[id].defaults.intervalDays ?? 7,
+            await (deps.countRecheckBacklog ?? countRecheckBacklog)(db),
+          )
         : ratePaceOf(JOB_META[id], policies[id], llm, row.next.backlog);
     } catch (e) {
       console.error(`[jobs] 소요 계산(${id}) 실패 — 그 줄만 비운다`, e);

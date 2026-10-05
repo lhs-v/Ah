@@ -154,15 +154,17 @@ export function coverageLine(c: NonNullable<JobRowView["coverage"]>): string {
 
 /** 펼침의 "소요" 줄(한 바퀴에 얼마나 걸리나 — src/jobs/view.ts PaceView, 10-05). 수는 view가 계산해 내린다 — 여기는 조립만.
  *   curate: `안 본 개념 269종 · 이번 회차 2장(30종씩) · 지금 주기로 약 5회차(약 35일)에 한 바퀴` · 없으면 `안 본 개념 없음`.
- *           굴림 상한 안에 안 끝나면 회차·일수에 "이상".
- *   rate:   `백로그 논문 12 · 시간당 최대 5 → 약 3시간` · 조용한 시간 창이 하루 일부만 열려 있으면
+ *           굴림 상한 안에 안 끝나면 회차·일수에 "이상". 다시 볼 개념(이미 실렸지만 개별로 안 봤거나 본문이 바뀐 것)이 있으면 끝에
+ *           ` · 다시 볼 개념 98종`(0이면 그 조각 없음 — 앞의 장 수·한 바퀴는 안 본 개념만의 수다).
+ *   rate:  `백로그 논문 12 · 시간당 최대 5 → 약 3시간` · 조용한 시간 창이 하루 일부만 열려 있으면
  *           ` · 창 안에서(하루 6시간 — 약 2일)` · 백로그가 세는 상한에 닿았으면 수와 시간에 "이상".
  *           일일 호출 상한·공급자 정지·다른 잡과의 교대는 반영하지 않은 값이라 "약"이다. */
 export function paceLine(p: NonNullable<JobRowView["pace"]>): string {
   if (p.kind === "curate") {
-    if (p.fresh === 0) return "안 본 개념 없음";
+    const recheck = p.recheck > 0 ? ` · 다시 볼 개념 ${p.recheck}종` : "";
+    if (p.fresh === 0) return `안 본 개념 없음${recheck}`;
     const more = p.more ? " 이상" : "";
-    return `안 본 개념 ${p.fresh}종 · 이번 회차 ${p.batches}장(${p.batchSize}종씩) · 지금 주기로 약 ${p.rounds}회차${more}(약 ${p.days}일${more})에 한 바퀴`;
+    return `안 본 개념 ${p.fresh}종 · 이번 회차 ${p.batches}장(${p.batchSize}종씩) · 지금 주기로 약 ${p.rounds}회차${more}(약 ${p.days}일${more})에 한 바퀴${recheck}`;
   }
   const more = p.atLeast ? " 이상" : "";
   const parts = [`백로그 ${p.unit} ${p.backlog}${more}`, `시간당 최대 ${p.perHour} → 약 ${p.hours}시간${more}`];

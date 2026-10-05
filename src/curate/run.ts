@@ -4,8 +4,9 @@
  *
  * 호출이 회차당 1회에서 **묶음당 1회**로 갈린 이유(2026-09-21 사용자 결정): 한 장으로 합치면
  * 상한 30이 세 묶음의 경쟁이 되고, 09-20 첫 회차 실측처럼 쌍 4 + 단일 26이 자리를 다 먹으면 새 개념은
- * 한 장도 못 들어간다. 묶음을 갈라야 각자의 30이 보장된다. 순서는 pairs → fresh → single이고,
+ * 한 장도 못 들어간다. 묶음을 갈라야 각자의 30이 보장된다. 순서는 pairs → fresh → recheck이고,
  * 앞 호출의 카드에 선 개념은 뒤 묶음에서 이미 빠져 있다(collectCandidates의 회차 내 배제).
+ * recheck(다시 볼 개념 — 구 single)도 30종을 넘으면 **여러 장**이다(10-05 — 편수 조건이 빠지면서. 안전판 CURATE_RECHECK_MAX_BATCHES).
  * fresh는 백로그가 한 장(30종)을 넘으면 **여러 장**이다(10-04 — 장 수는 candidates.ts freshBatchesFor가 백로그와 개념의 나이에서
  * 계산: 규모와 무관하게 약 5회차(5주)에 한 바퀴, 안전판 CURATE_FRESH_MAX_BATCHES) — 고정 "회차당 1장"으로는 안 본 개념이 주기만으로 줄지 않았다.
  *
@@ -19,7 +20,7 @@ import type { Db } from "@/db/client";
 import { curatePairVerdicts, methodEmbeddings, methods } from "@/db/schema";
 import { embedModelName } from "@/embeddings/model";
 import { embedFailureGuard, refreshMethodEmbedding, refreshTaskAnchorDefs, type EmbedFailure } from "./embed";
-import { CURATE_BATCH_MAX, CURATE_FRESH_MAX_BATCHES, collectCandidates, countFreshBacklog, pairVerdictKey, type CurateCandidates } from "./candidates";
+import { CURATE_BATCH_MAX, CURATE_FRESH_MAX_BATCHES, CURATE_RECHECK_MAX_BATCHES, collectCandidates, countFreshBacklog, pairVerdictKey, type CurateCandidates } from "./candidates";
 import { buildCuratePrompt } from "./prompt";
 import { parseCurateOutput, type CurateParse } from "./parse";
 import { applyCurateDecision } from "./apply";
@@ -29,7 +30,7 @@ export type CurateRunSummary = {
   /** 이 회차가 LLM에 보낸 후보 수(세 묶음 합계 — 쌍은 1건이 1). 0이면 called=false. */
   candidates: number;
   called: boolean;
-  /** 실제로 나간 LLM 호출 수 = **비어 있지 않은 묶음 수**(pairs·single 한 장씩 + fresh 여러 장 — ≤ CURATE_FRESH_MAX_BATCHES).
+  /** 실제로 나간 LLM 호출 수 = **비어 있지 않은 묶음 수**(pairs 한 장 + fresh 여러 장 ≤ CURATE_FRESH_MAX_BATCHES + recheck 여러 장 ≤ CURATE_RECHECK_MAX_BATCHES).
    *  둘을 함께 싣는 이유: 후보 수만으로는 "한 묶음이 30을 채웠나, 세 묶음이 10씩 나눠 가졌나"를
    *  이력에서 못 읽는데, 그 차이가 곧 다음 주에 무엇이 굶는가다.
    *
@@ -69,7 +70,7 @@ export type CurateDeps = {
   shouldStop?: () => boolean;
   /** ①에서 한 건을 건너뛸 때마다 부른다(개념·태스크 앵커 — 이름과 사유). 러너가 로그 한 줄로 남긴다. */
   onEmbedFailure?: (f: EmbedFailure) => void;
-  /** 회차 로그 한 줄(러너가 ctx.log를 넘긴다) — 지금은 fresh 장 수가 안전판에 잘렸을 때만 쓴다. */
+  /** 회차 로그 한 줄(러너가 ctx.log를 넘긴다) — 지금은 fresh·recheck 장 수가 안전판에 잘렸을 때만 쓴다. */
   log?: (line: string) => void;
 };
 
@@ -77,7 +78,7 @@ export type CurateDeps = {
 function knownIdsOf(c: CurateCandidates): Set<string> {
   const ids = new Set<string>();
   for (const m of c.fresh) ids.add(m.id);
-  for (const m of c.single) ids.add(m.id);
+  for (const m of c.recheck) ids.add(m.id);
   for (const p of c.pairs) { ids.add(p.a.id); ids.add(p.b.id); }
   return ids;
 }
@@ -89,7 +90,7 @@ function knownIdsOf(c: CurateCandidates): Set<string> {
 function knownPaperIdsOf(c: CurateCandidates): Set<string> {
   const ids = new Set<string>();
   for (const m of c.fresh) for (const p of m.papers) ids.add(p.id);
-  for (const m of c.single) for (const p of m.papers) ids.add(p.id);
+  for (const m of c.recheck) for (const p of m.papers) ids.add(p.id);
   for (const { a, b } of c.pairs) {
     for (const p of a.papers) ids.add(p.id);
     for (const p of b.papers) ids.add(p.id);
@@ -147,9 +148,12 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
   //    ①에서 실패한 개념은 쌍 재료에서 뺀다 — 그 행은 바뀌기 전 텍스트의 벡터다(candidates.ts 도크).
   const excludeFromPairs = new Set(guard.failures.filter((f) => f.kind === "method").map((f) => f.id));
   const candidates = await collectCandidates(db, model, { excludeFromPairs });
-  const n = candidates.fresh.length + candidates.single.length + candidates.pairs.length;
+  const n = candidates.fresh.length + candidates.recheck.length + candidates.pairs.length;
   if (candidates.freshCapped) {
     deps.log?.(`안 본 개념 묶음이 안전판 ${CURATE_FRESH_MAX_BATCHES}장에 잘렸다 — 이번 회차는 ${candidates.fresh.length}종만 싣는다(배선 점검: curated_at 도장)`);
+  }
+  if (candidates.recheckDeferred) {
+    deps.log?.(`다시 볼 개념 묶음이 안전판 ${CURATE_RECHECK_MAX_BATCHES}장에 잘렸다 — 이번 회차는 ${candidates.recheck.length}종만 싣고 ${candidates.recheckDeferred}종은 다음 회차로 넘긴다`);
   }
 
   // ③ 후보 0이면 호출하지 않는다(§3.1 — 시계가 아니라 일감이 호출 수를 정한다).
@@ -160,19 +164,24 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
     };
   }
 
-  // ④ 묶음마다 프롬프트 1장·호출 1회. 순서는 pairs → fresh → single(머리주석) — 쌍이 가장 수확이
+  // ④ 묶음마다 프롬프트 1장·호출 1회. 순서는 pairs → fresh → recheck(머리주석) — 쌍이 가장 수확이
   //    크고, 앞 호출이 병합한 개념이 뒤 호출 카드에 남아 있어도 적용 층이 거절한다(merge는 mergeMethod,
   //    나머지는 not_active 가드). 빈 묶음은 아예 부르지 않는다.
   //    fresh는 한 장(CURATE_BATCH_MAX)씩 잘라 장마다 호출한다 — 몇 장 분량을 실을지는 collectCandidates가 백로그에서 이미 정했다.
+  //    recheck도 같은 방식이다 — 있는 만큼(안전판까지) collectCandidates가 돌려준 것을 한 장씩 자른다.
   const freshBatches: CurateCandidates[] = [];
   for (let i = 0; i < candidates.fresh.length; i += CURATE_BATCH_MAX) {
-    freshBatches.push({ fresh: candidates.fresh.slice(i, i + CURATE_BATCH_MAX), single: [], pairs: [] });
+    freshBatches.push({ fresh: candidates.fresh.slice(i, i + CURATE_BATCH_MAX), recheck: [], pairs: [] });
+  }
+  const recheckBatches: CurateCandidates[] = [];
+  for (let i = 0; i < candidates.recheck.length; i += CURATE_BATCH_MAX) {
+    recheckBatches.push({ fresh: [], recheck: candidates.recheck.slice(i, i + CURATE_BATCH_MAX), pairs: [] });
   }
   const buckets: CurateCandidates[] = [
-    { fresh: [], single: [], pairs: candidates.pairs },
+    { fresh: [], recheck: [], pairs: candidates.pairs },
     ...freshBatches,
-    { fresh: [], single: candidates.single, pairs: [] },
-  ].filter((b) => b.fresh.length + b.single.length + b.pairs.length > 0);
+    ...recheckBatches,
+  ].filter((b) => b.fresh.length + b.recheck.length + b.pairs.length > 0);
 
   const total = { calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0 };
   for (const bucket of buckets) {
@@ -189,8 +198,8 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
     if (parsed.unreadable) { total.unreadable++; continue; }
 
     // 카드에 선 개념은 **호출이 성공한 순간** 노출로 친다(적용 결과와 무관하다 — 카드에 실렸다는
-    // 사실 자체가 fresh·single의 좌표다). 적용이 터져도 이 도장은 남아야 같은 개념이 다음 회차의
-    // 앞줄을 다시 차지하지 않는다. 개별 카드(fresh·single)는 본문 지문도 함께 적는다 — single이 "변한 것만" 다시 싣는 근거다.
+    // 사실 자체가 fresh·recheck의 좌표다). 적용이 터져도 이 도장은 남아야 같은 개념이 다음 회차의
+    // 앞줄을 다시 차지하지 않는다. 개별 카드(fresh·recheck)는 본문 지문도 함께 적는다 — recheck가 "변한 것만" 다시 싣는 근거다.
     await markCurated(db, bucket);
     // 쌍 묶음이면 "다르다"를 기억한다 — 이 호출에서 병합 얘기가 **한 번도 안 나온** 쌍이 대상이다(0050).
     if (bucket.pairs.length > 0) await rememberDistinctPairs(db, bucket.pairs, parsed);
@@ -208,10 +217,10 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
 }
 
 /**
- * 카드에 실린 개념에 노출 도장을 찍는다(0050·0066) — fresh·single 정의의 좌표다.
- *   · **개별 카드**(fresh·single)에 선 개념: `curated_at` + `curated_text_hash`(그 카드가 보여 준 본문의 지문).
+ * 카드에 실린 개념에 노출 도장을 찍는다(0050·0066) — fresh·recheck 정의의 좌표다.
+ *   · **개별 카드**(fresh·recheck)에 선 개념: `curated_at` + `curated_text_hash`(그 카드가 보여 준 본문의 지문).
  *   · **쌍 카드**에만 선 개념: `curated_at`만. 쌍 카드는 "이 둘이 같은가"만 묻고 개념 하나(이름·좁음·파편)는 보지 않으므로
- *     개별 기록을 남기지 않는다 — 그래서 쌍으로만 실린 1편짜리 개념이 다음 회차 single에 한 번 선다(candidates.ts "변화가 있을 때만").
+ *     개별 기록을 남기지 않는다 — 그래서 쌍으로만 실린 개념이 다음 회차 recheck에 한 번 선다(candidates.ts "변화가 있을 때만").
  * 지문은 후보가 실어 온 값(`CandidateConcept.textHash`)을 그대로 쓴다. 여기서 method_embeddings를 다시 읽으면 후보 선별과 도장 사이에
  * 재임베딩된 본문을 "본 것"으로 적게 된다(rememberDistinctPairs가 지금 값을 읽는 것과 일부러 다르다 — 저쪽은 회차 ① 직후의 쌍 호출이
  * 대상이고, 이쪽은 본문을 바꾸는 보강 잡이 도는 동안 fresh 여러 장을 지나온 뒤일 수 있다).
@@ -221,7 +230,7 @@ async function markCurated(db: Db, bucket: CurateCandidates): Promise<void> {
   // 지문별로 묶어 지문 하나에 UPDATE 하나 — 한 묶음이 ≤ CURATE_BATCH_MAX라 많아야 30번이다.
   const idsByHash = new Map<string, string[]>();
   const individual = new Set<string>();
-  for (const m of [...bucket.fresh, ...bucket.single]) {
+  for (const m of [...bucket.fresh, ...bucket.recheck]) {
     if (individual.has(m.id)) continue;
     individual.add(m.id);
     idsByHash.set(m.textHash, [...(idsByHash.get(m.textHash) ?? []), m.id]);

@@ -200,7 +200,7 @@ describe("applyCurateDecision — rename·split·discard", () => {
 
 /**
  * 적용 시점 active 가드(코디네이터 추가 — 묶음 분리 사이클). 회차가 호출 **여러 번**으로 갈리면서
- * 생긴 자리다: 앞 호출(쌍)이 병합해 죽인 개념이 뒤 호출(fresh·single)의 카드에 남아 있을 수 있고,
+ * 생긴 자리다: 앞 호출(쌍)이 병합해 죽인 개념이 뒤 호출(fresh·recheck)의 카드에 남아 있을 수 있고,
  * 그 카드로 온 rename·split·discard는 **이미 없는 개념**에 대한 결정이다. merge는 `mergeMethod`가
  * 이미 거절하지만(`merge_failed:…`) 나머지 셋에는 문지기가 없어 죽은 개념을 개명하고 원장에
  * applied 행을 남겼다 — 개념 페이지는 그 개명을 영영 보여 주지 않는다(merged는 리다이렉트다).

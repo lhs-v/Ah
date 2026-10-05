@@ -9,7 +9,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { jobPolicy, jobRuns, llmPolicy, NOTE_RUNNER_LOCK_KEY, papers } from "@/db/schema";
+import { jobPolicy, jobRuns, llmPolicy, methods, NOTE_RUNNER_LOCK_KEY, papers } from "@/db/schema";
 import {
   loadJobsState, loadRecentRunsByJob, loadDaemonView, cadenceOf, toRunView, RECENT_RUNS_LIMIT,
   type JobsStateView, type LoadJobsStateDeps,
@@ -349,13 +349,20 @@ describe("loadJobsState — 표 데이터", () => {
     const db = await createTestDb();
     // 방금 생긴 269종 — 주기 7일이면 60·60·60·60·29로 다섯 회차(tests/curate/candidates.test.ts의 표와 같은 수).
     const fresh = Array.from({ length: 269 }, () => NOW);
-    const s = await load(db, { loadFreshCreatedAts: async () => fresh });
-    expect(job(s, "curate").pace).toEqual({ kind: "curate", fresh: 269, batches: 2, batchSize: 30, rounds: 5, days: 35, more: false });
+    const s = await load(db, { loadFreshCreatedAts: async () => fresh, countRecheckBacklog: async () => 98 });
+    // recheck = 다시 볼 개념 수(이미 실렸지만 개별로 안 봤거나 본문이 바뀐 것) — 한 바퀴 계산과 별개로 그대로 실린다.
+    expect(job(s, "curate").pace).toEqual({ kind: "curate", fresh: 269, batches: 2, batchSize: 30, rounds: 5, days: 35, more: false, recheck: 98 });
     // 주기를 14일로 늘리면 회차마다 몫이 커진다(기한 35일은 그대로) — 세 회차.
     await db.insert(jobPolicy).values({ jobId: "curate", intervalDays: 14 });
     expect(job(await load(db, { loadFreshCreatedAts: async () => fresh }), "curate").pace).toMatchObject({ rounds: 3, days: 42 });
-    // 실제 로더(빈 DB) — 안 본 개념 없음.
-    expect(job(await load(db), "curate").pace).toEqual({ kind: "curate", fresh: 0, batches: 0, batchSize: 30, rounds: 0, days: 0, more: false });
+    // 실제 로더(빈 DB) — 안 본 개념 없음 · 다시 볼 개념 없음.
+    expect(job(await load(db), "curate").pace).toEqual({ kind: "curate", fresh: 0, batches: 0, batchSize: 30, rounds: 0, days: 0, more: false, recheck: 0 });
+    // 실제 로더(count 질의) — 이미 실렸고 개별 기록이 없는 개념 하나 · 개별로 본 지문 그대로인 개념 하나(임베딩 없음 = "").
+    await db.insert(methods).values([
+      { name: "다시 볼 개념", slug: "to-recheck", curatedAt: NOW },
+      { name: "조용한 개념", slug: "quiet", curatedAt: NOW, curatedTextHash: "" },
+    ]);
+    expect(job(await load(db), "curate").pace).toMatchObject({ fresh: 0, recheck: 1 });
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const broken = await load(db, { loadFreshCreatedAts: async () => { throw new Error("methods down"); } });
     expect(job(broken, "curate")).not.toHaveProperty("pace");

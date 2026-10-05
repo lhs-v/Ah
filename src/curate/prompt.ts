@@ -20,7 +20,7 @@
 // 묶음별 프롬프트가 서로 다른 문서가 되지 않는다. 카드 1회 규칙도 그 형상 덕에 그대로 성립한다.
 //
 // 버전 상수(NOTE/SUGGEST/ENRICH_PROMPT_VERSION 계열)는 **두지 않는다**: 큐레이터에는 "버전이 올랐으니
-// 다시 묻는다"는 게이트가 없다 — 후보는 아직 카드에 안 실린 개념·단일 논문 개념·임베딩 이웃 쌍으로만
+// 다시 묻는다"는 게이트가 없다 — 후보는 아직 카드에 안 실린 개념·다시 볼 개념(개별로 안 봤거나 본문이 바뀐 것)·임베딩 이웃 쌍으로만
 // 정해진다(candidates.ts). 없는 게이트의 손잡이를 만들면 다음 사람이 그 값을 올려도 아무 일이
 // 일어나지 않는다(그 침묵이 이 리포가 프롬프트 버전 주석에서 가장 경계하는 것이다).
 import { TERM_RULE } from "@/notes/prompts";
@@ -109,7 +109,7 @@ const block = (head: string, lines: string[]): string => `# ${head}\n${lines.len
 
 export function buildCuratePrompt(c: CurateCandidates): string {
   // 카드 1회 규칙 — 먼저 부른 쪽이 그 id의 카드를 갖는다(머리주석 참고). 호출 순서가 곧 우선순위라
-  // fresh → single → pairs 순으로 세운다.
+  // fresh → recheck → pairs 순으로 세운다.
   const listed = new Set<string>();
   const card = (x: CandidateConcept): string[] => {
     if (listed.has(x.id)) return [];
@@ -117,7 +117,7 @@ export function buildCuratePrompt(c: CurateCandidates): string {
     return [conceptLine(x)];
   };
   const freshLines = c.fresh.flatMap(card);
-  const singleLines = c.single.flatMap(card);
+  const recheckLines = c.recheck.flatMap(card);
   // 쌍은 두 카드를 **가리키는 한 줄**이다(카드 재출력이 아니다 — 같은 개념이 두 번 서면 LLM이 다른
   // 개념으로 읽는다). 쌍에서 처음 나온 개념의 카드만 그 아래에 이어 붙인다.
   const pairRefs = c.pairs.map((p) => `- ${p.a.id} ↔ ${p.b.id} (유사도 ${p.sim.toFixed(3)})`);
@@ -135,8 +135,9 @@ export function buildCuratePrompt(c: CurateCandidates): string {
     // LLM이 "갓 만들어진 것치고는 정돈돼 있다"처럼 나이를 근거로 읽는데, 여기 서는 개념 중 상당수는
     // 오래전에 생겼지만 상한에 밀려 한 번도 카드에 못 올라온 것들이다.
     block(`아직 큐레이션 카드에 오른 적 없는 개념 ${c.fresh.length}종(오래된 것부터)`, freshLines),
-    // single은 "이미 본 것을 다시"가 아니다(0066) — 개별 카드로 본 적이 없거나(쌍 카드로만 실림) 그 뒤 본문이 바뀐 것만 선다.
-    block(`논문 1편에만 붙은 개념 중 아직 개별로 안 봤거나 본문이 바뀐 것 ${c.single.length}종 — 고유 이름이거나 파편일 수 있다(1편이라는 사실 자체는 근거가 아니다)`, singleLines),
+    // 다시 볼 개념(recheck — 구 single)은 "이미 본 것을 그냥 다시"가 아니다(0066) — 개별 카드로 본 적이 없거나(쌍 카드로만 실림) 그 뒤
+    // 본문이 바뀐 것만 선다. 논문 편수는 조건이 아니라서(10-05) 제목도 편수를 말하지 않는다 — 카드의 "논문 N편"이 사실을 따로 말한다.
+    block(`이미 카드에 오른 개념 중 아직 개별로 안 봤거나 본문이 바뀐 것 ${c.recheck.length}종 — 개념 하나씩 이름·범위·파편 여부를 본다(논문 수가 적다는 사실 자체는 근거가 아니다)`, recheckLines),
     block(
       `비슷한 이름 쌍 ${c.pairs.length}건 — 이름·정의 임베딩이 가깝다(같은 것이라는 뜻은 아니다). 각 줄의 두 id는 바로 아래 카드를 가리킨다`,
       pairLines,

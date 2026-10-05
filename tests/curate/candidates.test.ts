@@ -3,11 +3,11 @@ import { createTestDb, type TestDb } from "../helpers/db";
 import { curatePairVerdicts, entitySections, methodEmbeddings, methods, paperMethods, papers } from "@/db/schema";
 import {
   CURATE_BATCH_MAX, CURATE_FRESH_MAX_BATCHES, CURATE_FRESH_TARGET_DAYS, CURATE_FRESH_TARGET_ROUNDS, CURATE_PAIR_MIN_SIM,
-  CURATE_PAPERS_PER_CANDIDATE, NO_TEXT_HASH,
-  collectCandidates, countFreshBacklog, freshBatchesFor, freshCyclePlan,
+  CURATE_PAPERS_PER_CANDIDATE, CURATE_RECHECK_MAX_BATCHES, NO_TEXT_HASH,
+  collectCandidates, countFreshBacklog, countRecheckBacklog, freshBatchesFor, freshCyclePlan,
 } from "@/curate/candidates";
 
-/** 개념 한 개 + 링크 n편. 링크 수가 후보 분류(single)와 paperCount의 유일한 재료다. */
+/** 개념 한 개 + 링크 n편. 링크 수는 paperCount의 재료일 뿐이다 — 후보 분류는 편수를 보지 않는다(10-05, 구 single은 1편만 받았다). */
 async function seedConcept(
   db: TestDb,
   opts: {
@@ -49,12 +49,12 @@ describe("collectCandidates — fresh = 한 번도 카드에 안 실린 개념(c
     // 옛날에 생겼지만 카드에 한 번도 안 실렸다 → fresh. 구 정의("지난 ok 회차 이후 생성")라면
     // 이 개념은 영영 후보가 아니었다 — 그 주에 상한에 밀린 새 개념이 조용히 사라지던 자리다.
     await seedConcept(db, { slug: "never-shown", createdAt: OLD, links: 2 });
-    // 이미 실렸던 개념은 fresh가 아니다(링크 2편이라 single도 아니다).
-    await seedConcept(db, { slug: "already-shown", createdAt: NEW, curatedAt: MID, links: 2 });
+    // 이미 실렸던 개념은 fresh가 아니다(개별로 본 지문이 그대로라 다시 볼 개념도 아니다 — 임베딩 없음 = "").
+    await seedConcept(db, { slug: "already-shown", createdAt: NEW, curatedAt: MID, links: 2, curatedTextHash: NO_TEXT_HASH });
 
     const c = await collectCandidates(db, MODEL);
     expect(c.fresh.map((x) => x.slug)).toEqual(["never-shown"]);
-    expect(c.single).toHaveLength(0);
+    expect(c.recheck).toHaveLength(0);
   });
 
   it("fresh는 **오래된 것부터**(created_at 오름차순) — 밀린 개념이 다음 회차에 앞줄에 선다", async () => {
@@ -67,26 +67,27 @@ describe("collectCandidates — fresh = 한 번도 카드에 안 실린 개념(c
     expect(c.fresh.map((x) => x.slug)).toEqual(["a-oldest", "b-middle", "c-newest"]);
   });
 
-  it("single = 링크 1편 ∧ **이미 실린 적 있는** 개념 — fresh와 겹치지 않는다(조건이 배타적이다)", async () => {
+  it("recheck = **이미 실린 적 있고** 개별 기록이 없는 개념 — 논문 편수와 무관하고 fresh와 겹치지 않는다(조건이 배타적이다)", async () => {
     const db = await createTestDb();
+    // 구 single은 링크 1편만 받았다 — 0편·2편 이상은 쌍 카드로만 실리면 개별 판정을 영영 못 받았다(10-05에 편수 조건을 뺐다).
     await seedConcept(db, { slug: "zero", createdAt: OLD, curatedAt: MID, links: 0 });
     await seedConcept(db, { slug: "one-shown", createdAt: OLD, curatedAt: MID, links: 1 });
     await seedConcept(db, { slug: "one-never", createdAt: OLD, links: 1 }); // fresh 쪽이다
     await seedConcept(db, { slug: "two", createdAt: OLD, curatedAt: MID, links: 2 });
 
     const c = await collectCandidates(db, MODEL);
-    expect(c.single.map((x) => x.slug)).toEqual(["one-shown"]);
+    expect(c.recheck.map((x) => x.slug)).toEqual(["one-shown", "two", "zero"]); // 같은 시각이라 slug 순
     expect(c.fresh.map((x) => x.slug)).toEqual(["one-never"]);
   });
 
-  it("single은 **가장 오래 안 보인 것부터**(curated_at 오름차순)", async () => {
+  it("recheck는 **가장 오래 안 보인 것부터**(curated_at 오름차순)", async () => {
     const db = await createTestDb();
     await seedConcept(db, { slug: "recent", createdAt: OLD, curatedAt: NEW, links: 1 });
     await seedConcept(db, { slug: "stale", createdAt: OLD, curatedAt: OLD, links: 1 });
     await seedConcept(db, { slug: "middle", createdAt: OLD, curatedAt: MID, links: 1 });
 
     const c = await collectCandidates(db, MODEL);
-    expect(c.single.map((x) => x.slug)).toEqual(["stale", "middle", "recent"]);
+    expect(c.recheck.map((x) => x.slug)).toEqual(["stale", "middle", "recent"]);
   });
 
   it("카드에는 근거 논문이 최신순 ≤10편 실리고 paperCount는 자르기 전 전체 수다", async () => {
@@ -135,7 +136,7 @@ describe("collectCandidates — fresh = 한 번도 카드에 안 실린 개념(c
 
     const c = await collectCandidates(db, MODEL);
     expect(c.fresh.map((x) => x.slug)).toEqual(["alive"]);
-    expect(c.single).toHaveLength(0);
+    expect(c.recheck).toHaveLength(0);
     expect(c.pairs).toHaveLength(0);
   });
 
@@ -153,14 +154,15 @@ describe("collectCandidates — 임베딩 이웃 쌍", () => {
   const W = [1, 0.01, 0]; // X와 0.99995 · Y와 0.86506
   const Q = [43, 0, 26]; // X와 0.85573 · Y와 0.73593 · W와 0.85569 — 전부 문턱 아래
 
-  /** 쌍 시드는 링크 2편·이미 실린 적 있음이 기본 — fresh·single에 새어 들어가 단언을 흐리지 않게. */
+  /** 쌍 시드는 링크 2편·이미 실린 적 있음이 기본 — fresh·recheck에 새어 들어가 단언을 흐리지 않게. */
   async function seedVec(
     db: TestDb, slug: string, vector: number[],
     opts: { links?: number; createdAt?: Date; curatedAt?: Date | null; status?: "active" | "merged" | "discarded"; hash?: string } = {},
   ) {
+    // 개별로 본 지문 = 지금 지문 — 쌍 시드가 "다시 볼 개념"으로 새어 들어가지 않게(안 실린 시드는 어차피 fresh다).
     const id = await seedConcept(db, {
       slug, createdAt: opts.createdAt ?? OLD, curatedAt: opts.curatedAt === undefined ? MID : opts.curatedAt,
-      links: opts.links ?? 2, status: opts.status,
+      links: opts.links ?? 2, status: opts.status, curatedTextHash: opts.hash ?? `h-${slug}`,
     });
     await db.insert(methodEmbeddings).values({ methodId: id, model: MODEL, vector, textHash: opts.hash ?? `h-${slug}`, updatedAt: OLD });
     return id;
@@ -217,8 +219,8 @@ describe("collectCandidates — 임베딩 이웃 쌍", () => {
   });
 
   // embed-fix — 회차 ①에서 임베딩 갱신이 실패한 개념의 벡터는 **옛 텍스트**의 것이다(해시가 안 맞는다).
-  // 쌍 판정의 재료로 쓰면 바뀐 정의를 옛 좌표로 비교하게 된다. 카드 본문은 벡터를 안 쓰므로 fresh·single엔 남는다.
-  it("excludeFromPairs의 개념은 벡터가 있어도 쌍에서 빠진다(fresh·single에는 여전히 뜬다)", async () => {
+  // 쌍 판정의 재료로 쓰면 바뀐 정의를 옛 좌표로 비교하게 된다. 카드 본문은 벡터를 안 쓰므로 fresh·recheck엔 남는다.
+  it("excludeFromPairs의 개념은 벡터가 있어도 쌍에서 빠진다(fresh·recheck에는 여전히 뜬다)", async () => {
     const db = await createTestDb();
     await seedVec(db, "x", X);
     const y = await seedVec(db, "y", X, { curatedAt: null }); // x와 sim 1 — 제외 안 하면 쌍이다
@@ -229,7 +231,7 @@ describe("collectCandidates — 임베딩 이웃 쌍", () => {
     expect(c.fresh.map((f) => f.slug)).toEqual(["y"]);
   });
 
-  it("임베딩이 없는 개념은 쌍 후보가 아니다(fresh·single에는 여전히 뜬다)", async () => {
+  it("임베딩이 없는 개념은 쌍 후보가 아니다(fresh·recheck에는 여전히 뜬다)", async () => {
     const db = await createTestDb();
     await seedVec(db, "x", X);
     await seedConcept(db, { slug: "no-vec", createdAt: NEW, links: 1 });
@@ -286,71 +288,73 @@ describe("collectCandidates — 임베딩 이웃 쌍", () => {
 });
 
 describe("collectCandidates — 묶음별 상한·회차 내 배제", () => {
-  it("상한은 **묶음마다** 30이다(합산 상한 폐지) — 쌍이 꽉 차도 fresh·single이 밀리지 않는다", async () => {
+  it("쌍은 한 장(30)에서 잘리고, 쌍이 꽉 차도 fresh·recheck은 밀리지 않는다 — 둘은 여러 장 분량을 그대로 돌려준다", async () => {
     const db = await createTestDb();
-    // 같은 벡터 9개 → C(9,2)=36쌍이 전부 sim 1(이미 실린 적 있고 링크 2편이라 다른 묶음엔 없다)
+    // 같은 벡터 9개 → C(9,2)=36쌍이 전부 sim 1(이미 실렸고 개별로 본 지문도 그대로라 다른 묶음엔 없다)
     for (let i = 1; i <= 9; i++) {
-      const id = await seedConcept(db, { slug: `dup-${i}`, createdAt: OLD, curatedAt: MID, links: 2 });
+      const id = await seedConcept(db, { slug: `dup-${i}`, createdAt: OLD, curatedAt: MID, links: 2, curatedTextHash: `h-${i}` });
       await db.insert(methodEmbeddings).values({ methodId: id, model: MODEL, vector: [1, 0, 0], textHash: `h-${i}`, updatedAt: OLD });
     }
-    // fresh 31개(링크 0편·한 번도 안 실림) · single 31개(링크 1편·이미 실림)
+    // fresh 31개(한 번도 안 실림) · recheck 31개(이미 실렸고 개별 기록 없음)
     for (let i = 1; i <= 31; i++) {
       await seedConcept(db, { slug: `fresh-${String(i).padStart(2, "0")}`, createdAt: new Date(OLD.getTime() + i * 1000), links: 0 });
     }
     for (let i = 1; i <= 31; i++) {
-      await seedConcept(db, { slug: `single-${String(i).padStart(2, "0")}`, createdAt: OLD, curatedAt: new Date(OLD.getTime() + i * 1000), links: 1 });
+      await seedConcept(db, { slug: `again-${String(i).padStart(2, "0")}`, createdAt: OLD, curatedAt: new Date(OLD.getTime() + i * 1000), links: 1 });
     }
 
     const c = await collectCandidates(db, MODEL);
     expect(c.pairs).toHaveLength(CURATE_BATCH_MAX);
-    // fresh는 두 장(60종) 이하의 백로그라 전부 실린다(freshBatchesFor — 장으로 자르는 것은 runCurate) — 쌍·단일에 밀리지 않는다.
+    // fresh는 두 장(60종) 이하의 백로그라 전부 실린다(freshBatchesFor — 장으로 자르는 것은 runCurate) — 쌍·recheck에 밀리지 않는다.
     expect(c.fresh).toHaveLength(31);
-    expect(c.single).toHaveLength(CURATE_BATCH_MAX);
-    // 잘리는 쪽은 **뒷줄**이다 — single은 가장 오래 안 보인 30.
     expect(c.fresh.at(-1)!.slug).toBe("fresh-31");
-    expect(c.single.at(-1)!.slug).toBe("single-30");
+    // recheck도 한 장에서 자르지 않는다(구 single은 30에서 잘랐다) — 31종이면 두 장 분량이고 순서는 가장 오래 안 본 것부터.
+    expect(c.recheck).toHaveLength(31);
+    expect([c.recheck[0].slug, c.recheck.at(-1)!.slug]).toEqual(["again-01", "again-31"]);
+    expect(c.recheckDeferred).toBeUndefined();
   });
 
   /**
-   * 회차 내 배제(코디네이터 추가) — 호출은 pairs → fresh → single 순서라, 쌍 카드에 이미 선 개념이
+   * 회차 내 배제(코디네이터 추가) — 호출은 pairs → fresh → recheck 순서라, 쌍 카드에 이미 선 개념이
    * 뒤 묶음에 또 서면 같은 회차 안에서 두 호출이 같은 개념을 두고 엇갈린 결정을 낸다(앞 호출이
    * 병합해 죽인 개념을 뒤 호출이 개명하려 드는 식). 카드는 회차당 한 번만 선다.
    */
-  it("쌍 카드에 실린 개념은 같은 회차의 fresh·single에 다시 실리지 않는다", async () => {
+  it("쌍 카드에 실린 개념은 같은 회차의 fresh·recheck에 다시 실리지 않는다", async () => {
     const db = await createTestDb();
-    // 쌍 둘 — 하나는 fresh 조건(안 실림·링크 0), 하나는 single 조건(실림·링크 1)도 같이 만족한다.
+    // 쌍 둘 — 하나는 fresh 조건(안 실림·링크 0), 하나는 recheck 조건(실림·개별 기록 없음)도 같이 만족한다.
     const a = await seedConcept(db, { slug: "pair-fresh", createdAt: OLD, links: 0 });
-    const b = await seedConcept(db, { slug: "pair-single", createdAt: OLD, curatedAt: MID, links: 1 });
+    const b = await seedConcept(db, { slug: "pair-recheck", createdAt: OLD, curatedAt: MID, links: 1 });
     for (const id of [a, b]) {
       await db.insert(methodEmbeddings).values({ methodId: id, model: MODEL, vector: [1, 0, 0], textHash: `h-${id}`, updatedAt: OLD });
     }
     // 대조군 — 쌍에 없는 개념은 그대로 자기 묶음에 선다.
     await seedConcept(db, { slug: "solo-fresh", createdAt: OLD, links: 0 });
-    await seedConcept(db, { slug: "solo-single", createdAt: OLD, curatedAt: MID, links: 1 });
+    await seedConcept(db, { slug: "solo-recheck", createdAt: OLD, curatedAt: MID, links: 1 });
 
     const c = await collectCandidates(db, MODEL);
-    expect(c.pairs.map((p) => [p.a.slug, p.b.slug])).toEqual([["pair-fresh", "pair-single"]]);
+    expect(c.pairs.map((p) => [p.a.slug, p.b.slug])).toEqual([["pair-fresh", "pair-recheck"]]);
     expect(c.fresh.map((x) => x.slug)).toEqual(["solo-fresh"]);
-    expect(c.single.map((x) => x.slug)).toEqual(["solo-single"]);
+    expect(c.recheck.map((x) => x.slug)).toEqual(["solo-recheck"]);
   });
 
   it("개념이 없으면 세 목록 모두 빈 배열(호출자가 호출 0으로 판단할 재료)", async () => {
     const db = await createTestDb();
-    expect(await collectCandidates(db, MODEL)).toEqual({ fresh: [], single: [], pairs: [] });
+    expect(await collectCandidates(db, MODEL)).toEqual({ fresh: [], recheck: [], pairs: [] });
   });
 });
 
 /**
- * single은 변화가 있을 때만(10-05 감사 결론: 답이 바뀔 수 없으면 다시 묻지 않는다) — 개별 카드(fresh·single)로 실렸을 때의 본문 지문
- * (`methods.curated_text_hash`)이 없거나 지금 지문(`method_embeddings.text_hash`, 없으면 "")과 다를 때만 싣는다.
- * 회차를 실제로 굴려 "한 번 서고 조용해진다"를 보는 쪽은 tests/curate/single-on-change.test.ts다 — 여기는 선별 규칙만.
+ * 다시 볼 개념(recheck — 구 single)은 변화가 있을 때만(10-05 감사 결론: 답이 바뀔 수 없으면 다시 묻지 않는다) — 개별 카드(fresh·recheck)로
+ * 실렸을 때의 본문 지문(`methods.curated_text_hash`)이 없거나 지금 지문(`method_embeddings.text_hash`, 없으면 "")과 다를 때만 싣는다.
+ * 논문 편수는 조건이 아니다(10-05 레퍼런스 조사: 다시 보는 계기는 근거 수가 아니라 내용의 변화).
+ * 회차를 실제로 굴려 "한 번 서고 조용해진다"를 보는 쪽은 tests/curate/recheck-on-change.test.ts다 — 여기는 선별 규칙만.
  */
-describe("collectCandidates — single은 개별로 안 봤거나 본문이 바뀐 것만", () => {
-  /** 논문 1편 ∧ 이미 실린 개념 + (선택) 임베딩 행. `seen` = 개별로 본 지문(null = 기록 없음), `now` = 지금 지문(undefined = 임베딩 없음). */
+describe("collectCandidates — recheck은 개별로 안 봤거나 본문이 바뀐 것만", () => {
+  /** 이미 실린 개념(기본 논문 1편) + (선택) 임베딩 행. `seen` = 개별로 본 지문(null = 기록 없음), `now` = 지금 지문(undefined = 임베딩 없음). */
   async function seedOne(db: TestDb, slug: string, o: { seen: string | null; now?: string; links?: number; model?: string; vector?: number[] }) {
     const id = await seedConcept(db, { slug, createdAt: OLD, curatedAt: MID, links: o.links ?? 1, curatedTextHash: o.seen });
     if (o.now !== undefined) {
-      // 벡터는 개념마다 다른 축 — 쌍이 생겨 single에서 빠지는 일이 없게(쌍 배제는 아래 마지막 테스트가 따로 본다).
+      // 벡터는 개념마다 다른 축 — 쌍이 생겨 recheck에서 빠지는 일이 없게(쌍 배제는 아래 마지막 테스트가 따로 본다).
       await db.insert(methodEmbeddings).values({ methodId: id, model: o.model ?? MODEL, vector: o.vector ?? axis(), textHash: o.now, updatedAt: OLD });
     }
     return id;
@@ -365,9 +369,9 @@ describe("collectCandidates — single은 개별로 안 봤거나 본문이 바�
     await seedOne(db, "no-record", { seen: null, now: "h3" }); // 쌍 카드로만 실렸거나 이 칸이 생기기 전에 실린 개념
 
     const c = await collectCandidates(db, MODEL);
-    expect(c.single.map((x) => x.slug).sort()).toEqual(["changed", "no-record"]);
+    expect(c.recheck.map((x) => x.slug).sort()).toEqual(["changed", "no-record"]);
     // 후보는 고를 때 읽은 지문을 싣고 나간다 — runCurate가 이 값으로 도장을 찍는다.
-    expect(Object.fromEntries(c.single.map((x) => [x.slug, x.textHash]))).toEqual({ changed: "h-new", "no-record": "h3" });
+    expect(Object.fromEntries(c.recheck.map((x) => [x.slug, x.textHash]))).toEqual({ changed: "h-new", "no-record": "h3" });
   });
 
   it("임베딩이 없는 개념의 지문은 빈 문자열이다 — 기록 없음(null)이면 싣고, ''로 본 적 있으면 조용하고, 임베딩이 생기면 다시 싣는다", async () => {
@@ -379,15 +383,36 @@ describe("collectCandidates — single은 개별로 안 봤거나 본문이 바�
     await seedOne(db, "vec-lost", { seen: "h-had" }); // 임베딩 행이 사라진 것도 지문의 변화다
 
     const c = await collectCandidates(db, MODEL);
-    expect(c.single.map((x) => x.slug).sort()).toEqual(["novec-new", "vec-arrived", "vec-lost"]);
-    expect(c.single.find((x) => x.slug === "novec-new")!.textHash).toBe(NO_TEXT_HASH);
+    expect(c.recheck.map((x) => x.slug).sort()).toEqual(["novec-new", "vec-arrived", "vec-lost"]);
+    expect(c.recheck.find((x) => x.slug === "novec-new")!.textHash).toBe(NO_TEXT_HASH);
   });
 
-  it("논문이 2편 이상이거나 0편이면 지문이 달라도 single이 아니다", async () => {
+  it("논문 편수는 조건이 아니다 — 0편·2편 이상도 개별 기록이 없거나 본문이 바뀌면 서고, 그대로면 몇 편이든 안 선다", async () => {
     const db = await createTestDb();
-    await seedOne(db, "two", { seen: "h-old", now: "h-new", links: 2 });
-    await seedOne(db, "zero", { seen: null, now: "h", links: 0 });
-    expect((await collectCandidates(db, MODEL)).single).toEqual([]);
+    await seedOne(db, "two-changed", { seen: "h-old", now: "h-new", links: 2 });
+    await seedOne(db, "zero-no-record", { seen: null, now: "h", links: 0 });
+    await seedOne(db, "five-no-record", { seen: null, links: 5 });
+    await seedOne(db, "one-same", { seen: "h1", now: "h1", links: 1 });
+    await seedOne(db, "three-same", { seen: "h3", now: "h3", links: 3 });
+    await seedOne(db, "zero-same", { seen: NO_TEXT_HASH, links: 0 });
+
+    const c = await collectCandidates(db, MODEL);
+    expect(c.recheck.map((x) => [x.slug, x.paperCount]).sort()).toEqual([["five-no-record", 5], ["two-changed", 2], ["zero-no-record", 0]]);
+  });
+
+  it("countRecheckBacklog — 선별과 같은 식을 SQL로 센다(개별 기록 없음 · 지문 다름 · 임베딩 없음 '' · 활성·이미 실린 것만)", async () => {
+    const db = await createTestDb();
+    await seedOne(db, "changed", { seen: "h-old", now: "h-new", links: 2 });       // 선다
+    await seedOne(db, "no-record", { seen: null, now: "h", links: 0 });            // 선다
+    await seedOne(db, "novec-no-record", { seen: null });                          // 선다
+    await seedOne(db, "vec-arrived", { seen: NO_TEXT_HASH, now: "h-first" });      // 선다
+    await seedOne(db, "same", { seen: "h1", now: "h1" });                          // 조용
+    await seedOne(db, "novec-seen", { seen: NO_TEXT_HASH });                       // 조용
+    await seedConcept(db, { slug: "never", createdAt: OLD });                      // fresh — 다시 볼 개념이 아니다
+    await seedConcept(db, { slug: "gone", createdAt: OLD, curatedAt: MID, status: "merged" });
+
+    expect(await countRecheckBacklog(db)).toBe(4);
+    expect((await collectCandidates(db, MODEL)).recheck).toHaveLength(4);
   });
 
   it("지문은 모델·이번 회차 임베딩 실패와 무관하게 그 행의 text_hash다 — 쌍 재료에서 빠진 개념도 '지문 없음'이 아니다", async () => {
@@ -396,30 +421,41 @@ describe("collectCandidates — single은 개별로 안 봤거나 본문이 바�
     const failed = await seedOne(db, "embed-failed", { seen: "h2", now: "h2" });
 
     const c = await collectCandidates(db, MODEL, { excludeFromPairs: new Set([failed]) });
-    expect(c.single).toEqual([]); // 둘 다 본 지문 그대로다 — ""로 읽었다면 둘 다 섰다
+    expect(c.recheck).toEqual([]); // 둘 다 본 지문 그대로다 — ""로 읽었다면 둘 다 섰다
   });
 
-  it("넘치면 가장 오래 안 본 30종만 — 변한 것만 줄을 선다(그대로인 개념은 줄에 없다)", async () => {
+  it("안전판 — 10장(300종)을 넘치면 가장 오래 안 본 300종만 싣고 넘긴 수를 알린다 · 변한 것만 줄을 선다(그대로인 개념은 줄에 없다)", async () => {
     const db = await createTestDb();
-    for (let i = 1; i <= 31; i++) {
-      const slug = `changed-${String(i).padStart(2, "0")}`;
-      await seedConcept(db, { slug, createdAt: OLD, curatedAt: new Date(OLD.getTime() + i * 1000), links: 1, curatedTextHash: "옛" });
-    }
+    expect(CURATE_RECHECK_MAX_BATCHES).toBe(10);
+    const max = CURATE_RECHECK_MAX_BATCHES * CURATE_BATCH_MAX;
+    const row = (i: number) => ({
+      name: `changed-${String(i).padStart(3, "0")}`, slug: `changed-${String(i).padStart(3, "0")}`,
+      createdAt: OLD, curatedAt: new Date(OLD.getTime() + i * 1000), curatedTextHash: "옛",
+    });
+    await db.insert(methods).values(Array.from({ length: max }, (_, i) => row(i + 1)));
     await seedConcept(db, { slug: "aaa-quiet", createdAt: OLD, curatedAt: OLD, links: 1, curatedTextHash: NO_TEXT_HASH }); // 가장 오래됐지만 그대로다
 
-    const c = await collectCandidates(db, MODEL);
-    expect(c.single).toHaveLength(CURATE_BATCH_MAX);
-    expect([c.single[0].slug, c.single.at(-1)!.slug]).toEqual(["changed-01", "changed-30"]);
+    // 딱 300종이면 전부 싣고 넘긴 것이 없다.
+    const full = await collectCandidates(db, MODEL);
+    expect(full.recheck).toHaveLength(max);
+    expect(full.recheckDeferred).toBeUndefined();
+
+    // 301종째 — 가장 최근에 본 하나가 다음 회차로 넘어간다.
+    await db.insert(methods).values(row(max + 1));
+    const over = await collectCandidates(db, MODEL);
+    expect(over.recheck).toHaveLength(max);
+    expect([over.recheck[0].slug, over.recheck.at(-1)!.slug]).toEqual(["changed-001", "changed-300"]);
+    expect(over.recheckDeferred).toBe(1);
   });
 
-  it("이번 회차 쌍 카드에 서는 개념은 지문이 달라도 single에서 빠진다(기존 회차 내 배제) — 지문 기록은 그대로라 다음 회차에 선다", async () => {
+  it("이번 회차 쌍 카드에 서는 개념은 지문이 달라도 recheck에서 빠진다(기존 회차 내 배제) — 지문 기록은 그대로라 다음 회차에 선다", async () => {
     const db = await createTestDb();
     await seedOne(db, "pair-a", { seen: null, now: "ha", vector: [0, 0, 0, 1] });
     await seedOne(db, "pair-b", { seen: "h-old", now: "hb", vector: [0, 0, 0, 1] });
 
     const c = await collectCandidates(db, MODEL);
     expect(c.pairs.map((p) => [p.a.slug, p.b.slug])).toEqual([["pair-a", "pair-b"]]);
-    expect(c.single).toEqual([]);
+    expect(c.recheck).toEqual([]);
   });
 });
 
@@ -507,7 +543,7 @@ describe("fresh 묶음 수 — 백로그와 나이에서 계산한다", () => {
     expect(freshBatchesFor(born(6001, T0), T0)).toEqual({ batches: 40, capped: true });
   });
 
-  it("collectCandidates — 큰 백로그는 여러 장 분량을 오래된 순으로 돌려주고, 장 수는 pairs·single 묶음과 무관하다", async () => {
+  it("collectCandidates — 큰 백로그는 여러 장 분량을 오래된 순으로 돌려주고, 장 수는 pairs·recheck 묶음과 무관하다", async () => {
     const db = await createTestDb();
     const now = new Date(OLD.getTime() + DAY);
     for (let i = 1; i <= 130; i++) {
@@ -519,7 +555,7 @@ describe("fresh 묶음 수 — 백로그와 나이에서 계산한다", () => {
     const young = await collectCandidates(db, MODEL, { now });
     expect(young.fresh).toHaveLength(CURATE_BATCH_MAX);
     expect([young.fresh[0].slug, young.fresh.at(-1)!.slug]).toEqual(["fresh-001", "fresh-030"]);
-    expect(young.single.map((x) => x.slug)).toEqual(["one-shown"]);
+    expect(young.recheck.map((x) => x.slug)).toEqual(["one-shown"]);
     expect(young.freshCapped).toBeUndefined();
     // 기한(35일)이 지났다: 전부.
     const overdue = await collectCandidates(db, MODEL, { now: new Date(OLD.getTime() + 40 * DAY) });

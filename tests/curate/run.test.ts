@@ -29,7 +29,7 @@ vi.mock("@/curate/apply", async (orig) => ({
   applyCurateDecision: vi.fn(),
 }));
 
-const EMPTY: CurateCandidates = { fresh: [], single: [], pairs: [] };
+const EMPTY: CurateCandidates = { fresh: [], recheck: [], pairs: [] };
 const NO_DECISION: CurateDecision = { merge: [], rename: [], split: [], discard: [] };
 /** 정상 빈 답(읽었고 할 일이 없다) — 못 읽은 출력(unreadable=true)과 하류 행동이 다르다. */
 const READ_EMPTY: CurateParse = { decision: NO_DECISION, unreadable: false, droppedMergePairs: [] };
@@ -84,10 +84,10 @@ describe("runCurate — 후보 선별은 job_runs를 읽지 않는다(since 폐�
  * 왜 한 장으로 합치지 않는가: 합치면 상한 30이 세 묶음의 **경쟁**이 되고, 09-20 실측처럼 쌍·단일이
  * 자리를 다 먹으면 새 개념은 한 장도 못 들어간다. 묶음을 갈라야 각자의 30이 보장된다.
  */
-describe("runCurate — 묶음마다 호출 1회(pairs → fresh → single)", () => {
+describe("runCurate — 묶음마다 호출 1회(pairs → fresh → recheck)", () => {
   const fixture: CurateCandidates = {
     fresh: [concept(mid(1), "kv-cache", [{ id: mid(0x11), title: "P11" }])],
-    single: [concept(mid(2), "rope-scaling", [{ id: mid(0x12), title: "P12" }, { id: mid(0x13), title: "P13" }])],
+    recheck: [concept(mid(2), "rope-scaling", [{ id: mid(0x12), title: "P12" }, { id: mid(0x13), title: "P13" }])],
     pairs: [{
       a: concept(mid(3), "moe", [{ id: mid(0x14), title: "P14" }]),
       // mid(0x14)를 a·b가 같이 나열한다 — 두 후보가 같은 논문을 공유해도 knownPaperIds는 한 번만 센다(Set).
@@ -96,10 +96,10 @@ describe("runCurate — 묶음마다 호출 1회(pairs → fresh → single)", (
     }],
   };
   /** 한 묶음만 채운 CurateCandidates — 나머지는 빈 배열(프롬프트가 이미 "(없음)"으로 세운다). */
-  const only = (k: "fresh" | "single" | "pairs"): CurateCandidates =>
+  const only = (k: "fresh" | "recheck" | "pairs"): CurateCandidates =>
     ({ ...EMPTY, [k]: fixture[k] }) as CurateCandidates;
 
-  it("세 묶음이 다 있으면 세 번 — 순서는 pairs → fresh → single이고 각 프롬프트엔 그 묶음만 실린다", async () => {
+  it("세 묶음이 다 있으면 세 번 — 순서는 pairs → fresh → recheck이고 각 프롬프트엔 그 묶음만 실린다", async () => {
     const db = await createTestDb();
     vi.mocked(collectCandidates).mockResolvedValue(fixture);
     const d = deps("RAW-OUTPUT");
@@ -108,7 +108,7 @@ describe("runCurate — 묶음마다 호출 1회(pairs → fresh → single)", (
     expect(d.callLlm.mock.calls.map((call) => call[0])).toEqual([
       buildCuratePrompt(only("pairs")),
       buildCuratePrompt(only("fresh")),
-      buildCuratePrompt(only("single")),
+      buildCuratePrompt(only("recheck")),
     ]);
   });
 
@@ -146,22 +146,59 @@ describe("runCurate — 묶음마다 호출 1회(pairs → fresh → single)", (
   });
 
   /** 밀림 방지(10-04) — fresh가 한 장(30)을 넘는 분량으로 오면 장마다 호출한다. 몇 장 분량인지는 collectCandidates가 정한다. */
-  it("fresh가 여러 장 분량이면 30종씩 잘라 장마다 호출한다 — 순서는 pairs → fresh 장들 → single, 문지기는 그 장만 안다", async () => {
+  it("fresh가 여러 장 분량이면 30종씩 잘라 장마다 호출한다 — 순서는 pairs → fresh 장들 → recheck, 문지기는 그 장만 안다", async () => {
     const db = await createTestDb();
     const many = Array.from({ length: 65 }, (_, i) => concept(mid(0x100 + i), `fresh-${String(i).padStart(2, "0")}`));
     vi.mocked(collectCandidates).mockResolvedValue({ ...fixture, fresh: many });
     const d = deps("RAW-OUTPUT");
     const summary = await runCurate(db, d);
-    expect(summary).toMatchObject({ candidates: 67, calls: 5 }); // 쌍 1 + fresh 65 + single 1 · 호출 = 쌍 1 + fresh 3장 + single 1
+    expect(summary).toMatchObject({ candidates: 67, calls: 5 }); // 쌍 1 + fresh 65 + recheck 1 · 호출 = 쌍 1 + fresh 3장 + recheck 1
     const freshOnly = (list: CandidateConcept[]): CurateCandidates => ({ ...EMPTY, fresh: list });
     expect(d.callLlm.mock.calls.map((call) => call[0])).toEqual([
       buildCuratePrompt(only("pairs")),
       buildCuratePrompt(freshOnly(many.slice(0, 30))),
       buildCuratePrompt(freshOnly(many.slice(30, 60))),
       buildCuratePrompt(freshOnly(many.slice(60))),
-      buildCuratePrompt(only("single")),
+      buildCuratePrompt(only("recheck")),
     ]);
     expect(vi.mocked(parseCurateOutput).mock.calls[2][1]).toEqual(new Set(many.slice(30, 60).map((m) => m.id)));
+  });
+
+  /** 다시 볼 개념도 여러 장(10-05 — 편수 조건이 빠지면서 한 장으로는 모자라게 됐다). 몇 종까지 실을지(안전판)는 collectCandidates가 정한다. */
+  it("recheck가 31종 이상이면 30종씩 잘라 장마다 순서대로 호출한다 — fresh 장들 뒤에, 장마다 도장도 따로", async () => {
+    const db = await createTestDb();
+    const again = Array.from({ length: 65 }, (_, i) => concept(mid(0x200 + i), `again-${String(i).padStart(2, "0")}`, [], `h-${i}`));
+    await db.insert(methods).values(again.map((m) => ({ id: m.id, name: m.slug, slug: m.slug, curatedAt: at(1) })));
+    vi.mocked(collectCandidates).mockResolvedValue({ ...fixture, recheck: again });
+    // 마지막 장(셋째 recheck 장)만 못 읽는다 — 앞 두 장의 도장은 남고 그 장만 다음 회차로 간다.
+    vi.mocked(parseCurateOutput)
+      .mockReturnValueOnce(READ_EMPTY).mockReturnValueOnce(READ_EMPTY)
+      .mockReturnValueOnce(READ_EMPTY).mockReturnValueOnce(READ_EMPTY)
+      .mockReturnValueOnce(UNREADABLE);
+    const d = deps("RAW-OUTPUT");
+    const summary = await runCurate(db, d);
+
+    expect(summary).toMatchObject({ candidates: 67, calls: 5, unreadable: 1 }); // 쌍 1 + fresh 1 + recheck 65 · 호출 = 쌍 1 + fresh 1 + recheck 3장
+    const recheckOnly = (list: CandidateConcept[]): CurateCandidates => ({ ...EMPTY, recheck: list });
+    expect(d.callLlm.mock.calls.map((call) => call[0])).toEqual([
+      buildCuratePrompt(only("pairs")),
+      buildCuratePrompt(only("fresh")),
+      buildCuratePrompt(recheckOnly(again.slice(0, 30))),
+      buildCuratePrompt(recheckOnly(again.slice(30, 60))),
+      buildCuratePrompt(recheckOnly(again.slice(60))),
+    ]);
+    expect(vi.mocked(parseCurateOutput).mock.calls[3][1]).toEqual(new Set(again.slice(30, 60).map((m) => m.id)));
+    const hashes = new Map((await db.select({ id: methods.id, hash: methods.curatedTextHash }).from(methods)).map((r) => [r.id, r.hash]));
+    expect(again.slice(0, 60).every((m) => hashes.get(m.id) === m.textHash)).toBe(true);
+    expect(again.slice(60).every((m) => hashes.get(m.id) === null)).toBe(true);
+  });
+
+  it("다시 볼 개념이 안전판에 잘렸으면(recheckDeferred) 로그 한 줄을 남긴다 — 넘긴 수를 적는다", async () => {
+    const db = await createTestDb();
+    vi.mocked(collectCandidates).mockResolvedValue({ ...EMPTY, recheck: fixture.recheck, recheckDeferred: 7 });
+    const lines: string[] = [];
+    await runCurate(db, { ...deps(), log: (l: string) => lines.push(l) });
+    expect(lines).toEqual(["다시 볼 개념 묶음이 안전판 10장에 잘렸다 — 이번 회차는 1종만 싣고 7종은 다음 회차로 넘긴다"]);
   });
 
   it("freshRemaining = 회차가 끝난 뒤에도 한 번도 안 실린 활성 개념 수 — 못 읽은 장은 도장이 없어 그대로 남는다", async () => {
@@ -192,7 +229,7 @@ describe("runCurate — 묶음마다 호출 1회(pairs → fresh → single)", (
 
 /**
  * 카드 노출 기록(0050) — 카드에 실린 개념은 **세 묶음 전부** curated_at을 받는다. 이 도장이
- * fresh(한 번도 안 실림)와 single 정렬(가장 오래 안 보인 것부터)의 유일한 좌표다.
+ * fresh(한 번도 안 실림)와 recheck 정렬(가장 오래 안 보인 것부터)의 좌표다.
  */
 describe("runCurate — 카드에 실린 개념은 curated_at을 받는다", () => {
   it("세 묶음 전부 도장을 받고, 카드에 없던 개념은 null 그대로다", async () => {
@@ -206,7 +243,7 @@ describe("runCurate — 카드에 실린 개념은 curated_at을 받는다", () 
     ]);
     vi.mocked(collectCandidates).mockResolvedValue({
       fresh: [concept(mid(1), "kv-cache")],
-      single: [concept(mid(2), "rope-scaling")],
+      recheck: [concept(mid(2), "rope-scaling")],
       pairs: [{ a: concept(mid(3), "moe"), b: concept(mid(4), "mixture-of-experts"), sim: 0.9 }],
     });
     const before = Date.now() - 1000;
@@ -222,10 +259,10 @@ describe("runCurate — 카드에 실린 개념은 curated_at을 받는다", () 
   });
 
   /**
-   * 개별 카드의 본문 지문(0066) — single이 "변한 것만" 다시 싣는 근거. 쌍 카드는 "이 둘이 같은가"만 묻고 개념 하나는 보지 않으므로
-   * 지문을 남기지 않는다(그래서 쌍으로만 실린 1편짜리가 다음 회차 single에 선다 — tests/curate/single-on-change.test.ts).
+   * 개별 카드의 본문 지문(0066) — recheck가 "변한 것만" 다시 싣는 근거. 쌍 카드는 "이 둘이 같은가"만 묻고 개념 하나는 보지 않으므로
+   * 지문을 남기지 않는다(그래서 쌍으로만 실린 개념이 다음 회차 recheck에 선다 — tests/curate/recheck-on-change.test.ts).
    */
-  it("fresh·single 카드는 후보가 실어 온 지문을 curated_text_hash에 적고, 쌍 카드는 그 칸을 건드리지 않는다", async () => {
+  it("fresh·recheck 카드는 후보가 실어 온 지문을 curated_text_hash에 적고, 쌍 카드는 그 칸을 건드리지 않는다", async () => {
     const db = await createTestDb();
     await db.insert(methods).values([
       { id: mid(1), name: "KV Cache", slug: "kv-cache" },
@@ -238,7 +275,7 @@ describe("runCurate — 카드에 실린 개념은 curated_at을 받는다", () 
       // 지문은 **후보를 고를 때 읽은 값**이다 — 회차 ①이 method_embeddings에 실제로 쓴 sha256과 일부러 다른 값을 실어,
       // 도장이 그 표를 다시 읽지 않는다는 것을 못박는다(그 사이 재임베딩된 본문을 "본 것"으로 적지 않는다).
       fresh: [concept(mid(1), "kv-cache", [], "고를-때-지문-1"), concept(mid(5), "no-vec", [], "")],
-      single: [concept(mid(2), "rope-scaling", [], "고를-때-지문-2")],
+      recheck: [concept(mid(2), "rope-scaling", [], "고를-때-지문-2")],
       pairs: [{ a: concept(mid(3), "moe", [], "쌍-지문-3"), b: concept(mid(4), "mixture-of-experts", [], "쌍-지문-4"), sim: 0.9 }],
     });
     await runCurate(db, deps());
@@ -256,7 +293,7 @@ describe("runCurate — 카드에 실린 개념은 curated_at을 받는다", () 
   it("못 읽은 개별 묶음은 지문도 안 찍는다 — curated_at과 같은 규율", async () => {
     const db = await createTestDb();
     await db.insert(methods).values([{ id: mid(2), name: "RoPE", slug: "rope-scaling", curatedAt: at(1), curatedTextHash: "옛-지문" }]);
-    vi.mocked(collectCandidates).mockResolvedValue({ ...EMPTY, single: [concept(mid(2), "rope-scaling", [], "새-지문")] });
+    vi.mocked(collectCandidates).mockResolvedValue({ ...EMPTY, recheck: [concept(mid(2), "rope-scaling", [], "새-지문")] });
     vi.mocked(parseCurateOutput).mockReturnValue(UNREADABLE);
     await runCurate(db, deps("모르겠다"));
     const [row] = await db.select({ curatedAt: methods.curatedAt, hash: methods.curatedTextHash }).from(methods);
@@ -408,7 +445,7 @@ describe("runCurate — 쌍 호출 뒤 다르다를 기억한다", () => {
     expect((await db.select().from(curatePairVerdicts)).map((r) => [r.aId, r.bId])).toEqual([[mid(3), mid(4)]]);
   });
 
-  it("쌍 묶음이 비어 있으면 아무것도 기억하지 않는다(fresh·single 호출은 쌍을 모른다)", async () => {
+  it("쌍 묶음이 비어 있으면 아무것도 기억하지 않는다(fresh·recheck 호출은 쌍을 모른다)", async () => {
     const db = await createTestDb();
     await seedPairs(db);
     vi.mocked(collectCandidates).mockResolvedValue({ ...EMPTY, fresh: [concept(mid(1), "a-one")] });

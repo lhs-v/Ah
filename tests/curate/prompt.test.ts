@@ -27,7 +27,7 @@ const candidates: CurateCandidates = {
     definition: "다중 잠재 어텐션 — KV 캐시를 잠재 벡터로 압축한다.",
     papers: [{ id: P1, title: "DeepSeek-V3" }, { id: P2, title: null }],
   })],
-  single: [c({ id: ID_B, slug: "titans", name: "Titans", origin: "auto", paperCount: 1, papers: [{ id: P1, title: "DeepSeek-V3" }] })],
+  recheck: [c({ id: ID_B, slug: "titans", name: "Titans", origin: "auto", paperCount: 1, papers: [{ id: P1, title: "DeepSeek-V3" }] })],
   pairs: [{
     a: c({ id: ID_C, slug: "multi-latent-attention", name: "Multi-latent Attention", origin: "cwc", paperCount: 7, definition: null }),
     b: c({ id: ID_A, slug: "mla", name: "MLA", origin: "auto", paperCount: 3, definition: null }),
@@ -46,8 +46,11 @@ describe("buildCuratePrompt", () => {
     // 개념 중 상당수는 오래전에 생겼지만 상한에 밀려 한 번도 카드에 못 올라온 것들이다(0050).
     expect(p).toContain("아직 큐레이션 카드에 오른 적 없는 개념 1종(오래된 것부터)");
     expect(p).not.toContain("새로 생긴 개념");
-    // single 제목은 "이미 본 것을 다시"가 아니라 사실을 말한다(0066) — 개별로 안 봤거나 본문이 바뀐 것만 선다.
-    expect(p).toContain("논문 1편에만 붙은 개념 중 아직 개별로 안 봤거나 본문이 바뀐 것 1종");
+    // 다시 볼 개념(recheck) 제목은 사실을 말한다(0066) — 개별로 안 봤거나 본문이 바뀐 것만 선다. 편수는 조건이 아니라서(10-05)
+    // 제목이 "1편"을 전제하지 않는다(카드의 "논문 N편"은 그대로다 — 위 "논문 1편"·"논문 7편").
+    expect(p).toContain("이미 카드에 오른 개념 중 아직 개별로 안 봤거나 본문이 바뀐 것 1종");
+    expect(p).not.toContain("논문 1편에만");
+    expect(p).not.toContain("1편이라는 사실");
     expect(p).toContain("비슷한 이름 쌍");
     // 쌍 줄이 가리키는 곳은 **바로 아래 카드**뿐이다 — 묶음별 호출이라 한 프롬프트에 앞 묶음이 없다.
     expect(p).toContain("각 줄의 두 id는 바로 아래 카드를 가리킨다");
@@ -88,16 +91,16 @@ describe("buildCuratePrompt", () => {
 
   it("정의는 CURATE_DEFINITION_CHARS 자에서 잘리고, 프롬프트가 그 숫자를 스스로 말한다", () => {
     const long = "가".repeat(CURATE_DEFINITION_CHARS + 50);
-    const p = buildCuratePrompt({ fresh: [c({ id: ID_A, definition: long })], single: [], pairs: [] });
+    const p = buildCuratePrompt({ fresh: [c({ id: ID_A, definition: long })], recheck: [], pairs: [] });
     expect(p).toContain(`${"가".repeat(CURATE_DEFINITION_CHARS)}…`);
     expect(p).not.toContain("가".repeat(CURATE_DEFINITION_CHARS + 1));
     expect(p).toContain(String(CURATE_DEFINITION_CHARS)); // 잘린다는 사실을 LLM에게 말해 준다(ENRICH_EXCERPT_RULE 관례)
   });
 
   it("빈 묶음·정의 없는 개념은 (없음)으로 선다 — 빈 자리가 서식 오류로 읽히지 않게", () => {
-    const p = buildCuratePrompt({ fresh: [], single: [], pairs: [] });
+    const p = buildCuratePrompt({ fresh: [], recheck: [], pairs: [] });
     expect(p.match(/\(없음\)/g) ?? []).toHaveLength(3);
-    const q = buildCuratePrompt({ fresh: [c({ id: ID_A, definition: "   " })], single: [], pairs: [] });
+    const q = buildCuratePrompt({ fresh: [c({ id: ID_A, definition: "   " })], recheck: [], pairs: [] });
     expect(q).toContain("정의: (없음)");
   });
 
