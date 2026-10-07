@@ -37,6 +37,7 @@ import { EntityMapLegend } from "./entity-map-legend";
 import { EntityMapCard, OthersCard } from "./entity-map-card";
 import { GROUP_DIVIDER, PANEL } from "./panel-style";
 import { apiCall } from "@/app/api-call";
+import { FS_BADGE } from "@/app/home/home-scale";
 
 export type EntityMapClientProps = { initialLens: Lens; initialLayout: LayoutKind; modeSegment?: React.ReactNode };
 
@@ -1017,7 +1018,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
             }}
           />
         ) : (
-          <div style={{ fontSize: 11, lineHeight: 1.4, color: error ? "var(--accent-gold)" : "var(--muted)" }}>{notice}</div>
+          <div style={{ fontSize: FS_BADGE, lineHeight: 1.4, color: error ? "var(--accent-gold)" : "var(--muted)" }}>{notice}</div>
         )}
       </div>
       {selectedNode && map && derived && (

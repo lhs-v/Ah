@@ -11,12 +11,13 @@ import type { EntityMap, LayoutKind, Lens } from "@/entity-map/types";
 import { HIST_H, MIN_PAPERS_MAX } from "@/entity-map/vocab";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { BTN, GROUP_DIVIDER, PANEL_INK, seg, toggle } from "./panel-style";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 export const LENS_LABEL: Record<Lens, string> = { institution: "기관", author: "저자" };
 export const LAYOUT_LABEL: Record<LayoutKind, string> = { time: "시간축", force: "관계" };
 export const DOTTED_LABEL: Record<Lens, string> = { institution: "이동", author: "공저" };
 
-const note: React.CSSProperties = { marginTop: 4, fontSize: 11, lineHeight: 1.4, color: "var(--muted)" };
+const note: React.CSSProperties = { marginTop: 4, fontSize: FS_BADGE, lineHeight: 1.4, color: "var(--muted)" };
 const dot: React.CSSProperties = { flex: "0 0 8px", width: 8, height: 8, borderRadius: "50%" };
 
 export type EntityMapLegendProps = {
@@ -38,7 +39,7 @@ export function EntityMapLegend(p: EntityMapLegendProps): React.JSX.Element {
   const maxC = ys.reduce((acc, y) => Math.max(acc, histogram[y] ?? 0), 1);
   const hullOff = p.layout !== "force";
   return (
-    <div style={{ fontSize: 12, color: PANEL_INK }}>
+    <div style={{ fontSize: FS[0], color: PANEL_INK }}>
       {/* [1] 렌즈 · 배치 */}
       <div style={{ display: "flex", gap: 4 }}>
         {(["institution", "author"] as const).map((l) => (
@@ -145,7 +146,7 @@ export function EntityMapLegend(p: EntityMapLegendProps): React.JSX.Element {
       <div style={GROUP_DIVIDER} />
 
       {/* [4] 앵커 색(anchor-legend 색 표 읽기 전용) + 잔여 */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 11 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: FS_BADGE }}>
         {p.anchors.map((a) => (
           <div key={a.id} style={{ display: "flex", alignItems: "center", gap: 5 }}>
             <span style={{ ...dot, background: a.hue }} />
@@ -164,12 +165,12 @@ export function EntityMapLegend(p: EntityMapLegendProps): React.JSX.Element {
       <div style={GROUP_DIVIDER} />
 
       {/* [5] 표시 N / 전체 M · 그 외 K · 빈 상태 */}
-      <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: FS_BADGE }}>
         <span>{`표시 ${p.shown} / 전체 ${p.total}`}</span>
         <button
           onClick={p.onOthers}
           disabled={p.others.count === 0}
-          style={{ ...BTN, padding: "2px 8px", fontSize: 11, minHeight: 24 }}
+          style={{ ...BTN, padding: "2px 8px", fontSize: FS_BADGE, minHeight: 24 }}
         >
           {`그 외 ${p.others.count}`}
         </button>

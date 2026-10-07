@@ -17,6 +17,7 @@ import { CARD, CardHead, CardRow, CardSection, CardShell, SigChip, clamp2 } from
 import { edgeKey, rangeStats } from "./entity-map-ui";
 import { LENS_LABEL } from "./entity-map-legend";
 import { BTN } from "./panel-style";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 type Row = { edge: EntityEdge; otherId: string; other: string; out: boolean; n: number };
 
@@ -60,15 +61,15 @@ function movementEvidence(e: EntityEdge, map: EntityMap, inRange: (pid: string |
 function Stat({ label, value, sub }: { label: string; value: number; sub?: string }) {
   return (
     <div>
-      <div style={{ fontSize: 10, color: CARD.muted }}>{label}</div>
-      <div style={{ fontSize: 16, fontWeight: 600 }}>{value}</div>
-      {sub != null && <div style={{ fontSize: 10, color: CARD.muted }}>{sub}</div>}
+      <div style={{ fontSize: FS_BADGE, color: CARD.muted }}>{label}</div>
+      <div style={{ fontSize: FS[1], fontWeight: 600 }}>{value}</div>
+      {sub != null && <div style={{ fontSize: FS_BADGE, color: CARD.muted }}>{sub}</div>}
     </div>
   );
 }
 
 function Empty() {
-  return <div style={{ fontSize: 11, color: CARD.muted }}>없음</div>;
+  return <div style={{ fontSize: FS_BADGE, color: CARD.muted }}>없음</div>;
 }
 
 /** 앵커 막대 — share(앵커 비율)를 앵커 색 구간으로(RGB 혼합 없음, 범례 색과 1:1). 전부 잔여면 회색 한 줄. */
@@ -77,7 +78,7 @@ function AnchorBar({ share, map }: { share: number[]; map: EntityMap }) {
     return (
       <div>
         <div style={{ height: 8, borderRadius: 4, background: RESIDUAL_HUE }} />
-        <div style={{ fontSize: 11, color: CARD.muted, marginTop: 4 }}>앵커 없음 — 전부 잔여</div>
+        <div style={{ fontSize: FS_BADGE, color: CARD.muted, marginTop: 4 }}>앵커 없음 — 전부 잔여</div>
       </div>
     );
   }
@@ -89,7 +90,7 @@ function AnchorBar({ share, map }: { share: number[]; map: EntityMap }) {
           <span key={i} style={{ flex: `0 0 ${pct(s)}%`, background: map.anchors[i]?.hue ?? RESIDUAL_HUE }} />
         ))}
       </div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 10px", fontSize: 11, marginTop: 4 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 10px", fontSize: FS_BADGE, marginTop: 4 }}>
         {parts.map(({ s, i }) => (
           <span key={i} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
             <span style={{ width: 8, height: 8, borderRadius: "50%", background: map.anchors[i]?.hue ?? RESIDUAL_HUE }} />
@@ -149,9 +150,9 @@ export function EntityMapCard({ node, map, range, share, onSelect, onClose, onTo
           <Stat label="load 유입" value={node.inLoad} />
           <Stat label="load 유출" value={node.outLoad} />
         </div>
-        <div style={{ fontSize: 11, color: CARD.muted, marginTop: 6 }}>{`자기 인용 ${node.selfCites} · 활동 ${spanText(node.span)}`}</div>
+        <div style={{ fontSize: FS_BADGE, color: CARD.muted, marginTop: 6 }}>{`자기 인용 ${node.selfCites} · 활동 ${spanText(node.span)}`}</div>
         {!full && (
-          <div style={{ fontSize: 11, color: CARD.neutral, marginTop: 2 }}>{`범위 ${range[0]}–${range[1]} 안 ${inRangeCount}편`}</div>
+          <div style={{ fontSize: FS_BADGE, color: CARD.neutral, marginTop: 2 }}>{`범위 ${range[0]}–${range[1]} 안 ${inRangeCount}편`}</div>
         )}
       </CardSection>
 
@@ -186,7 +187,7 @@ export function EntityMapCard({ node, map, range, share, onSelect, onClose, onTo
                 <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
                   <SigChip on>{`${r.n}건`}</SigChip>
                   {movementEvidence(r.edge, map, inRange).map((line, i) => (
-                    <span key={i} style={{ fontSize: 11, color: CARD.muted, ...clamp2 }}>{line}</span>
+                    <span key={i} style={{ fontSize: FS_BADGE, color: CARD.muted, ...clamp2 }}>{line}</span>
                   ))}
                 </div>
               }
@@ -215,11 +216,11 @@ export function EntityMapCard({ node, map, range, share, onSelect, onClose, onTo
                 borderTop: `1px solid ${CARD.rowBorder}`, opacity: inRange(pid) ? 1 : 0.45, // 0.45 = graph3 컨트롤 비활성 불투명도 사본
               }}
             >
-              <span style={{ flex: "0 0 34px", fontSize: 11, color: CARD.muted }}>{p?.year ?? "—"}</span>
+              <span style={{ flex: "0 0 34px", fontSize: FS_BADGE, color: CARD.muted }}>{p?.year ?? "—"}</span>
               <a
                 href={withFrom(`/papers/${pid}`, from)}
                 title={p?.title ?? pid}
-                style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: "inherit", textDecoration: "none", ...clamp2 }}
+                style={{ flex: 1, minWidth: 0, fontSize: FS[0], color: "inherit", textDecoration: "none", ...clamp2 }}
               >
                 {p?.title ?? pid}
               </a>
@@ -233,7 +234,7 @@ export function EntityMapCard({ node, map, range, share, onSelect, onClose, onTo
           <button onClick={onToggleCollapse} style={{ ...BTN, width: "100%" }}>
             {map.collapsed ? "상위 기관 펼치기" : "상위 기관으로 접기"}
           </button>
-          <div style={{ fontSize: 11, color: CARD.muted, marginTop: 4 }}>전역 토글 — 모든 기관에 적용</div>
+          <div style={{ fontSize: FS_BADGE, color: CARD.muted, marginTop: 4 }}>전역 토글 — 모든 기관에 적용</div>
         </CardSection>
       )}
       {/* ego 포커스 뷰(E3) — 이 노드를 화면 가운데에, 이웃을 동심원에. 이미 중심이면 해제(원래 배치로). */}
@@ -262,14 +263,14 @@ export function OthersCard({ others, lens, onClose }: {
             <a
               href={withFrom(`${base}/${s.slug}`, from)}
               title={s.name}
-              style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: "inherit", textDecoration: "none", ...clamp2 }}
+              style={{ flex: 1, minWidth: 0, fontSize: FS[0], color: "inherit", textDecoration: "none", ...clamp2 }}
             >
               {s.name}
             </a>
             <SigChip on>{`${s.papers}편`}</SigChip>
           </div>
         ))}
-        <div style={{ fontSize: 11, color: CARD.muted, marginTop: 6 }}>문턱을 낮추면 지도에 나타납니다</div>
+        <div style={{ fontSize: FS_BADGE, color: CARD.muted, marginTop: 6 }}>문턱을 낮추면 지도에 나타납니다</div>
       </CardSection>
     </CardShell>
   );

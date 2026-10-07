@@ -18,6 +18,7 @@ import { apiCall } from "@/app/api-call";
 import { ACTION } from "@/app/terms";
 import { isStrongMention, mentionSuffix } from "@/citations/tier";
 import { yearStr } from "@/lib/year";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 type Item = {
   id: string; title: string; publicationDate: string | null; intent: string | null; insight: string | null;
@@ -82,7 +83,7 @@ const satDot = (shape: SatShape) => (
 function ResourceRow({ shape, name, href, title, value }: { shape: SatShape; name: string; href?: string; title?: string; value?: React.ReactNode }) {
   const nameStyle: React.CSSProperties = { color: "var(--link)", textDecoration: "none", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
   return (
-    <div title={title} style={{ display: "flex", alignItems: "baseline", gap: 6, fontSize: 12, padding: "2px 0" }}>
+    <div title={title} style={{ display: "flex", alignItems: "baseline", gap: 6, fontSize: FS[0], padding: "2px 0" }}>
       {satDot(shape)}
       {href ? (
         <a href={href} target="_blank" rel="noopener noreferrer" style={{ ...nameStyle, flex: 1, minWidth: 0 }}>{name}</a>
@@ -188,10 +189,10 @@ export function LineageCard({
 
   const actionBtn: React.CSSProperties = {
     background: "none", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)",
-    fontSize: 12, padding: "3px 8px", cursor: "pointer", whiteSpace: "nowrap",
+    fontSize: FS[0], padding: "3px 8px", cursor: "pointer", whiteSpace: "nowrap",
   };
   const metricCol: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 1 };
-  const metricLabel: React.CSSProperties = { fontSize: 10, color: "var(--muted)" };
+  const metricLabel: React.CSSProperties = { fontSize: FS_BADGE, color: "var(--muted)" };
 
   // 메타 줄 = 저자·연도·출처·기관(Area는 왼쪽 색 스트립이 대신 — 07-20 메타에서 제거).
   const metaText = [extra?.authorsLabel, extra?.year, extra?.venueDisplay, extra?.org].filter(Boolean).join(" · ");
@@ -215,20 +216,20 @@ export function LineageCard({
           <div style={{ display: "flex", gap: 16, alignItems: "baseline", flexWrap: "wrap" }}>
             <div style={metricCol}>
               <div style={metricLabel}>피인용</div>
-              <div style={{ fontSize: 13 }}>
+              <div style={{ fontSize: FS[0] }}>
                 {extra.citationCount != null ? extra.citationCount.toLocaleString() : "—"}
               </div>
             </div>
             <div style={metricCol}>
               {/* G-3 용어 브리지: 이 수치가 아래 신호 칩 "Highly Influential"과 같은 S2 개념임을 잇는다 */}
               <div style={metricLabel} title="S2 Highly Influential Citations — 신호 칩의 Highly Influential과 같은 개념">영향력(HI)</div>
-              <div style={{ fontSize: 13, color: GOLD }}>
+              <div style={{ fontSize: FS[0], color: GOLD }}>
                 {extra.influentialCitationCount != null && extra.influentialCitationCount > 0 ? extra.influentialCitationCount.toLocaleString() : "—"}
               </div>
             </div>
             <div style={metricCol}>
               <div style={metricLabel}>서재 연결</div>
-              <div style={{ fontSize: 13 }}>{extra.degree}</div>
+              <div style={{ fontSize: FS[0] }}>{extra.degree}</div>
             </div>
           </div>
 
@@ -287,13 +288,13 @@ export function LineageCard({
       {/* ── ③ 관계 — Cites(→금)·Cited by(←청록) 통합 한 섹션. 신호 3칩·2줄 클램프·점진 확장. ── */}
       {error ? (
         <CardSection label="관계">
-          <p style={{ opacity: 0.6, color: "var(--err)", fontSize: 13, margin: 0 }}>
+          <p style={{ opacity: 0.6, color: "var(--err)", fontSize: FS[0], margin: 0 }}>
             관계를 불러오지 못했습니다.{" "}
             <button onClick={() => setReloadKey((k) => k + 1)} style={actionBtn}>다시 불러오기</button>
           </p>
         </CardSection>
       ) : !lineage ? (
-        <CardSection label="관계"><p style={{ opacity: 0.5, fontSize: 13, margin: 0 }}>불러오는 중…</p></CardSection>
+        <CardSection label="관계"><p style={{ opacity: 0.5, fontSize: FS[0], margin: 0 }}>불러오는 중…</p></CardSection>
       ) : (
         <>
           <CardSection
@@ -306,7 +307,7 @@ export function LineageCard({
             }
           >
             {relations.length === 0 ? (
-              <div style={{ color: "var(--muted)", fontSize: 11, opacity: 0.6, padding: "4px 0" }}>서재 안에 연결된 논문 없음</div>
+              <div style={{ color: "var(--muted)", fontSize: FS_BADGE, opacity: 0.6, padding: "4px 0" }}>서재 안에 연결된 논문 없음</div>
             ) : (
               <div>
                 {shownRelations.map(({ it, dir }) => (
@@ -326,7 +327,7 @@ export function LineageCard({
                         //   카드는 클라 상호작용 후에만 렌더 — window 접근 안전(SSR 불일치 없음).
                         href={withFrom(`/papers/${it.id}`, currentPathWithQuery("/graph"))}
                         title="논문 열기"
-                        style={{ fontSize: 11, color: "var(--link)", textDecoration: "none", whiteSpace: "nowrap" }}
+                        style={{ fontSize: FS_BADGE, color: "var(--link)", textDecoration: "none", whiteSpace: "nowrap" }}
                       >
                         {ACTION.openPaper}
                       </a>
@@ -336,7 +337,7 @@ export function LineageCard({
                 {moreCount > 0 && (
                   <button
                     onClick={() => setShownCount((n) => n + 5)}
-                    style={{ background: "none", border: "none", color: "var(--link)", fontSize: 11, cursor: "pointer", padding: "6px 0 0 42px" }}
+                    style={{ background: "none", border: "none", color: "var(--link)", fontSize: FS_BADGE, cursor: "pointer", padding: "6px 0 0 42px" }}
                   >
                     {moreCount}개 더 ▼
                   </button>
@@ -350,7 +351,7 @@ export function LineageCard({
                 <button
                   onClick={() => setNominalOpen((v) => !v)}
                   title="명목 인용 — 실질 신호(영향력·방법론·본문 멘션) 없이 계보 표기로 남은 인용(예: 삼각형 빗변)"
-                  style={{ background: "none", border: "none", color: "var(--muted)", fontSize: 11, cursor: "pointer", padding: 0 }}
+                  style={{ background: "none", border: "none", color: "var(--muted)", fontSize: FS_BADGE, cursor: "pointer", padding: 0 }}
                 >
                   {nominalOpen ? "▾" : "▸"} 명목 인용 {nominal.length} <span style={{ opacity: 0.6 }}>— 실질 신호 없음</span>
                 </button>
@@ -359,7 +360,7 @@ export function LineageCard({
                     {nominal.map(({ it, dir }) => (
                       <li
                         key={`${dir}:${it.id}`}
-                        style={{ listStyle: "none", padding: "4px 0", borderTop: "1px solid rgba(30,37,64,0.45)", fontSize: 11, cursor: onSelectItem ? "pointer" : undefined }}
+                        style={{ listStyle: "none", padding: "4px 0", borderTop: "1px solid rgba(30,37,64,0.45)", fontSize: FS_BADGE, cursor: onSelectItem ? "pointer" : undefined }}
                         onClick={onSelectItem ? () => onSelectItem(it.id) : undefined}
                         onMouseEnter={onHoverItem ? () => onHoverItem(it.id) : undefined}
                         onMouseLeave={onHoverItem ? () => onHoverItem(null) : undefined}
@@ -375,7 +376,7 @@ export function LineageCard({
             )}
 
             {lineage.crossCount > 0 && (
-              <div style={{ fontSize: 12, marginTop: 10, color: TEAL }} title="내 밑줄이 세상의 피인용 문장과 근접한 수(E-4 §5)">
+              <div style={{ fontSize: FS[0], marginTop: 10, color: TEAL }} title="내 밑줄이 세상의 피인용 문장과 근접한 수(E-4 §5)">
                 ✦ 주목 교차 {lineage.crossCount}
               </div>
             )}

@@ -3,6 +3,7 @@ import { db } from "@/db/client";
 import { loadGraph2 } from "@/graph/query2";
 import { backTarget, backLabel, backLinkRedundant } from "@/app/nav-back";
 import { NAV_TAB_HREFS, NAV_BAR_H } from "@/app/nav-tabs";
+import { FS } from "@/app/home/home-scale";
 import Graph3Client from "./graph3-client";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +30,7 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
           캔버스 wrapper(graph3-client 최상위)가 flex:1이라 헤더 유무와 무관하게 남은 높이를 정확히 채운다. */}
       {showBack && (
         <header style={{ padding: "0.5rem 1rem", borderBottom: "1px solid var(--border)", color: "var(--text)", display: "flex", alignItems: "center", gap: 12 }}>
-          <Link href={back} style={{ fontSize: 13, color: "var(--muted)", flex: "0 0 auto" }}>{backLabel(back)}</Link>
+          <Link href={back} style={{ fontSize: FS[0], color: "var(--muted)", flex: "0 0 auto" }}>{backLabel(back)}</Link>
         </header>
       )}
       <Graph3Client graph={graph} initialFocusId={focus} arrive={arrive} />

@@ -45,6 +45,7 @@ import { parseEntityUrl } from "./entity-map-ui";
 import { cmpStr } from "@/lib/cmp";
 import { BTN, BTN_SM, GROUP_DIVIDER, PANEL, PANEL_INK, SEG_ON_BG, seg, toggle } from "./panel-style";
 import { apiCall } from "@/app/api-call";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
@@ -111,7 +112,7 @@ function LegendPanel({ mode, areas, venueFieldColor }: { mode: string; areas: Ar
   //   도넛 Top3와 같은 topAreaLabels를 쓴다: 같은 순서·같은 접기 규칙(두 범례가 다른 말을 하지 않게).
   const areaKey = showsAreaKey(mode, venueFieldColor) ? topAreaLabels(areas) : null;
   return (
-    <details style={{ marginTop: 6, fontSize: 11, color: "var(--muted)" }}>
+    <details style={{ marginTop: 6, fontSize: FS_BADGE, color: "var(--muted)" }}>
       <summary style={{ cursor: "pointer", listStyle: "revert" }}>범례</summary>
       <div style={{ display: "flex", flexDirection: "column", gap: 3, marginTop: 5, lineHeight: 1.5 }}>
         <LegendRow kind="line" color={C.anc} label="금 = 조상(과거로 · 이 논문이 인용)" />
@@ -1863,7 +1864,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           </button>
         ))}
       </div>
-      <div style={{ marginTop: 5, fontSize: 11, lineHeight: 1.35, color: "var(--muted)" }}>
+      <div style={{ marginTop: 5, fontSize: FS_BADGE, lineHeight: 1.35, color: "var(--muted)" }}>
         {GRAPH_MODE_COPY[mode].description}
       </div>
     </>
@@ -1943,7 +1944,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           style={{ width: "100%", boxSizing: "border-box", padding: 10, borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", minHeight: 40, opacity: fire ? 0.45 : 1 }}
         />
         {searchMatch && (
-          <div style={{ marginTop: 3, fontSize: 11, color: "var(--muted)" }}>
+          <div style={{ marginTop: 3, fontSize: FS_BADGE, color: "var(--muted)" }}>
             {/* 출처 필터 활성 시 실제 선명 개수와 어긋나지 않게 교집합 표기(07-19 리뷰 — Enter 대상과 동일). */}
             {[...searchMatch].filter(venueMatch).length}편 · Enter로 첫 매치 이동
           </div>
@@ -1959,7 +1960,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           onChange={(e) => { markPointer(); setVenueSpotlight(e.target.value || null); }}
           title={fire ? "점화 해제 후 적용" : undefined}
           style={{
-            width: "100%", boxSizing: "border-box", padding: "6px 8px", borderRadius: 6, fontSize: 12,
+            width: "100%", boxSizing: "border-box", padding: "6px 8px", borderRadius: 6, fontSize: FS[0],
             minHeight: 32, cursor: "pointer", opacity: fire ? 0.45 : 1,
             border: `1px solid ${venueSpotlight ? "var(--accent-teal)" : "var(--border)"}`,
             background: venueSpotlight ? SEG_ON_BG : "var(--surface)",
@@ -1987,7 +1988,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
                   onClick={() => { markPointer(); setAreaIsolate((cur) => (cur === area ? null : area)); }}
                   title={fire ? "점화 해제 후 적용" : undefined}
                   style={{
-                    display: "flex", alignItems: "center", gap: 4, fontSize: 11, cursor: "pointer",
+                    display: "flex", alignItems: "center", gap: 4, fontSize: FS_BADGE, cursor: "pointer",
                     background: active ? SEG_ON_BG : "transparent",
                     border: `1px solid ${active ? "var(--accent-teal)" : "var(--border)"}`,
                     borderRadius: 12, padding: "3px 8px", color: PANEL_INK, minHeight: 32,
@@ -2049,7 +2050,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         </div>
         {/* venue 전용: v2 흐름은 "레인 클릭 시만"이라 상시 흐름 토글 없음(§R5 — "전체 흐름" 폐지). */}
         {mode === "venue" && venueSelKey == null && (
-          <div style={{ display: "flex", marginTop: 4, fontSize: 11, color: "var(--muted)", lineHeight: 1.4 }}>
+          <div style={{ display: "flex", marginTop: 4, fontSize: FS_BADGE, color: "var(--muted)", lineHeight: 1.4 }}>
             레인 클릭 → 그 출처의 지식 흐름·논문 강조·카드
           </div>
         )}
@@ -2093,7 +2094,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           </div>
         )}
         {growth && (
-          <div style={{ marginTop: 6, color: "var(--text)", fontSize: 12 }}>지난 방문 이후 +논문 {growth.papers}</div>
+          <div style={{ marginTop: 6, color: "var(--text)", fontSize: FS[0] }}>지난 방문 이후 +논문 {growth.papers}</div>
         )}
         {/* 범례(G-2b, V-7): 접이식·기본 접힘 — 모드별 무의미 항목 숨김. */}
         {/* 앵커 범례(앵커 묶음 A6) — 순서·내리기·경고·승격 제안. 모드 무관 상시, 기본 펼침. */}
@@ -2102,7 +2103,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         {/* 하단 힌트(§6): muted 11px, 패널 240px에서 **2줄 이내**. 상호작용 관례 요약 — 항목이 늘면
             문구를 줄여 2줄을 지킨다(리뷰 라운드 1: 풀어 쓴 4항목이 3줄로 접혔다).
             (G 계보만·shift 비교·깊이는 폐지 — 07-16~17) */}
-        <div style={{ marginTop: 6, fontSize: 11, color: "var(--muted)", lineHeight: 1.4 }}>
+        <div style={{ marginTop: 6, fontSize: FS_BADGE, color: "var(--muted)", lineHeight: 1.4 }}>
           <span style={{ color: C.anc }}>점화</span> 클릭 · Esc/배경 해제 · 카드 호버=강조 · 허브=읽기
         </div>
       </div>
@@ -2883,13 +2884,13 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           style={{
             position: "absolute", zIndex: 4, left: "50%", top: "50%", transform: "translate(-50%, -50%)",
             pointerEvents: "none", background: "rgba(12,16,32,0.96)", color: "var(--text)",
-            padding: "8px 12px", borderRadius: 8, border: "1px solid var(--border)", fontSize: 12,
+            padding: "8px 12px", borderRadius: 8, border: "1px solid var(--border)", fontSize: FS[0],
             maxWidth: 280, textAlign: "center",
           }}
         >
           <strong style={{ color: "var(--accent-gold)" }}>{absorbedInfo.count}편 흡수</strong>
           {absorbedInfo.reps.length > 0 && (
-            <div style={{ marginTop: 4, fontSize: 11, color: "var(--muted)", lineHeight: 1.5 }}>
+            <div style={{ marginTop: 4, fontSize: FS_BADGE, color: "var(--muted)", lineHeight: 1.5 }}>
               대표: {absorbedInfo.reps.join(" · ")}
             </div>
           )}
@@ -2904,13 +2905,13 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             style={{
               position: "absolute", zIndex: 4, left: Math.max(8, stubPopover.sx + 8), top: Math.max(8, stubPopover.sy + 8),
               background: "rgba(12,16,32,0.98)", color: "var(--text)", padding: "10px 12px",
-              borderRadius: 8, border: "1px solid var(--border)", fontSize: 12, maxWidth: 260,
+              borderRadius: 8, border: "1px solid var(--border)", fontSize: FS[0], maxWidth: 260,
             }}
           >
             <div style={{ fontWeight: 600, marginBottom: 2, lineHeight: 1.4 }}>{stubPopover.node.title}</div>
-            <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 8 }}>코퍼스 밖 · arXiv {arxivId}</div>
+            <div style={{ fontSize: FS_BADGE, color: "var(--muted)", marginBottom: 8 }}>코퍼스 밖 · arXiv {arxivId}</div>
             {collectState === "queued" ? (
-              <span style={{ fontSize: 12, color: "var(--muted)" }}>수집 중…</span>
+              <span style={{ fontSize: FS[0], color: "var(--muted)" }}>수집 중…</span>
             ) : (
               <button
                 onClick={async () => {
@@ -2957,7 +2958,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           style={{
             position: "absolute", zIndex: 4, left: 8, top: 60,
             background: "rgba(12,16,32,0.92)", color: "var(--muted)", padding: "4px 10px",
-            borderRadius: 6, border: "1px solid var(--border)", fontSize: 11, pointerEvents: "none",
+            borderRadius: 6, border: "1px solid var(--border)", fontSize: FS_BADGE, pointerEvents: "none",
           }}
         >
           군집 배치 실패 — 계보 위치로 표시
@@ -3128,35 +3129,35 @@ function StatsPanel({
       style={{
         position: "absolute", zIndex: 5, right: 8, bottom: 8, width: 260, maxWidth: "calc(100vw - 32px)",
         maxHeight: "70vh", overflowY: "auto", background: "rgba(12,16,32,0.96)", color: "var(--text)",
-        padding: 12, borderRadius: 8, border: "1px solid var(--border)", fontSize: 12,
+        padding: 12, borderRadius: 8, border: "1px solid var(--border)", fontSize: FS[0],
       }}
     >
-      <button onClick={onClose} style={{ float: "right", background: "none", border: "none", color: "var(--muted)", fontSize: 18, cursor: "pointer", lineHeight: 1 }}>×</button>
-      <strong style={{ fontSize: 13 }}>지도 통계</strong>
+      <button onClick={onClose} style={{ float: "right", background: "none", border: "none", color: "var(--muted)", fontSize: FS[1], cursor: "pointer", lineHeight: 1 }}>×</button>
+      <strong style={{ fontSize: FS[0] }}>지도 통계</strong>
       {!stats ? (
         <p style={{ opacity: 0.5, marginTop: 8 }}>불러오는 중…</p>
       ) : (
         <>
-          <div style={{ marginTop: 10, color: "var(--muted)", fontSize: 11 }}>연도 분포</div>
+          <div style={{ marginTop: 10, color: "var(--muted)", fontSize: FS_BADGE }}>연도 분포</div>
           <canvas ref={histRef} width={236} height={24} style={{ width: "100%", height: 24, display: "block", marginTop: 2 }} />
           <div style={{ display: "flex", gap: 12, marginTop: 10, alignItems: "center" }}>
             <div>
               {/* G-1: 이 패널에서 앵커 구성만 모집단이 다르다 — 연도 분포·미읽음%는 서재 전량,
                   앵커 구성은 지도에 떠 있는 논문(active)뿐이다(범례와 같은 답을 내야 하므로).
                   내린 논문이 도넛만 움직이고 히스토그램은 안 움직이는 이유를 캡션으로 밝힌다. */}
-              <div style={{ color: "var(--muted)", fontSize: 11 }}>앵커 구성 <span style={{ opacity: 0.65 }}>· 지도 기준</span></div>
+              <div style={{ color: "var(--muted)", fontSize: FS_BADGE }}>앵커 구성 <span style={{ opacity: 0.65 }}>· 지도 기준</span></div>
               <canvas ref={donutRef} width={72} height={72} style={{ width: 72, height: 72, marginTop: 2 }} />
             </div>
             <div style={{ flex: 1 }}>
               {unreadPct != null && (
                 <div style={{ marginBottom: 6 }}>
-                  <span style={{ fontSize: 18, fontWeight: 700 }}>{unreadPct}%</span>
-                  <span style={{ color: "var(--muted)", fontSize: 11 }}> 미읽음</span>
+                  <span style={{ fontSize: FS[1], fontWeight: 700 }}>{unreadPct}%</span>
+                  <span style={{ color: "var(--muted)", fontSize: FS_BADGE }}> 미읽음</span>
                 </div>
               )}
               <div>
-                <span style={{ fontSize: 15, fontWeight: 700, color: "var(--accent-gold)" }}>{stats.pendingCitations}</span>
-                <span style={{ color: "var(--muted)", fontSize: 11 }}> 인용 확인 대기</span>
+                <span style={{ fontSize: FS[1], fontWeight: 700, color: "var(--accent-gold)" }}>{stats.pendingCitations}</span>
+                <span style={{ color: "var(--muted)", fontSize: FS_BADGE }}> 인용 확인 대기</span>
               </div>
             </div>
           </div>
@@ -3166,14 +3167,14 @@ function StatsPanel({
           {areaTop && areaTop.rows.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 2, marginTop: 6 }}>
               {areaTop.rows.map((a) => (
-                <div key={a.key ?? a.name} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11 }}>
+                <div key={a.key ?? a.name} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: FS_BADGE }}>
                   <span style={{ flex: "0 0 8px", width: 8, height: 8, borderRadius: "50%", background: a.hue }} />
                   <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={a.name}>{a.name}</span>
                   <span style={{ color: "var(--muted)", flexShrink: 0 }}>{a.count}</span>
                 </div>
               ))}
               {areaTop.restCount > 0 && (
-                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--muted)" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: FS_BADGE, color: "var(--muted)" }}>
                   <span style={{ flex: "0 0 8px" }} />
                   <span style={{ flex: 1, minWidth: 0 }}>그 외</span>
                   <span style={{ flexShrink: 0 }}>{areaTop.restCount}</span>
@@ -3184,7 +3185,7 @@ function StatsPanel({
           {/* 스텁 Top5(클릭 → centerAt) */}
           {stats.stubTop.length > 0 && (
             <>
-              <div style={{ marginTop: 10, color: "var(--muted)", fontSize: 11 }}>미보유 상위(스텁)</div>
+              <div style={{ marginTop: 10, color: "var(--muted)", fontSize: FS_BADGE }}>미보유 상위(스텁)</div>
               {stats.stubTop.slice(0, 5).map((s, i) => (
                 <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 6, marginTop: 3 }}>
                   <button
@@ -3195,7 +3196,7 @@ function StatsPanel({
                   >
                     {s.citedTitle ?? s.citedArxivId ?? "?"}
                   </button>
-                  <span style={{ color: "var(--muted)", fontSize: 11, alignSelf: "center" }}>{s.citers}</span>
+                  <span style={{ color: "var(--muted)", fontSize: FS_BADGE, alignSelf: "center" }}>{s.citers}</span>
                 </div>
               ))}
             </>
@@ -3203,7 +3204,7 @@ function StatsPanel({
           {/* 괴리 Top3: 중립 헤더 + 방향 표기 */}
           {stats.divergenceTop.length > 0 && (
             <>
-              <div style={{ marginTop: 10, color: "var(--muted)", fontSize: 11 }}>중심성 괴리 Top3</div>
+              <div style={{ marginTop: 10, color: "var(--muted)", fontSize: FS_BADGE }}>중심성 괴리 Top3</div>
               {stats.divergenceTop.slice(0, 3).map((d, i) => {
                 const n = Math.round(Math.abs(d.signed));
                 const isLib = d.direction === "library";
@@ -3211,7 +3212,7 @@ function StatsPanel({
                 const dirColor = isLib ? "var(--accent-gold)" : "var(--muted)";
                 const tooltip = `서재 내 피인용 순위가 세계 인용수 순위보다 ${n}계단 ${isLib ? "위" : "아래"}`;
                 return (
-                  <div key={i} style={{ marginTop: 3, fontSize: 11, display: "flex", gap: 4, alignItems: "center" }} title={tooltip}>
+                  <div key={i} style={{ marginTop: 3, fontSize: FS_BADGE, display: "flex", gap: 4, alignItems: "center" }} title={tooltip}>
                     <span style={{ color: dirColor, fontWeight: 600, flexShrink: 0 }}>{dirLabel}</span>
                     <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }} title={d.title}>{d.title}</span>
                     <span style={{ color: "var(--muted)", flexShrink: 0 }}>{n}</span>

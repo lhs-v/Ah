@@ -13,6 +13,7 @@ import { CardShell, CardHead, CardSection, CardRow, CARD } from "./card-shell";
 // G-2b: 지역 상수를 공용 승격(@/app/ui) — 클램프 2규칙(제목 1줄/요약 2줄)의 단일 출처.
 import { clampInline } from "@/app/ui";
 import { NONE_SLUG } from "@/insights/venue-constants";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 /** 카드 → 밖으로 나가는 행동 줄(감사 B5 A108 — 출처 카드는 href가 0인 막다른 카드였다). 서재 필터(slug 있을 때)와
  *  출처 목록(/venues). 두 목적지 모두 목록 화면이라 ?from을 읽지 않는다 — 싣지 않는다(복귀는 nav 탭). */
@@ -20,7 +21,7 @@ function VenueCardLinks({ slug }: { slug: string | null }) {
   const link: React.CSSProperties = { color: "var(--link)", textDecoration: "none" };
   return (
     <CardSection>
-      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 12 }}>
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: FS[0] }}>
         {slug && <a href={`/library?venue=${encodeURIComponent(slug)}`} style={link}>서재에서 이 출처 →</a>}
         <a href="/venues" style={link}>출처 목록 →</a>
       </div>
@@ -64,7 +65,7 @@ export function VenueDetailCard({ card, onClose, onSelectPaper, onHoverPaper }: 
               <span key={a.key} style={{ width: `${(a.count / total) * 100}%`, background: a.hue }} title={`${a.name} ${a.count}편`} />
             ))}
           </div>
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: 10, color: "#aeb6d6" }}>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: FS_BADGE, color: "#aeb6d6" }}>
             {card.areaBreakdown.map((a) => (
               <span key={a.key}>
                 <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 2, background: a.hue, marginRight: 4 }} />
@@ -81,21 +82,21 @@ export function VenueDetailCard({ card, onClose, onSelectPaper, onHoverPaper }: 
           {card.topPapers.map((p) => (
             <CardRow key={p.id} dir="" title={p.title}
               onClick={() => onSelectPaper(p.id)} onHover={(on) => onHoverPaper(on ? p.id : null)}
-              signals={p.citationCount != null ? <span style={{ fontSize: 10, color: CARD.muted }}>인용 {p.citationCount.toLocaleString()}</span> : undefined} />
+              signals={p.citationCount != null ? <span style={{ fontSize: FS_BADGE, color: CARD.muted }}>인용 {p.citationCount.toLocaleString()}</span> : undefined} />
           ))}
         </CardSection>
       )}
 
       {/* 시간 경계 — 최초/최신 중립색, 클릭=점화 */}
       <CardSection label="시간 경계">
-        <div style={{ display: "flex", gap: 16, fontSize: 12 }}>
+        <div style={{ display: "flex", gap: 16, fontSize: FS[0] }}>
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontSize: 10, color: CARD.muted }}>최초</div>
+            <div style={{ fontSize: FS_BADGE, color: CARD.muted }}>최초</div>
             <div style={{ color: CARD.neutral, cursor: "pointer", ...clampInline }} onClick={() => onSelectPaper(card.earliest.id)} title={card.earliest.title}>{card.earliest.title}</div>
           </div>
           {card.latest.id !== card.earliest.id && (
             <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ fontSize: 10, color: CARD.muted }}>최신</div>
+              <div style={{ fontSize: FS_BADGE, color: CARD.muted }}>최신</div>
               <div style={{ color: CARD.neutral, cursor: "pointer", ...clampInline }} onClick={() => onSelectPaper(card.latest.id)} title={card.latest.title}>{card.latest.title}</div>
             </div>
           )}
@@ -106,14 +107,14 @@ export function VenueDetailCard({ card, onClose, onSelectPaper, onHoverPaper }: 
       {(card.inflow.length > 0 || card.outflow.length > 0) && (
         <CardSection label="오가는 출처">
           {card.inflow.length > 0 && (
-            <div style={{ display: "flex", gap: 8, fontSize: 12, padding: "3px 0" }}>
-              <span style={{ flex: "0 0 64px", color: CARD.teal, fontSize: 11 }}>← Cited by</span>
+            <div style={{ display: "flex", gap: 8, fontSize: FS[0], padding: "3px 0" }}>
+              <span style={{ flex: "0 0 64px", color: CARD.teal, fontSize: FS_BADGE }}>← Cited by</span>
               <span style={{ flex: 1, minWidth: 0 }}>{card.inflow.map((f) => `${f.short ?? f.slug ?? "미게재"} ${f.n}`).join(" · ")}</span>
             </div>
           )}
           {card.outflow.length > 0 && (
-            <div style={{ display: "flex", gap: 8, fontSize: 12, padding: "3px 0" }}>
-              <span style={{ flex: "0 0 64px", color: CARD.gold, fontSize: 11 }}>→ Cites</span>
+            <div style={{ display: "flex", gap: 8, fontSize: FS[0], padding: "3px 0" }}>
+              <span style={{ flex: "0 0 64px", color: CARD.gold, fontSize: FS_BADGE }}>→ Cites</span>
               <span style={{ flex: 1, minWidth: 0 }}>{card.outflow.map((f) => `${f.short ?? f.slug ?? "미게재"} ${f.n}`).join(" · ")}</span>
             </div>
           )}
@@ -134,7 +135,7 @@ export function VenueSimpleCard({ card, onClose, onSelectPaper, onHoverPaper }: 
 
       {/* 성격 안내 — minor=개별 산재 / unpublished=arXiv 직행 */}
       <CardSection>
-        <div style={{ color: CARD.muted, fontSize: 11, lineHeight: 1.5 }}>
+        <div style={{ color: CARD.muted, fontSize: FS_BADGE, lineHeight: 1.5 }}>
           {card.kind === "minor"
             ? "1~2편씩 산재한 개별 출처를 한 레인으로 묶었습니다."
             : "정식 게재 없이 arXiv로 직행한 논문입니다."}
@@ -144,7 +145,7 @@ export function VenueSimpleCard({ card, onClose, onSelectPaper, onHoverPaper }: 
       {/* minor: 개별 출처 목록 */}
       {card.kind === "minor" && card.members.length > 0 && (
         <CardSection label="개별 출처">
-          <div style={{ fontSize: 12, color: "var(--text)" }}>
+          <div style={{ fontSize: FS[0], color: "var(--text)" }}>
             {card.members.map((m, i) => (
               <span key={m.slug}>
                 {i > 0 && <span style={{ color: CARD.muted }}> · </span>}
@@ -161,7 +162,7 @@ export function VenueSimpleCard({ card, onClose, onSelectPaper, onHoverPaper }: 
           {card.topPapers.map((p) => (
             <CardRow key={p.id} dir="" title={p.title}
               onClick={() => onSelectPaper(p.id)} onHover={(on) => onHoverPaper(on ? p.id : null)}
-              signals={p.citationCount != null ? <span style={{ fontSize: 10, color: CARD.muted }}>인용 {p.citationCount.toLocaleString()}</span> : undefined} />
+              signals={p.citationCount != null ? <span style={{ fontSize: FS_BADGE, color: CARD.muted }}>인용 {p.citationCount.toLocaleString()}</span> : undefined} />
           ))}
         </CardSection>
       )}
