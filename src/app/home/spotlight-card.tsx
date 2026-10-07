@@ -12,27 +12,38 @@
  *   막대   왼쪽 3px = 대상의 주 앵커 색(앵커 없음·잔여면 RESIDUAL_HUE — R37) — 지도·레일·목록과 같은 색이라 뜻을 빌려 온다.
  *   대상   17px 600, 최대 2줄. 이 링크의 ::after가 카드 전체를 덮는다(카드 = 한 클릭 대상, 안에 별도 CTA 없음).
  *   변화 값 figure(변화 네 갈래): 23px 600 tabular-nums 한 줄 — 카드에서 가장 크다. "이전 → 이후" + 부호 있는 증감(색 --ok/--err).
- *          prose(읽을 거리 — CardView.bodyStyle, 10-07): 본문 13px 최대 2줄 clamp — 문장은 한 줄 말줄임이 맞지 않는다. 전문은 도움말.
+ *          prose: 본문 13px 최대 2줄 clamp(짧은 문장 — 지금 내는 종류는 없지만 모양은 남긴다).
+ *          markdown(읽을 거리 — 10-07 2차): payload가 md 원문이라 note-view와 같은 react-markdown(gfm·math·katex)으로 그린다. 남은 높이를
+ *          다 쓰고(flex 1) 넘치면 아래 끝을 --surface로 흐리게(gradient 한 줄 높이) + 메타 줄 왼쪽에 "이어 읽기 →"(목적지 = 대상 링크와 같다 —
+ *          클라에서 scrollHeight > clientHeight로 판정, 서버 렌더에는 없다). 제목(#)은 빼고(절 안 제목은 대상과 겹친다), 링크는 글로만
+ *          (클릭은 카드 덮개), 표는 FS_BADGE로 줄여 가로 스크롤 없이.
+ *          quote(남들은 어떻게 쓰나): 왼쪽 BAR_W 막대(--muted) + GAP.inner 패딩, 글 FS[1]·400·5줄 clamp, 아래 서명 줄 FS[0]·--muted(attribution).
  *   메타   ● 앵커 이름 · 근거 조각. 빈 조각은 자리를 비운다(구분점만 남기지 않는다 — R40), "잔여" 낱말은 띄우지 않는다(R37).
  *   번호   화면에 없다(aria-label만) — 덱이 추첨이라 "3 / 8"은 거짓이 된다.
- *   간격   카드 안은 GAP.inner 한 값(R18). 상자는 SPOTLIGHT_H(192 — 2줄 대상 + 2줄 본문이 들어가는 높이, 근거는 home-scale)이고
+ *   간격   카드 안은 GAP.inner 한 값(R18). 상자는 SPOTLIGHT_H(352 — 2줄 대상 + md 본문 10줄이 들어가는 높이, 근거는 home-scale)이고
  *          그래도 넘치면 내용 영역이 자른다.
  *   끌기   마우스·터치로 가로 SWIPE_MIN_PX 이상 끌면 넘긴다(왼쪽 = 다음 · 오른쪽 = 이전, 판정은 rotation.swipeStep). 카드가 따라
  *          움직이는 효과·점 표시기는 없다(사용자 결정) — 페이드 전환은 go()가 한다. 세로는 페이지 스크롤(touch-action: pan-y).
  *   도움말 마우스가 TOOLTIP_DELAY_MS 머물거나 키보드 포커스가 카드 안에 오면 카드 **아래**(같은 폭, 메뉴와 같은 틀)에 role=tooltip
  *          패널(APG Tooltip — section의 aria-describedby) 세 줄: 종류 설명(KIND_META.describe) · 점수 한 줄(/spotlight와 같은
- *          factorLine) · 잘린 내용 전체(대상 제목 전문 · 근거 조각 전문). 카드·패널을 떠나면·Esc·포커스가 나가면 닫힌다. 터치
+ *          factorLine) · 잘린 내용 전체(대상 제목 전문 · prose면 본문 · 근거 조각 전문 — markdown·quote 본문의 전문은 넣지 않는다: 길다.
+ *          그때 셋째 줄은 제목뿐이고 본문은 "이어 읽기"가 맡는다). 카드·패널을 떠나면·Esc·포커스가 나가면 닫힌다. 터치
  *          포인터에는 뜨지 않는다(⋯ "왜 이 카드인가"가 그 역할). 메뉴가 열리면 닫는다(겹치지 않게). 열림 판정은 rotation.tooltipOpen.
  */
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
+// md 본문 렌더 — 정리 노트(papers/[id]/note-view)와 같은 플러그인 조합(gfm 표·math·KaTeX, CSS는 layout 전역). 새 라이브러리 없음.
+import ReactMarkdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
 import type { CardView } from "@/spotlight/types";
 import { KIND_META } from "@/spotlight/kinds";
 import { factorLine } from "@/spotlight/factor-text";
 import { RESIDUAL_HUE } from "@/anchors/palette";
 import { withFrom } from "@/app/nav-back";
 import {
-  BAR_W, CTRL, DOT_D, FS, FS_BADGE, GAP, RADIUS, SPOTLIGHT_H, TAG_RADIUS,
+  BAR_W, CTRL, DOT_D, FS, FS_BADGE, GAP, PROSE_LINE_H, RADIUS, SPOTLIGHT_H, TAG_RADIUS,
 } from "./home-scale";
 import {
   DRAG_ARMED_OPACITY, DRAG_RETURN_MS, FADE_IN_MS, FADE_OUT_MS, SWIPE_MIN_PX, TOOLTIP_DELAY_MS, cardHref, dragArmed, dragOffset, swipeStep,
@@ -97,11 +108,42 @@ function metaText(card: CardView): string {
 }
 
 /** 도움말 셋째 줄 — 카드에서 잘릴 수 있는 것의 전문: 대상 제목(카드는 2줄 clamp — 다 들어갔는지 알 수 없어 늘 싣는다) ·
- *  문장 본문(prose만 — 2줄 clamp로 잘린다. 숫자 한 줄(figure)은 짧아 되풀이하지 않는다) · 근거 조각(메타 줄은 한 줄 말줄임).
+ *  문장 본문(prose만 — 2줄 clamp로 잘린다. 숫자 한 줄(figure)은 짧아 되풀이하지 않고, markdown·quote 본문은 길어 넣지 않는다 — 그 전문은
+ *  "이어 읽기"의 목적지에 있다. 그때는 제목만) · 근거 조각(메타 줄은 한 줄 말줄임 — figure·prose만. 읽을 거리의 근거는 출처 한 줄이라 잘리지 않는다).
  *  빈 조각은 비운다(구분점만 남기지 않는다 — R40). */
 function tipFullText(card: CardView): string {
-  return [card.subject, card.bodyStyle === "prose" ? card.payload : "", card.reason].filter((s) => s !== "").join(" · ");
+  const long = card.bodyStyle === "markdown" || card.bodyStyle === "quote";
+  return [card.subject, card.bodyStyle === "prose" ? card.payload : "", long ? "" : card.reason].filter((s) => s !== "").join(" · ");
 }
+
+/** "이어 읽기 →" — md 본문이 고정 높이를 넘칠 때 메타 줄 왼쪽에 서는 링크 글자(목적지 = 대상). 종류와 무관한 한 낱말(저자·개념 페이지도 목적지다). */
+export const CONTINUE_LABEL = "이어 읽기 →";
+
+/** 카드 안 md의 요소 매핑 — note-view(.note-view CSS)의 넓은 스타일 대신 카드 폭·고정 높이에 맞춘 한 벌. 치수는 home-scale(R18).
+ *  제목(h1~h6)은 그리지 않는다(절 안의 제목은 카드 대상과 겹친다) · 링크는 글로만(밑줄 없음 — 클릭은 카드 덮개 .spot-cover) · 표는 FS_BADGE로
+ *  줄이고 폭 100%·고정 배치(가로 스크롤 없음 — 넘치는 칸 글자는 줄바꿈) · 그림·수평선은 없다 · 문단·목록·인용 사이는 GAP.inner. */
+const none = () => null;
+const mdBlock = { margin: `0 0 ${GAP.inner}px` } as const;
+const MD_COMPONENTS: Components = {
+  h1: none, h2: none, h3: none, h4: none, h5: none, h6: none, img: none, hr: none,
+  a: ({ children }) => <span>{children}</span>,
+  p: ({ children }) => <p style={mdBlock}>{children}</p>,
+  ul: ({ children }) => <ul style={{ ...mdBlock, paddingLeft: GAP.inner * 2 }}>{children}</ul>,
+  ol: ({ children }) => <ol style={{ ...mdBlock, paddingLeft: GAP.inner * 2 }}>{children}</ol>,
+  li: ({ children }) => <li style={{ margin: 0 }}>{children}</li>,
+  blockquote: ({ children }) => (
+    <blockquote style={{ ...mdBlock, paddingLeft: GAP.inner, borderLeft: `${BAR_W}px solid var(--border)`, color: "var(--muted)" }}>{children}</blockquote>
+  ),
+  pre: ({ children }) => <pre style={{ ...mdBlock, fontSize: FS_BADGE, whiteSpace: "pre-wrap", overflow: "hidden" }}>{children}</pre>,
+  // 폭 100%·고정 배치는 globals.css [data-spot-md] table(비율은 치수가 아니라 CSS 몫 — 인라인 style은 home-scale 상수만 쓴다).
+  table: ({ children }) => <table style={{ ...mdBlock, fontSize: FS_BADGE, lineHeight: 1.3, borderCollapse: "collapse" }}>{children}</table>,
+  th: ({ children }) => (
+    <th style={{ padding: `0 ${GAP.inner}px 0 0`, borderBottom: "1px solid var(--border)", textAlign: "left", verticalAlign: "top", fontWeight: 600 }}>{children}</th>
+  ),
+  td: ({ children }) => (
+    <td style={{ padding: `0 ${GAP.inner}px 0 0`, borderBottom: "1px solid var(--border)", textAlign: "left", verticalAlign: "top" }}>{children}</td>
+  ),
+};
 
 export default function SpotlightCard(props: SpotlightCardProps) {
   const { card, index, total, now, live, fade, note = null } = props;
@@ -132,6 +174,22 @@ export default function SpotlightCard(props: SpotlightCardProps) {
   const [tipDismissed, setTipDismissed] = useState(false);
   const hoverTimerRef = useRef<number | undefined>(undefined);
   const tipOpen = tooltipOpen({ hover: hoverTip, focusVisible: focusIn, touch, menuOpen, dismissed: tipDismissed });
+  // md 본문이 고정 높이를 넘치나 — 클라에서 잰다(scrollHeight > clientHeight). 서버 렌더는 모른다(흐림·"이어 읽기" 없음). 카드가 바뀌면 다시.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState(false);
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el || card.bodyStyle !== "markdown") {
+      setOverflow(false);
+      return;
+    }
+    const measure = () => setOverflow(el.scrollHeight > el.clientHeight);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure); // 폭이 바뀌면 줄 수가 바뀐다(2단 ↔ 단일 열)
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [card.id, card.bodyStyle, card.payload]);
   const rotating = total > 1;
   const hue = card.anchor?.hue ?? RESIDUAL_HUE;
   const when = timeLabel(card, now);
@@ -379,9 +437,48 @@ export default function SpotlightCard(props: SpotlightCardProps) {
           {card.subject}
         </Link>
 
-        {/* 변화 값(요소 7) — figure: 큰 숫자는 비교 대상과 함께("이전 → 이후"), 23px 한 줄 · prose(읽을 거리): 문장이라 한 줄 말줄임이
-            맞지 않는다 — 본문 글자(FS[0]) 최대 2줄 clamp(전문은 도움말 셋째 줄). 종류별 분기 없이 CardView.bodyStyle만 본다. */}
-        {(card.payload !== "" || card.delta) && (
+        {/* 변화 값(요소 7) — figure: 큰 숫자는 비교 대상과 함께("이전 → 이후"), 23px 한 줄 · prose: 본문 글자(FS[0]) 최대 2줄 clamp ·
+            markdown(읽을 거리): md 원문을 react-markdown으로, 남은 높이를 다 쓰고(flex 1) 넘치면 아래 끝 흐림(한 줄 높이 gradient — --surface) ·
+            quote(남들은 어떻게 쓰나): 인용 블록 + 서명 줄. 종류별 분기 없이 CardView.bodyStyle만 본다. */}
+        {card.bodyStyle === "markdown" && card.payload !== "" && (
+          <div
+            ref={bodyRef}
+            data-spot-md=""
+            style={{
+              flex: 1, minHeight: 0, minWidth: 0, overflow: "hidden", position: "relative",
+              fontSize: FS[0], fontWeight: 400, lineHeight: PROSE_LINE_H, color: "var(--text)", overflowWrap: "anywhere",
+            }}
+          >
+            <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={MD_COMPONENTS}>{card.payload}</ReactMarkdown>
+            {overflow && (
+              <div
+                aria-hidden
+                data-spot-fade=""
+                style={{
+                  position: "absolute", left: 0, right: 0, bottom: 0, height: FS[0] * PROSE_LINE_H, pointerEvents: "none",
+                  background: "linear-gradient(to bottom, transparent, var(--surface))",
+                }}
+              />
+            )}
+          </div>
+        )}
+        {card.bodyStyle === "quote" && card.payload !== "" && (
+          <figure style={{ flexShrink: 0, margin: 0, minWidth: 0, display: "flex", flexDirection: "column", gap: GAP.inner }}>
+            <blockquote
+              style={{
+                margin: 0, paddingLeft: GAP.inner, borderLeft: `${BAR_W}px solid var(--muted)`,
+                fontSize: FS[1], fontWeight: 400, lineHeight: 1.3, color: "var(--text)",
+                display: "-webkit-box", WebkitLineClamp: 5, WebkitBoxOrient: "vertical", overflow: "hidden", minWidth: 0,
+              }}
+            >
+              {card.payload}
+            </blockquote>
+            {card.attribution !== "" && (
+              <figcaption style={{ ...oneLine, fontSize: FS[0], color: "var(--muted)", paddingLeft: GAP.inner + BAR_W }}>{card.attribution}</figcaption>
+            )}
+          </figure>
+        )}
+        {(card.bodyStyle === "figure" || card.bodyStyle === "prose") && (card.payload !== "" || card.delta) && (
           <p
             style={card.bodyStyle === "prose"
               ? {
@@ -402,13 +499,25 @@ export default function SpotlightCard(props: SpotlightCardProps) {
             조작 버튼과 같은 줄이라 높이를 버튼에 맞추고 오른쪽을 버튼 묶음 폭 + GAP.inner만큼 비운다(말줄임표가 버튼에 붙지
             않게). 글자가 없어도 줄은 남는다(버튼 자리).
             조절 결과(note)는 이 자리에 몇 초 — 결과 칸(role=status)은 늘 두고 글자만 채운다(나중에 생긴 live 영역은 보조기기가
-            놓친다). 그동안 앵커·근거는 비킨다. */}
+            놓친다). 그동안 앵커·근거는 비킨다.
+            md 본문이 넘치면(overflow — 클라 판정) 맨 왼쪽에 "이어 읽기 →"(목적지 = 대상 링크) — 덮개(z 1) 위에 서야 눌린다(z 2). */}
         <div
           style={{
             flexShrink: 0, marginTop: "auto", minHeight: CTRL, display: "flex", alignItems: "center", gap: GAP.inner,
             fontSize: FS[0], color: "var(--muted)", minWidth: 0, paddingRight: CTRL * (rotating ? 3 : 1) + GAP.inner,
           }}
         >
+          {!note && overflow && (
+            <Link
+              href={cardHref(card.href)}
+              data-spot-continue=""
+              draggable={false}
+              onClick={() => props.onOpen(card.id)}
+              style={{ position: "relative", zIndex: 2, flex: "0 0 auto", color: "var(--link)", textDecoration: "none", whiteSpace: "nowrap" }}
+            >
+              {CONTINUE_LABEL}
+            </Link>
+          )}
           {!note && card.anchor && (
             <span aria-hidden style={{ width: DOT_D, height: DOT_D, borderRadius: DOT_D / 2, background: card.anchor.hue, flex: "0 0 auto" }} />
           )}

@@ -10,7 +10,7 @@ import {
   GOLDEN, SCALE, FS, GAP, BAND_VH, TRIAGE_INLINE_MAX,
   DROPZONE_MIN_H, BUTTON_H, CONTENT_MAX_W, COL_MIN_W,
   CHIP_MIN_H, TWO_COL_MIN_W, LIST_ROW_H, LIST_TIME_W, RADIUS,
-  SPOTLIGHT_H, PENDING_ROW_H, PENDING_COUNT_W, CTRL, ALERT_H,
+  SPOTLIGHT_H, PROSE_LINE_H, PROSE_LINES, PENDING_ROW_H, PENDING_COUNT_W, CTRL, ALERT_H,
   BAR_W, TAG_RADIUS, DOT_D, ROW_BAR_ALPHA,
 } from "@/app/home/home-scale";
 
@@ -81,14 +81,19 @@ describe("home-scale — §2 비율 표", () => {
 // 2026-10-02 홈 재설계(스포트라이트 모듈) 스펙 §5 — 시안 D의 치수. 값은 스펙 표 그대로, 관계는 Fitts·WCAG·8pt 그리드.
 // (목록 행 LIST_ROW_H·시각 칸 LIST_TIME_W는 위 "목록 행" it가 본다 — /spotlight 표와 같이 Task 8이 먼저 넣었다.)
 describe("home-scale — 시안 D(2026-10-02 스펙 §5)", () => {
-  it("스포트라이트 192 · 판단 대기 행 40(수 칸 40) · 조작 28 · 경보 40", () => {
-    // 192(10-07 시안 C — 읽을 거리 카드): 내용 영역 = 높이 − 패딩 GAP.inner×2 양쪽 − 테두리 1×2 = 158.
-    //   2줄 대상 + 2줄 본문(13×1.3) 카드가 필요로 하는 약 147을 담고 머리말 줄 높이의 흔들림만큼(≈GAP.inner) 남긴다.
-    //   이전 184(내용 150 — 변화 카드 141)는 문장 2줄 카드에 3px만 남아 한 칸(8) 올렸다.
-    expect(SPOTLIGHT_H).toBe(192);
-    expect(SPOTLIGHT_H - GAP.inner * 2 * 2 - 2).toBe(158);
-    const prose = 17 + 17 * 1.3 * 2 + FS[0] * 1.3 * 2 + CTRL + GAP.inner * 3; // 머리말 · 대상 2줄 · 본문 2줄 · 메타 줄 · 간격 3
-    expect(prose).toBeLessThanOrEqual(SPOTLIGHT_H - GAP.inner * 2 * 2 - 2 - GAP.inner); // 여유 한 칸(8) 이상
+  it("스포트라이트 352(리드 요약 전체 10줄) · 판단 대기 행 40(수 칸 40) · 조작 28 · 경보 40", () => {
+    // 352(10-07 2차 — 고정 높이에 리드 요약 전체): 내용 영역 = 높이 − 패딩 GAP.inner×2 양쪽 − 테두리 1×2 = 318.
+    //   머리말 17 · 대상 17×1.3×2 · 본문 13×1.5×10 · 메타 줄 28 · 간격 8×3 = 308.2 → 8pt 격자 344는 여유 1.8이라 한 칸 더(352, 여유 ≈ GAP.inner).
+    expect(SPOTLIGHT_H).toBe(352);
+    expect({ PROSE_LINE_H, PROSE_LINES }).toEqual({ PROSE_LINE_H: 1.5, PROSE_LINES: 10 });
+    const content = SPOTLIGHT_H - GAP.inner * 2 * 2 - 2;
+    expect(content).toBe(318);
+    const need = 17 + FS[1] * 1.3 * 2 + FS[0] * PROSE_LINE_H * PROSE_LINES + CTRL + GAP.inner * 3; // 머리말 · 대상 2줄 · 본문 10줄 · 메타 줄 · 간격 3
+    expect(need).toBeCloseTo(308.2, 6);
+    expect(need).toBeLessThanOrEqual(content - GAP.inner); // 여유 한 칸(8) 이상
+    expect(Math.ceil((need + GAP.inner * 2 * 2 + 2) / 8) * 8 + 8).toBe(SPOTLIGHT_H); // 격자 올림 + 머리말 흔들림 한 칸
+    // 인용 블록 카드(17px 5줄 + 서명 줄 한 줄)도 같은 높이 안에 든다 — 한 값만 쓴다
+    expect(17 + FS[1] * 1.3 * 2 + FS[1] * 1.3 * 5 + FS[0] * 1.3 + CTRL + GAP.inner * 4).toBeLessThan(content);
     expect(PENDING_ROW_H).toBe(40);
     expect(PENDING_COUNT_W).toBe(40);
     expect(CTRL).toBe(28);

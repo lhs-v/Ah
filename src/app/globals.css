@@ -205,6 +205,12 @@ body {
 .pending-row:hover {
   background: var(--surface);
 }
+/* 읽을 거리 md 본문(10-07 2차 — spotlight-card bodyStyle markdown)의 표: 카드 폭에 맞춰 전폭·고정 배치(가로 스크롤 없음 — 넘치는 칸 글자는
+   줄바꿈). 글자 크기·간격은 컴포넌트 매핑(MD_COMPONENTS)이 home-scale 상수로 준다. */
+[data-spot-md] table {
+  width: 100%;
+  table-layout: fixed;
+}
 
 /* 인박스 레일 + 카드 무대(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §3). 값의 정본은 home-scale.ts —
    24 = GAP.block · 32 = GAP.column · 8 = GAP.inner · 224 = INBOX_RAIL_W · 3 = BAR_W · 6 = RADIUS · 960 = TWO_COL_MIN_W.

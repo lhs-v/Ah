@@ -4,7 +4,8 @@
  *   ② 카드 전체 = 한 클릭 대상(대상 링크 하나, 별도 CTA 없음) · 화면에 번호 없음(aria-label만)
  *   ③ 슬라이드 접근성: roledescription·라벨·aria-live(자동 전환 중 off/자동 없음·키보드 포커스면 polite)
  *   ④ 멈춤/재생 버튼·진행 막대는 없다(사용자 판단 — hover·포커스로 멈춘다). 1장이면 이전·다음도 없다(⋯는 남는다)
- *   ⑤ 머리말(글리프·종류 낱말·자동 태그·시각) · 변화 값(figure 23px · 부호+색 / prose 13px 2줄 — 읽을 거리) · 막대(앵커 색, 없으면 잔여 회색) · 높이 192(10-07)
+ *   ⑤ 머리말(글리프·종류 낱말·자동 태그·시각) · 변화 값(figure 23px · 부호+색 / prose 13px 2줄 / markdown md 원문·고정 높이 / quote 인용 블록 + 서명 줄 —
+ *      읽을 거리 10-07 2차) · 막대(앵커 색, 없으면 잔여 회색) · 높이 352(리드 요약 전체 10줄) · "이어 읽기 →"는 서버 렌더에 없다(클라 넘침 판정)
  *   ⑥ 메타 줄: 앵커 없음 = 근거 조각만(R37 — "잔여" 낱말 없음) · 근거 빈 문자열 = 앵커만(R40) · 둘 다 없으면 글자 자리 없음
  *   ⑦ 카드 안 간격은 GAP.inner 한 값(R18·R32) · 넘침은 내용 영역에서 자른다
  *   ⑧ ⋯ 메뉴 넷 — 조절 셋 + 왜 이 카드인가(/spotlight#카드)
@@ -15,9 +16,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
-import SpotlightCard, { WHY_LABEL, type SpotlightCardProps } from "@/app/home/spotlight-card";
+import SpotlightCard, { CONTINUE_LABEL, WHY_LABEL, type SpotlightCardProps } from "@/app/home/spotlight-card";
 import { RESIDUAL_HUE } from "@/anchors/palette";
 import { KIND_META } from "@/spotlight/kinds";
+import { FS, FS_BADGE, PROSE_LINE_H, SPOTLIGHT_H } from "@/app/home/home-scale";
 import { cardView, VIEW_NOW } from "../helpers/spotlight-views";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
@@ -39,6 +41,22 @@ const metaOf = (html: string) => {
 };
 /** 비어 있는 결과 알림 자리(role=status) — 메타 줄에 늘 있다(나중에 채워진 글자를 보조기기가 읽게). */
 const EMPTY_STATUS = '<span role="status"></span>';
+/** md 본문 견본(읽을 거리 2차) — 제목·강조·링크·LaTeX·표·목록이 한 벌. */
+const MD = [
+  "## 절 제목은 빼고 그린다",
+  "",
+  "**Diffusion model(DM)** 이 [latent space](/concepts/latent-diffusion)에서 $\\gamma$를 쓴다.",
+  "",
+  "| 모델 | FID |",
+  "|---|---|",
+  "| LDM | 3.60 |",
+  "",
+  "- 목록 한 줄",
+].join("\n");
+const mdCard = (over: Partial<ReturnType<typeof cardView>> = {}) => cardView({
+  kind: "paper_claim", family: "reading", kindLabel: "핵심 주장", glyph: "❝", bodyStyle: "markdown", attribution: "",
+  payload: MD, delta: null, reason: "정리 노트 · 요약", ...over,
+});
 
 describe("SpotlightCard — 구조 순서", () => {
   it("조작이 DOM 맨 앞(이전 → 다음 → ⋯), 내용은 머리말 → 대상 → 변화 값 → 메타", () => {
@@ -162,11 +180,67 @@ describe("SpotlightCard — 머리말 · 변화 값 · 막대", () => {
     expect(render({ card: cardView({ payload: "", delta: null }) })).not.toContain("font-size:23px");
   });
 
-  it("왼쪽 3px 막대 = 앵커 색 · 상자 높이 192 · 넘침은 내용 영역에서 자른다", () => {
+  it("왼쪽 3px 막대 = 앵커 색 · 상자 높이 고정 352(home-scale SPOTLIGHT_H — 내용에 따라 왔다 갔다 하지 않는다) · 넘침은 내용 영역에서 자른다", () => {
     const html = render();
     expect(html).toContain("border-left:3px solid #5ecb8a");
-    expect(html).toContain("height:192px");
+    expect(SPOTLIGHT_H).toBe(352);
+    expect(html).toContain(`height:${SPOTLIGHT_H}px`);
     expect(html).toMatch(/aria-live="off" style="[^"]*overflow:hidden/);
+    // 본문이 짧은 카드도 같은 높이 — 고정값이 style에 그대로
+    expect(render({ card: cardView({ bodyStyle: "markdown", payload: "한 줄.", delta: null }) })).toContain(`height:${SPOTLIGHT_H}px`);
+  });
+
+  it("읽을 거리(bodyStyle markdown) — md 원문을 react-markdown(gfm·math·katex)으로: 강조·표(FS_BADGE, 가로 스크롤 없음)·목록·KaTeX는 그리고 제목·링크(<a>)는 뺀다 · 본문이 남은 높이를 다 쓴다", () => {
+    const html = render({ card: mdCard() });
+    expect(html).toContain("<strong>Diffusion model(DM)</strong>");
+    expect(html).not.toContain("절 제목은 빼고 그린다"); // 절 안 제목은 카드 대상과 겹친다
+    expect(html).not.toMatch(/<h[1-6]/);
+    expect(html.match(/<a /g) ?? []).toHaveLength(1); // 링크는 글로만(카드 덮개 하나가 유일한 <a>)
+    expect(html).toContain("<span>latent space</span>");
+    expect(html).toContain('class="katex"'); // remark-math + rehype-katex
+    expect(html).toMatch(new RegExp(`<table style="margin:0 0 8px;font-size:${FS_BADGE}px;line-height:1\\.3;border-collapse:collapse"`));
+    expect(html).not.toMatch(/<table style="[^"]*overflow/); // 가로 스크롤 없음 — 줄여 그린다(전폭·고정 배치는 CSS)
+    expect(fs.readFileSync(path.join(process.cwd(), "src", "app", "globals.css"), "utf8")).toMatch(/\[data-spot-md\] table \{\s*width: 100%;\s*table-layout: fixed;/);
+    expect(html).toContain("<td style=\"padding:0 8px 0 0;border-bottom:1px solid var(--border)");
+    expect(html).toContain("<li style=\"margin:0\">목록 한 줄</li>");
+    // 본문 칸: flex 1 · overflow hidden · 13px · 행간 PROSE_LINE_H — 23px(figure)·2줄 clamp(prose)는 없다
+    expect(html).toMatch(new RegExp(`<div data-spot-md="" style="flex:1;min-height:0;min-width:0;overflow:hidden;position:relative;font-size:${FS[0]}px;font-weight:400;line-height:${PROSE_LINE_H};`));
+    expect(html).not.toContain("font-size:23px");
+    expect(html).not.toMatch(/<p style="[^"]*-webkit-line-clamp:2/); // 2줄 clamp 문단(prose)이 아니다 — 대상 링크의 2줄 clamp만 남는다
+    expect(html).toContain("정리 노트 · 요약"); // 메타 줄 = 출처 한 줄
+    expect(html).not.toContain("3시간 전"); // 읽을 거리는 시각이 없다
+    // 구조 순서: 조작 → 머리말 → 대상 → 본문 → 메타
+    const pos = ['aria-label="이전 카드"', "핵심 주장", 'href="/papers/p-ppo?from=%2F"', "<strong>Diffusion", "정리 노트 · 요약"].map((s) => html.indexOf(s));
+    expect([...pos].sort((a, b) => a - b)).toEqual(pos);
+  });
+
+  it("markdown — 서버 렌더에는 넘침 흐림도 '이어 읽기 →'도 없다(scrollHeight는 클라에서만 안다) · 글자 상수는 한 벌", () => {
+    const html = render({ card: mdCard() });
+    expect(html).not.toContain("data-spot-fade");
+    expect(html).not.toContain("data-spot-continue");
+    expect(html).not.toContain(CONTINUE_LABEL);
+    expect(CONTINUE_LABEL).toBe("이어 읽기 →");
+    // 흐림·링크의 소스 계약: 흐림은 --surface gradient 한 줄 높이(FS[0] × PROSE_LINE_H), 링크는 덮개 위(z 2)·목적지 = 대상(cardHref)
+    const src = fs.readFileSync(path.join(process.cwd(), "src", "app", "home", "spotlight-card.tsx"), "utf8");
+    expect(src).toContain('background: "linear-gradient(to bottom, transparent, var(--surface))"');
+    expect(src).toContain("height: FS[0] * PROSE_LINE_H");
+    expect(src).toContain("el.scrollHeight > el.clientHeight");
+    expect(src).toMatch(/data-spot-continue=""[\s\S]*?zIndex: 2/);
+    expect(src).toMatch(/\{!note && overflow && \(\s*<Link\s+href=\{cardHref\(card\.href\)\}/);
+  });
+
+  it("읽을 거리(bodyStyle quote) — 인용 블록(왼쪽 3px --muted 막대 · 17px 400 · 5줄 clamp) + 서명 줄(13px --muted) · 서명이 비면 줄 없음", () => {
+    const text = "They used traditional machine learning models along with a transfer learning approach, called ULMFiT, to classify incident reports.";
+    const html = render({ card: cardView({
+      kind: "paper_reception", family: "reading", kindLabel: "남들은 어떻게 쓰나", glyph: "❝", bodyStyle: "quote",
+      payload: text, delta: null, reason: "인용 맥락", attribution: "— Deep neural network models to automate incident triage · 방법 · 영향력 있는 인용",
+    }) });
+    expect(html).toMatch(new RegExp(`<blockquote style="margin:0;padding-left:8px;border-left:3px solid var\\(--muted\\);font-size:${FS[1]}px;font-weight:400;line-height:1\\.3;color:var\\(--text\\);display:-webkit-box;-webkit-line-clamp:5;[^"]*overflow:hidden[^"]*">${text}</blockquote>`));
+    expect(html).toMatch(/<figcaption style="[^"]*font-size:13px;color:var\(--muted\);padding-left:11px">— Deep neural network models to automate incident triage · 방법 · 영향력 있는 인용<\/figcaption>/);
+    expect(html).not.toContain("data-spot-md");
+    expect(html).not.toContain("font-size:23px");
+    expect(html).toContain("인용 맥락");
+    expect(render({ card: cardView({ bodyStyle: "quote", payload: text, delta: null, attribution: "" }) })).not.toContain("<figcaption");
   });
 
   it("읽을 거리(bodyStyle prose) — 변화 값 자리가 본문 글자(13px) 2줄 clamp, 23px·tabular-nums 아님 · 같은 부품·같은 구조(종류 분기 없음)", () => {
@@ -257,12 +331,27 @@ describe("SpotlightCard — 호버 도움말(카드 아래 role=tooltip)", () =>
     expect(m![0]).toMatch(/padding:8px;[^"]*background:var\(--surface\);border:1px solid var\(--border\);border-radius:6px/);
   });
 
-  it("읽을 거리(prose)면 셋째 줄에 본문 전문도 — 카드의 2줄 clamp로 잘린 것의 전문(제목 · 본문 · 근거)", () => {
+  it("prose면 셋째 줄에 본문 전문도 — 카드의 2줄 clamp로 잘린 것의 전문(제목 · 본문 · 근거)", () => {
     const html = render({ initialTooltipOpen: true, card: cardView({ kind: "paper_claim", family: "reading", bodyStyle: "prose", payload: "요약 문장.", delta: null, reason: "“인용” · 원문 p.2" }) });
     const body = html.match(/role="tooltip"[^>]*>([\s\S]*?)<\/div>/)![1];
     expect(body).toContain(">Proximal Policy Optimization Algorithms · 요약 문장. · “인용” · 원문 p.2</p>");
     expect(body.split("</p>").slice(0, -1)).toHaveLength(3);
     expect(body).toContain(KIND_META.paper_claim.describe); // 종류 설명은 새 종류 describe로 저절로
+  });
+
+  it("markdown·quote면 셋째 줄은 제목만 — 긴 본문·출처 줄의 전문은 넣지 않는다(본문은 '이어 읽기'가 맡는다)", () => {
+    for (const card of [
+      mdCard(),
+      cardView({ kind: "paper_reception", family: "reading", bodyStyle: "quote", payload: "인용 문장", delta: null, reason: "인용 맥락", attribution: "— 제목 · 방법" }),
+    ]) {
+      const html = render({ initialTooltipOpen: true, card });
+      const body = html.match(/role="tooltip"[^>]*>([\s\S]*?)<\/div>/)![1];
+      expect(body).toContain(">Proximal Policy Optimization Algorithms</p>");
+      expect(body).not.toContain("Diffusion");
+      expect(body).not.toContain("인용 문장");
+      expect(body.split("</p>").slice(0, -1)).toHaveLength(3);
+      expect(body).toContain(KIND_META[card.kind].describe);
+    }
   });
 
   it("근거 조각이 비면 셋째 줄은 제목만 — 구분점만 남기지 않는다", () => {
