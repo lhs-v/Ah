@@ -5,7 +5,9 @@ import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { ACTION, tFull } from "@/app/terms";
 import { loadReviewFeed } from "@/review/review-data";
 import { fmtYmd } from "@/app/format-time";
-import { CONTENT_MAX_W } from "@/app/home/home-scale";
+// 깊이 읽기 화면(2026-10-07 통일 2묶음): 틀 864(1묶음이 올린 1120은 훑어 고르기 폭 — 회수는 인용문을 읽는 화면이라 읽기 틀)·
+// 인용문·메모·해설 글 열 640·인용 본문 15/1.7. 카드(li)는 틀 전폭, 그 안의 글만 글 열.
+import { FS_READ, PAGE_PAD, READ_FRAME_W, READ_LINE_H, READ_MEASURE_W } from "@/app/home/home-scale";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +30,7 @@ export default async function ReviewPage(props: { searchParams?: Promise<Record<
   const selfPath = currentPath(paperId);
 
   return (
-    <main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: "1rem" }}>
+    <main style={{ maxWidth: READ_FRAME_W, margin: "0 auto", padding: PAGE_PAD }}>
       {!NAV_TAB_HREFS.includes(from) && (
         <p style={{ marginTop: 0, fontSize: 13 }}>
           <Link href={from} style={{ color: "var(--link)" }}>{backLabel(from)}</Link>
@@ -54,7 +56,7 @@ export default async function ReviewPage(props: { searchParams?: Promise<Record<
         <ol style={{ listStyle: "none", margin: "24px 0 0", padding: 0, display: "flex", flexDirection: "column", gap: 12 }}>
           {items.map((item) => (
             <li key={item.id} style={{ borderLeft: `3px solid ${COLOR[item.color] ?? COLOR.yellow}`, background: "var(--surface)", borderRadius: 6, padding: "12px 14px" }}>
-              <blockquote style={{ margin: 0, fontSize: 15, lineHeight: 1.65, color: "var(--text)" }}>
+              <blockquote style={{ margin: 0, maxWidth: READ_MEASURE_W, fontSize: FS_READ, lineHeight: READ_LINE_H, color: "var(--text)" }}>
                 “{item.selectedText}”
               </blockquote>
               <div style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", marginTop: 8, fontSize: 12 }}>
@@ -64,12 +66,12 @@ export default async function ReviewPage(props: { searchParams?: Promise<Record<
                 <span style={{ color: "var(--muted)" }}>{fmtYmd(item.createdAt)}</span>
               </div>
               {item.comment && (
-                <div style={{ marginTop: 10, padding: "8px 10px", borderRadius: 5, background: "rgba(0,0,0,.14)", color: "var(--text)", fontSize: 13, lineHeight: 1.55 }}>
+                <div style={{ marginTop: 10, maxWidth: READ_MEASURE_W, padding: "8px 10px", borderRadius: 5, background: "rgba(0,0,0,.14)", color: "var(--text)", fontSize: 13, lineHeight: 1.55 }}>
                   <span style={{ color: "var(--muted)", fontSize: 11, marginRight: 6 }}>내 메모</span>{item.comment}
                 </div>
               )}
               {item.answers.length > 0 && (
-                <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+                <div style={{ marginTop: 10, maxWidth: READ_MEASURE_W, display: "flex", flexDirection: "column", gap: 8 }}>
                   {item.answers.map((answer) => (
                     <div key={answer.id} style={{ padding: "8px 10px", borderRadius: 5, background: "rgba(93,192,168,.08)", fontSize: 13, lineHeight: 1.55 }}>
                       <div style={{ color: "var(--muted)", fontSize: 11, marginBottom: 3 }}>

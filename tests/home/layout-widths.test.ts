@@ -58,11 +58,26 @@ describe("서재 /library — 폭 CONTENT_MAX_W · 여백 PAGE_PAD(옛 900·'1re
   });
 });
 
-describe("/status·/review — 폭만 CONTENT_MAX_W(옛 900·860; 글자·간격 리터럴은 다음 묶음)", () => {
-  it.each([["status"], ["review"]])("%s/page.tsx main 폭", (dir) => {
-    const text = src("app", dir, "page.tsx");
+describe("/status — 폭만 CONTENT_MAX_W(옛 900; 글자·간격 리터럴은 다음 묶음)", () => {
+  it("status/page.tsx main 폭", () => {
+    const text = src("app", "status", "page.tsx");
     expect(code(text)).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto"');
     expect(text).toMatch(/import \{ CONTENT_MAX_W \} from "@\/app\/home\/home-scale"/);
+  });
+});
+
+// ── 2묶음(2026-10-07): 깊이 읽기 화면 — 틀 READ_FRAME_W 864 · 글 열 READ_MEASURE_W 640 · 본문 FS_READ 15·READ_LINE_H 1.7 ──
+describe("/review — 읽기 틀(1묶음의 1120에서 864로) · 인용문·메모·해설 글 열 · 인용 본문 글자", () => {
+  const text = src("app", "review", "page.tsx");
+  const body = code(text);
+  it("main은 READ_FRAME_W·PAGE_PAD, 글 열은 READ_MEASURE_W 셋(인용문·메모·해설), 인용 본문은 FS_READ·READ_LINE_H", () => {
+    expect(body).toContain('<main style={{ maxWidth: READ_FRAME_W, margin: "0 auto", padding: PAGE_PAD }}>');
+    expect(body.match(/maxWidth: READ_MEASURE_W/g)).toHaveLength(3);
+    expect(body).toContain("fontSize: FS_READ, lineHeight: READ_LINE_H");
+    expect(text).toMatch(/import \{ FS_READ, PAGE_PAD, READ_FRAME_W, READ_LINE_H, READ_MEASURE_W \} from "@\/app\/home\/home-scale"/);
+  });
+  it("옛 값(1120 상수·860·'1rem'·15/1.65 리터럴)이 없다", () => {
+    for (const bad of ["CONTENT_MAX_W", "860", '"1rem"', "fontSize: 15,", "1.65"]) expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
   });
 });
 
