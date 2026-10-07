@@ -20,7 +20,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { backLabel, backTarget, backLinkRedundant, withFrom, currentPathWithQuery } from "@/app/nav-back";
 import SlimNavTabs, { COMPACT_TAB_HREFS } from "@/app/slim-nav";
-import { TWO_COL_MIN_W } from "@/app/home/home-scale";
+import { FS, FS_BADGE, TWO_COL_MIN_W } from "@/app/home/home-scale";
 import type { ReferenceRow } from "@/citations/references-view";
 import Reader, { type ReaderApi, type PageRenderInfo } from "./reader";
 import { LinkLayer } from "./link-layer";
@@ -170,7 +170,7 @@ export default function ReaderSplit({
       >
         {/* G-3: compact 탭(Home·Library·Graph)이 커버하는 맨 경로 복귀는 백링크 중복 — 숨김(규약 2를 백링크에도). */}
         {!backLinkRedundant(back, COMPACT_TAB_HREFS) && (
-        <a href={back} style={{ fontSize: 13, color: "var(--link)", textDecoration: "none", flex: "0 0 auto", whiteSpace: "nowrap" }}>
+        <a href={back} style={{ fontSize: FS[0], color: "var(--link)", textDecoration: "none", flex: "0 0 auto", whiteSpace: "nowrap" }}>
           {backLabel(back)}
         </a>
         )}
@@ -182,7 +182,7 @@ export default function ReaderSplit({
           style={{
             flex: 1,
             minWidth: 0,
-            fontSize: 14,
+            fontSize: FS[0],
             color: "var(--text)",
             overflow: "hidden",
             textOverflow: "ellipsis",
@@ -195,7 +195,7 @@ export default function ReaderSplit({
           href={withFrom(`/graph?focus=${paperId}`, currentPathWithQuery(`/papers/${paperId}`))}
           style={{
             flex: "0 0 auto",
-            fontSize: 12,
+            fontSize: FS[0],
             color: "var(--link)",
             border: "1px solid var(--link)",
             borderRadius: 999,
@@ -673,7 +673,7 @@ function ToolButton({
         background: active ? "var(--accent-teal)" : "var(--surface)",
         color: active ? "#04201f" : "var(--text)",
         cursor: "pointer",
-        fontSize: 13,
+        fontSize: FS[0],
         lineHeight: 1,
         display: "inline-flex",
         alignItems: "center",
@@ -717,7 +717,7 @@ export function HighlightJumpList({
   const list = live?.items ?? items;
   if (list.length === 0) {
     return (
-      <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>
+      <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>
         원문에서 문구를 드래그해 하이라이트를 만들어 보세요.
       </p>
     );
@@ -748,7 +748,7 @@ export function HighlightJumpList({
                 cursor: "pointer",
                 padding: "8px 0",
                 color: "var(--text)",
-                fontSize: 13,
+                fontSize: FS[0],
               }}
             >
               <span
@@ -767,7 +767,7 @@ export function HighlightJumpList({
                 <span style={{ color: "var(--muted)", marginRight: 6 }}>p.{h.page}</span>
                 {h.selectedText.length > 200 ? `${h.selectedText.slice(0, 200)}…` : h.selectedText}
                 {h.comment && (
-                  <span style={{ display: "block", fontSize: 12, color: "var(--muted)", marginTop: 4, fontStyle: "italic" }}>
+                  <span style={{ display: "block", fontSize: FS[0], color: "var(--muted)", marginTop: 4, fontStyle: "italic" }}>
                     {h.comment}
                   </span>
                 )}
@@ -800,7 +800,7 @@ function HighlightCrossPanel({ hits }: { hits: HighlightCross[] }) {
           display: "inline-flex",
           alignItems: "center",
           gap: 5,
-          fontSize: 11,
+          fontSize: FS_BADGE,
           padding: "2px 8px",
           borderRadius: 999,
           border: "1px solid var(--accent-teal)",
@@ -830,9 +830,9 @@ function HighlightCrossPanel({ hits }: { hits: HighlightCross[] }) {
           }}
         >
           {hits.map((hit, i) => (
-            <li key={i} style={{ fontSize: 12, lineHeight: 1.5, color: "var(--text)" }}>
+            <li key={i} style={{ fontSize: FS[0], lineHeight: 1.5, color: "var(--text)" }}>
               <div>{hit.text.length > 320 ? `${hit.text.slice(0, 320)}…` : hit.text}</div>
-              <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 3, display: "flex", gap: 6 }}>
+              <div style={{ fontSize: FS_BADGE, color: "var(--muted)", marginTop: 3, display: "flex", gap: 6 }}>
                 <span>{hit.source === "reception" ? "세상의 인용" : "본문 언급"}</span>
                 {hit.origin && <span>· {hit.origin}</span>}
               </div>
@@ -863,7 +863,7 @@ function HighlightRowDelete({ onDelete }: { onDelete: () => void }) {
         borderRadius: 6,
         color: confirm ? "#e05d5d" : "var(--muted)",
         cursor: "pointer",
-        fontSize: 12,
+        fontSize: FS[0],
         padding: "2px 6px",
         whiteSpace: "nowrap",
         lineHeight: 1.4,

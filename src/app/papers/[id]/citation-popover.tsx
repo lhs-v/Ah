@@ -16,6 +16,7 @@ import { withFrom, currentPathWithQuery } from "@/app/nav-back";
 import { ghostStyle } from "./references-tab";
 import { TierBadge } from "@/app/ui";
 import { ACTION } from "@/app/terms";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 // 팝오버가 표현하는 매칭 결과 — link-layer가 계산해 넘긴다.
 export type PopoverMatch =
@@ -70,7 +71,7 @@ function sourceHref(row: ReferenceRow): string | null {
 }
 
 const btnStyle: React.CSSProperties = {
-  fontSize: 12,
+  fontSize: FS[0],
   padding: "2px 10px",
   borderRadius: 6,
   border: "1px solid var(--border)",
@@ -95,7 +96,7 @@ export function CitationPopover({ state, onClose }: { state: PopoverState; onClo
     boxShadow: "0 8px 32px rgba(0,0,0,0.5)",
     padding: 14,
     boxSizing: "border-box",
-    fontSize: 13,
+    fontSize: FS[0],
     pointerEvents: "auto", // 오버레이 슬롯은 pointer-events:none — 팝오버는 클릭 받아야 함
   };
 
@@ -103,7 +104,7 @@ export function CitationPopover({ state, onClose }: { state: PopoverState; onClo
     <button
       onClick={onClose}
       aria-label="닫기"
-      style={{ position: "absolute", top: 6, right: 8, background: "none", border: "none", color: "var(--muted)", fontSize: 18, cursor: "pointer", lineHeight: 1 }}
+      style={{ position: "absolute", top: 6, right: 8, background: "none", border: "none", color: "var(--muted)", fontSize: FS[1], cursor: "pointer", lineHeight: 1 }}
     >
       ×
     </button>
@@ -114,7 +115,7 @@ export function CitationPopover({ state, onClose }: { state: PopoverState; onClo
     return (
       <div style={shell} data-citation-popover>
         {closeBtn}
-        <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 6 }}>식별 불가</div>
+        <div style={{ fontSize: FS_BADGE, color: "var(--muted)", marginBottom: 6 }}>식별 불가</div>
         <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.5, color: "var(--text)" }}>
           {state.match.rawText || "참고문헌 항목을 인식하지 못했습니다."}
         </div>
@@ -158,10 +159,10 @@ export function CitationPopover({ state, onClose }: { state: PopoverState; onClo
             </span>
           </div>
           {row.citedAuthors.length > 0 && (
-            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>{row.citedAuthors.slice(0, 6).join(", ")}</div>
+            <div style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 3 }}>{row.citedAuthors.slice(0, 6).join(", ")}</div>
           )}
           {row.citedCitationCount != null && (
-            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>인용 {row.citedCitationCount.toLocaleString()}</div>
+            <div style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 3 }}>인용 {row.citedCitationCount.toLocaleString()}</div>
           )}
           <div style={{ display: "flex", gap: 8, marginTop: 10, alignItems: "center" }}>
             <CollectButton
@@ -182,12 +183,12 @@ export function CitationPopover({ state, onClose }: { state: PopoverState; onClo
             <span style={{ color: "var(--muted)", fontWeight: 400 }}>{year}</span>
           </div>
           {row.citedAuthors.length > 0 && (
-            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>{row.citedAuthors.slice(0, 6).join(", ")}</div>
+            <div style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 3 }}>{row.citedAuthors.slice(0, 6).join(", ")}</div>
           )}
           {row.citedCitationCount != null && (
-            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>인용 {row.citedCitationCount.toLocaleString()}</div>
+            <div style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 3 }}>인용 {row.citedCitationCount.toLocaleString()}</div>
           )}
-          <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 8 }}>수집 가능한 원천이 없습니다(식별자·OA PDF 부재).</div>
+          <div style={{ fontSize: FS_BADGE, color: "var(--muted)", marginTop: 8 }}>수집 가능한 원천이 없습니다(식별자·OA PDF 부재).</div>
         </>
       )}
     </div>

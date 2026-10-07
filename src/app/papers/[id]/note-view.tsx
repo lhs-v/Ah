@@ -14,7 +14,7 @@ import NoteCopyButton from "./note-copy-button";
 import { fmtYmd } from "@/app/format-time";
 // 깊이 읽기 글자(2026-10-07 통일 2묶음): 본문·리드 요약 FS_READ 15/READ_LINE_H 1.7(옛 14.5/1.75·15.5/1.7), 절 라벨 FS[1] 17(옛 15.5 —
 // globals.css의 md h1 17보다 작아지지 않게). 글 열 640은 globals.css `.note-view` 문단 규칙(표·코드는 그 밖으로 나가도 된다).
-import { FS, FS_READ, READ_LINE_H } from "@/app/home/home-scale";
+import { FS, FS_BADGE, FS_READ, READ_LINE_H } from "@/app/home/home-scale";
 
 // effort는 model과 달리 null일 수 있다(도입 전 노트 = 미기록). 그 경우 자리를 통째로 비운다 —
 // "미기록"을 매 노트에 찍으면 소음이고, 값이 있는 노트만 비교 대상이라는 사실이 그대로 드러난다.
@@ -32,7 +32,7 @@ export default function NoteView({ title, sections, model, effort, createdAt }: 
   return (
     <div className="note-view" style={{ display: "flex", flexDirection: "column", gap: 26 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-        <p style={{ margin: 0, fontSize: 11.5, color: "var(--muted)" }}>
+        <p style={{ margin: 0, fontSize: FS_BADGE, color: "var(--muted)" }}>
           정리 노트 · {model}{effort ? ` · effort ${effort}` : ""} · {fmtYmd(createdAt)} — 인용 칩(↳)을 누르면 원문 해당 위치로 이동
         </p>
         <NoteCopyButton markdown={noteToMarkdown(title, sections)} />
@@ -44,11 +44,11 @@ export default function NoteView({ title, sections, model, effort, createdAt }: 
           앵커 칩(_summary 키 → 금색)으로 근거 원문 점프. 구 노트는 summary=null이라 이 블록이 통째로 빠진다. */}
       {summary && (
         <div id={noteSectionElementId(SUMMARY_KEY)} style={{ borderLeft: `3px solid ${summaryColor}`, paddingLeft: 14, scrollMarginTop: 12 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--muted)", letterSpacing: 0.4, textTransform: "uppercase", margin: "0 0 6px" }}>
+          <div style={{ fontSize: FS_BADGE, fontWeight: 700, color: "var(--muted)", letterSpacing: 0.4, textTransform: "uppercase", margin: "0 0 6px" }}>
             요약
             {/* D-1 Task 3: 11섹션과 동일한 정직 표기(§2) — 요약도 본문 근거가 부족하면 감춘다 대신 티를 낸다. */}
             {summary.status === "insufficient" && (
-              <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 400, textTransform: "none", letterSpacing: 0, color: "var(--muted)" }}>
+              <span style={{ marginLeft: 8, fontSize: FS_BADGE, fontWeight: 400, textTransform: "none", letterSpacing: 0, color: "var(--muted)" }}>
                 (본문 근거 부족)
               </span>
             )}
@@ -66,7 +66,7 @@ export default function NoteView({ title, sections, model, effort, createdAt }: 
         return (
           <section key={s.key} id={s.id} style={{ scrollMarginTop: 12 }}>
             {isGroupStart && (
-              <div style={{ fontSize: 11, fontWeight: 700, color: "var(--muted)", letterSpacing: 0.4, textTransform: "uppercase", margin: "0 0 10px" }}>
+              <div style={{ fontSize: FS_BADGE, fontWeight: 700, color: "var(--muted)", letterSpacing: 0.4, textTransform: "uppercase", margin: "0 0 10px" }}>
                 {NOTE_GROUP_LABEL[s.group]}
               </div>
             )}
@@ -77,7 +77,7 @@ export default function NoteView({ title, sections, model, effort, createdAt }: 
               <span style={{ color: "var(--muted)", fontWeight: 600, marginRight: 6 }}>{s.num}.</span>
               {s.label}
               {sec.status === "insufficient" && (
-                <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 400, color: "var(--muted)" }}>(본문 근거 부족)</span>
+                <span style={{ marginLeft: 8, fontSize: FS_BADGE, fontWeight: 400, color: "var(--muted)" }}>(본문 근거 부족)</span>
               )}
             </div>
             {/* 본문 글씨(사용자 "한눈에" → 2묶음 읽기 글자 FS_READ 15·행간 1.7). md 표·다이어그램은 note-view 스타일(globals.css) 소관. */}

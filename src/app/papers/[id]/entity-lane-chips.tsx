@@ -19,6 +19,7 @@
 import Link from "next/link";
 import type { CSSProperties } from "react";
 import { withFrom } from "@/app/nav-back";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 export type LaneChipItem = {
   key: string; // React key(엔티티 id)
@@ -37,7 +38,7 @@ const CHIP_STYLE: Record<"solid" | "dashed", CSSProperties> = {
     display: "inline-flex",
     alignItems: "center",
     gap: 5,
-    fontSize: 12,
+    fontSize: FS[0],
     padding: "6px 10px",
     borderRadius: 999,
     border: "1px solid var(--border)",
@@ -47,7 +48,7 @@ const CHIP_STYLE: Record<"solid" | "dashed", CSSProperties> = {
     whiteSpace: "nowrap",
   },
   dashed: {
-    fontSize: 12,
+    fontSize: FS[0],
     padding: "6px 10px",
     borderRadius: 999,
     border: "1px dashed var(--border)",
@@ -71,7 +72,7 @@ export function EntityLaneChips(props: {
   const chipStyle = CHIP_STYLE[props.variant];
   return (
     <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
-      <span style={{ flex: "0 0 auto", minWidth: 34, fontSize: 11, color: "var(--muted)", letterSpacing: 0.3 }}>
+      <span style={{ flex: "0 0 auto", minWidth: 34, fontSize: FS_BADGE, color: "var(--muted)", letterSpacing: 0.3 }}>
         {props.label}
       </span>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, minWidth: 0 }}>
@@ -82,7 +83,7 @@ export function EntityLaneChips(props: {
             )}
             {item.name}
             {item.badge && (
-              <span style={{ fontSize: 10, color: "var(--muted)", flex: "0 0 auto" }}>{item.badge}</span>
+              <span style={{ fontSize: FS_BADGE, color: "var(--muted)", flex: "0 0 auto" }}>{item.badge}</span>
             )}
           </Link>
         ))}

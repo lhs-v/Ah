@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import { FS } from "@/app/home/home-scale";
 
 const STORAGE_KEY = "paper:viewer:collapsed";
 
@@ -75,7 +76,7 @@ export default function CollapsibleViewer({
             borderBottom: "1px solid var(--border)",
             color: "var(--link)",
             cursor: "pointer",
-            fontSize: 12,
+            fontSize: FS[0],
             letterSpacing: 2,
           }}
         >
@@ -102,13 +103,13 @@ export default function CollapsibleViewer({
           borderBottom: "1px solid var(--border)",
         }}
       >
-        <strong style={{ fontSize: 13, color: "var(--text)" }}>원문</strong>
+        <strong style={{ fontSize: FS[0], color: "var(--text)" }}>원문</strong>
         <button
           onClick={toggle}
           aria-expanded={true}
           style={{
             marginLeft: "auto",
-            fontSize: 12,
+            fontSize: FS[0],
             padding: "2px 10px",
             borderRadius: 6,
             border: "1px solid var(--border)",

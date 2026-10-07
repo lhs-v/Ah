@@ -39,6 +39,7 @@ import { PaperHeaderAction } from "./paper-next-action";
 import { loadJourneyCardData } from "@/journey/card-data";
 import { getPaperNextAction, type PaperNextActionInput } from "@/insights/paper-next-action";
 import { VisitBeacon } from "@/app/visit-beacon";
+import { FS, FS_BADGE, FS_READ, READ_LINE_H, READ_MEASURE_W } from "@/app/home/home-scale";
 
 // 하이라이트/코멘트가 실시간으로 변하므로 캐싱하지 않는다 (로드맵 설계 입력 #3의 의도적 결정)
 export const dynamic = "force-dynamic";
@@ -270,11 +271,11 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                   {/* 제목행 + 우측 CWC 썸네일(있으면). 썸네일은 로드 실패 시 스스로 숨는다. */}
                   <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <h1 style={{ fontSize: 17, fontWeight: 700, margin: 0, color: "var(--text)", lineHeight: 1.35 }}>
+                      <h1 style={{ fontSize: FS[1], fontWeight: 700, margin: 0, color: "var(--text)", lineHeight: 1.35 }}>
                         {paper.title ?? "(제목 인식 중)"}
                       </h1>
                       {/* 저자 줄: 1저자 + 외 N명(details 서버 호환 펼침) · 연도 · venue · org */}
-                      <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 6 }}>
+                      <div style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 6 }}>
                         {authorLine}
                         {/* §9 수동 확정 — 정본 없는 논문만 연결 액션 노출(user 소스) */}
                         {!paper.venueId && <VenueConnect paperId={id} options={venueOptions} />}
@@ -305,7 +306,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                             alignItems: "center",
                             gap: 5,
                             alignSelf: "flex-start",
-                            fontSize: 12,
+                            fontSize: FS[0],
                             padding: "6px 10px",
                             borderRadius: 999,
                             border: `1px solid ${hub.paperArea.hue}`,
@@ -397,8 +398,8 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                       (사용자 07-24: "우리 요약이 따로 있잖아"). 노트 요약이 없는 논문에서만 S2가 유일 요약. */}
                   {paper.tldr && !noteSummary && (
                     <div style={{ marginTop: 12, borderLeft: "2px solid var(--accent-gold)", paddingLeft: 10 }}>
-                      <div style={{ fontSize: 11, color: "var(--muted)", letterSpacing: 0.5 }}>TL;DR</div>
-                      <div style={{ fontSize: 13, color: "var(--text)", marginTop: 2, lineHeight: 1.5 }}>{paper.tldr}</div>
+                      <div style={{ fontSize: FS_BADGE, color: "var(--muted)", letterSpacing: 0.5 }}>TL;DR</div>
+                      <div style={{ fontSize: FS[0], color: "var(--text)", marginTop: 2, lineHeight: 1.5 }}>{paper.tldr}</div>
                     </div>
                   )}
 
@@ -419,7 +420,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                       <NoteView title={paper.title ?? "(무제)"} sections={note.sections as NoteSections} model={note.model} effort={note.effort} createdAt={note.createdAt} />
                     </div>
                   ) : (
-                    <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 14px" }}>
+                    <p style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 14px" }}>
                       {/* 감사 B5 A104: 구 "npm run notes:run…(H-1)·H-5" — CLI 노출에 내용도 낡았다(노트 잡이 이미 자동으로 돈다). */}
                       정리 노트 없음 — 노트 생성은 {ACTION.autoHandled}(정리 노트 잡 ·{" "}
                       <Link href="/status/jobs" style={{ color: "var(--link)" }}>잡 관리</Link>).
@@ -431,18 +432,19 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                   {paper.abstract ? (
                     note ? (
                       <details style={{ marginBottom: 4 }}>
-                        <summary style={{ fontSize: 12, color: "var(--muted)", cursor: "pointer" }}>S2 초록(원문 요약)</summary>
-                        <p style={{ fontSize: 14, lineHeight: 1.6, color: "var(--muted)", margin: "6px 0 0", maxWidth: 760 }}>
+                        <summary style={{ fontSize: FS[0], color: "var(--muted)", cursor: "pointer" }}>S2 초록(원문 요약)</summary>
+                        {/* 초록은 깊이 읽기 문단(4묶음) — 글 열 READ_MEASURE_W 640 · FS_READ 15 · READ_LINE_H 1.7(640/15 ≈ 한글 42.7자, WCAG 1.4.8 CJK 40). 옛 760·14/15·1.6. */}
+                        <p style={{ fontSize: FS_READ, lineHeight: READ_LINE_H, color: "var(--muted)", margin: "6px 0 0", maxWidth: READ_MEASURE_W }}>
                           {paper.abstract}
                         </p>
                       </details>
                     ) : (
-                      <p style={{ fontSize: 15, lineHeight: 1.6, color: "var(--text)", margin: 0, maxWidth: 760 }}>
+                      <p style={{ fontSize: FS_READ, lineHeight: READ_LINE_H, color: "var(--text)", margin: 0, maxWidth: READ_MEASURE_W }}>
                         {paper.abstract}
                       </p>
                     )
                   ) : (
-                    !note && <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>초록이 아직 없습니다.</p>
+                    !note && <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>초록이 아직 없습니다.</p>
                   )}
                   <OverviewResources
                     officialRepos={hub.officialRepos}
@@ -468,7 +470,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
               }
               relations={<RelationsTab paperId={id} relations={relations} />}
               references={refs.length > 0 ? <ReferencesTab rows={refs} fromPath={`/papers/${id}`} /> : (
-                <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>참고문헌이 아직 없습니다.</p>
+                <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>참고문헌이 아직 없습니다.</p>
               )}
               citedBy={<CitedByTab groups={citedByGroups} citationCount={paper.citationCount} />}
               highlights={

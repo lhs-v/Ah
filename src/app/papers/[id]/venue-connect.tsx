@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiCall, serverError } from "@/app/api-call";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 export default function VenueConnect({
   paperId,
@@ -50,15 +51,15 @@ export default function VenueConnect({
       <button
         onClick={() => setOpen(true)}
         title="이 논문의 출처를 정본에 연결 — 사람 판단은 자동 채널이 덮지 못합니다"
-        style={{ fontSize: 11, color: "var(--link)", background: "none", border: "none", cursor: "pointer", padding: 0, marginLeft: 6 }}
+        style={{ fontSize: FS_BADGE, color: "var(--link)", background: "none", border: "none", cursor: "pointer", padding: 0, marginLeft: 6 }}
       >
         정본 연결
       </button>
     );
   }
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, marginLeft: 6, fontSize: 12 }}>
-      <select value={sel} onChange={(e) => setSel(e.target.value)} style={{ fontSize: 12 }}>
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, marginLeft: 6, fontSize: FS[0] }}>
+      <select value={sel} onChange={(e) => setSel(e.target.value)} style={{ fontSize: FS[0] }}>
         <option value="">기존 출처…</option>
         {options.map((v) => (
           <option key={v.id} value={v.id}>
@@ -72,23 +73,23 @@ export default function VenueConnect({
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="또는 새 약칭(TMLR)"
-            style={{ fontSize: 12, width: 110 }}
+            style={{ fontSize: FS[0], width: 110 }}
           />
-          <select value={kind} onChange={(e) => setKind(e.target.value)} style={{ fontSize: 12 }}>
+          <select value={kind} onChange={(e) => setKind(e.target.value)} style={{ fontSize: FS[0] }}>
             <option value="conference">학회</option>
             <option value="journal">저널</option>
             <option value="workshop">워크숍</option>
           </select>
         </>
       )}
-      <input value={year} onChange={(e) => setYear(e.target.value)} placeholder="연도" style={{ fontSize: 12, width: 44 }} />
-      <button onClick={submit} disabled={busy || (!sel && !newName.trim())} style={{ fontSize: 12 }}>
+      <input value={year} onChange={(e) => setYear(e.target.value)} placeholder="연도" style={{ fontSize: FS[0], width: 44 }} />
+      <button onClick={submit} disabled={busy || (!sel && !newName.trim())} style={{ fontSize: FS[0] }}>
         {busy ? "…" : "확정"}
       </button>
-      <button onClick={() => setOpen(false)} style={{ fontSize: 12 }}>
+      <button onClick={() => setOpen(false)} style={{ fontSize: FS[0] }}>
         취소
       </button>
-      {err && <span style={{ color: "#e05d5d", fontSize: 11 }}>{err}</span>}
+      {err && <span style={{ color: "#e05d5d", fontSize: FS_BADGE }}>{err}</span>}
     </span>
   );
 }

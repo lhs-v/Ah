@@ -8,6 +8,7 @@ import { getPaperNextAction, type PaperNextAction, type PaperNextActionInput } f
 import JourneyCard from "@/app/journey/journey-card";
 import type { JourneyCardData } from "@/journey/card-data";
 import { ReaderBridgeContext } from "./reader-shell";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 type Props = {
   base: Omit<PaperNextActionInput, "readingProgress">;
@@ -20,7 +21,7 @@ const cta: React.CSSProperties = {
   color: "#07131b",
   borderRadius: 6,
   padding: "7px 11px",
-  fontSize: 12,
+  fontSize: FS[0],
   fontWeight: 700,
   textDecoration: "none",
   whiteSpace: "nowrap",
@@ -72,10 +73,10 @@ export default function PaperNextAction({ base, initialAction }: Props) {
       }}
     >
       <div style={{ flex: 1, minWidth: 180 }}>
-        <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.5 }}>
+        <div style={{ fontSize: FS_BADGE, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.5 }}>
           다음 행동
         </div>
-        <div style={{ marginTop: 2, fontSize: 13, color: "var(--text)", lineHeight: 1.45 }}>{action.reason}</div>
+        <div style={{ marginTop: 2, fontSize: FS[0], color: "var(--text)", lineHeight: 1.45 }}>{action.reason}</div>
       </div>
       {/* anchor가 붙은 단계(노트)는 **같은 라우트 안의 탭 전환**이라 링크로는 닿지 않는다 —
           버튼으로 revealNoteSection 브리지를 부른다(리뷰 라운드 2). 그 외는 기존 링크 그대로.

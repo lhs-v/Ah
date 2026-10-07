@@ -12,6 +12,7 @@ import { useContext } from "react";
 import { ReaderBridgeContext } from "./reader-shell";
 import type { NoteAnchor, NoteSectionKey, SUMMARY_KEY } from "@/notes/types";
 import { anchorSectionColor } from "@/notes/anchor-color";
+import { FS_BADGE } from "@/app/home/home-scale";
 
 // sectionKey는 11섹션 키 외에 리드 요약(_summary)도 허용(h1-4 A) — 색은 anchorSectionColor가 금색으로 매핑.
 export default function NoteAnchorChips({ anchors, sectionKey }: { anchors: NoteAnchor[]; sectionKey: NoteSectionKey | typeof SUMMARY_KEY }) {
@@ -31,7 +32,7 @@ export default function NoteAnchorChips({ anchors, sectionKey }: { anchors: Note
               key={i}
               title={`원문 대조 실패(미배치 — 원문에서 이 표현을 찾지 못함): ${a.quote}`}
               style={{
-                fontSize: 11, padding: "2px 9px", borderRadius: 999,
+                fontSize: FS_BADGE, padding: "2px 9px", borderRadius: 999,
                 border: "1px dashed var(--err)", color: "var(--err)", opacity: 0.85,
                 maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
               }}
@@ -68,7 +69,7 @@ export default function NoteAnchorChips({ anchors, sectionKey }: { anchors: Note
                 : undefined
             }
             style={{
-              font: "inherit", fontSize: 11, padding: "2px 9px", borderRadius: 999,
+              font: "inherit", fontSize: FS_BADGE, padding: "2px 9px", borderRadius: 999,
               // 요구 3: 섹션색 테두리(near는 파선). 미배치가 아닌 한 항상 섹션색으로 "밑줄 색 = 칩 색".
               border: `1px ${isNear ? "dashed" : "solid"} ${hasPage ? sectionColor : "var(--border)"}`,
               background: "transparent",

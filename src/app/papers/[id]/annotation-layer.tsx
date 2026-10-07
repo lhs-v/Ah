@@ -31,6 +31,7 @@ import { selectionToRects, hitTest, type HighlightRects } from "@/viewer/annotat
 import { HIGHLIGHT_COLORS, type HighlightColor } from "@/highlights/service";
 import { placeInPage } from "./citation-popover";
 import { apiCall, serverError } from "@/app/api-call";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 // ── 서버 행 형태(page.tsx가 내려주는 신 모델 · viewer-shell HighlightRow 대체) ──
 export type HighlightRow = {
@@ -663,7 +664,7 @@ function LabeledButton({ title, onClick, icon, label }: { title: string; onClick
         background: "transparent",
         color: "var(--text)",
         cursor: "pointer",
-        fontSize: 13,
+        fontSize: FS[0],
         lineHeight: 1,
         display: "inline-flex",
         alignItems: "center",
@@ -863,7 +864,7 @@ function HighlightCard({
         boxShadow: "0 4px 16px rgba(0,0,0,.4)",
         padding: 12,
         boxSizing: "border-box",
-        fontSize: 13,
+        fontSize: FS[0],
         color: "var(--text)",
         pointerEvents: "auto", // 오버레이 슬롯은 pointer-events:none — 카드는 클릭 받아야 함
       }}
@@ -880,7 +881,7 @@ function HighlightCard({
             border: "none",
             color: "var(--text)",
             cursor: "pointer",
-            fontSize: 13,
+            fontSize: FS[0],
             fontStyle: "italic",
             padding: 0,
             lineHeight: 1.4,
@@ -891,12 +892,12 @@ function HighlightCard({
         <button
           onClick={onClose}
           title="닫기"
-          style={{ background: "transparent", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: 16, padding: 0, lineHeight: 1 }}
+          style={{ background: "transparent", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: FS[1], padding: 0, lineHeight: 1 }}
         >
           ×
         </button>
       </div>
-      <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 4 }}>p.{highlight.page}</div>
+      <div style={{ fontSize: FS_BADGE, color: "var(--muted)", marginTop: 4 }}>p.{highlight.page}</div>
 
       {/* 색 변경 스와치 */}
       <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
@@ -927,7 +928,7 @@ function HighlightCard({
             borderRadius: 6,
             color: copied ? "var(--accent-teal)" : "var(--text)",
             cursor: "pointer",
-            fontSize: 12,
+            fontSize: FS[0],
             height: 22,
             padding: "0 10px",
             display: "inline-flex",
@@ -968,7 +969,7 @@ function HighlightCard({
             borderRadius: 6,
             color: "var(--text)",
             padding: "8px 10px",
-            fontSize: 13,
+            fontSize: FS[0],
             resize: "vertical",
             outline: "none",
             boxSizing: "border-box",
@@ -976,7 +977,7 @@ function HighlightCard({
           }}
         />
         <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8, marginTop: 6, minHeight: 22 }}>
-          {noteSaved && <span style={{ fontSize: 11, color: "var(--accent-teal)" }}>저장됨 ✓</span>}
+          {noteSaved && <span style={{ fontSize: FS_BADGE, color: "var(--accent-teal)" }}>저장됨 ✓</span>}
           <button
             disabled={!noteDirty}
             onClick={saveNote}
@@ -987,7 +988,7 @@ function HighlightCard({
               borderRadius: 6,
               color: noteDirty ? "#04201f" : "var(--muted)",
               cursor: noteDirty ? "pointer" : "default",
-              fontSize: 12,
+              fontSize: FS[0],
               padding: "4px 12px",
               fontWeight: 600,
             }}
@@ -999,18 +1000,18 @@ function HighlightCard({
 
       {/* AI 질문 스레드 */}
       <div style={{ marginTop: 12, borderTop: "1px solid var(--border)", paddingTop: 10 }}>
-        <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 6, letterSpacing: 0.3 }}>AI에게 질문</div>
+        <div style={{ fontSize: FS_BADGE, color: "var(--muted)", marginBottom: 6, letterSpacing: 0.3 }}>AI에게 질문</div>
         {answers.map((a) => (
           <div key={a.id} style={{ background: "rgba(0,0,0,.18)", borderRadius: 6, padding: "8px 10px", marginBottom: 6 }}>
             <div style={{ fontWeight: 600 }}>Q. {a.question}</div>
             <div style={{ whiteSpace: "pre-wrap", marginTop: 3 }}>{a.answer}</div>
-            <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 4, display: "flex", justifyContent: "space-between" }}>
+            <div style={{ fontSize: FS_BADGE, color: "var(--muted)", marginTop: 4, display: "flex", justifyContent: "space-between" }}>
               <span>
                 {a.provider}/{a.model}
               </span>
               <button
                 onClick={() => void removeAnswer(a.id)}
-                style={{ background: "transparent", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: 11, padding: 0 }}
+                style={{ background: "transparent", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: FS_BADGE, padding: 0 }}
               >
                 삭제
               </button>
@@ -1020,19 +1021,19 @@ function HighlightCard({
         {draft && (
           <div style={{ background: "rgba(0,0,0,.18)", borderRadius: 6, padding: "8px 10px", marginBottom: 6 }}>
             <div style={{ whiteSpace: "pre-wrap" }}>{draft.text}</div>
-            <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 4, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={{ fontSize: FS_BADGE, color: "var(--muted)", marginTop: 4, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <span>{draft.meta}</span>
               <button
                 disabled={saving}
                 onClick={() => void saveDraft()}
-                style={{ background: "var(--accent-gold)", border: "none", borderRadius: 5, color: "#1a1200", cursor: "pointer", fontSize: 11, padding: "3px 8px", fontWeight: 600 }}
+                style={{ background: "var(--accent-gold)", border: "none", borderRadius: 5, color: "#1a1200", cursor: "pointer", fontSize: FS_BADGE, padding: "3px 8px", fontWeight: 600 }}
               >
                 {saving ? "저장 중…" : "스레드에 저장"}
               </button>
             </div>
           </div>
         )}
-        {error && <div style={{ color: "#e05d5d", fontSize: 12, marginBottom: 6 }}>{error}</div>}
+        {error && <div style={{ color: "#e05d5d", fontSize: FS[0], marginBottom: 6 }}>{error}</div>}
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
           <input
             ref={askInputRef}
@@ -1049,7 +1050,7 @@ function HighlightCard({
               borderRadius: 6,
               color: "var(--text)",
               padding: "8px 10px",
-              fontSize: 13,
+              fontSize: FS[0],
               outline: "none",
             }}
           />
@@ -1062,7 +1063,7 @@ function HighlightCard({
               borderRadius: 6,
               color: asking || !question.trim() ? "var(--muted)" : "#04201f",
               cursor: asking || !question.trim() ? "default" : "pointer",
-              fontSize: 13,
+              fontSize: FS[0],
               padding: "8px 12px",
               fontWeight: 600,
               whiteSpace: "nowrap",
@@ -1087,7 +1088,7 @@ function HighlightCard({
             borderRadius: 6,
             color: confirmDel ? "#e05d5d" : "var(--muted)",
             cursor: "pointer",
-            fontSize: 12,
+            fontSize: FS[0],
             padding: "5px 10px",
           }}
         >

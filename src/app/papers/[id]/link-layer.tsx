@@ -36,6 +36,7 @@ import { SHORT_FP } from "@/citations/detect";
 import type { ReferenceRow } from "@/citations/references-view";
 import type { ReaderApi, PageRenderInfo } from "./reader";
 import { CitationPopover, type PopoverState, type PopoverMatch } from "./citation-popover";
+import { FS_BADGE } from "@/app/home/home-scale";
 
 // ---------------- 순수 매칭 헬퍼 (테스트 가능 · pdfjs/DOM 무관) ----------------
 
@@ -746,7 +747,7 @@ function RegionPreview({ state }: { state: PreviewState }) {
         alt={`p.${state.pageNum} 미리보기`}
         style={{ display: "block", width: "100%", maxHeight: PREVIEW_MAX_H, objectFit: "cover", borderRadius: 6 }}
       />
-      <div style={{ fontSize: 11, color: "#7683ab", marginTop: 4, textAlign: "right" }}>p.{state.pageNum} 미리보기</div>
+      <div style={{ fontSize: FS_BADGE, color: "#7683ab", marginTop: 4, textAlign: "right" }}>p.{state.pageNum} 미리보기</div>
     </div>
   );
 }

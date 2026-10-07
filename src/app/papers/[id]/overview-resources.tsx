@@ -8,6 +8,7 @@
 import { useState } from "react";
 import type { PaperRepoRow, PaperArtifactRow } from "./paper-hub-data";
 import type { BenchEval } from "@/ingest/cwc";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 function starLabel(stars: number | null): string | null {
   if (stars == null || stars <= 0) return null;
@@ -63,7 +64,7 @@ export function OverviewResources({
     const label = a.hfId ?? href ?? "(HF)";
     const body = (
       <>
-        <span style={{ color: "var(--muted)", fontSize: 11 }}>{KIND_LABEL[a.kind ?? ""] ?? a.kind ?? "HF"}</span>
+        <span style={{ color: "var(--muted)", fontSize: FS_BADGE }}>{KIND_LABEL[a.kind ?? ""] ?? a.kind ?? "HF"}</span>
         <span style={{ marginLeft: 6 }}>{label}</span>
       </>
     );
@@ -71,7 +72,7 @@ export function OverviewResources({
       <div
         key={a.id}
         style={{
-          fontSize: 12,
+          fontSize: FS[0],
           padding: "4px 10px",
           borderRadius: 8,
           border: "1px solid var(--border)",
@@ -92,20 +93,20 @@ export function OverviewResources({
 
   return (
     <div style={{ marginTop: 20 }}>
-      <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8, letterSpacing: 0.3 }}>자원</div>
+      <div style={{ fontSize: FS_BADGE, color: "var(--muted)", marginBottom: 8, letterSpacing: 0.3 }}>자원</div>
 
       {/* 공식 저장소 행(owner/name · ★스타 · 외부 링크) */}
       {officialRepos.map((r) => {
         const s = starLabel(r.stars);
         return (
-          <div key={r.id} style={{ fontSize: 13, marginBottom: 6, display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ fontSize: 11, color: "var(--accent-gold)", border: "1px solid #6a5a2a", borderRadius: 8, padding: "0 5px" }}>
+          <div key={r.id} style={{ fontSize: FS[0], marginBottom: 6, display: "flex", alignItems: "center", gap: 8 }}>
+            <span style={{ fontSize: FS_BADGE, color: "var(--accent-gold)", border: "1px solid #6a5a2a", borderRadius: 8, padding: "0 5px" }}>
               공식
             </span>
             <a href={r.url} target="_blank" rel="noopener noreferrer" style={linkStyle}>
               {repoName(r)}
             </a>
-            {s && <span style={{ color: "var(--accent-gold)", fontSize: 12 }}>★{s}</span>}
+            {s && <span style={{ color: "var(--accent-gold)", fontSize: FS[0] }}>★{s}</span>}
           </div>
         );
       })}
@@ -113,17 +114,17 @@ export function OverviewResources({
       {/* 커뮤니티 저장소: 상위 2만 렌더 → "전체 N개 보기" 클릭 시 state 게이트로 전량 */}
       {communityRepos.length > 0 && (
         <div style={{ marginBottom: 6 }}>
-          <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 4 }}>
+          <div style={{ fontSize: FS[0], color: "var(--muted)", marginBottom: 4 }}>
             커뮤니티 저장소 {communityRepos.length}개
           </div>
           {shownCommunity.map((r) => {
             const s = starLabel(r.stars);
             return (
-              <div key={r.id} style={{ fontSize: 13, marginBottom: 3, display: "flex", alignItems: "center", gap: 6 }}>
+              <div key={r.id} style={{ fontSize: FS[0], marginBottom: 3, display: "flex", alignItems: "center", gap: 6 }}>
                 <a href={r.url} target="_blank" rel="noopener noreferrer" style={linkStyle}>
                   {repoName(r)}
                 </a>
-                {s && <span style={{ color: "var(--muted)", fontSize: 12 }}>★{s}</span>}
+                {s && <span style={{ color: "var(--muted)", fontSize: FS[0] }}>★{s}</span>}
               </div>
             );
           })}
@@ -131,7 +132,7 @@ export function OverviewResources({
             <button
               onClick={() => setShowAllCommunity(true)}
               style={{
-                fontSize: 12,
+                fontSize: FS[0],
                 color: "var(--link)",
                 background: "none",
                 border: "none",
@@ -156,7 +157,7 @@ export function OverviewResources({
       {/* 벤치 성적(07-17): 데이터셋별 칩 전량 — "{데이터셋} #위/총N · 지표 값". 순위별 채도(#1 금). */}
       {benches.length > 0 && (
         <div style={{ marginTop: 10 }}>
-          <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 4 }}>리더보드 (CWC · 데이터셋별)</div>
+          <div style={{ fontSize: FS_BADGE, color: "var(--muted)", marginBottom: 4 }}>리더보드 (CWC · 데이터셋별)</div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
             {benches.map((b, i) => {
               const hot = b.rank === 1;
@@ -172,7 +173,7 @@ export function OverviewResources({
                   key={`${b.dataset ?? "?"}-${i}`}
                   title={tip || undefined}
                   style={{
-                    fontSize: 11, padding: "2px 8px", borderRadius: 8, whiteSpace: "nowrap",
+                    fontSize: FS_BADGE, padding: "2px 8px", borderRadius: 8, whiteSpace: "nowrap",
                     border: `1px solid ${hot ? "#6a5a2a" : "var(--border)"}`,
                     color: hot ? "var(--accent-gold)" : b.rank <= 3 ? "var(--text)" : "var(--muted)",
                     background: "var(--surface)",

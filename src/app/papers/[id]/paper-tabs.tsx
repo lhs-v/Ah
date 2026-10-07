@@ -5,6 +5,7 @@ import { exportMarkdown } from "@/viewer/export-md";
 import { noteSectionElementId } from "@/notes/types";
 import type { HighlightRow, AnswerRow } from "./annotation-layer";
 import { HighlightsLiveContext, ReaderBridgeContext } from "./reader-shell";
+import { FS, PAGE_PAD } from "@/app/home/home-scale";
 
 type TabKey = "overview" | "relations" | "references" | "citedBy" | "highlights";
 
@@ -132,7 +133,8 @@ export default function PaperTabs({
   ];
 
   return (
-    <section style={{ padding: "1rem" }}>
+    // 페이지 여백은 앱 공통 PAGE_PAD 16(8pt 두 칸 — 옛 "1rem", 4묶음).
+    <section style={{ padding: PAGE_PAD }}>
       {/* PDF→개요 역점프 섹션 펄스 CSS(자족 1회 주입) */}
       <style>{NOTE_SECTION_PULSE_CSS}</style>
       {/* 탭 바 위 고정 헤더(문서 정체성 앵커 — 어느 탭에서도 보임) */}
@@ -156,7 +158,7 @@ export default function PaperTabs({
               aria-selected={on}
               onClick={() => setActive(t.key)}
               style={{
-                fontSize: 14,
+                fontSize: FS[0],
                 padding: "6px 14px",
                 background: "none",
                 border: "none",
@@ -260,7 +262,7 @@ function ExportMarkdownButton({
         gap: 4,
         height: 28,
         padding: "0 10px",
-        fontSize: 12,
+        fontSize: FS[0],
         borderRadius: 6,
         border: "1px solid var(--border)",
         background: "transparent",

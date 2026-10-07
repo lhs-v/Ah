@@ -6,6 +6,7 @@ import type { ReferenceRow } from "@/citations/references-view";
 import { CollectButton } from "@/app/collect-button";
 import { TierBadge } from "@/app/ui";
 import { withFrom } from "@/app/nav-back";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 const PAGE_SIZE = 30;
 
@@ -43,18 +44,18 @@ export function ReferencesTab({ rows, fromPath }: { rows: ReferenceRow[]; fromPa
 
   return (
     <div style={{ padding: "0 1rem 2rem" }}>
-      <h2 style={{ fontSize: 16, marginBottom: 8, color: "var(--text)" }}>
+      <h2 style={{ fontSize: FS[1], marginBottom: 8, color: "var(--text)" }}>
         참고문헌 {rows.length}
       </h2>
       {sourceNotice && (
-        <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8 }}>{sourceNotice}</div>
+        <div style={{ fontSize: FS[0], color: "var(--muted)", marginBottom: 8 }}>{sourceNotice}</div>
       )}
       <ol style={{ padding: 0, margin: 0, listStyle: "none" }}>
         {visible.map((r, i) => (
           <div key={r.corpusPaperId ?? r.citedS2Id ?? r.citedArxivId ?? i}>
             {/* 로컬 전용 그룹 시작(§1.9): 이 행이 첫 local_only일 때 구분 헤더 삽입 */}
             {r.state === "local_only" && (i === 0 || visible[i - 1].state !== "local_only") && (
-              <div style={{ fontSize: 12, color: "var(--muted)", margin: "12px 0 4px", paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+              <div style={{ fontSize: FS[0], color: "var(--muted)", margin: "12px 0 4px", paddingTop: 8, borderTop: "1px solid var(--border)" }}>
                 본문 발견 (S2 목록 밖)
               </div>
             )}
@@ -62,7 +63,7 @@ export function ReferencesTab({ rows, fromPath }: { rows: ReferenceRow[]; fromPa
             style={{
               borderBottom: "1px solid var(--border)",
               padding: "6px 0",
-              fontSize: 13,
+              fontSize: FS[0],
               color: r.state === "info_only" ? "var(--muted)" : "var(--text)",
             }}
           >
@@ -96,7 +97,7 @@ export function ReferencesTab({ rows, fromPath }: { rows: ReferenceRow[]; fromPa
                   {r.citedTitle ?? "(제목 없음)"}
                   {r.citedYear != null && <span style={{ marginLeft: 4 }}>({r.citedYear})</span>}
                   {r.citedCitationCount != null && (
-                    <span style={{ fontSize: 11, marginLeft: 4 }}>
+                    <span style={{ fontSize: FS_BADGE, marginLeft: 4 }}>
                       인용 {r.citedCitationCount.toLocaleString()}
                     </span>
                   )}
@@ -120,7 +121,7 @@ export function ReferencesTab({ rows, fromPath }: { rows: ReferenceRow[]; fromPa
                   <span style={{ marginLeft: 4 }}>({r.citedYear})</span>
                 )}
                 {r.citedCitationCount != null && (
-                  <span style={{ fontSize: 11, marginLeft: 4 }}>
+                  <span style={{ fontSize: FS_BADGE, marginLeft: 4 }}>
                     인용 {r.citedCitationCount.toLocaleString()}
                   </span>
                 )}
@@ -135,7 +136,7 @@ export function ReferencesTab({ rows, fromPath }: { rows: ReferenceRow[]; fromPa
           onClick={() => setShown((n) => n + PAGE_SIZE)}
           style={{
             marginTop: 10,
-            fontSize: 13,
+            fontSize: FS[0],
             padding: "4px 14px",
             borderRadius: 6,
             border: "1px solid var(--border)",

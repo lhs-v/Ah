@@ -18,6 +18,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiCall, serverError } from "@/app/api-call";
+import { FS_BADGE } from "@/app/home/home-scale";
 
 export type PrimaryTaskControlItem = { taskId: string; name: string; isPrimary: boolean; source: string };
 
@@ -58,7 +59,7 @@ export default function PrimaryTaskControl({
 
   const selectId = `primary-task-${paperId}`;
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 11, color: "var(--muted)" }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: FS_BADGE, color: "var(--muted)" }}>
       <label htmlFor={selectId}>주 태스크</label>
       <select
         id={selectId}
@@ -70,7 +71,7 @@ export default function PrimaryTaskControl({
           void send(`/api/papers/${paperId}/primary-task`, { taskId }, "바꾸지 못했습니다");
         }}
         style={{
-          fontSize: 11, padding: "2px 6px", borderRadius: 6, border: "1px solid var(--border)",
+          fontSize: FS_BADGE, padding: "2px 6px", borderRadius: 6, border: "1px solid var(--border)",
           background: "var(--bg)", color: "var(--text)", fontFamily: "inherit",
         }}
       >
@@ -93,7 +94,7 @@ export default function PrimaryTaskControl({
             )
           }
           style={{
-            fontSize: 11, color: "var(--muted)", background: "none", border: "none",
+            fontSize: FS_BADGE, color: "var(--muted)", background: "none", border: "none",
             padding: 0, cursor: "pointer", textDecoration: "underline",
           }}
         >

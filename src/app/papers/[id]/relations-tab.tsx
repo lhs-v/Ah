@@ -6,6 +6,7 @@ import { TierBadge } from "@/app/ui";
 import type { RelationRow, Relations } from "@/citations/relations-view";
 import { withFrom } from "@/app/nav-back";
 import { apiCall } from "@/app/api-call";
+import { FS } from "@/app/home/home-scale";
 
 // 관계 탭 (E-3 §3): 유래 Top5 · 파급 Top5(각 행 문맥 1문장) · 미니 계보 · 지도에서 점화.
 // 유래/파급 목록은 서버(page.tsx)가 loadRelations로 조립해 주입. 미니 계보만 /api/papers/[id]/lineage를
@@ -18,14 +19,14 @@ type LineagePayload = { ancestors: LineageItem[]; descendants: LineageItem[] };
 function RelationList({ title, emptyText, rows, from }: { title: string; emptyText: string; rows: RelationRow[]; from: string }) {
   return (
     <div style={{ marginBottom: 20 }}>
-      <h3 style={{ fontSize: 14, margin: "0 0 8px", color: "var(--text)" }}>{title}</h3>
+      <h3 style={{ fontSize: FS[0], margin: "0 0 8px", color: "var(--text)" }}>{title}</h3>
       {rows.length === 0 ? (
-        <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>{emptyText}</p>
+        <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>{emptyText}</p>
       ) : (
         <ol style={{ padding: 0, margin: 0, listStyle: "none" }}>
           {rows.map((r) => (
             <li key={r.paperId} style={{ borderBottom: "1px solid var(--border)", padding: "8px 0" }}>
-              <div style={{ fontSize: 13 }}>
+              <div style={{ fontSize: FS[0] }}>
                 <Link href={withFrom(`/papers/${r.paperId}`, from)} style={{ color: "var(--link)", textDecoration: "none" }}>
                   {r.title}
                 </Link>
@@ -39,7 +40,7 @@ function RelationList({ title, emptyText, rows, from }: { title: string; emptyTe
                 />
               </div>
               {r.context && (
-                <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3, lineHeight: 1.5, fontStyle: "italic" }}>
+                <div style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 3, lineHeight: 1.5, fontStyle: "italic" }}>
                   “{r.context}”
                 </div>
               )}
@@ -86,13 +87,13 @@ export function RelationsTab({ paperId, relations }: { paperId: string; relation
 
       {/* 미니 계보(직계 인용 이웃 — /api/papers/[id]/lineage). 위 목록이 grade Top5라면 이건 전량 직계 요약. */}
       <div style={{ marginBottom: 16 }}>
-        <h3 style={{ fontSize: 14, margin: "0 0 8px", color: "var(--text)" }}>계보 요약</h3>
+        <h3 style={{ fontSize: FS[0], margin: "0 0 8px", color: "var(--text)" }}>계보 요약</h3>
         {lineageError ? (
-          <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>관계를 불러오지 못했습니다.</p>
+          <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>관계를 불러오지 못했습니다.</p>
         ) : !lineage ? (
-          <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>불러오는 중…</p>
+          <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>불러오는 중…</p>
         ) : (
-          <div style={{ display: "flex", gap: 20, fontSize: 12, color: "var(--muted)", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: 20, fontSize: FS[0], color: "var(--muted)", flexWrap: "wrap" }}>
             <span>
               <span style={{ color: "var(--accent-gold)" }}>→ Cites</span> {lineage.ancestors.length}편
             </span>
@@ -108,7 +109,7 @@ export function RelationsTab({ paperId, relations }: { paperId: string; relation
         href={withFrom(`/graph?focus=${paperId}`, from)}
         style={{
           display: "inline-block",
-          fontSize: 13,
+          fontSize: FS[0],
           color: "var(--accent-gold)",
           border: "1px solid #6a5a2a",
           borderRadius: 999,

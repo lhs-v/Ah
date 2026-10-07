@@ -25,6 +25,7 @@ import type { ReaderApi, PageRenderInfo } from "./reader";
 import { outlineToToc, headingHeuristic, type TocItem, type OutlineItem } from "@/viewer/toc";
 import { searchInMaps, type SearchHit, type SearchMap } from "@/viewer/search";
 import { selectionToRects } from "@/viewer/annotations";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 const RAIL_WIDTH = 240;
 const STRIP_WIDTH = 44; // 아이콘 스트립 폭(VSCode 액티비티 바 패턴 — 항상 표시).
@@ -121,7 +122,7 @@ export default function ReaderRails({
               flex: "0 0 auto",
             }}
           >
-            <strong style={{ fontSize: 12, color: "var(--text)", flex: 1 }}>
+            <strong style={{ fontSize: FS[0], color: "var(--text)", flex: 1 }}>
               {STRIP_ITEMS.find((it) => it.tab === active)?.label}
             </strong>
             <button
@@ -136,7 +137,7 @@ export default function ReaderRails({
                 border: "none",
                 color: "var(--muted)",
                 cursor: "pointer",
-                fontSize: 15,
+                fontSize: FS[1],
                 lineHeight: 1,
               }}
             >
@@ -181,7 +182,7 @@ function StripButton({
         borderLeft: active ? "2px solid var(--accent-teal)" : "2px solid transparent",
         color: active ? "var(--text)" : "var(--muted)",
         cursor: "pointer",
-        fontSize: 16,
+        fontSize: FS[1],
         lineHeight: 1,
         display: "flex",
         alignItems: "center",
@@ -283,7 +284,7 @@ function TocPanel({ api, currentPage }: { api: ReaderApi; currentPage: number })
             borderLeft: i === activeIdx ? "2px solid var(--accent-teal)" : "2px solid transparent",
             color: it.page == null ? "var(--muted)" : i === activeIdx ? "var(--text)" : "var(--link)",
             cursor: it.page == null ? "default" : "pointer",
-            fontSize: 12,
+            fontSize: FS[0],
             padding: "5px 8px",
             paddingLeft: 8 + Math.min(it.depth, 2) * 12,
             lineHeight: 1.35,
@@ -292,7 +293,7 @@ function TocPanel({ api, currentPage }: { api: ReaderApi; currentPage: number })
           <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {it.title}
           </span>
-          {it.page != null && <span style={{ color: "var(--muted)", fontSize: 11 }}>{it.page}</span>}
+          {it.page != null && <span style={{ color: "var(--muted)", fontSize: FS_BADGE }}>{it.page}</span>}
         </button>
       ))}
     </div>
@@ -445,7 +446,7 @@ function SearchPanel({
             borderRadius: 6,
             color: "var(--text)",
             padding: "7px 9px",
-            fontSize: 13,
+            fontSize: FS[0],
             outline: "none",
             boxSizing: "border-box",
           }}
@@ -460,7 +461,7 @@ function SearchPanel({
           <PanelHint text={`"${q.trim()}" 검색 결과가 없습니다.`} />
         ) : (
           <>
-            <div style={{ fontSize: 11, color: "var(--muted)", padding: "2px 10px 6px" }}>{hits.length}건</div>
+            <div style={{ fontSize: FS_BADGE, color: "var(--muted)", padding: "2px 10px 6px" }}>{hits.length}건</div>
             {hits.slice(0, 300).map((h, i) => (
               <button
                 key={i}
@@ -489,12 +490,12 @@ function SearchPanel({
                   borderBottom: "1px solid var(--border)",
                   color: "var(--text)",
                   cursor: "pointer",
-                  fontSize: 12,
+                  fontSize: FS[0],
                   padding: "7px 10px",
                   lineHeight: 1.4,
                 }}
               >
-                <span style={{ color: "var(--muted)", marginRight: 6, fontSize: 11 }}>p.{h.page}</span>
+                <span style={{ color: "var(--muted)", marginRight: 6, fontSize: FS_BADGE }}>p.{h.page}</span>
                 {h.snippet}
               </button>
             ))}
@@ -597,7 +598,7 @@ function MinimapPanel({ api, currentPage }: { api: ReaderApi; currentPage: numbe
               position: "absolute",
               right: 3,
               bottom: 3,
-              fontSize: 10,
+              fontSize: FS_BADGE,
               color: "#fff",
               background: "rgba(0,0,0,.55)",
               borderRadius: 3,
@@ -613,7 +614,7 @@ function MinimapPanel({ api, currentPage }: { api: ReaderApi; currentPage: numbe
 }
 
 function PanelHint({ text }: { text: string }) {
-  return <div style={{ padding: "12px 10px", fontSize: 12, color: "var(--muted)", lineHeight: 1.5 }}>{text}</div>;
+  return <div style={{ padding: "12px 10px", fontSize: FS[0], color: "var(--muted)", lineHeight: 1.5 }}>{text}</div>;
 }
 
 export type { PageRenderInfo };

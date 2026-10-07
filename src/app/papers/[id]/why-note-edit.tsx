@@ -16,6 +16,7 @@ import { useState } from "react";
 // 순수 규칙만 가져온다(클라 번들 규율) — corpus/why-note.ts는 drizzle 실물을 든다.
 import { WHY_NOTE_MAX } from "@/corpus/why-note-rules";
 import { apiCall, serverError } from "@/app/api-call";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 export default function WhyNoteEdit({ paperId, initial }: { paperId: string; initial: string | null }) {
   const [value, setValue] = useState<string | null>(initial);
@@ -49,12 +50,12 @@ export default function WhyNoteEdit({ paperId, initial }: { paperId: string; ini
 
   if (!open) {
     return (
-      <div style={{ marginTop: 6, fontSize: 12, color: "var(--muted)" }}>
+      <div style={{ marginTop: 6, fontSize: FS[0], color: "var(--muted)" }}>
         {value === null ? (
           <button
             type="button"
             onClick={() => { setDraft(""); setOpen(true); }}
-            style={{ fontSize: 12, color: "var(--link)", background: "none", border: "none", padding: 0, cursor: "pointer" }}
+            style={{ fontSize: FS[0], color: "var(--link)", background: "none", border: "none", padding: 0, cursor: "pointer" }}
           >
             왜 보나요? +
           </button>
@@ -65,7 +66,7 @@ export default function WhyNoteEdit({ paperId, initial }: { paperId: string; ini
               type="button"
               onClick={() => { setDraft(value); setOpen(true); }}
               style={{
-                marginLeft: 6, fontSize: 11, color: "var(--muted)", background: "none", border: "none",
+                marginLeft: 6, fontSize: FS_BADGE, color: "var(--muted)", background: "none", border: "none",
                 padding: 0, cursor: "pointer", textDecoration: "underline",
               }}
             >
@@ -80,7 +81,7 @@ export default function WhyNoteEdit({ paperId, initial }: { paperId: string; ini
 
   return (
     <div style={{ marginTop: 6, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-      <label htmlFor={`why-${paperId}`} style={{ fontSize: 11, color: "var(--muted)" }}>
+      <label htmlFor={`why-${paperId}`} style={{ fontSize: FS_BADGE, color: "var(--muted)" }}>
         왜 보는가({WHY_NOTE_MAX}자)
       </label>
       <input
@@ -91,7 +92,7 @@ export default function WhyNoteEdit({ paperId, initial }: { paperId: string; ini
         onChange={(e) => setDraft(e.target.value)}
         placeholder="이 논문을 읽는 이유 한 줄"
         style={{
-          flex: "1 1 220px", minWidth: 0, fontSize: 12, padding: "3px 6px", borderRadius: 6,
+          flex: "1 1 220px", minWidth: 0, fontSize: FS[0], padding: "3px 6px", borderRadius: 6,
           border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", fontFamily: "inherit",
         }}
       />
@@ -99,7 +100,7 @@ export default function WhyNoteEdit({ paperId, initial }: { paperId: string; ini
         type="button"
         disabled={busy}
         onClick={() => void save(draft.trim() === "" ? null : draft)}
-        style={{ fontSize: 11, color: "var(--link)", background: "none", border: "none", padding: 0, cursor: "pointer" }}
+        style={{ fontSize: FS_BADGE, color: "var(--link)", background: "none", border: "none", padding: 0, cursor: "pointer" }}
       >
         저장
       </button>
@@ -107,11 +108,11 @@ export default function WhyNoteEdit({ paperId, initial }: { paperId: string; ini
         type="button"
         disabled={busy}
         onClick={() => { setDraft(value ?? ""); setOpen(false); setErr(null); }}
-        style={{ fontSize: 11, color: "var(--muted)", background: "none", border: "none", padding: 0, cursor: "pointer" }}
+        style={{ fontSize: FS_BADGE, color: "var(--muted)", background: "none", border: "none", padding: 0, cursor: "pointer" }}
       >
         취소
       </button>
-      {err && <span style={{ fontSize: 11, color: "var(--err)" }}>{err}</span>}
+      {err && <span style={{ fontSize: FS_BADGE, color: "var(--err)" }}>{err}</span>}
     </div>
   );
 }
