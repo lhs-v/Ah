@@ -92,7 +92,8 @@ export function splitBannerTitles(
 const bannerStyle: React.CSSProperties = {
   marginTop: 8, maxWidth: READ_MEASURE_W, padding: "6px 10px", borderRadius: 6,
   border: "1px solid #6a5a2a", background: "var(--surface)",
-  fontSize: FS_READ, lineHeight: READ_LINE_H, color: "var(--text)", // 글 열 안의 문단이라 본문과 같은 글자(옛 12.5)
+  // 글 열 안의 문단이라 본문과 같은 글자(옛 12.5/1.7).
+  fontSize: FS_READ, lineHeight: READ_LINE_H, color: "var(--text)",
 };
 /** 배너 속 논문 링크 — 인라인 출처 링크와 같은 말줄임 문법, 여러 편이 한 블록에 앉으므로 더 짧게. */
 const bannerLinkStyle: React.CSSProperties = {

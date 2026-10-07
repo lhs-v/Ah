@@ -68,6 +68,40 @@ describe("/status — 폭만 CONTENT_MAX_W(옛 900; 글자·간격 리터럴은 
 });
 
 // ── 2묶음(2026-10-07): 깊이 읽기 화면 — 틀 READ_FRAME_W 864 · 글 열 READ_MEASURE_W 640 · 본문 FS_READ 15·READ_LINE_H 1.7 ──
+describe("엔티티 상세 5면 — 틀 READ_FRAME_W·PAGE_PAD(옛 860·'1rem') · 글 열 READ_MEASURE_W(옛 760)", () => {
+  it.each([["authors"], ["benchmarks"], ["concepts"], ["tasks"], ["institutions"]])("%s/[slug]/page.tsx", (dir) => {
+    const text = src("app", dir, "[slug]", "page.tsx");
+    const body = code(text);
+    expect(body).toContain('<main style={{ maxWidth: READ_FRAME_W, margin: "0 auto", padding: PAGE_PAD }}>');
+    expect(text).toMatch(/import \{ PAGE_PAD, READ_FRAME_W(, READ_MEASURE_W)? \} from "@\/app\/home\/home-scale"/);
+    for (const bad of ["maxWidth: 860", "maxWidth: 760", '"1rem"']) expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
+  });
+  it("정의 본문 컨테이너(benchmarks·tasks page·concept-wiki)와 '달라진 것' 문단(authors·institutions)은 READ_MEASURE_W", () => {
+    for (const f of [["benchmarks", "[slug]", "page.tsx"], ["tasks", "[slug]", "page.tsx"], ["concepts", "concept-wiki.tsx"]]) {
+      expect({ f, has: code(src("app", ...f)).includes("<div style={{ marginTop: 16, maxWidth: READ_MEASURE_W }}>") }).toEqual({ f, has: true });
+    }
+    for (const dir of ["authors", "institutions"]) {
+      expect({ dir, has: code(src("app", dir, "[slug]", "page.tsx")).includes('margin: "8px 0 0", maxWidth: READ_MEASURE_W }}>마지막 갱신에서 달라진 것') }).toEqual({ dir, has: true });
+    }
+    expect(code(src("app", "concepts", "concept-wiki.tsx"))).not.toContain("760");
+  });
+  it("entity-sections-view: 절·메타 줄·배너·CWC 접이식이 READ_MEASURE_W 넷 · 배너 글자 FS_READ·READ_LINE_H · 옛 760·12.5 없음", () => {
+    const text = src("app", "entity-sections-view.tsx");
+    const body = code(text);
+    expect(body.match(/maxWidth: READ_MEASURE_W/g)).toHaveLength(4);
+    expect(body).toContain("fontSize: FS_READ, lineHeight: READ_LINE_H");
+    expect(text).toMatch(/import \{ FS_READ, READ_LINE_H, READ_MEASURE_W \} from "@\/app\/home\/home-scale"/);
+    for (const bad of ["760", "12.5"]) expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
+  });
+  it("lens-markdown(ConceptMarkdown·TaskMarkdown — 소비처는 상세 5면뿐): 본문 FS_READ·READ_LINE_H 둘 · 옛 14/1.6 없음", () => {
+    const text = src("app", "lens-markdown.tsx");
+    const body = code(text);
+    expect(body.match(/fontSize: FS_READ, lineHeight: READ_LINE_H/g)).toHaveLength(2);
+    expect(text).toMatch(/import \{ FS_READ, READ_LINE_H \} from "@\/app\/home\/home-scale"/);
+    for (const bad of ["fontSize: 14", "1.6"]) expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
+  });
+});
+
 describe("/review — 읽기 틀(1묶음의 1120에서 864로) · 인용문·메모·해설 글 열 · 인용 본문 글자", () => {
   const text = src("app", "review", "page.tsx");
   const body = code(text);
