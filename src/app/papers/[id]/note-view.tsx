@@ -12,6 +12,9 @@ import { anchorSectionColor } from "@/notes/anchor-color";
 import NoteAnchorChips from "./note-anchor-chips";
 import NoteCopyButton from "./note-copy-button";
 import { fmtYmd } from "@/app/format-time";
+// 깊이 읽기 글자(2026-10-07 통일 2묶음): 본문·리드 요약 FS_READ 15/READ_LINE_H 1.7(옛 14.5/1.75·15.5/1.7), 절 라벨 FS[1] 17(옛 15.5 —
+// globals.css의 md h1 17보다 작아지지 않게). 글 열 640은 globals.css `.note-view` 문단 규칙(표·코드는 그 밖으로 나가도 된다).
+import { FS, FS_READ, READ_LINE_H } from "@/app/home/home-scale";
 
 // effort는 model과 달리 null일 수 있다(도입 전 노트 = 미기록). 그 경우 자리를 통째로 비운다 —
 // "미기록"을 매 노트에 찍으면 소음이고, 값이 있는 노트만 비교 대상이라는 사실이 그대로 드러난다.
@@ -50,7 +53,7 @@ export default function NoteView({ title, sections, model, effort, createdAt }: 
               </span>
             )}
           </div>
-          <div style={{ fontSize: 15.5, lineHeight: 1.7, color: "var(--text)" }}>
+          <div style={{ fontSize: FS_READ, lineHeight: READ_LINE_H, color: "var(--text)" }}>
             <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>{summary.md}</ReactMarkdown>
           </div>
           <NoteAnchorChips anchors={summary.anchors} sectionKey={SUMMARY_KEY} />
@@ -70,15 +73,15 @@ export default function NoteView({ title, sections, model, effort, createdAt }: 
             {/* 섹션 라벨은 h 태그가 아닌 div[role=heading] — globals `.note-view h1~h4`(md 내부 강등 규칙)의
                 영향을 받지 않아 항상 md 내부 heading보다 크다(H-1e B 위계 역전 수정의 핵심).
                 순번(C+D ①): 라벨 앞에 "N." — 가시 섹션 기준 1..N. */}
-            <div role="heading" aria-level={3} style={{ fontSize: 15.5, fontWeight: 700, margin: "0 0 8px", color: "var(--text)", letterSpacing: -0.1 }}>
+            <div role="heading" aria-level={3} style={{ fontSize: FS[1], fontWeight: 700, margin: "0 0 8px", color: "var(--text)", letterSpacing: -0.1 }}>
               <span style={{ color: "var(--muted)", fontWeight: 600, marginRight: 6 }}>{s.num}.</span>
               {s.label}
               {sec.status === "insufficient" && (
                 <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 400, color: "var(--muted)" }}>(본문 근거 부족)</span>
               )}
             </div>
-            {/* 본문 글씨 확대(사용자 "한눈에"): 14.5px·행간 1.75. md 표·다이어그램은 note-view 스타일(globals.css) 소관. */}
-            <div style={{ fontSize: 14.5, lineHeight: 1.75, color: "var(--text)" }}>
+            {/* 본문 글씨(사용자 "한눈에" → 2묶음 읽기 글자 FS_READ 15·행간 1.7). md 표·다이어그램은 note-view 스타일(globals.css) 소관. */}
+            <div style={{ fontSize: FS_READ, lineHeight: READ_LINE_H, color: "var(--text)" }}>
               <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>{sec.md}</ReactMarkdown>
             </div>
             {/* H-1d 요구 3: 섹션 key를 넘겨 칩 색 = PDF 앵커 밑줄 색(같은 섹션색). */}

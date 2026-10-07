@@ -8,6 +8,7 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import * as vocab from "@/anchors/vocab";
+import { FS, FS_READ, READ_MEASURE_W } from "@/app/home/home-scale";
 
 const src = (...p: string[]) => fs.readFileSync(path.join(process.cwd(), "src", ...p), "utf8");
 /** 주석·빈 줄을 뺀 코드 줄 — 주석에 적힌 옛 값("옛 900 폐지")은 세지 않는다. */
@@ -87,6 +88,34 @@ describe("리더 /papers/[id] — 세로 스택 분기 TWO_COL_MIN_W(옛 900)", 
     expect(code(text)).toContain("@media (max-width: ${TWO_COL_MIN_W - 1}px) {");
     expect(text).toMatch(/import \{ TWO_COL_MIN_W \} from "@\/app\/home\/home-scale"/);
     expect(code(text)).not.toContain("900px");
+  });
+});
+
+describe("논문 페이지 노트 열 — 글 문단만 640(CSS 리터럴 ↔ READ_MEASURE_W) · 본문 FS_READ·READ_LINE_H · md 제목 세 단 17/15/13", () => {
+  const css = fs.readFileSync(path.join(process.cwd(), "src", "app", "globals.css"), "utf8").replace(/\r\n/g, "\n"); // 작업 트리 CRLF
+  const block = css.slice(css.indexOf(".note-view p, .note-view ul"), css.indexOf("pre code.language-mermaid"));
+  it("globals.css: 문단 요소(p·ul·ol·blockquote·h1~h4)에만 max-width 640 — 표·코드는 밖으로 나가도 된다", () => {
+    expect(block).toContain(`.note-view p, .note-view ul, .note-view ol, .note-view blockquote,\n.note-view h1, .note-view h2, .note-view h3, .note-view h4 { max-width: ${READ_MEASURE_W}px; }`);
+    expect(block).not.toMatch(/\.note-view table \{[^}]*max-width: 640/);
+    expect(block).not.toMatch(/\.note-view pre \{[^}]*max-width/);
+  });
+  it("globals.css: 표 글자 FS_READ · 코드 블록 FS[0] · h1~h4 = FS[1]/FS_READ/FS[0]/FS[0] · 코드 0.92em 그대로 · 옛 13.5·12.5·14 없음", () => {
+    expect(block).toMatch(new RegExp(`\\.note-view table \\{[^}]*font-size: ${FS_READ}px;`));
+    expect(block).toMatch(new RegExp(`\\.note-view pre \\{[^}]*font-size: ${FS[0]}px;`));
+    expect(block).toContain(`.note-view h1 { font-size: ${FS[1]}px;`);
+    expect(block).toContain(`.note-view h2 { font-size: ${FS_READ}px;`);
+    expect(block).toContain(`.note-view h3 { font-size: ${FS[0]}px;`);
+    expect(block).toContain(`.note-view h4 { font-size: ${FS[0]}px;`);
+    expect(block).toContain(".note-view code { font-size: 0.92em; }");
+    for (const bad of ["13.5px", "12.5px", "font-size: 14px"]) expect({ bad, has: block.includes(bad) }).toEqual({ bad, has: false });
+  });
+  it("note-view.tsx: 본문·리드 요약은 FS_READ·READ_LINE_H, 절 라벨은 FS[1] — 옛 14.5·15.5·1.75 리터럴 없음", () => {
+    const text = src("app", "papers", "[id]", "note-view.tsx");
+    const body = code(text);
+    expect(body.match(/fontSize: FS_READ, lineHeight: READ_LINE_H/g)).toHaveLength(2);
+    expect(body).toContain('role="heading" aria-level={3} style={{ fontSize: FS[1], fontWeight: 700');
+    expect(text).toMatch(/import \{ FS, FS_READ, READ_LINE_H \} from "@\/app\/home\/home-scale"/);
+    for (const bad of ["14.5", "15.5", "1.75"]) expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
   });
 });
 
