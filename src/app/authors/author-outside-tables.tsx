@@ -7,6 +7,7 @@ import type { AuthorProfileSnapshot } from "@/db/schema";
 import type { AuthorDetail, AuthorOutsidePaperRow } from "@/classify/lens-queries";
 import { withFrom } from "@/app/nav-back";
 import { snapPaperUrl } from "@/app/authors/author-labels";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 function OutsideTable(props: { title: string; rows: AuthorOutsidePaperRow[]; backPath: string }) {
   const { title, rows, backPath } = props;
@@ -14,12 +15,12 @@ function OutsideTable(props: { title: string; rows: AuthorOutsidePaperRow[]; bac
   const td: React.CSSProperties = { padding: "4px 8px", verticalAlign: "top" };
   return (
     <div style={{ marginTop: 10 }}>
-      <h3 style={{ fontSize: 13, color: "var(--muted)", margin: "0 0 6px" }}>{title} · {rows.length}편</h3>
+      <h3 style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 6px" }}>{title} · {rows.length}편</h3>
       {rows.length === 0 ? (
-        <p style={{ fontSize: 12, color: "var(--muted)", margin: 0 }}>없음</p>
+        <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>없음</p>
       ) : (
         <div style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: FS[0] }}>
             <thead>
               <tr style={{ color: "var(--muted)", textAlign: "left", borderBottom: "1px solid var(--border)" }}>
                 <th style={th}>제목</th><th style={th}>연도</th><th style={th}>출처</th>
@@ -57,14 +58,14 @@ export function AuthorOutsideTables(props: { outside: AuthorDetail["outside"]; s
   const { outside, snapshot, backPath } = props;
   return (
     <section style={{ marginTop: 20 }}>
-      <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>서재 밖 논문</h2>
+      <h2 style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>서재 밖 논문</h2>
       {outside == null || snapshot == null ? (
-        <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>서재 밖 논문 스냅샷이 아직 없습니다 — 저자 프로필 잡(매일 한 회차 · 잡 관리에서 [지금 실행]) 뒤에 채워집니다.</p>
+        <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>서재 밖 논문 스냅샷이 아직 없습니다 — 저자 프로필 잡(매일 한 회차 · 잡 관리에서 [지금 실행]) 뒤에 채워집니다.</p>
       ) : (
         <>
           <OutsideTable title="인용 상위 10" rows={outside.topCited} backPath={backPath} />
           <OutsideTable title="최근 2년" rows={outside.recent} backPath={backPath} />
-          <p style={{ fontSize: 11, color: "var(--muted)", marginTop: 8 }}>
+          <p style={{ fontSize: FS_BADGE, color: "var(--muted)", marginTop: 8 }}>
             S2 스냅샷 {snapshot.fetchedAt.slice(0, 10)} 기준 · 서재 밖 인용 상위 미보유 {outside.topCited.filter((r) => r.inLibraryPaperId == null).length}편(자동 수집 없음)
             {snapshot.truncated && " · S2 응답이 1,000편에서 잘려 목록·겹침 판정이 불완전합니다"}
           </p>

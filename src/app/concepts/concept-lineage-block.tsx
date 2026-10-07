@@ -6,6 +6,7 @@ import { createdByLabel } from "@/app/entity-labels";
 import { fmtDate } from "@/app/format-time";
 import type { ConceptDetail } from "@/classify/lens-queries";
 import type { ConceptLineageInfo } from "@/curate/history";
+import { FS } from "@/app/home/home-scale";
 
 // 개념 페이지 ③ 계보(§2.2): 처음 나온 논문·근거 인용 2개·만든 주체·시각. 구 "도입 논문"(CWC
 // source_paper_arxiv_id) 블록을 여기로 흡수했다(§4 마지막 줄) — 같은 질문("이 개념은 어디서 왔나")에
@@ -16,17 +17,17 @@ export function ConceptLineageBlock(props: { detail: ConceptDetail; lineage: Con
   const { detail, lineage } = props;
   const backPath = `/concepts/${detail.slug}`;
   const linkStyle: React.CSSProperties = { color: "var(--link)", textDecoration: "none" };
-  const muted: React.CSSProperties = { fontSize: 13, color: "var(--muted)" };
+  const muted: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)" };
   const arxivUrl = detail.sourcePaperArxivId ? `https://arxiv.org/abs/${detail.sourcePaperArxivId}` : null;
 
   return (
     <section style={{ marginTop: 20 }}>
-      <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>계보</h2>
+      <h2 style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>계보</h2>
 
       {/* 처음 나온 논문 — 인박스 원장(자동 승인 경로)이나 methods.first_paper_id에서 온다. 둘 다
           없으면 이 줄만 빠진다(모른다를 지어내지 않는다). */}
       {lineage.firstPaper && (
-        <div style={{ fontSize: 13, marginBottom: 6 }}>
+        <div style={{ fontSize: FS[0], marginBottom: 6 }}>
           처음 나온 논문:{" "}
           <Link href={withFrom(`/papers/${lineage.firstPaper.id}`, backPath)} style={linkStyle}>
             {lineage.firstPaper.title ?? "(제목 인식 중)"}
@@ -52,7 +53,7 @@ export function ConceptLineageBlock(props: { detail: ConceptDetail; lineage: Con
       {/* CWC 도입 논문(구 "도입 논문" 블록의 마크업 그대로): 코퍼스 매칭 시 허브 링크, 밖이면
           arXiv 외부 링크 + 수집 버튼. 계보의 한 줄로 내려앉았을 뿐 판정은 그대로다. */}
       {detail.sourcePaperArxivId && (
-        <div style={{ fontSize: 13, marginTop: 6, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ fontSize: FS[0], marginTop: 6, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <span style={{ color: "var(--muted)" }}>CWC 도입 논문:</span>
           {detail.sourcePaperId ? (
             <Link href={withFrom(`/papers/${detail.sourcePaperId}`, backPath)} style={linkStyle}>

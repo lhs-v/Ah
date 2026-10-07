@@ -12,6 +12,7 @@ import {
   type AnchorChip,
   type SectionView,
 } from "@/app/anchor-sections";
+import { FS } from "@/app/home/home-scale";
 
 // /tasks 본문(E-3 §4 · 앵커 묶음 · 앵커 절 공용 부품 2026-09-25 · 목록 UX 2026-10-01): 열 머리(이름·편수·연도·대표작 — 정렬 링크·
 // "1편 포함" 토글) → 앵커 절(sticky 머리) → 2편 이상 태스크 행 → 절 끝 1편 태스크 접힘 줄 · 잔여 절 꼬리. /concepts와 같은 부품
@@ -19,7 +20,7 @@ import {
 // 앵커 열은 없다 — 태스크는 절 = 앵커 단일 소속(page.tsx가 SORTS_WITHOUT_ANCHOR로 읽는다). 공통 칩은 없다(공통 절은 개념만). 행 클릭 = /tasks/[slug].
 
 const BASE = "/tasks";
-const muted: React.CSSProperties = { fontSize: 12, color: "var(--muted)" };
+const muted: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)" };
 const ellipsis: React.CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 };
 // 칸: 이름 · 편수 · 연도(링크 논문 최근 게재 연도) · 대표작 — 열 머리와 같은 격자.
 const ROW_COLUMNS = "minmax(0, 1.3fr) 40px 44px minmax(0, 2fr)";
@@ -34,7 +35,7 @@ function TaskRow({ t }: { t: TaskTreeItem }) {
           padding: "0.45rem 0.4rem 0.45rem 17px", borderBottom: "1px solid var(--border)",
         }}
       >
-        <span style={{ ...ellipsis, fontSize: 14, fontWeight: 500, color: "var(--text)" }} title={t.name}>{t.name}</span>
+        <span style={{ ...ellipsis, fontSize: FS[0], fontWeight: 500, color: "var(--text)" }} title={t.name}>{t.name}</span>
         <span style={{ ...muted, textAlign: "right" }}>{t.count}편</span>
         <span style={{ ...muted, fontVariantNumeric: "tabular-nums" }}>{t.lastYear ?? "—"}</span>
         <span style={{ ...ellipsis, ...muted, textAlign: "right" }} title={t.topTitle ?? undefined}>{t.topTitle ?? ""}</span>
@@ -64,7 +65,7 @@ export function TaskListBody(props: { tree: TaskTreeArea[]; anchors: { id: strin
 
   return (
     <>
-      <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
+      <p style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 0 }}>
         내 서재의 태스크를 앵커별로 모았습니다(어느 앵커에도 안 든 논문은 잔여).
       </p>
 

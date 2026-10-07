@@ -9,6 +9,7 @@ import {
 } from "@/app/institutions/institution-labels";
 import { AliasReassignForm, type AliasReassignFormStyles } from "@/app/institutions/alias-reassign-form";
 import { fmtAbs } from "@/app/format-time";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 // 별칭(표기) 표 ⑨(기관 스펙 §8·§6) — 이 기관으로 접힌 raw 전량 + 사용자 경로 3종.
 //   재지정: 기존 기관 select 또는 "새 기관…"(이름 + 상위 slug) → PATCH. 서버가 원장 행·재구축까지 한 트랜잭션.
@@ -22,13 +23,13 @@ import { fmtAbs } from "@/app/format-time";
 // 실패는 throw가 아니라 **행 옆 인라인 문구**(클라 래퍼 계약), 성공은 router.refresh()(section-editor 관례).
 
 const smallBtn: React.CSSProperties = {
-  fontSize: 12, padding: "0.1rem 0.45rem", borderRadius: 6, border: "1px solid var(--border)",
+  fontSize: FS[0], padding: "0.1rem 0.45rem", borderRadius: 6, border: "1px solid var(--border)",
   background: "var(--surface)", color: "var(--muted)", cursor: "pointer",
 };
 const TD: React.CSSProperties = { padding: "4px 8px", verticalAlign: "top" };
 const TH: React.CSSProperties = { padding: "4px 8px" };
 
-const FIELD: React.CSSProperties = { fontSize: 12, padding: "0.1rem 0.3rem", background: "var(--bg, #0d1220)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)" };
+const FIELD: React.CSSProperties = { fontSize: FS[0], padding: "0.1rem 0.3rem", background: "var(--bg, #0d1220)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)" };
 const FORM_STYLES: AliasReassignFormStyles = {
   select: FIELD, name: { ...FIELD, width: 140 }, parent: { ...FIELD, width: 120 }, button: smallBtn,
 };
@@ -59,7 +60,7 @@ function AliasRow(props: { row: InstitutionAliasRow; options: { value: string; l
     <tr style={{ borderBottom: "1px solid var(--border)" }}>
       <td style={TD}>
         {row.raw}
-        {badge && <span style={{ marginLeft: 6, fontSize: 11, color: row.attemptsExhausted ? "var(--err)" : "var(--muted)" }}>{badge}</span>}
+        {badge && <span style={{ marginLeft: 6, fontSize: FS_BADGE, color: row.attemptsExhausted ? "var(--err)" : "var(--muted)" }}>{badge}</span>}
       </td>
       <td style={{ ...TD, color: "var(--muted)" }}>{ALIAS_LAYER_LABEL[row.layer]}</td>
       <td style={{ ...TD, color: "var(--muted)" }}>
@@ -78,7 +79,7 @@ function AliasRow(props: { row: InstitutionAliasRow; options: { value: string; l
           {(row.source === "pending" || row.institutionId == null) && (
             <button onClick={() => void run(() => repromoteAliases([row.raw]))} disabled={busy} style={smallBtn}>재시도</button>
           )}
-          {error && <span style={{ fontSize: 12, color: "var(--err)" }}>{error}</span>}
+          {error && <span style={{ fontSize: FS[0], color: "var(--err)" }}>{error}</span>}
         </span>
       </td>
     </tr>
@@ -88,12 +89,12 @@ function AliasRow(props: { row: InstitutionAliasRow; options: { value: string; l
 export function AliasTable(props: { rows: InstitutionAliasRow[]; institutions: { institutionId: string; name: string }[] }) {
   const { rows, institutions } = props;
   if (rows.length === 0) {
-    return <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>이 기관으로 접힌 표기가 없습니다.</p>;
+    return <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>이 기관으로 접힌 표기가 없습니다.</p>;
   }
   const options = aliasReassignOptions(institutions);
   return (
     <div style={{ overflowX: "auto" }}>
-      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: FS[0] }}>
         <thead>
           <tr style={{ color: "var(--muted)", textAlign: "left", borderBottom: "1px solid var(--border)" }}>
             <th style={TH}>표기</th><th style={TH}>층</th><th style={TH}>출처</th><th style={TH}>결정</th><th style={TH}></th>

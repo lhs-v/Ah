@@ -13,9 +13,10 @@ import type { AuthorDetail } from "@/classify/lens-queries";
 import { fmtAbs } from "@/app/format-time";
 import { identityRowLabel, newestRevertibleRevisionId, summarizeIdentityChange } from "@/app/authors/author-labels";
 import { AuthorConfirmButton, AuthorReverifyButton, AuthorRevertButton, AuthorS2IdForm } from "@/app/authors/author-identity-controls";
+import { FS } from "@/app/home/home-scale";
 
 export function AuthorIdentityBlock({ detail: d }: { detail: AuthorDetail }) {
-  const muted: React.CSSProperties = { fontSize: 12, color: "var(--muted)" };
+  const muted: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)" };
   const showReverify = d.identityVerdict === "ambiguous" || d.identityVerdict === "reverted" || d.verifyAttempts >= 3;
   // [맞다 — 이 프로필로 확정] = ambiguous ∧ S2 id 있음(API confirm 가드와 같은 말 — 없으면 409·400). 인박스 저자 카드 1번 행동과 같은 API.
   const confirmS2Id = d.identityVerdict === "ambiguous" ? d.s2AuthorId : null;
@@ -27,7 +28,7 @@ export function AuthorIdentityBlock({ detail: d }: { detail: AuthorDetail }) {
     : d.overlap.undecidable ? `겹침 판정 불가(절단) · ${d.overlap.k}/${d.overlap.n}` : `겹침 ${d.overlap.k}/${d.overlap.n}`;
   return (
     <details style={{ marginTop: 20 }}>
-      <summary style={{ fontSize: 12, color: "var(--muted)", cursor: "pointer" }}>정체성 · 이력 {d.identityRevisions.length}건</summary>
+      <summary style={{ fontSize: FS[0], color: "var(--muted)", cursor: "pointer" }}>정체성 · 이력 {d.identityRevisions.length}건</summary>
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", marginTop: 8, ...muted }}>
         <span>S2 id {d.s2AuthorId ?? "—"}</span>
         {d.s2IdAliases.length > 0 && <span>옛 id {d.s2IdAliases.join(" · ")}</span>}
@@ -42,7 +43,7 @@ export function AuthorIdentityBlock({ detail: d }: { detail: AuthorDetail }) {
         return (
           <div key={r.id} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
             <span style={{ ...muted, flex: "0 0 84px" }}>{fmtAbs(r.createdAt)}</span>
-            <span style={{ flex: "0 0 72px", fontSize: 12, color: "var(--text)" }}>{identityRowLabel(r)}</span>
+            <span style={{ flex: "0 0 72px", fontSize: FS[0], color: "var(--text)" }}>{identityRowLabel(r)}</span>
             <span style={{ ...muted, flex: "0 0 40px" }}>{r.actor}</span>
             <span style={{ ...muted, flex: "1 1 auto", minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={detailText}>{detailText}</span>
             {r.revertedById != null && <span style={{ ...muted, flex: "0 0 auto" }}>되돌림</span>}

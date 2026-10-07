@@ -17,7 +17,7 @@ import { anchorToggleProps } from "@/app/anchor-ui";
 import { anchorSectionLink } from "@/app/anchor-sections";
 import { VisitBeacon } from "@/app/visit-beacon";
 // 깊이 읽기 화면(2026-10-07 통일 2묶음): 틀 864·글 열 640은 home-scale 정본(옛 860·760·"1rem").
-import { PAGE_PAD, READ_FRAME_W, READ_MEASURE_W } from "@/app/home/home-scale";
+import { FS, FS_BADGE, PAGE_PAD, READ_FRAME_W, READ_MEASURE_W } from "@/app/home/home-scale";
 
 // 분야 렌즈 상세 /tasks/[slug] (E-3 §4): 설명(마크다운·태스크 링크 재작성) · 내 논문 목록 ·
 // 대표 자원 · "지도에서 이 섹터"(/graph?task=) · 수집 후보(CollectButton 재사용).
@@ -59,7 +59,7 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
   return (
     <main style={{ maxWidth: READ_FRAME_W, margin: "0 auto", padding: PAGE_PAD }}>
       <VisitBeacon kind="task" id={detail.taskId} />
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", fontSize: 13, marginBottom: 12 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", fontSize: FS[0], marginBottom: 12 }}>
         {/* 백링크 라벨은 nav-back(backLabel → terms 단일 원천) */}
         <Link href={back} style={linkStyle}>{backLabel(back)}</Link>
         <AnchorToggle {...anchorToggleProps(anchorRows, "task", detail.taskId, `/tasks/${detail.slug}`)} />
@@ -70,18 +70,18 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
         {detail.area && (
           <span aria-hidden style={{ width: 10, height: 10, borderRadius: 999, background: detail.area.hue, flex: "0 0 auto" }} />
         )}
-        <h1 style={{ margin: 0, fontSize: 17 }}>{detail.name}</h1>
+        <h1 style={{ margin: 0, fontSize: FS[1] }}>{detail.name}</h1>
         {/* 절이 비면(트리에 그 절이 없다) 링크 대신 문구만 — 빈 필터 화면으로 보내지 않는다.
             ?all=1을 싣는다(anchorSectionLink) — 그 절에서 1편뿐인 태스크도 접힘 줄이 아니라 행으로 보이게. */}
         {detail.area && detail.area.sectionCount > 0 && (
-          <Link href={anchorSectionLink("/tasks", detail.area.anchorId)} style={{ fontSize: 12, color: "var(--muted)", textDecoration: "none" }}>
+          <Link href={anchorSectionLink("/tasks", detail.area.anchorId)} style={{ fontSize: FS[0], color: "var(--muted)", textDecoration: "none" }}>
             앵커 절 →
           </Link>
         )}
         {detail.area && detail.area.sectionCount === 0 && (
-          <span style={{ fontSize: 12, color: "var(--muted)" }} title="이 앵커에 든 논문이 아직 없습니다">앵커 절 0편</span>
+          <span style={{ fontSize: FS[0], color: "var(--muted)" }} title="이 앵커에 든 논문이 아직 없습니다">앵커 절 0편</span>
         )}
-        <span style={{ fontSize: 13, color: "var(--muted)" }}>· {detail.papers.length}편</span>
+        <span style={{ fontSize: FS[0], color: "var(--muted)" }}>· {detail.papers.length}편</span>
       </div>
 
       {/* "지도에서 이 섹터" — 하드 네비(그래프 페이지로 이동, ?task= 딥링크) */}
@@ -90,7 +90,7 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
           href={withFrom(`/graph?task=${detail.slug}`, `/tasks/${detail.slug}`)}
           style={{
             display: "inline-block",
-            fontSize: 13,
+            fontSize: FS[0],
             color: "var(--accent-teal)",
             border: "1px solid #2a5a58",
             borderRadius: 999,
@@ -106,12 +106,12 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
       {detail.description.text ? (
         <div style={{ marginTop: 16, maxWidth: READ_MEASURE_W }}>
           {sourceLabel && (
-            <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>{sourceLabel}</div>
+            <div style={{ fontSize: FS[0], color: "var(--muted)", marginBottom: 6 }}>{sourceLabel}</div>
           )}
           <TaskMarkdown content={detail.description.text} />
         </div>
       ) : (
-        <p style={{ fontSize: 14, color: "var(--muted)", marginTop: 16 }}>아직 설명이 없습니다.</p>
+        <p style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 16 }}>아직 설명이 없습니다.</p>
       )}
 
       {/* 절 블록(Pass D 프런트 Task 2·3) — 설명 인라인 출처·편집 ✎·"내 서재에서"·CWC 원문·이력 접이식 */}
@@ -128,40 +128,40 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
       {/* 대표 자원: 공식 저장소 최고 스타 1 · 아티팩트 수 */}
       {(detail.topRepo || detail.artifactCount > 0) && (
         <section style={{ marginTop: 20 }}>
-          <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>대표 자원</h2>
+          <h2 style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>대표 자원</h2>
           {detail.topRepo && (
-            <div style={{ fontSize: 13, display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-              <span style={{ fontSize: 11, color: "var(--accent-gold)", border: "1px solid #6a5a2a", borderRadius: 8, padding: "0 5px" }}>공식</span>
+            <div style={{ fontSize: FS[0], display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+              <span style={{ fontSize: FS_BADGE, color: "var(--accent-gold)", border: "1px solid #6a5a2a", borderRadius: 8, padding: "0 5px" }}>공식</span>
               <a href={detail.topRepo.url} target="_blank" rel="noopener noreferrer" style={linkStyle}>
                 {repoLabel(detail.topRepo.owner, detail.topRepo.name, detail.topRepo.url)}
               </a>
               {starLabel(detail.topRepo.stars) && (
-                <span style={{ color: "var(--accent-gold)", fontSize: 12 }}>★{starLabel(detail.topRepo.stars)}</span>
+                <span style={{ color: "var(--accent-gold)", fontSize: FS[0] }}>★{starLabel(detail.topRepo.stars)}</span>
               )}
             </div>
           )}
           {detail.artifactCount > 0 && (
-            <div style={{ fontSize: 12, color: "var(--muted)" }}>HF 아티팩트 {detail.artifactCount}개</div>
+            <div style={{ fontSize: FS[0], color: "var(--muted)" }}>HF 아티팩트 {detail.artifactCount}개</div>
           )}
         </section>
       )}
 
       {/* 내 논문 목록 — library 행 문법 재사용(제목·연도·피인용) */}
       <section style={{ marginTop: 20 }}>
-        <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>내 논문</h2>
+        <h2 style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>내 논문</h2>
         {detail.papers.length === 0 ? (
-          <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>아직 이 태스크의 논문이 없습니다.</p>
+          <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>아직 이 태스크의 논문이 없습니다.</p>
         ) : (
           detail.papers.map((p) => (
             <Link key={p.id} href={withFrom(`/papers/${p.id}`, `/tasks/${detail.slug}`)} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
               <article style={{ borderBottom: "1px solid var(--border)", padding: "0.5rem 0.4rem", minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
-                  <div style={{ fontSize: 14, fontWeight: 600, ...clampInline, lineHeight: 1.35, flex: 1, minWidth: 0 }} title={p.title ?? undefined}>
+                  <div style={{ fontSize: FS[0], fontWeight: 600, ...clampInline, lineHeight: 1.35, flex: 1, minWidth: 0 }} title={p.title ?? undefined}>
                     {p.title ?? "(제목 인식 중)"}
                   </div>
-                  {p.year && <span style={{ fontSize: 12, color: "var(--muted)", flex: "0 0 auto" }}>{p.year}</span>}
+                  {p.year && <span style={{ fontSize: FS[0], color: "var(--muted)", flex: "0 0 auto" }}>{p.year}</span>}
                   {p.citationCount != null && (
-                    <span style={{ fontSize: 13, color: "var(--muted)", flex: "0 0 auto" }}>{p.citationCount.toLocaleString()}</span>
+                    <span style={{ fontSize: FS[0], color: "var(--muted)", flex: "0 0 auto" }}>{p.citationCount.toLocaleString()}</span>
                   )}
                 </div>
               </article>
@@ -173,8 +173,8 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
       {/* 수집 후보: 이 태스크 논문들이 공통 인용하는 코퍼스 밖 상위 3 */}
       {detail.candidates.length > 0 && (
         <section style={{ marginTop: 20 }}>
-          <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 4px", letterSpacing: 0.3 }}>수집 후보</h2>
-          <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 0, marginBottom: 8 }}>
+          <h2 style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 4px", letterSpacing: 0.3 }}>수집 후보</h2>
+          <p style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 0, marginBottom: 8 }}>
             이 태스크의 논문들이 공통으로 인용하지만 아직 서재에 없는 논문입니다.
           </p>
           {detail.candidates.map((c, i) => {
@@ -182,13 +182,13 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
             return (
               <div
                 key={c.citedS2Id ?? c.citedArxivId ?? i}
-                style={{ fontSize: 13, display: "flex", alignItems: "center", gap: 8, padding: "5px 0", borderBottom: "1px solid var(--border)", minWidth: 0 }}
+                style={{ fontSize: FS[0], display: "flex", alignItems: "center", gap: 8, padding: "5px 0", borderBottom: "1px solid var(--border)", minWidth: 0 }}
               >
                 <span style={{ color: "var(--text)", flex: 1, minWidth: 0, ...clampInline }} title={c.citedTitle ?? undefined}>
                   {c.citedTitle ?? "(제목 없음)"}
                   {c.citedYear != null && <span style={{ color: "var(--muted)", marginLeft: 4 }}>({c.citedYear})</span>}
                 </span>
-                <span style={{ fontSize: 12, color: "var(--accent-teal)", flex: "0 0 auto" }}>{c.citers}편 공통</span>
+                <span style={{ fontSize: FS[0], color: "var(--accent-teal)", flex: "0 0 auto" }}>{c.citers}편 공통</span>
                 {collectable && (
                   <CollectButton
                     input={{

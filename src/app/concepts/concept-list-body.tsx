@@ -17,6 +17,7 @@ import {
   type AnchorChip,
   type SectionView,
 } from "@/app/anchor-sections";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 // /concepts 본문(§2.3 · 목록 재설계 2026-09-25): 앵커 절(/tasks와 같은 부품 — anchor-sections.tsx) → 2편 이상 개념 행 → 절 끝 1편 개념 접힘 줄.
 // 카드 그리드를 버린 이유: 개념의 60%가 1편이라 카드 대부분이 이름 하나였다. 1편 개념은 <details>로 접는다(JS 없음 — 서버 컴포넌트).
@@ -28,7 +29,7 @@ import {
 // 색은 앵커 팔레트(절·anchors의 hue)와 잔여 회색뿐 — 새 색 없음.
 
 const linkStyle: React.CSSProperties = { color: "var(--link)", textDecoration: "none" };
-const muted: React.CSSProperties = { fontSize: 12, color: "var(--muted)" };
+const muted: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)" };
 const ellipsis: React.CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 };
 // 행 칸: 이름 · 편수 · 앵커 바 · 연도(범위 — 정렬 키는 최근 연도) · 대표 논문. 칸 폭을 고정해 행끼리·열 머리와 세로로 맞춘다.
 const ROW_COLUMNS = "minmax(0, 1.3fr) 40px 72px 76px minmax(0, 2fr)";
@@ -41,7 +42,7 @@ function YearsCell({ years }: { years: [number, number] | null }) {
   return (
     <span style={{ ...muted, ...ellipsis, fontVariantNumeric: "tabular-nums" }} title={years[0] === years[1] ? undefined : `${years[0]}–${years[1]}`}>
       {years[1]}
-      {years[0] !== years[1] && <span style={{ fontSize: 11 }}>{` · ${years[0]}~`}</span>}
+      {years[0] !== years[1] && <span style={{ fontSize: FS_BADGE }}>{` · ${years[0]}~`}</span>}
     </span>
   );
 }
@@ -55,7 +56,7 @@ function ConceptRow({ c, anchors, selfPath }: { c: ConceptAnchorRow; anchors: Co
         padding: ROW_PAD, borderBottom: "1px solid var(--border)",
       }}
     >
-      <Link href={`/concepts/${c.slug}`} title={c.name} style={{ ...ellipsis, fontSize: 14, fontWeight: 500, color: "var(--text)", textDecoration: "none" }}>
+      <Link href={`/concepts/${c.slug}`} title={c.name} style={{ ...ellipsis, fontSize: FS[0], fontWeight: 500, color: "var(--text)", textDecoration: "none" }}>
         {c.name}
       </Link>
       <span style={{ ...muted, textAlign: "right" }}>{c.paperCount}편</span>
@@ -96,7 +97,7 @@ export function ConceptListBody(props: { data: ConceptsByAnchor; view: SectionVi
 
   return (
     <>
-      <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
+      <p style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 0 }}>
         내 서재 논문이 사용한 방법·개념을 앵커별로 모았습니다.
       </p>
 

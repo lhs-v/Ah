@@ -4,6 +4,7 @@ import { useState, type Ref } from "react";
 import { useRouter } from "next/navigation";
 import { confirmAuthorIdentity, reverifyAuthor, revertAuthorIdentity, setAuthorS2Id, type AuthorClientResult } from "@/app/authors/author-client";
 import { reverifyMessage } from "@/app/authors/author-labels";
+import { FS } from "@/app/home/home-scale";
 
 // 정체성 블록의 사용자 경로 4종(저자 스펙 §5.3 actor user) — 모호 판정 확정("맞다" — 인박스 저자 카드 1번 행동과 같은 API) ·
 // 수동 S2 id 지정 · 원장 행 되돌리기 · 재검증.
@@ -12,7 +13,7 @@ import { reverifyMessage } from "@/app/authors/author-labels";
 // 남는 사용자 명시 행위다.
 
 const smallBtn: React.CSSProperties = {
-  fontSize: 12, padding: "0.1rem 0.45rem", borderRadius: 6, border: "1px solid var(--border)",
+  fontSize: FS[0], padding: "0.1rem 0.45rem", borderRadius: 6, border: "1px solid var(--border)",
   background: "var(--surface)", color: "var(--muted)", cursor: "pointer",
 };
 
@@ -56,10 +57,10 @@ export function AuthorS2IdForm(props: {
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); } }}
         placeholder="S2 author id 수동 지정"
-        style={{ padding: "0.2rem 0.4rem", fontSize: 12, background: "var(--bg, #0d1220)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", width: 160 }}
+        style={{ padding: "0.2rem 0.4rem", fontSize: FS[0], background: "var(--bg, #0d1220)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", width: 160 }}
       />
       <button onClick={submit} disabled={busy || value.trim() === ""} style={smallBtn}>지정</button>
-      {error && <span style={{ fontSize: 12, color: "var(--err)" }}>{error}</span>}
+      {error && <span style={{ fontSize: FS[0], color: "var(--err)" }}>{error}</span>}
     </span>
   );
 }
@@ -93,7 +94,7 @@ export function AuthorConfirmButton(props: { authorId: string; s2AuthorId: strin
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
       <button onClick={confirmIdentity} disabled={busy} style={{ ...smallBtn, color: "var(--text)" }}>{CONFIRM_IDENTITY_LABEL}</button>
-      {msg && <span style={{ fontSize: 12, color: msg.err ? "var(--err)" : "var(--muted)" }}>{msg.text}</span>}
+      {msg && <span style={{ fontSize: FS[0], color: msg.err ? "var(--err)" : "var(--muted)" }}>{msg.text}</span>}
     </span>
   );
 }
@@ -118,7 +119,7 @@ export function AuthorRevertButton(props: { authorId: string; revisionId: string
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
       <button onClick={revert} disabled={busy} style={smallBtn}>되돌리기</button>
-      {error && <span style={{ fontSize: 12, color: "var(--err)" }}>{error}</span>}
+      {error && <span style={{ fontSize: FS[0], color: "var(--err)" }}>{error}</span>}
     </span>
   );
 }
@@ -145,7 +146,7 @@ export function AuthorReverifyButton(props: { authorId: string; snapshotPresent:
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
       <button onClick={reverify} disabled={busy} style={smallBtn}>정체성 재검증</button>
-      {msg && <span style={{ fontSize: 12, color: "var(--muted)" }}>{msg}</span>}
+      {msg && <span style={{ fontSize: FS[0], color: "var(--muted)" }}>{msg}</span>}
     </span>
   );
 }

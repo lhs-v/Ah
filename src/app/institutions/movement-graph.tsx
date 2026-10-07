@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { MovementLayout, PlacedNode } from "@/app/institutions/movement-layout";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 // 기관 간 저자 이동 소형 그래프(기관 스펙 §8) — **정적 SVG**. 좌표는 서버의 layoutMovementGraph 결과고
 // (난수 0 — D10), 원본·상위접기 두 레이아웃을 다 받아 두어 토글이 재조회 없이 즉시 바뀐다.
@@ -33,10 +34,10 @@ export function MovementGraph(props: { raw: MovementLayout; collapsed: MovementL
   return (
     <section style={{ marginTop: 16 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
-        <h2 style={{ fontSize: 14, color: "var(--muted)", margin: 0, letterSpacing: 0.3 }}>기관 간 저자 이동</h2>
+        <h2 style={{ fontSize: FS[0], color: "var(--muted)", margin: 0, letterSpacing: 0.3 }}>기관 간 저자 이동</h2>
         <button
           onClick={() => setFold(!fold)}
-          style={{ fontSize: 12, padding: "0.1rem 0.45rem", borderRadius: 6, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--muted)", cursor: "pointer" }}
+          style={{ fontSize: FS[0], padding: "0.1rem 0.45rem", borderRadius: 6, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--muted)", cursor: "pointer" }}
         >
           {fold ? "상위 접기 해제" : "상위로 접기"}
         </button>
@@ -69,7 +70,7 @@ export function MovementGraph(props: { raw: MovementLayout; collapsed: MovementL
             <circle cx={n.x} cy={n.y} r={n.r} fill="var(--surface)" stroke="var(--accent-teal)" strokeWidth={1}>
               <title>{`${n.name} · ${n.papers}편`}</title>
             </circle>
-            <text x={n.x} y={n.y + n.r + 11} textAnchor="middle" fontSize={10} fill="var(--muted)">{n.name}</text>
+            <text x={n.x} y={n.y + n.r + 11} textAnchor="middle" fontSize={FS_BADGE} fill="var(--muted)">{n.name}</text>
           </a>
         ))}
       </svg>

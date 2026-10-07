@@ -10,10 +10,11 @@ import { fmtAbs } from "@/app/format-time";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { aliasKey } from "@/institutions/rebuild";
 import { AUTO_FAILED_BADGE, identityBadge, s2AuthorUrl } from "@/app/authors/author-labels";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 export function AuthorHeader(props: { detail: AuthorDetail; latestReason: string | null }) {
   const { detail: d, latestReason } = props;
-  const muted: React.CSSProperties = { fontSize: 13, color: "var(--muted)" };
+  const muted: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)" };
   // 교정·되돌리기는 C 컬럼(지표·스냅샷)을 null로만 만든다(스펙 §5.1) — 그 뒤 authors 잡(매일 한 회차 — 미수확 저자가 맨 앞) 회차 전까지 "재수확 대기".
   const awaitingHarvest = d.authorFetchedAt == null && (d.identityVerdict === "corrected" || d.identityVerdict === "reverted");
   const autoFailed = d.verifyAttempts >= 3 && d.profileRefreshRequestedAt == null;
@@ -31,13 +32,13 @@ export function AuthorHeader(props: { detail: AuthorDetail; latestReason: string
   return (
     <div>
       <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-        <h1 style={{ margin: 0, fontSize: 17 }}>{d.name}</h1>
+        <h1 style={{ margin: 0, fontSize: FS[1] }}>{d.name}</h1>
         {d.aliases.length > 0 && <span style={muted}>{d.aliases.join(" · ")}</span>}
         <span style={muted}>· 서재 {d.libraryPapers.length}편</span>
-        <span style={{ ...muted, fontSize: 11, border: "1px solid var(--border)", borderRadius: 999, padding: "1px 8px" }} title={latestReason ?? undefined}>
+        <span style={{ ...muted, fontSize: FS_BADGE, border: "1px solid var(--border)", borderRadius: 999, padding: "1px 8px" }} title={latestReason ?? undefined}>
           {identityBadge(d.identityVerdict)}
         </span>
-        {autoFailed && <span style={{ fontSize: 11, color: "var(--err)" }}>{AUTO_FAILED_BADGE}</span>}
+        {autoFailed && <span style={{ fontSize: FS_BADGE, color: "var(--err)" }}>{AUTO_FAILED_BADGE}</span>}
       </div>
       <div style={{ ...muted, marginTop: 6, display: "flex", gap: 12, flexWrap: "wrap" }}>
         {awaitingHarvest ? (

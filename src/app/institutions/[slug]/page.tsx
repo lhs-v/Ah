@@ -22,7 +22,7 @@ import { TrajectoryBars } from "@/app/institutions/trajectory-bars";
 import { AliasTable } from "@/app/institutions/alias-table";
 import { VisitBeacon } from "@/app/visit-beacon";
 // 깊이 읽기 화면(2026-10-07 통일 2묶음): 틀 864·글 열 640은 home-scale 정본(옛 860·760·"1rem").
-import { PAGE_PAD, READ_FRAME_W, READ_MEASURE_W } from "@/app/home/home-scale";
+import { FS, PAGE_PAD, READ_FRAME_W, READ_MEASURE_W } from "@/app/home/home-scale";
 
 // 기관 상세 /institutions/[slug](기관 스펙 §8 — authors/[slug]/page.tsx 템플릿 동형): 9블록을 조립만 한다.
 // ① 헤더(+links 카드) ② 어떤 곳인가 ③ 절 블록(EntitySectionsView kind=institution — 코드 무변 재사용)
@@ -74,7 +74,7 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
   return (
     <main style={{ maxWidth: READ_FRAME_W, margin: "0 auto", padding: PAGE_PAD }}>
       <VisitBeacon kind="institution" id={detail.institutionId} />
-      <p style={{ fontSize: 13, marginTop: 0, display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+      <p style={{ fontSize: FS[0], marginTop: 0, display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <Link href={back} style={{ color: "var(--link)", textDecoration: "none" }}>{label}</Link>
         <EntityMapLink lens="institution" from={backPath} />
       </p>
@@ -98,13 +98,13 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
 
       {/* ④ 프로필 갱신 — 저자 §9 ⑤와 같은 블록(EntityRefreshButton kind=institution) */}
       <section style={{ marginTop: 20 }}>
-        <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>프로필 갱신</h2>
+        <h2 style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>프로필 갱신</h2>
         <EntityRefreshButton kind="institution" entityId={detail.institutionId} state={refresh} lockedSectionCount={lockedSectionCount} />
         {refresh.state === "done" && refresh.reason && (
-          <p style={{ fontSize: 13, color: "var(--text)", margin: "8px 0 0", maxWidth: READ_MEASURE_W }}>마지막 갱신에서 달라진 것: {refresh.reason}</p>
+          <p style={{ fontSize: FS[0], color: "var(--text)", margin: "8px 0 0", maxWidth: READ_MEASURE_W }}>마지막 갱신에서 달라진 것: {refresh.reason}</p>
         )}
         {diffLine && (
-          <p style={{ fontSize: 12, color: "var(--muted)", margin: "4px 0 0" }}>마지막 프로필 갱신 이후: {diffLine}</p>
+          <p style={{ fontSize: FS[0], color: "var(--muted)", margin: "4px 0 0" }}>마지막 프로필 갱신 이후: {diffLine}</p>
         )}
       </section>
 
@@ -116,7 +116,7 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
 
       {/* ⑨ 표기(별칭) — 재지정·되돌리기·재시도 */}
       <section style={{ marginTop: 20 }}>
-        <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>표기(별칭)</h2>
+        <h2 style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>표기(별칭)</h2>
         <AliasTable rows={detail.aliases} institutions={institutionOptions} />
       </section>
     </main>

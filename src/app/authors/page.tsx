@@ -11,6 +11,7 @@ import { ProfileAuthorTable } from "@/app/authors/profile-author-table";
 import { TopAuthorsSection } from "@/app/authors/top-authors-section";
 import { AnchorRailMain, readSectionView } from "@/app/anchor-sections";
 import { ANCHOR_DIST_SORTS } from "@/app/anchor-dist";
+import { FS } from "@/app/home/home-scale";
 
 // 저자 렌즈 /authors — 프로필 저자(서재 3편+) 한 목록 + 앵커 분포 레일(2단계: ?anchor=·?sort=recent|anchor) + Top 10 표.
 // Top 10도 레일 필터를 따른다(감사 잔여): ?anchor=면 주 앵커가 그것인 저자로 좁힌 "Top 10 · <앵커명>", 없으면 전역
@@ -32,7 +33,7 @@ export default async function AuthorsPage(props: { searchParams: Promise<Record<
     <AnchorRailMain>
       {/* G-3 3라운드: nav 탭 맨 경로 복귀는 중복이라 숨김 — 필터 쿼리 실린 복귀(/library?q=…)만 생존. */}
       {!backLinkRedundant(back, NAV_TAB_HREFS) && (
-        <p style={{ fontSize: 13, marginTop: 0 }}>
+        <p style={{ fontSize: FS[0], marginTop: 0 }}>
           <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
         </p>
       )}
@@ -40,7 +41,7 @@ export default async function AuthorsPage(props: { searchParams: Promise<Record<
       <LensTabs current="authors" />
       {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가) — 구 "저자 Top 10"의 Top 10은 설명문으로 이동. */}
       <h1 style={{ marginBottom: 4, marginTop: 0 }}>{tFull("authors")}</h1>
-      <p style={{ fontSize: 13, marginTop: 0, color: "var(--muted)" }}>
+      <p style={{ fontSize: FS[0], marginTop: 0, color: "var(--muted)" }}>
         서재 3편+ 저자 {profiles.length}명 — 앵커별로 거르고 열 머리(편수·앵커·연도)로 정렬할 수 있습니다
         {" · "}
         <Link href={withFrom("/institutions", "/authors")} style={{ color: "var(--link)" }}>기관 보기</Link>

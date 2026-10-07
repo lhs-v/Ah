@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiCall } from "@/app/api-call";
+import { FS_BADGE } from "@/app/home/home-scale";
 
 // 개념 변경 이력의 [되돌리기](§3.3) — 성공하면 router.refresh()로 서버 컴포넌트를 다시 읽는다
 // (entity-refresh-button.tsx 관례). 경로의 id는 **보고 있는 개념**의 id다: 병합 원장 행의 method_id는
@@ -30,13 +31,13 @@ export function RevertButton(props: { methodId: string; revisionId: string }) {
         onClick={run}
         disabled={busy}
         style={{
-          fontSize: 11, padding: "0.15rem 0.6rem", borderRadius: 6, border: "1px solid var(--border)",
+          fontSize: FS_BADGE, padding: "0.15rem 0.6rem", borderRadius: 6, border: "1px solid var(--border)",
           background: "var(--surface)", color: "var(--muted)", cursor: busy ? "default" : "pointer",
         }}
       >
         되돌리기
       </button>
-      {msg && <span style={{ fontSize: 11, color: "var(--accent-gold)" }}>{msg}</span>}
+      {msg && <span style={{ fontSize: FS_BADGE, color: "var(--accent-gold)" }}>{msg}</span>}
     </span>
   );
 }

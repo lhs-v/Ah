@@ -8,11 +8,12 @@ import type { InstitutionAuthorRow, InstitutionMoveRow, InstitutionPaperRow } fr
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { withFrom } from "@/app/nav-back";
 import { authorPositionLabel } from "@/app/authors/author-labels";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
-const H2: React.CSSProperties = { fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 };
+const H2: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 };
 const TD: React.CSSProperties = { padding: "4px 8px", verticalAlign: "top" };
 const TH: React.CSSProperties = { padding: "4px 8px" };
-const TABLE: React.CSSProperties = { width: "100%", borderCollapse: "collapse", fontSize: 13 };
+const TABLE: React.CSSProperties = { width: "100%", borderCollapse: "collapse", fontSize: FS[0] };
 const HEAD_ROW: React.CSSProperties = { color: "var(--muted)", textAlign: "left", borderBottom: "1px solid var(--border)" };
 
 /** ⑥ 연도별 서재 논문 — 이 기관 소속으로 참여한 저자를 순번 라벨과 함께 칩으로. */
@@ -22,22 +23,22 @@ export function InstitutionPapers(props: { papers: InstitutionPaperRow[]; backPa
     <section style={{ marginTop: 20 }}>
       <h2 style={H2}>연도별 서재 논문 {papers.length}편</h2>
       {papers.length === 0 ? (
-        <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>아직 이 기관의 서재 논문이 없습니다.</p>
+        <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>아직 이 기관의 서재 논문이 없습니다.</p>
       ) : (
         papers.map((p) => (
           <div key={p.id} style={{ display: "flex", alignItems: "baseline", gap: 10, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0, flexWrap: "wrap" }}>
-            <span style={{ fontSize: 12, color: "var(--muted)", flex: "0 0 auto", width: 40 }}>{p.year ?? "—"}</span>
-            <Link href={withFrom(`/papers/${p.id}`, backPath)} title={p.title ?? undefined} style={{ fontSize: 14, color: "var(--text)", textDecoration: "none", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flex: 1, minWidth: 0 }}>
+            <span style={{ fontSize: FS[0], color: "var(--muted)", flex: "0 0 auto", width: 40 }}>{p.year ?? "—"}</span>
+            <Link href={withFrom(`/papers/${p.id}`, backPath)} title={p.title ?? undefined} style={{ fontSize: FS[0], color: "var(--text)", textDecoration: "none", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flex: 1, minWidth: 0 }}>
               {p.title ?? "(제목 인식 중)"}
             </Link>
             {/* via: author_affiliation은 저자 소속으로 접힌 것, paper_org는 논문 단위 기관 표기(§3.4 보조 규칙). */}
-            {p.via === "paper_org" && <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }}>논문 단위 기관</span>}
+            {p.via === "paper_org" && <span style={{ fontSize: FS_BADGE, color: "var(--muted)", flex: "0 0 auto" }}>논문 단위 기관</span>}
             {p.authors.map((a) => (
               <span key={a.slug} style={{ display: "inline-flex", alignItems: "baseline", gap: 4, flex: "0 0 auto" }}>
-                <Link href={withFrom(ENTITY_PAGE_HREF.author(a.slug), backPath)} style={{ fontSize: 11, color: "var(--link)", border: "1px dashed var(--border)", borderRadius: 999, padding: "1px 8px", textDecoration: "none", whiteSpace: "nowrap" }}>
+                <Link href={withFrom(ENTITY_PAGE_HREF.author(a.slug), backPath)} style={{ fontSize: FS_BADGE, color: "var(--link)", border: "1px dashed var(--border)", borderRadius: 999, padding: "1px 8px", textDecoration: "none", whiteSpace: "nowrap" }}>
                   {a.name}
                 </Link>
-                <span style={{ fontSize: 11, color: "var(--muted)" }}>{authorPositionLabel(a.position, p.authorCount)}</span>
+                <span style={{ fontSize: FS_BADGE, color: "var(--muted)" }}>{authorPositionLabel(a.position, p.authorCount)}</span>
               </span>
             ))}
           </div>
@@ -54,7 +55,7 @@ export function InstitutionAuthors(props: { rows: InstitutionAuthorRow[]; backPa
     <section style={{ marginTop: 20 }}>
       <h2 style={H2}>서재 저자 {rows.length}명</h2>
       {rows.length === 0 ? (
-        <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>이 기관 소속으로 기록된 서재 저자가 없습니다.</p>
+        <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>이 기관 소속으로 기록된 서재 저자가 없습니다.</p>
       ) : (
         <table style={TABLE}>
           <thead>
@@ -100,11 +101,11 @@ function MoveTable(props: { title: string; rows: InstitutionMoveRow[]; emptyText
   const { title, rows, emptyText, otherLabel, backPath } = props;
   return (
     <div style={{ marginTop: 10 }}>
-      <h3 style={{ fontSize: 13, color: "var(--muted)", margin: "0 0 6px" }}>{title} · {rows.length}건</h3>
+      <h3 style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 6px" }}>{title} · {rows.length}건</h3>
       {rows.length === 0 ? (
-        <p style={{ fontSize: 12, color: "var(--muted)", margin: 0 }}>{emptyText}</p>
+        <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>{emptyText}</p>
       ) : (
-        <table style={{ ...TABLE, fontSize: 12 }}>
+        <table style={{ ...TABLE, fontSize: FS[0] }}>
           <thead>
             <tr style={HEAD_ROW}>
               <th style={TH}>저자</th><th style={TH}>연도</th><th style={TH}>{otherLabel}</th><th style={TH}>원천</th>

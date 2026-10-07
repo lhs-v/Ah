@@ -4,6 +4,7 @@ import { NONE_SLUG } from "@/insights/venue-constants";
 import { withFrom } from "@/app/nav-back";
 import { ListHead, ShareBar, sectionHref, sortColumns, type SectionView } from "@/app/anchor-sections";
 import { AnchorDistList, AnchorDot, listShare, type DistAnchor, type DistKey } from "@/app/anchor-dist";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 // /venues 본문(§9 → 앵커 분포 레일 2단계) — page.tsx가 async라 동기 본문으로 내렸다(렌더 테스트 경계).
 // 열 = 주 앵커 색점 · 약칭·비고 · 편수 · 앵커 비율 막대 · 연도(링크 논문 최근 게재 연도) · 유형 · 하중 공급 % · 서재/지도 딥링크.
@@ -19,7 +20,7 @@ const keyOf = (r: VenueLensRow): DistKey => ({
 
 const COLUMNS = "9px minmax(0, 1fr) 48px 72px 44px 44px 56px 72px";
 const PAD_X = "0.4rem";
-const num: React.CSSProperties = { fontSize: 13, textAlign: "right" };
+const num: React.CSSProperties = { fontSize: FS[0], textAlign: "right" };
 
 function Head({ view, anchors }: { view: SectionView; anchors: readonly DistAnchor[] }) {
   const c = sortColumns(view, anchors);
@@ -49,25 +50,25 @@ function Row({ r, anchors, selfPath }: { r: VenueLensRow; anchors: readonly Dist
         {/* ellipsis 4종(07-19 리뷰): 375px에서 flex min-width:auto가 축소를 막아 글자 중간이
             하드 클립되던 것 — /tasks 대표작 span과 동일 문법. */}
         <span
-          style={{ fontSize: 14, fontWeight: 500, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}
+          style={{ fontSize: FS[0], fontWeight: 500, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}
           title={r.fullName ?? undefined}
         >
           {r.shortName}
         </span>
         {r.noteCounts.length > 0 && (
-          <span style={{ fontSize: 11, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+          <span style={{ fontSize: FS_BADGE, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
             {r.noteCounts.map((c) => `${c.note} ${c.n}`).join(" · ")}
           </span>
         )}
       </span>
       <span style={{ ...num, color: "var(--text)" }}>{r.paperCount}편</span>
       <span style={{ display: "flex", alignSelf: "center" }}>
-        {r.dominantKey == null ? <span style={{ fontSize: 12, color: "var(--muted)" }}>—</span> : <ShareBar share={listShare(r)} anchors={anchors} />}
+        {r.dominantKey == null ? <span style={{ fontSize: FS[0], color: "var(--muted)" }}>—</span> : <ShareBar share={listShare(r)} anchors={anchors} />}
       </span>
-      <span style={{ fontSize: 12, color: "var(--muted)", fontVariantNumeric: "tabular-nums" }}>{r.lastYear ?? "—"}</span>
-      <span style={{ fontSize: 12, color: "var(--muted)" }}>{r.kind ? KIND_LABEL[r.kind] : "—"}</span>
+      <span style={{ fontSize: FS[0], color: "var(--muted)", fontVariantNumeric: "tabular-nums" }}>{r.lastYear ?? "—"}</span>
+      <span style={{ fontSize: FS[0], color: "var(--muted)" }}>{r.kind ? KIND_LABEL[r.kind] : "—"}</span>
       <span style={{ ...num, color: r.loadPct > 0 ? "var(--text)" : "var(--muted)" }}>{r.loadPct}%</span>
-      <span style={{ fontSize: 12, textAlign: "right", whiteSpace: "nowrap" }}>
+      <span style={{ fontSize: FS[0], textAlign: "right", whiteSpace: "nowrap" }}>
         <Link href={`/library?venue=${encodeURIComponent(r.slug)}`} style={{ color: "var(--link)" }}>서재</Link>
         {" · "}
         <Link href={withFrom(`/graph?venue=${encodeURIComponent(r.slug)}`, selfPath)} style={{ color: "var(--link)" }}>지도</Link>
@@ -94,7 +95,7 @@ export function VenueListBody({ rows, anchors, view }: { rows: VenueLensRow[]; a
       head={<Head view={view} anchors={anchors} />}
       render={(r) => <Row r={r} anchors={anchors} selfPath={selfPath} />}
       after={
-        <p style={{ fontSize: 11, color: "var(--muted)", marginTop: 10 }}>
+        <p style={{ fontSize: FS_BADGE, color: "var(--muted)", marginTop: 10 }}>
           하중 공급 % = 내 하중(load) 인용 간선의 피인용측이 그 출처인 비율(편수 비례 아님). 앵커 막대 = 그 출처 논문의 1순위 앵커 비율
           (회색 = 잔여) — 미게재는 출처가 아니라 분포에서 뺐습니다.
           미게재 행의 지도 보기는 <code>?venue={NONE_SLUG}</code> — 라벨 없는 논문만 밝힙니다.

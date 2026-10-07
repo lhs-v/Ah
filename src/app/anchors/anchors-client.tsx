@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { AMBIGUOUS_MARGIN, ANCHOR_MAX, OVERLAP_WARN, type AnchorKind } from "@/anchors/vocab";
-import { TWO_COL_MIN_W } from "@/app/home/home-scale";
+import { FS, FS_BADGE, TWO_COL_MIN_W } from "@/app/home/home-scale";
 import {
   ANCHOR_GONE_LABEL, anchorAdd, anchorCandidateSearch, anchorEntityHref, anchorFailText, anchorMutate, anchorPreviewFetch, anchorRemove,
   anchorReorder, anchorStateFetch, legendRowState, moveInOrder, overlapLines, paletteAnchorKind, previewLine,
@@ -33,10 +33,10 @@ const KIND_LABEL: Record<AnchorKind, string> = { method: "개념", task: "태스
 const muted: CSSProperties = { color: "var(--muted)" };
 const gold: CSSProperties = { color: "var(--accent-gold)" };
 const card: CSSProperties = { background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "12px 14px", minWidth: 0 };
-const heading: CSSProperties = { fontSize: 13, fontWeight: 600, margin: "0 0 10px", color: "var(--text)" };
-const rowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: 8, minHeight: 32, fontSize: 13 };
+const heading: CSSProperties = { fontSize: FS[0], fontWeight: 600, margin: "0 0 10px", color: "var(--text)" };
+const rowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: 8, minHeight: 32, fontSize: FS[0] };
 const nameStyle: CSSProperties = { flex: 1, minWidth: 0, color: "var(--text)", textDecoration: "none", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
-const chip: CSSProperties = { fontSize: 11, padding: "0 6px", borderRadius: 999, border: "1px solid var(--border)", color: "var(--muted)", whiteSpace: "nowrap" };
+const chip: CSSProperties = { fontSize: FS_BADGE, padding: "0 6px", borderRadius: 999, border: "1px solid var(--border)", color: "var(--muted)", whiteSpace: "nowrap" };
 const dot = (hue: string | null): CSSProperties => ({
   flex: "0 0 10px", width: 10, height: 10, borderRadius: "50%", background: hue ?? "transparent", border: hue ? "none" : "1px dashed var(--border)", boxSizing: "border-box",
 });
@@ -47,7 +47,7 @@ const gridCss = `.anchors-grid { display: grid; grid-template-columns: minmax(0,
 export function AnchorsPageView(props: AnchorsPageViewProps) {
   const { state, busy, msg, query, hits, selected, preview, previewMsg, onMove, onRemove, onQuery, onPick, onPromote } = props;
   const btn: CSSProperties = {
-    fontSize: 12, padding: "1px 8px", borderRadius: 4, border: "1px solid var(--border)", background: "transparent",
+    fontSize: FS[0], padding: "1px 8px", borderRadius: 4, border: "1px solid var(--border)", background: "transparent",
     color: "var(--text)", cursor: busy ? "default" : "pointer",
   };
   const strong: CSSProperties = { ...btn, border: "1px solid var(--accent-gold)", color: "var(--accent-gold)" };
@@ -73,7 +73,7 @@ export function AnchorsPageView(props: AnchorsPageViewProps) {
       <style>{gridCss}</style>
       <div style={{ marginBottom: 14 }}>
         <h1 style={{ margin: 0 }}>{tFull("anchors")} {state.anchors.length}/{ANCHOR_MAX}</h1>
-        <p style={{ margin: "4px 0 0", fontSize: 13, ...muted }}>
+        <p style={{ margin: "4px 0 0", fontSize: FS[0], ...muted }}>
           앵커는 내 서재를 읽는 기준 ≤{ANCHOR_MAX} — 개념·태스크 어느 쪽이든, 순서가 곧 색
           <span> · 잔여 {state.residualCount}/{state.paperCount}편</span>
         </p>
@@ -116,9 +116,9 @@ export function AnchorsPageView(props: AnchorsPageViewProps) {
             })}
           </ol>
           {warnings.map((w) => (
-            <div key={w} style={{ ...gold, fontSize: 12, marginTop: 6 }} title={`centered cosine ≥ ${OVERLAP_WARN}`}>⚠ {w}</div>
+            <div key={w} style={{ ...gold, fontSize: FS[0], marginTop: 6 }} title={`centered cosine ≥ ${OVERLAP_WARN}`}>⚠ {w}</div>
           ))}
-          {msg && <div style={{ ...gold, fontSize: 12, marginTop: 6 }}>{msg}</div>}
+          {msg && <div style={{ ...gold, fontSize: FS[0], marginTop: 6 }}>{msg}</div>}
         </section>
 
         <section style={card} aria-label="후보">
@@ -126,30 +126,30 @@ export function AnchorsPageView(props: AnchorsPageViewProps) {
           <input
             type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder="개념·태스크 검색(2자 이상)"
             aria-label="개념·태스크 검색"
-            style={{ width: "100%", boxSizing: "border-box", fontSize: 13, padding: "6px 10px", borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }}
+            style={{ width: "100%", boxSizing: "border-box", fontSize: FS[0], padding: "6px 10px", borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }}
           />
           {hits != null && query.trim().length >= 2 && (
             <ul style={{ listStyle: "none", margin: "6px 0 0", padding: 0 }}>
-              {shownHits.length === 0 && <li style={{ ...muted, fontSize: 12, padding: "4px 0" }}>결과 없음</li>}
+              {shownHits.length === 0 && <li style={{ ...muted, fontSize: FS[0], padding: "4px 0" }}>결과 없음</li>}
               {shownHits.map((h) => (
                 <li key={h.id} style={rowStyle}>
                   <button style={pickBtn} onClick={() => onPick({ kind: paletteAnchorKind(h.type)!, entityId: h.entityId!, name: h.label, slug: h.alias })}>{h.label}</button>
-                  <span style={{ ...muted, fontSize: 12 }}>{h.sub}</span>
+                  <span style={{ ...muted, fontSize: FS[0] }}>{h.sub}</span>
                 </li>
               ))}
             </ul>
           )}
-          {state.proposals.length > 0 && <div style={{ ...muted, fontSize: 12, margin: "12px 0 2px" }}>승격 제안(태스크 먼저 · 잔여에 많이 걸린 순 · 범용 제외)</div>}
+          {state.proposals.length > 0 && <div style={{ ...muted, fontSize: FS[0], margin: "12px 0 2px" }}>승격 제안(태스크 먼저 · 잔여에 많이 걸린 순 · 범용 제외)</div>}
           <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
             {state.proposals.map((p) => (
               <li key={`${p.kind}:${p.entityId}`} style={rowStyle}>
                 <button style={pickBtn} onClick={() => onPick({ kind: p.kind, entityId: p.entityId, name: p.name, slug: p.slug })}>{p.name}</button>
-                <span style={{ ...muted, fontSize: 12 }}>{KIND_LABEL[p.kind]} · 잔여 {p.residualCount}편</span>
+                <span style={{ ...muted, fontSize: FS[0] }}>{KIND_LABEL[p.kind]} · 잔여 {p.residualCount}편</span>
               </li>
             ))}
           </ul>
           {selected && (
-            <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 6, fontSize: 13 }}>
+            <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 6, fontSize: FS[0] }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                 {selectedHref
                   ? <a href={selectedHref} style={{ ...nameStyle, fontWeight: 600 }}>{selected.name}</a>
@@ -165,7 +165,7 @@ export function AnchorsPageView(props: AnchorsPageViewProps) {
                 >
                   올리기
                 </button>
-                {(full || preview?.full) && <span style={{ ...muted, fontSize: 12 }}>먼저 하나를 내리세요</span>}
+                {(full || preview?.full) && <span style={{ ...muted, fontSize: FS[0] }}>먼저 하나를 내리세요</span>}
               </div>
             </div>
           )}

@@ -27,9 +27,9 @@ import { fmtAbs, fmtDate, fmtWhen } from "@/app/format-time";
 import { ACTION_LABEL, SECTION_LABEL_BY_KIND } from "@/app/entity-labels";
 // 깊이 읽기 화면(2026-10-07 통일 2묶음): 절 글 열 640·본문 글자 15/1.7은 home-scale 정본(옛 760·12.5). 절 밖(이력 행·접이식
 // summary)의 글자 리터럴 12·10은 다음 묶음.
-import { FS_READ, READ_LINE_H, READ_MEASURE_W } from "@/app/home/home-scale";
+import { FS, FS_BADGE, FS_READ, READ_LINE_H, READ_MEASURE_W } from "@/app/home/home-scale";
 
-const metaTextStyle: React.CSSProperties = { fontSize: 12, color: "var(--muted)" };
+const metaTextStyle: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)" };
 /** 절 메타 줄(출처 + ✎)의 공용 컨테이너 — maxWidth는 본문과 같은 글 열 READ_MEASURE_W(그 아래 한 줄이므로). */
 const metaRowStyle: React.CSSProperties = {
   display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", marginTop: 6, maxWidth: READ_MEASURE_W,
@@ -137,14 +137,14 @@ function historyRow(r: HistoryRow, i: number, now: number, kind: EntityKind) {
   return (
     <div key={i} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
       <span style={{ flex: "0 0 84px", display: "flex", flexDirection: "column", gap: 1 }}>
-        <span style={{ fontSize: 12, color: "var(--muted)" }}>{fmtWhen(r.createdAt, now)}</span>
-        <span style={{ fontSize: 10, color: "var(--muted)", opacity: 0.75 }}>{fmtAbs(r.createdAt)}</span>
+        <span style={{ fontSize: FS[0], color: "var(--muted)" }}>{fmtWhen(r.createdAt, now)}</span>
+        <span style={{ fontSize: FS_BADGE, color: "var(--muted)", opacity: 0.75 }}>{fmtAbs(r.createdAt)}</span>
       </span>
-      <span style={{ flex: "0 0 72px", fontSize: 12, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+      <span style={{ flex: "0 0 72px", fontSize: FS[0], color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
         {SECTION_LABEL_BY_KIND[kind][r.sectionKey]}
       </span>
-      <span style={{ flex: "0 0 56px", fontSize: 12, color: "var(--text)" }}>{ACTION_LABEL[r.action]}</span>
-      <span style={{ flex: "1 1 auto", minWidth: 0, fontSize: 12, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={detail}>
+      <span style={{ flex: "0 0 56px", fontSize: FS[0], color: "var(--text)" }}>{ACTION_LABEL[r.action]}</span>
+      <span style={{ flex: "1 1 auto", minWidth: 0, fontSize: FS[0], color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={detail}>
         {detail}
       </span>
     </div>
@@ -210,7 +210,7 @@ export function EntitySectionsView(props: {
         if (!hasContent(text)) return null;
         return (
           <section key={key} style={{ marginTop: 20, maxWidth: READ_MEASURE_W }}>
-            <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>
+            <h2 style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>
               {SECTION_LABEL_BY_KIND[kind][key]}
             </h2>
             <Markdown content={renderText ? renderText(key, text) : text} />
@@ -237,7 +237,7 @@ export function EntitySectionsView(props: {
           (source가 'cwc'면 본문 자체가 CWC 원문이라 접이식은 중복이다). */}
       {descriptionSource === "curated" && hasContent(cwcDescription) && (
         <details style={{ marginTop: 16, maxWidth: READ_MEASURE_W }}>
-          <summary style={{ fontSize: 12, color: "var(--muted)", cursor: "pointer" }}>원문(CWC) 보기</summary>
+          <summary style={{ fontSize: FS[0], color: "var(--muted)", cursor: "pointer" }}>원문(CWC) 보기</summary>
           <Markdown content={cwcDescription} />
         </details>
       )}
@@ -245,7 +245,7 @@ export function EntitySectionsView(props: {
       {/* ④ 전체 이력 접이식 — 커밋 로그처럼 실제 변경만(no_change 제외는 읽기 계층의 계약). */}
       {!hideHistory && view.history.length > 0 && (
         <details style={{ marginTop: 16 }}>
-          <summary style={{ fontSize: 12, color: "var(--muted)", cursor: "pointer" }}>수정 이력 {view.history.length}건</summary>
+          <summary style={{ fontSize: FS[0], color: "var(--muted)", cursor: "pointer" }}>수정 이력 {view.history.length}건</summary>
           {view.history.map((r, i) => historyRow(r, i, now, kind))}
         </details>
       )}

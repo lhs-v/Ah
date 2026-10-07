@@ -7,6 +7,7 @@ import { withFrom } from "@/app/nav-back";
 import { ACTION } from "@/app/terms";
 import { ListHead, ShareBar, sectionHref, sortColumns, type SectionView } from "@/app/anchor-sections";
 import { AnchorDistList, AnchorDot, listShare, type DistAnchor, type DistKey } from "@/app/anchor-dist";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 // /institutions 본문(기관 스펙 §8 → 앵커 분포 레일 2단계) — page.tsx가 async라 동기 본문으로 내렸다(렌더 테스트 경계).
 // 레일 목록 = 서재 편수 1+ 기관(한 목록, 캡 없음). 열 = 주 앵커 색점 · 이름(산하) · 편수 · 앵커 비율 막대 · 연도(링크 논문 최근 게재 연도) ·
@@ -15,7 +16,7 @@ import { AnchorDistList, AnchorDot, listShare, type DistAnchor, type DistKey } f
 // after = 페이지가 넣는 이동 소형 그래프·표기 요약·미귀속 표기(본문 아래 — 레일 필터와 무관).
 
 const BASE = "/institutions";
-const muted: React.CSSProperties = { fontSize: 13, color: "var(--muted)" };
+const muted: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)" };
 
 const keyOf = (r: InstitutionListItem): DistKey => ({
   name: r.name, papers: r.paperCount, year: r.lastYear, anchorShare: listShare(r), dominantKey: r.dominantKey,
@@ -33,22 +34,22 @@ function Card({ r, anchors, selfPath }: { r: InstitutionListItem; anchors: reado
         <Link
           href={withFrom(ENTITY_PAGE_HREF.institution(r.slug), selfPath)}
           title={r.name}
-          style={{ fontSize: 14, color: "var(--text)", textDecoration: "none", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}
+          style={{ fontSize: FS[0], color: "var(--text)", textDecoration: "none", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}
         >
           {r.name}
         </Link>
-        {r.parentName && <span style={{ ...muted, fontSize: 11, whiteSpace: "nowrap" }}>{r.parentName} 산하</span>}
+        {r.parentName && <span style={{ ...muted, fontSize: FS_BADGE, whiteSpace: "nowrap" }}>{r.parentName} 산하</span>}
       </span>
       <span style={{ ...muted, textAlign: "right" }}>{r.paperCount}편</span>
       <span style={{ display: "flex", alignSelf: "center" }}>{anchors && <ShareBar share={listShare(r)} anchors={anchors} />}</span>
-      <span style={{ ...muted, fontSize: 12, fontVariantNumeric: "tabular-nums" }}>{r.lastYear ?? "—"}</span>
+      <span style={{ ...muted, fontSize: FS[0], fontVariantNumeric: "tabular-nums" }}>{r.lastYear ?? "—"}</span>
       <span style={{ ...muted, minWidth: 0, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "baseline" }}>
         <span>저자 {r.authorCount}명</span>
         {/* 프로필 마커 — 승격·검증 회차의 진행이 목록에서 보인다(/authors 프로필 저자 목록과 같은 어휘). */}
-        {r.profileCheckedAt == null && <span style={{ fontSize: 11 }}>프로필 없음</span>}
-        {r.refreshRequestedAt && <span style={{ fontSize: 11, color: "var(--accent-teal)" }}>● 갱신 요청됨</span>}
+        {r.profileCheckedAt == null && <span style={{ fontSize: FS_BADGE }}>프로필 없음</span>}
+        {r.refreshRequestedAt && <span style={{ fontSize: FS_BADGE, color: "var(--accent-teal)" }}>● 갱신 요청됨</span>}
         {/* 상한은 schema 한 원천(D21) — 서버 컴포넌트라 값 import이 허용된다(클라 번들인 institution-labels와 다름). */}
-        {r.verifyAttempts >= INSTITUTION_VERIFY_MAX_ATTEMPTS && <span style={{ fontSize: 11, color: "var(--err)" }}>3회 실패</span>}
+        {r.verifyAttempts >= INSTITUTION_VERIFY_MAX_ATTEMPTS && <span style={{ fontSize: FS_BADGE, color: "var(--err)" }}>3회 실패</span>}
       </span>
     </div>
   );

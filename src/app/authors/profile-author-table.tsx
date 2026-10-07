@@ -14,6 +14,7 @@ import { fmtAbs } from "@/app/format-time";
 import { identityBadge } from "@/app/authors/author-labels";
 import { ListHead, ShareBar, sectionHref, sortColumns, type SectionView } from "@/app/anchor-sections";
 import { AnchorDistList, AnchorDot, listShare, type DistAnchor, type DistKey } from "@/app/anchor-dist";
+import { FS } from "@/app/home/home-scale";
 
 const BASE = "/authors";
 const COLUMNS = "9px minmax(0, 1.4fr) 40px 72px 44px 36px minmax(0, 1fr) minmax(0, 1.3fr)";
@@ -44,7 +45,7 @@ function Head({ view, anchors }: { view: SectionView; anchors: readonly DistAnch
 
 function Row({ r, anchors, selfPath }: { r: AuthorListItem; anchors: readonly DistAnchor[]; selfPath: string }) {
   return (
-    <div role="row" style={{ display: "grid", gridTemplateColumns: COLUMNS, columnGap: 8, alignItems: "baseline", fontSize: 13, borderBottom: "1px solid var(--border)", padding: "0 8px" }}>
+    <div role="row" style={{ display: "grid", gridTemplateColumns: COLUMNS, columnGap: 8, alignItems: "baseline", fontSize: FS[0], borderBottom: "1px solid var(--border)", padding: "0 8px" }}>
       <span role="cell" style={{ display: "flex", alignSelf: "center" }}>
         <AnchorDot dominantKey={r.dominantKey} anchors={anchors} labelled />
       </span>
@@ -75,7 +76,7 @@ export function ProfileAuthorTable(props: { rows: AuthorListItem[]; anchors: rea
   if (rows.length === 0) {
     return (
       <>
-        <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>아직 서재 3편+ 저자가 없습니다.</p>
+        <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>아직 서재 3편+ 저자가 없습니다.</p>
         {after}
       </>
     );

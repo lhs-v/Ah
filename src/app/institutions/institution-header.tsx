@@ -8,13 +8,14 @@ import type { InstitutionDetail } from "@/classify/lens-queries";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { EntityLinkCards } from "@/app/entity-link-cards";
 import { INSTITUTION_LINK_KIND_LABEL } from "@/app/institutions/institution-labels";
+import { FS } from "@/app/home/home-scale";
 
 export function InstitutionHeader({ detail: d }: { detail: InstitutionDetail }) {
-  const muted: React.CSSProperties = { fontSize: 13, color: "var(--muted)" };
+  const muted: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)" };
   return (
     <div>
       <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-        <h1 style={{ margin: 0, fontSize: 17 }}>{d.name}</h1>
+        <h1 style={{ margin: 0, fontSize: FS[1] }}>{d.name}</h1>
         {d.parent && (
           <span style={muted}>
             ·{" "}

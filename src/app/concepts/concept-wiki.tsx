@@ -1,6 +1,6 @@
 import { ConceptMarkdown } from "@/app/lens-markdown";
 // 깊이 읽기 화면(2026-10-07 통일 2묶음): 정의 본문의 글 열 640은 home-scale 정본(옛 760).
-import { READ_MEASURE_W } from "@/app/home/home-scale";
+import { FS, READ_MEASURE_W } from "@/app/home/home-scale";
 import { descriptionSourceLabel, type EntitySectionEntry } from "@/classify/entity-description";
 import { EntitySectionsView } from "@/app/entity-sections-view";
 import type { EntityHistoryView } from "@/classify/entity-history";
@@ -40,11 +40,11 @@ export function ConceptWiki(props: {
       {/* ② 절 — 정의 본문은 페이지 층이 그린다(lens-queries 계약: 본문·출처는 description 단일 원천). */}
       {detail.description.text ? (
         <div style={{ marginTop: 16, maxWidth: READ_MEASURE_W }}>
-          {sourceLabel && <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>{sourceLabel}</div>}
+          {sourceLabel && <div style={{ fontSize: FS[0], color: "var(--muted)", marginBottom: 6 }}>{sourceLabel}</div>}
           <ConceptMarkdown content={detail.description.text} />
         </div>
       ) : (
-        <p style={{ fontSize: 14, color: "var(--muted)", marginTop: 16 }}>아직 정의가 없습니다.</p>
+        <p style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 16 }}>아직 정의가 없습니다.</p>
       )}
       <EntitySectionsView
         kind="method" id={detail.methodId} slug={detail.slug}

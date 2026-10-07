@@ -15,6 +15,8 @@
 // 클라 안전(schema 값 import 0 — 타입만 소비처가 가져온다). 페이지가 아니라 컴포넌트인 이유: async 서버
 // 페이지는 renderToStaticMarkup이 못 돌고, 이 경계가 렌더 테스트의 경계다.
 
+import { FS } from "@/app/home/home-scale";
+
 export type EntityLinkItem<K extends string> = { kind: K; url: string; reason: string };
 
 export function EntityLinkCards<K extends string>(props: {
@@ -38,7 +40,7 @@ export function EntityLinkCards<K extends string>(props: {
           title={l.reason}
           style={{
             display: "inline-block",
-            fontSize: 13,
+            fontSize: FS[0],
             color: "var(--link)",
             border: "1px solid var(--border)",
             borderRadius: 999,

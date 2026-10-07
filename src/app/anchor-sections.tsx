@@ -1,7 +1,7 @@
 import { Fragment, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { ANCHOR_MAX, SECTION_ROW_LIMIT } from "@/anchors/vocab";
-import { CONTENT_MAX_W, GAP, PAGE_PAD, RAIL_W, TWO_COL_MIN_W } from "@/app/home/home-scale";
+import { CONTENT_MAX_W, FS, FS_BADGE, GAP, PAGE_PAD, RAIL_W, TWO_COL_MIN_W } from "@/app/home/home-scale";
 import { cmpStr } from "@/lib/cmp";
 import { RESIDUAL_HUE } from "@/anchors/palette";
 import { ANCHOR_PARAM, readAnchorParam } from "./anchor-param";
@@ -108,7 +108,7 @@ const DIM = 0.45;
 // 서재 칩 문법(library-filters.tsx) — 활성은 앵커 색 배경(전체는 텍스트색), 비활성은 surface·muted.
 function chipStyle(active: boolean, hue: string | null, empty: boolean): CSSProperties {
   return {
-    fontSize: 12,
+    fontSize: FS[0],
     padding: "3px 9px",
     borderRadius: 999,
     border: `1px solid ${active && hue ? hue : "var(--border)"}`,
@@ -163,8 +163,8 @@ export function AnchorSectionHead({ hue, name, meta }: { hue: string; name: stri
       }}
     >
       <span aria-hidden style={{ width: 9, height: 9, borderRadius: 999, background: hue, flex: "0 0 auto" }} />
-      <span style={{ fontSize: 15, fontWeight: 600, color: "var(--text)" }}>{name}</span>
-      <span style={{ fontSize: 12, color: "var(--muted)" }}>{meta}</span>
+      <span style={{ fontSize: FS[1], fontWeight: 600, color: "var(--text)" }}>{name}</span>
+      <span style={{ fontSize: FS[0], color: "var(--muted)" }}>{meta}</span>
     </div>
   );
 }
@@ -180,7 +180,7 @@ export function SectionRows<T>({ rows, render, more }: { rows: readonly T[]; ren
     <>
       {head.map((r, i) => <Fragment key={i}>{render(r)}</Fragment>)}
       {capped && (
-        <Link href={more.href} style={{ display: "block", fontSize: 12, color: "var(--link)", textDecoration: "none", padding: "0.4rem 0.4rem 0.4rem 17px" }}>
+        <Link href={more.href} style={{ display: "block", fontSize: FS[0], color: "var(--link)", textDecoration: "none", padding: "0.4rem 0.4rem 0.4rem 17px" }}>
           {`${more.label} →`}
         </Link>
       )}
@@ -224,7 +224,7 @@ function RailRow(props: { href: string; active: boolean; hue: string | null; nam
       aria-current={active ? "page" : undefined}
       style={{
         display: "grid", gridTemplateColumns: "9px minmax(0, 1fr) auto 60px", alignItems: "center", columnGap: 8,
-        padding: "4px 6px", borderRadius: 6, textDecoration: "none", fontSize: 13,
+        padding: "4px 6px", borderRadius: 6, textDecoration: "none", fontSize: FS[0],
         color: active ? "var(--text)" : "var(--muted)", fontWeight: active ? 600 : 400,
         background: active ? "var(--surface)" : "transparent",
         ...(empty ? { opacity: DIM } : {}),
@@ -232,7 +232,7 @@ function RailRow(props: { href: string; active: boolean; hue: string | null; nam
     >
       {hue == null ? <HollowDot /> : <span aria-hidden style={{ width: 9, height: 9, borderRadius: 999, background: hue }} />}
       <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={name}>{name}</span>
-      <span style={{ fontSize: 12, fontVariantNumeric: "tabular-nums" }}>{count}</span>
+      <span style={{ fontSize: FS[0], fontVariantNumeric: "tabular-nums" }}>{count}</span>
       {share == null ? (
         <span />
       ) : (
@@ -255,7 +255,7 @@ function ManageButton({ selfPath, emphasize }: { selfPath: string; emphasize: bo
       aria-label="앵커 관리"
       style={{
         display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 24, padding: "0 10px", flex: "0 0 auto",
-        fontSize: 12, borderRadius: 6, textDecoration: "none", whiteSpace: "nowrap",
+        fontSize: FS[0], borderRadius: 6, textDecoration: "none", whiteSpace: "nowrap",
         border: `1px solid ${emphasize ? "var(--accent-teal)" : "var(--border)"}`, background: "var(--surface)", color: "var(--text)",
       }}
     >
@@ -272,15 +272,15 @@ function StatTile({ label, value, href }: RailStat) {
   if (href) {
     return (
       <Link href={href} style={{ ...tileBox, display: "block", textDecoration: "none" }}>
-        <div style={{ fontSize: 16, fontWeight: 600, color: "var(--accent-gold)" }}>{value}</div>
-        <div style={{ fontSize: 11, color: "var(--link)" }}>{`${label} →`}</div>
+        <div style={{ fontSize: FS[1], fontWeight: 600, color: "var(--accent-gold)" }}>{value}</div>
+        <div style={{ fontSize: FS_BADGE, color: "var(--link)" }}>{`${label} →`}</div>
       </Link>
     );
   }
   return (
     <div style={tileBox}>
-      <div style={{ fontSize: 16, fontWeight: 600, color: "var(--text)" }}>{value}</div>
-      <div style={{ fontSize: 11, color: "var(--muted)" }}>{label}</div>
+      <div style={{ fontSize: FS[1], fontWeight: 600, color: "var(--text)" }}>{value}</div>
+      <div style={{ fontSize: FS_BADGE, color: "var(--muted)" }}>{label}</div>
     </div>
   );
 }
@@ -351,7 +351,7 @@ export function ListHead(props: {
       role={semantic ? "row" : undefined}
       style={{
         display: "grid", gridTemplateColumns: columns, columnGap: gap, alignItems: "end",
-        padding, borderBottom: "1px solid var(--border)", fontSize: 12, color: "var(--muted)",
+        padding, borderBottom: "1px solid var(--border)", fontSize: FS[0], color: "var(--muted)",
       }}
     >
       {cells.map((c, i) => {
@@ -417,7 +417,7 @@ export function AnchorRailMain({ children }: { children: ReactNode }) {
   );
 }
 
-const railHeading: CSSProperties = { fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.4, margin: "14px 6px 6px" };
+const railHeading: CSSProperties = { fontSize: FS_BADGE, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.4, margin: "14px 6px 6px" };
 
 /** 레일 요약 숫자 한 칸(넓은 화면 = 타일, 좁은 화면 = "라벨 값" 한 줄). */
 /** href = 그 타일이 진입점(링크)일 때만 — 숫자가 0이면 호출자가 항목 자체를 넣지 않는다(늘 비활성인 자리 금지). */
@@ -447,7 +447,7 @@ export function AnchorRail(props: {
     <div className="anchor-rail">
       <div className="anchor-rail-body">
         <div className="anchor-rail-narrow">
-          <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 8px" }}>
+          <p style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px" }}>
             {stats.map((s, i) => (
               <Fragment key={s.label}>
                 {i > 0 && " · "}
@@ -464,7 +464,7 @@ export function AnchorRail(props: {
       </div>
       <aside className="anchor-rail-side" aria-label="앵커 절 레일">
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "0 6px 8px" }}>
-          <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text)", fontVariantNumeric: "tabular-nums" }}>{`앵커 ${anchorCount}/${ANCHOR_MAX}`}</span>
+          <span style={{ fontSize: FS[0], fontWeight: 600, color: "var(--text)", fontVariantNumeric: "tabular-nums" }}>{`앵커 ${anchorCount}/${ANCHOR_MAX}`}</span>
           <ManageButton selfPath={selfPath} emphasize={none} />
         </div>
         <nav aria-label="앵커 절" style={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -486,7 +486,7 @@ export function AnchorRail(props: {
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, padding: "0 6px" }}>
           {stats.map((s) => <StatTile key={s.label} label={s.label} value={s.value} href={s.href} />)}
         </div>
-        {none && <p style={{ fontSize: 12, color: "var(--muted)", margin: "8px 6px 0" }}>앵커를 지정하면 절이 생깁니다</p>}
+        {none && <p style={{ fontSize: FS[0], color: "var(--muted)", margin: "8px 6px 0" }}>앵커를 지정하면 절이 생깁니다</p>}
       </aside>
     </div>
   );

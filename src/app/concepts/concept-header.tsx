@@ -4,22 +4,23 @@ import { createdByLabel } from "@/app/entity-labels";
 import { fmtDate } from "@/app/format-time";
 import type { ConceptDetail } from "@/classify/lens-queries";
 import type { ConceptLineageInfo } from "@/curate/history";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 // 개념 페이지 ① 헤더(§4): 이름·풀네임·별칭·편수·도입연도 + 계보 한 줄 + "이 논문에서만" 배지 + 지도 링크.
 // 배지의 술어는 파생이다(§2.3 — 스키마 없음): 링크 편수 = detail.usage.length.
 export function ConceptHeader(props: { detail: ConceptDetail; lineage: ConceptLineageInfo }) {
   const { detail, lineage } = props;
   const backPath = `/concepts/${detail.slug}`;
-  const muted: React.CSSProperties = { fontSize: 13, color: "var(--muted)" };
+  const muted: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)" };
   return (
     <>
       <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-        <h1 style={{ margin: 0, fontSize: 17 }}>{detail.name}</h1>
+        <h1 style={{ margin: 0, fontSize: FS[1] }}>{detail.name}</h1>
         {detail.fullName && detail.fullName !== detail.name && <span style={muted}>{detail.fullName}</span>}
         {detail.introducedYear != null && <span style={muted}>· {detail.introducedYear} 도입</span>}
         <span style={muted}>· {detail.usage.length}편 사용</span>
         {detail.usage.length === 1 && (
-          <span style={{ fontSize: 11, color: "var(--accent-gold)", border: "1px solid var(--border)", borderRadius: 999, padding: "1px 8px" }}>
+          <span style={{ fontSize: FS_BADGE, color: "var(--accent-gold)", border: "1px solid var(--border)", borderRadius: 999, padding: "1px 8px" }}>
             이 논문에서만
           </span>
         )}
@@ -42,7 +43,7 @@ export function ConceptHeader(props: { detail: ConceptDetail; lineage: ConceptLi
       <div style={{ marginTop: 10 }}>
         <a
           href={withFrom("/graph?mode=concept", backPath)}
-          style={{ display: "inline-block", fontSize: 13, color: "var(--accent-teal)", border: "1px solid #2a5a58", borderRadius: 999, padding: "4px 14px", textDecoration: "none" }}
+          style={{ display: "inline-block", fontSize: FS[0], color: "var(--accent-teal)", border: "1px solid #2a5a58", borderRadius: 999, padding: "4px 14px", textDecoration: "none" }}
         >
           지도에서 개념 모드 →
         </a>

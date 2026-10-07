@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { cancelEntityRefresh, requestEntityRefresh } from "@/app/entity-refresh-client";
 // 깊이 읽기(2026-10-07 통일 2묶음): 이 블록의 폭은 그 아래 "달라진 것" 문단과 나란히 서는 값이라 글 열 640(옛 760)을 따른다.
-import { READ_MEASURE_W } from "@/app/home/home-scale";
+import { FS, FS_BADGE, READ_MEASURE_W } from "@/app/home/home-scale";
 import {
   NO_PROFILE_PENDING_TEXT, REFRESH_PENDING_HINT, RUNNER_TIMING_NOTE,
   type EntityRefreshState, type RefreshKind,
@@ -47,7 +47,7 @@ export function EntityRefreshButton(props: { kind: RefreshKind; entityId: string
 
   const showRequest = state.state === "idle" ? state.canRequest : state.state === "done" || state.state === "failed";
   const btn: React.CSSProperties = {
-    fontSize: 12, padding: "0.25rem 0.8rem", borderRadius: 6, border: "1px solid var(--accent-teal)",
+    fontSize: FS[0], padding: "0.25rem 0.8rem", borderRadius: 6, border: "1px solid var(--accent-teal)",
     background: "var(--surface)", color: "var(--accent-teal)", cursor: busy ? "default" : "pointer", fontWeight: 600,
   };
   const btnMuted: React.CSSProperties = { ...btn, border: "1px solid var(--border)", color: "var(--muted)", fontWeight: 400 };
@@ -55,9 +55,9 @@ export function EntityRefreshButton(props: { kind: RefreshKind; entityId: string
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: READ_MEASURE_W }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <span data-refresh-state={state.state} style={{ fontSize: 13, color: "var(--text)" }}>{state.text}</span>
+        <span data-refresh-state={state.state} style={{ fontSize: FS[0], color: "var(--text)" }}>{state.text}</span>
         {state.state === "requested" && state.warning && (
-          <span style={{ fontSize: 12, color: "var(--accent-gold)" }}>{state.warning}</span>
+          <span style={{ fontSize: FS[0], color: "var(--accent-gold)" }}>{state.warning}</span>
         )}
         {showRequest && (
           <button onClick={request} disabled={busy} title={RUNNER_TIMING_NOTE} style={btn}>
@@ -70,18 +70,18 @@ export function EntityRefreshButton(props: { kind: RefreshKind; entityId: string
         {/* idle·요청 불가는 kind마다 갈래가 다르다(상태기 차단 절). 이 안내문은 **최초 검증 대기** 하나의 말이고,
             차단(ambiguous)은 state.text가 이미 탈출구를 말하므로 덧붙이면 서로 다른 말이 겹친다. */}
         {state.state === "idle" && !state.canRequest && state.text === NO_PROFILE_PENDING_TEXT && (
-          <span style={{ fontSize: 12, color: "var(--muted)" }}>{REFRESH_PENDING_HINT[kind]}</span>
+          <span style={{ fontSize: FS[0], color: "var(--muted)" }}>{REFRESH_PENDING_HINT[kind]}</span>
         )}
       </div>
       {/* 결정 8: 잠긴 절은 버튼을 막지 않고 갱신에서 자동 스킵(applySectionProposals skippedLocked) — links·소속은 갱신. */}
       {lockedSectionCount > 0 && (
-        <span style={{ fontSize: 12, color: "var(--muted)" }}>잠긴 절 {lockedSectionCount}개는 갱신되지 않습니다(links·소속은 갱신)</span>
+        <span style={{ fontSize: FS[0], color: "var(--muted)" }}>잠긴 절 {lockedSectionCount}개는 갱신되지 않습니다(links·소속은 갱신)</span>
       )}
-      <span style={{ fontSize: 11, color: "var(--muted)" }}>
+      <span style={{ fontSize: FS_BADGE, color: "var(--muted)" }}>
         {/* 감사 B5 A104: 구 CLI 명령(`npm run notes:run -- --once --job verify.<kind>`) 노출 → 잡 관리의 [지금 실행]으로 안내 */}
         {RUNNER_TIMING_NOTE}. 바로 돌리려면 <Link href="/status/jobs" style={{ color: "var(--link)" }}>잡 관리</Link>의 [지금 실행]
       </span>
-      {msg && <span style={{ fontSize: 12, color: "var(--muted)" }}>{msg}</span>}
+      {msg && <span style={{ fontSize: FS[0], color: "var(--muted)" }}>{msg}</span>}
     </div>
   );
 }

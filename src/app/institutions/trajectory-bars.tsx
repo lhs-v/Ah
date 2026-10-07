@@ -6,6 +6,7 @@
 import { cmpStr } from "@/lib/cmp";
 import type { InstitutionDetail } from "@/classify/lens-queries";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 export function TrajectoryBars(props: { trajectory: InstitutionDetail["trajectory"]; areaMeta: InstitutionDetail["areaMeta"] }) {
   const { trajectory, areaMeta } = props;
@@ -25,7 +26,7 @@ export function TrajectoryBars(props: { trajectory: InstitutionDetail["trajector
 
   return (
     <section style={{ marginTop: 20 }}>
-      <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>연도별 궤적</h2>
+      <h2 style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>연도별 궤적</h2>
       {years.map((y) => {
         // 조각 순서도 결정론: 앵커 position 오름 → 키 오름(잔여는 뒤).
         const cells = [...byYear.get(y)!].sort(
@@ -34,7 +35,7 @@ export function TrajectoryBars(props: { trajectory: InstitutionDetail["trajector
         const total = totalOf(y);
         return (
           <div key={y} style={{ display: "flex", alignItems: "center", gap: 8, padding: "3px 0" }}>
-            <span style={{ fontSize: 12, color: "var(--muted)", width: 40, flex: "0 0 auto" }}>{y}</span>
+            <span style={{ fontSize: FS[0], color: "var(--muted)", width: 40, flex: "0 0 auto" }}>{y}</span>
             <span style={{ flex: 1, minWidth: 0 }}>
               <span style={{ display: "flex", width: `${(total / max) * 100}%`, height: 12, borderRadius: 3, overflow: "hidden" }}>
                 {cells.map((c) => (
@@ -42,7 +43,7 @@ export function TrajectoryBars(props: { trajectory: InstitutionDetail["trajector
                 ))}
               </span>
             </span>
-            <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }}>{total}편</span>
+            <span style={{ fontSize: FS_BADGE, color: "var(--muted)", flex: "0 0 auto" }}>{total}편</span>
           </div>
         );
       })}

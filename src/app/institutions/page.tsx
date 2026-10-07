@@ -14,6 +14,7 @@ import { InstitutionListBody } from "@/app/institutions/institution-list-body";
 import { loadPaperAnchors } from "@/anchors/load";
 import { AnchorRailMain, readSectionView } from "@/app/anchor-sections";
 import { ANCHOR_DIST_SORTS } from "@/app/anchor-dist";
+import { FS } from "@/app/home/home-scale";
 
 // 기관 목록 /institutions(기관 스펙 §8 → 앵커 분포 레일 2단계) — 한 목록(주 앵커 색점·앵커 비율 막대 · ?anchor=·?sort=recent|anchor)
 // + 본문 아래 이동 소형 그래프·표기 요약·미귀속 표기(institution-list-body.tsx의 after).
@@ -42,7 +43,7 @@ export default async function InstitutionsPage(props: { searchParams: Promise<Re
     buildMovementGraph(collapseMovementNodes(nodes), collapseToParent(moves, parentOf).map(toEdgeInput)),
   );
 
-  const muted: React.CSSProperties = { fontSize: 13, color: "var(--muted)" };
+  const muted: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)" };
 
   // 미귀속 표기의 재지정 대상 = 흡수되지 않은 기관 전량(aliasReassignTargets — 상세 페이지·인박스 alias 카드와 같은 목록).
   // 미귀속 행이 없으면 절 자체를 그리지 않으므로 조회도 하지 않는다.
@@ -51,7 +52,7 @@ export default async function InstitutionsPage(props: { searchParams: Promise<Re
   return (
     <AnchorRailMain>
       {!backLinkRedundant(back, [...NAV_TAB_HREFS, ...LENSES.map((l) => l.href)]) && (
-        <p style={{ fontSize: 13, marginTop: 0 }}>
+        <p style={{ fontSize: FS[0], marginTop: 0 }}>
           <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
         </p>
       )}
@@ -88,7 +89,7 @@ export default async function InstitutionsPage(props: { searchParams: Promise<Re
                 0행이면 절째 생략 — 빈 틀은 정보가 없다(EntityLinkCards와 같은 판단). */}
             {orphans.length > 0 && (
               <section style={{ marginTop: 20 }}>
-                <h2 style={{ fontSize: 16, marginBottom: 4 }}>미귀속 표기 {orphans.length}건</h2>
+                <h2 style={{ fontSize: FS[1], marginBottom: 4 }}>미귀속 표기 {orphans.length}건</h2>
                 <p style={{ ...muted, marginTop: 0 }}>
                   아직 기관으로 접히지 않은 표기(승격 대기)와 &ldquo;기관 아님&rdquo; 판정 — 재지정하거나 다음 승격 회차로 되돌릴 수 있습니다.
                 </p>

@@ -13,12 +13,13 @@ import { withFrom } from "@/app/nav-back";
 import { identityBadge } from "@/app/authors/author-labels";
 import { sectionHref, type SectionView } from "@/app/anchor-sections";
 import type { DistAnchor } from "@/app/anchor-dist";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 const BASE = "/authors";
 
 function AuthorTable({ rows, selfPath }: { rows: TopAuthorRow[]; selfPath: string }) {
   return (
-    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: FS[0] }}>
       <thead>
         <tr style={{ color: "var(--muted)", textAlign: "left", borderBottom: "1px solid var(--border)" }}>
           <th style={{ padding: "4px 8px", width: 32 }}>#</th>
@@ -39,10 +40,10 @@ function AuthorTable({ rows, selfPath }: { rows: TopAuthorRow[]; selfPath: strin
                 {row.name}
               </Link>
               {!row.s2AuthorId && (
-                <span style={{ marginLeft: 6, fontSize: 11, color: "var(--muted)" }}>미정규화</span>
+                <span style={{ marginLeft: 6, fontSize: FS_BADGE, color: "var(--muted)" }}>미정규화</span>
               )}
               {row.identityVerdict != null && (
-                <span style={{ marginLeft: 6, fontSize: 11, color: "var(--muted)" }}>{identityBadge(row.identityVerdict)}</span>
+                <span style={{ marginLeft: 6, fontSize: FS_BADGE, color: "var(--muted)" }}>{identityBadge(row.identityVerdict)}</span>
               )}
             </td>
             <td style={{ padding: "4px 8px", textAlign: "right" }}>{row.papers}</td>
@@ -70,12 +71,12 @@ export function TopAuthorsSection({ rows, view, anchors }: { rows: TopAuthorRow[
   if (view.anchor != null && label == null) return null; // 모르는 키 — 목록의 0건 안내 한 번으로 족하다
   return (
     <section style={{ margin: "2rem 0" }}>
-      <h2 style={{ fontSize: 16, marginBottom: 8 }}>{label == null ? "전역 Top 10" : `Top 10 · ${label}`}</h2>
+      <h2 style={{ fontSize: FS[1], marginBottom: 8 }}>{label == null ? "전역 Top 10" : `Top 10 · ${label}`}</h2>
       {label != null && rows.length === 0 ? (
-        <p style={{ fontSize: 13, marginTop: 0, color: "var(--muted)" }}>주 앵커가 {label}인 저자가 없습니다.</p>
+        <p style={{ fontSize: FS[0], marginTop: 0, color: "var(--muted)" }}>주 앵커가 {label}인 저자가 없습니다.</p>
       ) : (
         <>
-          <p style={{ fontSize: 12, marginTop: 0, color: "var(--muted)" }}>
+          <p style={{ fontSize: FS[0], marginTop: 0, color: "var(--muted)" }}>
             {label == null
               ? "코퍼스 내 논문 수 기준 상위 10 저자 · 동률은 총 인용 수 우선"
               : `주 앵커가 ${label}인 저자(3편 미만 포함) 중 코퍼스 내 논문 수 기준 상위 10 · 동률은 총 인용 수 우선`}
