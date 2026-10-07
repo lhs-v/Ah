@@ -8,6 +8,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { t } from "./terms";
 import { apiCall } from "@/app/api-call";
+import { FS_BADGE } from "@/app/home/home-scale";
 
 export type QueueState = "later" | "pinned" | null;
 
@@ -37,7 +38,7 @@ export default function QueueStateButtons({ paperId, state }: { paperId: string;
         title={on ? `${title} 해제` : title}
         style={{
           flex: "0 0 auto",
-          fontSize: 11,
+          fontSize: FS_BADGE,
           padding: "1px 8px",
           borderRadius: 5,
           border: `1px solid ${on ? "var(--accent-gold)" : "var(--border)"}`,

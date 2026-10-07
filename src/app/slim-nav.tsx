@@ -11,6 +11,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { NAV_TABS, isNavTabActive } from "./nav-tabs";
 import { t } from "./terms";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 // 감사 G-3: compact 탭 집합의 단일 원천 — 리더 백링크 dedup(reader-shell coveredTabs)이 같은 목록을
 // 파생 소비한다(구현이 두 파일에 독립 인코딩돼 무언 드리프트하던 결함 수리).
@@ -30,7 +31,7 @@ export default function SlimNavTabs() {
             key={tab.term}
             href={tab.href}
             style={{
-              fontSize: 12,
+              fontSize: FS[0],
               padding: "2px 7px",
               borderRadius: 5,
               textDecoration: "none",
@@ -49,7 +50,7 @@ export default function SlimNavTabs() {
         aria-label="커맨드 팔레트 열기 (Ctrl+K)"
         style={{
           marginLeft: 4,
-          fontSize: 11,
+          fontSize: FS_BADGE,
           padding: "2px 6px",
           borderRadius: 5,
           border: "1px solid var(--border)",

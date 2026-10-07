@@ -16,7 +16,7 @@ import { fmtDate } from "@/app/format-time";
 // (구조적 타이핑). 타입 전용 import라 서버 모듈이 클라이언트 번들에 실리지 않는다.
 import type { JourneyQueue } from "@/journey/queue";
 import { apiCall } from "@/app/api-call";
-import { FS_BADGE } from "@/app/home/home-scale";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 export type AbsorbedNotice = JourneyQueue["absorbedNotices"][number];
 
@@ -40,7 +40,7 @@ export default function AbsorbedNotices({ notices, from = "/" }: { notices: Abso
     <>
       <ul aria-label="흡수 알림" style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 4 }}>
         {rows.map((n) => (
-          <li key={n.eventId} style={{ display: "flex", alignItems: "baseline", gap: 6, fontSize: 12, color: "var(--muted)", minWidth: 0 }}>
+          <li key={n.eventId} style={{ display: "flex", alignItems: "baseline", gap: 6, fontSize: FS[0], color: "var(--muted)", minWidth: 0 }}>
             <span style={{ flex: "0 0 auto" }}>{fmtDate(new Date(n.uploadedAt))}</span>
             <Link
               href={withFrom(`/papers/${n.paperId}`, from)}
@@ -64,7 +64,7 @@ export default function AbsorbedNotices({ notices, from = "/" }: { notices: Abso
           </li>
         ))}
       </ul>
-      {error && <p role="alert" style={{ margin: 0, fontSize: 12, color: "var(--err)" }}>{error}</p>}
+      {error && <p role="alert" style={{ margin: 0, fontSize: FS[0], color: "var(--err)" }}>{error}</p>}
     </>
   );
 }

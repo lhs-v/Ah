@@ -36,13 +36,13 @@ import {
   type JobPolicyDraft, type OverrideDraft, type Provider,
 } from "./labels";
 import { apiCall, serverError } from "@/app/api-call";
-import { CHIP_MIN_H, GAP, TABLE_ROW_H } from "@/app/home/home-scale";
+import { CHIP_MIN_H, FS, FS_BADGE, GAP, TABLE_ROW_H } from "@/app/home/home-scale";
 
 const inputStyle: React.CSSProperties = {
-  padding: "0.25rem 0.4rem", fontSize: 13, background: "var(--bg, #0d1220)",
+  padding: "0.25rem 0.4rem", fontSize: FS[0], background: "var(--bg, #0d1220)",
   border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)",
 };
-const labelStyle: React.CSSProperties = { fontSize: 12, color: "var(--muted)", display: "flex", flexDirection: "column", gap: 3 };
+const labelStyle: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)", display: "flex", flexDirection: "column", gap: 3 };
 const ellipsis: React.CSSProperties = { minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
 /** 누르는 것(버튼·summary)의 최소 높이 — 표 행 안에서도 포인터·손가락 목표가 너무 작지 않게. 홈 표의 칩 표적 하한(CHIP_MIN_H 32)과 한 값 —
  *  표 행 높이 TABLE_ROW_H 32와 같아 조작이 행을 키우지 않는다. */
@@ -149,7 +149,7 @@ function PolicyEditor(props: {
         onClick={() => props.onSave(jobPolicyPatchOf(meta, initial, { rate, override: draft }))}
         disabled={props.busy}
         style={{
-          fontSize: 12, padding: "0.25rem 0.6rem", minHeight: HIT, borderRadius: 6, background: "var(--surface)",
+          fontSize: FS[0], padding: "0.25rem 0.6rem", minHeight: HIT, borderRadius: 6, background: "var(--surface)",
           border: "1px solid var(--border)", color: "var(--text)",
           cursor: props.busy ? "default" : "pointer", opacity: props.busy ? 0.6 : 1,
         }}
@@ -161,13 +161,13 @@ function PolicyEditor(props: {
 }
 
 function RecentRuns({ runs }: { runs: readonly RunView[] }) {
-  if (runs.length === 0) return <p style={{ fontSize: 12, color: "var(--muted)", margin: 0 }}>최근 회차 없음</p>;
+  if (runs.length === 0) return <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>최근 회차 없음</p>;
   return (
     <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
       {runs.map((r) => {
         const s = runStatusView(r.status, r.finishedAt);
         return (
-          <li key={r.id} data-run={r.id} style={{ fontSize: 12, color: "var(--muted)", display: "flex", gap: 8, minWidth: 0 }}>
+          <li key={r.id} data-run={r.id} style={{ fontSize: FS[0], color: "var(--muted)", display: "flex", gap: 8, minWidth: 0 }}>
             <span style={{ flex: "0 0 auto" }}>{fmtAbs(new Date(r.startedAt))}</span>
             <span style={{ flex: "0 0 auto", color: s.color }}>{s.label}</span>
             <span style={{ flex: "1 1 auto", ...ellipsis }} title={r.summary}>{r.summary}</span>
@@ -245,7 +245,7 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
   const last = row.last ? doneStatusView(row.last.status) : null;
   const lines = describeLines(row.describe);
   const btn = (accent: boolean): React.CSSProperties => ({
-    fontSize: 12, padding: "0.25rem 0.6rem", minHeight: HIT, borderRadius: 6, background: "var(--surface)",
+    fontSize: FS[0], padding: "0.25rem 0.6rem", minHeight: HIT, borderRadius: 6, background: "var(--surface)",
     border: `1px solid ${accent ? "var(--accent-teal)" : "var(--border)"}`,
     color: accent ? "var(--accent-teal)" : "var(--text)", fontWeight: accent ? 600 : 400,
     cursor: busy ? "default" : "pointer", opacity: busy ? 0.6 : 1,
@@ -256,7 +256,7 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
       {/* 한 줄 행 TABLE_ROW_H(홈 비율 설계 §2 "견주기(표)") — 위아래 여백 없이 높이로 세우고, 좌우는 GAP.inner. 펼침(details)은 예외라 내용만큼 자란다. */}
       <div style={{ display: "grid", gridTemplateColumns: JOB_GRID, gap: GAP.inner, alignItems: "center", minHeight: TABLE_ROW_H, padding: `0 ${GAP.inner}px` }}>
         <span style={{ display: "flex", alignItems: "center", gap: 2, minWidth: 0 }}>
-          <span style={{ ...ellipsis, fontSize: 13, color: "var(--text)" }}>{row.label}</span>
+          <span style={{ ...ellipsis, fontSize: FS[0], color: "var(--text)" }}>{row.label}</span>
           {/* ⓘ는 말줄임 칸 밖의 버튼이다 — 이름이 잘려도 가려지지 않고 키보드로 닿는다. 세 줄은 호버에 title
               툴팁으로, 스크린 리더에는 aria-describedby(숨긴 설명 요소)로 간다. */}
           <button
@@ -266,16 +266,16 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
             aria-describedby={descId}
             style={{
               flex: "0 0 auto", minHeight: HIT, minWidth: 24, padding: "0 4px", border: "none", background: "transparent",
-              cursor: "help", color: "var(--muted)", fontSize: 12,
+              cursor: "help", color: "var(--muted)", fontSize: FS[0],
             }}
           >
             ⓘ
           </button>
           <span id={descId} hidden>{lines.join(" / ")}</span>
         </span>
-        <span style={{ fontSize: 12, color: st.color }}>{st.label}</span>
-        <span style={{ ...NUM_CELL, fontSize: 12, color: "var(--muted)" }}>{row.cadence}</span>
-        <span style={{ ...ellipsis, fontSize: 12, color: "var(--muted)" }} title={row.last?.summary ?? ""}>
+        <span style={{ fontSize: FS[0], color: st.color }}>{st.label}</span>
+        <span style={{ ...NUM_CELL, fontSize: FS[0], color: "var(--muted)" }}>{row.cadence}</span>
+        <span style={{ ...ellipsis, fontSize: FS[0], color: "var(--muted)" }} title={row.last?.summary ?? ""}>
           {row.last && last ? (
             <>
               <span style={{ color: last.color }}>{last.label}</span>
@@ -285,9 +285,9 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
             "아직 없음"
           )}
         </span>
-        <span style={{ fontSize: 12, color: "var(--muted)" }}>{nextText(row.next, now)}</span>
+        <span style={{ fontSize: FS[0], color: "var(--muted)" }}>{nextText(row.next, now)}</span>
         <span style={{ display: "flex", gap: 6, justifyContent: "flex-end", alignItems: "center" }}>
-          <label style={{ fontSize: 12, color: "var(--muted)", display: "flex", alignItems: "center", gap: 4, minHeight: HIT }}>
+          <label style={{ fontSize: FS[0], color: "var(--muted)", display: "flex", alignItems: "center", gap: 4, minHeight: HIT }}>
             <input type="checkbox" name="enabled" checked={enabled} disabled={busy != null} onChange={toggle} />
             켜짐
           </label>
@@ -305,11 +305,11 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
       </div>
 
       <details style={{ padding: `0 ${GAP.inner}px ${GAP.inner}px` }}>
-        <summary style={{ fontSize: 11, color: "var(--muted)", cursor: "pointer", minHeight: HIT, display: "flex", alignItems: "center" }}>
+        <summary style={{ fontSize: FS_BADGE, color: "var(--muted)", cursor: "pointer", minHeight: HIT, display: "flex", alignItems: "center" }}>
           펼치기 — 설명 · 설정 · 최근 {RECENT_PER_JOB}회
         </summary>
         <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 8 }}>
-          <dl style={{ margin: 0, fontSize: 12, color: "var(--text)", display: "grid", gridTemplateColumns: "36px 1fr", gap: "2px 8px" }}>
+          <dl style={{ margin: 0, fontSize: FS[0], color: "var(--text)", display: "grid", gridTemplateColumns: "36px 1fr", gap: "2px 8px" }}>
             <dt style={{ color: "var(--muted)" }}>무엇</dt>
             <dd style={{ margin: 0 }}>{row.describe.what}</dd>
             <dt style={{ color: "var(--muted)" }}>언제</dt>
@@ -337,7 +337,7 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
           <RecentRuns runs={props.recent.slice(0, RECENT_PER_JOB)} />
         </div>
       </details>
-      {msg && <div role="status" style={{ fontSize: 12, color: "var(--muted)", padding: `0 ${GAP.inner}px ${GAP.inner}px` }}>{msg}</div>}
+      {msg && <div role="status" style={{ fontSize: FS[0], color: "var(--muted)", padding: `0 ${GAP.inner}px ${GAP.inner}px` }}>{msg}</div>}
     </div>
   );
 }

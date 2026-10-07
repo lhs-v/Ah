@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { anchorPatch } from "./anchor-param";
+import { FS, GAP } from "@/app/home/home-scale";
 
 const SORT_OPTIONS = [
   { value: "added", label: "최신 추가순" },
@@ -72,7 +73,8 @@ export default function LibraryFilters({
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: "1rem" }}>
+    // 필터 묶음과 목록 사이는 블록 간격 GAP.block 24(게슈탈트 1:3:4 — 16은 8pt 격자의 1:3:4 밖, 옛 "1rem", 4묶음).
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: GAP.block }}>
       {/* flexWrap(07-19 리뷰): 375px에서 셀렉트 2개 고정폭이 검색 입력을 붕괴시키지 않게 —
           좁으면 셀렉트가 둘째 줄로(Area 칩 줄과 같은 문법). 검색 최소폭 140 확보. */}
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -87,7 +89,7 @@ export default function LibraryFilters({
             color: "var(--text)",
             border: "1px solid var(--border)",
             borderRadius: 6,
-            fontSize: 13,
+            fontSize: FS[0],
             padding: "5px 9px",
           }}
         />
@@ -99,7 +101,7 @@ export default function LibraryFilters({
             color: "var(--muted)",
             border: "1px solid var(--border)",
             borderRadius: 6,
-            fontSize: 13,
+            fontSize: FS[0],
             padding: "5px 8px",
             cursor: "pointer",
           }}
@@ -119,7 +121,7 @@ export default function LibraryFilters({
             color: venue ? "var(--text)" : "var(--muted)",
             border: "1px solid var(--border)",
             borderRadius: 6,
-            fontSize: 13,
+            fontSize: FS[0],
             padding: "5px 8px",
             cursor: "pointer",
             maxWidth: 200, // "미게재(arXiv 직행) · 40" 닫힌 표시 무절단(07-19 리뷰)
@@ -138,7 +140,7 @@ export default function LibraryFilters({
         <button
           onClick={() => apply(anchorPatch(null))}
           style={{
-            fontSize: 12,
+            fontSize: FS[0],
             padding: "3px 9px",
             borderRadius: 999,
             border: "1px solid var(--border)",
@@ -156,7 +158,7 @@ export default function LibraryFilters({
               key={a.key}
               onClick={() => apply(anchorPatch(active ? null : a.key))}
               style={{
-                fontSize: 12,
+                fontSize: FS[0],
                 padding: "3px 9px",
                 borderRadius: 999,
                 border: `1px solid ${active ? a.hue : "var(--border)"}`,

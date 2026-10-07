@@ -14,7 +14,7 @@ import type { RunView } from "@/jobs/view";
 import {
   HISTORY_LIMIT, NUM_CELL, filterRuns, fmtRunDuration, historyJobOptions, providerModelText, runStatusView,
 } from "./labels";
-import { GAP, TABLE_ROW_H } from "@/app/home/home-scale";
+import { FS, FS_BADGE, GAP, TABLE_ROW_H } from "@/app/home/home-scale";
 
 // 열 순서 = 중요도(잡 → 언제 → 얼마나 → 어떻게 끝났나 → 무엇을 했나 → 누가 답했나). 상태 열 64px — 5어휘 중 가장 긴 "막힘(한도)"이 잘리지
 // 않는 폭(수정 라운드 1). 시각 열 152px — 한 줄 행(TABLE_ROW_H 32, 10-07 통일 3묶음)이라 상대·절대 시각을 두 줄이 아니라 "3분 전 · 09-23 11:57"
@@ -35,14 +35,14 @@ export default function HistoryTable(props: { runs: readonly RunView[]; now: num
   const options = historyJobOptions(props.runs);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner }}>
-      <label style={{ fontSize: 12, color: "var(--muted)", display: "flex", gap: 6, alignItems: "center" }}>
+      <label style={{ fontSize: FS[0], color: "var(--muted)", display: "flex", gap: 6, alignItems: "center" }}>
         잡 필터
         <select
           name="history-job"
           value={job}
           onChange={(e) => setJob(e.target.value)}
           style={{
-            padding: "0.2rem 0.4rem", fontSize: 12, background: "var(--bg, #0d1220)",
+            padding: "0.2rem 0.4rem", fontSize: FS[0], background: "var(--bg, #0d1220)",
             border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)",
           }}
         >
@@ -51,7 +51,7 @@ export default function HistoryTable(props: { runs: readonly RunView[]; now: num
         </select>
       </label>
       {shown.length === 0 ? (
-        <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>
+        <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>
           {job === ""
             ? "아직 실행 이력이 없습니다 — 잡 행의 [지금 실행]으로 돌려볼 수 있습니다."
             : "최근 50건에 이 잡의 회차가 없습니다 — 잡 행을 펼치면 최근 5회가 보입니다."}
@@ -60,15 +60,15 @@ export default function HistoryTable(props: { runs: readonly RunView[]; now: num
         <div style={{ overflowX: "auto" }}>
           <div style={{ minWidth: MIN_W }}>
             {/* 숫자 열(소요)은 머리·칸이 같이 우측 + tabular-nums(NUM_CELL). */}
-            <div style={{ ...rowBase, fontSize: 11, color: "var(--muted)" }}>
+            <div style={{ ...rowBase, fontSize: FS_BADGE, color: "var(--muted)" }}>
               <span>잡</span><span>시각</span><span style={NUM_CELL}>소요</span><span>상태</span><span>요약</span><span>공급자/모델</span>
             </div>
             {shown.map((r) => {
               const s = runStatusView(r.status, r.finishedAt);
               const started = new Date(r.startedAt);
               return (
-                <div key={r.id} data-run={r.id} style={{ ...rowBase, fontSize: 12 }}>
-                  <span style={{ ...ellipsis, color: "var(--text)", fontSize: 13 }}>{r.label}</span>
+                <div key={r.id} data-run={r.id} style={{ ...rowBase, fontSize: FS[0] }}>
+                  <span style={{ ...ellipsis, color: "var(--text)", fontSize: FS[0] }}>{r.label}</span>
                   <span style={{ ...ellipsis, fontVariantNumeric: "tabular-nums", color: "var(--muted)" }}>
                     {fmtWhen(started, props.now)} · {fmtAbs(started)}
                   </span>

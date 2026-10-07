@@ -26,7 +26,7 @@ import LibraryMapStatus from "../library-map-status";
 import QueueStateButtons from "../queue-state-buttons";
 import { withFrom } from "../nav-back";
 import { tFull } from "../terms";
-import { CONTENT_MAX_W, PAGE_PAD } from "../home/home-scale";
+import { CONTENT_MAX_W, FS, FS_BADGE, PAGE_PAD } from "../home/home-scale";
 
 // 앵커 묶음: 서재 칩·행 색은 앵커(요청당 로더 1회 — 소속은 저장하지 않고 읽기 시 계산). 어느 앵커에도 안 든 논문은 잔여(회색).
 
@@ -164,7 +164,7 @@ export default async function LibraryPage({
           nav Graph 탭과 목적지는 같아도 "필터째 이동"이라는 다른 역할을 갖는다). */}
       <p
         style={{
-          fontSize: 13,
+          fontSize: FS[0],
           marginTop: 0,
           display: "flex",
           alignItems: "center",
@@ -184,7 +184,7 @@ export default async function LibraryPage({
       {/* 출처 상태 표시·해제는 필터 바의 출처 셀렉트가 전담(구 별도 칩 줄은 중복이라 제거, 07-18 사용자). */}
       <LibraryFilters sort={sort} q={q} anchor={area} areas={anchorLib.chips} venue={venueParam} venueOptions={venueOptions} />
       {anchorLib.emptyHint && (
-        <p style={{ fontSize: 12, color: "var(--muted)", margin: "6px 0 10px" }}>
+        <p style={{ fontSize: FS[0], color: "var(--muted)", margin: "6px 0 10px" }}>
           {anchorLib.emptyHint}{" "}
           <Link href={withFrom("/graph", selfPath)} style={{ color: "var(--link)" }}>지도 범례 →</Link>
         </p>
@@ -223,7 +223,7 @@ export default async function LibraryPage({
               <div style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
                 <div
                   style={{
-                    fontSize: 15,
+                    fontSize: FS[1],
                     fontWeight: 600,
                     whiteSpace: "nowrap",
                     overflow: "hidden",
@@ -236,7 +236,7 @@ export default async function LibraryPage({
                   {p.title ?? "(제목 인식 중)"}
                 </div>
                 {p.citationCount != null && (
-                  <span style={{ fontSize: 13, color: "var(--muted)", flex: "0 0 auto" }}>
+                  <span style={{ fontSize: FS[0], color: "var(--muted)", flex: "0 0 auto" }}>
                     {p.citationCount.toLocaleString()}
                   </span>
                 )}
@@ -244,7 +244,7 @@ export default async function LibraryPage({
               {/* ② 색점 + 레인명 + PaperMetaLine */}
               <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3, minWidth: 0 }}>
                 <span style={{ width: 7, height: 7, borderRadius: 999, background: rowArea.hue, flex: "0 0 auto" }} />
-                <span style={{ fontSize: 13, color: "var(--muted)", flex: "0 0 auto" }}>{rowArea.name}</span>
+                <span style={{ fontSize: FS[0], color: "var(--muted)", flex: "0 0 auto" }}>{rowArea.name}</span>
                 <span style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
                   <PaperMetaLine
                     first={fa?.name ?? null}
@@ -263,7 +263,7 @@ export default async function LibraryPage({
                 {metaBadge && (
                   <span
                     style={{
-                      fontSize: 11,
+                      fontSize: FS_BADGE,
                       color: metaBadge.tone === "gold" ? "var(--accent-gold)" : "var(--muted)",
                       flex: "0 0 auto",
                     }}
@@ -273,17 +273,17 @@ export default async function LibraryPage({
                   </span>
                 )}
                 {stars > 0 && (
-                  <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }} title="공식 저장소 스타">
+                  <span style={{ fontSize: FS_BADGE, color: "var(--muted)", flex: "0 0 auto" }} title="공식 저장소 스타">
                     ★{stars.toLocaleString()}
                   </span>
                 )}
                 {nModels > 0 && (
-                  <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }} title="HF 모델">
+                  <span style={{ fontSize: FS_BADGE, color: "var(--muted)", flex: "0 0 auto" }} title="HF 모델">
                     ⬡{nModels}
                   </span>
                 )}
                 {isComet && (
-                  <span style={{ fontSize: 11, color: "var(--accent-teal)", flex: "0 0 auto" }} title="급상승(트렌딩)">
+                  <span style={{ fontSize: FS_BADGE, color: "var(--accent-teal)", flex: "0 0 auto" }} title="급상승(트렌딩)">
                     ☄
                   </span>
                 )}
@@ -296,7 +296,7 @@ export default async function LibraryPage({
               <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3, minWidth: 0 }}>
                 <span
                   style={{
-                    fontSize: 11,
+                    fontSize: FS_BADGE,
                     color: "var(--muted)",
                     whiteSpace: "nowrap",
                     overflow: "hidden",
@@ -308,7 +308,7 @@ export default async function LibraryPage({
                   {summary ?? ""}
                 </span>
                 {nHighlights > 0 && (
-                  <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }} title={`하이라이트 ${nHighlights}개`}>
+                  <span style={{ fontSize: FS_BADGE, color: "var(--muted)", flex: "0 0 auto" }} title={`하이라이트 ${nHighlights}개`}>
                     ✎{nHighlights}
                   </span>
                 )}
@@ -316,7 +316,7 @@ export default async function LibraryPage({
               </div>
               {/* 상태 뱃지 — 예외 상태만 (ready 제외) */}
               {badge && (
-                <div style={{ fontSize: 12, marginTop: 4 }}>
+                <div style={{ fontSize: FS[0], marginTop: 4 }}>
                   <span style={{ color: badge.color, fontWeight: 600 }}>{badge.label}</span>
                   {p.status === "failed" && <RetryButton paperId={p.id} />}
                 </div>

@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { loadProgress, latestReading } from "@/viewer/reading-store";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 export default function LibraryProgress({ paperId }: { paperId: string }) {
   const [ratio, setRatio] = useState<number | null>(null);
@@ -21,7 +22,7 @@ export default function LibraryProgress({ paperId }: { paperId: string }) {
   return (
     <span
       style={{
-        fontSize: 11,
+        fontSize: FS_BADGE,
         color: "var(--muted)",
         flex: "0 0 auto",
         marginLeft: 6,
@@ -60,7 +61,7 @@ export function ContinueReading({ titles }: { titles: Record<string, string> }) 
         marginBottom: "0.8rem",
         textDecoration: "none",
         color: "inherit",
-        fontSize: 13,
+        fontSize: FS[0],
       }}
     >
       <span style={{ color: "var(--muted)" }}>이어 읽기: </span>

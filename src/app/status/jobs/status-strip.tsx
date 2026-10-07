@@ -24,6 +24,7 @@ import {
   DAEMON_TERMS, PROVIDERS, daemonStripView, failingJobsView, providerState, type FailingInput, type Provider,
 } from "./labels";
 import { apiCall, serverError } from "@/app/api-call";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 export default function StatusStrip(props: {
   daemon: JobsStateView["daemon"];
@@ -62,7 +63,7 @@ export default function StatusStrip(props: {
   const failing = failingJobsView(jobs);
   return (
     <div style={{
-      display: "flex", flexWrap: "wrap", gap: "6px 18px", alignItems: "center", fontSize: 12,
+      display: "flex", flexWrap: "wrap", gap: "6px 18px", alignItems: "center", fontSize: FS[0],
       background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.55rem 0.8rem",
     }}>
       <span data-part="daemon" style={{ color: "var(--text)" }} title={DAEMON_TERMS.join("\n")}>
@@ -74,7 +75,7 @@ export default function StatusStrip(props: {
           {d.work.status && <span style={{ color: d.work.status.color }}>{d.work.status.label}</span>}
           {" · "}{d.lock}
         </span>
-        {d.started && <span style={{ color: "var(--muted)", fontSize: 11 }}>{" · "}{d.started}</span>}
+        {d.started && <span style={{ color: "var(--muted)", fontSize: FS_BADGE }}>{" · "}{d.started}</span>}
       </span>
       {failing && <span data-part="failing" style={{ color: failing.color }} title={failing.title}>{failing.text}</span>}
       {PROVIDERS.map((p) => {
@@ -91,7 +92,7 @@ export default function StatusStrip(props: {
                 aria-label={`${p} 재개`}
                 title="정지를 풀고 데몬을 깨웁니다(재개 예정 시각을 기다리지 않음)"
                 style={{
-                  fontSize: 11, padding: "0.15rem 0.6rem", minHeight: 32, borderRadius: 6, fontWeight: 600,
+                  fontSize: FS_BADGE, padding: "0.15rem 0.6rem", minHeight: 32, borderRadius: 6, fontWeight: 600,
                   border: "1px solid var(--accent-teal)", background: "var(--surface)", color: "var(--accent-teal)",
                   cursor: busy ? "default" : "pointer",
                 }}

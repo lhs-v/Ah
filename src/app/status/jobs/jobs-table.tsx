@@ -7,7 +7,7 @@ import type { JobId } from "@/jobs/ids";
 import type { JobRowView, RunView } from "@/jobs/view";
 import JobRow from "./job-row";
 import { JOB_GRID, JOB_HEADERS, JOB_NUM_HEADERS, NUM_CELL, groupRows } from "./labels";
-import { GAP, TABLE_ROW_H } from "@/app/home/home-scale";
+import { FS, FS_BADGE, GAP, TABLE_ROW_H } from "@/app/home/home-scale";
 
 export default function JobsTable(props: {
   jobs: readonly JobRowView[];
@@ -23,7 +23,7 @@ export default function JobsTable(props: {
           data-part="head"
           style={{
             display: "grid", gridTemplateColumns: JOB_GRID, gap: GAP.inner, alignItems: "center", minHeight: TABLE_ROW_H, padding: `0 ${GAP.inner}px`,
-            borderBottom: "1px solid var(--border)", fontSize: 11, color: "var(--muted)",
+            borderBottom: "1px solid var(--border)", fontSize: FS_BADGE, color: "var(--muted)",
           }}
         >
           {JOB_HEADERS.map((h) => <span key={h} style={JOB_NUM_HEADERS.has(h) ? NUM_CELL : undefined}>{h}</span>)}
@@ -31,7 +31,7 @@ export default function JobsTable(props: {
         </div>
         {groups.map((g) => (
           <section key={g.group} data-group={g.group}>
-            <h3 style={{ fontSize: 13, fontWeight: 600, margin: "0.8rem 0 0.2rem", color: "var(--text)" }}>{g.label}</h3>
+            <h3 style={{ fontSize: FS[0], fontWeight: 600, margin: "0.8rem 0 0.2rem", color: "var(--text)" }}>{g.label}</h3>
             {g.rows.map((r) => (
               <JobRow key={r.id} row={r} recent={props.recentByJob[r.id] ?? []} now={props.now} />
             ))}

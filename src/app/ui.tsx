@@ -7,6 +7,7 @@
  */
 
 import type { CSSProperties } from "react";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 // ---------------------------------------------------------------------------
 // clampInline (G-2b — venue-card 지역 상수에서 공용 승격)
@@ -49,7 +50,7 @@ export function PaperMetaLine({
   return (
     <span
       style={{
-        fontSize: 13,
+        fontSize: FS[0],
         color: "var(--muted)",
         overflow: "hidden",
         textOverflow: "ellipsis",
@@ -88,7 +89,7 @@ export function TierBadge({
       {tier === "load" && (
         <span
           style={{
-            fontSize: 11,
+            fontSize: FS_BADGE,
             color: "var(--accent-gold)",
             border: "1px solid #6a5a2a",
             borderRadius: 8,
@@ -100,12 +101,12 @@ export function TierBadge({
         </span>
       )}
       {influential && (
-        <span style={{ fontSize: 11, marginLeft: 4 }}>⚡영향력</span>
+        <span style={{ fontSize: FS_BADGE, marginLeft: 4 }}>⚡영향력</span>
       )}
       {mentionCount > 0 && (
         <span
           style={{
-            fontSize: 11,
+            fontSize: FS_BADGE,
             color: "var(--link)",
             marginLeft: 4,
           }}
@@ -114,7 +115,7 @@ export function TierBadge({
         </span>
       )}
       {tier === "nominal" && (
-        <span style={{ fontSize: 11, color: "var(--muted)", marginLeft: 4 }}>
+        <span style={{ fontSize: FS_BADGE, color: "var(--muted)", marginLeft: 4 }}>
           명목
         </span>
       )}
@@ -150,10 +151,10 @@ export function MetricStrip({
     <div style={{ display: "flex", gap: 16, alignItems: "baseline" }}>
       {items.map(({ value, label }) => (
         <span key={label} style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
-          <span style={{ fontSize: 15, fontWeight: 700, color: "var(--text)" }}>
+          <span style={{ fontSize: FS[1], fontWeight: 700, color: "var(--text)" }}>
             {value.toLocaleString()}
           </span>
-          <span style={{ fontSize: 11, color: "var(--muted)" }}>{label}</span>
+          <span style={{ fontSize: FS_BADGE, color: "var(--muted)" }}>{label}</span>
         </span>
       ))}
     </div>

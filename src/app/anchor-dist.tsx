@@ -12,6 +12,7 @@ import {
   type SectionSort,
   type SectionView,
 } from "./anchor-sections";
+import { FS } from "@/app/home/home-scale";
 
 // 앵커 분포 레일(2단계 2026-09-30 — /benchmarks·/authors·/institutions·/venues). 서버 컴포넌트, JS 없음.
 // 태스크·개념처럼 절로 나누지 않는다: 항목마다 앵커 분포(anchors/distribution — 엔티티 지도와 같은 규칙)와 주 앵커가 있고,
@@ -122,7 +123,7 @@ export function AnchorDistList<T>(props: {
       anchorCount={anchors.length}
       stats={stats}
     >
-      {anchors.length === 0 && <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 0 }}>앵커를 지정하면 항목마다 앵커 분포가 섭니다.</p>}
+      {anchors.length === 0 && <p style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 0 }}>앵커를 지정하면 항목마다 앵커 분포가 섭니다.</p>}
       {rows.length === 0 ? (
         <p style={{ color: "var(--muted)" }}>해당 앵커가 주 앵커인 항목이 없습니다.</p>
       ) : (

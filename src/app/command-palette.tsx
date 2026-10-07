@@ -10,6 +10,7 @@ import { useRouter, usePathname } from "next/navigation";
 import { matchNodes, type MatchableNode } from "@/graph/singularity";
 import type { PaletteItem } from "./api/palette/route";
 import { apiCall, SEARCH_DELAY } from "@/app/api-call";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 const TYPE_LABEL: Record<PaletteItem["type"], string> = {
   paper: "논문",
@@ -246,7 +247,7 @@ export default function CommandPalette() {
             borderBottom: "1px solid var(--border)",
             background: "transparent",
             color: "var(--text)",
-            fontSize: 15,
+            fontSize: FS[1],
             padding: "12px 14px",
             outline: "none",
           }}
@@ -259,9 +260,9 @@ export default function CommandPalette() {
           style={{ margin: 0, padding: 4, listStyle: "none", overflowY: "auto", flex: 1 }}
         >
           {items == null ? (
-            <li style={{ padding: "10px 12px", color: "var(--muted)", fontSize: 13 }}>불러오는 중…</li>
+            <li style={{ padding: "10px 12px", color: "var(--muted)", fontSize: FS[0] }}>불러오는 중…</li>
           ) : results.length === 0 ? (
-            <li style={{ padding: "10px 12px", color: "var(--muted)", fontSize: 13 }}>결과 없음</li>
+            <li style={{ padding: "10px 12px", color: "var(--muted)", fontSize: FS[0] }}>결과 없음</li>
           ) : (
             results.map((it, i) => {
               const isActiveRow = i === active;
@@ -290,7 +291,7 @@ export default function CommandPalette() {
                 >
                   <span
                     style={{
-                      fontSize: 11,
+                      fontSize: FS_BADGE,
                       color: "var(--muted)",
                       border: "1px solid var(--border)",
                       borderRadius: 4,
@@ -305,7 +306,7 @@ export default function CommandPalette() {
                   <span style={{ flex: 1, minWidth: 0 }}>
                     <span
                       style={{
-                        fontSize: 14,
+                        fontSize: FS[0],
                         color: "var(--text)",
                         display: "block",
                         overflow: "hidden",
@@ -318,7 +319,7 @@ export default function CommandPalette() {
                     {it.sub && (
                       <span
                         style={{
-                          fontSize: 12,
+                          fontSize: FS[0],
                           color: "var(--muted)",
                           display: "block",
                           overflow: "hidden",

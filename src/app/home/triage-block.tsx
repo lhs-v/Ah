@@ -16,6 +16,7 @@ import { tFull } from "@/app/terms";
 import JourneyCard from "@/app/journey/journey-card";
 import type { JourneyCardData } from "@/journey/card-data";
 import AbsorbedNotices, { type AbsorbedNotice } from "./absorbed-notice";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 export default function TriageBlock({
   notices,
@@ -41,14 +42,14 @@ export default function TriageBlock({
 
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
-      <span style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: 0.8, color: "var(--muted)" }}>
+      <span style={{ fontSize: FS_BADGE, textTransform: "uppercase", letterSpacing: 0.8, color: "var(--muted)" }}>
         {tFull("triage")}
       </span>
 
       <AbsorbedNotices notices={notices} />
 
       {remaining === 0 ? (
-        <div style={{ fontSize: 13, color: "var(--muted)" }}>정리할 것 없음</div>
+        <div style={{ fontSize: FS[0], color: "var(--muted)" }}>정리할 것 없음</div>
       ) : (
         <>
           {/* key = 논문 id: 한 편을 끝내고 router.refresh()가 **같은 자리에 다른 논문**을 실어 오면
@@ -58,7 +59,7 @@ export default function TriageBlock({
           {first && (
             <JourneyCard key={first.paper.id} data={first} variant="inline" from="/" onDone={() => router.refresh()} />
           )}
-          <Link href={withFrom(inboxHref("repair"), "/")} style={{ fontSize: 12, color: "var(--link)" }}>
+          <Link href={withFrom(inboxHref("repair"), "/")} style={{ fontSize: FS[0], color: "var(--link)" }}>
             {linkLabel}
           </Link>
         </>

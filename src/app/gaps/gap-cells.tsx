@@ -5,6 +5,7 @@ import Link from "next/link";
 import { withFrom } from "@/app/nav-back";
 import { externalPaperUrl } from "@/app/display-helpers";
 import { clampInline } from "@/app/ui";
+import { FS } from "@/app/home/home-scale";
 
 export function GapTitle({ title, year, arxivId, s2Id }: { title: string | null; year: number | null; arxivId: string | null; s2Id: string | null }) {
   const href = externalPaperUrl({ arxivId, s2Id });
@@ -27,7 +28,7 @@ export function GapEvidence({ papers }: { papers: { id: string; title: string | 
       <ul style={{ margin: "4px 0 0", padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 2 }}>
         {papers.map((p) => (
           <li key={p.id} style={{ ...clampInline, maxWidth: 260 }}>
-            <Link href={withFrom(`/papers/${p.id}`, "/gaps")} style={{ color: "var(--link)", textDecoration: "none", fontSize: 12 }} title={p.title ?? undefined}>
+            <Link href={withFrom(`/papers/${p.id}`, "/gaps")} style={{ color: "var(--link)", textDecoration: "none", fontSize: FS[0] }} title={p.title ?? undefined}>
               {p.title ?? "(제목 없음)"}
             </Link>
           </li>

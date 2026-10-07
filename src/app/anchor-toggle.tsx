@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { anchorAdd, anchorFailText, anchorRemove, anchorToggleView, type AnchorToggleProps } from "@/app/anchor-ui";
 import { withFrom } from "@/app/nav-back";
+import { FS } from "@/app/home/home-scale";
 
 export type { AnchorToggleProps } from "@/app/anchor-ui";
 
@@ -28,7 +29,7 @@ export function AnchorToggle(props: AnchorToggleProps) {
   }
 
   const btn: React.CSSProperties = {
-    fontSize: 12, padding: "0.25rem 0.8rem", borderRadius: 999,
+    fontSize: FS[0], padding: "0.25rem 0.8rem", borderRadius: 999,
     border: `1px solid ${view.action === "remove" ? "var(--border)" : "var(--accent-teal)"}`,
     background: "var(--surface)", color: view.action === "remove" ? "var(--muted)" : "var(--accent-teal)",
     cursor: busy || view.disabled ? "default" : "pointer", opacity: view.disabled ? 0.5 : 1,
@@ -37,11 +38,11 @@ export function AnchorToggle(props: AnchorToggleProps) {
     <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
       <button onClick={toggle} disabled={busy || view.disabled} data-anchor-action={view.action} style={btn}>{view.label}</button>
       {view.hint && (
-        <span style={{ fontSize: 12, color: "var(--muted)" }}>
+        <span style={{ fontSize: FS[0], color: "var(--muted)" }}>
           {view.hint} · <a href={props.from ? withFrom("/anchors", props.from) : "/anchors"} style={{ color: "var(--link)", textDecoration: "none" }}>앵커 관리 열기 →</a>
         </span>
       )}
-      {msg && <span style={{ fontSize: 12, color: "var(--accent-gold)" }}>{msg}</span>}
+      {msg && <span style={{ fontSize: FS[0], color: "var(--accent-gold)" }}>{msg}</span>}
     </span>
   );
 }

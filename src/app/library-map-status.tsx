@@ -9,6 +9,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { currentPathWithQuery, withFrom } from "./nav-back";
 import { apiCall } from "@/app/api-call";
+import { FS_BADGE } from "@/app/home/home-scale";
 
 type MapStatus = "pending_entry" | "active" | "shelved";
 
@@ -39,13 +40,13 @@ export default function LibraryMapStatus({ paperId, status }: { paperId: string;
   if (status === "pending_entry") {
     return (
       <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flex: "0 0 auto" }} onClick={stop}>
-        <span style={{ fontSize: 11, color: "var(--accent-gold)", border: "1px solid #6a5a2a", borderRadius: 8, padding: "0 6px" }}>
+        <span style={{ fontSize: FS_BADGE, color: "var(--accent-gold)", border: "1px solid #6a5a2a", borderRadius: 8, padding: "0 6px" }}>
           입장 대기
         </span>
         <button
           onClick={(e) => { e.preventDefault(); if (!busy) setStatus("active", true); }}
           disabled={busy}
-          style={{ fontSize: 11, padding: "1px 8px", borderRadius: 5, border: "1px solid var(--ok-border)", background: "var(--ok-bg)", color: "var(--ok)", cursor: busy ? "not-allowed" : "pointer", whiteSpace: "nowrap" }}
+          style={{ fontSize: FS_BADGE, padding: "1px 8px", borderRadius: 5, border: "1px solid var(--ok-border)", background: "var(--ok-bg)", color: "var(--ok)", cursor: busy ? "not-allowed" : "pointer", whiteSpace: "nowrap" }}
         >
           {busy ? "입장 중…" : "입장"}
         </button>
@@ -61,7 +62,7 @@ export default function LibraryMapStatus({ paperId, status }: { paperId: string;
       disabled={busy}
       title={shown ? "지도에서 내리기(렌더만 제외 — 서재·데이터 무영향)" : "지도에 다시 표시"}
       style={{
-        flex: "0 0 auto", fontSize: 11, padding: "1px 8px", borderRadius: 5,
+        flex: "0 0 auto", fontSize: FS_BADGE, padding: "1px 8px", borderRadius: 5,
         border: `1px solid ${shown ? "var(--border)" : "#3a4a6a"}`,
         background: "none",
         color: shown ? "var(--muted)" : "var(--link)",

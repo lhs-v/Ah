@@ -5,6 +5,7 @@ import Link from "next/link";
 import { currentPathWithQuery, withFrom } from "./nav-back";
 import { ACTION } from "./terms";
 import { apiCall } from "@/app/api-call";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 type CollectInput = {
   s2Id?: string | null;
@@ -60,7 +61,7 @@ export function CollectButton({ input }: { input: CollectInput }) {
       <button
         disabled
         style={{
-          fontSize: 12,
+          fontSize: FS[0],
           padding: "4px 10px",
           borderRadius: 6,
           border: "1px solid #3a4a6a",
@@ -79,7 +80,7 @@ export function CollectButton({ input }: { input: CollectInput }) {
     return (
       <Link
         href={withFrom(`/papers/${paperId}`, currentPathWithQuery("/library"))} // 수집 뒤에만 서는 링크라 window 경로를 읽어도 수화와 어긋나지 않는다
-        style={{ fontSize: 12, color: "var(--link)" /* G-2b: 링크색 리터럴 → 토큰(NLP hue 분리 후 잔존 정리) */, marginLeft: 4 }}
+        style={{ fontSize: FS[0], color: "var(--link)" /* G-2b: 링크색 리터럴 → 토큰(NLP hue 분리 후 잔존 정리) */, marginLeft: 4 }}
       >
         {ACTION.openPaper}
       </Link>
@@ -90,7 +91,7 @@ export function CollectButton({ input }: { input: CollectInput }) {
     <button
       onClick={handleClick}
       style={{
-        fontSize: 12,
+        fontSize: FS[0],
         padding: "4px 10px",
         borderRadius: 6,
         border: "1px solid var(--ok-border)",
@@ -107,7 +108,7 @@ export function CollectButton({ input }: { input: CollectInput }) {
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
       {button}
-      <span style={{ fontSize: 11, color: "var(--muted)" }}>{note}</span>
+      <span style={{ fontSize: FS_BADGE, color: "var(--muted)" }}>{note}</span>
     </span>
   );
 }

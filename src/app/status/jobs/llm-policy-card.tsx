@@ -26,16 +26,17 @@ import {
   type LlmPolicyForm, type Provider,
 } from "./labels";
 import { apiCall, serverError } from "@/app/api-call";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 const HOURS = Array.from(
   { length: POLICY_BOUNDS.hour.max - POLICY_BOUNDS.hour.min + 1 },
   (_, i) => POLICY_BOUNDS.hour.min + i,
 );
 const inputStyle: React.CSSProperties = {
-  padding: "0.25rem 0.4rem", fontSize: 13, background: "var(--bg, #0d1220)",
+  padding: "0.25rem 0.4rem", fontSize: FS[0], background: "var(--bg, #0d1220)",
   border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)",
 };
-const labelStyle: React.CSSProperties = { fontSize: 12, color: "var(--muted)", display: "flex", flexDirection: "column", gap: 3 };
+const labelStyle: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)", display: "flex", flexDirection: "column", gap: 3 };
 
 export function ProviderFields(props: {
   provider: Provider;
@@ -56,7 +57,7 @@ export function ProviderFields(props: {
         display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end",
       }}
     >
-      <legend style={{ fontSize: 12, padding: "0 4px", color: props.role === "fallback" ? "var(--muted)" : "var(--text)" }}>
+      <legend style={{ fontSize: FS[0], padding: "0 4px", color: props.role === "fallback" ? "var(--muted)" : "var(--text)" }}>
         {props.provider}{props.role === "fallback" ? " — 폴백용" : ""}
       </legend>
       <label style={labelStyle}>
@@ -147,7 +148,7 @@ export default function LlmPolicyCard(props: { initial: LlmPolicyForm }) {
       </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end" }}>
-        <span style={{ fontSize: 12, color: "var(--text)", alignSelf: "center" }}>조용한 시간</span>
+        <span style={{ fontSize: FS[0], color: "var(--text)", alignSelf: "center" }}>조용한 시간</span>
         <label style={labelStyle}>
           배치 시작 시(포함)
           <select
@@ -189,7 +190,7 @@ export default function LlmPolicyCard(props: { initial: LlmPolicyForm }) {
           onClick={save}
           disabled={saving}
           style={{
-            fontSize: 12, padding: "0.35rem 0.9rem", minHeight: 32, borderRadius: 6, border: "1px solid var(--border)",
+            fontSize: FS[0], padding: "0.35rem 0.9rem", minHeight: 32, borderRadius: 6, border: "1px solid var(--border)",
             background: "var(--surface)", color: "var(--text)", cursor: saving ? "default" : "pointer", fontWeight: 600,
           }}
         >
@@ -197,12 +198,12 @@ export default function LlmPolicyCard(props: { initial: LlmPolicyForm }) {
         </button>
       </div>
 
-      <p style={{ fontSize: 11, color: "var(--muted)", margin: 0 }}>
+      <p style={{ fontSize: FS_BADGE, color: "var(--muted)", margin: 0 }}>
         창 밖이 조용한 시간입니다 — 배치·주기 LLM 잡(개념 보강·검증·큐레이션)은 쉬고, 노트·연결 제안(도착 즉시)과
         수확은 계속 돕니다. 시작=종료면 하루 종일. 일일 총량은 claude·codex 호출 합(자정 리셋)이고 비우면
         상한이 없습니다. 잡마다 다른 공급자·모델을 쓰려면 아래 잡 표에서 행을 펼쳐 &quot;다르게&quot;를 켜세요.
       </p>
-      {msg && <div role="status" style={{ fontSize: 12, color: "var(--muted)" }}>{msg}</div>}
+      {msg && <div role="status" style={{ fontSize: FS[0], color: "var(--muted)" }}>{msg}</div>}
     </div>
   );
 }

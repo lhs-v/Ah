@@ -10,6 +10,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { NAV_TABS, NAV_BAR_H, isNavTabActive } from "./nav-tabs";
 import { t, tKo } from "./terms";
+import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 export default function Nav({ inboxCount = 0 }: { inboxCount?: number }) {
   const pathname = usePathname();
@@ -44,7 +45,7 @@ export default function Nav({ inboxCount = 0 }: { inboxCount?: number }) {
             key={l.term}
             href={l.href}
             style={{
-              fontSize: 13,
+              fontSize: FS[0],
               padding: "4px 10px",
               borderRadius: 6,
               textDecoration: "none",
@@ -64,7 +65,7 @@ export default function Nav({ inboxCount = 0 }: { inboxCount?: number }) {
                 title={`${tKo("pending")} ${inboxCount}건 — ${tKo("inbox")}에서 처리`}
                 aria-label={`${tKo("pending")} 총 ${inboxCount}건`}
                 style={{
-                  fontSize: 11,
+                  fontSize: FS_BADGE,
                   fontWeight: 600,
                   color: "var(--bg)",
                   background: "var(--accent-gold)",
@@ -87,7 +88,7 @@ export default function Nav({ inboxCount = 0 }: { inboxCount?: number }) {
         style={{
           marginLeft: "auto",
           minHeight: 32,
-          fontSize: 12,
+          fontSize: FS[0],
           padding: "4px 10px",
           borderRadius: 6,
           border: "1px solid var(--border)",
@@ -102,7 +103,7 @@ export default function Nav({ inboxCount = 0 }: { inboxCount?: number }) {
         <span>검색</span>
         <kbd
           style={{
-            fontSize: 11,
+            fontSize: FS_BADGE,
             fontFamily: "inherit",
             border: "1px solid var(--border)",
             borderRadius: 4,

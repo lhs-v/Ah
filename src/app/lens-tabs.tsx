@@ -7,6 +7,7 @@
 
 import Link from "next/link";
 import { t, type TermKey } from "./terms";
+import { FS } from "@/app/home/home-scale";
 
 export type LensKey = "fields" | "concepts" | "benchmarks" | "venues" | "authors" | "institutions";
 
@@ -30,7 +31,7 @@ export default function LensTabs({ current }: { current: LensKey }) {
             href={l.href}
             aria-current={active ? "page" : undefined}
             style={{
-              fontSize: 12,
+              fontSize: FS[0],
               padding: "3px 10px",
               borderRadius: 6,
               textDecoration: "none",

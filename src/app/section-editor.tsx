@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import type { EntityKind, SectionKey } from "@/classify/entity-description";
 import { saveSection, unlockSection } from "@/app/entity-sections-client";
 // 깊이 읽기(2026-10-07 통일 2묶음): 편집 칸은 절 본문 자리에서 열리므로 글 열 640(옛 760)과 같은 폭.
-import { READ_MEASURE_W } from "@/app/home/home-scale";
+import { FS, FS_BADGE, READ_MEASURE_W } from "@/app/home/home-scale";
 
 // Pass D 프런트 Task 3 — 절 편집·잠금 해제(이 리포 최초의 "페이지 안 편집" 클라 컴포넌트).
 // 스펙 §6: ✎ → textarea → 저장(= actor 'user'·잠금). 편집 중 CWC 원문 대조(목업 ②).
@@ -64,7 +64,7 @@ export function SectionEditor(props: {
   }
 
   const smallBtn: React.CSSProperties = {
-    fontSize: 12, padding: "0.1rem 0.45rem", borderRadius: 6, border: "1px solid var(--border)",
+    fontSize: FS[0], padding: "0.1rem 0.45rem", borderRadius: 6, border: "1px solid var(--border)",
     background: "var(--surface)", color: "var(--muted)", cursor: busy ? "default" : "pointer",
   };
 
@@ -84,7 +84,7 @@ export function SectionEditor(props: {
             잠금 해제
           </button>
         )}
-        {error && <span style={{ fontSize: 12, color: "var(--err)" }}>{error}</span>}
+        {error && <span style={{ fontSize: FS[0], color: "var(--err)" }}>{error}</span>}
       </span>
     );
   }
@@ -96,7 +96,7 @@ export function SectionEditor(props: {
         onChange={(e) => setText(e.target.value)}
         rows={Math.min(18, Math.max(6, text.split("\n").length + 2))}
         style={{
-          width: "100%", boxSizing: "border-box", padding: "0.45rem 0.55rem", fontSize: 13,
+          width: "100%", boxSizing: "border-box", padding: "0.45rem 0.55rem", fontSize: FS[0],
           fontFamily: "inherit", lineHeight: 1.5, background: "var(--bg, #0d1220)",
           border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", resize: "vertical",
         }}
@@ -106,8 +106,8 @@ export function SectionEditor(props: {
           쪽이 대조에 정직하다(렌더 결과와 맞대면 문법 차이가 안 보인다). */}
       {cwcText != null && cwcText.trim() !== "" && (
         <details style={{ marginTop: 6 }}>
-          <summary style={{ fontSize: 12, color: "var(--muted)", cursor: "pointer" }}>원문(CWC) 보기</summary>
-          <div style={{ fontSize: 13, color: "var(--muted)", whiteSpace: "pre-wrap", marginTop: 4 }}>{cwcText}</div>
+          <summary style={{ fontSize: FS[0], color: "var(--muted)", cursor: "pointer" }}>원문(CWC) 보기</summary>
+          <div style={{ fontSize: FS[0], color: "var(--muted)", whiteSpace: "pre-wrap", marginTop: 4 }}>{cwcText}</div>
         </details>
       )}
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
@@ -125,8 +125,8 @@ export function SectionEditor(props: {
         >
           취소
         </button>
-        <span style={{ fontSize: 11, color: "var(--muted)" }}>저장하면 이 절이 잠겨 LLM이 덮지 않습니다</span>
-        {error && <span style={{ fontSize: 12, color: "var(--err)" }}>{error}</span>}
+        <span style={{ fontSize: FS_BADGE, color: "var(--muted)" }}>저장하면 이 절이 잠겨 LLM이 덮지 않습니다</span>
+        {error && <span style={{ fontSize: FS[0], color: "var(--err)" }}>{error}</span>}
       </div>
     </div>
   );
