@@ -20,6 +20,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { backLabel, backTarget, backLinkRedundant, withFrom, currentPathWithQuery } from "@/app/nav-back";
 import SlimNavTabs, { COMPACT_TAB_HREFS } from "@/app/slim-nav";
+import { TWO_COL_MIN_W } from "@/app/home/home-scale";
 import type { ReferenceRow } from "@/citations/references-view";
 import Reader, { type ReaderApi, type PageRenderInfo } from "./reader";
 import { LinkLayer } from "./link-layer";
@@ -89,7 +90,8 @@ export const HighlightsLiveContext = createContext<HighlightsLive | null>(null);
 // 스크롤아웃되고, 이 분할은 sticky top:0·height 100vh로 화면을 꽉 채운다(둘 다 내부 스크롤).
 // 접힘: 좌 패널이 얇은 스트립으로 접히고 우(탭)가 전폭을 차지한다(상태 키 paper:viewer:collapsed 유지).
 // 접힘을 여기서 소유하는 이유: 분할 컬럼 폭과 셸의 접힘 표현이 한 상태여야 어긋나지 않는다.
-// 좁은 폭(<900px): 분할 대신 세로 스택(원문 위·탭 아래) — 아래 <style> 미디어쿼리가 flex-direction 전환.
+// 좁은 폭(TWO_COL_MIN_W 960 미만 — 10-07 통일: 앱의 "두 칸/한 칸" 분기 하나, 옛 900): 분할 대신 세로 스택(원문 위·탭 아래) —
+// 아래 <style> 미디어쿼리가 flex-direction 전환.
 //
 // page.tsx는 서버 컴포넌트라 접힘(클라 state)을 알 수 없다. 그래서 우측 탭을 tabs prop(ReactNode)으로
 // 받아 이 클라 래퍼가 두 컬럼을 함께 배치한다 — 접힘 한 소유자를 유지하면서 서버 조립 탭을 품는다.
@@ -219,10 +221,11 @@ export default function ReaderSplit({
           overflow: "hidden",
         }}
       >
-        {/* 좁은 폭 폴백: <900px에서 세로 스택. sticky/100vh를 풀고 두 컬럼이 자연 높이로 쌓여 페이지가 스크롤.
+        {/* 좁은 폭 폴백: TWO_COL_MIN_W(960) 미만에서 세로 스택(max-width = 분기 − 1 — 홈·인박스의 min-width 960과 같은 경계).
+            sticky/100vh를 풀고 두 컬럼이 자연 높이로 쌓여 페이지가 스크롤.
             접힘 시 좌 스트립만 남기는 규칙은 인라인 flex(collapsed)로 처리하므로 미디어쿼리는 방향만 담당. */}
         <style>{`
-          @media (max-width: 900px) {
+          @media (max-width: ${TWO_COL_MIN_W - 1}px) {
             .${SPLIT_CLASS} {
               position: static !important;
               height: auto !important;

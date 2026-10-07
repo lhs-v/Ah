@@ -49,6 +49,24 @@ describe("/anchors — 폭 CONTENT_MAX_W · 2열 분기 TWO_COL_MIN_W", () => {
   });
 });
 
+describe("서재 /library — 폭 CONTENT_MAX_W · 여백 PAGE_PAD(옛 900·'1rem')", () => {
+  it("main이 home-scale 이름으로 적혀 있다", () => {
+    const text = src("app", "library", "page.tsx");
+    expect(code(text)).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD }}>');
+    expect(text).toMatch(/import \{ CONTENT_MAX_W, PAGE_PAD \} from "\.\.\/home\/home-scale"/);
+    expect(code(text)).not.toContain("maxWidth: 900");
+  });
+});
+
+describe("리더 /papers/[id] — 세로 스택 분기 TWO_COL_MIN_W(옛 900)", () => {
+  it("reader-shell의 미디어 쿼리가 분기 − 1(홈·인박스 min-width 960과 같은 경계)로 적혀 있다", () => {
+    const text = src("app", "papers", "[id]", "reader-shell.tsx");
+    expect(code(text)).toContain("@media (max-width: ${TWO_COL_MIN_W - 1}px) {");
+    expect(text).toMatch(/import \{ TWO_COL_MIN_W \} from "@\/app\/home\/home-scale"/);
+    expect(code(text)).not.toContain("900px");
+  });
+});
+
 describe("src/anchors/vocab.ts — 치수(MAIN_W·RAIL_W·RAIL_GAP)는 은퇴, home-scale이 정본", () => {
   it("vocab에 치수 export가 없다", () => {
     for (const k of ["MAIN_W", "RAIL_W", "RAIL_GAP"]) expect({ k, present: k in vocab }).toEqual({ k, present: false });
