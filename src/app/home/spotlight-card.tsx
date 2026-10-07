@@ -18,6 +18,9 @@
  *          클라에서 scrollHeight > clientHeight로 판정, 서버 렌더에는 없다). 제목(#)은 빼고(절 안 제목은 대상과 겹친다), 링크는 글로만
  *          (클릭은 카드 덮개), 표는 FS_BADGE로 줄여 가로 스크롤 없이.
  *          quote(남들은 어떻게 쓰나): 왼쪽 BAR_W 막대(--muted) + GAP.inner 패딩, 글 FS[1]·400·5줄 clamp, 아래 서명 줄 FS[0]·--muted(attribution).
+ *          그 아래 GAP.inner 띄우고 보조 문맥(card.context — 우리 논문 리드 요약 첫 문단 평문, 10-07): 머리말 "이 논문은 —"(FS_BADGE·자간 0.8,
+ *          머리말 규격) 한 줄 + 문단 FS[0]·--muted·PROSE_LINE_H — 인용(FS[1]·--text)보다 작고 흐리게(인용이 주, 요약은 보조 — 주객 전도 금지).
+ *          남은 높이를 쓰고 넘치면 markdown과 **같은 래퍼**(BodyBox)의 흐림 + "이어 읽기 →"를 탄다. 요약이 없으면(빈 문자열) 자리를 비운다.
  *   메타   ● 앵커 이름 · 근거 조각. 빈 조각은 자리를 비운다(구분점만 남기지 않는다 — R40), "잔여" 낱말은 띄우지 않는다(R37).
  *   번호   화면에 없다(aria-label만) — 덱이 추첨이라 "3 / 8"은 거짓이 된다.
  *   간격   카드 안은 GAP.inner 한 값(R18). 상자는 SPOTLIGHT_H(352 — 2줄 대상 + md 본문 10줄이 들어가는 높이, 근거는 home-scale)이고
@@ -116,8 +119,43 @@ function tipFullText(card: CardView): string {
   return [card.subject, card.bodyStyle === "prose" ? card.payload : "", long ? "" : card.reason].filter((s) => s !== "").join(" · ");
 }
 
-/** "이어 읽기 →" — md 본문이 고정 높이를 넘칠 때 메타 줄 왼쪽에 서는 링크 글자(목적지 = 대상). 종류와 무관한 한 낱말(저자·개념 페이지도 목적지다). */
+/** "이어 읽기 →" — md 본문(또는 인용 카드의 보조 문맥)이 고정 높이를 넘칠 때 메타 줄 왼쪽에 서는 링크 글자(목적지 = 대상). 종류와 무관한 한 낱말(저자·개념 페이지도 목적지다). */
 export const CONTINUE_LABEL = "이어 읽기 →";
+/** 인용 카드 보조 문맥의 머리말 — "이 논문은 —" 뒤에 우리 논문 리드 요약 첫 문단이 온다(인용한 쪽이 아니라 인용된 우리 논문의 말임을 한 줄로). */
+export const CONTEXT_LABEL = "이 논문은 —";
+
+/**
+ * 남은 높이를 다 쓰는 본문 상자 — markdown 본문과 인용 카드의 보조 문맥이 **같은 래퍼**를 쓴다(중복 구현 없음): flex 1 · overflow hidden ·
+ * 글 FS[0]·400·PROSE_LINE_H, 넘치면(overflow — 클라 판정, 서버 렌더에는 없다) 아래 끝을 --surface gradient 한 줄 높이로 흐린다.
+ * color만 다르다(본문 --text · 보조 문맥 --muted). boxRef는 넘침 측정의 대상(SpotlightCard의 bodyRef) — 한 카드에 이 상자는 하나다.
+ */
+function BodyBox({ boxRef, overflow, color, attr, children }: {
+  boxRef: React.RefObject<HTMLDivElement | null>; overflow: boolean; color: "var(--text)" | "var(--muted)";
+  attr: "data-spot-md" | "data-spot-context"; children: React.ReactNode;
+}) {
+  return (
+    <div
+      ref={boxRef}
+      {...{ [attr]: "" }}
+      style={{
+        flex: 1, minHeight: 0, minWidth: 0, overflow: "hidden", position: "relative",
+        fontSize: FS[0], fontWeight: 400, lineHeight: PROSE_LINE_H, color, overflowWrap: "anywhere",
+      }}
+    >
+      {children}
+      {overflow && (
+        <div
+          aria-hidden
+          data-spot-fade=""
+          style={{
+            position: "absolute", left: 0, right: 0, bottom: 0, height: FS[0] * PROSE_LINE_H, pointerEvents: "none",
+            background: "linear-gradient(to bottom, transparent, var(--surface))",
+          }}
+        />
+      )}
+    </div>
+  );
+}
 
 /** 카드 안 md의 요소 매핑 — note-view(.note-view CSS)의 넓은 스타일 대신 카드 폭·고정 높이에 맞춘 한 벌. 치수는 home-scale(R18).
  *  제목(h1~h6)은 그리지 않는다(절 안의 제목은 카드 대상과 겹친다) · 링크는 글로만(밑줄 없음 — 클릭은 카드 덮개 .spot-cover) · 표는 FS_BADGE로
@@ -174,12 +212,13 @@ export default function SpotlightCard(props: SpotlightCardProps) {
   const [tipDismissed, setTipDismissed] = useState(false);
   const hoverTimerRef = useRef<number | undefined>(undefined);
   const tipOpen = tooltipOpen({ hover: hoverTip, focusVisible: focusIn, touch, menuOpen, dismissed: tipDismissed });
-  // md 본문이 고정 높이를 넘치나 — 클라에서 잰다(scrollHeight > clientHeight). 서버 렌더는 모른다(흐림·"이어 읽기" 없음). 카드가 바뀌면 다시.
+  // 본문 상자(BodyBox — md 본문 또는 인용 카드의 보조 문맥)가 고정 높이를 넘치나 — 클라에서 잰다(scrollHeight > clientHeight). 서버 렌더는
+  // 모른다(흐림·"이어 읽기" 없음). 상자가 없는 카드(figure·prose·보조 문맥 없는 quote)는 ref가 비어 거짓. 카드가 바뀌면 다시.
   const bodyRef = useRef<HTMLDivElement>(null);
   const [overflow, setOverflow] = useState(false);
   useEffect(() => {
     const el = bodyRef.current;
-    if (!el || card.bodyStyle !== "markdown") {
+    if (!el) {
       setOverflow(false);
       return;
     }
@@ -189,7 +228,7 @@ export default function SpotlightCard(props: SpotlightCardProps) {
     const ro = new ResizeObserver(measure); // 폭이 바뀌면 줄 수가 바뀐다(2단 ↔ 단일 열)
     ro.observe(el);
     return () => ro.disconnect();
-  }, [card.id, card.bodyStyle, card.payload]);
+  }, [card.id, card.bodyStyle, card.payload, card.context]);
   const rotating = total > 1;
   const hue = card.anchor?.hue ?? RESIDUAL_HUE;
   const when = timeLabel(card, now);
@@ -441,42 +480,35 @@ export default function SpotlightCard(props: SpotlightCardProps) {
             markdown(읽을 거리): md 원문을 react-markdown으로, 남은 높이를 다 쓰고(flex 1) 넘치면 아래 끝 흐림(한 줄 높이 gradient — --surface) ·
             quote(남들은 어떻게 쓰나): 인용 블록 + 서명 줄. 종류별 분기 없이 CardView.bodyStyle만 본다. */}
         {card.bodyStyle === "markdown" && card.payload !== "" && (
-          <div
-            ref={bodyRef}
-            data-spot-md=""
-            style={{
-              flex: 1, minHeight: 0, minWidth: 0, overflow: "hidden", position: "relative",
-              fontSize: FS[0], fontWeight: 400, lineHeight: PROSE_LINE_H, color: "var(--text)", overflowWrap: "anywhere",
-            }}
-          >
+          <BodyBox boxRef={bodyRef} overflow={overflow} color="var(--text)" attr="data-spot-md">
             <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={MD_COMPONENTS}>{card.payload}</ReactMarkdown>
-            {overflow && (
-              <div
-                aria-hidden
-                data-spot-fade=""
-                style={{
-                  position: "absolute", left: 0, right: 0, bottom: 0, height: FS[0] * PROSE_LINE_H, pointerEvents: "none",
-                  background: "linear-gradient(to bottom, transparent, var(--surface))",
-                }}
-              />
-            )}
-          </div>
+          </BodyBox>
         )}
         {card.bodyStyle === "quote" && card.payload !== "" && (
-          <figure style={{ flexShrink: 0, margin: 0, minWidth: 0, display: "flex", flexDirection: "column", gap: GAP.inner }}>
-            <blockquote
-              style={{
-                margin: 0, paddingLeft: GAP.inner, borderLeft: `${BAR_W}px solid var(--muted)`,
-                fontSize: FS[1], fontWeight: 400, lineHeight: 1.3, color: "var(--text)",
-                display: "-webkit-box", WebkitLineClamp: 5, WebkitBoxOrient: "vertical", overflow: "hidden", minWidth: 0,
-              }}
-            >
-              {card.payload}
-            </blockquote>
-            {card.attribution !== "" && (
-              <figcaption style={{ ...oneLine, fontSize: FS[0], color: "var(--muted)", paddingLeft: GAP.inner + BAR_W }}>{card.attribution}</figcaption>
+          <>
+            <figure style={{ flexShrink: 0, margin: 0, minWidth: 0, display: "flex", flexDirection: "column", gap: GAP.inner }}>
+              <blockquote
+                style={{
+                  margin: 0, paddingLeft: GAP.inner, borderLeft: `${BAR_W}px solid var(--muted)`,
+                  fontSize: FS[1], fontWeight: 400, lineHeight: 1.3, color: "var(--text)",
+                  display: "-webkit-box", WebkitLineClamp: 5, WebkitBoxOrient: "vertical", overflow: "hidden", minWidth: 0,
+                }}
+              >
+                {card.payload}
+              </blockquote>
+              {card.attribution !== "" && (
+                <figcaption style={{ ...oneLine, fontSize: FS[0], color: "var(--muted)", paddingLeft: GAP.inner + BAR_W }}>{card.attribution}</figcaption>
+              )}
+            </figure>
+            {/* 보조 문맥(머리 주석 quote) — 인용 **뒤**, 작고 흐리게(--muted·FS[0]): 인용이 주다. 바깥 flex 열의 gap이 서명 줄과 GAP.inner를 띄운다.
+                머리말은 요소 5 규격(FS_BADGE·자간 0.8) 한 줄, 문단은 여백 없는 p(BodyBox의 글 크기·행간을 그대로 받는다). */}
+            {card.context !== "" && (
+              <BodyBox boxRef={bodyRef} overflow={overflow} color="var(--muted)" attr="data-spot-context">
+                <div style={{ ...oneLine, fontSize: FS_BADGE, letterSpacing: 0.8 }}>{CONTEXT_LABEL}</div>
+                <p style={{ margin: 0 }}>{card.context}</p>
+              </BodyBox>
             )}
-          </figure>
+          </>
         )}
         {(card.bodyStyle === "figure" || card.bodyStyle === "prose") && (card.payload !== "" || card.delta) && (
           <p

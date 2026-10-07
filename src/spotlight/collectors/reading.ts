@@ -10,6 +10,8 @@
  *   paper_reception    이 논문을 인용한 문장(paper_reception) 중 논문당 **한 건**: citing_title 있음 ∧ 본문 60~300자 ∧ 코드·표 조각 아님
  *                      (`//`·`{`·`;`·`|`·`http` 없음, 영문자+공백 비율 ≥ 0.8) 중 영향력 인용(is_influential) → 의도(intent) 있음 → 길이가 150자에
  *                      가까운 순(동률은 id). 맞는 행이 없으면 그 논문은 카드 없음. 키 = paper_reception:<paperId>:<receptionId>(1차 그대로).
+ *                      보조 문맥(10-07): payload.summary = 그 논문 리드 요약(getNoteSummary, insufficient 제외)의 **첫 문단** 평문(summaryLead) —
+ *                      인용이 주(主)이고 요약은 카드 아래 빈 자리의 보조라 키에 넣지 않는다(요약이 바뀌어도 인용 카드가 새로 뜨지 않게). 없으면 null.
  *   author_intro       저자 definition 절(entity_sections author — 저자 검증기가 쓴 "누구인가") + usage 절("서재에서의 궤적")이 있으면 빈 줄 하나 뒤에
  *                      이어서. 서재 논문(paper_authors) 1편 이상인 저자만 — "서재 0편" 저자 소개는 서재의 읽을 거리가 아니다. 목적지 /authors/<slug>,
  *                      대상 author. 키 = author_intro:<authorId>:<md 해시>.
@@ -134,6 +136,39 @@ export function isReadableReception(text: string): boolean {
   return letters / chars.length >= RECEPTION_MIN_LETTER_RATIO;
 }
 
+/**
+ * 리드 요약 md의 **첫 문단**(첫 빈 줄 전까지)을 평문으로 — 인용 카드의 보조 문맥(paper_reception.summary). 마크다운 기호를 뗀다: 강조(`**`·`__`) ·
+ * 제목 표식(줄머리 `#`) · 백틱 · 링크·이미지 대괄호(`[글](url)` → 글, `![alt](url)` → alt, 남은 `[글]` → 글) · 한 줄 수식 울타리(`$N$` → N — 실DB 요약에
+ * 흔하고 평문에 달러 기호가 남으면 잡음이다). 줄바꿈·연속 공백은 한 칸으로. 비면 null(문단이 기호뿐이면 보조 문맥 없음). 문장 단위로 자르지 않는다 —
+ * 화면이 남은 높이에서 자르고 흐린다(markdown 본문과 같은 장치).
+ */
+export function summaryLead(md: string): string | null {
+  const first = md.trim().split(/\n[ \t]*\n/)[0] ?? "";
+  const plain = first
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]*)\]/g, "$1")
+    .replace(/\$([^$\n]+)\$/g, "$1")
+    .replace(/\*\*|__|`/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return plain === "" ? null : plain;
+}
+
+/** 논문별 리드 요약 첫 문단(summaryLead) — insufficient·요약 없음은 빠진다(paper_claim과 같은 잣대: 근거 부족 요약을 홈에 띄우지 않는다). */
+async function summaryLeadsOf(db: Db, paperIds: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (paperIds.length === 0) return out;
+  const rows = await db.select({ paperId: paperNotes.paperId, sections: paperNotes.sections }).from(paperNotes).where(inArray(paperNotes.paperId, paperIds));
+  for (const r of rows) {
+    const su = getNoteSummary(r.sections as NoteSections);
+    if (su == null || su.status === "insufficient") continue;
+    const lead = summaryLead(su.md);
+    if (lead != null) out.set(r.paperId, lead);
+  }
+  return out;
+}
+
 type ReceptionRow = { id: string; paperId: string; title: string; text: string; intent: string | null; citingTitle: string; influential: boolean; createdAt: Date };
 
 /** 논문당 한 건의 순서 — 영향력 인용 → 의도 있음 → 150자에 가까운 순 → id(결정론). */
@@ -166,12 +201,13 @@ const paperReceptionCollector: Collector = {
       list.push({ id: r.id, paperId: r.paperId, title, text, intent: str(r.intent), citingTitle, influential: r.influential, createdAt: r.createdAt });
       byPaper.set(r.paperId, list);
     }
+    const leads = await summaryLeadsOf(db, [...byPaper.keys()]);
     const out: CardDraft[] = [];
     for (const list of byPaper.values()) {
       const r = [...list].sort(byReceptionPick)[0];
       out.push({
         key: `paper_reception:${r.paperId}:${r.id}`, kind: "paper_reception", subjectKind: "paper", subjectId: r.paperId,
-        payload: { title: r.title, citingTitle: r.citingTitle, intent: r.intent, text: r.text, influential: r.influential },
+        payload: { title: r.title, citingTitle: r.citingTitle, intent: r.intent, text: r.text, influential: r.influential, summary: leads.get(r.paperId) ?? null },
         href: hrefOf.paper(r.paperId), anchorKey: anchorKeyOf(anchors, [r.paperId]), occurredAt: r.createdAt,
         magnitudeRaw: r.influential ? RECEPTION_MAGNITUDE_INFLUENTIAL : RECEPTION_MAGNITUDE_PLAIN, verify: READING_VERIFY,
         paperIds: [r.paperId], actor: "system", subjectAlive: true,

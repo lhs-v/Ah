@@ -20,6 +20,7 @@ export function cardView(over: Partial<CardView> = {}): CardView {
     reason: "서재 7편이 인용",
     bodyStyle: "figure",
     attribution: "",
+    context: "",
     href: "/papers/p-ppo",
     anchor: { name: "Reinforcement Learning", hue: "#5ecb8a" },
     occurredAt: new Date("2026-10-02T09:00:00").toISOString(),

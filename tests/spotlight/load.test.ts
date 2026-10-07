@@ -56,7 +56,7 @@ const rng = () => { let i = 0; return () => RNG[i++ % RNG.length]; };
 async function seedReading(db: TestDb): Promise<Record<"claim" | "reception" | "concept", Card>> {
   const d = {
     claim: draft("paper_claim", { title: "LDM", md: "요약 문장." }),
-    reception: draft("paper_reception", { title: "ULMFiT", citingTitle: "Citer", intent: "methodology", text: "a".repeat(80), influential: true }),
+    reception: draft("paper_reception", { title: "ULMFiT", citingTitle: "Citer", intent: "methodology", text: "a".repeat(80), influential: true, summary: "요약 첫 문단." }),
     concept: draft("concept_definition", { name: "Attention", md: "정의.\n\n쓰임.", papers: 3 }, { subjectKind: "method" }),
   };
   await upsertCards(db, Object.values(d), NOW);
@@ -151,7 +151,7 @@ describe("toCardViews — 화면형 조립", () => {
       const t = cardText(s);
       expect(v).toMatchObject({
         kind: s.kind, family: s.family, kindLabel: KIND_META[s.kind].label, glyph: FAMILY_GLYPH[s.family],
-        auto: KIND_META[s.kind].auto, subject: t.subject, payload: t.payload, delta: t.delta, reason: t.reason, bodyStyle: "figure", attribution: "",
+        auto: KIND_META[s.kind].auto, subject: t.subject, payload: t.payload, delta: t.delta, reason: t.reason, bodyStyle: "figure", attribution: "", context: "",
         href: s.href, occurredAt: NOW.toISOString(), dwellMs: dwellMs(cardChars(t)),
         // 점수 재료(홈 카드 도움말의 점수 줄 — /spotlight와 같은 글자판)
         factors: s.factors, baseScore: s.baseScore, live: s.live, score: s.score,
@@ -298,11 +298,11 @@ describe("loadDeck · loadHomeSpotlight(두 덱 — 10-07 시안 C)", () => {
     expect(deck.map((v) => v.id).sort()).toEqual([r.claim.id, r.reception.id, r.concept.id].sort());
     expect(deck[0].id).toBe(r.claim.id);
     expect(deck.every((v) => v.family === "reading")).toBe(true);
-    // 본문 모양(2차): md 종류는 markdown(서명 줄 없음) · 남들은 어떻게 쓰나는 quote + 서명 줄 · 변화 카드는 figure
+    // 본문 모양(2차): md 종류는 markdown(서명 줄 없음) · 남들은 어떻게 쓰나는 quote + 서명 줄 + 보조 문맥(context — 리드 요약 첫 문단) · 변화 카드는 figure
     const by = Object.fromEntries(deck.map((v) => [v.id, v]));
-    expect(by[r.claim.id]).toMatchObject({ bodyStyle: "markdown", attribution: "", payload: "요약 문장." });
-    expect(by[r.concept.id]).toMatchObject({ bodyStyle: "markdown", attribution: "", payload: "정의.\n\n쓰임.", reason: "개념 페이지 · 논문 3편" });
-    expect(by[r.reception.id]).toMatchObject({ bodyStyle: "quote", attribution: "— Citer · 방법 · 영향력 있는 인용", reason: "인용 맥락" });
+    expect(by[r.claim.id]).toMatchObject({ bodyStyle: "markdown", attribution: "", context: "", payload: "요약 문장." });
+    expect(by[r.concept.id]).toMatchObject({ bodyStyle: "markdown", attribution: "", context: "", payload: "정의.\n\n쓰임.", reason: "개념 페이지 · 논문 3편" });
+    expect(by[r.reception.id]).toMatchObject({ bodyStyle: "quote", attribution: "— Citer · 방법 · 영향력 있는 인용", context: "요약 첫 문단.", reason: "인용 맥락" });
     expect(deck.length).toBeLessThanOrEqual(READING_DECK_MAX);
     expect((await loadDeck(db, NOW, rng())).map((v) => v.id)).toEqual(deck.map((v) => v.id)); // 같은 rng = 같은 덱
   });

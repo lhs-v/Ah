@@ -19,9 +19,11 @@ import type { KindId } from "./kinds";
 import type { Card, PayloadOf } from "./types";
 
 /** reason은 빈 문자열일 수 있다(단서 없음 — R40). 그때 화면은 메타 줄에 앵커만 쓴다. cardChars는 0자로 센다.
- *  attribution(2차)은 인용 블록(남들은 어떻게 쓰나)의 서명 줄 — 그 종류만 싣는다(없으면 키 자체가 없다). */
+ *  attribution(2차)은 인용 블록(남들은 어떻게 쓰나)의 서명 줄 — 그 종류만 싣는다(없으면 키 자체가 없다).
+ *  context(10-07 보조 문맥)는 인용 블록 아래 작고 흐리게 붙는 우리 논문 리드 요약 첫 문단(평문) — 같은 종류만, 요약이 없으면 빈 문자열.
+ *  장당 시간(cardChars)에는 넣지 않는다 — 보조라 끝까지 읽기를 전제하지 않고, 인용 카드는 이미 상한 근처다. */
 export type CardText = {
-  subject: string; payload: string; delta: { text: string; tone: "up" | "down" } | null; reason: string; attribution?: string;
+  subject: string; payload: string; delta: { text: string; tone: "up" | "down" } | null; reason: string; attribution?: string; context?: string;
 };
 
 /** 따옴표 인용(메모·하이라이트)의 최대 글자 — 넘으면 말줄임. 변화 값 칸(23px 한 줄)이 스포트라이트 높이(홈 SPOTLIGHT_H)를 밀지 않게.
@@ -202,10 +204,12 @@ const BUILD: { [K in KindId]: Builder<K> } = {
   // 남들은 어떻게 쓰나: 본문 = 인용 문장(인용 블록) · 서명 줄 = "— 인용한 논문 제목 · 의도 낱말(S2 intent 셋만 — 그 밖·null은 생략) ·
   // 영향력 있는 인용(influential)" 중 있는 것만 · 근거 = 출처 "인용 맥락"(서명 줄이 이미 말한 것을 메타 줄이 되풀이하지 않는다 — R40).
   // 의도는 재료의 영어 키를 그대로 싣고 낱말은 여기서 붙인다(문구를 고쳐도 잡을 다시 돌리지 않는다).
+  // 보조 문맥(context) = 재료의 summary(리드 요약 첫 문단 평문 — 수집기가 md 기호를 뗐다)를 그대로 — 없거나(null) 필드가 생기기 전 재료(키 없음)면 빈 문자열.
   paper_reception: (p) => ({
     subject: p.title, payload: fold(p.text), delta: null, reason: "인용 맥락",
     attribution: `— ${[fold(p.citingTitle), p.intent != null ? INTENT_WORD[p.intent] ?? "" : "", p.influential ? "영향력 있는 인용" : ""]
       .filter((s) => s !== "").join(" · ")}`,
+    context: p.summary ?? "",
   }),
   // 저자는 누구인가: 대상 = 이름(목적지 /authors/<slug>) · 본문 = definition(+usage) md · 근거 = "저자 소개 · 서재 N편"(수집기가 1편 이상만 낸다).
   author_intro: (p) => plain(p.name, p.md, `저자 소개 · 서재 ${num(p.papers)}편`),

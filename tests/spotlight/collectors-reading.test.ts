@@ -3,19 +3,21 @@
  *   paper_claim        리드 요약 **전체**(insufficient 제외) · 키 = md 해시(요약이 바뀌면 새 카드) · 앵커 인용은 더 필요 없다(사용자 결정 1)
  *   note_*             네 절(background·problems·limitations·use_cases) — status ok ∧ md 있음 · 한 수집기(note_sections)가 네 종류 · 키 = 절 md 해시
  *   paper_reception    논문당 한 건 — citing_title ∧ 60~300자 ∧ 코드·표 조각 아님, 영향력 → 의도 → 150자 근접 · 맞는 행 없으면 카드 없음(1차 그대로)
+ *                      + 보조 문맥 summary = 리드 요약 첫 문단 평문(summaryLead, insufficient 제외) · 키에는 없다
  *   author_intro       definition 절(+usage, 빈 줄 하나) · 서재 논문 1편 이상 · /authors/<slug> · 대상 author
  *   concept_definition definition 절(+usage) · status active 개념만 · /concepts/<slug> · 대상 method · 0편도 카드
  * 여덟 종류 모두 actor system · verify 1 · 반감기 없음 · 크기 = 본문 글자 ÷ 종류 중앙값(상한 1, 남들은 어떻게 쓰나만 1.0/0.6).
  * 벤치마크 대결(bench_contrast)은 없다 — 은퇴 이름은 tests/jobs/retired-names.test.ts가 막는다.
  */
 import { describe, it, expect } from "vitest";
+import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { authors, entitySections, methods, paperAuthors, paperMethods, paperNotes, paperReception, papers } from "@/db/schema";
 import { SUMMARY_KEY, noteSectionElementId } from "@/notes/types";
 import { buildCollectCtx } from "@/spotlight/collectors/ctx";
 import {
   NOTE_SECTION_KINDS, READING_COLLECTORS, READING_MEDIAN_CHARS, RECEPTION_MAX_CHARS, RECEPTION_MIN_CHARS, isReadableReception, joinSections,
-  summaryHash,
+  summaryHash, summaryLead,
 } from "@/spotlight/collectors/reading";
 import { filterDrafts } from "@/spotlight/filters";
 import { KIND_IDS, KIND_META, type KindId } from "@/spotlight/kinds";
@@ -179,10 +181,46 @@ describe("paper_reception — 논문당 한 건의 인용 문장(1차 규칙 그
     const pick = rows.find((r) => r.citingTitle === " Influential near ")!; // 영향력 ∧ 의도 있음 ∧ |len−150| 최소
     expect(ds[0]).toMatchObject({
       key: `paper_reception:${p.id}:${pick.id}`, subjectKind: "paper", subjectId: p.id, href: `/papers/${p.id}`, occurredAt: pick.createdAt,
-      payload: { title: "ULMFiT", citingTitle: "Influential near", intent: "background", text: OK, influential: true },
+      payload: { title: "ULMFiT", citingTitle: "Influential near", intent: "background", text: OK, influential: true, summary: null }, // 정리 노트 없음 → 보조 문맥 없음
       magnitudeRaw: 1, verify: 1, actor: "system", subjectAlive: true, paperIds: [p.id],
     });
     expect(filterDrafts(ds).kept).toHaveLength(1);
+  });
+
+  it("summaryLead — 첫 문단(빈 줄 전까지)만 · 강조·제목 표식·백틱·링크 대괄호·한 줄 수식 울타리를 뗀 평문 · 줄바꿈은 한 칸 · 기호뿐이면 null", () => {
+    expect(summaryLead(SUMMARY_MD)).toBe("이 논문은 Latent Diffusion Model(LDM) 으로 3.5B 규모의 비용 문제를 푼다. 둘째 문장도 카드에 있다.");
+    expect(summaryLead("## 제목\n`code`와 [latent space](/concepts/latent-diffusion)를 [6]에서\n__strong__ 쓴다.\n\n둘째 문단.")).toBe("제목 code와 latent space를 6에서 strong 쓴다.");
+    expect(summaryLead("모델 크기 $N$·데이터 $D$에 대해 power-law를 따른다.")).toBe("모델 크기 N·데이터 D에 대해 power-law를 따른다."); // 실DB 요약 꼴(scaling laws)
+    expect(summaryLead("  \n\n첫 문단은 앞의 빈 줄을 건너뛴 것.  \n\n둘째.")).toBe("첫 문단은 앞의 빈 줄을 건너뛴 것.");
+    expect(summaryLead("![그림](a.png)")).toBe("그림");
+    expect(summaryLead("**`**")).toBeNull();
+    expect(summaryLead("   ")).toBeNull();
+  });
+
+  it("보조 문맥 — 리드 요약이 있으면 payload.summary = 첫 문단 평문, insufficient면 null · 키(재료 해시)에는 들어가지 않는다(요약이 바뀌어도 같은 키)", async () => {
+    const db = await createTestDb();
+    const p = await paper(db, "With Summary");
+    const weak = await paper(db, "Weak Summary");
+    const [row, weakRow] = await db.insert(paperReception).values([
+      { paperId: p.id, source: "s2_context", text: OK, citingTitle: "Citer A", intent: "background", isInfluential: true },
+      { paperId: weak.id, source: "s2_context", text: OK, citingTitle: "Citer B", intent: "background", isInfluential: true },
+    ]).returning();
+    await db.insert(paperNotes).values([
+      note(p.id, { summary: { md: SUMMARY_MD } }),
+      note(weak.id, { summary: { md: "근거 부족 요약.", status: "insufficient" } }),
+    ]);
+    const ds = only(await collect(db), "paper_reception");
+    const by = Object.fromEntries(ds.map((d) => [d.subjectId, d]));
+    expect(by[p.id]).toMatchObject({
+      key: `paper_reception:${p.id}:${row.id}`,
+      payload: { citingTitle: "Citer A", text: OK, summary: summaryLead(SUMMARY_MD) },
+    });
+    expect(by[weak.id]).toMatchObject({ key: `paper_reception:${weak.id}:${weakRow.id}`, payload: { citingTitle: "Citer B", summary: null } });
+    // 요약이 바뀌어도 키는 그대로(인용 카드가 새로 뜨지 않는다) — 재료만 바뀐다
+    await db.update(paperNotes).set(note(p.id, { summary: { md: "다시 쓴 **요약**.\n\n둘째." } })).where(eq(paperNotes.paperId, p.id));
+    const again = only(await collect(db), "paper_reception").find((d) => d.subjectId === p.id)!;
+    expect(again.key).toBe(`paper_reception:${p.id}:${row.id}`);
+    expect((again.payload as PayloadOf["paper_reception"]).summary).toBe("다시 쓴 요약.");
   });
 
   it("영향력 인용이 없으면 의도 있는 행, 그것도 없으면 150자에 가장 가까운 행 — 크기는 0.6", async () => {

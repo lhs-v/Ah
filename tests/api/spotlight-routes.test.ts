@@ -57,7 +57,7 @@ beforeAll(async () => {
     old,
     // 읽을 거리(10-07 두 덱) — 덱 API는 이 갈래만 돌려준다(변화 카드는 홈 목록 몫)
     draft("paper_claim", { title: "LDM", md: "요약 문장." }),
-    draft("paper_reception", { title: "ULMFiT", citingTitle: "Citer", intent: null, text: "t".repeat(80), influential: false }),
+    draft("paper_reception", { title: "ULMFiT", citingTitle: "Citer", intent: null, text: "t".repeat(80), influential: false, summary: null }),
   ], new Date());
   await expireMissing(db, [], ["citation_milestone"], new Date()); // 이번 회차에 나오지 않은 일 — expired
   const cards = await listCards(db, { statuses: ["active", "expired"] });

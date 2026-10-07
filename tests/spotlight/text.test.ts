@@ -88,12 +88,14 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
     want: S("ELMo", "use case md", "정리 노트 · 실제 use case") },
   { kind: "paper_reception",
     payload: { title: "Universal Language Model Fine-tuning for Text Classification", citingTitle: "Deep neural network models to automate incident triage",
-      intent: "methodology", text: "They used traditional machine learning models along with a transfer learning approach, called ULMFiT, to classify incident reports.", influential: true },
+      intent: "methodology", text: "They used traditional machine learning models along with a transfer learning approach, called ULMFiT, to classify incident reports.", influential: true,
+      summary: "LSTM 언어 모델을 범용 사전학습·미세조정으로 텍스트 분류에 옮긴 논문이다." },
     want: {
       ...S("Universal Language Model Fine-tuning for Text Classification",
         "They used traditional machine learning models along with a transfer learning approach, called ULMFiT, to classify incident reports.",
         "인용 맥락"),
       attribution: "— Deep neural network models to automate incident triage · 방법 · 영향력 있는 인용",
+      context: "LSTM 언어 모델을 범용 사전학습·미세조정으로 텍스트 분류에 옮긴 논문이다.", // 보조 문맥 = 재료의 요약 첫 문단 그대로(수집기가 평문으로 만들었다)
     } },
   { kind: "author_intro", payload: { name: "Alec Radford", md: "OpenAI의 연구자.\n\n서재에서는 GPT 계열의 첫 저자다.", papers: 5 },
     want: S("Alec Radford", "OpenAI의 연구자.\n\n서재에서는 GPT 계열의 첫 저자다.", "저자 소개 · 서재 5편") },
@@ -142,6 +144,13 @@ describe("cardText — 경계", () => {
     expect(t("paper_reception", { ...rec, intent: "result", influential: false }).attribution).toBe("— Deep neural network models to automate incident triage · 결과");
     expect(t("paper_reception", { ...rec, citingTitle: " Two\n words ", text: " a\n b " })).toMatchObject({ payload: "a b", attribution: expect.stringMatching(/^— Two words/) });
     expect(t("paper_reception", rec).reason).toBe("인용 맥락"); // 메타 줄은 출처만 — 서명 줄이 말한 것을 되풀이하지 않는다(R40)
+    // 보조 문맥(context) — summary 없음(null)·필드가 생기기 전 재료(키 없음)는 빈 문자열, md 종류에는 키 자체가 없다 · 장당 시간에는 넣지 않는다
+    expect(t("paper_reception", { ...rec, summary: null }).context).toBe("");
+    const legacy: Record<string, unknown> = { ...rec };
+    delete legacy.summary;
+    expect(t("paper_reception", legacy as CardPayload).context).toBe("");
+    expect(t("paper_claim", claim).context).toBeUndefined();
+    expect(cardChars(t("paper_reception", rec))).toBe(cardChars(t("paper_reception", { ...rec, summary: null })));
     // 개념 0편이면 수를 말하지 않는다 · 저자는 수집기가 1편 이상만 낸다
     expect(t("concept_definition", { name: "C", md: "정의", papers: 0 }).reason).toBe("개념 페이지");
     expect(t("author_intro", { name: "A", md: "소개", papers: 1234 }).reason).toBe("저자 소개 · 서재 1,234편");

@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
-import SpotlightCard, { CONTINUE_LABEL, WHY_LABEL, type SpotlightCardProps } from "@/app/home/spotlight-card";
+import SpotlightCard, { CONTEXT_LABEL, CONTINUE_LABEL, WHY_LABEL, type SpotlightCardProps } from "@/app/home/spotlight-card";
 import { RESIDUAL_HUE } from "@/anchors/palette";
 import { KIND_META } from "@/spotlight/kinds";
 import { FS, FS_BADGE, PROSE_LINE_H, SPOTLIGHT_H } from "@/app/home/home-scale";
@@ -241,6 +241,28 @@ describe("SpotlightCard — 머리말 · 변화 값 · 막대", () => {
     expect(html).not.toContain("font-size:23px");
     expect(html).toContain("인용 맥락");
     expect(render({ card: cardView({ bodyStyle: "quote", payload: text, delta: null, attribution: "" }) })).not.toContain("<figcaption");
+    expect(html).not.toContain("data-spot-context"); // 요약이 없으면(context "") 보조 문맥 자리를 비운다
+    expect(html).not.toContain(CONTEXT_LABEL);
+  });
+
+  it("quote + 보조 문맥(card.context) — 머리말 '이 논문은 —'(FS_BADGE·자간 0.8)와 문단이 인용·서명 줄 **뒤**, FS[0]·--muted(인용 FS[1]·--text보다 작고 흐리게) · markdown과 같은 래퍼(flex 1·overflow hidden) · 서버 렌더에 흐림 없음", () => {
+    const text = "They used traditional machine learning models along with a transfer learning approach, called ULMFiT, to classify incident reports.";
+    const context = "LSTM 언어 모델을 범용 사전학습·미세조정으로 텍스트 분류에 옮긴 논문이다.";
+    const html = render({ card: cardView({
+      kind: "paper_reception", family: "reading", kindLabel: "남들은 어떻게 쓰나", glyph: "❝", bodyStyle: "quote",
+      payload: text, delta: null, reason: "인용 맥락", attribution: "— Deep neural network models to automate incident triage · 방법", context,
+    }) });
+    // 순서: 인용 → 서명 줄 → 머리말 → 보조 문단 → 메타 줄
+    const pos = ["<blockquote", "<figcaption", CONTEXT_LABEL, context, "인용 맥락"].map((s) => html.indexOf(s));
+    expect(pos.every((p) => p >= 0)).toBe(true);
+    expect([...pos].sort((a, b) => a - b)).toEqual(pos);
+    // 래퍼 = markdown 본문과 같은 모양(flex 1 · overflow hidden · FS[0] · PROSE_LINE_H), 색만 --muted
+    expect(html).toMatch(new RegExp(`<div data-spot-context="" style="flex:1;min-height:0;min-width:0;overflow:hidden;position:relative;font-size:${FS[0]}px;font-weight:400;line-height:${PROSE_LINE_H};color:var\\(--muted\\);[^"]*">`));
+    expect(html).toMatch(new RegExp(`<div style="[^"]*font-size:${FS_BADGE}px;letter-spacing:0\\.8px">${CONTEXT_LABEL}</div><p style="margin:0">${context}</p>`));
+    expect(html).toMatch(new RegExp(`<blockquote style="[^"]*font-size:${FS[1]}px;[^"]*color:var\\(--text\\)`)); // 인용은 그대로 크고 진하다
+    expect(html).not.toContain("data-spot-fade");
+    expect(html).not.toContain(CONTINUE_LABEL);
+    expect(CONTEXT_LABEL).toBe("이 논문은 —");
   });
 
   it("읽을 거리(bodyStyle prose) — 변화 값 자리가 본문 글자(13px) 2줄 clamp, 23px·tabular-nums 아님 · 같은 부품·같은 구조(종류 분기 없음)", () => {

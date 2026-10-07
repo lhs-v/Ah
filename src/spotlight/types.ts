@@ -46,7 +46,9 @@ export type PayloadOf = {
   note_use_cases:     { title: string; section: "use_cases"; md: string };
   // citingTitle = 인용한 논문 제목 · intent = S2 의도(background·methodology·result·그 밖 — 화면은 셋만 낱말로) · text = 인용 문장(60~300자)
   // · influential = S2 영향력 인용 분류(paper_reception.is_influential — 서명 줄 "영향력 있는 인용"). 화면은 인용 블록 + 서명 줄(bodyStyle quote).
-  paper_reception:    { title: string; citingTitle: string; intent: string | null; text: string; influential: boolean };
+  // · summary(10-07 보조 문맥) = 우리 논문 리드 요약의 **첫 문단** 평문(md 기호 제거 — reading.summaryLead), 없으면 null. 키(재료 해시)에는 들어가지
+  //   않는다(요약이 바뀌어도 인용 카드가 새로 뜨지 않는다). 이 필드가 생기기 전 재료에는 키가 없다(text.ts가 빈 문자열로 견딘다).
+  paper_reception:    { title: string; citingTitle: string; intent: string | null; text: string; influential: boolean; summary: string | null };
   // 저자는 누구인가: md = author definition 절(+ usage 절이 있으면 빈 줄 하나 뒤에 이어서) · papers = 서재 논문 수(근거 조각 "서재 N편")
   author_intro:       { name: string; md: string; papers: number };
   // 개념 정의: md = method definition 절(+ usage) — status active 개념만 · papers = 연결 논문 수(근거 조각 "논문 N편")
@@ -101,6 +103,8 @@ export type CardView = {
   bodyStyle: "figure" | "prose" | "markdown" | "quote";
   /** 인용 블록의 서명 줄("— 인용한 논문 제목 · 방법 · 영향력 있는 인용") — quote가 아니면 빈 문자열. */
   attribution: string;
+  /** 보조 문맥(10-07) — 인용 블록 아래 작고 흐리게 붙는 우리 논문 리드 요약 첫 문단(평문). 인용이 주(主)이고 이것은 보조다 — quote가 아니거나 요약이 없으면 빈 문자열. */
+  context: string;
   href: string; anchor: { name: string; hue: string } | null;
   occurredAt: string; visited: boolean; dwellMs: number;
   factors: CardFactors; baseScore: number; live: LiveFactors; score: number;
