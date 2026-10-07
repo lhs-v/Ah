@@ -136,6 +136,17 @@ export const FS_READ = 15;
 /** 읽기 본문 행간 — 1.7(WCAG 1.4.8 "문단 안 행간 1.5 이상" 위, 한글 장문 관례 1.6~1.8 안). 옛 1.6(lens-markdown)·1.65(/review)·1.75(note-view) 자리. */
 export const READ_LINE_H = 1.7;
 
+// ── 견주기(표) 화면(2026-10-07 목적 기반 통일 3묶음 — 홈 비율 설계 스펙 §2 표 "견주기(표)" 행) ─────────────────────────────
+// /spotlight·/status/jobs·/gaps는 행을 세로로 견주는 화면이라 본문 CONTENT_MAX_W 1120·여백 PAGE_PAD 안에 단일 표 하나.
+// 열 순서 = 중요도(NN/g data tables https://www.nngroup.com/articles/data-tables/), 숫자 열은 우측 정렬 + tabular-nums(자릿수가 세로로 선다).
+// 12행 안팎의 표에 고정 머리·얼룩무늬는 넣지 않는다(과잉).
+/**
+ * 표 행 높이 — 한 줄 행 규격. Carbon UI shell 링크 행 32(8pt 네 칸). 본문 FS[0] 13의 한 줄(13 × 1.4 ≈ 18)이 위아래 여유를 두고 들고,
+ * 행 안의 조작(체크박스·[지금 실행] 버튼)이 CHIP_MIN_H 32와 같은 표적 높이로 선다. 두 줄 행(LIST_ROW_H 48 — 홈 목록·/spotlight 카드 행)의
+ * 짝: 한 줄 32 · 두 줄 48. 펼침 행(details·요인 내역)은 예외 — 내용만큼 자란다.
+ */
+export const TABLE_ROW_H = 32;
+
 // ── 인박스(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §3) ───────────────────────────────────────
 // 레일 폭은 RAIL_W(위 앱 공통), 레일 줄 높이·수 칸은 홈 판단 대기와 같은 값(PENDING_ROW_H·PENDING_COUNT_W — 같은 흐름 목록을 두 화면이
 // 같은 모양으로). 2단 분기는 TWO_COL_MIN_W(960 — 아래면 레일이 위 가로 칩 줄). CSS(globals.css .inbox-*)가 같은 숫자를 적고

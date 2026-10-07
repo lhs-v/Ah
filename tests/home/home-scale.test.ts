@@ -12,7 +12,7 @@ import {
   CHIP_MIN_H, TWO_COL_MIN_W, LIST_ROW_H, LIST_TIME_W, RADIUS,
   SPOTLIGHT_H, PROSE_LINE_H, PROSE_LINES, PENDING_ROW_H, PENDING_COUNT_W, CTRL, ALERT_H,
   BAR_W, TAG_RADIUS, DOT_D, ROW_BAR_ALPHA, RAIL_W, INBOX_RAIL_W, PAGE_PAD,
-  READ_FRAME_W, READ_MEASURE_W, FS_READ, READ_LINE_H,
+  READ_FRAME_W, READ_MEASURE_W, FS_READ, READ_LINE_H, TABLE_ROW_H,
 } from "@/app/home/home-scale";
 
 describe("home-scale — §2 비율 표", () => {
@@ -178,6 +178,23 @@ describe("home-scale — 깊이 읽기(2026-10-07 통일 2묶음)", () => {
     expect(READ_LINE_H).toBe(1.7);
     expect(READ_LINE_H).toBeGreaterThanOrEqual(1.5);
     expect(READ_LINE_H).toBeGreaterThan(PROSE_LINE_H);
+  });
+});
+
+// 2026-10-07 목적 기반 레이아웃 통일 3묶음 — 견주기(표) 화면(/spotlight·/status/jobs·/gaps)의 행 높이(스펙 §2 표 "견주기(표)" 행).
+describe("home-scale — 견주기(표)(2026-10-07 통일 3묶음)", () => {
+  it("표 행 32는 8pt 네 칸(Carbon UI shell 링크 행) · 본문 13 한 줄(13 × 1.4 ≈ 18)이 여유를 두고 든다 · 행 안 조작은 칩 표적 높이와 같다", () => {
+    expect(TABLE_ROW_H).toBe(32);
+    expect(TABLE_ROW_H % 8).toBe(0);
+    expect(FS[0] * 1.4).toBeLessThan(TABLE_ROW_H - GAP.inner); // 한 줄 + 위아래 여유 한 칸
+    expect(TABLE_ROW_H).toBe(CHIP_MIN_H); // 체크박스·[지금 실행]이 행 높이 안에서 Fitts 하한을 지킨다
+  });
+
+  it("한 줄 32 · 두 줄 48 — LIST_ROW_H(홈 목록·/spotlight 카드 행)는 표 행보다 한 줄(GAP.inner 두 칸)만큼 높다", () => {
+    expect(TABLE_ROW_H).toBeLessThan(LIST_ROW_H);
+    expect(LIST_ROW_H - TABLE_ROW_H).toBe(GAP.inner * 2);
+    expect(FS[0] * 1.4 * 2).toBeLessThan(LIST_ROW_H); // 두 줄은 48에 든다(목록 행 it와 같은 식)
+    expect(FS[0] * 1.4 * 2).toBeGreaterThan(TABLE_ROW_H); // 두 줄은 32에 안 든다 — 두 줄 행은 48을 써야 한다
   });
 });
 
