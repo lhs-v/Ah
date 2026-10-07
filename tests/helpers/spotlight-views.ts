@@ -23,6 +23,11 @@ export function cardView(over: Partial<CardView> = {}): CardView {
     occurredAt: new Date("2026-10-02T09:00:00").toISOString(),
     visited: false,
     dwellMs: 8000,
+    // 점수 재료(호버 도움말의 점수 줄) — 급증 0.9 × 크기 1.3 × 드묾 0.71 = 기본 0.83, × 신선도 0.5 = 0.42
+    factors: { kind: 0.9, magnitude: 1.3, rarity: 0.71, distance: 1, verify: 1 },
+    baseScore: 0.8307,
+    live: { freshness: 0.5, seen: 1, pref: 1, novelty: 1 },
+    score: 0.4154,
     ...over,
   };
 }

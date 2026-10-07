@@ -8,6 +8,7 @@
  *   ⑥ 메타 줄: 앵커 없음 = 근거 조각만(R37 — "잔여" 낱말 없음) · 근거 빈 문자열 = 앵커만(R40) · 둘 다 없으면 글자 자리 없음
  *   ⑦ 카드 안 간격은 GAP.inner 한 값(R18·R32) · 넘침은 내용 영역에서 자른다
  *   ⑧ ⋯ 메뉴 넷 — 조절 셋 + 왜 이 카드인가(/spotlight#카드)
+ *   ⑨ 호버 효과는 CSS 클래스(spot-card) · 끌어서 넘기기(touch-action: pan-y) · 호버 도움말(role=tooltip 세 줄, aria-describedby)
  */
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
@@ -16,6 +17,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import SpotlightCard, { WHY_LABEL, type SpotlightCardProps } from "@/app/home/spotlight-card";
 import { RESIDUAL_HUE } from "@/anchors/palette";
+import { KIND_META } from "@/spotlight/kinds";
 import { cardView, VIEW_NOW } from "../helpers/spotlight-views";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
@@ -207,6 +209,46 @@ describe("SpotlightCard — 메타 줄(R37·R40)", () => {
     const html = render({ card: cardView({ anchor: null, reason: "" }) });
     expect(metaOf(html)).toBe(EMPTY_STATUS);
     expect(html).toContain('aria-label="카드 메뉴"');
+  });
+});
+
+describe("SpotlightCard — 호버 도움말(카드 아래 role=tooltip)", () => {
+  it("닫혀 있으면 패널도 aria-describedby도 없다(없는 id를 가리키지 않는다)", () => {
+    const html = render();
+    expect(html).not.toContain('role="tooltip"');
+    expect(html).not.toContain("aria-describedby");
+  });
+
+  it("열리면 세 줄 — 종류 설명(KIND_META.describe) · 점수 한 줄(/spotlight와 같은 factorLine) · 대상 제목 전문 + 근거 조각 전문", () => {
+    const html = render({ initialTooltipOpen: true });
+    const m = html.match(/<div id="([^"]+)" role="tooltip"[^>]*>([\s\S]*?)<\/div>/);
+    expect(m).not.toBeNull();
+    const [, id, body] = m!;
+    expect(html).toContain(`aria-describedby="${id}"`);
+    const lines = body.split("</p>").slice(0, -1);
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain(KIND_META.citation_surge.describe);
+    expect(lines[1]).toContain("종류 0.9 × 크기 1.3 × 드묾 0.71 × 거리 1.0 × 확인 1.0 = 기본 0.83 · × 신선도 0.5 × 본 횟수 1.0 × 내 조절 1.0 × 안 가본 곳 1.0 = 0.42");
+    expect(lines[2]).toContain("Proximal Policy Optimization Algorithms · 서재 7편이 인용");
+    // 카드 아래 · 같은 폭 · 메뉴와 같은 틀(surface·border·RADIUS·GAP.inner) · 메뉴(3) 아래 층(2)
+    expect(m![0]).toMatch(/position:absolute;top:calc\(100% \+ 8px\);left:-3px;right:-1px;z-index:2/);
+    expect(m![0]).toMatch(/padding:8px;[^"]*background:var\(--surface\);border:1px solid var\(--border\);border-radius:6px/);
+  });
+
+  it("근거 조각이 비면 셋째 줄은 제목만 — 구분점만 남기지 않는다", () => {
+    const html = render({ initialTooltipOpen: true, card: cardView({ reason: "" }) });
+    const body = html.match(/role="tooltip"[^>]*>([\s\S]*?)<\/div>/)![1];
+    expect(body).toContain(">Proximal Policy Optimization Algorithms</p>");
+    expect(body.split("</p>").slice(0, -1)).toHaveLength(3);
+  });
+
+  it("메뉴가 열려 있으면 패널은 닫힌다(둘이 겹치지 않게) · 패널에는 링크·버튼이 없다", () => {
+    const html = render({ initialTooltipOpen: true, initialMenuOpen: true });
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).not.toContain('role="tooltip"');
+    const open = render({ initialTooltipOpen: true });
+    expect(open.match(/<a /g) ?? []).toHaveLength(1);
+    expect(open.match(/<button /g) ?? []).toHaveLength(3);
   });
 });
 

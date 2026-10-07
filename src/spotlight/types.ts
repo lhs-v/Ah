@@ -73,10 +73,12 @@ export type LiveFactors = { freshness: number; seen: number; pref: number; novel
 /** score = baseScore × freshness × seen × pref × novelty (덱 추첨·/spotlight 순서 — 목록은 지금 덱 그대로, SP9) */
 export type ScoredCard = Card & { live: LiveFactors; score: number };
 
-/** 화면으로 내려가는 직렬화형(Date → ISO, 문장 조립 끝). */
+/** 화면으로 내려가는 직렬화형(Date → ISO, 문장 조립 끝). 점수 재료(factors·baseScore·live·score — ScoredCard의 것 그대로)도
+ *  싣는다: 홈 카드의 호버 도움말이 /spotlight와 같은 글자(factor-text.factorLine)로 "왜 이 점수인가"를 말한다. */
 export type CardView = {
   id: string; kind: KindId; family: Family; kindLabel: string; glyph: string; auto: boolean;
   subject: string; payload: string; delta: { text: string; tone: "up" | "down" } | null; reason: string;
   href: string; anchor: { name: string; hue: string } | null;
   occurredAt: string; visited: boolean; dwellMs: number;
+  factors: CardFactors; baseScore: number; live: LiveFactors; score: number;
 };

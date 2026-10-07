@@ -23,6 +23,7 @@ const NEW_PARTS = [...CLIENT_PARTS, "alert-row.tsx", "pending-block.tsx"];
 const ALLOWED = new Set([
   "react", "next/link", "@/app/api-call", "@/app/format-time", "@/app/nav-back", "@/anchors/palette",
   "@/app/no-log", "@/app/terms", "@/spotlight/kinds",
+  "@/spotlight/factor-text", // 요인 문장 한 벌(순수 — 카드 호버 도움말의 점수 줄이 /spotlight와 같은 글자)
   "next/navigation", // 무대가 덱·목록이 다 빠지면 router.refresh()로 서버에 다시 그리게 한다(빈 왼쪽 열 방지)
 ]);
 const SIBLINGS = new Set(["./home-scale", "./spotlight-rotation", "./spotlight-card", "./spotlight-list"]);

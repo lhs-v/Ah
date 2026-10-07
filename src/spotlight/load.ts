@@ -165,6 +165,8 @@ export async function toCardViews(db: Db, cards: ScoredCard[], visits: Map<strin
         subject: t.subject, payload: t.payload, delta: t.delta, reason: t.reason,
         href: c.href, anchor: anchorOf(c.anchorKey, labels),
         occurredAt: c.occurredAt.toISOString(), visited: visitedOf(c, visits), dwellMs: dwellMs(cardChars(t)),
+        // 점수 재료 — 홈 카드 도움말이 /spotlight와 같은 글자판(factor-text)으로 점수를 말한다.
+        factors: c.factors, baseScore: c.baseScore, live: c.live, score: c.score,
       });
     } catch (e) {
       failText(c, e instanceof Error ? e.message : String(e));

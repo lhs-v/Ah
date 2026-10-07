@@ -142,6 +142,8 @@ describe("toCardViews — 화면형 조립", () => {
         kind: s.kind, family: s.family, kindLabel: KIND_META[s.kind].label, glyph: FAMILY_GLYPH[s.family],
         auto: KIND_META[s.kind].auto, subject: t.subject, payload: t.payload, delta: t.delta, reason: t.reason,
         href: s.href, occurredAt: NOW.toISOString(), dwellMs: dwellMs(cardChars(t)),
+        // 점수 재료(홈 카드 도움말의 점수 줄 — /spotlight와 같은 글자판)
+        factors: s.factors, baseScore: s.baseScore, live: s.live, score: s.score,
       });
       expect(v.href).not.toContain("from="); // ?from은 화면이 붙인다(R10)
     }

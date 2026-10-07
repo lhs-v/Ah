@@ -29,13 +29,15 @@ export function isKindId(x: unknown): x is KindId {
 
 /**
  * label = 화면 종류 낱말(머리말 · 목록 아랫줄 — 모양은 갈래, 낱말은 종류), auto = LLM·큐레이터가 한 변경("자동" 태그 — 스펙 §5 요소 5).
+ * describe = 무엇이 생기면 이 카드가 뜨는지 한 문장(홈 카드 호버 도움말 첫 줄) — 각 수집기(collectors/*.ts)의 **실제 조건**에서 뽑은
+ * 말이라 조건을 바꾸면 이 문장도 같이 고친다(20~60자, 서로 다름 — tests/spotlight/kinds.test.ts).
  * 선택 칸 = 종류별 예외(판정 R4). 없으면(undefined) 갈래 규칙을 따른다:
  * - halfLifeDays: 정의돼 있으면 FAMILY_HALF_LIFE_DAYS 대신 이 값(null = 감쇠·만료 없음). null과 undefined는 뜻이 다르므로
  *   읽는 쪽은 `??`가 아니라 `!== undefined`로 가른다(R27 — `??`면 null이 갈래 값으로 떨어진다).
  * - seenRecoverDays: 본 횟수 할인이 원복되는 주기(일). 없으면 발견 갈래 14일, 그 밖은 원복 없음(score.ts seenRecoverDaysOf).
  */
 export type KindMeta = {
-  id: KindId; family: Family; base: number; label: string; auto: boolean;
+  id: KindId; family: Family; base: number; label: string; auto: boolean; describe: string;
   halfLifeDays?: number | null; seenRecoverDays?: number;
 };
 
@@ -46,25 +48,50 @@ export type KindMeta = {
 // venue_rank = "출처·순위 변동"(감사 B5 A98 — "게재처" 대신 "출처" 한 낱말, R35).
 // why_note·highlight는 반감기 null(내 기록은 늙지 않는다 — 수집기가 더 내지 않으면 expireMissing이 닫는다)이고
 // 본 횟수 원복 주기를 따로 갖는다(highlight 7일 · why_note 14일 — R4·R27).
+// describe의 출처(수집기 조건): concept_merge·rename = collectors/library.ts conceptLedger(applied ∧ 되돌림 없음 · 표기만 바뀐 개명 제외) ·
+// concept_new = conceptNew(CONCEPT_NEW_LATE_MS 24시간) · definition_change = definitionChange(DEFINITION_CHANGE_MIN_RATIO 0.3, create 제외) ·
+// author_corrected = authorCorrected(action=correct ∧ 되돌림 없음) · institution_change = institutionChange(before_id ≠ after_id, 첫 결정 제외 — R45) ·
+// citation_verified = citationVerified(CITATION_LLM_DECIDED, 로컬 하루) · citation_surge·milestone = 방출(events/paper-events.ts
+// isCitationSurge Δ≥100 ∨ (Δ≥30 ∧ ≥10%) · 서재 7일(NEWS_MIN_PAPER_AGE_DAYS) · CITATION_MILESTONES 1천~100만) · venue_rank =
+// paper_events venue_change·rank_change(source user는 filters가 뺀다) · author_profile = world.ts authorProfile(3편 · 기준선 · 상향만) ·
+// gap·unopened_hub·author_move·anchor_bridge = discovery.ts(GAP_MIN_CITERS 2 · UNOPENED_HUB_MIN_CITED 2 · AUTHOR_MOVE_MIN_PAPERS 2 +
+// 꼬리 2칸 · ANCHOR_BRIDGE_MAX_GAP 0.15 · MIN_PAIR_SHARE 0.7 · DISCOVERY_TOP 10) · why_note·highlight = mine.ts(방문 0 · 빈 줄 제외).
 export const KIND_META: Record<KindId, KindMeta> = {
-  concept_merge:      { id: "concept_merge",      family: "library",   base: 1.0,  label: "개념 병합",         auto: true },
-  concept_rename:     { id: "concept_rename",     family: "library",   base: 0.7,  label: "개념 개명",         auto: true },
-  concept_new:        { id: "concept_new",        family: "library",   base: 0.6,  label: "뒤늦게 생긴 개념",  auto: true },
-  definition_change:  { id: "definition_change",  family: "library",   base: 0.4,  label: "정의가 크게 바뀜",  auto: true },
-  author_corrected:   { id: "author_corrected",   family: "library",   base: 0.5,  label: "저자 신원 교정",    auto: true },
-  institution_change: { id: "institution_change", family: "library",   base: 0.5,  label: "기관 재지정",        auto: true }, // 첫 결정(승격)은 카드가 아니다(R45)
+  concept_merge:      { id: "concept_merge",      family: "library",   base: 1.0,  label: "개념 병합",         auto: true,
+                        describe: "개념 병합이 적용되고 되돌려지지 않았을 때 — 살아남은 개념이 대상(사람이 한 병합은 아님)" },
+  concept_rename:     { id: "concept_rename",     family: "library",   base: 0.7,  label: "개념 개명",         auto: true,
+                        describe: "개념 이름이 바뀌어 적용됐을 때 — 띄어쓰기·대소문자·기호만 다른 개명은 뺀다" },
+  concept_new:        { id: "concept_new",        family: "library",   base: 0.6,  label: "뒤늦게 생긴 개념",  auto: true,
+                        describe: "자동 승인 개념이 첫 논문 적재 24시간 뒤에 생겼을 때(적재와 함께 생긴 개념은 아님)" },
+  definition_change:  { id: "definition_change",  family: "library",   base: 0.4,  label: "정의가 크게 바뀜",  auto: true,
+                        describe: "개념·태스크 정의 절이 하루 사이 낱말 30% 이상 바뀌었을 때(처음 채움은 아님)" },
+  author_corrected:   { id: "author_corrected",   family: "library",   base: 0.5,  label: "저자 신원 교정",    auto: true,
+                        describe: "저자 검증기가 저자 신원을 교정하고 되돌려지지 않았을 때(내가 지정한 것은 아님)" },
+  institution_change: { id: "institution_change", family: "library",   base: 0.5,  label: "기관 재지정",        auto: true, // 첫 결정(승격)은 카드가 아니다(R45)
+                        describe: "별칭의 기관 결정이 다른 기관으로 바뀌었을 때(첫 결정은 아님) — 기관·하루로 한 장" },
   // LLM 인용 검증(verify.citation)의 하루치 판정 — 기관 재지정·저자 교정과 같은 급(LLM이 서재의 사실을 바꿨다). 인박스 스펙 §7 알림 행.
-  citation_verified:  { id: "citation_verified",  family: "library",   base: 0.5,  label: "인용 자동 확인",    auto: true },
-  citation_surge:     { id: "citation_surge",     family: "world",     base: 0.9,  label: "인용 급증",         auto: false },
-  citation_milestone: { id: "citation_milestone", family: "world",     base: 0.8,  label: "기록 갱신",         auto: false },
-  venue_rank:         { id: "venue_rank",         family: "world",     base: 0.6,  label: "출처·순위 변동",    auto: false },
-  author_profile:     { id: "author_profile",     family: "world",     base: 0.5,  label: "저자 프로필 변화",  auto: false },
-  gap:                { id: "gap",                family: "discovery", base: 0.6,  label: "수집 후보",         auto: false },
-  unopened_hub:       { id: "unopened_hub",       family: "discovery", base: 0.45, label: "서재의 중심 논문",  auto: false },
-  author_move:        { id: "author_move",        family: "discovery", base: 0.4,  label: "기관을 옮긴 저자",  auto: false },
-  anchor_bridge:      { id: "anchor_bridge",      family: "discovery", base: 0.4,  label: "두 앵커에 걸침",    auto: false },
-  why_note:           { id: "why_note",           family: "mine",      base: 0.7,  label: "왜 보나 메모",      auto: false, halfLifeDays: null, seenRecoverDays: 14 },
-  highlight:          { id: "highlight",          family: "mine",      base: 0.7,  label: "하이라이트 회수",   auto: false, halfLifeDays: null, seenRecoverDays: 7 },
+  citation_verified:  { id: "citation_verified",  family: "library",   base: 0.5,  label: "인용 자동 확인",    auto: true,
+                        describe: "LLM 인용 검증이 인용 쌍을 승인·거절한 날 — 로컬 날짜 하루가 한 장" },
+  citation_surge:     { id: "citation_surge",     family: "world",     base: 0.9,  label: "인용 급증",         auto: false,
+                        describe: "수확에서 피인용이 +100 이상, 또는 +30 이상이며 10% 이상 늘었을 때(서재 7일 넘은 논문)" },
+  citation_milestone: { id: "citation_milestone", family: "world",     base: 0.8,  label: "기록 갱신",         auto: false,
+                        describe: "피인용이 1천·5천·1만·5만·10만·50만·100만 문턱을 넘었을 때(가장 큰 문턱 하나)" },
+  venue_rank:         { id: "venue_rank",         family: "world",     base: 0.6,  label: "출처·순위 변동",    auto: false,
+                        describe: "출처가 지정·해제되거나 순위가 바뀐 소식이 남았을 때 — 내가 직접 지정한 출처는 아님" },
+  author_profile:     { id: "author_profile",     family: "world",     base: 0.5,  label: "저자 프로필 변화",  auto: false,
+                        describe: "서재 3편 이상 저자의 h-index 증가·새 논문·상위 10 진입 — 기준선 이후 상향 변화만" },
+  gap:                { id: "gap",                family: "discovery", base: 0.6,  label: "수집 후보",         auto: false,
+                        describe: "서재 논문 2편 이상이 인용하는데 서재에 없는 논문 — 인용 많은 순 상위 10" },
+  unopened_hub:       { id: "unopened_hub",       family: "discovery", base: 0.45, label: "서재의 중심 논문",  auto: false,
+                        describe: "서재 안에서 2편 이상이 인용하는데 한 번도 열지 않은 논문 — 상위 10" },
+  author_move:        { id: "author_move",        family: "discovery", base: 0.4,  label: "기관을 옮긴 저자",  auto: false,
+                        describe: "논문 소속 열에서 기관을 옮긴 저자(서재 2편 이상, 도착 기관이 2칸 이상 이어짐)" },
+  anchor_bridge:      { id: "anchor_bridge",      family: "discovery", base: 0.4,  label: "두 앵커에 걸침",    auto: false,
+                        describe: "앵커 분포 1·2위 차 0.15 이하이고 둘의 합이 0.7 이상인 개념·논문(범용 개념은 뺀다)" },
+  why_note:           { id: "why_note",           family: "mine",      base: 0.7,  label: "왜 보나 메모",      auto: false, halfLifeDays: null, seenRecoverDays: 14,
+                        describe: "왜 보나 메모가 있는데 아직 열지 않은 논문 — 열면 다음 회차에 닫힌다" },
+  highlight:          { id: "highlight",          family: "mine",      base: 0.7,  label: "하이라이트 회수",   auto: false, halfLifeDays: null, seenRecoverDays: 7,
+                        describe: "밑줄 한 줄이 한 장 — 지우기 전까지 다시 보여 준다(본 횟수 원복 7일)" },
 };
 
 /** 신선도 반감기(일) — 0.5^(경과일 ÷ 반감기). 발견 갈래는 null = 감쇠 없음(계산 시점의 사실이라 늙지 않는다 — 스펙 §3).

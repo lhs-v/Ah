@@ -53,6 +53,21 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
     expect(new Set(KIND_IDS.map((k) => KIND_META[k].label)).size).toBe(17);
   });
 
+  it("종류 설명(describe — 홈 카드 호버 도움말 첫 줄) — 17종 전부 20~60자 · 서로 다름 · 자리표시자 없음", () => {
+    const all = KIND_IDS.map((k) => KIND_META[k].describe);
+    expect(new Set(all).size).toBe(17);
+    for (const k of KIND_IDS) {
+      const d = KIND_META[k].describe;
+      expect({ k, ok: d.trim() === d && d.length >= 20 && d.length <= 60 }).toEqual({ k, ok: true });
+      expect(d).not.toMatch(/TODO|TBD|\.\.\.$/);
+    }
+    // 수집기 조건의 숫자가 문장에 있다(조건을 바꾸면 문장도 바꿔야 한다는 핀)
+    expect(KIND_META.definition_change.describe).toContain("30%");
+    expect(KIND_META.concept_new.describe).toContain("24시간");
+    expect(KIND_META.citation_surge.describe).toMatch(/\+100.*\+30.*10%/);
+    expect(KIND_META.anchor_bridge.describe).toContain("0.15");
+  });
+
   it("갈래 표 — 반감기(일)·글리프·낱말", () => {
     expect([...FAMILIES]).toEqual(["library", "world", "discovery", "mine"]);
     expect(FAMILY_HALF_LIFE_DAYS).toEqual({ library: 5, world: 3, discovery: null, mine: 7 });

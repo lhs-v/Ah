@@ -11,9 +11,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
-import {
-  FactorBreakdown, SpotlightTable, factorLine, fmtFactor, fmtScore, hashTargetOf, type SpotlightRow,
-} from "@/app/spotlight/spotlight-table";
+import { FactorBreakdown, SpotlightTable, hashTargetOf, type SpotlightRow } from "@/app/spotlight/spotlight-table";
+import { factorLine, fmtFactor, fmtScore } from "@/spotlight/factor-text";
 import { withFrom } from "@/app/nav-back";
 import { fmtDate } from "@/app/format-time";
 import { RESIDUAL_HUE, hueForPosition } from "@/anchors/palette";
@@ -44,13 +43,12 @@ const view = (over: Partial<CardView>): CardView => ({
   subject: "Attention Is All You Need", payload: "100 → 180", delta: { text: "+80", tone: "up" }, reason: "서재 3편이 인용",
   href: "/papers/p1", anchor: { name: "Reasoning", hue: hueForPosition(0) },
   occurredAt: new Date(NOW - 2 * 86_400_000).toISOString(), visited: false, dwellMs: 6000,
+  factors: { kind: 0.9, magnitude: 1.3, rarity: 0.71, distance: 1, verify: 1 },
+  baseScore: 0.8307, live: { freshness: 0.5, seen: 1, pref: 1, novelty: 1 }, score: 0.4154,
   ...over,
 });
 const row = (v: CardView, over: Partial<SpotlightRow> = {}): SpotlightRow => ({
-  view: v,
-  factors: { kind: 0.9, magnitude: 1.3, rarity: 0.71, distance: 1, verify: 1 },
-  baseScore: 0.8307, live: { freshness: 0.5, seen: 1, pref: 1, novelty: 1 },
-  score: 0.4154, seenCount: 0,
+  view: v, factors: v.factors, baseScore: v.baseScore, live: v.live, score: v.score, seenCount: 0,
   ...over,
 });
 const NO_RECORDS = { seen: 0, clicked: 0, visited: 0 };
@@ -95,6 +93,7 @@ describe("spotlight-table 클라 번들 규율", () => {
       "react", "next/navigation", "next/link", "@/app/api-call", "@/app/format-time", "@/app/nav-back",
       "@/app/home/home-scale", "@/app/home/spotlight-rotation", "@/anchors/palette", "@/lib/uuid",
       "@/spotlight/kinds", // import 0인 정본 표(갈래 이름)
+      "@/spotlight/factor-text", // 요인 문장 한 벌(순수 — 홈 카드 도움말과 같은 글자)
     ]);
     expect(valueImports(t).filter((s) => !allowed.has(s))).toEqual([]);
     expect(t).not.toMatch(/\bfetch\(/);
@@ -133,6 +132,14 @@ describe("hashTargetOf — /spotlight#<카드 id> 판정(순수)", () => {
 });
 
 describe("요인 내역 — 스펙 §7 '종류 0.9 × 크기 1.3 × … = 기본 0.xx' 그리고 '× 신선도 … = 0.xx'", () => {
+  it("글자판은 순수 모듈 src/spotlight/factor-text.ts 한 벌(값 import 0) — 표와 홈 카드 도움말이 같은 함수를 쓴다", () => {
+    const ft = read("src/spotlight/factor-text.ts");
+    expect(valueImports(ft)).toEqual([]);
+    const table = read("src/app/spotlight/spotlight-table.tsx");
+    expect(table).toMatch(/import \{[^}]*\bfactorLine\b[^}]*\} from "@\/spotlight\/factor-text"/);
+    expect(table).not.toMatch(/^export function (factorLine|fmtFactor|fmtScore)\b/m);
+    expect(read("src/app/home/spotlight-card.tsx")).toMatch(/import \{[^}]*\bfactorLine\b[^}]*\} from "@\/spotlight\/factor-text"/);
+  });
   it("factorLine — 기본 다섯(잡) 한 줄 · 요청 시 넷 한 줄, 우변은 저장·계산된 점수", () => {
     expect(factorLine(row(view({})))).toEqual({
       base: "종류 0.9 × 크기 1.3 × 드묾 0.71 × 거리 1.0 × 확인 1.0 = 기본 0.83",

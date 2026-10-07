@@ -13,6 +13,7 @@ import type { CardFactors, CardView, LiveFactors } from "@/spotlight/types";
 import type { FeedbackAction } from "@/app/api/spotlight/shared";
 import type { MenuAction } from "@/app/home/spotlight-rotation";
 import { FAMILY_LABEL, type KindId } from "@/spotlight/kinds";
+import { factorLine, factorTerms, fmtFactor, fmtScore } from "@/spotlight/factor-text";
 
 /**
  * /spotlight 표(스펙 §7 · SP13) — 전 카드 점수순 + 행 펼침 요인 내역 + 종류별 조절 되돌리기 + 숨긴 카드 복구 + 기록 초기화.
@@ -23,6 +24,7 @@ import { FAMILY_LABEL, type KindId } from "@/spotlight/kinds";
  * 행마다 되풀이하지 않는다).
  * 요인 내역은 요인 이름과 값을 한 칩에 짝지어 스펙의 곱셈식 순서대로 두 줄로 세운다(잡이 계산한 기본 점수 / 지금 곱하는 요인).
  * 1.0(영향 없음)인 요인은 흐리게, 움직인 요인은 진하게 — 어느 요인이 이 카드를 올리고 내렸는지가 한눈에 읽힌다.
+ * 항·글자판(factorTerms·factorLine·fmtFactor·fmtScore)은 src/spotlight/factor-text.ts 한 벌 — 홈 카드의 호버 도움말이 같은 글자를 쓴다.
  * 행 DOM id = 카드 id: 홈 카드 ⋯ "왜 이 카드인가"가 /spotlight#<id>로 오면 그 행을 펼치고 표시한다(브라우저가 그 자리로 스크롤).
  * 그 카드가 지금 행에 없으면(방문으로 빠짐·숨김·만료) 표 위에 한 줄로 알린다 — 말없이 맨 위만 보여 주지 않게(hashTargetOf).
  * 쓰기는 전부 apiCall → 성공이면 router.refresh()(서버 컴포넌트가 다시 읽는다), 실패는 그 조작이 있는 섹션 머리의 인라인
@@ -39,50 +41,6 @@ export type PrefRow = { kind: KindId; label: string; glyph: string; multiplier: 
 export type HiddenRow = { id: string; kindLabel: string; glyph: string; subject: string };
 /** 초기화가 지우는 기록의 양 — seen = 노출 합계, clicked = 눌러 본 카드 수, visited = 방문한 대상 수. */
 export type RecordCounts = { seen: number; clicked: number; visited: number };
-
-/** 기본 점수 요인(잡이 계산 — 스펙 §3 "요인" 첫 표)과 요청 시 요인(둘째 표) — 낱말은 스펙 §7 요인 내역 예 그대로. */
-const BASE_FACTORS: readonly (readonly [Exclude<keyof CardFactors, "demote">, string])[] = [
-  ["kind", "종류"], ["magnitude", "크기"], ["rarity", "드묾"], ["distance", "거리"], ["verify", "확인"],
-];
-const LIVE_FACTORS: readonly (readonly [keyof LiveFactors, string])[] = [
-  ["freshness", "신선도"], ["seen", "본 횟수"], ["pref", "내 조절"], ["novelty", "안 가본 곳"],
-];
-
-/** 요인 값 — 소수 둘째 자리에서 끝 0 하나만 뗀다(1.0 · 0.5 · 1.15). 자릿수가 들쭉날쭉하지 않아 칩끼리 비교가 된다. */
-export function fmtFactor(n: number): string {
-  return Number.isFinite(n) ? n.toFixed(2).replace(/0$/, "") : "—";
-}
-
-/** 점수 — 소수 둘째 자리 고정. 0이 아닌데 0.01 미만이면 "<0.01"("0.00"은 "점수 없음"으로 읽힌다 — 신선도가 거의 끝난 카드). */
-export function fmtScore(n: number): string {
-  if (!Number.isFinite(n)) return "—";
-  return n > 0 && n < 0.005 ? "<0.01" : n.toFixed(2);
-}
-
-type Term = { label: string; value: number; neutral: boolean };
-type Terms = { base: Term[]; baseScore: number; live: Term[]; score: number };
-
-/** 곱셈식의 항. kind(종류 기본값)는 곱하는 배수가 아니라 출발값이라 "영향 없음"으로 흐리게 하지 않는다. */
-function factorTerms(r: Pick<SpotlightRow, "factors" | "baseScore" | "live" | "score">): Terms {
-  const term = (label: string, value: number, multiplier: boolean): Term => ({ label, value, neutral: multiplier && fmtFactor(value) === "1.0" });
-  // 낮춤(demote)은 수집기가 낮춘 카드에만 있다(옛 행·보통 카드엔 키가 없다) — 1이 아닐 때만 확인 뒤에 한 항으로 붙인다.
-  const demote = r.factors.demote;
-  const demoteTerm = demote != null && fmtFactor(demote) !== "1.0" ? [term("낮춤", demote, true)] : [];
-  return {
-    base: [...BASE_FACTORS.map(([k, label]) => term(label, r.factors[k], k !== "kind")), ...demoteTerm],
-    baseScore: r.baseScore,
-    live: LIVE_FACTORS.map(([k, label]) => term(label, r.live[k], true)),
-    score: r.score,
-  };
-}
-
-/** 요인 내역 두 줄의 글자판(스펙 §7) — 우변은 저장·계산된 점수다(반올림한 요인을 다시 곱하지 않는다 — 표기 오차를 점수로
- *  만들지 않게). 화면은 같은 항을 칩으로 그리고, 이 글자판은 행의 title(복사·보조기기용)이 된다. */
-export function factorLine(r: Pick<SpotlightRow, "factors" | "baseScore" | "live" | "score">): { base: string; live: string } {
-  const t = factorTerms(r);
-  const join = (ts: Term[]) => ts.map((x) => `${x.label} ${fmtFactor(x.value)}`).join(" × ");
-  return { base: `${join(t.base)} = 기본 ${fmtScore(t.baseScore)}`, live: `× ${join(t.live)} = ${fmtScore(t.score)}` };
-}
 
 const btn: React.CSSProperties = {
   fontSize: FS_BADGE, minHeight: CHIP_MIN_H, padding: `0 ${GAP.inner}px`, borderRadius: RADIUS,

@@ -18,17 +18,24 @@
  *          그래도 넘치면 내용 영역이 자른다.
  *   끌기   마우스·터치로 가로 SWIPE_MIN_PX 이상 끌면 넘긴다(왼쪽 = 다음 · 오른쪽 = 이전, 판정은 rotation.swipeStep). 카드가 따라
  *          움직이는 효과·점 표시기는 없다(사용자 결정) — 페이드 전환은 go()가 한다. 세로는 페이지 스크롤(touch-action: pan-y).
+ *   도움말 마우스가 TOOLTIP_DELAY_MS 머물거나 키보드 포커스가 카드 안에 오면 카드 **아래**(같은 폭, 메뉴와 같은 틀)에 role=tooltip
+ *          패널(APG Tooltip — section의 aria-describedby) 세 줄: 종류 설명(KIND_META.describe) · 점수 한 줄(/spotlight와 같은
+ *          factorLine) · 잘린 내용 전체(대상 제목 전문 · 근거 조각 전문). 카드·패널을 떠나면·Esc·포커스가 나가면 닫힌다. 터치
+ *          포인터에는 뜨지 않는다(⋯ "왜 이 카드인가"가 그 역할). 메뉴가 열리면 닫는다(겹치지 않게). 열림 판정은 rotation.tooltipOpen.
  */
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import type { CardView } from "@/spotlight/types";
+import { KIND_META } from "@/spotlight/kinds";
+import { factorLine } from "@/spotlight/factor-text";
 import { RESIDUAL_HUE } from "@/anchors/palette";
 import { withFrom } from "@/app/nav-back";
 import {
   BAR_W, CTRL, DOT_D, FS, FS_BADGE, GAP, RADIUS, SPOTLIGHT_H, TAG_RADIUS,
 } from "./home-scale";
 import {
-  FADE_IN_MS, FADE_OUT_MS, SWIPE_MIN_PX, cardHref, swipeStep, timeLabel, toneColor, type MenuAction, type FeedbackNote,
+  FADE_IN_MS, FADE_OUT_MS, SWIPE_MIN_PX, TOOLTIP_DELAY_MS, cardHref, swipeStep, timeLabel, toneColor, tooltipOpen,
+  type MenuAction, type FeedbackNote,
 } from "./spotlight-rotation";
 
 /** ⋯ 메뉴(스펙 §5 끝) — 조절 셋은 POST /api/spotlight/feedback, 넷째는 점수 내역 페이지로 가는 링크. */
@@ -62,6 +69,8 @@ export type SpotlightCardProps = {
   onMenuOpenChange?: (open: boolean) => void;
   /** 메뉴 초기 펼침 — 정적 렌더 테스트가 펼친 마크업을 보기 위한 이음새(TriageChip initialOpen과 같은 관례). */
   initialMenuOpen?: boolean;
+  /** 호버 도움말 초기 열림(마우스가 머문 것으로 시작) — 같은 관례의 이음새. */
+  initialTooltipOpen?: boolean;
 };
 
 const ctlStyle = {
@@ -75,10 +84,18 @@ const menuItemStyle = {
   textDecoration: "none", whiteSpace: "nowrap",
 } as const;
 const oneLine = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 } as const;
+/** 도움말 패널의 한 줄 — 여백 없는 문단(패널의 gap이 줄 사이를 띄운다). */
+const tipLine = { margin: 0, minWidth: 0, overflowWrap: "anywhere" } as const;
 
 /** 메타 줄 글자 — 앵커 이름 · 근거 조각 중 있는 것만(R37·R40). 둘 다 없으면 빈 문자열(글자 자리를 그리지 않는다). */
 function metaText(card: CardView): string {
   return [card.anchor?.name ?? "", card.reason].filter((s) => s !== "").join(" · ");
+}
+
+/** 도움말 셋째 줄 — 카드에서 잘릴 수 있는 것의 전문: 대상 제목(카드는 2줄 clamp — 다 들어갔는지 알 수 없어 늘 싣는다) ·
+ *  근거 조각(메타 줄은 한 줄 말줄임). 빈 조각은 비운다(구분점만 남기지 않는다 — R40). */
+function tipFullText(card: CardView): string {
+  return [card.subject, card.reason].filter((s) => s !== "").join(" · ");
 }
 
 export default function SpotlightCard(props: SpotlightCardProps) {
@@ -95,6 +112,15 @@ export default function SpotlightCard(props: SpotlightCardProps) {
   // 새 pointerdown이 플래그를 비운다(click이 오지 않은 끌기가 다음 진짜 클릭을 막지 않게).
   const dragRef = useRef<{ id: number; x: number; y: number; captured: boolean } | null>(null);
   const swipedRef = useRef(false);
+  // 호버 도움말의 재료(열림 판정은 rotation.tooltipOpen): 머문 마우스(TOOLTIP_DELAY_MS 타이머) · 카드 안 키보드 포커스 ·
+  // 마지막 포인터가 터치인가 · Esc로 닫았나. 메뉴 열림은 위 menuOpen.
+  const tipId = useId();
+  const [hoverTip, setHoverTip] = useState(props.initialTooltipOpen === true);
+  const [focusIn, setFocusIn] = useState(false);
+  const [touch, setTouch] = useState(false);
+  const [tipDismissed, setTipDismissed] = useState(false);
+  const hoverTimerRef = useRef<number | undefined>(undefined);
+  const tipOpen = tooltipOpen({ hover: hoverTip, focusVisible: focusIn, touch, menuOpen, dismissed: tipDismissed });
   const rotating = total > 1;
   const hue = card.anchor?.hue ?? RESIDUAL_HUE;
   const when = timeLabel(card, now);
@@ -141,6 +167,9 @@ export default function SpotlightCard(props: SpotlightCardProps) {
     else props.onPrev();
   };
 
+  // 도움말 타이머 — 언마운트 때 버린다(카드가 바뀌어 사라진 부품이 상태를 세우지 않게).
+  useEffect(() => () => window.clearTimeout(hoverTimerRef.current), []);
+
   // 열림 상태를 무대에 알린다(멈춤 조건). 언마운트 때도 닫힘으로 — 무대가 열린 채로 기억하지 않게.
   const onMenuOpenChange = props.onMenuOpenChange;
   useEffect(() => {
@@ -167,25 +196,49 @@ export default function SpotlightCard(props: SpotlightCardProps) {
       aria-roledescription="slide"
       aria-label={`카드 ${index + 1} / ${total}`}
       className="spot-card"
-      onMouseEnter={() => props.onHoverChange?.(true)}
-      onMouseLeave={() => props.onHoverChange?.(false)}
-      onPointerDown={onPointerDown}
+      aria-describedby={tipOpen ? tipId : undefined}
+      // 도움말 패널은 section의 자식이라 카드 → 패널로 옮겨도 mouseleave가 오지 않는다(패널 위 = 카드 안). 떠나면 타이머·열림·Esc 닫힘을 비운다.
+      onMouseEnter={() => {
+        props.onHoverChange?.(true);
+        window.clearTimeout(hoverTimerRef.current);
+        hoverTimerRef.current = window.setTimeout(() => setHoverTip(true), TOOLTIP_DELAY_MS);
+      }}
+      onMouseLeave={() => {
+        props.onHoverChange?.(false);
+        window.clearTimeout(hoverTimerRef.current);
+        setHoverTip(false);
+        setTipDismissed(false);
+      }}
+      // 터치는 pointerenter·pointerdown이 흉내 낸 mouseenter보다 먼저 온다 — 그 전에 touch를 세워 도움말이 터치에 뜨지 않게.
+      onPointerEnter={(e) => setTouch(e.pointerType === "touch")}
+      onPointerDown={(e) => {
+        setTouch(e.pointerType === "touch");
+        onPointerDown(e);
+      }}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={() => {
         dragRef.current = null;
       }}
-      // 포커스 멈춤은 키보드 포커스(:focus-visible)만 — 마우스로 ›를 누른 뒤 버튼에 남은 포커스가 회전을 붙잡지 않게.
-      onFocus={(e) => props.onFocusVisibleChange?.(e.target.matches(":focus-visible"))}
+      // 포커스 멈춤은 키보드 포커스(:focus-visible)만 — 마우스로 ›를 누른 뒤 버튼에 남은 포커스가 회전을 붙잡지 않게. 도움말도 같은 판정.
+      onFocus={(e) => {
+        const visible = e.target.matches(":focus-visible");
+        props.onFocusVisibleChange?.(visible);
+        setFocusIn(visible);
+      }}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) {
           props.onFocusVisibleChange?.(false);
+          setFocusIn(false);
+          setTipDismissed(false);
           setMenuFor(null);
         }
       }}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
+          // 메뉴가 열려 있으면 메뉴를 먼저(기존 규칙), 아니면 도움말을 닫는다(APG Tooltip — Esc로 닫힘).
           if (menuOpen) closeMenu();
+          else if (tipOpen) setTipDismissed(true);
           return;
         }
         // 좌우 화살표는 카드 안에 포커스가 있을 때만 산다(이 핸들러가 카드에 붙어 있으므로). 메뉴 안에서는 넘기지 않는다.
@@ -335,6 +388,28 @@ export default function SpotlightCard(props: SpotlightCardProps) {
           </span>
         </div>
       </div>
+
+      {/* 호버 도움말(머리 주석 "도움말") — 카드 상자 바로 밑, 같은 폭(왼쪽 막대·오른쪽 테두리만큼 바깥으로), 메뉴와 같은 틀.
+          z-index 2 = 조작 묶음과 같은 층(덮개 1 위), 메뉴(3) 아래. 아래 목록(서재 소식)을 덮는다 — 툴팁이라 그래도 된다. */}
+      {tipOpen && (
+        <div
+          id={tipId}
+          role="tooltip"
+          data-spot-tip=""
+          style={{
+            position: "absolute", top: `calc(100% + ${GAP.inner}px)`, left: -BAR_W, right: -1, zIndex: 2,
+            display: "flex", flexDirection: "column", gap: GAP.inner, padding: GAP.inner, boxSizing: "border-box",
+            background: "var(--surface)", border: "1px solid var(--border)", borderRadius: RADIUS,
+            fontSize: FS[0], lineHeight: 1.3, color: "var(--text)",
+          }}
+        >
+          <p style={tipLine}>{KIND_META[card.kind].describe}</p>
+          <p style={{ ...tipLine, color: "var(--muted)", fontVariantNumeric: "tabular-nums" }}>
+            {`${factorLine(card).base} · ${factorLine(card).live}`}
+          </p>
+          <p style={tipLine}>{tipFullText(card)}</p>
+        </div>
+      )}
     </section>
   );
 }

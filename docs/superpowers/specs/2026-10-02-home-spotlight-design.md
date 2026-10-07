@@ -162,7 +162,7 @@
 
 ## §5 홈 화면(시안 D) — 배치와 블록 내부
 
-치수의 정본은 `home-scale.ts`. 추가 상수: `SPOTLIGHT_H 184`(초안 168에서 8pt 한 칸 — 2줄 대상 카드의 줄 높이 합 ≈141이 168의 내용 영역 134를 넘어 메타 줄이 잘렸다, 184면 내용 영역 150 · 1440×900 실측 8장 넘침 없음) · `LIST_ROW_H 48` · `LIST_TIME_W 56` · `PENDING_ROW_H 40` · `PENDING_COUNT_W 40` · `CTRL 28` · `ALERT_H 40` · `BAR_W 3`, 표 밖 값 `TAG_RADIUS 3` · `DOT_D 8` · `ROW_BAR_ALPHA 0.6`(덱 크기 `DECK_MAX 8`은 `src/spotlight/select.ts` — 기존 `FEED_MAX 5`는 사라졌다). 움직임·기록 상수(`FADE_IN_MS 150`·`FADE_OUT_MS 75`·`SEEN_VISIBLE_RATIO 0.5`·`FEEDBACK_NOTE_MS 3000`)는 `home/spotlight-rotation.ts`. 새 색 없음.
+치수의 정본은 `home-scale.ts`. 추가 상수: `SPOTLIGHT_H 184`(초안 168에서 8pt 한 칸 — 2줄 대상 카드의 줄 높이 합 ≈141이 168의 내용 영역 134를 넘어 메타 줄이 잘렸다, 184면 내용 영역 150 · 1440×900 실측 8장 넘침 없음) · `LIST_ROW_H 48` · `LIST_TIME_W 56` · `PENDING_ROW_H 40` · `PENDING_COUNT_W 40` · `CTRL 28` · `ALERT_H 40` · `BAR_W 3`, 표 밖 값 `TAG_RADIUS 3` · `DOT_D 8` · `ROW_BAR_ALPHA 0.6`(덱 크기 `DECK_MAX 8`은 `src/spotlight/select.ts` — 기존 `FEED_MAX 5`는 사라졌다). 움직임·기록·조작 상수(`FADE_IN_MS 150`·`FADE_OUT_MS 75`·`SEEN_VISIBLE_RATIO 0.5`·`FEEDBACK_NOTE_MS 3000`·`SWIPE_MIN_PX 40`·`TOOLTIP_DELAY_MS 400`)는 `home/spotlight-rotation.ts`. 새 색 없음.
 
 ```
 [경보 줄 — 이상 있을 때만, 전폭]
@@ -195,6 +195,8 @@
 | 13 | 업로드 | 기존 `UploadDock`, 오른쪽 열 맨 아래. 버튼은 강조 아님 | 가끔 하는 행동. 강조 버튼이 이미 있으면 업로드는 3차[^carbon-upload] |
 
 카드 `⋯` 메뉴: 이 종류 덜 보기(메타 줄에 "이 종류를 덜 보여 줍니다"를 보인 뒤 다음 카드로) · 이 종류 더 보기(확인 문구 "이 종류를 더 자주 보여 줍니다", 배수는 다음 덱부터) · 이 카드 그만 보기(즉시 덱·목록에서 빼고, 저장이 실패하면 그 자리에 되돌려 "조절을 저장하지 못했습니다") · 왜 이 카드인가(`/spotlight#카드`). 메뉴가 열린 동안 회전이 선다. 고르면 메뉴를 닫고 포커스를 ⋯ 버튼으로 돌린다.
+
+카드 호버 도움말: 마우스가 `TOOLTIP_DELAY_MS`(400ms — 지나가는 마우스에는 뜨지 않게) 머물거나 키보드 포커스가 카드 안에 오면 카드 바로 아래 같은 폭에 `role="tooltip"` 패널(section의 `aria-describedby`, 메뉴와 같은 틀, z 2 — 목록을 덮어도 된다) 세 줄 — 종류 설명(`KIND_META.describe`: 각 수집기의 실제 조건에서 뽑은 한 문장) · 점수 한 줄(`/spotlight`와 같은 `factorLine` — `src/spotlight/factor-text.ts` 한 벌, `CardView`에 `factors·baseScore·live·score`) · 대상 제목 전문 + 근거 조각 전문(카드에서 잘린 것). 카드·패널을 떠나면·Esc(메뉴가 열려 있으면 메뉴 먼저)·포커스가 나가면 닫히고, 터치 포인터와 메뉴가 열린 동안은 뜨지 않는다(열림 판정 `tooltipOpen`). 새 멈춤 조건은 없다(hover·포커스로 이미 멈춰 있다).
 
 ## §6 경보와 판단 대기(카드가 아니다 — 요청 시점)
 

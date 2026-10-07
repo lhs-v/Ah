@@ -10,7 +10,7 @@ import {
   FEEDBACK_NOTE_MS,
   stepIndex, chainStep, isPaused, autoRotates, liveMode, takeUnseen, seenPlan,
   deckOnWrap, dropCard, restoreCard, stageEmpty, feedbackNote, cardHref, toneColor, timeLabel, showsTime,
-  adoptServerDeck, SEEN_VISIBLE_RATIO, SWIPE_MIN_PX, swipeStep,
+  adoptServerDeck, SEEN_VISIBLE_RATIO, SWIPE_MIN_PX, swipeStep, TOOLTIP_DELAY_MS, tooltipOpen,
 } from "@/app/home/spotlight-rotation";
 import * as rotation from "@/app/home/spotlight-rotation";
 import { FAMILIES } from "@/spotlight/kinds";
@@ -76,6 +76,21 @@ describe("swipeStep — 끌어서 넘기기(마우스·터치)", () => {
     expect(swipeStep(-60, 60)).toBeNull();
     expect(swipeStep(-60, -80)).toBeNull();
     expect(swipeStep(Number.NaN, 0)).toBeNull();
+  });
+});
+
+describe("tooltipOpen — 호버 도움말 열림(카드 아래 role=tooltip)", () => {
+  const CLOSED = { hover: false, focusVisible: false, touch: false, menuOpen: false, dismissed: false };
+  it("머문 마우스(TOOLTIP_DELAY_MS 400 — 지나가는 마우스에는 뜨지 않게) 또는 키보드 포커스면 연다", () => {
+    expect(TOOLTIP_DELAY_MS).toBe(400);
+    expect(tooltipOpen(CLOSED)).toBe(false);
+    expect(tooltipOpen({ ...CLOSED, hover: true })).toBe(true);
+    expect(tooltipOpen({ ...CLOSED, focusVisible: true })).toBe(true);
+  });
+  it("터치 포인터 · ⋯ 메뉴 열림(겹치지 않게) · Esc로 닫음 — 하나라도 참이면 닫힌다", () => {
+    expect(tooltipOpen({ ...CLOSED, hover: true, touch: true })).toBe(false);
+    expect(tooltipOpen({ ...CLOSED, focusVisible: true, menuOpen: true })).toBe(false);
+    expect(tooltipOpen({ ...CLOSED, hover: true, dismissed: true })).toBe(false);
   });
 });
 
