@@ -92,6 +92,9 @@ describe("SpotlightCard — 구조 순서", () => {
     expect(html).toMatch(/<a [^>]*draggable="false"/);
     // 카드가 손가락을 따라 움직이는 효과·점 표시기는 없다(사용자 결정)
     expect(html).not.toMatch(/translateX|data-spot-dots/);
+    // 끌기가 확정된 동안(section data-dragging)은 글자 선택을 끈다 — 규칙은 CSS 한 줄
+    expect(fs.readFileSync(path.join(process.cwd(), "src", "app", "globals.css"), "utf8")).toMatch(/\.spot-card\[data-dragging\] \{\s*user-select: none;/);
+    expect(html).not.toContain("data-dragging"); // 끌지 않는 동안은 없다
   });
 });
 

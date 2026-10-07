@@ -112,6 +112,9 @@ export default function SpotlightCard(props: SpotlightCardProps) {
   // 새 pointerdown이 플래그를 비운다(click이 오지 않은 끌기가 다음 진짜 클릭을 막지 않게).
   const dragRef = useRef<{ id: number; x: number; y: number; captured: boolean } | null>(null);
   const swipedRef = useRef(false);
+  // 끌기가 확정된 동안(붙잡은 뒤 ~ pointerup/cancel) section에 data-dragging — globals.css가 그동안 글자 선택을 끈다
+  // (마우스로 카드 글자 위를 끌면 넘기기와 함께 텍스트 선택이 일어난다).
+  const [dragging, setDragging] = useState(false);
   // 호버 도움말의 재료(열림 판정은 rotation.tooltipOpen): 머문 마우스(TOOLTIP_DELAY_MS 타이머) · 카드 안 키보드 포커스 ·
   // 마지막 포인터가 터치인가 · Esc로 닫았나. 메뉴 열림은 위 menuOpen.
   const tipId = useId();
@@ -150,6 +153,7 @@ export default function SpotlightCard(props: SpotlightCardProps) {
     const d = dragRef.current;
     if (!d || d.captured || d.id !== e.pointerId || Math.abs(e.clientX - d.x) < SWIPE_MIN_PX) return;
     d.captured = true;
+    setDragging(true);
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -159,6 +163,7 @@ export default function SpotlightCard(props: SpotlightCardProps) {
   const onPointerUp = (e: React.PointerEvent<HTMLElement>) => {
     const d = dragRef.current;
     dragRef.current = null;
+    setDragging(false);
     if (!d || d.id !== e.pointerId) return;
     const step = swipeStep(e.clientX - d.x, e.clientY - d.y);
     if (step === null) return;
@@ -219,7 +224,9 @@ export default function SpotlightCard(props: SpotlightCardProps) {
       onPointerUp={onPointerUp}
       onPointerCancel={() => {
         dragRef.current = null;
+        setDragging(false);
       }}
+      data-dragging={dragging ? "" : undefined}
       // 포커스 멈춤은 키보드 포커스(:focus-visible)만 — 마우스로 ›를 누른 뒤 버튼에 남은 포커스가 회전을 붙잡지 않게. 도움말도 같은 판정.
       onFocus={(e) => {
         const visible = e.target.matches(":focus-visible");

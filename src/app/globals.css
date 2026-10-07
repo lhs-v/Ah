@@ -183,6 +183,11 @@ body {
 .spot-card:hover .spot-cover {
   text-decoration: underline;
 }
+/* 끌기가 확정된 동안(section data-dragging — 가로 SWIPE_MIN_PX를 넘어 포인터를 붙잡은 뒤 ~ 놓을 때까지) 글자 선택을 끈다 —
+   마우스로 글자 위를 끌면 넘기기와 함께 텍스트가 선택된다. */
+.spot-card[data-dragging] {
+  user-select: none;
+}
 .spot-ctl:hover {
   color: var(--text);
 }
