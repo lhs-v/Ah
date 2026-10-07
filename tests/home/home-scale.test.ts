@@ -11,7 +11,7 @@ import {
   DROPZONE_MIN_H, BUTTON_H, CONTENT_MAX_W, COL_MIN_W,
   CHIP_MIN_H, TWO_COL_MIN_W, LIST_ROW_H, LIST_TIME_W, RADIUS,
   SPOTLIGHT_H, PROSE_LINE_H, PROSE_LINES, PENDING_ROW_H, PENDING_COUNT_W, CTRL, ALERT_H,
-  BAR_W, TAG_RADIUS, DOT_D, ROW_BAR_ALPHA,
+  BAR_W, TAG_RADIUS, DOT_D, ROW_BAR_ALPHA, RAIL_W, INBOX_RAIL_W, PAGE_PAD,
 } from "@/app/home/home-scale";
 
 describe("home-scale — §2 비율 표", () => {
@@ -117,6 +117,31 @@ describe("home-scale — 시안 D(2026-10-02 스펙 §5)", () => {
     expect(TAG_RADIUS).toBe(RADIUS / 2);
     expect(DOT_D).toBe(8);
     expect(ROW_BAR_ALPHA).toBe(0.6);
+  });
+});
+
+// 2026-10-07 목적 기반 레이아웃 통일 1묶음 — 폭·레일·분기는 홈 표가 앱 공통 정본(스펙 §2 표 "앱 공통" 행). "같은 일 = 같은 값".
+describe("home-scale — 앱 공통 레이아웃(2026-10-07 통일 1묶음)", () => {
+  it("레일 240(Atlassian LEFT_SIDEBAR) · 인박스 이름은 별칭 · 레일-본문 간격은 1:3:4의 열 간격 32", () => {
+    expect(RAIL_W).toBe(240);
+    expect(INBOX_RAIL_W).toBe(RAIL_W);
+    expect(GAP.column).toBe(32);
+    expect(RAIL_W % 8).toBe(0);
+  });
+
+  it("인박스 레일 산식(흐름 줄 ≈ 197)은 240에도 성립하고, 본문은 레일+간격을 빼고도 640 이상 남는다(1120 − 272 = 848)", () => {
+    const row = BAR_W + GAP.inner * 2 + 13 * 10 + GAP.inner + PENDING_COUNT_W; // 막대 · 여백 · "수집 복구·메타 확인" · 간격 · 수 칸
+    expect(row).toBe(197);
+    expect(row).toBeLessThan(RAIL_W);
+    expect(CONTENT_MAX_W - (RAIL_W + GAP.column)).toBe(848);
+    expect(CONTENT_MAX_W - (RAIL_W + GAP.column)).toBeGreaterThanOrEqual(640);
+  });
+
+  it("페이지 여백 16은 8pt 두 칸(옛 '1rem'과 같은 값) · 분기는 960 하나(TWO_COL_MIN_W — 레일·2열·리더가 같이 쓴다)", () => {
+    expect(PAGE_PAD).toBe(16);
+    expect(PAGE_PAD).toBe(GAP.inner * 2);
+    expect(TWO_COL_MIN_W).toBe(960);
+    expect(TWO_COL_MIN_W).toBeGreaterThan(RAIL_W + GAP.column + 640); // 분기 바로 위에서도 본문 640 이상
   });
 });
 

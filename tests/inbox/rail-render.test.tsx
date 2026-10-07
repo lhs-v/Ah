@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import InboxRail from "@/app/inbox/inbox-rail";
 import { STREAM_GROUPS, STREAM_KEYS, STREAM_META } from "@/inbox/streams";
 import type { InboxCounts } from "@/inbox/counts";
-import { BAR_W, GAP, INBOX_RAIL_W, RADIUS, TWO_COL_MIN_W } from "@/app/home/home-scale";
+import { BAR_W, GAP, INBOX_RAIL_W, RADIUS, RAIL_W, TWO_COL_MIN_W } from "@/app/home/home-scale";
 
 const counts = (o: Partial<InboxCounts> = {}): InboxCounts => ({ repair: 0, author: 0, alias: 0, citation: 0, venue: 0, concept: 0, ...o });
 
@@ -52,8 +52,10 @@ describe("InboxRail", () => {
 describe("globals.css .inbox-* ↔ home-scale", () => {
   const css = fs.readFileSync(path.join(process.cwd(), "src", "app", "globals.css"), "utf8");
   const block = css.slice(css.indexOf(".inbox-cols"), css.lastIndexOf(".inbox-rail-row[aria-current=\"page\"]") + 200);
-  it("레일 폭·간격·막대·모서리·분기점이 표의 값", () => {
-    expect(block).toContain(`grid-template-columns: ${INBOX_RAIL_W}px minmax(0, 1fr)`);
+  it("레일 폭(RAIL_W 240 — 10-07 통일: 렌즈 레일과 한 값, 옛 224 없음)·간격·막대·모서리·분기점이 표의 값", () => {
+    expect(INBOX_RAIL_W).toBe(RAIL_W);
+    expect(block).toContain(`grid-template-columns: ${RAIL_W}px minmax(0, 1fr)`);
+    expect(block).not.toContain("224px");
     expect(block).toContain(`gap: ${GAP.block}px`);
     expect(block).toContain(`gap: ${GAP.column}px`);
     expect(block).toContain(`gap: ${GAP.inner}px`);

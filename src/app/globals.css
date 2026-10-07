@@ -213,7 +213,8 @@ body {
 }
 
 /* 인박스 레일 + 카드 무대(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §3). 값의 정본은 home-scale.ts —
-   24 = GAP.block · 32 = GAP.column · 8 = GAP.inner · 224 = INBOX_RAIL_W · 3 = BAR_W · 6 = RADIUS · 960 = TWO_COL_MIN_W.
+   24 = GAP.block · 32 = GAP.column · 8 = GAP.inner · 240 = RAIL_W(= INBOX_RAIL_W, 10-07 통일: 렌즈 레일과 한 값, 옛 224) · 3 = BAR_W ·
+   6 = RADIUS · 960 = TWO_COL_MIN_W.
    tests/inbox/rail-render.test.tsx가 숫자를 대조한다. 좁은 화면(기본): 레일이 위 가로 칩 줄, 묶음 제목은 접는다. */
 .inbox-cols {
   display: grid;
@@ -248,7 +249,7 @@ body {
 }
 @media (min-width: 960px) {
   .inbox-cols {
-    grid-template-columns: 224px minmax(0, 1fr);
+    grid-template-columns: 240px minmax(0, 1fr);
     gap: 32px;
     align-items: start;
   }
