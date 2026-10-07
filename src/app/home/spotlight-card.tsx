@@ -261,7 +261,7 @@ export default function SpotlightCard(props: SpotlightCardProps) {
       style={{
         position: "relative", height: SPOTLIGHT_H, boxSizing: "border-box", padding: GAP.inner * 2, minWidth: 0,
         display: "flex", flexDirection: "column",
-        background: "var(--surface)", border: "1px solid var(--border)", borderLeft: `${BAR_W}px solid ${hue}`,
+        background: "var(--surface)", borderWidth: 1, borderStyle: "solid", borderLeft: `${BAR_W}px solid ${hue}`,
         borderRadius: `0 ${RADIUS}px ${RADIUS}px 0`,
         // 가로 끌기는 넘기기, 세로는 그대로 페이지 스크롤(브라우저가 세로 팬을 가져가고 가로만 포인터 이벤트로 온다).
         touchAction: "pan-y",
