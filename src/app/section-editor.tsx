@@ -4,6 +4,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { EntityKind, SectionKey } from "@/classify/entity-description";
 import { saveSection, unlockSection } from "@/app/entity-sections-client";
+// 깊이 읽기(2026-10-07 통일 2묶음): 편집 칸은 절 본문 자리에서 열리므로 글 열 640(옛 760)과 같은 폭.
+import { READ_MEASURE_W } from "@/app/home/home-scale";
 
 // Pass D 프런트 Task 3 — 절 편집·잠금 해제(이 리포 최초의 "페이지 안 편집" 클라 컴포넌트).
 // 스펙 §6: ✎ → textarea → 저장(= actor 'user'·잠금). 편집 중 CWC 원문 대조(목업 ②).
@@ -88,7 +90,7 @@ export function SectionEditor(props: {
   }
 
   return (
-    <div style={{ marginTop: 6, maxWidth: 760, width: "100%" }}>
+    <div style={{ marginTop: 6, maxWidth: READ_MEASURE_W, width: "100%" }}>
       <textarea
         value={text}
         onChange={(e) => setText(e.target.value)}

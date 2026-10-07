@@ -77,13 +77,23 @@ describe("엔티티 상세 5면 — 틀 READ_FRAME_W·PAGE_PAD(옛 860·'1rem') 
     for (const bad of ["maxWidth: 860", "maxWidth: 760", '"1rem"']) expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
   });
   it("정의 본문 컨테이너(benchmarks·tasks page·concept-wiki)와 '달라진 것' 문단(authors·institutions)은 READ_MEASURE_W", () => {
-    for (const f of [["benchmarks", "[slug]", "page.tsx"], ["tasks", "[slug]", "page.tsx"], ["concepts", "concept-wiki.tsx"]]) {
+    for (const f of [
+      ["benchmarks", "[slug]", "page.tsx"], ["tasks", "[slug]", "page.tsx"], ["concepts", "concept-wiki.tsx"],
+      ["authors", "author-profile-section.tsx"], ["institutions", "institution-profile-section.tsx"],
+    ]) {
       expect({ f, has: code(src("app", ...f)).includes("<div style={{ marginTop: 16, maxWidth: READ_MEASURE_W }}>") }).toEqual({ f, has: true });
     }
     for (const dir of ["authors", "institutions"]) {
       expect({ dir, has: code(src("app", dir, "[slug]", "page.tsx")).includes('margin: "8px 0 0", maxWidth: READ_MEASURE_W }}>마지막 갱신에서 달라진 것') }).toEqual({ dir, has: true });
     }
     expect(code(src("app", "concepts", "concept-wiki.tsx"))).not.toContain("760");
+  });
+  it("글 열에 앉는 부품(section-editor 편집 칸·entity-refresh-button 블록)도 READ_MEASURE_W — 옛 760 없음", () => {
+    for (const f of ["section-editor.tsx", "entity-refresh-button.tsx"]) {
+      const body = code(src("app", f));
+      expect({ f, has: body.includes("maxWidth: READ_MEASURE_W") }).toEqual({ f, has: true });
+      expect({ f, old: body.includes("760") }).toEqual({ f, old: false });
+    }
   });
   it("entity-sections-view: 절·메타 줄·배너·CWC 접이식이 READ_MEASURE_W 넷 · 배너 글자 FS_READ·READ_LINE_H · 옛 760·12.5 없음", () => {
     const text = src("app", "entity-sections-view.tsx");

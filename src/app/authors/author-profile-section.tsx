@@ -8,13 +8,15 @@
 import type { AuthorDetail } from "@/classify/lens-queries";
 import { descriptionSourceLabel } from "@/classify/entity-description";
 import { ENTITY_MARKDOWN } from "@/app/entity-kind-ui";
+// 깊이 읽기(2026-10-07 통일 2묶음): 정의 본문의 글 열 640은 home-scale 정본(옛 760) — benchmarks·tasks의 정의 컨테이너와 같은 값.
+import { READ_MEASURE_W } from "@/app/home/home-scale";
 
 export function AuthorProfileSection({ detail: d }: { detail: AuthorDetail }) {
   const Markdown = ENTITY_MARKDOWN.author;
   const sourceLabel = descriptionSourceLabel(d.description.source);
   if (d.description.text) {
     return (
-      <div style={{ marginTop: 16, maxWidth: 760 }}>
+      <div style={{ marginTop: 16, maxWidth: READ_MEASURE_W }}>
         {sourceLabel && <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>{sourceLabel}</div>}
         <Markdown content={d.description.text} />
       </div>

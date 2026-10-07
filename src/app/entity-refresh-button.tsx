@@ -4,6 +4,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { cancelEntityRefresh, requestEntityRefresh } from "@/app/entity-refresh-client";
+// 깊이 읽기(2026-10-07 통일 2묶음): 이 블록의 폭은 그 아래 "달라진 것" 문단과 나란히 서는 값이라 글 열 640(옛 760)을 따른다.
+import { READ_MEASURE_W } from "@/app/home/home-scale";
 import {
   NO_PROFILE_PENDING_TEXT, REFRESH_PENDING_HINT, RUNNER_TIMING_NOTE,
   type EntityRefreshState, type RefreshKind,
@@ -51,7 +53,7 @@ export function EntityRefreshButton(props: { kind: RefreshKind; entityId: string
   const btnMuted: React.CSSProperties = { ...btn, border: "1px solid var(--border)", color: "var(--muted)", fontWeight: 400 };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: 760 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: READ_MEASURE_W }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <span data-refresh-state={state.state} style={{ fontSize: 13, color: "var(--text)" }}>{state.text}</span>
         {state.state === "requested" && state.warning && (
