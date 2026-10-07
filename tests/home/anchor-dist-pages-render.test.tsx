@@ -340,7 +340,7 @@ describe("VenueListBody", () => {
 /** 레일 요약 타일의 숫자 — `<div …>값</div><div …>라벨</div>`. 없으면 null. */
 const tileValue = (html: string, label: string) => {
   const side = html.slice(html.indexOf('class="anchor-rail-side"'));
-  const m = side.match(new RegExp(String.raw`font-size:16px;font-weight:600;color:var\(--text\)">([^<]*)</div><div style="font-size:11px;color:var\(--muted\)">${label.replace(/[()]/g, String.raw`\$&`)}</div>`));
+  const m = side.match(new RegExp(String.raw`font-size:17px;font-weight:600;color:var\(--text\)">([^<]*)</div><div style="font-size:11px;color:var\(--muted\)">${label.replace(/[()]/g, String.raw`\$&`)}</div>`));
   return m ? m[1] : null;
 };
 

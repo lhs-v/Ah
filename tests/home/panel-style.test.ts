@@ -21,8 +21,10 @@ describe("panel-style", () => {
     expect([SEG_ON_BG, TOGGLE_ON_BG]).toEqual(["#1e2a52", "#123a38"]);
     expect(GROUP_DIVIDER).toEqual({ borderTop: "1px solid var(--border)", margin: "8px 0" });
   });
-  it("순수 모듈(type import만) · 두 지도 창이 같은 PANEL을 쓴다(사본 재발 방지)", () => {
-    expect(src("panel-style.ts").match(/^import (?!type ).*$/m)).toBeNull();
+  it("순수 모듈(type import + 순수 상수 home-scale만) · 두 지도 창이 같은 PANEL을 쓴다(사본 재발 방지)", () => {
+    // 4묶음: 글자 크기는 home-scale 단(FS·FS_BADGE) — 런타임 의존 없는 상수 모듈이라 순수성은 그대로다.
+    const valueImports = src("panel-style.ts").match(/^import (?!type ).*$/gm) ?? [];
+    expect(valueImports).toEqual(['import { FS, FS_BADGE } from "@/app/home/home-scale";']);
     expect(src("graph3-client.tsx")).toContain("style={PANEL");
     expect(src("entity-map-client.tsx")).toContain("style={PANEL}");
     for (const f of ["graph3-client.tsx", "entity-map-legend.tsx", "entity-map-client.tsx"]) {

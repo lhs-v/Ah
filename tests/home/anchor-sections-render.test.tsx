@@ -375,18 +375,18 @@ describe("AnchorRail", () => {
     expect(html).not.toContain("지도 범례에서 순서·색 바꾸기");
   });
 
-  it("요약 = 2열 숫자 타일 — 숫자(16px·600·text) 위, 라벨(11px·muted) 아래, surface·border·radius 6·padding 6px 8px · '요약' 소제목 유지", () => {
+  it("요약 = 2열 숫자 타일 — 숫자(FS[1] 17·600·text — 4묶음, 옛 16) 위, 라벨(FS_BADGE 11·muted) 아래, surface·border·radius 6·padding 6px 8px · '요약' 소제목 유지", () => {
     const side = sideOf(render(v({ anchor: "a0" })));
     expect(side).toContain("요약");
     expect(side).toContain("display:grid;grid-template-columns:1fr 1fr;gap:6px");
-    expect(side).toContain('<div style="font-size:16px;font-weight:600;color:var(--text)">10</div><div style="font-size:11px;color:var(--muted)">개념</div>');
-    expect(side).toContain('<div style="font-size:16px;font-weight:600;color:var(--text)">4</div><div style="font-size:11px;color:var(--muted)">2편 이상</div>');
+    expect(side).toContain('<div style="font-size:17px;font-weight:600;color:var(--text)">10</div><div style="font-size:11px;color:var(--muted)">개념</div>');
+    expect(side).toContain('<div style="font-size:17px;font-weight:600;color:var(--text)">4</div><div style="font-size:11px;color:var(--muted)">2편 이상</div>');
     expect(side).toContain("background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:6px 8px");
   });
 
   it("타일이 홀수면 마지막 타일은 한 칸(span 없음) · 문자열 값도 그대로", () => {
     const side = sideOf(render(v(), 2, [{ label: "논문", value: 80 }, { label: "개념", value: 10 }, { label: "공통", value: "3" }]));
-    expect(side.match(/font-size:16px;font-weight:600/g)).toHaveLength(3);
+    expect(side.match(/font-size:17px;font-weight:600/g)).toHaveLength(3);
     expect(side).not.toContain("grid-column");
     expect(side).toContain(">3</div>");
   });

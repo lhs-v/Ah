@@ -110,7 +110,7 @@ describe("ConceptListBody", () => {
     expect(html).toContain("앵커 3");
     expect(html).toContain("잔여 2");
     // 레일 = 숫자 타일(숫자 위 · 라벨 아래)
-    const tile = (v: number, label: string) => `font-size:16px;font-weight:600;color:var(--text)">${v}</div><div style="font-size:11px;color:var(--muted)">${label}</div>`;
+    const tile = (v: number, label: string) => `font-size:17px;font-weight:600;color:var(--text)">${v}</div><div style="font-size:11px;color:var(--muted)">${label}</div>`;
     expect(html).toContain(tile(6, "개념"));
     expect(html).toContain(tile(3, "2편 이상"));
     expect(html).toContain(tile(2, "잔여"));
@@ -200,7 +200,7 @@ describe("ConceptListBody", () => {
     const body = bodyOf(html);
     expect(html).not.toContain('role="row"'); // 표 밖 — role·aria-sort 없음
     expect(html).not.toContain("aria-sort");
-    expect(html.match(/border-bottom:1px solid var\(--border\);font-size:12px;color:var\(--muted\)/g)).toHaveLength(1); // 열 머리 1회
+    expect(html.match(/border-bottom:1px solid var\(--border\);font-size:13px;color:var\(--muted\)/g)).toHaveLength(1); // 열 머리 1회(FS[0] — 4묶음, 옛 12)
     expect(html).toMatch(/href="\/concepts\?anchor=a0"[^>]*>▼ 편수/);
     expect(html).toMatch(/href="\/concepts\?anchor=a0&amp;sort=anchor"[^>]*>Language Models 비율/);
     expect(html).toMatch(/href="\/concepts\?anchor=a0&amp;sort=recent"[^>]*>연도/);

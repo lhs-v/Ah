@@ -48,7 +48,7 @@ describe("/anchors — 폭 CONTENT_MAX_W · 2열 분기 TWO_COL_MIN_W", () => {
     const text = code(src("app", "anchors", "anchors-client.tsx"));
     expect(text).toContain("@media (min-width: ${TWO_COL_MIN_W}px) { .anchors-grid");
     expect(text).not.toContain("MAIN_W");
-    expect(text).toMatch(/import \{ TWO_COL_MIN_W \} from "@\/app\/home\/home-scale"/);
+    expect(text).toMatch(/import \{ FS, FS_BADGE, TWO_COL_MIN_W \} from "@\/app\/home\/home-scale"/);
   });
 });
 
@@ -56,7 +56,7 @@ describe("서재 /library — 폭 CONTENT_MAX_W · 여백 PAGE_PAD(옛 900·'1re
   it("main이 home-scale 이름으로 적혀 있다", () => {
     const text = src("app", "library", "page.tsx");
     expect(code(text)).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD }}>');
-    expect(text).toMatch(/import \{ CONTENT_MAX_W, PAGE_PAD \} from "\.\.\/home\/home-scale"/);
+    expect(text).toMatch(/import \{ CONTENT_MAX_W, FS, FS_BADGE, PAGE_PAD \} from "\.\.\/home\/home-scale"/);
     expect(code(text)).not.toContain("maxWidth: 900");
   });
 });
@@ -106,7 +106,7 @@ describe("/status/jobs — main 1000·'1rem'·20 → CONTENT_MAX_W·PAGE_PAD·GA
     const text = src("app", "status", "jobs", "page.tsx");
     const body = code(text);
     expect(body).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD, display: "flex", flexDirection: "column", gap: GAP.block }}>');
-    expect(text).toMatch(/import \{ CONTENT_MAX_W, GAP, PAGE_PAD \} from "@\/app\/home\/home-scale"/);
+    expect(text).toMatch(/import \{ CONTENT_MAX_W, FS, GAP, PAGE_PAD \} from "@\/app\/home\/home-scale"/);
     for (const bad of ["maxWidth: 1000", '"1rem"', "gap: 20"]) expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
   });
   it("jobs-table·job-row — 머리·행이 minHeight TABLE_ROW_H·좌우 GAP.inner(옛 '0.3rem 0.4rem'), 주기/상한 칸 NUM_CELL, HIT = CHIP_MIN_H", () => {
@@ -118,9 +118,9 @@ describe("/status/jobs — main 1000·'1rem'·20 → CONTENT_MAX_W·PAGE_PAD·GA
     }
     expect(table).not.toContain("gap: 8");
     expect(table).toContain("style={JOB_NUM_HEADERS.has(h) ? NUM_CELL : undefined}");
-    expect(row).toContain("<span style={{ ...NUM_CELL, fontSize: 12, color: \"var(--muted)\" }}>{row.cadence}</span>");
+    expect(row).toContain("<span style={{ ...NUM_CELL, fontSize: FS[0], color: \"var(--muted)\" }}>{row.cadence}</span>");
     expect(row).toContain("const HIT = CHIP_MIN_H;");
-    expect(src("app", "status", "jobs", "job-row.tsx")).toMatch(/import \{ CHIP_MIN_H, GAP, TABLE_ROW_H \} from "@\/app\/home\/home-scale"/);
+    expect(src("app", "status", "jobs", "job-row.tsx")).toMatch(/import \{ CHIP_MIN_H, FS, FS_BADGE, GAP, TABLE_ROW_H \} from "@\/app\/home\/home-scale"/);
   });
   it("history-table — 시각 열 152 한 줄 병기(옛 84 두 줄·10px 없음) · 행 rowBase(TABLE_ROW_H·GAP.inner) · 소요 NUM_CELL · minWidth 720(옛 640)", () => {
     const text = src("app", "status", "jobs", "history-table.tsx");
@@ -130,7 +130,7 @@ describe("/status/jobs — main 1000·'1rem'·20 → CONTENT_MAX_W·PAGE_PAD·GA
     expect(body).toContain("gap: GAP.inner, alignItems: \"center\", minHeight: TABLE_ROW_H, padding: `0 ${GAP.inner}px`");
     expect(body).toContain("<span style={NUM_CELL}>소요</span>");
     expect(body).toContain("{fmtWhen(started, props.now)} · {fmtAbs(started)}");
-    expect(text).toMatch(/import \{ GAP, TABLE_ROW_H \} from "@\/app\/home\/home-scale"/);
+    expect(text).toMatch(/import \{ FS, FS_BADGE, GAP, TABLE_ROW_H \} from "@\/app\/home\/home-scale"/);
     // 잡 필터 select의 "0.2rem 0.4rem"은 컨트롤 안쪽 여백(4묶음) — 행 여백 "0.3rem 0.4rem"·"0.4rem"만 없음을 본다.
     for (const bad of ["84px", "fontSize: 10", "minWidth: 640", "0.3rem", 'padding: "0.4rem"', "gap: 8"]) expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
   });
@@ -147,7 +147,7 @@ describe("/gaps — main 800·'1rem' → CONTENT_MAX_W·PAGE_PAD · 세 표 행 
   const body = code(text);
   it("main·import", () => {
     expect(body).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD }}>');
-    expect(text).toMatch(/import \{ CONTENT_MAX_W, GAP, PAGE_PAD, READ_MEASURE_W, TABLE_ROW_H \} from "@\/app\/home\/home-scale"/);
+    expect(text).toMatch(/import \{ CONTENT_MAX_W, FS, GAP, PAGE_PAD, READ_MEASURE_W, TABLE_ROW_H \} from "@\/app\/home\/home-scale"/);
   });
   it("칸 문법 한 벌 — cell·numCell·titleCell·headRow·bodyRow · 표 셋이 같은 이름을 쓴다", () => {
     expect(body).toContain("const cell: React.CSSProperties = { padding: `${GAP.inner / 2}px ${GAP.inner}px` };");
@@ -183,7 +183,8 @@ describe("엔티티 상세 5면 — 틀 READ_FRAME_W·PAGE_PAD(옛 860·'1rem') 
     const text = src("app", dir, "[slug]", "page.tsx");
     const body = code(text);
     expect(body).toContain('<main style={{ maxWidth: READ_FRAME_W, margin: "0 auto", padding: PAGE_PAD }}>');
-    expect(text).toMatch(/import \{ PAGE_PAD, READ_FRAME_W(, READ_MEASURE_W)? \} from "@\/app\/home\/home-scale"/);
+    // 4묶음: 글자 단 FS(태스크는 배지 FS_BADGE도)가 같은 import 줄에 붙었다.
+    expect(text).toMatch(/import \{ FS, (FS_BADGE, )?PAGE_PAD, READ_FRAME_W(, READ_MEASURE_W)? \} from "@\/app\/home\/home-scale"/);
     for (const bad of ["maxWidth: 860", "maxWidth: 760", '"1rem"']) expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
   });
   it("정의 본문 컨테이너(benchmarks·tasks page·concept-wiki)와 '달라진 것' 문단(authors·institutions)은 READ_MEASURE_W", () => {
@@ -210,7 +211,7 @@ describe("엔티티 상세 5면 — 틀 READ_FRAME_W·PAGE_PAD(옛 860·'1rem') 
     const body = code(text);
     expect(body.match(/maxWidth: READ_MEASURE_W/g)).toHaveLength(4);
     expect(body).toContain("fontSize: FS_READ, lineHeight: READ_LINE_H");
-    expect(text).toMatch(/import \{ FS_READ, READ_LINE_H, READ_MEASURE_W \} from "@\/app\/home\/home-scale"/);
+    expect(text).toMatch(/import \{ FS, FS_BADGE, FS_READ, READ_LINE_H, READ_MEASURE_W \} from "@\/app\/home\/home-scale"/);
     for (const bad of ["760", "12.5"]) expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
   });
   it("lens-markdown(ConceptMarkdown·TaskMarkdown — 소비처는 상세 5면뿐): 본문 FS_READ·READ_LINE_H 둘 · 옛 14/1.6 없음", () => {
@@ -229,7 +230,7 @@ describe("/review — 읽기 틀(1묶음의 1120에서 864로) · 인용문·메
     expect(body).toContain('<main style={{ maxWidth: READ_FRAME_W, margin: "0 auto", padding: PAGE_PAD }}>');
     expect(body.match(/maxWidth: READ_MEASURE_W/g)).toHaveLength(3);
     expect(body).toContain("fontSize: FS_READ, lineHeight: READ_LINE_H");
-    expect(text).toMatch(/import \{ FS_READ, PAGE_PAD, READ_FRAME_W, READ_LINE_H, READ_MEASURE_W \} from "@\/app\/home\/home-scale"/);
+    expect(text).toMatch(/import \{ FS, FS_BADGE, FS_READ, PAGE_PAD, READ_FRAME_W, READ_LINE_H, READ_MEASURE_W \} from "@\/app\/home\/home-scale"/);
   });
   it("옛 값(1120 상수·860·'1rem'·15/1.65 리터럴)이 없다", () => {
     for (const bad of ["CONTENT_MAX_W", "860", '"1rem"', "fontSize: 15,", "1.65"]) expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
@@ -240,7 +241,7 @@ describe("리더 /papers/[id] — 세로 스택 분기 TWO_COL_MIN_W(옛 900)", 
   it("reader-shell의 미디어 쿼리가 분기 − 1(홈·인박스 min-width 960과 같은 경계)로 적혀 있다", () => {
     const text = src("app", "papers", "[id]", "reader-shell.tsx");
     expect(code(text)).toContain("@media (max-width: ${TWO_COL_MIN_W - 1}px) {");
-    expect(text).toMatch(/import \{ TWO_COL_MIN_W \} from "@\/app\/home\/home-scale"/);
+    expect(text).toMatch(/import \{ FS, FS_BADGE, TWO_COL_MIN_W \} from "@\/app\/home\/home-scale"/);
     expect(code(text)).not.toContain("900px");
   });
 });
@@ -249,7 +250,7 @@ describe("공용 loading·error·not-found — 폭 CONTENT_MAX_W·PAGE_PAD(옛 8
   it.each([["loading"], ["error"], ["not-found"]])("%s.tsx main 폭", (name) => {
     const text = src("app", `${name}.tsx`);
     expect(code(text)).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD }}');
-    expect(text).toMatch(/import \{ CONTENT_MAX_W, PAGE_PAD \} from "@\/app\/home\/home-scale"/);
+    expect(text).toMatch(/import \{ CONTENT_MAX_W, FS, PAGE_PAD \} from "@\/app\/home\/home-scale"/);
     for (const bad of ["860", '"1rem"']) expect({ bad, has: code(text).includes(bad) }).toEqual({ bad, has: false });
   });
 });
@@ -277,7 +278,7 @@ describe("논문 페이지 노트 열 — 글 문단만 640(CSS 리터럴 ↔ RE
     const body = code(text);
     expect(body.match(/fontSize: FS_READ, lineHeight: READ_LINE_H/g)).toHaveLength(2);
     expect(body).toContain('role="heading" aria-level={3} style={{ fontSize: FS[1], fontWeight: 700');
-    expect(text).toMatch(/import \{ FS, FS_READ, READ_LINE_H \} from "@\/app\/home\/home-scale"/);
+    expect(text).toMatch(/import \{ FS, FS_BADGE, FS_READ, READ_LINE_H \} from "@\/app\/home\/home-scale"/);
     for (const bad of ["14.5", "15.5", "1.75"]) expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
   });
 });
