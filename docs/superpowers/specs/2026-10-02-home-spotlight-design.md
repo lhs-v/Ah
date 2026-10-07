@@ -34,7 +34,7 @@
 
 ```
 데몬(잡 spotlight)                                   홈 요청
- collect ─ 수집기 17개(종류 20) ─┐                   read ─ active 카드 + 조절 + 방문(순차) → 만료·방문으로 풀린 카드 제외
+ collect ─ 수집기 19개(종류 25) ─┐                   read ─ active 카드 + 조절 + 방문(순차) → 만료·방문으로 풀린 카드 제외
  filter  ─ 보여 주면 안 되는 것 제거                   personalize ─ 신선도·본 횟수·내 조절·안 가본 곳
  score   ─ 기본 점수(요인별 값 저장)                   select ─ 대상별 최고점 1장 → 첫 장 최고점 + 가중 추첨 × 두 덱(읽을 거리 = 카드 · 변화 = 목록)
  store   ─ spotlight_cards upsert·만료·오래된 행 삭제   record ─ 노출·클릭·조절·방문 (클라이언트 → API)
@@ -42,13 +42,13 @@
 
 | 파일 | 책임 | 순수 |
 |---|---|---|
-| `kinds.ts` | 종류 20종의 정본 표(`KIND_META`): 갈래(5 — 변화 넷 + 읽을 거리 `reading`, 10-07)·기본값·화면 낱말·자동 여부 + 종류별 예외(`halfLifeDays`·`seenRecoverDays`). 갈래 반감기·글리프·낱말, `SUBJECT_KINDS`·`CARD_STATUSES`·`SEEN_MIN_MS`(2초)·`visitKey`. **import 0**(클라이언트·`schema.ts`도 읽는다) | ○ |
-| `types.ts` | `PayloadOf`(종류별 재료) · `CardDraft`(수집기 출력) · `Card`(저장 행 + 요인) · `ScoredCard` · `CardView`(화면형 — `bodyStyle` figure/prose: 변화 값 칸이 숫자 한 줄인가 문장 2줄인가, 읽을 거리 = prose) | ○ |
-| `collectors/*.ts` | 수집기 17개 — 종류 하나, 또는 한 질의를 나누는 종류 묶음 하나(`concept_ledger` = 병합·개명, `paper_events` = 급증·기록 갱신·출처/순위)가 `Collector { name, kinds, collect(ctx) }`. 파일은 갈래별(`library` 6 · `world` 2 · `discovery` 4 · `mine` 2 · `reading` 3) + `ctx.ts`(계약·주 앵커·되돌아볼 창·회차 메모 `internalCites`) + `index.ts`(목록 한 벌, 갈래 순) | DB 읽기 |
+| `kinds.ts` | 종류 25종의 정본 표(`KIND_META`): 갈래(5 — 변화 넷 + 읽을 거리 `reading`, 10-07 · 2차 8종)·기본값·화면 낱말·자동 여부 + 종류별 예외(`halfLifeDays`·`seenRecoverDays`). 갈래 반감기·글리프·낱말, `SUBJECT_KINDS`·`CARD_STATUSES`·`SEEN_MIN_MS`(2초)·`visitKey`. **import 0**(클라이언트·`schema.ts`도 읽는다) | ○ |
+| `types.ts` | `PayloadOf`(종류별 재료 — 읽을 거리는 md 원문 그대로, clip 없음) · `CardDraft`(수집기 출력) · `Card`(저장 행 + 요인) · `ScoredCard` · `CardView`(화면형 — `bodyStyle` figure/prose/markdown/quote: 변화 값 칸이 숫자 한 줄·짧은 문장 2줄·md 본문(고정 높이)·인용 블록(+서명 줄 `attribution`)인가. 읽을 거리 = markdown, 남들은 어떻게 쓰나만 quote — 10-07 2차) | ○ |
+| `collectors/*.ts` | 수집기 19개 — 종류 하나, 또는 한 질의를 나누는 종류 묶음 하나(`concept_ledger` = 병합·개명, `paper_events` = 급증·기록 갱신·출처/순위, `note_sections` = 노트 절 넷)가 `Collector { name, kinds, collect(ctx) }`. 파일은 갈래별(`library` 6 · `world` 2 · `discovery` 4 · `mine` 2 · `reading` 5) + `ctx.ts`(계약·주 앵커·되돌아볼 창·회차 메모 `internalCites`) + `index.ts`(목록 한 벌, 갈래 순) | DB 읽기 |
 | `filters.ts` | 사람이 한 변경(actor `user`)·목적지 없는 대상·같은 키 중복(최신 하나) 제거. 일괄 적재분·제안·되돌려진 변경은 원천 표를 읽어야 판정되므로 수집기가 거른다 | ○ |
 | `score.ts` | 기본 점수 요인(크기·드묾·거리·확인 가치)과 요청 시 요인(신선도·본 횟수·조절·안 가본 곳), `halfLifeOf`·`seenRecoverDaysOf`·`isExpired`·`nextPref` | ○ |
-| `select.ts` | `buildDeck(cards, rng, max = DECK_MAX, balance = "family")` — 균형 축 `family`(한 갈래 절반 초과 금지 — 변화 덱) · `kind`(한 종류 ⌈max ÷ 읽을 거리 종류 수⌉ 초과 금지 — 읽을 거리 덱, `READING_DECK_MAX` 6) · 장당 시간 `dwellMs(units)` · `byScore`(덱 첫 장과 `/spotlight` 순서의 동점 규칙 한 벌). 목록은 따로 고르지 않는다 — 변화 덱 그 자체(SP9) | ○ |
-| `store.ts` | `spotlight_cards`·`spotlight_prefs`·`entity_visits`의 유일한 읽기·쓰기 입구 — `upsertCards`·`expireMissing`·`purgeExpired`·`listCards`·`markSeen`·`markClicked`·`setCardStatus`·`bumpPref`·`clearPref`·`bumpVisit`·`loadVisits`·`resetRecords` | DB |
+| `select.ts` | `buildDeck(cards, rng, max = DECK_MAX, balance = "family")` — 균형 축 `family`(한 갈래 절반 초과 금지 — 변화 덱) · `kind`(한 종류 ⌈max ÷ 읽을 거리 종류 수⌉ 초과 금지 — 읽을 거리 덱, `READING_DECK_MAX` 8 = 8종 × 1장, 10-07 2차) · 장당 시간 `dwellMs(units)` · `byScore`(덱 첫 장과 `/spotlight` 순서의 동점 규칙 한 벌). 목록은 따로 고르지 않는다 — 변화 덱 그 자체(SP9) | ○ |
+| `store.ts` | `spotlight_cards`·`spotlight_prefs`·`entity_visits`의 유일한 읽기·쓰기 입구 — `upsertCards`·`expireMissing`·`expireUnknownKinds`(등록된 종류 밖의 active 행 — 은퇴한 종류의 옛 행을 회차가 닫는다, 10-07 2차)·`purgeExpired`·`listCards`·`markSeen`·`markClicked`·`setCardStatus`·`bumpPref`·`clearPref`·`bumpVisit`·`loadVisits`·`resetRecords` | DB |
 | `run.ts` | 잡 한 회차 `runSpotlight`: collect → filter → score → store. 회차 요약 counters · `spotlightHasWork` | DB |
 | `load.ts` | 홈·`/spotlight`·덱 API용 로더: `loadHomeSpotlight → { deck, news }`(deck = 읽을 거리 덱 · news = 변화 덱 — 한 번 읽어 둘 다) · `loadDeck(db, now, rng)`(읽을 거리 덱 — 미리 받기) · `loadScoredWithContext`(점수 카드 + 같은 스냅숏의 조절·방문) · `loadScoredCards` · `toCardViews` · `renderableText` · `recordCountsOf` | DB 읽기 |
 | `alerts.ts` | 운영 경보 한 줄(`loadHomeAlert`) — 카드가 아니다(§6). `@/jobs/view`는 함수 안에서 동적 import(러너 그래프가 홈 번들에 실리지 않게) | DB 읽기 |
@@ -65,8 +65,8 @@
 | 칸 | 내용 |
 |---|---|
 | `id` uuid pk · `key` text unique | 키 = `종류:대상:판별자`(같은 일은 같은 키 — 다시 돌아도 중복 없음) |
-| `kind` text · `family` text | 종류 20종 · 갈래 5종(text enum — 종류를 더해도 마이그레이션 없음 · 10-07 읽을 거리 3종도 DDL 없이) |
-| `subject_kind` text · `subject_id` uuid null | paper·method·task·author·institution·external(서재 밖 논문). `benchmark`는 같은 enum이지만 방문 기록(`entity_visits`) 전용 — 수집기는 benchmark 카드를 만들지 않는다 |
+| `kind` text · `family` text | 종류 25종 · 갈래 5종(text enum — 종류를 더해도 마이그레이션 없음 · 10-07 읽을 거리 8종도 DDL 없이. 은퇴한 종류(`bench_contrast`)의 옛 active 행은 회차 끝에 `expireUnknownKinds`가 닫고 30일 뒤 지운다) |
+| `subject_kind` text · `subject_id` uuid null | paper·method·task·author·institution·external(서재 밖 논문). `benchmark`는 같은 enum이지만 방문 기록(`entity_visits`) 전용 — 수집기는 benchmark 카드를 만들지 않는다(10-07 1차의 벤치마크 대결이 잠시 냈고 2차에서 뺐다). 읽을 거리 2차부터 author(저자는 누구인가)·method(개념 정의) 대상 카드가 있다 |
 | `payload` jsonb · `href` text | 문장 재료 · 목적지(`?from` 없음 — 화면이 붙인다) |
 | `anchor_key` text null | 앵커 id 또는 `residual` — 색 막대·메타 줄 |
 | `occurred_at` timestamp | 일이 일어난 시각(발견 갈래는 처음 계산된 시각). 재료(payload)가 같고 expired가 아니면 upsert가 처음 값을 둔다 |
@@ -85,7 +85,7 @@
 
 - 레지스트리 14번째(그룹 수확, 모드 `batch` + 회차 `runRound` — 주기 잡은 하루 단위 주기라 "다음 판정에 돈다"가 안 된다. 기본 시간당 12, 공급자·조용한 시간 창 미사용, `cheapBacklog`).
 - `hasWork` = 성공 회차가 없다 ∨ 마지막 성공 회차의 **시작 시각**에서 24시간이 지났다 ∨ 그 시작 뒤 원천 표 일곱에 **카드를 바꿀 수 있는** 새 행이 있다: `method_revisions` 전부 · `entity_revisions` 중 개념·태스크의 definition 절 update·user_edit(수집기와 같은 술어 `definitionRevisionRows`) · `author_identity_revisions` correct·revert · `institution_alias_revisions` 중 결정이 바뀐 promote·reassign(before ≠ after)과 revert · `paper_events` 중 absorbed_duplicate 밖 전부 · `authors` 중 `author_fetched_at`이 그 뒤인 행(주간 수확이 저자 스냅숏을 바꿨다) · `citations` 중 `decided_at`이 그 뒤인 LLM 판정(`CITATION_LLM_DECIDED` — `citation_verified`와 같은 술어, 10-04. 사람의 되돌리기는 `decided_at`을 지워 흔적이 없어 24시간 쪽). 끝이 아니라 시작 기준인 이유: 회차가 원천을 읽는 동안 들어온 행을 놓치지 않게. no_change·verify·skip이나 다른 절에 반응하면 enrich·verify가 도는 동안 시간당 상한까지 헛돈다. 탐침은 표마다 `limit 1` 존재 질의를 **직렬·단락**으로(웹 풀을 한꺼번에 잡지 않게). 캐시하지 않는다 → 큐레이션·수확이 끝나면 다음 판정(≤30초)에 돈다. 별도 신호 배선 없음. 원천 표 밖에서 바뀌는 재료(새 개념·인용 재구축·메모·하이라이트·방문)는 24시간 쪽으로 반영된다.
-- 회차: 수집기 전부(ctx 하나를 공유) → 만료 문턱 아래 초안을 떨군다 → `filters.ts` → 숨긴 카드의 키를 뺀다(드묾·중앙값은 활성 카드 기준이라 **점수 전에**) → 기본 점수 → upsert(노출 칸·`dismissed`는 건드리지 않는다. 같은 재료면 일어난 시각은 처음 것 — author_profile의 매주 스냅숏이 같은 변화를 새 소식으로 만들지 않게) → 이번에 안 나온 `active` 카드를 `expired`로 → 숨긴 카드는 **이번 회차에 없고 저장된 시각이 만료 문턱을 넘긴 사건**만 닫는다 → 30일 넘은 `expired` 행 삭제(회차 로그 한 줄).
+- 회차: 수집기 전부(ctx 하나를 공유) → 만료 문턱 아래 초안을 떨군다 → `filters.ts` → 숨긴 카드의 키를 뺀다(드묾·중앙값은 활성 카드 기준이라 **점수 전에**) → 기본 점수 → upsert(노출 칸·`dismissed`는 건드리지 않는다. 같은 재료면 일어난 시각은 처음 것 — author_profile의 매주 스냅숏이 같은 변화를 새 소식으로 만들지 않게) → 이번에 안 나온 `active` 카드를 `expired`로 → 숨긴 카드는 **이번 회차에 없고 저장된 시각이 만료 문턱을 넘긴 사건**만 닫는다 → 등록된 종류(`KIND_IDS`) 밖의 `active` 행(은퇴한 종류 — 어느 수집기도 선언하지 않아 `expireMissing`이 영영 못 닫는다)도 `expired`로(`expireUnknownKinds`, 10-07 2차) → 30일 넘은 `expired` 행 삭제(회차 로그 한 줄).
 - 격리: 한 수집기가 던지면 **그 수집기의 종류만** 이번 회차에서 건너뛰고 만료 범위에서도 뺀다(counters `failedCollectors`, 회차는 ok — curate 임베딩 격리와 같은 규율). 전부 실패면 failed(회차 잡 백오프). 수집기가 선언한 kinds 밖의 종류를 내면 그 초안만 버리고 한 줄 알린다(만료 범위 밖이라 어느 회차도 닫지 못하는 카드가 된다).
 
 ## §3 후보 종류와 점수
@@ -100,9 +100,9 @@
 - **표기만 바뀐 개명**: 두 이름에서 글자·숫자만 남겨 소문자로 접은 값이 같으면(띄어쓰기·하이픈·대소문자·괄호만 다름 — `isCosmeticRename`) 찾던 이름이 달라진 것이 아니다. 병합에는 쓰지 않는다.
 - 되돌려진 변경(`reverted_by` 있음), 폐기·흡수되어 목적지가 없는 대상, 같은 대상의 같은 일 중복, 신선도가 만료 문턱 아래인 일(수집기는 그보다 오래된 원천 행을 읽지도 않는다 — 되돌아볼 창 = 반감기 × 5.64).
 
-### 종류(20종 — 1차 16종 + `citation_verified` 10-04 + 읽을 거리 3종 10-07)
+### 종류(25종 — 1차 16종 + `citation_verified` 10-04 + 읽을 거리 8종 10-07)
 
-종류 이름은 화면 낱말(`KIND_META.label`) 그대로다(머리말 11px에 들어가게 다듬은 것 포함). 발견 갈래는 종류마다 상위 10장(`DISCOVERY_TOP`)만 싣고, 동률은 키로 가른다(회차마다 같은 N장). 문턱은 `collectors/discovery.ts`의 이름 붙은 상수다. 읽을 거리 갈래(`reading` ❝ — 시안 C, 10-07)는 **변화가 아니라 지도 위 논문의 내용**이다: 반감기 없음(내용은 늙지 않는다 — 재료가 바뀌면 키가 바뀌어 새 카드, 옛 키는 `expireMissing`이 닫는다), 본 횟수 원복 30일(한 번 본 내용은 한 달 뒤 다시), 시각 없음(`showsTime` 거짓), 변화 값 칸은 문장(`CardView.bodyStyle` prose). 문턱·clip은 `collectors/reading.ts`의 상수다.
+종류 이름은 화면 낱말(`KIND_META.label`) 그대로다(머리말 11px에 들어가게 다듬은 것 포함). 발견 갈래는 종류마다 상위 10장(`DISCOVERY_TOP`)만 싣고, 동률은 키로 가른다(회차마다 같은 N장). 문턱은 `collectors/discovery.ts`의 이름 붙은 상수다. 읽을 거리 갈래(`reading` ❝ — 시안 C, 10-07 · 2차 8종 — 1차를 써 본 뒤 사용자 결정: 핵심 주장은 리드 요약 **전체**(160자 첫 문장 clip은 "중간에 잘린 느낌"), 종류를 노트 절 4·저자·개념으로 넓히고 벤치마크 대결 `bench_contrast`는 뺐다("A vs B" 글로는 비교가 안 와닿는다 — 은퇴 이름은 `tests/jobs/retired-names.test.ts`))는 **변화가 아니라 지도 위 논문·저자·개념의 내용**이다: 반감기 없음(내용은 늙지 않는다 — 재료가 바뀌면 키가 바뀌어 새 카드, 옛 키는 `expireMissing`이 닫는다), 본 횟수 원복 30일(한 번 본 내용은 한 달 뒤 다시), 시각 없음(`showsTime` 거짓), 변화 값 칸은 **md 원문**(`CardView.bodyStyle` markdown — 카드가 고정 높이로 자른다, clip 없음) 또는 인용 블록(quote). 재료 md에는 **절 전체**를 싣고(`payload.md`), 키는 그 md의 sha256 앞 8자를 품는다(재료가 바뀌면 새 카드 — 1차 `summaryHash` 관례). 절의 status가 `insufficient`/`na`거나 md가 비면 카드 없음. 크기 = 본문 글자 수 ÷ 그 종류의 실DB 중앙값(`READING_MEDIAN_CHARS` — 10-07 percentile_cont: 요약 590 · 배경 650 · 문제 500 · 한계 790 · use case 650 · 저자 650 · 개념 470, 상한 1). 선정 문턱은 `collectors/reading.ts`의 상수다. 실험 결과 절(2,500자)은 쓰지 않는다.
 
 | 갈래 | 종류(키) | 기본값 | 반감기 | 원천 · 조건 | 크기(0.6~1.6) |
 |---|---|---|---|---|---|
@@ -123,9 +123,14 @@
 | | 두 앵커에 걸침 `anchor_bridge` | 0.4 | 없음 | 1·2위 비중 차 ≤ 0.15 ∧ 1·2위 몫의 합 ≥ 0.7(셋 이상에 고루 퍼진 것 제외). 개념: 연결 논문의 주 앵커 분포, 앵커 있는 연결 논문 ≥ 4, 범용 개념 제외. 논문: 1·2순위 유사도의 비중(둘 다 소속 문턱 이상), 합은 양의 유사도 합 중 몫. 개념·논문 절반씩 | 개념 = 연결 논문 수 · 논문 = 서재 내 피인용 |
 | 내 기록 `mine` ✎ | 왜 보나 메모 `why_note` | 0.7 | 감쇠 없음(본 횟수는 14일 뒤 원복) | `papers.why_note`(공백뿐 제외) ∧ 방문 0회. 시각 = 논문을 담은 날 | 1.0 |
 | | 하이라이트 회수 `highlight` | 0.7 | 감쇠 없음(본 횟수는 7일 뒤 원복) | `highlights` 한 줄 = 한 장(공백뿐 제외, 지금 0건). 시각 = 밑줄 친 시각 | 1.0 |
-| 읽을 거리 `reading` ❝ | 핵심 주장 `paper_claim` | 0.6 | 감쇠 없음(본 횟수는 30일 뒤 원복) | 지도 위 논문의 정리 노트 리드 요약(`getNoteSummary`)의 첫 문장(마크다운 기호 제거 · 제목 줄 제외 · 첫 `.`(뒤 공백·끝)·`。`까지 · 160자) + 첫 앵커 인용(요약 → principles → experiments, 120자) · 쪽. 둘 다 있는 논문 전부(실DB 96/96). 키 = `paper_claim:<논문>:<요약 sha256 8자>`(요약 재생성 = 새 카드). 시각 = 노트 갱신. 문구: 대상 = 제목 · 변화 값 = 요약 문장(prose 2줄) · 근거 = `“인용” · 원문 p.N`(쪽 없으면 인용만) | 문장 길이 ÷ 160(상한 1) |
-| | 남들은 어떻게 쓰나 `paper_reception` | 0.5 | 감쇠 없음(30일 원복) | `paper_reception` 중 논문당 **1건**: `citing_title` 있음 ∧ 본문 60~300자 ∧ 코드·표 조각 아님(`//`·`{`·`;`·`\|`·`http` 없음, 영문자+공백 비율 ≥ 0.8) 중 영향력 인용(`is_influential`) → 의도(`intent`) 있음 → 150자에 가까운 순 → id. 맞는 행이 없으면 카드 없음(실DB 92/96). 키 = `paper_reception:<논문>:<행 id>`. 시각 = 행 생성. 문구: 대상 = 우리 논문 · 변화 값 = `인용한 논문 제목 — “문장”` · 근거 = 의도 낱말(배경·방법·결과만) + `영향력 있는 인용` | 영향력 1.0 · 그 밖 0.6 |
-| | 벤치마크 대결 `bench_contrast` | 0.5 | 감쇠 없음(30일 원복) | `papers.bench_evals`에서 같은 리더보드(dataset·task·metric — 정규화해 묶음)에 지도 위 논문이 둘 이상이면 **순위(rank) 1·2위 짝** 한 장(동률은 제목순, 논문당 최고 rank, 값·rank 없는 항목 제외). 리더보드당 1장(실DB 102). 값은 원문 문자열 그대로(낮을수록 좋은 지표도 rank가 방향을 말한다). `total` = 리더보드 항목 수. 목적지 = 우리 벤치마크(활성, slug·별칭 정규화 대조)가 있으면 `/benchmarks/<slug>` — 그때 대상은 `benchmark`(R1을 좁힘: 방문·가 봤나가 그 페이지를 가리킨다), 없으면 a 논문. 키 = `bench_contrast:<리더보드>:<a>:<b>`. 시각 = 회차. 문구: 대상 = `dataset · metric(· task)` · 변화 값 = `A #1 (97.9) vs B #12 (24.7)` · 근거 = `같은 리더보드 N개 항목 중` | (b.rank − a.rank) ÷ max(total, b.rank) |
+| 읽을 거리 `reading` ❝ | 핵심 주장 `paper_claim` | 0.6 | 감쇠 없음(본 횟수는 30일 뒤 원복) | 지도 위 논문의 정리 노트 리드 요약(`getNoteSummary`) **전체** md — status `insufficient`(근거 부족)는 제외. 앵커 인용은 더 필요 없다(2차 — 사용자 결정 1). 실DB 96/96. 키 = `paper_claim:<논문>:<md sha256 8자>`(요약 재생성 = 새 카드). 시각 = 노트 갱신. 문구: 대상 = 제목 · 본문 = md(markdown, 고정 높이) · 근거 = `정리 노트 · 요약` | 글자 수 ÷ 590(상한 1) |
+| | 연구 배경·동기 `note_background` | 0.5 | 감쇠 없음(30일 원복) | 정리 노트 `background` 절 — status `ok` ∧ md 있음(실DB 96). 네 절은 한 수집기 `note_sections`(paper_notes 한 질의 — `NOTE_SECTION_KINDS` 표)가 낸다. 키 = `<종류>:<논문>:<절 md 해시>`. 시각 = 노트 갱신. 목적지 = `/papers/<id>#note-sec-<key>`(note-view가 절마다 주는 id — `noteSectionElementId` 한 계약, 개요 탭이 기본이라 바로 그 절로 간다). 문구: 대상 = 제목 · 본문 = 절 md · 근거 = `정리 노트 · <절 이름>`(`NOTE_SECTIONS` 라벨 — 종류 낱말과 같은 말이라 R40의 예외) | 글자 수 ÷ 650 |
+| | 핵심 문제 `note_problems` | 0.5 | 〃 | `problems` 절(실DB 96) — 위와 같다 | ÷ 500 |
+| | 한계 `note_limitations` | 0.5 | 〃 | `limitations` 절(실DB 85 — insufficient 11편 제외) — 위와 같다 | ÷ 790 |
+| | 실제 use case `note_use_cases` | 0.5 | 〃 | `use_cases` 절(실DB 77) — 위와 같다 | ÷ 650 |
+| | 남들은 어떻게 쓰나 `paper_reception` | 0.5 | 감쇠 없음(30일 원복) | `paper_reception` 중 논문당 **1건**: `citing_title` 있음 ∧ 본문 60~300자 ∧ 코드·표 조각 아님(`//`·`{`·`;`·`\|`·`http` 없음, 영문자+공백 비율 ≥ 0.8) 중 영향력 인용(`is_influential`) → 의도(`intent`) 있음 → 150자에 가까운 순 → id. 맞는 행이 없으면 카드 없음(실DB 92/96). 키 = `paper_reception:<논문>:<행 id>`. 시각 = 행 생성. 문구(2차 — 제목과 문장을 한 줄로 잇던 1차 모양은 "한눈에 파악하기 힘들다"): 대상 = 우리 논문 · 본문 = **인용 블록**(quote — 왼쪽 막대 + 큰 글 `“문장”`) · 서명 줄 `attribution` = `— 인용한 논문 제목 · 배경|방법|결과 · 영향력 있는 인용`(있는 것만) · 근거 = `인용 맥락`(서명 줄이 말한 것을 메타 줄이 되풀이하지 않는다) | 영향력 1.0 · 그 밖 0.6 |
+| | 저자는 누구인가 `author_intro` | 0.5 | 감쇠 없음(30일 원복) | `entity_sections`(author) `definition` 절("누구인가" — 저자 검증기가 쓴다) + `usage` 절("서재에서의 궤적")이 있으면 빈 줄 하나 뒤에 이어서(`joinSections`). 서재 논문(`paper_authors`) 1편 이상인 저자만(실DB 96). 대상 `author`, 목적지 `/authors/<slug>`. 키 = `author_intro:<저자>:<md 해시>`. 시각 = 두 절 중 늦은 갱신. 문구: 대상 = 이름 · 본문 = md · 근거 = `저자 소개 · 서재 N편` | 글자 수 ÷ 650 |
+| | 개념 정의 `concept_definition` | 0.5 | 감쇠 없음(30일 원복) | `entity_sections`(method) `definition` 절(+`usage`) — `methods.status='active'`만, 우리 층 정의가 있는 개념만(CWC 원문은 아니다). 실DB 257. 연결 논문 0편도 카드. 대상 `method`, 목적지 `/concepts/<slug>`. 키 = `concept_definition:<개념>:<md 해시>`. 문구: 대상 = 이름 · 본문 = md · 근거 = `개념 페이지 · 논문 N편`(0편이면 `개념 페이지` — 종류 낱말을 되풀이하지 않는다) | 글자 수 ÷ 470 |
 
 변화 갈래를 발견 갈래보다 높게 둔 이유: 변화는 놓치면 사라지고 발견은 다시 나올 수 있다. `absorbed_duplicate`는 종류가 아니다(인박스 흡수 알림이 이미 맡는다 — §1의 섞임이 여기서 끊긴다).
 
@@ -155,10 +160,10 @@
 
 ## §4 선택·회전
 
-- **두 덱**(10-07 시안 C — 사용자 결정): 홈 왼쪽 열의 큰 카드 자리는 **읽을 거리 덱**(`reading` 갈래만 — 논문·저자의 내용, `READING_DECK_MAX` 6, **종류 균형**: 한 종류 ⌈6 ÷ 3⌉ = 2장 초과 금지)이 돌고, 변화 소식(그 밖 네 갈래 17종)은 **변화 덱**(`DECK_MAX` 8, 갈래 균형 — 아래 규칙 그대로)으로 그 아래 "서재 소식" 목록에만 보인다. `loadHomeSpotlight → { deck, news }`가 한 번 읽어 둘 다 고른다. 한쪽이 비면 다른 쪽만(읽을 거리 0장 ∧ 소식 있음 = 목록만 · 소식 0장 = 카드만), 둘 다 0장이면 자리 없음.
+- **두 덱**(10-07 시안 C — 사용자 결정): 홈 왼쪽 열의 큰 카드 자리는 **읽을 거리 덱**(`reading` 갈래만 — 논문·저자·개념의 내용, `READING_DECK_MAX` 8(2차 — 종류 8), **종류 균형**: 한 종류 ⌈8 ÷ 8⌉ = 1장 초과 금지 — 재료가 없는 종류의 자리는 균형을 풀고 다른 종류가 채운다)이 돌고, 변화 소식(그 밖 네 갈래 17종)은 **변화 덱**(`DECK_MAX` 8, 갈래 균형 — 아래 규칙 그대로)으로 그 아래 "서재 소식" 목록에만 보인다. `loadHomeSpotlight → { deck, news }`가 한 번 읽어 둘 다 고른다. 한쪽이 비면 다른 쪽만(읽을 거리 0장 ∧ 소식 있음 = 목록만 · 소식 0장 = 카드만), 둘 다 0장이면 자리 없음.
 - **덱**(`buildDeck`): 후보 = 요청 시점 거르기(§3)를 지난 `active` 카드 중 그릴 수 있는 것(문장 조립이 깨진 장은 서버 로그 한 줄 남기고 **선택 전에** 뺀다 — 깨진 장이 최고점이면 첫 장이 바뀌므로). 먼저 후보를 **대상별 최고점 1장**으로 줄인다(뽑힌 뒤 같은 대상을 빼면 카드가 여럿인 대상이 장수만큼 더 자주 뽑히고, 덜 중요한 장이 그 대상을 대표할 수 있다). 첫 장 = 최종 점수 최고(동점은 최근 것 → id, `byScore`). 나머지 = 가중 비복원 추첨(가중치 = max(점수, 0.05)), 최대 8장(`DECK_MAX`). 제약: 같은 대상 1장(풀지 않는다) · 같은 종류 연달아 금지 · 균형(변화 덱: 한 갈래가 절반(8장이면 4장) 초과 금지 · 읽을 거리 덱: 한 종류가 ⌈max ÷ 읽을 거리 종류 수⌉ 초과 금지 — `balance` 인자). 맞는 후보가 없으면 **균형 → 같은 종류 연속** 순으로 푼다(두 덱 같은 순서 — 읽을 거리 덱에서 남은 종류가 직전 종류뿐이면 상한을 풀고 한 장 더 든다). 난수는 주입(테스트 결정성).
 - **다음 덱**(읽을 거리 덱만 — 목록은 회전하지 않으니 미리 받을 것이 없다): 마지막 장의 **노출 기록이 나간 뒤에** 미리 받아 두고(`GET /api/spotlight/deck` → `{ deck }` = 읽을 거리 덱), 한 바퀴를 돌아 첫 장으로 갈 때 바꾼다 — 기록보다 먼저 받으면 서버가 그 장을 안 본 카드로 채점해 다음 덱 첫 장으로 다시 준다. 바꿀 때 이 방문에 그만 보기 한 카드는 거르고, 첫 장이 방금 본 카드면 뒤로 돌린다. 못 받았으면 지금 덱을 다시 돈다. 본 카드는 할인으로 밀린다. 후보 1장이면 회전 없음. 이 방문에 그만 보기로 읽을 거리 덱이 다 비면 그 저장이 끝난 뒤 서버를 다시 읽는다(`router.refresh`) — 남은 읽을 거리가 있으면 무대가 새 덱을 받고, 없으면 목록만 남고, 목록도 없으면 읽기 블록이 왼쪽 열로 온다(처음부터 빈 읽을 거리 덱은 다시 읽지 않는다).
-- **장당 시간**: `clamp(6000, 2000 + 단위×1000÷6, 12000)`ms. 단위 = 대상(40단위 상한) + 변화 값 + 증감 + 근거 조각의 한글 환산(SP8 · `text.cardChars`).
+- **장당 시간**: `clamp(6000, 2000 + 단위×1000÷6, 12000)`ms. 단위 = 대상(40단위 상한) + 변화 값 + 증감 + 근거 조각 + 서명 줄의 한글 환산(SP8 · `text.cardChars`). 읽을 거리의 md 본문은 **전체** 글자로 센다 — 대부분 상한 12초에 닿는다(사용자 결정 3 — 자동 회전은 그대로, 관심 있으면 호버로 멈춘다).
 - **멈춤**: 마우스 올림 · 키보드 포커스(`:focus-visible`) · 탭 숨김 · 카드가 화면 밖(`inView` — 뷰포트에 50% 미만) · 페이드 중 · ⋯ 메뉴 열림 → 일시정지, 벗어나면 남은 시간부터 이어서. 멈춤/재생 버튼은 없다 — 이전·다음(버튼·좌우 화살표 키·**끌기** — 마우스·터치로 가로 `SWIPE_MIN_PX`(40px) 이상, 가로가 세로보다 클 때 왼쪽 = 다음·오른쪽 = 이전, 판정 `swipeStep`. 끌리는 동안 카드 틀은 제자리이고 내용만 끈 거리의 1/3(최대 `DRAG_FOLLOW_MAX_PX` 24px)을 따라오며 문턱을 넘으면 살짝 투명해진다(`dragOffset`·`dragArmed` — 10-07 사용자 "약간의 상호작용"; 줄인 움직임이면 따라오지 않는다). 옆으로 날아가는 슬라이드 전환·점 표시기는 없고 끌기 직후의 click은 이동·기록 없이 막는다, 세로는 페이지 스크롤 `touch-action: pan-y`)으로 넘겨도 자동 전환은 그대로다(다시 켤 길이 따로 없으므로 끄지 않는다). 이 멈춤은 hover·포커스·화면 밖일 때만이라 WCAG 2.2.2의 멈춤 수단 요건은 충족하지 않는다 — 사용자 결정으로 버튼·진행 막대를 뺐고 1인용 도구라 수용한다. 자동 전환 여부는 환경 하나(`autoRotates`): `prefers-reduced-motion`·단일 열(960px 미만)·1장이면 자동 전환 없이 수동 넘기기만[^wcag222][^apg][^nng-carousel]. `aria-live`는 자동 전환 중 off, 자동이 없거나 키보드 포커스가 카드 안에 있으면 polite.
 - **전환**: 내용 페이드(들어올 때 150ms·나갈 때 75ms)[^motion]. 밀리는 움직임 없음. 화면에서 움직이는 것은 이것 하나다(진행 막대 없음 · 줄인 움직임이면 페이드도 없다). 장당 시간이 끝나거나 수동으로 넘기면 넘어간 카드의 장당 시간을 처음부터 센다. 페이드 안에 이어 누른 넘기기는 대기 중인 목표에서 이어 센다.
 - **노출 기록**: 탭이 보이고 **카드가 뷰포트 안에 50% 이상 보이는**(IntersectionObserver — 단일 열에서 스포트라이트는 접힌 아래다) 상태로 2초(`SEEN_MIN_MS` — 방문 비콘과 한 벌) 떠 있으면 1회. 한 방문에 카드당 한 번. `localStorage["po:nolog"]==="1"`(`src/app/no-log.ts` 한 벌)이면 노출·클릭·방문을 보내지 않는다(검증용 브라우저 창). 조절(⋯ 메뉴)은 사람이 누른 명시 행동이라 보낸다.
@@ -166,13 +171,13 @@
 
 ## §5 홈 화면(시안 D) — 배치와 블록 내부
 
-치수의 정본은 `home-scale.ts`. 추가 상수: `SPOTLIGHT_H 192`(10-07 — 카드 자리가 읽을 거리 카드: 2줄 대상 + **2줄 본문**(13×1.3) 카드의 줄 높이 합 ≈147. 이전 184(초안 168에서 8pt 한 칸 — 변화 카드 ≈141, 내용 영역 150, 1440×900 실측 8장 넘침 없음)는 문장 카드에 3px만 남고 머리말 줄 높이가 글꼴의 normal line-height라 흔들려 한 칸 더 올렸다 — 내용 영역 158, 여유 ≈ `GAP.inner`. 시안의 240은 인용·근거 두 줄이 따로였던 값) · `LIST_ROW_H 48` · `LIST_TIME_W 56` · `PENDING_ROW_H 40` · `PENDING_COUNT_W 40` · `CTRL 28` · `ALERT_H 40` · `BAR_W 3`, 표 밖 값 `TAG_RADIUS 3` · `DOT_D 8` · `ROW_BAR_ALPHA 0.6`(덱 크기 `DECK_MAX 8`은 `src/spotlight/select.ts` — 기존 `FEED_MAX 5`는 사라졌다). 움직임·기록·조작 상수(`FADE_IN_MS 150`·`FADE_OUT_MS 75`·`SEEN_VISIBLE_RATIO 0.5`·`FEEDBACK_NOTE_MS 3000`·`SWIPE_MIN_PX 40`·`TOOLTIP_DELAY_MS 400`)는 `home/spotlight-rotation.ts`. 새 색 없음.
+치수의 정본은 `home-scale.ts`. 추가 상수: `SPOTLIGHT_H 352`(10-07 2차 — 사용자 결정: 높이는 **고정**(내용 따라 왔다 갔다 하지 않는다)이고 리드 요약 **전체**가 들어가는 값. 실제 치수의 합: 머리말 17 + 대상 17×1.3×2줄 + 본문 13×`PROSE_LINE_H` 1.5×`PROSE_LINES` 10줄(최대 821자가 2단 본문 폭에서 차지하는 줄 수의 추정) + 메타 줄 `CTRL` 28 + 간격 8×3 = 308.2, + 패딩 32·테두리 2 = 342.2 → 8pt 격자 올림 344는 여유 1.8이라 머리말 줄 높이(글꼴 normal line-height 13~17)의 흔들림만큼 한 칸 더 — 내용 영역 318, 여유 ≈ `GAP.inner`. 한 값만 쓴다(변화 카드는 목록뿐, 인용 블록 카드 ≈128은 남는 자리를 비운다). 이전 192(10-07 1차 — 2줄 본문 ≈147에 여유 한 칸) · 184(10-02 — 변화 카드 141, 1440×900 실측 8장 넘침 없음)) · `PROSE_LINE_H 1.5` · `PROSE_LINES 10` · `LIST_ROW_H 48` · `LIST_TIME_W 56` · `PENDING_ROW_H 40` · `PENDING_COUNT_W 40` · `CTRL 28` · `ALERT_H 40` · `BAR_W 3`, 표 밖 값 `TAG_RADIUS 3` · `DOT_D 8` · `ROW_BAR_ALPHA 0.6`(덱 크기 `DECK_MAX 8`은 `src/spotlight/select.ts` — 기존 `FEED_MAX 5`는 사라졌다). 움직임·기록·조작 상수(`FADE_IN_MS 150`·`FADE_OUT_MS 75`·`SEEN_VISIBLE_RATIO 0.5`·`FEEDBACK_NOTE_MS 3000`·`SWIPE_MIN_PX 40`·`TOOLTIP_DELAY_MS 400`)는 `home/spotlight-rotation.ts`. 새 색 없음.
 
 ```
 [경보 줄 — 이상 있을 때만, 전폭]
 [상태 줄 — 논문 N편 · 이번 주 +M · 운영 상태 →]
 ┌ 왼쪽 62% ───────────────┐ ┌ 오른쪽 38% ─────────┐
-│ 읽을 거리 카드 192       │ │ 다음 읽기 + [읽기 →] │
+│ 읽을 거리 카드 352       │ │ 다음 읽기 + [읽기 →] │
 │ 서재 소식        모두 보기│ │ 읽기 큐              │
 │ 행 × 최대 8(= 변화 덱,   │ │ 판단 대기            │
 │   첫 줄 강조) (48)       │ │                      │
@@ -187,11 +192,11 @@
 |---|---|---|---|
 | 1 | 상태 줄 | 13px `--muted`, "논문 N편 · 이번 주 +M · 운영 상태 →"(`/status` 링크 — 감사 A96의 진입로 유지). "대기열 N" 합계는 없앤다 | 정상일 때 조용하게[^calm]. 합계는 무엇이 기다리는지 말하지 않는다 — 12가 이름으로 말한다 |
 | 2 | 경보 줄 | 이상이 있을 때만 맨 위 전폭 한 줄(40px, 왼쪽 3px 막대). `●` + 등급 낱말 + 무슨 일 + 링크 1개. 닫기 없음(해결되면 사라진다). 여러 건이면 가장 심각한 것 + "외 N건" | 전역 사항은 페이지 맨 위, 한 화면에 1개, 행동 1개[^primer-banner][^carbon-notif]. 색만으로 전달 금지 → 낱말 병기[^wcag141] |
-| 3 | 스포트라이트 상자 | 높이 고정 192px(`SPOTLIGHT_H` — 10-07, 읽을 거리 카드가 돈다), `--surface`, 테두리 1px. 카드 안 간격은 `GAP.inner` 한 값, 넘치면 내용 영역이 자른다. 호버·카드 안 키보드 포커스(`:focus-within`)면 테두리 세 변이 `--muted`(왼쪽 막대는 그대로), 호버면 대상에 밑줄(`globals.css .spot-card`) | 카드가 바뀌어도 아래가 움직이지 않게. 카드 전체가 한 클릭 대상임을 호버가 말한다 — 마우스 없는 사용자에게는 포커스가 같은 신호 |
+| 3 | 스포트라이트 상자 | 높이 고정 352px(`SPOTLIGHT_H` — 10-07 2차, 리드 요약 전체 10줄이 드는 값 · 읽을 거리 카드가 돈다), `--surface`, 테두리 1px. 카드 안 간격은 `GAP.inner` 한 값, 넘치면 내용 영역이 자른다(md 본문은 제 칸에서 — 요소 7). 호버·카드 안 키보드 포커스(`:focus-within`)면 테두리 세 변이 `--muted`(왼쪽 막대는 그대로), 호버면 대상에 밑줄(`globals.css .spot-card`) | 카드가 바뀌어도 아래가 움직이지 않게. 카드 전체가 한 클릭 대상임을 호버가 말한다 — 마우스 없는 사용자에게는 포커스가 같은 신호 |
 | 4 | 왼쪽 3px 막대 | 대상의 주 앵커 색(`hueForPosition`), 없으면 잔여 회색 | 색은 범주에 맞는 채널[^nng-preattentive]. 지도·레일·목록과 같은 색 = 빌려 온 뜻. 6색은 구별 한계 안[^healey] |
 | 5 | 머리말 | 갈래 글리프(◆↗○✎) + 종류 낱말 + (LLM·큐레이터면) `자동` 태그, 11px 자간 0.8 `--muted`. 오른쪽 끝 시각(7일 이내 상대, 넘으면 날짜, title에 절대, 줄바꿈 없음) — **서재가 바뀜·바깥 변화 갈래만**(`showsTime`). 발견 갈래의 시각은 잡이 계산한 시각이라 뜻이 없고, 내 기록은 근거 조각이 이미 날짜를 말한다(같은 날을 두 번 말하지 않는다) | 모양 = 갈래, 낱말 = 종류(라벨 없는 아이콘은 통하지 않는다)[^nng-icon]. 자동화가 한 변경은 고정 표지로[^carbon-ai]. 상대 시각 기준[^atlassian-date] |
 | 6 | 대상 | 17px 600, 최대 2줄. 이 링크의 `::after`가 카드 전체를 덮는다 | 정보 낱말이 먼저[^nng-2words]. 문구가 목적지를 말한다(정보 향기)[^foraging]. 카드 전체 = 한 클릭 대상, 안에 별도 CTA 없음[^inclusive-cards] |
-| 7 | 변화 값 | figure(변화 네 갈래): 23px 600 tabular-nums, 한 줄 — 카드에서 가장 크다. prose(읽을 거리 — `CardView.bodyStyle`, 10-07): 문장이라 본문 13px 최대 2줄 clamp(전문은 호버 도움말 셋째 줄). 바뀐 수치는 "이전 → 이후". 이후가 곧 대상인 종류는 이전 쪽만 쓴다(대상을 되풀이하지 않는다): 병합 `“이전 이름” 흡수` · 개명 `이전 이름 “X”` · 기관 재지정 `“A”에서 옮김`(여럿이면 `외 N곳`). 발견은 서재가 그것을 얼마나 가리키나: 수집 후보·중심 논문 `서재 N편이 인용`. 내 기록은 내 말을 따옴표로(60자에서 말줄임). 부호 있는 증감(색 `--ok`/`--err`)은 인용 급증만 | 큰 숫자는 비교 대상과 함께[^few]. 증감은 부호+색[^wcag141]. 큰 요소는 블록당 둘까지(6·7)[^nng-hierarchy] |
+| 7 | 변화 값 | figure(변화 네 갈래): 23px 600 tabular-nums, 한 줄 — 카드에서 가장 크다. markdown(읽을 거리 — `CardView.bodyStyle`, 10-07 2차): payload가 md 원문이라 정리 노트 뷰와 같은 react-markdown(gfm·math·KaTeX)으로 그린다 — 본문 13px·행간 `PROSE_LINE_H` 1.5, 남은 높이를 다 쓰고(flex 1) 넘치면 아래 끝을 `--surface` gradient 한 줄 높이로 흐리게 + 메타 줄 왼쪽에 "이어 읽기 →"(목적지 = 대상 링크, 클라에서 `scrollHeight > clientHeight`로 판정 — 서버 렌더에는 없다). 제목(`#`)은 빼고(절 안 제목은 대상과 겹친다), 링크는 밑줄 없는 글로만(클릭은 카드 덮개), 표는 `FS_BADGE`로 줄여 전폭·고정 배치(가로 스크롤 없음). quote(남들은 어떻게 쓰나): 인용 블록 — 왼쪽 `BAR_W` 막대(`--muted`) + `GAP.inner` 패딩, 글 `FS[1]` 400 최대 5줄 clamp, 그 아래 서명 줄 `FS[0]` `--muted` `— 인용한 논문 제목 · 방법 · 영향력 있는 인용`(있는 것만). prose(짧은 문장 2줄 clamp)는 모양만 남아 있다. 바뀐 수치는 "이전 → 이후". 이후가 곧 대상인 종류는 이전 쪽만 쓴다(대상을 되풀이하지 않는다): 병합 `“이전 이름” 흡수` · 개명 `이전 이름 “X”` · 기관 재지정 `“A”에서 옮김`(여럿이면 `외 N곳`). 발견은 서재가 그것을 얼마나 가리키나: 수집 후보·중심 논문 `서재 N편이 인용`. 내 기록은 내 말을 따옴표로(60자에서 말줄임). 부호 있는 증감(색 `--ok`/`--err`)은 인용 급증만 | 큰 숫자는 비교 대상과 함께[^few]. 증감은 부호+색[^wcag141]. 큰 요소는 블록당 둘까지(6·7)[^nng-hierarchy] |
 | 8 | 메타 줄 | `●`(앵커 색) + 앵커 이름 · 근거 조각, 13px `--muted`. 앵커 없음·잔여면 점·이름 없이 근거 조각만("잔여" 낱말을 홈에 띄우지 않는다), 근거 조각이 비면 앵커만(근거 조각은 종류 낱말을 되풀이하지 않고, 내세울 단서가 없으면 지어내지 않는다). 인용 급증은 기간을 앞에: `7일 사이(09-24~10-01) · 서재 7편이 인용`(서재 인용 0이면 `· +1.4% 증가`) — N = 두 시각(`fromAt`~`toAt`)의 로컬 날짜 차 · 같은 날이면 `당일(10-01)`(날짜 하나) · 해가 다르면 `YY-MM-DD`. 기록 갱신은 `7일 사이 · 지금 50,213회`(같은 날이면 `당일 · 지금 50,213회`). `fromAt`이 없으면 기간을 붙이지 않는다(`text.citationPeriod`). 조절 결과 문구가 이 자리에 3초(확인 `--muted` · 실패 `--err`, `role="status"`). 조작 버튼과 같은 줄 | 4의 색을 이름으로 다시 말한다. 근거 조각이 "왜 눈여겨볼 만한가"에 답한다(구체적 단서의 작은 정보 격차)[^loewenstein]. 같은 증가 폭도 하루 사이와 석 달 사이는 뜻이 다르다 — 사용자 "인용 급증 — 언제부터 언제도 중요" |
 | 9 | 조작 | DOM 순서 이전 → 다음 → 메뉴(⋯), 각 28px — 카드 안 **탭 순서의 첫 번째**(대상 링크보다 앞), 보이는 자리는 메타 줄 오른쪽. 1장이면 메뉴만. 멈춤/재생 버튼과 진행 막대는 없다. 카드를 캐러셀 region(`aria-roledescription="carousel"`, 이름 "Spotlight" — 목록 "서재 소식"과 구별)이 감싸고 카드는 slide. 화면에 번호 없음(`aria-label="카드 i / n"`만) | 회전 제어가 탭 순서 첫 번째[^apg] — 키보드로 들어오면 포커스 멈춤이 먼저 선다. 대상 크기 ≥ 24px[^wcag258]. 덱이 추첨이라 번호는 거짓이 된다. 멈춤 버튼·진행 막대 없음 — 사용자 "호버하면 멈춘다 · 시간 막대는 재촉하는 느낌"(WCAG 2.2.2의 멈춤 수단 요건은 충족하지 않는다 — 1인용 도구라 수용) |
 | 10 | 읽기 버튼 | 홈의 유일한 강조 버튼(기존 `NextReadBlock` 그대로, 오른쪽 열 맨 위) | 강조 버튼은 화면에 하나[^polaris-button]. Z의 둘째 고정점 |
@@ -201,7 +206,7 @@
 
 카드 `⋯` 메뉴: 이 종류 덜 보기(메타 줄에 "이 종류를 덜 보여 줍니다"를 보인 뒤 다음 카드로) · 이 종류 더 보기(확인 문구 "이 종류를 더 자주 보여 줍니다", 배수는 다음 덱부터) · 이 카드 그만 보기(즉시 덱·목록에서 빼고, 저장이 실패하면 그 자리에 되돌려 "조절을 저장하지 못했습니다") · 왜 이 카드인가(`/spotlight#카드`). 메뉴가 열린 동안 회전이 선다. 고르면 메뉴를 닫고 포커스를 ⋯ 버튼으로 돌린다.
 
-카드 호버 도움말: 마우스가 `TOOLTIP_DELAY_MS`(400ms — 지나가는 마우스에는 뜨지 않게) 머물거나 키보드 포커스가 카드 안에 오면 카드 바로 아래 같은 폭에 `role="tooltip"` 패널(section의 `aria-describedby`, 메뉴와 같은 틀, z 2 — 목록을 덮어도 된다) 세 줄 — 종류 설명(`KIND_META.describe`: 각 수집기의 실제 조건에서 뽑은 한 문장) · 점수 한 줄(`/spotlight`와 같은 `factorLine` — `src/spotlight/factor-text.ts` 한 벌, `CardView`에 `factors·baseScore·live·score`) · 대상 제목 전문 + (prose면) 본문 전문 + 근거 조각 전문(카드에서 잘린 것). 카드·패널을 떠나면·Esc(메뉴가 열려 있으면 메뉴 먼저)·포커스가 나가면 닫히고, 터치 포인터와 메뉴가 열린 동안은 뜨지 않는다(열림 판정 `tooltipOpen`). 새 멈춤 조건은 없다(hover·포커스로 이미 멈춰 있다).
+카드 호버 도움말: 마우스가 `TOOLTIP_DELAY_MS`(400ms — 지나가는 마우스에는 뜨지 않게) 머물거나 키보드 포커스가 카드 안에 오면 카드 바로 아래 같은 폭에 `role="tooltip"` 패널(section의 `aria-describedby`, 메뉴와 같은 틀, z 2 — 목록을 덮어도 된다) 세 줄 — 종류 설명(`KIND_META.describe`: 각 수집기의 실제 조건에서 뽑은 한 문장) · 점수 한 줄(`/spotlight`와 같은 `factorLine` — `src/spotlight/factor-text.ts` 한 벌, `CardView`에 `factors·baseScore·live·score`) · 대상 제목 전문 + (prose면) 본문 전문 + 근거 조각 전문(카드에서 잘린 것 — markdown·quote는 본문이 길어 넣지 않고 제목만: 본문은 "이어 읽기"가 맡는다, 10-07 2차). 카드·패널을 떠나면·Esc(메뉴가 열려 있으면 메뉴 먼저)·포커스가 나가면 닫히고, 터치 포인터와 메뉴가 열린 동안은 뜨지 않는다(열림 판정 `tooltipOpen`). 새 멈춤 조건은 없다(hover·포커스로 이미 멈춰 있다).
 
 ## §6 경보와 판단 대기(카드가 아니다 — 요청 시점)
 
@@ -235,14 +240,14 @@
 
 | 대상 | 테스트 |
 |---|---|
-| 수집기 | 종류마다 PGlite: 후보가 나오는가, 일괄 적재분·내가 한 변경·되돌려진 변경·표기만 바뀐 개명이 빠지는가, 20종이 수집기 목록에 정확히 한 번씩. 읽을 거리(10-07): 재료 유무·선정 규칙·키 안정성(요약 해시)·rank 짝·slug 대상 |
+| 수집기 | 종류마다 PGlite: 후보가 나오는가, 일괄 적재분·내가 한 변경·되돌려진 변경·표기만 바뀐 개명이 빠지는가, 25종이 수집기 목록에 정확히 한 번씩. 읽을 거리(10-07 2차): 8종 재료 유무 · status insufficient/na 제외 · active 개념만 · 저자 usage 이어붙이기·서재 1편 이상 · 키 = md 해시 · 노트 절 목적지 `#note-sec-` · 벤치마크 대결 없음(은퇴 이름 트립와이어) · 은퇴 종류의 옛 active 행은 회차가 닫는다 |
 | 점수 | 요인별 순수 함수 경계(기록 0 = 1.0, 반감기 지점 = 0.5, 범위 clamp, 감쇠 없는 종류는 만료되지 않음, 본 횟수 원복 7·14일) |
 | 선택 | 난수 주입: 같은 입력 = 같은 덱, 첫 장 = 최고점, 대상별 최고점 1장, 제약과 푸는 순서, 후보 0·1장, 장당 시간(한글 환산 단위) |
 | 잡 | 재실행 멱등(키 중복 없음), 만료·숨긴 카드 닫기(회차에 없고 만료 문턱을 넘긴 사건만 — 한 회차 빠졌다 돌아와도 숨김 유지)·30일 지난 행 삭제, 노출 칸 보존, 같은 재료면 처음 시각, 수집기 한 종 실패 격리·선언 밖 종류 버림, `hasWork`(시작 기준·표별 술어) |
 | 로더 | 요청 시점 만료·방문으로 풀린 카드 제외, 깨진 카드 한 장만 격리, `loadHomeSpotlight` = 두 덱(읽을 거리 `deck`·변화 `news` — 겹침 없음, 한쪽이 비어도), `loadDeck` = 읽을 거리만, 세 표 순차 읽기 |
 | 기록 | 한 방문 1회, `po:nolog`, 노출 = 화면에 50% 이상 보일 때만, 다음 덱은 마지막 장 기록 뒤, 덜/더 보기 누적 범위, 초기화, API 400·404·content-type |
-| 화면 | 카드 구조 순서(머리말 → 대상 → 변화 값 → 메타), 조작 버튼이 탭 순서 첫 번째, prose 본문 2줄(읽을 거리), 목록 = 변화 덱 순서 그대로·첫 줄 강조·"지금" 표시 없음·가 본 것 흐림·발견 행 시각 칸 비움, 카드 = `deck`·목록 = `news`(한쪽만 있어도), 0건이면 블록 없음, `"use client"` 순수 import, home-scale 상수 대조 |
-| 실측 | 1440×900에서 한 화면에 들어가는가, 카드 넘침 없음(192 — 10-07 본구현은 서버 없이 계산값만, 실측 미완), 회전·멈춤·넘기기, 경보 등급 2종 |
+| 화면 | 카드 구조 순서(머리말 → 대상 → 변화 값 → 메타), 조작 버튼이 탭 순서 첫 번째, markdown 본문(강조·표·목록·KaTeX는 그리고 제목·`<a>`는 뺀다 · 고정 높이 · 서버 렌더에 흐림·"이어 읽기" 없음) · quote 블록 + 서명 줄 · 도움말 셋째 줄은 제목만, 목록 = 변화 덱 순서 그대로·첫 줄 강조·"지금" 표시 없음·가 본 것 흐림·발견 행 시각 칸 비움, 카드 = `deck`·목록 = `news`(한쪽만 있어도), 0건이면 블록 없음, `"use client"` 순수 import(md 네 패키지는 note-view가 이미 쓰는 것), home-scale 상수 대조(352 식) |
+| 실측 | 1440×900에서 한 화면에 들어가는가(352 카드 + 목록 8행이 900에 드는지 — 2차는 서버 없이 계산값만, **실측 미완**), md 본문 10줄 추정(821자)이 실제 폭에서 몇 줄인지, 넘침 흐림·"이어 읽기", 회전·멈춤·넘기기, 경보 등급 2종 |
 
 ## §9 이월
 
