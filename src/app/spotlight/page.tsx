@@ -8,7 +8,7 @@ import type { Card } from "@/spotlight/types";
 import { cmpStr } from "@/lib/cmp";
 import { backLabel, backTarget } from "@/app/nav-back";
 import { tFull } from "@/app/terms";
-import { CONTENT_MAX_W, FS, GAP } from "@/app/home/home-scale";
+import { CONTENT_MAX_W, FS, GAP, PAGE_PAD } from "@/app/home/home-scale";
 import { SpotlightTable, type HiddenRow, type PrefRow, type SpotlightRow } from "./spotlight-table";
 
 // 스포트라이트 점수 내역 /spotlight(2026-10-02 홈 재설계 §7 · SP13) — 가중치를 데이터로 학습하지 않으니 사람이 보고 조정하는 곳.
@@ -61,7 +61,8 @@ export default async function SpotlightPage(props: { searchParams: Promise<{ fro
   const records = recordCountsOf(everyCard, visits);
 
   return (
-    <main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: "1rem", display: "flex", flexDirection: "column", gap: GAP.inner }}>
+    // 견주기(표) 화면(홈 비율 설계 §2 "견주기(표)" 행) — 폭·여백은 home-scale 한 벌(옛 "1rem"). 표 행은 홈 목록과 같은 두 줄 행 LIST_ROW_H 48(spotlight-table).
+    <main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD, display: "flex", flexDirection: "column", gap: GAP.inner }}>
       <div>
         <Link href={back} style={{ fontSize: FS[0], color: "var(--link)", textDecoration: "none" }}>{backLabel(back)}</Link>
         <h1 style={{ marginBottom: GAP.inner }}>
