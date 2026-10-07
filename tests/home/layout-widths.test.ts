@@ -3,6 +3,8 @@
  * "같은 일 = 같은 값"(닐슨 휴리스틱 4). 여기서 잡는 것은 **소스에 옛 리터럴(900·1164·1200·224)이 되살아나지 않는가**와
  * **상수 보간을 쓰는가**다 — 렌더 테스트(anchor-sections-render·rail-render)가 값을 대조하고, 이 파일은 글자를 대조한다.
  *   렌즈 6면(AnchorRailMain railCss) · /anchors(main 폭·2열 분기) · src/anchors/vocab.ts(치수 은퇴)
+ * 2묶음: 깊이 읽기 화면(틀 864·글 열 640·본문 15/1.7). 3묶음: 견주기(표) 화면(/status/jobs·/gaps·/spotlight — 행 TABLE_ROW_H 32·숫자 열 우측)과
+ * 상태 화면 /status(글자·간격·모서리까지 — 옛 '1rem'·20·10·22·12.5·radius 8 없음).
  */
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
@@ -59,11 +61,119 @@ describe("서재 /library — 폭 CONTENT_MAX_W · 여백 PAGE_PAD(옛 900·'1re
   });
 });
 
-describe("/status — 폭만 CONTENT_MAX_W(옛 900; 글자·간격 리터럴은 다음 묶음)", () => {
-  it("status/page.tsx main 폭", () => {
-    const text = src("app", "status", "page.tsx");
-    expect(code(text)).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto"');
-    expect(text).toMatch(/import \{ CONTENT_MAX_W \} from "@\/app\/home\/home-scale"/);
+describe("/status — 폭 CONTENT_MAX_W(옛 900) · 3묶음: 여백·간격·글자·모서리까지 홈 표 값(옛 '1rem'·20·10·22·15·12.5·12·10·14·radius 8)", () => {
+  const text = src("app", "status", "page.tsx");
+  const body = code(text);
+  it("status/page.tsx main 폭·여백·블록 간격", () => {
+    expect(body).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD, display: "flex", flexDirection: "column", gap: GAP.block }}>');
+    expect(text).toMatch(/import \{ CONTENT_MAX_W, FS, FS_BADGE, GAP, PAGE_PAD, RADIUS \} from "@\/app\/home\/home-scale"/);
+  });
+  it("타일 격자 gap GAP.inner · 수치 FS[2] · 카드 RADIUS · 절 제목 SECTION_H2 여섯 · 이력 행 LINE_ROW(entity-feed 정본)", () => {
+    expect(body).toContain('gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: GAP.inner');
+    expect(body).toContain("fontSize: FS[2], fontWeight: 600, fontVariantNumeric: \"tabular-nums\"");
+    expect(body).toContain("borderRadius: RADIUS");
+    expect(body.match(/<h2 style=\{SECTION_H2\}>/g)).toHaveLength(6);
+    expect(body).toContain("<div key={r.id} style={LINE_ROW}>");
+    expect(text).toMatch(/import \{ EntityFeedSection, LINE_ROW, SECTION_H2, clip, timeCell \} from "\.\/entity-feed"/);
+  });
+  it("옛 리터럴이 없다 — '1rem'·gap 20·gap 10·22·12.5·fontSize 15/12/10/14·radius 8·두 줄 시각 84px", () => {
+    for (const bad of ['"1rem"', "gap: 20", "gap: 10", "fontSize: 22", "12.5", "fontSize: 15", "fontSize: 12", "fontSize: 10", "fontSize: 14", "borderRadius: 8", "84px", "0.45rem"]) {
+      expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
+    }
+  });
+  it("entity-feed.tsx — SECTION_H2는 FS_BADGE·자간 0.8·대문자, LINE_ROW는 TABLE_ROW_H·GAP.inner, 시각 칸 152 한 줄 병기 · 옛 15·12·10·84px 없음", () => {
+    const feed = src("app", "status", "entity-feed.tsx");
+    const fb = code(feed);
+    expect(fb).toContain("fontSize: FS_BADGE, fontWeight: 600, letterSpacing: 0.8, textTransform: \"uppercase\"");
+    expect(fb).toContain("minHeight: TABLE_ROW_H, padding: `0 ${GAP.inner}px`");
+    expect(fb).toContain("export const TIME_COL_W = 152;");
+    expect(feed).toMatch(/import \{ FS, FS_BADGE, GAP, TABLE_ROW_H \} from "@\/app\/home\/home-scale"/);
+    for (const bad of ["fontSize: 15", "fontSize: 12", "fontSize: 10", "84px", "0.45rem"]) expect({ bad, has: fb.includes(bad) }).toEqual({ bad, has: false });
+  });
+  it("db-admin.tsx — 글자 FS[0]/FS_BADGE·모서리 RADIUS·간격 GAP.inner(옛 12·11·radius 8·6·gap 6·10 없음; 입력·버튼의 rem 안쪽 여백은 컨트롤 치수라 그대로)", () => {
+    const text = src("app", "status", "db-admin.tsx");
+    const body = code(text);
+    expect(text).toMatch(/import \{ FS, FS_BADGE, GAP, RADIUS \} from "@\/app\/home\/home-scale"/);
+    for (const bad of ["fontSize: 12", "fontSize: 11", "fontSize: 13", "borderRadius: 8", "borderRadius: 6", "gap: 6", "gap: 10", "marginTop: 10"]) {
+      expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
+    }
+  });
+});
+
+// ── 3묶음(2026-10-07): 견주기(표) 화면 — 본문 CONTENT_MAX_W·여백 PAGE_PAD·행 TABLE_ROW_H 32·숫자 열 우측 + tabular-nums ──
+describe("/status/jobs — main 1000·'1rem'·20 → CONTENT_MAX_W·PAGE_PAD·GAP.block · 잡 표·이력 표 행 TABLE_ROW_H · 숫자 열 NUM_CELL", () => {
+  it("page.tsx main", () => {
+    const text = src("app", "status", "jobs", "page.tsx");
+    const body = code(text);
+    expect(body).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD, display: "flex", flexDirection: "column", gap: GAP.block }}>');
+    expect(text).toMatch(/import \{ CONTENT_MAX_W, GAP, PAGE_PAD \} from "@\/app\/home\/home-scale"/);
+    for (const bad of ["maxWidth: 1000", '"1rem"', "gap: 20"]) expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
+  });
+  it("jobs-table·job-row — 머리·행이 minHeight TABLE_ROW_H·좌우 GAP.inner(옛 '0.3rem 0.4rem'), 주기/상한 칸 NUM_CELL, HIT = CHIP_MIN_H", () => {
+    const table = code(src("app", "status", "jobs", "jobs-table.tsx"));
+    const row = code(src("app", "status", "jobs", "job-row.tsx"));
+    for (const b of [table, row]) {
+      expect(b).toContain("gap: GAP.inner, alignItems: \"center\", minHeight: TABLE_ROW_H, padding: `0 ${GAP.inner}px`");
+      expect(b).not.toContain("0.3rem"); // 펼침(details) 안의 gap 8·10 등은 예외 행이라 여기서 세지 않는다(4묶음)
+    }
+    expect(table).not.toContain("gap: 8");
+    expect(table).toContain("style={JOB_NUM_HEADERS.has(h) ? NUM_CELL : undefined}");
+    expect(row).toContain("<span style={{ ...NUM_CELL, fontSize: 12, color: \"var(--muted)\" }}>{row.cadence}</span>");
+    expect(row).toContain("const HIT = CHIP_MIN_H;");
+    expect(src("app", "status", "jobs", "job-row.tsx")).toMatch(/import \{ CHIP_MIN_H, GAP, TABLE_ROW_H \} from "@\/app\/home\/home-scale"/);
+  });
+  it("history-table — 시각 열 152 한 줄 병기(옛 84 두 줄·10px 없음) · 행 rowBase(TABLE_ROW_H·GAP.inner) · 소요 NUM_CELL · minWidth 720(옛 640)", () => {
+    const text = src("app", "status", "jobs", "history-table.tsx");
+    const body = code(text);
+    expect(body).toContain('const GRID = "96px 152px 60px 64px minmax(160px, 1fr) 128px";');
+    expect(body).toContain("const MIN_W = 720;");
+    expect(body).toContain("gap: GAP.inner, alignItems: \"center\", minHeight: TABLE_ROW_H, padding: `0 ${GAP.inner}px`");
+    expect(body).toContain("<span style={NUM_CELL}>소요</span>");
+    expect(body).toContain("{fmtWhen(started, props.now)} · {fmtAbs(started)}");
+    expect(text).toMatch(/import \{ GAP, TABLE_ROW_H \} from "@\/app\/home\/home-scale"/);
+    // 잡 필터 select의 "0.2rem 0.4rem"은 컨트롤 안쪽 여백(4묶음) — 행 여백 "0.3rem 0.4rem"·"0.4rem"만 없음을 본다.
+    for (const bad of ["84px", "fontSize: 10", "minWidth: 640", "0.3rem", 'padding: "0.4rem"', "gap: 8"]) expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
+  });
+  it("labels.ts — NUM_CELL은 우측 + tabular-nums 한 벌, JOB_GRID 값은 유지(열 순서 = 중요도 주석)", () => {
+    const body = code(src("app", "status", "jobs", "labels.ts"));
+    expect(body).toContain('export const NUM_CELL = { textAlign: "right", fontVariantNumeric: "tabular-nums" } as const;');
+    expect(body).toContain('export const JOB_GRID = "minmax(150px, 1.3fr) 64px 88px minmax(170px, 2fr) 104px 184px";');
+    expect(src("app", "status", "jobs", "labels.ts")).toContain("열 순서 = 중요도(NN/g data tables");
+  });
+});
+
+describe("/gaps — main 800·'1rem' → CONTENT_MAX_W·PAGE_PAD · 세 표 행 TABLE_ROW_H · 칸 GAP.inner 기반 · 숫자 열 우측 · 제목 칸 READ_MEASURE_W(옛 380)", () => {
+  const text = src("app", "gaps", "page.tsx");
+  const body = code(text);
+  it("main·import", () => {
+    expect(body).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD }}>');
+    expect(text).toMatch(/import \{ CONTENT_MAX_W, GAP, PAGE_PAD, READ_MEASURE_W, TABLE_ROW_H \} from "@\/app\/home\/home-scale"/);
+  });
+  it("칸 문법 한 벌 — cell·numCell·titleCell·headRow·bodyRow · 표 셋이 같은 이름을 쓴다", () => {
+    expect(body).toContain("const cell: React.CSSProperties = { padding: `${GAP.inner / 2}px ${GAP.inner}px` };");
+    expect(body).toContain('const numCell: React.CSSProperties = { ...cell, textAlign: "right", fontVariantNumeric: "tabular-nums" };');
+    expect(body).toContain("const titleCell: React.CSSProperties = { ...cell, maxWidth: READ_MEASURE_W };");
+    expect(body).toContain("const headRow: React.CSSProperties = { height: TABLE_ROW_H,");
+    expect(body).toContain("const bodyRow: React.CSSProperties = { height: TABLE_ROW_H,");
+    expect(body.match(/<table style=\{table\}>/g)).toHaveLength(2); // CommonRefTable(선행·후속 공용) + 빈틈 표
+    expect(body.match(/<th style=\{numCell\}>#<\/th>/g)).toHaveLength(2);
+    expect(body.match(/<th style=\{numCell\}>인용수<\/th>/g)).toHaveLength(2);
+    expect(body.match(/<td style=\{titleCell\}>/g)).toHaveLength(2);
+    expect(body).toContain("scrollMarginTop: NAV_BAR_H + GAP.inner");
+  });
+  it("옛 리터럴이 없다 — 800·'1rem'·380·'4px 8px'·'6px 8px'", () => {
+    for (const bad of ["maxWidth: 800", '"1rem"', "380", '"4px 8px"', '"6px 8px"', "NAV_BAR_H + 8"]) expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
+  });
+});
+
+describe("/spotlight — main 여백 PAGE_PAD(옛 '1rem'); 표 행은 두 줄 LIST_ROW_H 48 그대로", () => {
+  it("page.tsx main·import", () => {
+    const text = src("app", "spotlight", "page.tsx");
+    const body = code(text);
+    expect(body).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD, display: "flex", flexDirection: "column", gap: GAP.inner }}>');
+    expect(text).toMatch(/import \{ CONTENT_MAX_W, FS, GAP, PAGE_PAD \} from "@\/app\/home\/home-scale"/);
+    expect(body).not.toContain('"1rem"');
+    expect(code(src("app", "spotlight", "spotlight-table.tsx"))).toContain("height: LIST_ROW_H");
   });
 });
 
