@@ -34,7 +34,8 @@ import {
   BAR_W, CTRL, DOT_D, FS, FS_BADGE, GAP, RADIUS, SPOTLIGHT_H, TAG_RADIUS,
 } from "./home-scale";
 import {
-  FADE_IN_MS, FADE_OUT_MS, SWIPE_MIN_PX, TOOLTIP_DELAY_MS, cardHref, swipeStep, timeLabel, toneColor, tooltipOpen,
+  DRAG_ARMED_OPACITY, DRAG_RETURN_MS, FADE_IN_MS, FADE_OUT_MS, SWIPE_MIN_PX, TOOLTIP_DELAY_MS, cardHref, dragArmed, dragOffset, swipeStep,
+  timeLabel, toneColor, tooltipOpen,
   type MenuAction, type FeedbackNote,
 } from "./spotlight-rotation";
 
@@ -69,6 +70,8 @@ export type SpotlightCardProps = {
   onMenuOpenChange?: (open: boolean) => void;
   /** 메뉴 초기 펼침 — 정적 렌더 테스트가 펼친 마크업을 보기 위한 이음새(TriageChip initialOpen과 같은 관례). */
   initialMenuOpen?: boolean;
+  /** 줄인 움직임 설정(무대의 matchMedia) — 참이면 끌릴 때 내용이 따라오지 않는다(넘기기 자체는 된다). */
+  reducedMotion?: boolean;
   /** 호버 도움말 초기 열림(마우스가 머문 것으로 시작) — 같은 관례의 이음새. */
   initialTooltipOpen?: boolean;
 };
@@ -115,6 +118,9 @@ export default function SpotlightCard(props: SpotlightCardProps) {
   // 끌기가 확정된 동안(붙잡은 뒤 ~ pointerup/cancel) section에 data-dragging — globals.css가 그동안 글자 선택을 끈다
   // (마우스로 카드 글자 위를 끌면 넘기기와 함께 텍스트 선택이 일어난다).
   const [dragging, setDragging] = useState(false);
+  // 끌리는 동안의 이동량(시작점 기준) — 내용이 조금 따라오고(dragOffset), 문턱을 넘으면 투명도로 "놓으면 넘어간다"를 말한다(dragArmed).
+  // 놓으면 null → 내용이 DRAG_RETURN_MS에 제자리로.
+  const [drag, setDrag] = useState<{ dx: number; dy: number } | null>(null);
   // 호버 도움말의 재료(열림 판정은 rotation.tooltipOpen): 머문 마우스(TOOLTIP_DELAY_MS 타이머) · 카드 안 키보드 포커스 ·
   // 마지막 포인터가 터치인가 · Esc로 닫았나. 메뉴 열림은 위 menuOpen.
   const tipId = useId();
@@ -151,7 +157,9 @@ export default function SpotlightCard(props: SpotlightCardProps) {
    *  끌지 않은 보통 클릭의 이동이 사라진다. 끌기가 확정된 뒤라면 그 click이 사라져도 좋다(어차피 막을 click이다). */
   const onPointerMove = (e: React.PointerEvent<HTMLElement>) => {
     const d = dragRef.current;
-    if (!d || d.captured || d.id !== e.pointerId || Math.abs(e.clientX - d.x) < SWIPE_MIN_PX) return;
+    if (!d || d.id !== e.pointerId) return;
+    setDrag({ dx: e.clientX - d.x, dy: e.clientY - d.y });
+    if (d.captured || Math.abs(e.clientX - d.x) < SWIPE_MIN_PX) return;
     d.captured = true;
     setDragging(true);
     try {
@@ -164,6 +172,7 @@ export default function SpotlightCard(props: SpotlightCardProps) {
     const d = dragRef.current;
     dragRef.current = null;
     setDragging(false);
+    setDrag(null);
     if (!d || d.id !== e.pointerId) return;
     const step = swipeStep(e.clientX - d.x, e.clientY - d.y);
     if (step === null) return;
@@ -223,6 +232,7 @@ export default function SpotlightCard(props: SpotlightCardProps) {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={() => {
+        setDrag(null);
         dragRef.current = null;
         setDragging(false);
       }}
@@ -315,7 +325,12 @@ export default function SpotlightCard(props: SpotlightCardProps) {
         aria-live={live}
         style={{
           flex: 1, minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column", gap: GAP.inner, overflow: "hidden",
-          opacity: fade === "out" ? 0 : 1, transition: `opacity ${fade === "out" ? FADE_OUT_MS : FADE_IN_MS}ms linear`,
+          // 끌리는 동안: 내용이 손가락을 조금 따라오고(transform — 틀·막대는 제자리), 문턱을 넘으면 살짝 투명해진다. 놓으면 제자리로.
+          opacity: fade === "out" ? 0 : drag && dragArmed(drag.dx, drag.dy) ? DRAG_ARMED_OPACITY : 1,
+          transform: `translateX(${drag ? dragOffset(drag.dx, drag.dy, props.reducedMotion === true) : 0}px)`,
+          transition: drag
+            ? `opacity ${FADE_IN_MS}ms linear`
+            : `opacity ${fade === "out" ? FADE_OUT_MS : FADE_IN_MS}ms linear, transform ${DRAG_RETURN_MS}ms ease-out`,
         }}
       >
         {/* 머리말(요소 5) — 모양 = 갈래, 낱말 = 종류(라벨 없는 아이콘은 통하지 않는다). 자동화가 한 변경은 고정 표지. */}

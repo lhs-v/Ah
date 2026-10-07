@@ -32,7 +32,7 @@ export const SEEN_VISIBLE_RATIO = 0.5;
 export const FEEDBACK_NOTE_MS = 3000;
 
 /** 끌어서 넘기기로 치는 최소 가로 이동(px) — 손가락 흔들림·클릭의 미세 이동(수 px)보다 크고, 카드 폭(2단에서 ≈600)의 1/8 이하라
- *  짧게 쓸어도 넘어간다. 카드가 손가락을 따라 움직이는 효과는 없다(사용자 결정) — 이동이 아니라 넘기기 명령이다. */
+ *  짧게 쓸어도 넘어간다. 카드 틀은 제자리이고 내용만 조금 따라온다(dragOffset) — 이동이 아니라 넘기기 명령이다. */
 export const SWIPE_MIN_PX = 40;
 
 /** 끌기의 뜻 — 왼쪽으로 끌면 다음(1), 오른쪽이면 이전(-1), 아니면 null. 가로 이동이 SWIPE_MIN_PX 이상이고 가로가 세로보다 커야
@@ -41,6 +41,25 @@ export function swipeStep(dx: number, dy: number): 1 | -1 | null {
   if (!Number.isFinite(dx) || !Number.isFinite(dy)) return null;
   if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) <= Math.abs(dy)) return null;
   return dx < 0 ? 1 : -1;
+}
+
+/** 끌리는 동안 카드 **내용**이 손가락을 따라오는 거리(px) — 끈 거리의 DRAG_FOLLOW_RATIO만, DRAG_FOLLOW_MAX_PX에서 멈춘다(저항감 —
+ *  iOS·Material 캐러셀의 고무줄 관례. 카드 틀·왼쪽 막대는 제자리라 레이아웃이 흔들리지 않는다). 세로가 더 큰 움직임(스크롤)과
+ *  줄인 움직임 설정에서는 0 — 전환 자체는 페이드 하나(사용자 결정 — 옆으로 날아가는 슬라이드는 없다). */
+export const DRAG_FOLLOW_RATIO = 1 / 3;
+export const DRAG_FOLLOW_MAX_PX = 24;
+/** 문턱 못 미쳐 놓았을 때 내용이 제자리로 돌아오는 시간 — 들어오는 페이드(FADE_IN_MS)와 같은 길이. */
+export const DRAG_RETURN_MS = FADE_IN_MS;
+/** 문턱(SWIPE_MIN_PX)을 넘은 동안 내용의 투명도 — "놓으면 넘어간다"는 신호(내려가는 페이드의 중간쯤). */
+export const DRAG_ARMED_OPACITY = 0.7;
+export function dragOffset(dx: number, dy: number, reducedMotion: boolean = false): number {
+  if (reducedMotion || !Number.isFinite(dx) || !Number.isFinite(dy) || Math.abs(dx) <= Math.abs(dy)) return 0;
+  const raw = dx * DRAG_FOLLOW_RATIO;
+  return Math.max(-DRAG_FOLLOW_MAX_PX, Math.min(DRAG_FOLLOW_MAX_PX, raw));
+}
+/** 놓으면 넘어갈 만큼 끌었나 — swipeStep과 같은 판정(문턱·가로 우세). */
+export function dragArmed(dx: number, dy: number): boolean {
+  return swipeStep(dx, dy) !== null;
 }
 /** 조절 결과 한 줄 — 새 색 없이 확인은 --muted, 실패는 --err. */
 export type FeedbackNote = { text: string; tone: "muted" | "err" };

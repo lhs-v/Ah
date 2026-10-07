@@ -379,6 +379,7 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
           onHoverChange={setHover}
           onFocusVisibleChange={setFocusVisible}
           onMenuOpenChange={setMenuOpen}
+          reducedMotion={reduced}
         />
       </div>
       <SpotlightList cards={deck} currentId={card.id} now={now} onOpen={onOpen} />

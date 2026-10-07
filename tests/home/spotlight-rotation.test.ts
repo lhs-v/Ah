@@ -10,7 +10,8 @@ import {
   FEEDBACK_NOTE_MS,
   stepIndex, chainStep, isPaused, autoRotates, liveMode, takeUnseen, seenPlan,
   deckOnWrap, dropCard, restoreCard, stageEmpty, feedbackNote, cardHref, toneColor, timeLabel, showsTime,
-  adoptServerDeck, SEEN_VISIBLE_RATIO, SWIPE_MIN_PX, swipeStep, TOOLTIP_DELAY_MS, tooltipOpen,
+  adoptServerDeck, DRAG_FOLLOW_MAX_PX, DRAG_FOLLOW_RATIO, dragArmed, dragOffset, SEEN_VISIBLE_RATIO, SWIPE_MIN_PX, swipeStep,
+  TOOLTIP_DELAY_MS, tooltipOpen,
 } from "@/app/home/spotlight-rotation";
 import * as rotation from "@/app/home/spotlight-rotation";
 import { FAMILIES } from "@/spotlight/kinds";
@@ -57,6 +58,26 @@ describe("chainStep — 페이드(75ms) 안에 이어 누른 넘기기", () => {
     expect(over).toEqual({ index: 0, wrapped: true });
     expect(chainStep(over, 2, 1, 4)).toEqual({ index: 1, wrapped: true });
     expect(chainStep(over, 2, -1, 4)).toEqual({ index: 3, wrapped: false });
+  });
+});
+
+describe("dragOffset · dragArmed — 끌리는 동안의 반응(10-07 사용자: 약간의 상호작용)", () => {
+  it("끈 거리의 1/3만 따라오고 최대 24px에서 멈춘다 · 방향을 지킨다", () => {
+    expect(dragOffset(30, 0)).toBe(10);
+    expect(dragOffset(-30, 0)).toBe(-10);
+    expect(dragOffset(300, 0)).toBe(DRAG_FOLLOW_MAX_PX);
+    expect(dragOffset(-300, 0)).toBe(-DRAG_FOLLOW_MAX_PX);
+    expect(DRAG_FOLLOW_RATIO).toBeCloseTo(1 / 3);
+  });
+  it("세로가 더 큰 움직임(스크롤)·줄인 움직임·비정상 값은 0", () => {
+    expect(dragOffset(30, 40)).toBe(0);
+    expect(dragOffset(90, 0, true)).toBe(0);
+    expect(dragOffset(Number.NaN, 0)).toBe(0);
+  });
+  it("문턱을 넘은 동안만 '놓으면 넘어간다' — swipeStep과 같은 판정", () => {
+    expect(dragArmed(-SWIPE_MIN_PX, 0)).toBe(true);
+    expect(dragArmed(-(SWIPE_MIN_PX - 1), 0)).toBe(false);
+    expect(dragArmed(-SWIPE_MIN_PX, SWIPE_MIN_PX)).toBe(false);
   });
 });
 
