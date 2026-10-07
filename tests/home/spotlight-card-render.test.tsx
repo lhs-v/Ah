@@ -71,6 +71,14 @@ describe("SpotlightCard — 구조 순서", () => {
     expect(html.split("1 / 5")).toHaveLength(2);
     expect(html).toContain('aria-label="카드 1 / 5"');
   });
+
+  it("끌어서 넘기기 — 세로 스크롤은 그대로(touch-action: pan-y) · 대상 링크는 브라우저 링크 끌기를 끈다(끌기가 끊기지 않게)", () => {
+    const html = render();
+    expect(html).toMatch(/<section [^>]*style="[^"]*touch-action:pan-y/);
+    expect(html).toMatch(/<a [^>]*draggable="false"/);
+    // 카드가 손가락을 따라 움직이는 효과·점 표시기는 없다(사용자 결정)
+    expect(html).not.toMatch(/translateX|data-spot-dots/);
+  });
 });
 
 describe("SpotlightCard — 접근성", () => {

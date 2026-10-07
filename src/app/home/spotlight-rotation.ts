@@ -29,6 +29,18 @@ export const SEEN_VISIBLE_RATIO = 0.5;
 
 /** 조절 결과 문구가 메타 줄 자리에 머무는 시간 — 한 줄을 읽을 만큼(노출 문턱 2초보다 길게). 덜 보기는 이 뒤에 다음 카드로. */
 export const FEEDBACK_NOTE_MS = 3000;
+
+/** 끌어서 넘기기로 치는 최소 가로 이동(px) — 손가락 흔들림·클릭의 미세 이동(수 px)보다 크고, 카드 폭(2단에서 ≈600)의 1/8 이하라
+ *  짧게 쓸어도 넘어간다. 카드가 손가락을 따라 움직이는 효과는 없다(사용자 결정) — 이동이 아니라 넘기기 명령이다. */
+export const SWIPE_MIN_PX = 40;
+
+/** 끌기의 뜻 — 왼쪽으로 끌면 다음(1), 오른쪽이면 이전(-1), 아니면 null. 가로 이동이 SWIPE_MIN_PX 이상이고 가로가 세로보다 커야
+ *  한다(세로 스크롤 제스처를 넘기기로 읽지 않게 — section의 touch-action: pan-y와 짝). 줄인 움직임과 무관하다. */
+export function swipeStep(dx: number, dy: number): 1 | -1 | null {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return null;
+  if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) <= Math.abs(dy)) return null;
+  return dx < 0 ? 1 : -1;
+}
 /** 조절 결과 한 줄 — 새 색 없이 확인은 --muted, 실패는 --err. */
 export type FeedbackNote = { text: string; tone: "muted" | "err" };
 

@@ -16,6 +16,8 @@
  *   번호   화면에 없다(aria-label만) — 덱이 추첨이라 "3 / 8"은 거짓이 된다.
  *   간격   카드 안은 GAP.inner 한 값(R18). 상자는 SPOTLIGHT_H(184 — 2줄 대상이 들어가는 높이, 근거는 home-scale)이고
  *          그래도 넘치면 내용 영역이 자른다.
+ *   끌기   마우스·터치로 가로 SWIPE_MIN_PX 이상 끌면 넘긴다(왼쪽 = 다음 · 오른쪽 = 이전, 판정은 rotation.swipeStep). 카드가 따라
+ *          움직이는 효과·점 표시기는 없다(사용자 결정) — 페이드 전환은 go()가 한다. 세로는 페이지 스크롤(touch-action: pan-y).
  */
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
@@ -26,7 +28,7 @@ import {
   BAR_W, CTRL, DOT_D, FS, FS_BADGE, GAP, RADIUS, SPOTLIGHT_H, TAG_RADIUS,
 } from "./home-scale";
 import {
-  FADE_IN_MS, FADE_OUT_MS, cardHref, timeLabel, toneColor, type MenuAction, type FeedbackNote,
+  FADE_IN_MS, FADE_OUT_MS, SWIPE_MIN_PX, cardHref, swipeStep, timeLabel, toneColor, type MenuAction, type FeedbackNote,
 } from "./spotlight-rotation";
 
 /** ⋯ 메뉴(스펙 §5 끝) — 조절 셋은 POST /api/spotlight/feedback, 넷째는 점수 내역 페이지로 가는 링크. */
@@ -88,6 +90,11 @@ export default function SpotlightCard(props: SpotlightCardProps) {
   const menuOpen = menuFor === card.id;
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  // 끌어서 넘기기(마우스·터치 — Pointer Events): 시작점을 쥐고 pointerup에서 swipeStep으로 판정한다. 끌기로 넘긴 뒤 이어지는
+  // click(대상 링크의 ::after 덮개가 받는다)은 이동이 아니라 끌기의 꼬리다 — swipedRef로 막고 기록(onOpen)도 보내지 않는다.
+  // 새 pointerdown이 플래그를 비운다(click이 오지 않은 끌기가 다음 진짜 클릭을 막지 않게).
+  const dragRef = useRef<{ id: number; x: number; y: number; captured: boolean } | null>(null);
+  const swipedRef = useRef(false);
   const rotating = total > 1;
   const hue = card.anchor?.hue ?? RESIDUAL_HUE;
   const when = timeLabel(card, now);
@@ -101,6 +108,37 @@ export default function SpotlightCard(props: SpotlightCardProps) {
   const pick = (action: MenuAction) => {
     closeMenu();
     props.onFeedback(card.id, action);
+  };
+
+  /** 끌기 시작 — 버튼(‹ › ⋯)·메뉴 위에서 시작한 포인터는 끌기로 세지 않는다(누름이 곧 조작이다). 1장이면 끌기 없음. */
+  const onPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    swipedRef.current = false;
+    dragRef.current = null;
+    if (!rotating || !e.isPrimary || (e.target as HTMLElement).closest("button, [data-spot-menu]")) return;
+    dragRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, captured: false };
+  };
+  /** 가로로 SWIPE_MIN_PX만큼 움직인 뒤에야 포인터를 카드에 붙잡는다(setPointerCapture — 카드 밖에서 놓아도 pointerup이 온다).
+   *  pointerdown에서 바로 붙잡지 않는 이유: 붙잡은 뒤의 click은 붙잡은 요소(카드)로 가서 대상 링크의 click이 아예 오지 않는다 —
+   *  끌지 않은 보통 클릭의 이동이 사라진다. 끌기가 확정된 뒤라면 그 click이 사라져도 좋다(어차피 막을 click이다). */
+  const onPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    const d = dragRef.current;
+    if (!d || d.captured || d.id !== e.pointerId || Math.abs(e.clientX - d.x) < SWIPE_MIN_PX) return;
+    d.captured = true;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // 붙잡지 못해도(구형·합성 이벤트) 카드 안에서 놓는 끌기는 판정된다
+    }
+  };
+  const onPointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    const d = dragRef.current;
+    dragRef.current = null;
+    if (!d || d.id !== e.pointerId) return;
+    const step = swipeStep(e.clientX - d.x, e.clientY - d.y);
+    if (step === null) return;
+    swipedRef.current = true;
+    if (step === 1) props.onNext();
+    else props.onPrev();
   };
 
   // 열림 상태를 무대에 알린다(멈춤 조건). 언마운트 때도 닫힘으로 — 무대가 열린 채로 기억하지 않게.
@@ -130,6 +168,12 @@ export default function SpotlightCard(props: SpotlightCardProps) {
       aria-label={`카드 ${index + 1} / ${total}`}
       onMouseEnter={() => props.onHoverChange?.(true)}
       onMouseLeave={() => props.onHoverChange?.(false)}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={() => {
+        dragRef.current = null;
+      }}
       // 포커스 멈춤은 키보드 포커스(:focus-visible)만 — 마우스로 ›를 누른 뒤 버튼에 남은 포커스가 회전을 붙잡지 않게.
       onFocus={(e) => props.onFocusVisibleChange?.(e.target.matches(":focus-visible"))}
       onBlur={(e) => {
@@ -158,6 +202,8 @@ export default function SpotlightCard(props: SpotlightCardProps) {
         display: "flex", flexDirection: "column",
         background: "var(--surface)", border: "1px solid var(--border)", borderLeft: `${BAR_W}px solid ${hue}`,
         borderRadius: `0 ${RADIUS}px ${RADIUS}px 0`,
+        // 가로 끌기는 넘기기, 세로는 그대로 페이지 스크롤(브라우저가 세로 팬을 가져가고 가로만 포인터 이벤트로 온다).
+        touchAction: "pan-y",
       }}
     >
       {/* 조작 — DOM 맨 앞(탭 순서 첫 번째), 보이는 자리는 메타 줄 오른쪽 끝. z-index가 대상 링크의 ::after 덮개(1)보다 위. */}
@@ -231,12 +277,22 @@ export default function SpotlightCard(props: SpotlightCardProps) {
           </span>
         </div>
 
-        {/* 대상(요소 6) — 문구가 목적지를 말한다(정보 향기). */}
+        {/* 대상(요소 6) — 문구가 목적지를 말한다(정보 향기). draggable=false: 링크를 끌면 브라우저가 링크 끌어 놓기를 시작해
+            pointercancel로 끌기가 끊긴다 — ::after 덮개가 카드 전체라 모든 끌기가 이 링크에서 시작한다. */}
         <Link
           href={cardHref(card.href)}
           className="spot-cover"
           title={card.subject}
-          onClick={() => props.onOpen(card.id)}
+          draggable={false}
+          onClick={(e) => {
+            // 끌기로 넘긴 직후의 click — 이동도 기록도 하지 않는다(머리 주석 swipedRef).
+            if (swipedRef.current) {
+              swipedRef.current = false;
+              e.preventDefault();
+              return;
+            }
+            props.onOpen(card.id);
+          }}
           style={{
             flexShrink: 0, fontSize: FS[1], fontWeight: 600, lineHeight: 1.3, color: "var(--text)", textDecoration: "none",
             display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden",

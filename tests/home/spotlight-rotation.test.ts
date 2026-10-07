@@ -10,7 +10,7 @@ import {
   FEEDBACK_NOTE_MS,
   stepIndex, chainStep, isPaused, autoRotates, liveMode, takeUnseen, seenPlan,
   deckOnWrap, dropCard, restoreCard, stageEmpty, feedbackNote, cardHref, toneColor, timeLabel, showsTime,
-  adoptServerDeck, SEEN_VISIBLE_RATIO,
+  adoptServerDeck, SEEN_VISIBLE_RATIO, SWIPE_MIN_PX, swipeStep,
 } from "@/app/home/spotlight-rotation";
 import * as rotation from "@/app/home/spotlight-rotation";
 import { FAMILIES } from "@/spotlight/kinds";
@@ -57,6 +57,25 @@ describe("chainStep — 페이드(75ms) 안에 이어 누른 넘기기", () => {
     expect(over).toEqual({ index: 0, wrapped: true });
     expect(chainStep(over, 2, 1, 4)).toEqual({ index: 1, wrapped: true });
     expect(chainStep(over, 2, -1, 4)).toEqual({ index: 3, wrapped: false });
+  });
+});
+
+describe("swipeStep — 끌어서 넘기기(마우스·터치)", () => {
+  it("문턱은 40px — 손가락 흔들림·클릭의 미세 이동보다 크고 카드 폭의 1/8 이하", () => {
+    expect(SWIPE_MIN_PX).toBe(40);
+  });
+  it("왼쪽으로 끌면 다음(1), 오른쪽으로 끌면 이전(-1)", () => {
+    expect(swipeStep(-SWIPE_MIN_PX, 0)).toBe(1);
+    expect(swipeStep(-120, 10)).toBe(1);
+    expect(swipeStep(SWIPE_MIN_PX, 0)).toBe(-1);
+    expect(swipeStep(90, -20)).toBe(-1);
+  });
+  it("문턱 미만 · 세로가 가로 이상(스크롤 제스처) · 깨진 값은 null", () => {
+    expect(swipeStep(-(SWIPE_MIN_PX - 1), 0)).toBeNull();
+    expect(swipeStep(0, 0)).toBeNull();
+    expect(swipeStep(-60, 60)).toBeNull();
+    expect(swipeStep(-60, -80)).toBeNull();
+    expect(swipeStep(Number.NaN, 0)).toBeNull();
   });
 });
 
