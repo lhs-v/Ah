@@ -8,17 +8,19 @@
  * 숫자를 다른 파일에 다시 적지 않는다(Global Constraints — 요인 범위는 score.ts, 덱·시간은 select.ts).
  */
 
-/** 갈래 4종 — 화면 머리말의 글리프·낱말과 반감기가 갈래 단위다. 순서 = 스펙 §3 표 순서. */
-export const FAMILIES = ["library", "world", "discovery", "mine"] as const;
+/** 갈래 5종 — 화면 머리말의 글리프·낱말과 반감기가 갈래 단위다. 순서 = 스펙 §3 표 순서. 다섯째 `reading`(읽을 거리, 10-07 시안 C)은
+ *  변화가 아니라 논문·저자의 **내용**이라 홈의 큰 카드 자리를 돌고, 앞의 넷(변화 소식)은 그 아래 목록이 된다(스펙 §4 두 덱). */
+export const FAMILIES = ["library", "world", "discovery", "mine", "reading"] as const;
 export type Family = (typeof FAMILIES)[number];
 
-/** 종류 17종(스펙 §3 — 1차 16종 + citation_verified, 2026-10-04 인박스 스펙 §7). 순서 = 표 순서(갈래별로 모여 있다 — 새 종류는
- *  자기 갈래의 끝에). spotlight_cards.kind·spotlight_prefs.kind의 TS enum(DDL은 text — 종류를 더해도 마이그레이션 없음). */
+/** 종류 20종(스펙 §3 — 1차 16종 + citation_verified(2026-10-04 인박스 스펙 §7) + 읽을 거리 3종(10-07 시안 C)). 순서 = 표 순서(갈래별로
+ *  모여 있다 — 새 종류는 자기 갈래의 끝에). spotlight_cards.kind·spotlight_prefs.kind의 TS enum(DDL은 text — 종류를 더해도 마이그레이션 없음). */
 export const KIND_IDS = [
   "concept_merge", "concept_rename", "concept_new", "definition_change", "author_corrected", "institution_change", "citation_verified",
   "citation_surge", "citation_milestone", "venue_rank", "author_profile",
   "gap", "unopened_hub", "author_move", "anchor_bridge",
   "why_note", "highlight",
+  "paper_claim", "paper_reception", "bench_contrast",
 ] as const;
 export type KindId = (typeof KIND_IDS)[number];
 
@@ -92,24 +94,38 @@ export const KIND_META: Record<KindId, KindMeta> = {
                         describe: "왜 보나 메모가 있는데 아직 열지 않은 논문 — 열면 다음 회차에 닫힌다" },
   highlight:          { id: "highlight",          family: "mine",      base: 0.7,  label: "하이라이트 회수",   auto: false, halfLifeDays: null, seenRecoverDays: 7,
                         describe: "밑줄 한 줄이 한 장 — 지우기 전까지 다시 보여 준다(본 횟수 원복 7일)" },
+  // ── 읽을 거리(10-07 시안 C) — 변화가 아니라 지도 위 논문의 **내용**(collectors/reading.ts). 반감기 null(사실이 늙지 않는다 —
+  // 재료가 바뀌면 키가 바뀌어 새 카드, 옛 키는 expireMissing이 닫는다) · 본 횟수 원복 30일(한 번 본 내용은 한 달 뒤 다시 — 내 기록
+  // 갈래의 7·14와 같은 장치인데, 내용은 메모보다 느리게 돌아와도 된다: 같은 요약을 자주 다시 읽을 이유가 없다).
+  // 기본값: 핵심 주장 0.6(내 기록 0.7보다 아래 — 내 말이 남의 요약보다 먼저) · 남들은 어떻게 쓰나·벤치마크 대결 0.5(발견 갈래의 중심 논문 0.45와 같은 급).
+  // describe의 출처: paper_claim = 정리 노트 리드 요약 ∧ 앵커(summary → principles → experiments 첫 앵커) · paper_reception = 인용 맥락 선정
+  // 규칙(citing_title ∧ 60~300자 ∧ 코드·표 조각 아님, 영향력 → 의도 → 150자 근접) · bench_contrast = bench_evals 같은 리더보드 2편 이상, rank 1·2위.
+  paper_claim:        { id: "paper_claim",        family: "reading",   base: 0.6,  label: "핵심 주장",         auto: false, halfLifeDays: null, seenRecoverDays: 30,
+                        describe: "정리 노트 리드 요약의 첫 문장 — 요약과 원문 앵커가 있는 지도 위 논문" },
+  paper_reception:    { id: "paper_reception",    family: "reading",   base: 0.5,  label: "남들은 어떻게 쓰나", auto: false, halfLifeDays: null, seenRecoverDays: 30,
+                        describe: "이 논문을 인용한 문장 하나 — 제목 있는 60~300자, 영향력 있는 인용 우선, 논문당 한 장" },
+  bench_contrast:     { id: "bench_contrast",     family: "reading",   base: 0.5,  label: "벤치마크 대결",      auto: false, halfLifeDays: null, seenRecoverDays: 30,
+                        describe: "같은 리더보드에 지도 위 논문이 둘 이상일 때 순위 1·2위 짝 — 리더보드당 한 장" },
 };
 
-/** 신선도 반감기(일) — 0.5^(경과일 ÷ 반감기). 발견 갈래는 null = 감쇠 없음(계산 시점의 사실이라 늙지 않는다 — 스펙 §3).
+/** 신선도 반감기(일) — 0.5^(경과일 ÷ 반감기). 발견 갈래·읽을 거리는 null = 감쇠 없음(계산 시점의 사실·논문의 내용이라 늙지 않는다 — 스펙 §3).
  *  종류별 예외(KIND_META.halfLifeDays)가 이 값보다 앞선다(R4). */
-export const FAMILY_HALF_LIFE_DAYS: Record<Family, number | null> = { library: 5, world: 3, discovery: null, mine: 7 };
+export const FAMILY_HALF_LIFE_DAYS: Record<Family, number | null> = { library: 5, world: 3, discovery: null, mine: 7, reading: null };
 
-/** 갈래 글리프(스펙 §5 요소 5) — 모양이 갈래를 말하고, 낱말(KIND_META.label)이 종류를 말한다(라벨 없는 아이콘은 통하지 않는다). */
-export const FAMILY_GLYPH: Record<Family, string> = { library: "◆", world: "↗", discovery: "○", mine: "✎" };
+/** 갈래 글리프(스펙 §5 요소 5) — 모양이 갈래를 말하고, 낱말(KIND_META.label)이 종류를 말한다(라벨 없는 아이콘은 통하지 않는다).
+ *  읽을 거리는 ❝(인용 부호 — 내용을 읽는 자리): 변화 넷(◆↗○✎)과 겹치지 않는 한 글자. */
+export const FAMILY_GLYPH: Record<Family, string> = { library: "◆", world: "↗", discovery: "○", mine: "✎", reading: "❝" };
 
 /** 갈래 낱말 — /spotlight 묶음 머리·조절 표. */
 export const FAMILY_LABEL: Record<Family, string> = {
-  library: "서재가 바뀜", world: "바깥 변화", discovery: "서재 안 발견", mine: "내 기록",
+  library: "서재가 바뀜", world: "바깥 변화", discovery: "서재 안 발견", mine: "내 기록", reading: "읽을 거리",
 };
 
 /** 카드 대상 종류 — external = 상세 페이지가 없는 대상(subject_id null): 서재 밖 논문(gap) · 하루치 LLM 인용 판정(citation_verified —
  *  대상이 논문 하나가 아니라 인박스 선택 목록이다). 덱은 id 대신 카드 키를 대상으로 본다(select.ts subjectOf), 방문은 세지 않는다.
  *  spotlight_cards.subject_kind·entity_visits.entity_kind의 TS enum.
- *  benchmark는 방문 기록 전용이다(스펙 §7 — 벤치마크 상세도 방문 대상, R1). 수집기는 benchmark 대상 카드를 만들지 않는다. */
+ *  benchmark는 방문 기록 대상(스펙 §7 — 벤치마크 상세도 방문 대상, R1)이고, 1차 수집기는 benchmark 대상 카드를 만들지 않았다. 10-07부터
+ *  벤치마크 대결(bench_contrast — 목적지가 벤치마크 상세일 때)이 benchmark 대상 카드를 낸다: 대상 = 목적지(방문·가 봤나가 그 페이지를 가리킨다). */
 export const SUBJECT_KINDS = ["paper", "method", "task", "author", "institution", "benchmark", "external"] as const;
 export type SubjectKind = (typeof SUBJECT_KINDS)[number];
 

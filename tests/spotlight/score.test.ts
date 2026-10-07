@@ -59,6 +59,7 @@ describe("종류별 반감기·원복 주기(R4·R27)", () => {
       citation_surge: 3, citation_milestone: 3, venue_rank: 3, author_profile: 3,
       gap: null, unopened_hub: null, author_move: null, anchor_bridge: null,
       why_note: null, highlight: null, // 갈래 mine(7)이 아니라 종류 예외 null — `??`였다면 7로 떨어진다
+      paper_claim: null, paper_reception: null, bench_contrast: null, // 읽을 거리 — 내용은 늙지 않는다
     });
   });
 
@@ -69,6 +70,7 @@ describe("종류별 반감기·원복 주기(R4·R27)", () => {
       citation_surge: null, citation_milestone: null, venue_rank: null, author_profile: null,
       gap: 14, unopened_hub: 14, author_move: 14, anchor_bridge: 14,
       why_note: 14, highlight: 7,
+      paper_claim: 30, paper_reception: 30, bench_contrast: 30, // 한 번 본 내용은 한 달 뒤 다시
     });
   });
 });

@@ -1,5 +1,6 @@
 /**
- * 스포트라이트 종류 정본(스펙 §2·§3) — 17종·4갈래의 값과 순수성(17번째 citation_verified — 2026-10-04 인박스 스펙 §7).
+ * 스포트라이트 종류 정본(스펙 §2·§3) — 20종·5갈래의 값과 순수성(17번째 citation_verified — 2026-10-04 인박스 스펙 §7 · 18~20번째
+ * 읽을 거리 3종 — 2026-10-07 시안 C: 다섯째 갈래 reading, 변화가 아니라 내용이라 반감기 없음 · 본 횟수 원복 30일).
  *
  * 값을 리터럴로 다시 적는 이유: 기본값·반감기는 스펙 §3 표가 정본이다. kinds.ts 한 줄이 바뀌면 덱의 균형이 바뀌므로
  * 바꾸려면 이 표도 같이 고쳐야 한다(의도한 변경만 통과한다).
@@ -15,23 +16,24 @@ import {
 } from "@/spotlight/kinds";
 
 describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
-  it("17종 · 기본값 = 스펙 §3 표 · KIND_META 키 = KIND_IDS", () => {
-    expect(KIND_IDS).toHaveLength(17);
-    expect(new Set(KIND_IDS).size).toBe(17);
+  it("20종 · 기본값 = 스펙 §3 표 · KIND_META 키 = KIND_IDS", () => {
+    expect(KIND_IDS).toHaveLength(20);
+    expect(new Set(KIND_IDS).size).toBe(20);
     expect(Object.fromEntries(KIND_IDS.map((k) => [k, KIND_META[k].base]))).toEqual({
       concept_merge: 1.0, concept_rename: 0.7, concept_new: 0.6, definition_change: 0.4, author_corrected: 0.5, institution_change: 0.5,
       citation_verified: 0.5,
       citation_surge: 0.9, citation_milestone: 0.8, venue_rank: 0.6, author_profile: 0.5,
       gap: 0.6, unopened_hub: 0.45, author_move: 0.4, anchor_bridge: 0.4,
       why_note: 0.7, highlight: 0.7,
+      paper_claim: 0.6, paper_reception: 0.5, bench_contrast: 0.5, // 핵심 주장은 내 기록(0.7) 아래 — 내 말이 남의 요약보다 먼저
     });
     expect(Object.keys(KIND_META).sort()).toEqual([...KIND_IDS].sort());
     for (const k of KIND_IDS) expect(KIND_META[k].id).toBe(k);
   });
 
-  it("갈래 — KIND_IDS 순서대로 library 7 · world 4 · discovery 4 · mine 2", () => {
+  it("갈래 — KIND_IDS 순서대로 library 7 · world 4 · discovery 4 · mine 2 · reading 3", () => {
     expect(KIND_IDS.map((k) => KIND_META[k].family)).toEqual([
-      ...Array(7).fill("library"), ...Array(4).fill("world"), ...Array(4).fill("discovery"), ...Array(2).fill("mine"),
+      ...Array(7).fill("library"), ...Array(4).fill("world"), ...Array(4).fill("discovery"), ...Array(2).fill("mine"), ...Array(3).fill("reading"),
     ]);
   });
 
@@ -49,13 +51,14 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
       citation_surge: "인용 급증", citation_milestone: "기록 갱신", venue_rank: "출처·순위 변동", author_profile: "저자 프로필 변화",
       gap: "수집 후보", unopened_hub: "서재의 중심 논문", author_move: "기관을 옮긴 저자", anchor_bridge: "두 앵커에 걸침",
       why_note: "왜 보나 메모", highlight: "하이라이트 회수",
+      paper_claim: "핵심 주장", paper_reception: "남들은 어떻게 쓰나", bench_contrast: "벤치마크 대결",
     });
-    expect(new Set(KIND_IDS.map((k) => KIND_META[k].label)).size).toBe(17);
+    expect(new Set(KIND_IDS.map((k) => KIND_META[k].label)).size).toBe(20);
   });
 
-  it("종류 설명(describe — 홈 카드 호버 도움말 첫 줄) — 17종 전부 20~60자 · 서로 다름 · 자리표시자 없음", () => {
+  it("종류 설명(describe — 홈 카드 호버 도움말 첫 줄) — 20종 전부 20~60자 · 서로 다름 · 자리표시자 없음", () => {
     const all = KIND_IDS.map((k) => KIND_META[k].describe);
-    expect(new Set(all).size).toBe(17);
+    expect(new Set(all).size).toBe(20);
     for (const k of KIND_IDS) {
       const d = KIND_META[k].describe;
       expect({ k, ok: d.trim() === d && d.length >= 20 && d.length <= 60 }).toEqual({ k, ok: true });
@@ -66,28 +69,35 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
     expect(KIND_META.concept_new.describe).toContain("24시간");
     expect(KIND_META.citation_surge.describe).toMatch(/\+100.*\+30.*10%/);
     expect(KIND_META.anchor_bridge.describe).toContain("0.15");
+    expect(KIND_META.paper_reception.describe).toContain("60~300자");
   });
 
-  it("갈래 표 — 반감기(일)·글리프·낱말", () => {
-    expect([...FAMILIES]).toEqual(["library", "world", "discovery", "mine"]);
-    expect(FAMILY_HALF_LIFE_DAYS).toEqual({ library: 5, world: 3, discovery: null, mine: 7 });
-    expect(FAMILY_GLYPH).toEqual({ library: "◆", world: "↗", discovery: "○", mine: "✎" });
-    expect(FAMILY_LABEL).toEqual({ library: "서재가 바뀜", world: "바깥 변화", discovery: "서재 안 발견", mine: "내 기록" });
+  it("갈래 표 — 반감기(일)·글리프·낱말(다섯째 reading = 읽을 거리, 감쇠 없음, 글리프 ❝는 넷과 다르다)", () => {
+    expect([...FAMILIES]).toEqual(["library", "world", "discovery", "mine", "reading"]);
+    expect(FAMILY_HALF_LIFE_DAYS).toEqual({ library: 5, world: 3, discovery: null, mine: 7, reading: null });
+    expect(FAMILY_GLYPH).toEqual({ library: "◆", world: "↗", discovery: "○", mine: "✎", reading: "❝" });
+    expect(new Set(Object.values(FAMILY_GLYPH)).size).toBe(5);
+    expect(FAMILY_LABEL).toEqual({ library: "서재가 바뀜", world: "바깥 변화", discovery: "서재 안 발견", mine: "내 기록", reading: "읽을 거리" });
   });
 
-  it("종류별 예외(R4) — why_note·highlight만 반감기 없음(null)·원복 주기를 갖는다", () => {
+  it("종류별 예외(R4) — why_note·highlight·읽을 거리 3종만 반감기 없음(null)·원복 주기를 갖는다", () => {
     // 갈래 값(mine 7일)이 아니라 null — 내 기록은 늙지 않고, 수집기가 더 내지 않으면 expireMissing이 닫는다.
     expect(KIND_META.why_note).toMatchObject({ halfLifeDays: null, seenRecoverDays: 14 });
     expect(KIND_META.highlight).toMatchObject({ halfLifeDays: null, seenRecoverDays: 7 });
+    // 읽을 거리 — 내용은 늙지 않고(갈래 값도 null이지만 종류 칸에 명시), 한 번 본 내용은 한 달 뒤 다시(원복 30일).
+    for (const k of ["paper_claim", "paper_reception", "bench_contrast"] as const) {
+      expect(KIND_META[k]).toMatchObject({ halfLifeDays: null, seenRecoverDays: 30, auto: false });
+    }
     // 나머지 15종은 선택 칸이 없다(undefined = 갈래 규칙을 따른다). null과 undefined를 섞지 않는다(R27 — `??` 금지의 근거).
-    for (const k of KIND_IDS.filter((k) => k !== "why_note" && k !== "highlight")) {
+    const withException = new Set<string>(["why_note", "highlight", "paper_claim", "paper_reception", "bench_contrast"]);
+    for (const k of KIND_IDS.filter((k) => !withException.has(k))) {
       expect(KIND_META[k].halfLifeDays).toBeUndefined();
       expect(KIND_META[k].seenRecoverDays).toBeUndefined();
     }
   });
 
   it("대상·상태 어휘 · isKindId · visitKey · SEEN_MIN_MS", () => {
-    // benchmark = 방문 기록 전용(R1 — 수집기는 benchmark 대상 카드를 만들지 않는다)
+    // benchmark = 방문 기록 대상(R1) — 10-07부터 벤치마크 대결(bench_contrast)이 목적지가 벤치마크 상세일 때 benchmark 대상 카드를 낸다
     expect([...SUBJECT_KINDS]).toEqual(["paper", "method", "task", "author", "institution", "benchmark", "external"]);
     expect([...CARD_STATUSES]).toEqual(["active", "expired", "dismissed"]);
     expect(isKindId("gap")).toBe(true);

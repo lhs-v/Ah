@@ -35,6 +35,20 @@ export type PayloadOf = {
   anchor_bridge:      { name: string; subject: "paper" | "method"; anchorA: string; anchorB: string; shareA: number; shareB: number; papers: number };
   why_note:           { title: string; note: string; addedAt: string }; // ISO
   highlight:          { title: string; quote: string; at: string };   // at = 밑줄 친 시각(ISO)
+  // ── 읽을 거리(10-07) — 수집기가 이미 잘라 싣는다(collectors/reading.ts CLAIM_MAX_CHARS 160 · QUOTE 120): 글은 화면이 2줄로 접고 전문은 도움말이 보인다.
+  // summary = 리드 요약 첫 문장(마크다운 기호 제거) · quote = 요약(없으면 principles → experiments 절)의 첫 앵커 인용 · page = 그 앵커의 원문 쪽(없으면 null)
+  paper_claim:        { title: string; summary: string; quote: string; page: number | null };
+  // citingTitle = 인용한 논문 제목 · intent = S2 의도(background·methodology·result·그 밖 — 화면은 셋만 낱말로) · text = 인용 문장(60~300자)
+  // · influential = S2 영향력 인용 분류(paper_reception.is_influential — 근거 조각 "영향력 있는 인용")
+  paper_reception:    { title: string; citingTitle: string; intent: string | null; text: string; influential: boolean };
+  // 같은 리더보드(dataset·task·metric)의 순위 1·2위 짝 — a가 더 높은 순위(작은 rank). value는 원문 문자열 그대로(방향·단위를 해석하지 않는다).
+  // slug = 우리 벤치마크 slug(href의 재료 — 없으면 null, 그때 목적지는 a 논문) · total = 리더보드 항목 수(BenchEval.total — 없으면 null)
+  bench_contrast:     {
+    dataset: string; task: string; metric: string; slug: string | null;
+    a: { title: string; paperId: string; value: string; rank: number };
+    b: { title: string; paperId: string; value: string; rank: number };
+    total: number | null;
+  };
 };
 export type CardPayload<K extends KindId = KindId> = PayloadOf[K];
 

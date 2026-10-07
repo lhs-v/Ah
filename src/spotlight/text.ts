@@ -19,7 +19,8 @@ import type { Card, PayloadOf } from "./types";
 /** reason은 빈 문자열일 수 있다(단서 없음 — R40). 그때 화면은 메타 줄에 앵커만 쓴다. cardChars는 0자로 센다. */
 export type CardText = { subject: string; payload: string; delta: { text: string; tone: "up" | "down" } | null; reason: string };
 
-/** 따옴표 인용(메모·하이라이트)의 최대 글자 — 넘으면 말줄임. 변화 값 칸(23px)이 스포트라이트 높이(홈 SPOTLIGHT_H 184)를 밀지 않게. */
+/** 따옴표 인용(메모·하이라이트)의 최대 글자 — 넘으면 말줄임. 변화 값 칸(23px 한 줄)이 스포트라이트 높이(홈 SPOTLIGHT_H)를 밀지 않게.
+ *  읽을 거리의 인용(120자 — collectors/reading.ts)은 메타 줄(13px)에 들어가 이 상한을 쓰지 않는다. */
 export const QUOTE_MAX_CHARS = 60;
 /** 근거 조각(13px 메타 줄) 안에 넣는 논문 제목의 최대 글자 — 조작 버튼과 같은 줄이라 길면 버튼을 민다. */
 export const REASON_TITLE_MAX_CHARS = 40;
@@ -73,7 +74,11 @@ function clip(s: string, max: number): string {
   return chars.length > max ? `${chars.slice(0, max).join("")}…` : one;
 }
 const quote = (s: string): string => `“${clip(s, QUOTE_MAX_CHARS)}”`;
+/** 공백만 접는다(자르지 않는다) — 수집기가 이미 자른 읽을 거리 재료용. */
+const fold = (s: string): string => clip(s, Number.POSITIVE_INFINITY);
 const plain = (subject: string, payload: string, reason: string): CardText => ({ subject, payload, delta: null, reason });
+/** S2 인용 의도 → 근거 조각 낱말(paper_reception). 셋 밖의 값(null 포함)은 낱말이 없다 — 지어내지 않는다. */
+const INTENT_WORD: Record<string, string> = { background: "배경", methodology: "방법", result: "결과" };
 
 type Builder<K extends KindId> = (p: PayloadOf[K]) => CardText;
 
@@ -175,6 +180,28 @@ const BUILD: { [K in KindId]: Builder<K> } = {
     const at = ymd(p.at);
     return plain(p.title, quote(p.quote), at == null ? "" : `${at}에 밑줄`);
   },
+
+  // ── 읽을 거리(10-07 시안 C) — 변화 값 자리에 **문장**(화면은 prose: 본문 글자 크기 2줄, spotlight-card bodyStyle). 재료는 수집기가
+  // 이미 잘라 실었다(collectors/reading.ts — 요약 160자 · 인용 120자) — 여기서는 공백만 접는다(QUOTE_MAX_CHARS 60은 내 기록의 큰 글자용이라
+  // 쓰지 않는다: 인용은 메타 줄(13px)에 들어가고 전문은 도움말이 보인다).
+  // 핵심 주장: 대상 = 논문 제목 · 본문 = 요약 첫 문장 · 근거 = 원문 앵커 인용 + 쪽("원문 p.N" — page가 없으면 인용만. 쪽을 지어내지 않는다).
+  paper_claim: (p) => plain(
+    p.title, fold(p.summary),
+    [`“${fold(p.quote)}”`, p.page != null ? `원문 p.${num(p.page)}` : ""].filter((s) => s !== "").join(" · "),
+  ),
+  // 남들은 어떻게 쓰나: 본문 = 인용한 논문 제목 — "문장" · 근거 = 의도 낱말(S2 intent 셋만 — 그 밖·null은 생략) + 영향력 있는 인용(influential).
+  // 의도는 재료의 영어 키를 그대로 싣고 낱말은 여기서 붙인다(문구를 고쳐도 잡을 다시 돌리지 않는다).
+  paper_reception: (p) => plain(
+    p.title, `${fold(p.citingTitle)} — “${fold(p.text)}”`,
+    [p.intent != null ? INTENT_WORD[p.intent] ?? "" : "", p.influential ? "영향력 있는 인용" : ""].filter((s) => s !== "").join(" · "),
+  ),
+  // 벤치마크 대결: 대상 = "dataset · metric"(task가 dataset과 다르면 " · task") · 본문 = "A #1 (97.9) vs B #12 (24.7)"(값은 원문 그대로 —
+  // 낮을수록 좋은 지표도 rank가 말한다) · 근거 = "같은 리더보드 N개 항목 중"(total이 없으면 빈 근거 — 수를 지어내지 않는다, R40).
+  bench_contrast: (p) => plain(
+    [p.dataset, p.metric, p.task !== "" && p.task !== p.dataset ? p.task : ""].filter((s) => s !== "").join(" · "),
+    `${p.a.title} #${num(p.a.rank)} (${p.a.value}) vs ${p.b.title} #${num(p.b.rank)} (${p.b.value})`,
+    p.total != null ? `같은 리더보드 ${num(p.total)}개 항목 중` : "",
+  ),
 };
 
 export function cardText(card: Pick<Card, "kind" | "payload">): CardText {
