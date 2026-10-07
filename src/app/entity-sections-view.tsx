@@ -25,11 +25,14 @@ import { fmtAbs, fmtDate, fmtWhen } from "@/app/format-time";
 // `Record<HistoryRow["action"], string>` 타입 주석 자체다(action 값이 늘면 정의 지점이 컴파일에서
 // 깨진다 — F-Task 5 리뷰 무력화 실측). 여기 직접 인덱싱은 그 정밀 타입의 수혜자다.
 import { ACTION_LABEL, SECTION_LABEL_BY_KIND } from "@/app/entity-labels";
+// 깊이 읽기 화면(2026-10-07 통일 2묶음): 절 글 열 640·본문 글자 15/1.7은 home-scale 정본(옛 760·12.5). 절 밖(이력 행·접이식
+// summary)의 글자 리터럴 12·10은 다음 묶음.
+import { FS_READ, READ_LINE_H, READ_MEASURE_W } from "@/app/home/home-scale";
 
 const metaTextStyle: React.CSSProperties = { fontSize: 12, color: "var(--muted)" };
-/** 절 메타 줄(출처 + ✎)의 공용 컨테이너 — maxWidth는 본문과 같은 760(그 아래 한 줄이므로). */
+/** 절 메타 줄(출처 + ✎)의 공용 컨테이너 — maxWidth는 본문과 같은 글 열 READ_MEASURE_W(그 아래 한 줄이므로). */
 const metaRowStyle: React.CSSProperties = {
-  display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", marginTop: 6, maxWidth: 760,
+  display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", marginTop: 6, maxWidth: READ_MEASURE_W,
 };
 
 /** 절 인라인 출처(§6 목업: `08-04 <논문명> 때문에 갱신`) — 논문명은 그 논문 링크. */
@@ -47,7 +50,7 @@ function InlineSource(props: { p: SectionProvenance; backPath: string; locked: b
         <>
           <Link
             href={withFrom(`/papers/${p.sourcePaperId}`, backPath)}
-            // 긴 제목은 이력 행과 같은 관례로 말줄임+툴팁. maxWidth는 메타 줄(본문과 같은 760) 안에서
+            // 긴 제목은 이력 행과 같은 관례로 말줄임+툴팁. maxWidth는 메타 줄(본문과 같은 글 열 640) 안에서
             // 날짜·"때문에 갱신"·✎와 한 줄에 앉는 값이다.
             title={p.sourcePaperTitle}
             style={{
@@ -87,9 +90,9 @@ export function splitBannerTitles(
  *  (H-1c와 같은 판단 — accent-gold 면적을 넓히면 본문보다 배너가 강조된다). 메타 줄과 별도 블록인
  *  이유: 그 줄엔 이미 말줄임 출처 링크(maxWidth 420)+✎가 앉아 있어 배너까지 넣으면 줄바꿈 경쟁이 난다. */
 const bannerStyle: React.CSSProperties = {
-  marginTop: 8, maxWidth: 760, padding: "6px 10px", borderRadius: 6,
+  marginTop: 8, maxWidth: READ_MEASURE_W, padding: "6px 10px", borderRadius: 6,
   border: "1px solid #6a5a2a", background: "var(--surface)",
-  fontSize: 12.5, lineHeight: 1.7, color: "var(--text)",
+  fontSize: FS_READ, lineHeight: READ_LINE_H, color: "var(--text)", // 글 열 안의 문단이라 본문과 같은 글자(옛 12.5)
 };
 /** 배너 속 논문 링크 — 인라인 출처 링크와 같은 말줄임 문법, 여러 편이 한 블록에 앉으므로 더 짧게. */
 const bannerLinkStyle: React.CSSProperties = {
@@ -205,7 +208,7 @@ export function EntitySectionsView(props: {
         const text = sections[key]?.text;
         if (!hasContent(text)) return null;
         return (
-          <section key={key} style={{ marginTop: 20, maxWidth: 760 }}>
+          <section key={key} style={{ marginTop: 20, maxWidth: READ_MEASURE_W }}>
             <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>
               {SECTION_LABEL_BY_KIND[kind][key]}
             </h2>
@@ -232,7 +235,7 @@ export function EntitySectionsView(props: {
       {/* ③ CWC 원문 접이식 — 우리 층은 원문을 지우는 게 아니라 가린다(§6). curated가 가리고 있을 때만
           (source가 'cwc'면 본문 자체가 CWC 원문이라 접이식은 중복이다). */}
       {descriptionSource === "curated" && hasContent(cwcDescription) && (
-        <details style={{ marginTop: 16, maxWidth: 760 }}>
+        <details style={{ marginTop: 16, maxWidth: READ_MEASURE_W }}>
           <summary style={{ fontSize: 12, color: "var(--muted)", cursor: "pointer" }}>원문(CWC) 보기</summary>
           <Markdown content={cwcDescription} />
         </details>

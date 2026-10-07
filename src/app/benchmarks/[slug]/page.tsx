@@ -9,6 +9,8 @@ import { loadEntityHistory } from "@/classify/entity-history";
 import { EntitySectionsView } from "@/app/entity-sections-view";
 import { BenchmarkLinkCards } from "@/app/benchmarks/link-cards";
 import { VisitBeacon } from "@/app/visit-beacon";
+// 깊이 읽기 화면(2026-10-07 통일 2묶음): 틀 864·글 열 640은 home-scale 정본(옛 860·760·"1rem").
+import { PAGE_PAD, READ_FRAME_W, READ_MEASURE_W } from "@/app/home/home-scale";
 
 // 벤치마크 상세 /benchmarks/[slug] (벤치마크 플랜 Task 6): 개념 상세 동형 — 정의(마크다운·KaTeX) ·
 // 절 블록(편집·이력) · 내 서재 사용 논문 타임라인 + 벤치마크 고유 재료인 **링크 카드 블록**
@@ -35,7 +37,7 @@ export default async function BenchmarkDetailPage(props: { params: Promise<{ slu
   const sourceLabel = descriptionSourceLabel(detail.description.source);
 
   return (
-    <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
+    <main style={{ maxWidth: READ_FRAME_W, margin: "0 auto", padding: PAGE_PAD }}>
       <VisitBeacon kind="benchmark" id={detail.benchmarkId} />
       <p style={{ fontSize: 13, marginTop: 0 }}>
         <Link href={back} style={linkStyle}>{backLabel(back)}</Link>
@@ -55,7 +57,7 @@ export default async function BenchmarkDetailPage(props: { params: Promise<{ slu
 
       {/* 정의(마크다운 + KaTeX) — 벤치마크는 CWC 층이 없어 우리 층(definition 절)만 온다 */}
       {detail.description.text ? (
-        <div style={{ marginTop: 16, maxWidth: 760 }}>
+        <div style={{ marginTop: 16, maxWidth: READ_MEASURE_W }}>
           {sourceLabel && (
             <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>{sourceLabel}</div>
           )}

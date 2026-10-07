@@ -20,6 +20,8 @@ import { AuthorLibraryTimeline } from "@/app/authors/author-library-timeline";
 import { AuthorOutsideTables } from "@/app/authors/author-outside-tables";
 import { AuthorIdentityBlock } from "@/app/authors/author-identity-block";
 import { VisitBeacon } from "@/app/visit-beacon";
+// 깊이 읽기 화면(2026-10-07 통일 2묶음): 틀 864·글 열 640은 home-scale 정본(옛 860·760·"1rem").
+import { PAGE_PAD, READ_FRAME_W, READ_MEASURE_W } from "@/app/home/home-scale";
 
 // 저자 상세 /authors/[slug](저자 스펙 §9 — benchmarks/[slug]/page.tsx 템플릿 동형): 8블록 IA를 컴포넌트 단위로
 // 조립만 한다 — ① 헤더 ② 링크 카드 ③ 누구인가 ④ 절 블록(EntitySectionsView kind=author — 코드 무변 재사용)
@@ -55,7 +57,7 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
   const latestIdentityReason = detail.identityRevisions[0]?.reason ?? null;
 
   return (
-    <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
+    <main style={{ maxWidth: READ_FRAME_W, margin: "0 auto", padding: PAGE_PAD }}>
       <VisitBeacon kind="author" id={detail.authorId} />
       <p style={{ fontSize: 13, marginTop: 0, display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <Link href={back} style={{ color: "var(--link)", textDecoration: "none" }}>{backLabel(back)}</Link>
@@ -88,7 +90,7 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
         <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>프로필 갱신</h2>
         <AuthorRefreshButton authorId={detail.authorId} state={refresh} lockedSectionCount={lockedSectionCount} />
         {refresh.state === "done" && refresh.reason && (
-          <p style={{ fontSize: 13, color: "var(--text)", margin: "8px 0 0", maxWidth: 760 }}>마지막 갱신에서 달라진 것: {refresh.reason}</p>
+          <p style={{ fontSize: 13, color: "var(--text)", margin: "8px 0 0", maxWidth: READ_MEASURE_W }}>마지막 갱신에서 달라진 것: {refresh.reason}</p>
         )}
         {diffLine && (
           <p style={{ fontSize: 12, color: "var(--muted)", margin: "4px 0 0" }}>마지막 프로필 갱신 이후: {diffLine}</p>

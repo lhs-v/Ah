@@ -16,6 +16,8 @@ import { AnchorToggle } from "@/app/anchor-toggle";
 import { anchorToggleProps } from "@/app/anchor-ui";
 import { anchorSectionLink } from "@/app/anchor-sections";
 import { VisitBeacon } from "@/app/visit-beacon";
+// 깊이 읽기 화면(2026-10-07 통일 2묶음): 틀 864·글 열 640은 home-scale 정본(옛 860·760·"1rem").
+import { PAGE_PAD, READ_FRAME_W, READ_MEASURE_W } from "@/app/home/home-scale";
 
 // 분야 렌즈 상세 /tasks/[slug] (E-3 §4): 설명(마크다운·태스크 링크 재작성) · 내 논문 목록 ·
 // 대표 자원 · "지도에서 이 섹터"(/graph?task=) · 수집 후보(CollectButton 재사용).
@@ -55,7 +57,7 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
   const sourceLabel = descriptionSourceLabel(detail.description.source);
 
   return (
-    <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
+    <main style={{ maxWidth: READ_FRAME_W, margin: "0 auto", padding: PAGE_PAD }}>
       <VisitBeacon kind="task" id={detail.taskId} />
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", fontSize: 13, marginBottom: 12 }}>
         {/* 백링크 라벨은 nav-back(backLabel → terms 단일 원천) */}
@@ -102,7 +104,7 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
 
       {/* 설명(마크다운 — 태스크 간 링크 /tasks/... 재작성). 본문·출처는 entityDescription 단일 원천. */}
       {detail.description.text ? (
-        <div style={{ marginTop: 16, maxWidth: 760 }}>
+        <div style={{ marginTop: 16, maxWidth: READ_MEASURE_W }}>
           {sourceLabel && (
             <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>{sourceLabel}</div>
           )}
