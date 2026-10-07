@@ -207,9 +207,9 @@ export function restoreCard<T extends { id: string }>(deck: T[], index: number, 
   return { deck: [...deck.slice(0, at), card, ...deck.slice(at)], index: at };
 }
 
-/** 무대가 그릴 것이 없다 — 이 방문에 그만 보기로 덱이 다 빠졌다(목록 = 지금 덱이라 목록도 함께 빈다, SP9). 이때 무대는 null을
- *  그리는데 page는 첫 렌더에서만 자리를 판정하므로 왼쪽 열이 빈 채 남는다 → 무대가 서버에 다시 그리게 한다(spotlight={null} →
- *  읽기가 왼쪽 열로, R20 — 서버가 새 덱을 주면 무대가 받는다). */
+/** 카드 자리가 빌 상태다 — 읽을 거리 덱이 0장(이 방문에 그만 보기로 다 빠졌을 때 무대가 이것으로 "다 빠짐"을 판정한다 — 서재 소식
+ *  목록(변화 덱)은 따로라 남는다, 10-07 두 덱). page는 첫 렌더에서만 자리를 판정하므로 → 무대가 서버에 다시 그리게 한다(남은 읽을
+ *  거리가 있으면 새 덱을 받고, 없으면 목록만 · 목록도 없으면 spotlight={null} → 읽기가 왼쪽 열로, R20). */
 export function stageEmpty(deck: readonly unknown[]): boolean {
   return deck.length === 0;
 }
@@ -239,7 +239,8 @@ export function toneColor(tone: "up" | "down"): string {
 /** 시각을 보이는 갈래인가 — 서재가 바뀜·바깥 변화만(일어난 일의 시각이 곧 소식의 신선함이다). 판정은 여기 한 곳.
  *   · 발견: occurredAt이 일어난 일이 아니라 잡이 계산한 시각이라 "34분 전"이 아무 뜻이 없다 — 시각이 없는 것이 사실이다.
  *   · 내 기록: 근거 조각이 이미 연도까지 날짜를 말한다("2026-09-19에 담은 논문"·"…에 밑줄") — 머리말·목록이 같은 날을 두 번
- *     말하지 않게. */
+ *     말하지 않게.
+ *   · 읽을 거리: 일어난 일이 아니라 논문의 내용이다(occurredAt은 노트 갱신·인용 행·회차 시각) — 시각이 없는 것이 사실이다. */
 export function showsTime(family: Family): boolean {
   return family === "library" || family === "world";
 }

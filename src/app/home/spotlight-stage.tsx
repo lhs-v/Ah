@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * 스포트라이트 무대(2026-10-02 "홈 재설계 — 스포트라이트 모듈" 스펙 §4·§5) — 덱 상태의 주인. 카드 한 장(SpotlightCard)과
- * 서재 소식 목록(SpotlightList)을 한 덩어리로 그린다: 목록 = 지금 도는 덱을 재생 순서대로(SP9)라 둘이 같은 덱 상태를 보고,
- * 목록이 "지금 떠 있는 카드"를 표시한다(요소 11 · 근접 = 한 묶음). 덱을 갈아 끼우면 목록도 함께 바뀐다.
+ * 스포트라이트 무대(2026-10-02 "홈 재설계 — 스포트라이트 모듈" 스펙 §4·§5 · 10-07 시안 C 두 덱) — 읽을 거리 덱 상태의 주인. 카드 한 장
+ * (SpotlightCard — **읽을 거리 덱** deck이 돈다)과 서재 소식 목록(SpotlightList — **변화 덱** news, 회전하지 않는 고정 목록)을 한 덩어리로
+ * 그린다(근접 = 한 묶음). 두 덱이 다르므로 목록에 "지금 떠 있는 카드" 표시는 없다. 회전·노출 기록·미리 받기·되돌리기·그만 보기는 전부
+ * deck에 대한 것이고, 목록은 행 클릭 기록(onOpen)만 함께 쓴다. 한쪽이 비어도 다른 쪽은 그린다(둘 다 비면 null — page가 자리를 비운다).
  *
  * 여기 있는 것은 배선뿐이다 — 장당 시간 타이머(setTimeout)·문서 가시성·matchMedia·localStorage·API 호출.
  * "다음은 몇 번째인가 · 지금 멈춰야 하나 · 이 카드를 노출로 셀까"의 규칙은 spotlight-rotation.ts(순수, 테스트 대상)에 있다.
@@ -25,10 +26,11 @@
  *          조절은 사람이 누른 명시 행동이라 보낸다(feedback은 application/json만 받는다 → apiCall).
  *   결과   조절의 성패를 그 카드의 메타 줄 자리에 FEEDBACK_NOTE_MS 동안 한 줄(feedbackNote — 확인 --muted · 실패 --err).
  *          그만 보기는 바로 빼고(낙관) 실패하면 되돌린다(restoreCard). 덜 보기는 확인 문구를 보인 뒤 다음 카드로.
- *   다 빠짐 그만 보기로 덱이 비면(stageEmpty — 목록도 함께 빈다) 무대는 null을 그리는데, page의 자리 판정은 첫 렌더 것이라 왼쪽 열이
- *          빈 채 남는다 → 진행 중인 그만 보기 저장이 끝난 뒤 router.refresh()를 한 번(서버가 spotlight={null}로 다시 그려 읽기가
- *          왼쪽 열로 온다, R20). 저장보다 먼저 부르면 서버가 아직 닫히지 않은 카드로 무대를 다시 세운다. 저장이 하나라도 실패하면
- *          그 카드가 되돌아오므로 부르지 않는다. 서버가 새 덱을 주면(다른 카드가 남아 있었다) 무대는 같은 자리의 같은 부품이라
+ *   다 빠짐 그만 보기로 읽을 거리 덱이 비면(stageEmpty ∧ 이 방문에 숨긴 카드가 있다) 카드 자리는 비고 목록(news)은 남는다. page의
+ *          자리 판정은 첫 렌더 것이라 → 진행 중인 그만 보기 저장이 끝난 뒤 router.refresh()를 한 번(서버가 남은 읽을 거리로 새 덱을
+ *          주거나, 없으면 목록만 — 목록까지 없으면 spotlight={null}로 읽기가 왼쪽 열로 온다, R20). 저장보다 먼저 부르면 서버가 아직
+ *          닫히지 않은 카드로 무대를 다시 세운다. 저장이 하나라도 실패하면 그 카드가 되돌아오므로 부르지 않는다. 처음부터 빈 덱(읽을 거리
+ *          0장 ∧ 소식 있음)은 서버가 이미 아는 사실이라 다시 그리게 하지 않는다. 서버가 새 덱을 주면 무대는 같은 자리의 같은 부품이라
  *          useState가 새 props를 무시한다 → 덱이 빈 동안 들어온 props를 받는다(adoptServerDeck).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -71,7 +73,12 @@ function sendClick(cardId: string): void {
   void apiCall(CLICK_URL, "POST", { cardId });
 }
 
-export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[] }) {
+export default function SpotlightStage({ deck: initialDeck, news }: {
+  /** 읽을 거리 덱 — 카드가 돈다(회전·노출 기록·미리 받기·그만 보기의 대상). */
+  deck: CardView[];
+  /** 변화 덱 — 서재 소식 목록(회전하지 않는다, 첫 줄 강조). 비면 목록을 그리지 않는다. */
+  news: CardView[];
+}) {
   const [deck, setDeck] = useState(initialDeck);
   const [index, setIndex] = useState(0);
   const [hover, setHover] = useState(false);
@@ -118,8 +125,9 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
   const auto = autoRotates({ reducedMotion: reduced, twoColumn, deckSize: size });
   const paused = isPaused({ auto, hover, focusVisible, hidden, fading: fade === "out", menuOpen, inView });
 
-  // 덱이 다 빠졌다 — 진행 중인 그만 보기 저장이 다 성공한 뒤 한 번만 서버에 다시 그리게 한다(머리 주석 "다 빠짐").
-  const empty = stageEmpty(deck);
+  // 덱이 다 빠졌다(이 방문의 그만 보기로 — 처음부터 빈 덱은 아니다) — 진행 중인 그만 보기 저장이 다 성공한 뒤 한 번만 서버에 다시
+  // 그리게 한다(머리 주석 "다 빠짐"). hiddenRef는 그만 보기가 setDeck 전에 채우므로 이 렌더에서 읽어도 늦지 않다.
+  const empty = stageEmpty(deck) && hiddenRef.current.size > 0;
   useEffect(() => {
     if (!empty || refreshedRef.current) return;
     let live = true;
@@ -356,33 +364,36 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
     [at, deck, showNote],
   );
 
-  // 덱이 비었다 — 이 방문에 그만 보기로 덱을 다 뺀 경우다(목록 = 덱이라 함께 빈다). 위 effect가 서버에 다시 그리게 한다.
-  if (card === null) return null;
+  // 둘 다 비었다 — 읽을 거리 덱이 없고(처음부터, 또는 이 방문에 그만 보기로 다 뺐다) 소식도 없다. 그만 보기로 빈 경우는 위 effect가
+  // 서버에 다시 그리게 한다. 한쪽만 비면 다른 쪽은 그대로 그린다(카드만 · 목록만 — 둘 다 사실대로).
+  if (card === null && news.length === 0) return null;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner, minWidth: 0 }}>
       {/* 캐러셀 표지(W3C APG Carousel)는 카드만 감싼다. 이름은 용어 표 한 벌(R9)의 영문("Spotlight") — 목록 section이
           한국어("서재 소식")라 두 영역이 보조기기의 영역 목록에서 구별된다(같은 이름이면 겹쳐 들린다). 카드 = slide, 목록은 형제. */}
-      <div ref={regionRef} role="region" aria-roledescription="carousel" aria-label={t("spotlight")} style={{ minWidth: 0 }}>
-        <SpotlightCard
-          card={card}
-          index={at}
-          total={size}
-          now={now}
-          live={liveMode({ auto, focusVisible })}
-          fade={fade}
-          note={note && note.cardId === card.id ? { text: note.text, tone: note.tone } : null}
-          onPrev={() => go(-1)}
-          onNext={() => go(1)}
-          onOpen={onOpen}
-          onFeedback={onFeedback}
-          onHoverChange={setHover}
-          onFocusVisibleChange={setFocusVisible}
-          onMenuOpenChange={setMenuOpen}
-          reducedMotion={reduced}
-        />
-      </div>
-      <SpotlightList cards={deck} currentId={card.id} now={now} onOpen={onOpen} />
+      {card !== null && (
+        <div ref={regionRef} role="region" aria-roledescription="carousel" aria-label={t("spotlight")} style={{ minWidth: 0 }}>
+          <SpotlightCard
+            card={card}
+            index={at}
+            total={size}
+            now={now}
+            live={liveMode({ auto, focusVisible })}
+            fade={fade}
+            note={note && note.cardId === card.id ? { text: note.text, tone: note.tone } : null}
+            onPrev={() => go(-1)}
+            onNext={() => go(1)}
+            onOpen={onOpen}
+            onFeedback={onFeedback}
+            onHoverChange={setHover}
+            onFocusVisibleChange={setFocusVisible}
+            onMenuOpenChange={setMenuOpen}
+            reducedMotion={reduced}
+          />
+        </div>
+      )}
+      <SpotlightList cards={news} now={now} onOpen={onOpen} />
     </div>
   );
 }

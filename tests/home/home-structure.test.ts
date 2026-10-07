@@ -232,10 +232,10 @@ describe("홈 페이지 — 로더는 한 번씩(2026-10-02 §1 중복 읽기 �
     expect(fn).toContain("String(c ?? e).slice(0, 200)");
   });
 
-  it("스포트라이트 자리는 덱이 비면 비운다 · 무대는 덱 하나만 받는다(목록 = 지금 덱, SP9)", () => {
-    expect(code).toMatch(/spotlight\.deck\.length > 0/);
+  it("스포트라이트 자리는 두 덱이 다 비면 비운다 · 무대는 두 덱(읽을 거리 deck · 변화 news)을 받는다(10-07 시안 C)", () => {
+    expect(code).toMatch(/spotlight\.deck\.length > 0 \|\| spotlight\.news\.length > 0/);
     expect(code).not.toMatch(/\bfeed\b/);
-    expect(code).toContain("<SpotlightStage deck={spotlight.deck} />");
+    expect(code).toContain("<SpotlightStage deck={spotlight.deck} news={spotlight.news} />");
   });
 
   it("옛 블록을 import하지 않는다", () => {
