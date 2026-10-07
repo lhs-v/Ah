@@ -88,10 +88,13 @@ export type LiveFactors = { freshness: number; seen: number; pref: number; novel
 export type ScoredCard = Card & { live: LiveFactors; score: number };
 
 /** 화면으로 내려가는 직렬화형(Date → ISO, 문장 조립 끝). 점수 재료(factors·baseScore·live·score — ScoredCard의 것 그대로)도
- *  싣는다: 홈 카드의 호버 도움말이 /spotlight와 같은 글자(factor-text.factorLine)로 "왜 이 점수인가"를 말한다. */
+ *  싣는다: 홈 카드의 호버 도움말이 /spotlight와 같은 글자(factor-text.factorLine)로 "왜 이 점수인가"를 말한다.
+ *  bodyStyle(10-07) = 변화 값 칸의 모양: figure = 숫자·짧은 값(23px 한 줄 말줄임 — 변화 네 갈래) · prose = 문장(본문 글자 2줄 — 읽을 거리
+ *  갈래). 종류별 분기 없이 카드 부품이 이 값만 본다(load.toCardViews가 갈래로 정한다). */
 export type CardView = {
   id: string; kind: KindId; family: Family; kindLabel: string; glyph: string; auto: boolean;
   subject: string; payload: string; delta: { text: string; tone: "up" | "down" } | null; reason: string;
+  bodyStyle: "figure" | "prose";
   href: string; anchor: { name: string; hue: string } | null;
   occurredAt: string; visited: boolean; dwellMs: number;
   factors: CardFactors; baseScore: number; live: LiveFactors; score: number;

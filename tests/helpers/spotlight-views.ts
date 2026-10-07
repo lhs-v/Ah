@@ -18,6 +18,7 @@ export function cardView(over: Partial<CardView> = {}): CardView {
     payload: "31,090 → 31,535",
     delta: { text: "+445", tone: "up" },
     reason: "서재 7편이 인용",
+    bodyStyle: "figure",
     href: "/papers/p-ppo",
     anchor: { name: "Reinforcement Learning", hue: "#5ecb8a" },
     occurredAt: new Date("2026-10-02T09:00:00").toISOString(),

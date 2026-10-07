@@ -165,6 +165,7 @@ export async function toCardViews(db: Db, cards: ScoredCard[], visits: Map<strin
       out.push({
         id: c.id, kind: c.kind, family: c.family, kindLabel: meta.label, glyph: FAMILY_GLYPH[c.family], auto: meta.auto,
         subject: t.subject, payload: t.payload, delta: t.delta, reason: t.reason,
+        bodyStyle: c.family === "reading" ? "prose" : "figure", // 읽을 거리는 변화 값 자리에 문장(2줄) — 그 밖은 숫자 한 줄
         href: c.href, anchor: anchorOf(c.anchorKey, labels),
         occurredAt: c.occurredAt.toISOString(), visited: visitedOf(c, visits), dwellMs: dwellMs(cardChars(t)),
         // 점수 재료 — 홈 카드 도움말이 /spotlight와 같은 글자판(factor-text)으로 점수를 말한다.

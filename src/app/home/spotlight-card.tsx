@@ -11,10 +11,11 @@
  *
  *   막대   왼쪽 3px = 대상의 주 앵커 색(앵커 없음·잔여면 RESIDUAL_HUE — R37) — 지도·레일·목록과 같은 색이라 뜻을 빌려 온다.
  *   대상   17px 600, 최대 2줄. 이 링크의 ::after가 카드 전체를 덮는다(카드 = 한 클릭 대상, 안에 별도 CTA 없음).
- *   변화 값 23px 600 tabular-nums — 카드에서 가장 크다. "이전 → 이후" + 부호 있는 증감(색 --ok/--err).
+ *   변화 값 figure(변화 네 갈래): 23px 600 tabular-nums 한 줄 — 카드에서 가장 크다. "이전 → 이후" + 부호 있는 증감(색 --ok/--err).
+ *          prose(읽을 거리 — CardView.bodyStyle, 10-07): 본문 13px 최대 2줄 clamp — 문장은 한 줄 말줄임이 맞지 않는다. 전문은 도움말.
  *   메타   ● 앵커 이름 · 근거 조각. 빈 조각은 자리를 비운다(구분점만 남기지 않는다 — R40), "잔여" 낱말은 띄우지 않는다(R37).
  *   번호   화면에 없다(aria-label만) — 덱이 추첨이라 "3 / 8"은 거짓이 된다.
- *   간격   카드 안은 GAP.inner 한 값(R18). 상자는 SPOTLIGHT_H(184 — 2줄 대상이 들어가는 높이, 근거는 home-scale)이고
+ *   간격   카드 안은 GAP.inner 한 값(R18). 상자는 SPOTLIGHT_H(192 — 2줄 대상 + 2줄 본문이 들어가는 높이, 근거는 home-scale)이고
  *          그래도 넘치면 내용 영역이 자른다.
  *   끌기   마우스·터치로 가로 SWIPE_MIN_PX 이상 끌면 넘긴다(왼쪽 = 다음 · 오른쪽 = 이전, 판정은 rotation.swipeStep). 카드가 따라
  *          움직이는 효과·점 표시기는 없다(사용자 결정) — 페이드 전환은 go()가 한다. 세로는 페이지 스크롤(touch-action: pan-y).
@@ -96,9 +97,10 @@ function metaText(card: CardView): string {
 }
 
 /** 도움말 셋째 줄 — 카드에서 잘릴 수 있는 것의 전문: 대상 제목(카드는 2줄 clamp — 다 들어갔는지 알 수 없어 늘 싣는다) ·
- *  근거 조각(메타 줄은 한 줄 말줄임). 빈 조각은 비운다(구분점만 남기지 않는다 — R40). */
+ *  문장 본문(prose만 — 2줄 clamp로 잘린다. 숫자 한 줄(figure)은 짧아 되풀이하지 않는다) · 근거 조각(메타 줄은 한 줄 말줄임).
+ *  빈 조각은 비운다(구분점만 남기지 않는다 — R40). */
 function tipFullText(card: CardView): string {
-  return [card.subject, card.reason].filter((s) => s !== "").join(" · ");
+  return [card.subject, card.bodyStyle === "prose" ? card.payload : "", card.reason].filter((s) => s !== "").join(" · ");
 }
 
 export default function SpotlightCard(props: SpotlightCardProps) {
@@ -320,7 +322,7 @@ export default function SpotlightCard(props: SpotlightCardProps) {
       </div>
 
       {/* 내용 — 페이드는 이 덩어리만(조작 버튼은 깜빡이지 않는다). 줄들은 줄어들지 않는다(flex-shrink 0) — 넘치면
-          이 영역이 아래를 자른다(2줄 대상의 글자를 반 줄씩 깎지 않게). 높이 184의 근거는 home-scale SPOTLIGHT_H(R18). */}
+          이 영역이 아래를 자른다(2줄 대상의 글자를 반 줄씩 깎지 않게). 높이 192의 근거는 home-scale SPOTLIGHT_H(R18). */}
       <div
         aria-live={live}
         style={{
@@ -377,13 +379,19 @@ export default function SpotlightCard(props: SpotlightCardProps) {
           {card.subject}
         </Link>
 
-        {/* 변화 값(요소 7) — 큰 숫자는 비교 대상과 함께("이전 → 이후"). */}
+        {/* 변화 값(요소 7) — figure: 큰 숫자는 비교 대상과 함께("이전 → 이후"), 23px 한 줄 · prose(읽을 거리): 문장이라 한 줄 말줄임이
+            맞지 않는다 — 본문 글자(FS[0]) 최대 2줄 clamp(전문은 도움말 셋째 줄). 종류별 분기 없이 CardView.bodyStyle만 본다. */}
         {(card.payload !== "" || card.delta) && (
           <p
-            style={{
-              flexShrink: 0, margin: 0, fontSize: FS[2], fontWeight: 600, lineHeight: 1.2, color: "var(--text)",
-              fontVariantNumeric: "tabular-nums", ...oneLine,
-            }}
+            style={card.bodyStyle === "prose"
+              ? {
+                flexShrink: 0, margin: 0, fontSize: FS[0], fontWeight: 400, lineHeight: 1.3, color: "var(--text)",
+                display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", minWidth: 0,
+              }
+              : {
+                flexShrink: 0, margin: 0, fontSize: FS[2], fontWeight: 600, lineHeight: 1.2, color: "var(--text)",
+                fontVariantNumeric: "tabular-nums", ...oneLine,
+              }}
           >
             {card.payload}
             {card.delta && <span style={{ color: toneColor(card.delta.tone) }}>{` ${card.delta.text}`}</span>}

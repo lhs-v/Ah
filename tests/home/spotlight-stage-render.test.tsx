@@ -21,7 +21,7 @@ const render = (deck: CardView[], news: CardView[]) =>
   );
 /** 읽을 거리 카드(문장 본문) — 카드 자리의 덱. */
 const reading = (id: string, subject: string) =>
-  cardView({ id, subject, href: `/papers/${id}`, kind: "paper_claim", family: "reading", kindLabel: "핵심 주장", glyph: "❝", payload: "요약 문장이다.", delta: null, reason: "“인용” · 원문 p.1" });
+  cardView({ id, subject, href: `/papers/${id}`, kind: "paper_claim", family: "reading", kindLabel: "핵심 주장", glyph: "❝", bodyStyle: "prose", payload: "요약 문장이다.", delta: null, reason: "“인용” · 원문 p.1" });
 const r1 = reading("r1", "Reading One");
 const r2 = reading("r2", "Reading Two");
 const r3 = reading("r3", "Reading Three");

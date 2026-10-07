@@ -4,7 +4,7 @@
  *   ② 카드 전체 = 한 클릭 대상(대상 링크 하나, 별도 CTA 없음) · 화면에 번호 없음(aria-label만)
  *   ③ 슬라이드 접근성: roledescription·라벨·aria-live(자동 전환 중 off/자동 없음·키보드 포커스면 polite)
  *   ④ 멈춤/재생 버튼·진행 막대는 없다(사용자 판단 — hover·포커스로 멈춘다). 1장이면 이전·다음도 없다(⋯는 남는다)
- *   ⑤ 머리말(글리프·종류 낱말·자동 태그·시각) · 변화 값(23px · 부호+색) · 막대(앵커 색, 없으면 잔여 회색) · 높이 184(R18)
+ *   ⑤ 머리말(글리프·종류 낱말·자동 태그·시각) · 변화 값(figure 23px · 부호+색 / prose 13px 2줄 — 읽을 거리) · 막대(앵커 색, 없으면 잔여 회색) · 높이 192(10-07)
  *   ⑥ 메타 줄: 앵커 없음 = 근거 조각만(R37 — "잔여" 낱말 없음) · 근거 빈 문자열 = 앵커만(R40) · 둘 다 없으면 글자 자리 없음
  *   ⑦ 카드 안 간격은 GAP.inner 한 값(R18·R32) · 넘침은 내용 영역에서 자른다
  *   ⑧ ⋯ 메뉴 넷 — 조절 셋 + 왜 이 카드인가(/spotlight#카드)
@@ -162,11 +162,29 @@ describe("SpotlightCard — 머리말 · 변화 값 · 막대", () => {
     expect(render({ card: cardView({ payload: "", delta: null }) })).not.toContain("font-size:23px");
   });
 
-  it("왼쪽 3px 막대 = 앵커 색 · 상자 높이 184 · 넘침은 내용 영역에서 자른다", () => {
+  it("왼쪽 3px 막대 = 앵커 색 · 상자 높이 192 · 넘침은 내용 영역에서 자른다", () => {
     const html = render();
     expect(html).toContain("border-left:3px solid #5ecb8a");
-    expect(html).toContain("height:184px");
+    expect(html).toContain("height:192px");
     expect(html).toMatch(/aria-live="off" style="[^"]*overflow:hidden/);
+  });
+
+  it("읽을 거리(bodyStyle prose) — 변화 값 자리가 본문 글자(13px) 2줄 clamp, 23px·tabular-nums 아님 · 같은 부품·같은 구조(종류 분기 없음)", () => {
+    const html = render({ card: cardView({
+      kind: "paper_claim", family: "reading", kindLabel: "핵심 주장", glyph: "❝", bodyStyle: "prose",
+      payload: "Diffusion model(DM)이 pixel space에서 직접 학습·추론되어 비용이 큰 문제를 latent space의 LDM으로 해결한 논문이다.", delta: null,
+      reason: "“we apply them in the latent space of powerful pretrained autoencoders” · 원문 p.1",
+    }) });
+    expect(html).toMatch(/<p style="[^"]*font-size:13px;font-weight:400;line-height:1\.3;[^"]*-webkit-line-clamp:2;[^"]*overflow:hidden[^"]*">Diffusion model/);
+    expect(html).not.toContain("font-size:23px");
+    expect(html).not.toMatch(/<p style="[^"]*tabular-nums/);
+    expect(html).toContain("❝");
+    expect(html).toContain("핵심 주장");
+    expect(html).not.toContain("3시간 전"); // 읽을 거리는 시각이 없다(일어난 일이 아니다)
+    expect(html).toContain("· 원문 p.1");
+    // 구조 순서는 변화 카드와 같다: 조작 → 머리말 → 대상 → 본문 → 메타
+    const pos = ['aria-label="이전 카드"', "핵심 주장", 'href="/papers/p-ppo?from=%2F"', "Diffusion model", "원문 p.1"].map((s) => html.indexOf(s));
+    expect([...pos].sort((a, b) => a - b)).toEqual(pos);
   });
 
   it("카드 안 간격은 GAP.inner(8) 한 값 — 4px 같은 표 밖 간격이 없다(R18)", () => {
@@ -237,6 +255,14 @@ describe("SpotlightCard — 호버 도움말(카드 아래 role=tooltip)", () =>
     // 카드 아래 · 같은 폭 · 메뉴와 같은 틀(surface·border·RADIUS·GAP.inner) · 메뉴(3) 아래 층(2)
     expect(m![0]).toMatch(/position:absolute;top:calc\(100% \+ 8px\);left:-3px;right:-1px;z-index:2/);
     expect(m![0]).toMatch(/padding:8px;[^"]*background:var\(--surface\);border:1px solid var\(--border\);border-radius:6px/);
+  });
+
+  it("읽을 거리(prose)면 셋째 줄에 본문 전문도 — 카드의 2줄 clamp로 잘린 것의 전문(제목 · 본문 · 근거)", () => {
+    const html = render({ initialTooltipOpen: true, card: cardView({ kind: "paper_claim", family: "reading", bodyStyle: "prose", payload: "요약 문장.", delta: null, reason: "“인용” · 원문 p.2" }) });
+    const body = html.match(/role="tooltip"[^>]*>([\s\S]*?)<\/div>/)![1];
+    expect(body).toContain(">Proximal Policy Optimization Algorithms · 요약 문장. · “인용” · 원문 p.2</p>");
+    expect(body.split("</p>").slice(0, -1)).toHaveLength(3);
+    expect(body).toContain(KIND_META.paper_claim.describe); // 종류 설명은 새 종류 describe로 저절로
   });
 
   it("근거 조각이 비면 셋째 줄은 제목만 — 구분점만 남기지 않는다", () => {
