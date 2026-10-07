@@ -58,6 +58,14 @@ describe("서재 /library — 폭 CONTENT_MAX_W · 여백 PAGE_PAD(옛 900·'1re
   });
 });
 
+describe("/status·/review — 폭만 CONTENT_MAX_W(옛 900·860; 글자·간격 리터럴은 다음 묶음)", () => {
+  it.each([["status"], ["review"]])("%s/page.tsx main 폭", (dir) => {
+    const text = src("app", dir, "page.tsx");
+    expect(code(text)).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto"');
+    expect(text).toMatch(/import \{ CONTENT_MAX_W \} from "@\/app\/home\/home-scale"/);
+  });
+});
+
 describe("리더 /papers/[id] — 세로 스택 분기 TWO_COL_MIN_W(옛 900)", () => {
   it("reader-shell의 미디어 쿼리가 분기 − 1(홈·인박스 min-width 960과 같은 경계)로 적혀 있다", () => {
     const text = src("app", "papers", "[id]", "reader-shell.tsx");

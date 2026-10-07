@@ -5,6 +5,7 @@ import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { ACTION, tFull } from "@/app/terms";
 import { loadReviewFeed } from "@/review/review-data";
 import { fmtYmd } from "@/app/format-time";
+import { CONTENT_MAX_W } from "@/app/home/home-scale";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +28,7 @@ export default async function ReviewPage(props: { searchParams?: Promise<Record<
   const selfPath = currentPath(paperId);
 
   return (
-    <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
+    <main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: "1rem" }}>
       {!NAV_TAB_HREFS.includes(from) && (
         <p style={{ marginTop: 0, fontSize: 13 }}>
           <Link href={from} style={{ color: "var(--link)" }}>{backLabel(from)}</Link>

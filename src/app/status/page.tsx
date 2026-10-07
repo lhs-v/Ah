@@ -19,6 +19,7 @@ import { CITATION_VERIFY_BATCH } from "@/verify/citation/select";
 import { VENUE_VERIFY_JOB } from "@/ops/venue-awaiting";
 import { STREAM_KEYS, STREAM_META, inboxHref } from "@/inbox/streams";
 import { ingestStepLabel } from "@/ingest/step-labels";
+import { CONTENT_MAX_W } from "@/app/home/home-scale";
 
 // §10 상태 탭 — 유지보수 가시성(주목적과 분리): 대기열 잔량·신선도 3색·잡 이력 20. 실행 구조 리뉴얼(§6)로
 // LLM 정책 카드·실행 버튼은 /status/jobs(잡 관리)로, 사람 판단(큐레이터 제안 포함)은 인박스(/inbox?stream=…)로 모였다 — 여기는 "잘 돌고 있나"만 본다.
@@ -165,7 +166,7 @@ export default async function StatusPage() {
   ];
 
   return (
-    <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem", display: "flex", flexDirection: "column", gap: 20 }}>
+    <main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: "1rem", display: "flex", flexDirection: "column", gap: 20 }}>
       <div>
         {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
         <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
