@@ -1,35 +1,37 @@
 /**
- * 수집기 — 읽을 거리 갈래(2026-10-07 시안 C — 홈 스포트라이트 스펙 §3 reading 3행). 변화가 아니라 지도 위 논문(`map_status='active'`)의
- * **내용**을 카드로 낸다(mine.ts와 같은 관례 — "있는 것"이 곧 카드, 수집기가 내는 집합이 살아 있는 집합이고 옛 키는 expireMissing이 닫는다):
- *   paper_claim      정리 노트 리드 요약(getNoteSummary)의 첫 문장 + 첫 앵커 인용(요약 → principles → experiments 절) — 둘 다 있는 논문 전부.
- *                    키 = paper_claim:<paperId>:<요약 md sha256 앞 8자> — 요약이 다시 생성되면 새 카드(노출 기록도 새로).
- *   paper_reception  이 논문을 인용한 문장(paper_reception) 중 논문당 **한 건**: citing_title 있음 ∧ 본문 60~300자 ∧ 코드·표 조각 아님
- *                    (`//`·`{`·`;`·`|`·`http` 없음, 영문자+공백 비율 ≥ 0.8) 중 영향력 인용(is_influential) → 의도(intent) 있음 → 길이가 150자에
- *                    가까운 순(동률은 id). 맞는 행이 없으면 그 논문은 카드 없음. 키 = paper_reception:<paperId>:<receptionId>.
- *   bench_contrast   papers.bench_evals에서 같은 리더보드(dataset·task·metric)에 지도 위 논문이 둘 이상이면 **순위(rank) 1·2위 짝** 한 장
- *                    (동률은 제목순). 값(value)은 원문 문자열 그대로 싣는다 — 낮을수록 좋은 지표(FID)도 rank가 방향을 말하므로 값을 해석하지
- *                    않는다. 리더보드당 1장. 키 = bench_contrast:<dataset|task|metric 정규화>:<aId>:<bId>. 목적지는 우리 벤치마크 slug(이름 또는
- *                    별칭이 맞는 활성 행)가 있으면 /benchmarks/<slug>(대상 benchmark — 방문·가 봤나가 그 페이지를 가리킨다), 없으면 a 논문.
- * 세 종류 모두 반감기 null(kinds.ts — 내용은 늙지 않는다)이라 되돌아볼 창이 없고, actor "system"(사람의 변경이 아니다 — mine.ts와 같은 이유),
- * verify 1.0, subjectAlive true(active 논문만 읽는다). 크기(magnitudeRaw, 0~1): 핵심 주장 = 요약 문장 길이 ÷ CLAIM_MAX_CHARS · 남들은 =
- * 영향력 1.0 / 0.6 · 대결 = (b.rank − a.rank) ÷ max(total, b.rank)(순위 격차가 리더보드에서 차지하는 몫). score.ts가 같은 종류의 중앙값 대비
- * 로그 척도로 0.6~1.6에 넣는다.
+ * 수집기 — 읽을 거리 갈래(2026-10-07 시안 C → 2차 8종 — 홈 스포트라이트 스펙 §3 reading 행). 변화가 아니라 지도 위 논문(`map_status='active'`)·
+ * 저자·개념의 **내용**을 카드로 낸다(mine.ts와 같은 관례 — "있는 것"이 곧 카드, 수집기가 내는 집합이 살아 있는 집합이고 옛 키는 expireMissing이
+ * 닫는다). md 본문은 **원문 그대로** 싣는다(clip 없음 — 카드가 고정 높이로 자르고 "이어 읽기"가 목적지로 보낸다, 사용자 결정 1·2).
+ *   paper_claim        정리 노트 리드 요약(getNoteSummary) **전체** — status insufficient면 카드 없음(근거 부족 요약을 홈에 띄우지 않는다).
+ *                      키 = paper_claim:<paperId>:<md sha256 앞 8자>(요약이 다시 생성되면 새 카드 — 노출 기록도 새로). 1차의 첫 문장·앵커 인용은 뺐다.
+ *   note_*             정리 노트의 네 절(background·problems·limitations·use_cases — NOTE_SECTION_KINDS) — status ok ∧ md 있음. 한 수집기가
+ *                      paper_notes 한 질의로 네 종류를 낸다(한 질의를 나누는 종류 묶음 — paper_events와 같은 단위). 실험 결과 절(2,500자)은 쓰지 않는다.
+ *                      키 = <kind>:<paperId>:<md 해시>.
+ *   paper_reception    이 논문을 인용한 문장(paper_reception) 중 논문당 **한 건**: citing_title 있음 ∧ 본문 60~300자 ∧ 코드·표 조각 아님
+ *                      (`//`·`{`·`;`·`|`·`http` 없음, 영문자+공백 비율 ≥ 0.8) 중 영향력 인용(is_influential) → 의도(intent) 있음 → 길이가 150자에
+ *                      가까운 순(동률은 id). 맞는 행이 없으면 그 논문은 카드 없음. 키 = paper_reception:<paperId>:<receptionId>(1차 그대로).
+ *   author_intro       저자 definition 절(entity_sections author — 저자 검증기가 쓴 "누구인가") + usage 절("서재에서의 궤적")이 있으면 빈 줄 하나 뒤에
+ *                      이어서. 서재 논문(paper_authors) 1편 이상인 저자만 — "서재 0편" 저자 소개는 서재의 읽을 거리가 아니다. 목적지 /authors/<slug>,
+ *                      대상 author. 키 = author_intro:<authorId>:<md 해시>.
+ *   concept_definition 활성(status active) 개념의 definition 절(+usage) — 우리 층 정의가 있는 개념만(CWC 원문은 아니다). papers = 연결 논문 수
+ *                      (0편도 카드 — 정의 자체가 읽을 거리). 목적지 /concepts/<slug>, 대상 method. 키 = concept_definition:<methodId>:<md 해시>.
+ * 여덟 종류 모두 반감기 null(kinds.ts — 내용은 늙지 않는다)이라 되돌아볼 창이 없고, actor "system"(사람의 변경이 아니다 — mine.ts와 같은 이유),
+ * verify 1.0, subjectAlive true. 크기(magnitudeRaw, 0~1) = 본문 글자 수 ÷ 그 종류의 실DB 중앙값(READING_MEDIAN_CHARS, 상한 1) — 중앙값보다
+ * 긴 본문은 전부 1(읽을 거리의 크기는 "얼마나 많이 읽을 수 있나"일 뿐이라 긴 쪽을 더 벌리지 않는다). 남들은 어떻게 쓰나만 영향력 1.0 / 0.6.
+ * score.ts가 같은 종류의 중앙값 대비 로그 척도로 0.6~1.6에 넣는다.
  * 제목 없는 논문(title null·빈 문자열)은 카드가 없다 — 대상 칸이 목적지의 이름이어야 하는데(스펙 §5 요소 6) 이름이 없다.
- * 수집기 하나 = 실패 격리 단위(run.ts)라 세 종류를 세 수집기로 둔다 — bench_evals 한 행의 모양이 깨져도 핵심 주장·인용 카드는 산다.
+ * 수집기 하나 = 실패 격리 단위(run.ts) — 다섯 수집기(요약 · 노트 절 넷 · 인용 맥락 · 저자 · 개념).
  */
 import { createHash } from "node:crypto";
-import { and, eq, isNotNull } from "drizzle-orm";
-import { benchmarks, paperNotes, paperReception, papers } from "@/db/schema";
-import { getNoteSummary, type NoteAnchor, type NoteSections } from "@/notes/types";
-import type { BenchEval } from "@/ingest/cwc";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import type { Db } from "@/db/client";
+import { authors, entitySections, methods, paperNotes, paperReception, papers } from "@/db/schema";
+import { getNoteSummary, type NoteSectionKey, type NoteSections } from "@/notes/types";
 import { cmpStr } from "@/lib/cmp";
+import type { KindId } from "@/spotlight/kinds";
 import type { CardDraft } from "@/spotlight/types";
-import { anchorKeyOf, hrefOf, num, str, type Collector } from "./ctx";
+import { anchorKeyOf, hrefOf, linkedPaperIds, str, type Collector } from "./ctx";
 
-/** 요약 첫 문장의 최대 글자(코드 포인트) — 넘으면 말줄임. 카드 본문은 2줄로 접고 전문은 도움말이 보인다(spotlight-card). */
-export const CLAIM_MAX_CHARS = 160;
-/** 앵커 인용의 최대 글자 — 메타 줄(13px 한 줄)에 들어가는 근거 조각. */
-export const CLAIM_QUOTE_MAX_CHARS = 120;
 /** 인용 문장 길이 창(코드 포인트) — 60 아래는 "see [6]" 같은 토막, 300 위는 문단째 붙여 넣은 것. 150이 가운데(선정 셋째 기준). */
 export const RECEPTION_MIN_CHARS = 60;
 export const RECEPTION_MAX_CHARS = 300;
@@ -43,79 +45,80 @@ const RECEPTION_MAGNITUDE_INFLUENTIAL = 1.0;
 const RECEPTION_MAGNITUDE_PLAIN = 0.6;
 const READING_VERIFY = 1.0;
 
-/** 공백(줄바꿈 포함)을 하나로 접고 max 글자(코드 포인트)를 넘으면 max 글자 + "…"(text.ts clip과 같은 규칙 — 재료를 여기서 자른다). */
-function clip(s: string, max: number): string {
-  const one = s.replace(/\s+/g, " ").trim();
-  const chars = [...one];
-  return chars.length > max ? `${chars.slice(0, max).join("")}…` : one;
-}
+/** 노트 절 종류 ↔ 절 키 — 네 종류가 같은 모양이라 표 하나로 돈다. 실험 결과(experiments)는 2,500자라 넣지 않는다(브리프 실DB). */
+export const NOTE_SECTION_KINDS = {
+  note_background: "background", note_problems: "problems", note_limitations: "limitations", note_use_cases: "use_cases",
+} as const satisfies Partial<Record<KindId, NoteSectionKey>>;
+type NoteSectionKind = keyof typeof NOTE_SECTION_KINDS;
 
 /**
- * 리드 요약(마크다운)의 첫 문장 — 기호(펜스·백틱·링크·목록·강조)를 벗기고 제목 줄(#)은 줄째 뺀 뒤 첫 줄바꿈 전에서 첫 `.`·`。`까지. `.`은 뒤에 공백이나
- * 끝이 올 때만 문장 끝이다("3.5B"·"e.g. x"의 소수점·약어를 지키려고 — 요약은 한국어 문장이라 "다. "가 끝을 말한다). 문장 끝이 없으면
- * 첫 줄 전부. 빈 요약은 빈 문자열.
+ * 종류별 본문 글자 수 중앙값(코드 포인트) — magnitudeRaw의 분모. 2026-10-07 실DB SELECT(percentile_cont 0.5, status ok 절 · active 개념 ·
+ * 저자·개념은 definition + 빈 줄 + usage 합산): 요약 589 · 배경 646 · 문제 504 · 한계 793 · use case 646 · 저자 653 · 개념 468 → 십 단위 반올림.
+ * 중앙값이 바뀌어도 점수는 score.ts가 회차의 중앙값으로 다시 재므로 이 표는 척도일 뿐이다(정확할 필요보다 근거가 있을 필요).
  */
-export function leadSentence(md: string): string {
-  const plain = md
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^\s{0,3}#{1,6}\s+.*$/gm, "") // 제목 줄은 문장이 아니다 — 줄째 뺀다
-    .replace(/^\s*[-*+]\s+/gm, "")
-    .replace(/^\s*\d+\.\s+/gm, "")
-    .replace(/(\*\*|__)(.*?)\1/g, "$2")
-    .replace(/(\*|_)(.*?)\1/g, "$2")
-    .trim();
-  const firstLine = (plain.split(/\r?\n/).find((l) => l.trim() !== "") ?? "").replace(/[ \t]+/g, " ");
-  const m = firstLine.match(/^.*?(?:。|\.(?=\s|$))/);
-  return (m ? m[0] : firstLine).trim();
+export const READING_MEDIAN_CHARS = {
+  paper_claim: 590, note_background: 650, note_problems: 500, note_limitations: 790, note_use_cases: 650, author_intro: 650, concept_definition: 470,
+} as const satisfies Partial<Record<KindId, number>>;
+
+/** 본문 글자 수 ÷ 그 종류 중앙값, 상한 1. */
+function bodyMagnitude(kind: keyof typeof READING_MEDIAN_CHARS, md: string): number {
+  return Math.min(1, [...md].length / READING_MEDIAN_CHARS[kind]);
 }
 
-/** 요약의 첫 앵커(인용이 비지 않은 것), 없으면 principles → experiments 절의 첫 앵커. 셋 다 없으면 null — 인용 없는 주장은 카드가 아니다. */
-function pickAnchor(sections: NoteSections): NoteAnchor | null {
-  const su = getNoteSummary(sections);
-  const lists: (NoteAnchor[] | undefined)[] = [su?.anchors, sections.principles?.anchors, sections.experiments?.anchors];
-  for (const list of lists) {
-    if (!Array.isArray(list)) continue;
-    const a = list.find((x) => typeof x?.quote === "string" && x.quote.trim() !== "");
-    if (a) return a;
-  }
-  return null;
-}
-
-/** 요약 본문의 지문 — 카드 키의 판별자(요약이 다시 생성되면 새 카드). */
+/** md 본문의 지문 — 카드 키의 판별자(본문이 다시 생성되면 새 카드). 1차 이름 그대로(요약뿐 아니라 모든 md 본문에 쓴다). */
 export function summaryHash(md: string): string {
   return createHash("sha256").update(md, "utf8").digest("hex").slice(0, 8);
+}
+
+/** 지도 위 논문의 정리 노트 — 다섯 수집기 중 둘(요약·절)이 같은 질의를 쓴다. 제목 없는 논문은 뺀다(대상 칸 = 이름). */
+async function activeNotes(db: Db) {
+  const rows = await db
+    .select({ id: papers.id, title: papers.title, sections: paperNotes.sections, updatedAt: paperNotes.updatedAt })
+    .from(paperNotes)
+    .innerJoin(papers, eq(papers.id, paperNotes.paperId))
+    .where(eq(papers.mapStatus, "active"));
+  return rows.flatMap((r) => {
+    const title = str(r.title);
+    return title == null ? [] : [{ id: r.id, title, sections: r.sections as NoteSections, updatedAt: r.updatedAt }];
+  });
 }
 
 const paperClaim: Collector = {
   name: "paper_claim",
   kinds: ["paper_claim"],
   async collect({ db, anchors }) {
-    const rows = await db
-      .select({ id: papers.id, title: papers.title, sections: paperNotes.sections, updatedAt: paperNotes.updatedAt })
-      .from(paperNotes)
-      .innerJoin(papers, eq(papers.id, paperNotes.paperId))
-      .where(eq(papers.mapStatus, "active"));
     const out: CardDraft[] = [];
-    for (const r of rows) {
-      const title = str(r.title);
-      if (title == null) continue;
-      const sections = r.sections as NoteSections;
-      const su = getNoteSummary(sections);
-      if (su == null) continue;
-      const lead = leadSentence(su.md);
-      const anchor = pickAnchor(sections);
-      if (lead === "" || anchor == null) continue;
-      const summary = clip(lead, CLAIM_MAX_CHARS);
+    for (const r of await activeNotes(db)) {
+      const su = getNoteSummary(r.sections);
+      if (su == null || su.status === "insufficient") continue; // 근거 부족 요약은 홈에 띄우지 않는다(note-view는 "(본문 근거 부족)" 표기로 보인다)
       out.push({
         key: `paper_claim:${r.id}:${summaryHash(su.md)}`, kind: "paper_claim", subjectKind: "paper", subjectId: r.id,
-        payload: { title, summary, quote: clip(anchor.quote, CLAIM_QUOTE_MAX_CHARS), page: num(anchor.page) },
+        payload: { title: r.title, md: su.md },
         href: hrefOf.paper(r.id), anchorKey: anchorKeyOf(anchors, [r.id]), occurredAt: r.updatedAt,
-        magnitudeRaw: Math.min(1, [...lead].length / CLAIM_MAX_CHARS), verify: READING_VERIFY, paperIds: [r.id],
-        actor: "system", subjectAlive: true,
+        magnitudeRaw: bodyMagnitude("paper_claim", su.md), verify: READING_VERIFY, paperIds: [r.id], actor: "system", subjectAlive: true,
       });
+    }
+    return out;
+  },
+};
+
+const noteSections: Collector = {
+  name: "note_sections",
+  kinds: Object.keys(NOTE_SECTION_KINDS) as NoteSectionKind[],
+  async collect({ db, anchors }) {
+    const out: CardDraft[] = [];
+    for (const r of await activeNotes(db)) {
+      for (const [kind, section] of Object.entries(NOTE_SECTION_KINDS) as [NoteSectionKind, NoteSectionKey][]) {
+        const sec = r.sections[section];
+        // status ok만 — insufficient(근거 부족)·na(해당 없음)는 카드가 아니다. md가 비면 status와 무관하게 없다.
+        if (sec == null || sec.status !== "ok" || typeof sec.md !== "string" || sec.md.trim() === "") continue;
+        out.push({
+          key: `${kind}:${r.id}:${summaryHash(sec.md)}`, kind, subjectKind: "paper", subjectId: r.id,
+          payload: { title: r.title, section, md: sec.md } as CardDraft<NoteSectionKind>["payload"],
+          href: hrefOf.paper(r.id), anchorKey: anchorKeyOf(anchors, [r.id]), occurredAt: r.updatedAt,
+          magnitudeRaw: bodyMagnitude(kind, sec.md), verify: READING_VERIFY, paperIds: [r.id], actor: "system", subjectAlive: true,
+        });
+      }
     }
     return out;
   },
@@ -177,74 +180,81 @@ const paperReceptionCollector: Collector = {
   },
 };
 
-/** 리더보드 이름 조각의 정규화 — 소문자·비영숫자 → 대시·양끝 정리. harvest-cwc.ts benchmarkSlug와 **동형의 지역 함수**(이 저장소의 slugify는
- *  모듈마다 지역 함수다 — 그 머리주석·verify/benchmark/parse.ts와 같은 판단). 벤치마크 slug·별칭 대조와 카드 키의 리더보드 조각에 쓴다. */
-export function benchSlug(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+/** 엔티티 하나의 소개 본문 — definition 절(+ usage 절이 있으면 빈 줄 하나 뒤에). 공백뿐인 절은 없는 절이다(entity-description.hasContent와 같은 잣대).
+ *  definition이 없으면 null(usage만으로는 "누구인가·무엇인가"에 답하지 못한다). 시각 = 두 절 중 늦은 갱신. */
+export function joinSections(def: { text: string; updatedAt: Date } | undefined, usage: { text: string; updatedAt: Date } | undefined):
+  { md: string; updatedAt: Date } | null {
+  const d = def?.text.trim() ?? "";
+  if (d === "") return null;
+  const u = usage?.text.trim() ?? "";
+  const updatedAt = usage && u !== "" && usage.updatedAt > def!.updatedAt ? usage.updatedAt : def!.updatedAt;
+  return { md: u === "" ? d : `${d}\n\n${u}`, updatedAt };
 }
 
-type BenchEntry = { paperId: string; title: string; value: string; rank: number; total: number | null };
-type Board = { dataset: string; task: string; metric: string; entries: Map<string, BenchEntry> };
+/** entity_sections의 definition·usage 절을 엔티티별로 모은다(kind 한 갈래 — 다형 표라 kind를 반드시 건다, entity-description.ts 규율). */
+async function sectionsOf(db: Db, kind: "author" | "method", ids: string[]) {
+  const out = new Map<string, { definition?: { text: string; updatedAt: Date }; usage?: { text: string; updatedAt: Date } }>();
+  if (ids.length === 0) return out;
+  const rows = await db
+    .select({ entityId: entitySections.entityId, sectionKey: entitySections.sectionKey, text: entitySections.text, updatedAt: entitySections.updatedAt })
+    .from(entitySections)
+    .where(and(eq(entitySections.entityKind, kind), inArray(entitySections.sectionKey, ["definition", "usage"]), inArray(entitySections.entityId, ids)));
+  for (const r of rows) {
+    const e = out.get(r.entityId) ?? {};
+    e[r.sectionKey as "definition" | "usage"] = { text: r.text, updatedAt: r.updatedAt };
+    out.set(r.entityId, e);
+  }
+  return out;
+}
 
-const benchContrast: Collector = {
-  name: "bench_contrast",
-  kinds: ["bench_contrast"],
-  async collect({ db, anchors, now }) {
-    const rows = await db
-      .select({ id: papers.id, title: papers.title, evals: papers.benchEvals })
-      .from(papers)
-      .where(and(eq(papers.mapStatus, "active"), isNotNull(papers.benchEvals)));
-    // 우리 벤치마크(활성) — slug와 별칭의 정규화 → slug·id. 같은 정규화 값이 둘이면 먼저 온 것(slug 오름차순)이 이긴다.
-    const vocab = await db.select({ id: benchmarks.id, slug: benchmarks.slug, aliases: benchmarks.aliases })
-      .from(benchmarks).where(eq(benchmarks.status, "active")).orderBy(benchmarks.slug);
-    const bySlugKey = new Map<string, { id: string; slug: string }>();
-    for (const b of vocab) {
-      for (const k of [b.slug, ...b.aliases.map(benchSlug)]) if (k !== "" && !bySlugKey.has(k)) bySlugKey.set(k, { id: b.id, slug: b.slug });
-    }
-    const boards = new Map<string, Board>();
-    for (const r of rows) {
-      const title = str(r.title);
-      if (title == null || !Array.isArray(r.evals)) continue;
-      for (const raw of r.evals as Partial<BenchEval>[]) {
-        const dataset = str(raw?.dataset);
-        const metric = str(raw?.metric);
-        const value = str(raw?.value);
-        const rank = num(raw?.rank);
-        if (dataset == null || metric == null || value == null || rank == null) continue; // 값·순위가 없는 항목은 비교할 수 없다
-        const task = str(raw?.task) ?? "";
-        const key = `${benchSlug(dataset)}|${benchSlug(task)}|${benchSlug(metric)}`;
-        let board = boards.get(key);
-        if (!board) {
-          board = { dataset, task, metric, entries: new Map() };
-          boards.set(key, board);
-        }
-        const cur = board.entries.get(r.id);
-        if (!cur || rank < cur.rank) board.entries.set(r.id, { paperId: r.id, title, value, rank, total: num(raw?.total) });
-      }
-    }
+const authorIntro: Collector = {
+  name: "author_intro",
+  kinds: ["author_intro"],
+  async collect({ db, anchors }) {
+    const rows = await db.select({ id: authors.id, name: authors.name, slug: authors.slug }).from(authors);
+    const sections = await sectionsOf(db, "author", rows.map((r) => r.id));
+    const linked = await linkedPaperIds(db, "author", [...sections.keys()]);
     const out: CardDraft[] = [];
-    for (const [key, board] of boards) {
-      if (board.entries.size < 2) continue;
-      const es = [...board.entries.values()].sort((x, y) => x.rank - y.rank || cmpStr(x.title, y.title) || cmpStr(x.paperId, y.paperId));
-      const [a, b] = es;
-      const total = es.reduce<number | null>((m, e) => (e.total != null && (m == null || e.total > m) ? e.total : m), null);
-      const bench = bySlugKey.get(benchSlug(board.dataset)) ?? null;
-      const paperIds = [a.paperId, b.paperId];
+    for (const r of rows) {
+      const s = sections.get(r.id);
+      const body = s ? joinSections(s.definition, s.usage) : null;
+      const name = str(r.name);
+      const paperIds = linked.get(r.id) ?? [];
+      if (body == null || name == null || paperIds.length === 0) continue; // 서재 논문이 없는 저자의 소개는 서재의 읽을 거리가 아니다
       out.push({
-        key: `bench_contrast:${key}:${a.paperId}:${b.paperId}`, kind: "bench_contrast",
-        subjectKind: bench ? "benchmark" : "paper", subjectId: bench ? bench.id : a.paperId,
-        payload: {
-          dataset: board.dataset, task: board.task, metric: board.metric, slug: bench?.slug ?? null,
-          a: { title: a.title, paperId: a.paperId, value: a.value, rank: a.rank },
-          b: { title: b.title, paperId: b.paperId, value: b.value, rank: b.rank },
-          total,
-        },
-        href: bench ? hrefOf.benchmark(bench.slug) : hrefOf.paper(a.paperId), anchorKey: anchorKeyOf(anchors, paperIds), occurredAt: now,
-        magnitudeRaw: (b.rank - a.rank) / Math.max(total ?? 0, b.rank), verify: READING_VERIFY, paperIds, actor: "system", subjectAlive: true,
+        key: `author_intro:${r.id}:${summaryHash(body.md)}`, kind: "author_intro", subjectKind: "author", subjectId: r.id,
+        payload: { name, md: body.md, papers: paperIds.length },
+        href: hrefOf.author(r.slug), anchorKey: anchorKeyOf(anchors, paperIds), occurredAt: body.updatedAt,
+        magnitudeRaw: bodyMagnitude("author_intro", body.md), verify: READING_VERIFY, paperIds, actor: "system", subjectAlive: true,
       });
     }
     return out;
   },
 };
 
-export const READING_COLLECTORS: Collector[] = [paperClaim, paperReceptionCollector, benchContrast];
+const conceptDefinition: Collector = {
+  name: "concept_definition",
+  kinds: ["concept_definition"],
+  async collect({ db, anchors }) {
+    const rows = await db.select({ id: methods.id, name: methods.name, slug: methods.slug }).from(methods).where(eq(methods.status, "active"));
+    const sections = await sectionsOf(db, "method", rows.map((r) => r.id));
+    const linked = await linkedPaperIds(db, "method", [...sections.keys()]);
+    const out: CardDraft[] = [];
+    for (const r of rows) {
+      const s = sections.get(r.id);
+      const body = s ? joinSections(s.definition, s.usage) : null;
+      const name = str(r.name);
+      if (body == null || name == null) continue;
+      const paperIds = linked.get(r.id) ?? [];
+      out.push({
+        key: `concept_definition:${r.id}:${summaryHash(body.md)}`, kind: "concept_definition", subjectKind: "method", subjectId: r.id,
+        payload: { name, md: body.md, papers: paperIds.length },
+        href: hrefOf.method(r.slug), anchorKey: anchorKeyOf(anchors, paperIds), occurredAt: body.updatedAt,
+        magnitudeRaw: bodyMagnitude("concept_definition", body.md), verify: READING_VERIFY, paperIds, actor: "system", subjectAlive: true,
+      });
+    }
+    return out;
+  },
+};
+
+export const READING_COLLECTORS: Collector[] = [paperClaim, noteSections, paperReceptionCollector, authorIntro, conceptDefinition];

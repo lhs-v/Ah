@@ -13,14 +13,16 @@
 export const FAMILIES = ["library", "world", "discovery", "mine", "reading"] as const;
 export type Family = (typeof FAMILIES)[number];
 
-/** 종류 20종(스펙 §3 — 1차 16종 + citation_verified(2026-10-04 인박스 스펙 §7) + 읽을 거리 3종(10-07 시안 C)). 순서 = 표 순서(갈래별로
- *  모여 있다 — 새 종류는 자기 갈래의 끝에). spotlight_cards.kind·spotlight_prefs.kind의 TS enum(DDL은 text — 종류를 더해도 마이그레이션 없음). */
+/** 종류 25종(스펙 §3 — 1차 16종 + citation_verified(2026-10-04 인박스 스펙 §7) + 읽을 거리 8종(10-07 시안 C → 2차: 노트 절 4·저자·개념을
+ *  더하고 벤치마크 대결은 뺐다 — 은퇴 이름은 tests/jobs/retired-names.test.ts)). 순서 = 표 순서(갈래별로 모여 있다 — 새 종류는 자기 갈래의 끝에).
+ *  spotlight_cards.kind·spotlight_prefs.kind의 TS enum(DDL은 text — 종류를 더해도 마이그레이션 없음. 은퇴한 종류의 옛 active 행은
+ *  잡 회차가 닫는다 — store.expireUnknownKinds). */
 export const KIND_IDS = [
   "concept_merge", "concept_rename", "concept_new", "definition_change", "author_corrected", "institution_change", "citation_verified",
   "citation_surge", "citation_milestone", "venue_rank", "author_profile",
   "gap", "unopened_hub", "author_move", "anchor_bridge",
   "why_note", "highlight",
-  "paper_claim", "paper_reception", "bench_contrast",
+  "paper_claim", "note_background", "note_problems", "note_limitations", "note_use_cases", "paper_reception", "author_intro", "concept_definition",
 ] as const;
 export type KindId = (typeof KIND_IDS)[number];
 
@@ -94,18 +96,29 @@ export const KIND_META: Record<KindId, KindMeta> = {
                         describe: "왜 보나 메모가 있는데 아직 열지 않은 논문 — 열면 다음 회차에 닫힌다" },
   highlight:          { id: "highlight",          family: "mine",      base: 0.7,  label: "하이라이트 회수",   auto: false, halfLifeDays: null, seenRecoverDays: 7,
                         describe: "밑줄 한 줄이 한 장 — 지우기 전까지 다시 보여 준다(본 횟수 원복 7일)" },
-  // ── 읽을 거리(10-07 시안 C) — 변화가 아니라 지도 위 논문의 **내용**(collectors/reading.ts). 반감기 null(사실이 늙지 않는다 —
-  // 재료가 바뀌면 키가 바뀌어 새 카드, 옛 키는 expireMissing이 닫는다) · 본 횟수 원복 30일(한 번 본 내용은 한 달 뒤 다시 — 내 기록
+  // ── 읽을 거리(10-07 시안 C · 2차 8종) — 변화가 아니라 지도 위 논문·저자·개념의 **내용**(collectors/reading.ts). 반감기 null(사실이 늙지
+  // 않는다 — 재료가 바뀌면 키가 바뀌어 새 카드, 옛 키는 expireMissing이 닫는다) · 본 횟수 원복 30일(한 번 본 내용은 한 달 뒤 다시 — 내 기록
   // 갈래의 7·14와 같은 장치인데, 내용은 메모보다 느리게 돌아와도 된다: 같은 요약을 자주 다시 읽을 이유가 없다).
-  // 기본값: 핵심 주장 0.6(내 기록 0.7보다 아래 — 내 말이 남의 요약보다 먼저) · 남들은 어떻게 쓰나·벤치마크 대결 0.5(발견 갈래의 중심 논문 0.45와 같은 급).
-  // describe의 출처: paper_claim = 정리 노트 리드 요약 ∧ 앵커(summary → principles → experiments 첫 앵커) · paper_reception = 인용 맥락 선정
-  // 규칙(citing_title ∧ 60~300자 ∧ 코드·표 조각 아님, 영향력 → 의도 → 150자 근접) · bench_contrast = bench_evals 같은 리더보드 2편 이상, rank 1·2위.
+  // 기본값: 핵심 주장 0.6(내 기록 0.7보다 아래 — 내 말이 남의 요약보다 먼저) · 나머지 일곱 0.5(발견 갈래의 중심 논문 0.45와 같은 급 — 1차 값 계열).
+  // describe의 출처: paper_claim = 정리 노트 리드 요약(getNoteSummary — insufficient 제외) · note_* = 그 절의 status ok ∧ md 있음 ·
+  // paper_reception = 인용 맥락 선정 규칙(citing_title ∧ 60~300자 ∧ 코드·표 조각 아님, 영향력 → 의도 → 150자 근접) ·
+  // author_intro = 저자 definition 절(+usage) ∧ 서재 논문 1편 이상 · concept_definition = 활성 개념의 definition 절(+usage).
   paper_claim:        { id: "paper_claim",        family: "reading",   base: 0.6,  label: "핵심 주장",         auto: false, halfLifeDays: null, seenRecoverDays: 30,
-                        describe: "정리 노트 리드 요약의 첫 문장 — 요약과 원문 앵커가 있는 지도 위 논문" },
+                        describe: "정리 노트 리드 요약 전체 — 요약이 있는 지도 위 논문(근거 부족 요약은 아님)" },
+  note_background:    { id: "note_background",    family: "reading",   base: 0.5,  label: "연구 배경·동기",    auto: false, halfLifeDays: null, seenRecoverDays: 30,
+                        describe: "정리 노트의 연구 배경·동기 절 — 근거가 충분한(ok) 절이 있는 지도 위 논문" },
+  note_problems:      { id: "note_problems",      family: "reading",   base: 0.5,  label: "핵심 문제",         auto: false, halfLifeDays: null, seenRecoverDays: 30,
+                        describe: "정리 노트의 핵심 문제 절 — 근거가 충분한(ok) 절이 있는 지도 위 논문" },
+  note_limitations:   { id: "note_limitations",   family: "reading",   base: 0.5,  label: "한계",              auto: false, halfLifeDays: null, seenRecoverDays: 30,
+                        describe: "정리 노트의 한계 절 — 근거가 충분한(ok) 절이 있는 지도 위 논문(근거 부족 절은 아님)" },
+  note_use_cases:     { id: "note_use_cases",     family: "reading",   base: 0.5,  label: "실제 use case",     auto: false, halfLifeDays: null, seenRecoverDays: 30,
+                        describe: "정리 노트의 실제 use case 절 — 근거가 충분한(ok) 절이 있는 지도 위 논문" },
   paper_reception:    { id: "paper_reception",    family: "reading",   base: 0.5,  label: "남들은 어떻게 쓰나", auto: false, halfLifeDays: null, seenRecoverDays: 30,
                         describe: "이 논문을 인용한 문장 하나 — 제목 있는 60~300자, 영향력 있는 인용 우선, 논문당 한 장" },
-  bench_contrast:     { id: "bench_contrast",     family: "reading",   base: 0.5,  label: "벤치마크 대결",      auto: false, halfLifeDays: null, seenRecoverDays: 30,
-                        describe: "같은 리더보드에 지도 위 논문이 둘 이상일 때 순위 1·2위 짝 — 리더보드당 한 장" },
+  author_intro:       { id: "author_intro",       family: "reading",   base: 0.5,  label: "저자는 누구인가",   auto: false, halfLifeDays: null, seenRecoverDays: 30,
+                        describe: "저자 검증기가 쓴 '누구인가' 절(+서재에서의 궤적) — 서재 논문이 있는 저자" },
+  concept_definition: { id: "concept_definition", family: "reading",   base: 0.5,  label: "개념 정의",         auto: false, halfLifeDays: null, seenRecoverDays: 30,
+                        describe: "개념의 정의 절(+서재에서의 쓰임) — 우리 층 정의가 있는 활성 개념" },
 };
 
 /** 신선도 반감기(일) — 0.5^(경과일 ÷ 반감기). 발견 갈래·읽을 거리는 null = 감쇠 없음(계산 시점의 사실·논문의 내용이라 늙지 않는다 — 스펙 §3).
@@ -124,8 +137,8 @@ export const FAMILY_LABEL: Record<Family, string> = {
 /** 카드 대상 종류 — external = 상세 페이지가 없는 대상(subject_id null): 서재 밖 논문(gap) · 하루치 LLM 인용 판정(citation_verified —
  *  대상이 논문 하나가 아니라 인박스 선택 목록이다). 덱은 id 대신 카드 키를 대상으로 본다(select.ts subjectOf), 방문은 세지 않는다.
  *  spotlight_cards.subject_kind·entity_visits.entity_kind의 TS enum.
- *  benchmark는 방문 기록 대상(스펙 §7 — 벤치마크 상세도 방문 대상, R1)이고, 1차 수집기는 benchmark 대상 카드를 만들지 않았다. 10-07부터
- *  벤치마크 대결(bench_contrast — 목적지가 벤치마크 상세일 때)이 benchmark 대상 카드를 낸다: 대상 = 목적지(방문·가 봤나가 그 페이지를 가리킨다). */
+ *  benchmark는 방문 기록 대상(스펙 §7 — 벤치마크 상세도 방문 대상, R1)이고, 수집기는 benchmark 대상 카드를 만들지 않는다(10-07 1차의 벤치마크
+ *  대결이 잠시 냈으나 2차에서 그 종류를 뺐다). 읽을 거리 2차부터 author(저자는 누구인가)·method(개념 정의) 대상 카드가 있다 — 대상 = 목적지. */
 export const SUBJECT_KINDS = ["paper", "method", "task", "author", "institution", "benchmark", "external"] as const;
 export type SubjectKind = (typeof SUBJECT_KINDS)[number];
 

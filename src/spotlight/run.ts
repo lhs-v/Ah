@@ -14,6 +14,7 @@
  *   score    기본 점수(종류·크기·드묾·거리·확인 가치). 거리 재료(앵커 엔티티·방문·핀/나중에/메모·하이라이트)는 여기서 한 번 읽는다.
  *            내 기록 갈래(why_note·highlight)는 핀·메모·하이라이트를 세지 않는다(distanceSignals).
  *   store    upsert(노출 칸·dismissed는 store가 지킨다) → 이번에 안 나온 active·숨긴 카드(성공한 수집기의 종류만)를 expired로 →
+ *            등록된 종류(KIND_IDS) 밖의 active 행(은퇴한 종류)도 expired로(expireUnknownKinds — 10-07 2차) →
  *            EXPIRED_KEEP_DAYS 넘게 닫혀 있던 행을 지운다(purgeExpired — 로그 한 줄).
  *
  * 멱등: 같은 원천이면 같은 키 집합이라 두 번 돌려도 행이 늘지 않는다(키 = 종류:대상:판별자 — 수집기 계약).
@@ -32,7 +33,7 @@ import { definitionRevisionRows } from "@/spotlight/collectors/library";
 import { filterDrafts } from "@/spotlight/filters";
 import type { KindId } from "@/spotlight/kinds";
 import { halfLifeOf, isExpired, scoreDrafts } from "@/spotlight/score";
-import { expireCards, expireMissing, listCards, purgeExpired, upsertCards, visitKey } from "@/spotlight/store";
+import { expireCards, expireMissing, expireUnknownKinds, listCards, purgeExpired, upsertCards, visitKey } from "@/spotlight/store";
 import type { CardDraft } from "@/spotlight/types";
 
 /** 회차 요약 — kept는 거르기(만료 문턱·filters·숨긴 키)를 다 지나 점수·저장으로 간 초안 수다. */
@@ -121,7 +122,8 @@ export async function runSpotlight(
   // 그 뒤로는 같은 키가 다시 나와도 신선도 거르기(live)가 먼저 빼므로 되살아날 길이 없다. 감쇠 없는 종류는 숨긴 채 남는다.
   const stale = dismissed.filter((c) =>
     judged.has(c.kind) && !keepKeys.has(c.key) && halfLifeOf(c.kind) !== null && isExpired(c.kind, c.occurredAt, now));
-  const expired = closedActive + await expireCards(db, stale.map((c) => c.id), now);
+  // 등록된 종류 밖의 활성 카드(은퇴한 종류의 옛 행 — 어느 수집기도 선언하지 않아 expireMissing이 영영 못 닫는다)는 회차마다 닫는다.
+  const expired = closedActive + await expireCards(db, stale.map((c) => c.id), now) + await expireUnknownKinds(db, now);
   const purged = await purgeExpired(db, new Date(now.getTime() - EXPIRED_KEEP_DAYS * DAY_MS));
   if (purged > 0) deps.log?.(`스포트라이트 만료 카드 ${purged}장 정리(${EXPIRED_KEEP_DAYS}일 경과)`);
   return { collected: drafts.length, kept: scored.length, inserted, updated, expired, failedCollectors };

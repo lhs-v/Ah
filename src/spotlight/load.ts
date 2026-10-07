@@ -114,6 +114,13 @@ function visitedOf(c: Card, visits: Map<string, number>): boolean {
 
 const isStr = (x: unknown): x is string => typeof x === "string";
 
+/** 본문 칸의 모양(CardView.bodyStyle) — 읽을 거리 갈래는 md 원문(markdown), 그중 남들은 어떻게 쓰나만 인용 블록(quote). 변화 네 갈래는
+ *  숫자 한 줄(figure). 종류를 아는 곳은 여기 한 줄 — 카드 부품은 이 값만 본다(10-07 2차). */
+function bodyStyleOf(c: Pick<Card, "kind" | "family">): CardView["bodyStyle"] {
+  if (c.family !== "reading") return "figure";
+  return c.kind === "paper_reception" ? "quote" : "markdown";
+}
+
 /** 문장이 화면에 그릴 모양인가 — 대상은 비지 않은 문자열, 변화 값·근거 조각은 문자열(근거는 빈 문자열 허용 — R40),
  *  증감은 null 또는 { 문자열, up|down }. 저장 행의 payload는 jsonb라 형이 지켜 주지 않는다(빠진 칸은 undefined로 통과한다). */
 function textProblem(t: CardText): string | null {
@@ -121,6 +128,7 @@ function textProblem(t: CardText): string | null {
   if (!isStr(t.payload)) return "변화 값 문장 없음";
   if (!isStr(t.reason)) return "근거 조각 없음";
   if (t.delta != null && !(isStr(t.delta.text) && (t.delta.tone === "up" || t.delta.tone === "down"))) return "증감 모양 틀림";
+  if (t.attribution !== undefined && !isStr(t.attribution)) return "서명 줄 모양 틀림";
   return null;
 }
 
@@ -165,7 +173,7 @@ export async function toCardViews(db: Db, cards: ScoredCard[], visits: Map<strin
       out.push({
         id: c.id, kind: c.kind, family: c.family, kindLabel: meta.label, glyph: FAMILY_GLYPH[c.family], auto: meta.auto,
         subject: t.subject, payload: t.payload, delta: t.delta, reason: t.reason,
-        bodyStyle: c.family === "reading" ? "prose" : "figure", // 읽을 거리는 변화 값 자리에 문장(2줄) — 그 밖은 숫자 한 줄
+        bodyStyle: bodyStyleOf(c), attribution: t.attribution ?? "",
         href: c.href, anchor: anchorOf(c.anchorKey, labels),
         occurredAt: c.occurredAt.toISOString(), visited: visitedOf(c, visits), dwellMs: dwellMs(cardChars(t)),
         // 점수 재료 — 홈 카드 도움말이 /spotlight와 같은 글자판(factor-text)으로 점수를 말한다.

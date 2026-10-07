@@ -1,21 +1,24 @@
 /**
- * 수집기 — 읽을 거리 3종(2026-10-07 시안 C · 스펙 §3 reading 3행). 지도 위(map_status=active) 논문의 내용이 카드다.
- *   paper_claim      리드 요약 첫 문장(마크다운 기호 제거·160자) + 첫 앵커(요약 → principles → experiments) · 키 = 요약 해시(요약이 바뀌면 새 카드)
- *   paper_reception  논문당 한 건 — citing_title ∧ 60~300자 ∧ 코드·표 조각 아님, 영향력 → 의도 → 150자 근접 · 맞는 행 없으면 카드 없음
- *   bench_contrast   같은 리더보드(dataset·task·metric)에 둘 이상이면 rank 1·2위 짝(동률은 제목순) · total · 우리 slug면 /benchmarks/<slug>·benchmark 대상
- * 세 종류 모두 actor system · verify 1 · 반감기 없음(occurredAt = 노트 갱신 시각 · 인용 행 시각 · 회차 시각).
+ * 수집기 — 읽을 거리 8종(2026-10-07 시안 C → 2차 · 스펙 §3 reading 행). 지도 위(map_status=active) 논문·저자·개념의 내용이 카드다 — md는 원문 그대로(clip 없음).
+ *   paper_claim        리드 요약 **전체**(insufficient 제외) · 키 = md 해시(요약이 바뀌면 새 카드) · 앵커 인용은 더 필요 없다(사용자 결정 1)
+ *   note_*             네 절(background·problems·limitations·use_cases) — status ok ∧ md 있음 · 한 수집기(note_sections)가 네 종류 · 키 = 절 md 해시
+ *   paper_reception    논문당 한 건 — citing_title ∧ 60~300자 ∧ 코드·표 조각 아님, 영향력 → 의도 → 150자 근접 · 맞는 행 없으면 카드 없음(1차 그대로)
+ *   author_intro       definition 절(+usage, 빈 줄 하나) · 서재 논문 1편 이상 · /authors/<slug> · 대상 author
+ *   concept_definition definition 절(+usage) · status active 개념만 · /concepts/<slug> · 대상 method · 0편도 카드
+ * 여덟 종류 모두 actor system · verify 1 · 반감기 없음 · 크기 = 본문 글자 ÷ 종류 중앙값(상한 1, 남들은 어떻게 쓰나만 1.0/0.6).
+ * 벤치마크 대결(bench_contrast)은 없다 — 은퇴 이름은 tests/jobs/retired-names.test.ts가 막는다.
  */
 import { describe, it, expect } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { benchmarks, paperNotes, paperReception, papers } from "@/db/schema";
+import { authors, entitySections, methods, paperAuthors, paperMethods, paperNotes, paperReception, papers } from "@/db/schema";
 import { SUMMARY_KEY } from "@/notes/types";
 import { buildCollectCtx } from "@/spotlight/collectors/ctx";
 import {
-  CLAIM_MAX_CHARS, CLAIM_QUOTE_MAX_CHARS, READING_COLLECTORS, RECEPTION_MAX_CHARS, RECEPTION_MIN_CHARS, benchSlug, isReadableReception,
-  leadSentence, summaryHash,
+  NOTE_SECTION_KINDS, READING_COLLECTORS, READING_MEDIAN_CHARS, RECEPTION_MAX_CHARS, RECEPTION_MIN_CHARS, isReadableReception, joinSections,
+  summaryHash,
 } from "@/spotlight/collectors/reading";
 import { filterDrafts } from "@/spotlight/filters";
-import { KIND_META, type KindId } from "@/spotlight/kinds";
+import { KIND_IDS, KIND_META, type KindId } from "@/spotlight/kinds";
 import type { CardDraft, PayloadOf } from "@/spotlight/types";
 
 const NOW = new Date("2026-10-07T03:00:00Z");
@@ -32,93 +35,115 @@ async function paper(db: TestDb, title: string | null, over: Partial<typeof pape
   const [p] = await db.insert(papers).values({ title, mapStatus: "active", ...over }).returning();
   return p;
 }
-const SUMMARY_MD = "이 논문은 **Latent Diffusion Model(LDM)** 으로 3.5B 규모의 비용 문제를 푼다. 둘째 문장은 카드에 없다.\n\n셋째 문단.";
-const QUOTE = "To enable DM training on limited computational resources, we apply them in the latent space of pretrained autoencoders.";
-/** 노트 한 벌 — 요약(선택)·principles·experiments 절의 앵커(선택). */
-function note(paperId: string, opts: { summary?: { md: string; anchors?: { quote: string; page: number | null }[] }; principles?: string[]; experiments?: string[] }) {
-  const sec = (quotes: string[] | undefined) => ({ md: "", anchors: (quotes ?? []).map((q) => ({ quote: q, page: null, verified: false })), status: "ok" });
-  const sections: Record<string, unknown> = { principles: sec(opts.principles), experiments: sec(opts.experiments) };
-  if (opts.summary) {
-    sections[SUMMARY_KEY] = { md: opts.summary.md, anchors: (opts.summary.anchors ?? []).map((a) => ({ ...a, verified: true })), status: "ok" };
-  }
+const SUMMARY_MD = "이 논문은 **Latent Diffusion Model(LDM)** 으로 3.5B 규모의 비용 문제를 푼다. 둘째 문장도 카드에 있다.\n\n셋째 문단.";
+type Sec = { md: string; status?: "ok" | "insufficient" | "na" };
+/** 노트 한 벌 — 요약(선택)과 절들(키 → md·status). 적지 않은 절은 na·빈 md. */
+function note(paperId: string, opts: { summary?: Sec; sections?: Partial<Record<string, Sec>> }) {
+  const sections: Record<string, unknown> = {};
+  for (const [key, s] of Object.entries(opts.sections ?? {})) sections[key] = { md: s!.md, anchors: [], status: s!.status ?? "ok" };
+  if (opts.summary) sections[SUMMARY_KEY] = { md: opts.summary.md, anchors: [], status: opts.summary.status ?? "ok" };
   return { paperId, sections, signals: {}, contextSnapshot: {}, model: "m", promptVersion: "v", sourceHash: `h-${paperId}` };
 }
 
-describe("leadSentence — 리드 요약의 첫 문장(마크다운 기호 제거)", () => {
-  it("강조·링크·머리표·목록을 벗기고 첫 줄의 첫 마침표(뒤에 공백·끝)까지 — 소수점(3.5B)은 문장 끝이 아니다", () => {
-    expect(leadSentence(SUMMARY_MD)).toBe("이 논문은 Latent Diffusion Model(LDM) 으로 3.5B 규모의 비용 문제를 푼다.");
-    expect(leadSentence("## 제목\n- 첫 항목이다. 둘째.")).toBe("첫 항목이다.");
-    expect(leadSentence("[링크](http://x) 뒤 `코드` 와 ![그림](a.png) 끝")).toBe("링크 뒤 코드 와 끝");
-    expect(leadSentence("일본어 문장。다음")).toBe("일본어 문장。");
-    expect(leadSentence("1. 번호 목록 __굵게__ 문장 e.g. 예시다. 다음")).toBe("번호 목록 굵게 문장 e.g.");
-    expect(leadSentence("마침표 없는 한 줄\n둘째 줄.")).toBe("마침표 없는 한 줄");
-    expect(leadSentence("   \n\n")).toBe("");
-  });
-  it("summaryHash — 같은 요약은 같은 8자, 다른 요약은 다른 값", () => {
+describe("summaryHash — md 본문의 지문(카드 키의 판별자)", () => {
+  it("같은 본문은 같은 8자, 다른 본문은 다른 값", () => {
     expect(summaryHash(SUMMARY_MD)).toMatch(/^[0-9a-f]{8}$/);
     expect(summaryHash(SUMMARY_MD)).toBe(summaryHash(SUMMARY_MD));
     expect(summaryHash(SUMMARY_MD)).not.toBe(summaryHash(`${SUMMARY_MD} `));
   });
 });
 
-describe("paper_claim — 요약 첫 문장 + 첫 앵커 인용", () => {
-  it("요약·앵커가 있는 지도 위 논문만 · 160자·120자 clip · 키 = 요약 해시 · occurredAt = 노트 갱신 시각 · 거르기 통과", async () => {
+describe("paper_claim — 리드 요약 전체", () => {
+  it("요약이 있는 지도 위 논문 전부(앵커 불필요) · md 원문 그대로 · insufficient·요약 없음·지도 밖·제목 없음은 제외 · 키 = md 해시 · occurredAt = 노트 갱신 · 거르기 통과", async () => {
     const db = await createTestDb();
     const p = await paper(db, "LDM Paper");
-    const longMd = `${"가".repeat(200)}. 끝`;
     const long = await paper(db, "Long Lead");
     const noSummary = await paper(db, "No Summary");
-    const noAnchor = await paper(db, "No Anchor");
+    const weak = await paper(db, "Insufficient");
     const shelved = await paper(db, "Shelved", { mapStatus: "shelved" });
     const untitled = await paper(db, null);
     const updatedAt = new Date("2026-10-01T00:00:00Z");
+    const longMd = "가".repeat(READING_MEDIAN_CHARS.paper_claim * 2);
     await db.insert(paperNotes).values([
-      { ...note(p.id, { summary: { md: SUMMARY_MD, anchors: [{ quote: "   ", page: 9 }, { quote: QUOTE, page: 1 }] } }), updatedAt },
-      note(long.id, { summary: { md: longMd, anchors: [{ quote: "q".repeat(200), page: null }] } }),
-      note(noSummary.id, { principles: ["p-quote"] }),
-      note(noAnchor.id, { summary: { md: "요약은 있다." } }),
-      note(shelved.id, { summary: { md: "지도 밖.", anchors: [{ quote: "x", page: 1 }] } }),
-      note(untitled.id, { summary: { md: "제목 없음.", anchors: [{ quote: "x", page: 1 }] } }),
+      { ...note(p.id, { summary: { md: SUMMARY_MD } }), updatedAt },
+      note(long.id, { summary: { md: longMd } }),
+      note(noSummary.id, { sections: { principles: { md: "원리" } } }),
+      note(weak.id, { summary: { md: "근거 부족 요약.", status: "insufficient" } }),
+      note(shelved.id, { summary: { md: "지도 밖." } }),
+      note(untitled.id, { summary: { md: "제목 없음." } }),
     ]);
     const ds = only(await collect(db), "paper_claim");
     expect(ds.map((d) => d.subjectId).sort()).toEqual([p.id, long.id].sort());
     const main = ds.find((d) => d.subjectId === p.id)!;
     expect(main).toMatchObject({
       key: `paper_claim:${p.id}:${summaryHash(SUMMARY_MD)}`, subjectKind: "paper", href: `/papers/${p.id}`, occurredAt: updatedAt,
-      // 빈 인용 앵커는 건너뛰고 다음 앵커(쪽 1)
-      payload: { title: "LDM Paper", summary: "이 논문은 Latent Diffusion Model(LDM) 으로 3.5B 규모의 비용 문제를 푼다.", quote: QUOTE, page: 1 },
+      payload: { title: "LDM Paper", md: SUMMARY_MD }, // 접지도 자르지도 않는다 — 줄바꿈·강조가 md 구조다
       verify: 1, actor: "system", subjectAlive: true, paperIds: [p.id],
     });
-    const lp = ds.find((d) => d.subjectId === long.id)!.payload as PayloadOf["paper_claim"];
-    expect([...lp.summary]).toHaveLength(CLAIM_MAX_CHARS + 1); // 160자 + "…"
-    expect(lp.summary.endsWith("…")).toBe(true);
-    expect([...lp.quote]).toHaveLength(CLAIM_QUOTE_MAX_CHARS + 1);
-    expect(lp.page).toBeNull();
-    // 크기 = 문장 길이 ÷ 160(상한 1) — 긴 요약 1.0, 짧은 요약은 그 비율
+    expect(Object.keys(main.payload)).toEqual(["title", "md"]); // 1차의 summary·quote·page는 없다
+    // 크기 = 글자 수 ÷ 중앙값(590), 상한 1
+    expect(main.magnitudeRaw).toBeCloseTo([...SUMMARY_MD].length / READING_MEDIAN_CHARS.paper_claim, 6);
     expect(ds.find((d) => d.subjectId === long.id)!.magnitudeRaw).toBe(1);
-    expect(main.magnitudeRaw).toBeCloseTo([...(main.payload as PayloadOf["paper_claim"]).summary].length / CLAIM_MAX_CHARS, 6);
     expect(filterDrafts(ds).kept).toHaveLength(2);
   });
 
-  it("요약에 앵커가 없으면 principles → experiments 절의 첫 앵커 · 요약이 다시 생성되면 키가 바뀐다(옛 키는 expireMissing 몫)", async () => {
+  it("요약이 다시 생성되면 키가 바뀐다(옛 키는 expireMissing 몫)", async () => {
     const db = await createTestDb();
-    const p = await paper(db, "Fallback");
-    await db.insert(paperNotes).values(note(p.id, { summary: { md: "요약 문장." }, principles: ["", "원리 인용"], experiments: ["실험 인용"] }));
-    const first = only(await collect(db), "paper_claim");
-    expect(first).toHaveLength(1);
-    expect((first[0].payload as PayloadOf["paper_claim"]).quote).toBe("원리 인용");
-    const q = await paper(db, "Exp Only");
-    await db.insert(paperNotes).values(note(q.id, { summary: { md: "요약." }, experiments: ["실험만"] }));
-    expect((only(await collect(db), "paper_claim").find((d) => d.subjectId === q.id)!.payload as PayloadOf["paper_claim"]).quote).toBe("실험만");
-    // 요약 재생성 → 다른 해시 → 다른 키(같은 논문의 새 카드)
-    await db.update(paperNotes).set({ sections: note(p.id, { summary: { md: "새 요약 문장." }, principles: ["원리 인용"] }).sections });
-    const again = only(await collect(db), "paper_claim").find((d) => d.subjectId === p.id)!;
-    expect(again.key).not.toBe(first[0].key);
+    const p = await paper(db, "Regen");
+    await db.insert(paperNotes).values(note(p.id, { summary: { md: "요약 문장." } }));
+    const [first] = only(await collect(db), "paper_claim");
+    await db.update(paperNotes).set({ sections: note(p.id, { summary: { md: "새 요약 문장." } }).sections });
+    const [again] = only(await collect(db), "paper_claim");
+    expect(again.key).not.toBe(first.key);
     expect(again.key).toBe(`paper_claim:${p.id}:${summaryHash("새 요약 문장.")}`);
   });
 });
 
-describe("paper_reception — 논문당 한 건의 인용 문장", () => {
+describe("note_sections — 노트 절 네 종류(한 수집기)", () => {
+  it("status ok ∧ md 있음인 절만 한 장씩 · insufficient·na·빈 md·적지 않은 절은 없음 · payload = 제목·절 키·md 원문 · 키 = 절 md 해시", async () => {
+    const db = await createTestDb();
+    const p = await paper(db, "ELMo");
+    const updatedAt = new Date("2026-09-30T00:00:00Z");
+    const limits = "- **민감도**: $\\gamma$가 없으면 실패\n- task마다 다른 설정";
+    await db.insert(paperNotes).values({
+      ...note(p.id, {
+        summary: { md: "요약." },
+        sections: {
+          background: { md: "배경 md" }, problems: { md: "   ", status: "ok" }, limitations: { md: limits, status: "insufficient" },
+          use_cases: { md: "use case md" }, experiments: { md: "실험 2,500자 — 카드 아님" },
+        },
+      }),
+      updatedAt,
+    });
+    const ds = (await collect(db)).filter((d) => d.kind in NOTE_SECTION_KINDS);
+    expect(ds.map((d) => d.kind).sort()).toEqual(["note_background", "note_use_cases"]);
+    const bg = ds.find((d) => d.kind === "note_background")!;
+    expect(bg).toMatchObject({
+      key: `note_background:${p.id}:${summaryHash("배경 md")}`, subjectKind: "paper", subjectId: p.id, href: `/papers/${p.id}`, occurredAt: updatedAt,
+      payload: { title: "ELMo", section: "background", md: "배경 md" }, verify: 1, actor: "system", subjectAlive: true, paperIds: [p.id],
+    });
+    expect(bg.magnitudeRaw).toBeCloseTo([...("배경 md")].length / READING_MEDIAN_CHARS.note_background, 6);
+    expect((ds.find((d) => d.kind === "note_use_cases")!.payload as PayloadOf["note_use_cases"]).section).toBe("use_cases");
+    expect(filterDrafts(ds).kept).toHaveLength(2);
+    // 한계 절이 ok로 다시 생성되면 그 종류가 생기고, 키는 md의 해시다
+    await db.update(paperNotes).set({ sections: note(p.id, { sections: { limitations: { md: limits } } }).sections });
+    const lim = only(await collect(db), "note_limitations");
+    expect(lim).toHaveLength(1);
+    expect(lim[0].key).toBe(`note_limitations:${p.id}:${summaryHash(limits)}`);
+    expect((lim[0].payload as PayloadOf["note_limitations"]).md).toBe(limits); // LaTeX·목록 그대로
+  });
+
+  it("NOTE_SECTION_KINDS — 네 종류 ↔ 절 키 · 실험 결과 절은 없다 · 중앙값 표는 md 종류 일곱 전부를 덮는다", () => {
+    expect(NOTE_SECTION_KINDS).toEqual({ note_background: "background", note_problems: "problems", note_limitations: "limitations", note_use_cases: "use_cases" });
+    expect(Object.values(NOTE_SECTION_KINDS)).not.toContain("experiments");
+    expect(Object.keys(READING_MEDIAN_CHARS).sort()).toEqual(
+      KIND_IDS.filter((k) => KIND_META[k].family === "reading" && k !== "paper_reception").sort(),
+    );
+    for (const v of Object.values(READING_MEDIAN_CHARS)) expect(v).toBeGreaterThan(0);
+  });
+});
+
+describe("paper_reception — 논문당 한 건의 인용 문장(1차 규칙 그대로)", () => {
   const OK = "They used traditional machine learning models along with a transfer learning approach called ULMFiT to classify incident reports.";
   it("isReadableReception — 길이 창(60~300) · 코드·표·URL 조각 · 영문자+공백 비율 0.8", () => {
     expect(isReadableReception(OK)).toBe(true);
@@ -173,73 +198,95 @@ describe("paper_reception — 논문당 한 건의 인용 문장", () => {
   });
 });
 
-describe("bench_contrast — 같은 리더보드의 순위 1·2위 짝", () => {
-  const ev = (dataset: string, task: string | null, metric: string, rank: number, value: string | null, total?: number | null) =>
-    ({ datasetId: null, taskId: null, dataset, datasetSlug: null, task, rank, metric, value, model: null, additionalData: false, evaluatedOn: null, total });
-
-  it("benchSlug — harvest-cwc benchmarkSlug 동형(소문자·비영숫자 → 대시·양끝 정리)", () => {
-    expect(benchSlug("AIME 2024")).toBe("aime-2024");
-    expect(benchSlug("Imagenet-1k (ILSVRC-2012)")).toBe("imagenet-1k-ilsvrc-2012");
-    expect(benchSlug("---")).toBe("");
+describe("joinSections — definition(+usage) 본문", () => {
+  const t0 = new Date("2026-09-01T00:00:00Z");
+  const t1 = new Date("2026-09-20T00:00:00Z");
+  it("definition만이면 그대로 · usage가 있으면 빈 줄 하나 뒤에 · 공백뿐인 usage는 없는 절 · definition이 비면 null · 시각 = 늦은 갱신", () => {
+    expect(joinSections({ text: " 정의 ", updatedAt: t0 }, undefined)).toEqual({ md: "정의", updatedAt: t0 });
+    expect(joinSections({ text: "정의", updatedAt: t0 }, { text: "쓰임", updatedAt: t1 })).toEqual({ md: "정의\n\n쓰임", updatedAt: t1 });
+    expect(joinSections({ text: "정의", updatedAt: t1 }, { text: "쓰임", updatedAt: t0 })).toEqual({ md: "정의\n\n쓰임", updatedAt: t1 });
+    expect(joinSections({ text: "정의", updatedAt: t0 }, { text: "  \n ", updatedAt: t1 })).toEqual({ md: "정의", updatedAt: t0 });
+    expect(joinSections({ text: "   ", updatedAt: t0 }, { text: "쓰임", updatedAt: t1 })).toBeNull();
+    expect(joinSections(undefined, { text: "쓰임", updatedAt: t1 })).toBeNull();
   });
+});
 
-  it("둘 이상인 리더보드마다 한 장 — a = 최고 rank · b = 그다음(동률은 제목순) · total = 항목 수 · 값은 원문 그대로 · 논문당 최고 rank 하나", async () => {
+async function section(db: TestDb, kind: "author" | "method", entityId: string, key: "definition" | "usage" | "history", text: string, updatedAt = NOW) {
+  await db.insert(entitySections).values({ entityKind: kind, entityId, sectionKey: key, text, actor: "llm", updatedAt });
+}
+
+describe("author_intro — 저자는 누구인가", () => {
+  it("definition 절(+usage) ∧ 서재 논문 1편 이상인 저자만 · 대상 author · /authors/<slug> · papers = 서재 편수 · 키 = md 해시 · 다른 kind의 절은 섞이지 않는다", async () => {
     const db = await createTestDb();
-    const a = await paper(db, "Alpha", { benchEvals: [ev("MMLU", "World Knowledge", "Accuracy", 12, "80.1", 199), ev("MMLU", "World Knowledge", "Accuracy", 3, "86.4", 199), ev("Solo", "T", "F1", 1, "9")] });
-    const b = await paper(db, "Beta", { benchEvals: [ev("MMLU", "World Knowledge", "Accuracy", 148, "43.9", null), ev("GSM8k", "Mathematics", "Accuracy", 16, "92.0", 244)] });
-    const c = await paper(db, "Gamma", { benchEvals: [ev("MMLU", "World Knowledge", "Accuracy", 148, "43.9", 199), ev("GSM8k", "Mathematics", "Accuracy", 40, null, 244)] });
-    await paper(db, "Shelved", { mapStatus: "shelved", benchEvals: [ev("GSM8k", "Mathematics", "Accuracy", 1, "99", 244)] });
-    await paper(db, "No evals");
-    const ds = only(await collect(db), "bench_contrast");
-    expect(ds).toHaveLength(1); // MMLU만 — GSM8k는 Gamma의 값이 없어 한 편, Solo는 한 편, 지도 밖은 안 센다
+    const p1 = await paper(db, "P1");
+    const p2 = await paper(db, "P2");
+    const [a] = await db.insert(authors).values({ name: "Alec Radford", slug: "alec-radford" }).returning();
+    const [usageOnly] = await db.insert(authors).values({ name: "Usage Only", slug: "usage-only" }).returning();
+    const [noPapers] = await db.insert(authors).values({ name: "No Papers", slug: "no-papers" }).returning();
+    const [blank] = await db.insert(authors).values({ name: "Blank", slug: "blank" }).returning();
+    const t0 = new Date("2026-09-01T00:00:00Z");
+    const t1 = new Date("2026-09-20T00:00:00Z");
+    await section(db, "author", a.id, "definition", "OpenAI의 연구자.", t0);
+    await section(db, "author", a.id, "usage", "서재에서는 GPT 계열의 첫 저자다.", t1);
+    await section(db, "author", a.id, "history", "이력 — 소개에 넣지 않는다");
+    await section(db, "author", usageOnly.id, "usage", "쓰임만");
+    await section(db, "author", noPapers.id, "definition", "소개는 있으나 서재 논문이 없다");
+    await section(db, "author", blank.id, "definition", "   ");
+    await section(db, "method", a.id, "definition", "같은 id의 개념 절(다형 표) — 저자 소개가 아니다");
+    await db.insert(paperAuthors).values([
+      { paperId: p1.id, authorId: a.id, position: 0 }, { paperId: p2.id, authorId: a.id, position: 1 }, { paperId: p1.id, authorId: usageOnly.id, position: 1 },
+    ]);
+    const ds = only(await collect(db), "author_intro");
+    expect(ds).toHaveLength(1);
+    const md = "OpenAI의 연구자.\n\n서재에서는 GPT 계열의 첫 저자다.";
     expect(ds[0]).toMatchObject({
-      key: `bench_contrast:mmlu|world-knowledge|accuracy:${a.id}:${b.id}`, subjectKind: "paper", subjectId: a.id, href: `/papers/${a.id}`,
-      payload: {
-        dataset: "MMLU", task: "World Knowledge", metric: "Accuracy", slug: null,
-        a: { title: "Alpha", paperId: a.id, value: "86.4", rank: 3 }, b: { title: "Beta", paperId: b.id, value: "43.9", rank: 148 }, total: 199,
-      },
-      occurredAt: NOW, verify: 1, actor: "system", subjectAlive: true, paperIds: [a.id, b.id],
+      key: `author_intro:${a.id}:${summaryHash(md)}`, subjectKind: "author", subjectId: a.id, href: "/authors/alec-radford", occurredAt: t1,
+      payload: { name: "Alec Radford", md, papers: 2 }, verify: 1, actor: "system", subjectAlive: true,
     });
-    expect(ds[0].magnitudeRaw).toBeCloseTo((148 - 3) / 199, 6);
-    expect(c.id).not.toBe(b.id);
+    expect([...ds[0].paperIds].sort()).toEqual([p1.id, p2.id].sort());
+    expect(ds[0].magnitudeRaw).toBeCloseTo([...md].length / READING_MEDIAN_CHARS.author_intro, 6);
     expect(filterDrafts(ds).kept).toHaveLength(1);
   });
+});
 
-  it("우리 벤치마크(활성, 이름·별칭이 맞는 행)가 있으면 목적지는 /benchmarks/<slug>·대상은 benchmark · 리더보드 조각은 정규화해 묶는다", async () => {
+describe("concept_definition — 개념 정의", () => {
+  it("활성 개념의 definition 절(+usage)만 · pending·merged·discarded 제외 · 0편도 카드(papers 0) · 대상 method · /concepts/<slug>", async () => {
     const db = await createTestDb();
-    const [bench] = await db.insert(benchmarks).values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc", aliases: ["AIME24"] }).returning();
-    await db.insert(benchmarks).values({ name: "Old", slug: "old-board", origin: "cwc", status: "merged", aliases: ["Merged Board"] });
-    const a = await paper(db, "A", { benchEvals: [ev("AIME24", "Mathematics", "Accuracy", 2, "90", 216), ev("Merged Board", null, "Acc", 1, "1", 5)] });
-    const b = await paper(db, "B", { benchEvals: [ev("aime24", "MATHEMATICS", "accuracy", 152, "12", 216), ev("Merged Board", null, "Acc", 2, "2", 5)] });
-    const ds = only(await collect(db), "bench_contrast");
-    const aime = ds.find((d) => (d.payload as PayloadOf["bench_contrast"]).dataset === "AIME24")!;
-    expect(aime).toMatchObject({
-      key: `bench_contrast:aime24|mathematics|accuracy:${a.id}:${b.id}`, subjectKind: "benchmark", subjectId: bench.id, href: "/benchmarks/aime-2024",
-      payload: { slug: "aime-2024", a: { paperId: a.id, rank: 2 }, b: { paperId: b.id, rank: 152 } },
+    const p1 = await paper(db, "P1");
+    const [moe] = await db.insert(methods).values({ name: "Mixture of Experts", slug: "mixture-of-experts" }).returning();
+    const [lonely] = await db.insert(methods).values({ name: "Lonely", slug: "lonely" }).returning();
+    const [pending] = await db.insert(methods).values({ name: "Pending", slug: "pending", status: "pending" }).returning();
+    const [merged] = await db.insert(methods).values({ name: "Merged", slug: "merged", status: "merged" }).returning();
+    const [cwcOnly] = await db.insert(methods).values({ name: "CWC Only", slug: "cwc-only", description: "CWC 원문만 — 우리 층 정의 없음" }).returning();
+    await section(db, "method", moe.id, "definition", "조건부 계산.");
+    await section(db, "method", moe.id, "usage", "GShard가 쓴다.");
+    await section(db, "method", lonely.id, "definition", "연결 논문이 없는 정의");
+    await section(db, "method", pending.id, "definition", "대기 개념");
+    await section(db, "method", merged.id, "definition", "병합된 개념");
+    await db.insert(paperMethods).values({ paperId: p1.id, methodId: moe.id });
+    const ds = only(await collect(db), "concept_definition");
+    expect(ds.map((d) => d.subjectId).sort()).toEqual([moe.id, lonely.id].sort());
+    expect(cwcOnly.id).not.toBe(moe.id);
+    const d = ds.find((x) => x.subjectId === moe.id)!;
+    expect(d).toMatchObject({
+      key: `concept_definition:${moe.id}:${summaryHash("조건부 계산.\n\nGShard가 쓴다.")}`, subjectKind: "method", href: "/concepts/mixture-of-experts",
+      payload: { name: "Mixture of Experts", md: "조건부 계산.\n\nGShard가 쓴다.", papers: 1 }, paperIds: [p1.id], verify: 1, actor: "system", subjectAlive: true,
     });
-    // 병합(비활성)된 행은 별칭이 맞아도 목적지가 아니다 — 그 리더보드는 a 논문으로
-    const merged = ds.find((d) => (d.payload as PayloadOf["bench_contrast"]).dataset === "Merged Board")!;
-    expect(merged).toMatchObject({ subjectKind: "paper", subjectId: a.id, href: `/papers/${a.id}`, payload: { slug: null, task: "" } });
-    expect(merged.magnitudeRaw).toBeCloseTo((2 - 1) / 5, 6);
-  });
-
-  it("total이 없으면 크기 분모는 b.rank · 깨진 항목(배열 아님·필드 없음)은 던지지 않고 건너뛴다", async () => {
-    const db = await createTestDb();
-    const a = await paper(db, "A", { benchEvals: [ev("D", "T", "M", 1, "1", null), { junk: true }] });
-    await paper(db, "B", { benchEvals: [ev("D", "T", "M", 5, "5", null)] });
-    await paper(db, "C", { benchEvals: { not: "array" } });
-    const [d] = only(await collect(db), "bench_contrast");
-    expect(d.subjectId).toBe(a.id);
-    expect(d.magnitudeRaw).toBeCloseTo((5 - 1) / 5, 6);
-    expect((d.payload as PayloadOf["bench_contrast"]).total).toBeNull();
+    expect(ds.find((x) => x.subjectId === lonely.id)!).toMatchObject({ payload: { papers: 0 }, paperIds: [], anchorKey: null });
+    expect(filterDrafts(ds).kept).toHaveLength(2);
   });
 });
 
 describe("READING_COLLECTORS", () => {
-  it("세 수집기 · 종류마다 하나(실패 격리) · 전부 읽을 거리 갈래", () => {
+  it("수집기 다섯 — 요약 · 노트 절 넷(한 질의) · 인용 맥락 · 저자 · 개념 — 전부 읽을 거리 갈래, 벤치마크 대결 없음", () => {
     expect(READING_COLLECTORS.map((c) => [c.name, c.kinds])).toEqual([
-      ["paper_claim", ["paper_claim"]], ["paper_reception", ["paper_reception"]], ["bench_contrast", ["bench_contrast"]],
+      ["paper_claim", ["paper_claim"]],
+      ["note_sections", ["note_background", "note_problems", "note_limitations", "note_use_cases"]],
+      ["paper_reception", ["paper_reception"]],
+      ["author_intro", ["author_intro"]],
+      ["concept_definition", ["concept_definition"]],
     ]);
     for (const c of READING_COLLECTORS) for (const k of c.kinds) expect(KIND_META[k].family).toBe("reading");
+    expect(READING_COLLECTORS.flatMap((c) => c.kinds).sort()).toEqual(KIND_IDS.filter((k) => KIND_META[k].family === "reading").sort());
   });
 });

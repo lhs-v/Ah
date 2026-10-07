@@ -40,7 +40,7 @@ function valueImports(src: string): string[] {
 const NOW = Date.parse("2026-10-02T12:00:00Z");
 const view = (over: Partial<CardView>): CardView => ({
   id: "11111111-1111-4111-8111-111111111111", kind: "citation_surge", family: "world", kindLabel: "인용 급증", glyph: "↗", auto: false,
-  subject: "Attention Is All You Need", payload: "100 → 180", delta: { text: "+80", tone: "up" }, reason: "서재 3편이 인용", bodyStyle: "figure",
+  subject: "Attention Is All You Need", payload: "100 → 180", delta: { text: "+80", tone: "up" }, reason: "서재 3편이 인용", bodyStyle: "figure", attribution: "",
   href: "/papers/p1", anchor: { name: "Reasoning", hue: hueForPosition(0) },
   occurredAt: new Date(NOW - 2 * 86_400_000).toISOString(), visited: false, dwellMs: 6000,
   factors: { kind: 0.9, magnitude: 1.3, rarity: 0.71, distance: 1, verify: 1 },

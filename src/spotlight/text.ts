@@ -5,6 +5,7 @@
  *   subject(요소 6 대상)   — 목적지의 이름. 링크 문구가 곧 목적지를 말해야 한다(정보 향기). 정보 낱말이 먼저.
  *   payload(요소 7 변화 값) — 카드에서 가장 큰 글자. 바뀐 것은 "이전 → 이후"(단, 이후가 곧 대상인 병합·개명은 이전 쪽만 —
  *                            대상을 되풀이하지 않는다), 변화가 아닌 발견은 서재가 그것을 얼마나 가리키나(근거 있는 훅).
+ *                            읽을 거리(2차)는 md 원문(markdown) 또는 인용 문장(quote) — 그때 reason은 출처 한 줄이고 quote는 attribution(서명 줄)이 붙는다.
  *   delta                  — 부호 있는 증감(색 --ok/--err와 함께 — 색만으로 말하지 않는다). 숫자 증감이 있는 종류만.
  *   reason(요소 8 근거 조각) — "왜 눈여겨볼 만한가"의 구체적 단서 하나(서재 몇 편이 인용 · 언제 적음 — 작은 정보 격차).
  *                            종류 낱말을 되풀이하지 않는다(R40) — 내세울 단서가 없으면 지어내지 않고 빈 문자열을 낸다.
@@ -13,14 +14,18 @@
  * 종류 낱말(KIND_META.label — "출처·순위 변동" 등)도 머리말의 몫이라 이 네 칸에는 넣지 않는다.
  */
 import { fmtYmd } from "@/app/format-time";
+import { NOTE_SECTIONS, type NoteSectionKey } from "@/notes/types";
 import type { KindId } from "./kinds";
 import type { Card, PayloadOf } from "./types";
 
-/** reason은 빈 문자열일 수 있다(단서 없음 — R40). 그때 화면은 메타 줄에 앵커만 쓴다. cardChars는 0자로 센다. */
-export type CardText = { subject: string; payload: string; delta: { text: string; tone: "up" | "down" } | null; reason: string };
+/** reason은 빈 문자열일 수 있다(단서 없음 — R40). 그때 화면은 메타 줄에 앵커만 쓴다. cardChars는 0자로 센다.
+ *  attribution(2차)은 인용 블록(남들은 어떻게 쓰나)의 서명 줄 — 그 종류만 싣는다(없으면 키 자체가 없다). */
+export type CardText = {
+  subject: string; payload: string; delta: { text: string; tone: "up" | "down" } | null; reason: string; attribution?: string;
+};
 
 /** 따옴표 인용(메모·하이라이트)의 최대 글자 — 넘으면 말줄임. 변화 값 칸(23px 한 줄)이 스포트라이트 높이(홈 SPOTLIGHT_H)를 밀지 않게.
- *  읽을 거리의 인용(120자 — collectors/reading.ts)은 메타 줄(13px)에 들어가 이 상한을 쓰지 않는다. */
+ *  읽을 거리의 인용 블록(남들은 어떻게 쓰나 — 60~300자)은 제 칸(5줄 clamp)에 들어가 이 상한을 쓰지 않는다. */
 export const QUOTE_MAX_CHARS = 60;
 /** 근거 조각(13px 메타 줄) 안에 넣는 논문 제목의 최대 글자 — 조작 버튼과 같은 줄이라 길면 버튼을 민다. */
 export const REASON_TITLE_MAX_CHARS = 40;
@@ -74,11 +79,16 @@ function clip(s: string, max: number): string {
   return chars.length > max ? `${chars.slice(0, max).join("")}…` : one;
 }
 const quote = (s: string): string => `“${clip(s, QUOTE_MAX_CHARS)}”`;
-/** 공백만 접는다(자르지 않는다) — 수집기가 이미 자른 읽을 거리 재료용. */
+/** 공백만 접는다(자르지 않는다) — 인용 블록의 문장(수집기가 60~300자로 골랐다)용. */
 const fold = (s: string): string => clip(s, Number.POSITIVE_INFINITY);
 const plain = (subject: string, payload: string, reason: string): CardText => ({ subject, payload, delta: null, reason });
-/** S2 인용 의도 → 근거 조각 낱말(paper_reception). 셋 밖의 값(null 포함)은 낱말이 없다 — 지어내지 않는다. */
+/** S2 인용 의도 → 서명 줄 낱말(paper_reception). 셋 밖의 값(null 포함)은 낱말이 없다 — 지어내지 않는다. */
 const INTENT_WORD: Record<string, string> = { background: "배경", methodology: "방법", result: "결과" };
+/** 노트 절 이름 — 정본 NOTE_SECTIONS(notes/types) 한 벌. 카드 재료에는 절 키만 싣는다(이름을 고쳐도 잡을 다시 돌리지 않는다). */
+const noteSectionLabel = (key: NoteSectionKey): string => NOTE_SECTIONS.find((s) => s.key === key)?.label ?? key;
+/** 읽을 거리 md 본문의 근거 조각 = 출처 한 줄("정리 노트 · 한계"). 본문(md 원문)은 손대지 않는다 — 화면이 markdown으로 그린다. */
+const noteSection = (p: { title: string; section: NoteSectionKey; md: string }): CardText =>
+  plain(p.title, p.md, `정리 노트 · ${noteSectionLabel(p.section)}`);
 
 type Builder<K extends KindId> = (p: PayloadOf[K]) => CardText;
 
@@ -181,27 +191,27 @@ const BUILD: { [K in KindId]: Builder<K> } = {
     return plain(p.title, quote(p.quote), at == null ? "" : `${at}에 밑줄`);
   },
 
-  // ── 읽을 거리(10-07 시안 C) — 변화 값 자리에 **문장**(화면은 prose: 본문 글자 크기 2줄, spotlight-card bodyStyle). 재료는 수집기가
-  // 이미 잘라 실었다(collectors/reading.ts — 요약 160자 · 인용 120자) — 여기서는 공백만 접는다(QUOTE_MAX_CHARS 60은 내 기록의 큰 글자용이라
-  // 쓰지 않는다: 인용은 메타 줄(13px)에 들어가고 전문은 도움말이 보인다).
-  // 핵심 주장: 대상 = 논문 제목 · 본문 = 요약 첫 문장 · 근거 = 원문 앵커 인용 + 쪽("원문 p.N" — page가 없으면 인용만. 쪽을 지어내지 않는다).
-  paper_claim: (p) => plain(
-    p.title, fold(p.summary),
-    [`“${fold(p.quote)}”`, p.page != null ? `원문 p.${num(p.page)}` : ""].filter((s) => s !== "").join(" · "),
-  ),
-  // 남들은 어떻게 쓰나: 본문 = 인용한 논문 제목 — "문장" · 근거 = 의도 낱말(S2 intent 셋만 — 그 밖·null은 생략) + 영향력 있는 인용(influential).
+  // ── 읽을 거리(10-07 시안 C · 2차) — 변화 값 자리에 **본문**. md 종류(핵심 주장·노트 절·저자·개념)는 payload가 md 원문 그대로(화면이
+  // react-markdown으로 그리고 고정 높이에서 자른다 — 여기서 접거나 자르지 않는다: 줄바꿈이 md 구조다) · reason은 "어디서 온 글인가" 출처 한 줄
+  // (사용자 결정 1: 원문 앵커 인용은 뺐다). 남들은 어떻게 쓰나는 인용 블록(payload = 문장) + 서명 줄(attribution).
+  paper_claim: (p) => plain(p.title, p.md, "정리 노트 · 요약"),
+  note_background: noteSection,
+  note_problems: noteSection,
+  note_limitations: noteSection,
+  note_use_cases: noteSection,
+  // 남들은 어떻게 쓰나: 본문 = 인용 문장(인용 블록) · 서명 줄 = "— 인용한 논문 제목 · 의도 낱말(S2 intent 셋만 — 그 밖·null은 생략) ·
+  // 영향력 있는 인용(influential)" 중 있는 것만 · 근거 = 출처 "인용 맥락"(서명 줄이 이미 말한 것을 메타 줄이 되풀이하지 않는다 — R40).
   // 의도는 재료의 영어 키를 그대로 싣고 낱말은 여기서 붙인다(문구를 고쳐도 잡을 다시 돌리지 않는다).
-  paper_reception: (p) => plain(
-    p.title, `${fold(p.citingTitle)} — “${fold(p.text)}”`,
-    [p.intent != null ? INTENT_WORD[p.intent] ?? "" : "", p.influential ? "영향력 있는 인용" : ""].filter((s) => s !== "").join(" · "),
-  ),
-  // 벤치마크 대결: 대상 = "dataset · metric"(task가 dataset과 다르면 " · task") · 본문 = "A #1 (97.9) vs B #12 (24.7)"(값은 원문 그대로 —
-  // 낮을수록 좋은 지표도 rank가 말한다) · 근거 = "같은 리더보드 N개 항목 중"(total이 없으면 빈 근거 — 수를 지어내지 않는다, R40).
-  bench_contrast: (p) => plain(
-    [p.dataset, p.metric, p.task !== "" && p.task !== p.dataset ? p.task : ""].filter((s) => s !== "").join(" · "),
-    `${p.a.title} #${num(p.a.rank)} (${p.a.value}) vs ${p.b.title} #${num(p.b.rank)} (${p.b.value})`,
-    p.total != null ? `같은 리더보드 ${num(p.total)}개 항목 중` : "",
-  ),
+  paper_reception: (p) => ({
+    subject: p.title, payload: fold(p.text), delta: null, reason: "인용 맥락",
+    attribution: `— ${[fold(p.citingTitle), p.intent != null ? INTENT_WORD[p.intent] ?? "" : "", p.influential ? "영향력 있는 인용" : ""]
+      .filter((s) => s !== "").join(" · ")}`,
+  }),
+  // 저자는 누구인가: 대상 = 이름(목적지 /authors/<slug>) · 본문 = definition(+usage) md · 근거 = "저자 소개 · 서재 N편"(수집기가 1편 이상만 낸다).
+  author_intro: (p) => plain(p.name, p.md, `저자 소개 · 서재 ${num(p.papers)}편`),
+  // 개념 정의: 대상 = 개념 이름(목적지 /concepts/<slug>) · 본문 = definition(+usage) md · 근거 = "개념 페이지 · 논문 N편"(출처 = 개념 페이지의 절 —
+  // 종류 낱말 "개념 정의"를 되풀이하지 않는다, R40. 0편이면 수를 말하지 않는다).
+  concept_definition: (p) => plain(p.name, p.md, p.papers > 0 ? `개념 페이지 · 논문 ${num(p.papers)}편` : "개념 페이지"),
 };
 
 export function cardText(card: Pick<Card, "kind" | "payload">): CardText {
@@ -232,9 +242,10 @@ export function readingUnits(s: string): number {
   return (s.match(CJK_CHAR)?.length ?? 0) + (s.match(WORD_TOKEN)?.length ?? 0) * WORD_UNITS;
 }
 
-/** 장당 시간 재료(스펙 §4 — 대상 + 변화 값 + 근거 조각, 증감 글자도 읽으므로 더한다) — **한글 환산 단위**(readingUnits).
- *  대상은 SUBJECT_UNITS_MAX에서 자른다(2줄 밖은 보이지 않는다). select.dwellMs가 이 수를 초당 6단위로 읽는다. */
+/** 장당 시간 재료(스펙 §4 — 대상 + 변화 값 + 증감 + 근거 조각 + 서명 줄, 읽는 글자 전부) — **한글 환산 단위**(readingUnits).
+ *  대상은 SUBJECT_UNITS_MAX에서 자른다(2줄 밖은 보이지 않는다). 읽을 거리의 md 본문은 **전체** 글자로 센다(사용자 결정 3 — 상한 12초는
+ *  select.DWELL_MAX_MS가 그대로 막는다: 긴 본문은 상한에 닿고 관심 있으면 호버로 멈춘다). select.dwellMs가 이 수를 초당 6단위로 읽는다. */
 export function cardChars(t: CardText): number {
   return Math.min(readingUnits(t.subject), SUBJECT_UNITS_MAX) + readingUnits(t.payload)
-    + (t.delta ? readingUnits(t.delta.text) : 0) + readingUnits(t.reason);
+    + (t.delta ? readingUnits(t.delta.text) : 0) + readingUnits(t.reason) + readingUnits(t.attribution ?? "");
 }

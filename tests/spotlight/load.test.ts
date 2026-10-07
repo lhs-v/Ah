@@ -52,19 +52,16 @@ function draft<K extends KindId>(kind: K, payload: PayloadOf[K], over: Partial<S
 const RNG = [0.13, 0.71, 0.42, 0.95, 0.07, 0.58];
 const rng = () => { let i = 0; return () => RNG[i++ % RNG.length]; };
 
-/** 읽을 거리 세 장(10-07 두 덱) — 핵심 주장(0.6)이 그 덱의 최고점. 변화 덱(seedFour)과 섞이지 않는다. */
-async function seedReading(db: TestDb): Promise<Record<"claim" | "reception" | "bench", Card>> {
+/** 읽을 거리 세 장(10-07 두 덱 · 2차 종류) — 핵심 주장(0.6)이 그 덱의 최고점. 변화 덱(seedFour)과 섞이지 않는다. */
+async function seedReading(db: TestDb): Promise<Record<"claim" | "reception" | "concept", Card>> {
   const d = {
-    claim: draft("paper_claim", { title: "LDM", summary: "요약 문장.", quote: "quote", page: 1 }),
+    claim: draft("paper_claim", { title: "LDM", md: "요약 문장." }),
     reception: draft("paper_reception", { title: "ULMFiT", citingTitle: "Citer", intent: "methodology", text: "a".repeat(80), influential: true }),
-    bench: draft("bench_contrast", {
-      dataset: "MMLU", task: "", metric: "Accuracy", slug: null,
-      a: { title: "A", paperId: "a", value: "86.4", rank: 3 }, b: { title: "B", paperId: "b", value: "43.9", rank: 148 }, total: 199,
-    }),
+    concept: draft("concept_definition", { name: "Attention", md: "정의.\n\n쓰임.", papers: 3 }, { subjectKind: "method" }),
   };
   await upsertCards(db, Object.values(d), NOW);
   const byKey = new Map((await listCards(db)).map((c) => [c.key, c]));
-  return { claim: byKey.get(d.claim.key)!, reception: byKey.get(d.reception.key)!, bench: byKey.get(d.bench.key)! };
+  return { claim: byKey.get(d.claim.key)!, reception: byKey.get(d.reception.key)!, concept: byKey.get(d.concept.key)! };
 }
 
 /** 갈래가 다른 네 장 — 병합(1.0)이 최고점이 되게 심는다(인용 급증 0.9 · 빈틈 0.6×1.15 · 서재의 중심 논문 0.45×1.15). */
@@ -154,7 +151,7 @@ describe("toCardViews — 화면형 조립", () => {
       const t = cardText(s);
       expect(v).toMatchObject({
         kind: s.kind, family: s.family, kindLabel: KIND_META[s.kind].label, glyph: FAMILY_GLYPH[s.family],
-        auto: KIND_META[s.kind].auto, subject: t.subject, payload: t.payload, delta: t.delta, reason: t.reason,
+        auto: KIND_META[s.kind].auto, subject: t.subject, payload: t.payload, delta: t.delta, reason: t.reason, bodyStyle: "figure", attribution: "",
         href: s.href, occurredAt: NOW.toISOString(), dwellMs: dwellMs(cardChars(t)),
         // 점수 재료(홈 카드 도움말의 점수 줄 — /spotlight와 같은 글자판)
         factors: s.factors, baseScore: s.baseScore, live: s.live, score: s.score,
@@ -298,9 +295,14 @@ describe("loadDeck · loadHomeSpotlight(두 덱 — 10-07 시안 C)", () => {
     const deck = await loadDeck(db, NOW, rng());
     const reading = (await loadScoredCards(db, NOW)).filter((s) => s.family === "reading");
     expect(deck.map((v) => v.id)).toEqual(buildDeck(reading, rng(), READING_DECK_MAX, "kind").map((s) => s.id));
-    expect(deck.map((v) => v.id).sort()).toEqual([r.claim.id, r.reception.id, r.bench.id].sort());
+    expect(deck.map((v) => v.id).sort()).toEqual([r.claim.id, r.reception.id, r.concept.id].sort());
     expect(deck[0].id).toBe(r.claim.id);
     expect(deck.every((v) => v.family === "reading")).toBe(true);
+    // 본문 모양(2차): md 종류는 markdown(서명 줄 없음) · 남들은 어떻게 쓰나는 quote + 서명 줄 · 변화 카드는 figure
+    const by = Object.fromEntries(deck.map((v) => [v.id, v]));
+    expect(by[r.claim.id]).toMatchObject({ bodyStyle: "markdown", attribution: "", payload: "요약 문장." });
+    expect(by[r.concept.id]).toMatchObject({ bodyStyle: "markdown", attribution: "", payload: "정의.\n\n쓰임.", reason: "개념 페이지 · 논문 3편" });
+    expect(by[r.reception.id]).toMatchObject({ bodyStyle: "quote", attribution: "— Citer · 방법 · 영향력 있는 인용", reason: "인용 맥락" });
     expect(deck.length).toBeLessThanOrEqual(READING_DECK_MAX);
     expect((await loadDeck(db, NOW, rng())).map((v) => v.id)).toEqual(deck.map((v) => v.id)); // 같은 rng = 같은 덱
   });
@@ -342,7 +344,7 @@ describe("loadDeck · loadHomeSpotlight(두 덱 — 10-07 시안 C)", () => {
     const home = await loadHomeSpotlight(db, NOW, rng());
     expect(Object.keys(home)).toEqual(["deck", "news"]);
     expect(home.deck).toEqual(await loadDeck(db, NOW, rng()));
-    expect(home.deck.map((v) => v.id).sort()).toEqual([r.claim.id, r.reception.id, r.bench.id].sort());
+    expect(home.deck.map((v) => v.id).sort()).toEqual([r.claim.id, r.reception.id, r.concept.id].sort());
     expect(home.news.map((v) => v.id).sort()).toEqual([c.merge.id, c.surge.id, c.hub.id, c.gap.id].sort());
     expect(home.news[0].id).toBe(c.merge.id);
     expect(home.news.every((v) => v.family !== "reading")).toBe(true);

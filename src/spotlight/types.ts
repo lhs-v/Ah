@@ -35,20 +35,22 @@ export type PayloadOf = {
   anchor_bridge:      { name: string; subject: "paper" | "method"; anchorA: string; anchorB: string; shareA: number; shareB: number; papers: number };
   why_note:           { title: string; note: string; addedAt: string }; // ISO
   highlight:          { title: string; quote: string; at: string };   // at = 밑줄 친 시각(ISO)
-  // ── 읽을 거리(10-07) — 수집기가 이미 잘라 싣는다(collectors/reading.ts CLAIM_MAX_CHARS 160 · QUOTE 120): 글은 화면이 2줄로 접고 전문은 도움말이 보인다.
-  // summary = 리드 요약 첫 문장(마크다운 기호 제거) · quote = 요약(없으면 principles → experiments 절)의 첫 앵커 인용 · page = 그 앵커의 원문 쪽(없으면 null)
-  paper_claim:        { title: string; summary: string; quote: string; page: number | null };
+  // ── 읽을 거리(10-07 · 2차) — md는 **원문 그대로**(clip 없음 — 카드가 고정 높이로 자르고 "이어 읽기" 링크가 목적지로 보낸다, 사용자 결정 1·2).
+  // 화면은 react-markdown(note-view와 같은 플러그인)으로 그린다(CardView.bodyStyle markdown). 키는 md의 해시를 품어 재료가 바뀌면 새 카드다.
+  // paper_claim: md = 리드 요약 전체(getNoteSummary — insufficient 제외). 1차의 첫 문장·앵커 인용은 뺐다(사용자 결정 1).
+  paper_claim:        { title: string; md: string };
+  // note_*: section = 그 절의 키(NOTE_SECTIONS — 절 이름은 text.ts가 거기서 푼다) · md = 절 본문(status ok만). 네 종류가 한 모양.
+  note_background:    { title: string; section: "background"; md: string };
+  note_problems:      { title: string; section: "problems"; md: string };
+  note_limitations:   { title: string; section: "limitations"; md: string };
+  note_use_cases:     { title: string; section: "use_cases"; md: string };
   // citingTitle = 인용한 논문 제목 · intent = S2 의도(background·methodology·result·그 밖 — 화면은 셋만 낱말로) · text = 인용 문장(60~300자)
-  // · influential = S2 영향력 인용 분류(paper_reception.is_influential — 근거 조각 "영향력 있는 인용")
+  // · influential = S2 영향력 인용 분류(paper_reception.is_influential — 서명 줄 "영향력 있는 인용"). 화면은 인용 블록 + 서명 줄(bodyStyle quote).
   paper_reception:    { title: string; citingTitle: string; intent: string | null; text: string; influential: boolean };
-  // 같은 리더보드(dataset·task·metric)의 순위 1·2위 짝 — a가 더 높은 순위(작은 rank). value는 원문 문자열 그대로(방향·단위를 해석하지 않는다).
-  // slug = 우리 벤치마크 slug(href의 재료 — 없으면 null, 그때 목적지는 a 논문) · total = 리더보드 항목 수(BenchEval.total — 없으면 null)
-  bench_contrast:     {
-    dataset: string; task: string; metric: string; slug: string | null;
-    a: { title: string; paperId: string; value: string; rank: number };
-    b: { title: string; paperId: string; value: string; rank: number };
-    total: number | null;
-  };
+  // 저자는 누구인가: md = author definition 절(+ usage 절이 있으면 빈 줄 하나 뒤에 이어서) · papers = 서재 논문 수(근거 조각 "서재 N편")
+  author_intro:       { name: string; md: string; papers: number };
+  // 개념 정의: md = method definition 절(+ usage) — status active 개념만 · papers = 연결 논문 수(근거 조각 "논문 N편")
+  concept_definition: { name: string; md: string; papers: number };
 };
 export type CardPayload<K extends KindId = KindId> = PayloadOf[K];
 
@@ -89,12 +91,16 @@ export type ScoredCard = Card & { live: LiveFactors; score: number };
 
 /** 화면으로 내려가는 직렬화형(Date → ISO, 문장 조립 끝). 점수 재료(factors·baseScore·live·score — ScoredCard의 것 그대로)도
  *  싣는다: 홈 카드의 호버 도움말이 /spotlight와 같은 글자(factor-text.factorLine)로 "왜 이 점수인가"를 말한다.
- *  bodyStyle(10-07) = 변화 값 칸의 모양: figure = 숫자·짧은 값(23px 한 줄 말줄임 — 변화 네 갈래) · prose = 문장(본문 글자 2줄 — 읽을 거리
- *  갈래). 종류별 분기 없이 카드 부품이 이 값만 본다(load.toCardViews가 갈래로 정한다). */
+ *  bodyStyle(10-07) = 변화 값 칸의 모양: figure = 숫자·짧은 값(23px 한 줄 말줄임 — 변화 네 갈래) · prose = 짧은 문장(본문 글자 2줄 clamp) ·
+ *  markdown(2차) = payload가 md 원문이라 react-markdown으로 그리고 고정 높이에서 자른다(핵심 주장·노트 절·저자·개념) · quote(2차) = 인용 블록
+ *  (왼쪽 막대 + 큰 글) + 서명 줄 attribution(남들은 어떻게 쓰나 — 그 밖은 빈 문자열). 종류별 분기 없이 카드 부품이 이 값만 본다
+ *  (load.toCardViews가 갈래·종류로 정한다). */
 export type CardView = {
   id: string; kind: KindId; family: Family; kindLabel: string; glyph: string; auto: boolean;
   subject: string; payload: string; delta: { text: string; tone: "up" | "down" } | null; reason: string;
-  bodyStyle: "figure" | "prose";
+  bodyStyle: "figure" | "prose" | "markdown" | "quote";
+  /** 인용 블록의 서명 줄("— 인용한 논문 제목 · 방법 · 영향력 있는 인용") — quote가 아니면 빈 문자열. */
+  attribution: string;
   href: string; anchor: { name: string; hue: string } | null;
   occurredAt: string; visited: boolean; dwellMs: number;
   factors: CardFactors; baseScore: number; live: LiveFactors; score: number;

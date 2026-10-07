@@ -17,7 +17,7 @@ import { and, asc, desc, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
 import { entityVisits, spotlightCards, spotlightPrefs } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { isUuid } from "@/lib/uuid";
-import { isKindId, visitKey, type CardStatus, type KindId, type SubjectKind } from "./kinds";
+import { KIND_IDS, isKindId, visitKey, type CardStatus, type KindId, type SubjectKind } from "./kinds";
 import { nextPref, PREF_LESS, PREF_MORE, PREF_RANGE } from "./score";
 import type { Card, ScoredDraft } from "./types";
 
@@ -85,6 +85,19 @@ export async function expireMissing(db: Db, keepKeys: string[], kinds: KindId[],
       inArray(spotlightCards.kind, kinds),
       notInArray(spotlightCards.key, keepKeys), // 빈 배열이면 drizzle이 true로 접는다 — 그 종류 전부를 닫는다
     ))
+    .returning({ id: spotlightCards.id });
+  return rows.length;
+}
+
+/**
+ * 등록된 종류(KIND_IDS) 밖의 active 카드를 닫는다 — 은퇴한 종류의 옛 행(kind는 text enum이라 DDL 없이 남는다 — 10-07 2차에 뺀
+ * bench_contrast 102장이 실례). expireMissing은 "이번 회차에 판정한 종류"만 닫으므로 아무 수집기도 선언하지 않는 종류는 영영 active로
+ * 남는다(listCards가 isKindId로 거르니 보이진 않지만 표에 쌓이고 purgeExpired에도 닿지 않는다). 회차 끝에 한 번 부른다(run.ts).
+ * 반환 = 닫은 행 수. dismissed는 건드리지 않는다 — 닫아도 되살아날 키가 없지만, 숨긴 기록은 사용자 것이라 잡이 지우지 않는다(불변식 ②).
+ */
+export async function expireUnknownKinds(db: Db, now: Date): Promise<number> {
+  const rows = await db.update(spotlightCards).set({ status: "expired", updatedAt: now })
+    .where(and(eq(spotlightCards.status, "active"), notInArray(spotlightCards.kind, [...KIND_IDS])))
     .returning({ id: spotlightCards.id });
   return rows.length;
 }

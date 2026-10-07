@@ -2,7 +2,8 @@
  * 잡 spotlight 한 회차(홈 스포트라이트 스펙 §2·§8 "잡") — collect → filter → score → upsert → expire.
  * 재실행 멱등(키 중복 없음) · 노출 칸 보존 · 이번에 안 나온 카드 만료 · 수집기 한 종 실패 격리(그 종류는 만료 범위 밖) ·
  * 신선도가 만료 문턱 아래인 일은 카드가 아니다 · 숨긴 카드의 키는 점수 전에 빠진다(R43) · 수집기 전부가 같은 ctx 객체를 받는다 ·
- * 선언한 kinds 밖의 초안은 버린다(만료 범위 밖에 영구히 남지 않게) · 거르기에서 빠진 키의 기존 카드는 닫힌다 ·
+ * 선언한 kinds 밖의 초안은 버린다(만료 범위 밖에 영구히 남지 않게) · 등록된 종류 밖의 active 행(은퇴한 종류)은 회차 끝에 닫힌다 ·
+ * 거르기에서 빠진 키의 기존 카드는 닫힌다 ·
  * 거리 요인 배선(핀·하이라이트·메모·앵커·방문 — 내 기록 갈래는 자기 근거로 거리를 올리지 않는다) ·
  * hasWork(원천 새 행 ∨ 성공 없음 ∨ 24시간 — 새 행은 카드를 바꿀 수 있는 행만, R34·R45 · 저자 스냅숏 수확 시각 · LLM 인용 판정 포함).
  */
@@ -10,7 +11,7 @@ import { describe, it, expect, vi } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
 import {
   anchors, authorIdentityRevisions, authors, citations, entityRevisions, highlights, institutionAliasRevisions, institutionAliases, jobRuns,
-  methodRevisions, methods, paperEvents, papers,
+  methodRevisions, methods, paperEvents, papers, spotlightCards,
 } from "@/db/schema";
 import { EXPIRED_KEEP_DAYS, SPOTLIGHT_STALE_MS, runSpotlight, spotlightHasWork } from "@/spotlight/run";
 import { bumpVisit, expireMissing, listCards, markSeen, setCardStatus, upsertCards } from "@/spotlight/store";
@@ -276,7 +277,28 @@ describe("runSpotlight — 한 회차", () => {
       .toEqual(Object.fromEntries(cases.map(([d, want]) => [d.key, want])));
   });
 
-  it("기본 수집기 목록(COLLECTORS — 수집기 17개 · 종류 20)이 빈 서재에서 던지지 않고 0장", async () => {
+  it("등록된 종류 밖의 active 행(은퇴한 종류 — 어느 수집기도 선언하지 않는다)은 회차 끝에 expired로 닫힌다 · 숨긴 행은 그대로", async () => {
+    const db = await createTestDb();
+    const base = {
+      family: "reading", status: "active", subjectKind: "paper", subjectId: SUBJ, payload: {} as never, href: "/x", occurredAt: NOW,
+      factors: { kind: 0.5, magnitude: 1, rarity: 1, distance: 1, verify: 1 }, baseScore: 0.5,
+    } as const;
+    // kind는 text enum — DDL이 막지 않는다(실DB의 bench_contrast 102장이 이 꼴). 표에 직접 심는다(upsertCards는 KindId만 받는다).
+    await db.insert(spotlightCards).values([
+      { ...base, key: "bench_contrast:old:1", kind: "bench_contrast" as never },
+      { ...base, key: "bench_contrast:old:2", kind: "bench_contrast" as never, status: "dismissed" as const },
+    ]);
+    const s = await runSpotlight(db, { now: NOW, collectors: [fixed("lib", ["concept_merge"], [draft("concept_merge:a:1", "concept_merge")])] });
+    expect(s).toMatchObject({ inserted: 1, expired: 1 });
+    const rows = await db.select({ key: spotlightCards.key, status: spotlightCards.status }).from(spotlightCards);
+    expect(Object.fromEntries(rows.map((r) => [r.key, r.status]))).toEqual({
+      "bench_contrast:old:1": "expired", "bench_contrast:old:2": "dismissed", "concept_merge:a:1": "active",
+    });
+    // 다음 회차는 더 닫을 것이 없다(expired는 건드리지 않는다 — 30일 뒤 purgeExpired가 지운다)
+    expect((await runSpotlight(db, { now: NOW, collectors: [fixed("lib", ["concept_merge"], [draft("concept_merge:a:1", "concept_merge")])] })).expired).toBe(0);
+  });
+
+  it("기본 수집기 목록(COLLECTORS — 수집기 19개 · 종류 25)이 빈 서재에서 던지지 않고 0장", async () => {
     const db = await createTestDb();
     expect(await runSpotlight(db, { now: NOW })).toEqual({
       collected: 0, kept: 0, inserted: 0, updated: 0, expired: 0, failedCollectors: [],

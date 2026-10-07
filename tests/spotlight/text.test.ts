@@ -1,5 +1,5 @@
 /**
- * 카드 재료 → 화면 문장(스펙 §5 요소 6 대상 · 7 변화 값 · 8 근거 조각) — 20종 전부의 견본을 못박는다.
+ * 카드 재료 → 화면 문장(스펙 §5 요소 6 대상 · 7 변화 값 · 8 근거 조각 · 읽을 거리의 서명 줄) — 25종 전부의 견본을 못박는다.
  * 규칙: 숫자는 en-US 천 단위 쉼표 · 증감은 부호 포함("+445")·색 톤 · 변화는 "이전 → 이후" · 인용(메모·하이라이트)은
  * 굽은 따옴표, 60자 넘으면 말줄임 · 근거 조각 안의 논문 제목은 40자에서 말줄임 · 날짜는 연도 포함(YYYY-MM-DD) ·
  * 근거 조각은 "왜 눈여겨볼 만한가"의 단서이고 종류 낱말을 되풀이하지 않는다 — 단서가 없으면 빈 문자열(R40·R41).
@@ -26,6 +26,10 @@ const TRPO = "Trust Region Policy Optimization (TRPO)";
 /** 기간 기록이 없는 인용 급증·기록 갱신(fromAt 없음 — 기간을 지어내지 않는다). 날짜는 한낮(UTC) 견본. */
 const TO_AT = "2026-10-01T12:00:00.000Z";
 const NO_PERIOD = { fromAt: null, toAt: TO_AT };
+/** md 원문 견본 — 강조·줄바꿈·목록·LaTeX가 그대로 payload에 남아야 한다(화면이 markdown으로 그린다). */
+const LDM_MD = "**Diffusion model(DM)** 이 pixel space에서 직접 학습·추론되어 비용이 큰 문제를 latent space의 LDM으로 해결한 논문이다.\n\n둘째 문단.";
+const LIMITS_MD = "- **하이퍼파라미터 민감도**: $\\gamma$가 없으면 학습이 실패했다.\n- task마다 다른 최적 설정";
+const MOE_MD = "여러 전문가 망 가운데 입력마다 일부만 골라 계산하는 조건부 계산 구조 — 매개변수는 늘리되 연산은 늘리지 않는다.\n\n서재에서는 GShard·Switch 계열이 쓴다.";
 const surge = (p: { from: number; to: number; citedInLibrary: number; fromAt?: string | null; toAt?: string }) =>
   ({ title: "P", fromAt: null, toAt: TO_AT, ...p });
 
@@ -69,30 +73,39 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
   { kind: "highlight",
     payload: { title: "Attention Is All You Need", quote: "Self-attention could yield more interpretable models.", at: "2026-09-21T11:30:00.000Z" },
     want: S("Attention Is All You Need", "“Self-attention could yield more interpretable models.”", "2026-09-21에 밑줄") },
-  // 읽을 거리(10-07) — 변화 값 자리에 문장(화면이 2줄로 접는다), 근거는 원문 인용 + 쪽 / 의도 + 영향력 / 리더보드 크기. 실측 꼴(LDM·ULMFiT·MMLU).
+  // 읽을 거리(10-07 · 2차) — 변화 값 자리에 **md 원문 그대로**(화면이 markdown으로 그리고 고정 높이로 자른다 — 여기서 접거나 자르지 않는다),
+  // 근거는 출처 한 줄. 남들은 어떻게 쓰나만 인용 문장 + 서명 줄(attribution). 실측 꼴(LDM·ELMo·ULMFiT·저자·개념).
   { kind: "paper_claim",
-    payload: { title: "High-Resolution Image Synthesis with Latent Diffusion Models", summary: "Diffusion model(DM)이 pixel space에서 직접 학습·추론되어 비용이 큰 문제를 latent space의 LDM으로 해결한 논문이다.",
-      quote: "To enable DM training on limited computational resources while retaining their quality and flexibility, we apply them in the latent space of powerful pretrained autoencoders.", page: 1 },
-    want: S("High-Resolution Image Synthesis with Latent Diffusion Models",
-      "Diffusion model(DM)이 pixel space에서 직접 학습·추론되어 비용이 큰 문제를 latent space의 LDM으로 해결한 논문이다.",
-      "“To enable DM training on limited computational resources while retaining their quality and flexibility, we apply them in the latent space of powerful pretrained autoencoders.” · 원문 p.1") },
+    payload: { title: "High-Resolution Image Synthesis with Latent Diffusion Models", md: LDM_MD },
+    want: S("High-Resolution Image Synthesis with Latent Diffusion Models", LDM_MD, "정리 노트 · 요약") },
+  { kind: "note_background", payload: { title: "ELMo", section: "background", md: "연구 배경 md" },
+    want: S("ELMo", "연구 배경 md", "정리 노트 · 연구 배경·동기") },
+  { kind: "note_problems", payload: { title: "ELMo", section: "problems", md: "핵심 문제 md" },
+    want: S("ELMo", "핵심 문제 md", "정리 노트 · 핵심 문제") },
+  { kind: "note_limitations", payload: { title: "ELMo", section: "limitations", md: LIMITS_MD },
+    want: S("ELMo", LIMITS_MD, "정리 노트 · 한계") },
+  { kind: "note_use_cases", payload: { title: "ELMo", section: "use_cases", md: "use case md" },
+    want: S("ELMo", "use case md", "정리 노트 · 실제 use case") },
   { kind: "paper_reception",
     payload: { title: "Universal Language Model Fine-tuning for Text Classification", citingTitle: "Deep neural network models to automate incident triage",
       intent: "methodology", text: "They used traditional machine learning models along with a transfer learning approach, called ULMFiT, to classify incident reports.", influential: true },
-    want: S("Universal Language Model Fine-tuning for Text Classification",
-      "Deep neural network models to automate incident triage — “They used traditional machine learning models along with a transfer learning approach, called ULMFiT, to classify incident reports.”",
-      "방법 · 영향력 있는 인용") },
-  { kind: "bench_contrast",
-    payload: { dataset: "MMLU", task: "World Knowledge", metric: "Accuracy", slug: "mmlu",
-      a: { title: "GPT-4 Technical Report", paperId: "a", value: "86.4", rank: 3 }, b: { title: GPT3, paperId: "b", value: "43.9", rank: 148 }, total: 199 },
-    want: S("MMLU · Accuracy · World Knowledge", `GPT-4 Technical Report #3 (86.4) vs ${GPT3} #148 (43.9)`, "같은 리더보드 199개 항목 중") },
+    want: {
+      ...S("Universal Language Model Fine-tuning for Text Classification",
+        "They used traditional machine learning models along with a transfer learning approach, called ULMFiT, to classify incident reports.",
+        "인용 맥락"),
+      attribution: "— Deep neural network models to automate incident triage · 방법 · 영향력 있는 인용",
+    } },
+  { kind: "author_intro", payload: { name: "Alec Radford", md: "OpenAI의 연구자.\n\n서재에서는 GPT 계열의 첫 저자다.", papers: 5 },
+    want: S("Alec Radford", "OpenAI의 연구자.\n\n서재에서는 GPT 계열의 첫 저자다.", "저자 소개 · 서재 5편") },
+  { kind: "concept_definition", payload: { name: "Mixture of Experts", md: MOE_MD, papers: 12 },
+    want: S("Mixture of Experts", MOE_MD, "개념 페이지 · 논문 12편") },
 ];
 
 /** 종류의 견본 재료 — 번호(SAMPLES[i])로 집으면 종류를 더할 때마다 다른 견본을 가리킨다. */
 const sampleOf = (kind: KindId): CardPayload => SAMPLES.find((s) => s.kind === kind)!.payload;
 
-describe("cardText — 20종 견본", () => {
-  it("견본이 20종 전부를 KIND_IDS 순서로 한 번씩 덮는다", () => {
+describe("cardText — 25종 견본", () => {
+  it("견본이 25종 전부를 KIND_IDS 순서로 한 번씩 덮는다", () => {
     expect(SAMPLES.map((s) => s.kind)).toEqual([...KIND_IDS]);
   });
   for (const s of SAMPLES) {
@@ -117,26 +130,27 @@ describe("cardText — 경계", () => {
     expect(t("citation_surge", surge({ from: 0, to: 20, citedInLibrary: 0 })).reason).toBe("");
   });
 
-  it("읽을 거리 — 쪽이 없으면 인용만 · 의도가 셋 밖(null·other)이면 낱말 없음 · task가 dataset과 같으면 되풀이하지 않음 · total 없으면 빈 근거", () => {
+  it("읽을 거리 — md 본문은 손대지 않는다(줄바꿈·강조·LaTeX 그대로) · 서명 줄은 있는 것만(의도 셋 밖·영향력 없음은 생략, 제목만 남으면 '— 제목') · md 종류엔 서명 줄이 없다", () => {
     const claim = sampleOf("paper_claim") as CardPayload<"paper_claim">;
-    expect(t("paper_claim", { ...claim, page: null }).reason).toBe(`“${claim.quote}”`);
-    expect(t("paper_claim", { ...claim, summary: "  두 줄\n요약  " }).payload).toBe("두 줄 요약"); // 공백만 접는다 — 자르지 않는다(수집기가 잘랐다)
+    expect(t("paper_claim", { ...claim, md: "  두 줄\n\n요약  " }).payload).toBe("  두 줄\n\n요약  "); // 접지도 자르지도 않는다 — md 구조
+    expect(t("paper_claim", claim).attribution).toBeUndefined();
+    expect(t("note_limitations", sampleOf("note_limitations")).payload).toContain("$\\gamma$");
     const rec = sampleOf("paper_reception") as CardPayload<"paper_reception">;
-    expect(t("paper_reception", { ...rec, intent: null, influential: false }).reason).toBe("");
-    expect(t("paper_reception", { ...rec, intent: "other", influential: true }).reason).toBe("영향력 있는 인용");
-    expect(t("paper_reception", { ...rec, intent: "background", influential: false }).reason).toBe("배경");
-    expect(t("paper_reception", { ...rec, intent: "result", influential: false }).reason).toBe("결과");
-    const bench = sampleOf("bench_contrast") as CardPayload<"bench_contrast">;
-    expect(t("bench_contrast", { ...bench, task: "MMLU" }).subject).toBe("MMLU · Accuracy");
-    expect(t("bench_contrast", { ...bench, task: "" }).subject).toBe("MMLU · Accuracy");
-    expect(t("bench_contrast", { ...bench, total: null }).reason).toBe("");
-    // 값은 원문 그대로(단위·방향을 해석하지 않는다) — 낮을수록 좋은 지표도 rank가 말한다
-    expect(t("bench_contrast", { ...bench, a: { ...bench.a, value: "3.60" }, b: { ...bench.b, value: "12.1" } }).payload).toContain("#3 (3.60) vs");
-    expect(t("bench_contrast", bench).delta).toBeNull();
+    expect(t("paper_reception", { ...rec, intent: null, influential: false }).attribution).toBe("— Deep neural network models to automate incident triage");
+    expect(t("paper_reception", { ...rec, intent: "other", influential: true }).attribution).toBe("— Deep neural network models to automate incident triage · 영향력 있는 인용");
+    expect(t("paper_reception", { ...rec, intent: "background", influential: false }).attribution).toBe("— Deep neural network models to automate incident triage · 배경");
+    expect(t("paper_reception", { ...rec, intent: "result", influential: false }).attribution).toBe("— Deep neural network models to automate incident triage · 결과");
+    expect(t("paper_reception", { ...rec, citingTitle: " Two\n words ", text: " a\n b " })).toMatchObject({ payload: "a b", attribution: expect.stringMatching(/^— Two words/) });
+    expect(t("paper_reception", rec).reason).toBe("인용 맥락"); // 메타 줄은 출처만 — 서명 줄이 말한 것을 되풀이하지 않는다(R40)
+    // 개념 0편이면 수를 말하지 않는다 · 저자는 수집기가 1편 이상만 낸다
+    expect(t("concept_definition", { name: "C", md: "정의", papers: 0 }).reason).toBe("개념 페이지");
+    expect(t("author_intro", { name: "A", md: "소개", papers: 1234 }).reason).toBe("저자 소개 · 서재 1,234편");
   });
 
-  it("근거 조각은 종류 낱말(KIND_META.label)을 되풀이하지 않는다 — 20종 견본 전부", () => {
-    for (const s of SAMPLES) expect(s.want.reason.includes(KIND_META[s.kind].label)).toBe(false);
+  it("근거 조각은 종류 낱말(KIND_META.label)을 되풀이하지 않는다 — 25종 견본 전부(노트 절은 출처 줄이 절 이름을 말하므로 예외 — 그 네 종류는 낱말이 곧 절 이름이다)", () => {
+    const sectionKinds = new Set<KindId>(["note_background", "note_problems", "note_limitations", "note_use_cases"]);
+    for (const s of SAMPLES.filter((x) => !sectionKinds.has(x.kind))) expect(s.want.reason.includes(KIND_META[s.kind].label)).toBe(false);
+    for (const s of SAMPLES.filter((x) => sectionKinds.has(x.kind))) expect(s.want.reason).toBe(`정리 노트 · ${KIND_META[s.kind].label}`);
   });
 
   it("병합·개명의 변화 값은 바뀌기 전 쪽만 — 대상(지금 이름)을 되풀이하지 않는다(실측: 'Masked Language Model → Masked Language Modeling')", () => {
@@ -355,11 +369,16 @@ describe("cardChars — 장당 시간 재료(대상 + 변화 값 + 증감 + 근�
     expect(memoMs).toBeGreaterThan(englishMax);
     expect(memoMs).toBeGreaterThanOrEqual(10000);
   });
-  it("읽을 거리는 요약·인용까지 세어 변화 카드보다 길게 머문다 — 상한(12초)은 그대로(넘치면 상한)", () => {
+  it("읽을 거리는 본문 전체·서명 줄까지 세어 변화 카드보다 길게 머문다 — 상한(12초)은 그대로(사용자 결정 3: 넘치면 상한, 관심 있으면 호버로 멈춘다)", () => {
     const changeMax = Math.max(...SAMPLES.filter((s) => isChange(s.kind)).map((s) => dwellMs(cardChars(s.want))));
     for (const kind of ["paper_claim", "paper_reception"] as const) {
-      expect(dwellMs(cardChars(t(kind, sampleOf(kind))))).toBe(DWELL_MAX_MS); // 160자 요약·120자 인용 → 상한
+      expect(dwellMs(cardChars(t(kind, sampleOf(kind))))).toBe(DWELL_MAX_MS); // 요약 전체·120자 인용 + 서명 줄 → 상한
     }
-    expect(dwellMs(cardChars(t("bench_contrast", sampleOf("bench_contrast"))))).toBeGreaterThan(changeMax);
+    expect(dwellMs(cardChars(t("concept_definition", sampleOf("concept_definition"))))).toBeGreaterThan(changeMax);
+    // 서명 줄은 읽는 글자다 — 단위에 든다
+    const rec = t("paper_reception", sampleOf("paper_reception"));
+    expect(cardChars(rec) - cardChars({ ...rec, attribution: undefined })).toBe(readingUnits(rec.attribution!));
+    // 실DB 중앙값 크기(590자 요약)는 상한에 닿는다 — 긴 본문이 장당 시간을 1분으로 늘리지 않는다
+    expect(dwellMs(cardChars(t("paper_claim", { title: "T", md: "가".repeat(590) })))).toBe(DWELL_MAX_MS);
   });
 });

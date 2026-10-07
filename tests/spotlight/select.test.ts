@@ -2,11 +2,12 @@
  * 스포트라이트 선택(스펙 §4) — 순수. 난수는 주입한다(순환 배열 = 결정성).
  * - 덱: 첫 장 = 최고점(동점은 최근 → id) · 가중 비복원(가중치 = max(점수, 0.05), rng 한 번에 한 장) · 최대 8장
  * - 제약: 같은 대상 1장(풀지 않음 — 추첨 전에 대상별 최고점 1장으로 줄인다) · 같은 종류 연달아 금지 · 한 갈래 절반 초과 금지 — 모자라면 갈래 → 종류 순으로 푼다
+ * - 읽을 거리 덱(balance "kind", 10-07 2차): READING_DECK_MAX 8 · 한 종류 ⌈8 ÷ 8종⌉ = 1장 — 재료가 없는 종류의 자리는 다른 종류가 채운다
  * - 목록은 따로 고르지 않는다 — 홈 목록 = 지금 도는 덱(SP9). byScore는 /spotlight 표도 쓰는 점수순 한 벌
  * - 장당 시간: clamp(6000, 2000 + 글자×1000/6, 12000)
  */
 import { describe, it, expect } from "vitest";
-import { KIND_META, type KindId } from "@/spotlight/kinds";
+import { KIND_IDS, KIND_META, type KindId } from "@/spotlight/kinds";
 import type { ScoredCard } from "@/spotlight/types";
 import {
   DECK_MAX, DWELL_BASE_MS, DWELL_CHARS_PER_SEC, DWELL_MAX_MS, DWELL_MIN_MS, READING_DECK_MAX, WEIGHT_FLOOR,
@@ -28,55 +29,52 @@ function card(id: string, kind: KindId, score: number, over: Partial<ScoredCard>
 }
 
 describe("상수", () => {
-  it("덱·바닥·장당 시간 = 스펙 §4 · 읽을 거리 덱 6(한 바퀴 ≤ 72초, 종류 셋 × 2장)", () => {
+  it("덱·바닥·장당 시간 = 스펙 §4 · 읽을 거리 덱 8(2차 — 종류 여덟 × 1장, 한 바퀴 ≤ 96초)", () => {
     expect({ DECK_MAX, READING_DECK_MAX, WEIGHT_FLOOR, DWELL_MIN_MS, DWELL_MAX_MS, DWELL_BASE_MS, DWELL_CHARS_PER_SEC })
-      .toEqual({ DECK_MAX: 8, READING_DECK_MAX: 6, WEIGHT_FLOOR: 0.05, DWELL_MIN_MS: 6000, DWELL_MAX_MS: 12000, DWELL_BASE_MS: 2000, DWELL_CHARS_PER_SEC: 6 });
+      .toEqual({ DECK_MAX: 8, READING_DECK_MAX: 8, WEIGHT_FLOOR: 0.05, DWELL_MIN_MS: 6000, DWELL_MAX_MS: 12000, DWELL_BASE_MS: 2000, DWELL_CHARS_PER_SEC: 6 });
   });
 });
 
 describe("buildDeck — 종류 균형(balance 'kind', 읽을 거리 덱)", () => {
-  const reading: KindId[] = ["paper_claim", "paper_reception", "bench_contrast"];
-  it("한 종류 ⌈max ÷ 3⌉장 상한 — 핵심 주장 6장이 상위권이어도 세 종류가 다 들고, 상한은 ②(연속 금지)보다 먼저 풀린다(갈래 균형과 같은 순서)", () => {
-    const cards = [
-      ...Array.from({ length: 6 }, (_, i) => card(`c${i}`, "paper_claim", 10 - i)),
-      ...Array.from({ length: 3 }, (_, i) => card(`r${i}`, "paper_reception", 0.3 - i * 0.01)),
-      ...Array.from({ length: 3 }, (_, i) => card(`b${i}`, "bench_contrast", 0.2 - i * 0.01)),
-    ];
+  const reading = KIND_IDS.filter((k) => KIND_META[k].family === "reading");
+  it("한 종류 ⌈8 ÷ 8⌉ = 1장 상한 — 핵심 주장 8장이 상위권이어도 여덟 종류가 한 장씩 들고, 상한은 ②(연속 금지)보다 먼저 풀린다(갈래 균형과 같은 순서)", () => {
+    expect(reading).toHaveLength(8);
     const cap = Math.ceil(READING_DECK_MAX / reading.length);
-    expect(cap).toBe(2);
-    // rng 0 = 후보 중 최고점: c0 → r0 → c1 → r1 → (핵심 주장 상한) b0 → 여섯째는 남은 종류가 대결뿐인데 직전이 대결이라 ③을 풀고 c2
-    expect(ids(buildDeck(cards, () => 0, READING_DECK_MAX, "kind"))).toEqual(["c0", "r0", "c1", "r1", "b0", "c2"]);
+    expect(cap).toBe(1);
+    const cards = [
+      ...Array.from({ length: 8 }, (_, i) => card(`c${i}`, "paper_claim", 10 - i)),
+      ...reading.filter((k) => k !== "paper_claim").flatMap((k, j) => [card(`${k}0`, k, 0.5 - j * 0.01), card(`${k}1`, k, 0.2 - j * 0.01)]),
+    ];
+    // rng 0 = 후보 중 최고점: c0 → 나머지 일곱 종류의 최고점이 점수순으로 한 장씩(각 종류 상한 1) → 8장
+    expect(ids(buildDeck(cards, () => 0, READING_DECK_MAX, "kind")))
+      .toEqual(["c0", ...reading.filter((k) => k !== "paper_claim").map((k) => `${k}0`)]);
     for (const seq of [[0], [0.99], [0.5, 0.2, 0.8]]) {
       const deck = buildDeck(cards, cyc(seq), READING_DECK_MAX, "kind");
       expect(deck).toHaveLength(READING_DECK_MAX);
       expect(deck[0].id).toBe("c0");
       const perKind = new Map<string, number>();
       for (const c of deck) perKind.set(c.kind, (perKind.get(c.kind) ?? 0) + 1);
-      expect(perKind.size).toBe(reading.length); // 세 종류 전부 — 갈래 균형(한 갈래뿐)이었다면 핵심 주장이 넷 이상 찬다
-      expect(Math.max(...perKind.values())).toBeLessThanOrEqual(cap + 1); // 상한은 ③을 푼 한 장만큼 넘을 수 있다
+      expect(perKind.size).toBe(reading.length); // 여덟 종류 전부 — 갈래 균형(한 갈래뿐)이었다면 핵심 주장이 넷 이상 찬다
+      expect(Math.max(...perKind.values())).toBe(cap); // 재료가 넉넉하면 상한을 풀 일이 없다
       expect(deck.every((c, i) => i === 0 || c.kind !== deck[i - 1].kind)).toBe(true); // 같은 종류 연속 금지는 그대로
     }
     const perKindFamily = new Map<string, number>();
     for (const c of buildDeck(cards, () => 0, READING_DECK_MAX)) perKindFamily.set(c.kind, (perKindFamily.get(c.kind) ?? 0) + 1);
-    expect(perKindFamily.get("paper_claim")).toBe(3); // 갈래 균형: c0 r0 c1 r1 c2 r2 — 대결은 한 장도 없다
-    expect(perKindFamily.get("bench_contrast")).toBeUndefined();
+    expect(perKindFamily.get("paper_claim")).toBe(4); // 갈래 균형: 핵심 주장이 한 장 걸러 넷 — 종류 균형이 아니면 덱의 절반이 한 종류다
   });
-  it("다른 종류가 모자라면 상한을 풀고(③ 먼저) 그다음 연속 금지를 푼다 · 갈래 균형(기본)은 reading 한 갈래에서 아무 일도 하지 않는다", () => {
-    const six = Array.from({ length: 6 }, (_, i) => card(`c${i}`, "paper_claim", 6 - i));
+  it("재료가 없는 종류의 자리는 다른 종류가 채운다 — 상한을 풀고(③ 먼저) 그다음 연속 금지를 푼다 · 갈래 균형(기본)은 reading 한 갈래에서 아무 일도 하지 않는다", () => {
+    const eight = Array.from({ length: 8 }, (_, i) => card(`c${i}`, "paper_claim", 8 - i));
     const one = card("r0", "paper_reception", 0.1);
-    expect(ids(buildDeck([...six, one], () => 0, READING_DECK_MAX, "kind"))).toEqual(["c0", "r0", "c1", "c2", "c3", "c4"]);
-    // 기본(family) 균형은 한 갈래뿐이라 상한(3)이 ② 뒤에야 걸린다 — 이 입력에서는 결과가 같다(종류 상한의 차이는 아래 mixed)
-    expect(ids(buildDeck([...six, one], () => 0, READING_DECK_MAX))).toEqual(["c0", "r0", "c1", "c2", "c3", "c4"]);
-    const mixed = [card("c0", "paper_claim", 3), card("r0", "paper_reception", 2), card("b0", "bench_contrast", 1), card("c1", "paper_claim", 0.5), card("c2", "paper_claim", 0.4)];
-    // 종류 상한 2: c0 r0 b0 c1까지 ①②③ 준수 → 남은 c2는 ③(상한)·②(연속) 둘 다 풀어야 든다
-    expect(ids(buildDeck(mixed, () => 0, READING_DECK_MAX, "kind"))).toEqual(["c0", "r0", "b0", "c1", "c2"]);
-    // 종류 상한이 갈래 균형과 갈리는 입력 — 여섯째 자리: 종류 상한은 셋째 핵심 주장(c2 0.4)을 막고 대결(b1 0.05)을 넣는다, 갈래 균형은 점수순 c2
+    // 종류 둘뿐: c0 r0 → 셋째부터는 상한(1)을 풀어도 연속 금지가 남지만 후보가 핵심 주장뿐이라 그것도 풀린다 → 8장
+    expect(ids(buildDeck([...eight, one], () => 0, READING_DECK_MAX, "kind"))).toEqual(["c0", "r0", "c1", "c2", "c3", "c4", "c5", "c6"]);
+    expect(ids(buildDeck([...eight, one], () => 0, READING_DECK_MAX))).toEqual(["c0", "r0", "c1", "c2", "c3", "c4", "c5", "c6"]);
+    // 종류 상한이 갈래 균형과 갈리는 입력 — 넷째 자리: 종류 상한(1)은 둘째 핵심 주장(c1 0.5)을 막고 저자(a0 0.05)를 넣는다, 갈래 균형은 점수순 c1
     const strict = [
-      card("c0", "paper_claim", 3), card("r0", "paper_reception", 2), card("b0", "bench_contrast", 1),
-      card("c1", "paper_claim", 0.5), card("r1", "paper_reception", 0.45), card("c2", "paper_claim", 0.4), card("b1", "bench_contrast", 0.05),
+      card("c0", "paper_claim", 3), card("r0", "paper_reception", 2), card("n0", "note_limitations", 1),
+      card("c1", "paper_claim", 0.5), card("a0", "author_intro", 0.05),
     ];
-    expect(ids(buildDeck(strict, () => 0, READING_DECK_MAX, "kind"))).toEqual(["c0", "r0", "b0", "c1", "r1", "b1"]);
-    expect(ids(buildDeck(strict, () => 0, READING_DECK_MAX))).toEqual(["c0", "r0", "b0", "c1", "r1", "c2"]);
+    expect(ids(buildDeck(strict, () => 0, READING_DECK_MAX, "kind"))).toEqual(["c0", "r0", "n0", "a0", "c1"]);
+    expect(ids(buildDeck(strict, () => 0, READING_DECK_MAX))).toEqual(["c0", "r0", "n0", "c1", "a0"]);
   });
 });
 
