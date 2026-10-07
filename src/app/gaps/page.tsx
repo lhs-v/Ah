@@ -8,40 +8,52 @@ import { CollectButton } from "@/app/collect-button";
 import { backLabel, backLinkRedundant, backTarget } from "@/app/nav-back";
 import { NAV_BAR_H, NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
+import { CONTENT_MAX_W, GAP, PAGE_PAD, READ_MEASURE_W, TABLE_ROW_H } from "@/app/home/home-scale";
 import { GapEvidence, GapTitle } from "./gap-cells";
 
 type TitleOf = (id: string) => { id: string; title: string | null };
 
 export const dynamic = "force-dynamic";
 
+// 견주기(표) 규격(홈 비율 설계 §2 "견주기(표)" 행 — 10-07 통일 3묶음): 세 표가 같은 칸 문법을 쓴다.
+//   행 높이 TABLE_ROW_H 32(tr의 height는 표에서 최소 높이 — "N편" 펼침은 내용만큼 자란다) · 칸 여백 GAP.inner 기반(위아래 반 칸·좌우 한 칸, 옛 4px/6px 8px)
+//   · 숫자 열(#·인용수)은 머리·칸이 우측 + tabular-nums · 제목 칸은 글 열 READ_MEASURE_W 640(옛 380 — 본문 1120이라 한 줄에 더 들어간다; 글 열과 같은 폭).
+const cell: React.CSSProperties = { padding: `${GAP.inner / 2}px ${GAP.inner}px` };
+const numCell: React.CSSProperties = { ...cell, textAlign: "right", fontVariantNumeric: "tabular-nums" };
+const mutedNumCell: React.CSSProperties = { ...numCell, color: "var(--muted)" };
+const titleCell: React.CSSProperties = { ...cell, maxWidth: READ_MEASURE_W };
+const headRow: React.CSSProperties = { height: TABLE_ROW_H, borderBottom: "2px solid var(--border)", color: "var(--muted)", textAlign: "left" };
+const bodyRow: React.CSSProperties = { height: TABLE_ROW_H, borderBottom: "1px solid var(--border)" };
+const table: React.CSSProperties = { width: "100%", borderCollapse: "collapse", fontSize: 13 };
+
 // G-2d 기능 2 — 공통 선행/후속 표(기존 gaps 표 문법 동형). 근거 수치("내 서재 N편") 필수 노출.
 function CommonRefTable({ rows, evidenceLabel, titleOf }: { rows: CommonRefRow[]; evidenceLabel: string; titleOf: TitleOf }) {
   return (
-    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+    <table style={table}>
       <thead>
-        <tr style={{ borderBottom: "2px solid var(--border)", color: "var(--muted)", textAlign: "left" }}>
-          <th style={{ padding: "4px 8px" }}>#</th>
-          <th style={{ padding: "4px 8px" }}>제목</th>
-          <th style={{ padding: "4px 8px" }}>인용수</th>
-          <th style={{ padding: "4px 8px" }}>{evidenceLabel}</th>
-          <th style={{ padding: "4px 8px" }}></th>
+        <tr style={headRow}>
+          <th style={numCell}>#</th>
+          <th style={cell}>제목</th>
+          <th style={numCell}>인용수</th>
+          <th style={cell}>{evidenceLabel}</th>
+          <th style={cell}></th>
         </tr>
       </thead>
       <tbody>
         {rows.map((g, i) => {
           const isCollectable = g.arxivId != null || g.openAccessPdfUrl != null;
           return (
-            <tr key={g.s2Id ?? g.arxivId ?? g.title ?? i} style={{ borderBottom: "1px solid var(--border)" }}>
-              <td style={{ padding: "6px 8px", color: "var(--muted)" }}>{i + 1}</td>
-              <td style={{ padding: "6px 8px", maxWidth: 380 }}>
+            <tr key={g.s2Id ?? g.arxivId ?? g.title ?? i} style={bodyRow}>
+              <td style={mutedNumCell}>{i + 1}</td>
+              <td style={titleCell}>
                 <GapTitle title={g.title} year={g.year} arxivId={g.arxivId} s2Id={g.s2Id} />
               </td>
-              <td style={{ padding: "6px 8px", color: "var(--muted)" }}>
+              <td style={mutedNumCell}>
                 {g.citationCount != null ? g.citationCount.toLocaleString() : "—"}
               </td>
               {/* 근거 수치 — 블랙박스 금지: 내 서재의 몇 편이 이 문헌과 공통으로 엮이는가 */}
-              <td style={{ padding: "6px 8px" }}><GapEvidence papers={g.citedBy.map(titleOf)} /></td>
-              <td style={{ padding: "6px 8px" }}>
+              <td style={cell}><GapEvidence papers={g.citedBy.map(titleOf)} /></td>
+              <td style={cell}>
                 {isCollectable && (
                   <CollectButton
                     input={{ s2Id: g.s2Id, arxivId: g.arxivId, title: g.title, openAccessPdfUrl: g.openAccessPdfUrl }}
@@ -74,7 +86,7 @@ export default async function GapsPage(props: { searchParams: Promise<{ from?: s
   const titleOf: TitleOf = (id) => ({ id, title: titles.get(id) ?? null });
 
   return (
-    <main style={{ maxWidth: 800, margin: "0 auto", padding: "1rem" }}>
+    <main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD }}>
       {/* G-3 3라운드: nav 탭 맨 경로 복귀는 중복이라 숨김 — /status(정면 거처)발 복귀는 nav 밖이라 생존. */}
       {!backLinkRedundant(back, NAV_TAB_HREFS) && (
         <p style={{ fontSize: 13, marginTop: 0 }}>
@@ -89,40 +101,40 @@ export default async function GapsPage(props: { searchParams: Promise<{ from?: s
       {gaps.length === 0 ? (
         <p style={{ color: "var(--muted)" }}>아직 빈틈이 없습니다 — 참고문헌 데이터가 쌓이면 여기로 옵니다.</p>
       ) : (
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+        <table style={table}>
           <thead>
-            <tr style={{ borderBottom: "2px solid var(--border)", color: "var(--muted)", textAlign: "left" }}>
-              <th style={{ padding: "4px 8px" }}>#</th>
-              <th style={{ padding: "4px 8px" }}>제목</th>
-              <th style={{ padding: "4px 8px" }}>인용수</th>
-              <th style={{ padding: "4px 8px" }}>코퍼스 인용</th>
-              <th style={{ padding: "4px 8px" }}></th>
+            <tr style={headRow}>
+              <th style={numCell}>#</th>
+              <th style={cell}>제목</th>
+              <th style={numCell}>인용수</th>
+              <th style={cell}>코퍼스 인용</th>
+              <th style={cell}></th>
             </tr>
           </thead>
           <tbody>
             {gaps.map((g, i) => {
               const isCollectable = g.citedArxivId != null || g.citedOpenAccessPdfUrl != null;
               return (
-                // id = 수집 후보 카드의 목적지(/gaps#gap-…) — 그 행으로 바로 온다. 여백은 sticky 내비 높이만큼(+8) — 행이 내비 밑에 가리지 않게.
+                // id = 수집 후보 카드의 목적지(/gaps#gap-…) — 그 행으로 바로 온다. 여백은 sticky 내비 높이 + 한 칸(GAP.inner) — 행이 내비 밑에 가리지 않게.
                 <tr
                   key={g.citedS2Id ?? g.citedArxivId ?? i}
                   id={gapAnchorId(g)}
-                  style={{ borderBottom: "1px solid var(--border)", scrollMarginTop: NAV_BAR_H + 8 }}
+                  style={{ ...bodyRow, scrollMarginTop: NAV_BAR_H + GAP.inner }}
                 >
-                  <td style={{ padding: "6px 8px", color: "var(--muted)" }}>{i + 1}</td>
+                  <td style={mutedNumCell}>{i + 1}</td>
                   {/* G-2b 클램프 2규칙: 제목=1줄 ellipsis+title 툴팁(긴 제목이 표 행을 다단으로 키우던 지점). */}
-                  <td style={{ padding: "6px 8px", maxWidth: 380 }}>
+                  <td style={titleCell}>
                     <GapTitle title={g.citedTitle} year={g.citedYear} arxivId={g.citedArxivId} s2Id={g.citedS2Id} />
                   </td>
-                  <td style={{ padding: "6px 8px", color: "var(--muted)" }}>
+                  <td style={mutedNumCell}>
                     {g.citedCitationCount != null
                       ? g.citedCitationCount.toLocaleString()
                       : "—"}
                   </td>
-                  <td style={{ padding: "6px 8px" }}>
+                  <td style={cell}>
                     <GapEvidence papers={g.citerIds.map(titleOf)} />
                   </td>
-                  <td style={{ padding: "6px 8px" }}>
+                  <td style={cell}>
                     {isCollectable && (
                       <CollectButton
                         input={{
