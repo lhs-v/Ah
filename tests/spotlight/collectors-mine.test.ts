@@ -82,27 +82,28 @@ describe("highlight — 하이라이트 회수", () => {
 });
 
 describe("COLLECTORS 전수", () => {
-  it("17종이 정확히 한 번씩 · 수집기 이름이 겹치지 않는다 · 갈래 순서(서재가 바뀜 → 바깥 변화 → 서재 안 발견 → 내 기록)", () => {
+  it("20종이 정확히 한 번씩 · 수집기 이름이 겹치지 않는다 · 갈래 순서(서재가 바뀜 → 바깥 변화 → 서재 안 발견 → 내 기록 → 읽을 거리)", () => {
     const kinds = COLLECTORS.flatMap((c) => c.kinds);
     expect([...kinds].sort()).toEqual([...KIND_IDS].sort());
-    expect(kinds).toHaveLength(17);
+    expect(kinds).toHaveLength(20);
     expect(new Set(kinds).size).toBe(kinds.length);
     expect(new Set(COLLECTORS.map((c) => c.name)).size).toBe(COLLECTORS.length);
     const fams = COLLECTORS.map((c) => FAMILIES.indexOf(KIND_META[c.kinds[0]].family));
     expect(fams).toEqual([...fams].sort((a, b) => a - b));
-    expect(new Set(fams).size).toBe(FAMILIES.length); // 네 갈래 모두 수집기가 있다
+    expect(new Set(fams).size).toBe(FAMILIES.length); // 다섯 갈래 모두 수집기가 있다
     for (const c of COLLECTORS) {
       const own = new Set(c.kinds.map((k) => KIND_META[k].family));
       expect(own.size, c.name).toBe(1); // 한 수집기는 한 갈래 안에서만 — 순서 규칙이 수집기 단위로 선다
     }
   });
 
-  it("수집기 14개(R13 — 종류 또는 한 질의를 나누는 종류 묶음 단위)", () => {
+  it("수집기 17개(R13 — 종류 또는 한 질의를 나누는 종류 묶음 단위 · 읽을 거리 3종은 종류마다 하나 — 실패 격리)", () => {
     expect(COLLECTORS.map((c) => c.name)).toEqual([
       "concept_ledger", "concept_new", "definition_change", "author_corrected", "institution_change", "citation_verified",
       "paper_events", "author_profile",
       "gap", "unopened_hub", "author_move", "anchor_bridge",
       "why_note", "highlight",
+      "paper_claim", "paper_reception", "bench_contrast",
     ]);
   });
 });

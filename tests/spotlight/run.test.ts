@@ -276,7 +276,7 @@ describe("runSpotlight — 한 회차", () => {
       .toEqual(Object.fromEntries(cases.map(([d, want]) => [d.key, want])));
   });
 
-  it("기본 수집기 목록(COLLECTORS — 수집기 14개 · 종류 17)이 빈 서재에서 던지지 않고 0장", async () => {
+  it("기본 수집기 목록(COLLECTORS — 수집기 17개 · 종류 20)이 빈 서재에서 던지지 않고 0장", async () => {
     const db = await createTestDb();
     expect(await runSpotlight(db, { now: NOW })).toEqual({
       collected: 0, kept: 0, inserted: 0, updated: 0, expired: 0, failedCollectors: [],
