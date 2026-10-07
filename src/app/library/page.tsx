@@ -26,6 +26,7 @@ import LibraryMapStatus from "../library-map-status";
 import QueueStateButtons from "../queue-state-buttons";
 import { withFrom } from "../nav-back";
 import { tFull } from "../terms";
+import { CONTENT_MAX_W, PAGE_PAD } from "../home/home-scale";
 
 // 앵커 묶음: 서재 칩·행 색은 앵커(요청당 로더 1회 — 소속은 저장하지 않고 읽기 시 계산). 어느 앵커에도 안 든 논문은 잔여(회색).
 
@@ -152,8 +153,9 @@ export default async function LibraryPage({
   const titleMap: Record<string, string> = {};
   for (const p of rows) titleMap[p.id] = p.title ?? "(제목 인식 중)";
 
+  // 폭·여백은 앱 공통(10-07 통일 — 훑어 고르기 화면은 홈 표의 CONTENT_MAX_W 1120·PAGE_PAD, 옛 900·"1rem").
   return (
-    <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
+    <main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD }}>
       {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
       <h1 style={{ marginBottom: 4 }}>{tFull("library")}</h1>
       {/* G-3 F(규약 2 — 목적지당 정면 진입로는 nav 1곳): 구 "저자 →"·"빈틈 →" 제거
