@@ -172,6 +172,17 @@ body {
   inset: 0;
   z-index: 1;
 }
+/* 카드 호버·카드 안 키보드 포커스(:focus-within — 마우스 없는 사용자에게 같은 신호): 테두리가 --muted로 진해지고 대상에
+   밑줄. 왼쪽 막대는 인라인 border-left(앵커 색)라 세 변만 바꾼다 — border-color 한 줄이면 막대 색을 덮는다. */
+.spot-card:hover,
+.spot-card:focus-within {
+  border-top-color: var(--muted);
+  border-right-color: var(--muted);
+  border-bottom-color: var(--muted);
+}
+.spot-card:hover .spot-cover {
+  text-decoration: underline;
+}
 .spot-ctl:hover {
   color: var(--text);
 }

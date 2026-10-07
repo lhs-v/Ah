@@ -166,6 +166,7 @@ export default function SpotlightCard(props: SpotlightCardProps) {
       role="group"
       aria-roledescription="slide"
       aria-label={`카드 ${index + 1} / ${total}`}
+      className="spot-card"
       onMouseEnter={() => props.onHoverChange?.(true)}
       onMouseLeave={() => props.onHoverChange?.(false)}
       onPointerDown={onPointerDown}

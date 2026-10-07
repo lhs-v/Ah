@@ -10,6 +10,8 @@
  *   ⑧ ⋯ 메뉴 넷 — 조절 셋 + 왜 이 카드인가(/spotlight#카드)
  */
 import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import SpotlightCard, { WHY_LABEL, type SpotlightCardProps } from "@/app/home/spotlight-card";
@@ -70,6 +72,16 @@ describe("SpotlightCard — 구조 순서", () => {
     const html = render();
     expect(html.split("1 / 5")).toHaveLength(2);
     expect(html).toContain('aria-label="카드 1 / 5"');
+  });
+
+  it("호버 효과는 CSS(spot-card 클래스) — 테두리 세 변만 --muted(왼쪽 앵커 막대는 그대로) · 대상 밑줄 · :focus-within도 같은 테두리", () => {
+    expect(render()).toMatch(/<section [^>]*class="spot-card"/);
+    const css = fs.readFileSync(path.join(process.cwd(), "src", "app", "globals.css"), "utf8");
+    const block = css.slice(css.indexOf(".spot-card:hover"), css.indexOf(".spot-ctl:hover"));
+    expect(block).toMatch(/\.spot-card:hover,\s*\.spot-card:focus-within \{[^}]*border-top-color: var\(--muted\)/);
+    for (const side of ["right", "bottom"]) expect(block).toContain(`border-${side}-color: var(--muted)`);
+    expect(block).not.toMatch(/\bborder-color\b|border-left-color/); // 막대 색을 덮지 않는다
+    expect(block).toMatch(/\.spot-card:hover \.spot-cover \{\s*text-decoration: underline;/);
   });
 
   it("끌어서 넘기기 — 세로 스크롤은 그대로(touch-action: pan-y) · 대상 링크는 브라우저 링크 끌기를 끈다(끌기가 끊기지 않게)", () => {
