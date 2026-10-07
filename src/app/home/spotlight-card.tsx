@@ -355,7 +355,7 @@ export default function SpotlightCard(props: SpotlightCardProps) {
             props.onOpen(card.id);
           }}
           style={{
-            flexShrink: 0, fontSize: FS[1], fontWeight: 600, lineHeight: 1.3, color: "var(--text)", textDecoration: "none",
+            flexShrink: 0, fontSize: FS[1], fontWeight: 600, lineHeight: 1.3, color: "var(--text)",
             display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden",
           }}
         >
