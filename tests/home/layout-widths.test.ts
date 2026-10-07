@@ -91,6 +91,15 @@ describe("리더 /papers/[id] — 세로 스택 분기 TWO_COL_MIN_W(옛 900)", 
   });
 });
 
+describe("공용 loading·error·not-found — 폭 CONTENT_MAX_W·PAGE_PAD(옛 860·'1rem'; 목록 화면 전환에 폭이 튀지 않게)", () => {
+  it.each([["loading"], ["error"], ["not-found"]])("%s.tsx main 폭", (name) => {
+    const text = src("app", `${name}.tsx`);
+    expect(code(text)).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD }}');
+    expect(text).toMatch(/import \{ CONTENT_MAX_W, PAGE_PAD \} from "@\/app\/home\/home-scale"/);
+    for (const bad of ["860", '"1rem"']) expect({ bad, has: code(text).includes(bad) }).toEqual({ bad, has: false });
+  });
+});
+
 describe("논문 페이지 노트 열 — 글 문단만 640(CSS 리터럴 ↔ READ_MEASURE_W) · 본문 FS_READ·READ_LINE_H · md 제목 세 단 17/15/13", () => {
   const css = fs.readFileSync(path.join(process.cwd(), "src", "app", "globals.css"), "utf8").replace(/\r\n/g, "\n"); // 작업 트리 CRLF
   const block = css.slice(css.indexOf(".note-view p, .note-view ul"), css.indexOf("pre code.language-mermaid"));

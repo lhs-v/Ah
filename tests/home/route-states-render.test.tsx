@@ -29,11 +29,11 @@ describe("라우트 상태 화면", () => {
     expect(html).not.toContain("secret");
   });
 
-  it("error.tsx는 클라 컴포넌트이고 순수 import만 한다", () => {
+  it("error.tsx는 클라 컴포넌트이고 순수 import만 한다(next/link + 순수 상수 모듈 home-scale — 2묶음 5: 폭 CONTENT_MAX_W)", () => {
     const src = fs.readFileSync(path.join(process.cwd(), "src/app/error.tsx"), "utf8");
     expect(src.startsWith('"use client"')).toBe(true);
     const imports = [...src.matchAll(/from "([^"]+)"/g)].map((m) => m[1]);
-    expect(imports).toEqual(["next/link"]);
+    expect(imports).toEqual(["next/link", "@/app/home/home-scale"]);
   });
 
   it("not-found — 한국어 안내 + ⌘K 안내 + 홈·서재 링크", () => {
