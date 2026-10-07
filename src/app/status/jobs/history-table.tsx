@@ -12,19 +12,29 @@ import { useState } from "react";
 import { fmtAbs, fmtWhen } from "@/app/format-time";
 import type { RunView } from "@/jobs/view";
 import {
-  HISTORY_LIMIT, filterRuns, fmtRunDuration, historyJobOptions, providerModelText, runStatusView,
+  HISTORY_LIMIT, NUM_CELL, filterRuns, fmtRunDuration, historyJobOptions, providerModelText, runStatusView,
 } from "./labels";
+import { GAP, TABLE_ROW_H } from "@/app/home/home-scale";
 
-// 상태 열 64px — 5어휘 중 가장 긴 "막힘(한도)"이 잘리지 않는 폭(수정 라운드 1).
-const GRID = "96px 84px 60px 64px minmax(160px, 1fr) 128px";
+// 열 순서 = 중요도(잡 → 언제 → 얼마나 → 어떻게 끝났나 → 무엇을 했나 → 누가 답했나). 상태 열 64px — 5어휘 중 가장 긴 "막힘(한도)"이 잘리지
+// 않는 폭(수정 라운드 1). 시각 열 152px — 한 줄 행(TABLE_ROW_H 32, 10-07 통일 3묶음)이라 상대·절대 시각을 두 줄이 아니라 "3분 전 · 09-23 11:57"
+// 한 줄로 병기한다(절대 시각 병기는 사용자 요청 08-06 — 빼지 않는다): 12px ≈ 19자. 옛 84px 두 줄 자리.
+const GRID = "96px 152px 60px 64px minmax(160px, 1fr) 128px";
+/** 열 합 660 + 간격 GAP.inner × 5 + 좌우 여백 16 ≈ 716 → 8pt 720. 좁은 화면은 가로 스크롤(열을 접으면 "한 줄에 판단에 필요한 것"이 깨진다). */
+const MIN_W = 720;
 const ellipsis: React.CSSProperties = { minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
+/** 머리·행 공통 — 한 줄 행 높이 TABLE_ROW_H, 위아래 여백 없이 높이로 세우고 좌우는 GAP.inner(잡 표와 같은 규격). */
+const rowBase: React.CSSProperties = {
+  display: "grid", gridTemplateColumns: GRID, gap: GAP.inner, alignItems: "center", minHeight: TABLE_ROW_H, padding: `0 ${GAP.inner}px`,
+  borderBottom: "1px solid var(--border)",
+};
 
 export default function HistoryTable(props: { runs: readonly RunView[]; now: number }) {
   const [job, setJob] = useState("");
   const shown = filterRuns(props.runs, job).slice(0, HISTORY_LIMIT);
   const options = historyJobOptions(props.runs);
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner }}>
       <label style={{ fontSize: 12, color: "var(--muted)", display: "flex", gap: 6, alignItems: "center" }}>
         잡 필터
         <select
@@ -48,30 +58,21 @@ export default function HistoryTable(props: { runs: readonly RunView[]; now: num
         </p>
       ) : (
         <div style={{ overflowX: "auto" }}>
-          <div style={{ minWidth: 640 }}>
-            <div style={{
-              display: "grid", gridTemplateColumns: GRID, gap: 8, padding: "0.3rem 0.4rem",
-              borderBottom: "1px solid var(--border)", fontSize: 11, color: "var(--muted)",
-            }}>
-              <span>잡</span><span>시각</span><span>소요</span><span>상태</span><span>요약</span><span>공급자/모델</span>
+          <div style={{ minWidth: MIN_W }}>
+            {/* 숫자 열(소요)은 머리·칸이 같이 우측 + tabular-nums(NUM_CELL). */}
+            <div style={{ ...rowBase, fontSize: 11, color: "var(--muted)" }}>
+              <span>잡</span><span>시각</span><span style={NUM_CELL}>소요</span><span>상태</span><span>요약</span><span>공급자/모델</span>
             </div>
             {shown.map((r) => {
               const s = runStatusView(r.status, r.finishedAt);
+              const started = new Date(r.startedAt);
               return (
-                <div
-                  key={r.id}
-                  data-run={r.id}
-                  style={{
-                    display: "grid", gridTemplateColumns: GRID, gap: 8, alignItems: "baseline",
-                    padding: "0.4rem", borderBottom: "1px solid var(--border)", fontSize: 12,
-                  }}
-                >
+                <div key={r.id} data-run={r.id} style={{ ...rowBase, fontSize: 12 }}>
                   <span style={{ ...ellipsis, color: "var(--text)", fontSize: 13 }}>{r.label}</span>
-                  <span style={{ display: "flex", flexDirection: "column", gap: 1, color: "var(--muted)" }}>
-                    <span>{fmtWhen(new Date(r.startedAt), props.now)}</span>
-                    <span style={{ fontSize: 10, opacity: 0.75 }}>{fmtAbs(new Date(r.startedAt))}</span>
+                  <span style={{ ...ellipsis, fontVariantNumeric: "tabular-nums", color: "var(--muted)" }}>
+                    {fmtWhen(started, props.now)} · {fmtAbs(started)}
                   </span>
-                  <span style={{ color: "var(--muted)" }}>{fmtRunDuration(r.durationMs, r.finishedAt)}</span>
+                  <span style={{ ...NUM_CELL, color: "var(--muted)" }}>{fmtRunDuration(r.durationMs, r.finishedAt)}</span>
                   <span style={{ color: s.color }}>{s.label}</span>
                   <span style={{ ...ellipsis, color: "var(--muted)" }} title={r.summary}>{r.summary}</span>
                   <span style={{ ...ellipsis, color: "var(--muted)" }}>{providerModelText(r)}</span>

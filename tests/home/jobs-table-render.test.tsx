@@ -61,6 +61,15 @@ describe("JobsTable", () => {
     expect([...pos].sort((a, b) => a - b)).toEqual(pos);
   });
 
+  it("한 줄 행(10-07 통일 3묶음) — 머리·행 높이 32, 숫자 열(주기/상한)은 머리·칸이 우측 + tabular-nums", () => {
+    const html = renderTable([rowOf("note")]);
+    // 머리 + 행 1(펼침은 예외) — 격자 줄만 센다(행 안 조작의 min-height 32는 HIT = CHIP_MIN_H).
+    expect(html.match(/gap:8px;align-items:center;min-height:32px;padding:0 8px/g) ?? []).toHaveLength(2);
+    expect(html).toContain('text-align:right;font-variant-numeric:tabular-nums">주기/상한<');
+    expect(html).toMatch(/text-align:right;font-variant-numeric:tabular-nums;[^"]*">시간당 \d+</);
+    expect(html).not.toContain("0.3rem");
+  });
+
   it("그룹 2(LLM → 수확) · 그룹 안은 JOB_ORDER — 입력을 거꾸로 줘도", () => {
     const html = renderTable([...JOB_ORDER].reverse().map((id) => rowOf(id)));
     expect(html).toContain(">LLM 잡<");

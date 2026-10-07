@@ -31,9 +31,14 @@ export const HISTORY_LIMIT = 50;
 /** 잡 행 펼침의 최근 회차 수(스펙 §6-3 "최근 5회차"). */
 export const RECENT_PER_JOB = 5;
 
-/** 잡 표 격자 — 열 5(잡·상태·주기/상한·마지막·다음) + 행 끝 조작 칸. 머리와 행이 같은 값을 써야 칸이 맞는다. */
+/** 잡 표 격자 — 열 5(잡·상태·주기/상한·마지막·다음) + 행 끝 조작 칸. 머리와 행이 같은 값을 써야 칸이 맞는다.
+ *  열 순서 = 중요도(NN/g data tables — 무엇이 → 지금 어떤 상태로 → 어떤 규칙으로 → 마지막에 어땠고 → 다음은 언제 → 조작). 폭은 그 칸의 가장 긴
+ *  내용이 한 줄에 들게 잡은 값(상태 "진행 중"·주기 "시간당 12"·다음 "MM-DD HH:mm 예정"·조작 = 켜짐 + [지금 실행]) — 10-07 통일 3묶음에서 값은 유지. */
 export const JOB_GRID = "minmax(150px, 1.3fr) 64px 88px minmax(170px, 2fr) 104px 184px";
 export const JOB_HEADERS = ["잡", "상태", "주기/상한", "마지막", "다음"] as const;
+/** 숫자 열(주기/상한 — "7일마다"·"시간당 12") — 머리와 칸이 같이 우측 정렬 + tabular-nums(자릿수가 세로로 선다; 홈 비율 설계 §2 "견주기(표)"). */
+export const JOB_NUM_HEADERS: ReadonlySet<string> = new Set(["주기/상한"]);
+export const NUM_CELL = { textAlign: "right", fontVariantNumeric: "tabular-nums" } as const;
 
 /** 화면의 공급자 어휘 — @/jobs/llm-vocab 한 벌의 별칭(사본 아님 — 최종 리뷰 m7·m8). 폴백 상대는 llm-vocab otherProvider. */
 export type Provider = LlmProvider;

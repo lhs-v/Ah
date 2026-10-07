@@ -31,11 +31,12 @@ import { TONE_COLOR } from "@/jobs/status-vocab";
 import { fmtAbs, fmtWhen } from "@/app/format-time";
 import type { JobRowView, RunView } from "@/jobs/view";
 import {
-  JOB_GRID, PROVIDERS, RECENT_PER_JOB, ROW_STATUS_VIEW, coverageLine, paceLine, describeLines, doneStatusView, initialDraft,
+  JOB_GRID, NUM_CELL, PROVIDERS, RECENT_PER_JOB, ROW_STATUS_VIEW, coverageLine, paceLine, describeLines, doneStatusView, initialDraft,
   jobPolicyPatchOf, nextText, providerModelText, rateOf, runStatusView,
   type JobPolicyDraft, type OverrideDraft, type Provider,
 } from "./labels";
 import { apiCall, serverError } from "@/app/api-call";
+import { CHIP_MIN_H, GAP, TABLE_ROW_H } from "@/app/home/home-scale";
 
 const inputStyle: React.CSSProperties = {
   padding: "0.25rem 0.4rem", fontSize: 13, background: "var(--bg, #0d1220)",
@@ -43,8 +44,9 @@ const inputStyle: React.CSSProperties = {
 };
 const labelStyle: React.CSSProperties = { fontSize: 12, color: "var(--muted)", display: "flex", flexDirection: "column", gap: 3 };
 const ellipsis: React.CSSProperties = { minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
-/** 누르는 것(버튼·summary)의 최소 높이 — 표 행 안에서도 포인터·손가락 목표가 너무 작지 않게. */
-const HIT = 32;
+/** 누르는 것(버튼·summary)의 최소 높이 — 표 행 안에서도 포인터·손가락 목표가 너무 작지 않게. 홈 표의 칩 표적 하한(CHIP_MIN_H 32)과 한 값 —
+ *  표 행 높이 TABLE_ROW_H 32와 같아 조작이 행을 키우지 않는다. */
+const HIT = CHIP_MIN_H;
 
 /** "다르게" 칸 — props만 받는다(상태는 PolicyEditor가 든다). 켜져 있을 때만 세 칸이 DOM에 선다. */
 export function OverrideFields(props: {
@@ -251,7 +253,8 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
 
   return (
     <div data-job={row.id} style={{ borderBottom: "1px solid var(--border)" }}>
-      <div style={{ display: "grid", gridTemplateColumns: JOB_GRID, gap: 8, alignItems: "center", padding: "0.3rem 0.4rem" }}>
+      {/* 한 줄 행 TABLE_ROW_H(홈 비율 설계 §2 "견주기(표)") — 위아래 여백 없이 높이로 세우고, 좌우는 GAP.inner. 펼침(details)은 예외라 내용만큼 자란다. */}
+      <div style={{ display: "grid", gridTemplateColumns: JOB_GRID, gap: GAP.inner, alignItems: "center", minHeight: TABLE_ROW_H, padding: `0 ${GAP.inner}px` }}>
         <span style={{ display: "flex", alignItems: "center", gap: 2, minWidth: 0 }}>
           <span style={{ ...ellipsis, fontSize: 13, color: "var(--text)" }}>{row.label}</span>
           {/* ⓘ는 말줄임 칸 밖의 버튼이다 — 이름이 잘려도 가려지지 않고 키보드로 닿는다. 세 줄은 호버에 title
@@ -271,7 +274,7 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
           <span id={descId} hidden>{lines.join(" / ")}</span>
         </span>
         <span style={{ fontSize: 12, color: st.color }}>{st.label}</span>
-        <span style={{ fontSize: 12, color: "var(--muted)" }}>{row.cadence}</span>
+        <span style={{ ...NUM_CELL, fontSize: 12, color: "var(--muted)" }}>{row.cadence}</span>
         <span style={{ ...ellipsis, fontSize: 12, color: "var(--muted)" }} title={row.last?.summary ?? ""}>
           {row.last && last ? (
             <>
@@ -301,7 +304,7 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
         </span>
       </div>
 
-      <details style={{ padding: "0 0.4rem 0.5rem" }}>
+      <details style={{ padding: `0 ${GAP.inner}px ${GAP.inner}px` }}>
         <summary style={{ fontSize: 11, color: "var(--muted)", cursor: "pointer", minHeight: HIT, display: "flex", alignItems: "center" }}>
           펼치기 — 설명 · 설정 · 최근 {RECENT_PER_JOB}회
         </summary>
@@ -334,7 +337,7 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
           <RecentRuns runs={props.recent.slice(0, RECENT_PER_JOB)} />
         </div>
       </details>
-      {msg && <div role="status" style={{ fontSize: 12, color: "var(--muted)", padding: "0 0.4rem 0.4rem" }}>{msg}</div>}
+      {msg && <div role="status" style={{ fontSize: 12, color: "var(--muted)", padding: `0 ${GAP.inner}px ${GAP.inner}px` }}>{msg}</div>}
     </div>
   );
 }

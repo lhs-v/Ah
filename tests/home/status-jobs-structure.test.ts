@@ -29,6 +29,7 @@ const ALLOWED = new Set([
   "@/app/graph/panel-style", // 순수 스타일 상수(type import만 — 감사 B4 A78: 세그먼트 활성색 SEG_ON_BG 한 벌)
   "@/app/nav-back", // 순수 ?from 규약(terms만 import — 감사 B5 A97: 제안 카드 개념명 링크)
   "@/app/api-call", // 순수 fetch 헬퍼(import 0 — 감사 B6: .tsx 직접 fetch를 apiCall 한 벌로)
+  "@/app/home/home-scale", // 순수 치수 표(import 0 — 10-07 통일 3묶음: 표 행 TABLE_ROW_H·간격 GAP·칩 표적 CHIP_MIN_H)
 ]);
 
 /** 값 import 지정자 목록 — `import type …`과 `{ type A, type B }`(전부 type)는 제외. */

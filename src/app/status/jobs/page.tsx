@@ -14,6 +14,7 @@ import JobsTable from "./jobs-table";
 import HistoryTable from "./history-table";
 import AutoRefresh from "@/app/auto-refresh";
 import { JOBS_REFRESH_MS, RECENT_PER_JOB, llmPatchOf } from "./labels";
+import { CONTENT_MAX_W, GAP, PAGE_PAD } from "@/app/home/home-scale";
 
 // 잡 관리(실행 구조 리뉴얼 §6) — 데몬이 돌리는 잡 전부(`JOB_IDS` — LLM 그룹 + 수확 그룹 · spotlight 포함 · judge 은퇴)를 한 페이지에서 본다·켠다·당긴다.
 // 구 /status가 한 화면에 겹쳐 두던 정책 카드·수동 실행 버튼이 여기로 모였다(/status는 "잘 돌고 있나"만).
@@ -36,7 +37,8 @@ export default async function JobsPage() {
   const heading: React.CSSProperties = { fontSize: 15, fontWeight: 600, marginBottom: 8 };
 
   return (
-    <main style={{ maxWidth: 1000, margin: "0 auto", padding: "1rem", display: "flex", flexDirection: "column", gap: 20 }}>
+    // 견주기(표) 화면 — 폭·여백·블록 간격은 home-scale 한 벌(홈 비율 설계 §2 "견주기(표)" 행; 옛 1000·"1rem"·20).
+    <main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD, display: "flex", flexDirection: "column", gap: GAP.block }}>
       <AutoRefresh everyMs={JOBS_REFRESH_MS} />
       <div>
         <Link href="/status" style={{ fontSize: 12, color: "var(--link)", textDecoration: "none" }}>

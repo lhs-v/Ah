@@ -7,6 +7,7 @@
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import HistoryTable from "@/app/status/jobs/history-table";
+import { fmtAbs } from "@/app/format-time";
 import { JOB_META, JOB_ORDER } from "@/jobs/registry-meta";
 import { STATUS_VOCAB } from "@/jobs/status-vocab";
 import type { RunView } from "@/jobs/view";
@@ -36,6 +37,14 @@ describe("HistoryTable", () => {
     ]);
     for (const s of ["partial", "blocked", "aborted"] as const) expect(html).toContain(`>${STATUS_VOCAB[s].label}<`);
     expect(html.match(new RegExp(`>${STATUS_VOCAB.failed.label}<`, "g")) ?? []).toHaveLength(1);
+  });
+
+  it("한 줄 행(10-07 통일 3묶음) — 시각은 상대 · 절대를 한 줄로 병기, 소요 열은 머리·칸이 우측 + tabular-nums, 행 높이 32", () => {
+    const html = render([run(3)]);
+    expect(html).toContain(`3분 전 · ${fmtAbs(new Date(NOW - 3 * 60_000))}`);
+    expect(html).not.toContain("font-size:10px"); // 옛 둘째 줄(절대 시각 10px) 없음
+    expect(html.match(/text-align:right;font-variant-numeric:tabular-nums[^"]*">(소요|30초)</g) ?? []).toHaveLength(2);
+    expect(html.match(/min-height:32px/g) ?? []).toHaveLength(2); // 머리 + 행 1
   });
 
   it("끝나지 않은 행은 '진행 중'", () => {
