@@ -11,7 +11,7 @@ import {
   stepIndex, chainStep, isPaused, autoRotates, liveMode, takeUnseen, seenPlan,
   deckOnWrap, dropCard, restoreCard, stageEmpty, feedbackNote, cardHref, toneColor, timeLabel, showsTime,
   adoptServerDeck, DRAG_FOLLOW_MAX_PX, DRAG_FOLLOW_RATIO, dragArmed, dragOffset, SEEN_VISIBLE_RATIO, SWIPE_MIN_PX, swipeStep,
-  TOOLTIP_DELAY_MS, tooltipOpen,
+  TOOLTIP_DELAY_MS, anchorTipOpen,
 } from "@/app/home/spotlight-rotation";
 import * as rotation from "@/app/home/spotlight-rotation";
 import { FAMILIES } from "@/spotlight/kinds";
@@ -100,18 +100,21 @@ describe("swipeStep — 끌어서 넘기기(마우스·터치)", () => {
   });
 });
 
-describe("tooltipOpen — 호버 도움말 열림(카드 아래 role=tooltip)", () => {
+describe("anchorTipOpen — 요소에 붙은 말풍선 열림(종류 이름 · ⋯ 버튼이 한 판정을 나눠 쓴다, 카드 안 role=tooltip)", () => {
   const CLOSED = { hover: false, focusVisible: false, touch: false, menuOpen: false, dismissed: false };
-  it("머문 마우스(TOOLTIP_DELAY_MS 400 — 지나가는 마우스에는 뜨지 않게) 또는 키보드 포커스면 연다", () => {
+  it("그 요소에 머문 마우스(TOOLTIP_DELAY_MS 400 — 지나가는 마우스에는 뜨지 않게) 또는 키보드 포커스면 연다", () => {
     expect(TOOLTIP_DELAY_MS).toBe(400);
-    expect(tooltipOpen(CLOSED)).toBe(false);
-    expect(tooltipOpen({ ...CLOSED, hover: true })).toBe(true);
-    expect(tooltipOpen({ ...CLOSED, focusVisible: true })).toBe(true);
+    expect(anchorTipOpen(CLOSED)).toBe(false);
+    expect(anchorTipOpen({ ...CLOSED, hover: true })).toBe(true);
+    expect(anchorTipOpen({ ...CLOSED, focusVisible: true })).toBe(true);
   });
   it("터치 포인터 · ⋯ 메뉴 열림(겹치지 않게) · Esc로 닫음 — 하나라도 참이면 닫힌다", () => {
-    expect(tooltipOpen({ ...CLOSED, hover: true, touch: true })).toBe(false);
-    expect(tooltipOpen({ ...CLOSED, focusVisible: true, menuOpen: true })).toBe(false);
-    expect(tooltipOpen({ ...CLOSED, hover: true, dismissed: true })).toBe(false);
+    expect(anchorTipOpen({ ...CLOSED, hover: true, touch: true })).toBe(false);
+    expect(anchorTipOpen({ ...CLOSED, focusVisible: true, menuOpen: true })).toBe(false);
+    expect(anchorTipOpen({ ...CLOSED, hover: true, dismissed: true })).toBe(false);
+  });
+  it("카드 전체 hover로 카드 아래 패널을 띄우던 판정(tooltipOpen)은 은퇴했다(10-07 — 아래 목록을 가렸다)", () => {
+    expect("tooltipOpen" in rotation).toBe(false);
   });
 });
 

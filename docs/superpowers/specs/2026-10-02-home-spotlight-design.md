@@ -206,7 +206,7 @@
 
 카드 `⋯` 메뉴: 이 종류 덜 보기(메타 줄에 "이 종류를 덜 보여 줍니다"를 보인 뒤 다음 카드로) · 이 종류 더 보기(확인 문구 "이 종류를 더 자주 보여 줍니다", 배수는 다음 덱부터) · 이 카드 그만 보기(즉시 덱·목록에서 빼고, 저장이 실패하면 그 자리에 되돌려 "조절을 저장하지 못했습니다") · 왜 이 카드인가(`/spotlight#카드`). 메뉴가 열린 동안 회전이 선다. 고르면 메뉴를 닫고 포커스를 ⋯ 버튼으로 돌린다.
 
-카드 호버 도움말: 마우스가 `TOOLTIP_DELAY_MS`(400ms — 지나가는 마우스에는 뜨지 않게) 머물거나 키보드 포커스가 카드 안에 오면 카드 바로 아래 같은 폭에 `role="tooltip"` 패널(section의 `aria-describedby`, 메뉴와 같은 틀, z 2 — 목록을 덮어도 된다) 세 줄 — 종류 설명(`KIND_META.describe`: 각 수집기의 실제 조건에서 뽑은 한 문장) · 점수 한 줄(`/spotlight`와 같은 `factorLine` — `src/spotlight/factor-text.ts` 한 벌, `CardView`에 `factors·baseScore·live·score`) · 대상 제목 전문 + (prose면) 본문 전문 + 근거 조각 전문(카드에서 잘린 것 — markdown·quote는 본문이 길어 넣지 않고 제목만: 본문은 "이어 읽기"가 맡는다, 10-07 2차). 카드·패널을 떠나면·Esc(메뉴가 열려 있으면 메뉴 먼저)·포커스가 나가면 닫히고, 터치 포인터와 메뉴가 열린 동안은 뜨지 않는다(열림 판정 `tooltipOpen`). 새 멈춤 조건은 없다(hover·포커스로 이미 멈춰 있다).
+카드 말풍선 도움말(10-07 — 카드 전체 hover로 카드 **아래**에 뜨던 세 줄 패널은 은퇴: 아래 "서재 소식" 목록을 가렸다. 툴팁은 설명하는 요소에 붙이고 카드 밖으로 나가지 않는다[^nng-tooltip]): 둘 다 `role="tooltip"`(그 요소의 `aria-describedby`), 메뉴와 같은 틀(`--surface`·테두리·`RADIUS`·`GAP.inner` 패딩·`FS[0]`), 폭은 내용만큼·최대 카드 안, `position: absolute`로 카드 안에서 자리, z 2(메뉴 3 아래). 마우스가 그 요소에 `TOOLTIP_DELAY_MS`(400ms — 지나가는 마우스에는 뜨지 않게) 머물거나 키보드 포커스(`:focus-visible`)가 닿으면 열리고, 떠나면·포커스가 나가면·Esc(메뉴가 열려 있으면 메뉴 먼저)면 닫힌다. 터치 포인터와 메뉴가 열린 동안은 뜨지 않는다(둘이 겹치지 않게 — 열림 판정 `anchorTipOpen` 한 벌을 두 요소가 나눠 쓴다). ① 머리말의 종류 이름(`tabIndex 0` — 탭 순서는 조작 버튼 뒤·대상 링크 앞, 덮개 위에 서고 클릭은 대상 링크로 넘긴다 — 카드 = 한 클릭 대상) → 그 바로 아래(머리말 줄 기준 `top 100% + GAP.inner`, 왼쪽 끝 맞춤): 종류 설명(`KIND_META.describe`: 각 수집기의 실제 조건에서 뽑은 한 문장). 내용 덩어리(`aria-live`) 안이라 `aria-live="off"`로 삽입은 읽지 않고 설명은 `aria-describedby`가 읽는다. ② `⋯` 메뉴 버튼(`title="카드 메뉴"`는 그대로) → 버튼 위쪽(메뉴와 같은 자리, 최대 폭 = 카드 패딩 안 폭): 점수 한 줄(`/spotlight`와 같은 `factorLine` — `src/spotlight/factor-text.ts` 한 벌, `CardView`에 `factors·baseScore·live·score`). 대상 제목 전문은 대상 링크의 브라우저 기본 `title`이 맡는다(패널에서 뺐다 — prose 본문·근거 조각의 전문도 함께 은퇴: 본문은 "이어 읽기"가, 근거 조각은 `/spotlight`가 맡는다). 새 멈춤 조건은 없다(hover·포커스로 이미 멈춰 있다).
 
 ## §6 경보와 판단 대기(카드가 아니다 — 요청 시점)
 
@@ -246,7 +246,7 @@
 | 잡 | 재실행 멱등(키 중복 없음), 만료·숨긴 카드 닫기(회차에 없고 만료 문턱을 넘긴 사건만 — 한 회차 빠졌다 돌아와도 숨김 유지)·30일 지난 행 삭제, 노출 칸 보존, 같은 재료면 처음 시각, 수집기 한 종 실패 격리·선언 밖 종류 버림, `hasWork`(시작 기준·표별 술어) |
 | 로더 | 요청 시점 만료·방문으로 풀린 카드 제외, 깨진 카드 한 장만 격리, `loadHomeSpotlight` = 두 덱(읽을 거리 `deck`·변화 `news` — 겹침 없음, 한쪽이 비어도), `loadDeck` = 읽을 거리만, 세 표 순차 읽기 |
 | 기록 | 한 방문 1회, `po:nolog`, 노출 = 화면에 50% 이상 보일 때만, 다음 덱은 마지막 장 기록 뒤, 덜/더 보기 누적 범위, 초기화, API 400·404·content-type |
-| 화면 | 카드 구조 순서(머리말 → 대상 → 변화 값 → 메타), 조작 버튼이 탭 순서 첫 번째, markdown 본문(강조·표·목록·KaTeX는 그리고 제목·`<a>`는 뺀다 · 고정 높이 · 서버 렌더에 흐림·"이어 읽기" 없음) · quote 블록 + 서명 줄 · 도움말 셋째 줄은 제목만, 목록 = 변화 덱 순서 그대로·첫 줄 강조·"지금" 표시 없음·가 본 것 흐림·발견 행 시각 칸 비움, 카드 = `deck`·목록 = `news`(한쪽만 있어도), 0건이면 블록 없음, `"use client"` 순수 import(md 네 패키지는 note-view가 이미 쓰는 것), home-scale 상수 대조(352 식) |
+| 화면 | 카드 구조 순서(머리말 → 대상 → 변화 값 → 메타), 조작 버튼이 탭 순서 첫 번째, markdown 본문(강조·표·목록·KaTeX는 그리고 제목·`<a>`는 뺀다 · 고정 높이 · 서버 렌더에 흐림·"이어 읽기" 없음) · quote 블록 + 서명 줄 · 말풍선 둘(종류 이름 아래 describe · ⋯ 위 점수 줄, 각 요소의 aria-describedby — 카드 아래 패널 없음), 목록 = 변화 덱 순서 그대로·첫 줄 강조·"지금" 표시 없음·가 본 것 흐림·발견 행 시각 칸 비움, 카드 = `deck`·목록 = `news`(한쪽만 있어도), 0건이면 블록 없음, `"use client"` 순수 import(md 네 패키지는 note-view가 이미 쓰는 것), home-scale 상수 대조(352 식) |
 | 실측 | 1440×900에서 한 화면에 들어가는가(352 카드 + 목록 8행이 900에 드는지 — 2차는 서버 없이 계산값만, **실측 미완**), md 본문 10줄 추정(821자)이 실제 폭에서 몇 줄인지, 넘침 흐림·"이어 읽기", 회전·멈춤·넘기기, 경보 등급 2종 |
 
 ## §9 이월
@@ -278,6 +278,7 @@
 [^nng-preattentive]: NN/g, Dashboards: Preattentive processing. https://www.nngroup.com/articles/dashboards-preattentive/
 [^healey]: C. Healey, Perception in Visualization — 빠르게 구별되는 색 5~7(2차 확인). https://www.csc2.ncsu.edu/faculty/healey/PP/
 [^nng-icon]: NN/g, Icon Usability. https://www.nngroup.com/articles/icon-usability/
+[^nng-tooltip]: NN/g, Tooltip Guidelines — 툴팁은 설명하는 요소 곁에, 다른 내용을 가리지 않게. https://www.nngroup.com/articles/tooltip-guidelines/
 [^carbon-ai]: Carbon AI label. https://carbondesignsystem.com/components/ai-label/usage/
 [^atlassian-date]: Atlassian date and time guideline. https://atlassian.design/content/writing-guidelines/date-and-time-guideline/
 [^nng-2words]: NN/g, First 2 Words. https://www.nngroup.com/articles/first-2-words-a-signal-for-scanning/

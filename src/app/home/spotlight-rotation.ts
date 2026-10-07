@@ -4,8 +4,8 @@
  * spotlight-stage.tsx("use client")는 이 함수들을 **배선만** 한다: 장당 시간 타이머·visibilitychange·matchMedia·
  * localStorage·API 호출은 거기 있고, "다음은 몇 번째인가 · 지금 멈춰야 하나 · 이 카드를 노출로 셀까 · 숨긴 카드를 빼면
  * 어디를 가리키나"는 여기 있다. 타이머 동작을 렌더 없이 테스트하려고 뗐다(tests/home/spotlight-rotation.test.ts).
- * 카드·목록이 같이 쓰는 작은 표기 규칙(링크·증감 색·시각)도 두 벌이 되지 않게 여기 둔다. 카드의 끌기 판정(swipeStep)·호버
- * 도움말 열림 판정(tooltipOpen)도 여기(순수).
+ * 카드·목록이 같이 쓰는 작은 표기 규칙(링크·증감 색·시각)도 두 벌이 되지 않게 여기 둔다. 카드의 끌기 판정(swipeStep)·요소별
+ * 말풍선 열림 판정(anchorTipOpen)도 여기(순수).
  *
  * 노출 문턱(2초)은 kinds.SEEN_MIN_MS, po:nolog 판정은 app/no-log.ts 한 벌이다(R6·R7 — 방문 비콘과 같은 값·같은 키).
  * import는 순수 모듈(nav-back·format-time — 그리고 kinds·API 조절의 형)뿐 — "use client" 번들 규율(tests/home/home-structure.test.ts).
@@ -93,27 +93,29 @@ export function chainStep(pending: PendingStep | null, at: number, delta: 1 | -1
   return { index: s.index, wrapped: back ? false : from.wrapped || s.wrapped };
 }
 
-/** 호버 도움말이 뜨기까지 마우스가 카드 위에 머물 시간 — NN/g 툴팁 가이드: 즉시 뜨면 지나가는 마우스에도 뜬다. 키보드 포커스는
+/** 말풍선이 뜨기까지 마우스가 그 요소 위에 머물 시간 — NN/g 툴팁 가이드: 즉시 뜨면 지나가는 마우스에도 뜬다. 키보드 포커스는
  *  기다리지 않는다(포커스는 지나가는 것이 아니라 머무는 것이다). */
 export const TOOLTIP_DELAY_MS = 400;
 
-export type TooltipState = {
-  /** 마우스가 TOOLTIP_DELAY_MS 동안 카드 위에 머물렀다(패널 위도 카드 안이다). */
+/** 말풍선 하나의 재료 — 카드의 두 말풍선(종류 이름 아래의 종류 설명 · ⋯ 버튼 위의 점수 줄)이 같은 모양의 상태를 각자 채운다. */
+export type AnchorTipState = {
+  /** 마우스가 TOOLTIP_DELAY_MS 동안 **그 요소** 위에 머물렀다. */
   hover: boolean;
-  /** 키보드 포커스(:focus-visible)가 카드 안에 있다. */
+  /** 키보드 포커스(:focus-visible)가 그 요소에 있다. */
   focusVisible: boolean;
   /** 마지막 포인터가 터치다 — 터치에는 호버가 없고 ⋯ 메뉴 "왜 이 카드인가"가 그 역할이라 띄우지 않는다. */
   touch: boolean;
-  /** ⋯ 메뉴가 열려 있다 — 둘이 겹치지 않게 패널은 닫는다. */
+  /** ⋯ 메뉴가 열려 있다 — 말풍선과 메뉴가 겹치지 않게 닫는다(두 말풍선 다 — 판정은 한 벌). */
   menuOpen: boolean;
-  /** Esc로 닫았다(마우스가 카드를 떠나거나 포커스가 나가면 풀린다). */
+  /** Esc로 닫았다(마우스가 그 요소를 떠나거나 포커스가 나가면 풀린다). */
   dismissed: boolean;
 };
 
-/** 호버 도움말(role=tooltip, 카드 아래)을 보일까 — 머문 마우스 또는 키보드 포커스 중 하나, 그리고 터치가 아니고 · 메뉴가 닫혀 있고 ·
- *  Esc로 닫지 않았을 때. 줄인 움직임과 무관하다(움직이지 않는다). 패널이 뜬 동안 회전은 어차피 hover·포커스로 서 있다(isPaused) —
- *  새 멈춤 조건을 더하지 않는다. */
-export function tooltipOpen(s: TooltipState): boolean {
+/** 요소에 붙은 말풍선(role=tooltip, 카드 안)을 보일까 — 머문 마우스 또는 키보드 포커스 중 하나, 그리고 터치가 아니고 · 메뉴가 닫혀 있고 ·
+ *  Esc로 닫지 않았을 때. 종류 이름·⋯ 버튼이 이 한 판정을 나눠 쓴다(10-07 — 카드 전체 hover로 카드 **아래**에 뜨던 패널은 은퇴:
+ *  아래 목록을 가렸다. 툴팁은 설명하는 요소에 붙인다 — NN/g). 줄인 움직임과 무관하다. 말풍선이 뜬 동안 회전은 어차피 hover·포커스로
+ *  서 있다(isPaused) — 새 멈춤 조건을 더하지 않는다. */
+export function anchorTipOpen(s: AnchorTipState): boolean {
   return (s.hover || s.focusVisible) && !s.touch && !s.menuOpen && !s.dismissed;
 }
 
