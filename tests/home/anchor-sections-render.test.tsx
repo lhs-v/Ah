@@ -25,7 +25,8 @@ import {
 } from "@/app/anchor-sections";
 import { ANCHOR_HUES, RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { NAV_BAR_H } from "@/app/nav-tabs";
-import { ANCHOR_MAX, MAIN_W, RAIL_GAP, RAIL_W, SECTION_ROW_LIMIT } from "@/anchors/vocab";
+import { ANCHOR_MAX, SECTION_ROW_LIMIT } from "@/anchors/vocab";
+import { CONTENT_MAX_W, GAP, PAGE_PAD, RAIL_W, TWO_COL_MIN_W } from "@/app/home/home-scale";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 const wrap = (el: React.ReactElement) =>
@@ -287,19 +288,25 @@ describe("AnchorRail", () => {
       </AnchorRailMain>,
     );
 
-  it("AnchorRailMain — 페이지가 폭 CSS를 싣는다(레일이 없는 빈 상태에서도 MAIN_W 유지 · 넓은 화면은 레일만큼 더)", () => {
+  it("AnchorRailMain — 페이지가 폭 CSS를 싣는다(레일이 없는 빈 상태에서도 앱 공통 CONTENT_MAX_W 하나 — 넓은 화면도 같은 폭 안에서 레일을 나눈다)", () => {
     const html = renderToStaticMarkup(<AnchorRailMain><p>아직 없습니다</p></AnchorRailMain>);
     expect(html).toMatch(/^<main class="anchor-rail-main"/);
-    expect(html).toContain(`.anchor-rail-main { max-width: ${MAIN_W}px; }`);
-    expect(html).toContain(`max-width: ${MAIN_W + RAIL_W + RAIL_GAP * 2}px;`);
+    expect(html).toContain(`.anchor-rail-main { max-width: ${CONTENT_MAX_W}px; }`);
+    expect(html).toContain(`padding:${PAGE_PAD}px`);
+    // 10-07 통일 전의 값(900 · ≥1200에서 1164)이 남아 있지 않다 — 폭은 미디어 쿼리 안에서 다시 적지 않는다.
+    expect(html.match(/max-width: \d+px/g)).toEqual([`max-width: ${CONTENT_MAX_W}px`]);
+    expect(html).not.toContain("900px");
+    expect(html).not.toContain("1164px");
+    expect(html).not.toContain("1200px");
     expect(html).toContain("아직 없습니다");
   });
 
-  it("넓은 화면 격자(240px 1fr · sticky 레일 top = nav + 12)와 좁은 화면 칩 줄 폴백이 CSS 미디어 쿼리 하나로 갈린다", () => {
+  it("넓은 화면 격자(RAIL_W 240 | 1fr · 간격 GAP.column 32 · sticky 레일 top = nav + PAGE_PAD)와 좁은 화면 칩 줄 폴백이 분기 TWO_COL_MIN_W 하나로 갈린다", () => {
     const html = render(v());
-    expect(html).toContain("@media (min-width: 1200px)");
-    expect(html).toContain(`grid-template-columns: ${RAIL_W}px minmax(0, 1fr)`);
-    expect(html).toContain(`top: ${NAV_BAR_H + RAIL_GAP}px`);
+    expect(html).toContain(`@media (min-width: ${TWO_COL_MIN_W}px)`);
+    expect(html).not.toContain("1200px");
+    expect(html).toContain(`grid-template-columns: ${RAIL_W}px minmax(0, 1fr); column-gap: ${GAP.column}px;`);
+    expect(html).toContain(`top: ${NAV_BAR_H + PAGE_PAD}px; max-height: calc(100vh - ${NAV_BAR_H + PAGE_PAD * 2}px)`);
     expect(html).toContain('class="anchor-rail-narrow"');
     expect(html).toContain('class="anchor-rail-side"');
     expect(html).toContain("CONTENT");

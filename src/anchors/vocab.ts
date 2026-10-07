@@ -35,12 +35,9 @@ export const PROPOSAL_LIMIT = 3;
 export const GENERIC_SHARE = 0.3;
 
 /**
- * 앵커 절 화면(/tasks·/concepts — src/app/anchor-sections.tsx)의 치수 한 벌(2026-09-25 사용자 결정).
+ * 앵커 절 화면(/tasks·/concepts — src/app/anchor-sections.tsx)의 행 수(2026-09-25 사용자 결정).
  * SECTION_ROW_LIMIT: 전체 화면에서 절마다 보이는 행 수 — 넘으면 절 끝 "모두 보기 →"(그 절 필터 화면, 캡 없음)로 간다.
- * RAIL_W·RAIL_GAP: 넓은 화면(1200px 이상)의 왼쪽 레일 폭과 간격(px). 레일 top = NAV_BAR_H + RAIL_GAP.
- * MAIN_W: 두 목록의 본문 폭(px, 렌즈 페이지 공통 900) — 넓은 화면에서는 MAIN_W + RAIL_W + 2·RAIL_GAP로 넓어진다.
+ * 레일 폭·간격·본문 폭·분기(옛 RAIL_W 240·RAIL_GAP 12·MAIN_W 900)는 2026-10-07 통일로 src/app/home/home-scale.ts
+ * (RAIL_W·GAP.column·CONTENT_MAX_W·TWO_COL_MIN_W)가 정본 — 여기 다시 적지 않는다.
  */
 export const SECTION_ROW_LIMIT = 12;
-export const RAIL_W = 240;
-export const RAIL_GAP = 12;
-export const MAIN_W = 900;

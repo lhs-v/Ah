@@ -29,11 +29,13 @@ export const GAP = { inner: 8, block: 24, column: 32 } as const;
 
 /** 별지도 띠 높이(H5) — 배경으로 후퇴한 1/3. 첫 고정점은 스포트라이트지 별밭이 아니다. */
 export const BAND_VH = 33;
-/** 본문 최대 폭(8pt 그리드, 현행 1100 근사). */
+/** 본문 최대 폭(8pt 그리드, 현행 1100 근사). 10-07부터 앱 공통(허브·판단·훑어 고르기·견주기 — 인박스·서재·렌즈 6면·/anchors):
+ *  레일 RAIL_W 240 + 간격 GAP.column 32를 빼고도 본문 1120 − 272 = 848 ≥ 640이 남는다(아래 "앱 공통 레이아웃"). */
 export const CONTENT_MAX_W = 1120;
 /** 우측 열 최소 폭 — 업로드 독이 접히지 않는 하한. */
 export const COL_MIN_W = 300;
-/** 2단 분기점 — 이 아래는 단일 열(§3.4 order 순서가 사는 구간). */
+/** 2단 분기점 — 이 아래는 단일 열(§3.4 order 순서가 사는 구간). 10-07부터 앱의 "두 칸/한 칸" 분기 하나(홈·인박스·렌즈 레일·
+ *  /anchors 2열·리더 분할 — Material의 5단 등급은 1인 도구에 과잉). */
 export const TWO_COL_MIN_W = 960;
 
 /** 이 수 이하면 정리를 칩이 아니라 카드 1장으로 편다(H1). */
@@ -96,14 +98,24 @@ export const LIST_ROW_H = 48;
 /** 목록 행 오른쪽 끝 시각 칸 폭 — 고정이라 시각이 한 세로줄로 선다(정렬 = 훑기). "12분 전"·"09-26"이 들어가는 폭. */
 export const LIST_TIME_W = 56;
 
-// ── 인박스(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §3) ───────────────────────────────────────
-// 레일 줄 높이·수 칸은 홈 판단 대기와 같은 값(PENDING_ROW_H·PENDING_COUNT_W — 같은 흐름 목록을 두 화면이 같은 모양으로).
-// 2단 분기는 TWO_COL_MIN_W(960 — 아래면 레일이 위 가로 칩 줄). CSS(globals.css .inbox-*)가 같은 숫자를 적고
-// tests/inbox/rail-render.test.tsx가 대조한다.
+// ── 앱 공통 레이아웃(2026-10-07 목적 기반 통일 1묶음 — 홈 비율 설계 스펙 §2 표 "앱 공통" 행) ─────────────────────
+// 일관성 = "같은 일 = 같은 값"(닐슨 휴리스틱 4). 폭·레일·분기는 홈 표가 정본이고 인박스(판단)·서재·렌즈 6면(/authors·/benchmarks·
+// /concepts·/tasks·/venues·/institutions — 훑어 고르기)·/anchors(견주기)·리더(읽기+쓰기)가 여기서 import한다:
+// 본문 CONTENT_MAX_W 1120 · 분기 TWO_COL_MIN_W 960 하나 · 레일 RAIL_W 240 + 레일-본문 간격 GAP.column 32(1:3:4의 열 간격) · 페이지 여백 PAGE_PAD.
+// src/anchors/vocab.ts가 따로 적던 MAIN_W 900·RAIL_W 240·RAIL_GAP 12(렌즈 레일 분기 1200·간격 24·넓은 화면 1164)는 은퇴.
 /**
- * 레일 폭 — 흐름 줄 하나(막대 BAR_W + 여백 GAP.inner×2 + 최장 이름 "수집 복구·메타 확인" 13px×10자 ≈ 130 + 간격 GAP.inner +
- * 수 칸 PENDING_COUNT_W ≈ 197)와 최장 묶음 제목("서재에 못 들어온 논문" 11px)이 한 줄에 드는 폭. 8pt 그리드로 올림.
+ * 왼쪽 레일 폭 — Atlassian page layout LEFT_SIDEBAR 240. 인박스(흐름 레일)·렌즈(앵커 레일)는 같은 패턴(왼쪽 고정 레일 + 본문)이라 같은 값.
+ * 인박스 산식(2026-10-04 스펙 §3): 흐름 줄 하나(막대 BAR_W + 여백 GAP.inner×2 + 최장 이름 "수집 복구·메타 확인" 13px×10자 ≈ 130 +
+ * 간격 GAP.inner + 수 칸 PENDING_COUNT_W ≈ 197)와 최장 묶음 제목("서재에 못 들어온 논문" 11px)이 한 줄에 드는 폭 — 10-04의 224(8pt 올림)에서
+ * 240으로 올려도 197 < 240이라 산식은 그대로 성립한다(여유 27 → 43). 본문은 1120 − (240 + 32) = 848이 남는다.
  */
-export const INBOX_RAIL_W = 224;
-/** 페이지 좌우·위 여백 — 8pt 두 칸(좁은 화면 16px 거터). 판단 화면들이 따로 적던 "1rem"의 자리. */
+export const RAIL_W = 240;
+/** 인박스 스펙 §3·globals.css 주석이 부르는 이름 — RAIL_W의 별칭(값은 하나). */
+export const INBOX_RAIL_W = RAIL_W;
+/** 페이지 좌우·위 여백 — 8pt 두 칸(좁은 화면 16px 거터). 판단·훑어 고르기 화면들이 따로 적던 "1rem"의 자리. 렌즈 레일의 sticky top도 내비 + 이 값. */
 export const PAGE_PAD = 16;
+
+// ── 인박스(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §3) ───────────────────────────────────────
+// 레일 폭은 RAIL_W(위 앱 공통), 레일 줄 높이·수 칸은 홈 판단 대기와 같은 값(PENDING_ROW_H·PENDING_COUNT_W — 같은 흐름 목록을 두 화면이
+// 같은 모양으로). 2단 분기는 TWO_COL_MIN_W(960 — 아래면 레일이 위 가로 칩 줄). CSS(globals.css .inbox-*)가 같은 숫자를 적고
+// tests/inbox/rail-render.test.tsx가 대조한다.

@@ -1,6 +1,7 @@
 import { Fragment, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
-import { ANCHOR_MAX, MAIN_W, RAIL_GAP, RAIL_W, SECTION_ROW_LIMIT } from "@/anchors/vocab";
+import { ANCHOR_MAX, SECTION_ROW_LIMIT } from "@/anchors/vocab";
+import { CONTENT_MAX_W, GAP, PAGE_PAD, RAIL_W, TWO_COL_MIN_W } from "@/app/home/home-scale";
 import { cmpStr } from "@/lib/cmp";
 import { RESIDUAL_HUE } from "@/anchors/palette";
 import { ANCHOR_PARAM, readAnchorParam } from "./anchor-param";
@@ -10,7 +11,7 @@ import { withFrom } from "./nav-back";
 // 앵커 절 공용 부품(/tasks·/concepts — 2026-09-25 사용자 결정 · 목록 UX 정리 2026-10-01). 서버 컴포넌트, JS 없음.
 //  - 페이지네이션·탭 대신: 앵커 칩 줄(전체·공통·앵커·잔여, 개수 — 클릭 = 그 절만 = ?anchor=) + sticky 절 머리 +
 //    전체 화면은 절당 SECTION_ROW_LIMIT행 + 절 끝 "{절} … N개 모두 보기 →"(= 그 절 필터 화면 — 거기서는 캡 없이 전부).
-//  - 넓은 화면(1200px 이상)은 왼쪽 레일 = **필터만**(머리줄 "앵커 N/6"+[관리] 버튼·앵커 행·요약 숫자 타일), 좁으면 레일이 칩 줄로 접힌다 — CSS 미디어 쿼리 하나.
+//  - 넓은 화면(TWO_COL_MIN_W 960 이상 — 10-07 통일, 홈·인박스와 같은 분기)은 왼쪽 레일 = **필터만**(머리줄 "앵커 N/6"+[관리] 버튼·앵커 행·요약 숫자 타일), 좁으면 레일이 칩 줄로 접힌다 — CSS 미디어 쿼리 하나.
 //  - 정렬은 목록 맨 위 열 머리(ListHead — 편수·앵커·연도 링크, 현재 열 "▼ "·aria-current, 표 안이면 aria-sort)가, "1편 포함" 토글(?all=1)도 그 머리 마지막 칸이 맡는다.
 //  - 칩 모양·토큰은 서재 칩(library-filters.tsx)과 같다. 색은 앵커 팔레트(칩의 hue)와 기존 토큰뿐 — 새 색 없음.
 //  - URL: ?sort=recent|anchor(기본 편수순이면 뺀다) · ?all=1. 링크는 바꾸는 키만 바꾸고 나머지를 싣는다(sectionHref).
@@ -389,25 +390,27 @@ export function ListHead(props: {
   );
 }
 
+// 폭·레일·분기는 home-scale 정본(2026-10-07 목적 기반 통일 — "같은 일 = 같은 값"): 본문 CONTENT_MAX_W 1120은 좁은 화면이나 넓은 화면이나
+// 같고(옛 900 → ≥1200에서 1164 폐지), 넓은 화면(TWO_COL_MIN_W 960 이상)은 그 안을 레일 RAIL_W 240 + 간격 GAP.column 32 + 본문(1fr ≥ 848)으로
+// 나눈다. 레일 sticky top = 내비 + 페이지 위 여백 PAGE_PAD(본문이 시작하는 자리와 같은 선) · 아래도 같은 여백.
 const railCss = `
-.anchor-rail-main { max-width: ${MAIN_W}px; }
+.anchor-rail-main { max-width: ${CONTENT_MAX_W}px; }
 .anchor-rail-side { display: none; }
-@media (min-width: 1200px) {
-  .anchor-rail-main { max-width: ${MAIN_W + RAIL_W + RAIL_GAP * 2}px; }
-  .anchor-rail { display: grid; grid-template-columns: ${RAIL_W}px minmax(0, 1fr); column-gap: ${RAIL_GAP * 2}px; align-items: start; }
-  .anchor-rail-side { display: block; grid-column: 1; grid-row: 1; position: sticky; top: ${NAV_BAR_H + RAIL_GAP}px; max-height: calc(100vh - ${NAV_BAR_H + RAIL_GAP * 2}px); overflow-y: auto; }
+@media (min-width: ${TWO_COL_MIN_W}px) {
+  .anchor-rail { display: grid; grid-template-columns: ${RAIL_W}px minmax(0, 1fr); column-gap: ${GAP.column}px; align-items: start; }
+  .anchor-rail-side { display: block; grid-column: 1; grid-row: 1; position: sticky; top: ${NAV_BAR_H + PAGE_PAD}px; max-height: calc(100vh - ${NAV_BAR_H + PAGE_PAD * 2}px); overflow-y: auto; }
   .anchor-rail-body { grid-column: 2; grid-row: 1; min-width: 0; }
   .anchor-rail-narrow { display: none; }
 }
 `;
 
 /**
- * 앵커 레일 페이지의 <main> — 폭(MAIN_W, 넓은 화면은 레일만큼 더)과 레일 CSS를 페이지 쪽에서 싣는다.
+ * 앵커 레일 페이지의 <main> — 폭(CONTENT_MAX_W — 넓은 화면도 같은 폭 안에서 레일을 나눈다)과 레일 CSS를 페이지 쪽에서 싣는다.
  * 그래서 AnchorRail이 서지 않는 빈 상태("아직 … 없습니다")에서도 본문 폭이 유지된다.
  */
 export function AnchorRailMain({ children }: { children: ReactNode }) {
   return (
-    <main className="anchor-rail-main" style={{ margin: "0 auto", padding: "1rem" }}>
+    <main className="anchor-rail-main" style={{ margin: "0 auto", padding: PAGE_PAD }}>
       <style>{railCss}</style>
       {children}
     </main>
@@ -421,7 +424,7 @@ const railHeading: CSSProperties = { fontSize: 11, color: "var(--muted)", textTr
 export type RailStat = { label: string; value: number | string; href?: string };
 
 /**
- * 두 칸 레이아웃 — 넓은 화면(1200px 이상): 왼쪽 sticky 레일(필터만 — 머리줄 "앵커 N/6"+[관리]·앵커 행·요약 숫자 타일) + 본문.
+ * 두 칸 레이아웃 — 넓은 화면(TWO_COL_MIN_W 960 이상): 왼쪽 sticky 레일(필터만 — 머리줄 "앵커 N/6"+[관리]·앵커 행·요약 숫자 타일) + 본문.
  * 좁은 화면: 레일을 숨기고 본문 위에 요약 한 줄·칩 줄(오른쪽 끝 [관리]). 정렬·1편 포함은 본문의 열 머리(ListHead)가 맡는다.
  * anchorCount = 지금 앵커 수(상한 ANCHOR_MAX) — 0이면 [관리]를 강조하고 타일 아래에 안내 한 줄.
  * 전환은 CSS뿐(JS 없음) — CSS는 AnchorRailMain이 싣는다.

@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { AMBIGUOUS_MARGIN, ANCHOR_MAX, MAIN_W, OVERLAP_WARN, type AnchorKind } from "@/anchors/vocab";
+import { AMBIGUOUS_MARGIN, ANCHOR_MAX, OVERLAP_WARN, type AnchorKind } from "@/anchors/vocab";
+import { TWO_COL_MIN_W } from "@/app/home/home-scale";
 import {
   ANCHOR_GONE_LABEL, anchorAdd, anchorCandidateSearch, anchorEntityHref, anchorFailText, anchorMutate, anchorPreviewFetch, anchorRemove,
   anchorReorder, anchorStateFetch, legendRowState, moveInOrder, overlapLines, paletteAnchorKind, previewLine,
@@ -39,8 +40,9 @@ const chip: CSSProperties = { fontSize: 11, padding: "0 6px", borderRadius: 999,
 const dot = (hue: string | null): CSSProperties => ({
   flex: "0 0 10px", width: 10, height: 10, borderRadius: "50%", background: hue ?? "transparent", border: hue ? "none" : "1px dashed var(--border)", boxSizing: "border-box",
 });
+// 2열(현재 앵커 | 후보) 분기는 앱 공통 TWO_COL_MIN_W 960(10-07 통일 — 옛 900 폐지, 홈·인박스·렌즈 레일과 한 값).
 const gridCss = `.anchors-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
-@media (min-width: ${MAIN_W}px) { .anchors-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }`;
+@media (min-width: ${TWO_COL_MIN_W}px) { .anchors-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }`;
 
 export function AnchorsPageView(props: AnchorsPageViewProps) {
   const { state, busy, msg, query, hits, selected, preview, previewMsg, onMove, onRemove, onQuery, onPick, onPromote } = props;
