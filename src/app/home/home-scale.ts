@@ -54,7 +54,7 @@ export const BUTTON_PAD_X = 16;
 
 // ── 시안 D(2026-10-02 "홈 재설계 — 스포트라이트 모듈" 스펙 §5) ───────────────────────────────
 // (목록 행 LIST_ROW_H·시각 칸 LIST_TIME_W는 파일 끝 — /spotlight 표와 같이 쓰는 값이라 먼저 들어왔다.)
-/** 읽을 거리 md 본문의 행간(spotlight-card bodyStyle markdown) — 본문 13px를 여러 줄 읽는 글이라 1.3(대상·prose)보다 넉넉한 1.5(note-view 1.75와
+/** 읽을 거리 md 본문의 행간(spotlight-card bodyStyle markdown) — 본문 13px를 여러 줄 읽는 글이라 1.3(대상·prose)보다 넉넉한 1.5(note-view READ_LINE_H 1.7과
  *  13px 한 줄 사이). SPOTLIGHT_H 식과 넘침 흐림(한 줄 높이)이 같은 값을 쓴다. */
 export const PROSE_LINE_H = 1.5;
 /** 고정 높이가 담는 md 본문 줄 수 — 리드 요약 최대 821자(10-07 실DB)가 2단 카드 본문 폭(≈570px)에서 차지하는 줄 수의 추정 10(브리프).
@@ -114,6 +114,27 @@ export const RAIL_W = 240;
 export const INBOX_RAIL_W = RAIL_W;
 /** 페이지 좌우·위 여백 — 8pt 두 칸(좁은 화면 16px 거터). 판단·훑어 고르기 화면들이 따로 적던 "1rem"의 자리. 렌즈 레일의 sticky top도 내비 + 이 값. */
 export const PAGE_PAD = 16;
+
+// ── 깊이 읽기 화면(2026-10-07 목적 기반 통일 2묶음 — 홈 비율 설계 스펙 §2 표 "깊이 읽기" 행) ─────────────────────────────
+// 엔티티 상세 5면(/authors|benchmarks|concepts|tasks|institutions/[slug])·/review·논문 페이지 노트 열은 "훑어 고르기"가 아니라
+// 긴 글을 읽는 화면이라 틀·글 열·본문 글자가 따로 선다. 표·연결 목록("훑어 고르기" 재료)은 글 열 밖 틀 전폭(READ_FRAME_W).
+/** 읽기 틀 폭 — Atlassian page layout fixed-narrow 864("장문용"). 8pt(864 = 8×108). 옛 860·/review의 1120 자리. */
+export const READ_FRAME_W = 864;
+/**
+ * 글 열(measure) 폭 — 본문 문단·인용문·메모의 최대 폭. 640px / FS_READ 15px ≈ 한글 42.7자(WCAG 1.4.8 "CJK 40자" 근접,
+ * https://www.w3.org/WAI/WCAG21/Understanding/visual-presentation.html) · 영문 환산 ≈ 82자(같은 조항의 80자 상한 근접 —
+ * Butterick 45~90 · Baymard 50~75 · GOV.UK two-thirds 안). 논문 페이지 노트 열은 1920 화면에서도 이 폭을 넘지 않는다(60자 초과 방지).
+ * 옛 760(엔티티 상세 절) 자리. globals.css `.note-view` 문단 max-width는 같은 숫자를 글자 그대로 적는다(tests/home/layout-widths.test.ts 대조).
+ */
+export const READ_MEASURE_W = 640;
+/**
+ * 읽기 본문 글자 — 홈 글자 5단(FS 13·17·23·31·41) **밖의 유일한 예외**. 스케일에서 나온 값이 아니라 읽기 폭에서 도출한다:
+ * 글 열 READ_MEASURE_W 640을 WCAG 1.4.8의 CJK 40자 안팎으로 채우는 크기(640/15 ≈ 42.7자; 13이면 49자, 17이면 38자).
+ * 옛 14(lens-markdown)·14.5·15.5(note-view)·12.5(절 배너) 자리.
+ */
+export const FS_READ = 15;
+/** 읽기 본문 행간 — 1.7(WCAG 1.4.8 "문단 안 행간 1.5 이상" 위, 한글 장문 관례 1.6~1.8 안). 옛 1.6(lens-markdown)·1.65(/review)·1.75(note-view) 자리. */
+export const READ_LINE_H = 1.7;
 
 // ── 인박스(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §3) ───────────────────────────────────────
 // 레일 폭은 RAIL_W(위 앱 공통), 레일 줄 높이·수 칸은 홈 판단 대기와 같은 값(PENDING_ROW_H·PENDING_COUNT_W — 같은 흐름 목록을 두 화면이

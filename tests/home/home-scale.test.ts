@@ -12,6 +12,7 @@ import {
   CHIP_MIN_H, TWO_COL_MIN_W, LIST_ROW_H, LIST_TIME_W, RADIUS,
   SPOTLIGHT_H, PROSE_LINE_H, PROSE_LINES, PENDING_ROW_H, PENDING_COUNT_W, CTRL, ALERT_H,
   BAR_W, TAG_RADIUS, DOT_D, ROW_BAR_ALPHA, RAIL_W, INBOX_RAIL_W, PAGE_PAD,
+  READ_FRAME_W, READ_MEASURE_W, FS_READ, READ_LINE_H,
 } from "@/app/home/home-scale";
 
 describe("home-scale — §2 비율 표", () => {
@@ -142,6 +143,41 @@ describe("home-scale — 앱 공통 레이아웃(2026-10-07 통일 1묶음)", ()
     expect(PAGE_PAD).toBe(GAP.inner * 2);
     expect(TWO_COL_MIN_W).toBe(960);
     expect(TWO_COL_MIN_W).toBeGreaterThan(RAIL_W + GAP.column + 640); // 분기 바로 위에서도 본문 640 이상
+  });
+});
+
+// 2026-10-07 목적 기반 레이아웃 통일 2묶음 — 깊이 읽기 화면(엔티티 상세 5면·/review·노트 열)의 틀·글 열·본문 글자(스펙 §2 표 "깊이 읽기" 행).
+describe("home-scale — 깊이 읽기(2026-10-07 통일 2묶음)", () => {
+  it("틀 864는 8pt(Atlassian fixed-narrow) · 글 열 640은 틀 안에 들고 틀보다 좁다", () => {
+    expect(READ_FRAME_W).toBe(864);
+    expect(READ_FRAME_W % 8).toBe(0);
+    expect(READ_MEASURE_W).toBe(640);
+    expect(READ_MEASURE_W % 8).toBe(0);
+    expect(READ_MEASURE_W).toBeLessThan(READ_FRAME_W);
+    expect(READ_FRAME_W).toBeLessThan(CONTENT_MAX_W); // 읽기 틀은 훑어 고르기 틀보다 좁다
+    // 레일이 있는 화면의 본문(1120 − 272 = 848)도 글 열 640을 품는다(1묶음 산식과 이어진다)
+    expect(CONTENT_MAX_W - (RAIL_W + GAP.column)).toBeGreaterThanOrEqual(READ_MEASURE_W);
+  });
+
+  it("본문 15는 FS 5단 밖의 유일한 예외 — 스케일이 아니라 글 열에서 도출: 640/15 ≈ 42.7자(WCAG 1.4.8 CJK 40 근접, 45 이하) · 영문 환산 ≤ 90", () => {
+    expect(FS_READ).toBe(15);
+    expect((FS as readonly number[]).includes(FS_READ)).toBe(false); // 5단의 값이 아니다
+    expect(FS_READ).toBeGreaterThan(FS[0]);
+    expect(FS_READ).toBeLessThan(FS[1]); // 13과 17 사이 — 표 밖 크기를 하나만 더 둔다
+    const cjkChars = READ_MEASURE_W / FS_READ;
+    expect(cjkChars).toBeCloseTo(42.67, 1);
+    expect(cjkChars).toBeGreaterThanOrEqual(40);
+    expect(cjkChars).toBeLessThanOrEqual(45);
+    // 영문 환산(한글 1자 ≈ 영문 ~1.9자 — 42.7 × 1.92 ≈ 82) — WCAG 80 상한 근접, Butterick 45~90 안
+    const latinChars = cjkChars * 1.92;
+    expect(latinChars).toBeGreaterThanOrEqual(45);
+    expect(latinChars).toBeLessThanOrEqual(90);
+  });
+
+  it("행간 1.7 — WCAG 1.4.8의 1.5 이상, 홈 prose 1.5보다 넉넉(장문)", () => {
+    expect(READ_LINE_H).toBe(1.7);
+    expect(READ_LINE_H).toBeGreaterThanOrEqual(1.5);
+    expect(READ_LINE_H).toBeGreaterThan(PROSE_LINE_H);
   });
 });
 
