@@ -6,7 +6,7 @@
  *                      키 = paper_claim:<paperId>:<md sha256 앞 8자>(요약이 다시 생성되면 새 카드 — 노출 기록도 새로). 1차의 첫 문장·앵커 인용은 뺐다.
  *   note_*             정리 노트의 네 절(background·problems·limitations·use_cases — NOTE_SECTION_KINDS) — status ok ∧ md 있음. 한 수집기가
  *                      paper_notes 한 질의로 네 종류를 낸다(한 질의를 나누는 종류 묶음 — paper_events와 같은 단위). 실험 결과 절(2,500자)은 쓰지 않는다.
- *                      키 = <kind>:<paperId>:<md 해시>.
+ *                      키 = <kind>:<paperId>:<md 해시>. 목적지 = /papers/<id>#note-sec-<절>(노트 절 id — notes/types noteSectionElementId).
  *   paper_reception    이 논문을 인용한 문장(paper_reception) 중 논문당 **한 건**: citing_title 있음 ∧ 본문 60~300자 ∧ 코드·표 조각 아님
  *                      (`//`·`{`·`;`·`|`·`http` 없음, 영문자+공백 비율 ≥ 0.8) 중 영향력 인용(is_influential) → 의도(intent) 있음 → 길이가 150자에
  *                      가까운 순(동률은 id). 맞는 행이 없으면 그 논문은 카드 없음. 키 = paper_reception:<paperId>:<receptionId>(1차 그대로).
@@ -26,7 +26,7 @@ import { createHash } from "node:crypto";
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { authors, entitySections, methods, paperNotes, paperReception, papers } from "@/db/schema";
-import { getNoteSummary, type NoteSectionKey, type NoteSections } from "@/notes/types";
+import { getNoteSummary, noteSectionElementId, type NoteSectionKey, type NoteSections } from "@/notes/types";
 import { cmpStr } from "@/lib/cmp";
 import type { KindId } from "@/spotlight/kinds";
 import type { CardDraft } from "@/spotlight/types";
@@ -115,7 +115,8 @@ const noteSections: Collector = {
         out.push({
           key: `${kind}:${r.id}:${summaryHash(sec.md)}`, kind, subjectKind: "paper", subjectId: r.id,
           payload: { title: r.title, section, md: sec.md } as CardDraft<NoteSectionKind>["payload"],
-          href: hrefOf.paper(r.id), anchorKey: anchorKeyOf(anchors, [r.id]), occurredAt: r.updatedAt,
+          // 목적지 = 논문 페이지의 그 절(개요 탭이 기본이고 note-view가 절마다 id를 준다 — noteSectionElementId 한 계약, PDF 역점프와 같은 id)
+          href: `${hrefOf.paper(r.id)}#${noteSectionElementId(section)}`, anchorKey: anchorKeyOf(anchors, [r.id]), occurredAt: r.updatedAt,
           magnitudeRaw: bodyMagnitude(kind, sec.md), verify: READING_VERIFY, paperIds: [r.id], actor: "system", subjectAlive: true,
         });
       }

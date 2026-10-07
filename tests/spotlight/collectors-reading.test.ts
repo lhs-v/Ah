@@ -11,7 +11,7 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { authors, entitySections, methods, paperAuthors, paperMethods, paperNotes, paperReception, papers } from "@/db/schema";
-import { SUMMARY_KEY } from "@/notes/types";
+import { SUMMARY_KEY, noteSectionElementId } from "@/notes/types";
 import { buildCollectCtx } from "@/spotlight/collectors/ctx";
 import {
   NOTE_SECTION_KINDS, READING_COLLECTORS, READING_MEDIAN_CHARS, RECEPTION_MAX_CHARS, RECEPTION_MIN_CHARS, isReadableReception, joinSections,
@@ -119,7 +119,8 @@ describe("note_sections — 노트 절 네 종류(한 수집기)", () => {
     expect(ds.map((d) => d.kind).sort()).toEqual(["note_background", "note_use_cases"]);
     const bg = ds.find((d) => d.kind === "note_background")!;
     expect(bg).toMatchObject({
-      key: `note_background:${p.id}:${summaryHash("배경 md")}`, subjectKind: "paper", subjectId: p.id, href: `/papers/${p.id}`, occurredAt: updatedAt,
+      // 목적지 = 논문 페이지의 그 절(note-view 절 id — noteSectionElementId 계약, 개요 탭이 기본)
+      key: `note_background:${p.id}:${summaryHash("배경 md")}`, subjectKind: "paper", subjectId: p.id, href: `/papers/${p.id}#${noteSectionElementId("background")}`, occurredAt: updatedAt,
       payload: { title: "ELMo", section: "background", md: "배경 md" }, verify: 1, actor: "system", subjectAlive: true, paperIds: [p.id],
     });
     expect(bg.magnitudeRaw).toBeCloseTo([...("배경 md")].length / READING_MEDIAN_CHARS.note_background, 6);
@@ -130,6 +131,7 @@ describe("note_sections — 노트 절 네 종류(한 수집기)", () => {
     const lim = only(await collect(db), "note_limitations");
     expect(lim).toHaveLength(1);
     expect(lim[0].key).toBe(`note_limitations:${p.id}:${summaryHash(limits)}`);
+    expect(lim[0].href).toBe(`/papers/${p.id}#note-sec-limitations`);
     expect((lim[0].payload as PayloadOf["note_limitations"]).md).toBe(limits); // LaTeX·목록 그대로
   });
 
