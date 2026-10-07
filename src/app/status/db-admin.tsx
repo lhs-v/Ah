@@ -3,7 +3,10 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiCall, serverError } from "@/app/api-call";
+import { FS, FS_BADGE, GAP, RADIUS } from "@/app/home/home-scale";
 
+// 글자·모서리·간격은 홈 표 값(10-07 통일 3묶음 — 상태 화면 한 장은 리터럴까지): 본문 FS[0] 13(옛 12·13), 보조 FS_BADGE 11, 카드·입력 모서리 RADIUS 6(옛 8·6),
+// 간격 GAP.inner 8(옛 6·8·10). 입력·버튼의 rem 안쪽 여백은 컨트롤 치수라 그대로(4묶음).
 // §10 DB 관리(07-19) — 논문 완전 삭제. 서재엔 없고 여기서만(운영 작업). 2단계 확인(제목 재입력)으로
 // 오조작 방지. 검색은 팔레트 API 재사용(논문 id·제목·저자) — 별도 검색 API 불요.
 
@@ -66,7 +69,7 @@ export default function DbAdmin() {
 
   return (
     <div>
-      <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 0, marginBottom: 8 }}>
+      <p style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 0, marginBottom: GAP.inner }}>
         <span style={{ color: "var(--err)" }}>⚠ 위험</span> — 논문을 코퍼스에서 영구 제거합니다. 하이라이트·위키·인용 관계·임베딩·PDF가 모두 삭제되며 되돌릴 수 없습니다.
       </p>
 
@@ -74,18 +77,18 @@ export default function DbAdmin() {
         value={q}
         onChange={(e) => setQ(e.target.value)}
         placeholder="삭제할 논문 제목 검색(2자+)"
-        style={{ width: "100%", maxWidth: 360, padding: "0.35rem 0.6rem", fontSize: 13, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)" }}
+        style={{ width: "100%", maxWidth: 360, padding: "0.35rem 0.6rem", fontSize: FS[0], background: "var(--surface)", border: "1px solid var(--border)", borderRadius: RADIUS, color: "var(--text)" }}
       />
 
       {matches.length > 0 && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner, marginTop: GAP.inner }}>
           {matches.map((p) => (
-            <div key={p.id} style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.5rem 0.7rem" }}>
+            <div key={p.id} style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: GAP.inner, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: RADIUS, padding: `${GAP.inner}px ${GAP.inner * 2}px` }}>
               <span style={{ minWidth: 0 }}>
-                <span style={{ fontSize: 13, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "block" }}>{p.label}</span>
-                {p.sub && <span style={{ fontSize: 11, color: "var(--muted)" }}>{p.sub}</span>}
+                <span style={{ fontSize: FS[0], color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "block" }}>{p.label}</span>
+                {p.sub && <span style={{ fontSize: FS_BADGE, color: "var(--muted)" }}>{p.sub}</span>}
               </span>
-              <button onClick={() => openConfirm(p)} disabled={busy} style={{ flex: "0 0 auto", fontSize: 12, padding: "0.25rem 0.6rem", borderRadius: 6, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--err)", cursor: "pointer" }}>
+              <button onClick={() => openConfirm(p)} disabled={busy} style={{ flex: "0 0 auto", fontSize: FS[0], padding: "0.25rem 0.6rem", borderRadius: RADIUS, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--err)", cursor: "pointer" }}>
                 삭제
               </button>
             </div>
@@ -94,32 +97,32 @@ export default function DbAdmin() {
       )}
 
       {selected && (
-        <div style={{ marginTop: 10, background: "var(--surface)", border: "1px solid var(--err)", borderRadius: 8, padding: "0.7rem 0.8rem" }}>
-          <div style={{ fontSize: 13, color: "var(--err)", fontWeight: 600, marginBottom: 4 }}>⚠ 영구 삭제 — 되돌릴 수 없음</div>
-          <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8 }}>
+        <div style={{ marginTop: GAP.inner, background: "var(--surface)", border: "1px solid var(--err)", borderRadius: RADIUS, padding: `${GAP.inner}px ${GAP.inner * 2}px` }}>
+          <div style={{ fontSize: FS[0], color: "var(--err)", fontWeight: 600, marginBottom: GAP.inner / 2 }}>⚠ 영구 삭제 — 되돌릴 수 없음</div>
+          <div style={{ fontSize: FS[0], color: "var(--muted)", marginBottom: GAP.inner }}>
             {preview
               ? `하이라이트 ${preview.highlights} · 인용 관계 ${preview.citations} · PDF · 임베딩이 모두 삭제됩니다.`
               : "관련 데이터가 모두 삭제됩니다."}
           </div>
-          <div style={{ fontSize: 12, color: "var(--text)", marginBottom: 4 }}>확인: 아래에 제목을 정확히 입력하세요</div>
+          <div style={{ fontSize: FS[0], color: "var(--text)", marginBottom: GAP.inner / 2 }}>확인: 아래에 제목을 정확히 입력하세요</div>
           <input
             value={confirmText}
             onChange={(e) => setConfirmText(e.target.value)}
             placeholder={selected.label}
-            style={{ width: "100%", maxWidth: 360, padding: "0.35rem 0.6rem", fontSize: 13, background: "var(--bg, #0d1220)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)" }}
+            style={{ width: "100%", maxWidth: 360, padding: "0.35rem 0.6rem", fontSize: FS[0], background: "var(--bg, #0d1220)", border: "1px solid var(--border)", borderRadius: RADIUS, color: "var(--text)" }}
           />
-          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-            <button onClick={() => { setSelected(null); setConfirmText(""); }} disabled={busy} style={{ fontSize: 12, padding: "0.3rem 0.8rem", borderRadius: 6, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)", cursor: "pointer" }}>
+          <div style={{ display: "flex", gap: GAP.inner, marginTop: GAP.inner }}>
+            <button onClick={() => { setSelected(null); setConfirmText(""); }} disabled={busy} style={{ fontSize: FS[0], padding: "0.3rem 0.8rem", borderRadius: RADIUS, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)", cursor: "pointer" }}>
               취소
             </button>
-            <button onClick={doDelete} disabled={!canDelete} style={{ fontSize: 12, padding: "0.3rem 0.8rem", borderRadius: 6, border: `1px solid ${canDelete ? "var(--err)" : "var(--border)"}`, background: canDelete ? "#3a1a1a" : "var(--surface)", color: canDelete ? "var(--err)" : "var(--muted)", cursor: canDelete ? "pointer" : "default", fontWeight: 600 }}>
+            <button onClick={doDelete} disabled={!canDelete} style={{ fontSize: FS[0], padding: "0.3rem 0.8rem", borderRadius: RADIUS, border: `1px solid ${canDelete ? "var(--err)" : "var(--border)"}`, background: canDelete ? "#3a1a1a" : "var(--surface)", color: canDelete ? "var(--err)" : "var(--muted)", cursor: canDelete ? "pointer" : "default", fontWeight: 600 }}>
               {busy ? "삭제 중…" : "영구 삭제"}
             </button>
           </div>
         </div>
       )}
 
-      {msg && <div style={{ marginTop: 8, fontSize: 12, color: "var(--muted)" }}>{msg}</div>}
+      {msg && <div style={{ marginTop: GAP.inner, fontSize: FS[0], color: "var(--muted)" }}>{msg}</div>}
     </div>
   );
 }

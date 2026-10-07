@@ -45,6 +45,14 @@ describe("EntityFeedSection", () => {
     expect(html).toContain("Attention Is All You Need · 새 근거 반영");
   });
 
+  it("한 줄 행(10-07 통일 3묶음) — 시각은 상대 · 절대 한 줄 병기(옛 10px 둘째 줄 없음) · 행 높이 32 · 절 제목은 FS_BADGE 11 자간 0.8", () => {
+    const html = render([{ ...base, kind: "method", slug: "softmax", name: "Softmax", action: "update", actor: "llm", reason: "x" }]);
+    expect(html).toContain("1시간 전 · ");
+    expect(html).not.toContain("font-size:10px");
+    expect(html).toContain("min-height:32px;padding:0 8px");
+    expect(html).toMatch(/<h2 style="font-size:11px;font-weight:600;letter-spacing:0.8px;text-transform:uppercase/);
+  });
+
   it("분야 행은 /tasks/<slug> 링크 — kind로 경로가 갈린다", () => {
     const html = render([
       { ...base, kind: "task", slug: "language-modelling", name: "Language Modelling",

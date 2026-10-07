@@ -14,6 +14,23 @@ import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { SECTION_LABEL_BY_KIND, actionLabel } from "@/app/entity-labels";
 import { withFrom } from "@/app/nav-back";
 import { fmtAbs, fmtWhen } from "@/app/format-time";
+import { FS, FS_BADGE, GAP, TABLE_ROW_H } from "@/app/home/home-scale";
+
+// /status 화면 공용 치수(10-07 통일 3묶음 — 상태 화면은 글자 리터럴까지 홈 표 값으로). page.tsx(실행 이력·절 머리)가 같이 쓴다 —
+// page.tsx는 Next 규약상 다른 값을 export할 수 없어 피드 부품 파일이 정본 자리다.
+/** 절 제목 — 홈 표의 섹션 라벨(FS_BADGE 11 · 자간 0.8 · 대문자 · 흐린색; pending-block·next-read-block과 같은 글자). 옛 15px 600. */
+export const SECTION_H2: React.CSSProperties = {
+  fontSize: FS_BADGE, fontWeight: 600, letterSpacing: 0.8, textTransform: "uppercase", color: "var(--muted)", margin: `0 0 ${GAP.inner}px`,
+};
+/** 이력·피드 행 — 견주기(표)와 같은 한 줄 행(TABLE_ROW_H 32 · 좌우 GAP.inner · 위아래 여백 0 · 본문 FS[0]). 옛 "0.45rem 0.4rem"·12/10/13px. */
+export const LINE_ROW: React.CSSProperties = {
+  display: "flex", alignItems: "center", gap: GAP.inner, minHeight: TABLE_ROW_H, padding: `0 ${GAP.inner}px`,
+  borderBottom: "1px solid var(--border)", minWidth: 0, fontSize: FS[0],
+};
+/** 시각 칸 폭 — 한 줄 행이라 상대·절대를 "3분 전 · 09-23 11:57" 한 줄로 병기(절대 병기는 사용자 요청 08-06): 13px ≈ 19자 → 152(8pt). 옛 84 두 줄. */
+export const TIME_COL_W = 152;
+export const timeCell: React.CSSProperties = { flex: `0 0 ${TIME_COL_W}px`, color: "var(--muted)", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
+export const clip: React.CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
 
 function feedRow(r: FeedRow, i: number, now: number) {
   // 뒷부분(논문명 · reason)은 **LLM 행에만** — user_edit 행은 sourcePaperTitle·reason이 계약상
@@ -26,25 +43,19 @@ function feedRow(r: FeedRow, i: number, now: number) {
   // 막고, href 계약 자체는 여전히 여기 렌더 테스트가 못박는다).
   const href = withFrom(ENTITY_PAGE_HREF[r.kind](r.slug), "/status");
   return (
-    /* 실행 이력 행과 같은 행 문법 — flex·상대+절대 시각 2줄 84px 열(status/page.tsx runRow). */
-    <div key={i} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
-      <span style={{ flex: "0 0 84px", display: "flex", flexDirection: "column", gap: 1 }}>
-        <span style={{ fontSize: 12, color: "var(--muted)" }}>{fmtWhen(r.createdAt, now)}</span>
-        <span style={{ fontSize: 10, color: "var(--muted)", opacity: 0.75 }}>{fmtAbs(r.createdAt)}</span>
-      </span>
-      <Link
-        href={href}
-        title={r.name}
-        style={{ flex: "0 0 150px", fontSize: 13, color: "var(--link)", textDecoration: "none", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
-      >
+    /* 실행 이력 행과 같은 행 문법(LINE_ROW — status/page.tsx runRow) — 시각 한 줄 병기 열 TIME_COL_W. 이름 150·절 72·행위 56은 그 칸의 가장 긴 글자가
+       한 줄에 드는 폭(열 순서 = 중요도: 언제 → 무엇이 → 어느 절이 → 어떻게 → 근거). */
+    <div key={i} style={LINE_ROW}>
+      <span style={timeCell}>{fmtWhen(r.createdAt, now)} · {fmtAbs(r.createdAt)}</span>
+      <Link href={href} title={r.name} style={{ flex: "0 0 150px", color: "var(--link)", textDecoration: "none", ...clip }}>
         {r.name}
       </Link>
-      <span style={{ flex: "0 0 72px", fontSize: 12, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+      <span style={{ flex: "0 0 72px", color: "var(--muted)", ...clip }}>
         {SECTION_LABEL_BY_KIND[r.kind][r.sectionKey]}
       </span>
       {/* actionLabel — FeedRow.action은 string(SQL 필터라 안 좁혀짐)이라 폴백 조회(entity-labels.ts). */}
-      <span style={{ flex: "0 0 56px", fontSize: 12, color: "var(--text)" }}>{actionLabel(r.action)}</span>
-      <span style={{ flex: "1 1 auto", minWidth: 0, fontSize: 12, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={detail}>
+      <span style={{ flex: "0 0 56px", color: "var(--text)" }}>{actionLabel(r.action)}</span>
+      <span style={{ flex: "1 1 auto", minWidth: 0, color: "var(--muted)", ...clip }} title={detail}>
         {detail}
       </span>
     </div>
@@ -56,8 +67,8 @@ export function EntityFeedSection(props: { rows: FeedRow[]; now: number }) {
   if (rows.length === 0) return null; // 0건이면 섹션 자체 생략 — 빈 틀은 정보가 없다(변경 소식과 같은 판단)
   return (
     <section>
-      <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>페이지 갱신</h2>
-      <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 0, marginBottom: 8 }}>
+      <h2 style={SECTION_H2}>페이지 갱신</h2>
+      <p style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 0, marginBottom: GAP.inner }}>
         개념·태스크·벤치마크·저자·기관 페이지의 절 본문이 실제로 바뀐 기록 — LLM 보강(절 보강 · 저자·기관 검증기)과 내 직접 수정.
       </p>
       <div>{rows.map((r, i) => feedRow(r, i, now))}</div>
