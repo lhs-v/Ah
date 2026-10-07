@@ -32,7 +32,7 @@ import { CONTENT_MAX_W, GAP } from "./home/home-scale";
 export const dynamic = "force-dynamic";
 
 const NO_COUNTS: InboxCounts = { repair: 0, author: 0, alias: 0, citation: 0, venue: 0, concept: 0 };
-const NO_SPOTLIGHT: { deck: CardView[] } = { deck: [] };
+const NO_SPOTLIGHT: { deck: CardView[]; news: CardView[] } = { deck: [], news: [] };
 
 /** 곁가지 로더의 실패는 그 자리가 비는 것으로 끝낸다 — 홈 전체를 세우지 않는다(R22). 무음은 금지라 한 줄은 남긴다.
  *  읽기 재료(loadHomeData)는 여기 태우지 않는다 — 그것이 없으면 홈이 할 말이 없으니 오류 경계가 맡는다.

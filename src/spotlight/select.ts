@@ -4,14 +4,24 @@
  * 덱(buildDeck): 첫 장은 최고점에 고정한다(클릭이 첫 장에 쏠린다 — 40~84%). 나머지는 가중 비복원 추첨이다. 점수순으로만
  * 채우면 같은 상위권이 매번 같은 순서로 돌고, 추첨이면 낮은 점수도 가끔 얼굴을 비춘다(가중치 바닥 0.05).
  * 장수를 고정하지 않는 이유(SP7): 덱이 추첨이라 "5장 중 2"처럼 번호를 붙이면 거짓이 된다. 최대 8장이고 모자라면 모자란 대로다.
- * 목록은 따로 고르지 않는다 — 홈의 서재 소식 목록 = 지금 도는 덱 그 자체(SP9, 사용자 결정 "목록 = 지금 돌고 있는 카드 전부").
+ * 두 덱(10-07 시안 C — 스펙 §4): 홈의 큰 카드 자리는 **읽을 거리 덱**(reading 갈래만, 최대 READING_DECK_MAX, 종류 균형)이 돌고, 서재 소식
+ * 목록은 **변화 덱**(그 밖 네 갈래, DECK_MAX, 갈래 균형 — 규칙 그대로)이다. 둘 다 이 buildDeck이 고른다(balance 인자만 다르다).
+ * 목록은 변화 덱을 따로 고르지 않고 그 덱 자체를 그린다(SP9의 "목록 = 덱"은 변화 덱에 대해 그대로).
  */
 import { cmpStr } from "@/lib/cmp";
-import type { Family } from "./kinds";
+import { KIND_IDS, KIND_META } from "./kinds";
 import type { ScoredCard } from "./types";
 
-/** 덱 최대 장수 = 목록 행 수(목록이 곧 덱 — 스펙 §5 DECK_MAX, 홈의 기존 FEED_MAX 5를 대체). */
+/** 변화 덱 최대 장수 = 목록 행 수(목록이 곧 변화 덱 — 스펙 §5 DECK_MAX, 홈의 기존 FEED_MAX 5를 대체). */
 export const DECK_MAX = 8;
+/** 읽을 거리 덱 최대 장수 — 카드 한 장이 6~12초 돌고 목록이 따로 있으니 한 바퀴가 1분 안쪽(6 × ≤12초)이면 다음 덱으로 넘어간다.
+ *  종류 셋이 ⌈6 ÷ 3⌉ = 2장씩 고르게 든다(kind 균형). */
+export const READING_DECK_MAX = 6;
+/** 읽을 거리 종류 수(kinds.ts의 reading 갈래) — kind 균형의 종류당 상한 = ⌈max ÷ 이 수⌉. 종류를 더하면 상한이 따라 내려간다. */
+const READING_KIND_COUNT = KIND_IDS.filter((k) => KIND_META[k].family === "reading").length;
+/** 덱 균형의 축 — family = 한 갈래가 절반 초과 금지(변화 덱, 스펙 §4 ③) · kind = 한 종류가 ⌈max ÷ 종류 수⌉ 초과 금지(읽을 거리 덱 —
+ *  갈래가 하나뿐이라 갈래 균형은 아무 일도 하지 않는다. 종류 셋이 고르게 돌아야 핵심 주장만 여섯 장이 되지 않는다). */
+export type DeckBalance = "family" | "kind";
 /** 추첨 가중치 바닥 — 점수가 0에 가까운 카드도 완전히 묻히지 않게. */
 export const WEIGHT_FLOOR = 0.05;
 /** 장당 시간(ms) = clamp(MIN, BASE + 단위 × 1000 ÷ CHARS_PER_SEC, MAX). 최소 5~7초·읽기 속도(NN/g). 단위는 한글 환산
@@ -52,12 +62,13 @@ function weightedPick(items: ScoredCard[], rng: () => number): ScoredCard {
  * 제약은 매 장마다 판정하고, 맞는 후보가 없으면 마지막 제약부터 푼다(스펙 §4):
  *   ① 같은 대상 1장 — 풀지 않는다(같은 논문이 덱에 두 번이면 회전이 같은 말을 반복한다). 맞는 후보 0 = 덱 끝.
  *   ② 같은 종류 연달아 금지.
- *   ③ 한 갈래가 절반 초과 금지 — 갈래당 floor(max/2)장까지(8장이면 4).
+ *   ③ 균형 — balance "family"(기본): 한 갈래가 절반 초과 금지, 갈래당 floor(max/2)장까지(8장이면 4) ·
+ *        balance "kind"(읽을 거리 덱): 한 종류가 ⌈max ÷ 읽을 거리 종류 수⌉ 초과 금지(6장·3종이면 2).
  *   ①②③ → (③ 풂) ①② → (② 풂) ①.
  * ①은 추첨 전에 후보를 **대상별 최고점 1장**으로 줄여 지킨다. 뽑힌 뒤에 같은 대상을 빼는 방식이면 카드가 여럿인 대상이
  * 장수만큼 더 자주 뽑히고, 최고점이 아닌 장(같은 논문의 덜 중요한 소식)이 그 대상을 대표할 수 있다.
  */
-export function buildDeck(cards: ScoredCard[], rng: () => number, max: number = DECK_MAX): ScoredCard[] {
+export function buildDeck(cards: ScoredCard[], rng: () => number, max: number = DECK_MAX, balance: DeckBalance = "family"): ScoredCard[] {
   if (max <= 0 || cards.length === 0) return [];
   const seenSubjects = new Set<string>();
   const pool = [...cards].sort(byScore).filter((c) => {
@@ -68,19 +79,21 @@ export function buildDeck(cards: ScoredCard[], rng: () => number, max: number = 
   });
   const first = pool.shift()!;
   const deck: ScoredCard[] = [first];
-  const perFamily = new Map<Family, number>([[first.family, 1]]);
-  const familyCap = Math.floor(max / 2);
+  // 균형의 축(갈래 또는 종류)별 장수와 상한 — 축이 달라도 걷는 규칙은 하나다.
+  const groupOf = (c: ScoredCard): string => (balance === "family" ? c.family : c.kind);
+  const cap = balance === "family" ? Math.floor(max / 2) : Math.ceil(max / READING_KIND_COUNT);
+  const perGroup = new Map<string, number>([[groupOf(first), 1]]);
 
   while (deck.length < max) {
     if (pool.length === 0) break; // 대상별 1장으로 줄였고 뽑힌 장은 빠지므로 남은 후보는 전부 ①을 지킨다
     const lastKind = deck[deck.length - 1].kind;
     const noRepeat = pool.filter((c) => c.kind !== lastKind);
-    const balanced = noRepeat.filter((c) => (perFamily.get(c.family) ?? 0) < familyCap);
+    const balanced = noRepeat.filter((c) => (perGroup.get(groupOf(c)) ?? 0) < cap);
     const eligible = balanced.length > 0 ? balanced : noRepeat.length > 0 ? noRepeat : pool;
     const pick = weightedPick(eligible, rng);
     deck.push(pick);
     pool.splice(pool.indexOf(pick), 1);
-    perFamily.set(pick.family, (perFamily.get(pick.family) ?? 0) + 1);
+    perGroup.set(groupOf(pick), (perGroup.get(groupOf(pick)) ?? 0) + 1);
   }
   return deck;
 }

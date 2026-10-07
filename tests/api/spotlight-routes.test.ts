@@ -46,6 +46,8 @@ function draft<K extends KindId>(kind: K, payload: PayloadOf[K], over: Partial<S
 let mergeId = "";
 let hubId = "";
 let expiredId = "";
+let claimId = "";
+let receptionId = "";
 beforeAll(async () => {
   const db = await dbPromise;
   const old = draft("citation_milestone", { title: "Old News", threshold: 1000, to: 1012, fromAt: null, toAt: new Date().toISOString() });
@@ -53,21 +55,26 @@ beforeAll(async () => {
     draft("concept_merge", { fromName: "Self-Attn", toName: "Self-Attention", papers: 5 }, { subjectKind: "method" }),
     draft("unopened_hub", { title: "BERT", citedInLibrary: 12, citations: 90000 }),
     old,
+    // 읽을 거리(10-07 두 덱) — 덱 API는 이 갈래만 돌려준다(변화 카드는 홈 목록 몫)
+    draft("paper_claim", { title: "LDM", summary: "요약 문장.", quote: "quote", page: 1 }),
+    draft("paper_reception", { title: "ULMFiT", citingTitle: "Citer", intent: null, text: "t".repeat(80), influential: false }),
   ], new Date());
   await expireMissing(db, [], ["citation_milestone"], new Date()); // 이번 회차에 나오지 않은 일 — expired
   const cards = await listCards(db, { statuses: ["active", "expired"] });
   mergeId = cards.find((c) => c.kind === "concept_merge")!.id;
   hubId = cards.find((c) => c.kind === "unopened_hub")!.id;
   expiredId = cards.find((c) => c.key === old.key)!.id;
+  claimId = cards.find((c) => c.kind === "paper_claim")!.id;
+  receptionId = cards.find((c) => c.kind === "paper_reception")!.id;
 });
 
 describe("GET /api/spotlight/deck", () => {
-  it("200 { deck: CardView[] }(R10) — 첫 장은 최고점(병합 1.0 > 서재의 중심 논문 0.45×1.15) · 만료 카드 없음 · href에 ?from 없음", async () => {
+  it("200 { deck: CardView[] }(R10) — 읽을 거리 갈래만(변화 카드는 홈 목록 몫) · 첫 장은 그 덱의 최고점(핵심 주장 0.6 > 남들은 0.5) · href에 ?from 없음", async () => {
     const res = await getDeck();
     expect(res.status).toBe(200);
     const { deck } = (await res.json()) as { deck: View[] };
-    expect(deck.map((c) => c.id).sort()).toEqual([mergeId, hubId].sort());
-    expect(deck[0].id).toBe(mergeId);
+    expect(deck.map((c) => c.id).sort()).toEqual([claimId, receptionId].sort()); // 병합(1.0)·중심 논문·만료 카드는 없다
+    expect(deck[0].id).toBe(claimId);
     expect(typeof deck[0].dwellMs).toBe("number");
     expect(deck.every((c) => !c.href.includes("from="))).toBe(true);
   });
@@ -135,10 +142,14 @@ describe("POST /api/spotlight/feedback { cardId, action }", () => {
   });
   it("dismiss → 덱에서 빠진다 · restore → 되살아난다 · 숨기지 않은 카드의 restore는 아무것도 바꾸지 않는다", async () => {
     const db = await dbPromise;
+    expect(await (await postFeedback(post("feedback", { cardId: receptionId, action: "dismiss" }))).json()).toEqual({ ok: true, status: "dismissed" });
+    expect(await deckIds()).toEqual([claimId]);
+    expect(await (await postFeedback(post("feedback", { cardId: receptionId, action: "restore" }))).json()).toEqual({ ok: true, status: "active" });
+    expect((await getCard(db, receptionId))!.status).toBe("active");
+    expect((await deckIds()).sort()).toEqual([claimId, receptionId].sort());
+    // 변화 카드의 숨김·복구도 같은 라우트 — 덱 API에는 애초에 없으니 덱으로는 보이지 않는다
     expect(await (await postFeedback(post("feedback", { cardId: hubId, action: "dismiss" }))).json()).toEqual({ ok: true, status: "dismissed" });
-    expect(await deckIds()).toEqual([mergeId]);
     expect(await (await postFeedback(post("feedback", { cardId: hubId, action: "restore" }))).json()).toEqual({ ok: true, status: "active" });
-    expect((await getCard(db, hubId))!.status).toBe("active");
     expect(await (await postFeedback(post("feedback", { cardId: mergeId, action: "restore" }))).json()).toEqual({ ok: true, status: "active" });
   });
   it("만료 카드 — dismiss·restore 둘 다 상태를 바꾸지 않고 지금 상태(expired)를 돌려준다(store.setCardStatus 규칙)", async () => {

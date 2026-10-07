@@ -3,8 +3,10 @@
  *
  * 하는 일: 카드(active)·조절·방문 세 표를 한 번씩(순차로) 읽어 → 만료 문턱 아래인 카드·방문으로 풀린 카드를 빼고(R47) →
  * 요청 시 요인을 곱하고
- * (score.scoreLive) → 화면형(CardView — Date는 ISO, 문장은 조립 끝)을 만들고 → 덱(select.buildDeck)을 고른다. 홈의 서재 소식
- * 목록은 따로 고르지 않는다 — 목록 = 지금 도는 덱(SP9). 무거운 일(수집·기본 점수)은 잡이 이미 해 두었다 — 웹 요청은 표를 읽고 곱하기만 한다(SP3).
+ * (score.scoreLive) → 화면형(CardView — Date는 ISO, 문장은 조립 끝)을 만들고 → 덱(select.buildDeck)을 고른다. 홈은 **두 덱**(10-07 시안 C —
+ * 스펙 §4): 카드 자리가 도는 **읽을 거리 덱**(reading 갈래만, READING_DECK_MAX, 종류 균형)과 서재 소식 목록이 되는 **변화 덱**(그 밖 네 갈래,
+ * DECK_MAX, 갈래 균형). 목록은 변화 덱을 따로 고르지 않고 그 덱 자체다(SP9). 미리 받기(GET /api/spotlight/deck)는 읽을 거리 덱만 — 목록은
+ * 회전하지 않으니 다음 덱이 필요 없다. 무거운 일(수집·기본 점수)은 잡이 이미 해 두었다 — 웹 요청은 표를 읽고 곱하기만 한다(SP3).
  * 난수는 인자로 받는다(rng) — 라우트·홈은 Math.random을, 테스트는 고정 수열을 넘긴다(덱 결정성).
  *
  * 앵커 이름·색: 카드에는 앵커 키만 저장된다(id | "residual" | null). 이름은 listAnchorSlots(≤6행 — 정의 임베딩 없이 자리
@@ -20,7 +22,7 @@ import { hueForPosition, RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { FAMILY_GLYPH, KIND_META, type KindId } from "./kinds";
 import { listCards, loadPrefs, loadVisits, visitKey } from "./store";
 import { isExpired, scoreLive } from "./score";
-import { buildDeck, dwellMs } from "./select";
+import { READING_DECK_MAX, buildDeck, dwellMs } from "./select";
 import { cardChars, cardText, type CardText } from "./text";
 import type { Card, CardView, ScoredCard } from "./types";
 
@@ -188,12 +190,21 @@ async function readRenderable(db: Db, now: Date): Promise<{ scored: ScoredCard[]
 
 const viewsOf = (cards: ScoredCard[], byId: Map<string, CardView>): CardView[] => cards.map((c) => byId.get(c.id)!);
 
+const isReading = (c: Pick<ScoredCard, "family">): boolean => c.family === "reading";
+
+/** 읽을 거리 덱 — 카드 자리가 도는 덱(GET /api/spotlight/deck의 미리 받기도 이것). reading 갈래만, READING_DECK_MAX, 종류 균형. */
 export async function loadDeck(db: Db, now: Date, rng: () => number): Promise<CardView[]> {
   const { scored, byId } = await readRenderable(db, now);
-  return viewsOf(buildDeck(scored, rng), byId);
+  return viewsOf(buildDeck(scored.filter(isReading), rng, READING_DECK_MAX, "kind"), byId);
 }
 
-/** 홈 한 요청 — 덱 하나. 무대가 이 덱을 카드로 돌리고 같은 덱을 재생 순서대로 목록으로 그린다(목록 = 지금 도는 덱, SP9). */
-export async function loadHomeSpotlight(db: Db, now: Date, rng: () => number): Promise<{ deck: CardView[] }> {
-  return { deck: await loadDeck(db, now, rng) };
+/**
+ * 홈 한 요청 — 두 덱(스펙 §4): deck = 읽을 거리(카드가 돈다) · news = 변화(네 갈래, 서재 소식 목록 — 규칙·DECK_MAX 그대로). 한 번 읽은 카드로
+ * 둘 다 고른다. rng는 읽을 거리 덱이 먼저 쓴다 — loadDeck과 같은 수열이면 같은 읽을 거리 덱(미리 받은 덱과 첫 화면이 같은 규칙).
+ */
+export async function loadHomeSpotlight(db: Db, now: Date, rng: () => number): Promise<{ deck: CardView[]; news: CardView[] }> {
+  const { scored, byId } = await readRenderable(db, now);
+  const deck = viewsOf(buildDeck(scored.filter(isReading), rng, READING_DECK_MAX, "kind"), byId);
+  const news = viewsOf(buildDeck(scored.filter((c) => !isReading(c)), rng), byId);
+  return { deck, news };
 }

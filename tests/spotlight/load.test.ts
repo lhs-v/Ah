@@ -2,7 +2,7 @@
  * 스포트라이트 요청 시점 로더(스펙 §2 load · §4 · §5 요소 4·8·11) — PGlite에 카드·조절·방문·앵커를 심고 화면형(CardView)을 읽는다.
  * 점수·선택 규칙 자체는 score·select 테스트 몫이다. 여기서는 ① 로더가 같은 재료(활성 카드·조절·방문)로 그 함수들을 부르나,
  * ② 화면형 조립(앵커 이름·색 · 문장 · 장당 시간 · 가 봤나 · 입력 순서 유지)을, ③ 요청 시점 거르기(R47 — 방문으로 풀린 카드)와
- * ④ 깨진 재료 한 장의 격리(R44)를 본다.
+ * ④ 깨진 재료 한 장의 격리(R44), ⑤ 두 덱 분리(10-07 — deck = 읽을 거리 갈래만 · news = 변화 네 갈래, loadDeck = 읽을 거리)를 본다.
  * 카드는 수집기 없이 upsertCards로 직접 심는다(baseScore·factors를 손으로 정해 덱 첫 장을 확정하려고).
  */
 import { describe, it, expect, vi } from "vitest";
@@ -19,7 +19,7 @@ import type { Card, PayloadOf, ScoredDraft } from "@/spotlight/types";
 import {
   bumpPref, bumpVisit, expireMissing, listCards, loadPrefs, loadVisits, markClicked, markSeen, resetRecords, setCardStatus, upsertCards,
 } from "@/spotlight/store";
-import { buildDeck, dwellMs, DECK_MAX } from "@/spotlight/select";
+import { buildDeck, dwellMs, DECK_MAX, READING_DECK_MAX } from "@/spotlight/select";
 import { cardChars, cardText } from "@/spotlight/text";
 import * as store from "@/spotlight/store";
 import * as anchorStore from "@/anchors/store";
@@ -52,6 +52,21 @@ function draft<K extends KindId>(kind: K, payload: PayloadOf[K], over: Partial<S
 const RNG = [0.13, 0.71, 0.42, 0.95, 0.07, 0.58];
 const rng = () => { let i = 0; return () => RNG[i++ % RNG.length]; };
 
+/** 읽을 거리 세 장(10-07 두 덱) — 핵심 주장(0.6)이 그 덱의 최고점. 변화 덱(seedFour)과 섞이지 않는다. */
+async function seedReading(db: TestDb): Promise<Record<"claim" | "reception" | "bench", Card>> {
+  const d = {
+    claim: draft("paper_claim", { title: "LDM", summary: "요약 문장.", quote: "quote", page: 1 }),
+    reception: draft("paper_reception", { title: "ULMFiT", citingTitle: "Citer", intent: "methodology", text: "a".repeat(80), influential: true }),
+    bench: draft("bench_contrast", {
+      dataset: "MMLU", task: "", metric: "Accuracy", slug: null,
+      a: { title: "A", paperId: "a", value: "86.4", rank: 3 }, b: { title: "B", paperId: "b", value: "43.9", rank: 148 }, total: 199,
+    }),
+  };
+  await upsertCards(db, Object.values(d), NOW);
+  const byKey = new Map((await listCards(db)).map((c) => [c.key, c]));
+  return { claim: byKey.get(d.claim.key)!, reception: byKey.get(d.reception.key)!, bench: byKey.get(d.bench.key)! };
+}
+
 /** 갈래가 다른 네 장 — 병합(1.0)이 최고점이 되게 심는다(인용 급증 0.9 · 빈틈 0.6×1.15 · 서재의 중심 논문 0.45×1.15). */
 async function seedFour(db: TestDb): Promise<Record<"merge" | "surge" | "hub" | "gap", Card>> {
   const d = {
@@ -70,7 +85,7 @@ describe("loadScoredCards", () => {
     const db = await createTestDb();
     expect(await loadScoredCards(db, NOW)).toEqual([]);
     expect(await loadDeck(db, NOW, rng())).toEqual([]);
-    expect(await loadHomeSpotlight(db, NOW, rng())).toEqual({ deck: [] });
+    expect(await loadHomeSpotlight(db, NOW, rng())).toEqual({ deck: [], news: [] });
   });
 
   it("활성 카드만 · 내 조절이 요청 시 요인에 실린다(숨긴 카드는 빠진다)", async () => {
@@ -97,7 +112,7 @@ describe("loadScoredCards", () => {
     expect(keys).not.toContain(stale.key);
     expect(keys).toEqual(expect.arrayContaining([recent.key, oldGap.key, c.merge.key]));
     const staleId = (await listCards(db)).find((x) => x.key === stale.key)!.id; // 행은 active 그대로 — 닫는 것은 잡이다
-    expect((await loadHomeSpotlight(db, NOW, rng())).deck.some((v) => v.id === staleId)).toBe(false);
+    expect((await loadHomeSpotlight(db, NOW, rng())).news.some((v) => v.id === staleId)).toBe(false);
   });
 
   it("세 표(카드·조절·방문)는 순차로 읽는다 — 웹 풀 직렬 관례(연결을 동시에 셋 잡지 않는다)", () => {
@@ -121,10 +136,9 @@ describe("loadScoredCards", () => {
     expect(all.length).toBe(6);
     const gone = new Set(all.filter((x) => x.key === c.hub.key || x.key === note.key).map((x) => x.id));
     const home = await loadHomeSpotlight(db, NOW, rng());
-    for (const views of [await loadDeck(db, NOW, rng()), home.deck]) {
-      expect(views.length).toBeGreaterThan(0);
-      expect(views.some((v) => gone.has(v.id))).toBe(false);
-    }
+    expect(home.news.length).toBeGreaterThan(0);
+    expect(home.news.some((v) => gone.has(v.id))).toBe(false);
+    expect(home.deck).toEqual([]); // 읽을 거리 카드를 심지 않았다
   });
 });
 
@@ -191,11 +205,11 @@ describe("toCardViews — 화면형 조립", () => {
       expect(scored.some((s) => s.key === broken.key)).toBe(true);
       const views = await toCardViews(db, scored, new Map());
       expect(views.map((v) => v.id)).toEqual(scored.filter((s) => s.key !== broken.key).map((s) => s.id));
-      // 깨진 장이 최고점이어도 덱 첫 장은 그다음 최고점 — 홈의 스포트라이트가 비지 않는다.
-      expect((await loadDeck(db, NOW, rng()))[0].id).toBe(c.merge.id);
+      // 깨진 장이 최고점이어도 덱 첫 장은 그다음 최고점 — 홈의 서재 소식이 비지 않는다.
       const home = await loadHomeSpotlight(db, NOW, rng());
-      expect(home.deck.length).toBeGreaterThan(0);
-      expect(home.deck.every((v) => v != null)).toBe(true);
+      expect(home.news[0].id).toBe(c.merge.id);
+      expect(home.news.length).toBeGreaterThan(0);
+      expect(home.news.every((v) => v != null)).toBe(true);
       expect(warn).toHaveBeenCalled();
     } finally {
       warn.mockRestore();
@@ -213,8 +227,9 @@ describe("toCardViews — 화면형 조립", () => {
       const scored = await loadScoredCards(db, NOW);
       const views = await toCardViews(db, scored, new Map());
       expect(views.map((v) => v.id)).toEqual(scored.filter((s) => s.key !== hollow.key).map((s) => s.id));
-      expect((await loadDeck(db, NOW, rng()))[0].id).toBe(c.merge.id);
-      expect((await loadDeck(db, NOW, rng())).length).toBe(4);
+      const { news } = await loadHomeSpotlight(db, NOW, rng());
+      expect(news[0].id).toBe(c.merge.id);
+      expect(news.length).toBe(4);
       expect(warn).toHaveBeenCalled();
     } finally {
       warn.mockRestore();
@@ -275,14 +290,18 @@ describe("recordCountsOf — /spotlight 기록 수 = 초기화가 지우는 범�
   });
 });
 
-describe("loadDeck · loadHomeSpotlight", () => {
-  it("loadDeck = buildDeck(loadScoredCards, 같은 rng) · 첫 장 = 최고점 · ≤ DECK_MAX", async () => {
+describe("loadDeck · loadHomeSpotlight(두 덱 — 10-07 시안 C)", () => {
+  it("loadDeck = 읽을 거리 덱 — buildDeck(reading 카드만, READING_DECK_MAX, kind 균형) · 첫 장 = 읽을 거리 최고점 · 변화 카드 없음", async () => {
     const db = await createTestDb();
-    const c = await seedFour(db);
+    await seedFour(db); // 변화 카드(병합 1.0이 전체 최고점)는 이 덱에 들지 않는다
+    const r = await seedReading(db);
     const deck = await loadDeck(db, NOW, rng());
-    expect(deck.map((v) => v.id)).toEqual(buildDeck(await loadScoredCards(db, NOW), rng()).map((s) => s.id));
-    expect(deck[0].id).toBe(c.merge.id);
-    expect(deck.length).toBeLessThanOrEqual(DECK_MAX);
+    const reading = (await loadScoredCards(db, NOW)).filter((s) => s.family === "reading");
+    expect(deck.map((v) => v.id)).toEqual(buildDeck(reading, rng(), READING_DECK_MAX, "kind").map((s) => s.id));
+    expect(deck.map((v) => v.id).sort()).toEqual([r.claim.id, r.reception.id, r.bench.id].sort());
+    expect(deck[0].id).toBe(r.claim.id);
+    expect(deck.every((v) => v.family === "reading")).toBe(true);
+    expect(deck.length).toBeLessThanOrEqual(READING_DECK_MAX);
     expect((await loadDeck(db, NOW, rng())).map((v) => v.id)).toEqual(deck.map((v) => v.id)); // 같은 rng = 같은 덱
   });
 
@@ -306,8 +325,8 @@ describe("loadDeck · loadHomeSpotlight", () => {
     const slots = vi.spyOn(anchorStore, "listAnchorSlots");
     try {
       const home = await loadHomeSpotlight(db, NOW, rng());
-      expect(home.deck[0].anchor).toEqual({ name: "Reasoning", hue: hueForPosition(0) });
-      for (const s of spies) expect(s).toHaveBeenCalledTimes(1);
+      expect(home.news[0].anchor).toEqual({ name: "Reasoning", hue: hueForPosition(0) });
+      for (const s of spies) expect(s).toHaveBeenCalledTimes(1); // 두 덱이어도 표는 한 번씩
       expect(full).not.toHaveBeenCalled();
       expect(slots).toHaveBeenCalledTimes(1);
     } finally {
@@ -315,13 +334,32 @@ describe("loadDeck · loadHomeSpotlight", () => {
     }
   });
 
-  it("loadHomeSpotlight — 덱 하나만(목록 = 지금 도는 덱, SP9) · loadDeck과 같은 결과", async () => {
+  it("loadHomeSpotlight — 두 덱: deck = 읽을 거리(loadDeck과 같은 결과) · news = 변화 네 갈래(DECK_MAX, 규칙 그대로) · 겹침 없음", async () => {
     const db = await createTestDb();
     const c = await seedFour(db);
+    const r = await seedReading(db);
     await bumpVisit(db, "paper", c.surge.subjectId!, NOW);
     const home = await loadHomeSpotlight(db, NOW, rng());
-    expect(Object.keys(home)).toEqual(["deck"]);
+    expect(Object.keys(home)).toEqual(["deck", "news"]);
     expect(home.deck).toEqual(await loadDeck(db, NOW, rng()));
-    expect(home.deck.find((v) => v.id === c.surge.id)!.visited).toBe(true);
+    expect(home.deck.map((v) => v.id).sort()).toEqual([r.claim.id, r.reception.id, r.bench.id].sort());
+    expect(home.news.map((v) => v.id).sort()).toEqual([c.merge.id, c.surge.id, c.hub.id, c.gap.id].sort());
+    expect(home.news[0].id).toBe(c.merge.id);
+    expect(home.news.every((v) => v.family !== "reading")).toBe(true);
+    expect(home.news.length).toBeLessThanOrEqual(DECK_MAX);
+    expect(home.news.find((v) => v.id === c.surge.id)!.visited).toBe(true);
+  });
+
+  it("한쪽이 비어도 다른 쪽은 그대로 — 읽을 거리만 있으면 news [] · 변화만 있으면 deck []", async () => {
+    const onlyReading = await createTestDb();
+    await seedReading(onlyReading);
+    const a = await loadHomeSpotlight(onlyReading, NOW, rng());
+    expect(a.deck.length).toBe(3);
+    expect(a.news).toEqual([]);
+    const onlyNews = await createTestDb();
+    await seedFour(onlyNews);
+    const b = await loadHomeSpotlight(onlyNews, NOW, rng());
+    expect(b.deck).toEqual([]);
+    expect(b.news.length).toBe(4);
   });
 });
