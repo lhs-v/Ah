@@ -9,7 +9,7 @@
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { GOLDEN, COL_MIN_W, TWO_COL_MIN_W, GAP } from "@/app/home/home-scale";
+import { GOLDEN, COL_MIN_W, TWO_COL_MIN_W, GAP, FS } from "@/app/home/home-scale";
 
 const css = fs.readFileSync(path.join(process.cwd(), "src", "app", "globals.css"), "utf8");
 
@@ -33,6 +33,10 @@ describe("globals.css ↔ home-scale 대조", () => {
     const used = new Set([...css.matchAll(/var\((--home-[\w-]+)/g)].map((m) => m[1]));
     expect(declared.length).toBeGreaterThan(0);
     expect(declared.filter((v) => !used.has(v))).toEqual([]);
+  });
+
+  it("페이지 제목 h1은 UA 기본 2em(32)이 아니라 표의 FS[3] 31 — 글자 5단 밖 크기를 두지 않는다(2026-10-19)", () => {
+    expect(css).toMatch(new RegExp(`^h1 \\{ font-size: ${FS[3]}px; \\}`, "m"));
   });
 
   it("빈 블록은 접는다(.home-block:empty) — null을 돌려준 슬롯이 간격만 벌린 유령 자리로 남지 않게", () => {
