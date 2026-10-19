@@ -35,7 +35,7 @@ describe("상수", () => {
     expect(Object.keys(ROW_STATUS_VIEW)).toEqual(["idle", "running", "blocked", "off", "backoff"]);
     expect(Object.values(ROW_STATUS_VIEW).map((v) => v.label)).toEqual(["대기", "진행 중", "막힘", "꺼짐", "백오프"]);
   });
-  it("막힘(한도)은 오류 색이 아니다 — blocked ≠ failed", () => {
+  it("막힘은 오류 색이 아니다 — blocked ≠ failed", () => {
     expect(ROW_STATUS_VIEW.blocked.color).not.toBe("var(--err)");
   });
   it("그룹 2 — LLM → 수확 순", () => {
