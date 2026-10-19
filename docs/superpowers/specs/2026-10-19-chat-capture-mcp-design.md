@@ -65,3 +65,10 @@ Claude Code(claude mcp add) ────┼─ https://mcp.lhs-v.com ─┤   /a
 - 비arXiv 논문 인입(S2 레코드만으로 생성) — 인입 체인이 arXiv PDF를 전제한다.
 - 커넥터 설명문의 "다뤘다" 판단은 Claude의 재량이라 과소·과다 포착이 있을 수 있다 → 한 달 뒤 `paper_captures`로 정밀도 확인, 문구 조정.
 - 경로 토큰이 대화 로그(Code의 `.mcp.json`·앱 설정)에 남는다 — 유출 시 토큰 교체 절차만 문서화.
+
+## 9. 구현 기록(1차 — 2026-10-19 · 브랜치 chat-capture)
+- **커밋**: caa8b6d 원장 `paper_captures`(0067, 생성만)·어휘 `src/capture/vocab.ts`·MCP 의존성 → 9a1fa81 포착 본체 `src/capture/capture.ts`(+`s2ByDoi`) → 37cf0d2 MCP 입구 `/api/mcp/[token]`·도구 3개(`src/capture/mcp.ts`) → 7495809 인박스 unresolved 카드·`/api/capture/[id]/{retry,undo}` → 95fd904 스포트라이트 26번째 종류 `captured_from_chat`·서재 소식 행 [되돌리기] → c6bf59f 논문 페이지 "대화에서" 배지.
+- **결정 ①** 도구 설명 = §3 표 문구 그대로 + 머리 "서재 = 사용자의 개인 ML 논문 관측소(Paper Observatory)." — `tools/list` 이름·설명·입력 스키마를 리터럴로 핀(`tests/capture/mcp-route.test.ts`). 출력 스키마도 선언했다(capture_paper `previouslyUndone?` 하나를 더해 "이전에 되돌린 논문" 문장의 근거를 구조체로도 준다).
+- **결정 ②** 되돌린 논문의 재포착은 원장 행을 **되돌려진 채로**(undone_at = 포착 시각) 남기고 이유도 보태지 않는다 — 소식 카드가 다시 뜨지 않게. 되돌리기는 그 논문의 원장 전부 + `map_status = shelved` + 카드 즉시 닫힘. S2가 던지면 식별 없이 진행(로컬 제목 중복 → 없으면 unresolved — 대화 중 도구 실패보다 원장에 남는다).
+- **결정 ③** unresolved 카드는 수집 복구 흐름의 셋째 모양(stage "capture" — 여정 카드 뒤)이고 `loadInboxCounts.repair`에 더한다: §5 "/status 대기열: 없음"은 기계가 끝내는 포착(created·exists)을 말한다고 읽었다 — unresolved는 사람이 arXiv ID를 넣거나 무시해야 끝나고, 카드가 있는데 수가 0이면 인박스 H8(흐름 수 = 카드)이 깨진다. §4-3의 "S2 링크"는 원장에 s2_id 칸이 없어 arXiv 검색 링크(ref 원문)로 갈음했다.
+- **결정 ④** 서재 소식 카드: 대상 = 제목, 변화 값 = “이유”, 근거 = "앱 대화 · 날짜(· N번 다룸)" — "대화에서 들어온 논문"은 종류 낱말 자리(목록 아랫줄 머리)가 말한다(종류 낱말을 대상에 되풀이하지 않는 text.ts 규율). 행동은 `CardView.action`(선택 칸 — 종류를 아는 곳은 `load.actionOf` 한 줄) → 목록 행 끝 글자 버튼. 범위 밖(보고만): §7 추천 · §8 비arXiv 인입 · 되돌리기 취소.

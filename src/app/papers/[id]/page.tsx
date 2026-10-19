@@ -39,6 +39,8 @@ import { PaperHeaderAction } from "./paper-next-action";
 import { loadJourneyCardData } from "@/journey/card-data";
 import { getPaperNextAction, type PaperNextActionInput } from "@/insights/paper-next-action";
 import { VisitBeacon } from "@/app/visit-beacon";
+import { latestCaptureOf } from "@/capture/ledger";
+import { captureBadgeLabel } from "@/capture/badge";
 import { FS, FS_BADGE, FS_READ, READ_LINE_H, READ_MEASURE_W } from "@/app/home/home-scale";
 
 // 하이라이트/코멘트가 실시간으로 변하므로 캐싱하지 않는다 (로드맵 설계 입력 #3의 의도적 결정)
@@ -149,6 +151,16 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
         style={{ color: metaBadge.tone === "gold" ? "var(--accent-gold)" : "var(--muted)" }}
       >
         {metaBadge.label}
+      </span>,
+    );
+  }
+  // 대화 포착 배지(2026-10-19 MCP 커넥터 포착 §5) — Claude가 대화에서 다뤄 넣은 논문이면 "대화에서(앱·10-19)"(원장 최신 행 하나).
+  // 서지 출처 배지와 같은 설명 배지다(버튼 아님). 실패는 조용히 없음 — 헤더 한 칸 때문에 페이지가 무너지지 않게(hub·relations와 같은 관례).
+  const capture = await latestCaptureOf(db, id).catch(() => null);
+  if (capture) {
+    metaTail.push(
+      <span key="chat-capture" title="Claude가 대화에서 다뤄 서재에 넣은 논문(paper_captures — 가장 최근 포착)" style={{ color: "var(--muted)" }}>
+        {captureBadgeLabel(capture)}
       </span>,
     );
   }

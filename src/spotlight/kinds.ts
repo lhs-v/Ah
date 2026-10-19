@@ -13,12 +13,14 @@
 export const FAMILIES = ["library", "world", "discovery", "mine", "reading"] as const;
 export type Family = (typeof FAMILIES)[number];
 
-/** 종류 25종(스펙 §3 — 1차 16종 + citation_verified(2026-10-04 인박스 스펙 §7) + 읽을 거리 8종(10-07 시안 C → 2차: 노트 절 4·저자·개념을
- *  더하고 벤치마크 대결은 뺐다 — 은퇴 이름은 tests/jobs/retired-names.test.ts)). 순서 = 표 순서(갈래별로 모여 있다 — 새 종류는 자기 갈래의 끝에).
+/** 종류 26종(스펙 §3 — 1차 16종 + citation_verified(2026-10-04 인박스 스펙 §7) + 읽을 거리 8종(10-07 시안 C → 2차: 노트 절 4·저자·개념을
+ *  더하고 벤치마크 대결은 뺐다 — 은퇴 이름은 tests/jobs/retired-names.test.ts) + captured_from_chat(2026-10-19 MCP 커넥터 포착 §4-6)).
+ *  순서 = 표 순서(갈래별로 모여 있다 — 새 종류는 자기 갈래의 끝에).
  *  spotlight_cards.kind·spotlight_prefs.kind의 TS enum(DDL은 text — 종류를 더해도 마이그레이션 없음. 은퇴한 종류의 옛 active 행은
  *  잡 회차가 닫는다 — store.expireUnknownKinds). */
 export const KIND_IDS = [
   "concept_merge", "concept_rename", "concept_new", "definition_change", "author_corrected", "institution_change", "citation_verified",
+  "captured_from_chat",
   "citation_surge", "citation_milestone", "venue_rank", "author_profile",
   "gap", "unopened_hub", "author_move", "anchor_bridge",
   "why_note", "highlight",
@@ -76,7 +78,12 @@ export const KIND_META: Record<KindId, KindMeta> = {
   // LLM 인용 검증(verify.citation)의 하루치 판정 — 기관 재지정·저자 교정과 같은 급(LLM이 서재의 사실을 바꿨다). 인박스 스펙 §7 알림 행.
   citation_verified:  { id: "citation_verified",  family: "library",   base: 0.5,  label: "인용 자동 확인",    auto: true,
                         describe: "LLM 인용 검증이 인용 쌍을 승인·거절한 날 — 로컬 날짜 하루가 한 장" },
-  citation_surge:     { id: "citation_surge",     family: "world",     base: 0.9,  label: "인용 급증",         auto: false,
+  // Claude(앱·Code·웹)가 대화에서 다뤄 MCP capture_paper로 서재에 넣은 논문(2026-10-19 포착 §4-6) — 개념 뒤늦게 생김과 같은 0.6.
+  // 자동 표지는 끈다(auto false — 브리프): 이 카드는 "누가 바꿨나"가 아니라 "대화에서 왔다"를 말하고, 낱말이 이미 그 출처를 말한다.
+  // 행동 하나 [되돌리기](load.ts actionOf — POST /api/capture/<원장 id>/undo).
+  captured_from_chat: { id: "captured_from_chat", family: "library",   base: 0.6,  label: "대화에서 들어온 논문", auto: false,
+                        describe: "Claude가 대화에서 다뤄 서재에 넣은 논문 — 최근 30일, 되돌리지 않은 것" },
+  citation_surge:    { id: "citation_surge",     family: "world",     base: 0.9,  label: "인용 급증",         auto: false,
                         describe: "수확에서 피인용이 +100 이상, 또는 +30 이상이며 10% 이상 늘었을 때(서재 7일 넘은 논문)" },
   citation_milestone: { id: "citation_milestone", family: "world",     base: 0.8,  label: "기록 갱신",         auto: false,
                         describe: "피인용이 1천·5천·1만·5만·10만·50만·100만 문턱을 넘었을 때(가장 큰 문턱 하나)" },
@@ -173,4 +180,10 @@ export function localDayKey(d: Date): string {
  *  undoCitationDecision)이 같은 키로 그날 카드를 닫아야 해서 여기 한 벌을 둔다. */
 export function citationVerifiedCardKey(day: string): string {
   return `citation_verified:${day}`;
+}
+
+/** 대화 포착 카드의 키 `captured_from_chat:<논문 id>`(논문당 한 장 — collectors/capture.ts). 되돌리기(src/capture/actions.ts undoCapture)가
+ *  같은 키로 그 카드를 바로 닫아야 해서 여기 한 벌을 둔다. */
+export function capturedFromChatCardKey(paperId: string): string {
+  return `captured_from_chat:${paperId}`;
 }

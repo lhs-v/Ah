@@ -198,6 +198,13 @@ export async function s2MatchByTitle(title: string): Promise<PaperMeta | null> {
   return first ? toPaperMeta(first) : null;
 }
 
+/** DOI 한 개로 S2 레코드(대화 포착 — src/capture/capture.ts의 DOI 갈래). 경로는 `/paper/DOI:<doi>` — DOI의 `/`는 경로에 그대로 둔다
+ *  (S2가 그 모양을 받는다). encodeURI는 `/`를 남기고 공백·비ASCII만 이스케이프한다. 없으면 null(404). */
+export async function s2ByDoi(doi: string): Promise<PaperMeta | null> {
+  const raw = await s2Get(`/paper/DOI:${encodeURI(doi)}?fields=${FIELDS}`);
+  return raw ? toPaperMeta(raw) : null;
+}
+
 export type ReceptionItem = {
   source: "s2_context";
   text: string;

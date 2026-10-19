@@ -4,7 +4,8 @@
  * 내비 뱃지(layout)·홈 판단 대기·/status 대기열·인박스 레일이 이것만 읽는다(구 loadOpsQueueCounts를 대체 — 그것은
  * 인용·여정·출처·개념 넷만 셌고 뱃지는 출처를 뺐으며, 저자·표기는 어디에도 없었다).
  *
- *   repair   loadJourneyQueue.remaining(여정에 남은 **논문 수** — 카드 수가 아니다, §6.1)
+ *   repair   loadJourneyQueue.remaining(여정에 남은 **논문 수** — 카드 수가 아니다, §6.1) + 대화 포착 unresolved 원장 행 수
+ *            (capture/ledger countUnresolvedCaptures — arXiv ID를 넣거나 무시해야 끝나는 일, 2026-10-19 MCP 커넥터 포착 §4-3)
  *   author   authors.identity_verdict = 'ambiguous' ∧ identity_checked_at IS NOT NULL(재검증 대기는 검증기 차례) —
  *            identity-guards AMBIGUOUS_AWAITING_USER 한 벌(카드 로더 load-author.ts와 같은 상수)
  *   alias    institution_aliases: institution_id IS NULL ∧ source = 'pending' ∧ verify_attempts ≥ INSTITUTION_VERIFY_MAX_ATTEMPTS
@@ -29,6 +30,7 @@ import { citationAwaitingUser, loadCitationJobOn } from "@/citations/awaiting";
 import type { Db } from "@/db/client";
 import { authors, citations, institutionAliases } from "@/db/schema";
 import { loadJourneyQueue } from "@/journey/queue";
+import { countUnresolvedCaptures } from "@/capture/ledger";
 import { loadVenueGap } from "@/ops/venue-confirm";
 import { STREAM_KEYS, type StreamKey } from "./streams";
 
@@ -36,8 +38,9 @@ export type InboxCounts = Record<StreamKey, number>;
 
 export const loadInboxCounts = cache(async function loadInboxCounts(db: Db): Promise<InboxCounts> {
   // 여섯 질의는 서로 독립이라 한꺼번에 띄운다(layout이 매 요청 기다리는 시간 = 가장 느린 하나).
-  const [journey, [author], [alias], [citation], venueGap, proposals] = await Promise.all([
+  const [journey, captures, [author], [alias], [citation], venueGap, proposals] = await Promise.all([
     loadJourneyQueue(db),
+    countUnresolvedCaptures(db),
     db.select({ n: count() }).from(authors).where(AMBIGUOUS_AWAITING_USER),
     db.select({ n: count() }).from(institutionAliases).where(ALIAS_AWAITING_USER),
     loadCitationJobOn(db).then((on) => db.select({ n: count() }).from(citations).where(citationAwaitingUser(on))),
@@ -47,7 +50,7 @@ export const loadInboxCounts = cache(async function loadInboxCounts(db: Db): Pro
     import("@/curate/proposals").then(({ listProposals }) => listProposals(db)),
   ]);
   return {
-    repair: journey.remaining,
+    repair: journey.remaining + captures,
     author: Number(author?.n ?? 0),
     alias: Number(alias?.n ?? 0),
     citation: Number(citation?.n ?? 0),

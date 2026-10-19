@@ -20,6 +20,10 @@ export type PayloadOf = {
   // 하루치 LLM 인용 판정 — confirmed = 같은 논문(approved) · rejected = 다른 논문(rejected) 쌍 수. sampleTitle = 그날 판정이 가장 많은
   // 피인용 서재 논문의 제목(근거 조각 — 제목이 없으면 null) · citedPapers = 그날 판정된 쌍의 피인용 논문 수(서로 다른).
   citation_verified:  { confirmed: number; rejected: number; sampleTitle: string | null; citedPapers: number };
+  // 대화 포착(2026-10-19) — 논문당 최신 원장 행의 재료. why = Claude가 쓴 이유 · surface = app|code|web|null(화면 낱말은 text.ts가 푼다 —
+  // 이 파일은 ./kinds의 타입만 읽는다) · capturedAt = 최신 포착 시각(ISO) · captures = 되돌아볼 창 안 포착 횟수(관심의 반복) ·
+  // captureId = 최신 원장 행(카드 행동 [되돌리기]의 주소 — load.ts actionOf).
+  captured_from_chat: { title: string; why: string; surface: string | null; capturedAt: string; captures: number; captureId: string };
   // fromAt = 이전 값을 읽은 시각(방출 detail — 기록이 없는 옛 이벤트는 null) · toAt = 새 값의 시각(이벤트 createdAt). ISO.
   // 두 시각이 근거 조각의 기간("N일 사이(MM-DD~MM-DD)")이 된다. 필드가 생기기 전에 저장된 재료에는 없을 수 있다(text가 견딘다).
   citation_surge:     { title: string; from: number; to: number; citedInLibrary: number; fromAt: string | null; toAt: string };
@@ -108,4 +112,7 @@ export type CardView = {
   href: string; anchor: { name: string; hue: string } | null;
   occurredAt: string; visited: boolean; dwellMs: number;
   factors: CardFactors; baseScore: number; live: LiveFactors; score: number;
+  /** 카드 행동(선택, 2026-10-19) — 목록 행 끝의 버튼 하나: label 글자 + post = POST할 API 주소. 지금은 대화 포착 [되돌리기]뿐이다
+   *  (load.actionOf가 종류로 정한다 — 목록 부품은 종류를 모른다). 없으면 버튼 없음. */
+  action?: { label: string; post: string };
 };

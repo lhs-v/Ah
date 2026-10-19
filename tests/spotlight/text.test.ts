@@ -48,6 +48,10 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
     want: S("Google DeepMind", "“DeepMind”에서 옮김", "논문 6편에 연결") },
   { kind: "citation_verified", payload: { confirmed: 5, rejected: 2, sampleTitle: GPT3, citedPapers: 4 },
     want: S("LLM이 확인한 인용", "7건(아님 2건)", `${GPT3} 외 3편의 피인용`) },
+  // 대화에서 들어온 논문(2026-10-19) — 변화 값 = Claude가 쓴 이유(따옴표), 근거 = 어디서·언제 + 창 안 포착 횟수(2번 이상일 때)
+  { kind: "captured_from_chat",
+    payload: { title: GPT3, why: "few-shot 비교를 묻다가 나왔다", surface: "app", capturedAt: "2026-10-19T05:30:00.000Z", captures: 2, captureId: "c-1" },
+    want: S(GPT3, "“few-shot 비교를 묻다가 나왔다”", "앱 대화 · 2026-10-19 · 2번 다룸") },
   // 기간(fromAt~toAt)은 아래 "기간" 묶음이 본다 — 견본은 기록이 없는 옛 이벤트 꼴(fromAt null)
   { kind: "citation_surge", payload: { title: PPO, from: 31090, to: 31535, citedInLibrary: 7, ...NO_PERIOD },
     want: S(PPO, "31,090 → 31,535", "서재 7편이 인용", { text: "+445", tone: "up" }) },
@@ -106,8 +110,8 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
 /** 종류의 견본 재료 — 번호(SAMPLES[i])로 집으면 종류를 더할 때마다 다른 견본을 가리킨다. */
 const sampleOf = (kind: KindId): CardPayload => SAMPLES.find((s) => s.kind === kind)!.payload;
 
-describe("cardText — 25종 견본", () => {
-  it("견본이 25종 전부를 KIND_IDS 순서로 한 번씩 덮는다", () => {
+describe("cardText — 26종 견본", () => {
+  it("견본이 26종 전부를 KIND_IDS 순서로 한 번씩 덮는다", () => {
     expect(SAMPLES.map((s) => s.kind)).toEqual([...KIND_IDS]);
   });
   for (const s of SAMPLES) {
@@ -116,6 +120,14 @@ describe("cardText — 25종 견본", () => {
 });
 
 describe("cardText — 경계", () => {
+  it("captured_from_chat — 출처 모름이면 '대화' · 한 번이면 횟수 없음 · 낯선 surface 값은 낱말을 지어내지 않는다 · 긴 이유는 60자 말줄임", () => {
+    const base = { title: "T", why: "이유", surface: null, capturedAt: "2026-10-19T05:30:00.000Z", captures: 1, captureId: "c" };
+    expect(t("captured_from_chat", base)).toEqual(S("T", "“이유”", "대화 · 2026-10-19"));
+    expect(t("captured_from_chat", { ...base, surface: "code" }).reason).toBe("Code 대화 · 2026-10-19");
+    expect(t("captured_from_chat", { ...base, surface: "phone" }).reason).toBe("대화 · 2026-10-19");
+    expect(t("captured_from_chat", { ...base, why: "가".repeat(80) }).payload).toBe(`“${"가".repeat(60)}…”`);
+  });
+
   it("증감 — 하락은 부호·down · 같으면 delta 없음", () => {
     expect(t("citation_surge", surge({ from: 1200, to: 1188, citedInLibrary: 2 })))
       .toEqual(S("P", "1,200 → 1,188", "서재 2편이 인용", { text: "-12", tone: "down" }));

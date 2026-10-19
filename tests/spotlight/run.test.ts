@@ -298,7 +298,7 @@ describe("runSpotlight — 한 회차", () => {
     expect((await runSpotlight(db, { now: NOW, collectors: [fixed("lib", ["concept_merge"], [draft("concept_merge:a:1", "concept_merge")])] })).expired).toBe(0);
   });
 
-  it("기본 수집기 목록(COLLECTORS — 수집기 19개 · 종류 25)이 빈 서재에서 던지지 않고 0장", async () => {
+  it("기본 수집기 목록(COLLECTORS — 수집기 20개 · 종류 26)이 빈 서재에서 던지지 않고 0장", async () => {
     const db = await createTestDb();
     expect(await runSpotlight(db, { now: NOW })).toEqual({
       collected: 0, kept: 0, inserted: 0, updated: 0, expired: 0, failedCollectors: [],
