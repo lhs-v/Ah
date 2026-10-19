@@ -14,6 +14,7 @@ import { papers, conferenceSyncs, venues } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { upsertVenue, applyVenue, venueSlug } from "./venues";
 import { makeRateGate, retryDelayMs } from "./semantic-scholar";
+import { arxivMonthDate } from "./arxiv-date";
 import { emitPaperEvent } from "@/events/paper-events";
 
 // ─── 타입 ───────────────────────────────────────────────────────────────────
@@ -161,17 +162,37 @@ export async function harvestConferences(db: Db, deps: ConfDeps, opts?: { maxSca
   return report;
 }
 
-/** 업로드 단건(§9) — 동기화된 학회들에 /filter 1건씩(~10요청). 첫 적중에서 종료. */
+/** 업로드 단건 조회의 시간 예산(ms) — 인입 워커는 한 번에 한 잡이라(instrumentation.ts) 이 조회가 길면 뒤 논문 전부가 기다린다.
+ *  2026-10-19 실사고: 대화 포착으로 9편이 한꺼번에 들어왔는데 첫 편의 cwc 단계가 학회 24개 × /filter(HF datasets-server 응답이
+ *  0.4초~31초·500 섞임, 재시도 5회·백오프)로 20분 넘게 붙잡아 나머지 8편이 fetch_pdf에서 섰다. 예산을 넘기면 남은 학회는 묻지 않는다 —
+ *  놓친 논문은 출처 검증 잡(verify.venue)과 학회 라벨 회차(채택 목록 변경 시 전량 조인)가 받는다. */
+export const VENUE_RESOLVE_BUDGET_MS = 60_000;
+
+/** 업로드 시점 학회 후보 — arXiv ID 연도(YYMM)와 같은 해·다음 해 학회만(논문은 발표 전해~당해에 arXiv에 오른다). 구형 ID면 전부. */
+export function venueCandidateSyncs<T extends { year: number }>(arxivId: string, syncs: readonly T[]): T[] {
+  const month = arxivMonthDate(arxivId);
+  if (!month) return [...syncs];
+  const y = Number(month.slice(0, 4));
+  return syncs.filter((s) => s.year === y || s.year === y + 1);
+}
+
+/** 업로드 단건(§9) — 후보 학회(venueCandidateSyncs)에 /filter 1건씩, 첫 적중에서 종료, 전체 VENUE_RESOLVE_BUDGET_MS 안에서만.
+ *  filter는 재시도 없는 단건 조회(hfFilterArxivOnce)를 넣는다 — 재시도·백오프는 정기 회차의 것이다. */
 export async function resolveVenueForPaper(
   db: Db,
   filter: (hfDataset: string, arxivId: string) => Promise<ConfRow | null>,
   paperId: string,
+  opts: { budgetMs?: number; now?: () => number } = {},
 ): Promise<boolean> {
+  const budgetMs = opts.budgetMs ?? VENUE_RESOLVE_BUDGET_MS;
+  const now = opts.now ?? Date.now;
   const [p] = await db.select({ arxivId: papers.arxivId, venueSource: papers.venueSource }).from(papers).where(eq(papers.id, paperId));
   if (!p?.arxivId) return false;
   if (p.venueSource === "conferences" || p.venueSource === "user") return false; // 이미 확정(학회 라벨·사람 지정) — 전 학회 재조회 낭비 방지
-  const syncs = await db.select().from(conferenceSyncs);
+  const syncs = venueCandidateSyncs(p.arxivId, await db.select().from(conferenceSyncs));
+  const t0 = now();
   for (const s of syncs) {
+    if (now() - t0 > budgetMs) return false; // 예산 소진 — 남은 학회는 묻지 않는다(머리 주석)
     let row: ConfRow | null = null;
     try {
       row = await filter(s.hfDataset, p.arxivId);
@@ -197,22 +218,27 @@ const DS_MAX_RETRIES = 5;
 /** 요청 한 건의 시간 상한 — 응답 없는 연결이 회차(= 데몬 전체)를 붙잡지 않게. 넘기면 재시도 대상(5xx와 같은 취급). */
 const DS_TIMEOUT_MS = 30_000;
 
-async function getJson(url: string): Promise<any> {
+/** 업로드 단건 조회의 요청 상한(ms) — 정기 회차의 30초가 아니라 짧게. 느린 답은 틀린 답이 아니라 "이번엔 모름"이다(안전망이 받는다). */
+const DS_ONCE_TIMEOUT_MS = 10_000;
+
+async function getJson(url: string, o: { maxRetries?: number; timeoutMs?: number } = {}): Promise<any> {
+  const maxRetries = o.maxRetries ?? DS_MAX_RETRIES;
+  const timeoutMs = o.timeoutMs ?? DS_TIMEOUT_MS;
   for (let attempt = 0; ; attempt++) {
     await dsGate();
     let res: Response;
     try {
-      res = await fetch(url, { headers: UA, signal: AbortSignal.timeout(DS_TIMEOUT_MS) });
+      res = await fetch(url, { headers: UA, signal: AbortSignal.timeout(timeoutMs) });
     } catch (e) {
       // 시간 초과·연결 실패 — 재시도 여유가 있으면 물러났다 다시, 없으면 그 사유로 던진다(스캔이 errors에 적고 sha를 남기지 않는다).
-      if (attempt < DS_MAX_RETRIES) {
+      if (attempt < maxRetries) {
         await new Promise((r) => setTimeout(r, retryDelayMs(attempt)));
         continue;
       }
       throw new Error(`fetch 실패 ${url.slice(0, 80)}: ${String(e).slice(0, 80)}`);
     }
     if (res.ok) return res.json();
-    if ((res.status === 429 || res.status >= 500) && attempt < DS_MAX_RETRIES) {
+    if ((res.status === 429 || res.status >= 500) && attempt < maxRetries) {
       // Retry-After가 오면 존중, 없으면 지수 백오프(S2 곡선 재사용)
       const ra = parseInt(res.headers.get("retry-after") ?? "", 10);
       await new Promise((r) => setTimeout(r, Number.isFinite(ra) && ra > 0 ? ra * 1000 : retryDelayMs(attempt)));
@@ -242,12 +268,18 @@ export async function hfRowsPage(hfDataset: string, offset: number, length: numb
   };
 }
 
-export async function hfFilterArxiv(hfDataset: string, rawArxivId: string): Promise<ConfRow | null> {
+export async function hfFilterArxiv(hfDataset: string, rawArxivId: string, o: { maxRetries?: number; timeoutMs?: number } = {}): Promise<ConfRow | null> {
   const arxivId = rawArxivId.replace(/v\d+$/, ""); // 데이터셋은 무버전 id — vN 접미 무음 미스 방지(07-18 리뷰)
   if (!/^[0-9]{4}\.[0-9]{4,5}$/.test(arxivId)) return null; // where 절 주입 방어 — arXiv ID 형식만
   const where = encodeURIComponent(`"arxiv_id"='${arxivId}'`);
   const j = await getJson(
     `${DS_BASE}/filter?dataset=${encodeURIComponent(hfDataset)}&config=default&split=train&where=${where}&limit=1`,
+    o,
   );
   return toConfRows(j)[0] ?? null;
+}
+
+/** 업로드 단건용 /filter — 재시도 없음·DS_ONCE_TIMEOUT_MS(resolveVenueForPaper가 쓴다; 느리면 그 학회는 이번에 모른다). */
+export function hfFilterArxivOnce(hfDataset: string, rawArxivId: string): Promise<ConfRow | null> {
+  return hfFilterArxiv(hfDataset, rawArxivId, { maxRetries: 0, timeoutMs: DS_ONCE_TIMEOUT_MS });
 }

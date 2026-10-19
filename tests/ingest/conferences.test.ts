@@ -1,7 +1,9 @@
 /** ai-conferences 조인(§9) — 목록 파싱·행 매핑·sha 변경 감지·스캔 상한·업로드 단건. */
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { parseConferenceList, toConfRows, harvestConferences, resolveVenueForPaper, type ConfDeps } from "@/ingest/conferences";
+import {
+  parseConferenceList, toConfRows, harvestConferences, resolveVenueForPaper, venueCandidateSyncs, VENUE_RESOLVE_BUDGET_MS, type ConfDeps,
+} from "@/ingest/conferences";
 import { papers, venues, conferenceSyncs } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
@@ -182,5 +184,38 @@ describe("resolveVenueForPaper — 업로드 단건", () => {
     const db = await createTestDb();
     await db.insert(papers).values({ id: B, title: "No arxiv", status: "ready" });
     expect(await resolveVenueForPaper(db, async () => null, B)).toBe(false);
+  });
+  it("후보 학회 = arXiv 연도와 다음 해만(2026-10-19 — 24개 전부 묻던 것이 인입 워커를 20분 붙잡았다) · 구형 ID는 전부", () => {
+    const syncs = [{ year: 2024 }, { year: 2025 }, { year: 2026 }, { year: 2027 }];
+    expect(venueCandidateSyncs("2501.11111", syncs).map((s) => s.year)).toEqual([2025, 2026]);
+    expect(venueCandidateSyncs("2612.00001", syncs).map((s) => s.year)).toEqual([2026, 2027]);
+    expect(venueCandidateSyncs("hep-th/9901001", syncs)).toHaveLength(4);
+  });
+  it("동기화된 학회 중 연도 밖은 /filter를 묻지 않는다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ id: A, title: "New", status: "ready", arxivId: "2501.11111" });
+    await db.insert(conferenceSyncs).values([
+      { slug: "cvpr-2024", hfDataset: "ai-conferences/CVPR2024", shortName: "CVPR", year: 2024 },
+      { slug: "iclr-2025", hfDataset: "ai-conferences/ICLR2025", shortName: "ICLR", year: 2025 },
+      { slug: "icml-2026", hfDataset: "ai-conferences/ICML2026", shortName: "ICML", year: 2026 },
+    ]);
+    const asked: string[] = [];
+    expect(await resolveVenueForPaper(db, async (ds) => { asked.push(ds); return null; }, A)).toBe(false);
+    expect(asked).toEqual(["ai-conferences/ICLR2025", "ai-conferences/ICML2026"]);
+  });
+  it("시간 예산을 넘기면 남은 학회는 묻지 않는다(기본 예산 60초 — 워커가 직렬이라 뒤 논문이 기다린다)", async () => {
+    expect(VENUE_RESOLVE_BUDGET_MS).toBe(60_000);
+    const db = await createTestDb();
+    await db.insert(papers).values({ id: A, title: "New", status: "ready", arxivId: "2501.11111" });
+    await db.insert(conferenceSyncs).values([
+      { slug: "iclr-2025", hfDataset: "ds-1", shortName: "ICLR", year: 2025 },
+      { slug: "neurips-2025", hfDataset: "ds-2", shortName: "NeurIPS", year: 2025 },
+      { slug: "icml-2026", hfDataset: "ds-3", shortName: "ICML", year: 2026 },
+    ]);
+    let clock = 0;
+    const asked: string[] = [];
+    const slowFilter = async (ds: string) => { asked.push(ds); clock += 700; return null; }; // 학회마다 700ms 걸린 셈
+    expect(await resolveVenueForPaper(db, slowFilter, A, { budgetMs: 1000, now: () => clock })).toBe(false);
+    expect(asked).toEqual(["ds-1", "ds-2"]); // 둘째 뒤 1400 > 1000 — 셋째는 묻지 않는다
   });
 });

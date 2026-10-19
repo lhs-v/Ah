@@ -17,7 +17,7 @@ import { arxivMonthDate } from "./arxiv-date";
 import { fetchArxivPdf, fetchPdfFromUrl } from "./fetch-pdf";
 import { harvestCwcPaper } from "./harvest-cwc";
 import { cwcPaperByArxiv, cwcEvalsByPaper, cwcLeaderboardCount } from "./cwc";
-import { resolveVenueForPaper, hfFilterArxiv } from "./conferences";
+import { resolveVenueForPaper, hfFilterArxivOnce } from "./conferences";
 import { applyS2Venue } from "./venues";
 
 type StepDeps = {
@@ -276,9 +276,10 @@ export function makeSteps(
       //  붙인 첫 태스크, 없으면 노트 연결 제안의 첫 태스크가 자동으로 맡는다. 추정 후보를 인박스에
       //  쌓아 사람에게 묻지 않는다.)
       // §9 venue 단건 조인 — 별도 스텝 대신 외부수확 스텝 말단에 동승(체인 변경 최소화).
-      // conference_syncs가 비면 즉시 no-op(테스트 무영향), 실패는 무해 — conferences 잡(14일)이 안전망.
+      // conference_syncs가 비면 즉시 no-op(테스트 무영향), 실패는 무해 — conferences 잡(14일)·verify.venue가 안전망.
+      // 2026-10-19: 재시도 없는 단건 조회(hfFilterArxivOnce)·연도 후보·60초 예산 — 인입 워커는 직렬이라 여기서 오래 붙잡히면 뒤 논문이 선다.
       try {
-        await resolveVenueForPaper(db, deps.confFilter ?? hfFilterArxiv, paperId);
+        await resolveVenueForPaper(db, deps.confFilter ?? hfFilterArxivOnce, paperId);
       } catch {
         // 개별 실패 무시
       }
