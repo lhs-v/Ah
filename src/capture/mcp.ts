@@ -123,6 +123,22 @@ export function briefText(b: PaperBrief): string {
 
 const text = (t: string) => ({ type: "text" as const, text: t });
 
+/** 호출 로그 한 줄(`[mcp] <도구> <결과> <ms>ms`) — 운영 서버 stdout(ProjectHub ah.log)에 남는다. 2026-10-19 "앱에서 물었는데
+ *  안 들어왔다"를 가릴 때 호출 자체가 없었는지·실패였는지 알 길이 없었다(Next 운영 모드는 요청 로그가 없다). 입력 전문은 안 적는다
+ *  (why는 사람 글) — 도구 이름·결과 한 낱말·소요만. */
+async function logged<T extends { isError?: boolean; structuredContent?: unknown }>(tool: string, run: () => Promise<T>): Promise<T> {
+  const t0 = Date.now();
+  try {
+    const r = await run();
+    const status = (r.structuredContent as { status?: string } | undefined)?.status ?? (r.isError ? "error" : "ok");
+    console.log(`[mcp] ${tool} ${status} ${Date.now() - t0}ms`);
+    return r;
+  } catch (e) {
+    console.log(`[mcp] ${tool} threw ${Date.now() - t0}ms: ${e instanceof Error ? e.message : String(e)}`);
+    throw e;
+  }
+}
+
 /** 도구 3개를 서버에 올린다(핸들러 팩토리가 부른다 — 테스트도 같은 함수). */
 export function registerTools(server: Parameters<Parameters<typeof createMcpHandler>[0]>[0]): void {
   server.registerTool(
@@ -146,7 +162,7 @@ export function registerTools(server: Parameters<Parameters<typeof createMcpHand
         previouslyUndone: z.boolean().optional(),
       }),
     },
-    async ({ ref, why, context }) => {
+    ({ ref, why, context }) => logged("capture_paper", async () => {
       const r = await capturePaper(db, { ref, why, surface: context?.surface ?? null, topic: context?.topic ?? null }, depsOverride ?? DEFAULT_CAPTURE_DEPS);
       const structured = {
         status: r.status,
@@ -156,7 +172,7 @@ export function registerTools(server: Parameters<Parameters<typeof createMcpHand
         ...(r.previouslyUndone ? { previouslyUndone: true } : {}),
       };
       return { content: [text(captureSentence(r))], structuredContent: structured };
-    },
+    }),
   );
 
   server.registerTool(
@@ -175,13 +191,13 @@ export function registerTools(server: Parameters<Parameters<typeof createMcpHand
         })),
       }),
     },
-    async ({ query, limit }) => {
+    ({ query, limit }) => logged("search_library", async () => {
       const hits = await searchLibrary(query, limit ?? SEARCH_LIMIT_DEFAULT);
       const lines = hits.length === 0 ? ["서재에서 찾지 못했습니다."] : hits.map((h) =>
         [h.title ?? "(제목 인식 중)", h.year, h.arxivId ? `arXiv ${h.arxivId}` : null, h.hasNote ? "정리 노트 있음" : "정리 노트 없음", h.url]
           .filter((s): s is string => s != null).join(" · "));
       return { content: [text(lines.join("\n"))], structuredContent: { papers: hits } };
-    },
+    }),
   );
 
   server.registerTool(
@@ -195,11 +211,11 @@ export function registerTools(server: Parameters<Parameters<typeof createMcpHand
         sections: z.array(z.string()), anchor: z.string().nullable(), citationCount: z.number().nullable(), hasNote: z.boolean(),
       }),
     },
-    async ({ paperId }) => {
+    ({ paperId }) => logged("paper_brief", async () => {
       const b = await paperBrief(paperId.trim());
       if (b === null) return { content: [text("서재에 그 논문이 없습니다.")], isError: true };
       return { content: [text(briefText(b))], structuredContent: b };
-    },
+    }),
   );
 }
 
