@@ -477,6 +477,13 @@
       "when": 1792402493625,
       "tag": "0067_paper_captures",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1792417803148,
+      "tag": "0068_paper_entry_via",
+      "breakpoints": true
     }
   ]
 }

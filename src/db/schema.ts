@@ -24,6 +24,20 @@ import { CAPTURE_RESOLVED_BY, CAPTURE_SURFACES } from "../capture/vocab";
 export const META_SOURCES = ["arxiv_id", "title_match", "manual", "arxiv_api", "pdf_only"] as const;
 export type MetaSource = (typeof META_SOURCES)[number];
 
+/** 입장 경로(2026-10-19 사용자 결정 — papers.entry_via·0068): 논문이 서재에 **어떤 경로로** 들어왔나. kind(uploaded/external)는
+ *  출처의 두 갈래뿐이라 시드·업로드 독 arXiv·인용 빈틈 "+ 수집"·대화 포착이 전부 external로 같았다 — 그 색인 한 칸.
+ *  seed = 코퍼스 시드(seedCorpus) · dock_pdf = 업로드 독 PDF(createPaperFromUpload) · dock_arxiv = 업로드 독 arXiv 입력
+ *  (POST /api/papers/arxiv) · gap_collect = 인용 빈틈·그래프 "+ 수집"(collectPaper) · chat_capture = 대화 포착(src/capture/*).
+ *  쓰는 곳은 논문 **생성** 경로뿐이고(기존 행은 덮지 않는다), 전수는 트립와이어 tests/corpus/entry-via.test.ts가 지킨다.
+ *  경로별 원장(paper_captures 등)은 그대로 두고 이 칸은 색인이다. 텍스트 enum이라 값 추가에 DDL이 없다 — 표시 문구는
+ *  app/display-helpers.ts entryBadge 한 곳. null = 경로 미상(기본값을 두지 않는다 — 기본값은 새 행의 경로를 속인다). */
+export const ENTRY_VIAS = ["seed", "dock_pdf", "dock_arxiv", "gap_collect", "chat_capture"] as const;
+export type EntryVia = (typeof ENTRY_VIAS)[number];
+
+/** 입장의 행위자(papers.entry_by·0068) — user = 사람이 화면에서 · agent = 대화의 Claude(MCP 포착) · job = 잡·부팅 시드. null = 미상. */
+export const ENTRY_BYS = ["user", "agent", "job"] as const;
+export type EntryBy = (typeof ENTRY_BYS)[number];
+
 /** LLM 출처 확인의 답(papers.venue_check — 인박스 스펙 §7 verify.venue). 쓰는 곳: 검증기 인입(src/verify/venue/apply.ts)·
  *  사람의 LLM 지정 해제(src/ingest/venues.ts unassignVenueByUser — overruled). url = 근거 URL(assigned는 실측을 통과한 것만 —
  *  실패하면 unsure로 강등되고 그 URL이 사유와 함께 남는다). createdVenue = 그 지정이 출처 행을 새로 만들었다(해제 뒤 빈 출처면 지운다). */
@@ -132,6 +146,10 @@ export const papers = pgTable("papers", {
   //   쓴다(POST /api/papers·/api/papers/arxiv·PATCH /api/papers/[id]/why). 300자 상한은 API 검증이고
   //   DB 제약이 아니다.
   whyNote: text("why_note"),
+  // ── 입장 경로(2026-10-19 · 0068 — 추가 전용, 둘 다 nullable·기본값 없음) — 뜻은 위 ENTRY_VIAS·ENTRY_BYS 주석.
+  //   생성 경로가 넣을 때 한 번 적고 이후 바뀌지 않는다(들어온 경로의 기록 — meta_source와 같은 부류). 기존 행은 0068 백필.
+  entryVia: text("entry_via", { enum: ENTRY_VIAS }),
+  entryBy: text("entry_by", { enum: ENTRY_BYS }),
 });
 
 // 변경 소식(§9 소비자, 07-18) — 수확이 조용히 덮어쓰던 변화의 사실 로그(재계산 불가한
