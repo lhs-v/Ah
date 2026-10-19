@@ -9,6 +9,8 @@ import { ANCHOR_KINDS } from "../anchors/vocab";
 // 번들에서 지워진다.
 import { CARD_STATUSES, FAMILIES, KIND_IDS, SUBJECT_KINDS } from "../spotlight/kinds";
 import type { CardFactors, CardPayload } from "../spotlight/types";
+// 대화 포착 어휘(2026-10-19 MCP 커넥터 포착 §4-5). 상대 경로인 이유는 위 ../jobs/ids와 같다.
+import { CAPTURE_RESOLVED_BY, CAPTURE_SURFACES } from "../capture/vocab";
 
 /** 메타데이터 해소 경로(인박스 여정 스펙 §3.2·§4.B) — metadata 스텝이 papers.meta_source에 기록한다.
  *  S2 경로 3종: arxiv_id = findArxivId 직접 경로(무음) · title_match = guessTitle 제목 검색 경로
@@ -1432,3 +1434,23 @@ export const spotlightAuthorBaselines = pgTable("spotlight_author_baselines", {
   reportedAt: timestamp("reported_at"),
   updatedAt: timestamp("updated_at").notNull().defaultNow(), // 수집기는 삽입·갱신 모두 회차 now를 넣는다
 });
+
+// 대화 포착 원장(2026-10-19 "대화에서 서재로 — MCP 커넥터 포착" 스펙 §4-5) — Claude(앱·Code·웹)가 대화에서 다룬 논문을 MCP 도구
+// capture_paper로 알릴 때마다 **한 행**(추가 전용 — 같은 논문 재포착도 행을 더한다: 관심의 반복이 신호다, §7 추천의 재료).
+// paper_id null = unresolved(arXiv ID를 못 얻음 — 인박스 수집 복구 카드). 논문이 지워지면 set null(원장은 남는다 — 대화의 기록).
+// undone_at = 되돌림(서재 소식 카드 [되돌리기] — 같은 논문의 행 전부 + papers.map_status shelved) 또는 unresolved 카드의 [무시].
+// 되돌린 논문은 다시 와도 exists로만 답하고 살리지 않는다(src/capture/capture.ts). 쓰기는 src/capture/* 한 곳(ARCHITECTURE §2 소유권 표).
+export const paperCaptures = pgTable("paper_captures", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  paperId: uuid("paper_id").references(() => papers.id, { onDelete: "set null" }),
+  refRaw: text("ref_raw").notNull(), // 호출 측이 준 ref 원문(arXiv ID/URL·DOI·제목) — 인박스 카드 제목
+  resolvedBy: text("resolved_by", { enum: CAPTURE_RESOLVED_BY }).notNull(),
+  why: text("why").notNull(), // 호출 측(Claude)이 쓴 이유 1~2문장 — papers.why_note에도 채우거나 이어 쓴다
+  surface: text("surface", { enum: CAPTURE_SURFACES }), // app|code|web — 호출 측이 안 주면 null
+  topic: text("topic"),
+  capturedAt: timestamp("captured_at").notNull().defaultNow(),
+  undoneAt: timestamp("undone_at"),
+}, (t) => [
+  index("paper_captures_paper_idx").on(t.paperId),
+  index("paper_captures_captured_idx").on(t.capturedAt),
+]);
