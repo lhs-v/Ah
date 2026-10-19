@@ -111,9 +111,66 @@ export type ErrorRunSummary = { error: string };
  */
 export function formatRunError(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
+  const exec = execFailureOf(e);
+  if (exec != null) return formatExecFailure(msg, exec);
   const stderr = (e as { stderr?: unknown } | null)?.stderr;
   const detail = stderr == null ? "" : String(stderr).trim();
-  return (detail ? `${msg} — ${detail}` : msg).slice(0, 300);
+  return (detail ? `${msg} — ${detail}` : msg).slice(0, RUN_ERROR_MAX);
+}
+
+/** 실패 사유 한 줄의 상한 — 로그 한 줄·job_runs.summary.error(300)·단위 실패 사유가 같은 길이. */
+const RUN_ERROR_MAX = 300;
+/** stderr가 비었을 때 덧붙이는 stdout 꼬리 상한(사유 상한 안에서 더 줄어든다 — 머리 "명령 · exit"가 먼저 선다). */
+const STDOUT_TAIL_MAX = 300;
+
+type ExecFailure = { status: number | null; signal: string | null; killed: boolean; code: string | null; stdout: string; stderr: string };
+
+/** child_process(execFileSync·spawnSync) 예외인가 — Node는 status·signal 칸을 **키로** 싣는다(값은 null일 수 있다). 그 밖의 예외는 null. */
+function execFailureOf(e: unknown): ExecFailure | null {
+  if (e == null || typeof e !== "object") return null;
+  const o = e as Record<string, unknown>;
+  if (!("status" in o) && !("signal" in o)) return null;
+  const text = (v: unknown) => (v == null ? "" : String(v));
+  return {
+    status: typeof o.status === "number" ? o.status : null,
+    signal: typeof o.signal === "string" ? o.signal : null,
+    killed: o.killed === true,
+    code: typeof o.code === "string" ? o.code : null,
+    stdout: text(o.stdout), stderr: text(o.stderr),
+  };
+}
+
+/** "Command failed: <명령줄 전문>"의 명령줄을 실행 파일 이름 하나로(`"C:\…\codex.exe" exec …` → `codex.exe`). 10-16~17 사유 400자 중
+ *  350자가 명령줄이라 화면에서 사유가 안 보였다 — 무엇이 죽었는지는 이름이면 충분하다. 그 밖의 첫 줄은 그대로. */
+export function shortenCommandLine(line: string): string {
+  const PREFIX = "Command failed: ";
+  if (!line.startsWith(PREFIX)) return line;
+  const cmd = line.slice(PREFIX.length).trimStart();
+  const token = cmd.startsWith('"') ? cmd.slice(1, Math.max(1, cmd.indexOf('"', 1))) : cmd.split(/\s+/)[0] ?? "";
+  const name = token.split(/[\\/]/).pop() ?? token;
+  return `${PREFIX}${name}`;
+}
+
+/**
+ * 실행 실패 사유 — `"<원 메시지 첫 줄(명령줄은 실행 파일 이름만)> · exit <코드|신호> · stdout: …"`(2026-10-19 잡 실패 조사 B1).
+ * 10-16 09:34~10-17 09:37 KST에 codex·claude가 2~3초 만에 **stderr 없이** 비정상 종료했는데 사유가 "Command failed: <명령줄>"뿐이라
+ * 아무것도 알 수 없었다 — 종료 코드·신호·강제 종료 여부와, stderr가 비었으면 stdout 꼬리를 싣는다(stderr가 있으면 그것이 사유다).
+ * 원 메시지는 **첫 줄만**: Node가 message 뒤에 stderr를 이미 붙여 오므로(checkExecSyncError) 통째로 쓰면 stderr가 두 번 실린다.
+ * 꼬리를 쓰는 이유: codex는 결정적 `Error:` 줄 앞에 배너를 찍는다(llm-call primaryFailureReason과 같은 판단).
+ */
+function formatExecFailure(msg: string, x: ExecFailure): string {
+  const first = shortenCommandLine(msg.split(/\r?\n/)[0] ?? "");
+  const how = x.signal ?? (x.status != null ? String(x.status) : x.code ?? "?");
+  const head = `${first} · exit ${how}${x.killed ? "(killed)" : ""}`;
+  const oneLine = (s: string) => s.trim().replace(/\s*\r?\n\s*/g, " | ");
+  const stderr = oneLine(x.stderr);
+  const stdout = oneLine(x.stdout);
+  const [sep, body, cap] = stderr !== "" ? [" — ", stderr, RUN_ERROR_MAX] : stdout !== "" ? [" · stdout: ", stdout, STDOUT_TAIL_MAX] : ["", "", 0];
+  if (body === "") return head.slice(0, RUN_ERROR_MAX);
+  const room = Math.min(cap, RUN_ERROR_MAX - head.length - sep.length);
+  if (room <= 1) return head.slice(0, RUN_ERROR_MAX); // 말줄임표 한 칸도 못 남으면 머리만
+  const tail = body.length > room ? `…${body.slice(-(room - 1))}` : body;
+  return `${head}${sep}${tail}`;
 }
 
 /** 최근 실행 이력(startedAt 내림) — /status 이력 · /status/jobs 이력 표(§5 최근 50). job을 주면 그 잡만

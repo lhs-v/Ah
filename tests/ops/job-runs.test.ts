@@ -123,6 +123,39 @@ describe("formatRunError", () => {
   });
 });
 
+// 2026-10-19 잡 실패 조사 B1 — 10-16~17 codex·claude가 2~3초 만에 stderr 없이 죽었는데 사유가 "Command failed: <명령줄>"뿐이었다.
+// execFileSync 예외의 실제 형상(Node checkExecSyncError): message = "Command failed: <명령줄>" + (stderr가 있으면 "\n" + stderr),
+// 그리고 status·signal·stdout·stderr 칸(+ 시간 초과면 killed 대신 signal SIGTERM·error.code ETIMEDOUT).
+describe("formatRunError — 실행 실패의 종료 정보(B1)", () => {
+  const CMD = `"C:\\Program Files\\WindowsApps\\OpenAI.Codex_1.0\\app\\resources\\codex.exe" exec --skip-git-repo-check -c model_reasoning_effort="high" -o C:\\Users\\x\\AppData\\Local\\Temp\\ah-llm-1.md -`;
+  const execError = (over: Record<string, unknown>, stderr = "") =>
+    Object.assign(new Error(`Command failed: ${CMD}${stderr ? `\n${stderr}` : ""}`), { status: null, signal: null, stdout: "", stderr, ...over });
+
+  it("stderr 있음 — 명령줄 대신 실행 파일 이름 · exit 코드 · stderr(두 번 싣지 않는다)", () => {
+    const s = formatRunError(execError({ status: 1 }, "Error: unexpected argument '--foo'\n"));
+    expect(s).toBe("Command failed: codex.exe · exit 1 — Error: unexpected argument '--foo'");
+    expect(s).not.toContain("WindowsApps");
+  });
+
+  it("stderr 없음 + exit 1 — stdout 꼬리를 싣는다(무엇이 찍혔는지가 유일한 단서)", () => {
+    const s = formatRunError(execError({ status: 1, stdout: `${"배너 ".repeat(200)}\n{"type":"error","message":"auth expired"}\n` }));
+    expect(s.startsWith("Command failed: codex.exe · exit 1 · stdout: …")).toBe(true);
+    expect(s.endsWith('{"type":"error","message":"auth expired"}')).toBe(true);
+    expect(s.length).toBeLessThanOrEqual(300);
+  });
+
+  it("killed + signal — 시간 초과·강제 종료는 신호로 말한다 · 출력이 없으면 머리만", () => {
+    const s = formatRunError(execError({ status: null, signal: "SIGTERM", killed: true, code: "ETIMEDOUT" }));
+    expect(s).toBe("Command failed: codex.exe · exit SIGTERM(killed)");
+  });
+
+  it("claude.cmd(셸 경유 한 문자열) · 경로 없는 이름 · 종료 칸 없는 예외는 종전 그대로", () => {
+    expect(formatRunError(Object.assign(new Error("Command failed: claude.cmd -p --output-format json"), { status: 2, signal: null, stdout: "", stderr: "" })))
+      .toBe("Command failed: claude.cmd · exit 2");
+    expect(formatRunError(new Error("boom"))).toBe("boom");
+  });
+});
+
 // T9 — 기동 복구(D11·스펙 §7.3). 상주 데몬은 강제 종료를 전제로 산다(RestartCount 999): 살아 있던
 // 회차 행은 finished_at null로 남고, 다음 기동이 그것을 'aborted'로 정직하게 닫는다. 실패(failed)와
 // 갈라 두는 이유는 뜻이 다르기 때문이다 — 실패는 러너가 본 사실이고, aborted는 아무도 못 본 사실이다.
