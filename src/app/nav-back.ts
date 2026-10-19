@@ -25,7 +25,7 @@ const ALLOWED_PREFIXES = [
   // 흐름(/inbox?stream=…)이 그 자리다(라벨 "← Inbox").
   "/gaps",
   "/authors",
-  "/status",
+  "/status", // 하위 경로(/status/jobs·/status/events·/status/feed — 2026-10-19 드릴다운)도 이 접두로 인정된다
   "/papers",
   "/institutions", // audit A24 — 기관 목록·상세발 ?from이 여기 없으면 조용히 탈락한다
   "/anchors", // 앵커 공간 — 관리 페이지발 엔티티 링크의 ?from
@@ -63,6 +63,9 @@ export function backLabel(target: string): string {
   if (path === "/") return `← ${t("home")}`;
   // 두 세그먼트 목적지(감사 B5 리뷰): 잡 관리(/status/jobs)발 복귀가 "← Status"로 읽히면 다른 화면으로 가는 것처럼 보인다.
   if (path === "/status/jobs" || path.startsWith("/status/jobs/")) return `← ${t("jobs")}`;
+  // /status 드릴다운(2026-10-19 한 화면) — 거기서 논문·엔티티로 간 뒤의 복귀가 "← Status"로 읽히면 목록이 아니라 요약으로 가는 것처럼 보인다.
+  if (path === "/status/events") return `← ${t("events")}`;
+  if (path === "/status/feed") return `← ${t("pageUpdates")}`;
   const seg = `/${path.split("/")[1] ?? ""}`;
   const KEY: Record<string, TermKey> = {
     "/library": "library",

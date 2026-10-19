@@ -6,7 +6,7 @@ import Link from "next/link";
 import type { RecentEvent } from "@/events/paper-events";
 import { withFrom } from "@/app/nav-back";
 import { fmtAbs, fmtRecent, fmtWhen } from "@/app/format-time";
-import { READ_MEASURE_W } from "@/app/home/home-scale";
+import { FS_BADGE, READ_MEASURE_W } from "@/app/home/home-scale";
 import { EmptyLine, EVENTS_DAYS, LINE_ROW, PREVIEW_ROWS, SectionHead, clip, compactTimeCell, timeCell } from "./entity-feed";
 
 /**
@@ -36,6 +36,22 @@ export function EventLine(props: { e: RecentEvent; now: number; from: string; co
       >
         {e.paperTitle}
       </Link>
+    </div>
+  );
+}
+
+/** 드릴다운 /status/events의 표 — 열 머리(행과 같은 LINE_ROW·열 폭) + 전폭 행. 0건이면 "없음". */
+export function EventsTable(props: { events: RecentEvent[]; now: number }) {
+  const { events, now } = props;
+  if (events.length === 0) return <EmptyLine />;
+  return (
+    <div>
+      <div style={{ ...LINE_ROW, fontSize: FS_BADGE, color: "var(--muted)" }}>
+        <span style={timeCell}>언제</span>
+        <span style={{ flex: "1 1 auto", minWidth: 0 }}>무엇</span>
+        <span style={{ flex: `0 1 ${READ_MEASURE_W}px`, minWidth: 0 }}>논문</span>
+      </div>
+      {events.map((e) => <EventLine key={e.id} e={e} now={now} from="/status/events" />)}
     </div>
   );
 }

@@ -28,6 +28,9 @@ export const TERM = {
   inbox: { en: "Inbox", ko: "인박스" },
   status: { en: "Status", ko: "운영 상태" },
   jobs: { en: "Jobs", ko: "잡 관리" }, // audit A96·A102 — /status/jobs ⌘K 항목·h1(전엔 h1 하드코딩, ⌘K에 없었다).
+  // /status 드릴다운(2026-10-19 한 화면) — /status/events·/status/feed h1·백링크(nav-back). /status 절 제목과 같은 낱말.
+  events: { en: "Events", ko: "변경 소식" },
+  pageUpdates: { en: "Page Updates", ko: "페이지 갱신" },
   gaps: { en: "Citation Gaps", ko: "인용 빈틈" },
   citationReview: { en: "Citation Review", ko: "인용 확인" },
   triage: { en: "Triage", ko: "정리" }, // 인박스 여정 §6.3 — 홈 오른쪽 열 정리 칩·블록 라벨(TriageChip·TriageBlock).

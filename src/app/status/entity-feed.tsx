@@ -50,6 +50,11 @@ export const DRILL_LIMIT = 500;
 /** 변경 소식의 창(일) — /status 미리보기·"모두 보기 N"·/status/events가 같은 창을 센다(옛 /status 14일 → 드릴다운과 한 벌). */
 export const EVENTS_DAYS = 90;
 
+/** 드릴다운 머리의 건수 — 상한에서 잘렸으면 "N건 중 최근 M건", 아니면 "N건"(몇 건을 못 보는지 숨기지 않는다). */
+export function drillCountText(total: number, shown: number): string {
+  return shown < total ? `${total}건 중 최근 ${shown}건` : `${total}건`;
+}
+
 /** 페이지 갱신이 무엇인지 — /status에서는 절 제목의 title(호버), /status/feed에서는 머리 설명 문단. */
 export const FEED_ABOUT = "개념·태스크·벤치마크·저자·기관 페이지의 절 본문이 실제로 바뀐 기록 — LLM 보강(절 보강 · 저자·기관 검증기)과 내 직접 수정.";
 
@@ -110,6 +115,24 @@ export function FeedLine(props: { r: FeedRow; now: number; from: string; compact
           {detail}
         </span>
       )}
+    </div>
+  );
+}
+
+/** 드릴다운 /status/feed의 표 — 열 머리(행과 같은 LINE_ROW·열 폭) + 전폭 행. 0건이면 "없음". */
+export function FeedTable(props: { rows: FeedRow[]; now: number }) {
+  const { rows, now } = props;
+  if (rows.length === 0) return <EmptyLine />;
+  return (
+    <div>
+      <div style={{ ...LINE_ROW, fontSize: FS_BADGE, color: "var(--muted)" }}>
+        <span style={timeCell}>언제</span>
+        <span style={{ flex: "0 0 150px" }}>이름</span>
+        <span style={{ flex: "0 0 72px" }}>절</span>
+        <span style={{ flex: "0 0 56px" }}>행위</span>
+        <span style={{ flex: "1 1 auto", minWidth: 0 }}>근거</span>
+      </div>
+      {rows.map((r, i) => <FeedLine key={i} r={r} now={now} from="/status/feed" />)}
     </div>
   );
 }

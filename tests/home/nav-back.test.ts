@@ -102,6 +102,14 @@ describe("backLabel", () => {
     expect(backLabel("/review?paper=p1")).toBe("← Review");
     expect(backLabel("/status/jobs")).toBe("← Jobs"); // 두 세그먼트 목적지(감사 B5 리뷰) — "← Status"가 아니다
     expect(backLabel("/status")).toBe("← Status");
+    // /status 드릴다운(2026-10-19) — 거기서 간 논문·엔티티의 복귀는 요약(/status)이 아니라 그 목록으로 읽힌다.
+    expect(backLabel("/status/events")).toBe("← Events");
+    expect(backLabel("/status/feed")).toBe("← Page Updates");
+  });
+  it("드릴다운 두 화면은 ?from= 복귀처로 인정된다(허용 목록 /status 접두)", () => {
+    expect(isInternalFrom("/status/events")).toBe(true);
+    expect(isInternalFrom("/status/feed")).toBe(true);
+    expect(withFrom("/papers/p1", "/status/events")).toBe(`/papers/p1?from=${encodeURIComponent("/status/events")}`);
   });
 });
 
