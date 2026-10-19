@@ -50,6 +50,10 @@ describe("linkUnresolvedCaptures", () => {
     expect(byId.get(other.id)).toMatchObject({ paperId: null, resolvedBy: "none" });
     expect(byId.get(undone.id)).toMatchObject({ paperId: null, resolvedBy: "none" });
     expect(await countUnresolvedCaptures(db)).toBe(1); // 인박스 수집 복구 카드는 "Some Other Paper" 하나만
+    // 이은 행의 이유는 논문 why_note에 이어 쓴다(포착·인박스 재시도와 같은 규칙) — 두 행이면 두 번
+    const [withWhy] = await db.select({ whyNote: papers.whyNote }).from(papers).where(eq(papers.id, paper.id));
+    expect(withWhy.whyNote).toContain(same.why);
+    expect(withWhy.whyNote).toContain(sameToo.why);
     expect(await linkUnresolvedCaptures(db, paper.id, TITLE)).toBe(0); // 다시 불러도 무해
     expect(await linkUnresolvedCaptures(db, paper.id, null)).toBe(0);
   });

@@ -9,7 +9,7 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { paperCaptures } from "@/db/schema";
-import { normalizeTitle } from "./capture";
+import { appendWhyNote, normalizeTitle } from "./capture";
 
 /** 순수 — 후보 행 중 ref 원문이 제목과 (정규화해) 같은 것의 id. 제목이 비면(정규화 뒤 빈 문자열) 아무것도 고르지 않는다. */
 export function capturesMatchingTitle(rows: { id: string; refRaw: string }[], title: string | null): string[] {
@@ -18,8 +18,10 @@ export function capturesMatchingTitle(rows: { id: string; refRaw: string }[], ti
   return rows.filter((r) => normalizeTitle(r.refRaw) === want).map((r) => r.id);
 }
 
-/** 제목이 확정된 논문에 같은 제목의 unresolved 포착 행을 잇는다 — 이은 행 수. 조건부 UPDATE라 그 사이 사람이 재시도·무시한 행은 덮지 않는다. */
-export async function linkUnresolvedCaptures(db: Db, paperId: string, title: string | null): Promise<number> {
+/** 제목이 확정된 논문에 같은 제목의 unresolved 포착 행을 잇는다 — 이은 행 수. 조건부 UPDATE라 그 사이 사람이 재시도·무시한 행은 덮지 않는다.
+ *  이은 행의 이유는 논문의 why_note에 이어 쓴다(appendWhyNote — 포착·인박스 재시도와 같은 규칙; 안 하면 제목으로 온 포착의 이유만
+ *  논문에 안 남는다 — 구현 리뷰 우려 1). */
+export async function linkUnresolvedCaptures(db: Db, paperId: string, title: string | null, now: Date = new Date()): Promise<number> {
   if (!title || normalizeTitle(title) === "") return 0;
   const open = and(isNull(paperCaptures.paperId), isNull(paperCaptures.undoneAt), eq(paperCaptures.resolvedBy, "none"));
   const rows = await db.select({ id: paperCaptures.id, refRaw: paperCaptures.refRaw }).from(paperCaptures).where(open);
@@ -27,6 +29,7 @@ export async function linkUnresolvedCaptures(db: Db, paperId: string, title: str
   if (ids.length === 0) return 0;
   const linked = await db.update(paperCaptures).set({ paperId, resolvedBy: "title" })
     .where(and(inArray(paperCaptures.id, ids), open))
-    .returning({ id: paperCaptures.id });
+    .returning({ id: paperCaptures.id, why: paperCaptures.why });
+  for (const r of linked) await appendWhyNote(db, paperId, r.why, now);
   return linked.length;
 }
