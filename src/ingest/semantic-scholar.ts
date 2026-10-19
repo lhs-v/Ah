@@ -100,10 +100,36 @@ export function makeRateGate(minIntervalMs: number): () => Promise<void> {
   };
 }
 
-// S2 키 계약: "1 request per second, cumulative across all endpoints"(.env.local 주석).
+// S2 키 계약: "1 request per second, cumulative across all endpoints"(.env.local 주석 · S2 API 공식 문서의 키 한도).
 // 호출자별 페이싱(harvest paceMs 등)만으로는 워커 백필·업로드 파이프라인·수확이 겹칠 때 합산 1rps가
 // 깨진다(07-14 429 폭주의 공범) — 모든 S2 호출의 단일 관문인 여기서 프로세스 전역으로 강제한다.
-const s2Gate = makeRateGate(1100);
+/**
+ * 호출 **사이** 최소 간격(2026-10-19 잡 실패 조사 B3 — 최근 2주 s2 19·authors 31회차가 429로 partial). "사이" = 앞 호출의 응답이
+ * 온(또는 실패한) 뒤부터 다음 호출을 보내기까지다. 옛 관문(makeRateGate 1100 — 시작과 시작 사이)은 앞 요청이 느리게 도착하면 서버가
+ * 받는 두 요청의 간격이 1초 아래로 줄 수 있었다(앞 요청 900ms 지연 → 다음 요청과 200ms 차). 모듈 단일 큐가 한 번에 한 요청만
+ * 내보내고 마지막 호출이 끝난 시각을 기억해, 모자라면 기다린다 — 재시도도 같은 큐를 탄다.
+ */
+export const S2_MIN_INTERVAL_MS = 1000;
+let s2Queue: Promise<void> = Promise.resolve();
+let s2LastEndAt = 0;
+function s2Serial<T>(send: () => Promise<T>): Promise<T> {
+  const run = s2Queue.then(async () => {
+    // 다시 확인하는 이유: Node 타이머는 libuv 루프 시각(그 틱 시작에 캐시)에서 재므로 Date.now 기준으로는 일찍 깰 수 있다(간격은 "최소"다).
+    // 자고 나도 시계가 그대로면(가짜 setTimeout만 돌린 테스트) 한 번으로 그친다 — 안 그러면 같은 대기를 끝없이 다시 건다.
+    for (let wait = s2LastEndAt + S2_MIN_INTERVAL_MS - Date.now(); wait > 0; wait = s2LastEndAt + S2_MIN_INTERVAL_MS - Date.now()) {
+      const before = Date.now();
+      await new Promise((r) => setTimeout(r, wait));
+      if (Date.now() === before) break;
+    }
+    try {
+      return await send();
+    } finally {
+      s2LastEndAt = Date.now();
+    }
+  });
+  s2Queue = run.then(() => undefined, () => undefined); // 한 호출의 실패가 큐를 끊지 않게
+  return run;
+}
 
 /** 429·5xx 백오프 간격 — 0회차 5s에서 배증, 상한 60s(공식 파이썬 클라이언트와 동일 곡선). */
 export function retryDelayMs(attempt: number): number {
@@ -132,12 +158,11 @@ export function resetS2RetryCount(): void {
 
 async function s2Get(path: string): Promise<any | null> {
   for (let attempt = 0; ; attempt++) {
-    await s2Gate();
     const headers: Record<string, string> = {};
     if (process.env.S2_API_KEY) headers["x-api-key"] = process.env.S2_API_KEY;
     let res: Response;
     try {
-      res = await fetch(`${S2_BASE}${path}`, { headers, signal: AbortSignal.timeout(S2_TIMEOUT_MS) });
+      res = await s2Serial(() => fetch(`${S2_BASE}${path}`, { headers, signal: AbortSignal.timeout(S2_TIMEOUT_MS) }));
     } catch (e) {
       // 시간 초과·연결 실패 — 재시도 여유가 있으면 물러났다 다시, 없으면 받은 예외 그대로 던진다(수확 러너의 일시 실패 판정이
       // "fetch failed"·"TimeoutError" 어휘를 읽는다 — runners/harvest.ts NETWORK).

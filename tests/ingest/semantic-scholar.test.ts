@@ -12,6 +12,7 @@ import {
   toAuthorPaperSnap,
   s2RetryCount,
   resetS2RetryCount,
+  S2_MIN_INTERVAL_MS,
 } from "@/ingest/semantic-scholar";
 
 describe("makeRateGate — 전역 S2 레이트 게이트 (키 계약: 전 엔드포인트 합산 1rps)", () => {
@@ -31,6 +32,26 @@ describe("makeRateGate — 전역 S2 레이트 게이트 (키 계약: 전 엔드
     const t = Date.now();
     await gate();
     expect(Date.now() - t).toBeLessThan(25);
+  });
+});
+
+// 2026-10-19 잡 실패 조사 B3 — S2 키 한도 1초 1건: 호출 **사이**(앞 응답이 온 뒤 → 다음 요청) 최소 S2_MIN_INTERVAL_MS. 최근 2주 s2·authors
+// 회차가 429로 partial이었다. 가짜 fetch가 응답에 300ms 걸려도(옛 시작-시작 관문이면 둘째 요청이 첫 응답 800ms 뒤에 나간다) 1초를 지킨다.
+describe("s2Get 호출 간격 — 모듈 단일 큐(B3)", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  it("상수 1000ms · 동시에 부른 두 호출도 한 번에 하나, 둘째 요청은 첫 응답 뒤 ≥ 1000ms에 나간다", async () => {
+    expect(S2_MIN_INTERVAL_MS).toBe(1000);
+    const spans: { start: number; end: number }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      const span = { start: Date.now(), end: 0 };
+      spans.push(span);
+      await new Promise((r) => setTimeout(r, 300));
+      span.end = Date.now();
+      return new Response(JSON.stringify(S2_PAPER));
+    }));
+    await Promise.all([s2ByArxivId("1706.03762"), s2ByArxivId("1706.03762")]);
+    expect(spans).toHaveLength(2);
+    expect(spans[1].start - spans[0].end).toBeGreaterThanOrEqual(S2_MIN_INTERVAL_MS);
   });
 });
 
