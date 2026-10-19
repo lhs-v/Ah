@@ -6,7 +6,7 @@
  *                 접고, 서재에 같은 arxiv_id가 있으면 그 논문에 잇고 없으면 createExternalPaper. 성공하면 그 행의 paper_id·resolved_by
  *                 (arxiv)를 갱신하고 이유를 why_note에 채우거나 이어 쓴다(capture.ts appendWhyNote 한 벌).
  *   undoCapture   paper_id가 있는 행 = **되돌리기**: 그 논문의 원장 행 전부(아직 안 되돌린 것)에 undone_at, papers.map_status = shelved
- *                 (지도만 제외 — 삭제하지 않는다), 서재 소식 카드(captured_from_chat — 키 capturedFromChatCardKey)를 그 자리에서 닫는다
+ *                 (지도만 제외 — 삭제하지 않는다), 서재 소식 카드(captured_from_chat — 키 capturedFromChatCardKeys: 노트 준비 전·후·옛 키)를 그 자리에서 닫는다
  *                 (다음 잡 회차를 기다리지 않게 — 인용 판정 되돌리기와 같은 관례). 되돌리기 취소는 이번 범위 밖.
  *                 paper_id가 없는 행 = **무시**: 그 행에만 undone_at(인박스 카드가 내려간다).
  */
@@ -16,7 +16,7 @@ import { paperCaptures, papers } from "@/db/schema";
 import { parseArxivInput } from "@/ingest/arxiv-input";
 import { createExternalPaper } from "@/corpus/external-paper";
 import { isUuid } from "@/lib/uuid";
-import { capturedFromChatCardKey } from "@/spotlight/kinds";
+import { capturedFromChatCardKeys } from "@/spotlight/kinds";
 import { expireByKeys } from "@/spotlight/store";
 import { appendWhyNote, findExisting } from "./capture";
 
@@ -64,6 +64,6 @@ export async function undoCapture(db: Db, id: string, now: Date = new Date()): P
   const paperId = row.paperId;
   await db.update(paperCaptures).set({ undoneAt: now }).where(and(eq(paperCaptures.paperId, paperId), isNull(paperCaptures.undoneAt)));
   await db.update(papers).set({ mapStatus: "shelved" }).where(eq(papers.id, paperId));
-  await expireByKeys(db, [capturedFromChatCardKey(paperId)], now);
+  await expireByKeys(db, capturedFromChatCardKeys(paperId), now);
   return { status: 200, body: { kind: "undone", paperId } };
 }

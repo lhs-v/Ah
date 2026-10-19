@@ -75,7 +75,7 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
     want: S("Attention Is All You Need", "“Self-attention could yield more interpretable models.”", "2026-09-21에 밑줄") },
   // 대화에서 들어온 논문(2026-10-19 — 내 기록 갈래의 끝) — 변화 값 = Claude가 쓴 이유(따옴표), 근거 = 어디서·언제 + 창 안 포착 횟수(2번 이상일 때)
   { kind: "captured_from_chat",
-    payload: { title: GPT3, why: "few-shot 비교를 묻다가 나왔다", surface: "app", capturedAt: "2026-10-19T05:30:00.000Z", captures: 2, captureId: "c-1" },
+    payload: { title: GPT3, why: "few-shot 비교를 묻다가 나왔다", surface: "app", capturedAt: "2026-10-19T05:30:00.000Z", captures: 2, captureId: "c-1", noteReady: true },
     want: S(GPT3, "“few-shot 비교를 묻다가 나왔다”", "앱 대화 · 2026-10-19 · 2번 다룸") },
   // 읽을 거리(10-07 · 2차) — 변화 값 자리에 **md 원문 그대로**(화면이 markdown으로 그리고 고정 높이로 자른다 — 여기서 접거나 자르지 않는다),
   // 근거는 출처 한 줄. 남들은 어떻게 쓰나만 인용 문장 + 서명 줄(attribution). 실측 꼴(LDM·ELMo·ULMFiT·저자·개념).
@@ -121,7 +121,7 @@ describe("cardText — 26종 견본", () => {
 
 describe("cardText — 경계", () => {
   it("captured_from_chat — 출처 모름이면 '대화' · 한 번이면 횟수 없음 · 낯선 surface 값은 낱말을 지어내지 않는다 · 긴 이유는 60자 말줄임", () => {
-    const base = { title: "T", why: "이유", surface: null, capturedAt: "2026-10-19T05:30:00.000Z", captures: 1, captureId: "c" };
+    const base = { title: "T", why: "이유", surface: null, capturedAt: "2026-10-19T05:30:00.000Z", captures: 1, captureId: "c", noteReady: false };
     expect(t("captured_from_chat", base)).toEqual(S("T", "“이유”", "대화 · 2026-10-19"));
     expect(t("captured_from_chat", { ...base, surface: "code" }).reason).toBe("Code 대화 · 2026-10-19");
     expect(t("captured_from_chat", { ...base, surface: "phone" }).reason).toBe("대화 · 2026-10-19");

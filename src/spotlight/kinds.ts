@@ -188,8 +188,15 @@ export function citationVerifiedCardKey(day: string): string {
   return `citation_verified:${day}`;
 }
 
-/** 대화 포착 카드의 키 `captured_from_chat:<논문 id>`(논문당 한 장 — collectors/capture.ts). 되돌리기(src/capture/actions.ts undoCapture)가
- *  같은 키로 그 카드를 바로 닫아야 해서 여기 한 벌을 둔다. */
-export function capturedFromChatCardKey(paperId: string): string {
-  return `captured_from_chat:${paperId}`;
+/** 대화 포착 카드의 키 `captured_from_chat:<논문 id>:<ready|pending>`(논문당 한 장 — collectors/capture.ts). 정리 노트 준비 여부가 키에
+ *  들어 있어 노트가 준비되면 **새 카드**로 뜬다(2026-10-19 사용자 결정 — 읽을 수 있게 된 순간이 의미 있는 변화다). 옛 pending 카드는 다음
+ *  회차에 나오지 않아 expireMissing이 닫는다. 되돌리기(src/capture/actions.ts undoCapture)가 같은 키로 그 카드를 바로 닫아야 해서 여기 한 벌을 둔다. */
+export function capturedFromChatCardKey(paperId: string, noteReady: boolean): string {
+  return `captured_from_chat:${paperId}:${noteReady ? "ready" : "pending"}`;
+}
+
+/** 한 논문의 대화 포착 카드가 가질 수 있는 키 전부 — 되돌리기가 준비 여부를 묻지 않고 한 번에 닫는다. 셋째는 준비 여부가 키에 들기 전
+ *  (10-19 첫 판)의 옛 키 `captured_from_chat:<논문 id>` — 그 행은 다음 회차에 expireMissing이 닫지만, 그 전에 되돌려도 바로 닫히게. */
+export function capturedFromChatCardKeys(paperId: string): string[] {
+  return [capturedFromChatCardKey(paperId, false), capturedFromChatCardKey(paperId, true), `captured_from_chat:${paperId}`];
 }
