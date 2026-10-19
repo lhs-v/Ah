@@ -16,7 +16,7 @@
  * S2가 던지면(망·스로틀 상한) 식별 없이 진행한다 — arXiv 갈래는 ID만으로 생성되고, 제목·DOI 갈래는 로컬 제목 중복만 본 뒤
  * unresolved(인박스 카드에서 사람이 arXiv ID를 넣는다). 대화 한가운데서 도구가 실패하는 것보다 원장에 남는 편이 낫다.
  */
-import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { paperCaptures, papers } from "@/db/schema";
 import { parseArxivInput } from "@/ingest/arxiv-input";
@@ -214,6 +214,3 @@ export async function capturePaper(
     title: created.row.title ?? ident.title, url: paperUrl(created.id),
   };
 }
-
-/** unresolved 원장 행(인박스 수집 복구 카드의 재료) 술어 — paper_id null ∧ undone_at null. 카드 로더·카운트가 같은 한 벌을 쓴다. */
-export const UNRESOLVED_CAPTURE = and(isNull(paperCaptures.paperId), isNull(paperCaptures.undoneAt));

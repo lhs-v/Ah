@@ -12,10 +12,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createTestDb } from "../helpers/db";
 import { LeadMissingLine } from "@/app/inbox/stage-parts";
 import { paperEvents, papers } from "@/db/schema";
-import { REPAIR_CARD_LIMIT, loadRepairDeck, orderWithLead } from "@/inbox/load-repair";
+import { REPAIR_CARD_LIMIT, loadRepairDeck, orderWithLead, type RepairDeckItem } from "@/inbox/load-repair";
 import { loadInboxCounts } from "@/inbox/counts";
 
 const T = (iso: string) => new Date(iso);
+/** 여정 카드는 논문 id, 대화 포착 카드는 capture:원장 id(이 파일의 시드에는 포착이 없다 — tests/inbox/capture-card.test.tsx). */
+const idOf = (c: RepairDeckItem): string => (c.stage === "capture" ? `capture:${c.capture.id}` : c.paper.id);
 
 describe("orderWithLead", () => {
   it("lead를 맨 앞으로, 없거나 큐 밖이면 그대로", () => {
@@ -37,13 +39,13 @@ describe("loadRepairDeck", () => {
     await db.insert(paperEvents).values({ paperId: absorbed.id, kind: "absorbed_duplicate", title: "흡수", detail: { uploadedAt: "2026-09-03T00:00:00Z" } });
 
     const deck = await loadRepairDeck(db);
-    expect(deck.items.map((c) => [c.paper.id, c.stage])).toEqual([[rep.id, "repair"], [meta.id, "confirm_meta"]]);
+    expect(deck.items.map((c) => [idOf(c), c.stage])).toEqual([[rep.id, "repair"], [meta.id, "confirm_meta"]]);
     expect(deck.total).toBe((await loadInboxCounts(db)).repair);
     expect(deck.absorbedNotices.map((n) => n.paperId)).toEqual([absorbed.id]);
     expect(deck.awaitingNotes).toBe(1); // awaiting — 본문 있고 노트 없는 ready 논문(판단 아님, 카드 아님)
 
     const led = await loadRepairDeck(db, meta.id);
-    expect(led.items.map((c) => c.paper.id)).toEqual([meta.id, rep.id]);
+    expect(led.items.map(idOf)).toEqual([meta.id, rep.id]);
     expect(led.leadMissing).toBe(false);
     expect(deck.leadMissing).toBe(false); // lead 없음
   });
@@ -58,7 +60,7 @@ describe("loadRepairDeck", () => {
     for (const id of [proc.id, done.id]) {
       const deck = await loadRepairDeck(db, id);
       expect(deck.leadMissing).toBe(true);
-      expect(deck.items.map((c) => c.paper.id)).toEqual([rep.id]);
+      expect(deck.items.map(idOf)).toEqual([rep.id]);
     }
     const page = fs.readFileSync(path.join(process.cwd(), "src/app/inbox/page.tsx"), "utf8");
     expect(page).toContain("{lead && deck.leadMissing && <LeadMissingLine paperId={lead} />}");
@@ -82,6 +84,6 @@ describe("loadRepairDeck", () => {
     const deck = await loadRepairDeck(db, last.id);
     expect(deck.items).toHaveLength(REPAIR_CARD_LIMIT);
     expect(deck.total).toBe(REPAIR_CARD_LIMIT + 3);
-    expect(deck.items[0].paper.id).toBe(last.id);
+    expect(idOf(deck.items[0])).toBe(last.id);
   });
 });

@@ -17,6 +17,7 @@ import { paperNotes, papers } from "@/db/schema";
 import { parseArxivInput } from "@/ingest/arxiv-input";
 import { getNoteSummary, NOTE_SECTIONS, type NoteSections } from "@/notes/types";
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
+import { isUuid } from "@/lib/uuid";
 import pkg from "../../package.json";
 import { capturePaper, DEFAULT_CAPTURE_DEPS, type CaptureDeps, type CaptureResult } from "./capture";
 import { CAPTURE_SURFACES } from "./vocab";
@@ -51,7 +52,6 @@ export function captureSentence(r: Pick<CaptureResult, "status" | "url" | "previ
   return "arXiv에서 찾지 못했습니다 — 인박스 수집 복구에 올렸습니다.";
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const likeEscape = (s: string): string => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 export type LibraryHit = { paperId: string; title: string | null; year: string | null; arxivId: string | null; url: string; hasNote: boolean };
@@ -90,7 +90,7 @@ export type PaperBrief = {
 
 /** paper_brief 본체 — 없는 id(형식이 틀린 것 포함)는 null. */
 export async function paperBrief(paperId: string): Promise<PaperBrief | null> {
-  if (!UUID_RE.test(paperId)) return null;
+  if (!isUuid(paperId)) return null; // 형식 밖 id를 uuid 컬럼에 묻지 않는다(PG 캐스트 오류 — @/lib/uuid 한 벌)
   const [p] = await db.select({ id: papers.id, title: papers.title, citationCount: papers.citationCount }).from(papers).where(eq(papers.id, paperId));
   if (!p) return null;
   const [note] = await db.select({ sections: paperNotes.sections }).from(paperNotes).where(eq(paperNotes.paperId, paperId));

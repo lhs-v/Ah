@@ -17,14 +17,20 @@
 import type { Db } from "@/db/client";
 import { loadJourneyQueue, type JourneyQueue } from "@/journey/queue";
 import { loadJourneyCardsData, type JourneyCardData } from "@/journey/card-data";
+import { countUnresolvedCaptures, listUnresolvedCaptures, type UnresolvedCapture } from "@/capture/ledger";
 
 export const REPAIR_CARD_LIMIT = 20;
 
 export type RepairItem = Exclude<JourneyCardData, { stage: "done" }>;
 
+/** 대화 포착 unresolved 카드(2026-10-19 MCP 커넥터 포착 §4-3) — 논문 행이 아직 없다(arXiv ID를 못 얻었다). 여정 카드 뒤에 선다. */
+export type CaptureRepairItem = { stage: "capture"; capture: UnresolvedCapture };
+export type RepairDeckItem = RepairItem | CaptureRepairItem;
+
 export type RepairDeck = {
-  items: RepairItem[];
-  /** 대기 전체(= loadInboxCounts.repair). items보다 크면 상한에 걸린 것. */
+  /** 여정 카드(큐 순서) → 대화 포착 unresolved 카드(먼저 들어온 순). 합쳐서 REPAIR_CARD_LIMIT장. */
+  items: RepairDeckItem[];
+  /** 대기 전체(= loadInboxCounts.repair — 여정 남은 논문 수 + unresolved 포착 수). items보다 크면 상한에 걸린 것. */
   total: number;
   absorbedNotices: JourneyQueue["absorbedNotices"];
   /** 노트 대기 수(진행 상황 — 판단 아님). */
@@ -45,10 +51,14 @@ export async function loadRepairDeck(db: Db, lead: string | null = null): Promis
   const cards = await loadJourneyCardsData(db, ids);
   // 큐 계산과 카드 읽기 사이에 끝난 논문(done)은 뺀다 — 빈 카드를 세우지 않는다.
   const items = cards.filter((c): c is RepairItem => c.stage !== "done");
+  const [captureTotal, captures] = await Promise.all([
+    countUnresolvedCaptures(db),
+    listUnresolvedCaptures(db, REPAIR_CARD_LIMIT - items.length),
+  ]);
   return {
-    items,
+    items: [...items, ...captures.map((capture): CaptureRepairItem => ({ stage: "capture", capture }))],
     leadMissing: lead != null && !items.some((it) => it.paper.id === lead),
-    total: queue.remaining,
+    total: queue.remaining + captureTotal,
     absorbedNotices: queue.absorbedNotices,
     awaitingNotes: queue.awaitingNotes.length,
   };

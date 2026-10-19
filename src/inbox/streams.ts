@@ -39,8 +39,9 @@ export const STREAM_META: Record<StreamKey, { label: string; question: string; e
     label: "수집 복구·메타 확인",
     question: "이 서지가 이 PDF의 논문인가?",
     effect: "판단하면: 논문이 서재에 들어온다",
-    // 술어 = getJourneyStage ∈ {repair, confirm_meta}(src/journey/stage.ts) — 실패·검토 대기·PDF 없음 / 제목 검색 메타 미확인.
-    emptyNote: "PDF가 없거나 수집에 실패했거나 검토를 기다리는 논문, 제목 검색으로 붙은 서지를 아직 확인하지 않은 논문이 여기로 온다",
+    // 술어 = getJourneyStage ∈ {repair, confirm_meta}(src/journey/stage.ts) — 실패·검토 대기·PDF 없음 / 제목 검색 메타 미확인
+    // + 대화 포착 unresolved(src/capture/ledger.ts UNRESOLVED_CAPTURE — arXiv ID를 못 얻은 포착, 2026-10-19).
+    emptyNote: "PDF가 없거나 수집에 실패했거나 검토를 기다리는 논문, 제목 검색으로 붙은 서지를 아직 확인하지 않은 논문, 대화에서 다뤘지만 arXiv에서 찾지 못한 논문이 여기로 온다",
   },
   author: {
     label: "저자 신원 모호",

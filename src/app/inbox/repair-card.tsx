@@ -23,6 +23,7 @@
  *   local 행동은 전부 계약 registerLocal로 — Evidence가 입력칸·파일 선택 ref와 입력값에 닿는 처리기를 등록한다.
  *
  * 카드 id = 단계:논문 — 재시도 뒤 같은 논문이 다음 단계(메타 확인)로 전진하면 새 카드로 다시 선다(숨김은 이전 단계 카드만).
+ * 대화 포착 unresolved(stage "capture" — 논문 행이 없는 원장 한 행, 2026-10-19)는 capture-card.tsx가 그린다(카드 id = capture:원장 id).
  */
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
@@ -33,11 +34,12 @@ import { RepairEvidence } from "@/app/journey/repair-card";
 import { STAGE_LABEL } from "@/app/journey/card-style";
 import { repairMode } from "@/journey/repair-mode";
 import { ingestStepLabel } from "@/ingest/step-labels";
-import type { RepairItem } from "@/inbox/load-repair"; // 타입만(로더는 서버 모듈)
+import type { CaptureRepairItem, RepairDeckItem, RepairItem } from "@/inbox/load-repair"; // 타입만(로더는 서버 모듈)
 import { STREAM_META } from "@/inbox/streams";
 import { FS_BADGE, GAP } from "@/app/home/home-scale";
 import type { EvidenceProps, StageAction, StageResult, StreamCard, UndoResult } from "./stage-contract";
 import { actionButton, field, mutedLine } from "./stage-parts";
+import { CAPTURE_QUESTION, CAPTURE_TAG, CaptureEvidence, captureActions, captureLabel } from "./capture-card";
 
 export const REPAIR_QUESTION = "왜 못 들어왔나?";
 
@@ -208,13 +210,21 @@ function actions(it: RepairItem): StageAction[] {
   ];
 }
 
-export const repairCard: StreamCard<RepairItem> = {
-  idOf: (it) => `${it.stage}:${it.paper.id}`,
-  label: (it) => short(it.paper.title),
-  question: (it) => (it.stage === "confirm_meta" ? STREAM_META.repair.question : REPAIR_QUESTION),
-  tag: (it) => STAGE_LABEL[it.stage],
-  actions,
-  Evidence: RepairEvidenceCard,
+/** 이 흐름의 덱 항목 — 여정 카드(논문) 또는 대화 포착 unresolved 카드(원장 행 — capture-card.tsx). 갈래는 stage 하나로 가른다. */
+const isCapture = (it: RepairDeckItem): it is CaptureRepairItem => it.stage === "capture";
+
+function DeckEvidence(props: EvidenceProps<RepairDeckItem>) {
+  const it = props.item;
+  return isCapture(it) ? <CaptureEvidence {...props} item={it} /> : <RepairEvidenceCard {...props} item={it} />;
+}
+
+export const repairCard: StreamCard<RepairDeckItem> = {
+  idOf: (it) => (isCapture(it) ? `capture:${it.capture.id}` : `${it.stage}:${it.paper.id}`),
+  label: (it) => (isCapture(it) ? captureLabel(it) : short(it.paper.title)),
+  question: (it) => (isCapture(it) ? CAPTURE_QUESTION : it.stage === "confirm_meta" ? STREAM_META.repair.question : REPAIR_QUESTION),
+  tag: (it) => (isCapture(it) ? CAPTURE_TAG : STAGE_LABEL[it.stage]),
+  actions: (it) => (isCapture(it) ? captureActions(it) : actions(it)),
+  Evidence: DeckEvidence,
 };
 
 // 흡수 알림(absorbed_duplicate 미확인)은 여기 없다 — 홈 정리 블록과 같은 컴포넌트(src/app/home/absorbed-notice.tsx) 한 벌을
