@@ -21,9 +21,19 @@ import { NOTE_RUNNER_FAIL_COOLDOWN_MS, NOTE_RUNNER_FAIL_COOLDOWN_MAX_MS } from "
 import { failureWaitMs } from "@/notes/failure-cooldown";
 import { failureStreakOf, type JobRunRow } from "@/ops/job-runs";
 import type { RunFailure } from "@/ops/schedule";
+import { EMBED_BLOCKED_REASON } from "@/jobs/run-record";
 
-/** 백오프 판정이 읽는 칸만 — 성공 판정은 status + finished_at(isOkRun — audit A33: 구 `ok` 불리언을 읽지 않는다). */
-export type RunRowLite = Pick<JobRunRow, "startedAt" | "finishedAt" | "status">;
+/** 백오프 판정이 읽는 칸만 — 성공 판정은 status + finished_at(isOkRun — audit A33: 구 `ok` 불리언을 읽지 않는다).
+ *  summary는 blocked의 원인(한도 / 공급자 아닌 막힘)을 가를 때만 읽는다(없으면 종전처럼 한도로 본다). */
+export type RunRowLite = Pick<JobRunRow, "startedAt" | "finishedAt" | "status"> & { summary?: unknown };
+
+/** 공급자 아닌 막힘(2026-10-19 B4 — 임베딩 서버 Ollama 연결 안 됨, summary.blockedReason `embed:ollama`)인가. 한도 막힘은 공급자 정지가
+ *  잡을 쉬게 하지만 이쪽은 정지할 공급자가 없어, 대기가 0이면 서버가 뜰 때까지 30초 안전망마다 같은 회차를 다시 연다 — partial과 같은
+ *  1단계 대기 자리다. 실패가 아니므로 연속 실패도 늘리지 않는다(failureStreakOf는 blocked를 세지 않는다). */
+function nonLimitBlocked(r: RunRowLite): boolean {
+  if (r.status !== "blocked") return false;
+  return (r.summary as { blockedReason?: unknown } | null | undefined)?.blockedReason === EMBED_BLOCKED_REASON;
+}
 
 /** 마지막 실패 + failureWaitMs(n). 실패가 없으면 null. */
 export function backoffUntil(lastFailures: RunFailure | null): Date | null {
@@ -38,7 +48,7 @@ export function backoffUntil(lastFailures: RunFailure | null): Date | null {
  * (blocked만 있거나 비었고) partial이 있으면 partial 시각 + 1단계.
  */
 export function jobBackoffUntil(rows: readonly RunRowLite[]): Date | null {
-  const cut = rows.findIndex((r) => r.status === "partial");
+  const cut = rows.findIndex((r) => r.status === "partial" || nonLimitBlocked(r));
   const head = cut < 0 ? rows : rows.slice(0, cut);
   const streak = failureStreakOf(head);
   if (streak != null) return backoffUntil(streak);

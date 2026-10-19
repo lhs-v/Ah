@@ -241,8 +241,9 @@ export async function executeJob(
 
 async function dispatchJob(def: Pick<JobDef, "runOne" | "runRound">, ctx: JobCtx): Promise<StepOutcome> {
   const primary = ctx.policy.provider;
-  const limitOf = (r: { status: string; provider?: string; resetAt?: Date | null }): LimitHit | null =>
-    r.status === "blocked" ? { provider: asProvider(r.provider, primary), resetAt: r.resetAt ?? null } : null;
+  // blocker(공급자 아닌 막힘 — 임베딩 서버 등, B4)는 한도가 아니다: limit을 만들면 LLM 공급자를 정지해 버린다.
+  const limitOf = (r: { status: string; provider?: string; resetAt?: Date | null; blocker?: string }): LimitHit | null =>
+    r.status === "blocked" && r.blocker == null ? { provider: asProvider(r.provider, primary), resetAt: r.resetAt ?? null } : null;
   if (def.runRound) {
     try {
       const r = await def.runRound(ctx);

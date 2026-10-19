@@ -241,6 +241,19 @@ describe("openRound · closeRound — 회차 잡(주기 + judge)은 1회차 = 1�
     expect(c.summary).toEqual({ blockedReason: "limit:claude", resetAt: reset.toISOString() });
   });
 
+  // 2026-10-19 B4 — 공급자 아닌 막힘(임베딩 서버 Ollama 연결 안 됨): limit 없이도 blocked로 닫는다(배선 고장이 아니다) — 고정 어휘
+  // blockedReason "embed:ollama" + 사유 error, 한도 형상(resetAt)은 없다(화면의 공급자 정지 추정 재료가 아니다).
+  it("blocker embed의 blocked는 limit 없이 닫힌다 — blockedReason embed:ollama · error 사유 · resetAt 없음", async () => {
+    const db = await createTestDb();
+    const cur = await openRound(db, "curate", T("08:10"));
+    await closeRound(db, cur,
+      { status: "blocked", unitCount: 0, counters: { called: 0 }, blocker: "embed", error: "임베딩 서버(Ollama) 연결 안 됨 — fetch failed" },
+      { limit: null }, T("08:10"));
+    const [c] = await rowsOf(db, "curate");
+    expect(c).toMatchObject({ status: "blocked" });
+    expect(c.summary).toEqual({ called: 0, blockedReason: "embed:ollama", error: "임베딩 서버(Ollama) 연결 안 됨 — fetch failed" });
+  });
+
   // embed-fix — ok 회차가 격리해 넘긴 실패(큐레이션 임베딩 건너뜀)는 error가 아니라 lastError다: error는 "행 전체가
   // 예외로 끝났다"는 키라 ok 행에 실리면 이력이 "오류:"로 읽힌다(버킷 행의 단위 실패 사유와 같은 칸).
   it("ok 회차의 격리된 실패 사유는 lastError — error 키는 없다(300자 절단)", async () => {

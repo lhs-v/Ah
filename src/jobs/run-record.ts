@@ -48,8 +48,10 @@ export function bucketStart(now: Date): Date {
 /** 버킷 행의 단위 집계 칸. unitsPartial은 partial 단위가 한 번이라도 있었던 행에만 생긴다(선택 칸). */
 export type UnitTally = { unitsOk: number; unitsFailed: number; unitsBlocked: number; unitsPartial?: number };
 
-/** blocked 사유 고정 어휘(판정 R37) — 화면이 이 값으로 공급자별 최신 정지 행을 찾는다. */
-export type BlockedReason = `limit:${LlmProvider}`;
+/** blocked 사유 고정 어휘(판정 R37) — 화면이 `limit:<p>`로 공급자별 최신 정지 행을 찾는다. `embed:ollama`는 공급자 아닌 막힘
+ *  (RoundResult.blocker "embed" — 임베딩 서버 연결 안 됨, 2026-10-19 B4): 한도 정지가 아니라 화면의 정지 추정 재료가 아니고, 백오프는 1단계 대기. */
+export type BlockedReason = `limit:${LlmProvider}` | typeof EMBED_BLOCKED_REASON;
+export const EMBED_BLOCKED_REASON = "embed:ollama";
 
 /** 버킷 행 summary의 고정 칸 — 여기에 잡마다 다른 러너 counters 합산 칸(llmClaude·llmCodex·llmFallbacks
  *  포함)이 더해진다. 소비자는 Task 8 summarizeRun. */
@@ -211,7 +213,7 @@ export async function openRound(db: Db, jobId: JobId, now: Date = new Date()): P
 export async function closeRound(
   db: Db, runId: string, r: RoundResult, extra: RecordExtra, now: Date = new Date(),
 ): Promise<void> {
-  if (r.status === "blocked" && !extra.limit) {
+  if (r.status === "blocked" && !extra.limit && r.blocker == null) {
     // 버킷과 같은 규율 — 열린 회차 행을 failed로 닫은 뒤 던진다.
     await closeRound(db, runId, { ...r, status: "failed", error: MISSING_LIMIT }, { limit: null }, now);
     throw new Error(MISSING_LIMIT);
@@ -219,6 +221,8 @@ export async function closeRound(
   const summary: Record<string, unknown> = addCounters({}, r.counters);
   if (r.status === "blocked" && extra.limit) Object.assign(summary, blockedFields(extra.limit));
   else {
+    // 공급자 아닌 막힘(B4) — 고정 어휘 + 사람이 읽는 사유(error). 한도 형상(resetAt)은 싣지 않는다(재개 시각을 모른다 — 지어내지 않는다).
+    if (r.status === "blocked" && r.blocker === "embed") summary.blockedReason = EMBED_BLOCKED_REASON;
     if (r.error) summary.error = r.error.slice(0, 300);
     if (r.lastError) summary.lastError = r.lastError.slice(0, 300);
   }

@@ -227,6 +227,12 @@ describe("summarizeRun — 상태별 공통 규칙", () => {
     expect(summarizeRun("notes", { blockedReason: "limit:claude", resetAt: null, doneA: 2, failed: 1 }, 0)).toContain("실패 1");
   });
 
+  it("공급자 아닌 막힘(embed:ollama — 2026-10-19 B4)은 '한도 일시정지'가 아니다 — 사유는 오류 칸이 말한다", () => {
+    const s = summarizeRun("curate", { blockedReason: "embed:ollama", error: "임베딩 서버(Ollama) 연결 안 됨 — fetch failed" }, 0);
+    expect(s).not.toContain("한도");
+    expect(s).toContain("오류: 임베딩 서버(Ollama) 연결 안 됨 — fetch failed");
+  });
+
   it("aborted: 좌초 종결 행은 '중단 — 러너 재시작'(구 요약은 '완료'로 그렸다)", () => {
     expect(summarizeRun("curate", { ...ABORTED_RUN_SUMMARY }, 0)).toBe("중단 — 러너 재시작");
     // 좌초 종결은 사유를 기존 요약에 병합한다(abortUnfinishedRuns — Task 8 판정 a): 버킷 행이면 그 시간 앞 단위의

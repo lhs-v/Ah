@@ -34,6 +34,20 @@ const BLOCKED_SUMMARY: CurateRunSummary = {
   freshRemaining: 0,
 };
 
+/** 임베딩 서버가 안 떠 있어 생긴 실패(B4)의 회차 사유 — 화면 이력 "오류:"·로그가 같은 말. */
+export const EMBED_DOWN_REASON = "임베딩 서버(Ollama) 연결 안 됨";
+
+/**
+ * 연결 거부인가 — Node fetch(undici)는 서버가 없으면 `TypeError: fetch failed`(cause.code ECONNREFUSED)를 던진다. 그 둘만 가른다:
+ * 응답이 온 실패(`ollama embed 500: …` — 서버는 떠 있다)·빈 임베딩·시간 초과는 여기 들지 않는다(종전대로 failed — 고장은 고장이다).
+ */
+export function isConnectionRefused(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : String(e);
+  const cause = (e as { cause?: { code?: unknown; message?: unknown } } | null)?.cause;
+  return msg === "fetch failed" || msg.includes("ECONNREFUSED") || cause?.code === "ECONNREFUSED"
+    || (typeof cause?.message === "string" && cause.message.includes("ECONNREFUSED"));
+}
+
 /** 건너뛴 임베딩 한 건의 사람 말 — 로그 줄과 회차 lastError 칸이 같은 문구를 쓴다. */
 function describeEmbedFailure(f: EmbedFailure): string {
   return `${f.kind === "method" ? "개념" : "태스크 앵커"} ${f.name}: ${f.error}`;
@@ -47,15 +61,20 @@ export const curateRunners: JobRunners = {
    * 계속 도래한 채 1단계 대기(1h — backoff.ts)만 받으므로, 영구히 실패하는 개념 하나가 매시간 LLM 회차를
    * 다시 연다. 수확 러너의 "결정적 실패는 counters로만 남기고 ok"(runners/harvest.ts 머리주석)와 같은 판단이다.
    * 건너뛴 개념은 다음 주기 회차가 다시 시도하고, 건수는 counters.embedFailed, 마지막 건의 이름·사유는 회차
-   * lastError(이력 줄 "마지막 실패:" — error는 행 전체 예외 전용)·건마다 로그 줄로 남는다. 서버가 죽은 경우(연속 3회)는 runCurate가 던져 failed다.
+   * lastError(이력 줄 "마지막 실패:" — error는 행 전체 예외 전용)·건마다 로그 줄로 남는다. 임베딩이 연속 3회 실패하면 runCurate가 던진다 —
+   * 그 예외가 연결 거부(서버가 안 떠 있음 — fetch failed·ECONNREFUSED)면 blocked(막힘, blocker "embed" — 2026-10-19 B4), 그 밖은 failed다.
    */
   async runRound(ctx) {
     const llm = trackLlm(ctx);
     const embedFailures: EmbedFailure[] = [];
+    /** 임베딩 호출이 던진 마지막 예외 — 회차를 끝낸 예외가 바로 이것이면(연속 상한 — embedFailureGuard가 원 예외를 다시 던진다) 원인이 임베딩이다. */
+    let lastEmbedError: unknown = undefined;
     ctx.log("큐레이션 — 후보 수집 → 묶음별 호출 → 적용");
     try {
       const s = await runCurate(ctx.db, {
-        embed: ctx.embed,
+        embed: async (t) => {
+          try { return await ctx.embed(t); } catch (e) { lastEmbedError = e; throw e; }
+        },
         callLlm: (prompt) => llm.text(prompt),
         shouldStop: ctx.shouldStop,
         log: ctx.log,
@@ -87,6 +106,16 @@ export const curateRunners: JobRunners = {
         };
       }
       const error = formatRunError(e);
+      if (e === lastEmbedError && isConnectionRefused(e)) {
+        // 임베딩 서버(Ollama)가 안 떠 있다(2026-10-19 B4 — 아침 8시대 4회가 failed로 쌓였다) — 회차의 고장이 아니라 바깥 서버의 부재라
+        // "막힘"이다(한도 정지와 같은 어휘). LLM 공급자는 멀쩡하므로 정지하지 않고(blocker — loop.ts limitOf), 백오프는 1단계 대기(backoff.ts).
+        const { freshRemaining: _unknown, ...counters } = curateCounters({ ...BLOCKED_SUMMARY, called: false, embedFailed: embedFailures.length });
+        ctx.log(`막힘 큐레이션: ${EMBED_DOWN_REASON} — ${error}`);
+        return {
+          status: "blocked", unitCount: 0, counters: { ...counters, ...llm.counters() }, ...llm.stamp(),
+          blocker: "embed", error: `${EMBED_DOWN_REASON} — ${error}`,
+        };
+      }
       ctx.log(`실패 큐레이션: ${error}`);
       return { status: "failed", unitCount: 0, counters: llm.counters(), ...llm.stamp(), error };
     }

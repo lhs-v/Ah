@@ -136,7 +136,8 @@ export function runFactsOf(rows: readonly RunFactRow[], roundRows: boolean): Run
 
 async function loadRunRows(db: Db, jobId: JobId): Promise<RunFactRow[]> {
   return db
-    .select({ startedAt: jobRuns.startedAt, finishedAt: jobRuns.finishedAt, status: jobRuns.status })
+    // summary — blocked의 원인(한도 / 공급자 아닌 막힘 B4)을 백오프가 가른다(backoff.ts nonLimitBlocked).
+    .select({ startedAt: jobRuns.startedAt, finishedAt: jobRuns.finishedAt, status: jobRuns.status, summary: jobRuns.summary })
     .from(jobRuns)
     .where(eq(jobRuns.job, jobId))
     .orderBy(desc(jobRuns.startedAt))

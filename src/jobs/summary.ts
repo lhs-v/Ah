@@ -210,7 +210,8 @@ export function summarizeRun(job: JobRunName, summary: Record<string, unknown>, 
   // blocked는 앞 — 뒤에 묻히면 "실패 1" 옆에서 고장처럼 읽힌다. 사유는 고정 형상 "limit:<provider>"(R37),
   // 재설정 시각은 알 때만(지어내지 않는다).
   const blocked = summary as Loose<BlockedRunSummary>;
-  if (typeof blocked.blockedReason === "string") {
+  // 공급자 아닌 막힘(embed:ollama — B4)은 한도 일시정지가 아니다: 사유는 끝의 "오류:"(error 칸 — "임베딩 서버(Ollama) 연결 안 됨 — …")가 말한다.
+  if (typeof blocked.blockedReason === "string" && blocked.blockedReason.startsWith("limit:")) {
     const reset = typeof blocked.resetAt === "string" ? ` · 재설정 ${blocked.resetAt}` : "";
     parts.push(`⏸ 한도 일시정지(${blocked.blockedReason}${reset})`);
   }

@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { runCurate } from "@/curate/run";
 import { LimitError } from "@/notes/llm-limit";
-import { curateRunners } from "@/jobs/runners/curate";
+import { EMBED_DOWN_REASON, curateRunners, isConnectionRefused } from "@/jobs/runners/curate";
 import { mkCtx, reply, scriptedLlm } from "./ctx-fixture";
 
 vi.mock("@/curate/run", async (orig) => ({
@@ -42,7 +42,8 @@ describe("curate 잡", () => {
     });
     expect(llm.calls).toEqual([{ prompt: "P1", allowedTools: undefined }]);
     const deps = vi.mocked(runCurate).mock.calls[0][1];
-    expect(deps.embed).toBe(ctx.embed);
+    // embed는 ctx.embed를 감싼다(B4 — 회차를 끝낸 예외가 임베딩 호출의 것인지 알아보려고) — 값은 그대로 통과한다.
+    expect(await deps.embed("t")).toEqual([1, 0, 0]);
     expect(deps.shouldStop).toBe(ctx.shouldStop);
   });
 
@@ -96,6 +97,25 @@ describe("curate 잡", () => {
     const countingDb = { select: () => ({ from: () => ({ where: async () => [{ n: 41 }] }) }) };
     const r = await curateRunners.runRound!(mkCtx(countingDb, "curate"));
     expect(r).toMatchObject({ status: "blocked", counters: { called: 1, freshRemaining: 41 } });
+  });
+
+  // 2026-10-19 B4 — 아침 8시대 curate 4회가 임베딩 `fetch failed`(Ollama 안 떠 있음)로 failed가 됐다. 회차의 고장이 아니라 바깥 서버의 부재다.
+  it("임베딩 서버 연결 거부(fetch failed · ECONNREFUSED) → blocked(막힘) · blocker embed · 사유 '임베딩 서버(Ollama) 연결 안 됨' · LLM 공급자 칸 없음", async () => {
+    const refused = Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:11434"), { code: "ECONNREFUSED" }) });
+    vi.mocked(runCurate).mockImplementation(async (_db, deps) => { await deps.embed("Fine-tuning"); throw new Error("닿지 않는 줄"); });
+    const ctx = mkCtx(dummyDb, "curate", { embed: async () => { throw refused; } });
+    const r = await curateRunners.runRound!(ctx);
+    expect(r).toMatchObject({ status: "blocked", unitCount: 0, blocker: "embed", counters: { called: 0, calls: 0 } });
+    expect(r.error).toBe(`${EMBED_DOWN_REASON} — fetch failed`);
+    expect(r).not.toHaveProperty("provider"); // 한도가 아니다 — 데몬이 LLM 공급자를 정지할 재료가 없다
+    expect(ctx.logs.some((l) => l.startsWith(`막힘 큐레이션: ${EMBED_DOWN_REASON}`))).toBe(true);
+
+    // 서버는 떠 있고 응답이 실패(500)면 종전대로 failed — 연결 거부만 가른다.
+    vi.mocked(runCurate).mockImplementation(async (_db, deps) => { await deps.embed("x"); return undefined as never; });
+    const r500 = await curateRunners.runRound!(mkCtx(dummyDb, "curate", { embed: async () => { throw new Error("ollama embed 500: too long"); } }));
+    expect(r500).toMatchObject({ status: "failed" });
+    expect(isConnectionRefused(new Error("ollama embed 500: too long"))).toBe(false);
+    expect(isConnectionRefused(new TypeError("fetch failed"))).toBe(true);
   });
 
   it("그 밖의 예외 → failed + error", async () => {
