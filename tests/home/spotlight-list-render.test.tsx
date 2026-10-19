@@ -101,4 +101,18 @@ describe("SpotlightList", () => {
   it("마운트 전(now null)엔 시각을 비운다", () => {
     expect(render(feed, null)).not.toContain("시간 전");
   });
+
+  it("카드 행동(2026-10-19 대화 포착 [되돌리기]) — action이 있는 행만 링크 옆 글자 버튼 하나(링크 안에 넣지 않는다), 나머지 행은 그대로", () => {
+    const capture = cardView({
+      id: "cap", kind: "captured_from_chat", family: "library", kindLabel: "대화에서 들어온 논문", subject: "Captured", payload: "“이유”",
+      delta: null, action: { label: "되돌리기", post: "/api/capture/c-1/undo" },
+    });
+    const r = rows(render([capture, feed[0]]));
+    expect(r[0]).toMatch(/^ style="display:flex;align-items:stretch;min-width:0">/);
+    expect(r[0].match(/<a /g) ?? []).toHaveLength(1);
+    expect(r[0]).toMatch(/<\/a><button type="button"[^>]*>되돌리기<\/button><\/li>/);
+    expect(r[0]).toContain("대화에서 들어온 논문 “이유”");
+    expect(r[1]).not.toContain("<button");
+    expect(r[1]).toMatch(/^>/); // 행동 없는 행의 li는 스타일이 없다
+  });
 });

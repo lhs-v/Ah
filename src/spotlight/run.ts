@@ -23,8 +23,8 @@
 import { and, desc, eq, gt, inArray, isNotNull, ne, notInArray, or } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import {
-  authorIdentityRevisions, authors, citations, entityRevisions, highlights, institutionAliasRevisions, jobRuns, methodRevisions, paperEvents,
-  papers,
+  authorIdentityRevisions, authors, citations, entityRevisions, highlights, institutionAliasRevisions, jobRuns, methodRevisions, paperCaptures,
+  paperEvents, papers,
 } from "@/db/schema";
 import { CITATION_LLM_DECIDED } from "@/citations/awaiting";
 import { COLLECTORS } from "@/spotlight/collectors";
@@ -130,7 +130,8 @@ export async function runSpotlight(
 }
 
 /**
- * 돌 일이 있나 — 성공 회차가 없다 ∨ 마지막 성공 회차 **시작**에서 24시간이 지났다 ∨ 그 시작 뒤 원천 표 일곱에
+ * 돌 일이 있나 — 성공 회차가 없다 ∨ 마지막 성공 회차 **시작**에서 24시간이 지났다 ∨ 그 시작 뒤 원천 표 여덟(아래 일곱 + 2026-10-19
+ * 대화 포착 원장 paper_captures 중 논문에 이어진 행)에
  * **카드를 바꿀 수 있는** 새 행이 있다(R34·R45 — 각 수집기가 카드로 읽는 행과 그 행을 되돌리는 행):
  *   method_revisions 전부 · entity_revisions 중 definition_change가 읽는 행 = 개념·태스크의 정의 절 update·user_edit
  *   (술어는 library.ts definitionRevisionRows 한 벌 — 사람이 그날 마지막으로 고치면 그날 카드가 빠진다, afterLastHuman) ·
@@ -174,6 +175,10 @@ export async function spotlightHasWork(db: Db, now: Date): Promise<boolean> {
     // LLM 인용 판정(citation_verified가 읽는 술어 한 벌 — CITATION_LLM_DECIDED). 되돌리기는 decided_at을 지워 흔적이 없다 — 24시간 쪽.
     () => db.select({ id: citations.citedId }).from(citations)
       .where(and(gt(citations.decidedAt, since), CITATION_LLM_DECIDED)).limit(1),
+    // 대화 포착(captured_from_chat — 2026-10-19) 중 논문에 이어진 새 행. unresolved(paper_id null)는 카드가 아니다(인박스 몫) ·
+    // 되돌리기는 카드를 그 자리에서 닫는다(src/capture/actions.ts) · 인박스 재시도가 이은 행은 captured_at이 옛 시각이라 24시간 쪽.
+    () => db.select({ id: paperCaptures.id }).from(paperCaptures)
+      .where(and(gt(paperCaptures.capturedAt, since), isNotNull(paperCaptures.paperId))).limit(1),
   ];
   for (const probe of probes) if ((await probe()).length > 0) return true;
   return false;

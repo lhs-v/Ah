@@ -737,10 +737,10 @@ describe("결정론 · 구성", () => {
     expect(b).toEqual(a);
   });
 
-  it("LIBRARY_COLLECTORS의 kinds가 서재 갈래 7종을 정확히 한 번씩 덮는다", () => {
+  it("LIBRARY_COLLECTORS의 kinds가 서재 갈래 8종을 정확히 한 번씩 덮는다(대화 포착은 collectors/capture.ts — 목록 끝)", () => {
     const covered = LIBRARY_COLLECTORS.flatMap((c) => c.kinds).sort();
     const library = KIND_IDS.filter((k) => KIND_META[k].family === "library").sort();
-    expect(library).toHaveLength(7);
+    expect(library).toHaveLength(8);
     expect(covered).toEqual(library);
   });
 });

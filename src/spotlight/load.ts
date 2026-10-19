@@ -121,6 +121,15 @@ function bodyStyleOf(c: Pick<Card, "kind" | "family">): CardView["bodyStyle"] {
   return c.kind === "paper_reception" ? "quote" : "markdown";
 }
 
+/** 카드 행동(CardView.action — 목록 행 끝 버튼 하나). 종류를 아는 곳은 여기 한 줄(bodyStyleOf와 같은 규율 — 목록 부품은 이 값만 본다).
+ *  지금은 대화 포착 카드의 [되돌리기] 하나: 원장 최신 행의 주소(POST /api/capture/<원장 id>/undo — 그 논문의 원장 전부 되돌림 +
+ *  map_status shelved + 이 카드 닫기, src/capture/actions.ts). 재료에 원장 id가 없으면(깨진 행) 버튼을 내지 않는다. */
+function actionOf(c: Pick<Card, "kind" | "payload">): CardView["action"] {
+  if (c.kind !== "captured_from_chat") return undefined;
+  const id = (c.payload as { captureId?: unknown }).captureId;
+  return typeof id === "string" && id !== "" ? { label: "되돌리기", post: `/api/capture/${encodeURIComponent(id)}/undo` } : undefined;
+}
+
 /** 문장이 화면에 그릴 모양인가 — 대상은 비지 않은 문자열, 변화 값·근거 조각은 문자열(근거는 빈 문자열 허용 — R40),
  *  증감은 null 또는 { 문자열, up|down }. 저장 행의 payload는 jsonb라 형이 지켜 주지 않는다(빠진 칸은 undefined로 통과한다). */
 function textProblem(t: CardText): string | null {
@@ -170,6 +179,7 @@ export async function toCardViews(db: Db, cards: ScoredCard[], visits: Map<strin
       const t = renderableText(c);
       if (t == null) continue;
       const meta = KIND_META[c.kind];
+      const action = actionOf(c);
       out.push({
         id: c.id, kind: c.kind, family: c.family, kindLabel: meta.label, glyph: FAMILY_GLYPH[c.family], auto: meta.auto,
         subject: t.subject, payload: t.payload, delta: t.delta, reason: t.reason,
@@ -178,6 +188,7 @@ export async function toCardViews(db: Db, cards: ScoredCard[], visits: Map<strin
         occurredAt: c.occurredAt.toISOString(), visited: visitedOf(c, visits), dwellMs: dwellMs(cardChars(t)),
         // 점수 재료 — 홈 카드 도움말이 /spotlight와 같은 글자판(factor-text)으로 점수를 말한다.
         factors: c.factors, baseScore: c.baseScore, live: c.live, score: c.score,
+        ...(action ? { action } : {}),
       });
     } catch (e) {
       failText(c, e instanceof Error ? e.message : String(e));

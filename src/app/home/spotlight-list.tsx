@@ -10,11 +10,16 @@
  *   행 48px 두 줄: 윗줄 대상 + 오른쪽 끝 시각(폭 고정 — 시각이 한 세로줄로 서야 훑힌다), 아랫줄 종류 낱말 + 변화 값
  *   (/spotlight 표 행과 같은 글자 — 같은 카드를 두 화면이 다르게 말하지 않게).
  *   왼쪽 3px 앵커 막대(ROW_BAR_ALPHA — 앵커 없음은 잔여 회색, R37). 가 본 대상은 --muted 400으로 흐리게(첫 행도 색은 같은 규칙, 굵기는 600).
- * 상태가 없다 — 무대(SpotlightStage)가 now·onOpen(클릭 기록)을 넘긴다.
+ * 무대(SpotlightStage)가 now·onOpen(클릭 기록)을 넘긴다. 상태는 행 행동 하나뿐이다(2026-10-19): 카드에 action이 있으면(지금은 대화
+ * 포착의 [되돌리기] — load.actionOf가 종류로 정한다, 여기서는 종류를 모른다) 행 끝에 글자 버튼을 세우고, 누르면 그 주소로 POST →
+ * 성공한 행은 바로 내리고 router.refresh()(서버가 닫힌 카드를 뺀 덱을 다시 준다), 실패하면 버튼이 "다시 시도"(title = 서버 문구).
  */
+import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type { CardView } from "@/spotlight/types";
 import { RESIDUAL_HUE } from "@/anchors/palette";
+import { apiCall } from "@/app/api-call";
 import { withFrom } from "@/app/nav-back";
 import { tKo } from "@/app/terms";
 import { BAR_W, FS, FS_BADGE, GAP, LIST_ROW_H, LIST_TIME_W, ROW_BAR_ALPHA } from "./home-scale";
@@ -37,7 +42,27 @@ export default function SpotlightList({
   /** 행 클릭 기록(이동은 막지 않는다). */
   onOpen?: (cardId: string) => void;
 }) {
-  if (cards.length === 0) return null;
+  const router = useRouter();
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  const [busy, setBusy] = useState<string | null>(null);
+  const [failed, setFailed] = useState<Record<string, string>>({});
+  const runAction = async (c: CardView) => {
+    if (!c.action || busy) return;
+    setBusy(c.id);
+    try {
+      const r = await apiCall(c.action.post, "POST", {});
+      if (r.ok) {
+        setGone((s) => new Set([...s, c.id]));
+        router.refresh();
+      } else {
+        setFailed((f) => ({ ...f, [c.id]: r.status === 0 ? "보내지 못했습니다 — 연결을 확인하세요" : r.error }));
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+  const shown = cards.filter((c) => !gone.has(c.id));
+  if (shown.length === 0) return null;
   return (
     <section aria-label={LIST_TITLE} style={{ display: "flex", flexDirection: "column", gap: GAP.inner, minWidth: 0 }}>
       <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: GAP.inner }}>
@@ -47,11 +72,13 @@ export default function SpotlightList({
         </Link>
       </div>
       <ul style={{ margin: 0, padding: 0, listStyle: "none" }}>
-        {cards.map((c, i) => {
+        {shown.map((c, i) => {
           const lead = i === 0; // 첫 줄 강조(시안 C) — 덱 첫 장 = 최고점
           const when = timeLabel(c, now); // 발견 갈래는 빈 글자 — 칸 폭은 남는다
+          const fail = failed[c.id];
           return (
-            <li key={c.id}>
+            // 행동이 있는 행만 링크 + 버튼을 한 줄로 세운다(버튼을 링크 안에 넣지 않는다 — 대화형 요소 중첩 금지).
+            <li key={c.id} style={c.action ? { display: "flex", alignItems: "stretch", minWidth: 0 } : undefined}>
               <Link
                 href={cardHref(c.href)}
                 className="spot-row"
@@ -59,6 +86,7 @@ export default function SpotlightList({
                 style={{
                   display: "flex", alignItems: "stretch", height: LIST_ROW_H, boxSizing: "border-box",
                   borderBottom: "1px solid var(--border)", textDecoration: "none", minWidth: 0,
+                  ...(c.action ? { flex: 1 } : {}),
                 }}
               >
                 <span
@@ -97,6 +125,21 @@ export default function SpotlightList({
                   </span>
                 </span>
               </Link>
+              {c.action && (
+                <button
+                  type="button"
+                  disabled={busy === c.id}
+                  title={fail ?? undefined}
+                  onClick={() => void runAction(c)}
+                  style={{
+                    flex: "0 0 auto", height: LIST_ROW_H, boxSizing: "border-box", padding: `0 ${GAP.inner}px`,
+                    background: "none", border: "none", borderBottom: "1px solid var(--border)", fontFamily: "inherit",
+                    fontSize: FS[0], color: fail ? "var(--err)" : "var(--link)", cursor: "pointer", whiteSpace: "nowrap",
+                  }}
+                >
+                  {fail ? "다시 시도" : c.action.label}
+                </button>
+              )}
             </li>
           );
         })}

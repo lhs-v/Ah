@@ -15,6 +15,7 @@
  */
 import { fmtYmd } from "@/app/format-time";
 import { NOTE_SECTIONS, type NoteSectionKey } from "@/notes/types";
+import { CAPTURE_SURFACE_LABEL, isCaptureSurface } from "@/capture/vocab";
 import type { KindId } from "./kinds";
 import type { Card, PayloadOf } from "./types";
 
@@ -128,6 +129,15 @@ const BUILD: { [K in KindId]: Builder<K> } = {
       "LLM이 확인한 인용", payload,
       p.sampleTitle ? `${clip(p.sampleTitle, REASON_TITLE_MAX_CHARS)}${others > 0 ? ` 외 ${num(others)}편` : ""}의 피인용` : "",
     );
+  },
+
+  // 대화에서 들어온 논문(2026-10-19) — 대상 = 논문 제목(목적지), 변화 값 = Claude가 쓴 이유(따옴표 — 내 기록 why_note와 같은 꼴),
+  // 근거 = 어디서·언제("앱 대화 · 2026-10-19") + 창 안에서 두 번 이상 다뤘으면 "N번 다룸"(관심의 반복). 종류 낱말은 머리말 몫이라 쓰지 않는다.
+  captured_from_chat: (p) => {
+    const at = ymd(p.capturedAt);
+    const where = isCaptureSurface(p.surface) ? `${CAPTURE_SURFACE_LABEL[p.surface]} 대화` : "대화";
+    return plain(p.title, quote(p.why), [at == null ? where : `${where} · ${at}`, p.captures > 1 ? `${num(p.captures)}번 다룸` : ""]
+      .filter((s) => s !== "").join(" · "));
   },
 
   // ── 바깥 변화 — 대상은 논문·저자, 변화 값은 수치, 근거는 서재와의 연결(없으면 크기 — 그것도 없으면 빈 문자열)
