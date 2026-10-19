@@ -12,8 +12,12 @@ import { jobUnitFailures, papers, NOTE_RUNNER_FAIL_COOLDOWN_MS } from "@/db/sche
 import { LimitError } from "@/notes/llm-limit";
 import {
   UNIT_FAILURE_GIVE_UP, clearUnitCooldowns, noteUnitFailure, noteUnitSuccess, unitCooldown, unitSkipIds,
+  takeNotedUnitFailures, undoUnitFailure,
 } from "@/jobs/runners/cooldown";
 import { noteRunners } from "@/jobs/runners/note";
+import { createProviderBreaker, executeJob, runLoopStep, type LoopDeps } from "@/jobs/loop";
+import type { SchedulerInput } from "@/jobs/scheduler";
+import type { JobCtx, UnitResult } from "@/jobs/runners/types";
 import { mkCtx, reply, scriptedLlm } from "./ctx-fixture";
 
 let db: TestDb;
@@ -133,5 +137,75 @@ describe("note 러너 배선", () => {
     const r = await fresh.noteRunners.runOne!(mkCtx(db, "note", { callLlm: good.fn, manual: true }));
     expect(r).toMatchObject({ status: "ok", unitId: p.id });
     expect(await rows()).toEqual([]);
+  });
+});
+
+// 2026-10-19 잡 실패 조사 B2 — 공급자 고장(서로 다른 단위 3연속 호출 실패 → 회로 차단)이면 그 구간의 단위 실패 +1을 되돌린다.
+// 10-16 고장 동안 enrich 단위(cyclegan)가 연속 5회로 포기된 실사고의 핀. 걸음은 실제 runLoopStep·executeJob·breaker, 표는 PGlite.
+describe("공급자 고장 구간의 단위 실패 되돌리기(B2)", () => {
+  const NOW = new Date("2026-10-16T00:34:00Z");
+  const INPUT = { jobs: [], now: NOW, inWindow: true, paused: { claude: null, codex: null }, dailyRemaining: null, signals: [] } as SchedulerInput;
+  const ctx = { policy: { provider: "claude" } } as JobCtx;
+
+  /** enrich 한 걸음 = 그 단위의 실패(표 +1) + 공급자 호출 실패 관찰 — 실전 배선(note-run.ts)과 같은 take 순서. */
+  function deps(units: string[], logs: string[]): LoopDeps {
+    const breaker = createProviderBreaker();
+    return {
+      now: () => NOW,
+      buildInput: async () => INPUT,
+      pick: () => ({ jobId: "enrich", manual: false }),
+      roundJob: () => false,
+      consumeManual: async () => {},
+      openRound: async () => "r",
+      recordUnitStart: async () => ({ runId: "u", created: true, prevFinishedAt: null }),
+      run: async () => {
+        const unitId = units.shift()!;
+        takeNotedUnitFailures();
+        const def = {
+          runOne: async (): Promise<UnitResult> => {
+            await noteUnitFailure(db, "enrich", unitId, "Command failed: codex.exe · exit 1", NOW);
+            breaker.note({ provider: "claude", ok: false });
+            return { status: "failed", unitId, counters: {}, error: "Command failed: codex.exe · exit 1" };
+          },
+        };
+        return executeJob(def, ctx, () => [], breaker.take, takeNotedUnitFailures);
+      },
+      recordUnitEnd: async () => {},
+      closeRound: async () => {},
+      afterStep: () => {},
+      pause: async () => {},
+      breaker,
+      undoUnitFailures: async (items) => { for (const u of items) await undoUnitFailure(db, u.job, u.unitId); },
+      log: (m) => { logs.push(m); },
+    };
+  }
+
+  it("3연속 실패로 회로가 걸리면 세 단위의 failures가 걸리기 전 값으로 — 전부터 있던 행은 −1, 그 구간에 생긴 행은 삭제", async () => {
+    await noteUnitFailure(db, "enrich", "method:cyclegan", "Error: 이전 실패", new Date("2026-10-15T00:00:00Z"));
+    await noteUnitFailure(db, "enrich", "method:cyclegan", "Error: 이전 실패", new Date("2026-10-15T01:00:00Z"));
+    takeNotedUnitFailures(); // 위 둘은 걸음 밖(이전 회차)의 기록
+    const logs: string[] = [];
+    const d = deps(["method:cyclegan", "method:b", "method:c"], logs);
+    await runLoopStep(d);
+    await runLoopStep(d);
+    expect((await rows()).sort()).toEqual([["enrich", "method:b", 1], ["enrich", "method:cyclegan", 3]]); // 걸리기 전엔 +1 그대로
+    await runLoopStep(d);
+    expect(await rows()).toEqual([["enrich", "method:cyclegan", 2]]);
+    expect(logs.some((l) => l.startsWith("단위 실패 되돌림 3건 — 공급자 고장 구간"))).toBe(true);
+  });
+
+  it("회로가 안 걸린 실패는 그대로 +1(단위 탓일 수 있다) · 포기 상한에 닿았던 단위도 되돌리면 다시 선별에 든다", async () => {
+    const logs: string[] = [];
+    const d = deps(["method:a", "method:b"], logs);
+    await runLoopStep(d);
+    await runLoopStep(d);
+    expect((await rows()).sort()).toEqual([["enrich", "method:a", 1], ["enrich", "method:b", 1]]);
+    expect(logs.some((l) => l.startsWith("단위 실패 되돌림"))).toBe(false);
+
+    for (let i = 0; i < UNIT_FAILURE_GIVE_UP - 1; i++) await noteUnitFailure(db, "enrich", "method:x", "Error", NOW);
+    await noteUnitFailure(db, "enrich", "method:x", "Error", NOW);
+    expect(await unitSkipIds(db, "enrich", new Date(NOW.getTime() + 48 * HOUR))).toContain("method:x"); // 포기
+    await undoUnitFailure(db, "enrich", "method:x");
+    expect(await unitSkipIds(db, "enrich", new Date(NOW.getTime() + 48 * HOUR))).not.toContain("method:x");
   });
 });

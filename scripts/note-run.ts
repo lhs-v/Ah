@@ -63,6 +63,7 @@ import {
   JOB_TICK_MS,
 } from "@/jobs/state";
 import { openRound, closeRound, recordUnitStart, recordUnitEnd } from "@/jobs/run-record";
+import { takeNotedUnitFailures, undoUnitFailure } from "@/jobs/runners/cooldown";
 import {
   drainSteps, executeJob, routedPolicy, parseRunnerArgs, createLimitObserver, createProviderBreaker, PUMP_STEP_CAP, ONCE_STEP_CAP,
   type LoopDeps,
@@ -138,13 +139,16 @@ function loopDeps(db: Db, caller: LlmCaller, only: JobId | null): LoopDeps {
       };
       limitSeen.take(); // 걸음 밖에서 쌓인 관찰은 이 걸음의 것이 아니다(호출은 걸음 안에서만 난다 — 방어)
       breaker.take();
-      return executeJob(JOB_REGISTRY[jobId], ctx, limitSeen.take, breaker.take);
+      takeNotedUnitFailures(); // 같은 방어 — 단위 실패 +1 기록(B2)도 이 걸음의 것만 싣는다
+      return executeJob(JOB_REGISTRY[jobId], ctx, limitSeen.take, breaker.take, takeNotedUnitFailures);
     },
     recordUnitEnd: async (open, u, extra) => { await recordUnitEnd(db, open, u, extra); },
     closeRound: (runId, r, extra) => closeRound(db, runId, r, extra),
     afterStep: (jobId, step, now) => noteStep(mem, jobId, step, now),
     pause: async (provider, until) => { await pauseProvider(db, provider, until); },
     breaker,
+    // 회로가 걸린 걸음 — 그 공급자 고장 구간의 단위 실패 +1을 되돌린다(B2, 판정은 loop.ts advanceProviderStreaks).
+    undoUnitFailures: async (items) => { for (const u of items) await undoUnitFailure(db, u.job, u.unitId, log); },
     log,
   };
 }

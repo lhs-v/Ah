@@ -20,7 +20,7 @@
  * (표의 연속 실패 수는 사실이라 그대로다 — 포기된 단위는 수동 회차가 성공시켜야 풀린다).
  * 한도(blocked)·공급자 정지는 여기 오지 않는다 — 대상 탓이 아니라 공급자의 벽이다(러너가 blockedUnit으로 먼저 착지한다).
  */
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, lte, sql } from "drizzle-orm";
 import { NOTE_RUNNER_FAIL_COOLDOWN_MS, jobUnitFailures } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { createFailureCooldown, type FailureCooldown } from "@/notes/failure-cooldown";
@@ -89,6 +89,23 @@ export async function unitSkipIds(
   return [...skip];
 }
 
+/**
+ * 이 걸음에 표에서 +1 한 단위 실패(2026-10-19 잡 실패 조사 B2) — 공급자 고장(서로 다른 단위의 연속 호출 실패 — loop.ts 회로 차단)이
+ * 걸리는 걸음에서 그 연속 구간의 +1을 **되돌린다**: 회로가 걸릴 정도면 단위 탓이 아니다. 10-16 공급자 고장 동안 enrich 단위(cyclegan)가
+ * 연속 5회로 포기된 것이 실사고다. 적는 자리는 noteUnitFailure 하나(표 쓰기가 성공했을 때만), 꺼내는 자리는 걸음(executeJob — 데몬이 걸음
+ * 시작에 한 번 비우고 끝에 꺼내 StepOutcome.unitFailures에 싣는다). 모듈 상태인 이유: 러너 계약(UnitResult)에 칸을 늘리지 않는다 —
+ * 단위 실패를 적는 러너가 넷(note·suggest·enrich·verify)이고, 걸음은 한 번에 하나라 섞이지 않는다.
+ */
+export type NotedUnitFailure = { job: JobId; unitId: string };
+let notedThisStep: NotedUnitFailure[] = [];
+
+/** 쌓인 "이 걸음의 +1"을 꺼내며 비운다(LimitObserver·ProviderBreaker.take와 같은 꼴). */
+export function takeNotedUnitFailures(): NotedUnitFailure[] {
+  const out = notedThisStep;
+  notedThisStep = [];
+  return out;
+}
+
 /** 단위가 실패했다 — 메모리 책에 넣고 표의 연속 실패 수를 1 올린다. 포기 상한에 닿는 순간 로그 한 줄. */
 export async function noteUnitFailure(
   db: Db, job: JobId, unitId: string, error: string, now: Date, log?: Log,
@@ -104,11 +121,28 @@ export async function noteUnitFailure(
         set: { failures: sql`${jobUnitFailures.failures} + 1`, lastFailedAt: now, lastError },
       })
       .returning({ failures: jobUnitFailures.failures });
+    notedThisStep.push({ job, unitId });
     if (row?.failures === UNIT_FAILURE_GIVE_UP) {
       log?.(`포기 ${job} ${unitId} — 연속 실패 ${UNIT_FAILURE_GIVE_UP}회, 더 시도하지 않는다([지금 실행]은 한 번 더 시도한다)`);
     }
   } catch (e) {
     log?.(`실패 기억 쓰기 실패(${job} ${unitId}): ${formatRunError(e)}`);
+  }
+}
+
+/**
+ * 단위 실패 +1 하나를 되돌린다(B2 — 공급자 고장의 연속 구간). −1 하고, 0 이하가 되면(그 걸음에 처음 생긴 행) 행을 지운다 — 포기 상한에
+ * 닿았던 단위도 다시 선별에 든다. 사이에 성공(noteUnitSuccess)이 행을 지웠으면 할 일이 없다(0행). 마지막 사유·시각은 되돌리지 않는다
+ * (옛 값을 남기지 않는다 — 사유 칸은 "마지막 실패"의 기록이라 그대로 둬도 거짓이 아니다). 메모리 책(대기 곡선)은 건드리지 않는다:
+ * 공급자 정지(1시간)가 어차피 그 단위들을 쉬게 하고, 책은 재시작이면 표로 다시 시드된다. 실패해도 단위를 죽이지 않는다(로그만).
+ */
+export async function undoUnitFailure(db: Db, job: JobId, unitId: string, log?: Log): Promise<void> {
+  const key = and(eq(jobUnitFailures.job, job), eq(jobUnitFailures.unitId, unitId));
+  try {
+    await db.update(jobUnitFailures).set({ failures: sql`${jobUnitFailures.failures} - 1` }).where(key);
+    await db.delete(jobUnitFailures).where(and(key, lte(jobUnitFailures.failures, 0)));
+  } catch (e) {
+    log?.(`실패 기억 되돌리기 실패(${job} ${unitId}): ${formatRunError(e)}`);
   }
 }
 

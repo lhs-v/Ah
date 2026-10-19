@@ -33,6 +33,7 @@ import type { JobCtx, JobDef, RoundResult, UnitResult } from "@/jobs/runners/typ
 import { llmCallsOf, type LimitHit, type OpenUnit, type RecordExtra } from "@/jobs/run-record";
 import { asLimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
+import type { NotedUnitFailure } from "@/jobs/runners/cooldown";
 
 /** 걸음 상한(안전판) — 판정이 옳으면 닿지 않는다. 진척 없이 ok만 내는 배선 고장이 뜨겁게 돌지 않게. */
 export const PUMP_STEP_CAP = 50;
@@ -77,8 +78,8 @@ export function routedPolicy<P extends Pick<EffectiveJobPolicy, "provider" | "fa
  * 안 싣고(blocked 형상은 한 공급자) 정지만 건다.
  */
 export type StepOutcome =
-  | { kind: "unit"; result: UnitResult; limit: LimitHit | null; alsoLimited?: readonly LimitHit[]; providerEvents?: readonly ProviderCallEvent[] }
-  | { kind: "round"; result: RoundResult; limit: LimitHit | null; alsoLimited?: readonly LimitHit[]; providerEvents?: readonly ProviderCallEvent[] };
+  | { kind: "unit"; result: UnitResult; limit: LimitHit | null; alsoLimited?: readonly LimitHit[]; providerEvents?: readonly ProviderCallEvent[]; unitFailures?: readonly NotedUnitFailure[] }
+  | { kind: "round"; result: RoundResult; limit: LimitHit | null; alsoLimited?: readonly LimitHit[]; providerEvents?: readonly ProviderCallEvent[]; unitFailures?: readonly NotedUnitFailure[] };
 
 // ── 한도가 아닌 공급자 고장의 회로 차단(2026-10-05) ───────────────────────────────────────────
 // 공급자 정지는 한도(어휘·429)일 때만 걸렸다. 인증 만료(401)·CLI 고장·5xx는 단위 실패로만 처리돼, 큐의 다음 단위가 곧바로 같은 벽을
@@ -94,7 +95,8 @@ export type ProviderCallEvent = { provider: LlmProvider; ok: boolean };
  *  잇달아 같은 공급자에서 죽으면 공급자 쪽 고장으로 본다 — 틀려도 비용은 1시간 정지 뒤 탐침 1회다. */
 export const PROVIDER_FAIL_STREAK = 3;
 
-export type ProviderStreaks = ReadonlyMap<LlmProvider, { count: number; lastUnit: string | null }>;
+/** 공급자별 연속 실패 기억. noted = 이 연속 구간의 걸음들이 표에 +1 한 단위 실패(B2 — 회로가 걸리면 되돌릴 목록). */
+export type ProviderStreaks = ReadonlyMap<LlmProvider, { count: number; lastUnit: string | null; noted?: readonly NotedUnitFailure[] }>;
 
 /**
  * 걸음 하나의 관찰로 공급자별 연속 실패 수를 전진시킨다(순수). 걸음 = 단위 하나라 걸음당 최대 +1이다:
@@ -102,27 +104,40 @@ export type ProviderStreaks = ReadonlyMap<LlmProvider, { count: number; lastUnit
  *   · 마지막 관찰이 실패면 +1 — 단, 직전에 센 단위와 같은 단위면 올리지 않는다(같은 단위의 재시도는 "서로 다른 단위"가 아니다).
  *   · 관찰이 없는 공급자는 그대로.
  * 연속 수가 PROVIDER_FAIL_STREAK에 닿은 공급자는 tripped로 내고 0으로 되돌린다(정지가 풀린 뒤 다시 처음부터 센다).
+ *
+ * undo(2026-10-19 잡 실패 조사 B2) — noted = 이 걸음이 표에 +1 한 단위 실패. 마지막 관찰이 실패인 공급자의 연속 구간에 쌓아 두었다가
+ * (같은 단위의 재시도도 쌓는다 — 그 +1도 공급자가 고장 난 동안의 것이다), 그 공급자가 걸리면 구간 전체를 undo로 내고 비운다. 한 걸음이
+ * 두 공급자 모두에서 실패했으면 같은 항목이 두 구간에 들어가므로, undo로 나간 항목은 다른 구간에서도 뺀다(두 번 되돌리지 않는다).
+ * 성공 관찰은 그 공급자의 구간을 비운다(회로가 안 걸린 실패는 +1 그대로 — 단위 탓일 수 있다).
  */
 export function advanceProviderStreaks(
-  prev: ProviderStreaks, unitKey: string, events: readonly ProviderCallEvent[],
-): { next: ProviderStreaks; tripped: LlmProvider[] } {
+  prev: ProviderStreaks, unitKey: string, events: readonly ProviderCallEvent[], noted: readonly NotedUnitFailure[] = [],
+): { next: ProviderStreaks; tripped: LlmProvider[]; undo: NotedUnitFailure[] } {
   const last = new Map<LlmProvider, boolean>();
   for (const e of events) last.set(e.provider, e.ok);
   const next = new Map(prev);
   const tripped: LlmProvider[] = [];
+  const undo = new Set<NotedUnitFailure>();
   for (const [provider, ok] of last) {
-    if (ok) { next.set(provider, { count: 0, lastUnit: null }); continue; }
+    if (ok) { next.set(provider, { count: 0, lastUnit: null, noted: [] }); continue; }
     const cur = prev.get(provider) ?? { count: 0, lastUnit: null };
-    if (cur.lastUnit === unitKey) continue;
+    const acc = [...(cur.noted ?? []), ...noted];
+    if (cur.lastUnit === unitKey) { next.set(provider, { ...cur, noted: acc }); continue; }
     const count = cur.count + 1;
     if (count >= PROVIDER_FAIL_STREAK) {
       tripped.push(provider);
-      next.set(provider, { count: 0, lastUnit: null });
+      for (const n of acc) undo.add(n);
+      next.set(provider, { count: 0, lastUnit: null, noted: [] });
     } else {
-      next.set(provider, { count, lastUnit: unitKey });
+      next.set(provider, { count, lastUnit: unitKey, noted: acc });
     }
   }
-  return { next, tripped };
+  if (undo.size > 0) {
+    for (const [provider, s] of next) {
+      if (s.noted?.some((n) => undo.has(n))) next.set(provider, { ...s, noted: s.noted.filter((n) => !undo.has(n)) });
+    }
+  }
+  return { next, tripped, undo: [...undo] };
 }
 
 /** 호출기 onResult 관찰 통 + 연속 실패 기억 — 프로세스당 하나(LimitObserver와 같은 수명). note()는 적기만 하고, 걸음이 take()로
@@ -130,8 +145,8 @@ export function advanceProviderStreaks(
 export type ProviderBreaker = {
   note(e: ProviderCallEvent): void;
   take(): ProviderCallEvent[];
-  /** 이 걸음의 관찰을 반영하고, 정지할 공급자를 돌려준다. */
-  step(unitKey: string, events: readonly ProviderCallEvent[]): LlmProvider[];
+  /** 이 걸음의 관찰(+ 이 걸음의 단위 실패 +1)을 반영하고, 정지할 공급자와 되돌릴 단위 실패를 돌려준다. */
+  step(unitKey: string, events: readonly ProviderCallEvent[], noted?: readonly NotedUnitFailure[]): { tripped: LlmProvider[]; undo: NotedUnitFailure[] };
 };
 
 export function createProviderBreaker(): ProviderBreaker {
@@ -140,10 +155,10 @@ export function createProviderBreaker(): ProviderBreaker {
   return {
     note: (e) => { seen.push(e); },
     take: () => { const out = seen; seen = []; return out; },
-    step: (unitKey, events) => {
-      const r = advanceProviderStreaks(streaks, unitKey, events);
+    step: (unitKey, events, noted = []) => {
+      const r = advanceProviderStreaks(streaks, unitKey, events, noted);
       streaks = r.next;
-      return r.tripped;
+      return { tripped: r.tripped, undo: r.undo };
     },
   };
 }
@@ -212,10 +227,16 @@ function normalizeNoProviderBlocked(o: StepOutcome): StepOutcome {
 export async function executeJob(
   def: Pick<JobDef, "runOne" | "runRound">, ctx: JobCtx, observed: () => readonly LimitHit[] = () => [],
   providerEvents: () => readonly ProviderCallEvent[] = () => [],
+  unitFailures: () => readonly NotedUnitFailure[] = () => [],
 ): Promise<StepOutcome> {
   const o = withObserved(await dispatchJob(def, ctx), observed());
   const events = providerEvents(); // 이 걸음 동안 호출기 onResult가 본 것(ProviderBreaker.take) — 판정은 runLoopStep
-  return events.length > 0 ? { ...o, providerEvents: events } : o;
+  const noted = unitFailures(); // 이 걸음에 표에 +1 한 단위 실패(cooldown takeNotedUnitFailures) — 회로가 걸리면 runLoopStep이 되돌린다(B2)
+  return {
+    ...o,
+    ...(events.length > 0 ? { providerEvents: events } : {}),
+    ...(noted.length > 0 ? { unitFailures: noted } : {}),
+  };
 }
 
 async function dispatchJob(def: Pick<JobDef, "runOne" | "runRound">, ctx: JobCtx): Promise<StepOutcome> {
@@ -295,6 +316,8 @@ export type LoopDeps = {
   pause: (provider: LlmProvider, until: Date) => Promise<void>;
   /** 한도가 아닌 공급자 고장의 연속 실패 판정(createProviderBreaker — 프로세스당 하나). 없으면 회로 차단을 하지 않는다(테스트 조립). */
   breaker?: Pick<ProviderBreaker, "step">;
+  /** 회로가 걸린 걸음에서 그 연속 구간의 단위 실패 +1을 되돌린다(cooldown undoUnitFailure — B2). 없으면 되돌리지 않는다(테스트 조립). */
+  undoUnitFailures?: (items: readonly NotedUnitFailure[]) => Promise<void>;
   log: (msg: string) => void;
 };
 
@@ -375,11 +398,17 @@ export async function runLoopStep(d: LoopDeps, exclude: ReadonlySet<JobId> = new
   if (meta.usesProvider && d.breaker) {
     const unitKey = outcome.kind === "unit" ? `${jobId}:${outcome.result.unitId}` : `${jobId}:round@${now.getTime()}`;
     const limited = new Set([outcome.limit?.provider, ...(outcome.alsoLimited ?? []).map((h) => h.provider)]);
-    for (const provider of d.breaker.step(unitKey, outcome.providerEvents ?? [])) {
+    const { tripped, undo } = d.breaker.step(unitKey, outcome.providerEvents ?? [], outcome.unitFailures ?? []);
+    for (const provider of tripped) {
       if (limited.has(provider)) continue;
       const until = new Date(now.getTime() + PROVIDER_PAUSE_UNKNOWN_RESET_MS);
       await d.pause(provider, until);
       d.log(`공급자 ${provider} 연속 실패 ${PROVIDER_FAIL_STREAK}회 — ${Math.round(PROVIDER_PAUSE_UNKNOWN_RESET_MS / 60_000)}분 정지(한도 아님 · ~${until.toISOString()})`);
+    }
+    // 회로가 걸릴 정도면 단위 탓이 아니다(B2) — 그 연속 구간에 단위들이 받은 +1을 되돌린다(포기 상한을 공급자 고장이 태우지 않게).
+    if (undo.length > 0 && d.undoUnitFailures) {
+      await d.undoUnitFailures(undo);
+      d.log(`단위 실패 되돌림 ${undo.length}건 — 공급자 고장 구간(${undo.map((u) => `${u.job} ${u.unitId}`).join(" · ")})`);
     }
   }
   return { kind: "ran", jobId, manual, status };

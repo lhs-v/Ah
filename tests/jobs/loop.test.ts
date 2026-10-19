@@ -439,6 +439,49 @@ describe("advanceProviderStreaks — 순수 판정", () => {
   });
 });
 
+// 2026-10-19 잡 실패 조사 B2 — 회로가 걸릴 정도면 단위 탓이 아니다: 그 연속 구간에 단위들이 받은 +1을 되돌린다(10-16 cyclegan 5회 포기 실사고).
+describe("advanceProviderStreaks — 단위 실패 되돌리기 목록(undo)", () => {
+  const fail = (provider: LlmProvider): ProviderCallEvent => ({ provider, ok: false });
+  const ok = (provider: LlmProvider): ProviderCallEvent => ({ provider, ok: true });
+  const n = (unitId: string) => ({ job: "enrich" as const, unitId });
+  function feed(steps: [string, ProviderCallEvent[], ReturnType<typeof n>[]][]) {
+    let s: ProviderStreaks = new Map();
+    return steps.map(([unit, events, noted]) => {
+      const r = advanceProviderStreaks(s, unit, events, noted);
+      s = r.next;
+      return r.undo.map((u) => u.unitId);
+    });
+  }
+
+  it("세 단위 연속 실패로 걸리는 걸음에서 구간의 +1 셋을 전부 낸다 — 걸리기 전 걸음은 빈 목록", () => {
+    expect(feed([["a", [fail("claude")], [n("a")]], ["b", [fail("claude")], [n("b")]], ["c", [fail("claude")], [n("c")]]]))
+      .toEqual([[], [], ["a", "b", "c"]]);
+  });
+
+  it("성공 한 번이 구간을 비운다 — 그 앞의 실패(+1)는 단위 탓일 수 있어 그대로", () => {
+    expect(feed([
+      ["a", [fail("claude")], [n("a")]], ["b", [ok("claude")], []],
+      ["c", [fail("claude")], [n("c")]], ["d", [fail("claude")], [n("d")]], ["e", [fail("claude")], [n("e")]],
+    ])).toEqual([[], [], [], [], ["c", "d", "e"]]);
+  });
+
+  it("같은 단위의 재시도(+1)도 구간에 든다 · 두 공급자 구간에 같은 항목이 있어도 한 번만 되돌린다", () => {
+    expect(feed([["a", [fail("claude")], [n("a")]], ["a", [fail("claude")], [n("a")]], ["b", [fail("claude")], [n("b")]], ["c", [fail("claude")], [n("c")]]]))
+      .toEqual([[], [], [], ["a", "a", "b", "c"]]);
+    const both = [fail("claude"), fail("codex")];
+    const x = [n("x")], y = [n("y")], z = [n("z")];
+    let s: ProviderStreaks = new Map();
+    const undos: string[][] = [];
+    for (const [u, noted] of [["x", x], ["y", y], ["z", z]] as const) {
+      const r = advanceProviderStreaks(s, u, both, noted);
+      s = r.next;
+      undos.push(r.undo.map((v) => v.unitId));
+    }
+    expect(undos).toEqual([[], [], ["x", "y", "z"]]); // 두 공급자가 같이 걸려도 x·y·z 한 번씩
+    expect([...s.values()].every((v) => (v.noted ?? []).length === 0)).toBe(true);
+  });
+});
+
 describe("runLoopStep — 한도 아닌 공급자 고장의 정지", () => {
   const failed = (unitId: string): StepOutcome => ({
     kind: "unit", result: unit({ status: "failed", unitId, error: "Command failed: 401" }), limit: null,
@@ -472,7 +515,7 @@ describe("runLoopStep — 한도 아닌 공급자 고장의 정지", () => {
   });
 
   it("공급자를 안 쓰는 잡은 판정하지 않는다 · breaker가 없으면 종전 그대로", async () => {
-    const step = vi.fn(() => ["claude" as const]);
+    const step = vi.fn(() => ({ tripped: ["claude" as const], undo: [] }));
     const a = mkDeps({ pick: { jobId: NO_PROVIDER_JOB, manual: false } });
     a.d.breaker = { step };
     await runLoopStep(a.d);
