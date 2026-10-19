@@ -21,7 +21,7 @@ export async function countUnresolvedCaptures(db: Db): Promise<number> {
   return Number(row?.n ?? 0);
 }
 
-/** 논문 한 편의 최신 원장 행(논문 페이지 머리말 "대화에서" 배지의 재료) — 되돌린 행도 포함한다: 배지는 들어온 경로의 기록이다
+/** 논문 한 편의 최신 원장 행(논문 페이지 머리말 입장 배지의 대화 포착 갈래 "대화에서(앱·10-19)"의 출처 낱말 — display-helpers entryBadge) — 되돌린 행도 포함한다: 배지는 들어온 경로의 기록이다
  *  (서지 출처 배지 metaSourceBadge와 같은 판단 — 되돌리기는 지도에서 뺀 것이지 대화에서 온 사실을 지우지 않는다). 없으면 null. */
 export async function latestCaptureOf(db: Db, paperId: string): Promise<{ surface: CaptureSurface | null; capturedAt: Date } | null> {
   const [row] = await db.select({ surface: paperCaptures.surface, capturedAt: paperCaptures.capturedAt }).from(paperCaptures)

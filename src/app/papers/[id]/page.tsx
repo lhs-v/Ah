@@ -4,7 +4,7 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { papers, paperAuthors, authors, ingestJobs, venues, paperNotes } from "@/db/schema";
 import { ACTION, tKo } from "@/app/terms";
-import { venueLabel, parseLeaderboard, metaSourceBadge, primarySourceBadge } from "@/app/display-helpers";
+import { venueLabel, parseLeaderboard, metaSourceBadge, primarySourceBadge, entryBadge } from "@/app/display-helpers";
 import VenueConnect from "./venue-connect";
 import { listHighlights, listAnswersByPaper, type HighlightColor } from "@/highlights/service";
 import { paperReferencesView } from "@/citations/references-view";
@@ -40,7 +40,6 @@ import { loadJourneyCardData } from "@/journey/card-data";
 import { getPaperNextAction, type PaperNextActionInput } from "@/insights/paper-next-action";
 import { VisitBeacon } from "@/app/visit-beacon";
 import { latestCaptureOf } from "@/capture/ledger";
-import { captureBadgeLabel } from "@/capture/badge";
 import { FS, FS_BADGE, FS_READ, READ_LINE_H, READ_MEASURE_W } from "@/app/home/home-scale";
 
 // 하이라이트/코멘트가 실시간으로 변하므로 캐싱하지 않는다 (로드맵 설계 입력 #3의 의도적 결정)
@@ -154,16 +153,16 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
       </span>,
     );
   }
-  // 대화 포착 배지(2026-10-19 MCP 커넥터 포착 §5) — Claude가 대화에서 다뤄 넣은 논문이면 "대화에서(앱·10-19)"(원장 최신 행 하나).
-  // 서지 출처 배지와 같은 설명 배지다(버튼 아님). 실패는 조용히 없음 — 헤더 한 칸 때문에 페이지가 무너지지 않게(hub·relations와 같은 관례).
-  const capture = await latestCaptureOf(db, id).catch(() => null);
-  if (capture) {
-    metaTail.push(
-      <span key="chat-capture" title="Claude가 대화에서 다뤄 서재에 넣은 논문(paper_captures — 가장 최근 포착)" style={{ color: "var(--muted)" }}>
-        {captureBadgeLabel(capture)}
-      </span>,
-    );
-  }
+  // 입장 배지(2026-10-19 사용자 결정 — 구 "대화에서" 배지의 일반화) — 이 논문이 서재에 어떤 경로로 들어왔나(papers.entry_via):
+  // "시드(09-01)"·"PDF 업로드(10-19)"·"arXiv 입력"·"인용 빈틈 수집"·"대화에서(앱·10-19)"·"경로 미상". 서지 출처 배지와 같은 설명 배지다
+  // (버튼 아님). 원장(paper_captures)은 대화 포착일 때만 읽는다(출처 낱말 — 앱·Code·웹). 원장 읽기 실패는 조용히 날짜만 —
+  // 헤더 한 칸 때문에 페이지가 무너지지 않게(hub·relations와 같은 관례).
+  const capture = paper.entryVia === "chat_capture" ? await latestCaptureOf(db, id).catch(() => null) : null;
+  metaTail.push(
+    <span key="entry-via" title="서재에 들어온 경로(papers.entry_via — 들어온 날의 기록이라 바뀌지 않는다)" style={{ color: "var(--muted)" }}>
+      {entryBadge(paper, capture)}
+    </span>,
+  );
   const metaSuffix = metaTail.length > 0 ? (
     <>{metaTail.map((n, i) => <span key={i}>{i > 0 || first ? " · " : ""}{n}</span>)}</>
   ) : null;

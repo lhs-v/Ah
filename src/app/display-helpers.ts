@@ -9,6 +9,36 @@
  * ingest에 남는다 — papers.benchEvals 컬럼 형상(C의 수출 경계)이고 화면은 type-only import.
  */
 import { cmpStr } from "@/lib/cmp";
+import { fmtDate } from "@/app/format-time";
+import { captureBadgeLabel } from "@/capture/badge";
+import type { CaptureSurface } from "@/capture/vocab";
+import type { EntryVia } from "@/db/schema";
+
+/** 입장 경로 낱말(papers.entry_via — 0068). chat_capture는 captureBadgeLabel이 문구를 가진다("대화에서(앱·10-19)"). */
+const ENTRY_LABEL: Record<Exclude<EntryVia, "chat_capture">, string> = {
+  seed: "시드",
+  dock_pdf: "PDF 업로드",
+  dock_arxiv: "arXiv 입력",
+  gap_collect: "인용 빈틈 수집",
+};
+
+/**
+ * 입장 배지(2026-10-19 사용자 결정) — 논문 페이지 머리말의 "이 논문이 서재에 **어떤 경로로** 들어왔나" 한 마디. 구 "대화에서" 배지를
+ * 일반화한 것이라 대화 포착은 그 문구 그대로("대화에서(앱·10-19)" — 출처는 원장 최신 행의 surface, 없으면 날짜만).
+ * 날짜는 전 갈래 `created_at`의 로컬 MM-DD(서재에 들어온 날 — 포착 재시도로 늦게 들어온 논문은 재시도 날). null = "경로 미상".
+ * 순수 — 페이지가 원장 행을 읽어 넘긴다(chat_capture일 때만 읽는다).
+ */
+export function entryBadge(
+  paper: { entryVia: EntryVia | null; createdAt: Date },
+  latestCapture: { surface: CaptureSurface | null } | null,
+  tz?: string,
+): string {
+  if (paper.entryVia === "chat_capture") {
+    return captureBadgeLabel({ surface: latestCapture?.surface ?? null, capturedAt: paper.createdAt }, tz);
+  }
+  const label = paper.entryVia === null ? "경로 미상" : ENTRY_LABEL[paper.entryVia];
+  return `${label}(${fmtDate(paper.createdAt, tz)})`;
+}
 
 /** 표시 라벨(§9) — 정본 우선("NeurIPS 2025 · oral"), 정본 없으면 원문 venue 문자열 폴백(시드 강등).
  * 연도는 venueYear(게재 인스턴스 — conferences 채널만 확정)가 있을 때만 표기.
