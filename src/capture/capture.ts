@@ -20,7 +20,7 @@ import { and, asc, eq, isNotNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { paperCaptures, papers } from "@/db/schema";
 import { parseArxivInput } from "@/ingest/arxiv-input";
-import { s2ByArxivId, s2ByDoi, s2MatchByTitle, type PaperMeta } from "@/ingest/semantic-scholar";
+import { s2ByDoi, s2MatchByTitle, type PaperMeta } from "@/ingest/semantic-scholar";
 import { createExternalPaper } from "@/corpus/external-paper";
 import { normalizeWhyNote } from "@/corpus/why-note";
 import { localDayKey } from "@/spotlight/kinds";
@@ -64,8 +64,10 @@ export type CaptureDeps = {
   s2ByDoi: (doi: string) => Promise<PaperMeta | null>;
 };
 
-/** 운영 deps — 실 S2 호출(모듈 단일 레이트 게이트를 탄다). */
-export const DEFAULT_CAPTURE_DEPS: CaptureDeps = { s2ByArxivId, s2MatchByTitle, s2ByDoi };
+/** 운영 deps — 실 S2 호출(모듈 단일 레이트 게이트를 탄다). arXiv 갈래는 **S2를 부르지 않는다**(2026-10-19 실측: 앱에서 온 포착 10건이
+ *  건당 15~28초 — S2 1초 게이트·429 재시도가 전부 이 조회였고, 결과는 생성에 쓰이지 않는다. 중복은 arxiv_id로 충분하고 제목·s2_id는
+ *  인입 메타 단계가 채운다). 제목·DOI 갈래만 S2로 arXiv ID에 닿는다. */
+export const DEFAULT_CAPTURE_DEPS: CaptureDeps = { s2MatchByTitle, s2ByDoi };
 
 export type Identity = { arxivId: string | null; s2Id: string | null; title: string | null; resolvedBy: CaptureResolvedBy };
 

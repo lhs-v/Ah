@@ -7,7 +7,7 @@ import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { ingestJobs, paperCaptures, papers } from "@/db/schema";
 import {
-  capturePaper, findExisting, normalizeTitle, resolveRef, type CaptureDeps,
+  DEFAULT_CAPTURE_DEPS, capturePaper, findExisting, normalizeTitle, resolveRef, type CaptureDeps,
 } from "@/capture/capture";
 import type { PaperMeta } from "@/ingest/semantic-scholar";
 
@@ -33,6 +33,14 @@ function fakeDeps(table: { byArxiv?: Record<string, PaperMeta>; byTitle?: Record
 }
 
 const ledger = (db: TestDb) => db.select().from(paperCaptures);
+
+describe("운영 deps", () => {
+  it("arXiv 갈래는 S2를 부르지 않는다(2026-10-19 실측 건당 15~28초의 원인 — 생성에 안 쓰이는 조회) · 제목·DOI 갈래만 S2", () => {
+    expect("s2ByArxivId" in DEFAULT_CAPTURE_DEPS).toBe(false);
+    expect(typeof DEFAULT_CAPTURE_DEPS.s2MatchByTitle).toBe("function");
+    expect(typeof DEFAULT_CAPTURE_DEPS.s2ByDoi).toBe("function");
+  });
+});
 
 describe("resolveRef — arXiv ID/URL → DOI → 제목", () => {
   it("arXiv ID·URL·arXiv DOI는 arxiv, DOI(접두·끝 구두점 허용)는 doi, 나머지는 제목(공백 접음), 빈 값은 null", () => {
