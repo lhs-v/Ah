@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { highlights, papers } from "@/db/schema";
+import { highlights, paperCaptures, papers } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { DAY_MS, buildCollectCtx } from "@/spotlight/collectors/ctx";
 import { MINE_COLLECTORS } from "@/spotlight/collectors/mine";
@@ -49,6 +49,15 @@ describe("why_note — '왜 보나' 메모 ∧ 아직 안 연 논문", () => {
     expect(only(await collect(db), "why_note")).toHaveLength(1);
     await bumpVisit(db, "paper", p.id, NOW);
     expect(only(await collect(db), "why_note")).toEqual([]);
+  });
+
+  it("대화 포착 논문은 메모 카드를 내지 않는다(포착 카드가 이유를 들고 있다) · 포착을 되돌리면 메모 카드로 돌아온다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "Captured", whyNote: "대화에서 온 이유" }).returning();
+    const [c] = await db.insert(paperCaptures).values({ paperId: p.id, refRaw: "2501.00001", resolvedBy: "arxiv", why: "대화에서 온 이유" }).returning();
+    expect(only(await collect(db), "why_note")).toEqual([]);
+    await db.update(paperCaptures).set({ undoneAt: NOW }).where(eq(paperCaptures.id, c.id));
+    expect(only(await collect(db), "why_note")).toHaveLength(1);
   });
 });
 
