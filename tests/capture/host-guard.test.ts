@@ -40,7 +40,7 @@ describe("proxy.ts 배선(소스 핀)", () => {
     expect(src).toContain("isMcpHost(request.headers.get(\"host\"), process.env.MCP_HOST)");
     expect(src).toContain("!mcpHostAllows(request.nextUrl.pathname)");
     expect(src).toContain("new NextResponse(null, { status: 404 })");
-    expect(src).not.toContain("matcher");
+    expect(src).not.toMatch(/export const config/); // matcher 설정 없음 — 주석의 낱말이 아니라 export를 본다
     expect(src).toMatch(/export function proxy\(/);
   });
 });
