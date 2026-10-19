@@ -1,0 +1,77 @@
+/**
+ * unresolved 포착 행 자동 연결(2026-10-19 실사고 — 제목 포착이 unresolved로 남은 뒤 같은 논문이 arXiv ID로 들어왔다).
+ * 인입 metadata 단계가 제목을 확정한 직후 linkUnresolvedCaptures로 같은 제목(정규화)의 unresolved 행을 잇는다(PGlite · 실 네트워크 0).
+ */
+import { describe, it, expect, vi } from "vitest";
+import os from "node:os";
+import { eq } from "drizzle-orm";
+import { createTestDb } from "../helpers/db";
+import { paperCaptures, papers } from "@/db/schema";
+import { capturesMatchingTitle, linkUnresolvedCaptures } from "@/capture/link";
+import { countUnresolvedCaptures } from "@/capture/ledger";
+import { makeSteps } from "@/ingest/steps";
+import type { PaperMeta } from "@/ingest/semantic-scholar";
+
+const TITLE = "BAT: Learning to Reason about Spatial Sounds with Large Language Models";
+
+describe("capturesMatchingTitle(순수)", () => {
+  it("정규화 제목 완전 일치만 · 빈 제목은 아무것도 안 고른다", () => {
+    const rows = [
+      { id: "a", refRaw: "bat - learning to reason about spatial sounds with large language models" },
+      { id: "b", refRaw: "BAT: Learning to Reason" },
+      { id: "c", refRaw: "2402.01591" },
+    ];
+    expect(capturesMatchingTitle(rows, TITLE)).toEqual(["a"]);
+    expect(capturesMatchingTitle(rows, null)).toEqual([]);
+    expect(capturesMatchingTitle(rows, " :: ")).toEqual([]);
+  });
+});
+
+async function seed() {
+  const db = await createTestDb();
+  const [paper] = await db.insert(papers).values({ firstPage: "x", pdfPath: "/x.pdf" }).returning();
+  const [same, other, undone, sameToo] = await db.insert(paperCaptures).values([
+    { refRaw: "BAT:  learning to reason about spatial sounds with large language models", resolvedBy: "none", why: "공간 오디오 LLM" },
+    { refRaw: "Some Other Paper", resolvedBy: "none", why: "다른 이유" },
+    { refRaw: TITLE, resolvedBy: "none", why: "무시한 포착", undoneAt: new Date(Date.UTC(2026, 9, 19, 4)) },
+    { refRaw: TITLE, resolvedBy: "none", why: "같은 제목 두 번째 대화" },
+  ]).returning();
+  return { db, paper, same, other, undone, sameToo };
+}
+
+describe("linkUnresolvedCaptures", () => {
+  it("제목 같은 unresolved 행은 이어지고(resolved_by title) · 다른 제목은 그대로 · 되돌린 행은 잇지 않는다 · 인박스 대기에서 빠진다", async () => {
+    const { db, paper, same, other, undone, sameToo } = await seed();
+    expect(await countUnresolvedCaptures(db)).toBe(3);
+    expect(await linkUnresolvedCaptures(db, paper.id, TITLE)).toBe(2);
+    const byId = new Map((await db.select().from(paperCaptures)).map((r) => [r.id, r]));
+    expect(byId.get(same.id)).toMatchObject({ paperId: paper.id, resolvedBy: "title", undoneAt: null });
+    expect(byId.get(sameToo.id)).toMatchObject({ paperId: paper.id, resolvedBy: "title" });
+    expect(byId.get(other.id)).toMatchObject({ paperId: null, resolvedBy: "none" });
+    expect(byId.get(undone.id)).toMatchObject({ paperId: null, resolvedBy: "none" });
+    expect(await countUnresolvedCaptures(db)).toBe(1); // 인박스 수집 복구 카드는 "Some Other Paper" 하나만
+    expect(await linkUnresolvedCaptures(db, paper.id, TITLE)).toBe(0); // 다시 불러도 무해
+    expect(await linkUnresolvedCaptures(db, paper.id, null)).toBe(0);
+  });
+
+  it("metadata 단계가 제목을 확정하면 저절로 잇는다", async () => {
+    const { db, paper, same, other } = await seed();
+    const meta: PaperMeta = {
+      s2Id: "s2-bat", title: TITLE, abstract: null, venue: null, publicationDate: "2024-02-02", arxivId: "2402.01591", authors: [],
+      citationCount: null, influentialCitationCount: null, referenceCount: null, fieldsOfStudy: [], tldr: null, doi: null,
+      openAccessPdfUrl: null, publicationVenue: null,
+    };
+    const steps = makeSteps({
+      extractPdf: vi.fn(), citations: vi.fn(), references: vi.fn(), embed: vi.fn(),
+      fetchPdf: vi.fn(), fetchPdfUrl: vi.fn(), storageDir: os.tmpdir(),
+      resolve: vi.fn(async () => ({ meta, source: "arxiv_id" as const })),
+    });
+    await steps.metadata(db, paper.id);
+    const [p] = await db.select().from(papers).where(eq(papers.id, paper.id));
+    expect(p.title).toBe(TITLE);
+    const [a] = await db.select().from(paperCaptures).where(eq(paperCaptures.id, same.id));
+    const [b] = await db.select().from(paperCaptures).where(eq(paperCaptures.id, other.id));
+    expect(a).toMatchObject({ paperId: paper.id, resolvedBy: "title" });
+    expect(b.paperId).toBeNull();
+  });
+});

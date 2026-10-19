@@ -19,6 +19,7 @@ import { harvestCwcPaper } from "./harvest-cwc";
 import { cwcPaperByArxiv, cwcEvalsByPaper, cwcLeaderboardCount } from "./cwc";
 import { resolveVenueForPaper, hfFilterArxivOnce } from "./conferences";
 import { applyS2Venue } from "./venues";
+import { linkUnresolvedCaptures } from "@/capture/link";
 
 type StepDeps = {
   extractPdf: typeof extractPdfText;
@@ -172,6 +173,13 @@ export function makeSteps(
           ...(meta.s2Id ? { s2FetchedAt: new Date() } : {}),
         })
         .where(eq(papers.id, paperId));
+      // 제목 확정 직후 — 같은 제목으로 온 unresolved 대화 포착 행을 이 논문에 잇는다(2026-10-19 실사고: 제목 포착이 unresolved로
+      // 남은 뒤 같은 논문이 arXiv ID로 들어왔다). 실패는 인입을 막지 않는다 — 행은 인박스 수집 복구 카드에 그대로 남아 사람이 잇는다.
+      try {
+        await linkUnresolvedCaptures(db, paperId, meta.title);
+      } catch (e) {
+        console.warn(`[ingest] 포착 자동 연결 실패(${paperId}): ${e instanceof Error ? e.message : String(e)}`);
+      }
       // §9 venue 정본 — S2 publicationVenue를 단일 관문으로 적용(arXiv.org 가드 내장, source s2).
       await applyS2Venue(db, paperId, meta.publicationVenue);
       // §2.2 저자 정체성 해소 — s2AuthorId 우선(name unique 해제로 구 upsert는 파손). 전량 교체:
