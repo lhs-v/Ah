@@ -1,7 +1,7 @@
 /**
  * /status 한 화면(2026-10-19 — 목적 "상태 살피기") 정적 렌더. 페이지는 async 서버 컴포넌트라 본문(StatusBody)을 떼어 여기서 렌더한다.
  * 계약: ① 절 여덟이 격자 자리에 선다(전폭 셋 → 2열 둘: 실행 이력 | 변경 소식 + 페이지 갱신 · 처리 실패 | DB 관리)
- *       ② 실행 이력은 최근 5건 고정 — 접힘(details) 없음 ③ 변경 소식·페이지 갱신은 3건 + "모두 보기 N →"(드릴다운)
+ *       ② 실행 이력은 최근 5건 고정 — 접힘(details) 없음 ③ 변경 소식·페이지 갱신은 2건 + "모두 보기 N →"(드릴다운)
  *       ④ 0건이어도 제목 + "없음"(자리가 사라지면 격자가 흔들린다) ⑤ aborted 행의 소요는 "—", 결과는 "중단(프로세스 종료)"
  *       ⑥ 대기열 타일은 흐름 수(여섯)만큼의 열 한 줄.
  */
@@ -88,13 +88,13 @@ describe("StatusBody — 한 화면 배치", () => {
     expect(html).toMatch(/href="\/status\/jobs"[^>]*>모두 보기 50 →</);
   });
 
-  it("변경 소식·페이지 갱신은 3건 + '모두 보기 N →' 드릴다운", () => {
+  it("변경 소식·페이지 갱신은 2건 + '모두 보기 N →' 드릴다운(2026-10-19 실측 — 3건이면 오른쪽 열이 왼쪽 실행 이력보다 높아 900을 20 넘겼다)", () => {
     const html = render(props());
-    expect(PREVIEW_ROWS).toBe(3);
-    for (let i = 1; i <= 3; i++) expect(html).toContain(`>논문${i}<`);
-    expect(html).not.toContain(">논문4<");
-    for (let i = 1; i <= 3; i++) expect(html).toContain(`>개념${i}<`);
-    expect(html).not.toContain(">개념4<");
+    expect(PREVIEW_ROWS).toBe(2);
+    for (let i = 1; i <= 2; i++) expect(html).toContain(`>논문${i}<`);
+    expect(html).not.toContain(">논문3<");
+    for (let i = 1; i <= 2; i++) expect(html).toContain(`>개념${i}<`);
+    expect(html).not.toContain(">개념3<");
     expect(html).toMatch(/href="\/status\/events"[^>]*>모두 보기 118 →</);
     expect(html).toMatch(/href="\/status\/feed"[^>]*>모두 보기 1387 →</);
     // "무엇" 칸은 논문 머리를 뗀 나머지 — 논문 칸과 같은 제목을 두 번 적지 않는다.

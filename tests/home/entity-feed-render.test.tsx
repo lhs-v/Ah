@@ -5,7 +5,7 @@
  *   ① LLM 행 — 논문명 · reason 뒷부분 + 엔티티 링크(kind별 경로 + ?from=/status).
  *   ② user 행 — action 라벨("직접 수정")뿐, 인과 덧말 없음(user_edit은 sourcePaperTitle·reason이
  *      계약상 null이지만, 값이 새어 들어와도 렌더가 무시하는 것까지 못박는다 — 앞 리뷰 경고 1).
- *   ③ 0건이어도 제목 + "없음"(2026-10-19 한 화면 — 옛 "섹션 자체 생략"은 2열 격자를 흔든다) · 최근 3건 + "모두 보기 N →".
+ *   ③ 0건이어도 제목 + "없음"(2026-10-19 한 화면 — 옛 "섹션 자체 생략"은 2열 격자를 흔든다) · 최근 PREVIEW_ROWS(2)건 + "모두 보기 N →".
  */
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -20,7 +20,7 @@ const routerStub = {
 const at = new Date("2026-08-07T00:00:00Z");
 const now = at.getTime() + 3_600_000; // 1시간 뒤 기준 — fmtWhen이 "1시간 전"을 내는 고정 시각
 
-/** /status의 절(2026-10-19 한 화면 — 좁은 행 · 최근 3건 + "모두 보기 N →"). */
+/** /status의 절(2026-10-19 한 화면 — 좁은 행 · 최근 PREVIEW_ROWS(2)건 + "모두 보기 N →"). */
 function render(rows: FeedRow[], total = rows.length) {
   return renderToStaticMarkup(
     <AppRouterContext.Provider value={routerStub}>
@@ -70,10 +70,10 @@ describe("EntityFeedSection", () => {
     expect(html).toMatch(/<h2 style="font-size:11px;font-weight:600;letter-spacing:0.8px;text-transform:uppercase/);
   });
 
-  it("최근 3건 + '모두 보기 N →' /status/feed(2026-10-19 한 화면 — 전체는 드릴다운)", () => {
+  it("최근 PREVIEW_ROWS(2)건 + '모두 보기 N →' /status/feed(2026-10-19 한 화면 — 전체는 드릴다운)", () => {
     const rows: FeedRow[] = Array.from({ length: 5 }, (_, i) => ({ ...base, kind: "method" as const, slug: `m${i}`, name: `개념${i}`, action: "update", actor: "llm" as const }));
     const html = render(rows, 1387);
-    expect(html.match(/>개념\d</g) ?? []).toHaveLength(3);
+    expect(html.match(/>개념\d</g) ?? []).toHaveLength(2);
     expect(html).toContain('href="/status/feed"');
     expect(html).toContain(">모두 보기 1387 →<");
   });

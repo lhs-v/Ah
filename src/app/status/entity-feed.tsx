@@ -41,8 +41,10 @@ export const compactTimeCell: React.CSSProperties = {
 export const clip: React.CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
 
 // ── 한 화면 + 드릴다운(2026-10-19) — 수는 목록 길이라 치수 표(home-scale) 밖이다 ─────────────────────────────
-/** /status 변경 소식·페이지 갱신이 보이는 최근 건수 — 오른쪽 열 두 절이 실행 이력(RUN_PREVIEW_ROWS) 높이 안팎에 서는 수. */
-export const PREVIEW_ROWS = 3;
+/** /status 변경 소식·페이지 갱신이 보이는 최근 건수 — 오른쪽 열 두 절이 실행 이력(RUN_PREVIEW_ROWS) 높이 **안에** 서는 수.
+ *  2026-10-19 실측(1440×900, 운영 모드): 3건이면 오른쪽 열 = 절 둘(제목 24 + 행 33×3) + 간격 24 = 270 > 왼쪽 실행 이력 222 → 전체 920(20 넘침).
+ *  2건이면 204 ≤ 222라 왼쪽이 줄 높이를 정하고 전체 ≈ 872. 살피기 목적엔 "새 일이 있나" 두 줄이면 되고 나머지는 "모두 보기 N →". */
+export const PREVIEW_ROWS = 2;
 /** /status 실행 이력 행 수 — 접힘(details) 없이 고정(목록이 자라도 화면 높이 불변). 전체는 /status/jobs 이력 표. */
 export const RUN_PREVIEW_ROWS = 5;
 /** 드릴다운(/status/events·/status/feed) 한 화면의 상한 — 넘으면 머리가 "N건 중 최근 M건"이라 말한다. */
