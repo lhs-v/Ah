@@ -2,6 +2,7 @@
  * 수집기 — 내 기록 갈래(홈 스포트라이트 스펙 §3 mine 2행). 사람이 남긴 것을 다시 보여 준다:
  *   why_note   papers.why_note ∧ 아직 안 연 논문(방문 0회) — 열면 다음 회차에 나오지 않아 카드가 닫힌다.
  *   highlight  highlights 한 줄 = 한 장.
+ *   captured_from_chat  대화에서 다룬 논문(./capture.ts — 2026-10-19, 목록 끝에 붙는다).
  * actor는 "system"이다 — filters의 actor=user 제거는 이력 행의 사람 변경("이미 아는 일") 몫이고, 이 갈래는 사람이 **다시 볼**
  * 재료라 빼면 갈래가 통째로 사라진다.
  * occurredAt = 사실의 시각(담은 날 papers.created_at · 밑줄 친 시각 highlights.created_at — R4) — 되돌아볼 창을 걸지 않는다:
@@ -14,6 +15,7 @@ import { highlights, papers } from "@/db/schema";
 import { visitKey } from "@/spotlight/kinds";
 import type { CardDraft } from "@/spotlight/types";
 import { anchorKeyOf, hrefOf, type Collector } from "./ctx";
+import { capturedFromChat } from "./capture";
 
 /** 내 기록의 크기·확인 가치 — 스펙 §3 표 "1.0"(한 줄은 한 줄이다). */
 const MINE_MAGNITUDE = 1;
@@ -64,4 +66,6 @@ const highlight: Collector = {
   },
 };
 
-export const MINE_COLLECTORS: Collector[] = [whyNote, highlight];
+// 대화 포착(captured_from_chat — 2026-10-19 사용자 결정으로 서재가 바뀜에서 옮겨 왔다)은 원천이 C의 포착 원장이라 제 파일(./capture.ts)에
+// 살고, 갈래 목록에는 끝에 붙는다(종류 표 순서).
+export const MINE_COLLECTORS: Collector[] = [whyNote, highlight, capturedFromChat];

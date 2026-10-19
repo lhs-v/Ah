@@ -104,7 +104,7 @@ describe("SpotlightList", () => {
 
   it("카드 행동(2026-10-19 대화 포착 [되돌리기]) — action이 있는 행만 링크 옆 글자 버튼 하나(링크 안에 넣지 않는다), 나머지 행은 그대로", () => {
     const capture = cardView({
-      id: "cap", kind: "captured_from_chat", family: "library", kindLabel: "대화에서 들어온 논문", subject: "Captured", payload: "“이유”",
+      id: "cap", kind: "captured_from_chat", family: "mine", kindLabel: "대화에서 들어온 논문", subject: "Captured", payload: "“이유”",
       delta: null, action: { label: "되돌리기", post: "/api/capture/c-1/undo" },
     });
     const r = rows(render([capture, feed[0]]));

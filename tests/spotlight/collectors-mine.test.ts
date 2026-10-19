@@ -100,10 +100,9 @@ describe("COLLECTORS 전수", () => {
   it("수집기 20개(R13 — 종류 또는 한 질의를 나누는 종류 묶음 단위 · 읽을 거리 8종은 수집기 다섯 — 노트 절 넷은 paper_notes 한 질의를 나눈다)", () => {
     expect(COLLECTORS.map((c) => c.name)).toEqual([
       "concept_ledger", "concept_new", "definition_change", "author_corrected", "institution_change", "citation_verified",
-      "captured_from_chat",
       "paper_events", "author_profile",
       "gap", "unopened_hub", "author_move", "anchor_bridge",
-      "why_note", "highlight",
+      "why_note", "highlight", "captured_from_chat", // 대화 포착 = 내 기록의 끝(2026-10-19 사용자 결정)
       "paper_claim", "note_sections", "paper_reception", "author_intro", "concept_definition",
     ]);
   });
