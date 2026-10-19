@@ -130,7 +130,7 @@ describe("captured_from_chat 수집기", () => {
     const va = views.find((v) => v.href === `/papers/${a.id}`)!;
     expect(va).toMatchObject({
       kind: "captured_from_chat", family: "mine", kindLabel: "대화에서 들어온 논문", auto: false, subject: "Alpha", payload: "“다시 다룸”",
-      reason: "Code 대화 · 2026-10-18 · 2번 다룸", action: { label: "되돌리기", post: `/api/capture/${rows[1].id}/undo` },
+      reason: "Code 대화 · 2026-10-18 · 2번 다룸 · 노트 준비됨", action: { label: "되돌리기", post: `/api/capture/${rows[1].id}/undo` },
     });
   });
 });
