@@ -1,7 +1,8 @@
 /**
  * 스포트라이트 종류 정본(스펙 §2·§3) — 25종·5갈래의 값과 순수성(17번째 citation_verified — 2026-10-04 인박스 스펙 §7 · 18~25번째
  * 읽을 거리 8종 — 2026-10-07 시안 C(3종) → 2차(노트 절 4·저자·개념을 더하고 벤치마크 대결을 뺌): 다섯째 갈래 reading, 변화가 아니라
- * 내용이라 반감기 없음 · 본 횟수 원복 30일 · 26번째 captured_from_chat — 2026-10-19 MCP 커넥터 포착, 서재가 바뀜 갈래의 끝·자동 표지 없음).
+ * 내용이라 반감기 없음 · 본 횟수 원복 30일 · 26번째 captured_from_chat — 2026-10-19 MCP 커넥터 포착, 같은 날 사용자 결정으로 서재가 바뀜에서
+ * 내 기록 갈래의 끝으로 옮김 · 0.7 · 반감기 갈래 값 7일 · 원복 14일 · 자동 표지 없음).
  *
  * 값을 리터럴로 다시 적는 이유: 기본값·반감기는 스펙 §3 표가 정본이다. kinds.ts 한 줄이 바뀌면 덱의 균형이 바뀌므로
  * 바꾸려면 이 표도 같이 고쳐야 한다(의도한 변경만 통과한다).
@@ -22,10 +23,10 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
     expect(new Set(KIND_IDS).size).toBe(26);
     expect(Object.fromEntries(KIND_IDS.map((k) => [k, KIND_META[k].base]))).toEqual({
       concept_merge: 1.0, concept_rename: 0.7, concept_new: 0.6, definition_change: 0.4, author_corrected: 0.5, institution_change: 0.5,
-      citation_verified: 0.5, captured_from_chat: 0.6,
+      citation_verified: 0.5,
       citation_surge: 0.9, citation_milestone: 0.8, venue_rank: 0.6, author_profile: 0.5,
       gap: 0.6, unopened_hub: 0.45, author_move: 0.4, anchor_bridge: 0.4,
-      why_note: 0.7, highlight: 0.7,
+      why_note: 0.7, highlight: 0.7, captured_from_chat: 0.7, // 대화 포착 = 내 기록과 같은 단(2026-10-19 사용자 결정)
       // 핵심 주장은 내 기록(0.7) 아래 — 내 말이 남의 요약보다 먼저. 나머지 일곱은 1차 값 계열 0.5.
       paper_claim: 0.6, note_background: 0.5, note_problems: 0.5, note_limitations: 0.5, note_use_cases: 0.5, paper_reception: 0.5,
       author_intro: 0.5, concept_definition: 0.5,
@@ -35,13 +36,14 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
     expect(isKindId("bench_contrast")).toBe(false);
   });
 
-  it("갈래 — KIND_IDS 순서대로 library 8 · world 4 · discovery 4 · mine 2 · reading 8", () => {
+  it("갈래 — KIND_IDS 순서대로 library 7 · world 4 · discovery 4 · mine 3 · reading 8(대화 포착은 내 기록의 끝)", () => {
     expect(KIND_IDS.map((k) => KIND_META[k].family)).toEqual([
-      ...Array(8).fill("library"), ...Array(4).fill("world"), ...Array(4).fill("discovery"), ...Array(2).fill("mine"), ...Array(8).fill("reading"),
+      ...Array(7).fill("library"), ...Array(4).fill("world"), ...Array(4).fill("discovery"), ...Array(3).fill("mine"), ...Array(8).fill("reading"),
     ]);
+    expect(KIND_IDS.filter((k) => KIND_META[k].family === "mine")).toEqual(["why_note", "highlight", "captured_from_chat"]);
   });
 
-  it("자동 표지 — 서재가 바뀜 7종만(LLM·큐레이터가 한 변경, 스펙 §5 요소 5 — 대화에서 들어온 논문은 같은 갈래지만 표지 없음)", () => {
+  it("자동 표지 — 서재가 바뀜 7종 전부(LLM·큐레이터가 한 변경, 스펙 §5 요소 5 — 대화에서 들어온 논문은 표지 없음)", () => {
     expect(KIND_IDS.filter((k) => KIND_META[k].auto)).toEqual([
       "concept_merge", "concept_rename", "concept_new", "definition_change", "author_corrected", "institution_change", "citation_verified",
     ]);
@@ -51,10 +53,10 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
     expect(Object.fromEntries(KIND_IDS.map((k) => [k, KIND_META[k].label]))).toEqual({
       concept_merge: "개념 병합", concept_rename: "개념 개명", concept_new: "뒤늦게 생긴 개념", definition_change: "정의가 크게 바뀜",
       author_corrected: "저자 신원 교정", institution_change: "기관 재지정", // 승격(첫 결정) 카드는 없다(R45)
-      citation_verified: "인용 자동 확인", captured_from_chat: "대화에서 들어온 논문",
+      citation_verified: "인용 자동 확인",
       citation_surge: "인용 급증", citation_milestone: "기록 갱신", venue_rank: "출처·순위 변동", author_profile: "저자 프로필 변화",
       gap: "수집 후보", unopened_hub: "서재의 중심 논문", author_move: "기관을 옮긴 저자", anchor_bridge: "두 앵커에 걸침",
-      why_note: "왜 보나 메모", highlight: "하이라이트 회수",
+      why_note: "왜 보나 메모", highlight: "하이라이트 회수", captured_from_chat: "대화에서 들어온 논문",
       // 노트 절 넷의 낱말 = NOTE_SECTIONS의 절 이름 그대로(note-view의 절 머리와 같은 말)
       paper_claim: "핵심 주장", note_background: "연구 배경·동기", note_problems: "핵심 문제", note_limitations: "한계", note_use_cases: "실제 use case",
       paper_reception: "남들은 어떻게 쓰나", author_intro: "저자는 누구인가", concept_definition: "개념 정의",
@@ -76,7 +78,8 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
     expect(KIND_META.citation_surge.describe).toMatch(/\+100.*\+30.*10%/);
     expect(KIND_META.anchor_bridge.describe).toContain("0.15");
     expect(KIND_META.paper_reception.describe).toContain("60~300자");
-    expect(KIND_META.captured_from_chat.describe).toContain("30일"); // collectors/capture.ts CAPTURE_LOOKBACK_DAYS
+    // collectors/capture.ts — 방문이 있으면 초안을 내지 않는다 · 노트 준비 여부가 키에 들어 준비되면 새 카드
+    expect(KIND_META.captured_from_chat.describe).toBe("대화에서 다룬 논문 — 열어 보면 닫히고, 정리 노트가 준비되면 다시 한 번 알린다");
   });
 
   it("갈래 표 — 반감기(일)·글리프·낱말(다섯째 reading = 읽을 거리, 감쇠 없음, 글리프 ❝는 넷과 다르다)", () => {
@@ -87,7 +90,7 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
     expect(FAMILY_LABEL).toEqual({ library: "서재가 바뀜", world: "바깥 변화", discovery: "서재 안 발견", mine: "내 기록", reading: "읽을 거리" });
   });
 
-  it("종류별 예외(R4) — why_note·highlight·읽을 거리 8종만 반감기 없음(null)·원복 주기를 갖는다", () => {
+  it("종류별 예외(R4) — why_note·highlight·읽을 거리 8종만 반감기 없음(null)·원복 주기를 갖고, 대화 포착은 원복 주기만 갖는다", () => {
     // 갈래 값(mine 7일)이 아니라 null — 내 기록은 늙지 않고, 수집기가 더 내지 않으면 expireMissing이 닫는다.
     expect(KIND_META.why_note).toMatchObject({ halfLifeDays: null, seenRecoverDays: 14 });
     expect(KIND_META.highlight).toMatchObject({ halfLifeDays: null, seenRecoverDays: 7 });
@@ -95,8 +98,11 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
     const reading = KIND_IDS.filter((k) => KIND_META[k].family === "reading");
     expect(reading).toHaveLength(8);
     for (const k of reading) expect(KIND_META[k]).toMatchObject({ halfLifeDays: null, seenRecoverDays: 30, auto: false });
-    // 나머지 16종은 선택 칸이 없다(undefined = 갈래 규칙을 따른다). null과 undefined를 섞지 않는다(R27 — `??` 금지의 근거).
-    const withException = new Set<string>(["why_note", "highlight", ...reading]);
+    // 대화 포착 — 반감기는 종류 칸 없이 갈래 값(mine 7일 — 열지 않은 채 묻힌 포착은 흐려진다) · 원복 14일(why_note 관례).
+    expect(KIND_META.captured_from_chat.halfLifeDays).toBeUndefined();
+    expect(KIND_META.captured_from_chat.seenRecoverDays).toBe(14);
+    // 나머지 15종은 선택 칸이 없다(undefined = 갈래 규칙을 따른다). null과 undefined를 섞지 않는다(R27 — `??` 금지의 근거).
+    const withException = new Set<string>(["why_note", "highlight", "captured_from_chat", ...reading]);
     for (const k of KIND_IDS.filter((k) => !withException.has(k))) {
       expect(KIND_META[k].halfLifeDays).toBeUndefined();
       expect(KIND_META[k].seenRecoverDays).toBeUndefined();

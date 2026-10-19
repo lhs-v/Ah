@@ -42,7 +42,12 @@ Claude Code(claude mcp add) ────┼─ https://mcp.lhs-v.com ─┤   /a
 3. **생성**: arXiv ID가 있으면 `createExternalPaper`(기존 업로드 독 경로 — 인입 체인·여정·정리 노트가 그대로 돈다). arXiv ID가 없는 논문(S2만 있는 학회 논문 등)은 이번 범위에서 **unresolved**로 두고 인박스 "수집 복구" 흐름에 카드를 낸다(제목·이유·S2 링크·"arXiv ID 입력" 한 칸) — 비arXiv 인입은 별도 설계(§8).
 4. **이유**: `papers.why_note`가 비면 채우고(기존 `fillWhyNoteIfEmpty`), 차 있으면 **덧붙인다**(빈 줄 + 날짜 + 이유 — 이유 칸은 사용자가 쓰던 자유 글이므로 이어 쓰기가 안전).
 5. **원장** `paper_captures`(신설, 추가 전용): `id · paper_id(null 허용 — unresolved) · ref_raw · resolved_by(arxiv|doi|title|none) · why · surface · topic · captured_at · undone_at`. 추천(§7)과 "대화에서 온 논문" 표시의 원천. 같은 논문 재포착도 행을 더한다(관심의 반복 = 신호).
-6. **소식**: 스포트라이트 변화 종류 `captured_from_chat`(갈래 library, base 0.6, 첫 줄 "대화에서 들어온 논문 — <제목>", 둘째 줄 = why)이 서재 소식 목록에 오른다. 카드 행동 = [되돌리기]: `undone_at` 기록 + 논문 `map_status = shelved`(지도만 제외) — 삭제는 하지 않는다(사용자가 원하면 /status DB 관리). 되돌린 논문은 같은 ref가 다시 와도 `exists`로만 답하고 다시 살리지 않는다(대화에서 또 다루면 Claude가 그 사실을 알려 주도록 응답 문장에 "이전에 되돌린 논문" 표기).
+6. **소식**: 스포트라이트 변화 종류 `captured_from_chat`(갈래 **mine "내 기록"**, base 0.7, 첫 줄 "대화에서 들어온 논문 — <제목>", 둘째 줄 = why)이 서재 소식 목록에 오른다.
+   - **사용자 결정(2026-10-19, 1차 구현 당일)**: "대화 포착 논문은 사용자가 직접 올린 것이 아니니 점수를 따로 모델링하라." 근거: 처음엔 갈래 library(0.6)라 개념 병합·저자 교정과 갈래당 4장 상한(floor(8/2))을 다퉜고 요인도 공통 것뿐이라, 9편이 들어와 1편만 보였다.
+   - **갈래·값**: 내 기록 묶음 끝(대화에서 관심을 보인 기록이지 서재의 변화가 아니다) · base 0.7(why_note·highlight와 같은 단) · 반감기 = 갈래 값 7일(열지 않은 채 2~3주면 흐려진다) · 본 횟수 원복 14일(why_note 관례). 화면은 갈래 글리프 ✎.
+   - **포착 고유 요인**(수집기 `collectors/capture.ts`, 기존 훅만): 재포착 횟수 = 크기(`magnitudeRaw` — 다시 다룰수록 큼) · 준비도 = 정리 노트가 없으면(`paper_notes` 행 없음 ∨ status ≠ ready) `demote 0.6` + `noteReady:false`, 있으면 낮춤 없음 + `noteReady:true`(근거: 읽을 수 있게 된 순간이 의미 있는 변화다) — 키 `captured_from_chat:<id>:<ready|pending>`라 준비되면 **새 카드**, 옛 카드는 다음 회차에 닫힌다 · 열어 보면 닫힘 = 논문 방문(entity_visits)이 1 이상이면 초안 없음(why_note와 같은 규율).
+   - **문구**: 근거 줄 "앱 대화 · 2026-10-19 · 2번 다룸 · 노트 준비됨|노트 처리 중" · 종류 설명 "대화에서 다룬 논문 — 열어 보면 닫히고, 정리 노트가 준비되면 다시 한 번 알린다".
+   카드 행동 = [되돌리기]: `undone_at` 기록 + 논문 `map_status = shelved`(지도만 제외) — 삭제는 하지 않는다(사용자가 원하면 /status DB 관리). 되돌린 논문은 같은 ref가 다시 와도 `exists`로만 답하고 다시 살리지 않는다(대화에서 또 다루면 Claude가 그 사실을 알려 주도록 응답 문장에 "이전에 되돌린 논문" 표기).
 
 ## 5. 화면
 - **홈 서재 소식**: 위 종류 한 줄(새 모양 없음).
@@ -71,4 +76,4 @@ Claude Code(claude mcp add) ────┼─ https://mcp.lhs-v.com ─┤   /a
 - **결정 ①** 도구 설명 = §3 표 문구 그대로 + 머리 "서재 = 사용자의 개인 ML 논문 관측소(Paper Observatory)." — `tools/list` 이름·설명·입력 스키마를 리터럴로 핀(`tests/capture/mcp-route.test.ts`). 출력 스키마도 선언했다(capture_paper `previouslyUndone?` 하나를 더해 "이전에 되돌린 논문" 문장의 근거를 구조체로도 준다).
 - **결정 ②** 되돌린 논문의 재포착은 원장 행을 **되돌려진 채로**(undone_at = 포착 시각) 남기고 이유도 보태지 않는다 — 소식 카드가 다시 뜨지 않게. 되돌리기는 그 논문의 원장 전부 + `map_status = shelved` + 카드 즉시 닫힘. S2가 던지면 식별 없이 진행(로컬 제목 중복 → 없으면 unresolved — 대화 중 도구 실패보다 원장에 남는다).
 - **결정 ③** unresolved 카드는 수집 복구 흐름의 셋째 모양(stage "capture" — 여정 카드 뒤)이고 `loadInboxCounts.repair`에 더한다: §5 "/status 대기열: 없음"은 기계가 끝내는 포착(created·exists)을 말한다고 읽었다 — unresolved는 사람이 arXiv ID를 넣거나 무시해야 끝나고, 카드가 있는데 수가 0이면 인박스 H8(흐름 수 = 카드)이 깨진다. §4-3의 "S2 링크"는 원장에 s2_id 칸이 없어 arXiv 검색 링크(ref 원문)로 갈음했다.
-- **결정 ④** 서재 소식 카드: 대상 = 제목, 변화 값 = “이유”, 근거 = "앱 대화 · 날짜(· N번 다룸)" — "대화에서 들어온 논문"은 종류 낱말 자리(목록 아랫줄 머리)가 말한다(종류 낱말을 대상에 되풀이하지 않는 text.ts 규율). 행동은 `CardView.action`(선택 칸 — 종류를 아는 곳은 `load.actionOf` 한 줄) → 목록 행 끝 글자 버튼. 범위 밖(보고만): §7 추천 · §8 비arXiv 인입 · 되돌리기 취소.
+- **결정 ④** 서재 소식 카드: 대상 = 제목, 변화 값 = “이유”, 근거 = "앱 대화 · 날짜(· N번 다룸)"(같은 날 사용자 결정으로 갈래 mine·끝에 노트 상태 — §4-6) — "대화에서 들어온 논문"은 종류 낱말 자리(목록 아랫줄 머리)가 말한다(종류 낱말을 대상에 되풀이하지 않는 text.ts 규율). 행동은 `CardView.action`(선택 칸 — 종류를 아는 곳은 `load.actionOf` 한 줄) → 목록 행 끝 글자 버튼. 범위 밖(보고만): §7 추천 · §8 비arXiv 인입 · 되돌리기 취소.

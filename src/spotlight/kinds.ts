@@ -14,16 +14,17 @@ export const FAMILIES = ["library", "world", "discovery", "mine", "reading"] as 
 export type Family = (typeof FAMILIES)[number];
 
 /** 종류 26종(스펙 §3 — 1차 16종 + citation_verified(2026-10-04 인박스 스펙 §7) + 읽을 거리 8종(10-07 시안 C → 2차: 노트 절 4·저자·개념을
- *  더하고 벤치마크 대결은 뺐다 — 은퇴 이름은 tests/jobs/retired-names.test.ts) + captured_from_chat(2026-10-19 MCP 커넥터 포착 §4-6)).
+ *  더하고 벤치마크 대결은 뺐다 — 은퇴 이름은 tests/jobs/retired-names.test.ts) + captured_from_chat(2026-10-19 MCP 커넥터 포착 §4-6 —
+ *  처음엔 서재가 바뀜 끝, 같은 날 사용자 결정으로 내 기록 끝으로 옮겼다)).
  *  순서 = 표 순서(갈래별로 모여 있다 — 새 종류는 자기 갈래의 끝에).
  *  spotlight_cards.kind·spotlight_prefs.kind의 TS enum(DDL은 text — 종류를 더해도 마이그레이션 없음. 은퇴한 종류의 옛 active 행은
  *  잡 회차가 닫는다 — store.expireUnknownKinds). */
 export const KIND_IDS = [
   "concept_merge", "concept_rename", "concept_new", "definition_change", "author_corrected", "institution_change", "citation_verified",
-  "captured_from_chat",
   "citation_surge", "citation_milestone", "venue_rank", "author_profile",
   "gap", "unopened_hub", "author_move", "anchor_bridge",
   "why_note", "highlight",
+  "captured_from_chat",
   "paper_claim", "note_background", "note_problems", "note_limitations", "note_use_cases", "paper_reception", "author_intro", "concept_definition",
 ] as const;
 export type KindId = (typeof KIND_IDS)[number];
@@ -61,7 +62,8 @@ export type KindMeta = {
 // isCitationSurge Δ≥100 ∨ (Δ≥30 ∧ ≥10%) · 서재 7일(NEWS_MIN_PAPER_AGE_DAYS) · CITATION_MILESTONES 1천~100만) · venue_rank =
 // paper_events venue_change·rank_change(source user는 filters가 뺀다) · author_profile = world.ts authorProfile(3편 · 기준선 · 상향만) ·
 // gap·unopened_hub·author_move·anchor_bridge = discovery.ts(GAP_MIN_CITERS 2 · UNOPENED_HUB_MIN_CITED 2 · AUTHOR_MOVE_MIN_PAPERS 2 +
-// 꼬리 2칸 · ANCHOR_BRIDGE_MAX_GAP 0.15 · MIN_PAIR_SHARE 0.7 · DISCOVERY_TOP 10) · why_note·highlight = mine.ts(방문 0 · 빈 줄 제외).
+// 꼬리 2칸 · ANCHOR_BRIDGE_MAX_GAP 0.15 · MIN_PAIR_SHARE 0.7 · DISCOVERY_TOP 10) · why_note·highlight = mine.ts(방문 0 · 빈 줄 제외) ·
+// captured_from_chat = capture.ts(최근 30일 · 되돌림 없음 · 방문 0 · 노트 준비 여부가 키에 — 준비되면 새 카드).
 export const KIND_META: Record<KindId, KindMeta> = {
   concept_merge:      { id: "concept_merge",      family: "library",   base: 1.0,  label: "개념 병합",         auto: true,
                         describe: "개념 병합이 적용되고 되돌려지지 않았을 때 — 살아남은 개념이 대상(사람이 한 병합은 아님)" },
@@ -78,12 +80,7 @@ export const KIND_META: Record<KindId, KindMeta> = {
   // LLM 인용 검증(verify.citation)의 하루치 판정 — 기관 재지정·저자 교정과 같은 급(LLM이 서재의 사실을 바꿨다). 인박스 스펙 §7 알림 행.
   citation_verified:  { id: "citation_verified",  family: "library",   base: 0.5,  label: "인용 자동 확인",    auto: true,
                         describe: "LLM 인용 검증이 인용 쌍을 승인·거절한 날 — 로컬 날짜 하루가 한 장" },
-  // Claude(앱·Code·웹)가 대화에서 다뤄 MCP capture_paper로 서재에 넣은 논문(2026-10-19 포착 §4-6) — 개념 뒤늦게 생김과 같은 0.6.
-  // 자동 표지는 끈다(auto false — 브리프): 이 카드는 "누가 바꿨나"가 아니라 "대화에서 왔다"를 말하고, 낱말이 이미 그 출처를 말한다.
-  // 행동 하나 [되돌리기](load.ts actionOf — POST /api/capture/<원장 id>/undo).
-  captured_from_chat: { id: "captured_from_chat", family: "library",   base: 0.6,  label: "대화에서 들어온 논문", auto: false,
-                        describe: "Claude가 대화에서 다뤄 서재에 넣은 논문 — 최근 30일, 되돌리지 않은 것" },
-  citation_surge:    { id: "citation_surge",     family: "world",     base: 0.9,  label: "인용 급증",         auto: false,
+  citation_surge:   { id: "citation_surge",     family: "world",     base: 0.9,  label: "인용 급증",         auto: false,
                         describe: "수확에서 피인용이 +100 이상, 또는 +30 이상이며 10% 이상 늘었을 때(서재 7일 넘은 논문)" },
   citation_milestone: { id: "citation_milestone", family: "world",     base: 0.8,  label: "기록 갱신",         auto: false,
                         describe: "피인용이 1천·5천·1만·5만·10만·50만·100만 문턱을 넘었을 때(가장 큰 문턱 하나)" },
@@ -103,6 +100,15 @@ export const KIND_META: Record<KindId, KindMeta> = {
                         describe: "왜 보나 메모가 있는데 아직 열지 않은 논문 — 열면 다음 회차에 닫힌다" },
   highlight:          { id: "highlight",          family: "mine",      base: 0.7,  label: "하이라이트 회수",   auto: false, halfLifeDays: null, seenRecoverDays: 7,
                         describe: "밑줄 한 줄이 한 장 — 지우기 전까지 다시 보여 준다(본 횟수 원복 7일)" },
+  // Claude(앱·Code·웹)가 대화에서 다뤄 MCP capture_paper로 서재에 넣은 논문(2026-10-19 포착 §4-6). 처음엔 서재가 바뀜(0.6)에 두었으나
+  // 같은 날 사용자 결정으로 내 기록으로 옮겼다 — 사용자가 직접 올린 것이 아니라 대화에서 관심을 보인 기록이라 서재의 변화(개념 병합·
+  // 저자 교정…)와 갈래당 자리를 다투지 않는다(실측: 9편이 들어와 1편만 보였다). 값은 같은 갈래의 why_note·highlight와 같은 단 0.7 ·
+  // 반감기는 갈래 값(mine 7일 — 열지 않은 채 묻어 둔 지 2~3주면 흐려진다, 종류 칸을 두지 않는다) · 본 횟수 원복 14일(why_note 관례).
+  // 포착 고유 요인(재포착 횟수 = 크기 · 정리 노트 준비 전 낮춤 · 열어 보면 닫힘)은 수집기 collectors/capture.ts가 싣는다.
+  // 자동 표지는 끈다(auto false): 이 카드는 "누가 바꿨나"가 아니라 "대화에서 왔다"를 말하고, 낱말이 이미 그 출처를 말한다.
+  // 행동 하나 [되돌리기](load.ts actionOf — POST /api/capture/<원장 id>/undo).
+  captured_from_chat: { id: "captured_from_chat", family: "mine",      base: 0.7,  label: "대화에서 들어온 논문", auto: false, seenRecoverDays: 14,
+                        describe: "대화에서 다룬 논문 — 열어 보면 닫히고, 정리 노트가 준비되면 다시 한 번 알린다" },
   // ── 읽을 거리(10-07 시안 C · 2차 8종) — 변화가 아니라 지도 위 논문·저자·개념의 **내용**(collectors/reading.ts). 반감기 null(사실이 늙지
   // 않는다 — 재료가 바뀌면 키가 바뀌어 새 카드, 옛 키는 expireMissing이 닫는다) · 본 횟수 원복 30일(한 번 본 내용은 한 달 뒤 다시 — 내 기록
   // 갈래의 7·14와 같은 장치인데, 내용은 메모보다 느리게 돌아와도 된다: 같은 요약을 자주 다시 읽을 이유가 없다).
@@ -182,8 +188,15 @@ export function citationVerifiedCardKey(day: string): string {
   return `citation_verified:${day}`;
 }
 
-/** 대화 포착 카드의 키 `captured_from_chat:<논문 id>`(논문당 한 장 — collectors/capture.ts). 되돌리기(src/capture/actions.ts undoCapture)가
- *  같은 키로 그 카드를 바로 닫아야 해서 여기 한 벌을 둔다. */
-export function capturedFromChatCardKey(paperId: string): string {
-  return `captured_from_chat:${paperId}`;
+/** 대화 포착 카드의 키 `captured_from_chat:<논문 id>:<ready|pending>`(논문당 한 장 — collectors/capture.ts). 정리 노트 준비 여부가 키에
+ *  들어 있어 노트가 준비되면 **새 카드**로 뜬다(2026-10-19 사용자 결정 — 읽을 수 있게 된 순간이 의미 있는 변화다). 옛 pending 카드는 다음
+ *  회차에 나오지 않아 expireMissing이 닫는다. 되돌리기(src/capture/actions.ts undoCapture)가 같은 키로 그 카드를 바로 닫아야 해서 여기 한 벌을 둔다. */
+export function capturedFromChatCardKey(paperId: string, noteReady: boolean): string {
+  return `captured_from_chat:${paperId}:${noteReady ? "ready" : "pending"}`;
+}
+
+/** 한 논문의 대화 포착 카드가 가질 수 있는 키 전부 — 되돌리기가 준비 여부를 묻지 않고 한 번에 닫는다. 셋째는 준비 여부가 키에 들기 전
+ *  (10-19 첫 판)의 옛 키 `captured_from_chat:<논문 id>` — 그 행은 다음 회차에 expireMissing이 닫지만, 그 전에 되돌려도 바로 닫히게. */
+export function capturedFromChatCardKeys(paperId: string): string[] {
+  return [capturedFromChatCardKey(paperId, false), capturedFromChatCardKey(paperId, true), `captured_from_chat:${paperId}`];
 }

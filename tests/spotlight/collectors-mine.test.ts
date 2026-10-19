@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { highlights, papers } from "@/db/schema";
+import { highlights, paperCaptures, papers } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { DAY_MS, buildCollectCtx } from "@/spotlight/collectors/ctx";
 import { MINE_COLLECTORS } from "@/spotlight/collectors/mine";
@@ -49,6 +49,15 @@ describe("why_note — '왜 보나' 메모 ∧ 아직 안 연 논문", () => {
     expect(only(await collect(db), "why_note")).toHaveLength(1);
     await bumpVisit(db, "paper", p.id, NOW);
     expect(only(await collect(db), "why_note")).toEqual([]);
+  });
+
+  it("대화 포착 논문은 메모 카드를 내지 않는다(포착 카드가 이유를 들고 있다) · 포착을 되돌리면 메모 카드로 돌아온다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "Captured", whyNote: "대화에서 온 이유" }).returning();
+    const [c] = await db.insert(paperCaptures).values({ paperId: p.id, refRaw: "2501.00001", resolvedBy: "arxiv", why: "대화에서 온 이유" }).returning();
+    expect(only(await collect(db), "why_note")).toEqual([]);
+    await db.update(paperCaptures).set({ undoneAt: NOW }).where(eq(paperCaptures.id, c.id));
+    expect(only(await collect(db), "why_note")).toHaveLength(1);
   });
 });
 
@@ -100,10 +109,9 @@ describe("COLLECTORS 전수", () => {
   it("수집기 20개(R13 — 종류 또는 한 질의를 나누는 종류 묶음 단위 · 읽을 거리 8종은 수집기 다섯 — 노트 절 넷은 paper_notes 한 질의를 나눈다)", () => {
     expect(COLLECTORS.map((c) => c.name)).toEqual([
       "concept_ledger", "concept_new", "definition_change", "author_corrected", "institution_change", "citation_verified",
-      "captured_from_chat",
       "paper_events", "author_profile",
       "gap", "unopened_hub", "author_move", "anchor_bridge",
-      "why_note", "highlight",
+      "why_note", "highlight", "captured_from_chat", // 대화 포착 = 내 기록의 끝(2026-10-19 사용자 결정)
       "paper_claim", "note_sections", "paper_reception", "author_intro", "concept_definition",
     ]);
   });

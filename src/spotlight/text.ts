@@ -131,15 +131,6 @@ const BUILD: { [K in KindId]: Builder<K> } = {
     );
   },
 
-  // 대화에서 들어온 논문(2026-10-19) — 대상 = 논문 제목(목적지), 변화 값 = Claude가 쓴 이유(따옴표 — 내 기록 why_note와 같은 꼴),
-  // 근거 = 어디서·언제("앱 대화 · 2026-10-19") + 창 안에서 두 번 이상 다뤘으면 "N번 다룸"(관심의 반복). 종류 낱말은 머리말 몫이라 쓰지 않는다.
-  captured_from_chat: (p) => {
-    const at = ymd(p.capturedAt);
-    const where = isCaptureSurface(p.surface) ? `${CAPTURE_SURFACE_LABEL[p.surface]} 대화` : "대화";
-    return plain(p.title, quote(p.why), [at == null ? where : `${where} · ${at}`, p.captures > 1 ? `${num(p.captures)}번 다룸` : ""]
-      .filter((s) => s !== "").join(" · "));
-  },
-
   // ── 바깥 변화 — 대상은 논문·저자, 변화 값은 수치, 근거는 서재와의 연결(없으면 크기 — 그것도 없으면 빈 문자열)
   // 기간("N일 사이(MM-DD~MM-DD)", 같은 날이면 "당일(MM-DD)")을 앞에 — "+445"가 하루 사이인지 석 달 사이인지에 따라 뜻이 다르다. 기록이 없으면 붙이지 않는다.
   citation_surge: (p) => {
@@ -201,6 +192,17 @@ const BUILD: { [K in KindId]: Builder<K> } = {
   highlight: (p) => {
     const at = ymd(p.at);
     return plain(p.title, quote(p.quote), at == null ? "" : `${at}에 밑줄`);
+  },
+  // 대화에서 들어온 논문(2026-10-19 — 같은 날 사용자 결정으로 내 기록) — 대상 = 논문 제목(목적지), 변화 값 = Claude가 쓴 이유(따옴표 —
+  // why_note와 같은 꼴), 근거 = 어디서·언제("앱 대화 · 2026-10-19") + 창 안에서 두 번 이상 다뤘으면 "N번 다룸"(관심의 반복) + 정리 노트
+  // 상태("노트 준비됨" | "노트 처리 중" — 준비되면 새 카드로 다시 뜬다, collectors/capture.ts). noteReady가 없는 옛 재료(10-19 첫 판)는
+  // 상태를 지어내지 않고 뺀다. 날짜는 연도까지(내 기록 갈래는 머리말에 시각이 없다 — showsTime). 종류 낱말은 머리말 몫이라 쓰지 않는다.
+  captured_from_chat: (p) => {
+    const at = ymd(p.capturedAt);
+    const where = isCaptureSurface(p.surface) ? `${CAPTURE_SURFACE_LABEL[p.surface]} 대화` : "대화";
+    const note = p.noteReady === true ? "노트 준비됨" : p.noteReady === false ? "노트 처리 중" : "";
+    return plain(p.title, quote(p.why), [at == null ? where : `${where} · ${at}`, p.captures > 1 ? `${num(p.captures)}번 다룸` : "", note]
+      .filter((s) => s !== "").join(" · "));
   },
 
   // ── 읽을 거리(10-07 시안 C · 2차) — 변화 값 자리에 **본문**. md 종류(핵심 주장·노트 절·저자·개념)는 payload가 md 원문 그대로(화면이

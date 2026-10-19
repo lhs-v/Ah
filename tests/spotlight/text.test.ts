@@ -48,10 +48,6 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
     want: S("Google DeepMind", "“DeepMind”에서 옮김", "논문 6편에 연결") },
   { kind: "citation_verified", payload: { confirmed: 5, rejected: 2, sampleTitle: GPT3, citedPapers: 4 },
     want: S("LLM이 확인한 인용", "7건(아님 2건)", `${GPT3} 외 3편의 피인용`) },
-  // 대화에서 들어온 논문(2026-10-19) — 변화 값 = Claude가 쓴 이유(따옴표), 근거 = 어디서·언제 + 창 안 포착 횟수(2번 이상일 때)
-  { kind: "captured_from_chat",
-    payload: { title: GPT3, why: "few-shot 비교를 묻다가 나왔다", surface: "app", capturedAt: "2026-10-19T05:30:00.000Z", captures: 2, captureId: "c-1" },
-    want: S(GPT3, "“few-shot 비교를 묻다가 나왔다”", "앱 대화 · 2026-10-19 · 2번 다룸") },
   // 기간(fromAt~toAt)은 아래 "기간" 묶음이 본다 — 견본은 기록이 없는 옛 이벤트 꼴(fromAt null)
   { kind: "citation_surge", payload: { title: PPO, from: 31090, to: 31535, citedInLibrary: 7, ...NO_PERIOD },
     want: S(PPO, "31,090 → 31,535", "서재 7편이 인용", { text: "+445", tone: "up" }) },
@@ -77,6 +73,11 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
   { kind: "highlight",
     payload: { title: "Attention Is All You Need", quote: "Self-attention could yield more interpretable models.", at: "2026-09-21T11:30:00.000Z" },
     want: S("Attention Is All You Need", "“Self-attention could yield more interpretable models.”", "2026-09-21에 밑줄") },
+  // 대화에서 들어온 논문(2026-10-19 — 내 기록 갈래의 끝) — 변화 값 = Claude가 쓴 이유(따옴표), 근거 = 어디서·언제 + 창 안 포착 횟수(2번 이상일 때)
+  // + 정리 노트 상태(준비됨 | 처리 중)
+  { kind: "captured_from_chat",
+    payload: { title: GPT3, why: "few-shot 비교를 묻다가 나왔다", surface: "app", capturedAt: "2026-10-19T05:30:00.000Z", captures: 2, captureId: "c-1", noteReady: true },
+    want: S(GPT3, "“few-shot 비교를 묻다가 나왔다”", "앱 대화 · 2026-10-19 · 2번 다룸 · 노트 준비됨") },
   // 읽을 거리(10-07 · 2차) — 변화 값 자리에 **md 원문 그대로**(화면이 markdown으로 그리고 고정 높이로 자른다 — 여기서 접거나 자르지 않는다),
   // 근거는 출처 한 줄. 남들은 어떻게 쓰나만 인용 문장 + 서명 줄(attribution). 실측 꼴(LDM·ELMo·ULMFiT·저자·개념).
   { kind: "paper_claim",
@@ -120,12 +121,16 @@ describe("cardText — 26종 견본", () => {
 });
 
 describe("cardText — 경계", () => {
-  it("captured_from_chat — 출처 모름이면 '대화' · 한 번이면 횟수 없음 · 낯선 surface 값은 낱말을 지어내지 않는다 · 긴 이유는 60자 말줄임", () => {
-    const base = { title: "T", why: "이유", surface: null, capturedAt: "2026-10-19T05:30:00.000Z", captures: 1, captureId: "c" };
-    expect(t("captured_from_chat", base)).toEqual(S("T", "“이유”", "대화 · 2026-10-19"));
-    expect(t("captured_from_chat", { ...base, surface: "code" }).reason).toBe("Code 대화 · 2026-10-19");
-    expect(t("captured_from_chat", { ...base, surface: "phone" }).reason).toBe("대화 · 2026-10-19");
+  it("captured_from_chat — 출처 모름이면 '대화' · 한 번이면 횟수 없음 · 낯선 surface 값은 낱말을 지어내지 않는다 · 긴 이유는 60자 말줄임 · 노트 상태", () => {
+    const base = { title: "T", why: "이유", surface: null, capturedAt: "2026-10-19T05:30:00.000Z", captures: 1, captureId: "c", noteReady: false };
+    expect(t("captured_from_chat", base)).toEqual(S("T", "“이유”", "대화 · 2026-10-19 · 노트 처리 중"));
+    expect(t("captured_from_chat", { ...base, surface: "code" }).reason).toBe("Code 대화 · 2026-10-19 · 노트 처리 중");
+    expect(t("captured_from_chat", { ...base, surface: "phone" }).reason).toBe("대화 · 2026-10-19 · 노트 처리 중");
+    expect(t("captured_from_chat", { ...base, noteReady: true, captures: 3 }).reason).toBe("대화 · 2026-10-19 · 3번 다룸 · 노트 준비됨");
     expect(t("captured_from_chat", { ...base, why: "가".repeat(80) }).payload).toBe(`“${"가".repeat(60)}…”`);
+    // noteReady가 생기기 전(10-19 첫 판)에 저장된 재료 — 상태를 지어내지 않고 뺀다
+    const { noteReady: _n, ...legacy } = base;
+    expect(cardText({ kind: "captured_from_chat", payload: legacy as unknown as CardPayload }).reason).toBe("대화 · 2026-10-19");
   });
 
   it("증감 — 하락은 부호·down · 같으면 delta 없음", () => {

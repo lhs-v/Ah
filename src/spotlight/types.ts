@@ -22,8 +22,12 @@ export type PayloadOf = {
   citation_verified:  { confirmed: number; rejected: number; sampleTitle: string | null; citedPapers: number };
   // 대화 포착(2026-10-19) — 논문당 최신 원장 행의 재료. why = Claude가 쓴 이유 · surface = app|code|web|null(화면 낱말은 text.ts가 푼다 —
   // 이 파일은 ./kinds의 타입만 읽는다) · capturedAt = 최신 포착 시각(ISO) · captures = 되돌아볼 창 안 포착 횟수(관심의 반복) ·
-  // captureId = 최신 원장 행(카드 행동 [되돌리기]의 주소 — load.ts actionOf).
-  captured_from_chat: { title: string; why: string; surface: string | null; capturedAt: string; captures: number; captureId: string };
+  // captureId = 최신 원장 행(카드 행동 [되돌리기]의 주소 — load.ts actionOf) · noteReady = 정리 노트가 준비됐나(paper_notes 행 ∧ 논문
+  // status ready — 키에도 들어 준비되면 새 카드, 근거 줄 "노트 준비됨|처리 중"). 갈래는 내 기록(10-19 사용자 결정 — 표 자리는 첫 판 그대로).
+  // noteReady가 생기기 전(10-19 첫 판)에 저장된 재료에는 키가 없다(text가 견딘다 — 상태 낱말을 빼고 지어내지 않는다).
+  captured_from_chat: {
+    title: string; why: string; surface: string | null; capturedAt: string; captures: number; captureId: string; noteReady: boolean;
+  };
   // fromAt = 이전 값을 읽은 시각(방출 detail — 기록이 없는 옛 이벤트는 null) · toAt = 새 값의 시각(이벤트 createdAt). ISO.
   // 두 시각이 근거 조각의 기간("N일 사이(MM-DD~MM-DD)")이 된다. 필드가 생기기 전에 저장된 재료에는 없을 수 있다(text가 견딘다).
   citation_surge:     { title: string; from: number; to: number; citedInLibrary: number; fromAt: string | null; toAt: string };

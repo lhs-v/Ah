@@ -7,7 +7,7 @@
  *   institution_change            institution_alias_revisions promote·reassign ∧ before_id 있음 ∧ ≠ after_id ∧ reverted_by_id null
  *                                 — 이후 기관·하루로 묶음(R45)
  *   citation_verified             citations CITATION_LLM_DECIDED(LLM 인용 검증의 승인·거절) — decided_at 로컬 날짜 하루로 묶음
- *   captured_from_chat            paper_captures(최근 30일 ∧ 논문 있음 ∧ undone_at null) — 논문당 한 장(./capture.ts, 2026-10-19)
+ * (대화 포착 captured_from_chat은 내 기록 갈래 — ./capture.ts, 목록은 ./mine.ts.)
  *
  * 일괄 적재 규칙(스펙 §3 "처음 채움은 변화가 아니다"): 09-18~19 일괄 적재로 개념·절·별칭이 한꺼번에 생겼다. 개념은
  * "첫 논문과 함께 생겼나"(+24시간), 정의는 create를 빼고 update만, 기관은 **첫 결정(before_id null)을 통째로** 뺀다 —
@@ -35,7 +35,6 @@ import { cmpStr } from "@/lib/cmp";
 import {
   DAY_MS, anchorKeyOf, hrefOf, linkedPaperIds, localDayKey, lookbackStart, round2, str, type Collector,
 } from "./ctx";
-import { capturedFromChat } from "./capture";
 
 /** 뒤늦게 생긴 개념의 문턱 — 첫 논문 적재 뒤 이만큼 지나서 생긴 자동 개념만(스펙 §3 concept_new). */
 export const CONCEPT_NEW_LATE_MS = DAY_MS;
@@ -534,7 +533,7 @@ const citationVerified: Collector = {
   },
 };
 
-// 대화 포착(captured_from_chat)은 원천이 C의 포착 원장이라 제 파일(./capture.ts)에 살고, 갈래 목록에는 여기서 끝에 붙는다(종류 표 순서).
+// 대화 포착(captured_from_chat)은 2026-10-19 사용자 결정으로 내 기록 갈래로 옮겼다 — 갈래 목록은 mine.ts MINE_COLLECTORS 끝.
 export const LIBRARY_COLLECTORS: Collector[] = [
-  conceptLedger, conceptNew, definitionChange, authorCorrected, institutionChange, citationVerified, capturedFromChat,
+  conceptLedger, conceptNew, definitionChange, authorCorrected, institutionChange, citationVerified,
 ];
