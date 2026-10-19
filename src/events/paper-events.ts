@@ -96,8 +96,9 @@ export async function loadRecentEvents(db: Db, days = 14, limit = 8): Promise<Re
 }
 
 /** loadRecentEvents와 같은 술어(최근 days일 · 흡수 알림 제외 · 논문이 있는 행)의 전체 건수 — /status "모두 보기 N →"와
- *  /status/events 머리의 N. 목록이 상한(limit)에서 잘려도 몇 건 중 몇 건인지 말하려고 따로 센다. */
-export async function countRecentEvents(db: Db, days = 14): Promise<number> {
+ *  /status/events 머리의 N. 목록이 상한(limit)에서 잘려도 몇 건 중 몇 건인지 말하려고 따로 센다.
+ *  이름을 옛 홈 배너 건수 함수와 달리 둔 이유: 그 이름은 은퇴 등록돼 있다(tests/jobs/retired-names.test.ts — 되살리지 않는다). */
+export async function countEventsInWindow(db: Db, days = 14): Promise<number> {
   const since = new Date(Date.now() - days * 86_400_000);
   const [row] = await db
     .select({ n: sql<number>`count(*)::int` })

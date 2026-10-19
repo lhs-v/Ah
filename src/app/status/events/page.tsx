@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { db } from "@/db/client";
-import { countRecentEvents, loadRecentEvents } from "@/events/paper-events";
+import { countEventsInWindow, loadRecentEvents } from "@/events/paper-events";
 import { backLabel, backTarget } from "@/app/nav-back";
 import { tFull } from "@/app/terms";
 import { CONTENT_MAX_W, FS, GAP, PAGE_PAD } from "@/app/home/home-scale";
@@ -18,7 +18,7 @@ export default async function StatusEventsPage(props: { searchParams: Promise<{ 
   const { from } = await props.searchParams;
   const back = backTarget(from, "/status");
   const events = await loadRecentEvents(db, EVENTS_DAYS, DRILL_LIMIT);
-  const total = await countRecentEvents(db, EVENTS_DAYS);
+  const total = await countEventsInWindow(db, EVENTS_DAYS);
   return (
     <main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD, display: "flex", flexDirection: "column", gap: GAP.block }}>
       <div>

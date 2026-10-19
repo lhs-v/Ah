@@ -58,7 +58,7 @@ describe("/status/feed 표", () => {
 
 describe("드릴다운 페이지 구조(소스)", () => {
   it.each([
-    ["events", "loadRecentEvents(db, EVENTS_DAYS, DRILL_LIMIT)", "countRecentEvents(db, EVENTS_DAYS)", 'tFull("events")', "<EventsTable"],
+    ["events", "loadRecentEvents(db, EVENTS_DAYS, DRILL_LIMIT)", "countEventsInWindow(db, EVENTS_DAYS)", 'tFull("events")', "<EventsTable"],
     ["feed", "recentEntityRevisions(db, DRILL_LIMIT)", "countEntityRevisions(db)", 'tFull("pageUpdates")', "<FeedTable"],
   ])("/status/%s — force-dynamic · 견주기(표) main · 백링크 backTarget(from, \"/status\") · 상한 읽기 + 전체 셈", (dir, load, count, h1, table) => {
     const src = read(dir, "page.tsx");

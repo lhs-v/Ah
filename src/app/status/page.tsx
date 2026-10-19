@@ -2,7 +2,7 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { loadStatusData } from "@/ops/status-data";
 import { countRuns } from "@/ops/job-runs";
-import { countRecentEvents, loadRecentEvents } from "@/events/paper-events";
+import { countEventsInWindow, loadRecentEvents } from "@/events/paper-events";
 import { countEntityRevisions, recentEntityRevisions } from "@/classify/entity-history";
 import { EVENTS_DAYS, PREVIEW_ROWS, RUN_PREVIEW_ROWS } from "./entity-feed";
 import { StatusBody, type QueueItem } from "./status-view";
@@ -36,7 +36,7 @@ export default async function StatusPage() {
   //   중복 흡수 알림(absorbed_duplicate)은 loadRecentEvents가 뺀다(인박스 수집 복구 흐름의 흡수 알림 줄 몫).
   //   창은 드릴다운과 같은 EVENTS_DAYS — "모두 보기 N"이 미리보기와 같은 집합을 센다(옛 14일).
   const events = await loadRecentEvents(db, EVENTS_DAYS, PREVIEW_ROWS);
-  const eventsTotal = await countRecentEvents(db, EVENTS_DAYS);
+  const eventsTotal = await countEventsInWindow(db, EVENTS_DAYS);
   // 페이지 갱신(§7-6): 내부 피드 — 위 events(외부發)와 축이 다른 별도 창(entity-feed.tsx 도크). 전체는 /status/feed.
   const feed = await recentEntityRevisions(db, PREVIEW_ROWS);
   const feedTotal = await countEntityRevisions(db);
