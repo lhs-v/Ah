@@ -4,9 +4,10 @@
 // Shneiderman mantra — overview first, details on demand: 목록은 최근 몇 건만 두고 전체는 드릴다운(/status/jobs·/status/events·
 // /status/feed). NN/g carousels — 넘겨 보는 칸은 둘째 장 이후를 거의 안 본다 → 슬라이딩 칸을 두지 않는다.
 //
-// 배치(위 → 아래): 전폭 ① 대기열(인박스 여섯 흐름 — 한 줄) ② 잡 대기열·지표(한 줄 칸, 같은 여섯 열) ③ 소스 신선도(타일 한 줄),
-// 그 아래 2열(62:38 — 홈과 같은 .status-cols, 960 아래 한 열) ④ 실행 이력 | 변경 소식 + 페이지 갱신 ⑤ 처리 실패 | DB 관리.
-// 1440×900 실측 목표: main 높이 ≤ 900 − NAV_BAR_H 45(코디네이터가 잰다).
+// 배치(위 → 아래): 전폭 ① 대기열(인박스 여섯 흐름 타일 한 줄 + 같은 여섯 열의 잡 대기열·지표 한 줄 칸) ② 소스 신선도(타일 한 줄),
+// 그 아래 2열(62:38 — 홈과 같은 .status-cols, 960 아래 한 열) ③ 실행 이력 | 변경 소식 + 페이지 갱신 ④ 처리 실패 | DB 관리.
+// 1440×900 실측 목표: main 높이 ≤ 900 − NAV_BAR_H 45(코디네이터가 잰다). 추정 ≈ 머리 60 + 대기열 201 + 신선도 104 + ③ 258 + ④ 74
+// + 절 간격 24×4 + 여백 32 ≈ 825.
 //
 // 페이지(page.tsx)는 async 서버 컴포넌트라 정적 렌더가 안 된다 — 본문을 여기 순수 컴포넌트로 떼어 렌더 테스트
 // (tests/home/status-view-render.test.tsx)가 선다. 데이터 읽기·대기열 항목 조립은 페이지 몫이다.
@@ -120,23 +121,20 @@ export function StatusBody(p: StatusBodyProps) {
   const { now } = p;
   return (
     <>
-      {/* ① 대기열 — 인박스 여섯 흐름(nav 뱃지 합산과 같은 계산 — SSOT). 뱃지를 보고 들어온 사용자가 첫 줄에서 흐름별 잔량과 인박스 딥링크를 본다. */}
+      {/* ① 대기열 — 첫 줄은 인박스 여섯 흐름 타일(nav 뱃지 합산과 같은 계산 — SSOT: 뱃지를 보고 들어온 사용자가 흐름별 잔량과 인박스 딥링크를 본다),
+          그 아래 같은 열에 잡 대기열·지표 한 줄 칸(기계 차례의 백로그·성장 카운터 — 해소 경로는 칸의 title). 한 절 제목 아래 둔다(옛 열아홉 장 한 격자와
+          같은 묶음 — 제목 하나·절 간격 하나를 아껴 한 화면 예산 안에 든다). */}
       <section data-status-sec="queue">
         <h2 style={SECTION_H2}>대기열</h2>
         <div style={TILE_GRID}>
           {p.streams.map((q) => <QueueCard key={q.label} q={q} />)}
         </div>
-      </section>
-
-      {/* ② 잡 대기열·지표 — 기계 차례의 백로그와 성장 카운터. 해소 경로는 칸의 title(호버). */}
-      <section data-status-sec="metrics">
-        <h2 style={SECTION_H2}>잡 대기열·지표</h2>
-        <div style={TILE_GRID}>
+        <div data-status-metrics="" style={{ ...TILE_GRID, marginTop: GAP.inner }}>
           {p.metrics.map((q) => <MetricCell key={q.label} q={q} />)}
         </div>
       </section>
 
-      {/* ③ 소스 신선도 3색 — 소스별 주기(카드의 "주기 N일") 기준. */}
+      {/* ② 소스 신선도 3색 — 소스별 주기(카드의 "주기 N일") 기준. */}
       <section data-status-sec="freshness">
         <h2 style={SECTION_H2} title="신선도 3색은 소스별 주기(카드의 주기 N일) 기준 — 마지막 수확(ok·부분)으로부터 센다">소스 신선도</h2>
         {/* 열 최소 200 = 소스 이름 + "● 신선" 배지가 한 줄에 드는 폭(타일 격자 유지). */}
@@ -158,7 +156,7 @@ export function StatusBody(p: StatusBodyProps) {
         </div>
       </section>
 
-      {/* ④ 2열(62:38) — 왼쪽 실행 이력(최근 RUN_PREVIEW_ROWS — 접힘 없음), 오른쪽 변경 소식 + 페이지 갱신(최근 몇 건 + 드릴다운). */}
+      {/* ③ 2열(62:38) — 왼쪽 실행 이력(최근 RUN_PREVIEW_ROWS — 접힘 없음), 오른쪽 변경 소식 + 페이지 갱신(최근 몇 건 + 드릴다운). */}
       <div className="status-cols">
         <section data-status-sec="runs" style={{ minWidth: 0 }}>
           <SectionHead title="실행 이력" about="잡 필터·최근 회차 전체는 잡 관리 이력 표" more={{ href: "/status/jobs", n: p.runsMore }} />
@@ -184,7 +182,7 @@ export function StatusBody(p: StatusBodyProps) {
         </div>
       </div>
 
-      {/* ⑤ 2열 — 처리 실패(§8 은닉 정지 가시화 — 0건이어도 "없음"을 적어 "기능 없음"과 구분) | DB 관리(위험 작업이라 맨 아래 · 2단계 확인). */}
+      {/* ④ 2열 — 처리 실패(§8 은닉 정지 가시화 — 0건이어도 "없음"을 적어 "기능 없음"과 구분) | DB 관리(위험 작업이라 맨 아래 · 2단계 확인). */}
       <div className="status-cols">
         <section data-status-sec="failed" style={{ minWidth: 0 }}>
           <h2 style={SECTION_H2}>

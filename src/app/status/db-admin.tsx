@@ -69,8 +69,12 @@ export default function DbAdmin() {
 
   return (
     <div>
-      <p style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 0, marginBottom: GAP.inner }}>
-        <span style={{ color: "var(--err)" }}>⚠ 위험</span> — 논문을 코퍼스에서 영구 제거합니다. 하이라이트·위키·인용 관계·임베딩·PDF가 모두 삭제되며 되돌릴 수 없습니다.
+      {/* 한 줄(2026-10-19 /status 한 화면 — 이 절은 2열의 오른쪽 38%에 선다): 무엇이 함께 사라지는지는 title과 확인 상자(건수 미리보기)가 말한다. */}
+      <p
+        style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 0, marginBottom: GAP.inner }}
+        title="논문을 코퍼스에서 영구 제거합니다. 하이라이트·위키·인용 관계·임베딩·PDF가 모두 삭제되며 되돌릴 수 없습니다."
+      >
+        <span style={{ color: "var(--err)" }}>⚠ 위험</span> — 논문 영구 제거(되돌릴 수 없음)
       </p>
 
       <input

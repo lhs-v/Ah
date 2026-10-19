@@ -61,18 +61,21 @@ function colGroups(html: string): string[][] {
 }
 
 describe("StatusBody — 한 화면 배치", () => {
-  it("절 여덟 — 전폭(대기열·지표·신선도) 뒤 2열 둘(실행 이력 | 변경 소식·페이지 갱신 · 처리 실패 | DB 관리)", () => {
+  it("절 일곱(+ 페이지 머리 = 여덟) — 전폭(대기열·신선도) 뒤 2열 둘(실행 이력 | 변경 소식·페이지 갱신 · 처리 실패 | DB 관리)", () => {
     const html = render(props());
-    expect(secs(html)).toEqual(["queue", "metrics", "freshness", "runs", "events", "feed", "failed", "db"]);
+    expect(secs(html)).toEqual(["queue", "freshness", "runs", "events", "feed", "failed", "db"]);
     expect(colGroups(html)).toEqual([["runs", "events", "feed"], ["failed", "db"]]);
   });
 
-  it("대기열 타일은 흐름 수만큼의 열 한 줄 · 지표 칸도 같은 열(한 줄 칸 — 행 높이 32)", () => {
+  it("대기열 — 흐름 타일은 흐름 수만큼의 열 한 줄, 그 아래 지표 칸이 같은 열(한 줄 칸 — 행 높이 32)", () => {
     const html = render(props());
     const grid = `grid-template-columns:repeat(${STREAM_KEYS.length}, minmax(0, 1fr))`;
     expect(html.split(grid).length - 1).toBe(2);
     expect(STREAM_KEYS.length).toBe(6);
-    expect(html).toContain("min-height:32px");
+    const queue = html.split('data-status-sec="freshness"')[0];
+    expect(queue).toContain("data-status-metrics");
+    expect(queue).toContain(">노트 생성 대기<");
+    expect(queue).toContain("min-height:32px");
   });
 
   it("실행 이력은 최근 5건 고정 — 접힘(details·'더 보기') 없음 · 머리 링크 '모두 보기 50 →' /status/jobs", () => {
@@ -104,7 +107,7 @@ describe("StatusBody — 한 화면 배치", () => {
     expect(html).toContain("페이지 갱신");
     expect(html.match(/>없음</g) ?? []).toHaveLength(2);
     expect(html).toContain("없음 — 모든 논문의 인제스트 단계가 정상입니다.");
-    expect(secs(html)).toHaveLength(8);
+    expect(secs(html)).toHaveLength(7);
   });
 
   it("aborted(좌초) 행 — 결과 '중단(프로세스 종료)', 소요는 걸린 시간이 아니라 '—'", () => {

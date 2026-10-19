@@ -71,11 +71,11 @@ describe("/status — 폭 CONTENT_MAX_W(옛 900) · 3묶음: 여백·간격·글
     expect(body).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD, display: "flex", flexDirection: "column", gap: GAP.block }}>');
     expect(text).toMatch(/import \{ CONTENT_MAX_W, FS, GAP, PAGE_PAD \} from "@\/app\/home\/home-scale"/);
   });
-  it("타일 격자 = 흐름 수의 열(repeat(STREAM_KEYS.length)) · gap GAP.inner · 수치 FS[2] · 카드 RADIUS · 절 제목 SECTION_H2 다섯(+ SectionHead 셋) · 이력 행 LINE_ROW(entity-feed 정본)", () => {
+  it("타일 격자 = 흐름 수의 열(repeat(STREAM_KEYS.length)) · gap GAP.inner · 수치 FS[2] · 카드 RADIUS · 절 제목 SECTION_H2 넷(+ SectionHead 셋) · 이력 행 LINE_ROW(entity-feed 정본)", () => {
     expect(viewBody).toContain('gridTemplateColumns: `repeat(${STREAM_KEYS.length}, minmax(0, 1fr))`, gap: GAP.inner');
     expect(viewBody).toContain("fontSize: FS[2], fontWeight: 600, fontVariantNumeric: \"tabular-nums\"");
     expect(viewBody).toContain("borderRadius: RADIUS");
-    expect(viewBody.match(/<h2 style=\{SECTION_H2\}/g)).toHaveLength(5);
+    expect(viewBody.match(/<h2 style=\{SECTION_H2\}/g)).toHaveLength(4);
     expect(viewBody).toContain("<div style={LINE_ROW}>");
     expect(view).toMatch(/import \{ EntityFeedSection, LINE_ROW, RUN_PREVIEW_ROWS, SECTION_H2, SectionHead, clip, timeCell \} from "\.\/entity-feed"/);
     expect(view).toMatch(/import \{ FS, FS_BADGE, GAP, RADIUS, TABLE_ROW_H \} from "@\/app\/home\/home-scale"/);
