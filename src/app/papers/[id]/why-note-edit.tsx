@@ -9,8 +9,12 @@
  * 비어 있으면 "왜 보나요? +" 링크형 한 줄만 둔다 — 빈 입력칸을 상시 펼쳐 두면 헤더가 매번
  * "아직 안 적었다"고 잔소리한다(평시 침묵의 규율 — metaSourceBadge와 같은 판단).
  *
- * 저장은 PATCH /api/papers/[id]/why. 서버가 정규화한 값을 **그대로 되받아** 그리므로(300자 절단·
- * trim) 화면이 자기 계산을 따로 하지 않는다 — 둘이 갈리면 사람은 자기가 적은 것과 다른 줄을 본다.
+ * 저장은 PATCH /api/papers/[id]/why. 서버가 정규화한 값을 **그대로 되받아** 그리므로(WHY_NOTE_MAX 절단·
+ * 앞뒤 trim) 화면이 자기 계산을 따로 하지 않는다 — 둘이 갈리면 사람은 자기가 적은 것과 다른 줄을 본다.
+ *
+ * 편집칸이 textarea인 이유(2026-10-19 — 대화 포착 스펙 §8 우려): 대화 포착이 이유를 `\n\n[날짜 대화] 이유`로 이어 쓰므로 이 칸은
+ * 여러 줄이다. 한 줄 input은 줄바꿈을 지워 저장했고 상한 300이 뒤를 잘랐다. 이제 3행 고정(자동으로 늘어나지 않고 넘치면 스크롤)·
+ * 상한 2000(서버와 같은 상수)이고, 표시는 pre-line으로 줄바꿈을 그대로 보인다.
  */
 import { useState } from "react";
 // 순수 규칙만 가져온다(클라 번들 규율) — corpus/why-note.ts는 drizzle 실물을 든다.
@@ -61,7 +65,7 @@ export default function WhyNoteEdit({ paperId, initial }: { paperId: string; ini
           </button>
         ) : (
           <>
-            <span>왜 보는가: {value}</span>
+            <span style={{ whiteSpace: "pre-line" }}>왜 보는가: {value}</span>
             <button
               type="button"
               onClick={() => { setDraft(value); setOpen(true); }}
@@ -84,16 +88,18 @@ export default function WhyNoteEdit({ paperId, initial }: { paperId: string; ini
       <label htmlFor={`why-${paperId}`} style={{ fontSize: FS_BADGE, color: "var(--muted)" }}>
         왜 보는가({WHY_NOTE_MAX}자)
       </label>
-      <input
+      <textarea
         id={`why-${paperId}`}
         value={draft}
         maxLength={WHY_NOTE_MAX}
+        rows={3}
         disabled={busy}
         onChange={(e) => setDraft(e.target.value)}
-        placeholder="이 논문을 읽는 이유 한 줄"
+        placeholder="이 논문을 읽는 이유"
         style={{
-          flex: "1 1 220px", minWidth: 0, fontSize: FS[0], padding: "3px 6px", borderRadius: 6,
+          flex: "1 1 100%", minWidth: 0, fontSize: FS[0], padding: "3px 6px", borderRadius: 6,
           border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", fontFamily: "inherit",
+          overflowY: "auto", resize: "vertical",
         }}
       />
       <button

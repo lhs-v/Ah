@@ -134,7 +134,7 @@ export async function findExisting(
 
 /**
  * 이유 쓰기(스펙 §4-4) — why_note가 비었으면(null·공백뿐) 채우고, 차 있으면 빈 줄 + `[YYYY-MM-DD 대화] ` + 이유를 덧붙인다.
- * 이유는 normalizeWhyNote(trim·300자)로 접는다 — 빈 이유면 아무것도 안 한다. 같은 이유가 이미 들어 있으면(같은 대화의 재호출)
+ * 이유는 normalizeWhyNote(앞뒤 trim·WHY_NOTE_MAX자)로 접는다 — 빈 이유면 아무것도 안 한다. 같은 이유가 이미 들어 있으면(같은 대화의 재호출)
  * 다시 붙이지 않는다. 날짜는 서버 로컬 달력 하루(localDayKey — 스포트라이트 "하루"와 같은 규칙).
  */
 export async function appendWhyNote(db: Db, paperId: string, why: string, now: Date): Promise<void> {

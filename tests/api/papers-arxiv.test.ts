@@ -41,15 +41,15 @@ describe("createArxivPaper", () => {
   });
 
   /** 브리프 §5b — 묶음 한 칸의 "왜 보는가"가 ID마다 같이 붙는다. */
-  it("whyNote를 정규화해 저장한다(trim·300자 절단·빈 문자열은 null)", async () => {
+  it("whyNote를 정규화해 저장한다(trim·2000자 절단·빈 문자열은 null)", async () => {
     const db = await createTestDb();
     await createArxivPaper(db, { arxivId: "2312.11805", whyNote: "  장기 기억 축으로 본다  " });
     const [one] = await db.select().from(papers);
     expect(one.whyNote).toBe("장기 기억 축으로 본다");
 
-    const r = await createArxivPaper(db, { arxivId: "2401.00001", whyNote: "가".repeat(301) });
+    const r = await createArxivPaper(db, { arxivId: "2401.00001", whyNote: "가".repeat(2001) });
     const [two] = await db.select().from(papers).where(eq(papers.id, (r.body as { id: string }).id));
-    expect(two.whyNote).toHaveLength(300);
+    expect(two.whyNote).toHaveLength(2000);
 
     const r3 = await createArxivPaper(db, { arxivId: "2401.00002", whyNote: "   " });
     const [three] = await db.select().from(papers).where(eq(papers.id, (r3.body as { id: string }).id));

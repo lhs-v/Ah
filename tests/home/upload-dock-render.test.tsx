@@ -42,10 +42,10 @@ describe("UploadDock — 초기 마크업", () => {
     expect(h).toContain("줄바꿈·쉼표로 여러 개");
   });
 
-  it("'왜 보나요?' 한 칸이 묶음 전체에 붙는다(300자 상한은 입력 자체가 막는다)", () => {
+  it("'왜 보나요?' 한 칸이 묶음 전체에 붙는다(상한 2000자 — WHY_NOTE_MAX 한 상수 — 은 입력 자체가 막는다)", () => {
     const h = html();
-    expect(h).toContain("왜 보나요?(선택 · 300자)");
-    expect(h).toContain('maxLength="300"');
+    expect(h).toContain("왜 보나요?(선택 · 2000자)");
+    expect(h).toContain('maxLength="2000"');
     // 파일 입력 말고 눈에 보이는 입력은 "왜 보나요?" 한 칸뿐이다(arXiv는 textarea).
     expect(h.match(/<input(?![^>]*type="file")/g) ?? []).toHaveLength(1);
     expect(h).toContain(`height:${BUTTON_H}px`);

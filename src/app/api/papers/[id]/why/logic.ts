@@ -3,7 +3,7 @@
  *
  * PATCH인 이유: 이 요청은 논문의 **한 필드**만 고친다(폐지된 구 /triage는 확인 시각·지도 입장을
  * 겸했다 — 그 겸업이 "왜 보는가"를 분류 카드에 묶어 두던 것이다). null은 오류가 아니라 **지움**이다 — 사람이 적었던 이유를 거두는 것도 편집이다.
- * 정규화(trim·300자·빈 문자열→null)는 corpus/why-note.ts 한 벌이라 업로드 경로와 규칙이 같다.
+ * 정규화(앞뒤 trim·WHY_NOTE_MAX 2000자·빈 문자열→null — 가운데 줄바꿈 보존)는 corpus/why-note.ts 한 벌이라 업로드 경로와 규칙이 같다.
  */
 import { eq } from "drizzle-orm";
 import { papers } from "@/db/schema";
@@ -31,7 +31,7 @@ export async function updateWhyNote(db: Db, paperId: string, body: unknown): Pro
 
   const whyNote = normalizeWhyNote(raw);
   await setWhyNote(db, paperId, whyNote);
-  // 저장된 값을 그대로 돌려준다 — 화면이 절단·trim 결과를 추측하지 않게(클라의 300자 계산과
+  // 저장된 값을 그대로 돌려준다 — 화면이 절단·trim 결과를 추측하지 않게(클라의 상한 계산과
   // 서버의 계산이 갈리면 사람은 자기가 적은 것과 다른 줄을 보게 된다).
   return { ok: true, whyNote };
 }

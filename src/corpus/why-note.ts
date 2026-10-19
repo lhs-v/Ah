@@ -5,7 +5,7 @@
  * 카드 폐지 뒤 세 입구가 나눠 받는다: 업로드(POST /api/papers)·arXiv 추가(POST /api/papers/arxiv)·
  * 논문 페이지 헤더 편집(PATCH /api/papers/[id]/why).
  *
- * 정규화 규칙(trim·300자·빈 문자열→null)은 여기 없다 — **클라도 쓰는 순수 조각**이라
+ * 정규화 규칙(앞뒤 trim·WHY_NOTE_MAX자·빈 문자열→null)은 여기 없다 — **클라도 쓰는 순수 조각**이라
  * `./why-note-rules`에 산다(클라 번들 규율: "use client" 모듈이 drizzle 실물을 끌고 오지 않게).
  * 여기서 재수출하므로 서버 쪽 호출부는 이 파일 하나만 import하면 된다.
  */

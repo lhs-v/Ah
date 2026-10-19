@@ -143,8 +143,8 @@ export const papers = pgTable("papers", {
   //   과거 행의 값은 역사라 컬럼은 존치한다(마이그레이션 없음).
   triageConfirmedAt: timestamp("triage_confirmed_at"), // 미사용(09-20~) — 위 주석
   //   "왜 보는가" 한 줄(선택) — 사람 소유 텍스트. 업로드 독(묶음 한 칸)·논문 페이지 헤더 편집이
-  //   쓴다(POST /api/papers·/api/papers/arxiv·PATCH /api/papers/[id]/why). 300자 상한은 API 검증이고
-  //   DB 제약이 아니다.
+  //   쓴다(POST /api/papers·/api/papers/arxiv·PATCH /api/papers/[id]/why). 상한(WHY_NOTE_MAX 2000 —
+  //   corpus/why-note-rules.ts)은 API 검증이고 DB 제약이 아니다. 대화 포착은 이어 쓴다(줄바꿈 포함).
   whyNote: text("why_note"),
   // ── 입장 경로(2026-10-19 · 0068 — 추가 전용, 둘 다 nullable·기본값 없음) — 뜻은 위 ENTRY_VIAS·ENTRY_BYS 주석.
   //   생성 경로가 넣을 때 한 번 적고 이후 바뀌지 않는다(들어온 경로의 기록 — meta_source와 같은 부류). 기존 행은 0068 백필.

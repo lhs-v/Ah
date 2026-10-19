@@ -11,12 +11,18 @@ import path from "node:path";
 import { normalizeWhyNote, WHY_NOTE_MAX } from "@/corpus/why-note-rules";
 
 describe("normalizeWhyNote", () => {
-  it("trim → 300자 절단 → 빈 문자열은 null", () => {
-    expect(WHY_NOTE_MAX).toBe(300);
+  it("앞뒤 trim → 2000자 절단 → 빈 문자열은 null", () => {
+    expect(WHY_NOTE_MAX).toBe(2000); // 2026-10-19 — 대화 포착 이어 쓰기가 300에서 잘렸다(스펙 §8)
     expect(normalizeWhyNote("  장기 기억 축으로 본다  ")).toBe("장기 기억 축으로 본다");
-    expect(normalizeWhyNote("가".repeat(301))).toHaveLength(300);
+    expect(normalizeWhyNote("가".repeat(2001))).toHaveLength(2000);
+    expect(normalizeWhyNote("가".repeat(301))).toHaveLength(301); // 옛 상한 300은 더 자르지 않는다
     expect(normalizeWhyNote("   ")).toBeNull();
     expect(normalizeWhyNote("")).toBeNull();
+  });
+
+  it("가운데 줄바꿈은 보존한다 — 대화 포착이 이어 쓴 두 문단이 사람의 편집 저장 뒤에도 남는다", () => {
+    const note = "첫 이유\n\n[2026-10-19 대화] 둘째 이유";
+    expect(normalizeWhyNote(`\n  ${note}  \n`)).toBe(note);
   });
 
   it("문자열이 아닌 값은 전부 null(누락·숫자·null — 입구마다 다르게 굴지 않는다)", () => {

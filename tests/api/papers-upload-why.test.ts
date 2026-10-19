@@ -49,13 +49,13 @@ describe("POST /api/papers — whyNote", () => {
     expect(rows.find((r) => r.id === without.body.id)?.whyNote).toBeNull();
   });
 
-  it("빈 문자열은 null · 301자는 300자로 절단(정규화는 한 벌 — corpus/why-note)", async () => {
+  it("빈 문자열은 null · 2001자는 2000자로 절단(정규화는 한 벌 — corpus/why-note)", async () => {
     const db = await dbPromise;
     const blank = await upload("c.pdf", "   ");
-    const long = await upload("d.pdf", "가".repeat(301));
+    const long = await upload("d.pdf", "가".repeat(2001));
     const rows = await db.select().from(papers);
     expect(rows.find((r) => r.id === blank.body.id)?.whyNote).toBeNull();
-    expect(rows.find((r) => r.id === long.body.id)?.whyNote).toHaveLength(300);
+    expect(rows.find((r) => r.id === long.body.id)?.whyNote).toHaveLength(2000);
   });
 
   it("PDF가 아니면 400 — whyNote만 보내도 논문이 생기지 않는다", async () => {

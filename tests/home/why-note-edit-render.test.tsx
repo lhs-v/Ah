@@ -7,6 +7,8 @@
  *   ② 비어 있으면 **빈 입력칸이 아니라** "왜 보나요? +" 링크형 한 줄만 — 평시 침묵의 규율.
  */
 import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import WhyNoteEdit from "@/app/papers/[id]/why-note-edit";
@@ -32,6 +34,19 @@ describe("WhyNoteEdit", () => {
     const html = render(null);
     expect(html).toContain("왜 보나요? +");
     expect(html).not.toContain("<input");
+    expect(html).not.toContain("<textarea");
     expect(html).not.toContain("저장");
+  });
+
+  it("여러 줄 이유는 줄바꿈 그대로 보인다(pre-line) — 대화 포착이 이어 쓴 문단", () => {
+    const html = render("첫 이유\n\n[2026-10-19 대화] 둘째 이유");
+    expect(html).toContain('<span style="white-space:pre-line">왜 보는가: 첫 이유\n\n[2026-10-19 대화] 둘째 이유</span>');
+  });
+
+  // 편집 상태는 클릭 뒤에만 열려 정적 렌더로 닿지 않는다 — 소스로 못박는다(줄바꿈을 지우던 한 줄 input으로 돌아가지 않게).
+  it("편집칸은 textarea(3행 · 상한 WHY_NOTE_MAX 한 상수) — 한 줄 input이 아니다", () => {
+    const src = fs.readFileSync(path.join(process.cwd(), "src/app/papers/[id]/why-note-edit.tsx"), "utf8");
+    expect(src).toMatch(/<textarea[\s\S]*?maxLength=\{WHY_NOTE_MAX\}[\s\S]*?rows=\{3\}/);
+    expect(src).not.toMatch(/<input\b/);
   });
 });
