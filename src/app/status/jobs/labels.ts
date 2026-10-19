@@ -39,6 +39,10 @@ export const JOB_HEADERS = ["잡", "상태", "주기/상한", "마지막", "다�
 /** 숫자 열(주기/상한 — "7일마다"·"시간당 12") — 머리와 칸이 같이 우측 정렬 + tabular-nums(자릿수가 세로로 선다; 홈 비율 설계 §2 "견주기(표)"). */
 export const JOB_NUM_HEADERS: ReadonlySet<string> = new Set(["주기/상한"]);
 export const NUM_CELL = { textAlign: "right", fontVariantNumeric: "tabular-nums" } as const;
+/** 이력 행 "결과"(회차 상태) 칸 폭 — 5어휘 중 가장 긴 라벨이 한 줄에 드는 폭(산식 그대로 — 옛 64는 "막힘(한도)" 기준).
+ *  2026-10-19 aborted 라벨이 "중단(프로세스 종료)"로 길어져: 13px 한글 8자 ≈ 104 + 괄호·공백 ≈ 13 → 117 → 8pt 올림 120.
+ *  /status 실행 이력(page RUN_COL)과 /status/jobs 이력 표(history-table GRID)가 같은 값을 쓴다. */
+export const STATUS_COL_W = 120;
 
 /** 화면의 공급자 어휘 — @/jobs/llm-vocab 한 벌의 별칭(사본 아님 — 최종 리뷰 m7·m8). 폴백 상대는 llm-vocab otherProvider. */
 export type Provider = LlmProvider;
@@ -77,9 +81,12 @@ export function runStatusView(status: JobRunStatus, finishedAt: string | null): 
 }
 
 /** 소요 — RunView.durationMs를 사람 말로(구 /status page.tsx fmtDuration의 표기를 이었다 — 두 화면이 한 벌).
- *  미완(finishedAt null)은 "진행 중", 끝났는데 소요를 모르면 "—"(지어내지 않는다). */
-export function fmtRunDuration(durationMs: number | null, finishedAt: string | null): string {
+ *  미완(finishedAt null)은 "진행 중", 끝났는데 소요를 모르면 "—"(지어내지 않는다).
+ *  aborted(좌초)도 "—": 그 행의 finished_at은 회차가 끝난 시각이 아니라 다음 기동이 좌초 행을 닫은 시각이라, 두 시각의 간격은
+ *  걸린 시간이 아니라 "프로세스가 죽어 있던 시간"까지 더한 값이다(10-18 저자 프로필 회차가 "20시간"으로 보였다 — 2026-10-19). */
+export function fmtRunDuration(durationMs: number | null, finishedAt: string | null, status?: JobRunStatus): string {
   if (finishedAt == null) return "진행 중";
+  if (status === "aborted") return "—";
   if (durationMs == null) return "—";
   const s = Math.round(durationMs / 1000);
   if (s < 60) return `${s}초`;

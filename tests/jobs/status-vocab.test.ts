@@ -17,7 +17,7 @@ describe("STATUS_VOCAB", () => {
 
   it("라벨 표", () => {
     expect(Object.fromEntries(Object.entries(STATUS_VOCAB).map(([k, v]) => [k, `${v.label}/${v.tone}`]))).toEqual({
-      ok: "성공/ok", partial: "부분/warn", failed: "실패/bad", blocked: "막힘(한도)/warn", aborted: "중단/muted",
+      ok: "성공/ok", partial: "부분/warn", failed: "실패/bad", blocked: "막힘(한도)/warn", aborted: "중단(프로세스 종료)/muted", // 2026-10-19 — 좌초 = 회차 도중 프로세스가 죽은 것
     });
   });
 

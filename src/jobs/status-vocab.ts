@@ -18,8 +18,10 @@ export const STATUS_VOCAB: Record<JobRunStatus, { label: string; tone: StatusTon
   failed: { label: "실패", tone: "bad" },
   // 한도(blocked ≠ failed) — 공급자가 재개되면 스스로 풀린다. 주의색이되 실패색은 아니다.
   blocked: { label: "막힘(한도)", tone: "warn" },
-  // 데몬 재시작이 닫은 좌초 행 — 사람이 할 일이 없는 기록이라 흐리게.
-  aborted: { label: "중단", tone: "muted" },
+  // 데몬 재시작이 닫은 좌초 행 — 사람이 할 일이 없는 기록이라 흐리게. "(프로세스 종료)"까지 적는 이유(2026-10-19): "중단"만으로는
+  // 사람이 멈춘 것인지 회차가 스스로 그만둔 것인지 읽히지 않는다 — 실제는 회차 도중 프로세스가 죽었고 다음 기동이 행을 닫았다.
+  // 그래서 이 행의 소요는 걸린 시간이 아니다(labels.ts fmtRunDuration이 "—"로 적는다).
+  aborted: { label: "중단(프로세스 종료)", tone: "muted" },
 };
 
 /** finished_at null 행(진행 중) — 상태 어휘 밖이라 따로 둔다(진행 중 행은 status가 아니라 finished_at으로 식별 — schema jobRuns 주석). */

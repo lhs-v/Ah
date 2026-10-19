@@ -83,6 +83,13 @@ describe("시간·텍스트 헬퍼", () => {
     expect(fmtRunDuration(125_000, done)).toBe("2분 5초");
     expect(fmtRunDuration(null, done)).toBe("—"); // 끝났는데 소요를 모르면 지어내지 않는다
   });
+  it("aborted(좌초) 행의 소요는 '—' — finished_at은 다음 기동이 닫은 시각이라 간격이 걸린 시간이 아니다(10-18 '20시간', 2026-10-19)", () => {
+    const done = "2026-10-18T10:00:00.000Z";
+    expect(fmtRunDuration(20 * 3_600_000, done, "aborted")).toBe("—");
+    expect(fmtRunDuration(45_000, done, "failed")).toBe("45초");
+    expect(fmtRunDuration(null, null, "aborted")).toBe("진행 중"); // 열린 행은 상태 칸이 뜻이 없다(runStatusView와 같은 순서)
+    expect(STATUS_VOCAB.aborted.label).toBe("중단(프로세스 종료)");
+  });
   it("providerModelText — 실제 답한 공급자·모델", () => {
     expect(providerModelText({ provider: "codex", model: "gpt-5.5" })).toBe("codex · gpt-5.5");
     expect(providerModelText({ provider: "ollama", model: null })).toBe("ollama");

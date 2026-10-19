@@ -227,6 +227,14 @@ export async function recentEntityRevisions(db: Db, limit: number): Promise<Feed
   return out;
 }
 
+/** recentEntityRevisions와 같은 필터(no_change 제외)의 전체 행 수 — /status "모두 보기 N →"와 /status/feed 머리의 N.
+ *  엔티티가 안 풀려 피드에서 빠지는 행(위 continue — 생산 경로엔 오지 않는다)까지 센다: 셈 하나에 조인 다섯을 붙이지 않는다. */
+export async function countEntityRevisions(db: Db): Promise<number> {
+  const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(entityRevisions)
+    .where(ne(entityRevisions.action, "no_change"));
+  return row?.n ?? 0;
+}
+
 export type LatestLlmReview = { createdAt: Date; action: string; reason: string | null };
 
 /**

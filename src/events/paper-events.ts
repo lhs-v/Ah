@@ -94,3 +94,15 @@ export async function loadRecentEvents(db: Db, days = 14, limit = 8): Promise<Re
     .limit(limit);
   return rows.map((r) => ({ ...r, paperTitle: r.paperTitle ?? "(무제)", kind: r.kind as PaperEventKind }));
 }
+
+/** loadRecentEvents와 같은 술어(최근 days일 · 흡수 알림 제외 · 논문이 있는 행)의 전체 건수 — /status "모두 보기 N →"와
+ *  /status/events 머리의 N. 목록이 상한(limit)에서 잘려도 몇 건 중 몇 건인지 말하려고 따로 센다. */
+export async function countRecentEvents(db: Db, days = 14): Promise<number> {
+  const since = new Date(Date.now() - days * 86_400_000);
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(paperEvents)
+    .innerJoin(papers, eq(papers.id, paperEvents.paperId))
+    .where(and(gte(paperEvents.createdAt, since), notInArray(paperEvents.kind, ["absorbed_duplicate"])));
+  return row?.n ?? 0;
+}

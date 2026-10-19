@@ -127,6 +127,12 @@ export async function recentRuns(db: Db, limit: number = 20, job?: JobRunName): 
     .limit(limit);
 }
 
+/** 회차 행 전체 수 — /status 실행 이력 머리 "모두 보기 N →"(N = min(이 수, /status/jobs 이력 상한)). */
+export async function countRuns(db: Db): Promise<number> {
+  const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(jobRuns);
+  return row?.n ?? 0;
+}
+
 /** 신선 회차 한 줄 — 시각(startedAt)과 상태(ok | partial — 카드가 "수확(부분)"을 가른다). */
 export type FreshRun = { at: Date; status: JobRunRow["status"] };
 

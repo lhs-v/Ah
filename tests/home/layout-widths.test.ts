@@ -64,21 +64,27 @@ describe("서재 /library — 폭 CONTENT_MAX_W · 여백 PAGE_PAD(옛 900·'1re
 describe("/status — 폭 CONTENT_MAX_W(옛 900) · 3묶음: 여백·간격·글자·모서리까지 홈 표 값(옛 '1rem'·20·10·22·15·12.5·12·10·14·radius 8)", () => {
   const text = src("app", "status", "page.tsx");
   const body = code(text);
+  // 2026-10-19 한 화면: 본문 렌더는 status-view.tsx(StatusBody — 정적 렌더 테스트 tests/home/status-view-render.test.tsx), page.tsx는 읽기·조립·머리.
+  const view = src("app", "status", "status-view.tsx");
+  const viewBody = code(view);
   it("status/page.tsx main 폭·여백·블록 간격", () => {
     expect(body).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD, display: "flex", flexDirection: "column", gap: GAP.block }}>');
-    expect(text).toMatch(/import \{ CONTENT_MAX_W, FS, FS_BADGE, GAP, PAGE_PAD, RADIUS \} from "@\/app\/home\/home-scale"/);
+    expect(text).toMatch(/import \{ CONTENT_MAX_W, FS, GAP, PAGE_PAD \} from "@\/app\/home\/home-scale"/);
   });
-  it("타일 격자 gap GAP.inner · 수치 FS[2] · 카드 RADIUS · 절 제목 SECTION_H2 여섯 · 이력 행 LINE_ROW(entity-feed 정본)", () => {
-    expect(body).toContain('gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: GAP.inner');
-    expect(body).toContain("fontSize: FS[2], fontWeight: 600, fontVariantNumeric: \"tabular-nums\"");
-    expect(body).toContain("borderRadius: RADIUS");
-    expect(body.match(/<h2 style=\{SECTION_H2\}>/g)).toHaveLength(6);
-    expect(body).toContain("<div key={r.id} style={LINE_ROW}>");
-    expect(text).toMatch(/import \{ EntityFeedSection, LINE_ROW, SECTION_H2, clip, timeCell \} from "\.\/entity-feed"/);
+  it("타일 격자 = 흐름 수의 열(repeat(STREAM_KEYS.length)) · gap GAP.inner · 수치 FS[2] · 카드 RADIUS · 절 제목 SECTION_H2 다섯(+ SectionHead 셋) · 이력 행 LINE_ROW(entity-feed 정본)", () => {
+    expect(viewBody).toContain('gridTemplateColumns: `repeat(${STREAM_KEYS.length}, minmax(0, 1fr))`, gap: GAP.inner');
+    expect(viewBody).toContain("fontSize: FS[2], fontWeight: 600, fontVariantNumeric: \"tabular-nums\"");
+    expect(viewBody).toContain("borderRadius: RADIUS");
+    expect(viewBody.match(/<h2 style=\{SECTION_H2\}/g)).toHaveLength(5);
+    expect(viewBody).toContain("<div style={LINE_ROW}>");
+    expect(view).toMatch(/import \{ EntityFeedSection, LINE_ROW, RUN_PREVIEW_ROWS, SECTION_H2, SectionHead, clip, timeCell \} from "\.\/entity-feed"/);
+    expect(view).toMatch(/import \{ FS, FS_BADGE, GAP, RADIUS, TABLE_ROW_H \} from "@\/app\/home\/home-scale"/);
   });
-  it("옛 리터럴이 없다 — '1rem'·gap 20·gap 10·22·12.5·fontSize 15/12/10/14·radius 8·두 줄 시각 84px", () => {
-    for (const bad of ['"1rem"', "gap: 20", "gap: 10", "fontSize: 22", "12.5", "fontSize: 15", "fontSize: 12", "fontSize: 10", "fontSize: 14", "borderRadius: 8", "84px", "0.45rem"]) {
-      expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
+  it("옛 리터럴이 없다 — '1rem'·gap 20·gap 10·22·12.5·fontSize 15/12/10/14·radius 8·두 줄 시각 84px · 접힘(details·VISIBLE_RUNS)", () => {
+    for (const b of [body, viewBody]) {
+      for (const bad of ['"1rem"', "gap: 20", "gap: 10", "fontSize: 22", "12.5", "fontSize: 15", "fontSize: 12", "fontSize: 10", "fontSize: 14", "borderRadius: 8", "84px", "0.45rem", "<details", "VISIBLE_RUNS"]) {
+        expect({ bad, has: b.includes(bad) }).toEqual({ bad, has: false });
+      }
     }
   });
   it("entity-feed.tsx — SECTION_H2는 FS_BADGE·자간 0.8·대문자, LINE_ROW는 TABLE_ROW_H·GAP.inner, 시각 칸 152 한 줄 병기 · 옛 15·12·10·84px 없음", () => {
@@ -87,7 +93,9 @@ describe("/status — 폭 CONTENT_MAX_W(옛 900) · 3묶음: 여백·간격·글
     expect(fb).toContain("fontSize: FS_BADGE, fontWeight: 600, letterSpacing: 0.8, textTransform: \"uppercase\"");
     expect(fb).toContain("minHeight: TABLE_ROW_H, padding: `0 ${GAP.inner}px`");
     expect(fb).toContain("export const TIME_COL_W = 152;");
-    expect(feed).toMatch(/import \{ FS, FS_BADGE, GAP, TABLE_ROW_H \} from "@\/app\/home\/home-scale"/);
+    // 좁은 열(/status 오른쪽 38%)의 시각 칸은 홈 목록 행과 같은 LIST_TIME_W(2026-10-19 한 화면).
+    expect(fb).toContain("flex: `0 0 ${LIST_TIME_W}px`");
+    expect(feed).toMatch(/import \{ FS, FS_BADGE, GAP, LIST_TIME_W, TABLE_ROW_H \} from "@\/app\/home\/home-scale"/);
     for (const bad of ["fontSize: 15", "fontSize: 12", "fontSize: 10", "84px", "0.45rem"]) expect({ bad, has: fb.includes(bad) }).toEqual({ bad, has: false });
   });
   it("db-admin.tsx — 글자 FS[0]/FS_BADGE·모서리 RADIUS·간격 GAP.inner(옛 12·11·radius 8·6·gap 6·10 없음; 입력·버튼의 rem 안쪽 여백은 컨트롤 치수라 그대로)", () => {
@@ -122,11 +130,11 @@ describe("/status/jobs — main 1000·'1rem'·20 → CONTENT_MAX_W·PAGE_PAD·GA
     expect(row).toContain("const HIT = CHIP_MIN_H;");
     expect(src("app", "status", "jobs", "job-row.tsx")).toMatch(/import \{ CHIP_MIN_H, FS, FS_BADGE, GAP, TABLE_ROW_H \} from "@\/app\/home\/home-scale"/);
   });
-  it("history-table — 시각 열 152 한 줄 병기(옛 84 두 줄·10px 없음) · 행 rowBase(TABLE_ROW_H·GAP.inner) · 소요 NUM_CELL · minWidth 720(옛 640)", () => {
+  it("history-table — 시각 열 152 한 줄 병기(옛 84 두 줄·10px 없음) · 상태 열 STATUS_COL_W(2026-10-19 '중단(프로세스 종료)') · 행 rowBase(TABLE_ROW_H·GAP.inner) · 소요 NUM_CELL · minWidth 720 + 상태 열 증분(옛 640)", () => {
     const text = src("app", "status", "jobs", "history-table.tsx");
     const body = code(text);
-    expect(body).toContain('const GRID = "96px 152px 60px 64px minmax(160px, 1fr) 128px";');
-    expect(body).toContain("const MIN_W = 720;");
+    expect(body).toContain("const GRID = `96px 152px 60px ${STATUS_COL_W}px minmax(160px, 1fr) 128px`;");
+    expect(body).toContain("const MIN_W = 720 + (STATUS_COL_W - 64);");
     expect(body).toContain("gap: GAP.inner, alignItems: \"center\", minHeight: TABLE_ROW_H, padding: `0 ${GAP.inner}px`");
     expect(body).toContain("<span style={NUM_CELL}>소요</span>");
     expect(body).toContain("{fmtWhen(started, props.now)} · {fmtAbs(started)}");

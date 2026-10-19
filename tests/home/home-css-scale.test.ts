@@ -39,6 +39,17 @@ describe("globals.css ↔ home-scale 대조", () => {
     expect(css).toMatch(new RegExp(`^h1 \\{ font-size: ${FS[3]}px; \\}`, "m"));
   });
 
+  it("/status 2열(.status-cols, 2026-10-19 한 화면) — 열 비율·분기·간격이 홈 2단과 같은 표의 값, 분기 아래는 한 열", () => {
+    const base = css.match(/^\.status-cols \{([^}]*)\}/m);
+    expect(base).not.toBeNull();
+    expect(base![1]).toContain("grid-template-columns: minmax(0, 1fr);");
+    expect(base![1]).toContain(`gap: var(--home-gap-2, ${GAP.block}px);`);
+    const media = css.match(new RegExp(`@media \\(min-width: ${TWO_COL_MIN_W}px\\) \\{\\s*\\.status-cols \\{([^}]*)\\}`));
+    expect(media).not.toBeNull();
+    expect(media![1]).toContain(`grid-template-columns: minmax(0, ${GOLDEN}fr) minmax(${COL_MIN_W}px, 1fr);`);
+    expect(media![1]).toContain(`gap: var(--home-gap-3, ${GAP.column}px);`);
+  });
+
   it("빈 블록은 접는다(.home-block:empty) — null을 돌려준 슬롯이 간격만 벌린 유령 자리로 남지 않게", () => {
     expect(css).toMatch(/\.home-block:empty\s*\{\s*display:\s*none;\s*\}/);
   });

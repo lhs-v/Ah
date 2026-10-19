@@ -31,6 +31,13 @@ describe("HistoryTable", () => {
     for (const h of ["잡", "시각", "소요", "상태", "요약", "공급자/모델"]) expect(html).toContain(`>${h}<`);
   });
 
+  it("aborted 행 — 결과 '중단(프로세스 종료)' · 소요 '—'(프로세스 종료 시각까지의 간격은 걸린 시간이 아니다, 2026-10-19)", () => {
+    const html = render([run(1, { status: "aborted", durationMs: 20 * 3_600_000 })]);
+    expect(html).toContain(">중단(프로세스 종료)<");
+    expect(html).toMatch(/tabular-nums;color:var\(--muted\)">—</);
+    expect(html).not.toContain("1200분");
+  });
+
   it("partial·blocked·aborted는 제 라벨 — '실패'는 failed 행 하나에만", () => {
     const html = render([
       run(1, { status: "partial" }), run(2, { status: "blocked" }), run(3, { status: "aborted" }), run(4, { status: "failed" }),

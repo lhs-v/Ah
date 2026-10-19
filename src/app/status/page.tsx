@@ -1,113 +1,45 @@
 import Link from "next/link";
 import { db } from "@/db/client";
 import { loadStatusData } from "@/ops/status-data";
-import { loadRecentEvents } from "@/events/paper-events";
-import { recentEntityRevisions } from "@/classify/entity-history";
-import { EntityFeedSection, LINE_ROW, SECTION_H2, clip, timeCell } from "./entity-feed";
-import type { Freshness } from "@/ops/schedule";
-import RetryButton from "../retry-button";
-import DbAdmin from "./db-admin";
+import { countRuns } from "@/ops/job-runs";
+import { countRecentEvents, loadRecentEvents } from "@/events/paper-events";
+import { countEntityRevisions, recentEntityRevisions } from "@/classify/entity-history";
+import { EVENTS_DAYS, PREVIEW_ROWS, RUN_PREVIEW_ROWS } from "./entity-feed";
+import { StatusBody, type QueueItem } from "./status-view";
 import { JOB_META } from "@/jobs/registry-meta";
-import type { RunView } from "@/jobs/view";
-import { fmtRunDuration, runStatusView } from "./jobs/labels";
+import { HISTORY_LIMIT } from "./jobs/labels";
 import { toRunView } from "@/jobs/view";
 import { withFrom } from "@/app/nav-back";
 import { t, tFull, tKo } from "@/app/terms";
-import { fmtAbs, fmtDate, fmtWhen } from "@/app/format-time";
 import { INSTITUTION_ENTITY_MIN_PAPERS, INSTITUTION_PROMOTE_BATCH } from "@/db/schema";
 import { CITATION_VERIFY_BATCH } from "@/verify/citation/select";
 import { VENUE_VERIFY_JOB } from "@/ops/venue-awaiting";
 import { STREAM_KEYS, STREAM_META, inboxHref } from "@/inbox/streams";
-import { ingestStepLabel } from "@/ingest/step-labels";
-import { CONTENT_MAX_W, FS, FS_BADGE, GAP, PAGE_PAD, RADIUS } from "@/app/home/home-scale";
+import { CONTENT_MAX_W, FS, GAP, PAGE_PAD } from "@/app/home/home-scale";
 
-// 치수·글자는 홈 표 값 한 벌(10-07 통일 3묶음 — 상태 화면 한 장은 글자 리터럴까지): 본문 FS[0] 13(옛 12.5·12·13·14), 보조 FS_BADGE 11(옛 10·11),
-// 타일 수치 FS[2] 23(옛 22), 절 제목 SECTION_H2(FS_BADGE 자간 0.8 대문자 — 옛 15px 600), 카드 모서리 RADIUS 6(옛 8), 간격 GAP.inner/block(옛 4·8·10·20),
-// 여백 PAGE_PAD(옛 "1rem"). 타일 격자는 유지(열 최소 150은 격자 산식 — 아래 QUEUE_GRID). 900 뷰포트 한 화면 여부는 코디네이터 실측.
-// §10 상태 탭 — 유지보수 가시성(주목적과 분리): 대기열 잔량·신선도 3색·잡 이력 20. 실행 구조 리뉴얼(§6)로
-// LLM 정책 카드·실행 버튼은 /status/jobs(잡 관리)로, 사람 판단(큐레이터 제안 포함)은 인박스(/inbox?stream=…)로 모였다 — 여기는 "잘 돌고 있나"만 본다.
+// §10 상태 탭 — 유지보수 가시성(주목적과 분리): "잘 돌고 있나"만 본다. 실행 구조 리뉴얼(§6)로 LLM 정책 카드·실행 버튼은
+// /status/jobs(잡 관리)로, 사람 판단(큐레이터 제안 포함)은 인박스(/inbox?stream=…)로 모였다.
+// 2026-10-19 한 화면(목적 "상태 살피기" — 근거 Few·Shneiderman·NN/g는 status-view.tsx 머리): 본문 배치·렌더는 status-view.tsx StatusBody,
+// 여기는 데이터 읽기와 대기열 항목 조립(흐름 여섯 · 지표)만. 목록 전체는 드릴다운(/status/jobs·/status/events·/status/feed).
+// 치수·글자는 홈 표 값 한 벌(10-07 통일 3묶음): 폭 CONTENT_MAX_W · 여백 PAGE_PAD · 절 간격 GAP.block · 본문 FS[0].
 // 글로벌 내비 제외(주목적 아님) — 홈 상태 줄의 "운영 상태 →"·경보 줄 + ⌘K 등록으로 진입.
 export const dynamic = "force-dynamic";
-
-const COLOR: Record<Freshness, string> = {
-  fresh: "var(--ok)",
-  warn: "var(--accent-gold)",
-  stale: "var(--err)",
-};
-const STATUS_LABEL: Record<Freshness, string> = { fresh: "신선", warn: "주의", stale: "지연" };
-
-// 인제스트 스텝 한글 라벨(실패 논문 표시용)은 src/ingest/step-labels.ts 한 벌 — 인박스 수집 복구 카드와 같이 쓴다.
-
-// fmtWhen·fmtAbs는 format-time.ts로 추출 — 절 블록(entity-sections-view)과 표기 단일 원천.
-
-/** 이력에서 항상 펼쳐 보이는 줄 수 — 그 아래는 details로 접는다(목록이 자라도 화면 높이는 고정). */
-const VISIBLE_RUNS = 8;
-
-function runRow(r: RunView, now: number) {
-  // 상태는 5어휘(labels.runStatusView) — 구 표가 blocked(한도)·aborted(좌초)를 "실패"로 적던 것(§1)을
-  // 잡 관리 이력 표와 같은 말로 고친다. 행은 T8 RunView 한 벌(R18) — 라벨·요약·소요는 toRunView가 채워 온다.
-  const st = runStatusView(r.status, r.finishedAt);
-  const started = new Date(r.startedAt);
-  // 한 줄 행(LINE_ROW — 잡 관리 이력 표와 같은 규격) · 시각 한 줄 병기(timeCell) · 소요(숫자 열)는 우측 + tabular-nums.
-  return (
-    <div key={r.id} style={LINE_ROW}>
-      <span style={timeCell}>{fmtWhen(started, now)} · {fmtAbs(started)}</span>
-      <span style={{ ...RUN_COL.label, color: "var(--text)", ...clip }}>{r.label}</span>
-      <span style={{ ...RUN_COL.status, color: st.color }}>{st.label}</span>
-      <span style={{ ...RUN_COL.duration, color: "var(--muted)" }}>{fmtRunDuration(r.durationMs, r.finishedAt)}</span>
-      <span style={{ flex: "1 1 auto", minWidth: 0, color: "var(--muted)", ...clip }} title={r.summary}>
-        {r.summary}
-      </span>
-    </div>
-  );
-}
-/** 실행 이력 열(시각 칸은 timeCell) — 열 순서 = 중요도(언제 → 무엇이 → 결과 → 소요 → 요약). 무엇 80·결과 64("막힘(한도)")·소요 60("12분 34초")은
- *  그 칸의 가장 긴 글자가 한 줄에 드는 폭(07-19 리뷰 — 320px에서도 요약이 살게 고정 열을 줄였다). 머리와 행이 같은 값을 쓴다. */
-const RUN_COL = {
-  label: { flex: "0 0 80px" },
-  status: { flex: "0 0 64px" },
-  duration: { flex: "0 0 60px", textAlign: "right", fontVariantNumeric: "tabular-nums" },
-} as const satisfies Record<string, React.CSSProperties>;
-
-type QueueItem = { label: string; n: number; href: string | null; hint?: string };
-// auto-fill(구 auto-fit): 카드 수와 무관하게 열 폭이 같다(카드가 적은 줄도 한 줄을 다 먹지 않는다). 열 최소 150 = 가장 긴 라벨("노트 연결 제안 대기 →"
-// 13px ≈ 12자) + 좌우 여백 — 본문 1120에서 7열(격자 간격 GAP.inner).
-const QUEUE_GRID: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: GAP.inner };
-/** 타일·카드 공통 — 모서리 RADIUS, 안쪽 여백 위아래 한 칸·좌우 두 칸(글자가 가로로 읽히니 좌우가 넉넉 — 버튼 BUTTON_PAD_X 16과 같은 값). */
-const card: React.CSSProperties = { background: "var(--surface)", border: "1px solid var(--border)", borderRadius: RADIUS, padding: `${GAP.inner}px ${GAP.inner * 2}px` };
-
-/** 대기열 카드 한 장 — 인박스 흐름 카드와 지표 카드가 같은 카드를 쓴다. 수치는 FS[2] 23(글자 5단의 셋째 — 타일 안에서 하나만 크다), 라벨 FS[0]. */
-function QueueCard({ q }: { q: QueueItem }) {
-  const cardStyle: React.CSSProperties = { ...card, display: "block" };
-  const num = <div style={{ fontSize: FS[2], fontWeight: 600, fontVariantNumeric: "tabular-nums", color: q.n > 0 ? "var(--text)" : "var(--muted)" }}>{q.n}</div>;
-  // 딥링크는 그 화면에서 처리 가능한 것만(인박스 흐름·인용 빈틈) — 링크 색·화살표·커서로 구분.
-  if (q.href) {
-    return (
-      <Link href={q.href} style={{ ...cardStyle, textDecoration: "none", cursor: "pointer" }}>
-        {num}
-        <div style={{ fontSize: FS[0], color: "var(--link)" }}>{q.label} →</div>
-      </Link>
-    );
-  }
-  // 지표(비클릭) — hint를 툴팁으로 해소 경로 안내.
-  return (
-    <div style={cardStyle} title={q.hint}>
-      {num}
-      <div style={{ fontSize: FS[0], color: "var(--muted)" }}>{q.label}</div>
-    </div>
-  );
-}
 
 export default async function StatusPage() {
   const now = Date.now();
   const { freshness, runs: runRows, queue, failedPapers } = await loadStatusData(db, now);
-  const runs = runRows.map(toRunView);
-  // 변경 소식(G-3): NewsCard 폐지 후 paper_events 목록의 정면 거처(최근 14일). 홈은 2026-10-02부터 이 목록으로 잇지 않고
-  //   스포트라이트가 같은 표를 카드로 읽는다 — 여기는 홈 상태 줄 "운영 상태 →"로 들어와 보는 원장이다.
+  const runs = runRows.slice(0, RUN_PREVIEW_ROWS).map(toRunView);
+  // "모두 보기 N →" — 실행 이력은 /status/jobs 이력 표가 보이는 행 수(최근 HISTORY_LIMIT).
+  const runsMore = Math.min(await countRuns(db), HISTORY_LIMIT);
+  // 변경 소식(G-3): NewsCard 폐지 후 paper_events 목록의 정면 거처. 홈은 2026-10-02부터 이 목록으로 잇지 않고
+  //   스포트라이트가 같은 표를 카드로 읽는다 — 여기는 홈 상태 줄 "운영 상태 →"로 들어와 보는 원장이다(전체는 /status/events).
   //   중복 흡수 알림(absorbed_duplicate)은 loadRecentEvents가 뺀다(인박스 수집 복구 흐름의 흡수 알림 줄 몫).
-  const events = await loadRecentEvents(db, 14, 15);
-  // 페이지 갱신(§7-6): 내부 피드 — 위 events(외부發)와 축이 다른 별도 창(entity-feed.tsx 도크).
-  const feed = await recentEntityRevisions(db, 15);
+  //   창은 드릴다운과 같은 EVENTS_DAYS — "모두 보기 N"이 미리보기와 같은 집합을 센다(옛 14일).
+  const events = await loadRecentEvents(db, EVENTS_DAYS, PREVIEW_ROWS);
+  const eventsTotal = await countRecentEvents(db, EVENTS_DAYS);
+  // 페이지 갱신(§7-6): 내부 피드 — 위 events(외부發)와 축이 다른 별도 창(entity-feed.tsx 도크). 전체는 /status/feed.
+  const feed = await recentEntityRevisions(db, PREVIEW_ROWS);
+  const feedTotal = await countEntityRevisions(db);
 
   // 딥링크(href)는 그 화면에서 실제로 처리 가능한 것만 — 나머지는 지표(hint로 해소 경로 안내).
   // LLM 큐 카드(판정·노트·연결 제안·보강·검증)의 해소 경로는 실행 구조 리뉴얼(§6)로 전부 **잡 관리**
@@ -125,8 +57,8 @@ export default async function StatusPage() {
     // W2-1(?from=): 인박스로 들어가면 백링크가 상태로 복귀하도록 from 부착.
     label: STREAM_META[k].label, n: queue.streams[k], href: withFrom(inboxHref(k), "/status"),
   }));
-  const queueItems: QueueItem[] = [
-    ...streamItems,
+  // 지표 칸(잡 대기열·성장 카운터) — 흐름 타일 아래 같은 열에 한 줄 칸으로(2026-10-19 한 화면: 열아홉 장 타일 네 줄 → 타일 한 줄 + 칸 세 줄).
+  const metricItems: QueueItem[] = [
     { label: "규칙 미판정 인용", n: queue.needsLlm, href: withFrom(inboxHref("citation"), "/status"), hint: "본문 언급·S2 신호가 없어 규칙이 성격을 못 정한 인용 — 명목(nominal)으로 둔 채 지도에 잉크 없음. 실제로 기대는 인용이면 인용 확인에서 load로 올린다(선택)" },
     { label: "형식 미인식", n: queue.unrecognizedStyle, href: null, hint: "본문에서 인용 형식을 못 읽은 논문 수(멘션 감지기 사각지대)" },
     // G-3 F: gaps의 정면 거처 = Status(규약 2 — 구 홈 더보기·서재 보조 링크 제거의 수렴점).
@@ -179,155 +111,35 @@ export default async function StatusPage() {
   return (
     <main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD, display: "flex", flexDirection: "column", gap: GAP.block }}>
       <div>
-        {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
+        {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). h1 위 여백은 main 여백(PAGE_PAD)이 맡고 아래는 GAP.inner(2026-10-19 한 화면). */}
         <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: GAP.inner, flexWrap: "wrap" }}>
-          <h1 style={{ marginBottom: GAP.inner / 2 }}>{tFull("status")}</h1>
+          <h1 style={{ margin: `0 0 ${GAP.inner}px` }}>{tFull("status")}</h1>
           {/* 실행 구조 리뉴얼 §6 — 잡 켜기/끄기·지금 실행·LLM 정책의 거처(사람 판단은 인박스 — 아래 대기열의 흐름 카드). */}
           <Link href="/status/jobs" style={{ fontSize: FS[0], color: "var(--link)", textDecoration: "none" }}>잡 관리 →</Link>
         </div>
-        <p style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 0 }}>
-          서재가 잘 갱신되고 있는지 한눈에 — 대기열·신선도·최근 이력. 잡 켜기/끄기·지금 실행·LLM 정책은
-          잡 관리에서, 사람이 판단할 일은 {tKo("inbox")}에서 다룹니다. 신선도 3색은 소스별 주기(아래 주기 N일) 기준입니다.
+        {/* 설명은 한 줄(FS[0]) — 긴 안내는 title(호버). 두 줄 문단이던 자리(한 화면 예산 — 머리 122 → ≈ 70). */}
+        <p
+          style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}
+          title={`잡 켜기/끄기·지금 실행·LLM 정책은 잡 관리에서, 사람이 판단할 일은 ${tKo("inbox")}에서 다룹니다. 신선도 3색은 소스별 주기(카드의 주기 N일) 기준입니다. 목록 전체는 각 절의 "모두 보기"에서.`}
+        >
+          서재가 잘 돌고 있나 한눈에 — 조작은 잡 관리, 사람 판단은 {tKo("inbox")}.
         </p>
       </div>
 
-      {/* ③ 대기열 잔량 — W2-2: 최상단 승격("대기열 한눈에"). 앞 여섯 카드는 nav 뱃지 합산과 같은 계산(SSOT)이라
-          뱃지를 보고 들어온 사용자가 첫 화면에서 흐름별 잔량과 인박스 딥링크를 바로 본다. */}
-      <section>
-        <h2 style={SECTION_H2}>대기열</h2>
-        <div style={QUEUE_GRID}>
-          {queueItems.map((q) => <QueueCard key={q.label} q={q} />)}
-        </div>
-      </section>
-
-      {/* ① 소스별 신선도 3색 */}
-      {/* ③b 변경 소식(Events) — G-3: paper_events의 유일한 목록 거처(NewsCard 폐지 후). 홈은 스포트라이트 카드로 읽는다. */}
-      {events.length > 0 && (
-        <section>
-          <h2 style={SECTION_H2}>변경 소식 (Events)</h2>
-          <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: GAP.inner / 2 }}>
-            {events.map((e) => (
-              <li key={e.id} style={{ fontSize: FS[0], color: "var(--text)", display: "flex", gap: GAP.inner, alignItems: "baseline" }}>
-                <span style={{ color: "var(--muted)", flex: "0 0 auto", fontVariantNumeric: "tabular-nums" }}>
-                  {fmtDate(e.createdAt)}
-                </span>
-                <span style={{ minWidth: 0 }}>
-                  {e.title}{" "}
-                  <Link href={withFrom(`/papers/${e.paperId}`, "/status")} style={{ color: "var(--link)" }}>
-                    {(e.paperTitle ?? "(제목 없음)").length > 40 ? `${(e.paperTitle ?? "").slice(0, 39)}…` : e.paperTitle ?? "(제목 없음)"} →
-                  </Link>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {/* ③c 페이지 갱신 — 내부 피드(§7-6). 0건 생략은 컴포넌트 안 가드(렌더 테스트가 지킨다). */}
-      <EntityFeedSection rows={feed} now={now} />
-
-      <section>
-        <h2 style={SECTION_H2}>소스 신선도</h2>
-        {/* 열 최소 200 = 소스 이름 + "● 신선" 배지가 한 줄에 드는 폭(타일 격자 유지). */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: GAP.inner }}>
-          {freshness.map((c) => (
-            <div key={c.source} style={card}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: GAP.inner }}>
-                <span style={{ fontSize: FS[0], color: "var(--text)", ...clip, minWidth: 0 }}>{c.label}</span>
-                <span style={{ fontSize: FS[0], color: COLOR[c.status], fontWeight: 600, flex: "0 0 auto" }}>● {STATUS_LABEL[c.status]}</span>
-              </div>
-              <div style={{ fontSize: FS[0], color: "var(--muted)", marginTop: GAP.inner / 2 }}>
-                {c.daysAgo == null
-                  ? "아직 실행 이력 없음"
-                  : `마지막 수확${c.lastPartial ? "(부분)" : ""} ${c.daysAgo}일 전 · ${c.dueInDays != null && c.dueInDays >= 0 ? `${c.dueInDays}일 후 예정` : `${c.dueInDays != null ? -c.dueInDays : "?"}일 지남`}`}
-              </div>
-              <div style={{ fontSize: FS_BADGE, color: "var(--muted)", marginTop: GAP.inner / 2 }}>주기 {c.intervalDays}일</div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* 처리 실패(§8 은닉 정지 가시화) — 0건이어도 "없음"을 명시해 "기능 없음"과 구분한다.
-          재시도(기존 API) + 상세로 직접 조치(삭제·재업로드). */}
-      <section>
-        <h2 style={SECTION_H2}>
-          처리 실패{" "}
-          <span style={{ color: failedPapers.length > 0 ? "var(--err)" : "var(--ok)" }}>{failedPapers.length}</span>
-        </h2>
-        {failedPapers.length === 0 ? (
-          <p style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 0 }}>
-            처리 실패한 논문이 없습니다 — 모든 논문의 인제스트 단계가 정상입니다.
-          </p>
-        ) : (
-          <>
-            <p style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 0, marginBottom: GAP.inner }}>
-              일부 단계가 3회 실패한 논문. 비필수 단계는 나머지가 자동으로 이어져 완성되지만 이 단계는 비어
-              있습니다. 재시도(일시 장애면 복구)하거나 논문을 열어 직접 처리(삭제 후 재업로드 등)하세요.
-            </p>
-            <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner }}>
-              {failedPapers.map((p) => (
-                <div key={p.paperId} style={card}>
-                  <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: GAP.inner }}>
-                    <Link href={withFrom(`/papers/${p.paperId}`, "/status")} style={{ fontSize: FS[0], color: "var(--link)", textDecoration: "none", ...clip, minWidth: 0 }}>
-                      {p.title ?? "(제목 인식 중)"}
-                    </Link>
-                    <div style={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: GAP.inner }}>
-                      {p.paperStatus === "failed" && <span style={{ fontSize: FS_BADGE, color: "var(--err)" }}>본문 실패</span>}
-                      <RetryButton paperId={p.paperId} />
-                    </div>
-                  </div>
-                  <div style={{ marginTop: GAP.inner / 2, fontSize: FS[0], color: "var(--muted)" }}>
-                    {p.steps.map((s, i) => (
-                      <span key={s.step}>
-                        {i > 0 && " · "}
-                        <span style={{ color: "var(--err)" }}>{ingestStepLabel(s.step)}</span>
-                        {s.error && <span title={s.error}> — {s.error.slice(0, 60)}</span>}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </>
-        )}
-      </section>
-
-      {/* ② 잡 실행 이력(최근 20) — 8건까지 펼치고 나머지는 접는다(사용자 08-06: 밑으로 계속 길어짐). */}
-      <section>
-        <h2 style={SECTION_H2}>
-          실행 이력{" "}
-          <Link href="/status/jobs" style={{ fontWeight: 400, color: "var(--link)", textDecoration: "none" }}>잡 필터·최근 50 →</Link>
-        </h2>
-        {runs.length === 0 && <p style={{ fontSize: FS[0], color: "var(--muted)" }}>아직 실행 이력이 없습니다 — 잡 관리에서 [지금 실행]으로 돌려볼 수 있습니다.</p>}
-        {runs.length > 0 && (
-          <div>
-            {/* 열 머리 — 행과 같은 LINE_ROW·열 폭(RUN_COL·timeCell). 숫자 열(소요)은 머리도 우측. */}
-            <div style={{ ...LINE_ROW, fontSize: FS_BADGE, color: "var(--muted)" }}>
-              <span style={timeCell}>언제</span>
-              <span style={RUN_COL.label}>무엇</span>
-              <span style={RUN_COL.status}>결과</span>
-              <span style={RUN_COL.duration}>소요</span>
-              <span style={{ flex: "1 1 auto", minWidth: 0 }}>요약</span>
-            </div>
-            {runs.slice(0, VISIBLE_RUNS).map((r) => runRow(r, now))}
-            {runs.length > VISIBLE_RUNS && (
-              /* details/summary — 서버 컴포넌트라 클라 상태 없이 접힘. 기본 닫힘 = 목록이 자라도 화면은 고정. summary는 한 줄 행과 같은 높이·여백. */
-              <details>
-                <summary style={{ minHeight: LINE_ROW.minHeight, display: "flex", alignItems: "center", padding: LINE_ROW.padding, fontSize: FS[0], color: "var(--muted)", cursor: "pointer" }}>
-                  이전 {runs.length - VISIBLE_RUNS}건 더 보기
-                </summary>
-                {runs.slice(VISIBLE_RUNS).map((r) => runRow(r, now))}
-              </details>
-            )}
-          </div>
-        )}
-      </section>
-
-      {/* DB 관리(§10, 07-19) — 논문 완전 삭제. 위험 작업이라 맨 아래, 2단계 확인. 서재엔 진입점 없음. */}
-      <section>
-        <h2 style={SECTION_H2}>DB 관리</h2>
-        <DbAdmin />
-      </section>
+      <StatusBody
+        now={now}
+        streams={streamItems}
+        metrics={metricItems}
+        freshness={freshness}
+        runs={runs}
+        runsMore={runsMore}
+        events={events}
+        eventsTotal={eventsTotal}
+        feed={feed}
+        feedTotal={feedTotal}
+        failedPapers={failedPapers}
+      />
     </main>
   );
 }
+

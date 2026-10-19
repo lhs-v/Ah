@@ -5,12 +5,12 @@
  *   ① LLM 행 — 논문명 · reason 뒷부분 + 엔티티 링크(kind별 경로 + ?from=/status).
  *   ② user 행 — action 라벨("직접 수정")뿐, 인과 덧말 없음(user_edit은 sourcePaperTitle·reason이
  *      계약상 null이지만, 값이 새어 들어와도 렌더가 무시하는 것까지 못박는다 — 앞 리뷰 경고 1).
- *   ③ 0건이면 섹션 자체 생략(제목 "페이지 갱신"조차 없음) — JSX 가드는 렌더까지 봐야 닫힌다.
+ *   ③ 0건이어도 제목 + "없음"(2026-10-19 한 화면 — 옛 "섹션 자체 생략"은 2열 격자를 흔든다) · 최근 3건 + "모두 보기 N →".
  */
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
-import { EntityFeedSection } from "@/app/status/entity-feed";
+import { EntityFeedSection, FeedLine } from "@/app/status/entity-feed";
 import type { FeedRow } from "@/classify/entity-history";
 
 const routerStub = {
@@ -20,10 +20,19 @@ const routerStub = {
 const at = new Date("2026-08-07T00:00:00Z");
 const now = at.getTime() + 3_600_000; // 1시간 뒤 기준 — fmtWhen이 "1시간 전"을 내는 고정 시각
 
-function render(rows: FeedRow[]) {
+/** /status의 절(2026-10-19 한 화면 — 좁은 행 · 최근 3건 + "모두 보기 N →"). */
+function render(rows: FeedRow[], total = rows.length) {
   return renderToStaticMarkup(
     <AppRouterContext.Provider value={routerStub}>
-      <EntityFeedSection rows={rows} now={now} />
+      <EntityFeedSection rows={rows} total={total} now={now} />
+    </AppRouterContext.Provider>,
+  );
+}
+/** 드릴다운 /status/feed의 전폭 행 — 같은 부품(FeedLine). */
+function renderLine(r: FeedRow) {
+  return renderToStaticMarkup(
+    <AppRouterContext.Provider value={routerStub}>
+      <FeedLine r={r} now={now} from="/status/feed" />
     </AppRouterContext.Provider>,
   );
 }
@@ -42,15 +51,31 @@ describe("EntityFeedSection", () => {
     expect(html).toContain(`href="/concepts/softmax?from=${encodeURIComponent("/status")}"`);
     expect(html).toContain("정의");
     expect(html).toContain("갱신");
-    expect(html).toContain("Attention Is All You Need · 새 근거 반영");
+    // 좁은 행(/status 오른쪽 열)은 근거 칸이 없고 행위 칸의 title(호버)로 — 전폭 행(/status/feed)은 근거 칸에 그대로.
+    expect(html).toContain('title="Attention Is All You Need · 새 근거 반영"');
+    const line = renderLine({ ...base, kind: "method", slug: "softmax", name: "Softmax", action: "update",
+      actor: "llm", reason: "새 근거 반영", sourcePaperTitle: "Attention Is All You Need" });
+    expect(line).toContain(">Attention Is All You Need · 새 근거 반영<");
+    expect(line).toContain(`href="/concepts/softmax?from=${encodeURIComponent("/status/feed")}"`);
   });
 
-  it("한 줄 행(10-07 통일 3묶음) — 시각은 상대 · 절대 한 줄 병기(옛 10px 둘째 줄 없음) · 행 높이 32 · 절 제목은 FS_BADGE 11 자간 0.8", () => {
-    const html = render([{ ...base, kind: "method", slug: "softmax", name: "Softmax", action: "update", actor: "llm", reason: "x" }]);
-    expect(html).toContain("1시간 전 · ");
+  it("한 줄 행(10-07 통일 3묶음) — 전폭 행은 시각 상대 · 절대 한 줄 병기, 좁은 행은 상대만(절대는 title) · 행 높이 32 · 절 제목은 FS_BADGE 11 자간 0.8", () => {
+    const r: FeedRow = { ...base, kind: "method", slug: "softmax", name: "Softmax", action: "update", actor: "llm", reason: "x" };
+    expect(renderLine(r)).toContain("1시간 전 · ");
+    const html = render([r]);
+    expect(html).toContain(">1시간 전<");
+    expect(html).not.toContain("1시간 전 · ");
     expect(html).not.toContain("font-size:10px");
     expect(html).toContain("min-height:32px;padding:0 8px");
     expect(html).toMatch(/<h2 style="font-size:11px;font-weight:600;letter-spacing:0.8px;text-transform:uppercase/);
+  });
+
+  it("최근 3건 + '모두 보기 N →' /status/feed(2026-10-19 한 화면 — 전체는 드릴다운)", () => {
+    const rows: FeedRow[] = Array.from({ length: 5 }, (_, i) => ({ ...base, kind: "method" as const, slug: `m${i}`, name: `개념${i}`, action: "update", actor: "llm" as const }));
+    const html = render(rows, 1387);
+    expect(html.match(/>개념\d</g) ?? []).toHaveLength(3);
+    expect(html).toContain('href="/status/feed"');
+    expect(html).toContain(">모두 보기 1387 →<");
   });
 
   it("분야 행은 /tasks/<slug> 링크 — kind로 경로가 갈린다", () => {
@@ -114,7 +139,10 @@ describe("EntityFeedSection", () => {
     expect(html).toContain("future_action");
   });
 
-  it("0건이면 섹션 자체가 없다 — 제목조차 렌더되지 않는다", () => {
-    expect(render([])).toBe("");
+  it("0건이어도 제목 + '없음' — 자리가 사라지면 2열 격자가 흔들린다(2026-10-19 · 인박스 0건 흐름 규칙과 같다)", () => {
+    const html = render([]);
+    expect(html).toContain("페이지 갱신");
+    expect(html).toContain(">없음<");
+    expect(html).toContain(">모두 보기 0 →<");
   });
 });

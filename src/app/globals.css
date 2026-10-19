@@ -166,6 +166,23 @@ h1 { font-size: 31px; }
   }
 }
 
+/* /status 한 화면 2열(2026-10-19 — 목적 "상태 살피기": Few "single screen"·Shneiderman "overview first, details on demand").
+   열 비율·분기·간격은 홈 2단(.home-cols)과 같은 값(home-scale.ts 정본 — 황금비 1.618 · 우열 최소 300 · 분기 960 · 블록 24 · 열 32).
+   960 아래는 한 열(마크업 순서 = 세로 순서 — 왼쪽 열이 먼저). 한 줄짜리 격자라 행 간격은 한 열일 때만 쓰인다(= 절 간격 GAP.block).
+   tests/home/home-css-scale.test.ts가 숫자를 표와 대조한다. */
+.status-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--home-gap-2, 24px);
+}
+@media (min-width: 960px) {
+  .status-cols {
+    grid-template-columns: minmax(0, 1.618fr) minmax(300px, 1fr);
+    gap: var(--home-gap-3, 32px);
+    align-items: start;
+  }
+}
+
 /* 스포트라이트·판단 대기(2026-10-02 홈 재설계 스펙 §5 요소 6·9·11·12) — 인라인 style이 못 쓰는 가상 요소·상태만 둔다.
    치수·색 값은 컴포넌트가 home-scale.ts·기존 CSS 변수에서 받는다(여기 숫자·새 --home-* 변수를 두지 않는다). */
 /* 대상 링크의 ::after가 카드 전체를 덮는다 — 카드 전체가 한 클릭 대상(Inclusive Components "Cards").
