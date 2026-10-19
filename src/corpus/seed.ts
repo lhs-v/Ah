@@ -16,6 +16,7 @@ export async function seedCorpus(db: Db): Promise<void> {
       title: c.title,
       publicationDate: c.publicationDate,
       venue: c.venue,
+      entry: { via: "seed", by: "job" }, // 부팅 시드(instrumentation) — 사람이 고른 순간이 아니다
     });
     // 선정 메타 백필: 새 행(전부 null)과 재수록(구 이정표 실물화분) 양쪽에 같은 규칙을 건다.
     // corpusAxis null = 미백필 센티널. 한 번 채워진 뒤 entries.ts를 수정해도 재동기화하지 않는다

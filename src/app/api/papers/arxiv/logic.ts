@@ -28,7 +28,7 @@ export async function createArxivPaper(db: Db, body: unknown): Promise<ArxivPape
   if (arxivId === null) return { status: 400, body: { error: ARXIV_INPUT_ERROR } };
 
   const whyNote = normalizeWhyNote((body as { whyNote?: unknown } | null)?.whyNote);
-  const { id, existing } = await createExternalPaper(db, { arxivId });
+  const { id, existing } = await createExternalPaper(db, { arxivId, entry: { via: "dock_arxiv", by: "user" } });
   // 새 논문이면 그대로 붙이고, 이미 있던 논문이면 **비어 있을 때만** 채운다(§5b) — 같은 ID를 다시
   // 넣는 것은 생성이 아니라 조회이고, 그 자리에서 예전 이유를 지우는 것은 사람의 뜻이 아니다
   // (기존 행의 메타를 덮지 않는다는 createExternalPaper의 규율과 같은 판단).

@@ -82,7 +82,8 @@ describe("행동 본체", () => {
     const [row] = await db.select().from(paperCaptures).where(eq(paperCaptures.id, open.id));
     expect(row).toMatchObject({ paperId, resolvedBy: "arxiv", undoneAt: null });
     const [p] = await db.select().from(papers).where(eq(papers.id, paperId));
-    expect(p).toMatchObject({ arxivId: "2401.00001", whyNote: "학회 논문을 비교하다가" });
+    // 입장 경로(0068): 대화가 데려온 논문 · 들인 손은 arXiv ID를 넣은 사람
+    expect(p).toMatchObject({ arxivId: "2401.00001", whyNote: "학회 논문을 비교하다가", entryVia: "chat_capture", entryBy: "user" });
     expect((await retryCapture(db, open.id, { arxivId: "2401.00001" })).status).toBe(409);
     expect((await loadInboxCounts(db)).repair).toBe(1); // 여정 카드 하나만 남는다
   });

@@ -67,7 +67,10 @@ describe("capturePaper — 생성", () => {
     expect(r.status).toBe("created");
     expect(r.url).toBe(`https://ah.lhs-v.com/papers/${r.paperId}`);
     const [p] = await db.select().from(papers).where(eq(papers.id, r.paperId!));
-    expect(p).toMatchObject({ kind: "external", status: "processing", arxivId: "2312.11805", whyNote: "MoE 라우팅을 묻다가 나왔다" });
+    expect(p).toMatchObject({
+      kind: "external", status: "processing", arxivId: "2312.11805", whyNote: "MoE 라우팅을 묻다가 나왔다",
+      entryVia: "chat_capture", entryBy: "agent", // 입장 경로(0068)
+    });
     expect((await db.select().from(ingestJobs)).map((j) => j.step)).toEqual(["fetch_pdf"]);
     expect(await ledger(db)).toEqual([expect.objectContaining({
       id: r.captureId, paperId: r.paperId, refRaw: "arXiv:2312.11805", resolvedBy: "arxiv", why: "MoE 라우팅을 묻다가 나왔다",

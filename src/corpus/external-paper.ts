@@ -12,11 +12,14 @@
  * 코퍼스 메타 백필(corpus_axis 등)은 시드만의 관심사라 여기 두지 않고 seedCorpus에 남긴다.
  */
 import { and, eq, inArray } from "drizzle-orm";
-import { papers, ingestJobs } from "@/db/schema";
+import { papers, ingestJobs, type EntryBy, type EntryVia } from "@/db/schema";
 import type { Db } from "@/db/client";
 
 export type ExternalPaperSeed = {
   arxivId: string;
+  /** 입장 경로(papers.entry_via·entry_by — 0068) — **필수**: 호출처가 빠뜨리면 tsc가 막는다(공용 입구라 경로를 스스로 알 수 없다).
+   *  새 행에만 적고, 같은 arxiv_id 행이 이미 있으면 덮지 않는다(들어온 경로는 처음 한 번의 사실이다). */
+  entry: { via: EntryVia; by: EntryBy };
   /** 없으면 null — 수집(metadata 스텝)이 채운다. 독의 arXiv 경로는 제목을 모른 채 들어온다. */
   title?: string | null;
   publicationDate?: string | null;
@@ -47,6 +50,8 @@ export async function createExternalPaper(db: Db, seed: ExternalPaperSeed): Prom
         publicationDate: seed.publicationDate ?? null,
         arxivId: seed.arxivId,
         venue: seed.venue ?? null,
+        entryVia: seed.entry.via,
+        entryBy: seed.entry.by,
       })
       .returning();
     row = inserted;

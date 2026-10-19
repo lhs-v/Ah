@@ -42,7 +42,8 @@ export async function retryCapture(db: Db, id: string, body: unknown, now: Date 
   if (!row) return { status: 404, body: NOT_FOUND };
   if (row.paperId !== null || row.undoneAt !== null) return { status: 409, body: { error: "이미 처리된 포착입니다" } };
   const existing = await findExisting(db, { arxivId });
-  const paperId = existing ? existing.id : (await createExternalPaper(db, { arxivId })).id;
+  // 입장 경로: 대화가 데려온 논문이고(chat_capture), 서재에 들인 손은 arXiv ID를 넣은 사람이다(user).
+  const paperId = existing ? existing.id : (await createExternalPaper(db, { arxivId, entry: { via: "chat_capture", by: "user" } })).id;
   // 행이 그 사이 다른 요청으로 풀렸으면 덮지 않는다(조건부 UPDATE — 둘째 요청은 0행).
   const updated = await db.update(paperCaptures).set({ paperId, resolvedBy: "arxiv" })
     .where(and(eq(paperCaptures.id, id), isNull(paperCaptures.paperId), isNull(paperCaptures.undoneAt)))

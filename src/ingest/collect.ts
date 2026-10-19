@@ -20,6 +20,9 @@ export async function collectPaper(db: Db, input: CollectInput): Promise<Collect
     kind: "external", status: "processing",
     title: input.title ?? null, arxivId: input.arxivId ?? null, s2Id: input.s2Id ?? null,
     openAccessPdfUrl: input.openAccessPdfUrl ?? null,
+    // 입장 경로(0068) — 이 함수의 소비처는 /api/papers/collect 하나이고, 그 API를 부르는 곳은 사람이 누르는 [+ 수집]
+    // (collect-button·그래프 팝오버)뿐이다.
+    entryVia: "gap_collect", entryBy: "user",
   }).returning();
   await db.insert(ingestJobs).values({ paperId: row.id, step: "fetch_pdf" });
   return { result: "queued", paperId: row.id };

@@ -15,6 +15,9 @@ describe("createPaperFromUpload", () => {
     const [paper] = await db.select().from(papers);
     expect(paper.id).toBe(id);
     expect(paper.status).toBe("processing");
+    expect(paper.kind).toBe("uploaded");
+    expect(paper.entryVia).toBe("dock_pdf"); // 입장 경로(0068)
+    expect(paper.entryBy).toBe("user");
     expect(fs.existsSync(paper.pdfPath!)).toBe(true);
     const [job] = await db.select().from(ingestJobs);
     expect(job.step).toBe("extract");

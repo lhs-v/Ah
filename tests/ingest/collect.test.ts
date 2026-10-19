@@ -20,6 +20,8 @@ describe("collectPaper — 인용 따라 수집 (§3.2)", () => {
     expect(paper.arxivId).toBe("2312.00001");
     expect(paper.title).toBe("Test Paper Title");
     expect(paper.s2Id).toBe("S2ABC");
+    expect(paper.entryVia).toBe("gap_collect"); // 입장 경로(0068)
+    expect(paper.entryBy).toBe("user");
 
     const [job] = await db.select().from(ingestJobs);
     expect(job.step).toBe("fetch_pdf");

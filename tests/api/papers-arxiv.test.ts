@@ -18,6 +18,8 @@ describe("createArxivPaper", () => {
     const rows = await db.select().from(papers);
     expect(rows).toHaveLength(1);
     expect(rows[0].arxivId).toBe("2312.11805");
+    expect(rows[0].entryVia).toBe("dock_arxiv"); // 입장 경로(0068)
+    expect(rows[0].entryBy).toBe("user");
   });
 
   it("링크·버전 접미도 정규화해 받는다(서버 재검증)", async () => {

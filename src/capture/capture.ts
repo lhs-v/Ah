@@ -207,7 +207,7 @@ export async function capturePaper(
   if (ident.arxivId === null) {
     return { status: "unresolved", captureId: await record(db, input, null, "none", now, false), title: ident.title };
   }
-  const created = await createExternalPaper(db, { arxivId: ident.arxivId });
+  const created = await createExternalPaper(db, { arxivId: ident.arxivId, entry: { via: "chat_capture", by: "agent" } });
   await appendWhyNote(db, created.id, input.why, now);
   const captureId = await record(db, input, created.id, ident.resolvedBy, now, false);
   return {

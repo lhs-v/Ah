@@ -14,6 +14,7 @@ describe("seedCorpus", () => {
     expect(rows.every((p) => p.kind === "external")).toBe(true);
     expect(rows.every((p) => p.status === "processing")).toBe(true);
     expect(rows.every((p) => p.isMilestone === false)).toBe(true); // 지위는 플랜 B가 부여
+    expect(rows.every((p) => p.entryVia === "seed" && p.entryBy === "job")).toBe(true); // 입장 경로(0068)
     const first = rows.find((p) => p.arxivId === CORPUS[0].arxivId)!;
     expect(first.fields).toEqual(CORPUS[0].fields);
     expect(first.corpusAxis).toBe(CORPUS[0].axis);
@@ -46,6 +47,7 @@ describe("seedCorpus", () => {
     expect(same[0].fields).toEqual(c.fields); // 백필됨
     expect(same[0].corpusAxis).toBe(c.axis);
     expect(same[0].status).toBe("ready"); // 기존 상태는 건드리지 않음
+    expect(same[0].entryVia).toBeNull(); // 입장 경로도 덮지 않는다 — 기존 행은 0068 백필의 몫
   });
 
   it("pdfPath가 이미 있으면 fetch_pdf를 큐잉하지 않는다", async () => {
