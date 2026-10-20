@@ -13,7 +13,7 @@ import type { TermKey } from "./terms";
 
 /** 전역 nav 바 고정 높이(px) — nav.tsx가 이 값으로 렌더하고, 뷰포트 고정 화면(지도)이
  *  캔버스 높이 계산(calc(100vh - NAV_BAR_H))에 같은 값을 소비한다(이중 산정 방지).
- *  구성: 상하 패딩 6+6 + 콘텐츠 32(⌘K 버튼 minHeight) + 하단 보더 1 = 45. */
+ *  구성: 상하 패딩 6+6 + 콘텐츠 32(우측 상태 점 링크 minHeight CHIP_MIN_H — 2026-10-20 전엔 ⌘K 버튼) + 하단 보더 1 = 45. */
 export const NAV_BAR_H = 45;
 
 export type NavTab = {

@@ -1,18 +1,34 @@
 "use client";
 
-// 글로벌 내비(G-3 C) — 상단 고정 바 5칸: Home·Library·Graph·Explore·Inbox + 우측 ⌘K.
+// 글로벌 내비(G-3 C) — 상단 고정 바 5칸: Home·Library·Graph·Explore·Inbox + 우측 유틸리티 자리(운영 상태 점).
 // 탭 목록은 nav-tabs.ts 단일 원천(슬림 변형 slim-nav.tsx와 공유), 라벨은 terms.ts(t) 소비.
 // Explore는 /tasks·/concepts·/venues·/authors 어디서든 active(클릭 목적지=/tasks, Fields 기본 탭).
-// (/status는 주목적 아님 — 내비 제외. 진입은 홈 상태 줄의 "운영 상태 →" 링크·⌘K "Status", /status/jobs는 /status 안의 링크·⌘K "Jobs". §10 · audit A96.)
-// ⌘K 버튼은 커스텀 이벤트("palette:open")를 던져 CommandPalette가 연다(느슨한 결합).
+// (/status는 주목적 아님 — 탭이 아니다(G-3 결정 유지). 2026-10-20: 우측 유틸리티 자리의 상태 점이 /status로 간다(NN/g utility
+//  navigation — 자주 하는 일은 탭, 운영 상태는 바 끝 작은 자리). /status/jobs는 /status 안의 링크·⌘K "Jobs". §10 · audit A96.)
+// 상태 점 = 홈 경보 줄과 같은 판단(nav-status.ts navStatusOf ← loadHomeAlert) — layout이 값만 props로 준다(이 파일은 클라라
+//   로더를 import하지 않는다). 옛 "검색 ⌘K" 버튼은 뺐다(2026-10-20) — ⌘K/Ctrl+K 단축키와 "palette:open" 이벤트(리더 슬림 바의
+//   ⌘K 버튼)는 command-palette.tsx에 그대로다.
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { NAV_TABS, NAV_BAR_H, isNavTabActive } from "./nav-tabs";
+import type { NavStatusTone } from "./nav-status";
 import { t, tKo } from "./terms";
-import { FS, FS_BADGE } from "@/app/home/home-scale";
+import { CHIP_MIN_H, DOT_D, FS, FS_BADGE, GAP, RADIUS } from "@/app/home/home-scale";
 
-export default function Nav({ inboxCount = 0 }: { inboxCount?: number }) {
+/** 점 색 — 기존 변수만(홈 경보 줄: action=--err · info=--accent-gold, 정상=--ok). */
+const TONE_COLOR: Record<NavStatusTone, string> = { ok: "var(--ok)", warn: "var(--accent-gold)", bad: "var(--err)" };
+
+export default function Nav({
+  inboxCount = 0,
+  statusTone,
+  statusText,
+}: {
+  inboxCount?: number;
+  // 기본값을 두지 않는다 — "이상 없음" 문구의 원천은 nav-status.ts NAV_STATUS_OK 한 곳(이 파일은 클라라 그 값을 import하지 않는다).
+  statusTone: NavStatusTone;
+  statusText: string;
+}) {
   const pathname = usePathname();
   // 몰입 화면 예외는 리더 하나뿐(G-3 3라운드 — 사용자 "왜 그래프에서 nav 포맷이 바뀌나"):
   //   리더 /papers/[id]만 글로벌 바를 숨기고 슬림 바 안 SlimNavTabs가 인라인 대체한다.
@@ -82,38 +98,33 @@ export default function Nav({ inboxCount = 0 }: { inboxCount?: number }) {
           </Link>
         );
       })}
-      <button
-        onClick={() => window.dispatchEvent(new CustomEvent("palette:open"))}
-        aria-label="커맨드 팔레트 열기 (Ctrl+K)"
+      {/* 유틸리티 자리 — 운영 상태 점(색) + 낱말(색만으로 말하지 않는다). 경보 문구는 title(호버)과 접근 이름에.
+          접근 이름은 보이는 낱말로 시작한다(WCAG 2.5.3 label in name — 음성 명령 "운영 상태 클릭"이 닿게). */}
+      <Link
+        href="/status"
+        data-status-tone={statusTone}
+        title={statusText}
+        aria-label={`${tKo("status")} — ${statusText}`}
         style={{
           marginLeft: "auto",
-          minHeight: 32,
+          minHeight: CHIP_MIN_H,
           fontSize: FS[0],
-          padding: "4px 10px",
-          borderRadius: 6,
-          border: "1px solid var(--border)",
-          background: "var(--bg)",
+          padding: `0 ${GAP.inner}px`,
+          borderRadius: RADIUS,
+          textDecoration: "none",
           color: "var(--muted)",
-          cursor: "pointer",
           display: "flex",
           alignItems: "center",
-          gap: 6,
+          gap: GAP.inner,
+          whiteSpace: "nowrap",
         }}
       >
-        <span>검색</span>
-        <kbd
-          style={{
-            fontSize: FS_BADGE,
-            fontFamily: "inherit",
-            border: "1px solid var(--border)",
-            borderRadius: 4,
-            padding: "0 4px",
-            color: "var(--muted)",
-          }}
-        >
-          ⌘K
-        </kbd>
-      </button>
+        <span
+          aria-hidden
+          style={{ width: DOT_D, height: DOT_D, borderRadius: DOT_D / 2, background: TONE_COLOR[statusTone], flex: "0 0 auto" }}
+        />
+        {tKo("status")}
+      </Link>
     </nav>
   );
 }

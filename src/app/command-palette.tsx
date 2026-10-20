@@ -1,6 +1,6 @@
 "use client";
 
-// ⌘K 커맨드 팔레트(스펙 §6) — 전역 점프. ⌘K/Ctrl+K 또는 nav의 "palette:open" 이벤트로 열림.
+// ⌘K 커맨드 팔레트(스펙 §6) — 전역 점프. ⌘K/Ctrl+K 또는 "palette:open" 이벤트(리더 슬림 바 ⌘K 버튼)로 열림.
 // 소스 /api/palette 1회 fetch 세션 캐시. 매칭은 matchNodes(singularity) 재사용(빈 질의=최근 논문 몇 개).
 // 키보드: ↑↓ 이동·Enter 이동·Esc 닫기. 접근성: role=listbox/option·포커스 트랩·활성 옵션 aria-selected.
 // 오버레이·행 스타일은 기존 팝오버/카드 다크 토큰만(새 스타일 발명 없음).
@@ -74,7 +74,8 @@ export default function CommandPalette() {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
 
-  // 열기(⌘K/Ctrl+K + nav 이벤트). 입력·textarea 포커스 중 단축키는 브라우저 기본 존중 위해 여전히 가로챔
+  // 열기(⌘K/Ctrl+K + "palette:open" 이벤트 — 전역 바의 ⌘K 버튼은 2026-10-20에 상태 점으로 바뀌었고, 이벤트는 리더 슬림 바
+  // ⌘K 버튼이 던진다. 버튼이 하나도 없어도 단축키로 열린다). 입력·textarea 포커스 중 단축키는 브라우저 기본 존중 위해 여전히 가로챔
   // (⌘K는 전역 관례라 입력 중에도 연다 — 단, 팔레트 자체 입력은 아래 onKeyDown이 처리).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
