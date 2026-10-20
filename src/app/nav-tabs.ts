@@ -26,9 +26,10 @@ export const NAV_TABS: NavTab[] = [
   { term: "home", href: "/", activePrefixes: ["/"] },
   { term: "library", href: "/library", activePrefixes: ["/library"] },
   { term: "graph", href: "/graph", activePrefixes: ["/graph"] },
-  // Explore 정면 목적지 = /tasks(Tasks가 기본 탭 — LensTabs가 6렌즈 전환 담당). /benchmarks는 감사 B5 A112에서 추가(전엔 어느 칸도 활성되지 않았다).
+  // Explore 정면 목적지 = /concepts(2026-10-20 — 전엔 /tasks). 근거: 사용자의 중심은 앵커·개념이다(10-01 /concepts 재설계 ·
+  //   10-19 결정). 렌즈 사이 이동은 LensTabs(7칸)가 맡는다. /benchmarks는 감사 B5 A112에서 추가(전엔 어느 칸도 활성되지 않았다).
   // /anchors는 2026-10-20 렌즈 줄 첫 칸이 되며 추가(앵커 화면에서 Explore 탭이 켜진다).
-  { term: "explore", href: "/tasks", activePrefixes: ["/anchors", "/tasks", "/concepts", "/benchmarks", "/venues", "/authors", "/institutions"] },
+  { term: "explore", href: "/concepts", activePrefixes: ["/anchors", "/tasks", "/concepts", "/benchmarks", "/venues", "/authors", "/institutions"] },
   { term: "inbox", href: "/inbox", activePrefixes: ["/inbox"] },
 ];
 

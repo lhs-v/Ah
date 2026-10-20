@@ -5,9 +5,9 @@ import { NAV_TABS, isNavTabActive } from "@/app/nav-tabs";
 const tab = (term: string) => NAV_TABS.find((t) => t.term === term)!;
 
 describe("NAV_TABS", () => {
-  it("5칸: Home·Library·Graph·Explore·Inbox — Explore 목적지는 /tasks", () => {
+  it("5칸: Home·Library·Graph·Explore·Inbox — Explore 목적지는 /concepts(2026-10-20, 전엔 /tasks)", () => {
     expect(NAV_TABS.map((t) => t.term)).toEqual(["home", "library", "graph", "explore", "inbox"]);
-    expect(tab("explore").href).toBe("/tasks");
+    expect(tab("explore").href).toBe("/concepts");
   });
 });
 

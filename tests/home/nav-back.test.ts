@@ -119,13 +119,13 @@ describe("backLinkRedundant (G-3 3라운드 — 운영면 dedup 전면화)", () 
     expect(backLinkRedundant("/", NAV_TAB_HREFS)).toBe(true); // 구 inbox "← Home"
     expect(backLinkRedundant("/library", NAV_TAB_HREFS)).toBe(true); // 구 reconcile·gaps·authors 폴백
     expect(backLinkRedundant("/graph", NAV_TAB_HREFS)).toBe(true);
-    expect(backLinkRedundant("/tasks", NAV_TAB_HREFS)).toBe(true); // Explore 정면 목적지
+    expect(backLinkRedundant("/concepts", NAV_TAB_HREFS)).toBe(true); // Explore 정면 목적지(2026-10-20, 전엔 /tasks)
   });
   it("컨텍스트 실린 복귀·nav 밖 경로는 생존", () => {
     expect(backLinkRedundant("/library?venue=neurips", NAV_TAB_HREFS)).toBe(false); // 필터 보존
     expect(backLinkRedundant("/status", NAV_TAB_HREFS)).toBe(false); // venues/confirm·gaps 폴백(nav 밖)
     expect(backLinkRedundant("/papers/p1", NAV_TAB_HREFS)).toBe(false); // 다른 논문 복귀
-    expect(backLinkRedundant("/concepts", NAV_TAB_HREFS)).toBe(false); // 렌즈 상세(Explore href는 /tasks)
+    expect(backLinkRedundant("/tasks", NAV_TAB_HREFS)).toBe(false); // 렌즈 칸(Explore href는 /concepts)
   });
 });
 

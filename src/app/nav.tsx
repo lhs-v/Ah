@@ -2,7 +2,7 @@
 
 // 글로벌 내비(G-3 C) — 상단 고정 바 5칸: Home·Library·Graph·Explore·Inbox + 우측 유틸리티 자리(운영 상태 점).
 // 탭 목록은 nav-tabs.ts 단일 원천(슬림 변형 slim-nav.tsx와 공유), 라벨은 terms.ts(t) 소비.
-// Explore는 /tasks·/concepts·/venues·/authors 어디서든 active(클릭 목적지=/tasks, Fields 기본 탭).
+// Explore는 렌즈 7곳(/anchors·/tasks·/concepts·/benchmarks·/venues·/authors·/institutions) 어디서든 active(클릭 목적지=/concepts — 2026-10-20, 전엔 /tasks).
 // (/status는 주목적 아님 — 탭이 아니다(G-3 결정 유지). 2026-10-20: 우측 유틸리티 자리의 상태 점이 /status로 간다(NN/g utility
 //  navigation — 자주 하는 일은 탭, 운영 상태는 바 끝 작은 자리). /status/jobs는 /status 안의 링크·⌘K "Jobs". §10 · audit A96.)
 // 상태 점 = 홈 경보 줄과 같은 판단(nav-status.ts navStatusOf ← loadHomeAlert) — layout이 값만 props로 준다(이 파일은 클라라
