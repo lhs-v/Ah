@@ -182,7 +182,7 @@ export async function GET(req?: Request) {
     { label: t("jobs"), href: "/status/jobs", keywords: "jobs job 잡 관리 데몬 상한 지금 실행 curate llm 정책" },
     // 큐레이터 제안 전용 화면(2026-10 — 잡 관리에서 이사). "큐레이터 제안" 옛 이름도 검색 별칭으로 남긴다.
     { label: t("conceptProposals"), href: inboxHref("concept"), keywords: "concept proposals 개념 제안 큐레이터 제안 curate 병합 폐기 분리 개명" },
-    { label: t("review"), href: "/review", keywords: "review 리뷰 기억 회수 하이라이트 메모 복습" },
+    // /review(기억 회수)는 2026-10-20 은퇴 — 하이라이트 회수는 홈 스포트라이트 "하이라이트 회수" 카드·논문 페이지 하이라이트 탭.
     // 앵커 공간: 앵커 관리(순서·색·승격 미리보기) — 레일·지도 범례 링크 말고도 ⌘K에서 바로.
     { label: t("anchors"), href: "/anchors", keywords: "anchors anchor 앵커 관리 축 순서 색 승격 미리보기" },
     // 스포트라이트 점수 내역(2026-10-02 홈 재설계 §7) — 홈 카드 ⋯ "왜 이 카드인가"·목록 "모두 보기" 말고도 ⌘K에서 바로.

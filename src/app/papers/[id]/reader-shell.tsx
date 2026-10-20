@@ -56,10 +56,13 @@ const SAVE_DEBOUNCE_MS = 1000; // 이어읽기 저장 디바운스(§3.6 Task 6)
 // H-1e 2차(PDF→개요 역방향): revealNoteSection — PDF 앵커 밑줄 클릭 시 개요 탭의 해당 섹션으로 스크롤+펄스.
 //   PaperTabs가 채운다(개요 탭 활성화 + note-sec-{key}로 scrollIntoView). 개요 탭 밖이면 탭을 전환하고 이동.
 //   방향이 반대다: jumpTo/highlightAnchor는 개요→PDF, revealNoteSection은 PDF→개요.
+// revealHighlights(2026-10-20 /review 은퇴): 헤더 "다음 행동"의 회수 단계(정리·재검토)가 같은 논문의 하이라이트 탭을 연다.
+//   PaperTabs가 채운다(탭 소유자). 전엔 /review?paper=로 나갔다.
 type JumpBridge = {
   jumpTo: ((page: number, yRatio: number) => void) | null;
   highlightAnchor: ((page: number, quote: string) => void) | null;
   revealNoteSection: ((sectionKey: string) => void) | null;
+  revealHighlights: (() => void) | null;
 };
 export const ReaderBridgeContext = createContext<JumpBridge | null>(null);
 
@@ -67,7 +70,7 @@ export const ReaderBridgeContext = createContext<JumpBridge | null>(null);
 export function ReaderBridgeProvider({ children }: { children: ReactNode }) {
   // 안정 참조 1개 — 셸이 .jumpTo·.highlightAnchor를 세팅, 탭·칩이 호출. 값 변경이 리렌더를 유발하지 않도록 ref 유사.
   // revealNoteSection은 PaperTabs가 세팅(개요 탭 소유), anchor-layer 밑줄 클릭이 호출(PDF→개요 역방향).
-  const bridge = useRef<JumpBridge>({ jumpTo: null, highlightAnchor: null, revealNoteSection: null });
+  const bridge = useRef<JumpBridge>({ jumpTo: null, highlightAnchor: null, revealNoteSection: null, revealHighlights: null });
   return <ReaderBridgeContext.Provider value={bridge.current}>{children}</ReaderBridgeContext.Provider>;
 }
 

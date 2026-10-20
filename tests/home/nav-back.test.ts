@@ -15,7 +15,8 @@ describe("isInternalFrom", () => {
     expect(isInternalFrom("/benchmarks/aime-2024")).toBe(true);
     expect(isInternalFrom("/")).toBe(true);
     expect(isInternalFrom("/graph?mode=venue&h=2019")).toBe(true);
-    expect(isInternalFrom("/review?paper=p1")).toBe(true);
+    // /review(기억 회수)는 2026-10-20 은퇴 — 복귀처가 아니다(옛 주소는 next.config redirect로 홈).
+    expect(isInternalFrom("/review?paper=p1")).toBe(false);
   });
   it("외부 URL·스킴 상대·미지 경로를 거부한다(주입 방지)", () => {
     expect(isInternalFrom("https://evil.example")).toBe(false);
@@ -44,8 +45,8 @@ describe("withFrom", () => {
   it("해시(#hl-…)는 쿼리 뒤로 보존한다", () => {
     expect(withFrom("/papers/p1#hl-h1", "/")).toBe("/papers/p1?from=%2F#hl-h1");
   });
-  it("복습 화면을 원문에서 돌아올 컨텍스트로 보존한다", () => {
-    expect(withFrom("/papers/p1#hl-h1", "/review?paper=p1")).toBe("/papers/p1?from=%2Freview%3Fpaper%3Dp1#hl-h1");
+  it("목록 화면을 원문에서 돌아올 컨텍스트로 보존한다(해시와 함께)", () => {
+    expect(withFrom("/papers/p1#hl-h1", "/spotlight?kind=highlight")).toBe("/papers/p1?from=%2Fspotlight%3Fkind%3Dhighlight#hl-h1");
   });
   it("무효 current면 원본 href 그대로", () => {
     expect(withFrom("/papers/p1", "https://evil.example")).toBe("/papers/p1");
@@ -99,7 +100,7 @@ describe("backLabel", () => {
     expect(backLabel("/papers/p1")).toBe("← Paper");
     expect(backLabel("/inbox?stream=citation")).toBe("← Inbox"); // 구 /reconcile 등 처리 화면은 인박스 흐름이 됐다(2026-10-04)
     expect(backLabel("/benchmarks/aime-2024")).toBe("← Benchmarks");
-    expect(backLabel("/review?paper=p1")).toBe("← Review");
+    expect(backLabel("/review?paper=p1")).toBe("← Back"); // 2026-10-20 은퇴 — 라벨 표에서도 빠졌다
     expect(backLabel("/status/jobs")).toBe("← Jobs"); // 두 세그먼트 목적지(감사 B5 리뷰) — "← Status"가 아니다
     expect(backLabel("/status")).toBe("← Status");
     // /status 드릴다운(2026-10-19) — 거기서 간 논문·엔티티의 복귀는 요약(/status)이 아니라 그 목록으로 읽힌다.

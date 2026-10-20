@@ -20,6 +20,12 @@ export type PaperNextAction = {
    * 부른다. href는 브리지가 없을 때의 폴백(논문 페이지 자신)으로만 남는다.
    */
   anchor?: string;
+  /**
+   * kind "review" 전용 — 같은 논문 페이지의 하이라이트 탭(revealHighlights 브리지). anchor와 같은 이유로 링크가 아니라
+   * 버튼이다(탭 전환은 같은 라우트 안의 일). href는 브리지가 없을 때의 폴백(논문 페이지 자신).
+   * 2026-10-20 /review(기억 회수) 은퇴 — 전엔 /review?paper=로 나갔다.
+   */
+  tab?: "highlights";
 };
 
 export type PaperNextActionInput = {
@@ -41,7 +47,7 @@ export type PaperNextActionInput = {
 /**
  * 개인 연구 루프에서 한 논문을 열었을 때의 다음 행동을 결정한다.
  * 우선순위는 복구 → 도착 확인 → 이어 읽기 → 기억 회수 → 탐색으로 고정하고,
- * 기억 회수 단계 안에서만 신호별로 목적지가 갈린다(하이라이트 → 노트, 리뷰 라운드 1 I-2).
+ * 기억 회수 단계 안에서만 신호별로 목적지가 갈린다(하이라이트 탭 → 노트 절, 리뷰 라운드 1 I-2).
  * 이 함수는 DB/localStorage를 읽지 않고, 서버와 클라이언트 모두에서 같은 규칙을 쓴다.
  */
 export function getPaperNextAction(input: PaperNextActionInput): PaperNextAction {
@@ -84,15 +90,15 @@ export function getPaperNextAction(input: PaperNextActionInput): PaperNextAction
     };
   }
 
-  // 회수 단계는 목적지가 둘로 갈린다(리뷰 라운드 1, I-2). /review?paper=는 **하이라이트만**
-  // 보여주므로 하이라이트 없이 이 화면으로 보내면 빈 피드가 뜬다 — 신호마다 실제로 그것이 있는
-  // 화면으로 보낸다: 하이라이트→/review · 노트→개요 탭의 정리 노트 절(개요가 기본 탭이라
-  // 해시만으로 닿는다).
+  // 회수 단계는 목적지가 둘로 갈린다(리뷰 라운드 1, I-2) — 신호마다 실제로 그것이 있는 자리로 보낸다:
+  // 하이라이트 → 같은 논문의 하이라이트 탭(하이라이트 없이 보내면 빈 목록이 뜬다) · 노트 → 개요 탭의 정리 노트 절.
+  // 2026-10-20: 하이라이트 쪽 목적지였던 /review?paper=(기억 회수 화면)가 은퇴해 같은 페이지 탭 전환(tab 브리지)이 됐다.
   if (input.highlightCount > 0) {
     return {
       kind: "review",
       label: "정리·재검토",
-      href: withFrom(`/review?paper=${encodeURIComponent(input.paperId)}`, input.from),
+      href: paperHref,
+      tab: "highlights",
       reason: "이 논문에서 남긴 하이라이트와 메모를 다시 확인합니다.",
     };
   }

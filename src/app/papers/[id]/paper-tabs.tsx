@@ -118,8 +118,13 @@ export default function PaperTabs({
       revealCancelRef.current(); // 이전 폴링 취소(연타)
       revealCancelRef.current = revealNoteSectionInDom(sectionKey);
     };
+    // 헤더 "다음 행동"의 회수 단계(정리·재검토) — 하이라이트 탭으로 전환(2026-10-20 /review 은퇴: 전엔 다른 화면으로 나갔다).
+    bridge.revealHighlights = () => setActive("highlights");
     return () => {
-      if (bridge) bridge.revealNoteSection = null;
+      if (bridge) {
+        bridge.revealNoteSection = null;
+        bridge.revealHighlights = null;
+      }
       revealCancelRef.current();
     };
   }, [bridge]);

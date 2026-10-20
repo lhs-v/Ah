@@ -116,7 +116,7 @@ export const INBOX_RAIL_W = RAIL_W;
 export const PAGE_PAD = 16;
 
 // ── 깊이 읽기 화면(2026-10-07 목적 기반 통일 2묶음 — 홈 비율 설계 스펙 §2 표 "깊이 읽기" 행) ─────────────────────────────
-// 엔티티 상세 5면(/authors|benchmarks|concepts|tasks|institutions/[slug])·/review·논문 페이지 노트 열은 "훑어 고르기"가 아니라
+// 엔티티 상세 5면(/authors|benchmarks|concepts|tasks|institutions/[slug])·논문 페이지 노트 열(옛 /review는 2026-10-20 은퇴)은 "훑어 고르기"가 아니라
 // 긴 글을 읽는 화면이라 틀·글 열·본문 글자가 따로 선다. 표·연결 목록("훑어 고르기" 재료)은 글 열 밖 틀 전폭(READ_FRAME_W).
 /** 읽기 틀 폭 — Atlassian page layout fixed-narrow 864("장문용"). 8pt(864 = 8×108). 옛 860·/review의 1120 자리. */
 export const READ_FRAME_W = 864;

@@ -42,7 +42,6 @@ export const TERM = {
   venueConfirm: { en: "Venue Confirm", ko: "출처 확정" }, // 감사 B5 A98: 출처/게재처/venue → "출처" 하나(판정)
   // G-3 3라운드: 홈 우측 추천 블록명(구 관측 일지 "다음 읽기" 행의 승격형).
   nextRead: { en: "Next Read", ko: "다음 읽기" },
-  review: { en: "Review", ko: "기억 회수" },
   anchors: { en: "Anchors", ko: "앵커" }, // 앵커 공간 — /anchors h1·백링크(nav-back)·⌘K 페이지 항목
   // 큐레이터 제안 — ⌘K 항목·/status/jobs curate 절의 인박스 링크(2026-10-04: 처리는 인박스 concept 흐름, 구 전용 화면은 redirect).
   conceptProposals: { en: "Concept Proposals", ko: "개념 제안" },
@@ -56,7 +55,7 @@ export type TermKey = keyof typeof TERM;
 
 /**
  * 동작 문구 표(감사 B5 A99) — 같은 동작을 화면마다 다른 말로 부르던 링크 라벨의 단일 원천. 한국어만(본문 어휘).
- *   openPaper: 논문 페이지로 가는 링크 — 구 "허브 열기 →"(지도 카드)·"논문 보기"(인용 팝오버)·"본문에서 보기 →"(기억 회수)·
+ *   openPaper: 논문 페이지로 가는 링크 — 구 "허브 열기 →"(지도 카드)·"논문 보기"(인용 팝오버)·"본문에서 보기 →"(구 기억 회수 — 2026-10-20 은퇴)·
  *              "보기 →"(수집 버튼)·"방금 올린 논문 →"(구 서재 업로드 폼)를 하나로.
  *   autoHandled: 사람이 CLI를 돌릴 필요가 없는 백그라운드 처리 안내(구: 화면에 `npm run notes:run`류 명령을 노출 — A104).
  */

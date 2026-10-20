@@ -20,7 +20,7 @@ const ALLOWED_PREFIXES = [
   "/benchmarks", // 벤치마크 플랜 Task 6 — 상세발 ?from이 여기 없으면 withFrom에서 조용히 탈락한다
   "/venues",
   "/inbox",
-  "/review",
+  // /review(기억 회수)는 2026-10-20 은퇴(next.config redirect → 홈) — 복귀처가 아니다.
   // 구 처리 화면(/reconcile·/venues/confirm·/concepts/proposals)은 인박스가 대신하고 2026-10-05에 지워져 복귀처가 아니다 — 인박스
   // 흐름(/inbox?stream=…)이 그 자리다(라벨 "← Inbox").
   "/gaps",
@@ -75,7 +75,6 @@ export function backLabel(target: string): string {
     "/benchmarks": "benchmarks",
     "/venues": "venues",
     "/inbox": "inbox",
-    "/review": "review",
     "/gaps": "gaps",
     "/authors": "authors",
     "/status": "status",

@@ -231,19 +231,7 @@ describe("엔티티 상세 5면 — 틀 READ_FRAME_W·PAGE_PAD(옛 860·'1rem') 
   });
 });
 
-describe("/review — 읽기 틀(1묶음의 1120에서 864로) · 인용문·메모·해설 글 열 · 인용 본문 글자", () => {
-  const text = src("app", "review", "page.tsx");
-  const body = code(text);
-  it("main은 READ_FRAME_W·PAGE_PAD, 글 열은 READ_MEASURE_W 셋(인용문·메모·해설), 인용 본문은 FS_READ·READ_LINE_H", () => {
-    expect(body).toContain('<main style={{ maxWidth: READ_FRAME_W, margin: "0 auto", padding: PAGE_PAD }}>');
-    expect(body.match(/maxWidth: READ_MEASURE_W/g)).toHaveLength(3);
-    expect(body).toContain("fontSize: FS_READ, lineHeight: READ_LINE_H");
-    expect(text).toMatch(/import \{ FS, FS_BADGE, FS_READ, PAGE_PAD, READ_FRAME_W, READ_LINE_H, READ_MEASURE_W \} from "@\/app\/home\/home-scale"/);
-  });
-  it("옛 값(1120 상수·860·'1rem'·15/1.65 리터럴)이 없다", () => {
-    for (const bad of ["CONTENT_MAX_W", "860", '"1rem"', "fontSize: 15,", "1.65"]) expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
-  });
-});
+// /review(기억 회수) 읽기 틀 핀은 2026-10-20 화면 은퇴와 함께 걷었다(삭제 계약은 tests/jobs/retired-names.test.ts).
 
 describe("리더 /papers/[id] — 세로 스택 분기 TWO_COL_MIN_W(옛 900)", () => {
   it("reader-shell의 미디어 쿼리가 분기 − 1(홈·인박스 min-width 960과 같은 경계)로 적혀 있다", () => {

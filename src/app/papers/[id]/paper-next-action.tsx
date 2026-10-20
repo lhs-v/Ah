@@ -48,12 +48,15 @@ export default function PaperNextAction({ base, initialAction }: Props) {
 
   // 노트 단계 — PaperTabs가 채운 revealNoteSection(개요 탭 전환 + 요소 폴링 + 스크롤·펄스)을 부른다.
   // 브리지가 아직/전혀 없으면 href로 이동해 최소한 논문 개요에는 닿게 한다(조용한 무동작 금지).
+  // 회수 단계(tab: highlights)도 같은 라우트 안의 탭 전환이라 같은 모양 — revealHighlights 브리지(2026-10-20 /review 은퇴).
   const anchor = action.anchor;
+  const tab = action.tab;
   const href = action.href;
-  const revealNote = useCallback(() => {
+  const reveal = useCallback(() => {
     if (anchor && bridge?.revealNoteSection) bridge.revealNoteSection(anchor);
+    else if (tab === "highlights" && bridge?.revealHighlights) bridge.revealHighlights();
     else window.location.assign(href);
-  }, [anchor, bridge, href]);
+  }, [anchor, tab, bridge, href]);
 
   const ctaSkin = { background: ACCENT[action.kind] };
 
@@ -78,12 +81,12 @@ export default function PaperNextAction({ base, initialAction }: Props) {
         </div>
         <div style={{ marginTop: 2, fontSize: FS[0], color: "var(--text)", lineHeight: 1.45 }}>{action.reason}</div>
       </div>
-      {/* anchor가 붙은 단계(노트)는 **같은 라우트 안의 탭 전환**이라 링크로는 닿지 않는다 —
-          버튼으로 revealNoteSection 브리지를 부른다(리뷰 라운드 2). 그 외는 기존 링크 그대로.
+      {/* anchor가 붙은 단계(노트)·tab이 붙은 단계(회수 — 하이라이트 탭)는 **같은 라우트 안의 탭 전환**이라 링크로는 닿지 않는다 —
+          버튼으로 revealNoteSection·revealHighlights 브리지를 부른다(리뷰 라운드 2 · 2026-10-20). 그 외는 기존 링크 그대로.
           버튼 리셋은 fontFamily만 상속시킨다: `font: "inherit"` 단축 속성은 cta의 fontSize·fontWeight까지
           되돌려 노트 CTA만 작고 보통 굵기로 떨어진다(리뷰 라운드 3). 순서도 cta 앞이어야 한다. */}
-      {action.anchor ? (
-        <button type="button" onClick={revealNote} style={{ fontFamily: "inherit", ...cta, border: "none", cursor: "pointer", ...ctaSkin }}>
+      {action.anchor || action.tab ? (
+        <button type="button" onClick={reveal} style={{ fontFamily: "inherit", ...cta, border: "none", cursor: "pointer", ...ctaSkin }}>
           {action.label} →
         </button>
       ) : (

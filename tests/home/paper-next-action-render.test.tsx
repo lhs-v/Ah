@@ -59,12 +59,16 @@ describe("PaperNextAction — CTA 요소", () => {
     expect(style.indexOf("font-family:inherit")).toBeLessThan(style.indexOf("font-size:13px"));
   });
 
-  it("링크로 닿는 단계는 그대로 <a>다", () => {
+  // 2026-10-20 /review 은퇴: 회수 단계도 같은 페이지 하이라이트 탭 전환(revealHighlights 브리지)이라 노트 단계와 같은 버튼.
+  it("회수 단계(하이라이트)는 버튼으로 선다 — /review로 나가지 않는다", () => {
     const review = render({ highlightCount: 1 });
-    expect(review).toContain("<a ");
-    expect(review).not.toContain("<button");
-    expect(review).toContain("/review?paper=paper-1");
+    expect(review).toContain("정리·재검토");
+    expect(review).toContain("<button");
+    expect(review).not.toContain("<a ");
+    expect(review).not.toContain("/review");
+  });
 
+  it("링크로 닿는 단계는 그대로 <a>다", () => {
     const explore = render({});
     expect(explore).toContain("<a ");
     expect(explore).not.toContain("<button");

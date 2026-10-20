@@ -57,12 +57,15 @@ describe("getPaperNextAction", () => {
     expect(action.href).toContain("/papers/paper-1?resume=1");
   });
 
-  // 리뷰 라운드 1(I-2): 회수 단계의 목적지는 신호마다 다르다 — /review?paper=는 하이라이트만
-  // 보여주므로 하이라이트 없이 거기로 보내면 빈 피드가 뜬다.
-  it("하이라이트가 있을 때만 /review로 보낸다", () => {
+  // 리뷰 라운드 1(I-2): 회수 단계의 목적지는 신호마다 다르다 — 하이라이트 탭은 하이라이트만
+  // 보여주므로 하이라이트 없이 거기로 보내면 빈 목록이 뜬다.
+  // 2026-10-20 /review 은퇴: 목적지는 같은 논문의 하이라이트 탭(tab 브리지) · href는 브리지 부재 시 폴백(논문 페이지 자신).
+  it("하이라이트가 있을 때만 하이라이트 탭으로 보낸다", () => {
     const action = getPaperNextAction({ ...base, highlightCount: 1 });
     expect(action.kind).toBe("review");
-    expect(action.href).toContain("/review?paper=paper-1");
+    expect(action.tab).toBe("highlights");
+    expect(action.href).toBe("/papers/paper-1?from=%2Flibrary");
+    expect(action.href).not.toContain("/review");
   });
 
   // 리뷰 라운드 2: 노트 단계의 도착은 **해시가 아니라 anchor + revealNoteSection 브리지**다.
@@ -87,7 +90,7 @@ describe("getPaperNextAction", () => {
     expect(getPaperNextAction(base).anchor).toBeUndefined();
   });
 
-  it("하이라이트가 노트를 이긴다(둘 다 있을 때 목적지는 /review)", () => {
+  it("하이라이트가 노트를 이긴다(둘 다 있을 때 목적지는 하이라이트 탭)", () => {
     expect(getPaperNextAction({ ...base, highlightCount: 1, hasNoteSummary: true }).kind).toBe("review");
   });
 
