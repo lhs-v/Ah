@@ -12,8 +12,8 @@ describe("NAV_TABS", () => {
 });
 
 describe("isNavTabActive", () => {
-  it("Explore는 렌즈 6곳 어디서든 active(감사 B5 A112 — /benchmarks 추가)", () => {
-    for (const p of ["/tasks", "/tasks/nlp", "/concepts", "/concepts/moe", "/venues", "/venues/confirm", "/authors", "/benchmarks", "/benchmarks/aime", "/institutions", "/institutions/mit"]) {
+  it("Explore는 렌즈 7곳 어디서든 active(감사 B5 A112 — /benchmarks 추가 · 2026-10-20 /anchors 추가)", () => {
+    for (const p of ["/anchors", "/tasks", "/tasks/nlp", "/concepts", "/concepts/moe", "/venues", "/venues/confirm", "/authors", "/benchmarks", "/benchmarks/aime", "/institutions", "/institutions/mit"]) {
       expect(isNavTabActive(p, tab("explore")), p).toBe(true);
     }
     expect(isNavTabActive("/library", tab("explore"))).toBe(false);

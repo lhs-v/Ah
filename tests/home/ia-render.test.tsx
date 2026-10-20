@@ -16,9 +16,10 @@ const wrap = (el: React.ReactElement) =>
   renderToStaticMarkup(<AppRouterContext.Provider value={routerStub}>{el}</AppRouterContext.Provider>);
 const read = (p: string) => fs.readFileSync(path.join(process.cwd(), "src", "app", p), "utf8");
 
-describe("렌즈 탭 6칸", () => {
-  it("Tasks·Concepts·Benchmarks·Venues·Authors·Institutions — 현재 칸만 aria-current", () => {
-    expect(LENSES.map((l) => l.href)).toEqual(["/tasks", "/concepts", "/benchmarks", "/venues", "/authors", "/institutions"]);
+// 2026-10-20: 첫 칸 앵커(/anchors) — 6칸 → 7칸(사용자 결정 "추천대로").
+describe("렌즈 탭 7칸", () => {
+  it("Anchors·Tasks·Concepts·Benchmarks·Venues·Authors·Institutions — 현재 칸만 aria-current", () => {
+    expect(LENSES.map((l) => l.href)).toEqual(["/anchors", "/tasks", "/concepts", "/benchmarks", "/venues", "/authors", "/institutions"]);
     const html = wrap(<LensTabs current="benchmarks" />);
     for (const href of LENSES.map((l) => l.href)) expect(html).toContain(`href="${href}"`);
     expect(html.match(/aria-current="page"/g) ?? []).toHaveLength(1);
@@ -26,9 +27,21 @@ describe("렌즈 탭 6칸", () => {
     expect(html).toContain(">Tasks<");
     expect(html).toContain(">Institutions<");
   });
-  it("/benchmarks·/institutions 목록이 렌즈 탭을 단다", () => {
+  it("첫 칸은 앵커 — /anchors에서 그 칸만 aria-current", () => {
+    expect(LENSES[0]).toEqual({ term: "anchors", href: "/anchors" });
+    const html = wrap(<LensTabs current="anchors" />);
+    expect(html.match(/aria-current="page"/g) ?? []).toHaveLength(1);
+    expect(html.match(/<a[^>]*>Anchors</)?.[0]).toContain('aria-current="page"');
+    expect(html.indexOf(">Anchors<")).toBeLessThan(html.indexOf(">Tasks<"));
+  });
+  it("/benchmarks·/institutions·/anchors 목록이 렌즈 탭을 단다", () => {
     expect(read("benchmarks/page.tsx")).toContain('<LensTabs current="benchmarks" />');
     expect(read("institutions/page.tsx")).toContain('<LensTabs current="institutions" />');
+    // 앵커 화면: 백링크(렌즈 칸·nav 탭이 덮는 맨 경로면 숨김) 다음 LensTabs, 그 다음 본문 — 다른 렌즈 목록과 같은 틀.
+    const anchors = read("anchors/page.tsx");
+    expect(anchors).toContain("backLinkRedundant(from, [...NAV_TAB_HREFS, ...LENSES.map((l) => l.href)])");
+    expect(anchors.indexOf('<LensTabs current="anchors" />')).toBeGreaterThan(-1);
+    expect(anchors.indexOf('<LensTabs current="anchors" />')).toBeLessThan(anchors.indexOf("<AnchorsClient"));
   });
 });
 
