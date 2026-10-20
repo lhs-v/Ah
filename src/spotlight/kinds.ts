@@ -42,10 +42,13 @@ export function isKindId(x: unknown): x is KindId {
  * - halfLifeDays: 정의돼 있으면 FAMILY_HALF_LIFE_DAYS 대신 이 값(null = 감쇠·만료 없음). null과 undefined는 뜻이 다르므로
  *   읽는 쪽은 `??`가 아니라 `!== undefined`로 가른다(R27 — `??`면 null이 갈래 값으로 떨어진다).
  * - seenRecoverDays: 본 횟수 할인이 원복되는 주기(일). 없으면 발견 갈래 14일, 그 밖은 원복 없음(score.ts seenRecoverDaysOf).
+ * - rarityExempt: true면 희소 요인(같은 종류가 n장이면 1/√n)을 적용하지 않는다. 희소는 기계가 한 번에 많이 내는 종류(인용 급증·개념 병합)가
+ *   목록을 덮지 않게 하는 장치인데, 대화 포착은 한 대화에서 여러 편이 **한꺼번에** 오는 것이 정상이라 그 수로 깎으면 바로 그 카드가
+ *   사라진다(2026-10-20 실측: 6편 × 0.41 → 0.34, 홈 목록 0장). 사용자 결정 "포착 점수는 따로 모델링".
  */
 export type KindMeta = {
   id: KindId; family: Family; base: number; label: string; auto: boolean; describe: string;
-  halfLifeDays?: number | null; seenRecoverDays?: number;
+  halfLifeDays?: number | null; seenRecoverDays?: number; rarityExempt?: boolean;
 };
 
 // 기본값은 스펙 §3 표 그대로. 변화 갈래(library·world)를 발견 갈래보다 높게 둔 이유: 변화는 놓치면 사라지고 발견은 다시 나온다.
@@ -107,7 +110,7 @@ export const KIND_META: Record<KindId, KindMeta> = {
   // 포착 고유 요인(재포착 횟수 = 크기 · 정리 노트 준비 전 낮춤 · 열어 보면 닫힘)은 수집기 collectors/capture.ts가 싣는다.
   // 자동 표지는 끈다(auto false): 이 카드는 "누가 바꿨나"가 아니라 "대화에서 왔다"를 말하고, 낱말이 이미 그 출처를 말한다.
   // 행동 하나 [되돌리기](load.ts actionOf — POST /api/capture/<원장 id>/undo).
-  captured_from_chat: { id: "captured_from_chat", family: "mine",      base: 0.7,  label: "대화에서 들어온 논문", auto: false, seenRecoverDays: 14,
+  captured_from_chat: { id: "captured_from_chat", family: "mine",      base: 0.7,  label: "대화에서 들어온 논문", auto: false, seenRecoverDays: 14, rarityExempt: true,
                         describe: "대화에서 다룬 논문 — 열어 보면 닫히고, 정리 노트가 준비되면 다시 한 번 알린다" },
   // ── 읽을 거리(10-07 시안 C · 2차 8종) — 변화가 아니라 지도 위 논문·저자·개념의 **내용**(collectors/reading.ts). 반감기 null(사실이 늙지
   // 않는다 — 재료가 바뀌면 키가 바뀌어 새 카드, 옛 키는 expireMissing이 닫는다) · 본 횟수 원복 30일(한 번 본 내용은 한 달 뒤 다시 — 내 기록

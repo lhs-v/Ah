@@ -117,7 +117,7 @@ export function scoreDrafts(
     const factors: CardFactors = {
       kind: KIND_META[d.kind].base,
       magnitude: n <= 1 || med === undefined || !Number.isFinite(d.magnitudeRaw) ? 1 : magnitudeFactor(d.magnitudeRaw, med),
-      rarity: rarityFactor(n),
+      rarity: KIND_META[d.kind].rarityExempt ? 1 : rarityFactor(n), // 예외 종류(kinds.ts rarityExempt — 대화 포착)는 수로 깎지 않는다
       distance: distanceFactor(sig(d)),
       verify: clamp(Number.isFinite(d.verify) ? d.verify : 1, 1, VERIFY_MAX),
       ...(d.demote !== undefined ? { demote: clamp(Number.isFinite(d.demote) ? d.demote : 1, 0, 1) } : {}),

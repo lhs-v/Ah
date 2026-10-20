@@ -103,6 +103,18 @@ describe("기본 점수 요인", () => {
     expect(rarityFactor(100)).toBe(0.4);
   });
 
+  it("희소 예외(kinds.ts rarityExempt) — 대화 포착은 같은 종류가 몇 장이어도 rarity 1(2026-10-20: 한 대화 6편이 1/√6로 깎여 홈 목록 0장)", () => {
+    expect(KIND_META.captured_from_chat.rarityExempt).toBe(true);
+    expect(KIND_IDS.filter((k) => KIND_META[k].rarityExempt)).toEqual(["captured_from_chat"]);
+    const out = scoreDrafts(
+      [draft("c1", "captured_from_chat", 1), draft("c2", "captured_from_chat", 1), draft("c3", "captured_from_chat", 2),
+       draft("m1", "concept_merge", 1), draft("m2", "concept_merge", 1)],
+      () => NO_SIG,
+    );
+    expect(out.filter((o) => o.kind === "captured_from_chat").map((o) => o.factors.rarity)).toEqual([1, 1, 1]);
+    expect(out.filter((o) => o.kind === "concept_merge").map((o) => o.factors.rarity)).toEqual([1 / Math.sqrt(2), 1 / Math.sqrt(2)]);
+  });
+
   it("distanceFactor — 기록 0 = 1.0 · 가산 · 1.5 상한", () => {
     expect(distanceFactor(NO_SIG)).toBe(1);
     expect(distanceFactor({ ...NO_SIG, isAnchorEntity: true })).toBeCloseTo(1.4, 10);
