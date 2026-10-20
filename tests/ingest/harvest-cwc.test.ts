@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { and, asc, eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { areas, tasks, methods, paperTasks, paperMethods, paperRepos, paperArtifacts, papers, activityLog, entitySections, paperRankHistory } from "@/db/schema";
-import { syncCwcTaxonomy, seedCwcMethods, harvestCwcPaper, harvestCwcBatch, countDescriptionChanges, logCwcDescriptionChanges, type CwcHarvestDeps } from "@/ingest/harvest-cwc";
+import { syncCwcTaxonomy, seedCwcMethods, harvestCwcPaper, harvestCwcBatch, countDescriptionChanges, logCwcDescriptionChanges, upsertCwcMethod, type CwcHarvestDeps } from "@/ingest/harvest-cwc";
 import type { BenchEval, CwcArea, CwcTask, CwcMethod, CwcPaper } from "@/ingest/cwc";
 
 const AREA: CwcArea = { cwcId: "6", name: "Audio", description: "d" };
@@ -82,6 +82,28 @@ describe("CWC 개념 slug — 예약어(/concepts/proposals 정적 경로)는 �
     const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
     await harvestCwcPaper(db, { paper: async () => ({ ...CWC_PAPER, methods: [{ cwcId: "50", name: "Proposals", slug: "proposals" }] }) }, p.id);
     expect((await db.select().from(methods)).map((m) => m.slug)).toEqual(["proposals-2"]);
+  });
+});
+
+describe("upsertCwcMethod — slug 충돌 두 갈래(2026-10-20 실사고: 노트가 만든 개념과 CWC 메서드가 같은 slug)", () => {
+  it("cwc_id 없는 같은 slug 행은 입양(cwc_id만 붙고 이름·origin 그대로) · 다른 cwc_id의 같은 slug면 -cwc-<id> 접미로 새 행 · 같은 cwc_id면 이름 갱신", async () => {
+    const db = await createTestDb();
+    const [auto] = await db.insert(methods).values({ name: "Test Time Training", slug: "test-time-training", origin: "auto", status: "active" }).returning();
+    const adopted = await upsertCwcMethod(db, { cwcId: "1092", name: "Test-Time Training", slug: "test-time-training" });
+    expect(adopted).toBe(auto.id);
+    let rows = await db.select().from(methods);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ cwcId: "1092", name: "Test Time Training", origin: "auto" });
+    // 같은 cwc_id로 다시 — 이름 갱신(CWC 정본 이름), 행 수 그대로
+    expect(await upsertCwcMethod(db, { cwcId: "1092", name: "Test-Time Training (TTT)", slug: "test-time-training" })).toBe(auto.id);
+    rows = await db.select().from(methods);
+    expect(rows[0].name).toBe("Test-Time Training (TTT)");
+    // 다른 cwc_id인데 slug가 같으면 결정적 접미
+    const other = await upsertCwcMethod(db, { cwcId: "2000", name: "TTT variant", slug: "test-time-training" });
+    rows = await db.select().from(methods);
+    expect(rows).toHaveLength(2);
+    expect(rows.find((r) => r.id === other)?.slug).toBe("test-time-training-cwc-2000");
+    expect(await upsertCwcMethod(db, { cwcId: "2000", name: "TTT variant", slug: "test-time-training" })).toBe(other); // 재실행 멱등
   });
 });
 

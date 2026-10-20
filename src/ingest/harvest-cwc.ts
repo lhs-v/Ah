@@ -91,6 +91,33 @@ export async function syncCwcTaxonomy(
 
 /** CWC 메서드 214종 시드 — cwcId 기준 upsert(promoted는 cwcId null이라 불가침).
  * methods=총 upsert 수, descriptionChanges=upstream이 고친 원천 설명 수(첫 수확 제외). */
+/** CWC 메서드 한 건의 lazy upsert — id를 돌려준다. 충돌 두 갈래를 가른다(2026-10-20 실사고: 노트가 자동으로 만든 개념 "Test Time Training"
+ *  (slug test-time-training, cwc_id 없음)이 있는 상태에서 CWC가 같은 slug의 메서드를 내자 `on conflict (cwc_id)`가 slug 유니크 위반을 못 받아
+ *  cwc 단계가 3회 실패했다):
+ *   ① cwc_id가 같은 행 → 이름만 갱신.
+ *   ② slug가 같은데 cwc_id가 **없는** 행(노트·사람이 만든 같은 개념) → 그 행을 **입양**(cwc_id를 붙인다 — slug 같음 = 정규화 이름 같음 = 같은 개념.
+ *      이름·origin·절은 그대로 둔다 — 사람·노트가 쓴 것을 CWC가 덮지 않는다).
+ *   ③ slug가 같은데 다른 cwc_id의 행 → 새 행을 `<slug>-cwc-<cwc_id>`로(결정적 — 재실행에 같은 값).
+ *  시드(seedCwcMethods)와 논문 수확(harvestCwcPaper)이 같은 함수를 쓴다. */
+export async function upsertCwcMethod(db: Db, m: { cwcId: string; name: string; slug: string }): Promise<string> {
+  const slug = pickFreeConceptSlug(m.slug);
+  const [byCwc] = await db.select({ id: methods.id }).from(methods).where(eq(methods.cwcId, m.cwcId));
+  if (byCwc) {
+    await db.update(methods).set({ name: m.name }).where(eq(methods.id, byCwc.id));
+    return byCwc.id;
+  }
+  const [bySlug] = await db.select({ id: methods.id, cwcId: methods.cwcId }).from(methods).where(eq(methods.slug, slug));
+  if (bySlug && bySlug.cwcId == null) {
+    await db.update(methods).set({ cwcId: m.cwcId }).where(eq(methods.id, bySlug.id));
+    return bySlug.id;
+  }
+  const finalSlug = bySlug ? `${slug}-cwc-${m.cwcId}` : slug;
+  const [row] = await db.insert(methods)
+    .values({ cwcId: m.cwcId, name: m.name, slug: finalSlug, origin: "cwc", status: "active" })
+    .returning({ id: methods.id });
+  return row.id;
+}
+
 export async function seedCwcMethods(
   db: Db,
   fetchPage: (page: number) => Promise<{ methods: CwcMethod[]; nextPage: number | null }>,
@@ -107,17 +134,15 @@ export async function seedCwcMethods(
     for (const m of ms) {
       // upstream slug가 개념 예약어(/concepts/proposals 등 정적 경로)면 충돌 사다리로 비켜 둔다(reserved-concept-slugs.ts —
       // 결정적이라 재실행·논문 수확의 lazy upsert와 같은 값).
-      const slug = pickFreeConceptSlug(m.slug);
       // 위 syncCwcTaxonomy와 같은 계약 — 이 경로도 entity_sections를 건드리지 않는다.
-      await db.insert(methods).values({ ...m, slug, origin: "cwc", status: "active" }).onConflictDoUpdate({
-        target: methods.cwcId,
-        set: {
-          name: m.name, slug, fullName: m.fullName, description: m.description,
-          areaCwcId: m.areaCwcId, introducedYear: m.introducedYear,
-          sourcePaperArxivId: m.sourcePaperArxivId, codeSnippetUrl: m.codeSnippetUrl,
-          imageUrl: m.imageUrl,
-        },
-      });
+      // 행 확보(cwc_id 일치 → 갱신 · slug 충돌은 입양/접미 — upsertCwcMethod) 뒤 CWC 서술 칸을 채운다(이름·slug는 upsertCwcMethod 몫).
+      const id = await upsertCwcMethod(db, { cwcId: m.cwcId, name: m.name, slug: m.slug });
+      await db.update(methods).set({
+        fullName: m.fullName, description: m.description,
+        areaCwcId: m.areaCwcId, introducedYear: m.introducedYear,
+        sourcePaperArxivId: m.sourcePaperArxivId, codeSnippetUrl: m.codeSnippetUrl,
+        imageUrl: m.imageUrl,
+      }).where(eq(methods.id, id));
       total++;
     }
     page = nextPage;
@@ -265,13 +290,7 @@ export async function harvestCwcPaper(
     taskIds.push(row.id);
   }
   const methodIds: string[] = [];
-  for (const m of meta.methods) {
-    const [row] = await db.insert(methods)
-      .values({ cwcId: m.cwcId, name: m.name, slug: pickFreeConceptSlug(m.slug), origin: "cwc", status: "active" }) // 예약어 비키기 — 시드와 같은 규칙
-      .onConflictDoUpdate({ target: methods.cwcId, set: { name: m.name } })
-      .returning({ id: methods.id });
-    methodIds.push(row.id);
-  }
+  for (const m of meta.methods) methodIds.push(await upsertCwcMethod(db, m));
   await db.transaction(async (tx) => {
     // cwc 행만 교체 — 수동 승인 행(source='manual')은 보존한다.
     await tx.delete(paperTasks).where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.source, "cwc")));

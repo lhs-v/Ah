@@ -22,6 +22,8 @@ const META: PaperMeta = {
   fieldsOfStudy: [], tldr: null, doi: null, openAccessPdfUrl: null, publicationVenue: null,
 };
 
+import { RATE_MAX_ATTEMPTS, retryDelayFor } from "@/ingest/queue";
+
 describe("runNextJob", () => {
   it("pending 잡이 없으면 false", async () => {
     const db = await createTestDb();
@@ -95,12 +97,12 @@ describe("runNextJob", () => {
     expect(await runNextJob(db, {} as StepRegistry)).toBe(false);
   });
 
-  it("실패 시 지수 백오프로 run_after를 미룬다", async () => {
+  it("실패 시 지수 백오프로 run_after를 미룬다(레이트리밋이 아닌 일반 실패 — 429는 아래 별도 규칙)", async () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({}).returning();
     await db.insert(ingestJobs).values({ paperId: paper.id, step: "extract" });
     const registry = {
-      extract: vi.fn(async () => { throw new Error("429"); }),
+      extract: vi.fn(async () => { throw new Error("boom"); }),
       metadata: vi.fn(), reception: vi.fn(),
     } as unknown as StepRegistry;
     const before = Date.now();
@@ -110,6 +112,29 @@ describe("runNextJob", () => {
     // 1회 실패: 30초 * 2^0 = 30초 뒤
     expect(job.runAfter.getTime()).toBeGreaterThanOrEqual(before + 29_000);
     expect(job.runAfter.getTime()).toBeLessThan(before + 62_000);
+  });
+
+  it("레이트리밋(S2 429)은 3회 규칙이 아니라 2분 × n(상한 10분)·최대 12회 — 2026-10-20 75편 동시 인입에서 3편이 3회 만에 failed로 굳었다", async () => {
+    expect(retryDelayFor(1, true)).toBe(120_000);
+    expect(retryDelayFor(4, true)).toBe(480_000);
+    expect(retryDelayFor(9, true)).toBe(600_000);
+    expect(retryDelayFor(1, false)).toBe(30_000);
+    expect(RATE_MAX_ATTEMPTS).toBe(12);
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({}).returning();
+    await db.insert(ingestJobs).values({ paperId: paper.id, step: "metadata", attempts: 2 }); // 일반 규칙이면 이번이 마지막(3회)
+    const registry = {
+      metadata: vi.fn(async () => { throw new Error('Semantic Scholar 429: {"message": "Too Many Requests. Please wait and try again"}'); }),
+      extract: vi.fn(), reception: vi.fn(),
+    } as unknown as StepRegistry;
+    const before = Date.now();
+    await runNextJob(db, registry);
+    const [job] = await db.select().from(ingestJobs);
+    expect(job.status).toBe("pending"); // failed가 아니다 — 429는 고장이 아니라 "지금은 못 받음"
+    expect(job.attempts).toBe(3);
+    expect(job.runAfter.getTime()).toBeGreaterThanOrEqual(before + 359_000); // 2분 × 3
+    const [p] = await db.select().from(papers).where(eq(papers.id, paper.id));
+    expect(p.status).not.toBe("failed");
   });
 
   it("비필수 스텝(embed) 최종 실패 시 다음 스텝(reception)을 이어붙인다 — 사슬 은닉 정지 방지 (07-19)", async () => {
