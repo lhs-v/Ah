@@ -54,7 +54,10 @@ describe("생성처가 예약어를 기존 충돌 갈래로 태운다(구조)", 
   ])("%s", (file, needle) => {
     expect(read(file)).toContain(needle);
   });
-  it("harvest-cwc는 시드·수확 두 삽입 지점 모두", () => {
-    expect(read("src/ingest/harvest-cwc.ts").split("pickFreeConceptSlug(m.slug)").length - 1).toBeGreaterThanOrEqual(2);
+  it("harvest-cwc는 시드·수확 두 삽입 지점 모두 — 2026-10-20부터 둘 다 upsertCwcMethod 한 곳을 지나고, 사다리는 그 안에서 한 번", () => {
+    const src = read("src/ingest/harvest-cwc.ts");
+    expect(src.split("await upsertCwcMethod(db,").length - 1).toBeGreaterThanOrEqual(2); // 시드·논문 수확 두 호출처
+    expect(src.split("pickFreeConceptSlug(m.slug)").length - 1).toBe(1); // 사다리는 upsertCwcMethod 안 한 곳
+    expect(src.split("db.insert(methods)").length - 1).toBe(1); // methods 삽입은 그 함수뿐(다른 삽입 지점이 생기면 사다리를 우회할 수 있다)
   });
 });
