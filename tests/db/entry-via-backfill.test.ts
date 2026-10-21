@@ -21,7 +21,8 @@ async function applyFiles(pg: PGlite, files: string[]): Promise<void> {
 
 describe("입장 경로 0068", () => {
   it("어휘(값·순서) — 뒤에 덧붙이기만 한다", () => {
-    expect([...ENTRY_VIAS]).toEqual(["seed", "dock_pdf", "dock_arxiv", "gap_collect", "chat_capture"]);
+    // recommend = 추천 묶음 "+ 수집"(2026-10-21 · 0069 — 백필 없음, 뒤에 덧붙였다)
+    expect([...ENTRY_VIAS]).toEqual(["seed", "dock_pdf", "dock_arxiv", "gap_collect", "chat_capture", "recommend"]);
     expect([...ENTRY_BYS]).toEqual(["user", "agent", "job"]);
   });
 

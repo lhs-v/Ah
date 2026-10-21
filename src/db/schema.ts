@@ -11,6 +11,9 @@ import { CARD_STATUSES, FAMILIES, KIND_IDS, SUBJECT_KINDS } from "../spotlight/k
 import type { CardFactors, CardPayload } from "../spotlight/types";
 // 대화 포착 어휘(2026-10-19 MCP 커넥터 포착 §4-5). 상대 경로인 이유는 위 ../jobs/ids와 같다.
 import { CAPTURE_RESOLVED_BY, CAPTURE_SURFACES } from "../capture/vocab";
+// 추천 어휘·형(2026-10-21 추천 스펙 §2·§3). 상대 경로인 이유는 위 ../jobs/ids와 같다. types는 타입만 — 번들에서 지워진다.
+import { RECOMMEND_ACTIONS, RECOMMEND_EXCLUDED, RECOMMEND_SLOTS, RECOMMEND_TRIGGERS } from "../recommend/vocab";
+import type { CandidateSources, InterestProfile, PickComponents, ProfileSnapshot } from "../recommend/types";
 
 /** 메타데이터 해소 경로(인박스 여정 스펙 §3.2·§4.B) — metadata 스텝이 papers.meta_source에 기록한다.
  *  S2 경로 3종: arxiv_id = findArxivId 직접 경로(무음) · title_match = guessTitle 제목 검색 경로
@@ -27,11 +30,12 @@ export type MetaSource = (typeof META_SOURCES)[number];
 /** 입장 경로(2026-10-19 사용자 결정 — papers.entry_via·0068): 논문이 서재에 **어떤 경로로** 들어왔나. kind(uploaded/external)는
  *  출처의 두 갈래뿐이라 시드·업로드 독 arXiv·인용 빈틈 "+ 수집"·대화 포착이 전부 external로 같았다 — 그 색인 한 칸.
  *  seed = 코퍼스 시드(seedCorpus) · dock_pdf = 업로드 독 PDF(createPaperFromUpload) · dock_arxiv = 업로드 독 arXiv 입력
- *  (POST /api/papers/arxiv) · gap_collect = 인용 빈틈·그래프 "+ 수집"(collectPaper) · chat_capture = 대화 포착(src/capture/*).
+ *  (POST /api/papers/arxiv) · gap_collect = 인용 빈틈·그래프 "+ 수집"(collectPaper) · chat_capture = 대화 포착(src/capture/*)
+ *  · recommend = 추천 묶음의 "+ 수집"(collectPaper entry recommend — 2026-10-21 추천 스펙 §4, 백필 없음).
  *  쓰는 곳은 논문 **생성** 경로뿐이고(기존 행은 덮지 않는다), 전수는 트립와이어 tests/corpus/entry-via.test.ts가 지킨다.
  *  경로별 원장(paper_captures 등)은 그대로 두고 이 칸은 색인이다. 텍스트 enum이라 값 추가에 DDL이 없다 — 표시 문구는
  *  app/display-helpers.ts entryBadge 한 곳. null = 경로 미상(기본값을 두지 않는다 — 기본값은 새 행의 경로를 속인다). */
-export const ENTRY_VIAS = ["seed", "dock_pdf", "dock_arxiv", "gap_collect", "chat_capture"] as const;
+export const ENTRY_VIAS = ["seed", "dock_pdf", "dock_arxiv", "gap_collect", "chat_capture", "recommend"] as const;
 export type EntryVia = (typeof ENTRY_VIAS)[number];
 
 /** 입장의 행위자(papers.entry_by·0068) — user = 사람이 화면에서 · agent = 대화의 Claude(MCP 포착) · job = 잡·부팅 시드. null = 미상. */
@@ -1471,4 +1475,74 @@ export const paperCaptures = pgTable("paper_captures", {
 }, (t) => [
   index("paper_captures_paper_idx").on(t.paperId),
   index("paper_captures_captured_idx").on(t.capturedAt),
+]);
+
+// ── 추천(2026-10-21 "추천 — 관심 모델 기반" 스펙 §1~§5b · 0069 — 추가 전용) ─────────────────────────────────────────────
+// 쓰기는 src/recommend/* 한 곳(관심 모델 캐시는 스포트라이트 회차 말단과 recommend 잡, 후보 풀·묶음은 recommend 잡, 행동은 홈·/recommend의
+// [+ 수집](/api/papers/collect)·[관심 없음](/api/recommend/[id]/dismiss)) — ARCHITECTURE §2 소유권 표.
+
+// 관심 모델 캐시(스펙 §5 — 1행, pk 'default'). 매일 스포트라이트 회차 끝에 다시 계산한다(src/recommend/profile.ts). 없으면 recommend 잡이 계산한다.
+export const interestProfile = pgTable("interest_profile", {
+  id: text("id").primaryKey().default("default"),
+  profile: jsonb("profile").$type<InterestProfile>().notNull(),
+  computedAt: timestamp("computed_at").notNull(),
+});
+
+// 후보 풀(스펙 §2) — 서재 밖 논문 한 편 한 행(pk = S2 paperId). 세 원천(빈틈·피인용·S2 추천)의 합집합을 주 1회 잡이 보충한다.
+// 제외 행(excluded_reason)도 지우지 않고 남긴다 — 왜 안 나오는지가 진단 재료다. citation_count·counted_at은 이번 관측(S2를 이번에 읽은 값),
+// prev_*는 그 앞 관측(인용 속도 = 두 관측의 주당 증가 — src/recommend/rank.ts). detail_fetched_at = S2 /paper 상세(초록)를 받은 시각
+// (null = 아직 — 구조 점수 상위부터 회차당 80편). title_only = 초록 없이 제목만으로 임베딩했다(관심 점수 0.8배 — 스펙 §2).
+export const recommendationCandidates = pgTable("recommendation_candidates", {
+  s2Id: text("s2_id").primaryKey(),
+  arxivId: text("arxiv_id"),
+  title: text("title"),
+  abstract: text("abstract"),
+  year: integer("year"),
+  firstAuthor: text("first_author"), // S2 authors[0].name — 다양성 규칙(같은 1저자 최대 1편)
+  citationCount: integer("citation_count"),
+  countedAt: timestamp("counted_at"),
+  prevCitationCount: integer("prev_citation_count"),
+  prevCountedAt: timestamp("prev_counted_at"),
+  sources: jsonb("sources").$type<CandidateSources>().notNull(),
+  structural: real("structural").notNull().default(0),
+  detailFetchedAt: timestamp("detail_fetched_at"),
+  titleOnly: boolean("title_only").notNull().default(false),
+  embedding: jsonb("embedding").$type<number[]>(),
+  embeddingModel: text("embedding_model"),
+  firstSeenAt: timestamp("first_seen_at").notNull().defaultNow(),
+  lastSeenAt: timestamp("last_seen_at").notNull().defaultNow(),
+  excludedReason: text("excluded_reason", { enum: RECOMMEND_EXCLUDED }),
+});
+
+// 묶음(스펙 §3) — 한 번 뽑은 5편의 머리. profile = 그때의 중심·가중 스냅숏(벡터 없음 — 재현·진단용), pool_size = 순위에 든 후보 수.
+export const recommendationBatches = pgTable("recommendation_batches", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  trigger: text("trigger", { enum: RECOMMEND_TRIGGERS }).notNull(),
+  profile: jsonb("profile").$type<ProfileSnapshot>().notNull(),
+  poolSize: integer("pool_size").notNull(),
+  note: text("note"),
+});
+
+// 원장(스펙 §3·§6) — 묶음의 한 편 한 행. position = 묶음 안 순서(자리 → 점수). action null = 미처리(홈 블록이 보이는 행) ·
+// collected = [+ 수집](paper_id = 만들어졌거나 이미 있던 논문) · dismissed = [관심 없음](그 후보는 다음 풀에서 dismissed로 빠진다).
+export const recommendations = pgTable("recommendations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  batchId: uuid("batch_id").notNull().references(() => recommendationBatches.id, { onDelete: "cascade" }),
+  position: integer("position").notNull(),
+  s2Id: text("s2_id").notNull(),
+  arxivId: text("arxiv_id"),
+  title: text("title").notNull(),
+  year: integer("year"),
+  citationCount: integer("citation_count"),
+  slot: text("slot", { enum: RECOMMEND_SLOTS }).notNull(),
+  score: real("score").notNull(),
+  components: jsonb("components").$type<PickComponents>().notNull(),
+  reason: text("reason").notNull(),
+  shownAt: timestamp("shown_at"),
+  action: text("action", { enum: RECOMMEND_ACTIONS }),
+  actedAt: timestamp("acted_at"),
+  paperId: uuid("paper_id").references(() => papers.id, { onDelete: "set null" }),
+}, (t) => [
+  index("recommendations_batch_idx").on(t.batchId),
 ]);

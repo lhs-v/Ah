@@ -20,6 +20,7 @@ const ENTRY_LABEL: Record<Exclude<EntryVia, "chat_capture">, string> = {
   dock_pdf: "PDF 업로드",
   dock_arxiv: "arXiv 입력",
   gap_collect: "인용 빈틈 수집",
+  recommend: "추천", // 2026-10-21 추천 스펙 §4 — "추천(10-27)"
 };
 
 /**
