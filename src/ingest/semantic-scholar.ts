@@ -366,6 +366,23 @@ export async function s2RecommendForPaper(s2Id: string, limit: number): Promise<
   return list.map(toCandidatePaper).filter((p): p is S2CandidatePaper => p !== null);
 }
 
+/** 검색 원천 한 번에 받는 수(2026-10-21 추천 스펙 §5b "상위 20편"). */
+export const S2_SEARCH_LIMIT = 20;
+/** 검색 원천의 칸 — 초록이 응답에 와서 상세 호출 없이 바로 임베딩한다(1저자는 받지 않는다 — 브리프 2묶음 A 그대로). */
+const SEARCH_FIELDS = "paperId,title,year,citationCount,externalIds,abstract";
+
+/**
+ * 탐색 원천 "검색"(2026-10-21 추천 스펙 §5b · 2묶음 A) — 과제 중심의 이름(label)으로 최근 2년(yearFrom~yearFrom+1) 논문을 찾는다
+ * (`/paper/search` — 관련도 순, 상위 S2_SEARCH_LIMIT). 관문·재시도·키는 s2Get 그대로. 404·data 없음이면 빈 목록.
+ */
+export async function s2SearchRecent(label: string, yearFrom: number): Promise<S2CandidatePaper[]> {
+  const raw = await s2Get(
+    `/paper/search?query=${encodeURIComponent(label)}&year=${yearFrom}-${yearFrom + 1}&fields=${SEARCH_FIELDS}&limit=${S2_SEARCH_LIMIT}`,
+  );
+  const list: any[] = Array.isArray(raw?.data) ? raw.data : [];
+  return list.map(toCandidatePaper).filter((p): p is S2CandidatePaper => p !== null);
+}
+
 /** 인용 논문들이 본문에서 이 논문을 언급한 문장(컨텍스트)을 수집한다. 영향력 있는 인용 우선. */
 export async function s2CitationContexts(s2Id: string, limit: number): Promise<ReceptionItem[]> {
   const raw = await s2Get(

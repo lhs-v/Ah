@@ -1,7 +1,7 @@
 /**
  * 잡 레지스트리 전수 핀(설계 §2·§9) — 화면·데몬·이력·API가 전부 이 표를 읽는다.
  *   ① id 전수 = JOB_IDS(구 judge는 2026-09-24 은퇴), 메타는 JOB_META 그대로(레지스트리가 메타를 바꾸지 않는다)
- *   ② 실행 입구 짝: runRound가 있으면 회차(주기 잡 — 수확 6·curate·recommend — 와 일감 회차 잡 spotlight), 없으면 runOne(즉시·배치) — 데몬 디스패치 규칙
+ *   ② 실행 입구 짝: runRound가 있으면 회차(주기 잡 — 수확 6·curate — 와 일감 회차 잡 spotlight·recommend), 없으면 runOne(즉시·배치) — 데몬 디스패치 규칙
  *   ③ VERIFIER_FACTORIES 이름 ↔ verify.* 잡 1:1(검증기를 꽂고 잡을 빠뜨리면 빨강)
  *   ④ 수확 6잡은 HARVEST_RUNNERS를, spotlight는 spotlightRunners를, recommend는 recommendRunners를 그대로 싣는다
  *   ⑤ cheapBacklog 잡(웹 상태 표가 렌더마다 hasWork를 부르는 잡) = note·suggest·verify.*·spotlight — spotlight만 회차 잡이고
@@ -28,11 +28,11 @@ describe("JOB_REGISTRY", () => {
     }
   });
 
-  it("② runRound가 있으면 회차(periodic · 일감 회차 잡 spotlight), 없으면 runOne(immediate·batch) — 둘 다 있거나 둘 다 없는 잡은 없다", () => {
+  it("② runRound가 있으면 회차(periodic · 일감 회차 잡 spotlight·recommend), 없으면 runOne(immediate·batch) — 둘 다 있거나 둘 다 없는 잡은 없다", () => {
     for (const id of JOB_IDS) {
       const def = JOB_REGISTRY[id];
-      // spotlight는 batch 모드의 회차 잡이다 — 도는 때를 주기가 아니라 일감(hasWork)이 정하고, 한 번 돌면 전 종류를 다시 계산한다.
-      const round = def.mode === "periodic" || id === "spotlight";
+      // spotlight·recommend(2묶음)는 batch 모드의 회차 잡이다 — 도는 때를 주기가 아니라 일감(hasWork)이 정하고, 한 번 돌면 회차 전체가 한 단위다.
+      const round = def.mode === "periodic" || id === "spotlight" || id === "recommend";
       expect(typeof def.runRound, id).toBe(round ? "function" : "undefined");
       expect(typeof def.runOne, id).toBe(round ? "undefined" : "function");
     }

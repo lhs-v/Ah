@@ -25,7 +25,7 @@ export async function loadRankCandidates(db: Db, opts: { withUnembedded?: boolea
     prevCountedAt: recommendationCandidates.prevCountedAt, sources: recommendationCandidates.sources,
     structural: recommendationCandidates.structural, embedding: recommendationCandidates.embedding,
     embeddingModel: recommendationCandidates.embeddingModel, titleOnly: recommendationCandidates.titleOnly,
-    firstAuthor: recommendationCandidates.firstAuthor,
+    firstAuthor: recommendationCandidates.firstAuthor, llmHint: recommendationCandidates.llmHint,
   }).from(recommendationCandidates).where(cond);
   return rows.map(({ embeddingModel, ...r }) => ({ ...r, embedding: embeddingModel === model ? r.embedding : null }));
 }

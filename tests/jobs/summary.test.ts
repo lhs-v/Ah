@@ -186,16 +186,19 @@ describe("summarizeRun — 잡별 라벨 표", () => {
       .toBe("수집기 실패 13 · 오류: 수집기 전부 실패(13) — highlight: x");
   });
 
-  // recommend(2026-10-21 추천) — 주기 잡이라 단위 머리 없음. 입구(head)가 후보 수·묶음 편수(또는 건너뜀)·예산 소진을 먼저 말한다.
-  it("recommend: 후보·묶음 N편(또는 처리 안 된 묶음) · 예산 소진 · 자리 대체·새 후보·초록·임베딩·S2 호출·실패 — profileRebuilt는 싣지 않는다", () => {
+  // recommend(2026-10-21 추천) — 2묶음부터 batch 회차 잡이라 단위 머리 "회차 1"(spotlight와 같다). 입구(head)가 후보 수·묶음 편수(또는 건너뜀)·예산 소진을 잇는다.
+  it("recommend: 회차 · 후보·묶음 N편(또는 처리 안 된 묶음) · 예산 소진 · 자리 대체·새 후보·초록·임베딩·S2 호출·실패 — profileRebuilt는 싣지 않는다", () => {
     const base = {
       candidates: 42, added: 7, embedded: 5, s2Calls: 12, picks: 5, slotFallbacks: 1, skippedUnconsumed: 0,
       fetched: 5, s2Failed: 0, embedFailed: 0, budgetHit: 0, profileRebuilt: 1,
     };
-    expect(summarizeRun("recommend", base, 1)).toBe("후보 42 · 묶음 5편 · 자리 대체 1 · 새 후보 7 · 초록 5 · 임베딩 5 · S2 호출 12");
+    expect(summarizeRun("recommend", base, 1)).toBe("회차 1 · 후보 42 · 묶음 5편 · 자리 대체 1 · 새 후보 7 · 초록 5 · 임베딩 5 · S2 호출 12");
     expect(summarizeRun("recommend", { ...base, picks: 0, slotFallbacks: 0, skippedUnconsumed: 1, budgetHit: 1, s2Failed: 2, lastError: "S2 상세 X: 500" }, 1))
-      .toBe("후보 42 · 처리 안 된 묶음 — 새로 안 뽑음 · S2 예산 소진 · 새 후보 7 · 초록 5 · 임베딩 5 · S2 호출 12 · S2 실패 2 · 마지막 실패: S2 상세 X: 500");
+      .toBe("회차 1 · 후보 42 · 처리 안 된 묶음 — 새로 안 뽑음 · S2 예산 소진 · 새 후보 7 · 초록 5 · 임베딩 5 · S2 호출 12 · S2 실패 2 · 마지막 실패: S2 상세 X: 500");
     expect(summarizeRun("recommend", { error: "db down" }, 0)).toBe("오류: db down");
+    // 2묶음 A — 검색 후보·다른 접근(LLM 가점)·가점 실패. searchCalls·hintCalls·poolRefreshed는 싣지 않는다(S2 호출·LLM 호출 칸이 이미 센다 · 시계 표지)
+    expect(summarizeRun("recommend", { ...base, searchCalls: 2, searched: 9, poolRefreshed: 1, hintCalls: 2, hinted: 1, hintFailed: 1, llmClaude: 2 }, 1))
+      .toBe("회차 1 · 후보 42 · 묶음 5편 · 자리 대체 1 · 새 후보 7 · 검색 후보 9 · 초록 5 · 임베딩 5 · S2 호출 12 · 다른 접근 1 · 가점 실패 1");
   });
 
   it("구 notes 행: 네 큐·공급자 칸을 구 순서 그대로 읽는다(과거 행 판독)", () => {

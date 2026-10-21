@@ -32,6 +32,10 @@ export type ProfileSnapshot = {
   centroids: { id: string; kind: CentroidKind; label: string; weight: number; papers: number }[];
 };
 
+/** LLM 가점(2묶음 A — 스펙 §5b, recommendation_candidates.llm_hint) — 그 과제의 서재 방법과 **다른** 접근인가(otherApproach)와 그 접근 한 줄
+ *  (approach — "서재는 … — 이 논문은 …" 꼴의 한국어). centroidId = 물은 과제 중심 · at = 물은 시각(ISO — 7일 안이면 다시 묻지 않는다). */
+export type LlmHint = { otherApproach: boolean; approach: string; centroidId: string; at: string };
+
 /** 후보의 원천별 재료(recommendation_candidates.sources) — kinds = 이번에 걸린 원천들, citers = 서재 몇 편이 인용(빈틈),
  *  citedBy = 서재 몇 편을 인용(피인용), seedPaperId = S2 추천의 대표 논문(서재 논문 id — 여럿이면 첫 것). */
 export type CandidateSources = { kinds: RecommendSource[]; citers: number; citedBy: number; seedPaperId: string | null };
@@ -52,4 +56,6 @@ export type PickComponents = {
   methodAffinity: number;
   titleOnly: boolean;
   slotFallback?: Exclude<RecommendSlot, "exploit">;
+  /** 다른 방법 자리에서 LLM 가점(×1.5)을 받았으면 그 접근 한 줄(2묶음 A). 그 밖엔 없다. */
+  llmApproach?: string;
 };

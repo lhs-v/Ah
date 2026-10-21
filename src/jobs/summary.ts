@@ -131,13 +131,16 @@ const SPOTLIGHT: Vocab<SpotlightRunSummary> = [
 /** recommend 회차(2026-10-21 추천 — runners/recommend.ts counters). 머리(recommendHead)가 묶음을 만들었나·건너뛰었나를 먼저 말하고,
  *  표는 풀 보충의 크기를 잇는다. candidates(순위에 든 후보 수)는 0이어도 머리에 싣는다(빈 풀과 안 돈 회차를 가르려고). profileRebuilt는 싣지 않는다
  *  (관심 모델 캐시가 낡아 잡이 직접 다시 계산했다는 관측값 — counters에만). 마지막 실패(S2·임베딩)의 사유는 lastError("마지막 실패:"). */
+/** 2묶음(A): searched = 검색 원천이 준 후보 수 · hinted = LLM이 "다른 접근"이라 답한 후보 수 · hintFailed = 가점 호출이 실패하거나 못 읽은 과제 수.
+ *  searchCalls(S2 호출에 이미 든다)·hintCalls(LLM 호출 수는 llmClaude·llmCodex가 센다)·poolRefreshed(전체 회차 표지 — hasWork의 7일 시계)는 싣지 않는다. */
 type RecommendCounters = {
   candidates: number; added: number; embedded: number; s2Calls: number; picks: number; slotFallbacks: number; skippedUnconsumed: number;
   fetched: number; s2Failed: number; embedFailed: number; budgetHit: number; profileRebuilt: number;
+  searchCalls: number; searched: number; poolRefreshed: number; hintCalls: number; hinted: number; hintFailed: number;
 };
 const RECOMMEND: Vocab<RecommendCounters> = [
-  ["slotFallbacks", "자리 대체"], ["added", "새 후보"], ["fetched", "초록"], ["embedded", "임베딩"], ["s2Calls", "S2 호출"],
-  ["s2Failed", "S2 실패"], ["embedFailed", "임베딩 실패"],
+  ["slotFallbacks", "자리 대체"], ["added", "새 후보"], ["searched", "검색 후보"], ["fetched", "초록"], ["embedded", "임베딩"], ["s2Calls", "S2 호출"],
+  ["hinted", "다른 접근"], ["s2Failed", "S2 실패"], ["embedFailed", "임베딩 실패"], ["hintFailed", "가점 실패"],
 ];
 function recommendHead(s: Record<string, unknown>): string[] {
   const c = s as Loose<RecommendCounters>;

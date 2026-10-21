@@ -162,6 +162,53 @@ describe("refreshCandidatePool", () => {
     expect(r).toMatchObject({ s2Calls: 2, budgetHit: true, fetched: 1, embedded: 1 });
   });
 
+  it("검색 원천(2묶음 A) — 과제 중심마다 이름으로 1회(개념·최근은 아님) · 합집합에 search · 구조 = 0.5·log2(1+인용 수) · 초록은 상세 없이 임베딩 · 80에서 뺀다", async () => {
+    const { db, l1 } = await world();
+    const profile: InterestProfile = {
+      ...profileWithSeed(l1.id),
+      centroids: [
+        ...profileWithSeed(l1.id).centroids,
+        { id: "anchor:c", kind: "anchor_concept", label: "Encoder", vector: [0, 1], weight: 1, paperIds: [], seedPaperId: null, at: null },
+        { id: "topic:m", kind: "topic", label: "메모리", vector: [0, 1], weight: 1, paperIds: [], seedPaperId: null, at: null },
+        { id: "recent", kind: "recent", label: "최근 서재", vector: [1, 1], weight: 0.5, paperIds: [], seedPaperId: null, at: null },
+      ],
+    };
+    const searches: [string, number][] = [];
+    const { deps, calls } = fakeDeps();
+    deps.s2Search = async (label, yearFrom) => {
+      searches.push([label, yearFrom]);
+      return label === "X"
+        ? [paper("Q1", { title: "Search one", abstract: "qa", citationCount: 15, year: 2026 }), paper("G1", { citationCount: 70, abstract: "ga" })]
+        : [paper("Q2", { title: "Search two", abstract: null, citationCount: 0 }), paper("L2")];
+    };
+    const r = await refreshCandidatePool(db, profile, deps);
+    const rows = await rowsOf(db);
+    expect(searches).toEqual([["X", 2025], ["메모리", 2025]]); // 과제 중심(앵커 태스크·주제)만, 관심 모델 순서 · 최근 2년(올해 − 1부터)
+    expect(r).toMatchObject({ searchCalls: 2, searched: 4, s2Calls: 1 + 2 + calls.get.length });
+    expect(rows.get("Q1")!.sources.kinds).toEqual(["search"]);
+    expect(rows.get("Q1")!.structural).toBeCloseTo(0.5 * Math.log2(16), 5);
+    expect(rows.get("G1")!.sources.kinds).toEqual(["gap", "search"]); // 빈틈과 합집합 — 서재 2편 인용 + 인용 70의 로그 절반
+    expect(rows.get("G1")!.structural).toBeCloseTo(Math.log2(3) + 0.5 * Math.log2(71), 5);
+    expect(rows.get("L2")!.excludedReason).toBe("in_library");
+    // 초록이 온 검색 후보는 상세를 부르지 않고 그 초록으로 임베딩한다(Q1·G1) — 초록 없는 Q2는 상세가 받는다
+    expect(calls.get).not.toContain("Q1");
+    expect(calls.get).not.toContain("G1");
+    expect(calls.get).toContain("Q2");
+    expect(calls.embed).toContain("Search one\n\nqa");
+    expect(rows.get("Q1")).toMatchObject({ abstract: "qa", citationCount: 15, titleOnly: false, embeddingModel: embedModelName() });
+  });
+
+  it("검색 후보의 초록은 상세 80에 든다 — 80편이 검색으로 오면 상세는 0편", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ title: "L1", s2Id: "L1", status: "ready" });
+    const { deps, calls } = fakeDeps();
+    deps.s2Search = async () => Array.from({ length: DETAIL_PER_ROUND }, (_, i) => paper(`S${String(i).padStart(3, "0")}`, { abstract: "a" }));
+    await db.insert(paperReferences).values({ paperId: (await db.select().from(papers))[0].id, citedS2Id: "GX", citedTitle: "gx" });
+    const r = await refreshCandidatePool(db, profileWithSeed(null), deps);
+    expect(calls.get).toEqual([]);
+    expect(r).toMatchObject({ searchCalls: 1, fetched: 0, embedded: DETAIL_PER_ROUND });
+  });
+
   it("S2 상세 실패·임베딩 실패는 그 건만 건너뛰고 보고한다(던지지 않는다)", async () => {
     const { db, l1 } = await world();
     const { deps } = fakeDeps({ details: { G1: "throw" }, embed: "throw" });

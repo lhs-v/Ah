@@ -15,6 +15,7 @@ import {
   S2_MIN_INTERVAL_MS,
   s2RecommendForPaper,
   s2PaperForRecommend,
+  s2SearchRecent,
 } from "@/ingest/semantic-scholar";
 
 describe("makeRateGate — 전역 S2 레이트 게이트 (키 계약: 전 엔드포인트 합산 1rps)", () => {
@@ -411,5 +412,21 @@ describe("s2RecommendForPaper · s2PaperForRecommend", () => {
     const [url] = fetchMock.mock.calls[0] as unknown as [string];
     expect(url).toBe("https://api.semanticscholar.org/graph/v1/paper/P1?fields=title,abstract,year,citationCount,externalIds,authors");
     expect(got).toEqual({ s2Id: "P1", title: "T", abstract: "A", year: 2024, citationCount: 9, arxivId: null, firstAuthor: null });
+  });
+  // 2묶음 A — 탐색 원천 "검색"(스펙 §5b): 과제 이름 · 최근 2년 · 초록이 응답에 온다(상세 호출 없이 임베딩).
+  it("s2SearchRecent — /paper/search 주소(이름 인코딩·year 범위·fields·limit 20) · data를 후보 서지로 · 404면 빈 목록", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      total: 2, data: [{ paperId: "q1", title: "Q", abstract: "Abs", year: 2026, citationCount: 12, externalIds: { ArXiv: "2601.00001" } }, { title: "no id" }],
+    })));
+    vi.stubGlobal("fetch", fetchMock);
+    const got = await s2SearchRecent("공간 오디오 & spatial", 2025);
+    const [url] = fetchMock.mock.calls[0] as unknown as [string];
+    expect(url).toBe(
+      "https://api.semanticscholar.org/graph/v1/paper/search?query=%EA%B3%B5%EA%B0%84%20%EC%98%A4%EB%94%94%EC%98%A4%20%26%20spatial&year=2025-2026"
+      + "&fields=paperId,title,year,citationCount,externalIds,abstract&limit=20",
+    );
+    expect(got).toEqual([{ s2Id: "q1", title: "Q", abstract: "Abs", year: 2026, citationCount: 12, arxivId: "2601.00001", firstAuthor: null }]);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("nf", { status: 404 })));
+    expect(await s2SearchRecent("x", 2025)).toEqual([]);
   });
 });

@@ -6,7 +6,8 @@
  *
  * 자리 3 + 1 + 1(§5b):
  *   활용(exploit) 3        score 상위(점수 0은 뽑지 않는다 — 관심과 무관한 편을 "가까움"으로 부르지 않는다)
- *   같은 과제·다른 방법 1  taskAffinity ≥ 0.15 ∧ methodAffinity ≤ taskAffinity × 0.5 중 taskAffinity × (0.5 + 0.5·pct(velocity)) 최대
+ *   같은 과제·다른 방법 1  taskAffinity ≥ 0.15 ∧ methodAffinity ≤ taskAffinity × 0.5 중 taskAffinity × (0.5 + 0.5·pct(velocity)) 최대 —
+ *                          LLM이 "서재와 다른 접근"이라 답한 후보(llm_hint.otherApproach — 2묶음 A)는 ×1.5, 이유 문장에 그 접근 한 줄 + "(LLM)"
  *   흐름(momentum) 1       최근 2년(올해·작년) ∧ interest ≥ 0.1 중 velocity 최대
  *   자리를 못 채우면 활용 다음 순위로 메운다(slot = exploit, components.slotFallback = 원래 자리).
  * 다양성: 같은 중심(centroidId) 최대 2 · 같은 1저자 최대 1 — 묶음 전체에 걸쳐.
@@ -19,7 +20,7 @@
  */
 import { fmtDate } from "@/app/format-time";
 import { methodAffinity, scoreInterest, taskAffinity } from "./profile";
-import type { CandidateSources, Centroid, InterestProfile, PickComponents } from "./types";
+import type { CandidateSources, Centroid, InterestProfile, LlmHint, PickComponents } from "./types";
 import type { RecommendSlot } from "./vocab";
 
 export type RankCandidate = {
@@ -36,6 +37,8 @@ export type RankCandidate = {
   embedding: number[] | null;
   titleOnly: boolean;
   firstAuthor: string | null;
+  /** LLM 가점(2묶음 A — llm-hint.ts). 다른 방법 자리에서 otherApproach면 ×LLM_HINT_FACTOR + 이유에 approach. 없으면 가점 없음. */
+  llmHint?: LlmHint | null;
 };
 
 export type RankedPick = {
@@ -61,6 +64,8 @@ export const MAX_PER_CENTROID = 2;
 export const MAX_PER_AUTHOR = 1;
 /** 제목만 임베딩한 후보의 관심 배수(스펙 §2). */
 export const TITLE_ONLY_FACTOR = 0.8;
+/** LLM이 "서재와 다른 접근"이라 답한 후보의 다른 방법 자리 가점(스펙 §5b "×1.5 — 판정은 가점이지 단독 선정이 아니다"). */
+export const LLM_HINT_FACTOR = 1.5;
 
 const WEEK_MS = 7 * 86_400_000;
 const WEEKS_PER_YEAR = 365.25 / 7;
@@ -195,7 +200,7 @@ export function rankCandidates(profile: InterestProfile, candidates: readonly Ra
         if (slot === "other_method") {
           if (!(s.task.value >= OTHER_TASK_MIN && s.method.value <= s.task.value * OTHER_METHOD_RATIO)) continue;
           if (!fits(s, s.task.centroid?.id ?? null)) continue;
-          const key = s.task.value * (0.5 + 0.5 * s.pctV);
+          const key = s.task.value * (0.5 + 0.5 * s.pctV) * (s.c.llmHint?.otherApproach ? LLM_HINT_FACTOR : 1);
           if (!best || key > best.key || (key === best.key && s.c.s2Id < best.s.c.s2Id)) best = { s, key };
         } else {
           if (s.c.year == null || s.c.year < opts.now.getUTCFullYear() - (MOMENTUM_RECENT_YEARS - 1)) continue;
@@ -209,9 +214,12 @@ export function rankCandidates(profile: InterestProfile, candidates: readonly Ra
         if (slot === "other_method") {
           const tc = s.task.centroid!;
           take(s, tc.id);
+          const approach = s.c.llmHint?.otherApproach ? s.c.llmHint.approach : null;
           out.push({
-            candidate: s.c, slot, score: best.key, components: components(s, tc),
-            reason: `같은 과제(${centroidRef(tc, opts.tz)})지만 서재의 방법과 멂 · 인용 속도 상위`,
+            candidate: s.c, slot, score: best.key, components: { ...components(s, tc), ...(approach ? { llmApproach: approach } : {}) },
+            reason: approach
+              ? `같은 과제(${centroidRef(tc, opts.tz)})지만 서재의 방법과 멂 · ${approach}(LLM) · 인용 속도 상위`
+              : `같은 과제(${centroidRef(tc, opts.tz)})지만 서재의 방법과 멂 · 인용 속도 상위`,
           });
         } else {
           take(s, s.centroid?.id ?? null);

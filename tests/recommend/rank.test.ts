@@ -72,6 +72,21 @@ describe("rankCandidates — 자리 3 + 1 + 1", () => {
     ]);
   });
 
+  it("LLM 가점(2묶음 A) — 다른 방법 자리에서 otherApproach면 ×1.5로 앞서고 이유에 접근 한 줄(LLM) · otherApproach false는 가점 없음", () => {
+    // OM2는 과제 축이 OM(0.6)보다 낮다(0.5) — 가점이 없으면 OM이 이기고, 가점(×1.5)이 있으면 OM2가 이긴다.
+    const OM2 = cand("om2", [0.5, 0, 0, Math.sqrt(0.75)], { structural: 0.5 });
+    const only = { now: NOW, tz: TZ, slots: { exploit: 0, otherMethod: 1, momentum: 0 } };
+    expect(rankCandidates(PROFILE, [OM, OM2], only).map((p) => p.candidate.s2Id)).toEqual(["om"]);
+    const hint = (otherApproach: boolean) => ({ otherApproach, approach: "서재는 FOA 인코더 병렬 — 이 논문은 바이노럴 end-to-end", centroidId: "A", at: NOW.toISOString() });
+    const [p] = rankCandidates(PROFILE, [OM, { ...OM2, llmHint: hint(true) }], only);
+    expect(p.candidate.s2Id).toBe("om2");
+    expect(p.reason).toBe("같은 과제(앵커 'Spatial')지만 서재의 방법과 멂 · 서재는 FOA 인코더 병렬 — 이 논문은 바이노럴 end-to-end(LLM) · 인용 속도 상위");
+    expect(p.components.llmApproach).toBe("서재는 FOA 인코더 병렬 — 이 논문은 바이노럴 end-to-end");
+    const [q] = rankCandidates(PROFILE, [OM, { ...OM2, llmHint: hint(false) }], only);
+    expect(q.candidate.s2Id).toBe("om");
+    expect(q.components.llmApproach).toBeUndefined();
+  });
+
   it("다양성 — 같은 중심은 두 편까지", () => {
     const E5 = cand("e5", [1, 0.5, 0, 0], { structural: 2 });
     const X1 = cand("x1", [0, 1, 0, 0], { structural: 0.5 });

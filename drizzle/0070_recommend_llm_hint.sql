@@ -1,0 +1,1 @@
+ALTER TABLE "recommendation_candidates" ADD COLUMN "llm_hint" jsonb;

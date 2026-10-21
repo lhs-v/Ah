@@ -38,12 +38,12 @@ describe("JOB_META 전수", () => {
       "verify.benchmark": "llm·batch", "verify.author": "llm·batch", "verify.institution": "llm·batch",
       "verify.citation": "llm·batch", "verify.venue": "llm·batch",
       curate: "llm·periodic",
+      // 주간 추천(2026-10-21) — 2묶음에서 LLM 가점이 들어와 LLM 그룹, 도는 때는 데이터 조건(전체 회차 7일·소비·새 주제)이 정하는 batch 회차 잡
+      recommend: "llm·batch",
       cwc: "harvest·periodic", github: "harvest·periodic", conferences: "harvest·periodic",
       s2: "harvest·periodic", authors: "harvest·periodic", rebuild: "harvest·periodic",
       // 홈 스포트라이트 — 주기가 아니라 일감(원천 새 행 ∨ 24시간)이 도는 때를 정한다(periodicDue는 일 단위라 ≤30초 반응을 못 한다)
       spotlight: "harvest·batch",
-      // 주간 추천(2026-10-21) — 외부 호출(S2)이 있어 수확 그룹, 7일 주기 회차
-      recommend: "harvest·periodic",
     });
   });
 
@@ -60,7 +60,7 @@ describe("JOB_META 전수", () => {
       // authors 1 — 회차 크기 ⌈대상 × 주기 ÷ 목표 7일⌉(10-04: 7일마다 대상 전원이던 것을 s2·cwc·github와 같은 식으로)
       authors: { enabled: true, intervalDays: 1 }, rebuild: { enabled: true, intervalDays: 1 },
       spotlight: { enabled: true, perHour: 12 },
-      recommend: { enabled: true, intervalDays: 7 }, // 추천 스펙 §0 — 후보 보충·제시의 기본 주기(요일 고정 아님)
+      recommend: { enabled: true, perHour: 2 }, // 2묶음 — 7일 주기는 hasWork가 센다(RECOMMEND_INTERVAL_DAYS), 상한은 조건이 서 있을 때의 시간당 회차
     });
     for (const id of JOB_IDS) {
       const { mode, defaults } = JOB_META[id];
@@ -95,7 +95,7 @@ describe("JOB_META 전수", () => {
       curate: false,
       cwc: false, github: false, conferences: false, s2: false, authors: false, rebuild: false,
       spotlight: true,
-      recommend: false, // hasWork는 상수 1(주기만 본다 — cwc·rebuild와 같은 결)이라 backlog 칸이 뜻이 없다
+      recommend: false, // hasWork는 job_runs·묶음·관심 캐시를 읽는 조건 셈(0/1)이라 backlog 칸이 뜻이 없다
     });
   });
 
@@ -108,7 +108,8 @@ describe("JOB_META 전수", () => {
       curate: "회차",
       cwc: "회차", github: "회차", conferences: "회차", s2: "회차", authors: "회차", rebuild: "회차",
       spotlight: "회차",
-      recommend: "묶음", // 회차 하나 = 추천 묶음 하나(처리 안 된 묶음이 있으면 풀만 보충)
+      // 2묶음 — batch 회차 잡이 되며 요약 머리에 단위가 선다(spotlight와 같은 "회차 1"). 회차가 묶음을 안 만들 수도 있어(처리 안 된 묶음·한도) "묶음 1"은 거짓이 된다
+      recommend: "회차",
     });
   });
 
@@ -147,15 +148,18 @@ describe("spotlight ⓘ — 실패 거동·반응 범위를 사실대로", () =>
 });
 
 describe("recommend ⓘ — 무엇·언제·비용을 사실대로", () => {
-  it("when은 7일·처리 안 된 묶음·수동 회차·백오프를 말하고, why는 S2 상한(100 = 추천 20 + 초록 80)과 LLM 0을 말한다", async () => {
-    const { RECOMMEND_S2_BUDGET, S2REC_MAX_CALLS, DETAIL_PER_ROUND } = await import("@/recommend/pool");
+  it("when은 7일·처리 안 된 묶음·수동 회차·한도·백오프를 말하고, why는 S2 상한(100 = 추천 20 + 검색 8 + 초록)과 LLM 상한 6을 말한다", async () => {
+    const { RECOMMEND_S2_BUDGET, S2REC_MAX_CALLS, SEARCH_MAX_CALLS, DETAIL_PER_ROUND } = await import("@/recommend/pool");
+    const { RECOMMEND_LLM_PER_ROUND } = await import("@/recommend/llm-hint");
+    const { RECOMMEND_INTERVAL_DAYS } = await import("@/jobs/runners/recommend");
     const d = JOB_META.recommend.describe;
-    expect(d.when).toContain("7일");
+    expect(d.when).toContain(`${RECOMMEND_INTERVAL_DAYS}일`);
     expect(d.when).toContain("처리하지 않은 편이 남아 있으면 새 묶음을 만들지 않고");
     expect(d.when).toContain("[새로 뽑기]");
+    expect(d.when).toContain("한도로 멈추면");
     expect(d.when).toContain(JOB_META.cwc.describe.when.slice(JOB_META.cwc.describe.when.indexOf("실패하면")));
-    expect(d.why).toContain(`S2 호출 최대 ${RECOMMEND_S2_BUDGET}번(추천 ${S2REC_MAX_CALLS}·초록 ${DETAIL_PER_ROUND})`);
-    expect(d.why).toContain("LLM은 부르지 않는다");
+    expect(d.why).toContain(`S2 호출 최대 ${RECOMMEND_S2_BUDGET}번(추천 ${S2REC_MAX_CALLS}·검색 ${SEARCH_MAX_CALLS}·초록 나머지)`);
+    expect(d.why).toContain(`LLM 호출 최대 ${RECOMMEND_LLM_PER_ROUND}번`);
     expect(d.what).toContain(`상위 ${DETAIL_PER_ROUND}편`);
   });
 });

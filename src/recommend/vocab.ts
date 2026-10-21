@@ -6,8 +6,9 @@
  * src/capture/vocab.ts·src/spotlight/kinds.ts 전례). "use client" 화면도 이 모듈을 값으로 읽는다.
  */
 
-/** 후보의 원천(스펙 §2) — gap = 서재 참고문헌 빈틈 · reception = 서재 논문을 인용한 밖 논문 · s2rec = S2 추천 API. */
-export const RECOMMEND_SOURCES = ["gap", "reception", "s2rec"] as const;
+/** 후보의 원천(스펙 §2·§5b) — gap = 서재 참고문헌 빈틈 · reception = 서재 논문을 인용한 밖 논문 · s2rec = S2 추천 API ·
+ *  search = 과제 중심 이름으로 S2 검색(최근 2년 — 그래프 밖, 2묶음 A). */
+export const RECOMMEND_SOURCES = ["gap", "reception", "s2rec", "search"] as const;
 export type RecommendSource = (typeof RECOMMEND_SOURCES)[number];
 
 /** 후보를 순위에서 뺀 사유 — in_library = 서재에 있음(s2_id·arxiv_id) · dismissed = 지난 묶음에서 [관심 없음] · withdrawn = 철회 표기. */

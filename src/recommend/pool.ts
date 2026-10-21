@@ -4,12 +4,15 @@
  * 순서:
  *   1. 원천 합집합 — ① 빈틈: 서재 참고문헌 중 서재 밖 논문(citationGaps 규칙 그대로·상한 없이 — cited_s2_id 있는 것만), citers = 인용한 서재 편수
  *      ② 피인용: paper_reception의 citing_s2_id로 묶어 citedBy = 서재 몇 편을 인용했나 ③ S2 추천: 관심 중심의 대표 논문마다 한 번
- *      (`/recommendations/v1/papers/forpaper` — 회차당 ≤ S2REC_MAX_CALLS)
+ *      (`/recommendations/v1/papers/forpaper` — 회차당 ≤ S2REC_MAX_CALLS) ④ 검색(2묶음 A — 스펙 §5b 사각지대): 과제 중심(앵커 태스크·포착 주제)
+ *      마다 그 이름으로 최근 2년 S2 검색 한 번(`/paper/search` — 회차당 ≤ SEARCH_MAX_CALLS, 상위 20편). 그래프 밖 논문이 들어오는 유일한 길이다.
  *   2. 제외 — 서재에 있음(s2_id·arxiv_id) → in_library · 지난 [관심 없음] → dismissed · 제목에 "withdrawn" → withdrawn. 제외 행도 표에 남긴다.
  *      이번에 안 걸린 기존 행도 제외 사유를 다시 본다(그 사이 수집됐으면 in_library).
- *   3. 구조 점수 structural = log2(1 + citers) + log2(1 + citedBy) + 0.5·[s2rec] — 정규화는 순위(rank.ts)가 풀 안 백분위로.
+ *   3. 구조 점수 structural = log2(1 + citers) + log2(1 + citedBy) + 0.5·[s2rec] + 0.5·log2(1 + 인용 수)·[search] — 검색 후보는 그래프 밖이라
+ *      citers·citedBy가 없어 인용 수 로그의 절반을 쓴다. 정규화는 순위(rank.ts)가 풀 안 백분위로.
  *   4. 상세 — 제외 아님 ∧ 상세 아직 ∧ 임베딩 없음 중 구조 점수 상위 DETAIL_PER_ROUND(80)편만 `/paper/{s2Id}`(초록) → 임베딩
  *      (`title + "\n\n" + abstract`, 초록이 없으면 제목만 + title_only 표지). 임베딩이 이미 있는 후보는 80에 세지 않는다.
+ *      검색 후보는 초록이 응답에 와서 상세를 부르지 않고 바로 임베딩 대상이 되며, 그 수만큼 80에서 뺀다(회차당 임베딩 재료 ≤ 80).
  *   5. S2 호출은 회차당 RECOMMEND_S2_BUDGET(100) — 넘으면 멈추고 budgetHit. 429·5xx는 s2Get의 관문·재시도에 맡긴다.
  *
  * 인용 수와 prev: S2를 **이번 회차에 읽은 값**(상세·S2 추천 응답)이 오면 기존 citation_count·counted_at을 prev_*로 밀고 새 값을 적는다(인용 속도 재료).
@@ -24,7 +27,7 @@ import { paperReception, papers, recommendationCandidates, recommendations } fro
 import { citationGaps } from "@/citations/gaps";
 import { embedModelName } from "@/embeddings/model";
 import type { S2CandidatePaper } from "@/ingest/semantic-scholar";
-import type { CandidateSources, InterestProfile } from "./types";
+import type { CandidateSources, Centroid, InterestProfile } from "./types";
 import type { RecommendExcluded, RecommendSource } from "./vocab";
 
 /** 회차당 S2 호출 상한(스펙 §5 "S2 호출 ≤ 100/회차"). */
@@ -34,6 +37,9 @@ export const DETAIL_PER_ROUND = 80;
 /** S2 추천 호출 상한(스펙 §2 "주 ≤ 20회")·한 번에 받는 수. */
 export const S2REC_MAX_CALLS = 20;
 export const S2REC_LIMIT = 20;
+/** 검색 원천 호출 상한(2묶음 A — 과제 중심마다 1회, ≤ 8) · 구조 점수의 인용 수 로그 배수(그래프 밖이라 서재 근거 대신 인용 수의 절반). */
+export const SEARCH_MAX_CALLS = 8;
+export const SEARCH_STRUCTURAL_FACTOR = 0.5;
 /** 임베딩 재시도 대상 상한 — 상세는 받았는데 임베딩이 실패해 남은 후보까지 한 회차에 이만큼만(로컬 호출이라 상세의 두 배). */
 export const EMBED_PER_ROUND = DETAIL_PER_ROUND * 2;
 const S2_MAX_STREAK = 3;
@@ -46,6 +52,8 @@ export type PoolDeps = {
   s2Get: (s2Id: string) => Promise<S2CandidatePaper | null>;
   /** S2 추천(`/recommendations/v1/papers/forpaper/{s2Id}`). 실전 = s2RecommendForPaper. */
   s2Recommend: (s2Id: string, limit: number) => Promise<S2CandidatePaper[]>;
+  /** S2 검색(`/paper/search` — 최근 2년). 실전 = s2SearchRecent. 없으면 검색 원천을 건너뛴다(1묶음 테스트의 deps). */
+  s2Search?: (label: string, yearFrom: number) => Promise<S2CandidatePaper[]>;
   embed: (text: string) => Promise<number[]>;
   now: Date;
   /** S2 호출 상한 — 기본 RECOMMEND_S2_BUDGET(테스트가 줄인다). */
@@ -59,8 +67,11 @@ export type PoolReport = {
   refreshed: number;
   embedded: number;
   excluded: number;
-  /** S2 호출 수(추천 + 상세) · 상세 받은 수 · 실패 수(추천·상세) · 임베딩 실패 수 · 예산에 걸려 멈췄나. */
+  /** S2 호출 수(추천 + 검색 + 상세) · 그중 검색 호출 수 · 검색이 준 후보 수(중복 포함 안 함) · 상세 받은 수 · 실패 수(추천·검색·상세) ·
+   *  임베딩 실패 수 · 예산에 걸려 멈췄나. */
   s2Calls: number;
+  searchCalls: number;
+  searched: number;
   fetched: number;
   s2Failed: number;
   embedFailed: number;
@@ -81,13 +92,24 @@ type Obs = {
   citers: number;
   citedBy: number;
   s2rec: boolean;
+  search: boolean;
+  /** 검색 응답이 준 초록(상세를 부르지 않고 바로 임베딩 재료). */
+  abstract: string | null;
   seedPaperId: string | null;
   freshCount: number | null;
   refCount: number | null;
 };
 
-export function structuralScore(s: Pick<CandidateSources, "citers" | "citedBy" | "kinds">): number {
-  return Math.log2(1 + s.citers) + Math.log2(1 + s.citedBy) + (s.kinds.includes("s2rec") ? 0.5 : 0);
+/** 구조 점수 — citationCount는 검색 원천의 인용 수 로그 재료(그 밖 원천은 읽지 않는다 · 없으면 0). */
+export function structuralScore(s: Pick<CandidateSources, "citers" | "citedBy" | "kinds">, citationCount: number | null = null): number {
+  return Math.log2(1 + s.citers) + Math.log2(1 + s.citedBy) + (s.kinds.includes("s2rec") ? 0.5 : 0)
+    + (s.kinds.includes("search") ? SEARCH_STRUCTURAL_FACTOR * Math.log2(1 + Math.max(0, citationCount ?? 0)) : 0);
+}
+
+/** 검색 원천이 이름을 쓰는 중심 — 과제 중심(앵커 태스크·포착 주제, 관심 모델 순서 = 앵커 position → 주제) 앞 SEARCH_MAX_CALLS개.
+ *  개념 앵커·최근 서재·행동은 "과제"가 아니다(§5b — 같은 과제를 다른 방법으로 푸는 쪽을 찾는 길이다). */
+export function searchCentroids(profile: InterestProfile): Centroid[] {
+  return profile.centroids.filter((c) => c.kind === "anchor_task" || c.kind === "topic").slice(0, SEARCH_MAX_CALLS);
 }
 
 const WITHDRAWN = /\bwithdrawn\b/i;
@@ -101,7 +123,8 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
   const budget = deps.budget ?? RECOMMEND_S2_BUDGET;
   const model = embedModelName();
   const report: PoolReport = {
-    added: 0, refreshed: 0, embedded: 0, excluded: 0, s2Calls: 0, fetched: 0, s2Failed: 0, embedFailed: 0, budgetHit: false, poolSize: 0, lastError: null,
+    added: 0, refreshed: 0, embedded: 0, excluded: 0, s2Calls: 0, searchCalls: 0, searched: 0, fetched: 0, s2Failed: 0, embedFailed: 0,
+    budgetHit: false, poolSize: 0, lastError: null,
   };
   const fail = (what: string, e: unknown) => {
     report.lastError = `${what}: ${errText(e)}`;
@@ -128,7 +151,10 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
   const touch = (s2Id: string): Obs => {
     let o = obs.get(s2Id);
     if (!o) {
-      o = { s2Id, arxivId: null, title: null, year: null, firstAuthor: null, citers: 0, citedBy: 0, s2rec: false, seedPaperId: null, freshCount: null, refCount: null };
+      o = {
+        s2Id, arxivId: null, title: null, year: null, firstAuthor: null, citers: 0, citedBy: 0, s2rec: false, search: false, abstract: null,
+        seedPaperId: null, freshCount: null, refCount: null,
+      };
       obs.set(s2Id, o);
     }
     return o;
@@ -182,6 +208,37 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
       if (++streak >= S2_MAX_STREAK) break;
     }
   }
+  // ④ 검색 — 과제 중심(앵커 태스크·포착 주제, 관심 모델 순서)마다 이름으로 최근 2년 한 번. 예산·상한 안에서.
+  if (deps.s2Search) {
+    const yearFrom = now.getUTCFullYear() - 1;
+    const seen = new Set<string>();
+    streak = 0;
+    for (const c of searchCentroids(profile)) {
+      if (report.s2Calls >= budget) { report.budgetHit = true; break; }
+      report.s2Calls++;
+      report.searchCalls++;
+      try {
+        const list = await deps.s2Search(c.label, yearFrom);
+        streak = 0;
+        for (const p of list) {
+          const o = touch(p.s2Id);
+          o.search = true;
+          o.title = p.title ?? o.title;
+          o.arxivId = p.arxivId ?? o.arxivId;
+          o.year = p.year ?? o.year;
+          o.firstAuthor = p.firstAuthor ?? o.firstAuthor;
+          o.abstract = p.abstract ?? o.abstract;
+          if (p.citationCount != null) o.freshCount = p.citationCount;
+          seen.add(p.s2Id);
+        }
+      } catch (e) {
+        report.s2Failed++;
+        fail(`S2 검색 '${c.label}'`, e);
+        if (++streak >= S2_MAX_STREAK) break;
+      }
+    }
+    report.searched = seen.size;
+  }
 
   // ── 2·3. 제외·구조 점수 → 행 쓰기 ──
   const existing = new Map(
@@ -190,28 +247,36 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
       year: recommendationCandidates.year, firstAuthor: recommendationCandidates.firstAuthor,
       citationCount: recommendationCandidates.citationCount, countedAt: recommendationCandidates.countedAt,
       excludedReason: recommendationCandidates.excludedReason, sources: recommendationCandidates.sources, structural: recommendationCandidates.structural,
+      detailFetchedAt: recommendationCandidates.detailFetchedAt,
     }).from(recommendationCandidates)).map((r) => [r.s2Id, r] as const),
   );
   const inserts: (typeof recommendationCandidates.$inferInsert)[] = [];
   const touchedIds: string[] = [];
+  /** 검색 응답의 초록으로 이번에 상세를 대신한 후보 수 — 상세 80에서 뺀다(회차당 임베딩 재료 ≤ 80). */
+  let searchPending = 0;
   for (const o of obs.values()) {
     const kinds: RecommendSource[] = [];
     if (o.citers > 0) kinds.push("gap");
     if (o.citedBy > 0) kinds.push("reception");
     if (o.s2rec) kinds.push("s2rec");
+    if (o.search) kinds.push("search");
     const sources: CandidateSources = { kinds, citers: o.citers, citedBy: o.citedBy, seedPaperId: o.seedPaperId };
-    const structural = structuralScore(sources);
     const old = existing.get(o.s2Id);
+    const structural = structuralScore(sources, o.freshCount ?? old?.citationCount ?? o.refCount);
     const title = o.title ?? old?.title ?? null;
     const arxivId = o.arxivId ?? old?.arxivId ?? null;
     const reason = excludedOf({ s2Id: o.s2Id, arxivId, title });
     if (reason) report.excluded++;
+    // 검색이 초록을 줬고 아직 상세를 안 받았다 — 상세 호출 없이 그 초록으로 임베딩 재료가 된다.
+    const searchDetail = o.search && o.abstract != null && old?.detailFetchedAt == null;
+    if (searchDetail && reason == null) searchPending++;
+    const detail = searchDetail ? { abstract: o.abstract, detailFetchedAt: now } : {};
     if (!old) {
       const count = o.freshCount ?? o.refCount;
       inserts.push({
         s2Id: o.s2Id, arxivId, title, year: o.year, firstAuthor: o.firstAuthor,
         citationCount: count, countedAt: count != null ? now : null,
-        sources, structural, firstSeenAt: now, lastSeenAt: now, excludedReason: reason,
+        sources, structural, firstSeenAt: now, lastSeenAt: now, excludedReason: reason, ...detail,
       });
       report.added++;
       continue;
@@ -219,10 +284,11 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
     report.refreshed++;
     touchedIds.push(o.s2Id); // last_seen_at은 아래에서 묶어서 — 바뀐 칸이 없으면 행 하나씩 쓰지 않는다(재회차마다 수천 행)
     const set: Partial<typeof recommendationCandidates.$inferInsert> = {
-      arxivId, title, year: o.year ?? old.year, firstAuthor: o.firstAuthor ?? old.firstAuthor, sources, structural, excludedReason: reason,
+      arxivId, title, year: o.year ?? old.year, firstAuthor: o.firstAuthor ?? old.firstAuthor, sources, structural, excludedReason: reason, ...detail,
     };
     const same = arxivId === old.arxivId && title === old.title && set.year === old.year && set.firstAuthor === old.firstAuthor
-      && Math.fround(structural) === old.structural && reason === old.excludedReason && sameSources(sources, old.sources); // real = float4
+      && Math.fround(structural) === old.structural && reason === old.excludedReason && sameSources(sources, old.sources) // real = float4
+      && !searchDetail;
     if (o.freshCount != null) Object.assign(set, pushCount(old, o.freshCount, now));
     else if (old.citationCount == null && o.refCount != null) Object.assign(set, { citationCount: o.refCount, countedAt: now });
     else if (same) continue;
@@ -250,7 +316,7 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
   }).from(recommendationCandidates)
     .where(and(isNull(recommendationCandidates.excludedReason), isNull(recommendationCandidates.detailFetchedAt), needEmbedding))
     .orderBy(desc(recommendationCandidates.structural), recommendationCandidates.s2Id)
-    .limit(DETAIL_PER_ROUND);
+    .limit(Math.max(0, DETAIL_PER_ROUND - searchPending));
   streak = 0;
   for (const c of want) {
     if (report.s2Calls >= budget) { report.budgetHit = true; break; }

@@ -155,8 +155,9 @@ export function summaryLead(md: string): string | null {
   return plain === "" ? null : plain;
 }
 
-/** 논문별 리드 요약 첫 문단(summaryLead) — insufficient·요약 없음은 빠진다(paper_claim과 같은 잣대: 근거 부족 요약을 홈에 띄우지 않는다). */
-async function summaryLeadsOf(db: Db, paperIds: string[]): Promise<Map<string, string>> {
+/** 논문별 리드 요약 첫 문단(summaryLead) — insufficient·요약 없음은 빠진다(paper_claim과 같은 잣대: 근거 부족 요약을 홈에 띄우지 않는다).
+ *  추천 LLM 가점(src/recommend/llm-hint.ts)의 서재 방법 요약도 이 한 벌을 읽는다. */
+export async function summaryLeadsOf(db: Db, paperIds: string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   if (paperIds.length === 0) return out;
   const rows = await db.select({ paperId: paperNotes.paperId, sections: paperNotes.sections }).from(paperNotes).where(inArray(paperNotes.paperId, paperIds));

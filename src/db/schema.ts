@@ -13,7 +13,7 @@ import type { CardFactors, CardPayload } from "../spotlight/types";
 import { CAPTURE_RESOLVED_BY, CAPTURE_SURFACES } from "../capture/vocab";
 // 추천 어휘·형(2026-10-21 추천 스펙 §2·§3). 상대 경로인 이유는 위 ../jobs/ids와 같다. types는 타입만 — 번들에서 지워진다.
 import { RECOMMEND_ACTIONS, RECOMMEND_EXCLUDED, RECOMMEND_SLOTS, RECOMMEND_TRIGGERS } from "../recommend/vocab";
-import type { CandidateSources, InterestProfile, PickComponents, ProfileSnapshot } from "../recommend/types";
+import type { CandidateSources, InterestProfile, LlmHint, PickComponents, ProfileSnapshot } from "../recommend/types";
 
 /** 메타데이터 해소 경로(인박스 여정 스펙 §3.2·§4.B) — metadata 스텝이 papers.meta_source에 기록한다.
  *  S2 경로 3종: arxiv_id = findArxivId 직접 경로(무음) · title_match = guessTitle 제목 검색 경로
@@ -1512,6 +1512,9 @@ export const recommendationCandidates = pgTable("recommendation_candidates", {
   firstSeenAt: timestamp("first_seen_at").notNull().defaultNow(),
   lastSeenAt: timestamp("last_seen_at").notNull().defaultNow(),
   excludedReason: text("excluded_reason", { enum: RECOMMEND_EXCLUDED }),
+  // LLM 가점(2묶음 A · 0070 — 추가 전용) — 과제 중심마다 주 1회 LLM이 "서재의 방법과 다른 접근인가"를 답한 것(src/recommend/llm-hint.ts).
+  // 순위의 같은 과제·다른 방법 자리가 otherApproach면 ×1.5하고 이유 문장에 approach를 붙인다. null = 아직 안 물었다.
+  llmHint: jsonb("llm_hint").$type<LlmHint>(),
 });
 
 // 묶음(스펙 §3) — 한 번 뽑은 5편의 머리. profile = 그때의 중심·가중 스냅숏(벡터 없음 — 재현·진단용), pool_size = 순위에 든 후보 수.
