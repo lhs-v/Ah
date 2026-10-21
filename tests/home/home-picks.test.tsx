@@ -13,7 +13,8 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import { recommendationBatches, recommendations } from "@/db/schema";
 import { createTestDb } from "../helpers/db";
 import { loadHomePicks, HOME_PICKS_MAX, type HomePicks } from "@/app/home/home-data";
-import NextReadBlock, { OutsidePicks, outsideHref } from "@/app/home/next-read-block";
+import NextReadBlock, { OutsidePicks } from "@/app/home/next-read-block";
+import { outsideHref } from "@/recommend/vocab";
 import { TABLE_ROW_H } from "@/app/home/home-scale";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;

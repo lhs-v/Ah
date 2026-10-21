@@ -169,6 +169,8 @@ export async function GET(req?: Request) {
     { label: t("benchmarks"), href: "/benchmarks", keywords: "benchmarks benchmark 벤치마크 평가" },
     { label: t("venues"), href: "/venues", keywords: "venues venue 출처 학회 저널 렌즈" },
     { label: t("gaps"), href: "/gaps", keywords: "gaps 빈틈 인용 빈틈 수집 후보" },
+    // 추천(2026-10-21 추천 스펙 §4) — 이번 주 밖의 논문 5편·지난 묶음·요인·[새로 뽑기]. 홈 읽기 블록 "모두 보기"말고도 ⌘K에서 바로.
+    { label: t("recommend"), href: "/recommend", keywords: "recommend 추천 이번 주 밖의 논문 묶음 새로 뽑기 수집 관심 없음" },
     { label: t("authors"), href: "/authors", keywords: "authors 저자" },
     { label: t("institutions"), href: "/institutions", keywords: "institutions 기관 organization 소속" },
     // 판단 화면은 인박스 한 곳(2026-10-04 인박스 스펙 H1) — 흐름 항목은 그 흐름의 인박스로 간다(inboxHref).

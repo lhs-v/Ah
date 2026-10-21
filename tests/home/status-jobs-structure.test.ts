@@ -30,6 +30,7 @@ const ALLOWED = new Set([
   "@/app/nav-back", // 순수 ?from 규약(terms만 import — 감사 B5 A97: 제안 카드 개념명 링크)
   "@/app/api-call", // 순수 fetch 헬퍼(import 0 — 감사 B6: .tsx 직접 fetch를 apiCall 한 벌로)
   "@/app/home/home-scale", // 순수 치수 표(import 0 — 10-07 통일 3묶음: 표 행 TABLE_ROW_H·간격 GAP·칩 표적 CHIP_MIN_H)
+  "@/app/run-job-button", // [지금 실행] 부품 한 벌(2026-10-21 — /recommend [새로 뽑기]와 공유). 그 값 import도 이 목록 안뿐이다(아래 it)
 ]);
 
 /** 값 import 지정자 목록 — `import type …`과 `{ type A, type B }`(전부 type)는 제외. */
@@ -73,6 +74,11 @@ describe("클라 번들 규율", () => {
       }
     }
     expect(bad).toEqual([]);
+  });
+
+  it("공유 부품 run-job-button의 값 import도 허용 목록 안이다(목록에 올린 부품이 규율을 넓히지 않게)", () => {
+    const src = fs.readFileSync(path.join(process.cwd(), "src", "app", "run-job-button.tsx"), "utf8");
+    expect(valueImports(src).filter((s) => !ALLOWED.has(s))).toEqual([]);
   });
 
   it("registry-meta·status-vocab(T2)은 ids 밖 값 import가 없다 · llm-vocab·policy-bounds는 import 0", () => {

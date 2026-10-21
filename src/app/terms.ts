@@ -32,6 +32,8 @@ export const TERM = {
   events: { en: "Events", ko: "변경 소식" },
   pageUpdates: { en: "Page Updates", ko: "페이지 갱신" },
   gaps: { en: "Citation Gaps", ko: "인용 빈틈" },
+  // 추천(2026-10-21 추천 스펙 §4) — /recommend h1·백링크(nav-back)·⌘K.
+  recommend: { en: "Recommend", ko: "추천" },
   citationReview: { en: "Citation Review", ko: "인용 확인" },
   triage: { en: "Triage", ko: "정리" }, // 인박스 여정 §6.3 — 홈 오른쪽 열 정리 칩·블록 라벨(TriageChip·TriageBlock).
   readingQueue: { en: "Reading Queue", ko: "읽기 큐" },

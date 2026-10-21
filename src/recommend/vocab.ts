@@ -27,6 +27,11 @@ export type RecommendSlot = (typeof RECOMMEND_SLOTS)[number];
 export const RECOMMEND_ACTIONS = ["collected", "dismissed"] as const;
 export type RecommendAction = (typeof RECOMMEND_ACTIONS)[number];
 
+/** 바깥 논문 링크 — arXiv가 있으면 abs, 없으면 S2 논문 페이지(홈 블록·/recommend가 새 탭으로 연다). 서버·클라 공용(순수). */
+export function outsideHref(r: { s2Id: string; arxivId: string | null }): string {
+  return r.arxivId ? `https://arxiv.org/abs/${r.arxivId}` : `https://www.semanticscholar.org/paper/${r.s2Id}`;
+}
+
 /** 화면 낱말 — /recommend 표의 자리·트리거 칸. */
 export const SLOT_LABEL: Record<RecommendSlot, string> = { exploit: "활용", other_method: "같은 과제·다른 방법", momentum: "흐름" };
 export const TRIGGER_LABEL: Record<RecommendTrigger, string> = { weekly: "주기", consumed: "소비", topic: "주제", manual: "수동" };

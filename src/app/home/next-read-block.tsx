@@ -18,6 +18,7 @@ import { formatWorld } from "@/app/ui";
 import { fmtDate } from "@/app/format-time";
 import { apiCall } from "@/app/api-call";
 import { CollectButton } from "@/app/collect-button";
+import { outsideHref } from "@/recommend/vocab";
 import type { HomePicks } from "./home-data";
 import { BUTTON_H, BUTTON_PAD_X, FS, FS_BADGE, GAP, RADIUS, TABLE_ROW_H } from "./home-scale";
 
@@ -28,11 +29,6 @@ export type NextReadLite = {
   internalCitations: number;
   worldCitations: number;
 };
-
-/** 바깥 논문 링크 — arXiv가 있으면 abs, 없으면 S2 논문 페이지(새 탭). */
-export function outsideHref(r: { s2Id: string; arxivId: string | null }): string {
-  return r.arxivId ? `https://arxiv.org/abs/${r.arxivId}` : `https://www.semanticscholar.org/paper/${r.s2Id}`;
-}
 
 const labelStyle: React.CSSProperties = { fontSize: FS_BADGE, textTransform: "uppercase", letterSpacing: 0.8, color: "var(--muted)" };
 const ellipsis: React.CSSProperties = { minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };

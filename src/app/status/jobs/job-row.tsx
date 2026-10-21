@@ -36,6 +36,7 @@ import {
   type JobPolicyDraft, type OverrideDraft, type Provider,
 } from "./labels";
 import { apiCall, serverError } from "@/app/api-call";
+import { RunJobButton } from "@/app/run-job-button";
 import { CHIP_MIN_H, FS, FS_BADGE, GAP, TABLE_ROW_H } from "@/app/home/home-scale";
 
 const inputStyle: React.CSSProperties = {
@@ -244,13 +245,6 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
       : ROW_STATUS_VIEW[row.status === "off" ? "idle" : row.status];
   const last = row.last ? doneStatusView(row.last.status) : null;
   const lines = describeLines(row.describe);
-  const btn = (accent: boolean): React.CSSProperties => ({
-    fontSize: FS[0], padding: "0.25rem 0.6rem", minHeight: HIT, borderRadius: 6, background: "var(--surface)",
-    border: `1px solid ${accent ? "var(--accent-teal)" : "var(--border)"}`,
-    color: accent ? "var(--accent-teal)" : "var(--text)", fontWeight: accent ? 600 : 400,
-    cursor: busy ? "default" : "pointer", opacity: busy ? 0.6 : 1,
-  });
-
   return (
     <div data-job={row.id} style={{ borderBottom: "1px solid var(--border)" }}>
       {/* 한 줄 행 TABLE_ROW_H(홈 비율 설계 §2 "견주기(표)") — 위아래 여백 없이 높이로 세우고, 좌우는 GAP.inner. 펼침(details)은 예외라 내용만큼 자란다. */}
@@ -291,16 +285,8 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
             <input type="checkbox" name="enabled" checked={enabled} disabled={busy != null} onChange={toggle} />
             켜짐
           </label>
-          <button
-            type="button"
-            onClick={runNow}
-            disabled={busy != null}
-            aria-label={`${row.label} 지금 실행`}
-            title="창·주기·상한을 무시하고 1단위(주기 잡은 1회차)를 곧바로 실행합니다"
-            style={btn(true)}
-          >
-            지금 실행
-          </button>
+          {/* 부품 한 벌(src/app/run-job-button.tsx — /recommend [새로 뽑기]와 같은 버튼). 요청은 이 행의 send가 한다(스위치·저장과 busy를 나눠 쓴다). */}
+          <RunJobButton label={row.label} busy={busy != null} onClick={runNow} />
         </span>
       </div>
 
