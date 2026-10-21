@@ -22,7 +22,7 @@ import { NAV_BAR_H, NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import { fmtAbs } from "@/app/format-time";
 import { RunJobAction } from "@/app/run-job-button";
-import { CollectButton } from "@/app/collect-button";
+import { CollectButton, NoPdfMark, canCollect } from "@/app/collect-button";
 import { CONTENT_MAX_W, FS, GAP, PAGE_PAD, READ_MEASURE_W, TABLE_ROW_H } from "@/app/home/home-scale";
 import { GapEvidence, GapTitle } from "./gap-cells";
 import { PickActions } from "./pick-actions";
@@ -71,7 +71,9 @@ function SourceTable({ rows, evidenceLabel, evidence }: { rows: SourceRow[]; evi
             <td style={mutedNumCell}>{r.citationCount != null ? r.citationCount.toLocaleString() : "—"}</td>
             <td style={{ ...clipCell, color: "var(--muted)" }} title={evidence(r)}>{evidence(r)}</td>
             <td style={cell}>
-              {r.arxivId && <CollectButton input={{ s2Id: r.s2Id, arxivId: r.arxivId, title: r.title, openAccessPdfUrl: null }} />}
+              {canCollect(r)
+                ? <CollectButton input={{ s2Id: r.s2Id, arxivId: r.arxivId, title: r.title, openAccessPdfUrl: r.openAccessPdfUrl }} />
+                : <NoPdfMark />}
             </td>
           </tr>
         ))}
@@ -155,7 +157,7 @@ export default async function RecommendPage(props: { searchParams: Promise<{ fro
                   <td style={{ ...numCell, whiteSpace: "nowrap" }} title={`점수 ${p.score.toFixed(2)}`}>{pickMetric(p.slot, p.components)}</td>
                   <td style={{ ...clipCell, color: "var(--muted)" }} title={p.reason}>{p.reason}</td>
                   <td style={cell}>
-                    <PickActions row={{ id: p.id, s2Id: p.s2Id, arxivId: p.arxivId, title: p.title, action: p.action, paperId: p.paperId }} />
+                    <PickActions row={{ id: p.id, s2Id: p.s2Id, arxivId: p.arxivId, openAccessPdfUrl: p.openAccessPdfUrl, title: p.title, action: p.action, paperId: p.paperId }} />
                   </td>
                 </tr>
               ))}
@@ -254,9 +256,9 @@ export default async function RecommendPage(props: { searchParams: Promise<{ fro
                 <td style={mutedNumCell}>{g.citedCitationCount != null ? g.citedCitationCount.toLocaleString() : "—"}</td>
                 <td style={cell}><GapEvidence papers={g.citerIds.map((id) => ({ id, title: titles.get(id) ?? null }))} /></td>
                 <td style={cell}>
-                  {(g.citedArxivId != null || g.citedOpenAccessPdfUrl != null) && (
-                    <CollectButton input={{ s2Id: g.citedS2Id, arxivId: g.citedArxivId, title: g.citedTitle, openAccessPdfUrl: g.citedOpenAccessPdfUrl }} />
-                  )}
+                  {canCollect({ arxivId: g.citedArxivId, openAccessPdfUrl: g.citedOpenAccessPdfUrl })
+                    ? <CollectButton input={{ s2Id: g.citedS2Id, arxivId: g.citedArxivId, title: g.citedTitle, openAccessPdfUrl: g.citedOpenAccessPdfUrl }} />
+                    : <NoPdfMark />}
                 </td>
               </tr>
             ))}

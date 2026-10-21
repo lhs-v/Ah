@@ -58,7 +58,7 @@ export const HOME_PICKS_MAX = 5;
 export type HomePicks = {
   batchCreatedAt: string;
   remaining: number;
-  rows: { id: string; s2Id: string; arxivId: string | null; title: string; year: number | null; reason: string }[];
+  rows: { id: string; s2Id: string; arxivId: string | null; openAccessPdfUrl: string | null; title: string; year: number | null; reason: string }[];
 };
 export async function loadHomePicks(db: Db): Promise<HomePicks | null> {
   const latest = await loadLatestBatch(db);
@@ -67,7 +67,9 @@ export async function loadHomePicks(db: Db): Promise<HomePicks | null> {
   return {
     batchCreatedAt: latest.batch.createdAt.toISOString(),
     remaining: open.length,
-    rows: open.slice(0, HOME_PICKS_MAX).map((r) => ({ id: r.id, s2Id: r.s2Id, arxivId: r.arxivId, title: r.title, year: r.year, reason: r.reason })),
+    rows: open.slice(0, HOME_PICKS_MAX).map((r) => ({
+      id: r.id, s2Id: r.s2Id, arxivId: r.arxivId, openAccessPdfUrl: r.openAccessPdfUrl, title: r.title, year: r.year, reason: r.reason,
+    })),
   };
 }
 

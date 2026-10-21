@@ -16,6 +16,21 @@ type CollectInput = {
 
 type CollectState = "idle" | "queued" | "exists";
 
+/** 수집 경로가 있나 — collectPaper 규칙 그대로(arXiv 또는 공개 PDF). 없으면 버튼 대신 NoPdfMark. */
+export const canCollect = (r: { arxivId?: string | null; openAccessPdfUrl?: string | null }) => !!(r.arxivId || r.openAccessPdfUrl);
+
+/**
+ * 버튼 자리의 "PDF 없음"(추천 묶음 — 홈·/recommend). arXiv도 공개 PDF도 없는 편에서 자리가 비어 "버튼이 안 보인다"가 되지 않게
+ * 왜 없는지를 한 마디로 둔다. 배지 글자·--muted(새 색·치수 없음).
+ */
+export function NoPdfMark() {
+  return (
+    <span title="arXiv에도 공개 PDF에도 없어 본문을 받을 수 없다 — S2 페이지에서 직접 확인" style={{ fontSize: FS_BADGE, color: "var(--muted)", whiteSpace: "nowrap" }}>
+      PDF 없음
+    </span>
+  );
+}
+
 /** 응답 → 다음 상태. queued·exists 밖(not_collectable·비-200·깨진 본문)은 **idle로 되돌리고 사유 한 줄**을 준다 —
  *  "queued"에 남겨 두면 버튼이 영구 비활성이 된다(audit A29). graph3 스텁 팝오버의 수집 버튼과 같은 복구 규칙. */
 export function collectOutcome(data: unknown): { state: CollectState; paperId: string | null; note: string | null } {

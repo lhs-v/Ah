@@ -1,7 +1,7 @@
 /**
  * 홈 읽기 블록 "밖에서 이번 주"(2026-10-21 추천 스펙 §4 · 브리프 F).
  *   ① 데이터 loadHomePicks — 묶음 없으면 null · 최신 묶음의 미처리 행만(position 순·최대 5) · remaining = 미처리 수
- *   ② 렌더 — 행 5(한 줄 TABLE_ROW_H)·제목 링크(arXiv abs / S2, 새 탭)·연도·이유(전문 title)·[+ 수집](arXiv 있는 행만)·[관심 없음]·
+ *   ② 렌더 — 행 5(한 줄 TABLE_ROW_H)·제목 링크(arXiv abs / S2, 새 탭)·연도·이유(전문 title)·[+ 수집](arXiv 또는 공개 PDF — 둘 다 없으면 "PDF 없음")·[관심 없음]·
  *      묶음 줄 "10-21 묶음 · 남은 N편" · 묶음이 없으면 절 생략(SSR엔 위 절도 없으니 블록 자체가 비어 있다)
  * (DOM 없는 node 환경 — 낙관 갱신 동작은 소스로 본다: 행은 display none으로 숨겨 마운트를 유지한다.)
  */
@@ -43,7 +43,7 @@ describe("loadHomePicks", () => {
     expect(p!.remaining).toBe(6);
     expect(p!.rows.map((r) => r.s2Id)).toEqual(["S0", "S2", "S3", "S4", "S5"]);
     expect(p!.rows).toHaveLength(HOME_PICKS_MAX);
-    expect(p!.rows[0]).toEqual({ id: expect.any(String), s2Id: "S0", arxivId: "2501.00001", title: "T0", year: 2025, reason: "이유 0" });
+    expect(p!.rows[0]).toEqual({ id: expect.any(String), s2Id: "S0", arxivId: "2501.00001", openAccessPdfUrl: null, title: "T0", year: 2025, reason: "이유 0" });
   });
 });
 
@@ -51,7 +51,9 @@ const PICKS: HomePicks = {
   batchCreatedAt: "2026-10-21T03:00:00.000Z",
   remaining: 5,
   rows: Array.from({ length: 5 }, (_, i) => ({
-    id: `00000000-0000-4000-8000-00000000000${i}`, s2Id: `S${i}`, arxivId: i < 2 ? `2501.0000${i}` : null, title: `Title ${i}`,
+    // 0·1 = arXiv · 2 = 공개 PDF만(0071) · 3·4 = 둘 다 없음
+    id: `00000000-0000-4000-8000-00000000000${i}`, s2Id: `S${i}`, arxivId: i < 2 ? `2501.0000${i}` : null,
+    openAccessPdfUrl: i === 2 ? "https://x.org/s2.pdf" : null, title: `Title ${i}`,
     year: 2020 + i, reason: `앵커 'X'와 가까움(0.4${i}) · 서재 ${i}편이 인용`,
   })),
 };
@@ -72,9 +74,13 @@ describe("OutsidePicks 렌더", () => {
     expect(html).toContain(`title="앵커 &#x27;X&#x27;와 가까움(0.43) · 서재 3편이 인용"`);
     expect(outsideHref({ s2Id: "Z", arxivId: null })).toBe("https://www.semanticscholar.org/paper/Z");
   });
-  it("버튼 — [+ 수집]은 arXiv가 있는 행만(PDF 경로 — 지금 수집 규칙), [관심 없음]은 모든 행", () => {
-    expect(html.match(/\+ 수집/g)).toHaveLength(2);
+  it("버튼 3갈래 — arXiv(0·1)·공개 PDF만(2)이면 [+ 수집], 둘 다 없으면(3·4) 그 자리에 'PDF 없음' · [관심 없음]은 모든 행", () => {
+    expect(html.match(/\+ 수집/g)).toHaveLength(3);
+    expect(html.match(/>PDF 없음</g)).toHaveLength(2);
     expect(html.match(/>관심 없음</g)).toHaveLength(5);
+    const li = html.split("<li ").slice(1);
+    expect(li.map((h) => (h.includes("+ 수집") ? "collect" : h.includes(">PDF 없음<") ? "none" : "?"))).toEqual(["collect", "collect", "collect", "none", "none"]);
+    expect(li[3]).toContain(`title="arXiv에도 공개 PDF에도 없어 본문을 받을 수 없다 — S2 페이지에서 직접 확인"`);
   });
 });
 
