@@ -1,9 +1,9 @@
 /**
  * 잡 레지스트리 전수 핀(설계 §2·§9) — 화면·데몬·이력·API가 전부 이 표를 읽는다.
- *   ① 16 id 전수 = JOB_IDS(구 judge는 2026-09-24 은퇴), 메타는 JOB_META 그대로(레지스트리가 메타를 바꾸지 않는다)
- *   ② 실행 입구 짝: runRound가 있으면 회차(주기 잡 — 수확 6·curate — 와 일감 회차 잡 spotlight), 없으면 runOne(즉시·배치) — 데몬 디스패치 규칙
+ *   ① id 전수 = JOB_IDS(구 judge는 2026-09-24 은퇴), 메타는 JOB_META 그대로(레지스트리가 메타를 바꾸지 않는다)
+ *   ② 실행 입구 짝: runRound가 있으면 회차(주기 잡 — 수확 6·curate·recommend — 와 일감 회차 잡 spotlight), 없으면 runOne(즉시·배치) — 데몬 디스패치 규칙
  *   ③ VERIFIER_FACTORIES 이름 ↔ verify.* 잡 1:1(검증기를 꽂고 잡을 빠뜨리면 빨강)
- *   ④ 수확 6잡은 HARVEST_RUNNERS를, spotlight는 spotlightRunners를 그대로 싣는다
+ *   ④ 수확 6잡은 HARVEST_RUNNERS를, spotlight는 spotlightRunners를, recommend는 recommendRunners를 그대로 싣는다
  *   ⑤ cheapBacklog 잡(웹 상태 표가 렌더마다 hasWork를 부르는 잡) = note·suggest·verify.*·spotlight — spotlight만 회차 잡이고
  *      그 hasWork는 존재 질의 일곱 줄이다. 비싼 hasWork(enrich 전수 스캔·authors 6표 로드)를 가진 잡이 여기 끼면 빨강.
  */
@@ -13,6 +13,7 @@ import { JOB_META, type JobMeta } from "@/jobs/registry-meta";
 import { JOB_REGISTRY } from "@/jobs/registry";
 import { HARVEST_RUNNERS } from "@/jobs/runners/harvest";
 import { spotlightRunners } from "@/jobs/runners/spotlight";
+import { recommendRunners } from "@/jobs/runners/recommend";
 import { VERIFIER_FACTORIES } from "@/verify/verifier";
 
 describe("JOB_REGISTRY", () => {
@@ -43,8 +44,10 @@ describe("JOB_REGISTRY", () => {
       .toEqual(JOB_IDS.filter((id) => id.startsWith("verify.")).sort());
   });
 
-  it("④ 수확 6잡은 HARVEST_RUNNERS를, spotlight는 spotlightRunners를 그대로 싣는다", () => {
-    const harvest = JOB_IDS.filter((id) => JOB_META[id].group === "harvest" && id !== "spotlight");
+  it("④ 수확 6잡은 HARVEST_RUNNERS를, spotlight는 spotlightRunners를, recommend는 recommendRunners를 그대로 싣는다", () => {
+    expect(JOB_REGISTRY.recommend.runRound).toBe(recommendRunners.runRound);
+    expect(JOB_REGISTRY.recommend.hasWork).toBe(recommendRunners.hasWork);
+    const harvest = JOB_IDS.filter((id) => JOB_META[id].group === "harvest" && id !== "spotlight" && id !== "recommend");
     expect([...harvest].sort()).toEqual(Object.keys(HARVEST_RUNNERS).sort());
     for (const id of harvest) {
       const runners = HARVEST_RUNNERS[id as keyof typeof HARVEST_RUNNERS];

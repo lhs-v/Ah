@@ -1,0 +1,116 @@
+/**
+ * 추천 묶음·원장 입구(2026-10-21 추천 스펙 §3·§4·§6) — 묶음 쓰기(recommend 잡)·행동 쓰기(수집·무시 API)·읽기(홈 블록·/recommend) 한 곳.
+ * 표: recommendation_candidates(읽기만 — 쓰기는 pool.ts) · recommendation_batches · recommendations. ARCHITECTURE §2 소유권 표.
+ */
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import type { Db } from "@/db/client";
+import { recommendationBatches, recommendationCandidates, recommendations } from "@/db/schema";
+import { embedModelName } from "@/embeddings/model";
+import { profileSnapshot } from "./profile";
+import type { RankCandidate, RankedPick } from "./rank";
+import type { InterestProfile } from "./types";
+import type { RecommendTrigger } from "./vocab";
+
+/** 순위 재료 — 제외 아님 ∧ (현재 모델 임베딩 있음 | withUnembedded면 임베딩 없는 것도 — 빈 프로필은 구조 점수만 쓴다). */
+export async function loadRankCandidates(db: Db, opts: { withUnembedded?: boolean } = {}): Promise<RankCandidate[]> {
+  const model = embedModelName();
+  const cond = opts.withUnembedded
+    ? isNull(recommendationCandidates.excludedReason)
+    : and(isNull(recommendationCandidates.excludedReason), isNotNull(recommendationCandidates.embedding), eq(recommendationCandidates.embeddingModel, model));
+  const rows = await db.select({
+    s2Id: recommendationCandidates.s2Id, arxivId: recommendationCandidates.arxivId, title: recommendationCandidates.title,
+    year: recommendationCandidates.year, citationCount: recommendationCandidates.citationCount,
+    prevCitationCount: recommendationCandidates.prevCitationCount, countedAt: recommendationCandidates.countedAt,
+    prevCountedAt: recommendationCandidates.prevCountedAt, sources: recommendationCandidates.sources,
+    structural: recommendationCandidates.structural, embedding: recommendationCandidates.embedding,
+    embeddingModel: recommendationCandidates.embeddingModel, titleOnly: recommendationCandidates.titleOnly,
+    firstAuthor: recommendationCandidates.firstAuthor,
+  }).from(recommendationCandidates).where(cond);
+  return rows.map(({ embeddingModel, ...r }) => ({ ...r, embedding: embeddingModel === model ? r.embedding : null }));
+}
+
+/** 최신 묶음에 아직 처리하지 않은 편(action null)이 있나 — 스펙 §0 "손도 안 댄 묶음 위에 쌓지 않는다". */
+export async function hasUnconsumedBatch(db: Db): Promise<boolean> {
+  const [latest] = await db.select({ id: recommendationBatches.id }).from(recommendationBatches)
+    .orderBy(desc(recommendationBatches.createdAt)).limit(1);
+  if (!latest) return false;
+  const [open] = await db.select({ id: recommendations.id }).from(recommendations)
+    .where(and(eq(recommendations.batchId, latest.id), isNull(recommendations.action))).limit(1);
+  return open != null;
+}
+
+/** 묶음 한 벌(머리 + 편) — 한 트랜잭션. 반환 = 묶음 id. */
+export async function saveBatch(
+  db: Db,
+  input: { trigger: RecommendTrigger; profile: InterestProfile; poolSize: number; picks: readonly RankedPick[]; now: Date },
+): Promise<string> {
+  return db.transaction(async (tx) => {
+    const [b] = await tx.insert(recommendationBatches).values({
+      createdAt: input.now, trigger: input.trigger, profile: profileSnapshot(input.profile), poolSize: input.poolSize,
+    }).returning({ id: recommendationBatches.id });
+    if (input.picks.length > 0) {
+      await tx.insert(recommendations).values(input.picks.map((p) => ({
+        batchId: b.id, position: p.position, s2Id: p.candidate.s2Id, arxivId: p.candidate.arxivId, title: p.candidate.title ?? p.candidate.s2Id,
+        year: p.candidate.year, citationCount: p.candidate.citationCount, slot: p.slot, score: p.score, components: p.components, reason: p.reason,
+      })));
+    }
+    return b.id;
+  });
+}
+
+// ─── 행동 ─────────────────────────────────────────────────────────────────────────────────────────
+
+export type ActResult = "ok" | "not_found" | "already";
+
+/** [관심 없음] — 미처리 행에만 한 번(되돌리기 없음 — 2묶음 후보). */
+export async function dismissRecommendation(db: Db, id: string, now: Date): Promise<ActResult> {
+  const [row] = await db.select({ action: recommendations.action }).from(recommendations).where(eq(recommendations.id, id));
+  if (!row) return "not_found";
+  if (row.action != null) return "already";
+  const done = await db.update(recommendations).set({ action: "dismissed", actedAt: now })
+    .where(and(eq(recommendations.id, id), isNull(recommendations.action))).returning({ id: recommendations.id });
+  return done.length > 0 ? "ok" : "already";
+}
+
+// ─── 읽기(홈 블록·/recommend) ─────────────────────────────────────────────────────────────────────
+
+export type PickRow = typeof recommendations.$inferSelect;
+export type BatchRow = typeof recommendationBatches.$inferSelect;
+
+/** 홈 "밖에서 이번 주" — 최신 묶음과 그 미처리 행(position 순, 최대 limit). 묶음이 없으면 null. */
+export async function loadHomePicks(db: Db, limit = 5): Promise<{ batch: BatchRow; rows: PickRow[]; total: number } | null> {
+  const [batch] = await db.select().from(recommendationBatches).orderBy(desc(recommendationBatches.createdAt)).limit(1);
+  if (!batch) return null;
+  const all = await db.select().from(recommendations).where(eq(recommendations.batchId, batch.id)).orderBy(recommendations.position);
+  return { batch, rows: all.filter((r) => r.action == null).slice(0, limit), total: all.length };
+}
+
+export type BatchSummary = { batch: BatchRow; total: number; collected: number; dismissed: number; open: number };
+
+/** /recommend — 최근 묶음 n개와 각 묶음의 수집·무시·미처리 수(최신 먼저). */
+export async function loadBatchSummaries(db: Db, n: number): Promise<BatchSummary[]> {
+  const batches = await db.select().from(recommendationBatches).orderBy(desc(recommendationBatches.createdAt)).limit(n);
+  if (batches.length === 0) return [];
+  const counts = await db.select({
+    batchId: recommendations.batchId, action: recommendations.action, n: sql<number>`count(*)::int`,
+  }).from(recommendations).where(inArray(recommendations.batchId, batches.map((b) => b.id))).groupBy(recommendations.batchId, recommendations.action);
+  return batches.map((batch) => {
+    const of = (a: "collected" | "dismissed" | null) => Number(counts.find((c) => c.batchId === batch.id && c.action === a)?.n ?? 0);
+    const collected = of("collected");
+    const dismissed = of("dismissed");
+    const open = of(null);
+    return { batch, total: collected + dismissed + open, collected, dismissed, open };
+  });
+}
+
+/** /recommend 표 1·3 — 한 묶음의 전 행(position 순). */
+export async function loadBatchPicks(db: Db, batchId: string): Promise<PickRow[]> {
+  return db.select().from(recommendations).where(eq(recommendations.batchId, batchId)).orderBy(recommendations.position);
+}
+
+/** /recommend 측정 — 최근 n묶음의 행 전부(자리별 수집률 재료). */
+export async function loadRecentPickRows(db: Db, batchIds: readonly string[]): Promise<Pick<PickRow, "batchId" | "slot" | "action">[]> {
+  if (batchIds.length === 0) return [];
+  return db.select({ batchId: recommendations.batchId, slot: recommendations.slot, action: recommendations.action })
+    .from(recommendations).where(inArray(recommendations.batchId, [...batchIds]));
+}

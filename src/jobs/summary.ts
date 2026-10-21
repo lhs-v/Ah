@@ -128,6 +128,27 @@ const AUTHORS: Vocab<AuthorsCounters> = [["updated", "프로필"], ["value", "�
 const SPOTLIGHT: Vocab<SpotlightRunSummary> = [
   ["collected", "후보"], ["inserted", "새 카드"], ["updated", "유지"], ["expired", "만료"], ["failedCollectors", "수집기 실패"],
 ];
+/** recommend 회차(2026-10-21 추천 — runners/recommend.ts counters). 머리(recommendHead)가 묶음을 만들었나·건너뛰었나를 먼저 말하고,
+ *  표는 풀 보충의 크기를 잇는다. candidates(순위에 든 후보 수)는 0이어도 머리에 싣는다(빈 풀과 안 돈 회차를 가르려고). profileRebuilt는 싣지 않는다
+ *  (관심 모델 캐시가 낡아 잡이 직접 다시 계산했다는 관측값 — counters에만). 마지막 실패(S2·임베딩)의 사유는 lastError("마지막 실패:"). */
+type RecommendCounters = {
+  candidates: number; added: number; embedded: number; s2Calls: number; picks: number; slotFallbacks: number; skippedUnconsumed: number;
+  fetched: number; s2Failed: number; embedFailed: number; budgetHit: number; profileRebuilt: number;
+};
+const RECOMMEND: Vocab<RecommendCounters> = [
+  ["slotFallbacks", "자리 대체"], ["added", "새 후보"], ["fetched", "초록"], ["embedded", "임베딩"], ["s2Calls", "S2 호출"],
+  ["s2Failed", "S2 실패"], ["embedFailed", "임베딩 실패"],
+];
+function recommendHead(s: Record<string, unknown>): string[] {
+  const c = s as Loose<RecommendCounters>;
+  if (typeof c.candidates !== "number") return [];
+  const parts = [`후보 ${c.candidates}`];
+  if (typeof c.skippedUnconsumed === "number" && c.skippedUnconsumed > 0) parts.push("처리 안 된 묶음 — 새로 안 뽑음");
+  else parts.push(`묶음 ${typeof c.picks === "number" ? c.picks : 0}편`);
+  if (typeof c.budgetHit === "number" && c.budgetHit > 0) parts.push("S2 예산 소진");
+  return parts;
+}
+
 // ── 구 잡(과거 행만) ──
 // 구 노트 러너는 한 회차에 네 큐를 돌았다 — 나열은 구 요약의 순서(note→suggest→공급자→verify→enrich→실패들) 그대로.
 const LEGACY_NOTES: Vocab<NoteRunSummary> = [
@@ -188,6 +209,7 @@ export const SUMMARY_RULES: Record<JobRunName, SummaryRule> = {
   authors: { counters: AUTHORS },
   rebuild: { counters: REBUILD },
   spotlight: { counters: SPOTLIGHT },
+  recommend: { counters: RECOMMEND, head: recommendHead },
   ...LEGACY_RULES,
 };
 

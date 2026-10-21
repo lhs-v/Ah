@@ -67,9 +67,17 @@ describe("전제 — 표가 기대는 메타 사실(T2 registry-meta)", () => {
     expect(JOB_META.conferences).toMatchObject({ mode: "periodic", usesProvider: false, usesWindow: false });
     expect(JOB_META.curate.defaults.intervalDays).toBe(7);
     expect(JOB_META.conferences.defaults.intervalDays).toBe(14);
+    // 주간 추천(2026-10-21) — 주기 판정을 수확 잡과 같은 길로(공급자 정지·조용한 시간과 무관)
+    expect(JOB_META.recommend).toMatchObject({ mode: "periodic", usesProvider: false, usesWindow: false });
+    expect(JOB_META.recommend.defaults.intervalDays).toBe(7);
   });
   it("JOB_ORDER는 잡 전부(JOB_IDS)를 한 번씩 담는다(동률 판정이 빠지는 잡이 없게)", () => {
     expect([...JOB_ORDER].sort()).toEqual([...JOB_IDS].sort());
+  });
+  it("recommend는 공급자가 둘 다 정지여도 주기가 되면 돈다 · 마지막 성공 7일 안이면 안 돈다", () => {
+    const paused = P(later(DAY), later(DAY));
+    expect(pickNextJob(input([job("recommend", { lastOkAt: ago(7 * DAY + MIN) })], paused))?.jobId).toBe("recommend");
+    expect(pickNextJob(input([job("recommend", { lastOkAt: ago(6 * DAY) })], paused))).toBeNull();
   });
 });
 

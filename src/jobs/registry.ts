@@ -16,6 +16,7 @@ import { createVerifyRunners } from "./runners/verify";
 import { curateRunners } from "./runners/curate";
 import { HARVEST_RUNNERS } from "./runners/harvest";
 import { spotlightRunners } from "./runners/spotlight";
+import { recommendRunners } from "./runners/recommend";
 import type { JobDef, JobRunners } from "./runners/types";
 
 export type {
@@ -34,6 +35,7 @@ const RUNNERS: Record<JobId, JobRunners> = {
   curate: curateRunners,
   ...HARVEST_RUNNERS,
   spotlight: spotlightRunners,
+  recommend: recommendRunners,
 };
 
 export const JOB_REGISTRY: Record<JobId, JobDef> = Object.fromEntries(

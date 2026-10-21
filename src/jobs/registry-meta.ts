@@ -216,12 +216,24 @@ export const JOB_META: Record<JobId, JobMeta> = {
     },
     defaults: { enabled: true, perHour: 12 }, usesProvider: false, usesWindow: false, cheapBacklog: true,
   },
+  // 출처: src/jobs/runners/recommend.ts 머리주석(관심 모델 → 후보 풀 → 처리 안 된 묶음이면 풀만 → 순위 → 묶음) · src/recommend/pool.ts
+  //       (RECOMMEND_S2_BUDGET 100 · S2REC_MAX_CALLS 20 · DETAIL_PER_ROUND 80) · 2026-10-21 추천 스펙 §0·§5·§5b
+  recommend: {
+    id: "recommend", group: "harvest", mode: "periodic", label: "추천", unit: "묶음",
+    describe: {
+      what: "서재 밖 논문(서재 참고문헌의 빈틈·서재를 인용한 논문·S2 추천)을 관심 모델(앵커·대화 포착 주제·최근 서재·읽은 흔적의 중심 벡터)과 인용 구조로 점수 매겨 이번 주 읽을 5편 — 관심에 가까운 3편·같은 과제를 다른 방법으로 푸는 1편·분야에서 인용이 빨리 느는 1편 — 을 묶는다. 후보 풀을 보충하며 구조 점수 상위 80편의 초록을 S2에서 받아 임베딩한다.",
+      when: `마지막 성공에서 7일마다 한 회차. 지난 묶음에 아직 처리하지 않은 편이 남아 있으면 새 묶음을 만들지 않고 후보 풀만 보충한다 — [새로 뽑기]와 [지금 실행]은 남은 묶음이 있어도 새로 뽑는다. ${HARVEST_RETRY}`,
+      why: "서재 밖에서 지금 관심에 맞는 논문을 찾으러 다니지 않아도 한 주에 한 묶음씩 받고, 두 자리를 탐색에 써서 추천이 지금 관심의 근방만 돌지 않게 한다. 비용은 회차당 S2 호출 최대 100번(추천 20·초록 80)과 로컬 임베딩뿐이고 LLM은 부르지 않는다.",
+    },
+    defaults: { enabled: true, intervalDays: 7 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
+  },
 };
 
-/** 화면 표 순서 — LLM 그룹(호출 흐름 순) → 수확 그룹(구 주간 스텝 순 → 그 산출을 읽는 spotlight). 판정 동률 타이브레이크(T3)도 이 순서. */
+/** 화면 표 순서 — LLM 그룹(호출 흐름 순) → 수확 그룹(구 주간 스텝 순 → 그 산출을 읽는 spotlight → 관심 모델·인용 재료를 읽는 recommend).
+ *  판정 동률 타이브레이크(T3)도 이 순서. */
 export const JOB_ORDER: readonly JobId[] = [
   "note", "suggest", "enrich", "verify.benchmark", "verify.author", "verify.institution", "verify.citation", "verify.venue", "curate",
-  "cwc", "github", "conferences", "s2", "authors", "rebuild", "spotlight",
+  "cwc", "github", "conferences", "s2", "authors", "rebuild", "spotlight", "recommend",
 ];
 
 /**
