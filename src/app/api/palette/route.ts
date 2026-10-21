@@ -163,6 +163,8 @@ export async function GET(req?: Request) {
     { label: t("home"), href: "/", keywords: "home 홈 관제탑" },
     { label: t("library"), href: "/library", keywords: "library 서재 라이브러리 논문" },
     { label: t("graph"), href: "/graph", keywords: "graph map 지도 연구 그래프 특이점" }, // "연구 그래프"는 옛 이름 — 검색 별칭으로만 남긴다
+    // 관측 일지(2026-10-21) — 지도 모드 줄 "일지" 링크 말고도 ⌘K에서 바로. 백링크는 폴백 /graph.
+    { label: t("journal"), href: "/graph/journal", keywords: "journal 관측 일지 세션 질문 언제 다시 본 별 계보 두루마리" },
     { label: t("fields"), href: "/tasks", keywords: "tasks area 태스크 분야 렌즈 탐색 explore fields" },
     { label: t("concepts"), href: "/concepts", keywords: "concepts method 개념 렌즈" },
     // Task 6 리뷰 minor 1: 목록 페이지 진입로 — 없으면 /benchmarks가 백링크로만 닿는다.

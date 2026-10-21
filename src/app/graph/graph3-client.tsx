@@ -45,7 +45,11 @@ import { parseEntityUrl } from "./entity-map-ui";
 import { cmpStr } from "@/lib/cmp";
 import { BTN, BTN_SM, GROUP_DIVIDER, PANEL, PANEL_INK, SEG_ON_BG, seg, toggle } from "./panel-style";
 import { apiCall } from "@/app/api-call";
+import { withFrom } from "@/app/nav-back";
 import { FS, FS_BADGE } from "@/app/home/home-scale";
+
+/** 관측 일지 주소 — 모드 줄 끝 링크(모드 아님). */
+const JOURNAL_HREF = "/graph/journal";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
@@ -1863,6 +1867,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             {GRAPH_MODE_COPY[m].label}
           </button>
         ))}
+        {/* 관측 일지(2026-10-21) — 모드가 아니라 다른 화면으로 가는 링크라 점선 테두리(같은 색·같은 크기)로 갈라 둔다. ?mode= 동기화와 무관. */}
+        <a
+          href={withFrom(JOURNAL_HREF, "/graph")}
+          title="관측 일지 — 서재가 언제·어떤 질문으로 자랐나(세션 두루마리)"
+          style={{ ...seg(false), borderStyle: "dashed", textDecoration: "none", textAlign: "center" }}
+        >
+          일지
+        </a>
       </div>
       <div style={{ marginTop: 5, fontSize: FS_BADGE, lineHeight: 1.35, color: "var(--muted)" }}>
         {GRAPH_MODE_COPY[mode].description}

@@ -15,6 +15,8 @@ export const TERM = {
   // 감사 B5(A100·A102, 사용자 판정 2026-09-25): 메뉴·본문 모두 "지도" · task는 "태스크" 하나로(구 "연구 그래프"·"Fields(분야)").
   //   키 이름(graph·fields)은 코드 식별자라 그대로 둔다(LensKey·nav-back KEY가 소비).
   graph: { en: "Graph", ko: "지도" },
+  // 관측 일지(2026-10-21 일지 스펙) — /graph/journal h1·백링크(nav-back)·⌘K. 지도 모드 줄의 링크 글자는 모드명과 같은 한국어 "일지".
+  journal: { en: "Journal", ko: "관측 일지" },
   explore: { en: "Explore", ko: "탐색" },
   fields: { en: "Tasks", ko: "태스크" },
   concepts: { en: "Concepts", ko: "개념" },

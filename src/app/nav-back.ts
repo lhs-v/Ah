@@ -67,6 +67,8 @@ export function backLabel(target: string): string {
   // /status 드릴다운(2026-10-19 한 화면) — 거기서 논문·엔티티로 간 뒤의 복귀가 "← Status"로 읽히면 목록이 아니라 요약으로 가는 것처럼 보인다.
   if (path === "/status/events") return `← ${t("events")}`;
   if (path === "/status/feed") return `← ${t("pageUpdates")}`;
+  // 관측 일지(2026-10-21) — /graph 접두로 이미 허용되지만 "← Graph"로 읽히면 지도로 가는 것처럼 보인다.
+  if (path === "/graph/journal") return `← ${t("journal")}`;
   const seg = `/${path.split("/")[1] ?? ""}`;
   const KEY: Record<string, TermKey> = {
     "/library": "library",
