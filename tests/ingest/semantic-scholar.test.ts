@@ -121,6 +121,13 @@ describe("toPaperMeta", () => {
     expect(toPaperMeta({ paperId: "x", authors: [] })).toBeNull();
   });
 
+  it("openAccessPdf.url이 빈 문자열(S2 CLOSED 꼴)이면 null — 논문 메타·참고문헌 항목 둘 다(2026-10-21: 빈 문자열이 추천 수집 경로로 읽혀 3,555행)", () => {
+    expect(toPaperMeta({ paperId: "x", title: "T", authors: [], openAccessPdf: { url: "", status: "CLOSED" } })?.openAccessPdfUrl).toBeNull();
+    expect(toPaperMeta({ paperId: "x", title: "T", authors: [], openAccessPdf: { url: "https://a/b.pdf" } })?.openAccessPdfUrl).toBe("https://a/b.pdf");
+    const ref = toReferenceItem({ citedPaper: { paperId: "y", title: "R", openAccessPdf: { url: "" } } });
+    expect(ref?.citedOpenAccessPdfUrl).toBeNull();
+  });
+
   it("name 없는 저자는 걸러낸다", () => {
     const meta = toPaperMeta({ paperId: "x", title: "T", authors: [{ name: null }, { name: "Kim", affiliations: [] }] });
     expect(meta?.authors).toEqual([{ name: "Kim", affiliation: null, affiliations: [], authorId: null }]);

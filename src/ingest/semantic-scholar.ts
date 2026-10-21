@@ -65,7 +65,7 @@ export function toPaperMeta(raw: any): PaperMeta | null {
     fieldsOfStudy: Array.isArray(raw.fieldsOfStudy) ? raw.fieldsOfStudy : [],
     tldr: raw.tldr?.text ?? null,
     doi: raw.externalIds?.DOI ?? null,
-    openAccessPdfUrl: raw.openAccessPdf?.url ?? null,
+    openAccessPdfUrl: strOrNull(raw.openAccessPdf?.url), // S2는 닫힌 논문에 {url: "", status: "CLOSED"}를 준다 — 빈 문자열은 null(10-21 실측 3,555행)
     publicationVenue: raw.publicationVenue?.name
       ? {
           id: raw.publicationVenue.id ?? null,
@@ -258,7 +258,7 @@ export function toReferenceItem(r: any): ReferenceItem | null {
     citedYear: typeof cp.year === "number" ? cp.year : null,
     citedAuthors: (cp.authors ?? []).map((a: any) => a?.name).filter(Boolean).slice(0, 3),
     citedCitationCount: cp.citationCount ?? null,
-    citedOpenAccessPdfUrl: cp.openAccessPdf?.url ?? null,
+    citedOpenAccessPdfUrl: strOrNull(cp.openAccessPdf?.url), // 빈 문자열은 null — 추천 후보 풀이 이 값을 수집 경로로 읽는다
     citedDoi: cp.externalIds?.DOI ?? null,
   };
 }
