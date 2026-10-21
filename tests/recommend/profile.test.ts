@@ -11,8 +11,19 @@ import { createTestDb } from "../helpers/db";
 import { embedModelName } from "@/embeddings/model";
 import { fmtYmd } from "@/app/format-time";
 import {
-  buildInterestProfile, loadInterestProfile, methodAffinity, saveInterestProfile, scoreInterest, taskAffinity,
+  TOPIC_WEIGHT_MAX, buildInterestProfile, loadInterestProfile, methodAffinity, saveInterestProfile, scoreInterest, taskAffinity, topicWeight,
 } from "@/recommend/profile";
+
+describe("topicWeight — 포착 수는 log로, 상한은 앵커 둘 몫(2026-10-21 실DB: 한 대화 76편이 7.2로 앵커를 압도)", () => {
+  it("1편 1.0 · 2편 2.0 · 76편도 2.0(상한) · 반감기 14일", () => {
+    expect(TOPIC_WEIGHT_MAX).toBe(2);
+    expect(topicWeight(1, 0)).toBe(1);
+    expect(topicWeight(2, 0)).toBe(2);
+    expect(topicWeight(76, 0)).toBe(2);
+    expect(topicWeight(76, 14)).toBeCloseTo(1, 9);
+    expect(topicWeight(0, 0)).toBe(1); // 방어 — 0편은 1편처럼
+  });
+});
 import type { Centroid, InterestProfile } from "@/recommend/types";
 
 const NOW = new Date("2026-10-21T12:00:00Z");

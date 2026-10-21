@@ -36,6 +36,13 @@ export const RECENT_WINDOW_DAYS = 28;
 export const ANCHOR_WEIGHT = 1.0;
 export const RECENT_WEIGHT = 0.5;
 export const BEHAVIOR_WEIGHT = 0.5;
+/** 포착 주제 가중의 상한 — 앵커(1.0) 둘 몫. 구현 리뷰 우려 1(2026-10-21 실DB): 한 대화에서 76편이 들어온 주제가 1 + log2(76) ≈ 7.2로
+ *  앵커를 압도해 max 규칙에서 활용 자리를 독식했다. "지금 묻는 것"은 올려 주되 명시적 관심(앵커)의 두 배를 넘지 않는다. */
+export const TOPIC_WEIGHT_MAX = 2.0;
+/** 포착 주제 가중 = min(TOPIC_WEIGHT_MAX, 1 + log2(포착 수)) × 2^(−나이일/반감기). 순수 — 테스트가 직접 본다. */
+export function topicWeight(captures: number, ageDays: number): number {
+  return Math.min(TOPIC_WEIGHT_MAX, 1 + Math.log2(Math.max(1, captures))) * 2 ** (-Math.max(0, ageDays) / TOPIC_HALF_LIFE_DAYS);
+}
 /** 주제 라벨(topic이 없는 날짜 묶음) — 첫 이유 문장 앞 몇 자. */
 const TOPIC_LABEL_CHARS = 24;
 const PROFILE_ID = "default";
@@ -118,7 +125,7 @@ export async function buildInterestProfile(db: Db, now: Date, deps: ProfileDeps)
     if (!raw) continue;
     const latest = g.rows[0].capturedAt; // desc 정렬 — 첫 행이 마지막 포착
     const ageDays = Math.max(0, (now.getTime() - latest.getTime()) / DAY_MS);
-    const weight = (1 + Math.log2(g.rows.length)) * 2 ** (-ageDays / TOPIC_HALF_LIFE_DAYS);
+    const weight = topicWeight(g.rows.length, ageDays);
     const label = g.topic ?? (whys[0] ? (whys[0].length > TOPIC_LABEL_CHARS ? `${whys[0].slice(0, TOPIC_LABEL_CHARS)}…` : whys[0]) : `${g.date} 포착`);
     const seed = g.rows.find((r) => r.paperId && meta.get(r.paperId)?.s2Id)?.paperId ?? null;
     centroids.push({
