@@ -1,0 +1,177 @@
+/**
+ * 후보 풀 보충(추천 스펙 §2 · 브리프 C) — PGlite + 가짜 S2·embed(실 네트워크 0).
+ *   ① 세 원천 합집합(빈틈 citers · 피인용 citedBy · S2 추천) · 구조 점수 · 제외 세 갈래(in_library·dismissed·withdrawn — 행은 남긴다)
+ *   ② 상세 → 임베딩(초록 없으면 제목만 + title_only) · 같은 회차 두 관측은 덮어쓰기 · 다음 회차 관측은 prev로 밀기 · 임베딩된 후보는 다시 안 받는다
+ *   ③ 상위 80 절단(임베딩 있는 후보는 세지 않는다) · 예산 상한(budgetHit) · S2·임베딩 실패는 건너뛰고 보고
+ */
+import { describe, it, expect } from "vitest";
+import { eq } from "drizzle-orm";
+import { paperReception, paperReferences, papers, recommendationBatches, recommendationCandidates, recommendations } from "@/db/schema";
+import { createTestDb, type TestDb } from "../helpers/db";
+import { embedModelName } from "@/embeddings/model";
+import { DETAIL_PER_ROUND, refreshCandidatePool, structuralScore, type PoolDeps } from "@/recommend/pool";
+import { toCandidatePaper, type S2CandidatePaper } from "@/ingest/semantic-scholar";
+import type { InterestProfile } from "@/recommend/types";
+
+const NOW = new Date("2026-10-21T12:00:00Z");
+const WEEK = 7 * 86_400_000;
+
+const paper = (s2Id: string, over: Partial<S2CandidatePaper> = {}): S2CandidatePaper =>
+  ({ s2Id, title: `T ${s2Id}`, abstract: `A ${s2Id}`, year: 2025, citationCount: null, arxivId: null, firstAuthor: null, ...over });
+
+function profileWithSeed(seedPaperId: string | null): InterestProfile {
+  return {
+    computedAt: NOW.toISOString(), model: "m", mean: [0, 0],
+    centroids: [{ id: "anchor:x", kind: "anchor_task", label: "X", vector: [1, 0], weight: 1, paperIds: [], seedPaperId, at: null }],
+  };
+}
+
+/** 가짜 deps — 호출을 기록한다. details: s2Id → 상세(없으면 기본 paper()), 'throw'면 던진다. */
+function fakeDeps(over: { rec?: S2CandidatePaper[]; details?: Record<string, S2CandidatePaper | null | "throw">; embed?: "throw"; now?: Date; budget?: number } = {}) {
+  const calls = { rec: [] as string[], get: [] as string[], embed: [] as string[] };
+  const deps: PoolDeps = {
+    now: over.now ?? NOW,
+    budget: over.budget,
+    s2Recommend: async (s2Id) => { calls.rec.push(s2Id); return over.rec ?? []; },
+    s2Get: async (s2Id) => {
+      calls.get.push(s2Id);
+      const d = over.details?.[s2Id];
+      if (d === "throw") throw new Error("Semantic Scholar 500");
+      return d === undefined ? paper(s2Id) : d;
+    },
+    embed: async (t) => { calls.embed.push(t); if (over.embed === "throw") throw new Error("ollama down"); return [1, 0]; },
+  };
+  return { deps, calls };
+}
+
+async function world() {
+  const db = await createTestDb();
+  const [l1] = await db.insert(papers).values({ title: "L1", s2Id: "L1", arxivId: "1111.0001", status: "ready" }).returning();
+  const [l2] = await db.insert(papers).values({ title: "L2", s2Id: "L2", status: "ready" }).returning();
+  await db.insert(paperReferences).values([
+    { paperId: l1.id, citedS2Id: "G1", citedTitle: "Gap one", citedYear: 2024, citedCitationCount: 50 },
+    { paperId: l2.id, citedS2Id: "G1", citedTitle: "Gap one", citedYear: 2024, citedCitationCount: 50 },
+    { paperId: l1.id, citedS2Id: "G2", citedTitle: "Gap two" },
+    { paperId: l1.id, citedS2Id: "L2", citedTitle: "L2" }, // 서재 보유 — citationGaps가 이미 뺀다
+    { paperId: l1.id, citedS2Id: "W1", citedTitle: "[Withdrawn] bad paper" },
+    { paperId: l1.id, citedArxivId: "2001.0001", citedTitle: "arXiv only" }, // S2 id 없음 — 후보가 못 된다
+  ]);
+  await db.insert(paperReception).values([
+    { paperId: l1.id, source: "s2_context", text: "x", citingS2Id: "R1", citingTitle: "Rec citer" },
+    { paperId: l2.id, source: "s2_context", text: "y", citingS2Id: "R1", citingTitle: "Rec citer" },
+    { paperId: l1.id, source: "s2_context", text: "z", citingS2Id: "R2", citingTitle: "Self", citingArxivId: "1111.0001" }, // 서재의 arXiv
+  ]);
+  const [b] = await db.insert(recommendationBatches).values({ trigger: "weekly", profile: { computedAt: NOW.toISOString(), centroids: [] }, poolSize: 1 }).returning();
+  await db.insert(recommendations).values({
+    batchId: b.id, position: 0, s2Id: "G2", title: "Gap two", slot: "exploit", score: 1, reason: "r", action: "dismissed",
+    components: { interest: 0, similarity: 0, structural: 0, velocity: null, centroidId: null, centroidLabel: null, centroidKind: null, sources: { kinds: [], citers: 0, citedBy: 0, seedPaperId: null }, taskAffinity: 0, methodAffinity: 0, titleOnly: false },
+  });
+  return { db, l1, l2 };
+}
+
+describe("toCandidatePaper — S2 응답 → 후보 서지", () => {
+  it("arXiv·1저자·빈 칸 null · paperId 없으면 null", () => {
+    expect(toCandidatePaper({
+      paperId: "abc", title: "T", abstract: "", year: 2024, citationCount: 3, externalIds: { ArXiv: "2401.00001", DOI: "x" }, authors: [{ name: "Kim" }, { name: "Lee" }],
+    })).toEqual({ s2Id: "abc", title: "T", abstract: null, year: 2024, citationCount: 3, arxivId: "2401.00001", firstAuthor: "Kim" });
+    expect(toCandidatePaper({ title: "no id" })).toBeNull();
+    expect(toCandidatePaper({ paperId: "z" })).toEqual({ s2Id: "z", title: null, abstract: null, year: null, citationCount: null, arxivId: null, firstAuthor: null });
+  });
+});
+
+const rowsOf = async (db: TestDb) => new Map((await db.select().from(recommendationCandidates)).map((r) => [r.s2Id, r]));
+
+describe("refreshCandidatePool", () => {
+  it("세 원천 합집합·구조 점수·제외 세 갈래 → 상세·임베딩", async () => {
+    const { db, l1 } = await world();
+    const { deps, calls } = fakeDeps({
+      rec: [paper("S1", { title: "Rec one", citationCount: 7, arxivId: "2401.0001", firstAuthor: "Kim" }), paper("L2"), paper("G1", { citationCount: 60 })],
+      details: { R1: paper("R1", { title: "Rec citer", abstract: null }), G1: paper("G1", { title: "Gap one", abstract: "abs", citationCount: 61, firstAuthor: "Lee" }) },
+    });
+    const r = await refreshCandidatePool(db, profileWithSeed(l1.id), deps);
+    const rows = await rowsOf(db);
+
+    expect([...rows.keys()].sort()).toEqual(["G1", "G2", "L2", "R1", "R2", "S1", "W1"]);
+    expect(calls.rec).toEqual(["L1"]); // 대표 논문의 S2 id로 한 번
+    expect(rows.get("G1")!.sources).toEqual({ kinds: ["gap", "s2rec"], citers: 2, citedBy: 0, seedPaperId: l1.id });
+    expect(rows.get("G1")!.structural).toBeCloseTo(Math.log2(3) + 0.5, 5);
+    expect(rows.get("R1")!.sources).toEqual({ kinds: ["reception"], citers: 0, citedBy: 2, seedPaperId: null });
+    expect(rows.get("S1")!.structural).toBeCloseTo(0.5, 5);
+    expect(structuralScore({ kinds: ["gap", "reception"], citers: 1, citedBy: 3 })).toBeCloseTo(1 + 2, 9);
+    // 제외 세 갈래 — 행은 남는다
+    expect(Object.fromEntries([...rows].map(([k, v]) => [k, v.excludedReason]))).toEqual({
+      G1: null, R1: null, S1: null, G2: "dismissed", W1: "withdrawn", R2: "in_library", L2: "in_library",
+    });
+    expect(r).toMatchObject({ added: 7, refreshed: 0, excluded: 4, fetched: 3, embedded: 3, s2Calls: 4, budgetHit: false, poolSize: 3, s2Failed: 0, embedFailed: 0 });
+    // 상세는 구조 점수 순(G1 2.08 → R1 1.58 → S1 0.5), 제외 행은 안 받는다
+    expect(calls.get).toEqual(["G1", "R1", "S1"]);
+    // 같은 회차 두 관측(S2 추천 60 → 상세 61)은 덮어쓰기 — prev 없음
+    expect(rows.get("G1")).toMatchObject({ citationCount: 61, prevCitationCount: null, abstract: "abs", firstAuthor: "Lee", titleOnly: false, embeddingModel: embedModelName() });
+    expect(calls.embed).toContain("Gap one\n\nabs");
+    // 초록 없음 = 제목만 + 표지
+    expect(rows.get("R1")).toMatchObject({ titleOnly: true, embedding: [1, 0] });
+    expect(calls.embed).toContain("Rec citer");
+    expect(rows.get("S1")).toMatchObject({ arxivId: "2401.0001", year: 2025, citationCount: 7 });
+  });
+
+  it("다음 회차 — 이번에 읽은 인용 수는 앞 관측을 prev로 민다 · 임베딩된 후보는 상세를 다시 받지 않는다 · 그 사이 서재에 들어오면 in_library", async () => {
+    const { db, l1 } = await world();
+    await refreshCandidatePool(db, profileWithSeed(l1.id), fakeDeps({
+      rec: [paper("G1", { citationCount: 60 })], details: { G1: paper("G1", { citationCount: 61 }) },
+    }).deps);
+    await db.insert(papers).values({ title: "R1 수집됨", s2Id: "R1", status: "processing" });
+    const later = new Date(NOW.getTime() + WEEK);
+    const { deps, calls } = fakeDeps({ now: later, rec: [paper("G1", { citationCount: 65 })] });
+    const r = await refreshCandidatePool(db, profileWithSeed(l1.id), deps);
+    const rows = await rowsOf(db);
+    expect(rows.get("G1")).toMatchObject({ citationCount: 65, prevCitationCount: 61, prevCountedAt: NOW, countedAt: later });
+    expect(rows.get("R1")!.excludedReason).toBe("in_library");
+    expect(calls.get).toEqual([]); // G1·S… 모두 이미 상세·임베딩 — R1은 서재로 빠졌다
+    expect(r).toMatchObject({ added: 0, fetched: 0, embedded: 0 });
+    expect(r.refreshed).toBe(rows.size);
+    expect(rows.get("G1")!.lastSeenAt).toEqual(later);
+  });
+
+  it("상위 80 절단 — 구조 점수순, 이미 임베딩된 후보는 세지 않는다", async () => {
+    const db = await createTestDb();
+    const [l1] = await db.insert(papers).values({ title: "L1", s2Id: "L1", status: "ready" }).returning();
+    const [l2] = await db.insert(papers).values({ title: "L2", s2Id: "L2", status: "ready" }).returning();
+    const ids = Array.from({ length: DETAIL_PER_ROUND + 5 }, (_, i) => `X${String(i).padStart(3, "0")}`);
+    await db.insert(paperReferences).values(ids.map((s2) => ({ paperId: l1.id, citedS2Id: s2, citedTitle: s2 })));
+    // 끝 둘은 서재 두 편이 인용(구조 점수가 더 높다) — 맨 앞에 받는다
+    await db.insert(paperReferences).values(ids.slice(-2).map((s2) => ({ paperId: l2.id, citedS2Id: s2, citedTitle: s2 })));
+    // 이미 임베딩된 후보 셋 — 80에 세지 않는다
+    await db.insert(recommendationCandidates).values(ids.slice(0, 3).map((s2) => ({
+      s2Id: s2, sources: { kinds: ["gap" as const], citers: 1, citedBy: 0, seedPaperId: null }, embedding: [1, 0], embeddingModel: embedModelName(),
+    })));
+    const { deps, calls } = fakeDeps();
+    const r = await refreshCandidatePool(db, profileWithSeed(null), deps);
+    expect(calls.rec).toEqual([]); // 대표 논문이 없으면 S2 추천은 부르지 않는다
+    expect(calls.get).toHaveLength(DETAIL_PER_ROUND);
+    expect(calls.get.slice(0, 2)).toEqual(ids.slice(-2));
+    expect(calls.get).not.toContain(ids[0]);
+    expect(r).toMatchObject({ fetched: DETAIL_PER_ROUND, s2Calls: DETAIL_PER_ROUND, budgetHit: false, poolSize: DETAIL_PER_ROUND + 3 });
+  });
+
+  it("예산 상한 — S2 호출이 budget에 닿으면 멈추고 budgetHit", async () => {
+    const { db, l1 } = await world();
+    const { deps, calls } = fakeDeps({ budget: 2, rec: [paper("S1")] });
+    const r = await refreshCandidatePool(db, profileWithSeed(l1.id), deps);
+    expect(calls.rec).toHaveLength(1);
+    expect(calls.get).toEqual(["G1"]);
+    expect(r).toMatchObject({ s2Calls: 2, budgetHit: true, fetched: 1, embedded: 1 });
+  });
+
+  it("S2 상세 실패·임베딩 실패는 그 건만 건너뛰고 보고한다(던지지 않는다)", async () => {
+    const { db, l1 } = await world();
+    const { deps } = fakeDeps({ details: { G1: "throw" }, embed: "throw" });
+    const r = await refreshCandidatePool(db, profileWithSeed(l1.id), deps);
+    expect(r.s2Failed).toBe(1);
+    expect(r.fetched).toBe(1); // R1(G1은 실패)
+    expect(r.embedFailed).toBe(1);
+    expect(r.embedded).toBe(0);
+    expect(r.lastError).toBe("임베딩 R1: ollama down");
+    const [g1] = await db.select().from(recommendationCandidates).where(eq(recommendationCandidates.s2Id, "G1"));
+    expect(g1.detailFetchedAt).toBeNull(); // 다음 회차가 다시 받는다
+  });
+});

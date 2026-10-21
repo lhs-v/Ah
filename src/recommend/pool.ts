@@ -1,0 +1,317 @@
+/**
+ * 후보 풀 보충(2026-10-21 추천 스펙 §2 · 브리프 C) — recommend 잡이 주 1회 부른다. 쓰기는 recommendation_candidates 한 표.
+ *
+ * 순서:
+ *   1. 원천 합집합 — ① 빈틈: 서재 참고문헌 중 서재 밖 논문(citationGaps 규칙 그대로·상한 없이 — cited_s2_id 있는 것만), citers = 인용한 서재 편수
+ *      ② 피인용: paper_reception의 citing_s2_id로 묶어 citedBy = 서재 몇 편을 인용했나 ③ S2 추천: 관심 중심의 대표 논문마다 한 번
+ *      (`/recommendations/v1/papers/forpaper` — 회차당 ≤ S2REC_MAX_CALLS)
+ *   2. 제외 — 서재에 있음(s2_id·arxiv_id) → in_library · 지난 [관심 없음] → dismissed · 제목에 "withdrawn" → withdrawn. 제외 행도 표에 남긴다.
+ *      이번에 안 걸린 기존 행도 제외 사유를 다시 본다(그 사이 수집됐으면 in_library).
+ *   3. 구조 점수 structural = log2(1 + citers) + log2(1 + citedBy) + 0.5·[s2rec] — 정규화는 순위(rank.ts)가 풀 안 백분위로.
+ *   4. 상세 — 제외 아님 ∧ 상세 아직 ∧ 임베딩 없음 중 구조 점수 상위 DETAIL_PER_ROUND(80)편만 `/paper/{s2Id}`(초록) → 임베딩
+ *      (`title + "\n\n" + abstract`, 초록이 없으면 제목만 + title_only 표지). 임베딩이 이미 있는 후보는 80에 세지 않는다.
+ *   5. S2 호출은 회차당 RECOMMEND_S2_BUDGET(100) — 넘으면 멈추고 budgetHit. 429·5xx는 s2Get의 관문·재시도에 맡긴다.
+ *
+ * 인용 수와 prev: S2를 **이번 회차에 읽은 값**(상세·S2 추천 응답)이 오면 기존 citation_count·counted_at을 prev_*로 밀고 새 값을 적는다(인용 속도 재료).
+ * 참고문헌 스텁의 cited_citation_count는 S2 재수확이 참고문헌을 다시 받을 때만 바뀌는 낡은 값이라 비어 있을 때 첫 값으로만 쓴다(밀지 않는다 —
+ * 같은 낡은 값을 밀면 속도가 0으로 잘못 잰다).
+ * 실패: S2 호출이 던지면 그 건만 건너뛰고(연속 S2_MAX_STREAK이면 그 단계를 멈춘다) 임베딩도 같다(EMBED_MAX_STREAK) — 풀 보충은 던지지 않고
+ * 보고서(PoolReport)로 말한다. 임베딩이 막혀도 이미 임베딩된 후보로 순위는 돈다.
+ */
+import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import type { Db } from "@/db/client";
+import { paperReception, papers, recommendationCandidates, recommendations } from "@/db/schema";
+import { citationGaps } from "@/citations/gaps";
+import { embedModelName } from "@/embeddings/model";
+import type { S2CandidatePaper } from "@/ingest/semantic-scholar";
+import type { CandidateSources, InterestProfile } from "./types";
+import type { RecommendExcluded, RecommendSource } from "./vocab";
+
+/** 회차당 S2 호출 상한(스펙 §5 "S2 호출 ≤ 100/회차"). */
+export const RECOMMEND_S2_BUDGET = 100;
+/** 회차당 상세(초록) 받는 후보 수(스펙 §2 "구조 점수 상위 80편"). */
+export const DETAIL_PER_ROUND = 80;
+/** S2 추천 호출 상한(스펙 §2 "주 ≤ 20회")·한 번에 받는 수. */
+export const S2REC_MAX_CALLS = 20;
+export const S2REC_LIMIT = 20;
+/** 임베딩 재시도 대상 상한 — 상세는 받았는데 임베딩이 실패해 남은 후보까지 한 회차에 이만큼만(로컬 호출이라 상세의 두 배). */
+export const EMBED_PER_ROUND = DETAIL_PER_ROUND * 2;
+const S2_MAX_STREAK = 3;
+const EMBED_MAX_STREAK = 3;
+/** 이 크기씩 나눠 쓴다(insert·update in) — 매개변수 상한 안. */
+const CHUNK = 500;
+
+export type PoolDeps = {
+  /** 후보 상세(`/paper/{s2Id}` — 초록 포함). 404면 null. 실전 = s2PaperForRecommend. */
+  s2Get: (s2Id: string) => Promise<S2CandidatePaper | null>;
+  /** S2 추천(`/recommendations/v1/papers/forpaper/{s2Id}`). 실전 = s2RecommendForPaper. */
+  s2Recommend: (s2Id: string, limit: number) => Promise<S2CandidatePaper[]>;
+  embed: (text: string) => Promise<number[]>;
+  now: Date;
+  /** S2 호출 상한 — 기본 RECOMMEND_S2_BUDGET(테스트가 줄인다). */
+  budget?: number;
+  log?: (msg: string) => void;
+};
+
+export type PoolReport = {
+  /** 새 후보 행 · 이번에 다시 걸린 기존 행 · 이번에 임베딩한 행 · 이번에 걸린 후보 중 제외된 행. */
+  added: number;
+  refreshed: number;
+  embedded: number;
+  excluded: number;
+  /** S2 호출 수(추천 + 상세) · 상세 받은 수 · 실패 수(추천·상세) · 임베딩 실패 수 · 예산에 걸려 멈췄나. */
+  s2Calls: number;
+  fetched: number;
+  s2Failed: number;
+  embedFailed: number;
+  budgetHit: boolean;
+  /** 순위에 들 수 있는 후보 수(제외 아님 ∧ 현재 모델 임베딩). */
+  poolSize: number;
+  /** 마지막 실패 사유(S2·임베딩) — 러너가 lastError로 싣는다. */
+  lastError: string | null;
+};
+
+/** 원천 하나의 관측(합집합 재료). freshCount = 이번 회차 S2가 준 인용 수(S2 추천 응답) · refCount = 참고문헌 스텁의 인용 수(낡을 수 있다). */
+type Obs = {
+  s2Id: string;
+  arxivId: string | null;
+  title: string | null;
+  year: number | null;
+  firstAuthor: string | null;
+  citers: number;
+  citedBy: number;
+  s2rec: boolean;
+  seedPaperId: string | null;
+  freshCount: number | null;
+  refCount: number | null;
+};
+
+export function structuralScore(s: Pick<CandidateSources, "citers" | "citedBy" | "kinds">): number {
+  return Math.log2(1 + s.citers) + Math.log2(1 + s.citedBy) + (s.kinds.includes("s2rec") ? 0.5 : 0);
+}
+
+const WITHDRAWN = /\bwithdrawn\b/i;
+
+function errText(e: unknown): string {
+  return (e instanceof Error ? e.message : String(e)).slice(0, 200);
+}
+
+export async function refreshCandidatePool(db: Db, profile: InterestProfile, deps: PoolDeps): Promise<PoolReport> {
+  const now = deps.now;
+  const budget = deps.budget ?? RECOMMEND_S2_BUDGET;
+  const model = embedModelName();
+  const report: PoolReport = {
+    added: 0, refreshed: 0, embedded: 0, excluded: 0, s2Calls: 0, fetched: 0, s2Failed: 0, embedFailed: 0, budgetHit: false, poolSize: 0, lastError: null,
+  };
+  const fail = (what: string, e: unknown) => {
+    report.lastError = `${what}: ${errText(e)}`;
+    deps.log?.(`추천 풀 ${report.lastError}`);
+  };
+
+  // ── 서재·지난 무시 ──
+  const lib = await db.select({ id: papers.id, s2Id: papers.s2Id, arxivId: papers.arxivId }).from(papers);
+  const libS2 = new Set(lib.flatMap((p) => (p.s2Id ? [p.s2Id] : [])));
+  const libArxiv = new Set(lib.flatMap((p) => (p.arxivId ? [p.arxivId] : [])));
+  const s2OfPaper = new Map(lib.map((p) => [p.id, p.s2Id] as const));
+  const dismissed = new Set(
+    (await db.selectDistinct({ s2Id: recommendations.s2Id }).from(recommendations).where(eq(recommendations.action, "dismissed"))).map((r) => r.s2Id),
+  );
+  const excludedOf = (c: { s2Id: string; arxivId: string | null; title: string | null }): RecommendExcluded | null => {
+    if (libS2.has(c.s2Id) || (c.arxivId != null && libArxiv.has(c.arxivId))) return "in_library";
+    if (dismissed.has(c.s2Id)) return "dismissed";
+    if (c.title != null && WITHDRAWN.test(c.title)) return "withdrawn";
+    return null;
+  };
+
+  // ── 1. 원천 합집합 ──
+  const obs = new Map<string, Obs>();
+  const touch = (s2Id: string): Obs => {
+    let o = obs.get(s2Id);
+    if (!o) {
+      o = { s2Id, arxivId: null, title: null, year: null, firstAuthor: null, citers: 0, citedBy: 0, s2rec: false, seedPaperId: null, freshCount: null, refCount: null };
+      obs.set(s2Id, o);
+    }
+    return o;
+  };
+  // ① 빈틈 — citationGaps 규칙(서재 보유 제외·키별 서재 편수) 그대로, 상한 없이. 키가 arXiv뿐인 행은 S2 id가 없어 후보가 못 된다.
+  for (const g of await citationGaps(db, Number.POSITIVE_INFINITY)) {
+    if (!g.citedS2Id) continue;
+    const o = touch(g.citedS2Id);
+    o.citers = g.citers;
+    o.arxivId ??= g.citedArxivId;
+    o.title ??= g.citedTitle;
+    o.year ??= g.citedYear;
+    o.refCount ??= g.citedCitationCount;
+  }
+  // ② 피인용 — 서재 논문을 인용한 밖 논문, 서재 몇 편을 인용했나(distinct paper_id).
+  const rec = await db.select({ paperId: paperReception.paperId, s2Id: paperReception.citingS2Id, title: paperReception.citingTitle, arxivId: paperReception.citingArxivId })
+    .from(paperReception).where(isNotNull(paperReception.citingS2Id));
+  const citedBy = new Map<string, Set<string>>();
+  for (const r of rec) {
+    const o = touch(r.s2Id!);
+    o.title ??= r.title;
+    o.arxivId ??= r.arxivId;
+    const set = citedBy.get(r.s2Id!) ?? new Set<string>();
+    set.add(r.paperId);
+    citedBy.set(r.s2Id!, set);
+  }
+  for (const [s2Id, set] of citedBy) obs.get(s2Id)!.citedBy = set.size;
+  // ③ S2 추천 — 중심마다 대표 논문 1편(같은 논문이 여러 중심의 대표면 한 번). 예산·상한 안에서.
+  const seeds = [...new Set(profile.centroids.flatMap((c) => (c.seedPaperId ? [c.seedPaperId] : [])))]
+    .flatMap((pid) => { const s2 = s2OfPaper.get(pid); return s2 ? [{ pid, s2 }] : []; });
+  let streak = 0;
+  for (const seed of seeds.slice(0, S2REC_MAX_CALLS)) {
+    if (report.s2Calls >= budget) { report.budgetHit = true; break; }
+    report.s2Calls++;
+    try {
+      const list = await deps.s2Recommend(seed.s2, S2REC_LIMIT);
+      streak = 0;
+      for (const p of list) {
+        const o = touch(p.s2Id);
+        o.s2rec = true;
+        o.seedPaperId ??= seed.pid;
+        o.title = p.title ?? o.title;
+        o.arxivId = p.arxivId ?? o.arxivId;
+        o.year = p.year ?? o.year;
+        o.firstAuthor = p.firstAuthor ?? o.firstAuthor;
+        if (p.citationCount != null) o.freshCount = p.citationCount;
+      }
+    } catch (e) {
+      report.s2Failed++;
+      fail("S2 추천", e);
+      if (++streak >= S2_MAX_STREAK) break;
+    }
+  }
+
+  // ── 2·3. 제외·구조 점수 → 행 쓰기 ──
+  const existing = new Map(
+    (await db.select({
+      s2Id: recommendationCandidates.s2Id, arxivId: recommendationCandidates.arxivId, title: recommendationCandidates.title,
+      year: recommendationCandidates.year, firstAuthor: recommendationCandidates.firstAuthor,
+      citationCount: recommendationCandidates.citationCount, countedAt: recommendationCandidates.countedAt,
+      excludedReason: recommendationCandidates.excludedReason, sources: recommendationCandidates.sources, structural: recommendationCandidates.structural,
+    }).from(recommendationCandidates)).map((r) => [r.s2Id, r] as const),
+  );
+  const inserts: (typeof recommendationCandidates.$inferInsert)[] = [];
+  const touchedIds: string[] = [];
+  for (const o of obs.values()) {
+    const kinds: RecommendSource[] = [];
+    if (o.citers > 0) kinds.push("gap");
+    if (o.citedBy > 0) kinds.push("reception");
+    if (o.s2rec) kinds.push("s2rec");
+    const sources: CandidateSources = { kinds, citers: o.citers, citedBy: o.citedBy, seedPaperId: o.seedPaperId };
+    const structural = structuralScore(sources);
+    const old = existing.get(o.s2Id);
+    const title = o.title ?? old?.title ?? null;
+    const arxivId = o.arxivId ?? old?.arxivId ?? null;
+    const reason = excludedOf({ s2Id: o.s2Id, arxivId, title });
+    if (reason) report.excluded++;
+    if (!old) {
+      const count = o.freshCount ?? o.refCount;
+      inserts.push({
+        s2Id: o.s2Id, arxivId, title, year: o.year, firstAuthor: o.firstAuthor,
+        citationCount: count, countedAt: count != null ? now : null,
+        sources, structural, firstSeenAt: now, lastSeenAt: now, excludedReason: reason,
+      });
+      report.added++;
+      continue;
+    }
+    report.refreshed++;
+    touchedIds.push(o.s2Id); // last_seen_at은 아래에서 묶어서 — 바뀐 칸이 없으면 행 하나씩 쓰지 않는다(재회차마다 수천 행)
+    const set: Partial<typeof recommendationCandidates.$inferInsert> = {
+      arxivId, title, year: o.year ?? old.year, firstAuthor: o.firstAuthor ?? old.firstAuthor, sources, structural, excludedReason: reason,
+    };
+    const same = arxivId === old.arxivId && title === old.title && set.year === old.year && set.firstAuthor === old.firstAuthor
+      && Math.fround(structural) === old.structural && reason === old.excludedReason && sameSources(sources, old.sources); // real = float4
+    if (o.freshCount != null) Object.assign(set, pushCount(old, o.freshCount, now));
+    else if (old.citationCount == null && o.refCount != null) Object.assign(set, { citationCount: o.refCount, countedAt: now });
+    else if (same) continue;
+    await db.update(recommendationCandidates).set(set).where(eq(recommendationCandidates.s2Id, o.s2Id));
+  }
+  for (let i = 0; i < inserts.length; i += CHUNK) await db.insert(recommendationCandidates).values(inserts.slice(i, i + CHUNK));
+  for (let i = 0; i < touchedIds.length; i += CHUNK) {
+    await db.update(recommendationCandidates).set({ lastSeenAt: now }).where(inArray(recommendationCandidates.s2Id, touchedIds.slice(i, i + CHUNK)));
+  }
+  // 이번에 안 걸린 기존 행 — 제외 사유만 다시 본다(그 사이 수집·무시됐을 수 있다).
+  for (const old of existing.values()) {
+    if (obs.has(old.s2Id)) continue;
+    const reason = excludedOf(old);
+    if (reason !== old.excludedReason) {
+      await db.update(recommendationCandidates).set({ excludedReason: reason }).where(eq(recommendationCandidates.s2Id, old.s2Id));
+    }
+  }
+
+  // ── 4. 상세(초록) — 구조 점수 상위, 임베딩 없는 것만 센다 ──
+  const needEmbedding = or(isNull(recommendationCandidates.embedding), ne(recommendationCandidates.embeddingModel, model), isNull(recommendationCandidates.embeddingModel));
+  const want = await db.select({
+    s2Id: recommendationCandidates.s2Id, arxivId: recommendationCandidates.arxivId, title: recommendationCandidates.title,
+    year: recommendationCandidates.year, firstAuthor: recommendationCandidates.firstAuthor,
+    citationCount: recommendationCandidates.citationCount, countedAt: recommendationCandidates.countedAt,
+  }).from(recommendationCandidates)
+    .where(and(isNull(recommendationCandidates.excludedReason), isNull(recommendationCandidates.detailFetchedAt), needEmbedding))
+    .orderBy(desc(recommendationCandidates.structural), recommendationCandidates.s2Id)
+    .limit(DETAIL_PER_ROUND);
+  streak = 0;
+  for (const c of want) {
+    if (report.s2Calls >= budget) { report.budgetHit = true; break; }
+    report.s2Calls++;
+    try {
+      const d = await deps.s2Get(c.s2Id);
+      streak = 0;
+      report.fetched++;
+      const title = d?.title ?? c.title;
+      const arxivId = d?.arxivId ?? c.arxivId;
+      const set: Partial<typeof recommendationCandidates.$inferInsert> = {
+        title, arxivId, abstract: d?.abstract ?? null, year: d?.year ?? c.year, firstAuthor: d?.firstAuthor ?? c.firstAuthor,
+        detailFetchedAt: now, excludedReason: excludedOf({ s2Id: c.s2Id, arxivId, title }),
+      };
+      if (d?.citationCount != null) Object.assign(set, pushCount(c, d.citationCount, now));
+      await db.update(recommendationCandidates).set(set).where(eq(recommendationCandidates.s2Id, c.s2Id));
+    } catch (e) {
+      report.s2Failed++;
+      fail(`S2 상세 ${c.s2Id}`, e);
+      if (++streak >= S2_MAX_STREAK) break;
+    }
+  }
+
+  // ── 임베딩 — 상세를 받았고 제외 아니며 현재 모델 임베딩이 없는 후보(이번 상세분 + 지난 실패분) ──
+  const toEmbed = await db.select({ s2Id: recommendationCandidates.s2Id, title: recommendationCandidates.title, abstract: recommendationCandidates.abstract })
+    .from(recommendationCandidates)
+    .where(and(isNull(recommendationCandidates.excludedReason), isNotNull(recommendationCandidates.detailFetchedAt), needEmbedding))
+    .orderBy(desc(recommendationCandidates.structural), recommendationCandidates.s2Id)
+    .limit(EMBED_PER_ROUND);
+  streak = 0;
+  for (const c of toEmbed) {
+    if (!c.title && !c.abstract) continue; // 글이 없으면 임베딩할 것이 없다
+    const titleOnly = !c.abstract;
+    const text = titleOnly ? c.title! : `${c.title ?? ""}\n\n${c.abstract}`; // 512토큰 절단 — 중요한 것(제목)이 앞
+    try {
+      const v = await deps.embed(text);
+      streak = 0;
+      await db.update(recommendationCandidates).set({ embedding: v, embeddingModel: model, titleOnly }).where(eq(recommendationCandidates.s2Id, c.s2Id));
+      report.embedded++;
+    } catch (e) {
+      report.embedFailed++;
+      fail(`임베딩 ${c.s2Id}`, e);
+      if (++streak >= EMBED_MAX_STREAK) break;
+    }
+  }
+
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(recommendationCandidates)
+    .where(and(isNull(recommendationCandidates.excludedReason), isNotNull(recommendationCandidates.embedding), eq(recommendationCandidates.embeddingModel, model)));
+  report.poolSize = Number(n);
+  return report;
+}
+
+/** jsonb는 키 순서를 바꿔 저장한다 — 문자열 비교 대신 칸별로. */
+function sameSources(a: CandidateSources, b: CandidateSources): boolean {
+  return a.kinds.join(",") === (b.kinds ?? []).join(",") && a.citers === b.citers && a.citedBy === b.citedBy && a.seedPaperId === b.seedPaperId;
+}
+
+/** 이번 관측으로 인용 수를 민다 — 앞 관측(citation_count·counted_at)이 **앞 회차**의 것이면 prev_*로. 같은 회차 안의 두 관측(S2 추천 응답 →
+ *  상세)은 덮어쓰기만 한다(간격 0의 두 점으로 속도를 재지 않는다). */
+function pushCount(old: { citationCount: number | null; countedAt: Date | null }, fresh: number, now: Date) {
+  return old.citationCount != null && old.countedAt != null && old.countedAt.getTime() < now.getTime()
+    ? { prevCitationCount: old.citationCount, prevCountedAt: old.countedAt, citationCount: fresh, countedAt: now }
+    : { citationCount: fresh, countedAt: now };
+}

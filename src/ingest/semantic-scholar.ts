@@ -156,13 +156,14 @@ export function resetS2RetryCount(): void {
   s2Retries = 0;
 }
 
-async function s2Get(path: string): Promise<any | null> {
+/** base = API 묶음 — 기본 Graph API. 추천 API(경로가 다르다 — `/recommendations/v1`)도 같은 관문·재시도·키를 탄다(s2RecommendForPaper). */
+async function s2Get(path: string, base: string = S2_BASE): Promise<any | null> {
   for (let attempt = 0; ; attempt++) {
     const headers: Record<string, string> = {};
     if (process.env.S2_API_KEY) headers["x-api-key"] = process.env.S2_API_KEY;
     let res: Response;
     try {
-      res = await s2Serial(() => fetch(`${S2_BASE}${path}`, { headers, signal: AbortSignal.timeout(S2_TIMEOUT_MS) }));
+      res = await s2Serial(() => fetch(`${base}${path}`, { headers, signal: AbortSignal.timeout(S2_TIMEOUT_MS) }));
     } catch (e) {
       // 시간 초과·연결 실패 — 재시도 여유가 있으면 물러났다 다시, 없으면 받은 예외 그대로 던진다(수확 러너의 일시 실패 판정이
       // "fetch failed"·"TimeoutError" 어휘를 읽는다 — runners/harvest.ts NETWORK).
@@ -316,6 +317,53 @@ export async function s2AuthorPapers(authorId: string): Promise<{ items: AuthorP
 export async function s2ById(s2Id: string): Promise<PaperMeta | null> {
   const raw = await s2Get(`/paper/${s2Id}?fields=${FIELDS}`);
   return raw ? toPaperMeta(raw) : null;
+}
+
+// ─── 추천 후보(2026-10-21 추천 스펙 §2) — 서재 밖 논문 한 편의 얇은 서지 ───────────────────────────────
+const S2_REC_BASE = "https://api.semanticscholar.org/recommendations/v1";
+/** 후보에 필요한 칸만 — 초록(임베딩 재료)·연도·인용 수(속도 재료)·arXiv(수집 경로)·1저자(다양성). */
+const CANDIDATE_FIELDS = "title,abstract,year,citationCount,externalIds,authors";
+const REC_FIELDS = "paperId,title,year,citationCount,externalIds,authors";
+
+export type S2CandidatePaper = {
+  s2Id: string;
+  title: string | null;
+  abstract: string | null;
+  year: number | null;
+  citationCount: number | null;
+  arxivId: string | null;
+  firstAuthor: string | null;
+};
+
+/** S2 논문 객체(paperId 필수) → 후보 서지. 빈 문자열은 null. */
+export function toCandidatePaper(raw: any): S2CandidatePaper | null {
+  if (!raw || typeof raw.paperId !== "string" || raw.paperId === "") return null;
+  const str = (x: unknown) => (typeof x === "string" && x.trim() !== "" ? x : null);
+  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+  const first = Array.isArray(raw.authors) ? raw.authors[0] : null;
+  return {
+    s2Id: raw.paperId,
+    title: str(raw.title),
+    abstract: str(raw.abstract),
+    year: num(raw.year),
+    citationCount: num(raw.citationCount),
+    arxivId: str(raw.externalIds?.ArXiv),
+    firstAuthor: str(first?.name),
+  };
+}
+
+/** 후보 한 편의 상세(초록 포함) — `/paper/{s2Id}`. 404면 null. 관문·재시도는 s2Get 그대로. */
+export async function s2PaperForRecommend(s2Id: string): Promise<S2CandidatePaper | null> {
+  const raw = await s2Get(`/paper/${s2Id}?fields=${CANDIDATE_FIELDS}`);
+  return raw ? toCandidatePaper({ paperId: s2Id, ...raw }) : null;
+}
+
+/** S2 추천 API — 한 논문과 비슷한 논문(`/recommendations/v1/papers/forpaper/{s2Id}`, 키 불필요). 관문·재시도·키는 s2Get과 같다(경로만 다르다).
+ *  404(S2가 모르는 논문)면 빈 목록. */
+export async function s2RecommendForPaper(s2Id: string, limit: number): Promise<S2CandidatePaper[]> {
+  const raw = await s2Get(`/papers/forpaper/${s2Id}?limit=${limit}&fields=${REC_FIELDS}`, S2_REC_BASE);
+  const list: any[] = Array.isArray(raw?.recommendedPapers) ? raw.recommendedPapers : [];
+  return list.map(toCandidatePaper).filter((p): p is S2CandidatePaper => p !== null);
 }
 
 /** 인용 논문들이 본문에서 이 논문을 언급한 문장(컨텍스트)을 수집한다. 영향력 있는 인용 우선. */

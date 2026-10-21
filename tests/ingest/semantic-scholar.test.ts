@@ -13,6 +13,8 @@ import {
   s2RetryCount,
   resetS2RetryCount,
   S2_MIN_INTERVAL_MS,
+  s2RecommendForPaper,
+  s2PaperForRecommend,
 } from "@/ingest/semantic-scholar";
 
 describe("makeRateGate — 전역 S2 레이트 게이트 (키 계약: 전 엔드포인트 합산 1rps)", () => {
@@ -384,5 +386,30 @@ describe("s2AuthorPapers — 단일 페이지 limit=1000(§8.1 — s2References 
   it("404면 빈 목록·truncated=false", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("nf", { status: 404 })));
     expect(await s2AuthorPapers("A1")).toEqual({ items: [], truncated: false });
+  });
+});
+
+// 추천 후보(2026-10-21 추천 스펙 §2) — 추천 API는 경로 묶음이 달라도(`/recommendations/v1`) 같은 관문·재시도를 탄다.
+describe("s2RecommendForPaper · s2PaperForRecommend", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  it("추천 API 주소·limit·fields를 싣고 recommendedPapers를 후보 서지로 · 404면 빈 목록", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      recommendedPapers: [{ paperId: "r1", title: "R", year: 2025, citationCount: 4, externalIds: { ArXiv: "2501.00001" }, authors: [{ name: "Kim" }] }, { title: "no id" }],
+    })));
+    vi.stubGlobal("fetch", fetchMock);
+    const got = await s2RecommendForPaper("SEED", 20);
+    const [url] = fetchMock.mock.calls[0] as unknown as [string];
+    expect(url).toBe("https://api.semanticscholar.org/recommendations/v1/papers/forpaper/SEED?limit=20&fields=paperId,title,year,citationCount,externalIds,authors");
+    expect(got).toEqual([{ s2Id: "r1", title: "R", abstract: null, year: 2025, citationCount: 4, arxivId: "2501.00001", firstAuthor: "Kim" }]);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("nf", { status: 404 })));
+    expect(await s2RecommendForPaper("SEED", 20)).toEqual([]);
+  });
+  it("상세는 Graph API /paper/{id} — 초록·1저자, 응답에 paperId가 없어도 요청 id로", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ title: "T", abstract: "A", year: 2024, citationCount: 9, externalIds: {}, authors: [] })));
+    vi.stubGlobal("fetch", fetchMock);
+    const got = await s2PaperForRecommend("P1");
+    const [url] = fetchMock.mock.calls[0] as unknown as [string];
+    expect(url).toBe("https://api.semanticscholar.org/graph/v1/paper/P1?fields=title,abstract,year,citationCount,externalIds,authors");
+    expect(got).toEqual({ s2Id: "P1", title: "T", abstract: "A", year: 2024, citationCount: 9, arxivId: null, firstAuthor: null });
   });
 });
