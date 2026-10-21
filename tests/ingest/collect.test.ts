@@ -80,4 +80,12 @@ describe("collectPaper — 인용 따라 수집 (§3.2)", () => {
     const allPapers = await db.select().from(papers);
     expect(allPapers).toHaveLength(0);
   });
+
+  it("(e) entry를 넘기면 그 입장 경로로 만든다 — 추천 묶음 '+ 수집'(recommend/user, 2026-10-21)", async () => {
+    const db = await createTestDb();
+    const result = await collectPaper(db, { arxivId: "2501.00009", entry: { via: "recommend", by: "user" } });
+    const [paper] = await db.select().from(papers);
+    expect(result.paperId).toBe(paper.id);
+    expect([paper.entryVia, paper.entryBy]).toEqual(["recommend", "user"]);
+  });
 });

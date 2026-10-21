@@ -17,6 +17,7 @@ import { orderQueue, type QueueStateValue } from "@/insights/reading-queue";
 import { loadNextReadCandidates, type NextReadItem } from "@/insights/next-read";
 import { loadJourneyQueue, type JourneyQueue } from "@/journey/queue";
 import { loadJourneyCardData, type JourneyCardData } from "@/journey/card-data";
+import { loadLatestBatch } from "@/recommend/store";
 
 // 읽기 큐(G-2c §4) 행 — Pinned·Later. 진행률은 클라(reading-store)가 결합.
 //   G-3 3라운드(홈 큐 체감 개선): 서재 행과 같은 데이터 소스의 메타를 동봉 —
@@ -47,6 +48,28 @@ export type HomePayload = {
   titles: Record<string, string>;
   recentFallback: { id: string; title: string } | null;
 };
+
+/**
+ * 홈 읽기 블록 아래 절 "밖에서 이번 주"(2026-10-21 추천 스펙 §4) — 최신 추천 묶음의 **미처리 행**(position 순, 최대 HOME_PICKS_MAX).
+ * 묶음이 없으면 null(절을 통째로 생략 — 블록 전체가 아니라 절만). remaining = 그 묶음의 미처리 수 전부(5편 밖으로 넘칠 일은 없지만 사실대로).
+ * 페이지(page.tsx)가 emptyOnFail로 감싼다 — 0069 적용 전이면 표가 없어 던지고, 절만 비어야 한다.
+ */
+export const HOME_PICKS_MAX = 5;
+export type HomePicks = {
+  batchCreatedAt: string;
+  remaining: number;
+  rows: { id: string; s2Id: string; arxivId: string | null; title: string; year: number | null; reason: string }[];
+};
+export async function loadHomePicks(db: Db): Promise<HomePicks | null> {
+  const latest = await loadLatestBatch(db);
+  if (!latest) return null;
+  const open = latest.rows.filter((r) => r.action == null);
+  return {
+    batchCreatedAt: latest.batch.createdAt.toISOString(),
+    remaining: open.length,
+    rows: open.slice(0, HOME_PICKS_MAX).map((r) => ({ id: r.id, s2Id: r.s2Id, arxivId: r.arxivId, title: r.title, year: r.year, reason: r.reason })),
+  };
+}
 
 const UNTITLED = "(제목 인식 중)";
 const WEEK_MS = 7 * 86_400_000;

@@ -16,7 +16,7 @@ import { loadInboxCounts, type InboxCounts } from "@/inbox/counts";
 import { loadHomeSpotlight } from "@/spotlight/load";
 import { loadHomeAlert } from "@/spotlight/alerts";
 import type { CardView } from "@/spotlight/types";
-import { loadHomeData } from "./home/home-data";
+import { loadHomeData, loadHomePicks } from "./home/home-data";
 import HomeLayout from "./home/home-layout";
 import { HomeStatusLine } from "./home/status-line";
 import AlertRow from "./home/alert-row";
@@ -53,6 +53,8 @@ export default async function Home() {
   const alert = await loadHomeAlert(db, now).catch(emptyOnFail("경보", null));
   // nav 뱃지(layout)와 같은 호출 — React cache()라 이 요청에서 한 번만 돈다.
   const counts = await loadInboxCounts(db).catch(emptyOnFail("판단 대기", NO_COUNTS));
+  // 추천 묶음(2026-10-21 추천 스펙 §4) — 읽기 블록 아래 절 "밖에서 이번 주". 묶음이 없거나 읽기가 실패하면 그 절만 빠진다.
+  const picks = await loadHomePicks(db).catch(emptyOnFail("추천", null));
 
   // 두 덱 다 0장 = 자리 없음(§4) — null을 넘기면 HomeLayout이 왼쪽 열을 읽기에 내준다. 한쪽만 있으면 무대가 그쪽만 그린다.
   const stage = spotlight.deck.length > 0 || spotlight.news.length > 0
@@ -91,6 +93,7 @@ export default async function Home() {
                   internalCitations: n.internalCitations,
                   worldCitations: n.worldCitations,
                 }))}
+                picks={picks}
               />
               <ReadingQueue
                 pinned={home.queue.pinned}

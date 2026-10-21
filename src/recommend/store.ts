@@ -6,6 +6,7 @@ import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { recommendationBatches, recommendationCandidates, recommendations } from "@/db/schema";
 import { embedModelName } from "@/embeddings/model";
+import { collectPaper, type CollectInput, type CollectResult } from "@/ingest/collect";
 import { profileSnapshot } from "./profile";
 import type { RankCandidate, RankedPick } from "./rank";
 import type { InterestProfile } from "./types";
@@ -62,6 +63,22 @@ export async function saveBatch(
 
 export type ActResult = "ok" | "not_found" | "already";
 
+/**
+ * 추천 한 편의 [+ 수집] — 논문 생성(collectPaper, 입장 경로 recommend/user)과 원장 기록(action collected·paper_id)을 **한 트랜잭션**에.
+ * 이미 서재에 있으면(exists) 그 논문을 가리키며 collected로 적는다(그 편은 처리됐다). not_collectable(arXiv·OA PDF 없음)이면 원장을 건드리지
+ * 않는다(행이 그대로 남아 [관심 없음]을 고를 수 있다). 이미 처리된 행은 덮지 않는다(action null인 행만).
+ */
+export async function collectRecommended(db: Db, recommendationId: string, input: Omit<CollectInput, "entry">, now: Date): Promise<CollectResult> {
+  return db.transaction(async (tx) => {
+    const r = await collectPaper(tx as Db, { ...input, entry: { via: "recommend", by: "user" } });
+    if (r.result !== "not_collectable" && r.paperId) {
+      await tx.update(recommendations).set({ action: "collected", actedAt: now, paperId: r.paperId })
+        .where(and(eq(recommendations.id, recommendationId), isNull(recommendations.action)));
+    }
+    return r;
+  });
+}
+
 /** [관심 없음] — 미처리 행에만 한 번(되돌리기 없음 — 2묶음 후보). */
 export async function dismissRecommendation(db: Db, id: string, now: Date): Promise<ActResult> {
   const [row] = await db.select({ action: recommendations.action }).from(recommendations).where(eq(recommendations.id, id));
@@ -77,12 +94,11 @@ export async function dismissRecommendation(db: Db, id: string, now: Date): Prom
 export type PickRow = typeof recommendations.$inferSelect;
 export type BatchRow = typeof recommendationBatches.$inferSelect;
 
-/** 홈 "밖에서 이번 주" — 최신 묶음과 그 미처리 행(position 순, 최대 limit). 묶음이 없으면 null. */
-export async function loadHomePicks(db: Db, limit = 5): Promise<{ batch: BatchRow; rows: PickRow[]; total: number } | null> {
+/** 최신 묶음과 그 전 행(position 순). 묶음이 없으면 null. 홈 블록(app/home/home-data.ts loadHomePicks)·/recommend 표 1이 읽는다. */
+export async function loadLatestBatch(db: Db): Promise<{ batch: BatchRow; rows: PickRow[] } | null> {
   const [batch] = await db.select().from(recommendationBatches).orderBy(desc(recommendationBatches.createdAt)).limit(1);
   if (!batch) return null;
-  const all = await db.select().from(recommendations).where(eq(recommendations.batchId, batch.id)).orderBy(recommendations.position);
-  return { batch, rows: all.filter((r) => r.action == null).slice(0, limit), total: all.length };
+  return { batch, rows: await loadBatchPicks(db, batch.id) };
 }
 
 export type BatchSummary = { batch: BatchRow; total: number; collected: number; dismissed: number; open: number };

@@ -1,9 +1,17 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db/client";
 import { collectPaper, type CollectInput } from "@/ingest/collect";
+import { collectRecommended } from "@/recommend/store";
+import { isUuid } from "@/lib/uuid";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * POST /api/papers/collect — [+ 수집](인용 빈틈·그래프·참고문헌 탭·홈 추천 묶음·/recommend).
+ * 본문 `{ s2Id?, arxivId?, title?, openAccessPdfUrl?, entryVia?, recommendationId? }`.
+ * entryVia = 입장 경로(gap_collect 기본 · recommend). recommendationId(추천 한 편 — 2026-10-21 추천 스펙 §4)가 있으면 입장 경로는 recommend이고,
+ * 논문 생성과 원장 기록(action collected·paper_id)이 한 트랜잭션이다(src/recommend/store.ts collectRecommended).
+ */
 export async function POST(req: Request) {
   let body: unknown;
   try {
@@ -24,16 +32,27 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: `${key} 필드는 string 또는 null이어야 합니다` }, { status: 400 });
     }
   }
+  const entryVia = obj.entryVia;
+  if (entryVia !== undefined && entryVia !== null && entryVia !== "gap_collect" && entryVia !== "recommend") {
+    return NextResponse.json({ error: "entryVia 필드는 gap_collect 또는 recommend여야 합니다" }, { status: 400 });
+  }
+  const recommendationId = obj.recommendationId;
+  if (recommendationId !== undefined && recommendationId !== null && !isUuid(recommendationId)) {
+    return NextResponse.json({ error: "recommendationId 필드는 UUID여야 합니다" }, { status: 400 });
+  }
 
   const input: CollectInput = {
     s2Id: obj.s2Id as string | null | undefined,
     arxivId: obj.arxivId as string | null | undefined,
     title: obj.title as string | null | undefined,
     openAccessPdfUrl: obj.openAccessPdfUrl as string | null | undefined,
+    ...(entryVia === "recommend" ? { entry: { via: "recommend" as const, by: "user" as const } } : {}),
   };
 
   try {
-    const result = await collectPaper(db, input);
+    const result = typeof recommendationId === "string"
+      ? await collectRecommended(db, recommendationId, input, new Date())
+      : await collectPaper(db, input);
     if (result.result === "not_collectable") {
       return NextResponse.json(result, { status: 400 });
     }

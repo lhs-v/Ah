@@ -33,8 +33,15 @@ export function collectOutcome(data: unknown): { state: CollectState; paperId: s
  *   exists → 기존 논문 링크로 교체
  *   그 밖 → [+ 수집]으로 복귀 + 사유 한 줄(재시도 가능)
  * references-tab.tsx 와 /gaps page.tsx 에서 재사용. (§3.1·§5.1)
+ * 추천 한 편(2026-10-21 추천 스펙 §4 — 홈 "밖에서 이번 주"·/recommend): recommendationId를 넘기면 입장 경로 recommend로 만들고 원장에
+ * collected를 적는다(서버 한 트랜잭션). onStart·onDone은 그 행의 낙관 갱신(누르면 행이 사라지고, 실패면 돌아온다)용 — ok = queued·exists.
  */
-export function CollectButton({ input }: { input: CollectInput }) {
+export function CollectButton({ input, recommendationId, onStart, onDone }: {
+  input: CollectInput;
+  recommendationId?: string;
+  onStart?: () => void;
+  onDone?: (ok: boolean) => void;
+}) {
   const [state, setState] = useState<CollectState>("idle");
   const [paperId, setPaperId] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -42,18 +49,22 @@ export function CollectButton({ input }: { input: CollectInput }) {
   async function handleClick() {
     setState("queued");
     setNote(null);
+    onStart?.();
+    const body = recommendationId ? { ...input, entryVia: "recommend", recommendationId } : input;
     // 실패 본문도 collectOutcome이 읽는다(400 {result:"not_collectable"}) — apiCall의 실패 data가 그 본문이다.
-    const r = await apiCall<unknown>("/api/papers/collect", "POST", input);
+    const r = await apiCall<unknown>("/api/papers/collect", "POST", body);
     if (r.status === 0) {
       // 네트워크 오류 시 idle로 복구
       setState("idle");
       setNote("수집 실패 — 다시 시도");
+      onDone?.(false);
       return;
     }
     const out = collectOutcome(r.data);
     setState(out.state);
     setPaperId(out.paperId);
     setNote(out.note);
+    onDone?.(out.state !== "idle");
   }
 
   if (state === "queued") {
