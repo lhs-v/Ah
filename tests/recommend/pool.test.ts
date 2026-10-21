@@ -10,7 +10,7 @@ import { paperReception, paperReferences, papers, recommendationBatches, recomme
 import { createTestDb, type TestDb } from "../helpers/db";
 import { embedModelName } from "@/embeddings/model";
 import { COUNT_BATCH_RESERVE, DETAIL_PER_ROUND, refreshCandidatePool, structuralScore, syncExclusions, type PoolDeps } from "@/recommend/pool";
-import { S2_BATCH_MAX, toCandidatePaper, type S2CandidatePaper } from "@/ingest/semantic-scholar";
+import { S2_BATCH_MAX, toCandidatePaper, type S2BatchFacts, type S2CandidatePaper } from "@/ingest/semantic-scholar";
 import { loadRankCandidates, loadSourceRows, saveBatch } from "@/recommend/store";
 import type { RankedPick } from "@/recommend/rank";
 import type { InterestProfile } from "@/recommend/types";
@@ -253,24 +253,33 @@ describe("refreshCandidatePool", () => {
 
   it("인용 수 묶음(2묶음 D) — 순위 대상(제외 아님 ∧ 임베딩) 전부를 500개씩 · 다음 회차 값은 prev로 민다 · 같은 회차는 덮어쓰기 · 검색만 한 보충은 안 한다", async () => {
     const db = await createTestDb();
-    const [l1] = await db.insert(papers).values({ title: "L1", s2Id: "L1", status: "ready" }).returning();
+    const [l1] = await db.insert(papers).values({ title: "L1", s2Id: "L1", arxivId: "1111.0001", status: "ready" }).returning();
     const model = embedModelName();
     const n = S2_BATCH_MAX + 3;
     const ids = Array.from({ length: n }, (_, i) => `E${String(i).padStart(4, "0")}`);
-    await db.insert(recommendationCandidates).values(ids.map((s2Id) => ({
+    await db.insert(recommendationCandidates).values(ids.map((s2Id, i) => ({
       s2Id, title: s2Id, sources: { kinds: ["gap" as const], citers: 1, citedBy: 0, seedPaperId: null }, embedding: [1, 0], embeddingModel: model,
-      detailFetchedAt: NOW, citationCount: 10, countedAt: new Date(NOW.getTime() - WEEK),
+      detailFetchedAt: NOW, citationCount: 10, countedAt: new Date(NOW.getTime() - WEEK), openAccessPdfUrl: i === 3 ? "https://old/e3.pdf" : null,
     })));
     await db.insert(recommendationCandidates).values({ s2Id: "X1", title: "[Withdrawn] x", sources: { kinds: [], citers: 0, citedBy: 0, seedPaperId: null }, excludedReason: "withdrawn", embedding: [1, 0], embeddingModel: model });
     const batches: string[][] = [];
     const { deps } = fakeDeps();
-    deps.s2Batch = async (chunk) => { batches.push([...chunk]); return new Map(chunk.map((id) => [id, 25])); };
+    // 기본 = 인용 수만 · E0001 = 서재에 있는 arXiv + 공개 PDF · E0002 = 공개 PDF만(인용 수 없음) · E0003 = 응답에 PDF 없음(기존 값 유지)
+    const factOf = (id: string): S2BatchFacts =>
+      id === ids[1] ? { citationCount: 25, arxivId: "1111.0001", openAccessPdfUrl: "https://b/e1.pdf" }
+        : id === ids[2] ? { citationCount: null, arxivId: null, openAccessPdfUrl: "https://b/e2.pdf" }
+          : { citationCount: 25, arxivId: null, openAccessPdfUrl: null };
+    deps.s2Batch = async (chunk) => { batches.push([...chunk]); return new Map(chunk.map((id) => [id, factOf(id)])); };
     const r = await refreshCandidatePool(db, profileWithSeed(l1.id), deps);
     expect(batches.map((b) => b.length)).toEqual([S2_BATCH_MAX, 3]);
     expect(batches.flat()).not.toContain("X1");
-    expect(r).toMatchObject({ countCalls: 2, recounted: n });
-    const [e0] = await db.select().from(recommendationCandidates).where(eq(recommendationCandidates.s2Id, ids[0]));
-    expect(e0).toMatchObject({ citationCount: 25, prevCitationCount: 10, prevCountedAt: new Date(NOW.getTime() - WEEK), countedAt: NOW });
+    expect(r).toMatchObject({ countCalls: 2, recounted: n - 1 });
+    const rows = await rowsOf(db);
+    expect(rows.get(ids[0])).toMatchObject({ citationCount: 25, prevCitationCount: 10, prevCountedAt: new Date(NOW.getTime() - WEEK), countedAt: NOW });
+    // 같은 응답의 수집 경로(0071) — 상세를 이미 받은 후보도 매주 갱신 · 새 arXiv가 서재면 in_library · 응답에 없으면 지우지 않는다
+    expect(rows.get(ids[1])).toMatchObject({ arxivId: "1111.0001", openAccessPdfUrl: "https://b/e1.pdf", excludedReason: "in_library" });
+    expect(rows.get(ids[2])).toMatchObject({ openAccessPdfUrl: "https://b/e2.pdf", citationCount: 10, prevCitationCount: null });
+    expect(rows.get(ids[3])!.openAccessPdfUrl).toBe("https://old/e3.pdf");
     // 검색만 한 보충(주제 회차)은 인용 수 묶음을 부르지 않는다
     batches.length = 0;
     await refreshCandidatePool(db, profileWithSeed(l1.id), { ...deps, searchOnly: [] });
@@ -284,7 +293,7 @@ describe("refreshCandidatePool", () => {
     });
     const { deps, calls } = fakeDeps({ budget: 3 });
     let batchCalls = 0;
-    deps.s2Batch = async (chunk) => { batchCalls++; return new Map(chunk.map((id) => [id, 1])); };
+    deps.s2Batch = async (chunk) => { batchCalls++; return new Map(chunk.map((id) => [id, { citationCount: 1, arxivId: null, openAccessPdfUrl: null }])); };
     const r = await refreshCandidatePool(db, profileWithSeed(l1.id), deps);
     // 예산 3 = S2 추천 1 + (상세는 3 − 2 = 1까지라 0편) + 인용 수 묶음 1
     expect(calls.rec).toHaveLength(1);

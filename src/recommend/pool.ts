@@ -15,9 +15,9 @@
  *      검색 후보는 초록이 응답에 와서 상세를 부르지 않고 바로 임베딩 대상이 되며, 그 수만큼 80에서 뺀다(회차당 임베딩 재료 ≤ 80).
  *   5. S2 호출은 회차당 RECOMMEND_S2_BUDGET(100) — 넘으면 멈추고 budgetHit. 429·5xx는 s2Get의 관문·재시도에 맡긴다.
  *   6. 인용 수 묶음(2묶음 D) — 순위 대상(제외 아님 ∧ 임베딩) 전부를 `POST /paper/batch` 500개씩(1~2회 — 상세가 COUNT_BATCH_RESERVE만큼 남겨 둔다)
- *      받아 prev_*를 민다. 두 번째 주부터 인용 속도가 실측이 된다.
+ *      받아 prev_*를 민다. 두 번째 주부터 인용 속도가 실측이 된다. 같은 응답의 arXiv·공개 PDF도 적는다(상세를 다시 안 받는 후보의 수집 경로 갱신).
  *
- * 공개 PDF(open_access_pdf_url · 0071): 참고문헌 스텁·S2 추천·검색·상세 응답의 openAccessPdf.url을 적는다(새 값이 있을 때만 — 지우지 않는다).
+ * 공개 PDF(open_access_pdf_url · 0071): 참고문헌 스텁·S2 추천·검색·상세·인용 수 묶음 응답의 openAccessPdf.url을 적는다(새 값이 있을 때만 — 지우지 않는다).
  * arXiv가 없는 후보의 수집 경로다(묶음 행에 복사 → 홈·/recommend [+ 수집]).
  *
  * 인용 수와 prev: S2를 **이번 회차에 읽은 값**(상세·S2 추천·검색·인용 수 묶음 응답)이 오면 기존 citation_count·counted_at을 prev_*로 밀고 새 값을 적는다(인용 속도 재료).
@@ -31,7 +31,7 @@ import type { Db } from "@/db/client";
 import { paperReception, papers, recommendationCandidates, recommendations } from "@/db/schema";
 import { citationGaps } from "@/citations/gaps";
 import { embedModelName } from "@/embeddings/model";
-import { S2_BATCH_MAX, type S2CandidatePaper } from "@/ingest/semantic-scholar";
+import { S2_BATCH_MAX, type S2BatchFacts, type S2CandidatePaper } from "@/ingest/semantic-scholar";
 import type { CandidateSources, Centroid, InterestProfile } from "./types";
 import { RECOMMEND_SOURCES, type RecommendExcluded, type RecommendSource } from "./vocab";
 
@@ -61,8 +61,8 @@ export type PoolDeps = {
   s2Recommend: (s2Id: string, limit: number) => Promise<S2CandidatePaper[]>;
   /** S2 검색(`/paper/search` — 최근 2년). 실전 = s2SearchRecent. 없으면 검색 원천을 건너뛴다(1묶음 테스트의 deps). */
   s2Search?: (label: string, yearFrom: number) => Promise<S2CandidatePaper[]>;
-  /** S2 인용 수 묶음(`POST /paper/batch` — ≤ S2_BATCH_MAX id). 실전 = s2CitationCountsBatch. 없으면 인용 수 갱신을 건너뛴다(2묶음 D). */
-  s2Batch?: (ids: readonly string[]) => Promise<Map<string, number>>;
+  /** S2 인용 수 묶음(`POST /paper/batch` — ≤ S2_BATCH_MAX id, 인용 수 + arXiv·공개 PDF). 실전 = s2CitationCountsBatch. 없으면 그 갱신을 건너뛴다(2묶음 D). */
+  s2Batch?: (ids: readonly string[]) => Promise<Map<string, S2BatchFacts>>;
   embed: (text: string) => Promise<number[]>;
   now: Date;
   /** S2 호출 상한 — 기본 RECOMMEND_S2_BUDGET(테스트가 줄인다). */
@@ -399,9 +399,12 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
   // ── 5. 인용 수 묶음 갱신(2묶음 D) — 순위 대상(제외 아님 ∧ 현재 모델 임베딩) 전부의 인용 수를 `/paper/batch` 500개씩 받아 prev_*를 민다.
   // 두 번째 주부터 인용 속도가 두 관측의 차로 잰다(연평균 근사 탈출 — rank.ts velocityOf). 이번 회차에 이미 읽은 값(상세·추천·검색)은 같은 회차라
   // 덮어쓰기만 한다(pushCount). 검색만 한 보충(주제 회차)은 하지 않는다.
+  // 같은 응답의 arXiv·공개 PDF(0071)도 적는다 — 상세를 이미 받은 후보(detail_fetched_at 있음)는 상세를 다시 부르지 않으므로 이 길이 아니면 수집 경로가
+  // 영영 비어 있다. 새 값이 있고 다를 때만(지우지 않는다) · 새 arXiv가 서재에 있으면 in_library. 이미 만든 묶음 행은 건드리지 않는다(다음 묶음부터).
   if (full && deps.s2Batch) {
     const ranked = await db.select({
       s2Id: recommendationCandidates.s2Id, citationCount: recommendationCandidates.citationCount, countedAt: recommendationCandidates.countedAt,
+      arxivId: recommendationCandidates.arxivId, title: recommendationCandidates.title, openAccessPdfUrl: recommendationCandidates.openAccessPdfUrl,
     }).from(recommendationCandidates)
       .where(and(isNull(recommendationCandidates.excludedReason), isNotNull(recommendationCandidates.embedding), eq(recommendationCandidates.embeddingModel, model)))
       .orderBy(recommendationCandidates.s2Id);
@@ -413,13 +416,24 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
       report.s2Calls++;
       report.countCalls++;
       try {
-        const counts = await deps.s2Batch(ids);
+        const facts = await deps.s2Batch(ids);
         streak = 0;
-        for (const [s2Id, count] of counts) {
+        for (const [s2Id, f] of facts) {
           const old = prior.get(s2Id);
           if (!old) continue;
-          await db.update(recommendationCandidates).set(pushCount(old, count, now)).where(eq(recommendationCandidates.s2Id, s2Id));
-          report.recounted++;
+          const set: Partial<typeof recommendationCandidates.$inferInsert> = {};
+          if (f.citationCount != null) {
+            Object.assign(set, pushCount(old, f.citationCount, now));
+            report.recounted++;
+          }
+          if (f.arxivId != null && f.arxivId !== old.arxivId) {
+            set.arxivId = f.arxivId;
+            const reason = excludedOf({ s2Id, arxivId: f.arxivId, title: old.title });
+            if (reason) set.excludedReason = reason;
+          }
+          if (f.openAccessPdfUrl != null && f.openAccessPdfUrl !== old.openAccessPdfUrl) set.openAccessPdfUrl = f.openAccessPdfUrl;
+          if (Object.keys(set).length === 0) continue;
+          await db.update(recommendationCandidates).set(set).where(eq(recommendationCandidates.s2Id, s2Id));
         }
       } catch (e) {
         report.s2Failed++;
