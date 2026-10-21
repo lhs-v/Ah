@@ -16,6 +16,7 @@
 import { fmtYmd } from "@/app/format-time";
 import { NOTE_SECTIONS, type NoteSectionKey } from "@/notes/types";
 import { CAPTURE_SURFACE_LABEL, isCaptureSurface } from "@/capture/vocab";
+import { RECOMMEND_TRIGGERS, TRIGGER_LABEL, type RecommendTrigger } from "@/recommend/vocab";
 import type { KindId } from "./kinds";
 import type { Card, PayloadOf } from "./types";
 
@@ -34,6 +35,7 @@ export const QUOTE_MAX_CHARS = 60;
 export const REASON_TITLE_MAX_CHARS = 40;
 
 const ARROW = " → ";
+const isRecommendTrigger = (x: string): x is RecommendTrigger => (RECOMMEND_TRIGGERS as readonly string[]).includes(x);
 const num = (x: number): string => x.toLocaleString("en-US");
 const signed = (x: number): string => (x > 0 ? `+${num(x)}` : num(x));
 const pct = (x: number): string => `${Math.round(x * 100)}%`;
@@ -164,8 +166,6 @@ const BUILD: { [K in KindId]: Builder<K> } = {
   },
 
   // ── 서재 안 발견 — 변화가 아니라 서재가 그것을 얼마나 가리키나(숫자가 훅), 근거는 왜 그것이 발견인가
-  // 수집 후보의 훅은 "서재 25편이 인용"이다 — "서재에 없음"을 큰 글자로 쓰면 숫자가 작은 글자로 밀린다.
-  gap: (p) => plain(p.title, `서재 ${num(p.citedBy)}편이 인용`, "서재에 없는 논문"),
   // 방문 기록은 배포 뒤부터 쌓여 "안 열어 봄"은 이미 읽은 논문에도 붙는 거짓이 된다(R46) — 기록이 말하는 만큼만 말한다.
   unopened_hub: (p) => plain(
     p.title, `서재 ${num(p.citedInLibrary)}편이 인용`,
@@ -181,6 +181,20 @@ const BUILD: { [K in KindId]: Builder<K> } = {
   anchor_bridge: (p) => p.subject === "paper"
     ? plain(p.name, `${p.anchorA} · ${p.anchorB} 사이`, p.papers > 0 ? `서재 ${num(p.papers)}편이 인용` : "")
     : plain(p.name, `${p.anchorA} ${pct(p.shareA)} · ${p.anchorB} ${pct(p.shareB)}`, `논문 ${num(p.papers)}편에 연결`),
+  // 이번 주 추천(2026-10-21 추천 2묶음 C) — 대상(첫 줄) = 묶음의 구성("이번 주 추천 5편 — 앵커 2 · 대화 1 · 다른 방법 1 · 흐름 1", 0인 칸은 뺀다),
+  // 변화 값(둘째 줄) = 첫 편 제목, 근거 = 묶음이 생긴 까닭 · 남은 편("주기 묶음 · 처리 안 한 3편"). 목적지는 /recommend.
+  weekly_pick: (p) => {
+    const parts = ([
+      ["앵커", p.anchor], ["대화", p.topic], ["최근 서재", p.recent], ["읽은 흔적", p.behavior], ["구조", p.none],
+      ["다른 방법", p.otherMethod], ["흐름", p.momentum],
+    ] as const).filter(([, n]) => n > 0).map(([label, n]) => `${label} ${num(n)}`);
+    const trigger = isRecommendTrigger(p.trigger) ? `${TRIGGER_LABEL[p.trigger]} 묶음` : "";
+    return plain(
+      `이번 주 추천 ${num(p.picks)}편${parts.length > 0 ? ` — ${parts.join(" · ")}` : ""}`,
+      p.firstTitle,
+      [trigger, p.open > 0 ? `처리 안 한 ${num(p.open)}편` : ""].filter((s) => s !== "").join(" · "),
+    );
+  },
 
   // ── 내 기록 — 변화 값 자리에 내 말을 따옴표로, 근거는 언제·무엇이었나
   // why_note의 날짜는 논문을 **담은** 날이다(papers 적재일) — 메모는 나중에 붙을 수 있어 "담으며 적음"은 사실이 아닐 수 있다.

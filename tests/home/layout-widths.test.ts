@@ -3,7 +3,7 @@
  * "같은 일 = 같은 값"(닐슨 휴리스틱 4). 여기서 잡는 것은 **소스에 옛 리터럴(900·1164·1200·224)이 되살아나지 않는가**와
  * **상수 보간을 쓰는가**다 — 렌더 테스트(anchor-sections-render·rail-render)가 값을 대조하고, 이 파일은 글자를 대조한다.
  *   렌즈 6면(AnchorRailMain railCss) · /anchors(main 폭·2열 분기) · src/anchors/vocab.ts(치수 은퇴)
- * 2묶음: 깊이 읽기 화면(틀 864·글 열 640·본문 15/1.7). 3묶음: 견주기(표) 화면(/status/jobs·/gaps·/spotlight — 행 TABLE_ROW_H 32·숫자 열 우측)과
+ * 2묶음: 깊이 읽기 화면(틀 864·글 열 640·본문 15/1.7). 3묶음: 견주기(표) 화면(/status/jobs·/recommend(옛 /gaps)·/spotlight — 행 TABLE_ROW_H 32·숫자 열 우측)과
  * 상태 화면 /status(글자·간격·모서리까지 — 옛 '1rem'·20·10·22·12.5·radius 8 없음).
  */
 import { describe, it, expect } from "vitest";
@@ -150,21 +150,21 @@ describe("/status/jobs — main 1000·'1rem'·20 → CONTENT_MAX_W·PAGE_PAD·GA
   });
 });
 
-describe("/gaps — main 800·'1rem' → CONTENT_MAX_W·PAGE_PAD · 세 표 행 TABLE_ROW_H · 칸 GAP.inner 기반 · 숫자 열 우측 · 제목 칸 READ_MEASURE_W(옛 380)", () => {
-  const text = src("app", "gaps", "page.tsx");
+// 옛 /gaps(인용 빈틈)는 2026-10-21 추천 2묶음 C에서 /recommend "원천별 보기"로 흡수됐다 — 그 표의 칸 문법이 거기서 이어진다.
+describe("/recommend 원천별 보기(옛 /gaps) — CONTENT_MAX_W·PAGE_PAD · 표 행 TABLE_ROW_H · 칸 GAP.inner 기반 · 숫자 열 우측 · 제목 칸 READ_MEASURE_W", () => {
+  const text = src("app", "recommend", "page.tsx");
   const body = code(text);
   it("main·import", () => {
     expect(body).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD }}>');
     expect(text).toMatch(/import \{ CONTENT_MAX_W, FS, GAP, PAGE_PAD, READ_MEASURE_W, TABLE_ROW_H \} from "@\/app\/home\/home-scale"/);
   });
-  it("칸 문법 한 벌 — cell·numCell·titleCell·headRow·bodyRow · 표 셋이 같은 이름을 쓴다", () => {
+  it("칸 문법 한 벌 — cell·numCell·titleCell·headRow·bodyRow · 원천 표(빈틈 + SourceTable 피인용·검색 공용)가 같은 이름을 쓴다", () => {
     expect(body).toContain("const cell: React.CSSProperties = { padding: `${GAP.inner / 2}px ${GAP.inner}px` };");
     expect(body).toContain('const numCell: React.CSSProperties = { ...cell, textAlign: "right", fontVariantNumeric: "tabular-nums" };');
     expect(body).toContain("const titleCell: React.CSSProperties = { ...cell, maxWidth: READ_MEASURE_W };");
     expect(body).toContain("const headRow: React.CSSProperties = { height: TABLE_ROW_H,");
     expect(body).toContain("const bodyRow: React.CSSProperties = { height: TABLE_ROW_H,");
-    expect(body.match(/<table style=\{table\}>/g)).toHaveLength(2); // CommonRefTable(선행·후속 공용) + 빈틈 표
-    expect(body.match(/<th style=\{numCell\}>#<\/th>/g)).toHaveLength(2);
+    expect(body.match(/<th style=\{numCell\}>#<\/th>/g)).toHaveLength(2); // SourceTable + 빈틈 표
     expect(body.match(/<th style=\{numCell\}>인용수<\/th>/g)).toHaveLength(2);
     expect(body.match(/<td style=\{titleCell\}>/g)).toHaveLength(2);
     expect(body).toContain("scrollMarginTop: NAV_BAR_H + GAP.inner");

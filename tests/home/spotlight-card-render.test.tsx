@@ -159,8 +159,8 @@ describe("SpotlightCard — 머리말 · 변화 값 · 막대", () => {
   });
 
   it("발견 갈래는 머리말 시각이 비어 있다(잡이 계산한 시각은 일어난 일이 아니다)", () => {
-    const html = render({ card: cardView({ kind: "gap", family: "discovery", kindLabel: "수집 후보" }) });
-    expect(html).toContain("수집 후보");
+    const html = render({ card: cardView({ kind: "weekly_pick", family: "discovery", kindLabel: "이번 주 추천" }) });
+    expect(html).toContain("이번 주 추천");
     expect(html).not.toContain("3시간 전");
     expect(html).not.toContain('title="10-02 09:00"');
   });

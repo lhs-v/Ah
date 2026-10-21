@@ -137,7 +137,7 @@ export const FS_READ = 15;
 export const READ_LINE_H = 1.7;
 
 // ── 견주기(표) 화면(2026-10-07 목적 기반 통일 3묶음 — 홈 비율 설계 스펙 §2 표 "견주기(표)" 행) ─────────────────────────────
-// /spotlight·/status/jobs·/gaps는 행을 세로로 견주는 화면이라 본문 CONTENT_MAX_W 1120·여백 PAGE_PAD 안에 단일 표 하나.
+// /spotlight·/status/jobs·/recommend(옛 /gaps 흡수)는 행을 세로로 견주는 화면이라 본문 CONTENT_MAX_W 1120·여백 PAGE_PAD 안에 단일 표 하나.
 // 열 순서 = 중요도(NN/g data tables https://www.nngroup.com/articles/data-tables/), 숫자 열은 우측 정렬 + tabular-nums(자릿수가 세로로 선다).
 // 12행 안팎의 표에 고정 머리·얼룩무늬는 넣지 않는다(과잉).
 /**

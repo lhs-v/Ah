@@ -1,9 +1,9 @@
 /**
- * 수집기 — 서재 안 발견 4종(홈 스포트라이트 스펙 §3 discovery 4행). 발견은 "지금 서재가 이렇다"는 계산이라
- * 사실이 같으면 키가 같아야 한다(다시 돌아도 같은 카드). 재료는 기존 정의 재사용: citationGaps · 서재 내부 피인용 ·
- * institutionMovements · 앵커 소속(loadPaperAnchors)·분포(entityAnchorShare).
- * 발견 갈래는 감쇠·만료가 없어 카드를 닫는 것은 "수집기가 더 내지 않음"뿐이다 — 조건이 풀린 대상(서재에 들어온 바깥
- * 논문·연 허브)은 내지 않아야 한다(R4·R27).
+ * 수집기 — 서재 안 발견 4종(홈 스포트라이트 스펙 §3 discovery 행 — 2026-10-21 추천 2묶음 C에서 수집 후보 gap이 은퇴하고 이번 주 추천
+ * weekly_pick이 목록 끝에 섰다). 발견은 "지금 서재가 이렇다"는 계산이라 사실이 같으면 키가 같아야 한다(다시 돌아도 같은 카드).
+ * 재료는 기존 정의 재사용: 서재 내부 피인용 · institutionMovements · 앵커 소속(loadPaperAnchors)·분포(entityAnchorShare) · 추천 묶음.
+ * 발견 갈래는 감쇠·만료가 없어 카드를 닫는 것은 "수집기가 더 내지 않음"뿐이다 — 조건이 풀린 대상(다 처리한 묶음·연 허브)은
+ * 내지 않아야 한다(R4·R27).
  */
 import { describe, it, expect, vi } from "vitest";
 import { eq } from "drizzle-orm";
@@ -11,6 +11,7 @@ import { createTestDb, type TestDb } from "../helpers/db";
 import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
 import {
   authors, citations, embeddings, institutionAliases, institutions, methods, paperAuthors, paperEvents, paperMethods, paperReferences, papers,
+  recommendationBatches, recommendations,
 } from "@/db/schema";
 import { GENERIC_SHARE } from "@/anchors/vocab";
 import { cmpStr } from "@/lib/cmp";
@@ -19,8 +20,9 @@ import { WORLD_COLLECTORS } from "@/spotlight/collectors/world";
 import { internalCitationCounts } from "@/insights/next-read";
 import {
   ANCHOR_BRIDGE_MAX_GAP, ANCHOR_BRIDGE_MIN_PAIR_SHARE, ANCHOR_BRIDGE_MIN_PAPERS, AUTHOR_MOVE_MIN_PAPERS, DISCOVERY_COLLECTORS, DISCOVERY_TOP,
-  GAP_MIN_CITERS, UNOPENED_HUB_MIN_CITED,
+  UNOPENED_HUB_MIN_CITED,
 } from "@/spotlight/collectors/discovery";
+import { weeklyPickPayload } from "@/spotlight/collectors/recommend";
 import { bumpVisit } from "@/spotlight/store";
 import { KIND_META, type KindId } from "@/spotlight/kinds";
 import type { CardDraft } from "@/spotlight/types";
@@ -46,86 +48,63 @@ async function paper(db: TestDb, title: string, over: Partial<typeof papers.$inf
 }
 
 describe("문턱 상수(R15 — 스펙에 없는 값이라 이름 붙은 상수)", () => {
-  it("값 그대로 · 수집기는 발견 갈래 4종을 한 번씩", () => {
-    expect({ DISCOVERY_TOP, GAP_MIN_CITERS, UNOPENED_HUB_MIN_CITED, AUTHOR_MOVE_MIN_PAPERS, ANCHOR_BRIDGE_MAX_GAP, ANCHOR_BRIDGE_MIN_PAPERS, ANCHOR_BRIDGE_MIN_PAIR_SHARE })
+  it("값 그대로 · 수집기는 발견 갈래 4종을 한 번씩(이번 주 추천이 목록 끝 — 옛 gap 자리)", () => {
+    expect({ DISCOVERY_TOP, UNOPENED_HUB_MIN_CITED, AUTHOR_MOVE_MIN_PAPERS, ANCHOR_BRIDGE_MAX_GAP, ANCHOR_BRIDGE_MIN_PAPERS, ANCHOR_BRIDGE_MIN_PAIR_SHARE })
       .toEqual({
-        DISCOVERY_TOP: 10, GAP_MIN_CITERS: 2, UNOPENED_HUB_MIN_CITED: 2, AUTHOR_MOVE_MIN_PAPERS: 2,
+        DISCOVERY_TOP: 10, UNOPENED_HUB_MIN_CITED: 2, AUTHOR_MOVE_MIN_PAPERS: 2,
         ANCHOR_BRIDGE_MAX_GAP: 0.15, ANCHOR_BRIDGE_MIN_PAPERS: 4, ANCHOR_BRIDGE_MIN_PAIR_SHARE: 0.7,
       });
     const kinds = DISCOVERY_COLLECTORS.flatMap((c) => c.kinds);
-    expect([...kinds].sort()).toEqual(["anchor_bridge", "author_move", "gap", "unopened_hub"]);
+    expect(kinds).toEqual(["unopened_hub", "author_move", "anchor_bridge", "weekly_pick"]);
     for (const k of kinds) expect(KIND_META[k].family).toBe("discovery");
   });
 });
 
-describe("gap — 서재가 많이 인용하는데 없는 논문", () => {
-  it("인용한 서재 논문 2편 이상만 · 서재에 있는 논문은 빠진다 · 대상은 external(id 없음) · 키 = gap:<S2 id> · 목적지 = 그 행", async () => {
+// 이번 주 추천(2026-10-21 추천 2묶음 C) — 옛 수집 후보(gap)를 대신한다. 수집기는 collectors/recommend.ts(발견 목록 끝).
+describe("weekly_pick — 최신 추천 묶음 하나가 한 장(미처리 편이 있는 동안)", () => {
+  const comp = (kind: "anchor_task" | "topic" | "recent" | null) => ({
+    interest: 0.5, similarity: 0.5, structural: 1, velocity: null, centroidId: kind ? `c:${kind}` : null, centroidLabel: null, centroidKind: kind,
+    sources: { kinds: ["gap" as const], citers: 1, citedBy: 0, seedPaperId: null }, taskAffinity: 0, methodAffinity: 0, titleOnly: false,
+  });
+  async function batch(db: TestDb, createdAt: Date, actions: ("collected" | "dismissed" | null)[] = [null, null, null, null, null]) {
+    const [b] = await db.insert(recommendationBatches).values({ trigger: "weekly", profile: { computedAt: createdAt.toISOString(), centroids: [] }, poolSize: 9, createdAt })
+      .returning();
+    const slots = ["exploit", "exploit", "exploit", "other_method", "momentum"] as const;
+    const kinds = ["anchor_task", "anchor_task", "topic", "anchor_task", "recent"] as const;
+    await db.insert(recommendations).values(slots.map((slot, i) => ({
+      batchId: b.id, position: i, s2Id: `s${i}`, title: `Pick ${i}`, slot, score: 1, reason: "r", components: comp(kinds[i]), action: actions[i],
+    })));
+    return b;
+  }
+
+  it("키 = weekly_pick:<묶음 id> · 대상 external · 목적지 /recommend · 재료 = 자리·중심 종류별 수·남은 편·첫 편 제목 · 크기 = 남은 편", async () => {
     const db = await createTestDb();
-    const a = await paper(db, "A", { s2Id: "s2-a" });
-    const b = await paper(db, "B", { s2Id: "s2-b" });
-    await db.insert(paperReferences).values([
-      { paperId: a.id, citedS2Id: "ext-1", citedTitle: "Outside Classic" },
-      { paperId: b.id, citedS2Id: "ext-1", citedTitle: "Outside Classic" },
-      { paperId: a.id, citedS2Id: "ext-2", citedTitle: "Cited Once" },
-      { paperId: a.id, citedS2Id: "s2-b", citedTitle: "B" }, // 서재 보유 — gap 아님
-      { paperId: b.id, citedArxivId: "2401.00001", citedTitle: "Arxiv Only" },
-      { paperId: a.id, citedArxivId: "2401.00001", citedTitle: "Arxiv Only" },
-    ]);
-    const ds = only(await collect(db), "gap");
-    expect(ds.map((d) => d.key).sort()).toEqual(["gap:arxiv:2401.00001", "gap:ext-1"]);
-    expect(ds.find((d) => d.key === "gap:ext-1")).toMatchObject({
-      subjectKind: "external", subjectId: null, href: "/gaps#gap-ext-1", payload: { title: "Outside Classic", citedBy: 2 },
-      magnitudeRaw: 2, actor: "system", subjectAlive: true, occurredAt: NOW, verify: 1,
+    await batch(db, new Date(NOW.getTime() - 86_400_000));
+    const b = await batch(db, new Date(NOW.getTime() - 60_000), [null, "collected", null, null, null]);
+    const ds = only(await collect(db), "weekly_pick");
+    expect(ds).toHaveLength(1); // 최신 묶음만
+    expect(ds[0]).toMatchObject({
+      key: `weekly_pick:${b.id}`, subjectKind: "external", subjectId: null, href: "/recommend", anchorKey: null, paperIds: [],
+      occurredAt: b.createdAt, magnitudeRaw: 4, actor: "system", subjectAlive: true, verify: 1,
+      payload: { picks: 5, anchor: 2, topic: 1, recent: 0, behavior: 0, none: 0, otherMethod: 1, momentum: 1, open: 4, firstTitle: "Pick 0", trigger: "weekly" },
     });
-    expect(ds.find((d) => d.key === "gap:ext-1")!.paperIds).toEqual([a.id, b.id].sort());
-    // 목적지 = /gaps 본표의 그 행(행 id는 키와 같은 줄기 — arXiv 쪽은 접두 포함)
-    expect(ds.find((d) => d.key === "gap:arxiv:2401.00001")!.href).toBe("/gaps#gap-arxiv:2401.00001");
   });
 
-  it("바깥 논문이 서재에 들어오면 더 내지 않는다(감쇠가 없어 카드를 닫는 길은 이것뿐)", async () => {
+  it("묶음을 다 처리하면(또는 묶음이 없으면) 더 내지 않는다 — 감쇠가 없어 카드를 닫는 길은 이것뿐", async () => {
     const db = await createTestDb();
-    const a = await paper(db, "A");
-    const b = await paper(db, "B");
-    await db.insert(paperReferences).values([
-      { paperId: a.id, citedS2Id: "ext-1", citedTitle: "E" },
-      { paperId: b.id, citedS2Id: "ext-1", citedTitle: "E" },
-    ]);
-    expect(only(await collect(db), "gap")).toHaveLength(1);
-    await paper(db, "E", { s2Id: "ext-1" });
-    expect(only(await collect(db), "gap")).toEqual([]);
+    expect(only(await collect(db), "weekly_pick")).toEqual([]);
+    await batch(db, NOW, ["collected", "dismissed", "dismissed", "dismissed", "collected"]);
+    expect(only(await collect(db), "weekly_pick")).toEqual([]);
   });
 
-  it("상위 DISCOVERY_TOP장 — 인용한 서재 논문 수 내림차순, 동률은 키(바깥 피인용은 회차마다 바뀌는 값이라 순서에 쓰지 않는다)", async () => {
-    const db = await createTestDb();
-    const citers = [await paper(db, "c1"), await paper(db, "c2"), await paper(db, "c3")];
-    const refs: (typeof paperReferences.$inferInsert)[] = [];
-    // ext-00 ~ ext-11: 12건 모두 2편이 인용 · ext-11만 3편 · ext-10은 바깥 피인용이 크지만 동률 순서를 바꾸지 못한다
-    for (let i = 0; i < 12; i++) {
-      const id = `ext-${String(i).padStart(2, "0")}`;
-      const n = i === 11 ? 3 : 2;
-      for (let k = 0; k < n; k++) refs.push({ paperId: citers[k].id, citedS2Id: id, citedTitle: id, citedCitationCount: i === 10 ? 999 : 1 });
-    }
-    await db.insert(paperReferences).values(refs);
-    const keys = only(await collect(db), "gap").map((d) => d.key);
-    expect(keys).toEqual(["gap:ext-11", ...Array.from({ length: DISCOVERY_TOP - 1 }, (_, i) => `gap:ext-0${i}`)]);
-    expect(keys).not.toContain("gap:ext-10");
-  });
-
-  it("제목 없는 바깥 논문(null·공백)은 자르기 전에 뺀다 — 열린 자리를 다음 후보가 채운다", async () => {
-    const db = await createTestDb();
-    const citers = [await paper(db, "c1"), await paper(db, "c2"), await paper(db, "c3")];
-    const refs: (typeof paperReferences.$inferInsert)[] = [];
-    // 제목 없는 둘은 3편이 인용해 맨 앞에 설 자리다
-    for (const [id, title] of [["blank-1", null], ["blank-2", "   "]] as const) {
-      for (const c of citers) refs.push({ paperId: c.id, citedS2Id: id, citedTitle: title });
-    }
-    for (let i = 0; i < 11; i++) {
-      const id = `ext-${String(i).padStart(2, "0")}`;
-      for (const c of citers.slice(0, 2)) refs.push({ paperId: c.id, citedS2Id: id, citedTitle: id });
-    }
-    await db.insert(paperReferences).values(refs);
-    const keys = only(await collect(db), "gap").map((d) => d.key);
-    expect(keys).toEqual(Array.from({ length: DISCOVERY_TOP }, (_, i) => `gap:ext-0${i}`));
+  it("weeklyPickPayload(순수) — 대체 자리(slotFallback)는 활용으로 · 중심 없음은 구조(none) · 첫 편은 position 순", () => {
+    const rows = [
+      { slot: "exploit" as const, components: comp(null), action: null, title: "B", position: 1 },
+      { slot: "exploit" as const, components: { ...comp("recent"), slotFallback: "momentum" as const }, action: "dismissed" as const, title: "A", position: 0 },
+    ];
+    expect(weeklyPickPayload(rows, "consumed")).toEqual({
+      picks: 2, anchor: 0, topic: 0, recent: 1, behavior: 0, none: 1, otherMethod: 0, momentum: 0, open: 1, firstTitle: "A", trigger: "consumed",
+    });
   });
 });
 
@@ -473,6 +452,6 @@ describe("발견 갈래 키 — 사실이 같으면 같은 키", () => {
     const first = strip(await collect(db));
     const second = strip(await collect(db));
     expect(second).toEqual(first);
-    expect(first.map((d) => d.key).sort()).toEqual(["gap:ext-1", `unopened_hub:${c.id}`].sort());
+    expect(first.map((d) => d.key).sort()).toEqual([`unopened_hub:${c.id}`]);
   });
 });

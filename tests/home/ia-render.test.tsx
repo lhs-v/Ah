@@ -46,13 +46,7 @@ describe("렌즈 탭 7칸", () => {
 });
 
 // 옛 운영 덱(/venues/confirm·/inbox 여정 큐)은 2026-10-04 인박스 무대로 대체됐다 — 인박스의 복귀처는 ?from 또는 홈(page.tsx).
-describe("운영 덱 되돌아가기 기본 목적지 = /status(A93)", () => {
-  it.each([
-    ["gaps/page.tsx", 'backTarget(from, "/status")'],
-  ])("%s", (file, needle) => {
-    expect(read(file)).toContain(needle);
-  });
-});
+// 마지막으로 남았던 /gaps(복귀 기본 /status — A93)도 2026-10-21 추천 2묶음 C에서 /recommend 원천별 보기로 흡수돼(redirect) 이 묶음은 비었다.
 
 describe("서재 업로드 → 홈 독", () => {
   it("안내 한 줄이 홈으로 보낸다", () => {

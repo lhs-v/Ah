@@ -168,7 +168,8 @@ export async function GET(req?: Request) {
     // Task 6 리뷰 minor 1: 목록 페이지 진입로 — 없으면 /benchmarks가 백링크로만 닿는다.
     { label: t("benchmarks"), href: "/benchmarks", keywords: "benchmarks benchmark 벤치마크 평가" },
     { label: t("venues"), href: "/venues", keywords: "venues venue 출처 학회 저널 렌즈" },
-    { label: t("gaps"), href: "/gaps", keywords: "gaps 빈틈 인용 빈틈 수집 후보" },
+    // 인용 빈틈 — 2026-10-21 추천 2묶음 C부터 /recommend "원천별 보기 — 빈틈" 절(옛 /gaps는 redirect). 검색 낱말은 그대로 통한다.
+    { label: t("gaps"), href: "/recommend#src-gap", keywords: "gaps 빈틈 인용 빈틈 수집 후보" },
     // 추천(2026-10-21 추천 스펙 §4) — 이번 주 밖의 논문 5편·지난 묶음·요인·[새로 뽑기]. 홈 읽기 블록 "모두 보기"말고도 ⌘K에서 바로.
     { label: t("recommend"), href: "/recommend", keywords: "recommend 추천 이번 주 밖의 논문 묶음 새로 뽑기 수집 관심 없음" },
     { label: t("authors"), href: "/authors", keywords: "authors 저자" },

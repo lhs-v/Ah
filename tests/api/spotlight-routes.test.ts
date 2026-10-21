@@ -125,7 +125,7 @@ describe("POST /api/spotlight/click { cardId }", () => {
 
 describe("POST /api/spotlight/feedback { cardId, action }", () => {
   it("400 — 어휘 밖 action · uuid 아닌 cardId · 모르는 키", async () => {
-    for (const body of [{ cardId: mergeId, action: "hide" }, { cardId: "x", action: "less" }, { cardId: mergeId, action: "less", kind: "gap" }]) {
+    for (const body of [{ cardId: mergeId, action: "hide" }, { cardId: "x", action: "less" }, { cardId: mergeId, action: "less", kind: "weekly_pick" }]) {
       expect((await postFeedback(post("feedback", body))).status).toBe(400);
     }
   });
@@ -193,12 +193,12 @@ describe("POST /api/spotlight/reset", () => {
   });
   it("{ kind } — 그 종류의 조절만 되돌린다(다른 종류·노출 기록은 그대로)", async () => {
     const db = await dbPromise;
-    await bumpPref(db, "gap", "less");
+    await bumpPref(db, "weekly_pick", "less");
     const res = await postReset(post("reset", { kind: "concept_merge" }));
     expect([res.status, await res.json()]).toEqual([200, { ok: true }]);
     const prefs = await loadPrefs(db);
     expect(prefs.has("concept_merge")).toBe(false);
-    expect(prefs.get("gap")).toBe(0.5);
+    expect(prefs.get("weekly_pick")).toBe(0.5);
     expect((await getCard(db, mergeId))!.seenCount).toBe(1);
   });
   it("{} — 노출·클릭·조절·방문 전부 비우고 숨긴 카드를 되살린다(만료 카드는 만료 그대로)", async () => {

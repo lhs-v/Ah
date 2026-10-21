@@ -110,7 +110,7 @@ describe("COLLECTORS 전수", () => {
     expect(COLLECTORS.map((c) => c.name)).toEqual([
       "concept_ledger", "concept_new", "definition_change", "author_corrected", "institution_change", "citation_verified",
       "paper_events", "author_profile",
-      "gap", "unopened_hub", "author_move", "anchor_bridge",
+      "unopened_hub", "author_move", "anchor_bridge", "weekly_pick", // 이번 주 추천 = 발견의 끝(2026-10-21 — 옛 gap 은퇴)
       "why_note", "highlight", "captured_from_chat", // 대화 포착 = 내 기록의 끝(2026-10-19 사용자 결정)
       "paper_claim", "note_sections", "paper_reception", "author_intro", "concept_definition",
     ]);

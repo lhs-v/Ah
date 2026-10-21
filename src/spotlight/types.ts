@@ -36,11 +36,18 @@ export type PayloadOf = {
   // 일 때만 true로 싣는다(그 밖·이 필드가 생기기 전 재료에는 키가 없다 — 재료가 같은 옛 카드의 payload를 흔들지 않게).
   venue_rank:         { title: string; line: string; citedInLibrary: number; byLlm?: true };
   author_profile:     { name: string; hIndexDelta: number | null; newPapers: number; enteredTop10: number; papers: number };
-  gap:                { title: string; citedBy: number };
-  unopened_hub:       { title: string; citedInLibrary: number; citations: number | null };
+  unopened_hub:      { title: string; citedInLibrary: number; citations: number | null };
   author_move:        { name: string; fromInst: string; toInst: string; papers: number; year: string | null }; // year = 도착 논문의 연도(수집기는 논문 칸 이동만 내 늘 있다 — null은 방어)
   // papers = 개념이면 연결 논문 수, 논문이면 서재 내 피인용 수(근거 조각 — R40)
   anchor_bridge:      { name: string; subject: "paper" | "method"; anchorA: string; anchorB: string; shareA: number; shareB: number; papers: number };
+  // 이번 주 추천(2026-10-21 추천 2묶음 C) — 묶음 하나의 재료. picks = 편 수 · 자리·중심 종류별 수(활용 자리는 이긴 중심의 종류로 —
+  // anchor = 앵커(태스크·개념) · topic = 대화 주제 · recent = 최근 서재 · behavior = 읽은 흔적 · none = 관심 모델 없이 구조로만 / 특수 자리는 자리로 —
+  // otherMethod = 같은 과제·다른 방법 · momentum = 흐름) · open = 아직 처리 안 한 편 수 · firstTitle = 첫 편 제목 · trigger = 묶음이 생긴 까닭(어휘는
+  // src/recommend/vocab.ts RECOMMEND_TRIGGERS — 이 파일은 ./kinds 타입만 읽어 string으로 둔다).
+  weekly_pick: {
+    picks: number; anchor: number; topic: number; recent: number; behavior: number; none: number; otherMethod: number; momentum: number;
+    open: number; firstTitle: string; trigger: string;
+  };
   why_note:           { title: string; note: string; addedAt: string }; // ISO
   highlight:          { title: string; quote: string; at: string };   // at = 밑줄 친 시각(ISO)
   // ── 읽을 거리(10-07 · 2차) — md는 **원문 그대로**(clip 없음 — 카드가 고정 높이로 자르고 "이어 읽기" 링크가 목적지로 보낸다, 사용자 결정 1·2).

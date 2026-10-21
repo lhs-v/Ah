@@ -21,7 +21,7 @@ const ids = (cs: ScoredCard[]) => cs.map((c) => c.id);
 function card(id: string, kind: KindId, score: number, over: Partial<ScoredCard> = {}): ScoredCard {
   return {
     id, key: `${kind}:${id}:x`, kind, family: KIND_META[kind].family, subjectKind: "paper", subjectId: id,
-    payload: { title: id, citedBy: 1 }, href: `/papers/${id}`, anchorKey: null, occurredAt: T0,
+    payload: { title: id, citedInLibrary: 1, citations: null }, href: `/papers/${id}`, anchorKey: null, occurredAt: T0,
     factors: { kind: KIND_META[kind].base, magnitude: 1, rarity: 1, distance: 1, verify: 1 }, baseScore: score, status: "active",
     seenCount: 0, lastSeenAt: null, clickedAt: null, createdAt: T0, updatedAt: T0,
     live: { freshness: 1, seen: 1, pref: 1, novelty: 1 }, score, ...over,
@@ -83,7 +83,7 @@ describe("buildDeck", () => {
     let calls = 0;
     const rng = () => { calls++; return 0; };
     expect(buildDeck([], rng)).toEqual([]);
-    const one = card("a", "gap", 0.3);
+    const one = card("a", "unopened_hub", 0.3);
     expect(buildDeck([one], rng)).toEqual([one]);
     expect(calls).toBe(0);
     expect(buildDeck([one], rng, 0)).toEqual([]);
@@ -92,7 +92,7 @@ describe("buildDeck", () => {
   it("첫 장 = 최고점 · 동점은 최근 것 · 그다음 id", () => {
     const a = card("a", "citation_surge", 0.5);
     const b = card("b", "citation_milestone", 0.9, { occurredAt: new Date(T0.getTime() - 86_400_000) });
-    const c = card("c", "gap", 0.9);
+    const c = card("c", "unopened_hub", 0.9);
     expect(ids(buildDeck([a, b, c], () => 0))).toEqual(["c", "b", "a"]);
     const d2 = card("d2", "why_note", 0.9);
     const d1 = card("d1", "highlight", 0.9);
@@ -102,7 +102,7 @@ describe("buildDeck", () => {
   it("가중 비복원 — 누적 가중치를 rng로 걷는다(rng 한 번에 한 장)", () => {
     const f = card("f", "concept_merge", 5);
     const x = card("x", "citation_surge", 0.3);
-    const y = card("y", "gap", 0.1);
+    const y = card("y", "unopened_hub", 0.1);
     // 둘째 장: 후보 [x 0.3, y 0.1], Σ 0.4 — rng 0.7 → r 0.28 < 0.3 → x · rng 0.8 → r 0.32 ≥ 0.3 → y
     expect(ids(buildDeck([f, x, y], () => 0.7))).toEqual(["f", "x", "y"]);
     expect(ids(buildDeck([f, x, y], () => 0.8))).toEqual(["f", "y", "x"]);
@@ -111,7 +111,7 @@ describe("buildDeck", () => {
   it("가중치 바닥 0.05 — 점수 0도 뽑힐 수 있다", () => {
     const f = card("f", "concept_merge", 1);
     const w = card("w", "citation_surge", 0.95);
-    const z = card("z", "gap", 0);
+    const z = card("z", "unopened_hub", 0);
     // 둘째 장: [w 0.95, z 0.05], Σ 1.0 — rng 0.99 → r 0.99 − 0.95 = 0.04 ≥ 0 → z
     expect(ids(buildDeck([f, w, z], () => 0.99))).toEqual(["f", "z", "w"]);
   });
@@ -120,7 +120,7 @@ describe("buildDeck", () => {
     let calls = 0;
     const rng = () => { calls++; return 0.5; };
     const deck = buildDeck([
-      card("a", "concept_merge", 0.9), card("b", "citation_surge", 0.7), card("c", "gap", 0.5), card("d", "why_note", 0.3),
+      card("a", "concept_merge", 0.9), card("b", "citation_surge", 0.7), card("c", "unopened_hub", 0.5), card("d", "why_note", 0.3),
     ], rng);
     expect(deck).toHaveLength(4);
     expect(calls).toBe(3);
@@ -128,7 +128,7 @@ describe("buildDeck", () => {
 
   it("결정성 — 같은 입력·같은 rng 수열 = 같은 덱, 입력 순서와 무관 · 입력을 바꾸지 않는다", () => {
     const many = [
-      card("m1", "concept_merge", 0.9), card("m2", "citation_surge", 0.7), card("m3", "gap", 0.5),
+      card("m1", "concept_merge", 0.9), card("m2", "citation_surge", 0.7), card("m3", "unopened_hub", 0.5),
       card("m4", "why_note", 0.4), card("m5", "citation_surge", 0.3), card("m6", "concept_rename", 0.2),
     ];
     const snapshot = ids(many);
@@ -144,9 +144,9 @@ describe("buildDeck", () => {
   it("같은 대상 1장 — 후보가 모자라도 풀지 않는다 · 서재 밖 대상은 카드마다 따로", () => {
     const a = card("a", "citation_surge", 0.9, { subjectId: "S" });
     const b = card("b", "citation_milestone", 0.5, { subjectId: "S" });
-    const c = card("c", "gap", 0.1, { subjectId: "T" });
+    const c = card("c", "unopened_hub", 0.1, { subjectId: "T" });
     expect(ids(buildDeck([a, b, c], () => 0))).toEqual(["a", "c"]);
-    const e1 = card("e1", "gap", 0.9, { subjectKind: "external", subjectId: null });
+    const e1 = card("e1", "unopened_hub", 0.9, { subjectKind: "external", subjectId: null });
     const e2 = card("e2", "unopened_hub", 0.5, { subjectKind: "external", subjectId: null });
     expect(ids(buildDeck([e1, e2], () => 0))).toEqual(["e1", "e2"]);
   });
@@ -169,7 +169,7 @@ describe("buildDeck", () => {
     const a2 = card("a2", "citation_surge", 0.9);
     const b1 = card("b1", "citation_milestone", 0.1);
     expect(ids(buildDeck([a1, a2, b1], () => 0))).toEqual(["a1", "b1", "a2"]);
-    const same = [card("s1", "gap", 0.9), card("s2", "gap", 0.8), card("s3", "gap", 0.7)];
+    const same = [card("s1", "unopened_hub", 0.9), card("s2", "unopened_hub", 0.8), card("s3", "unopened_hub", 0.7)];
     expect(ids(buildDeck(same, () => 0))).toEqual(["s1", "s2", "s3"]);
   });
 
@@ -199,14 +199,14 @@ describe("buildDeck", () => {
   });
 
   it("rng = () => 1 — 누적 걷기가 끝까지 가면 마지막 후보(가장 낮은 점수)로 떨어진다", () => {
-    const deck = buildDeck([card("a", "concept_merge", 4), card("b", "citation_surge", 3), card("c", "gap", 2), card("d", "why_note", 1)], () => 1);
+    const deck = buildDeck([card("a", "concept_merge", 4), card("b", "citation_surge", 3), card("c", "unopened_hub", 2), card("d", "why_note", 1)], () => 1);
     // 둘째 장 후보 [b 3, c 2, d 1] Σ 6 — r = 6에서 3·2·1을 빼면 0(< 0 아님) → 마지막 d · 셋째 [b, c] → c · 넷째 b
     expect(ids(deck)).toEqual(["a", "d", "c", "b"]);
   });
 
   it("갈래 상한 — 한 갈래에 6장이 몰려도 8장 덱에서 그 갈래는 4장 이하(다른 갈래 후보가 충분할 때)", () => {
     const world: KindId[] = ["citation_surge", "citation_milestone", "venue_rank", "author_profile"];
-    const others: KindId[] = ["concept_merge", "gap", "why_note", "concept_rename"];
+    const others: KindId[] = ["concept_merge", "unopened_hub", "why_note", "concept_rename"];
     const cards = [
       ...Array.from({ length: 6 }, (_, i) => card(`w${i}`, world[i % 4], 10 - i)),        // 점수 10~5 — 상위권 독차지
       ...Array.from({ length: 4 }, (_, i) => card(`o${i}`, others[i], 0.1 - i * 0.01)),  // 점수 0.1 이하
@@ -219,7 +219,7 @@ describe("buildDeck", () => {
   });
 
   it("최대 8장 · max 인자 · 피할 수 있으면 종류 연속·갈래 초과가 없다", () => {
-    const kinds: KindId[] = ["concept_merge", "citation_surge", "gap", "why_note", "concept_rename", "citation_milestone"];
+    const kinds: KindId[] = ["concept_merge", "citation_surge", "unopened_hub", "why_note", "concept_rename", "citation_milestone"];
     const twelve = Array.from({ length: 12 }, (_, i) => card(`k${String(i).padStart(2, "0")}`, kinds[i % 6], 1 - i * 0.05));
     const deck = buildDeck(twelve, cyc([0.5, 0.2, 0.8]));
     expect(deck).toHaveLength(DECK_MAX);
@@ -236,10 +236,10 @@ describe("buildDeck", () => {
 
 describe("byScore — 점수순 한 벌(덱 첫 장·/spotlight 표)", () => {
   it("점수 내림 → 최근 것 → id(코드유닛) · 입력을 바꾸지 않는 비교자", () => {
-    const old = card("old", "gap", 0.5, { occurredAt: new Date(T0.getTime() - 86_400_000) });
-    const nb = card("nb", "gap", 0.5);
-    const na = card("na", "gap", 0.5);
-    const top = card("top", "gap", 0.9);
+    const old = card("old", "unopened_hub", 0.5, { occurredAt: new Date(T0.getTime() - 86_400_000) });
+    const nb = card("nb", "unopened_hub", 0.5);
+    const na = card("na", "unopened_hub", 0.5);
+    const top = card("top", "unopened_hub", 0.9);
     expect(ids([old, nb, na, top].sort(byScore))).toEqual(["top", "na", "nb", "old"]);
   });
 });

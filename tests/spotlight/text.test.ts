@@ -57,8 +57,6 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
     want: S(EFFNET, "ImageNet #3 → #1", "서재 2편이 인용") },
   { kind: "author_profile", payload: { name: "Alec Radford", hIndexDelta: 2, newPapers: 3, enteredTop10: 1, papers: 5 },
     want: S("Alec Radford", "h-index +2 · 새 논문 3편 · 대표작 진입 1편", "서재 5편") },
-  { kind: "gap", payload: { title: GPT2, citedBy: 25 },
-    want: S(GPT2, "서재 25편이 인용", "서재에 없는 논문") },
   // 방문 기록이 비어 있어도 거짓이 되지 않는 말만(R46) — "안 열어 봄"이 아니라 "방문 기록 없음"
   { kind: "unopened_hub", payload: { title: GPT3, citedInLibrary: 36, citations: 63480 },
     want: S(GPT3, "서재 36편이 인용", "방문 기록 없음 · 피인용 63,480") },
@@ -67,6 +65,10 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
   { kind: "anchor_bridge",
     payload: { name: "Chain-of-Thought Prompting", subject: "method", anchorA: "Reasoning", anchorB: "Agents", shareA: 0.46, shareB: 0.41, papers: 9 },
     want: S("Chain-of-Thought Prompting", "Reasoning 46% · Agents 41%", "논문 9편에 연결") },
+  // 이번 주 추천(2026-10-21 — 옛 수집 후보 gap 자리): 첫 줄 = 묶음 구성(0인 칸은 뺀다) · 둘째 줄 = 첫 편 제목 · 근거 = 트리거·남은 편
+  { kind: "weekly_pick",
+    payload: { picks: 5, anchor: 2, topic: 1, recent: 0, behavior: 0, none: 0, otherMethod: 1, momentum: 1, open: 4, firstTitle: GPT2, trigger: "weekly" },
+    want: S("이번 주 추천 5편 — 앵커 2 · 대화 1 · 다른 방법 1 · 흐름 1", GPT2, "주기 묶음 · 처리 안 한 4편") },
   // 날짜는 로컬 부품 — 한낮(UTC) 견본이라 UTC−11~+12 어느 기계에서도 같은 날이다
   { kind: "why_note", payload: { title: BERT, note: "실측 묶음 — 사전학습 계열 비교용", addedAt: "2026-09-19T11:29:52.039Z" },
     want: S(BERT, "“실측 묶음 — 사전학습 계열 비교용”", "2026-09-19에 담은 논문") },
@@ -206,12 +208,14 @@ describe("cardText — 경계", () => {
       .toBe("“Alpha Lab” 외 2곳에서 옮김");
   });
 
-  it("수집 후보(gap) — 훅은 서재가 가리키는 수(변화 값), 근거는 서재에 없다는 사실", () => {
-    expect(t("gap", { title: "G", citedBy: 25 })).toEqual(S("G", "서재 25편이 인용", "서재에 없는 논문"));
+  it("이번 주 추천(weekly_pick) — 0인 칸은 빼고 · 최근 서재·읽은 흔적·구조도 센다 · 모르는 트리거는 근거에서 뺀다", () => {
+    const base = { picks: 3, anchor: 0, topic: 0, recent: 1, behavior: 1, none: 1, otherMethod: 0, momentum: 0, open: 3, firstTitle: "F" };
+    expect(t("weekly_pick", { ...base, trigger: "consumed" })).toEqual(S("이번 주 추천 3편 — 최근 서재 1 · 읽은 흔적 1 · 구조 1", "F", "소비 묶음 · 처리 안 한 3편"));
+    expect(t("weekly_pick", { ...base, recent: 0, behavior: 0, none: 0, trigger: "??" })).toEqual(S("이번 주 추천 3편", "F", "처리 안 한 3편"));
   });
 
   it("천 단위 쉼표 — 근거 조각의 숫자도", () => {
-    expect(t("gap", { title: "G", citedBy: 1234 }).payload).toBe("서재 1,234편이 인용");
+    expect(t("unopened_hub", { title: "G", citedInLibrary: 1234, citations: null }).payload).toBe("서재 1,234편이 인용");
     expect(t("concept_merge", { fromName: "a", toName: "b", papers: 12000 }).reason).toBe("논문 12,000편에 영향");
   });
 

@@ -61,7 +61,7 @@ describe("citationGaps — 코퍼스 밖 공통 인용 빈틈 (§5.1)", () => {
   });
 });
 
-describe("gapStem · gapAnchorId — 카드 키와 /gaps 행 앵커가 쓰는 한 벌", () => {
+describe("gapStem · gapAnchorId — 빈틈 표(/recommend 원천별 보기 — 옛 /gaps) 행 앵커가 쓰는 한 벌", () => {
   it("S2 id 우선, 없으면 arxiv: 접두 · 행 id는 gap- 접두", () => {
     expect(gapStem({ citedS2Id: "abc", citedArxivId: "2301.00001" })).toBe("abc");
     expect(gapStem({ citedS2Id: null, citedArxivId: "2301.00001" })).toBe("arxiv:2301.00001");

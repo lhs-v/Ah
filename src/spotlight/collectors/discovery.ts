@@ -1,19 +1,19 @@
 /**
- * 수집기 — 서재 안 발견 갈래(홈 스포트라이트 스펙 §3 discovery 4행). "지금 서재가 이렇다"는 계산이라:
+ * 수집기 — 서재 안 발견 갈래(홈 스포트라이트 스펙 §3 discovery 행 — 2026-10-21 추천 2묶음 C부터 중심 논문·기관 이동·두 앵커 + 이번 주 추천
+ * (collectors/recommend.ts, 목록 끝)). "지금 서재가 이렇다"는 계산이라:
  *   · occurredAt = 계산 시각(ctx.now), 반감기 없음(신선도 1.0) — 놓쳐도 다음 회차가 다시 낸다.
  *   · 감쇠·만료가 없으니 카드를 닫는 길은 "수집기가 더 내지 않음 → expireMissing"뿐이다. 그래서 조건이 풀린 대상
- *     (서재에 들어온 바깥 논문·한 번 연 허브·더는 반반이 아닌 개념)은 여기서 내지 않는다(R4·R27).
+ *     (한 번 연 허브·더는 반반이 아닌 개념)은 여기서 내지 않는다(R4·R27).
  *   · 키는 **사실이 같으면 같다**: 대상 id(+ 이동·앵커 쌍처럼 사실을 가르는 값). 다시 돌아도 같은 카드라 노출 기록이 이어지고,
  *     사실이 바뀌면(다른 기관으로 또 옮김·다른 앵커 쌍) 새 카드다. 앵커 쌍은 순위가 아니라 id 순서로 적는다(1·2위 뒤집힘은
  *     같은 사실). 상위 N 자르기도 동률을 키로 갈라 회차마다 같은 N장이다 — 회차마다 바뀌는 값(바깥 피인용)은 순서에 쓰지 않는다.
- * 재료는 새로 정의하지 않는다: citationGaps · 서재 내부 피인용(insights/next-read) · institutionMovements · 앵커 소속·분포.
+ * 재료는 새로 정의하지 않는다: 서재 내부 피인용(insights/next-read) · institutionMovements · 앵커 소속·분포.
  * 서재가 커지면 종류마다 수백 장이 될 수 있어 상위 DISCOVERY_TOP만 싣는다(드묾 요인은 장수로 나눌 뿐 표를 줄이지 않는다).
  * actor "system"·확인 가치 중립(1.0) — 서재 상태에서 계산한 것이라 검증 재료가 따로 없다.
  */
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { institutions, methods, paperAuthors, paperMethods, papers } from "@/db/schema";
-import { citationGaps, gapAnchorId, gapStem } from "@/citations/gaps";
 import { institutionMovements, type InstitutionMove } from "@/institutions/movement";
 import { aliasKey, loadAliasMap } from "@/institutions/rebuild";
 import { entityAnchorShare } from "@/anchors/distribution";
@@ -24,11 +24,10 @@ import { yearStr } from "@/lib/year";
 import { visitKey } from "@/spotlight/kinds";
 import type { CardDraft } from "@/spotlight/types";
 import { anchorKeyOf, hrefOf, internalCites, linkedPaperIds, round2, type Collector } from "./ctx";
+import { weeklyPick } from "./recommend";
 
 /** 발견 종류마다 싣는 최대 장수(크기 내림차순, 동률은 키 오름차순). */
 export const DISCOVERY_TOP = 10;
-/** "서재가 많이 인용하는데 없는 논문" — 인용한 서재 논문이 이 수 이상(한 편만 인용한 것은 우연이다). */
-export const GAP_MIN_CITERS = 2;
 /** 서재의 중심 논문(방문 기록 없음) — 서재 내부 피인용이 이 수 이상. */
 export const UNOPENED_HUB_MIN_CITED = 2;
 /** 기관을 옮긴 저자 — 서재 편수 문턱(스펙 §3 "서재 2편 이상"). */
@@ -85,28 +84,8 @@ function topTwo(share: readonly number[]): [number, number] | null {
   return [order[0], order[1]];
 }
 
-const gap: Collector = {
-  name: "gap",
-  kinds: ["gap"],
-  async collect({ db, now, anchors }) {
-    // 자르기는 여기서 한다: citationGaps의 limit은 citers → 바깥 피인용 뒤 동률을 원천 행 순서로 가른다(회차마다 경계의 한 장이
-    // 바뀔 수 있다 — 같은 사실에 다른 카드). 전부 받아(그 함수는 limit과 무관하게 참고문헌 전량을 읽는다) 키로 동률을 가른다.
-    // 바깥 피인용(citedCitationCount)은 동률 기준에 쓰지 않는다 — 수확 회차마다 바뀌어 경계의 카드가 깜빡인다.
-    // 제목 없는 행은 자르기 전에 뺀다: 대상 이름이 "(제목 없음)"인 카드는 근거 있는 후킹이 아니다. 뺀 자리는 다음 후보가 채운다.
-    const rows = (await citationGaps(db, Number.POSITIVE_INFINITY))
-      .flatMap((g) => (g.citers >= GAP_MIN_CITERS && g.citedTitle?.trim() ? [{ ...g, title: g.citedTitle }] : []))
-      .sort((a, b) => b.citers - a.citers || cmpStr(gapStem(a), gapStem(b)))
-      .slice(0, DISCOVERY_TOP);
-    return rows.map((g): CardDraft => ({
-      // 같은 바깥 논문은 같은 카드다. 서재에 들어오면 citationGaps가 빼서 더 나오지 않는다(카드가 닫힌다).
-      key: `gap:${gapStem(g)}`, kind: "gap", // 줄기는 citations/gaps.ts gapStem 한 벌(/gaps 행 앵커와 같은 값)
-      subjectKind: "external", subjectId: null, // 서재 밖 논문 — 상세 페이지가 없어 목적지는 /gaps 표의 그 행
-      payload: { title: g.title, citedBy: g.citers },
-      href: `/gaps#${gapAnchorId(g)}`, anchorKey: anchorKeyOf(anchors, g.citerIds), occurredAt: now,
-      magnitudeRaw: g.citers, verify: DISCOVERY_VERIFY, paperIds: g.citerIds, actor: "system", subjectAlive: true,
-    }));
-  },
-};
+// (옛 수집 후보 수집기 — 서재 2편 이상이 인용하는 밖 논문 상위 10 — 는 2026-10-21 추천 2묶음 C에서 은퇴: 인용 겹침은 추천의 원천(빈틈)
+//  하나로 흡수되고, 카드는 추천 묶음당 한 장(collectors/recommend.ts weeklyPick)이 대신한다. 표는 /recommend "원천별 보기 — 빈틈".)
 
 const unopenedHub: Collector = {
   name: "unopened_hub",
@@ -329,4 +308,4 @@ const anchorBridge: Collector = {
   },
 };
 
-export const DISCOVERY_COLLECTORS: Collector[] = [gap, unopenedHub, authorMove, anchorBridge];
+export const DISCOVERY_COLLECTORS: Collector[] = [unopenedHub, authorMove, anchorBridge, weeklyPick];

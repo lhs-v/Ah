@@ -62,8 +62,8 @@ export default async function StatusPage() {
     { label: "규칙 미판정 인용", n: queue.needsLlm, href: withFrom(inboxHref("citation"), "/status"), hint: "본문 언급·S2 신호가 없어 규칙이 성격을 못 정한 인용 — 명목(nominal)으로 둔 채 지도에 잉크 없음. 실제로 기대는 인용이면 인용 확인에서 load로 올린다(선택)" },
     { label: "형식 미인식", n: queue.unrecognizedStyle, href: null, hint: "본문에서 인용 형식을 못 읽은 논문 수(멘션 감지기 사각지대)" },
     // G-3 F: gaps의 정면 거처 = Status(규약 2 — 구 홈 더보기·서재 보조 링크 제거의 수렴점).
-    //   수집 후보라 뱃지 총량(인박스 여섯 흐름의 합)엔 미포함 — 여기 행으로만 상시 가시화.
-    { label: `${t("gaps")} — 수집 후보`, n: queue.gaps, href: withFrom("/gaps", "/status") },
+    //   수집 후보라 뱃지 총량(인박스 여섯 흐름의 합)엔 미포함 — 여기 행으로만 상시 가시화. 표는 2026-10-21부터 /recommend "원천별 보기 — 빈틈"(#src-gap).
+    { label: `${t("gaps")} — 수집 후보`, n: queue.gaps, href: withFrom("/recommend#src-gap", "/status") },
     { label: "노트 생성 대기", n: queue.notesPendingA, href: null, hint: `본문 → 노트(정리 노트). ${jobName("note")} 잡이 논문 도착 즉시·백로그를 처리합니다 — 끄기·상한·[지금 실행]은 잡 관리에서` },
     // 연결 제안 큐를 정리 노트와 별도 카드로 세우는 이유: SUGGEST_PROMPT_VERSION을 올리면 노트가 있는 논문 전량이 B 큐로
     // 돌아오는데, A만 세던 동안엔 그 백로그가 화면에 안 잡힌 채 소진됐다. 한 숫자로 합치면 "본문 → 노트"와

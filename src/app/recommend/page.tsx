@@ -1,28 +1,38 @@
-// /recommend — 추천 드릴다운(2026-10-21 추천 스펙 §4·§6 · 브리프 G). 견주기(표) 규격(홈 비율 설계 §2 "견주기(표)" 행): 본문 CONTENT_MAX_W·
-// 여백 PAGE_PAD · 행 TABLE_ROW_H · 숫자 열 우측 + tabular-nums. /gaps와 같은 칸 문법(cell·numCell·headRow·bodyRow).
+// /recommend — 추천 드릴다운(2026-10-21 추천 스펙 §4·§6 · 1묶음 브리프 G · 2묶음 C). 견주기(표) 규격(홈 비율 설계 §2 "견주기(표)" 행): 본문 CONTENT_MAX_W·
+// 여백 PAGE_PAD · 행 TABLE_ROW_H · 숫자 열 우측 + tabular-nums. 표마다 같은 칸 문법(cell·numCell·headRow·bodyRow).
 //   머리: h1 · 측정 한 줄(지난 4묶음 수집률·무시율·자리별 수집률 — measureLine) · [새로 뽑기](잡 recommend 수동 회차 — /status/jobs [지금 실행]과 같은 부품)
 //   표 1 "이번 묶음": 자리 · 제목(새 탭) · 연도 · 인용 · 점수 · 이유 · 행동
 //   표 2 "지난 묶음": 최근 8묶음 — 날짜 · 트리거 · 편 · 수집 · 무시 · 미처리
 //   표 3 "요인": 이번 묶음 각 편의 관심·구조·인용 속도·중심
-// /gaps 흡수·스포트라이트 weekly_pick은 2묶음이다(이 화면은 아직 빈틈 표를 싣지 않는다).
+//   "원천별 보기"(2묶음 C — 옛 /gaps 흡수, next.config redirect /gaps → #src-gap): 추천 후보가 어디서 왔나를 원천마다 한 표 — 빈틈(#src-gap · 옛 /gaps
+//   본표 그대로: citationGaps 상위 50 · 행 id gapAnchorId · "N편" 펼침 · [+ 수집]) · 피인용(#src-reception · 후보 풀) · 검색(#src-search · 후보 풀 · LLM이 답한
+//   다른 접근 한 줄). 이번 묶음·요인 표와 떨어지지 않게 화면 끝에 둔다.
 import Link from "next/link";
+import { inArray } from "drizzle-orm";
 import { db } from "@/db/client";
-import { loadBatchSummaries, loadLatestBatch, loadRecentPickRows } from "@/recommend/store";
+import { papers } from "@/db/schema";
+import { citationGaps, gapAnchorId } from "@/citations/gaps";
+import { loadBatchSummaries, loadLatestBatch, loadRecentPickRows, loadSourceRows, type SourceRow } from "@/recommend/store";
 import { MEASURE_BATCHES, measureLine } from "@/recommend/measure";
 import { SLOT_LABEL, TRIGGER_LABEL, outsideHref } from "@/recommend/vocab";
 import type { CentroidKind } from "@/recommend/types";
 import { backLabel, backLinkRedundant, backTarget } from "@/app/nav-back";
-import { NAV_TAB_HREFS } from "@/app/nav-tabs";
+import { NAV_BAR_H, NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import { fmtAbs } from "@/app/format-time";
 import { RunJobAction } from "@/app/run-job-button";
+import { CollectButton } from "@/app/collect-button";
 import { CONTENT_MAX_W, FS, GAP, PAGE_PAD, READ_MEASURE_W, TABLE_ROW_H } from "@/app/home/home-scale";
+import { GapEvidence, GapTitle } from "./gap-cells";
 import { PickActions } from "./pick-actions";
 
 export const dynamic = "force-dynamic";
 
 /** 지난 묶음 표의 행 수(브리프 G — 최근 8묶음). */
 const HISTORY_BATCHES = 8;
+/** 원천별 보기의 행 수 — 빈틈은 옛 /gaps 본표 그대로 50, 피인용·검색은 20(검색 한 번이 20편이다). */
+const SOURCE_GAP_ROWS = 50;
+const SOURCE_ROWS = 20;
 
 const cell: React.CSSProperties = { padding: `${GAP.inner / 2}px ${GAP.inner}px` };
 const numCell: React.CSSProperties = { ...cell, textAlign: "right", fontVariantNumeric: "tabular-nums" };
@@ -33,6 +43,41 @@ const headRow: React.CSSProperties = { height: TABLE_ROW_H, borderBottom: "2px s
 const bodyRow: React.CSSProperties = { height: TABLE_ROW_H, borderBottom: "1px solid var(--border)" };
 const table: React.CSSProperties = { width: "100%", borderCollapse: "collapse", fontSize: FS[0] };
 const h2: React.CSSProperties = { fontSize: FS[1], marginTop: GAP.column, marginBottom: GAP.inner / 2 };
+/** 원천별 보기의 절 머리 — 본문 글자 한 칸 굵게, 절 사이 GAP.block. 앵커로 오면 sticky 내비 밑에 가리지 않게 내비 높이 + 한 칸. */
+const h3: React.CSSProperties = { fontSize: FS[0], fontWeight: 600, marginTop: GAP.block, marginBottom: GAP.inner / 2, scrollMarginTop: NAV_BAR_H + GAP.inner };
+/** 제목 칸(원천별 보기) — 글 열 폭에서 한 줄(GapTitle이 말줄임). */
+const titleCell: React.CSSProperties = { ...cell, maxWidth: READ_MEASURE_W };
+const muted: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)", marginTop: 0 };
+
+/** 피인용·검색 절의 표 — 후보 풀 행. evidence = 그 원천의 근거 칸(서재를 인용한 편수 · LLM이 답한 다른 접근). */
+function SourceTable({ rows, evidenceLabel, evidence }: { rows: SourceRow[]; evidenceLabel: string; evidence: (r: SourceRow) => string }) {
+  return (
+    <table style={table}>
+      <thead>
+        <tr style={headRow}>
+          <th style={numCell}>#</th>
+          <th style={cell}>제목</th>
+          <th style={numCell}>인용수</th>
+          <th style={cell}>{evidenceLabel}</th>
+          <th style={cell}></th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r, i) => (
+          <tr key={r.s2Id} style={bodyRow}>
+            <td style={mutedNumCell}>{i + 1}</td>
+            <td style={titleCell}><GapTitle title={r.title} year={r.year} arxivId={r.arxivId} s2Id={r.s2Id} /></td>
+            <td style={mutedNumCell}>{r.citationCount != null ? r.citationCount.toLocaleString() : "—"}</td>
+            <td style={{ ...clipCell, color: "var(--muted)" }} title={evidence(r)}>{evidence(r)}</td>
+            <td style={cell}>
+              {r.arxivId && <CollectButton input={{ s2Id: r.s2Id, arxivId: r.arxivId, title: r.title, openAccessPdfUrl: null }} />}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
 
 const KIND_LABEL: Record<CentroidKind, string> = {
   anchor_task: "앵커(태스크)", anchor_concept: "앵커(개념)", topic: "대화 주제", recent: "최근 서재", behavior: "최근 읽은 논문",
@@ -42,9 +87,17 @@ const f2 = (x: number | null) => (x == null ? "—" : x.toFixed(2));
 export default async function RecommendPage(props: { searchParams: Promise<{ from?: string }> }) {
   const { from } = await props.searchParams;
   const back = backTarget(from, "/");
-  const [latest, history] = await Promise.all([loadLatestBatch(db), loadBatchSummaries(db, HISTORY_BATCHES)]);
+  const [latest, history, gaps, reception, searched] = await Promise.all([
+    loadLatestBatch(db), loadBatchSummaries(db, HISTORY_BATCHES),
+    citationGaps(db, SOURCE_GAP_ROWS), loadSourceRows(db, "reception", SOURCE_ROWS), loadSourceRows(db, "search", SOURCE_ROWS),
+  ]);
   const measured = history.slice(0, MEASURE_BATCHES);
   const measureRows = await loadRecentPickRows(db, measured.map((h) => h.batch.id));
+  // 빈틈 "N편" 펼침의 근거 논문 제목(감사 B5 A107 — 옛 /gaps와 같은 한 번 읽기).
+  const citerIds = [...new Set(gaps.flatMap((g) => g.citerIds))];
+  const titles = new Map(
+    citerIds.length === 0 ? [] : (await db.select({ id: papers.id, title: papers.title }).from(papers).where(inArray(papers.id, citerIds))).map((p) => [p.id, p.title] as const),
+  );
 
   return (
     <main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD }}>
@@ -172,6 +225,56 @@ export default async function RecommendPage(props: { searchParams: Promise<{ fro
             </tbody>
           </table>
         </>
+      )}
+
+      <h2 style={h2}>원천별 보기</h2>
+      <p style={muted}>추천 후보가 어디서 왔나 — 원천마다 상위 몇 편. 각 편은 관심 모델이 점수를 매겨야 묶음에 든다.</p>
+
+      <h3 id="src-gap" style={h3}>빈틈 — 서재가 인용하는데 서재에 없는 논문</h3>
+      {gaps.length === 0 ? (
+        <p style={muted}>아직 빈틈이 없습니다 — 참고문헌 데이터가 쌓이면 여기로 옵니다.</p>
+      ) : (
+        <table style={table}>
+          <thead>
+            <tr style={headRow}>
+              <th style={numCell}>#</th>
+              <th style={cell}>제목</th>
+              <th style={numCell}>인용수</th>
+              <th style={cell}>코퍼스 인용</th>
+              <th style={cell}></th>
+            </tr>
+          </thead>
+          <tbody>
+            {gaps.map((g, i) => (
+              // id = 옛 /gaps 행 앵커 규칙 그대로(gapAnchorId) — 여백은 sticky 내비 높이 + 한 칸(GAP.inner).
+              <tr key={g.citedS2Id ?? g.citedArxivId ?? i} id={gapAnchorId(g)} style={{ ...bodyRow, scrollMarginTop: NAV_BAR_H + GAP.inner }}>
+                <td style={mutedNumCell}>{i + 1}</td>
+                <td style={titleCell}><GapTitle title={g.citedTitle} year={g.citedYear} arxivId={g.citedArxivId} s2Id={g.citedS2Id} /></td>
+                <td style={mutedNumCell}>{g.citedCitationCount != null ? g.citedCitationCount.toLocaleString() : "—"}</td>
+                <td style={cell}><GapEvidence papers={g.citerIds.map((id) => ({ id, title: titles.get(id) ?? null }))} /></td>
+                <td style={cell}>
+                  {(g.citedArxivId != null || g.citedOpenAccessPdfUrl != null) && (
+                    <CollectButton input={{ s2Id: g.citedS2Id, arxivId: g.citedArxivId, title: g.citedTitle, openAccessPdfUrl: g.citedOpenAccessPdfUrl }} />
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <h3 id="src-reception" style={h3}>피인용 — 서재 논문을 인용한 밖 논문</h3>
+      {reception.length === 0 ? (
+        <p style={muted}>아직 없습니다 — 추천 잡이 후보 풀을 채우면 여기로 옵니다.</p>
+      ) : (
+        <SourceTable rows={reception} evidenceLabel="서재를 인용" evidence={(r) => `${r.citedBy}편`} />
+      )}
+
+      <h3 id="src-search" style={h3}>검색 — 과제 이름으로 찾은 최근 2년 논문</h3>
+      {searched.length === 0 ? (
+        <p style={muted}>아직 없습니다 — 추천 잡의 주 1회 검색이 채웁니다.</p>
+      ) : (
+        <SourceTable rows={searched} evidenceLabel="다른 접근(LLM)" evidence={(r) => r.approach ?? "—"} />
       )}
     </main>
   );

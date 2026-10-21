@@ -158,13 +158,13 @@ describe("runSpotlight — 한 회차", () => {
 
   it("숨긴 카드 — 감쇠 없는 종류(발견·내 기록)는 한 회차 빠져도 닫지 않는다(되살아나며 숨김이 풀리지 않게)", async () => {
     const db = await createTestDb();
-    const G = draft("gap:g", "gap");
-    await runSpotlight(db, { now: NOW, collectors: [fixed("gap", ["gap"], [G])] });
+    const G = draft("unopened_hub:g", "unopened_hub");
+    await runSpotlight(db, { now: NOW, collectors: [fixed("hub", ["unopened_hub"], [G])] });
     for (const c of await listCards(db)) await setCardStatus(db, c.id, "dismissed");
     // 상위 N의 경계에서 이번 회차에는 빠졌다 → 숨김 유지
-    await runSpotlight(db, { now: NOW, collectors: [fixed("gap", ["gap"], [])] });
+    await runSpotlight(db, { now: NOW, collectors: [fixed("hub", ["unopened_hub"], [])] });
     // 다음 회차에 다시 나와도 숨긴 채다(active로 되살아나지 않는다)
-    await runSpotlight(db, { now: NOW, collectors: [fixed("gap", ["gap"], [G])] });
+    await runSpotlight(db, { now: NOW, collectors: [fixed("hub", ["unopened_hub"], [G])] });
     const status = Object.fromEntries((await listCards(db, { statuses: ["active", "expired", "dismissed"] })).map((c) => [c.key, c.status]));
     expect(status).toEqual({ [G.key]: "dismissed" });
   });
@@ -204,7 +204,7 @@ describe("runSpotlight — 한 회차", () => {
   it("수집기 전부가 회차의 같은 ctx 객체를 받는다(internalCites 메모가 ctx를 키로 한다)", async () => {
     const db = await createTestDb();
     const seen: CollectCtx[] = [];
-    const spy = (name: string): Collector => ({ name, kinds: ["gap"], collect: async (ctx) => { seen.push(ctx); return []; } });
+    const spy = (name: string): Collector => ({ name, kinds: ["unopened_hub"], collect: async (ctx) => { seen.push(ctx); return []; } });
     await runSpotlight(db, { now: NOW, collectors: [spy("a"), spy("b"), spy("c")] });
     expect(seen).toHaveLength(3);
     expect(seen[1]).toBe(seen[0]);
@@ -284,15 +284,17 @@ describe("runSpotlight — 한 회차", () => {
       factors: { kind: 0.5, magnitude: 1, rarity: 1, distance: 1, verify: 1 }, baseScore: 0.5,
     } as const;
     // kind는 text enum — DDL이 막지 않는다(실DB의 bench_contrast 102장이 이 꼴). 표에 직접 심는다(upsertCards는 KindId만 받는다).
+    // 2026-10-21 추천 2묶음 C — 수집 후보(gap)도 은퇴했다: 옛 active 카드(실DB `gap:<줄기>` 키)가 같은 길로 닫힌다.
     await db.insert(spotlightCards).values([
       { ...base, key: "bench_contrast:old:1", kind: "bench_contrast" as never },
       { ...base, key: "bench_contrast:old:2", kind: "bench_contrast" as never, status: "dismissed" as const },
+      { ...base, family: "discovery", subjectKind: "external", subjectId: null, key: "gap:ext-1", kind: "gap" as never, href: "/gaps#gap-ext-1" },
     ]);
     const s = await runSpotlight(db, { now: NOW, collectors: [fixed("lib", ["concept_merge"], [draft("concept_merge:a:1", "concept_merge")])] });
-    expect(s).toMatchObject({ inserted: 1, expired: 1 });
+    expect(s).toMatchObject({ inserted: 1, expired: 2 });
     const rows = await db.select({ key: spotlightCards.key, status: spotlightCards.status }).from(spotlightCards);
     expect(Object.fromEntries(rows.map((r) => [r.key, r.status]))).toEqual({
-      "bench_contrast:old:1": "expired", "bench_contrast:old:2": "dismissed", "concept_merge:a:1": "active",
+      "bench_contrast:old:1": "expired", "bench_contrast:old:2": "dismissed", "gap:ext-1": "expired", "concept_merge:a:1": "active",
     });
     // 다음 회차는 더 닫을 것이 없다(expired는 건드리지 않는다 — 30일 뒤 purgeExpired가 지운다)
     expect((await runSpotlight(db, { now: NOW, collectors: [fixed("lib", ["concept_merge"], [draft("concept_merge:a:1", "concept_merge")])] })).expired).toBe(0);

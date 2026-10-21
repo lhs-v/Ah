@@ -40,7 +40,7 @@ function draft<K extends KindId>(kind: K, payload: PayloadOf[K], over: Partial<S
   return {
     key: `${kind}:${subjectId ?? "ext"}:${seq}`,
     kind, subjectKind: "paper", subjectId, payload,
-    href: subjectId == null ? "/gaps" : `/papers/${subjectId}`,
+    href: subjectId == null ? "/recommend" : `/papers/${subjectId}`,
     anchorKey: null, occurredAt: NOW, magnitudeRaw: 1, verify: 1, paperIds: [], actor: "llm", subjectAlive: true,
     family: meta.family,
     factors: { kind: meta.base, magnitude: 1, rarity: 1, distance: 1, verify: 1 },
@@ -64,13 +64,18 @@ async function seedReading(db: TestDb): Promise<Record<"claim" | "reception" | "
   return { claim: byKey.get(d.claim.key)!, reception: byKey.get(d.reception.key)!, concept: byKey.get(d.concept.key)! };
 }
 
-/** 갈래가 다른 네 장 — 병합(1.0)이 최고점이 되게 심는다(인용 급증 0.9 · 빈틈 0.6×1.15 · 서재의 중심 논문 0.45×1.15). */
+/** 이번 주 추천 카드 재료(2026-10-21 — 옛 수집 후보 gap 자리의 external 대상 카드). */
+const WP = (firstTitle: string): PayloadOf["weekly_pick"] => ({
+  picks: 5, anchor: 2, topic: 1, recent: 0, behavior: 0, none: 0, otherMethod: 1, momentum: 1, open: 5, firstTitle, trigger: "weekly",
+});
+
+/** 갈래가 다른 네 장 — 병합(1.0)이 최고점이 되게 심는다(이번 주 추천 0.8×1.15 · 인용 급증 0.9 · 서재의 중심 논문 0.45×1.15). */
 async function seedFour(db: TestDb): Promise<Record<"merge" | "surge" | "hub" | "gap", Card>> {
   const d = {
     merge: draft("concept_merge", { fromName: "Self-Attn", toName: "Self-Attention", papers: 5 }, { subjectKind: "method" }),
     surge: draft("citation_surge", { title: "Attention Is All You Need", from: 100, to: 180, citedInLibrary: 3, ...NO_PERIOD }),
     hub: draft("unopened_hub", { title: "BERT", citedInLibrary: 12, citations: 90000 }),
-    gap: draft("gap", { title: "Outside Paper", citedBy: 4 }, { subjectKind: "external", subjectId: null }),
+    gap: draft("weekly_pick", WP("Outside Paper"), { subjectKind: "external", subjectId: null }),
   };
   await upsertCards(db, Object.values(d), NOW);
   const byKey = new Map((await listCards(db)).map((c) => [c.key, c]));
@@ -103,7 +108,7 @@ describe("loadScoredCards", () => {
     // 바깥 변화(반감기 3일) 30일 전 = 0.5^10 < 0.02 → 만료 · 2일 전은 살아 있다 · 발견·내 기록은 늙지 않는다
     const stale = draft("citation_surge", { title: "Old News", from: 1, to: 9, citedInLibrary: 0, ...NO_PERIOD }, { occurredAt: new Date(NOW.getTime() - 30 * DAY) });
     const recent = draft("citation_surge", { title: "Recent", from: 1, to: 9, citedInLibrary: 0, ...NO_PERIOD }, { occurredAt: new Date(NOW.getTime() - 2 * DAY) });
-    const oldGap = draft("gap", { title: "Old Gap", citedBy: 3 }, { subjectKind: "external", subjectId: null, occurredAt: new Date(NOW.getTime() - 300 * DAY) });
+    const oldGap = draft("weekly_pick", WP("Old Pick"), { subjectKind: "external", subjectId: null, occurredAt: new Date(NOW.getTime() - 300 * DAY) });
     await upsertCards(db, [stale, recent, oldGap], NOW);
     const keys = (await loadScoredCards(db, NOW)).map((s) => s.key);
     expect(keys).not.toContain(stale.key);
@@ -213,11 +218,11 @@ describe("toCardViews — 화면형 조립", () => {
     }
   });
 
-  it("R44 — 문자열 칸이 빠진 재료(빈틈인데 title 없음)도 그 장만 빠진다 — 문장 조립은 통과해도 뷰 조립 전체가 격리된다", async () => {
+  it("R44 — 문자열 칸이 빠진 재료(이번 주 추천인데 첫 편 제목 없음)도 그 장만 빠진다 — 문장 조립은 통과해도 뷰 조립 전체가 격리된다", async () => {
     const db = await createTestDb();
     const c = await seedFour(db);
-    // cardText는 subject: undefined로 통과하고 장당 시간(cardChars)이 던지던 모양.
-    const hollow = draft("gap", { citedBy: 4 } as never, { subjectKind: "external", subjectId: null, baseScore: 5 });
+    // cardText는 payload: undefined로 통과하고 장당 시간(cardChars)이 던지던 모양.
+    const hollow = draft("weekly_pick", { picks: 4 } as never, { subjectKind: "external", subjectId: null, baseScore: 5 });
     await upsertCards(db, [hollow], NOW);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -237,11 +242,12 @@ describe("toCardViews — 화면형 조립", () => {
 describe("renderableText — 그릴 수 있는 문장인가(R44 · /spotlight 숨긴 카드도 같은 판정)", () => {
   it("대상·변화 값이 문자열이 아니거나 대상이 빈 문자열이면 null · 근거 조각은 빈 문자열 허용 · 문장 조립이 던져도 null", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const ok = renderableText({ kind: "gap", payload: { title: "Outside", citedBy: 4 } });
-    expect(ok).toEqual(cardText({ kind: "gap", payload: { title: "Outside", citedBy: 4 } }));
-    expect(renderableText({ kind: "gap", payload: { citedBy: 4 } as never })).toBeNull(); // 대상 undefined
-    expect(renderableText({ kind: "gap", payload: { title: "", citedBy: 4 } })).toBeNull(); // 대상 빈 문자열
-    expect(renderableText({ kind: "gap", payload: { title: 7, citedBy: 4 } as never })).toBeNull(); // 대상이 숫자
+    const ok = renderableText({ kind: "unopened_hub", payload: { title: "Outside", citedInLibrary: 4, citations: null } });
+    expect(ok).toEqual(cardText({ kind: "unopened_hub", payload: { title: "Outside", citedInLibrary: 4, citations: null } }));
+    expect(renderableText({ kind: "unopened_hub", payload: { citedInLibrary: 4 } as never })).toBeNull(); // 대상 undefined
+    expect(renderableText({ kind: "unopened_hub", payload: { title: "", citedInLibrary: 4, citations: null } })).toBeNull(); // 대상 빈 문자열
+    expect(renderableText({ kind: "unopened_hub", payload: { title: 7, citedInLibrary: 4 } as never })).toBeNull(); // 대상이 숫자
+    expect(renderableText({ kind: "weekly_pick", payload: { picks: 4 } as never })).toBeNull(); // 변화 값(첫 편 제목) undefined
     expect(renderableText({ kind: "citation_surge", payload: { title: "Broken" } as never })).toBeNull(); // 조립이 던진다
     // 근거 조각 빈 문자열은 정상(R40 — venue_rank 서재 인용 0).
     const venue = renderableText({ kind: "venue_rank", payload: { title: "Paper", line: "#3 → #1", citedInLibrary: 0 } });
@@ -251,8 +257,8 @@ describe("renderableText — 그릴 수 있는 문장인가(R44 · /spotlight �
 
   it("숨긴 카드 — 재료가 깨진 dismissed 행도 null로 걸러진다(/spotlight hiddenRowOf가 이것만 쓴다)", async () => {
     const db = await createTestDb();
-    const fine = draft("gap", { title: "Outside", citedBy: 4 }, { subjectKind: "external", subjectId: null });
-    const hollow = draft("gap", { citedBy: 4 } as never, { subjectKind: "external", subjectId: null });
+    const fine = draft("weekly_pick", WP("Outside"), { subjectKind: "external", subjectId: null });
+    const hollow = draft("weekly_pick", { picks: 4 } as never, { subjectKind: "external", subjectId: null });
     await upsertCards(db, [fine, hollow], NOW);
     for (const c of await listCards(db)) await setCardStatus(db, c.id, "dismissed");
     const hidden = await listCards(db, { statuses: ["dismissed"] });
@@ -260,7 +266,7 @@ describe("renderableText — 그릴 수 있는 문장인가(R44 · /spotlight �
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const subjects = hidden.map((c) => renderableText(c)?.subject ?? null);
     warn.mockRestore();
-    expect(subjects.filter((x) => x != null)).toEqual(["Outside"]);
+    expect(subjects.filter((x) => x != null)).toEqual(["이번 주 추천 5편 — 앵커 2 · 대화 1 · 다른 방법 1 · 흐름 1"]);
     expect(subjects.length).toBe(2);
   });
 });
@@ -310,7 +316,7 @@ describe("loadDeck · loadHomeSpotlight(두 덱 — 10-07 시안 C)", () => {
   it("loadScoredWithContext — 점수 카드와 같은 스냅숏의 조절·방문을 함께 · loadScoredCards는 그 scored", async () => {
     const db = await createTestDb();
     const c = await seedFour(db);
-    await bumpPref(db, "gap", "less");
+    await bumpPref(db, "weekly_pick", "less");
     await bumpVisit(db, "paper", c.surge.subjectId!, NOW);
     const ctx = await loadScoredWithContext(db, NOW);
     expect(ctx.prefs).toEqual(await loadPrefs(db));

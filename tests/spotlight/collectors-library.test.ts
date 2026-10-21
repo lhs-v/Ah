@@ -55,7 +55,7 @@ describe("ctx 헬퍼", () => {
     const days = (NOW.getTime() - lookbackStart("concept_merge", NOW)!.getTime()) / DAY_MS;
     expect(days).toBeCloseTo(5 * Math.log2(50), 6); // library 반감기 5일
     expect(lookbackStart("citation_surge", NOW)!.getTime()).toBeGreaterThan(lookbackStart("concept_merge", NOW)!.getTime()); // world 3일 — 창이 더 짧다
-    expect(lookbackStart("gap", NOW)).toBeNull();
+    expect(lookbackStart("weekly_pick", NOW)).toBeNull();
   });
 
   it("localDayKey — 로컬 달력 YYYY-MM-DD", () => {

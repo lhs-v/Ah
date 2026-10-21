@@ -9,17 +9,18 @@ export type GapRow = {
   citedCitationCount: number | null;
   citedOpenAccessPdfUrl: string | null;
   citers: number;
-  citerIds: string[]; // 인용한 내 서재 논문 id(정렬 — 결정적). /gaps "N편"을 펼쳐 근거 논문으로 가는 링크(audit A107)
+  citerIds: string[]; // 인용한 내 서재 논문 id(정렬 — 결정적). 빈틈 표 "N편"을 펼쳐 근거 논문으로 가는 링크(audit A107)
 };
 
 /** 바깥 논문 한 편의 식별 줄기 — 아래 묶음 키(cited_s2_id ?? cited_arxiv_id)와 같은 우선순위. arXiv 쪽은 접두를 붙여 두
- *  공간이 겹치지 않게 한다. 스포트라이트 gap 카드의 키(`gap:${stem}` — 저장된 카드가 이 값에 묶여 있다)와 /gaps 행 앵커가
- *  같은 한 벌을 쓴다. 둘 다 없는 행은 citationGaps가 이미 뺀다. */
+ *  공간이 겹치지 않게 한다. 빈틈 표의 행 앵커가 이 한 벌을 쓴다(옛 스포트라이트 수집 후보 카드의 키 `gap:${stem}`도 이 값이었다 —
+ *  그 종류는 2026-10-21 추천 2묶음 C에서 은퇴). 둘 다 없는 행은 citationGaps가 이미 뺀다. */
 export function gapStem(g: Pick<GapRow, "citedS2Id" | "citedArxivId">): string {
   return g.citedS2Id ?? `arxiv:${g.citedArxivId}`;
 }
 
-/** /gaps 본표 행의 id — 수집 후보 카드가 `/gaps#${gapAnchorId(g)}`로 그 행에 바로 간다. */
+/** 빈틈 표 행의 id(2026-10-21부터 /recommend "원천별 보기 — 빈틈" 절 — 옛 /gaps 본표와 같은 규칙). 옛 링크 `/gaps#gap-…`는
+ *  redirect가 그 절(#src-gap)로 보낸다. */
 export const gapAnchorId = (g: Pick<GapRow, "citedS2Id" | "citedArxivId">): string => `gap-${gapStem(g)}`;
 
 /**

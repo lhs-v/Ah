@@ -38,7 +38,7 @@ function props(over: Partial<StatusBodyProps> = {}): StatusBodyProps {
   return {
     now: NOW,
     streams: STREAM_KEYS.map((k) => stream(k)),
-    metrics: [{ label: "노트 생성 대기", n: 3, href: null, hint: "잡 관리에서" }, { label: "인용 빈틈", n: 2, href: "/gaps?from=%2Fstatus" }],
+    metrics: [{ label: "노트 생성 대기", n: 3, href: null, hint: "잡 관리에서" }, { label: "인용 빈틈", n: 2, href: "/recommend?from=%2Fstatus#src-gap" }],
     freshness: [{ source: "s2", label: "S2", intervalDays: 7, lastOk: new Date(NOW), lastPartial: false, daysAgo: 1, dueInDays: 6, status: "fresh" }],
     runs: Array.from({ length: 8 }, (_, i) => run(i + 1)),
     runsMore: 50,

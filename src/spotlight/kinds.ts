@@ -15,14 +15,15 @@ export type Family = (typeof FAMILIES)[number];
 
 /** 종류 26종(스펙 §3 — 1차 16종 + citation_verified(2026-10-04 인박스 스펙 §7) + 읽을 거리 8종(10-07 시안 C → 2차: 노트 절 4·저자·개념을
  *  더하고 벤치마크 대결은 뺐다 — 은퇴 이름은 tests/jobs/retired-names.test.ts) + captured_from_chat(2026-10-19 MCP 커넥터 포착 §4-6 —
- *  처음엔 서재가 바뀜 끝, 같은 날 사용자 결정으로 내 기록 끝으로 옮겼다)).
+ *  처음엔 서재가 바뀜 끝, 같은 날 사용자 결정으로 내 기록 끝으로 옮겼다)). 2026-10-21 추천 2묶음: 수집 후보(gap)는 은퇴하고 이번 주 추천
+ *  (weekly_pick — 추천 묶음당 한 장)이 발견 갈래 끝에 섰다(추천 스펙 §4 "인용 겹침은 원천이지 별개 추천이 아니다").
  *  순서 = 표 순서(갈래별로 모여 있다 — 새 종류는 자기 갈래의 끝에).
  *  spotlight_cards.kind·spotlight_prefs.kind의 TS enum(DDL은 text — 종류를 더해도 마이그레이션 없음. 은퇴한 종류의 옛 active 행은
  *  잡 회차가 닫는다 — store.expireUnknownKinds). */
 export const KIND_IDS = [
   "concept_merge", "concept_rename", "concept_new", "definition_change", "author_corrected", "institution_change", "citation_verified",
   "citation_surge", "citation_milestone", "venue_rank", "author_profile",
-  "gap", "unopened_hub", "author_move", "anchor_bridge",
+  "unopened_hub", "author_move", "anchor_bridge", "weekly_pick",
   "why_note", "highlight",
   "captured_from_chat",
   "paper_claim", "note_background", "note_problems", "note_limitations", "note_use_cases", "paper_reception", "author_intro", "concept_definition",
@@ -52,7 +53,7 @@ export type KindMeta = {
 };
 
 // 기본값은 스펙 §3 표 그대로. 변화 갈래(library·world)를 발견 갈래보다 높게 둔 이유: 변화는 놓치면 사라지고 발견은 다시 나온다.
-// 낱말은 스펙 표의 이름을 쓰되, 머리말(11px)에 들어가지 않는 둘은 기존 화면 용어로 줄였다: gap = "수집 후보"(/status·⌘K의 /gaps 용어),
+// 낱말은 스펙 표의 이름을 쓰되, 머리말(11px)에 들어가지 않는 것은 기존 화면 용어로 줄였다(옛 gap "수집 후보"는 2026-10-21 은퇴),
 // unopened_hub = "서재의 중심 논문"(방문 기록이 비어 있는 동안 "안 연"은 거짓이 된다 — R46: 서재가 많이 인용한다는 사실만 말한다).
 // anchor_bridge·why_note는 표의 이름을 머리말 길이로 다듬었다.
 // venue_rank = "출처·순위 변동"(감사 B5 A98 — "게재처" 대신 "출처" 한 낱말, R35).
@@ -64,8 +65,9 @@ export type KindMeta = {
 // citation_verified = citationVerified(CITATION_LLM_DECIDED, 로컬 하루) · citation_surge·milestone = 방출(events/paper-events.ts
 // isCitationSurge Δ≥100 ∨ (Δ≥30 ∧ ≥10%) · 서재 7일(NEWS_MIN_PAPER_AGE_DAYS) · CITATION_MILESTONES 1천~100만) · venue_rank =
 // paper_events venue_change·rank_change(source user는 filters가 뺀다) · author_profile = world.ts authorProfile(3편 · 기준선 · 상향만) ·
-// gap·unopened_hub·author_move·anchor_bridge = discovery.ts(GAP_MIN_CITERS 2 · UNOPENED_HUB_MIN_CITED 2 · AUTHOR_MOVE_MIN_PAPERS 2 +
-// 꼬리 2칸 · ANCHOR_BRIDGE_MAX_GAP 0.15 · MIN_PAIR_SHARE 0.7 · DISCOVERY_TOP 10) · why_note·highlight = mine.ts(방문 0 · 빈 줄 제외) ·
+// unopened_hub·author_move·anchor_bridge = discovery.ts(UNOPENED_HUB_MIN_CITED 2 · AUTHOR_MOVE_MIN_PAPERS 2 +
+// 꼬리 2칸 · ANCHOR_BRIDGE_MAX_GAP 0.15 · MIN_PAIR_SHARE 0.7 · DISCOVERY_TOP 10) · weekly_pick = recommend.ts(최신 추천 묶음에 미처리 편이 있을 때
+// 한 장 — 다 처리하면 닫힌다) · why_note·highlight = mine.ts(방문 0 · 빈 줄 제외) ·
 // captured_from_chat = capture.ts(최근 30일 · 되돌림 없음 · 방문 0 · 노트 준비 여부가 키에 — 준비되면 새 카드).
 export const KIND_META: Record<KindId, KindMeta> = {
   concept_merge:      { id: "concept_merge",      family: "library",   base: 1.0,  label: "개념 병합",         auto: true,
@@ -91,15 +93,18 @@ export const KIND_META: Record<KindId, KindMeta> = {
                         describe: "출처가 지정·해제되거나 순위가 바뀐 소식이 남았을 때 — 내가 직접 지정한 출처는 아님" },
   author_profile:     { id: "author_profile",     family: "world",     base: 0.5,  label: "저자 프로필 변화",  auto: false,
                         describe: "서재 3편 이상 저자의 h-index 증가·새 논문·상위 10 진입 — 기준선 이후 상향 변화만" },
-  gap:                { id: "gap",                family: "discovery", base: 0.6,  label: "수집 후보",         auto: false,
-                        describe: "서재 논문 2편 이상이 인용하는데 서재에 없는 논문 — 인용 많은 순 상위 10" },
-  unopened_hub:       { id: "unopened_hub",       family: "discovery", base: 0.45, label: "서재의 중심 논문",  auto: false,
+  unopened_hub:      { id: "unopened_hub",       family: "discovery", base: 0.45, label: "서재의 중심 논문",  auto: false,
                         describe: "서재 안에서 2편 이상이 인용하는데 한 번도 열지 않은 논문 — 상위 10" },
   author_move:        { id: "author_move",        family: "discovery", base: 0.4,  label: "기관을 옮긴 저자",  auto: false,
                         describe: "논문 소속 열에서 기관을 옮긴 저자(서재 2편 이상, 도착 기관이 2칸 이상 이어짐)" },
   anchor_bridge:      { id: "anchor_bridge",      family: "discovery", base: 0.4,  label: "두 앵커에 걸침",    auto: false,
                         describe: "앵커 분포 1·2위 차 0.15 이하이고 둘의 합이 0.7 이상인 개념·논문(범용 개념은 뺀다)" },
-  why_note:           { id: "why_note",           family: "mine",      base: 0.7,  label: "왜 보나 메모",      auto: false, halfLifeDays: null, seenRecoverDays: 14,
+  // 이번 주 추천(2026-10-21 추천 스펙 §4 · 2묶음 C) — 추천 묶음 하나가 한 장(옛 수집 후보 gap 자리 — 인용 겹침은 추천의 원천 하나로 흡수됐다).
+  // base 0.8(발견 갈래에서 가장 높다 — 사람이 처리할 묶음이 기다린다) · 반감기 없음(묶음을 다 처리하면 수집기가 더 내지 않아 닫힌다) ·
+  // 본 횟수 원복 7일(주 단위 묶음의 리듬).
+  weekly_pick:        { id: "weekly_pick",        family: "discovery", base: 0.8,  label: "이번 주 추천",      auto: false, halfLifeDays: null, seenRecoverDays: 7,
+                        describe: "추천 묶음이 생겨 아직 처리 안 한 편이 있을 때 — 묶음 하나가 한 장, 다 처리하면 닫힌다" },
+  why_note:          { id: "why_note",           family: "mine",      base: 0.7,  label: "왜 보나 메모",      auto: false, halfLifeDays: null, seenRecoverDays: 14,
                         describe: "왜 보나 메모가 있는데 아직 열지 않은 논문 — 열면 다음 회차에 닫힌다" },
   highlight:          { id: "highlight",          family: "mine",      base: 0.7,  label: "하이라이트 회수",   auto: false, halfLifeDays: null, seenRecoverDays: 7,
                         describe: "밑줄 한 줄이 한 장 — 지우기 전까지 다시 보여 준다(본 횟수 원복 7일)" },
@@ -150,7 +155,7 @@ export const FAMILY_LABEL: Record<Family, string> = {
   library: "서재가 바뀜", world: "바깥 변화", discovery: "서재 안 발견", mine: "내 기록", reading: "읽을 거리",
 };
 
-/** 카드 대상 종류 — external = 상세 페이지가 없는 대상(subject_id null): 서재 밖 논문(gap) · 하루치 LLM 인용 판정(citation_verified —
+/** 카드 대상 종류 — external = 상세 페이지가 없는 대상(subject_id null): 추천 묶음(weekly_pick — 목적지 /recommend) · 하루치 LLM 인용 판정(citation_verified —
  *  대상이 논문 하나가 아니라 인박스 선택 목록이다). 덱은 id 대신 카드 키를 대상으로 본다(select.ts subjectOf), 방문은 세지 않는다.
  *  spotlight_cards.subject_kind·entity_visits.entity_kind의 TS enum.
  *  benchmark는 방문 기록 대상(스펙 §7 — 벤치마크 상세도 방문 대상, R1)이고, 수집기는 benchmark 대상 카드를 만들지 않는다(10-07 1차의 벤치마크

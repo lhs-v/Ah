@@ -210,7 +210,7 @@ describe("SpotlightTable 렌더", () => {
   });
   it("발견 갈래 행은 시각을 비우되 칸 폭(56)은 남긴다 — 홈 목록과 같은 판정(timeLabel 한 벌)", () => {
     const html = wrap(
-      <SpotlightTable rows={[row(view({ kind: "gap", family: "discovery", kindLabel: "수집 후보" }))]} prefs={[]} hidden={[]} records={NO_RECORDS} now={NOW} />,
+      <SpotlightTable rows={[row(view({ kind: "weekly_pick", family: "discovery", kindLabel: "이번 주 추천" }))]} prefs={[]} hidden={[]} records={NO_RECORDS} now={NOW} />,
     );
     expect(html).not.toContain("2일 전");
     expect(html).toMatch(/width:56px;[^"]*white-space:nowrap[^"]*"><\/span>/);
@@ -255,7 +255,7 @@ describe("SpotlightTable 렌더", () => {
   });
   it("조절만 있으면 조절 섹션과(지울 기록이 있으니) 기록 섹션만 — 숨긴 카드 섹션은 없다", () => {
     const html = wrap(
-      <SpotlightTable rows={[]} prefs={[{ kind: "gap", label: "수집 후보", glyph: "○", multiplier: 0.5, cards: 1 }]} hidden={[]} records={NO_RECORDS} now={NOW} />,
+      <SpotlightTable rows={[]} prefs={[{ kind: "weekly_pick", label: "이번 주 추천", glyph: "○", multiplier: 0.5, cards: 1 }]} hidden={[]} records={NO_RECORDS} now={NOW} />,
     );
     expect(html).toContain(">종류별 조절<");
     expect(html).toContain(">기록<");

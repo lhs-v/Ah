@@ -1,12 +1,12 @@
 /**
  * 막다른 페이지 해소(감사 B5 항목 5 — A107·A108·A109) 정적 렌더.
- *   /gaps: 제목 → 외부 원문(arXiv 우선·S2) · "N편" → 근거 논문 펼침(?from=/gaps)
+ *   빈틈 표(옛 /gaps — 2026-10-21부터 /recommend 원천별 보기): 제목 → 외부 원문(arXiv 우선·S2) · "N편" → 근거 논문 펼침(?from=/recommend)
  *   지도 출처 카드: 서재 필터·출처 목록 링크 · 저자·기관 상세: "지도에서 보기 →"(엔티티 지도 렌즈)
  */
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
-import { GapEvidence, GapTitle } from "@/app/gaps/gap-cells";
+import { GapEvidence, GapTitle } from "@/app/recommend/gap-cells";
 import { externalPaperUrl } from "@/app/display-helpers";
 import { VenueDetailCard, VenueSimpleCard } from "@/app/graph/venue-card";
 import { EntityMapLink } from "@/app/entity-map-link";
@@ -17,7 +17,7 @@ const wrap = (el: React.ReactElement) =>
   renderToStaticMarkup(<AppRouterContext.Provider value={routerStub}>{el}</AppRouterContext.Provider>);
 const noop = () => {};
 
-describe("/gaps 칸", () => {
+describe("빈틈 표 칸(/recommend 원천별 보기 — 옛 /gaps)", () => {
   it("externalPaperUrl — arXiv 우선, 없으면 S2, 둘 다 없으면 null", () => {
     expect(externalPaperUrl({ arxivId: "2301.00001", s2Id: "abc" })).toBe("https://arxiv.org/abs/2301.00001");
     expect(externalPaperUrl({ arxivId: null, s2Id: "abc" })).toBe("https://www.semanticscholar.org/paper/abc");
@@ -34,11 +34,11 @@ describe("/gaps 칸", () => {
     expect(plain).toContain("Orphan");
   });
 
-  it("GapEvidence — N편을 펼치면 근거 논문 링크(?from=/gaps)", () => {
+  it("GapEvidence — N편을 펼치면 근거 논문 링크(?from=/recommend)", () => {
     const html = wrap(<GapEvidence papers={[{ id: "p1", title: "Mine A" }, { id: "p2", title: null }]} />);
     expect(html).toContain("<details>");
     expect(html).toContain(">2편</summary>");
-    expect(html).toContain('href="/papers/p1?from=%2Fgaps"');
+    expect(html).toContain('href="/papers/p1?from=%2Frecommend"');
     expect(html).toContain("Mine A");
     expect(html).toContain("(제목 없음)");
   });

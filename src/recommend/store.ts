@@ -142,6 +142,28 @@ export async function loadBatchPicks(db: Db, batchId: string): Promise<PickRow[]
   return db.select().from(recommendations).where(eq(recommendations.batchId, batchId)).orderBy(recommendations.position);
 }
 
+/** /recommend "원천별 보기"(2묶음 C — 옛 /gaps 흡수)의 한 행 — 후보 풀의 그 원천 후보. approach = LLM이 "다른 접근"이라 답한 한 줄(없으면 null). */
+export type SourceRow = {
+  s2Id: string; arxivId: string | null; title: string | null; year: number | null; citationCount: number | null;
+  citedBy: number; approach: string | null;
+};
+
+/** 후보 풀에서 그 원천(피인용·검색)의 후보 — 제외 아님 ∧ 제목 있음. 피인용은 서재를 인용한 편수 → 인용 수, 검색은 인용 수 순(동률 s2Id).
+ *  빈틈 절은 이 함수가 아니라 citationGaps(옛 /gaps 본표 규칙 그대로 — S2 id 없는 참고문헌·OA PDF까지)를 읽는다. */
+export async function loadSourceRows(db: Db, source: "reception" | "search", limit: number): Promise<SourceRow[]> {
+  const c = recommendationCandidates;
+  const rows = await db.select({
+    s2Id: c.s2Id, arxivId: c.arxivId, title: c.title, year: c.year, citationCount: c.citationCount, sources: c.sources, llmHint: c.llmHint,
+  }).from(c)
+    .where(and(isNull(c.excludedReason), isNotNull(c.title), sql`(${c.sources} -> 'kinds') @> ${JSON.stringify([source])}::jsonb`))
+    .orderBy(...(source === "reception" ? [sql`(${c.sources} ->> 'citedBy')::int desc`] : []), sql`${c.citationCount} desc nulls last`, c.s2Id)
+    .limit(limit);
+  return rows.map((r) => ({
+    s2Id: r.s2Id, arxivId: r.arxivId, title: r.title, year: r.year, citationCount: r.citationCount, citedBy: r.sources.citedBy,
+    approach: r.llmHint?.otherApproach ? r.llmHint.approach : null,
+  }));
+}
+
 /** /recommend 측정 — 최근 n묶음의 행 전부(자리별 수집률 재료). */
 export async function loadRecentPickRows(db: Db, batchIds: readonly string[]): Promise<Pick<PickRow, "batchId" | "slot" | "action">[]> {
   if (batchIds.length === 0) return [];

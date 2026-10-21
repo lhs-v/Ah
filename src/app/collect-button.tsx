@@ -32,7 +32,7 @@ export function collectOutcome(data: unknown): { state: CollectState; paperId: s
  *   queued → "수집 중…" 비활성
  *   exists → 기존 논문 링크로 교체
  *   그 밖 → [+ 수집]으로 복귀 + 사유 한 줄(재시도 가능)
- * references-tab.tsx 와 /gaps page.tsx 에서 재사용. (§3.1·§5.1)
+ * references-tab.tsx 와 /recommend 원천별 보기(옛 /gaps 표 — 2026-10-21 흡수)에서 재사용. (§3.1·§5.1)
  * 추천 한 편(2026-10-21 추천 스펙 §4 — 홈 "밖에서 이번 주"·/recommend): recommendationId를 넘기면 입장 경로 recommend로 만들고 원장에
  * collected를 적는다(서버 한 트랜잭션). onStart·onDone은 그 행의 낙관 갱신(누르면 행이 사라지고, 실패면 돌아온다)용 — ok = queued·exists.
  */

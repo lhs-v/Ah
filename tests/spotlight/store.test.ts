@@ -26,7 +26,7 @@ const T3 = new Date("2026-10-03T00:00:00Z");
 function draft(key: string, kind: KindId, over: Partial<ScoredDraft> = {}): ScoredDraft {
   return {
     key, kind, family: KIND_META[kind].family, subjectKind: "paper", subjectId: randomUUID(),
-    payload: { title: key, citedBy: 3 }, href: `/papers/${key}`, anchorKey: null,
+    payload: { title: key, citedInLibrary: 3, citations: null }, href: `/papers/${key}`, anchorKey: null,
     occurredAt: T1, magnitudeRaw: 3, verify: 1, paperIds: [], actor: "system", subjectAlive: true,
     factors: { kind: KIND_META[kind].base, magnitude: 1, rarity: 1, distance: 1, verify: 1 },
     baseScore: 0.5,
@@ -49,14 +49,14 @@ describe("표 3개(0059)", () => {
   it("기본값(active·노출 0) · key 유일 · prefs 기본 배수 1", async () => {
     const db = await createTestDb();
     const row = {
-      key: "gap:x:1", kind: "gap" as const, family: "discovery" as const, subjectKind: "external" as const,
-      payload: { title: "X", citedBy: 2 }, href: "/gaps", occurredAt: T1,
+      key: "unopened_hub:x:1", kind: "unopened_hub" as const, family: "discovery" as const, subjectKind: "external" as const,
+      payload: { title: "X", citedInLibrary: 2, citations: null }, href: "/recommend", occurredAt: T1,
       factors: { kind: 0.6, magnitude: 1, rarity: 1, distance: 1, verify: 1 }, baseScore: 0.5,
     };
     const [r] = await db.insert(spotlightCards).values(row).returning();
     expect(r).toMatchObject({ status: "active", seenCount: 0, lastSeenAt: null, clickedAt: null, subjectId: null, anchorKey: null });
     await expect(db.insert(spotlightCards).values(row)).rejects.toThrow();
-    const [p] = await db.insert(spotlightPrefs).values({ kind: "gap" }).returning();
+    const [p] = await db.insert(spotlightPrefs).values({ kind: "unopened_hub" }).returning();
     expect(p.multiplier).toBe(1);
   });
 });
@@ -64,7 +64,7 @@ describe("표 3개(0059)", () => {
 describe("upsertCards", () => {
   it("멱등 — 두 번째 회차는 updated, 행 수 그대로", async () => {
     const db = await createTestDb();
-    const ds = [draft("gap:a:1", "gap"), draft("citation_surge:b:1", "citation_surge")];
+    const ds = [draft("unopened_hub:a:1", "unopened_hub"), draft("citation_surge:b:1", "citation_surge")];
     expect(await upsertCards(db, ds, T1)).toEqual({ inserted: 2, updated: 0 });
     expect(await upsertCards(db, ds, T2)).toEqual({ inserted: 0, updated: 2 });
     expect(await all(db)).toHaveLength(2);
@@ -72,18 +72,18 @@ describe("upsertCards", () => {
 
   it("노출 칸 보존 · 재료·요인·시각 갱신 · created_at 유지", async () => {
     const db = await createTestDb();
-    await upsertCards(db, [draft("gap:a:1", "gap")], T1);
-    const before = await byKey(db, "gap:a:1");
+    await upsertCards(db, [draft("unopened_hub:a:1", "unopened_hub")], T1);
+    const before = await byKey(db, "unopened_hub:a:1");
     await markSeen(db, [before.id], T2);
     await markClicked(db, before.id, T2);
-    await upsertCards(db, [draft("gap:a:1", "gap", {
-      payload: { title: "a2", citedBy: 9 }, occurredAt: T2, baseScore: 0.75,
+    await upsertCards(db, [draft("unopened_hub:a:1", "unopened_hub", {
+      payload: { title: "a2", citedInLibrary: 9, citations: null }, occurredAt: T2, baseScore: 0.75,
       factors: { kind: 0.6, magnitude: 1.5, rarity: 1, distance: 1, verify: 1 },
     })], T3);
-    const after = await byKey(db, "gap:a:1");
+    const after = await byKey(db, "unopened_hub:a:1");
     expect(after).toMatchObject({
       id: before.id, seenCount: 1, lastSeenAt: T2, clickedAt: T2,
-      payload: { title: "a2", citedBy: 9 }, occurredAt: T2, baseScore: 0.75, status: "active",
+      payload: { title: "a2", citedInLibrary: 9, citations: null }, occurredAt: T2, baseScore: 0.75, status: "active",
       createdAt: T1, updatedAt: T3,
     });
     expect(after.factors.magnitude).toBe(1.5);
@@ -91,13 +91,13 @@ describe("upsertCards", () => {
 
   it("dismissed는 유지 · expired는 되살린다", async () => {
     const db = await createTestDb();
-    await upsertCards(db, [draft("gap:a:1", "gap"), draft("gap:b:1", "gap")], T1);
-    expect(await setCardStatus(db, (await byKey(db, "gap:a:1")).id, "dismissed")).toBe(true);
-    expect(await expireMissing(db, ["gap:a:1"], ["gap"], T2)).toBe(1); // b만 닫힌다(a는 dismissed라 active가 아니다)
-    expect((await byKey(db, "gap:b:1")).status).toBe("expired");
-    await upsertCards(db, [draft("gap:a:1", "gap"), draft("gap:b:1", "gap")], T3);
-    expect((await byKey(db, "gap:a:1")).status).toBe("dismissed");
-    expect((await byKey(db, "gap:b:1")).status).toBe("active");
+    await upsertCards(db, [draft("unopened_hub:a:1", "unopened_hub"), draft("unopened_hub:b:1", "unopened_hub")], T1);
+    expect(await setCardStatus(db, (await byKey(db, "unopened_hub:a:1")).id, "dismissed")).toBe(true);
+    expect(await expireMissing(db, ["unopened_hub:a:1"], ["unopened_hub"], T2)).toBe(1); // b만 닫힌다(a는 dismissed라 active가 아니다)
+    expect((await byKey(db, "unopened_hub:b:1")).status).toBe("expired");
+    await upsertCards(db, [draft("unopened_hub:a:1", "unopened_hub"), draft("unopened_hub:b:1", "unopened_hub")], T3);
+    expect((await byKey(db, "unopened_hub:a:1")).status).toBe("dismissed");
+    expect((await byKey(db, "unopened_hub:b:1")).status).toBe("active");
   });
 
   // 리뷰 I1: author_profile은 키가 비교 기준 시각으로 고정인데 occurredAt(최신 스냅숏 시각)이 매주 앞으로 온다 —
@@ -107,24 +107,24 @@ describe("upsertCards", () => {
     await upsertCards(db, [draft("author_profile:a:1", "author_profile", { occurredAt: T1 })], T1);
     await upsertCards(db, [draft("author_profile:a:1", "author_profile", { occurredAt: T2 })], T2);
     expect(await byKey(db, "author_profile:a:1")).toMatchObject({ occurredAt: T1, updatedAt: T2 });
-    await upsertCards(db, [draft("author_profile:a:1", "author_profile", { occurredAt: T3, payload: { title: "a2", citedBy: 3 } })], T3);
+    await upsertCards(db, [draft("author_profile:a:1", "author_profile", { occurredAt: T3, payload: { title: "a2", citedInLibrary: 3, citations: null } })], T3);
     expect((await byKey(db, "author_profile:a:1")).occurredAt).toEqual(T3);
   });
 
   it("일어난 시각 — expired에서 되살아나면 재료가 같아도 새 시각(다시 일어난 일)", async () => {
     const db = await createTestDb();
-    await upsertCards(db, [draft("gap:a:1", "gap", { occurredAt: T1 })], T1);
-    await expireMissing(db, [], ["gap"], T2);
-    await upsertCards(db, [draft("gap:a:1", "gap", { occurredAt: T3 })], T3);
-    expect(await byKey(db, "gap:a:1")).toMatchObject({ status: "active", occurredAt: T3 });
+    await upsertCards(db, [draft("unopened_hub:a:1", "unopened_hub", { occurredAt: T1 })], T1);
+    await expireMissing(db, [], ["unopened_hub"], T2);
+    await upsertCards(db, [draft("unopened_hub:a:1", "unopened_hub", { occurredAt: T3 })], T3);
+    expect(await byKey(db, "unopened_hub:a:1")).toMatchObject({ status: "active", occurredAt: T3 });
   });
 
   it("빈 입력은 0 · 같은 키가 두 번 오면 뒤의 것", async () => {
     const db = await createTestDb();
     expect(await upsertCards(db, [], T1)).toEqual({ inserted: 0, updated: 0 });
-    expect(await upsertCards(db, [draft("gap:a:1", "gap", { href: "/1" }), draft("gap:a:1", "gap", { href: "/2" })], T1))
+    expect(await upsertCards(db, [draft("unopened_hub:a:1", "unopened_hub", { href: "/1" }), draft("unopened_hub:a:1", "unopened_hub", { href: "/2" })], T1))
       .toEqual({ inserted: 1, updated: 0 });
-    expect((await byKey(db, "gap:a:1")).href).toBe("/2");
+    expect((await byKey(db, "unopened_hub:a:1")).href).toBe("/2");
   });
 });
 
@@ -132,28 +132,28 @@ describe("expireMissing", () => {
   it("kinds 범위의 active만 · keepKeys 제외 · 빈 kinds는 0", async () => {
     const db = await createTestDb();
     await upsertCards(db, [
-      draft("gap:a:1", "gap"), draft("gap:b:1", "gap"), draft("citation_surge:c:1", "citation_surge"),
+      draft("unopened_hub:a:1", "unopened_hub"), draft("unopened_hub:b:1", "unopened_hub"), draft("citation_surge:c:1", "citation_surge"),
     ], T1);
-    expect(await expireMissing(db, ["gap:a:1"], [], T2)).toBe(0);
+    expect(await expireMissing(db, ["unopened_hub:a:1"], [], T2)).toBe(0);
     // citation_surge 수집기가 실패한 회차 — 그 종류는 kinds에서 빠져 오므로 c는 그대로다
-    expect(await expireMissing(db, ["gap:a:1"], ["gap"], T2)).toBe(1);
-    expect((await byKey(db, "gap:a:1")).status).toBe("active");
-    expect(await byKey(db, "gap:b:1")).toMatchObject({ status: "expired", updatedAt: T2 });
+    expect(await expireMissing(db, ["unopened_hub:a:1"], ["unopened_hub"], T2)).toBe(1);
+    expect((await byKey(db, "unopened_hub:a:1")).status).toBe("active");
+    expect(await byKey(db, "unopened_hub:b:1")).toMatchObject({ status: "expired", updatedAt: T2 });
     expect((await byKey(db, "citation_surge:c:1")).status).toBe("active");
-    expect(await expireMissing(db, [], ["gap", "citation_surge"], T3)).toBe(2); // 이미 expired인 b는 다시 세지 않는다
+    expect(await expireMissing(db, [], ["unopened_hub", "citation_surge"], T3)).toBe(2); // 이미 expired인 b는 다시 세지 않는다
   });
 
   it("expireCards — 지정한 숨긴 카드만 닫는다(active·expired는 건드리지 않는다) · expireMissing은 숨긴 카드를 닫지 않는다", async () => {
     const db = await createTestDb();
-    await upsertCards(db, [draft("gap:a:1", "gap"), draft("gap:b:1", "gap"), draft("gap:c:1", "gap")], T1);
-    for (const k of ["gap:a:1", "gap:b:1"]) await setCardStatus(db, (await byKey(db, k)).id, "dismissed");
-    expect(await expireMissing(db, ["gap:c:1"], ["gap"], T2)).toBe(0); // 숨긴 a·b는 그대로
-    const a = await byKey(db, "gap:a:1");
-    const c = await byKey(db, "gap:c:1");
+    await upsertCards(db, [draft("unopened_hub:a:1", "unopened_hub"), draft("unopened_hub:b:1", "unopened_hub"), draft("unopened_hub:c:1", "unopened_hub")], T1);
+    for (const k of ["unopened_hub:a:1", "unopened_hub:b:1"]) await setCardStatus(db, (await byKey(db, k)).id, "dismissed");
+    expect(await expireMissing(db, ["unopened_hub:c:1"], ["unopened_hub"], T2)).toBe(0); // 숨긴 a·b는 그대로
+    const a = await byKey(db, "unopened_hub:a:1");
+    const c = await byKey(db, "unopened_hub:c:1");
     expect(await expireCards(db, [a.id, c.id], T2)).toBe(1); // c는 active라 닫지 않는다
-    expect(await byKey(db, "gap:a:1")).toMatchObject({ status: "expired", updatedAt: T2 });
-    expect((await byKey(db, "gap:b:1")).status).toBe("dismissed");
-    expect((await byKey(db, "gap:c:1")).status).toBe("active");
+    expect(await byKey(db, "unopened_hub:a:1")).toMatchObject({ status: "expired", updatedAt: T2 });
+    expect((await byKey(db, "unopened_hub:b:1")).status).toBe("dismissed");
+    expect((await byKey(db, "unopened_hub:c:1")).status).toBe("active");
     expect(await expireCards(db, [], T2)).toBe(0);
   });
 });
@@ -176,13 +176,13 @@ describe("purgeExpired", () => {
   it("before보다 오래 닫힌 expired만 지운다 — 최근 expired·오래된 active·dismissed는 남는다 · 반환 = 지운 행 수", async () => {
     const db = await createTestDb();
     await upsertCards(db, [
-      draft("gap:old:1", "gap"), draft("gap:new:1", "gap"), draft("gap:live:1", "gap"), draft("gap:hid:1", "gap"),
+      draft("unopened_hub:old:1", "unopened_hub"), draft("unopened_hub:new:1", "unopened_hub"), draft("unopened_hub:live:1", "unopened_hub"), draft("unopened_hub:hid:1", "unopened_hub"),
     ], T1);
-    await setCardStatus(db, (await byKey(db, "gap:hid:1")).id, "dismissed");
-    await expireMissing(db, ["gap:new:1", "gap:live:1"], ["gap"], T1); // old만 T1에 닫힌다
-    await expireMissing(db, ["gap:live:1"], ["gap"], T3); // new는 T3에 닫힌다
+    await setCardStatus(db, (await byKey(db, "unopened_hub:hid:1")).id, "dismissed");
+    await expireMissing(db, ["unopened_hub:new:1", "unopened_hub:live:1"], ["unopened_hub"], T1); // old만 T1에 닫힌다
+    await expireMissing(db, ["unopened_hub:live:1"], ["unopened_hub"], T3); // new는 T3에 닫힌다
     expect(await purgeExpired(db, T2)).toBe(1);
-    expect((await all(db)).map((c) => c.key).sort()).toEqual(["gap:hid:1", "gap:live:1", "gap:new:1"]);
+    expect((await all(db)).map((c) => c.key).sort()).toEqual(["unopened_hub:hid:1", "unopened_hub:live:1", "unopened_hub:new:1"]);
     expect(await purgeExpired(db, T2)).toBe(0);
   });
 });
@@ -190,23 +190,23 @@ describe("purgeExpired", () => {
 describe("노출·클릭·상태·읽기", () => {
   it("markSeen — 누적 · 한 호출 안의 중복 id는 1회 · 형식 오류 id는 무시", async () => {
     const db = await createTestDb();
-    await upsertCards(db, [draft("gap:a:1", "gap"), draft("gap:b:1", "gap")], T1);
-    const a = await byKey(db, "gap:a:1");
-    const b = await byKey(db, "gap:b:1");
+    await upsertCards(db, [draft("unopened_hub:a:1", "unopened_hub"), draft("unopened_hub:b:1", "unopened_hub")], T1);
+    const a = await byKey(db, "unopened_hub:a:1");
+    const b = await byKey(db, "unopened_hub:b:1");
     expect(await markSeen(db, [a.id, a.id, b.id, "not-a-uuid"], T2)).toBe(2);
     expect(await markSeen(db, [a.id], T3)).toBe(1);
-    expect(await byKey(db, "gap:a:1")).toMatchObject({ seenCount: 2, lastSeenAt: T3 });
-    expect(await byKey(db, "gap:b:1")).toMatchObject({ seenCount: 1, lastSeenAt: T2 });
+    expect(await byKey(db, "unopened_hub:a:1")).toMatchObject({ seenCount: 2, lastSeenAt: T3 });
+    expect(await byKey(db, "unopened_hub:b:1")).toMatchObject({ seenCount: 1, lastSeenAt: T2 });
     expect(await markSeen(db, [], T3)).toBe(0);
     expect(await markSeen(db, ["bad"], T3)).toBe(0);
   });
 
   it("markClicked · getCard · setCardStatus — 없는 id·형식 오류는 false/null", async () => {
     const db = await createTestDb();
-    await upsertCards(db, [draft("gap:a:1", "gap")], T1);
-    const a = await byKey(db, "gap:a:1");
+    await upsertCards(db, [draft("unopened_hub:a:1", "unopened_hub")], T1);
+    const a = await byKey(db, "unopened_hub:a:1");
     expect(await markClicked(db, a.id, T2)).toBe(true);
-    expect(await getCard(db, a.id)).toMatchObject({ key: "gap:a:1", clickedAt: T2, kind: "gap", family: "discovery" });
+    expect(await getCard(db, a.id)).toMatchObject({ key: "unopened_hub:a:1", clickedAt: T2, kind: "unopened_hub", family: "discovery" });
     for (const id of [randomUUID(), "bad"]) {
       expect(await markClicked(db, id, T2)).toBe(false);
       expect(await getCard(db, id)).toBeNull();
@@ -220,10 +220,10 @@ describe("노출·클릭·상태·읽기", () => {
 
   it("listCards — 기본 active만 · statuses로 넓힌다", async () => {
     const db = await createTestDb();
-    await upsertCards(db, [draft("gap:a:1", "gap"), draft("gap:b:1", "gap")], T1);
-    await setCardStatus(db, (await byKey(db, "gap:b:1")).id, "dismissed");
-    expect((await listCards(db)).map((c) => c.key)).toEqual(["gap:a:1"]);
-    expect((await listCards(db, { statuses: ["dismissed"] })).map((c) => c.key)).toEqual(["gap:b:1"]);
+    await upsertCards(db, [draft("unopened_hub:a:1", "unopened_hub"), draft("unopened_hub:b:1", "unopened_hub")], T1);
+    await setCardStatus(db, (await byKey(db, "unopened_hub:b:1")).id, "dismissed");
+    expect((await listCards(db)).map((c) => c.key)).toEqual(["unopened_hub:a:1"]);
+    expect((await listCards(db, { statuses: ["dismissed"] })).map((c) => c.key)).toEqual(["unopened_hub:b:1"]);
     expect(await listCards(db, { statuses: [] })).toEqual([]);
   });
 });
@@ -231,15 +231,15 @@ describe("노출·클릭·상태·읽기", () => {
 describe("조절·방문·초기화", () => {
   it("bumpPref — 덜 ×0.5 · 더 ×1.5 누적, 0.25~2.0 · clearPref", async () => {
     const db = await createTestDb();
-    expect(await bumpPref(db, "gap", "less")).toBe(0.5);
-    expect(await bumpPref(db, "gap", "less")).toBe(0.25);
-    expect(await bumpPref(db, "gap", "less")).toBe(0.25);
-    expect(await bumpPref(db, "gap", "more")).toBe(0.375);
+    expect(await bumpPref(db, "unopened_hub", "less")).toBe(0.5);
+    expect(await bumpPref(db, "unopened_hub", "less")).toBe(0.25);
+    expect(await bumpPref(db, "unopened_hub", "less")).toBe(0.25);
+    expect(await bumpPref(db, "unopened_hub", "more")).toBe(0.375);
     expect(await bumpPref(db, "why_note", "more")).toBe(1.5);
     expect(await bumpPref(db, "why_note", "more")).toBe(2);
     expect(await bumpPref(db, "why_note", "more")).toBe(2);
-    expect(await loadPrefs(db)).toEqual(new Map([["gap", 0.375], ["why_note", 2]]));
-    await clearPref(db, "gap");
+    expect(await loadPrefs(db)).toEqual(new Map([["unopened_hub", 0.375], ["why_note", 2]]));
+    await clearPref(db, "unopened_hub");
     expect(await loadPrefs(db)).toEqual(new Map([["why_note", 2]]));
   });
 
@@ -272,18 +272,18 @@ describe("조절·방문·초기화", () => {
 
   it("resetRecords — 노출 칸 0·null · dismissed → active · expired 유지 · 조절·방문 비움", async () => {
     const db = await createTestDb();
-    await upsertCards(db, [draft("gap:a:1", "gap"), draft("gap:b:1", "gap"), draft("gap:c:1", "gap")], T1);
-    const a = await byKey(db, "gap:a:1");
+    await upsertCards(db, [draft("unopened_hub:a:1", "unopened_hub"), draft("unopened_hub:b:1", "unopened_hub"), draft("unopened_hub:c:1", "unopened_hub")], T1);
+    const a = await byKey(db, "unopened_hub:a:1");
     await markSeen(db, [a.id], T2);
     await markClicked(db, a.id, T2);
-    await setCardStatus(db, (await byKey(db, "gap:b:1")).id, "dismissed");
-    await expireMissing(db, ["gap:a:1", "gap:b:1"], ["gap"], T2);
-    await bumpPref(db, "gap", "less");
+    await setCardStatus(db, (await byKey(db, "unopened_hub:b:1")).id, "dismissed");
+    await expireMissing(db, ["unopened_hub:a:1", "unopened_hub:b:1"], ["unopened_hub"], T2);
+    await bumpPref(db, "unopened_hub", "less");
     await bumpVisit(db, "paper", randomUUID(), T2);
     await resetRecords(db);
-    expect(await byKey(db, "gap:a:1")).toMatchObject({ seenCount: 0, lastSeenAt: null, clickedAt: null, status: "active" });
-    expect((await byKey(db, "gap:b:1")).status).toBe("active");
-    expect((await byKey(db, "gap:c:1")).status).toBe("expired");
+    expect(await byKey(db, "unopened_hub:a:1")).toMatchObject({ seenCount: 0, lastSeenAt: null, clickedAt: null, status: "active" });
+    expect((await byKey(db, "unopened_hub:b:1")).status).toBe("active");
+    expect((await byKey(db, "unopened_hub:c:1")).status).toBe("expired");
     expect((await loadPrefs(db)).size).toBe(0);
     expect((await loadVisits(db)).size).toBe(0);
   });

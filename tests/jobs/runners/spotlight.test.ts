@@ -48,15 +48,15 @@ describe("spotlight 잡", () => {
 
   it("수집기 일부 실패 = ok(격리) + lastError(마지막 실패 수집기와 사유) · 실패마다 로그 한 줄", async () => {
     vi.mocked(runSpotlight).mockImplementation(async (_db, deps) => {
-      deps.onCollectorFailure?.("gap", new Error("first"));
+      deps.onCollectorFailure?.("weekly_pick", new Error("first"));
       deps.onCollectorFailure?.("paper_events", new Error("boom"));
-      return summary({ failedCollectors: ["gap", "paper_events"] });
+      return summary({ failedCollectors: ["weekly_pick", "paper_events"] });
     });
     const ctx = mkCtx(dummyDb, "spotlight");
     const r = await spotlightRunners.runRound!(ctx);
     expect(r).toMatchObject({ status: "ok", unitCount: 1, counters: { failedCollectors: 2 }, lastError: "수집기 paper_events: boom" });
     expect(r.error).toBeUndefined();
-    expect(ctx.logs.some((l) => l.includes("gap") && l.includes("first"))).toBe(true);
+    expect(ctx.logs.some((l) => l.includes("weekly_pick") && l.includes("first"))).toBe(true);
     expect(ctx.logs.some((l) => l.includes("paper_events") && l.includes("boom"))).toBe(true);
   });
 

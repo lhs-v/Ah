@@ -23,7 +23,7 @@ const ALLOWED_PREFIXES = [
   // /review(기억 회수)는 2026-10-20 은퇴(next.config redirect → 홈) — 복귀처가 아니다.
   // 구 처리 화면(/reconcile·/venues/confirm·/concepts/proposals)은 인박스가 대신하고 2026-10-05에 지워져 복귀처가 아니다 — 인박스
   // 흐름(/inbox?stream=…)이 그 자리다(라벨 "← Inbox").
-  "/gaps",
+  // /gaps(인용 빈틈)는 2026-10-21 은퇴(next.config redirect → /recommend#src-gap) — 그 표는 /recommend "원천별 보기"가 맡아 복귀처도 /recommend다.
   "/authors",
   "/status", // 하위 경로(/status/jobs·/status/events·/status/feed — 2026-10-19 드릴다운)도 이 접두로 인정된다
   "/papers",
@@ -76,7 +76,6 @@ export function backLabel(target: string): string {
     "/benchmarks": "benchmarks",
     "/venues": "venues",
     "/inbox": "inbox",
-    "/gaps": "gaps",
     "/authors": "authors",
     "/status": "status",
     "/papers": "paper",

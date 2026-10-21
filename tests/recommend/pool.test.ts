@@ -11,6 +11,7 @@ import { createTestDb, type TestDb } from "../helpers/db";
 import { embedModelName } from "@/embeddings/model";
 import { DETAIL_PER_ROUND, refreshCandidatePool, structuralScore, syncExclusions, type PoolDeps } from "@/recommend/pool";
 import { toCandidatePaper, type S2CandidatePaper } from "@/ingest/semantic-scholar";
+import { loadSourceRows } from "@/recommend/store";
 import type { InterestProfile } from "@/recommend/types";
 
 const NOW = new Date("2026-10-21T12:00:00Z");
@@ -240,6 +241,18 @@ describe("refreshCandidatePool", () => {
     const rows = await rowsOf(db);
     expect(Object.fromEntries([...rows].map(([k, v]) => [k, v.excludedReason]))).toMatchObject({ R1: "in_library", G1: "dismissed", W1: "withdrawn", G2: "dismissed" });
     expect(await syncExclusions(db)).toBe(0); // 다시 불러도 같은 답
+  });
+
+  it("loadSourceRows(2묶음 C — /recommend 원천별 보기) — 그 원천의 제외 아닌 후보만 · 피인용은 서재를 인용한 편수 순 · 검색은 LLM 다른 접근 한 줄", async () => {
+    const { db, l1 } = await world();
+    const { deps } = fakeDeps();
+    deps.s2Search = async () => [paper("Q1", { citationCount: 5 }), paper("Q2", { citationCount: 50 })];
+    await refreshCandidatePool(db, profileWithSeed(l1.id), deps);
+    await db.update(recommendationCandidates).set({ llmHint: { otherApproach: true, approach: "서재는 A — 이 논문은 B", centroidId: "anchor:x", at: NOW.toISOString() } })
+      .where(eq(recommendationCandidates.s2Id, "Q1"));
+    expect((await loadSourceRows(db, "reception", 20)).map((r) => [r.s2Id, r.citedBy])).toEqual([["R1", 2]]); // R2는 서재(in_library)
+    expect((await loadSourceRows(db, "search", 20)).map((r) => [r.s2Id, r.approach])).toEqual([["Q2", null], ["Q1", "서재는 A — 이 논문은 B"]]);
+    expect(await loadSourceRows(db, "search", 1)).toHaveLength(1);
   });
 
   it("S2 상세 실패·임베딩 실패는 그 건만 건너뛰고 보고한다(던지지 않는다)", async () => {

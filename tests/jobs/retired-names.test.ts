@@ -224,6 +224,9 @@ describe("은퇴 이름 트립와이어(실행 구조 리뉴얼)", () => {
       // 2026-10-20 — /review(기억 회수) 화면과 그 피드 모듈·테스트. 옛 주소는 next.config redirect로 홈(아래 it).
       "src/app/review/page.tsx", "src/review/review-data.ts", "src/review/review-feed.ts",
       "tests/review/review-data.test.ts", "tests/review/review-feed.test.ts",
+      // 2026-10-21 추천 2묶음 C — /gaps(인용 빈틈) 화면. 표는 /recommend "원천별 보기 — 빈틈"(#src-gap)이, 칸 부품은 src/app/recommend/gap-cells.tsx가
+      // 맡는다(옮김). 옛 주소는 next.config redirect(아래 it).
+      "src/app/gaps/page.tsx", "src/app/gaps/gap-cells.tsx",
       // 2026-09-24 문서 은퇴 — ARCHITECTURE.md가 대체(§5 머리). 옛 내용은 git 이력.
       "docs/SESSION_HANDOFF.md", "docs/superpowers/plans/ROADMAP.md",
     ];
@@ -233,6 +236,18 @@ describe("은퇴 이름 트립와이어(실행 구조 리뉴얼)", () => {
   it("/review 옛 주소는 404가 아니라 홈으로 간다(next.config redirects — 임시)", () => {
     const cfg = fs.readFileSync(path.join(process.cwd(), "next.config.ts"), "utf8");
     expect(cfg).toContain('{ source: "/review", destination: "/", permanent: false }');
+  });
+
+  it("/gaps 옛 주소는 /recommend 원천별 보기의 빈틈 절로 간다(next.config redirects — 임시, 2026-10-21 추천 2묶음 C)", () => {
+    const cfg = fs.readFileSync(path.join(process.cwd(), "next.config.ts"), "utf8");
+    expect(cfg).toContain('{ source: "/gaps", destination: "/recommend#src-gap", permanent: false }');
+  });
+
+  // 2026-10-21 추천 2묶음 C — 스포트라이트 수집 후보(gap) 종류 은퇴. "gap"은 추천 원천 어휘(RECOMMEND_SOURCES — 참고문헌 빈틈)로 살아 있어 낱말째
+  // 막을 수 없다 — 카드 쪽 모양(kind: "gap" · 카드 키 "gap:…")과 옛 화면 주소("/gaps")만 막는다. 옛 active 카드는 잡 회차가 닫는다
+  // (store.expireUnknownKinds — tests/spotlight/run.test.ts가 gap:ext-1로 본다).
+  it("스포트라이트 gap 종류·/gaps 주소가 코드로 되돌아오지 않는다", () => {
+    expect(scan(/\bkind:\s*["']gap["']|["'`]gap:|["'`]\/gaps\b/g, () => false)).toEqual([]);
   });
 
   it("package.json에 주간 러너 스크립트가 없다(ops:weekly 은퇴 — 수확은 데몬 잡)", () => {

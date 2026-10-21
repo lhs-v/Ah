@@ -117,7 +117,7 @@ export function parseLeaderboard(raw: unknown): LeaderboardRow[] {
   return out;
 }
 
-/** 서재 밖 논문의 외부 링크 — arXiv(원문) 우선, 없으면 S2, 둘 다 없으면 null. /gaps 제목 링크(감사 B5 A107).
+/** 서재 밖 논문의 외부 링크 — arXiv(원문) 우선, 없으면 S2, 둘 다 없으면 null. 빈틈 표 제목 링크(감사 B5 A107 — 옛 /gaps, 지금 /recommend 원천별 보기).
  *  우선순위는 cited-by-tab·author-labels snapPaperUrl과 같다. */
 export function externalPaperUrl(ids: { arxivId: string | null; s2Id: string | null }): string | null {
   if (ids.arxivId) return `https://arxiv.org/abs/${ids.arxivId}`;

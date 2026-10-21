@@ -92,7 +92,7 @@ describe("SpotlightList", () => {
   });
 
   it("발견 갈래 행은 시각을 비우되 칸 폭(56)은 남긴다 — 시각 세로줄이 흔들리지 않게", () => {
-    const r = rows(render([cardView({ id: "g", kind: "gap", family: "discovery" }), feed[0]]));
+    const r = rows(render([cardView({ id: "g", kind: "weekly_pick", family: "discovery" }), feed[0]]));
     expect(r[0]).not.toContain("3시간 전");
     expect(r[0]).toMatch(/width:56px;[^"]*white-space:nowrap[^"]*"><\/span>/);
     expect(r[1]).toContain("3시간 전");

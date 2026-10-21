@@ -18,14 +18,14 @@ import {
 } from "@/spotlight/kinds";
 
 describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
-  it("26종 · 기본값 = 스펙 §3 표 · KIND_META 키 = KIND_IDS · 벤치마크 대결은 없다(10-07 2차 은퇴)", () => {
+  it("26종 · 기본값 = 스펙 §3 표 · KIND_META 키 = KIND_IDS · 벤치마크 대결은 없다(10-07 2차 은퇴) · 수집 후보(gap)도 없다(10-21 추천 2묶음 은퇴 — weekly_pick이 대신)", () => {
     expect(KIND_IDS).toHaveLength(26);
     expect(new Set(KIND_IDS).size).toBe(26);
     expect(Object.fromEntries(KIND_IDS.map((k) => [k, KIND_META[k].base]))).toEqual({
       concept_merge: 1.0, concept_rename: 0.7, concept_new: 0.6, definition_change: 0.4, author_corrected: 0.5, institution_change: 0.5,
       citation_verified: 0.5,
       citation_surge: 0.9, citation_milestone: 0.8, venue_rank: 0.6, author_profile: 0.5,
-      gap: 0.6, unopened_hub: 0.45, author_move: 0.4, anchor_bridge: 0.4,
+      unopened_hub: 0.45, author_move: 0.4, anchor_bridge: 0.4, weekly_pick: 0.8, // 이번 주 추천 — 발견 갈래 최고(사람이 처리할 묶음이 기다린다)
       why_note: 0.7, highlight: 0.7, captured_from_chat: 0.7, // 대화 포착 = 내 기록과 같은 단(2026-10-19 사용자 결정)
       // 핵심 주장은 내 기록(0.7) 아래 — 내 말이 남의 요약보다 먼저. 나머지 일곱은 1차 값 계열 0.5.
       paper_claim: 0.6, note_background: 0.5, note_problems: 0.5, note_limitations: 0.5, note_use_cases: 0.5, paper_reception: 0.5,
@@ -34,6 +34,7 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
     expect(Object.keys(KIND_META).sort()).toEqual([...KIND_IDS].sort());
     for (const k of KIND_IDS) expect(KIND_META[k].id).toBe(k);
     expect(isKindId("bench_contrast")).toBe(false);
+    expect(isKindId("gap")).toBe(false);
   });
 
   it("갈래 — KIND_IDS 순서대로 library 7 · world 4 · discovery 4 · mine 3 · reading 8(대화 포착은 내 기록의 끝)", () => {
@@ -55,7 +56,7 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
       author_corrected: "저자 신원 교정", institution_change: "기관 재지정", // 승격(첫 결정) 카드는 없다(R45)
       citation_verified: "인용 자동 확인",
       citation_surge: "인용 급증", citation_milestone: "기록 갱신", venue_rank: "출처·순위 변동", author_profile: "저자 프로필 변화",
-      gap: "수집 후보", unopened_hub: "서재의 중심 논문", author_move: "기관을 옮긴 저자", anchor_bridge: "두 앵커에 걸침",
+      unopened_hub: "서재의 중심 논문", author_move: "기관을 옮긴 저자", anchor_bridge: "두 앵커에 걸침", weekly_pick: "이번 주 추천",
       why_note: "왜 보나 메모", highlight: "하이라이트 회수", captured_from_chat: "대화에서 들어온 논문",
       // 노트 절 넷의 낱말 = NOTE_SECTIONS의 절 이름 그대로(note-view의 절 머리와 같은 말)
       paper_claim: "핵심 주장", note_background: "연구 배경·동기", note_problems: "핵심 문제", note_limitations: "한계", note_use_cases: "실제 use case",
@@ -80,6 +81,8 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
     expect(KIND_META.paper_reception.describe).toContain("60~300자");
     // collectors/capture.ts — 방문이 있으면 초안을 내지 않는다 · 노트 준비 여부가 키에 들어 준비되면 새 카드
     expect(KIND_META.captured_from_chat.describe).toBe("대화에서 다룬 논문 — 열어 보면 닫히고, 정리 노트가 준비되면 다시 한 번 알린다");
+    // collectors/recommend.ts — 최신 묶음에 미처리 편이 있을 때 한 장 · 다 처리하면 내지 않는다
+    expect(KIND_META.weekly_pick.describe).toBe("추천 묶음이 생겨 아직 처리 안 한 편이 있을 때 — 묶음 하나가 한 장, 다 처리하면 닫힌다");
   });
 
   it("갈래 표 — 반감기(일)·글리프·낱말(다섯째 reading = 읽을 거리, 감쇠 없음, 글리프 ❝는 넷과 다르다)", () => {
@@ -90,7 +93,9 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
     expect(FAMILY_LABEL).toEqual({ library: "서재가 바뀜", world: "바깥 변화", discovery: "서재 안 발견", mine: "내 기록", reading: "읽을 거리" });
   });
 
-  it("종류별 예외(R4) — why_note·highlight·읽을 거리 8종만 반감기 없음(null)·원복 주기를 갖고, 대화 포착은 원복 주기만 갖는다", () => {
+  it("종류별 예외(R4) — why_note·highlight·이번 주 추천·읽을 거리 8종만 반감기 없음(null)·원복 주기를 갖고, 대화 포착은 원복 주기만 갖는다", () => {
+    // 이번 주 추천(2026-10-21) — 반감기 null(묶음을 다 처리하면 수집기가 닫는다) · 원복 7일(주 단위 묶음의 리듬) · 자동 표지 없음
+    expect(KIND_META.weekly_pick).toMatchObject({ family: "discovery", halfLifeDays: null, seenRecoverDays: 7, auto: false });
     // 갈래 값(mine 7일)이 아니라 null — 내 기록은 늙지 않고, 수집기가 더 내지 않으면 expireMissing이 닫는다.
     expect(KIND_META.why_note).toMatchObject({ halfLifeDays: null, seenRecoverDays: 14 });
     expect(KIND_META.highlight).toMatchObject({ halfLifeDays: null, seenRecoverDays: 7 });
@@ -102,7 +107,7 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
     expect(KIND_META.captured_from_chat.halfLifeDays).toBeUndefined();
     expect(KIND_META.captured_from_chat.seenRecoverDays).toBe(14);
     // 나머지 15종은 선택 칸이 없다(undefined = 갈래 규칙을 따른다). null과 undefined를 섞지 않는다(R27 — `??` 금지의 근거).
-    const withException = new Set<string>(["why_note", "highlight", "captured_from_chat", ...reading]);
+    const withException = new Set<string>(["why_note", "highlight", "captured_from_chat", "weekly_pick", ...reading]);
     for (const k of KIND_IDS.filter((k) => !withException.has(k))) {
       expect(KIND_META[k].halfLifeDays).toBeUndefined();
       expect(KIND_META[k].seenRecoverDays).toBeUndefined();
@@ -113,7 +118,7 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
     // benchmark = 방문 기록 대상(R1 — 수집기는 benchmark 카드를 만들지 않는다, 10-07 2차에 벤치마크 대결을 뺀 뒤 다시 그렇다)
     expect([...SUBJECT_KINDS]).toEqual(["paper", "method", "task", "author", "institution", "benchmark", "external"]);
     expect([...CARD_STATUSES]).toEqual(["active", "expired", "dismissed"]);
-    expect(isKindId("gap")).toBe(true);
+    expect(isKindId("weekly_pick")).toBe(true);
     // absorbed_duplicate는 종류가 아니다(스펙 §3 — 인박스 흡수 알림이 맡는다)
     for (const bad of ["absorbed_duplicate", "", 3, null, undefined]) expect(isKindId(bad)).toBe(false);
     expect(visitKey("paper", "abc")).toBe("paper:abc");

@@ -196,7 +196,7 @@ describe("paper_events — citation_surge · citation_milestone · venue_rank", 
   it("lookbackStartOf — 여러 종류의 창 중 가장 이른 값, 하나라도 창이 없으면(null) 창 없음", () => {
     expect(lookbackStartOf(["citation_surge", "concept_merge"], NOW)).toEqual(lookbackStart("concept_merge", NOW)); // library 5일 > world 3일
     expect(lookbackStartOf(["citation_surge", "citation_milestone", "venue_rank"], NOW)).toEqual(lookbackStart("venue_rank", NOW));
-    expect(lookbackStartOf(["citation_surge", "gap"], NOW)).toBeNull(); // 발견 갈래 — 반감기 없음
+    expect(lookbackStartOf(["citation_surge", "weekly_pick"], NOW)).toBeNull(); // 발견 갈래 — 반감기 없음
   });
 
   it("되돌아볼 창 = 세 종류 창 중 가장 이른 값(world 셋 다 반감기 3일 → 약 16.9일)", async () => {

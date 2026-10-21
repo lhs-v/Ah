@@ -23,14 +23,14 @@ const NO_SIG = { isAnchorEntity: false, visits: 0, flaggedPaper: false, hasHighl
 
 function draft(key: string, kind: KindId, magnitudeRaw: number, over: Partial<CardDraft> = {}): CardDraft {
   return {
-    key, kind, subjectKind: "paper", subjectId: key, payload: { title: key, citedBy: 1 }, href: `/papers/${key}`,
+    key, kind, subjectKind: "paper", subjectId: key, payload: { title: key, citedInLibrary: 1, citations: null }, href: `/papers/${key}`,
     anchorKey: null, occurredAt: NOW, magnitudeRaw, verify: 1, paperIds: [], actor: "llm", subjectAlive: true, ...over,
   };
 }
 function card(kind: KindId, over: Partial<Card> = {}): Card {
   return {
     id: "c1", key: `${kind}:s1:x`, kind, family: KIND_META[kind].family, subjectKind: "paper", subjectId: "s1",
-    payload: { title: "t", citedBy: 1 }, href: "/papers/s1", anchorKey: null, occurredAt: NOW,
+    payload: { title: "t", citedInLibrary: 1, citations: null }, href: "/papers/s1", anchorKey: null, occurredAt: NOW,
     factors: { kind: KIND_META[kind].base, magnitude: 1, rarity: 1, distance: 1, verify: 1 }, baseScore: 0.8, status: "active",
     seenCount: 0, lastSeenAt: null, clickedAt: null, createdAt: NOW, updatedAt: NOW, ...over,
   };
@@ -57,7 +57,7 @@ describe("종류별 반감기·원복 주기(R4·R27)", () => {
       concept_merge: 5, concept_rename: 5, concept_new: 5, definition_change: 5, author_corrected: 5, institution_change: 5,
       citation_verified: 5,
       citation_surge: 3, citation_milestone: 3, venue_rank: 3, author_profile: 3,
-      gap: null, unopened_hub: null, author_move: null, anchor_bridge: null,
+      unopened_hub: null, author_move: null, anchor_bridge: null, weekly_pick: null, // 이번 주 추천(2026-10-21 — 옛 gap 자리)
       why_note: null, highlight: null, // 갈래 mine(7)이 아니라 종류 예외 null — `??`였다면 7로 떨어진다
       captured_from_chat: 7, // 대화 포착은 종류 칸이 없어 갈래 값 mine 7(2026-10-19 사용자 결정)
       // 읽을 거리 8종 — 내용은 늙지 않는다
@@ -71,7 +71,7 @@ describe("종류별 반감기·원복 주기(R4·R27)", () => {
       concept_merge: null, concept_rename: null, concept_new: null, definition_change: null, author_corrected: null, institution_change: null,
       citation_verified: null,
       citation_surge: null, citation_milestone: null, venue_rank: null, author_profile: null,
-      gap: 14, unopened_hub: 14, author_move: 14, anchor_bridge: 14,
+      unopened_hub: 14, author_move: 14, anchor_bridge: 14, weekly_pick: 7, // 이번 주 추천 — 주 단위 묶음의 리듬
       why_note: 14, highlight: 7, captured_from_chat: 14,
       // 한 번 본 내용은 한 달 뒤 다시
       paper_claim: 30, note_background: 30, note_problems: 30, note_limitations: 30, note_use_cases: 30, paper_reception: 30,
@@ -131,7 +131,7 @@ describe("기본 점수 요인", () => {
     const sig = (d: CardDraft) => { calls++; return d.key === "a3" ? { ...NO_SIG, isAnchorEntity: true } : NO_SIG; };
     const out = scoreDrafts([
       draft("a1", "concept_merge", 1), draft("a2", "concept_merge", 3), draft("a3", "concept_merge", 7),
-      draft("g", "gap", 25, { verify: 1.3 }), draft("h", "concept_rename", 2, { verify: 0.9 }),
+      draft("g", "unopened_hub", 25, { verify: 1.3 }), draft("h", "concept_rename", 2, { verify: 0.9 }),
     ], sig);
     expect(calls).toBe(5);
     expect(out.map((o) => o.key)).toEqual(["a1", "a2", "a3", "g", "h"]);
@@ -145,9 +145,9 @@ describe("기본 점수 요인", () => {
     expect(out[2].factors.magnitude).toBeCloseTo(1.5, 10);
     expect(out[2].factors.distance).toBeCloseTo(1.4, 10);
     expect(out[2].baseScore).toBeCloseTo(1.5 * r3 * 1.4, 10);
-    // gap 1장 — 비교 대상이 없어 크기 1.0 · 드묾 1.0 · 확인 가치 1.3 → 1.2
-    expect(out[3].factors).toEqual({ kind: 0.6, magnitude: 1, rarity: 1, distance: 1, verify: 1.2 });
-    expect(out[3].baseScore).toBeCloseTo(0.72, 10);
+    // 서재의 중심 논문 1장 — 비교 대상이 없어 크기 1.0 · 드묾 1.0 · 확인 가치 1.3 → 1.2
+    expect(out[3].factors).toEqual({ kind: 0.45, magnitude: 1, rarity: 1, distance: 1, verify: 1.2 });
+    expect(out[3].baseScore).toBeCloseTo(0.54, 10);
     expect(out[4].factors).toEqual({ kind: 0.7, magnitude: 1, rarity: 1, distance: 1, verify: 1 }); // 0.9 → 1.0
     expect(out[0].family).toBe("library");
     expect(out[3]).toMatchObject({ family: "discovery", magnitudeRaw: 25, actor: "llm", href: "/papers/g" });
@@ -155,14 +155,14 @@ describe("기본 점수 요인", () => {
 
   it("scoreDrafts — 낮춤(demote): 기본 점수에 곱하고 factors.demote로 남긴다 · 없으면 1(키 없음) · 0~1 clamp", () => {
     const out = scoreDrafts([
-      draft("d", "concept_merge", 1, { demote: 0.6 }), draft("n", "gap", 1),
+      draft("d", "concept_merge", 1, { demote: 0.6 }), draft("n", "unopened_hub", 1),
       draft("hi", "venue_rank", 1, { demote: 1.5 }), draft("bad", "highlight", 1, { demote: Number.NaN }),
     ], () => NO_SIG);
     expect(out[0].factors).toEqual({ kind: 1.0, magnitude: 1, rarity: 1, distance: 1, verify: 1, demote: 0.6 });
     expect(out[0].baseScore).toBeCloseTo(1.0 * 0.6, 10);
     expect(out[1].factors).not.toHaveProperty("demote"); // 옛 행과 같은 모양 — 읽는 쪽은 없으면 1
     expect(out[1].factors.demote ?? 1).toBe(1);
-    expect(out[1].baseScore).toBeCloseTo(KIND_META.gap.base, 10);
+    expect(out[1].baseScore).toBeCloseTo(KIND_META.unopened_hub.base, 10);
     expect([out[2].factors.demote, out[3].factors.demote]).toEqual([1, 1]);
     expect(out[2].baseScore).toBeCloseTo(KIND_META.venue_rank.base, 10);
   });
@@ -192,7 +192,7 @@ describe("기본 점수 요인", () => {
     expect(want).toEqual({ n1: magnitudeFactor(1, 3), bad: 1, n3: 1, inf: 1, n5: magnitudeFactor(5, 3) });
     expect(mags([...xs].reverse())).toEqual(want);
     expect(mags([xs[1], xs[4], xs[0], xs[3], xs[2]])).toEqual(want);
-    expect(scoreDrafts([draft("only-bad", "gap", Number.NaN), draft("b2", "gap", Number.NaN)], () => NO_SIG)
+    expect(scoreDrafts([draft("only-bad", "unopened_hub", Number.NaN), draft("b2", "unopened_hub", Number.NaN)], () => NO_SIG)
       .map((o) => o.factors.magnitude)).toEqual([1, 1]); // 유한한 원값이 하나도 없으면 전부 1.0
   });
 });
@@ -204,7 +204,7 @@ describe("요청 시 요인", () => {
     expect(freshness("citation_surge", ago(3), NOW)).toBeCloseTo(0.5, 10);
     expect(freshness("why_note", ago(7), NOW)).toBe(1);   // R27 — 갈래 mine 7일이 아니라 종류 예외 null
     expect(freshness("highlight", ago(365), NOW)).toBe(1);
-    expect(freshness("gap", ago(365), NOW)).toBe(1);
+    expect(freshness("unopened_hub", ago(365), NOW)).toBe(1);
     expect(freshness("concept_merge", NOW, NOW)).toBe(1);
     expect(freshness("concept_merge", new Date(NOW.getTime() + DAY), NOW)).toBe(1);
   });
@@ -222,7 +222,7 @@ describe("요청 시 요인", () => {
     expect(isExpired("concept_merge", ago(29), NOW)).toBe(true);  // 0.0179
     expect(isExpired("citation_surge", ago(16), NOW)).toBe(false);
     expect(isExpired("citation_surge", ago(17), NOW)).toBe(true);
-    expect(isExpired("gap", ago(3650), NOW)).toBe(false);
+    expect(isExpired("unopened_hub", ago(3650), NOW)).toBe(false);
     expect(isExpired("why_note", ago(3650), NOW)).toBe(false);
     expect(isExpired("highlight", ago(3650), NOW)).toBe(false);
   });
@@ -236,10 +236,10 @@ describe("요청 시 요인", () => {
   });
 
   it("seenFactor — 발견 갈래는 마지막 노출 14일 뒤 원복(노출·클릭 중 늦은 쪽 기준)", () => {
-    expect(seenFactor(card("gap", { seenCount: 2, lastSeenAt: ago(13) }), NOW)).toBe(0.25);
-    expect(seenFactor(card("gap", { seenCount: 2, lastSeenAt: ago(14) }), NOW)).toBe(1);
-    expect(seenFactor(card("gap", { seenCount: 1, lastSeenAt: ago(20), clickedAt: ago(20) }), NOW)).toBe(1);
-    expect(seenFactor(card("gap", { seenCount: 1, lastSeenAt: ago(20), clickedAt: ago(1) }), NOW)).toBeCloseTo(0.1, 10);
+    expect(seenFactor(card("unopened_hub", { seenCount: 2, lastSeenAt: ago(13) }), NOW)).toBe(0.25);
+    expect(seenFactor(card("unopened_hub", { seenCount: 2, lastSeenAt: ago(14) }), NOW)).toBe(1);
+    expect(seenFactor(card("unopened_hub", { seenCount: 1, lastSeenAt: ago(20), clickedAt: ago(20) }), NOW)).toBe(1);
+    expect(seenFactor(card("unopened_hub", { seenCount: 1, lastSeenAt: ago(20), clickedAt: ago(1) }), NOW)).toBeCloseTo(0.1, 10);
   });
 
   it("seenFactor — 원복 경계: highlight 7일 · why_note 14일 · 그 밖 갈래는 원복 없음(R27)", () => {
@@ -256,12 +256,12 @@ describe("요청 시 요인", () => {
 
   it("noveltyFactor — 발견 갈래에서 방문 0회면 ×1.15 · 다른 갈래는 1.0 · 서재 밖 대상은 늘 0회", () => {
     const visits = new Map([["paper:s1", 2]]);
-    expect(noveltyFactor(card("gap", { subjectId: "s1" }), visits)).toBe(1);
-    expect(noveltyFactor(card("gap", { subjectId: "s2" }), visits)).toBe(NOVELTY_BOOST);
-    expect(noveltyFactor(card("gap", { subjectKind: "external", subjectId: null }), visits)).toBe(NOVELTY_BOOST);
+    expect(noveltyFactor(card("unopened_hub", { subjectId: "s1" }), visits)).toBe(1);
+    expect(noveltyFactor(card("unopened_hub", { subjectId: "s2" }), visits)).toBe(NOVELTY_BOOST);
+    expect(noveltyFactor(card("unopened_hub", { subjectKind: "external", subjectId: null }), visits)).toBe(NOVELTY_BOOST);
     expect(noveltyFactor(card("unopened_hub", { subjectId: "s1" }), visits)).toBe(1);
     expect(noveltyFactor(card("concept_merge", { subjectId: "s2" }), visits)).toBe(1);
-    expect(noveltyFactor(card("gap", { subjectId: "s2" }), new Map())).toBe(NOVELTY_BOOST);
+    expect(noveltyFactor(card("unopened_hub", { subjectId: "s2" }), new Map())).toBe(NOVELTY_BOOST);
   });
 
   it("scoreLive — 기록 0이면 live 전부 1.0 · score = baseScore · 목록 점수(feedScore)는 없다", () => {
@@ -274,7 +274,7 @@ describe("요청 시 요인", () => {
   it("scoreLive — 네 요인의 곱 · 입력 순서", () => {
     const out = scoreLive([
       card("citation_surge", { id: "w", occurredAt: ago(3), seenCount: 1, lastSeenAt: ago(1), clickedAt: ago(1) }),
-      card("gap", { id: "g", subjectId: "s9" }),
+      card("unopened_hub", { id: "g", subjectId: "s9" }),
     ], { now: NOW, prefs: new Map<KindId, number>([["citation_surge", 0.5]]), visits: new Map() });
     expect(out.map((o) => o.id)).toEqual(["w", "g"]);
     expect(out[0].live.freshness).toBeCloseTo(0.5, 10);

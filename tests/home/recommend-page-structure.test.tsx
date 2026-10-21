@@ -58,6 +58,22 @@ describe("/recommend 페이지 구조", () => {
     expect(src).toContain("const HISTORY_BATCHES = 8;");
     expect(src).toContain("<PickActions row={{");
   });
+  it("원천별 보기(2묶음 C — 옛 /gaps 흡수) — 지난 묶음 아래 · 절 셋(src-gap·src-reception·src-search) · 빈틈 행 id = gapAnchorId · 행마다 [+ 수집] · 칸 부품 gap-cells", () => {
+    expect(src).toContain("<h2 style={h2}>원천별 보기</h2>");
+    expect(src.indexOf("<h2 style={h2}>지난 묶음</h2>")).toBeLessThan(src.indexOf("<h2 style={h2}>원천별 보기</h2>"));
+    const at = (id: string) => src.indexOf(`<h3 id="${id}" style={h3}>`);
+    expect([at("src-gap"), at("src-reception"), at("src-search")].every((i) => i > src.indexOf("<h2 style={h2}>원천별 보기</h2>"))).toBe(true);
+    expect(at("src-gap")).toBeLessThan(at("src-reception"));
+    expect(at("src-reception")).toBeLessThan(at("src-search"));
+    expect(src).toContain("id={gapAnchorId(g)}");
+    expect(src).toContain("citationGaps(db, SOURCE_GAP_ROWS)");
+    expect(src).toContain('loadSourceRows(db, "reception", SOURCE_ROWS)');
+    expect(src).toContain('loadSourceRows(db, "search", SOURCE_ROWS)');
+    expect(src.match(/<CollectButton /g)).toHaveLength(2); // 빈틈 표 + SourceTable(피인용·검색 공용)
+    expect(src).toContain('import { GapEvidence, GapTitle } from "./gap-cells";');
+    expect(src).toContain("scrollMarginTop: NAV_BAR_H + GAP.inner"); // 앵커로 와도 sticky 내비 밑에 가리지 않는다
+  });
+
   it("[새로 뽑기] = 잡 recommend 수동 회차 — /status/jobs [지금 실행]과 같은 부품(RunJobButton)", () => {
     expect(src).toContain('jobId="recommend" label="추천" text="새로 뽑기"');
     expect(read("src/app/run-job-button.tsx")).toContain("`/api/jobs/${encodeURIComponent(jobId)}/run`");
@@ -71,6 +87,12 @@ describe("진입점", () => {
     expect(backLabel("/recommend")).toBe("← Recommend");
     expect(TERM.recommend).toEqual({ en: "Recommend", ko: "추천" });
     expect(read("src/app/api/palette/route.ts")).toContain('{ label: t("recommend"), href: "/recommend",');
+  });
+  it("옛 /gaps 진입점 전부 /recommend로(2묶음 C) — ⌘K 인용 빈틈 · /status 지표 칸 · nav-back 허용 목록에서 /gaps 빠짐", () => {
+    expect(read("src/app/api/palette/route.ts")).toContain('{ label: t("gaps"), href: "/recommend#src-gap",');
+    expect(read("src/app/status/page.tsx")).toContain('href: withFrom("/recommend#src-gap", "/status")');
+    expect(isInternalFrom("/gaps")).toBe(false);
+    expect(backLabel("/gaps")).toBe("← Back");
   });
 });
 
