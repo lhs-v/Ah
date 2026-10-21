@@ -14,8 +14,10 @@
  *      (`title + "\n\n" + abstract`, 초록이 없으면 제목만 + title_only 표지). 임베딩이 이미 있는 후보는 80에 세지 않는다.
  *      검색 후보는 초록이 응답에 와서 상세를 부르지 않고 바로 임베딩 대상이 되며, 그 수만큼 80에서 뺀다(회차당 임베딩 재료 ≤ 80).
  *   5. S2 호출은 회차당 RECOMMEND_S2_BUDGET(100) — 넘으면 멈추고 budgetHit. 429·5xx는 s2Get의 관문·재시도에 맡긴다.
+ *   6. 인용 수 묶음(2묶음 D) — 순위 대상(제외 아님 ∧ 임베딩) 전부를 `POST /paper/batch` 500개씩(1~2회 — 상세가 COUNT_BATCH_RESERVE만큼 남겨 둔다)
+ *      받아 prev_*를 민다. 두 번째 주부터 인용 속도가 실측이 된다.
  *
- * 인용 수와 prev: S2를 **이번 회차에 읽은 값**(상세·S2 추천 응답)이 오면 기존 citation_count·counted_at을 prev_*로 밀고 새 값을 적는다(인용 속도 재료).
+ * 인용 수와 prev: S2를 **이번 회차에 읽은 값**(상세·S2 추천·검색·인용 수 묶음 응답)이 오면 기존 citation_count·counted_at을 prev_*로 밀고 새 값을 적는다(인용 속도 재료).
  * 참고문헌 스텁의 cited_citation_count는 S2 재수확이 참고문헌을 다시 받을 때만 바뀌는 낡은 값이라 비어 있을 때 첫 값으로만 쓴다(밀지 않는다 —
  * 같은 낡은 값을 밀면 속도가 0으로 잘못 잰다).
  * 실패: S2 호출이 던지면 그 건만 건너뛰고(연속 S2_MAX_STREAK이면 그 단계를 멈춘다) 임베딩도 같다(EMBED_MAX_STREAK) — 풀 보충은 던지지 않고
@@ -26,7 +28,7 @@ import type { Db } from "@/db/client";
 import { paperReception, papers, recommendationCandidates, recommendations } from "@/db/schema";
 import { citationGaps } from "@/citations/gaps";
 import { embedModelName } from "@/embeddings/model";
-import type { S2CandidatePaper } from "@/ingest/semantic-scholar";
+import { S2_BATCH_MAX, type S2CandidatePaper } from "@/ingest/semantic-scholar";
 import type { CandidateSources, Centroid, InterestProfile } from "./types";
 import { RECOMMEND_SOURCES, type RecommendExcluded, type RecommendSource } from "./vocab";
 
@@ -40,6 +42,8 @@ export const S2REC_LIMIT = 20;
 /** 검색 원천 호출 상한(2묶음 A — 과제 중심마다 1회, ≤ 8) · 구조 점수의 인용 수 로그 배수(그래프 밖이라 서재 근거 대신 인용 수의 절반). */
 export const SEARCH_MAX_CALLS = 8;
 export const SEARCH_STRUCTURAL_FACTOR = 0.5;
+/** 인용 수 묶음 갱신(2묶음 D)에 남겨 두는 S2 호출 — 상세가 예산을 다 쓰지 않게(임베딩된 후보 ≤ 1,000편이면 두 번이면 된다). */
+export const COUNT_BATCH_RESERVE = 2;
 /** 임베딩 재시도 대상 상한 — 상세는 받았는데 임베딩이 실패해 남은 후보까지 한 회차에 이만큼만(로컬 호출이라 상세의 두 배). */
 export const EMBED_PER_ROUND = DETAIL_PER_ROUND * 2;
 const S2_MAX_STREAK = 3;
@@ -54,6 +58,8 @@ export type PoolDeps = {
   s2Recommend: (s2Id: string, limit: number) => Promise<S2CandidatePaper[]>;
   /** S2 검색(`/paper/search` — 최근 2년). 실전 = s2SearchRecent. 없으면 검색 원천을 건너뛴다(1묶음 테스트의 deps). */
   s2Search?: (label: string, yearFrom: number) => Promise<S2CandidatePaper[]>;
+  /** S2 인용 수 묶음(`POST /paper/batch` — ≤ S2_BATCH_MAX id). 실전 = s2CitationCountsBatch. 없으면 인용 수 갱신을 건너뛴다(2묶음 D). */
+  s2Batch?: (ids: readonly string[]) => Promise<Map<string, number>>;
   embed: (text: string) => Promise<number[]>;
   now: Date;
   /** S2 호출 상한 — 기본 RECOMMEND_S2_BUDGET(테스트가 줄인다). */
@@ -77,6 +83,9 @@ export type PoolReport = {
   s2Calls: number;
   searchCalls: number;
   searched: number;
+  /** 인용 수 묶음 호출 수 · 그 응답으로 인용 수를 새로 적은 후보 수(2묶음 D). */
+  countCalls: number;
+  recounted: number;
   fetched: number;
   s2Failed: number;
   embedFailed: number;
@@ -128,8 +137,8 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
   const budget = deps.budget ?? RECOMMEND_S2_BUDGET;
   const model = embedModelName();
   const report: PoolReport = {
-    added: 0, refreshed: 0, embedded: 0, excluded: 0, s2Calls: 0, searchCalls: 0, searched: 0, fetched: 0, s2Failed: 0, embedFailed: 0,
-    budgetHit: false, poolSize: 0, lastError: null,
+    added: 0, refreshed: 0, embedded: 0, excluded: 0, s2Calls: 0, searchCalls: 0, searched: 0, countCalls: 0, recounted: 0, fetched: 0, s2Failed: 0,
+    embedFailed: 0, budgetHit: false, poolSize: 0, lastError: null,
   };
   const fail = (what: string, e: unknown) => {
     report.lastError = `${what}: ${errText(e)}`;
@@ -331,8 +340,9 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
     .orderBy(desc(recommendationCandidates.structural), recommendationCandidates.s2Id)
     .limit(full ? Math.max(0, DETAIL_PER_ROUND - searchPending) : 0); // 검색만 한 보충은 상세를 부르지 않는다
   streak = 0;
+  const detailBudget = budget - (deps.s2Batch ? COUNT_BATCH_RESERVE : 0); // 인용 수 묶음 몫을 남긴다
   for (const c of want) {
-    if (report.s2Calls >= budget) { report.budgetHit = true; break; }
+    if (report.s2Calls >= detailBudget) { report.budgetHit = true; break; }
     report.s2Calls++;
     try {
       const d = await deps.s2Get(c.s2Id);
@@ -373,6 +383,39 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
       report.embedFailed++;
       fail(`임베딩 ${c.s2Id}`, e);
       if (++streak >= EMBED_MAX_STREAK) break;
+    }
+  }
+
+  // ── 5. 인용 수 묶음 갱신(2묶음 D) — 순위 대상(제외 아님 ∧ 현재 모델 임베딩) 전부의 인용 수를 `/paper/batch` 500개씩 받아 prev_*를 민다.
+  // 두 번째 주부터 인용 속도가 두 관측의 차로 잰다(연평균 근사 탈출 — rank.ts velocityOf). 이번 회차에 이미 읽은 값(상세·추천·검색)은 같은 회차라
+  // 덮어쓰기만 한다(pushCount). 검색만 한 보충(주제 회차)은 하지 않는다.
+  if (full && deps.s2Batch) {
+    const ranked = await db.select({
+      s2Id: recommendationCandidates.s2Id, citationCount: recommendationCandidates.citationCount, countedAt: recommendationCandidates.countedAt,
+    }).from(recommendationCandidates)
+      .where(and(isNull(recommendationCandidates.excludedReason), isNotNull(recommendationCandidates.embedding), eq(recommendationCandidates.embeddingModel, model)))
+      .orderBy(recommendationCandidates.s2Id);
+    const prior = new Map(ranked.map((r) => [r.s2Id, r] as const));
+    streak = 0;
+    for (let i = 0; i < ranked.length; i += S2_BATCH_MAX) {
+      if (report.s2Calls >= budget) { report.budgetHit = true; break; }
+      const ids = ranked.slice(i, i + S2_BATCH_MAX).map((r) => r.s2Id);
+      report.s2Calls++;
+      report.countCalls++;
+      try {
+        const counts = await deps.s2Batch(ids);
+        streak = 0;
+        for (const [s2Id, count] of counts) {
+          const old = prior.get(s2Id);
+          if (!old) continue;
+          await db.update(recommendationCandidates).set(pushCount(old, count, now)).where(eq(recommendationCandidates.s2Id, s2Id));
+          report.recounted++;
+        }
+      } catch (e) {
+        report.s2Failed++;
+        fail("S2 인용 수 묶음", e);
+        if (++streak >= S2_MAX_STREAK) break;
+      }
     }
   }
 

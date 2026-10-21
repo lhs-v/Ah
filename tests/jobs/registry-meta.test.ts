@@ -149,7 +149,7 @@ describe("spotlight ⓘ — 실패 거동·반응 범위를 사실대로", () =>
 
 describe("recommend ⓘ — 무엇·언제·비용을 사실대로", () => {
   it("when은 7일·처리 안 된 묶음·수동 회차·한도·백오프를 말하고, why는 S2 상한(100 = 추천 20 + 검색 8 + 초록)과 LLM 상한 6을 말한다", async () => {
-    const { RECOMMEND_S2_BUDGET, S2REC_MAX_CALLS, SEARCH_MAX_CALLS, DETAIL_PER_ROUND } = await import("@/recommend/pool");
+    const { RECOMMEND_S2_BUDGET, S2REC_MAX_CALLS, SEARCH_MAX_CALLS, DETAIL_PER_ROUND, COUNT_BATCH_RESERVE } = await import("@/recommend/pool");
     const { RECOMMEND_LLM_PER_ROUND } = await import("@/recommend/llm-hint");
     const { RECOMMEND_INTERVAL_DAYS } = await import("@/jobs/runners/recommend");
     const d = JOB_META.recommend.describe;
@@ -163,7 +163,8 @@ describe("recommend ⓘ — 무엇·언제·비용을 사실대로", () => {
     expect(d.when).toContain(`묶음을 다 처리하면 후보 풀을 다시 받지 않고 새 묶음을 하나 더 뽑고(주 ${CONSUMED_MAX_PER_WEEK}회까지)`);
     expect(d.when).toContain(`${NEW_TOPIC_WINDOW_HOURS}시간 안에 ${NEW_TOPIC_MIN_CAPTURES}편 이상 들어오면 그 주제만으로 ${TOPIC_PICKS}편을 뽑는다(주 1회)`);
     expect(d.when).toContain(JOB_META.cwc.describe.when.slice(JOB_META.cwc.describe.when.indexOf("실패하면")));
-    expect(d.why).toContain(`S2 호출 최대 ${RECOMMEND_S2_BUDGET}번(추천 ${S2REC_MAX_CALLS}·검색 ${SEARCH_MAX_CALLS}·초록 나머지)`);
+    expect(d.why).toContain(`S2 호출 최대 ${RECOMMEND_S2_BUDGET}번(추천 ${S2REC_MAX_CALLS}·검색 ${SEARCH_MAX_CALLS}·인용 수 묶음 ${COUNT_BATCH_RESERVE}·초록 나머지)`);
+    expect(d.what).toContain("인용 수를 S2에서 묶음으로 다시 받아"); // 2묶음 D
     expect(d.why).toContain(`LLM 호출 최대 ${RECOMMEND_LLM_PER_ROUND}번`);
     expect(d.what).toContain(`상위 ${DETAIL_PER_ROUND}편`);
   });

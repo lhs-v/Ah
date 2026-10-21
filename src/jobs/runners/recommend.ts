@@ -20,7 +20,7 @@
  * 뽑을 편이 0이면 묶음을 만들지 않는다(빈 묶음은 화면을 속인다).
  *
  * 실패 규율(수확 러너와 같은 결): S2·임베딩의 건별 실패는 풀 보충이 격리해 ok + lastError(마지막 실패). 회차 전체가 던지면 failed(잡 백오프). runRound는 던지지 않는다.
- * counters: candidates(순위에 든 후보) · added(새 후보) · embedded · s2Calls · searchCalls · searched · picks · slotFallbacks · skippedUnconsumed · fetched ·
+ * counters: candidates(순위에 든 후보) · added(새 후보) · embedded · s2Calls · searchCalls · searched · recounted(인용 수 묶음으로 새로 적은 후보 — 2묶음 D) · picks · slotFallbacks · skippedUnconsumed · fetched ·
  * s2Failed · embedFailed · budgetHit(0/1) · profileRebuilt(0/1) · poolRefreshed(0/1 — 전체 회차 표지, hasWork의 7일 시계) · consumedRound(0/1) · topicRound(0/1) ·
  * hintCalls · hinted(다른 접근 답) · hintFailed(파싱 실패·호출 실패 중심) · llmClaude·llmCodex·llmFallbacks(trackLlm) — 요약 표(summary.ts RECOMMEND)가 이 이름을 읽는다.
  */
@@ -28,7 +28,7 @@ import { and, desc, eq, gte, isNotNull, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { interestProfile, jobRuns } from "@/db/schema";
 import { embedModelName } from "@/embeddings/model";
-import { s2PaperForRecommend, s2RecommendForPaper, s2SearchRecent } from "@/ingest/semantic-scholar";
+import { s2CitationCountsBatch, s2PaperForRecommend, s2RecommendForPaper, s2SearchRecent } from "@/ingest/semantic-scholar";
 import { asLimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
 import { loadInterestProfile, refreshInterestProfile } from "@/recommend/profile";
@@ -114,9 +114,9 @@ export async function planRound(db: Db, now: Date, manual: boolean): Promise<Rou
   return null;
 }
 
-export type RecommendRunnerDeps = Pick<PoolDeps, "s2Get" | "s2Recommend" | "s2Search"> & { now: () => Date };
+export type RecommendRunnerDeps = Pick<PoolDeps, "s2Get" | "s2Recommend" | "s2Search" | "s2Batch"> & { now: () => Date };
 const REAL_DEPS: RecommendRunnerDeps = {
-  s2Get: s2PaperForRecommend, s2Recommend: s2RecommendForPaper, s2Search: s2SearchRecent, now: () => new Date(),
+  s2Get: s2PaperForRecommend, s2Recommend: s2RecommendForPaper, s2Search: s2SearchRecent, s2Batch: s2CitationCountsBatch, now: () => new Date(),
 };
 
 /** 관심 모델 — 캐시가 없거나 하루 넘게 낡았거나 모델이 바뀌었으면 다시 계산해 저장. */
@@ -127,13 +127,13 @@ async function profileFor(ctx: JobCtx, now: Date): Promise<{ profile: InterestPr
 }
 
 const ZERO = {
-  candidates: 0, added: 0, embedded: 0, s2Calls: 0, searchCalls: 0, searched: 0, picks: 0, slotFallbacks: 0, skippedUnconsumed: 0, fetched: 0,
+  candidates: 0, added: 0, embedded: 0, s2Calls: 0, searchCalls: 0, searched: 0, recounted: 0, picks: 0, slotFallbacks: 0, skippedUnconsumed: 0, fetched: 0,
   s2Failed: 0, embedFailed: 0, budgetHit: 0, profileRebuilt: 0, poolRefreshed: 0, consumedRound: 0, topicRound: 0, hintCalls: 0, hinted: 0, hintFailed: 0,
 };
 
 export function createRecommendRunners(deps: RecommendRunnerDeps = REAL_DEPS): JobRunners {
   const poolDeps = (ctx: JobCtx, now: Date): PoolDeps => ({
-    s2Get: deps.s2Get, s2Recommend: deps.s2Recommend, s2Search: deps.s2Search, embed: ctx.embed, now, log: ctx.log,
+    s2Get: deps.s2Get, s2Recommend: deps.s2Recommend, s2Search: deps.s2Search, s2Batch: deps.s2Batch, embed: ctx.embed, now, log: ctx.log,
   });
 
   /** 전체 회차 — 풀 보충 + LLM 가점 + 묶음(weekly|manual). */
@@ -142,8 +142,8 @@ export function createRecommendRunners(deps: RecommendRunnerDeps = REAL_DEPS): J
     const pool = await refreshCandidatePool(ctx.db, profile, poolDeps(ctx, now));
     const counters: Record<string, number> = {
       ...ZERO, candidates: pool.poolSize, added: pool.added, embedded: pool.embedded, s2Calls: pool.s2Calls, searchCalls: pool.searchCalls,
-      searched: pool.searched, fetched: pool.fetched, s2Failed: pool.s2Failed, embedFailed: pool.embedFailed, budgetHit: pool.budgetHit ? 1 : 0,
-      profileRebuilt: rebuilt, poolRefreshed: 1,
+      searched: pool.searched, recounted: pool.recounted, fetched: pool.fetched, s2Failed: pool.s2Failed, embedFailed: pool.embedFailed,
+      budgetHit: pool.budgetHit ? 1 : 0, profileRebuilt: rebuilt, poolRefreshed: 1,
     };
     let lastError = pool.lastError;
     // LLM 가점 — 한도는 blocked(묶음은 공급자가 풀린 뒤 회차가 낸다), 그 밖의 실패는 가점 없이 진행.

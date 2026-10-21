@@ -9,8 +9,8 @@ import { eq } from "drizzle-orm";
 import { paperReception, paperReferences, papers, recommendationBatches, recommendationCandidates, recommendations } from "@/db/schema";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { embedModelName } from "@/embeddings/model";
-import { DETAIL_PER_ROUND, refreshCandidatePool, structuralScore, syncExclusions, type PoolDeps } from "@/recommend/pool";
-import { toCandidatePaper, type S2CandidatePaper } from "@/ingest/semantic-scholar";
+import { COUNT_BATCH_RESERVE, DETAIL_PER_ROUND, refreshCandidatePool, structuralScore, syncExclusions, type PoolDeps } from "@/recommend/pool";
+import { S2_BATCH_MAX, toCandidatePaper, type S2CandidatePaper } from "@/ingest/semantic-scholar";
 import { loadSourceRows } from "@/recommend/store";
 import type { InterestProfile } from "@/recommend/types";
 
@@ -241,6 +241,49 @@ describe("refreshCandidatePool", () => {
     const rows = await rowsOf(db);
     expect(Object.fromEntries([...rows].map(([k, v]) => [k, v.excludedReason]))).toMatchObject({ R1: "in_library", G1: "dismissed", W1: "withdrawn", G2: "dismissed" });
     expect(await syncExclusions(db)).toBe(0); // 다시 불러도 같은 답
+  });
+
+  it("인용 수 묶음(2묶음 D) — 순위 대상(제외 아님 ∧ 임베딩) 전부를 500개씩 · 다음 회차 값은 prev로 민다 · 같은 회차는 덮어쓰기 · 검색만 한 보충은 안 한다", async () => {
+    const db = await createTestDb();
+    const [l1] = await db.insert(papers).values({ title: "L1", s2Id: "L1", status: "ready" }).returning();
+    const model = embedModelName();
+    const n = S2_BATCH_MAX + 3;
+    const ids = Array.from({ length: n }, (_, i) => `E${String(i).padStart(4, "0")}`);
+    await db.insert(recommendationCandidates).values(ids.map((s2Id) => ({
+      s2Id, title: s2Id, sources: { kinds: ["gap" as const], citers: 1, citedBy: 0, seedPaperId: null }, embedding: [1, 0], embeddingModel: model,
+      detailFetchedAt: NOW, citationCount: 10, countedAt: new Date(NOW.getTime() - WEEK),
+    })));
+    await db.insert(recommendationCandidates).values({ s2Id: "X1", title: "[Withdrawn] x", sources: { kinds: [], citers: 0, citedBy: 0, seedPaperId: null }, excludedReason: "withdrawn", embedding: [1, 0], embeddingModel: model });
+    const batches: string[][] = [];
+    const { deps } = fakeDeps();
+    deps.s2Batch = async (chunk) => { batches.push([...chunk]); return new Map(chunk.map((id) => [id, 25])); };
+    const r = await refreshCandidatePool(db, profileWithSeed(l1.id), deps);
+    expect(batches.map((b) => b.length)).toEqual([S2_BATCH_MAX, 3]);
+    expect(batches.flat()).not.toContain("X1");
+    expect(r).toMatchObject({ countCalls: 2, recounted: n });
+    const [e0] = await db.select().from(recommendationCandidates).where(eq(recommendationCandidates.s2Id, ids[0]));
+    expect(e0).toMatchObject({ citationCount: 25, prevCitationCount: 10, prevCountedAt: new Date(NOW.getTime() - WEEK), countedAt: NOW });
+    // 검색만 한 보충(주제 회차)은 인용 수 묶음을 부르지 않는다
+    batches.length = 0;
+    await refreshCandidatePool(db, profileWithSeed(l1.id), { ...deps, searchOnly: [] });
+    expect(batches).toEqual([]);
+  });
+
+  it("인용 수 묶음 몫 — 상세는 예산에서 COUNT_BATCH_RESERVE를 남기고 멈춘다", async () => {
+    const { db, l1 } = await world();
+    await db.insert(recommendationCandidates).values({
+      s2Id: "E1", title: "E1", sources: { kinds: ["gap" as const], citers: 1, citedBy: 0, seedPaperId: null }, embedding: [1, 0], embeddingModel: embedModelName(),
+    });
+    const { deps, calls } = fakeDeps({ budget: 3 });
+    let batchCalls = 0;
+    deps.s2Batch = async (chunk) => { batchCalls++; return new Map(chunk.map((id) => [id, 1])); };
+    const r = await refreshCandidatePool(db, profileWithSeed(l1.id), deps);
+    // 예산 3 = S2 추천 1 + (상세는 3 − 2 = 1까지라 0편) + 인용 수 묶음 1
+    expect(calls.rec).toHaveLength(1);
+    expect(calls.get).toEqual([]);
+    expect(batchCalls).toBe(1);
+    expect(r).toMatchObject({ s2Calls: 2, budgetHit: true, countCalls: 1 });
+    expect(COUNT_BATCH_RESERVE).toBe(2);
   });
 
   it("loadSourceRows(2묶음 C — /recommend 원천별 보기) — 그 원천의 제외 아닌 후보만 · 피인용은 서재를 인용한 편수 순 · 검색은 LLM 다른 접근 한 줄", async () => {

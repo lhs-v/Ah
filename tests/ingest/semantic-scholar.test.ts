@@ -16,6 +16,8 @@ import {
   s2RecommendForPaper,
   s2PaperForRecommend,
   s2SearchRecent,
+  s2CitationCountsBatch,
+  S2_BATCH_MAX,
 } from "@/ingest/semantic-scholar";
 
 describe("makeRateGate — 전역 S2 레이트 게이트 (키 계약: 전 엔드포인트 합산 1rps)", () => {
@@ -428,5 +430,21 @@ describe("s2RecommendForPaper · s2PaperForRecommend", () => {
     expect(got).toEqual([{ s2Id: "q1", title: "Q", abstract: "Abs", year: 2026, citationCount: 12, arxivId: "2601.00001", firstAuthor: null }]);
     vi.stubGlobal("fetch", vi.fn(async () => new Response("nf", { status: 404 })));
     expect(await s2SearchRecent("x", 2025)).toEqual([]);
+  });
+  // 2묶음 D — 인용 수 묶음(POST /paper/batch). 같은 관문·재시도·키를 탄다(s2Post).
+  it("s2CitationCountsBatch — POST /paper/batch?fields=citationCount {ids} · 응답 순서로 요청 id에 적는다(null·숫자 아님은 빠진다) · 500 넘으면 던진다", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify([{ paperId: "a", citationCount: 12 }, null, { paperId: "canon-c", citationCount: 3 }, { paperId: "d" }])));
+    vi.stubGlobal("fetch", fetchMock);
+    const got = await s2CitationCountsBatch(["a", "b", "c", "d"]);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://api.semanticscholar.org/graph/v1/paper/batch?fields=citationCount");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ ids: ["a", "b", "c", "d"] });
+    expect((init.headers as Record<string, string>)["content-type"]).toBe("application/json");
+    expect([...got]).toEqual([["a", 12], ["c", 3]]);
+    expect(S2_BATCH_MAX).toBe(500);
+    await expect(s2CitationCountsBatch(Array.from({ length: 501 }, (_, i) => `x${i}`))).rejects.toThrow("500");
+    expect(fetchMock).toHaveBeenCalledTimes(1); // 빈손·초과는 부르지 않는다
+    expect(await s2CitationCountsBatch([])).toEqual(new Map());
   });
 });

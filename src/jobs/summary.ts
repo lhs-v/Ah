@@ -137,10 +137,11 @@ type RecommendCounters = {
   candidates: number; added: number; embedded: number; s2Calls: number; picks: number; slotFallbacks: number; skippedUnconsumed: number;
   fetched: number; s2Failed: number; embedFailed: number; budgetHit: number; profileRebuilt: number;
   searchCalls: number; searched: number; poolRefreshed: number; hintCalls: number; hinted: number; hintFailed: number;
-  consumedRound: number; topicRound: number;
+  consumedRound: number; topicRound: number; recounted: number;
 };
 const RECOMMEND: Vocab<RecommendCounters> = [
-  ["slotFallbacks", "자리 대체"], ["added", "새 후보"], ["searched", "검색 후보"], ["fetched", "초록"], ["embedded", "임베딩"], ["s2Calls", "S2 호출"],
+  ["slotFallbacks", "자리 대체"], ["added", "새 후보"], ["searched", "검색 후보"], ["fetched", "초록"], ["embedded", "임베딩"],
+  ["recounted", "인용 수 갱신"], ["s2Calls", "S2 호출"],
   ["hinted", "다른 접근"], ["s2Failed", "S2 실패"], ["embedFailed", "임베딩 실패"], ["hintFailed", "가점 실패"],
 ];
 function recommendHead(s: Record<string, unknown>): string[] {

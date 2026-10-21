@@ -158,12 +158,25 @@ export function resetS2RetryCount(): void {
 
 /** base = API 묶음 — 기본 Graph API. 추천 API(경로가 다르다 — `/recommendations/v1`)도 같은 관문·재시도·키를 탄다(s2RecommendForPaper). */
 async function s2Get(path: string, base: string = S2_BASE): Promise<any | null> {
+  return s2Request(path, base, null);
+}
+
+/** POST(JSON 본문) — `/paper/batch` 같은 묶음 엔드포인트(2026-10-21 추천 2묶음 D). 관문(모듈 단일 큐)·재시도·키·시간 상한은 s2Get과 한 벌이다. */
+async function s2Post(path: string, body: unknown, base: string = S2_BASE): Promise<any | null> {
+  return s2Request(path, base, JSON.stringify(body));
+}
+
+/** GET(payload null)·POST(JSON 문자열) 공용 — 429·5xx·네트워크는 물러났다 다시, 404는 null, 그 밖은 던진다. */
+async function s2Request(path: string, base: string, payload: string | null): Promise<any | null> {
   for (let attempt = 0; ; attempt++) {
     const headers: Record<string, string> = {};
     if (process.env.S2_API_KEY) headers["x-api-key"] = process.env.S2_API_KEY;
+    if (payload != null) headers["content-type"] = "application/json";
     let res: Response;
     try {
-      res = await s2Serial(() => fetch(`${base}${path}`, { headers, signal: AbortSignal.timeout(S2_TIMEOUT_MS) }));
+      res = await s2Serial(() => fetch(`${base}${path}`, payload == null
+        ? { headers, signal: AbortSignal.timeout(S2_TIMEOUT_MS) }
+        : { method: "POST", headers, body: payload, signal: AbortSignal.timeout(S2_TIMEOUT_MS) }));
     } catch (e) {
       // 시간 초과·연결 실패 — 재시도 여유가 있으면 물러났다 다시, 없으면 받은 예외 그대로 던진다(수확 러너의 일시 실패 판정이
       // "fetch failed"·"TimeoutError" 어휘를 읽는다 — runners/harvest.ts NETWORK).
@@ -364,6 +377,26 @@ export async function s2RecommendForPaper(s2Id: string, limit: number): Promise<
   const raw = await s2Get(`/papers/forpaper/${s2Id}?limit=${limit}&fields=${REC_FIELDS}`, S2_REC_BASE);
   const list: any[] = Array.isArray(raw?.recommendedPapers) ? raw.recommendedPapers : [];
   return list.map(toCandidatePaper).filter((p): p is S2CandidatePaper => p !== null);
+}
+
+/** `/paper/batch` 한 번에 보낼 수 있는 id 상한(S2 Graph API — 500). */
+export const S2_BATCH_MAX = 500;
+
+/**
+ * 인용 수 묶음 갱신(2026-10-21 추천 2묶음 D) — `POST /paper/batch?fields=citationCount` {ids}. 응답은 요청 순서의 배열이고 S2가 모르는 id는 null이다.
+ * 반환 = s2Id → 인용 수(모르는 id·숫자 아닌 값은 빠진다). ids가 S2_BATCH_MAX를 넘으면 던진다(나누는 것은 호출자 — 호출 수를 예산에 세려고).
+ */
+export async function s2CitationCountsBatch(ids: readonly string[]): Promise<Map<string, number>> {
+  if (ids.length > S2_BATCH_MAX) throw new Error(`S2 batch는 ${S2_BATCH_MAX}개까지(${ids.length})`);
+  const out = new Map<string, number>();
+  if (ids.length === 0) return out;
+  const raw = await s2Post("/paper/batch?fields=citationCount", { ids });
+  const list: any[] = Array.isArray(raw) ? raw : [];
+  // 응답은 요청 순서 그대로다 — 요청한 id로 적는다(S2가 정본 id로 바꿔 돌려줘도 후보 행의 키는 요청 id다).
+  list.forEach((p, i) => {
+    if (i < ids.length && p && typeof p.citationCount === "number" && Number.isFinite(p.citationCount)) out.set(ids[i], p.citationCount);
+  });
+  return out;
 }
 
 /** 검색 원천 한 번에 받는 수(2026-10-21 추천 스펙 §5b "상위 20편"). */
