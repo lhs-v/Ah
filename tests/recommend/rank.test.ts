@@ -45,6 +45,9 @@ describe("rankCandidates — 자리 3 + 1 + 1", () => {
     expect(picks[0].score).toBeCloseTo(1.5 * 0.7, 9);
     expect(picks[1].score).toBeCloseTo((1 / norm([1, 0.4])) * 1, 9);
     expect(picks[0].components).toMatchObject({ interest: 1.5, similarity: 1, centroidId: "T", centroidKind: "topic", centroidLabel: "메모리" });
+    // 2묶음 E — /recommend 자리별 지표 재료: 풀 안 백분위(구조 0.4 · 속도는 6편 중 t1이 몇째인가)
+    expect(picks[0].components.pctStructural).toBeCloseTo(0.4, 9);
+    expect(picks[4].components.pctVelocity).toBe(1); // 흐름 = 속도 최대
     expect(picks[3].components).toMatchObject({ centroidId: "A", taskAffinity: 0.6, methodAffinity: 0 });
     expect(picks.every((p) => p.components.slotFallback === undefined)).toBe(true);
   });

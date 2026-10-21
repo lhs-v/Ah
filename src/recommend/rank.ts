@@ -169,6 +169,7 @@ export function rankCandidates(profile: InterestProfile, candidates: readonly Ra
     interest: s.interest, similarity: s.similarity, structural: s.c.structural, velocity: s.velocity,
     centroidId: centroid?.id ?? null, centroidLabel: centroid?.label ?? null, centroidKind: centroid?.kind ?? null,
     sources: s.c.sources, taskAffinity: s.task.value, methodAffinity: s.method.value, titleOnly: s.c.titleOnly,
+    pctStructural: s.pctS, pctVelocity: s.pctV,
     ...(slotFallback ? { slotFallback } : {}),
   });
   const exploitReason = (s: Scored) =>

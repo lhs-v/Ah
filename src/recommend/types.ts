@@ -61,4 +61,7 @@ export type PickComponents = {
   slotFallback?: Exclude<RecommendSlot, "exploit">;
   /** 다른 방법 자리에서 LLM 가점(×1.5)을 받았으면 그 접근 한 줄(2묶음 A). 그 밖엔 없다. */
   llmApproach?: string;
+  /** 풀 안 백분위(0~1) — 구조 점수·인용 속도(2묶음 E: /recommend 자리별 지표 열 "구조 pct 72"·"속도 pct 85"). 칸이 생기기 전 행엔 없다. */
+  pctStructural?: number;
+  pctVelocity?: number;
 };

@@ -1,7 +1,8 @@
 // /recommend — 추천 드릴다운(2026-10-21 추천 스펙 §4·§6 · 1묶음 브리프 G · 2묶음 C). 견주기(표) 규격(홈 비율 설계 §2 "견주기(표)" 행): 본문 CONTENT_MAX_W·
 // 여백 PAGE_PAD · 행 TABLE_ROW_H · 숫자 열 우측 + tabular-nums. 표마다 같은 칸 문법(cell·numCell·headRow·bodyRow).
 //   머리: h1 · 측정 한 줄(지난 4묶음 수집률·무시율·자리별 수집률 — measureLine) · [새로 뽑기](잡 recommend 수동 회차 — /status/jobs [지금 실행]과 같은 부품)
-//   표 1 "이번 묶음": 자리 · 제목(새 탭) · 연도 · 인용 · 점수 · 이유 · 행동
+//   표 1 "이번 묶음": 자리 · 제목(새 탭) · 연도 · 인용 · 지표 · 이유 · 행동 — 지표는 자리마다 그 자리가 잰 값(pickMetric — 2묶음 E: 점수는 자리마다
+//   뜻이 달라 한 열에 섞지 않는다. 활용 "관심 · 구조 pct" · 다른 방법 "과제 / 방법 · 속도 pct" · 흐름 "속도/주 · 관심")
 //   표 2 "지난 묶음": 최근 8묶음 — 날짜 · 트리거 · 편 · 수집 · 무시 · 미처리
 //   표 3 "요인": 이번 묶음 각 편의 관심·구조·인용 속도·중심
 //   "원천별 보기"(2묶음 C — 옛 /gaps 흡수, next.config redirect /gaps → #src-gap): 추천 후보가 어디서 왔나를 원천마다 한 표 — 빈틈(#src-gap · 옛 /gaps
@@ -13,7 +14,7 @@ import { db } from "@/db/client";
 import { papers } from "@/db/schema";
 import { citationGaps, gapAnchorId } from "@/citations/gaps";
 import { loadBatchSummaries, loadLatestBatch, loadRecentPickRows, loadSourceRows, type SourceRow } from "@/recommend/store";
-import { MEASURE_BATCHES, measureLine } from "@/recommend/measure";
+import { MEASURE_BATCHES, measureLine, pickMetric } from "@/recommend/measure";
 import { SLOT_LABEL, TRIGGER_LABEL, outsideHref } from "@/recommend/vocab";
 import type { CentroidKind } from "@/recommend/types";
 import { backLabel, backLinkRedundant, backTarget } from "@/app/nav-back";
@@ -135,7 +136,7 @@ export default async function RecommendPage(props: { searchParams: Promise<{ fro
                 <th style={cell}>제목</th>
                 <th style={numCell}>연도</th>
                 <th style={numCell}>인용</th>
-                <th style={numCell}>점수</th>
+                <th style={numCell}>지표</th>
                 <th style={cell}>이유</th>
                 <th style={cell}>행동</th>
               </tr>
@@ -151,7 +152,7 @@ export default async function RecommendPage(props: { searchParams: Promise<{ fro
                   </td>
                   <td style={mutedNumCell}>{p.year ?? "—"}</td>
                   <td style={mutedNumCell}>{p.citationCount != null ? p.citationCount.toLocaleString() : "—"}</td>
-                  <td style={numCell}>{p.score.toFixed(2)}</td>
+                  <td style={{ ...numCell, whiteSpace: "nowrap" }} title={`점수 ${p.score.toFixed(2)}`}>{pickMetric(p.slot, p.components)}</td>
                   <td style={{ ...clipCell, color: "var(--muted)" }} title={p.reason}>{p.reason}</td>
                   <td style={cell}>
                     <PickActions row={{ id: p.id, s2Id: p.s2Id, arxivId: p.arxivId, title: p.title, action: p.action, paperId: p.paperId }} />

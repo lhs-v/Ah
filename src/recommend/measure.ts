@@ -4,6 +4,28 @@
  * 묶음이 기준 수(MEASURE_BATCHES)보다 적으면 그 사실을 앞에 적는다 — 비율이 몇 편에서 나왔는지 숨기지 않는다.
  */
 import { RECOMMEND_SLOTS, SLOT_LABEL, type RecommendAction, type RecommendSlot } from "./vocab";
+import type { PickComponents } from "./types";
+
+const f2 = (x: number) => x.toFixed(2);
+/** 백분위(0~1) → "72"(정수). 칸이 생기기 전(2묶음 E 이전) 행은 "—" — 지어내지 않는다. */
+const pctText = (x: number | undefined) => (x == null || !Number.isFinite(x) ? "—" : String(Math.round(x * 100)));
+
+/**
+ * /recommend "이번 묶음" 표의 자리별 지표 한 칸(2026-10-21 추천 2묶음 E) — 점수는 자리마다 뜻이 달라(흐름 = 인용 속도, 다른 방법 = 과제 축 × 속도)
+ * 한 열에 섞으면 견줄 수 없다. 그 자리가 실제로 잰 값을 그 자리의 말로 적는다(**순수**):
+ *   활용        "관심 0.56 · 구조 pct 72"            — 가중 관심 · 구조 점수의 풀 안 백분위
+ *   다른 방법   "과제 0.41 / 방법 0.12 · 속도 pct 85" — 과제 축 / 방법 축(가중 전 코사인) · 인용 속도 백분위
+ *   흐름        "속도 +15.5/주 · 관심 0.34"          — 주당 인용 증가 · 가중 관심
+ * 자리를 못 채워 활용으로 메운 편(slotFallback)은 slot = exploit이라 활용의 지표다.
+ */
+export function pickMetric(slot: RecommendSlot, c: Pick<PickComponents, "interest" | "taskAffinity" | "methodAffinity" | "velocity" | "pctStructural" | "pctVelocity">): string {
+  if (slot === "other_method") return `과제 ${f2(c.taskAffinity)} / 방법 ${f2(c.methodAffinity)} · 속도 pct ${pctText(c.pctVelocity)}`;
+  if (slot === "momentum") {
+    const v = c.velocity == null ? "—" : `${c.velocity >= 0 ? "+" : ""}${c.velocity.toFixed(1)}/주`;
+    return `속도 ${v} · 관심 ${f2(c.interest)}`;
+  }
+  return `관심 ${f2(c.interest)} · 구조 pct ${pctText(c.pctStructural)}`;
+}
 
 /** 측정 창 — 지난 4묶음(스펙 §6). */
 export const MEASURE_BATCHES = 4;

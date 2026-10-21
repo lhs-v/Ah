@@ -13,7 +13,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { backLabel, isInternalFrom } from "@/app/nav-back";
 import { TERM, tFull } from "@/app/terms";
-import { measureLine, MEASURE_BATCHES } from "@/recommend/measure";
+import { measureLine, MEASURE_BATCHES, pickMetric } from "@/recommend/measure";
 import { PickActions } from "@/app/recommend/pick-actions";
 import { RunJobButton } from "@/app/run-job-button";
 
@@ -51,10 +51,13 @@ describe("/recommend 페이지 구조", () => {
     expect(src).not.toMatch(/fontSize:\s*\d/);
     expect(src).not.toMatch(/marginTop:\s*\d{2}/);
   });
-  it("표 셋 — 이번 묶음(자리·제목·연도·인용·점수·이유·행동) · 지난 묶음(최근 8) · 요인(관심·구조·인용 속도·중심)", () => {
+  it("표 셋 — 이번 묶음(자리·제목·연도·인용·지표·이유·행동) · 지난 묶음(최근 8) · 요인(관심·구조·인용 속도·중심)", () => {
     for (const h of ["이번 묶음", "지난 묶음", "요인"]) expect(src).toContain(`<h2 style={h2}>${h}</h2>`);
     for (const th of ["자리", "제목", "이유", "행동", "날짜", "트리거", "중심"]) expect(src).toContain(`<th style={cell}>${th}</th>`);
-    for (const th of ["연도", "인용", "점수", "편", "수집", "무시", "미처리", "관심", "구조", "인용 속도(주)"]) expect(src).toContain(`<th style={numCell}>${th}</th>`);
+    for (const th of ["연도", "인용", "지표", "편", "수집", "무시", "미처리", "관심", "구조", "인용 속도(주)"]) expect(src).toContain(`<th style={numCell}>${th}</th>`);
+    // 2묶음 E — 점수는 자리마다 뜻이 달라 한 열에 섞지 않는다: 이번 묶음 표의 점수 열은 자리별 지표(숫자 우측·tabular-nums — numCell), 점수는 title로만
+    expect(src).not.toContain("<th style={numCell}>점수</th>");
+    expect(src).toContain("{pickMetric(p.slot, p.components)}");
     expect(src).toContain("const HISTORY_BATCHES = 8;");
     expect(src).toContain("<PickActions row={{");
   });
@@ -120,6 +123,22 @@ describe("measureLine — 측정 한 줄(스펙 §6)", () => {
   });
   it("4묶음이면 '지난 4묶음'", () => {
     expect(measureLine([row("momentum", "collected")], 4)).toBe("지난 4묶음(1편) — 수집 1편(100%) · 무시 0편(0%) · 자리별 수집 활용 — · 같은 과제·다른 방법 — · 흐름 1/1");
+  });
+});
+
+describe("pickMetric — 자리별 지표 한 칸(2묶음 E)", () => {
+  const c = { interest: 0.5612, taskAffinity: 0.4123, methodAffinity: 0.1199, velocity: 15.46, pctStructural: 0.718, pctVelocity: 0.852 };
+  it("활용 '관심 · 구조 pct' · 다른 방법 '과제 / 방법 · 속도 pct' · 흐름 '속도 +N/주 · 관심'", () => {
+    expect(pickMetric("exploit", c)).toBe("관심 0.56 · 구조 pct 72");
+    expect(pickMetric("other_method", c)).toBe("과제 0.41 / 방법 0.12 · 속도 pct 85");
+    expect(pickMetric("momentum", c)).toBe("속도 +15.5/주 · 관심 0.56");
+  });
+  it("칸이 생기기 전 행(백분위 없음)·속도 없음은 '—' — 지어내지 않는다 · 음의 속도는 부호 그대로", () => {
+    const old = { interest: 0.3, taskAffinity: 0.2, methodAffinity: 0, velocity: null };
+    expect(pickMetric("exploit", old)).toBe("관심 0.30 · 구조 pct —");
+    expect(pickMetric("other_method", old)).toBe("과제 0.20 / 방법 0.00 · 속도 pct —");
+    expect(pickMetric("momentum", old)).toBe("속도 — · 관심 0.30");
+    expect(pickMetric("momentum", { ...old, velocity: -2.04 })).toBe("속도 -2.0/주 · 관심 0.30");
   });
 });
 
