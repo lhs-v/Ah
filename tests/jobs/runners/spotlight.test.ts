@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { runSpotlight, spotlightHasWork, type SpotlightRunSummary } from "@/spotlight/run";
 import { COLLECTORS } from "@/spotlight/collectors";
 import { spotlightRunners } from "@/jobs/runners/spotlight";
+import { refreshInterestProfile } from "@/recommend/profile";
 import { mkCtx } from "./ctx-fixture";
 
 vi.mock("@/spotlight/run", async (orig) => ({
@@ -14,6 +15,8 @@ vi.mock("@/spotlight/run", async (orig) => ({
   runSpotlight: vi.fn(),
   spotlightHasWork: vi.fn(),
 }));
+// 말단 곁일 — 관심 모델 매일 갱신(추천 스펙 §5). 회차 결과를 바꾸지 않는다.
+vi.mock("@/recommend/profile", () => ({ refreshInterestProfile: vi.fn() }));
 
 const dummyDb = {};
 beforeEach(() => { vi.clearAllMocks(); });
@@ -65,6 +68,30 @@ describe("spotlight 잡", () => {
     const r = await spotlightRunners.runRound!(mkCtx(dummyDb, "spotlight"));
     expect(r).toMatchObject({ status: "failed", unitCount: 0, counters: { failedCollectors: COLLECTORS.length } });
     expect(r.error).toBe(`수집기 전부 실패(${COLLECTORS.length}) — ${COLLECTORS[COLLECTORS.length - 1].name}: db down`);
+  });
+
+  it("성공 회차 끝에 관심 모델을 갱신한다(ctx.embed 그대로) — 갱신이 실패해도 회차는 ok·결과 그대로, 로그 한 줄", async () => {
+    vi.mocked(runSpotlight).mockResolvedValue(summary());
+    const ctx = mkCtx(dummyDb, "spotlight");
+    await spotlightRunners.runRound!(ctx);
+    expect(vi.mocked(refreshInterestProfile)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(refreshInterestProfile).mock.calls[0][0]).toBe(dummyDb);
+    expect(vi.mocked(refreshInterestProfile).mock.calls[0][2]).toEqual({ embed: ctx.embed });
+
+    vi.mocked(refreshInterestProfile).mockRejectedValueOnce(new Error("ollama down"));
+    const ctx2 = mkCtx(dummyDb, "spotlight");
+    const r = await spotlightRunners.runRound!(ctx2);
+    expect(r).toEqual({
+      status: "ok", unitCount: 1,
+      counters: { collected: 12, kept: 10, inserted: 3, updated: 7, expired: 2, failedCollectors: 0 },
+    });
+    expect(ctx2.logs).toContain("관심 모델 갱신 실패: ollama down");
+  });
+
+  it("회차가 실패하면 관심 모델을 갱신하지 않는다", async () => {
+    vi.mocked(runSpotlight).mockRejectedValue(new Error("db down"));
+    await spotlightRunners.runRound!(mkCtx(dummyDb, "spotlight"));
+    expect(vi.mocked(refreshInterestProfile)).not.toHaveBeenCalled();
   });
 
   it("회차가 던지면 failed + 사유(러너는 던지지 않는다)", async () => {

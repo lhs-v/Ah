@@ -9,10 +9,14 @@
  * 그 수집기의 종류는 회차가 이미 건너뛰고 만료에서도 뺐다. 건수는 counters.failedCollectors, 마지막 실패 수집기의 이름·사유는
  * lastError(이력 "마지막 실패:"), 건마다 로그 한 줄. partial로 닫으면 ok가 아니라 1단계 백오프만 받은 채 같은 고장을 다시
  * 두드린다. 수집기가 **전부** 실패하면 failed(회차 잡이라 jobBackoffUntil이 걸린다). runRound는 던지지 않는다.
+ *
+ * 말단 곁일(2026-10-21 추천 스펙 §5): 성공 회차 끝에 관심 모델(src/recommend/profile.ts)을 다시 계산해 캐시에 쓴다 — 실패는 로그 한 줄뿐,
+ * 회차 결과(status·counters)를 바꾸지 않는다.
  */
 import { COLLECTORS } from "@/spotlight/collectors";
 import { runSpotlight, spotlightHasWork, type SpotlightRunSummary } from "@/spotlight/run";
 import { formatRunError } from "@/ops/job-runs";
+import { refreshInterestProfile } from "@/recommend/profile";
 import type { JobRunners } from "./types";
 
 /** 요약 → 카운터(전부 숫자 — runners/types.ts 계약). 키는 SpotlightRunSummary 그대로(이력 요약 표 summary.ts가 그 keyof에 묶인다). */
@@ -51,6 +55,8 @@ export const spotlightRunners: JobRunners = {
       }
       ctx.log(`스포트라이트 완료 — 후보 ${s.collected}·카드 ${s.kept}·새 ${s.inserted}·유지 ${s.updated}·만료 ${s.expired}`
         + (failed > 0 ? `·건너뜀 ${s.failedCollectors.join(", ")}` : ""));
+      // 관심 모델 매일 갱신(추천 스펙 §0·§5 — 관심은 하루 단위로 바뀐다). 실패해도 회차는 성공이다 — 로그 한 줄만(다음 회차·recommend 잡이 다시 만든다).
+      try { await refreshInterestProfile(ctx.db, new Date(), { embed: ctx.embed }); } catch (e) { ctx.log(`관심 모델 갱신 실패: ${formatRunError(e)}`); }
       return { status: "ok", unitCount: 1, counters, ...(lastText ? { lastError: `수집기 ${lastText}` } : {}) };
     } catch (e) {
       const error = formatRunError(e);
