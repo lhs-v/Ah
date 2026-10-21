@@ -5,7 +5,7 @@
  *   ⑥ 빈 프로필 = 구조 점수만 · ⑦ 제목만 0.8배 · 백분위
  */
 import { describe, it, expect } from "vitest";
-import { percentile, rankCandidates, velocityOf, type RankCandidate } from "@/recommend/rank";
+import { MIN_VELOCITY_INTERVAL_DAYS, percentile, rankCandidates, velocityOf, type RankCandidate } from "@/recommend/rank";
 import type { Centroid, InterestProfile } from "@/recommend/types";
 
 const NOW = new Date("2026-10-21T12:00:00Z");
@@ -134,6 +134,13 @@ describe("velocityOf — 두 갈래", () => {
     const counted = NOW;
     const prev = new Date(NOW.getTime() - 14 * 86_400_000);
     expect(velocityOf({ citationCount: 120, prevCitationCount: 100, countedAt: counted, prevCountedAt: prev, year: 2020 }, NOW)).toBeCloseTo(10, 9);
+  });
+  it("두 관측이 6일 미만이면 믿지 않고 연평균으로(2026-10-21 실사고: 1.7시간 간격·원천이 다른 두 값으로 주 +11,910)", () => {
+    expect(MIN_VELOCITY_INTERVAL_DAYS).toBe(6);
+    const prev = new Date(NOW.getTime() - 1.7 * 3_600_000);
+    expect(velocityOf({ citationCount: 1160, prevCitationCount: 1037, countedAt: NOW, prevCountedAt: prev, year: 2025 }, NOW)).toBeCloseTo(1160 / 1 / WEEKS_PER_YEAR, 9);
+    const sixDays = new Date(NOW.getTime() - 6 * 86_400_000);
+    expect(velocityOf({ citationCount: 1160, prevCitationCount: 1100, countedAt: NOW, prevCountedAt: sixDays, year: 2025 }, NOW)).toBeCloseTo(60 / (6 / 7), 9);
   });
   it("없으면 연평균을 주로 — citation_count / max(1, 연수) / 연당 주 수 · 인용 수나 연도가 없으면 null", () => {
     expect(velocityOf({ citationCount: 52, prevCitationCount: null, countedAt: null, prevCountedAt: null, year: 2024 }, NOW)).toBeCloseTo(52 / 2 / WEEKS_PER_YEAR, 9);

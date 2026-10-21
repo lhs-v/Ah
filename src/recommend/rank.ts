@@ -71,10 +71,17 @@ export const LLM_HINT_FACTOR = 1.5;
 const WEEK_MS = 7 * 86_400_000;
 const WEEKS_PER_YEAR = 365.25 / 7;
 
-/** 인용 속도(주당). 앞 관측이 있으면 두 관측의 차 / 주 수, 없으면 연평균을 주로 환산. 인용 수가 없거나 연도도 없으면 null. */
+/** 두 관측으로 속도를 재려면 이만큼은 떨어져 있어야 한다(일). 2026-10-21 실사고: 1묶음 회차(02:03)와 2묶음 회차(03:47) 사이 1.7시간에
+ *  인용 수가 1,037 → 1,160으로 뛰었는데(앞 값은 참고문헌 표의 묵은 값, 뒤 값은 S2 일괄 조회의 현재 값 — 원천이 다르다) 0.01주로 나눠
+ *  "주 +11,910"이 흐름 자리를 차지했다. 6일 미만이면 두 관측을 믿지 않고 연평균 근사로 돌아간다. */
+export const MIN_VELOCITY_INTERVAL_DAYS = 6;
+
+/** 인용 속도(주당). 앞 관측이 MIN_VELOCITY_INTERVAL_DAYS 이상 떨어져 있으면 두 관측의 차 / 주 수, 아니면 연평균을 주로 환산.
+ *  인용 수가 없거나 연도도 없으면 null. */
 export function velocityOf(c: Pick<RankCandidate, "citationCount" | "prevCitationCount" | "countedAt" | "prevCountedAt" | "year">, now: Date): number | null {
   if (c.citationCount == null) return null;
-  if (c.prevCitationCount != null && c.prevCountedAt && c.countedAt && c.countedAt.getTime() > c.prevCountedAt.getTime()) {
+  if (c.prevCitationCount != null && c.prevCountedAt && c.countedAt
+    && c.countedAt.getTime() - c.prevCountedAt.getTime() >= MIN_VELOCITY_INTERVAL_DAYS * 86_400_000) {
     const weeks = (c.countedAt.getTime() - c.prevCountedAt.getTime()) / WEEK_MS;
     return (c.citationCount - c.prevCitationCount) / weeks;
   }
