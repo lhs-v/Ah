@@ -11,7 +11,7 @@ import { describe, it, expect, vi } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
 import {
   anchors, authorIdentityRevisions, authors, citations, entityRevisions, highlights, institutionAliasRevisions, institutionAliases, jobRuns,
-  methodRevisions, methods, paperEvents, papers, spotlightCards,
+  methodRevisions, methods, paperEvents, papers, recommendationBatches, recommendations, spotlightCards,
 } from "@/db/schema";
 import { EXPIRED_KEEP_DAYS, SPOTLIGHT_STALE_MS, runSpotlight, spotlightHasWork } from "@/spotlight/run";
 import { bumpVisit, expireMissing, listCards, markSeen, setCardStatus, upsertCards } from "@/spotlight/store";
@@ -398,6 +398,17 @@ describe("spotlightHasWork — 원천 새 행 ∨ 성공 회차 없음 ∨ 24시
       await db.insert(citations).values({
         citingId: await paper(db), citedId: await paper(db), origin: "local", status: "rejected",
         signals: { decidedBy: "llm" }, decidedAt: at,
+      });
+    }],
+    // 이번 주 추천(weekly_pick — 2026-10-21): 새 묶음(카드가 생긴다) · 편 처리(남은 편 수가 바뀌고 다 처리하면 닫힌다).
+    ["recommendation_batches 새 묶음", async (db, at) => {
+      await db.insert(recommendationBatches).values({ trigger: "weekly", profile: { computedAt: at.toISOString(), centroids: [] }, poolSize: 1, createdAt: at });
+    }],
+    ["recommendations 처리(acted_at)", async (db, at) => {
+      const [b] = await db.insert(recommendationBatches).values({ trigger: "weekly", profile: { computedAt: at.toISOString(), centroids: [] }, poolSize: 1, createdAt: new Date(at.getTime() - 24 * HOUR) }).returning();
+      await db.insert(recommendations).values({
+        batchId: b.id, position: 0, s2Id: "s", title: "t", slot: "exploit", score: 1, reason: "r", action: "dismissed", actedAt: at,
+        components: { interest: 0, similarity: 0, structural: 0, velocity: null, centroidId: null, centroidLabel: null, centroidKind: null, sources: { kinds: [], citers: 0, citedBy: 0, seedPaperId: null }, taskAffinity: 0, methodAffinity: 0, titleOnly: false },
       });
     }],
   ];

@@ -24,7 +24,7 @@ import { and, desc, eq, gt, inArray, isNotNull, ne, notInArray, or } from "drizz
 import type { Db } from "@/db/client";
 import {
   authorIdentityRevisions, authors, citations, entityRevisions, highlights, institutionAliasRevisions, jobRuns, methodRevisions, paperCaptures,
-  paperEvents, papers,
+  paperEvents, papers, recommendationBatches, recommendations,
 } from "@/db/schema";
 import { CITATION_LLM_DECIDED } from "@/citations/awaiting";
 import { COLLECTORS } from "@/spotlight/collectors";
@@ -130,8 +130,8 @@ export async function runSpotlight(
 }
 
 /**
- * 돌 일이 있나 — 성공 회차가 없다 ∨ 마지막 성공 회차 **시작**에서 24시간이 지났다 ∨ 그 시작 뒤 원천 표 여덟(아래 일곱 + 2026-10-19
- * 대화 포착 원장 paper_captures 중 논문에 이어진 행)에
+ * 돌 일이 있나 — 성공 회차가 없다 ∨ 마지막 성공 회차 **시작**에서 24시간이 지났다 ∨ 그 시작 뒤 원천 표 열(아래 일곱 + 2026-10-19
+ * 대화 포착 원장 paper_captures 중 논문에 이어진 행 + 2026-10-21 추천 묶음 recommendation_batches 새 행·recommendations 처리 행)에
  * **카드를 바꿀 수 있는** 새 행이 있다(R34·R45 — 각 수집기가 카드로 읽는 행과 그 행을 되돌리는 행):
  *   method_revisions 전부 · entity_revisions 중 definition_change가 읽는 행 = 개념·태스크의 정의 절 update·user_edit
  *   (술어는 library.ts definitionRevisionRows 한 벌 — 사람이 그날 마지막으로 고치면 그날 카드가 빠진다, afterLastHuman) ·
@@ -179,6 +179,9 @@ export async function spotlightHasWork(db: Db, now: Date): Promise<boolean> {
     // 되돌리기는 카드를 그 자리에서 닫는다(src/capture/actions.ts) · 인박스 재시도가 이은 행은 captured_at이 옛 시각이라 24시간 쪽.
     () => db.select({ id: paperCaptures.id }).from(paperCaptures)
       .where(and(gt(paperCaptures.capturedAt, since), isNotNull(paperCaptures.paperId))).limit(1),
+    // 이번 주 추천(weekly_pick — 2026-10-21 추천 2묶음 C): 새 묶음(카드가 생긴다) · 편 처리(남은 편 수가 바뀌고, 다 처리하면 카드가 닫힌다).
+    () => db.select({ id: recommendationBatches.id }).from(recommendationBatches).where(gt(recommendationBatches.createdAt, since)).limit(1),
+    () => db.select({ id: recommendations.id }).from(recommendations).where(gt(recommendations.actedAt, since)).limit(1),
   ];
   for (const probe of probes) if ((await probe()).length > 0) return true;
   return false;
