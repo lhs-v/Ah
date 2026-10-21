@@ -23,13 +23,16 @@ export type Centroid = {
   at: string | null;
 };
 
-/** 관심 모델(스펙 §1) — mean = 서재 임베딩 평균(원 척도), centroids = 중심 묶음. 중심이 0개면 빈 프로필(구조 점수만으로 뽑는다). */
-export type InterestProfile = { computedAt: string; model: string; mean: number[]; centroids: Centroid[] };
+/** 관심 모델(스펙 §1) — mean = 서재 임베딩 평균(원 척도), centroids = 중심 묶음. 중심이 0개면 빈 프로필(구조 점수만으로 뽑는다).
+ *  newTopics(2묶음 B — 스펙 §0 주제 트리거) = 계산 때 "새 주제"로 판정된 포착 주제 중심 id(profile.ts NEW_TOPIC_*). 칸이 생기기 전의 캐시엔 없다. */
+export type InterestProfile = { computedAt: string; model: string; mean: number[]; centroids: Centroid[]; newTopics?: string[] };
 
 /** 묶음에 남기는 프로필 스냅숏(recommendation_batches.profile) — 벡터는 빼고 중심·가중만(재현·진단용 — 한 묶음 수 KB). */
 export type ProfileSnapshot = {
   computedAt: string;
   centroids: { id: string; kind: CentroidKind; label: string; weight: number; papers: number }[];
+  /** 주제 트리거 묶음(2묶음 B)이 순위에 쓴 중심 하나 — 그 중심만으로 뽑았다. 그 밖의 묶음엔 없다. */
+  focus?: string;
 };
 
 /** LLM 가점(2묶음 A — 스펙 §5b, recommendation_candidates.llm_hint) — 그 과제의 서재 방법과 **다른** 접근인가(otherApproach)와 그 접근 한 줄

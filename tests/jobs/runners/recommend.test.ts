@@ -7,11 +7,13 @@
 import { describe, it, expect } from "vitest";
 import { desc, eq } from "drizzle-orm";
 import {
-  anchors, embeddings, interestProfile, jobRuns, paperReferences, papers, paperTasks, recommendationBatches, recommendationCandidates, recommendations, tasks,
+  anchors, embeddings, interestProfile, jobRuns, paperCaptures, paperReferences, papers, paperTasks, recommendationBatches, recommendationCandidates,
+  recommendations, tasks,
 } from "@/db/schema";
 import { createTestDb, type TestDb } from "../../helpers/db";
 import { embedModelName } from "@/embeddings/model";
 import { LimitError } from "@/notes/llm-limit";
+import { refreshInterestProfile } from "@/recommend/profile";
 import { createRecommendRunners } from "@/jobs/runners/recommend";
 import type { S2CandidatePaper } from "@/ingest/semantic-scholar";
 import { mkCtx, reply, scriptedLlm } from "./ctx-fixture";
@@ -161,5 +163,84 @@ describe("recommend 잡", () => {
     expect(out.unitCount).toBe(0);
     expect(typeof out.error).toBe("string");
     expect(ctx.logs.some((l) => l.startsWith("실패 추천"))).toBe(true);
+  });
+});
+
+/** 데몬이 회차 끝에 남기는 job_runs 행(이 테스트는 데몬 없이 러너만 돌린다 — 판정 재료를 손으로 적는다). */
+async function recordRun(db: TestDb, startedAt: Date, counters: Record<string, number>) {
+  await db.insert(jobRuns).values({ job: "recommend", startedAt, finishedAt: startedAt, status: "ok" as const, summary: counters });
+}
+const actAll = async (db: TestDb) => { await db.update(recommendations).set({ action: "dismissed", actedAt: NOW }); };
+
+describe("recommend 트리거(2묶음 B — hasWork 데이터 조건)", () => {
+  it("소비 — 최신 묶음을 다 처리하면 풀 재사용 회차(S2·검색·LLM 0) · 묶음 consumed · 주 2회 상한 · 같은 묶음에 두 번 안 돈다", async () => {
+    const { db } = await world();
+    const { r, rec, searched } = runners();
+    const ctx = mkCtx(db, "recommend", { embed });
+    const first = await r.runRound!(ctx);
+    await recordRun(db, NOW, first.counters); // 전체 회차 — 7일 시계가 선다
+    expect(await r.hasWork(ctx)).toBe(0); // 묶음이 처리 안 됐다
+    await actAll(db);
+    expect(await r.hasWork(ctx)).toBe(1);
+    const [s2Before, searchBefore] = [rec.length, searched.length];
+    const c1 = await r.runRound!(ctx);
+    expect(c1.counters).toMatchObject({ consumedRound: 1, poolRefreshed: 0, s2Calls: 0, searchCalls: 0, hintCalls: 0, picks: 1 });
+    expect([rec.length, searched.length]).toEqual([s2Before, searchBefore]);
+    const [latest] = await batches(db);
+    expect(latest.trigger).toBe("consumed");
+    const shown = await db.select().from(recommendations).where(eq(recommendations.batchId, latest.id));
+    expect(shown.map((x) => x.s2Id)).toEqual(["G3"]); // 무시한 G1·G2는 제외 갱신(syncExclusions)으로 빠진다
+    expect(await r.hasWork(ctx)).toBe(0);
+    await actAll(db);
+    // 두 번째 소비 회차 — 뽑을 편이 0이라 묶음이 안 생긴다. 데몬이 남긴 시도 기록이 같은 묶음 위에 다시 도는 것을 막는다.
+    const c2 = await r.runRound!(ctx);
+    expect(c2.counters).toMatchObject({ consumedRound: 1, picks: 0 });
+    await recordRun(db, new Date(NOW.getTime() + 3_600_000), c2.counters);
+    expect(await r.hasWork(ctx)).toBe(0);
+  });
+
+  it("소비 상한 — 최근 7일 consumed 묶음이 2개면 다 처리해도 안 돈다", async () => {
+    const { db } = await world();
+    const { r } = runners();
+    const ctx = mkCtx(db, "recommend", { embed });
+    await recordRun(db, NOW, (await r.runRound!(ctx)).counters);
+    const snap = { computedAt: NOW.toISOString(), centroids: [] };
+    await db.insert(recommendationBatches).values([
+      { trigger: "consumed", profile: snap, poolSize: 1, createdAt: new Date(NOW.getTime() - 2 * DAY) },
+      { trigger: "consumed", profile: snap, poolSize: 1, createdAt: new Date(NOW.getTime() - DAY) },
+    ]);
+    await actAll(db);
+    expect(await r.hasWork(ctx)).toBe(0);
+  });
+
+  it("새 주제 — 관심 캐시의 newTopics → 그 주제만 검색 1회 · 그 중심만으로 3편(topic · focus) · 주 1회", async () => {
+    const { db } = await world();
+    // 주제의 이유·검색 결과("Mem")는 축 2, 서재·빈틈은 축 0 — 앵커와 먼 새 주제
+    const embed3 = async (t: string) => (t.includes("Mem") || t.includes("이유") ? [0, 0, 1] : [1, 0, 0]);
+    const mem = (i: number): S2CandidatePaper => ({ s2Id: `M${i}`, title: `Mem ${i}`, abstract: "Mem abs", year: 2026, citationCount: i, arxivId: null, firstAuthor: `A${i}` });
+    const { r, rec, searched } = runners([mem(1), mem(2), mem(3), mem(4)]);
+    const ctx = mkCtx(db, "recommend", { embed: embed3 });
+    await recordRun(db, NOW, (await r.runRound!(ctx)).counters); // 전체 회차(주제 없음 — 검색은 앵커 이름)
+    await actAll(db);
+    const [pb] = await db.select().from(papers).where(eq(papers.s2Id, "SB"));
+    await db.insert(paperCaptures).values([1, 2, 3].map((i) => ({ paperId: pb.id, refRaw: `c${i}`, resolvedBy: "arxiv" as const, why: "이유", topic: "메모리", capturedAt: NOW })));
+    await refreshInterestProfile(db, new Date(NOW.getTime() + 60_000), { embed: embed3 }); // 매일 스포트라이트 회차 말단이 하는 일
+    const before = { rec: rec.length, searched: searched.length };
+    expect(await r.hasWork(ctx)).toBe(1);
+    const out = await r.runRound!(ctx);
+    expect(out.counters).toMatchObject({ topicRound: 1, consumedRound: 0, poolRefreshed: 0, s2Calls: 1, searchCalls: 1, picks: 3, hintCalls: 0 });
+    expect(rec.length).toBe(before.rec); // S2 추천·상세 0
+    expect(searched.slice(before.searched)).toEqual(["메모리"]);
+    const [latest] = await batches(db);
+    expect(latest).toMatchObject({ trigger: "topic" });
+    expect(latest.profile.focus).toBe("topic:메모리");
+    const rows = await db.select().from(recommendations).where(eq(recommendations.batchId, latest.id)).orderBy(recommendations.position);
+    expect(rows.map((x) => x.slot)).toEqual(["exploit", "exploit", "exploit"]);
+    expect(rows.every((x) => x.components.centroidId === "topic:메모리")).toBe(true);
+    // 주 1회 — 처리해도 7일 안 주제 회차가 있으면 주제 조건은 서지 않는다(남는 것은 소비 조건)
+    await recordRun(db, new Date(NOW.getTime() + 3_600_000), out.counters);
+    await actAll(db);
+    const next = await r.runRound!(ctx);
+    expect(next.counters).toMatchObject({ topicRound: 0, consumedRound: 1 });
   });
 });

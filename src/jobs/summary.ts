@@ -137,6 +137,7 @@ type RecommendCounters = {
   candidates: number; added: number; embedded: number; s2Calls: number; picks: number; slotFallbacks: number; skippedUnconsumed: number;
   fetched: number; s2Failed: number; embedFailed: number; budgetHit: number; profileRebuilt: number;
   searchCalls: number; searched: number; poolRefreshed: number; hintCalls: number; hinted: number; hintFailed: number;
+  consumedRound: number; topicRound: number;
 };
 const RECOMMEND: Vocab<RecommendCounters> = [
   ["slotFallbacks", "자리 대체"], ["added", "새 후보"], ["searched", "검색 후보"], ["fetched", "초록"], ["embedded", "임베딩"], ["s2Calls", "S2 호출"],
@@ -145,7 +146,11 @@ const RECOMMEND: Vocab<RecommendCounters> = [
 function recommendHead(s: Record<string, unknown>): string[] {
   const c = s as Loose<RecommendCounters>;
   if (typeof c.candidates !== "number") return [];
-  const parts = [`후보 ${c.candidates}`];
+  const parts: string[] = [];
+  // 2묶음 B — 트리거 회차(풀을 다시 채우지 않는다)는 무엇이었는지를 먼저 말한다.
+  if (typeof c.consumedRound === "number" && c.consumedRound > 0) parts.push("소비 회차(풀 재사용)");
+  if (typeof c.topicRound === "number" && c.topicRound > 0) parts.push("주제 회차");
+  parts.push(`후보 ${c.candidates}`);
   if (typeof c.skippedUnconsumed === "number" && c.skippedUnconsumed > 0) parts.push("처리 안 된 묶음 — 새로 안 뽑음");
   else parts.push(`묶음 ${typeof c.picks === "number" ? c.picks : 0}편`);
   if (typeof c.budgetHit === "number" && c.budgetHit > 0) parts.push("S2 예산 소진");

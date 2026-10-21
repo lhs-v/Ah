@@ -52,7 +52,8 @@ export type RankedPick = {
 
 export type SlotCounts = { exploit: number; otherMethod: number; momentum: number };
 export const DEFAULT_SLOTS: SlotCounts = { exploit: 3, otherMethod: 1, momentum: 1 };
-export type RankOpts = { now: Date; slots?: SlotCounts; tz?: string };
+/** maxPerCentroid — 같은 중심 상한 덮어쓰기(2묶음 B 주제 트리거 회차: 중심이 하나뿐이라 기본 2면 3편을 못 채운다). */
+export type RankOpts = { now: Date; slots?: SlotCounts; tz?: string; maxPerCentroid?: number };
 
 /** §5b 문턱 — 과제 축 하한 · 방법 축 상한 비율 · 흐름의 관심 하한 · 최근 연수. */
 export const OTHER_TASK_MIN = 0.15;
@@ -153,9 +154,10 @@ export function rankCandidates(profile: InterestProfile, candidates: readonly Ra
   const picked = new Set<string>();
   const perCentroid = new Map<string, number>();
   const perAuthor = new Map<string, number>();
+  const maxPerCentroid = opts.maxPerCentroid ?? MAX_PER_CENTROID;
   const fits = (s: Scored, centroidId: string | null) =>
     !picked.has(s.c.s2Id)
-    && (centroidId == null || (perCentroid.get(centroidId) ?? 0) < MAX_PER_CENTROID)
+    && (centroidId == null || (perCentroid.get(centroidId) ?? 0) < maxPerCentroid)
     && (s.c.firstAuthor == null || (perAuthor.get(s.c.firstAuthor) ?? 0) < MAX_PER_AUTHOR);
   const take = (s: Scored, centroidId: string | null) => {
     picked.add(s.c.s2Id);

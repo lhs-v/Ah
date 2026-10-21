@@ -11,7 +11,8 @@ import { createTestDb } from "../helpers/db";
 import { embedModelName } from "@/embeddings/model";
 import { fmtYmd } from "@/app/format-time";
 import {
-  TOPIC_WEIGHT_MAX, buildInterestProfile, loadInterestProfile, methodAffinity, saveInterestProfile, scoreInterest, taskAffinity, topicWeight,
+  NEW_TOPIC_MIN_CAPTURES, TOPIC_WEIGHT_MAX, buildInterestProfile, loadInterestProfile, methodAffinity, newTopicsOf, saveInterestProfile, scoreInterest,
+  taskAffinity, topicWeight,
 } from "@/recommend/profile";
 
 describe("topicWeight — 포착 수는 log로, 상한은 앵커 둘 몫(2026-10-21 실DB: 한 대화 76편이 7.2로 앵커를 압도)", () => {
@@ -113,6 +114,16 @@ describe("buildInterestProfile", () => {
     expect(p.computedAt).toBe(NOW.toISOString());
   });
 
+  it("새 주제(2묶음 B) — 72시간 안 3행 이상 ∧ 앵커·다른 주제와 모두 cos ≤ 0.2면 newTopics · 2행이면 아니다", async () => {
+    const { db, id } = await world();
+    const cap = (refRaw: string, days: number) => ({ paperId: id.pC, refRaw, resolvedBy: "arxiv" as const, why: "이유", topic: "메모리", capturedAt: ago(days) });
+    await db.insert(paperCaptures).values([cap("a", 0.5), cap("b", 1), cap("old", 4)]); // 72시간 안 둘 + 밖 하나
+    expect((await buildInterestProfile(db, NOW, fakeEmbed())).newTopics).toEqual([]);
+    await db.insert(paperCaptures).values(cap("c", 2));
+    // 주제 벡터 −0.5·−0.5·1.25 는 두 앵커(pA·pB − μ)와 음의 코사인 — 기존 관심과 멀다(최근 서재·행동과는 견주지 않는다)
+    expect((await buildInterestProfile(db, NOW, fakeEmbed())).newTopics).toEqual(["topic:메모리"]);
+  });
+
   it("이유 임베딩 실패 = 그 주제는 논문 평균만(던지지 않는다)", async () => {
     const { db, id } = await world();
     await db.insert(paperCaptures).values({ paperId: id.pC, refRaw: "c", resolvedBy: "arxiv", why: "이유", topic: "메모리", capturedAt: ago(1) });
@@ -168,6 +179,23 @@ describe("scoreInterest — 최대 규칙(스펙 §1)", () => {
     const m = methodAffinity(PROFILE, v);
     expect(m.centroid!.id).toBe("recent");
     expect(m.value).toBeCloseTo(1.2 / (Math.sqrt(1.04) * Math.sqrt(2)), 9);
+  });
+});
+
+describe("newTopicsOf — 새 주제 판정(순수 · 2묶음 B)", () => {
+  const T = (id: string, vector: number[]) => c(id, "topic", vector, 1);
+  it("72시간 안 3행 문턱 · 앵커(태스크·개념)·다른 주제와 cos ≤ 0.2 · 최근 서재·행동과는 견주지 않는다", () => {
+    const base = [c("task", "anchor_task", [1, 0, 0], 1), c("concept", "anchor_concept", [0, 1, 0], 1), c("recent", "recent", [0, 0, 1], 0.5)];
+    const near = T("t:near", [0.3, 0, -1]); // task와 cos ≈ 0.287 > 0.2
+    const edge = T("t:edge", [0.19, 0, 0.98]); // task와 cos ≈ 0.19 — 문턱 아래(near와는 음의 코사인)
+    const fresh = T("t:fresh", [0, 0, 1]); // recent와 같은 방향이어도 새 주제
+    const few = T("t:few", [0, -1, 0]);
+    const counts = new Map([["t:near", 5], ["t:edge", 3], ["t:fresh", 3], ["t:few", 2]]);
+    expect(newTopicsOf([...base, near, edge, few], counts)).toEqual(["t:edge"]);
+    expect(newTopicsOf([...base, fresh], counts)).toEqual(["t:fresh"]);
+    // 새 주제끼리 가까우면 둘 다 아니다(다른 주제도 기존 관심이다)
+    expect(newTopicsOf([...base, fresh, T("t:twin", [0, 0.1, 1])], new Map([["t:fresh", 3], ["t:twin", 3]]))).toEqual([]);
+    expect(NEW_TOPIC_MIN_CAPTURES).toBe(3);
   });
 });
 

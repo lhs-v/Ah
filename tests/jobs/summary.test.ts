@@ -199,6 +199,11 @@ describe("summarizeRun — 잡별 라벨 표", () => {
     // 2묶음 A — 검색 후보·다른 접근(LLM 가점)·가점 실패. searchCalls·hintCalls·poolRefreshed는 싣지 않는다(S2 호출·LLM 호출 칸이 이미 센다 · 시계 표지)
     expect(summarizeRun("recommend", { ...base, searchCalls: 2, searched: 9, poolRefreshed: 1, hintCalls: 2, hinted: 1, hintFailed: 1, llmClaude: 2 }, 1))
       .toBe("회차 1 · 후보 42 · 묶음 5편 · 자리 대체 1 · 새 후보 7 · 검색 후보 9 · 초록 5 · 임베딩 5 · S2 호출 12 · 다른 접근 1 · 가점 실패 1");
+    // 2묶음 B — 트리거 회차는 무엇이었는지를 먼저(풀을 다시 채우지 않는다)
+    const zero = { ...base, added: 0, embedded: 0, s2Calls: 0, fetched: 0, slotFallbacks: 0, profileRebuilt: 0 };
+    expect(summarizeRun("recommend", { ...zero, consumedRound: 1, topicRound: 0, picks: 4 }, 1)).toBe("회차 1 · 소비 회차(풀 재사용) · 후보 42 · 묶음 4편");
+    expect(summarizeRun("recommend", { ...zero, topicRound: 1, picks: 3, searched: 20, s2Calls: 1 }, 1))
+      .toBe("회차 1 · 주제 회차 · 후보 42 · 묶음 3편 · 검색 후보 20 · S2 호출 1");
   });
 
   it("구 notes 행: 네 큐·공급자 칸을 구 순서 그대로 읽는다(과거 행 판독)", () => {

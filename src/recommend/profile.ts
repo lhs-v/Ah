@@ -43,6 +43,16 @@ export const TOPIC_WEIGHT_MAX = 2.0;
 export function topicWeight(captures: number, ageDays: number): number {
   return Math.min(TOPIC_WEIGHT_MAX, 1 + Math.log2(Math.max(1, captures))) * 2 ** (-Math.max(0, ageDays) / TOPIC_HALF_LIFE_DAYS);
 }
+/**
+ * 새 주제(스펙 §0 주제 트리거 · 2묶음 B) — 포착 주제 중심 중 최근 NEW_TOPIC_WINDOW_HOURS(72시간) 안 포착이 NEW_TOPIC_MIN_CAPTURES(3)행 이상이고
+ * **기존 관심 중심 전부**와 centered cosine ≤ NEW_TOPIC_MAX_COS(0.2)인 것. 비교 대상은 앵커(태스크·개념)와 다른 포착 주제다 — 최근 서재·행동 중심은
+ * 같은 포착 논문이 막 들어와 섞인 평균이라(새 주제의 논문이 곧 "최근 서재"다) 견주면 새 주제가 늘 가깝게 나온다.
+ * 판정은 계산 때 한 번(InterestProfile.newTopics) — recommend 잡의 hasWork가 그 칸을 읽는다(스펙 §5 "데몬 틱에서 조건을 보고").
+ */
+export const NEW_TOPIC_WINDOW_HOURS = 72;
+export const NEW_TOPIC_MIN_CAPTURES = 3;
+export const NEW_TOPIC_MAX_COS = 0.2;
+const NEW_TOPIC_COMPARE_KINDS: readonly CentroidKind[] = ["anchor_task", "anchor_concept", "topic"];
 /** 주제 라벨(topic이 없는 날짜 묶음) — 첫 이유 문장 앞 몇 자. */
 const TOPIC_LABEL_CHARS = 24;
 const PROFILE_ID = "default";
@@ -110,6 +120,9 @@ export async function buildInterestProfile(db: Db, now: Date, deps: ProfileDeps)
     g.rows.push(c);
     groups.set(key, g);
   }
+  /** 주제 중심 id → 최근 72시간 안 포착 행 수(새 주제 판정 재료). */
+  const recentCaptures = new Map<string, number>();
+  const newTopicSince = now.getTime() - NEW_TOPIC_WINDOW_HOURS * 3_600_000;
   for (const [key, g] of groups) {
     const papersIn = vectorsOf(g.rows.flatMap((r) => (r.paperId ? [r.paperId] : [])), paperVectors);
     const paperMean = papersIn.vectors.length > 0 ? meanOf(papersIn.vectors) : null;
@@ -132,6 +145,7 @@ export async function buildInterestProfile(db: Db, now: Date, deps: ProfileDeps)
       id: `topic:${key}`, kind: "topic", label, vector: raw.map((x, i) => x - (mean[i] ?? 0)), weight,
       paperIds: papersIn.ids, seedPaperId: seed, at: latest.toISOString(),
     });
+    recentCaptures.set(`topic:${key}`, g.rows.filter((r) => r.capturedAt.getTime() >= newTopicSince).length);
   }
 
   // ③ 최근 서재 — 최근 4주 들어온 논문(경로 무관).
@@ -151,7 +165,15 @@ export async function buildInterestProfile(db: Db, now: Date, deps: ProfileDeps)
   const behaviorVec = centeredMean(behavior.vectors, mean);
   if (behaviorVec) centroids.push({ id: "behavior", kind: "behavior", label: "최근 읽은 논문", vector: behaviorVec, weight: BEHAVIOR_WEIGHT, paperIds: behavior.ids, seedPaperId: null, at: null });
 
-  return { computedAt: now.toISOString(), model: embedModelName(), mean, centroids };
+  return { computedAt: now.toISOString(), model: embedModelName(), mean, centroids, newTopics: newTopicsOf(centroids, recentCaptures) };
+}
+
+/** 순수 — 새 주제 판정(NEW_TOPIC_* 머리주석). recentCaptures = 주제 중심 id → 최근 72시간 안 포착 행 수. 관심 모델 순서 그대로. */
+export function newTopicsOf(centroids: readonly Centroid[], recentCaptures: ReadonlyMap<string, number>): string[] {
+  return centroids
+    .filter((c) => c.kind === "topic" && (recentCaptures.get(c.id) ?? 0) >= NEW_TOPIC_MIN_CAPTURES)
+    .filter((c) => centroids.every((o) => o === c || !NEW_TOPIC_COMPARE_KINDS.includes(o.kind) || centeredCosine(c.vector, o.vector) <= NEW_TOPIC_MAX_COS))
+    .map((c) => c.id);
 }
 
 // ─── 점수 ─────────────────────────────────────────────────────────────────────────────────────────
@@ -193,11 +215,12 @@ export const METHOD_KINDS: readonly CentroidKind[] = ["anchor_concept", "recent"
 export const taskAffinity = (profile: InterestProfile, v: number[]) => affinity(profile, v, TASK_KINDS);
 export const methodAffinity = (profile: InterestProfile, v: number[]) => affinity(profile, v, METHOD_KINDS);
 
-/** 묶음에 남길 스냅숏 — 벡터를 뺀 중심·가중. */
-export function profileSnapshot(p: InterestProfile): ProfileSnapshot {
+/** 묶음에 남길 스냅숏 — 벡터를 뺀 중심·가중. focus = 주제 트리거 묶음이 순위에 쓴 중심 하나(2묶음 B — 그 밖엔 없다). */
+export function profileSnapshot(p: InterestProfile, focus?: string): ProfileSnapshot {
   return {
     computedAt: p.computedAt,
     centroids: p.centroids.map((c) => ({ id: c.id, kind: c.kind, label: c.label, weight: c.weight, papers: c.paperIds.length })),
+    ...(focus ? { focus } : {}),
   };
 }
 

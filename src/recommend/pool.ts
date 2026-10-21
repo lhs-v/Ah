@@ -28,7 +28,7 @@ import { citationGaps } from "@/citations/gaps";
 import { embedModelName } from "@/embeddings/model";
 import type { S2CandidatePaper } from "@/ingest/semantic-scholar";
 import type { CandidateSources, Centroid, InterestProfile } from "./types";
-import type { RecommendExcluded, RecommendSource } from "./vocab";
+import { RECOMMEND_SOURCES, type RecommendExcluded, type RecommendSource } from "./vocab";
 
 /** 회차당 S2 호출 상한(스펙 §5 "S2 호출 ≤ 100/회차"). */
 export const RECOMMEND_S2_BUDGET = 100;
@@ -58,6 +58,11 @@ export type PoolDeps = {
   now: Date;
   /** S2 호출 상한 — 기본 RECOMMEND_S2_BUDGET(테스트가 줄인다). */
   budget?: number;
+  /**
+   * 검색만 하는 보충(2묶음 B — 주제 트리거 회차, 스펙 §0 "검색 원천만 그 주제 1회 허용"): 빈틈·피인용·S2 추천·상세를 건너뛰고 이 중심들만 검색한다.
+   * 걸린 기존 행은 원천을 **합친다**(이번 관측이 검색뿐이라 빈틈·피인용 재료를 지우면 안 된다). 임베딩은 평소대로(로컬).
+   */
+  searchOnly?: readonly Centroid[];
   log?: (msg: string) => void;
 };
 
@@ -159,8 +164,9 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
     }
     return o;
   };
+  const full = deps.searchOnly == null;
   // ① 빈틈 — citationGaps 규칙(서재 보유 제외·키별 서재 편수) 그대로, 상한 없이. 키가 arXiv뿐인 행은 S2 id가 없어 후보가 못 된다.
-  for (const g of await citationGaps(db, Number.POSITIVE_INFINITY)) {
+  for (const g of full ? await citationGaps(db, Number.POSITIVE_INFINITY) : []) {
     if (!g.citedS2Id) continue;
     const o = touch(g.citedS2Id);
     o.citers = g.citers;
@@ -170,8 +176,9 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
     o.refCount ??= g.citedCitationCount;
   }
   // ② 피인용 — 서재 논문을 인용한 밖 논문, 서재 몇 편을 인용했나(distinct paper_id).
-  const rec = await db.select({ paperId: paperReception.paperId, s2Id: paperReception.citingS2Id, title: paperReception.citingTitle, arxivId: paperReception.citingArxivId })
-    .from(paperReception).where(isNotNull(paperReception.citingS2Id));
+  const rec = !full ? [] : await db.select({
+    paperId: paperReception.paperId, s2Id: paperReception.citingS2Id, title: paperReception.citingTitle, arxivId: paperReception.citingArxivId,
+  }).from(paperReception).where(isNotNull(paperReception.citingS2Id));
   const citedBy = new Map<string, Set<string>>();
   for (const r of rec) {
     const o = touch(r.s2Id!);
@@ -186,7 +193,7 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
   const seeds = [...new Set(profile.centroids.flatMap((c) => (c.seedPaperId ? [c.seedPaperId] : [])))]
     .flatMap((pid) => { const s2 = s2OfPaper.get(pid); return s2 ? [{ pid, s2 }] : []; });
   let streak = 0;
-  for (const seed of seeds.slice(0, S2REC_MAX_CALLS)) {
+  for (const seed of full ? seeds.slice(0, S2REC_MAX_CALLS) : []) {
     if (report.s2Calls >= budget) { report.budgetHit = true; break; }
     report.s2Calls++;
     try {
@@ -213,7 +220,7 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
     const yearFrom = now.getUTCFullYear() - 1;
     const seen = new Set<string>();
     streak = 0;
-    for (const c of searchCentroids(profile)) {
+    for (const c of deps.searchOnly ?? searchCentroids(profile)) {
       if (report.s2Calls >= budget) { report.budgetHit = true; break; }
       report.s2Calls++;
       report.searchCalls++;
@@ -260,8 +267,14 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
     if (o.citedBy > 0) kinds.push("reception");
     if (o.s2rec) kinds.push("s2rec");
     if (o.search) kinds.push("search");
-    const sources: CandidateSources = { kinds, citers: o.citers, citedBy: o.citedBy, seedPaperId: o.seedPaperId };
     const old = existing.get(o.s2Id);
+    // 검색만 한 보충이면 기존 원천에 search를 더한다(빈틈·피인용 재료는 이번에 안 봤을 뿐 그대로다). 순서는 RECOMMEND_SOURCES 순.
+    const sources: CandidateSources = !full && old
+      ? {
+        kinds: RECOMMEND_SOURCES.filter((k) => (old.sources.kinds ?? []).includes(k) || kinds.includes(k)),
+        citers: old.sources.citers, citedBy: old.sources.citedBy, seedPaperId: old.sources.seedPaperId,
+      }
+      : { kinds, citers: o.citers, citedBy: o.citedBy, seedPaperId: o.seedPaperId };
     const structural = structuralScore(sources, o.freshCount ?? old?.citationCount ?? o.refCount);
     const title = o.title ?? old?.title ?? null;
     const arxivId = o.arxivId ?? old?.arxivId ?? null;
@@ -316,7 +329,7 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
   }).from(recommendationCandidates)
     .where(and(isNull(recommendationCandidates.excludedReason), isNull(recommendationCandidates.detailFetchedAt), needEmbedding))
     .orderBy(desc(recommendationCandidates.structural), recommendationCandidates.s2Id)
-    .limit(Math.max(0, DETAIL_PER_ROUND - searchPending));
+    .limit(full ? Math.max(0, DETAIL_PER_ROUND - searchPending) : 0); // 검색만 한 보충은 상세를 부르지 않는다
   streak = 0;
   for (const c of want) {
     if (report.s2Calls >= budget) { report.budgetHit = true; break; }
@@ -367,6 +380,24 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
     .where(and(isNull(recommendationCandidates.excludedReason), isNotNull(recommendationCandidates.embedding), eq(recommendationCandidates.embeddingModel, model)));
   report.poolSize = Number(n);
   return report;
+}
+
+/**
+ * 제외 사유만 다시 맞춘다(2묶음 B — 풀을 다시 채우지 않는 소비 트리거 회차, S2 0회). 그 사이 서재에 들어온 후보(s2_id·arxiv_id) → in_library,
+ * [관심 없음]을 받은 후보 → dismissed(제외 아님일 때만). 철회·제외 해제는 전체 회차(refreshCandidatePool)의 몫이다. 반환 = 바뀐 행 수.
+ */
+export async function syncExclusions(db: Db): Promise<number> {
+  const c = recommendationCandidates;
+  const libS2 = db.select({ v: papers.s2Id }).from(papers).where(isNotNull(papers.s2Id));
+  const libArxiv = db.select({ v: papers.arxivId }).from(papers).where(isNotNull(papers.arxivId));
+  const inLib = await db.update(c).set({ excludedReason: "in_library" })
+    .where(and(or(isNull(c.excludedReason), ne(c.excludedReason, "in_library")), or(inArray(c.s2Id, libS2), inArray(c.arxivId, libArxiv))))
+    .returning({ s2Id: c.s2Id });
+  const dismissedIds = db.selectDistinct({ v: recommendations.s2Id }).from(recommendations).where(eq(recommendations.action, "dismissed"));
+  const dis = await db.update(c).set({ excludedReason: "dismissed" })
+    .where(and(isNull(c.excludedReason), inArray(c.s2Id, dismissedIds)))
+    .returning({ s2Id: c.s2Id });
+  return inLib.length + dis.length;
 }
 
 /** jsonb는 키 순서를 바꿔 저장한다 — 문자열 비교 대신 칸별로. */

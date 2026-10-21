@@ -157,6 +157,11 @@ describe("recommend ⓘ — 무엇·언제·비용을 사실대로", () => {
     expect(d.when).toContain("처리하지 않은 편이 남아 있으면 새 묶음을 만들지 않고");
     expect(d.when).toContain("[새로 뽑기]");
     expect(d.when).toContain("한도로 멈추면");
+    // 2묶음 B — 소비·새 주제 트리거(상한까지 사실대로)
+    const { CONSUMED_MAX_PER_WEEK, TOPIC_PICKS } = await import("@/jobs/runners/recommend");
+    const { NEW_TOPIC_WINDOW_HOURS, NEW_TOPIC_MIN_CAPTURES } = await import("@/recommend/profile");
+    expect(d.when).toContain(`묶음을 다 처리하면 후보 풀을 다시 받지 않고 새 묶음을 하나 더 뽑고(주 ${CONSUMED_MAX_PER_WEEK}회까지)`);
+    expect(d.when).toContain(`${NEW_TOPIC_WINDOW_HOURS}시간 안에 ${NEW_TOPIC_MIN_CAPTURES}편 이상 들어오면 그 주제만으로 ${TOPIC_PICKS}편을 뽑는다(주 1회)`);
     expect(d.when).toContain(JOB_META.cwc.describe.when.slice(JOB_META.cwc.describe.when.indexOf("실패하면")));
     expect(d.why).toContain(`S2 호출 최대 ${RECOMMEND_S2_BUDGET}번(추천 ${S2REC_MAX_CALLS}·검색 ${SEARCH_MAX_CALLS}·초록 나머지)`);
     expect(d.why).toContain(`LLM 호출 최대 ${RECOMMEND_LLM_PER_ROUND}번`);

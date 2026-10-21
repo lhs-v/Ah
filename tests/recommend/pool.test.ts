@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 import { paperReception, paperReferences, papers, recommendationBatches, recommendationCandidates, recommendations } from "@/db/schema";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { embedModelName } from "@/embeddings/model";
-import { DETAIL_PER_ROUND, refreshCandidatePool, structuralScore, type PoolDeps } from "@/recommend/pool";
+import { DETAIL_PER_ROUND, refreshCandidatePool, structuralScore, syncExclusions, type PoolDeps } from "@/recommend/pool";
 import { toCandidatePaper, type S2CandidatePaper } from "@/ingest/semantic-scholar";
 import type { InterestProfile } from "@/recommend/types";
 
@@ -207,6 +207,39 @@ describe("refreshCandidatePool", () => {
     const r = await refreshCandidatePool(db, profileWithSeed(null), deps);
     expect(calls.get).toEqual([]);
     expect(r).toMatchObject({ searchCalls: 1, fetched: 0, embedded: DETAIL_PER_ROUND });
+  });
+
+  it("검색만 한 보충(2묶음 B 주제 회차) — 빈틈·피인용·S2 추천·상세 0 · 그 중심만 검색 1회 · 기존 행은 원천을 합친다", async () => {
+    const { db, l1 } = await world();
+    await refreshCandidatePool(db, profileWithSeed(l1.id), fakeDeps().deps); // 첫 전체 보충 — G1(빈틈 citers 2)
+    const topic = { id: "topic:m", kind: "topic" as const, label: "메모리", vector: [0, 1], weight: 1, paperIds: [], seedPaperId: null, at: null };
+    const { deps, calls } = fakeDeps({ now: new Date(NOW.getTime() + WEEK) });
+    const searches: string[] = [];
+    deps.s2Search = async (label) => { searches.push(label); return [paper("G1", { citationCount: 80, abstract: "ga" }), paper("N1", { abstract: "na" })]; };
+    const r = await refreshCandidatePool(db, profileWithSeed(l1.id), { ...deps, searchOnly: [topic] });
+    expect(searches).toEqual(["메모리"]);
+    expect(calls.rec).toEqual([]);
+    expect(calls.get).toEqual([]);
+    expect(r).toMatchObject({ s2Calls: 1, searchCalls: 1, added: 1, fetched: 0 });
+    const rows = await rowsOf(db);
+    expect(rows.get("G1")!.sources).toEqual({ kinds: ["gap", "search"], citers: 2, citedBy: 0, seedPaperId: null }); // 빈틈 재료가 남는다
+    expect(rows.get("R1")!.sources.kinds).toEqual(["reception"]); // 이번에 안 걸린 행은 그대로
+    expect(rows.get("N1")).toMatchObject({ abstract: "na", embeddingModel: embedModelName() });
+  });
+
+  it("syncExclusions(2묶음 B 소비 회차) — 서재에 들어온 후보는 in_library · [관심 없음]은 dismissed · 그 밖은 그대로", async () => {
+    const { db, l1 } = await world();
+    await refreshCandidatePool(db, profileWithSeed(l1.id), fakeDeps().deps);
+    await db.insert(papers).values({ title: "R1 수집됨", s2Id: "R1", status: "processing" });
+    const [b] = await db.select().from(recommendationBatches);
+    await db.insert(recommendations).values({
+      batchId: b.id, position: 1, s2Id: "G1", title: "Gap one", slot: "exploit", score: 1, reason: "r", action: "dismissed",
+      components: { interest: 0, similarity: 0, structural: 0, velocity: null, centroidId: null, centroidLabel: null, centroidKind: null, sources: { kinds: [], citers: 0, citedBy: 0, seedPaperId: null }, taskAffinity: 0, methodAffinity: 0, titleOnly: false },
+    });
+    expect(await syncExclusions(db)).toBe(2);
+    const rows = await rowsOf(db);
+    expect(Object.fromEntries([...rows].map(([k, v]) => [k, v.excludedReason]))).toMatchObject({ R1: "in_library", G1: "dismissed", W1: "withdrawn", G2: "dismissed" });
+    expect(await syncExclusions(db)).toBe(0); // 다시 불러도 같은 답
   });
 
   it("S2 상세 실패·임베딩 실패는 그 건만 건너뛰고 보고한다(던지지 않는다)", async () => {

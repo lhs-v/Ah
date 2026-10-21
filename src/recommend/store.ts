@@ -2,7 +2,7 @@
  * 추천 묶음·원장 입구(2026-10-21 추천 스펙 §3·§4·§6) — 묶음 쓰기(recommend 잡)·행동 쓰기(수집·무시 API)·읽기(홈 블록·/recommend) 한 곳.
  * 표: recommendation_candidates(읽기만 — 쓰기는 pool.ts) · recommendation_batches · recommendations. ARCHITECTURE §2 소유권 표.
  */
-import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { recommendationBatches, recommendationCandidates, recommendations } from "@/db/schema";
 import { embedModelName } from "@/embeddings/model";
@@ -40,14 +40,32 @@ export async function hasUnconsumedBatch(db: Db): Promise<boolean> {
   return open != null;
 }
 
+/** 최신 묶음의 머리와 "다 처리됐나"(행이 있고 action null 행이 없다) — 소비 트리거(2묶음 B)의 재료. 묶음이 없으면 null. */
+export async function latestBatchState(db: Db): Promise<{ id: string; createdAt: Date; consumed: boolean } | null> {
+  const [latest] = await db.select({ id: recommendationBatches.id, createdAt: recommendationBatches.createdAt }).from(recommendationBatches)
+    .orderBy(desc(recommendationBatches.createdAt)).limit(1);
+  if (!latest) return null;
+  const [c] = await db.select({
+    total: sql<number>`count(*)::int`, open: sql<number>`count(*) filter (where ${recommendations.action} is null)::int`,
+  }).from(recommendations).where(eq(recommendations.batchId, latest.id));
+  return { ...latest, consumed: Number(c?.total ?? 0) > 0 && Number(c?.open ?? 0) === 0 };
+}
+
+/** since 이후 만든 그 트리거의 묶음 수(소비 트리거 상한 — 2묶음 B). */
+export async function countBatchesSince(db: Db, trigger: RecommendTrigger, since: Date): Promise<number> {
+  const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(recommendationBatches)
+    .where(and(eq(recommendationBatches.trigger, trigger), gte(recommendationBatches.createdAt, since)));
+  return Number(r?.n ?? 0);
+}
+
 /** 묶음 한 벌(머리 + 편) — 한 트랜잭션. 반환 = 묶음 id. */
 export async function saveBatch(
   db: Db,
-  input: { trigger: RecommendTrigger; profile: InterestProfile; poolSize: number; picks: readonly RankedPick[]; now: Date },
+  input: { trigger: RecommendTrigger; profile: InterestProfile; poolSize: number; picks: readonly RankedPick[]; now: Date; focus?: string },
 ): Promise<string> {
   return db.transaction(async (tx) => {
     const [b] = await tx.insert(recommendationBatches).values({
-      createdAt: input.now, trigger: input.trigger, profile: profileSnapshot(input.profile), poolSize: input.poolSize,
+      createdAt: input.now, trigger: input.trigger, profile: profileSnapshot(input.profile, input.focus), poolSize: input.poolSize,
     }).returning({ id: recommendationBatches.id });
     if (input.picks.length > 0) {
       await tx.insert(recommendations).values(input.picks.map((p) => ({
