@@ -108,6 +108,11 @@ const LEGACY = /(["'])(evolution|weekly|judge)\1|\b(evolution|weekly|judge)\??\s
 const LEGACY_HOLDERS = new Set([
   path.join("src", "jobs", "ids.ts"), path.join("src", "jobs", "registry-meta.ts"), path.join("src", "jobs", "summary.ts"),
 ]);
+// 잡 이름이 아닌 "weekly" — 추천 묶음의 트리거 어휘(2026-10-21 추천 스펙 §3 `trigger weekly|consumed|topic|manual`). 이 파일들에서는
+// "weekly" 값만 봐준다(evolution·judge는 여전히 센다): 어휘 정본 vocab.ts와 그 값을 쓰는 러너 하나.
+const TRIGGER_WEEKLY_HOLDERS = [path.join("src", "recommend", "vocab.ts"), path.join("src", "jobs", "runners", "recommend.ts")];
+const isTriggerWeekly = (hit: string) =>
+  TRIGGER_WEEKLY_HOLDERS.some((f) => hit.startsWith(`${f}:`)) && /weekly/.test(hit.slice(hit.lastIndexOf(": ") + 2)) && !/evolution|judge/.test(hit.slice(hit.lastIndexOf(": ") + 2));
 
 // 주석 줄(판정 R41). `*`는 JSDoc 본문 줄. TS의 `#`는 private 필드라 .ps1에서만 주석으로 본다.
 const COMMENT_START = /^\s*(\/\/|\/\*|\*)/;
@@ -156,7 +161,7 @@ describe("은퇴 이름 트립와이어(실행 구조 리뉴얼)", () => {
   });
 
   it("은퇴 잡 이름의 값(evolution·weekly)은 LEGACY_HOLDERS 밖 코드에서 0건", () => {
-    expect(scan(LEGACY, (rel) => LEGACY_HOLDERS.has(rel))).toEqual([]);
+    expect(scan(LEGACY, (rel) => LEGACY_HOLDERS.has(rel)).filter((h) => !isTriggerWeekly(h))).toEqual([]);
   });
 
   // 삭제 계약 — 이름 정리가 아니라 파일 자체가 사라졌다(stage-names.test.ts `gone`과 같은 관례).

@@ -56,7 +56,7 @@ export default async function RecommendPage(props: { searchParams: Promise<{ fro
       <h1 style={{ marginBottom: 4, marginTop: 0 }}>{tFull("recommend")}</h1>
       <p style={{ fontSize: FS[0], color: "var(--muted)", marginTop: 0 }}>
         서재 밖 논문을 관심 모델(앵커·대화 주제·최근 서재·읽은 흔적)과 인용 구조(참고문헌 빈틈·피인용·S2 추천)로 골라 한 묶음 5편 — 관심에 가까운 3편 ·
-        같은 과제를 다른 방법으로 푸는 1편 · 분야에서 인용이 빨리 느는 1편.
+        같은 과제를 다른 방법으로 푸는 1편 · 서재 주변에서 인용이 빨리 느는 최근 논문 1편.
       </p>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: GAP.inner, flexWrap: "wrap" }}>
         <span data-measure style={{ fontSize: FS[0], color: "var(--text)" }}>{measureLine(measureRows, measured.length)}</span>
