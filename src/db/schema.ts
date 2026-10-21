@@ -1515,6 +1515,9 @@ export const recommendationCandidates = pgTable("recommendation_candidates", {
   // LLM 가점(2묶음 A · 0070 — 추가 전용) — 과제 중심마다 주 1회 LLM이 "서재의 방법과 다른 접근인가"를 답한 것(src/recommend/llm-hint.ts).
   // 순위의 같은 과제·다른 방법 자리가 otherApproach면 ×1.5하고 이유 문장에 approach를 붙인다. null = 아직 안 물었다.
   llmHint: jsonb("llm_hint").$type<LlmHint>(),
+  // 공개 PDF(0071 — 추가 전용) — S2 openAccessPdf.url. arXiv가 없어도 이것이 있으면 [+ 수집]이 선다(collectPaper의 두 번째 경로).
+  // 상세·검색·S2 추천·인용 수 묶음 응답이 줄 때 채운다(새 값이 있을 때만 — 지우지 않는다).
+  openAccessPdfUrl: text("open_access_pdf_url"),
 });
 
 // 묶음(스펙 §3) — 한 번 뽑은 5편의 머리. profile = 그때의 중심·가중 스냅숏(벡터 없음 — 재현·진단용), pool_size = 순위에 든 후보 수.
@@ -1535,6 +1538,8 @@ export const recommendations = pgTable("recommendations", {
   position: integer("position").notNull(),
   s2Id: text("s2_id").notNull(),
   arxivId: text("arxiv_id"),
+  // 공개 PDF(0071) — 뽑을 때 후보 행에서 복사한다(홈·/recommend가 원장만 읽는다). arXiv도 이것도 없으면 버튼 자리에 "PDF 없음".
+  openAccessPdfUrl: text("open_access_pdf_url"),
   title: text("title").notNull(),
   year: integer("year"),
   citationCount: integer("citation_count"),

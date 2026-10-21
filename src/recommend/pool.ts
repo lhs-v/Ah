@@ -17,6 +17,9 @@
  *   6. 인용 수 묶음(2묶음 D) — 순위 대상(제외 아님 ∧ 임베딩) 전부를 `POST /paper/batch` 500개씩(1~2회 — 상세가 COUNT_BATCH_RESERVE만큼 남겨 둔다)
  *      받아 prev_*를 민다. 두 번째 주부터 인용 속도가 실측이 된다.
  *
+ * 공개 PDF(open_access_pdf_url · 0071): 참고문헌 스텁·S2 추천·검색·상세 응답의 openAccessPdf.url을 적는다(새 값이 있을 때만 — 지우지 않는다).
+ * arXiv가 없는 후보의 수집 경로다(묶음 행에 복사 → 홈·/recommend [+ 수집]).
+ *
  * 인용 수와 prev: S2를 **이번 회차에 읽은 값**(상세·S2 추천·검색·인용 수 묶음 응답)이 오면 기존 citation_count·counted_at을 prev_*로 밀고 새 값을 적는다(인용 속도 재료).
  * 참고문헌 스텁의 cited_citation_count는 S2 재수확이 참고문헌을 다시 받을 때만 바뀌는 낡은 값이라 비어 있을 때 첫 값으로만 쓴다(밀지 않는다 —
  * 같은 낡은 값을 밀면 속도가 0으로 잘못 잰다).
@@ -109,6 +112,8 @@ type Obs = {
   search: boolean;
   /** 검색 응답이 준 초록(상세를 부르지 않고 바로 임베딩 재료). */
   abstract: string | null;
+  /** 공개 PDF(S2 openAccessPdf.url · 참고문헌 스텁의 cited_open_access_pdf_url) — arXiv 없는 후보의 수집 경로(0071). */
+  openAccessPdfUrl: string | null;
   seedPaperId: string | null;
   freshCount: number | null;
   refCount: number | null;
@@ -167,7 +172,7 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
     if (!o) {
       o = {
         s2Id, arxivId: null, title: null, year: null, firstAuthor: null, citers: 0, citedBy: 0, s2rec: false, search: false, abstract: null,
-        seedPaperId: null, freshCount: null, refCount: null,
+        openAccessPdfUrl: null, seedPaperId: null, freshCount: null, refCount: null,
       };
       obs.set(s2Id, o);
     }
@@ -182,6 +187,7 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
     o.arxivId ??= g.citedArxivId;
     o.title ??= g.citedTitle;
     o.year ??= g.citedYear;
+    o.openAccessPdfUrl ??= g.citedOpenAccessPdfUrl;
     o.refCount ??= g.citedCitationCount;
   }
   // ② 피인용 — 서재 논문을 인용한 밖 논문, 서재 몇 편을 인용했나(distinct paper_id).
@@ -216,6 +222,7 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
         o.arxivId = p.arxivId ?? o.arxivId;
         o.year = p.year ?? o.year;
         o.firstAuthor = p.firstAuthor ?? o.firstAuthor;
+        o.openAccessPdfUrl = p.openAccessPdfUrl ?? o.openAccessPdfUrl;
         if (p.citationCount != null) o.freshCount = p.citationCount;
       }
     } catch (e) {
@@ -244,6 +251,7 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
           o.year = p.year ?? o.year;
           o.firstAuthor = p.firstAuthor ?? o.firstAuthor;
           o.abstract = p.abstract ?? o.abstract;
+          o.openAccessPdfUrl = p.openAccessPdfUrl ?? o.openAccessPdfUrl;
           if (p.citationCount != null) o.freshCount = p.citationCount;
           seen.add(p.s2Id);
         }
@@ -263,7 +271,7 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
       year: recommendationCandidates.year, firstAuthor: recommendationCandidates.firstAuthor,
       citationCount: recommendationCandidates.citationCount, countedAt: recommendationCandidates.countedAt,
       excludedReason: recommendationCandidates.excludedReason, sources: recommendationCandidates.sources, structural: recommendationCandidates.structural,
-      detailFetchedAt: recommendationCandidates.detailFetchedAt,
+      detailFetchedAt: recommendationCandidates.detailFetchedAt, openAccessPdfUrl: recommendationCandidates.openAccessPdfUrl,
     }).from(recommendationCandidates)).map((r) => [r.s2Id, r] as const),
   );
   const inserts: (typeof recommendationCandidates.$inferInsert)[] = [];
@@ -287,6 +295,7 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
     const structural = structuralScore(sources, o.freshCount ?? old?.citationCount ?? o.refCount);
     const title = o.title ?? old?.title ?? null;
     const arxivId = o.arxivId ?? old?.arxivId ?? null;
+    const openAccessPdfUrl = o.openAccessPdfUrl ?? old?.openAccessPdfUrl ?? null; // 새 값이 있을 때만 바꾼다(지우지 않는다)
     const reason = excludedOf({ s2Id: o.s2Id, arxivId, title });
     if (reason) report.excluded++;
     // 검색이 초록을 줬고 아직 상세를 안 받았다 — 상세 호출 없이 그 초록으로 임베딩 재료가 된다.
@@ -296,7 +305,7 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
     if (!old) {
       const count = o.freshCount ?? o.refCount;
       inserts.push({
-        s2Id: o.s2Id, arxivId, title, year: o.year, firstAuthor: o.firstAuthor,
+        s2Id: o.s2Id, arxivId, openAccessPdfUrl, title, year: o.year, firstAuthor: o.firstAuthor,
         citationCount: count, countedAt: count != null ? now : null,
         sources, structural, firstSeenAt: now, lastSeenAt: now, excludedReason: reason, ...detail,
       });
@@ -306,9 +315,9 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
     report.refreshed++;
     touchedIds.push(o.s2Id); // last_seen_at은 아래에서 묶어서 — 바뀐 칸이 없으면 행 하나씩 쓰지 않는다(재회차마다 수천 행)
     const set: Partial<typeof recommendationCandidates.$inferInsert> = {
-      arxivId, title, year: o.year ?? old.year, firstAuthor: o.firstAuthor ?? old.firstAuthor, sources, structural, excludedReason: reason, ...detail,
+      arxivId, openAccessPdfUrl, title, year: o.year ?? old.year, firstAuthor: o.firstAuthor ?? old.firstAuthor, sources, structural, excludedReason: reason, ...detail,
     };
-    const same = arxivId === old.arxivId && title === old.title && set.year === old.year && set.firstAuthor === old.firstAuthor
+    const same = arxivId === old.arxivId && openAccessPdfUrl === old.openAccessPdfUrl && title === old.title && set.year === old.year && set.firstAuthor === old.firstAuthor
       && Math.fround(structural) === old.structural && reason === old.excludedReason && sameSources(sources, old.sources) // real = float4
       && !searchDetail;
     if (o.freshCount != null) Object.assign(set, pushCount(old, o.freshCount, now));
@@ -335,6 +344,7 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
     s2Id: recommendationCandidates.s2Id, arxivId: recommendationCandidates.arxivId, title: recommendationCandidates.title,
     year: recommendationCandidates.year, firstAuthor: recommendationCandidates.firstAuthor,
     citationCount: recommendationCandidates.citationCount, countedAt: recommendationCandidates.countedAt,
+    openAccessPdfUrl: recommendationCandidates.openAccessPdfUrl,
   }).from(recommendationCandidates)
     .where(and(isNull(recommendationCandidates.excludedReason), isNull(recommendationCandidates.detailFetchedAt), needEmbedding))
     .orderBy(desc(recommendationCandidates.structural), recommendationCandidates.s2Id)
@@ -351,7 +361,7 @@ export async function refreshCandidatePool(db: Db, profile: InterestProfile, dep
       const title = d?.title ?? c.title;
       const arxivId = d?.arxivId ?? c.arxivId;
       const set: Partial<typeof recommendationCandidates.$inferInsert> = {
-        title, arxivId, abstract: d?.abstract ?? null, year: d?.year ?? c.year, firstAuthor: d?.firstAuthor ?? c.firstAuthor,
+        title, arxivId, openAccessPdfUrl: d?.openAccessPdfUrl ?? c.openAccessPdfUrl, abstract: d?.abstract ?? null, year: d?.year ?? c.year, firstAuthor: d?.firstAuthor ?? c.firstAuthor,
         detailFetchedAt: now, excludedReason: excludedOf({ s2Id: c.s2Id, arxivId, title }),
       };
       if (d?.citationCount != null) Object.assign(set, pushCount(c, d.citationCount, now));

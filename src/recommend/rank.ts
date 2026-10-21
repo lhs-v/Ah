@@ -39,6 +39,8 @@ export type RankCandidate = {
   firstAuthor: string | null;
   /** LLM 가점(2묶음 A — llm-hint.ts). 다른 방법 자리에서 otherApproach면 ×LLM_HINT_FACTOR + 이유에 approach. 없으면 가점 없음. */
   llmHint?: LlmHint | null;
+  /** 공개 PDF(0071) — 순위는 읽지 않고 묶음 행에 복사만 한다(arXiv 없는 편의 수집 경로). */
+  openAccessPdfUrl?: string | null;
 };
 
 export type RankedPick = {

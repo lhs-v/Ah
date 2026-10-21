@@ -334,9 +334,9 @@ export async function s2ById(s2Id: string): Promise<PaperMeta | null> {
 
 // ─── 추천 후보(2026-10-21 추천 스펙 §2) — 서재 밖 논문 한 편의 얇은 서지 ───────────────────────────────
 const S2_REC_BASE = "https://api.semanticscholar.org/recommendations/v1";
-/** 후보에 필요한 칸만 — 초록(임베딩 재료)·연도·인용 수(속도 재료)·arXiv(수집 경로)·1저자(다양성). */
-const CANDIDATE_FIELDS = "title,abstract,year,citationCount,externalIds,authors";
-const REC_FIELDS = "paperId,title,year,citationCount,externalIds,authors";
+/** 후보에 필요한 칸만 — 초록(임베딩 재료)·연도·인용 수(속도 재료)·arXiv·공개 PDF(수집 경로 둘)·1저자(다양성). */
+const CANDIDATE_FIELDS = "title,abstract,year,citationCount,externalIds,authors,openAccessPdf";
+const REC_FIELDS = "paperId,title,year,citationCount,externalIds,authors,openAccessPdf";
 
 export type S2CandidatePaper = {
   s2Id: string;
@@ -346,22 +346,26 @@ export type S2CandidatePaper = {
   citationCount: number | null;
   arxivId: string | null;
   firstAuthor: string | null;
+  /** S2 openAccessPdf.url — arXiv가 없어도 이것으로 수집한다(collectPaper). 매퍼는 늘 채운다(선택 칸은 가짜 deps 편의 — 없음 = null). */
+  openAccessPdfUrl?: string | null;
 };
+
+const strOrNull = (x: unknown) => (typeof x === "string" && x.trim() !== "" ? x : null);
+const numOrNull = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
 
 /** S2 논문 객체(paperId 필수) → 후보 서지. 빈 문자열은 null. */
 export function toCandidatePaper(raw: any): S2CandidatePaper | null {
   if (!raw || typeof raw.paperId !== "string" || raw.paperId === "") return null;
-  const str = (x: unknown) => (typeof x === "string" && x.trim() !== "" ? x : null);
-  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
   const first = Array.isArray(raw.authors) ? raw.authors[0] : null;
   return {
     s2Id: raw.paperId,
-    title: str(raw.title),
-    abstract: str(raw.abstract),
-    year: num(raw.year),
-    citationCount: num(raw.citationCount),
-    arxivId: str(raw.externalIds?.ArXiv),
-    firstAuthor: str(first?.name),
+    title: strOrNull(raw.title),
+    abstract: strOrNull(raw.abstract),
+    year: numOrNull(raw.year),
+    citationCount: numOrNull(raw.citationCount),
+    arxivId: strOrNull(raw.externalIds?.ArXiv),
+    firstAuthor: strOrNull(first?.name),
+    openAccessPdfUrl: strOrNull(raw.openAccessPdf?.url),
   };
 }
 
@@ -402,7 +406,7 @@ export async function s2CitationCountsBatch(ids: readonly string[]): Promise<Map
 /** 검색 원천 한 번에 받는 수(2026-10-21 추천 스펙 §5b "상위 20편"). */
 export const S2_SEARCH_LIMIT = 20;
 /** 검색 원천의 칸 — 초록이 응답에 와서 상세 호출 없이 바로 임베딩한다(1저자는 받지 않는다 — 브리프 2묶음 A 그대로). */
-const SEARCH_FIELDS = "paperId,title,year,citationCount,externalIds,abstract";
+const SEARCH_FIELDS = "paperId,title,year,citationCount,externalIds,abstract,openAccessPdf";
 
 /**
  * 탐색 원천 "검색"(2026-10-21 추천 스펙 §5b · 2묶음 A) — 과제 중심의 이름(label)으로 최근 2년(yearFrom~yearFrom+1) 논문을 찾는다

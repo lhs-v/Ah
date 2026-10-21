@@ -11,7 +11,8 @@ import { createTestDb, type TestDb } from "../helpers/db";
 import { embedModelName } from "@/embeddings/model";
 import { COUNT_BATCH_RESERVE, DETAIL_PER_ROUND, refreshCandidatePool, structuralScore, syncExclusions, type PoolDeps } from "@/recommend/pool";
 import { S2_BATCH_MAX, toCandidatePaper, type S2CandidatePaper } from "@/ingest/semantic-scholar";
-import { loadSourceRows } from "@/recommend/store";
+import { loadRankCandidates, loadSourceRows, saveBatch } from "@/recommend/store";
+import type { RankedPick } from "@/recommend/rank";
 import type { InterestProfile } from "@/recommend/types";
 
 const NOW = new Date("2026-10-21T12:00:00Z");
@@ -74,9 +75,16 @@ describe("toCandidatePaper — S2 응답 → 후보 서지", () => {
   it("arXiv·1저자·빈 칸 null · paperId 없으면 null", () => {
     expect(toCandidatePaper({
       paperId: "abc", title: "T", abstract: "", year: 2024, citationCount: 3, externalIds: { ArXiv: "2401.00001", DOI: "x" }, authors: [{ name: "Kim" }, { name: "Lee" }],
-    })).toEqual({ s2Id: "abc", title: "T", abstract: null, year: 2024, citationCount: 3, arxivId: "2401.00001", firstAuthor: "Kim" });
+    })).toEqual({ s2Id: "abc", title: "T", abstract: null, year: 2024, citationCount: 3, arxivId: "2401.00001", firstAuthor: "Kim", openAccessPdfUrl: null });
     expect(toCandidatePaper({ title: "no id" })).toBeNull();
-    expect(toCandidatePaper({ paperId: "z" })).toEqual({ s2Id: "z", title: null, abstract: null, year: null, citationCount: null, arxivId: null, firstAuthor: null });
+    expect(toCandidatePaper({ paperId: "z" })).toEqual({
+      s2Id: "z", title: null, abstract: null, year: null, citationCount: null, arxivId: null, firstAuthor: null, openAccessPdfUrl: null,
+    });
+  });
+  it("공개 PDF(0071) — openAccessPdf.url → openAccessPdfUrl · 빈 url·null은 null", () => {
+    expect(toCandidatePaper({ paperId: "o", openAccessPdf: { url: "https://x.org/o.pdf", status: "GREEN" } })!.openAccessPdfUrl).toBe("https://x.org/o.pdf");
+    expect(toCandidatePaper({ paperId: "o", openAccessPdf: { url: "" } })!.openAccessPdfUrl).toBeNull();
+    expect(toCandidatePaper({ paperId: "o", openAccessPdf: null })!.openAccessPdfUrl).toBeNull();
   });
 });
 
@@ -296,6 +304,35 @@ describe("refreshCandidatePool", () => {
     expect((await loadSourceRows(db, "reception", 20)).map((r) => [r.s2Id, r.citedBy])).toEqual([["R1", 2]]); // R2는 서재(in_library)
     expect((await loadSourceRows(db, "search", 20)).map((r) => [r.s2Id, r.approach])).toEqual([["Q2", null], ["Q1", "서재는 A — 이 논문은 B"]]);
     expect(await loadSourceRows(db, "search", 1)).toHaveLength(1);
+  });
+
+  it("공개 PDF(0071) — 참고문헌 스텁·S2 추천·검색·상세가 준 url을 적는다 · 새 값이 없으면 지우지 않는다 · 순위 재료 → 묶음 행에 복사", async () => {
+    const { db, l1 } = await world();
+    await db.insert(paperReferences).values({ paperId: l1.id, citedS2Id: "G3", citedTitle: "Gap three", citedOpenAccessPdfUrl: "https://ref/g3.pdf" });
+    const { deps } = fakeDeps({
+      rec: [paper("S1", { openAccessPdfUrl: "https://rec/s1.pdf" })],
+      details: { G1: paper("G1", { openAccessPdfUrl: "https://detail/g1.pdf" }) }, // G3 상세는 url 없음 — 스텁 값을 지우지 않는다
+    });
+    deps.s2Search = async () => [paper("Q1", { openAccessPdfUrl: "https://search/q1.pdf" })];
+    await refreshCandidatePool(db, profileWithSeed(l1.id), deps);
+    let rows = await rowsOf(db);
+    expect(Object.fromEntries(["G1", "G3", "S1", "Q1", "R1"].map((k) => [k, rows.get(k)!.openAccessPdfUrl]))).toEqual({
+      G1: "https://detail/g1.pdf", G3: "https://ref/g3.pdf", S1: "https://rec/s1.pdf", Q1: "https://search/q1.pdf", R1: null,
+    });
+    // 다음 회차 — S2 추천이 url 없이 다시 줘도 그대로
+    await refreshCandidatePool(db, profileWithSeed(l1.id), fakeDeps({ now: new Date(NOW.getTime() + WEEK), rec: [paper("S1")] }).deps);
+    rows = await rowsOf(db);
+    expect(rows.get("S1")!.openAccessPdfUrl).toBe("https://rec/s1.pdf");
+    // 순위 재료가 싣고, 묶음 행이 복사한다(홈·/recommend는 원장만 읽는다)
+    const cands = await loadRankCandidates(db);
+    const pick = (s2Id: string, position: number): RankedPick => ({
+      candidate: cands.find((c) => c.s2Id === s2Id)!, position, slot: "exploit", score: 1, reason: "r",
+      components: { interest: 0, similarity: 0, structural: 0, velocity: null, centroidId: null, centroidLabel: null, centroidKind: null, sources: { kinds: [], citers: 0, citedBy: 0, seedPaperId: null }, taskAffinity: 0, methodAffinity: 0, titleOnly: false },
+    });
+    expect(cands.find((c) => c.s2Id === "Q1")!.openAccessPdfUrl).toBe("https://search/q1.pdf");
+    const batchId = await saveBatch(db, { trigger: "weekly", profile: profileWithSeed(l1.id), poolSize: cands.length, picks: [pick("S1", 0), pick("R1", 1)], now: NOW });
+    const saved = await db.select().from(recommendations).where(eq(recommendations.batchId, batchId)).orderBy(recommendations.position);
+    expect(saved.map((r) => [r.s2Id, r.openAccessPdfUrl])).toEqual([["S1", "https://rec/s1.pdf"], ["R1", null]]);
   });
 
   it("S2 상세 실패·임베딩 실패는 그 건만 건너뛰고 보고한다(던지지 않는다)", async () => {

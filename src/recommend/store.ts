@@ -26,6 +26,7 @@ export async function loadRankCandidates(db: Db, opts: { withUnembedded?: boolea
     structural: recommendationCandidates.structural, embedding: recommendationCandidates.embedding,
     embeddingModel: recommendationCandidates.embeddingModel, titleOnly: recommendationCandidates.titleOnly,
     firstAuthor: recommendationCandidates.firstAuthor, llmHint: recommendationCandidates.llmHint,
+    openAccessPdfUrl: recommendationCandidates.openAccessPdfUrl,
   }).from(recommendationCandidates).where(cond);
   return rows.map(({ embeddingModel, ...r }) => ({ ...r, embedding: embeddingModel === model ? r.embedding : null }));
 }
@@ -69,7 +70,9 @@ export async function saveBatch(
     }).returning({ id: recommendationBatches.id });
     if (input.picks.length > 0) {
       await tx.insert(recommendations).values(input.picks.map((p) => ({
-        batchId: b.id, position: p.position, s2Id: p.candidate.s2Id, arxivId: p.candidate.arxivId, title: p.candidate.title ?? p.candidate.s2Id,
+        batchId: b.id, position: p.position, s2Id: p.candidate.s2Id, arxivId: p.candidate.arxivId,
+        openAccessPdfUrl: p.candidate.openAccessPdfUrl ?? null, // 홈·/recommend가 원장만 읽는다 — 수집 경로를 행에 싣는다(0071)
+        title: p.candidate.title ?? p.candidate.s2Id,
         year: p.candidate.year, citationCount: p.candidate.citationCount, slot: p.slot, score: p.score, components: p.components, reason: p.reason,
       })));
     }
@@ -144,7 +147,7 @@ export async function loadBatchPicks(db: Db, batchId: string): Promise<PickRow[]
 
 /** /recommend "원천별 보기"(2묶음 C — 옛 /gaps 흡수)의 한 행 — 후보 풀의 그 원천 후보. approach = LLM이 "다른 접근"이라 답한 한 줄(없으면 null). */
 export type SourceRow = {
-  s2Id: string; arxivId: string | null; title: string | null; year: number | null; citationCount: number | null;
+  s2Id: string; arxivId: string | null; openAccessPdfUrl: string | null; title: string | null; year: number | null; citationCount: number | null;
   citedBy: number; approach: string | null;
 };
 
@@ -153,13 +156,15 @@ export type SourceRow = {
 export async function loadSourceRows(db: Db, source: "reception" | "search", limit: number): Promise<SourceRow[]> {
   const c = recommendationCandidates;
   const rows = await db.select({
-    s2Id: c.s2Id, arxivId: c.arxivId, title: c.title, year: c.year, citationCount: c.citationCount, sources: c.sources, llmHint: c.llmHint,
+    s2Id: c.s2Id, arxivId: c.arxivId, openAccessPdfUrl: c.openAccessPdfUrl, title: c.title, year: c.year, citationCount: c.citationCount,
+    sources: c.sources, llmHint: c.llmHint,
   }).from(c)
     .where(and(isNull(c.excludedReason), isNotNull(c.title), sql`(${c.sources} -> 'kinds') @> ${JSON.stringify([source])}::jsonb`))
     .orderBy(...(source === "reception" ? [sql`(${c.sources} ->> 'citedBy')::int desc`] : []), sql`${c.citationCount} desc nulls last`, c.s2Id)
     .limit(limit);
   return rows.map((r) => ({
-    s2Id: r.s2Id, arxivId: r.arxivId, title: r.title, year: r.year, citationCount: r.citationCount, citedBy: r.sources.citedBy,
+    s2Id: r.s2Id, arxivId: r.arxivId, openAccessPdfUrl: r.openAccessPdfUrl, title: r.title, year: r.year, citationCount: r.citationCount,
+    citedBy: r.sources.citedBy,
     approach: r.llmHint?.otherApproach ? r.llmHint.approach : null,
   }));
 }

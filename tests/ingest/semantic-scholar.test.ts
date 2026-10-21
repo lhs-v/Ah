@@ -402,18 +402,20 @@ describe("s2RecommendForPaper · s2PaperForRecommend", () => {
     vi.stubGlobal("fetch", fetchMock);
     const got = await s2RecommendForPaper("SEED", 20);
     const [url] = fetchMock.mock.calls[0] as unknown as [string];
-    expect(url).toBe("https://api.semanticscholar.org/recommendations/v1/papers/forpaper/SEED?limit=20&fields=paperId,title,year,citationCount,externalIds,authors");
-    expect(got).toEqual([{ s2Id: "r1", title: "R", abstract: null, year: 2025, citationCount: 4, arxivId: "2501.00001", firstAuthor: "Kim" }]);
+    expect(url).toBe("https://api.semanticscholar.org/recommendations/v1/papers/forpaper/SEED?limit=20&fields=paperId,title,year,citationCount,externalIds,authors,openAccessPdf");
+    expect(got).toEqual([{ s2Id: "r1", title: "R", abstract: null, year: 2025, citationCount: 4, arxivId: "2501.00001", firstAuthor: "Kim", openAccessPdfUrl: null }]);
     vi.stubGlobal("fetch", vi.fn(async () => new Response("nf", { status: 404 })));
     expect(await s2RecommendForPaper("SEED", 20)).toEqual([]);
   });
   it("상세는 Graph API /paper/{id} — 초록·1저자, 응답에 paperId가 없어도 요청 id로", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ title: "T", abstract: "A", year: 2024, citationCount: 9, externalIds: {}, authors: [] })));
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      title: "T", abstract: "A", year: 2024, citationCount: 9, externalIds: {}, authors: [], openAccessPdf: { url: "https://x.org/p.pdf", status: "GREEN" },
+    })));
     vi.stubGlobal("fetch", fetchMock);
     const got = await s2PaperForRecommend("P1");
     const [url] = fetchMock.mock.calls[0] as unknown as [string];
-    expect(url).toBe("https://api.semanticscholar.org/graph/v1/paper/P1?fields=title,abstract,year,citationCount,externalIds,authors");
-    expect(got).toEqual({ s2Id: "P1", title: "T", abstract: "A", year: 2024, citationCount: 9, arxivId: null, firstAuthor: null });
+    expect(url).toBe("https://api.semanticscholar.org/graph/v1/paper/P1?fields=title,abstract,year,citationCount,externalIds,authors,openAccessPdf");
+    expect(got).toEqual({ s2Id: "P1", title: "T", abstract: "A", year: 2024, citationCount: 9, arxivId: null, firstAuthor: null, openAccessPdfUrl: "https://x.org/p.pdf" });
   });
   // 2묶음 A — 탐색 원천 "검색"(스펙 §5b): 과제 이름 · 최근 2년 · 초록이 응답에 온다(상세 호출 없이 임베딩).
   it("s2SearchRecent — /paper/search 주소(이름 인코딩·year 범위·fields·limit 20) · data를 후보 서지로 · 404면 빈 목록", async () => {
@@ -425,9 +427,9 @@ describe("s2RecommendForPaper · s2PaperForRecommend", () => {
     const [url] = fetchMock.mock.calls[0] as unknown as [string];
     expect(url).toBe(
       "https://api.semanticscholar.org/graph/v1/paper/search?query=%EA%B3%B5%EA%B0%84%20%EC%98%A4%EB%94%94%EC%98%A4%20%26%20spatial&year=2025-2026"
-      + "&fields=paperId,title,year,citationCount,externalIds,abstract&limit=20",
+      + "&fields=paperId,title,year,citationCount,externalIds,abstract,openAccessPdf&limit=20",
     );
-    expect(got).toEqual([{ s2Id: "q1", title: "Q", abstract: "Abs", year: 2026, citationCount: 12, arxivId: "2601.00001", firstAuthor: null }]);
+    expect(got).toEqual([{ s2Id: "q1", title: "Q", abstract: "Abs", year: 2026, citationCount: 12, arxivId: "2601.00001", firstAuthor: null, openAccessPdfUrl: null }]);
     vi.stubGlobal("fetch", vi.fn(async () => new Response("nf", { status: 404 })));
     expect(await s2SearchRecent("x", 2025)).toEqual([]);
   });
