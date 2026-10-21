@@ -112,3 +112,31 @@ LLM이 쓰는 이유 문장(1차는 템플릿) · 비arXiv 논문 수집(S2만 �
 - [새로 뽑기]는 /status/jobs [지금 실행]과 같은 부품(`RunJobButton`) — job-row도 그것을 쓰도록 옮겼다.
 
 **실DB 건식(SELECT만, 10-21)**: 서재 187편(s2_id 186) · 임베딩 187(모델 1) · 앵커 5(전부 태스크 — 개념 앵커 0이라 방법 축은 "최근 서재" 하나) · 포착(되돌림 제외) 95행 = 주제 2 + 날짜 묶음 1 · 최근 4주 서재 91편(절반 — 최근 서재 중심이 서재 평균에 가깝다) · 방문 15·하이라이트 0·읽기 큐 0. 후보 원천: **빈틈 ≈ 5,658편**(서재 2편 이상 인용 1,272 · 3편 이상 573 · 최대 25) · **피인용 1,226편**(서재 2편 이상을 인용 133 · 최대 6, 서재 arXiv와 겹쳐 in_library 18) · 둘의 겹침 14 → 첫 회차 풀 ≈ 6,870행(S2 추천 ≤ 400 별도). 첫 회차는 구조 점수 상위 80편만 초록·임베딩한다 — 활용 자리는 그 80편 안에서 뽑힌다(매주 80편씩 넓어진다).
+
+**2묶음(2026-10-21 · 브랜치 `recommend-2`)** — 사용자 결정 "추천대로"(§8 넷 전부 + §5b 방향 + 인용 겹침 융합). 범위 = §5b 검색 원천·LLM 가점 · §0·§5 소비·주제 트리거 · §4 융합(스포트라이트 `gap` → `weekly_pick` · `/gaps` 흡수) · 인용 수 갱신(S2 `/paper/batch`) · `/recommend` 자리별 지표 열. 마이그레이션 0070(`recommendation_candidates.llm_hint` jsonb — 추가 전용).
+
+| 커밋 | 무엇 |
+|---|---|
+| A f6a0861 | 검색 원천 `s2SearchRecent`(`/paper/search` 과제 이름·최근 2년·20편, 과제 중심마다 ≤ 8) · 구조 += 0.5·log2(1+인용 수) · LLM 가점 `src/recommend/llm-hint.ts`(과제 중심마다 1회 ≤ 6, 파서 3갈래, `llm_hint`) · 다른 방법 자리 ×1.5 + 이유에 접근 한 줄(LLM) · 0070 · 잡 `recommend` → LLM 그룹·batch 회차 잡·perHour 2·usesProvider·usesWindow, hasWork = 마지막 전체 회차 + 7일 |
+| B f991584 | 트리거 — `planRound`(수동 → 전체 도래 → 새 주제 → 소비) · 소비 = 풀 재사용 회차(S2·검색·LLM 0, `syncExclusions`) · 새 주제 = 관심 모델 `newTopics`(72시간 3행 ∧ 앵커·다른 주제와 cos ≤ 0.2) → 그 주제만 검색 1회 + 그 중심만으로 3편(묶음 `topic`, `profile.focus`) |
+| C 6a72c37 | 융합 — `gap` 은퇴 · `weekly_pick`(발견 끝, base 0.8, 반감기 없음, 원복 7일, 수집기 `collectors/recommend.ts`) · `/gaps` 삭제 + redirect `/gaps` → `/recommend#src-gap` · "원천별 보기" 절 셋(빈틈·피인용·검색) · 진입점(⌘K·/status·nav-back) |
+| 수정 bcc775f | §2 체크리스트 확인 — `spotlightHasWork` 탐침 둘(새 묶음·편 처리) |
+| D 9941538 | 인용 수 갱신 — `s2Post`·`s2CitationCountsBatch`(≤ 500/호출) · 풀 보충 6단계(순위 대상 전부, prev 밀기) · 상세가 2호출을 남긴다 |
+| E 5a2d4aa | `/recommend` 이번 묶음 표 — 점수 열 → 자리별 지표 열(`pickMetric`) · 순위가 풀 안 백분위 `pctStructural`·`pctVelocity`를 남긴다 |
+| F(이 기록) | 문서 — 이 단락 · ARCHITECTURE §5 배너 V 덧붙임 · §2 체크리스트 두 항목의 실측 한 줄 |
+
+**값(코드 정본)**: 검색 — `SEARCH_MAX_CALLS` 8 · `S2_SEARCH_LIMIT` 20 · year = (올해 − 1)~올해 · `SEARCH_STRUCTURAL_FACTOR` 0.5. LLM — `RECOMMEND_LLM_PER_ROUND` 6 · 후보 20 · 초록 300자 · 서재 논문 5 · 같은 중심 답 7일 안이면 다시 묻지 않음 · approach ≤ 120자 · `LLM_HINT_FACTOR` 1.5. 트리거 — `RECOMMEND_INTERVAL_DAYS` 7 · `CONSUMED_MAX_PER_WEEK` 2 · `TOPIC_MAX_PER_WEEK` 1 · `TOPIC_PICKS` 3 · `NEW_TOPIC_WINDOW_HOURS` 72 · `NEW_TOPIC_MIN_CAPTURES` 3 · `NEW_TOPIC_MAX_COS` 0.2. 인용 수 — `S2_BATCH_MAX` 500 · `COUNT_BATCH_RESERVE` 2. S2 예산 100 = 추천 ≤ 20 + 검색 ≤ 8 + 인용 수 묶음 2 + 상세 나머지(검색이 준 초록 수만큼 80에서 뺀다).
+
+**스스로 정한 것(브리프에 없던 결정)**:
+- 잡 모드를 periodic → **batch**로 바꿨다(spotlight와 같은 "데이터 조건이 도는 때를 정하는 회차 잡"). perHour는 batch만 갖고, 레지스트리 규칙 표가 usesProvider ⇔ LLM 그룹, usesWindow ⇔ LLM ∧ 즉시 아님을 핀하므로 그룹 llm·usesWindow true(창 기본 0·0 = 종일)·단위 "회차"(묶음을 안 만드는 회차가 있어 "묶음 1"은 거짓). 7일 시계는 job_runs의 ok 행 중 counters `poolRefreshed` 1(1묶음 행은 칸이 없어 전체로 친다) — 정책 intervalDays는 batch에 없어 상수다.
+- LLM 한도면 그 자리에서 blocked(풀 보충은 끝난 뒤 · 묶음 없음 · `poolRefreshed` 0이라 공급자가 풀리면 전체 회차를 다시 연다 — 그때 7일 안 같은 중심 답은 다시 묻지 않는다). 그 밖의 LLM 실패(호출 고장·파싱 실패)는 그 중심만 가점 없이 넘어간다(`hintFailed`).
+- LLM 대상: 그 중심이 **과제 축의 최댓값**인 후보 중 원천이 검색·피인용이고 과제 축 ≥ 0.15인 것을 방법 축 오름차순 20편. `llm_hint`는 브리프의 {approach, at}에 otherApproach·centroidId를 더한 상위 집합. 출력은 배열(또는 {hints:[…]}도 받는다). 이유 문장 = "같은 과제(앵커 '…')지만 서재의 방법과 멂 · <접근 한 줄>(LLM) · 인용 속도 상위".
+- 검색 응답에 초록이 있으면 `detail_fetched_at`을 찍어 상세를 부르지 않는다(초록 없으면 상세가 받는다). 1저자는 받지 않는다(fields 그대로).
+- 새 주제의 비교 대상 = 앵커(태스크·개념)와 **다른 포착 주제**. 최근 서재·행동 중심은 같은 포착 논문이 막 섞인 평균이라 견주지 않는다. 72시간 3편 = 포착 행 수(재포착 포함 — 1묶음 "재포착 수"와 같은 셈). hasWork는 캐시의 `newTopics`·`computed_at` 두 칸만 읽고, 72시간 넘게 낡은 캐시의 판정은 쓰지 않는다.
+- 주제 회차: 미처리 묶음이 있으면 서지 않는다(1묶음 규칙) · "주 1회" = 최근 7일 주제 회차 **시도**(job_runs `topicRound`) · 그 중심 하나로 활용 3편(같은 중심 상한을 3으로 연다) · 스냅숏은 전체 프로필 + `focus`. 검색은 `searchOnly` — 걸린 기존 행은 원천을 **합친다**(빈틈·피인용 재료를 지우지 않게).
+- 소비 회차: 제외 사유만 다시 맞춘다(`syncExclusions` — in_library·dismissed; 철회·제외 해제는 전체 회차 몫). 상한은 최근 7일 consumed **묶음** 수(브리프), 그와 별도로 같은 묶음 뒤 소비 회차 **시도**가 있으면 다시 돌지 않는다(뽑을 편 0이면 묶음이 안 생겨 조건이 안 풀리는 것을 막는다). 판정 순서 = 수동 → 전체 → 주제 → 소비.
+- `weekly_pick`은 **최신 묶음 하나**만 카드로 낸다(홈 "밖에서 이번 주"가 보이는 그 묶음 — 수동이 미처리 묶음 위에 새 묶음을 만들면 옛 카드는 닫힌다). 크기 = 남은 편 수 · 대상 external(목적지 /recommend) · 앵커 막대 없음. 문장 둘째 줄 = 첫 편 제목, 근거 = "주기 묶음 · 처리 안 한 N편". 중심 종류 낱말 = 앵커·대화·최근 서재·읽은 흔적·구조(관심 모델 없이 구조로만).
+- redirect 목적지는 §4의 `#gaps`가 아니라 절 id 규칙 `#src-gap`(`#src-reception`·`#src-search`와 한 벌). "원천별 보기"는 화면 끝(요인 표 뒤 — 이번 묶음 표와 요인 표를 떨어뜨리지 않게). 옛 `/gaps`의 공통 선행·공통 후속 표(`src/insights/common-refs.ts`)는 옮기지 않았다 — 원천 셋 규정이고 피인용 절이 공통 후속을 대신한다(그 모듈은 소비처 0이 됐다 — 테스트만 남음).
+- 인용 수 묶음은 전체 회차만(주제 회차의 `searchOnly`는 하지 않는다) · 같은 회차의 앞 관측(상세·추천·검색)은 덮어쓰기.
+- 지표 열의 백분위는 순위 때 계산한 풀 안 값을 components에 남긴다(옛 행은 "—" — 지어내지 않는다) · 점수는 칸 title로 남긴다.
+- 삭제한 `/gaps` 페이지를 가리키던 `.next/types/validator.ts`·`.next/dev/types/validator.ts`(추적 밖 낡은 산출물)에서 그 블록을 지웠다 — tsc 0을 위해(다음 `next build`가 다시 만든다).
