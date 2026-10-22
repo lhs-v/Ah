@@ -8,7 +8,7 @@ import { backLabel } from "@/app/nav-back";
 import { tFull } from "@/app/terms";
 import { CONTENT_MAX_W, FS, FS_BADGE, GAP, PAGE_PAD } from "@/app/home/home-scale";
 import JournalScroll from "./journal-scroll";
-import { JOURNAL_CSS, Legend, READING_LINE } from "./journal-ui";
+import { JOURNAL_CSS, Legend, MAP_LINE, READING_LINE } from "./journal-ui";
 
 /** 수 줄 — "세션 N · 별 N · 다시 본 별 N · 아직 못 찾은 별 N". 다시 본 별은 서로 다른 논문 수, 재관측 횟수는 title. */
 export function countLine(j: Journal): { text: string; title: string } {
@@ -28,6 +28,7 @@ export default function JournalView({ journal, open, back }: { journal: Journal;
         <Link href={back} style={{ fontSize: FS[0], color: "var(--link)", textDecoration: "none" }}>{backLabel(back)}</Link>
         <h1 style={{ marginBottom: GAP.inner }}>{tFull("journal")}</h1>
         <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>{READING_LINE}</p>
+        <p className="jr-map-note" style={{ fontSize: FS_BADGE, color: "var(--muted)", margin: `${GAP.inner / 2}px 0 0` }}>{MAP_LINE}</p>
         <p className="jr-counts" title={counts.title} style={{ fontSize: FS_BADGE, color: "var(--muted)", margin: `${GAP.inner / 2}px 0 0` }}>{counts.text}</p>
       </div>
       <Legend journal={journal} />

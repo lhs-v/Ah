@@ -134,10 +134,11 @@ describe("관측 일지 — 행", () => {
 describe("진입로 · 규약", () => {
   const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), "utf8");
 
-  it("지도 모드 줄에 '일지' 링크(모드가 아니라 링크 — ?from=/graph) · ⌘K 페이지 항목", () => {
+  it("지도 '내 시간' 그룹의 `일지 →`(모드 줄 '일지' 링크는 없앰 — 일지 2묶음) · 행 '지도에서 보기'(/graph?session=sN) · ⌘K 페이지 항목", () => {
     const g = read("src/app/graph/graph3-client.tsx");
-    expect(g).toContain("withFrom(JOURNAL_HREF, \"/graph\")");
-    expect(g).toContain('const JOURNAL_HREF = "/graph/journal";');
+    expect(g).toContain('journalHref(lensSession?.id ?? null, "/graph")');
+    expect(g).not.toContain("JOURNAL_HREF");
+    expect(read("src/app/graph/journal/journal-scroll.tsx")).toContain("withFrom(`/graph?session=${slot}`, JOURNAL_PATH)");
     expect(read("src/app/api/palette/route.ts")).toContain(`{ label: t("journal"), href: "/graph/journal"`);
   });
 
