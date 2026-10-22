@@ -73,7 +73,11 @@ export function CaptureEvidence({ item: it, decide, registerLocal }: EvidencePro
     <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner }}>
       <p style={{ margin: 0, fontSize: FS[1], lineHeight: 1.4, overflowWrap: "anywhere" }}>{c.refRaw}</p>
       <p style={mutedLine}>이유: {c.why}</p>
-      <p style={mutedLine}>{captureSourceLine(c)}</p>
+      <p style={mutedLine}>
+        {captureSourceLine(c)}
+        {/* ref 단위(일지 2묶음 F): 같은 ref를 다른 대화가 다시 포착했으면 카드는 한 장 — 몇 번 포착했는지만 덧붙인다(처리는 전부에). */}
+        {c.repeats >= 2 && <span title={`마지막 포착 ${fmtAbs(new Date(c.lastCapturedAt))}`}> · {c.repeats}번 포착</span>}
+      </p>
       <a href={arxivSearchHref(c.refRaw)} target="_blank" rel="noreferrer" style={{ ...mutedLine, color: "var(--link)" }}>
         arXiv에서 찾기 →
       </a>

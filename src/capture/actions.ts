@@ -8,7 +8,9 @@
  *   undoCapture   paper_id가 있는 행 = **되돌리기**: 그 논문의 원장 행 전부(아직 안 되돌린 것)에 undone_at, papers.map_status = shelved
  *                 (지도만 제외 — 삭제하지 않는다), 서재 소식 카드(captured_from_chat — 키 capturedFromChatCardKeys: 노트 준비 전·후·옛 키)를 그 자리에서 닫는다
  *                 (다음 잡 회차를 기다리지 않게 — 인용 판정 되돌리기와 같은 관례). 되돌리기 취소는 이번 범위 밖.
- *                 paper_id가 없는 행 = **무시**: 그 행에만 undone_at(인박스 카드가 내려간다).
+ *                 paper_id가 없는 행 = **무시**: 그 행과 같은 ref의 unresolved 행에 undone_at(인박스 카드가 내려간다).
+ *   인박스 카드는 ref 단위(2026-10-23 일지 2묶음 F — ledger listUnresolvedCaptures)라 재시도·무시는 같은 trim(ref_raw)의 다른 unresolved 행
+ *   전부에 같은 처리를 한다(재시도 = paper_id·resolved_by, 무시 = undone_at).
  */
 import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
@@ -19,6 +21,7 @@ import { isUuid } from "@/lib/uuid";
 import { capturedFromChatCardKeys } from "@/spotlight/kinds";
 import { expireByKeys } from "@/spotlight/store";
 import { appendWhyNote, findExisting } from "./capture";
+import { sameRef } from "./ledger";
 
 export const CAPTURE_ARXIV_ERROR = "arXiv ID 또는 링크가 아닙니다 (예: 2312.11805 · arxiv.org/abs/2312.11805)";
 
@@ -50,6 +53,12 @@ export async function retryCapture(db: Db, id: string, body: unknown, now: Date 
     .returning({ id: paperCaptures.id });
   if (updated.length === 0) return { status: 409, body: { error: "이미 처리된 포착입니다" } };
   await appendWhyNote(db, paperId, row.why, now);
+  // ref 단위(일지 2묶음 F): 같은 ref를 다른 대화가 다시 포착한 unresolved 행도 같은 논문에 잇는다 — 카드 한 장이 그 ref 전부를 대표한다.
+  //   그 행들의 이유도 원장의 이유라 why_note에 이어 쓴다(appendWhyNote가 같은 문장은 건너뛴다).
+  const siblings = await db.update(paperCaptures).set({ paperId, resolvedBy: "arxiv" })
+    .where(and(sameRef(row.refRaw), isNull(paperCaptures.paperId), isNull(paperCaptures.undoneAt)))
+    .returning({ why: paperCaptures.why });
+  for (const s of siblings) await appendWhyNote(db, paperId, s.why, now);
   return existing ? { status: 200, body: { paperId, existing: true } } : { status: 201, body: { paperId } };
 }
 
@@ -60,6 +69,9 @@ export async function undoCapture(db: Db, id: string, now: Date = new Date()): P
   if (row.undoneAt !== null) return { status: 409, body: { error: "이미 되돌린 포착입니다" } };
   if (row.paperId === null) {
     await db.update(paperCaptures).set({ undoneAt: now }).where(and(eq(paperCaptures.id, id), isNull(paperCaptures.undoneAt)));
+    // ref 단위(일지 2묶음 F): 같은 ref의 다른 unresolved 행도 함께 무시 — 안 그러면 다음 대표 행이 카드로 다시 선다.
+    await db.update(paperCaptures).set({ undoneAt: now })
+      .where(and(sameRef(row.refRaw), isNull(paperCaptures.paperId), isNull(paperCaptures.undoneAt)));
     return { status: 200, body: { kind: "ignored" } };
   }
   const paperId = row.paperId;

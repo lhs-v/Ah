@@ -21,6 +21,7 @@ const render = (el: React.ReactElement) =>
   renderToStaticMarkup(<AppRouterContext.Provider value={routerStub}>{el}</AppRouterContext.Provider>);
 
 const AT = new Date(Date.UTC(2026, 9, 19, 5, 30)); // vitest TZ=UTC → "10-19 05:30"
+const LATER = new Date(Date.UTC(2026, 9, 19, 7, 0)); // 다른 대화가 같은 ref를 다시 포착(ref 단위 — 일지 2묶음 F)
 
 async function seed() {
   const db = await createTestDb();
@@ -41,7 +42,10 @@ describe("덱·카운트", () => {
     expect(deck.items.map((c) => (c.stage === "capture" ? `capture:${c.capture.id}` : c.paper.id))).toEqual([rep.id, `capture:${open.id}`]);
     expect(deck.items[1]).toEqual({
       stage: "capture",
-      capture: { id: open.id, refRaw: "Venue Only Paper", why: "학회 논문을 비교하다가", surface: "app", topic: "MoE", capturedAt: AT.toISOString() },
+      capture: {
+        id: open.id, refRaw: "Venue Only Paper", why: "학회 논문을 비교하다가", surface: "app", topic: "MoE", capturedAt: AT.toISOString(),
+        repeats: 1, lastCapturedAt: AT.toISOString(),
+      },
     });
     expect(deck.total).toBe(2);
     expect((await loadInboxCounts(db)).repair).toBe(2);
@@ -51,9 +55,18 @@ describe("덱·카운트", () => {
 describe("렌더", () => {
   const item: CaptureRepairItem = {
     stage: "capture",
-    capture: { id: "c-1", refRaw: "Venue Only Paper", why: "학회 논문을 비교하다가", surface: "app", topic: "MoE", capturedAt: AT.toISOString() },
+    capture: {
+      id: "c-1", refRaw: "Venue Only Paper", why: "학회 논문을 비교하다가", surface: "app", topic: "MoE", capturedAt: AT.toISOString(),
+      repeats: 1, lastCapturedAt: AT.toISOString(),
+    },
   };
   const html = render(<InboxStage stream="repair" items={[item]} />);
+
+  it("ref 단위: 같은 ref를 두 번 이상 포착했으면 출처 줄에 'n번 포착'(title = 마지막 시각) · 한 번이면 없음", () => {
+    expect(html).not.toContain("번 포착");
+    const twice = render(<InboxStage stream="repair" items={[{ ...item, capture: { ...item.capture, repeats: 3, lastCapturedAt: LATER.toISOString() } }]} />);
+    expect(twice).toMatch(/<span title="마지막 포착 10-19 07:00">(<!-- -->)? · (<!-- -->)?3(<!-- -->)?번 포착<\/span>/);
+  });
 
   it("질문 · 꼬리표 · 제목 · 이유 · 출처 줄", () => {
     expect(html).toContain(CAPTURE_QUESTION);
@@ -101,5 +114,60 @@ describe("행동 본체", () => {
     const deck = await loadRepairDeck(db);
     expect(deck.items.map((c) => (c.stage === "capture" ? c.capture.id : c.paper.id))).toEqual([rep.id]);
     expect((await undoCapture(db, open.id, AT)).status).toBe(409);
+  });
+});
+
+describe("ref 단위(일지 2묶음 F — 같은 ref를 다른 대화가 다시 포착)", () => {
+  /** open(05:30) + 같은 ref 재포착 둘(앞뒤 공백 달라도 같은 ref · 07:00) + 다른 ref 하나. 대표 = 가장 이른 행. */
+  async function seedRepeats() {
+    const s = await seed();
+    const [again, again2, other] = await s.db.insert(paperCaptures).values([
+      { refRaw: " Venue Only Paper ", resolvedBy: "none", why: "다른 대화에서 다시", surface: "code", capturedAt: LATER },
+      { refRaw: "Venue Only Paper", resolvedBy: "none", why: "학회 논문을 비교하다가", surface: "app", capturedAt: LATER },
+      { refRaw: "Another Paper", resolvedBy: "none", why: "z", capturedAt: LATER },
+    ]).returning();
+    return { ...s, again, again2, other };
+  }
+
+  it("덱은 ref당 한 장(대표 = 가장 이른 행 · repeats · lastCapturedAt) · 대기 수 = 서로 다른 ref 수", async () => {
+    const { db, rep, open, other } = await seedRepeats();
+    const deck = await loadRepairDeck(db);
+    const caps = deck.items.flatMap((c) => (c.stage === "capture" ? [c.capture] : []));
+    expect(caps.map((c) => [c.id, c.repeats, c.lastCapturedAt])).toEqual([
+      [open.id, 3, LATER.toISOString()],
+      [other.id, 1, LATER.toISOString()],
+    ]);
+    expect(deck.items[0]).toMatchObject({ paper: { id: rep.id } });
+    expect(deck.total).toBe(3); // 여정 1 + ref 2
+    expect((await loadInboxCounts(db)).repair).toBe(3);
+  });
+
+  it("재시도: 같은 ref의 unresolved 행 전부 그 논문에 잇는다(이유도 이어 쓰기 · 다른 ref는 그대로)", async () => {
+    const { db, open, again, again2, other } = await seedRepeats();
+    const r = await retryCapture(db, open.id, { arxivId: "2401.00001" }, LATER);
+    expect(r.status).toBe(201);
+    const paperId = r.body.paperId as string;
+    for (const id of [open.id, again.id, again2.id]) {
+      const [row] = await db.select().from(paperCaptures).where(eq(paperCaptures.id, id));
+      expect(row, id).toMatchObject({ paperId, resolvedBy: "arxiv", undoneAt: null });
+    }
+    const [o] = await db.select().from(paperCaptures).where(eq(paperCaptures.id, other.id));
+    expect(o.paperId).toBeNull();
+    const [p] = await db.select().from(papers).where(eq(papers.id, paperId));
+    expect(p.whyNote).toContain("학회 논문을 비교하다가");
+    expect(p.whyNote).toContain("다른 대화에서 다시");
+    expect(p.whyNote!.match(/학회 논문을 비교하다가/g)).toHaveLength(1); // 같은 문장은 한 번
+    expect((await loadInboxCounts(db)).repair).toBe(2); // 여정 1 + 남은 ref 1
+  });
+
+  it("무시: 같은 ref의 unresolved 행 전부 undone_at — 다음 행이 카드로 다시 서지 않는다", async () => {
+    const { db, open, again, again2, other } = await seedRepeats();
+    expect(await undoCapture(db, open.id, AT)).toEqual({ status: 200, body: { kind: "ignored" } });
+    for (const id of [open.id, again.id, again2.id]) {
+      const [row] = await db.select().from(paperCaptures).where(eq(paperCaptures.id, id));
+      expect(row.undoneAt, id).not.toBeNull();
+    }
+    const deck = await loadRepairDeck(db);
+    expect(deck.items.flatMap((c) => (c.stage === "capture" ? [c.capture.id] : []))).toEqual([other.id]);
   });
 });
