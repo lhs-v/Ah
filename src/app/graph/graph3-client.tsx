@@ -25,7 +25,7 @@ import {
   hiddenAfter, journalHref, lensOrder, revisitsOfPaper, sessionIndex, sessionOfPaper, type JournalLens,
 } from "@/graph/journal-lens";
 import { authorLabel } from "@/graph/authors-format";
-import { LineageCard } from "./lineage-card";
+import { LineageCard, type CardEntry } from "./lineage-card";
 import { VenueDetailCard, VenueSimpleCard } from "./venue-card";
 import {
   SAT_COLOR,
@@ -959,6 +959,13 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const lensById = useMemo(() => new Map(lens.sessions.map((s) => [s.id, s])), [lens]);
   const sessionOf = useMemo(() => sessionOfPaper(lens), [lens]);
   const revisitsOf = useMemo(() => revisitsOfPaper(lens), [lens]);
+  // 노드 카드 입장 줄(일지 2묶음 C) — 선택한 별이 선 세션 + 그 별을 다시 본 세션 수. 일지 밖(스텁 등)은 null.
+  const cardEntry = useMemo<CardEntry | null>(() => {
+    const sid = selected ? sessionOf.get(selected.id) : undefined;
+    const s = sid ? lensById.get(sid) : undefined;
+    if (!selected || !s) return null;
+    return { sessionId: s.id, kind: s.kind, label: s.label, day: s.day, revisits: revisitsOf.get(selected.id)?.length ?? 0 };
+  }, [selected, sessionOf, lensById, revisitsOf]);
 
   // (구 비교 모드(shift+클릭 2노드·공통 인용 뿌리 배너)는 07-17d 사용자 결정으로 폐지.)
 
@@ -3156,6 +3163,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         onHoverItem={(id) => { cardHoverRef.current = id; }}
         // 카드 행 클릭(07-20): 그 논문으로 점화 전환 + 카메라 이동(단일 진입점 igniteById).
         onSelectItem={igniteById}
+        // 입장 줄(일지 2묶음): 들어온 때·세션 + [이 세션 짚기] → 내 시간 슬라이더를 그 세션으로(끝 세션이어도 짚는다 — 링이 켜진다).
+        entry={cardEntry}
+        onPickSession={(sid) => { const i = sessionIndex(lens, sid); if (i >= 0) { markPointer(); setLensSel(i); } }}
         // (구 onCompare·onLineageOnly는 07-17d 기능 폐지와 함께 제거.)
         // 지도에서 내리기(F-1 §6.6): active 실물 논문만. shelved 전환 → 재배분 전이 + 선택 해제(카드 닫힘).
         //   방출 연출(§6.6 ③): 노드 화면좌표에서 도크로 비행하는 점 — reduced-motion이면 생략(재배분 lerp만).

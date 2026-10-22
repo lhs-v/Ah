@@ -18,7 +18,13 @@ import { apiCall } from "@/app/api-call";
 import { ACTION } from "@/app/terms";
 import { isStrongMention, mentionSuffix } from "@/citations/tier";
 import { yearStr } from "@/lib/year";
-import { FS, FS_BADGE } from "@/app/home/home-scale";
+import { FS, FS_BADGE, GAP, RADIUS } from "@/app/home/home-scale";
+import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
+import { journalHref, type LensSession } from "@/graph/journal-lens";
+
+/** 입장 줄(일지 2묶음) 재료 — 이 별이 선 관측 세션과 그 별을 다시 본 세션 수. 부모(graph3-client)가 "내 시간" 렌즈에서 계산해 넣는다.
+ *  일지 밖 노드(스텁·일지에 없는 논문)는 null → 줄 없음. */
+export type CardEntry = { sessionId: string; kind: LensSession["kind"]; label: string; day: string; revisits: number };
 
 type Item = {
   id: string; title: string; publicationDate: string | null; intent: string | null; insight: string | null;
@@ -130,6 +136,8 @@ export function LineageCard({
   onSelectItem,
   onCollect,
   onShelve,
+  entry,
+  onPickSession,
 }: {
   // E-3 §1.10: lane 철거 — 카드는 id·title·hue·kind만 소비.
   node: { id: string; title: string; hue?: string | null; isStub?: boolean } | null;
@@ -143,6 +151,10 @@ export function LineageCard({
   onCollect?: () => void;
   /** 지도에서 내리기(F-1 §6.6) — active 실물 논문일 때만. 부모가 shelved 전환+재배분 전이+선택 해제. */
   onShelve?: () => void;
+  /** 입장 줄(일지 2묶음) — 들어온 때·세션. 없으면 줄 없음. */
+  entry?: CardEntry | null;
+  /** [이 세션 짚기] → 컨트롤 창 "내 시간" 슬라이더를 그 세션으로(부모가 setLensSel). */
+  onPickSession?: (sessionId: string) => void;
 }) {
   const [lineage, setLineage] = useState<Lineage | null>(null);
   const [error, setError] = useState(false);
@@ -209,6 +221,34 @@ export function LineageCard({
           </span>
         ) : undefined}
       />
+      {/* 입장 줄(일지 2묶음): 이 별이 언제·어떤 질문으로 들어왔나 — 라벨은 일지 두루마리의 그 행, [이 세션 짚기]는 지도의 내 시간 슬라이더. */}
+      {entry && (
+        <div style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: GAP.inner, marginTop: GAP.inner / 2, fontSize: FS_BADGE, color: CARD.muted, lineHeight: 1.5 }}>
+          <span>
+            들어온 때 {entry.day} · <span title={KIND_NAME[entry.kind]}>{KIND_GLYPH[entry.kind]}</span>{" "}
+            <a
+              href={journalHref(entry.sessionId, currentPathWithQuery("/graph"))}
+              title="관측 일지에서 이 세션 행 열기"
+              style={{ color: "var(--link)", textDecoration: "none" }}
+            >
+              {entry.label}
+            </a>
+            {entry.revisits > 0 && <span title="다른 질문(세션)이 이 별을 다시 본 수"> · 다시 본 {entry.revisits}</span>}
+          </span>
+          {onPickSession && (
+            <button
+              onClick={() => onPickSession(entry.sessionId)}
+              title="지도의 '내 시간' 슬라이더를 이 세션에 둔다 — 이 세션의 별을 링으로 짚고, 더 늦게 들어온 별은 숨긴다"
+              style={{
+                background: "none", border: "1px solid var(--border)", borderRadius: RADIUS, color: "var(--link)",
+                fontSize: FS_BADGE, padding: `0 ${GAP.inner / 2}px`, cursor: "pointer", whiteSpace: "nowrap",
+              }}
+            >
+              이 세션 짚기
+            </button>
+          )}
+        </div>
+      )}
 
       {/* ── ② 계량: 피인용·영향력·서재 연결 3열 + 자원 줄 ───────────────────── */}
       {extra && !node.isStub && (
