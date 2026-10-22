@@ -1,22 +1,30 @@
 /**
  * 대화 포착 본체(2026-10-19 "대화에서 서재로 — MCP 커넥터 포착" 스펙 §4) — MCP 도구 `capture_paper`가 부르는 **결정론** 경로.
  * "다뤘는가"의 판단은 호출 측(Claude)이 끝냈다(§1 "LLM은 회색지대만") — 여기는 식별·중복·생성·이유·원장만 한다.
+ * 순서는 **로컬 먼저, S2는 마지막**이다(2026-10-23 2묶음 — 4일 220회 실측: 평균 2.7초·5초 넘는 호출 44회·최대 28초, 대부분 DOI·제목 갈래의
+ * S2 조회였고 비arXiv는 어차피 못 들어온다(§8 이월) — 대화를 멈추는 시간만 썼다).
  *
- *   1 식별   resolveRef(ref) — arXiv ID/URL(parseArxivInput) → DOI(10.…) → 제목, 순서대로 첫 갈래. 제목·DOI는 S2 레코드를 얻어
- *            externalIds.ArXiv가 있으면 arXiv ID로 환원한다(identify). arXiv 갈래도 S2를 한 번 본다(있으면 — s2_id 중복 재료).
- *   2 중복   findExisting — papers.arxiv_id → papers.s2_id → 정규화 제목(소문자·구두점·연속 공백 제거) 완전 일치. 있으면 exists.
- *   3 생성   arXiv ID가 있을 때만 createExternalPaper(업로드 독의 arXiv 경로와 같은 입구 — 인입 체인·여정·정리 노트가 그대로 돈다).
+ *   1 파싱   resolveRef(ref) — arXiv ID/URL(parseArxivInput) → DOI(10.…) → 제목, 순서대로 첫 갈래. 빈 ref는 곧 unresolved.
+ *   2 로컬   findLocal — 갈래 값으로 서재부터 본다(S2 없음): arXiv = papers.arxiv_id · DOI = papers.doi(대소문자 무시) ·
+ *            제목 = 정규화 제목(소문자·구두점·연속 공백 제거) 완전 일치. 있으면 5로.
+ *   3 기억   DOI·제목 갈래가 로컬에 없고, 같은 ref_raw(trim 후 완전 일치)가 최근 UNRESOLVED_MEMORY_DAYS(14일) 안에 미해결(paper_id null·
+ *            되돌림 아님)로 원장에 있으면 **S2 없이** unresolved + knownUnresolved(원장 행은 남긴다 — linkUnresolvedCaptures가 나중에
+ *            제목으로 잇는다).
+ *   4 식별   identify — 제목·DOI는 S2 레코드를 얻어 externalIds.ArXiv가 있으면 arXiv ID로 환원한다(arXiv 갈래는 운영 deps에 S2 조회가
+ *            없다 — 테스트 deps만 s2_id 중복 재료를 준다). 그 결과로 findExisting(arxiv_id → s2_id → 정규화 제목)을 한 번 더 본다.
+ *   5 있음   exists. 단 **같은 대화 중복 창**: 같은 surface(없으면 null끼리)·되돌림 아님·captured_at이 now − CAPTURE_DEDUPE_MS(30분)
+ *            이후인 원장 행이 그 논문에 있으면 새 행도 이유도 쓰지 않고 그 행을 돌려준다(duplicateOf — 같은 대화의 반복 호출이
+ *            원장·why 문단을 불리지 않게). 되돌린 논문(원장에 undone_at)은 exists + previouslyUndone — 다시 살리지 않는다: 이유도
+ *            보태지 않고, 새 원장 행은 **태어날 때부터 되돌려진** 행(undone_at = now) — 수집기(captured_from_chat)가 카드를 다시 띄우지 않게.
+ *   6 생성   arXiv ID가 있을 때만 createExternalPaper(업로드 독의 arXiv 경로와 같은 입구 — 인입 체인·여정·정리 노트가 그대로 돈다).
  *            arXiv ID가 없으면 unresolved(paper_id null 원장 행 — 인박스 수집 복구 카드, 비arXiv 인입은 §8 이월).
- *   4 이유   why_note가 비면 채우고, 차 있으면 `\n\n[YYYY-MM-DD 대화] <why>`로 **이어 쓴다**(사용자 소유 칸 — 덮지 않는다).
- *   5 원장   status와 무관하게 **항상 한 행**(재포착도 — 관심의 반복이 신호다, §7).
- *   6 되돌림 같은 논문의 원장에 undone_at이 있으면(서재 소식 [되돌리기]) exists + previouslyUndone — 다시 살리지 않는다: 이유도
- *            보태지 않고, 새 원장 행은 **태어날 때부터 되돌려진** 행(undone_at = now)이다 — 수집기(captured_from_chat)가 그 행으로
- *            카드를 다시 띄우지 않게.
+ *   이유     why_note가 비면 채우고, 차 있으면 `\n\n[YYYY-MM-DD 대화] <why>`로 **이어 쓴다**(사용자 소유 칸 — 덮지 않는다).
+ *   원장     중복 창(5)만 빼고 status와 무관하게 **항상 한 행**(다른 대화의 재포착 — 관심의 반복이 신호다, §7).
  *
- * S2가 던지면(망·스로틀 상한) 식별 없이 진행한다 — arXiv 갈래는 ID만으로 생성되고, 제목·DOI 갈래는 로컬 제목 중복만 본 뒤
- * unresolved(인박스 카드에서 사람이 arXiv ID를 넣는다). 대화 한가운데서 도구가 실패하는 것보다 원장에 남는 편이 낫다.
+ * S2가 던지면(망·스로틀 상한) 식별 없이 진행한다 — 로컬은 이미 봤으므로 제목·DOI 갈래는 unresolved(인박스 카드에서 사람이 arXiv ID를
+ * 넣는다). 대화 한가운데서 도구가 실패하는 것보다 원장에 남는 편이 낫다.
  */
-import { and, asc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { paperCaptures, papers } from "@/db/schema";
 import { parseArxivInput } from "@/ingest/arxiv-input";
@@ -132,6 +140,52 @@ export async function findExisting(
   return null;
 }
 
+/** DOI로 서재를 본다(머리 주석 2) — papers.doi와 대소문자 무시 완전 일치(서재 DOI는 대소문자가 섞여 있다 — "10.48550/arXiv.…"). */
+export async function findByDoi(db: Db, doi: string): Promise<ExistingPaper | null> {
+  const want = doi.trim().toLowerCase();
+  if (want === "") return null;
+  const [hit] = await db.select({ id: papers.id, title: papers.title }).from(papers)
+    .where(sql`lower(${papers.doi}) = ${want}`).orderBy(asc(papers.createdAt), asc(papers.id)).limit(1);
+  return hit ?? null;
+}
+
+/** 로컬 먼저(머리 주석 2) — 갈래 값만으로 서재를 본다. S2를 부르지 않는다. */
+export async function findLocal(db: Db, parsed: ParsedRef): Promise<ExistingPaper | null> {
+  if (parsed.kind === "arxiv") return findExisting(db, { arxivId: parsed.value });
+  if (parsed.kind === "doi") return findByDoi(db, parsed.value);
+  return findExisting(db, { title: parsed.value });
+}
+
+/** 같은 대화 중복 창(머리 주석 5) — 같은 대화에서 같은 논문을 다시 부르면 새 행을 쓰지 않는다. */
+export const CAPTURE_DEDUPE_MS = 30 * 60_000;
+/** 못 찾은 ref 기억(머리 주석 3) — 이 날 수 안에 같은 ref_raw가 미해결이었으면 S2에 다시 묻지 않는다. */
+export const UNRESOLVED_MEMORY_DAYS = 14;
+
+/** 같은 대화의 앞 포착 행 — 같은 논문·같은 surface(null끼리)·되돌림 아님·now − CAPTURE_DEDUPE_MS 이후. 여럿이면 가장 최근 행. */
+export async function recentCapture(db: Db, paperId: string, surface: CaptureSurface | null, now: Date): Promise<string | null> {
+  const [hit] = await db.select({ id: paperCaptures.id }).from(paperCaptures)
+    .where(and(
+      eq(paperCaptures.paperId, paperId),
+      surface === null ? isNull(paperCaptures.surface) : eq(paperCaptures.surface, surface),
+      isNull(paperCaptures.undoneAt),
+      gte(paperCaptures.capturedAt, new Date(now.getTime() - CAPTURE_DEDUPE_MS)),
+    ))
+    .orderBy(desc(paperCaptures.capturedAt), desc(paperCaptures.id)).limit(1);
+  return hit?.id ?? null;
+}
+
+/** 이 ref를 최근에 못 찾았나 — 같은 ref_raw(trim 후 완전 일치)·paper_id null·되돌림 아님·최근 UNRESOLVED_MEMORY_DAYS 안. */
+export async function knownUnresolved(db: Db, ref: string, now: Date): Promise<boolean> {
+  const [hit] = await db.select({ id: paperCaptures.id }).from(paperCaptures)
+    .where(and(
+      eq(paperCaptures.refRaw, ref.trim()),
+      isNull(paperCaptures.paperId),
+      isNull(paperCaptures.undoneAt),
+      gte(paperCaptures.capturedAt, new Date(now.getTime() - UNRESOLVED_MEMORY_DAYS * 86_400_000)),
+    )).limit(1);
+  return hit != null;
+}
+
 /**
  * 이유 쓰기(스펙 §4-4) — why_note가 비었으면(null·공백뿐) 채우고, 차 있으면 빈 줄 + `[YYYY-MM-DD 대화] ` + 이유를 덧붙인다.
  * 이유는 normalizeWhyNote(앞뒤 trim·WHY_NOTE_MAX자)로 접는다 — 빈 이유면 아무것도 안 한다. 같은 이유가 이미 들어 있으면(같은 대화의 재호출)
@@ -169,6 +223,10 @@ export type CaptureResult = {
   url?: string;
   /** exists인데 그 논문을 되돌린 적이 있다 — 살리지 않았다(응답 문장이 그렇게 알린다). */
   previouslyUndone?: true;
+  /** 같은 대화 중복 창(머리 주석 5) — 새 행을 쓰지 않았고, 이것이 그 앞 행 id다(captureId와 같다). */
+  duplicateOf?: string;
+  /** unresolved인데 최근 14일 안에 같은 ref를 이미 못 찾았다 — S2에 다시 묻지 않았다(머리 주석 3). */
+  knownUnresolved?: true;
 };
 
 /** 원장 한 행 — 모든 갈래가 여기로 끝난다(스펙 §4-5). */
@@ -183,7 +241,20 @@ async function record(
   return row.id;
 }
 
-/** 포착 한 건(머리 주석 1~6). now는 인자(테스트 결정성 — 원장 시각·이어 쓰기 날짜). */
+/** 이미 있는 논문(머리 주석 5) — 중복 창 → 되돌림 → 이유 이어 쓰기 + 원장 한 행. */
+async function captureExisting(
+  db: Db, input: CaptureInput, existing: ExistingPaper, by: CaptureResolvedBy, title: string | null, now: Date,
+): Promise<CaptureResult> {
+  const base = { status: "exists" as const, paperId: existing.id, title: existing.title ?? title, url: paperUrl(existing.id) };
+  const dup = await recentCapture(db, existing.id, input.surface ?? null, now);
+  if (dup !== null) return { ...base, captureId: dup, duplicateOf: dup };
+  const undone = await wasUndone(db, existing.id);
+  if (!undone) await appendWhyNote(db, existing.id, input.why, now);
+  const captureId = await record(db, input, existing.id, by, now, undone);
+  return { ...base, captureId, ...(undone ? { previouslyUndone: true as const } : {}) };
+}
+
+/** 포착 한 건(머리 주석 1~6). now는 인자(테스트 결정성 — 원장 시각·이어 쓰기 날짜·중복 창·기억 창). */
 export async function capturePaper(
   db: Db, input: CaptureInput, deps: CaptureDeps = DEFAULT_CAPTURE_DEPS, now: Date = new Date(),
 ): Promise<CaptureResult> {
@@ -191,18 +262,23 @@ export async function capturePaper(
   if (parsed === null) {
     return { status: "unresolved", captureId: await record(db, input, null, "none", now, false) };
   }
+  // 2 로컬 — 찾았으면 무엇으로 찾았는지가 resolved_by다(갈래 그대로).
+  const local = await findLocal(db, parsed);
+  if (local) return captureExisting(db, input, local, parsed.kind, null, now);
+  // 3 기억 — 최근에 못 찾은 ref면 S2에 다시 묻지 않는다(arXiv 갈래는 S2 없이도 생성되므로 해당 없음).
+  if (parsed.kind !== "arxiv" && await knownUnresolved(db, input.ref, now)) {
+    return {
+      status: "unresolved", captureId: await record(db, input, null, "none", now, false),
+      title: parsed.kind === "title" ? parsed.value : null, knownUnresolved: true,
+    };
+  }
+  // 4 식별 — S2 레코드로 arXiv ID·s2_id·제목을 얻어 한 번 더 본다.
   const ident = await identify(parsed, deps);
   const existing = await findExisting(db, ident);
   if (existing) {
-    const undone = await wasUndone(db, existing.id);
-    if (!undone) await appendWhyNote(db, existing.id, input.why, now);
-    // 로컬 제목 중복으로 찾았으면(arXiv ID 없이) 무엇으로 찾았는지가 resolved_by다 — 갈래 그대로(title·doi).
+    // S2 없이 로컬 제목으로 찾았으면(arXiv ID 없이) resolved_by는 갈래 그대로(title·doi).
     const by: CaptureResolvedBy = ident.resolvedBy === "none" ? parsed.kind : ident.resolvedBy;
-    const captureId = await record(db, input, existing.id, by, now, undone);
-    return {
-      status: "exists", captureId, paperId: existing.id, title: existing.title ?? ident.title, url: paperUrl(existing.id),
-      ...(undone ? { previouslyUndone: true as const } : {}),
-    };
+    return captureExisting(db, input, existing, by, ident.title, now);
   }
   if (ident.arxivId === null) {
     return { status: "unresolved", captureId: await record(db, input, null, "none", now, false), title: ident.title };

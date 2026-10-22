@@ -1,18 +1,22 @@
 /**
- * 대화 포착 본체(스펙 §4 · §6 단위) — ref 3갈래 · 중복 3단계 · 이유 이어 쓰기 · 재포착 · 되돌린 뒤 exists · unresolved.
- * S2는 가짜 deps로 주입한다(실 네트워크 0). 원장은 status와 무관하게 항상 한 행이다.
+ * 대화 포착 본체(스펙 §4 · §6 단위) — ref 3갈래 · 중복 3단계 · 이유 이어 쓰기 · 재포착 · 되돌린 뒤 exists · unresolved
+ * · 2묶음(2026-10-23): 같은 대화 중복 창 · 로컬 먼저(DOI·제목 로컬 일치면 S2 미호출) · 못 찾은 ref 기억(14일).
+ * S2는 가짜 deps로 주입한다(실 네트워크 0). 원장은 중복 창만 빼고 status와 무관하게 항상 한 행이다.
  */
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { ingestJobs, paperCaptures, papers } from "@/db/schema";
 import {
-  DEFAULT_CAPTURE_DEPS, capturePaper, findExisting, normalizeTitle, resolveRef, type CaptureDeps,
+  CAPTURE_DEDUPE_MS, DEFAULT_CAPTURE_DEPS, UNRESOLVED_MEMORY_DAYS, capturePaper, findExisting, normalizeTitle, resolveRef, type CaptureDeps,
 } from "@/capture/capture";
 import type { PaperMeta } from "@/ingest/semantic-scholar";
 
 const NOW = new Date(2026, 9, 19, 14, 0, 0); // 로컬 2026-10-19
 const LATER = new Date(2026, 9, 21, 9, 0, 0);
+const MIN = 60_000;
+const DAY = 86_400_000;
+const at = (ms: number) => new Date(NOW.getTime() + ms);
 
 function meta(p: Partial<PaperMeta> & { s2Id: string; title: string }): PaperMeta {
   return {
@@ -134,7 +138,8 @@ describe("capturePaper — 이유 이어 쓰기 · 재포착", () => {
     const { deps } = fakeDeps();
     await capturePaper(db, { ref: "2312.11805", why: "대화에서 비교 근거로" }, deps, NOW);
     await capturePaper(db, { ref: "2312.11805", why: "대화에서 비교 근거로" }, deps, LATER); // 같은 이유 — 다시 붙이지 않는다
-    await capturePaper(db, { ref: "https://arxiv.org/abs/2312.11805", why: "다른 질문에서 또" }, deps, LATER);
+    // 같은 surface·30분 안이면 같은 대화의 반복이라 아무것도 안 쓴다(중복 창) — 다른 대화(한 시간 뒤)로 둔다
+    await capturePaper(db, { ref: "https://arxiv.org/abs/2312.11805", why: "다른 질문에서 또" }, deps, new Date(LATER.getTime() + 60 * 60_000));
     const [after] = await db.select({ whyNote: papers.whyNote }).from(papers).where(eq(papers.id, p.id));
     expect(after.whyNote).toBe("내가 적은 이유\n\n[2026-10-19 대화] 대화에서 비교 근거로\n\n[2026-10-21 대화] 다른 질문에서 또");
     const rows = await ledger(db);
@@ -179,5 +184,95 @@ describe("capturePaper — 되돌린 논문 · unresolved", () => {
     expect(rows.map((r) => [r.refRaw, r.paperId, r.resolvedBy, r.undoneAt])).toEqual(
       expect.arrayContaining([["Venue Only Paper", null, "none", null], ["Nothing Matches This", null, "none", null]]),
     );
+  });
+});
+
+describe("capturePaper — 같은 대화 중복 창(2묶음)", () => {
+  it("같은 surface·30분 안의 재포착은 새 행도 이유도 쓰지 않고 앞 행을 돌려준다 · 창 밖이면 다시 쓴다", async () => {
+    expect(CAPTURE_DEDUPE_MS).toBe(30 * MIN);
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ kind: "external", title: "WatchHand", arxivId: "2312.11805" }).returning();
+    const { deps } = fakeDeps();
+    const first = await capturePaper(db, { ref: "2312.11805", why: "첫 이유", surface: "code", topic: "A" }, deps, NOW);
+    const again = await capturePaper(db, { ref: "arXiv:2312.11805", why: "같은 대화 둘째 이유", surface: "code", topic: "B" }, deps, at(29 * MIN));
+    expect(again).toEqual({
+      status: "exists", duplicateOf: first.captureId, captureId: first.captureId, paperId: p.id, title: "WatchHand", url: `https://ah.lhs-v.com/papers/${p.id}`,
+    });
+    expect(await ledger(db)).toHaveLength(1);
+    const [mid] = await db.select({ whyNote: papers.whyNote }).from(papers).where(eq(papers.id, p.id));
+    expect(mid.whyNote).toBe("첫 이유");
+
+    // 창은 now − 30분 이후의 행 — 앞 행에서 한 시간 뒤면 다른 대화로 보고 행·이유를 쓴다
+    const later = await capturePaper(db, { ref: "2312.11805", why: "다른 대화의 이유", surface: "code" }, deps, at(60 * MIN));
+    expect(later.duplicateOf).toBeUndefined();
+    expect(later.captureId).not.toBe(first.captureId);
+    expect(await ledger(db)).toHaveLength(2);
+    const [after] = await db.select({ whyNote: papers.whyNote }).from(papers).where(eq(papers.id, p.id));
+    expect(after.whyNote).toBe("첫 이유\n\n[2026-10-19 대화] 다른 대화의 이유");
+  });
+
+  it("surface가 다르면(또는 한쪽만 null이면) 창을 보지 않는다 · null끼리는 같은 대화로 본다 · 되돌린 행은 창이 아니다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ kind: "external", title: "G", arxivId: "2312.11805" });
+    const { deps } = fakeDeps();
+    await capturePaper(db, { ref: "2312.11805", why: "코드", surface: "code" }, deps, NOW);
+    const app = await capturePaper(db, { ref: "2312.11805", why: "앱", surface: "app" }, deps, at(MIN));
+    const none = await capturePaper(db, { ref: "2312.11805", why: "모름" }, deps, at(2 * MIN));
+    const none2 = await capturePaper(db, { ref: "2312.11805", why: "모름 둘째" }, deps, at(3 * MIN));
+    expect([app.duplicateOf, none.duplicateOf]).toEqual([undefined, undefined]);
+    expect(none2.duplicateOf).toBe(none.captureId);
+    expect(await ledger(db)).toHaveLength(3);
+
+    // 되돌린 뒤 같은 창 안에서 다시 — 중복이 아니라 previouslyUndone(되돌린 행은 창의 재료가 아니다)
+    await db.update(paperCaptures).set({ undoneAt: at(4 * MIN) });
+    const undone = await capturePaper(db, { ref: "2312.11805", why: "되돌린 뒤", surface: "code" }, deps, at(5 * MIN));
+    expect(undone).toMatchObject({ status: "exists", previouslyUndone: true });
+    expect(undone.duplicateOf).toBeUndefined();
+  });
+});
+
+describe("capturePaper — 로컬 먼저 · 못 찾은 ref 기억(2묶음)", () => {
+  it("DOI ref — papers.doi와 대소문자 무시 일치면 S2를 부르지 않고 exists(resolved_by doi)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ kind: "external", title: "Venue Paper", doi: "10.1145/ABC.123", arxivId: "2401.00001" }).returning();
+    const { deps, calls } = fakeDeps();
+    const r = await capturePaper(db, { ref: "https://doi.org/10.1145/abc.123", why: "DOI로" }, deps, NOW);
+    expect(r).toMatchObject({ status: "exists", paperId: p.id, title: "Venue Paper" });
+    expect(calls).toEqual([]);
+    expect((await ledger(db))[0]).toMatchObject({ paperId: p.id, resolvedBy: "doi" });
+  });
+
+  it("제목 ref — 정규화 제목 완전 일치면 S2를 부르지 않고 exists(resolved_by title)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ kind: "external", title: "Attention Is All You Need", arxivId: "1706.03762" }).returning();
+    const { deps, calls } = fakeDeps();
+    const r = await capturePaper(db, { ref: "attention is all you need!", why: "트랜스포머" }, deps, NOW);
+    expect(r).toMatchObject({ status: "exists", paperId: p.id });
+    expect(calls).toEqual([]);
+    expect((await ledger(db))[0]).toMatchObject({ paperId: p.id, resolvedBy: "title" });
+  });
+
+  it("못 찾은 ref — 14일 안에 같은 ref_raw(trim)가 미해결이면 S2 없이 unresolved + knownUnresolved(원장 행은 남긴다) · 14일 밖이면 다시 S2", async () => {
+    expect(UNRESOLVED_MEMORY_DAYS).toBe(14);
+    const db = await createTestDb();
+    const { deps, calls } = fakeDeps();
+    const a = await capturePaper(db, { ref: "Nothing Matches This", why: "처음" }, deps, NOW);
+    expect(a.knownUnresolved).toBeUndefined();
+    const b = await capturePaper(db, { ref: "  Nothing Matches This ", why: "다시" }, deps, at(13 * DAY));
+    expect(b).toMatchObject({ status: "unresolved", knownUnresolved: true, title: "Nothing Matches This" });
+    const d1 = await capturePaper(db, { ref: "10.1000/none", why: "DOI 처음" }, deps, NOW);
+    const d2 = await capturePaper(db, { ref: "10.1000/none", why: "DOI 다시" }, deps, at(DAY));
+    expect([d1.knownUnresolved, d2.knownUnresolved]).toEqual([undefined, true]);
+    expect(calls).toEqual(["title:Nothing Matches This", "doi:10.1000/none"]);
+    expect(await ledger(db)).toHaveLength(4);
+    expect((await ledger(db)).every((r) => r.paperId === null && r.resolvedBy === "none")).toBe(true);
+
+    // 14일 밖 — 다시 S2에 묻는다(그 사이 arXiv에 올라왔을 수 있다)
+    const db2 = await createTestDb();
+    const f = fakeDeps();
+    await capturePaper(db2, { ref: "Old Ref", why: "처음" }, f.deps, NOW);
+    const late = await capturePaper(db2, { ref: "Old Ref", why: "보름 뒤" }, f.deps, at(15 * DAY));
+    expect(late.knownUnresolved).toBeUndefined();
+    expect(f.calls).toEqual(["title:Old Ref", "title:Old Ref"]);
   });
 });

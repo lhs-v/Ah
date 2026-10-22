@@ -114,9 +114,9 @@ describe("tools/list — 도구 3개 이름·설명·입력 스키마 핀(설명
         },
       },
     ]);
-    // 출력 구조(스펙 §3 출력 열) — capture_paper는 status 필수 + paperId·title·url 선택.
+    // 출력 구조(스펙 §3 출력 열) — capture_paper는 status 필수 + paperId·title·url 선택 + 응답 문장의 근거(되돌림·같은 대화 중복·지난번 못 찾음).
     expect(tools[0].outputSchema.required).toEqual(["status"]);
-    expect(Object.keys(tools[0].outputSchema.properties)).toEqual(["status", "paperId", "title", "url", "previouslyUndone"]);
+    expect(Object.keys(tools[0].outputSchema.properties)).toEqual(["status", "paperId", "title", "url", "previouslyUndone", "duplicateOf", "knownUnresolved"]);
   });
 });
 
@@ -144,6 +144,18 @@ describe("tools/call", () => {
       paperId: p.id, refRaw: "https://arxiv.org/abs/2312.11805v2", resolvedBy: "arxiv", why: "MoE 비교를 묻다가", surface: "code", topic: "MoE",
     })]);
     expect(p.whyNote).toBe("MoE 비교를 묻다가");
+
+    // 같은 대화(같은 surface·30분 안)에서 다시 — 새 행 없이 앞 행을 돌려주고 문장이 그렇게 알린다(2묶음)
+    const dup = await rpcResult(await call({
+      jsonrpc: "2.0", id: 10, method: "tools/call",
+      params: { name: "capture_paper", arguments: { ref: "2312.11805", why: "같은 대화에서 또", context: { surface: "code" } } },
+    }));
+    const [row] = await db.select().from(paperCaptures);
+    expect(dup.structuredContent).toEqual({
+      status: "exists", paperId: p.id, title: null, url: `https://ah.lhs-v.com/papers/${p.id}`, duplicateOf: row.id,
+    });
+    expect(dup.content).toEqual([{ type: "text", text: `이미 이 대화에서 포착한 논문입니다 — 다시 적지 않았습니다. https://ah.lhs-v.com/papers/${p.id}` }]);
+    expect(await db.select().from(paperCaptures)).toHaveLength(1);
 
     // search_library — 방금 들어온 논문을 arXiv ID로 찾는다(정리 노트 없음)
     const found = await rpcResult(await call({
