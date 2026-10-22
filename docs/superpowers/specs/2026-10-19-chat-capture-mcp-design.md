@@ -29,7 +29,7 @@ Claude Code(claude mcp add) ────┼─ https://mcp.lhs-v.com ─┤   /a
 ## 3. 도구 3개(이름·설명이 곧 "언제 부를지"의 규칙이다)
 | 도구 | 입력 | 출력 | 설명(Claude가 읽는 호출 규칙) |
 |---|---|---|---|
-| `capture_paper` | `{ ref: string, why: string, context?: { surface?: "app"\|"code"\|"web", topic?: string } }` — ref = arXiv ID/URL·DOI·제목 중 하나 | `{ status: "created"\|"exists"\|"unresolved", paperId?, title?, url? }` | **대화에서 논문 한 편을 실질적으로 다뤘을 때마다**(사용자가 그 논문을 묻거나, 답하면서 그 논문을 요약·비교·근거로 제시했을 때) 사용자 확인 없이 호출한다. 지나가는 언급·목록 나열은 제외. `why`는 한국어 1~2문장: 사용자가 무엇을 묻다가 이 논문이 나왔는지. 같은 논문을 다시 다루면 다시 호출해도 된다(서버가 중복을 가리고 이유만 보탠다). |
+| `capture_paper` | `{ ref: string, why: string, context?: { surface?: "app"\|"code"\|"web", topic?: string } }` — ref = arXiv ID/URL·DOI·제목 중 하나 | `{ status: "created"\|"exists"\|"unresolved", paperId?, title?, url? }` | **대화에서 논문 한 편을 실질적으로 다뤘을 때마다**(사용자가 그 논문을 묻거나, 답하면서 그 논문을 요약·비교·근거로 제시했을 때) 사용자 확인 없이 호출한다. 지나가는 언급·목록 나열은 제외. `why`는 한국어 1~2문장: 사용자가 무엇을 묻다가 이 논문이 나왔는지. **같은 대화에서는 같은 논문을 한 번만** 호출한다. 다른 대화·다른 날에 다시 다루면 다시 호출한다(서버가 중복을 가리고 이유만 보탠다). |
 | `search_library` | `{ query: string, limit?: number }` | 논문 목록(제목·연도·arXiv·서재 링크·정리 노트 유무) | 서재에 이미 있는지, 관련 논문이 무엇인지 볼 때. |
 | `paper_brief` | `{ paperId: string }` | 리드 요약·핵심 절 제목·앵커·인용 수 | 서재의 정리 노트를 답에 쓰고 싶을 때(양방향 — 서재가 대화를 돕는다). |
 
