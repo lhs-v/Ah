@@ -5,6 +5,7 @@
 import type { ReactNode } from "react";
 import type { Journal, Session, SessionKind, Thread } from "@/journal/sessions";
 import { withFrom } from "@/app/nav-back";
+import { fmtAbs } from "@/app/format-time";
 import { cmpStr } from "@/lib/cmp";
 import {
   CTRL, DOT_D, FS_BADGE, GAP, LIST_TIME_W, RAIL_W, ROW_BAR_ALPHA, TABLE_ROW_H,
@@ -55,6 +56,14 @@ export function dayDiff(a: string, b: string): number {
 }
 /** 이 날 수를 넘는 공백은 행 사이에 "… N일 비어 있음" 한 줄. */
 export const FOLD_DAYS = 7;
+
+/** 질문 라벨의 title — "종류 · 이름"(대화 세션은 서로 다른 topic 전부(들어온 순, 최대 5) · 시작 시각) + 이유 전문(이름과 다를 때). */
+export function labelTitle(s: Session): string {
+  const head = s.kind === "chat"
+    ? `${KIND_NAME.chat} · ${s.topics.length > 0 ? s.topics.join(" · ") : s.label} · ${fmtAbs(s.at)}`
+    : `${KIND_NAME[s.kind]} · ${s.label}`;
+  return `${head}${s.why && s.why !== s.label ? `\n${s.why}` : ""}`;
+}
 
 /** 세션 행 수 줄 — "n편 · 노트 n · 열어 봄 n(· 다시 본 n)(· 수집 n / 묶음 n)". 못 찾은 별은 링크라 화면이 따로 붙인다. */
 export function tallyLine(s: Session): string {

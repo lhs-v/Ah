@@ -15,7 +15,7 @@ import { inboxHref } from "@/inbox/streams";
 import { DOT_D, FS, FS_BADGE, GAP, LIST_ROW_H } from "@/app/home/home-scale";
 import {
   DATE_W, FOLD_DAYS, GLYPH_W, Icon, JOURNAL_PATH, KIND_GLYPH, KIND_NAME, LABEL_W, RevisitMark, STAR_GAP, STAR_LINE_H, STAR_R,
-  StarMark, dayDiff, lineageOf, openHref, slotOf, starHref, tallyLine,
+  StarMark, dayDiff, labelTitle, lineageOf, openHref, slotOf, starHref, tallyLine,
 } from "./journal-ui";
 
 const MUTED = { color: "var(--muted)" } as const;
@@ -141,7 +141,7 @@ function SessionRow({ s, slot, isOpen, journal, ctx }: { s: Session; slot: strin
         <span title={KIND_NAME[s.kind]} style={{ fontSize: FS[1], fontWeight: 700, textAlign: "center" }}>{KIND_GLYPH[s.kind]}</span>
         <span style={{ minWidth: 0 }}>
           <a
-            className="jr-label" href={openHref(slot, isOpen)} title={`${KIND_NAME[s.kind]} · ${s.label}${s.why && s.why !== s.label ? `\n${s.why}` : ""}`}
+            className="jr-label" href={openHref(slot, isOpen)} title={labelTitle(s)}
             style={{ display: "block", fontSize: FS[0], overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
           >
             {s.label}

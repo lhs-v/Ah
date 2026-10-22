@@ -9,7 +9,7 @@ import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import JournalView, { countLine } from "@/app/graph/journal/journal-view";
-import { lineageOf } from "@/app/graph/journal/journal-ui";
+import { labelTitle, lineageOf } from "@/app/graph/journal/journal-ui";
 import { backLabel } from "@/app/nav-back";
 import type { Journal, JournalStar, Session } from "@/journal/sessions";
 
@@ -23,7 +23,7 @@ const star = (id: string, extra: Partial<JournalStar> = {}): JournalStar => ({
 });
 const sess = (id: string, day: number, extra: Partial<Session>): Session => ({
   id, kind: "chat", label: id, why: null, at: D(day), day: `2026-10-${String(day).padStart(2, "0")}`,
-  papers: [], revisits: [], unresolved: 0, batch: null, ...extra,
+  topics: [], papers: [], revisits: [], unresolved: 0, batch: null, ...extra,
 });
 
 const journal: Journal = {
@@ -32,7 +32,7 @@ const journal: Journal = {
     sess("chat:2026-10-03:비서", 3, { label: "세션 정리·비서 프레임워크 설계", why: "세션 정리·비서 프레임워크 설계를 묻다가 나온 논문들", papers: [star("c", { visited: true })] }),
     sess("recommend:b1", 4, { kind: "recommend", label: "추천 10-04 묶음", papers: [star("d")], batch: { collected: 1, size: 5 } }),
     sess("chat:2026-10-20:라우팅", 20, {
-      label: "라우팅", papers: [],
+      label: "라우팅", topics: ["라우팅", "MoE 라우팅 비교"], papers: [],
       revisits: [{ paperId: "a", fromSessionId: "seed", title: "T-a", anchorId: null, hue: "#888888", at: D(20) }],
       unresolved: 2,
     }),
@@ -81,6 +81,13 @@ describe("관측 일지 — 행", () => {
     expect(html).toContain("1편 · 노트 1 · 열어 봄 0 · 수집 1 / 묶음 5");
     expect(html).toContain("0편 · 노트 0 · 열어 봄 0 · 다시 본 1");
     expect(html).toMatch(/<a href="\/inbox\?stream=repair&amp;from=%2Fgraph%2Fjournal"[^>]*>못 찾은 2<\/a>/);
+  });
+
+  it("질문 라벨 title — 대화 세션은 서로 다른 topic 전부 · 시작 시각(세션 경계가 topic이 아니라 시간 간격이라, 2026-10-23) · 다른 종류는 이름", () => {
+    expect(labelTitle(journal.sessions[3])).toBe("대화의 질문 · 라우팅 · MoE 라우팅 비교 · 10-20 09:00");
+    expect(labelTitle(journal.sessions[1])).toBe("대화의 질문 · 세션 정리·비서 프레임워크 설계 · 10-03 09:00\n세션 정리·비서 프레임워크 설계를 묻다가 나온 논문들");
+    expect(labelTitle(journal.sessions[0])).toBe("초기 성도(시드) · 초기 성도");
+    expect(render(journal)).toContain(`title="대화의 질문 · 라우팅 · MoE 라우팅 비교 · 10-20 09:00"`);
   });
 
   it("별 → /papers/<id>?from=/graph/journal · 열어 본 별은 가운데 점 · 다시 본 별은 점선 원 → 원래 세션 #sN", () => {

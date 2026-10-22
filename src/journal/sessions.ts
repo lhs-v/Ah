@@ -5,8 +5,12 @@
  *
  * 세션 = 하나의 질문(또는 행동)이 망원경을 돌려 담아 온 별(논문)들의 묶음. 논문은 **입장 경로(entry_via)·시각** 한 곳에만 별로 선다:
  * - seed → 초기 성도 한 덩어리.
- * - chat_capture → 그 논문의 **첫** 포착 행(되돌림 제외)의 topic + 그날(로컬 날짜). topic이 없으면 같은 날 topic 없는 포착끼리 한 세션,
- *   이름은 첫 이유 문장 앞 24자. 첫 포착 행이 없으면(원장이 끊김) 직접 추가로 떨어진다.
+ * - chat_capture → 그 논문의 **첫** 포착 행(되돌림 제외)이 속한 **대화 세션**. 첫 포착 행이 없으면(원장이 끊김) 직접 추가로 떨어진다.
+ *   대화 세션 경계는 **서버가 관측할 수 있는 것(surface + 시간 간격)**으로만 정한다(2026-10-23 사용자 결정): 포착 행(해결·미해결 모두,
+ *   되돌림 제외)을 surface별(없으면 none)로 시각 순에 놓고, 앞 행과 SESSION_GAP_MS(30분) 넘게 떨어지면 새 세션 — 키
+ *   `chat:<surface>:<첫 행 captured_at ISO>`. topic은 키에 쓰지 않는다(모델이 호출마다 topic을 조금씩 달리 적어 한 대화가 13분 사이
+ *   세션 5행이 됐다 — 10-22 실측). 프로젝트로도 가르지 않는다(질문은 Code·모바일 앱·다른 모델에서도 MCP로 온다).
+ *   이름은 세션 안 첫 topic(없으면 첫 이유 문장 앞 24자), 이유는 첫 행의 이유. 자정을 넘긴 대화도 간격만 보므로 한 세션이다.
  * - recommend → 수집 행(action collected)의 묶음(batch). 행이 없으면 직접 추가로 떨어진다.
  * - dock_pdf·dock_arxiv(·경로 미상 null) → manual, gap_collect → gap — 같은 날 한 세션, 이름은 이유(why_note)가 있으면 그것.
  * 서재에서 내린 논문(map_status shelved — 포착 되돌림 포함)은 일지에 그리지 않는다(별도, 다시 본 별도 아니다).
@@ -23,7 +27,8 @@
  * 실(Thread) 두 종류 — 둘 다 { from, to, kind, n }:
  * - cite: 나중 세션의 별이 앞 세션의 별을 인용한 확정 인용(citations auto·approved) 수. from = 앞 세션, to = 나중 세션.
  * - revisit: to 세션이 from 세션의 별을 다시 본 수(서로 다른 논문 수).
- * 미해결 포착(paper_id null·되돌림 아님)은 같은 topic·날짜 묶음의 세션에 unresolved로 붙고, 묶음이 없으면 "못 찾은 별" 세션 하나에 모인다.
+ * 미해결 포착(paper_id null·되돌림 아님)은 그 행이 속한 대화 세션에 unresolved(서로 다른 ref 수)로 붙는다 — 모든 포착 행이 어떤
+ * 세션에든 속하므로 따로 모이는 "못 찾은 별" 세션은 없다.
  */
 import { and, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import { citations, entityVisits, paperCaptures, paperNotes, papers, recommendationBatches, recommendations } from "@/db/schema";
@@ -42,6 +47,8 @@ export type Revisit = { paperId: string; fromSessionId: string; title: string; a
 export type BatchTally = { collected: number; size: number };
 export type Session = {
   id: string; kind: SessionKind; label: string; why: string | null; at: Date; day: string;
+  /** 대화 세션의 서로 다른 topic(들어온 순, 최대 CHAT_TOPICS_MAX) — 라벨 title용. 다른 종류는 []. */
+  topics: string[];
   papers: JournalStar[]; revisits: Revisit[]; unresolved: number; batch: BatchTally | null;
 };
 export type ThreadKind = "cite" | "revisit";
@@ -50,8 +57,10 @@ export type JournalAnchor = { id: string; name: string; hue: string };
 export type JournalTotals = { stars: number; revisitedStars: number; revisits: number; unresolved: number };
 export type Journal = { sessions: Session[]; threads: Thread[]; anchors: JournalAnchor[]; totals: JournalTotals };
 
-/** "못 찾은 별" 세션 id — 미해결 포착인데 같은 topic·날짜의 세션이 없을 때 모이는 곳(하나). */
-export const UNFOUND_SESSION = "chat:unfound";
+/** 대화 세션 경계 — 같은 surface의 앞 포착 행과 이보다 더 떨어지면 새 세션(머리 주석, 2026-10-23). */
+export const SESSION_GAP_MS = 30 * 60_000;
+/** 대화 세션 라벨 title에 싣는 서로 다른 topic 수 상한. */
+export const CHAT_TOPICS_MAX = 5;
 
 /** 이유 문장 앞 n자 — 세션 이름. 넘치면 말줄임. */
 export function headOf(text: string, n = 24): string {
@@ -59,9 +68,40 @@ export function headOf(text: string, n = 24): string {
   return t.length > n ? `${t.slice(0, n)}…` : t;
 }
 
-/** 대화 세션 키 — 포착 행의 로컬 날짜 + topic(없으면 빈 칸 — 같은 날 topic 없는 포착끼리 한 세션). */
-export function chatSessionKey(capturedAt: Date, topic: string | null): string {
-  return `chat:${fmtYmd(capturedAt)}:${topic ?? ""}`;
+/** 대화 세션 키 — surface(없으면 none) + 세션 첫 행의 captured_at(ISO). topic은 쓰지 않는다. */
+export function chatSessionKey(surface: string | null, firstAt: Date): string {
+  return `chat:${surface ?? "none"}:${firstAt.toISOString()}`;
+}
+
+type ChatRow = { surface: string | null; topic: string | null; why: string; capturedAt: Date };
+type ChatMeta = { label: string; why: string; topics: string[] };
+
+/**
+ * 포착 행(해결·미해결, 되돌림 제외) → 대화 세션. 입력은 **시각 순**(같은 시각은 들어온 순). surface별로 앞 행과 SESSION_GAP_MS 넘게
+ * 떨어지면 새 세션. 돌려주는 것: 행 객체 → 세션 id, 세션 id → 이름(첫 topic, 없으면 첫 이유 앞 24자)·이유(첫 행)·서로 다른 topic.
+ */
+export function chatSessions<T extends ChatRow>(rows: readonly T[]): { sessionOf: Map<T, string>; meta: Map<string, ChatMeta> } {
+  const sessionOf = new Map<T, string>();
+  const meta = new Map<string, ChatMeta>();
+  const open = new Map<string, { id: string; at: number }>(); // surface → 이어지는 중인 세션과 그 마지막 행 시각
+  for (const c of rows) {
+    const lane = c.surface ?? "none";
+    const t = c.capturedAt.getTime();
+    const cur = open.get(lane);
+    let id: string;
+    if (cur && t - cur.at <= SESSION_GAP_MS) id = cur.id;
+    else {
+      id = chatSessionKey(c.surface, c.capturedAt);
+      meta.set(id, { label: "", why: c.why, topics: [] });
+    }
+    open.set(lane, { id, at: t });
+    const m = meta.get(id)!;
+    const topic = c.topic?.trim() || null;
+    if (topic && !m.topics.includes(topic) && m.topics.length < CHAT_TOPICS_MAX) m.topics.push(topic);
+    sessionOf.set(c, id);
+  }
+  for (const m of meta.values()) m.label = m.topics[0] ?? headOf(m.why);
+  return { sessionOf, meta };
 }
 
 export const recommendSessionKey = (batchId: string) => `recommend:${batchId}`;
@@ -75,7 +115,7 @@ export async function loadJournal(db: Db): Promise<Journal> {
   const [paperRows, captureRows, recRows, noteRows, visitRows, citeRows, unresolvedRows, view] = await Promise.all([
     db.select({ id: papers.id, title: papers.title, entryVia: papers.entryVia, createdAt: papers.createdAt, whyNote: papers.whyNote })
       .from(papers).where(ne(papers.mapStatus, "shelved")),
-    db.select({ paperId: paperCaptures.paperId, topic: paperCaptures.topic, why: paperCaptures.why, capturedAt: paperCaptures.capturedAt })
+    db.select({ paperId: paperCaptures.paperId, surface: paperCaptures.surface, topic: paperCaptures.topic, why: paperCaptures.why, capturedAt: paperCaptures.capturedAt })
       .from(paperCaptures).where(and(isNotNull(paperCaptures.paperId), isNull(paperCaptures.undoneAt))),
     db.select({ batchId: recommendations.batchId, action: recommendations.action, paperId: recommendations.paperId, actedAt: recommendations.actedAt, batchAt: recommendationBatches.createdAt })
       .from(recommendations).innerJoin(recommendationBatches, eq(recommendationBatches.id, recommendations.batchId)),
@@ -83,7 +123,7 @@ export async function loadJournal(db: Db): Promise<Journal> {
     db.select({ id: entityVisits.entityId }).from(entityVisits).where(eq(entityVisits.entityKind, "paper")),
     db.select({ citingId: citations.citingId, citedId: citations.citedId }).from(citations)
       .where(inArray(citations.status, CONFIRMED_CITATION_STATUSES)),
-    db.select({ ref: paperCaptures.refRaw, topic: paperCaptures.topic, why: paperCaptures.why, capturedAt: paperCaptures.capturedAt })
+    db.select({ ref: paperCaptures.refRaw, surface: paperCaptures.surface, topic: paperCaptures.topic, why: paperCaptures.why, capturedAt: paperCaptures.capturedAt })
       .from(paperCaptures).where(and(isNull(paperCaptures.paperId), isNull(paperCaptures.undoneAt))),
     loadPaperAnchors(db),
   ]);
@@ -92,12 +132,12 @@ export async function loadJournal(db: Db): Promise<Journal> {
 
 type Rows = {
   paperRows: { id: string; title: string | null; entryVia: string | null; createdAt: Date; whyNote: string | null }[];
-  captureRows: { paperId: string | null; topic: string | null; why: string; capturedAt: Date }[];
+  captureRows: { paperId: string | null; surface: string | null; topic: string | null; why: string; capturedAt: Date }[];
   recRows: { batchId: string; action: string | null; paperId: string | null; actedAt: Date | null; batchAt: Date }[];
   noteRows: { paperId: string }[];
   visitRows: { id: string }[];
   citeRows: { citingId: string; citedId: string }[];
-  unresolvedRows: { ref: string; topic: string | null; why: string; capturedAt: Date }[];
+  unresolvedRows: { ref: string; surface: string | null; topic: string | null; why: string; capturedAt: Date }[];
   view: Awaited<ReturnType<typeof loadPaperAnchors>>;
 };
 
@@ -106,6 +146,11 @@ const byTime = <T>(at: (x: T) => Date) => (x: T, y: T) => at(x).getTime() - at(y
 function buildJournal(r: Rows): Journal {
   // 시간 순(같은 시각은 들어온 순 그대로 — Array.sort는 안정 정렬). "첫 포착"·"첫 수집"이 이 순서에 기댄다.
   const captures = [...r.captureRows].sort(byTime((c) => c.capturedAt));
+  const unresolvedRows = [...r.unresolvedRows].sort(byTime((x) => x.capturedAt));
+  // 대화 세션 — 해결·미해결 포착 행을 한 줄로 놓고 surface별 시간 간격으로 자른다(머리 주석).
+  const chat = chatSessions<(typeof captures)[number] | (typeof unresolvedRows)[number]>(
+    [...captures, ...unresolvedRows].sort(byTime((x) => x.capturedAt)),
+  );
   const collectedRows = r.recRows.filter((x) => x.action === "collected" && x.paperId != null)
     .sort(byTime((x) => x.actedAt ?? x.batchAt));
   const firstCapture = new Map<string, (typeof captures)[number]>();
@@ -126,6 +171,10 @@ function buildJournal(r: Rows): Journal {
     return d;
   };
   const recLabel = (batchAt: Date) => `추천 ${fmtDate(batchAt)} 묶음`;
+  const chatDraft = (id: string): Draft => {
+    const m = chat.meta.get(id)!;
+    return draft(id, "chat", { label: m.label, why: m.why });
+  };
 
   // ① 별 — 논문마다 입장 세션 한 곳.
   const sessionOf = new Map<string, string>();
@@ -141,7 +190,7 @@ function buildJournal(r: Rows): Journal {
     let d: Draft;
     if (p.entryVia === "seed") d = draft("seed", "seed", { label: "초기 성도" });
     else if (cap) {
-      d = draft(chatSessionKey(cap.capturedAt, cap.topic), "chat", { label: cap.topic, why: cap.why });
+      d = chatDraft(chat.sessionOf.get(cap)!);
       star.createdAt = cap.capturedAt;
     } else if (rec) d = draft(recommendSessionKey(rec.batchId), "recommend", { label: recLabel(rec.batchAt), batchAt: rec.batchAt });
     else {
@@ -170,9 +219,9 @@ function buildJournal(r: Rows): Journal {
   };
   for (const c of captures) {
     if (!c.paperId || !starOf.has(c.paperId)) continue;
-    const id = chatSessionKey(c.capturedAt, c.topic);
-    if (sessionOf.get(c.paperId) === id) continue; // 이 세션의 별 자신(첫 포착 또는 같은 묶음의 반복)
-    addRevisit(draft(id, "chat", { label: c.topic, why: c.why }), c.paperId, c.capturedAt);
+    const id = chat.sessionOf.get(c)!;
+    if (sessionOf.get(c.paperId) === id) continue; // 이 세션의 별 자신(첫 포착 또는 같은 대화 안의 반복 — topic이 달라도)
+    addRevisit(chatDraft(id), c.paperId, c.capturedAt);
   }
   for (const x of collectedRows) {
     if (!starOf.has(x.paperId!)) continue;
@@ -181,10 +230,9 @@ function buildJournal(r: Rows): Journal {
     addRevisit(draft(id, "recommend", { label: recLabel(x.batchAt), batchAt: x.batchAt }), x.paperId!, x.actedAt ?? x.batchAt);
   }
 
-  // ③ 아직 못 찾은 별 — 같은 topic·날짜 세션에 붙이고, 없으면 "못 찾은 별" 세션 하나.
-  for (const u of [...r.unresolvedRows].sort(byTime((x) => x.capturedAt))) {
-    const id = chatSessionKey(u.capturedAt, u.topic);
-    const d = drafts.get(id) ?? draft(UNFOUND_SESSION, "chat", { label: "못 찾은 별" });
+  // ③ 아직 못 찾은 별 — 그 행이 속한 대화 세션에 붙인다(별이 없는 대화면 그 세션이 미해결만으로 선다).
+  for (const u of unresolvedRows) {
+    const d = chatDraft(chat.sessionOf.get(u)!);
     d.unresolvedRefs.add(u.ref);
     d.times.push(u.capturedAt.getTime());
   }
@@ -198,28 +246,20 @@ function buildJournal(r: Rows): Journal {
     tally.set(x.batchId, t);
   }
 
-  // 대화 세션의 이유 = 그 묶음에서 **가장 이른** 포착 행의 이유(논문을 읽는 순서에 따라 바뀌지 않게). 미해결 행도 그 질문의 문장이다.
-  const firstWhy = new Map<string, string>();
-  for (const c of [...captures, ...r.unresolvedRows].sort(byTime((x) => x.capturedAt))) {
-    const k = chatSessionKey(c.capturedAt, c.topic);
-    if (!firstWhy.has(k)) firstWhy.set(k, c.why);
-  }
-
+  // 대화 세션의 이름·이유는 chatSessions가 정했다(이유 = 세션에서 **가장 이른** 포착 행의 이유 — 미해결 행도 그 질문의 문장이다).
   const sessions: Session[] = [...drafts.values()].map((d) => {
     d.papers.sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime() || cmpStr(x.id, y.id));
     d.revisits.sort((x, y) => x.at.getTime() - y.at.getTime() || cmpStr(x.paperId, y.paperId));
     const at = new Date(Math.min(...d.times));
     let label = d.label;
-    let why = d.kind === "chat" ? firstWhy.get(d.id) ?? d.why : d.why;
+    let why = d.why;
     if (label == null) {
-      if (d.kind === "chat") label = headOf(why ?? "질문 미상");
-      else {
-        why = why ?? d.whyNotes[0] ?? null;
-        label = why ? headOf(why) : d.kind === "gap" ? `빈틈 수집 ${fmtDate(at)}` : `직접 추가 ${fmtDate(at)}`;
-      }
+      why = why ?? d.whyNotes[0] ?? null;
+      label = why ? headOf(why) : d.kind === "gap" ? `빈틈 수집 ${fmtDate(at)}` : `직접 추가 ${fmtDate(at)}`;
     }
+    const topics = d.kind === "chat" ? chat.meta.get(d.id)?.topics ?? [] : [];
     const batch = d.kind === "recommend" ? tally.get(d.id.slice("recommend:".length)) ?? null : null;
-    return { id: d.id, kind: d.kind, label, why, at, day: fmtYmd(at), papers: d.papers, revisits: d.revisits, unresolved: d.unresolvedRefs.size, batch };
+    return { id: d.id, kind: d.kind, label, why, at, day: fmtYmd(at), topics, papers: d.papers, revisits: d.revisits, unresolved: d.unresolvedRefs.size, batch };
   }).sort((x, y) => x.at.getTime() - y.at.getTime() || cmpStr(x.id, y.id));
 
   // 실 — cite(나중 세션의 별이 앞 세션의 별을 인용: "이 질문은 저 질문에서 자랐다") · revisit(세션당 from별 재관측 수).
