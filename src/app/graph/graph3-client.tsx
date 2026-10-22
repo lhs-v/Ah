@@ -21,6 +21,7 @@ import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants"; // 클라 �
 import { buildVenueCard } from "@/insights/venue-card";
 import { loadProgress } from "@/viewer/reading-store";
 import { GRAPH_MODE_COPY, type GraphMode } from "@/graph/mode-copy";
+import type { JournalLens } from "@/graph/journal-lens";
 import { authorLabel } from "@/graph/authors-format";
 import { LineageCard } from "./lineage-card";
 import { VenueDetailCard, VenueSimpleCard } from "./venue-card";
@@ -273,7 +274,13 @@ function paintSpiralEdge(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph, initialFocusId, arrive }: { graph: Graph2; initialFocusId?: string; arrive?: boolean }) {
+export default function Graph3Client({ graph, initialFocusId, arrive }: {
+  graph: Graph2; initialFocusId?: string; arrive?: boolean;
+  /** "내 시간" 렌즈(일지 2묶음) — 서버가 loadJournal → toLens로 싣는다. */
+  journal?: JournalLens;
+  /** /graph?session=sN — 마운트 시 슬라이더를 그 세션에 맞추고 그 별들을 짚는다. */
+  initialSessionId?: string;
+}) {
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
   const [selected, setSelected] = useState<G2Node | null>(null);

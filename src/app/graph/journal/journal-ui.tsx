@@ -3,7 +3,9 @@
  * 서버 컴포넌트 전용(클라 JS 없음). 색은 앵커 팔레트(별)와 CSS 변수만.
  */
 import type { ReactNode } from "react";
-import type { Journal, Session, SessionKind, Thread } from "@/journal/sessions";
+import type { Journal, Session, Thread } from "@/journal/sessions";
+import { KIND_GLYPH, KIND_NAME, KIND_ORDER } from "@/journal/glyphs";
+import { JOURNAL_PATH, slotOf } from "@/graph/journal-lens";
 import { withFrom } from "@/app/nav-back";
 import { fmtAbs } from "@/app/format-time";
 import { cmpStr } from "@/lib/cmp";
@@ -11,7 +13,8 @@ import {
   CTRL, DOT_D, FS_BADGE, GAP, LIST_TIME_W, RAIL_W, ROW_BAR_ALPHA, TABLE_ROW_H,
 } from "@/app/home/home-scale";
 
-export const JOURNAL_PATH = "/graph/journal";
+// 주소·자리(slot)는 지도 "내 시간" 렌즈와 한 벌(src/graph/journal-lens.ts), 종류 글리프·이름은 노드 카드 입장 줄과 한 벌(src/journal/glyphs.ts).
+export { JOURNAL_PATH, slotOf, KIND_GLYPH, KIND_NAME, KIND_ORDER };
 
 // ── 치수 — 전부 home-scale 표에서 유도(견주기 화면 규격: 본문 1120 · 여백 PAGE_PAD · 한 줄 행 TABLE_ROW_H 32 · 두 줄 행 LIST_ROW_H 48) ──
 /** 날짜 칸 = 목록 행 시각 칸(LIST_TIME_W 56 — "10-21"이 한 세로줄로 선다). */
@@ -33,19 +36,10 @@ export const DIM_ALPHA = ROW_BAR_ALPHA;
 /** 별 줄 최소 높이 = 한 줄 행(TABLE_ROW_H 32). */
 export const STAR_LINE_H = TABLE_ROW_H;
 
-/** 종류 글리프 — 성도(◎) · 질문(?) · 권함(→) · 손으로(+) · 빈틈(○). */
-export const KIND_GLYPH: Record<SessionKind, string> = { seed: "◎", chat: "?", recommend: "→", manual: "+", gap: "○" };
-export const KIND_NAME: Record<SessionKind, string> = {
-  seed: "초기 성도(시드)", chat: "대화의 질문", recommend: "추천 묶음", manual: "직접 추가", gap: "인용 빈틈 수집",
-};
-export const KIND_ORDER: SessionKind[] = ["seed", "chat", "recommend", "manual", "gap"];
-
 /** 읽는 법 한 줄(시안 B 문장). */
 export const READING_LINE =
   "위에서 아래로 거슬러, 내가 무엇을 물어서 무엇이 들어왔는지. 색이 한쪽으로만 몰리면 같은 자리만 보고 있다는 뜻이다.";
 
-/** 세션 자리(at 오름차순 인덱스) — URL·<details> id. 세션 id는 날짜·topic이 섞여 있어 주소에 그대로 쓰지 않는다. */
-export const slotOf = (i: number) => `s${i}`;
 export const starHref = (paperId: string) => withFrom(`/papers/${paperId}`, JOURNAL_PATH);
 /** 세션 라벨 → 같은 페이지에서 그 행의 <details>를 열고 그 자리로(시안 방식). 이미 열려 있으면 닫는 주소. */
 export const openHref = (slot: string, isOpen: boolean) => (isOpen ? `${JOURNAL_PATH}#${slot}` : `${JOURNAL_PATH}?open=${slot}#${slot}`);

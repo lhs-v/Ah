@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { db } from "@/db/client";
 import { loadGraph2 } from "@/graph/query2";
+import { loadJournal } from "@/journal/sessions";
+import { isSlot, toLens } from "@/graph/journal-lens";
 import { backTarget, backLabel, backLinkRedundant } from "@/app/nav-back";
 import { NAV_TAB_HREFS, NAV_BAR_H } from "@/app/nav-tabs";
 import { FS } from "@/app/home/home-scale";
@@ -15,7 +17,10 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
   const focus = typeof searchParams.focus === "string" ? searchParams.focus : undefined;
   // arrive 파라미터(F-1 §6.6): /graph?focus=&arrive=1 — 지도 입장 의식(낙하 입장 연출 선행 후 focus 점화 1회).
   const arrive = searchParams.arrive === "1";
-  const graph = await loadGraph2(db);
+  // session 파라미터(일지 2묶음): /graph?session=sN — 일지 두루마리 "지도에서 보기". 자리(sN)는 일지와 같은 값(journal-lens slotOf).
+  const session = isSlot(searchParams.session) ? searchParams.session : undefined;
+  // "내 시간" 렌즈(일지 2묶음): 관측 일지를 지도에 싣는다 — 세션 순서·별 id만(toLens).
+  const [graph, journal] = await Promise.all([loadGraph2(db), loadJournal(db).then(toLens)]);
   // G-3(07-22 사용자 "지도는 왜 서재로만 돌아가나"): /graph도 ?from= 수신 — G-2a 수신 목록의 누락분.
   //   서버 컴포넌트라 searchParams에서 직접 해석(클라 시딩 불요). 폴백은 기존 서재.
   const back = backTarget(searchParams.from, "/library");
@@ -33,7 +38,7 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
           <Link href={back} style={{ fontSize: FS[0], color: "var(--muted)", flex: "0 0 auto" }}>{backLabel(back)}</Link>
         </header>
       )}
-      <Graph3Client graph={graph} initialFocusId={focus} arrive={arrive} />
+      <Graph3Client graph={graph} initialFocusId={focus} arrive={arrive} journal={journal} initialSessionId={session} />
     </main>
   );
 }
