@@ -12,6 +12,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 const APP = path.join(process.cwd(), "src", "app");
+// 지도 순수 모듈(src/graph — 2026-10-23 지도 UX 정식: 연출 수치는 fx-scale, 글자는 표의 단만)도 같은 규약으로 훑는다.
+const GRAPH = path.join(process.cwd(), "src", "graph");
 
 /** src/app 아래 .tsx·.ts 전부(재귀). */
 function walk(dir: string): string[] {
@@ -21,7 +23,7 @@ function walk(dir: string): string[] {
     return /\.(tsx|ts)$/.test(e.name) ? [p] : [];
   });
 }
-const FILES = walk(APP);
+const FILES = [...walk(APP), ...walk(GRAPH)];
 
 /** 주석을 걷어낸 코드 줄 — `//` 뒤와 `*`·`/*`·`{/*`로 시작하는 줄은 세지 않는다(주석에 적힌 옛 값 "옛 760"은 근거지 코드가 아니다). */
 function codeLines(text: string): { line: number; code: string }[] {

@@ -41,16 +41,20 @@ function cubicBezier(x1: number, y1: number, x2: number, y2: number): (u: number
     if (u <= 0) return 0;
     if (u >= 1) return 1;
     let t = u;
+    let ok = false;
     for (let i = 0; i < 6; i++) {
       const e = sx(t) - u;
+      if (Math.abs(e) < 1e-5) { ok = true; break; }
       const d = dx(t);
-      if (Math.abs(e) < 1e-4 || Math.abs(d) < 1e-6) break;
+      if (Math.abs(d) < 1e-6) break;
       t -= e / d;
+      if (t < 0 || t > 1) break;
     }
-    // 뉴턴이 구간을 벗어나면 이분법 몇 번으로 보정
-    if (t < 0 || t > 1) {
-      let lo = 0, hi = 1; t = u;
-      for (let i = 0; i < 12; i++) { const x = sx(t); if (x < u) lo = t; else hi = t; t = (lo + hi) / 2; }
+    // 뉴턴이 수렴하지 못하면(구간 이탈·기울기 0 — 예: x1 = x2 = 0인 EASE_OUT 앞쪽) 이분법으로 푼다(x(t)는 [0,1]에서 단조).
+    if (!ok) {
+      let lo = 0, hi = 1;
+      for (let i = 0; i < 30; i++) { t = (lo + hi) / 2; if (sx(t) < u) lo = t; else hi = t; }
+      t = (lo + hi) / 2;
     }
     return sy(t);
   };

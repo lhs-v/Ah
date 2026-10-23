@@ -22,7 +22,14 @@ import { FS, FS_BADGE, GAP, RADIUS, TOUCH_TARGET } from "@/app/home/home-scale";
 import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import { journalHref, type LensSession } from "@/graph/journal-lens";
 
-/** 입장 줄(일지 2묶음) 재료 — 이 별이 선 관측 세션과 그 별을 다시 본 세션 수. 부모(graph3-client)가 관측 일지 렌즈에서 계산해 넣는다.
+/** 시트 half의 관계 목록 상한(지도 UX §3.3 "half: 관계 목록 상위 5") — 더보기 없음. */
+export const SHEET_HALF_RELATIONS = 5;
+/** 관계 목록에서 보이는 수 — peek 0(관계 절 없음) · half 상위 SHEET_HALF_RELATIONS 고정 · full·side는 점진 확장(shownCount). */
+export function shownRelationCount(total: number, stage: "peek" | "half" | "full", shownCount: number): number {
+  return Math.min(total, stage === "peek" ? 0 : stage === "half" ? SHEET_HALF_RELATIONS : shownCount);
+}
+
+/** 입장 줄(일지 2묶음) 재료 —이 별이 선 관측 세션과 그 별을 다시 본 세션 수. 부모(graph3-client)가 관측 일지 렌즈에서 계산해 넣는다.
  *  일지 밖 노드(스텁·일지에 없는 논문)는 null → 줄 없음. */
 export type CardEntry = { sessionId: string; kind: LensSession["kind"]; label: string; day: string; revisits: number };
 
@@ -217,7 +224,7 @@ export function LineageCard({
     ...(lineage?.descendants ?? []).filter((i) => i.tier === "nominal").map((i) => ({ it: i, dir: "citedBy" as const })),
   ];
   // 시트 half(§3.3)는 관계 상위 5 고정(더보기 없음) — full·side는 지금 그대로 점진 확장.
-  const shownRelations = relations.slice(0, stage === "half" ? 5 : shownCount);
+  const shownRelations = relations.slice(0, shownRelationCount(relations.length, stage, shownCount));
   const moreCount = relations.length - shownRelations.length;
 
   const actionBtn: React.CSSProperties = {
