@@ -22,6 +22,9 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
   const session = isSlot(searchParams.session) ? searchParams.session : undefined;
   // fx 파라미터(시안 prototype/graph-fx — 지도 UX 스펙 §5): /graph?fx=A "밤하늘" · ?fx=B "관측소". 없으면 현행 연출(비교 기준).
   const fx = isFxPreset(searchParams.fx) ? searchParams.fx : undefined;
+  // layout 파라미터(시안 prototype/graph-fx — 지도 UX 스펙 §3): /graph?layout=touch = 폭과 무관하게 폴드 터치 레이아웃(칩 줄·아래 시트).
+  //   없으면 클라가 폭으로 분기(home-scale GRAPH_TOUCH_MAX_W·GRAPH_COVER_MAX_W). ?fx=와 같이 쓸 수 있다.
+  const layoutTouch = searchParams.layout === "touch";
   // "내 시간" 렌즈(일지 2묶음): 관측 일지를 지도에 싣는다 — 세션 순서·별 id만(toLens).
   const [graph, journal] = await Promise.all([loadGraph2(db), loadJournal(db).then(toLens)]);
   // G-3(07-22 사용자 "지도는 왜 서재로만 돌아가나"): /graph도 ?from= 수신 — G-2a 수신 목록의 누락분.
@@ -41,7 +44,7 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
           <Link href={back} style={{ fontSize: FS[0], color: "var(--muted)", flex: "0 0 auto" }}>{backLabel(back)}</Link>
         </header>
       )}
-      <Graph3Client graph={graph} initialFocusId={focus} arrive={arrive} journal={journal} initialSessionId={session} fxPreset={fx} />
+      <Graph3Client graph={graph} initialFocusId={focus} arrive={arrive} journal={journal} initialSessionId={session} fxPreset={fx} layoutTouch={layoutTouch} />
     </main>
   );
 }

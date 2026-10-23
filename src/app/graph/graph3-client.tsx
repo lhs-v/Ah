@@ -27,8 +27,9 @@ import {
 import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import {
   MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, CAMERA_LEGACY_MS, ORBIT_PERIOD_MS, TOUR_STEP_MIN_MS, TOUR_TICK_MS,
-  EASE_STANDARD, EASE_STANDARD_CSS, fxOf, type FxPreset,
+  EASE_STANDARD, EASE_STANDARD_CSS, fxOf, type FxPreset, LONG_PRESS, DOUBLE_TAP_MS,
 } from "@/graph/motion";
+import { BottomSheet, type SheetStage } from "./bottom-sheet";
 import { authorLabel } from "@/graph/authors-format";
 import { LineageCard, type CardEntry } from "./lineage-card";
 import { VenueDetailCard, VenueSimpleCard } from "./venue-card";
@@ -54,7 +55,7 @@ import { parseEntityUrl } from "./entity-map-ui";
 import { cmpStr } from "@/lib/cmp";
 import { BTN, BTN_SM, GROUP_DIVIDER, PANEL, PANEL_INK, SEG_ON_BG, seg, toggle } from "./panel-style";
 import { apiCall } from "@/app/api-call";
-import { FS, FS_BADGE, GAP, ROW_BAR_ALPHA } from "@/app/home/home-scale";
+import { FS, FS_BADGE, GAP, ROW_BAR_ALPHA, GRAPH_TOUCH_MAX_W, GRAPH_COVER_MAX_W, TOUCH_TARGET, TABLE_ROW_H } from "@/app/home/home-scale";
 
 /** "내 시간"(일지 2묶음) 렌즈가 없을 때 — 세션 0(그룹 자체를 그리지 않는다). */
 const EMPTY_LENS: JournalLens = { sessions: [] };
@@ -126,6 +127,57 @@ const DUST_TILE = 512;
 const DUST_PER_LAYER = 150;
 /** "내 시간" 링 굵기(화면 px) = 일지 두루마리 별 획(journal-ui STROKE = FS_BADGE/8) — 실선 = 짚은 세션의 별, 점선 = 그 세션이 다시 본 별. */
 const LENS_STROKE = FS_BADGE / 8;
+
+// ── 폴드 터치 레이아웃(지도 UX 스펙 §3 — 시안 `?layout=touch`) ─────────────────────────────────────
+/** 칩 줄 높이(§3.2) — 표 행 + 요소 간격. 보이는 칩은 TABLE_ROW_H, 누르는 영역은 TOUCH_TARGET(줄 아래로 4px 넘친다 — 투명). */
+const CHIP_ROW_H = TABLE_ROW_H + GAP.inner;
+/** 칩 줄·검색 줄 배경 — `--bg` 알파 0.85, 블러 없음(§3.2). 지도가 비쳐 보인다. */
+const CHIP_ROW_BG = "color-mix(in srgb, var(--bg) 85%, transparent)";
+/** 폴드 지도 틀 — 데스크톱 틀 + 길게 누름이 글자 선택·콜아웃을 띄우지 않게. */
+const TOUCH_WRAP: CSSProperties = { flex: 1, position: "relative", userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none" };
+/** 두 번 탭 확대 배율 — 스펙 §2 확대 단계 Z2(3×↑)와 같은 값(§3.4 "그 별로 센터+Z2"). 줌 배율이라 치수 표가 아니라 여기 둔다. */
+const TOUCH_Z2 = 3;
+/** 터치 칩(§3.2): 누르는 영역 TOUCH_TARGET(44) 투명 버튼 + 안의 보이는 칩(seg 스타일, 높이 TABLE_ROW_H). */
+function TouchChip({ on, onClick, label, children }: { on: boolean; onClick: () => void; label?: string; children: React.ReactNode }) {
+  return (
+    <button
+      type="button" onClick={onClick} aria-label={label} aria-pressed={on} title={label}
+      style={{
+        flex: "0 0 auto", minWidth: TOUCH_TARGET, height: TOUCH_TARGET, padding: 0, margin: 0, background: "none", border: "none",
+        cursor: "pointer", pointerEvents: "auto", display: "flex", alignItems: "flex-start",
+        touchAction: "manipulation", // 연속 탭이 브라우저 두 번 탭 확대로 새지 않게
+      }}
+    >
+      <span
+        style={{
+          ...seg(on), flex: "1 0 auto", height: TABLE_ROW_H, minHeight: 0, marginTop: GAP.inner / 2, padding: `0 ${GAP.inner}px`,
+          display: "flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box", whiteSpace: "nowrap",
+        }}
+      >
+        {children}
+      </span>
+    </button>
+  );
+}
+/** 컨트롤 창 틀 — 데스크톱은 지금 창(PANEL) 그대로, 터치는 같은 내용을 아래 시트(half 고정)에 싣는다(§3.2 `필터`). */
+function ControlFrame({ touch, open, onClose, reduced, children }: {
+  touch: boolean; open: boolean; onClose: () => void; reduced: boolean; children: React.ReactNode;
+}) {
+  if (!touch) return <div style={PANEL /* 엔티티 지도 창과 같은 창 — maxHeight·스크롤로 낮은 뷰포트에서 하단이 잘리지 않는다(감사 A78) */}>{children}</div>;
+  return (
+    <BottomSheet open={open} stage="half" stages={["half"]} onStage={() => {}} onClose={onClose} reduced={reduced} label="필터">
+      <div style={{ color: PANEL.color, fontSize: PANEL.fontSize, lineHeight: PANEL.lineHeight, padding: `0 ${GAP.inner * 2}px ${GAP.inner * 2}px` }}>
+        {children}
+      </div>
+    </BottomSheet>
+  );
+}
+/** 검색 아이콘(돋보기) — currentColor 선만(새 색 없음). */
+const SEARCH_ICON = (
+  <svg width={FS[0]} height={FS[0]} viewBox="0 0 16 16" aria-hidden fill="none" stroke="currentColor" strokeWidth={2}>
+    <circle cx={7} cy={7} r={5} /><path d="M11 11l4 4" />
+  </svg>
+);
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
@@ -348,7 +400,7 @@ function paintSpiralEdge(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, fxPreset }: {
+export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, fxPreset, layoutTouch = false }: {
   graph: Graph2; initialFocusId?: string; arrive?: boolean;
   /** 관측 일지 렌즈(일지 2묶음) — 서버가 loadJournal → toLens로 싣는다. 관측 기록 순회·별자리·질문 목록의 재료. */
   journal?: JournalLens;
@@ -356,11 +408,38 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   initialSessionId?: string;
   /** 시안 `?fx=A|B`(지도 UX 스펙 §5) — 없으면 현행 연출 그대로(비교 기준). */
   fxPreset?: FxPreset;
+  /** 시안 `?layout=touch`(지도 UX 스펙 §3) — 폭과 무관하게 터치 레이아웃(데스크톱 pane에서 검수). 없으면 폭 분기. */
+  layoutTouch?: boolean;
 }) {
   const fx = fxOf(fxPreset);
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
   const [selected, setSelected] = useState<G2Node | null>(null);
+  // ── 폴드 터치 레이아웃(§3.1 분기): ?layout=touch = 강제 터치. 없으면 window.innerWidth로 판정(리사이즈 반응).
+  //   SSR·첫 렌더는 데스크톱 가정(강제면 터치) → 마운트 후 교체. 커버(< 600)는 칩 줄 가로 스크롤만 다르다.
+  const [layoutW, setLayoutW] = useState<"desktop" | "touch" | "cover">(layoutTouch ? "touch" : "desktop");
+  useEffect(() => {
+    const read = () => {
+      const w = window.innerWidth;
+      setLayoutW(w <= GRAPH_COVER_MAX_W ? "cover" : layoutTouch || w <= GRAPH_TOUCH_MAX_W ? "touch" : "desktop");
+    };
+    read();
+    window.addEventListener("resize", read);
+    return () => window.removeEventListener("resize", read);
+  }, [layoutTouch]);
+  const touchLayout = layoutW !== "desktop";
+  const coverLayout = layoutW === "cover";
+  const touchLayoutRef = useRef(touchLayout); // 캔버스 콜백(위성 히트 버퍼)용 최신값
+  touchLayoutRef.current = touchLayout;
+  const [searchOpen, setSearchOpen] = useState(false);  // 칩 줄 검색 아이콘 → 입력칸이 줄 아래로
+  const [filterOpen, setFilterOpen] = useState(false);  // `필터` 칩 → 아래 시트(half)
+  const [sheetStage, setSheetStage] = useState<SheetStage>("peek"); // 노드 시트 단계
+  const [sheetFocus, setSheetFocus] = useState<"resources" | null>(null); // 위성 탭으로 연 peek = 자원 줄
+  const suppressTapRef = useRef(false); // 길게 누름 직후 따라오는 클릭(라이브러리 pointerup) 한 번 삼키기
+  const lastNodeTapRef = useRef<{ id: string; t: number } | null>(null); // 별 두 번 탭 판정
+  const pressRef = useRef<{ id: number; x: number; y: number; timer: number; moved: boolean; fired: boolean } | null>(null);
+  const touchPointersRef = useRef(new Set<number>()); // 화면에 닿은 손가락(둘 이상 = 핀치 — 탭·길게 누름 아님)
+  const satHitsRef = useRef<{ id: string; x: number; y: number; rad: number }[]>([]); // 이번 프레임 위성 자리(그래프 좌표, 터치만)
   const selectedRef = useRef(selected); // 키 핸들러(Esc) 클로저에서 최신 선택 참조(스테일 방지 — modeRef 동형)
   selectedRef.current = selected;
   const venueSelKeyRef = useRef<string | null>(null); // Esc 클로저용 최신 venueSelKey(레인 키) 참조(선언 위치는 §Task7, 여기서 ref만 미리 선언)
@@ -2140,7 +2219,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   //   도는 중 손(포인터·터치·키·줌)이 닿으면 멈춤(줄은 남고 흐림이 풀린다) · 막는 상태가 생기면 줄까지 거둔다 · DWELL마다 다음 기록.
   const tourStartedAtRef = useRef(0); // 이번 순회가 시작된 시각 — 이후 손이 닿으면 멈춘다
   const tourAtRef = useRef(0);        // 지금 기록으로 넘어온 시각(DWELL 판정)
-  const tourBlocked = !!selected || query.trim() !== "" || replaying || pinnedSid != null || questionsOpen || stubPopover != null;
+  const tourBlocked = !!selected || query.trim() !== "" || replaying || pinnedSid != null || questionsOpen || stubPopover != null || filterOpen; // filterOpen = 폴드 필터 시트(§1 "시트가 열려 있으면 시작하지 않는다")
   useEffect(() => {
     if (tourBlocked && (tourRunning || tourSid)) { setTourRunning(false); setTourSid(null); }
   }, [tourBlocked, tourRunning, tourSid]);
@@ -2438,6 +2517,105 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // 컨트롤 창 버튼(BTN)·그룹 구분선(GROUP_DIVIDER, §6 그룹 사이 1px var(--border))·세그먼트·토글은 panel-style.ts 한 벌
   //   (엔티티 지도 범례 창과 공유 — 감사 A78). 기존 패널 문법 — 새 색 금지.
 
+  // ── 폴드 터치 문법(지도 UX §3.4 — 시안 `?layout=touch`). 데스크톱(touchLayout false)에서는 아무것도 하지 않는다. ──────────
+  //   탭 = 선택·점화(+ 호버 티커를 탭으로 연다) · 두 번 탭 = 그 별로 센터 + Z2 · 길게 누름(LONG_PRESS) = 시트 full · 핀치·끌기 = 라이브러리(d3-zoom).
+  //   코어 팝오버는 탭으로 열고 다른 곳 탭으로 닫는다 · 위성 탭 = 그 별의 레포·HF 링크 peek 시트.
+  // 시트가 닫히면(선택 해제) 단계·초점을 처음으로 — 다음 선택은 peek에서 열린다.
+  useEffect(() => { if (!selected) { setSheetStage("peek"); setSheetFocus(null); } }, [selected]);
+  // 통계는 우하단 창이라 필터 시트에 가린다 — 통계를 켜면 필터 시트를 내린다.
+  useEffect(() => { if (touchLayout && statsOpen) setFilterOpen(false); }, [touchLayout, statsOpen]);
+  // 폭이 데스크톱으로 돌아가면 터치 상태를 거둔다(창은 다시 왼쪽 컨트롤 창).
+  useEffect(() => { if (!touchLayout) { setFilterOpen(false); setSearchOpen(false); } }, [touchLayout]);
+  /** 화면 좌표(캔버스 기준) 아래 별 — 히트 반경은 nodePointerAreaPaint와 같은 max(12, 반지름). 가장 가까운 것. */
+  const nodeAtScreen = (px: number, py: number): (G2Node & { x?: number; y?: number }) | null => {
+    const gp = fgRef.current?.screen2GraphCoords?.(px, py);
+    if (!gp) return null;
+    let best: (G2Node & { x?: number; y?: number }) | null = null;
+    let bestD = Infinity;
+    for (const n of renderData.nodes as (G2Node & { x?: number; y?: number })[]) {
+      if (n.x == null || n.y == null || absorbedHiddenRef.current.has(n.id)) continue;
+      const d = Math.hypot(n.x - gp.x, n.y - gp.y);
+      if (d <= Math.max(12, nodeRadiusByCitations(n.citationCount, n.degree)) && d < bestD) { best = n; bestD = d; }
+    }
+    return best;
+  };
+  /** 화면 좌표 아래 위성(이번 프레임 satHitsRef) — 손가락 여유 TOUCH_TARGET/4(화면 px). 호스트 별 id. */
+  const satAtScreen = (px: number, py: number): string | null => {
+    const fg = fgRef.current;
+    const gp = fg?.screen2GraphCoords?.(px, py);
+    if (!gp) return null;
+    const tol = TOUCH_TARGET / 4 / (Number(fg.zoom()) || 1);
+    let best: string | null = null;
+    let bestD = Infinity;
+    for (const s of satHitsRef.current) {
+      const d = Math.hypot(s.x - gp.x, s.y - gp.y);
+      if (d <= s.rad + tol && d < bestD) { best = s.id; bestD = d; }
+    }
+    return best;
+  };
+  /** 위성 탭 → 그 별을 고르고 자원 줄 peek(§3.4). */
+  const openSatSheet = (hostId: string) => {
+    const host = graph.nodes.find((x) => x.id === hostId);
+    if (!host) return;
+    setSelected(host); setVenueSelKey(null); setHoverId(hostId);
+    setSheetFocus("resources"); setSheetStage("peek"); setFilterOpen(false);
+  };
+  /** 시트 관계 항목 두 번 탭 → 그 별로 센터(줌·선택 유지). venue는 카메라 고정(igniteById와 같은 원칙). */
+  const centerOnId = (id: string) => {
+    const n = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((x) => x.id === id);
+    if (!n || n.x == null || n.y == null || mode === "venue") return;
+    cameraTo(n.x, n.y, Number(fgRef.current?.zoom?.()) || TOUCH_Z2);
+  };
+  const onLongPress = (px: number, py: number) => {
+    suppressTapRef.current = true; // 손을 떼면 라이브러리가 클릭을 낸다 — 그 한 번은 삼킨다
+    markPointer();
+    const n = nodeAtScreen(px, py);
+    if (n && n.kind !== "stub") {
+      setSelected(n); setVenueSelKey(null); setHoverId(n.id);
+      setSheetFocus(null); setSheetStage("full"); setFilterOpen(false);
+      return;
+    }
+    if (selected) { setSheetStage("full"); setFilterOpen(false); }
+  };
+  const onTouchDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // 터치 레이아웃이면 마우스도 받는다(데스크톱 pane에서 ?layout=touch 검수 — 왼쪽 버튼 길게 누름 = 길게 누름).
+    if (!touchLayout || (e.pointerType === "mouse" && e.button !== 0)) return;
+    suppressTapRef.current = false; // 지난 길게 누름의 삼킴이 남아 있으면(끌기로 끝나 클릭이 안 났으면) 여기서 거둔다
+    touchPointersRef.current.add(e.pointerId);
+    if (pressRef.current) window.clearTimeout(pressRef.current.timer);
+    pressRef.current = null;
+    // 지도(캔버스) 위 한 손가락만 — 시트·칩 줄 위의 누름, 핀치(둘째 손가락)는 탭·길게 누름이 아니다.
+    if (touchPointersRef.current.size > 1 || (e.target as HTMLElement).tagName !== "CANVAS") return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    const timer = window.setTimeout(() => {
+      const q = pressRef.current;
+      if (!q || q.moved) return;
+      q.fired = true;
+      onLongPress(q.x, q.y);
+    }, LONG_PRESS);
+    pressRef.current = { id: e.pointerId, x, y, timer, moved: false, fired: false };
+  };
+  const onTouchMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const p = pressRef.current;
+    if (!p || p.id !== e.pointerId || p.moved) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (Math.hypot(e.clientX - rect.left - p.x, e.clientY - rect.top - p.y) > GAP.inner) { p.moved = true; window.clearTimeout(p.timer); }
+  };
+  const onTouchEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    touchPointersRef.current.delete(e.pointerId);
+    const p = pressRef.current;
+    if (!p || p.id !== e.pointerId) return;
+    window.clearTimeout(p.timer);
+    pressRef.current = null;
+    if (e.type !== "pointerup" || p.moved || p.fired) return;
+    // 탭: 코어 팝오버(호버 전용)는 탭으로 연다 — 코어 밖 탭이면 닫는다.
+    const rr = graphRadiusAt(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+    setCoreHover(rr != null && absorbedInfo.count > 0 && rr <= coreRadius(absorbedInfo.count, absorbedInfo.totalPapers));
+  };
+  /** 폴드: 칩 줄(·펼친 검색 줄) 아래 첫 자리 — 관측 기록 줄·리플레이 캡션이 여기서 시작한다. */
+  const touchTop = CHIP_ROW_H + (searchOpen ? TOUCH_TARGET + GAP.inner : 0) + GAP.inner;
+
   // 검색 Enter(§4): 첫 매치 노드로 centerAt + 선택(점화). 결정적 순서 = graph.nodes 순회 첫 매치.
   //   좌표 미확정(비계보 전이 등)일 수 있으나 계보 모드 배치는 마운트 시 즉시 확정(x/y 존재) — 안전.
   const centerFirstMatch = () => {
@@ -2498,11 +2676,17 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
 
   return (
     <div
-      style={{ flex: 1, position: "relative" }}
+      style={touchLayout ? TOUCH_WRAP : { flex: 1, position: "relative" }}
       // 장면 회전 정지 조건(§1): 포인터가 지도 위에 있으면 회전 감속(600ms ease). 진입/이동/이탈 추적.
       onPointerEnter={() => { pointerInsideRef.current = true; markPointer(); }}
+      // 폴드 터치(§3.4): 길게 누름·탭 판정 — 데스크톱·마우스는 즉시 반환.
+      onPointerDown={onTouchDown}
+      onPointerCancel={onTouchEnd}
+      onContextMenu={touchLayout ? (e) => e.preventDefault() : undefined /* 길게 누름이 문맥 메뉴를 띄우지 않게 */}
       onPointerDownCapture={(e) => {
         // (구 코어 핸들 그랩(§1.7)은 07-16 제거 — 보이지 않는 히트 링의 팬·클릭 가로채기 충돌. 지평선=슬라이더 단일.)
+        // 폴드: 시트·칩 줄이 도크 자리를 덮을 수 있다 — 지도(캔버스) 위 누름만 도크 판정(시트 누름을 도크가 삼키지 않게).
+        if (touchLayout && (e.target as HTMLElement).tagName !== "CANVAS") return;
         const rect = e.currentTarget.getBoundingClientRect();
         // 도크 히트(§6.6 ③, 전 모드): 점=재진입, 공간 빈 곳=삼킴(팬·배경클릭 오발 방지).
         const g = dockGeomRef.current;
@@ -2523,6 +2707,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         const dot = g ? g.dots.find((d) => Math.hypot(d.x - px, d.y - py) <= d.r) : undefined;
         dockHoverRef.current = dot ? dot.id : null;
         (e.currentTarget as HTMLElement).style.cursor = dot ? "pointer" : "";
+        // 폴드 터치: 손가락 끌기는 호버가 아니다 — 길게 누름 취소 판정만(코어 팝오버는 탭으로 연다, onTouchEnd).
+        if (touchLayout) onTouchMove(e);
+        if (touchLayout && e.pointerType === "touch") return;
         // 코어 호버 팝오버 판정: 코어 반경 내이고 흡수>0이면 표시.
         const rr = graphRadiusAt(e.clientX, e.clientY, rect);
         if (rr != null) {
@@ -2531,24 +2718,29 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           if (over !== coreHover) setCoreHover(over);
         }
       }}
-      onPointerUp={() => { markPointer(); }}
+      onPointerUp={(e) => { markPointer(); onTouchEnd(e); }}
       onPointerLeave={(e) => {
-        pointerInsideRef.current = false; setCoreHover(false); markPointer();
+        // 폴드 터치: 손가락은 떼는 순간 leave가 온다 — 탭으로 연 코어 팝오버를 여기서 닫지 않는다.
+        pointerInsideRef.current = false; if (!(touchLayout && e.pointerType === "touch")) setCoreHover(false); markPointer();
         dockHoverRef.current = null; (e.currentTarget as HTMLElement).style.cursor = ""; // 도크 티커·커서 잔상 방지
       }}
     >
       {/* 컨트롤 창(§6 통합 정비) — 위→아래 그룹: 모드 → 검색 → 출처 → Area 칩 → 시간(지평선·리플레이) → 표시(내 흔적·통계).
           그룹 사이 1px 구분선. 기존 패널 다크 토큰·btn 문법만(새 색·새 버튼 금지). 터치 타깃 40px+(스펙 §10). */}
-      <div style={PANEL /* 엔티티 지도 창과 같은 창 — maxHeight·스크롤로 낮은 뷰포트에서 하단이 잘리지 않는다(감사 A78) */}>
+      {/* 폴드 터치(§3.2): 같은 내용이 `필터` 칩의 아래 시트(half)로 — 모드·검색·질문은 칩 줄이 맡아 시트에서 뺀다. 데스크톱은 PANEL 창 그대로. */}
+      <ControlFrame touch={touchLayout} open={filterOpen} onClose={() => setFilterOpen(false)} reduced={reducedMotion}>
         {/* [1] 모드 세그먼트(§1.6 Task 9): 계보·군집·기관·저자·개념·출처. 논문 지도 모드끼리는 전환 시 800ms lerp·상호작용 잠금,
             entity(기관·저자)로 들고 날 때는 lerp 없이 즉시 바뀐다(조기 반환으로 캔버스 자체가 갈린다). JSX는 modeSegment 상수. */}
-        {modeSegment}
+        {touchLayout ? (
+          <div style={{ fontSize: FS_BADGE, lineHeight: 1.35, color: "var(--muted)" }}>{GRAPH_MODE_COPY[mode].description}</div>
+        ) : modeSegment}
 
         <div style={GROUP_DIVIDER} />
 
         {/* [2] 검색(§4 고도화): 매치=제목·저자·태스크·개념. 직접 매치만 선명·나머지 감쇠. Enter=첫 매치 centerAt+점화.
             W2-3(V-8): 점화 중엔 nodeDim이 도구·Area 격리를 무시(점화 디밍 우선)하므로, 검색·출처·격리
-            컨트롤에 비활성 "스타일"+title 고지만 얹는다 — 기능 차단 없음(최소 개입·시각 고지). */}
+            컨트롤에 비활성 "스타일"+title 고지만 얹는다 — 기능 차단 없음(최소 개입·시각 고지). 폴드는 칩 줄 검색 아이콘. */}
+        {!touchLayout && <>
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -2565,6 +2757,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         )}
 
         <div style={GROUP_DIVIDER} />
+        </>}
 
         {/* [2.5] 출처 필터(§9, 07-18 사용자: 지도 안에서 직접): 매치 논문만 선명·비매칭 감쇠 —
             전 모드 공통(검색의 하위가 아닌 독립 디밍 축 — 구분선 분리, 07-19 리뷰),
@@ -2752,7 +2945,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             문구를 줄여 2줄을 지킨다(리뷰 라운드 1: 풀어 쓴 4항목이 3줄로 접혔다).
             (G 계보만·shift 비교·깊이는 폐지 — 07-16~17) */}
         <div style={{ marginTop: 6, fontSize: FS_BADGE, color: "var(--muted)", lineHeight: 1.4 }}>
-          <span style={{ color: C.anc }}>점화</span> 클릭 · Esc/배경 해제 · 카드 호버=강조 · 허브=읽기
+          {touchLayout ? (
+            // 폴드 터치 문법(§3.4) 요약 — 같은 2줄 규칙.
+            <><span style={{ color: C.anc }}>점화</span> 탭 · 두 번 탭=확대 · 길게=카드 전부 · 빈 곳=닫기</>
+          ) : (
+            <><span style={{ color: C.anc }}>점화</span> 클릭 · Esc/배경 해제 · 카드 호버=강조 · 허브=읽기</>
+          )}
         </div>
         {/* 연출 시안 전환(prototype/graph-fx — 지도 UX §5): 같은 지도를 현행·A "밤하늘"·B "관측소"로 번갈아 본다. 정식에선 이 줄을 지운다. */}
         <div style={{ display: "flex", gap: GAP.inner, marginTop: 2, fontSize: FS_BADGE, color: "var(--muted)", lineHeight: 1.4 }}>
@@ -2760,14 +2958,77 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           {([[undefined, "현행"], ["A", "A 밤하늘"], ["B", "B 관측소"]] as const).map(([p, label]) => (
             <a
               key={label}
-              href={p ? `/graph?fx=${p}` : "/graph"}
+              href={p ? `/graph?fx=${p}${layoutTouch ? "&layout=touch" : ""}` : layoutTouch ? "/graph?layout=touch" : "/graph" /* 레이아웃 시안(?layout=touch)이면 그 채로 연출만 바꾼다 */}
               style={{ color: fxPreset === p ? "var(--text)" : "var(--link)", textDecoration: "none", fontWeight: fxPreset === p ? 600 : 400 }}
             >
               {label}
             </a>
           ))}
         </div>
-      </div>
+      </ControlFrame>
+
+      {/* 폴드 칩 줄(§3.2): 모드 5 · 검색 아이콘 · `필터`(시트) · `질문`(목록). 높이 CHIP_ROW_H, 배경 --bg 0.85, 칩 누르는 영역 TOUCH_TARGET.
+          커버(< 600)는 가로 스크롤(스크롤바 숨김). 검색 아이콘을 누르면 입력칸이 줄 아래로 펼쳐진다. */}
+      {touchLayout && (
+        <>
+          <div style={{ position: "absolute", zIndex: 4, top: 0, left: 0, right: 0, height: CHIP_ROW_H, background: CHIP_ROW_BG, pointerEvents: "none" }} />
+          <div
+            role="toolbar"
+            aria-label="지도 도구"
+            style={{
+              position: "absolute", zIndex: 4, top: 0, left: 0, right: 0, height: TOUCH_TARGET, boxSizing: "border-box",
+              display: "flex", alignItems: "flex-start", gap: GAP.inner, padding: `0 ${GAP.inner}px`,
+              overflowX: coverLayout ? "auto" : "visible", overflowY: coverLayout ? "hidden" : "visible", scrollbarWidth: "none",
+              pointerEvents: coverLayout ? "auto" : "none", // 펼침은 칩만 누른다(칩 사이 틈은 지도) · 커버는 줄 전체가 스크롤 손잡이
+            }}
+          >
+            {(["geneology", "cluster", "entity", "concept", "venue"] as const).map((m) => (
+              <TouchChip key={m} on={mode === m} onClick={() => { if (m !== mode) { markPointer(); setMode(m); } }}>
+                {GRAPH_MODE_COPY[m].label}
+              </TouchChip>
+            ))}
+            <TouchChip
+              on={searchOpen || query.trim() !== ""} label="검색: 제목·저자·태스크·개념"
+              onClick={() => { markPointer(); setSearchOpen((v) => !v); }}
+            >
+              {SEARCH_ICON}
+            </TouchChip>
+            <TouchChip on={filterOpen} label="필터 — 출처·앵커·지평선·범례·통계" onClick={() => { markPointer(); setFilterOpen((v) => !v); }}>
+              필터
+            </TouchChip>
+            {lensN > 0 && (
+              <TouchChip on={questionsOpen} label="질문 — 어떤 질문이 이 별들을 담아 왔나" onClick={() => { markPointer(); setQuestionsOpen((v) => !v); }}>
+                질문{lensSession ? ` · ${KIND_GLYPH[lensSession.kind]}` : ""}
+              </TouchChip>
+            )}
+          </div>
+          {searchOpen && (
+            <div
+              style={{
+                position: "absolute", zIndex: 4, top: CHIP_ROW_H, left: 0, right: 0, boxSizing: "border-box",
+                display: "flex", alignItems: "center", gap: GAP.inner, padding: `0 ${GAP.inner}px ${GAP.inner}px`, background: CHIP_ROW_BG,
+              }}
+            >
+              <input
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); centerFirstMatch(); } }}
+                placeholder="검색: 제목·저자·태스크·개념"
+                enterKeyHint="search"
+                title={fire ? "점화 해제 후 적용" : undefined}
+                style={{
+                  flex: 1, minWidth: 0, boxSizing: "border-box", padding: `0 ${GAP.inner}px`, borderRadius: 6, border: "1px solid var(--border)",
+                  background: "var(--bg)", color: "var(--text)", height: TOUCH_TARGET, fontSize: FS[0], opacity: fire ? 0.45 : 1,
+                }}
+              />
+              {searchMatch && (
+                <span style={{ flex: "0 0 auto", fontSize: FS_BADGE, color: "var(--muted)" }}>{[...searchMatch].filter(venueMatch).length}편</span>
+              )}
+            </div>
+          )}
+        </>
+      )}
 
       <ForceGraph2D
         ref={(el: any) => { fgRef.current = el; if (el) setFgReady(true); }}
@@ -2783,6 +3044,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         onRenderFramePre={(ctx: CanvasRenderingContext2D, globalScale: number) => {
           // §1.2·회전 3층·진동: 프레임 최초에 노드 좌표 재계산(장면 회전·미세 진동 반영). 히트테스트(node.x/y) 일치.
           applyLayoutFrame(performance.now());
+          if (touchLayoutRef.current) satHitsRef.current.length = 0; // 폴드: 위성 히트 버퍼는 이번 프레임 것만(⑦에서 채움)
           ctx.globalAlpha = 1; // 이전 프레임 상태 방어적 리셋
           if (fx.parallax) drawParallax(ctx); // fx 배경 시차 2층(맨 아래 층)
           litLabelRectsRef.current = []; // G-3: 점화 라벨 겹침 컬링 — 프레임마다 초기화(nodeCanvasObject가 채움)
@@ -3467,6 +3729,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
                 const a = phase0 + (i * 2 * Math.PI) / 3; // 120° 간격
                 const sx = x + Math.cos(a) * orbit, sy = y + Math.sin(a) * orbit;
                 const rad = satRadius(sat.rad, globalScale, orbitFx);
+                if (touchLayoutRef.current) satHitsRef.current.push({ id: n.id, x: sx, y: sy, rad }); // 폴드: 위성 탭(§3.4) 히트 자리
                 if (orbitFx) {
                   // 반사광: 호스트 쪽 1px 점(호스트 색 — 새 색 없음). 위성 모양 위에 얹는다(아래 switch 뒤에 그리면 가려지지 않게 먼저 위치만 계산).
                   satGlints.push({ x: sx - Math.cos(a) * rad * 0.55, y: sy - Math.sin(a) * rad * 0.55 });
@@ -3558,11 +3821,34 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           ctx.fillStyle = color;
           ctx.fill();
         }}
-        onNodeClick={(n: G2Node & { x?: number; y?: number }) => {
+        onNodeClick={(n: G2Node & { x?: number; y?: number }, ev?: MouseEvent) => {
           if (absorbedHiddenRef.current.has(n.id)) return;
           if (interactionLockedRef.current) return; // 모드 전이 중 상호작용 잠금(§1.6)
           if (replaying) { setReplaying(false); return; } // 리플레이 중 클릭 = 스킵(§1.9)
           markPointer();
+          // 폴드 터치 문법(§3.4): 길게 누름 뒤 클릭 삼킴 · 위성 탭(별 원 밖) · 탭 = 호버 티커 열기 · 두 번 탭 = 센터+Z2 · 선택된 별 재탭은 닫지 않음.
+          if (touchLayout) {
+            if (suppressTapRef.current) { suppressTapRef.current = false; return; }
+            if (ev && n.x != null && n.y != null) {
+              const sat = satAtScreen(ev.offsetX, ev.offsetY);
+              const gp = fgRef.current?.screen2GraphCoords?.(ev.offsetX, ev.offsetY);
+              if (sat && gp && Math.hypot(gp.x - n.x, gp.y - n.y) > nodeRadiusByCitations(n.citationCount, n.degree)) { openSatSheet(sat); return; }
+            }
+            setHoverId(n.id);
+            const now = performance.now();
+            const last = lastNodeTapRef.current;
+            lastNodeTapRef.current = { id: n.id, t: now };
+            if (n.kind !== "stub") {
+              if (last && last.id === n.id && now - last.t <= DOUBLE_TAP_MS) {
+                lastNodeTapRef.current = null;
+                if (selected?.id !== n.id) { setSelected(n); setVenueSelKey(null); }
+                if (mode !== "venue" && n.x != null && n.y != null) cameraTo(n.x, n.y, Math.max(TOUCH_Z2, Number(fgRef.current?.zoom?.()) || 0));
+                return;
+              }
+              if (selected?.id === n.id) return; // 닫기 = 빈 곳 탭·아래로 끌기(두 번 탭이 토글 해제로 깨지지 않게)
+              setSheetFocus(null); setFilterOpen(false);
+            }
+          }
           // (구 shift+클릭 비교는 07-17d 폐지.)
           // 스텁(§1.7 Task 8): 카드 대신 간이 팝오버(제목·"코퍼스 밖"·[+수집]). 화면 좌표에 앵커.
           if (n.kind === "stub") {
@@ -3576,7 +3862,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           setSelected(n);
           setVenueSelKey(null); // 노드 카드 열면 레인 선택 해제(상호 배타, 07-19)
         }}
-        onNodeHover={(n: G2Node | null) => { markPointer(); setHoverId(n && !absorbedHiddenRef.current.has(n.id) ? n.id : null); }} // §3.5 호버 0악장 — 흡수 노드 제외
+        onNodeHover={(n: G2Node | null) => { markPointer(); if (touchLayout) return; /* 폴드: 호버 = 탭(onNodeClick·빈 곳 탭이 연다·닫는다) */ setHoverId(n && !absorbedHiddenRef.current.has(n.id) ? n.id : null); }} // §3.5 호버 0악장 — 흡수 노드 제외
         // 노드 드래그 폐지(2026-07-15): 각도=바리센트릭 족보 정보(§1)라 드래그(구 링 슬라이드·baseAngle 영속)는
         //   정보를 파괴한다. 라이브러리 드래그 자체를 끈다 — 위치=정보 고정, 움직임=전이만.
         enableNodeDrag={false}
@@ -3584,6 +3870,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         onBackgroundClick={(ev: any) => {
           // Area 라벨 클릭 격리(§1.5): 배경 클릭 좌표의 각도로 Area 판정 → 토글. dimSet과 동일 감쇠 문법(nodeDim에서 적용).
           markPointer();
+          // 폴드 터치(§3.3·§3.4): 길게 누름 뒤 클릭 삼킴 · 호버 티커 닫기 · 위성 탭 · 필터 시트가 열려 있으면 그것만 닫는다(한 번의 탭 = 한 가지 해제).
+          if (touchLayout) {
+            if (suppressTapRef.current) { suppressTapRef.current = false; return; }
+            setHoverId(null);
+            const sat = satAtScreen(ev.offsetX, ev.offsetY);
+            if (sat) { openSatSheet(sat); return; }
+            if (filterOpen) { setFilterOpen(false); return; }
+          }
           if (stubPopover) setStubPopover(null); // 배경 클릭 = 스텁 팝오버 닫기
           // 점화 해제 UX(2026-07-15): 점화 중이면 배경 클릭 = 해제(카드 닫힘). 이때 Area 격리 판정은 스킵
           //   — "한 번의 배경 클릭 = 한 가지 해제"로 점화 해제와 섹터 격리 토글이 겹치지 않게.
@@ -3651,7 +3945,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       {/* (지평선 슬라이더는 좌상단 컨트롤 창 시간 그룹으로 이동 — §6 통합 정비. 코어 핸들 드래그와 horizon 상태 공유는 유지.) */}
       {/* 관측 기록 영역(지도 UX §1): 컨트롤 창 오른쪽 캔버스 위 가운데 — 기록 한 줄(순회·고정)과 질문 목록. 배너 아님(채운 배경·강조색 금지). */}
       {lensN > 0 && (lensSession || questionsOpen) && (
-        <div style={RECORD_REGION}>
+        <div style={touchLayout ? { ...RECORD_REGION, top: touchTop, left: GAP.inner } : RECORD_REGION /* 폴드: 컨트롤 창이 없으니 칩 줄(·검색 줄) 아래 전폭 */}>
           {lensSession && (
             <div style={{ position: "relative", maxWidth: "100%", overflow: "hidden" }}>
               {recordLeaving && recordLeaving.id !== lensSession.id && (
@@ -3695,7 +3989,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       {replaying && replayBy === "mine" && replayCaption && (
         <div
           style={{
-            position: "absolute", zIndex: 3, top: GAP.inner, left: "50%", transform: "translateX(-50%)",
+            position: "absolute", zIndex: 3, top: touchLayout ? touchTop : GAP.inner, left: "50%", transform: "translateX(-50%)",
             pointerEvents: "none", fontSize: FS_BADGE, color: "var(--muted)", whiteSpace: "nowrap",
           }}
         >
@@ -3816,8 +4110,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           }}
         />
       ))}
-      {/* 계보 카드(미니 허브): 확장 데이터는 cardExtra prop 주입(카드 fetch 금지). 행동 줄 = 허브·수집·내리기. */}
+      {/* 계보 카드(미니 허브): 확장 데이터는 cardExtra prop 주입(카드 fetch 금지). 행동 줄 = 허브·수집·내리기.
+          폴드(§3.3): 같은 카드를 아래 시트에 variant="sheet"로 — peek·half·full 단계는 카드가 고른다. 필터 시트가 열리면 내려간다. */}
+      {(() => { const card = (
       <LineageCard
+        variant={touchLayout ? "sheet" : "side"}
+        sheetStage={sheetStage}
+        sheetFocus={sheetFocus}
+        onCenterItem={centerOnId}
         node={!selected ? null : { id: selected.id, title: selected.title, hue: selected.anchorHue, isStub: selected.kind === "stub" }}
         extra={cardExtra}
         onClose={() => setSelected(null)}
@@ -3855,7 +4155,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             setCollectState("idle");
           }
         } : undefined}
-      />
+      />);
+      return touchLayout ? (
+        <BottomSheet
+          open={!!selected && !filterOpen} stage={sheetStage} onStage={setSheetStage}
+          onClose={() => setSelected(null)} reduced={reducedMotion} label="논문 카드"
+        >
+          {card}
+        </BottomSheet>
+      ) : card; })()}
       {/* 출처 인사이트 카드(§Task 6 재작성): venue 모드에서 레인 클릭 → 출처 집계 셸(venue-card.tsx). */}
       {mode === "venue" && venueCard && (
         <VenueDetailCard card={venueCard} onClose={() => setVenueSelKey(null)}
