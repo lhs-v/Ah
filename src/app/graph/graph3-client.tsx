@@ -22,8 +22,13 @@ import { buildVenueCard } from "@/insights/venue-card";
 import { loadProgress } from "@/viewer/reading-store";
 import { GRAPH_MODE_COPY, type GraphMode } from "@/graph/mode-copy";
 import {
-  hiddenAfter, journalHref, lensOrder, revisitsOfPaper, sessionIndex, sessionOfPaper, type JournalLens,
+  journalHref, lensOrder, revisitsOfPaper, sessionOfPaper, type JournalLens, type LensSession,
 } from "@/graph/journal-lens";
+import { KIND_GLYPH } from "@/journal/glyphs";
+import {
+  MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, CAMERA_LEGACY_MS, ORBIT_PERIOD_MS, TOUR_STEP_MIN_MS,
+  EASE_STANDARD, EASE_STANDARD_CSS, fxOf, type FxPreset,
+} from "@/graph/motion";
 import { authorLabel } from "@/graph/authors-format";
 import { LineageCard, type CardEntry } from "./lineage-card";
 import { VenueDetailCard, VenueSimpleCard } from "./venue-card";
@@ -52,6 +57,12 @@ import { FS, FS_BADGE, GAP } from "@/app/home/home-scale";
 
 /** "내 시간"(일지 2묶음) 렌즈가 없을 때 — 세션 0(그룹 자체를 그리지 않는다). */
 const EMPTY_LENS: JournalLens = { sessions: [] };
+/** 관측 기록 영역(지도 UX §1) — 컨트롤 창(PANEL left·width) 오른쪽 캔버스 폭 안의 위 가운데. 새 치수 없음(창 기하 + GAP). */
+const RECORD_REGION: CSSProperties = {
+  position: "absolute", zIndex: 3, top: GAP.inner, right: GAP.inner,
+  left: (PANEL.left as number) + (PANEL.width as number) + GAP.inner,
+  display: "flex", flexDirection: "column", alignItems: "center", pointerEvents: "none",
+};
 /** "내 시간" 링 굵기(화면 px) = 일지 두루마리 별 획(journal-ui STROKE = FS_BADGE/8) — 실선 = 짚은 세션의 별, 점선 = 그 세션이 다시 본 별. */
 const LENS_STROKE = FS_BADGE / 8;
 
@@ -203,10 +214,9 @@ const rrPath = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, 
 };
 // 회전 3층(§1 회전 상수표): 배경·코어 0.8°/s 상시, 장면 2°/min(8s 유휴 후 시작·포인터 진입 600ms ease-out 정지).
 // 0.5°/min은 체감 불가라 2°/min 상향(사용자 07-15) — 여전히 판독 방해 없는 초저속.
-const BG_ROT_RATE = ((0.8 * Math.PI) / 180) / 1000;      // rad/ms (배경·코어)
-const SCENE_ROT_RATE = ((2 * Math.PI) / 180) / 60000;    // rad/ms (장면, 2°/min)
-const SCENE_IDLE_MS = 8000;       // 마지막 상호작용 후 장면 회전 시작까지
-const SCENE_EASE_MS = 600;        // 포인터 진입 시 각속도 0으로 감속
+// 회전 속도·유휴 판정은 시간 정본 motion.ts(§4.1)로 옮겼다 — 값 그대로(BG_ROT_RATE·SCENE_ROT_RATE import).
+const SCENE_IDLE_MS = MOTION.IDLE;   // 마지막 상호작용 후 장면 회전 시작까지(관측 기록 순회와 같은 유휴 기준)
+const SCENE_EASE_MS = MOTION.MEDIUM; // 포인터 진입 시 각속도 0으로 감속
 
 // 악장별 등장 임계 + 페이드 폭 (하드 컷 금지 — 임계 후 짧은 구간 선형 알파, 추가요구 4)
 // (구 T_COHORT 3악장은 동시대 면제 제거(사용자 07-15)로 폐지 — 조상·후손 2악장만.)
@@ -277,13 +287,16 @@ function paintSpiralEdge(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId }: {
+export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, fxPreset }: {
   graph: Graph2; initialFocusId?: string; arrive?: boolean;
-  /** "내 시간" 렌즈(일지 2묶음) — 서버가 loadJournal → toLens로 싣는다. */
+  /** 관측 일지 렌즈(일지 2묶음) — 서버가 loadJournal → toLens로 싣는다. 관측 기록 순회·별자리·질문 목록의 재료. */
   journal?: JournalLens;
-  /** /graph?session=sN — 마운트 시 슬라이더를 그 세션에 맞추고 그 별들을 짚는다. */
+  /** /graph?session=sN — 그 질문을 고정(pinned) 상태로 진입(별자리·기록 줄). */
   initialSessionId?: string;
+  /** 시안 `?fx=A|B`(지도 UX 스펙 §5) — 없으면 현행 연출 그대로(비교 기준). */
+  fxPreset?: FxPreset;
 }) {
+  const fx = fxOf(fxPreset);
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
   const [selected, setSelected] = useState<G2Node | null>(null);
@@ -311,6 +324,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const [reducedMotion] = useState(
     () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
   );
+  // 시간 표(§4.1) — 움직임 줄이기면 MICRO 외 0.
+  const mo = useMemo(() => motionOf(reducedMotion), [reducedMotion]);
 
   // 성장 칩·신생 글로우: 읽기=초기화자 / 쓰기=useEffect 1회 (strict mode 이중 호출 안전 — C-2 검증 패턴)
   const [lastVisit] = useState<number>(() =>
@@ -596,7 +611,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   //   pendingArrivalRef: 수집 요청한 arxivId(재로드 후 매칭 대기). fallInRef: nodeId→시작시각(전이 진행).
   const pendingArrivalRef = useRef<Set<string>>(new Set());
   const fallInRef = useRef<Map<string, number>>(new Map());
-  const FALL_IN_MS = 800, FALL_IN_OFFSET = 80; // 낙하 800ms·프런티어 밖 시작 오프셋(R_MAX+80)
+  // 낙하 = MEDIUM(시간 정본 §4.1 "낙하 입장" — 구 리터럴 800은 표에 맞춰 600으로)·프런티어 밖 시작 오프셋(R_MAX+80)
+  const FALL_IN_MS = MOTION.MEDIUM, FALL_IN_OFFSET = 80;
   // 재배분 전이(F-1 §6.6 ①): 셸브·입장·복원으로 active 집합이 바뀌면 남은 노드가 구→신 배치로 400ms lerp.
   //   from = 클릭 순간 현 좌표 스냅샷(그래프 재로드로 노드 객체가 새로 와도 id로 이앙). 프레임 루프가 소비.
   const redistributeRef = useRef<{ start: number; from: Map<string, { x: number; y: number }> } | null>(null);
@@ -935,27 +951,29 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const [replaying, setReplaying] = useState(false);
   const replayHiddenRef = useRef<Set<string>>(new Set()); // 아직 입장 안 한 노드(렌더·간선 억제)
   const replayEnteredRef = useRef<Set<string>>(new Set()); // 입장 완료 노드(간선 페이드인 판정)
-  const REPLAY_TOTAL_MS = 18000;
+  // 리플레이 총 길이 = REPLAY_TOTAL_MS(motion.ts — 값 18s 그대로).
   // 리플레이 순서 두 벌(일지 2묶음): "year" = 발표 연도 순(계보 모드) · "mine" = 내 시간(일지 세션 at 순 → 세션 안 들어온 순, 논문 모드 전부).
   const [replayBy, setReplayBy] = useState<"year" | "mine">("year");
   const [replayCaption, setReplayCaption] = useState<string | null>(null); // 내 시간 리플레이 중 지금 별이 떨어지는 세션(캔버스 위 한 줄)
 
-  // ── 내 시간(일지 2묶음 — 일지 스펙 §10): 관측 일지를 지도 안의 시간 축으로. 슬라이더 = 관측 시점(세션 자리), 끝 = 전부 보임. ──
-  //   lensSel null = 기본(끝·짚은 세션 없음). 슬라이더를 움직이거나 카드 "이 세션 짚기"·?session=으로 정해지면 그 세션의 별을 링으로 짚고,
-  //   그보다 늦게 들어온 별은 숨긴다(리플레이의 replayHiddenRef와 같은 분기 — 리플레이 중이면 리플레이가 우선).
+  // ── 관측 기록(지도 UX 스펙 2026-10-23 §1 — 일지 스펙 §10 "내 시간" 슬라이더를 대체): 지도에서 시간 축(숨김)은 없앴다.
+  //   대신 "어떤 질문이 이 별들을 담아 왔나" — 질문(세션) 하나를 고정(pinned)하면 그 별들이 별자리로 이어지고 기록 한 줄이 캔버스 위에 남는다.
+  //   고정 경로: ?session=sN · 노드 카드 "이 세션 짚기" · 질문 목록(컨트롤 창 `질문` 또는 고정된 기록 줄 클릭). 별은 숨기지 않는다.
   const lens = journal ?? EMPTY_LENS;
   const lensN = lens.sessions.length;
-  const [lensSel, setLensSel] = useState<number | null>(() => {
-    const i = sessionIndex(lens, initialSessionId ?? null);
-    return i >= 0 ? i : null;
-  });
-  const lensSession = lensSel != null ? lens.sessions[lensSel] ?? null : null;
-  const lensHidden = useMemo(() => hiddenAfter(lens, lensSession?.id ?? null), [lens, lensSession]);
+  const [pinnedSid, setPinnedSid] = useState<string | null>(() =>
+    initialSessionId && lens.sessions.some((s) => s.id === initialSessionId) ? initialSessionId : null,
+  );
+  const [questionsOpen, setQuestionsOpen] = useState(false); // 질문 목록(최근순) 펼침
+  const pinSession = (sid: string | null) => { setPinnedSid(sid); setQuestionsOpen(false); };
+  // 질문 목록 — 최근순(일지 세션 at 내림차순). 이름 · n편(지도에 보이는 별 수가 아니라 그 세션이 담아 온 별 수 — 일지 행과 같은 수).
+  const questionsRecent = useMemo(() => [...lens.sessions].reverse(), [lens]);
+  const shownSid = pinnedSid;
+  const lensSession: LensSession | null = shownSid ? lens.sessions.find((s) => s.id === shownSid) ?? null : null;
   const lensRing = useMemo(
     () => (lensSession ? { stars: new Set(lensSession.paperIds), revisits: new Set(lensSession.revisitIds) } : null),
     [lensSession],
   );
-  const lensHiddenOnMap = useMemo(() => graph.nodes.reduce((k, n) => k + (lensHidden.has(n.id) ? 1 : 0), 0), [graph, lensHidden]);
   const lensById = useMemo(() => new Map(lens.sessions.map((s) => [s.id, s])), [lens]);
   const sessionOf = useMemo(() => sessionOfPaper(lens), [lens]);
   const revisitsOf = useMemo(() => revisitsOfPaper(lens), [lens]);
@@ -972,7 +990,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // 모드 전환 전이: {start, from} — from은 전이 시작 시 각 노드의 렌더 좌표 스냅샷. 진행 중 상호작용 잠금.
   const modeTransitionRef = useRef<{ start: number; from: Map<string, { x: number; y: number }> } | null>(null);
   const prevModeRef = useRef(mode);
-  const MODE_LERP_MS = 800;
+  const MODE_LERP_MS = MOTION.LONG; // §4.1 모드 전환 총 시간(구 800 → LONG)
   const interactionLockedRef = useRef(false); // 전이 중 클릭·드래그·호버 잠금(프레임 루프가 갱신)
 
   // concept 배치(§1.6): top12 메서드 허브 원+논문 위성 링. 집계 규칙은 concept-hubs.ts(순수·테스트됨).
@@ -1637,7 +1655,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     return centerOnNode(node); // 좌표 대기 후 centerAt+zoom(단일 출처) — 정리 함수 그대로 반환
   }, [fgReady, initialFocusId, graph, centerOnNode, mode, arrive, reducedMotion]);
 
-  // 내 시간 딥링크(일지 2묶음): /graph?session=sN — 슬라이더는 lensSel 초기값이 이미 그 세션이다. 여기서는 그 세션의 첫 별(지도에 있는 것)로
+  // 질문 딥링크(일지 2묶음 → 지도 UX §1): /graph?session=sN — pinnedSid 초기값이 이미 그 세션(고정)이다. 여기서는 그 세션의 첫 별(지도에 있는 것)로
   //   센터 1회(initialFocusId와 같은 단일 출처 centerOnNode·1회 가드). venue는 카메라 고정 정책 그대로.
   const sessionFiredRef = useRef(false);
   useEffect(() => {
@@ -1946,12 +1964,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       <div style={{ marginTop: 5, fontSize: FS_BADGE, lineHeight: 1.35, color: "var(--muted)" }}>
         {GRAPH_MODE_COPY[mode].description}
       </div>
-      {/* 내 시간(일지 2묶음): 관측 시점이 끝이 아니면 무엇이 빠졌는지 한 줄 — 모드를 바꿔도 같은 별이 숨는다(관계 렌즈 위의 시간 축). */}
-      {mode !== "entity" && lensSession && lensHiddenOnMap > 0 && (
-        <div style={{ fontSize: FS_BADGE, lineHeight: 1.35, color: "var(--muted)" }}>
-          관측 시점 {lensSession.day} 이후 {lensHiddenOnMap}편 숨김
-        </div>
-      )}
     </>
   );
 
@@ -2108,14 +2120,23 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
                 style={{ width: "100%" }}
               />
             </label>
-            <div style={{ display: "flex", gap: 4, marginTop: 2 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 2 }}>
               <button
                 onClick={() => toggleReplay("year")}
                 style={toggle(replaying && replayBy === "year")}
-                title="발표 연도 순으로 별이 떨어진다 — 짝: 아래 '내 시간'(내가 들인 순)"
+                title="발표 연도 순으로 별이 떨어진다 — 짝: 옆 '내가 들인 순'"
               >
                 {replaying && replayBy === "year" ? "■ 리플레이 중지" : "▶ 발표 연도"}
               </button>
+              {lensN > 0 && (
+                <button
+                  onClick={() => toggleReplay("mine")}
+                  style={toggle(replaying && replayBy === "mine")}
+                  title="내가 들인 순(일지 세션 순 → 세션 안 들어온 순)으로 별이 떨어진다"
+                >
+                  {replaying && replayBy === "mine" ? "■ 리플레이 중지" : "▶ 내가 들인 순"}
+                </button>
+              )}
               {effectiveHorizon > minYear && (
                 <button onClick={() => { markPointer(); setHorizon(minYear); }} style={{ ...BTN, flex: 1 }}>
                   지평선 초기화
@@ -2125,38 +2146,29 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           </>
         )}
 
-        {/* [4.5] 내 시간(일지 2묶음 — 일지 스펙 §10): 발표 연도(위, 계보 전용)와 짝인 "내가 들인 순" 시간 축. 논문 노드가 있는 모드 전부
-            (entity는 조기 반환이라 여기 오지 않는다). 슬라이더 = 관측 시점(일지 세션 자리 0..N-1, 끝 = 전부 보임) · ▶ 내 시간 = 세션 순 리플레이 ·
-            일지 → = 두루마리(짚은 세션이 있으면 그 행을 펼친다). */}
-        {lensN > 0 && (() => {
-          const shown = lensSession ?? lens.sessions[lensN - 1];
-          const mineOn = replaying && replayBy === "mine";
-          return (
-            <>
-              <div style={GROUP_DIVIDER} />
-              <label style={{ display: "block" }} title="관측 일지의 세션 순서 — 이 세션보다 늦게 들어온 별은 숨는다. 실선 링 = 이 세션의 별 · 점선 링 = 이 세션이 다시 본 별">
-                관측 시점 · {shown.day} {shown.label} · {shown.paperIds.length}편{shown.revisitIds.length > 0 ? ` · 다시 본 ${shown.revisitIds.length}` : ""}
-                <input
-                  type="range" min={0} max={lensN - 1} value={lensSel ?? lensN - 1}
-                  onChange={(e) => { markPointer(); const v = Number(e.target.value); setLensSel(v === lensN - 1 ? null : v); }}
-                  style={{ width: "100%" }}
-                />
-              </label>
-              <div style={{ display: "flex", gap: 4, marginTop: 2 }}>
-                <button onClick={() => toggleReplay("mine")} style={toggle(mineOn)} title="내가 들인 순(일지 세션 순 → 세션 안 들어온 순)으로 별이 떨어진다">
-                  {mineOn ? "■ 리플레이 중지" : "▶ 내 시간"}
-                </button>
-                <a
-                  href={journalHref(lensSession?.id ?? null, "/graph")}
-                  title="관측 일지 — 서재가 언제·어떤 질문으로 자랐나(세션 두루마리)"
-                  style={{ ...BTN, flex: 1, textDecoration: "none", textAlign: "center" }}
-                >
-                  일지 →
-                </a>
-              </div>
-            </>
-          );
-        })()}
+        {/* [4.5] 질문(지도 UX 스펙 §1 — "내 시간" 슬라이더·숨김을 대체): `질문` = 질문 목록(최근순 `글리프 이름 · n편`) 펼침, 누르면 고정
+            (별자리 + 기록 줄). `일지 →` = 두루마리(고정된 질문이 있으면 그 행을 펼친다). 세션 순 리플레이는 위 "발표 연도" 옆 `▶ 내가 들인 순`. */}
+        {lensN > 0 && (
+          <>
+            <div style={GROUP_DIVIDER} />
+            <div style={{ display: "flex", gap: 4 }}>
+              <button
+                onClick={() => { markPointer(); setQuestionsOpen((v) => !v); }}
+                style={toggle(questionsOpen)}
+                title="어떤 질문이 이 별들을 담아 왔나 — 고르면 그 질문의 별들이 별자리로 이어진다"
+              >
+                질문{lensSession ? ` · ${KIND_GLYPH[lensSession.kind]}` : ""}
+              </button>
+              <a
+                href={journalHref(lensSession?.id ?? null, "/graph")}
+                title="관측 일지 — 서재가 언제·어떤 질문으로 자랐나(세션 두루마리)"
+                style={{ ...BTN, flex: 1, textDecoration: "none", textAlign: "center" }}
+              >
+                일지 →
+              </a>
+            </div>
+          </>
+        )}
 
         <div style={GROUP_DIVIDER} />
 
@@ -2559,7 +2571,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             if (l.type !== "cites" || l.tier !== "load") return; // 하중 인용만(점화 사슬과 동일 기준)
             const s = l.source, t = l.target;
             if (!s || !t || s.x == null || s.y == null || t.x == null || t.y == null) return;
-            if (!replaying && (lensHidden.has(s.id) || lensHidden.has(t.id))) return; // 내 시간: 숨은 별의 간선 없음(일지 2묶음)
             // 선택 논문에 직접 연결된 간선만(사슬 전체가 아니라 1홉 — 지도 가독성). self가 양끝 중 하나.
             if (s.id !== fire.self && t.id !== fire.self) return;
             // 방향 색: query2 규약 cites source=인용자(citing)·target=피인용(cited). self가 인용자면
@@ -2580,8 +2591,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           if (!src || !tgt || src.x == null || src.y == null || tgt.x == null || tgt.y == null) return;
           // 리플레이(§1.9): 간선은 양끝 노드가 모두 입장한 뒤에만 그린다(입장 순서대로 그물이 자란다).
           if (replaying && (replayHiddenRef.current.has(src.id) || replayHiddenRef.current.has(tgt.id))) return;
-          // 내 시간(일지 2묶음): 관측 시점보다 늦게 들어온 별에 닿은 간선도 없다(리플레이 중이면 위 리플레이 판정이 우선).
-          if (!replaying && (lensHidden.has(src.id) || lensHidden.has(tgt.id))) return;
           // 간선 접점(§1.7 Task 7 Step 4): target이 코어에 흡수(은닉)됐으면 코어 표면까지만 그리고 접점 글로우.
           //   source도 은닉이면 간선 자체 생략(양끝 코어 안). t 좌표를 코어 표면점으로 대체해 아래 LOD 렌더에 태운다.
           const hidden = absorbedHiddenRef.current;
@@ -2667,7 +2676,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         nodeCanvasObject={(n: G2Node & { x?: number; y?: number }, ctx: CanvasRenderingContext2D, globalScale: number) => {
           if (absorbedHiddenRef.current.has(n.id)) return; // 흡수(코어 안) 노드는 비표시(§1.7)
           if (replaying && replayHiddenRef.current.has(n.id)) return; // 리플레이: 아직 입장 안 한 노드 비표시(§1.9)
-          if (!replaying && lensHidden.has(n.id)) return; // 내 시간(일지 2묶음): 관측 시점보다 늦게 들어온 별 비표시(리플레이가 우선)
           const nx = n.x ?? 0, ny = n.y ?? 0;
           // venue drift(§venue-fx, 07-19): venue 모드 + drift 켜짐 + !reducedMotion이면 draw 좌표에 미세 표류 오프셋.
           //   히트테스트 좌표(n.x/n.y)는 불변 — ctx 위치만 흔든다(sin 위상 2~4px 상당).
@@ -2927,7 +2935,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         }}
         nodePointerAreaPaint={(n: G2Node & { x?: number; y?: number }, color: string, ctx: CanvasRenderingContext2D) => {
           if (absorbedHiddenRef.current.has(n.id)) return; // 흡수 노드는 히트영역 없음(호버·클릭·드래그 제외, §1.7)
-          if (!replaying && lensHidden.has(n.id)) return; // 내 시간(일지 2묶음): 숨은 별은 히트영역도 없다
           // v7: venue 모드는 유효 반지름(venuePos.r)을 히트 기준으로 — 렌더 원 크기와 일치. 최소 12는 클릭 편의 유지.
           const baseR = (mode === "venue" ? venuePos.get(n.id)?.r : undefined) ?? nodeRadiusByCitations(n.citationCount, n.degree);
           const r = Math.max(12, baseR);
@@ -2969,6 +2976,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           // 점화 해제 UX(2026-07-15): 점화 중이면 배경 클릭 = 해제(카드 닫힘). 이때 Area 격리 판정은 스킵
           //   — "한 번의 배경 클릭 = 한 가지 해제"로 점화 해제와 섹터 격리 토글이 겹치지 않게.
           if (selected) { setSelected(null); return; }
+          // 관측 기록(지도 UX §1): 고정된 질문·펼친 목록이 있으면 빈 곳 클릭 = 그것만 해제(한 번의 클릭 = 한 가지 해제).
+          if (pinnedSid || questionsOpen) { pinSession(null); return; }
           // venue 모드: 클릭 위치에 가장 가까운 레인 판정 → 출처 인사이트 카드(오가는 출처 포함) + 논문 강조(§Task 7·버그2/3).
           //   v2 R2 정합: 클릭 판정을 렌더된 면적(venueGeom.laneBands·원점 중심)과 같은 기하로 — 클릭 x에
           //   가장 가까운 밴드의 [yTop,yBot] 대역까지 y 거리로 최근접 레인. 그린 면적과 클릭이 항상 일치.
@@ -3027,6 +3036,34 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         }}
       />
       {/* (지평선 슬라이더는 좌상단 컨트롤 창 시간 그룹으로 이동 — §6 통합 정비. 코어 핸들 드래그와 horizon 상태 공유는 유지.) */}
+      {/* 관측 기록 영역(지도 UX §1): 컨트롤 창 오른쪽 캔버스 위 가운데 — 기록 한 줄(순회·고정)과 질문 목록. 배너 아님(채운 배경·강조색 금지). */}
+      {lensN > 0 && questionsOpen && (
+        <div style={RECORD_REGION}>
+          <div
+            style={{
+              pointerEvents: "auto", maxWidth: "100%", maxHeight: "50vh", overflowY: "auto", boxSizing: "border-box",
+              background: "color-mix(in srgb, var(--bg) 70%, transparent)", borderBottom: "1px solid var(--border)",
+              padding: `0 ${GAP.inner}px`,
+            }}
+          >
+            {questionsRecent.map((s) => (
+              <button
+                key={s.id}
+                onClick={() => { markPointer(); pinSession(pinnedSid === s.id ? null : s.id); }}
+                title={`${s.day} · ${s.label}${pinnedSid === s.id ? " — 다시 누르면 고정 해제" : ""}`}
+                style={{
+                  display: "block", width: "100%", textAlign: "left", background: "none", border: "none", cursor: "pointer",
+                  padding: `${GAP.inner / 2}px 0`, fontSize: FS[0], lineHeight: 1.4, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+                  color: pinnedSid === s.id ? "var(--text)" : "var(--muted)", fontWeight: pinnedSid === s.id ? 600 : 400,
+                }}
+              >
+                <span style={{ display: "inline-block", width: FS[0], textAlign: "center" }}>{KIND_GLYPH[s.kind]}</span> {s.label}
+                <span style={{ fontSize: FS_BADGE, color: "var(--muted)" }}> · {s.paperIds.length}편{s.revisitIds.length > 0 ? ` · 다시 본 ${s.revisitIds.length}` : ""}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {/* 내 시간 리플레이 캡션(일지 2묶음): 지금 어느 질문(세션)의 별이 떨어지는지 캔버스 위쪽 한 줄. */}
       {replaying && replayBy === "mine" && replayCaption && (
         <div
@@ -3165,7 +3202,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         onSelectItem={igniteById}
         // 입장 줄(일지 2묶음): 들어온 때·세션 + [이 세션 짚기] → 내 시간 슬라이더를 그 세션으로(끝 세션이어도 짚는다 — 링이 켜진다).
         entry={cardEntry}
-        onPickSession={(sid) => { const i = sessionIndex(lens, sid); if (i >= 0) { markPointer(); setLensSel(i); } }}
+        onPickSession={(sid) => { markPointer(); pinSession(sid); }}
         // (구 onCompare·onLineageOnly는 07-17d 기능 폐지와 함께 제거.)
         // 지도에서 내리기(F-1 §6.6): active 실물 논문만. shelved 전환 → 재배분 전이 + 선택 해제(카드 닫힘).
         //   방출 연출(§6.6 ③): 노드 화면좌표에서 도크로 비행하는 점 — reduced-motion이면 생략(재배분 lerp만).

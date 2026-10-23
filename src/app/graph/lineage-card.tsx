@@ -153,7 +153,7 @@ export function LineageCard({
   onShelve?: () => void;
   /** 입장 줄(일지 2묶음) — 들어온 때·세션. 없으면 줄 없음. */
   entry?: CardEntry | null;
-  /** [이 세션 짚기] → 컨트롤 창 "내 시간" 슬라이더를 그 세션으로(부모가 setLensSel). */
+  /** [이 세션 짚기] → 그 질문을 지도에 고정(부모가 pinSession — 별자리·기록 줄). */
   onPickSession?: (sessionId: string) => void;
 }) {
   const [lineage, setLineage] = useState<Lineage | null>(null);
@@ -238,7 +238,7 @@ export function LineageCard({
           {onPickSession && (
             <button
               onClick={() => onPickSession(entry.sessionId)}
-              title="지도의 '내 시간' 슬라이더를 이 세션에 둔다 — 이 세션의 별을 링으로 짚고, 더 늦게 들어온 별은 숨긴다"
+              title="이 질문(세션)을 지도에 고정한다 — 그 별들이 들어온 순서대로 별자리로 이어진다(별은 숨기지 않는다)"
               style={{
                 background: "none", border: "1px solid var(--border)", borderRadius: RADIUS, color: "var(--link)",
                 fontSize: FS_BADGE, padding: `0 ${GAP.inner / 2}px`, cursor: "pointer", whiteSpace: "nowrap",
