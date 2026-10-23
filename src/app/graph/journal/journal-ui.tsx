@@ -13,7 +13,7 @@ import {
   CTRL, DOT_D, FS_BADGE, GAP, LIST_TIME_W, RAIL_W, ROW_BAR_ALPHA, TABLE_ROW_H,
 } from "@/app/home/home-scale";
 
-// 주소·자리(slot)는 지도 "내 시간" 렌즈와 한 벌(src/graph/journal-lens.ts), 종류 글리프·이름은 노드 카드 입장 줄과 한 벌(src/journal/glyphs.ts).
+// 주소·자리(slot)는 지도 관측 일지 렌즈와 한 벌(src/graph/journal-lens.ts), 종류 글리프·이름은 노드 카드 입장 줄과 한 벌(src/journal/glyphs.ts).
 export { JOURNAL_PATH, slotOf, KIND_GLYPH, KIND_NAME, KIND_ORDER };
 
 // ── 치수 — 전부 home-scale 표에서 유도(견주기 화면 규격: 본문 1120 · 여백 PAGE_PAD · 한 줄 행 TABLE_ROW_H 32 · 두 줄 행 LIST_ROW_H 48) ──
@@ -39,8 +39,8 @@ export const STAR_LINE_H = TABLE_ROW_H;
 /** 읽는 법 한 줄(시안 B 문장). */
 export const READING_LINE =
   "위에서 아래로 거슬러, 내가 무엇을 물어서 무엇이 들어왔는지. 색이 한쪽으로만 몰리면 같은 자리만 보고 있다는 뜻이다.";
-/** 지도와의 관계 한 줄(일지 2묶음) — 지도 "내 시간" 슬라이더는 이 두루마리의 세션 자리(sN)를 같은 순서로 쓴다. */
-export const MAP_LINE = "지도의 '내 시간' 슬라이더가 이 두루마리를 그대로 따른다.";
+/** 지도와의 관계 한 줄(일지 2묶음 → 지도 UX 2026-10-23 §1) — 지도의 질문 목록·관측 기록 순회는 이 두루마리의 세션 자리(sN)를 같은 순서로 쓴다. */
+export const MAP_LINE = "지도의 질문 목록과 관측 기록이 이 두루마리를 그대로 읽는다.";
 
 export const starHref = (paperId: string) => withFrom(`/papers/${paperId}`, JOURNAL_PATH);
 /** 세션 라벨 → 같은 페이지에서 그 행의 <details>를 열고 그 자리로(시안 방식). 이미 열려 있으면 닫는 주소. */

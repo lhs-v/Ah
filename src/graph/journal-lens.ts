@@ -1,7 +1,7 @@
 /**
- * 지도 안의 "내 시간" 렌즈(일지 2묶음, 2026-10-23 — 일지 스펙 §10). 지도의 모드(계보·군집·개념·출처)는 같은 별 위에 **관계**를 바꿔 보는
- * 렌즈이고, 관측 일지는 그 별들이 **언제·어떤 질문으로** 들어왔나라는 다른 축이다. 서버(page.tsx)가 loadJournal → toLens로 줄여
- * 지도 클라에 싣고, 컨트롤 창 "내 시간" 슬라이더·리플레이·노드 카드 입장 줄이 이것만 읽는다.
+ * 지도 안의 관측 일지 렌즈(일지 2묶음 → 지도 UX 스펙 2026-10-23 §1). 지도의 모드(계보·군집·개념·출처)는 같은 별 위에 **관계**를 바꿔 보는
+ * 렌즈이고, 관측 일지는 그 별들이 **어떤 질문으로** 들어왔나라는 다른 축이다. 서버(page.tsx)가 loadJournal → toLens로 줄여
+ * 지도 클라에 싣고, 관측 기록 순회·별자리·질문 목록·`▶ 내가 들인 순` 리플레이·노드 카드 입장 줄이 이것만 읽는다.
  *
  * 순수 모듈 — DB import 없음, `"use client"` 없음. sessions.ts(DB를 import한다)에서는 **타입만** 가져온다.
  * 세션 id는 일지 두루마리의 자리(slot, `s<at 오름차순 인덱스>`)와 같다 — `/graph?session=sN` ↔ `/graph/journal?open=sN#sN`이 같은 세션을 가리킨다.
@@ -64,16 +64,9 @@ export function sessionIndex(lens: JournalLens, sessionId: string | null): numbe
   return lens.sessions.findIndex((s) => s.id === sessionId);
 }
 
-/** 그 세션보다 **늦게**(at이 더 큰) 들어온 별들의 id — 관측 시점을 그 세션에 두면 아직 없던 별. 선택 세션 자신과 같은 시각의 다른
- *  세션 별은 보인다. null·모르는 id → 빈 집합. */
-export function hiddenAfter(lens: JournalLens, sessionId: string | null): Set<string> {
-  const i = sessionIndex(lens, sessionId);
-  if (i < 0) return new Set();
-  const at = lens.sessions[i].atMs;
-  return new Set(lens.sessions.filter((s) => s.atMs > at).flatMap((s) => s.paperIds));
-}
+// (늦게 들어온 별을 숨기던 옛 함수는 지도 UX 스펙 2026-10-23 D1 — "숨김은 혼란만 준다" — 로 은퇴. tests/jobs/retired-names.test.ts가 막는다.)
 
-/** "내 시간" 리플레이 순서 — 세션 at 순 → 세션 안 별이 들어온 순(paperIds가 이미 그 순서). */
+/** `▶ 내가 들인 순` 리플레이 순서 — 세션 at 순 → 세션 안 별이 들어온 순(paperIds가 이미 그 순서). */
 export function lensOrder(lens: JournalLens): string[] {
   return lens.sessions.flatMap((s) => s.paperIds);
 }

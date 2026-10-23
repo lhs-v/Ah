@@ -1,6 +1,6 @@
 "use client";
 import type React from "react";
-import { FS, FS_BADGE, GAP } from "@/app/home/home-scale";
+import { FS, FS_BADGE, GAP, GRAPH_CARD_W } from "@/app/home/home-scale";
 
 // 카드 공통 색 토큰(단일 출처). 관계 방향: 금=Cites(이 논문/출처가 인용·출발)·청록=Cited by(피인용).
 export const CARD = {
@@ -20,7 +20,7 @@ export const clamp2: React.CSSProperties = {
 };
 
 /** 카드 컨테이너 — 우측 사이드, 전체 높이. kind로 좌측 스트립 색 결정(논문=hue, 출처=금).
- *  variant="sheet"(지도 UX §3.3 폴드 시안): 아래 시트(bottom-sheet.tsx)가 틀·배경·스크롤을 맡으므로 흐름 안 블록 — 자리·폭·배경만 다르고 내용 문법은 같다. */
+ *  variant="sheet"(지도 UX §3.3 폴드): 아래 시트(bottom-sheet.tsx)가 틀·배경·스크롤을 맡으므로 흐름 안 블록 — 자리·폭·배경만 다르고 내용 문법은 같다. */
 export function CardShell({ stripHue, onClose, children, variant = "side" }: { stripHue: string; onClose: () => void; children: React.ReactNode; variant?: "side" | "sheet" }) {
   if (variant === "sheet") {
     return (
@@ -35,7 +35,7 @@ export function CardShell({ stripHue, onClose, children, variant = "side" }: { s
   }
   return (
     <div style={{
-      position: "absolute", top: 0, right: 0, zIndex: 5, width: 320, maxWidth: "90vw", height: "100%",
+      position: "absolute", top: 0, right: 0, zIndex: 5, width: GRAPH_CARD_W, maxWidth: "90vw", height: "100%",
       background: CARD.bg, color: "var(--text)", padding: 16,
       borderLeft: "1px solid var(--border)", overflowY: "auto", boxSizing: "border-box",
     }}>

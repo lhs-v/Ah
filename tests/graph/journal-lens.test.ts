@@ -1,11 +1,10 @@
 /**
- * 지도 "내 시간" 렌즈(일지 2묶음, 2026-10-23) — 순수 함수. 일지(Journal)를 손으로 만들어 넣는다(DB 없음).
- *   toLens(자리 id = 일지 slot · Date → ms · 별·다시 본 별은 id만) · sessionOfPaper · revisitsOfPaper ·
- *   hiddenAfter(선택 세션 자신은 보임 · 같은 시각 다른 세션도 보임 · 늦은 세션만 숨김 · null → 빈 집합) · sessionIndex · lensOrder · journalHref.
+ * 지도 관측 일지 렌즈(일지 2묶음 → 지도 UX 2026-10-23) — 순수 함수. 일지(Journal)를 손으로 만들어 넣는다(DB 없음).
+ *   toLens(자리 id = 일지 slot · Date → ms · 별·다시 본 별은 id만) · sessionOfPaper · revisitsOfPaper · sessionIndex · lensOrder · journalHref.
  */
 import { describe, it, expect } from "vitest";
 import type { Journal, JournalStar, Revisit, Session, SessionKind } from "@/journal/sessions";
-import { hiddenAfter, journalHref, lensOrder, revisitsOfPaper, sessionIndex, sessionOfPaper, slotOf, toLens } from "@/graph/journal-lens";
+import { journalHref, lensOrder, revisitsOfPaper, sessionIndex, sessionOfPaper, slotOf, toLens } from "@/graph/journal-lens";
 import { KIND_GLYPH } from "@/journal/glyphs";
 import { KIND_GLYPH as UI_GLYPH } from "@/app/graph/journal/journal-ui";
 
@@ -57,18 +56,7 @@ describe("별 → 세션", () => {
   });
 });
 
-describe("hiddenAfter", () => {
-  it("선택 세션보다 늦은 세션의 별만 숨긴다 — 선택 세션 자신·같은 시각 다른 세션은 보인다", () => {
-    expect([...hiddenAfter(lens, "s1")].sort()).toEqual(["p6"]); // s2(같은 60분)는 보임
-    expect([...hiddenAfter(lens, "s2")].sort()).toEqual(["p6"]);
-    expect([...hiddenAfter(lens, "s0")].sort()).toEqual(["p3", "p4", "p5", "p6"]);
-  });
-  it("끝 세션 = 전부 보임 · null·모르는 id = 빈 집합", () => {
-    expect(hiddenAfter(lens, "s3").size).toBe(0);
-    expect(hiddenAfter(lens, null).size).toBe(0);
-    expect(hiddenAfter(lens, "s99").size).toBe(0);
-  });
-});
+// (늦게 들어온 별을 숨기던 렌즈 함수는 지도 UX 스펙 2026-10-23 D1로 은퇴 — 이름은 tests/jobs/retired-names.test.ts가 막는다.)
 
 describe("sessionIndex · lensOrder · journalHref", () => {
   it("sessionIndex: 자리 → 인덱스, null·모르는 id → -1", () => {

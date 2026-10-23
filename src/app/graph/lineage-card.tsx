@@ -22,7 +22,7 @@ import { FS, FS_BADGE, GAP, RADIUS, TOUCH_TARGET } from "@/app/home/home-scale";
 import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import { journalHref, type LensSession } from "@/graph/journal-lens";
 
-/** 입장 줄(일지 2묶음) 재료 — 이 별이 선 관측 세션과 그 별을 다시 본 세션 수. 부모(graph3-client)가 "내 시간" 렌즈에서 계산해 넣는다.
+/** 입장 줄(일지 2묶음) 재료 — 이 별이 선 관측 세션과 그 별을 다시 본 세션 수. 부모(graph3-client)가 관측 일지 렌즈에서 계산해 넣는다.
  *  일지 밖 노드(스텁·일지에 없는 논문)는 null → 줄 없음. */
 export type CardEntry = { sessionId: string; kind: LensSession["kind"]; label: string; day: string; revisits: number };
 
@@ -318,7 +318,7 @@ export function LineageCard({
           </span>
         ) : undefined}
       />
-      {/* 입장 줄(일지 2묶음): 이 별이 언제·어떤 질문으로 들어왔나 — 라벨은 일지 두루마리의 그 행, [이 세션 짚기]는 지도의 내 시간 슬라이더. */}
+      {/* 입장 줄(일지 2묶음): 이 별이 언제·어떤 질문으로 들어왔나 — 라벨은 일지 두루마리의 그 행, [이 세션 짚기]는 그 질문 고정(별자리). */}
       {/* 위성 탭 peek(§3.4): 들어온 때 줄 대신 자원 줄(레포·HF 링크) + 논문 열기. */}
       {peekResources && (
         <div style={{ marginTop: GAP.inner / 2 }}>

@@ -1,7 +1,10 @@
 /**
  * 지도 시각 연출 수치 정본(지도 UX 스펙 2026-10-23 §4.2·§4.3 · §7 구현 기록) — 렌더 코드에 연출 리터럴을 두지 않는다. 여기 이름만 쓴다.
- * 시간은 motion.ts, 혜성 색은 comet-color.ts, 위성 기하는 satellite-encoding.ts, 별자리 밝기 정규화는 constellation.ts가 맡는다.
+ * 시간은 motion.ts, 혜성 색·띠 알파는 comet-color.ts, 위성 기하는 satellite-encoding.ts, 별자리 밝기 정규화는 constellation.ts가 맡는다.
  * 순수 모듈(DB·react 무의존, `"use client"` 없음).
+ *
+ * 연출 채널만 다룬다 — 정보 채널(크기 = 인용, 색 = 앵커, 위성 모양 3종, 혜성 = 트렌딩)은 불변(§4.2). 반경 배율은 "별 코어 반지름 ×",
+ * 화면 고정 값은 "CSS px", 그 밖은 알파(0..1)·비율이다. 텍스처 크기(px)는 오프스크린 캔버스 해상도지 레이아웃 치수가 아니다.
  */
 
 // ── 확대 단계(§2 — Z0 전체 보기 · Z1 · Z2) ─────────────────────────────────────────
@@ -15,21 +18,121 @@ export function zoomStageOf(gs: number): 0 | 1 | 2 {
 }
 /** Z1에서 라벨을 다는 앵커당 상위 인용 별 수. */
 export const LABEL_TOP_PER_ANCHOR = 3;
+/** 첫 카메라 — 서재 밀도 중심에서 전체 반지름(R_MAX)의 이 비율이 화면 짧은 변 반에 들어오는 줌(원 끝이 화면 밖 — 경계는 vignette). */
+export const HOME_VIEW_FRAC = 0.6;
 
 // ── 성운(§2) ────────────────────────────────────────────────────────────────────
 /** 성운 단계별 알파(Z0 · Z1 · Z2) — 단계 경계에서 SHORT 페이드. */
 export const NEBULA_STAGE_ALPHA = [1, 0.3, 0] as const;
 /** 앵커 hue 알파 상한(층을 다 겹쳐도 이하 — nebula.ts). */
 export const NEBULA_ALPHA_MAX = 0.12;
-/** 굽는 격자 한 변(px — 렌더 텍스처 크기, 레이아웃 치수 아님). 쌍선형 확대로 그리므로 작아도 부드럽다. */
+/** 굽는 격자 한 변(텍스처 px). 쌍선형 확대로 그리므로 작아도 부드럽다. */
 export const NEBULA_GRID = 160;
 /** 가우시안 σ = 별 범위 한 변 × 이 비율 — 섹터 하나가 한 덩어리 안개로 읽히는 폭. */
 export const NEBULA_SIGMA_FRAC = 0.035;
 
-// ── 혜성 ────────────────────────────────────────────────────────────────────────
+// ── 별 후광(§4.2 별 — 작은 밝은 코어 + 넓고 옅은 후광, 가산 합성) ─────────────────────────
+/** 후광 스프라이트 해상도(텍스처 px — 앵커 hue별 1장). */
+export const HALO_SPRITE_PX = 64;
+/** 후광 반경 = 코어 × 이 값. */
+export const HALO_RADIUS = 3;
+/** 후광 알파 = BASE + BRIGHT × 수용 밝기(0..1) + (내 하늘이면 MY_SKY) — 합 ≤ 0.25. 디밍된 별은 같은 비율로 준다. */
+export const HALO_ALPHA_BASE = 0.06;
+export const HALO_ALPHA_BRIGHT = 0.11;
+export const HALO_MY_SKY = 0.08;
+/** 이 알파 아래면 후광을 그리지 않는다(눌린 별의 보이지 않는 drawImage 생략). */
+export const HALO_ALPHA_EPS = 0.005;
+/** 밝은 별 = 보이는 논문 중 영향력 인용 상위 이 비율 — 후광 반경 ×BRIGHT_BOOST(회절 스파이크 대신 넓은 빛). */
+export const HALO_BRIGHT_TOP = 0.05;
+export const HALO_BRIGHT_BOOST = 1.5;
+/** 별자리 별 후광 알파 하한(초기 성도는 없음) · 잡힘 반짝임(SHORT)의 알파 가산. */
+export const HALO_CONSTELLATION_MIN = 0.12;
+export const HALO_CAUGHT = 0.2;
+
+// ── 혜성(§4.2 — 길고 가는 띠 + 먼지 입자) ──────────────────────────────────────────────
 /** 방향 없는 혜성(서재 안 최근 인용자 없음 — comet-heading null)은 꼬리 대신 후광 반경을 이만큼 넓힌다. */
 export const COMET_NO_HEADING_HALO = 1.3;
+/** 띠 길이 = 코어 × (LEN_BASE + LEN_SPEED × 정규화 속도), 시작 폭 = 코어 × WIDTH(끝 0) — 그래프 단위(줌에 따라 별과 같이). */
+export const COMET_LEN_BASE = 6;
+export const COMET_LEN_SPEED = 4;
+export const COMET_WIDTH = 0.6;
+/** 띠 화면 길이 상한 = 별 지름(CSS px) × 이 값 — 확대해도 무한히 길어지지 않게. */
+export const COMET_LEN_MAX_DIAM = 10;
+/** 띠 화면 길이 하한(CSS px) — 이보다 짧으면 그리지 않는다(원경에서 지배하지 않게). */
+export const COMET_TAIL_MIN_PX = 6;
+/** 먼지 입자 — 혜성당 MIN + SPEED × 정규화 속도(반올림) · 총량 상한(§4.3 폴드 60fps 예산 400의 절반 — 브리프 상한 200). */
+export const COMET_DUST_MIN = 4;
+export const COMET_DUST_SPEED = 2;
+export const COMET_DUST_CAP = 200;
+/** 입자가 띠 안쪽에 머무는 폭(그 자리 남은 반폭 대비). */
+export const COMET_DUST_SPREAD = 0.8;
+/** 띠 스프라이트(오프스크린 1장, 텍스처 px): 길이 · 캔버스 높이 · 그중 띠 머리 폭(위아래 여백 = blur·휨 자리) · 가장자리 blur. */
+export const COMET_SPRITE_W = 256;
+export const COMET_SPRITE_H = 32;
+export const COMET_SPRITE_BAND = 16;
+export const COMET_SPRITE_BLUR_PX = 2;
 
-// ── 별자리 ──────────────────────────────────────────────────────────────────────
-/** 앞 질문으로 가는 인용 실(가장 굵은 실 1개) 알파 — 흐르는 점선. */
-export const THREAD_ALPHA = 0.15;
+// ── 배경 시차(§4.2 배경 — 2층 별가루) ─────────────────────────────────────────────────
+/** 별가루 타일 한 변(CSS px 텍스처) · 층당 점 수(2층 = 300). */
+export const DUST_TILE = 512;
+export const DUST_PER_LAYER = 150;
+/** 층 — 카메라 이동 대비 움직임 비율 · --muted 알파(먼 층 → 가까운 층). */
+export const PARALLAX_LAYERS = [{ rate: 0.3, alpha: 0.2 }, { rate: 0.6, alpha: 0.35 }] as const;
+
+// ── 시야 가장자리 vignette ────────────────────────────────────────────────────────────
+/** --bg 알파 0 → VIGNETTE_ALPHA(화면 가장자리). 안쪽 반경 = 화면 반대각선 × VIGNETTE_INNER(거기까지 알파 0). */
+export const VIGNETTE_ALPHA = 0.6;
+export const VIGNETTE_INNER = 0.4;
+
+// ── 별자리(§1) ──────────────────────────────────────────────────────────────────
+/** 별자리가 보이는 동안 그 밖 별을 누르는 알파(대비 — 숨기지 않는다). 그 별의 위성도 같은 비율로. */
+export const CONSTELLATION_DIM_ALPHA = 0.35;
+/** 질문 간 흐름(앞 질문 중심 → 이 별자리 중심 곡선 1줄, constellation.ts lineageFlow) — 알파 · 선 폭(CSS px) · 점선 한 칸(CSS px, 흐름 주기 LONG에 두 칸). */
+export const FLOW_ALPHA = 0.25;
+export const FLOW_W = 1.5;
+export const FLOW_DASH = 4;
+/** 흐름 라벨 `← 앞 질문 · 인용 n` — 꼬리(앞 질문 중심)에서 곡선 바깥으로 FS_BADGE × 이 값만큼 띄운다. */
+export const FLOW_LABEL_OFFSET = 1.5;
+/** 별자리 이름(성도 글씨) — 알파 · 자간(em). */
+export const CONSTELLATION_NAME_ALPHA = 0.8;
+export const CONSTELLATION_NAME_TRACKING = 0.08;
+
+// ── 점화(§4.2 점화 — 동심원 파동 1회) ──────────────────────────────────────────────────
+/** 파동 반경(코어 × ) · 시작 알파(→ 0) · 선 폭(CSS px). */
+export const RIPPLE_RADIUS = 6;
+export const RIPPLE_ALPHA = 0.4;
+export const RIPPLE_W = 1.5;
+
+// ── 낙하 입장(§4.2 — 잔광 + 먼지 파동) ─────────────────────────────────────────────────
+/** 잔광 반경(코어 × ) · 알파(→ 0) · 착지 직후 SHORT 동안 더하는 반짝임. */
+export const FALL_GLOW_RADIUS = 4;
+export const FALL_GLOW_ALPHA = 0.3;
+export const FALL_GLOW_FLASH = 0.15;
+/** 먼지 파동 — 코어에서 코어 × FALL_RING_RADIUS까지 퍼지며 알파 FALL_RING_ALPHA → 0. */
+export const FALL_RING_RADIUS = 6;
+export const FALL_RING_ALPHA = 0.3;
+
+// ── 코어(§4.2 코어 — 강착 띠) ────────────────────────────────────────────────────────
+/** 띠 — 알파 · 폭(코어 반경 × ) · 자리(코어 반경 × ) · 각속도(배경 회전 × ). */
+export const CORE_BAND_ALPHA = 0.15;
+export const CORE_BAND_WIDTH = 0.12;
+export const CORE_BAND_RADIUS = 1.08;
+export const CORE_BAND_SPEED = 2;
+
+// ── 간선 흐름(§4.2 간선) ────────────────────────────────────────────────────────────
+/** 흐르는 점선 한 주기(CSS px — 대시 6 + 틈 6). 주기 시간은 motion LONG. */
+export const EDGE_FLOW_DASH = 12;
+
+// ── 라벨 ────────────────────────────────────────────────────────────────────────
+/** 글자 뒤 --bg 테 — 알파 · 선 폭(CSS px). */
+export const LABEL_HALO_ALPHA = 0.6;
+export const LABEL_HALO_W = 3;
+
+// ── 위성(§4.2 위성 — 반사광) ─────────────────────────────────────────────────────────
+/** 호스트 쪽 반사광 점 — 위성 반경 × 이 거리만큼 호스트 쪽 · 알파. 1 CSS px 점. */
+export const SAT_GLINT_OFFSET = 0.55;
+export const SAT_GLINT_ALPHA = 0.9;
+
+// ── 카메라(§4.2 카메라 — 호 이동) ───────────────────────────────────────────────────
+/** 현재 → 목표 직선의 중점을 거리 × 이 비율만큼 바깥(원점 반대쪽)으로 휜다. */
+export const CAMERA_ARC_BEND = 0.2;

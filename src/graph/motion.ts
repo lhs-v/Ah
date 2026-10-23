@@ -1,9 +1,7 @@
 /**
  * 지도 시각 연출의 시간·이징 정본(지도 UX 스펙 2026-10-23 §4.1) — 렌더 코드에 시간 리터럴을 두지 않는다. 여기 이름만 쓴다.
- * 순수 모듈(DB·react 무의존, `"use client"` 없음).
- *
- * 연출 플래그(FX)도 여기 둔다 — 시안 v2(사용자 1차 피드백 "A/B를 하나로")에서 프리셋은 FX_FINAL 하나, 늘 켜짐(`?fx=` 없음).
- * 정식은 플래그를 지운다(분기마다 `fx.이름`이라 grep 한 번에 걷힌다).
+ * 순수 모듈(DB·react 무의존, `"use client"` 없음). 연출 수치(반경·알파·배율)는 fx-scale.ts.
+ * 연출은 하나로 늘 켜져 있다(플래그·프리셋 없음) — 움직임 줄이기만 motionOf(true)로 시간을 접는다.
  */
 
 /** 시간 표(ms) — §4.1. MICRO 호버·흐림 해제 · SHORT 페이드·줄 교체·코어 밝아짐 · MEDIUM 파동·낙하·잡힘 · LONG 카메라·모드 전환·별자리 그리기 · DWELL 기록 한 줄 머묾 · IDLE 유휴 판정. */
@@ -22,9 +20,7 @@ export const REPLAY_TOTAL_MS = 18000;
 export const BG_ROT_RATE = ((0.8 * Math.PI) / 180) / 1000;
 /** 장면 회전(rad/ms) — 2°/min(유휴 IDLE 뒤 시작). */
 export const SCENE_ROT_RATE = ((2 * Math.PI) / 180) / 60000;
-/** 기존 카메라 이동 시간(fx 없음 = 현행 그대로). fx의 cameraArc는 LONG. */
-export const CAMERA_LEGACY_MS = 800;
-/** 위성 공전 한 바퀴(fx orbit). */
+/** 위성 공전 한 바퀴. (카메라 이동은 호 이동 LONG — 옛 직선 800ms 상수는 걷었다.) */
 export const ORBIT_PERIOD_MS = 60000;
 /** 별자리 그리기 — 별 하나당 최소 간격. */
 export const TOUR_STEP_MIN_MS = 40;
@@ -32,7 +28,7 @@ export const TOUR_STEP_MIN_MS = 40;
 export const TOUR_TICK_MS = 200;
 /** 길게 누름(폴드 터치 문법 §3.4 — 시트 full). Android 길게 누름 기본(ViewConfiguration 500ms)과 같은 값. */
 export const LONG_PRESS = 500;
-// (두 번 탭 판정 DOUBLE_TAP_MS는 시안 v2에서 삭제 — 제스처는 탭·길게 누름·핀치·끌기만. 센터는 시트 버튼.)
+// (두 번 탭 판정은 두지 않는다 — 제스처는 탭·길게 누름·핀치·끌기만. 센터+Z2는 시트 머리 `이 별로 →` 버튼.)
 
 /** cubic-bezier(x1,y1,x2,y2) — CSS와 같은 곡선. x(t)=u를 뉴턴 몇 번으로 풀고 y(t)를 낸다(프레임당 수십 회 호출이라 충분히 싸다). */
 function cubicBezier(x1: number, y1: number, x2: number, y2: number): (u: number) => number {
@@ -79,23 +75,3 @@ export const EASE_OUT = cubicBezier(0, 0, 0, 1);
 export const EASE_IN = cubicBezier(0.3, 0, 1, 1);
 /** 같은 곡선의 CSS 문자열(DOM 애니메이션용). */
 export const EASE_STANDARD_CSS = "cubic-bezier(0.2, 0, 0, 1)";
-
-// ── 연출 플래그(시안 §3·§4) ────────────────────────────────────────────────
-export type FxFlags = {
-  /** 별 후광(가산 합성, 오프스크린 스프라이트). 영향력 인용 상위 5%는 반경 ×1.5(구 회절 스파이크 대신). */ halo: boolean;
-  /** 혜성 꼬리(전 모드). */ cometTail: boolean;
-  /** 위성 공전·반사광·원경 축소. */ orbit: boolean;
-  /** 선택·별자리 간선 흐름(dash offset, 주기 LONG) + 비선택 잉크 한 단계 ↓. */ flowEdges: boolean;
-  /** 점화 동심원 파동 + 홉 스태거. */ ripple: boolean;
-  /** 코어 가장자리 강착 띠. */ coreBand: boolean;
-  /** 낙하 잔광 + 먼지 파동. */ fallGlow: boolean;
-  /** 배경 시차 2층. */ parallax: boolean;
-  /** 카메라 호 이동(LONG). */ cameraArc: boolean;
-  /** 모드 전환 거리 순 스태거. */ modeStagger: boolean;
-  /** 라벨 뒤 배경 후광. */ labelHalo: boolean;
-};
-/** 하나로 굳힌 연출(시안 v2) — 전부 켬. 스파이크는 코드째 걷었다("십자가가 뭐냐"). */
-export const FX_FINAL: FxFlags = {
-  halo: true, cometTail: true, orbit: true, flowEdges: true, ripple: true,
-  coreBand: true, fallGlow: true, parallax: true, cameraArc: true, modeStagger: true, labelHalo: true,
-};

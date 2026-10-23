@@ -22,7 +22,7 @@ const MUTED = { color: "var(--muted)" } as const;
 /** 질문 칸 왼쪽 끝 — 계보 줄·펼침 본문이 여기서 시작한다(날짜 + 글리프 + 칸 사이 둘). */
 const BODY_INDENT = DATE_W + GLYPH_W + GAP.inner * 2;
 const repairHref = withFrom(inboxHref("repair"), JOURNAL_PATH);
-/** 세션 행 → 지도(일지 2묶음): /graph?session=sN — 지도의 "내 시간" 슬라이더가 이 자리를 그대로 받는다(journal-lens 같은 slot). */
+/** 세션 행 → 지도(일지 2묶음): /graph?session=sN — 지도가 이 질문을 고정(별자리·관측 기록 줄)한 채로 연다(journal-lens 같은 slot). */
 const mapHref = (slot: string) => withFrom(`/graph?session=${slot}`, JOURNAL_PATH);
 
 type Ctx = {
@@ -157,7 +157,7 @@ function SessionRow({ s, slot, isOpen, journal, ctx }: { s: Session; slot: strin
               </>
             )}
             {" · "}
-            <a className="jr-map" href={mapHref(slot)} style={{ color: "var(--link)" }} title="지도의 '내 시간' 슬라이더를 이 세션에 두고 이 세션의 별을 짚는다">
+            <a className="jr-map" href={mapHref(slot)} style={{ color: "var(--link)" }} title="지도에서 이 질문을 고정해 별들을 별자리로 잇는다">
               지도에서 보기 →
             </a>
           </span>
