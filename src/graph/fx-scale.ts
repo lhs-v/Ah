@@ -1,6 +1,8 @@
 /**
- * 지도 시각 연출 수치 정본(지도 UX 스펙 2026-10-23 §4.2·§4.3 · §7 구현 기록) — 렌더 코드에 연출 리터럴을 두지 않는다. 여기 이름만 쓴다.
- * 시간은 motion.ts, 혜성 색·띠 알파는 comet-color.ts, 위성 기하는 satellite-encoding.ts, 별자리 밝기 정규화는 constellation.ts가 맡는다.
+ * **지도 시각 연출 수치의 정본**(지도 UX 스펙 2026-10-23 §4.2·§4.3 · §7 구현 기록 — 스펙 §4.2 별·혜성·위성·별자리·성운 행의 숫자는 여기 값이다).
+ * 렌더 코드(graph3-client · star-render · satellite-render · comet-render)에 연출 리터럴을 두지 않는다 — 여기 이름만 쓴다. 값을 바꾸면
+ * tests/graph/fx-scale.test.ts 핀과 스펙 §4.2를 함께 고친다.
+ * 시간은 motion.ts, 색 변주는 light-color.ts, 혜성 색·먼지 입자 알파는 comet-color.ts, 위성 기하는 satellite-encoding.ts, 떨림 계산은 scintillation.ts가 맡는다.
  * 순수 모듈(DB·react 무의존, `"use client"` 없음).
  *
  * 연출 채널만 다룬다 — 정보 채널(크기 = 인용, 색 = 앵커, 위성 모양 3종, 혜성 = 인용 급증 · 위성 꼬리 = 레포 스타 급증)은 불변(§4.2). 반경 배율은 "별 코어 반지름 ×",
