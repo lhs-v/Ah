@@ -3,7 +3,7 @@
  * 시간은 motion.ts, 혜성 색·띠 알파는 comet-color.ts, 위성 기하는 satellite-encoding.ts, 별자리 밝기 정규화는 constellation.ts가 맡는다.
  * 순수 모듈(DB·react 무의존, `"use client"` 없음).
  *
- * 연출 채널만 다룬다 — 정보 채널(크기 = 인용, 색 = 앵커, 위성 모양 3종, 혜성 = 트렌딩)은 불변(§4.2). 반경 배율은 "별 코어 반지름 ×",
+ * 연출 채널만 다룬다 — 정보 채널(크기 = 인용, 색 = 앵커, 위성 모양 3종, 혜성 = 인용 급증 · 위성 꼬리 = 레포 스타 급증)은 불변(§4.2). 반경 배율은 "별 코어 반지름 ×",
  * 화면 고정 값은 "CSS px", 그 밖은 알파(0..1)·비율이다. 텍스처 크기(px)는 오프스크린 캔버스 해상도지 레이아웃 치수가 아니다.
  */
 
@@ -49,24 +49,40 @@ export const HALO_BRIGHT_BOOST = 1.5;
 export const HALO_CONSTELLATION_MIN = 0.12;
 export const HALO_CAUGHT = 0.2;
 
-// ── 혜성(§4.2 — 길고 가는 띠 + 먼지 입자) ──────────────────────────────────────────────
-/** 방향 없는 혜성(서재 안 최근 인용자 없음 — comet-heading null)은 꼬리 대신 후광 반경을 이만큼 넓힌다. */
-export const COMET_NO_HEADING_HALO = 1.3;
-/** 띠 길이 = 코어 × (LEN_BASE + LEN_SPEED × 정규화 속도), 시작 폭 = 코어 × WIDTH(끝 0) — 그래프 단위(줌에 따라 별과 같이). */
-export const COMET_LEN_BASE = 6;
-export const COMET_LEN_SPEED = 4;
-export const COMET_WIDTH = 0.6;
-/** 띠 화면 길이 상한 = 별 지름(CSS px) × 이 값 — 확대해도 무한히 길어지지 않게. */
+// ── 혜성(§4.2 · 혜성 2묶음 C — 꼬리만이 아니라 "혜성": 코마 + 이온 꼬리 + 먼지 꼬리 + 먼지 입자, 헤일-밥 사진의 꼴) ─────────────
+// 별 혜성 = 인용 속도 상위(comet-heading topShareOf). 머리는 서재 안 최근 인용자 쪽, 꼬리는 그 반대(comet-heading). 인용자가 없어
+// 방향이 없으면 코마만(꼬리 없음 — 구 "후광 ×1.3"은 코마 후광이 대신한다).
+/** 코마 — 별 코어 위 밝은 중심점(반경 = 코어 × CORE, 알파 ALPHA, lighter, 혜성색) + 후광 반경 ×HALO(앵커 hue — 별 후광 스프라이트). */
+export const COMET_COMA_CORE = 0.5;
+export const COMET_COMA_ALPHA = 0.9;
+export const COMET_COMA_HALO = 2.5;
+/** 숨 — 코마 알파(중심점·후광)가 주기 motion LONG × LONGS로 ±AMP(움직임 줄이기면 없음). */
+export const COMET_BREATH_AMP = 0.1;
+export const COMET_BREATH_LONGS = 4;
+/** 이온 꼬리 — 가늘고 곧은 띠. 길이 = 별 지름 × (LEN_BASE + LEN_SPEED × 정규화 속도), 시작 폭 = 코어 반지름 × WIDTH(끝 0), 알파 ALPHA → 0.
+ *  그래프 단위(줌에 따라 별과 같이). */
+export const COMET_ION_LEN_BASE = 6;
+export const COMET_ION_LEN_SPEED = 4;
+export const COMET_ION_WIDTH = 0.5;
+export const COMET_ION_ALPHA = 0.25;
+/** 먼지 꼬리 — 넓고 옅은 띠(시작 폭 = 코어 반지름 × WIDTH, 알파 ALPHA → 0, 길이 = 이온 길이 × LEN), 끝으로 갈수록 휜다(comet-color
+ *  COMET_TAIL_BEND). 이온 꼬리에서 배경 회전 방향으로 SPLIT_DEG 벌어진다(두 꼬리가 갈라지는 혜성). 먼지 입자는 이 띠 안에서 흐른다. */
+export const COMET_DUST_TAIL_WIDTH = 1.2;
+export const COMET_DUST_TAIL_ALPHA = 0.08;
+export const COMET_DUST_TAIL_LEN = 0.7;
+export const COMET_DUST_TAIL_SPLIT_DEG = 12;
+/** 이온 꼬리 화면 길이 상한 = 별 지름(CSS px) × 이 값 — 확대해도 무한히 길어지지 않게. */
 export const COMET_LEN_MAX_DIAM = 10;
-/** 띠 화면 길이 하한(CSS px) — 이보다 짧으면 그리지 않는다(원경에서 지배하지 않게). */
+/** 이온 꼬리 화면 길이 하한(CSS px) — 이보다 짧으면 꼬리 둘 다 그리지 않는다(원경에서 지배하지 않게 — 코마는 남는다). */
 export const COMET_TAIL_MIN_PX = 6;
-/** 먼지 입자 — 혜성당 MIN + SPEED × 정규화 속도(반올림) · 총량 상한(§4.3 폴드 60fps 예산 400의 절반 — 브리프 상한 200). */
+/** 먼지 입자(먼지 꼬리 안) — 혜성당 MIN + SPEED × 정규화 속도(반올림) · 총량 상한(§4.3 폴드 60fps 예산 400의 절반 — 브리프 상한 200). */
 export const COMET_DUST_MIN = 4;
 export const COMET_DUST_SPEED = 2;
 export const COMET_DUST_CAP = 200;
 /** 입자가 띠 안쪽에 머무는 폭(그 자리 남은 반폭 대비). */
 export const COMET_DUST_SPREAD = 0.8;
-/** 띠 스프라이트(오프스크린 1장, 텍스처 px): 길이 · 캔버스 높이 · 그중 띠 머리 폭(위아래 여백 = blur·휨 자리) · 가장자리 blur. */
+/** 띠 스프라이트(오프스크린 2장 — 이온 곧은 띠·먼지 휜 띠, 알파 1 그라데이션을 globalAlpha로 낮춘다, 텍스처 px): 길이 · 캔버스 높이 ·
+ *  그중 띠 머리 폭(위아래 여백 = blur·휨 자리) · 가장자리 blur. */
 export const COMET_SPRITE_W = 256;
 export const COMET_SPRITE_H = 32;
 export const COMET_SPRITE_BAND = 16;

@@ -40,7 +40,10 @@ import {
   NEBULA_STAGE_ALPHA, NEBULA_ALPHA_MAX, NEBULA_GRID, NEBULA_SIGMA_FRAC,
   HALO_SPRITE_PX, HALO_RADIUS, HALO_ALPHA_BASE, HALO_ALPHA_BRIGHT, HALO_MY_SKY, HALO_ALPHA_EPS, HALO_BRIGHT_TOP, HALO_BRIGHT_BOOST,
   HALO_CONSTELLATION_MIN, HALO_CAUGHT,
-  COMET_NO_HEADING_HALO, COMET_LEN_BASE, COMET_LEN_SPEED, COMET_WIDTH, COMET_LEN_MAX_DIAM, COMET_TAIL_MIN_PX,
+  COMET_COMA_CORE, COMET_COMA_ALPHA, COMET_COMA_HALO, COMET_BREATH_AMP, COMET_BREATH_LONGS,
+  COMET_ION_LEN_BASE, COMET_ION_LEN_SPEED, COMET_ION_WIDTH, COMET_ION_ALPHA,
+  COMET_DUST_TAIL_WIDTH, COMET_DUST_TAIL_ALPHA, COMET_DUST_TAIL_LEN, COMET_DUST_TAIL_SPLIT_DEG,
+  COMET_LEN_MAX_DIAM, COMET_TAIL_MIN_PX,
   COMET_DUST_MIN, COMET_DUST_SPEED, COMET_DUST_CAP, COMET_DUST_SPREAD,
   COMET_SPRITE_W, COMET_SPRITE_H, COMET_SPRITE_BAND, COMET_SPRITE_BLUR_PX,
   DUST_TILE, DUST_PER_LAYER, PARALLAX_LAYERS, VIGNETTE_ALPHA, VIGNETTE_INNER,
@@ -67,7 +70,7 @@ import {
   satOrbitPhase,
   type SatShape,
 } from "./satellite-encoding";
-import { cometColor, COMET_TAIL_ALPHA, COMET_DUST_ALPHA, COMET_TAIL_BEND } from "./comet-color";
+import { cometColor, COMET_DUST_ALPHA, COMET_TAIL_BEND } from "./comet-color";
 import { topAreaLabels, showsAreaKey, areaCountsFromNodes, type AreaCount } from "@/graph/area-legend";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette"; // 순수 상수(클라 번들 안전 — 잔여 키·이름·색 한 벌)
 import type { ClusterPole } from "@/graph/anchor-cluster";
@@ -2376,15 +2379,18 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     }
     ctx.restore();
   };
-  // ── 혜성(§4.2 혜성 · §7 "끌어올리는 쪽"): 머리(별 그대로)는 서재 안 최근 인용자(연도 ≥ 올해−2)의 무게중심을 향하고, 그 반대로 **길고 가는 띠**.
+  // ── 별 혜성(§4.2 혜성 · §7 "끌어올리는 쪽" · 혜성 2묶음 C — 꼬리만이 아니라 혜성 전체, 헤일-밥): 인용 속도 상위 별.
+  //   코마 = 별 코어 위 밝은 중심점 + 넓은 후광(nodeCanvasObject — cometComa), 숨(LONG × COMET_BREATH_LONGS 주기 ±COMET_BREATH_AMP).
+  //   꼬리 둘(여기 — 노드 뒤 pre 층): 머리는 서재 안 최근 인용자(연도 ≥ 올해−2)의 무게중심 쪽, 꼬리는 그 반대.
+  //     이온 꼬리 = 가늘고 곧은 띠(길이 = 지름 × (COMET_ION_LEN_BASE + COMET_ION_LEN_SPEED × 정규화 속도), 시작 폭 = r × COMET_ION_WIDTH,
+  //       알파 COMET_ION_ALPHA → 0) · 먼지 꼬리 = 넓고 옅은 휜 띠(폭 r × COMET_DUST_TAIL_WIDTH, 알파 COMET_DUST_TAIL_ALPHA, 길이 = 이온 ×
+  //       COMET_DUST_TAIL_LEN), 이온에서 배경 회전 방향으로 COMET_DUST_TAIL_SPLIT_DEG 벌어진다. 먼지 입자는 먼지 꼬리 안.
+  //   그래프 단위(줌에 따라 별과 같이; 화면 px 고정 띠는 폴드 Z0에서 탐조등처럼 보였다). 화면 길이 상한 = 별 지름 × COMET_LEN_MAX_DIAM,
+  //   하한 COMET_TAIL_MIN_PX(그 아래는 꼬리 없음 — 코마는 남는다). 인용자가 없으면(방향 null) 코마만.
   //   인용자 목록은 그래프·혜성 집합이 바뀔 때만(recentCiters), 방향은 매 프레임 그 모드의 좌표로(headingFrom) — 전 모드.
-  //   인용자가 없으면(방향 null) 꼬리를 그리지 않고 그 별의 후광 반경만 COMET_NO_HEADING_HALO배(nodeCanvasObject가 cometNoHeadingRef로 읽는다).
-  //   길이 = r × (COMET_LEN_BASE + COMET_LEN_SPEED×정규화 속도), 시작 폭 = r × COMET_WIDTH → 끝 0 — 그래프 단위(줌에 따라 별과 같이;
-  //   화면 px 고정 띠는 폴드 Z0에서 탐조등처럼 보였다). 화면 길이 상한 = 별 지름 × COMET_LEN_MAX_DIAM, 하한 COMET_TAIL_MIN_PX(그 아래는 안 그림).
-  //   띠는 오프스크린 스프라이트 1장(선형 그라데이션 알파 COMET_TAIL_ALPHA → 0, blur, 끝으로 갈수록 배경 회전 방향으로
-  //   폭의 COMET_TAIL_BEND만큼 휨)을 혜성마다 길이·폭으로 스케일해 drawImage(lighter) — 매 프레임 그라데이션 생성 없음.
-  //   띠 위 먼지 입자가 머리 → 끝으로 LONG 동안 흘러가며 사라진다(1px, 알파 COMET_DUST_ALPHA → 0). 입자 총량 ≤ COMET_DUST_CAP.
-  //   움직임 줄이기면 띠만(입자 없음).
+  //   띠는 오프스크린 스프라이트 2장(이온 곧은 띠·먼지 휜 띠 — 알파 1 그라데이션, blur)을 혜성마다 길이·폭으로 스케일해 globalAlpha로
+  //   drawImage(lighter) — 매 프레임 그라데이션 생성 없음. 먼지 입자는 머리 → 끝으로 LONG 동안 흘러가며 사라진다(1px, 알파 COMET_DUST_ALPHA → 0),
+  //   총량 ≤ COMET_DUST_CAP. 움직임 줄이기면 띠만(입자·숨 없음).
   const cometMax = useMemo(() => Math.max(1, ...comets.scoreById.values()), [comets]);
   const cometCiters = useMemo(() => {
     const nowYear = new Date().getFullYear();
@@ -2392,40 +2398,49 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     for (const id of comets.ids) m.set(id, recentCiters(id, graph.links, graph.nodes, nowYear));
     return m;
   }, [graph, comets]);
-  const cometNoHeadingRef = useRef(new Set<string>()); // 이번 프레임 방향 없는 혜성(pre 층이 채우고 별 그리기가 읽는다)
-  const cometSpriteRef = useRef<HTMLCanvasElement | null>(null);
-  const cometSprite = (): HTMLCanvasElement => {
+  // 띠 스프라이트 2장(이온 = 곧은 띠 · 먼지 = 끝으로 갈수록 배경 회전 방향으로 폭의 COMET_TAIL_BEND만큼 휜 띠). 알파 1 → 0 그라데이션이라
+  //   그릴 때 globalAlpha가 꼬리 알파다(한 장을 두 알파로 — 사본 없음).
+  const cometSpriteRef = useRef<{ ion: HTMLCanvasElement; dust: HTMLCanvasElement } | null>(null);
+  const cometSprites = (): { ion: HTMLCanvasElement; dust: HTMLCanvasElement } => {
     if (cometSpriteRef.current) return cometSpriteRef.current;
-    const c = document.createElement("canvas");
-    c.width = COMET_SPRITE_W; c.height = COMET_SPRITE_H;
-    const g = c.getContext("2d")!;
-    const mid = COMET_SPRITE_H / 2, half = COMET_SPRITE_BAND / 2;
-    const bend = COMET_TAIL_BEND * COMET_SPRITE_BAND * Math.sign(BG_ROT_RATE); // 끝에서 폭 기준 휨(+y = 회전 방향 접선)
-    const N = 32;
-    g.beginPath();
-    for (let i = 0; i <= N; i++) { const t = i / N; g.lineTo(t * COMET_SPRITE_W, mid + bend * t * t - half * (1 - t)); }
-    for (let i = N; i >= 0; i--) { const t = i / N; g.lineTo(t * COMET_SPRITE_W, mid + bend * t * t + half * (1 - t)); }
-    g.closePath();
-    const gr = g.createLinearGradient(0, 0, COMET_SPRITE_W, 0);
-    gr.addColorStop(0, cometColor(COMET_TAIL_ALPHA));
-    gr.addColorStop(1, cometColor(0));
-    g.fillStyle = gr;
-    g.filter = `blur(${COMET_SPRITE_BLUR_PX}px)`; // 가장자리 부드럽게(스프라이트 1회 — 프레임 비용 없음)
-    g.fill();
-    cometSpriteRef.current = c;
-    return c;
+    const band = (bendFrac: number): HTMLCanvasElement => {
+      const c = document.createElement("canvas");
+      c.width = COMET_SPRITE_W; c.height = COMET_SPRITE_H;
+      const g = c.getContext("2d")!;
+      const mid = COMET_SPRITE_H / 2, half = COMET_SPRITE_BAND / 2;
+      const bend = bendFrac * COMET_SPRITE_BAND * Math.sign(BG_ROT_RATE); // 끝에서 폭 기준 휨(+y = 회전 방향 접선)
+      const N = 32;
+      g.beginPath();
+      for (let i = 0; i <= N; i++) { const t = i / N; g.lineTo(t * COMET_SPRITE_W, mid + bend * t * t - half * (1 - t)); }
+      for (let i = N; i >= 0; i--) { const t = i / N; g.lineTo(t * COMET_SPRITE_W, mid + bend * t * t + half * (1 - t)); }
+      g.closePath();
+      const gr = g.createLinearGradient(0, 0, COMET_SPRITE_W, 0);
+      gr.addColorStop(0, cometColor(1));
+      gr.addColorStop(1, cometColor(0));
+      g.fillStyle = gr;
+      g.filter = `blur(${COMET_SPRITE_BLUR_PX}px)`; // 가장자리 부드럽게(스프라이트 1회 — 프레임 비용 없음)
+      g.fill();
+      return c;
+    };
+    cometSpriteRef.current = { ion: band(0), dust: band(COMET_TAIL_BEND) };
+    return cometSpriteRef.current;
+  };
+  // 코마 숨(±COMET_BREATH_AMP, 주기 LONG × COMET_BREATH_LONGS, 위상 = id 해시) — 움직임 줄이기면 1.
+  const cometBreath = (id: string, now: number): number => {
+    if (reducedMotion) return 1;
+    const phase = ((jitters.get(id)?.phase ?? 0));
+    return 1 + COMET_BREATH_AMP * Math.sin((2 * Math.PI * now) / (MOTION.LONG * COMET_BREATH_LONGS) + phase);
   };
   const drawCometTails = (ctx: CanvasRenderingContext2D) => {
-    const noHeading = cometNoHeadingRef.current;
-    noHeading.clear();
     if (comets.ids.size === 0) return;
-    const sprite = cometSprite();
+    const sprites = cometSprites();
     const T = ctx.getTransform();
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     const cw = ctx.canvas.width, ch = ctx.canvas.height;
     const now = performance.now();
     const life = MOTION.LONG;
     const bend = COMET_TAIL_BEND * Math.sign(BG_ROT_RATE);
+    const split = (COMET_DUST_TAIL_SPLIT_DEG * Math.PI / 180) * Math.sign(BG_ROT_RATE); // 먼지 꼬리가 이온에서 벌어지는 각(회전 방향 = 지역 +y 쪽)
     let budget = reducedMotion ? 0 : COMET_DUST_CAP;
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
@@ -2435,7 +2450,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       if (replaying && replayHiddenRef.current.has(n.id)) continue;
       const x = n.x, y = n.y;
       if (x == null || y == null) continue;
-      // 방향: 보이는 최근 인용자들의 무게중심 쪽(머리) — 꼬리는 그 반대. 없으면 꼬리 없음(후광만 넓힌다).
+      // 방향: 보이는 최근 인용자들의 무게중심 쪽(머리) — 꼬리는 그 반대. 없으면 꼬리 없음(코마만).
       cometPts.length = 0;
       for (const cid of cometCiters.get(n.id) ?? []) {
         const c = nodeById.get(cid);
@@ -2444,26 +2459,33 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         cometPts.push({ x: c.x, y: c.y });
       }
       const head = headingFrom({ x, y }, cometPts);
-      if (!head) { noHeading.add(n.id); continue; }
+      if (!head) continue; // 방향 없음 → 코마만(nodeCanvasObject)
       const norm = Math.log1p(comets.scoreById.get(n.id) ?? 0) / Math.log1p(cometMax);
       // 띠는 그래프 단위 — 길이·시작 폭이 줌에 따라 별과 같이 줄고 는다. 화면 길이 상한 = 별 지름(2r, 줌 전 CSS px) × COMET_LEN_MAX_DIAM
       //   (확대해도 무한히 길어지지 않게 — 폭은 그대로라 확대하면 별보다 가늘다) · 하한 COMET_TAIL_MIN_PX(원경에서 지배하지 않게).
       const rW = nodeRadiusByCitations(n.citationCount, n.degree); // 그래프 단위 반지름
       const toDev = T.a; // 그래프 단위 → device px(회전 없는 변환)
-      const L = Math.min(rW * (COMET_LEN_BASE + COMET_LEN_SPEED * norm) * toDev, 2 * rW * COMET_LEN_MAX_DIAM * dpr);
-      const W = rW * COMET_WIDTH * toDev;
+      const L = Math.min(2 * rW * (COMET_ION_LEN_BASE + COMET_ION_LEN_SPEED * norm) * toDev, 2 * rW * COMET_LEN_MAX_DIAM * dpr);
       if (L < COMET_TAIL_MIN_PX * dpr) continue;
+      const Wi = rW * COMET_ION_WIDTH * toDev;
       // 머리 화면 좌표(device px) · 꼬리 방향 = 머리 방향의 반대(변환을 거친 화면 방향).
       const sx = T.a * x + T.c * y + T.e, sy = T.b * x + T.d * y + T.f;
       if (sx < -L || sy < -L || sx > cw + L || sy > ch + L) continue; // 화면 밖
       const ux = -head.x, uy = -head.y;
       const ang = Math.atan2(T.b * ux + T.d * uy, T.a * ux + T.c * uy);
-      const co = Math.cos(ang), si = Math.sin(ang);
-      ctx.setTransform(co, si, -si, co, sx, sy); // 지역 x = 바깥, 지역 +y = 회전 방향 접선
-      ctx.globalAlpha = 1;
-      const H = W * (COMET_SPRITE_H / COMET_SPRITE_BAND); // 스프라이트 띠 높이(BAND)가 W로 오게
-      ctx.drawImage(sprite, 0, -H / 2, L, H);
-      // 먼지 입자: 머리 → 끝, 나이 = 진행 비율(LONG에 한 번), 위상 = id 해시. 띠 안쪽(그 자리 남은 반폭의 COMET_DUST_SPREAD 안 — 휜 중심선 기준)에서만.
+      const band = COMET_SPRITE_H / COMET_SPRITE_BAND; // 스프라이트 띠 높이(BAND)가 폭으로 오게
+      // ① 먼지 꼬리(넓고 옅은 휜 띠, 이온에서 split만큼 벌어짐) — 이온 아래에 먼저.
+      const Ld = L * COMET_DUST_TAIL_LEN, W = rW * COMET_DUST_TAIL_WIDTH * toDev;
+      ctx.setTransform(Math.cos(ang + split), Math.sin(ang + split), -Math.sin(ang + split), Math.cos(ang + split), sx, sy); // 지역 x = 바깥, +y = 회전 방향 접선
+      ctx.globalAlpha = COMET_DUST_TAIL_ALPHA;
+      ctx.drawImage(sprites.dust, 0, -W * band / 2, Ld, W * band);
+      // ② 이온 꼬리(가늘고 곧은 띠) — 인용자 반대로 곧게.
+      ctx.setTransform(Math.cos(ang), Math.sin(ang), -Math.sin(ang), Math.cos(ang), sx, sy);
+      ctx.globalAlpha = COMET_ION_ALPHA;
+      ctx.drawImage(sprites.ion, 0, -Wi * band / 2, L, Wi * band);
+      // ③ 먼지 입자 — 먼지 꼬리 안(그 좌표계로 돌아가서). 머리 → 끝, 나이 = 진행 비율(LONG에 한 번), 위상 = id 해시.
+      //   띠 안쪽(그 자리 남은 반폭의 COMET_DUST_SPREAD 안 — 휜 중심선 기준)에서만.
+      ctx.setTransform(Math.cos(ang + split), Math.sin(ang + split), -Math.sin(ang + split), Math.cos(ang + split), sx, sy);
       const count = Math.min(budget, COMET_DUST_MIN + Math.round(COMET_DUST_SPEED * norm));
       if (count <= 0) continue;
       budget -= count;
@@ -2471,7 +2493,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       const s = dpr; // 1 CSS px
       for (let k = 0; k < count; k++) {
         const a = (((now / life) + k / count + (seedA + 3) / 6) % 1 + 1) % 1;
-        const lx = a * L;
+        const lx = a * Ld;
         const ly = bend * W * a * a + Math.sin(k * 12.9898 + seedB) * (W / 2) * (1 - a) * COMET_DUST_SPREAD; // 12.9898 = 해시 상수(결정적 흩뿌림)
         ctx.globalAlpha = COMET_DUST_ALPHA * (1 - a);
         ctx.fillRect(lx - s / 2, ly - s / 2, s, s);
@@ -3755,6 +3777,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             if (cst.dim > 0) alpha += (Math.min(alpha, CONSTELLATION_DIM_ALPHA) - alpha) * cst.dim;
             if (cst.caught > 0) alpha += (1 - alpha) * cst.caught;
           }
+          // 별 혜성(혜성 2묶음 C): 코마 = 후광 ×COMET_COMA_HALO + 코어 위 밝은 중심점(아래) — 둘 다 숨을 쉰다.
+          const isComet = comets.ids.has(n.id);
+          const breath = isComet ? cometBreath(n.id, performance.now()) : 1;
           {
             // 별 후광(§4.2 별): 작은 코어 + 넓고 옅은 후광(반경 코어×HALO_RADIUS, 가산 합성). 스프라이트는 hue별 1장 캐시(매 프레임 그라데이션 없음).
             //   알파 = 수용 밝기 + 내 하늘(열어 본·노트·하이라이트) ≤ 0.25 — 디밍된 별은 같은 비율로 준다.
@@ -3765,15 +3790,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             const boost = cst?.inside ? constellationLook?.haloBoost ?? 1 : 1;
             if (cst?.inside) ha = Math.max(ha, HALO_CONSTELLATION_MIN) + HALO_CAUGHT * cst.caught;
             if (ha > HALO_ALPHA_EPS) {
-              // 반경 배율 = 밝은 별 ×HALO_BRIGHT_BOOST · 별자리 보정 · 방향 없는 혜성 ×COMET_NO_HEADING_HALO 중 가장 큰 것(겹쳐도 한 번만).
+              // 반경 배율 = 밝은 별 ×HALO_BRIGHT_BOOST · 별자리 보정 · 별 혜성 코마 ×COMET_COMA_HALO 중 가장 큰 것(겹쳐도 한 번만).
+              //   혜성 코마 후광은 숨(cometBreath)을 쉰다 — 알파 ±COMET_BREATH_AMP.
               const R = r * HALO_RADIUS * Math.max(
                 (n.influentialCitationCount ?? 0) >= brightMin ? HALO_BRIGHT_BOOST : 1,
                 boost,
-                cometNoHeadingRef.current.has(n.id) ? COMET_NO_HEADING_HALO : 1,
+                isComet ? COMET_COMA_HALO : 1,
               );
               ctx.save();
               ctx.globalCompositeOperation = "lighter";
-              ctx.globalAlpha = ha;
+              ctx.globalAlpha = isComet ? ha * breath : ha;
               ctx.drawImage(haloSprite(drawHue), x - R, y - R, R * 2, R * 2);
               ctx.restore();
             }
@@ -3792,6 +3818,18 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             ctx.globalCompositeOperation = "lighter";
             ctx.globalAlpha = constellationLook.coreLift;
             ctx.fill(); // 같은 원 경로
+            ctx.restore();
+          }
+          // 코마 중심점(혜성 2묶음 C): 코어 위 밝은 점(반경 코어 × COMET_COMA_CORE, 알파 COMET_COMA_ALPHA × 숨, lighter, 혜성색 — 새 색 없음).
+          //   별자리 밖으로 눌린 별은 같은 비율로 준다(후광과 같은 규칙).
+          if (isComet) {
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            ctx.globalAlpha = Math.min(1, COMET_COMA_ALPHA * breath * Math.min(1, alpha / natural));
+            ctx.fillStyle = COMET_FULL;
+            ctx.beginPath();
+            ctx.arc(x, y, r * COMET_COMA_CORE, 0, 2 * Math.PI);
+            ctx.fill();
             ctx.restore();
           }
           if (ringColor && ringAlpha > 0) {
