@@ -287,23 +287,23 @@ export const COMET3_SMEAR_R_SLOPE = 0.4;
 export const COMET3_SMEAR_ALPHA = 0.07;
 /** 매듭(knot — 꼬리 안 밝은 번짐, ② 칸): N개 등간격, 꼬리 흐름과 같은 위상으로 뒤로 흘러 끝에서 사라지고 머리에서 새로 난다 ·
  *  반지름 ③ × R · 알파 ALPHA × (1 − t) × 머리 쪽 FADE_IN 구간(t) 페이드인. 궤적 없음. */
-export const COMET3_KNOT_N = 3;
+export const COMET3_KNOT_N = 2; // 3 → 2(산만함 줄임)
 export const COMET3_KNOT_R = 0.35;
-export const COMET3_KNOT_ALPHA = 0.22;
+export const COMET3_KNOT_ALPHA = 0.18; // 0.22 → 0.18
 export const COMET3_KNOT_FADE_IN = 0.3;
 /** 스쳐 가는 먼지(패럴랙스): 머리 앞 ③ × FROM에서 나서 꼬리 쪽 ③ × TO까지 수명 motion COMET_DUST_PASS_MS에 지나가며 사라진다 ·
  *  진행선에서 수직 ±③ × SPREAD 안(지날 때마다 다른 자리 — 해시) · 알파 ALPHA → 0 · 혜성당 MIN + (MAX − MIN) × 정규화 속도(반올림), 상한 MAX ·
  *  색 = hue를 흰 쪽으로 WHITE · 궤적 = 먼지 자신이 긋는 선: 최근 위치 TRAIL_N개(그래프 좌표 링 버퍼)를 잇는 선폭 LINE_W(CSS px), 알파 최신 쪽 ALPHA →
  *  가장 오래된 쪽 0 선형, round cap(혜성당 선 ≤ MAX × (TRAIL_N − 1) 세그먼트). (오프스크린 잔상 레이어·COMET_TRAIL_KEEP은 걷었다 — 배경과 대비돼
  *  네모로 드러났다, 사용자 폴드 피드백.) */
-export const COMET3_DUST_FROM = 1.6; // 2.5 → 1.6(사용자 폴드 피드백: 시작 지점이 머리보다 너무 앞)
+export const COMET3_DUST_FROM = 1.2; // 2.5 → 1.6 → 1.2(사용자 폴드 피드백: 시작 지점을 더 당김) — 시작 반원의 반지름
+export const COMET3_DUST_ARC_DEG = 60; // 시작 반원의 각 범위(앞 방향 기준 ±60°) — 직선 출발선 대신 보이지 않는 반원
 export const COMET3_DUST_TO = 6;
-export const COMET3_DUST_SPREAD = 0.8;
-export const COMET3_DUST_ALPHA = 0.35;
-export const COMET3_DUST_MIN = 2;
-export const COMET3_DUST_MAX = 3;
+export const COMET3_DUST_ALPHA = 0.25; // 0.35 → 0.25(산만함 줄임)
+export const COMET3_DUST_MIN = 1; // 2 → 1
+export const COMET3_DUST_MAX = 2; // 3 → 2
 export const COMET3_DUST_WHITE = 0.45;
-export const COMET3_DUST_TRAIL_N = 6;
+export const COMET3_DUST_TRAIL_N = 5; // 6 → 5
 export const COMET3_DUST_LINE_W = 1;
 
 // ── 배경 시차(§4.2 배경 — 2층 별가루) ─────────────────────────────────────────────────

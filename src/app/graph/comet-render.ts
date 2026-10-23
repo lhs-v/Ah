@@ -22,7 +22,7 @@ import {
   COMET3_CORE_MUL, COMET3_FRONT_WHITE, COMET3_WAKE_LEN, COMET3_WAKE_W, COMET3_WAKE_ALPHA, COMET3_WAKE_WHITE,
   COMET3_WAKE_SPRITE_W, COMET3_WAKE_SPRITE_H, COMET3_WAKE_BLUR_PX, COMET3_SMEAR_R0, COMET3_SMEAR_R_SLOPE, COMET3_SMEAR_ALPHA,
   COMET3_KNOT_N, COMET3_KNOT_R, COMET3_KNOT_ALPHA, COMET3_KNOT_FADE_IN,
-  COMET3_DUST_FROM, COMET3_DUST_TO, COMET3_DUST_SPREAD, COMET3_DUST_ALPHA, COMET3_DUST_MIN, COMET3_DUST_MAX,
+  COMET3_DUST_FROM, COMET3_DUST_TO, COMET3_DUST_ARC_DEG, COMET3_DUST_ALPHA, COMET3_DUST_MIN, COMET3_DUST_MAX,
   COMET3_DUST_WHITE, COMET3_DUST_TRAIL_N, COMET3_DUST_LINE_W,
   smearDots, smearScale, type SmearDot,
 } from "@/graph/fx-scale";
@@ -234,7 +234,9 @@ export function drawComet3(
     COMET3_DUST_MIN + Math.round((COMET3_DUST_MAX - COMET3_DUST_MIN) * p.norm)));
   if (count > 0) {
     const N = COMET3_DUST_TRAIL_N;
-    const x0 = -COMET3_DUST_FROM * r3, run = (COMET3_DUST_TO + COMET3_DUST_FROM) * r3;
+    // 시작 자리 = 머리 앞 보이지 않는 반원(반지름 ③ × FROM) 위의 한 점(각도 ±ARC_DEG, 회차마다 해시) — 거기서 꼬리 축과 나란히 뒤로 간다
+    //   (사용자 폴드 피드백: 직선 출발선 대신 반원, 더 당겨서, 산만하지 않게).
+    const arc = (COMET3_DUST_ARC_DEG * Math.PI) / 180;
     const s = p.dpr * COMET3_DUST_LINE_W; // 1 CSS px
     const ink = sprites.dustInk(p.hue);
     ctx.setTransform(1, 0, 0, 1, 0, 0); // device px — 궤적 점은 그래프 → device로 바꿔 긋는다
@@ -247,8 +249,10 @@ export function drawComet3(
     for (let q = 0; q < count; q++) {
       const u = p.now / COMET_DUST_PASS_MS + q / count + (p.drift.dx + 3) / 6;
       const a = ((u % 1) + 1) % 1, cyc = Math.floor(u);
+      const th = Math.sin((cyc * DUST_CYC_HASH + q) * DUST_HASH + p.drift.dy) * arc; // 반원 위 각도(앞 방향 기준 ±ARC_DEG)
+      const x0 = -COMET3_DUST_FROM * r3 * Math.cos(th), run = (COMET3_DUST_TO + COMET3_DUST_FROM * Math.cos(th)) * r3;
       const lx = x0 + a * run;
-      const ly = Math.sin((cyc * DUST_CYC_HASH + q) * DUST_HASH + p.drift.dy) * r3 * COMET3_DUST_SPREAD;
+      const ly = COMET3_DUST_FROM * r3 * Math.sin(th);
       const dx = sx + lx * co - ly * si, dy = sy + lx * si + ly * co; // 지금 자리(device)
       const key = `${p.id}|${q}`;
       let tr = trails.get(key);
