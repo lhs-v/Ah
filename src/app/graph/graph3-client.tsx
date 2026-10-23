@@ -131,6 +131,8 @@ const DUST_TILE = 512;
 const DUST_PER_LAYER = 150;
 /** "내 시간" 링 굵기(화면 px) = 일지 두루마리 별 획(journal-ui STROKE = FS_BADGE/8) — 실선 = 짚은 세션의 별, 점선 = 그 세션이 다시 본 별. */
 const LENS_STROKE = FS_BADGE / 8;
+/** 별자리가 보이는 동안 그 밖 별을 누르는 알파(시안 v2 — 구 ROW_BAR_ALPHA 한 단계보다 깊게, 대비). */
+const CONSTELLATION_DIM_ALPHA = 0.35;
 
 // ── 폴드 터치 레이아웃(지도 UX 스펙 §3 — 시안 `?layout=touch`) ─────────────────────────────────────
 /** 칩 줄 높이(§3.2) — 표 행 + 요소 간격. 보이는 칩은 TABLE_ROW_H, 누르는 영역은 TOUCH_TARGET(줄 아래로 4px 넘친다 — 투명). */
@@ -1226,11 +1228,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lensSession?.id]);
   // CSS 변수(캔버스용) — 새 색 없이 --muted·--bg를 읽어 알파만 바꿔 쓴다. 읽기 전엔 지도에 이미 있는 같은 계열 리터럴.
-  const cssRef = useRef<{ muted: string; bg: string }>({ muted: "rgba(140,152,190,1)", bg: C.bg });
+  //   --text(별자리 선·이름, 시안 v2)도 같은 식 — 읽기 전 폴백은 개념 허브 라벨의 같은 계열 리터럴.
+  const cssRef = useRef<{ muted: string; bg: string; text: string }>({ muted: "rgba(140,152,190,1)", bg: C.bg, text: "rgba(200,210,235,1)" });
   useEffect(() => {
     const cs = getComputedStyle(document.documentElement);
-    const muted = cs.getPropertyValue("--muted").trim(), bg = cs.getPropertyValue("--bg").trim();
-    cssRef.current = { muted: muted || cssRef.current.muted, bg: bg || cssRef.current.bg };
+    const muted = cs.getPropertyValue("--muted").trim(), bg = cs.getPropertyValue("--bg").trim(), text = cs.getPropertyValue("--text").trim();
+    cssRef.current = { muted: muted || cssRef.current.muted, bg: bg || cssRef.current.bg, text: text || cssRef.current.text };
   }, []);
   // 노드 카드 입장 줄(일지 2묶음 C) — 선택한 별이 선 세션 + 그 별을 다시 본 세션 수. 일지 밖(스텁 등)은 null.
   const cardEntry = useMemo<CardEntry | null>(() => {
@@ -2231,44 +2234,93 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     if (tourSid) { const sid = tourSid; setTourRunning(false); setTourSid(null); setPinnedSid(sid); }
   };
 
-  // ── 별자리 그리기(§1): 그 질문의 별을 들어온 순서대로 1px(화면 고정) --muted 알파 0.35 선으로. LONG 동안 순서대로 그려진다
-  //   (별당 간격 = LONG/n, 최소 TOUR_STEP_MIN_MS). 다 그린 뒤 가장 굵은 cite 실 하나를 앞 질문의 별로 알파 0.15(SHORT 페이드).
-  //   fx.flowEdges면 선이 들어온 방향으로 흐른다(dash offset, 주기 LONG).
+  // ── 별자리 그리기(§1 — 시안 v2 "더 별자리답게"): 잇는 선 = 그 질문 별들의 **최소 신장 트리**(Prim, 유클리드 — 별 ≤ 96이라 O(n²)).
+  //   좌표는 월드 좌표로 푼다: 카메라 변환은 닮음(회전 없는 확대·평행이동)이라 화면 좌표 트리와 같은 트리다.
+  //   그리기 순서 = 트리 BFS(뿌리 = 가장 먼저 들어온 별). BFS j번째 별의 간선(부모 → 그 별)은 [(j-1)·step, j·step]에 그려지고
+  //   그 별은 j·step에 잡힌다(별당 간격 = LONG/n, 최소 TOUR_STEP_MIN_MS). 선 = --text 알파 0.6, 1.5px(화면 고정).
+  //   다 그린 뒤 가장 굵은 cite 실 하나를 앞 질문의 별로 알파 0.15(SHORT 페이드). fx.flowEdges면 선이 부모 → 자식으로 흐른다.
+  //   트리는 (질문·모드·포함 별 수)가 같으면 캐시 — 모드 전이 중(좌표 lerp)엔 캐시하지 않는다.
   const nodeById = useMemo(() => new Map((graph.nodes as (G2Node & { x?: number; y?: number })[]).map((n) => [n.id, n])), [graph]);
   const constellationStep = (n: number) => Math.max(TOUR_STEP_MIN_MS, mo.LONG / Math.max(1, n));
+  const mstRef = useRef<{ key: string; seq: string[]; parent: Map<string, string>; order: Map<string, number> } | null>(null);
+  const constellationTree = (c: NonNullable<typeof constellation>) => {
+    const hidden = absorbedHiddenRef.current;
+    const ids: string[] = [];
+    const xs: number[] = [], ys: number[] = [];
+    for (const id of c.stars) {
+      const n = nodeById.get(id);
+      if (!n || n.x == null || n.y == null || hidden.has(id)) continue;
+      ids.push(id); xs.push(n.x); ys.push(n.y);
+    }
+    const key = `${c.sid}|${mode}|${ids.length}`;
+    const cached = mstRef.current;
+    if (cached && cached.key === key) return cached;
+    // Prim: 뿌리 = ids[0](들어온 순 첫 별). best[i] = 트리까지 최단 거리², from[i] = 그 트리 쪽 끝.
+    const m = ids.length;
+    const inTree = new Uint8Array(m);
+    const best = new Float64Array(m).fill(Infinity);
+    const from = new Int32Array(m).fill(-1);
+    const parent = new Map<string, string>();
+    const children: number[][] = ids.map(() => []);
+    if (m > 0) best[0] = 0;
+    for (let it = 0; it < m; it++) {
+      let u = -1;
+      for (let i = 0; i < m; i++) if (!inTree[i] && (u < 0 || best[i] < best[u])) u = i;
+      inTree[u] = 1;
+      if (from[u] >= 0) { parent.set(ids[u], ids[from[u]]); children[from[u]].push(u); }
+      for (let v = 0; v < m; v++) {
+        if (inTree[v]) continue;
+        const d = (xs[u] - xs[v]) ** 2 + (ys[u] - ys[v]) ** 2;
+        if (d < best[v]) { best[v] = d; from[v] = u; }
+      }
+    }
+    // BFS(자식은 들어온 순).
+    const seq: string[] = [];
+    if (m > 0) {
+      const q = [0];
+      for (let h = 0; h < q.length; h++) {
+        const u = q[h];
+        seq.push(ids[u]);
+        for (const v of children[u].sort((a, b) => a - b)) q.push(v);
+      }
+    }
+    const tree = { key, seq, parent, order: new Map(seq.map((id, i) => [id, i])) };
+    if (modeTransitionRef.current == null) mstRef.current = tree;
+    return tree;
+  };
   const drawConstellation = (ctx: CanvasRenderingContext2D, gs: number) => {
     const c = constellation;
     if (!c || c.stars.length === 0) return;
     const now = performance.now();
-    const step = constellationStep(c.stars.length);
+    const tree = constellationTree(c);
+    const step = constellationStep(tree.seq.length);
     const el = reducedMotion ? Infinity : now - shownAtRef.current;
     const hidden = absorbedHiddenRef.current;
     const pt = (id: string) => {
       const n = nodeById.get(id);
       return n && n.x != null && n.y != null && !hidden.has(id) ? { x: n.x, y: n.y } : null;
     };
-    const pts = c.stars.map(pt);
     ctx.save();
-    ctx.strokeStyle = cssRef.current.muted;
-    ctx.lineWidth = 1 / gs;
+    ctx.strokeStyle = cssRef.current.text;
+    ctx.lineWidth = 1.5 / gs;
     ctx.lineJoin = "round"; ctx.lineCap = "round";
     if (fx.flowEdges && !reducedMotion) {
       ctx.setLineDash([4 / gs, 4 / gs]);
-      ctx.lineDashOffset = -((now % MOTION.LONG) / MOTION.LONG) * (8 / gs); // 음수 증가 = 경로 순방향(들어온 순)
+      ctx.lineDashOffset = -((now % MOTION.LONG) / MOTION.LONG) * (8 / gs); // 음수 증가 = 경로 순방향(부모 → 자식)
     }
-    ctx.globalAlpha = 0.35;
+    ctx.globalAlpha = 0.6;
     ctx.beginPath();
-    for (let i = 1; i < pts.length; i++) {
-      const f = Math.max(0, Math.min(1, (el - (i - 1) * step) / step));
+    for (let j = 1; j < tree.seq.length; j++) {
+      const f = Math.max(0, Math.min(1, (el - (j - 1) * step) / step));
       if (f <= 0) break;
-      const a = pts[i - 1], b = pts[i];
+      const a = pt(tree.parent.get(tree.seq[j]) ?? ""), b = pt(tree.seq[j]);
       if (!a || !b) continue;
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f);
     }
     ctx.stroke();
     if (c.thread) {
-      const drawn = (pts.length - 1) * step;
+      const drawn = (tree.seq.length - 1) * step;
       const k = reducedMotion ? 1 : Math.max(0, Math.min(1, (el - drawn) / mo.SHORT));
       if (k > 0) {
         ctx.setLineDash([]);
@@ -2475,20 +2527,88 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     });
     ctx.restore();
   };
-  // 별 하나의 관측 기록 상태(nodeCanvasObject가 매 별마다 묻는다): 별자리 안인가 · 잡힘 반짝임(0..1, SHORT) · 흐림 배율.
+  // 별 하나의 관측 기록 상태(nodeCanvasObject가 매 별마다 묻는다): 별자리 안인가 · 잡힘 반짝임(0..1, SHORT) · 흐림 수준(0..1).
+  //   시안 v2: 흐림은 별자리 밖 별을 알파 CONSTELLATION_DIM_ALPHA까지 누른다(호출측 — 대비). 잡힘 시각 = 트리 BFS 순서(mstRef).
   const constellationOf = (id: string, now: number) => {
     const c = constellation;
     if (!c) return null;
     const inside = c.starSet.has(id) || c.revisits.has(id);
-    const dl = dimLevelAt(now);
-    const dimMul = inside ? 1 : 1 - (1 - ROW_BAR_ALPHA) * dl;
+    const dim = inside ? 0 : dimLevelAt(now);
     let caught = 0;
-    const oi = c.order.get(id);
+    const tree = mstRef.current;
+    const oi = tree && tree.key.startsWith(`${c.sid}|`) ? tree.order.get(id) : c.order.get(id);
     if (oi != null && !reducedMotion && mo.SHORT > 0) {
-      const age = now - (shownAtRef.current + oi * constellationStep(c.stars.length));
+      const n = tree && tree.key.startsWith(`${c.sid}|`) ? tree.seq.length : c.stars.length;
+      const age = now - (shownAtRef.current + oi * constellationStep(n));
       if (age >= 0 && age < mo.SHORT) caught = 1 - age / mo.SHORT;
     }
-    return { inside: c.starSet.has(id), dimMul, caught };
+    return { inside: c.starSet.has(id), dim, caught };
+  };
+  // ── 별자리 이름(시안 v2 — 성도 글씨): 트리 무게중심에서 가장 가까운 빈 자리(별 없는 쪽)에 질문 라벨을
+  //   FS_BADGE·자간 0.08em·--text 알파 0.8로. 후보 = 무게중심에서 FS_BADGE×2 간격 고리 × 12방(가까운 고리부터) — 라벨 상자가
+  //   어느 별(반지름 + GAP.inner/2 여유)과도 겹치지 않는 첫 자리. 지난 프레임 자리가 아직 비었으면 그대로(떨림 방지).
+  //   트리를 다 그린 뒤 SHORT에 나타난다. 화면 좌표(post 층 — 별·간선 위).
+  const nameSpotRef = useRef<{ sid: string; ring: number; dir: number } | null>(null);
+  const drawConstellationName = (ctx: CanvasRenderingContext2D) => {
+    const c = constellation;
+    const tree = mstRef.current;
+    if (!c || !lensSession || !tree || !tree.key.startsWith(`${c.sid}|`) || tree.seq.length === 0 || replaying) return;
+    const step = constellationStep(tree.seq.length);
+    const el = reducedMotion ? Infinity : performance.now() - shownAtRef.current;
+    const k = reducedMotion ? 1 : Math.max(0, Math.min(1, (el - (tree.seq.length - 1) * step) / (mo.SHORT || mo.MICRO)));
+    if (k <= 0) return;
+    const T = ctx.getTransform();
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    const gs = T.a / dpr; // 월드 → CSS px 배율(회전 없는 변환)
+    const toScreen = (x: number, y: number) => ({ x: (T.a * x + T.c * y + T.e) / dpr, y: (T.b * x + T.d * y + T.f) / dpr });
+    // 무게중심(트리 별, CSS px)
+    let cx = 0, cy = 0, m = 0;
+    for (const id of tree.seq) {
+      const n = nodeById.get(id);
+      if (!n || n.x == null || n.y == null) continue;
+      const p = toScreen(n.x, n.y); cx += p.x; cy += p.y; m++;
+    }
+    if (m === 0) return;
+    cx /= m; cy /= m;
+    // 막는 별(화면에 그려진 별 전부, CSS px)
+    const hidden = absorbedHiddenRef.current;
+    const blockers: { x: number; y: number; r: number }[] = [];
+    for (const n of renderData.nodes as (G2Node & { x?: number; y?: number })[]) {
+      if (n.x == null || n.y == null || hidden.has(n.id)) continue;
+      const p = toScreen(n.x, n.y);
+      blockers.push({ x: p.x, y: p.y, r: nodeRadiusByCitations(n.citationCount, n.degree) * gs + GAP.inner / 2 });
+    }
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.font = `${FS_BADGE}px sans-serif`;
+    (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = `${0.08 * FS_BADGE}px`;
+    const text = lensSession.label;
+    const w = ctx.measureText(text).width, h = FS_BADGE * 1.4;
+    const free = (x: number, y: number) =>
+      blockers.every((b) => b.x < x - w / 2 - b.r || b.x > x + w / 2 + b.r || b.y < y - h / 2 - b.r || b.y > y + h / 2 + b.r);
+    const RINGS = 12, DIRS = 12, gap = FS_BADGE * 2;
+    const spot = (ring: number, dir: number) => {
+      const a = (dir / DIRS) * 2 * Math.PI - Math.PI / 2; // 12시부터 시계 방향
+      return { x: cx + Math.cos(a) * ring * gap, y: cy + Math.sin(a) * ring * gap };
+    };
+    let pick: { ring: number; dir: number } | null = null;
+    const prev = nameSpotRef.current;
+    if (prev && prev.sid === c.sid) { const p = spot(prev.ring, prev.dir); if (free(p.x, p.y)) pick = prev; }
+    for (let ring = 0; !pick && ring <= RINGS; ring++) {
+      for (let dir = 0; dir < (ring === 0 ? 1 : DIRS); dir++) {
+        const p = spot(ring, dir);
+        if (free(p.x, p.y)) { pick = { ring, dir }; break; }
+      }
+    }
+    if (!pick) pick = { ring: RINGS, dir: 0 }; // 빈 자리가 없으면 무게중심 위 가장 먼 고리(겹침 허용)
+    nameSpotRef.current = { sid: c.sid, ...pick };
+    const p = spot(pick.ring, pick.dir);
+    ctx.globalAlpha = 0.8 * k;
+    ctx.fillStyle = cssRef.current.text;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, p.x, p.y);
+    ctx.restore();
   };
 
   const nodeDim = (id: string) => {
@@ -3327,6 +3447,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           if (mode === "venue") drawVenueLabels(ctx, globalScale, venueLabelFadeRef.current);
           if (mode === "cluster" && modeTransitionRef.current == null) drawClusterPoles(ctx, globalScale); // 앵커 극점 라벨(월드 좌표 — 전이 중엔 숨김)
           drawRipple(ctx, globalScale); drawFallGlow(ctx, globalScale); // fx 점화 파동·낙하 잔광(월드 좌표, 별 위 층)
+          drawConstellationName(ctx); // 별자리 이름(시안 v2 — 성도 글씨, 화면 좌표)
           drawDock(ctx); drawHoverTicker(ctx);
         }}
         // 상시화(§3.1): renderData가 하중 cites뿐이라 링크를 무조건 커스텀 렌더(상시 잉크 = tier==="load").
@@ -3544,10 +3665,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             ringAlpha = Math.max(ringAlpha, 0.95);
             ringDecay = 1;
           }
-          // 관측 기록(§1): 별자리 밖 별은 ROW_BAR_ALPHA 한 단계로 흐림(숨기지 않음) · 잡히는 별은 코어가 SHORT 동안 밝아진다.
+          // 관측 기록(§1, 시안 v2): 별자리 밖 별은 알파 CONSTELLATION_DIM_ALPHA까지 눌러 대비(숨기지 않음) · 별자리 별은 코어 밝기 그대로,
+          //   잡히는 별은 코어가 SHORT 동안 밝아진다.
           const cst = constellationOf(n.id, performance.now());
           if (cst) {
-            alpha *= cst.dimMul;
+            if (cst.dim > 0) alpha += (Math.min(alpha, CONSTELLATION_DIM_ALPHA) - alpha) * cst.dim;
             if (cst.caught > 0) alpha += (1 - alpha) * cst.caught;
           }
           if (fx.halo) {
@@ -3556,10 +3678,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             //   사건 반짝임(별자리 잡힘)만 잠깐 넘는다. 수용 글로우(shadowBlur)는 이 후광이 대신한다.
             const mine = mySky.has(n.id) || n.highlightCount > 0;
             let ha = (0.06 + 0.11 * bright + (mine ? 0.08 : 0)) * Math.min(1, alpha / natural);
-            if (cst?.inside) ha = Math.max(ha, 0.12 * cst.dimMul) + 0.2 * cst.caught;
+            if (cst?.inside) ha = Math.max(ha, 0.12) + 0.2 * cst.caught;
             if (ha > 0.005) {
-              // 밝은 별(영향력 인용 상위 5%)은 후광 반경 ×1.5 — 스파이크(십자) 대신 넓은 빛으로.
-              const R = r * 3 * ((n.influentialCitationCount ?? 0) >= brightMin ? 1.5 : 1);
+              // 밝은 별(영향력 인용 상위 5%)은 후광 반경 ×1.5 — 스파이크(십자) 대신 넓은 빛으로. 별자리 별도 ×1.5(시안 v2 — 둘이면 한 번만).
+              const R = r * 3 * ((n.influentialCitationCount ?? 0) >= brightMin || cst?.inside ? 1.5 : 1);
               ctx.save();
               ctx.globalCompositeOperation = "lighter";
               ctx.globalAlpha = ha;
@@ -3596,8 +3718,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           //   그대로(새 색 없음), 굵기 LENS_STROKE(화면 px), 역할 링 바깥에 한 획 띄워 둘이 겹치지 않게. 리플레이 중엔 그리지 않는다.
           if (lensRing && !replaying) {
             const dashed = lensRing.revisits.has(n.id);
-            // 순회 중에는 선이 별자리를 말하므로 실선 링은 고정(pinned) 때만 — 다시 본 별 점선 원은 늘(§1).
-            if (dashed || (pinnedSid != null && lensRing.stars.has(n.id))) {
+            // 시안 v2: 고정(pinned) 때의 실선 링은 걷었다(사용자가 점선과 구분을 못 읽음) — 고정은 별자리 선·이름이 남는 것으로 충분.
+            //   다시 본 별 점선 원만 늘(§1).
+            if (dashed) {
               const w = LENS_STROKE / globalScale;
               ctx.save();
               ctx.globalAlpha = 1;
@@ -3687,7 +3810,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               const j = jitters.get(n.id);
               const phase0 = (j ? j.phase : 0) + (orbitFx && !reducedMotion ? satOrbitPhase(performance.now(), ORBIT_PERIOD_MS) : 0); // id 해시 위상(결정적 시작각)
               ctx.save(); // 이웃 관례(스텁·흔적 블록)와 동일 — strokeStyle·lineWidth·alpha를 밖으로 흘리지 않는다
-              ctx.globalAlpha = 0.85 * (cst ? cst.dimMul : 1);
+              const cstMul = cst ? 1 - (1 - CONSTELLATION_DIM_ALPHA) * cst.dim : 1; // 별자리 밖 별의 위성도 같이 눌린다
+              ctx.globalAlpha = 0.85 * cstMul;
               shown.forEach((sat, i) => {
                 const a = phase0 + (i * 2 * Math.PI) / 3; // 120° 간격
                 const sx = x + Math.cos(a) * orbit, sy = y + Math.sin(a) * orbit;
@@ -3729,7 +3853,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               });
               if (satGlints.length > 0) {
                 const g = 1 / globalScale; // 1px 화면 고정
-                ctx.globalAlpha = 0.9 * (cst ? cst.dimMul : 1);
+                ctx.globalAlpha = 0.9 * cstMul;
                 ctx.fillStyle = drawHue;
                 for (const p of satGlints) ctx.fillRect(p.x - g / 2, p.y - g / 2, g, g);
                 satGlints.length = 0;
