@@ -28,7 +28,7 @@ export type LensSession = {
 };
 export type JournalLens = {
   sessions: LensSession[] /* at 오름차순 */;
-  /** 내 하늘(지도 UX §4.2) — 열어 본(visited)·노트 있는(noteReady) 별 id. 없으면 생략(빈 렌즈). */
+  /** 내 하늘(지도 UX §4.2) — 열어 본(visited) 별 id(하이라이트는 노드 highlightCount로 따로). 없으면 생략(빈 렌즈). */
   touched?: string[];
 };
 
@@ -39,7 +39,8 @@ export function toLens(j: Journal): JournalLens {
       id: slotOf(i), kind: s.kind, label: s.label, day: s.day, atMs: s.at.getTime(), why: s.why,
       paperIds: s.papers.map((p) => p.id), revisitIds: s.revisits.map((v) => v.paperId), unresolved: s.unresolved,
     })),
-    touched: j.sessions.flatMap((s) => s.papers.filter((p) => p.visited || p.noteReady).map((p) => p.id)),
+    // noteReady는 싣지 않는다 — 실DB 214편 전부 노트가 있어(10-23 실측) 구분력이 0이다(모든 별이 "내 하늘"이 된다). 열어 본 별만.
+    touched: j.sessions.flatMap((s) => s.papers.filter((p) => p.visited).map((p) => p.id)),
   };
 }
 
