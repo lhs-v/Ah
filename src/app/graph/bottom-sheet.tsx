@@ -149,7 +149,8 @@ export function BottomSheet({ open, stage, stages = ORDER, onStage, onClose, red
         />
       </div>
       <div style={{ flex: "0 0 auto", height: SHEET_HANDLE_H }} />
-      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", overscrollBehavior: "contain" }}>
+      {/* peek은 높이 고정(TABLE_ROW_H×3) — 넘치는 것은 잘라 스크롤 손잡이가 생기지 않게(시안 v2 실측). half·full은 세로 스크롤. */}
+      <div style={{ flex: 1, minHeight: 0, overflowY: stage === "peek" && dragH == null ? "hidden" : "auto", overscrollBehavior: "contain" }}>
         {lastChildren.current}
       </div>
     </div>

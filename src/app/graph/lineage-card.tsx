@@ -173,6 +173,7 @@ export function LineageCard({
 }) {
   const sheet = variant === "sheet";
   const stage = sheet ? sheetStage : "full";
+  const peek = sheet && stage === "peek";
   // 시트 관계 항목 탭(§3.3): 그 별 점화(호버 점화의 터치판 — 다음 탭까지 남는다). 센터 이동은 항목 끝 `→`.
   const onRowTap = (id: string) => { onHoverItem?.(id); };
   const [lineage, setLineage] = useState<Lineage | null>(null);
@@ -283,7 +284,7 @@ export function LineageCard({
   // 시트 peek의 `논문 열기 →`(§3.3) — 들어온 때 줄 끝(없으면 혼자 한 줄). 행동 줄의 같은 링크와 같은 목적지.
   //   시안 v2: 그 앞에 `이 별로 →`(센터 + Z2) — 시트 머리 줄이라 peek·half·full 모두에 보인다.
   const openLink = (
-    <span style={{ marginLeft: "auto", display: "inline-flex", alignItems: "baseline", gap: GAP.inner, whiteSpace: "nowrap" }}>
+    <span style={{ marginLeft: "auto", flex: "0 0 auto", display: "inline-flex", alignItems: "baseline", gap: GAP.inner, whiteSpace: "nowrap" }}>
       {onCenterSelf && (
         <button
           type="button"
@@ -330,8 +331,13 @@ export function LineageCard({
         <div style={{ display: "flex", marginTop: GAP.inner / 2 }}>{openLink}</div>
       )}
       {entry && !peekResources && (
-        <div style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: GAP.inner, marginTop: GAP.inner / 2, fontSize: FS_BADGE, color: CARD.muted, lineHeight: 1.5 }}>
-          <span>
+        // 시안 v2 실측(821폭 peek 넘침): peek에선 한 줄 고정 — 들어온 때 글자는 남는 폭에서 말줄임, 끝에 `이 별로 →`·`논문 열기 →` 둘만.
+        //   `이 세션 짚기`는 half 이상에서만(side는 늘 full이라 그대로).
+        <div style={{
+          display: "flex", alignItems: "baseline", flexWrap: peek ? "nowrap" : "wrap", gap: GAP.inner, marginTop: GAP.inner / 2,
+          fontSize: FS_BADGE, color: CARD.muted, lineHeight: 1.5, overflow: peek ? "hidden" : undefined,
+        }}>
+          <span style={peek ? { flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } : undefined}>
             들어온 때 {entry.day} · <span title={KIND_NAME[entry.kind]}>{KIND_GLYPH[entry.kind]}</span>{" "}
             <a
               href={journalHref(entry.sessionId, currentPathWithQuery("/graph"))}
@@ -342,7 +348,7 @@ export function LineageCard({
             </a>
             {entry.revisits > 0 && <span title="다른 질문(세션)이 이 별을 다시 본 수"> · 다시 본 {entry.revisits}</span>}
           </span>
-          {onPickSession && (
+          {onPickSession && !peek && (
             <button
               onClick={() => onPickSession(entry.sessionId)}
               title="이 질문(세션)을 지도에 고정한다 — 그 별들이 들어온 순서대로 별자리로 이어진다(별은 숨기지 않는다)"
