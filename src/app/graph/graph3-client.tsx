@@ -29,6 +29,9 @@ import {
   MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, CAMERA_LEGACY_MS, ORBIT_PERIOD_MS, TOUR_STEP_MIN_MS, TOUR_TICK_MS,
   EASE_STANDARD, EASE_STANDARD_CSS, FX_FINAL, LONG_PRESS,
 } from "@/graph/motion";
+import { recentCiters, headingFrom } from "@/graph/comet-heading";
+import { constellationStyle, constellationName } from "@/graph/constellation";
+import { COMET_NO_HEADING_HALO, THREAD_ALPHA } from "@/graph/fx-scale";
 import { BottomSheet, type SheetStage } from "./bottom-sheet";
 import { authorLabel } from "@/graph/authors-format";
 import { LineageCard, type CardEntry } from "./lineage-card";
@@ -116,6 +119,8 @@ function RecordRow({ s, onMap, out, dur, reduced, onClick, journalHref: href }: 
 }
 /** 위성 반사광 점 버퍼(fx orbit) — 프레임마다 비우고 재사용(핫패스 할당 방지). */
 const satGlints: { x: number; y: number }[] = [];
+/** 혜성 방향 계산용 인용자 좌표 버퍼 — 혜성마다 비우고 재사용. */
+const cometPts: { x: number; y: number }[] = [];
 /** 후광 스프라이트 해상도(오프스크린 캔버스 한 변, device px) — 앵커 hue별 1장. */
 const HALO_SPRITE = 64;
 /** 혜성 먼지 입자 총량 상한(시안 v2 — §4.3 폴드 60fps 예산 400의 절반). */
@@ -202,10 +207,8 @@ const C = { bg: "#0b0e1a", ring: "rgba(90,102,144,0.14)", anc: "#ffd166", desc: 
 /** 코어 그라데이션 끝 = C.bg(#0b0e1a)의 알파 0(새 색 아님) — 시안 v2 "가장자리 없는 어두운 방사 그라데이션". */
 const CORE_EDGE_CLEAR = "rgba(11,14,26,0)";
 
-// 혜성 꼬리 그라데이션 양 끝(comet-color 단일 원천). 프레임 루프(혜성 렌더)가 매 노드마다 쓰므로
-// 문자열을 여기서 1회만 만든다 — cometColor()를 루프 안에서 호출하면 프레임당 할당이 생긴다.
-const COMET_HEAD = cometColor(0.25); // 머리(노드측) 밝음 — 범례 견본도 이 값
-const COMET_TAIL = cometColor(0);    // 꼬리 끝 투명
+// 혜성 범례 견본색(comet-color 단일 원천) — 띠 꼬리 머리 쪽과 같은 계열.
+const COMET_HEAD = cometColor(0.25);
 
 // ── 범례(G-2b, V-7): 외워야 하던 인코딩을 컨트롤 창 하단 접이식으로. 키마다 원천이 다르므로 구분해 둔다:
 //    · 렌더 리터럴 사본(ambient·sibling·stub) — 렌더 코드와 동일 리터럴, 이중화 시 여기만 갱신.
@@ -1179,6 +1182,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     const u = Math.min(1, (now - d.at) / dimDur);
     return d.from + (d.to - d.from) * EASE_STANDARD(u);
   };
+  // 밝기 정규화(§7): 별 수 n에 따른 선 알파·폭·별자리 별 후광 보정 — 초기 성도는 한 단계 옅게(constellation.ts).
+  const constellationLook = useMemo(
+    () => (constellation && lensSession ? constellationStyle(constellation.stars.length, lensSession.kind === "seed") : null),
+    [constellation, lensSession],
+  );
   const constellationSid = constellation?.sid ?? null;
   useEffect(() => {
     const now = performance.now();
@@ -2347,15 +2355,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       const n = nodeById.get(id);
       return n && n.x != null && n.y != null && !hidden.has(id) ? { x: n.x, y: n.y } : null;
     };
+    const look = constellationLook ?? constellationStyle(c.stars.length);
     ctx.save();
     ctx.strokeStyle = cssRef.current.text;
-    ctx.lineWidth = 1.5 / gs;
+    ctx.lineWidth = look.lineWidth / gs; // 실선(흐름 없음) — 화면 고정 폭
     ctx.lineJoin = "round"; ctx.lineCap = "round";
-    if (fx.flowEdges && !reducedMotion) {
-      ctx.setLineDash([4 / gs, 4 / gs]);
-      ctx.lineDashOffset = -((now % MOTION.LONG) / MOTION.LONG) * (8 / gs); // 음수 증가 = 경로 순방향(부모 → 자식)
-    }
-    ctx.globalAlpha = 0.6;
+    ctx.globalAlpha = look.lineAlpha;
     ctx.beginPath();
     for (let j = 1; j < tree.seq.length; j++) {
       const f = Math.max(0, Math.min(1, (el - (j - 1) * step) / step));
@@ -2370,14 +2375,17 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       const drawn = (tree.seq.length - 1) * step;
       const k = reducedMotion ? 1 : Math.max(0, Math.min(1, (el - drawn) / mo.SHORT));
       if (k > 0) {
-        ctx.setLineDash([]);
-        ctx.globalAlpha = 0.15 * k;
+        // 인용 실 = 흐르는 점선: 앞 질문의 별(피인용) → 이 질문의 별(인용자) 방향으로 흐른다(음수 증가 = 경로 순방향).
+        ctx.lineWidth = 1 / gs;
+        ctx.setLineDash([4 / gs, 4 / gs]);
+        ctx.lineDashOffset = reducedMotion ? 0 : -((now % MOTION.LONG) / MOTION.LONG) * (8 / gs);
+        ctx.globalAlpha = THREAD_ALPHA * k;
         ctx.beginPath();
         for (const [src, tgt] of c.thread.pairs) {
           const a = pt(src), b = pt(tgt);
           if (!a || !b) continue;
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(b.x, b.y);
+          ctx.moveTo(b.x, b.y);
+          ctx.lineTo(a.x, a.y);
         }
         ctx.stroke();
       }
@@ -2459,7 +2467,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     }
     ctx.restore();
   };
-  // ── fx.cometTail(§4.2 혜성 — 시안 v2 "올챙이 같다" 근본 수정): 머리(별 그대로) 뒤 코어 반대(바깥)로 **길고 가는 띠**.
+  // ── 혜성(§4.2 혜성 · §7 "끌어올리는 쪽"): 머리(별 그대로)는 서재 안 최근 인용자(연도 ≥ 올해−2)의 무게중심을 향하고, 그 반대로 **길고 가는 띠**.
+  //   인용자 목록은 그래프·혜성 집합이 바뀔 때만(recentCiters), 방향은 매 프레임 그 모드의 좌표로(headingFrom) — 전 모드.
+  //   인용자가 없으면(방향 null) 꼬리를 그리지 않고 그 별의 후광 반경만 COMET_NO_HEADING_HALO배(nodeCanvasObject가 cometNoHeadingRef로 읽는다).
   //   길이 = r × (6 + 4×정규화 속도), 시작 폭 = r × 0.6 → 끝 0 — 그래프 단위(줌에 따라 별과 같이). 화면 길이 상한 2r×10 CSS px,
   //   하한 COMET_TAIL_MIN_PX(그 아래는 안 그림). (구 v2 첫 판 "화면 px 고정"은 폴드 Z0에서 탐조등처럼 보여 바꿨다.)
   //   띠는 오프스크린 스프라이트 1장(선형 그라데이션 알파 COMET_TAIL_ALPHA → 0, blur 2px, 끝으로 갈수록 배경 회전 방향으로
@@ -2467,6 +2477,13 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   //   띠 위 먼지 입자 4~6개가 머리 → 끝으로 LONG 동안 흘러가며 사라진다(1px, 알파 COMET_DUST_ALPHA → 0). 입자 총량 ≤ COMET_DUST_CAP.
   //   전 모드. 움직임 줄이기면 띠만(입자 없음).
   const cometMax = useMemo(() => Math.max(1, ...comets.scoreById.values()), [comets]);
+  const cometCiters = useMemo(() => {
+    const nowYear = new Date().getFullYear();
+    const m = new Map<string, string[]>();
+    for (const id of comets.ids) m.set(id, recentCiters(id, graph.links, graph.nodes, nowYear));
+    return m;
+  }, [graph, comets]);
+  const cometNoHeadingRef = useRef(new Set<string>()); // 이번 프레임 방향 없는 혜성(pre 층이 채우고 별 그리기가 읽는다)
   const cometSpriteRef = useRef<HTMLCanvasElement | null>(null);
   const cometSprite = (): HTMLCanvasElement => {
     if (cometSpriteRef.current) return cometSpriteRef.current;
@@ -2490,6 +2507,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     return c;
   };
   const drawCometTails = (ctx: CanvasRenderingContext2D) => {
+    const noHeading = cometNoHeadingRef.current;
+    noHeading.clear();
     if (comets.ids.size === 0) return;
     const sprite = cometSprite();
     const T = ctx.getTransform();
@@ -2507,6 +2526,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       if (replaying && replayHiddenRef.current.has(n.id)) continue;
       const x = n.x, y = n.y;
       if (x == null || y == null) continue;
+      // 방향: 보이는 최근 인용자들의 무게중심 쪽(머리) — 꼬리는 그 반대. 없으면 꼬리 없음(후광만 넓힌다).
+      cometPts.length = 0;
+      for (const cid of cometCiters.get(n.id) ?? []) {
+        const c = nodeById.get(cid);
+        if (!c || c.x == null || c.y == null || absorbedHiddenRef.current.has(cid) || !nodeVisible(c)) continue;
+        if (replaying && replayHiddenRef.current.has(cid)) continue;
+        cometPts.push({ x: c.x, y: c.y });
+      }
+      const head = headingFrom({ x, y }, cometPts);
+      if (!head) { noHeading.add(n.id); continue; }
       const norm = Math.log1p(comets.scoreById.get(n.id) ?? 0) / Math.log1p(cometMax);
       // 시안 v2 실측 수정("탐조등"): 띠는 **그래프 단위** — 길이 r×(6+4×속도)·시작 폭 r×0.6이 줌에 따라 별과 같이 줄고 는다.
       //   화면 길이 상한 = 별 지름(2r, 줌 전 CSS px)×10 — 확대해도 띠가 무한히 길어지지 않게(폭은 그대로 — 확대하면 별보다 가늘다).
@@ -2516,11 +2545,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       const L = Math.min(rW * (6 + 4 * norm) * toDev, 2 * rW * 10 * dpr);
       const W = rW * 0.6 * toDev;
       if (L < COMET_TAIL_MIN_PX * dpr) continue;
-      // 머리 화면 좌표(device px) · 방향 = 코어(원점) 반대 = 시간이 흐르는 방향(변환을 거친 화면 방향).
+      // 머리 화면 좌표(device px) · 꼬리 방향 = 머리 방향의 반대(변환을 거친 화면 방향).
       const sx = T.a * x + T.c * y + T.e, sy = T.b * x + T.d * y + T.f;
       if (sx < -L || sy < -L || sx > cw + L || sy > ch + L) continue; // 화면 밖
-      const d = Math.hypot(x, y) || 1;
-      const ux = x / d, uy = y / d;
+      const ux = -head.x, uy = -head.y;
       const ang = Math.atan2(T.b * ux + T.d * uy, T.a * ux + T.c * uy);
       const co = Math.cos(ang), si = Math.sin(ang);
       ctx.setTransform(co, si, -si, co, sx, sy); // 지역 x = 바깥, 지역 +y = 회전 방향 접선
@@ -2679,7 +2707,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.font = `${FS_BADGE}px sans-serif`;
     (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = `${0.08 * FS_BADGE}px`;
-    const text = lensSession.label;
+    const text = constellationName(lensSession);
     const w = ctx.measureText(text).width, h = FS_BADGE * 1.4;
     const free = (x: number, y: number) =>
       blockers.every((b) => b.x < x - w / 2 - b.r || b.x > x + w / 2 + b.r || b.y < y - h / 2 - b.r || b.y > y + h / 2 + b.r);
@@ -3487,39 +3515,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             //   fade만 ref로 넘긴다(pre에서 계산 — post는 같은 프레임에서 읽음).
             venueLabelFadeRef.current = fade;
           }
-          // ⑥ 혜성 채널(§1.7 Task 8): trendingScore 상위 20% 노드에 접선 방향 꼬리 그라데이션. 노드 뒤(여기=pre-frame).
-          // 혜성·시대 띠는 계보 모드 전용(트렌딩·점화 서사는 시간 축 위에서만 의미) — 비계보 모드 스킵.
-          // fx.cometTail면 아래 띠 꼬리(전 모드)가 대신한다.
-          if (fx.cometTail) drawCometTails(ctx);
-          else if (mode === "geneology")
-          //   꼬리 길이 = nodeR*(1+min(3, log10(1+score))), 방향 = 회전 반대측(접선). 알파 0.25 그라데이션.
-          if (comets.ids.size > 0) {
-            for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
-              if (!comets.ids.has(n.id)) continue;
-              if (absorbedHiddenRef.current.has(n.id)) continue; // 흡수 노드는 꼬리 없음
-              const x = n.x, y = n.y;
-              if (x == null || y == null) continue;
-              const score = comets.scoreById.get(n.id) ?? 0;
-              const nodeR = nodeRadiusByCitations(n.citationCount, n.degree);
-              const tailLen = nodeR * (1 + Math.min(3, Math.log10(1 + score)));
-              // 접선 방향: 반지름 벡터에 수직. 회전 반대측(장면 회전 방향 −)으로 뻗는다.
-              const ang = Math.atan2(y, x);
-              const tanX = -Math.sin(ang), tanY = Math.cos(ang); // 반시계 접선
-              const dir = -1; // 회전 반대측
-              const ex = x + tanX * tailLen * dir, ey = y + tanY * tailLen * dir;
-              const grad = ctx.createLinearGradient(x, y, ex, ey);
-              grad.addColorStop(0, COMET_HEAD);
-              grad.addColorStop(1, COMET_TAIL);
-              ctx.strokeStyle = grad;
-              ctx.lineWidth = Math.max(1, nodeR * 0.5) / globalScale;
-              ctx.lineCap = "round";
-              ctx.beginPath();
-              ctx.moveTo(x, y);
-              ctx.lineTo(ex, ey);
-              ctx.stroke();
-            }
-            ctx.globalAlpha = 1;
-          }
+          // ⑥ 혜성 채널(§1.7 Task 8 · 지도 UX §4.2): trendingScore 상위 20% 노드의 띠 꼬리(전 모드) — 노드 뒤(여기=pre-frame).
+          //   방향 = 서재 안 최근 인용자 쪽의 반대(drawCometTails). (구 계보 전용 접선 꼬리 그라데이션은 걷었다.)
+          drawCometTails(ctx);
           // 시대 띠·드래그 피드백은 계보 모드 전용(시간 링 전제). (구 wiki 개념 버블(convex hull)은 서버가 concept 노드를 낸 적이
           //  없어 상시 무동작이라 감사 B4(A13)에서 삭제 — 개념 모드(mode === "concept", method 허브 배치)와는 별개다.)
           if (mode === "geneology") {
@@ -3796,10 +3794,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             //   사건 반짝임(별자리 잡힘)만 잠깐 넘는다. 수용 글로우(shadowBlur)는 이 후광이 대신한다.
             const mine = mySky.has(n.id) || n.highlightCount > 0;
             let ha = (0.06 + 0.11 * bright + (mine ? 0.08 : 0)) * Math.min(1, alpha / natural);
-            if (cst?.inside) ha = Math.max(ha, 0.12) + 0.2 * cst.caught;
+            // 별자리 별: 후광 하한 + 잡힘 반짝임. 반경 보정은 밝기 정규화(constellationLook.haloBoost — 초기 성도는 1, 하한도 없음).
+            const boost = cst?.inside ? constellationLook?.haloBoost ?? 1 : 1;
+            if (cst?.inside) ha = (boost > 1 ? Math.max(ha, 0.12) : ha) + 0.2 * cst.caught;
             if (ha > 0.005) {
-              // 밝은 별(영향력 인용 상위 5%)은 후광 반경 ×1.5 — 스파이크(십자) 대신 넓은 빛으로. 별자리 별도 ×1.5(시안 v2 — 둘이면 한 번만).
-              const R = r * 3 * ((n.influentialCitationCount ?? 0) >= brightMin || cst?.inside ? 1.5 : 1);
+              // 반경 배율 = 밝은 별(영향력 인용 상위 5%) ×1.5 · 별자리 보정 · 방향 없는 혜성 ×COMET_NO_HEADING_HALO 중 가장 큰 것(겹쳐도 한 번만).
+              const R = r * 3 * Math.max(
+                (n.influentialCitationCount ?? 0) >= brightMin ? 1.5 : 1,
+                boost,
+                cometNoHeadingRef.current.has(n.id) ? COMET_NO_HEADING_HALO : 1,
+              );
               ctx.save();
               ctx.globalCompositeOperation = "lighter";
               ctx.globalAlpha = ha;
