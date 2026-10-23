@@ -18,21 +18,28 @@ export const isSlot = (v: unknown): v is string => typeof v === "string" && /^s\
 
 export type LensSession = {
   id: string; kind: SessionKind; label: string; day: string; atMs: number;
+  /** 왜(일지 행의 이유 문장) — 관측 기록 한 줄의 둘째 줄(지도 UX §1). 없으면 null. */
+  why: string | null;
   /** 이 세션에 별로 선 논문(들어온 순). */
   paperIds: string[];
   /** 이 세션이 다시 본 별(다른 세션의 논문). */
   revisitIds: string[];
   unresolved: number;
 };
-export type JournalLens = { sessions: LensSession[] /* at 오름차순 */ };
+export type JournalLens = {
+  sessions: LensSession[] /* at 오름차순 */;
+  /** 내 하늘(지도 UX §4.2) — 열어 본(visited)·노트 있는(noteReady) 별 id. 없으면 생략(빈 렌즈). */
+  touched?: string[];
+};
 
 /** Session → LensSession(Date → ms, 별·다시 본 별은 id만). 순서는 loadJournal 그대로(at 오름차순) — 자리 id가 일지와 같다. */
 export function toLens(j: Journal): JournalLens {
   return {
     sessions: j.sessions.map((s, i) => ({
-      id: slotOf(i), kind: s.kind, label: s.label, day: s.day, atMs: s.at.getTime(),
+      id: slotOf(i), kind: s.kind, label: s.label, day: s.day, atMs: s.at.getTime(), why: s.why,
       paperIds: s.papers.map((p) => p.id), revisitIds: s.revisits.map((v) => v.paperId), unresolved: s.unresolved,
     })),
+    touched: j.sessions.flatMap((s) => s.papers.filter((p) => p.visited || p.noteReady).map((p) => p.id)),
   };
 }
 

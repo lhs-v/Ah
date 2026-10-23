@@ -24,7 +24,7 @@ import { GRAPH_MODE_COPY, type GraphMode } from "@/graph/mode-copy";
 import {
   journalHref, lensOrder, revisitsOfPaper, sessionOfPaper, type JournalLens, type LensSession,
 } from "@/graph/journal-lens";
-import { KIND_GLYPH } from "@/journal/glyphs";
+import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import {
   MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, CAMERA_LEGACY_MS, ORBIT_PERIOD_MS, TOUR_STEP_MIN_MS,
   EASE_STANDARD, EASE_STANDARD_CSS, fxOf, type FxPreset,
@@ -53,7 +53,7 @@ import { parseEntityUrl } from "./entity-map-ui";
 import { cmpStr } from "@/lib/cmp";
 import { BTN, BTN_SM, GROUP_DIVIDER, PANEL, PANEL_INK, SEG_ON_BG, seg, toggle } from "./panel-style";
 import { apiCall } from "@/app/api-call";
-import { FS, FS_BADGE, GAP } from "@/app/home/home-scale";
+import { FS, FS_BADGE, GAP, ROW_BAR_ALPHA } from "@/app/home/home-scale";
 
 /** "내 시간"(일지 2묶음) 렌즈가 없을 때 — 세션 0(그룹 자체를 그리지 않는다). */
 const EMPTY_LENS: JournalLens = { sessions: [] };
@@ -63,6 +63,55 @@ const RECORD_REGION: CSSProperties = {
   left: (PANEL.left as number) + (PANEL.width as number) + GAP.inner,
   display: "flex", flexDirection: "column", alignItems: "center", pointerEvents: "none",
 };
+/** 관측 기록 한 줄(§1) — 일지 두루마리 한 행의 활자: `[글리프] [질문] · n편(· 다시 본 n)` + `왜` 한 줄(muted), 아래 1px 괘선.
+ *  배경 = --bg 알파 0.7(판독용 — 채운 배너 아님), 강조색 없음. 교체 = 현재 줄 위로 나감 · 다음 줄 아래서 들어옴(SHORT·표준 이징),
+ *  움직임 줄이기면 MICRO 페이드만. `out`이면 나가는 줄(겹쳐 그린다 — 포인터 없음). */
+function RecordRow({ s, onMap, out, dur, reduced, onClick, journalHref: href }: {
+  s: LensSession; onMap: number; out?: boolean; dur: number; reduced: boolean; onClick?: () => void; journalHref: string;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof el.animate !== "function") return;
+    const move = reduced ? [] : [out ? "translateY(-100%)" : "translateY(100%)", "translateY(0)"];
+    const frames: Keyframe[] = out
+      ? [{ opacity: 1, transform: "translateY(0)" }, { opacity: 0, transform: reduced ? "none" : "translateY(-100%)" }]
+      : [{ opacity: 0, transform: move[0] ?? "none" }, { opacity: 1, transform: "translateY(0)" }];
+    el.animate(frames, { duration: dur, easing: EASE_STANDARD_CSS, fill: "forwards" });
+  }, [out, dur, reduced]);
+  return (
+    <div
+      ref={ref}
+      onClick={out ? undefined : onClick}
+      style={{
+        position: out ? "absolute" : "relative", top: 0, left: 0, right: 0, pointerEvents: out ? "none" : "auto",
+        cursor: "pointer", boxSizing: "border-box", padding: `${GAP.inner / 2}px ${GAP.inner}px`,
+        background: "color-mix(in srgb, var(--bg) 70%, transparent)", borderBottom: "1px solid var(--border)",
+        lineHeight: 1.4, whiteSpace: "nowrap", overflow: "hidden",
+      }}
+      title="누르면 이 질문을 고정 — 고정 중에 누르면 질문 목록"
+    >
+      <div style={{ display: "flex", alignItems: "baseline", gap: GAP.inner, fontSize: FS[0], color: "var(--text)" }}>
+        <span style={{ flex: "0 0 auto" }} title={KIND_NAME[s.kind]}>{KIND_GLYPH[s.kind]}</span>
+        <span style={{ flex: "0 1 auto", overflow: "hidden", textOverflow: "ellipsis" }}>{s.label}</span>
+        <span style={{ flex: "0 0 auto", fontSize: FS_BADGE, color: "var(--muted)" }}>
+          · {onMap}편{s.revisitIds.length > 0 ? ` · 다시 본 ${s.revisitIds.length}` : ""}
+        </span>
+        <a
+          href={href}
+          onClick={(e) => e.stopPropagation()}
+          style={{ flex: "0 0 auto", marginLeft: "auto", fontSize: FS_BADGE, color: "var(--link)", textDecoration: "none" }}
+          title="관측 일지에서 이 세션 행 열기"
+        >
+          일지 →
+        </a>
+      </div>
+      {s.why && (
+        <div style={{ fontSize: FS_BADGE, color: "var(--muted)", overflow: "hidden", textOverflow: "ellipsis" }}>{s.why}</div>
+      )}
+    </div>
+  );
+}
 /** "내 시간" 링 굵기(화면 px) = 일지 두루마리 별 획(journal-ui STROKE = FS_BADGE/8) — 실선 = 짚은 세션의 별, 점선 = 그 세션이 다시 본 별. */
 const LENS_STROKE = FS_BADGE / 8;
 
@@ -965,10 +1014,17 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     initialSessionId && lens.sessions.some((s) => s.id === initialSessionId) ? initialSessionId : null,
   );
   const [questionsOpen, setQuestionsOpen] = useState(false); // 질문 목록(최근순) 펼침
-  const pinSession = (sid: string | null) => { setPinnedSid(sid); setQuestionsOpen(false); };
+  const pinSession = (sid: string | null) => {
+    setPinnedSid(sid); setQuestionsOpen(false);
+    setTourRunning(false); setTourSid(null); // 고정·해제는 순회를 끝낸다(다음 유휴에 다시 시작)
+  };
   // 질문 목록 — 최근순(일지 세션 at 내림차순). 이름 · n편(지도에 보이는 별 수가 아니라 그 세션이 담아 온 별 수 — 일지 행과 같은 수).
   const questionsRecent = useMemo(() => [...lens.sessions].reverse(), [lens]);
-  const shownSid = pinnedSid;
+  // 관측 기록 순회(idle tour, §1): 유휴 IDLE 뒤 일지를 최신 → 과거로 DWELL씩 읽는다. tourSid = 지금 기록(멈춤 중에도 줄은 남는다),
+  //   tourRunning = 도는 중(흐림 켜짐). 손을 대면 멈춤(줄 유지·흐림 SHORT에 해제), 줄을 누르면 고정.
+  const [tourSid, setTourSid] = useState<string | null>(null);
+  const [tourRunning, setTourRunning] = useState(false);
+  const shownSid = pinnedSid ?? tourSid;
   const lensSession: LensSession | null = shownSid ? lens.sessions.find((s) => s.id === shownSid) ?? null : null;
   const lensRing = useMemo(
     () => (lensSession ? { stars: new Set(lensSession.paperIds), revisits: new Set(lensSession.revisitIds) } : null),
@@ -977,6 +1033,80 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const lensById = useMemo(() => new Map(lens.sessions.map((s) => [s.id, s])), [lens]);
   const sessionOf = useMemo(() => sessionOfPaper(lens), [lens]);
   const revisitsOf = useMemo(() => revisitsOfPaper(lens), [lens]);
+  // 순회 순서(§1): 최신 → 과거, 시드("초기 성도")는 마지막, 지도에 보이는 별이 0인 세션(재관측·미해결만)은 건너뛴다.
+  const tourOrder = useMemo(() => {
+    const vis = new Set(graph.nodes.filter(isVisibleNode).map((n) => n.id));
+    const xs = [...lens.sessions].reverse().filter((s) => s.paperIds.some((id) => vis.has(id)));
+    return [...xs.filter((s) => s.kind !== "seed"), ...xs.filter((s) => s.kind === "seed")].map((s) => s.id);
+  }, [graph, lens]);
+  // 별자리(§1): 보이는 질문의 별을 들어온 순서대로 + 가장 굵은 cite 실 하나(이 질문의 별 → 앞 질문의 별, 인용 쌍들).
+  const constellation = useMemo(() => {
+    if (!lensSession) return null;
+    const vis = new Map(graph.nodes.filter(isVisibleNode).map((n) => [n.id, n]));
+    const stars = lensSession.paperIds.filter((id) => vis.has(id));
+    const starSet = new Set(stars);
+    const order = new Map(stars.map((id, i) => [id, i]));
+    const at = new Map(lens.sessions.map((s) => [s.id, s.atMs]));
+    const myAt = lensSession.atMs;
+    const pairsBy = new Map<string, [string, string][]>(); // 앞 세션 id → [인용자(이 질문의 별), 피인용(앞 질문의 별)]
+    for (const l of graph.links) {
+      if (l.type !== "cites") continue;
+      const src = String((l.source as unknown as { id?: string }).id ?? l.source);
+      const tgt = String((l.target as unknown as { id?: string }).id ?? l.target);
+      if (!starSet.has(src) || !vis.has(tgt)) continue;
+      const from = sessionOf.get(tgt);
+      if (!from || from === lensSession.id || (at.get(from) ?? Infinity) >= myAt) continue;
+      pairsBy.set(from, [...(pairsBy.get(from) ?? []), [src, tgt]]);
+    }
+    let thread: { from: string; pairs: [string, string][] } | null = null;
+    for (const [from, pairs] of pairsBy) if (!thread || pairs.length > thread.pairs.length) thread = { from, pairs };
+    return { sid: lensSession.id, stars, starSet, order, revisits: new Set(lensSession.revisitIds), thread };
+  }, [lensSession, graph, lens, sessionOf]);
+  // 별자리 시계: 지금 기록이 보이기 시작한 시각(그리기·잡힘 반짝임 기준) · 흐림 수준 전이(from→to, SHORT).
+  const shownAtRef = useRef(0);
+  const dimRef = useRef<{ from: number; to: number; at: number }>({ from: 0, to: 0, at: 0 });
+  const animUntilRef = useRef(0); // 이 시각까지 빠른 리페인트(16ms) — 별자리 그리기·흐림 전이
+  const dimDur = mo.SHORT || mo.MICRO; // 움직임 줄이기 = MICRO 페이드만
+  const dimLevelAt = (now: number) => {
+    const d = dimRef.current;
+    const u = Math.min(1, (now - d.at) / dimDur);
+    return d.from + (d.to - d.from) * EASE_STANDARD(u);
+  };
+  const constellationSid = constellation?.sid ?? null;
+  useEffect(() => {
+    const now = performance.now();
+    if (constellationSid) shownAtRef.current = now;
+    animUntilRef.current = now + mo.LONG + mo.SHORT + dimDur;
+  // 고정이 순회 중 그 기록으로 넘어온 경우(같은 sid)는 다시 그리지 않는다 — sid가 바뀔 때만
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [constellationSid]);
+  const dimOn = !!constellation && (tourRunning || pinnedSid != null);
+  useEffect(() => {
+    const now = performance.now();
+    dimRef.current = { from: dimLevelAt(now), to: dimOn ? 1 : 0, at: now };
+    animUntilRef.current = Math.max(animUntilRef.current, now + dimDur);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dimOn]);
+  // 기록 줄 교체(§1): 직전 줄을 SHORT 동안 겹쳐 두고 위로 내보낸다(움직임 줄이기 = MICRO 페이드).
+  const recordDur = mo.SHORT || mo.MICRO;
+  const [recordLeaving, setRecordLeaving] = useState<LensSession | null>(null);
+  const prevShownRef = useRef<LensSession | null>(null);
+  useEffect(() => {
+    const prev = prevShownRef.current;
+    prevShownRef.current = lensSession;
+    if (!prev || !lensSession || prev.id === lensSession.id) return;
+    setRecordLeaving(prev);
+    const t = window.setTimeout(() => setRecordLeaving(null), recordDur);
+    return () => window.clearTimeout(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lensSession?.id]);
+  // CSS 변수(캔버스용) — 새 색 없이 --muted·--bg를 읽어 알파만 바꿔 쓴다. 읽기 전엔 지도에 이미 있는 같은 계열 리터럴.
+  const cssRef = useRef<{ muted: string; bg: string }>({ muted: "rgba(140,152,190,1)", bg: C.bg });
+  useEffect(() => {
+    const cs = getComputedStyle(document.documentElement);
+    const muted = cs.getPropertyValue("--muted").trim(), bg = cs.getPropertyValue("--bg").trim();
+    cssRef.current = { muted: muted || cssRef.current.muted, bg: bg || cssRef.current.bg };
+  }, []);
   // 노드 카드 입장 줄(일지 2묶음 C) — 선택한 별이 선 세션 + 그 별을 다시 본 세션 수. 일지 밖(스텁 등)은 null.
   const cardEntry = useMemo<CardEntry | null>(() => {
     const sid = selected ? sessionOf.get(selected.id) : undefined;
@@ -1584,7 +1714,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     let id = 0;
     const loop = () => {
       const now = performance.now();
-      const igniting = !!selected && firePhaseRef.current < 1;
+      const igniting = (!!selected && firePhaseRef.current < 1) || now < animUntilRef.current; // + 별자리 그리기·흐림 전이(§1)
       // (d) 지평선 전이(Task 7·8)·모드 전이(Task 9): 흡수/방출·재정규화·낙하 입장·모드 lerp 진행 중 — 16ms 상향(매끄러움).
       const transitioning = horizonTransitionRef.current != null || fallInRef.current.size > 0 || modeTransitionRef.current != null || replaying;
       // (a) 장면 회전: 현재 각속도가 유의미하거나(감속 잔류 포함), 유휴 8s+포인터 밖이라 곧 램프될 조건.
@@ -1916,6 +2046,119 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     if (redistributeRef.current && nowMs - redistributeRef.current.start >= REDISTRIBUTE_MS) redistributeRef.current = null;
   };
   const markPointer = () => { lastPointerMsRef.current = performance.now(); };
+
+  // ── 관측 기록 순회 구동(§1): 200ms 판정 틱. 시작 = 유휴 IDLE + 막는 상태 없음(선택·검색·리플레이·고정·목록·스텁 팝오버).
+  //   도는 중 손(포인터·터치·키·줌)이 닿으면 멈춤(줄은 남고 흐림이 풀린다) · 막는 상태가 생기면 줄까지 거둔다 · DWELL마다 다음 기록.
+  const tourStartedAtRef = useRef(0); // 이번 순회가 시작된 시각 — 이후 손이 닿으면 멈춘다
+  const tourAtRef = useRef(0);        // 지금 기록으로 넘어온 시각(DWELL 판정)
+  const tourBlocked = !!selected || query.trim() !== "" || replaying || pinnedSid != null || questionsOpen || stubPopover != null;
+  useEffect(() => {
+    if (tourBlocked && (tourRunning || tourSid)) { setTourRunning(false); setTourSid(null); }
+  }, [tourBlocked, tourRunning, tourSid]);
+  useEffect(() => {
+    if (tourOrder.length === 0 || tourBlocked) return;
+    const id = window.setInterval(() => {
+      const now = performance.now();
+      if (lastPointerMsRef.current === 0) { lastPointerMsRef.current = now; return; } // 마운트 직후 — 유휴 시계를 지금부터
+      if (tourRunning) {
+        if (lastPointerMsRef.current > tourStartedAtRef.current) { setTourRunning(false); return; } // 멈춤 — 줄 유지
+        if (now - tourAtRef.current >= mo.DWELL) {
+          const i = tourSid ? tourOrder.indexOf(tourSid) : -1;
+          tourAtRef.current = now;
+          setTourSid(tourOrder[(i + 1) % tourOrder.length]);
+        }
+      } else if (now - lastPointerMsRef.current >= mo.IDLE) {
+        // 시작·재개 — 멈춰 둔 줄이 있으면 그다음 기록부터, 없으면 맨 위(최신)부터.
+        const i = tourSid ? tourOrder.indexOf(tourSid) : -1;
+        tourStartedAtRef.current = now; tourAtRef.current = now;
+        setTourSid(tourOrder[(i + 1) % tourOrder.length]);
+        setTourRunning(true);
+      }
+    }, 200);
+    return () => window.clearInterval(id);
+  }, [tourOrder, tourBlocked, tourRunning, tourSid, mo]);
+  // 키도 손이다(§1 "포인터·터치·키 → 멈춤").
+  useEffect(() => {
+    const onKey = () => { lastPointerMsRef.current = performance.now(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  // 기록 줄 클릭(§1): 순회·멈춤 중 = 그 질문 고정(별자리·줄 유지) · 고정 중 = 질문 목록 펼침/접기.
+  const onRecordClick = () => {
+    markPointer();
+    if (pinnedSid) { setQuestionsOpen((v) => !v); return; }
+    if (tourSid) { const sid = tourSid; setTourRunning(false); setTourSid(null); setPinnedSid(sid); }
+  };
+
+  // ── 별자리 그리기(§1): 그 질문의 별을 들어온 순서대로 1px(화면 고정) --muted 알파 0.35 선으로. LONG 동안 순서대로 그려진다
+  //   (별당 간격 = LONG/n, 최소 TOUR_STEP_MIN_MS). 다 그린 뒤 가장 굵은 cite 실 하나를 앞 질문의 별로 알파 0.15(SHORT 페이드).
+  //   fx.flowEdges면 선이 들어온 방향으로 흐른다(dash offset, 주기 LONG).
+  const nodeById = useMemo(() => new Map((graph.nodes as (G2Node & { x?: number; y?: number })[]).map((n) => [n.id, n])), [graph]);
+  const constellationStep = (n: number) => Math.max(TOUR_STEP_MIN_MS, mo.LONG / Math.max(1, n));
+  const drawConstellation = (ctx: CanvasRenderingContext2D, gs: number) => {
+    const c = constellation;
+    if (!c || c.stars.length === 0) return;
+    const now = performance.now();
+    const step = constellationStep(c.stars.length);
+    const el = reducedMotion ? Infinity : now - shownAtRef.current;
+    const hidden = absorbedHiddenRef.current;
+    const pt = (id: string) => {
+      const n = nodeById.get(id);
+      return n && n.x != null && n.y != null && !hidden.has(id) ? { x: n.x, y: n.y } : null;
+    };
+    const pts = c.stars.map(pt);
+    ctx.save();
+    ctx.strokeStyle = cssRef.current.muted;
+    ctx.lineWidth = 1 / gs;
+    ctx.lineJoin = "round"; ctx.lineCap = "round";
+    if (fx.flowEdges && !reducedMotion) {
+      ctx.setLineDash([4 / gs, 4 / gs]);
+      ctx.lineDashOffset = -((now % MOTION.LONG) / MOTION.LONG) * (8 / gs); // 음수 증가 = 경로 순방향(들어온 순)
+    }
+    ctx.globalAlpha = 0.35;
+    ctx.beginPath();
+    for (let i = 1; i < pts.length; i++) {
+      const f = Math.max(0, Math.min(1, (el - (i - 1) * step) / step));
+      if (f <= 0) break;
+      const a = pts[i - 1], b = pts[i];
+      if (!a || !b) continue;
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f);
+    }
+    ctx.stroke();
+    if (c.thread) {
+      const drawn = (pts.length - 1) * step;
+      const k = reducedMotion ? 1 : Math.max(0, Math.min(1, (el - drawn) / mo.SHORT));
+      if (k > 0) {
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 0.15 * k;
+        ctx.beginPath();
+        for (const [src, tgt] of c.thread.pairs) {
+          const a = pt(src), b = pt(tgt);
+          if (!a || !b) continue;
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+        }
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  };
+  // 별 하나의 관측 기록 상태(nodeCanvasObject가 매 별마다 묻는다): 별자리 안인가 · 잡힘 반짝임(0..1, SHORT) · 흐림 배율.
+  const constellationOf = (id: string, now: number) => {
+    const c = constellation;
+    if (!c) return null;
+    const inside = c.starSet.has(id) || c.revisits.has(id);
+    const dl = dimLevelAt(now);
+    const dimMul = inside ? 1 : 1 - (1 - ROW_BAR_ALPHA) * dl;
+    let caught = 0;
+    const oi = c.order.get(id);
+    if (oi != null && !reducedMotion && mo.SHORT > 0) {
+      const age = now - (shownAtRef.current + oi * constellationStep(c.stars.length));
+      if (age >= 0 && age < mo.SHORT) caught = 1 - age / mo.SHORT;
+    }
+    return { inside: c.starSet.has(id), dimMul, caught };
+  };
 
   const nodeDim = (id: string) => {
     if (fire) return false; // 점화 중엔 도구·Area 격리 무시(점화 디밍 우선)
@@ -2546,6 +2789,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           // (구 §5 드래그 시각 피드백(시대 띠+연도 태그)은 노드 드래그 폐지(2026-07-15)와 함께 제거 — 위치=정보 고정.)
           } // end geneology-only bubbles/era
           ctx.globalAlpha = 1;
+          drawConstellation(ctx, globalScale); // 관측 기록 별자리(§1) — 전 모드, 별 아래 층
         }}
         // 스크린 고정층(모든 노드·간선 위): 방출 도크(§6.6 ③) + 노드 호버 티커(§3.5 개정) — 지도와 같은 렌더러.
         onRenderFramePost={(ctx: CanvasRenderingContext2D, globalScale: number) => {
@@ -2758,7 +3002,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             ringAlpha = Math.max(ringAlpha, 0.95);
             ringDecay = 1;
           }
+          // 관측 기록(§1): 별자리 밖 별은 ROW_BAR_ALPHA 한 단계로 흐림(숨기지 않음) · 잡히는 별은 코어가 SHORT 동안 밝아진다.
+          const cst = constellationOf(n.id, performance.now());
+          if (cst) {
+            alpha *= cst.dimMul;
+            if (cst.caught > 0) alpha += (1 - alpha) * cst.caught;
+          }
           ctx.shadowBlur = bright > 0.25 ? 4 + bright * 10 : 0; // 수용 글로우 (비용 게이트 유지)
+          // 잡힌 별은 후광만 남는다(fx.halo면 후광 스프라이트가, 아니면 기존 글로우 문법이 맡는다) · 잡힘 반짝임은 사건 때만.
+          if (cst?.inside && !fx.halo) ctx.shadowBlur = Math.max(ctx.shadowBlur, 6) + 10 * cst.caught;
           ctx.shadowColor = drawHue;
           ctx.globalAlpha = alpha;
           ctx.beginPath();
@@ -2783,7 +3035,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           //   그대로(새 색 없음), 굵기 LENS_STROKE(화면 px), 역할 링 바깥에 한 획 띄워 둘이 겹치지 않게. 리플레이 중엔 그리지 않는다.
           if (lensRing && !replaying) {
             const dashed = lensRing.revisits.has(n.id);
-            if (dashed || lensRing.stars.has(n.id)) {
+            // 순회 중에는 선이 별자리를 말하므로 실선 링은 고정(pinned) 때만 — 다시 본 별 점선 원은 늘(§1).
+            if (dashed || (pinnedSid != null && lensRing.stars.has(n.id))) {
               const w = LENS_STROKE / globalScale;
               ctx.save();
               ctx.globalAlpha = 1;
@@ -2978,6 +3231,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           if (selected) { setSelected(null); return; }
           // 관측 기록(지도 UX §1): 고정된 질문·펼친 목록이 있으면 빈 곳 클릭 = 그것만 해제(한 번의 클릭 = 한 가지 해제).
           if (pinnedSid || questionsOpen) { pinSession(null); return; }
+          if (tourSid) { setTourRunning(false); setTourSid(null); return; } // 멈춘(또는 도는) 기록 줄 거두기
           // venue 모드: 클릭 위치에 가장 가까운 레인 판정 → 출처 인사이트 카드(오가는 출처 포함) + 논문 강조(§Task 7·버그2/3).
           //   v2 R2 정합: 클릭 판정을 렌더된 면적(venueGeom.laneBands·원점 중심)과 같은 기하로 — 클릭 x에
           //   가장 가까운 밴드의 [yTop,yBot] 대역까지 y 거리로 최근접 레인. 그린 면적과 클릭이 항상 일치.
@@ -3037,9 +3291,23 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       />
       {/* (지평선 슬라이더는 좌상단 컨트롤 창 시간 그룹으로 이동 — §6 통합 정비. 코어 핸들 드래그와 horizon 상태 공유는 유지.) */}
       {/* 관측 기록 영역(지도 UX §1): 컨트롤 창 오른쪽 캔버스 위 가운데 — 기록 한 줄(순회·고정)과 질문 목록. 배너 아님(채운 배경·강조색 금지). */}
-      {lensN > 0 && questionsOpen && (
+      {lensN > 0 && (lensSession || questionsOpen) && (
         <div style={RECORD_REGION}>
-          <div
+          {lensSession && (
+            <div style={{ position: "relative", maxWidth: "100%", overflow: "hidden" }}>
+              {recordLeaving && recordLeaving.id !== lensSession.id && (
+                <RecordRow
+                  key={`out:${recordLeaving.id}`} s={recordLeaving} out onMap={0} dur={recordDur} reduced={reducedMotion}
+                  journalHref={journalHref(recordLeaving.id, "/graph")}
+                />
+              )}
+              <RecordRow
+                key={lensSession.id} s={lensSession} onMap={constellation?.stars.length ?? 0} dur={recordDur} reduced={reducedMotion}
+                onClick={onRecordClick} journalHref={journalHref(lensSession.id, "/graph")}
+              />
+            </div>
+          )}
+          {questionsOpen && <div
             style={{
               pointerEvents: "auto", maxWidth: "100%", maxHeight: "50vh", overflowY: "auto", boxSizing: "border-box",
               background: "color-mix(in srgb, var(--bg) 70%, transparent)", borderBottom: "1px solid var(--border)",
@@ -3061,7 +3329,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
                 <span style={{ fontSize: FS_BADGE, color: "var(--muted)" }}> · {s.paperIds.length}편{s.revisitIds.length > 0 ? ` · 다시 본 ${s.revisitIds.length}` : ""}</span>
               </button>
             ))}
-          </div>
+          </div>}
         </div>
       )}
       {/* 내 시간 리플레이 캡션(일지 2묶음): 지금 어느 질문(세션)의 별이 떨어지는지 캔버스 위쪽 한 줄. */}
