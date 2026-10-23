@@ -66,7 +66,7 @@ import {
   LIGHT_COMET_SMEAR_DUST_N, LIGHT_COMET_SMEAR_DUST_R, LIGHT_COMET_SMEAR_DUST_ALPHA, LIGHT_COMET_SMEAR_DUST_LEN, smearDots, smearScale,
   LIGHT_COMET_SMEAR_HEAD0, LIGHT_COMET_LEN_MUL, LIGHT_NEBULA_ALPHA_MAX, LIGHT_NEBULA_SIGMA_FRAC, LIGHT_NEBULA_STAGE_ALPHA,
   LIGHT_SPIKE_ALPHA, LIGHT_COMA_OUTER_MUL, LIGHT_CST_GLOW_W, LIGHT_CST_GLOW_ALPHA, LIGHT_CST_CORE_MUL,
-  LIGHT_TWINKLE_CORE_A, LIGHT_TWINKLE_MID, LIGHT_TWINKLE_CORE_A_CST, LIGHT_TWINKLE_MID_CST, LIGHT_GLINT_MID_A, LIGHT_GLINT_MID_R,
+  LIGHT_TWINKLE_CORE_A, LIGHT_TWINKLE_MID, LIGHT_TWINKLE_CORE_A_CST, LIGHT_TWINKLE_MID_CST, LIGHT_GLINT_MID_A, LIGHT_GLINT_MID_R, LIGHT_GLINT_SHARE,
   LIGHT_BOW_DIST, LIGHT_BOW_R, LIGHT_BOW_DEG, LIGHT_BOW_W, LIGHT_BOW_ALPHA, LIGHT_BOW_BREATH, LIGHT_COMET_ION_ALPHA_MUL,
 } from "@/graph/fx-scale";
 import { bakeNebula, nebulaTint, towardWhite, mixHex, coldestHue, type NebulaBake, type NebulaStar } from "@/graph/nebula";
@@ -4214,7 +4214,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             const coreRMul = 1;
             let coreA = 1, midMul = 1, midCap = 1, midRMul = 1;
             if (!reducedMotion) {
-              const { s, g } = scintAt(scintCached(n.id, inside), performance.now());
+              const sc = scintCached(n.id, inside);
+              const { s, g: g0 } = scintAt(sc, performance.now());
+              const g = inside || sc.glintPick < LIGHT_GLINT_SHARE ? g0 : 0; // 글린트는 별의 LIGHT_GLINT_SHARE만(별자리 별은 모두)
               const CA = inside ? LIGHT_TWINKLE_CORE_A_CST : LIGHT_TWINKLE_CORE_A;
               const MA = inside ? LIGHT_TWINKLE_MID_CST : LIGHT_TWINKLE_MID;
               coreA = 1 - CA * (1 - s) / 2;

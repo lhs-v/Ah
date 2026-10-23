@@ -252,6 +252,8 @@ export const LIGHT_TWINKLE_MID_CST = 0.3;
 /** 글린트(드문 반짝 — 주기 motion GLINT_*, 지속 GLINT_MS, 반파 g ∈ [0, 1]): 코어 알파 → 1 · ② 알파 × (1 + (MID_A − 1)·g) · ② 반지름 × (1 + (MID_R − 1)·g).
  *  6차 피드백: 코어 반지름 ×1.6 · ② 반지름 ×1.8 → ② 알파 ×1.5 · ② 반지름 ×1.15(코어 반지름은 그대로). */
 export const LIGHT_GLINT_MID_A = 1.5;
+/** 글린트하는 별의 몫(id 해시 — motion Scint.glintPick < 이 값). 별자리 별은 몫과 무관하게 모두. 214개 × 0.2 ÷ 평균 약 42s ≈ 초당 1개. */
+export const LIGHT_GLINT_SHARE = 0.2;
 export const LIGHT_GLINT_MID_R = 1.15;
 
 /** 별자리 별 후광 알파 하한(초기 성도는 없음) · 잡힘 반짝임(SHORT)의 알파 가산. */

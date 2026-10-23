@@ -50,7 +50,8 @@ function idHash(id: string, salt = 0): number {
   return (h ^ (h >>> 16)) >>> 0;
 }
 const unit16 = (h: number) => (h & 0xffff) / 0xffff;
-export type Scint = { periods: [number, number, number]; phases: [number, number, number]; glintMs: number; glintOffMs: number };
+/** glintPick ∈ [0, 1] — id 해시 하나. 호출측이 몫(fx-scale LIGHT_GLINT_SHARE)과 견줘 이 별이 글린트하는지 정한다. */
+export type Scint = { periods: [number, number, number]; phases: [number, number, number]; glintMs: number; glintOffMs: number; glintPick: number };
 /** 별 하나의 떨림·글린트 리듬(id 해시 — 결정적). inside = 별자리 별(글린트 주기가 더 짧다). */
 export function scintOf(id: string, inside: boolean): Scint {
   const a = idHash(id, 1), b = idHash(id, 2), c = idHash(id, 3), d = idHash(id, 4);
@@ -61,6 +62,7 @@ export function scintOf(id: string, inside: boolean): Scint {
     periods: [pick(a, TWINKLE_A_MIN_MS, TWINKLE_A_MAX_MS), pick(b, TWINKLE_B_MIN_MS, TWINKLE_B_MAX_MS), pick(c, TWINKLE_C_MIN_MS, TWINKLE_C_MAX_MS)],
     phases: [unit16(a >>> 16) * Math.PI * 2, unit16(b >>> 16) * Math.PI * 2, unit16(c >>> 16) * Math.PI * 2],
     glintMs, glintOffMs: unit16(d >>> 16) * glintMs,
+    glintPick: unit16(idHash(id, 5)),
   };
 }
 /** 떨림 s ∈ [−1, 1](사인 세 개의 평균) · 글린트 g ∈ [0, 1](주기마다 GLINT_MS 동안 sin 반파 — 부드러운 반짝). */
