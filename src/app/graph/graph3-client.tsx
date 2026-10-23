@@ -27,11 +27,15 @@ import {
 import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import {
   MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, CAMERA_LEGACY_MS, ORBIT_PERIOD_MS, TOUR_STEP_MIN_MS, TOUR_TICK_MS,
-  EASE_STANDARD, EASE_STANDARD_CSS, FX_FINAL, LONG_PRESS,
+  EASE_STANDARD, EASE_STANDARD_CSS, FX_FINAL, LONG_PRESS, stepFade, newStepFade,
 } from "@/graph/motion";
 import { recentCiters, headingFrom } from "@/graph/comet-heading";
 import { constellationStyle, constellationName } from "@/graph/constellation";
-import { COMET_NO_HEADING_HALO, THREAD_ALPHA } from "@/graph/fx-scale";
+import {
+  COMET_NO_HEADING_HALO, THREAD_ALPHA, ZOOM_Z2, zoomStageOf, LABEL_TOP_PER_ANCHOR,
+  NEBULA_STAGE_ALPHA, NEBULA_ALPHA_MAX, NEBULA_GRID, NEBULA_SIGMA_FRAC,
+} from "@/graph/fx-scale";
+import { bakeNebula, type NebulaBake, type NebulaStar } from "@/graph/nebula";
 import { BottomSheet, type SheetStage } from "./bottom-sheet";
 import { authorLabel } from "@/graph/authors-format";
 import { LineageCard, type CardEntry } from "./lineage-card";
@@ -148,10 +152,6 @@ const CHIP_ROW_H = TABLE_ROW_H + GAP.inner;
 const CHIP_ROW_BG = "color-mix(in srgb, var(--bg) 85%, transparent)";
 /** 폴드 지도 틀 — 데스크톱 틀 + 길게 누름이 글자 선택·콜아웃을 띄우지 않게. */
 const TOUCH_WRAP: CSSProperties = { flex: 1, position: "relative", userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none" };
-/** 시트 머리 `이 별로 →` 확대 배율 — 스펙 §2 확대 단계 Z2(3×↑)와 같은 값(§3.4 "그 별로 센터+Z2"). 줌 배율이라 치수 표가 아니라 여기 둔다. */
-const TOUCH_Z2 = 3;
-/** 확대 단계 Z1(스펙 §2 "1.6×↑") — 이 줌부터 연도 링·섹터 구분선·연도 글자·코어 윤곽이 SHORT 페이드로 나타난다(시안 v2 "눈금 없는 하늘"). */
-const ZOOM_Z1 = 1.6;
 /** 첫 카메라(시안 v2): 서재 밀도 중심에서 전체 반지름(R_MAX)의 이 비율이 화면 짧은 변 반에 들어오는 줌 — 원 끝이 화면 밖으로 나간다. */
 const HOME_VIEW_FRAC = 0.6;
 /** 시야 가장자리 vignette(시안 v2): --bg 알파 0 → 이 값. 안쪽 반경 = 화면 반대각선 × VIGNETTE_INNER(거기까지 알파 0). */
@@ -2571,16 +2571,77 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     }
     ctx.restore();
   };
-  // ── 눈금 크롬 페이드(시안 v2 — 스펙 §2 단계 규칙): 줌이 ZOOM_Z1를 넘나들 때 0↔1을 SHORT·표준 이징으로(움직임 줄이기 = MICRO).
-  //   처음(at = -∞)은 즉시 목표값 — 첫 화면이 Z1 이상이면 링이 이미 있고, 아니면 없다.
-  const chromeFadeRef = useRef<{ on: boolean; from: number; at: number }>({ on: false, from: 0, at: -Infinity });
-  const chromeLevel = (gs: number, now: number) => {
-    const f = chromeFadeRef.current;
+  // ── 확대 단계 페이드(§2): 줌이 Z1·Z2 문턱을 넘나들 때 수준을 SHORT·표준 이징으로(움직임 줄이기 = MICRO). 프레임 머리(pre)에서 한 번 —
+  //   z1 = 눈금 크롬(섹터·링·연도·코어 윤곽)·태스크 라벨·앵커 안 상위 인용 별 라벨, z2 = 그 밖 별 라벨, nebula = 성운 알파(Z0 1 · Z1 0.3 · Z2 0,
+  //   모드 전이·리플레이 중 0). 처음(at = −∞)은 즉시 목표값 — 첫 화면이 Z1 이상이면 링이 이미 있고, 아니면 없다.
+  const stageFadeRef = useRef({ z1: newStepFade(), z2: newStepFade(), nebula: newStepFade() });
+  const stageKRef = useRef({ z1: 0, z2: 0, nebula: 0 });
+  const updateStageFades = (gs: number, now: number) => {
+    const f = stageFadeRef.current, k = stageKRef.current;
     const dur = mo.SHORT || mo.MICRO;
-    const level = () => f.from + ((f.on ? 1 : 0) - f.from) * EASE_STANDARD(Math.min(1, (now - f.at) / dur));
-    const want = gs >= ZOOM_Z1;
-    if (want !== f.on) { f.from = level(); f.on = want; f.at = now; }
-    return level();
+    const stage = zoomStageOf(gs);
+    k.z1 = stepFade(f.z1, stage >= 1 ? 1 : 0, now, dur);
+    k.z2 = stepFade(f.z2, stage >= 2 ? 1 : 0, now, dur);
+    const quiet = modeTransitionRef.current != null || replaying || mode === "venue";
+    k.nebula = stepFade(f.nebula, quiet ? 0 : NEBULA_STAGE_ALPHA[stage], now, dur);
+  };
+  // Z1에서 라벨을 다는 별 — 앵커 그룹마다 피인용 상위 LABEL_TOP_PER_ANCHOR(같으면 id 순 — 결정적).
+  const topLabelIds = useMemo(() => {
+    const byGroup = new Map<string, G2Node[]>();
+    for (const n of graph.nodes) {
+      if (n.kind !== "paper" || n.mapStatus !== "active") continue;
+      const g = n.anchorId ?? RESIDUAL_ANCHOR.key;
+      byGroup.set(g, [...(byGroup.get(g) ?? []), n]);
+    }
+    const out = new Set<string>();
+    for (const xs of byGroup.values()) {
+      xs.sort((a, b) => (b.citationCount ?? -1) - (a.citationCount ?? -1) || cmpStr(a.id, b.id));
+      for (const n of xs.slice(0, LABEL_TOP_PER_ANCHOR)) out.add(n.id);
+    }
+    return out;
+  }, [graph]);
+  // ── 성운(§2): 앵커별 별 밀도를 가우시안으로 번진 옅은 안개(nebula.ts) — 오프스크린 캔버스 1장(그래프 좌표계). 재료(별 자리)가 바뀔 때만
+  //   다시 굽고, 매 프레임은 카메라 변환(+ 계보 장면 회전)으로 drawImage만. 자리 = 그 모드의 목표 좌표(계보는 회전 0 극좌표 — 그리며 sceneRot만큼 돌린다).
+  //   잔여(앵커 미달)·흡수(코어 안) 별은 넣지 않는다. 출처 모드(사각 스트림 축)는 성운 없음.
+  const nebulaStars = useMemo((): NebulaStar[] => {
+    if (mode === "venue" || mode === "entity") return [];
+    const out: NebulaStar[] = [];
+    for (const n of graph.nodes) {
+      if (n.kind !== "paper" || n.mapStatus !== "active" || n.anchorId == null) continue;
+      if (mode === "geneology") {
+        const p = layout.pos.get(n.id);
+        if (!p || p.absorbed) continue;
+        out.push({ x: Math.cos(p.baseAngle) * p.baseRadius, y: Math.sin(p.baseAngle) * p.baseRadius, hue: n.anchorHue });
+      } else {
+        const t = modeTargets?.get(n.id);
+        if (t) out.push({ x: t.x, y: t.y, hue: n.anchorHue });
+      }
+    }
+    return out;
+  }, [mode, graph, layout, modeTargets]);
+  const nebulaRef = useRef<{ src: NebulaStar[]; canvas: HTMLCanvasElement | null; bake: NebulaBake | null } | null>(null);
+  const drawNebula = (ctx: CanvasRenderingContext2D, level: number, rot: number) => {
+    if (level <= 0.005 || nebulaStars.length === 0) return;
+    let nb = nebulaRef.current;
+    if (!nb || nb.src !== nebulaStars) {
+      const bake = bakeNebula(nebulaStars, { size: NEBULA_GRID, sigmaFrac: NEBULA_SIGMA_FRAC, alphaMax: NEBULA_ALPHA_MAX });
+      let canvas: HTMLCanvasElement | null = null;
+      if (bake) {
+        canvas = document.createElement("canvas");
+        canvas.width = canvas.height = bake.size;
+        canvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(bake.data), bake.size, bake.size), 0, 0);
+      }
+      nb = { src: nebulaStars, canvas, bake };
+      nebulaRef.current = nb;
+    }
+    if (!nb.canvas || !nb.bake) return;
+    ctx.save();
+    if (rot !== 0) ctx.rotate(rot);
+    ctx.globalAlpha = level;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(nb.canvas, nb.bake.minX, nb.bake.minY, nb.bake.span, nb.bake.span);
+    ctx.restore();
   };
   // ── 시야 가장자리 vignette(시안 v2): --bg를 알파 0 → VIGNETTE_ALPHA 방사 그라데이션으로 화면 가장자리에 — 원의 끝(경계)이 보이지 않게.
   //   오프스크린 1장(캔버스 크기·--bg가 바뀔 때만 다시 굽는다): --bg로 채우고 흰→투명 방사 마스크를 destination-in(마스크 색은 화면에 안 나온다).
@@ -2796,14 +2857,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const centerOnId = (id: string) => {
     const n = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((x) => x.id === id);
     if (!n || n.x == null || n.y == null || mode === "venue") return;
-    cameraTo(n.x, n.y, Number(fgRef.current?.zoom?.()) || TOUCH_Z2);
+    cameraTo(n.x, n.y, Number(fgRef.current?.zoom?.()) || ZOOM_Z2);
   };
   /** 시트 머리 `이 별로 →`(시안 v2 — 두 번 탭 대신): 선택한 별로 센터 + Z2 줌(이미 더 깊으면 그 줌), cameraArc 호 이동. */
   const centerOnSelected = () => {
     const n = selected as (G2Node & { x?: number; y?: number }) | null;
     if (!n || n.x == null || n.y == null || mode === "venue") return;
     markPointer();
-    cameraTo(n.x, n.y, Math.max(TOUCH_Z2, Number(fgRef.current?.zoom?.()) || 0));
+    cameraTo(n.x, n.y, Math.max(ZOOM_Z2, Number(fgRef.current?.zoom?.()) || 0));
   };
   const onLongPress = (px: number, py: number) => {
     suppressTapRef.current = true; // 손을 떼면 라이브러리가 클릭을 낸다 — 그 한 번은 삼킨다
@@ -3277,6 +3338,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           if (touchLayoutRef.current) satHitsRef.current.length = 0; // 폴드: 위성 히트 버퍼는 이번 프레임 것만(⑦에서 채움)
           ctx.globalAlpha = 1; // 이전 프레임 상태 방어적 리셋
           if (fx.parallax) drawParallax(ctx); // fx 배경 시차 2층(맨 아래 층)
+          updateStageFades(globalScale, performance.now()); // 확대 단계(§2) 수준 — 이 프레임의 크롬·라벨·성운이 읽는다
+          drawNebula(ctx, stageKRef.current.nebula, mode === "geneology" && !reducedMotion ? sceneRotRef.current : 0); // 성운(별가루 위·섹터 아래)
           litLabelRectsRef.current = []; // G-3: 점화 라벨 겹침 컬링 — 프레임마다 초기화(nodeCanvasObject가 채움)
           const levels = tickLevels(globalScale);
           const bgRot = reducedMotion ? 0 : bgRotRef.current;
@@ -3289,9 +3352,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           if (mode === "geneology") {
           // ⓪ 섹터 배경(§1.5): Area 쐐기(알파 0.03 채움+경계선). horizon 밖(코어)~R_MAX. 라벨은 줌 LOD.
           //   Area 라벨은 히트존이 없어 클릭 격리는 nodePointerAreaPaint 밖 — onBackgroundClick 좌표로 판정(아래 핸들러).
-          // 시안 v2 "눈금 없는 하늘": Z0(기본 줌)에서는 섹터·연도 링·연도 글자·코어 윤곽을 그리지 않는다 — 확대 Z1(ZOOM_Z1)부터
+          // 눈금 없는 하늘(§2): Z0(기본 줌)에서는 섹터·연도 링·연도 글자·코어 윤곽을 그리지 않는다 — 확대 Z1(fx-scale ZOOM_Z1)부터
           //   SHORT 페이드로 나타난다(chromeK 0..1). 코어는 가장자리 없는 어두운 방사 그라데이션만 늘 남는다.
-          const chromeK = chromeLevel(globalScale, performance.now());
+          const chromeK = stageKRef.current.z1;
           if (chromeK > 0) for (const [name, sec] of layout.areas) {
             const hue = areaHueOf(name);
             const rIn = R_CORE, rOut = R_MAX;
@@ -3448,7 +3511,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             }
             ctx.globalAlpha = 1;
           }
-          // ⑤ Area 라벨(§1.5 줌 LOD): zoom<0.5 → Area명만(호 바깥), ≥0.5 → Task명 추가(소섹터 중앙·수평).
+          // ⑤ Area 라벨(§1.5 줌 LOD · 지도 UX §2 라벨 층): Z0 → 앵커명만(호 바깥), Z1부터 Task명 추가(소섹터 중앙·수평, SHORT 페이드).
           //   라벨은 항상 수평(회전 무관). 라벨색=앵커 hue(노드 소유) · 글자=areaNameOf(키). Area 격리 시 선택 밖은 흐리게.
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
@@ -3461,9 +3524,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             ctx.fillStyle = areaHueOf(name);
             ctx.font = `${Math.max(11, 15 / globalScale)}px sans-serif`;
             ctx.fillText(areaNameOf(name), Math.cos(mid) * rLabel, Math.sin(mid) * rLabel);
-            if (globalScale >= 0.5) {
+            // 태스크 라벨은 Z1부터(§2 "Z0 앵커 라벨만") — 크롬과 같은 페이드.
+            if (chromeK > 0) {
               ctx.font = `${Math.max(9, 11 / globalScale)}px sans-serif`;
-              ctx.globalAlpha = dim ? 0.18 : 0.42;
+              ctx.globalAlpha = (dim ? 0.18 : 0.42) * chromeK;
               for (const [key, tsec] of layout.tasks) {
                 if (tsec.areaName !== name || tsec.span < 1e-3) continue;
                 const tmid = tsec.start + tsec.span / 2 + sceneRot; // C-1: 위치만 회전
@@ -3860,7 +3924,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           // §4 라벨 밀도 제어: lit 라벨(LOD 면제·역할색)은 깊이 ≤2만 — 선택 노드(깊이 0)는 항상.
           // 깊이 ≥3 노드는 링만 여운으로 남고 라벨은 일반 LOD(고배율에서만)로 폴백해 원경 텍스트 과밀 방지.
           const lit = ringColor != null && ringAlpha > 0 && nodeDepth <= 2;
-          if ((lit || globalScale > 2.2) && n.alias) {
+          // 라벨 층(지도 UX §2): 선택·점화·호버·별자리 별은 늘 · 앵커 안 상위 인용 별(앵커당 LABEL_TOP_PER_ANCHOR)은 Z1부터 · 그 밖은 Z2부터 —
+          //   단계 경계는 SHORT 페이드(stageKRef).
+          const labelK = lit || n.id === hoverId || n.id === selected?.id || cst?.inside ? 1
+            : topLabelIds.has(n.id) ? stageKRef.current.z1 : stageKRef.current.z2;
+          if (labelK > 0.01 && n.alias) {
             const year = n.t != null ? Math.floor(n.t) : null;
             const fontPx = Math.max(10, 12 / globalScale);
             ctx.font = `${fontPx}px sans-serif`;
@@ -3898,7 +3966,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             if (labelPos && fx.labelHalo) {
               // fx 라벨 후광(§4.2): 글자 뒤 --bg 알파 0.6 테 — 별·간선 위에서 판독.
               ctx.save();
-              ctx.globalAlpha = 0.6 * (lit ? ringAlpha * ringDecay : 1);
+              ctx.globalAlpha = 0.6 * (lit ? ringAlpha * ringDecay : labelK);
               ctx.strokeStyle = cssRef.current.bg;
               ctx.lineWidth = 3 / globalScale;
               ctx.lineJoin = "round";
@@ -3906,7 +3974,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               ctx.restore();
             }
             if (labelPos) {
-              ctx.globalAlpha = lit ? ringAlpha * ringDecay : 1;
+              ctx.globalAlpha = lit ? ringAlpha * ringDecay : labelK;
               ctx.fillStyle = lit ? (ringColor as string) : "#aeb9de";
               ctx.fillText(label, labelPos.cx, labelPos.top);
               ctx.globalAlpha = 1;

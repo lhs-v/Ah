@@ -60,6 +60,17 @@ function cubicBezier(x1: number, y1: number, x2: number, y2: number): (u: number
   };
 }
 
+/** 단계 페이드 상태 — 목표가 바뀐 순간의 수준(from)·시각(at)과 지금 목표(to). at = −∞면 처음부터 목표값(첫 화면은 즉시). */
+export type StepFade = { to: number; from: number; at: number };
+export const newStepFade = (to = 0): StepFade => ({ to, from: to, at: -Infinity });
+/** 목표 target으로 dur 동안 EASE_STANDARD로 다가간 지금 수준. 목표가 바뀌면 지금 수준에서 다시 출발한다(f를 고친다 — 프레임 핫패스라
+ *  새 객체를 만들지 않는다). dur 0이면 즉시. */
+export function stepFade(f: StepFade, target: number, now: number, dur: number): number {
+  const level = () => (dur <= 0 ? f.to : f.from + (f.to - f.from) * EASE_STANDARD(Math.min(1, Math.max(0, (now - f.at) / dur))));
+  if (target !== f.to) { f.from = f.at === -Infinity ? target : level(); f.to = target; f.at = now; }
+  return level();
+}
+
 /** 표준(움직임 전반) — Material standard. */
 export const EASE_STANDARD = cubicBezier(0.2, 0, 0, 1);
 /** 들어옴(감속). */
