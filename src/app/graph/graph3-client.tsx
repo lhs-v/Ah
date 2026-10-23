@@ -27,7 +27,7 @@ import {
 import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import {
   MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, CAMERA_LEGACY_MS, ORBIT_PERIOD_MS, TOUR_STEP_MIN_MS, TOUR_TICK_MS,
-  EASE_STANDARD, EASE_STANDARD_CSS, fxOf, type FxPreset, LONG_PRESS, DOUBLE_TAP_MS,
+  EASE_STANDARD, EASE_STANDARD_CSS, FX_FINAL, LONG_PRESS, DOUBLE_TAP_MS,
 } from "@/graph/motion";
 import { BottomSheet, type SheetStage } from "./bottom-sheet";
 import { authorLabel } from "@/graph/authors-format";
@@ -400,18 +400,17 @@ function paintSpiralEdge(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, fxPreset, layoutTouch = false }: {
+export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false }: {
   graph: Graph2; initialFocusId?: string; arrive?: boolean;
   /** 관측 일지 렌즈(일지 2묶음) — 서버가 loadJournal → toLens로 싣는다. 관측 기록 순회·별자리·질문 목록의 재료. */
   journal?: JournalLens;
   /** /graph?session=sN — 그 질문을 고정(pinned) 상태로 진입(별자리·기록 줄). */
   initialSessionId?: string;
-  /** 시안 `?fx=A|B`(지도 UX 스펙 §5) — 없으면 현행 연출 그대로(비교 기준). */
-  fxPreset?: FxPreset;
   /** 시안 `?layout=touch`(지도 UX 스펙 §3) — 폭과 무관하게 터치 레이아웃(데스크톱 pane에서 검수). 없으면 폭 분기. */
   layoutTouch?: boolean;
 }) {
-  const fx = fxOf(fxPreset);
+  // 연출(시안 v2 — 사용자 1차 피드백 "A/B를 하나로"): 프리셋 하나(FX_FINAL), 늘 켜짐. `?fx=`는 무시한다.
+  const fx = FX_FINAL;
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
   const [selected, setSelected] = useState<G2Node | null>(null);
@@ -1181,8 +1180,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // ── 연출(fx, 지도 UX §4.2) 재료 ──
   // 내 하늘: 열어 본·노트 있는 별(일지 렌즈) — 하이라이트는 노드의 highlightCount로 따로 본다.
   const mySky = useMemo(() => new Set(lens.touched ?? []), [lens]);
-  // 회절 스파이크 문턱: 보이는 논문의 영향력 인용 상위 5%(그 값 이상). 0편이면 스파이크 없음.
-  const spikeMin = useMemo(() => {
+  // 밝은 별 문턱: 보이는 논문의 영향력 인용 상위 5%(그 값 이상) — 후광 반경 ×1.5(시안 v2: 회절 스파이크 "십자가"를 걷고 대신). 0편이면 없음.
+  const brightMin = useMemo(() => {
     const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active");
     const v = papers.map((n) => n.influentialCitationCount ?? 0).filter((x) => x > 0).sort((a, b) => b - a);
     const k = Math.ceil(papers.length * 0.05);
@@ -1829,39 +1828,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     return () => cancelAnimationFrame(raf);
   }, [selected?.id, reducedMotion]);
 
-  // I-1 유휴 리페인트 스로틀: autoPauseRedraw={true}로 라이브러리 기본 정지 복원(상호작용·줌·팬·호버·드래그
-  // 리페인트는 라이브러리에 위임). 회전·점화·미세 진동 애니는 이 자체 저주기 틱이 구동한다.
-  //   트리거 방법: repaintTick state를 올려 리렌더 → 인라인 nodeCanvasObject/linkCanvasObject 클로저가 새 참조가 되고
-  //   react-kapsule의 !== 비교가 이를 감지, force-graph의 notifyRedraw(onNeedsRedraw)가 needsRedraw=true를 세워
-  //   정확히 1프레임 리페인트한다(공개 refresh() API는 1.29.1에 없음 — 이 더미 갱신이 라이브러리 정합 최소 트리거).
-  //   조건: (a) 장면 회전 중/재개 임박 (b) 점화 진행 중 (c) 미세 진동 표시 중. 셋 다 아니면 스킵(로그).
-  //   간격: 점화 진행 중 16ms(캐스케이드 육안 매끄러움), 그 외 50ms(20fps — 미세 진동 진폭 1.2px엔 충분).
-  //   reducedMotion이면 틱 자체 미가동(정적 지도).
-  const [, setRepaintTick] = useState(0);
-  useEffect(() => {
-    if (reducedMotion) return; // 정적 지도 — 자체 틱 없음
-    // fx(시안 A·B): 파티클·공전·흐름이 매 프레임 움직이므로 라이브러리 연속 리페인트(autoPauseRedraw=false)에 맡긴다 —
-    //   이 틱(React 리렌더로 리페인트를 일으키는 우회로)은 끈다(폴드 프레임 예산: 프레임마다 컴포넌트 리렌더를 하지 않는다).
-    if (fxPreset) return;
-    let id = 0;
-    const loop = () => {
-      const now = performance.now();
-      const igniting = (!!selected && firePhaseRef.current < 1) || now < animUntilRef.current; // + 별자리 그리기·흐림 전이(§1)
-      // (d) 지평선 전이(Task 7·8)·모드 전이(Task 9): 흡수/방출·재정규화·낙하 입장·모드 lerp 진행 중 — 16ms 상향(매끄러움).
-      const transitioning = horizonTransitionRef.current != null || fallInRef.current.size > 0 || modeTransitionRef.current != null || replaying;
-      // (a) 장면 회전: 현재 각속도가 유의미하거나(감속 잔류 포함), 유휴 8s+포인터 밖이라 곧 램프될 조건.
-      const wantMoving = !pointerInsideRef.current && now - lastPointerMsRef.current >= SCENE_IDLE_MS;
-      const rotating = Math.abs(sceneVelRef.current) > 1e-9 || wantMoving;
-      // (c) 미세 진동: reducedMotion 아니면 상시(비점화 노드가 떨림). 여기까지 오면 !reducedMotion이 보장됨.
-      //     venue 동적 효과(§venue-fx, 07-19)도 이 틱에 의존 — venue 모드에서도 항상 상시 리페인트 보장.
-      const jittering = true;
-      const paint = rotating || igniting || jittering || transitioning;
-      if (paint) setRepaintTick((v) => (v + 1) & 0xffff);
-      id = window.setTimeout(loop, igniting || transitioning ? 16 : 50);
-    };
-    id = window.setTimeout(loop, 50);
-    return () => window.clearTimeout(id);
-  }, [reducedMotion, selected, replaying, fxPreset]);
+  // (구 I-1 유휴 리페인트 스로틀 — repaintTick 리렌더로 1프레임씩 리페인트하던 우회로 — 은 시안 v2에서 걷었다:
+  //   연출은 늘 켜져 있어 후광·혜성·공전·흐름이 매 프레임 움직이므로 라이브러리 연속 리페인트(autoPauseRedraw=false)가 맡는다.
+  //   움직임 줄이기면 autoPauseRedraw=true — 상호작용 때만 리페인트(정적 지도).)
 
   // 카메라 한 번 옮기기 — fx 없음 = 현행(centerAt+zoom CAMERA_LEGACY_MS 직선). fx.cameraArc(§4.2 카메라) = 현재 → 목표를
   //   직선이 아니라 살짝 바깥(원점 반대쪽)으로 휜 2차 베지어로, LONG·EASE_STANDARD, 줌은 로그 보간. 움직임 줄이기 = 즉시.
@@ -2952,19 +2921,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             <><span style={{ color: C.anc }}>점화</span> 클릭 · Esc/배경 해제 · 카드 호버=강조 · 허브=읽기</>
           )}
         </div>
-        {/* 연출 시안 전환(prototype/graph-fx — 지도 UX §5): 같은 지도를 현행·A "밤하늘"·B "관측소"로 번갈아 본다. 정식에선 이 줄을 지운다. */}
-        <div style={{ display: "flex", gap: GAP.inner, marginTop: 2, fontSize: FS_BADGE, color: "var(--muted)", lineHeight: 1.4 }}>
-          <span>연출 시안</span>
-          {([[undefined, "현행"], ["A", "A 밤하늘"], ["B", "B 관측소"]] as const).map(([p, label]) => (
-            <a
-              key={label}
-              href={p ? `/graph?fx=${p}${layoutTouch ? "&layout=touch" : ""}` : layoutTouch ? "/graph?layout=touch" : "/graph" /* 레이아웃 시안(?layout=touch)이면 그 채로 연출만 바꾼다 */}
-              style={{ color: fxPreset === p ? "var(--text)" : "var(--link)", textDecoration: "none", fontWeight: fxPreset === p ? 600 : 400 }}
-            >
-              {label}
-            </a>
-          ))}
-        </div>
       </ControlFrame>
 
       {/* 폴드 칩 줄(§3.2): 모드 5 · 검색 아이콘 · `필터`(시트) · `질문`(목록). 높이 CHIP_ROW_H, 배경 --bg 0.85, 칩 누르는 영역 TOUCH_TARGET.
@@ -3036,7 +2992,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         backgroundColor={C.bg}
         // I-1: 라이브러리 기본 오토포즈 복원. 상호작용(줌·팬·호버·드래그) 리페인트는 라이브러리에 위임하고,
         // 회전 3층·점화·미세 진동은 위 저주기 스로틀 틱이 조건부로 구동(유휴 상시 60fps 리페인트 제거).
-        autoPauseRedraw={!fxPreset || reducedMotion /* fx 시안 = 연속 리페인트(위 틱 대신) · 움직임 줄이기면 정지 문법 그대로 */}
+        autoPauseRedraw={reducedMotion /* 연출 늘 켜짐 = 연속 리페인트 · 움직임 줄이기면 정지 문법 그대로 */}
         // 엔진 정지: 좌표는 결정적 배치라 캐시 불요(구 onEngineStop 좌표 저장 폐지 — 재방문 안정성이 배치로 보장).
         // G-3(07-22 사용자 "팝업이 2개"): 라이브러리 내장 HTML 툴팁이 커스텀 호버 티커(drawHoverTicker)와
         //   중복 표시 → 내장 툴팁 억제(빈 문자열), 호버 정보는 티커로 일원화(연결·영향력 상세는 클릭 카드가 담당).
@@ -3281,7 +3237,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           // ⑥ 혜성 채널(§1.7 Task 8): trendingScore 상위 20% 노드에 접선 방향 꼬리 그라데이션. 노드 뒤(여기=pre-frame).
           // 혜성·시대 띠는 계보 모드 전용(트렌딩·점화 서사는 시간 축 위에서만 의미) — 비계보 모드 스킵.
           // fx.cometParticles면 아래 파티클 꼬리(전 모드)가 대신한다.
-          if (fx.cometParticles) drawCometParticles(ctx, globalScale);
+          if (fx.cometTail) drawCometParticles(ctx, globalScale);
           else if (mode === "geneology")
           //   꼬리 길이 = nodeR*(1+min(3, log10(1+score))), 방향 = 회전 반대측(접선). 알파 0.25 그라데이션.
           if (comets.ids.size > 0) {
@@ -3585,22 +3541,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             let ha = (0.06 + 0.11 * bright + (mine ? 0.08 : 0)) * Math.min(1, alpha / natural);
             if (cst?.inside) ha = Math.max(ha, 0.12 * cst.dimMul) + 0.2 * cst.caught;
             if (ha > 0.005) {
-              const R = r * 3;
+              // 밝은 별(영향력 인용 상위 5%)은 후광 반경 ×1.5 — 스파이크(십자) 대신 넓은 빛으로.
+              const R = r * 3 * ((n.influentialCitationCount ?? 0) >= brightMin ? 1.5 : 1);
               ctx.save();
               ctx.globalCompositeOperation = "lighter";
               ctx.globalAlpha = ha;
               ctx.drawImage(haloSprite(drawHue), x - R, y - R, R * 2, R * 2);
-              // 회절 스파이크(영향력 인용 상위 5%만): 4방, 길이 코어×2.5, 알파 0.3.
-              if (fx.spikes && (n.influentialCitationCount ?? 0) >= spikeMin) {
-                const L = r * 2.5;
-                ctx.globalAlpha = 0.3 * Math.min(1, alpha / natural);
-                ctx.strokeStyle = drawHue;
-                ctx.lineWidth = 1 / globalScale;
-                ctx.beginPath();
-                ctx.moveTo(x - L, y); ctx.lineTo(x + L, y);
-                ctx.moveTo(x, y - L); ctx.lineTo(x, y + L);
-                ctx.stroke();
-              }
               ctx.restore();
             }
             ctx.shadowBlur = 0;

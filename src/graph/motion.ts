@@ -2,8 +2,8 @@
  * 지도 시각 연출의 시간·이징 정본(지도 UX 스펙 2026-10-23 §4.1) — 렌더 코드에 시간 리터럴을 두지 않는다. 여기 이름만 쓴다.
  * 순수 모듈(DB·react 무의존, `"use client"` 없음).
  *
- * 연출 플래그(FX)도 여기 둔다 — 시안(prototype/graph-fx)의 `?fx=A|B`는 같은 플래그 집합의 두 프리셋이다.
- * 정식은 고른 집합 하나로 굳히고 플래그를 지운다(분기마다 `fx.이름`이라 grep 한 번에 걷힌다).
+ * 연출 플래그(FX)도 여기 둔다 — 시안 v2(사용자 1차 피드백 "A/B를 하나로")에서 프리셋은 FX_FINAL 하나, 늘 켜짐(`?fx=` 없음).
+ * 정식은 플래그를 지운다(분기마다 `fx.이름`이라 grep 한 번에 걷힌다).
  */
 
 /** 시간 표(ms) — §4.1. MICRO 호버·흐림 해제 · SHORT 페이드·줄 교체·코어 밝아짐 · MEDIUM 파동·낙하·잡힘 · LONG 카메라·모드 전환·별자리 그리기 · DWELL 기록 한 줄 머묾 · IDLE 유휴 판정. */
@@ -72,9 +72,8 @@ export const EASE_STANDARD_CSS = "cubic-bezier(0.2, 0, 0, 1)";
 
 // ── 연출 플래그(시안 §3·§4) ────────────────────────────────────────────────
 export type FxFlags = {
-  /** 별 후광(가산 합성, 오프스크린 스프라이트). */ halo: boolean;
-  /** 영향력 인용 상위 5% 회절 스파이크. */ spikes: boolean;
-  /** 혜성 파티클 꼬리(전 모드). */ cometParticles: boolean;
+  /** 별 후광(가산 합성, 오프스크린 스프라이트). 영향력 인용 상위 5%는 반경 ×1.5(구 회절 스파이크 대신). */ halo: boolean;
+  /** 혜성 꼬리(전 모드). */ cometTail: boolean;
   /** 위성 공전·반사광·원경 축소. */ orbit: boolean;
   /** 선택·별자리 간선 흐름(dash offset, 주기 LONG) + 비선택 잉크 한 단계 ↓. */ flowEdges: boolean;
   /** 점화 동심원 파동 + 홉 스태거. */ ripple: boolean;
@@ -85,20 +84,8 @@ export type FxFlags = {
   /** 모드 전환 거리 순 스태거. */ modeStagger: boolean;
   /** 라벨 뒤 배경 후광. */ labelHalo: boolean;
 };
-export type FxPreset = "A" | "B";
-
-const FX_ALL_OFF: FxFlags = {
-  halo: false, spikes: false, cometParticles: false, orbit: false, flowEdges: false, ripple: false,
-  coreBand: false, fallGlow: false, parallax: false, cameraArc: false, modeStagger: false, labelHalo: false,
+/** 하나로 굳힌 연출(시안 v2) — 전부 켬. 스파이크는 코드째 걷었다("십자가가 뭐냐"). */
+export const FX_FINAL: FxFlags = {
+  halo: true, cometTail: true, orbit: true, flowEdges: true, ripple: true,
+  coreBand: true, fallGlow: true, parallax: true, cameraArc: true, modeStagger: true, labelHalo: true,
 };
-/** A "밤하늘"(§4.2 전부) · B "관측소"(절제: 후광·흐르는 간선·파동·라벨 후광·카메라 호·모드 스태거). */
-export const FX_PRESETS: Record<FxPreset, FxFlags> = {
-  A: {
-    halo: true, spikes: true, cometParticles: true, orbit: true, flowEdges: true, ripple: true,
-    coreBand: true, fallGlow: true, parallax: true, cameraArc: true, modeStagger: true, labelHalo: true,
-  },
-  B: { ...FX_ALL_OFF, halo: true, flowEdges: true, ripple: true, labelHalo: true, cameraArc: true, modeStagger: true },
-};
-export const isFxPreset = (v: unknown): v is FxPreset => v === "A" || v === "B";
-/** 프리셋 → 플래그. 없음 = 전부 끔(현행 그대로 — 비교 기준). */
-export const fxOf = (p: FxPreset | undefined): FxFlags => (p ? FX_PRESETS[p] : FX_ALL_OFF);

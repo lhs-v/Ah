@@ -3,7 +3,6 @@ import { db } from "@/db/client";
 import { loadGraph2 } from "@/graph/query2";
 import { loadJournal } from "@/journal/sessions";
 import { isSlot, toLens } from "@/graph/journal-lens";
-import { isFxPreset } from "@/graph/motion";
 import { backTarget, backLabel, backLinkRedundant } from "@/app/nav-back";
 import { NAV_TAB_HREFS, NAV_BAR_H } from "@/app/nav-tabs";
 import { FS } from "@/app/home/home-scale";
@@ -20,10 +19,9 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
   const arrive = searchParams.arrive === "1";
   // session 파라미터(일지 2묶음): /graph?session=sN — 일지 두루마리 "지도에서 보기". 자리(sN)는 일지와 같은 값(journal-lens slotOf).
   const session = isSlot(searchParams.session) ? searchParams.session : undefined;
-  // fx 파라미터(시안 prototype/graph-fx — 지도 UX 스펙 §5): /graph?fx=A "밤하늘" · ?fx=B "관측소". 없으면 현행 연출(비교 기준).
-  const fx = isFxPreset(searchParams.fx) ? searchParams.fx : undefined;
+  // (fx 파라미터는 시안 v2에서 없앴다 — 연출은 하나(FX_FINAL), 늘 켜짐. `?fx=`가 와도 무시.)
   // layout 파라미터(시안 prototype/graph-fx — 지도 UX 스펙 §3): /graph?layout=touch = 폭과 무관하게 폴드 터치 레이아웃(칩 줄·아래 시트).
-  //   없으면 클라가 폭으로 분기(home-scale GRAPH_TOUCH_MAX_W·GRAPH_COVER_MAX_W). ?fx=와 같이 쓸 수 있다.
+  //   없으면 클라가 폭으로 분기(home-scale GRAPH_TOUCH_MAX_W·GRAPH_COVER_MAX_W).
   const layoutTouch = searchParams.layout === "touch";
   // "내 시간" 렌즈(일지 2묶음): 관측 일지를 지도에 싣는다 — 세션 순서·별 id만(toLens).
   const [graph, journal] = await Promise.all([loadGraph2(db), loadJournal(db).then(toLens)]);
@@ -44,7 +42,7 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
           <Link href={back} style={{ fontSize: FS[0], color: "var(--muted)", flex: "0 0 auto" }}>{backLabel(back)}</Link>
         </header>
       )}
-      <Graph3Client graph={graph} initialFocusId={focus} arrive={arrive} journal={journal} initialSessionId={session} fxPreset={fx} layoutTouch={layoutTouch} />
+      <Graph3Client graph={graph} initialFocusId={focus} arrive={arrive} journal={journal} initialSessionId={session} layoutTouch={layoutTouch} />
     </main>
   );
 }
