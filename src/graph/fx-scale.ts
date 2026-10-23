@@ -140,15 +140,57 @@ export const LIGHT_SPIKE_LEN_SHORT = 0.6;
 export const LIGHT_SPIKE_ALPHA = 0.45;
 export const LIGHT_SPIKE_SPRITE_W = 128;
 export const LIGHT_SPIKE_SPRITE_H = 16;
-/** 코마 — 별도 중심 원 없이 ①을 × CORE_MUL · ②를 × MID_MUL · ③을 × OUTER_MUL(숨은 그대로).
- *  폴드 피드백(10-23 "혜성이 안 보인다"): 1.5 → 1.8 · 1.4 → 1.6 · ③ ×1.3 추가. */
-export const LIGHT_COMA_CORE_MUL = 1.8;
-export const LIGHT_COMA_MID_MUL = 1.6;
-export const LIGHT_COMA_OUTER_MUL = 1.3;
-/** 이온·먼지 꼬리 시작 폭 = ③ 반경 × 이 값(꼬리가 바깥 번짐에서 나온다) · 이온 꼬리 알파(기존 COMET_ION_ALPHA 0.25 대신 — 같은 피드백 0.3 → 0.4 · 0.32). */
-export const LIGHT_COMET_ION_WIDTH = 0.4;
+/** 코마 — 별도 중심 원 없이 ①을 × CORE_MUL · ②를 × MID_MUL · ③을 × OUTER_MUL(숨은 그대로). 혜성 별에는 빛살을 붙이지 않는다.
+ *  폴드 피드백(10-23 "혜성이 안 보인다"): 1.5 → 1.8 · 1.4 → 1.6 · ③ ×1.3 추가 → 2차("과하다, 꼬깔콘 씌워 놓은 것 같다"): 1.3 · 1.3 · 1.15. */
+export const LIGHT_COMA_CORE_MUL = 1.3;
+export const LIGHT_COMA_MID_MUL = 1.3;
+export const LIGHT_COMA_OUTER_MUL = 1.15;
+/** 먼지 입자가 머무는 먼지 꼬리 폭 = ③ 반경 × 이 값(입자 흩뿌림·휨의 기준 폭). */
 export const LIGHT_COMET_DUST_WIDTH = 0.7;
-export const LIGHT_COMET_ION_ALPHA = 0.32;
+/** 먼지 입자 수 하한(기존 COMET_DUST_MIN 4 대신 — 2차 피드백 "과하다"). */
+export const LIGHT_COMET_DUST_MIN = 3;
+// ── 혜성 꼬리 번짐(smear — 2차 피드백 "꼬깔콘": 직선 가장자리의 삼각 그라데이션 띠가 원뿔로 읽혔다) ───────────────────────
+// 띠 스프라이트 대신 별의 ③ 바깥 번짐 스프라이트(같은 hue)를 꼬리 방향으로 등간격 N개 겹쳐 찍는다(lighter). 점 i(0 = 머리), t = i/N:
+// 반지름 = ③ 반경 × (R0 − R_SLOPE·t) · 알파 = ALPHA × (1 − t)². 각 점은 수직으로 ③ 반경 × WOBBLE × sin(i × WOBBLE_STEP + id 해시)만큼
+// 흔든다(직선 가장자리 없이 와이어리하게 — 해시 고정, 애니메이션 아님). 먼지 꼬리 = 같은 방식 DUST_N개 · 반지름 × DUST_R · 알파 × DUST_ALPHA ·
+// 길이 × DUST_LEN, 끝으로 갈수록 배경 회전 방향으로 휜다(12° 벌어짐 유지). 머리에서 겹친 알파 합(이온 + 먼지)이 CAP을 넘지 않게 계수를 줄인다(smearScale).
+export const LIGHT_COMET_SMEAR_N = 14;
+export const LIGHT_COMET_SMEAR_R0 = 0.9;
+export const LIGHT_COMET_SMEAR_R_SLOPE = 0.55;
+export const LIGHT_COMET_SMEAR_ALPHA = 0.1;
+export const LIGHT_COMET_SMEAR_WOBBLE = 0.12;
+export const LIGHT_COMET_SMEAR_WOBBLE_STEP = 1.7;
+export const LIGHT_COMET_SMEAR_DUST_N = 10;
+export const LIGHT_COMET_SMEAR_DUST_R = 1.4;
+export const LIGHT_COMET_SMEAR_DUST_ALPHA = 0.5;
+export const LIGHT_COMET_SMEAR_DUST_LEN = 0.7;
+export const LIGHT_COMET_SMEAR_CAP = 0.25;
+
+export type SmearDot = { t: number; along: number; r: number; a: number };
+/** 번짐 점들 — n개(i = 0..n−1, t = i/n), 길이 len을 따라 along = t·len, 반지름 = r3 × rMul × (R0 − R_SLOPE·t), 알파 = ALPHA × aMul × (1 − t)². */
+export function smearDots(n: number, len: number, r3: number, rMul: number, aMul: number): SmearDot[] {
+  const out: SmearDot[] = [];
+  for (let i = 0; i < n; i++) {
+    const t = i / n;
+    out.push({
+      t, along: t * len,
+      r: r3 * rMul * (LIGHT_COMET_SMEAR_R0 - LIGHT_COMET_SMEAR_R_SLOPE * t),
+      a: LIGHT_COMET_SMEAR_ALPHA * aMul * (1 - t) * (1 - t),
+    });
+  }
+  return out;
+}
+/** 머리 자리에서 겹친 알파 합 — 점마다 a × (1 − d/r)²(③ 스프라이트의 감쇠 모양, d = 머리까지 거리). */
+export function smearHeadSum(dots: readonly SmearDot[]): number {
+  let s = 0;
+  for (const d of dots) if (d.r > 0 && d.along < d.r) { const u = 1 - d.along / d.r; s += d.a * u * u; }
+  return s;
+}
+/** 알파 계수 — 머리 합(이온 + 먼지)이 LIGHT_COMET_SMEAR_CAP 이하가 되게(이미 이하면 1). */
+export function smearScale(...sets: readonly (readonly SmearDot[])[]): number {
+  const s = sets.reduce((acc, d) => acc + smearHeadSum(d), 0);
+  return s > LIGHT_COMET_SMEAR_CAP ? LIGHT_COMET_SMEAR_CAP / s : 1;
+}
 /** 별자리 — 직선 한 번 · 폭(CSS px) · --muted 알파 + 그 아래 아주 옅은 빛 한 겹(폭 GLOW_W CSS px · 알파 GLOW_ALPHA · lighter — 광택 실, 지난 굵은 후광 2패스와 다름).
  *  별자리 별 ② 알파 × MID_MUL · ③ × OUTER_MUL · ① 반지름 × CORE_MUL(밝아져서 읽힌다).
  *  폴드 피드백(10-23 "별자리 선과 별을 더 강조"): 선 0.75 → 1px · 0.45 → 0.6 · 빛 한 겹 추가 · ② ×1.6 → ×2.0 · ① ×1.0 → ×1.3. */

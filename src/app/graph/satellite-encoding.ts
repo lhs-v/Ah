@@ -176,6 +176,10 @@ export const SAT_LIGHT_CORE_PX = 1.2;
 export const SAT_LIGHT_BLOOM_MIN_PX = 3;
 export const SAT_LIGHT_BLOOM_MAX_PX = 6;
 export const SAT_LIGHT_BLOOM_ALPHA = 0.5;
+/** 위성 꼬리(2차 피드백 "꼬깔콘" — 띠 대신 번짐 겹침): 빛점 번짐 스프라이트 N개 · 머리 알파(× (1 − t)²) · 끝으로 반지름이 줄어드는 비율. 길이는 satTailGeom. */
+export const SAT_LIGHT_TAIL_N = 6;
+export const SAT_LIGHT_TAIL_ALPHA = 0.3;
+export const SAT_LIGHT_TAIL_SHRINK = 0.5;
 /** 레포 번짐이 MAX에 닿는 stars 자릿수(log10(1+stars) = 5 → 10만 ★). */
 export const SAT_LIGHT_STARS_DECADES = 5;
 

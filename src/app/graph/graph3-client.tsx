@@ -60,9 +60,11 @@ import {
   LIGHT_OUTER_R, LIGHT_OUTER_ALPHA, LIGHT_INFLUENCE_ADD, lightSpread, LIGHT_SKY_TINT, LIGHT_SELECT_RING_W, LIGHT_SELECT_RING_ALPHA,
   LIGHT_COMA_CORE_MUL, LIGHT_COMA_MID_MUL, LIGHT_CST_MID_MUL, LIGHT_CST_OUTER_MUL,
   LIGHT_SPIKE_W, LIGHT_SPIKE_LEN_LONG, LIGHT_SPIKE_LEN_SHORT, LIGHT_SPIKE_SPRITE_W, LIGHT_SPIKE_SPRITE_H,
-  LIGHT_COMET_ION_WIDTH, LIGHT_COMET_DUST_WIDTH, LIGHT_CST_LINE_W, LIGHT_CST_LINE_ALPHA,
+  LIGHT_COMET_DUST_WIDTH, LIGHT_CST_LINE_W, LIGHT_CST_LINE_ALPHA,
   LIGHT_RESIDUAL_CORE_R, LIGHT_RESIDUAL_CORE_MAX_PX, LIGHT_RESIDUAL_CORE_WHITE, LIGHT_RESIDUAL_MID_SAT,
-  LIGHT_SPIKE_ALPHA, LIGHT_COMA_OUTER_MUL, LIGHT_COMET_ION_ALPHA, LIGHT_CST_GLOW_W, LIGHT_CST_GLOW_ALPHA, LIGHT_CST_CORE_MUL, LIGHT_TWINKLE_AMP,
+  LIGHT_COMET_DUST_MIN, LIGHT_COMET_SMEAR_N, LIGHT_COMET_SMEAR_WOBBLE, LIGHT_COMET_SMEAR_WOBBLE_STEP,
+  LIGHT_COMET_SMEAR_DUST_N, LIGHT_COMET_SMEAR_DUST_R, LIGHT_COMET_SMEAR_DUST_ALPHA, LIGHT_COMET_SMEAR_DUST_LEN, smearDots, smearScale,
+  LIGHT_SPIKE_ALPHA, LIGHT_COMA_OUTER_MUL, LIGHT_CST_GLOW_W, LIGHT_CST_GLOW_ALPHA, LIGHT_CST_CORE_MUL, LIGHT_TWINKLE_AMP,
 } from "@/graph/fx-scale";
 import { bakeNebula, nebulaTint, towardWhite, mixHex, coldestHue, type NebulaBake, type NebulaStar } from "@/graph/nebula";
 import { BottomSheet, type SheetStage } from "./bottom-sheet";
@@ -87,7 +89,7 @@ import {
   SAT_TAIL_SPRITE_H,
   type SatShape,
   type SatKind, SAT_LIGHT_ORBIT_GAP_PX, SAT_LIGHT_DIR, SAT_LIGHT_PERIOD_MS, SAT_LIGHT_MAX_PER_KIND,
-  SAT_LIGHT_CORE_PX, SAT_LIGHT_BLOOM_ALPHA, satLightLen, satLightBloomPx,
+  SAT_LIGHT_CORE_PX, SAT_LIGHT_BLOOM_ALPHA, satLightLen, satLightBloomPx, SAT_LIGHT_TAIL_N, SAT_LIGHT_TAIL_ALPHA, SAT_LIGHT_TAIL_SHRINK,
 } from "./satellite-encoding";
 import { cometColor, COMET_DUST_ALPHA, COMET_TAIL_BEND } from "./comet-color";
 import { topAreaLabels, showsAreaKey, areaCountsFromNodes, type AreaCount } from "@/graph/area-legend";
@@ -2782,22 +2784,62 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       const toDev = T.a; // 그래프 단위 → device px(회전 없는 변환)
       const L = Math.min(2 * rW * (COMET_ION_LEN_BASE + COMET_ION_LEN_SPEED * norm) * toDev, 2 * rW * COMET_LEN_MAX_DIAM * dpr);
       if (L < COMET_TAIL_MIN_PX * dpr) continue;
-      // 시작 폭: 시안 ?stars=light면 ③ 바깥 번짐 반경(r × LIGHT_OUTER_R) 기준 — 꼬리가 번짐에서 나온다. 아니면 코어 반지름 기준.
-      const Wi = (lightStars ? rW * LIGHT_OUTER_R * LIGHT_COMET_ION_WIDTH : rW * COMET_ION_WIDTH) * toDev;
+      const Wi = rW * COMET_ION_WIDTH * toDev;
       // 머리 화면 좌표(device px) · 꼬리 방향 = 머리 방향의 반대(변환을 거친 화면 방향).
       const sx = T.a * x + T.c * y + T.e, sy = T.b * x + T.d * y + T.f;
       if (sx < -L || sy < -L || sx > cw + L || sy > ch + L) continue; // 화면 밖
       const ux = -head.x, uy = -head.y;
       const ang = Math.atan2(T.b * ux + T.d * uy, T.a * ux + T.c * uy);
       const band = COMET_SPRITE_H / COMET_SPRITE_BAND; // 스프라이트 띠 높이(BAND)가 폭으로 오게
+      if (lightStars) {
+        // 시안 ?stars=light(2차 피드백 "꼬깔콘"): 띠 스프라이트 대신 별의 ③ 바깥 번짐 스프라이트(같은 앵커 hue)를 꼬리 방향으로 겹쳐 찍는 번짐.
+        //   먼지(N = LIGHT_COMET_SMEAR_DUST_N, 휜 곡선 · split 벌어짐) 먼저, 이온(N = LIGHT_COMET_SMEAR_N, 곧게) 위에. 점마다 수직 흔들림(id 해시 고정).
+        //   머리 겹침 합 ≤ LIGHT_COMET_SMEAR_CAP(smearScale). 매 프레임 그라데이션 없음 — 아틀라스 ③ 칸 drawImage만.
+        const r3 = rW * LIGHT_OUTER_R * toDev; // ③ 반경(device px)
+        const Ld = L * LIGHT_COMET_SMEAR_DUST_LEN, W = rW * LIGHT_OUTER_R * LIGHT_COMET_DUST_WIDTH * toDev;
+        const ion = smearDots(LIGHT_COMET_SMEAR_N, L, r3, 1, 1);
+        const dust = smearDots(LIGHT_COMET_SMEAR_DUST_N, Ld, r3, LIGHT_COMET_SMEAR_DUST_R, LIGHT_COMET_SMEAR_DUST_ALPHA);
+        const k = smearScale(ion, dust);
+        const atlas = lightAtlas(n.anchorHue);
+        const P = LIGHT_SPRITE_PX;
+        const seed = jitters.get(n.id)?.phase ?? 0;
+        const wob = (i: number) => r3 * LIGHT_COMET_SMEAR_WOBBLE * Math.sin(i * LIGHT_COMET_SMEAR_WOBBLE_STEP + seed);
+        ctx.setTransform(Math.cos(ang + split), Math.sin(ang + split), -Math.sin(ang + split), Math.cos(ang + split), sx, sy); // 지역 x = 바깥, +y = 회전 방향 접선
+        dust.forEach((d, i) => {
+          if (d.a * k <= HALO_ALPHA_EPS || !(d.r > 0)) return;
+          const ly = bend * W * d.t * d.t + wob(i);
+          ctx.globalAlpha = d.a * k;
+          ctx.drawImage(atlas, 2 * P, 0, P, P, d.along - d.r, ly - d.r, d.r * 2, d.r * 2);
+        });
+        ctx.setTransform(Math.cos(ang), Math.sin(ang), -Math.sin(ang), Math.cos(ang), sx, sy);
+        ion.forEach((d, i) => {
+          if (d.a * k <= HALO_ALPHA_EPS || !(d.r > 0)) return;
+          ctx.globalAlpha = d.a * k;
+          ctx.drawImage(atlas, 2 * P, 0, P, P, d.along - d.r, wob(i) - d.r, d.r * 2, d.r * 2);
+        });
+        // 먼지 입자 — 아래 기존 규칙 그대로(수 하한만 LIGHT_COMET_DUST_MIN).
+        ctx.setTransform(Math.cos(ang + split), Math.sin(ang + split), -Math.sin(ang + split), Math.cos(ang + split), sx, sy);
+        const count = Math.min(budget, LIGHT_COMET_DUST_MIN + Math.round(COMET_DUST_SPEED * norm));
+        if (count <= 0) continue;
+        budget -= count;
+        const { dx: seedA, dy: seedB } = driftOf(n.id);
+        const s = dpr;
+        for (let q = 0; q < count; q++) {
+          const a = (((now / life) + q / count + (seedA + 3) / 6) % 1 + 1) % 1;
+          const ly = bend * W * a * a + Math.sin(q * 12.9898 + seedB) * (W / 2) * (1 - a) * COMET_DUST_SPREAD; // 12.9898 = 해시 상수(결정적 흩뿌림 — 아래와 같다)
+          ctx.globalAlpha = COMET_DUST_ALPHA * (1 - a);
+          ctx.fillRect(a * Ld - s / 2, ly - s / 2, s, s);
+        }
+        continue;
+      }
       // ① 먼지 꼬리(넓고 옅은 휜 띠, 이온에서 split만큼 벌어짐) — 이온 아래에 먼저.
-      const Ld = L * COMET_DUST_TAIL_LEN, W = (lightStars ? rW * LIGHT_OUTER_R * LIGHT_COMET_DUST_WIDTH : rW * COMET_DUST_TAIL_WIDTH) * toDev;
+      const Ld = L * COMET_DUST_TAIL_LEN, W = rW * COMET_DUST_TAIL_WIDTH * toDev;
       ctx.setTransform(Math.cos(ang + split), Math.sin(ang + split), -Math.sin(ang + split), Math.cos(ang + split), sx, sy); // 지역 x = 바깥, +y = 회전 방향 접선
       ctx.globalAlpha = COMET_DUST_TAIL_ALPHA;
       ctx.drawImage(sprites.dust, 0, -W * band / 2, Ld, W * band);
       // ② 이온 꼬리(가늘고 곧은 띠) — 인용자 반대로 곧게.
       ctx.setTransform(Math.cos(ang), Math.sin(ang), -Math.sin(ang), Math.cos(ang), sx, sy);
-      ctx.globalAlpha = lightStars ? LIGHT_COMET_ION_ALPHA : COMET_ION_ALPHA; // 시안: 혜성이 보이게 조금 세게
+      ctx.globalAlpha = COMET_ION_ALPHA;
       ctx.drawImage(sprites.ion, 0, -Wi * band / 2, L, Wi * band);
       // ③ 먼지 입자 — 먼지 꼬리 안(그 좌표계로 돌아가서). 머리 → 끝, 나이 = 진행 비율(LONG에 한 번), 위상 = id 해시.
       //   띠 안쪽(그 자리 남은 반폭의 COMET_DUST_SPREAD 안 — 휜 중심선 기준)에서만.
@@ -4156,7 +4198,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             }
             // 빛살(밝은 별 — 영향력 인용 상위 5%, 상위 2% 길게): 중심 폭 = 코어 × LIGHT_SPIKE_W · 길이 = ③ 반경(코마 확대 전) × LIGHT_SPIKE_LEN_* ·
             //   중심 알파 LIGHT_SPIKE_ALPHA. 코어 아래 층.
-            const tierL = spikeTier(n.influentialCitationCount ?? 0, spikeTh);
+            const tierL = isComet ? null : spikeTier(n.influentialCitationCount ?? 0, spikeTh); // 혜성 별에는 빛살을 붙이지 않는다(2차 피드백)
             if (tierL) {
               const L = outR0 * (tierL === "long" ? LIGHT_SPIKE_LEN_LONG : LIGHT_SPIKE_LEN_SHORT);
               drawLightSpike(ctx, drawHue, x, y, L, coreR * LIGHT_SPIKE_W, LIGHT_SPIKE_ALPHA * K);
@@ -4370,13 +4412,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
                     const a = base + spin + (ki * 2 * Math.PI) / 3 + (i * 2 * Math.PI) / count;
                     const sx = x + Math.cos(a) * orbit, sy = y + Math.sin(a) * orbit;
                     if (kind === "repo" && tailNorm != null) {
-                      const { len, width } = satTailGeom(bloomR, tailNorm);
-                      ctx.save();
-                      ctx.translate(sx, sy);
-                      ctx.rotate(satTailAngle(a));
-                      ctx.globalAlpha = SAT_TAIL_ALPHA * cstMul;
-                      ctx.drawImage(satTailSprite(), 0, -width / 2, len, width);
-                      ctx.restore();
+                      // 위성 꼬리(2차 피드백 — 띠 없앰): 빛점 번짐 스프라이트를 공전 반대 접선으로 SAT_LIGHT_TAIL_N개 겹쳐 찍는다.
+                      //   점 i = 1..N, t = i/(N+1)(빛점 자신과 끝 0을 빼고) · 반지름 번짐 × (1 − SHRINK·t) · 알파 SAT_LIGHT_TAIL_ALPHA × (1 − t)². 길이는 지금 규칙(satTailGeom).
+                      const { len } = satTailGeom(bloomR, tailNorm);
+                      const ta = satTailAngle(a), cx = Math.cos(ta), cy = Math.sin(ta);
+                      for (let ti = 1; ti <= SAT_LIGHT_TAIL_N; ti++) {
+                        const t = ti / (SAT_LIGHT_TAIL_N + 1);
+                        drawLight(ctx, atlas, 1, sx + cx * len * t, sy + cy * len * t, bloomR * (1 - SAT_LIGHT_TAIL_SHRINK * t), SAT_LIGHT_TAIL_ALPHA * (1 - t) * (1 - t) * cstMul);
+                      }
                     }
                     if (touchLayoutRef.current) satHitsRef.current.push({ id: n.id, x: sx, y: sy, rad: bloomR }); // 폴드: 위성 탭(§3.4) 히트 자리
                     drawLight(ctx, atlas, 1, sx, sy, bloomR, SAT_LIGHT_BLOOM_ALPHA * cstMul);
