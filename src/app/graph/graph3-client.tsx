@@ -40,7 +40,7 @@ import {
   NEBULA_STAGE_ALPHA, NEBULA_ALPHA_MAX, NEBULA_GRID, NEBULA_SIGMA_FRAC, NEBULA_SAT_MUL, NEBULA_LIGHT_ADD,
   spikeThresholds, spikeTier,
   COMET_BREATH_AMP, COMET_BREATH_LONGS, COMET_ION_LEN_BASE, COMET_ION_LEN_SPEED, COMET_ION_ALPHA,
-  COMET_LEN_MAX_DIAM, COMET_TAIL_MIN_PX, COMET_DUST_CAP,
+  COMET_LEN_MAX_DIAM, COMET_TAIL_MIN_PX, COMET_DUST_CAP, COMET3_BREATH_AMP,
   DUST_TILE, DUST_PER_LAYER, PARALLAX_LAYERS, VIGNETTE_ALPHA, VIGNETTE_INNER,
   CONSTELLATION_DIM_ALPHA, CONSTELLATION_NAME_ALPHA, CONSTELLATION_NAME_TRACKING, CONSTELLATION_NAME_RULE_ALPHA, CONSTELLATION_NAME_RULE_W,
   CONSTELLATION_END_GAP,
@@ -54,7 +54,7 @@ import { bakeNebula, type NebulaBake, type NebulaStar } from "@/graph/nebula";
 import { nebulaTint, mixHex, coldestHue } from "@/graph/light-color";
 import { createStarSprites, drawLight, drawStar, scintillation } from "./star-render";
 import { createSatTailSprite, drawSatellites, satInkOf } from "./satellite-render";
-import { drawCometTail } from "./comet-render";
+import { drawCometTail, drawComet3, createComet3Sprites, createCometTrailLayer } from "./comet-render";
 import { BottomSheet, type SheetStage } from "./bottom-sheet";
 import { authorLabel } from "@/graph/authors-format";
 import { LineageCard, type CardEntry } from "./lineage-card";
@@ -413,7 +413,7 @@ function paintSpiralEdge(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false }: {
+export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, cometV3 = false }: {
   graph: Graph2; initialFocusId?: string; arrive?: boolean;
   /** 관측 일지 렌즈(일지 2묶음) — 서버가 loadJournal → toLens로 싣는다. 관측 기록 순회·별자리·질문 목록의 재료. */
   journal?: JournalLens;
@@ -424,6 +424,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   layoutTouch?: boolean;
   /** TODO(시연 제거): 인용 속도 실측이 생기면 삭제 — `?comets=demo`(지도 연출 4묶음 B) 별 혜성 시연. */
   cometsDemo?: boolean;
+  /** 시안 `?comet=v3`(혜성 v3 — "그 별이 움직이는 느낌"): comet-render drawComet3 + star-render v3 머리 + 위성 꼬리 축소판. 없으면 지금 혜성. */
+  cometV3?: boolean;
 }) {
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
@@ -2431,11 +2433,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // 위성 꼬리 스프라이트(satellite-render createSatTailSprite) — 1장 캐시(매 프레임 그라데이션 없음).
   const satTailSpriteRef = useRef<HTMLCanvasElement | null>(null);
   const satTailSprite = (): HTMLCanvasElement => (satTailSpriteRef.current ??= createSatTailSprite());
-  // 코마 숨(±COMET_BREATH_AMP, 주기 LONG × COMET_BREATH_LONGS, 위상 = id 해시) — 움직임 줄이기면 1.
+  // 혜성 v3 시안(`?comet=v3`): 앞 점·자취 스프라이트(hue별 캐시)와 잔상 레이어(매듭·먼지만) — 각각 지도 인스턴스 하나에 하나.
+  const comet3Sprites = useMemo(() => createComet3Sprites(), []);
+  const cometTrailLayer = useMemo(() => createCometTrailLayer(), []);
+  // 코마 숨(±COMET_BREATH_AMP — v3는 ±COMET3_BREATH_AMP, 주기 LONG × COMET_BREATH_LONGS, 위상 = id 해시) — 움직임 줄이기면 1.
   const cometBreath = (id: string, now: number): number => {
     if (reducedMotion) return 1;
     const phase = ((jitters.get(id)?.phase ?? 0));
-    return 1 + COMET_BREATH_AMP * Math.sin((2 * Math.PI * now) / (MOTION.LONG * COMET_BREATH_LONGS) + phase);
+    return 1 + (cometV3 ? COMET3_BREATH_AMP : COMET_BREATH_AMP) * Math.sin((2 * Math.PI * now) / (MOTION.LONG * COMET_BREATH_LONGS) + phase);
   };
   const drawCometTails = (ctx: CanvasRenderingContext2D) => {
     cometTailDirRef.current.clear(); // 이 프레임 꼬리 방향(코마 활꼴이 읽는다) — 아래에서 다시 채운다
@@ -2445,6 +2450,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     const cw = ctx.canvas.width, ch = ctx.canvas.height;
     const now = performance.now();
     let budget = reducedMotion ? 0 : COMET_DUST_CAP;
+    // v3: 잔상 레이어 프레임 머리(비우거나 KEEP만 남기고 지움) — 매듭·먼지는 여기에, 끝에서 main에 한 장.
+    const trail = cometV3 ? cometTrailLayer.begin(ctx, now, reducedMotion) : null;
     for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
       if (!comets.ids.has(n.id) || absorbedHiddenRef.current.has(n.id) || !nodeVisible(n)) continue;
       if (replaying && replayHiddenRef.current.has(n.id)) continue;
@@ -2475,11 +2482,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       const ux = -head.x, uy = -head.y;
       const ang = Math.atan2(T.b * ux + T.d * uy, T.a * ux + T.c * uy);
       // 꼬리 한 벌(comet-render drawCometTail — 번짐 먼지·이온 + 먼지 입자). 입자 총량 ≤ COMET_DUST_CAP(움직임 줄이기면 0).
-      budget -= drawCometTail(ctx, lightAtlas(n.anchorHue), {
+      //   v3(`?comet=v3`): drawComet3 — 번짐 꼬리·자취(main) + 매듭·스쳐 가는 먼지(잔상 레이어).
+      const tp = {
         sx, sy, ang, len: L, rW, toDev, norm, now, reduced: reducedMotion,
         seed: jitters.get(n.id)?.phase ?? 0, drift: driftOf(n.id), dpr, dustBudget: budget,
-      });
+      };
+      budget -= trail
+        ? drawComet3(ctx, trail, lightAtlas(n.anchorHue), comet3Sprites, { ...tp, hue: n.anchorHue })
+        : drawCometTail(ctx, lightAtlas(n.anchorHue), tp);
     }
+    if (trail) cometTrailLayer.end(ctx);
   };
   // ── 확대 단계 페이드(§2): 줌이 Z1·Z2 문턱을 넘나들 때 수준을 SHORT·표준 이징으로(움직임 줄이기 = MICRO). 프레임 머리(pre)에서 한 번 —
   //   z1 = 눈금 크롬(섹터·링·연도·코어 윤곽)·태스크 라벨·앵커 안 상위 인용 별 라벨, z2 = 그 밖 별 라벨, nebula = 성운 알파(NEBULA_STAGE_ALPHA — Z0 1 · Z1 0.5 · Z2 0,
@@ -3779,7 +3791,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             x, y, r, gs: globalScale, hue: drawHue,
             k: Math.min(1, alpha / natural), bright, mine: mySky.has(n.id) || n.highlightCount > 0,
             inside, caught: cst?.caught ?? 0,
-            comet: isComet ? { breath: cometBreath(n.id, nowMs), tail: cometTailDirRef.current.get(n.id) } : null,
+            comet: isComet ? {
+              breath: cometBreath(n.id, nowMs), tail: cometTailDirRef.current.get(n.id),
+              front: cometV3 ? comet3Sprites.front(drawHue) : null, // v3 머리(늘어난 코어·앞 점) — 방향 있을 때만 star-render가 쓴다
+            } : null,
             spike: spikeTier(n.influentialCitationCount ?? 0, spikeTh),
             role: role ? { hue: role, m: Math.min(1, ringAlpha * ringDecay) } : null,
             tw: scintillation(nowMs, n.id, inside, reducedMotion),
@@ -3885,6 +3900,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               phase0: jitters.get(n.id)?.phase ?? 0, repoPeriodMs: satOrbitPeriodMs(tailV, satTails.max),
               now: performance.now(), reduced: reducedMotion,
               tailNorm: tailV != null ? Math.log1p(tailV) / Math.log1p(satTails.max) : null, tailSprite: satTailSprite(),
+              tail3: cometV3 ? { wake: comet3Sprites.wake(SAT_COLOR), atlas: lightAtlas(SAT_COLOR) } : null, // v3 위성 꼬리 축소판
               ink: satInk(), hostHue: drawHue,
               dim: cst ? 1 - (1 - CONSTELLATION_DIM_ALPHA) * cst.dim : 1, // 별자리 밖 별의 위성도 같이 눌린다
             });

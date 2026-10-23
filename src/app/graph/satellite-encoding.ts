@@ -109,6 +109,16 @@ export const SAT_TAIL_ALPHA = 0.35;
 export const SAT_TAIL_SPRITE_W = 64;
 export const SAT_TAIL_SPRITE_H = 16;
 
+/** 혜성 v3 시안(`?comet=v3`) — 위성 꼬리 = 별 혜성과 같은 문법의 축소판(먼지 없음): 글리프 뒤 짧은 자취(길이 위성 반경 × WAKE_LEN · 폭 × WAKE_W → 0 ·
+ *  알파 WAKE_ALPHA → 0, 혜성 자취 스프라이트를 SAT_COLOR로) + 매듭 1개(② 칸 반경 위성 반경 × KNOT_R · 알파 KNOT_ALPHA × (1 − t) · 머리 쪽 페이드인
+ *  fx-scale COMET3_KNOT_FADE_IN)가 satTailGeom 길이를 motion SAT_KNOT_FLOW_MS에 흘러간다. 움직임 줄이기면 매듭은 KNOT_STILL_T 자리에 정지. 전부 lighter. */
+export const SAT3_WAKE_LEN = 6;
+export const SAT3_WAKE_W = 0.9;
+export const SAT3_WAKE_ALPHA = 0.5;
+export const SAT3_KNOT_R = 1;
+export const SAT3_KNOT_ALPHA = 0.3;
+export const SAT3_KNOT_STILL_T = 0.4;
+
 /** 꼬리 기하(그래프 단위) — rad = 위성 반경(satRadius 결과), norm = 정규화 스타 속도(0..1, 범위 밖은 자른다). */
 export function satTailGeom(rad: number, norm: number): { len: number; width: number } {
   const d = 2 * rad;

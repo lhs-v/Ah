@@ -252,6 +252,63 @@ export const COMET_DUST_CAP = 200;
 /** 입자가 먼지 꼬리 안쪽에 머무는 폭(그 자리 남은 반폭 대비). */
 export const COMET_DUST_SPREAD = 0.8;
 
+// ── 혜성 v3 시안(`?comet=v3` — 사용자 2026-10-23 "딱 그 별이 움직이는 느낌") ──────────────────────────────────────────
+// 네 가지 운동 단서가 한 방향(cometHeading 머리 = 인용자 쪽)을 가리킨다: ① 장노출 유성 — 코어가 진행 방향으로 늘어나고 앞 가장자리가 가장 밝다 ·
+// ② trail renderer — 꼬리 안 밝은 매듭이 뒤로 흘러간다 · ③ Wind Map — 잔상 · ④ 워프 스타필드 — 주변 먼지가 뒤로 스쳐 간다.
+// 전부 lighter · hue = 앵커(같은 hue의 변주 — light-color). 방향이 없으면 지금 코마(LIGHT_COMA_*)만. 렌더 comet-render(꼬리·자취·매듭·먼지·잔상) ·
+// star-render(늘어난 코어·앞 점). "코어"는 그 별의 ① 코어 반지름(LIGHT_CORE_R · 화면 상한 LIGHT_CORE_MAX_PX) × CORE_MUL.
+/** 머리 — ① 코어 확대 없음(머리가 작고 또렷해야 빠르다) · 진행 방향으로 × STRETCH(타원) · 중심을 앞쪽으로 코어 × SHIFT ·
+ *  ② 중간 번짐 × MID_MUL(정원 — 코마) · ③ 바깥 × OUTER_MUL(키우지 않음). */
+export const COMET3_CORE_MUL = 1;
+export const COMET3_CORE_STRETCH = 1.45;
+export const COMET3_CORE_SHIFT = 0.25;
+export const COMET3_MID_MUL = 1.2;
+export const COMET3_OUTER_MUL = 1;
+/** 앞 가장자리 점("앞이 밝다" — 활꼴 대신): 별 중심에서 앞쪽 코어 × AT(늘어난 코어의 평탄부 끝) · 반지름 코어 × R · 알파 · 흰 쪽(towardWhite). */
+export const COMET3_FRONT_AT = 1;
+export const COMET3_FRONT_R = 0.45;
+export const COMET3_FRONT_ALPHA = 0.9;
+export const COMET3_FRONT_WHITE = 0.8;
+/** 숨 — 코마(①②) 알파 ±AMP(지금 COMET_BREATH_AMP보다 작게 — 머리는 달리는 것이지 숨 쉬는 것이 아니다). 주기는 지금 그대로. */
+export const COMET3_BREATH_AMP = 0.06;
+/** 바로 뒤의 또렷한 자취(wake — 유성의 짧은 자취, 고정·흐름 없음·잔상 없음): 길이 코어 × LEN · 폭 코어 × W → 0 · 알파 ALPHA → 0 ·
+ *  색 = hue를 흰 쪽으로 WHITE · 스프라이트 1장(텍스처 px — 길이 · 높이 · 가장자리 blur). */
+export const COMET3_WAKE_LEN = 6;
+export const COMET3_WAKE_W = 0.9;
+export const COMET3_WAKE_ALPHA = 0.5;
+export const COMET3_WAKE_WHITE = 0.45;
+export const COMET3_WAKE_SPRITE_W = 128;
+export const COMET3_WAKE_SPRITE_H = 16;
+export const COMET3_WAKE_BLUR_PX = 1;
+/** 번짐 꼬리(지금 흐름 유지 — COMET_FLOW_MS·흔들림·페이드인, 길이 규칙 LIGHT_COMET_LEN_MUL): 점 반지름 ③ × R0 → R0 − R_SLOPE(머리 → 끝) · 알파 ALPHA
+ *  (× (1 − t)² · 머리 밝힘 — smearDots). 먼지 꼬리(넓고 휜 것)는 없다(성운처럼 보였다). */
+export const COMET3_SMEAR_R0 = 0.6;
+export const COMET3_SMEAR_R_SLOPE = 0.4;
+export const COMET3_SMEAR_ALPHA = 0.07;
+/** 매듭(knot — 꼬리 안 밝은 번짐, ② 칸): N개 등간격, 꼬리 흐름과 같은 위상으로 뒤로 흘러 끝에서 사라지고 머리에서 새로 난다 ·
+ *  반지름 ③ × R · 알파 ALPHA × (1 − t) × 머리 쪽 FADE_IN 구간(t) 페이드인. 잔상 레이어에 그린다. */
+export const COMET3_KNOT_N = 3;
+export const COMET3_KNOT_R = 0.35;
+export const COMET3_KNOT_ALPHA = 0.22;
+export const COMET3_KNOT_FADE_IN = 0.3;
+/** 스쳐 가는 먼지(패럴랙스 — 잔상 레이어): 머리 앞 ③ × FROM에서 나서 꼬리 쪽 ③ × TO까지 수명 motion COMET_DUST_PASS_MS에 지나가며 사라진다 ·
+ *  1 CSS px · 진행선에서 수직 ±③ × SPREAD 안(지날 때마다 다른 자리 — 해시) · 알파 ALPHA → 0 · 혜성당 MIN + (MAX − MIN) × 정규화 속도(반올림), 상한 MAX ·
+ *  한 프레임 자국 길이 상한(수명 비율 — 탭 복귀 등 긴 프레임 간격에 줄이 길게 그어지지 않게) · 색 = hue를 흰 쪽으로 WHITE. */
+export const COMET3_DUST_FROM = 2.5;
+export const COMET3_DUST_TO = 6;
+export const COMET3_DUST_SPREAD = 0.8;
+export const COMET3_DUST_ALPHA = 0.35;
+export const COMET3_DUST_MIN = 2;
+export const COMET3_DUST_MAX = 3;
+export const COMET3_DUST_STREAK_MAX = 0.05;
+export const COMET3_DUST_WHITE = 0.45;
+/** 잔상(Wind Map) — 혜성 전용 오프스크린 레이어(매듭·먼지만)를 프레임마다 이 비율만 남기고 지운다. 카메라가 움직이면(화면 좌표가 어긋나니) 비운다.
+ *  매듭은 느려서 거의 제자리에 쌓이므로 프레임 알파 × (1 − KEEP)로 그려 정상 상태가 KNOT_ALPHA가 되게 한다(먼지는 그대로 — 빠르니 꼬리가 남는다). */
+export const COMET_TRAIL_KEEP = 0.88;
+/** 카메라 "움직였다" 문턱 — 변환 배율 차 · 평행이동 차(device px). 넘으면 잔상 레이어를 비운다. */
+export const COMET_TRAIL_MOVED_SCALE = 1e-4;
+export const COMET_TRAIL_MOVED_PX = 0.5;
+
 // ── 배경 시차(§4.2 배경 — 2층 별가루) ─────────────────────────────────────────────────
 /** 별가루 타일 한 변(CSS px 텍스처) · 층당 점 수(2층 = 300). */
 export const DUST_TILE = 512;
