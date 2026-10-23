@@ -94,7 +94,8 @@ export const CONSTELLATION_GLOW_W_MUL = 4;
 export const CONSTELLATION_GLOW_ALPHA_MUL = 0.25;
 /** 별 앞에서 끊김(성도 관습 — 선이 별을 관통하지 않는다): 간선 양 끝을 그 별의 화면 반지름 + GAP.inner × 이 값만큼 안쪽에서 시작·끝. */
 export const CONSTELLATION_END_GAP = 0.5;
-/** 질문 간 흐름(앞 질문 중심 → 이 별자리 중심 곡선 1줄, constellation.ts lineageFlow) — 알파 · 선 폭(CSS px) · 점선 한 칸(CSS px, 흐름 주기 LONG에 두 칸). */
+/** 질문 간 흐름(앞 질문 중심 → 이 별자리 중심 곡선 1줄, constellation.ts lineageFlow) — 알파 · 선 폭(CSS px) · 점선 한 칸(CSS px, 흐름 주기 LONG에 두 칸).
+ *  이월: 사용자 2026-10-23 "지금은 필요 없다, 나중에" — 지금은 그리지 않는다. 되살릴 때를 위해 수치는 보존. */
 export const FLOW_ALPHA = 0.25;
 export const FLOW_W = 1.5;
 export const FLOW_DASH = 4;

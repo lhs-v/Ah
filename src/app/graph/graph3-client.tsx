@@ -31,9 +31,8 @@ import {
 } from "@/graph/motion";
 import { recentCiters, headingFrom } from "@/graph/comet-heading";
 import {
-  constellationStyle, constellationName, constellationTitle, buildConstellation, constellationTree, constellationStep, pickNameSpot, lineageFlow,
-  trimSegment,
-  type ConstellationTree, type LineageFlow,
+  constellationStyle, constellationTitle, buildConstellation, constellationTree, constellationStep, pickNameSpot, trimSegment,
+  type ConstellationTree,
 } from "@/graph/constellation";
 import { tourReducer, tourInit, tourOrder, tourTimes, tourLook } from "@/graph/tour";
 import {
@@ -45,7 +44,7 @@ import {
   COMET_DUST_MIN, COMET_DUST_SPEED, COMET_DUST_CAP, COMET_DUST_SPREAD,
   COMET_SPRITE_W, COMET_SPRITE_H, COMET_SPRITE_BAND, COMET_SPRITE_BLUR_PX,
   DUST_TILE, DUST_PER_LAYER, PARALLAX_LAYERS, VIGNETTE_ALPHA, VIGNETTE_INNER,
-  CONSTELLATION_DIM_ALPHA, FLOW_ALPHA, FLOW_W, FLOW_DASH, FLOW_LABEL_OFFSET, CONSTELLATION_NAME_ALPHA, CONSTELLATION_NAME_TRACKING,
+  CONSTELLATION_DIM_ALPHA, CONSTELLATION_NAME_ALPHA, CONSTELLATION_NAME_TRACKING,
   CONSTELLATION_GLOW_W_MUL, CONSTELLATION_GLOW_ALPHA_MUL, CONSTELLATION_END_GAP,
   RIPPLE_RADIUS, RIPPLE_ALPHA, RIPPLE_W, FALL_GLOW_RADIUS, FALL_GLOW_ALPHA, FALL_GLOW_FLASH, FALL_RING_RADIUS, FALL_RING_ALPHA,
   CORE_BAND_ALPHA, CORE_BAND_WIDTH, CORE_BAND_RADIUS, CORE_BAND_SPEED, EDGE_FLOW_DASH, LABEL_HALO_ALPHA, LABEL_HALO_W,
@@ -2236,8 +2235,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // ── 별자리 그리기(§1): 잇는 선 = 그 질문 별들의 최소 신장 트리, 그리는 순서 = 트리 BFS(constellation.ts constellationTree).
   //   BFS j번째 별의 선(부모 → 그 별)은 [(j-1)·step, j·step]에 그려지고 그 별은 j·step에 잡힌다(별당 간격 = LONG/n, 최소 TOUR_STEP_MIN_MS).
   //   선 = --text **빛나는 실선**(넓은 빛 lighter + 가는 선 — fx-scale CONSTELLATION_GLOW_*), 양 끝은 별 앞에서 끊긴다(trimSegment —
-  //   별 반지름 + GAP.inner × CONSTELLATION_END_GAP), 알파·폭은 밝기 정규화(constellationStyle). 다 그린 뒤 이어진 앞 질문이 문턱을 넘으면 **흐름 하나**(lineageFlow —
-  //   앞 질문 중심 → 이 별자리 중심 곡선, 흐르는 점선, SHORT 페이드). 트리는 (질문·모드·포함 별 수)가 같으면 캐시 — 모드 전이 중(좌표 lerp)엔 캐시하지 않는다.
+  //   별 반지름 + GAP.inner × CONSTELLATION_END_GAP), 알파·폭은 밝기 정규화(constellationStyle). 질문 간 흐름(lineageFlow)은 이월(그리지 않음).
+  //   트리는 (질문·모드·포함 별 수)가 같으면 캐시 — 모드 전이 중(좌표 lerp)엔 캐시하지 않는다.
   const nodeById = useMemo(() => new Map((graph.nodes as (G2Node & { x?: number; y?: number })[]).map((n) => [n.id, n])), [graph]);
   const cStep = (n: number) => constellationStep(n, tt.draw, TOUR_STEP_MIN_MS);
   const mstRef = useRef<(ConstellationTree & { key: string }) | null>(null);
@@ -2257,26 +2256,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     if (modeTransitionRef.current == null) mstRef.current = tree;
     return tree;
   };
-  // 질문 간 흐름 재료 — 앞 질문마다 쌍 + 이름. 중심은 매 프레임 지금 좌표로(lineageFlow).
-  const flowThreads = useMemo(
-    () => (constellation?.threads ?? []).flatMap((t) => { const s = lensById.get(t.from); return s ? [{ ...t, name: constellationName(s) }] : []; }),
-    [constellation, lensById],
-  );
-  /** 별 id들의 지금 좌표 무게중심(보이는 것만). 없으면 null. */
-  const centroidOf = (ids: readonly string[]): { x: number; y: number } | null => {
-    const hidden = absorbedHiddenRef.current;
-    let sx = 0, sy = 0, m = 0;
-    for (const id of ids) {
-      const n = nodeById.get(id);
-      if (!n || n.x == null || n.y == null || hidden.has(id) || !visibleIds.has(id)) continue;
-      sx += n.x; sy += n.y; m++;
-    }
-    return m > 0 ? { x: sx / m, y: sy / m } : null;
-  };
-  const flowRef = useRef<{ flow: LineageFlow; k: number } | null>(null); // 이번 프레임 흐름(pre가 적고 post 라벨이 읽는다)
   const drawConstellation = (ctx: CanvasRenderingContext2D, gs: number) => {
     const c = constellation;
-    flowRef.current = null;
     if (!c || c.stars.length === 0) return;
     const now = performance.now();
     const tree = treeOf(c);
@@ -2320,29 +2301,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     ctx.lineWidth = look.lineWidth / gs;
     ctx.globalAlpha = look.lineAlpha;
     ctx.stroke(path);
-    // 질문 간 흐름 하나(문턱을 넘는 가장 굵은 앞 질문만 — 앞 질문의 별은 따로 그리지 않는다, 지도에 이미 있다).
-    if (flowThreads.length > 0) {
-      const drawn = (tree.seq.length - 1) * step;
-      const k = reducedMotion ? 1 : Math.max(0, Math.min(1, (el - drawn) / (mo.SHORT || mo.MICRO)));
-      const centroids = new Map<string, { x: number; y: number }>();
-      const me = centroidOf(tree.seq);
-      if (me) centroids.set(c.sid, me);
-      for (const t of flowThreads) { const p = centroidOf(lensById.get(t.from)?.paperIds ?? []); if (p) centroids.set(t.from, p); }
-      const flow = lineageFlow({ id: c.sid, starCount: c.stars.length }, flowThreads, centroids);
-      if (flow && k > 0) {
-        flowRef.current = { flow, k };
-        const q = flow.curve;
-        ctx.lineWidth = FLOW_W / gs;
-        ctx.setLineDash([FLOW_DASH / gs, FLOW_DASH / gs]);
-        // 앞 질문 → 이 질문 방향으로 흐른다(음수 증가 = 경로 순방향, 주기 LONG에 두 칸).
-        ctx.lineDashOffset = reducedMotion ? 0 : -((now % MOTION.LONG) / MOTION.LONG) * ((FLOW_DASH * 2) / gs);
-        ctx.globalAlpha = FLOW_ALPHA * k;
-        ctx.beginPath();
-        ctx.moveTo(q.x0, q.y0);
-        ctx.quadraticCurveTo(q.cx, q.cy, q.x1, q.y1);
-        ctx.stroke();
-      }
-    }
+    // (질문 간 흐름 — 앞 질문 중심 → 이 별자리 중심 곡선·라벨 — 은 그리지 않는다. 이월: 사용자 2026-10-23 "지금은 필요 없다, 나중에".
+    //  계산 함수 constellation.ts lineageFlow·테스트·fx-scale FLOW_* 수치는 보존 — 되살릴 때 여기서 부른다.)
     ctx.restore();
   };
   // ── 점화 파동(§4.2 점화): 선택한 별에서 동심원 파동 1회(MEDIUM, 반경 코어×RIPPLE_RADIUS, 알파 RIPPLE_ALPHA→0) → 조상·후손이 거리 순 스태거(홉당 SHORT/2).
@@ -2689,10 +2649,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // ── 별자리 이름(성도 글씨): 트리 무게중심에서 가장 가까운 빈 자리(별 없는 쪽)에 질문 라벨을
   //   FS_BADGE·자간 CONSTELLATION_NAME_TRACKING em·--text 알파 CONSTELLATION_NAME_ALPHA로. 자리 = constellation.ts pickNameSpot(무게중심에서
   //   FS_BADGE×2 간격 고리 × 12방, 가까운 고리부터 — 라벨 상자가 어느 별(반지름 + GAP.inner/2 여유)과도 겹치지 않는 첫 자리, 지난 자리가 비었으면 그대로).
-  //   흐름이 있으면 그 꼬리(앞 질문 중심) 옆에 `← 앞 질문 · 인용 n`(--muted, 같은 글씨 규칙 — 곡선에서 FS_BADGE×FLOW_LABEL_OFFSET 띄운 점부터 같은 고리 탐색).
-  //   트리를 다 그린 뒤 SHORT에 나타난다. 화면 좌표(post 층 — 별·간선 위).
+  //   초기 성도는 `초기 성도 · n편`(constellationTitle — 선이 없으니 곧바로). 트리를 다 그린 뒤 SHORT에 나타난다. 화면 좌표(post 층 — 별·간선 위).
   const nameSpotRef = useRef<{ sid: string; ring: number; dir: number } | null>(null);
-  const flowSpotRef = useRef<{ key: string; ring: number; dir: number } | null>(null);
   const drawConstellationName = (ctx: CanvasRenderingContext2D) => {
     const c = constellation;
     const tree = mstRef.current;
@@ -2737,22 +2695,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     ctx.globalAlpha = CONSTELLATION_NAME_ALPHA * k;
     ctx.fillStyle = cssRef.current.text;
     ctx.fillText(text, p.x, p.y);
-    // 질문 간 흐름 라벨(꼬리 쪽): 곡선 시작점에서 휜 쪽의 반대(진행 방향 오른쪽)로 FS_BADGE×FLOW_LABEL_OFFSET 띄운 점부터 빈 자리.
-    const fl = flowRef.current;
-    if (fl) {
-      const q = fl.flow.curve;
-      const s0 = toScreen(q.x0, q.y0), sc = toScreen(q.cx, q.cy);
-      const tx = sc.x - s0.x, ty = sc.y - s0.y, tl = Math.hypot(tx, ty) || 1;
-      const off = FS_BADGE * FLOW_LABEL_OFFSET;
-      const ax = s0.x + (ty / tl) * off, ay = s0.y - (tx / tl) * off;
-      const key = `${fl.flow.from}>${fl.flow.to}`;
-      const fp = flowSpotRef.current;
-      const s = pickNameSpot(ax, ay, ctx.measureText(fl.flow.label).width, h, gap, blockers, fp && fp.key === key ? fp : null);
-      flowSpotRef.current = { key, ring: s.ring, dir: s.dir };
-      ctx.globalAlpha = CONSTELLATION_NAME_ALPHA * Math.min(k, fl.k);
-      ctx.fillStyle = cssRef.current.muted;
-      ctx.fillText(fl.flow.label, s.x, s.y);
-    }
+    // (질문 간 흐름 라벨 `← 앞 질문 · 인용 n`은 이월 — 사용자 2026-10-23 "지금은 필요 없다, 나중에". lineageFlow 보존.)
     ctx.restore();
   };
 
@@ -3596,7 +3539,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           canvasCssRef.current = { w: ctx.canvas.clientWidth, h: ctx.canvas.clientHeight }; // 첫 카메라 줌 계산용
           if (mode === "cluster" && modeTransitionRef.current == null) drawClusterPoles(ctx, globalScale); // 앵커 극점 라벨(월드 좌표 — 전이 중엔 숨김)
           drawRipple(ctx, globalScale); drawFallGlow(ctx, globalScale); // fx 점화 파동·낙하 잔광(월드 좌표, 별 위 층)
-          drawConstellationName(ctx); // 별자리 이름·질문 간 흐름 라벨(성도 글씨, 화면 좌표)
+          drawConstellationName(ctx); // 별자리 이름(성도 글씨, 화면 좌표)
           drawDock(ctx); drawHoverTicker(ctx);
         }}
         // 상시화(§3.1): renderData가 하중 cites뿐이라 링크를 무조건 커스텀 렌더(상시 잉크 = tier==="load").

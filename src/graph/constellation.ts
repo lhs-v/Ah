@@ -98,6 +98,7 @@ export function buildConstellation(
 }
 
 // ── 질문 간 흐름(사용자 피드백 — 인용 쌍 직선 대신 흐름 하나) ─────────────────────────────
+// 이월: 사용자 2026-10-23 "지금은 필요 없다, 나중에" — 지도는 더 이상 부르지 않는다(곡선·라벨 렌더 제거). 함수·테스트는 되살릴 때를 위해 보존.
 /** 문턱 — 인용 쌍 수 ≥ FLOW_MIN_PAIRS 이거나, 이 별자리 별 중 앞 질문의 별을 인용하는 별의 비율 ≥ FLOW_MIN_SHARE. */
 export const FLOW_MIN_PAIRS = 5;
 export const FLOW_MIN_SHARE = 0.2;

@@ -76,7 +76,7 @@ UI motion: 디즈니 12원칙 → Willenskomer "UI Animation Principles"·Val He
 시안 브랜치 `prototype/graph-fx`, `?fx=` 둘 — **A "밤하늘"**(§4.2 전부: 후광·스파이크·파티클 혜성·공전·파동·시차 배경) · **B "관측소"**(절제: 후광·흐르는 간선·파동만, 파티클·스파이크·시차 없음). 둘 다 §1 순회·별자리와 §4.1 시간 표를 공유한다. 폴드(펼침·커버)와 데스크톱에서 사용자가 고른다. 레이아웃(§3)은 별도 시안 `?layout=touch`(칩 줄·아래 시트)로 폴드에서 본다. 고른 뒤 정식은 플래그 없이 하나.
 
 ## 6. 이월
-시야 가장자리의 별(이번 주 추천 5편을 지도 가장자리에) · 미확인 천체(못 찾은 ref를 별자리 끝에) — 추천·인박스를 지도로 잇는 다음 묶음. 질문 하나가 다른 Code 창과 섞이는 문제(`context.conversation` 선택 인자)는 사용자 실사용 뒤 결정.
+시야 가장자리의 별(이번 주 추천 5편을 지도 가장자리에) · 미확인 천체(못 찾은 ref를 별자리 끝에) — 추천·인박스를 지도로 잇는 다음 묶음. 질문 하나가 다른 Code 창과 섞이는 문제(`context.conversation` 선택 인자)는 사용자 실사용 뒤 결정. **질문 간 흐름**(앞 질문 중심 → 이 별자리 중심 곡선 + `← 앞 질문 · 인용 n` — 계산 함수 `constellation.ts` lineageFlow·테스트·fx-scale `FLOW_*` 보존, 렌더만 제거 — §7.1 R14).
 
 ## 7. 구현 기록
 **시안**(`prototype/graph-fx` 18커밋, 2026-10-23) → 사용자가 폴드 8·데스크톱에서 보고 승인("좋은 거 같아") → **정식**(브랜치 `graph-ux`, 같은 날). 마이그레이션 없음.
@@ -95,9 +95,12 @@ UI motion: 디즈니 12원칙 → Willenskomer "UI Animation Principles"·Val He
 | R9 | §1 "내 시간" 그룹 자리의 세션 순 리플레이는 "발표 연도" 옆 | `▶ 내가 들인 순`은 **논문 모드 전부**(계보는 "발표 연도" 옆, 그 밖은 질문 그룹 머리). 리플레이 중에는 따로 캡션 대신 관측 기록 줄이 지금 떨어지는 질문을 보인다 | 정식 C |
 | R10 | — | 데스크톱에서 오른쪽 카드가 열리면 관측 기록 줄이 카드 폭(320 — home-scale `GRAPH_CARD_W`)만큼 비켜 선다 | 정식 C(질문 고정 + 별 선택 때 카드가 줄을 덮음) |
 | R11 | §1 내 하늘 = 열어 본·노트 별 | 노트는 실DB 214/214라 구분력 0 → **열어 본 별 + 하이라이트**만 | 시안 §3 실측 |
+| R12 | R4 초기 성도 한 단계 옅게 · 밝기 정규화 0.6·[0.3, 0.8] · 후광 ×2.0/×1.5 · 밖 별 0.35 | **초기 성도는 별자리를 그리지 않는다** — 선·후광 보정·코어 밝힘·흐림 없이 기록 줄과 지도 위 이름 `초기 성도 · n편`만, 머묾 DWELL/2(`tour.ts` tourLook·`SEED_DWELL_MUL`, 순회·고정·`?session=` 같은 규칙). 질문 별자리는 **대비 강화**: 선 알파 clamp(0.9·√(8/n), 0.5, 0.9), 폭 2/1.5px 그대로, 후광 ×2.5/×1.8, 선이 닿은 별은 코어를 lighter로 +0.25 한 번 더(별이 켜진다), 밖 별·그 라벨·앵커·태스크 글자는 0.25(`CONSTELLATION_DIM_ALPHA`) | 3차 피드백(폴드 실사용 10-23) "별자리 밝기 더 눈에 띄게 · 여전히 초기 성도가 가장 눈에 띈다" |
+| R13 | R3 별자리 선 = MST 실선 한 번 | **빛나는 실선**: 같은 경로를 두 번 — ① 넓은 빛(폭 ×4, 알파 ×0.25, lighter) ② 가는 선. 양 끝은 별 앞에서 끊긴다(별 화면 반지름 + GAP.inner/2, 그보다 짧은 간선은 생략 — 성도 관습, `trimSegment`). 점선 금지(인용 간선 문법). BFS 그리기 그대로 · 수치 `fx-scale` `CONSTELLATION_GLOW_W_MUL`·`CONSTELLATION_GLOW_ALPHA_MUL`·`CONSTELLATION_END_GAP` | 3차 피드백 "단순 그은 느낌이라 별자리 같지 않다 · 점선은 인용과 겹친다" |
+| R14 | R3 질문 간 흐름 하나(곡선·라벨) | **이월**(§6) — 렌더 제거, 계산 함수 lineageFlow·테스트·`FLOW_*` 수치 보존 | 3차 피드백 "질문 간 연결은 지금은 필요 없다 — 나중에" |
 
 ### 7.2 코드 지도
-- 순수 모듈(DB·react 무의존): `src/graph/motion.ts`(시간·이징 표 · `stepFade` 단계 페이드) · `src/graph/fx-scale.ts`(**연출 수치 정본** — 렌더에 연출 리터럴 금지) · `src/graph/tour.ts`(순회 reducer · 순서 · 움직임 줄이기 시간) · `src/graph/constellation.ts`(재료·MST·BFS·간격·이름 자리·밝기 정규화·질문 간 흐름) · `src/graph/comet-heading.ts` · `src/graph/nebula.ts`(성운 RGBA 굽기). 색은 `comet-color.ts`, 위성 기하는 `satellite-encoding.ts`, 치수는 `home-scale.ts`.
+- 순수 모듈(DB·react 무의존): `src/graph/motion.ts`(시간·이징 표 · `stepFade` 단계 페이드) · `src/graph/fx-scale.ts`(**연출 수치 정본** — 렌더에 연출 리터럴 금지) · `src/graph/tour.ts`(순회 reducer · 순서 · 움직임 줄이기 시간) · `src/graph/constellation.ts`(재료·MST·BFS·간격·이름 자리·밝기 정규화·별 앞 끊김 trimSegment·질문 간 흐름(이월 — 렌더 안 함)) · `src/graph/comet-heading.ts` · `src/graph/nebula.ts`(성운 RGBA 굽기). 색은 `comet-color.ts`, 위성 기하는 `satellite-encoding.ts`, 치수는 `home-scale.ts`.
 - 화면: `src/app/graph/graph3-client.tsx`(호출만) · `bottom-sheet.tsx` · `lineage-card.tsx`(variant `sheet`) · `card-shell.tsx` · `page.tsx`(UA·`?layout=touch`).
 - 테스트: `tests/graph/{constellation,tour,comet-heading,motion}.test.ts` · `tests/graph/bottom-sheet.test.tsx` · `tests/graph/journal-lens.test.ts` · 은퇴 이름 `tests/jobs/retired-names.test.ts`(hiddenAfter·lensSel·FxFlags·FX_FINAL·CAMERA_LEGACY_MS·setReplayCaption·"내 시간 슬라이더") · 글자 리터럴 `tests/home/font-scale.test.ts`(src/graph 포함).
 - 성능(§4.3): 성운·vignette·후광·별가루·혜성 띠는 오프스크린 캐시(카메라 변환만 매 프레임), 혜성 먼지 상한 200, 인용자 목록은 그래프가 바뀔 때만.
