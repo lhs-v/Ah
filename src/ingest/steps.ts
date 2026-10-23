@@ -14,6 +14,7 @@ import { upsertEmbedding } from "@/embeddings/store";
 import { rebuildEdgesForPaper } from "@/graph/edges";
 import { buildCitationsForPaper } from "@/citations/build";
 import { arxivMonthDate } from "./arxiv-date";
+import { recordCitationCount } from "./citation-history";
 import { fetchArxivPdf, fetchPdfFromUrl } from "./fetch-pdf";
 import { harvestCwcPaper } from "./harvest-cwc";
 import { cwcPaperByArxiv, cwcEvalsByPaper, cwcLeaderboardCount } from "./cwc";
@@ -173,6 +174,7 @@ export function makeSteps(
           ...(meta.s2Id ? { s2FetchedAt: new Date() } : {}),
         })
         .where(eq(papers.id, paperId));
+      await recordCitationCount(db, paperId, meta.citationCount); // 인용 속도 재료(0072 — 인용 수가 없으면 점 없음)
       // 제목 확정 직후 — 같은 제목으로 온 unresolved 대화 포착 행을 이 논문에 잇는다(2026-10-19 실사고: 제목 포착이 unresolved로
       // 남은 뒤 같은 논문이 arXiv ID로 들어왔다). 실패는 인입을 막지 않는다 — 행은 인박스 수집 복구 카드에 그대로 남아 사람이 잇는다.
       try {

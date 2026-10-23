@@ -1,7 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, ingestJobs, highlights, paperReferences, areas, tasks, paperTasks, methods, paperMethods, paperRepos, paperArtifacts } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import fs from "node:fs";
+import path from "node:path";
+import { papers, ingestJobs, highlights, paperReferences, areas, tasks, paperTasks, methods, paperMethods, paperRepos, paperArtifacts, paperCitationHistory } from "@/db/schema";
+import { eq, sql as dsql } from "drizzle-orm";
+import { recordCitationCount } from "@/ingest/citation-history";
 import type { Db } from "@/db/client";
 
 // compile-time check: both prod and test drizzle instances satisfy Db
@@ -106,5 +109,43 @@ describe("CWC 테이블 (E-1 §2)", () => {
     expect(pt[0].isPrimary).toBe(true);
     const ar = await db.select().from(paperArtifacts);
     expect(ar[0].raw).toEqual({ anything: true });
+  });
+});
+
+// 혜성 2묶음 A(0072): 인용 수 관측 이력 — repo_star_history와 같은 꼴(pk 논문·시각) + 논문 FK cascade + 백필(추가 전용).
+describe("paper_citation_history (0072)", () => {
+  it("표가 있고 (paper_id, observed_at) pk · 논문 삭제 시 cascade", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "P" }).returning();
+    const day = new Date("2026-10-20T00:00:00Z");
+    await db.insert(paperCitationHistory).values({ paperId: p.id, observedAt: day, citationCount: 10 });
+    await expect(db.insert(paperCitationHistory).values({ paperId: p.id, observedAt: day, citationCount: 11 })).rejects.toThrow();
+    await db.delete(papers).where(eq(papers.id, p.id));
+    expect(await db.select().from(paperCitationHistory)).toEqual([]);
+  });
+
+  it("recordCitationCount — 같은 날 두 번이면 덮어쓰고 null은 점을 남기지 않는다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "P" }).returning();
+    await recordCitationCount(db, p.id, 10, new Date("2026-10-20T01:00:00Z"));
+    await recordCitationCount(db, p.id, 12, new Date("2026-10-20T23:00:00Z"));
+    await recordCitationCount(db, p.id, null, new Date("2026-10-21T01:00:00Z"));
+    const rows = await db.select().from(paperCitationHistory);
+    expect(rows.map((r) => [r.observedAt.toISOString(), r.citationCount])).toEqual([["2026-10-20T00:00:00.000Z", 12]]);
+  });
+
+  it("0072 백필 — citation_count 있는 논문만, s2_fetched_at(없으면 created_at)의 날로 한 점", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(papers).values({ title: "A", citationCount: 50, s2FetchedAt: new Date("2026-10-01T15:00:00Z") }).returning();
+    const [b] = await db.insert(papers).values({ title: "B", citationCount: 7, createdAt: new Date("2026-09-02T08:00:00Z") }).returning();
+    await db.insert(papers).values({ title: "C 미수확" });
+    const file = fs.readFileSync(path.join(process.cwd(), "drizzle", "0072_paper_citation_history.sql"), "utf8");
+    const backfill = file.split("--> statement-breakpoint").find((s) => s.includes("INSERT INTO"))!;
+    await db.execute(dsql.raw(backfill));
+    const rows = await db.select().from(paperCitationHistory);
+    const byId = new Map(rows.map((r) => [r.paperId, [r.observedAt.toISOString(), r.citationCount]]));
+    expect(rows).toHaveLength(2);
+    expect(byId.get(a.id)).toEqual(["2026-10-01T00:00:00.000Z", 50]);
+    expect(byId.get(b.id)).toEqual(["2026-09-02T00:00:00.000Z", 7]);
   });
 });

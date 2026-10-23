@@ -1012,6 +1012,17 @@ export const paperRankHistory = pgTable("paper_rank_history", {
   benchEvals: jsonb("bench_evals"), // BenchEval[] | null — papers.benchEvals와 같은 타입 표기를 따른다
 }, (t) => [primaryKey({ columns: [t.paperId, t.observedAt] })]);
 
+// 인용 수 관측 이력(10-23 혜성 2묶음 — 인용 속도의 재료): repo_star_history와 같은 꼴. papers.citation_count는 갱신마다 덮여
+// "지난번 몇 회 인용"이 남지 않았다 — 지난 관측은 다른 곳에서 다시 만들 수 없는 원천이다(속도는 저장하지 않고 읽는 쪽이 계산 —
+// src/graph/citation-velocity.ts). 인용 수를 쓰는 모든 지점(인입 metadata·S2 재수확·폴백 S2 채움)이 갱신 직후 한 행을 넣는다
+// (src/ingest/citation-history.ts). observed_at = 관측 날의 UTC 자정 — 같은 날 두 번이면 덮어쓴다(onConflictDoUpdate).
+// FK cascade(논문이 지워지면 이력도). 삭제 경로 없음. 0072가 지금 citation_count를 s2_fetched_at(없으면 created_at) 날로 첫 행 백필.
+export const paperCitationHistory = pgTable("paper_citation_history", {
+  paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+  observedAt: timestamp("observed_at").notNull(),
+  citationCount: integer("citation_count").notNull(),
+}, (t) => [primaryKey({ columns: [t.paperId, t.observedAt] })]);
+
 export const paperRepos = pgTable("paper_repos", {
   id: uuid("id").primaryKey().defaultRandom(),
   paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),

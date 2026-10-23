@@ -505,6 +505,13 @@
       "when": 1792556139253,
       "tag": "0071_recommendation_oa",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1792732484317,
+      "tag": "0072_paper_citation_history",
+      "breakpoints": true
     }
   ]
 }

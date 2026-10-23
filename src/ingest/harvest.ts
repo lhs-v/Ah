@@ -12,6 +12,7 @@ import type { AuthorPaperSnap } from "@/db/schema";
 import { pickAuthorSnapshot } from "./author-snapshot";
 import { topAuthors } from "@/graph/top-authors";
 import { arxivMonthDate } from "./arxiv-date";
+import { recordCitationCount } from "./citation-history";
 
 export type HarvestDeps = {
   paper: (s2Id: string) => Promise<PaperMeta | null>; // /paper/{s2Id}?fields=FIELDS
@@ -161,7 +162,9 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
   // s2FetchedAt은 연쇄(계량·저자·refs·reception) 전부 성공한 뒤에만 —
   // 중간 실패가 '완료'로 위장돼 재수확 순번에서 빠지는 결함 방지(리뷰 Critical).
   // remaining(IS NULL)·재호출 수렴의 전제. citationCount도 여기서(인용 맥락을 받았거나 건너뛴 뒤 — 변경 감지 표지).
-  await db.update(papers).set({ citationCount: meta.citationCount, s2FetchedAt: new Date() }).where(eq(papers.id, paperId));
+  const fetchedAt = new Date();
+  await db.update(papers).set({ citationCount: meta.citationCount, s2FetchedAt: fetchedAt }).where(eq(papers.id, paperId));
+  await recordCitationCount(db, paperId, meta.citationCount, fetchedAt); // 인용 속도 재료(0072 — 같은 날이면 덮어씀)
   return { outcome: "done", refsSkipped, receptionSkipped };
 }
 
@@ -328,6 +331,7 @@ export async function fillS2ForFallbackPapers(db: Db, deps: S2FillDeps, limit: n
             s2FetchedAt: attemptedAt,
           })
           .where(eq(papers.id, t.id));
+        await recordCitationCount(db, t.id, meta.citationCount, attemptedAt); // 인용 속도 재료(0072)
         if (wasPdfOnly) {
           // 저자 전량 교체(metadata 스텝 규약과 동일) — pdf_only는 저자가 0명이었다.
           const ids: string[] = [];
