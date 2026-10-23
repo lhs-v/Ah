@@ -35,7 +35,7 @@ describe("toLens", () => {
     expect(lens.sessions.map((s) => s.id)).toEqual(["s0", "s1", "s2", "s3"]);
     expect(slotOf(1)).toBe("s1");
     expect(lens.sessions[1]).toEqual({
-      id: "s1", kind: "chat", label: "L-chat:code:a", day: "2026-10-20", atMs: T0 + 60 * 60_000,
+      id: "s1", kind: "chat", label: "L-chat:code:a", day: "2026-10-20", atMs: T0 + 60 * 60_000, why: null,
       paperIds: ["p3", "p4"], revisitIds: ["p1"], unresolved: 2,
     });
   });
