@@ -34,6 +34,8 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
   const cometsDemo = searchParams.comets === "demo";
   // lines 파라미터(지도 연출 4묶음 C — 고르기용 변형): /graph?lines=curve|hull — 별자리 잇기 방식. 없거나 모르는 값 = line(빛나는 MST 실선).
   const lineStyle = constellationLinesOf(searchParams.lines);
+  // TODO(시안): /graph?stars=light — 별을 점광원(코어 + 번짐 두 겹)으로 다시 그리는 시안(throwaway). 없으면 지금 그대로.
+  const lightStars = searchParams.stars === "light";
   // 관측 일지 렌즈(일지 2묶음 → 지도 UX §1): 관측 일지를 지도에 싣는다 — 세션 순서·별 id만(toLens). 순회·별자리·질문 목록의 재료.
   const [graph, journal] = await Promise.all([loadGraph2(db), loadJournal(db).then(toLens)]);
   // G-3(07-22 사용자 "지도는 왜 서재로만 돌아가나"): /graph도 ?from= 수신 — G-2a 수신 목록의 누락분.
@@ -53,7 +55,7 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
           <Link href={back} style={{ fontSize: FS[0], color: "var(--muted)", flex: "0 0 auto" }}>{backLabel(back)}</Link>
         </header>
       )}
-      <Graph3Client graph={graph} initialFocusId={focus} arrive={arrive} journal={journal} initialSessionId={session} layoutTouch={layoutTouch} cometsDemo={cometsDemo} lineStyle={lineStyle} />
+      <Graph3Client graph={graph} initialFocusId={focus} arrive={arrive} journal={journal} initialSessionId={session} layoutTouch={layoutTouch} cometsDemo={cometsDemo} lineStyle={lineStyle} lightStars={lightStars} />
     </main>
   );
 }

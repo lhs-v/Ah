@@ -22,6 +22,9 @@ export const BG_ROT_RATE = ((0.8 * Math.PI) / 180) / 1000;
 export const SCENE_ROT_RATE = ((2 * Math.PI) / 180) / 60000;
 /** 위성 공전 한 바퀴. (카메라 이동은 호 이동 LONG — 옛 직선 800ms 상수는 걷었다.) */
 export const ORBIT_PERIOD_MS = 60000;
+/** 별 = 점광원 시안(`?stars=light`) 위성 궤도 주기 — 중간 궤도(HF 모델, 반대 방향) · 바깥 궤도(HF 데이터셋). 레포(안쪽)는 ORBIT_PERIOD_MS 규칙 그대로. */
+export const SAT_ORBIT_MODEL_MS = 90000;
+export const SAT_ORBIT_DATASET_MS = 140000;
 /** 별자리 그리기 — 별 하나당 최소 간격. */
 export const TOUR_STEP_MIN_MS = 40;
 /** 관측 기록 순회 판정 틱(유휴·머묾 검사 주기 — 화면 전이가 아니라 판정 해상도). */

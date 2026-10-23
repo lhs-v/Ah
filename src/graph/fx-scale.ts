@@ -90,6 +90,60 @@ export function spikeLenMul(tier: SpikeTier): number {
   return HALO_RADIUS * (tier === "long" ? SPIKE_LEN_LONG : SPIKE_LEN_SHORT);
 }
 
+// ── 별 = 점광원(PSF) 시안 `?stars=light`(사용자 2026-10-23 "별이 PPT 원 같다 · 빛살·위성·코마가 다 어색하다") ─────────────
+// 별을 가장자리 또렷한 불투명 원이 아니라 세 겹의 빛으로: ① 코어(흰빛 — hue를 흰색 쪽으로) ② 중간 번짐(hue, 채도 ↓, 가우시안) ③ 바깥 번짐(hue).
+// 전부 lighter · stroke 없음. 인용 수(지금 반지름 r)는 코어가 아니라 ②③의 반경·알파에 — 코어는 r × CORE_R에 화면 상한 CORE_MAX_PX.
+// 세 겹은 (색별) 아틀라스 한 장(가로 3칸 × LIGHT_SPRITE_PX)에 굽고 칸마다 drawImage(스케일·알파)만 — 매 프레임 그라데이션 없음.
+/** 아틀라스 한 칸 한 변(텍스처 px). */
+export const LIGHT_SPRITE_PX = 96;
+/** 칸 감쇠 모양 — ① 코어는 반경의 CORE_FLAT까지 평탄(알파 1) 뒤 선형으로 0 · ② 가우시안 σ = 반경 × MID_SIGMA · 그라데이션 정지점 수(해상도). */
+export const LIGHT_CORE_FLAT = 0.5;
+export const LIGHT_MID_SIGMA = 0.4;
+export const LIGHT_STOPS = 8;
+/** ① 코어 — 반지름 = r × CORE_R(화면 상한 CORE_MAX_PX CSS px) · hue를 흰색 쪽으로 CORE_WHITE(nebula towardWhite) · 알파 1. */
+export const LIGHT_CORE_R = 0.35;
+export const LIGHT_CORE_MAX_PX = 4;
+export const LIGHT_CORE_WHITE = 0.7;
+/** ② 중간 번짐 — 반지름 = r × MID_R · 채도 × MID_SAT · 가우시안 알파 MID_ALPHA → 0. */
+export const LIGHT_MID_R = 1.2;
+export const LIGHT_MID_SAT = 0.7;
+export const LIGHT_MID_ALPHA = 0.55;
+/** ③ 바깥 번짐 — 반지름 = r × OUTER_R · hue 그대로 · 알파 OUTER_ALPHA → 0 · 영향력 인용(수용 밝기 0..1) × INFLUENCE_ADD 가산. */
+export const LIGHT_OUTER_R = 3;
+export const LIGHT_OUTER_ALPHA = 0.18;
+export const LIGHT_INFLUENCE_ADD = 0.1;
+/** ②③ 알파의 인용 배율 = FLOOR + (1 − FLOOR) × (r − R_MIN)/(R_MAX − R_MIN) — r 범위는 force-config nodeRadiusByCitations(저점 7 · 상한 30). */
+export const LIGHT_SPREAD_FLOOR = 0.6;
+export const LIGHT_R_MIN = 7;
+export const LIGHT_R_MAX = 30;
+/** 인용 배율(0..1 범위 밖은 자름) — r이 크면 ②③이 더 밝다(반경은 r에 이미 비례). */
+export function lightSpread(r: number): number {
+  const k = Math.min(1, Math.max(0, (r - LIGHT_R_MIN) / (LIGHT_R_MAX - LIGHT_R_MIN)));
+  return LIGHT_SPREAD_FLOOR + (1 - LIGHT_SPREAD_FLOOR) * k;
+}
+/** 배경 — 캔버스 clear 색 = --bg에 앵커 팔레트의 가장 차가운 hue(nebula coldestHue)를 이 비율로 섞은 아주 어두운 남색. */
+export const LIGHT_SKY_TINT = 0.04;
+/** 선택 링(가장자리가 없으니 선택만 테두리) — ② 반경에 --text · 폭(CSS px) · 알파. */
+export const LIGHT_SELECT_RING_W = 1;
+export const LIGHT_SELECT_RING_ALPHA = 0.8;
+/** 빛살 — 중심 폭 = 코어 반지름 × SPIKE_W · 길이 = ③ 반경 × 긴 것/짧은 것 · 가로 막대 스프라이트(텍스처 px — 길이 · 높이, 세로로 한 번 더 돌려 `+`). */
+export const LIGHT_SPIKE_W = 0.5;
+export const LIGHT_SPIKE_LEN_LONG = 2;
+export const LIGHT_SPIKE_LEN_SHORT = 1.3;
+export const LIGHT_SPIKE_SPRITE_W = 128;
+export const LIGHT_SPIKE_SPRITE_H = 16;
+/** 코마 — 별도 중심 원 없이 ①을 × CORE_MUL · ②를 × MID_MUL(숨은 그대로). */
+export const LIGHT_COMA_CORE_MUL = 1.5;
+export const LIGHT_COMA_MID_MUL = 1.4;
+/** 이온·먼지 꼬리 시작 폭 = ③ 반경 × 이 값(꼬리가 바깥 번짐에서 나온다). */
+export const LIGHT_COMET_ION_WIDTH = 0.3;
+export const LIGHT_COMET_DUST_WIDTH = 0.7;
+/** 별자리 — 직선 한 번(후광 2패스 없음) · 폭(CSS px) · --muted 알파 · 별자리 별 ② 알파 × MID_MUL · ③ × OUTER_MUL(밝아져서 읽힌다). */
+export const LIGHT_CST_LINE_W = 0.75;
+export const LIGHT_CST_LINE_ALPHA = 0.45;
+export const LIGHT_CST_MID_MUL = 1.6;
+export const LIGHT_CST_OUTER_MUL = 1.4;
+
 /** 별자리 별 후광 알파 하한(초기 성도는 없음) · 잡힘 반짝임(SHORT)의 알파 가산. */
 export const HALO_CONSTELLATION_MIN = 0.12;
 export const HALO_CAUGHT = 0.2;

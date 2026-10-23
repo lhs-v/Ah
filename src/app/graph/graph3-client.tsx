@@ -56,8 +56,11 @@ import {
   RIPPLE_RADIUS, RIPPLE_ALPHA, RIPPLE_W, FALL_GLOW_RADIUS, FALL_GLOW_ALPHA, FALL_GLOW_FLASH, FALL_RING_RADIUS, FALL_RING_ALPHA,
   CORE_BAND_ALPHA, CORE_BAND_WIDTH, CORE_BAND_RADIUS, CORE_BAND_SPEED, EDGE_FLOW_DASH, LABEL_HALO_ALPHA, LABEL_HALO_W,
   SAT_GLINT_OFFSET, SAT_GLINT_ALPHA, CAMERA_ARC_BEND,
+  LIGHT_SPRITE_PX, LIGHT_CORE_FLAT, LIGHT_MID_SIGMA, LIGHT_STOPS, LIGHT_CORE_R, LIGHT_CORE_MAX_PX, LIGHT_CORE_WHITE, LIGHT_MID_R, LIGHT_MID_SAT, LIGHT_MID_ALPHA,
+  LIGHT_OUTER_R, LIGHT_OUTER_ALPHA, LIGHT_INFLUENCE_ADD, lightSpread, LIGHT_SKY_TINT, LIGHT_SELECT_RING_W, LIGHT_SELECT_RING_ALPHA,
+  LIGHT_COMA_CORE_MUL, LIGHT_COMA_MID_MUL, LIGHT_CST_MID_MUL, LIGHT_CST_OUTER_MUL,
 } from "@/graph/fx-scale";
-import { bakeNebula, nebulaTint, type NebulaBake, type NebulaStar } from "@/graph/nebula";
+import { bakeNebula, nebulaTint, towardWhite, mixHex, coldestHue, type NebulaBake, type NebulaStar } from "@/graph/nebula";
 import { BottomSheet, type SheetStage } from "./bottom-sheet";
 import { authorLabel } from "@/graph/authors-format";
 import { LineageCard, type CardEntry } from "./lineage-card";
@@ -82,7 +85,7 @@ import {
 } from "./satellite-encoding";
 import { cometColor, COMET_DUST_ALPHA, COMET_TAIL_BEND } from "./comet-color";
 import { topAreaLabels, showsAreaKey, areaCountsFromNodes, type AreaCount } from "@/graph/area-legend";
-import { RESIDUAL_ANCHOR } from "@/anchors/palette"; // 순수 상수(클라 번들 안전 — 잔여 키·이름·색 한 벌)
+import { RESIDUAL_ANCHOR, ANCHOR_HUES } from "@/anchors/palette"; // 순수 상수(클라 번들 안전 — 잔여 키·이름·색 한 벌)
 import type { ClusterPole } from "@/graph/anchor-cluster";
 import { AnchorLegend } from "./anchor-legend";
 import { EntityMapClient } from "./entity-map-client"; // 엔티티 지도(T9) — mode === "entity" 조기 반환에서만 렌더
@@ -434,7 +437,7 @@ function paintSpiralEdge(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, lineStyle = "line" }: {
+export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, lineStyle = "line", lightStars = false }: {
   graph: Graph2; initialFocusId?: string; arrive?: boolean;
   /** 관측 일지 렌즈(일지 2묶음) — 서버가 loadJournal → toLens로 싣는다. 관측 기록 순회·별자리·질문 목록의 재료. */
   journal?: JournalLens;
@@ -447,6 +450,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   cometsDemo?: boolean;
   /** `?lines=line|curve|hull`(지도 연출 4묶음 C — 고르기용 변형): 별자리 잇기 방식. 기본 line = 빛나는 MST 실선. */
   lineStyle?: ConstellationLines;
+  /** TODO(시안): `?stars=light` — 별 = 점광원(코어 + 중간·바깥 번짐), 위성 = 궤도로 가르는 빛점, 별자리 옅은 직선, 남색 하늘. 없으면 지금 그대로. */
+  lightStars?: boolean;
 }) {
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
@@ -1282,6 +1287,51 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     haloCacheRef.current.set(hue, c);
     return c;
   };
+  // ── 시안 `?stars=light`(별 = 점광원): 색별 아틀라스 1장 — 가로 3칸(LIGHT_SPRITE_PX) = ① 코어(hue를 흰색 쪽으로 · 부드러운 가장자리) ·
+  //   ② 중간 번짐(채도 ↓ · 가우시안) · ③ 바깥 번짐(hue · (1 − t)²). 칸마다 알파 1 기준으로 굽고 그릴 때 globalAlpha·크기만 바꾼다.
+  //   칸 그라데이션 반경 = 반 변 − 1(이웃 칸으로 번지지 않게). 색은 전부 같은 hue의 변주(nebula towardWhite·nebulaTint) — 새 색 없음.
+  const lightAtlasRef = useRef(new Map<string, HTMLCanvasElement>());
+  const lightAtlas = (hue: string): HTMLCanvasElement => {
+    let c = lightAtlasRef.current.get(hue);
+    if (c) return c;
+    const P = LIGHT_SPRITE_PX, h = P / 2;
+    c = document.createElement("canvas");
+    c.width = P * 3; c.height = P;
+    const g = c.getContext("2d")!;
+    const cells: [string, (t: number) => number][] = [
+      [towardWhite(hue, LIGHT_CORE_WHITE), (t) => (t < LIGHT_CORE_FLAT ? 1 : (1 - t) / (1 - LIGHT_CORE_FLAT))], // ① 평탄한 중심 + 부드러운 가장자리
+      [nebulaTint(hue, LIGHT_MID_SAT, 0), (t) => (t >= 1 ? 0 : Math.exp(-(t * t) / (2 * LIGHT_MID_SIGMA * LIGHT_MID_SIGMA)))], // ② 가우시안
+      [hue, (t) => (1 - t) * (1 - t)], // ③ 바깥으로 빠르게 옅어짐
+    ];
+    cells.forEach(([color, fall], i) => {
+      const t0 = document.createElement("canvas");
+      t0.width = t0.height = P;
+      const tg = t0.getContext("2d")!;
+      tg.fillStyle = color;
+      tg.fillRect(0, 0, P, P);
+      tg.globalCompositeOperation = "destination-in"; // 흰→투명 마스크(마스크 색은 화면에 안 나온다)
+      const gr = tg.createRadialGradient(h, h, 0, h, h, h - 1);
+      for (let s = 0; s <= LIGHT_STOPS; s++) gr.addColorStop(s / LIGHT_STOPS, `rgba(255,255,255,${fall(s / LIGHT_STOPS)})`);
+      tg.fillStyle = gr;
+      tg.fillRect(0, 0, P, P);
+      g.drawImage(t0, i * P, 0);
+    });
+    lightAtlasRef.current.set(hue, c);
+    return c;
+  };
+  /** 아틀라스 칸 하나(0 코어 · 1 중간 · 2 바깥)를 중심 (x, y) 반경 R(그래프 단위)·알파 a로. 합성은 호출측(lighter). */
+  const drawLight = (ctx: CanvasRenderingContext2D, atlas: HTMLCanvasElement, cell: 0 | 1 | 2, x: number, y: number, R: number, a: number) => {
+    if (a <= HALO_ALPHA_EPS || !(R > 0)) return;
+    const P = LIGHT_SPRITE_PX;
+    ctx.globalAlpha = Math.min(1, a);
+    ctx.drawImage(atlas, cell * P, 0, P, P, x - R, y - R, R * 2, R * 2);
+  };
+  /** 하늘 색 — 시안이면 --bg(C.bg와 같은 값)에 앵커 팔레트의 가장 차가운 hue를 LIGHT_SKY_TINT 섞은 아주 어두운 남색, 아니면 --bg 그대로. */
+  const skyBg = useMemo(() => {
+    if (!lightStars) return C.bg;
+    const cold = coldestHue(ANCHOR_HUES);
+    return cold ? mixHex(C.bg, cold, LIGHT_SKY_TINT) : C.bg;
+  }, [lightStars]);
   // 기록 줄 교체(§1): 직전 줄을 SHORT 동안 겹쳐 두고 위로 내보낸다(움직임 줄이기 = MICRO 페이드).
   const recordDur = mo.SHORT || mo.MICRO;
   const [recordLeaving, setRecordLeaving] = useState<LensSession | null>(null);
@@ -2770,7 +2820,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const drawVignette = (ctx: CanvasRenderingContext2D) => {
     const w = ctx.canvas.width, h = ctx.canvas.height;
     if (w === 0 || h === 0) return;
-    const bg = cssRef.current.bg;
+    const bg = lightStars ? skyBg : cssRef.current.bg; // 시안: 가장자리도 같은 남색 하늘로 저문다
     let v = vignetteRef.current;
     if (!v || v.w !== w || v.h !== h || v.bg !== bg) {
       const c = document.createElement("canvas");
@@ -3449,7 +3499,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         key="map-canvas"
         ref={(el: any) => { fgRef.current = el; if (el) setFgReady(true); }}
         graphData={renderData}
-        backgroundColor={C.bg}
+        backgroundColor={skyBg /* 시안 ?stars=light면 남색 하늘(skyBg), 아니면 C.bg */}
         // I-1: 라이브러리 기본 오토포즈 복원. 상호작용(줌·팬·호버·드래그) 리페인트는 라이브러리에 위임하고,
         // 회전 3층·점화·미세 진동은 위 저주기 스로틀 틱이 조건부로 구동(유휴 상시 60fps 리페인트 제거).
         autoPauseRedraw={reducedMotion /* 연출 늘 켜짐 = 연속 리페인트 · 움직임 줄이기면 정지 문법 그대로 */}
@@ -3904,12 +3954,20 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           if (n.kind === "stub") {
             const sr = 5; // 스텁 표시 반경(고정 — 인용수 없음)
             ctx.save();
+            if (lightStars) {
+              // 시안 ?stars=light: 스텁 = ③ 바깥 번짐만(--muted) — 코어 없는 "켜지지 않은 별".
+              ctx.globalCompositeOperation = "lighter";
+              drawLight(ctx, lightAtlas(cssRef.current.muted), 2, x, y, sr * LIGHT_OUTER_R, LIGHT_OUTER_ALPHA);
+              ctx.globalCompositeOperation = "source-over";
+              ctx.globalAlpha = 0.7; // 라벨은 지금과 같은 알파
+            } else {
             ctx.globalAlpha = 0.7;
             ctx.strokeStyle = "rgba(140,152,190,0.9)"; // muted 윤곽
             ctx.lineWidth = 1.5 / globalScale;
             ctx.beginPath();
             ctx.arc(x, y, sr, 0, 2 * Math.PI);
             ctx.stroke();
+            }
             if (globalScale > 1.2 && n.alias) { // muted 라벨(과밀 방지 — 고배율에서만)
               ctx.font = `${Math.max(9, 11 / globalScale)}px sans-serif`;
               ctx.textAlign = "center";
@@ -3977,6 +4035,47 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           // 별 혜성(혜성 2묶음 C): 코마 = 후광 ×COMET_COMA_HALO + 코어 위 밝은 중심점(아래) — 둘 다 숨을 쉰다.
           const isComet = comets.ids.has(n.id);
           const breath = isComet ? cometBreath(n.id, performance.now()) : 1;
+          if (lightStars) {
+            // ── 시안 ?stars=light: 별 = 점광원(PSF) 세 겹 — ③ 바깥 번짐 → ② 중간 번짐 → ① 코어, 전부 lighter · 가장자리 없음(stroke 없음).
+            //   인용 수(r)는 ②③의 반경·알파(lightSpread)에, 코어는 r × LIGHT_CORE_R에 화면 상한 LIGHT_CORE_MAX_PX. 흐림·점화 비율은 후광과 같은 규칙(alpha / natural).
+            //   영향력 인용(수용 밝기) → ③ 알파 + · 내 하늘 → ③ 알파 + · 별자리 별 → ② ×·③ × · 잡힘 반짝임 → ② + · 혜성 코마 → ① ×·② × 크기(숨은 ①② 알파).
+            const K = Math.min(1, alpha / natural);
+            const spread = lightSpread(r);
+            const mine = mySky.has(n.id) || n.highlightCount > 0;
+            const inside = !!cst?.inside;
+            const coreR = Math.min(r * LIGHT_CORE_R, LIGHT_CORE_MAX_PX / globalScale) * (isComet ? LIGHT_COMA_CORE_MUL : 1);
+            const midR = r * LIGHT_MID_R * (isComet ? LIGHT_COMA_MID_MUL : 1);
+            const outR = r * LIGHT_OUTER_R;
+            const aMid = (LIGHT_MID_ALPHA * spread * (inside ? LIGHT_CST_MID_MUL : 1) + (inside ? HALO_CAUGHT * (cst?.caught ?? 0) : 0)) * K * breath;
+            const aOut = (LIGHT_OUTER_ALPHA * spread + LIGHT_INFLUENCE_ADD * bright + (mine ? HALO_MY_SKY : 0)) * (inside ? LIGHT_CST_OUTER_MUL : 1) * K;
+            // 점화 색(금·청): 채움이 아니라 ②③ 빛의 hue를 역할색으로 — 켜지는 정도(ringAlpha × 세대 감쇠)만큼 앵커 hue와 교차.
+            const role = ringColor === C.anc || ringColor === C.desc ? ringColor : null;
+            const m = role ? Math.min(1, ringAlpha * ringDecay) : 0;
+            const atlas = lightAtlas(drawHue);
+            ctx.save();
+            ctx.shadowBlur = 0;
+            ctx.globalCompositeOperation = "lighter";
+            drawLight(ctx, atlas, 2, x, y, outR, aOut * (1 - m));
+            drawLight(ctx, atlas, 1, x, y, midR, aMid * (1 - m));
+            if (role && m > 0) {
+              const ra = lightAtlas(role);
+              drawLight(ctx, ra, 2, x, y, outR, aOut * m);
+              drawLight(ctx, ra, 1, x, y, midR, aMid * m);
+            }
+            drawLight(ctx, atlas, 0, x, y, coreR, K * breath);
+            ctx.restore();
+            // 선택 링: 가장자리가 없으니 선택(·카드 호버)만 테두리 — ② 반경에 --text 1px.
+            if (ringColor && !role && ringAlpha > 0) {
+              ctx.save();
+              ctx.globalAlpha = LIGHT_SELECT_RING_ALPHA * ringAlpha;
+              ctx.strokeStyle = cssRef.current.text;
+              ctx.lineWidth = LIGHT_SELECT_RING_W / globalScale;
+              ctx.beginPath();
+              ctx.arc(x, y, midR, 0, 2 * Math.PI);
+              ctx.stroke();
+              ctx.restore();
+            }
+          } else {
           {
             // 별 후광(§4.2 별): 작은 코어 + 넓고 옅은 후광(반경 코어×HALO_RADIUS, 가산 합성). 스프라이트는 hue별 1장 캐시(매 프레임 그라데이션 없음).
             //   알파 = 수용 밝기 + 내 하늘(열어 본·노트·하이라이트) ≤ 0.25 — 디밍된 별은 같은 비율로 준다.
@@ -4054,6 +4153,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             ctx.stroke();
             ctx.shadowBlur = 0;
           }
+          } // end 시안 ?stars=light 분기(else = 지금 그대로)
           // 내 시간(일지 2묶음): 짚은 세션의 별 = 실선 링 · 그 세션이 다시 본 별 = 점선 링(일지 두루마리와 같은 규약). 색은 그 별의 색
           //   그대로(새 색 없음), 굵기 LENS_STROKE(화면 px), 역할 링 바깥에 한 획 띄워 둘이 겹치지 않게. 리플레이 중엔 그리지 않는다.
           if (lensRing && !replaying) {
