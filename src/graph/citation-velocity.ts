@@ -1,53 +1,43 @@
 /**
- * 인용 속도(혜성 2묶음 A·B — 별 혜성의 재료). 순수 함수(DB 접근 없음 — 서버 쪽 query2가 이력 행을 읽어 넘긴다).
+ * 인용·스타 속도(혜성 2묶음 — 별 혜성·위성 꼬리의 재료). 순수 함수(DB 접근 없음 — 서버 쪽 query2가 이력 행을 읽어 넘긴다).
  *
- * 재료는 paper_citation_history(0072)의 관측 점들. 가장 이른·가장 늦은 관측이 MIN_VELOCITY_INTERVAL_DAYS(추천 rank.ts — 6일) 이상
- * 떨어져 있으면 두 점의 차 / 주 수, 아니면 연평균을 주로 환산한 폴백 — **수식은 추천의 velocityOf 한 벌**(중복 구현 금지):
- * 이른 점을 prev, 늦은 점을 지금 관측으로 넘기면 velocityOf가 간격 판정·폴백을 그대로 한다.
- * 관측이 없으면 null(인용 수를 모른다).
+ * **실측만**(코디네이터 2026-10-23 — 우려 1): 관측이 두 점 이상이고 MIN_VELOCITY_INTERVAL_DAYS(추천 rank.ts — 6일) 이상 떨어졌을 때만
+ * 값을 낸다. 연평균 폴백(추천 velocityOf의 폴백 가지)·repo_stats.starsPerHour 폴백은 쓰지 않는다 — 한 점뿐인 논문을 "오래 많이
+ * 인용됨"으로 혜성에 올리면 급증이 아니라 누적을 말하게 된다. 그래서 0072 백필 직후 별 혜성은 0개이고, 다음 S2 재수확부터 뜬다.
+ *
+ * **최근 창 4주**(우려 2): 속도 = 가장 늦은 관측과, 그보다 VELOCITY_WINDOW_DAYS 이내에서 가장 이른 관측의 차 / 주. 창 밖의 오래된 점은
+ * 보지 않는다 — 이력이 몇 달 쌓여도 지금의 급증이 긴 평균에 묻히지 않게. 창은 "지금"이 아니라 가장 늦은 관측에서 잰다.
+ * 6일 문턱은 추천과 같은 상수(rank.ts MIN_VELOCITY_INTERVAL_DAYS — 같은 날 다른 원천 두 값으로 튀는 속도를 막는 근거가 같다).
  */
-import { velocityOf } from "@/recommend/rank";
+import { MIN_VELOCITY_INTERVAL_DAYS } from "@/recommend/rank";
+
+/** 속도를 재는 창(일) — 가장 늦은 관측에서 거꾸로. 시간 상수지만 연출(motion.ts)이 아니라 데이터 창이라 여기 둔다. */
+export const VELOCITY_WINDOW_DAYS = 28;
+
+const DAY_MS = 86_400_000;
+const WEEK_MS = 7 * DAY_MS;
 
 export type CitationObservation = { observedAt: Date; citationCount: number };
 export type StarObservation = { observedAt: Date; stars: number };
 
-/** 가장 이른·가장 늦은 관측(입력 순서 무관). */
-function ends<T extends { observedAt: Date }>(rows: readonly T[]): [T, T] {
-  let first = rows[0], last = rows[0];
-  for (const r of rows) {
-    if (r.observedAt.getTime() < first.observedAt.getTime()) first = r;
-    if (r.observedAt.getTime() > last.observedAt.getTime()) last = r;
-  }
-  return [first, last];
+/** 관측 점들(시각·값) → 주당 증가. 가장 늦은 점과 그보다 창 안에서 가장 이른 점이 6일 이상 떨어져 있어야 값, 아니면 null. */
+function windowVelocity(points: readonly { at: number; value: number }[]): number | null {
+  if (points.length < 2) return null;
+  let last = points[0];
+  for (const p of points) if (p.at > last.at) last = p;
+  let first = last;
+  for (const p of points) if (p.at < first.at && last.at - p.at <= VELOCITY_WINDOW_DAYS * DAY_MS) first = p;
+  const span = last.at - first.at;
+  if (span < MIN_VELOCITY_INTERVAL_DAYS * DAY_MS) return null;
+  return (last.value - first.value) / (span / WEEK_MS);
 }
 
-/** 관측 점들 → 주당 인용 증가. year = 발표 연도(폴백의 연수), now = 폴백 기준 시각. 관측 0이면 null. */
-export function citationVelocityOf(rows: readonly CitationObservation[], year: number | null, now: Date): number | null {
-  if (rows.length === 0) return null;
-  const [first, last] = ends(rows);
-  return velocityOf({
-    citationCount: last.citationCount,
-    countedAt: last.observedAt,
-    prevCitationCount: first === last ? null : first.citationCount,
-    prevCountedAt: first === last ? null : first.observedAt,
-    year,
-  }, now);
+/** 인용 관측 → 주당 인용 증가(실측만 — 위 규칙). */
+export function citationVelocityOf(rows: readonly CitationObservation[]): number | null {
+  return windowVelocity(rows.map((r) => ({ at: r.observedAt.getTime(), value: r.citationCount })));
 }
 
-/** 한 시간 → 주(스타/시간 폴백을 주 단위로 — 인용 속도와 같은 단위로 읽게). */
-export const HOURS_PER_WEEK = 168;
-
-/** 레포 하나의 스타 속도(주당) — 위성 꼬리의 재료(혜성 2묶음 B). repo_star_history 가장 이른·늦은 관측이 6일 이상 떨어져 있으면
- *  두 점의 차 / 주(같은 velocityOf — 연도 폴백은 끈다), 아니면 repo_stats.starsPerHour × 168(2점 롤링 창 — 부트스트랩·이력 부족),
- *  그것도 없으면 null. */
-export function starVelocityOf(rows: readonly StarObservation[], starsPerHour: number | null, now: Date): number | null {
-  if (rows.length > 0) {
-    const [first, last] = ends(rows);
-    const v = first === last ? null : velocityOf({
-      citationCount: last.stars, countedAt: last.observedAt,
-      prevCitationCount: first.stars, prevCountedAt: first.observedAt, year: null,
-    }, now);
-    if (v != null) return v;
-  }
-  return starsPerHour == null ? null : starsPerHour * HOURS_PER_WEEK;
+/** 레포 하나의 스타 관측(repo_star_history) → 주당 스타 증가(실측만 — 같은 규칙·같은 창). */
+export function starVelocityOf(rows: readonly StarObservation[]): number | null {
+  return windowVelocity(rows.map((r) => ({ at: r.observedAt.getTime(), value: r.stars })));
 }
