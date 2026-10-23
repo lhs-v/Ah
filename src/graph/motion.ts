@@ -36,11 +36,14 @@ function idHash(id: string): number {
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
   return h >>> 0;
 }
-/** 깜박임 주기(ms, TWINKLE_MIN_MS..TWINKLE_MAX_MS)와 위상(rad, 0..2π) — id 해시의 아래·위 16비트로 따로. */
-export function twinkleOf(id: string): { periodMs: number; phase: number } {
+/** 모든 별의 아주 약한 깜박임(별자리 밖 포함 — 4차 피드백 "깜박임이 안 보인다") — 주기 범위. */
+export const TWINKLE_BASE_MIN_MS = 3000;
+export const TWINKLE_BASE_MAX_MS = 6000;
+/** 깜박임 주기(ms, min..max — 기본 TWINKLE_MIN_MS..TWINKLE_MAX_MS)와 위상(rad, 0..2π) — id 해시의 아래·위 16비트로 따로. */
+export function twinkleOf(id: string, minMs: number = TWINKLE_MIN_MS, maxMs: number = TWINKLE_MAX_MS): { periodMs: number; phase: number } {
   const h = idHash(id);
   return {
-    periodMs: TWINKLE_MIN_MS + (TWINKLE_MAX_MS - TWINKLE_MIN_MS) * ((h & 0xffff) / 0xffff),
+    periodMs: minMs + (maxMs - minMs) * ((h & 0xffff) / 0xffff),
     phase: ((h >>> 16) / 0xffff) * Math.PI * 2,
   };
 }

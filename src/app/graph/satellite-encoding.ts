@@ -173,15 +173,24 @@ export const SAT_LIGHT_DIR: Record<SatKind, 1 | -1> = { repo: 1, model: -1, data
 export const SAT_LIGHT_PERIOD_MS: Record<Exclude<SatKind, "repo">, number> = { model: SAT_ORBIT_MODEL_MS, dataset: SAT_ORBIT_DATASET_MS };
 /** 궤도 띠 사이 간격(CSS px — 피벗 이상 화면 고정, 이하 별과 같이 축소). */
 export const SAT_LIGHT_LANE_GAP_PX = 2;
+// 4차 피드백("위성이 별과 헷갈린다") — "별 주위를 도는 작은 것"으로 읽히게:
+/** 글리프 크기 배율(기준 반경 × — 궤도 띠도 같은 배율로 쌓는다). */
+export const SAT_LIGHT_GLYPH_MUL = 0.8;
+/** 글리프 색 = SAT_COLOR를 --muted 쪽으로 이 비율 섞은 차가운 회색(nebula mixHex — 새 색 아님). 흰 꼬리·글린트는 그대로. */
+export const SAT_LIGHT_INK_MUTED = 0.3;
+/** 궤도선 — 호스트 별 둘레 궤도 반지름의 점선 원: SAT_COLOR 알파 · 선폭(CSS px, 화면 고정) · 점선(CSS px — 칸, 틈). 피벗 배율(SAT_ZOOM_PIVOT) 이상에서만. */
+export const SAT_LIGHT_ORBIT_LINE_ALPHA = 0.12;
+export const SAT_LIGHT_ORBIT_LINE_W = 0.75;
+export const SAT_LIGHT_ORBIT_DASH: readonly number[] = [2, 4];
 
 /** 종류별 궤도 반경(그래프 단위, 중심 기준) — 안쪽부터 레포·모델·데이터셋 띠를 쌓는다. 띠 폭 = 그 모양의 실제 발자국(satOuterExtent) × 2.
  *  repoRad = 레포 기준 반경(satRepoBaseRad) · 레포가 없으면 null(자리는 SAT_BASE_RAD 폭으로 비워 둔다). */
-export function satLaneOrbits(nodeRad: number, repoRad: number | null, globalScale: number): Record<SatKind, number> {
+export function satLaneOrbits(nodeRad: number, repoRad: number | null, globalScale: number, glyphMul = 1): Record<SatKind, number> {
   const unit = 1 / Math.max(globalScale, SAT_ZOOM_PIVOT);
   const lane = SAT_LIGHT_LANE_GAP_PX * unit;
-  const eRepo = satOuterExtent(SAT_SHAPE.repo, repoRad ?? SAT_BASE_RAD, globalScale, true);
-  const eModel = satOuterExtent(SAT_SHAPE.model, SAT_BASE_RAD, globalScale, true);
-  const eData = satOuterExtent(SAT_SHAPE.dataset, SAT_BASE_RAD, globalScale, true);
+  const eRepo = satOuterExtent(SAT_SHAPE.repo, (repoRad ?? SAT_BASE_RAD) * glyphMul, globalScale, true);
+  const eModel = satOuterExtent(SAT_SHAPE.model, SAT_BASE_RAD * glyphMul, globalScale, true);
+  const eData = satOuterExtent(SAT_SHAPE.dataset, SAT_BASE_RAD * glyphMul, globalScale, true);
   const repo = nodeRad + SAT_ORBIT_GAP_PX * unit + eRepo;
   const model = repo + eRepo + lane + eModel;
   const dataset = model + eModel + lane + eData;

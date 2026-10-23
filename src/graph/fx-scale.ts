@@ -174,6 +174,12 @@ export const LIGHT_COMET_SMEAR_CAP = 0.25;
 //   점 i의 t = (i/N + 흐름 위상) mod 1, 알파·반지름은 t 기준이라 끝에서 사라지고 머리에서 새로 난다. 새로 나는 점은 점 간격 FADE_IN만큼 페이드인).
 //   머리 결속: t = 0 자리 = 별 중심에서 ③ 반경 × HEAD0(별 번짐과 겹쳐 붙어 보이게) · 머리 쪽 HEAD_N 점 간격 동안 알파 × HEAD_BOOST에서 1로(머리가 가장 밝다).
 //   먼지 축소(넓은 안개가 성운처럼 읽혔다): 알파 ×0.5 → ×0.3 · 반지름 ×1.4 → ×1.1 · 이온 반지름 계수 R0 0.9 → 0.7(더 가늘게, 길이는 그대로).
+// 4차 피드백("꼬리를 조금 줄이고, 번짐 자체에 움직임 — 정원형이 아니라 날아가는 느낌"): 꼬리 길이 × LEN_MUL · 번짐 점 = 꼬리 방향으로 늘린 타원
+//   (길이 방향 배율 k = STRETCH_HEAD + STRETCH_ADD·t, 먼지는 × STRETCH_DUST_MUL). 늘린 만큼 중심을 꼬리 쪽으로 (k − 1)·r 옮겨 앞 가장자리는 원일 때 자리 그대로.
+export const LIGHT_COMET_LEN_MUL = 0.7;
+export const LIGHT_COMET_STRETCH_HEAD = 2.5;
+export const LIGHT_COMET_STRETCH_ADD = 1.5;
+export const LIGHT_COMET_STRETCH_DUST_MUL = 0.8;
 export const LIGHT_COMET_SMEAR_HEAD0 = 0.6;
 export const LIGHT_COMET_SMEAR_HEAD_BOOST = 1.3;
 export const LIGHT_COMET_SMEAR_HEAD_N = 2.5;
@@ -229,6 +235,8 @@ export const LIGHT_CST_CORE_MUL = 1.3;
 //   3차 피드백("별자리 깜박임 들어간 거냐" — 안 보였다): ② ±15% → ±30% · ① 코어 알파에도 ±CORE_AMP(코어는 알파 1 상한이라 1 − CORE_AMP를 중심으로 흔든다).
 export const LIGHT_TWINKLE_AMP = 0.3;
 export const LIGHT_TWINKLE_CORE_AMP = 0.1;
+/** 모든 별(별자리 밖 포함)의 아주 약한 깜박임 — ② 알파 ±BASE_AMP, 주기 motion TWINKLE_BASE_MIN/MAX_MS(4차 피드백). 별자리 별은 위 ±AMP가 대신한다. */
+export const LIGHT_TWINKLE_BASE_AMP = 0.08;
 
 /** 별자리 별 후광 알파 하한(초기 성도는 없음) · 잡힘 반짝임(SHORT)의 알파 가산. */
 export const HALO_CONSTELLATION_MIN = 0.12;

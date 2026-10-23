@@ -27,7 +27,7 @@ import {
 import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import {
   MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, TOUR_STEP_MIN_MS, TOUR_TICK_MS,
-  EASE_STANDARD, EASE_STANDARD_CSS, LONG_PRESS, stepFade, newStepFade, type StepFade, twinkleOf, COMET_FLOW_MS,
+  EASE_STANDARD, EASE_STANDARD_CSS, LONG_PRESS, stepFade, newStepFade, type StepFade, twinkleOf, COMET_FLOW_MS, TWINKLE_BASE_MIN_MS, TWINKLE_BASE_MAX_MS,
 } from "@/graph/motion";
 import { recentCiters, headingFrom, topShareOf } from "@/graph/comet-heading";
 import {
@@ -64,7 +64,7 @@ import {
   LIGHT_RESIDUAL_CORE_R, LIGHT_RESIDUAL_CORE_MAX_PX, LIGHT_RESIDUAL_CORE_WHITE, LIGHT_RESIDUAL_MID_SAT,
   LIGHT_COMET_DUST_MIN, LIGHT_COMET_SMEAR_N, LIGHT_COMET_SMEAR_WOBBLE, LIGHT_COMET_SMEAR_WOBBLE_STEP,
   LIGHT_COMET_SMEAR_DUST_N, LIGHT_COMET_SMEAR_DUST_R, LIGHT_COMET_SMEAR_DUST_ALPHA, LIGHT_COMET_SMEAR_DUST_LEN, smearDots, smearScale,
-  LIGHT_COMET_SMEAR_HEAD0, LIGHT_NEBULA_ALPHA_MAX, LIGHT_NEBULA_SIGMA_FRAC, LIGHT_NEBULA_STAGE_ALPHA, LIGHT_TWINKLE_CORE_AMP,
+  LIGHT_COMET_SMEAR_HEAD0, LIGHT_COMET_LEN_MUL, LIGHT_COMET_STRETCH_HEAD, LIGHT_COMET_STRETCH_ADD, LIGHT_COMET_STRETCH_DUST_MUL, LIGHT_NEBULA_ALPHA_MAX, LIGHT_NEBULA_SIGMA_FRAC, LIGHT_NEBULA_STAGE_ALPHA, LIGHT_TWINKLE_CORE_AMP, LIGHT_TWINKLE_BASE_AMP,
   LIGHT_SPIKE_ALPHA, LIGHT_COMA_OUTER_MUL, LIGHT_CST_GLOW_W, LIGHT_CST_GLOW_ALPHA, LIGHT_CST_CORE_MUL, LIGHT_TWINKLE_AMP,
 } from "@/graph/fx-scale";
 import { bakeNebula, nebulaTint, towardWhite, mixHex, coldestHue, type NebulaBake, type NebulaStar } from "@/graph/nebula";
@@ -90,6 +90,7 @@ import {
   SAT_TAIL_SPRITE_H,
   type SatShape,
   type SatKind, SAT_LIGHT_DIR, SAT_LIGHT_PERIOD_MS, SAT_KIND_OF, SAT_KIND_INDEX, satLaneOrbits,
+  SAT_ZOOM_PIVOT, SAT_LIGHT_GLYPH_MUL, SAT_LIGHT_INK_MUTED, SAT_LIGHT_ORBIT_LINE_ALPHA, SAT_LIGHT_ORBIT_LINE_W, SAT_LIGHT_ORBIT_DASH,
 } from "./satellite-encoding";
 import { cometColor, COMET_DUST_ALPHA, COMET_TAIL_BEND } from "./comet-color";
 import { topAreaLabels, showsAreaKey, areaCountsFromNodes, type AreaCount } from "@/graph/area-legend";
@@ -1383,6 +1384,24 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     ctx.rotate(Math.PI / 2);
     ctx.drawImage(sp, -L, -(w * band) / 2, L * 2, w * band);
     ctx.restore();
+  };
+  // 시안 위성 글리프 색 — SAT_COLOR를 --muted 쪽으로 SAT_LIGHT_INK_MUTED 섞은 차가운 회색(nebula mixHex — 두 기존 색의 섞음). --muted가 바뀔 때만 다시.
+  const satInkRef = useRef<{ muted: string; ink: string } | null>(null);
+  const satInk = (): string => {
+    const muted = cssRef.current.muted;
+    if (!satInkRef.current || satInkRef.current.muted !== muted) satInkRef.current = { muted, ink: mixHex(SAT_COLOR, muted, SAT_LIGHT_INK_MUTED) };
+    return satInkRef.current.ink;
+  };
+  // 깜박임 주기·위상 캐시(id × 별자리 안/밖 — 매 프레임 해시 재계산 없음).
+  const twinkleCacheRef = useRef(new Map<string, { periodMs: number; phase: number }>());
+  const twinkleCached = (id: string, inside: boolean) => {
+    const key = inside ? `c|${id}` : id;
+    let v = twinkleCacheRef.current.get(key);
+    if (!v) {
+      v = inside ? twinkleOf(id) : twinkleOf(id, TWINKLE_BASE_MIN_MS, TWINKLE_BASE_MAX_MS);
+      twinkleCacheRef.current.set(key, v);
+    }
+    return v;
   };
   /** 아틀라스 칸 하나(0 코어 · 1 중간 · 2 바깥)를 중심 (x, y) 반경 R(그래프 단위)·알파 a로. 합성은 호출측(lighter). */
   const drawLight = (ctx: CanvasRenderingContext2D, atlas: HTMLCanvasElement, cell: 0 | 1 | 2, x: number, y: number, R: number, a: number) => {
@@ -2782,7 +2801,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       //   (확대해도 무한히 길어지지 않게 — 폭은 그대로라 확대하면 별보다 가늘다) · 하한 COMET_TAIL_MIN_PX(원경에서 지배하지 않게).
       const rW = nodeRadiusByCitations(n.citationCount, n.degree); // 그래프 단위 반지름
       const toDev = T.a; // 그래프 단위 → device px(회전 없는 변환)
-      const L = Math.min(2 * rW * (COMET_ION_LEN_BASE + COMET_ION_LEN_SPEED * norm) * toDev, 2 * rW * COMET_LEN_MAX_DIAM * dpr);
+      const L = Math.min(2 * rW * (COMET_ION_LEN_BASE + COMET_ION_LEN_SPEED * norm) * toDev, 2 * rW * COMET_LEN_MAX_DIAM * dpr)
+        * (lightStars ? LIGHT_COMET_LEN_MUL : 1); // 시안: 꼬리를 조금 줄인다(4차 피드백)
       if (L < COMET_TAIL_MIN_PX * dpr) continue;
       const Wi = rW * COMET_ION_WIDTH * toDev;
       // 머리 화면 좌표(device px) · 꼬리 방향 = 머리 방향의 반대(변환을 거친 화면 방향).
@@ -2811,18 +2831,23 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         const P = LIGHT_SPRITE_PX;
         const seed = seed0;
         const wob = (i: number) => r3 * LIGHT_COMET_SMEAR_WOBBLE * Math.sin(i * LIGHT_COMET_SMEAR_WOBBLE_STEP + seed);
-        ctx.setTransform(Math.cos(ang + split), Math.sin(ang + split), -Math.sin(ang + split), Math.cos(ang + split), sx, sy); // 지역 x = 바깥, +y = 회전 방향 접선
+        // 날아가는 번짐(4차 피드백 "정원형이 아니라 날아가는 느낌"): 점마다 꼬리 방향(각 th)으로 kx배 늘린 타원 — 변환 행렬을 직접 놓는다
+        //   (지역 u = 꼬리 방향 × kx, v = 수직). 늘린 만큼 중심을 꼬리 쪽으로 (kx − 1)·r 옮겨 앞 가장자리는 원일 때 자리 그대로.
+        const stamp = (th: number, along: number, ly: number, r: number, kx: number) => {
+          const c = Math.cos(th), s0 = Math.sin(th), cx = along + (kx - 1) * r;
+          ctx.setTransform(c * kx, s0 * kx, -s0, c, sx + c * cx - s0 * ly, sy + s0 * cx + c * ly);
+          ctx.drawImage(atlas, 2 * P, 0, P, P, -r, -r, r * 2, r * 2);
+        };
+        const stretch = (t: number) => LIGHT_COMET_STRETCH_HEAD + LIGHT_COMET_STRETCH_ADD * t;
         dust.forEach((d, i) => {
           if (d.a * k <= HALO_ALPHA_EPS || !(d.r > 0)) return;
-          const ly = bend * W * d.t * d.t + wob(i);
           ctx.globalAlpha = d.a * k;
-          ctx.drawImage(atlas, 2 * P, 0, P, P, d.along - d.r, ly - d.r, d.r * 2, d.r * 2);
+          stamp(ang + split, d.along, bend * W * d.t * d.t + wob(i), d.r, stretch(d.t) * LIGHT_COMET_STRETCH_DUST_MUL);
         });
-        ctx.setTransform(Math.cos(ang), Math.sin(ang), -Math.sin(ang), Math.cos(ang), sx, sy);
         ion.forEach((d, i) => {
           if (d.a * k <= HALO_ALPHA_EPS || !(d.r > 0)) return;
           ctx.globalAlpha = d.a * k;
-          ctx.drawImage(atlas, 2 * P, 0, P, P, d.along - d.r, wob(i) - d.r, d.r * 2, d.r * 2);
+          stamp(ang, d.along, wob(i), d.r, stretch(d.t));
         });
         // 먼지 입자 — 아래 기존 규칙 그대로(수 하한만 LIGHT_COMET_DUST_MIN).
         ctx.setTransform(Math.cos(ang + split), Math.sin(ang + split), -Math.sin(ang + split), Math.cos(ang + split), sx, sy);
@@ -4186,12 +4211,17 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             const outR = outR0 * (isComet ? LIGHT_COMA_OUTER_MUL : 1);
             // 깜박임: 별자리 별에만 ② 알파 ±LIGHT_TWINKLE_AMP 사인(주기 2.4~4.0s·위상 = id 해시, motion twinkleOf). 움직임 줄이기면 없음.
             //   코어도 ±LIGHT_TWINKLE_CORE_AMP — 코어 알파는 1이 상한이라 (1 − CORE_AMP)를 중심으로 흔든다(위로 잘리지 않게).
+            //   그 밖 별도 아주 약하게(② ±LIGHT_TWINKLE_BASE_AMP, 주기 3~6s — 4차 피드백 "깜박임이 안 보인다"). 주기·위상은 id별 캐시(twinkleCacheRef).
             let twinkle = 1, coreTwinkle = 1;
-            if (inside && !reducedMotion) {
-              const tw = twinkleOf(n.id);
+            if (!reducedMotion) {
+              const tw = twinkleCached(n.id, inside);
               const s = Math.sin((2 * Math.PI * performance.now()) / tw.periodMs + tw.phase);
-              twinkle = 1 + LIGHT_TWINKLE_AMP * s;
-              coreTwinkle = (1 - LIGHT_TWINKLE_CORE_AMP) * (1 + LIGHT_TWINKLE_CORE_AMP * s);
+              if (inside) {
+                twinkle = 1 + LIGHT_TWINKLE_AMP * s;
+                coreTwinkle = (1 - LIGHT_TWINKLE_CORE_AMP) * (1 + LIGHT_TWINKLE_CORE_AMP * s);
+              } else {
+                twinkle = 1 + LIGHT_TWINKLE_BASE_AMP * s;
+              }
             }
             const aMid = (LIGHT_MID_ALPHA * spread * (inside ? LIGHT_CST_MID_MUL : 1) + (inside ? HALO_CAUGHT * (cst?.caught ?? 0) : 0)) * K * breath * twinkle;
             const aOut = (LIGHT_OUTER_ALPHA * spread + LIGHT_INFLUENCE_ADD * bright + (mine ? HALO_MY_SKY : 0)) * (inside ? LIGHT_CST_OUTER_MUL : 1) * K;
@@ -4416,7 +4446,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               // 시안 ?stars=light(3차 피드백 "위성은 기존 방식이 좋았다" — 모양·색·글린트·꼬리는 기존, 바뀌는 것은 궤도·주기뿐):
               //   종류마다 다른 궤도(satLaneOrbits — 레포 안쪽 · 모델 중간 · 데이터셋 바깥, 서로 안 겹치는 띠)·주기(레포 = 위 period ·
               //   모델 SAT_LIGHT_PERIOD_MS.model 역방향 · 데이터셋 .dataset). 시작 위상은 종류 순서로 120°씩(같이 서서 돌지 않게).
-              const lanes = lightStars ? satLaneOrbits(r, n.hasOfficialRepo ? satRepoBaseRad(n.officialRepoStars) : null, globalScale) : null;
+              //   4차 피드백("위성이 별과 헷갈린다"): 글리프 × SAT_LIGHT_GLYPH_MUL · 색 = SAT_COLOR를 --muted 쪽으로 섞은 차가운 회색(satInk) ·
+              //   피벗 배율 이상에서 궤도선(옅은 점선 원) — "별 주위를 도는 작은 것"으로 읽히게.
+              const gMul = lightStars ? SAT_LIGHT_GLYPH_MUL : 1;
+              const ink = lightStars ? satInk() : SAT_COLOR;
+              const lanes = lightStars ? satLaneOrbits(r, n.hasOfficialRepo ? satRepoBaseRad(n.officialRepoStars) : null, globalScale, gMul) : null;
               const satNow = performance.now();
               const laneAngle = (kind: SatKind): number => {
                 const p = kind === "repo" ? period : SAT_LIGHT_PERIOD_MS[kind];
@@ -4424,6 +4458,20 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               };
               ctx.save(); // 이웃 관례(스텁·흔적 블록)와 동일 — strokeStyle·lineWidth·alpha를 밖으로 흘리지 않는다
               const cstMul = cst ? 1 - (1 - CONSTELLATION_DIM_ALPHA) * cst.dim : 1; // 별자리 밖 별의 위성도 같이 눌린다
+              // 궤도선(시안): 이 별에 있는 종류의 궤도만 — SAT_COLOR 알파 SAT_LIGHT_ORBIT_LINE_ALPHA · 화면 고정 폭 · 점선. 피벗 배율 이상에서만.
+              if (lanes && globalScale >= SAT_ZOOM_PIVOT) {
+                ctx.save();
+                ctx.strokeStyle = SAT_COLOR;
+                ctx.globalAlpha = SAT_LIGHT_ORBIT_LINE_ALPHA * cstMul;
+                ctx.lineWidth = SAT_LIGHT_ORBIT_LINE_W / globalScale;
+                ctx.setLineDash(SAT_LIGHT_ORBIT_DASH.map((v) => v / globalScale));
+                for (const sat of shown) {
+                  ctx.beginPath();
+                  ctx.arc(x, y, lanes[SAT_KIND_OF[sat.shape]], 0, 2 * Math.PI);
+                  ctx.stroke();
+                }
+                ctx.restore();
+              }
               ctx.globalAlpha = 0.85 * cstMul;
               // 위성 꼬리(혜성 2묶음 D): 스타 속도 상위 공식 레포 위성(disc)만 — 정규화 속도는 혜성과 같은 log 척도.
               const tailNorm = tailV != null ? Math.log1p(tailV) / Math.log1p(satTails.max) : null;
@@ -4432,7 +4480,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
                 const a = lanes ? laneAngle(kind) : phase0 + (i * 2 * Math.PI) / 3; // 120° 간격(시안: 종류별 궤도 각)
                 const orb = lanes ? lanes[kind] : orbit;
                 const sx = x + Math.cos(a) * orb, sy = y + Math.sin(a) * orb;
-                const rad = satRadius(sat.rad, globalScale, true);
+                const rad = satRadius(sat.rad * gMul, globalScale, true);
                 if (sat.shape === "disc" && tailNorm != null) {
                   // 궤도 접선(공전 진행 반대쪽)으로 짧은 무채 꼬리 — 위성 뒤에 먼저(위성이 머리를 덮는다).
                   const { len, width } = satTailGeom(rad, tailNorm);
@@ -4449,7 +4497,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
                 satGlints.push({ x: sx - Math.cos(a) * rad * SAT_GLINT_OFFSET, y: sy - Math.sin(a) * rad * SAT_GLINT_OFFSET });
                 switch (sat.shape) {
                   case "disc":
-                    ctx.fillStyle = SAT_COLOR;
+                    ctx.fillStyle = ink;
                     ctx.beginPath();
                     ctx.arc(sx, sy, rad, 0, 2 * Math.PI);
                     ctx.fill();
@@ -4457,14 +4505,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
                   case "square": {
                     // 사각 반변 — 계수는 satellite-encoding 단일 원천(궤도 여유 계산이 같은 값을 봐야 한다)
                     const s = rad * SAT_SQUARE_FACTOR;
-                    ctx.fillStyle = SAT_COLOR;
+                    ctx.fillStyle = ink;
                     ctx.fillRect(sx - s, sy - s, s * 2, s * 2);
                     break;
                   }
                   case "ring":
                     // 윤곽 원: 채움 없음(채움-윤곽 대비로 디스크와 구분).
                     // 선폭은 화면 1px 하한이 있어야 완전히 칠해지는 픽셀이 생긴다 — 구 0.6px는 '어두운 점'이었다.
-                    ctx.strokeStyle = SAT_COLOR;
+                    ctx.strokeStyle = ink;
                     ctx.lineWidth = satRingLineWidth(rad, globalScale);
                     ctx.beginPath();
                     ctx.arc(sx, sy, rad, 0, 2 * Math.PI);
