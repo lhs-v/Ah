@@ -88,6 +88,12 @@ export const VIGNETTE_INNER = 0.4;
 /** 별자리가 보이는 동안 그 밖 별을 누르는 알파(대비 — 숨기지 않는다). 그 별의 위성·라벨, 앵커·태스크 글자도 같은 비율로.
  *  0.35 → 0.25(사용자 2026-10-23 "별자리 밝기 더 눈에 띄게"). 초기 성도는 누르지 않는다(tour.ts tourLook). */
 export const CONSTELLATION_DIM_ALPHA = 0.25;
+/** 빛나는 선(사용자 2026-10-23 "단순 그은 느낌이라 별자리 같지 않다 · 점선은 인용과 겹친다" — 실선 유지, 점선 금지): 선을 두 번 그린다 —
+ *  ① 넓은 빛(폭 = 선폭 × GLOW_W_MUL, 알파 = 선 알파 × GLOW_ALPHA_MUL, lighter 합성) ② 가는 선(선폭·선 알파). */
+export const CONSTELLATION_GLOW_W_MUL = 4;
+export const CONSTELLATION_GLOW_ALPHA_MUL = 0.25;
+/** 별 앞에서 끊김(성도 관습 — 선이 별을 관통하지 않는다): 간선 양 끝을 그 별의 화면 반지름 + GAP.inner × 이 값만큼 안쪽에서 시작·끝. */
+export const CONSTELLATION_END_GAP = 0.5;
 /** 질문 간 흐름(앞 질문 중심 → 이 별자리 중심 곡선 1줄, constellation.ts lineageFlow) — 알파 · 선 폭(CSS px) · 점선 한 칸(CSS px, 흐름 주기 LONG에 두 칸). */
 export const FLOW_ALPHA = 0.25;
 export const FLOW_W = 1.5;

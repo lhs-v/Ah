@@ -181,6 +181,18 @@ export function constellationTree(ids: readonly string[], xs: readonly number[],
   return { seq, parent, order: new Map(seq.map((id, i) => [id, i])) };
 }
 
+/** 별 앞에서 끊긴 간선(성도 관습 — 선이 별을 관통하지 않는다): a → b 선분의 양 끝을 ra·rb만큼 안쪽으로 당긴다.
+ *  남는 길이가 없으면(|ab| ≤ ra + rb) null — 그리지 않는다. 좌표·반지름은 같은 단위(호출측 것). */
+export function trimSegment(
+  a: { x: number; y: number }, b: { x: number; y: number }, ra: number, rb: number,
+): { x0: number; y0: number; x1: number; y1: number } | null {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const len = Math.hypot(dx, dy);
+  if (len <= ra + rb) return null;
+  const ux = dx / len, uy = dy / len;
+  return { x0: a.x + ux * ra, y0: a.y + uy * ra, x1: b.x - ux * rb, y1: b.y - uy * rb };
+}
+
 /** 별자리 그리기 간격 — 별 하나당 drawMs/n, 최소 minStepMs(motion TOUR_STEP_MIN_MS). BFS j번째 별의 선은 [(j−1)·step, j·step]에 그려진다. */
 export function constellationStep(n: number, drawMs: number, minStepMs: number): number {
   return Math.max(minStepMs, drawMs / Math.max(1, n));

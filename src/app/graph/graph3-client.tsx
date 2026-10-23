@@ -32,6 +32,7 @@ import {
 import { recentCiters, headingFrom } from "@/graph/comet-heading";
 import {
   constellationStyle, constellationName, constellationTitle, buildConstellation, constellationTree, constellationStep, pickNameSpot, lineageFlow,
+  trimSegment,
   type ConstellationTree, type LineageFlow,
 } from "@/graph/constellation";
 import { tourReducer, tourInit, tourOrder, tourTimes, tourLook } from "@/graph/tour";
@@ -45,6 +46,7 @@ import {
   COMET_SPRITE_W, COMET_SPRITE_H, COMET_SPRITE_BAND, COMET_SPRITE_BLUR_PX,
   DUST_TILE, DUST_PER_LAYER, PARALLAX_LAYERS, VIGNETTE_ALPHA, VIGNETTE_INNER,
   CONSTELLATION_DIM_ALPHA, FLOW_ALPHA, FLOW_W, FLOW_DASH, FLOW_LABEL_OFFSET, CONSTELLATION_NAME_ALPHA, CONSTELLATION_NAME_TRACKING,
+  CONSTELLATION_GLOW_W_MUL, CONSTELLATION_GLOW_ALPHA_MUL, CONSTELLATION_END_GAP,
   RIPPLE_RADIUS, RIPPLE_ALPHA, RIPPLE_W, FALL_GLOW_RADIUS, FALL_GLOW_ALPHA, FALL_GLOW_FLASH, FALL_RING_RADIUS, FALL_RING_ALPHA,
   CORE_BAND_ALPHA, CORE_BAND_WIDTH, CORE_BAND_RADIUS, CORE_BAND_SPEED, EDGE_FLOW_DASH, LABEL_HALO_ALPHA, LABEL_HALO_W,
   SAT_GLINT_OFFSET, SAT_GLINT_ALPHA, CAMERA_ARC_BEND,
@@ -2233,7 +2235,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
 
   // ── 별자리 그리기(§1): 잇는 선 = 그 질문 별들의 최소 신장 트리, 그리는 순서 = 트리 BFS(constellation.ts constellationTree).
   //   BFS j번째 별의 선(부모 → 그 별)은 [(j-1)·step, j·step]에 그려지고 그 별은 j·step에 잡힌다(별당 간격 = LONG/n, 최소 TOUR_STEP_MIN_MS).
-  //   선 = --text 실선, 알파·폭은 밝기 정규화(constellationStyle). 다 그린 뒤 이어진 앞 질문이 문턱을 넘으면 **흐름 하나**(lineageFlow —
+  //   선 = --text **빛나는 실선**(넓은 빛 lighter + 가는 선 — fx-scale CONSTELLATION_GLOW_*), 양 끝은 별 앞에서 끊긴다(trimSegment —
+  //   별 반지름 + GAP.inner × CONSTELLATION_END_GAP), 알파·폭은 밝기 정규화(constellationStyle). 다 그린 뒤 이어진 앞 질문이 문턱을 넘으면 **흐름 하나**(lineageFlow —
   //   앞 질문 중심 → 이 별자리 중심 곡선, 흐르는 점선, SHORT 페이드). 트리는 (질문·모드·포함 별 수)가 같으면 캐시 — 모드 전이 중(좌표 lerp)엔 캐시하지 않는다.
   const nodeById = useMemo(() => new Map((graph.nodes as (G2Node & { x?: number; y?: number })[]).map((n) => [n.id, n])), [graph]);
   const cStep = (n: number) => constellationStep(n, tt.draw, TOUR_STEP_MIN_MS);
@@ -2286,21 +2289,37 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       return n && n.x != null && n.y != null && !hidden.has(id) ? { x: n.x, y: n.y } : null;
     };
     const look = constellationLook ?? constellationStyle(c.stars.length);
-    ctx.save();
-    ctx.strokeStyle = cssRef.current.text;
-    ctx.lineWidth = look.lineWidth / gs; // 실선(흐름 없음) — 화면 고정 폭
-    ctx.lineJoin = "round"; ctx.lineCap = "round";
-    ctx.globalAlpha = look.lineAlpha;
-    ctx.beginPath();
+    // 별 앞에서 끊김: 끝 여유 = 별 반지름(그래프 단위 — 별 렌더와 같은 값) + 화면 GAP.inner × CONSTELLATION_END_GAP(그래프 단위로 / gs).
+    const endGap = (GAP.inner * CONSTELLATION_END_GAP) / gs;
+    const rOf = (id: string) => {
+      const n = nodeById.get(id);
+      const r = n ? (mode === "venue" ? venuePos.get(id)?.r : undefined) ?? nodeRadiusByCitations(n.citationCount, n.degree) : 0;
+      return r + endGap;
+    };
+    const path = new Path2D();
     for (let j = 1; j < tree.seq.length; j++) {
       const f = Math.max(0, Math.min(1, (el - (j - 1) * step) / step));
       if (f <= 0) break;
-      const a = pt(tree.parent.get(tree.seq[j]) ?? ""), b = pt(tree.seq[j]);
+      const pid = tree.parent.get(tree.seq[j]) ?? "";
+      const a = pt(pid), b = pt(tree.seq[j]);
       if (!a || !b) continue;
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f);
+      const s = trimSegment(a, b, rOf(pid), rOf(tree.seq[j]));
+      if (!s) continue; // 여유보다 짧은 간선은 그리지 않는다
+      path.moveTo(s.x0, s.y0);
+      path.lineTo(s.x0 + (s.x1 - s.x0) * f, s.y0 + (s.y1 - s.y0) * f);
     }
-    ctx.stroke();
+    // 빛나는 선(실선 — 점선은 인용 간선 문법이라 쓰지 않는다): ① 넓은 빛(lighter) ② 가는 선. 둘 다 화면 고정 폭·둥근 끝.
+    ctx.save();
+    ctx.strokeStyle = cssRef.current.text;
+    ctx.lineJoin = "round"; ctx.lineCap = "round";
+    ctx.globalCompositeOperation = "lighter";
+    ctx.lineWidth = (look.lineWidth * CONSTELLATION_GLOW_W_MUL) / gs;
+    ctx.globalAlpha = look.lineAlpha * CONSTELLATION_GLOW_ALPHA_MUL;
+    ctx.stroke(path);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.lineWidth = look.lineWidth / gs;
+    ctx.globalAlpha = look.lineAlpha;
+    ctx.stroke(path);
     // 질문 간 흐름 하나(문턱을 넘는 가장 굵은 앞 질문만 — 앞 질문의 별은 따로 그리지 않는다, 지도에 이미 있다).
     if (flowThreads.length > 0) {
       const drawn = (tree.seq.length - 1) * step;

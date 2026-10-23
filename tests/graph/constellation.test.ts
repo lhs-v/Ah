@@ -1,11 +1,12 @@
 /**
- * 별자리 순수 모듈(지도 UX 스펙 2026-10-23 §1·§7 — src/graph/constellation.ts).
+ * 별자리 순수 모듈(지도 UX 스펙 2026-10-23 §1·§7 — src/graph/constellation.ts). 별 앞에서 끊긴 간선(trimSegment) 포함.
  *   최소 신장 트리(사각 배치 → 변 3·대각선 없음) · BFS 순서(뿌리 = 가장 먼저 들어온 별) · 밝기 정규화(n = 1·8·96) · 초기 성도 이름 ·
  *   이름 자리가 별과 안 겹침 · 별자리 재료(보이는 별·앞 질문별 실) · 질문 간 흐름 하나(문턱 4 → 없음·5 → 있음·20% 규칙·가장 굵은 하나·제어점).
  */
 import { describe, it, expect } from "vitest";
 import {
   buildConstellation, constellationName, constellationStep, constellationStyle, constellationTitle, constellationTree, lineageFlow, pickNameSpot,
+  trimSegment,
   FLOW_BEND, SEED_NAME,
 } from "@/graph/constellation";
 
@@ -66,6 +67,20 @@ describe("constellationStyle — 밝기 정규화(3차: 한 단 밝게 · 코어
     expect(constellationName({ kind: "chat", label: "질문 A" })).toBe("질문 A");
     expect(constellationTitle({ kind: "seed", label: "시드 묶음" }, 96)).toBe("초기 성도 · 96편");
     expect(constellationTitle({ kind: "chat", label: "질문 A" }, 7)).toBe("질문 A");
+  });
+});
+
+describe("trimSegment — 별 앞에서 끊긴 간선", () => {
+  it("양 끝을 각 별의 여유만큼 안쪽으로(방향 유지)", () => {
+    expect(trimSegment({ x: 0, y: 0 }, { x: 10, y: 0 }, 2, 3)).toEqual({ x0: 2, y0: 0, x1: 7, y1: 0 });
+    const s = trimSegment({ x: 0, y: 0 }, { x: 30, y: 40 }, 5, 10)!; // 길이 50, 단위 (0.6, 0.8)
+    expect(s.x0).toBeCloseTo(3, 10); expect(s.y0).toBeCloseTo(4, 10);
+    expect(s.x1).toBeCloseTo(24, 10); expect(s.y1).toBeCloseTo(32, 10);
+  });
+  it("여유보다 짧거나 같으면 그리지 않는다(null) · 같은 점도 null", () => {
+    expect(trimSegment({ x: 0, y: 0 }, { x: 5, y: 0 }, 2, 3)).toBeNull();
+    expect(trimSegment({ x: 0, y: 0 }, { x: 4, y: 0 }, 2, 3)).toBeNull();
+    expect(trimSegment({ x: 1, y: 1 }, { x: 1, y: 1 }, 0, 0)).toBeNull();
   });
 });
 
