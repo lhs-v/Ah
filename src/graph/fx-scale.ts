@@ -100,14 +100,20 @@ export const LIGHT_SPRITE_PX = 96;
 export const LIGHT_CORE_FLAT = 0.5;
 export const LIGHT_MID_SIGMA = 0.4;
 export const LIGHT_STOPS = 8;
-/** ① 코어 — 반지름 = r × CORE_R(화면 상한 CORE_MAX_PX CSS px) · hue를 흰색 쪽으로 CORE_WHITE(nebula towardWhite) · 알파 1. */
-export const LIGHT_CORE_R = 0.35;
-export const LIGHT_CORE_MAX_PX = 4;
-export const LIGHT_CORE_WHITE = 0.7;
-/** ② 중간 번짐 — 반지름 = r × MID_R · 채도 × MID_SAT · 가우시안 알파 MID_ALPHA → 0. */
+/** ① 코어 — 반지름 = r × CORE_R(화면 상한 CORE_MAX_PX CSS px) · hue를 흰색 쪽으로 CORE_WHITE(nebula towardWhite) · 알파 1.
+ *  폴드 피드백(10-23 "코어가 전부 흰색이라 앵커 구분이 약하다"): 0.35 → 0.45 · 4 → 5px · 흰 쪽 0.7 → 0.45(앵커 색이 코어에서도 읽히게). */
+export const LIGHT_CORE_R = 0.45;
+export const LIGHT_CORE_MAX_PX = 5;
+export const LIGHT_CORE_WHITE = 0.45;
+/** ② 중간 번짐 — 반지름 = r × MID_R · 채도 × MID_SAT(0.7 → 0.85, 같은 피드백) · 가우시안 알파 MID_ALPHA → 0. */
 export const LIGHT_MID_R = 1.2;
-export const LIGHT_MID_SAT = 0.7;
+export const LIGHT_MID_SAT = 0.85;
 export const LIGHT_MID_ALPHA = 0.55;
+/** 잔여(회색) 별은 첫 시안 값 그대로 — 코어 반지름 · 상한 · 흰 쪽 · 중간 채도(회색은 흰 쪽을 줄여도 앵커 구분이 생기지 않는다). */
+export const LIGHT_RESIDUAL_CORE_R = 0.35;
+export const LIGHT_RESIDUAL_CORE_MAX_PX = 4;
+export const LIGHT_RESIDUAL_CORE_WHITE = 0.7;
+export const LIGHT_RESIDUAL_MID_SAT = 0.7;
 /** ③ 바깥 번짐 — 반지름 = r × OUTER_R · hue 그대로 · 알파 OUTER_ALPHA → 0 · 영향력 인용(수용 밝기 0..1) × INFLUENCE_ADD 가산. */
 export const LIGHT_OUTER_R = 3;
 export const LIGHT_OUTER_ALPHA = 0.18;
@@ -127,22 +133,34 @@ export const LIGHT_SKY_TINT = 0.04;
 export const LIGHT_SELECT_RING_W = 1;
 export const LIGHT_SELECT_RING_ALPHA = 0.8;
 /** 빛살 — 중심 폭 = 코어 반지름 × SPIKE_W · 길이 = ③ 반경 × 긴 것/짧은 것 · 가로 막대 스프라이트(텍스처 px — 길이 · 높이, 세로로 한 번 더 돌려 `+`). */
-export const LIGHT_SPIKE_W = 0.5;
-export const LIGHT_SPIKE_LEN_LONG = 2;
-export const LIGHT_SPIKE_LEN_SHORT = 1.3;
+//   폴드 피드백(10-23 "빛살이 너무 길다"): 길이 ×2.0/×1.3 → ×0.9/×0.6 · 폭 코어 ×0.5 → ×0.4 · 중심 알파 0.55 → 0.45(LIGHT_SPIKE_ALPHA — 기존 SPIKE_ALPHA와 별개).
+export const LIGHT_SPIKE_W = 0.4;
+export const LIGHT_SPIKE_LEN_LONG = 0.9;
+export const LIGHT_SPIKE_LEN_SHORT = 0.6;
+export const LIGHT_SPIKE_ALPHA = 0.45;
 export const LIGHT_SPIKE_SPRITE_W = 128;
 export const LIGHT_SPIKE_SPRITE_H = 16;
-/** 코마 — 별도 중심 원 없이 ①을 × CORE_MUL · ②를 × MID_MUL(숨은 그대로). */
-export const LIGHT_COMA_CORE_MUL = 1.5;
-export const LIGHT_COMA_MID_MUL = 1.4;
-/** 이온·먼지 꼬리 시작 폭 = ③ 반경 × 이 값(꼬리가 바깥 번짐에서 나온다). */
-export const LIGHT_COMET_ION_WIDTH = 0.3;
+/** 코마 — 별도 중심 원 없이 ①을 × CORE_MUL · ②를 × MID_MUL · ③을 × OUTER_MUL(숨은 그대로).
+ *  폴드 피드백(10-23 "혜성이 안 보인다"): 1.5 → 1.8 · 1.4 → 1.6 · ③ ×1.3 추가. */
+export const LIGHT_COMA_CORE_MUL = 1.8;
+export const LIGHT_COMA_MID_MUL = 1.6;
+export const LIGHT_COMA_OUTER_MUL = 1.3;
+/** 이온·먼지 꼬리 시작 폭 = ③ 반경 × 이 값(꼬리가 바깥 번짐에서 나온다) · 이온 꼬리 알파(기존 COMET_ION_ALPHA 0.25 대신 — 같은 피드백 0.3 → 0.4 · 0.32). */
+export const LIGHT_COMET_ION_WIDTH = 0.4;
 export const LIGHT_COMET_DUST_WIDTH = 0.7;
-/** 별자리 — 직선 한 번(후광 2패스 없음) · 폭(CSS px) · --muted 알파 · 별자리 별 ② 알파 × MID_MUL · ③ × OUTER_MUL(밝아져서 읽힌다). */
-export const LIGHT_CST_LINE_W = 0.75;
-export const LIGHT_CST_LINE_ALPHA = 0.45;
-export const LIGHT_CST_MID_MUL = 1.6;
+export const LIGHT_COMET_ION_ALPHA = 0.32;
+/** 별자리 — 직선 한 번 · 폭(CSS px) · --muted 알파 + 그 아래 아주 옅은 빛 한 겹(폭 GLOW_W CSS px · 알파 GLOW_ALPHA · lighter — 광택 실, 지난 굵은 후광 2패스와 다름).
+ *  별자리 별 ② 알파 × MID_MUL · ③ × OUTER_MUL · ① 반지름 × CORE_MUL(밝아져서 읽힌다).
+ *  폴드 피드백(10-23 "별자리 선과 별을 더 강조"): 선 0.75 → 1px · 0.45 → 0.6 · 빛 한 겹 추가 · ② ×1.6 → ×2.0 · ① ×1.0 → ×1.3. */
+export const LIGHT_CST_LINE_W = 1;
+export const LIGHT_CST_LINE_ALPHA = 0.6;
+export const LIGHT_CST_GLOW_W = 3;
+export const LIGHT_CST_GLOW_ALPHA = 0.08;
+export const LIGHT_CST_MID_MUL = 2;
 export const LIGHT_CST_OUTER_MUL = 1.4;
+export const LIGHT_CST_CORE_MUL = 1.3;
+/** 깜박임(별자리 별에만 — 밖 별은 노이즈·성능 때문에 없음): ② 알파를 ±TWINKLE_AMP 사인 변조. 주기·위상은 motion twinklePeriodMs(id 해시). 움직임 줄이기면 없음. */
+export const LIGHT_TWINKLE_AMP = 0.15;
 
 /** 별자리 별 후광 알파 하한(초기 성도는 없음) · 잡힘 반짝임(SHORT)의 알파 가산. */
 export const HALO_CONSTELLATION_MIN = 0.12;

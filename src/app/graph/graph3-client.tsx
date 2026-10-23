@@ -27,7 +27,7 @@ import {
 import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import {
   MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, TOUR_STEP_MIN_MS, TOUR_TICK_MS,
-  EASE_STANDARD, EASE_STANDARD_CSS, LONG_PRESS, stepFade, newStepFade, type StepFade,
+  EASE_STANDARD, EASE_STANDARD_CSS, LONG_PRESS, stepFade, newStepFade, type StepFade, twinkleOf,
 } from "@/graph/motion";
 import { recentCiters, headingFrom, topShareOf } from "@/graph/comet-heading";
 import {
@@ -61,6 +61,8 @@ import {
   LIGHT_COMA_CORE_MUL, LIGHT_COMA_MID_MUL, LIGHT_CST_MID_MUL, LIGHT_CST_OUTER_MUL,
   LIGHT_SPIKE_W, LIGHT_SPIKE_LEN_LONG, LIGHT_SPIKE_LEN_SHORT, LIGHT_SPIKE_SPRITE_W, LIGHT_SPIKE_SPRITE_H,
   LIGHT_COMET_ION_WIDTH, LIGHT_COMET_DUST_WIDTH, LIGHT_CST_LINE_W, LIGHT_CST_LINE_ALPHA,
+  LIGHT_RESIDUAL_CORE_R, LIGHT_RESIDUAL_CORE_MAX_PX, LIGHT_RESIDUAL_CORE_WHITE, LIGHT_RESIDUAL_MID_SAT,
+  LIGHT_SPIKE_ALPHA, LIGHT_COMA_OUTER_MUL, LIGHT_COMET_ION_ALPHA, LIGHT_CST_GLOW_W, LIGHT_CST_GLOW_ALPHA, LIGHT_CST_CORE_MUL, LIGHT_TWINKLE_AMP,
 } from "@/graph/fx-scale";
 import { bakeNebula, nebulaTint, towardWhite, mixHex, coldestHue, type NebulaBake, type NebulaStar } from "@/graph/nebula";
 import { BottomSheet, type SheetStage } from "./bottom-sheet";
@@ -1317,9 +1319,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     c = document.createElement("canvas");
     c.width = P * 3; c.height = P;
     const g = c.getContext("2d")!;
+    const residual = hue === RESIDUAL_ANCHOR.hue; // 잔여(회색) 별은 첫 시안 색 그대로
     const cells: [string, (t: number) => number][] = [
-      [towardWhite(hue, LIGHT_CORE_WHITE), (t) => (t < LIGHT_CORE_FLAT ? 1 : (1 - t) / (1 - LIGHT_CORE_FLAT))], // ① 평탄한 중심 + 부드러운 가장자리
-      [nebulaTint(hue, LIGHT_MID_SAT, 0), (t) => (t >= 1 ? 0 : Math.exp(-(t * t) / (2 * LIGHT_MID_SIGMA * LIGHT_MID_SIGMA)))], // ② 가우시안
+      [towardWhite(hue, residual ? LIGHT_RESIDUAL_CORE_WHITE : LIGHT_CORE_WHITE), (t) => (t < LIGHT_CORE_FLAT ? 1 : (1 - t) / (1 - LIGHT_CORE_FLAT))], // ① 평탄한 중심 + 부드러운 가장자리
+      [nebulaTint(hue, residual ? LIGHT_RESIDUAL_MID_SAT : LIGHT_MID_SAT, 0), (t) => (t >= 1 ? 0 : Math.exp(-(t * t) / (2 * LIGHT_MID_SIGMA * LIGHT_MID_SIGMA)))], // ② 가우시안
       [hue, (t) => (1 - t) * (1 - t)], // ③ 바깥으로 빠르게 옅어짐
     ];
     cells.forEach(([color, fall], i) => {
@@ -2529,11 +2532,17 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         path.lineTo(s.x0 + (s.x1 - s.x0) * f, s.y0 + (s.y1 - s.y0) * f);
       }
     }
-    // 시안 ?stars=light: 후광 2패스 없이 가는 직선 한 번(--muted, 화면 고정 폭) — 별 앞 끊김은 위 trimSegment 그대로.
+    // 시안 ?stars=light: 아주 옅은 빛 한 겹(LIGHT_CST_GLOW_W·알파 LIGHT_CST_GLOW_ALPHA·lighter — 광택 실) 위에 직선 한 번(--muted, 화면 고정 폭).
+    //   별 앞 끊김은 위 trimSegment 그대로.
     if (lightStars) {
       ctx.save();
       ctx.strokeStyle = cssRef.current.muted;
       ctx.lineJoin = "round"; ctx.lineCap = "round";
+      ctx.globalCompositeOperation = "lighter";
+      ctx.lineWidth = LIGHT_CST_GLOW_W / gs;
+      ctx.globalAlpha = LIGHT_CST_GLOW_ALPHA;
+      ctx.stroke(path);
+      ctx.globalCompositeOperation = "source-over";
       ctx.lineWidth = LIGHT_CST_LINE_W / gs;
       ctx.globalAlpha = LIGHT_CST_LINE_ALPHA;
       ctx.stroke(path);
@@ -2788,7 +2797,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       ctx.drawImage(sprites.dust, 0, -W * band / 2, Ld, W * band);
       // ② 이온 꼬리(가늘고 곧은 띠) — 인용자 반대로 곧게.
       ctx.setTransform(Math.cos(ang), Math.sin(ang), -Math.sin(ang), Math.cos(ang), sx, sy);
-      ctx.globalAlpha = COMET_ION_ALPHA;
+      ctx.globalAlpha = lightStars ? LIGHT_COMET_ION_ALPHA : COMET_ION_ALPHA; // 시안: 혜성이 보이게 조금 세게
       ctx.drawImage(sprites.ion, 0, -Wi * band / 2, L, Wi * band);
       // ③ 먼지 입자 — 먼지 꼬리 안(그 좌표계로 돌아가서). 머리 → 끝, 나이 = 진행 비율(LONG에 한 번), 위상 = id 해시.
       //   띠 안쪽(그 자리 남은 반폭의 COMET_DUST_SPREAD 안 — 휜 중심선 기준)에서만.
@@ -4117,10 +4126,19 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             const spread = lightSpread(r);
             const mine = mySky.has(n.id) || n.highlightCount > 0;
             const inside = !!cst?.inside;
-            const coreR = Math.min(r * LIGHT_CORE_R, LIGHT_CORE_MAX_PX / globalScale) * (isComet ? LIGHT_COMA_CORE_MUL : 1);
+            const residual = drawHue === RESIDUAL_ANCHOR.hue; // 잔여(회색) 별은 첫 시안 코어 크기 그대로
+            const coreR = Math.min(r * (residual ? LIGHT_RESIDUAL_CORE_R : LIGHT_CORE_R), (residual ? LIGHT_RESIDUAL_CORE_MAX_PX : LIGHT_CORE_MAX_PX) / globalScale)
+              * (isComet ? LIGHT_COMA_CORE_MUL : 1) * (inside ? LIGHT_CST_CORE_MUL : 1);
             const midR = r * LIGHT_MID_R * (isComet ? LIGHT_COMA_MID_MUL : 1);
-            const outR = r * LIGHT_OUTER_R;
-            const aMid = (LIGHT_MID_ALPHA * spread * (inside ? LIGHT_CST_MID_MUL : 1) + (inside ? HALO_CAUGHT * (cst?.caught ?? 0) : 0)) * K * breath;
+            const outR0 = r * LIGHT_OUTER_R; // 빛살 길이의 기준(코마 확대 전)
+            const outR = outR0 * (isComet ? LIGHT_COMA_OUTER_MUL : 1);
+            // 깜박임: 별자리 별에만 ② 알파 ±LIGHT_TWINKLE_AMP 사인(주기 2.4~4.0s·위상 = id 해시, motion twinkleOf). 움직임 줄이기면 없음.
+            let twinkle = 1;
+            if (inside && !reducedMotion) {
+              const tw = twinkleOf(n.id);
+              twinkle = 1 + LIGHT_TWINKLE_AMP * Math.sin((2 * Math.PI * performance.now()) / tw.periodMs + tw.phase);
+            }
+            const aMid = (LIGHT_MID_ALPHA * spread * (inside ? LIGHT_CST_MID_MUL : 1) + (inside ? HALO_CAUGHT * (cst?.caught ?? 0) : 0)) * K * breath * twinkle;
             const aOut = (LIGHT_OUTER_ALPHA * spread + LIGHT_INFLUENCE_ADD * bright + (mine ? HALO_MY_SKY : 0)) * (inside ? LIGHT_CST_OUTER_MUL : 1) * K;
             // 점화 색(금·청): 채움이 아니라 ②③ 빛의 hue를 역할색으로 — 켜지는 정도(ringAlpha × 세대 감쇠)만큼 앵커 hue와 교차.
             const role = ringColor === C.anc || ringColor === C.desc ? ringColor : null;
@@ -4136,11 +4154,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               drawLight(ctx, ra, 2, x, y, outR, aOut * m);
               drawLight(ctx, ra, 1, x, y, midR, aMid * m);
             }
-            // 빛살(밝은 별 — 영향력 인용 상위 5%, 상위 2% 길게): 중심 폭 = 코어 × LIGHT_SPIKE_W(더 가늘게) · 길이 = ③ 반경 × 2.0 / 1.3. 코어 아래 층.
+            // 빛살(밝은 별 — 영향력 인용 상위 5%, 상위 2% 길게): 중심 폭 = 코어 × LIGHT_SPIKE_W · 길이 = ③ 반경(코마 확대 전) × LIGHT_SPIKE_LEN_* ·
+            //   중심 알파 LIGHT_SPIKE_ALPHA. 코어 아래 층.
             const tierL = spikeTier(n.influentialCitationCount ?? 0, spikeTh);
             if (tierL) {
-              const L = outR * (tierL === "long" ? LIGHT_SPIKE_LEN_LONG : LIGHT_SPIKE_LEN_SHORT);
-              drawLightSpike(ctx, drawHue, x, y, L, coreR * LIGHT_SPIKE_W, SPIKE_ALPHA * K);
+              const L = outR0 * (tierL === "long" ? LIGHT_SPIKE_LEN_LONG : LIGHT_SPIKE_LEN_SHORT);
+              drawLightSpike(ctx, drawHue, x, y, L, coreR * LIGHT_SPIKE_W, LIGHT_SPIKE_ALPHA * K);
             }
             drawLight(ctx, atlas, 0, x, y, coreR, K * breath);
             ctx.restore();

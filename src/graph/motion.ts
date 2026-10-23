@@ -25,6 +25,23 @@ export const ORBIT_PERIOD_MS = 60000;
 /** 별 = 점광원 시안(`?stars=light`) 위성 궤도 주기 — 중간 궤도(HF 모델, 반대 방향) · 바깥 궤도(HF 데이터셋). 레포(안쪽)는 ORBIT_PERIOD_MS 규칙 그대로. */
 export const SAT_ORBIT_MODEL_MS = 90000;
 export const SAT_ORBIT_DATASET_MS = 140000;
+/** 별 = 점광원 시안 깜박임(별자리 별에만) — 주기 범위. 별마다 id 해시로 이 사이 한 값(twinklePeriodMs). */
+export const TWINKLE_MIN_MS = 2400;
+export const TWINKLE_MAX_MS = 4000;
+/** id → 32비트 해시(결정적 — 같은 별은 늘 같은 리듬). */
+function idHash(id: string): number {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
+  return h >>> 0;
+}
+/** 깜박임 주기(ms, TWINKLE_MIN_MS..TWINKLE_MAX_MS)와 위상(rad, 0..2π) — id 해시의 아래·위 16비트로 따로. */
+export function twinkleOf(id: string): { periodMs: number; phase: number } {
+  const h = idHash(id);
+  return {
+    periodMs: TWINKLE_MIN_MS + (TWINKLE_MAX_MS - TWINKLE_MIN_MS) * ((h & 0xffff) / 0xffff),
+    phase: ((h >>> 16) / 0xffff) * Math.PI * 2,
+  };
+}
 /** 별자리 그리기 — 별 하나당 최소 간격. */
 export const TOUR_STEP_MIN_MS = 40;
 /** 관측 기록 순회 판정 틱(유휴·머묾 검사 주기 — 화면 전이가 아니라 판정 해상도). */
