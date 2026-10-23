@@ -376,6 +376,25 @@ export function constellationStep(n: number, drawMs: number, minStepMs: number):
   return Math.max(minStepMs, drawMs / Math.max(1, n));
 }
 
+// ── 별자리 별 라벨 겹침(지도 연출 4묶음 D — 사용자 "이을 때 논문 제목이 너무 겹친다") ─────────────────────────────
+export type LabelRect = { x0: number; y0: number; x1: number; y1: number };
+
+/** 라벨 사각형 겹침 검사(greedy) — 우선순위 내림차순으로(같으면 앞 순번) 하나씩 두고, 이미 놓인 사각형과 겹치면 숨긴다. 각 사각형은 사방으로
+ *  pad만큼 부풀려 잰다(둘 사이 최소 간격 = 2·pad). 반환 = rects와 같은 순의 보임 여부. 좌표계는 호출측 것(화면 CSS px). */
+export function placeLabels(rects: readonly LabelRect[], priority: readonly number[], pad = 0): boolean[] {
+  const idx = rects.map((_, i) => i).sort((a, b) => (priority[b] ?? 0) - (priority[a] ?? 0) || a - b);
+  const shown = rects.map(() => false);
+  const placed: LabelRect[] = [];
+  for (const i of idx) {
+    const r = rects[i];
+    const q = { x0: r.x0 - pad, y0: r.y0 - pad, x1: r.x1 + pad, y1: r.y1 + pad };
+    if (placed.some((o) => q.x0 < o.x1 && q.x1 > o.x0 && q.y0 < o.y1 && q.y1 > o.y0)) continue;
+    placed.push(q);
+    shown[i] = true;
+  }
+  return shown;
+}
+
 // ── 이름 자리(성도 글씨) ─────────────────────────────────────────────────────────
 /** 후보 고리 수 · 고리당 방향 수 — 무게중심에서 gap 간격 고리 × 12방(12시부터 시계 방향, 가까운 고리부터). */
 export const NAME_RINGS = 12;

@@ -129,9 +129,12 @@ export const FLOW_W = 1.5;
 export const FLOW_DASH = 4;
 /** 흐름 라벨 `← 앞 질문 · 인용 n` — 꼬리(앞 질문 중심)에서 곡선 바깥으로 FS_BADGE × 이 값만큼 띄운다. */
 export const FLOW_LABEL_OFFSET = 1.5;
-/** 별자리 이름(성도 글씨) — 알파 · 자간(em). */
-export const CONSTELLATION_NAME_ALPHA = 0.8;
-export const CONSTELLATION_NAME_TRACKING = 0.08;
+/** 별자리 이름(성도 글씨 — 질문 이름표) — 알파 · 자간(em) · 밑줄(--text 알파, 글자 폭만큼 1px). 글자는 FS[1](논문 제목 라벨보다 크게).
+ *  4묶음 D(사용자 "질문(별자리 이름)은 논문 제목과 다르게 더 보이게"): 0.8 → 0.9 · 0.08 → 0.12em · 밑줄 추가. 초기 성도 이름도 같은 규격. */
+export const CONSTELLATION_NAME_ALPHA = 0.9;
+export const CONSTELLATION_NAME_TRACKING = 0.12;
+export const CONSTELLATION_NAME_RULE_ALPHA = 0.5;
+export const CONSTELLATION_NAME_RULE_W = 1;
 
 // ── 점화(§4.2 점화 — 동심원 파동 1회) ──────────────────────────────────────────────────
 /** 파동 반경(코어 × ) · 시작 알파(→ 0) · 선 폭(CSS px). */

@@ -32,8 +32,8 @@ import {
 import { recentCiters, headingFrom, topShareOf } from "@/graph/comet-heading";
 import {
   constellationStyle, constellationTitle, buildConstellation, constellationTree, constellationStep, pickNameSpot, trimSegment,
-  constellationStrokes, catmullRom, polylineLength, polylinePrefix, cutAtStars, inflatedHull,
-  type ConstellationTree, type ConstellationLines,
+  constellationStrokes, catmullRom, polylineLength, polylinePrefix, cutAtStars, inflatedHull, placeLabels,
+  type ConstellationTree, type ConstellationLines, type LabelRect,
 } from "@/graph/constellation";
 import { tourReducer, tourInit, tourOrder, tourTimes, tourLook } from "@/graph/tour";
 import {
@@ -48,7 +48,7 @@ import {
   COMET_DUST_MIN, COMET_DUST_SPEED, COMET_DUST_CAP, COMET_DUST_SPREAD,
   COMET_SPRITE_W, COMET_SPRITE_H, COMET_SPRITE_BAND, COMET_SPRITE_BLUR_PX,
   DUST_TILE, DUST_PER_LAYER, PARALLAX_LAYERS, VIGNETTE_ALPHA, VIGNETTE_INNER,
-  CONSTELLATION_DIM_ALPHA, CONSTELLATION_NAME_ALPHA, CONSTELLATION_NAME_TRACKING,
+  CONSTELLATION_DIM_ALPHA, CONSTELLATION_NAME_ALPHA, CONSTELLATION_NAME_TRACKING, CONSTELLATION_NAME_RULE_ALPHA, CONSTELLATION_NAME_RULE_W,
   CONSTELLATION_GLOW_W_MUL, CONSTELLATION_GLOW_ALPHA_MUL, CONSTELLATION_END_GAP,
   CONSTELLATION_CURVE_TENSION, CONSTELLATION_CURVE_SEGS, CONSTELLATION_HULL_FILL_ALPHA, CONSTELLATION_HULL_EDGE_ALPHA, CONSTELLATION_HULL_EDGE_W,
   RIPPLE_RADIUS, RIPPLE_ALPHA, RIPPLE_W, FALL_GLOW_RADIUS, FALL_GLOW_ALPHA, FALL_GLOW_FLASH, FALL_RING_RADIUS, FALL_RING_ALPHA,
@@ -2379,6 +2379,41 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     //  계산 함수 constellation.ts lineageFlow·테스트·fx-scale FLOW_* 수치는 보존 — 되살릴 때 여기서 부른다.)
     ctx.restore();
   };
+  // ── 별자리 별 라벨 겹침(지도 연출 4묶음 D — 사용자 "이을 때 논문 제목이 너무 겹친다"): 별자리 별(순회·고정 모두)의 라벨 사각형을 화면 좌표
+  //   (CSS px)로 재서 constellation.ts placeLabels(greedy — 인용 수 내림차순, 겹치면 숨김, 패딩 GAP.inner/2). 선택·호버 별은 맨 앞(늘 보임).
+  //   pre 층에서 프레임마다 한 번 계산해 cstLabelShownRef에 두고, nodeCanvasObject 라벨이 읽는다(점화 lit 라벨·다른 모드의 일반 라벨 규칙은 그대로).
+  //   기하는 라벨 렌더와 같다: 글자 max(10, 12/gs)(그래프 단위), 가운데 정렬, 위 = 별 아래 r + 2.
+  const cstLabelShownRef = useRef<Set<string> | null>(null);
+  const placeConstellationLabels = (ctx: CanvasRenderingContext2D, gs: number) => {
+    cstLabelShownRef.current = null;
+    const c = constellation;
+    if (!c || !starsOn || c.stars.length === 0) return;
+    const hidden = absorbedHiddenRef.current;
+    const T = ctx.getTransform();
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    const fontPx = Math.max(10, 12 / gs);
+    ctx.save();
+    ctx.font = `${fontPx}px sans-serif`;
+    const ids: string[] = [], rects: LabelRect[] = [], prio: number[] = [];
+    for (const id of [...c.stars, ...c.revisits]) {
+      const n = nodeById.get(id);
+      if (!n || !n.alias || n.x == null || n.y == null || hidden.has(id)) continue;
+      let r = (mode === "venue" ? venuePos.get(id)?.r : undefined) ?? nodeRadiusByCitations(n.citationCount, n.degree);
+      if (id === hoverId) r *= 1.06; // 라벨 렌더와 같은 호버 확대
+      const w = ctx.measureText(n.alias).width;
+      // 그래프 단위 사각형 → 화면 CSS px(회전 없는 변환)
+      const gx0 = n.x - w / 2, gx1 = n.x + w / 2, gy0 = n.y + r + 2, gy1 = gy0 + fontPx;
+      rects.push({
+        x0: (T.a * gx0 + T.e) / dpr, x1: (T.a * gx1 + T.e) / dpr,
+        y0: (T.d * gy0 + T.f) / dpr, y1: (T.d * gy1 + T.f) / dpr,
+      });
+      ids.push(id);
+      prio.push(id === selected?.id || id === hoverId ? Infinity : n.citationCount ?? -1);
+    }
+    ctx.restore();
+    const shown = placeLabels(rects, prio, GAP.inner / 2);
+    cstLabelShownRef.current = new Set(ids.filter((_, i) => shown[i]));
+  };
   // ── 점화 파동(§4.2 점화): 선택한 별에서 동심원 파동 1회(MEDIUM, 반경 코어×RIPPLE_RADIUS, 알파 RIPPLE_ALPHA→0) → 조상·후손이 거리 순 스태거(홉당 SHORT/2).
   //   지연표는 선택 순간의 별 좌표로 1회 계산(파동이 먼저 떠난 뒤 MEDIUM/2부터 켜진다).
   const rippleRef = useRef<{ self: string; start: number; delay: Map<string, number> } | null>(null);
@@ -2766,7 +2801,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     return { inside: c.starSet.has(id), dim, caught, lit };
   };
   // ── 별자리 이름(성도 글씨): 트리 무게중심에서 가장 가까운 빈 자리(별 없는 쪽)에 질문 라벨을
-  //   FS_BADGE·자간 CONSTELLATION_NAME_TRACKING em·--text 알파 CONSTELLATION_NAME_ALPHA로. 자리 = constellation.ts pickNameSpot(무게중심에서
+  //   FS[1]·자간 CONSTELLATION_NAME_TRACKING em·--text 알파 CONSTELLATION_NAME_ALPHA + 밑줄로(4묶음 D). 자리 =constellation.ts pickNameSpot(무게중심에서
   //   FS_BADGE×2 간격 고리 × 12방, 가까운 고리부터 — 라벨 상자가 어느 별(반지름 + GAP.inner/2 여유)과도 겹치지 않는 첫 자리, 지난 자리가 비었으면 그대로).
   //   초기 성도는 `초기 성도 · n편`(constellationTitle — 선이 없으니 곧바로). 트리를 다 그린 뒤 SHORT에 나타난다. 화면 좌표(post 층 — 별·간선 위).
   const nameSpotRef = useRef<{ sid: string; ring: number; dir: number } | null>(null);
@@ -2802,18 +2837,24 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     }
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.font = `${FS_BADGE}px sans-serif`;
-    (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = `${CONSTELLATION_NAME_TRACKING * FS_BADGE}px`;
+    // 질문 이름표(4묶음 D): 글자 FS[1](논문 제목 라벨보다 크게) · 자간 CONSTELLATION_NAME_TRACKING em · 알파 CONSTELLATION_NAME_ALPHA ·
+    //   아래 1px 밑줄(--text 알파 CONSTELLATION_NAME_RULE_ALPHA, 글자 폭만큼). 자리 탐색(고리 간격 FS_BADGE×2)은 그대로, 상자 높이만 글자를 따른다.
+    const nameFs = FS[1];
+    ctx.font = `${nameFs}px sans-serif`;
+    (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = `${CONSTELLATION_NAME_TRACKING * nameFs}px`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    const h = FS_BADGE * 1.4, gap = FS_BADGE * 2;
+    const h = nameFs * 1.4, gap = FS_BADGE * 2;
     const text = constellationTitle(lensSession, c.stars.length); // 초기 성도 = `초기 성도 · n편`(기록 줄과 같은 n)
+    const tw = ctx.measureText(text).width;
     const prev = nameSpotRef.current;
-    const p = pickNameSpot(cx, cy, ctx.measureText(text).width, h, gap, blockers, prev && prev.sid === c.sid ? prev : null);
+    const p = pickNameSpot(cx, cy, tw, h, gap, blockers, prev && prev.sid === c.sid ? prev : null);
     nameSpotRef.current = { sid: c.sid, ring: p.ring, dir: p.dir };
     ctx.globalAlpha = CONSTELLATION_NAME_ALPHA * k;
     ctx.fillStyle = cssRef.current.text;
     ctx.fillText(text, p.x, p.y);
+    ctx.globalAlpha = CONSTELLATION_NAME_RULE_ALPHA * k;
+    ctx.fillRect(p.x - tw / 2, p.y + nameFs * 0.6, tw, CONSTELLATION_NAME_RULE_W);
     // (질문 간 흐름 라벨 `← 앞 질문 · 인용 n`은 이월 — 사용자 2026-10-23 "지금은 필요 없다, 나중에". lineageFlow 보존.)
     ctx.restore();
   };
@@ -3649,6 +3690,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           } // end geneology-only bubbles/era
           ctx.globalAlpha = 1;
           drawConstellation(ctx, globalScale); // 관측 기록 별자리(§1) — 전 모드, 별 아래 층
+          placeConstellationLabels(ctx, globalScale); // 별자리 별 라벨 겹침 판정(4묶음 D) — 이 프레임 nodeCanvasObject 라벨이 읽는다
         }}
         // 스크린 고정층(모든 노드·간선 위): 방출 도크(§6.6 ③) + 노드 호버 티커(§3.5 개정) — 지도와 같은 렌더러.
         onRenderFramePost={(ctx: CanvasRenderingContext2D, globalScale: number) => {
@@ -3975,7 +4017,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           const labelK = lit || n.id === hoverId || n.id === selected?.id || cst?.inside ? 1
             : topLabelIds.has(n.id) ? stageKRef.current.z1 : stageKRef.current.z2;
           const labelDim = cst ? 1 - (1 - CONSTELLATION_DIM_ALPHA) * cst.dim : 1; // 별자리 밖 별의 라벨도 별과 같이 눌린다
-          if (labelK > 0.01 && n.alias) {
+          // 별자리 별 라벨 겹침(4묶음 D): placeConstellationLabels(pre 층)가 겹쳐 숨긴 별자리 별은 라벨 없음 — 점화 lit 라벨은 제 규칙대로.
+          const cstLabelCut = !!cst?.inside && !lit && cstLabelShownRef.current != null && !cstLabelShownRef.current.has(n.id);
+          if (labelK > 0.01 && n.alias && !cstLabelCut) {
             const year = n.t != null ? Math.floor(n.t) : null;
             const fontPx = Math.max(10, 12 / globalScale);
             ctx.font = `${fontPx}px sans-serif`;

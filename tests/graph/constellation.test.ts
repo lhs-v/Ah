@@ -7,6 +7,7 @@ import { describe, it, expect } from "vitest";
 import {
   buildConstellation, constellationName, constellationStep, constellationStyle, constellationTitle, constellationTree, lineageFlow, pickNameSpot,
   trimSegment,
+  placeLabels,
   constellationLinesOf, catmullRom, constellationStrokes, cutAtStars, polylineLength, polylinePrefix, inflatedHull, convexHull,
   FLOW_BEND, SEED_NAME,
 } from "@/graph/constellation";
@@ -166,6 +167,24 @@ describe("buildConstellation · lineageFlow — 질문 간 흐름 하나", () =>
   });
   it("중심을 모르면 없음", () => {
     expect(lineageFlow({ id: "s2", starCount: 30 }, [{ from: "sX", name: "A", pairs: pairsOf(9) }], centroids)).toBeNull();
+  });
+});
+
+// 지도 연출 4묶음 D — 별자리 별 라벨 겹침(greedy).
+describe("placeLabels — 라벨 사각형 겹침 검사", () => {
+  it("겹치는 둘 중 우선순위 낮은 쪽을 숨긴다(순서와 무관)", () => {
+    const a = { x0: 0, y0: 0, x1: 50, y1: 12 }, b = { x0: 30, y0: 5, x1: 90, y1: 17 };
+    expect(placeLabels([a, b], [10, 99])).toEqual([false, true]);
+    expect(placeLabels([a, b], [99, 10])).toEqual([true, false]);
+  });
+  it("겹치지 않으면 둘 다 · 패딩으로 가까우면 겹침으로 본다", () => {
+    const a = { x0: 0, y0: 0, x1: 50, y1: 12 }, c = { x0: 56, y0: 0, x1: 90, y1: 12 };
+    expect(placeLabels([a, c], [1, 2])).toEqual([true, true]);
+    expect(placeLabels([a, c], [1, 2], 4)).toEqual([false, true]); // 틈 6 < 2 × 4
+  });
+  it("greedy: 숨겨진 라벨은 자리를 막지 않는다", () => {
+    const hi = { x0: 0, y0: 0, x1: 40, y1: 10 }, mid = { x0: 30, y0: 0, x1: 70, y1: 10 }, lo = { x0: 60, y0: 0, x1: 100, y1: 10 };
+    expect(placeLabels([lo, mid, hi], [1, 2, 3])).toEqual([true, false, true]);
   });
 });
 
