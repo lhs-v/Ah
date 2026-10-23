@@ -149,19 +149,15 @@ export const LIGHT_SPIKE_SPRITE_H = 16;
 export const LIGHT_COMA_CORE_MUL = 1.3;
 export const LIGHT_COMA_MID_MUL = 1.3;
 export const LIGHT_COMA_OUTER_MUL = 1.15;
-/** 눈물방울 코마(5차 피드백 "코어 주변의 빛 자체가 혜성처럼 — 진짜 혜성은 앞부분부터 효과가 있다"): 꼬리 방향이 있는 혜성 별의 ②③를 비대칭으로 —
- *  정원(앞쪽 반원이 보이는 몫) + 같은 스프라이트를 꼬리 방향으로 kx·ky 늘리고 중심을 반경 × off만큼 꼬리 쪽으로 옮긴 것(알파 × alpha).
- *  ③ 정원 알파 × OUT_ROUND. 코어는 × CORE_MUL 그대로. */
-export const LIGHT_COMA_OUT_ROUND = 0.8;
-export const LIGHT_COMA_OUT_STRETCH = { kx: 2.8, ky: 0.8, off: 0.9, alpha: 0.6 } as const;
-export const LIGHT_COMA_MID_STRETCH = { kx: 2.2, ky: 0.9, off: 0.6, alpha: 0.7 } as const;
-/** 활꼴(bow — 코마 앞 외피): 꼭짓점 = 코어 앞 ② 반경 × DIST · 곡률 반지름 ② × R · ±DEG · 선폭 W(CSS px) · 알파 · hue 그대로 · lighter.
+// (5차의 늘린 코마 겹 LIGHT_COMA_OUT_ROUND·_OUT_STRETCH·_MID_STRETCH는 6차 피드백 "중심 기준으로 꼬리 타원을 넣어서 잘못 맞춘 것 같다"로 걷었다 —
+//  코마는 정원 ②×MID_MUL·③×OUTER_MUL·코어×CORE_MUL만, "앞부터 혜성"은 꼬리 첫 점들의 크기(SMEAR_R0·HEAD0)가 낸다.)
+/** 활꼴(bow — 코마 앞 외피): 꼭짓점 = 코어 앞 ② 반경 × DIST · 곡률 반지름 ② × R · ±DEG · 선폭 W(CSS px) · 알파(6차 0.18 → 0.12) · hue 그대로 · lighter.
  *  숨(breath ±COMET_BREATH_AMP)과 함께 알파가 (breath − 1) × BREATH만큼(±20%). */
 export const LIGHT_BOW_DIST = 1.1;
 export const LIGHT_BOW_R = 1.3;
 export const LIGHT_BOW_DEG = 70;
 export const LIGHT_BOW_W = 1;
-export const LIGHT_BOW_ALPHA = 0.18;
+export const LIGHT_BOW_ALPHA = 0.12;
 export const LIGHT_BOW_BREATH = 2;
 /** 이온 꼬리 번짐 알파 배율(머리가 주인공이 되게 — 5차 피드백). */
 export const LIGHT_COMET_ION_ALPHA_MUL = 0.8;
@@ -175,8 +171,9 @@ export const LIGHT_COMET_DUST_MIN = 3;
 // 흔든다(직선 가장자리 없이 와이어리하게 — 해시 고정, 애니메이션 아님). 먼지 꼬리 = 같은 방식 DUST_N개 · 반지름 × DUST_R · 알파 × DUST_ALPHA ·
 // 길이 × DUST_LEN, 끝으로 갈수록 배경 회전 방향으로 휜다(12° 벌어짐 유지). 머리에서 겹친 알파 합(이온 + 먼지)이 CAP을 넘지 않게 계수를 줄인다(smearScale).
 export const LIGHT_COMET_SMEAR_N = 14;
-export const LIGHT_COMET_SMEAR_R0 = 0.7;
-export const LIGHT_COMET_SMEAR_R_SLOPE = 0.55;
+// 6차 피드백("앞부터 혜성"을 꼬리 첫 점 크기로): 반지름 ③ × 0.7 → 0.15(머리 → 끝) 대신 ③ × 1.0 → 0.25.
+export const LIGHT_COMET_SMEAR_R0 = 1;
+export const LIGHT_COMET_SMEAR_R_SLOPE = 0.75;
 export const LIGHT_COMET_SMEAR_ALPHA = 0.1;
 export const LIGHT_COMET_SMEAR_WOBBLE = 0.12;
 export const LIGHT_COMET_SMEAR_WOBBLE_STEP = 1.7;
@@ -190,14 +187,10 @@ export const LIGHT_COMET_SMEAR_CAP = 0.25;
 //   점 i의 t = (i/N + 흐름 위상) mod 1, 알파·반지름은 t 기준이라 끝에서 사라지고 머리에서 새로 난다. 새로 나는 점은 점 간격 FADE_IN만큼 페이드인).
 //   머리 결속: t = 0 자리 = 별 중심에서 ③ 반경 × HEAD0(별 번짐과 겹쳐 붙어 보이게) · 머리 쪽 HEAD_N 점 간격 동안 알파 × HEAD_BOOST에서 1로(머리가 가장 밝다).
 //   먼지 축소(넓은 안개가 성운처럼 읽혔다): 알파 ×0.5 → ×0.3 · 반지름 ×1.4 → ×1.1 · 이온 반지름 계수 R0 0.9 → 0.7(더 가늘게, 길이는 그대로).
-// 4차 피드백("꼬리를 조금 줄이고, 번짐 자체에 움직임 — 정원형이 아니라 날아가는 느낌"): 꼬리 길이 × LEN_MUL · 번짐 점 = 꼬리 방향으로 늘린 타원
-//   (길이 방향 배율 k = STRETCH_HEAD + STRETCH_ADD·t, 먼지는 × STRETCH_DUST_MUL). 늘린 만큼 중심을 꼬리 쪽으로 (k − 1)·r 옮겨 앞 가장자리는 원일 때 자리 그대로.
+// 4차 피드백("꼬리를 조금 줄이고"): 꼬리 길이 × LEN_MUL. (4차의 타원 늘림 LIGHT_COMET_STRETCH_*는 6차 피드백 "타원은 아니다"로 걷었다 — 점은 정원.)
 export const LIGHT_COMET_LEN_MUL = 0.7;
-export const LIGHT_COMET_STRETCH_HEAD = 2.5;
-export const LIGHT_COMET_STRETCH_ADD = 1.5;
-export const LIGHT_COMET_STRETCH_DUST_MUL = 0.8;
-// 5차 피드백(눈물방울 코마): 꼬리 번짐은 코마의 늘린 ③ 끝 쪽에서 시작하도록 HEAD0 0.6 → 1.2.
-export const LIGHT_COMET_SMEAR_HEAD0 = 1.2;
+// 6차 피드백: 별 번짐 안(③ × 0.5)에서 시작해 번짐이 자연히 꼬리로 흘러나가는 눈물방울(5차 1.2 → 0.5).
+export const LIGHT_COMET_SMEAR_HEAD0 = 0.5;
 export const LIGHT_COMET_SMEAR_HEAD_BOOST = 1.3;
 export const LIGHT_COMET_SMEAR_HEAD_N = 2.5;
 export const LIGHT_COMET_SMEAR_FADE_IN = 1;
@@ -248,17 +241,18 @@ export const LIGHT_CST_GLOW_ALPHA = 0.08;
 export const LIGHT_CST_MID_MUL = 2;
 export const LIGHT_CST_OUTER_MUL = 1.4;
 export const LIGHT_CST_CORE_MUL = 1.3;
-/** 떨림(scintillation — 5차 피드백 "깜박임이 여전히 안 보인다": 사인 하나·작은 진폭은 lighter 겹침과 알파 1 클램프에 묻혔다). 모든 별.
- *  s ∈ [−1, 1] = 두 사인의 평균(motion scintOf·scintAt — 빠른 0.9~1.6s · 느린 2.5~4.5s). 알파는 곱이 아니라 기준을 낮춰 흔든다(1을 넘지 않게):
- *  ① 코어 알파 = 1 − CORE_A·(1 − s)/2(0.75~1.0) · ① 반지름 × (1 + CORE_R·s) · ② 알파 = 기준(≤ 1/(1 + MID)) × (1 + MID·s). ③은 흔들지 않는다(안정).
- *  별자리 별은 진폭 × CST_MUL(코어 0.6~1.0 · 반지름 ±19% · ② ±40%). 움직임 줄이기면 없음. */
-export const LIGHT_TWINKLE_CORE_A = 0.25;
-export const LIGHT_TWINKLE_CORE_R = 0.12;
-export const LIGHT_TWINKLE_MID = 0.25;
-export const LIGHT_TWINKLE_CST_MUL = 1.6;
-/** 글린트(짧은 반짝 — 주기 motion GLINT_*, 지속 GLINT_MS, 반파 g ∈ [0, 1]): 코어 알파 → 1 · 코어 반지름 × (1 + (CORE_R − 1)·g) · ② 반지름 × (1 + (MID_R − 1)·g). */
-export const LIGHT_GLINT_CORE_R = 1.6;
-export const LIGHT_GLINT_MID_R = 1.8;
+/** 떨림(scintillation) — 모든 별. s ∈ [−1, 1] = 사인 세 개의 평균(motion scintOf·scintAt — 2.2~3.8s · 4.5~7.5s · 9~15s, 느리고 불규칙).
+ *  알파는 곱이 아니라 기준을 낮춰 흔든다(1을 넘지 않게): ① 코어 알파 = 1 − CORE_A·(1 − s)/2 · ② 알파 = 기준(≤ 1/(1 + MID)) × (1 + MID·s).
+ *  코어 반지름·③은 흔들지 않는다. 별자리 별은 _CST 값. 움직임 줄이기면 없음.
+ *  6차 피드백("별 같은 깜박임이 아니다, 주기가 빠르다"): 코어 0.75~1.0 → 0.85~1.0(별자리 0.60 → 0.75~1.0) · 반지름 ±12% → 0 · ② ±25% → ±18%(별자리 ±40% → ±30%). */
+export const LIGHT_TWINKLE_CORE_A = 0.15;
+export const LIGHT_TWINKLE_MID = 0.18;
+export const LIGHT_TWINKLE_CORE_A_CST = 0.25;
+export const LIGHT_TWINKLE_MID_CST = 0.3;
+/** 글린트(드문 반짝 — 주기 motion GLINT_*, 지속 GLINT_MS, 반파 g ∈ [0, 1]): 코어 알파 → 1 · ② 알파 × (1 + (MID_A − 1)·g) · ② 반지름 × (1 + (MID_R − 1)·g).
+ *  6차 피드백: 코어 반지름 ×1.6 · ② 반지름 ×1.8 → ② 알파 ×1.5 · ② 반지름 ×1.15(코어 반지름은 그대로). */
+export const LIGHT_GLINT_MID_A = 1.5;
+export const LIGHT_GLINT_MID_R = 1.15;
 
 /** 별자리 별 후광 알파 하한(초기 성도는 없음) · 잡힘 반짝임(SHORT)의 알파 가산. */
 export const HALO_CONSTELLATION_MIN = 0.12;
