@@ -39,8 +39,10 @@ import { tourReducer, tourInit, tourOrder, tourTimes, tourLook } from "@/graph/t
 import {
   ZOOM_Z2, zoomStageOf, LABEL_TOP_PER_ANCHOR, HOME_VIEW_FRAC,
   NEBULA_STAGE_ALPHA, NEBULA_ALPHA_MAX, NEBULA_GRID, NEBULA_SIGMA_FRAC, NEBULA_SAT_MUL, NEBULA_LIGHT_ADD,
-  HALO_SPRITE_PX, HALO_RADIUS, HALO_ALPHA_BASE, HALO_ALPHA_BRIGHT, HALO_MY_SKY, HALO_ALPHA_EPS, HALO_BRIGHT_TOP, HALO_BRIGHT_BOOST,
+  HALO_SPRITE_PX, HALO_RADIUS, HALO_ALPHA_BASE, HALO_ALPHA_BRIGHT, HALO_MY_SKY, HALO_ALPHA_EPS, HALO_BRIGHT_BOOST,
   HALO_CONSTELLATION_MIN, HALO_CAUGHT,
+  SPIKE_SPRITE_PX, SPIKE_WIDTH, SPIKE_ALPHA, SPIKE_BLOOM_RADIUS, SPIKE_BLOOM_ALPHA, SPIKE_BLUR_PX,
+  spikeThresholds, spikeTier, spikeLenMul, type SpikeTier,
   COMET_COMA_CORE, COMET_COMA_ALPHA, COMET_COMA_HALO, COMET_BREATH_AMP, COMET_BREATH_LONGS,
   COMET_ION_LEN_BASE, COMET_ION_LEN_SPEED, COMET_ION_WIDTH, COMET_ION_ALPHA,
   COMET_DUST_TAIL_WIDTH, COMET_DUST_TAIL_ALPHA, COMET_DUST_TAIL_LEN, COMET_DUST_TAIL_SPLIT_DEG,
@@ -291,6 +293,7 @@ function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false }: { mod
                 색이 아니라 크기·밝기 축을 가르치므로 견본을 비운다(구 구현은 형제선 백색을 차용해
                 바로 아래 위성 disc 견본과 붙어 판독이 어려웠다). */}
             <LegendRow kind="none" label="노드 크기 = 피인용 · 밝기 = 영향력 인용" />
+            <LegendRow kind="none" label="빛살 = 영향력 인용 상위(길수록 위)" />
             <LegendRow color={LEGEND.sat} label="위성 채운 원 = 공식 레포(크기=stars)" />
             <LegendRow kind="square" color={LEGEND.sat} label="위성 사각 = HF 모델" />
             <LegendRow kind="ring" color={LEGEND.sat} label="위성 윤곽 원 = HF 데이터셋" />
@@ -1200,13 +1203,64 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // ── 연출(지도 UX §4.2) 재료 ──
   // 내 하늘: 열어 본·노트 있는 별(일지 렌즈) — 하이라이트는 노드의 highlightCount로 따로 본다.
   const mySky = useMemo(() => new Set(lens.touched ?? []), [lens]);
-  // 밝은 별 문턱: 보이는 논문의 영향력 인용 상위 HALO_BRIGHT_TOP(그 값 이상) — 후광 반경 ×HALO_BRIGHT_BOOST(회절 스파이크 대신 넓은 빛). 0편이면 없음.
-  const brightMin = useMemo(() => {
+  // 밝은 별 문턱: 보이는 논문의 영향력 인용 상위 HALO_BRIGHT_TOP(그 값 이상) — 후광 반경 ×HALO_BRIGHT_BOOST + 짧은 빛살. 0편이면 없음.
+  //   빛살(4묶음 E): 그중 상위 SPIKE_TOP_LONG은 긴 빛살(fx-scale spikeThresholds — 같은 규칙의 문턱 둘).
+  const spikeTh = useMemo(() => {
     const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active");
-    const v = papers.map((n) => n.influentialCitationCount ?? 0).filter((x) => x > 0).sort((a, b) => b - a);
-    const k = Math.ceil(papers.length * HALO_BRIGHT_TOP);
-    return v.length > 0 && k > 0 ? v[Math.min(k, v.length) - 1] : Infinity;
+    return spikeThresholds(papers.map((n) => n.influentialCitationCount ?? 0), papers.length);
   }, [graph]);
+  const brightMin = spikeTh.short;
+  // 빛살 스프라이트 캐시 — (앵커 hue · 단)별 오프스크린 1장(SPIKE_SPRITE_PX). 한 변 = 빛살 지름(2 × 길이), 코어 반지름 = 반 변 / spikeLenMul.
+  //   4방 `+` 쐐기(중심 폭 코어 × SPIKE_WIDTH → 끝 0)를 방사 그라데이션(중심 SPIKE_ALPHA → 끝 0)으로 채우고, 밑동 블룸(코어 × SPIKE_BLOOM_RADIUS,
+  //   SPIKE_BLOOM_ALPHA → 0)을 얹는다. 전체에 blur SPIKE_BLUR_PX — 가장자리가 부드럽게(도형이 아니라 빛). 회전·깜빡임 없음.
+  const spikeCacheRef = useRef(new Map<string, HTMLCanvasElement>());
+  const spikeSprite = (hue: string, tier: SpikeTier): HTMLCanvasElement => {
+    const key = `${hue}|${tier}`;
+    let c = spikeCacheRef.current.get(key);
+    if (c) return c;
+    c = document.createElement("canvas");
+    c.width = c.height = SPIKE_SPRITE_PX;
+    const g = c.getContext("2d")!;
+    const h = SPIKE_SPRITE_PX / 2;
+    const core = h / spikeLenMul(tier); // 텍스처 px 코어 반지름
+    const hw = (core * SPIKE_WIDTH) / 2; // 쐐기 중심 반폭
+    g.filter = `blur(${SPIKE_BLUR_PX}px)`;
+    g.fillStyle = hue;
+    g.beginPath();
+    for (const [ux, uy] of [[1, 0], [0, 1], [-1, 0], [0, -1]] as const) {
+      // 중심 양옆(반폭 hw, 빛살에 수직) → 끝점(길이 h)
+      g.moveTo(h - uy * hw, h + ux * hw);
+      g.lineTo(h + ux * h, h + uy * h);
+      g.lineTo(h + uy * hw, h - ux * hw);
+      g.closePath();
+    }
+    g.fill();
+    // 밝기 그라데이션: 중심 SPIKE_ALPHA → 끝 0(방사 — 네 빛살이 같은 감쇠).
+    g.filter = "none";
+    g.globalCompositeOperation = "destination-in";
+    const gr = g.createRadialGradient(h, h, 0, h, h, h);
+    gr.addColorStop(0, `rgba(255,255,255,${SPIKE_ALPHA})`);
+    gr.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = gr;
+    g.fillRect(0, 0, SPIKE_SPRITE_PX, SPIKE_SPRITE_PX);
+    // 밑동 블룸(같은 hue — 마스크 색은 화면에 안 나온다).
+    g.globalCompositeOperation = "source-over";
+    const bloom = document.createElement("canvas");
+    bloom.width = bloom.height = SPIKE_SPRITE_PX;
+    const b = bloom.getContext("2d")!;
+    b.fillStyle = hue;
+    b.fillRect(0, 0, SPIKE_SPRITE_PX, SPIKE_SPRITE_PX);
+    b.globalCompositeOperation = "destination-in";
+    const br = b.createRadialGradient(h, h, 0, h, h, core * SPIKE_BLOOM_RADIUS);
+    br.addColorStop(0, `rgba(255,255,255,${SPIKE_BLOOM_ALPHA})`);
+    br.addColorStop(1, "rgba(255,255,255,0)");
+    b.fillStyle = br;
+    b.fillRect(0, 0, SPIKE_SPRITE_PX, SPIKE_SPRITE_PX);
+    g.globalCompositeOperation = "lighter";
+    g.drawImage(bloom, 0, 0);
+    spikeCacheRef.current.set(key, c);
+    return c;
+  };
   // 후광 스프라이트 캐시 — 앵커 hue별 오프스크린 캔버스 1장(hue로 채우고 흰→투명 방사 마스크를 destination-in: 마스크 색은 화면에 안 나온다).
   const haloCacheRef = useRef(new Map<string, HTMLCanvasElement>());
   const haloSprite = (hue: string): HTMLCanvasElement => {
@@ -3944,6 +3998,18 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               ctx.globalCompositeOperation = "lighter";
               ctx.globalAlpha = isComet ? ha * breath : ha;
               ctx.drawImage(haloSprite(drawHue), x - R, y - R, R * 2, R * 2);
+              ctx.restore();
+            }
+            // 빛살(4묶음 E — 회절 스파이크 재도입, 그라데이션 쐐기): 밝은 별(상위 5%)은 짧게, 상위 2%는 길게. 길이 = 후광 반경(코어 × HALO_RADIUS) ×
+            //   단별 배율 — 그래프 단위라 후광과 같은 규칙으로 줌을 따른다. 스프라이트 1장을 스케일만(회전·깜빡임 없음). 흐림(별자리 밖·순회)은 후광과 같은 비율.
+            const tier = spikeTier(n.influentialCitationCount ?? 0, spikeTh);
+            const spikeK = Math.min(1, alpha / natural);
+            if (tier && spikeK > HALO_ALPHA_EPS) {
+              const L = r * spikeLenMul(tier);
+              ctx.save();
+              ctx.globalCompositeOperation = "lighter";
+              ctx.globalAlpha = spikeK;
+              ctx.drawImage(spikeSprite(drawHue, tier), x - L, y - L, L * 2, L * 2);
               ctx.restore();
             }
             ctx.shadowBlur = 0;

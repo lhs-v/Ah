@@ -47,9 +47,49 @@ export const HALO_ALPHA_BRIGHT = 0.11;
 export const HALO_MY_SKY = 0.08;
 /** 이 알파 아래면 후광을 그리지 않는다(눌린 별의 보이지 않는 drawImage 생략). */
 export const HALO_ALPHA_EPS = 0.005;
-/** 밝은 별 = 보이는 논문 중 영향력 인용 상위 이 비율 — 후광 반경 ×BRIGHT_BOOST(회절 스파이크 대신 넓은 빛). */
+/** 밝은 별 = 보이는 논문 중 영향력 인용 상위 이 비율 — 후광 반경 ×BRIGHT_BOOST + 빛살(아래 SPIKE_*, 4묶음 E 재도입). */
 export const HALO_BRIGHT_TOP = 0.05;
 export const HALO_BRIGHT_BOOST = 1.5;
+// ── 빛살(회절 스파이크 재도입 — 사용자 2026-10-23 "십자가도 표현 개선해서 넣어 달라. 아까는 너무 도형 같았다") ─────────────
+// 망원경 사진의 밝은 별 빛살: 4방 `+`(허블 관습, 45° 회전·매 프레임 회전·깜빡임 없음), 빛살마다 중심에서 끝으로 선형 테이퍼되는 아주 가는 쐐기,
+// 밝기는 중심 알파 → 끝 0 그라데이션(lighter), 밑동에 작은 원형 블룸. 오프스크린 스프라이트 1장(별마다 drawImage 스케일만), blur로 가장자리를 푼다.
+// 대상 = 밝은 별(영향력 인용 상위 HALO_BRIGHT_TOP 5%) — 그중 상위 SPIKE_TOP_LONG 2%는 긴 빛살, 나머지는 짧은 빛살. 후광 ×BRIGHT_BOOST는 그대로.
+/** 긴 빛살 몫(보이는 논문 중 영향력 인용 상위). 짧은 빛살은 HALO_BRIGHT_TOP까지. */
+export const SPIKE_TOP_LONG = 0.02;
+/** 빛살 길이(중심 → 끝) = 후광 반경(코어 × HALO_RADIUS) × 이 값 — 긴 것 · 짧은 것. 그래프 단위(후광과 같은 규칙 — 줌에 따라 별과 같이). */
+export const SPIKE_LEN_LONG = 2.5;
+export const SPIKE_LEN_SHORT = 1.5;
+/** 쐐기 중심 폭 = 코어 반지름 × 이 값(끝 폭 0) · 중심 알파(→ 끝 0). */
+export const SPIKE_WIDTH = 0.35;
+export const SPIKE_ALPHA = 0.55;
+/** 밑동 블룸 — 반경 = 코어 × 이 값 · 중심 알파(→ 가장자리 0). */
+export const SPIKE_BLOOM_RADIUS = 1.2;
+export const SPIKE_BLOOM_ALPHA = 0.25;
+/** 스프라이트 한 변(텍스처 px — 레이아웃 치수 아님) · 가장자리 blur(텍스처 px). */
+export const SPIKE_SPRITE_PX = 128;
+export const SPIKE_BLUR_PX = 1;
+
+export type SpikeTier = "long" | "short";
+/** 상위 share 문턱 — 0보다 큰 값을 내림차순으로 놓고 ceil(total × share)번째(값이 그보다 적으면 마지막) 값. 없으면 Infinity(아무도 못 넘음).
+ *  total = 분모(보이는 논문 수 — 영향력 인용 0인 논문도 센다). 밝은 별 문턱(후광 ×BRIGHT_BOOST)과 같은 규칙. */
+export function topThreshold(values: readonly number[], total: number, share: number): number {
+  const v = values.filter((x) => x > 0).sort((a, b) => b - a);
+  const k = Math.ceil(total * share);
+  return v.length > 0 && k > 0 ? v[Math.min(k, v.length) - 1] : Infinity;
+}
+/** 빛살 문턱 둘 — 긴 것(상위 SPIKE_TOP_LONG) · 짧은 것(= 밝은 별, 상위 HALO_BRIGHT_TOP). */
+export function spikeThresholds(values: readonly number[], total: number): { long: number; short: number } {
+  return { long: topThreshold(values, total, SPIKE_TOP_LONG), short: topThreshold(values, total, HALO_BRIGHT_TOP) };
+}
+/** 영향력 인용 v의 빛살 단 — 긴 것 · 짧은 것 · 없음(null). */
+export function spikeTier(v: number, th: { long: number; short: number }): SpikeTier | null {
+  return v >= th.long ? "long" : v >= th.short ? "short" : null;
+}
+/** 빛살 길이 = 코어 반지름 × 반환값(후광 반경 × 단별 배율). */
+export function spikeLenMul(tier: SpikeTier): number {
+  return HALO_RADIUS * (tier === "long" ? SPIKE_LEN_LONG : SPIKE_LEN_SHORT);
+}
+
 /** 별자리 별 후광 알파 하한(초기 성도는 없음) · 잡힘 반짝임(SHORT)의 알파 가산. */
 export const HALO_CONSTELLATION_MIN = 0.12;
 export const HALO_CAUGHT = 0.2;
