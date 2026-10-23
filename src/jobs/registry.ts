@@ -33,7 +33,7 @@ const RUNNERS: Record<JobId, JobRunners> = {
   "verify.citation": createVerifyRunners("citation"),
   "verify.venue": createVerifyRunners("venue"),
   curate: curateRunners,
-  ...HARVEST_RUNNERS,
+  ...HARVEST_RUNNERS, // cwc·github·conferences·s2·authors·rebuild·citations.snapshot
   spotlight: spotlightRunners,
   recommend: recommendRunners,
 };

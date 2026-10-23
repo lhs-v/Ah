@@ -386,32 +386,37 @@ export async function s2RecommendForPaper(s2Id: string, limit: number): Promise<
 /** `/paper/batch` 한 번에 보낼 수 있는 id 상한(S2 Graph API — 500). */
 export const S2_BATCH_MAX = 500;
 
-/** 인용 수 묶음 한 편의 사실 — 인용 수(속도 재료)와 수집 경로 둘(arXiv·공개 PDF). 응답에 없던 칸은 null. */
-export type S2BatchFacts = { citationCount: number | null; arxivId: string | null; openAccessPdfUrl: string | null };
+/** 인용 수 묶음 한 편의 사실 — 인용 수(속도 재료)·영향력 인용 수(지도 빛살 재료 — 인용 수 스냅숏 잡이 쓴다)와 수집 경로 둘(arXiv·공개 PDF).
+ *  응답에 없던 칸은 null. */
+export type S2BatchFacts = {
+  citationCount: number | null; influentialCitationCount: number | null; arxivId: string | null; openAccessPdfUrl: string | null;
+};
 
-/** `/paper/batch` 응답(요청 순서의 배열 — 모르는 id는 null) → 요청 id → 사실. 응답이 null인 id·세 칸이 다 비는 편은 빠진다.
+/** `/paper/batch` 응답(요청 순서의 배열 — 모르는 id는 null) → 요청 id → 사실. 응답이 null인 id·네 칸이 다 비는 편은 빠진다.
  *  요청한 id로 적는다(S2가 정본 id로 바꿔 돌려줘도 후보 행의 키는 요청 id다). */
 export function toBatchFacts(list: readonly any[], ids: readonly string[]): Map<string, S2BatchFacts> {
   const out = new Map<string, S2BatchFacts>();
   list.forEach((p, i) => {
     if (i >= ids.length || !p || typeof p !== "object") return;
     const f: S2BatchFacts = {
-      citationCount: numOrNull(p.citationCount), arxivId: strOrNull(p.externalIds?.ArXiv), openAccessPdfUrl: strOrNull(p.openAccessPdf?.url),
+      citationCount: numOrNull(p.citationCount), influentialCitationCount: numOrNull(p.influentialCitationCount),
+      arxivId: strOrNull(p.externalIds?.ArXiv), openAccessPdfUrl: strOrNull(p.openAccessPdf?.url),
     };
-    if (f.citationCount != null || f.arxivId != null || f.openAccessPdfUrl != null) out.set(ids[i], f);
+    if (f.citationCount != null || f.influentialCitationCount != null || f.arxivId != null || f.openAccessPdfUrl != null) out.set(ids[i], f);
   });
   return out;
 }
 
 /**
- * 인용 수 묶음 갱신(2026-10-21 추천 2묶음 D) — `POST /paper/batch?fields=citationCount,externalIds,openAccessPdf` {ids}.
- * 같은 호출로 arXiv·공개 PDF도 받는다(0071 — 상세를 이미 받은 후보도 매주 수집 경로가 갱신된다). 응답 해석은 toBatchFacts.
+ * 인용 수 묶음 갱신(2026-10-21 추천 2묶음 D) — `POST /paper/batch?fields=citationCount,influentialCitationCount,externalIds,openAccessPdf` {ids}.
+ * 같은 호출로 arXiv·공개 PDF도 받는다(0071 — 상세를 이미 받은 후보도 매주 수집 경로가 갱신된다). 영향력 인용 수는 인용 수 스냅숏 잡
+ * (citations.snapshot — src/ingest/citation-history.ts snapshotCitationCounts)이 쓴다(2026-10-23 혜성 3묶음). 응답 해석은 toBatchFacts.
  * ids가 S2_BATCH_MAX를 넘으면 던진다(나누는 것은 호출자 — 호출 수를 예산에 세려고).
  */
 export async function s2CitationCountsBatch(ids: readonly string[]): Promise<Map<string, S2BatchFacts>> {
   if (ids.length > S2_BATCH_MAX) throw new Error(`S2 batch는 ${S2_BATCH_MAX}개까지(${ids.length})`);
   if (ids.length === 0) return new Map();
-  const raw = await s2Post("/paper/batch?fields=citationCount,externalIds,openAccessPdf", { ids });
+  const raw = await s2Post("/paper/batch?fields=citationCount,influentialCitationCount,externalIds,openAccessPdf", { ids });
   return toBatchFacts(Array.isArray(raw) ? raw : [], ids);
 }
 

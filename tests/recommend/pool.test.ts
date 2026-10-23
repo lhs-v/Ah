@@ -266,9 +266,9 @@ describe("refreshCandidatePool", () => {
     const { deps } = fakeDeps();
     // 기본 = 인용 수만 · E0001 = 서재에 있는 arXiv + 공개 PDF · E0002 = 공개 PDF만(인용 수 없음) · E0003 = 응답에 PDF 없음(기존 값 유지)
     const factOf = (id: string): S2BatchFacts =>
-      id === ids[1] ? { citationCount: 25, arxivId: "1111.0001", openAccessPdfUrl: "https://b/e1.pdf" }
-        : id === ids[2] ? { citationCount: null, arxivId: null, openAccessPdfUrl: "https://b/e2.pdf" }
-          : { citationCount: 25, arxivId: null, openAccessPdfUrl: null };
+      id === ids[1] ? { citationCount: 25, influentialCitationCount: null, arxivId: "1111.0001", openAccessPdfUrl: "https://b/e1.pdf" }
+        : id === ids[2] ? { citationCount: null, influentialCitationCount: null, arxivId: null, openAccessPdfUrl: "https://b/e2.pdf" }
+          : { citationCount: 25, influentialCitationCount: null, arxivId: null, openAccessPdfUrl: null };
     deps.s2Batch = async (chunk) => { batches.push([...chunk]); return new Map(chunk.map((id) => [id, factOf(id)])); };
     const r = await refreshCandidatePool(db, profileWithSeed(l1.id), deps);
     expect(batches.map((b) => b.length)).toEqual([S2_BATCH_MAX, 3]);
@@ -293,7 +293,7 @@ describe("refreshCandidatePool", () => {
     });
     const { deps, calls } = fakeDeps({ budget: 3 });
     let batchCalls = 0;
-    deps.s2Batch = async (chunk) => { batchCalls++; return new Map(chunk.map((id) => [id, { citationCount: 1, arxivId: null, openAccessPdfUrl: null }])); };
+    deps.s2Batch = async (chunk) => { batchCalls++; return new Map(chunk.map((id) => [id, { citationCount: 1, influentialCitationCount: null, arxivId: null, openAccessPdfUrl: null }])); };
     const r = await refreshCandidatePool(db, profileWithSeed(l1.id), deps);
     // 예산 3 = S2 추천 1 + (상세는 3 − 2 = 1까지라 0편) + 인용 수 묶음 1
     expect(calls.rec).toHaveLength(1);

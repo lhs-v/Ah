@@ -204,6 +204,18 @@ export const JOB_META: Record<JobId, JobMeta> = {
     // 14 → 1(10-04): 외부 호출 0·약 2초짜리 로컬 계산인데 s2 재수확(매일)·규칙 변경의 반영이 최대 14일 뒤였다. 새 논문의 쌍은 여전히 인입 graph 단계가 즉시 계산한다.
     defaults: { enabled: true, intervalDays: 1 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
   },
+  // 출처: src/ingest/citation-history.ts snapshotCitationCounts 머리주석(대상 = shelved 아님 ∧ s2_id · `/paper/batch` 500편/요청 · 이력 점만 —
+  //       papers.citation_count는 s2 재수확의 변경 감지 표지라 안 쓴다 · 영향력 인용 수는 바뀌면 쓴다) · src/ingest/semantic-scholar.ts S2_BATCH_MAX ·
+  //       harvest.ts 판정(partial = 429·5xx·네트워크) · 2026-10-23 혜성 3묶음(사용자: 주간 전체 재측정은 부하 — s2 재수확과 분리)
+  "citations.snapshot": {
+    id: "citations.snapshot", group: "harvest", mode: "periodic", label: "인용 수 스냅숏", unit: "회차",
+    describe: {
+      what: "지도에 걸린 서재 논문(S2 id 보유) 전부의 인용 수를 S2 묶음 요청(한 번에 500편)으로 다시 재어 인용 수 이력에 하루 한 점을 찍고, 영향력 인용 수가 바뀌었으면 고친다. 회차당 요청은 대상 ÷ 500(올림)번뿐이다.",
+      when: `마지막 성공에서 3일마다 한 회차 — 대상 전부를 한 회차에 잰다. S2가 일부 묶음을 거절하면(429·5xx·네트워크) 부분으로 남기고 다음 틱에 다시 잰다. ${HARVEST_RETRY}`,
+      why: "지도의 혜성은 최근 4주 인용 속도(이력 두 점의 차)로 뜬다. 편당 여러 요청을 쓰는 S2 재수확과 따로 가볍게 재어 점을 촘촘히 한다. 별 크기에 쓰는 인용 수는 재수확이 고친다 — 재수확은 지난 값과 비교해 인용 급증 소식을 내고 인용 맥락을 다시 받기 때문이다.",
+    },
+    defaults: { enabled: true, intervalDays: 3 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
+  },
   // 출처: src/spotlight/run.ts 머리주석(collect → filter → score → store · 수집기 격리) · spotlightHasWork(원천 일곱 · 24시간 —
   //       새 개념·인용 재구축·메모·하이라이트·방문은 탐침 밖이라 24시간 쪽) ·
   //       src/jobs/runners/spotlight.ts(batch 모드의 회차 잡 · 수집기 전부 실패 = failed → 회차 잡 백오프 jobBackoffUntil)
@@ -232,11 +244,11 @@ export const JOB_META: Record<JobId, JobMeta> = {
   },
 };
 
-/** 화면 표 순서 — LLM 그룹(호출 흐름 순 → 관심 모델·인용 재료를 읽는 recommend가 끝) → 수확 그룹(구 주간 스텝 순 → 그 산출을 읽는 spotlight).
- *  판정 동률 타이브레이크(T3)도 이 순서. */
+/** 화면 표 순서 — LLM 그룹(호출 흐름 순 → 관심 모델·인용 재료를 읽는 recommend가 끝) → 수확 그룹(구 주간 스텝 순 — 인용 수 스냅숏은
+ *  같은 S2 계량의 가벼운 갈래라 s2 바로 뒤 → 그 산출을 읽는 spotlight). 판정 동률 타이브레이크(T3)도 이 순서. */
 export const JOB_ORDER: readonly JobId[] = [
   "note", "suggest", "enrich", "verify.benchmark", "verify.author", "verify.institution", "verify.citation", "verify.venue", "curate", "recommend",
-  "cwc", "github", "conferences", "s2", "authors", "rebuild", "spotlight",
+  "cwc", "github", "conferences", "s2", "citations.snapshot", "authors", "rebuild", "spotlight",
 ];
 
 /**

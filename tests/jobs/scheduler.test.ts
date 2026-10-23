@@ -80,6 +80,14 @@ describe("전제 — 표가 기대는 메타 사실(T2 registry-meta)", () => {
     expect(jobVerdict(job("recommend", { hasWork: 0 }), input([]))).toBe("no_work");
     expect(jobVerdict(job("recommend", { rateRemaining: 0 }), input([]))).toBe("rate");
   });
+  it("citations.snapshot(2026-10-23)은 수확 주기 잡 — 마지막 성공에서 3일이 지나야 ready · 공급자 정지와 무관 · 대상 0이면 no_work", () => {
+    expect(JOB_META["citations.snapshot"]).toMatchObject({ mode: "periodic", usesProvider: false, usesWindow: false });
+    expect(JOB_META["citations.snapshot"].defaults.intervalDays).toBe(3);
+    expect(jobVerdict(job("citations.snapshot", { lastOkAt: ago(2 * DAY) }), input([]))).toBe("not_due");
+    expect(jobVerdict(job("citations.snapshot", { lastOkAt: ago(3 * DAY) }), input([]))).toBe("ready");
+    expect(jobVerdict(job("citations.snapshot"), input([], P(later(DAY), later(DAY))))).toBe("ready");
+    expect(jobVerdict(job("citations.snapshot", { hasWork: 0 }), input([]))).toBe("no_work");
+  });
 });
 
 describe("jobVerdict — 판정 표(처음 걸린 사유가 답)", () => {

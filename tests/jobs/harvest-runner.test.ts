@@ -1,5 +1,5 @@
 /**
- * 수확 잡 6종 러너(실행 구조 리뉴얼 §2 · Task 5) — 외부 API는 HarvestFns 목으로 막고 판정만 본다.
+ * 수확 잡 러너(실행 구조 리뉴얼 §2 · Task 5 — 6종 · 2026-10-23 citations.snapshot은 PGlite로 끝 절) — 외부 API는 HarvestFns 목으로 막고 판정만 본다.
  * ok/partial/failed: 격리된 실패 중 **일시적인 것**(429·5xx·네트워크)만 partial(백오프 없이 다음 틱),
  * 결정적 실패는 counters.failed로만 남기고 ok, 스텝 전체가 던지면 failed(runRound는 던지지 않는다).
  * hasWork: cwc·github·conferences·rebuild는 1(주기만), s2 = 폴백 논문 + 낡은 논문 수, authors = 대상 수(PGlite).
@@ -8,7 +8,8 @@
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, authors, paperAuthors } from "@/db/schema";
+import { papers, authors, paperAuthors, paperCitationHistory } from "@/db/schema";
+import { citationHistoryDay } from "@/ingest/citation-history";
 import type { Db } from "@/db/client";
 import {
   createHarvestRunners, HARVEST_RUNNERS, isTransientHarvestError, partialReason,
@@ -49,6 +50,7 @@ function fns(over: Partial<HarvestFns> = {}): HarvestFns {
       auto: 10, pending: 2, skippedSameMonth: 0, s2Only: 1, removedStale: 0,
       tierChanged: 0, gradeChanged: 0, zeroMentionPairs: 3, unrecognizedStyle: ["x"],
     })),
+    s2CountsBatch: vi.fn(async () => new Map()),
     s2Retries: { reset: vi.fn(), count: vi.fn(() => 0) },
     ...over,
   };
@@ -247,14 +249,82 @@ describe("harvest hasWork", () => {
 });
 
 describe("HARVEST_RUNNERS 형상 — Task 6 레지스트리가 그대로 펼친다(R15·R28)", () => {
-  it("수확 6잡 · hasWork + runRound만(runOne 없음 — 회차 잡)", () => {
+  it("수확 7잡(2026-10-23 citations.snapshot) · hasWork + runRound만(runOne 없음 — 회차 잡)", () => {
     // 타입 핀: runners/types.ts의 JobRunners 한 벌을 만족한다(자체 형상 없음).
     const typed: Record<HarvestJobId, JobRunners> = HARVEST_RUNNERS;
-    expect(Object.keys(typed)).toEqual(["cwc", "github", "conferences", "s2", "authors", "rebuild"]);
+    expect(Object.keys(typed)).toEqual(["cwc", "github", "conferences", "s2", "authors", "rebuild", "citations.snapshot"]);
     for (const [id, r] of Object.entries(typed)) {
       expect(typeof r.hasWork, id).toBe("function");
       expect(typeof r.runRound, id).toBe("function");
       expect("runOne" in r, id).toBe(false);
     }
+  });
+});
+
+// 2026-10-23 혜성 3묶음 — 인용 수 스냅숏: 대상(shelved 아님 ∧ s2_id) 전부를 500편 묶음 요청으로 재어 이력 점만 찍는다(PGlite + batch 스파이).
+describe("citations.snapshot — 인용 수 스냅숏", () => {
+  const BATCH = 500;
+  /** 대상 501편(s2-0000…s2-0500, 인용 수 7) + s2_id 없는 논문 1 + 지도에서 내린(shelved) 논문 1. */
+  async function world() {
+    const db = await createTestDb();
+    await db.insert(papers).values(Array.from({ length: BATCH + 1 }, (_, i) => ({
+      title: `P${i}`, s2Id: `s2-${String(i).padStart(4, "0")}`, citationCount: 7, mapStatus: "active" as const,
+    })));
+    await db.insert(papers).values([
+      { title: "식별자 없음", citationCount: 7, mapStatus: "active" },
+      { title: "내린 별", s2Id: "s2-shelved", citationCount: 7, mapStatus: "shelved" },
+    ]);
+    return db;
+  }
+  /** 응답: 인용 수 = 20 · s2-0003은 영향력 인용 수 5 · s2-0004는 응답에 없음(S2 미색인). */
+  const answer = (ids: readonly string[]) => new Map(ids.filter((id) => id !== "s2-0004").map((id) => [id, {
+    citationCount: 20, influentialCitationCount: id === "s2-0003" ? 5 : null, arxivId: null, openAccessPdfUrl: null,
+  }]));
+
+  it("500편 묶음으로 나눠 ⌈N/500⌉번 부르고(s2_id 없음·shelved 제외) 이력 점만 찍는다 — citation_count(재수확의 변경 감지 표지)는 그대로", async () => {
+    const db = await world();
+    const batch = vi.fn(async (ids: readonly string[]) => answer(ids));
+    const r = createHarvestRunners(fns({ s2CountsBatch: batch }));
+    expect(await r["citations.snapshot"].hasWork(ctxOf(db))).toBe(BATCH + 1);
+    const out = await r["citations.snapshot"].runRound(ctxOf(db));
+    expect(out).toEqual({
+      status: "ok", unitCount: BATCH,
+      counters: { targets: BATCH + 1, requests: 2, points: BATCH, influential: 1, missing: 1, failed: 0, retries: 0 },
+    });
+    expect(batch.mock.calls.map((c) => c[0].length)).toEqual([BATCH, 1]);
+    const asked = batch.mock.calls.flatMap((c) => [...c[0]]);
+    expect(asked).not.toContain("s2-shelved");
+    expect(new Set(asked).size).toBe(BATCH + 1);
+    const hist = await db.select().from(paperCitationHistory);
+    expect(hist).toHaveLength(BATCH);
+    expect(new Set(hist.map((h) => h.citationCount))).toEqual(new Set([20]));
+    expect(hist[0].observedAt.getTime()).toBe(citationHistoryDay(new Date()).getTime());
+    const rows = await db.select({ s2Id: papers.s2Id, c: papers.citationCount, inf: papers.influentialCitationCount }).from(papers);
+    expect(new Set(rows.map((p) => p.c))).toEqual(new Set([7])); // 인용 수는 S2 재수확이 고친다(급증 소식·맥락 재요청의 "지난 값")
+    expect(rows.filter((p) => p.inf != null)).toEqual([{ s2Id: "s2-0003", c: 7, inf: 5 }]);
+    // 같은 날 다시 돌면 점은 덮어쓴다(늘지 않는다) · 영향력 인용 수는 같아 다시 쓰지 않는다
+    const again = await r["citations.snapshot"].runRound(ctxOf(db));
+    expect([again.counters.points, again.counters.influential]).toEqual([BATCH, 0]);
+    expect(await db.select().from(paperCitationHistory)).toHaveLength(BATCH);
+  });
+
+  it("묶음 하나가 429로 던지면 그 묶음만 건너뛰고 partial + 사유 · 전부 결정적 실패면 failed · 대상 0이면 hasWork 0", async () => {
+    const db = await world();
+    let call = 0;
+    const flaky = vi.fn(async (ids: readonly string[]) => {
+      if (call++ === 0) throw new Error("Semantic Scholar 429: Too Many Requests");
+      return answer(ids);
+    });
+    const p = await createHarvestRunners(fns({ s2CountsBatch: flaky }))["citations.snapshot"].runRound(ctxOf(db));
+    expect(p.status).toBe("partial");
+    expect(p.error).toContain("일시 실패 1건");
+    expect(p.error).toContain("429");
+    expect(p.counters).toMatchObject({ requests: 2, points: 1, failed: 1 });
+    const bad = vi.fn(async () => { throw new Error("Semantic Scholar 400: bad ids"); });
+    const f = await createHarvestRunners(fns({ s2CountsBatch: bad }))["citations.snapshot"].runRound(ctxOf(db));
+    expect([f.status, f.counters.failed, f.counters.points]).toEqual(["failed", 2, 0]);
+    expect(f.error).toContain("묶음 요청 2건 모두 실패");
+    const empty = await createTestDb();
+    expect(await HARVEST_RUNNERS["citations.snapshot"].hasWork(ctxOf(empty))).toBe(0);
   });
 });

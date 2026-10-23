@@ -207,6 +207,13 @@ describe("summarizeRun — 잡별 라벨 표", () => {
     expect(summarizeRun("recommend", { ...zero, topicRound: 1, picks: 3, searched: 20, s2Calls: 1 }, 1))
       .toBe("회차 1 · 주제 회차 · 후보 42 · 묶음 3편 · 검색 후보 20 · S2 호출 1");
   });
+  // citations.snapshot(2026-10-23 혜성 3묶음) — 주기 잡이라 단위 머리 없음. 대상·요청 수는 싣지 않는다(점이 이미 말한다).
+  it("citations.snapshot: 점·영향력 갱신·S2에 없음·실패 묶음·재시도 — targets·requests는 싣지 않는다", () => {
+    const c = { targets: 501, requests: 2, points: 500, influential: 1, missing: 1, failed: 0, retries: 0 };
+    expect(summarizeRun("citations.snapshot", c, 500)).toBe("점 500 · 영향력 갱신 1 · S2에 없음 1");
+    expect(summarizeRun("citations.snapshot", { ...c, points: 1, influential: 0, missing: 0, failed: 1, retries: 2 }, 1))
+      .toBe("점 1 · 실패 묶음 1 · 재시도 2");
+  });
 
   it("구 notes 행: 네 큐·공급자 칸을 구 순서 그대로 읽는다(과거 행 판독)", () => {
     expect(summarizeRun("notes", { doneA: 1, doneB: 1, doneD: 3 } satisfies Partial<NoteRunSummary>, 0))

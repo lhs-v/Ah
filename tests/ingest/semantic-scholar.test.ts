@@ -442,28 +442,32 @@ describe("s2RecommendForPaper · s2PaperForRecommend", () => {
     expect(await s2SearchRecent("x", 2025)).toEqual([]);
   });
   // 2묶음 D — 인용 수 묶음(POST /paper/batch). 같은 관문·재시도·키를 탄다(s2Post).
-  it("s2CitationCountsBatch — POST /paper/batch?fields=citationCount,externalIds,openAccessPdf {ids} · 응답 순서로 요청 id에 적는다(null·빈 편은 빠진다) · 500 넘으면 던진다", async () => {
+  // 혜성 3묶음(2026-10-23) — 같은 호출에 영향력 인용 수(인용 수 스냅숏 잡이 papers.influential_citation_count에 쓴다).
+  it("s2CitationCountsBatch — POST /paper/batch?fields=citationCount,influentialCitationCount,externalIds,openAccessPdf {ids} · 응답 순서로 요청 id에 적는다(null·빈 편은 빠진다) · 500 넘으면 던진다", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify([
-      { paperId: "a", citationCount: 12, externalIds: { ArXiv: "2501.00001" }, openAccessPdf: { url: "https://x.org/a.pdf" } },
+      { paperId: "a", citationCount: 12, influentialCitationCount: 4, externalIds: { ArXiv: "2501.00001" }, openAccessPdf: { url: "https://x.org/a.pdf" } },
       null,
       { paperId: "canon-c", citationCount: 3, externalIds: {}, openAccessPdf: null },
       { paperId: "d" },
       { paperId: "e", citationCount: "x", openAccessPdf: { url: "https://x.org/e.pdf" } }, // 인용 수가 숫자 아님 — 공개 PDF만
+      { paperId: "f", influentialCitationCount: 2 }, // 영향력 인용 수만 — 그것도 사실이라 남긴다
     ])));
     vi.stubGlobal("fetch", fetchMock);
-    const got = await s2CitationCountsBatch(["a", "b", "c", "d", "e"]);
+    const got = await s2CitationCountsBatch(["a", "b", "c", "d", "e", "f"]);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("https://api.semanticscholar.org/graph/v1/paper/batch?fields=citationCount,externalIds,openAccessPdf");
+    expect(url).toBe("https://api.semanticscholar.org/graph/v1/paper/batch?fields=citationCount,influentialCitationCount,externalIds,openAccessPdf");
     expect(init.method).toBe("POST");
-    expect(JSON.parse(init.body as string)).toEqual({ ids: ["a", "b", "c", "d", "e"] });
+    expect(JSON.parse(init.body as string)).toEqual({ ids: ["a", "b", "c", "d", "e", "f"] });
     expect((init.headers as Record<string, string>)["content-type"]).toBe("application/json");
     expect([...got]).toEqual([
-      ["a", { citationCount: 12, arxivId: "2501.00001", openAccessPdfUrl: "https://x.org/a.pdf" }],
-      ["c", { citationCount: 3, arxivId: null, openAccessPdfUrl: null }],
-      ["e", { citationCount: null, arxivId: null, openAccessPdfUrl: "https://x.org/e.pdf" }],
+      ["a", { citationCount: 12, influentialCitationCount: 4, arxivId: "2501.00001", openAccessPdfUrl: "https://x.org/a.pdf" }],
+      ["c", { citationCount: 3, influentialCitationCount: null, arxivId: null, openAccessPdfUrl: null }],
+      ["e", { citationCount: null, influentialCitationCount: null, arxivId: null, openAccessPdfUrl: "https://x.org/e.pdf" }],
+      ["f", { citationCount: null, influentialCitationCount: 2, arxivId: null, openAccessPdfUrl: null }],
     ]);
     // 매퍼 — 요청 id보다 긴 응답의 꼬리는 버린다
-    expect([...toBatchFacts([{ citationCount: 1 }, { citationCount: 2 }], ["only"])]).toEqual([["only", { citationCount: 1, arxivId: null, openAccessPdfUrl: null }]]);
+    expect([...toBatchFacts([{ citationCount: 1 }, { citationCount: 2 }], ["only"])])
+      .toEqual([["only", { citationCount: 1, influentialCitationCount: null, arxivId: null, openAccessPdfUrl: null }]]);
     expect(S2_BATCH_MAX).toBe(500);
     await expect(s2CitationCountsBatch(Array.from({ length: 501 }, (_, i) => `x${i}`))).rejects.toThrow("500");
     expect(fetchMock).toHaveBeenCalledTimes(1); // 빈손·초과는 부르지 않는다

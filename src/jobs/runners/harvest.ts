@@ -1,5 +1,5 @@
 /**
- * 수확 잡 6종(cwc·github·conferences·s2·authors·rebuild)의 회차 러너(실행 구조 리뉴얼 §2 · Task 5).
+ * 수확 잡(cwc·github·conferences·s2·authors·rebuild · 2026-10-23 citations.snapshot)의 회차 러너(실행 구조 리뉴얼 §2 · Task 5).
  *
  * 왜 여기로 옮기나: 수확은 일요일 03:00 한 줄 배치(8스텝 순차·실패 스텝은 다음 주)였다. 잡 레지스트리로
  * 들어오며 스텝마다 **독립 잡**(자기 주기·자기 백오프·자기 이력 행)이 된다 — 한 스텝의 실패가 뒤 스텝을
@@ -22,7 +22,7 @@
  * counters 키(판정 R36): 요약(Task 8)이 그대로 읽는 계약이다 — 이름을 바꾸면 이력 요약 문구가 비는 곳이 생긴다.
  * 수확 잡은 LLM을 부르지 않는다 — llm* 키·provider·model·resetAt을 싣지 않는다.
  */
-import { and, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { papers } from "@/db/schema";
 import {
@@ -32,7 +32,9 @@ import {
 import { applySeedAliases } from "@/institutions/seed";
 import {
   s2ById, s2ByArxivId, s2References, s2CitationContexts, s2AuthorDetails, s2AuthorPapers, s2RetryCount, resetS2RetryCount,
+  s2CitationCountsBatch, type S2BatchFacts,
 } from "@/ingest/semantic-scholar";
+import { snapshotCitationCounts } from "@/ingest/citation-history";
 import {
   harvestCwcBatch, seedCwcBenchmarks, syncCwcTaxonomy, seedCwcMethods, logCwcDescriptionChanges,
   type CwcHarvestDeps, type CwcHarvestReport,
@@ -99,6 +101,8 @@ export type HarvestFns = {
   authorDeps: AuthorHarvestDeps;
   authors: (db: Db, deps: AuthorHarvestDeps, intervalDays: number) => Promise<number>;
   rebuild: (db: Db) => Promise<BuildReport>;
+  /** 인용 수 스냅숏(citations.snapshot)의 S2 묶음 요청(`POST /paper/batch` — ≤ S2_BATCH_MAX id). 나누기·쓰기는 snapshotCitationCounts. */
+  s2CountsBatch: (ids: readonly string[]) => Promise<Map<string, S2BatchFacts>>;
   /** S2 요청 층의 재시도 눈금(semantic-scholar.ts 모듈 카운터) — s2·authors 회차가 시작에 reset, 끝에 count를 읽어
    *  counters.retries로 남긴다(S2가 그 회차에 얼마나 거절했는지가 이력에 보인다). */
   s2Retries: { reset: () => void; count: () => number };
@@ -128,6 +132,7 @@ export const REAL_HARVEST_FNS: HarvestFns = {
     harvestAuthorProfiles(db, deps, S2_PACE_MS,
       roundSizeFor(await countTargets(db, "authors"), TARGET_MAX_AGE_DAYS.authors, intervalDays)),
   rebuild: (db) => buildCitationsForCorpus(db),
+  s2CountsBatch: s2CitationCountsBatch,
   s2Retries: { reset: resetS2RetryCount, count: s2RetryCount },
 };
 
@@ -184,6 +189,14 @@ export async function s2Backlog(db: Db, intervalDays: number, now: Date = new Da
       and(isNull(papers.s2Id), isNotNull(papers.arxivId)),
       and(isNotNull(papers.s2Id), or(isNull(papers.s2FetchedAt), lt(papers.s2FetchedAt, cutoff))),
     ));
+  return n;
+}
+/** 인용 수 스냅숏 할 일 = 대상 논문 수(snapshotCitationCounts와 같은 술어 — shelved 아님 ∧ s2_id 있음). 0이면 돌지 않는다. */
+export async function citationSnapshotBacklog(db: Db): Promise<number> {
+  const [{ n }] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(papers)
+    .where(and(ne(papers.mapStatus, "shelved"), isNotNull(papers.s2Id)));
   return n;
 }
 /** 주기만 보는 잡 — 대상이 외부(CWC·GitHub·HF) 목록이거나 전량 재구축이라 로컬에서 셀 수 없다. */
@@ -278,6 +291,26 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
             zeroMentionPairs: r.zeroMentionPairs, unrecognizedStyle: r.unrecognizedStyle.length,
           },
         };
+      }),
+    },
+    // 인용 수 스냅숏(2026-10-23 혜성 3묶음) — 대상 전부를 500편 묶음으로 한 회차에. 묶음 실패는 요청 단위로 격리된다(snapshotCitationCounts).
+    //   판정: 일시 실패(429·5xx·네트워크)가 있으면 partial(다음 틱에 다시 — 같은 날 점은 덮어써 늘지 않는다) · 요청이 전부 결정적으로
+    //   실패했으면 failed(백오프 — 한 번뿐인 요청이 매번 같은 이유로 거절되면 사흘 기다릴 일이 아니다) · 그 밖은 ok.
+    "citations.snapshot": {
+      hasWork: ({ db }) => citationSnapshotBacklog(db),
+      runRound: guarded(async ({ db }) => {
+        fns.s2Retries.reset();
+        const r = await snapshotCitationCounts(db, fns.s2CountsBatch);
+        const counters = {
+          targets: r.targets, requests: r.requests, points: r.points, influential: r.influential, missing: r.missing,
+          failed: r.failed.length, retries: fns.s2Retries.count(),
+        };
+        const reason = partialReason(r.failed);
+        if (reason) return { status: "partial", unitCount: r.points, counters, error: reason };
+        if (r.failed.length > 0 && r.failed.length === r.requests) {
+          return { status: "failed", unitCount: r.points, counters, error: `묶음 요청 ${r.requests}건 모두 실패 — ${r.failed[0]}`.slice(0, 300) };
+        }
+        return { status: "ok", unitCount: r.points, counters };
       }),
     },
   };

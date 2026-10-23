@@ -44,6 +44,8 @@ describe("JOB_META 전수", () => {
       s2: "harvest·periodic", authors: "harvest·periodic", rebuild: "harvest·periodic",
       // 홈 스포트라이트 — 주기가 아니라 일감(원천 새 행 ∨ 24시간)이 도는 때를 정한다(periodicDue는 일 단위라 ≤30초 반응을 못 한다)
       spotlight: "harvest·batch",
+      // 인용 수 스냅숏(2026-10-23 혜성 3묶음) — S2 묶음 요청이라 수확 그룹, 3일 주기 회차
+      "citations.snapshot": "harvest·periodic",
     });
   });
 
@@ -61,6 +63,8 @@ describe("JOB_META 전수", () => {
       authors: { enabled: true, intervalDays: 1 }, rebuild: { enabled: true, intervalDays: 1 },
       spotlight: { enabled: true, perHour: 12 },
       recommend: { enabled: true, perHour: 2 }, // 2묶음 — 7일 주기는 hasWork가 센다(RECOMMEND_INTERVAL_DAYS), 상한은 조건이 서 있을 때의 시간당 회차
+      // 3일 — 인용 속도 문턱 6일(MIN_VELOCITY_INTERVAL_DAYS) 안에 점이 둘 이상 서고, 주간 전체 재측정(s2 재수확)의 부하와 갈린다(사용자 10-23)
+      "citations.snapshot": { enabled: true, intervalDays: 3 },
     });
     for (const id of JOB_IDS) {
       const { mode, defaults } = JOB_META[id];
@@ -96,6 +100,7 @@ describe("JOB_META 전수", () => {
       cwc: false, github: false, conferences: false, s2: false, authors: false, rebuild: false,
       spotlight: true,
       recommend: false, // hasWork는 job_runs·묶음·관심 캐시를 읽는 조건 셈(0/1)이라 backlog 칸이 뜻이 없다
+      "citations.snapshot": false, // 회차가 대상 전부를 잰다 — backlog(대상 수)는 밀린 일이 아니다
     });
   });
 
@@ -110,6 +115,7 @@ describe("JOB_META 전수", () => {
       spotlight: "회차",
       // 2묶음 — batch 회차 잡이 되며 요약 머리에 단위가 선다(spotlight와 같은 "회차 1"). 회차가 묶음을 안 만들 수도 있어(처리 안 된 묶음·한도) "묶음 1"은 거짓이 된다
       recommend: "회차",
+      "citations.snapshot": "회차",
     });
   });
 
@@ -167,6 +173,20 @@ describe("recommend ⓘ — 무엇·언제·비용을 사실대로", () => {
     expect(d.what).toContain("인용 수를 S2에서 묶음으로 다시 받아"); // 2묶음 D
     expect(d.why).toContain(`LLM 호출 최대 ${RECOMMEND_LLM_PER_ROUND}번`);
     expect(d.what).toContain(`상위 ${DETAIL_PER_ROUND}편`);
+  });
+});
+
+describe("citations.snapshot ⓘ — 요청 수·주기·인용 수를 고치지 않는 이유를 사실대로(2026-10-23 혜성 3묶음)", () => {
+  it("what은 묶음 상한(S2_BATCH_MAX)을, when은 3일·부분·백오프를, why는 별 크기 인용 수를 재수확이 고친다는 것을 말한다", async () => {
+    const { S2_BATCH_MAX } = await import("@/ingest/semantic-scholar");
+    const d = JOB_META["citations.snapshot"].describe;
+    expect(d.what).toContain(`한 번에 ${S2_BATCH_MAX}편`);
+    expect(d.what).toContain(`대상 ÷ ${S2_BATCH_MAX}(올림)번`);
+    expect(d.when).toContain("3일");
+    expect(d.when).toContain("429·5xx·네트워크");
+    expect(d.when).toContain(JOB_META.cwc.describe.when.slice(JOB_META.cwc.describe.when.indexOf("실패하면")));
+    expect(d.why).toContain("재수확이 고친다");
+    expect(JOB_ORDER.indexOf("citations.snapshot")).toBe(JOB_ORDER.indexOf("s2") + 1);
   });
 });
 

@@ -39,6 +39,7 @@ import type { CwcHarvestReport } from "@/ingest/harvest-cwc";
 import type { GithubReport } from "@/ingest/github";
 import type { ConfReport } from "@/ingest/conferences";
 import type { SpotlightRunSummary } from "@/spotlight/run";
+import type { CitationSnapshotReport } from "@/ingest/citation-history";
 
 /** 라벨 표 한 줄 = [생산자 키, 화면 라벨]. 키를 생산자 타입의 keyof로 묶는다(개명하면 여기가 tsc 빨강). */
 type Vocab<T> = readonly (readonly [key: keyof T & string, label: string])[];
@@ -121,6 +122,13 @@ const GITHUB: Vocab<GithubReport> = [["done", "갱신"], ["gone", "사라짐"], 
 const CONFERENCES: Vocab<ConfReport> = [["labeled", "라벨"], ["matched", "매칭"], ["errors", "스캔 오류"]];
 /** updated(새 행)·value(과거 행)는 한 행에 같이 오지 않는다. retries = S2 요청 층 재시도 수(10-04, s2와 같은 눈금). */
 const AUTHORS: Vocab<AuthorsCounters> = [["updated", "프로필"], ["value", "프로필"], ["failed", "실패"], ["retries", "재시도"]];
+/** citations.snapshot 회차(2026-10-23 혜성 3묶음 — runners/harvest.ts counters · snapshotCitationCounts 리포트). points = 이력 점(인용 속도 재료) ·
+ *  influential = 영향력 인용 수를 고친 논문 · missing = S2 응답에 인용 수가 없던 논문 · failed = 실패한 묶음 요청 수(리포트는 사유 목록 — 수로 센다) ·
+ *  retries = S2 요청 층 재시도(s2와 같은 눈금). targets·requests는 싣지 않는다(대상 = 점 + 없음 + 실패 묶음의 편이라 점이 이미 말한다). */
+type CitationsSnapshotCounters = Omit<CitationSnapshotReport, "failed"> & { failed: number; retries: number };
+const CITATIONS_SNAPSHOT: Vocab<CitationsSnapshotCounters> = [
+  ["points", "점"], ["influential", "영향력 갱신"], ["missing", "S2에 없음"], ["failed", "실패 묶음"], ["retries", "재시도"],
+];
 /** spotlight 회차(홈 스포트라이트 — runners/spotlight.ts counters). kept는 싣지 않는다(후보 − 거름이라 새 카드·유지가 이미 말한다).
  *  updated의 라벨은 "유지"다 — 이미 있던 카드를 다시 쓴 수라 매 회차 활성 카드 수와 같다("갱신"이면 바뀐 것처럼 읽힌다).
  *  failedCollectors는 counters에서 수(숫자)지만 키를 생산자 타입에 묶는다 — countOf가 배열이 와도 길이로 센다.
@@ -219,6 +227,7 @@ export const SUMMARY_RULES: Record<JobRunName, SummaryRule> = {
   rebuild: { counters: REBUILD },
   spotlight: { counters: SPOTLIGHT },
   recommend: { counters: RECOMMEND, head: recommendHead },
+  "citations.snapshot": { counters: CITATIONS_SNAPSHOT },
   ...LEGACY_RULES,
 };
 

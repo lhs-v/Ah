@@ -108,4 +108,4 @@ export type JobRunners = {
 
 export type JobDef = JobMeta & JobRunners;
 
-export type HarvestJobId = Extract<JobId, "cwc" | "github" | "conferences" | "s2" | "authors" | "rebuild">;
+export type HarvestJobId = Extract<JobId, "cwc" | "github" | "conferences" | "s2" | "authors" | "rebuild" | "citations.snapshot">;
