@@ -2754,6 +2754,19 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         <div style={{ marginTop: 6, fontSize: FS_BADGE, color: "var(--muted)", lineHeight: 1.4 }}>
           <span style={{ color: C.anc }}>점화</span> 클릭 · Esc/배경 해제 · 카드 호버=강조 · 허브=읽기
         </div>
+        {/* 연출 시안 전환(prototype/graph-fx — 지도 UX §5): 같은 지도를 현행·A "밤하늘"·B "관측소"로 번갈아 본다. 정식에선 이 줄을 지운다. */}
+        <div style={{ display: "flex", gap: GAP.inner, marginTop: 2, fontSize: FS_BADGE, color: "var(--muted)", lineHeight: 1.4 }}>
+          <span>연출 시안</span>
+          {([[undefined, "현행"], ["A", "A 밤하늘"], ["B", "B 관측소"]] as const).map(([p, label]) => (
+            <a
+              key={label}
+              href={p ? `/graph?fx=${p}` : "/graph"}
+              style={{ color: fxPreset === p ? "var(--text)" : "var(--link)", textDecoration: "none", fontWeight: fxPreset === p ? 600 : 400 }}
+            >
+              {label}
+            </a>
+          ))}
+        </div>
       </div>
 
       <ForceGraph2D
