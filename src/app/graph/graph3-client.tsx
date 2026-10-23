@@ -153,6 +153,9 @@ const cometPts: { x: number; y: number }[] = [];
 const COMET_FULL = cometColor(1);
 /** 다시 본 별 점선 원 굵기(화면 px) = 일지 두루마리 별 획(journal-ui STROKE = FS_BADGE/8) — 일지와 같은 규약. */
 const LENS_STROKE = FS_BADGE / 8;
+// TODO(시연 제거): 인용 속도 실측이 생기면 삭제 — `?comets=demo` 별 혜성 시연(지도 연출 4묶음 B): 편수 · 정규화 속도 간격(1.0·0.8·…).
+const COMET_DEMO_N = 6;
+const COMET_DEMO_NORM_STEP = 0.2;
 
 // ── 폴드 터치 레이아웃(지도 UX 스펙 §3 — 폭 600~959·터치 UA, 데스크톱 검수는 `?layout=touch`) ─────────────────────
 /** 칩 줄 높이(§3.2) — 표 행 + 요소 간격. 보이는 칩은 TABLE_ROW_H, 누르는 영역은 TOUCH_TARGET(줄 아래로 4px 넘친다 — 투명). */
@@ -262,7 +265,7 @@ function LegendRow(props: LegendRowProps) {
  *  venue=레인·별·분야색만 + 점화색 / 그 외 모드=점화·엣지·노드·위성·스텁·혜성(지도 UX §4.2 — 전 모드).
  *  G-1: 마지막 절 = 분야색 키. 노드 채움이 anchorHue인데(전 모드) Area 키는 계보 전용 칩 행뿐이라
  *  비계보 4모드에선 색이 무엇을 뜻하는지 알 방법이 없었다 — 노출 조건은 showsAreaKey가 판정한다. */
-function LegendPanel({ mode, areas, venueFieldColor }: { mode: string; areas: AreaCount[]; venueFieldColor: boolean }) {
+function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false }: { mode: string; areas: AreaCount[]; venueFieldColor: boolean; cometsDemo?: boolean }) {
   const venue = mode === "venue";
   // 칩 행과 달리 읽기 전용(클릭 없음) — 격리 토글은 계보 좌표 전제라 여기로 오지 않는다.
   //   도넛 Top3와 같은 topAreaLabels를 쓴다: 같은 순서·같은 접기 규칙(두 범례가 다른 말을 하지 않게).
@@ -296,7 +299,7 @@ function LegendPanel({ mode, areas, venueFieldColor }: { mode: string; areas: Ar
                 스텁은 노드 자체(라벨을 달고 배치 좌표를 차지), 위성은 노드를 도는 궤도 점. */}
             <LegendRow kind="ring" color={LEGEND.stub} label="윤곽 원(노드 자리) = 코퍼스 밖(스텁)" />
             {/* 혜성 2묶음: 속도 둘을 살짝 갈라 보인다 — 인용 급증은 별 자체가 혜성(코마·이온·먼지 꼬리), 레포 스타 급증은 레포 위성 뒤 짧은 무채 꼬리. */}
-            <LegendRow kind="line" color={LEGEND.comet} label="혜성(코마·꼬리) = 인용 급증(머리가 최근 인용 쪽)" />
+            <LegendRow kind="line" color={LEGEND.comet} label={`혜성(코마·꼬리) = 인용 급증(머리가 최근 인용 쪽)${cometsDemo ? " (시연)" : ""}`} />
             <LegendRow kind="line" color={LEGEND.sat} label="위성 꼬리 = 레포 스타 급증" />
           </>
         )}
@@ -426,7 +429,7 @@ function paintSpiralEdge(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false }: {
+export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false }: {
   graph: Graph2; initialFocusId?: string; arrive?: boolean;
   /** 관측 일지 렌즈(일지 2묶음) — 서버가 loadJournal → toLens로 싣는다. 관측 기록 순회·별자리·질문 목록의 재료. */
   journal?: JournalLens;
@@ -435,6 +438,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   /** `?layout=touch`(지도 UX 스펙 §3 — 데스크톱 검수용) 또는 터치 기기 UA(서버 판정 §3.1) — 폭과 무관하게 터치 레이아웃으로 첫 렌더부터(SSR 포함).
    *  커버(< 600)만 마운트 후 폭으로 가른다. 없으면 폭 분기. */
   layoutTouch?: boolean;
+  /** TODO(시연 제거): 인용 속도 실측이 생기면 삭제 — `?comets=demo`(지도 연출 4묶음 B) 별 혜성 시연. */
+  cometsDemo?: boolean;
 }) {
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
@@ -750,10 +755,25 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // 혜성 채널 둘(혜성 2묶음 — 속도 기준, comet-heading topShareOf: 속도 > 0 중 상위 COMET_TOP_SHARE). 로드 시 1회(graph 의존 useMemo).
   //   별 혜성 = 인용 속도(citationVelocity) 상위 → 코마·이온·먼지 꼬리 · 위성 꼬리 = 공식 레포 스타 속도(starVelocity) 상위 → 레포 위성 뒤 짧은 꼬리.
   //   한 논문이 둘 다일 수 있다.
+  //   정규화 속도(normById, 0..1 — 꼬리 길이·먼지 수)는 혜성 집합 최댓값 대비 log 척도.
   const comets = useMemo(() => {
     const scoreById = topShareOf(graph.nodes.filter((n) => n.kind === "paper").map((n) => ({ id: n.id, score: n.citationVelocity })));
-    return { ids: new Set(scoreById.keys()), scoreById };
-  }, [graph]);
+    const max = Math.max(1, ...scoreById.values());
+    const normById = new Map([...scoreById].map(([id, v]) => [id, Math.log1p(v) / Math.log1p(max)]));
+    // TODO(시연 제거): 인용 속도 실측이 생기면 삭제 — `?comets=demo`(지도 연출 4묶음 B). citationVelocity가 없는 논문 중
+    //   citation_count / 나이(연, 최소 1) 상위 COMET_DEMO_N편에 가짜 정규화 속도(1.0·0.8·…)를 줘 별 혜성으로 그린다. 연출 확인용 —
+    //   scoreById에는 넣지 않는다(가짜 수 금지: 카드 "인용 +n/주"는 node.citationVelocity만 읽으므로 시연 별엔 뜨지 않는다).
+    if (cometsDemo) {
+      const nowYear = new Date().getFullYear();
+      graph.nodes
+        .filter((n) => n.kind === "paper" && n.citationVelocity == null && n.t != null && (n.citationCount ?? 0) > 0)
+        .map((n) => ({ id: n.id, k: (n.citationCount ?? 0) / Math.max(1, nowYear - Math.floor(n.t as number)) }))
+        .sort((a, b) => b.k - a.k || cmpStr(a.id, b.id))
+        .slice(0, COMET_DEMO_N)
+        .forEach(({ id }, i) => normById.set(id, Math.max(0, 1 - COMET_DEMO_NORM_STEP * i)));
+    }
+    return { ids: new Set(normById.keys()), scoreById, normById };
+  }, [graph, cometsDemo]);
   const satTails = useMemo(() => {
     const scoreById = topShareOf(graph.nodes.filter((n) => n.kind === "paper" && n.hasOfficialRepo).map((n) => ({ id: n.id, score: n.starVelocity })));
     return { scoreById, max: Math.max(1, ...scoreById.values()) };
@@ -2399,7 +2419,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   //   띠는 오프스크린 스프라이트 2장(이온 곧은 띠·먼지 휜 띠 — 알파 1 그라데이션, blur)을 혜성마다 길이·폭으로 스케일해 globalAlpha로
   //   drawImage(lighter) — 매 프레임 그라데이션 생성 없음. 먼지 입자는 머리 → 끝으로 LONG 동안 흘러가며 사라진다(1px, 알파 COMET_DUST_ALPHA → 0),
   //   총량 ≤ COMET_DUST_CAP. 움직임 줄이기면 띠만(입자·숨 없음).
-  const cometMax = useMemo(() => Math.max(1, ...comets.scoreById.values()), [comets]);
   const cometCiters = useMemo(() => {
     const nowYear = new Date().getFullYear();
     const m = new Map<string, string[]>();
@@ -2488,7 +2507,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       }
       const head = headingFrom({ x, y }, cometPts);
       if (!head) continue; // 방향 없음 → 코마만(nodeCanvasObject)
-      const norm = Math.log1p(comets.scoreById.get(n.id) ?? 0) / Math.log1p(cometMax);
+      const norm = comets.normById.get(n.id) ?? 0;
       // 띠는 그래프 단위 — 길이·시작 폭이 줌에 따라 별과 같이 줄고 는다. 화면 길이 상한 = 별 지름(2r, 줌 전 CSS px) × COMET_LEN_MAX_DIAM
       //   (확대해도 무한히 길어지지 않게 — 폭은 그대로라 확대하면 별보다 가늘다) · 하한 COMET_TAIL_MIN_PX(원경에서 지배하지 않게).
       const rW = nodeRadiusByCitations(n.citationCount, n.degree); // 그래프 단위 반지름
@@ -3204,7 +3223,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         {/* 범례(G-2b, V-7): 접이식·기본 접힘 — 모드별 무의미 항목 숨김. */}
         {/* 앵커 범례(앵커 묶음 A6) — 순서·내리기·경고·승격 제안. 모드 무관 상시, 기본 펼침. */}
         <AnchorLegend />
-        <LegendPanel mode={mode} areas={legendAreas} venueFieldColor={venueFieldColor} />
+        <LegendPanel mode={mode} areas={legendAreas} venueFieldColor={venueFieldColor} cometsDemo={cometsDemo} />
         {/* 하단 힌트(§6): muted 11px, 패널 240px에서 **2줄 이내**. 상호작용 관례 요약 — 항목이 늘면
             문구를 줄여 2줄을 지킨다(리뷰 라운드 1: 풀어 쓴 4항목이 3줄로 접혔다).
             (G 계보만·shift 비교·깊이는 폐지 — 07-16~17) */}
