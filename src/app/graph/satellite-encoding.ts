@@ -5,6 +5,8 @@
  *  색뿐 아니라 크기·궤도 기하도 여기 있다 — "모양으로 구분한다"는 주장은 그만한 화면 픽셀이 있어야
  *  성립하고, 그 픽셀 수는 렌더에 흩어진 리터럴이 아니라 검증 가능한 함수여야 한다. */
 
+import { ORBIT_PERIOD_MS } from "@/graph/motion";
+
 /** 위성 단일 색 — 무채 고명도 1색(어느 Area hue보다 밝다. 명도 차 계약은 satellite-encoding.test.ts). */
 export const SAT_COLOR = "#e8edff";
 
@@ -135,6 +137,19 @@ export function satTailGeom(rad: number, norm: number): { len: number; width: nu
  *  꼬리는 그 반대 = a − π/2. 움직임 줄이기(공전 정지)여도 같은 접선 — 정지 꼬리. */
 export function satTailAngle(orbitAngle: number): number {
   return orbitAngle - Math.PI / 2;
+}
+
+// ── 공전 속도 ∝ 스타 속도(지도 연출 4묶음 A — 사용자 2026-10-23 "위성 꼬리는 높은 것은 더 빨리 공전해서 직관적이면 좋겠다") ─────────
+/** 기준 공전 주기(초) — 꼬리 없는 위성. 시간 리터럴은 motion.ts에만 두므로 ORBIT_PERIOD_MS에서 읽는다(60s). */
+export const SAT_ORBIT_BASE_S = ORBIT_PERIOD_MS / 1000;
+/** 정규화 스타 속도 1(꼬리 집합 최댓값)에서 공전이 기준의 (1 + 이 값)배 빠르다 — 60s → 15s. */
+export const SAT_ORBIT_SPEED_GAIN = 3;
+
+/** 공전 주기(ms) = SAT_ORBIT_BASE_S / (1 + SAT_ORBIT_SPEED_GAIN × 정규화 속도). 정규화 = starVelocity / 위성 꼬리 집합의 최댓값(0..1로 자름 —
+ *  선형, 꼬리 길이의 log 척도와 별개). 꼬리 없는 위성(velocity null)·최댓값이 0 이하면 기준 그대로. */
+export function satOrbitPeriodMs(starVelocity: number | null | undefined, maxVelocity: number): number {
+  const norm = starVelocity != null && maxVelocity > 0 ? Math.min(1, Math.max(0, starVelocity / maxVelocity)) : 0;
+  return (SAT_ORBIT_BASE_S * 1000) / (1 + SAT_ORBIT_SPEED_GAIN * norm);
 }
 
 /** 공전 위상(지도 UX §4.2 위성): 한 바퀴 periodMs, 시작 위상은 호출측의 id 해시. 반환 = 더할 각(rad). */

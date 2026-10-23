@@ -68,6 +68,7 @@ import {
   satRingLineWidth,
   satOrbit,
   satOrbitPhase,
+  satOrbitPeriodMs,
   satTailGeom,
   satTailAngle,
   SAT_TAIL_ALPHA,
@@ -3977,12 +3978,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               // 공전(§4.2 위성): 한 바퀴 ORBIT_PERIOD_MS(위상 = id 해시) · 원경 축소(피벗 이하에서 별과 같은 배율 — farShrink) · 호스트 쪽 반사광 점.
               const orbit = satOrbit(r, shown, globalScale, true);
               const j = jitters.get(n.id);
-              const phase0 = (j ? j.phase : 0) + (!reducedMotion ? satOrbitPhase(performance.now(), ORBIT_PERIOD_MS) : 0); // id 해시 위상(결정적 시작각)
+              // 공전 속도 ∝ 스타 속도(4묶음 A): 꼬리 있는 레포의 정규화 속도(선형, 꼬리 집합 최댓값 대비)로 주기 60s → 15s. 한 노드의 위성은
+              //   120° 간격을 지키려 함께 돈다(주기 하나). 꼬리 없으면 기준 주기.
+              const tailV = satTails.scoreById.get(n.id);
+              const period = satOrbitPeriodMs(tailV, satTails.max);
+              const phase0 = (j ? j.phase : 0) + (!reducedMotion ? satOrbitPhase(performance.now(), period) : 0); // id 해시 위상(결정적 시작각)
               ctx.save(); // 이웃 관례(스텁·흔적 블록)와 동일 — strokeStyle·lineWidth·alpha를 밖으로 흘리지 않는다
               const cstMul = cst ? 1 - (1 - CONSTELLATION_DIM_ALPHA) * cst.dim : 1; // 별자리 밖 별의 위성도 같이 눌린다
               ctx.globalAlpha = 0.85 * cstMul;
               // 위성 꼬리(혜성 2묶음 D): 스타 속도 상위 공식 레포 위성(disc)만 — 정규화 속도는 혜성과 같은 log 척도.
-              const tailV = satTails.scoreById.get(n.id);
               const tailNorm = tailV != null ? Math.log1p(tailV) / Math.log1p(satTails.max) : null;
               shown.forEach((sat, i) => {
                 const a = phase0 + (i * 2 * Math.PI) / 3; // 120° 간격

@@ -11,6 +11,8 @@ import {
   satRepoBaseRad,
   satOrbit,
   satOrbitPhase,
+  satOrbitPeriodMs,
+  SAT_ORBIT_BASE_S,
   satTailGeom,
   satTailAngle,
   SAT_TAIL_LEN_BASE,
@@ -272,6 +274,19 @@ describe("위성 꼬리 기하 — satTailGeom·satTailAngle", () => {
       expect(Math.cos(t) * Math.cos(a) + Math.sin(t) * Math.sin(a)).toBeCloseTo(0, 10);
     }
     expect(satOrbitPhase(1000, 60000)).toBeGreaterThan(satOrbitPhase(0, 60000)); // 각은 시간에 따라 는다(전제)
+  });
+});
+
+// 지도 연출 4묶음 A — 공전 속도 ∝ 스타 속도: 주기 = 60s / (1 + 3 × 정규화 속도), 정규화 = 속도 / 꼬리 집합 최댓값.
+describe("공전 주기 — satOrbitPeriodMs", () => {
+  it("속도 0·꼬리 없음 → 60s, 최대 → 15s, 중간은 그 사이 · 범위 밖은 자른다", () => {
+    expect(SAT_ORBIT_BASE_S).toBe(60);
+    expect(satOrbitPeriodMs(0, 40)).toBe(60000);
+    expect(satOrbitPeriodMs(null, 40)).toBe(60000);
+    expect(satOrbitPeriodMs(40, 40)).toBe(15000);
+    expect(satOrbitPeriodMs(20, 40)).toBeCloseTo(60000 / 2.5, 6);
+    expect(satOrbitPeriodMs(400, 40)).toBe(15000);
+    expect(satOrbitPeriodMs(5, 0)).toBe(60000);
   });
 });
 
