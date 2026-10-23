@@ -29,7 +29,7 @@ import {
   MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, ORBIT_PERIOD_MS, TOUR_STEP_MIN_MS, TOUR_TICK_MS,
   EASE_STANDARD, EASE_STANDARD_CSS, LONG_PRESS, stepFade, newStepFade, type StepFade,
 } from "@/graph/motion";
-import { recentCiters, headingFrom } from "@/graph/comet-heading";
+import { recentCiters, headingFrom, topShareOf } from "@/graph/comet-heading";
 import {
   constellationStyle, constellationTitle, buildConstellation, constellationTree, constellationStep, pickNameSpot, trimSegment,
   type ConstellationTree,
@@ -736,20 +736,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       .map((n) => n.title);
     return { totalPapers, absorbedIds, count: absorbedIds.size, reps };
   }, [graph, layout]);
-  // 혜성 채널(§1.7 Task 8 Step 2): trendingScore 상위 20% 노드 집합. 임계는 로드 시 1회(graph 의존 useMemo=로드 동형).
-  //   점수 있는 논문의 80퍼센타일을 임계로, 그 이상을 혜성으로. 점수 전무(현 데이터)면 공집합 → 혜성 미표시.
+  // 혜성 채널 둘(혜성 2묶음 — 속도 기준, comet-heading topShareOf: 속도 > 0 중 상위 COMET_TOP_SHARE). 로드 시 1회(graph 의존 useMemo).
+  //   별 혜성 = 인용 속도(citationVelocity) 상위 → 코마·이온·먼지 꼬리 · 위성 꼬리 = 공식 레포 스타 속도(starVelocity) 상위 → 레포 위성 뒤 짧은 꼬리.
+  //   한 논문이 둘 다일 수 있다.
   const comets = useMemo(() => {
-    const scored = graph.nodes
-      .filter((n) => n.kind === "paper" && n.trendingScore != null && n.trendingScore > 0)
-      .map((n) => ({ id: n.id, score: n.trendingScore as number }));
-    if (scored.length === 0) return { ids: new Set<string>(), scoreById: new Map<string, number>() };
-    const sorted = [...scored].sort((a, b) => a.score - b.score);
-    const idx = Math.floor(sorted.length * 0.8); // 80퍼센타일 인덱스(상위 20%)
-    const threshold = sorted[Math.min(idx, sorted.length - 1)].score;
-    const ids = new Set<string>();
-    const scoreById = new Map<string, number>();
-    for (const s of scored) if (s.score >= threshold) { ids.add(s.id); scoreById.set(s.id, s.score); }
-    return { ids, scoreById };
+    const scoreById = topShareOf(graph.nodes.filter((n) => n.kind === "paper").map((n) => ({ id: n.id, score: n.citationVelocity })));
+    return { ids: new Set(scoreById.keys()), scoreById };
+  }, [graph]);
+  const satTails = useMemo(() => {
+    const scoreById = topShareOf(graph.nodes.filter((n) => n.kind === "paper" && n.hasOfficialRepo).map((n) => ({ id: n.id, score: n.starVelocity })));
+    return { scoreById, max: Math.max(1, ...scoreById.values()) };
   }, [graph]);
 
   // 코어 호버 팝오버(§1.7): 코어 히트 시 true — "N편 흡수 — 대표: 상위 3" 표시. 흡수 0이면 표시 안 함.
@@ -1673,8 +1669,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     return {
       officialRepoStars: selected.hasOfficialRepo ? selected.officialRepoStars : null,
       repoKey: selected.repoKeys[0] ?? null, // 스타순 대표(공식 보유 시 사실상 공식 레포)
-      trendingScore: selected.trendingScore,
-      trendingSource: selected.trendingSource,
+      starVelocity: selected.starVelocity,         // 위성 꼬리와 같은 원천 — 자원 줄 레포 "★ +n/주"
+      citationVelocity: selected.citationVelocity, // 별 혜성과 같은 원천 — 메타 줄 "인용 +n/주"
       hasModel: selected.artifactKinds.includes("model"),
       hasDataset: selected.artifactKinds.includes("dataset"),
       hfModelUrl: selected.hfModelUrl,
@@ -3491,7 +3487,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             //   fade만 ref로 넘긴다(pre에서 계산 — post는 같은 프레임에서 읽음).
             venueLabelFadeRef.current = fade;
           }
-          // ⑥ 혜성 채널(§1.7 Task 8 · 지도 UX §4.2): trendingScore 상위 20% 노드의 띠 꼬리(전 모드) — 노드 뒤(여기=pre-frame).
+          // ⑥ 혜성 채널(§1.7 Task 8 · 지도 UX §4.2 · 혜성 2묶음): 인용 속도 상위 20% 별의 이온·먼지 꼬리(전 모드) — 노드 뒤(여기=pre-frame).
           //   방향 = 서재 안 최근 인용자 쪽의 반대(drawCometTails). (구 계보 전용 접선 꼬리 그라데이션은 걷었다.)
           drawCometTails(ctx);
           // 시대 띠·드래그 피드백은 계보 모드 전용(시간 링 전제). (구 wiki 개념 버블(convex hull)은 서버가 concept 노드를 낸 적이

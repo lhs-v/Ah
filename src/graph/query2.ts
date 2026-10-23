@@ -1,5 +1,6 @@
 import { sql, eq, asc, inArray } from "drizzle-orm";
-import { papers, edges, paperReception, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods, repoStats, venues, authors, paperAuthors } from "@/db/schema";
+import { papers, edges, paperReception, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods, repoStats, venues, authors, paperAuthors, paperCitationHistory, repoStarHistory } from "@/db/schema";
+import { citationVelocityOf, starVelocityOf, type CitationObservation, type StarObservation } from "./citation-velocity";
 import type { Db } from "@/db/client";
 import { nodeAlias } from "./node-alias";
 import { CONFIRMED_CITATION_STATUSES } from "@/citations/tier";
@@ -39,8 +40,9 @@ export type G2Node = {
   // E-2 §1.9 확장 필드 ──────────────────────────────────────────────────────
   primaryTaskSlug: string | null;   // CWC primary task slug
   areaName: string | null;          // CWC area 이름 (섹터 배치)
-  trendingScore: number | null;     // 스타/시간(혜성 판정) — gh 직접 측정 우선·CWC 폴백(07-17i)
-  trendingSource: "gh" | "cwc" | null; // 위 값의 출처(카드 🔥 표기)
+  // 혜성 2묶음(10-23 — 속도 기준 둘, 구 trendingScore·출처 칸은 은퇴): 단위는 둘 다 "주당".
+  citationVelocity: number | null;  // 인용 속도(주당) — paper_citation_history(citation-velocity.ts, 6일 미만이면 연평균 폴백) · 별 혜성 판정
+  starVelocity: number | null;      // 공식 레포 스타 속도(주당) — repo_star_history(6일 이상) → repo_stats.starsPerHour×168 폴백 · 위성 꼬리 판정
   isStub: boolean;                  // 스텁(미보유) 노드 여부
   orgs: string[];                   // 정규화된 소속 기관 목록 (orgs 폴백 체인)
   firstAuthorName: string | null; // 제1저자명(paperAuthors.position=0) — 카드 메타 줄
@@ -86,7 +88,8 @@ export const monthValue = (pub: string | null): number | null => {
   return year + (month - 0.5) / 12;
 };
 
-export async function loadGraph2(db: Db): Promise<Graph2> {
+/** opts.now — 속도 폴백(연평균·6일 문턱)의 기준 시각(테스트 주입용, 생략하면 지금). */
+export async function loadGraph2(db: Db, opts: { now?: Date } = {}): Promise<Graph2> {
   const [
     paperRows,
     edgeRows,
@@ -103,6 +106,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     repoStatRows,
     venueRows,
     paperAuthorRows,
+    citationHistoryRows,
+    starHistoryRows,
   ] = await Promise.all([
     db
       .select({
@@ -115,7 +120,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         createdAt: papers.createdAt,
         citationCount: papers.citationCount,
         influentialCitationCount: papers.influentialCitationCount,
-        trendingScore: papers.trendingScore,
+        s2FetchedAt: papers.s2FetchedAt,
         organizations: papers.organizations,
         arxivId: papers.arxivId,
         s2Id: papers.s2Id,
@@ -142,7 +147,6 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       name: paperRepos.name,
       stars: paperRepos.stars,
       isOfficial: paperRepos.isOfficial,
-      trendingScore: paperRepos.trendingScore,
     }).from(paperRepos),
     db.select({
       paperId: paperArtifacts.paperId,
@@ -164,8 +168,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       paperId: paperMethods.paperId,
       slug: methods.slug,
     }).from(paperMethods).innerJoin(methods, eq(paperMethods.methodId, methods.id)),
-    // GitHub 직접 측정(07-17i): repoKey→스타/시간 — 혜성 1순위 원천.
-    db.select({ repoKey: repoStats.repoKey, starsPerHour: repoStats.starsPerHour }).from(repoStats),
+    // GitHub 직접 측정(07-17i): repoKey→스타/시간 — 위성 꼬리 스타 속도의 폴백(이력이 6일 미만일 때). 사라진 레포(gone_at)는 속도 없음.
+    db.select({ repoKey: repoStats.repoKey, starsPerHour: repoStats.starsPerHour, goneAt: repoStats.goneAt }).from(repoStats),
     // §9 venue 렌즈(07-18): 정본 약칭·슬러그 — 노드에 실어 ?venue= 스포트라이트가 소비.
     db.select({ id: venues.id, slug: venues.slug, shortName: venues.shortName }).from(venues),
     // Task 2: 저자 조인 — 논문별 제1저자명(position 0)·총 저자 수. 카드 메타 줄 원천.
@@ -174,15 +178,37 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       .from(paperAuthors)
       .innerJoin(authors, eq(paperAuthors.authorId, authors.id))
       .orderBy(asc(paperAuthors.paperId), asc(paperAuthors.position)),
+    // 혜성 2묶음: 속도 재료 두 이력(관측 점 — 속도는 저장하지 않고 여기서 계산).
+    db.select({ paperId: paperCitationHistory.paperId, observedAt: paperCitationHistory.observedAt, citationCount: paperCitationHistory.citationCount })
+      .from(paperCitationHistory),
+    db.select({ repoKey: repoStarHistory.repoKey, observedAt: repoStarHistory.observedAt, stars: repoStarHistory.stars })
+      .from(repoStarHistory),
   ]);
   // 기관 별칭 원장(§7 normalizeOrg 흡수) — orgs 표시는 지금처럼 모기업 이름(상위 있으면 상위 name).
   const institutionsById = await loadInstitutionsById(db);
   const aliasMap = await loadAliasMap(db, institutionsById);
   const anchorView = await loadPaperAnchors(db); // 앵커 소속 — 요청당 1회(Global Constraints — 파생 사본 금지)
-  // 측정값 존재 = 0이어도 유효(조용한 레포가 CWC 낡은 양수로 혜성 유지되는 것 방지). 음수는 0으로 클램프.
-  const ghVelocityByKey = new Map(
-    repoStatRows.filter((r) => r.starsPerHour != null).map((r) => [r.repoKey, Math.max(0, r.starsPerHour!)] as const),
-  );
+  // 속도 재료(혜성 2묶음): 논문별 인용 관측 · 레포별 스타 관측 · 레포별 스타/시간 폴백. 사라진 레포(gone_at)는 속도 계산에서 뺀다
+  //   (지난 속도가 남으면 지도가 아직 크는 레포로 읽는다 — github.ts가 starsPerHour를 비우는 것과 같은 이유).
+  const now = opts.now ?? new Date();
+  const citationObsByPaper = new Map<string, CitationObservation[]>();
+  for (const r of citationHistoryRows) {
+    const arr = citationObsByPaper.get(r.paperId) ?? [];
+    arr.push({ observedAt: r.observedAt, citationCount: r.citationCount });
+    citationObsByPaper.set(r.paperId, arr);
+  }
+  const starObsByKey = new Map<string, StarObservation[]>();
+  for (const r of starHistoryRows) {
+    const arr = starObsByKey.get(r.repoKey) ?? [];
+    arr.push({ observedAt: r.observedAt, stars: r.stars });
+    starObsByKey.set(r.repoKey, arr);
+  }
+  const repoStatByKey = new Map(repoStatRows.map((r) => [r.repoKey, r] as const));
+  const starVelocityOfKey = (key: string): number | null => {
+    const st = repoStatByKey.get(key);
+    if (st?.goneAt != null) return null;
+    return starVelocityOf(starObsByKey.get(key) ?? [], st?.starsPerHour ?? null, now);
+  };
   const venueById = new Map(venueRows.map((v) => [v.id, v] as const));
 
   // (구 tierMap은 07-18 단일 원천화로 폐지 — cites 링크가 citationRows에서 직접 생성돼 조인 불요.)
@@ -226,10 +252,10 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
   }
 
   // 레포 맵 (스타순 상위 3, owner/name)
-  const reposByPaper = new Map<string, { owner: string | null; name: string | null; stars: number; isOfficial: boolean; trendingScore: number | null }[]>();
+  const reposByPaper = new Map<string, { owner: string | null; name: string | null; stars: number; isOfficial: boolean }[]>();
   for (const r of repoRows) {
     const arr = reposByPaper.get(r.paperId) ?? [];
-    arr.push({ owner: r.owner, name: r.name, stars: r.stars ?? 0, isOfficial: r.isOfficial, trendingScore: r.trendingScore ?? null });
+    arr.push({ owner: r.owner, name: r.name, stars: r.stars ?? 0, isOfficial: r.isOfficial });
     reposByPaper.set(r.paperId, arr);
   }
 
@@ -319,21 +345,17 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       // 대표 공식 레포 스타 수(위성 반경): 공식 레포 중 최대 스타. 공식 없으면 0.
       // hasOfficialRepo·officialRepoStars 둘 다 allRepos 기준 — 상위 3 자르기 전 전체에서 판정(리뷰 M-1 통일).
       const officialRepoStars = allRepos.filter((r) => r.isOfficial).reduce((m, r) => Math.max(m, r.stars), 0);
-      // 혜성 점수(07-17i 개정 — CWC 의존 탈피): 1순위 = GitHub 직접 측정(repo_stats.starsPerHour —
-      //   이 논문 레포들의 최대, 수확 주기 평균 스타/시간). 부트스트랩·미커버 동안 2순위 CWC trending 폴백
-      //   (papers.trendingScore 양수 → 레포 max). 두 값 다 "스타/시간" 단위라 혜성 임계(상위 20%) 호환.
-      const ghVelocity = allRepos.reduce<number | null>((m, r) => {
-        const v = r.owner && r.name ? ghVelocityByKey.get(`${r.owner}/${r.name}`) : undefined;
-        if (v != null) return m == null ? v : Math.max(m, v);
-        return m;
+      // 속도 둘(혜성 2묶음 — 구 혜성 점수(gh 스타/시간 → CWC trending 폴백)는 은퇴, CWC trending은 지도에서 더 읽지 않는다):
+      //   인용 속도 = 이 논문의 인용 관측(이력이 아직 없으면 지금 citation_count 한 점 — 0072 적용 전·백필 밖 방어) → 별 혜성.
+      //   스타 속도 = 공식 레포들의 스타 속도 최대(위성 꼬리는 공식 레포 위성에 붙는다) → 위성 꼬리.
+      const citationObs = citationObsByPaper.get(p.id)
+        ?? (p.citationCount != null ? [{ observedAt: p.s2FetchedAt ?? p.createdAt, citationCount: p.citationCount }] : []);
+      const citationVelocity = citationVelocityOf(citationObs, yearOf(p.publicationDate), now);
+      const starVelocity = allRepos.reduce<number | null>((m, r) => {
+        if (!r.isOfficial || !r.owner || !r.name) return m;
+        const v = starVelocityOfKey(`${r.owner}/${r.name}`);
+        return v == null ? m : m == null ? v : Math.max(m, v);
       }, null);
-      const repoMaxTrending = allRepos.reduce<number | null>((m, r) => {
-        if (r.trendingScore != null && r.trendingScore > 0) return m == null ? r.trendingScore : Math.max(m, r.trendingScore);
-        return m;
-      }, null);
-      const cwcTrending = (p.trendingScore != null && p.trendingScore > 0) ? p.trendingScore : repoMaxTrending;
-      const trendingScore = ghVelocity ?? cwcTrending;
-      const trendingSource: "gh" | "cwc" | null = ghVelocity != null ? "gh" : cwcTrending != null ? "cwc" : null;
       const an = paperAnchorOf(anchorView, p.id);
       return {
         id: p.id,
@@ -356,8 +378,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         // E-2 확장 필드
         primaryTaskSlug: primaryTaskSlugByPaper.get(p.id) ?? null,
         areaName: primaryAreaNameByPaper.get(p.id) ?? null,
-        trendingScore,
-        trendingSource,
+        citationVelocity,
+        starVelocity,
         isStub: false,
         orgs: extractOrgs(p),
         firstAuthorName: authorsByPaper.get(p.id)?.first ?? null,
@@ -462,8 +484,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       influentialCitationCount: null,
       primaryTaskSlug: null,
       areaName: null,
-      trendingScore: null,
-      trendingSource: null,
+      citationVelocity: null,
+      starVelocity: null,
       isStub: true,
       orgs: [],
       firstAuthorName: null, // 스텁은 논문 실물 아님 — 저자 없음
@@ -516,8 +538,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       influentialCitationCount: null,
       primaryTaskSlug: null,
       areaName: null,
-      trendingScore: null,
-      trendingSource: null,
+      citationVelocity: null,
+      starVelocity: null,
       isStub: true,
       orgs: [],
       firstAuthorName: null, // 스텁은 논문 실물 아님 — 저자 없음

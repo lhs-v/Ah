@@ -1,8 +1,8 @@
 "use client";
 
 // 계보 카드(07-20 재작성 — CardShell 조립):
-//   ① 정체(왼쪽 색 스트립=Area · 제목 2줄 클램프 · 메타 = 저자·연도·출처·기관 + Task 칩).
-//   ② 계량(피인용·영향력·서재 연결 3열 + 자원 줄: 레포★·🔥trending·HF 모델/데이터셋).
+//   ① 정체(왼쪽 색 스트립=Area · 제목 2줄 클램프 · 메타 = 저자·연도·출처·기관·인용 +n/주 + Task 칩).
+//   ② 계량(피인용·영향력·서재 연결 3열 + 자원 줄: 레포★·★ +n/주·HF 모델/데이터셋).
 //   ③ 관계 — Cites(→금·이 논문이 인용)와 Cited by(←청록·이 논문을 인용)를 하나의 목록으로 통합.
 //      행 = [방향+연도][제목 2줄 클램프][신호 3칩]. Highly Influential·Methods·Mentions N.
 //      더보기 = 초기 5개, "N개 더" 클릭 시 점진 확장.
@@ -12,7 +12,6 @@
 import { useEffect, useState } from "react";
 import { CardShell, CardHead, CardSection, CardRow, SigChip, MetaChip, CARD, clamp2 } from "./card-shell";
 import { SAT_COLOR, SAT_SHAPE, type SatShape } from "./satellite-encoding";
-import { cometColor } from "./comet-color";
 import { currentPathWithQuery, withFrom } from "@/app/nav-back";
 import { apiCall } from "@/app/api-call";
 import { ACTION } from "@/app/terms";
@@ -44,8 +43,8 @@ type Lineage = { ancestors: Item[]; descendants: Item[]; selfDate: string | null
 export type CardExtra = {
   officialRepoStars: number | null; // 공식 레포 스타(없으면 null)
   repoKey: string | null;       // 대표 레포 "owner/name"(스타순 1위) — 자원 줄 링크
-  trendingScore: number | null; // 스타/시간 — 혜성 꼬리와 동일 원천(gh 직접 측정 우선·CWC 폴백)
-  trendingSource: "gh" | "cwc" | null; // 🔥 출처 표기(07-17i)
+  starVelocity: number | null;     // 공식 레포 스타/주 — 지도 위성 꼬리와 같은 원천(G2Node.starVelocity)
+  citationVelocity: number | null; // 인용/주 — 지도 별 혜성과 같은 원천(G2Node.citationVelocity)
   hasModel: boolean;
   hasDataset: boolean;
   hfModelUrl: string | null;   // 대표 HF 모델 링크(07-17f) — 없으면 텍스트만
@@ -110,10 +109,13 @@ function ResourceRow({ shape, name, href, title, value }: { shape: SatShape; nam
 
 const GOLD = CARD.gold;
 const TEAL = CARD.teal;
-// 역할색 3번째: 급상승(트렌딩). 지도 혜성 꼬리 머리색과 같은 원천(comet-color) — 이 카드는 지도 점의
-//   범례를 겸하므로 "🔥 = 혜성 = 급상승"이 두 곳에서 같은 색이어야 한다. 텍스트라 알파 1로 받는다
-//   (지도 꼬리는 0.25 — 알파만 다르고 RGB는 하나). G-1 이전엔 #f2994a = HUE.generative 완전 동일 리터럴.
-const COMET = cometColor(1);
+// (구 역할색 3번째 COMET — 🔥 트렌딩 스타/시간 표기 — 는 혜성 2묶음에서 걷었다: 속도는 이제 둘이고(인용 = 별 혜성 · 스타 = 위성 꼬리)
+//   카드는 메타 줄 "인용 +n/주"·자원 줄 "★ +n/주" 글자로 말한다.)
+
+/** 주당 속도 표기 — 10 이상은 정수, 그 아래는 소수 한 자리(뒤 0은 버림: "3"·"0.4"). */
+function perWeek(v: number): string {
+  return v >= 10 ? String(Math.round(v)) : String(Math.round(v * 10) / 10);
+}
 
 /** 연도 2자리 표기(’15). 없으면 —. 방향 셀 협소 → 통일 리스팅에서 2자리로. */
 function shortYear(date: string | null): string {
@@ -235,7 +237,9 @@ export function LineageCard({
   const metricLabel: React.CSSProperties = { fontSize: FS_BADGE, color: "var(--muted)" };
 
   // 메타 줄 = 저자·연도·출처·기관(Area는 왼쪽 색 스트립이 대신 — 07-20 메타에서 제거).
-  const metaText = [extra?.authorsLabel, extra?.year, extra?.venueDisplay, extra?.org].filter(Boolean).join(" · ");
+  //   + 인용 속도(혜성 2묶음 — 지도 별 혜성과 같은 원천)가 양수면 "인용 +n/주".
+  const citeRate = extra?.citationVelocity != null && extra.citationVelocity > 0 ? `인용 +${perWeek(extra.citationVelocity)}/주` : null;
+  const metaText = [extra?.authorsLabel, extra?.year, extra?.venueDisplay, extra?.org, citeRate].filter(Boolean).join(" · ");
 
   // 자원 줄(07-17e "위성에 의미 있는 정보를") = 지도 위성 점의 범례를 겸한다(모양 1:1 — G-1).
   //   A안 통일(07-20): 항목당 한 줄 [아이콘][이름 flex·말줄임][값 오른쪽 고정]. 개수·id 길이가
@@ -252,14 +256,12 @@ export function LineageCard({
           value={
             <>
               <span style={{ color: GOLD }}>★{extra.officialRepoStars >= 1000 ? `${(extra.officialRepoStars / 1000).toFixed(1)}k` : extra.officialRepoStars}</span>
-              {extra.trendingScore != null && extra.trendingScore > 0 && (
+              {extra.starVelocity != null && extra.starVelocity > 0 && (
                 <span
-                  title={extra.trendingSource === "gh"
-                    ? "GitHub 직접 측정(주간 평균) — 이 논문 구현 레포가 얻는 스타 속도(지도 혜성 꼬리와 동일 원천)"
-                    : "CWC trending(직접 측정 부트스트랩 중 폴백) — 구현 레포의 스타 속도"}
-                  style={{ marginLeft: 5, color: COMET }}
+                  title="공식 레포가 얻는 스타 속도(GitHub 관측 이력 — 지도 위성 꼬리와 같은 원천)"
+                  style={{ marginLeft: 5, opacity: 0.75 }}
                 >
-                  🔥{extra.trendingScore.toFixed(1)}★/h{extra.trendingSource === "cwc" ? " ·CWC" : ""}
+                  ★ +{perWeek(extra.starVelocity)}/주
                 </span>
               )}
             </>

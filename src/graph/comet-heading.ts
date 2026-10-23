@@ -10,6 +10,21 @@
  * cometHeading은 둘을 이은 한 번 계산(테스트·단발 호출용).
  */
 
+/** 혜성 판정 몫(혜성 2묶음 B) — 속도가 있는(> 0) 것 중 상위 이 비율. 별 혜성(인용 속도)·위성 꼬리(스타 속도)가 같은 규칙. */
+export const COMET_TOP_SHARE = 0.2;
+
+/** 속도 있는 후보(> 0만) 중 상위 share — 임계 = 오름차순 floor(n × (1 − share)) 번째 값, 그 이상 전부(동률 포함). id → 속도.
+ *  후보가 없으면 빈 맵(혜성 없음). */
+export function topShareOf(scored: readonly { id: string; score: number | null }[], share = COMET_TOP_SHARE): Map<string, number> {
+  const pos = scored.filter((s): s is { id: string; score: number } => s.score != null && s.score > 0);
+  const out = new Map<string, number>();
+  if (pos.length === 0) return out;
+  const sorted = pos.map((s) => s.score).sort((a, b) => a - b);
+  const threshold = sorted[Math.min(Math.floor(sorted.length * (1 - share)), sorted.length - 1)];
+  for (const s of pos) if (s.score >= threshold) out.set(s.id, s.score);
+  return out;
+}
+
 /** 링크 끝 — 라이브러리(force-graph)가 문자열 id를 노드 객체로 바꿔 넣을 수 있어 둘 다 받는다. */
 type End = string | { id?: string };
 export type HeadingLink = { source: End; target: End; type?: string };

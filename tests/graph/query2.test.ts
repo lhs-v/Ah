@@ -139,16 +139,18 @@ describe("loadGraph2", () => {
     expect(n.officialRepoStars).toBe(100);
   });
 
-  it("trendingScore 폴백: papers 점수 0·레포 1.5 → 1.5", async () => {
+  // 혜성 2묶음(10-23): 구 혜성 점수(trendingScore·출처 칸 — gh 스타/시간 → CWC trending 폴백)는 은퇴. 속도 둘은 query2-velocity.test.ts.
+  it("CWC trending은 지도에서 더 읽지 않는다 — 구 칸 없음, 비공식 레포만 있으면 starVelocity null", async () => {
     const db = await createTestDb();
-    const [p] = await db.insert(papers).values({ title: "Trending", publicationDate: "2023-01", fields: ["LLM"] }).returning();
-    // papers.trendingScore는 null(기본값), 레포에 trending_score 1.5
+    const [p] = await db.insert(papers).values({ title: "Trending", publicationDate: "2023-01", fields: ["LLM"], trendingScore: 9 }).returning();
     await db.insert(paperRepos).values([
       { paperId: p.id, url: "https://github.com/b/trending", owner: "b", name: "trending", stars: 500, isOfficial: false, trendingScore: 1.5 },
     ]);
     const g = await loadGraph2(db);
-    const n = g.nodes.find((n) => n.id === p.id)!;
-    expect(n.trendingScore).toBeCloseTo(1.5);
+    const n = g.nodes.find((n) => n.id === p.id)! as Record<string, unknown>;
+    expect(n.trendingScore).toBeUndefined();
+    expect(n.trendingSource).toBeUndefined();
+    expect(n.starVelocity).toBeNull();
   });
 
   // Task 2: 저자 조인 — G2Node.firstAuthorName(position=0)·authorCount(총 저자 수). 카드 메타 줄 원천.

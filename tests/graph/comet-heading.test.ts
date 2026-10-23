@@ -3,7 +3,23 @@
  *   머리 = 서재 안 최근 인용자(연도 ≥ 올해−2)의 무게중심 쪽 · 연도 필터 · 스텁·서재 밖·자기 인용 제외 · 인용자 없음 → null.
  */
 import { describe, it, expect } from "vitest";
-import { cometHeading, headingFrom, recentCiters, RECENT_CITER_YEARS } from "@/graph/comet-heading";
+import { cometHeading, headingFrom, recentCiters, RECENT_CITER_YEARS, topShareOf, COMET_TOP_SHARE } from "@/graph/comet-heading";
+
+// 혜성 2묶음 B — 별 혜성·위성 꼬리 판정(속도 > 0 중 상위 20%).
+describe("topShareOf", () => {
+  it("> 0만 후보 · 상위 20%(10개면 위 2개) · 동률은 함께 · null·0·음수 제외", () => {
+    const scored = [...Array.from({ length: 10 }, (_, i) => ({ id: `p${i}`, score: i + 1 })),
+      { id: "zero", score: 0 }, { id: "neg", score: -3 }, { id: "none", score: null }];
+    expect([...topShareOf(scored).keys()].sort()).toEqual(["p8", "p9"]);
+    expect(COMET_TOP_SHARE).toBe(0.2);
+    const tie = topShareOf([{ id: "a", score: 5 }, { id: "b", score: 5 }, { id: "c", score: 1 }]);
+    expect([...tie.entries()].sort()).toEqual([["a", 5], ["b", 5]]);
+  });
+  it("후보가 없으면 빈 맵 · 하나면 그것", () => {
+    expect(topShareOf([{ id: "x", score: null }]).size).toBe(0);
+    expect([...topShareOf([{ id: "x", score: 0.3 }]).keys()]).toEqual(["x"]);
+  });
+});
 
 const NOW = 2026;
 const nodes = [
