@@ -45,7 +45,7 @@ import {
   satOrbitPhase,
   type SatShape,
 } from "./satellite-encoding";
-import { cometColor, COMET_PARTICLE_ALPHA, COMET_TRAIL_KEEP } from "./comet-color";
+import { cometColor, COMET_TAIL_ALPHA, COMET_DUST_ALPHA, COMET_TAIL_BEND } from "./comet-color";
 import { topAreaLabels, showsAreaKey, areaCountsFromNodes, type AreaCount } from "@/graph/area-legend";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette"; // 순수 상수(클라 번들 안전 — 잔여 키·이름·색 한 벌)
 import type { ClusterPole } from "@/graph/anchor-cluster";
@@ -118,9 +118,13 @@ function RecordRow({ s, onMap, out, dur, reduced, onClick, journalHref: href }: 
 const satGlints: { x: number; y: number }[] = [];
 /** 후광 스프라이트 해상도(오프스크린 캔버스 한 변, device px) — 앵커 hue별 1장. */
 const HALO_SPRITE = 64;
-/** 혜성 파티클 총량 상한(§4.3 — 폴드 60fps 예산). */
-const COMET_PARTICLE_CAP = 400;
-/** 혜성 파티클 색(알파는 globalAlpha로) — comet-color 단일 원천, 루프 밖 1회. */
+/** 혜성 먼지 입자 총량 상한(시안 v2 — §4.3 폴드 60fps 예산 400의 절반). */
+const COMET_DUST_CAP = 200;
+/** 혜성 띠 스프라이트(오프스크린 1장, device px — 렌더 텍스처 크기, 레이아웃 치수 아님): 길이 · 캔버스 높이 · 그중 띠 머리 폭(위아래 여백 = blur·휨 자리). */
+const COMET_SPRITE_W = 256;
+const COMET_SPRITE_H = 32;
+const COMET_SPRITE_BAND = 16;
+/** 혜성 먼지 입자 색(알파는 globalAlpha로) — comet-color 단일 원천, 루프 밖 1회. */
 const COMET_FULL = cometColor(1);
 /** 배경 별가루 타일 한 변(CSS px — 렌더 텍스처 크기, 레이아웃 치수 아님) · 층당 점 수(2층 = 300). */
 const DUST_TILE = 512;
@@ -2356,68 +2360,81 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     }
     ctx.restore();
   };
-  // ── fx.cometParticles(§4.2 혜성): 머리에서 코어 반대(바깥)로 흩어지는 파티클 꼬리 8~16개, 수명 MEDIUM, 길이 = 트렌딩 점수 정규화.
-  //   잔상(알파 0.85)은 혜성 레이어만 — 오프스크린 캔버스 1장에 매 프레임 0.15씩 지우고 새 점을 얹은 뒤 본 캔버스에 한 번 drawImage.
-  //   카메라가 움직이면(변환 변화) 잔상을 비운다(화면 좌표 잔상이라 끌림 방지). 전 모드. 파티클 총량 ≤ COMET_PARTICLE_CAP.
-  const cometLayerRef = useRef<HTMLCanvasElement | null>(null);
-  const cometLastTRef = useRef<DOMMatrix | null>(null);
+  // ── fx.cometTail(§4.2 혜성 — 시안 v2 "올챙이 같다" 근본 수정): 머리(별 그대로) 뒤 코어 반대(바깥)로 **길고 가는 띠**.
+  //   길이 = 별 지름 × (6 + 4×정규화 속도), 시작 폭 = 지름 × 0.6 → 끝 0 — 화면 px 고정(줌과 무관: 지름 = 2·r를 CSS px로).
+  //   띠는 오프스크린 스프라이트 1장(선형 그라데이션 알파 COMET_TAIL_ALPHA → 0, blur 2px, 끝으로 갈수록 배경 회전 방향으로
+  //   폭의 COMET_TAIL_BEND만큼 휨)을 혜성마다 길이·폭으로 스케일해 drawImage(lighter) — 매 프레임 그라데이션 생성 없음.
+  //   띠 위 먼지 입자 4~6개가 머리 → 끝으로 LONG 동안 흘러가며 사라진다(1px, 알파 COMET_DUST_ALPHA → 0). 입자 총량 ≤ COMET_DUST_CAP.
+  //   전 모드. 움직임 줄이기면 띠만(입자 없음).
   const cometMax = useMemo(() => Math.max(1, ...comets.scoreById.values()), [comets]);
-  const drawCometParticles = (ctx: CanvasRenderingContext2D, gs: number) => {
+  const cometSpriteRef = useRef<HTMLCanvasElement | null>(null);
+  const cometSprite = (): HTMLCanvasElement => {
+    if (cometSpriteRef.current) return cometSpriteRef.current;
+    const c = document.createElement("canvas");
+    c.width = COMET_SPRITE_W; c.height = COMET_SPRITE_H;
+    const g = c.getContext("2d")!;
+    const mid = COMET_SPRITE_H / 2, half = COMET_SPRITE_BAND / 2;
+    const bend = COMET_TAIL_BEND * COMET_SPRITE_BAND * Math.sign(BG_ROT_RATE); // 끝에서 폭 기준 휨(+y = 회전 방향 접선)
+    const N = 32;
+    g.beginPath();
+    for (let i = 0; i <= N; i++) { const t = i / N; g.lineTo(t * COMET_SPRITE_W, mid + bend * t * t - half * (1 - t)); }
+    for (let i = N; i >= 0; i--) { const t = i / N; g.lineTo(t * COMET_SPRITE_W, mid + bend * t * t + half * (1 - t)); }
+    g.closePath();
+    const gr = g.createLinearGradient(0, 0, COMET_SPRITE_W, 0);
+    gr.addColorStop(0, cometColor(COMET_TAIL_ALPHA));
+    gr.addColorStop(1, cometColor(0));
+    g.fillStyle = gr;
+    g.filter = "blur(2px)"; // 가장자리 부드럽게(스프라이트 1회 — 프레임 비용 없음)
+    g.fill();
+    cometSpriteRef.current = c;
+    return c;
+  };
+  const drawCometTails = (ctx: CanvasRenderingContext2D) => {
     if (comets.ids.size === 0) return;
-    const cv = ctx.canvas;
-    let L = cometLayerRef.current;
-    if (!L) { L = document.createElement("canvas"); cometLayerRef.current = L; }
-    if (L.width !== cv.width || L.height !== cv.height) { L.width = cv.width; L.height = cv.height; }
-    const lg = L.getContext("2d");
-    if (!lg) return;
+    const sprite = cometSprite();
     const T = ctx.getTransform();
-    const P = cometLastTRef.current;
-    const moved = !P || Math.abs(T.a - P.a) > 1e-4 || Math.abs(T.e - P.e) > 0.5 || Math.abs(T.f - P.f) > 0.5;
-    cometLastTRef.current = T;
-    lg.setTransform(1, 0, 0, 1, 0, 0);
-    if (moved || reducedMotion) {
-      lg.clearRect(0, 0, L.width, L.height);
-    } else {
-      lg.globalCompositeOperation = "destination-out"; // 잔상 감쇠(마스크 — 색은 화면에 안 나온다)
-      lg.globalAlpha = 1 - COMET_TRAIL_KEEP;
-      lg.fillStyle = "#000";
-      lg.fillRect(0, 0, L.width, L.height);
-    }
-    lg.globalCompositeOperation = "lighter";
-    lg.setTransform(T);
-    lg.fillStyle = COMET_FULL;
-    const now = reducedMotion ? 0 : performance.now();
-    const life = MOTION.MEDIUM;
-    const per = Math.max(8, Math.min(16, Math.floor(COMET_PARTICLE_CAP / comets.ids.size)));
-    let budget = COMET_PARTICLE_CAP;
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    const cw = ctx.canvas.width, ch = ctx.canvas.height;
+    const now = performance.now();
+    const life = MOTION.LONG;
+    const bend = COMET_TAIL_BEND * Math.sign(BG_ROT_RATE);
+    let budget = reducedMotion ? 0 : COMET_DUST_CAP;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.fillStyle = COMET_FULL;
     for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
-      if (budget <= 0) break;
       if (!comets.ids.has(n.id) || absorbedHiddenRef.current.has(n.id) || !nodeVisible(n)) continue;
       if (replaying && replayHiddenRef.current.has(n.id)) continue;
       const x = n.x, y = n.y;
       if (x == null || y == null) continue;
       const norm = Math.log1p(comets.scoreById.get(n.id) ?? 0) / Math.log1p(cometMax);
-      const count = Math.min(budget, Math.round(8 + (per - 8) * norm));
-      budget -= count;
-      const nodeR = nodeRadiusByCitations(n.citationCount, n.degree);
-      const len = nodeR * (1.5 + 4 * norm);
+      const dia = 2 * nodeRadiusByCitations(n.citationCount, n.degree) * dpr; // 지름(device px — 줌과 무관)
+      const L = dia * (6 + 4 * norm), W = dia * 0.6;
+      // 머리 화면 좌표(device px) · 방향 = 코어(원점) 반대 = 시간이 흐르는 방향(변환을 거친 화면 방향).
+      const sx = T.a * x + T.c * y + T.e, sy = T.b * x + T.d * y + T.f;
+      if (sx < -L || sy < -L || sx > cw + L || sy > ch + L) continue; // 화면 밖
       const d = Math.hypot(x, y) || 1;
-      const ux = x / d, uy = y / d; // 코어(원점) 반대 = 시간이 흐르는 방향
-      const { dx: seedA, dy: seedB } = driftOf(n.id); // id 해시 ±3 — 위상·흩어짐 씨앗
+      const ux = x / d, uy = y / d;
+      const ang = Math.atan2(T.b * ux + T.d * uy, T.a * ux + T.c * uy);
+      const co = Math.cos(ang), si = Math.sin(ang);
+      ctx.setTransform(co, si, -si, co, sx, sy); // 지역 x = 바깥, 지역 +y = 회전 방향 접선
+      ctx.globalAlpha = 1;
+      const H = W * (COMET_SPRITE_H / COMET_SPRITE_BAND); // 스프라이트 띠 높이(BAND)가 W로 오게
+      ctx.drawImage(sprite, 0, -H / 2, L, H);
+      // 먼지 입자 4~6: 머리 → 끝, 나이 = 진행 비율(LONG에 한 번), 위상 = id 해시. 띠 안쪽(남은 폭)에서 살짝 흩어진다.
+      const count = Math.min(budget, 4 + Math.round(2 * norm));
+      if (count <= 0) continue;
+      budget -= count;
+      const { dx: seedA, dy: seedB } = driftOf(n.id); // id 해시 ±3
+      const s = dpr; // 1 CSS px
       for (let k = 0; k < count; k++) {
-        const a = (((now / life) + k / count + (seedA + 3) / 6) % 1 + 1) % 1; // 나이 0..1
-        const spread = Math.sin(k * 12.9898 + seedB) * nodeR * 0.5 * a; // 꼬리 끝으로 갈수록 퍼짐
-        const qx = x + ux * (nodeR + len * a) - uy * spread;
-        const qy = y + uy * (nodeR + len * a) + ux * spread;
-        const s = (1.6 * (1 - a) + 0.4) / gs;
-        lg.globalAlpha = COMET_PARTICLE_ALPHA * (1 - a);
-        lg.fillRect(qx - s / 2, qy - s / 2, s, s);
+        const a = (((now / life) + k / count + (seedA + 3) / 6) % 1 + 1) % 1;
+        const lx = a * L;
+        const ly = bend * W * a * a + Math.sin(k * 12.9898 + seedB) * (W / 2) * (1 - a) * 0.8;
+        ctx.globalAlpha = COMET_DUST_ALPHA * (1 - a);
+        ctx.fillRect(lx - s / 2, ly - s / 2, s, s);
       }
     }
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = 1;
-    ctx.drawImage(L, 0, 0);
     ctx.restore();
   };
   // ── fx.parallax(§4.2 배경): 시차 2층 별가루 — 먼 층(카메라 이동의 0.3×, --muted 알파 0.2)·가까운 층(0.6×, 알파 0.35), 층마다 점 150.
@@ -3236,8 +3253,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           }
           // ⑥ 혜성 채널(§1.7 Task 8): trendingScore 상위 20% 노드에 접선 방향 꼬리 그라데이션. 노드 뒤(여기=pre-frame).
           // 혜성·시대 띠는 계보 모드 전용(트렌딩·점화 서사는 시간 축 위에서만 의미) — 비계보 모드 스킵.
-          // fx.cometParticles면 아래 파티클 꼬리(전 모드)가 대신한다.
-          if (fx.cometTail) drawCometParticles(ctx, globalScale);
+          // fx.cometTail면 아래 띠 꼬리(전 모드)가 대신한다.
+          if (fx.cometTail) drawCometTails(ctx);
           else if (mode === "geneology")
           //   꼬리 길이 = nodeR*(1+min(3, log10(1+score))), 방향 = 회전 반대측(접선). 알파 0.25 그라데이션.
           if (comets.ids.size > 0) {

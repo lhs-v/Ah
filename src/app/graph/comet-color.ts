@@ -13,6 +13,8 @@ export const COMET_RGB = "255,240,200";
 /** 혜성색 + 알파. 지도 꼬리 그라데이션·범례 견본·카드 🔥가 모두 이 함수를 통과한다. */
 export const cometColor = (alpha: number): string => `rgba(${COMET_RGB},${alpha})`;
 
-/** 혜성 파티클 꼬리(지도 UX §4.2 — fx cometParticles): 갓 난 파티클의 알파(나이에 따라 0까지 선형) · 혜성 레이어 잔상 유지율(프레임당). */
-export const COMET_PARTICLE_ALPHA = 0.55;
-export const COMET_TRAIL_KEEP = 0.85;
+/** 혜성 띠 꼬리(지도 UX §4.2 — fx cometTail, 시안 v2): 띠 머리 쪽 알파(끝 0까지 선형) · 먼지 입자 갓 난 알파(나이에 따라 0) ·
+ *  끝에서의 휨(띠 시작 폭 대비 — 배경 회전 방향). 헤일-밥·Stellarium 혜성처럼 꼬리는 머리보다 훨씬 길고 옅다. */
+export const COMET_TAIL_ALPHA = 0.18;
+export const COMET_DUST_ALPHA = 0.3;
+export const COMET_TAIL_BEND = 0.15;
