@@ -27,25 +27,44 @@ export const SAT_ORBIT_MODEL_MS = 90000;
 export const SAT_ORBIT_DATASET_MS = 140000;
 /** 별 = 점광원 시안 혜성 꼬리 흐름 — 번짐 점들이 머리 → 끝으로 한 바퀴 도는 시간(점 간격 하나 = 이 값 / N). 움직임 줄이기면 정지. */
 export const COMET_FLOW_MS = 4800;
-/** 별 = 점광원 시안 깜박임(별자리 별에만) — 주기 범위. 별마다 id 해시로 이 사이 한 값(twinklePeriodMs). */
-export const TWINKLE_MIN_MS = 2400;
-export const TWINKLE_MAX_MS = 4000;
-/** id → 32비트 해시(결정적 — 같은 별은 늘 같은 리듬). */
-function idHash(id: string): number {
-  let h = 0;
+/** 별 = 점광원 시안 떨림(scintillation — 5차 피드백 "깜박임이 여전히 안 보인다"): 두 사인의 합, 빠른 것·느린 것 주기 범위(별마다 id 해시로 한 값). */
+export const TWINKLE_FAST_MIN_MS = 900;
+export const TWINKLE_FAST_MAX_MS = 1600;
+export const TWINKLE_SLOW_MIN_MS = 2500;
+export const TWINKLE_SLOW_MAX_MS = 4500;
+/** 글린트(짧은 반짝) — 별마다 이 주기 범위에 한 번(id 해시), 지속 GLINT_MS. 별자리 별은 CST 범위. */
+export const GLINT_MIN_MS = 6000;
+export const GLINT_MAX_MS = 14000;
+export const GLINT_CST_MIN_MS = 3000;
+export const GLINT_CST_MAX_MS = 6000;
+export const GLINT_MS = 160;
+/** id → 32비트 해시(결정적 — 같은 별은 늘 같은 리듬). salt로 독립 값 여럿. */
+function idHash(id: string, salt = 0): number {
+  let h = salt | 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
-  return h >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b); // 섞기(뒤 글자만 다른 id도 갈라지게)
+  return (h ^ (h >>> 16)) >>> 0;
 }
-/** 모든 별의 아주 약한 깜박임(별자리 밖 포함 — 4차 피드백 "깜박임이 안 보인다") — 주기 범위. */
-export const TWINKLE_BASE_MIN_MS = 3000;
-export const TWINKLE_BASE_MAX_MS = 6000;
-/** 깜박임 주기(ms, min..max — 기본 TWINKLE_MIN_MS..TWINKLE_MAX_MS)와 위상(rad, 0..2π) — id 해시의 아래·위 16비트로 따로. */
-export function twinkleOf(id: string, minMs: number = TWINKLE_MIN_MS, maxMs: number = TWINKLE_MAX_MS): { periodMs: number; phase: number } {
-  const h = idHash(id);
+const unit16 = (h: number) => (h & 0xffff) / 0xffff;
+export type Scint = { fastMs: number; fastPh: number; slowMs: number; slowPh: number; glintMs: number; glintOffMs: number };
+/** 별 하나의 떨림·글린트 리듬(id 해시 — 결정적). inside = 별자리 별(글린트 주기가 더 짧다). */
+export function scintOf(id: string, inside: boolean): Scint {
+  const a = idHash(id, 1), b = idHash(id, 2), c = idHash(id, 3);
+  const gMin = inside ? GLINT_CST_MIN_MS : GLINT_MIN_MS, gMax = inside ? GLINT_CST_MAX_MS : GLINT_MAX_MS;
+  const glintMs = gMin + (gMax - gMin) * unit16(c);
   return {
-    periodMs: minMs + (maxMs - minMs) * ((h & 0xffff) / 0xffff),
-    phase: ((h >>> 16) / 0xffff) * Math.PI * 2,
+    fastMs: TWINKLE_FAST_MIN_MS + (TWINKLE_FAST_MAX_MS - TWINKLE_FAST_MIN_MS) * unit16(a),
+    fastPh: unit16(a >>> 16) * Math.PI * 2,
+    slowMs: TWINKLE_SLOW_MIN_MS + (TWINKLE_SLOW_MAX_MS - TWINKLE_SLOW_MIN_MS) * unit16(b),
+    slowPh: unit16(b >>> 16) * Math.PI * 2,
+    glintMs, glintOffMs: unit16(c >>> 16) * glintMs,
   };
+}
+/** 떨림 s ∈ [−1, 1](두 사인의 평균) · 글린트 g ∈ [0, 1](주기마다 GLINT_MS 동안 sin 반파 — 부드러운 반짝). */
+export function scintAt(sc: Scint, nowMs: number): { s: number; g: number } {
+  const s = (Math.sin((2 * Math.PI * nowMs) / sc.fastMs + sc.fastPh) + Math.sin((2 * Math.PI * nowMs) / sc.slowMs + sc.slowPh)) / 2;
+  const u = ((nowMs + sc.glintOffMs) % sc.glintMs) / GLINT_MS;
+  return { s, g: u < 1 ? Math.sin(Math.PI * u) : 0 };
 }
 /** 별자리 그리기 — 별 하나당 최소 간격. */
 export const TOUR_STEP_MIN_MS = 40;

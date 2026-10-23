@@ -27,7 +27,7 @@ import {
 import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import {
   MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, TOUR_STEP_MIN_MS, TOUR_TICK_MS,
-  EASE_STANDARD, EASE_STANDARD_CSS, LONG_PRESS, stepFade, newStepFade, type StepFade, twinkleOf, COMET_FLOW_MS, TWINKLE_BASE_MIN_MS, TWINKLE_BASE_MAX_MS,
+  EASE_STANDARD, EASE_STANDARD_CSS, LONG_PRESS, stepFade, newStepFade, type StepFade, COMET_FLOW_MS, scintOf, scintAt, type Scint,
 } from "@/graph/motion";
 import { recentCiters, headingFrom, topShareOf } from "@/graph/comet-heading";
 import {
@@ -64,8 +64,11 @@ import {
   LIGHT_RESIDUAL_CORE_R, LIGHT_RESIDUAL_CORE_MAX_PX, LIGHT_RESIDUAL_CORE_WHITE, LIGHT_RESIDUAL_MID_SAT,
   LIGHT_COMET_DUST_MIN, LIGHT_COMET_SMEAR_N, LIGHT_COMET_SMEAR_WOBBLE, LIGHT_COMET_SMEAR_WOBBLE_STEP,
   LIGHT_COMET_SMEAR_DUST_N, LIGHT_COMET_SMEAR_DUST_R, LIGHT_COMET_SMEAR_DUST_ALPHA, LIGHT_COMET_SMEAR_DUST_LEN, smearDots, smearScale,
-  LIGHT_COMET_SMEAR_HEAD0, LIGHT_COMET_LEN_MUL, LIGHT_COMET_STRETCH_HEAD, LIGHT_COMET_STRETCH_ADD, LIGHT_COMET_STRETCH_DUST_MUL, LIGHT_NEBULA_ALPHA_MAX, LIGHT_NEBULA_SIGMA_FRAC, LIGHT_NEBULA_STAGE_ALPHA, LIGHT_TWINKLE_CORE_AMP, LIGHT_TWINKLE_BASE_AMP,
-  LIGHT_SPIKE_ALPHA, LIGHT_COMA_OUTER_MUL, LIGHT_CST_GLOW_W, LIGHT_CST_GLOW_ALPHA, LIGHT_CST_CORE_MUL, LIGHT_TWINKLE_AMP,
+  LIGHT_COMET_SMEAR_HEAD0, LIGHT_COMET_LEN_MUL, LIGHT_COMET_STRETCH_HEAD, LIGHT_COMET_STRETCH_ADD, LIGHT_COMET_STRETCH_DUST_MUL, LIGHT_NEBULA_ALPHA_MAX, LIGHT_NEBULA_SIGMA_FRAC, LIGHT_NEBULA_STAGE_ALPHA,
+  LIGHT_SPIKE_ALPHA, LIGHT_COMA_OUTER_MUL, LIGHT_CST_GLOW_W, LIGHT_CST_GLOW_ALPHA, LIGHT_CST_CORE_MUL,
+  LIGHT_TWINKLE_CORE_A, LIGHT_TWINKLE_CORE_R, LIGHT_TWINKLE_MID, LIGHT_TWINKLE_CST_MUL, LIGHT_GLINT_CORE_R, LIGHT_GLINT_MID_R,
+  LIGHT_COMA_OUT_ROUND, LIGHT_COMA_OUT_STRETCH, LIGHT_COMA_MID_STRETCH,
+  LIGHT_BOW_DIST, LIGHT_BOW_R, LIGHT_BOW_DEG, LIGHT_BOW_W, LIGHT_BOW_ALPHA, LIGHT_BOW_BREATH, LIGHT_COMET_ION_ALPHA_MUL,
 } from "@/graph/fx-scale";
 import { bakeNebula, nebulaTint, towardWhite, mixHex, coldestHue, type NebulaBake, type NebulaStar } from "@/graph/nebula";
 import { BottomSheet, type SheetStage } from "./bottom-sheet";
@@ -1392,17 +1395,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     if (!satInkRef.current || satInkRef.current.muted !== muted) satInkRef.current = { muted, ink: mixHex(SAT_COLOR, muted, SAT_LIGHT_INK_MUTED) };
     return satInkRef.current.ink;
   };
-  // 깜박임 주기·위상 캐시(id × 별자리 안/밖 — 매 프레임 해시 재계산 없음).
-  const twinkleCacheRef = useRef(new Map<string, { periodMs: number; phase: number }>());
-  const twinkleCached = (id: string, inside: boolean) => {
+  // 떨림·글린트 리듬 캐시(id × 별자리 안/밖 — 매 프레임 해시 재계산 없음, motion scintOf).
+  const scintCacheRef = useRef(new Map<string, Scint>());
+  const scintCached = (id: string, inside: boolean): Scint => {
     const key = inside ? `c|${id}` : id;
-    let v = twinkleCacheRef.current.get(key);
-    if (!v) {
-      v = inside ? twinkleOf(id) : twinkleOf(id, TWINKLE_BASE_MIN_MS, TWINKLE_BASE_MAX_MS);
-      twinkleCacheRef.current.set(key, v);
-    }
+    let v = scintCacheRef.current.get(key);
+    if (!v) { v = scintOf(id, inside); scintCacheRef.current.set(key, v); }
     return v;
   };
+  // 혜성 꼬리 방향(그래프 좌표 단위 벡터 — 머리 = 그 반대) — drawCometTails(pre 층)가 프레임마다 채우고, 별 렌더(눈물방울 코마)가 읽는다.
+  const cometTailDirRef = useRef(new Map<string, { x: number; y: number }>());
   /** 아틀라스 칸 하나(0 코어 · 1 중간 · 2 바깥)를 중심 (x, y) 반경 R(그래프 단위)·알파 a로. 합성은 호출측(lighter). */
   const drawLight = (ctx: CanvasRenderingContext2D, atlas: HTMLCanvasElement, cell: 0 | 1 | 2, x: number, y: number, R: number, a: number) => {
     if (a <= HALO_ALPHA_EPS || !(R > 0)) return;
@@ -2768,6 +2770,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     return 1 + COMET_BREATH_AMP * Math.sin((2 * Math.PI * now) / (MOTION.LONG * COMET_BREATH_LONGS) + phase);
   };
   const drawCometTails = (ctx: CanvasRenderingContext2D) => {
+    cometTailDirRef.current.clear(); // 이 프레임 꼬리 방향(눈물방울 코마가 읽는다) — 아래에서 다시 채운다
     if (comets.ids.size === 0) return;
     const sprites = cometSprites();
     const T = ctx.getTransform();
@@ -2795,6 +2798,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         cometPts.push({ x: c.x, y: c.y });
       }
       const head = headingFrom({ x, y }, cometPts);
+      if (head) cometTailDirRef.current.set(n.id, { x: -head.x, y: -head.y }); // 단위 벡터(headingFrom) — 꼬리 쪽
       if (!head) continue; // 방향 없음 → 코마만(nodeCanvasObject)
       const norm = comets.normById.get(n.id) ?? 0;
       // 띠는 그래프 단위 — 길이·시작 폭이 줌에 따라 별과 같이 줄고 는다. 화면 길이 상한 = 별 지름(2r, 줌 전 CSS px) × COMET_LEN_MAX_DIAM
@@ -2820,12 +2824,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         // 흐름(3차 피드백 "움직이는 착시"): 점들이 머리 → 끝으로 COMET_FLOW_MS에 한 바퀴(위상 = 시각, 혜성마다 id 해시만큼 어긋남) — 움직임 줄이기면 정지.
         const seed0 = jitters.get(n.id)?.phase ?? 0;
         const flow = reducedMotion ? 0 : (((now % COMET_FLOW_MS) / COMET_FLOW_MS + seed0 / (2 * Math.PI)) % 1);
-        const ion = smearDots(LIGHT_COMET_SMEAR_N, L, r3, 1, 1, flow);
+        const ion = smearDots(LIGHT_COMET_SMEAR_N, L, r3, 1, LIGHT_COMET_ION_ALPHA_MUL, flow); // 이온 알파 × 0.8 — 머리가 주인공(5차)
         const dust = smearDots(LIGHT_COMET_SMEAR_DUST_N, Ld, r3, LIGHT_COMET_SMEAR_DUST_R, LIGHT_COMET_SMEAR_DUST_ALPHA, flow);
         // 머리 겹침 상한은 정지 배치(phase 0)로 잰다 — 흐름 때문에 계수가 프레임마다 출렁이지 않게.
         const head0 = r3 * LIGHT_COMET_SMEAR_HEAD0;
         const k = smearScale(head0,
-          smearDots(LIGHT_COMET_SMEAR_N, L, r3, 1, 1),
+          smearDots(LIGHT_COMET_SMEAR_N, L, r3, 1, LIGHT_COMET_ION_ALPHA_MUL),
           smearDots(LIGHT_COMET_SMEAR_DUST_N, Ld, r3, LIGHT_COMET_SMEAR_DUST_R, LIGHT_COMET_SMEAR_DUST_ALPHA));
         const atlas = lightAtlas(n.anchorHue);
         const P = LIGHT_SPRITE_PX;
@@ -4209,35 +4213,68 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             const midR = r * LIGHT_MID_R * (isComet ? LIGHT_COMA_MID_MUL : 1);
             const outR0 = r * LIGHT_OUTER_R; // 빛살 길이의 기준(코마 확대 전)
             const outR = outR0 * (isComet ? LIGHT_COMA_OUTER_MUL : 1);
-            // 깜박임: 별자리 별에만 ② 알파 ±LIGHT_TWINKLE_AMP 사인(주기 2.4~4.0s·위상 = id 해시, motion twinkleOf). 움직임 줄이기면 없음.
-            //   코어도 ±LIGHT_TWINKLE_CORE_AMP — 코어 알파는 1이 상한이라 (1 − CORE_AMP)를 중심으로 흔든다(위로 잘리지 않게).
-            //   그 밖 별도 아주 약하게(② ±LIGHT_TWINKLE_BASE_AMP, 주기 3~6s — 4차 피드백 "깜박임이 안 보인다"). 주기·위상은 id별 캐시(twinkleCacheRef).
-            let twinkle = 1, coreTwinkle = 1;
+            // 떨림·글린트(5차 피드백 — 실제 별의 scintillation): 모든 별, 별자리 별은 진폭 × LIGHT_TWINKLE_CST_MUL. 리듬은 id별 캐시(scintCached).
+            //   알파는 기준을 낮춰 흔든다(1 상한에 잘리지 않게) — 코어 1 − A·(1 − s)/2, ② 기준 ≤ 1/(1 + MID·A). 글린트 g 동안 코어 알파 → 1·코어·② 반지름 확대.
+            let coreA = 1, coreRMul = 1, midMul = 1, midCap = 1, midRMul = 1;
             if (!reducedMotion) {
-              const tw = twinkleCached(n.id, inside);
-              const s = Math.sin((2 * Math.PI * performance.now()) / tw.periodMs + tw.phase);
-              if (inside) {
-                twinkle = 1 + LIGHT_TWINKLE_AMP * s;
-                coreTwinkle = (1 - LIGHT_TWINKLE_CORE_AMP) * (1 + LIGHT_TWINKLE_CORE_AMP * s);
-              } else {
-                twinkle = 1 + LIGHT_TWINKLE_BASE_AMP * s;
+              const { s, g } = scintAt(scintCached(n.id, inside), performance.now());
+              const A = inside ? LIGHT_TWINKLE_CST_MUL : 1;
+              coreA = 1 - LIGHT_TWINKLE_CORE_A * A * (1 - s) / 2;
+              coreRMul = 1 + LIGHT_TWINKLE_CORE_R * A * s;
+              midCap = 1 / (1 + LIGHT_TWINKLE_MID * A);
+              midMul = 1 + LIGHT_TWINKLE_MID * A * s;
+              if (g > 0) {
+                coreA += (1 - coreA) * g;
+                coreRMul *= 1 + (LIGHT_GLINT_CORE_R - 1) * g;
+                midRMul = 1 + (LIGHT_GLINT_MID_R - 1) * g;
               }
             }
-            const aMid = (LIGHT_MID_ALPHA * spread * (inside ? LIGHT_CST_MID_MUL : 1) + (inside ? HALO_CAUGHT * (cst?.caught ?? 0) : 0)) * K * breath * twinkle;
+            const aMid = Math.min(midCap, (LIGHT_MID_ALPHA * spread * (inside ? LIGHT_CST_MID_MUL : 1) + (inside ? HALO_CAUGHT * (cst?.caught ?? 0) : 0)) * K * breath) * midMul;
             const aOut = (LIGHT_OUTER_ALPHA * spread + LIGHT_INFLUENCE_ADD * bright + (mine ? HALO_MY_SKY : 0)) * (inside ? LIGHT_CST_OUTER_MUL : 1) * K;
             // 점화 색(금·청): 채움이 아니라 ②③ 빛의 hue를 역할색으로 — 켜지는 정도(ringAlpha × 세대 감쇠)만큼 앵커 hue와 교차.
             const role = ringColor === C.anc || ringColor === C.desc ? ringColor : null;
             const m = role ? Math.min(1, ringAlpha * ringDecay) : 0;
             const atlas = lightAtlas(drawHue);
+            const ra = role && m > 0 ? lightAtlas(role) : null;
+            const midRx = midR * midRMul; // 글린트 동안 ② 확대
+            // 한 겹(②·③)을 앵커 hue·역할색 교차로. st가 있으면 꼬리 방향(tx, ty)으로 kx·ky 늘리고 중심을 off만큼 꼬리 쪽으로(혜성 눈물방울 코마).
+            const tail = isComet ? cometTailDirRef.current.get(n.id) : undefined;
+            const layer = (cell: 1 | 2, R: number, a: number, st?: { kx: number; ky: number; off: number }) => {
+              if (!st || !tail) {
+                drawLight(ctx, atlas, cell, x, y, R, a * (1 - m));
+                if (ra) drawLight(ctx, ra, cell, x, y, R, a * m);
+                return;
+              }
+              ctx.save();
+              ctx.translate(x + tail.x * st.off, y + tail.y * st.off);
+              ctx.rotate(Math.atan2(tail.y, tail.x));
+              ctx.scale(st.kx, st.ky);
+              drawLight(ctx, atlas, cell, 0, 0, R, a * (1 - m));
+              if (ra) drawLight(ctx, ra, cell, 0, 0, R, a * m);
+              ctx.restore();
+            };
             ctx.save();
             ctx.shadowBlur = 0;
             ctx.globalCompositeOperation = "lighter";
-            drawLight(ctx, atlas, 2, x, y, outR, aOut * (1 - m));
-            drawLight(ctx, atlas, 1, x, y, midR, aMid * (1 - m));
-            if (role && m > 0) {
-              const ra = lightAtlas(role);
-              drawLight(ctx, ra, 2, x, y, outR, aOut * m);
-              drawLight(ctx, ra, 1, x, y, midR, aMid * m);
+            if (tail) {
+              // 혜성 머리 = 눈물방울 코마(5차 피드백 "코어 주변의 빛 자체가 혜성처럼 — 앞부분부터"): 앞(인용자 쪽)은 정원으로 눌리고 밝게,
+              //   뒤는 같은 스프라이트를 꼬리 방향으로 늘려 꼬리로 이어진다. ③ 정원 × LIGHT_COMA_OUT_ROUND + 늘린 ③ · ② 정원 + 늘린 ② · 앞쪽 활꼴(bow).
+              layer(2, outR, aOut * LIGHT_COMA_OUT_ROUND);
+              layer(2, outR, aOut * LIGHT_COMA_OUT_STRETCH.alpha, { kx: LIGHT_COMA_OUT_STRETCH.kx, ky: LIGHT_COMA_OUT_STRETCH.ky, off: outR * LIGHT_COMA_OUT_STRETCH.off });
+              layer(1, midRx, aMid);
+              layer(1, midRx, aMid * LIGHT_COMA_MID_STRETCH.alpha, { kx: LIGHT_COMA_MID_STRETCH.kx, ky: LIGHT_COMA_MID_STRETCH.ky, off: midRx * LIGHT_COMA_MID_STRETCH.off });
+              // 활꼴(bow) — 혜성 사진의 코마 앞 외피: 코어 앞 midR × BOW_DIST에 꼭짓점, 곡률 반지름 midR × BOW_R, ±BOW_DEG, 1px, hue, 숨과 함께 ±(숨 × BOW_BREATH).
+              const fa = Math.atan2(-tail.y, -tail.x), half = (LIGHT_BOW_DEG * Math.PI) / 180;
+              const bc = (LIGHT_BOW_DIST - LIGHT_BOW_R) * midRx;
+              ctx.globalAlpha = Math.max(0, Math.min(1, LIGHT_BOW_ALPHA * (1 + LIGHT_BOW_BREATH * (breath - 1)) * K));
+              ctx.strokeStyle = drawHue;
+              ctx.lineWidth = LIGHT_BOW_W / globalScale;
+              ctx.beginPath();
+              ctx.arc(x - tail.x * bc, y - tail.y * bc, LIGHT_BOW_R * midRx, fa - half, fa + half);
+              ctx.stroke();
+            } else {
+              layer(2, outR, aOut);
+              layer(1, midRx, aMid);
             }
             // 빛살(밝은 별 — 영향력 인용 상위 5%, 상위 2% 길게): 중심 폭 = 코어 × LIGHT_SPIKE_W · 길이 = ③ 반경(코마 확대 전) × LIGHT_SPIKE_LEN_* ·
             //   중심 알파 LIGHT_SPIKE_ALPHA. 코어 아래 층.
@@ -4246,7 +4283,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               const L = outR0 * (tierL === "long" ? LIGHT_SPIKE_LEN_LONG : LIGHT_SPIKE_LEN_SHORT);
               drawLightSpike(ctx, drawHue, x, y, L, coreR * LIGHT_SPIKE_W, LIGHT_SPIKE_ALPHA * K);
             }
-            drawLight(ctx, atlas, 0, x, y, coreR, K * breath * coreTwinkle);
+            drawLight(ctx, atlas, 0, x, y, coreR * coreRMul, K * breath * coreA);
             ctx.restore();
             // 선택 링: 가장자리가 없으니 선택(·카드 호버)만 테두리 — ② 반경에 --text 1px.
             if (ringColor && !role && ringAlpha > 0) {
