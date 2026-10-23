@@ -15,6 +15,6 @@ export const cometColor = (alpha: number): string => `rgba(${COMET_RGB},${alpha}
 
 /** 혜성 띠 꼬리(지도 UX §4.2 — fx cometTail, 시안 v2): 띠 머리 쪽 알파(끝 0까지 선형) · 먼지 입자 갓 난 알파(나이에 따라 0) ·
  *  끝에서의 휨(띠 시작 폭 대비 — 배경 회전 방향). 헤일-밥·Stellarium 혜성처럼 꼬리는 머리보다 훨씬 길고 옅다. */
-export const COMET_TAIL_ALPHA = 0.18;
+export const COMET_TAIL_ALPHA = 0.1; // 시안 v2 실측(폴드 Z0 "탐조등") 0.18 → 0.10
 export const COMET_DUST_ALPHA = 0.3;
 export const COMET_TAIL_BEND = 0.15;

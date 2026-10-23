@@ -124,6 +124,8 @@ const COMET_DUST_CAP = 200;
 const COMET_SPRITE_W = 256;
 const COMET_SPRITE_H = 32;
 const COMET_SPRITE_BAND = 16;
+/** 혜성 띠 화면 길이 하한(CSS px) — 이보다 짧으면 그리지 않는다(시안 v2 실측 수정). */
+const COMET_TAIL_MIN_PX = 6;
 /** 혜성 먼지 입자 색(알파는 globalAlpha로) — comet-color 단일 원천, 루프 밖 1회. */
 const COMET_FULL = cometColor(1);
 /** 배경 별가루 타일 한 변(CSS px — 렌더 텍스처 크기, 레이아웃 치수 아님) · 층당 점 수(2층 = 300). */
@@ -2457,7 +2459,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     ctx.restore();
   };
   // ── fx.cometTail(§4.2 혜성 — 시안 v2 "올챙이 같다" 근본 수정): 머리(별 그대로) 뒤 코어 반대(바깥)로 **길고 가는 띠**.
-  //   길이 = 별 지름 × (6 + 4×정규화 속도), 시작 폭 = 지름 × 0.6 → 끝 0 — 화면 px 고정(줌과 무관: 지름 = 2·r를 CSS px로).
+  //   길이 = r × (6 + 4×정규화 속도), 시작 폭 = r × 0.6 → 끝 0 — 그래프 단위(줌에 따라 별과 같이). 화면 길이 상한 2r×10 CSS px,
+  //   하한 COMET_TAIL_MIN_PX(그 아래는 안 그림). (구 v2 첫 판 "화면 px 고정"은 폴드 Z0에서 탐조등처럼 보여 바꿨다.)
   //   띠는 오프스크린 스프라이트 1장(선형 그라데이션 알파 COMET_TAIL_ALPHA → 0, blur 2px, 끝으로 갈수록 배경 회전 방향으로
   //   폭의 COMET_TAIL_BEND만큼 휨)을 혜성마다 길이·폭으로 스케일해 drawImage(lighter) — 매 프레임 그라데이션 생성 없음.
   //   띠 위 먼지 입자 4~6개가 머리 → 끝으로 LONG 동안 흘러가며 사라진다(1px, 알파 COMET_DUST_ALPHA → 0). 입자 총량 ≤ COMET_DUST_CAP.
@@ -2504,8 +2507,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       const x = n.x, y = n.y;
       if (x == null || y == null) continue;
       const norm = Math.log1p(comets.scoreById.get(n.id) ?? 0) / Math.log1p(cometMax);
-      const dia = 2 * nodeRadiusByCitations(n.citationCount, n.degree) * dpr; // 지름(device px — 줌과 무관)
-      const L = dia * (6 + 4 * norm), W = dia * 0.6;
+      // 시안 v2 실측 수정("탐조등"): 띠는 **그래프 단위** — 길이 r×(6+4×속도)·시작 폭 r×0.6이 줌에 따라 별과 같이 줄고 는다.
+      //   화면 길이 상한 = 별 지름(2r, 줌 전 CSS px)×10 — 확대해도 띠가 무한히 길어지지 않게(폭은 그대로 — 확대하면 별보다 가늘다).
+      //   하한 = COMET_TAIL_MIN_PX(CSS px) — 그보다 짧으면 안 그린다(원경에서 지배하지 않게).
+      const rW = nodeRadiusByCitations(n.citationCount, n.degree); // 그래프 단위 반지름
+      const toDev = T.a; // 그래프 단위 → device px(회전 없는 변환)
+      const L = Math.min(rW * (6 + 4 * norm) * toDev, 2 * rW * 10 * dpr);
+      const W = rW * 0.6 * toDev;
+      if (L < COMET_TAIL_MIN_PX * dpr) continue;
       // 머리 화면 좌표(device px) · 방향 = 코어(원점) 반대 = 시간이 흐르는 방향(변환을 거친 화면 방향).
       const sx = T.a * x + T.c * y + T.e, sy = T.b * x + T.d * y + T.f;
       if (sx < -L || sy < -L || sx > cw + L || sy > ch + L) continue; // 화면 밖
@@ -2517,7 +2526,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       ctx.globalAlpha = 1;
       const H = W * (COMET_SPRITE_H / COMET_SPRITE_BAND); // 스프라이트 띠 높이(BAND)가 W로 오게
       ctx.drawImage(sprite, 0, -H / 2, L, H);
-      // 먼지 입자 4~6: 머리 → 끝, 나이 = 진행 비율(LONG에 한 번), 위상 = id 해시. 띠 안쪽(남은 폭)에서 살짝 흩어진다.
+      // 먼지 입자 4~6: 머리 → 끝, 나이 = 진행 비율(LONG에 한 번), 위상 = id 해시. 띠 안쪽(그 자리 남은 반폭의 0.8 안 — 휜 중심선 기준)에서만.
       const count = Math.min(budget, 4 + Math.round(2 * norm));
       if (count <= 0) continue;
       budget -= count;
