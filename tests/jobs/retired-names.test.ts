@@ -114,7 +114,15 @@ const EXTS = new Set([".ts", ".tsx", ".mts", ".mjs", ".ps1"]);
 // SPIKE_WIDTH · SPIKE_ALPHA · SPIKE_BLOOM_* · SPIKE_SPRITE_PX — LIGHT_SPIKE_*가 대신) · 구 코마 원(COMET_COMA_* — LIGHT_COMA_*가 대신) ·
 // 혜성 띠 스프라이트(cometSprites · COMET_SPRITE_* · COMET_ION_WIDTH · COMET_DUST_TAIL_WIDTH·_ALPHA·_LEN · COMET_DUST_MIN — 꼬리 번짐 LIGHT_COMET_*) ·
 // 시안 성운 보강(LIGHT_NEBULA_* — 값은 NEBULA_*로) · 공유 궤도(satOrbit — 종류별 띠 satLaneOrbits).
-// `\b`는 `_`를 단어 문자로 보므로 LIGHT_SPIKE_ALPHA·LIGHT_COMET_DUST_MIN 같은 살아 있는 이름은 걸리지 않는다.
+// `\b`는 `_`를 단어 문자로 보므로 LIGHT_SPIKE_ALPHA·COMET_DUST_N_MIN 같은 살아 있는 이름은 걸리지 않는다.
+// 2026-10-23 혜성 v3 정식(시안 `?comet=v3` 1~4차 → 기본)이 더한 것 — 페이지 플래그(cometV3 · searchParams.comet) · 시안 이름(COMET3_* · SAT3_* ·
+// drawComet3 · createComet3Sprites · Comet3Sprites · Comet3Params · comet3Sprites — 정식 이름 COMET_* · SAT_TAIL_WAKE_*·SAT_TAIL_KNOT_* ·
+// drawCometTail · createCometSprites) · 구 혜성 경로(활꼴 LIGHT_BOW_* · 먼지 꼬리 번짐 LIGHT_COMET_SMEAR_DUST_* · LIGHT_COMET_ION_ALPHA_MUL ·
+// 먼지 입자 LIGHT_COMET_DUST_WIDTH·LIGHT_COMET_DUST_MIN·COMET_DUST_SPEED·COMET_DUST_CAP·COMET_DUST_SPREAD·dustBudget · 두 꼬리 벌어짐
+// COMET_DUST_TAIL_SPLIT_DEG·COMET_TAIL_BEND) · 구 위성 꼬리 띠(createSatTailSprite · satTailSprite · SAT_TAIL_SPRITE_* · SAT_TAIL_ALPHA · SAT_TAIL_WIDTH).
+// searchParams.comets(`?comets=demo` 시연)는 살아 있다 — `comet\b`라 걸리지 않는다.
+const FORBIDDEN_COMET_V3 =
+  /\b(cometV3|COMET3_\w+|SAT3_\w+|drawComet3|createComet3Sprites|Comet3Sprites|Comet3Params|comet3Sprites|LIGHT_BOW_\w+|LIGHT_COMET_SMEAR_DUST_\w+|LIGHT_COMET_ION_ALPHA_MUL|LIGHT_COMET_DUST_WIDTH|LIGHT_COMET_DUST_MIN|COMET_DUST_SPEED|COMET_DUST_CAP|COMET_DUST_SPREAD|dustBudget|COMET_DUST_TAIL_SPLIT_DEG|COMET_TAIL_BEND|createSatTailSprite|satTailSprite|SAT_TAIL_SPRITE_W|SAT_TAIL_SPRITE_H|SAT_TAIL_ALPHA|SAT_TAIL_WIDTH)\b|searchParams\.comet\b/g;
 const FORBIDDEN_STARS_LIGHT =
   /\b(lightStars|lineStyle|ConstellationLines|constellationLinesOf|constellationStrokes|catmullRom|polylineLength|polylinePrefix|cutAtStars|inflatedHull|CONSTELLATION_CURVE_TENSION|CONSTELLATION_CURVE_SEGS|CONSTELLATION_HULL_FILL_ALPHA|CONSTELLATION_HULL_EDGE_ALPHA|CONSTELLATION_HULL_EDGE_W|constellationStyle|CONSTELLATION_GLOW_W_MUL|CONSTELLATION_GLOW_ALPHA_MUL|haloSprite|HALO_SPRITE_PX|HALO_RADIUS|HALO_ALPHA_BASE|HALO_ALPHA_BRIGHT|HALO_BRIGHT_BOOST|HALO_CONSTELLATION_MIN|spikeSprite|spikeLenMul|SPIKE_LEN_LONG|SPIKE_LEN_SHORT|SPIKE_WIDTH|SPIKE_ALPHA|SPIKE_BLOOM_RADIUS|SPIKE_BLOOM_ALPHA|SPIKE_SPRITE_PX|COMET_COMA_CORE|COMET_COMA_ALPHA|COMET_COMA_HALO|cometSprites|COMET_SPRITE_W|COMET_SPRITE_H|COMET_SPRITE_BAND|COMET_SPRITE_BLUR_PX|COMET_ION_WIDTH|COMET_DUST_TAIL_WIDTH|COMET_DUST_TAIL_ALPHA|COMET_DUST_TAIL_LEN|COMET_DUST_MIN|LIGHT_NEBULA_ALPHA_MAX|LIGHT_NEBULA_SIGMA_FRAC|LIGHT_NEBULA_STAGE_ALPHA|satOrbit)\b|searchParams\.(stars|lines)\b/g;
 const FORBIDDEN =
@@ -181,6 +189,10 @@ describe("은퇴 이름 트립와이어(실행 구조 리뉴얼)", () => {
 
   it("별 빛 정식 — 도형 별·잇기 변형·후광/띠 스프라이트·?stars=·?lines=가 코드로 되돌아오지 않는다", () => {
     expect(scan(FORBIDDEN_STARS_LIGHT, () => false)).toEqual([]);
+  });
+
+  it("혜성 v3 정식 — ?comet=·시안 이름(COMET3_·SAT3_)·활꼴·먼지 꼬리·먼지 입자·위성 꼬리 띠가 코드로 되돌아오지 않는다", () => {
+    expect(scan(FORBIDDEN_COMET_V3, () => false)).toEqual([]);
   });
 
   it("은퇴 잡 이름의 값(evolution·weekly)은 LEGACY_HOLDERS 밖 코드에서 0건", () => {

@@ -40,7 +40,7 @@ import {
   NEBULA_STAGE_ALPHA, NEBULA_ALPHA_MAX, NEBULA_GRID, NEBULA_SIGMA_FRAC, NEBULA_SAT_MUL, NEBULA_LIGHT_ADD,
   spikeThresholds, spikeTier,
   COMET_BREATH_AMP, COMET_BREATH_LONGS, COMET_ION_LEN_BASE, COMET_ION_LEN_SPEED, COMET_ION_ALPHA,
-  COMET_LEN_MAX_DIAM, COMET_TAIL_MIN_PX, COMET_DUST_CAP, COMET3_BREATH_AMP,
+  COMET_LEN_MAX_DIAM, COMET_TAIL_MIN_PX,
   DUST_TILE, DUST_PER_LAYER, PARALLAX_LAYERS, VIGNETTE_ALPHA, VIGNETTE_INNER,
   CONSTELLATION_DIM_ALPHA, CONSTELLATION_NAME_ALPHA, CONSTELLATION_NAME_TRACKING, CONSTELLATION_NAME_RULE_ALPHA, CONSTELLATION_NAME_RULE_W,
   CONSTELLATION_END_GAP,
@@ -53,8 +53,8 @@ import {
 import { bakeNebula, type NebulaBake, type NebulaStar } from "@/graph/nebula";
 import { nebulaTint, mixHex, coldestHue } from "@/graph/light-color";
 import { createStarSprites, drawLight, drawStar, scintillation } from "./star-render";
-import { createSatTailSprite, drawSatellites, satInkOf } from "./satellite-render";
-import { drawCometTail, drawComet3, createComet3Sprites, createCometDustTrails } from "./comet-render";
+import { drawSatellites, satInkOf } from "./satellite-render";
+import { drawCometTail, createCometSprites, createCometDustTrails } from "./comet-render";
 import { BottomSheet, type SheetStage } from "./bottom-sheet";
 import { authorLabel } from "@/graph/authors-format";
 import { LineageCard, type CardEntry } from "./lineage-card";
@@ -131,8 +131,6 @@ function RecordRow({ s, onMap, out, dur, reduced, onClick, journalHref: href }: 
 }
 /** 혜성 방향 계산용 인용자 좌표 버퍼 — 혜성마다 비우고 재사용. */
 const cometPts: { x: number; y: number }[] = [];
-/** 혜성 먼지 입자 색(알파는 globalAlpha로) — comet-color 단일 원천, 루프 밖 1회. */
-const COMET_FULL = cometColor(1);
 /** 다시 본 별 점선 원 굵기(화면 px) = 일지 두루마리 별 획(journal-ui STROKE = FS_BADGE/8) — 일지와 같은 규약. */
 const LENS_STROKE = FS_BADGE / 8;
 // TODO(시연 제거): 인용 속도 실측이 생기면 삭제 — `?comets=demo` 별 혜성 시연(지도 연출 4묶음 B): 편수 · 정규화 속도 간격(1.0·0.8·…).
@@ -282,7 +280,7 @@ function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false }: { mod
                 지도 전체 보기가 gs≈0.55라 일상 구간이다. 뒤집히지 않는 판별자는 **자리**다:
                 스텁은 노드 자체(라벨을 달고 배치 좌표를 차지), 위성은 노드를 도는 궤도 점. */}
             <LegendRow color={LEGEND.stub} label="코어 없는 옅은 빛(노드 자리) = 코퍼스 밖(스텁)" />
-            {/* 혜성 2묶음: 속도 둘을 살짝 갈라 보인다 — 인용 급증은 별 자체가 혜성(코마·이온·먼지 꼬리), 레포 스타 급증은 레포 위성 뒤 짧은 무채 꼬리. */}
+            {/* 혜성 2묶음: 속도 둘을 살짝 갈라 보인다 — 인용 급증은 별 자체가 혜성(머리·꼬리), 레포 스타 급증은 레포 위성 뒤 짧은 무채 꼬리. */}
             <LegendRow kind="line" color={LEGEND.comet} label={`혜성(코마·꼬리) = 인용 급증(머리가 최근 인용 쪽)${cometsDemo ? " (시연)" : ""}`} />
             <LegendRow kind="line" color={LEGEND.sat} label="위성 꼬리 = 레포 스타 급증" />
           </>
@@ -413,7 +411,7 @@ function paintSpiralEdge(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, cometV3 = false }: {
+export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false }: {
   graph: Graph2; initialFocusId?: string; arrive?: boolean;
   /** 관측 일지 렌즈(일지 2묶음) — 서버가 loadJournal → toLens로 싣는다. 관측 기록 순회·별자리·질문 목록의 재료. */
   journal?: JournalLens;
@@ -424,8 +422,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   layoutTouch?: boolean;
   /** TODO(시연 제거): 인용 속도 실측이 생기면 삭제 — `?comets=demo`(지도 연출 4묶음 B) 별 혜성 시연. */
   cometsDemo?: boolean;
-  /** 시안 `?comet=v3`(혜성 v3 — "그 별이 움직이는 느낌"): comet-render drawComet3 + star-render v3 머리 + 위성 꼬리 축소판. 없으면 지금 혜성. */
-  cometV3?: boolean;
 }) {
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
@@ -739,7 +735,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     return { totalPapers, absorbedIds, count: absorbedIds.size, reps };
   }, [graph, layout]);
   // 혜성 채널 둘(혜성 2묶음 — 속도 기준, comet-heading topShareOf: 속도 > 0 중 상위 COMET_TOP_SHARE). 로드 시 1회(graph 의존 useMemo).
-  //   별 혜성 = 인용 속도(citationVelocity) 상위 → 코마·이온·먼지 꼬리 · 위성 꼬리 = 공식 레포 스타 속도(starVelocity) 상위 → 레포 위성 뒤 짧은 꼬리.
+  //   별 혜성 = 인용 속도(citationVelocity) 상위 → 혜성 머리·꼬리 · 위성 꼬리 = 공식 레포 스타 속도(starVelocity) 상위 → 레포 위성 뒤 짧은 꼬리.
   //   한 논문이 둘 다일 수 있다.
   //   정규화 속도(normById, 0..1 — 꼬리 길이·먼지 수)는 혜성 집합 최댓값 대비 log 척도.
   const comets = useMemo(() => {
@@ -1192,7 +1188,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     if (!satInkRef.current || satInkRef.current.muted !== muted) satInkRef.current = { muted, ink: satInkOf(muted) };
     return satInkRef.current.ink;
   };
-  // 혜성 꼬리 방향(그래프 좌표 단위 벡터 — 머리 = 그 반대) — drawCometTails(pre 층)가 프레임마다 채우고, 별 렌더(코마 활꼴)가 읽는다.
+  // 혜성 꼬리 방향(그래프 좌표 단위 벡터 — 머리 = 그 반대) — drawCometTails(pre 층)가 프레임마다 채우고, 별 렌더(혜성 머리 방향)가 읽는다.
   const cometTailDirRef = useRef(new Map<string, { x: number; y: number }>());
   /** 하늘 색 — --bg(C.bg와 같은 값)에 앵커 팔레트의 가장 차가운 hue를 LIGHT_SKY_TINT 섞은 아주 어두운 남색. */
   const skyBg = useMemo(() => {
@@ -2417,39 +2413,35 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     }
     ctx.restore();
   };
-  // ── 별 혜성(§4.2 혜성 · §7 "끌어올리는 쪽" · 혜성 2묶음 C — 꼬리만이 아니라 혜성 전체, 헤일-밥): 인용 속도 상위 별.
-  //   코마 = 별 빛 ①②③ 확대 + 숨(LONG × COMET_BREATH_LONGS 주기 ±COMET_BREATH_AMP) + 활꼴(star-render drawStar — nodeCanvasObject).
+  // ── 별 혜성(§4.2 혜성 · §7 "끌어올리는 쪽" · 혜성 v3 정식 "그 별이 움직이는 느낌"): 인용 속도 상위 별.
+  //   머리 = 숨(LONG × COMET_BREATH_LONGS 주기 ±COMET_BREATH_AMP) + 방향 있으면 늘어난 코어·앞 점, 없으면 둥근 코마(star-render drawStar — nodeCanvasObject).
   //   꼬리(여기 — 노드 뒤 pre 층): 머리는 서재 안 최근 인용자(연도 ≥ 올해−2)의 무게중심 쪽, 꼬리는 그 반대. 길이 = 지름 × (COMET_ION_LEN_BASE +
   //   COMET_ION_LEN_SPEED × 정규화 속도) × LIGHT_COMET_LEN_MUL, 그래프 단위(줌에 따라 별과 같이). 화면 길이 상한 = 별 지름 × COMET_LEN_MAX_DIAM,
-  //   하한 COMET_TAIL_MIN_PX(그 아래는 꼬리 없음 — 코마는 남는다). 인용자가 없으면(방향 null) 코마만.
+  //   하한 COMET_TAIL_MIN_PX(그 아래는 꼬리 없음 — 머리는 남는다). 인용자가 없으면(방향 null) 둥근 코마만.
   //   인용자 목록은 그래프·혜성 집합이 바뀔 때만(recentCiters), 방향은 매 프레임 그 모드의 좌표로(headingFrom) — 전 모드.
-  //   그리기(번짐 먼지·이온·먼지 입자)는 comet-render drawCometTail. 먼지 입자 총량 ≤ COMET_DUST_CAP, 움직임 줄이기면 입자·흐름·숨 없음.
+  //   그리기(번짐 꼬리·자취·매듭·스쳐 가는 먼지)는 comet-render drawCometTail. 먼지는 혜성당 ≤ COMET_DUST_N_MAX, 움직임 줄이기면 먼지·흐름·숨 없음.
   const cometCiters = useMemo(() => {
     const nowYear = new Date().getFullYear();
     const m = new Map<string, string[]>();
     for (const id of comets.ids) m.set(id, recentCiters(id, graph.links, graph.nodes, nowYear));
     return m;
   }, [graph, comets]);
-  // 위성 꼬리 스프라이트(satellite-render createSatTailSprite) — 1장 캐시(매 프레임 그라데이션 없음).
-  const satTailSpriteRef = useRef<HTMLCanvasElement | null>(null);
-  const satTailSprite = (): HTMLCanvasElement => (satTailSpriteRef.current ??= createSatTailSprite());
-  // 혜성 v3 시안(`?comet=v3`): 앞 점·자취 스프라이트(hue별 캐시)와 스쳐 가는 먼지 궤적 버퍼(그래프 좌표) — 각각 지도 인스턴스 하나에 하나.
-  const comet3Sprites = useMemo(() => createComet3Sprites(), []);
+  // 혜성 스프라이트(앞 점·자취 — hue별 캐시, 위성 꼬리 자취도 SAT_COLOR로 같이)와 스쳐 가는 먼지 궤적 버퍼(그래프 좌표) — 각각 지도 인스턴스 하나에 하나.
+  const cometArt = useMemo(() => createCometSprites(), []);
   const cometDustTrails = useMemo(() => createCometDustTrails(), []);
-  // 코마 숨(±COMET_BREATH_AMP — v3는 ±COMET3_BREATH_AMP, 주기 LONG × COMET_BREATH_LONGS, 위상 = id 해시) — 움직임 줄이기면 1.
+  // 코마 숨(±COMET_BREATH_AMP, 주기 LONG × COMET_BREATH_LONGS, 위상 = id 해시) — 움직임 줄이기면 1.
   const cometBreath = (id: string, now: number): number => {
     if (reducedMotion) return 1;
     const phase = ((jitters.get(id)?.phase ?? 0));
-    return 1 + (cometV3 ? COMET3_BREATH_AMP : COMET_BREATH_AMP) * Math.sin((2 * Math.PI * now) / (MOTION.LONG * COMET_BREATH_LONGS) + phase);
+    return 1 + COMET_BREATH_AMP * Math.sin((2 * Math.PI * now) / (MOTION.LONG * COMET_BREATH_LONGS) + phase);
   };
   const drawCometTails = (ctx: CanvasRenderingContext2D) => {
-    cometTailDirRef.current.clear(); // 이 프레임 꼬리 방향(코마 활꼴이 읽는다) — 아래에서 다시 채운다
+    cometTailDirRef.current.clear(); // 이 프레임 꼬리 방향(별 렌더의 머리 방향이 읽는다) — 아래에서 다시 채운다
     if (comets.ids.size === 0) return;
     const T = ctx.getTransform();
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     const cw = ctx.canvas.width, ch = ctx.canvas.height;
     const now = performance.now();
-    let budget = reducedMotion ? 0 : COMET_DUST_CAP;
     for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
       if (!comets.ids.has(n.id) || absorbedHiddenRef.current.has(n.id) || !nodeVisible(n)) continue;
       if (replaying && replayHiddenRef.current.has(n.id)) continue;
@@ -2479,15 +2471,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       if (sx < -L || sy < -L || sx > cw + L || sy > ch + L) continue; // 화면 밖
       const ux = -head.x, uy = -head.y;
       const ang = Math.atan2(T.b * ux + T.d * uy, T.a * ux + T.c * uy);
-      // 꼬리 한 벌(comet-render drawCometTail — 번짐 먼지·이온 + 먼지 입자). 입자 총량 ≤ COMET_DUST_CAP(움직임 줄이기면 0).
-      //   v3(`?comet=v3`): drawComet3 — 번짐 꼬리·자취·매듭 + 스쳐 가는 먼지(자기 궤적 선).
-      const tp = {
+      // 꼬리 한 벌(comet-render drawCometTail — 번짐 꼬리·자취·매듭 + 스쳐 가는 먼지(자기 궤적 선)). 움직임 줄이기면 먼지 없음.
+      drawCometTail(ctx, cometDustTrails, lightAtlas(n.anchorHue), cometArt, {
         sx, sy, ang, len: L, rW, toDev, norm, now, reduced: reducedMotion,
-        seed: jitters.get(n.id)?.phase ?? 0, drift: driftOf(n.id), dpr, dustBudget: budget,
-      };
-      budget -= cometV3
-        ? drawComet3(ctx, cometDustTrails, lightAtlas(n.anchorHue), comet3Sprites, { ...tp, id: n.id, hue: n.anchorHue })
-        : drawCometTail(ctx, lightAtlas(n.anchorHue), tp);
+        seed: jitters.get(n.id)?.phase ?? 0, drift: driftOf(n.id), dpr, id: n.id, hue: n.anchorHue,
+      });
     }
   };
   // ── 확대 단계 페이드(§2): 줌이 Z1·Z2 문턱을 넘나들 때 수준을 SHORT·표준 이징으로(움직임 줄이기 = MICRO). 프레임 머리(pre)에서 한 번 —
@@ -3510,7 +3498,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             //   fade만 ref로 넘긴다(pre에서 계산 — post는 같은 프레임에서 읽음).
             venueLabelFadeRef.current = fade;
           }
-          // ⑥ 혜성 채널(§1.7 Task 8 · 지도 UX §4.2 · 혜성 2묶음): 인용 속도 상위 20% 별의 이온·먼지 꼬리(전 모드) — 노드 뒤(여기=pre-frame).
+          // ⑥ 혜성 채널(§1.7 Task 8 · 지도 UX §4.2 · 혜성 2묶음): 인용 속도 상위 20% 별의 꼬리(전 모드) — 노드 뒤(여기=pre-frame).
           //   방향 = 서재 안 최근 인용자 쪽의 반대(drawCometTails). (구 계보 전용 접선 꼬리 그라데이션은 걷었다.)
           drawCometTails(ctx);
           // 시대 띠·드래그 피드백은 계보 모드 전용(시간 링 전제). (구 wiki 개념 버블(convex hull)은 서버가 concept 노드를 낸 적이
@@ -3777,7 +3765,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             if (cst.dim > 0) alpha += (Math.min(alpha, CONSTELLATION_DIM_ALPHA) - alpha) * cst.dim;
             if (cst.caught > 0) alpha += (1 - alpha) * cst.caught;
           }
-          // ── 별 = 점광원(PSF) 세 겹(star-render drawStar): 흐림·점화 비율 k = 지금 알파 / 본래 알파. 별 혜성은 코마(①②③ 확대 + 숨 + 활꼴).
+          // ── 별 = 점광원(PSF) 세 겹(star-render drawStar): 흐림·점화 비율 k = 지금 알파 / 본래 알파. 별 혜성은 머리(늘어난 코어·앞 점 + 숨, 방향 없으면 둥근 코마).
           //   점화 색(금·청)은 채움이 아니라 ②③ 빛의 hue를 역할색으로 — 켜지는 정도(ringAlpha × 세대 감쇠)만큼 앵커 hue와 교차.
           //   선택(·카드 호버)만 ② 반경에 --text 테두리(가장자리가 없으니).
           const isComet = comets.ids.has(n.id);
@@ -3790,7 +3778,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             inside, caught: cst?.caught ?? 0,
             comet: isComet ? {
               breath: cometBreath(n.id, nowMs), tail: cometTailDirRef.current.get(n.id),
-              front: cometV3 ? comet3Sprites.front(drawHue) : null, // v3 머리(늘어난 코어·앞 점) — 방향 있을 때만 star-render가 쓴다
+              front: cometArt.front(drawHue), // 머리 앞 점 — 방향 있을 때만 star-render가 쓴다
             } : null,
             spike: spikeTier(n.influentialCitationCount ?? 0, spikeTh),
             role: role ? { hue: role, m: Math.min(1, ringAlpha * ringDecay) } : null,
@@ -3896,8 +3884,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               model: n.artifactKinds.includes("model"), dataset: n.artifactKinds.includes("dataset"),
               phase0: jitters.get(n.id)?.phase ?? 0, repoPeriodMs: satOrbitPeriodMs(tailV, satTails.max),
               now: performance.now(), reduced: reducedMotion,
-              tailNorm: tailV != null ? Math.log1p(tailV) / Math.log1p(satTails.max) : null, tailSprite: satTailSprite(),
-              tail3: cometV3 ? { wake: comet3Sprites.wake(SAT_COLOR), atlas: lightAtlas(SAT_COLOR) } : null, // v3 위성 꼬리 축소판
+              tailNorm: tailV != null ? Math.log1p(tailV) / Math.log1p(satTails.max) : null,
+              tail: { wake: cometArt.wake(SAT_COLOR), atlas: lightAtlas(SAT_COLOR) }, // 별 혜성과 같은 문법의 축소판(자취 + 매듭)
               ink: satInk(), hostHue: drawHue,
               dim: cst ? 1 - (1 - CONSTELLATION_DIM_ALPHA) * cst.dim : 1, // 별자리 밖 별의 위성도 같이 눌린다
             });

@@ -2,7 +2,7 @@
  * **지도 시각 연출 수치의 정본**(지도 UX 스펙 2026-10-23 §4.2·§4.3 · §7 구현 기록 — 스펙 §4.2 별·혜성·위성·별자리·성운 행의 숫자는 여기 값이다).
  * 렌더 코드(graph3-client · star-render · satellite-render · comet-render)에 연출 리터럴을 두지 않는다 — 여기 이름만 쓴다. 값을 바꾸면
  * tests/graph/fx-scale.test.ts 핀과 스펙 §4.2를 함께 고친다.
- * 시간은 motion.ts, 색 변주는 light-color.ts, 혜성 색·먼지 입자 알파는 comet-color.ts, 위성 기하는 satellite-encoding.ts, 떨림 계산은 scintillation.ts가 맡는다.
+ * 시간은 motion.ts, 색 변주는 light-color.ts, 혜성 범례 색은 comet-color.ts, 혜성 꼬리 기하는 comet-geom.ts, 위성 기하는 satellite-encoding.ts, 떨림 계산은 scintillation.ts가 맡는다.
  * 순수 모듈(DB·react 무의존, `"use client"` 없음).
  *
  * 연출 채널만 다룬다 — 정보 채널(크기 = 인용, 색 = 앵커, 위성 모양 3종, 혜성 = 인용 급증 · 위성 꼬리 = 레포 스타 급증)은 불변(§4.2). 반경 배율은 "별 코어 반지름 ×",
@@ -118,47 +118,28 @@ export const LIGHT_SPIKE_LEN_SHORT = 0.6;
 export const LIGHT_SPIKE_ALPHA = 0.45;
 export const LIGHT_SPIKE_SPRITE_W = 128;
 export const LIGHT_SPIKE_SPRITE_H = 16;
-/** 코마 — 별도 중심 원 없이 그 별의 ①을 × CORE_MUL · ②를 × MID_MUL · ③을 × OUTER_MUL(정원, 숨은 ①② 알파). 혜성 별에는 빛살을 붙이지 않는다.
- *  "앞부터 혜성"은 코마를 늘리지 않고 꼬리 첫 점들의 크기(SMEAR_R0·HEAD0)가 낸다(중심 기준으로 늘린 타원은 어긋나 보였다). */
+/** 방향 없는 혜성(서재 안 최근 인용자 없음)의 코마 — 별도 중심 원 없이 그 별의 ①을 × CORE_MUL · ②를 × MID_MUL · ③을 × OUTER_MUL(정원,
+ *  숨은 ①② 알파). 혜성 별에는 빛살을 붙이지 않는다. 방향이 있으면 머리는 아래 COMET_CORE_*·COMET_FRONT_*(늘어난 코어·앞 점). */
 export const LIGHT_COMA_CORE_MUL = 1.3;
 export const LIGHT_COMA_MID_MUL = 1.3;
 export const LIGHT_COMA_OUTER_MUL = 1.15;
-/** 활꼴(bow — 코마 앞 외피): 꼭짓점 = 코어 앞 ② 반경 × DIST · 곡률 반지름 ② × R · ±DEG · 선폭 W(CSS px) · 알파 · hue 그대로 · lighter.
- *  숨(breath ±COMET_BREATH_AMP)과 함께 알파가 (breath − 1) × BREATH만큼(±20%). */
-export const LIGHT_BOW_DIST = 1.1;
-export const LIGHT_BOW_R = 1.3;
-export const LIGHT_BOW_DEG = 70;
-export const LIGHT_BOW_W = 1;
-export const LIGHT_BOW_ALPHA = 0.12;
-export const LIGHT_BOW_BREATH = 2;
-/** 이온 꼬리 번짐 알파 배율(머리가 주인공이 되게). */
-export const LIGHT_COMET_ION_ALPHA_MUL = 0.8;
-/** 먼지 입자가 머무는 먼지 꼬리 폭 = ③ 반경 × 이 값(입자 흩뿌림·휨의 기준 폭). */
-export const LIGHT_COMET_DUST_WIDTH = 0.7;
-/** 먼지 입자 수 하한(혜성당 — + COMET_DUST_SPEED × 정규화 속도). */
-export const LIGHT_COMET_DUST_MIN = 3;
 // ── 혜성 꼬리 번짐(smear — 렌더 src/app/graph/comet-render.ts) ──────────────────────────────────────────
 // 직선 가장자리의 삼각 그라데이션 띠는 원뿔("꼬깔콘")으로 읽혔다 — 띠 대신 별의 ③ 바깥 번짐 칸(같은 hue)을 꼬리 방향으로 등간격 N개 겹쳐 찍는다(lighter). 점 i(0 = 머리), t = i/N:
 // 반지름 = ③ 반경 × (R0 − R_SLOPE·t) · 알파 = ALPHA × (1 − t)². 각 점은 수직으로 ③ 반경 × WOBBLE × sin(i × WOBBLE_STEP + id 해시)만큼
-// 흔든다(직선 가장자리 없이 와이어리하게 — 해시 고정, 애니메이션 아님). 먼지 꼬리 = 같은 방식 DUST_N개 · 반지름 × DUST_R · 알파 × DUST_ALPHA ·
-// 길이 × DUST_LEN, 끝으로 갈수록 배경 회전 방향으로 휜다(12° 벌어짐 유지). 머리에서 겹친 알파 합(이온 + 먼지)이 CAP을 넘지 않게 계수를 줄인다(smearScale).
+// 흔든다(직선 가장자리 없이 와이어리하게 — 해시 고정, 애니메이션 아님). 머리에서 겹친 알파 합이 CAP을 넘지 않게 계수를 줄인다(smearScale).
+// 혜성 v3 정식: 번짐은 가늘고 옅게(③ × 0.6 → 0.2 · 알파 0.07) — 운동은 늘어난 코어·자취·매듭·스쳐 가는 먼지(아래 COMET_*)가 말한다. 먼지 꼬리(넓고 휜 번짐)는 없다.
 export const LIGHT_COMET_SMEAR_N = 14;
-// 반지름 ③ × 1.0 → 0.25(머리 → 끝) — 첫 점이 별 번짐만큼 커서 "앞부터 혜성"으로 읽힌다.
-export const LIGHT_COMET_SMEAR_R0 = 1;
-export const LIGHT_COMET_SMEAR_R_SLOPE = 0.75;
-export const LIGHT_COMET_SMEAR_ALPHA = 0.1;
+export const LIGHT_COMET_SMEAR_R0 = 0.6;
+export const LIGHT_COMET_SMEAR_R_SLOPE = 0.4;
+export const LIGHT_COMET_SMEAR_ALPHA = 0.07;
 export const LIGHT_COMET_SMEAR_WOBBLE = 0.12;
 export const LIGHT_COMET_SMEAR_WOBBLE_STEP = 1.7;
-export const LIGHT_COMET_SMEAR_DUST_N = 10;
-export const LIGHT_COMET_SMEAR_DUST_R = 1.1;
-export const LIGHT_COMET_SMEAR_DUST_ALPHA = 0.3;
-export const LIGHT_COMET_SMEAR_DUST_LEN = 0.7;
 export const LIGHT_COMET_SMEAR_CAP = 0.25;
 
 // 흐름(어느 별의 혜성인지 읽히게 — 움직이는 착시): 점들이 머리 → 끝으로 흐른다(motion COMET_FLOW_MS 한 바퀴 —
 //   점 i의 t = (i/N + 흐름 위상) mod 1, 알파·반지름은 t 기준이라 끝에서 사라지고 머리에서 새로 난다. 새로 나는 점은 점 간격 FADE_IN만큼 페이드인).
 //   머리 결속: t = 0 자리 = 별 중심에서 ③ 반경 × HEAD0(별 번짐 안에서 시작해 번짐이 자연히 꼬리로 흘러나간다) · 머리 쪽 HEAD_N 점 간격 동안
-//   알파 × HEAD_BOOST에서 1로(머리가 가장 밝다). 먼지는 좁고 옅게(넓은 안개는 성운처럼 읽힌다). 점은 정원(늘린 타원은 어긋나 보였다).
+//   알파 × HEAD_BOOST에서 1로(머리가 가장 밝다). 점은 정원(늘린 타원은 어긋나 보였다).
 /** 꼬리 길이 배율(COMET_ION_LEN_* 길이에 곱한다). */
 export const LIGHT_COMET_LEN_MUL = 0.7;
 export const LIGHT_COMET_SMEAR_HEAD0 = 0.5;
@@ -168,9 +149,9 @@ export const LIGHT_COMET_SMEAR_FADE_IN = 1;
 
 export type SmearDot = { t: number; along: number; r: number; a: number };
 /** 번짐 점들 — n개, 점 i의 t = (i/n + phase) mod 1(phase 0..1 = 흐름 위상, 움직임 줄이기면 0). 머리 = 중심에서 head0(= ③ × HEAD0),
- *  along = head0 + t × max(0, len − head0) · 반지름 = r3 × rMul × (R0 − R_SLOPE·t) ·
- *  알파 = ALPHA × aMul × (1 − t)² × 페이드인 min(1, t·n / FADE_IN) × 머리 밝힘(1 + (HEAD_BOOST − 1) × max(0, 1 − t·n / HEAD_N)). */
-export function smearDots(n: number, len: number, r3: number, rMul: number, aMul: number, phase = 0): SmearDot[] {
+ *  along = head0 + t × max(0, len − head0) · 반지름 = r3 × (R0 − R_SLOPE·t) ·
+ *  알파 = ALPHA × (1 − t)² × 페이드인 min(1, t·n / FADE_IN) × 머리 밝힘(1 + (HEAD_BOOST − 1) × max(0, 1 − t·n / HEAD_N)). */
+export function smearDots(n: number, len: number, r3: number, phase = 0): SmearDot[] {
   const out: SmearDot[] = [];
   const head0 = r3 * LIGHT_COMET_SMEAR_HEAD0;
   const span = Math.max(0, len - head0);
@@ -181,8 +162,8 @@ export function smearDots(n: number, len: number, r3: number, rMul: number, aMul
     const boost = 1 + (LIGHT_COMET_SMEAR_HEAD_BOOST - 1) * Math.max(0, 1 - tn / LIGHT_COMET_SMEAR_HEAD_N);
     out.push({
       t, along: head0 + t * span,
-      r: r3 * rMul * (LIGHT_COMET_SMEAR_R0 - LIGHT_COMET_SMEAR_R_SLOPE * t),
-      a: LIGHT_COMET_SMEAR_ALPHA * aMul * (1 - t) * (1 - t) * fade * boost,
+      r: r3 * (LIGHT_COMET_SMEAR_R0 - LIGHT_COMET_SMEAR_R_SLOPE * t),
+      a: LIGHT_COMET_SMEAR_ALPHA * (1 - t) * (1 - t) * fade * boost,
     });
   }
   return out;
@@ -196,7 +177,7 @@ export function smearHeadSum(dots: readonly SmearDot[], at = 0): number {
   }
   return s;
 }
-/** 알파 계수 — 머리 자리 at에서 합(이온 + 먼지)이 LIGHT_COMET_SMEAR_CAP 이하가 되게(이미 이하면 1). 흐름 위상과 무관하게 정지 배치(phase 0)로 재서
+/** 알파 계수 — 머리 자리 at에서 합이 LIGHT_COMET_SMEAR_CAP 이하가 되게(이미 이하면 1). 흐름 위상과 무관하게 정지 배치(phase 0)로 재서
  *  프레임마다 계수가 출렁이지 않게 한다. */
 export function smearScale(at: number, ...sets: readonly (readonly SmearDot[])[]): number {
   const s = sets.reduce((acc, d) => acc + smearHeadSum(d, at), 0);
@@ -229,82 +210,66 @@ export const LIGHT_GLINT_MID_R = 1.15;
 /** 별자리 별 잡힘 반짝임(SHORT)의 ② 알파 가산. */
 export const HALO_CAUGHT = 0.2;
 
-// ── 혜성(§4.2 · 혜성 2묶음 C — 코마 + 꼬리 번짐 + 먼지 입자) ─────────────────────────────────────
+// ── 혜성(§4.2 혜성 — 혜성 v3 정식: "그 별이 움직이는 느낌") ─────────────────────────────────────
 // 별 혜성 = 인용 속도 상위(comet-heading topShareOf). 머리는 서재 안 최근 인용자 쪽, 꼬리는 그 반대(comet-heading). 인용자가 없어
-// 방향이 없으면 코마만(꼬리 없음). 코마·꼬리 번짐 수치는 위 LIGHT_COMA_*·LIGHT_COMET_*.
-/** 숨 — 코마 알파(①②)가 주기 motion LONG × LONGS로 ±AMP(움직임 줄이기면 없음). */
-export const COMET_BREATH_AMP = 0.1;
+// 방향이 없으면 둥근 코마만(위 LIGHT_COMA_* — 꼬리 없음). 방향이 있으면 네 가지 운동 단서가 한 방향(머리 = 인용자 쪽)을 가리킨다:
+// ① 장노출 유성 — 코어가 진행 방향으로 늘어나고 앞 가장자리가 가장 밝다 · ② trail renderer — 꼬리 안 밝은 매듭이 뒤로 흘러간다 ·
+// ③ 바로 뒤의 짧은 자취(wake) · ④ 워프 스타필드 — 머리 앞에서 난 먼지가 뒤로 스쳐 가며 제 궤적을 긋는다.
+// 전부 lighter · hue = 앵커(같은 hue의 변주 — light-color). 렌더 comet-render(번짐 꼬리·자취·매듭·먼지) · star-render(늘어난 코어·앞 점),
+// 순수 기하 src/graph/comet-geom.ts. "코어"는 그 별의 ① 코어 반지름(LIGHT_CORE_R · 화면 상한 LIGHT_CORE_MAX_PX) × CORE_MUL.
+/** 숨 — 코마 알파(①②)가 주기 motion LONG × LONGS로 ±AMP(움직임 줄이기면 없음). 작게 — 머리는 달리는 것이지 숨 쉬는 것이 아니다. */
+export const COMET_BREATH_AMP = 0.06;
 export const COMET_BREATH_LONGS = 4;
 /** 꼬리 길이 = 별 지름 × (LEN_BASE + LEN_SPEED × 정규화 속도) × LIGHT_COMET_LEN_MUL. 그래프 단위(줌에 따라 별과 같이).
  *  ALPHA = 범례 혜성 견본 알파(comet-color cometColor). */
 export const COMET_ION_LEN_BASE = 6;
 export const COMET_ION_LEN_SPEED = 4;
 export const COMET_ION_ALPHA = 0.25;
-/** 먼지 꼬리가 이온 꼬리에서 배경 회전 방향으로 벌어지는 각(두 꼬리가 갈라지는 혜성) — 끝으로 갈수록 휜다(comet-color COMET_TAIL_BEND). */
-export const COMET_DUST_TAIL_SPLIT_DEG = 12;
 /** 꼬리 화면 길이 상한 = 별 지름(CSS px) × 이 값 — 확대해도 무한히 길어지지 않게. */
 export const COMET_LEN_MAX_DIAM = 10;
 /** 꼬리 화면 길이 하한(CSS px) — 이보다 짧으면 꼬리를 그리지 않는다(원경에서 지배하지 않게 — 코마는 남는다). */
 export const COMET_TAIL_MIN_PX = 6;
-/** 먼지 입자(먼지 꼬리 안) — 혜성당 LIGHT_COMET_DUST_MIN + SPEED × 정규화 속도(반올림) · 총량 상한(§4.3 폴드 60fps 예산 400의 절반). */
-export const COMET_DUST_SPEED = 2;
-export const COMET_DUST_CAP = 200;
-/** 입자가 먼지 꼬리 안쪽에 머무는 폭(그 자리 남은 반폭 대비). */
-export const COMET_DUST_SPREAD = 0.8;
-
-// ── 혜성 v3 시안(`?comet=v3` — 사용자 2026-10-23 "딱 그 별이 움직이는 느낌") ──────────────────────────────────────────
-// 네 가지 운동 단서가 한 방향(cometHeading 머리 = 인용자 쪽)을 가리킨다: ① 장노출 유성 — 코어가 진행 방향으로 늘어나고 앞 가장자리가 가장 밝다 ·
-// ② trail renderer — 꼬리 안 밝은 매듭이 뒤로 흘러간다 · ③ Wind Map — 잔상 · ④ 워프 스타필드 — 주변 먼지가 뒤로 스쳐 간다.
-// 전부 lighter · hue = 앵커(같은 hue의 변주 — light-color). 방향이 없으면 지금 코마(LIGHT_COMA_*)만. 렌더 comet-render(꼬리·자취·매듭·먼지·잔상) ·
-// star-render(늘어난 코어·앞 점). "코어"는 그 별의 ① 코어 반지름(LIGHT_CORE_R · 화면 상한 LIGHT_CORE_MAX_PX) × CORE_MUL.
-/** 머리 — ① 코어 확대 없음(머리가 작고 또렷해야 빠르다) · 진행 방향으로 × STRETCH(타원) · 중심을 앞쪽으로 코어 × SHIFT ·
- *  ② 중간 번짐 × MID_MUL(정원 — 코마) · ③ 바깥 × OUTER_MUL(키우지 않음). */
-export const COMET3_CORE_MUL = 1;
-export const COMET3_CORE_STRETCH = 1.45;
-export const COMET3_CORE_SHIFT = 0.25;
-export const COMET3_MID_MUL = 1.2;
-export const COMET3_OUTER_MUL = 1;
-/** 앞 가장자리 점("앞이 밝다" — 활꼴 대신): 별 중심에서 앞쪽 코어 × AT(늘어난 코어의 평탄부 끝) · 반지름 코어 × R · 알파 · 흰 쪽(towardWhite). */
-export const COMET3_FRONT_AT = 1;
-export const COMET3_FRONT_R = 0.45;
-export const COMET3_FRONT_ALPHA = 0.9;
-export const COMET3_FRONT_WHITE = 0.8;
-/** 숨 — 코마(①②) 알파 ±AMP(지금 COMET_BREATH_AMP보다 작게 — 머리는 달리는 것이지 숨 쉬는 것이 아니다). 주기는 지금 그대로. */
-export const COMET3_BREATH_AMP = 0.06;
-/** 바로 뒤의 또렷한 자취(wake — 유성의 짧은 자취, 고정·흐름 없음·잔상 없음): 길이 코어 × LEN · 폭 코어 × W → 0 · 알파 ALPHA → 0 ·
- *  색 = hue를 흰 쪽으로 WHITE · 스프라이트 1장(텍스처 px — 길이 · 높이 · 가장자리 blur). */
-export const COMET3_WAKE_LEN = 6;
-export const COMET3_WAKE_W = 0.9;
-export const COMET3_WAKE_ALPHA = 0.5;
-export const COMET3_WAKE_WHITE = 0.45;
-export const COMET3_WAKE_SPRITE_W = 128;
-export const COMET3_WAKE_SPRITE_H = 16;
-export const COMET3_WAKE_BLUR_PX = 1;
-/** 번짐 꼬리(지금 흐름 유지 — COMET_FLOW_MS·흔들림·페이드인, 길이 규칙 LIGHT_COMET_LEN_MUL): 점 반지름 ③ × R0 → R0 − R_SLOPE(머리 → 끝) · 알파 ALPHA
- *  (× (1 − t)² · 머리 밝힘 — smearDots). 먼지 꼬리(넓고 휜 것)는 없다(성운처럼 보였다). */
-export const COMET3_SMEAR_R0 = 0.6;
-export const COMET3_SMEAR_R_SLOPE = 0.4;
-export const COMET3_SMEAR_ALPHA = 0.07;
-/** 매듭(knot — 꼬리 안 밝은 번짐, ② 칸): N개 등간격, 꼬리 흐름과 같은 위상으로 뒤로 흘러 끝에서 사라지고 머리에서 새로 난다 ·
- *  반지름 ③ × R · 알파 ALPHA × (1 − t) × 머리 쪽 FADE_IN 구간(t) 페이드인. 궤적 없음. */
-export const COMET3_KNOT_N = 2; // 3 → 2(산만함 줄임)
-export const COMET3_KNOT_R = 0.35;
-export const COMET3_KNOT_ALPHA = 0.18; // 0.22 → 0.18
-export const COMET3_KNOT_FADE_IN = 0.3;
-/** 스쳐 가는 먼지(패럴랙스): 머리 앞 ③ × FROM에서 나서 꼬리 쪽 ③ × TO까지 수명 motion COMET_DUST_PASS_MS에 지나가며 사라진다 ·
- *  진행선에서 수직 ±③ × SPREAD 안(지날 때마다 다른 자리 — 해시) · 알파 ALPHA → 0 · 혜성당 MIN + (MAX − MIN) × 정규화 속도(반올림), 상한 MAX ·
- *  색 = hue를 흰 쪽으로 WHITE · 궤적 = 먼지 자신이 긋는 선: 최근 위치 TRAIL_N개(그래프 좌표 링 버퍼)를 잇는 선폭 LINE_W(CSS px), 알파 최신 쪽 ALPHA →
- *  가장 오래된 쪽 0 선형, round cap(혜성당 선 ≤ MAX × (TRAIL_N − 1) 세그먼트). (오프스크린 잔상 레이어·COMET_TRAIL_KEEP은 걷었다 — 배경과 대비돼
- *  네모로 드러났다, 사용자 폴드 피드백.) */
-export const COMET3_DUST_FROM = 1.2; // 2.5 → 1.6 → 1.2(사용자 폴드 피드백: 시작 지점을 더 당김) — 시작 반원의 반지름
-export const COMET3_DUST_ARC_DEG = 60; // 시작 반원의 각 범위(앞 방향 기준 ±60°) — 직선 출발선 대신 보이지 않는 반원
-export const COMET3_DUST_TO = 6;
-export const COMET3_DUST_ALPHA = 0.25; // 0.35 → 0.25(산만함 줄임)
-export const COMET3_DUST_MIN = 1; // 2 → 1
-export const COMET3_DUST_MAX = 2; // 3 → 2
-export const COMET3_DUST_WHITE = 0.45;
-export const COMET3_DUST_TRAIL_N = 5; // 6 → 5
-export const COMET3_DUST_LINE_W = 1;
+/** 머리(방향 있을 때) — ① 코어 확대 없음(머리가 작고 또렷해야 빠르다) · 진행 방향으로 × STRETCH(타원) · 중심을 앞쪽으로 코어 × SHIFT ·
+ *  ② 중간 번짐 × MID_MUL(정원 — 코마) · ③ 바깥 × OUTER_MUL(키우지 않음). 활꼴(코마 앞 외피)은 없다 — 앞 점이 "앞이 밝다"를 말한다. */
+export const COMET_CORE_MUL = 1;
+export const COMET_CORE_STRETCH = 1.45;
+export const COMET_CORE_SHIFT = 0.25;
+export const COMET_MID_MUL = 1.2;
+export const COMET_OUTER_MUL = 1;
+/** 앞 가장자리 점("앞이 밝다"): 별 중심에서 앞쪽 코어 × AT(늘어난 코어의 평탄부 끝) · 반지름 코어 × R · 알파 · 흰 쪽(towardWhite). */
+export const COMET_FRONT_AT = 1;
+export const COMET_FRONT_R = 0.45;
+export const COMET_FRONT_ALPHA = 0.9;
+export const COMET_FRONT_WHITE = 0.8;
+/** 바로 뒤의 또렷한 자취(wake — 유성의 짧은 자취, 고정·흐름 없음): 길이 코어 × LEN · 폭 코어 × W → 0 · 알파 ALPHA → 0 ·
+ *  색 = hue를 흰 쪽으로 WHITE · 스프라이트 1장(텍스처 px — 길이 · 높이 · 가장자리 blur). 위성 꼬리도 같은 스프라이트(SAT_COLOR). */
+export const COMET_WAKE_LEN = 6;
+export const COMET_WAKE_W = 0.9;
+export const COMET_WAKE_ALPHA = 0.5;
+export const COMET_WAKE_WHITE = 0.45;
+export const COMET_WAKE_SPRITE_W = 128;
+export const COMET_WAKE_SPRITE_H = 16;
+export const COMET_WAKE_BLUR_PX = 1;
+/** 매듭(knot — 꼬리 안 밝은 번짐, ② 칸): N개 등간격, 꼬리 흐름(motion COMET_FLOW_MS)과 같은 위상으로 뒤로 흘러 끝에서 사라지고 머리에서 새로 난다 ·
+ *  반지름 ③ × R · 알파 ALPHA × (1 − t) × 머리 쪽 FADE_IN 구간(t) 페이드인. 궤적 없음. 수가 많거나 밝으면 산만했다(3·0.22 → 2·0.18). */
+export const COMET_KNOT_N = 2;
+export const COMET_KNOT_R = 0.35;
+export const COMET_KNOT_ALPHA = 0.18;
+export const COMET_KNOT_FADE_IN = 0.3;
+/** 스쳐 가는 먼지(워프 스타필드): 머리 앞 보이지 않는 반원(반지름 ③ × FROM, 앞 방향 기준 ±ARC_DEG) 위 한 점에서 나서 꼬리 축과 나란히
+ *  꼬리 쪽 ③ × TO까지 수명 motion COMET_DUST_PASS_MS에 지나가며 사라진다(지날 때마다 반원 위 자리가 바뀐다 — 해시) · 알파 ALPHA → 0 ·
+ *  혜성당 N_MIN + (N_MAX − N_MIN) × 정규화 속도(반올림) 알, 상한 N_MAX(총량 상한 없음 — 혜성당 상한이 곧 예산) · 색 = hue를 흰 쪽으로 WHITE ·
+ *  궤적 = 먼지 자신이 긋는 선: 최근 위치 TRAIL_N개(그래프 좌표 링 버퍼)를 잇는 선폭 LINE_W(CSS px), 알파 최신 쪽 ALPHA → 가장 오래된 쪽 0 선형,
+ *  round cap. (오프스크린 잔상 레이어는 배경과 대비돼 네모로 드러나 걷었다.) 기하 계산 comet-geom cometDust·cometDustCount. */
+export const COMET_DUST_FROM = 1.2;
+export const COMET_DUST_ARC_DEG = 60;
+export const COMET_DUST_TO = 6;
+export const COMET_DUST_ALPHA = 0.25;
+export const COMET_DUST_N_MIN = 1;
+export const COMET_DUST_N_MAX = 2;
+export const COMET_DUST_WHITE = 0.45;
+export const COMET_DUST_TRAIL_N = 5;
+export const COMET_DUST_LINE_W = 1;
 
 // ── 배경 시차(§4.2 배경 — 2층 별가루) ─────────────────────────────────────────────────
 /** 별가루 타일 한 변(CSS px 텍스처) · 층당 점 수(2층 = 300). */

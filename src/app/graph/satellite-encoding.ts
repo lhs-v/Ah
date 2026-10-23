@@ -100,30 +100,24 @@ function satOuterExtent(shape: SatShape, baseRad: number, globalScale: number, f
 
 // ── 위성 꼬리(혜성 2묶음 D — 레포 스타 속도 상위 20%, comet-heading topShareOf) ──────────────────────────────────
 // 별 혜성(인용 급증 — 혜성색 코마·꼬리)과 갈라 보이도록 무채(SAT_COLOR) 짧은 꼬리를 그 공식 레포 위성(disc) 뒤로만 붙인다.
-/** 길이 = 위성 지름 × (LEN_BASE + LEN_SPEED × 정규화 속도) · 머리 폭 = 위성 지름 × WIDTH(끝 0) · 알파 ALPHA → 0. */
+// 꼬리 = 별 혜성과 같은 문법의 축소판(혜성 v3 정식 — 먼지 없음): 글리프 뒤 짧은 자취(길이 위성 반경 × WAKE_LEN · 폭 × WAKE_W → 0 · 알파 WAKE_ALPHA → 0,
+// 혜성 자취 스프라이트를 SAT_COLOR로) + 매듭 1개(② 칸 반경 위성 반경 × KNOT_R · 알파 KNOT_ALPHA × (1 − t) · 머리 쪽 페이드인 fx-scale COMET_KNOT_FADE_IN)가
+// satTailGeom 길이를 motion SAT_KNOT_FLOW_MS에 흘러간다. 움직임 줄이기면 매듭은 KNOT_STILL_T 자리에 정지. 전부 lighter.
+/** 매듭이 흐르는 길이 = 위성 지름 × (LEN_BASE + LEN_SPEED × 정규화 속도). */
 export const SAT_TAIL_LEN_BASE = 3;
 export const SAT_TAIL_LEN_SPEED = 3;
-export const SAT_TAIL_WIDTH = 0.5;
-export const SAT_TAIL_ALPHA = 0.35;
-/** 꼬리 스프라이트(오프스크린 1장, 텍스처 px — 레이아웃 치수 아님): 길이 · 높이. */
-export const SAT_TAIL_SPRITE_W = 64;
-export const SAT_TAIL_SPRITE_H = 16;
-
-/** 혜성 v3 시안(`?comet=v3`) — 위성 꼬리 = 별 혜성과 같은 문법의 축소판(먼지 없음): 글리프 뒤 짧은 자취(길이 위성 반경 × WAKE_LEN · 폭 × WAKE_W → 0 ·
- *  알파 WAKE_ALPHA → 0, 혜성 자취 스프라이트를 SAT_COLOR로) + 매듭 1개(② 칸 반경 위성 반경 × KNOT_R · 알파 KNOT_ALPHA × (1 − t) · 머리 쪽 페이드인
- *  fx-scale COMET3_KNOT_FADE_IN)가 satTailGeom 길이를 motion SAT_KNOT_FLOW_MS에 흘러간다. 움직임 줄이기면 매듭은 KNOT_STILL_T 자리에 정지. 전부 lighter. */
-export const SAT3_WAKE_LEN = 6;
-export const SAT3_WAKE_W = 0.9;
-export const SAT3_WAKE_ALPHA = 0.5;
-export const SAT3_KNOT_R = 1;
-export const SAT3_KNOT_ALPHA = 0.3;
-export const SAT3_KNOT_STILL_T = 0.4;
+export const SAT_TAIL_WAKE_LEN = 6;
+export const SAT_TAIL_WAKE_W = 0.9;
+export const SAT_TAIL_WAKE_ALPHA = 0.5;
+export const SAT_TAIL_KNOT_R = 1;
+export const SAT_TAIL_KNOT_ALPHA = 0.3;
+export const SAT_TAIL_KNOT_STILL_T = 0.4;
 
 /** 꼬리 기하(그래프 단위) — rad = 위성 반경(satRadius 결과), norm = 정규화 스타 속도(0..1, 범위 밖은 자른다). */
-export function satTailGeom(rad: number, norm: number): { len: number; width: number } {
+export function satTailGeom(rad: number, norm: number): { len: number } {
   const d = 2 * rad;
   const k = Math.min(1, Math.max(0, norm));
-  return { len: d * (SAT_TAIL_LEN_BASE + SAT_TAIL_LEN_SPEED * k), width: d * SAT_TAIL_WIDTH };
+  return { len: d * (SAT_TAIL_LEN_BASE + SAT_TAIL_LEN_SPEED * k) };
 }
 
 /** 꼬리 방향(각, rad) — 궤도 각 a의 위성은 각이 늘어나는 쪽으로 돈다(satOrbitPhase — 진행 접선 (−sin a, cos a) = 각 a + π/2).

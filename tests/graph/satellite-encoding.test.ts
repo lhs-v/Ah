@@ -23,8 +23,12 @@ import {
   satTailAngle,
   SAT_TAIL_LEN_BASE,
   SAT_TAIL_LEN_SPEED,
-  SAT_TAIL_WIDTH,
-  SAT_TAIL_ALPHA,
+  SAT_TAIL_WAKE_LEN,
+  SAT_TAIL_WAKE_W,
+  SAT_TAIL_WAKE_ALPHA,
+  SAT_TAIL_KNOT_R,
+  SAT_TAIL_KNOT_ALPHA,
+  SAT_TAIL_KNOT_STILL_T,
 } from "@/app/graph/satellite-encoding";
 import { COMET_RGB } from "@/app/graph/comet-color";
 import { SAT_ORBIT_MODEL_MS, SAT_ORBIT_DATASET_MS } from "@/graph/motion";
@@ -248,16 +252,19 @@ describe("graph/satellite-encoding — 모양이 판독될 만큼의 화면 픽�
   });
 });
 
-// 혜성 2묶음 D — 위성 꼬리(레포 스타 속도 상위): 지름 × (3 + 3 × 정규화 속도) · 폭 지름 × 0.5 · 궤도 접선(공전 진행 반대쪽).
+// 혜성 2묶음 D — 위성 꼬리(레포 스타 속도 상위): 지름 × (3 + 3 × 정규화 속도) · 궤도 접선(공전 진행 반대쪽).
+// 혜성 v3 정식 — 꼬리는 별 혜성과 같은 문법의 축소판: 자취(반경 × 6 · 폭 × 0.9 · 알파 0.5) + 매듭 1개(반경 × 1 · 알파 0.3 · 정지 자리 0.4).
 describe("위성 꼬리 기하 — satTailGeom·satTailAngle", () => {
-  it("길이·폭은 위성 지름 기준 · 정규화 속도는 0..1로 자른다", () => {
+  it("길이는 위성 지름 기준 · 정규화 속도는 0..1로 자른다", () => {
     const rad = 2;
-    expect(satTailGeom(rad, 0)).toEqual({ len: 4 * SAT_TAIL_LEN_BASE, width: 4 * SAT_TAIL_WIDTH });
+    expect(satTailGeom(rad, 0)).toEqual({ len: 4 * SAT_TAIL_LEN_BASE });
     expect(satTailGeom(rad, 1).len).toBeCloseTo(4 * (SAT_TAIL_LEN_BASE + SAT_TAIL_LEN_SPEED), 10);
     expect(satTailGeom(rad, 0.5).len).toBeCloseTo(4 * (3 + 1.5), 10);
     expect(satTailGeom(rad, 7)).toEqual(satTailGeom(rad, 1));
     expect(satTailGeom(rad, -1)).toEqual(satTailGeom(rad, 0));
-    expect([SAT_TAIL_LEN_BASE, SAT_TAIL_LEN_SPEED, SAT_TAIL_WIDTH, SAT_TAIL_ALPHA]).toEqual([3, 3, 0.5, 0.35]);
+    expect([SAT_TAIL_LEN_BASE, SAT_TAIL_LEN_SPEED]).toEqual([3, 3]);
+    expect([SAT_TAIL_WAKE_LEN, SAT_TAIL_WAKE_W, SAT_TAIL_WAKE_ALPHA]).toEqual([6, 0.9, 0.5]);
+    expect([SAT_TAIL_KNOT_R, SAT_TAIL_KNOT_ALPHA, SAT_TAIL_KNOT_STILL_T]).toEqual([1, 0.3, 0.4]);
   });
 
   it("꼬리는 공전 진행(각 증가 — satOrbitPhase)의 반대 접선을 향한다", () => {

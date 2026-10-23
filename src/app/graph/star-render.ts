@@ -13,9 +13,8 @@ import {
   LIGHT_SELECT_RING_W, LIGHT_SELECT_RING_ALPHA,
   LIGHT_COMA_CORE_MUL, LIGHT_COMA_MID_MUL, LIGHT_COMA_OUTER_MUL, LIGHT_CST_MID_MUL, LIGHT_CST_OUTER_MUL, LIGHT_CST_CORE_MUL,
   LIGHT_SPIKE_W, LIGHT_SPIKE_LEN_LONG, LIGHT_SPIKE_LEN_SHORT, LIGHT_SPIKE_ALPHA, LIGHT_SPIKE_SPRITE_W, LIGHT_SPIKE_SPRITE_H,
-  LIGHT_BOW_DIST, LIGHT_BOW_R, LIGHT_BOW_DEG, LIGHT_BOW_W, LIGHT_BOW_ALPHA, LIGHT_BOW_BREATH,
-  COMET3_CORE_MUL, COMET3_CORE_STRETCH, COMET3_CORE_SHIFT, COMET3_MID_MUL, COMET3_OUTER_MUL,
-  COMET3_FRONT_AT, COMET3_FRONT_R, COMET3_FRONT_ALPHA,
+  COMET_CORE_MUL, COMET_CORE_STRETCH, COMET_CORE_SHIFT, COMET_MID_MUL, COMET_OUTER_MUL,
+  COMET_FRONT_AT, COMET_FRONT_R, COMET_FRONT_ALPHA,
   HALO_ALPHA_EPS, HALO_MY_SKY, HALO_CAUGHT, SPIKE_BLUR_PX, type SpikeTier,
 } from "@/graph/fx-scale";
 import { towardWhite, nebulaTint } from "@/graph/light-color";
@@ -132,10 +131,9 @@ export type StarParams = {
   mine: boolean;
   /** 별자리 별 — ①②③ 밝힘. caught = 잡힘 반짝임(0..1, SHORT) — ② 알파 가산. */
   inside: boolean; caught: number;
-  /** 별 혜성 — 코마(①②③ 확대) · 숨(①② 알파 배율) · 꼬리 방향(그래프 단위 벡터 — 활꼴, 없으면 활꼴 없음). 혜성 별엔 빛살이 없다.
-   *  front = 혜성 v3 시안(`?comet=v3`)의 앞 가장자리 점 스프라이트(comet-render createComet3Sprites) — 있고 꼬리 방향도 있으면 v3 머리
-   *  (① 진행 방향으로 늘이고 앞으로 옮김 · 앞 점 · ②③ COMET3_* 배율 · 활꼴 없음). 방향이 없으면 지금 코마. */
-  comet: { breath: number; tail: { x: number; y: number } | undefined; front?: HTMLCanvasElement | null } | null;
+  /** 별 혜성 — 숨(①② 알파 배율) · 꼬리 방향(그래프 단위 벡터) · 앞 가장자리 점 스프라이트(comet-render createCometSprites). 혜성 별엔 빛살이 없다.
+   *  꼬리 방향이 있으면 머리(① 진행 방향으로 늘이고 앞으로 옮김 · 앞 점 · ②③ COMET_* 배율), 없으면 둥근 코마(①②③ LIGHT_COMA_* 확대). */
+  comet: { breath: number; tail: { x: number; y: number } | undefined; front: HTMLCanvasElement } | null;
   /** 빛살 단(밝은 별) — 없으면 null. */
   spike: SpikeTier | null;
   /** 점화 역할색(금·청) 교차 — ②③ hue를 m(0..1)만큼 역할색으로. */
@@ -146,7 +144,7 @@ export type StarParams = {
   ring: { color: string; alpha: number } | null;
 };
 
-/** 별 하나: ③ → ② → (혜성 활꼴) → 빛살 → ① 코어, 전부 lighter. 그다음 선택 링(source-over). ctx 상태는 save/restore로 되돌린다.
+/** 별 하나: ③ → ② → 빛살 → ① 코어(혜성 머리면 늘어난 코어 + 앞 점), 전부 lighter. 그다음 선택 링(source-over). ctx 상태는 save/restore로 되돌린다.
  *  ② 알파 = min(떨림 상한, (MID_ALPHA × spread × 별자리 배율 + 잡힘) × k × 숨) × 떨림 배율 · ③ 알파 = (OUTER_ALPHA × spread + 영향력 + 내 하늘) × 별자리 배율 × k ·
  *  ① 알파 = k × 숨 × 떨림 코어 알파. 반지름 — ① min(r × CORE_R, 상한 px / gs) × 코마 × 별자리 · ② r × MID_R × 코마 × 글린트 · ③ r × OUTER_R × 코마. */
 export function drawStar(ctx: CanvasRenderingContext2D, sprites: StarSprites, p: StarParams): void {
@@ -154,12 +152,12 @@ export function drawStar(ctx: CanvasRenderingContext2D, sprites: StarSprites, p:
   const residual = hue === RESIDUAL_ANCHOR.hue;
   const spread = lightSpread(r);
   const breath = comet ? comet.breath : 1;
-  const v3 = comet?.tail && comet.front ? { tail: comet.tail, front: comet.front } : null; // 혜성 v3 머리(방향 있을 때만)
+  const head = comet?.tail ? { tail: comet.tail, front: comet.front } : null; // 혜성 머리(방향 있을 때만 — 없으면 둥근 코마)
   const coreR = Math.min(r * (residual ? LIGHT_RESIDUAL_CORE_R : LIGHT_CORE_R), (residual ? LIGHT_RESIDUAL_CORE_MAX_PX : LIGHT_CORE_MAX_PX) / gs)
-    * (v3 ? COMET3_CORE_MUL : comet ? LIGHT_COMA_CORE_MUL : 1) * (inside ? LIGHT_CST_CORE_MUL : 1);
-  const midR = r * LIGHT_MID_R * (v3 ? COMET3_MID_MUL : comet ? LIGHT_COMA_MID_MUL : 1);
+    * (head ? COMET_CORE_MUL : comet ? LIGHT_COMA_CORE_MUL : 1) * (inside ? LIGHT_CST_CORE_MUL : 1);
+  const midR = r * LIGHT_MID_R * (head ? COMET_MID_MUL : comet ? LIGHT_COMA_MID_MUL : 1);
   const outR0 = r * LIGHT_OUTER_R; // 빛살 길이의 기준(코마 확대 전)
-  const outR = outR0 * (v3 ? COMET3_OUTER_MUL : comet ? LIGHT_COMA_OUTER_MUL : 1);
+  const outR = outR0 * (head ? COMET_OUTER_MUL : comet ? LIGHT_COMA_OUTER_MUL : 1);
   const aMid = Math.min(tw.midCap, (LIGHT_MID_ALPHA * spread * (inside ? LIGHT_CST_MID_MUL : 1) + (inside ? HALO_CAUGHT * p.caught : 0)) * k * breath) * tw.midMul;
   const aOut = (LIGHT_OUTER_ALPHA * spread + LIGHT_INFLUENCE_ADD * p.bright + (p.mine ? HALO_MY_SKY : 0)) * (inside ? LIGHT_CST_OUTER_MUL : 1) * k;
   const m = p.role ? p.role.m : 0;
@@ -175,38 +173,26 @@ export function drawStar(ctx: CanvasRenderingContext2D, sprites: StarSprites, p:
   ctx.globalCompositeOperation = "lighter";
   layer(2, outR, aOut);
   layer(1, midRx, aMid);
-  const tail = comet?.tail;
-  if (tail && !v3) {
-    // 활꼴(bow) — 혜성 사진의 코마 앞 외피: 코어 앞 ② × BOW_DIST에 꼭짓점, 곡률 반지름 ② × BOW_R, ±BOW_DEG, 1px, hue, 숨과 함께 ±(숨 × BOW_BREATH).
-    const fa = Math.atan2(-tail.y, -tail.x), half = (LIGHT_BOW_DEG * Math.PI) / 180;
-    const bc = (LIGHT_BOW_DIST - LIGHT_BOW_R) * midRx;
-    ctx.globalAlpha = Math.max(0, Math.min(1, LIGHT_BOW_ALPHA * (1 + LIGHT_BOW_BREATH * (breath - 1)) * k));
-    ctx.strokeStyle = hue;
-    ctx.lineWidth = LIGHT_BOW_W / gs;
-    ctx.beginPath();
-    ctx.arc(x - tail.x * bc, y - tail.y * bc, LIGHT_BOW_R * midRx, fa - half, fa + half);
-    ctx.stroke();
-  }
   // 빛살(밝은 별 — 영향력 인용 상위 5%, 상위 2% 길게): 중심 폭 = 코어 × LIGHT_SPIKE_W · 길이 = ③ 반경(코마 확대 전) × LIGHT_SPIKE_LEN_* ·
   //   중심 알파 LIGHT_SPIKE_ALPHA. 코어 아래 층. 혜성 별에는 붙이지 않는다.
   if (p.spike && !comet) {
     const L = outR0 * (p.spike === "long" ? LIGHT_SPIKE_LEN_LONG : LIGHT_SPIKE_LEN_SHORT);
     drawLightSpike(ctx, sprites.spike(hue), x, y, L, coreR * LIGHT_SPIKE_W, LIGHT_SPIKE_ALPHA * k);
   }
-  if (v3) {
-    // 혜성 v3 머리(장노출 유성): ① 코어를 진행 방향(머리 = 꼬리 반대)으로 × STRETCH, 중심을 앞쪽 코어 × SHIFT로 ·
+  if (head) {
+    // 혜성 머리(장노출 유성): ① 코어를 진행 방향(머리 = 꼬리 반대)으로 × STRETCH, 중심을 앞쪽 코어 × SHIFT로 ·
     //   앞 가장자리(코어 × FRONT_AT)에 흰 쪽 작은 점(코어 × FRONT_R, 알파 FRONT_ALPHA) — "앞이 밝다".
-    const hx = -v3.tail.x, hy = -v3.tail.y;
+    const hx = -head.tail.x, hy = -head.tail.y;
     ctx.save();
-    ctx.translate(x + hx * coreR * COMET3_CORE_SHIFT, y + hy * coreR * COMET3_CORE_SHIFT);
+    ctx.translate(x + hx * coreR * COMET_CORE_SHIFT, y + hy * coreR * COMET_CORE_SHIFT);
     ctx.rotate(Math.atan2(hy, hx));
-    ctx.scale(COMET3_CORE_STRETCH, 1);
+    ctx.scale(COMET_CORE_STRETCH, 1);
     drawLight(ctx, atlas, 0, 0, 0, coreR, k * breath * tw.coreA);
     ctx.restore();
-    const fr = coreR * COMET3_FRONT_R, fd = coreR * COMET3_FRONT_AT, fa = COMET3_FRONT_ALPHA * k;
+    const fr = coreR * COMET_FRONT_R, fd = coreR * COMET_FRONT_AT, fa = COMET_FRONT_ALPHA * k;
     if (fa > HALO_ALPHA_EPS && fr > 0) {
       ctx.globalAlpha = Math.min(1, fa);
-      ctx.drawImage(v3.front, x + hx * fd - fr, y + hy * fd - fr, fr * 2, fr * 2);
+      ctx.drawImage(head.front, x + hx * fd - fr, y + hy * fd - fr, fr * 2, fr * 2);
     }
   } else {
     drawLight(ctx, atlas, 0, x, y, coreR, k * breath * tw.coreA);

@@ -31,8 +31,6 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
   const layoutTouch = searchParams.layout === "touch" || MOBILE_UA.test(ua);
   // TODO(시연 제거): 인용 속도 실측이 생기면 삭제 — /graph?comets=demo(지도 연출 4묶음 B): 별 혜성 연출 확인용 시연(가짜 정규화 속도, 수 표시 없음).
   const cometsDemo = searchParams.comets === "demo";
-  // 시안(혜성 v3 — "그 별이 움직이는 느낌"): /graph?comet=v3 = 늘어난 코어·앞 점·자취·흐르는 매듭·스쳐 가는 먼지·잔상. 없으면 지금 혜성.
-  const cometV3 = searchParams.comet === "v3";
   // 관측 일지 렌즈(일지 2묶음 → 지도 UX §1): 관측 일지를 지도에 싣는다 — 세션 순서·별 id만(toLens). 순회·별자리·질문 목록의 재료.
   const [graph, journal] = await Promise.all([loadGraph2(db), loadJournal(db).then(toLens)]);
   // G-3(07-22 사용자 "지도는 왜 서재로만 돌아가나"): /graph도 ?from= 수신 — G-2a 수신 목록의 누락분.
@@ -52,7 +50,7 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
           <Link href={back} style={{ fontSize: FS[0], color: "var(--muted)", flex: "0 0 auto" }}>{backLabel(back)}</Link>
         </header>
       )}
-      <Graph3Client graph={graph} initialFocusId={focus} arrive={arrive} journal={journal} initialSessionId={session} layoutTouch={layoutTouch} cometsDemo={cometsDemo} cometV3={cometV3} />
+      <Graph3Client graph={graph} initialFocusId={focus} arrive={arrive} journal={journal} initialSessionId={session} layoutTouch={layoutTouch} cometsDemo={cometsDemo} />
     </main>
   );
 }

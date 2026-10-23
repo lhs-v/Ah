@@ -10,13 +10,12 @@
 import {
   SAT_COLOR, SAT_SHAPE, SAT_BASE_RAD, SAT_SQUARE_FACTOR, SAT_ZOOM_PIVOT,
   satRepoBaseRad, satRadius, satRingLineWidth, satOrbitPhase, satTailGeom, satTailAngle, satLaneOrbits,
-  SAT_TAIL_ALPHA, SAT_TAIL_SPRITE_W, SAT_TAIL_SPRITE_H,
   SAT_KIND_OF, SAT_KIND_INDEX, SAT_LIGHT_DIR, SAT_LIGHT_PERIOD_MS, SAT_LIGHT_GLYPH_MUL, SAT_LIGHT_INK_MUTED,
   SAT_LIGHT_ORBIT_LINE_ALPHA, SAT_LIGHT_ORBIT_LINE_W, SAT_LIGHT_ORBIT_DASH,
-  SAT3_WAKE_LEN, SAT3_WAKE_W, SAT3_WAKE_ALPHA, SAT3_KNOT_R, SAT3_KNOT_ALPHA, SAT3_KNOT_STILL_T,
+  SAT_TAIL_WAKE_LEN, SAT_TAIL_WAKE_W, SAT_TAIL_WAKE_ALPHA, SAT_TAIL_KNOT_R, SAT_TAIL_KNOT_ALPHA, SAT_TAIL_KNOT_STILL_T,
   type SatShape, type SatKind,
 } from "./satellite-encoding";
-import { SAT_GLINT_OFFSET, SAT_GLINT_ALPHA, LIGHT_SPRITE_PX, HALO_ALPHA_EPS, COMET3_KNOT_FADE_IN } from "@/graph/fx-scale";
+import { SAT_GLINT_OFFSET, SAT_GLINT_ALPHA, LIGHT_SPRITE_PX, HALO_ALPHA_EPS, COMET_KNOT_FADE_IN } from "@/graph/fx-scale";
 import { SAT_KNOT_FLOW_MS } from "@/graph/motion";
 import { drawWake } from "./comet-render";
 import { mixHex } from "@/graph/light-color";
@@ -29,24 +28,6 @@ export function satInkOf(muted: string): string {
   return mixHex(SAT_COLOR, muted, SAT_LIGHT_INK_MUTED);
 }
 
-/** 위성 꼬리 스프라이트(혜성 2묶음 D) — SAT_COLOR 머리 폭 → 끝 0으로 좁아지는 띠, 알파 1 → 0(같은 색의 8자리 hex 알파 0 — 새 색 없음).
- *  그릴 때 globalAlpha = SAT_TAIL_ALPHA. 호출측이 1장 캐시한다. */
-export function createSatTailSprite(): HTMLCanvasElement {
-  const c = document.createElement("canvas");
-  c.width = SAT_TAIL_SPRITE_W; c.height = SAT_TAIL_SPRITE_H;
-  const g = c.getContext("2d")!;
-  const mid = SAT_TAIL_SPRITE_H / 2;
-  g.beginPath();
-  g.moveTo(0, 0); g.lineTo(SAT_TAIL_SPRITE_W, mid); g.lineTo(0, SAT_TAIL_SPRITE_H);
-  g.closePath();
-  const gr = g.createLinearGradient(0, 0, SAT_TAIL_SPRITE_W, 0);
-  gr.addColorStop(0, SAT_COLOR);
-  gr.addColorStop(1, `${SAT_COLOR}00`);
-  g.fillStyle = gr;
-  g.fill();
-  return c;
-}
-
 export type SatParams = {
   /** 호스트 별 중심(그래프 단위) · 반지름 · 줌 배율. */
   x: number; y: number; r: number; gs: number;
@@ -54,10 +35,9 @@ export type SatParams = {
   repoStars: number | null; model: boolean; dataset: boolean;
   /** 시작 위상(id 해시, rad) · 레포 공전 주기(ms — satOrbitPeriodMs) · 지금(ms) · 움직임 줄이기(공전 정지). */
   phase0: number; repoPeriodMs: number; now: number; reduced: boolean;
-  /** 레포 꼬리 정규화 속도(0..1 — 없으면 꼬리 없음) · 꼬리 스프라이트. */
-  tailNorm: number | null; tailSprite: HTMLCanvasElement;
-  /** 혜성 v3 시안(`?comet=v3`) — 있으면 꼬리를 같은 문법의 축소판으로: 자취(comet-render 자취 스프라이트, SAT_COLOR) + 매듭 1개(별 아틀라스 ② 칸, SAT_COLOR). */
-  tail3?: { wake: HTMLCanvasElement; atlas: HTMLCanvasElement } | null;
+  /** 레포 꼬리 정규화 속도(0..1 — 없으면 꼬리 없음) · 꼬리 재료(별 혜성과 같은 문법의 축소판 — 자취 = comet-render 자취 스프라이트(SAT_COLOR),
+   *  매듭 = 별 아틀라스 ② 칸(SAT_COLOR)). */
+  tailNorm: number | null; tail: { wake: HTMLCanvasElement; atlas: HTMLCanvasElement };
   /** 글리프 색(satInkOf) · 호스트 hue(반사광) · 흐림 배율(별자리 밖 별의 위성도 같이 눌린다). */
   ink: string; hostHue: string; dim: number;
 };
@@ -104,26 +84,21 @@ export function drawSatellites(ctx: CanvasRenderingContext2D, p: SatParams): Sat
     const sx = x + Math.cos(a) * orb, sy = y + Math.sin(a) * orb;
     const rad = satRadius(sat.rad * gMul, gs, true);
     if (sat.shape === "disc" && p.tailNorm != null) {
-      // 궤도 접선(공전 진행 반대쪽)으로 짧은 무채 꼬리 — 위성 뒤에 먼저(위성이 머리를 덮는다).
-      const { len, width } = satTailGeom(rad, p.tailNorm);
+      // 궤도 접선(공전 진행 반대쪽)으로 짧은 무채 꼬리 — 위성 뒤에 먼저(위성이 머리를 덮는다). 자취(고정 — 반경 × WAKE_LEN, 폭 × WAKE_W → 0) +
+      //   매듭 1개가 satTailGeom 길이를 SAT_KNOT_FLOW_MS에 흐른다(움직임 줄이기면 STILL_T 자리). lighter.
+      const { len } = satTailGeom(rad, p.tailNorm);
       ctx.save();
       ctx.translate(sx, sy);
       ctx.rotate(satTailAngle(a));
-      if (p.tail3) {
-        // v3: 자취(고정 — 반경 × WAKE_LEN, 폭 × WAKE_W → 0) + 매듭 1개가 satTailGeom 길이를 SAT_KNOT_FLOW_MS에 흐른다(움직임 줄이기면 STILL_T 자리). lighter.
-        ctx.globalCompositeOperation = "lighter";
-        ctx.globalAlpha = SAT3_WAKE_ALPHA * p.dim;
-        drawWake(ctx, p.tail3.wake, rad * SAT3_WAKE_LEN, rad * SAT3_WAKE_W);
-        const t = p.reduced ? SAT3_KNOT_STILL_T : ((((p.now / SAT_KNOT_FLOW_MS) + p.phase0 / (2 * Math.PI)) % 1) + 1) % 1;
-        const ka = SAT3_KNOT_ALPHA * Math.min(1, t / COMET3_KNOT_FADE_IN) * (1 - t) * p.dim;
-        const kr = rad * SAT3_KNOT_R, P = LIGHT_SPRITE_PX;
-        if (ka > HALO_ALPHA_EPS && kr > 0) {
-          ctx.globalAlpha = ka;
-          ctx.drawImage(p.tail3.atlas, P, 0, P, P, rad + t * Math.max(0, len - rad) - kr, -kr, kr * 2, kr * 2);
-        }
-      } else {
-        ctx.globalAlpha = SAT_TAIL_ALPHA * p.dim;
-        ctx.drawImage(p.tailSprite, 0, -width / 2, len, width);
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = SAT_TAIL_WAKE_ALPHA * p.dim;
+      drawWake(ctx, p.tail.wake, rad * SAT_TAIL_WAKE_LEN, rad * SAT_TAIL_WAKE_W);
+      const t = p.reduced ? SAT_TAIL_KNOT_STILL_T : ((((p.now / SAT_KNOT_FLOW_MS) + p.phase0 / (2 * Math.PI)) % 1) + 1) % 1;
+      const ka = SAT_TAIL_KNOT_ALPHA * Math.min(1, t / COMET_KNOT_FADE_IN) * (1 - t) * p.dim;
+      const kr = rad * SAT_TAIL_KNOT_R, P = LIGHT_SPRITE_PX;
+      if (ka > HALO_ALPHA_EPS && kr > 0) {
+        ctx.globalAlpha = ka;
+        ctx.drawImage(p.tail.atlas, P, 0, P, P, rad + t * Math.max(0, len - rad) - kr, -kr, kr * 2, kr * 2);
       }
       ctx.restore();
     }
