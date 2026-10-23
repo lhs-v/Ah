@@ -16,6 +16,7 @@ import { CITATION_VERIFY_BATCH } from "@/verify/citation/select";
 import { VENUE_VERIFY_JOB } from "@/ops/venue-awaiting";
 import { STREAM_KEYS, STREAM_META, inboxHref } from "@/inbox/streams";
 import { CONTENT_MAX_W, FS, GAP, PAGE_PAD } from "@/app/home/home-scale";
+import ViewportLine from "./viewport-line";
 
 // §10 상태 탭 — 유지보수 가시성(주목적과 분리): "잘 돌고 있나"만 본다. 실행 구조 리뉴얼(§6)로 LLM 정책 카드·실행 버튼은
 // /status/jobs(잡 관리)로, 사람 판단(큐레이터 제안 포함)은 인박스(/inbox?stream=…)로 모였다.
@@ -139,6 +140,7 @@ export default async function StatusPage() {
         feedTotal={feedTotal}
         failedPapers={failedPapers}
       />
+      <ViewportLine />
     </main>
   );
 }
