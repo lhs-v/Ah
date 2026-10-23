@@ -296,7 +296,7 @@ export const COMET3_KNOT_FADE_IN = 0.3;
  *  색 = hue를 흰 쪽으로 WHITE · 궤적 = 먼지 자신이 긋는 선: 최근 위치 TRAIL_N개(그래프 좌표 링 버퍼)를 잇는 선폭 LINE_W(CSS px), 알파 최신 쪽 ALPHA →
  *  가장 오래된 쪽 0 선형, round cap(혜성당 선 ≤ MAX × (TRAIL_N − 1) 세그먼트). (오프스크린 잔상 레이어·COMET_TRAIL_KEEP은 걷었다 — 배경과 대비돼
  *  네모로 드러났다, 사용자 폴드 피드백.) */
-export const COMET3_DUST_FROM = 2.5;
+export const COMET3_DUST_FROM = 1.6; // 2.5 → 1.6(사용자 폴드 피드백: 시작 지점이 머리보다 너무 앞)
 export const COMET3_DUST_TO = 6;
 export const COMET3_DUST_SPREAD = 0.8;
 export const COMET3_DUST_ALPHA = 0.35;

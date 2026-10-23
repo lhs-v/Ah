@@ -29,7 +29,7 @@ export const SAT_ORBIT_DATASET_MS = 140000;
 export const COMET_FLOW_MS = 4800;
 /** 혜성 v3 시안(`?comet=v3` — "그 별이 움직이는 느낌") — 스쳐 가는 먼지 한 알의 수명: 머리 앞에서 나서 꼬리 쪽으로 빠르게 지나가며 사라진다
  *  (워프 스타필드 — 주변이 뒤로 스치면 고정된 점도 앞으로 간다고 느낀다). 움직임 줄이기면 먼지 없음. */
-export const COMET_DUST_PASS_MS = 900;
+export const COMET_DUST_PASS_MS = 750; // 900 → 750(사용자 폴드 피드백: 지나가는 주기를 조금 줄임)
 /** 혜성 v3 시안 — 위성 꼬리(같은 문법의 축소판) 매듭 하나가 글리프 뒤에서 끝까지 흘러가는 시간. 움직임 줄이기면 정지. */
 export const SAT_KNOT_FLOW_MS = 1600;
 /** 별 떨림(scintillation — 스펙 §4.2 별, 계산 scintillation.ts): 사인 세 개의 평균 — 주기 범위 셋(별마다 id 해시로 한 값씩, 범위가 겹치지 않아
