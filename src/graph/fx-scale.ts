@@ -68,8 +68,8 @@ export function spikeTier(v: number, th: { long: number; short: number }): Spike
   return v >= th.long ? "long" : v >= th.short ? "short" : null;
 }
 
-// ── 별 = 점광원(PSF) 시안 `?stars=light`(사용자 2026-10-23 "별이 PPT 원 같다 · 빛살·위성·코마가 다 어색하다") ─────────────
-// 별을 가장자리 또렷한 불투명 원이 아니라 세 겹의 빛으로: ① 코어(흰빛 — hue를 흰색 쪽으로) ② 중간 번짐(hue, 채도 ↓, 가우시안) ③ 바깥 번짐(hue).
+// ── 별 = 점광원(PSF — 별 빛 정식, 스펙 §4.2 별 · §7.1 R24. 사용자 진단 "별이 도형이라 모든 연출이 어색했다") ─────────────
+// 별을 가장자리 또렷한 불투명 원이 아니라 세 겹의 빛으로(렌더 src/app/graph/star-render.ts): ① 코어(흰빛 — hue를 흰색 쪽으로) ② 중간 번짐(hue, 채도 ↓, 가우시안) ③ 바깥 번짐(hue).
 // 전부 lighter · stroke 없음. 인용 수(지금 반지름 r)는 코어가 아니라 ②③의 반경·알파에 — 코어는 r × CORE_R에 화면 상한 CORE_MAX_PX.
 // 세 겹은 (색별) 아틀라스 한 장(가로 3칸 × LIGHT_SPRITE_PX)에 굽고 칸마다 drawImage(스케일·알파)만 — 매 프레임 그라데이션 없음.
 /** 아틀라스 한 칸 한 변(텍스처 px). */
@@ -78,16 +78,16 @@ export const LIGHT_SPRITE_PX = 96;
 export const LIGHT_CORE_FLAT = 0.5;
 export const LIGHT_MID_SIGMA = 0.4;
 export const LIGHT_STOPS = 8;
-/** ① 코어 — 반지름 = r × CORE_R(화면 상한 CORE_MAX_PX CSS px) · hue를 흰색 쪽으로 CORE_WHITE(nebula towardWhite) · 알파 1.
- *  폴드 피드백(10-23 "코어가 전부 흰색이라 앵커 구분이 약하다"): 0.35 → 0.45 · 4 → 5px · 흰 쪽 0.7 → 0.45(앵커 색이 코어에서도 읽히게). */
+/** ① 코어 — 반지름 = r × CORE_R(화면 상한 CORE_MAX_PX CSS px) · hue를 흰색 쪽으로 CORE_WHITE(light-color towardWhite) · 알파 1.
+ *  흰 쪽을 절반 아래로 둔다 — 코어가 전부 흰색이면 앵커 구분이 약하다(앵커 색이 코어에서도 읽히게). */
 export const LIGHT_CORE_R = 0.45;
 export const LIGHT_CORE_MAX_PX = 5;
 export const LIGHT_CORE_WHITE = 0.45;
-/** ② 중간 번짐 — 반지름 = r × MID_R · 채도 × MID_SAT(0.7 → 0.85, 같은 피드백) · 가우시안 알파 MID_ALPHA → 0. */
+/** ② 중간 번짐 — 반지름 = r × MID_R · 채도 × MID_SAT(light-color nebulaTint) · 가우시안 알파 MID_ALPHA → 0. */
 export const LIGHT_MID_R = 1.2;
 export const LIGHT_MID_SAT = 0.85;
 export const LIGHT_MID_ALPHA = 0.55;
-/** 잔여(회색) 별은 첫 시안 값 그대로 — 코어 반지름 · 상한 · 흰 쪽 · 중간 채도(회색은 흰 쪽을 줄여도 앵커 구분이 생기지 않는다). */
+/** 잔여(회색) 별 — 코어를 조금 작게·더 희게(회색은 흰 쪽을 줄여도 앵커 구분이 생기지 않는다): 코어 반지름 · 상한 · 흰 쪽 · 중간 채도. */
 export const LIGHT_RESIDUAL_CORE_R = 0.35;
 export const LIGHT_RESIDUAL_CORE_MAX_PX = 4;
 export const LIGHT_RESIDUAL_CORE_WHITE = 0.7;
@@ -105,27 +105,25 @@ export function lightSpread(r: number): number {
   const k = Math.min(1, Math.max(0, (r - LIGHT_R_MIN) / (LIGHT_R_MAX - LIGHT_R_MIN)));
   return LIGHT_SPREAD_FLOOR + (1 - LIGHT_SPREAD_FLOOR) * k;
 }
-/** 배경 — 캔버스 clear 색 = --bg에 앵커 팔레트의 가장 차가운 hue(nebula coldestHue)를 이 비율로 섞은 아주 어두운 남색. */
+/** 배경 — 캔버스 clear 색 = --bg에 앵커 팔레트의 가장 차가운 hue(light-color coldestHue)를 이 비율로 섞은 아주 어두운 남색. */
 export const LIGHT_SKY_TINT = 0.04;
 /** 선택 링(가장자리가 없으니 선택만 테두리) — ② 반경에 --text · 폭(CSS px) · 알파. */
 export const LIGHT_SELECT_RING_W = 1;
 export const LIGHT_SELECT_RING_ALPHA = 0.8;
-/** 빛살 — 중심 폭 = 코어 반지름 × SPIKE_W · 길이 = ③ 반경 × 긴 것/짧은 것 · 가로 막대 스프라이트(텍스처 px — 길이 · 높이, 세로로 한 번 더 돌려 `+`). */
-//   폴드 피드백(10-23 "빛살이 너무 길다"): 길이 ×2.0/×1.3 → ×0.9/×0.6 · 폭 코어 ×0.5 → ×0.4 · 중심 알파 0.55 → 0.45(LIGHT_SPIKE_ALPHA — 기존 SPIKE_ALPHA와 별개).
+/** 빛살(밝은 별 — 문턱 spikeThresholds) — 중심 폭 = 코어 반지름 × SPIKE_W · 길이 = ③ 반경 × 긴 것/짧은 것(③ 밖으로 조금만 — 길면 도형으로 읽힌다) ·
+ *  중심 알파 · 가로 막대 스프라이트(텍스처 px — 길이 · 높이, 세로로 한 번 더 돌려 `+`). */
 export const LIGHT_SPIKE_W = 0.4;
 export const LIGHT_SPIKE_LEN_LONG = 0.9;
 export const LIGHT_SPIKE_LEN_SHORT = 0.6;
 export const LIGHT_SPIKE_ALPHA = 0.45;
 export const LIGHT_SPIKE_SPRITE_W = 128;
 export const LIGHT_SPIKE_SPRITE_H = 16;
-/** 코마 — 별도 중심 원 없이 ①을 × CORE_MUL · ②를 × MID_MUL · ③을 × OUTER_MUL(숨은 그대로). 혜성 별에는 빛살을 붙이지 않는다.
- *  폴드 피드백(10-23 "혜성이 안 보인다"): 1.5 → 1.8 · 1.4 → 1.6 · ③ ×1.3 추가 → 2차("과하다, 꼬깔콘 씌워 놓은 것 같다"): 1.3 · 1.3 · 1.15. */
+/** 코마 — 별도 중심 원 없이 그 별의 ①을 × CORE_MUL · ②를 × MID_MUL · ③을 × OUTER_MUL(정원, 숨은 ①② 알파). 혜성 별에는 빛살을 붙이지 않는다.
+ *  "앞부터 혜성"은 코마를 늘리지 않고 꼬리 첫 점들의 크기(SMEAR_R0·HEAD0)가 낸다(중심 기준으로 늘린 타원은 어긋나 보였다). */
 export const LIGHT_COMA_CORE_MUL = 1.3;
 export const LIGHT_COMA_MID_MUL = 1.3;
 export const LIGHT_COMA_OUTER_MUL = 1.15;
-// (5차의 늘린 코마 겹 LIGHT_COMA_OUT_ROUND·_OUT_STRETCH·_MID_STRETCH는 6차 피드백 "중심 기준으로 꼬리 타원을 넣어서 잘못 맞춘 것 같다"로 걷었다 —
-//  코마는 정원 ②×MID_MUL·③×OUTER_MUL·코어×CORE_MUL만, "앞부터 혜성"은 꼬리 첫 점들의 크기(SMEAR_R0·HEAD0)가 낸다.)
-/** 활꼴(bow — 코마 앞 외피): 꼭짓점 = 코어 앞 ② 반경 × DIST · 곡률 반지름 ② × R · ±DEG · 선폭 W(CSS px) · 알파(6차 0.18 → 0.12) · hue 그대로 · lighter.
+/** 활꼴(bow — 코마 앞 외피): 꼭짓점 = 코어 앞 ② 반경 × DIST · 곡률 반지름 ② × R · ±DEG · 선폭 W(CSS px) · 알파 · hue 그대로 · lighter.
  *  숨(breath ±COMET_BREATH_AMP)과 함께 알파가 (breath − 1) × BREATH만큼(±20%). */
 export const LIGHT_BOW_DIST = 1.1;
 export const LIGHT_BOW_R = 1.3;
@@ -133,19 +131,19 @@ export const LIGHT_BOW_DEG = 70;
 export const LIGHT_BOW_W = 1;
 export const LIGHT_BOW_ALPHA = 0.12;
 export const LIGHT_BOW_BREATH = 2;
-/** 이온 꼬리 번짐 알파 배율(머리가 주인공이 되게 — 5차 피드백). */
+/** 이온 꼬리 번짐 알파 배율(머리가 주인공이 되게). */
 export const LIGHT_COMET_ION_ALPHA_MUL = 0.8;
 /** 먼지 입자가 머무는 먼지 꼬리 폭 = ③ 반경 × 이 값(입자 흩뿌림·휨의 기준 폭). */
 export const LIGHT_COMET_DUST_WIDTH = 0.7;
-/** 먼지 입자 수 하한(기존 COMET_DUST_MIN 4 대신 — 2차 피드백 "과하다"). */
+/** 먼지 입자 수 하한(혜성당 — + COMET_DUST_SPEED × 정규화 속도). */
 export const LIGHT_COMET_DUST_MIN = 3;
-// ── 혜성 꼬리 번짐(smear — 2차 피드백 "꼬깔콘": 직선 가장자리의 삼각 그라데이션 띠가 원뿔로 읽혔다) ───────────────────────
-// 띠 스프라이트 대신 별의 ③ 바깥 번짐 스프라이트(같은 hue)를 꼬리 방향으로 등간격 N개 겹쳐 찍는다(lighter). 점 i(0 = 머리), t = i/N:
+// ── 혜성 꼬리 번짐(smear — 렌더 src/app/graph/comet-render.ts) ──────────────────────────────────────────
+// 직선 가장자리의 삼각 그라데이션 띠는 원뿔("꼬깔콘")으로 읽혔다 — 띠 대신 별의 ③ 바깥 번짐 칸(같은 hue)을 꼬리 방향으로 등간격 N개 겹쳐 찍는다(lighter). 점 i(0 = 머리), t = i/N:
 // 반지름 = ③ 반경 × (R0 − R_SLOPE·t) · 알파 = ALPHA × (1 − t)². 각 점은 수직으로 ③ 반경 × WOBBLE × sin(i × WOBBLE_STEP + id 해시)만큼
 // 흔든다(직선 가장자리 없이 와이어리하게 — 해시 고정, 애니메이션 아님). 먼지 꼬리 = 같은 방식 DUST_N개 · 반지름 × DUST_R · 알파 × DUST_ALPHA ·
 // 길이 × DUST_LEN, 끝으로 갈수록 배경 회전 방향으로 휜다(12° 벌어짐 유지). 머리에서 겹친 알파 합(이온 + 먼지)이 CAP을 넘지 않게 계수를 줄인다(smearScale).
 export const LIGHT_COMET_SMEAR_N = 14;
-// 6차 피드백("앞부터 혜성"을 꼬리 첫 점 크기로): 반지름 ③ × 0.7 → 0.15(머리 → 끝) 대신 ③ × 1.0 → 0.25.
+// 반지름 ③ × 1.0 → 0.25(머리 → 끝) — 첫 점이 별 번짐만큼 커서 "앞부터 혜성"으로 읽힌다.
 export const LIGHT_COMET_SMEAR_R0 = 1;
 export const LIGHT_COMET_SMEAR_R_SLOPE = 0.75;
 export const LIGHT_COMET_SMEAR_ALPHA = 0.1;
@@ -157,13 +155,12 @@ export const LIGHT_COMET_SMEAR_DUST_ALPHA = 0.3;
 export const LIGHT_COMET_SMEAR_DUST_LEN = 0.7;
 export const LIGHT_COMET_SMEAR_CAP = 0.25;
 
-// 3차 피드백("혜성이 성운 같아서 어느 별의 혜성인지 구분이 안 된다 — 움직이는 착시"): 점들이 머리 → 끝으로 흐른다(motion COMET_FLOW_MS 한 바퀴 —
+// 흐름(어느 별의 혜성인지 읽히게 — 움직이는 착시): 점들이 머리 → 끝으로 흐른다(motion COMET_FLOW_MS 한 바퀴 —
 //   점 i의 t = (i/N + 흐름 위상) mod 1, 알파·반지름은 t 기준이라 끝에서 사라지고 머리에서 새로 난다. 새로 나는 점은 점 간격 FADE_IN만큼 페이드인).
-//   머리 결속: t = 0 자리 = 별 중심에서 ③ 반경 × HEAD0(별 번짐과 겹쳐 붙어 보이게) · 머리 쪽 HEAD_N 점 간격 동안 알파 × HEAD_BOOST에서 1로(머리가 가장 밝다).
-//   먼지 축소(넓은 안개가 성운처럼 읽혔다): 알파 ×0.5 → ×0.3 · 반지름 ×1.4 → ×1.1 · 이온 반지름 계수 R0 0.9 → 0.7(더 가늘게, 길이는 그대로).
-// 4차 피드백("꼬리를 조금 줄이고"): 꼬리 길이 × LEN_MUL. (4차의 타원 늘림 LIGHT_COMET_STRETCH_*는 6차 피드백 "타원은 아니다"로 걷었다 — 점은 정원.)
+//   머리 결속: t = 0 자리 = 별 중심에서 ③ 반경 × HEAD0(별 번짐 안에서 시작해 번짐이 자연히 꼬리로 흘러나간다) · 머리 쪽 HEAD_N 점 간격 동안
+//   알파 × HEAD_BOOST에서 1로(머리가 가장 밝다). 먼지는 좁고 옅게(넓은 안개는 성운처럼 읽힌다). 점은 정원(늘린 타원은 어긋나 보였다).
+/** 꼬리 길이 배율(COMET_ION_LEN_* 길이에 곱한다). */
 export const LIGHT_COMET_LEN_MUL = 0.7;
-// 6차 피드백: 별 번짐 안(③ × 0.5)에서 시작해 번짐이 자연히 꼬리로 흘러나가는 눈물방울(5차 1.2 → 0.5).
 export const LIGHT_COMET_SMEAR_HEAD0 = 0.5;
 export const LIGHT_COMET_SMEAR_HEAD_BOOST = 1.3;
 export const LIGHT_COMET_SMEAR_HEAD_N = 2.5;
@@ -205,9 +202,8 @@ export function smearScale(at: number, ...sets: readonly (readonly SmearDot[])[]
   const s = sets.reduce((acc, d) => acc + smearHeadSum(d, at), 0);
   return s > LIGHT_COMET_SMEAR_CAP ? LIGHT_COMET_SMEAR_CAP / s : 1;
 }
-/** 별자리 — 직선 한 번 · 폭(CSS px) · --muted 알파 + 그 아래 아주 옅은 빛 한 겹(폭 GLOW_W CSS px · 알파 GLOW_ALPHA · lighter — 광택 실, 지난 굵은 후광 2패스와 다름).
- *  별자리 별 ② 알파 × MID_MUL · ③ × OUTER_MUL · ① 반지름 × CORE_MUL(밝아져서 읽힌다).
- *  폴드 피드백(10-23 "별자리 선과 별을 더 강조"): 선 0.75 → 1px · 0.45 → 0.6 · 빛 한 겹 추가 · ② ×1.6 → ×2.0 · ① ×1.0 → ×1.3. */
+/** 별자리 — 직선 한 번 · 폭(CSS px) · --muted 알파 + 그 아래 아주 옅은 빛 한 겹(폭 GLOW_W CSS px · 알파 GLOW_ALPHA · lighter — 광택 실).
+ *  별자리 별은 별 쪽이 밝아져서 읽힌다 — ② 알파 × MID_MUL · ③ × OUTER_MUL · ① 반지름 × CORE_MUL. */
 export const LIGHT_CST_LINE_W = 1;
 export const LIGHT_CST_LINE_ALPHA = 0.6;
 export const LIGHT_CST_GLOW_W = 3;
@@ -215,18 +211,18 @@ export const LIGHT_CST_GLOW_ALPHA = 0.08;
 export const LIGHT_CST_MID_MUL = 2;
 export const LIGHT_CST_OUTER_MUL = 1.4;
 export const LIGHT_CST_CORE_MUL = 1.3;
-/** 떨림(scintillation) — 모든 별. s ∈ [−1, 1] = 사인 세 개의 평균(motion scintOf·scintAt — 2.2~3.8s · 4.5~7.5s · 9~15s, 느리고 불규칙).
- *  알파는 곱이 아니라 기준을 낮춰 흔든다(1을 넘지 않게): ① 코어 알파 = 1 − CORE_A·(1 − s)/2 · ② 알파 = 기준(≤ 1/(1 + MID)) × (1 + MID·s).
- *  코어 반지름·③은 흔들지 않는다. 별자리 별은 _CST 값. 움직임 줄이기면 없음.
- *  6차 피드백("별 같은 깜박임이 아니다, 주기가 빠르다"): 코어 0.75~1.0 → 0.85~1.0(별자리 0.60 → 0.75~1.0) · 반지름 ±12% → 0 · ② ±25% → ±18%(별자리 ±40% → ±30%). */
+/** 떨림(scintillation) — 모든 별. s ∈ [−1, 1] = 사인 세 개의 평균(scintillation.ts scintOf·scintAt — 주기 motion TWINKLE_* 2.2~3.8s · 4.5~7.5s ·
+ *  9~15s, 느리고 불규칙 — 전구처럼 빠르고 규칙적이면 별 같지 않다). 알파는 곱이 아니라 기준을 낮춰 흔든다(1을 넘지 않게):
+ *  ① 코어 알파 = 1 − CORE_A·(1 − s)/2(0.85~1.0, 별자리 0.75~1.0) · ② 알파 = 기준(≤ 1/(1 + MID)) × (1 + MID·s).
+ *  코어 반지름·③은 흔들지 않는다. 별자리 별은 _CST 값. 움직임 줄이기면 없음. */
 export const LIGHT_TWINKLE_CORE_A = 0.15;
 export const LIGHT_TWINKLE_MID = 0.18;
 export const LIGHT_TWINKLE_CORE_A_CST = 0.25;
 export const LIGHT_TWINKLE_MID_CST = 0.3;
-/** 글린트(드문 반짝 — 주기 motion GLINT_*, 지속 GLINT_MS, 반파 g ∈ [0, 1]): 코어 알파 → 1 · ② 알파 × (1 + (MID_A − 1)·g) · ② 반지름 × (1 + (MID_R − 1)·g).
- *  6차 피드백: 코어 반지름 ×1.6 · ② 반지름 ×1.8 → ② 알파 ×1.5 · ② 반지름 ×1.15(코어 반지름은 그대로). */
+/** 글린트(드문 반짝 — 주기 motion GLINT_*, 지속 GLINT_MS, 반파 g ∈ [0, 1]): 코어 알파 → 1 · ② 알파 × (1 + (MID_A − 1)·g) · ② 반지름 × (1 + (MID_R − 1)·g)
+ *  (코어 반지름은 그대로 — 크기가 부푸는 반짝은 별 같지 않다). */
 export const LIGHT_GLINT_MID_A = 1.5;
-/** 글린트하는 별의 몫(id 해시 — motion Scint.glintPick < 이 값). 별자리 별은 몫과 무관하게 모두. 214개 × 0.2 ÷ 평균 약 42s ≈ 초당 1개. */
+/** 글린트하는 별의 몫(id 해시 — scintillation.ts Scint.glintPick < 이 값). 별자리 별은 몫과 무관하게 모두. 214개 × 0.2 ÷ 평균 약 42s ≈ 초당 1개. */
 export const LIGHT_GLINT_SHARE = 0.2;
 export const LIGHT_GLINT_MID_R = 1.15;
 

@@ -10,7 +10,7 @@ import { FS_BADGE } from "@/app/home/home-scale";
 export default function ViewportLine() {
   const [text, setText] = useState<string>("");
   useEffect(() => {
-    // 진단(시안 ?stars=light 깜박임 — 2026-10-23): 움직임 줄이기(prefers-reduced-motion)면 지도 연출(깜박임·흐름·공전)이 전부 멈춘다 —
+    // 진단(지도 별 떨림 — 2026-10-23): 움직임 줄이기(prefers-reduced-motion)면 지도 연출(떨림·흐름·공전)이 전부 멈춘다 —
     //   폴드 Android "애니메이션 제거" 설정이면 WebView가 reduce를 보고할 수 있어 여기서 읽게 한다.
     const read = () => {
       const reduced = !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;

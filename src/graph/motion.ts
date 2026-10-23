@@ -22,21 +22,21 @@ export const BG_ROT_RATE = ((0.8 * Math.PI) / 180) / 1000;
 export const SCENE_ROT_RATE = ((2 * Math.PI) / 180) / 60000;
 /** 위성 공전 한 바퀴. (카메라 이동은 호 이동 LONG — 옛 직선 800ms 상수는 걷었다.) */
 export const ORBIT_PERIOD_MS = 60000;
-/** 별 = 점광원 시안(`?stars=light`) 위성 궤도 주기 — 중간 궤도(HF 모델, 반대 방향) · 바깥 궤도(HF 데이터셋). 레포(안쪽)는 ORBIT_PERIOD_MS 규칙 그대로. */
+/** 위성 종류별 궤도 주기(스펙 §4.2 위성) — 중간 궤도(HF 모델, 반대 방향) · 바깥 궤도(HF 데이터셋). 레포(안쪽)는 ORBIT_PERIOD_MS 규칙(스타 속도) 그대로. */
 export const SAT_ORBIT_MODEL_MS = 90000;
 export const SAT_ORBIT_DATASET_MS = 140000;
-/** 별 = 점광원 시안 혜성 꼬리 흐름 — 번짐 점들이 머리 → 끝으로 한 바퀴 도는 시간(점 간격 하나 = 이 값 / N). 움직임 줄이기면 정지. */
+/** 혜성 꼬리 흐름(스펙 §4.2 혜성) — 번짐 점들이 머리 → 끝으로 한 바퀴 도는 시간(점 간격 하나 = 이 값 / N). 움직임 줄이기면 정지. */
 export const COMET_FLOW_MS = 4800;
-/** 별 = 점광원 시안 떨림(scintillation): 사인 세 개의 평균 — 주기 범위 셋(별마다 id 해시로 한 값씩, 범위가 겹치지 않아 합이 비주기적).
- *  6차 피드백("별 같은 깜박임이 아니다, 주기가 빠르다" — 전구 같았다): 0.9~1.6s + 2.5~4.5s → 2.2~3.8s · 4.5~7.5s · 9~15s(느리고 불규칙). */
+/** 별 떨림(scintillation — 스펙 §4.2 별, 계산 scintillation.ts): 사인 세 개의 평균 — 주기 범위 셋(별마다 id 해시로 한 값씩, 범위가 겹치지 않아
+ *  합이 비주기적). 느리고 불규칙하게 — 빠르고 규칙적이면 별이 아니라 전구 같다. */
 export const TWINKLE_A_MIN_MS = 2200;
 export const TWINKLE_A_MAX_MS = 3800;
 export const TWINKLE_B_MIN_MS = 4500;
 export const TWINKLE_B_MAX_MS = 7500;
 export const TWINKLE_C_MIN_MS = 9000;
 export const TWINKLE_C_MAX_MS = 15000;
-/** 글린트(드문 반짝) — 별마다 이 주기 범위에 한 번(id 해시), 지속 GLINT_MS(부드러운 반파). 별자리 별은 CST 범위.
- *  6차 피드백: 6~14s·160ms → 25~60s·420ms(별 214개면 화면 전체 초당 1개 미만), 별자리 별 3~6s → 10~20s. */
+/** 글린트(드문 반짝) — 별마다 이 주기 범위에 한 번(id 해시), 지속 GLINT_MS(부드러운 반파). 별자리 별은 CST 범위(더 자주).
+ *  글린트하는 별은 20%(fx-scale LIGHT_GLINT_SHARE)라 별 214개면 화면 전체 초당 1개 안팎. */
 export const GLINT_MIN_MS = 25000;
 export const GLINT_MAX_MS = 60000;
 export const GLINT_CST_MIN_MS = 10000;

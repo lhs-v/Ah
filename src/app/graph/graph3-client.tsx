@@ -2438,7 +2438,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     return 1 + COMET_BREATH_AMP * Math.sin((2 * Math.PI * now) / (MOTION.LONG * COMET_BREATH_LONGS) + phase);
   };
   const drawCometTails = (ctx: CanvasRenderingContext2D) => {
-    cometTailDirRef.current.clear(); // 이 프레임 꼬리 방향(눈물방울 코마가 읽는다) — 아래에서 다시 채운다
+    cometTailDirRef.current.clear(); // 이 프레임 꼬리 방향(코마 활꼴이 읽는다) — 아래에서 다시 채운다
     if (comets.ids.size === 0) return;
     const T = ctx.getTransform();
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;

@@ -140,9 +140,9 @@ export function satOrbitPhase(nowMs: number, periodMs: number): number {
   return ((nowMs % periodMs) / periodMs) * Math.PI * 2;
 }
 
-// ── 시안 `?stars=light` 위성: 모양·색·글린트·꼬리는 기존 그대로, 종류마다 궤도와 주기만 다르게 ─────────────
-// 사용자 2026-10-23 "레포와 데이터셋이 같이 도니까 이상하다" → 1차 시안은 빛점으로 바꿨으나 3차 피드백 "위성은 기존 방식이 좋았다(반사광 깜박임 포함)" —
-// 글리프로 되돌리고 갈림만 남긴다: 레포 = 안쪽 궤도(주기 = satOrbitPeriodMs 스타 속도 규칙) · 모델 = 중간 궤도(90s, 반대 방향) · 데이터셋 = 바깥 궤도(140s).
+// ── 종류별 궤도(별 빛 정식 — 스펙 §4.2 위성, 렌더 satellite-render.ts): 모양·글린트·꼬리는 그대로, 종류마다 궤도와 주기가 다르다 ─────────────
+// 사용자 2026-10-23 "레포와 데이터셋이 같이 도니까 이상하다" · 위성은 글리프(반사광 포함)로 남긴다: 레포 = 안쪽 궤도(주기 = satOrbitPeriodMs 스타 속도 규칙) ·
+// 모델 = 중간 궤도(90s, 반대 방향) · 데이터셋 = 바깥 궤도(140s).
 // 궤도는 서로 안 겹치는 띠(satLaneOrbits): 노드 edge + SAT_ORBIT_GAP_PX 뒤로 레포 띠 → 모델 띠 → 데이터셋 띠, 띠 사이 SAT_LIGHT_LANE_GAP_PX.
 // 없는 종류도 자리를 비워 둔다(모델만 있어도 중간 궤도 — 자리 = 종류). 원경 축소는 satRadius(farShrink) — 피벗 이하에서 띠 간격도 별과 같이 준다.
 export type SatKind = "repo" | "model" | "dataset";
@@ -156,10 +156,10 @@ export const SAT_LIGHT_DIR: Record<SatKind, 1 | -1> = { repo: 1, model: -1, data
 export const SAT_LIGHT_PERIOD_MS: Record<Exclude<SatKind, "repo">, number> = { model: SAT_ORBIT_MODEL_MS, dataset: SAT_ORBIT_DATASET_MS };
 /** 궤도 띠 사이 간격(CSS px — 피벗 이상 화면 고정, 이하 별과 같이 축소). */
 export const SAT_LIGHT_LANE_GAP_PX = 2;
-// 4차 피드백("위성이 별과 헷갈린다") — "별 주위를 도는 작은 것"으로 읽히게:
+// 별과 헷갈리지 않게 — "별 주위를 도는 작은 것"으로 읽히게:
 /** 글리프 크기 배율(기준 반경 × — 궤도 띠도 같은 배율로 쌓는다). */
 export const SAT_LIGHT_GLYPH_MUL = 0.8;
-/** 글리프 색 = SAT_COLOR를 --muted 쪽으로 이 비율 섞은 차가운 회색(nebula mixHex — 새 색 아님). 흰 꼬리·글린트는 그대로. */
+/** 글리프 색 = SAT_COLOR를 --muted 쪽으로 이 비율 섞은 차가운 회색(light-color mixHex — 새 색 아님). 흰 꼬리·글린트는 그대로. */
 export const SAT_LIGHT_INK_MUTED = 0.3;
 /** 궤도선 — 호스트 별 둘레 궤도 반지름의 점선 원: SAT_COLOR 알파 · 선폭(CSS px, 화면 고정) · 점선(CSS px — 칸, 틈). 피벗 배율(SAT_ZOOM_PIVOT) 이상에서만. */
 export const SAT_LIGHT_ORBIT_LINE_ALPHA = 0.12;
