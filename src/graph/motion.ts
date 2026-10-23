@@ -28,6 +28,8 @@ export const CAMERA_LEGACY_MS = 800;
 export const ORBIT_PERIOD_MS = 60000;
 /** 별자리 그리기 — 별 하나당 최소 간격. */
 export const TOUR_STEP_MIN_MS = 40;
+/** 관측 기록 순회 판정 틱(유휴·머묾 검사 주기 — 화면 전이가 아니라 판정 해상도). */
+export const TOUR_TICK_MS = 200;
 
 /** cubic-bezier(x1,y1,x2,y2) — CSS와 같은 곡선. x(t)=u를 뉴턴 몇 번으로 풀고 y(t)를 낸다(프레임당 수십 회 호출이라 충분히 싸다). */
 function cubicBezier(x1: number, y1: number, x2: number, y2: number): (u: number) => number {

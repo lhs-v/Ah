@@ -12,3 +12,7 @@ export const COMET_RGB = "255,240,200";
 
 /** 혜성색 + 알파. 지도 꼬리 그라데이션·범례 견본·카드 🔥가 모두 이 함수를 통과한다. */
 export const cometColor = (alpha: number): string => `rgba(${COMET_RGB},${alpha})`;
+
+/** 혜성 파티클 꼬리(지도 UX §4.2 — fx cometParticles): 갓 난 파티클의 알파(나이에 따라 0까지 선형) · 혜성 레이어 잔상 유지율(프레임당). */
+export const COMET_PARTICLE_ALPHA = 0.55;
+export const COMET_TRAIL_KEEP = 0.85;

@@ -58,7 +58,10 @@ export function satRepoBaseRad(stars: number): number {
  *  모든 배율에서 그대로 보존된다(가산형이면 고배율에서 크기 차가 눌린다).
  *  ⚠ 구 `sat.rad / globalScale`은 전 구간 화면 상수라 확대해도 위성이 1픽셀도 커지지 않았다.
  *  호출 게이트는 globalScale ≥ 0.5(graph3-client 위성 블록). */
-export function satRadius(baseRad: number, globalScale: number): number {
+export function satRadius(baseRad: number, globalScale: number, farShrink = false): number {
+  // 원경 축소(지도 UX §4.2 위성 — 위 SAT_ZOOM_PIVOT 주석의 미해결): farShrink면 피벗 이하에서도 그래프 단위로 고정해
+  //   별과 같은 배율로 줄어든다(화면 반경 = baseRad × gs/피벗). 피벗 이상은 종전과 같은 값(baseRad/피벗)이라 피벗에서 연속.
+  if (farShrink) return baseRad / SAT_ZOOM_PIVOT;
   return baseRad / Math.min(globalScale, SAT_ZOOM_PIVOT);
 }
 
@@ -76,8 +79,8 @@ export function satRingLineWidth(radGraphUnits: number, globalScale: number): nu
  *  ⚠ 한때 모든 모양에 윤곽 원 공식(rad + 선폭/2 = 최대 1.15×rad)을 썼는데, 그것으로는 사각 모서리를
  *  덮지 못해 배율 3.12 이상에서 모서리가 traceOn 링을 파고들었다(12.8 이상에서는 노드까지).
  *  망라 검사: SAT_SHAPE에 모양이 추가되면 여기서 타입 오류가 나 발자국을 선언하게 강제한다. */
-function satOuterExtent(shape: SatShape, baseRad: number, globalScale: number): number {
-  const rad = satRadius(baseRad, globalScale);
+function satOuterExtent(shape: SatShape, baseRad: number, globalScale: number, farShrink = false): number {
+  const rad = satRadius(baseRad, globalScale, farShrink);
   switch (shape) {
     case "disc": // ctx.arc(rad) + fill() — 채움뿐이라 끝이 곧 반경
       return rad;
@@ -102,8 +105,15 @@ export function satOrbit(
   nodeRad: number,
   sats: readonly { shape: SatShape; rad: number }[],
   globalScale: number,
+  farShrink = false,
 ): number {
   let maxExtent = 0;
-  for (const s of sats) maxExtent = Math.max(maxExtent, satOuterExtent(s.shape, s.rad, globalScale));
-  return nodeRad + maxExtent + SAT_ORBIT_GAP_PX / globalScale;
+  for (const s of sats) maxExtent = Math.max(maxExtent, satOuterExtent(s.shape, s.rad, globalScale, farShrink));
+  // 원경 축소면 간격도 별과 같이 줄인다(피벗 이하에서 화면 고정 간격이면 작아진 위성이 노드에서 떠 보인다).
+  return nodeRad + maxExtent + SAT_ORBIT_GAP_PX / (farShrink ? Math.max(globalScale, SAT_ZOOM_PIVOT) : globalScale);
+}
+
+/** 공전 위상(지도 UX §4.2 — fx orbit): 한 바퀴 periodMs, 시작 위상은 호출측의 id 해시. 반환 = 더할 각(rad). */
+export function satOrbitPhase(nowMs: number, periodMs: number): number {
+  return ((nowMs % periodMs) / periodMs) * Math.PI * 2;
 }

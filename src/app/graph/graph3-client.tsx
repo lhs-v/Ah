@@ -26,7 +26,7 @@ import {
 } from "@/graph/journal-lens";
 import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import {
-  MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, CAMERA_LEGACY_MS, ORBIT_PERIOD_MS, TOUR_STEP_MIN_MS,
+  MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, CAMERA_LEGACY_MS, ORBIT_PERIOD_MS, TOUR_STEP_MIN_MS, TOUR_TICK_MS,
   EASE_STANDARD, EASE_STANDARD_CSS, fxOf, type FxPreset,
 } from "@/graph/motion";
 import { authorLabel } from "@/graph/authors-format";
@@ -41,9 +41,10 @@ import {
   satRadius,
   satRingLineWidth,
   satOrbit,
+  satOrbitPhase,
   type SatShape,
 } from "./satellite-encoding";
-import { cometColor } from "./comet-color";
+import { cometColor, COMET_PARTICLE_ALPHA, COMET_TRAIL_KEEP } from "./comet-color";
 import { topAreaLabels, showsAreaKey, areaCountsFromNodes, type AreaCount } from "@/graph/area-legend";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette"; // 순수 상수(클라 번들 안전 — 잔여 키·이름·색 한 벌)
 import type { ClusterPole } from "@/graph/anchor-cluster";
@@ -112,6 +113,17 @@ function RecordRow({ s, onMap, out, dur, reduced, onClick, journalHref: href }: 
     </div>
   );
 }
+/** 위성 반사광 점 버퍼(fx orbit) — 프레임마다 비우고 재사용(핫패스 할당 방지). */
+const satGlints: { x: number; y: number }[] = [];
+/** 후광 스프라이트 해상도(오프스크린 캔버스 한 변, device px) — 앵커 hue별 1장. */
+const HALO_SPRITE = 64;
+/** 혜성 파티클 총량 상한(§4.3 — 폴드 60fps 예산). */
+const COMET_PARTICLE_CAP = 400;
+/** 혜성 파티클 색(알파는 globalAlpha로) — comet-color 단일 원천, 루프 밖 1회. */
+const COMET_FULL = cometColor(1);
+/** 배경 별가루 타일 한 변(CSS px — 렌더 텍스처 크기, 레이아웃 치수 아님) · 층당 점 수(2층 = 300). */
+const DUST_TILE = 512;
+const DUST_PER_LAYER = 150;
 /** "내 시간" 링 굵기(화면 px) = 일지 두루마리 별 획(journal-ui STROKE = FS_BADGE/8) — 실선 = 짚은 세션의 별, 점선 = 그 세션이 다시 본 별. */
 const LENS_STROKE = FS_BADGE / 8;
 
@@ -1087,6 +1099,37 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     animUntilRef.current = Math.max(animUntilRef.current, now + dimDur);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dimOn]);
+  // ── 연출(fx, 지도 UX §4.2) 재료 ──
+  // 내 하늘: 열어 본·노트 있는 별(일지 렌즈) — 하이라이트는 노드의 highlightCount로 따로 본다.
+  const mySky = useMemo(() => new Set(lens.touched ?? []), [lens]);
+  // 회절 스파이크 문턱: 보이는 논문의 영향력 인용 상위 5%(그 값 이상). 0편이면 스파이크 없음.
+  const spikeMin = useMemo(() => {
+    const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active");
+    const v = papers.map((n) => n.influentialCitationCount ?? 0).filter((x) => x > 0).sort((a, b) => b - a);
+    const k = Math.ceil(papers.length * 0.05);
+    return v.length > 0 && k > 0 ? v[Math.min(k, v.length) - 1] : Infinity;
+  }, [graph]);
+  // 후광 스프라이트 캐시 — 앵커 hue별 오프스크린 캔버스 1장(hue로 채우고 흰→투명 방사 마스크를 destination-in: 마스크 색은 화면에 안 나온다).
+  const haloCacheRef = useRef(new Map<string, HTMLCanvasElement>());
+  const haloSprite = (hue: string): HTMLCanvasElement => {
+    let c = haloCacheRef.current.get(hue);
+    if (c) return c;
+    c = document.createElement("canvas");
+    c.width = c.height = HALO_SPRITE;
+    const g = c.getContext("2d")!;
+    const h = HALO_SPRITE / 2;
+    g.fillStyle = hue;
+    g.fillRect(0, 0, HALO_SPRITE, HALO_SPRITE);
+    g.globalCompositeOperation = "destination-in";
+    const gr = g.createRadialGradient(h, h, 0, h, h, h);
+    gr.addColorStop(0, "rgba(255,255,255,1)");
+    gr.addColorStop(0.3, "rgba(255,255,255,0.5)");
+    gr.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = gr;
+    g.fillRect(0, 0, HALO_SPRITE, HALO_SPRITE);
+    haloCacheRef.current.set(hue, c);
+    return c;
+  };
   // 기록 줄 교체(§1): 직전 줄을 SHORT 동안 겹쳐 두고 위로 내보낸다(움직임 줄이기 = MICRO 페이드).
   const recordDur = mo.SHORT || mo.MICRO;
   const [recordLeaving, setRecordLeaving] = useState<LensSession | null>(null);
@@ -1118,7 +1161,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // (구 비교 모드(shift+클릭 2노드·공통 인용 뿌리 배너)는 07-17d 사용자 결정으로 폐지.)
 
   // 모드 전환 전이: {start, from} — from은 전이 시작 시 각 노드의 렌더 좌표 스냅샷. 진행 중 상호작용 잠금.
-  const modeTransitionRef = useRef<{ start: number; from: Map<string, { x: number; y: number }> } | null>(null);
+  const modeTransitionRef = useRef<{ start: number; from: Map<string, { x: number; y: number }>; delay?: Map<string, number> } | null>(null);
   const prevModeRef = useRef(mode);
   const MODE_LERP_MS = MOTION.LONG; // §4.1 모드 전환 총 시간(구 800 → LONG)
   const interactionLockedRef = useRef(false); // 전이 중 클릭·드래그·호버 잠금(프레임 루프가 갱신)
@@ -1543,7 +1586,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
       if (n.x != null && n.y != null) from.set(n.id, { x: n.x, y: n.y });
     }
-    modeTransitionRef.current = { start: performance.now(), from };
+    // fx.modeStagger(§4.2 모드 전환): 가까운 별(원점에서) 먼저 — 순위 비율로 시작을 늦추고 각 별은 LONG/2 동안 EASE_STANDARD. 총 LONG.
+    let delay: Map<string, number> | undefined;
+    if (fx.modeStagger) {
+      const ids = [...from.entries()].sort((a, b) => Math.hypot(a[1].x, a[1].y) - Math.hypot(b[1].x, b[1].y)).map(([id]) => id);
+      delay = new Map(ids.map((id, i) => [id, (i / Math.max(1, ids.length)) * (MODE_LERP_MS / 2)]));
+    }
+    modeTransitionRef.current = { start: performance.now(), from, delay };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, graph, reducedMotion]);
 
   // 카드 확장 데이터: 선택 노드의 정체·계량·자원 — 전부 G2Node에서(추가 fetch 없음).
@@ -1711,6 +1761,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const [, setRepaintTick] = useState(0);
   useEffect(() => {
     if (reducedMotion) return; // 정적 지도 — 자체 틱 없음
+    // fx(시안 A·B): 파티클·공전·흐름이 매 프레임 움직이므로 라이브러리 연속 리페인트(autoPauseRedraw=false)에 맡긴다 —
+    //   이 틱(React 리렌더로 리페인트를 일으키는 우회로)은 끈다(폴드 프레임 예산: 프레임마다 컴포넌트 리렌더를 하지 않는다).
+    if (fxPreset) return;
     let id = 0;
     const loop = () => {
       const now = performance.now();
@@ -1729,7 +1782,39 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     };
     id = window.setTimeout(loop, 50);
     return () => window.clearTimeout(id);
-  }, [reducedMotion, selected, replaying]);
+  }, [reducedMotion, selected, replaying, fxPreset]);
+
+  // 카메라 한 번 옮기기 — fx 없음 = 현행(centerAt+zoom CAMERA_LEGACY_MS 직선). fx.cameraArc(§4.2 카메라) = 현재 → 목표를
+  //   직선이 아니라 살짝 바깥(원점 반대쪽)으로 휜 2차 베지어로, LONG·EASE_STANDARD, 줌은 로그 보간. 움직임 줄이기 = 즉시.
+  const camAnimRef = useRef(0);
+  const cameraTo = (x: number, y: number, k: number) => {
+    const fg = fgRef.current;
+    if (!fg) return;
+    cancelAnimationFrame(camAnimRef.current);
+    if (!fx.cameraArc || reducedMotion) {
+      const dur = reducedMotion ? 0 : CAMERA_LEGACY_MS;
+      fg.centerAt(x, y, dur);
+      fg.zoom(k, dur);
+      return;
+    }
+    const c0 = fg.centerAt() as { x: number; y: number } | undefined;
+    const k0 = Number(fg.zoom()) || k;
+    if (!c0) { fg.centerAt(x, y, MOTION.LONG); fg.zoom(k, MOTION.LONG); return; }
+    const mx = (c0.x + x) / 2, my = (c0.y + y) / 2;
+    const dist = Math.hypot(x - c0.x, y - c0.y);
+    let nx = dist > 0 ? -(y - c0.y) / dist : 0, ny = dist > 0 ? (x - c0.x) / dist : 0;
+    if (nx * mx + ny * my < 0) { nx = -nx; ny = -ny; } // 바깥쪽으로 휜다
+    const cx = mx + nx * dist * 0.2, cy = my + ny * dist * 0.2;
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const u = Math.min(1, (now - t0) / MOTION.LONG);
+      const e = EASE_STANDARD(u);
+      fg.centerAt(bezier2(c0.x, cx, x, e), bezier2(c0.y, cy, y, e), 0);
+      fg.zoom(k0 * Math.pow(k / k0, e), 0);
+      if (u < 1) camAnimRef.current = requestAnimationFrame(step);
+    };
+    camAnimRef.current = requestAnimationFrame(step);
+  };
 
   // 카메라 이동의 단일 출처(§단일 출처): 노드 좌표가 잡히는 순간 centerAt+zoom.
   // 시뮬 수렴 전엔 node.x/y가 미확정이라 200ms×10 폴링(focus 딥링크의 기존 관례).
@@ -1740,16 +1825,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       attempts++;
       if (node.x != null && node.y != null) {
         clearInterval(poll);
-        // W1-D19: reduced-motion이면 카메라 애니메이션 duration 0(즉시 점프) — 이동 자체는 유지.
-        const dur = reducedMotion ? 0 : 800;
-        fgRef.current?.centerAt(node.x, node.y, dur);
-        fgRef.current?.zoom(1.5, dur);
+        // W1-D19: reduced-motion이면 카메라 애니메이션 duration 0(즉시 점프) — 이동 자체는 유지. fx.cameraArc면 호 이동(LONG).
+        cameraTo(node.x, node.y, 1.5);
       } else if (attempts >= 10) {
         clearInterval(poll); // 2s 초과 — 조용히 포기(centerAt 없이)
       }
     }, 200);
     return () => clearInterval(poll);
-  }, [reducedMotion]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reducedMotion, fx.cameraArc]);
 
   // 점화의 단일 진입점(§단일 출처): id로 노드를 찾아 노드 클릭과 동일 시멘틱으로 점화 + 카메라 이동.
   // 카드 행 클릭이 이걸 호출한다. 노드 미발견(예: 카드에만 있고 지도엔 없는 경우)이면 무동작.
@@ -1828,8 +1912,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         clearInterval(poll);
         const cx = placed.reduce((s, n) => s + (n.x as number), 0) / placed.length;
         const cy = placed.reduce((s, n) => s + (n.y as number), 0) / placed.length;
-        fgRef.current?.centerAt(cx, cy, 800);
-        fgRef.current?.zoom(1.6, 800);
+        cameraTo(cx, cy, 1.6); // fx 없음 = 현행 800 직선(CAMERA_LEGACY_MS)
       } else if (attempts >= maxAttempts) {
         clearInterval(poll); // 2s 초과 — 조용히 포기(격리만 적용된 상태)
       }
@@ -1949,9 +2032,13 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         const f = mt?.from.get(n.id);
         // R8 가라앉음: venue 모드 전이는 y를 x보다 앞서 이징(점이 먼저 자기 레인 높이로 가라앉고 이후 좌우로).
         //   uY = min(1, u*1.35)로 y 진행을 선행. 다른 모드·계보 복귀는 기존 cubicOut 동일(무손상).
-        const uY = mode === "venue" ? Math.min(1, u * 1.35) : u;
-        let x = f && transitioning ? f.x + (tx - f.x) * cubicOut(u) : tx;
-        let y = f && transitioning ? f.y + (ty - f.y) * cubicOut(uY) : ty;
+        // fx.modeStagger: 별마다 지연(거리 순) 뒤 LONG/2 동안 EASE_STANDARD — 없으면 현행(전체 동시 cubicOut).
+        const dl = mt?.delay?.get(n.id);
+        const uN = dl != null && mt ? Math.max(0, Math.min(1, (nowMs - mt.start - dl) / (MODE_LERP_MS / 2))) : u;
+        const ease = dl != null ? EASE_STANDARD : cubicOut;
+        const uY = mode === "venue" ? Math.min(1, uN * 1.35) : uN;
+        let x = f && transitioning ? f.x + (tx - f.x) * ease(uN) : tx;
+        let y = f && transitioning ? f.y + (ty - f.y) * ease(uY) : ty;
         // 미세 진동: 전이 완료 후에만(전이 중엔 안정). 계보 복귀 시엔 아래 표준 경로가 다음 프레임부터 담당.
         if (!reducedMotion && !transitioning && mode !== "geneology") {
           const j = jitters.get(n.id);
@@ -2012,8 +2099,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       const fallStart = fallInRef.current.get(n.id);
       if (fallStart != null) {
         const u = (nowMs - fallStart) / FALL_IN_MS;
-        if (u >= 1) fallInRef.current.delete(n.id);
-        else {
+        if (u >= 1) {
+          fallInRef.current.delete(n.id);
+          if (fx.fallGlow && !reducedMotion) fallLandRef.current.set(n.id, nowMs); // fx 낙하 잔광 시작(착지 순간)
+        } else {
           rad = (targetRad + FALL_IN_OFFSET) + (targetRad - (targetRad + FALL_IN_OFFSET)) * easeOut(Math.min(1, u));
           visible = true;
           anyTransitioning = true;
@@ -2074,7 +2163,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         setTourSid(tourOrder[(i + 1) % tourOrder.length]);
         setTourRunning(true);
       }
-    }, 200);
+    }, TOUR_TICK_MS);
     return () => window.clearInterval(id);
   }, [tourOrder, tourBlocked, tourRunning, tourSid, mo]);
   // 키도 손이다(§1 "포인터·터치·키 → 멈춤").
@@ -2144,6 +2233,183 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     }
     ctx.restore();
   };
+  // ── fx.ripple(§4.2 점화): 선택한 별에서 동심원 파동 1회(MEDIUM, 반경 코어×6, 알파 0.4→0) → 조상·후손이 거리 순 스태거(홉당 SHORT/2).
+  //   지연표는 선택 순간의 별 좌표로 1회 계산(파동이 먼저 떠난 뒤 MEDIUM/2부터 켜진다).
+  const rippleRef = useRef<{ self: string; start: number; delay: Map<string, number> } | null>(null);
+  useEffect(() => {
+    if (!fire || !fx.ripple || reducedMotion) { rippleRef.current = null; return; }
+    const me = nodeById.get(fire.self);
+    const sx = me?.x ?? 0, sy = me?.y ?? 0;
+    const byDepth = new Map<number, string[]>();
+    for (const [id, d] of [...fire.ancDepth, ...fire.descDepth]) byDepth.set(d, [...(byDepth.get(d) ?? []), id]);
+    const delay = new Map<string, number>();
+    const hop = MOTION.SHORT / 2;
+    for (const [d, ids] of byDepth) {
+      const dist = (id: string) => { const n = nodeById.get(id); return n?.x != null && n?.y != null ? Math.hypot(n.x - sx, n.y - sy) : Infinity; };
+      const sorted = ids.map((id) => ({ id, k: dist(id) })).sort((a, b) => a.k - b.k);
+      sorted.forEach(({ id }, i) => delay.set(id, MOTION.MEDIUM / 2 + (d - 1) * hop + (i / Math.max(1, sorted.length)) * hop));
+    }
+    rippleRef.current = { self: fire.self, start: performance.now(), delay };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fire, fx.ripple, reducedMotion]);
+  /** 별 id의 스태거 점등 진행(0..1, SHORT·표준 이징). 지연표 밖이면 1(이미 켜짐). */
+  const rippleGate = (id: string, now: number) => {
+    const rp = rippleRef.current;
+    const d = rp?.delay.get(id);
+    if (!rp || d == null) return 1;
+    return EASE_STANDARD(Math.max(0, Math.min(1, (now - rp.start - d) / MOTION.SHORT)));
+  };
+  // 파동 그리기(onRenderFramePost, 월드 좌표 — 별 위 층). 색 = 선택 링의 흰(기존 역할 링 색).
+  const drawRipple = (ctx: CanvasRenderingContext2D, gs: number) => {
+    const rp = rippleRef.current;
+    if (!rp) return;
+    const u = (performance.now() - rp.start) / MOTION.MEDIUM;
+    if (u >= 1) return;
+    const n = nodeById.get(rp.self);
+    if (!n || n.x == null || n.y == null) return;
+    const r0 = nodeRadiusByCitations(n.citationCount, n.degree);
+    const e = EASE_STANDARD(u);
+    ctx.save();
+    ctx.globalAlpha = 0.4 * (1 - u);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.5 / gs;
+    ctx.beginPath();
+    ctx.arc(n.x, n.y, r0 + (r0 * 6 - r0) * e, 0, 2 * Math.PI);
+    ctx.stroke();
+    ctx.restore();
+  };
+  // ── fx.fallGlow(§4.2 낙하 입장): 떨어진 자리에 잔광(코어×4, MEDIUM) + 먼지 파동 한 번. 착지 시각은 프레임 루프가 적는다.
+  const fallLandRef = useRef<Map<string, number>>(new Map());
+  const drawFallGlow = (ctx: CanvasRenderingContext2D, gs: number) => {
+    const m = fallLandRef.current;
+    if (m.size === 0) return;
+    const now = performance.now();
+    ctx.save();
+    for (const [id, at] of m) {
+      const u = (now - at) / MOTION.MEDIUM;
+      if (u >= 1) { m.delete(id); continue; }
+      const n = nodeById.get(id);
+      if (!n || n.x == null || n.y == null) continue;
+      const r0 = nodeRadiusByCitations(n.citationCount, n.degree);
+      const k = 1 - u;
+      // 잔광: 후광 스프라이트(별 색) 코어×4 — 사건 반짝임(SHORT 동안 더 밝게)
+      const R = r0 * 4;
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = 0.3 * k + (u * MOTION.MEDIUM < MOTION.SHORT ? 0.15 * (1 - (u * MOTION.MEDIUM) / MOTION.SHORT) : 0);
+      ctx.drawImage(haloSprite(n.anchorHue), n.x - R, n.y - R, R * 2, R * 2);
+      // 먼지 파동: --muted 1px 원이 코어×6까지 퍼지며 사라진다
+      ctx.globalCompositeOperation = "source-over";
+      ctx.globalAlpha = 0.3 * k;
+      ctx.strokeStyle = cssRef.current.muted;
+      ctx.lineWidth = 1 / gs;
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, r0 * (1 + 5 * EASE_STANDARD(u)), 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+  // ── fx.cometParticles(§4.2 혜성): 머리에서 코어 반대(바깥)로 흩어지는 파티클 꼬리 8~16개, 수명 MEDIUM, 길이 = 트렌딩 점수 정규화.
+  //   잔상(알파 0.85)은 혜성 레이어만 — 오프스크린 캔버스 1장에 매 프레임 0.15씩 지우고 새 점을 얹은 뒤 본 캔버스에 한 번 drawImage.
+  //   카메라가 움직이면(변환 변화) 잔상을 비운다(화면 좌표 잔상이라 끌림 방지). 전 모드. 파티클 총량 ≤ COMET_PARTICLE_CAP.
+  const cometLayerRef = useRef<HTMLCanvasElement | null>(null);
+  const cometLastTRef = useRef<DOMMatrix | null>(null);
+  const cometMax = useMemo(() => Math.max(1, ...comets.scoreById.values()), [comets]);
+  const drawCometParticles = (ctx: CanvasRenderingContext2D, gs: number) => {
+    if (comets.ids.size === 0) return;
+    const cv = ctx.canvas;
+    let L = cometLayerRef.current;
+    if (!L) { L = document.createElement("canvas"); cometLayerRef.current = L; }
+    if (L.width !== cv.width || L.height !== cv.height) { L.width = cv.width; L.height = cv.height; }
+    const lg = L.getContext("2d");
+    if (!lg) return;
+    const T = ctx.getTransform();
+    const P = cometLastTRef.current;
+    const moved = !P || Math.abs(T.a - P.a) > 1e-4 || Math.abs(T.e - P.e) > 0.5 || Math.abs(T.f - P.f) > 0.5;
+    cometLastTRef.current = T;
+    lg.setTransform(1, 0, 0, 1, 0, 0);
+    if (moved || reducedMotion) {
+      lg.clearRect(0, 0, L.width, L.height);
+    } else {
+      lg.globalCompositeOperation = "destination-out"; // 잔상 감쇠(마스크 — 색은 화면에 안 나온다)
+      lg.globalAlpha = 1 - COMET_TRAIL_KEEP;
+      lg.fillStyle = "#000";
+      lg.fillRect(0, 0, L.width, L.height);
+    }
+    lg.globalCompositeOperation = "lighter";
+    lg.setTransform(T);
+    lg.fillStyle = COMET_FULL;
+    const now = reducedMotion ? 0 : performance.now();
+    const life = MOTION.MEDIUM;
+    const per = Math.max(8, Math.min(16, Math.floor(COMET_PARTICLE_CAP / comets.ids.size)));
+    let budget = COMET_PARTICLE_CAP;
+    for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
+      if (budget <= 0) break;
+      if (!comets.ids.has(n.id) || absorbedHiddenRef.current.has(n.id) || !nodeVisible(n)) continue;
+      if (replaying && replayHiddenRef.current.has(n.id)) continue;
+      const x = n.x, y = n.y;
+      if (x == null || y == null) continue;
+      const norm = Math.log1p(comets.scoreById.get(n.id) ?? 0) / Math.log1p(cometMax);
+      const count = Math.min(budget, Math.round(8 + (per - 8) * norm));
+      budget -= count;
+      const nodeR = nodeRadiusByCitations(n.citationCount, n.degree);
+      const len = nodeR * (1.5 + 4 * norm);
+      const d = Math.hypot(x, y) || 1;
+      const ux = x / d, uy = y / d; // 코어(원점) 반대 = 시간이 흐르는 방향
+      const { dx: seedA, dy: seedB } = driftOf(n.id); // id 해시 ±3 — 위상·흩어짐 씨앗
+      for (let k = 0; k < count; k++) {
+        const a = (((now / life) + k / count + (seedA + 3) / 6) % 1 + 1) % 1; // 나이 0..1
+        const spread = Math.sin(k * 12.9898 + seedB) * nodeR * 0.5 * a; // 꼬리 끝으로 갈수록 퍼짐
+        const qx = x + ux * (nodeR + len * a) - uy * spread;
+        const qy = y + uy * (nodeR + len * a) + ux * spread;
+        const s = (1.6 * (1 - a) + 0.4) / gs;
+        lg.globalAlpha = COMET_PARTICLE_ALPHA * (1 - a);
+        lg.fillRect(qx - s / 2, qy - s / 2, s, s);
+      }
+    }
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.drawImage(L, 0, 0);
+    ctx.restore();
+  };
+  // ── fx.parallax(§4.2 배경): 시차 2층 별가루 — 먼 층(카메라 이동의 0.3×, --muted 알파 0.2)·가까운 층(0.6×, 알파 0.35), 층마다 점 150.
+  //   타일 캔버스 2장을 1회 그려 두고 매 프레임 오프셋만 바꿔 깐다(점을 다시 그리지 않음).
+  const dustRef = useRef<{ S: number; tiles: HTMLCanvasElement[] } | null>(null);
+  const drawParallax = (ctx: CanvasRenderingContext2D) => {
+    const cv = ctx.canvas;
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    const S = Math.round(DUST_TILE * dpr);
+    let d = dustRef.current;
+    if (!d || d.S !== S) {
+      let seed = 0x2f6b; // 결정적(LCG) — 같은 하늘
+      const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+      const tiles = [0.2, 0.35].map((alpha) => {
+        const t = document.createElement("canvas");
+        t.width = t.height = S;
+        const g = t.getContext("2d")!;
+        g.fillStyle = cssRef.current.muted;
+        g.globalAlpha = alpha;
+        for (let i = 0; i < DUST_PER_LAYER; i++) {
+          g.beginPath();
+          g.arc(rnd() * S, rnd() * S, (0.5 + rnd() * 0.6) * dpr, 0, 2 * Math.PI);
+          g.fill();
+        }
+        return t;
+      });
+      d = { S, tiles };
+      dustRef.current = d;
+    }
+    const T = ctx.getTransform();
+    const mod = (v: number) => ((v % S) + S) % S;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    [0.3, 0.6].forEach((f, li) => {
+      const ox = mod(T.e * f), oy = mod(T.f * f);
+      for (let tx = ox - S; tx < cv.width; tx += S) for (let ty = oy - S; ty < cv.height; ty += S) ctx.drawImage(d!.tiles[li], tx, ty);
+    });
+    ctx.restore();
+  };
   // 별 하나의 관측 기록 상태(nodeCanvasObject가 매 별마다 묻는다): 별자리 안인가 · 잡힘 반짝임(0..1, SHORT) · 흐림 배율.
   const constellationOf = (id: string, now: number) => {
     const c = constellation;
@@ -2184,7 +2450,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       setVenueSelKey(null); // igniteById(1388행)·onNodeClick과 동일한 상호배타 불변식 — 노드 카드 열면 레인 선택 해제
     }
     // W1-D18: venue 카메라 고정 정책 단일화 — igniteById(1384행)와 동일 가드(산재 조망 유지).
-    if (mode !== "venue" && first.x != null && first.y != null) { fgRef.current?.centerAt(first.x, first.y, 800); fgRef.current?.zoom(1.6, 800); }
+    if (mode !== "venue" && first.x != null && first.y != null) cameraTo(first.x, first.y, 1.6);
     markPointer();
   };
 
@@ -2496,7 +2762,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         backgroundColor={C.bg}
         // I-1: 라이브러리 기본 오토포즈 복원. 상호작용(줌·팬·호버·드래그) 리페인트는 라이브러리에 위임하고,
         // 회전 3층·점화·미세 진동은 위 저주기 스로틀 틱이 조건부로 구동(유휴 상시 60fps 리페인트 제거).
-        autoPauseRedraw={true}
+        autoPauseRedraw={!fxPreset || reducedMotion /* fx 시안 = 연속 리페인트(위 틱 대신) · 움직임 줄이기면 정지 문법 그대로 */}
         // 엔진 정지: 좌표는 결정적 배치라 캐시 불요(구 onEngineStop 좌표 저장 폐지 — 재방문 안정성이 배치로 보장).
         // G-3(07-22 사용자 "팝업이 2개"): 라이브러리 내장 HTML 툴팁이 커스텀 호버 티커(drawHoverTicker)와
         //   중복 표시 → 내장 툴팁 억제(빈 문자열), 호버 정보는 티커로 일원화(연결·영향력 상세는 클릭 카드가 담당).
@@ -2505,6 +2771,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           // §1.2·회전 3층·진동: 프레임 최초에 노드 좌표 재계산(장면 회전·미세 진동 반영). 히트테스트(node.x/y) 일치.
           applyLayoutFrame(performance.now());
           ctx.globalAlpha = 1; // 이전 프레임 상태 방어적 리셋
+          if (fx.parallax) drawParallax(ctx); // fx 배경 시차 2층(맨 아래 층)
           litLabelRectsRef.current = []; // G-3: 점화 라벨 겹침 컬링 — 프레임마다 초기화(nodeCanvasObject가 채움)
           const levels = tickLevels(globalScale);
           const bgRot = reducedMotion ? 0 : bgRotRef.current;
@@ -2624,6 +2891,19 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             ctx.arc(0, 0, coreR, 0, 2 * Math.PI);
             ctx.stroke();
             ctx.shadowBlur = 0;
+            // fx.coreBand(§4.2 코어): 가장자리에 천천히 흐르는 강착 띠 — 배경 회전의 2× 각속도, 알파 0.15, 같은 코어 잉크색.
+            if (fx.coreBand) {
+              ctx.globalAlpha = 0.15;
+              ctx.strokeStyle = "rgba(150,162,200,1)";
+              ctx.lineWidth = coreR * 0.12;
+              ctx.lineCap = "round";
+              for (let k = 0; k < 3; k++) {
+                const a0 = bgRot * 2 + (k * 2 * Math.PI) / 3;
+                ctx.beginPath();
+                ctx.arc(0, 0, coreR * 1.08, a0, a0 + 1.2 - k * 0.25);
+                ctx.stroke();
+              }
+            }
             ctx.globalAlpha = 1;
           }
           // ④' L0 엣지 번들(§1.3): 줌<0.5에서 Area 쌍 강줄기(중간각·R_MAX*0.45 제어점 2차 베지어, 알파 0.10).
@@ -2725,7 +3005,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           }
           // ⑥ 혜성 채널(§1.7 Task 8): trendingScore 상위 20% 노드에 접선 방향 꼬리 그라데이션. 노드 뒤(여기=pre-frame).
           // 혜성·시대 띠는 계보 모드 전용(트렌딩·점화 서사는 시간 축 위에서만 의미) — 비계보 모드 스킵.
-          if (mode === "geneology")
+          // fx.cometParticles면 아래 파티클 꼬리(전 모드)가 대신한다.
+          if (fx.cometParticles) drawCometParticles(ctx, globalScale);
+          else if (mode === "geneology")
           //   꼬리 길이 = nodeR*(1+min(3, log10(1+score))), 방향 = 회전 반대측(접선). 알파 0.25 그라데이션.
           if (comets.ids.size > 0) {
             for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
@@ -2796,6 +3078,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           // G-3: 출처 라벨은 노드 위 층(post 초입 — 월드 변환 유지 상태)에서 그린다. 도크·티커는 그 뒤(스크린 고정층).
           if (mode === "venue") drawVenueLabels(ctx, globalScale, venueLabelFadeRef.current);
           if (mode === "cluster" && modeTransitionRef.current == null) drawClusterPoles(ctx, globalScale); // 앵커 극점 라벨(월드 좌표 — 전이 중엔 숨김)
+          drawRipple(ctx, globalScale); drawFallGlow(ctx, globalScale); // fx 점화 파동·낙하 잔광(월드 좌표, 별 위 층)
           drawDock(ctx); drawHoverTicker(ctx);
         }}
         // 상시화(§3.1): renderData가 하중 cites뿐이라 링크를 무조건 커스텀 렌더(상시 잉크 = tier==="load").
@@ -2882,7 +3165,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             const depthMap = kind === "anc" ? fire.ancDepth : fire.descDepth;
             const gen = Math.max(depthMap.get(src.id) ?? 0, depthMap.get(tgt.id) ?? 0); // self=0이라 최소 1(다른 끝이 깊이≥1)
             const start = (kind === "anc" ? T_ANC : T_DESC) + (gen - 1) * GEN_STEP;
-            const progress = reducedMotion ? 1 : Math.max(0, Math.min(1, (firePhaseRef.current - start) / GEN_DUR));
+            // fx.ripple: 잉크는 먼 쪽 끝 별이 켜지는 스태거 시각에 맞춰 SHORT 동안 뻗는다(파동 → 홉 스태거).
+            const farEnd = (depthMap.get(src.id) ?? 0) >= (depthMap.get(tgt.id) ?? 0) ? src.id : tgt.id;
+            const progress = reducedMotion ? 1
+              : fx.ripple ? rippleGate(farEnd, performance.now())
+              : Math.max(0, Math.min(1, (firePhaseRef.current - start) / GEN_DUR));
             if (progress <= 0) return; // 악장 창 이전엔 미표시(기존 `g<=0 return` 시멘틱 보존)
             const alphaScale = genDecay(gen); // §4 세대 감쇠: 먼 세대 잉크 여운
             // 잉크 = 지식의 흐름(07-17f 사용자 확정): 방향은 인용 화살표가 아니라 영향의 전달 —
@@ -2891,7 +3178,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             //   tail→head(원천→수용)로 흘러야 하므로 대시 위상은 음수 증가 — 캔버스 lineDashOffset은
             //   증가 시 대시가 경로 역방향으로 밀린다(MDN marching ants가 음수를 쓰는 이유·07-17 사용자
             //   "반대로 보임" 정정). 간선 원본이 citing→cited라 항상 (t,s) 스왑.
-            const flowPhase = reducedMotion ? null : -(((performance.now() / 1000) * 8) % 12);
+            // fx.flowEdges(§4.2 간선): 흐름 주기 = LONG(대시 한 칸 12를 LONG에 한 번) — 피인용 → 인용자 방향은 위 스왑 그대로.
+            const flowPhase = reducedMotion ? null
+              : fx.flowEdges ? -(((performance.now() % MOTION.LONG) / MOTION.LONG) * 12)
+              : -(((performance.now() / 1000) * 8) % 12);
             // 색온 분리(Task 6 §1.4): role=kind → paintSpiralEdge가 상류 gold·하류 teal 적용.
             paintSpiralEdge(ctx, t, s, globalScale, { grade, role: kind, progress, dashPhase: flowPhase, alphaScale });
             return;
@@ -2915,7 +3205,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           //   라벨)만 읽히고, 호버 정보는 선 대신 노드 티커(onRenderFramePost)가 준다. 점화 중엔 항상 L2.
           if (lod === "L1") return;
           // L2: 개별 나선 베지어 + 꼬리→머리 그라데이션(citing 0.15→cited 0.75), 두께 0.6+0.5*grade.
-          paintSpiralEdge(ctx, s, t, globalScale, { grade, role: null, promoted, alphaScale: promoted ? 1 : ambientDim, sibling: sibling && !promoted });
+          // fx.flowEdges: 비선택 상시 잉크는 한 단계(ROW_BAR_ALPHA) 낮춘다 — 흐르는 선택 간선이 앞에 서게.
+          const inkStep = fx.flowEdges && !promoted && !sibling ? ROW_BAR_ALPHA : 1;
+          paintSpiralEdge(ctx, s, t, globalScale, { grade, role: null, promoted, alphaScale: (promoted ? 1 : ambientDim) * inkStep, sibling: sibling && !promoted });
         }}
         nodeCanvasObject={(n: G2Node & { x?: number; y?: number }, ctx: CanvasRenderingContext2D, globalScale: number) => {
           if (absorbedHiddenRef.current.has(n.id)) return; // 흡수(코어 안) 노드는 비표시(§1.7)
@@ -2986,8 +3278,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             const isSelf = n.id === fire.self;
             const ad = fire.ancDepth.get(n.id) ?? 0;
             const dd = fire.descDepth.get(n.id) ?? 0;
-            const gAnc = ad > 0 ? gate(firePhaseRef.current, T_ANC + (ad - 1) * GEN_STEP) : 0;
-            const gDesc = dd > 0 ? gate(firePhaseRef.current, T_DESC + (dd - 1) * GEN_STEP) : 0;
+            // fx.ripple: 조상·후손은 파동 뒤 거리 순 스태거(홉당 SHORT/2)로 켜진다 — 구 악장 게이트 대신.
+            const rg = fx.ripple && !reducedMotion ? rippleGate(n.id, performance.now()) : -1;
+            const gAnc = ad > 0 ? (rg >= 0 ? rg : gate(firePhaseRef.current, T_ANC + (ad - 1) * GEN_STEP)) : 0;
+            const gDesc = dd > 0 ? (rg >= 0 ? rg : gate(firePhaseRef.current, T_DESC + (dd - 1) * GEN_STEP)) : 0;
             if (isSelf) { alpha = 1; ringColor = "#ffffff"; ringAlpha = 1; r *= 1 + 0.25 * firePhaseRef.current; }
             else if (gAnc > 0) { alpha = 0.08 + (natural - 0.08) * gAnc; ringColor = C.anc; ringAlpha = gAnc; ringDecay = genDecay(ad); nodeDepth = ad; }
             else if (gDesc > 0) { alpha = 0.08 + (natural - 0.08) * gDesc; ringColor = C.desc; ringAlpha = gDesc; ringDecay = genDecay(dd); nodeDepth = dd; }
@@ -3008,9 +3302,38 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             alpha *= cst.dimMul;
             if (cst.caught > 0) alpha += (1 - alpha) * cst.caught;
           }
-          ctx.shadowBlur = bright > 0.25 ? 4 + bright * 10 : 0; // 수용 글로우 (비용 게이트 유지)
-          // 잡힌 별은 후광만 남는다(fx.halo면 후광 스프라이트가, 아니면 기존 글로우 문법이 맡는다) · 잡힘 반짝임은 사건 때만.
-          if (cst?.inside && !fx.halo) ctx.shadowBlur = Math.max(ctx.shadowBlur, 6) + 10 * cst.caught;
+          if (fx.halo) {
+            // fx 후광(§4.2 별): 작은 코어 + 넓고 옅은 후광(반경 코어×3, 가산 합성). 스프라이트는 hue별 1장 캐시(매 프레임 그라데이션 없음).
+            //   알파 = 수용 밝기(0.06~0.17) + 내 하늘(열어 본·노트·하이라이트 +0.08) ≤ 0.25 — 디밍된 별은 같은 비율로 준다.
+            //   사건 반짝임(별자리 잡힘)만 잠깐 넘는다. 수용 글로우(shadowBlur)는 이 후광이 대신한다.
+            const mine = mySky.has(n.id) || n.highlightCount > 0;
+            let ha = (0.06 + 0.11 * bright + (mine ? 0.08 : 0)) * Math.min(1, alpha / natural);
+            if (cst?.inside) ha = Math.max(ha, 0.12 * cst.dimMul) + 0.2 * cst.caught;
+            if (ha > 0.005) {
+              const R = r * 3;
+              ctx.save();
+              ctx.globalCompositeOperation = "lighter";
+              ctx.globalAlpha = ha;
+              ctx.drawImage(haloSprite(drawHue), x - R, y - R, R * 2, R * 2);
+              // 회절 스파이크(영향력 인용 상위 5%만): 4방, 길이 코어×2.5, 알파 0.3.
+              if (fx.spikes && (n.influentialCitationCount ?? 0) >= spikeMin) {
+                const L = r * 2.5;
+                ctx.globalAlpha = 0.3 * Math.min(1, alpha / natural);
+                ctx.strokeStyle = drawHue;
+                ctx.lineWidth = 1 / globalScale;
+                ctx.beginPath();
+                ctx.moveTo(x - L, y); ctx.lineTo(x + L, y);
+                ctx.moveTo(x, y - L); ctx.lineTo(x, y + L);
+                ctx.stroke();
+              }
+              ctx.restore();
+            }
+            ctx.shadowBlur = 0;
+          } else {
+            ctx.shadowBlur = bright > 0.25 ? 4 + bright * 10 : 0; // 수용 글로우 (비용 게이트 유지)
+            // 잡힌 별은 후광만 남는다(기존 글로우 문법) · 잡힘 반짝임은 사건 때만.
+            if (cst?.inside) ctx.shadowBlur = Math.max(ctx.shadowBlur, 6) + 10 * cst.caught;
+          }
           ctx.shadowColor = drawHue;
           ctx.globalAlpha = alpha;
           ctx.beginPath();
@@ -3089,6 +3412,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
                 }
               }
             }
+            if (labelPos && fx.labelHalo) {
+              // fx 라벨 후광(§4.2): 글자 뒤 --bg 알파 0.6 테 — 별·간선 위에서 판독.
+              ctx.save();
+              ctx.globalAlpha = 0.6 * (lit ? ringAlpha * ringDecay : 1);
+              ctx.strokeStyle = cssRef.current.bg;
+              ctx.lineWidth = 3 / globalScale;
+              ctx.lineJoin = "round";
+              ctx.strokeText(label, labelPos.cx, labelPos.top);
+              ctx.restore();
+            }
             if (labelPos) {
               ctx.globalAlpha = lit ? ringAlpha * ringDecay : 1;
               ctx.fillStyle = lit ? (ringColor as string) : "#aeb9de";
@@ -3110,15 +3443,21 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             if (sats.length > 0) {
               const shown = sats.slice(0, 3);
               // 노드 가장자리 기준 공유 궤도 — 커진 위성이 노드·흔적 링을 덮지 않게(중심 기준 금지).
-              const orbit = satOrbit(r, shown, globalScale);
+              // fx.orbit(§4.2 위성): 공전 60s/바퀴(위상 = id 해시) · 원경 축소(피벗 이하에서 별과 같은 배율) · 호스트 쪽 반사광 점.
+              const orbitFx = fx.orbit;
+              const orbit = satOrbit(r, shown, globalScale, orbitFx);
               const j = jitters.get(n.id);
-              const phase0 = j ? j.phase : 0; // id 해시 위상(결정적 시작각)
+              const phase0 = (j ? j.phase : 0) + (orbitFx && !reducedMotion ? satOrbitPhase(performance.now(), ORBIT_PERIOD_MS) : 0); // id 해시 위상(결정적 시작각)
               ctx.save(); // 이웃 관례(스텁·흔적 블록)와 동일 — strokeStyle·lineWidth·alpha를 밖으로 흘리지 않는다
-              ctx.globalAlpha = 0.85;
+              ctx.globalAlpha = 0.85 * (cst ? cst.dimMul : 1);
               shown.forEach((sat, i) => {
                 const a = phase0 + (i * 2 * Math.PI) / 3; // 120° 간격
                 const sx = x + Math.cos(a) * orbit, sy = y + Math.sin(a) * orbit;
-                const rad = satRadius(sat.rad, globalScale);
+                const rad = satRadius(sat.rad, globalScale, orbitFx);
+                if (orbitFx) {
+                  // 반사광: 호스트 쪽 1px 점(호스트 색 — 새 색 없음). 위성 모양 위에 얹는다(아래 switch 뒤에 그리면 가려지지 않게 먼저 위치만 계산).
+                  satGlints.push({ x: sx - Math.cos(a) * rad * 0.55, y: sy - Math.sin(a) * rad * 0.55 });
+                }
                 switch (sat.shape) {
                   case "disc":
                     ctx.fillStyle = SAT_COLOR;
@@ -3149,6 +3488,13 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
                   }
                 }
               });
+              if (satGlints.length > 0) {
+                const g = 1 / globalScale; // 1px 화면 고정
+                ctx.globalAlpha = 0.9 * (cst ? cst.dimMul : 1);
+                ctx.fillStyle = drawHue;
+                for (const p of satGlints) ctx.fillRect(p.x - g / 2, p.y - g / 2, g, g);
+                satGlints.length = 0;
+              }
               ctx.restore(); // globalAlpha 1 복귀(진입 시 1 — 노드 채움 직후·라벨 직후의 리셋이 보장.
               //                줄 번호로 적지 않는다: 이 파일은 자주 밀려 절대 참조가 금방 딴 곳을 가리킨다)
             }
@@ -3413,7 +3759,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           onStubClick={(arxivId) => {
             // 스텁 Top5 클릭 → 해당 스텁 노드로 centerAt(있으면). 스텁 id = "stub:{arxivId}".
             const node = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((n) => n.id === `stub:${arxivId}`);
-            if (node && node.x != null && node.y != null) { fgRef.current?.centerAt(node.x, node.y, 800); fgRef.current?.zoom(1.8, 800); }
+            if (node && node.x != null && node.y != null) cameraTo(node.x, node.y, 1.8);
           }}
         />
       )}
