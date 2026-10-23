@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { headers } from "next/headers";
 import { db } from "@/db/client";
 import { loadGraph2 } from "@/graph/query2";
 import { loadJournal } from "@/journal/sessions";
@@ -9,6 +10,9 @@ import { FS } from "@/app/home/home-scale";
 import Graph3Client from "./graph3-client";
 
 export const dynamic = "force-dynamic";
+
+/** 터치 기기 UA(시안 v2 — 서버 첫 렌더부터 터치 레이아웃). iPadOS 데스크톱 모드(Macintosh UA)는 잡히지 않는다 — 폭 분기에 맡긴다. */
+const MOBILE_UA = /Android|iPhone|iPad/;
 
 // Next.js 16: searchParams는 Promise — await 필수 (wiki/[slug]/page.tsx params 처리와 동일 패턴).
 export default async function GraphPage(props: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -22,7 +26,10 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
   // (fx 파라미터는 시안 v2에서 없앴다 — 연출은 하나(FX_FINAL), 늘 켜짐. `?fx=`가 와도 무시.)
   // layout 파라미터(시안 prototype/graph-fx — 지도 UX 스펙 §3): /graph?layout=touch = 폭과 무관하게 폴드 터치 레이아웃(칩 줄·아래 시트).
   //   없으면 클라가 폭으로 분기(home-scale GRAPH_TOUCH_MAX_W·GRAPH_COVER_MAX_W).
-  const layoutTouch = searchParams.layout === "touch";
+  //   시안 v2 실측(폴드 첫 3~6초 깜빡임): 요청 user-agent가 Android·iPhone·iPad면 **서버부터** 터치 레이아웃(?layout=touch 강제와 같은 경로) —
+  //   SSR이 데스크톱 컨트롤 창을 먼저 냈다가 마운트 후 터치로 갈아타는 구간을 없앤다. 데스크톱 UA는 그대로(폭 분기).
+  const ua = (await headers()).get("user-agent") ?? "";
+  const layoutTouch = searchParams.layout === "touch" || MOBILE_UA.test(ua);
   // "내 시간" 렌즈(일지 2묶음): 관측 일지를 지도에 싣는다 — 세션 순서·별 id만(toLens).
   const [graph, journal] = await Promise.all([loadGraph2(db), loadJournal(db).then(toLens)]);
   // G-3(07-22 사용자 "지도는 왜 서재로만 돌아가나"): /graph도 ?from= 수신 — G-2a 수신 목록의 누락분.

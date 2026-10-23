@@ -423,7 +423,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   journal?: JournalLens;
   /** /graph?session=sN — 그 질문을 고정(pinned) 상태로 진입(별자리·기록 줄). */
   initialSessionId?: string;
-  /** 시안 `?layout=touch`(지도 UX 스펙 §3) — 폭과 무관하게 터치 레이아웃(데스크톱 pane에서 검수). 없으면 폭 분기. */
+  /** 시안 `?layout=touch`(지도 UX 스펙 §3) 또는 터치 기기 UA(서버 판정, 시안 v2) — 폭과 무관하게 터치 레이아웃으로 첫 렌더부터(SSR 포함).
+   *  커버(< 600)만 마운트 후 폭으로 가른다. 없으면 폭 분기. */
   layoutTouch?: boolean;
 }) {
   // 연출(시안 v2 — 사용자 1차 피드백 "A/B를 하나로"): 프리셋 하나(FX_FINAL), 늘 켜짐. `?fx=`는 무시한다.
@@ -3228,6 +3229,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       )}
 
       <ForceGraph2D
+        // 시안 v2 실측(폴드 빈 캔버스): 레이아웃(데스크톱 ↔ 터치)이 바뀌어도 캔버스는 언마운트하지 않는다 — 같은 틀 div 안 고정 key.
+        //   앞 형제(ControlFrame — 창 ↔ 시트를 안에서 갈아 끼움 · 칩 줄 조건부 슬롯)는 자리 수가 그대로라 위치 매칭도 안 깨지지만,
+        //   key로 못 박아 앞 형제 구성이 바뀌어도 이 캔버스(와 d3-zoom 카메라·연출 캐시)는 같은 인스턴스로 남게 한다.
+        key="map-canvas"
         ref={(el: any) => { fgRef.current = el; if (el) setFgReady(true); }}
         graphData={renderData}
         backgroundColor={C.bg}
