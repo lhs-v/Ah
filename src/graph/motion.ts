@@ -42,37 +42,7 @@ export const GLINT_MAX_MS = 60000;
 export const GLINT_CST_MIN_MS = 10000;
 export const GLINT_CST_MAX_MS = 20000;
 export const GLINT_MS = 420;
-/** id → 32비트 해시(결정적 — 같은 별은 늘 같은 리듬). salt로 독립 값 여럿. */
-function idHash(id: string, salt = 0): number {
-  let h = salt | 0;
-  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
-  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b); // 섞기(뒤 글자만 다른 id도 갈라지게)
-  return (h ^ (h >>> 16)) >>> 0;
-}
-const unit16 = (h: number) => (h & 0xffff) / 0xffff;
-/** glintPick ∈ [0, 1] — id 해시 하나. 호출측이 몫(fx-scale LIGHT_GLINT_SHARE)과 견줘 이 별이 글린트하는지 정한다. */
-export type Scint = { periods: [number, number, number]; phases: [number, number, number]; glintMs: number; glintOffMs: number; glintPick: number };
-/** 별 하나의 떨림·글린트 리듬(id 해시 — 결정적). inside = 별자리 별(글린트 주기가 더 짧다). */
-export function scintOf(id: string, inside: boolean): Scint {
-  const a = idHash(id, 1), b = idHash(id, 2), c = idHash(id, 3), d = idHash(id, 4);
-  const gMin = inside ? GLINT_CST_MIN_MS : GLINT_MIN_MS, gMax = inside ? GLINT_CST_MAX_MS : GLINT_MAX_MS;
-  const glintMs = gMin + (gMax - gMin) * unit16(d);
-  const pick = (h: number, lo: number, hi: number) => lo + (hi - lo) * unit16(h);
-  return {
-    periods: [pick(a, TWINKLE_A_MIN_MS, TWINKLE_A_MAX_MS), pick(b, TWINKLE_B_MIN_MS, TWINKLE_B_MAX_MS), pick(c, TWINKLE_C_MIN_MS, TWINKLE_C_MAX_MS)],
-    phases: [unit16(a >>> 16) * Math.PI * 2, unit16(b >>> 16) * Math.PI * 2, unit16(c >>> 16) * Math.PI * 2],
-    glintMs, glintOffMs: unit16(d >>> 16) * glintMs,
-    glintPick: unit16(idHash(id, 5)),
-  };
-}
-/** 떨림 s ∈ [−1, 1](사인 세 개의 평균) · 글린트 g ∈ [0, 1](주기마다 GLINT_MS 동안 sin 반파 — 부드러운 반짝). */
-export function scintAt(sc: Scint, nowMs: number): { s: number; g: number } {
-  let s = 0;
-  for (let i = 0; i < 3; i++) s += Math.sin((2 * Math.PI * nowMs) / sc.periods[i] + sc.phases[i]);
-  s /= 3;
-  const u = ((nowMs + sc.glintOffMs) % sc.glintMs) / GLINT_MS;
-  return { s, g: u < 1 ? Math.sin(Math.PI * u) : 0 };
-}
+// (떨림·글린트 계산 scintOf·scintAt은 src/graph/scintillation.ts — 여기는 시간 상수만.)
 /** 별자리 그리기 — 별 하나당 최소 간격. */
 export const TOUR_STEP_MIN_MS = 40;
 /** 관측 기록 순회 판정 틱(유휴·머묾 검사 주기 — 화면 전이가 아니라 판정 해상도). */
