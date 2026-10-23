@@ -250,6 +250,8 @@ describe("은퇴 이름 트립와이어(실행 구조 리뉴얼)", () => {
       // 2026-10-21 추천 2묶음 C — /gaps(인용 빈틈) 화면. 표는 /recommend "원천별 보기 — 빈틈"(#src-gap)이, 칸 부품은 src/app/recommend/gap-cells.tsx가
       // 맡는다(옮김). 옛 주소는 next.config redirect(아래 it).
       "src/app/gaps/page.tsx", "src/app/gaps/gap-cells.tsx",
+      // 2026-10-23 별 빛 정식 — 빛살 문턱 테스트는 연출 수치 정본 핀(tests/graph/fx-scale.test.ts)으로 이사.
+      "tests/graph/spike.test.ts",
       // 2026-09-24 문서 은퇴 — ARCHITECTURE.md가 대체(§5 머리). 옛 내용은 git 이력.
       "docs/SESSION_HANDOFF.md", "docs/superpowers/plans/ROADMAP.md",
     ];

@@ -12,6 +12,10 @@ import {
   satLaneOrbits,
   SAT_LIGHT_GLYPH_MUL,
   SAT_LIGHT_LANE_GAP_PX,
+  SAT_LIGHT_PERIOD_MS,
+  SAT_LIGHT_DIR,
+  SAT_KIND_OF,
+  SAT_KIND_INDEX,
   satOrbitPhase,
   satOrbitPeriodMs,
   SAT_ORBIT_BASE_S,
@@ -23,6 +27,7 @@ import {
   SAT_TAIL_ALPHA,
 } from "@/app/graph/satellite-encoding";
 import { COMET_RGB } from "@/app/graph/comet-color";
+import { SAT_ORBIT_MODEL_MS, SAT_ORBIT_DATASET_MS } from "@/graph/motion";
 import { ANCHOR_HUES, RESIDUAL_HUE } from "@/anchors/palette";
 
 // 지도의 비-Area 채널(위성·혜성)이 Area 색 예산을 먹지 않는다는 계약(G-1). 실사고 3건:
@@ -278,6 +283,24 @@ describe("공전 주기 — satOrbitPeriodMs", () => {
     expect(satOrbitPeriodMs(20, 40)).toBeCloseTo(60000 / 2.5, 6);
     expect(satOrbitPeriodMs(400, 40)).toBe(15000);
     expect(satOrbitPeriodMs(5, 0)).toBe(60000);
+  });
+});
+
+// 별 빛 정식 — 위성은 종류마다 궤도·주기·방향이 다르다(같이 서서 돌지 않게): 레포 = 스타 속도 규칙(15~60s) · 모델 90s 반대 방향 · 데이터셋 140s.
+describe("종류별 공전 — 주기·방향·자리", () => {
+  it("모델 90s · 데이터셋 140s(motion 정본) — 레포(최대 60s)보다 느리고, 바깥일수록 느리다", () => {
+    expect(SAT_LIGHT_PERIOD_MS).toEqual({ model: SAT_ORBIT_MODEL_MS, dataset: SAT_ORBIT_DATASET_MS });
+    expect([SAT_ORBIT_MODEL_MS, SAT_ORBIT_DATASET_MS]).toEqual([90000, 140000]);
+    expect(satOrbitPeriodMs(null, 40)).toBeLessThan(SAT_LIGHT_PERIOD_MS.model);
+    expect(SAT_LIGHT_PERIOD_MS.model).toBeLessThan(SAT_LIGHT_PERIOD_MS.dataset);
+  });
+  it("방향 — 모델만 반대(각이 줄어드는 쪽) · 레포는 꼬리 각(satTailAngle)과 같은 방향", () => {
+    expect(SAT_LIGHT_DIR).toEqual({ repo: 1, model: -1, dataset: 1 });
+  });
+  it("모양 ↔ 종류 · 자리 번호(시작 위상 120° 간격) · 글리프 배율 0.8 · 띠 사이 2px", () => {
+    expect(SAT_KIND_OF).toEqual({ disc: "repo", square: "model", ring: "dataset" });
+    expect(SAT_KIND_INDEX).toEqual({ repo: 0, model: 1, dataset: 2 });
+    expect([SAT_LIGHT_GLYPH_MUL, SAT_LIGHT_LANE_GAP_PX]).toEqual([0.8, 2]);
   });
 });
 
