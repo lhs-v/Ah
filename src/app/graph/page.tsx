@@ -4,6 +4,7 @@ import { db } from "@/db/client";
 import { loadGraph2 } from "@/graph/query2";
 import { loadJournal } from "@/journal/sessions";
 import { isSlot, toLens } from "@/graph/journal-lens";
+import { constellationLinesOf } from "@/graph/constellation";
 import { backTarget, backLabel, backLinkRedundant } from "@/app/nav-back";
 import { NAV_TAB_HREFS, NAV_BAR_H } from "@/app/nav-tabs";
 import { FS } from "@/app/home/home-scale";
@@ -31,6 +32,8 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
   const layoutTouch = searchParams.layout === "touch" || MOBILE_UA.test(ua);
   // TODO(시연 제거): 인용 속도 실측이 생기면 삭제 — /graph?comets=demo(지도 연출 4묶음 B): 별 혜성 연출 확인용 시연(가짜 정규화 속도, 수 표시 없음).
   const cometsDemo = searchParams.comets === "demo";
+  // lines 파라미터(지도 연출 4묶음 C — 고르기용 변형): /graph?lines=curve|hull — 별자리 잇기 방식. 없거나 모르는 값 = line(빛나는 MST 실선).
+  const lineStyle = constellationLinesOf(searchParams.lines);
   // 관측 일지 렌즈(일지 2묶음 → 지도 UX §1): 관측 일지를 지도에 싣는다 — 세션 순서·별 id만(toLens). 순회·별자리·질문 목록의 재료.
   const [graph, journal] = await Promise.all([loadGraph2(db), loadJournal(db).then(toLens)]);
   // G-3(07-22 사용자 "지도는 왜 서재로만 돌아가나"): /graph도 ?from= 수신 — G-2a 수신 목록의 누락분.
@@ -50,7 +53,7 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
           <Link href={back} style={{ fontSize: FS[0], color: "var(--muted)", flex: "0 0 auto" }}>{backLabel(back)}</Link>
         </header>
       )}
-      <Graph3Client graph={graph} initialFocusId={focus} arrive={arrive} journal={journal} initialSessionId={session} layoutTouch={layoutTouch} cometsDemo={cometsDemo} />
+      <Graph3Client graph={graph} initialFocusId={focus} arrive={arrive} journal={journal} initialSessionId={session} layoutTouch={layoutTouch} cometsDemo={cometsDemo} lineStyle={lineStyle} />
     </main>
   );
 }

@@ -26,13 +26,14 @@ import {
 } from "@/graph/journal-lens";
 import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import {
-  MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, ORBIT_PERIOD_MS, TOUR_STEP_MIN_MS, TOUR_TICK_MS,
+  MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, TOUR_STEP_MIN_MS, TOUR_TICK_MS,
   EASE_STANDARD, EASE_STANDARD_CSS, LONG_PRESS, stepFade, newStepFade, type StepFade,
 } from "@/graph/motion";
 import { recentCiters, headingFrom, topShareOf } from "@/graph/comet-heading";
 import {
   constellationStyle, constellationTitle, buildConstellation, constellationTree, constellationStep, pickNameSpot, trimSegment,
-  type ConstellationTree,
+  constellationStrokes, catmullRom, polylineLength, polylinePrefix, cutAtStars, inflatedHull,
+  type ConstellationTree, type ConstellationLines,
 } from "@/graph/constellation";
 import { tourReducer, tourInit, tourOrder, tourTimes, tourLook } from "@/graph/tour";
 import {
@@ -49,6 +50,7 @@ import {
   DUST_TILE, DUST_PER_LAYER, PARALLAX_LAYERS, VIGNETTE_ALPHA, VIGNETTE_INNER,
   CONSTELLATION_DIM_ALPHA, CONSTELLATION_NAME_ALPHA, CONSTELLATION_NAME_TRACKING,
   CONSTELLATION_GLOW_W_MUL, CONSTELLATION_GLOW_ALPHA_MUL, CONSTELLATION_END_GAP,
+  CONSTELLATION_CURVE_TENSION, CONSTELLATION_CURVE_SEGS, CONSTELLATION_HULL_FILL_ALPHA, CONSTELLATION_HULL_EDGE_ALPHA, CONSTELLATION_HULL_EDGE_W,
   RIPPLE_RADIUS, RIPPLE_ALPHA, RIPPLE_W, FALL_GLOW_RADIUS, FALL_GLOW_ALPHA, FALL_GLOW_FLASH, FALL_RING_RADIUS, FALL_RING_ALPHA,
   CORE_BAND_ALPHA, CORE_BAND_WIDTH, CORE_BAND_RADIUS, CORE_BAND_SPEED, EDGE_FLOW_DASH, LABEL_HALO_ALPHA, LABEL_HALO_W,
   SAT_GLINT_OFFSET, SAT_GLINT_ALPHA, CAMERA_ARC_BEND,
@@ -429,7 +431,7 @@ function paintSpiralEdge(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false }: {
+export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, lineStyle = "line" }: {
   graph: Graph2; initialFocusId?: string; arrive?: boolean;
   /** 관측 일지 렌즈(일지 2묶음) — 서버가 loadJournal → toLens로 싣는다. 관측 기록 순회·별자리·질문 목록의 재료. */
   journal?: JournalLens;
@@ -440,6 +442,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   layoutTouch?: boolean;
   /** TODO(시연 제거): 인용 속도 실측이 생기면 삭제 — `?comets=demo`(지도 연출 4묶음 B) 별 혜성 시연. */
   cometsDemo?: boolean;
+  /** `?lines=line|curve|hull`(지도 연출 4묶음 C — 고르기용 변형): 별자리 잇기 방식. 기본 line = 빛나는 MST 실선. */
+  lineStyle?: ConstellationLines;
 }) {
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
@@ -2304,17 +2308,60 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       const r = n ? (mode === "venue" ? venuePos.get(id)?.r : undefined) ?? nodeRadiusByCitations(n.citationCount, n.degree) : 0;
       return r + endGap;
     };
+    const drawTotal = Math.max(1, tree.seq.length - 1) * step; // 선 모드와 같은 총 그리기 시간
+    // hull(4묶음 C 변형): 선 없음 — 볼록 껍질을 GAP.block만큼 부풀린 둥근 다각형, --text 옅은 채움 + 1px 테두리(lighter). 그리기 시간 동안 페이드인.
+    if (lineStyle === "hull") {
+      const pts = tree.seq.map(pt).filter((p): p is { x: number; y: number } => p != null);
+      const poly = inflatedHull(pts, GAP.block / gs);
+      if (poly.length < 3) return;
+      const k = Math.max(0, Math.min(1, el / drawTotal));
+      if (k <= 0) return;
+      const hp = new Path2D();
+      poly.forEach((p, i) => (i === 0 ? hp.moveTo(p.x, p.y) : hp.lineTo(p.x, p.y)));
+      hp.closePath();
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.fillStyle = cssRef.current.text;
+      ctx.strokeStyle = cssRef.current.text;
+      ctx.lineJoin = "round";
+      ctx.globalAlpha = CONSTELLATION_HULL_FILL_ALPHA * k;
+      ctx.fill(hp);
+      ctx.globalAlpha = CONSTELLATION_HULL_EDGE_ALPHA * k;
+      ctx.lineWidth = CONSTELLATION_HULL_EDGE_W / gs;
+      ctx.stroke(hp);
+      ctx.restore();
+      return;
+    }
     const path = new Path2D();
-    for (let j = 1; j < tree.seq.length; j++) {
-      const f = Math.max(0, Math.min(1, (el - (j - 1) * step) / step));
-      if (f <= 0) break;
-      const pid = tree.parent.get(tree.seq[j]) ?? "";
-      const a = pt(pid), b = pt(tree.seq[j]);
-      if (!a || !b) continue;
-      const s = trimSegment(a, b, rOf(pid), rOf(tree.seq[j]));
-      if (!s) continue; // 여유보다 짧은 간선은 그리지 않는다
-      path.moveTo(s.x0, s.y0);
-      path.lineTo(s.x0 + (s.x1 - s.x0) * f, s.y0 + (s.y1 - s.y0) * f);
+    if (lineStyle === "curve") {
+      // curve(4묶음 C 변형): BFS 가지마다 Catmull-Rom 한 획(constellationStrokes — 간선마다 한 번). 획은 차례로, 각 획 시간 = 길이 비례
+      //   (총 시간은 선 모드와 같다). 별 앞 끊김은 곡선판(cutAtStars — 별 반지름 + 같은 여유).
+      const curves = constellationStrokes(tree)
+        .map((ids) => ids.map(pt).filter((p): p is { x: number; y: number } => p != null))
+        .filter((ps) => ps.length >= 2)
+        .map((ps) => catmullRom(ps, CONSTELLATION_CURVE_TENSION, CONSTELLATION_CURVE_SEGS));
+      const lens = curves.map(polylineLength);
+      const total = lens.reduce((s, l) => s + l, 0);
+      const circles = tree.seq.map((id) => { const p = pt(id); return p ? { x: p.x, y: p.y, r: rOf(id) } : null; })
+        .filter((c): c is { x: number; y: number; r: number } => c != null);
+      let budget = total * Math.max(0, Math.min(1, el / drawTotal));
+      for (let i = 0; i < curves.length && budget > 0; i++) {
+        const drawn = budget >= lens[i] ? curves[i] : polylinePrefix(curves[i], budget);
+        budget -= lens[i];
+        for (const piece of cutAtStars(drawn, circles)) piece.forEach((p, j) => (j === 0 ? path.moveTo(p.x, p.y) : path.lineTo(p.x, p.y)));
+      }
+    } else {
+      for (let j = 1; j < tree.seq.length; j++) {
+        const f = Math.max(0, Math.min(1, (el - (j - 1) * step) / step));
+        if (f <= 0) break;
+        const pid = tree.parent.get(tree.seq[j]) ?? "";
+        const a = pt(pid), b = pt(tree.seq[j]);
+        if (!a || !b) continue;
+        const s = trimSegment(a, b, rOf(pid), rOf(tree.seq[j]));
+        if (!s) continue; // 여유보다 짧은 간선은 그리지 않는다
+        path.moveTo(s.x0, s.y0);
+        path.lineTo(s.x0 + (s.x1 - s.x0) * f, s.y0 + (s.y1 - s.y0) * f);
+      }
     }
     // 빛나는 선(실선 — 점선은 인용 간선 문법이라 쓰지 않는다): ① 넓은 빛(lighter) ② 가는 선. 둘 다 화면 고정 폭·둥근 끝.
     ctx.save();

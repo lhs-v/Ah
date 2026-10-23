@@ -7,6 +7,7 @@ import { describe, it, expect } from "vitest";
 import {
   buildConstellation, constellationName, constellationStep, constellationStyle, constellationTitle, constellationTree, lineageFlow, pickNameSpot,
   trimSegment,
+  constellationLinesOf, catmullRom, constellationStrokes, cutAtStars, polylineLength, polylinePrefix, inflatedHull, convexHull,
   FLOW_BEND, SEED_NAME,
 } from "@/graph/constellation";
 
@@ -165,5 +166,71 @@ describe("buildConstellation · lineageFlow — 질문 간 흐름 하나", () =>
   });
   it("중심을 모르면 없음", () => {
     expect(lineageFlow({ id: "s2", starCount: 30 }, [{ from: "sX", name: "A", pairs: pairsOf(9) }], centroids)).toBeNull();
+  });
+});
+
+// 지도 연출 4묶음 C — 잇기 변형(?lines=curve|hull)의 순수 기하.
+describe("잇기 변형 — curve 스플라인·획 · hull 둥근 껍질", () => {
+  it("?lines= 값: curve·hull만, 나머지는 line", () => {
+    expect(constellationLinesOf("curve")).toBe("curve");
+    expect(constellationLinesOf("hull")).toBe("hull");
+    expect(constellationLinesOf("zzz")).toBe("line");
+    expect(constellationLinesOf(undefined)).toBe("line");
+  });
+  it("Catmull-Rom(장력 0.5)은 제어점을 모두 지난다", () => {
+    const ctl = [{ x: 0, y: 0 }, { x: 10, y: 5 }, { x: 20, y: -3 }, { x: 31, y: 8 }];
+    const segs = 12;
+    const s = catmullRom(ctl, 0.5, segs);
+    expect(s.length).toBe((ctl.length - 1) * segs + 1);
+    ctl.forEach((p, i) => {
+      expect(s[i * segs].x).toBeCloseTo(p.x, 10);
+      expect(s[i * segs].y).toBeCloseTo(p.y, 10);
+    });
+  });
+  it("획: 가지마다 한 획 · 간선마다 정확히 한 번", () => {
+    // a → b → c, a → d(뿌리에서 갈림), b → e(b에서 갈림)
+    const tree = { seq: ["a", "b", "d", "c", "e"], parent: new Map([["b", "a"], ["d", "a"], ["c", "b"], ["e", "b"]]) };
+    const strokes = constellationStrokes(tree);
+    expect(strokes).toEqual([["a", "b", "c"], ["a", "d"], ["b", "e"]]);
+    const edges = strokes.flatMap((s) => s.slice(1).map((id, i) => `${s[i]}>${id}`)).sort();
+    expect(edges).toEqual(["a>b", "a>d", "b>c", "b>e"]);
+  });
+  it("별 앞 끊김(곡선판): 원 안 부분을 걷고 경계는 원 위", () => {
+    const line = Array.from({ length: 11 }, (_, i) => ({ x: i, y: 0 }));
+    const pieces = cutAtStars(line, [{ x: 0, y: 0, r: 2.5 }, { x: 10, y: 0, r: 2.5 }]);
+    expect(pieces.length).toBe(1);
+    expect(pieces[0][0].x).toBeCloseTo(2.5, 10);
+    expect(pieces[0][pieces[0].length - 1].x).toBeCloseTo(7.5, 10);
+    expect(polylineLength(polylinePrefix(line, 4))).toBeCloseTo(4, 10);
+  });
+  it("hull: 부풀린 껍질이 모든 별을 품는다(별 1·2·일직선·여럿)", () => {
+    const inside = (poly: { x: number; y: number }[], p: { x: number; y: number }) => {
+      let c = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const a = poly[i], b = poly[j];
+        if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
+      }
+      return c;
+    };
+    const pad = 24;
+    const sets = [
+      [{ x: 5, y: 5 }],
+      [{ x: 0, y: 0 }, { x: 300, y: 40 }],
+      [{ x: 0, y: 0 }, { x: 50, y: 50 }, { x: 100, y: 100 }],
+      [{ x: 0, y: 0 }, { x: 80, y: 10 }, { x: 40, y: 90 }, { x: 30, y: 30 }, { x: -20, y: 60 }, { x: 70, y: 70 }],
+    ];
+    for (const pts of sets) {
+      const poly = inflatedHull(pts, pad);
+      expect(poly.length).toBeGreaterThanOrEqual(3);
+      for (const p of pts) expect(inside(poly, p)).toBe(true);
+    }
+    // 껍질 꼭짓점에서 pad만큼 떨어진 바깥(꼭짓점 → 무게중심 반대쪽 pad × 0.9)도 품는다 — 부풀림
+    const many = sets[3];
+    const cx = many.reduce((s, p) => s + p.x, 0) / many.length, cy = many.reduce((s, p) => s + p.y, 0) / many.length;
+    const poly = inflatedHull(many, pad);
+    for (const v of convexHull(many)) {
+      const d = Math.hypot(v.x - cx, v.y - cy);
+      expect(inside(poly, { x: v.x + ((v.x - cx) / d) * pad * 0.9, y: v.y + ((v.y - cy) / d) * pad * 0.9 })).toBe(true);
+    }
   });
 });
