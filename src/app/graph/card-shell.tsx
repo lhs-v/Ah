@@ -1,6 +1,6 @@
 "use client";
 import type React from "react";
-import { FS, FS_BADGE } from "@/app/home/home-scale";
+import { FS, FS_BADGE, GAP } from "@/app/home/home-scale";
 
 // 카드 공통 색 토큰(단일 출처). 관계 방향: 금=Cites(이 논문/출처가 인용·출발)·청록=Cited by(피인용).
 export const CARD = {
@@ -19,8 +19,20 @@ export const clamp2: React.CSSProperties = {
   overflow: "hidden", lineHeight: 1.35,
 };
 
-/** 카드 컨테이너 — 우측 사이드, 전체 높이. kind로 좌측 스트립 색 결정(논문=hue, 출처=금). */
-export function CardShell({ stripHue, onClose, children }: { stripHue: string; onClose: () => void; children: React.ReactNode }) {
+/** 카드 컨테이너 — 우측 사이드, 전체 높이. kind로 좌측 스트립 색 결정(논문=hue, 출처=금).
+ *  variant="sheet"(지도 UX §3.3 폴드 시안): 아래 시트(bottom-sheet.tsx)가 틀·배경·스크롤을 맡으므로 흐름 안 블록 — 자리·폭·배경만 다르고 내용 문법은 같다. */
+export function CardShell({ stripHue, onClose, children, variant = "side" }: { stripHue: string; onClose: () => void; children: React.ReactNode; variant?: "side" | "sheet" }) {
+  if (variant === "sheet") {
+    return (
+      <div style={{ color: "var(--text)", padding: `0 ${GAP.inner * 2}px ${GAP.inner * 2}px`, boxSizing: "border-box" }}>
+        <button onClick={onClose} aria-label="닫기" style={{ float: "right", background: "none", border: "none", color: CARD.muted, fontSize: FS[1], cursor: "pointer" }}>×</button>
+        <div style={{ display: "flex", gap: 10 }}>
+          <span style={{ flex: "0 0 4px", alignSelf: "stretch", background: stripHue, borderRadius: 2 }} />
+          <div style={{ minWidth: 0, flex: 1 }}>{children}</div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div style={{
       position: "absolute", top: 0, right: 0, zIndex: 5, width: 320, maxWidth: "90vw", height: "100%",

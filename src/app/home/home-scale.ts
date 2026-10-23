@@ -151,3 +151,18 @@ export const TABLE_ROW_H = 32;
 // 레일 폭은 RAIL_W(위 앱 공통), 레일 줄 높이·수 칸은 홈 판단 대기와 같은 값(PENDING_ROW_H·PENDING_COUNT_W — 같은 흐름 목록을 두 화면이
 // 같은 모양으로). 2단 분기는 TWO_COL_MIN_W(960 — 아래면 레일이 위 가로 칩 줄). CSS(globals.css .inbox-*)가 같은 숫자를 적고
 // tests/inbox/rail-render.test.tsx가 대조한다.
+
+// ── 지도 폴드 레이아웃(2026-10-23 지도 UX 스펙 §3 — 시안 `?layout=touch`) ─────────────────────────────────
+// 분기 셋: ≥ 960 데스크톱(지금 그대로) · 600~959 펼침(캔버스 전폭 + 위 칩 줄 + 아래 시트) · < 600 커버(칩 줄 가로 스크롤).
+// 기준 뷰포트(D3 작업값): 펼침 740×980·980×740, 커버 460×730 — 사용자 실측값을 받으면 스펙 §3.1 표를 먼저 고친다.
+/** 펼침(터치) 상한 — 이 폭 이하면 터치 레이아웃. TWO_COL_MIN_W 960의 바로 아래(앱의 "두 칸/한 칸" 분기와 같은 경계). */
+export const GRAPH_TOUCH_MAX_W = 959;
+/** 커버 상한 — 이 폭 이하면 칩 줄이 가로 스크롤. */
+export const GRAPH_COVER_MAX_W = 599;
+/** 터치 타깃 한 변 — Apple HIG 44pt(손가락 표적). 칩·시트 손잡이의 누르는 영역(보이는 칩은 TABLE_ROW_H 32, 누르는 영역이 44). */
+export const TOUCH_TARGET = 44;
+/** 아래 시트 half·full 높이(지도 영역 높이의 %) — §3.3 "half 50% · full 90%"(full도 위 10%는 지도가 보인다). peek은 TABLE_ROW_H×3. */
+export const SHEET_HALF_PCT = 50;
+export const SHEET_FULL_PCT = 90;
+/** 시트 손잡이 띠 높이(보이는 부분) — 1:3:4의 블록 간격. 누르는 영역은 위로 TOUCH_TARGET까지 지도 쪽에 늘린다(보이지 않음). */
+export const SHEET_HANDLE_H = GAP.block;

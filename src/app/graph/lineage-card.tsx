@@ -9,7 +9,8 @@
 //   ④ 명목(nominal) 인용 — 별도 접이식(기본 접힘). ⑤ 주목 교차. ⑥ 행동 줄.
 //   행 클릭 = 그 논문으로 점화(onSelectItem) · 호버 = 지도 스포트라이트(onHoverItem).
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { DOUBLE_TAP_MS } from "@/graph/motion";
 import { CardShell, CardHead, CardSection, CardRow, SigChip, MetaChip, CARD, clamp2 } from "./card-shell";
 import { SAT_COLOR, SAT_SHAPE, type SatShape } from "./satellite-encoding";
 import { cometColor } from "./comet-color";
@@ -138,6 +139,10 @@ export function LineageCard({
   onShelve,
   entry,
   onPickSession,
+  variant = "side",
+  sheetStage = "full",
+  sheetFocus = null,
+  onCenterItem,
 }: {
   // E-3 §1.10: lane 철거 — 카드는 id·title·hue·kind만 소비.
   node: { id: string; title: string; hue?: string | null; isStub?: boolean } | null;
@@ -155,7 +160,26 @@ export function LineageCard({
   entry?: CardEntry | null;
   /** [이 세션 짚기] → 그 질문을 지도에 고정(부모가 pinSession — 별자리·기록 줄). */
   onPickSession?: (sessionId: string) => void;
+  /** 폴드 시안(지도 UX §3.3): "sheet"면 아래 시트 안에서 단계별로 — 기본 "side"(데스크톱 오른쪽 카드, 지금 그대로). */
+  variant?: "side" | "sheet";
+  /** 시트 단계 — peek: 제목·메타·들어온 때 + 논문 열기 · half: + 자원 줄·관계 상위 5 · full: 카드 전부. side는 늘 full. */
+  sheetStage?: "peek" | "half" | "full";
+  /** 위성 탭(§3.4)으로 열린 시트 — peek에서 들어온 때 줄 대신 자원 줄(레포·HF 링크). */
+  sheetFocus?: "resources" | null;
+  /** 시트 관계 항목 두 번 탭 → 지도 센터 이동(한 번 탭 = 점화 = onHoverItem의 터치판). */
+  onCenterItem?: (id: string) => void;
 }) {
+  const sheet = variant === "sheet";
+  const stage = sheet ? sheetStage : "full";
+  // 시트 관계 항목 탭 판정(§3.3): 한 번 = 그 별 점화(호버 점화의 터치판 — 다음 탭까지 남는다) · 같은 항목 두 번 = 센터 이동.
+  const lastRowTap = useRef<{ id: string; t: number } | null>(null);
+  const onRowTap = (id: string) => {
+    const now = performance.now();
+    const last = lastRowTap.current;
+    lastRowTap.current = { id, t: now };
+    onHoverItem?.(id);
+    if (last && last.id === id && now - last.t <= DOUBLE_TAP_MS) { lastRowTap.current = null; onCenterItem?.(id); }
+  };
   const [lineage, setLineage] = useState<Lineage | null>(null);
   const [error, setError] = useState(false);
   const [nominalOpen, setNominalOpen] = useState(false); // 명목 섹션 — 기본 접힘(사용자 07-17 분리)
@@ -196,7 +220,8 @@ export function LineageCard({
     ...(lineage?.ancestors ?? []).filter((i) => i.tier === "nominal").map((i) => ({ it: i, dir: "cites" as const })),
     ...(lineage?.descendants ?? []).filter((i) => i.tier === "nominal").map((i) => ({ it: i, dir: "citedBy" as const })),
   ];
-  const shownRelations = relations.slice(0, shownCount);
+  // 시트 half(§3.3)는 관계 상위 5 고정(더보기 없음) — full·side는 지금 그대로 점진 확장.
+  const shownRelations = relations.slice(0, stage === "half" ? 5 : shownCount);
   const moreCount = relations.length - shownRelations.length;
 
   const actionBtn: React.CSSProperties = {
@@ -209,8 +234,71 @@ export function LineageCard({
   // 메타 줄 = 저자·연도·출처·기관(Area는 왼쪽 색 스트립이 대신 — 07-20 메타에서 제거).
   const metaText = [extra?.authorsLabel, extra?.year, extra?.venueDisplay, extra?.org].filter(Boolean).join(" · ");
 
+  // 자원 줄(07-17e "위성에 의미 있는 정보를") = 지도 위성 점의 범례를 겸한다(모양 1:1 — G-1).
+  //   A안 통일(07-20): 항목당 한 줄 [아이콘][이름 flex·말줄임][값 오른쪽 고정]. 개수·id 길이가
+  //   달라도 세로로 쌓여 정렬 일관 — 긴 링크는 남는 폭에서 말줄임(전체는 title 툴팁). ResourceRow 단일 규칙.
+  //   한 벌을 계량 절(side·full)·시트 half 자원 절·위성 탭 peek(§3.4)이 같이 쓴다.
+  const resourceRows = extra && (extra.officialRepoStars != null || extra.hasModel || extra.hasDataset) ? (
+    <>
+      {extra.officialRepoStars != null && (
+        <ResourceRow
+          shape={SAT_SHAPE.repo}
+          name={extra.repoKey ?? "공식 코드"}
+          href={extra.repoKey ? `https://github.com/${extra.repoKey}` : undefined}
+          title={`GitHub 레포(지도 채운 원 위성)${extra.repoKey ? ` — ${extra.repoKey}` : ""}`}
+          value={
+            <>
+              <span style={{ color: GOLD }}>★{extra.officialRepoStars >= 1000 ? `${(extra.officialRepoStars / 1000).toFixed(1)}k` : extra.officialRepoStars}</span>
+              {extra.trendingScore != null && extra.trendingScore > 0 && (
+                <span
+                  title={extra.trendingSource === "gh"
+                    ? "GitHub 직접 측정(주간 평균) — 이 논문 구현 레포가 얻는 스타 속도(지도 혜성 꼬리와 동일 원천)"
+                    : "CWC trending(직접 측정 부트스트랩 중 폴백) — 구현 레포의 스타 속도"}
+                  style={{ marginLeft: 5, color: COMET }}
+                >
+                  🔥{extra.trendingScore.toFixed(1)}★/h{extra.trendingSource === "cwc" ? " ·CWC" : ""}
+                </span>
+              )}
+            </>
+          }
+        />
+      )}
+      {/* HF 대표 항목을 이름으로(07-17g "무엇인지 알 수 있게"): id(owner/name) + 외 N. */}
+      {extra.hasModel && (
+        <ResourceRow
+          shape={SAT_SHAPE.model}
+          name={extra.hfModelId ?? "HF 모델"}
+          href={extra.hfModelUrl ?? undefined}
+          title={`HuggingFace 모델(지도 사각 위성)${extra.hfModelId ? ` — ${extra.hfModelId}` : ""}${extra.hfModelCount > 1 ? ` 외 ${extra.hfModelCount - 1}개` : ""}`}
+          value={extra.hfModelCount > 1 ? <span style={{ opacity: 0.6 }}>외 {extra.hfModelCount - 1}</span> : null}
+        />
+      )}
+      {extra.hasDataset && (
+        <ResourceRow
+          shape={SAT_SHAPE.dataset}
+          name={extra.hfDatasetId ?? "HF 데이터셋"}
+          href={extra.hfDatasetUrl ?? undefined}
+          title={`HuggingFace 데이터셋(지도 윤곽 원 위성)${extra.hfDatasetId ? ` — ${extra.hfDatasetId}` : ""}${extra.hfDatasetCount > 1 ? ` 외 ${extra.hfDatasetCount - 1}개` : ""}`}
+          value={extra.hfDatasetCount > 1 ? <span style={{ opacity: 0.6 }}>외 {extra.hfDatasetCount - 1}</span> : null}
+        />
+      )}
+    </>
+  ) : null;
+
+  // 시트 peek의 `논문 열기 →`(§3.3) — 들어온 때 줄 끝(없으면 혼자 한 줄). 행동 줄의 같은 링크와 같은 목적지.
+  const openLink = (
+    <a
+      href={withFrom(`/papers/${node.id}`, currentPathWithQuery("/graph"))}
+      style={{ marginLeft: "auto", fontSize: FS[0], color: "var(--link)", textDecoration: "none", whiteSpace: "nowrap" }}
+    >
+      {ACTION.openPaper}
+    </a>
+  );
+  // 위성 탭(§3.4)으로 연 peek — 들어온 때 줄 대신 자원 줄.
+  const peekResources = sheet && stage === "peek" && sheetFocus === "resources";
+
   return (
-    <CardShell stripHue={hue} onClose={onClose}>
+    <CardShell stripHue={hue} onClose={onClose} variant={variant}>
       {/* ── ① 정체 ─────────────────────────────────────────────────────────── */}
       <CardHead
         title={node.title}
@@ -222,7 +310,18 @@ export function LineageCard({
         ) : undefined}
       />
       {/* 입장 줄(일지 2묶음): 이 별이 언제·어떤 질문으로 들어왔나 — 라벨은 일지 두루마리의 그 행, [이 세션 짚기]는 지도의 내 시간 슬라이더. */}
-      {entry && (
+      {/* 위성 탭 peek(§3.4): 들어온 때 줄 대신 자원 줄(레포·HF 링크) + 논문 열기. */}
+      {peekResources && (
+        <div style={{ marginTop: GAP.inner / 2 }}>
+          {resourceRows}
+          <div style={{ display: "flex" }}>{openLink}</div>
+        </div>
+      )}
+      {/* 시트인데 들어온 때 줄이 없으면(일지 밖 별) 논문 열기만 한 줄. */}
+      {sheet && !peekResources && !entry && (
+        <div style={{ display: "flex", marginTop: GAP.inner / 2 }}>{openLink}</div>
+      )}
+      {entry && !peekResources && (
         <div style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: GAP.inner, marginTop: GAP.inner / 2, fontSize: FS_BADGE, color: CARD.muted, lineHeight: 1.5 }}>
           <span>
             들어온 때 {entry.day} · <span title={KIND_NAME[entry.kind]}>{KIND_GLYPH[entry.kind]}</span>{" "}
@@ -247,11 +346,12 @@ export function LineageCard({
               이 세션 짚기
             </button>
           )}
+          {sheet && openLink}
         </div>
       )}
 
       {/* ── ② 계량: 피인용·영향력·서재 연결 3열 + 자원 줄 ───────────────────── */}
-      {extra && !node.isStub && (
+      {extra && !node.isStub && stage === "full" && (
         <CardSection label="계량">
           <div style={{ display: "flex", gap: 16, alignItems: "baseline", flexWrap: "wrap" }}>
             <div style={metricCol}>
@@ -276,57 +376,16 @@ export function LineageCard({
           {/* 자원 줄(07-17e "위성에 의미 있는 정보를") = 지도 위성 점의 범례를 겸한다(모양 1:1 — G-1).
               A안 통일(07-20): 항목당 한 줄 [아이콘][이름 flex·말줄임][값 오른쪽 고정]. 개수·id 길이가
               달라도 세로로 쌓여 정렬 일관 — 긴 링크는 남는 폭에서 말줄임(전체는 title 툴팁). ResourceRow 단일 규칙. */}
-          {(extra.officialRepoStars != null || extra.hasModel || extra.hasDataset) && (
-            <div style={{ marginTop: 8 }}>
-              {extra.officialRepoStars != null && (
-                <ResourceRow
-                  shape={SAT_SHAPE.repo}
-                  name={extra.repoKey ?? "공식 코드"}
-                  href={extra.repoKey ? `https://github.com/${extra.repoKey}` : undefined}
-                  title={`GitHub 레포(지도 채운 원 위성)${extra.repoKey ? ` — ${extra.repoKey}` : ""}`}
-                  value={
-                    <>
-                      <span style={{ color: GOLD }}>★{extra.officialRepoStars >= 1000 ? `${(extra.officialRepoStars / 1000).toFixed(1)}k` : extra.officialRepoStars}</span>
-                      {extra.trendingScore != null && extra.trendingScore > 0 && (
-                        <span
-                          title={extra.trendingSource === "gh"
-                            ? "GitHub 직접 측정(주간 평균) — 이 논문 구현 레포가 얻는 스타 속도(지도 혜성 꼬리와 동일 원천)"
-                            : "CWC trending(직접 측정 부트스트랩 중 폴백) — 구현 레포의 스타 속도"}
-                          style={{ marginLeft: 5, color: COMET }}
-                        >
-                          🔥{extra.trendingScore.toFixed(1)}★/h{extra.trendingSource === "cwc" ? " ·CWC" : ""}
-                        </span>
-                      )}
-                    </>
-                  }
-                />
-              )}
-              {/* HF 대표 항목을 이름으로(07-17g "무엇인지 알 수 있게"): id(owner/name) + 외 N. */}
-              {extra.hasModel && (
-                <ResourceRow
-                  shape={SAT_SHAPE.model}
-                  name={extra.hfModelId ?? "HF 모델"}
-                  href={extra.hfModelUrl ?? undefined}
-                  title={`HuggingFace 모델(지도 사각 위성)${extra.hfModelId ? ` — ${extra.hfModelId}` : ""}${extra.hfModelCount > 1 ? ` 외 ${extra.hfModelCount - 1}개` : ""}`}
-                  value={extra.hfModelCount > 1 ? <span style={{ opacity: 0.6 }}>외 {extra.hfModelCount - 1}</span> : null}
-                />
-              )}
-              {extra.hasDataset && (
-                <ResourceRow
-                  shape={SAT_SHAPE.dataset}
-                  name={extra.hfDatasetId ?? "HF 데이터셋"}
-                  href={extra.hfDatasetUrl ?? undefined}
-                  title={`HuggingFace 데이터셋(지도 윤곽 원 위성)${extra.hfDatasetId ? ` — ${extra.hfDatasetId}` : ""}${extra.hfDatasetCount > 1 ? ` 외 ${extra.hfDatasetCount - 1}개` : ""}`}
-                  value={extra.hfDatasetCount > 1 ? <span style={{ opacity: 0.6 }}>외 {extra.hfDatasetCount - 1}</span> : null}
-                />
-              )}
-            </div>
-          )}
+          {resourceRows && <div style={{ marginTop: 8 }}>{resourceRows}</div>}
         </CardSection>
       )}
+      {/* 시트 half(§3.3): 계량 3열 없이 자원 줄만 — 같은 resourceRows. */}
+      {stage === "half" && resourceRows && !node.isStub && (
+        <CardSection label="자원">{resourceRows}</CardSection>
+      )}
 
-      {/* ── ③ 관계 — Cites(→금)·Cited by(←청록) 통합 한 섹션. 신호 3칩·2줄 클램프·점진 확장. ── */}
-      {error ? (
+      {/* ── ③ 관계 — Cites(→금)·Cited by(←청록) 통합 한 섹션. 신호 3칩·2줄 클램프·점진 확장. ── (시트 peek엔 없음) */}
+      {stage === "peek" ? null : error ? (
         <CardSection label="관계">
           <p style={{ opacity: 0.6, color: "var(--err)", fontSize: FS[0], margin: 0 }}>
             관계를 불러오지 못했습니다.{" "}
@@ -357,8 +416,9 @@ export function LineageCard({
                     dirColor={dir === "cites" ? GOLD : TEAL}
                     title={it.title}
                     insight={it.insight}
-                    onClick={onSelectItem ? () => onSelectItem(it.id) : undefined}
-                    onHover={onHoverItem ? (on) => onHoverItem(on ? it.id : null) : undefined}
+                    // 시트(§3.3): 탭 = 그 별 점화(호버의 터치판) · 두 번 탭 = 센터 이동 — 호버 이벤트는 쓰지 않는다(터치 호환 mouseenter 오발 방지).
+                    onClick={sheet ? () => onRowTap(it.id) : onSelectItem ? () => onSelectItem(it.id) : undefined}
+                    onHover={sheet ? undefined : onHoverItem ? (on) => onHoverItem(on ? it.id : null) : undefined}
                     signals={signalsOf(it)}
                     // W1-A6: 행 본체 클릭(점화)과 별개로 그 논문 허브로 바로 가는 상시 액션.
                     action={
@@ -374,7 +434,7 @@ export function LineageCard({
                     }
                   />
                 ))}
-                {moreCount > 0 && (
+                {moreCount > 0 && stage === "full" && (
                   <button
                     onClick={() => setShownCount((n) => n + 5)}
                     style={{ background: "none", border: "none", color: "var(--link)", fontSize: FS_BADGE, cursor: "pointer", padding: "6px 0 0 42px" }}
@@ -386,7 +446,7 @@ export function LineageCard({
             )}
 
             {/* ── ④ 명목(nominal) — 계승·의례적 인용. 하중과 분리(기본 접힘, 사용자 07-17). ── */}
-            {nominal.length > 0 && (
+            {nominal.length > 0 && stage === "full" && (
               <div style={{ marginTop: 12 }}>
                 <button
                   onClick={() => setNominalOpen((v) => !v)}
@@ -415,7 +475,7 @@ export function LineageCard({
               </div>
             )}
 
-            {lineage.crossCount > 0 && (
+            {lineage.crossCount > 0 && stage === "full" && (
               <div style={{ fontSize: FS[0], marginTop: 10, color: TEAL }} title="내 밑줄이 세상의 피인용 문장과 근접한 수(E-4 §5)">
                 ✦ 주목 교차 {lineage.crossCount}
               </div>
@@ -424,8 +484,8 @@ export function LineageCard({
         </>
       )}
 
-      {/* ── ⑤ 행동 줄: 허브 열기·위키·(스텁이면)+수집·내리기 ─────────────────── */}
-      <CardSection>
+      {/* ── ⑤ 행동 줄: 허브 열기·위키·(스텁이면)+수집·내리기 ─────────────────── (시트는 full에서만 — peek·half는 위 논문 열기) */}
+      {stage === "full" && <CardSection>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {/* 허브 열기: 의도적 하드 네비게이션(<a>) — 그래프를 떠나 논문 허브로. Next <Link> 아님 */}
           <a href={withFrom(`/papers/${node.id}`, currentPathWithQuery("/graph"))} style={{ ...actionBtn, textDecoration: "none", color: "var(--link)" }}>{ACTION.openPaper}</a>
@@ -445,7 +505,7 @@ export function LineageCard({
             </button>
           )}
         </div>
-      </CardSection>
+      </CardSection>}
     </CardShell>
   );
 }
