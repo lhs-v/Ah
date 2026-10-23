@@ -59,6 +59,8 @@ import {
   LIGHT_SPRITE_PX, LIGHT_CORE_FLAT, LIGHT_MID_SIGMA, LIGHT_STOPS, LIGHT_CORE_R, LIGHT_CORE_MAX_PX, LIGHT_CORE_WHITE, LIGHT_MID_R, LIGHT_MID_SAT, LIGHT_MID_ALPHA,
   LIGHT_OUTER_R, LIGHT_OUTER_ALPHA, LIGHT_INFLUENCE_ADD, lightSpread, LIGHT_SKY_TINT, LIGHT_SELECT_RING_W, LIGHT_SELECT_RING_ALPHA,
   LIGHT_COMA_CORE_MUL, LIGHT_COMA_MID_MUL, LIGHT_CST_MID_MUL, LIGHT_CST_OUTER_MUL,
+  LIGHT_SPIKE_W, LIGHT_SPIKE_LEN_LONG, LIGHT_SPIKE_LEN_SHORT, LIGHT_SPIKE_SPRITE_W, LIGHT_SPIKE_SPRITE_H,
+  LIGHT_COMET_ION_WIDTH, LIGHT_COMET_DUST_WIDTH,
 } from "@/graph/fx-scale";
 import { bakeNebula, nebulaTint, towardWhite, mixHex, coldestHue, type NebulaBake, type NebulaStar } from "@/graph/nebula";
 import { BottomSheet, type SheetStage } from "./bottom-sheet";
@@ -1335,6 +1337,47 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     });
     lightAtlasRef.current.set(hue, c);
     return c;
+  };
+  // 시안 빛살 — hue별 가로 막대 1장(LIGHT_SPIKE_SPRITE_W × H): 중심이 가장 넓은 마름모(위아래 여백 = blur 자리)를 hue로 채워 blur,
+  //   가로 그라데이션 마스크(중심 1 → 양 끝 0)로 밝기도 끝으로 사라진다. 별마다 길이·폭을 따로 스케일(폭 = 코어 기준, 길이 = ③ 기준)해
+  //   가로 한 번·90° 돌려 한 번 = `+`. 알파는 그릴 때 SPIKE_ALPHA × 흐림.
+  const lightSpikeRef = useRef(new Map<string, HTMLCanvasElement>());
+  const lightSpikeSprite = (hue: string): HTMLCanvasElement => {
+    let c = lightSpikeRef.current.get(hue);
+    if (c) return c;
+    const W = LIGHT_SPIKE_SPRITE_W, H = LIGHT_SPIKE_SPRITE_H, m = SPIKE_BLUR_PX * 2;
+    c = document.createElement("canvas");
+    c.width = W; c.height = H;
+    const g = c.getContext("2d")!;
+    g.filter = `blur(${SPIKE_BLUR_PX}px)`;
+    g.fillStyle = hue;
+    g.beginPath();
+    g.moveTo(0, H / 2); g.lineTo(W / 2, m); g.lineTo(W, H / 2); g.lineTo(W / 2, H - m);
+    g.closePath();
+    g.fill();
+    g.filter = "none";
+    g.globalCompositeOperation = "destination-in"; // 흰→투명 마스크(마스크 색은 화면에 안 나온다)
+    const gr = g.createLinearGradient(0, 0, W, 0);
+    gr.addColorStop(0, "rgba(255,255,255,0)");
+    gr.addColorStop(0.5, "rgba(255,255,255,1)");
+    gr.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = gr;
+    g.fillRect(0, 0, W, H);
+    lightSpikeRef.current.set(hue, c);
+    return c;
+  };
+  /** 시안 빛살 `+` — 중심 (x, y), 반길이 L, 중심 폭 w(그래프 단위), 알파 a. 합성은 호출측(lighter). */
+  const drawLightSpike = (ctx: CanvasRenderingContext2D, hue: string, x: number, y: number, L: number, w: number, a: number) => {
+    if (a <= HALO_ALPHA_EPS || !(L > 0) || !(w > 0)) return;
+    const sp = lightSpikeSprite(hue);
+    const H = LIGHT_SPIKE_SPRITE_H, band = H / (H - SPIKE_BLUR_PX * 4); // 스프라이트 마름모 높이(H − 2m)가 w로 오게
+    ctx.globalAlpha = Math.min(1, a);
+    ctx.drawImage(sp, x - L, y - (w * band) / 2, L * 2, w * band);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(Math.PI / 2);
+    ctx.drawImage(sp, -L, -(w * band) / 2, L * 2, w * band);
+    ctx.restore();
   };
   /** 아틀라스 칸 하나(0 코어 · 1 중간 · 2 바깥)를 중심 (x, y) 반경 R(그래프 단위)·알파 a로. 합성은 호출측(lighter). */
   const drawLight = (ctx: CanvasRenderingContext2D, atlas: HTMLCanvasElement, cell: 0 | 1 | 2, x: number, y: number, R: number, a: number) => {
@@ -2717,7 +2760,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       const toDev = T.a; // 그래프 단위 → device px(회전 없는 변환)
       const L = Math.min(2 * rW * (COMET_ION_LEN_BASE + COMET_ION_LEN_SPEED * norm) * toDev, 2 * rW * COMET_LEN_MAX_DIAM * dpr);
       if (L < COMET_TAIL_MIN_PX * dpr) continue;
-      const Wi = rW * COMET_ION_WIDTH * toDev;
+      // 시작 폭: 시안 ?stars=light면 ③ 바깥 번짐 반경(r × LIGHT_OUTER_R) 기준 — 꼬리가 번짐에서 나온다. 아니면 코어 반지름 기준.
+      const Wi = (lightStars ? rW * LIGHT_OUTER_R * LIGHT_COMET_ION_WIDTH : rW * COMET_ION_WIDTH) * toDev;
       // 머리 화면 좌표(device px) · 꼬리 방향 = 머리 방향의 반대(변환을 거친 화면 방향).
       const sx = T.a * x + T.c * y + T.e, sy = T.b * x + T.d * y + T.f;
       if (sx < -L || sy < -L || sx > cw + L || sy > ch + L) continue; // 화면 밖
@@ -2725,7 +2769,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       const ang = Math.atan2(T.b * ux + T.d * uy, T.a * ux + T.c * uy);
       const band = COMET_SPRITE_H / COMET_SPRITE_BAND; // 스프라이트 띠 높이(BAND)가 폭으로 오게
       // ① 먼지 꼬리(넓고 옅은 휜 띠, 이온에서 split만큼 벌어짐) — 이온 아래에 먼저.
-      const Ld = L * COMET_DUST_TAIL_LEN, W = rW * COMET_DUST_TAIL_WIDTH * toDev;
+      const Ld = L * COMET_DUST_TAIL_LEN, W = (lightStars ? rW * LIGHT_OUTER_R * LIGHT_COMET_DUST_WIDTH : rW * COMET_DUST_TAIL_WIDTH) * toDev;
       ctx.setTransform(Math.cos(ang + split), Math.sin(ang + split), -Math.sin(ang + split), Math.cos(ang + split), sx, sy); // 지역 x = 바깥, +y = 회전 방향 접선
       ctx.globalAlpha = COMET_DUST_TAIL_ALPHA;
       ctx.drawImage(sprites.dust, 0, -W * band / 2, Ld, W * band);
@@ -4078,6 +4122,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               const ra = lightAtlas(role);
               drawLight(ctx, ra, 2, x, y, outR, aOut * m);
               drawLight(ctx, ra, 1, x, y, midR, aMid * m);
+            }
+            // 빛살(밝은 별 — 영향력 인용 상위 5%, 상위 2% 길게): 중심 폭 = 코어 × LIGHT_SPIKE_W(더 가늘게) · 길이 = ③ 반경 × 2.0 / 1.3. 코어 아래 층.
+            const tierL = spikeTier(n.influentialCitationCount ?? 0, spikeTh);
+            if (tierL) {
+              const L = outR * (tierL === "long" ? LIGHT_SPIKE_LEN_LONG : LIGHT_SPIKE_LEN_SHORT);
+              drawLightSpike(ctx, drawHue, x, y, L, coreR * LIGHT_SPIKE_W, SPIKE_ALPHA * K);
             }
             drawLight(ctx, atlas, 0, x, y, coreR, K * breath);
             ctx.restore();
