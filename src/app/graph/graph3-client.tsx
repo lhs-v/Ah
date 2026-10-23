@@ -31,10 +31,10 @@ import {
 } from "@/graph/motion";
 import { recentCiters, headingFrom } from "@/graph/comet-heading";
 import {
-  constellationStyle, constellationName, buildConstellation, constellationTree, constellationStep, pickNameSpot, lineageFlow,
+  constellationStyle, constellationName, constellationTitle, buildConstellation, constellationTree, constellationStep, pickNameSpot, lineageFlow,
   type ConstellationTree, type LineageFlow,
 } from "@/graph/constellation";
-import { tourReducer, tourInit, tourOrder, tourTimes } from "@/graph/tour";
+import { tourReducer, tourInit, tourOrder, tourTimes, tourLook } from "@/graph/tour";
 import {
   ZOOM_Z2, zoomStageOf, LABEL_TOP_PER_ANCHOR, HOME_VIEW_FRAC,
   NEBULA_STAGE_ALPHA, NEBULA_ALPHA_MAX, NEBULA_GRID, NEBULA_SIGMA_FRAC,
@@ -1146,17 +1146,25 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const dimFadeRef = useRef<StepFade>({ to: 0, from: 0, at: 0 }); // at 0 — 처음 켜질 때도 페이드(첫 화면 즉시가 아니다)
   const tt = tourTimes(mo, reducedMotion);
   const dimDur = tt.swap;
-  // 밝기 정규화(§7): 별 수 n에 따른 선 알파·폭·별자리 별 후광 보정 — 초기 성도는 한 단계 옅게(constellation.ts).
+  // 밝기 정규화(§7): 별 수 n에 따른 선 알파·폭·별자리 별 후광 보정·코어 밝힘(constellation.ts).
+  //   초기 성도(seed)는 별자리를 그리지 않는다(tour.ts tourLook — 선·후광 보정·코어 밝힘·흐림 없이 기록 줄과 이름만).
+  const starsOn = lensSession ? tourLook(lensSession.kind).drawStars : false;
   const constellationLook = useMemo(
-    () => (constellation && lensSession ? constellationStyle(constellation.stars.length, lensSession.kind === "seed") : null),
-    [constellation, lensSession],
+    () => (constellation ? constellationStyle(constellation.stars.length) : null),
+    [constellation],
   );
   const constellationSid = constellation?.sid ?? null;
   useEffect(() => {
     if (constellationSid) shownAtRef.current = performance.now();
   // 고정이 순회 중 그 기록으로 넘어온 경우(같은 sid)는 다시 그리지 않는다 — sid가 바뀔 때만
   }, [constellationSid]);
-  const dimOn = !!constellation && (tourRunning || pinnedSid != null);
+  const dimOn = !!constellation && starsOn && (tourRunning || pinnedSid != null);
+  /** 지금 흐림 수준(0..1 — 별·위성·라벨·앵커·태스크 글자가 같이 읽는다). */
+  const dimLevelAt = (now: number) => stepFade(dimFadeRef.current, dimOn ? 1 : 0, now, dimDur);
+  /** 별자리 밖 글자·위성 알파 배율 — 흐림 수준에 따라 1 → CONSTELLATION_DIM_ALPHA. */
+  const dimMulAt = (now: number) => 1 - (1 - CONSTELLATION_DIM_ALPHA) * dimLevelAt(now);
+  // 초기 성도 세션 id — 순회 머묾 절반(tour.ts tick seeds).
+  const seedSids = useMemo(() => new Set(lens.sessions.filter((s) => !tourLook(s.kind).drawStars).map((s) => s.id)), [lens]);
   // ── 연출(지도 UX §4.2) 재료 ──
   // 내 하늘: 열어 본·노트 있는 별(일지 렌즈) — 하이라이트는 노드의 highlightCount로 따로 본다.
   const mySky = useMemo(() => new Set(lens.touched ?? []), [lens]);
@@ -1604,7 +1612,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.font = `${Math.max(11, 15 / globalScale)}px sans-serif`;
-    ctx.globalAlpha = 0.8;
+    ctx.globalAlpha = 0.8 * dimMulAt(performance.now()); // 관측 기록 별자리 중엔 앵커 글자도 별과 같이 눌린다
     for (const p of clusterPoles) {
       ctx.fillStyle = p.hue;
       ctx.fillText(p.name, p.x * 1.08, p.y * 1.08);
@@ -2204,8 +2212,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const tourTick = useCallback(() => {
     const now = performance.now();
     if (lastPointerMsRef.current === 0) lastPointerMsRef.current = now; // 마운트 직후 — 유휴 시계를 지금부터
-    tourDispatch({ type: "tick", now, lastInput: lastPointerMsRef.current, order: tourSeq, blocked: tourBlocked, idleMs: tt.idle, dwellMs: tt.dwell });
-  }, [tourSeq, tourBlocked, tt.idle, tt.dwell]);
+    tourDispatch({ type: "tick", now, lastInput: lastPointerMsRef.current, order: tourSeq, blocked: tourBlocked, idleMs: tt.idle, dwellMs: tt.dwell, seeds: seedSids });
+  }, [tourSeq, tourBlocked, tt.idle, tt.dwell, seedSids]);
   useEffect(() => {
     tourTick(); // 막는 상태가 바뀌면 곧바로(도는 줄 거두기)
     const id = window.setInterval(tourTick, TOUR_TICK_MS);
@@ -2269,6 +2277,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     if (!c || c.stars.length === 0) return;
     const now = performance.now();
     const tree = treeOf(c);
+    if (!starsOn) return; // 초기 성도: 선 없이 이름만(트리는 이름 자리의 무게중심용으로 위에서 채웠다)
     const step = cStep(tree.seq.length);
     const el = reducedMotion ? Infinity : now - shownAtRef.current;
     const hidden = absorbedHiddenRef.current;
@@ -2637,23 +2646,26 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     });
     ctx.restore();
   };
-  // 별 하나의 관측 기록 상태(nodeCanvasObject가 매 별마다 묻는다): 별자리 안인가 · 잡힘 반짝임(0..1, SHORT) · 흐림 수준(0..1).
-  //   흐림은 별자리 밖 별을 알파 CONSTELLATION_DIM_ALPHA까지 누른다(호출측 — 대비). 잡힘 시각 = 트리 BFS 순서(mstRef).
+  // 별 하나의 관측 기록 상태(nodeCanvasObject가 매 별마다 묻는다): 별자리 안인가 · 잡힘 반짝임(0..1, SHORT) · 켜짐(선이 닿았나 — 코어 밝힘) ·
+  //   흐림 수준(0..1). 흐림은 별자리 밖 별을 알파 CONSTELLATION_DIM_ALPHA까지 누른다(호출측 — 대비). 잡힘 시각 = 트리 BFS 순서(mstRef).
+  //   초기 성도(starsOn false)는 별자리 별이 없다 — 안·잡힘·켜짐 0, 흐림만 이전 질문에서 풀려 나간다.
   const constellationOf = (id: string, now: number) => {
     const c = constellation;
     if (!c) return null;
+    const dimLevel = dimLevelAt(now);
+    if (!starsOn) return { inside: false, dim: dimLevel, caught: 0, lit: false };
     const inside = c.starSet.has(id) || c.revisits.has(id);
-    const dimLevel = stepFade(dimFadeRef.current, dimOn ? 1 : 0, now, dimDur);
     const dim = inside ? 0 : dimLevel;
-    let caught = 0;
+    let caught = 0, lit = true;
     const tree = mstRef.current;
     const oi = tree && tree.key.startsWith(`${c.sid}|`) ? tree.order.get(id) : c.order.get(id);
     if (oi != null && !reducedMotion && mo.SHORT > 0) {
       const n = tree && tree.key.startsWith(`${c.sid}|`) ? tree.seq.length : c.stars.length;
       const age = now - (shownAtRef.current + oi * cStep(n));
       if (age >= 0 && age < mo.SHORT) caught = 1 - age / mo.SHORT;
+      lit = age >= 0;
     }
-    return { inside: c.starSet.has(id), dim, caught };
+    return { inside: c.starSet.has(id), dim, caught, lit };
   };
   // ── 별자리 이름(성도 글씨): 트리 무게중심에서 가장 가까운 빈 자리(별 없는 쪽)에 질문 라벨을
   //   FS_BADGE·자간 CONSTELLATION_NAME_TRACKING em·--text 알파 CONSTELLATION_NAME_ALPHA로. 자리 = constellation.ts pickNameSpot(무게중심에서
@@ -2668,7 +2680,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     if (!c || !lensSession || !tree || !tree.key.startsWith(`${c.sid}|`) || tree.seq.length === 0 || replaying) return;
     const step = cStep(tree.seq.length);
     const el = reducedMotion ? Infinity : performance.now() - shownAtRef.current;
-    const k = reducedMotion ? 1 : Math.max(0, Math.min(1, (el - (tree.seq.length - 1) * step) / (mo.SHORT || mo.MICRO)));
+    const drawn = starsOn ? (tree.seq.length - 1) * step : 0; // 초기 성도는 그릴 선이 없어 곧바로 나타난다
+    const k = reducedMotion ? 1 : Math.max(0, Math.min(1, (el - drawn) / (mo.SHORT || mo.MICRO)));
     if (k <= 0) return;
     const T = ctx.getTransform();
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
@@ -2698,7 +2711,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const h = FS_BADGE * 1.4, gap = FS_BADGE * 2;
-    const text = constellationName(lensSession);
+    const text = constellationTitle(lensSession, c.stars.length); // 초기 성도 = `초기 성도 · n편`(기록 줄과 같은 n)
     const prev = nameSpotRef.current;
     const p = pickNameSpot(cx, cy, ctx.measureText(text).width, h, gap, blockers, prev && prev.sid === c.sid ? prev : null);
     nameSpotRef.current = { sid: c.sid, ring: p.ring, dir: p.dir };
@@ -3451,19 +3464,20 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           //   라벨은 항상 수평(회전 무관). 라벨색=앵커 hue(노드 소유) · 글자=areaNameOf(키). Area 격리 시 선택 밖은 흐리게.
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
+          const cDimMul = dimMulAt(performance.now()); // 관측 기록 별자리 중엔 앵커·태스크 글자도 별과 같이 눌린다(§1 대비)
           for (const [name, sec] of layout.areas) {
             if (sec.span < 1e-3) continue;
             const mid = sec.start + sec.span / 2 + sceneRot; // C-1: 위치만 회전(텍스트는 수평 유지)
             const rLabel = R_MAX * 1.02;
             const dim = areaIsolate && areaIsolate !== name;
-            ctx.globalAlpha = dim ? 0.25 : 0.7;
+            ctx.globalAlpha = (dim ? 0.25 : 0.7) * cDimMul;
             ctx.fillStyle = areaHueOf(name);
             ctx.font = `${Math.max(11, 15 / globalScale)}px sans-serif`;
             ctx.fillText(areaNameOf(name), Math.cos(mid) * rLabel, Math.sin(mid) * rLabel);
             // 태스크 라벨은 Z1부터(§2 "Z0 앵커 라벨만") — 크롬과 같은 페이드.
             if (chromeK > 0) {
               ctx.font = `${Math.max(9, 11 / globalScale)}px sans-serif`;
-              ctx.globalAlpha = (dim ? 0.18 : 0.42) * chromeK;
+              ctx.globalAlpha = (dim ? 0.18 : 0.42) * chromeK * cDimMul;
               for (const [key, tsec] of layout.tasks) {
                 if (tsec.areaName !== name || tsec.span < 1e-3) continue;
                 const tmid = tsec.start + tsec.span / 2 + sceneRot; // C-1: 위치만 회전
@@ -3776,8 +3790,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             ringAlpha = Math.max(ringAlpha, 0.95);
             ringDecay = 1;
           }
-          // 관측 기록(§1): 별자리 밖 별은 알파 CONSTELLATION_DIM_ALPHA까지 눌러 대비(숨기지 않음) · 별자리 별은 코어 밝기 그대로,
-          //   잡히는 별은 코어가 SHORT 동안 밝아진다.
+          // 관측 기록(§1): 별자리 밖 별은 알파 CONSTELLATION_DIM_ALPHA까지 눌러 대비(숨기지 않음) · 별자리 별은 선이 닿으면 코어가 켜지고
+          //   (아래 코어 밝힘), 잡히는 별은 코어가 SHORT 동안 더 밝아진다.
           const cst = constellationOf(n.id, performance.now());
           if (cst) {
             if (cst.dim > 0) alpha += (Math.min(alpha, CONSTELLATION_DIM_ALPHA) - alpha) * cst.dim;
@@ -3789,9 +3803,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             //   사건 반짝임(별자리 잡힘)만 잠깐 넘는다. 수용 글로우(shadowBlur)는 이 후광이 대신한다.
             const mine = mySky.has(n.id) || n.highlightCount > 0;
             let ha = (HALO_ALPHA_BASE + HALO_ALPHA_BRIGHT * bright + (mine ? HALO_MY_SKY : 0)) * Math.min(1, alpha / natural);
-            // 별자리 별: 후광 하한 + 잡힘 반짝임. 반경 보정은 밝기 정규화(constellationLook.haloBoost — 초기 성도는 1, 하한도 없음).
+            // 별자리 별: 후광 하한 + 잡힘 반짝임. 반경 보정은 밝기 정규화(constellationLook.haloBoost — 초기 성도는 별자리 별이 없다).
             const boost = cst?.inside ? constellationLook?.haloBoost ?? 1 : 1;
-            if (cst?.inside) ha = (boost > 1 ? Math.max(ha, HALO_CONSTELLATION_MIN) : ha) + HALO_CAUGHT * cst.caught;
+            if (cst?.inside) ha = Math.max(ha, HALO_CONSTELLATION_MIN) + HALO_CAUGHT * cst.caught;
             if (ha > HALO_ALPHA_EPS) {
               // 반경 배율 = 밝은 별 ×HALO_BRIGHT_BOOST · 별자리 보정 · 방향 없는 혜성 ×COMET_NO_HEADING_HALO 중 가장 큰 것(겹쳐도 한 번만).
               const R = r * HALO_RADIUS * Math.max(
@@ -3814,6 +3828,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           ctx.fillStyle = drawHue;
           ctx.fill();
           ctx.shadowBlur = 0;
+          // 별자리 별 코어 밝힘(3차 피드백 "별자리 밝기 더 눈에 띄게"): 선이 닿은 별은 같은 채움색을 lighter로 한 번 더(새 색 없음 — 합성만).
+          if (cst?.inside && cst.lit && constellationLook && constellationLook.coreLift > 0) {
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            ctx.globalAlpha = constellationLook.coreLift;
+            ctx.fill(); // 같은 원 경로
+            ctx.restore();
+          }
           if (ringColor && ringAlpha > 0) {
             // 역할 링: 채움 바깥 얇은 띠 + 역할색 글로우 — 분야색을 덮지 않고 역할을 얹는다.
             // §4 세대 감쇠: α·발광에 genDecay(깊이) 곱 — 가까운 조상/후손이 선명, 먼 세대는 여운.
@@ -3855,6 +3877,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           //   단계 경계는 SHORT 페이드(stageKRef).
           const labelK = lit || n.id === hoverId || n.id === selected?.id || cst?.inside ? 1
             : topLabelIds.has(n.id) ? stageKRef.current.z1 : stageKRef.current.z2;
+          const labelDim = cst ? 1 - (1 - CONSTELLATION_DIM_ALPHA) * cst.dim : 1; // 별자리 밖 별의 라벨도 별과 같이 눌린다
           if (labelK > 0.01 && n.alias) {
             const year = n.t != null ? Math.floor(n.t) : null;
             const fontPx = Math.max(10, 12 / globalScale);
@@ -3893,7 +3916,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             if (labelPos) {
               // 라벨 후광(§4.2 라벨): 글자 뒤 --bg 테 — 별·간선 위에서 판독.
               ctx.save();
-              ctx.globalAlpha = LABEL_HALO_ALPHA * (lit ? ringAlpha * ringDecay : labelK);
+              ctx.globalAlpha = LABEL_HALO_ALPHA * (lit ? ringAlpha * ringDecay : labelK) * labelDim;
               ctx.strokeStyle = cssRef.current.bg;
               ctx.lineWidth = LABEL_HALO_W / globalScale;
               ctx.lineJoin = "round";
@@ -3901,7 +3924,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               ctx.restore();
             }
             if (labelPos) {
-              ctx.globalAlpha = lit ? ringAlpha * ringDecay : labelK;
+              ctx.globalAlpha = (lit ? ringAlpha * ringDecay : labelK) * labelDim;
               ctx.fillStyle = lit ? (ringColor as string) : "#aeb9de";
               ctx.fillText(label, labelPos.cx, labelPos.top);
               ctx.globalAlpha = 1;

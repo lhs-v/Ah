@@ -4,41 +4,48 @@
  *
  * 밝기 정규화(사용자 2차 피드백): 별이 적은 질문은 선이 너무 옅고 많은 질문은 그물처럼 진해졌다 — 선 알파를 별 수 n의 제곱근에
  * 반비례로 두고 위아래를 막는다. 선 폭은 화면 고정 두 단(n ≤ 8이면 굵게), 별자리 별 후광은 같은 문턱에서 두 단으로 넓힌다.
- * 초기 성도(seed) 세션은 서재 시작의 한 덩어리라 별이 많고 질문이 아니므로 **한 단계 옅게**(알파 ×0.5, 후광 보정 없음).
+ * 3차 피드백(사용자 2026-10-23 "별자리 밝기 더 눈에 띄게 · 여전히 초기 성도가 가장 눈에 띈다"): 선 알파를 한 단 올리고(0.9·[0.5, 0.9]),
+ * 별자리 별은 후광만이 아니라 **코어도 켜진다**(채움색을 lighter로 한 번 더, 알파 CORE_LIFT). 초기 성도(seed) 세션은 별자리를 아예
+ * 그리지 않는다(선·후광 보정·흐림 없음 — 기록 줄과 이름만, tour.ts tourLook) — 그래서 여기 seed 분기는 없다.
  */
 import type { SessionKind } from "@/journal/sessions";
 
 /** 정규화 기준 별 수 — 이 수에서 선 알파가 LINE_ALPHA_AT_REF, 선 폭·후광이 굵은 단에서 가는 단으로 넘어간다. */
 export const CONSTELLATION_REF_N = 8;
-const LINE_ALPHA_AT_REF = 0.6;
-const LINE_ALPHA_MIN = 0.3;
-const LINE_ALPHA_MAX = 0.8;
+const LINE_ALPHA_AT_REF = 0.9;
+const LINE_ALPHA_MIN = 0.5;
+const LINE_ALPHA_MAX = 0.9;
 /** 선 폭(화면 px) — n ≤ REF · n > REF. */
 const LINE_W_FEW = 2;
 const LINE_W_MANY = 1.5;
-/** 별자리 별 후광 반경 보정 — n ≤ REF · n > REF. 초기 성도는 1(보정 없음). */
-const HALO_BOOST_FEW = 2.0;
-const HALO_BOOST_MANY = 1.5;
-/** 초기 성도 선 알파 배율(한 단계 옅게). */
-export const SEED_ALPHA_MUL = 0.5;
+/** 별자리 별 후광 반경 보정 — n ≤ REF · n > REF. */
+const HALO_BOOST_FEW = 2.5;
+const HALO_BOOST_MANY = 1.8;
+/** 별자리 별 코어 밝힘 — 채움색을 lighter 합성으로 이 알파만큼 한 번 더(별이 "켜진다"). */
+const CORE_LIFT = 0.25;
 /** 초기 성도 별자리 이름 — 시드 세션은 질문이 아니라 서재 첫 덩어리. */
 export const SEED_NAME = "초기 성도";
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-export type ConstellationStyle = { lineAlpha: number; lineWidth: number; haloBoost: number };
+export type ConstellationStyle = { lineAlpha: number; lineWidth: number; haloBoost: number; coreLift: number };
 
-/** 별 n개 별자리의 선 알파 = clamp(0.6 × √(8/n), 0.3, 0.8) · 선 폭 = n ≤ 8이면 2px 아니면 1.5px(화면 고정) ·
- *  별자리 별 후광 보정 = n ≤ 8이면 ×2.0 아니면 ×1.5. seed면 알파 ×0.5·후광 보정 1. n < 1은 1로 본다. */
-export function constellationStyle(n: number, seed = false): ConstellationStyle {
+/** 별 n개 별자리의 선 알파 = clamp(0.9 × √(8/n), 0.5, 0.9) · 선 폭 = n ≤ 8이면 2px 아니면 1.5px(화면 고정) ·
+ *  별자리 별 후광 보정 = n ≤ 8이면 ×2.5 아니면 ×1.8 · 코어 밝힘 +0.25. n < 1은 1로 본다. */
+export function constellationStyle(n: number): ConstellationStyle {
   const k = Math.max(1, n);
   const few = k <= CONSTELLATION_REF_N;
-  const alpha = clamp(LINE_ALPHA_AT_REF * Math.sqrt(CONSTELLATION_REF_N / k), LINE_ALPHA_MIN, LINE_ALPHA_MAX);
   return {
-    lineAlpha: seed ? alpha * SEED_ALPHA_MUL : alpha,
+    lineAlpha: clamp(LINE_ALPHA_AT_REF * Math.sqrt(CONSTELLATION_REF_N / k), LINE_ALPHA_MIN, LINE_ALPHA_MAX),
     lineWidth: few ? LINE_W_FEW : LINE_W_MANY,
-    haloBoost: seed ? 1 : few ? HALO_BOOST_FEW : HALO_BOOST_MANY,
+    haloBoost: few ? HALO_BOOST_FEW : HALO_BOOST_MANY,
+    coreLift: CORE_LIFT,
   };
+}
+
+/** 지도 위 별자리 이름 — 질문은 라벨, 초기 성도는 `초기 성도 · n편`(선이 없으니 이름이 그 덩어리를 말한다). n = 지도에 보이는 별 수. */
+export function constellationTitle(s: { kind: SessionKind; label: string }, n: number): string {
+  return s.kind === "seed" ? `${SEED_NAME} · ${n}편` : s.label;
 }
 
 /** 별자리 이름(성도 글씨) — 초기 성도는 고정 이름, 나머지는 질문 라벨. */

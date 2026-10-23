@@ -85,8 +85,9 @@ export const VIGNETTE_ALPHA = 0.6;
 export const VIGNETTE_INNER = 0.4;
 
 // ── 별자리(§1) ──────────────────────────────────────────────────────────────────
-/** 별자리가 보이는 동안 그 밖 별을 누르는 알파(대비 — 숨기지 않는다). 그 별의 위성도 같은 비율로. */
-export const CONSTELLATION_DIM_ALPHA = 0.35;
+/** 별자리가 보이는 동안 그 밖 별을 누르는 알파(대비 — 숨기지 않는다). 그 별의 위성·라벨, 앵커·태스크 글자도 같은 비율로.
+ *  0.35 → 0.25(사용자 2026-10-23 "별자리 밝기 더 눈에 띄게"). 초기 성도는 누르지 않는다(tour.ts tourLook). */
+export const CONSTELLATION_DIM_ALPHA = 0.25;
 /** 질문 간 흐름(앞 질문 중심 → 이 별자리 중심 곡선 1줄, constellation.ts lineageFlow) — 알파 · 선 폭(CSS px) · 점선 한 칸(CSS px, 흐름 주기 LONG에 두 칸). */
 export const FLOW_ALPHA = 0.25;
 export const FLOW_W = 1.5;

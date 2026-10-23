@@ -1,11 +1,11 @@
 /**
  * 별자리 순수 모듈(지도 UX 스펙 2026-10-23 §1·§7 — src/graph/constellation.ts).
- *   최소 신장 트리(사각 배치 → 변 3·대각선 없음) · BFS 순서(뿌리 = 가장 먼저 들어온 별) · 밝기 정규화(n = 1·8·96) · 초기 성도 옅음 ·
+ *   최소 신장 트리(사각 배치 → 변 3·대각선 없음) · BFS 순서(뿌리 = 가장 먼저 들어온 별) · 밝기 정규화(n = 1·8·96) · 초기 성도 이름 ·
  *   이름 자리가 별과 안 겹침 · 별자리 재료(보이는 별·앞 질문별 실) · 질문 간 흐름 하나(문턱 4 → 없음·5 → 있음·20% 규칙·가장 굵은 하나·제어점).
  */
 import { describe, it, expect } from "vitest";
 import {
-  buildConstellation, constellationName, constellationStep, constellationStyle, constellationTree, lineageFlow, pickNameSpot,
+  buildConstellation, constellationName, constellationStep, constellationStyle, constellationTitle, constellationTree, lineageFlow, pickNameSpot,
   FLOW_BEND, SEED_NAME,
 } from "@/graph/constellation";
 
@@ -44,28 +44,28 @@ describe("constellationTree — 최소 신장 트리 + BFS", () => {
   });
 });
 
-describe("constellationStyle — 밝기 정규화", () => {
-  it("n = 1 → 알파 상한 0.8 · 폭 2 · 후광 ×2.0", () => {
-    expect(constellationStyle(1)).toEqual({ lineAlpha: 0.8, lineWidth: 2, haloBoost: 2 });
+describe("constellationStyle — 밝기 정규화(3차: 한 단 밝게 · 코어 밝힘)", () => {
+  it("n = 1 → 알파 상한 0.9 · 폭 2 · 후광 ×2.5 · 코어 +0.25", () => {
+    expect(constellationStyle(1)).toEqual({ lineAlpha: 0.9, lineWidth: 2, haloBoost: 2.5, coreLift: 0.25 });
   });
-  it("n = 8 → 알파 0.6 · 폭 2 · 후광 ×2.0(문턱 포함)", () => {
+  it("n = 8 → 알파 0.9 · 폭 2 · 후광 ×2.5(문턱 포함)", () => {
     const s = constellationStyle(8);
-    expect(s.lineAlpha).toBeCloseTo(0.6, 10);
+    expect(s.lineAlpha).toBeCloseTo(0.9, 10);
     expect(s.lineWidth).toBe(2);
-    expect(s.haloBoost).toBe(2);
+    expect(s.haloBoost).toBe(2.5);
   });
-  it("n = 96 → 0.6×√(8/96)≈0.17이 하한 0.3에 막힌다 · 폭 1.5 · 후광 ×1.5", () => {
-    expect(constellationStyle(96)).toEqual({ lineAlpha: 0.3, lineWidth: 1.5, haloBoost: 1.5 });
+  it("n = 96 → 0.9×√(8/96)≈0.26이 하한 0.5에 막힌다 · 폭 1.5 · 후광 ×1.8", () => {
+    expect(constellationStyle(96)).toEqual({ lineAlpha: 0.5, lineWidth: 1.5, haloBoost: 1.8, coreLift: 0.25 });
   });
-  it("중간 값은 수식 그대로(n = 16 → 0.6×√0.5)", () => {
-    expect(constellationStyle(16).lineAlpha).toBeCloseTo(0.6 * Math.SQRT1_2, 10);
+  it("중간 값은 수식 그대로(n = 16 → 0.9×√0.5)", () => {
+    expect(constellationStyle(16).lineAlpha).toBeCloseTo(0.9 * Math.SQRT1_2, 10);
   });
-  it("초기 성도(seed)는 한 단계 옅게 — 알파 ×0.5 · 후광 보정 없음 · 이름 '초기 성도'", () => {
-    expect(constellationStyle(8, true)).toEqual({ lineAlpha: 0.3, lineWidth: 2, haloBoost: 1 });
-    expect(constellationStyle(96, true).lineAlpha).toBeCloseTo(0.15, 10);
+  it("초기 성도 이름 — 질문은 라벨, 시드는 '초기 성도'(지도 위는 `초기 성도 · n편`)", () => {
     expect(constellationName({ kind: "seed", label: "시드 묶음" })).toBe(SEED_NAME);
     expect(SEED_NAME).toBe("초기 성도");
     expect(constellationName({ kind: "chat", label: "질문 A" })).toBe("질문 A");
+    expect(constellationTitle({ kind: "seed", label: "시드 묶음" }, 96)).toBe("초기 성도 · 96편");
+    expect(constellationTitle({ kind: "chat", label: "질문 A" }, 7)).toBe("질문 A");
   });
 });
 

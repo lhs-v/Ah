@@ -1,10 +1,11 @@
 /**
  * 관측 기록 순회 reducer(지도 UX 스펙 2026-10-23 §1 — src/graph/tour.ts). 시간은 인자라 가짜 시계로 민다.
  *   유휴 IDLE 뒤 시작 · DWELL 뒤 다음 · 별 0 세션 건너뜀 · 시드 마지막 · 손 대면 멈춤(줄 유지) → 다시 유휴면 다음부터 ·
- *   고정 · 고정 중 줄 = 목록 · 빈 곳 해제 · 선택/검색/리플레이/시트 중 시작 안 함(도는 줄 거둠) · 움직임 줄이기.
+ *   고정 · 고정 중 줄 = 목록 · 빈 곳 해제 · 선택/검색/리플레이/시트 중 시작 안 함(도는 줄 거둠) · 움직임 줄이기 ·
+ *   초기 성도 차례 = 별자리 없이 DWELL/2(tourLook).
  */
 import { describe, it, expect } from "vitest";
-import { tourInit, tourOrder, tourReducer, tourTimes, type TourEvent, type TourState } from "@/graph/tour";
+import { tourInit, tourLook, tourOrder, tourReducer, tourTimes, SEED_DWELL_MUL, type TourEvent, type TourState } from "@/graph/tour";
 import { MOTION, motionOf } from "@/graph/motion";
 
 const IDLE = MOTION.IDLE, DWELL = MOTION.DWELL;
@@ -90,6 +91,26 @@ describe("tourReducer", () => {
   it("순서가 비면 시작하지 않는다", () => {
     const s0 = tourInit();
     expect(tourReducer(s0, tick(10 * IDLE, 0, false, []))).toBe(s0);
+  });
+  it("초기 성도 차례는 DWELL의 절반만 머물고 다음으로 — 다른 기록은 DWELL 그대로", () => {
+    const o = ["s1", "s0"];
+    const seeds = new Set(["s0"]);
+    const t = (now: number): TourEvent => ({ ...(tick(now, 0, false, o) as Extract<TourEvent, { type: "tick" }>), seeds });
+    let s = run(tourInit(), t(IDLE), t(IDLE + DWELL));
+    expect(s).toMatchObject({ sid: "s0", at: IDLE + DWELL });
+    expect(tourReducer(s, t(IDLE + DWELL + DWELL * SEED_DWELL_MUL - 1))).toBe(s);
+    s = tourReducer(s, t(IDLE + DWELL + DWELL * SEED_DWELL_MUL));
+    expect(s.sid).toBe("s1");
+    expect(tourReducer(s, t(IDLE + DWELL + DWELL * SEED_DWELL_MUL + DWELL / 2))).toBe(s); // 질문은 절반에 넘어가지 않는다
+  });
+});
+
+describe("tourLook — 초기 성도는 별자리를 그리지 않는다", () => {
+  it("seed → 별 안 그림 · 머묾 ×0.5 / 그 밖 종류 → 그림 · ×1", () => {
+    expect(SEED_DWELL_MUL).toBe(0.5);
+    expect(tourLook("seed")).toEqual({ drawStars: false, dwellMul: 0.5 });
+    expect(tourLook("chat")).toEqual({ drawStars: true, dwellMul: 1 });
+    expect(tourLook("recommend")).toEqual({ drawStars: true, dwellMul: 1 });
   });
 });
 

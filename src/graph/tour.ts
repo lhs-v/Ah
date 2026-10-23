@@ -5,7 +5,7 @@
  * 상태: 유휴 → (IDLE 지나면) 기록(running, 지금 기록 sid) → (DWELL마다) 다음 기록 … 손이 닿으면 멈춤(줄은 남고 흐림이 풀린다) →
  *   다시 유휴 IDLE이면 멈춘 다음 기록부터 재개. 기록 줄을 누르면 그 질문 **고정**(pinned — 별자리·줄이 남는다), 고정 중에 누르면 **목록**.
  *   빈 곳을 누르면 고정·목록 해제(없으면 멈춘 줄 거두기). 선택·검색·리플레이·시트·팝오버(blocked)나 고정·목록 중에는 시작하지 않고,
- *   그런 상태가 생기면 도는 줄을 거둔다.
+ *   그런 상태가 생기면 도는 줄을 거둔다. 초기 성도(seed) 차례는 별자리 없이 기록 줄·이름만 DWELL의 절반(tourLook).
  * 마지막 손 시각(lastInput)은 상태가 아니라 tick 인자다 — 포인터 이동마다 상태를 바꾸면 지도 전체가 다시 그려진다.
  * 같은 상태면 같은 객체를 돌려준다(React가 다시 그리지 않게).
  */
@@ -27,8 +27,9 @@ export type TourState = {
 };
 
 export type TourEvent =
-  /** 판정 틱 — order = 순회 순서(tourOrder), blocked = 바깥 막는 상태(선택·검색·리플레이·시트·팝오버), lastInput = 마지막 손 시각. */
-  | { type: "tick"; now: number; lastInput: number; order: readonly string[]; blocked: boolean; idleMs: number; dwellMs: number }
+  /** 판정 틱 — order = 순회 순서(tourOrder), blocked = 바깥 막는 상태(선택·검색·리플레이·시트·팝오버), lastInput = 마지막 손 시각,
+   *  seeds = 초기 성도 세션 id(머묾 DWELL × SEED_DWELL_MUL — tourLook). */
+  | { type: "tick"; now: number; lastInput: number; order: readonly string[]; blocked: boolean; idleMs: number; dwellMs: number; seeds?: ReadonlySet<string> }
   /** 기록 줄 누름. */
   | { type: "record" }
   /** 질문 고정(목록·노드 카드 "이 세션 짚기"·딥링크) — null = 해제. */
@@ -40,6 +41,15 @@ export type TourEvent =
 
 export const tourInit = (pinned: string | null = null): TourState =>
   ({ sid: null, running: false, pinned, listOpen: false, startedAt: 0, at: 0 });
+
+/** 초기 성도 머묾 배율 — 별자리를 그리지 않으니 기록 줄·이름만 DWELL의 절반. */
+export const SEED_DWELL_MUL = 0.5;
+
+/** 세션 종류별 보이는 법(사용자 2026-10-23 "여전히 초기 성도가 가장 눈에 띈다"): 초기 성도(seed)는 별자리를 그리지 않는다 —
+ *  선·후광 보정·코어 밝힘·흐림 없이 관측 기록 줄과 지도 위 이름만, 머묾은 DWELL × SEED_DWELL_MUL. 순회·고정·`?session=` 모두 같은 규칙. */
+export function tourLook(kind: SessionKind): { drawStars: boolean; dwellMul: number } {
+  return kind === "seed" ? { drawStars: false, dwellMul: SEED_DWELL_MUL } : { drawStars: true, dwellMul: 1 };
+}
 
 /** 순회 순서 — 최신 → 과거, 초기 성도(seed)는 마지막, 지도에 보이는 별이 0인 세션(재관측·미해결만)은 건너뛴다. sessions는 at 오름차순. */
 export function tourOrder(sessions: readonly { id: string; kind: SessionKind; paperIds: readonly string[] }[], visible: ReadonlySet<string>): string[] {
@@ -58,7 +68,8 @@ export function tourReducer(s: TourState, e: TourEvent): TourState {
       }
       if (s.running) {
         if (e.lastInput > s.startedAt) return { ...s, running: false }; // 손 — 멈춤(줄 유지)
-        if (e.now - s.at >= e.dwellMs) return { ...s, sid: next(e.order, s.sid), at: e.now };
+        const dwell = s.sid && e.seeds?.has(s.sid) ? e.dwellMs * SEED_DWELL_MUL : e.dwellMs; // 초기 성도는 절반(tourLook)
+        if (e.now - s.at >= dwell) return { ...s, sid: next(e.order, s.sid), at: e.now };
         return s;
       }
       if (e.now - e.lastInput >= e.idleMs) {
