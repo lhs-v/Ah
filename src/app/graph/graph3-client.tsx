@@ -143,6 +143,13 @@ const CHIP_ROW_BG = "color-mix(in srgb, var(--bg) 85%, transparent)";
 const TOUCH_WRAP: CSSProperties = { flex: 1, position: "relative", userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none" };
 /** 두 번 탭 확대 배율 — 스펙 §2 확대 단계 Z2(3×↑)와 같은 값(§3.4 "그 별로 센터+Z2"). 줌 배율이라 치수 표가 아니라 여기 둔다. */
 const TOUCH_Z2 = 3;
+/** 확대 단계 Z1(스펙 §2 "1.6×↑") — 이 줌부터 연도 링·섹터 구분선·연도 글자·코어 윤곽이 SHORT 페이드로 나타난다(시안 v2 "눈금 없는 하늘"). */
+const ZOOM_Z1 = 1.6;
+/** 첫 카메라(시안 v2): 서재 밀도 중심에서 전체 반지름(R_MAX)의 이 비율이 화면 짧은 변 반에 들어오는 줌 — 원 끝이 화면 밖으로 나간다. */
+const HOME_VIEW_FRAC = 0.6;
+/** 시야 가장자리 vignette(시안 v2): --bg 알파 0 → 이 값. 안쪽 반경 = 화면 반대각선 × VIGNETTE_INNER(거기까지 알파 0). */
+const VIGNETTE_ALPHA = 0.6;
+const VIGNETTE_INNER = 0.4;
 /** 터치 칩(§3.2): 누르는 영역 TOUCH_TARGET(44) 투명 버튼 + 안의 보이는 칩(seg 스타일, 높이 TABLE_ROW_H). */
 function TouchChip({ on, onClick, label, children }: { on: boolean; onClick: () => void; label?: string; children: React.ReactNode }) {
   return (
@@ -190,6 +197,8 @@ const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false 
 // 역할색: 조상 금(뿌리)·후손 청록(가지) — 분야 팔레트와 불겹침 유지(Multimodal은 #e07aa8로 재배정됨).
 // 금은 이정표 제거(2026-07-13 동결)로 조상 전용이 됐다 — "금 = 영향의 과거 방향" 단일 의미.
 const C = { bg: "#0b0e1a", ring: "rgba(90,102,144,0.14)", anc: "#ffd166", desc: "#4ececb" };
+/** 코어 그라데이션 끝 = C.bg(#0b0e1a)의 알파 0(새 색 아님) — 시안 v2 "가장자리 없는 어두운 방사 그라데이션". */
+const CORE_EDGE_CLEAR = "rgba(11,14,26,0)";
 
 // 혜성 꼬리 그라데이션 양 끝(comet-color 단일 원천). 프레임 루프(혜성 렌더)가 매 노드마다 쓰므로
 // 문자열을 여기서 1회만 만든다 — cometColor()를 루프 안에서 호출하면 프레임당 할당이 생긴다.
@@ -1975,6 +1984,42 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     return () => clearInterval(poll);
   }, [fgReady, layout, graph]);
 
+  // ── 첫 카메라(시안 v2 — "첫 화면이 원형 그래프 같다"): ?focus=·?session=·?task= 진입이 아니면 **서재 논문 전체의 밀도 중심**을
+  //   가운데로, 전체 반지름(R_MAX)의 HOME_VIEW_FRAC가 화면 짧은 변의 반에 들어오는 줌으로 시작한다(원 끝이 화면 밖 — 경계는 vignette).
+  //   밀도 중심 = 앵커별 별 수 가중 무게중심 = (앵커 무게중심 × 별 수)의 합 / 전체 별 수 = 보이는 논문 별 전부의 평균 좌표(같은 값이라 한 번에 낸다).
+  //   좌표·캔버스 크기가 잡힐 때까지 200ms × 10 폴링(focus 딥링크와 같은 관례). 즉시(애니메이션 없이). venue는 카메라 고정 정책 그대로.
+  const canvasCssRef = useRef<{ w: number; h: number } | null>(null); // post 층이 매 프레임 적는 캔버스 CSS 크기
+  const homeFiredRef = useRef(false);
+  useEffect(() => {
+    if (!fgReady || homeFiredRef.current) return;
+    if (initialFocusId || initialSessionId || new URLSearchParams(window.location.search).get("task") || mode === "venue") {
+      homeFiredRef.current = true;
+      return;
+    }
+    let attempts = 0;
+    const poll = setInterval(() => {
+      attempts++;
+      const fg = fgRef.current;
+      const size = canvasCssRef.current;
+      let sx = 0, sy = 0, m = 0;
+      for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
+        if (n.kind !== "paper" || n.mapStatus !== "active" || n.x == null || n.y == null || absorbedHiddenRef.current.has(n.id)) continue;
+        sx += n.x; sy += n.y; m++;
+      }
+      if (fg && size && size.w > 0 && size.h > 0 && m > 0) {
+        clearInterval(poll);
+        homeFiredRef.current = true;
+        const k = Math.min(size.w, size.h) / 2 / (HOME_VIEW_FRAC * R_MAX);
+        fg.centerAt(sx / m, sy / m, 0);
+        fg.zoom(k, 0);
+      } else if (attempts >= 10) {
+        clearInterval(poll); // 2s 초과 — 라이브러리 기본 카메라 그대로
+      }
+    }, 200);
+    return () => clearInterval(poll);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fgReady]);
+
   // venue 모드 전용 가시성 술어(A — 스텁·개념 숨김): venueLayout은 paper만 배치하므로
   //   스텁·개념 노드는 폴백 좌표(계보 극좌표)로 은하수 띠 밖에 떠 유령이 된다.
   //   venue 모드에서는 paper active만 보이게(다른 모드는 isVisibleNode 그대로).
@@ -2487,6 +2532,49 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         ctx.fillRect(lx - s / 2, ly - s / 2, s, s);
       }
     }
+    ctx.restore();
+  };
+  // ── 눈금 크롬 페이드(시안 v2 — 스펙 §2 단계 규칙): 줌이 ZOOM_Z1를 넘나들 때 0↔1을 SHORT·표준 이징으로(움직임 줄이기 = MICRO).
+  //   처음(at = -∞)은 즉시 목표값 — 첫 화면이 Z1 이상이면 링이 이미 있고, 아니면 없다.
+  const chromeFadeRef = useRef<{ on: boolean; from: number; at: number }>({ on: false, from: 0, at: -Infinity });
+  const chromeLevel = (gs: number, now: number) => {
+    const f = chromeFadeRef.current;
+    const dur = mo.SHORT || mo.MICRO;
+    const level = () => f.from + ((f.on ? 1 : 0) - f.from) * EASE_STANDARD(Math.min(1, (now - f.at) / dur));
+    const want = gs >= ZOOM_Z1;
+    if (want !== f.on) { f.from = level(); f.on = want; f.at = now; }
+    return level();
+  };
+  // ── 시야 가장자리 vignette(시안 v2): --bg를 알파 0 → VIGNETTE_ALPHA 방사 그라데이션으로 화면 가장자리에 — 원의 끝(경계)이 보이지 않게.
+  //   오프스크린 1장(캔버스 크기·--bg가 바뀔 때만 다시 굽는다): --bg로 채우고 흰→투명 방사 마스크를 destination-in(마스크 색은 화면에 안 나온다).
+  //   줌과 무관하게 화면 고정(post 층 맨 아래 — 별·간선 위, 라벨·도크·티커 아래). venue(사각 스트림 축)는 제외.
+  const vignetteRef = useRef<{ w: number; h: number; bg: string; c: HTMLCanvasElement } | null>(null);
+  const drawVignette = (ctx: CanvasRenderingContext2D) => {
+    const w = ctx.canvas.width, h = ctx.canvas.height;
+    if (w === 0 || h === 0) return;
+    const bg = cssRef.current.bg;
+    let v = vignetteRef.current;
+    if (!v || v.w !== w || v.h !== h || v.bg !== bg) {
+      const c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      const g = c.getContext("2d")!;
+      g.fillStyle = bg;
+      g.fillRect(0, 0, w, h);
+      g.globalCompositeOperation = "destination-in";
+      const R = Math.hypot(w, h) / 2;
+      const gr = g.createRadialGradient(w / 2, h / 2, R * VIGNETTE_INNER, w / 2, h / 2, R);
+      gr.addColorStop(0, "rgba(255,255,255,0)");
+      gr.addColorStop(1, `rgba(255,255,255,${VIGNETTE_ALPHA})`);
+      g.fillStyle = gr;
+      g.fillRect(0, 0, w, h);
+      v = { w, h, bg, c };
+      vignetteRef.current = v;
+    }
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.drawImage(v.c, 0, 0);
     ctx.restore();
   };
   // ── fx.parallax(§4.2 배경): 시차 2층 별가루 — 먼 층(카메라 이동의 0.3×, --muted 알파 0.2)·가까운 층(0.6×, 알파 0.35), 층마다 점 150.
@@ -3152,7 +3240,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           if (mode === "geneology") {
           // ⓪ 섹터 배경(§1.5): Area 쐐기(알파 0.03 채움+경계선). horizon 밖(코어)~R_MAX. 라벨은 줌 LOD.
           //   Area 라벨은 히트존이 없어 클릭 격리는 nodePointerAreaPaint 밖 — onBackgroundClick 좌표로 판정(아래 핸들러).
-          for (const [name, sec] of layout.areas) {
+          // 시안 v2 "눈금 없는 하늘": Z0(기본 줌)에서는 섹터·연도 링·연도 글자·코어 윤곽을 그리지 않는다 — 확대 Z1(ZOOM_Z1)부터
+          //   SHORT 페이드로 나타난다(chromeK 0..1). 코어는 가장자리 없는 어두운 방사 그라데이션만 늘 남는다.
+          const chromeK = chromeLevel(globalScale, performance.now());
+          if (chromeK > 0) for (const [name, sec] of layout.areas) {
             const hue = areaHueOf(name);
             const rIn = R_CORE, rOut = R_MAX;
             const secStart = sec.start + sceneRot; // C-1: 노드와 동기 회전(섹터 밖 이탈 방지)
@@ -3162,11 +3253,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             ctx.arc(0, 0, rOut, secStart, secEnd);
             ctx.arc(0, 0, rIn, secEnd, secStart, true);
             ctx.closePath();
-            ctx.globalAlpha = areaIsolate && areaIsolate !== name ? 0.012 : 0.03;
+            ctx.globalAlpha = (areaIsolate && areaIsolate !== name ? 0.012 : 0.03) * chromeK;
             ctx.fillStyle = hue;
             ctx.fill();
             // 경계선(섹터 시작 자오선)
-            ctx.globalAlpha = 0.06;
+            ctx.globalAlpha = 0.06 * chromeK;
             ctx.strokeStyle = hue;
             ctx.lineWidth = 1 / globalScale;
             ctx.beginPath();
@@ -3174,9 +3265,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             ctx.lineTo(Math.cos(secStart) * rOut, Math.sin(secStart) * rOut);
             ctx.stroke();
           }
-          ctx.globalAlpha = 1;
+          ctx.globalAlpha = chromeK; // ①~③(지브라·링·자오선·연도 글자)은 Z1 페이드 수준으로
           // ① 지브라: 짝수 연 대역 1.2% 명도 채움 — 링 폭=그 해 논문 수가 면으로 읽힌다(원형=회전 불변).
-          for (let y = minYear - (minYear % 2); y <= maxYear; y += 2) {
+          if (chromeK > 0) for (let y = minYear - (minYear % 2); y <= maxYear; y += 2) {
             if (radial.isAbsorbed(y)) continue; // 흡수 연대는 코어 안 — 링 생략
             const r0 = radiusOfYear(y), r1 = radiusOfYear(y + 1);
             ctx.beginPath();
@@ -3186,7 +3277,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             ctx.fill();
           }
           // ② 위계 링: 5년 굵게 · 연 옅게 · 분기(확대 시)
-          for (let y = minYear; y <= maxYear; y++) {
+          if (chromeK > 0) for (let y = minYear; y <= maxYear; y++) {
             if (radial.isAbsorbed(y)) continue;
             const r = radiusOfYear(y);
             const isFive = y % 5 === 0;
@@ -3219,12 +3310,13 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           ctx.textAlign = "left";
           ctx.textBaseline = "bottom"; // 링 위 라벨 = bottom. 미설정 시 이전 draw 상태 상속으로 프레임 간 비결정.
           ctx.fillStyle = "rgba(140,152,190,0.55)";
-          for (let y = minYear; y <= maxYear; y++) {
+          if (chromeK > 0) for (let y = minYear; y <= maxYear; y++) {
             if (radial.isAbsorbed(y)) continue;
             if (!(y % 5 === 0 || levels.yearly)) continue;
             const r = radiusOfYear(y);
             ctx.fillText(String(y), 3 / globalScale, -r - 2 / globalScale);
           }
+          ctx.globalAlpha = 1;
           // ④ 특이점 코어(§1.7): 방사 그라데이션(중심 흑→가장자리 배경색)+가장자리 링+강착 노이즈점 12개(저속 회전).
           //   반경·광도 = coreRadius(absorbed, total)(Task 7): 흡수 질량이 클수록 코어가 커지고 가장자리가 밝아진다.
           {
@@ -3233,15 +3325,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             const massRatio = total > 0 ? absorbed / total : 0; // 광도 비례(0~1)
             const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, coreR);
             grad.addColorStop(0, "#000000");
-            grad.addColorStop(1, C.bg);
+            grad.addColorStop(1, CORE_EDGE_CLEAR); // 시안 v2: 끝을 배경색 알파 0으로 — 아래 별가루와도 경계가 없게
             ctx.beginPath();
             ctx.arc(0, 0, coreR, 0, 2 * Math.PI);
             ctx.fillStyle = grad;
             ctx.fill();
             // 강착 노이즈점: 배경층 회전(bgRot). 코어 가장자리 근처 12점 — id 없는 장식이라 회전 허용(위치≠정보).
             //   흡수 질량이 크면 점이 늘고 밝아진다(강착원반 활성화 암시).
-            const noiseCount = 12 + Math.round(massRatio * 12);
-            ctx.globalAlpha = 0.5 + massRatio * 0.35;
+            // 시안 v2: 강착점·가장자리 링·강착 띠는 코어 윤곽이라 Z1 페이드(chromeK)를 따른다 — Z0엔 그라데이션만.
+            const noiseCount = chromeK > 0 ? 12 + Math.round(massRatio * 12) : 0;
+            ctx.globalAlpha = (0.5 + massRatio * 0.35) * chromeK;
             ctx.fillStyle = "rgba(150,162,200,0.5)";
             for (let i = 0; i < noiseCount; i++) {
               const a = bgRot + (i / noiseCount) * Math.PI * 2;
@@ -3251,17 +3344,19 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               ctx.fill();
             }
             // 가장자리 링: 광도 = 0.25 기본 + 흡수 비례 발광(가장자리 글로우).
-            ctx.globalAlpha = 0.25 + massRatio * 0.5;
-            ctx.strokeStyle = "rgba(150,162,200,1)";
-            ctx.lineWidth = 1 / globalScale;
-            if (massRatio > 0) { ctx.shadowBlur = 8 * massRatio; ctx.shadowColor = "rgba(180,192,230,1)"; }
-            ctx.beginPath();
-            ctx.arc(0, 0, coreR, 0, 2 * Math.PI);
-            ctx.stroke();
-            ctx.shadowBlur = 0;
+            if (chromeK > 0) {
+              ctx.globalAlpha = (0.25 + massRatio * 0.5) * chromeK;
+              ctx.strokeStyle = "rgba(150,162,200,1)";
+              ctx.lineWidth = 1 / globalScale;
+              if (massRatio > 0) { ctx.shadowBlur = 8 * massRatio; ctx.shadowColor = "rgba(180,192,230,1)"; }
+              ctx.beginPath();
+              ctx.arc(0, 0, coreR, 0, 2 * Math.PI);
+              ctx.stroke();
+              ctx.shadowBlur = 0;
+            }
             // fx.coreBand(§4.2 코어): 가장자리에 천천히 흐르는 강착 띠 — 배경 회전의 2× 각속도, 알파 0.15, 같은 코어 잉크색.
-            if (fx.coreBand) {
-              ctx.globalAlpha = 0.15;
+            if (fx.coreBand && chromeK > 0) {
+              ctx.globalAlpha = 0.15 * chromeK;
               ctx.strokeStyle = "rgba(150,162,200,1)";
               ctx.lineWidth = coreR * 0.12;
               ctx.lineCap = "round";
@@ -3445,6 +3540,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         onRenderFramePost={(ctx: CanvasRenderingContext2D, globalScale: number) => {
           // G-3: 출처 라벨은 노드 위 층(post 초입 — 월드 변환 유지 상태)에서 그린다. 도크·티커는 그 뒤(스크린 고정층).
           if (mode === "venue") drawVenueLabels(ctx, globalScale, venueLabelFadeRef.current);
+          else drawVignette(ctx); // 시야 가장자리 vignette(시안 v2) — 별·간선 위, 라벨·도크·티커 아래
+          canvasCssRef.current = { w: ctx.canvas.clientWidth, h: ctx.canvas.clientHeight }; // 첫 카메라 줌 계산용
           if (mode === "cluster" && modeTransitionRef.current == null) drawClusterPoles(ctx, globalScale); // 앵커 극점 라벨(월드 좌표 — 전이 중엔 숨김)
           drawRipple(ctx, globalScale); drawFallGlow(ctx, globalScale); // fx 점화 파동·낙하 잔광(월드 좌표, 별 위 층)
           drawConstellationName(ctx); // 별자리 이름(시안 v2 — 성도 글씨, 화면 좌표)
