@@ -68,6 +68,11 @@ import {
   satRingLineWidth,
   satOrbit,
   satOrbitPhase,
+  satTailGeom,
+  satTailAngle,
+  SAT_TAIL_ALPHA,
+  SAT_TAIL_SPRITE_W,
+  SAT_TAIL_SPRITE_H,
   type SatShape,
 } from "./satellite-encoding";
 import { cometColor, COMET_DUST_ALPHA, COMET_TAIL_BEND } from "./comet-color";
@@ -205,8 +210,8 @@ const C = { bg: "#0b0e1a", ring: "rgba(90,102,144,0.14)", anc: "#ffd166", desc: 
 /** 코어 그라데이션 끝 = C.bg(#0b0e1a)의 알파 0(새 색 아님) — 코어는 "가장자리 없는 어두운 방사 그라데이션"(§2 눈금 없는 하늘). */
 const CORE_EDGE_CLEAR = "rgba(11,14,26,0)";
 
-// 혜성 범례 견본색(comet-color 단일 원천) — 띠 꼬리 머리 쪽과 같은 계열.
-const COMET_HEAD = cometColor(0.25);
+// 혜성 범례 견본색(comet-color 단일 원천) — 이온 꼬리 머리 쪽과 같은 알파(fx-scale COMET_ION_ALPHA).
+const COMET_HEAD = cometColor(COMET_ION_ALPHA);
 
 // ── 범례(G-2b, V-7): 외워야 하던 인코딩을 컨트롤 창 하단 접이식으로. 키마다 원천이 다르므로 구분해 둔다:
 //    · 렌더 리터럴 사본(ambient·sibling·stub) — 렌더 코드와 동일 리터럴, 이중화 시 여기만 갱신.
@@ -220,7 +225,7 @@ const LEGEND = {
   sat: SAT_COLOR,                  // 위성 3종 공통 무채 고명도(satellite-encoding 단일 원천)
   lane: "#cbd2ea",                 // 레인 견본 = 대표 밝은 회청(실제 레인색은 출처별 venueLaneRGB — drawVenueStreams)
   stub: "rgba(140,152,190,0.9)",   // 스텁 윤곽원(muted)
-  comet: COMET_HEAD,               // 혜성 꼬리 머리색 — 렌더 그라데이션과 같은 상수(사본 아님)
+  comet: COMET_HEAD,               // 혜성 이온 꼬리 머리색 — 렌더와 같은 상수(사본 아님) · 위성 꼬리 견본은 sat(같은 SAT_COLOR)
 } as const;
 
 /** 범례 한 줄 — [견본][설명]. kind로 견본 형태(점·선·사각·윤곽원) 분기 — 위성 모양 3종과 1:1.
@@ -289,7 +294,9 @@ function LegendPanel({ mode, areas, venueFieldColor }: { mode: string; areas: Ar
                 지도 전체 보기가 gs≈0.55라 일상 구간이다. 뒤집히지 않는 판별자는 **자리**다:
                 스텁은 노드 자체(라벨을 달고 배치 좌표를 차지), 위성은 노드를 도는 궤도 점. */}
             <LegendRow kind="ring" color={LEGEND.stub} label="윤곽 원(노드 자리) = 코퍼스 밖(스텁)" />
-            <LegendRow kind="line" color={LEGEND.comet} label="혜성 꼬리 = 급상승(머리가 최근 인용 쪽)" />
+            {/* 혜성 2묶음: 속도 둘을 살짝 갈라 보인다 — 인용 급증은 별 자체가 혜성(코마·이온·먼지 꼬리), 레포 스타 급증은 레포 위성 뒤 짧은 무채 꼬리. */}
+            <LegendRow kind="line" color={LEGEND.comet} label="혜성(코마·꼬리) = 인용 급증(머리가 최근 인용 쪽)" />
+            <LegendRow kind="line" color={LEGEND.sat} label="위성 꼬리 = 레포 스타 급증" />
           </>
         )}
         {/* 분야색 키(G-1): 편수 상위 3개만 — Area는 분화로 계속 늘어나므로(진화 레이어) 전량 나열은
@@ -2380,7 +2387,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     ctx.restore();
   };
   // ── 별 혜성(§4.2 혜성 · §7 "끌어올리는 쪽" · 혜성 2묶음 C — 꼬리만이 아니라 혜성 전체, 헤일-밥): 인용 속도 상위 별.
-  //   코마 = 별 코어 위 밝은 중심점 + 넓은 후광(nodeCanvasObject — cometComa), 숨(LONG × COMET_BREATH_LONGS 주기 ±COMET_BREATH_AMP).
+  //   코마 = 별 코어 위 밝은 중심점 + 넓은 후광(nodeCanvasObject — isComet 분기), 숨(LONG × COMET_BREATH_LONGS 주기 ±COMET_BREATH_AMP).
   //   꼬리 둘(여기 — 노드 뒤 pre 층): 머리는 서재 안 최근 인용자(연도 ≥ 올해−2)의 무게중심 쪽, 꼬리는 그 반대.
   //     이온 꼬리 = 가늘고 곧은 띠(길이 = 지름 × (COMET_ION_LEN_BASE + COMET_ION_LEN_SPEED × 정규화 속도), 시작 폭 = r × COMET_ION_WIDTH,
   //       알파 COMET_ION_ALPHA → 0) · 먼지 꼬리 = 넓고 옅은 휜 띠(폭 r × COMET_DUST_TAIL_WIDTH, 알파 COMET_DUST_TAIL_ALPHA, 길이 = 이온 ×
@@ -2424,6 +2431,26 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     };
     cometSpriteRef.current = { ion: band(0), dust: band(COMET_TAIL_BEND) };
     return cometSpriteRef.current;
+  };
+  // 위성 꼬리 스프라이트(혜성 2묶음 D) — SAT_COLOR 머리 폭 → 끝 0으로 좁아지는 띠, 알파 1 → 0(같은 색의 8자리 hex 알파 0 — 새 색 없음).
+  //   그릴 때 globalAlpha = SAT_TAIL_ALPHA. 1장 캐시(매 프레임 그라데이션 없음).
+  const satTailSpriteRef = useRef<HTMLCanvasElement | null>(null);
+  const satTailSprite = (): HTMLCanvasElement => {
+    if (satTailSpriteRef.current) return satTailSpriteRef.current;
+    const c = document.createElement("canvas");
+    c.width = SAT_TAIL_SPRITE_W; c.height = SAT_TAIL_SPRITE_H;
+    const g = c.getContext("2d")!;
+    const mid = SAT_TAIL_SPRITE_H / 2;
+    g.beginPath();
+    g.moveTo(0, 0); g.lineTo(SAT_TAIL_SPRITE_W, mid); g.lineTo(0, SAT_TAIL_SPRITE_H);
+    g.closePath();
+    const gr = g.createLinearGradient(0, 0, SAT_TAIL_SPRITE_W, 0);
+    gr.addColorStop(0, SAT_COLOR);
+    gr.addColorStop(1, `${SAT_COLOR}00`);
+    g.fillStyle = gr;
+    g.fill();
+    satTailSpriteRef.current = c;
+    return c;
   };
   // 코마 숨(±COMET_BREATH_AMP, 주기 LONG × COMET_BREATH_LONGS, 위상 = id 해시) — 움직임 줄이기면 1.
   const cometBreath = (id: string, now: number): number => {
@@ -3947,10 +3974,24 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               ctx.save(); // 이웃 관례(스텁·흔적 블록)와 동일 — strokeStyle·lineWidth·alpha를 밖으로 흘리지 않는다
               const cstMul = cst ? 1 - (1 - CONSTELLATION_DIM_ALPHA) * cst.dim : 1; // 별자리 밖 별의 위성도 같이 눌린다
               ctx.globalAlpha = 0.85 * cstMul;
+              // 위성 꼬리(혜성 2묶음 D): 스타 속도 상위 공식 레포 위성(disc)만 — 정규화 속도는 혜성과 같은 log 척도.
+              const tailV = satTails.scoreById.get(n.id);
+              const tailNorm = tailV != null ? Math.log1p(tailV) / Math.log1p(satTails.max) : null;
               shown.forEach((sat, i) => {
                 const a = phase0 + (i * 2 * Math.PI) / 3; // 120° 간격
                 const sx = x + Math.cos(a) * orbit, sy = y + Math.sin(a) * orbit;
                 const rad = satRadius(sat.rad, globalScale, true);
+                if (sat.shape === "disc" && tailNorm != null) {
+                  // 궤도 접선(공전 진행 반대쪽)으로 짧은 무채 꼬리 — 위성 뒤에 먼저(위성이 머리를 덮는다).
+                  const { len, width } = satTailGeom(rad, tailNorm);
+                  const ta = satTailAngle(a);
+                  ctx.save();
+                  ctx.translate(sx, sy);
+                  ctx.rotate(ta);
+                  ctx.globalAlpha = SAT_TAIL_ALPHA * cstMul;
+                  ctx.drawImage(satTailSprite(), 0, -width / 2, len, width);
+                  ctx.restore();
+                }
                 if (touchLayoutRef.current) satHitsRef.current.push({ id: n.id, x: sx, y: sy, rad }); // 폴드: 위성 탭(§3.4) 히트 자리
                 // 반사광: 호스트 쪽 1px 점(호스트 색 — 새 색 없음). 위성 모양 위에 얹는다(아래 switch 뒤에 그리면 가려지지 않게 먼저 위치만 계산).
                 satGlints.push({ x: sx - Math.cos(a) * rad * SAT_GLINT_OFFSET, y: sy - Math.sin(a) * rad * SAT_GLINT_OFFSET });

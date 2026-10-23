@@ -10,6 +10,13 @@ import {
   satRingLineWidth,
   satRepoBaseRad,
   satOrbit,
+  satOrbitPhase,
+  satTailGeom,
+  satTailAngle,
+  SAT_TAIL_LEN_BASE,
+  SAT_TAIL_LEN_SPEED,
+  SAT_TAIL_WIDTH,
+  SAT_TAIL_ALPHA,
 } from "@/app/graph/satellite-encoding";
 import { COMET_RGB } from "@/app/graph/comet-color";
 import { ANCHOR_HUES, RESIDUAL_HUE } from "@/anchors/palette";
@@ -243,7 +250,32 @@ describe("graph/satellite-encoding — 모양이 판독될 만큼의 화면 픽�
   });
 });
 
-describe("graph/comet-color — 혜성(트렌딩)도 Area 색 예산을 먹지 않는다(G-1)", () => {
+// 혜성 2묶음 D — 위성 꼬리(레포 스타 속도 상위): 지름 × (3 + 3 × 정규화 속도) · 폭 지름 × 0.5 · 궤도 접선(공전 진행 반대쪽).
+describe("위성 꼬리 기하 — satTailGeom·satTailAngle", () => {
+  it("길이·폭은 위성 지름 기준 · 정규화 속도는 0..1로 자른다", () => {
+    const rad = 2;
+    expect(satTailGeom(rad, 0)).toEqual({ len: 4 * SAT_TAIL_LEN_BASE, width: 4 * SAT_TAIL_WIDTH });
+    expect(satTailGeom(rad, 1).len).toBeCloseTo(4 * (SAT_TAIL_LEN_BASE + SAT_TAIL_LEN_SPEED), 10);
+    expect(satTailGeom(rad, 0.5).len).toBeCloseTo(4 * (3 + 1.5), 10);
+    expect(satTailGeom(rad, 7)).toEqual(satTailGeom(rad, 1));
+    expect(satTailGeom(rad, -1)).toEqual(satTailGeom(rad, 0));
+    expect([SAT_TAIL_LEN_BASE, SAT_TAIL_LEN_SPEED, SAT_TAIL_WIDTH, SAT_TAIL_ALPHA]).toEqual([3, 3, 0.5, 0.35]);
+  });
+
+  it("꼬리는 공전 진행(각 증가 — satOrbitPhase)의 반대 접선을 향한다", () => {
+    for (const a of [0, 0.7, Math.PI / 2, 2.5, -1.2]) {
+      const t = satTailAngle(a);
+      // 진행 방향 = d/da (cos a, sin a) = (−sin a, cos a). 꼬리 단위 벡터와 내적 −1.
+      const dot = Math.cos(t) * -Math.sin(a) + Math.sin(t) * Math.cos(a);
+      expect(dot).toBeCloseTo(-1, 10);
+      // 반지름 방향과는 직교(접선).
+      expect(Math.cos(t) * Math.cos(a) + Math.sin(t) * Math.sin(a)).toBeCloseTo(0, 10);
+    }
+    expect(satOrbitPhase(1000, 60000)).toBeGreaterThan(satOrbitPhase(0, 60000)); // 각은 시간에 따라 는다(전제)
+  });
+});
+
+describe("graph/comet-color — 혜성(인용 급증)도 Area 색 예산을 먹지 않는다(G-1)", () => {
   it("혜성색은 어떤 Area hue와도 동일하지 않다", () => {
     // 카드 🔥가 #f2994a(=HUE.generative)였던 재발 방지. 표기(#hex vs r,g,b)가 달라도 잡히게 통일 비교.
     for (const a of AREA_HUES) expect(rgbTriple(a.hue), `${a.src}(${a.hue})`).not.toBe(COMET_RGB);

@@ -113,6 +113,30 @@ export function satOrbit(
   return nodeRad + maxExtent + SAT_ORBIT_GAP_PX / (farShrink ? Math.max(globalScale, SAT_ZOOM_PIVOT) : globalScale);
 }
 
+// ── 위성 꼬리(혜성 2묶음 D — 레포 스타 속도 상위 20%, comet-heading topShareOf) ──────────────────────────────────
+// 별 혜성(인용 급증 — 혜성색 코마·꼬리)과 갈라 보이도록 무채(SAT_COLOR) 짧은 꼬리를 그 공식 레포 위성(disc) 뒤로만 붙인다.
+/** 길이 = 위성 지름 × (LEN_BASE + LEN_SPEED × 정규화 속도) · 머리 폭 = 위성 지름 × WIDTH(끝 0) · 알파 ALPHA → 0. */
+export const SAT_TAIL_LEN_BASE = 3;
+export const SAT_TAIL_LEN_SPEED = 3;
+export const SAT_TAIL_WIDTH = 0.5;
+export const SAT_TAIL_ALPHA = 0.35;
+/** 꼬리 스프라이트(오프스크린 1장, 텍스처 px — 레이아웃 치수 아님): 길이 · 높이. */
+export const SAT_TAIL_SPRITE_W = 64;
+export const SAT_TAIL_SPRITE_H = 16;
+
+/** 꼬리 기하(그래프 단위) — rad = 위성 반경(satRadius 결과), norm = 정규화 스타 속도(0..1, 범위 밖은 자른다). */
+export function satTailGeom(rad: number, norm: number): { len: number; width: number } {
+  const d = 2 * rad;
+  const k = Math.min(1, Math.max(0, norm));
+  return { len: d * (SAT_TAIL_LEN_BASE + SAT_TAIL_LEN_SPEED * k), width: d * SAT_TAIL_WIDTH };
+}
+
+/** 꼬리 방향(각, rad) — 궤도 각 a의 위성은 각이 늘어나는 쪽으로 돈다(satOrbitPhase — 진행 접선 (−sin a, cos a) = 각 a + π/2).
+ *  꼬리는 그 반대 = a − π/2. 움직임 줄이기(공전 정지)여도 같은 접선 — 정지 꼬리. */
+export function satTailAngle(orbitAngle: number): number {
+  return orbitAngle - Math.PI / 2;
+}
+
 /** 공전 위상(지도 UX §4.2 위성): 한 바퀴 periodMs, 시작 위상은 호출측의 id 해시. 반환 = 더할 각(rad). */
 export function satOrbitPhase(nowMs: number, periodMs: number): number {
   return ((nowMs % periodMs) / periodMs) * Math.PI * 2;
