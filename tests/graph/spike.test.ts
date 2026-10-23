@@ -1,12 +1,10 @@
 /**
- * 빛살(회절 스파이크 재도입 — 지도 연출 4묶음 E, src/graph/fx-scale.ts SPIKE_*): 영향력 인용 상위 2%는 긴 빛살, 5%까지는 짧은 빛살 ·
- * 길이 = 후광 반경(코어 × HALO_RADIUS) × 2.5 / 1.5 · 값 핀.
+ * 빛살 문턱(src/graph/fx-scale.ts): 영향력 인용 상위 2%는 긴 빛살, 5%까지는 짧은 빛살. 길이·폭·알파는 별 빛 정식 LIGHT_SPIKE_*.
  */
 import { describe, it, expect } from "vitest";
 import {
-  HALO_RADIUS, HALO_BRIGHT_TOP,
-  SPIKE_TOP_LONG, SPIKE_LEN_LONG, SPIKE_LEN_SHORT, SPIKE_WIDTH, SPIKE_ALPHA, SPIKE_BLOOM_RADIUS, SPIKE_BLOOM_ALPHA, SPIKE_SPRITE_PX, SPIKE_BLUR_PX,
-  topThreshold, spikeThresholds, spikeTier, spikeLenMul,
+  HALO_BRIGHT_TOP, SPIKE_TOP_LONG, SPIKE_BLUR_PX,
+  topThreshold, spikeThresholds, spikeTier,
 } from "@/graph/fx-scale";
 
 describe("빛살 분류 — 상위 2% 긴 것 · 5%까지 짧은 것", () => {
@@ -30,15 +28,8 @@ describe("빛살 분류 — 상위 2% 긴 것 · 5%까지 짧은 것", () => {
   });
 });
 
-describe("빛살 길이·값 핀", () => {
-  it("길이 = 코어 × 후광 반경 × 2.5(긴 것) / 1.5(짧은 것)", () => {
-    expect(spikeLenMul("long")).toBeCloseTo(HALO_RADIUS * 2.5, 10);
-    expect(spikeLenMul("short")).toBeCloseTo(HALO_RADIUS * 1.5, 10);
-    expect(spikeLenMul("long")).toBeGreaterThan(spikeLenMul("short"));
-  });
+describe("빛살 문턱 값 핀", () => {
   it("값", () => {
-    expect([SPIKE_TOP_LONG, HALO_BRIGHT_TOP]).toEqual([0.02, 0.05]);
-    expect([SPIKE_LEN_LONG, SPIKE_LEN_SHORT, SPIKE_WIDTH, SPIKE_ALPHA]).toEqual([2.5, 1.5, 0.35, 0.55]);
-    expect([SPIKE_BLOOM_RADIUS, SPIKE_BLOOM_ALPHA, SPIKE_SPRITE_PX, SPIKE_BLUR_PX]).toEqual([1.2, 0.25, 128, 1]);
+    expect([SPIKE_TOP_LONG, HALO_BRIGHT_TOP, SPIKE_BLUR_PX]).toEqual([0.02, 0.05, 1]);
   });
 });

@@ -23,55 +23,35 @@ export const HOME_VIEW_FRAC = 0.6;
 
 // ── 성운(§2) ────────────────────────────────────────────────────────────────────
 // 혜성 2묶음 E(사용자 2026-10-23 "성운은 뜻은 알겠는데 시각적으로 잘 안 보인다"): 알파 상한 0.12 → 0.25 · σ 0.035 → 0.06 · Z1 단계 0.3 → 0.4,
-//   색은 앵커 hue 그대로가 아니라 같은 hue의 채도를 낮추고 밝힌 변주(별과 구분 — 새 색 아님, nebula.ts nebulaTint).
+//   색은 앵커 hue 그대로가 아니라 같은 hue의 채도를 낮추고 밝힌 변주(별과 구분 — 새 색 아님, light-color.ts nebulaTint).
+// 별 빛 정식(별 = 점광원 — "성운이 빛 효과에 묻힌다"): 알파 상한 0.25 → 0.40 · σ 0.06 → 0.08 · Z1 단계 0.4 → 0.5. 층은 그대로(별 아래).
 /** 성운 단계별 알파(Z0 · Z1 · Z2) — 단계 경계에서 SHORT 페이드. */
-export const NEBULA_STAGE_ALPHA = [1, 0.4, 0] as const;
+export const NEBULA_STAGE_ALPHA = [1, 0.5, 0] as const;
 /** 앵커 hue 알파 상한(층을 다 겹쳐도 이하 — nebula.ts). */
-export const NEBULA_ALPHA_MAX = 0.25;
+export const NEBULA_ALPHA_MAX = 0.4;
 /** 굽는 격자 한 변(텍스처 px). 쌍선형 확대로 그리므로 작아도 부드럽다. */
 export const NEBULA_GRID = 160;
 /** 가우시안 σ = 별 범위 한 변 × 이 비율 — 섹터 하나가 한 덩어리 안개로 읽히는 폭. */
-export const NEBULA_SIGMA_FRAC = 0.06;
+export const NEBULA_SIGMA_FRAC = 0.08;
 /** 성운 색 = 앵커 hue를 hsl로 바꿔 채도 × SAT_MUL · 명도 + LIGHT_ADD(0..1 절대값, 1에서 자름) — 같은 hue의 변주. */
 export const NEBULA_SAT_MUL = 0.6;
 export const NEBULA_LIGHT_ADD = 0.1;
 
-// ── 별 후광(§4.2 별 — 작은 밝은 코어 + 넓고 옅은 후광, 가산 합성) ─────────────────────────
-/** 후광 스프라이트 해상도(텍스처 px — 앵커 hue별 1장). */
-export const HALO_SPRITE_PX = 64;
-/** 후광 반경 = 코어 × 이 값. */
-export const HALO_RADIUS = 3;
-/** 후광 알파 = BASE + BRIGHT × 수용 밝기(0..1) + (내 하늘이면 MY_SKY) — 합 ≤ 0.25. 디밍된 별은 같은 비율로 준다. */
-export const HALO_ALPHA_BASE = 0.06;
-export const HALO_ALPHA_BRIGHT = 0.11;
+// ── 별 빛의 공통 문턱(§4.2 별) ─────────────────────────────────────────────────────
+/** 내 하늘(열어 본 별·하이라이트) — ③ 바깥 번짐 알파 가산. */
 export const HALO_MY_SKY = 0.08;
-/** 이 알파 아래면 후광을 그리지 않는다(눌린 별의 보이지 않는 drawImage 생략). */
+/** 이 알파 아래면 빛 한 겹을 그리지 않는다(눌린 별의 보이지 않는 drawImage 생략). */
 export const HALO_ALPHA_EPS = 0.005;
-/** 밝은 별 = 보이는 논문 중 영향력 인용 상위 이 비율 — 후광 반경 ×BRIGHT_BOOST + 빛살(아래 SPIKE_*, 4묶음 E 재도입). */
+/** 밝은 별 = 보이는 논문 중 영향력 인용 상위 이 비율 — 빛살(짧은 것). 그중 상위 SPIKE_TOP_LONG은 긴 빛살. */
 export const HALO_BRIGHT_TOP = 0.05;
-export const HALO_BRIGHT_BOOST = 1.5;
-// ── 빛살(회절 스파이크 재도입 — 사용자 2026-10-23 "십자가도 표현 개선해서 넣어 달라. 아까는 너무 도형 같았다") ─────────────
-// 망원경 사진의 밝은 별 빛살: 4방 `+`(허블 관습, 45° 회전·매 프레임 회전·깜빡임 없음), 빛살마다 중심에서 끝으로 선형 테이퍼되는 아주 가는 쐐기,
-// 밝기는 중심 알파 → 끝 0 그라데이션(lighter), 밑동에 작은 원형 블룸. 오프스크린 스프라이트 1장(별마다 drawImage 스케일만), blur로 가장자리를 푼다.
-// 대상 = 밝은 별(영향력 인용 상위 HALO_BRIGHT_TOP 5%) — 그중 상위 SPIKE_TOP_LONG 2%는 긴 빛살, 나머지는 짧은 빛살. 후광 ×BRIGHT_BOOST는 그대로.
 /** 긴 빛살 몫(보이는 논문 중 영향력 인용 상위). 짧은 빛살은 HALO_BRIGHT_TOP까지. */
 export const SPIKE_TOP_LONG = 0.02;
-/** 빛살 길이(중심 → 끝) = 후광 반경(코어 × HALO_RADIUS) × 이 값 — 긴 것 · 짧은 것. 그래프 단위(후광과 같은 규칙 — 줌에 따라 별과 같이). */
-export const SPIKE_LEN_LONG = 2.5;
-export const SPIKE_LEN_SHORT = 1.5;
-/** 쐐기 중심 폭 = 코어 반지름 × 이 값(끝 폭 0) · 중심 알파(→ 끝 0). */
-export const SPIKE_WIDTH = 0.35;
-export const SPIKE_ALPHA = 0.55;
-/** 밑동 블룸 — 반경 = 코어 × 이 값 · 중심 알파(→ 가장자리 0). */
-export const SPIKE_BLOOM_RADIUS = 1.2;
-export const SPIKE_BLOOM_ALPHA = 0.25;
-/** 스프라이트 한 변(텍스처 px — 레이아웃 치수 아님) · 가장자리 blur(텍스처 px). */
-export const SPIKE_SPRITE_PX = 128;
+/** 빛살 스프라이트 가장자리 blur(텍스처 px — 레이아웃 치수 아님). */
 export const SPIKE_BLUR_PX = 1;
 
 export type SpikeTier = "long" | "short";
 /** 상위 share 문턱 — 0보다 큰 값을 내림차순으로 놓고 ceil(total × share)번째(값이 그보다 적으면 마지막) 값. 없으면 Infinity(아무도 못 넘음).
- *  total = 분모(보이는 논문 수 — 영향력 인용 0인 논문도 센다). 밝은 별 문턱(후광 ×BRIGHT_BOOST)과 같은 규칙. */
+ *  total = 분모(보이는 논문 수 — 영향력 인용 0인 논문도 센다). */
 export function topThreshold(values: readonly number[], total: number, share: number): number {
   const v = values.filter((x) => x > 0).sort((a, b) => b - a);
   const k = Math.ceil(total * share);
@@ -84,10 +64,6 @@ export function spikeThresholds(values: readonly number[], total: number): { lon
 /** 영향력 인용 v의 빛살 단 — 긴 것 · 짧은 것 · 없음(null). */
 export function spikeTier(v: number, th: { long: number; short: number }): SpikeTier | null {
   return v >= th.long ? "long" : v >= th.short ? "short" : null;
-}
-/** 빛살 길이 = 코어 반지름 × 반환값(후광 반경 × 단별 배율). */
-export function spikeLenMul(tier: SpikeTier): number {
-  return HALO_RADIUS * (tier === "long" ? SPIKE_LEN_LONG : SPIKE_LEN_SHORT);
 }
 
 // ── 별 = 점광원(PSF) 시안 `?stars=light`(사용자 2026-10-23 "별이 PPT 원 같다 · 빛살·위성·코마가 다 어색하다") ─────────────
@@ -127,10 +103,6 @@ export function lightSpread(r: number): number {
   const k = Math.min(1, Math.max(0, (r - LIGHT_R_MIN) / (LIGHT_R_MAX - LIGHT_R_MIN)));
   return LIGHT_SPREAD_FLOOR + (1 - LIGHT_SPREAD_FLOOR) * k;
 }
-/** 성운 보강(3차 피드백 "성운이 빛 효과에 묻힌다") — 알파 상한 0.25 → 0.40 · σ 0.06 → 0.08 · 단계 알파 [1, 0.4, 0] → [1, 0.5, 0]. 층은 그대로(별 아래). */
-export const LIGHT_NEBULA_ALPHA_MAX = 0.4;
-export const LIGHT_NEBULA_SIGMA_FRAC = 0.08;
-export const LIGHT_NEBULA_STAGE_ALPHA = [1, 0.5, 0] as const;
 /** 배경 — 캔버스 clear 색 = --bg에 앵커 팔레트의 가장 차가운 hue(nebula coldestHue)를 이 비율로 섞은 아주 어두운 남색. */
 export const LIGHT_SKY_TINT = 0.04;
 /** 선택 링(가장자리가 없으니 선택만 테두리) — ② 반경에 --text · 폭(CSS px) · 알파. */
@@ -256,48 +228,31 @@ export const LIGHT_GLINT_MID_A = 1.5;
 export const LIGHT_GLINT_SHARE = 0.2;
 export const LIGHT_GLINT_MID_R = 1.15;
 
-/** 별자리 별 후광 알파 하한(초기 성도는 없음) · 잡힘 반짝임(SHORT)의 알파 가산. */
-export const HALO_CONSTELLATION_MIN = 0.12;
+/** 별자리 별 잡힘 반짝임(SHORT)의 ② 알파 가산. */
 export const HALO_CAUGHT = 0.2;
 
-// ── 혜성(§4.2 · 혜성 2묶음 C — 꼬리만이 아니라 "혜성": 코마 + 이온 꼬리 + 먼지 꼬리 + 먼지 입자, 헤일-밥 사진의 꼴) ─────────────
+// ── 혜성(§4.2 · 혜성 2묶음 C — 코마 + 꼬리 번짐 + 먼지 입자) ─────────────────────────────────────
 // 별 혜성 = 인용 속도 상위(comet-heading topShareOf). 머리는 서재 안 최근 인용자 쪽, 꼬리는 그 반대(comet-heading). 인용자가 없어
-// 방향이 없으면 코마만(꼬리 없음 — 구 "후광 ×1.3"은 코마 후광이 대신한다).
-/** 코마 — 별 코어 위 밝은 중심점(반경 = 코어 × CORE, 알파 ALPHA, lighter, 혜성색) + 후광 반경 ×HALO(앵커 hue — 별 후광 스프라이트). */
-export const COMET_COMA_CORE = 0.5;
-export const COMET_COMA_ALPHA = 0.9;
-export const COMET_COMA_HALO = 2.5;
-/** 숨 — 코마 알파(중심점·후광)가 주기 motion LONG × LONGS로 ±AMP(움직임 줄이기면 없음). */
+// 방향이 없으면 코마만(꼬리 없음). 코마·꼬리 번짐 수치는 위 LIGHT_COMA_*·LIGHT_COMET_*.
+/** 숨 — 코마 알파(①②)가 주기 motion LONG × LONGS로 ±AMP(움직임 줄이기면 없음). */
 export const COMET_BREATH_AMP = 0.1;
 export const COMET_BREATH_LONGS = 4;
-/** 이온 꼬리 — 가늘고 곧은 띠. 길이 = 별 지름 × (LEN_BASE + LEN_SPEED × 정규화 속도), 시작 폭 = 코어 반지름 × WIDTH(끝 0), 알파 ALPHA → 0.
- *  그래프 단위(줌에 따라 별과 같이). */
+/** 꼬리 길이 = 별 지름 × (LEN_BASE + LEN_SPEED × 정규화 속도) × LIGHT_COMET_LEN_MUL. 그래프 단위(줌에 따라 별과 같이).
+ *  ALPHA = 범례 혜성 견본 알파(comet-color cometColor). */
 export const COMET_ION_LEN_BASE = 6;
 export const COMET_ION_LEN_SPEED = 4;
-export const COMET_ION_WIDTH = 0.5;
 export const COMET_ION_ALPHA = 0.25;
-/** 먼지 꼬리 — 넓고 옅은 띠(시작 폭 = 코어 반지름 × WIDTH, 알파 ALPHA → 0, 길이 = 이온 길이 × LEN), 끝으로 갈수록 휜다(comet-color
- *  COMET_TAIL_BEND). 이온 꼬리에서 배경 회전 방향으로 SPLIT_DEG 벌어진다(두 꼬리가 갈라지는 혜성). 먼지 입자는 이 띠 안에서 흐른다. */
-export const COMET_DUST_TAIL_WIDTH = 1.2;
-export const COMET_DUST_TAIL_ALPHA = 0.08;
-export const COMET_DUST_TAIL_LEN = 0.7;
+/** 먼지 꼬리가 이온 꼬리에서 배경 회전 방향으로 벌어지는 각(두 꼬리가 갈라지는 혜성) — 끝으로 갈수록 휜다(comet-color COMET_TAIL_BEND). */
 export const COMET_DUST_TAIL_SPLIT_DEG = 12;
-/** 이온 꼬리 화면 길이 상한 = 별 지름(CSS px) × 이 값 — 확대해도 무한히 길어지지 않게. */
+/** 꼬리 화면 길이 상한 = 별 지름(CSS px) × 이 값 — 확대해도 무한히 길어지지 않게. */
 export const COMET_LEN_MAX_DIAM = 10;
-/** 이온 꼬리 화면 길이 하한(CSS px) — 이보다 짧으면 꼬리 둘 다 그리지 않는다(원경에서 지배하지 않게 — 코마는 남는다). */
+/** 꼬리 화면 길이 하한(CSS px) — 이보다 짧으면 꼬리를 그리지 않는다(원경에서 지배하지 않게 — 코마는 남는다). */
 export const COMET_TAIL_MIN_PX = 6;
-/** 먼지 입자(먼지 꼬리 안) — 혜성당 MIN + SPEED × 정규화 속도(반올림) · 총량 상한(§4.3 폴드 60fps 예산 400의 절반 — 브리프 상한 200). */
-export const COMET_DUST_MIN = 4;
+/** 먼지 입자(먼지 꼬리 안) — 혜성당 LIGHT_COMET_DUST_MIN + SPEED × 정규화 속도(반올림) · 총량 상한(§4.3 폴드 60fps 예산 400의 절반). */
 export const COMET_DUST_SPEED = 2;
 export const COMET_DUST_CAP = 200;
-/** 입자가 띠 안쪽에 머무는 폭(그 자리 남은 반폭 대비). */
+/** 입자가 먼지 꼬리 안쪽에 머무는 폭(그 자리 남은 반폭 대비). */
 export const COMET_DUST_SPREAD = 0.8;
-/** 띠 스프라이트(오프스크린 2장 — 이온 곧은 띠·먼지 휜 띠, 알파 1 그라데이션을 globalAlpha로 낮춘다, 텍스처 px): 길이 · 캔버스 높이 ·
- *  그중 띠 머리 폭(위아래 여백 = blur·휨 자리) · 가장자리 blur. */
-export const COMET_SPRITE_W = 256;
-export const COMET_SPRITE_H = 32;
-export const COMET_SPRITE_BAND = 16;
-export const COMET_SPRITE_BLUR_PX = 2;
 
 // ── 배경 시차(§4.2 배경 — 2층 별가루) ─────────────────────────────────────────────────
 /** 별가루 타일 한 변(CSS px 텍스처) · 층당 점 수(2층 = 300). */
@@ -315,19 +270,9 @@ export const VIGNETTE_INNER = 0.4;
 /** 별자리가 보이는 동안 그 밖 별을 누르는 알파(대비 — 숨기지 않는다). 그 별의 위성·라벨, 앵커·태스크 글자도 같은 비율로.
  *  0.35 → 0.25(사용자 2026-10-23 "별자리 밝기 더 눈에 띄게"). 초기 성도는 누르지 않는다(tour.ts tourLook). */
 export const CONSTELLATION_DIM_ALPHA = 0.25;
-/** 빛나는 선(사용자 2026-10-23 "단순 그은 느낌이라 별자리 같지 않다 · 점선은 인용과 겹친다" — 실선 유지, 점선 금지): 선을 두 번 그린다 —
- *  ① 넓은 빛(폭 = 선폭 × GLOW_W_MUL, 알파 = 선 알파 × GLOW_ALPHA_MUL, lighter 합성) ② 가는 선(선폭·선 알파). */
-export const CONSTELLATION_GLOW_W_MUL = 4;
-export const CONSTELLATION_GLOW_ALPHA_MUL = 0.25;
-/** 별 앞에서 끊김(성도 관습 — 선이 별을 관통하지 않는다): 간선 양 끝을 그 별의 화면 반지름 + GAP.inner × 이 값만큼 안쪽에서 시작·끝. */
+/** 별 앞에서 끊김(성도 관습 — 선이 별을 관통하지 않는다): 간선 양 끝을 그 별의 화면 반지름 + GAP.inner × 이 값만큼 안쪽에서 시작·끝.
+ *  선 자체(직선 한 번 + 옅은 빛 한 겹)는 위 LIGHT_CST_*. */
 export const CONSTELLATION_END_GAP = 0.5;
-/** 잇기 변형(4묶음 C — `?lines=`, 고르기용): curve = BFS 가지마다 Catmull-Rom 한 획(장력 · 구간당 샘플 수 — 샘플은 해상도지 레이아웃 치수 아님) ·
- *  hull = 볼록 껍질을 GAP.block만큼 부풀린 둥근 다각형(--text 채움 알파 · 테두리 알파 · 테두리 폭 CSS px, lighter). */
-export const CONSTELLATION_CURVE_TENSION = 0.5;
-export const CONSTELLATION_CURVE_SEGS = 12;
-export const CONSTELLATION_HULL_FILL_ALPHA = 0.06;
-export const CONSTELLATION_HULL_EDGE_ALPHA = 0.25;
-export const CONSTELLATION_HULL_EDGE_W = 1;
 /** 질문 간 흐름(앞 질문 중심 → 이 별자리 중심 곡선 1줄, constellation.ts lineageFlow) — 알파 · 선 폭(CSS px) · 점선 한 칸(CSS px, 흐름 주기 LONG에 두 칸).
  *  이월: 사용자 2026-10-23 "지금은 필요 없다, 나중에" — 지금은 그리지 않는다. 되살릴 때를 위해 수치는 보존. */
 export const FLOW_ALPHA = 0.25;

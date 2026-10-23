@@ -106,6 +106,17 @@ const EXTS = new Set([".ts", ".tsx", ".mts", ".mjs", ".ps1"]);
 // cwcTrending). 혜성은 속도 둘(G2Node.citationVelocity = 별 혜성 · starVelocity = 위성 꼬리, src/graph/citation-velocity.ts)이 대신한다.
 // G2Node.trendingScore 칸도 은퇴했지만 이름은 papers·paper_repos의 CWC 열(trending_score)이 여전히 쓰므로 여기 적지 않는다 — 칸이 없다는 계약은
 // tests/graph/query2.test.ts가 핀한다.
+// 2026-10-23 별 빛 정식(시안 `?stars=light` → 기본)이 더한 것 — 별 = 점광원(src/app/graph/star-render.ts)이 되며 걷은 도형 별의 갈래:
+// 페이지 플래그(lightStars · searchParams.stars) · 잇기 변형(searchParams.lines · lineStyle · ConstellationLines · constellationLinesOf ·
+// constellationStrokes · catmullRom · polylineLength · polylinePrefix · cutAtStars · inflatedHull · CONSTELLATION_CURVE_* · CONSTELLATION_HULL_*) ·
+// 별자리 밝기 정규화·빛나는 2패스(constellationStyle · CONSTELLATION_GLOW_*) · 후광 스프라이트(haloSprite · HALO_SPRITE_PX · HALO_RADIUS ·
+// HALO_ALPHA_BASE · HALO_ALPHA_BRIGHT · HALO_BRIGHT_BOOST · HALO_CONSTELLATION_MIN) · 구 빛살 스프라이트(spikeSprite · spikeLenMul · SPIKE_LEN_* ·
+// SPIKE_WIDTH · SPIKE_ALPHA · SPIKE_BLOOM_* · SPIKE_SPRITE_PX — LIGHT_SPIKE_*가 대신) · 구 코마 원(COMET_COMA_* — LIGHT_COMA_*가 대신) ·
+// 혜성 띠 스프라이트(cometSprites · COMET_SPRITE_* · COMET_ION_WIDTH · COMET_DUST_TAIL_WIDTH·_ALPHA·_LEN · COMET_DUST_MIN — 꼬리 번짐 LIGHT_COMET_*) ·
+// 시안 성운 보강(LIGHT_NEBULA_* — 값은 NEBULA_*로) · 공유 궤도(satOrbit — 종류별 띠 satLaneOrbits).
+// `\b`는 `_`를 단어 문자로 보므로 LIGHT_SPIKE_ALPHA·LIGHT_COMET_DUST_MIN 같은 살아 있는 이름은 걸리지 않는다.
+const FORBIDDEN_STARS_LIGHT =
+  /\b(lightStars|lineStyle|ConstellationLines|constellationLinesOf|constellationStrokes|catmullRom|polylineLength|polylinePrefix|cutAtStars|inflatedHull|CONSTELLATION_CURVE_TENSION|CONSTELLATION_CURVE_SEGS|CONSTELLATION_HULL_FILL_ALPHA|CONSTELLATION_HULL_EDGE_ALPHA|CONSTELLATION_HULL_EDGE_W|constellationStyle|CONSTELLATION_GLOW_W_MUL|CONSTELLATION_GLOW_ALPHA_MUL|haloSprite|HALO_SPRITE_PX|HALO_RADIUS|HALO_ALPHA_BASE|HALO_ALPHA_BRIGHT|HALO_BRIGHT_BOOST|HALO_CONSTELLATION_MIN|spikeSprite|spikeLenMul|SPIKE_LEN_LONG|SPIKE_LEN_SHORT|SPIKE_WIDTH|SPIKE_ALPHA|SPIKE_BLOOM_RADIUS|SPIKE_BLOOM_ALPHA|SPIKE_SPRITE_PX|COMET_COMA_CORE|COMET_COMA_ALPHA|COMET_COMA_HALO|cometSprites|COMET_SPRITE_W|COMET_SPRITE_H|COMET_SPRITE_BAND|COMET_SPRITE_BLUR_PX|COMET_ION_WIDTH|COMET_DUST_TAIL_WIDTH|COMET_DUST_TAIL_ALPHA|COMET_DUST_TAIL_LEN|COMET_DUST_MIN|LIGHT_NEBULA_ALPHA_MAX|LIGHT_NEBULA_SIGMA_FRAC|LIGHT_NEBULA_STAGE_ALPHA|satOrbit)\b|searchParams\.(stars|lines)\b/g;
 const FORBIDDEN =
   /\b(note_run_policy|noteRunPolicy|runNowRequested|runWeekly|drain_notes|drain_batch|drain_curate|STAGE_MODES|JOB_INTERVAL_DAYS|RUNNER_GUARD_DAYS|runnerShouldSkip|countBacklog|readProviderFlags|recordRun|BlockedSignal|runVerify|countVerifyTargets|passVDoneLine|runFailureStreak|lastOkRunOf|lastOkOf|JudgeRunSummary|decideAfterFailure|RunVerifyDeps|createJudgeRunners|judgeBatch|countJudgeCandidates|JUDGE_MODEL|JUDGE_BATCH_LIMIT|JUDGE_APPLY_CONFIDENCE|verdictApplies|OLLAMA_PROBE_TTL_MS|getProvider|ollamaProvider|ollamaAvailable|claudeProvider|refineAreaName|generateInsight|LLM_PROVIDER_QA|LLM_PROVIDER_EXPLAIN|ANTHROPIC_API_KEY|myAreas|taskAreaMap|seedMyAreas|paperMyArea|MY_AREA_SEED|seedRuleArea|myAreaName|myAreaHue|myAreaSlug|actorLayout|actorOrgGroups|actorPos|laneHue|LANE_HUE|topKSimilar|onboarding\/readiness|paperReadiness|LLM_PROVIDER_WIKI|LLM_PROVIDER_MILESTONE|OLLAMA_MODEL|CLAUDE_MODEL|my_areas|task_area_map|Ah-WeeklyRunner|LABEL_GRID_PX|labelSet|refineName|SuggestCard|JOURNEY_SUGGEST_KINDS|pendingSuggestionCount|api\/generate|conceptMembers|localeCompare|ObservationBanner|loadBannerData|TodayFeed|loadFeedItems|mergeFeed|noteFirstSentence|RevisitQuote|buildArrivalGrid|countRecentEvents|FEED_MAX|BANNER_MAX_LINES|GRID_WEEKS|GRID_CELL|GRID_CELL_GAP|GRID_CELL_RADIUS|buildFeed|loadFeed|feedScore|PROGRESS_H|PROGRESS_ALPHA|progressOf|startsPlaying|onTogglePlay|MERGED_BLOCKED_TEXT|achievableDaysFor|loadOpsQueueCounts|OpsQueueCounts|opsBadgeTotal|PENDING_ROWS|ReconcilePage|IdentityCard|NatureCard|VenueConfirmPage|DeckView|ConfirmCard|api\/venues\/confirm|JourneyQueueClient|resolveJourneyView|focusedPaperId|reconcileDoneIds|nextFocusAfterDone|useDeckKeys|useJourneyKeys|runDeckKey|journeyKeyAction|primaryActionRef|ConceptProposalsPage|CurateProposals|nextQueueTarget|QUEUE_DECKS|QueueDeck|OpsNextQueue|OpsNextQueueView|api\/ops\/queue|StageMode|keyAllowed|skipToBack|cursorAfterSkip|skipCurrent|stepPrev|allowsAct|lastUndoable|neighborStream|CODE_LETTER|KeyHint|CITATION_AWAITING_USER|isRepositoryVenue|bench_contrast|benchContrast|benchSlug|CLAIM_MAX_CHARS|CLAIM_QUOTE_MAX_CHARS|leadSentence|loadReviewFeed|sortReviewItems|hiddenAfter|lensSel|FxFlags|FX_FINAL|CAMERA_LEGACY_MS|setReplayCaption|trendingSource|ghVelocityByKey|cwcTrending)\b|weekly-run|ops:weekly|--stage\b|llm-judge|@\/llm\/|내 시간'? 슬라이더/g;
 
@@ -166,6 +177,10 @@ describe("은퇴 이름 트립와이어(실행 구조 리뉴얼)", () => {
 
   it("src·scripts의 코드에 은퇴 이름이 0건", () => {
     expect(scan(FORBIDDEN, () => false)).toEqual([]);
+  });
+
+  it("별 빛 정식 — 도형 별·잇기 변형·후광/띠 스프라이트·?stars=·?lines=가 코드로 되돌아오지 않는다", () => {
+    expect(scan(FORBIDDEN_STARS_LIGHT, () => false)).toEqual([]);
   });
 
   it("은퇴 잡 이름의 값(evolution·weekly)은 LEGACY_HOLDERS 밖 코드에서 0건", () => {

@@ -9,7 +9,9 @@ import {
   satRadius,
   satRingLineWidth,
   satRepoBaseRad,
-  satOrbit,
+  satLaneOrbits,
+  SAT_LIGHT_GLYPH_MUL,
+  SAT_LIGHT_LANE_GAP_PX,
   satOrbitPhase,
   satOrbitPeriodMs,
   SAT_ORBIT_BASE_S,
@@ -193,37 +195,29 @@ describe("graph/satellite-encoding — 모양이 판독될 만큼의 화면 픽�
     }
   };
 
-  it("궤도가 가장자리 기준이다 — 어떤 모양도 노드·traceOn 링을 덮지 않는다", () => {
+  it("궤도 띠가 가장자리 기준이다 — 피벗 이상에서 어떤 모양도 노드·traceOn 링을 덮지 않고, 띠끼리 겹치지 않는다", () => {
     // 궤도가 중심 기준(node r + 4/globalScale)이면 커진 위성이 노드를 덮는다. 또 traceOn 진행 호가
     // r + 2.4/globalScale에 선폭 2/globalScale로 그려져 바깥 끝이 노드 edge + 3.4 화면 px —
-    // 위성의 노드 쪽 끝은 모든 모양에서 그보다 밖이어야 한다(가장 먼 점은 사각의 모서리다).
+    // 가장 안쪽(레포) 띠의 노드 쪽 끝은 그보다 밖이어야 한다(가장 먼 점은 사각의 모서리다). 피벗 이하는 원경 축소(별과 같은 배율)라 화면 간격도 준다.
     const TRACE_RING_OUTER_PX = 3.4;
     const nodeRads = [7, 12, 30]; // nodeRadiusByCitations 치역(그래프 단위)
-    const satSets: { shape: SatShape; rad: number }[][] = [
-      [{ shape: SAT_SHAPE.model, rad: SAT_BASE_RAD }],                                   // 사각 단독(최악: 모서리가 최대 발자국)
-      [{ shape: SAT_SHAPE.model, rad: SAT_BASE_RAD }, { shape: SAT_SHAPE.dataset, rad: SAT_BASE_RAD }],
-      [{ shape: SAT_SHAPE.repo, rad: satRepoBaseRad(5) }, { shape: SAT_SHAPE.model, rad: SAT_BASE_RAD }], // 저스타 레포 + 사각
-      [{ shape: SAT_SHAPE.repo, rad: satRepoBaseRad(99_999) },                           // 최대 레포가 최대 발자국인 구성
-       { shape: SAT_SHAPE.model, rad: SAT_BASE_RAD },
-       { shape: SAT_SHAPE.dataset, rad: SAT_BASE_RAD }],
-    ];
-    const gapsPx: number[] = [];
-    for (const gs of zooms(MIN_GS, MAX_GS, 0.25)) {
+    const k = SAT_LIGHT_GLYPH_MUL;
+    for (const gs of zooms(SAT_ZOOM_PIVOT, MAX_GS, 0.25)) {
       for (const r of nodeRads) {
-        for (const set of satSets) {
-          const orbit = satOrbit(r, set, gs);
-          let minGap = Infinity;
-          for (const sat of set) {
-            const innerGapPx = (orbit - footprint(sat.shape, sat.rad, gs) - r) * gs;
-            expect(innerGapPx, `gs=${gs} r=${r} ${sat.shape}(${sat.rad})`).toBeGreaterThan(TRACE_RING_OUTER_PX);
-            minGap = Math.min(minGap, innerGapPx);
-          }
-          gapsPx.push(minGap); // 가장 바깥까지 뻗는 위성 기준 간격
+        for (const stars of [null, 5, 99_999]) {
+          const repoBase = stars == null ? SAT_BASE_RAD : satRepoBaseRad(stars);
+          const lanes = satLaneOrbits(r, stars == null ? null : repoBase, gs, k);
+          const eRepo = footprint(SAT_SHAPE.repo, repoBase * k, gs);
+          const eModel = footprint(SAT_SHAPE.model, SAT_BASE_RAD * k, gs);
+          const eData = footprint(SAT_SHAPE.dataset, SAT_BASE_RAD * k, gs);
+          const at = `gs=${gs} r=${r} stars=${stars}`;
+          expect((lanes.repo - eRepo - r) * gs, at).toBeGreaterThan(TRACE_RING_OUTER_PX);
+          // 띠 사이 = SAT_LIGHT_LANE_GAP_PX 화면 px(피벗 이상 화면 고정) — 안쪽 띠의 바깥 끝과 바깥 띠의 안쪽 끝.
+          expect(((lanes.model - eModel) - (lanes.repo + eRepo)) * gs, at).toBeCloseTo(SAT_LIGHT_LANE_GAP_PX, 6);
+          expect(((lanes.dataset - eData) - (lanes.model + eModel)) * gs, at).toBeCloseTo(SAT_LIGHT_LANE_GAP_PX, 6);
         }
       }
     }
-    // 그 간격은 배율·노드 크기·위성 구성과 무관한 상수 — 궤도가 화면에서 일정하게 읽힌다.
-    for (const g of gapsPx) expect(g).toBeCloseTo(gapsPx[0], 6);
   });
 
   it("사각은 모서리가 원보다 멀리 뻗는다 — 궤도 여유가 그 대각선을 반영해야 한다", () => {
@@ -237,17 +231,14 @@ describe("graph/satellite-encoding — 모양이 판독될 만큼의 화면 픽�
     }
   });
 
-  it("한 노드의 위성들은 하나의 궤도를 공유한다(위성마다 다른 반경 금지)", () => {
-    // 궤도로 읽히려면 세 점이 같은 원 위에 있어야 한다 — satOrbit은 위성 목록 전체에 대해 값 하나를 준다.
-    const set: { shape: SatShape; rad: number }[] = [
-      { shape: SAT_SHAPE.repo, rad: satRepoBaseRad(1_000) },
-      { shape: SAT_SHAPE.model, rad: SAT_BASE_RAD },
-      { shape: SAT_SHAPE.dataset, rad: SAT_BASE_RAD },
-    ];
+  it("궤도 자리 = 종류 — 레포 안쪽 · 모델 중간 · 데이터셋 바깥, 없는 종류도 자리를 비워 둔다", () => {
     for (const gs of [MIN_GS, 1, 2, 4, MAX_GS]) {
-      expect(typeof satOrbit(12, set, gs)).toBe("number");
-      // 구성 순서가 바뀌어도 같은 궤도(정렬 의존 없음).
-      expect(satOrbit(12, [...set].reverse(), gs)).toBeCloseTo(satOrbit(12, set, gs), 10);
+      const withRepo = satLaneOrbits(12, satRepoBaseRad(1_000), gs);
+      expect(withRepo.repo).toBeLessThan(withRepo.model);
+      expect(withRepo.model).toBeLessThan(withRepo.dataset);
+      // 레포가 없어도 모델·데이터셋은 같은 기준 반경 띠 뒤에 선다(레포 자리 = SAT_BASE_RAD 폭).
+      const noRepo = satLaneOrbits(12, null, gs);
+      expect(noRepo.model).toBeCloseTo(satLaneOrbits(12, SAT_BASE_RAD, gs).model, 10);
     }
   });
 });

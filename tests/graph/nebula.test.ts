@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { nebulaTint, parseHex, bakeNebula } from "@/graph/nebula";
+import { bakeNebula } from "@/graph/nebula";
+import { nebulaTint, parseHex } from "@/graph/light-color";
 import { NEBULA_SAT_MUL, NEBULA_LIGHT_ADD, NEBULA_ALPHA_MAX, NEBULA_SIGMA_FRAC, NEBULA_STAGE_ALPHA } from "@/graph/fx-scale";
 import { ANCHOR_HUES } from "@/anchors/palette";
 
@@ -15,10 +16,11 @@ function hsl(hex: string): [number, number, number] {
 }
 
 // 혜성 2묶음 E(사용자 "성운은 시각적으로 잘 안 보인다"): 값 둘을 키우고, 색은 같은 hue의 채도 ↓·명도 ↑ 변주(별과 구분 — 새 색 아님).
+// 별 빛 정식(별 = 점광원 — 빛 효과에 묻히지 않게): 알파 상한 0.25 → 0.40 · σ 0.06 → 0.08 · Z1 단계 0.4 → 0.5.
 describe("성운 가시성 — nebulaTint·수치", () => {
-  it("수치(사용자 결정): 알파 상한 0.25 · σ 0.06 · 단계 [1, 0.4, 0] · 채도 ×0.6 · 명도 +0.1", () => {
-    expect([NEBULA_ALPHA_MAX, NEBULA_SIGMA_FRAC, NEBULA_SAT_MUL, NEBULA_LIGHT_ADD]).toEqual([0.25, 0.06, 0.6, 0.1]);
-    expect([...NEBULA_STAGE_ALPHA]).toEqual([1, 0.4, 0]);
+  it("수치(사용자 결정): 알파 상한 0.40 · σ 0.08 · 단계 [1, 0.5, 0] · 채도 ×0.6 · 명도 +0.1", () => {
+    expect([NEBULA_ALPHA_MAX, NEBULA_SIGMA_FRAC, NEBULA_SAT_MUL, NEBULA_LIGHT_ADD]).toEqual([0.4, 0.08, 0.6, 0.1]);
+    expect([...NEBULA_STAGE_ALPHA]).toEqual([1, 0.5, 0]);
   });
 
   it("앵커 팔레트 6색 — hue는 그대로(±2°, 8비트 반올림), 채도 ×0.6, 명도 +0.1", () => {

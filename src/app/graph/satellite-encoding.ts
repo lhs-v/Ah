@@ -15,7 +15,7 @@ export const SAT_COLOR = "#e8edff";
  *  ⚠ 실루엣 구분은 "충분한 화면 픽셀"이 전제다. 화면 반경 1.5px 시절 실측:
  *    disc와 square가 4×4px bbox에서 peak alpha 0.85로 사실상 동일(차이는 모서리 4픽셀),
  *    ring은 선폭 0.6px < 1px라 완전 피복 픽셀이 없어 '어두운 점'으로 읽혔다.
- *  그 전제를 아래 기하(satRadius·satRingLineWidth·satOrbit)가 책임진다. */
+ *  그 전제를 아래 기하(satRadius·satRingLineWidth·satLaneOrbits)가 책임진다. */
 export const SAT_SHAPE = { repo: "disc", model: "square", dataset: "ring" } as const;
 
 export type SatShape = (typeof SAT_SHAPE)[keyof typeof SAT_SHAPE];
@@ -98,23 +98,6 @@ function satOuterExtent(shape: SatShape, baseRad: number, globalScale: number, f
   }
 }
 
-/** 한 노드의 위성 전체가 공유하는 궤도 반경(그래프 단위) — 위성마다 다른 반경을 주지 않는다.
- *  가장 멀리 뻗는 위성의 안쪽 끝이 노드 edge에서 정확히 SAT_ORBIT_GAP_PX 화면 px 떨어지고(배율 무관),
- *  나머지는 더 멀어진다 → 어떤 위성도 노드도 traceOn 링도 덮지 않는다.
- *  발자국이 모양마다 다르므로 모양을 함께 받는다 — rad만 받으면 사각 모서리를 못 본다.
- *  ⚠ 중심 기준(node r + 상수)으로 두면 위성이 커진 만큼 노드를 파고든다. 가장자리 기준이어야 한다. */
-export function satOrbit(
-  nodeRad: number,
-  sats: readonly { shape: SatShape; rad: number }[],
-  globalScale: number,
-  farShrink = false,
-): number {
-  let maxExtent = 0;
-  for (const s of sats) maxExtent = Math.max(maxExtent, satOuterExtent(s.shape, s.rad, globalScale, farShrink));
-  // 원경 축소면 간격도 별과 같이 줄인다(피벗 이하에서 화면 고정 간격이면 작아진 위성이 노드에서 떠 보인다).
-  return nodeRad + maxExtent + SAT_ORBIT_GAP_PX / (farShrink ? Math.max(globalScale, SAT_ZOOM_PIVOT) : globalScale);
-}
-
 // ── 위성 꼬리(혜성 2묶음 D — 레포 스타 속도 상위 20%, comet-heading topShareOf) ──────────────────────────────────
 // 별 혜성(인용 급증 — 혜성색 코마·꼬리)과 갈라 보이도록 무채(SAT_COLOR) 짧은 꼬리를 그 공식 레포 위성(disc) 뒤로만 붙인다.
 /** 길이 = 위성 지름 × (LEN_BASE + LEN_SPEED × 정규화 속도) · 머리 폭 = 위성 지름 × WIDTH(끝 0) · 알파 ALPHA → 0. */
@@ -161,7 +144,7 @@ export function satOrbitPhase(nowMs: number, periodMs: number): number {
 // 사용자 2026-10-23 "레포와 데이터셋이 같이 도니까 이상하다" → 1차 시안은 빛점으로 바꿨으나 3차 피드백 "위성은 기존 방식이 좋았다(반사광 깜박임 포함)" —
 // 글리프로 되돌리고 갈림만 남긴다: 레포 = 안쪽 궤도(주기 = satOrbitPeriodMs 스타 속도 규칙) · 모델 = 중간 궤도(90s, 반대 방향) · 데이터셋 = 바깥 궤도(140s).
 // 궤도는 서로 안 겹치는 띠(satLaneOrbits): 노드 edge + SAT_ORBIT_GAP_PX 뒤로 레포 띠 → 모델 띠 → 데이터셋 띠, 띠 사이 SAT_LIGHT_LANE_GAP_PX.
-// 없는 종류도 자리를 비워 둔다(모델만 있어도 중간 궤도 — 자리 = 종류). 원경 축소 규칙은 satOrbit(farShrink)와 같다.
+// 없는 종류도 자리를 비워 둔다(모델만 있어도 중간 궤도 — 자리 = 종류). 원경 축소는 satRadius(farShrink) — 피벗 이하에서 띠 간격도 별과 같이 준다.
 export type SatKind = "repo" | "model" | "dataset";
 /** 모양 → 종류(SAT_SHAPE의 역). */
 export const SAT_KIND_OF: Record<SatShape, SatKind> = { disc: "repo", square: "model", ring: "dataset" };
