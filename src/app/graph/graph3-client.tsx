@@ -27,7 +27,7 @@ import {
 import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import {
   MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, TOUR_STEP_MIN_MS, TOUR_TICK_MS,
-  EASE_STANDARD, EASE_STANDARD_CSS, LONG_PRESS, stepFade, newStepFade, type StepFade, twinkleOf,
+  EASE_STANDARD, EASE_STANDARD_CSS, LONG_PRESS, stepFade, newStepFade, type StepFade, twinkleOf, COMET_FLOW_MS,
 } from "@/graph/motion";
 import { recentCiters, headingFrom, topShareOf } from "@/graph/comet-heading";
 import {
@@ -64,6 +64,7 @@ import {
   LIGHT_RESIDUAL_CORE_R, LIGHT_RESIDUAL_CORE_MAX_PX, LIGHT_RESIDUAL_CORE_WHITE, LIGHT_RESIDUAL_MID_SAT,
   LIGHT_COMET_DUST_MIN, LIGHT_COMET_SMEAR_N, LIGHT_COMET_SMEAR_WOBBLE, LIGHT_COMET_SMEAR_WOBBLE_STEP,
   LIGHT_COMET_SMEAR_DUST_N, LIGHT_COMET_SMEAR_DUST_R, LIGHT_COMET_SMEAR_DUST_ALPHA, LIGHT_COMET_SMEAR_DUST_LEN, smearDots, smearScale,
+  LIGHT_COMET_SMEAR_HEAD0, LIGHT_NEBULA_ALPHA_MAX, LIGHT_NEBULA_SIGMA_FRAC, LIGHT_NEBULA_STAGE_ALPHA, LIGHT_TWINKLE_CORE_AMP,
   LIGHT_SPIKE_ALPHA, LIGHT_COMA_OUTER_MUL, LIGHT_CST_GLOW_W, LIGHT_CST_GLOW_ALPHA, LIGHT_CST_CORE_MUL, LIGHT_TWINKLE_AMP,
 } from "@/graph/fx-scale";
 import { bakeNebula, nebulaTint, towardWhite, mixHex, coldestHue, type NebulaBake, type NebulaStar } from "@/graph/nebula";
@@ -88,8 +89,7 @@ import {
   SAT_TAIL_SPRITE_W,
   SAT_TAIL_SPRITE_H,
   type SatShape,
-  type SatKind, SAT_LIGHT_ORBIT_GAP_PX, SAT_LIGHT_DIR, SAT_LIGHT_PERIOD_MS, SAT_LIGHT_MAX_PER_KIND,
-  SAT_LIGHT_CORE_PX, SAT_LIGHT_BLOOM_ALPHA, satLightLen, satLightBloomPx, SAT_LIGHT_TAIL_N, SAT_LIGHT_TAIL_ALPHA, SAT_LIGHT_TAIL_SHRINK,
+  type SatKind, SAT_LIGHT_DIR, SAT_LIGHT_PERIOD_MS, SAT_KIND_OF, SAT_KIND_INDEX, satLaneOrbits,
 } from "./satellite-encoding";
 import { cometColor, COMET_DUST_ALPHA, COMET_TAIL_BEND } from "./comet-color";
 import { topAreaLabels, showsAreaKey, areaCountsFromNodes, type AreaCount } from "@/graph/area-legend";
@@ -304,13 +304,13 @@ function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false, lightSt
                 색이 아니라 크기·밝기 축을 가르치므로 견본을 비운다(구 구현은 형제선 백색을 차용해
                 바로 아래 위성 disc 견본과 붙어 판독이 어려웠다). */}
             {lightStars ? (
-              // 시안 ?stars=light: 별 크기 대신 번짐 · 위성은 모양이 아니라 궤도로 가른다.
+              // 시안 ?stars=light: 별 크기 대신 번짐 · 위성은 기존 모양 그대로 + 종류마다 궤도가 다르다.
               <>
                 <LegendRow kind="none" label="별 번짐(넓이·밝기) = 피인용 · 바깥 빛 = 영향력 인용" />
                 <LegendRow kind="none" label="빛살 = 영향력 인용 상위(길수록 위)" />
-                <LegendRow color={LEGEND.sat} label="위성 안쪽 궤도 = 공식 레포(번짐=stars)" />
-                <LegendRow color={LEGEND.sat} label="위성 중간 궤도 = HF 모델(반대로 돎)" />
-                <LegendRow color={LEGEND.sat} label="위성 바깥 궤도 = HF 데이터셋" />
+                <LegendRow color={LEGEND.sat} label="위성 채운 원 = 공식 레포(크기=stars) · 안쪽 궤도" />
+                <LegendRow kind="square" color={LEGEND.sat} label="위성 사각 = HF 모델 · 중간 궤도(반대로 돎)" />
+                <LegendRow kind="ring" color={LEGEND.sat} label="위성 윤곽 원 = HF 데이터셋 · 바깥 궤도" />
               </>
             ) : (
               <>
@@ -2797,12 +2797,19 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         //   머리 겹침 합 ≤ LIGHT_COMET_SMEAR_CAP(smearScale). 매 프레임 그라데이션 없음 — 아틀라스 ③ 칸 drawImage만.
         const r3 = rW * LIGHT_OUTER_R * toDev; // ③ 반경(device px)
         const Ld = L * LIGHT_COMET_SMEAR_DUST_LEN, W = rW * LIGHT_OUTER_R * LIGHT_COMET_DUST_WIDTH * toDev;
-        const ion = smearDots(LIGHT_COMET_SMEAR_N, L, r3, 1, 1);
-        const dust = smearDots(LIGHT_COMET_SMEAR_DUST_N, Ld, r3, LIGHT_COMET_SMEAR_DUST_R, LIGHT_COMET_SMEAR_DUST_ALPHA);
-        const k = smearScale(ion, dust);
+        // 흐름(3차 피드백 "움직이는 착시"): 점들이 머리 → 끝으로 COMET_FLOW_MS에 한 바퀴(위상 = 시각, 혜성마다 id 해시만큼 어긋남) — 움직임 줄이기면 정지.
+        const seed0 = jitters.get(n.id)?.phase ?? 0;
+        const flow = reducedMotion ? 0 : (((now % COMET_FLOW_MS) / COMET_FLOW_MS + seed0 / (2 * Math.PI)) % 1);
+        const ion = smearDots(LIGHT_COMET_SMEAR_N, L, r3, 1, 1, flow);
+        const dust = smearDots(LIGHT_COMET_SMEAR_DUST_N, Ld, r3, LIGHT_COMET_SMEAR_DUST_R, LIGHT_COMET_SMEAR_DUST_ALPHA, flow);
+        // 머리 겹침 상한은 정지 배치(phase 0)로 잰다 — 흐름 때문에 계수가 프레임마다 출렁이지 않게.
+        const head0 = r3 * LIGHT_COMET_SMEAR_HEAD0;
+        const k = smearScale(head0,
+          smearDots(LIGHT_COMET_SMEAR_N, L, r3, 1, 1),
+          smearDots(LIGHT_COMET_SMEAR_DUST_N, Ld, r3, LIGHT_COMET_SMEAR_DUST_R, LIGHT_COMET_SMEAR_DUST_ALPHA));
         const atlas = lightAtlas(n.anchorHue);
         const P = LIGHT_SPRITE_PX;
-        const seed = jitters.get(n.id)?.phase ?? 0;
+        const seed = seed0;
         const wob = (i: number) => r3 * LIGHT_COMET_SMEAR_WOBBLE * Math.sin(i * LIGHT_COMET_SMEAR_WOBBLE_STEP + seed);
         ctx.setTransform(Math.cos(ang + split), Math.sin(ang + split), -Math.sin(ang + split), Math.cos(ang + split), sx, sy); // 지역 x = 바깥, +y = 회전 방향 접선
         dust.forEach((d, i) => {
@@ -2871,7 +2878,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     k.z1 = stepFade(f.z1, stage >= 1 ? 1 : 0, now, dur);
     k.z2 = stepFade(f.z2, stage >= 2 ? 1 : 0, now, dur);
     const quiet = modeTransitionRef.current != null || replaying || mode === "venue";
-    k.nebula = stepFade(f.nebula, quiet ? 0 : NEBULA_STAGE_ALPHA[stage], now, dur);
+    k.nebula = stepFade(f.nebula, quiet ? 0 : (lightStars ? LIGHT_NEBULA_STAGE_ALPHA : NEBULA_STAGE_ALPHA)[stage], now, dur);
   };
   // Z1에서 라벨을 다는 별 — 앵커 그룹마다 피인용 상위 LABEL_TOP_PER_ANCHOR(같으면 id 순 — 결정적).
   const topLabelIds = useMemo(() => {
@@ -2919,7 +2926,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     if (level <= 0.005 || nebulaStars.length === 0) return;
     let nb = nebulaRef.current;
     if (!nb || nb.src !== nebulaStars) {
-      const bake = bakeNebula(nebulaStars, { size: NEBULA_GRID, sigmaFrac: NEBULA_SIGMA_FRAC, alphaMax: NEBULA_ALPHA_MAX });
+      // 시안 ?stars=light: 빛 효과에 묻히지 않게 성운 보강(LIGHT_NEBULA_* — σ·알파 상한). lightStars는 페이지 단위 고정이라 굽기 키에 넣지 않는다.
+      const bake = bakeNebula(nebulaStars, lightStars
+        ? { size: NEBULA_GRID, sigmaFrac: LIGHT_NEBULA_SIGMA_FRAC, alphaMax: LIGHT_NEBULA_ALPHA_MAX }
+        : { size: NEBULA_GRID, sigmaFrac: NEBULA_SIGMA_FRAC, alphaMax: NEBULA_ALPHA_MAX });
       let canvas: HTMLCanvasElement | null = null;
       if (bake) {
         canvas = document.createElement("canvas");
@@ -4175,10 +4185,13 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             const outR0 = r * LIGHT_OUTER_R; // 빛살 길이의 기준(코마 확대 전)
             const outR = outR0 * (isComet ? LIGHT_COMA_OUTER_MUL : 1);
             // 깜박임: 별자리 별에만 ② 알파 ±LIGHT_TWINKLE_AMP 사인(주기 2.4~4.0s·위상 = id 해시, motion twinkleOf). 움직임 줄이기면 없음.
-            let twinkle = 1;
+            //   코어도 ±LIGHT_TWINKLE_CORE_AMP — 코어 알파는 1이 상한이라 (1 − CORE_AMP)를 중심으로 흔든다(위로 잘리지 않게).
+            let twinkle = 1, coreTwinkle = 1;
             if (inside && !reducedMotion) {
               const tw = twinkleOf(n.id);
-              twinkle = 1 + LIGHT_TWINKLE_AMP * Math.sin((2 * Math.PI * performance.now()) / tw.periodMs + tw.phase);
+              const s = Math.sin((2 * Math.PI * performance.now()) / tw.periodMs + tw.phase);
+              twinkle = 1 + LIGHT_TWINKLE_AMP * s;
+              coreTwinkle = (1 - LIGHT_TWINKLE_CORE_AMP) * (1 + LIGHT_TWINKLE_CORE_AMP * s);
             }
             const aMid = (LIGHT_MID_ALPHA * spread * (inside ? LIGHT_CST_MID_MUL : 1) + (inside ? HALO_CAUGHT * (cst?.caught ?? 0) : 0)) * K * breath * twinkle;
             const aOut = (LIGHT_OUTER_ALPHA * spread + LIGHT_INFLUENCE_ADD * bright + (mine ? HALO_MY_SKY : 0)) * (inside ? LIGHT_CST_OUTER_MUL : 1) * K;
@@ -4203,7 +4216,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               const L = outR0 * (tierL === "long" ? LIGHT_SPIKE_LEN_LONG : LIGHT_SPIKE_LEN_SHORT);
               drawLightSpike(ctx, drawHue, x, y, L, coreR * LIGHT_SPIKE_W, LIGHT_SPIKE_ALPHA * K);
             }
-            drawLight(ctx, atlas, 0, x, y, coreR, K * breath);
+            drawLight(ctx, atlas, 0, x, y, coreR, K * breath * coreTwinkle);
             ctx.restore();
             // 선택 링: 가장자리가 없으니 선택(·카드 호버)만 테두리 — ② 반경에 --text 1px.
             if (ringColor && !role && ringAlpha > 0) {
@@ -4384,52 +4397,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           //   크기·궤도 기하는 satellite-encoding 단일 원천(여기에 크기 리터럴을 두지 않는다):
           //   구 `sat.rad / globalScale`은 화면 반경 1.5px 상수라 확대해도 위성이 커지지 않았고,
           //   그 크기에서는 disc·square가 사실상 같은 실루엣이었다 — 모양 인코딩이 성립하지 않았다.
-          if (lightStars) {
-            // ── 시안 ?stars=light 위성: 글리프 없이 작은 빛점(흰빛 코어 + 번짐, lighter). 종류 = 궤도 반지름·주기·방향(satellite-encoding SAT_LIGHT_*):
-            //   레포 안쪽(주기 = 스타 속도 규칙) · 모델 중간(반대 방향) · 데이터셋 바깥. 같은 종류 여럿(HF 개수)은 같은 궤도 균등 위상(종류당 상한).
-            //   종류마다 시작 위상을 120°씩 벌려 처음에 한 줄로 서지 않게. 레포 위성 꼬리(스타 속도)는 그대로 빛점 뒤로.
-            if (globalScale >= 0.5) {
-              const kinds: [SatKind, number][] = [];
-              if (n.hasOfficialRepo) kinds.push(["repo", 1]);
-              if (n.artifactKinds.includes("model")) kinds.push(["model", Math.min(SAT_LIGHT_MAX_PER_KIND, Math.max(1, n.hfModelCount))]);
-              if (n.artifactKinds.includes("dataset")) kinds.push(["dataset", Math.min(SAT_LIGHT_MAX_PER_KIND, Math.max(1, n.hfDatasetCount))]);
-              if (kinds.length > 0) {
-                const now = performance.now();
-                const base = jitters.get(n.id)?.phase ?? 0;
-                const tailV = satTails.scoreById.get(n.id);
-                const tailNorm = tailV != null ? Math.log1p(tailV) / Math.log1p(satTails.max) : null;
-                const cstMul = cst ? 1 - (1 - CONSTELLATION_DIM_ALPHA) * cst.dim : 1; // 별자리 밖 별의 위성도 같이 눌린다
-                const atlas = lightAtlas(SAT_COLOR);
-                const coreR = satLightLen(SAT_LIGHT_CORE_PX, globalScale);
-                ctx.save();
-                ctx.globalCompositeOperation = "lighter";
-                kinds.forEach(([kind, count], ki) => {
-                  const orbit = r + satLightLen(SAT_LIGHT_ORBIT_GAP_PX[kind], globalScale);
-                  const period = kind === "repo" ? satOrbitPeriodMs(tailV, satTails.max) : SAT_LIGHT_PERIOD_MS[kind];
-                  const spin = !reducedMotion ? SAT_LIGHT_DIR[kind] * satOrbitPhase(now, period) : 0;
-                  const bloomR = satLightLen(satLightBloomPx(kind, n.officialRepoStars), globalScale);
-                  for (let i = 0; i < count; i++) {
-                    const a = base + spin + (ki * 2 * Math.PI) / 3 + (i * 2 * Math.PI) / count;
-                    const sx = x + Math.cos(a) * orbit, sy = y + Math.sin(a) * orbit;
-                    if (kind === "repo" && tailNorm != null) {
-                      // 위성 꼬리(2차 피드백 — 띠 없앰): 빛점 번짐 스프라이트를 공전 반대 접선으로 SAT_LIGHT_TAIL_N개 겹쳐 찍는다.
-                      //   점 i = 1..N, t = i/(N+1)(빛점 자신과 끝 0을 빼고) · 반지름 번짐 × (1 − SHRINK·t) · 알파 SAT_LIGHT_TAIL_ALPHA × (1 − t)². 길이는 지금 규칙(satTailGeom).
-                      const { len } = satTailGeom(bloomR, tailNorm);
-                      const ta = satTailAngle(a), cx = Math.cos(ta), cy = Math.sin(ta);
-                      for (let ti = 1; ti <= SAT_LIGHT_TAIL_N; ti++) {
-                        const t = ti / (SAT_LIGHT_TAIL_N + 1);
-                        drawLight(ctx, atlas, 1, sx + cx * len * t, sy + cy * len * t, bloomR * (1 - SAT_LIGHT_TAIL_SHRINK * t), SAT_LIGHT_TAIL_ALPHA * (1 - t) * (1 - t) * cstMul);
-                      }
-                    }
-                    if (touchLayoutRef.current) satHitsRef.current.push({ id: n.id, x: sx, y: sy, rad: bloomR }); // 폴드: 위성 탭(§3.4) 히트 자리
-                    drawLight(ctx, atlas, 1, sx, sy, bloomR, SAT_LIGHT_BLOOM_ALPHA * cstMul);
-                    drawLight(ctx, atlas, 0, sx, sy, coreR, cstMul);
-                  }
-                });
-                ctx.restore();
-              }
-            }
-          } else if (globalScale >= 0.5) {
+          if (globalScale >= 0.5) {
             const sats: { shape: SatShape; rad: number }[] = [];
             if (n.hasOfficialRepo) sats.push({ shape: SAT_SHAPE.repo, rad: satRepoBaseRad(n.officialRepoStars) });
             if (n.artifactKinds.includes("model")) sats.push({ shape: SAT_SHAPE.model, rad: SAT_BASE_RAD });
@@ -4445,14 +4413,25 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               const tailV = satTails.scoreById.get(n.id);
               const period = satOrbitPeriodMs(tailV, satTails.max);
               const phase0 = (j ? j.phase : 0) + (!reducedMotion ? satOrbitPhase(performance.now(), period) : 0); // id 해시 위상(결정적 시작각)
+              // 시안 ?stars=light(3차 피드백 "위성은 기존 방식이 좋았다" — 모양·색·글린트·꼬리는 기존, 바뀌는 것은 궤도·주기뿐):
+              //   종류마다 다른 궤도(satLaneOrbits — 레포 안쪽 · 모델 중간 · 데이터셋 바깥, 서로 안 겹치는 띠)·주기(레포 = 위 period ·
+              //   모델 SAT_LIGHT_PERIOD_MS.model 역방향 · 데이터셋 .dataset). 시작 위상은 종류 순서로 120°씩(같이 서서 돌지 않게).
+              const lanes = lightStars ? satLaneOrbits(r, n.hasOfficialRepo ? satRepoBaseRad(n.officialRepoStars) : null, globalScale) : null;
+              const satNow = performance.now();
+              const laneAngle = (kind: SatKind): number => {
+                const p = kind === "repo" ? period : SAT_LIGHT_PERIOD_MS[kind];
+                return (j ? j.phase : 0) + (SAT_KIND_INDEX[kind] * 2 * Math.PI) / 3 + (!reducedMotion ? SAT_LIGHT_DIR[kind] * satOrbitPhase(satNow, p) : 0);
+              };
               ctx.save(); // 이웃 관례(스텁·흔적 블록)와 동일 — strokeStyle·lineWidth·alpha를 밖으로 흘리지 않는다
               const cstMul = cst ? 1 - (1 - CONSTELLATION_DIM_ALPHA) * cst.dim : 1; // 별자리 밖 별의 위성도 같이 눌린다
               ctx.globalAlpha = 0.85 * cstMul;
               // 위성 꼬리(혜성 2묶음 D): 스타 속도 상위 공식 레포 위성(disc)만 — 정규화 속도는 혜성과 같은 log 척도.
               const tailNorm = tailV != null ? Math.log1p(tailV) / Math.log1p(satTails.max) : null;
               shown.forEach((sat, i) => {
-                const a = phase0 + (i * 2 * Math.PI) / 3; // 120° 간격
-                const sx = x + Math.cos(a) * orbit, sy = y + Math.sin(a) * orbit;
+                const kind = SAT_KIND_OF[sat.shape];
+                const a = lanes ? laneAngle(kind) : phase0 + (i * 2 * Math.PI) / 3; // 120° 간격(시안: 종류별 궤도 각)
+                const orb = lanes ? lanes[kind] : orbit;
+                const sx = x + Math.cos(a) * orb, sy = y + Math.sin(a) * orb;
                 const rad = satRadius(sat.rad, globalScale, true);
                 if (sat.shape === "disc" && tailNorm != null) {
                   // 궤도 접선(공전 진행 반대쪽)으로 짧은 무채 꼬리 — 위성 뒤에 먼저(위성이 머리를 덮는다).

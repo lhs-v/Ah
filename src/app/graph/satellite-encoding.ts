@@ -157,39 +157,33 @@ export function satOrbitPhase(nowMs: number, periodMs: number): number {
   return ((nowMs % periodMs) / periodMs) * Math.PI * 2;
 }
 
-// ── 시안 `?stars=light`(별 = 점광원) 위성: 글리프(채운 원·사각·윤곽 원) 폐지 → 전부 작은 빛점. 종류 = 궤도 반지름과 주기 ─────────────
-// 사용자 2026-10-23 "레포(흰 원)와 데이터셋(흰 네모)이 구분 안 되고 같이 도니까 이상하다". 모양 대신 자리(궤도)와 리듬(주기·방향)이 종류를 말한다:
-// 레포 = 안쪽(노드 edge + 4px, 주기 지금 규칙 satOrbitPeriodMs) · 모델 = 중간(edge + 9px, 90s, 반대 방향) · 데이터셋 = 바깥(edge + 14px, 140s).
-// 같은 종류가 여럿이면(HF 모델·데이터셋 개수) 같은 궤도에 균등 위상 — 종류당 MAX_PER_KIND까지. 레포 크기(stars log)는 빛점 번짐 반경에.
-// px 값은 "피벗 배율에서의 화면 px": 피벗 이상은 화면 고정, 이하는 별과 같이 준다(satLightLen — 원경 축소 규칙과 같다).
+// ── 시안 `?stars=light` 위성: 모양·색·글린트·꼬리는 기존 그대로, 종류마다 궤도와 주기만 다르게 ─────────────
+// 사용자 2026-10-23 "레포와 데이터셋이 같이 도니까 이상하다" → 1차 시안은 빛점으로 바꿨으나 3차 피드백 "위성은 기존 방식이 좋았다(반사광 깜박임 포함)" —
+// 글리프로 되돌리고 갈림만 남긴다: 레포 = 안쪽 궤도(주기 = satOrbitPeriodMs 스타 속도 규칙) · 모델 = 중간 궤도(90s, 반대 방향) · 데이터셋 = 바깥 궤도(140s).
+// 궤도는 서로 안 겹치는 띠(satLaneOrbits): 노드 edge + SAT_ORBIT_GAP_PX 뒤로 레포 띠 → 모델 띠 → 데이터셋 띠, 띠 사이 SAT_LIGHT_LANE_GAP_PX.
+// 없는 종류도 자리를 비워 둔다(모델만 있어도 중간 궤도 — 자리 = 종류). 원경 축소 규칙은 satOrbit(farShrink)와 같다.
 export type SatKind = "repo" | "model" | "dataset";
-/** 노드 edge(별 반지름 r) ↔ 궤도 간격(CSS px). */
-export const SAT_LIGHT_ORBIT_GAP_PX: Record<SatKind, number> = { repo: 4, model: 9, dataset: 14 };
+/** 모양 → 종류(SAT_SHAPE의 역). */
+export const SAT_KIND_OF: Record<SatShape, SatKind> = { disc: "repo", square: "model", ring: "dataset" };
+/** 종류 순서(안쪽 → 바깥) — 시작 위상 120° 간격의 번호이기도 하다. */
+export const SAT_KIND_INDEX: Record<SatKind, number> = { repo: 0, model: 1, dataset: 2 };
 /** 공전 방향(+1 = 각이 늘어나는 쪽 — satTailAngle과 같은 방향). 모델만 반대. */
 export const SAT_LIGHT_DIR: Record<SatKind, 1 | -1> = { repo: 1, model: -1, dataset: 1 };
 /** 모델·데이터셋 주기(ms — motion.ts 정본). 레포는 satOrbitPeriodMs(스타 속도 규칙). */
 export const SAT_LIGHT_PERIOD_MS: Record<Exclude<SatKind, "repo">, number> = { model: SAT_ORBIT_MODEL_MS, dataset: SAT_ORBIT_DATASET_MS };
-/** 종류당 빛점 상한(같은 궤도 균등 위상). 레포는 공식 레포 하나. */
-export const SAT_LIGHT_MAX_PER_KIND = 3;
-/** 빛점 — 코어 반지름(CSS px, 흰빛 SAT_COLOR의 흰 쪽 변주) · 번짐 반지름(CSS px, 모델·데이터셋 = MIN, 레포 = MIN..MAX를 stars log로) · 번짐 알파. */
-export const SAT_LIGHT_CORE_PX = 1.2;
-export const SAT_LIGHT_BLOOM_MIN_PX = 3;
-export const SAT_LIGHT_BLOOM_MAX_PX = 6;
-export const SAT_LIGHT_BLOOM_ALPHA = 0.5;
-/** 위성 꼬리(2차 피드백 "꼬깔콘" — 띠 대신 번짐 겹침): 빛점 번짐 스프라이트 N개 · 머리 알파(× (1 − t)²) · 끝으로 반지름이 줄어드는 비율. 길이는 satTailGeom. */
-export const SAT_LIGHT_TAIL_N = 6;
-export const SAT_LIGHT_TAIL_ALPHA = 0.3;
-export const SAT_LIGHT_TAIL_SHRINK = 0.5;
-/** 레포 번짐이 MAX에 닿는 stars 자릿수(log10(1+stars) = 5 → 10만 ★). */
-export const SAT_LIGHT_STARS_DECADES = 5;
+/** 궤도 띠 사이 간격(CSS px — 피벗 이상 화면 고정, 이하 별과 같이 축소). */
+export const SAT_LIGHT_LANE_GAP_PX = 2;
 
-/** CSS px(피벗 배율 기준) → 그래프 단위: 피벗 이상 화면 고정 · 이하 별과 같이 축소. */
-export function satLightLen(px: number, globalScale: number): number {
-  return px / Math.max(globalScale, SAT_ZOOM_PIVOT);
-}
-/** 빛점 번짐 반지름(CSS px) — 레포는 stars log로 MIN..MAX, 그 밖은 MIN. */
-export function satLightBloomPx(kind: SatKind, stars = 0): number {
-  if (kind !== "repo") return SAT_LIGHT_BLOOM_MIN_PX;
-  const k = Math.min(1, Math.log10(1 + Math.max(0, stars)) / SAT_LIGHT_STARS_DECADES);
-  return SAT_LIGHT_BLOOM_MIN_PX + (SAT_LIGHT_BLOOM_MAX_PX - SAT_LIGHT_BLOOM_MIN_PX) * k;
+/** 종류별 궤도 반경(그래프 단위, 중심 기준) — 안쪽부터 레포·모델·데이터셋 띠를 쌓는다. 띠 폭 = 그 모양의 실제 발자국(satOuterExtent) × 2.
+ *  repoRad = 레포 기준 반경(satRepoBaseRad) · 레포가 없으면 null(자리는 SAT_BASE_RAD 폭으로 비워 둔다). */
+export function satLaneOrbits(nodeRad: number, repoRad: number | null, globalScale: number): Record<SatKind, number> {
+  const unit = 1 / Math.max(globalScale, SAT_ZOOM_PIVOT);
+  const lane = SAT_LIGHT_LANE_GAP_PX * unit;
+  const eRepo = satOuterExtent(SAT_SHAPE.repo, repoRad ?? SAT_BASE_RAD, globalScale, true);
+  const eModel = satOuterExtent(SAT_SHAPE.model, SAT_BASE_RAD, globalScale, true);
+  const eData = satOuterExtent(SAT_SHAPE.dataset, SAT_BASE_RAD, globalScale, true);
+  const repo = nodeRad + SAT_ORBIT_GAP_PX * unit + eRepo;
+  const model = repo + eRepo + lane + eModel;
+  const dataset = model + eModel + lane + eData;
+  return { repo, model, dataset };
 }

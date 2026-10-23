@@ -127,6 +127,10 @@ export function lightSpread(r: number): number {
   const k = Math.min(1, Math.max(0, (r - LIGHT_R_MIN) / (LIGHT_R_MAX - LIGHT_R_MIN)));
   return LIGHT_SPREAD_FLOOR + (1 - LIGHT_SPREAD_FLOOR) * k;
 }
+/** 성운 보강(3차 피드백 "성운이 빛 효과에 묻힌다") — 알파 상한 0.25 → 0.40 · σ 0.06 → 0.08 · 단계 알파 [1, 0.4, 0] → [1, 0.5, 0]. 층은 그대로(별 아래). */
+export const LIGHT_NEBULA_ALPHA_MAX = 0.4;
+export const LIGHT_NEBULA_SIGMA_FRAC = 0.08;
+export const LIGHT_NEBULA_STAGE_ALPHA = [1, 0.5, 0] as const;
 /** 배경 — 캔버스 clear 색 = --bg에 앵커 팔레트의 가장 차가운 hue(nebula coldestHue)를 이 비율로 섞은 아주 어두운 남색. */
 export const LIGHT_SKY_TINT = 0.04;
 /** 선택 링(가장자리가 없으니 선택만 테두리) — ② 반경에 --text · 폭(CSS px) · 알파. */
@@ -155,40 +159,60 @@ export const LIGHT_COMET_DUST_MIN = 3;
 // 흔든다(직선 가장자리 없이 와이어리하게 — 해시 고정, 애니메이션 아님). 먼지 꼬리 = 같은 방식 DUST_N개 · 반지름 × DUST_R · 알파 × DUST_ALPHA ·
 // 길이 × DUST_LEN, 끝으로 갈수록 배경 회전 방향으로 휜다(12° 벌어짐 유지). 머리에서 겹친 알파 합(이온 + 먼지)이 CAP을 넘지 않게 계수를 줄인다(smearScale).
 export const LIGHT_COMET_SMEAR_N = 14;
-export const LIGHT_COMET_SMEAR_R0 = 0.9;
+export const LIGHT_COMET_SMEAR_R0 = 0.7;
 export const LIGHT_COMET_SMEAR_R_SLOPE = 0.55;
 export const LIGHT_COMET_SMEAR_ALPHA = 0.1;
 export const LIGHT_COMET_SMEAR_WOBBLE = 0.12;
 export const LIGHT_COMET_SMEAR_WOBBLE_STEP = 1.7;
 export const LIGHT_COMET_SMEAR_DUST_N = 10;
-export const LIGHT_COMET_SMEAR_DUST_R = 1.4;
-export const LIGHT_COMET_SMEAR_DUST_ALPHA = 0.5;
+export const LIGHT_COMET_SMEAR_DUST_R = 1.1;
+export const LIGHT_COMET_SMEAR_DUST_ALPHA = 0.3;
 export const LIGHT_COMET_SMEAR_DUST_LEN = 0.7;
 export const LIGHT_COMET_SMEAR_CAP = 0.25;
 
+// 3차 피드백("혜성이 성운 같아서 어느 별의 혜성인지 구분이 안 된다 — 움직이는 착시"): 점들이 머리 → 끝으로 흐른다(motion COMET_FLOW_MS 한 바퀴 —
+//   점 i의 t = (i/N + 흐름 위상) mod 1, 알파·반지름은 t 기준이라 끝에서 사라지고 머리에서 새로 난다. 새로 나는 점은 점 간격 FADE_IN만큼 페이드인).
+//   머리 결속: t = 0 자리 = 별 중심에서 ③ 반경 × HEAD0(별 번짐과 겹쳐 붙어 보이게) · 머리 쪽 HEAD_N 점 간격 동안 알파 × HEAD_BOOST에서 1로(머리가 가장 밝다).
+//   먼지 축소(넓은 안개가 성운처럼 읽혔다): 알파 ×0.5 → ×0.3 · 반지름 ×1.4 → ×1.1 · 이온 반지름 계수 R0 0.9 → 0.7(더 가늘게, 길이는 그대로).
+export const LIGHT_COMET_SMEAR_HEAD0 = 0.6;
+export const LIGHT_COMET_SMEAR_HEAD_BOOST = 1.3;
+export const LIGHT_COMET_SMEAR_HEAD_N = 2.5;
+export const LIGHT_COMET_SMEAR_FADE_IN = 1;
+
 export type SmearDot = { t: number; along: number; r: number; a: number };
-/** 번짐 점들 — n개(i = 0..n−1, t = i/n), 길이 len을 따라 along = t·len, 반지름 = r3 × rMul × (R0 − R_SLOPE·t), 알파 = ALPHA × aMul × (1 − t)². */
-export function smearDots(n: number, len: number, r3: number, rMul: number, aMul: number): SmearDot[] {
+/** 번짐 점들 — n개, 점 i의 t = (i/n + phase) mod 1(phase 0..1 = 흐름 위상, 움직임 줄이기면 0). 머리 = 중심에서 head0(= ③ × HEAD0),
+ *  along = head0 + t × max(0, len − head0) · 반지름 = r3 × rMul × (R0 − R_SLOPE·t) ·
+ *  알파 = ALPHA × aMul × (1 − t)² × 페이드인 min(1, t·n / FADE_IN) × 머리 밝힘(1 + (HEAD_BOOST − 1) × max(0, 1 − t·n / HEAD_N)). */
+export function smearDots(n: number, len: number, r3: number, rMul: number, aMul: number, phase = 0): SmearDot[] {
   const out: SmearDot[] = [];
+  const head0 = r3 * LIGHT_COMET_SMEAR_HEAD0;
+  const span = Math.max(0, len - head0);
   for (let i = 0; i < n; i++) {
-    const t = i / n;
+    const t = (((i / n + phase) % 1) + 1) % 1;
+    const tn = t * n;
+    const fade = Math.min(1, tn / LIGHT_COMET_SMEAR_FADE_IN);
+    const boost = 1 + (LIGHT_COMET_SMEAR_HEAD_BOOST - 1) * Math.max(0, 1 - tn / LIGHT_COMET_SMEAR_HEAD_N);
     out.push({
-      t, along: t * len,
+      t, along: head0 + t * span,
       r: r3 * rMul * (LIGHT_COMET_SMEAR_R0 - LIGHT_COMET_SMEAR_R_SLOPE * t),
-      a: LIGHT_COMET_SMEAR_ALPHA * aMul * (1 - t) * (1 - t),
+      a: LIGHT_COMET_SMEAR_ALPHA * aMul * (1 - t) * (1 - t) * fade * boost,
     });
   }
   return out;
 }
-/** 머리 자리에서 겹친 알파 합 — 점마다 a × (1 − d/r)²(③ 스프라이트의 감쇠 모양, d = 머리까지 거리). */
-export function smearHeadSum(dots: readonly SmearDot[]): number {
+/** 자리 at(머리 = 중심에서 거리)에서 겹친 알파 합 — 점마다 a × (1 − d/r)²(③ 스프라이트의 감쇠 모양, d = |along − at|). */
+export function smearHeadSum(dots: readonly SmearDot[], at = 0): number {
   let s = 0;
-  for (const d of dots) if (d.r > 0 && d.along < d.r) { const u = 1 - d.along / d.r; s += d.a * u * u; }
+  for (const d of dots) {
+    const dist = Math.abs(d.along - at);
+    if (d.r > 0 && dist < d.r) { const u = 1 - dist / d.r; s += d.a * u * u; }
+  }
   return s;
 }
-/** 알파 계수 — 머리 합(이온 + 먼지)이 LIGHT_COMET_SMEAR_CAP 이하가 되게(이미 이하면 1). */
-export function smearScale(...sets: readonly (readonly SmearDot[])[]): number {
-  const s = sets.reduce((acc, d) => acc + smearHeadSum(d), 0);
+/** 알파 계수 — 머리 자리 at에서 합(이온 + 먼지)이 LIGHT_COMET_SMEAR_CAP 이하가 되게(이미 이하면 1). 흐름 위상과 무관하게 정지 배치(phase 0)로 재서
+ *  프레임마다 계수가 출렁이지 않게 한다. */
+export function smearScale(at: number, ...sets: readonly (readonly SmearDot[])[]): number {
+  const s = sets.reduce((acc, d) => acc + smearHeadSum(d, at), 0);
   return s > LIGHT_COMET_SMEAR_CAP ? LIGHT_COMET_SMEAR_CAP / s : 1;
 }
 /** 별자리 — 직선 한 번 · 폭(CSS px) · --muted 알파 + 그 아래 아주 옅은 빛 한 겹(폭 GLOW_W CSS px · 알파 GLOW_ALPHA · lighter — 광택 실, 지난 굵은 후광 2패스와 다름).
@@ -202,7 +226,9 @@ export const LIGHT_CST_MID_MUL = 2;
 export const LIGHT_CST_OUTER_MUL = 1.4;
 export const LIGHT_CST_CORE_MUL = 1.3;
 /** 깜박임(별자리 별에만 — 밖 별은 노이즈·성능 때문에 없음): ② 알파를 ±TWINKLE_AMP 사인 변조. 주기·위상은 motion twinklePeriodMs(id 해시). 움직임 줄이기면 없음. */
-export const LIGHT_TWINKLE_AMP = 0.15;
+//   3차 피드백("별자리 깜박임 들어간 거냐" — 안 보였다): ② ±15% → ±30% · ① 코어 알파에도 ±CORE_AMP(코어는 알파 1 상한이라 1 − CORE_AMP를 중심으로 흔든다).
+export const LIGHT_TWINKLE_AMP = 0.3;
+export const LIGHT_TWINKLE_CORE_AMP = 0.1;
 
 /** 별자리 별 후광 알파 하한(초기 성도는 없음) · 잡힘 반짝임(SHORT)의 알파 가산. */
 export const HALO_CONSTELLATION_MIN = 0.12;

@@ -25,6 +25,8 @@ export const ORBIT_PERIOD_MS = 60000;
 /** 별 = 점광원 시안(`?stars=light`) 위성 궤도 주기 — 중간 궤도(HF 모델, 반대 방향) · 바깥 궤도(HF 데이터셋). 레포(안쪽)는 ORBIT_PERIOD_MS 규칙 그대로. */
 export const SAT_ORBIT_MODEL_MS = 90000;
 export const SAT_ORBIT_DATASET_MS = 140000;
+/** 별 = 점광원 시안 혜성 꼬리 흐름 — 번짐 점들이 머리 → 끝으로 한 바퀴 도는 시간(점 간격 하나 = 이 값 / N). 움직임 줄이기면 정지. */
+export const COMET_FLOW_MS = 4800;
 /** 별 = 점광원 시안 깜박임(별자리 별에만) — 주기 범위. 별마다 id 해시로 이 사이 한 값(twinklePeriodMs). */
 export const TWINKLE_MIN_MS = 2400;
 export const TWINKLE_MAX_MS = 4000;
