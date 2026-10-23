@@ -60,7 +60,7 @@ import {
   LIGHT_OUTER_R, LIGHT_OUTER_ALPHA, LIGHT_INFLUENCE_ADD, lightSpread, LIGHT_SKY_TINT, LIGHT_SELECT_RING_W, LIGHT_SELECT_RING_ALPHA,
   LIGHT_COMA_CORE_MUL, LIGHT_COMA_MID_MUL, LIGHT_CST_MID_MUL, LIGHT_CST_OUTER_MUL,
   LIGHT_SPIKE_W, LIGHT_SPIKE_LEN_LONG, LIGHT_SPIKE_LEN_SHORT, LIGHT_SPIKE_SPRITE_W, LIGHT_SPIKE_SPRITE_H,
-  LIGHT_COMET_ION_WIDTH, LIGHT_COMET_DUST_WIDTH,
+  LIGHT_COMET_ION_WIDTH, LIGHT_COMET_DUST_WIDTH, LIGHT_CST_LINE_W, LIGHT_CST_LINE_ALPHA,
 } from "@/graph/fx-scale";
 import { bakeNebula, nebulaTint, towardWhite, mixHex, coldestHue, type NebulaBake, type NebulaStar } from "@/graph/nebula";
 import { BottomSheet, type SheetStage } from "./bottom-sheet";
@@ -456,7 +456,7 @@ function paintSpiralEdge(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, lineStyle = "line", lightStars = false }: {
+export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, lineStyle: lineStyleProp = "line", lightStars = false }: {
   graph: Graph2; initialFocusId?: string; arrive?: boolean;
   /** 관측 일지 렌즈(일지 2묶음) — 서버가 loadJournal → toLens로 싣는다. 관측 기록 순회·별자리·질문 목록의 재료. */
   journal?: JournalLens;
@@ -2473,6 +2473,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       return r + endGap;
     };
     const drawTotal = Math.max(1, tree.seq.length - 1) * step; // 선 모드와 같은 총 그리기 시간
+    // 시안 ?stars=light: 잇기 변형(?lines=curve|hull)은 무시하고 직선만 — 별이 밝아져서 읽히게(아래 한 번 긋기).
+    const lineStyle = lightStars ? "line" : lineStyleProp;
     // hull(4묶음 C 변형): 선 없음 — 볼록 껍질을 GAP.block만큼 부풀린 둥근 다각형, --text 옅은 채움 + 1px 테두리(lighter). 그리기 시간 동안 페이드인.
     if (lineStyle === "hull") {
       const pts = tree.seq.map(pt).filter((p): p is { x: number; y: number } => p != null);
@@ -2526,6 +2528,17 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         path.moveTo(s.x0, s.y0);
         path.lineTo(s.x0 + (s.x1 - s.x0) * f, s.y0 + (s.y1 - s.y0) * f);
       }
+    }
+    // 시안 ?stars=light: 후광 2패스 없이 가는 직선 한 번(--muted, 화면 고정 폭) — 별 앞 끊김은 위 trimSegment 그대로.
+    if (lightStars) {
+      ctx.save();
+      ctx.strokeStyle = cssRef.current.muted;
+      ctx.lineJoin = "round"; ctx.lineCap = "round";
+      ctx.lineWidth = LIGHT_CST_LINE_W / gs;
+      ctx.globalAlpha = LIGHT_CST_LINE_ALPHA;
+      ctx.stroke(path);
+      ctx.restore();
+      return;
     }
     // 빛나는 선(실선 — 점선은 인용 간선 문법이라 쓰지 않는다): ① 넓은 빛(lighter) ② 가는 선. 둘 다 화면 고정 폭·둥근 끝.
     ctx.save();
