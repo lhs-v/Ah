@@ -9,8 +9,7 @@
 //   ④ 명목(nominal) 인용 — 별도 접이식(기본 접힘). ⑤ 주목 교차. ⑥ 행동 줄.
 //   행 클릭 = 그 논문으로 점화(onSelectItem) · 호버 = 지도 스포트라이트(onHoverItem).
 
-import { useEffect, useRef, useState } from "react";
-import { DOUBLE_TAP_MS } from "@/graph/motion";
+import { useEffect, useState } from "react";
 import { CardShell, CardHead, CardSection, CardRow, SigChip, MetaChip, CARD, clamp2 } from "./card-shell";
 import { SAT_COLOR, SAT_SHAPE, type SatShape } from "./satellite-encoding";
 import { cometColor } from "./comet-color";
@@ -19,7 +18,7 @@ import { apiCall } from "@/app/api-call";
 import { ACTION } from "@/app/terms";
 import { isStrongMention, mentionSuffix } from "@/citations/tier";
 import { yearStr } from "@/lib/year";
-import { FS, FS_BADGE, GAP, RADIUS } from "@/app/home/home-scale";
+import { FS, FS_BADGE, GAP, RADIUS, TOUCH_TARGET } from "@/app/home/home-scale";
 import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import { journalHref, type LensSession } from "@/graph/journal-lens";
 
@@ -143,6 +142,7 @@ export function LineageCard({
   sheetStage = "full",
   sheetFocus = null,
   onCenterItem,
+  onCenterSelf,
 }: {
   // E-3 §1.10: lane 철거 — 카드는 id·title·hue·kind만 소비.
   node: { id: string; title: string; hue?: string | null; isStub?: boolean } | null;
@@ -166,20 +166,15 @@ export function LineageCard({
   sheetStage?: "peek" | "half" | "full";
   /** 위성 탭(§3.4)으로 열린 시트 — peek에서 들어온 때 줄 대신 자원 줄(레포·HF 링크). */
   sheetFocus?: "resources" | null;
-  /** 시트 관계 항목 두 번 탭 → 지도 센터 이동(한 번 탭 = 점화 = onHoverItem의 터치판). */
+  /** 시트 관계 항목 끝 `→` 버튼 → 지도 센터 이동(항목 탭 = 점화 = onHoverItem의 터치판). 시안 v2: 두 번 탭 대신. */
   onCenterItem?: (id: string) => void;
+  /** 시트 머리 `이 별로 →`(시안 v2) — 이 별로 센터 + Z2 줌. 없으면 버튼 없음(데스크톱·venue). */
+  onCenterSelf?: () => void;
 }) {
   const sheet = variant === "sheet";
   const stage = sheet ? sheetStage : "full";
-  // 시트 관계 항목 탭 판정(§3.3): 한 번 = 그 별 점화(호버 점화의 터치판 — 다음 탭까지 남는다) · 같은 항목 두 번 = 센터 이동.
-  const lastRowTap = useRef<{ id: string; t: number } | null>(null);
-  const onRowTap = (id: string) => {
-    const now = performance.now();
-    const last = lastRowTap.current;
-    lastRowTap.current = { id, t: now };
-    onHoverItem?.(id);
-    if (last && last.id === id && now - last.t <= DOUBLE_TAP_MS) { lastRowTap.current = null; onCenterItem?.(id); }
-  };
+  // 시트 관계 항목 탭(§3.3): 그 별 점화(호버 점화의 터치판 — 다음 탭까지 남는다). 센터 이동은 항목 끝 `→`.
+  const onRowTap = (id: string) => { onHoverItem?.(id); };
   const [lineage, setLineage] = useState<Lineage | null>(null);
   const [error, setError] = useState(false);
   const [nominalOpen, setNominalOpen] = useState(false); // 명목 섹션 — 기본 접힘(사용자 07-17 분리)
@@ -286,13 +281,26 @@ export function LineageCard({
   ) : null;
 
   // 시트 peek의 `논문 열기 →`(§3.3) — 들어온 때 줄 끝(없으면 혼자 한 줄). 행동 줄의 같은 링크와 같은 목적지.
+  //   시안 v2: 그 앞에 `이 별로 →`(센터 + Z2) — 시트 머리 줄이라 peek·half·full 모두에 보인다.
   const openLink = (
-    <a
-      href={withFrom(`/papers/${node.id}`, currentPathWithQuery("/graph"))}
-      style={{ marginLeft: "auto", fontSize: FS[0], color: "var(--link)", textDecoration: "none", whiteSpace: "nowrap" }}
-    >
-      {ACTION.openPaper}
-    </a>
+    <span style={{ marginLeft: "auto", display: "inline-flex", alignItems: "baseline", gap: GAP.inner, whiteSpace: "nowrap" }}>
+      {onCenterSelf && (
+        <button
+          type="button"
+          onClick={onCenterSelf}
+          title="지도에서 이 별로 — 가운데로 옮기고 확대"
+          style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: FS[0], color: "var(--link)", touchAction: "manipulation" }}
+        >
+          이 별로 →
+        </button>
+      )}
+      <a
+        href={withFrom(`/papers/${node.id}`, currentPathWithQuery("/graph"))}
+        style={{ fontSize: FS[0], color: "var(--link)", textDecoration: "none" }}
+      >
+        {ACTION.openPaper}
+      </a>
+    </span>
   );
   // 위성 탭(§3.4)으로 연 peek — 들어온 때 줄 대신 자원 줄.
   const peekResources = sheet && stage === "peek" && sheetFocus === "resources";
@@ -416,21 +424,38 @@ export function LineageCard({
                     dirColor={dir === "cites" ? GOLD : TEAL}
                     title={it.title}
                     insight={it.insight}
-                    // 시트(§3.3): 탭 = 그 별 점화(호버의 터치판) · 두 번 탭 = 센터 이동 — 호버 이벤트는 쓰지 않는다(터치 호환 mouseenter 오발 방지).
+                    // 시트(§3.3): 탭 = 그 별 점화(호버의 터치판) · 항목 끝 `→` = 센터 이동(시안 v2 — 두 번 탭 대신).
+                    //   호버 이벤트는 쓰지 않는다(터치 호환 mouseenter 오발 방지).
                     onClick={sheet ? () => onRowTap(it.id) : onSelectItem ? () => onSelectItem(it.id) : undefined}
                     onHover={sheet ? undefined : onHoverItem ? (on) => onHoverItem(on ? it.id : null) : undefined}
                     signals={signalsOf(it)}
                     // W1-A6: 행 본체 클릭(점화)과 별개로 그 논문 허브로 바로 가는 상시 액션.
                     action={
-                      <a
-                        // W2-1(?from=): 지도 상태(mode·h·venue 쿼리)째로 from에 실어 허브에서 그대로 복귀.
-                        //   카드는 클라 상호작용 후에만 렌더 — window 접근 안전(SSR 불일치 없음).
-                        href={withFrom(`/papers/${it.id}`, currentPathWithQuery("/graph"))}
-                        title="논문 열기"
-                        style={{ fontSize: FS_BADGE, color: "var(--link)", textDecoration: "none", whiteSpace: "nowrap" }}
-                      >
-                        {ACTION.openPaper}
-                      </a>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: GAP.inner / 2 }}>
+                        <a
+                          // W2-1(?from=): 지도 상태(mode·h·venue 쿼리)째로 from에 실어 허브에서 그대로 복귀.
+                          //   카드는 클라 상호작용 후에만 렌더 — window 접근 안전(SSR 불일치 없음).
+                          href={withFrom(`/papers/${it.id}`, currentPathWithQuery("/graph"))}
+                          title="논문 열기"
+                          style={{ fontSize: FS_BADGE, color: "var(--link)", textDecoration: "none", whiteSpace: "nowrap" }}
+                        >
+                          {ACTION.openPaper}
+                        </a>
+                        {sheet && onCenterItem && (
+                          <button
+                            type="button"
+                            onClick={() => onCenterItem(it.id)}
+                            aria-label="지도에서 이 별로 옮기기"
+                            title="지도에서 이 별로 옮기기"
+                            style={{
+                              background: "none", border: "none", padding: 0, cursor: "pointer", color: "var(--link)", fontSize: FS[0],
+                              minWidth: TOUCH_TARGET, minHeight: TOUCH_TARGET, touchAction: "manipulation",
+                            }}
+                          >
+                            →
+                          </button>
+                        )}
+                      </span>
                     }
                   />
                 ))}

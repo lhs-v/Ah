@@ -27,7 +27,7 @@ import {
 import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import {
   MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, CAMERA_LEGACY_MS, ORBIT_PERIOD_MS, TOUR_STEP_MIN_MS, TOUR_TICK_MS,
-  EASE_STANDARD, EASE_STANDARD_CSS, FX_FINAL, LONG_PRESS, DOUBLE_TAP_MS,
+  EASE_STANDARD, EASE_STANDARD_CSS, FX_FINAL, LONG_PRESS,
 } from "@/graph/motion";
 import { BottomSheet, type SheetStage } from "./bottom-sheet";
 import { authorLabel } from "@/graph/authors-format";
@@ -141,7 +141,7 @@ const CHIP_ROW_H = TABLE_ROW_H + GAP.inner;
 const CHIP_ROW_BG = "color-mix(in srgb, var(--bg) 85%, transparent)";
 /** 폴드 지도 틀 — 데스크톱 틀 + 길게 누름이 글자 선택·콜아웃을 띄우지 않게. */
 const TOUCH_WRAP: CSSProperties = { flex: 1, position: "relative", userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none" };
-/** 두 번 탭 확대 배율 — 스펙 §2 확대 단계 Z2(3×↑)와 같은 값(§3.4 "그 별로 센터+Z2"). 줌 배율이라 치수 표가 아니라 여기 둔다. */
+/** 시트 머리 `이 별로 →` 확대 배율 — 스펙 §2 확대 단계 Z2(3×↑)와 같은 값(§3.4 "그 별로 센터+Z2"). 줌 배율이라 치수 표가 아니라 여기 둔다. */
 const TOUCH_Z2 = 3;
 /** 확대 단계 Z1(스펙 §2 "1.6×↑") — 이 줌부터 연도 링·섹터 구분선·연도 글자·코어 윤곽이 SHORT 페이드로 나타난다(시안 v2 "눈금 없는 하늘"). */
 const ZOOM_Z1 = 1.6;
@@ -450,7 +450,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const [sheetStage, setSheetStage] = useState<SheetStage>("peek"); // 노드 시트 단계
   const [sheetFocus, setSheetFocus] = useState<"resources" | null>(null); // 위성 탭으로 연 peek = 자원 줄
   const suppressTapRef = useRef(false); // 길게 누름 직후 따라오는 클릭(라이브러리 pointerup) 한 번 삼키기
-  const lastNodeTapRef = useRef<{ id: string; t: number } | null>(null); // 별 두 번 탭 판정
   const pressRef = useRef<{ id: number; x: number; y: number; timer: number; moved: boolean; fired: boolean } | null>(null);
   const touchPointersRef = useRef(new Set<number>()); // 화면에 닿은 손가락(둘 이상 = 핀치 — 탭·길게 누름 아님)
   const satHitsRef = useRef<{ id: string; x: number; y: number; rad: number }[]>([]); // 이번 프레임 위성 자리(그래프 좌표, 터치만)
@@ -2712,7 +2711,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   //   (엔티티 지도 범례 창과 공유 — 감사 A78). 기존 패널 문법 — 새 색 금지.
 
   // ── 폴드 터치 문법(지도 UX §3.4 — 시안 `?layout=touch`). 데스크톱(touchLayout false)에서는 아무것도 하지 않는다. ──────────
-  //   탭 = 선택·점화(+ 호버 티커를 탭으로 연다) · 두 번 탭 = 그 별로 센터 + Z2 · 길게 누름(LONG_PRESS) = 시트 full · 핀치·끌기 = 라이브러리(d3-zoom).
+  //   탭 = 선택·점화(+ 호버 티커를 탭으로 연다) · 길게 누름(LONG_PRESS) = 시트 full · 핀치·끌기 = 라이브러리(d3-zoom).
+  //   (시안 v2: 두 번 탭 제거 — 센터+Z2는 시트 머리 `이 별로 →`, 관계 항목 센터는 항목 끝 `→`.)
   //   코어 팝오버는 탭으로 열고 다른 곳 탭으로 닫는다 · 위성 탭 = 그 별의 레포·HF 링크 peek 시트.
   // 시트가 닫히면(선택 해제) 단계·초점을 처음으로 — 다음 선택은 peek에서 열린다.
   useEffect(() => { if (!selected) { setSheetStage("peek"); setSheetFocus(null); } }, [selected]);
@@ -2754,11 +2754,18 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     setSelected(host); setVenueSelKey(null); setHoverId(hostId);
     setSheetFocus("resources"); setSheetStage("peek"); setFilterOpen(false);
   };
-  /** 시트 관계 항목 두 번 탭 → 그 별로 센터(줌·선택 유지). venue는 카메라 고정(igniteById와 같은 원칙). */
+  /** 시트 관계 항목 끝 `→` → 그 별로 센터(줌·선택 유지). venue는 카메라 고정(igniteById와 같은 원칙). */
   const centerOnId = (id: string) => {
     const n = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((x) => x.id === id);
     if (!n || n.x == null || n.y == null || mode === "venue") return;
     cameraTo(n.x, n.y, Number(fgRef.current?.zoom?.()) || TOUCH_Z2);
+  };
+  /** 시트 머리 `이 별로 →`(시안 v2 — 두 번 탭 대신): 선택한 별로 센터 + Z2 줌(이미 더 깊으면 그 줌), cameraArc 호 이동. */
+  const centerOnSelected = () => {
+    const n = selected as (G2Node & { x?: number; y?: number }) | null;
+    if (!n || n.x == null || n.y == null || mode === "venue") return;
+    markPointer();
+    cameraTo(n.x, n.y, Math.max(TOUCH_Z2, Number(fgRef.current?.zoom?.()) || 0));
   };
   const onLongPress = (px: number, py: number) => {
     suppressTapRef.current = true; // 손을 떼면 라이브러리가 클릭을 낸다 — 그 한 번은 삼킨다
@@ -3141,7 +3148,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         <div style={{ marginTop: 6, fontSize: FS_BADGE, color: "var(--muted)", lineHeight: 1.4 }}>
           {touchLayout ? (
             // 폴드 터치 문법(§3.4) 요약 — 같은 2줄 규칙.
-            <><span style={{ color: C.anc }}>점화</span> 탭 · 두 번 탭=확대 · 길게=카드 전부 · 빈 곳=닫기</>
+            <><span style={{ color: C.anc }}>점화</span> 탭 · 길게=카드 전부 · 빈 곳=닫기 · 이 별로 →=확대</>
           ) : (
             <><span style={{ color: C.anc }}>점화</span> 클릭 · Esc/배경 해제 · 카드 호버=강조 · 허브=읽기</>
           )}
@@ -4010,7 +4017,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           if (interactionLockedRef.current) return; // 모드 전이 중 상호작용 잠금(§1.6)
           if (replaying) { setReplaying(false); return; } // 리플레이 중 클릭 = 스킵(§1.9)
           markPointer();
-          // 폴드 터치 문법(§3.4): 길게 누름 뒤 클릭 삼킴 · 위성 탭(별 원 밖) · 탭 = 호버 티커 열기 · 두 번 탭 = 센터+Z2 · 선택된 별 재탭은 닫지 않음.
+          // 폴드 터치 문법(§3.4, 시안 v2): 길게 누름 뒤 클릭 삼킴 · 위성 탭(별 원 밖) · 탭 = 선택·점화·시트(+ 호버 티커) · 선택된 별 재탭은 닫지 않음.
+          //   두 번 탭(센터+확대)은 없앴다 — 첫 탭이 이미 선택·점화·시트라 묻혔다. 센터+Z2는 시트 머리 `이 별로 →`.
           if (touchLayout) {
             if (suppressTapRef.current) { suppressTapRef.current = false; return; }
             if (ev && n.x != null && n.y != null) {
@@ -4019,17 +4027,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               if (sat && gp && Math.hypot(gp.x - n.x, gp.y - n.y) > nodeRadiusByCitations(n.citationCount, n.degree)) { openSatSheet(sat); return; }
             }
             setHoverId(n.id);
-            const now = performance.now();
-            const last = lastNodeTapRef.current;
-            lastNodeTapRef.current = { id: n.id, t: now };
             if (n.kind !== "stub") {
-              if (last && last.id === n.id && now - last.t <= DOUBLE_TAP_MS) {
-                lastNodeTapRef.current = null;
-                if (selected?.id !== n.id) { setSelected(n); setVenueSelKey(null); }
-                if (mode !== "venue" && n.x != null && n.y != null) cameraTo(n.x, n.y, Math.max(TOUCH_Z2, Number(fgRef.current?.zoom?.()) || 0));
-                return;
-              }
-              if (selected?.id === n.id) return; // 닫기 = 빈 곳 탭·아래로 끌기(두 번 탭이 토글 해제로 깨지지 않게)
+              if (selected?.id === n.id) return; // 닫기 = 빈 곳 탭·아래로 끌기
               setSheetFocus(null); setFilterOpen(false);
             }
           }
@@ -4302,6 +4301,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         sheetStage={sheetStage}
         sheetFocus={sheetFocus}
         onCenterItem={centerOnId}
+        onCenterSelf={touchLayout && mode !== "venue" ? centerOnSelected : undefined}
         node={!selected ? null : { id: selected.id, title: selected.title, hue: selected.anchorHue, isStub: selected.kind === "stub" }}
         extra={cardExtra}
         onClose={() => setSelected(null)}

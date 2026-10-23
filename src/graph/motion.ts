@@ -32,8 +32,7 @@ export const TOUR_STEP_MIN_MS = 40;
 export const TOUR_TICK_MS = 200;
 /** 길게 누름(폴드 터치 문법 §3.4 — 시트 full). Android 길게 누름 기본(ViewConfiguration 500ms)과 같은 값. */
 export const LONG_PRESS = 500;
-/** 두 번 탭 판정 창(§3.4 — 별 센터+확대 · 시트 관계 항목 센터 이동). 두 탭 사이가 이 안이면 두 번 탭. Android double-tap 300ms 관례. */
-export const DOUBLE_TAP_MS = 300;
+// (두 번 탭 판정 DOUBLE_TAP_MS는 시안 v2에서 삭제 — 제스처는 탭·길게 누름·핀치·끌기만. 센터는 시트 버튼.)
 
 /** cubic-bezier(x1,y1,x2,y2) — CSS와 같은 곡선. x(t)=u를 뉴턴 몇 번으로 풀고 y(t)를 낸다(프레임당 수십 회 호출이라 충분히 싸다). */
 function cubicBezier(x1: number, y1: number, x2: number, y2: number): (u: number) => number {
