@@ -4,6 +4,7 @@
  * 그래프 좌표계의 정사각 격자(size×size)에 앵커마다 별을 한 점씩 쌓고(쌍선형 분배) 분리 가우시안으로 번진 뒤,
  * 앵커 hue 층을 알파 합성(source-over)한 RGBA 한 장을 낸다. 층 알파 = alphaMax × (그 앵커 밀도 / 전체 밀도 최댓값)이라
  * 층을 다 겹쳐도 합성 알파 ≤ alphaMax다(1 − Π(1 − aᵢ) ≤ Σaᵢ). 색은 앵커 팔레트 hue뿐(새 색 없음 — 겹친 자리는 합성의 결과).
+ * 호출측은 hue를 nebulaTint(채도 ↓·명도 ↑ — 같은 hue의 변주)로 넘겨 별과 구분한다(혜성 2묶음 E).
  * 잔여(어느 앵커에도 미달)는 호출측이 넣지 않는다.
  *
  * 화면 쪽(graph3-client)은 이 RGBA를 오프스크린 캔버스 1장에 한 번 굽고(배치·앵커가 바뀔 때만), 매 프레임 카메라 변환으로 drawImage한다.
@@ -24,6 +25,32 @@ export function parseHex(hue: string): [number, number, number] | null {
   if (!m) return null;
   const v = parseInt(m[1], 16);
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+}
+
+/** 성운 색(혜성 2묶음 E — 별과 구분): "#rrggbb"를 hsl로 바꿔 채도 × satMul · 명도 + lightAdd(0..1로 자름)한 같은 hue의 변주를
+ *  "#rrggbb"로. 형식 밖이면 입력 그대로(parseHex가 걸러 안개에 넣지 않는다 — 색을 지어내지 않는다). */
+export function nebulaTint(hue: string, satMul: number, lightAdd: number): string {
+  const rgb = parseHex(hue);
+  if (!rgb) return hue;
+  const [r, g, b] = rgb.map((v) => v / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  let h = 0, s = 0;
+  if (d > 0) {
+    s = d / (1 - Math.abs(2 * l - 1));
+    h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h = (h * 60 + 360) % 360;
+  }
+  const s2 = Math.min(1, Math.max(0, s * satMul));
+  const l2 = Math.min(1, Math.max(0, l + lightAdd));
+  // hsl → rgb(CSS Color 4 표준식).
+  const c = (1 - Math.abs(2 * l2 - 1)) * s2;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l2 - c / 2;
+  const [r1, g1, b1] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  const hex = (v: number) => Math.round((v + m) * 255).toString(16).padStart(2, "0");
+  return `#${hex(r1)}${hex(g1)}${hex(b1)}`;
 }
 
 /** 1차원 가우시안 커널(반경 ceil(3σ), 합 1). */

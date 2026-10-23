@@ -66,6 +66,7 @@ UI motion: 디즈니 12원칙 → Willenskomer "UI Animation Principles"·Val He
 | 코어 | 가장자리에 천천히 흐르는 띠(강착원반 — 각속도 배경 회전의 2×, 알파 0.15). 지평선 전이에서 흡수되는 별은 **나선**으로 들어간다(MEDIUM) |
 | 낙하 입장 | 떨어진 자리에 잔광(코어×4, MEDIUM) + 먼지 파동 한 번. 서재에서 내릴 때는 도크로 **유성 궤적** 하나(SHORT) |
 | 배경 | 시차 2층: 먼 별가루(점 300개, 카메라의 0.3×)·가까운 별가루(0.6×). 색은 `--muted` 알파 0.2/0.35 |
+| 성운 | (혜성 2묶음 E, 사용자 "뜻은 알겠는데 시각적으로 잘 안 보인다") 알파 상한 0.12 → **0.25**, σ 0.035 → **0.06**(별 범위 한 변 대비), 단계 알파 [1, 0.3, 0] → **[1, 0.4, 0]**. 색은 앵커 hue 그대로가 아니라 **같은 hue의 변주** — hsl로 바꿔 채도 ×0.6·명도 +0.1(`nebula.ts` `nebulaTint`, fx-scale `NEBULA_SAT_MUL`·`NEBULA_LIGHT_ADD`) — 별(원색 코어)과 안개가 구분된다. 새 색 아님 |
 | 카메라 | 관성 줌·팬(감속 EASE_STANDARD). 질문·별로 이동은 **호**(현재→목표를 직선이 아니라 살짝 바깥으로 휘어, LONG). 폴드에서는 핀치 관성 |
 | 라벨 | 확대 단계(§2) 페이드 SHORT, 글자 뒤 `--bg` 알파 0.6 후광(판독) |
 | 모드 전환 | 거리 순 스태거(가까운 별 먼저) + EASE_STANDARD, 총 LONG |
@@ -80,6 +81,7 @@ UI motion: 디즈니 12원칙 → Willenskomer "UI Animation Principles"·Val He
 
 ## 7. 구현 기록
 **시안**(`prototype/graph-fx` 18커밋, 2026-10-23) → 사용자가 폴드 8·데스크톱에서 보고 승인("좋은 거 같아") → **정식**(브랜치 `graph-ux`, 같은 날). 마이그레이션 없음.
+**혜성 2묶음**(브랜치 `comet-2`, 2026-10-23 — 폴드 실사용 피드백 "혜성은 속도 기준이 좋다 · 스타 속도와 인용 속도를 살짝 구분 · 혜성은 전체를 느낌 있게 · 성운이 잘 안 보인다"): 두 속도(R15)·혜성 전체 연출(R16)·위성 꼬리(R17)·성운 가시성(R18). 마이그레이션 **0072** `paper_citation_history`(인용 수 관측 이력 + 백필).
 
 ### 7.1 결정 변경(시안·피드백에서 스펙 본문과 달라진 것 — 본문보다 이 절이 우선)
 | # | 본문 | 바뀐 것 | 근거 |
@@ -98,9 +100,13 @@ UI motion: 디즈니 12원칙 → Willenskomer "UI Animation Principles"·Val He
 | R12 | R4 초기 성도 한 단계 옅게 · 밝기 정규화 0.6·[0.3, 0.8] · 후광 ×2.0/×1.5 · 밖 별 0.35 | **초기 성도는 별자리를 그리지 않는다** — 선·후광 보정·코어 밝힘·흐림 없이 기록 줄과 지도 위 이름 `초기 성도 · n편`만, 머묾 DWELL/2(`tour.ts` tourLook·`SEED_DWELL_MUL`, 순회·고정·`?session=` 같은 규칙). 질문 별자리는 **대비 강화**: 선 알파 clamp(0.9·√(8/n), 0.5, 0.9), 폭 2/1.5px 그대로, 후광 ×2.5/×1.8, 선이 닿은 별은 코어를 lighter로 +0.25 한 번 더(별이 켜진다), 밖 별·그 라벨·앵커·태스크 글자는 0.25(`CONSTELLATION_DIM_ALPHA`) | 3차 피드백(폴드 실사용 10-23) "별자리 밝기 더 눈에 띄게 · 여전히 초기 성도가 가장 눈에 띈다" |
 | R13 | R3 별자리 선 = MST 실선 한 번 | **빛나는 실선**: 같은 경로를 두 번 — ① 넓은 빛(폭 ×4, 알파 ×0.25, lighter) ② 가는 선. 양 끝은 별 앞에서 끊긴다(별 화면 반지름 + GAP.inner/2, 그보다 짧은 간선은 생략 — 성도 관습, `trimSegment`). 점선 금지(인용 간선 문법). BFS 그리기 그대로 · 수치 `fx-scale` `CONSTELLATION_GLOW_W_MUL`·`CONSTELLATION_GLOW_ALPHA_MUL`·`CONSTELLATION_END_GAP` | 3차 피드백 "단순 그은 느낌이라 별자리 같지 않다 · 점선은 인용과 겹친다" |
 | R14 | R3 질문 간 흐름 하나(곡선·라벨) | **이월**(§6) — 렌더 제거, 계산 함수 lineageFlow·테스트·`FLOW_*` 수치 보존 | 3차 피드백 "질문 간 연결은 지금은 필요 없다 — 나중에" |
+| R15 | §4.2 혜성 길이 = 레포 스타 속도 ∨ 인용 속도 중 큰 쪽(한 채널) · `trendingScore`(gh 스타/시간 → CWC trending 폴백) 상위 20% | **속도 기준 둘로 가른다**(혜성 2묶음): **별 혜성** = 인용 속도(`G2Node.citationVelocity` — 새 표 `paper_citation_history`(0072, 관측 날 UTC 자정 pk·같은 날 덮어씀·지금 citation_count 백필) 가장 이른·늦은 관측이 6일 이상이면 차/주, 아니면 연평균 폴백 — 추천 `velocityOf` 한 벌) 상위 20%(> 0) · **위성 꼬리** = 공식 레포 스타 속도(`starVelocity` — `repo_star_history` 6일 이상이면 차/주, 아니면 `repo_stats.starsPerHour`×168, 사라진 레포 제외) 상위 20%(> 0) — 둘 다일 수 있다(`comet-heading` `topShareOf`). `trendingScore`·`trendingSource` 칸 은퇴(CWC trending은 지도에서 더 읽지 않음). 카드: 메타 줄 "인용 +n/주" · 자원 줄 레포 "★ +n/주"(🔥 스타/시간 표기 걷음) | 사용자 2026-10-23 "스타 속도와 인용 속도를 살짝 구분해 직관적으로 · git repo는 지금 위성이지?" |
+| R16 | R2 혜성 = 길고 가는 띠 1줄 + 먼지 입자 · 방향 없으면 후광 ×1.3 | **혜성 전체**(헤일-밥): **코마**(코어 위 밝은 중심점 코어 ×0.5·알파 0.9·lighter·혜성색 + 후광 ×2.5 앵커 hue) · **이온 꼬리**(가늘고 곧은 띠 — 길이 지름×(6+4×속도), 폭 r×0.5, 알파 0.25 → 0, 방향 = 인용자 반대) · **먼지 꼬리**(넓고 옅은 휜 띠 — 폭 r×1.2, 알파 0.08, 길이 이온×0.7, 이온에서 배경 회전 방향으로 12° 벌어짐) · 먼지 입자는 먼지 꼬리 안 · **숨**(코마 알파 LONG×4 주기 ±10%, 움직임 줄이기면 없음) · 방향 없으면 코마만. 수치 fx-scale `COMET_COMA_*`·`COMET_ION_*`·`COMET_DUST_TAIL_*`·`COMET_BREATH_*`(구 `COMET_LEN_*`·`COMET_WIDTH`·`COMET_NO_HEADING_HALO`·comet-color `COMET_TAIL_ALPHA` 대체) | 사용자 "혜성은 꼬리만이 아니라 전체를 기준으로 느낌 있게" |
+| R17 | — | **위성 꼬리**: 스타 속도 상위 공식 레포 위성(disc) 뒤로 궤도 접선(공전 진행 반대쪽) 짧은 무채 꼬리 — 길이 위성 지름×(3+3×정규화 속도), 머리 폭 지름×0.5 → 0, 알파 0.35 → 0, `SAT_COLOR`(같은 색 알파 0까지). 움직임 줄이기면 정지 꼬리. 수치 satellite-encoding `SAT_TAIL_*`·`satTailGeom`·`satTailAngle`. 범례 "혜성 꼬리 = 급상승" → "혜성(코마·꼬리) = 인용 급증(머리가 최근 인용 쪽)" · "위성 꼬리 = 레포 스타 급증" | 같은 피드백 — 레포는 위성이므로 레포의 급증은 위성이 말한다 |
+| R18 | §2 성운(알파 0.12·σ 0.035·단계 [1, 0.3, 0]·앵커 hue 그대로) | §4.2 성운 줄 — 0.25·0.06·[1, 0.4, 0]·채도 ×0.6·명도 +0.1 변주 | 사용자 "성운은 뜻은 알겠는데 시각적으로 잘 안 보인다" |
 
 ### 7.2 코드 지도
-- 순수 모듈(DB·react 무의존): `src/graph/motion.ts`(시간·이징 표 · `stepFade` 단계 페이드) · `src/graph/fx-scale.ts`(**연출 수치 정본** — 렌더에 연출 리터럴 금지) · `src/graph/tour.ts`(순회 reducer · 순서 · 움직임 줄이기 시간) · `src/graph/constellation.ts`(재료·MST·BFS·간격·이름 자리·밝기 정규화·별 앞 끊김 trimSegment·질문 간 흐름(이월 — 렌더 안 함)) · `src/graph/comet-heading.ts` · `src/graph/nebula.ts`(성운 RGBA 굽기). 색은 `comet-color.ts`, 위성 기하는 `satellite-encoding.ts`, 치수는 `home-scale.ts`.
+- 순수 모듈(DB·react 무의존): `src/graph/motion.ts`(시간·이징 표 · `stepFade` 단계 페이드) · `src/graph/fx-scale.ts`(**연출 수치 정본** — 렌더에 연출 리터럴 금지) · `src/graph/tour.ts`(순회 reducer · 순서 · 움직임 줄이기 시간) · `src/graph/constellation.ts`(재료·MST·BFS·간격·이름 자리·밝기 정규화·별 앞 끊김 trimSegment·질문 간 흐름(이월 — 렌더 안 함)) · `src/graph/comet-heading.ts`(방향 · 혜성 판정 `topShareOf`) · `src/graph/nebula.ts`(성운 RGBA 굽기 · `nebulaTint`) · `src/graph/citation-velocity.ts`(인용·스타 속도 — 추천 `velocityOf` 재사용, 서버 query2가 부름) · `src/ingest/citation-history.ts`(인용 수 관측 한 점 — 갱신 3곳). 색은 `comet-color.ts`, 위성 기하는 `satellite-encoding.ts`, 치수는 `home-scale.ts`.
 - 화면: `src/app/graph/graph3-client.tsx`(호출만) · `bottom-sheet.tsx` · `lineage-card.tsx`(variant `sheet`) · `card-shell.tsx` · `page.tsx`(UA·`?layout=touch`).
-- 테스트: `tests/graph/{constellation,tour,comet-heading,motion}.test.ts` · `tests/graph/bottom-sheet.test.tsx` · `tests/graph/journal-lens.test.ts` · 은퇴 이름 `tests/jobs/retired-names.test.ts`(hiddenAfter·lensSel·FxFlags·FX_FINAL·CAMERA_LEGACY_MS·setReplayCaption·"내 시간 슬라이더") · 글자 리터럴 `tests/home/font-scale.test.ts`(src/graph 포함).
+- 테스트: `tests/graph/{constellation,tour,comet-heading,motion,citation-velocity,query2-velocity,nebula,satellite-encoding}.test.ts` · `tests/db/schema.test.ts`(0072) · `tests/graph/bottom-sheet.test.tsx` · `tests/graph/journal-lens.test.ts` · 은퇴 이름 `tests/jobs/retired-names.test.ts`(hiddenAfter·lensSel·FxFlags·FX_FINAL·CAMERA_LEGACY_MS·setReplayCaption·"내 시간 슬라이더" · 혜성 2묶음 trendingSource·ghVelocityByKey·cwcTrending) · 글자 리터럴 `tests/home/font-scale.test.ts`(src/graph 포함).
 - 성능(§4.3): 성운·vignette·후광·별가루·혜성 띠는 오프스크린 캐시(카메라 변환만 매 프레임), 혜성 먼지 상한 200, 인용자 목록은 그래프가 바뀔 때만.

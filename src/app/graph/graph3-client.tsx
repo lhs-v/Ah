@@ -37,7 +37,7 @@ import {
 import { tourReducer, tourInit, tourOrder, tourTimes, tourLook } from "@/graph/tour";
 import {
   ZOOM_Z2, zoomStageOf, LABEL_TOP_PER_ANCHOR, HOME_VIEW_FRAC,
-  NEBULA_STAGE_ALPHA, NEBULA_ALPHA_MAX, NEBULA_GRID, NEBULA_SIGMA_FRAC,
+  NEBULA_STAGE_ALPHA, NEBULA_ALPHA_MAX, NEBULA_GRID, NEBULA_SIGMA_FRAC, NEBULA_SAT_MUL, NEBULA_LIGHT_ADD,
   HALO_SPRITE_PX, HALO_RADIUS, HALO_ALPHA_BASE, HALO_ALPHA_BRIGHT, HALO_MY_SKY, HALO_ALPHA_EPS, HALO_BRIGHT_TOP, HALO_BRIGHT_BOOST,
   HALO_CONSTELLATION_MIN, HALO_CAUGHT,
   COMET_COMA_CORE, COMET_COMA_ALPHA, COMET_COMA_HALO, COMET_BREATH_AMP, COMET_BREATH_LONGS,
@@ -53,7 +53,7 @@ import {
   CORE_BAND_ALPHA, CORE_BAND_WIDTH, CORE_BAND_RADIUS, CORE_BAND_SPEED, EDGE_FLOW_DASH, LABEL_HALO_ALPHA, LABEL_HALO_W,
   SAT_GLINT_OFFSET, SAT_GLINT_ALPHA, CAMERA_ARC_BEND,
 } from "@/graph/fx-scale";
-import { bakeNebula, type NebulaBake, type NebulaStar } from "@/graph/nebula";
+import { bakeNebula, nebulaTint, type NebulaBake, type NebulaStar } from "@/graph/nebula";
 import { BottomSheet, type SheetStage } from "./bottom-sheet";
 import { authorLabel } from "@/graph/authors-format";
 import { LineageCard, type CardEntry } from "./lineage-card";
@@ -2529,7 +2529,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     ctx.restore();
   };
   // ── 확대 단계 페이드(§2): 줌이 Z1·Z2 문턱을 넘나들 때 수준을 SHORT·표준 이징으로(움직임 줄이기 = MICRO). 프레임 머리(pre)에서 한 번 —
-  //   z1 = 눈금 크롬(섹터·링·연도·코어 윤곽)·태스크 라벨·앵커 안 상위 인용 별 라벨, z2 = 그 밖 별 라벨, nebula = 성운 알파(Z0 1 · Z1 0.3 · Z2 0,
+  //   z1 = 눈금 크롬(섹터·링·연도·코어 윤곽)·태스크 라벨·앵커 안 상위 인용 별 라벨, z2 = 그 밖 별 라벨, nebula = 성운 알파(NEBULA_STAGE_ALPHA — Z0 1 · Z1 0.4 · Z2 0,
   //   모드 전이·리플레이 중 0). 처음(at = −∞)은 즉시 목표값 — 첫 화면이 Z1 이상이면 링이 이미 있고, 아니면 없다.
   const stageFadeRef = useRef({ z1: newStepFade(), z2: newStepFade(), nebula: newStepFade() });
   const stageKRef = useRef({ z1: 0, z2: 0, nebula: 0 });
@@ -2563,15 +2563,22 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const nebulaStars = useMemo((): NebulaStar[] => {
     if (mode === "venue" || mode === "entity") return [];
     const out: NebulaStar[] = [];
+    // 성운 색 = 앵커 hue의 채도 ↓·명도 ↑ 변주(혜성 2묶음 E — 별과 구분, 새 색 아님). hue 몇 개뿐이라 한 번씩만 바꾼다.
+    const tints = new Map<string, string>();
+    const tint = (hue: string) => {
+      let t = tints.get(hue);
+      if (t == null) { t = nebulaTint(hue, NEBULA_SAT_MUL, NEBULA_LIGHT_ADD); tints.set(hue, t); }
+      return t;
+    };
     for (const n of graph.nodes) {
       if (n.kind !== "paper" || n.mapStatus !== "active" || n.anchorId == null) continue;
       if (mode === "geneology") {
         const p = layout.pos.get(n.id);
         if (!p || p.absorbed) continue;
-        out.push({ x: Math.cos(p.baseAngle) * p.baseRadius, y: Math.sin(p.baseAngle) * p.baseRadius, hue: n.anchorHue });
+        out.push({ x: Math.cos(p.baseAngle) * p.baseRadius, y: Math.sin(p.baseAngle) * p.baseRadius, hue: tint(n.anchorHue) });
       } else {
         const t = modeTargets?.get(n.id);
-        if (t) out.push({ x: t.x, y: t.y, hue: n.anchorHue });
+        if (t) out.push({ x: t.x, y: t.y, hue: tint(n.anchorHue) });
       }
     }
     return out;

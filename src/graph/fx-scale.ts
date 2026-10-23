@@ -22,14 +22,19 @@ export const LABEL_TOP_PER_ANCHOR = 3;
 export const HOME_VIEW_FRAC = 0.6;
 
 // ── 성운(§2) ────────────────────────────────────────────────────────────────────
+// 혜성 2묶음 E(사용자 2026-10-23 "성운은 뜻은 알겠는데 시각적으로 잘 안 보인다"): 알파 상한 0.12 → 0.25 · σ 0.035 → 0.06 · Z1 단계 0.3 → 0.4,
+//   색은 앵커 hue 그대로가 아니라 같은 hue의 채도를 낮추고 밝힌 변주(별과 구분 — 새 색 아님, nebula.ts nebulaTint).
 /** 성운 단계별 알파(Z0 · Z1 · Z2) — 단계 경계에서 SHORT 페이드. */
-export const NEBULA_STAGE_ALPHA = [1, 0.3, 0] as const;
+export const NEBULA_STAGE_ALPHA = [1, 0.4, 0] as const;
 /** 앵커 hue 알파 상한(층을 다 겹쳐도 이하 — nebula.ts). */
-export const NEBULA_ALPHA_MAX = 0.12;
+export const NEBULA_ALPHA_MAX = 0.25;
 /** 굽는 격자 한 변(텍스처 px). 쌍선형 확대로 그리므로 작아도 부드럽다. */
 export const NEBULA_GRID = 160;
 /** 가우시안 σ = 별 범위 한 변 × 이 비율 — 섹터 하나가 한 덩어리 안개로 읽히는 폭. */
-export const NEBULA_SIGMA_FRAC = 0.035;
+export const NEBULA_SIGMA_FRAC = 0.06;
+/** 성운 색 = 앵커 hue를 hsl로 바꿔 채도 × SAT_MUL · 명도 + LIGHT_ADD(0..1 절대값, 1에서 자름) — 같은 hue의 변주. */
+export const NEBULA_SAT_MUL = 0.6;
+export const NEBULA_LIGHT_ADD = 0.1;
 
 // ── 별 후광(§4.2 별 — 작은 밝은 코어 + 넓고 옅은 후광, 가산 합성) ─────────────────────────
 /** 후광 스프라이트 해상도(텍스처 px — 앵커 hue별 1장). */
