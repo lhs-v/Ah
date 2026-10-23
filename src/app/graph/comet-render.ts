@@ -9,9 +9,10 @@
  * 먼지 입자(1px, 혜성색)는 먼지 꼬리 안에서 LONG에 한 번 머리 → 끝으로 흘러가며 사라진다(총량 상한은 호출측 예산).
  * 다음 묶음(혜성 재작업 — 스펙 §6)에서 이 파일만 바뀌도록 경계를 둔다: 입력 = 머리 화면 좌표·꼬리 각·길이, 출력 = 쓴 입자 수.
  *
- * 혜성 v3 시안(`?comet=v3` — "그 별이 움직이는 느낌", 아래 drawComet3·createComet3Sprites·createCometTrailLayer): 번짐 꼬리(가늘고 옅게) +
- * 바로 뒤 자취(wake 스프라이트 1장) + 흘러가는 매듭 + 스쳐 가는 먼지 + 잔상 레이어(매듭·먼지만). 머리(늘어난 코어·앞 점)는 star-render drawStar.
- * 수치 fx-scale COMET3_*·COMET_TRAIL_KEEP, 시간 motion COMET_FLOW_MS·COMET_DUST_PASS_MS. 먼지 꼬리·먼지 입자(위)는 v3에 없다.
+ * 혜성 v3 시안(`?comet=v3` — "그 별이 움직이는 느낌", 아래 drawComet3·createComet3Sprites·createCometDustTrails): 번짐 꼬리(가늘고 옅게) +
+ * 바로 뒤 자취(wake 스프라이트 1장) + 흘러가는 매듭 + 스쳐 가는 먼지(자기 궤적 선 — 그래프 좌표 링 버퍼). 오프스크린 잔상 레이어는 걷었다
+ * (배경과 대비돼 네모로 드러났다). 머리(늘어난 코어·앞 점)는 star-render drawStar.
+ * 수치 fx-scale COMET3_*, 시간 motion COMET_FLOW_MS·COMET_DUST_PASS_MS. 먼지 꼬리·먼지 입자(위)는 v3에 없다.
  */
 import {
   LIGHT_SPRITE_PX, LIGHT_OUTER_R, HALO_ALPHA_EPS, LIGHT_CORE_R, LIGHT_CORE_MAX_PX, LIGHT_CORE_FLAT, LIGHT_STOPS,
@@ -21,8 +22,8 @@ import {
   COMET3_CORE_MUL, COMET3_FRONT_WHITE, COMET3_WAKE_LEN, COMET3_WAKE_W, COMET3_WAKE_ALPHA, COMET3_WAKE_WHITE,
   COMET3_WAKE_SPRITE_W, COMET3_WAKE_SPRITE_H, COMET3_WAKE_BLUR_PX, COMET3_SMEAR_R0, COMET3_SMEAR_R_SLOPE, COMET3_SMEAR_ALPHA,
   COMET3_KNOT_N, COMET3_KNOT_R, COMET3_KNOT_ALPHA, COMET3_KNOT_FADE_IN,
-  COMET3_DUST_FROM, COMET3_DUST_TO, COMET3_DUST_SPREAD, COMET3_DUST_ALPHA, COMET3_DUST_MIN, COMET3_DUST_MAX, COMET3_DUST_STREAK_MAX,
-  COMET3_DUST_WHITE, COMET_TRAIL_KEEP, COMET_TRAIL_MOVED_SCALE, COMET_TRAIL_MOVED_PX,
+  COMET3_DUST_FROM, COMET3_DUST_TO, COMET3_DUST_SPREAD, COMET3_DUST_ALPHA, COMET3_DUST_MIN, COMET3_DUST_MAX,
+  COMET3_DUST_WHITE, COMET3_DUST_TRAIL_N, COMET3_DUST_LINE_W,
   smearDots, smearScale, type SmearDot,
 } from "@/graph/fx-scale";
 import { MOTION, BG_ROT_RATE, COMET_FLOW_MS, COMET_DUST_PASS_MS } from "@/graph/motion";
@@ -171,69 +172,28 @@ export function drawWake(ctx: CanvasRenderingContext2D, sprite: HTMLCanvasElemen
   ctx.drawImage(sprite, 0, -(w * band) / 2, len, w * band);
 }
 
-/** 한 프레임의 잔상 레이어 — g(device px, 변환 = 항등에서 시작) · fresh(이번 프레임에 비웠다 — 매듭을 정상 상태 알파로 바로 채운다) ·
- *  dtFrac(지난 프레임에서 흐른 시간 / 먼지 수명 — 먼지 자국 길이, 상한 COMET3_DUST_STREAK_MAX). */
-export type CometTrailFrame = { g: CanvasRenderingContext2D; fresh: boolean; dtFrac: number };
-export type CometTrailLayer = {
-  /** 프레임 머리 — 레이어를 main 캔버스 크기에 맞추고, 카메라가 움직였거나·크기가 바뀌었거나·움직임 줄이기면 비우고, 아니면 COMET_TRAIL_KEEP만 남기고 지운다. */
-  begin: (main: CanvasRenderingContext2D, now: number, reduced: boolean) => CometTrailFrame;
-  /** 프레임 끝 — 레이어를 main에 한 장(lighter, 화면 좌표). */
-  end: (main: CanvasRenderingContext2D) => void;
-};
-export function createCometTrailLayer(): CometTrailLayer {
-  let c: HTMLCanvasElement | null = null;
-  let last: DOMMatrix | null = null;
-  let lastNow = -Infinity;
-  return {
-    begin(main, now, reduced) {
-      const w = main.canvas.width, h = main.canvas.height;
-      c ??= document.createElement("canvas");
-      let fresh = reduced;
-      if (c.width !== w || c.height !== h) { c.width = w; c.height = h; fresh = true; }
-      const T = main.getTransform();
-      if (!last || Math.abs(T.a - last.a) > COMET_TRAIL_MOVED_SCALE || Math.abs(T.b - last.b) > COMET_TRAIL_MOVED_SCALE
-        || Math.abs(T.e - last.e) > COMET_TRAIL_MOVED_PX || Math.abs(T.f - last.f) > COMET_TRAIL_MOVED_PX) fresh = true;
-      last = T;
-      const g = c.getContext("2d")!;
-      g.setTransform(1, 0, 0, 1, 0, 0);
-      g.globalAlpha = 1;
-      if (fresh) {
-        g.clearRect(0, 0, w, h);
-      } else {
-        g.globalCompositeOperation = "destination-out"; // 잔상 감쇠(마스크 — 색은 화면에 안 나온다)
-        g.globalAlpha = 1 - COMET_TRAIL_KEEP;
-        g.fillStyle = maskStop(1);
-        g.fillRect(0, 0, w, h);
-        g.globalAlpha = 1;
-      }
-      g.globalCompositeOperation = "lighter";
-      const dtFrac = fresh || !Number.isFinite(lastNow) ? 0 : Math.min(COMET3_DUST_STREAK_MAX, Math.max(0, now - lastNow) / COMET_DUST_PASS_MS);
-      lastNow = now;
-      return { g, fresh, dtFrac };
-    },
-    end(main) {
-      if (!c) return;
-      main.save();
-      main.setTransform(1, 0, 0, 1, 0, 0);
-      main.globalAlpha = 1;
-      main.globalCompositeOperation = "lighter";
-      main.drawImage(c, 0, 0);
-      main.restore();
-    },
-  };
+/** 스쳐 가는 먼지 궤적 — 먼지 알(혜성 id × 알 번호)마다 최근 위치 COMET3_DUST_TRAIL_N개 링 버퍼(**그래프 좌표** — 카메라가 움직이면 같이 움직인다).
+ *  회차(cyc — 먼지가 다시 나면 바뀐다)가 바뀌면 비운다. 오프스크린 잔상 레이어는 없다(배경과 대비돼 네모로 드러났다 — 사용자 폴드 피드백). */
+type DustTrail = { cyc: number; n: number; head: number; xs: Float64Array; ys: Float64Array };
+export type CometDustTrails = Map<string, DustTrail>;
+export function createCometDustTrails(): CometDustTrails {
+  return new Map();
 }
 
 export type Comet3Params = CometTailParams & {
-  /** 앵커 hue(자취·먼지 색 — 같은 hue의 변주). */
-  hue: string;
+  /** 혜성 별 id(먼지 궤적 버퍼 키) · 앵커 hue(자취·먼지 색 — 같은 hue의 변주). */
+  id: string; hue: string;
 };
 
-/** 혜성 v3 꼬리 하나 — main에 번짐 꼬리(가늘고 옅게) → 자취(wake), 잔상 레이어에 매듭 → 스쳐 가는 먼지. 전부 lighter.
- *  ctx·레이어 변환·상태는 save/restore로 되돌린다. 반환 = 쓴 먼지 알 수(호출측 총량 상한 COMET_DUST_CAP). drawImage = 번짐 ≤ N + 자취 1 + 매듭 ≤ KNOT_N. */
+/** 혜성 v3 꼬리 하나 — 번짐 꼬리(가늘고 옅게) → 자취(wake) → 매듭 → 스쳐 가는 먼지(자기 궤적 선). 전부 lighter, 전부 ctx에 직접.
+ *  ctx 변환·상태는 save/restore로 되돌린다. 반환 = 쓴 먼지 알 수(호출측 총량 상한 COMET_DUST_CAP).
+ *  drawImage = 번짐 ≤ N + 자취 1 + 매듭 ≤ KNOT_N · 선 = 먼지 ≤ DUST_MAX × (TRAIL_N − 1) 세그먼트. */
 export function drawComet3(
-  ctx: CanvasRenderingContext2D, trail: CometTrailFrame, atlas: HTMLCanvasElement, sprites: Comet3Sprites, p: Comet3Params,
+  ctx: CanvasRenderingContext2D, trails: CometDustTrails, atlas: HTMLCanvasElement, sprites: Comet3Sprites, p: Comet3Params,
 ): number {
   const { sx, sy, ang, len: L } = p;
+  const G = ctx.getTransform(); // 그래프 → device(먼지 궤적은 그래프 좌표로 저장)
+  const Gi = G.inverse();
   const co = Math.cos(ang), si = Math.sin(ang);
   const r3 = p.rW * LIGHT_OUTER_R * p.toDev; // ③ 반경(device px)
   const core = Math.min(p.rW * LIGHT_CORE_R * p.toDev, LIGHT_CORE_MAX_PX * p.dpr) * COMET3_CORE_MUL; // ① 코어 반경(device px)
@@ -257,40 +217,66 @@ export function drawComet3(
   // 자취(wake) — 코어 중심에서 꼬리 쪽으로 코어 × WAKE_LEN, 폭 코어 × WAKE_W → 0. 고정(흐름 없음) — 움직임의 "현재".
   ctx.globalAlpha = COMET3_WAKE_ALPHA;
   drawWake(ctx, sprites.wake(p.hue), core * COMET3_WAKE_LEN, core * COMET3_WAKE_W);
-  ctx.restore();
-
-  const g = trail.g;
-  g.save();
-  g.setTransform(co, si, -si, co, sx, sy);
-  // 매듭 — 꼬리 흐름과 같은 위상(머리 → 끝), 등간격. 잔상 레이어라 정상 상태 알파가 KNOT_ALPHA가 되게 × (1 − KEEP)(비운 프레임은 그대로).
+  // 매듭 — 꼬리 흐름과 같은 위상(머리 → 끝), 등간격. 궤적 없음.
   const head0 = r3 * LIGHT_COMET_SMEAR_HEAD0, span = Math.max(0, L - head0);
-  const knotMul = trail.fresh ? 1 : 1 - COMET_TRAIL_KEEP;
   const R = r3 * COMET3_KNOT_R;
   for (let j = 0; j < COMET3_KNOT_N; j++) {
     const t = (((j / COMET3_KNOT_N + flow) % 1) + 1) % 1;
-    const a = COMET3_KNOT_ALPHA * Math.min(1, t / COMET3_KNOT_FADE_IN) * (1 - t) * knotMul;
-    if (a <= HALO_ALPHA_EPS * knotMul || !(R > 0)) continue;
-    g.globalAlpha = a;
-    g.drawImage(atlas, P, 0, P, P, head0 + t * span - R, -R, R * 2, R * 2);
+    const a = COMET3_KNOT_ALPHA * Math.min(1, t / COMET3_KNOT_FADE_IN) * (1 - t);
+    if (a <= HALO_ALPHA_EPS || !(R > 0)) continue;
+    ctx.globalAlpha = a;
+    ctx.drawImage(atlas, P, 0, P, P, head0 + t * span - R, -R, R * 2, R * 2);
   }
   // 스쳐 가는 먼지 — 머리 앞 ③ × FROM에서 꼬리 쪽 ③ × TO까지, 수명 COMET_DUST_PASS_MS. 지날 때마다 수직 자리(±③ × SPREAD)가 바뀐다.
-  //   자국 = 지난 프레임부터 이번 프레임까지 지나온 길이(진행 방향 = 지역 +x) — 잔상과 합쳐 끊기지 않는 줄.
+  //   궤적은 먼지 자신이 긋는다: 최근 위치 TRAIL_N개(그래프 좌표 링 버퍼)를 잇는 1 CSS px 선, 세그먼트 알파 = 최신 쪽 DUST_ALPHA → 가장 오래된 쪽 0
+  //   선형(× 수명 페이드 1 − a), round cap. 다시 나면(회차가 바뀌면) 버퍼를 비운다.
   const count = p.reduced ? 0 : Math.max(0, Math.min(p.dustBudget, COMET3_DUST_MAX,
     COMET3_DUST_MIN + Math.round((COMET3_DUST_MAX - COMET3_DUST_MIN) * p.norm)));
   if (count > 0) {
+    const N = COMET3_DUST_TRAIL_N;
     const x0 = -COMET3_DUST_FROM * r3, run = (COMET3_DUST_TO + COMET3_DUST_FROM) * r3;
-    const s = p.dpr; // 1 CSS px
-    g.fillStyle = sprites.dustInk(p.hue);
+    const s = p.dpr * COMET3_DUST_LINE_W; // 1 CSS px
+    const ink = sprites.dustInk(p.hue);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); // device px — 궤적 점은 그래프 → device로 바꿔 긋는다
+    ctx.strokeStyle = ink;
+    ctx.fillStyle = ink;
+    ctx.lineWidth = s;
+    ctx.lineCap = "round";
+    const devX = (gx: number, gy: number) => G.a * gx + G.c * gy + G.e;
+    const devY = (gx: number, gy: number) => G.b * gx + G.d * gy + G.f;
     for (let q = 0; q < count; q++) {
       const u = p.now / COMET_DUST_PASS_MS + q / count + (p.drift.dx + 3) / 6;
       const a = ((u % 1) + 1) % 1, cyc = Math.floor(u);
       const lx = x0 + a * run;
       const ly = Math.sin((cyc * DUST_CYC_HASH + q) * DUST_HASH + p.drift.dy) * r3 * COMET3_DUST_SPREAD;
-      const step = Math.max(s, Math.min(trail.dtFrac, a) * run); // 갓 난 알은 이전 회차 자리에서 줄을 긋지 않는다
-      g.globalAlpha = COMET3_DUST_ALPHA * (1 - a);
-      g.fillRect(lx - step, ly - s / 2, step, s);
+      const dx = sx + lx * co - ly * si, dy = sy + lx * si + ly * co; // 지금 자리(device)
+      const key = `${p.id}|${q}`;
+      let tr = trails.get(key);
+      if (!tr) { tr = { cyc, n: 0, head: 0, xs: new Float64Array(N), ys: new Float64Array(N) }; trails.set(key, tr); }
+      if (tr.cyc !== cyc) { tr.cyc = cyc; tr.n = 0; tr.head = 0; }
+      tr.xs[tr.head] = Gi.a * dx + Gi.c * dy + Gi.e; // 그래프 좌표로 저장
+      tr.ys[tr.head] = Gi.b * dx + Gi.d * dy + Gi.f;
+      tr.head = (tr.head + 1) % N;
+      tr.n = Math.min(N, tr.n + 1);
+      const life = COMET3_DUST_ALPHA * (1 - a);
+      if (tr.n === 1) {
+        ctx.globalAlpha = life;
+        ctx.fillRect(dx - s / 2, dy - s / 2, s, s);
+        continue;
+      }
+      // 점 나이 g(0 = 최신 … N − 1 = 가장 오래된) → 무게 1 − g/(N − 1). 세그먼트 알파 = 두 끝 무게의 평균 × life.
+      for (let g = 0; g < tr.n - 1; g++) {
+        const i1 = (tr.head - 1 - g + 2 * N) % N, i0 = (tr.head - 2 - g + 2 * N) % N;
+        const w = 1 - (g + 0.5) / (N - 1);
+        if (life * w <= HALO_ALPHA_EPS) continue;
+        ctx.globalAlpha = life * w;
+        ctx.beginPath();
+        ctx.moveTo(devX(tr.xs[i1], tr.ys[i1]), devY(tr.xs[i1], tr.ys[i1]));
+        ctx.lineTo(devX(tr.xs[i0], tr.ys[i0]), devY(tr.xs[i0], tr.ys[i0]));
+        ctx.stroke();
+      }
     }
   }
-  g.restore();
+  ctx.restore();
   return count;
 }

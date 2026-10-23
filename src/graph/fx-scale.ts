@@ -286,28 +286,25 @@ export const COMET3_SMEAR_R0 = 0.6;
 export const COMET3_SMEAR_R_SLOPE = 0.4;
 export const COMET3_SMEAR_ALPHA = 0.07;
 /** 매듭(knot — 꼬리 안 밝은 번짐, ② 칸): N개 등간격, 꼬리 흐름과 같은 위상으로 뒤로 흘러 끝에서 사라지고 머리에서 새로 난다 ·
- *  반지름 ③ × R · 알파 ALPHA × (1 − t) × 머리 쪽 FADE_IN 구간(t) 페이드인. 잔상 레이어에 그린다. */
+ *  반지름 ③ × R · 알파 ALPHA × (1 − t) × 머리 쪽 FADE_IN 구간(t) 페이드인. 궤적 없음. */
 export const COMET3_KNOT_N = 3;
 export const COMET3_KNOT_R = 0.35;
 export const COMET3_KNOT_ALPHA = 0.22;
 export const COMET3_KNOT_FADE_IN = 0.3;
-/** 스쳐 가는 먼지(패럴랙스 — 잔상 레이어): 머리 앞 ③ × FROM에서 나서 꼬리 쪽 ③ × TO까지 수명 motion COMET_DUST_PASS_MS에 지나가며 사라진다 ·
- *  1 CSS px · 진행선에서 수직 ±③ × SPREAD 안(지날 때마다 다른 자리 — 해시) · 알파 ALPHA → 0 · 혜성당 MIN + (MAX − MIN) × 정규화 속도(반올림), 상한 MAX ·
- *  한 프레임 자국 길이 상한(수명 비율 — 탭 복귀 등 긴 프레임 간격에 줄이 길게 그어지지 않게) · 색 = hue를 흰 쪽으로 WHITE. */
+/** 스쳐 가는 먼지(패럴랙스): 머리 앞 ③ × FROM에서 나서 꼬리 쪽 ③ × TO까지 수명 motion COMET_DUST_PASS_MS에 지나가며 사라진다 ·
+ *  진행선에서 수직 ±③ × SPREAD 안(지날 때마다 다른 자리 — 해시) · 알파 ALPHA → 0 · 혜성당 MIN + (MAX − MIN) × 정규화 속도(반올림), 상한 MAX ·
+ *  색 = hue를 흰 쪽으로 WHITE · 궤적 = 먼지 자신이 긋는 선: 최근 위치 TRAIL_N개(그래프 좌표 링 버퍼)를 잇는 선폭 LINE_W(CSS px), 알파 최신 쪽 ALPHA →
+ *  가장 오래된 쪽 0 선형, round cap(혜성당 선 ≤ MAX × (TRAIL_N − 1) 세그먼트). (오프스크린 잔상 레이어·COMET_TRAIL_KEEP은 걷었다 — 배경과 대비돼
+ *  네모로 드러났다, 사용자 폴드 피드백.) */
 export const COMET3_DUST_FROM = 2.5;
 export const COMET3_DUST_TO = 6;
 export const COMET3_DUST_SPREAD = 0.8;
 export const COMET3_DUST_ALPHA = 0.35;
 export const COMET3_DUST_MIN = 2;
 export const COMET3_DUST_MAX = 3;
-export const COMET3_DUST_STREAK_MAX = 0.05;
 export const COMET3_DUST_WHITE = 0.45;
-/** 잔상(Wind Map) — 혜성 전용 오프스크린 레이어(매듭·먼지만)를 프레임마다 이 비율만 남기고 지운다. 카메라가 움직이면(화면 좌표가 어긋나니) 비운다.
- *  매듭은 느려서 거의 제자리에 쌓이므로 프레임 알파 × (1 − KEEP)로 그려 정상 상태가 KNOT_ALPHA가 되게 한다(먼지는 그대로 — 빠르니 꼬리가 남는다). */
-export const COMET_TRAIL_KEEP = 0.88;
-/** 카메라 "움직였다" 문턱 — 변환 배율 차 · 평행이동 차(device px). 넘으면 잔상 레이어를 비운다. */
-export const COMET_TRAIL_MOVED_SCALE = 1e-4;
-export const COMET_TRAIL_MOVED_PX = 0.5;
+export const COMET3_DUST_TRAIL_N = 6;
+export const COMET3_DUST_LINE_W = 1;
 
 // ── 배경 시차(§4.2 배경 — 2층 별가루) ─────────────────────────────────────────────────
 /** 별가루 타일 한 변(CSS px 텍스처) · 층당 점 수(2층 = 300). */
