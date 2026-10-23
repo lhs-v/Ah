@@ -144,7 +144,7 @@ const COMET_FULL = cometColor(1);
 /** 다시 본 별 점선 원 굵기(화면 px) = 일지 두루마리 별 획(journal-ui STROKE = FS_BADGE/8) — 일지와 같은 규약. */
 const LENS_STROKE = FS_BADGE / 8;
 
-// ── 폴드 터치 레이아웃(지도 UX 스펙 §3 — 시안 `?layout=touch`) ─────────────────────────────────────
+// ── 폴드 터치 레이아웃(지도 UX 스펙 §3 — 폭 600~959·터치 UA, 데스크톱 검수는 `?layout=touch`) ─────────────────────
 /** 칩 줄 높이(§3.2) — 표 행 + 요소 간격. 보이는 칩은 TABLE_ROW_H, 누르는 영역은 TOUCH_TARGET(줄 아래로 4px 넘친다 — 투명). */
 const CHIP_ROW_H = TABLE_ROW_H + GAP.inner;
 /** 칩 줄·검색 줄 배경 — `--bg` 알파 0.85, 블러 없음(§3.2). 지도가 비쳐 보인다. */
@@ -198,7 +198,7 @@ const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false 
 // 역할색: 조상 금(뿌리)·후손 청록(가지) — 분야 팔레트와 불겹침 유지(Multimodal은 #e07aa8로 재배정됨).
 // 금은 이정표 제거(2026-07-13 동결)로 조상 전용이 됐다 — "금 = 영향의 과거 방향" 단일 의미.
 const C = { bg: "#0b0e1a", ring: "rgba(90,102,144,0.14)", anc: "#ffd166", desc: "#4ececb" };
-/** 코어 그라데이션 끝 = C.bg(#0b0e1a)의 알파 0(새 색 아님) — 시안 v2 "가장자리 없는 어두운 방사 그라데이션". */
+/** 코어 그라데이션 끝 = C.bg(#0b0e1a)의 알파 0(새 색 아님) — 코어는 "가장자리 없는 어두운 방사 그라데이션"(§2 눈금 없는 하늘). */
 const CORE_EDGE_CLEAR = "rgba(11,14,26,0)";
 
 // 혜성 범례 견본색(comet-color 단일 원천) — 띠 꼬리 머리 쪽과 같은 계열.
@@ -420,7 +420,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   journal?: JournalLens;
   /** /graph?session=sN — 그 질문을 고정(pinned) 상태로 진입(별자리·기록 줄). */
   initialSessionId?: string;
-  /** 시안 `?layout=touch`(지도 UX 스펙 §3) 또는 터치 기기 UA(서버 판정, 시안 v2) — 폭과 무관하게 터치 레이아웃으로 첫 렌더부터(SSR 포함).
+  /** `?layout=touch`(지도 UX 스펙 §3 — 데스크톱 검수용) 또는 터치 기기 UA(서버 판정 §3.1) — 폭과 무관하게 터치 레이아웃으로 첫 렌더부터(SSR 포함).
    *  커버(< 600)만 마운트 후 폭으로 가른다. 없으면 폭 분기. */
   layoutTouch?: boolean;
 }) {
@@ -1202,7 +1202,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lensSession?.id]);
   // CSS 변수(캔버스용) — 새 색 없이 --muted·--bg를 읽어 알파만 바꿔 쓴다. 읽기 전엔 지도에 이미 있는 같은 계열 리터럴.
-  //   --text(별자리 선·이름, 시안 v2)도 같은 식 — 읽기 전 폴백은 개념 허브 라벨의 같은 계열 리터럴.
+  //   --text(별자리 선·이름)도 같은 식 — 읽기 전 폴백은 개념 허브 라벨의 같은 계열 리터럴.
   const cssRef = useRef<{ muted: string; bg: string; text: string }>({ muted: "rgba(140,152,190,1)", bg: C.bg, text: "rgba(200,210,235,1)" });
   useEffect(() => {
     const cs = getComputedStyle(document.documentElement);
@@ -1806,7 +1806,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     return () => cancelAnimationFrame(raf);
   }, [selected?.id, reducedMotion]);
 
-  // (구 I-1 유휴 리페인트 스로틀 — repaintTick 리렌더로 1프레임씩 리페인트하던 우회로 — 은 시안 v2에서 걷었다:
+  // (구 I-1 유휴 리페인트 스로틀 — repaintTick 리렌더로 1프레임씩 리페인트하던 우회로 — 은 지도 UX 연출과 함께 걷었다:
   //   연출은 늘 켜져 있어 후광·혜성·공전·흐름이 매 프레임 움직이므로 라이브러리 연속 리페인트(autoPauseRedraw=false)가 맡는다.
   //   움직임 줄이기면 autoPauseRedraw=true — 상호작용 때만 리페인트(정적 지도).)
 
@@ -1945,7 +1945,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     return () => clearInterval(poll);
   }, [fgReady, layout, graph]);
 
-  // ── 첫 카메라(시안 v2 — "첫 화면이 원형 그래프 같다"): ?focus=·?session=·?task= 진입이 아니면 **서재 논문 전체의 밀도 중심**을
+  // ── 첫 카메라(§2 — 사용자 "첫 화면이 원형 그래프 같다"): ?focus=·?session=·?task= 진입이 아니면 **서재 논문 전체의 밀도 중심**을
   //   가운데로, 전체 반지름(R_MAX)의 HOME_VIEW_FRAC가 화면 짧은 변의 반에 들어오는 줌으로 시작한다(원 끝이 화면 밖 — 경계는 vignette).
   //   밀도 중심 = 앵커별 별 수 가중 무게중심 = (앵커 무게중심 × 별 수)의 합 / 전체 별 수 = 보이는 논문 별 전부의 평균 좌표(같은 값이라 한 번에 낸다).
   //   좌표·캔버스 크기가 잡힐 때까지 200ms × 10 폴링(focus 딥링크와 같은 관례). 즉시(애니메이션 없이). venue는 카메라 고정 정책 그대로.
@@ -2567,7 +2567,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     ctx.drawImage(nb.canvas, nb.bake.minX, nb.bake.minY, nb.bake.span, nb.bake.span);
     ctx.restore();
   };
-  // ── 시야 가장자리 vignette(시안 v2): --bg를 알파 0 → VIGNETTE_ALPHA 방사 그라데이션으로 화면 가장자리에 — 원의 끝(경계)이 보이지 않게.
+  // ── 시야 가장자리 vignette(§2): --bg를 알파 0 → VIGNETTE_ALPHA 방사 그라데이션으로 화면 가장자리에 — 원의 끝(경계)이 보이지 않게.
   //   오프스크린 1장(캔버스 크기·--bg가 바뀔 때만 다시 굽는다): --bg로 채우고 흰→투명 방사 마스크를 destination-in(마스크 색은 화면에 안 나온다).
   //   줌과 무관하게 화면 고정(post 층 맨 아래 — 별·간선 위, 라벨·도크·티커 아래). venue(사각 스트림 축)는 제외.
   const vignetteRef = useRef<{ w: number; h: number; bg: string; c: HTMLCanvasElement } | null>(null);
@@ -2736,9 +2736,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // 컨트롤 창 버튼(BTN)·그룹 구분선(GROUP_DIVIDER, §6 그룹 사이 1px var(--border))·세그먼트·토글은 panel-style.ts 한 벌
   //   (엔티티 지도 범례 창과 공유 — 감사 A78). 기존 패널 문법 — 새 색 금지.
 
-  // ── 폴드 터치 문법(지도 UX §3.4 — 시안 `?layout=touch`). 데스크톱(touchLayout false)에서는 아무것도 하지 않는다. ──────────
+  // ── 폴드 터치 문법(지도 UX §3.4). 데스크톱(touchLayout false)에서는 아무것도 하지 않는다. ──────────
   //   탭 = 선택·점화(+ 호버 티커를 탭으로 연다) · 길게 누름(LONG_PRESS) = 시트 full · 핀치·끌기 = 라이브러리(d3-zoom).
-  //   (시안 v2: 두 번 탭 제거 — 센터+Z2는 시트 머리 `이 별로 →`, 관계 항목 센터는 항목 끝 `→`.)
+  //   두 번 탭은 없다(§7.1 R5 — 첫 탭에 묻힌다): 센터+Z2는 시트 머리 `이 별로 →`, 관계 항목 센터는 항목 끝 `→`.
   //   코어 팝오버는 탭으로 열고 다른 곳 탭으로 닫는다 · 위성 탭 = 그 별의 레포·HF 링크 peek 시트.
   // 시트가 닫히면(선택 해제) 단계·초점을 처음으로 — 다음 선택은 peek에서 열린다.
   useEffect(() => { if (!selected) { setSheetStage("peek"); setSheetFocus(null); } }, [selected]);
@@ -2786,7 +2786,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     if (!n || n.x == null || n.y == null || mode === "venue") return;
     cameraTo(n.x, n.y, Number(fgRef.current?.zoom?.()) || ZOOM_Z2);
   };
-  /** 시트 머리 `이 별로 →`(시안 v2 — 두 번 탭 대신): 선택한 별로 센터 + Z2 줌(이미 더 깊으면 그 줌), cameraArc 호 이동. */
+  /** 시트 머리 `이 별로 →`(두 번 탭 대신): 선택한 별로 센터 + Z2 줌(이미 더 깊으면 그 줌), 호 이동. */
   const centerOnSelected = () => {
     const n = selected as (G2Node & { x?: number; y?: number }) | null;
     if (!n || n.x == null || n.y == null || mode === "venue") return;
@@ -3254,7 +3254,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       )}
 
       <ForceGraph2D
-        // 시안 v2 실측(폴드 빈 캔버스): 레이아웃(데스크톱 ↔ 터치)이 바뀌어도 캔버스는 언마운트하지 않는다 — 같은 틀 div 안 고정 key.
+        // 폴드 실측(빈 캔버스): 레이아웃(데스크톱 ↔ 터치)이 바뀌어도 캔버스는 언마운트하지 않는다 — 같은 틀 div 안 고정 key.
         //   앞 형제(ControlFrame — 창 ↔ 시트를 안에서 갈아 끼움 · 칩 줄 조건부 슬롯)는 자리 수가 그대로라 위치 매칭도 안 깨지지만,
         //   key로 못 박아 앞 형제 구성이 바뀌어도 이 캔버스(와 d3-zoom 카메라·연출 캐시)는 같은 인스턴스로 남게 한다.
         key="map-canvas"
@@ -3373,14 +3373,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             const massRatio = total > 0 ? absorbed / total : 0; // 광도 비례(0~1)
             const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, coreR);
             grad.addColorStop(0, "#000000");
-            grad.addColorStop(1, CORE_EDGE_CLEAR); // 시안 v2: 끝을 배경색 알파 0으로 — 아래 별가루와도 경계가 없게
+            grad.addColorStop(1, CORE_EDGE_CLEAR); // 끝을 배경색 알파 0으로 — 아래 별가루와도 경계가 없게
             ctx.beginPath();
             ctx.arc(0, 0, coreR, 0, 2 * Math.PI);
             ctx.fillStyle = grad;
             ctx.fill();
             // 강착 노이즈점: 배경층 회전(bgRot). 코어 가장자리 근처 12점 — id 없는 장식이라 회전 허용(위치≠정보).
             //   흡수 질량이 크면 점이 늘고 밝아진다(강착원반 활성화 암시).
-            // 시안 v2: 강착점·가장자리 링·강착 띠는 코어 윤곽이라 Z1 페이드(chromeK)를 따른다 — Z0엔 그라데이션만.
+            // 강착점·가장자리 링·강착 띠는 코어 윤곽이라 Z1 페이드(chromeK)를 따른다 — Z0엔 그라데이션만.
             const noiseCount = chromeK > 0 ? 12 + Math.round(massRatio * 12) : 0;
             ctx.globalAlpha = (0.5 + massRatio * 0.35) * chromeK;
             ctx.fillStyle = "rgba(150,162,200,0.5)";
@@ -3559,11 +3559,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         onRenderFramePost={(ctx: CanvasRenderingContext2D, globalScale: number) => {
           // G-3: 출처 라벨은 노드 위 층(post 초입 — 월드 변환 유지 상태)에서 그린다. 도크·티커는 그 뒤(스크린 고정층).
           if (mode === "venue") drawVenueLabels(ctx, globalScale, venueLabelFadeRef.current);
-          else drawVignette(ctx); // 시야 가장자리 vignette(시안 v2) — 별·간선 위, 라벨·도크·티커 아래
+          else drawVignette(ctx); // 시야 가장자리 vignette — 별·간선 위, 라벨·도크·티커 아래
           canvasCssRef.current = { w: ctx.canvas.clientWidth, h: ctx.canvas.clientHeight }; // 첫 카메라 줌 계산용
           if (mode === "cluster" && modeTransitionRef.current == null) drawClusterPoles(ctx, globalScale); // 앵커 극점 라벨(월드 좌표 — 전이 중엔 숨김)
           drawRipple(ctx, globalScale); drawFallGlow(ctx, globalScale); // fx 점화 파동·낙하 잔광(월드 좌표, 별 위 층)
-          drawConstellationName(ctx); // 별자리 이름(시안 v2 — 성도 글씨, 화면 좌표)
+          drawConstellationName(ctx); // 별자리 이름·질문 간 흐름 라벨(성도 글씨, 화면 좌표)
           drawDock(ctx); drawHoverTicker(ctx);
         }}
         // 상시화(§3.1): renderData가 하중 cites뿐이라 링크를 무조건 커스텀 렌더(상시 잉크 = tier==="load").
@@ -3831,7 +3831,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           //   그대로(새 색 없음), 굵기 LENS_STROKE(화면 px), 역할 링 바깥에 한 획 띄워 둘이 겹치지 않게. 리플레이 중엔 그리지 않는다.
           if (lensRing && !replaying) {
             const dashed = lensRing.revisits.has(n.id);
-            // 시안 v2: 고정(pinned) 때의 실선 링은 걷었다(사용자가 점선과 구분을 못 읽음) — 고정은 별자리 선·이름이 남는 것으로 충분.
+            // 고정(pinned) 때의 실선 링은 두지 않는다(사용자가 점선과 구분을 못 읽음) — 고정은 별자리 선·이름이 남는 것으로 충분.
             //   다시 본 별 점선 원만 늘(§1).
             if (dashed) {
               const w = LENS_STROKE / globalScale;
@@ -4027,7 +4027,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           if (interactionLockedRef.current) return; // 모드 전이 중 상호작용 잠금(§1.6)
           if (replaying) { setReplaying(false); return; } // 리플레이 중 클릭 = 스킵(§1.9)
           markPointer();
-          // 폴드 터치 문법(§3.4, 시안 v2): 길게 누름 뒤 클릭 삼킴 · 위성 탭(별 원 밖) · 탭 = 선택·점화·시트(+ 호버 티커) · 선택된 별 재탭은 닫지 않음.
+          // 폴드 터치 문법(§3.4): 길게 누름 뒤 클릭 삼킴 · 위성 탭(별 원 밖) · 탭 = 선택·점화·시트(+ 호버 티커) · 선택된 별 재탭은 닫지 않음.
           //   두 번 탭(센터+확대)은 없앴다 — 첫 탭이 이미 선택·점화·시트라 묻혔다. 센터+Z2는 시트 머리 `이 별로 →`.
           if (touchLayout) {
             if (suppressTapRef.current) { suppressTapRef.current = false; return; }

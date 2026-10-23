@@ -1,6 +1,6 @@
 "use client";
 
-// 아래 시트(지도 UX 스펙 2026-10-23 §3.3 — 시안 `?layout=touch`). Google/Apple Maps 관습(Material "Bottom sheets"·HIG "Sheets").
+// 아래 시트(지도 UX 스펙 2026-10-23 §3.3 — 폴드 터치 레이아웃, 데스크톱 검수는 `?layout=touch`). Google/Apple Maps 관습(Material "Bottom sheets"·HIG "Sheets").
 //   3단: peek(손잡이 + TABLE_ROW_H×3) · half(지도 영역 높이 SHEET_HALF_PCT%) · full(SHEET_FULL_PCT%). 열려 있어도 위쪽 지도는 보인다.
 //   손잡이를 끌어 단계 전환(pointer events) — 손가락을 떼면 가장 가까운 단계로 MEDIUM·EASE_STANDARD 스냅, 0에 가장 가까우면 닫힘.
 //   손잡이 탭 = 다음 단계(허용 단계 안에서 돈다). 내용은 세로 스크롤(손잡이만 끌기 — 내용 스크롤과 다투지 않게).
@@ -149,7 +149,7 @@ export function BottomSheet({ open, stage, stages = ORDER, onStage, onClose, red
         />
       </div>
       <div style={{ flex: "0 0 auto", height: SHEET_HANDLE_H }} />
-      {/* peek은 높이 고정(TABLE_ROW_H×3) — 넘치는 것은 잘라 스크롤 손잡이가 생기지 않게(시안 v2 실측). half·full은 세로 스크롤. */}
+      {/* peek은 높이 고정(TABLE_ROW_H×3) — 넘치는 것은 잘라 스크롤 손잡이가 생기지 않게(폴드 실측). half·full은 세로 스크롤. */}
       <div style={{ flex: 1, minHeight: 0, overflowY: stage === "peek" && dragH == null ? "hidden" : "auto", overscrollBehavior: "contain" }}>
         {lastChildren.current}
       </div>

@@ -113,7 +113,7 @@ export function satOrbit(
   return nodeRad + maxExtent + SAT_ORBIT_GAP_PX / (farShrink ? Math.max(globalScale, SAT_ZOOM_PIVOT) : globalScale);
 }
 
-/** 공전 위상(지도 UX §4.2 — fx orbit): 한 바퀴 periodMs, 시작 위상은 호출측의 id 해시. 반환 = 더할 각(rad). */
+/** 공전 위상(지도 UX §4.2 위성): 한 바퀴 periodMs, 시작 위상은 호출측의 id 해시. 반환 = 더할 각(rad). */
 export function satOrbitPhase(nowMs: number, periodMs: number): number {
   return ((nowMs % periodMs) / periodMs) * Math.PI * 2;
 }

@@ -167,15 +167,15 @@ export function LineageCard({
   entry?: CardEntry | null;
   /** [이 세션 짚기] → 그 질문을 지도에 고정(부모가 pinSession — 별자리·기록 줄). */
   onPickSession?: (sessionId: string) => void;
-  /** 폴드 시안(지도 UX §3.3): "sheet"면 아래 시트 안에서 단계별로 — 기본 "side"(데스크톱 오른쪽 카드, 지금 그대로). */
+  /** 폴드(지도 UX §3.3): "sheet"면 아래 시트 안에서 단계별로 — 기본 "side"(데스크톱 오른쪽 카드, 지금 그대로). */
   variant?: "side" | "sheet";
   /** 시트 단계 — peek: 제목·메타·들어온 때 + 논문 열기 · half: + 자원 줄·관계 상위 5 · full: 카드 전부. side는 늘 full. */
   sheetStage?: "peek" | "half" | "full";
   /** 위성 탭(§3.4)으로 열린 시트 — peek에서 들어온 때 줄 대신 자원 줄(레포·HF 링크). */
   sheetFocus?: "resources" | null;
-  /** 시트 관계 항목 끝 `→` 버튼 → 지도 센터 이동(항목 탭 = 점화 = onHoverItem의 터치판). 시안 v2: 두 번 탭 대신. */
+  /** 시트 관계 항목 끝 `→` 버튼 → 지도 센터 이동(항목 탭 = 점화 = onHoverItem의 터치판). 두 번 탭 대신(§7.1 R5). */
   onCenterItem?: (id: string) => void;
-  /** 시트 머리 `이 별로 →`(시안 v2) — 이 별로 센터 + Z2 줌. 없으면 버튼 없음(데스크톱·venue). */
+  /** 시트 머리 `이 별로 →` —이 별로 센터 + Z2 줌. 없으면 버튼 없음(데스크톱·venue). */
   onCenterSelf?: () => void;
 }) {
   const sheet = variant === "sheet";
@@ -289,7 +289,7 @@ export function LineageCard({
   ) : null;
 
   // 시트 peek의 `논문 열기 →`(§3.3) — 들어온 때 줄 끝(없으면 혼자 한 줄). 행동 줄의 같은 링크와 같은 목적지.
-  //   시안 v2: 그 앞에 `이 별로 →`(센터 + Z2) — 시트 머리 줄이라 peek·half·full 모두에 보인다.
+  //   그 앞에 `이 별로 →`(센터 + Z2) — 시트 머리 줄이라 peek·half·full 모두에 보인다.
   const openLink = (
     <span style={{ marginLeft: "auto", flex: "0 0 auto", display: "inline-flex", alignItems: "baseline", gap: GAP.inner, whiteSpace: "nowrap" }}>
       {onCenterSelf && (
@@ -338,7 +338,7 @@ export function LineageCard({
         <div style={{ display: "flex", marginTop: GAP.inner / 2 }}>{openLink}</div>
       )}
       {entry && !peekResources && (
-        // 시안 v2 실측(821폭 peek 넘침): peek에선 한 줄 고정 — 들어온 때 글자는 남는 폭에서 말줄임, 끝에 `이 별로 →`·`논문 열기 →` 둘만.
+        // 폴드 실측(821폭 peek 넘침): peek에선 한 줄 고정 — 들어온 때 글자는 남는 폭에서 말줄임, 끝에 `이 별로 →`·`논문 열기 →` 둘만.
         //   `이 세션 짚기`는 half 이상에서만(side는 늘 full이라 그대로).
         <div style={{
           display: "flex", alignItems: "baseline", flexWrap: peek ? "nowrap" : "wrap", gap: GAP.inner, marginTop: GAP.inner / 2,
@@ -437,7 +437,7 @@ export function LineageCard({
                     dirColor={dir === "cites" ? GOLD : TEAL}
                     title={it.title}
                     insight={it.insight}
-                    // 시트(§3.3): 탭 = 그 별 점화(호버의 터치판) · 항목 끝 `→` = 센터 이동(시안 v2 — 두 번 탭 대신).
+                    // 시트(§3.3): 탭 = 그 별 점화(호버의 터치판) · 항목 끝 `→` = 센터 이동(두 번 탭 대신).
                     //   호버 이벤트는 쓰지 않는다(터치 호환 mouseenter 오발 방지).
                     onClick={sheet ? () => onRowTap(it.id) : onSelectItem ? () => onSelectItem(it.id) : undefined}
                     onHover={sheet ? undefined : onHoverItem ? (on) => onHoverItem(on ? it.id : null) : undefined}
