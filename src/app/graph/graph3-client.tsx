@@ -82,6 +82,8 @@ import {
   SAT_TAIL_SPRITE_W,
   SAT_TAIL_SPRITE_H,
   type SatShape,
+  type SatKind, SAT_LIGHT_ORBIT_GAP_PX, SAT_LIGHT_DIR, SAT_LIGHT_PERIOD_MS, SAT_LIGHT_MAX_PER_KIND,
+  SAT_LIGHT_CORE_PX, SAT_LIGHT_BLOOM_ALPHA, satLightLen, satLightBloomPx,
 } from "./satellite-encoding";
 import { cometColor, COMET_DUST_ALPHA, COMET_TAIL_BEND } from "./comet-color";
 import { topAreaLabels, showsAreaKey, areaCountsFromNodes, type AreaCount } from "@/graph/area-legend";
@@ -272,7 +274,7 @@ function LegendRow(props: LegendRowProps) {
  *  venue=레인·별·분야색만 + 점화색 / 그 외 모드=점화·엣지·노드·위성·스텁·혜성(지도 UX §4.2 — 전 모드).
  *  G-1: 마지막 절 = 분야색 키. 노드 채움이 anchorHue인데(전 모드) Area 키는 계보 전용 칩 행뿐이라
  *  비계보 4모드에선 색이 무엇을 뜻하는지 알 방법이 없었다 — 노출 조건은 showsAreaKey가 판정한다. */
-function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false }: { mode: string; areas: AreaCount[]; venueFieldColor: boolean; cometsDemo?: boolean }) {
+function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false, lightStars = false }: { mode: string; areas: AreaCount[]; venueFieldColor: boolean; cometsDemo?: boolean; lightStars?: boolean }) {
   const venue = mode === "venue";
   // 칩 행과 달리 읽기 전용(클릭 없음) — 격리 토글은 계보 좌표 전제라 여기로 오지 않는다.
   //   도넛 Top3와 같은 topAreaLabels를 쓴다: 같은 순서·같은 접기 규칙(두 범례가 다른 말을 하지 않게).
@@ -295,17 +297,32 @@ function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false }: { mod
             {/* 노드 채움색은 Area hue(drawHue = n.anchorHue)라 단일 견본이 존재할 수 없다 — 이 줄은
                 색이 아니라 크기·밝기 축을 가르치므로 견본을 비운다(구 구현은 형제선 백색을 차용해
                 바로 아래 위성 disc 견본과 붙어 판독이 어려웠다). */}
+            {lightStars ? (
+              // 시안 ?stars=light: 별 크기 대신 번짐 · 위성은 모양이 아니라 궤도로 가른다.
+              <>
+                <LegendRow kind="none" label="별 번짐(넓이·밝기) = 피인용 · 바깥 빛 = 영향력 인용" />
+                <LegendRow kind="none" label="빛살 = 영향력 인용 상위(길수록 위)" />
+                <LegendRow color={LEGEND.sat} label="위성 안쪽 궤도 = 공식 레포(번짐=stars)" />
+                <LegendRow color={LEGEND.sat} label="위성 중간 궤도 = HF 모델(반대로 돎)" />
+                <LegendRow color={LEGEND.sat} label="위성 바깥 궤도 = HF 데이터셋" />
+              </>
+            ) : (
+              <>
             <LegendRow kind="none" label="노드 크기 = 피인용 · 밝기 = 영향력 인용" />
             <LegendRow kind="none" label="빛살 = 영향력 인용 상위(길수록 위)" />
             <LegendRow color={LEGEND.sat} label="위성 채운 원 = 공식 레포(크기=stars)" />
             <LegendRow kind="square" color={LEGEND.sat} label="위성 사각 = HF 모델" />
             <LegendRow kind="ring" color={LEGEND.sat} label="위성 윤곽 원 = HF 데이터셋" />
+              </>
+            )}
             {/* 위성 ring과 형태가 겹치므로 판별자를 문구로 명시한다. **크기는 판별자가 될 수 없다** —
                 스텁은 그래프 단위(sr=5 → 화면 5·globalScale)라 축소하면 줄고, 위성은 피벗 이하에서
                 화면 고정(SAT_BASE_RAD 3.2)이라 안 줄어든다. gs<0.64에서 크기 관계가 뒤집히는데
                 지도 전체 보기가 gs≈0.55라 일상 구간이다. 뒤집히지 않는 판별자는 **자리**다:
                 스텁은 노드 자체(라벨을 달고 배치 좌표를 차지), 위성은 노드를 도는 궤도 점. */}
-            <LegendRow kind="ring" color={LEGEND.stub} label="윤곽 원(노드 자리) = 코퍼스 밖(스텁)" />
+            {lightStars
+              ? <LegendRow color={LEGEND.stub} label="코어 없는 옅은 빛(노드 자리) = 코퍼스 밖(스텁)" />
+              : <LegendRow kind="ring" color={LEGEND.stub} label="윤곽 원(노드 자리) = 코퍼스 밖(스텁)" />}
             {/* 혜성 2묶음: 속도 둘을 살짝 갈라 보인다 — 인용 급증은 별 자체가 혜성(코마·이온·먼지 꼬리), 레포 스타 급증은 레포 위성 뒤 짧은 무채 꼬리. */}
             <LegendRow kind="line" color={LEGEND.comet} label={`혜성(코마·꼬리) = 인용 급증(머리가 최근 인용 쪽)${cometsDemo ? " (시연)" : ""}`} />
             <LegendRow kind="line" color={LEGEND.sat} label="위성 꼬리 = 레포 스타 급증" />
@@ -3415,7 +3432,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         {/* 범례(G-2b, V-7): 접이식·기본 접힘 — 모드별 무의미 항목 숨김. */}
         {/* 앵커 범례(앵커 묶음 A6) — 순서·내리기·경고·승격 제안. 모드 무관 상시, 기본 펼침. */}
         <AnchorLegend />
-        <LegendPanel mode={mode} areas={legendAreas} venueFieldColor={venueFieldColor} cometsDemo={cometsDemo} />
+        <LegendPanel mode={mode} areas={legendAreas} venueFieldColor={venueFieldColor} cometsDemo={cometsDemo} lightStars={lightStars} />
         {/* 하단 힌트(§6): muted 11px, 패널 240px에서 **2줄 이내**. 상호작용 관례 요약 — 항목이 늘면
             문구를 줄여 2줄을 지킨다(리뷰 라운드 1: 풀어 쓴 4항목이 3줄로 접혔다).
             (G 계보만·shift 비교·깊이는 폐지 — 07-16~17) */}
@@ -4243,7 +4260,51 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           //   크기·궤도 기하는 satellite-encoding 단일 원천(여기에 크기 리터럴을 두지 않는다):
           //   구 `sat.rad / globalScale`은 화면 반경 1.5px 상수라 확대해도 위성이 커지지 않았고,
           //   그 크기에서는 disc·square가 사실상 같은 실루엣이었다 — 모양 인코딩이 성립하지 않았다.
-          if (globalScale >= 0.5) {
+          if (lightStars) {
+            // ── 시안 ?stars=light 위성: 글리프 없이 작은 빛점(흰빛 코어 + 번짐, lighter). 종류 = 궤도 반지름·주기·방향(satellite-encoding SAT_LIGHT_*):
+            //   레포 안쪽(주기 = 스타 속도 규칙) · 모델 중간(반대 방향) · 데이터셋 바깥. 같은 종류 여럿(HF 개수)은 같은 궤도 균등 위상(종류당 상한).
+            //   종류마다 시작 위상을 120°씩 벌려 처음에 한 줄로 서지 않게. 레포 위성 꼬리(스타 속도)는 그대로 빛점 뒤로.
+            if (globalScale >= 0.5) {
+              const kinds: [SatKind, number][] = [];
+              if (n.hasOfficialRepo) kinds.push(["repo", 1]);
+              if (n.artifactKinds.includes("model")) kinds.push(["model", Math.min(SAT_LIGHT_MAX_PER_KIND, Math.max(1, n.hfModelCount))]);
+              if (n.artifactKinds.includes("dataset")) kinds.push(["dataset", Math.min(SAT_LIGHT_MAX_PER_KIND, Math.max(1, n.hfDatasetCount))]);
+              if (kinds.length > 0) {
+                const now = performance.now();
+                const base = jitters.get(n.id)?.phase ?? 0;
+                const tailV = satTails.scoreById.get(n.id);
+                const tailNorm = tailV != null ? Math.log1p(tailV) / Math.log1p(satTails.max) : null;
+                const cstMul = cst ? 1 - (1 - CONSTELLATION_DIM_ALPHA) * cst.dim : 1; // 별자리 밖 별의 위성도 같이 눌린다
+                const atlas = lightAtlas(SAT_COLOR);
+                const coreR = satLightLen(SAT_LIGHT_CORE_PX, globalScale);
+                ctx.save();
+                ctx.globalCompositeOperation = "lighter";
+                kinds.forEach(([kind, count], ki) => {
+                  const orbit = r + satLightLen(SAT_LIGHT_ORBIT_GAP_PX[kind], globalScale);
+                  const period = kind === "repo" ? satOrbitPeriodMs(tailV, satTails.max) : SAT_LIGHT_PERIOD_MS[kind];
+                  const spin = !reducedMotion ? SAT_LIGHT_DIR[kind] * satOrbitPhase(now, period) : 0;
+                  const bloomR = satLightLen(satLightBloomPx(kind, n.officialRepoStars), globalScale);
+                  for (let i = 0; i < count; i++) {
+                    const a = base + spin + (ki * 2 * Math.PI) / 3 + (i * 2 * Math.PI) / count;
+                    const sx = x + Math.cos(a) * orbit, sy = y + Math.sin(a) * orbit;
+                    if (kind === "repo" && tailNorm != null) {
+                      const { len, width } = satTailGeom(bloomR, tailNorm);
+                      ctx.save();
+                      ctx.translate(sx, sy);
+                      ctx.rotate(satTailAngle(a));
+                      ctx.globalAlpha = SAT_TAIL_ALPHA * cstMul;
+                      ctx.drawImage(satTailSprite(), 0, -width / 2, len, width);
+                      ctx.restore();
+                    }
+                    if (touchLayoutRef.current) satHitsRef.current.push({ id: n.id, x: sx, y: sy, rad: bloomR }); // 폴드: 위성 탭(§3.4) 히트 자리
+                    drawLight(ctx, atlas, 1, sx, sy, bloomR, SAT_LIGHT_BLOOM_ALPHA * cstMul);
+                    drawLight(ctx, atlas, 0, sx, sy, coreR, cstMul);
+                  }
+                });
+                ctx.restore();
+              }
+            }
+          } else if (globalScale >= 0.5) {
             const sats: { shape: SatShape; rad: number }[] = [];
             if (n.hasOfficialRepo) sats.push({ shape: SAT_SHAPE.repo, rad: satRepoBaseRad(n.officialRepoStars) });
             if (n.artifactKinds.includes("model")) sats.push({ shape: SAT_SHAPE.model, rad: SAT_BASE_RAD });
