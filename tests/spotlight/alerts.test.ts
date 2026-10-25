@@ -12,7 +12,7 @@ import path from "node:path";
 import { eq, sql } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { ingestJobs, jobPolicy, jobRuns, llmPolicy, NOTE_RUNNER_LOCK_KEY, paperRepos, papers } from "@/db/schema";
-import { markDaemonStart } from "@/jobs/heartbeat";
+import { markDaemonStart, markDaemonStop } from "@/jobs/heartbeat";
 import { pauseProvider } from "@/jobs/policy";
 import { FAILING_STATUSES } from "@/jobs/status-vocab";
 import { ALERT_LABEL, loadHomeAlert, pickAlert, type HomeAlert } from "@/spotlight/alerts";
@@ -103,13 +103,16 @@ describe("loadHomeAlert", () => {
     expect(await loadHomeAlert(db, NOW)).toBeNull();
   });
 
-  it("데몬 정지 — 마지막 틱 시각(MM-DD HH:mm)", async () => {
+  it("데몬 정지 — 마지막 틱 시각(MM-DD HH:mm) · 종료 사유(정지 기록이 없으면 급정지 — 2026-10-25 후속 5)", async () => {
     const db = await createTestDb();
     await markDaemonStart(db, at(10, 1, 21, 3));
     // 잠금이 없으면 틱이 낡았어도 틱 지연(참고)은 같이 나오지 않는다 — more 0이 그것을 가른다.
     expect(await loadHomeAlert(db, NOW)).toEqual({
-      severity: "action", label: ALERT_LABEL.daemonDown, text: "데몬이 멈춰 있습니다 · 마지막 틱 10-01 21:03", href: "/status/jobs", more: 0,
+      severity: "action", label: ALERT_LABEL.daemonDown, text: "데몬이 멈춰 있습니다 · 마지막 틱 10-01 21:03 · 종료 사유: 기록 없음(급정지)",
+      href: "/status/jobs", more: 0,
     });
+    await markDaemonStop(db, at(10, 1, 21, 4), "SIGTERM");
+    expect((await loadHomeAlert(db, NOW))?.text).toBe("데몬이 멈춰 있습니다 · 마지막 틱 10-01 21:03 · 종료 사유: SIGTERM");
   });
 
   it("틱 지연(잠금은 있는데 맥박이 90초 넘게 멎음) — 참고 · 경과", async () => {

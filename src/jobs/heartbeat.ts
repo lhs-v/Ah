@@ -9,6 +9,8 @@
  * 쓰는 쪽: scripts/note-run.ts 데몬 기동 1회(markDaemonStart) + 안전망 주기마다(markDaemonTick) — 둘 다 createTickBeat로
  * 감싸 실패를 삼키고, 실패한 기동 쓰기는 다음 틱이 갚는다. `--once`는 쓰지 않는다(데몬이 아니다 — tickStale 도크의
  * 알려진 한계). 읽는 쪽: view.ts loadDaemonView.
+ * 정지 기록(0073 — 2026-10-25 후속 5): 데몬이 멈출 때 markDaemonStop이 시각·사유를 남기고(best-effort) daemonStopLine이 로그 한 줄을
+ * 만든다 — 맥박이 끊긴 것만으로는 "왜 멈췄나"를 몰랐다(10-25 16:29 종료 코드 0xC0000409 — logs/notes-run.log에도 아무 말이 없었다).
  */
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
@@ -17,7 +19,12 @@ import { formatRunError } from "@/ops/job-runs";
 
 const ROW_ID = "default";
 
-export type Heartbeat = { startedAt: Date; tickAt: Date };
+/** stoppedAt·stopReason(0073 — 2026-10-25 후속 5) = 데몬이 스스로 알고 멈춘 시각·사유(markDaemonStop). 기동이 둘 다 비운다 —
+ *  정지(잠금 없음)인데 둘 다 null이면 JS 처리기가 돌 틈 없이 죽은 급정지다(10-25 16:29 종료 코드 0xC0000409 — 로그도 비었다). */
+export type Heartbeat = { startedAt: Date; tickAt: Date; stoppedAt: Date | null; stopReason: string | null };
+
+/** 종료 사유 한 줄의 상한 — job_runs summary.error·실패 사유와 같은 길이(job-runs RUN_ERROR_MAX). */
+export const STOP_REASON_MAX = 300;
 
 /** 틱 지연 문턱 — 안전망 주기의 3배. 한 번 늦은 틱(DB 일시 장애·이벤트 루프 점유)은 지연이 아니고, 세 번 연속
  *  빠지면 "살아는 있는데 응답이 늦다"라 말한다. 주기에서 유도한다(리터럴을 따로 두면 주기를 바꿀 때 갈린다). */
@@ -25,19 +32,40 @@ export const TICK_STALE_MS = NOTE_RUNNER_SAFETY_POLL_MS * 3;
 
 export async function loadHeartbeat(db: Db): Promise<Heartbeat | null> {
   const [row] = await db
-    .select({ startedAt: daemonHeartbeat.startedAt, tickAt: daemonHeartbeat.tickAt })
+    .select({
+      startedAt: daemonHeartbeat.startedAt, tickAt: daemonHeartbeat.tickAt,
+      stoppedAt: daemonHeartbeat.stoppedAt, stopReason: daemonHeartbeat.stopReason,
+    })
     .from(daemonHeartbeat)
     .where(eq(daemonHeartbeat.id, ROW_ID))
     .limit(1);
   return row ?? null;
 }
 
-/** 데몬 기동 — started_at = tick_at = now(재기동이면 둘 다 새로). */
+/** 데몬 기동 — started_at = tick_at = now(재기동이면 둘 다 새로) · 지난 정지 기록(stopped_at·stop_reason)은 비운다(그것은 죽은 프로세스의 것이다). */
 export async function markDaemonStart(db: Db, now: Date): Promise<void> {
   await db
     .insert(daemonHeartbeat)
-    .values({ id: ROW_ID, startedAt: now, tickAt: now })
-    .onConflictDoUpdate({ target: daemonHeartbeat.id, set: { startedAt: now, tickAt: now } });
+    .values({ id: ROW_ID, startedAt: now, tickAt: now, stoppedAt: null, stopReason: null })
+    .onConflictDoUpdate({ target: daemonHeartbeat.id, set: { startedAt: now, tickAt: now, stoppedAt: null, stopReason: null } });
+}
+
+/**
+ * 데몬 정지 기록(2026-10-25 후속 5) — 정상 종료·종료 신호·잡히지 않은 예외·잠금 상실 때 scripts/note-run.ts가 **best-effort로** 부른다
+ * (프로세스가 끝나기 직전이라 실패해도 할 일이 없다 — 호출부가 시간 상한을 걸고 삼킨다). 행이 있을 때만 갱신한다: 기동 기록이 없는 데몬의
+ * 정지는 화면이 말할 맥박도 없다. 사유는 STOP_REASON_MAX로 자른다.
+ */
+export async function markDaemonStop(db: Db, at: Date, reason: string): Promise<void> {
+  await db
+    .update(daemonHeartbeat)
+    .set({ stoppedAt: at, stopReason: reason.slice(0, STOP_REASON_MAX) })
+    .where(eq(daemonHeartbeat.id, ROW_ID));
+}
+
+/** 데몬 종료 한 줄(순수) — `[note-run <ISO>] 데몬 종료 — 코드 n · 사유 …`. note-run.ts가 exit·신호·예외 처리기에서 **동기로**
+ *  (fs.writeSync(1, …)) 쓴다 — 비동기 console.log는 프로세스가 곧 끝나는 자리에서 파일에 닿지 못할 수 있다(10-25 정지 때 로그가 비었다). */
+export function daemonStopLine(now: Date, code: number | string | null, reason: string): string {
+  return `[note-run ${now.toISOString()}] 데몬 종료 — 코드 ${code ?? "?"} · 사유 ${reason.replace(/\s*\r?\n\s*/g, " | ").slice(0, STOP_REASON_MAX)}\n`;
 }
 
 /** 안전망 틱 — tick_at만 **전진**(greatest — 늦게 끝난 옛 쓰기가 맥박을 뒤로 돌리지 않는다). 행이 없으면 이 틱을

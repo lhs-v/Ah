@@ -26,6 +26,13 @@ export const STATUS_VOCAB: Record<JobRunStatus, { label: string; tone: StatusTon
   aborted: { label: "중단(프로세스 종료)", tone: "muted" },
 };
 
+/** 데몬 종료 사유 낱말 한 벌(2026-10-25 후속 5) — /status/jobs 띠(labels.ts daemonStripView)와 홈 경보·내비 점(alerts.ts)이 같은 말을 쓴다.
+ *  reason null = 데몬이 정지 기록(daemon_heartbeat.stop_reason)을 못 남기고 죽었다 — 네이티브 크래시·강제 종료(10-25 0xC0000409). */
+export const STOP_REASON_MISSING = "기록 없음(급정지)";
+export function stopReasonText(reason: string | null | undefined): string {
+  return reason == null || reason.trim() === "" ? STOP_REASON_MISSING : reason;
+}
+
 /** finished_at null 행(진행 중) — 상태 어휘 밖이라 따로 둔다(진행 중 행은 status가 아니라 finished_at으로 식별 — schema jobRuns 주석). */
 export const IN_PROGRESS_VOCAB: { label: string; tone: StatusTone } = { label: "진행 중", tone: "warn" };
 

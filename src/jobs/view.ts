@@ -46,7 +46,8 @@ import type { JobCtx } from "./runners/types";
 import { isRoundJob, runFactsOf, RUN_FACT_ROWS } from "./state";
 import { todayLlmCalls, type BlockedReason } from "./run-record";
 import { summarizeRun } from "./summary";
-import { loadHeartbeat, tickStale } from "./heartbeat";
+import { loadHeartbeat, tickStale, type Heartbeat } from "./heartbeat";
+import { readDaemonLogTail } from "@/ops/daemon-log";
 import { coverageCycle, ageDays, coverageState, loadCoverage, TARGET_MAX_AGE_DAYS, type Coverage, type CoverageJob } from "./coverage";
 import { CURATE_BATCH_MAX, countRecheckBacklog, freshCyclePlan, loadFreshCreatedAts } from "@/curate/candidates";
 import { VERIFY_COUNT_PEEK } from "@/jobs/runners/verify";
@@ -199,6 +200,9 @@ export type DaemonView = {
   /** 잠금은 쥐었는데 틱이 TICK_STALE_MS를 넘게 멎었다 — "살아는 있는데 응답이 늦다"(heartbeat.ts tickStale). */
   tickStale: boolean;
   lastWork: { at: string; job: JobRunName; label: string; status: LastWorkStatus } | null;
+  /** 정지(잠금 없음) ∧ heartbeat 행이 있을 때만(2026-10-25 후속 5) — 데몬이 스스로 남긴 정지 시각·사유(0073 stopped_at·stop_reason —
+   *  둘 다 null = 급정지)와 logs/notes-run.log 마지막 줄(daemon-log.ts — 파일이 없거나 못 읽으면 null). 가동 중이면 싣지 않는다. */
+  stop?: { at: string | null; reason: string | null; lastLog: string | null };
 };
 
 export type JobsStateView = {
@@ -464,7 +468,7 @@ export async function loadDaemonView(db: Db, now: Date = new Date(), lockHeld?: 
       status: !open ? latest.status : held ? "running" : "aborted",
     };
   }
-  return {
+  const view: DaemonView = {
     alive: held,
     lockHeld: held,
     tickAt: beat?.tickAt.toISOString() ?? null,
@@ -472,6 +476,23 @@ export async function loadDaemonView(db: Db, now: Date = new Date(), lockHeld?: 
     tickStale: tickStale(held, beat?.tickAt ?? null, now),
     lastWork,
   };
+  if (!held && beat != null) view.stop = { ...stopFactsOf(beat), lastLog: await daemonLogTail() };
+  return view;
+}
+
+/** 정지 사실 두 칸(ISO) — 데몬 칸과 홈 경보(alerts.ts)가 같은 heartbeat 행을 같은 말로 옮긴다. */
+export function stopFactsOf(beat: Pick<Heartbeat, "stoppedAt" | "stopReason">): { at: string | null; reason: string | null } {
+  return { at: beat.stoppedAt?.toISOString() ?? null, reason: beat.stopReason };
+}
+
+/** 로그 꼬리 — 못 읽으면 null(데몬 칸 한 줄 때문에 띠 전체를 잃지 않게). */
+export async function daemonLogTail(): Promise<string | null> {
+  try {
+    return await readDaemonLogTail();
+  } catch (e) {
+    console.warn(`[jobs] 데몬 로그 꼬리 읽기 실패 — ${e instanceof Error ? e.message : String(e)}`);
+    return null;
+  }
 }
 
 /** 잡 하나의 지금 상태 + 데몬 칸 — 인박스의 기계 차례 줄(인용·출처 흐름)이 읽는다. /status/jobs 잡 표의 그 행과 **같은 조립**(jobRow)이라

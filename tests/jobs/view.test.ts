@@ -14,7 +14,7 @@ import {
   loadJobsState, loadRecentRunsByJob, loadDaemonView, cadenceOf, toRunView, RECENT_RUNS_LIMIT,
   type JobsStateView, type LoadJobsStateDeps,
 } from "@/jobs/view";
-import { markDaemonStart, markDaemonTick, TICK_STALE_MS } from "@/jobs/heartbeat";
+import { markDaemonStart, markDaemonStop, markDaemonTick, TICK_STALE_MS } from "@/jobs/heartbeat";
 import { summarizeRun } from "@/jobs/summary";
 import { JOB_META, JOB_ORDER, jobLabelOf } from "@/jobs/registry-meta";
 import type { JobId } from "@/jobs/ids";
@@ -537,6 +537,21 @@ describe("daemon — 틱(heartbeat)과 마지막 작업(job_runs)을 따로(브�
     const legacy = await createTestDb();
     await legacy.insert(jobRuns).values({ job: "notes", startedAt: min(-10), finishedAt: min(-9), status: "partial" });
     expect((await load(legacy)).daemon.lastWork).toMatchObject({ job: "notes", label: jobLabelOf("notes"), status: "partial" });
+  });
+
+  // 2026-10-25 후속 5 — 정지면 "왜": 맥박 행의 정지 기록(0073)과 로그 마지막 줄. 가동 중이거나 맥박 행이 없으면 싣지 않는다.
+  it("stop: 정지 ∧ 맥박 행 → 정지 시각·사유(없으면 null = 급정지)·로그 꼬리 · 가동 중이면 없다", async () => {
+    const db = await createTestDb();
+    expect((await load(db)).daemon.stop).toBeUndefined(); // 맥박 행 없음
+    await markDaemonStart(db, min(-60));
+    const crashed = (await load(db)).daemon.stop;
+    expect(crashed).toMatchObject({ at: null, reason: null });
+    expect(crashed!.lastLog === null || typeof crashed!.lastLog === "string").toBe(true); // 실 logs/notes-run.log(읽기만) — 없으면 null
+    await markDaemonStop(db, min(-59), "SIGTERM — 진행 중 단위를 마치고 종료");
+    expect((await load(db)).daemon.stop).toMatchObject({ at: min(-59).toISOString(), reason: "SIGTERM — 진행 중 단위를 마치고 종료" });
+    await lock(db);
+    expect((await load(db)).daemon.stop).toBeUndefined();
+    await unlock(db);
   });
 
   it("loadDaemonView = loadJobsState.daemon — 띠가 부르는 한 벌(다른 화면도 이 함수를 부른다)", async () => {

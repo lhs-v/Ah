@@ -32,7 +32,7 @@ import { ingestJobs, jobRuns, llmPolicy } from "@/db/schema";
 import { loadHeartbeat, tickStale } from "@/jobs/heartbeat";
 import { loadJobPolicyRows } from "@/jobs/policy";
 import { JOB_META, JOB_ORDER } from "@/jobs/registry-meta";
-import { FAILING_STATUSES } from "@/jobs/status-vocab";
+import { FAILING_STATUSES, stopReasonText } from "@/jobs/status-vocab";
 import { LLM_PROVIDERS } from "@/jobs/llm-vocab";
 import type { JobId } from "@/jobs/ids";
 import type { CoverageJob } from "@/jobs/coverage";
@@ -140,9 +140,13 @@ export async function loadHomeAlert(db: Db, now: Date): Promise<HomeAlert | null
       }, null)
     : null;
   if (daemon && !daemon.held) {
+    // 종료 사유(2026-10-25 후속 5)는 /status/jobs 띠와 같은 낱말(status-vocab stopReasonText) — 내비 점의 문구(nav-status)도 이 text를 쓴다.
+    // 로그 마지막 줄은 싣지 않는다(홈 한 줄에는 길다 — 누르면 /status/jobs 띠가 보인다).
     found.push({
       severity: "action", label: ALERT_LABEL.daemonDown, href: JOBS_HREF,
-      text: daemon.beat ? `데몬이 멈춰 있습니다 · 마지막 틱 ${fmtAbs(daemon.beat.tickAt)}` : "데몬이 멈춰 있습니다",
+      text: daemon.beat
+        ? `데몬이 멈춰 있습니다 · 마지막 틱 ${fmtAbs(daemon.beat.tickAt)} · 종료 사유: ${stopReasonText(daemon.beat.stopReason)}`
+        : "데몬이 멈춰 있습니다",
     });
   }
 

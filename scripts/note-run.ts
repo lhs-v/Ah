@@ -22,6 +22,10 @@
  *            "틱 지연"이라 말한다(드문 운영 경로라 구분 칸을 두지 않았다 — heartbeat.ts tickStale 도크).
  *   SIGINT/SIGTERM은 진행 중 단위를 마치고 멈춘다(두 번째 신호는 즉시 종료). stdout은 run-hidden.vbs가
  *   logs/notes-run.log로 남긴다(창 숨김 실행).
+ *   종료 기록(2026-10-25 후속 5 — 10-25 16:29 데몬이 0xC0000409로 죽었는데 로그에 아무 말이 없었다): exit·잡히지 않은 예외·처리 안 된
+ *   거부에서 `[note-run <ISO>] 데몬 종료 — 코드 n · 사유 …` 한 줄을 **동기로**(fs.writeSync(1)) 쓰고, 데몬이면 맥박 행에 정지 시각·사유
+ *   (0073 stopped_at·stop_reason)를 best-effort로(시간 상한 STOP_WRITE_TIMEOUT_MS) 남긴다. 네이티브 크래시는 JS가 손쓸 틈이 없다 —
+ *   그때 사유 칸이 비어 있다는 것 자체가 "급정지"라는 신호다(화면 "기록 없음(급정지)").
  *
  * 본체(교체 — §3): 깨어날 때마다 걸음(runLoopStep, src/jobs/loop.ts)을 반복한다 — 입력 조립
  * (buildSchedulerInput: 정책·이력·hasWork·링·정지·일일 총량) → pickNextJob(순수) → 행 열기(run-record: 한
@@ -35,6 +39,7 @@
  * src/jobs/llm-exec.ts(웹 질문·해설과 공용 — 2026-09-24 LLM 스택 통합). 기동 만회(꺼져 있던 동안 도래한 주기
  * 잡·밀린 배치·백로그)는 별도 코드가 없다: 기동 직후 첫 판정이 자연히 그것들을 고른다.
  */
+import fs from "node:fs";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import * as schema from "@/db/schema";
@@ -57,7 +62,7 @@ import { loadLlmPolicy, loadJobPolicies, pauseProvider, requestManual } from "@/
 import { pickNextJob, routeProvider } from "@/jobs/scheduler";
 import { parseSignal, formatSignal } from "@/jobs/signals";
 import { lockHealth, makeSafetyTick, startSafetyPoll, type SafetyPoll } from "@/jobs/daemon-guards";
-import { createTickBeat, markDaemonStart, markDaemonTick } from "@/jobs/heartbeat";
+import { createTickBeat, daemonStopLine, markDaemonStart, markDaemonStop, markDaemonTick } from "@/jobs/heartbeat";
 import {
   createDaemonMemory, buildSchedulerInput, consumeManual, noteStep, seedDailyCounter, pausedProviders, isRoundJob, rateRemainingOf,
   JOB_TICK_MS,
@@ -84,6 +89,53 @@ const mem = createDaemonMemory();
 const limitSeen = createLimitObserver();
 /** 호출기 onResult 관찰 통 + 공급자별 연속 실패 기억(loop.ts ProviderBreaker) — 한도가 아닌 공급자 고장의 회로 차단. */
 const breaker = createProviderBreaker();
+
+// ── 종료 기록(2026-10-25 후속 5) ────────────────────────────────────────────
+/** 이 프로세스가 끝나는 사유 — 처음 알게 된 쪽이 정한다(예외·신호·잠금 상실). exit 처리기가 이 값으로 마지막 줄을 쓴다. */
+let stopReason: string | null = null;
+/** 맥박 행에 정지를 적는 손잡이 — 데몬이 기동 기록(heartbeat.start)을 마친 뒤에만 선다(--once·잠금 실패는 맥박 행의 주인이 아니다). 한 번만 쓴다. */
+let recordStop: ((reason: string) => Promise<void>) | null = null;
+/** 정지 기록 쓰기의 시간 상한 — 죽어 가는 프로세스가 DB를 기다리며 매달리지 않게. */
+const STOP_WRITE_TIMEOUT_MS = 3000;
+let dying = false;
+
+/** 동기 한 줄 — 비동기 console.log는 곧 끝나는 프로세스에서 파일에 닿지 못할 수 있다. stdout이 닫혔으면 할 수 없다. */
+function logSync(text: string): void {
+  try { fs.writeSync(1, text.endsWith("\n") ? text : `${text}\n`); } catch { /* 무시 */ }
+}
+
+/** 맥박 행에 정지 시각·사유를 best-effort로(한 번, 시간 상한) — 실패·시간 초과는 삼킨다(끝나는 길이라 할 일이 없다). */
+async function noteStop(reason: string): Promise<void> {
+  const rec = recordStop;
+  recordStop = null;
+  if (!rec) return;
+  await Promise.race([
+    rec(reason).catch(() => { /* 무시 — 화면은 사유 없는 정지(급정지)로 보인다 */ }),
+    new Promise<void>((r) => { setTimeout(r, STOP_WRITE_TIMEOUT_MS).unref(); }),
+  ]);
+}
+
+/** 잡히지 않은 예외·처리 안 된 거부 — 스택을 동기로 남기고, 정지를 적고(시도), 종료 코드 1로 끝낸다(Node 기본 동작과 같은 결말 —
+ *  처리기를 달면 Node가 스스로 끝내지 않으므로 직접 끝낸다. 예외 뒤의 상태는 믿을 수 없다). */
+async function fatal(kind: string, e: unknown): Promise<void> {
+  if (dying) return; // 정지 기록 중 또 터진 예외 — 이미 끝내는 중이다
+  dying = true;
+  stopping = true; // 끝나는 동안 새 걸음을 열지 않는다
+  stopReason = `${kind} — ${formatRunError(e)}`;
+  logSync(`[note-run ${new Date().toISOString()}] ${kind}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+  await noteStop(stopReason);
+  process.exitCode = 1;
+  process.exit();
+}
+
+/** 프로세스 처리기 — main 첫머리에서 건다(데몬·--once 공용). exit 처리기는 동기만 된다: 마지막 한 줄만 쓴다. */
+function installExitLogging(): void {
+  process.on("uncaughtException", (e) => { void fatal("잡히지 않은 예외", e); });
+  process.on("unhandledRejection", (e) => { void fatal("처리 안 된 거부", e); });
+  process.on("exit", (code) => {
+    logSync(daemonStopLine(new Date(), code, stopReason ?? (code === 0 ? "정상 종료" : "사유 미상")));
+  });
+}
 
 /**
  * 프로세스당 LLM 호출기 하나(Task 5 · 판정 R6). 명령 1회 실행은 llm-exec.ts execCommand(OS 결합)를 넘긴다.
@@ -182,8 +234,14 @@ function installStopHandlers(): void {
   let stopRequests = 0;
   const onStop = (name: string) => {
     stopRequests++;
-    if (stopRequests >= 2) { log(`${name} 재수신 — 즉시 종료(진행 중 호출은 버린다)`); process.exit(130); }
+    if (stopRequests >= 2) {
+      // 즉시 종료 — 정지 기록을 기다리지 않는다(사람이 "지금"을 두 번 말했다). exit 처리기가 사유 줄을 쓴다.
+      stopReason = `${name} 재수신 — 즉시 종료`;
+      logSync(`[note-run ${new Date().toISOString()}] ${name} 재수신 — 즉시 종료(진행 중 호출은 버린다)`);
+      process.exit(130);
+    }
     stopping = true;
+    stopReason ??= `${name} — 진행 중 단위를 마치고 종료`;
     log(`${name} — 진행 중 호출을 마치고 종료한다(최대 ${CLAUDE_CALL_TIMEOUT_MS / 60_000}분. 다시 누르면 즉시)`);
     if (!running && idleResolve) { idleResolve(); idleResolve = null; }
   };
@@ -226,6 +284,8 @@ async function runDaemon(url: string, only: JobId | null): Promise<void> {
       tick: () => markDaemonTick(db, new Date()),
     }, log);
     await heartbeat.start();
+    // 이제 맥박 행의 주인이다 — 멈출 때 정지 시각·사유를 그 행에 적는다(noteStop — 한 번, 시간 상한).
+    recordStop = (reason) => markDaemonStop(db, new Date(), reason);
     const seeded = await seedDailyCounter(db, mem);
     if (seeded > 0) log(`오늘 LLM 호출 ${seeded}회를 일일 총량에 되살렸다(재시작이 총량을 새로 채우지 않게 — 화면의 오늘 호출과 같은 수)`);
 
@@ -261,6 +321,9 @@ async function runDaemon(url: string, only: JobId | null): Promise<void> {
         const health = lockHealth(Number(row?.n ?? 0), reacquired);
         if (health === "lost") {
           log("잠금 상실 — 다른 러너가 있음. 이 프로세스는 물러난다(스케줄러가 1분 뒤 재시작)");
+          // 맥박 행에는 적지 않는다 — 잠금을 쥔 다른 데몬이 같은 행을 쓰고 있어, 여기서 정지를 적으면 살아 있는 데몬이 멈춘 것으로 남는다.
+          recordStop = null;
+          stopReason = "잠금 상실 — 다른 러너가 있음";
           process.exit(1);
         }
         if (health === "reacquired") log("잠금이 끊겼다 다시 잡혔다(연결 재수립) — 계속 진행");
@@ -295,7 +358,13 @@ async function runDaemon(url: string, only: JobId | null): Promise<void> {
       idleResolve = resolve;
     });
     log("종료");
+  } catch (e) {
+    // 데몬 본체가 던졌다(기동 뒤 LISTEN 실패 등) — 사유를 정지 기록에 싣고 그대로 올린다(main이 exit 1).
+    stopReason ??= `데몬 오류 — ${formatRunError(e)}`;
+    throw e;
   } finally {
+    // 정지 기록은 연결을 닫기 **전에**(맥박 행의 주인일 때만 — recordStop). 정상 종료면 신호 사유, 없으면 "정상 종료".
+    await noteStop(stopReason ?? "정상 종료");
     if (poll) poll.stop();
     if (tick) clearInterval(tick);
     if (listener) { try { await listener.unlisten(); } catch { /* 종료 경로 — 무시 */ } }
@@ -359,6 +428,7 @@ async function runOnce(url: string, job: JobId | null): Promise<void> {
 }
 
 async function main() {
+  installExitLogging();
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL 없음 — --env-file=.env.local 확인");
   const args = parseRunnerArgs(process.argv); // 잘못된 인자면 throw — 아무 잡도 돌지 않는다
@@ -366,4 +436,8 @@ async function main() {
   else await runDaemon(url, args.job);
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+main().catch((e) => {
+  stopReason ??= `기동·실행 오류 — ${formatRunError(e)}`;
+  console.error(e);
+  process.exit(1);
+});

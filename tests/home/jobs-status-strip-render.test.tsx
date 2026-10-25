@@ -76,8 +76,25 @@ describe("StatusStrip", () => {
       ...base.daemon, alive: false, lockHeld: false, tickAt: new Date(NOW - 3 * 3_600_000).toISOString(),
       startedAt: new Date(2026, 8, 22, 3, 0).toISOString(),
     } });
-    expect(stopped).toContain("마지막 틱 3시간 전");
+    expect(stopped).toContain("마지막 틱 09:00(3시간 전)"); // 같은 날이면 시:분(vitest TZ=UTC)
     expect(stopped).not.toContain("기동 09-22");// 정지면 죽은 프로세스의 기동 시각을 보이지 않는다
+    expect(stopped).not.toContain("daemon-stop"); // 정지 사실(stop)이 없으면 정지 줄도 없다
+  });
+
+  // 2026-10-25 후속 5 — 정지면 "왜 멈췄나": 종료 사유(없으면 급정지 — 오류색)와 로그 마지막 줄을 제 줄에.
+  it("데몬 정지 줄 — 종료 사유 · 마지막 로그 / 사유가 없으면 '기록 없음(급정지)'(오류색) / 날이 다르면 MM-DD HH:mm", () => {
+    const dead = { ...base.daemon, alive: false, lockHeld: false, tickAt: new Date(NOW - 50 * 60_000).toISOString() };
+    const crashed = render({ daemon: { ...dead, stop: { at: null, reason: null, lastLog: "[note-run 2026-09-23T11:09:00.000Z] 신호 tick" } } });
+    const line = crashed.slice(crashed.indexOf('data-part="daemon-stop"'), crashed.indexOf("data-provider="));
+    expect(crashed).toContain("마지막 틱 11:10(50분 전)");
+    expect(line).toContain('<span style="color:var(--err)">종료 사유: 기록 없음(급정지)</span>');
+    expect(line).toContain(" · 마지막 로그: [note-run 2026-09-23T11:09:00.000Z] 신호 tick");
+    const graceful = render({ daemon: { ...dead, tickAt: "2026-09-22T16:29:00.000Z", stop: { at: "2026-09-22T16:29:05.000Z", reason: "SIGTERM", lastLog: null } } });
+    expect(graceful).toContain("마지막 틱 09-22 16:29(19시간 전)");
+    expect(graceful).toContain('<span style="color:var(--text)">종료 사유: SIGTERM</span>');
+    expect(graceful).not.toContain("마지막 로그:");
+    // 가동 중이면 stop이 실려 와도 정지 줄을 그리지 않는다
+    expect(render({ daemon: { ...base.daemon, stop: { at: null, reason: null, lastLog: "x" } } })).not.toContain("daemon-stop");
   });
 
   it("정지된 공급자만 막힘 + 재개 예정 + [재개] — 다른 공급자는 정상, [재개] 없음", () => {

@@ -77,6 +77,13 @@ export default function StatusStrip(props: {
         </span>
         {d.started && <span style={{ color: "var(--muted)", fontSize: FS_BADGE }}>{" · "}{d.started}</span>}
       </span>
+      {/* 정지 줄(2026-10-25 후속 5) — 왜 멈췄나: 사유(급정지면 오류색)와 로그 마지막 줄. 띠 한 줄을 늘이지 않게 제 줄을 쓴다. */}
+      {d.stop && (
+        <span data-part="daemon-stop" style={{ flexBasis: "100%", color: "var(--muted)", overflowWrap: "anywhere" }}>
+          <span style={{ color: d.stop.crashed ? "var(--err)" : "var(--text)" }}>{d.stop.reason}</span>
+          {d.stop.log && <>{" · "}{d.stop.log}</>}
+        </span>
+      )}
       {failing && <span data-part="failing" style={{ color: failing.color }} title={failing.title}>{failing.text}</span>}
       {PROVIDERS.map((p) => {
         const s = providerState(providers[p], now);

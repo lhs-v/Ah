@@ -7,7 +7,9 @@ import { createTestDb } from "../helpers/db";
 import { NOTE_RUNNER_SAFETY_POLL_MS } from "@/db/schema";
 import {
   loadHeartbeat, markDaemonStart, markDaemonTick, tickStale, createTickBeat, TICK_STALE_MS,
+  markDaemonStop, daemonStopLine, STOP_REASON_MAX,
 } from "@/jobs/heartbeat";
+import { STOP_REASON_MISSING, stopReasonText } from "@/jobs/status-vocab";
 
 const T0 = new Date("2026-10-02T03:00:00Z");
 const sec = (n: number) => new Date(T0.getTime() + n * 1000);
@@ -21,10 +23,34 @@ describe("heartbeat 표 — 한 행(id 'default')", () => {
   it("기동 = started_at = tick_at = now · 재기동은 둘 다 새로(upsert — 행은 하나)", async () => {
     const db = await createTestDb();
     await markDaemonStart(db, T0);
-    expect(await loadHeartbeat(db)).toEqual({ startedAt: T0, tickAt: T0 });
+    expect(await loadHeartbeat(db)).toEqual({ startedAt: T0, tickAt: T0, stoppedAt: null, stopReason: null });
     await markDaemonTick(db, sec(30));
     await markDaemonStart(db, sec(90));
-    expect(await loadHeartbeat(db)).toEqual({ startedAt: sec(90), tickAt: sec(90) });
+    expect(await loadHeartbeat(db)).toMatchObject({ startedAt: sec(90), tickAt: sec(90) });
+  });
+
+  // 2026-10-25 후속 5 — 10-25 16:29 데몬이 0xC0000409로 죽었는데 로그·화면 어디에도 사유가 없었다.
+  it("정지 기록(0073) — markDaemonStop이 시각·사유를 남기고(300자 상한) 재기동이 비운다 · 기록 없는 정지 = 급정지", async () => {
+    const db = await createTestDb();
+    await markDaemonStop(db, sec(5), "SIGTERM"); // 행이 없으면 아무것도 안 만든다(말할 맥박이 없다)
+    expect(await loadHeartbeat(db)).toBeNull();
+    await markDaemonStart(db, T0);
+    await markDaemonStop(db, sec(60), `잡히지 않은 예외 — ${"x".repeat(400)}`);
+    const stopped = await loadHeartbeat(db);
+    expect(stopped).toMatchObject({ startedAt: T0, tickAt: T0, stoppedAt: sec(60) });
+    expect(stopped!.stopReason).toHaveLength(STOP_REASON_MAX);
+    await markDaemonStart(db, sec(120));
+    expect(await loadHeartbeat(db)).toEqual({ startedAt: sec(120), tickAt: sec(120), stoppedAt: null, stopReason: null });
+    // 판정 낱말 한 벌 — 사유가 없으면 급정지(띠·홈 경보·내비 점이 같은 말)
+    expect(stopReasonText(null)).toBe(STOP_REASON_MISSING);
+    expect(stopReasonText("SIGTERM")).toBe("SIGTERM");
+  });
+
+  it("daemonStopLine — 동기 로그 한 줄(코드·사유, 줄바꿈은 한 줄로)", () => {
+    expect(daemonStopLine(T0, 1, "잡히지 않은 예외 — Error: boom\n    at x")).toBe(
+      "[note-run 2026-10-02T03:00:00.000Z] 데몬 종료 — 코드 1 · 사유 잡히지 않은 예외 — Error: boom | at x\n",
+    );
+    expect(daemonStopLine(T0, null, "SIGTERM")).toContain("코드 ? · 사유 SIGTERM");
   });
 
   it("틱 = tick_at만 전진 — 기동 시각은 그대로", async () => {
@@ -32,13 +58,13 @@ describe("heartbeat 표 — 한 행(id 'default')", () => {
     await markDaemonStart(db, T0);
     await markDaemonTick(db, sec(30));
     await markDaemonTick(db, sec(60));
-    expect(await loadHeartbeat(db)).toEqual({ startedAt: T0, tickAt: sec(60) });
+    expect(await loadHeartbeat(db)).toMatchObject({ startedAt: T0, tickAt: sec(60) });
   });
 
   it("행 없이 틱이 오면(기동 쓰기가 실패했던 데몬) 그 틱을 기동 시각으로 삼아 행을 만든다", async () => {
     const db = await createTestDb();
     await markDaemonTick(db, sec(30));
-    expect(await loadHeartbeat(db)).toEqual({ startedAt: sec(30), tickAt: sec(30) });
+    expect(await loadHeartbeat(db)).toMatchObject({ startedAt: sec(30), tickAt: sec(30) });
   });
 
   it("늦게 도착한 옛 틱은 tick_at을 뒤로 돌리지 않는다(쓰기가 역순으로 끝나도 맥박은 전진만)", async () => {
@@ -46,7 +72,7 @@ describe("heartbeat 표 — 한 행(id 'default')", () => {
     await markDaemonStart(db, T0);
     await markDaemonTick(db, sec(60));
     await markDaemonTick(db, sec(30));
-    expect(await loadHeartbeat(db)).toEqual({ startedAt: T0, tickAt: sec(60) });
+    expect(await loadHeartbeat(db)).toMatchObject({ startedAt: T0, tickAt: sec(60) });
   });
 });
 
@@ -143,9 +169,9 @@ describe("createTickBeat — 쓰기 실패가 데몬을 죽이지 않고, 로그
     down = false;
     at = sec(630);
     await hb.beat();
-    expect(await loadHeartbeat(db)).toEqual({ startedAt: sec(630), tickAt: sec(630) });
+    expect(await loadHeartbeat(db)).toMatchObject({ startedAt: sec(630), tickAt: sec(630) });
     at = sec(660);
     await hb.beat();
-    expect(await loadHeartbeat(db)).toEqual({ startedAt: sec(630), tickAt: sec(660) });
+    expect(await loadHeartbeat(db)).toMatchObject({ startedAt: sec(630), tickAt: sec(660) });
   });
 });

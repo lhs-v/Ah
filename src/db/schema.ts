@@ -1213,11 +1213,16 @@ export const jobPolicy = pgTable("job_policy", {
 /** 데몬 맥박(한 행 'default' — 브리프 B1). 화면이 "틱"(데몬이 살아서 판정하고 있다)과 "마지막 작업"(job_runs —
  *  실제로 잡을 돌렸다)을 따로 말하게 한다: 할 일이 없는 데몬은 job_runs가 몇 시간째 그대로라 활동만 보면 죽은 것처럼
  *  읽혔다. started_at = 데몬 기동 시각, tick_at = 마지막 안전망 틱(30초 — pump가 긴 호출로 바빠도 찍힌다).
- *  읽기·쓰기는 src/jobs/heartbeat.ts 한 곳. 행이 없으면(마이그레이션 직후·데몬 미기동) 화면은 "틱 기록 없음". */
+ *  읽기·쓰기는 src/jobs/heartbeat.ts 한 곳. 행이 없으면(마이그레이션 직후·데몬 미기동) 화면은 "틱 기록 없음".
+ *  stopped_at·stop_reason(0073 — 2026-10-25 후속 5): 데몬이 **스스로 알고 멈춘** 시각·사유(정상 종료·SIGTERM·잡히지 않은 예외·잠금 상실 —
+ *  scripts/note-run.ts가 best-effort로 적는다). 기동이 둘 다 비운다. 정지인데 비어 있으면 JS가 손쓸 틈 없이 죽은 것(급정지 — 10-25
+ *  0xC0000409처럼 네이티브 크래시)이라 화면은 "기록 없음(급정지)"라 말한다. */
 export const daemonHeartbeat = pgTable("daemon_heartbeat", {
   id: text("id").primaryKey().default("default"),
   startedAt: timestamp("started_at").notNull(),
   tickAt: timestamp("tick_at").notNull(),
+  stoppedAt: timestamp("stopped_at"),
+  stopReason: text("stop_reason"),
 });
 
 // ── §10 운영 자동화 — 잡 실행 이력 ────────────────────────────────────────────

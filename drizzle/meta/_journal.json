@@ -512,6 +512,13 @@
       "when": 1792732484317,
       "tag": "0072_paper_citation_history",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1792918668095,
+      "tag": "0073_daemon_stop",
+      "breakpoints": true
     }
   ]
 }

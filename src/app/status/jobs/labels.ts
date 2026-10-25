@@ -18,7 +18,7 @@
  * 서버에서 클라 참조로 바뀌어 값으로 못 쓰므로, 공용 상수(JOB_GRID 등)는 반드시 이 중립 모듈에 둔다.
  */
 import { JOB_META, JOB_ORDER, type JobGroup, type JobMode } from "@/jobs/registry-meta";
-import { FAILING_STATUSES, IN_PROGRESS_VOCAB, STATUS_VOCAB, TONE_COLOR } from "@/jobs/status-vocab";
+import { FAILING_STATUSES, IN_PROGRESS_VOCAB, STATUS_VOCAB, TONE_COLOR, stopReasonText } from "@/jobs/status-vocab";
 import { isJobId, type JobId, type JobRunStatus } from "@/jobs/ids";
 import { LLM_PROVIDERS, type LlmProvider } from "@/jobs/llm-vocab";
 import { fmtAbs, fmtSpan, fmtWhen } from "@/app/format-time";
@@ -219,13 +219,23 @@ export type DaemonStripView = {
   lock: string;
   /** "기동 MM-DD HH:mm" — heartbeat 행이 없거나 데몬 정지면 null. */
   started: string | null;
+  /** 정지 줄(2026-10-25 후속 5) — 정지 ∧ heartbeat 행이 있을 때만: `종료 사유: <사유 | 기록 없음(급정지)>`와 `마지막 로그: <줄>`(없으면 null). */
+  stop: { reason: string; crashed: boolean; log: string | null } | null;
 };
+
+/** 정지 시각의 시계 — 오늘이면 "HH:mm", 아니면 "MM-DD HH:mm"(날짜가 다르면 시:분만으로는 언제인지 모른다 — alerts.ts resumeClock과 같은 규칙). */
+function clockOf(d: Date, now: number): string {
+  const abs = fmtAbs(d);
+  return abs.slice(0, 5) === fmtAbs(new Date(now)).slice(0, 5) ? abs.slice(6) : abs;
+}
 
 /**
  * 띠의 데몬 칸(브리프 B1) — "틱"(heartbeat — 살아서 판정 중)과 "마지막 작업"(job_runs — 실제로 돌렸다)을 따로 말한다.
  *   가동: `데몬 가동 · 틱 12초 전 · 마지막 작업 2시간 전 — 개념 큐레이션 실패 · 잠금 보유`
  *         틱 지연(tickStale)이면 경고색 `틱 지연 4분`, heartbeat 행이 없으면 `틱 기록 없음`.
- *   정지: `데몬 정지 · 마지막 틱 3시간 전 · 마지막 작업 …` (잠금 없음 — 지연이 아니라 멎었다. 기동 시각은 싣지 않는다).
+ *   정지: `데몬 정지 · 마지막 틱 16:29(3시간 전) · 마지막 작업 …` (잠금 없음 — 지연이 아니라 멎었다. 기동 시각은 싣지 않는다) +
+ *         정지 줄 `종료 사유: <stop_reason | 기록 없음(급정지)> · 마지막 로그: <logs/notes-run.log 마지막 줄 120자>`(2026-10-25 후속 5 —
+ *         맥박이 끊긴 것만으로는 왜 멈췄는지 몰랐다. 낱말은 "맥박"이 아니라 띠의 정해진 용어 "틱"이다 — DAEMON_TERMS).
  *   작업: 상태 낱말·색은 STATUS_VOCAB 한 벌(doneStatusView), 진행 중이면 `지금 <잡> 실행 중`(IN_PROGRESS_VOCAB 색),
  *         기록이 없으면 `작업 기록 없음`.
  * 시각은 ISO 문자열(R17·R32) — 여기서만 Date로 바꾼다. 틱 길이는 초까지(fmtSpan), 작업 시각은 fmtWhen.
@@ -235,7 +245,7 @@ export function daemonStripView(d: DaemonView, now: number): DaemonStripView {
   const tick = tickAge == null
     ? { text: "틱 기록 없음", color: "var(--muted)" }
     : !d.alive
-      ? { text: `마지막 틱 ${tickAge} 전`, color: "var(--muted)" }
+      ? { text: `마지막 틱 ${clockOf(new Date(d.tickAt!), now)}(${tickAge} 전)`, color: "var(--muted)" }
       : d.tickStale
         ? { text: `틱 지연 ${tickAge}`, color: TONE_COLOR.warn }
         : { text: `틱 ${tickAge} 전`, color: "var(--muted)" };
@@ -252,6 +262,11 @@ export function daemonStripView(d: DaemonView, now: number): DaemonStripView {
     lock: d.lockHeld ? "잠금 보유" : "잠금 없음",
     // 정지면 기동 시각을 보이지 않는다 — 그것은 죽은 프로세스의 기동이라 "지금 돌고 있다"로 오독된다.
     started: d.startedAt == null || !d.alive ? null : `기동 ${fmtAbs(new Date(d.startedAt))}`,
+    stop: d.alive || d.stop == null ? null : {
+      reason: `종료 사유: ${stopReasonText(d.stop.reason)}`,
+      crashed: d.stop.reason == null,
+      log: d.stop.lastLog == null ? null : `마지막 로그: ${d.stop.lastLog}`,
+    },
   };
 }
 
