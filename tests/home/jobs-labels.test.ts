@@ -231,7 +231,9 @@ describe("daemonStripView — 띠의 데몬 칸: 틱과 마지막 작업을 따�
   it("정지(잠금 없음): '데몬 정지' 오류색 · '마지막 틱 <상대>' · 잠금 없음 · 기동 시각은 보이지 않는다(죽은 프로세스의 것)", () => {
     const v = daemonStripView({ ...base, alive: false, lockHeld: false, tickAt: ago(3 * 3_600_000) }, NOW);
     expect(v.head).toEqual({ label: "데몬 정지", color: "var(--err)" });
-    expect(v.tick).toEqual({ text: "마지막 틱 3시간 전", color: "var(--muted)" });
+    // 잡 후속 5(10-25): 정지 줄은 시각 + 상대 — "마지막 틱 HH:mm(3시간 전)"(날이 다르면 MM-DD HH:mm).
+    expect(v.tick?.text).toMatch(/^마지막 틱 (\d{2}-\d{2} )?\d{2}:\d{2}\(3시간 전\)$/);
+    expect(v.tick?.color).toBe("var(--muted)");
     expect(v.lock).toBe("잠금 없음");
     expect(v.started).toBeNull();
   });
