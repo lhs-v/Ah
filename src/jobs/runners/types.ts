@@ -39,8 +39,8 @@ export type CallLlm = (prompt: string, opts: { allowedTools?: readonly string[] 
 
 export type JobCtx = {
   db: Db;
-  /** 이 잡의 유효 정책(전역 상속 해석 뒤) — 러너가 읽는 칸은 하나뿐이다: 수확 s2의 intervalDays(hasWork의 낡음 기준 —
-   *  s2Backlog). 공급자·모델·폴백은 callLlm이 이미 닫혀 있다. */
+  /** 이 잡의 유효 정책(전역 상속 해석 뒤) — 러너가 읽는 칸은 하나뿐이다: 수확 잡의 intervalDays(회차 크기에 곱한다 — harvest.ts
+   *  intervalOf. 낡음 기준은 2026-10-25부터 정책이 아니라 목표 최대 나이 — coverage.ts dueCutoff). 공급자·모델·폴백은 callLlm이 이미 닫혀 있다. */
   policy: EffectiveJobPolicy;
   llm: LlmPolicy;
   callLlm: CallLlm;

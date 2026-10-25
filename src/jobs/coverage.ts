@@ -10,11 +10,11 @@
  * countTargets와 화면의 loadCoverage가 같은 targetFacts를 부른다 — 두 벌이면 "대상 95"인데 회차는 다른 수로 나눈다.
  * 서버 모듈이다(drizzle·수확기 대상 함수) — 클라 컴포넌트는 view.ts가 일수로 풀어 준 JobRowView.coverage만 본다.
  */
-import { count, inArray, isNotNull, lt, min, sql, type SQL } from "drizzle-orm";
+import { and, count, inArray, isNotNull, isNull, lt, min, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { authors, papers, repoStats } from "@/db/schema";
 import { githubBatchLimit, githubTargets } from "@/ingest/github";
-import { authorProfileTargets } from "@/ingest/harvest";
+import { authorProfileTargets, s2DueWhere } from "@/ingest/harvest";
 
 /** 수확 잡의 목표 최대 나이(일) — 어떤 대상도 이보다 오래 묵지 않는다. 네 잡 모두 매일 한 회차에 회차 크기 = ⌈대상 × 주기 ÷
  *  목표⌉다(authors는 10-04부터 — 전에는 7일마다 대상 전원을 한 회차에 돌았다). 상수가 아니라 목표가 정본인 이유: 상한 숫자는
@@ -149,6 +149,33 @@ async function targetFacts(db: Db, job: CoverageJob, now: Date): Promise<Facts> 
 /** 회차 크기 계산용 대상 수 — loadCoverage와 같은 술어(targetFacts 한 벌). */
 export async function countTargets(db: Db, job: CoverageJob): Promise<number> {
   return (await targetFacts(db, job, new Date())).targets;
+}
+
+/** 회차 대상이 되는 수확 시각의 문턱 = now − 목표 최대 나이(2026-10-25 후속 5). 이보다 먼저 수확한(또는 미수확) 대상만 회차가 집는다 —
+ *  지연(stale) 판정의 2 × 목표와 다른 칸이다(지연 = "수확이 멈췄다" 경보, 이것 = "이제 다시 받을 때"). */
+export function dueCutoff(job: CoverageJob, now: Date): Date {
+  return new Date(now.getTime() - TARGET_MAX_AGE_DAYS[job] * DAY);
+}
+
+/**
+ * 지금 회차 대상인 수(2026-10-25 후속 5) — 목표 최대 나이를 넘긴(또는 한 번도 안 받은) 대상. 수확 잡 hasWork(s2·authors)가 이것을 쓰고,
+ * 수확기 선택과 **같은 술어**다: s2 = harvest.ts s2DueWhere(harvestBatch의 where 그 자체) · authors = authorProfileTargets ∩
+ * (author_fetched_at null ∨ < 문턱)(harvestAuthorProfiles의 authorDue와 같은 뜻 — 그쪽은 시각을 JS로 정렬하므로 JS 술어). 종전 hasWork는
+ * 신선도와 무관한 전수(authors)·intervalDays 기준 낡음(s2)이라 "할 일 있음"이 사실상 늘 참이었다.
+ */
+export async function countDueTargets(db: Db, job: "s2" | "authors", now: Date = new Date()): Promise<number> {
+  const cutoff = dueCutoff(job, now);
+  if (job === "s2") {
+    const [r] = await db.select({ n: count() }).from(papers).where(s2DueWhere(cutoff));
+    return r.n;
+  }
+  const ids = [...(await authorProfileTargets(db)).keys()];
+  if (ids.length === 0) return 0;
+  const [r] = await db
+    .select({ n: count() })
+    .from(authors)
+    .where(and(inArray(authors.id, ids), or(isNull(authors.authorFetchedAt), lt(authors.authorFetchedAt, cutoff))));
+  return r.n;
 }
 
 /** loadCoverage 결과를 프로세스 안에 들고 있는 시간 — 데몬 비싼 셈 캐시(state.ts WORK_CACHE_TTL_MS 5분)와 같은 값·같은 이유.

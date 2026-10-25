@@ -16,6 +16,8 @@
  * 계속 도래한 채라, 대기가 0이면 30초 안전망이 곧바로 같은 회차를 다시 연다. 그래서 가장 최근 회차가
  * partial이면 **첫 실패와 같은 1단계 대기**(1시간 = 60분 틱 리듬)만 주고, 이어져도 늘리지 않는다.
  * partial은 연속 실패를 끊는다 — 한 걸음은 나아갔다.
+ * (2026-10-25 후속 5) 처리 1건 이상 partial은 주기 판정에서 "돌았다"라(job-runs isDoneRun) 이 대기가 실제로 막는 것은 처리 0건 partial이다.
+ * S2 429 회로로 멈춘 partial(summary.circuit)은 같은 1단계를 회차 **끝** 시각부터 센다(s2CircuitTripped).
  */
 import { NOTE_RUNNER_FAIL_COOLDOWN_MS, NOTE_RUNNER_FAIL_COOLDOWN_MAX_MS } from "@/db/schema";
 import { failureWaitMs } from "@/notes/failure-cooldown";
@@ -53,7 +55,17 @@ export function jobBackoffUntil(rows: readonly RunRowLite[]): Date | null {
   const streak = failureStreakOf(head);
   if (streak != null) return backoffUntil(streak);
   if (cut >= 0 && head.every((r) => r.status === "blocked")) {
-    return backoffUntil({ at: rows[cut].startedAt, n: 1 });
+    const r = rows[cut];
+    // S2 429 회로로 멈춘 회차는 **멈춘 시각**(= 회차 끝)부터 1단계 — 회차가 거절 속에 길게 돌았어도 1시간을 온전히 쉰다.
+    return backoffUntil({ at: s2CircuitTripped(r) ? (r.finishedAt ?? r.startedAt) : r.startedAt, n: 1 });
   }
   return null;
+}
+
+/** S2 429 회로로 멈춘 partial인가(2026-10-25 후속 5) — 수확 러너(runners/harvest.ts s2Circuit)가 counters.circuit 1을 싣고, run-record가
+ *  그것을 summary 숫자 칸으로 남긴다. 실패가 아니다(연속 실패를 늘리지 않는다 — partial과 같은 1단계, 기준 시각만 회차 끝). */
+export function s2CircuitTripped(r: RunRowLite): boolean {
+  if (r.status !== "partial") return false;
+  const c = (r.summary as { circuit?: unknown } | null | undefined)?.circuit;
+  return typeof c === "number" && c >= 1;
 }

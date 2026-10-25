@@ -4,6 +4,7 @@ import { harvestBatch, harvestAuthorProfiles } from "@/ingest/harvest";
 import { harvestCwcBatch } from "@/ingest/harvest-cwc";
 import { harvestGithubStats, githubBatchLimit } from "@/ingest/github";
 import { harvestConferences } from "@/ingest/conferences";
+import { dueCutoff } from "@/jobs/coverage";
 import {
   s2HarvestDeps, authorHarvestDeps, cwcHarvestDeps, confHarvestDeps, githubHarvestDeps, runCwcSync,
 } from "@/jobs/runners/harvest";
@@ -15,6 +16,8 @@ export const dynamic = "force-dynamic";
  * body { authors: true } → 저자 프로필 수확 패스(Top ∪ 서재 3편+ — 지표·s2 소속·프로필 스냅샷, 저자 스펙 §8.2).
  * paceMs는 운영 노브 — S2 키 스로틀이 1rps보다 낮게 조여질 때(07-14 실측: 1.1s에도 429 다발)
  * 3000~5000으로 늦춰 재시도한다. remaining 0까지 반복 호출하면 코퍼스 전량이 1회전한다.
+ * body { force: true }(2026-10-25 후속 5) — s2·authors 분기의 신선도 무관 실행(종전 동작). 없으면 잡 회차와 같은 술어로 목표 최대 나이를
+ * 넘긴(또는 미수확) 대상만 집는다(coverage.ts dueCutoff — 방금 받은 논문·저자를 또 두드리지 않게).
  *
  * S-Task B1: 이 라우트는 분기·노브(limit/paceMs/maxScans)만 갖고, 수확 deps 조립은 전부
  * @/jobs/runners/harvest(수확 잡 러너)의 단일 원천에 위임한다 — 여기서 deps를 다시 조립하면(과거 conferences
@@ -23,9 +26,12 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const paceMs = Math.min(10000, Math.max(1100, typeof body?.paceMs === "number" ? body.paceMs : 1100));
+    const force = body?.force === true;
 
     if (body?.authors === true) {
-      const authorsUpdated = await harvestAuthorProfiles(db, authorHarvestDeps, paceMs);
+      const authorsUpdated = await harvestAuthorProfiles(
+        db, authorHarvestDeps, paceMs, undefined, force ? {} : { staleBefore: dueCutoff("authors", new Date()) },
+      );
       return NextResponse.json({ authorsUpdated }); // 구 topAuthorsUpdated — 소비처 0 실측, Top 한정이 아니게 돼 개명
     }
 
@@ -56,7 +62,7 @@ export async function POST(req: NextRequest) {
     }
 
     const limit = typeof body?.limit === "number" ? body.limit : 10;
-    const report = await harvestBatch(db, s2HarvestDeps(paceMs), limit);
+    const report = await harvestBatch(db, s2HarvestDeps(paceMs), limit, force ? {} : { staleBefore: dueCutoff("s2", new Date()) });
     return NextResponse.json(report);
   } catch (e) {
     return NextResponse.json(

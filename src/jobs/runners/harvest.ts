@@ -13,6 +13,8 @@
  * ok — 매 틱 같은 실패로 외부 API를 두드리지 않는다(다음 주기에 회전 순서대로 다시 집힌다). 대상이 사라졌다는
  * 확정(S2 404 → s2 missing · GitHub 404·451 → github gone · 저자 404)은 10-04부터 수확기가 시도 시각을 찍고 실패로 세지 않는다.
  * 스텝 전체가 던지면 failed(잡 백오프 1h×2ⁿ). runRound는 던지지 않는다 — 실패도 RoundResult로 말한다.
+ * S2 잡(s2·authors)은 2026-10-25부터 회차 안에 **429 회로**(s2Circuit — 연속 S2_429_CIRCUIT건)가 있다: 걸리면 그 자리에서 멈추고
+ * partial + counters.circuit 1 → backoff.ts가 1시간 물러난다. 처리 1건 이상 partial은 주기 판정에서 "돌았다"다(job-runs isDoneRun).
  *
  * 주입 경계(HarvestFns): 외부 API를 부르는 함수 묶음. 테스트는 목, 실전은 REAL_HARVEST_FNS.
  *
@@ -22,11 +24,11 @@
  * counters 키(판정 R36): 요약(Task 8)이 그대로 읽는 계약이다 — 이름을 바꾸면 이력 요약 문구가 비는 곳이 생긴다.
  * 수확 잡은 LLM을 부르지 않는다 — llm* 키·provider·model·resetAt을 싣지 않는다.
  */
-import { and, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { papers } from "@/db/schema";
 import {
-  harvestBatch, harvestAuthorProfiles, fillS2ForFallbackPapers, authorProfileTargets,
+  harvestBatch, harvestAuthorProfiles, fillS2ForFallbackPapers, s2DueWhere,
   type HarvestDeps, type HarvestReport, type AuthorHarvestDeps, type S2FillDeps,
 } from "@/ingest/harvest";
 import { applySeedAliases } from "@/institutions/seed";
@@ -46,7 +48,7 @@ import {
 } from "@/ingest/conferences";
 import { buildCitationsForCorpus, type BuildReport } from "@/citations/build";
 import { formatRunError } from "@/ops/job-runs";
-import { TARGET_MAX_AGE_DAYS, countTargets, roundSizeFor } from "@/jobs/coverage";
+import { TARGET_MAX_AGE_DAYS, countDueTargets, countTargets, dueCutoff, roundSizeFor } from "@/jobs/coverage";
 import { JOB_META } from "@/jobs/registry-meta";
 import type { HarvestJobId, JobCtx, JobRunners, RoundResult } from "@/jobs/runners/types";
 
@@ -92,14 +94,17 @@ export type HarvestFns = {
   seedBenchmarks: (db: Db) => Promise<{ benchmarks: number; links: number }>;
   github: (db: Db, intervalDays: number) => Promise<GithubReport>;
   conferences: (db: Db) => Promise<ConfReport>;
-  /** s2 fill도 authors처럼 deps를 러너가 감싸 실패를 센다(fillS2ForFallbackPapers는 개별 실패를 미색인처럼 삼킨다). */
+  /** s2 fill도 authors처럼 deps를 러너가 감싸 실패를 센다(fillS2ForFallbackPapers는 개별 실패를 미색인처럼 삼킨다).
+   *  shouldStop = S2 429 회로(s2Circuit)·종료 신호 — 대상 사이마다 묻는다(2026-10-25 후속 5). s2Batch·authors도 같다. */
   s2FillDeps: S2FillDeps;
-  s2Fill: (db: Db, deps: S2FillDeps) => Promise<number>;
-  s2Batch: (db: Db, intervalDays: number) => Promise<HarvestReport>;
+  s2Fill: (db: Db, deps: S2FillDeps, shouldStop: () => boolean) => Promise<number>;
+  /** 재수확 fetch 3종 원천(s2HarvestDeps — 수동 /api/harvest와 같은 조립). 러너가 S2 429 회로로 감싸 s2Batch에 넘긴다. */
+  s2Deps: HarvestDeps;
+  s2Batch: (db: Db, deps: HarvestDeps, intervalDays: number, shouldStop: () => boolean) => Promise<HarvestReport>;
   seedAliases: (db: Db) => Promise<unknown>;
   /** authors는 deps를 러너가 감싸 실패를 센다(harvestAuthorProfiles는 개별 실패를 삼키고 number만 돌려준다). */
   authorDeps: AuthorHarvestDeps;
-  authors: (db: Db, deps: AuthorHarvestDeps, intervalDays: number) => Promise<number>;
+  authors: (db: Db, deps: AuthorHarvestDeps, intervalDays: number, shouldStop: () => boolean) => Promise<number>;
   rebuild: (db: Db) => Promise<BuildReport>;
   /** 인용 수 스냅숏(citations.snapshot)의 S2 묶음 요청(`POST /paper/batch` — ≤ S2_BATCH_MAX id). 나누기·쓰기는 snapshotCitationCounts. */
   s2CountsBatch: (ids: readonly string[]) => Promise<Map<string, S2BatchFacts>>;
@@ -113,7 +118,9 @@ export type HarvestFns = {
  *  커지면 한 바퀴가 조용히 길어졌다(10-03: s2 주 10편 = 한 논문 열 주에 한 번). github은 레이트 예산(githubBatchLimit — 토큰
  *  유무별)을 넘지 않는다 — 모자라면 예산만큼이고, 그때 실제로 지킬 수 있는 나이는 화면의 커버리지 줄(achievableDays)이 말한다.
  *  s2 폴백 채움 10은 그대로(대상이 아니라 회전 두드림). authors도 10-04부터 같은 식이다(전에는 7일마다 대상 전원을 한 회차에
- *  돌아 20~25분 동안 데몬을 독점했다). */
+ *  돌아 20~25분 동안 데몬을 독점했다).
+ *  s2·authors는 2026-10-25부터 **목표 나이를 넘긴 대상만** 집는다(staleBefore = coverage.ts dueCutoff — 회차 크기는 상한일 뿐,
+ *  신선한 논문으로 채우지 않는다). 종전에는 신선도와 무관하게 오래된 순 머리 N편이라, 매시간 돌던 동안 같은 논문을 하루 24번 받았다. */
 export const REAL_HARVEST_FNS: HarvestFns = {
   cwcBatch: async (db, intervalDays) =>
     harvestCwcBatch(db, cwcHarvestDeps, roundSizeFor(await countTargets(db, "cwc"), TARGET_MAX_AGE_DAYS.cwc, intervalDays)),
@@ -123,14 +130,17 @@ export const REAL_HARVEST_FNS: HarvestFns = {
       Math.min(githubBatchLimit(), roundSizeFor(await countTargets(db, "github"), TARGET_MAX_AGE_DAYS.github, intervalDays))),
   conferences: (db) => harvestConferences(db, confHarvestDeps),
   s2FillDeps: s2FillDeps(S2_PACE_MS),
-  s2Fill: (db, deps) => fillS2ForFallbackPapers(db, deps, 10),
-  s2Batch: async (db, intervalDays) =>
-    harvestBatch(db, s2HarvestDeps(S2_PACE_MS), roundSizeFor(await countTargets(db, "s2"), TARGET_MAX_AGE_DAYS.s2, intervalDays)),
+  s2Fill: (db, deps, shouldStop) => fillS2ForFallbackPapers(db, deps, 10, { shouldStop }),
+  s2Deps: s2HarvestDeps(S2_PACE_MS),
+  s2Batch: async (db, deps, intervalDays, shouldStop) =>
+    harvestBatch(db, deps, roundSizeFor(await countTargets(db, "s2"), TARGET_MAX_AGE_DAYS.s2, intervalDays),
+      { staleBefore: dueCutoff("s2", new Date()), shouldStop }),
   seedAliases: (db) => applySeedAliases(db),
   authorDeps: authorHarvestDeps,
-  authors: async (db, deps, intervalDays) =>
+  authors: async (db, deps, intervalDays, shouldStop) =>
     harvestAuthorProfiles(db, deps, S2_PACE_MS,
-      roundSizeFor(await countTargets(db, "authors"), TARGET_MAX_AGE_DAYS.authors, intervalDays)),
+      roundSizeFor(await countTargets(db, "authors"), TARGET_MAX_AGE_DAYS.authors, intervalDays),
+      { staleBefore: dueCutoff("authors", new Date()), shouldStop }),
   rebuild: (db) => buildCitationsForCorpus(db),
   s2CountsBatch: s2CitationCountsBatch,
   s2Retries: { reset: resetS2RetryCount, count: s2RetryCount },
@@ -156,9 +166,52 @@ export function partialReason(errors: readonly string[]): string | null {
   const t = errors.filter(isTransientHarvestError);
   return t.length === 0 ? null : `일시 실패 ${t.length}건 — ${t[0]}`.slice(0, 300);
 }
-function settle(unitCount: number, counters: Record<string, number>, errors: readonly string[]): RoundResult {
+/** circuitAfter = S2 429 회로가 걸렸으면 그때까지 이어진 429 수(s2Circuit.trippedAt) — 있으면 partial이고 사유 머리에
+ *  "S2 429 회로 — n건 뒤 중단"이 선다(격리된 일시 실패 사유는 뒤에 잇는다). counters.circuit = 1은 호출부가 싣는다(backoff.ts가 읽는 표지). */
+function settle(
+  unitCount: number, counters: Record<string, number>, errors: readonly string[], circuitAfter: number | null = null,
+): RoundResult {
   const reason = partialReason(errors);
+  if (circuitAfter != null) {
+    const head = `S2 429 회로 — ${circuitAfter}건 뒤 중단(남은 대상은 다음 회차)`;
+    return { status: "partial", unitCount, counters, error: (reason ? `${head} · ${reason}` : head).slice(0, 300) };
+  }
   return reason ? { status: "partial", unitCount, counters, error: reason } : { status: "ok", unitCount, counters };
+}
+
+/** S2 429 회로 문턱 — 회차 안에서 S2 거절(요청 층 재시도 1회 = 1건 · "Semantic Scholar 429"로 끝난 호출 1건)이 성공 없이 이만큼
+ *  이어지면 그 자리에서 회차를 멈춘다(2026-10-25 후속 5). S2_MAX_RETRIES 2라 한 호출이 끝내 429면 3건 — 두 호출이 연달아 거절되면
+ *  걸린다. 성공 한 번이 이음을 끊는다(4건 뒤 성공이면 안 걸린다). 걸린 회차는 partial + counters.circuit 1 → backoff.ts가 끝 시각
+ *  + 1시간 동안 그 잡을 열지 않는다. 종전에는 429가 나도 회차가 대상 끝까지 두드려(retries 19~49) 거절을 더 불렀다. */
+export const S2_429_CIRCUIT = 5;
+const S2_429 = /Semantic Scholar 429\b/;
+/** 회로가 열린 뒤에 온 호출 — 수확 함수가 shouldStop을 대상 사이에만 묻기 때문에 한 대상 안의 뒤 요청(참고문헌·맥락)이 여기 온다. */
+export const S2_CIRCUIT_OPEN = "S2 429 회로 열림 — 이 회차에서는 더 부르지 않는다";
+
+/**
+ * S2 429 회로(순수 상태 + deps 감싸기) — retries = 요청 층 재시도 눈금(semantic-scholar.ts s2RetryCount, 회차 시작에 리셋된다).
+ * guard(f): 호출 전후 눈금 차(그 호출 안의 재시도 수) + 429로 끝났으면 1을 이음에 더하고, 성공하면 이음을 0으로. 문턱에 닿으면 열린다
+ * (tripped). 열린 뒤의 호출은 부르지 않고 S2_CIRCUIT_OPEN으로 던진다(수확 함수는 그것을 그 대상의 실패로 격리한다 — 일시 실패가 아니라
+ * partial 사유에는 안 들어간다). 수확 함수의 대상 사이 shouldStop에 `tripped`를 넘겨 남은 대상은 다음 회차로 미룬다.
+ */
+export function s2Circuit(retries: () => number, limit: number = S2_429_CIRCUIT) {
+  let streak = 0;
+  let trippedAt: number | null = null;
+  const guard = <A extends unknown[], R>(f: (...a: A) => Promise<R>) =>
+    async (...a: A): Promise<R> => {
+      if (trippedAt != null) throw new Error(S2_CIRCUIT_OPEN);
+      const before = retries();
+      try {
+        const out = await f(...a);
+        streak = 0;
+        return out;
+      } catch (e) {
+        streak += Math.max(0, retries() - before) + (S2_429.test(String(e)) ? 1 : 0);
+        if (streak >= limit) trippedAt = streak;
+        throw e;
+      }
+    };
+  return { guard, tripped: () => trippedAt != null, trippedAt: () => trippedAt };
 }
 /** deps 함수를 감싸 던져진 실패를 모은다 — 수확 함수가 개별 실패를 삼키는 자리(s2 fill·authors)에서
  *  러너가 일시 실패를 볼 유일한 창이다. 예외는 그대로 다시 던진다(수확 함수의 격리 동작 무변). */
@@ -178,17 +231,14 @@ function guarded(fn: (ctx: JobCtx) => Promise<RoundResult>): (ctx: JobCtx) => Pr
 }
 
 // ─── hasWork ───────────────────────────────────────────────────────────────
-/** s2 할 일 = 폴백 논문(s2Id null ∧ arxivId — fill이 회전하며 두드린다) + s2Id 있고 s2FetchedAt이
- *  null이거나 intervalDays보다 낡은 논문. 0이면 주기가 와도 돌지 않는다(순서 의존 대체, §2). */
-export async function s2Backlog(db: Db, intervalDays: number, now: Date = new Date()): Promise<number> {
-  const cutoff = new Date(now.getTime() - intervalDays * 86_400_000);
+/** s2 할 일 = 폴백 논문(s2Id null ∧ arxivId — fill이 회전하며 두드린다) + 재수확 회차 대상(harvest.ts s2DueWhere — s2Id 있고
+ *  s2_fetched_at이 null이거나 목표 최대 나이(coverage.ts dueCutoff)를 넘긴 논문 — harvestBatch의 where 그 자체·countDueTargets와 한 벌).
+ *  0이면 주기가 와도 돌지 않는다(순서 의존 대체, §2). 2026-10-25까지는 낡음 기준이 정책 intervalDays(기본 7 — 실제 주기 1과도 달랐다)였다. */
+export async function s2Backlog(db: Db, now: Date = new Date()): Promise<number> {
   const [{ n }] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(papers)
-    .where(or(
-      and(isNull(papers.s2Id), isNotNull(papers.arxivId)),
-      and(isNotNull(papers.s2Id), or(isNull(papers.s2FetchedAt), lt(papers.s2FetchedAt, cutoff))),
-    ));
+    .where(or(and(isNull(papers.s2Id), isNotNull(papers.arxivId)), s2DueWhere(dueCutoff("s2", now))));
   return n;
 }
 /** 인용 수 스냅숏 할 일 = 대상 논문 수(snapshotCitationCounts와 같은 술어 — shelved 아님 ∧ s2_id 있음). 0이면 돌지 않는다. */
@@ -250,13 +300,19 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
       }),
     },
     s2: {
-      hasWork: ({ db, policy }) => s2Backlog(db, policy.intervalDays ?? 7),
-      runRound: guarded(async ({ db, policy }) => {
+      hasWork: ({ db }) => s2Backlog(db),
+      runRound: guarded(async ({ db, policy, shouldStop }) => {
         fns.s2Retries.reset();
+        // S2 429 회로 하나를 채움·재수확이 함께 쓴다(같은 S2) — 걸리면 그 자리에서 멈추고 남은 대상은 다음 회차(s2Circuit).
+        const circuit = s2Circuit(fns.s2Retries.count);
+        const stop = () => shouldStop() || circuit.tripped();
         // 폴백 논문을 먼저 두드린다 — 성공하면 s2Id가 생겨 바로 아래 재수확 대상으로 합류한다.
         const fill = failureWatcher();
-        const filled = await fns.s2Fill(db, { ...fns.s2FillDeps, byArxivId: fill.watch(fns.s2FillDeps.byArxivId) });
-        const r = await fns.s2Batch(db, intervalOf("s2", policy));
+        const filled = await fns.s2Fill(db, { ...fns.s2FillDeps, byArxivId: fill.watch(circuit.guard(fns.s2FillDeps.byArxivId)) }, stop);
+        const d = fns.s2Deps;
+        const r = await fns.s2Batch(db, {
+          ...d, paper: circuit.guard(d.paper), references: circuit.guard(d.references), reception: circuit.guard(d.reception),
+        }, intervalOf("s2", policy), stop);
         // 재수확이 paper_authors.affiliation·affiliations를 다시 쓰므로 새 raw를 pending으로 들이고 링크를 재구축한다.
         await fns.seedAliases(db);
         // failed = 채움 단계에서 가로챈 실패 + 재수확 실패(키 표 R36은 그대로 — 두 단계의 합).
@@ -265,18 +321,24 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
         return settle(filled + r.done, {
           filled, done: r.done, skipped: r.skipped, missing: r.missing, failed: errors.length, remaining: r.remaining,
           retries: fns.s2Retries.count(), refsSkipped: r.refsSkipped, receptionSkipped: r.receptionSkipped,
-        }, errors);
+          ...(circuit.tripped() ? { circuit: 1 } : {}),
+        }, errors, circuit.trippedAt());
       }),
     },
     authors: {
-      hasWork: async ({ db }) => (await authorProfileTargets(db)).size,
-      runRound: guarded(async ({ db, policy }) => {
+      // 할 일 = 목표 나이(7일)를 넘긴 대상 저자(countDueTargets — harvestAuthorProfiles 선택과 같은 술어). 종전 대상 전수는 늘 참이었다.
+      hasWork: ({ db }) => countDueTargets(db, "authors"),
+      runRound: guarded(async ({ db, policy, shouldStop }) => {
         fns.s2Retries.reset();
+        const circuit = s2Circuit(fns.s2Retries.count);
         const { errors, watch } = failureWatcher();
         const updated = await fns.authors(
-          db, { details: watch(fns.authorDeps.details), papers: watch(fns.authorDeps.papers) }, intervalOf("authors", policy),
+          db, { details: watch(circuit.guard(fns.authorDeps.details)), papers: watch(circuit.guard(fns.authorDeps.papers)) },
+          intervalOf("authors", policy), () => shouldStop() || circuit.tripped(),
         );
-        return settle(updated, { updated, failed: errors.length, retries: fns.s2Retries.count() }, errors);
+        return settle(updated, {
+          updated, failed: errors.length, retries: fns.s2Retries.count(), ...(circuit.tripped() ? { circuit: 1 } : {}),
+        }, errors, circuit.trippedAt());
       }),
     },
     rebuild: {

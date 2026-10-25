@@ -154,13 +154,21 @@ describe("POST /api/harvest — 조립 단일 원천(수확 잡 회차와 deps �
     expect(calls).toHaveLength(2);
     const routeDeps = calls[0][1];
     const jobDeps = calls[1][1];
-    // paceMs는 운영 노브라 객체 동일성 대신 fetch 3종의 동일성으로 조립을 핀한다.
-    expect(routeDeps.paper).toBe(jobDeps.paper);
-    expect(routeDeps.references).toBe(jobDeps.references);
-    expect(routeDeps.reception).toBe(jobDeps.reception);
+    // paceMs는 운영 노브라 객체 동일성 대신 fetch 3종의 동일성으로 조립을 핀한다. 잡 회차는 fetch를 S2 429 회로(s2Circuit — 2026-10-25)로
+    // 감싸 넘기므로 authors와 같이 **원천** 동일성이다: 라우트의 fetch = 잡 러너 실전 조립의 s2Deps fetch.
+    expect(routeDeps.paper).toBe(REAL_HARVEST_FNS.s2Deps.paper);
+    expect(routeDeps.references).toBe(REAL_HARVEST_FNS.s2Deps.references);
+    expect(routeDeps.reception).toBe(REAL_HARVEST_FNS.s2Deps.reception);
+    expect(Object.keys(jobDeps).sort()).toEqual(["paceMs", "paper", "reception", "references"]);
     expect(routeDeps.paceMs).toBe(3000); // 수동 노브(1100~10000 클램프)
     expect(jobDeps.paceMs).toBe(1100); // 잡 회차 고정
     expect(calls[0][2]).toBe(3);
+    // 신선도(2026-10-25 후속 5): 수동도 기본은 잡 회차와 같은 술어(목표 나이 문턱) — body.force면 신선도 무관(종전 동작).
+    const day = 86_400_000;
+    expect(Date.now() - calls[0][3]!.staleBefore!.getTime()).toBeGreaterThanOrEqual(TARGET_MAX_AGE_DAYS.s2 * day);
+    expect(calls[1][3]!.staleBefore).toBeInstanceOf(Date);
+    await post({ limit: 3, force: true });
+    expect(vi.mocked(harvestBatch).mock.calls.at(-1)![3]).toEqual({});
     // 잡 회차 = ⌈s2 대상 40(앞 cwc 테스트의 15 + 여기 25 — 같은 파일 안 순서가 정해져 있다. `-t`로 이 it만 돌리면 25편이라 3) × 1일 ÷ 목표 10일⌉
     expect(calls[1][2]).toBe(4);
   });

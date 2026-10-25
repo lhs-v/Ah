@@ -12,9 +12,12 @@ import { papers, authors, paperAuthors, paperCitationHistory } from "@/db/schema
 import { citationHistoryDay } from "@/ingest/citation-history";
 import type { Db } from "@/db/client";
 import {
-  createHarvestRunners, HARVEST_RUNNERS, isTransientHarvestError, partialReason,
+  createHarvestRunners, HARVEST_RUNNERS, REAL_HARVEST_FNS, S2_429_CIRCUIT, isTransientHarvestError, partialReason,
   type HarvestFns,
 } from "@/jobs/runners/harvest";
+import { TARGET_MAX_AGE_DAYS, countDueTargets } from "@/jobs/coverage";
+import { openRound, closeRound } from "@/jobs/run-record";
+import { loadRunFacts } from "@/jobs/state";
 import { authorProfileTargets, type AuthorHarvestDeps } from "@/ingest/harvest";
 import type { HarvestJobId, JobCtx, JobRunners } from "@/jobs/runners/types";
 import { s2ByArxivId } from "@/ingest/semantic-scholar";
@@ -42,6 +45,7 @@ function fns(over: Partial<HarvestFns> = {}): HarvestFns {
     conferences: vi.fn(async () => ({ conferences: 4, scanned: ["iclr-2026"], deferred: 0, matched: 7, labeled: 5, errors: [] })),
     s2FillDeps: { byArxivId: vi.fn(async () => null), paceMs: 0 },
     s2Fill: vi.fn(async () => 2),
+    s2Deps: { paper: vi.fn(async () => null), references: vi.fn(async () => []), reception: vi.fn(async () => []), paceMs: 0 },
     s2Batch: vi.fn(async () => ({ done: 8, skipped: 0, missing: 1, failed: [], remaining: 0, refsSkipped: 5, receptionSkipped: 3 })),
     seedAliases: vi.fn(async () => ({})),
     authorDeps: { details: vi.fn(async () => null), papers: vi.fn(async () => ({ items: [], truncated: false })) },
@@ -111,7 +115,7 @@ describe("harvest runRound — 전부 성공이면 ok", () => {
     await r.authors.runRound(ctxOf(NODB, { intervalDays: null }));
     expect(vi.mocked(f.cwcBatch)).toHaveBeenCalledWith(NODB, 7);
     expect(vi.mocked(f.github)).toHaveBeenCalledWith(NODB, 3);
-    expect(vi.mocked(f.s2Batch)).toHaveBeenCalledWith(NODB, JOB_META.s2.defaults.intervalDays);
+    expect(vi.mocked(f.s2Batch).mock.calls[0][2]).toBe(JOB_META.s2.defaults.intervalDays);
     expect(vi.mocked(f.authors).mock.calls.map((c) => c[2])).toEqual([2, JOB_META.authors.defaults.intervalDays]);
     expect(JOB_META.authors.defaults.intervalDays).toBe(1);
   });
@@ -223,7 +227,7 @@ describe("harvest hasWork", () => {
       expect(await HARVEST_RUNNERS[id].hasWork(ctxOf(NODB))).toBe(1);
     }
   });
-  it("s2 = 폴백 논문(s2Id null ∧ arxivId) + s2Id 있고 s2FetchedAt이 null이거나 intervalDays보다 낡은 논문", async () => {
+  it("s2 = 폴백 논문(s2Id null ∧ arxivId) + s2Id 있고 s2FetchedAt이 null이거나 목표 최대 나이(10일)를 넘긴 논문 — 정책 주기와 무관", async () => {
     const db = await createTestDb();
     const now = Date.now();
     await db.insert(papers).values([
@@ -231,13 +235,16 @@ describe("harvest hasWork", () => {
       { title: "F 폴백(최근 시도)", arxivId: "2401.00002", s2FetchedAt: new Date(now) },
       { title: "B 미수확", s2Id: "s2-b" },
       { title: "C 신선", s2Id: "s2-c", s2FetchedAt: new Date(now) },
-      { title: "D 10일 전", s2Id: "s2-d", s2FetchedAt: new Date(now - 10 * DAY) },
+      { title: "G 9일 전(목표 안)", s2Id: "s2-g", s2FetchedAt: new Date(now - 9 * DAY) },
+      { title: "D 11일 전", s2Id: "s2-d", s2FetchedAt: new Date(now - 11 * DAY) },
       { title: "E 식별자 없음" },
     ]);
+    expect(TARGET_MAX_AGE_DAYS.s2).toBe(10);
     expect(await HARVEST_RUNNERS.s2.hasWork(ctxOf(db))).toBe(4);                     // A·F·B·D
-    expect(await HARVEST_RUNNERS.s2.hasWork(ctxOf(db, { intervalDays: 14 }))).toBe(3); // D 빠짐
+    expect(await HARVEST_RUNNERS.s2.hasWork(ctxOf(db, { intervalDays: 14 }))).toBe(4); // 주기는 낡음 기준이 아니다
+    expect(await countDueTargets(db, "s2")).toBe(2);                                 // 재수확 회차 대상 = B·D(폴백 제외)
   });
-  it("authors = 프로필 대상 수(authorProfileTargets와 같은 술어) — 비면 0", async () => {
+  it("authors = 목표 나이(7일)를 넘긴(또는 미수확) 프로필 대상 수(authorProfileTargets ∩ 신선도) — 비면 0", async () => {
     const db = await createTestDb();
     expect(await HARVEST_RUNNERS.authors.hasWork(ctxOf(db))).toBe(0);
     const ps = await db.insert(papers).values([{ title: "P0" }, { title: "P1" }, { title: "P2" }]).returning();
@@ -245,6 +252,101 @@ describe("harvest hasWork", () => {
     for (const [i, p] of ps.entries()) await db.insert(paperAuthors).values({ paperId: p.id, authorId: a.id, position: i });
     expect(await HARVEST_RUNNERS.authors.hasWork(ctxOf(db))).toBe(1);
     expect((await authorProfileTargets(db)).get(a.id)).toBe("s2-one");
+    await db.update(authors).set({ authorFetchedAt: new Date(Date.now() - DAY) });
+    expect(await HARVEST_RUNNERS.authors.hasWork(ctxOf(db))).toBe(0); // 신선 — 대상이지만 할 일은 아니다
+  });
+});
+
+// 2026-10-25 후속 5 — s2·authors가 매시간 돌며 신선한 논문까지 회차 크기만큼 다시 받아(하루 24배) 429 → partial → 반복이던 고리.
+// 회차 대상 = 목표 나이를 넘긴 대상만 · 연속 429 S2_429_CIRCUIT건이면 그 자리에서 멈추고 1시간 물러난다(PGlite + 실물 수확 함수, S2만 목).
+describe("S2 회차 — 목표 나이를 넘긴 대상만 · 429 회로", () => {
+  const S2_429 = "Semantic Scholar 429: Too Many Requests";
+  /** 실물 s2Batch(harvestBatch + dueCutoff) · 채움은 목(0) · S2 fetch만 목 — paper가 null이면 "missing"(시도 시각만 찍는다). */
+  const s2Fns = (paper: HarvestFns["s2Deps"]["paper"], retries?: HarvestFns["s2Retries"]) => fns({
+    s2Fill: vi.fn(async () => 0),
+    s2Batch: REAL_HARVEST_FNS.s2Batch,
+    s2Deps: { paper, references: vi.fn(async () => []), reception: vi.fn(async () => []), paceMs: 0 },
+    ...(retries ? { s2Retries: retries } : {}),
+  });
+
+  it("s2: 신선한 논문은 회차 크기가 남아도 안 집는다 — 오래된 순 stale만 · 회차 뒤 hasWork·countDueTargets가 같이 준다", async () => {
+    const db = await createTestDb();
+    const now = Date.now();
+    await db.insert(papers).values([
+      { title: "미수확", s2Id: "s2-never" },
+      { title: "20일 전", s2Id: "s2-old", s2FetchedAt: new Date(now - 20 * DAY) },
+      { title: "11일 전", s2Id: "s2-stale", s2FetchedAt: new Date(now - 11 * DAY) },
+      { title: "9일 전", s2Id: "s2-fresh9", s2FetchedAt: new Date(now - 9 * DAY) },
+      { title: "어제", s2Id: "s2-fresh1", s2FetchedAt: new Date(now - DAY) },
+    ]);
+    expect(await HARVEST_RUNNERS.s2.hasWork(ctxOf(db))).toBe(3);
+    const paper = vi.fn(async (_s2Id: string) => null);
+    // 회차 크기 = ⌈대상 5 × 주기 10 ÷ 목표 10⌉ = 5 — 크기가 남아도 신선한 둘은 집지 않는다.
+    const out = await createHarvestRunners(s2Fns(paper)).s2.runRound(ctxOf(db, { intervalDays: 10 }));
+    expect(paper.mock.calls.map((c) => c[0])).toEqual(["s2-never", "s2-old", "s2-stale"]);
+    expect([out.status, out.counters.missing, out.counters.circuit]).toEqual(["ok", 3, undefined]);
+    expect(await HARVEST_RUNNERS.s2.hasWork(ctxOf(db))).toBe(0);
+    expect(await countDueTargets(db, "s2")).toBe(0);
+  });
+
+  it("authors: 신선한 저자는 안 집는다 — 목표 7일을 넘긴 저자만", async () => {
+    const db = await createTestDb();
+    const ps = await db.insert(papers).values([{ title: "P0" }, { title: "P1" }, { title: "P2" }]).returning();
+    const now = Date.now();
+    const as = await db.insert(authors).values([
+      { name: "fresh", slug: "fresh", s2AuthorId: "s2-fresh", authorFetchedAt: new Date(now - DAY) },
+      { name: "stale", slug: "stale", s2AuthorId: "s2-stale", authorFetchedAt: new Date(now - 8 * DAY) },
+    ]).returning();
+    for (const a of as) for (const [i, p] of ps.entries()) await db.insert(paperAuthors).values({ paperId: p.id, authorId: a.id, position: i });
+    expect(await HARVEST_RUNNERS.authors.hasWork(ctxOf(db))).toBe(1);
+    const details = vi.fn(async (_authorId: string) => null); // 404 — 시도 시각만 찍는다
+    const f = fns({ authors: REAL_HARVEST_FNS.authors, authorDeps: { details, papers: vi.fn(async () => ({ items: [], truncated: false })) } });
+    await createHarvestRunners(f).authors.runRound(ctxOf(db, { intervalDays: 7 })); // 회차 크기 ⌈2 × 7 ÷ 7⌉ = 2
+    expect(details.mock.calls.map((c) => c[0])).toEqual(["s2-stale"]);
+    expect(await countDueTargets(db, "authors")).toBe(0);
+  });
+
+  it("연속 429 5건 → 회차를 그 자리에서 멈춘다 · partial + 사유 · counters.circuit · 닫힌 행의 백오프 = 끝 시각 + 1시간", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values(Array.from({ length: 10 }, (_, i) => ({ title: `P${i}`, s2Id: `s2-${i}` })));
+    const paper = vi.fn(async () => { throw new Error(S2_429); });
+    const out = await createHarvestRunners(s2Fns(paper)).s2.runRound(ctxOf(db, { intervalDays: 10 }));
+    expect(S2_429_CIRCUIT).toBe(5);
+    expect(paper).toHaveBeenCalledTimes(5); // 남은 5편은 다음 회차 — 두드리지 않았다
+    expect(out.status).toBe("partial");
+    expect(out.error).toMatch(/^S2 429 회로 — 5건 뒤 중단/);
+    expect(out.counters).toMatchObject({ done: 0, failed: 5, circuit: 1 });
+    // 데몬이 닫는 그대로(run-record) 기록하면 판정 입력(loadRunFacts)이 1시간 물러남을 읽는다 — 다음 틱은 jobVerdict "backoff".
+    const started = new Date(Date.now() - 3 * 60_000);
+    const ended = new Date(Date.now() - 60_000);
+    const id = await openRound(db, "s2", started);
+    await closeRound(db, id, out, { limit: null }, ended);
+    const facts = await loadRunFacts(db, "s2", true);
+    expect(facts.backoffUntil).toEqual(new Date(ended.getTime() + 60 * 60_000));
+    expect(facts.lastDoneAt).toBeNull(); // 처리 0건 partial은 "돌았다"가 아니다(주기 도래 — 물러남이 막는다)
+  });
+
+  it("429 4건 뒤 성공이면 회로가 안 걸린다(성공이 이음을 끊는다) · 요청 층 재시도도 이음에 센다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values(Array.from({ length: 8 }, (_, i) => ({ title: `P${i}`, s2Id: `s2-${i}` })));
+    let calls = 0;
+    const flaky = vi.fn(async () => { if (calls++ < 4) throw new Error(S2_429); return null; });
+    const out = await createHarvestRunners(s2Fns(flaky)).s2.runRound(ctxOf(db, { intervalDays: 10 }));
+    expect(flaky).toHaveBeenCalledTimes(8);
+    expect(out.status).toBe("partial"); // 일시 실패 4건 — 회로가 아니라 격리된 실패
+    expect(out.error).toMatch(/^일시 실패 4건/);
+    expect(out.counters).toMatchObject({ failed: 4, missing: 4 });
+    expect(out.counters.circuit).toBeUndefined();
+    // 한 호출이 재시도 2번 끝에 429면 3건 — 두 호출이 연달아 그러면 6 ≥ 5로 걸린다.
+    const db2 = await createTestDb();
+    await db2.insert(papers).values(Array.from({ length: 8 }, (_, i) => ({ title: `P${i}`, s2Id: `s2-${i}` })));
+    let n = 0;
+    const retries = { reset: vi.fn(() => { n = 0; }), count: vi.fn(() => n) };
+    const retried = vi.fn(async () => { n += 2; throw new Error(S2_429); });
+    const tripped = await createHarvestRunners(s2Fns(retried, retries)).s2.runRound(ctxOf(db2, { intervalDays: 10 }));
+    expect(retried).toHaveBeenCalledTimes(2);
+    expect(tripped.error).toMatch(/^S2 429 회로 — 6건 뒤 중단/);
+    expect(tripped.counters).toMatchObject({ retries: 4, circuit: 1 });
   });
 });
 

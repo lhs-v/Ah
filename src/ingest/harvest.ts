@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, sql as dsql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, or, sql as dsql, type SQL } from "drizzle-orm";
 import { papers, paperReferences, paperReception, paperAuthors, authors, AUTHOR_ENTITY_MIN_PAPERS } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { resolveAuthor } from "./authors";
@@ -36,6 +36,28 @@ export type HarvestReport = {
  *  refsSkipped·receptionSkipped = 답이 바뀔 수 없어 그 요청을 보내지 않았다(missing이면 둘 다 false). */
 export type HarvestPaperResult = { outcome: "done" | "missing"; refsSkipped: boolean; receptionSkipped: boolean };
 const RECEPTION_LIMIT = 30;
+
+/**
+ * 수확 회차의 선택 손잡이(2026-10-25 후속 5) — 세 수확 함수(harvestBatch·harvestAuthorProfiles·fillS2ForFallbackPapers) 공통.
+ *   staleBefore = 이 시각보다 먼저 수확한(또는 한 번도 안 한) 대상만 집는다. null·생략 = 신선도 무관(종전 동작 — 수동 force).
+ *                 잡 회차는 now − 목표 최대 나이(coverage.ts dueCutoff)를 넘긴다. 종전에는 신선도와 무관하게 오래된 순 머리 N편을
+ *                 집어, 하루 주기 잡이 매시간 돌던 동안 같은 논문을 하루 24번 다시 받았다(10-22~ 429 되먹임).
+ *   shouldStop  = 대상 사이마다 묻는다 — true면 남은 대상은 다음 회차(러너의 S2 429 회로·데몬 종료 신호).
+ */
+export type HarvestPickOpts = { staleBefore?: Date | null; shouldStop?: () => boolean };
+
+/** s2 재수확 대상 술어 한 벌 — harvestBatch 선택과 커버리지·hasWork 셈(coverage.ts countDueTargets)이 같은 SQL을 쓴다.
+ *  s2Id 있음 ∧ (staleBefore가 있으면) s2_fetched_at null ∨ < staleBefore. */
+export function s2DueWhere(staleBefore: Date | null): SQL {
+  const base = isNotNull(papers.s2Id);
+  return staleBefore == null ? base : and(base, or(isNull(papers.s2FetchedAt), lt(papers.s2FetchedAt, staleBefore)))!;
+}
+
+/** 저자 수확 대상의 신선도 술어(JS 쪽 한 벌 — 저자 대상은 SQL 술어 하나가 아니라 Top ∪ 3편+라 시각을 따로 읽는다).
+ *  coverage.ts countDueTargets(authors)의 SQL(author_fetched_at null ∨ < cutoff)과 같은 뜻이다. at = epoch ms(null = 미수확). */
+export function authorDue(at: number | null, staleBefore: Date | null): boolean {
+  return staleBefore == null || at == null || at < staleBefore.getTime();
+}
 
 /** 한 논문의 S2 재수확(§2.5) — 멱등(전량 교체·덮어쓰기).
  * 피인용 연도 히스토그램은 07-14 제외(사용자) — 대형 논문에서 요청의 3/4를 차지하던
@@ -206,8 +228,12 @@ export async function authorProfileTargets(db: Db): Promise<Map<string, string>>
  * 2호출(s2Gate 1rps 자동 상속·개별 실패 무시·paceMs), 둘 다 성공해야 한 UPDATE로 지표 3·s2 소속·
  * 홈페이지·author_fetched_at·profile_snapshot을 쓴다(부분 기록 없음). 3편 도달 자동 편입 = 매 실행의
  * count 계산(플래그 없음). **반환은 number(갱신 저자 수)** — 수확 잡 authors 회차(src/jobs/runners/harvest.ts)의 단위 수·
- * job-runs toSummary `{value}`·summarizeRun pick('value')가 이 형상에 묶여 있다. */
-export async function harvestAuthorProfiles(db: Db, deps: AuthorHarvestDeps, paceMs: number, limit?: number): Promise<number> {
+ * job-runs toSummary `{value}`·summarizeRun pick('value')가 이 형상에 묶여 있다.
+ * opts(2026-10-25 후속 5 — HarvestPickOpts): staleBefore가 있으면 그보다 먼저 수확한(또는 미수확) 저자만 줄에 세운다(신선한 저자는
+ * 회차 크기가 남아도 다시 받지 않는다) · shouldStop이 true면 남은 저자는 다음 회차. */
+export async function harvestAuthorProfiles(
+  db: Db, deps: AuthorHarvestDeps, paceMs: number, limit?: number, opts: HarvestPickOpts = {},
+): Promise<number> {
   const targets = await authorProfileTargets(db);
   if (targets.size === 0) return 0;
   // 오래된 순(null 먼저) → id. 대상 집합이 SQL 술어 하나가 아니라(Top ∪ 3편+) 시각만 따로 읽어 여기서 정렬한다.
@@ -216,8 +242,10 @@ export async function harvestAuthorProfiles(db: Db, deps: AuthorHarvestDeps, pac
     .from(authors)
     .where(inArray(authors.id, [...targets.keys()]));
   const atOf = new Map(stamps.map((r) => [r.id, r.at?.getTime() ?? null]));
+  const staleBefore = opts.staleBefore ?? null;
   const queue = [...targets]
     .map(([id, s2AuthorId]) => ({ id, s2AuthorId, at: atOf.get(id) ?? null }))
+    .filter((t) => authorDue(t.at, staleBefore))
     .sort((a, b) =>
       a.at === b.at ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
         : a.at == null ? -1 : b.at == null ? 1 : a.at - b.at)
@@ -225,6 +253,7 @@ export async function harvestAuthorProfiles(db: Db, deps: AuthorHarvestDeps, pac
 
   let updated = 0;
   for (const { id, s2AuthorId } of queue) {
+    if (opts.shouldStop?.()) break; // 남은 저자는 다음 회차(러너의 S2 429 회로·종료 신호)
     try {
       const d = await deps.details(s2AuthorId);
       if (!d) {
@@ -282,7 +311,9 @@ export type S2FillDeps = {
  *    경로(resolveAuthor + paper_authors 전량 교체).
  *  · 원래 arxiv_api였다면 제목·초록·저자는 **무접촉**(arXiv 정본이 이미 정확하다).
  */
-export async function fillS2ForFallbackPapers(db: Db, deps: S2FillDeps, limit: number): Promise<number> {
+export async function fillS2ForFallbackPapers(
+  db: Db, deps: S2FillDeps, limit: number, opts: Pick<HarvestPickOpts, "shouldStop"> = {},
+): Promise<number> {
   const targets = await db
     .select({
       id: papers.id, arxivId: papers.arxivId, venue: papers.venue,
@@ -294,6 +325,7 @@ export async function fillS2ForFallbackPapers(db: Db, deps: S2FillDeps, limit: n
     .limit(limit);
   let filled = 0;
   for (const t of targets) {
+    if (opts.shouldStop?.()) break; // 남은 논문은 다음 회차(러너의 S2 429 회로·종료 신호) — 시도 시각도 안 찍는다
     if (!t.arxivId) continue; // where가 걸러 평시 0(회귀 대비 이중 방어)
     // 시도 시각은 성공·실패(미색인·예외) 공통 — 실패한 논문이 회전 뒤로 가야 다음 논문이 예산을 받는다.
     const attemptedAt = new Date();
@@ -360,16 +392,19 @@ export async function fillS2ForFallbackPapers(db: Db, deps: S2FillDeps, limit: n
  * S-Task B3(위험 R4): 대상 선정·remaining 양쪽에 s2Id IS NOT NULL을 대칭으로 건다 —
  * harvestPaper가 s2Id를 요구하므로("no s2Id" throw) 식별자 없는 논문은 애초에 대상이 아닌데,
  * 종전엔 s2FetchedAt null(=nulls first 머리)로 매 호출 limit을 스킵으로 소모하고 remaining에도
- * 영구 잔류해 "remaining 0까지 반복 호출" 운영 지침(route.ts)이 거짓이 됐다. */
-export async function harvestBatch(db: Db, deps: HarvestDeps, limit: number): Promise<HarvestReport> {
+ * 영구 잔류해 "remaining 0까지 반복 호출" 운영 지침(route.ts)이 거짓이 됐다.
+ * opts(2026-10-25 후속 5 — HarvestPickOpts): staleBefore가 있으면 대상 = s2DueWhere(목표 나이를 넘긴 논문·미수확)만, 오래된 순 limit편 —
+ * 신선한 논문은 회차 크기가 남아도 집지 않는다 · shouldStop이 true면 남은 대상은 다음 회차. remaining(미수확 수)은 그대로. */
+export async function harvestBatch(db: Db, deps: HarvestDeps, limit: number, opts: HarvestPickOpts = {}): Promise<HarvestReport> {
   const targets = await db
     .select({ id: papers.id, s2Id: papers.s2Id })
     .from(papers)
-    .where(isNotNull(papers.s2Id))
+    .where(s2DueWhere(opts.staleBefore ?? null))
     .orderBy(dsql`${papers.s2FetchedAt} asc nulls first`)
     .limit(limit);
   const report: HarvestReport = { done: 0, skipped: 0, missing: 0, failed: [], remaining: 0, refsSkipped: 0, receptionSkipped: 0 };
   for (const t of targets) {
+    if (opts.shouldStop?.()) break; // 남은 대상은 다음 회차(러너의 S2 429 회로·종료 신호)
     // where가 걸러 평시 0 — where 회귀(무력화) 대비 이중 방어 + 빈 문자열 등 falsy 식별자
     // 방어(리포트 skipped 계약 유지). select 후 경합 소실은 여기 아닌 harvestPaper throw→failed로 간다.
     if (!t.s2Id) {
