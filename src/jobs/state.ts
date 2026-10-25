@@ -28,7 +28,7 @@ import type { Signal } from "@/jobs/signals";
 import type { CallLlm, JobCtx, JobDef } from "@/jobs/runners/types";
 import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import { todayLlmCalls } from "@/jobs/run-record";
-import { formatRunError, isOkRun } from "@/ops/job-runs";
+import { formatRunError, isDoneRun, isOkRun } from "@/ops/job-runs";
 
 /** 60분 틱 — 데몬의 정시 깨우기 주기. partial 회차의 "다음 틱" 대기(backoff.ts — 실패 억제 1단계
  *  NOTE_RUNNER_FAIL_COOLDOWN_MS)와 값이 같다(별도 상수 — 한쪽을 바꾸면 다른 쪽은 따라오지 않는다). */
@@ -117,13 +117,15 @@ export function isRoundJob(def: Pick<JobDef, "runRound">): boolean {
 }
 
 export type RunFactRow = RunRowLite;
-export type RunFacts = { lastRunAt: Date | null; lastOkAt: Date | null; backoffUntil: Date | null };
+export type RunFacts = { lastRunAt: Date | null; lastOkAt: Date | null; lastDoneAt: Date | null; backoffUntil: Date | null };
 
 /**
- * 최근 회차(startedAt 내림차순) → 판정 입력 세 칸(순수).
+ * 최근 회차(startedAt 내림차순) → 판정 입력 네 칸(순수).
  *   lastRunAt    = 최신 행의 종료 시각(버킷 행은 단위마다 finished_at이 전진한다 — 라운드로빈의 "가장 오래 기다린").
- *   lastOkAt     = 가장 최근 성공 행(isOkRun — status 'ok' ∧ 종결, audit A33)의 **시작** 시각(주기 판정 기준 —
- *                  종전 큐레이션 도래 판정과 같다). 다시 연 버킷 행(진행 중)은 성공이 아니다.
+ *   lastOkAt     = 가장 최근 성공 행(isOkRun — status 'ok' ∧ 종결, audit A33)의 **시작** 시각(화면 "마지막 성공").
+ *                  다시 연 버킷 행(진행 중)은 성공이 아니다.
+ *   lastDoneAt   = 가장 최근 "돈" 회차(isDoneRun — 성공 ∪ 처리 1건 이상 partial)의 시작 시각 — 주기 판정 기준(scheduler
+ *                  periodicDue, 2026-10-25 후속 5). lastOkAt만 보던 동안 429 한 건으로 partial이 된 하루 주기 잡이 매시간 돌았다.
  *   backoffUntil = 회차 잡만 Task 3 jobBackoffUntil(partial·blocked 규칙 한 벌). 한 단위 잡은 null —
  *                  단위 실패는 러너의 단위 억제 몫이고(§3), 버킷 행의 failed가 잡 전체를 멈추면 안 된다.
  */
@@ -131,13 +133,18 @@ export function runFactsOf(rows: readonly RunFactRow[], roundRows: boolean): Run
   const newest = rows[0];
   const lastRunAt = newest ? (newest.finishedAt ?? newest.startedAt) : null;
   const lastOkAt = rows.find(isOkRun)?.startedAt ?? null;
-  return { lastRunAt, lastOkAt, backoffUntil: roundRows ? jobBackoffUntil(rows) : null };
+  const lastDoneAt = rows.find(isDoneRun)?.startedAt ?? null;
+  return { lastRunAt, lastOkAt, lastDoneAt, backoffUntil: roundRows ? jobBackoffUntil(rows) : null };
 }
 
 async function loadRunRows(db: Db, jobId: JobId): Promise<RunFactRow[]> {
   return db
-    // summary — blocked의 원인(한도 / 공급자 아닌 막힘 B4)을 백오프가 가른다(backoff.ts nonLimitBlocked).
-    .select({ startedAt: jobRuns.startedAt, finishedAt: jobRuns.finishedAt, status: jobRuns.status, summary: jobRuns.summary })
+    // summary — blocked의 원인(한도 / 공급자 아닌 막힘 B4)·S2 429 회로(circuit)를 백오프가 가른다(backoff.ts).
+    // unitCount — partial이 "돌았다"인가(isDoneRun — 처리 1건 이상).
+    .select({
+      startedAt: jobRuns.startedAt, finishedAt: jobRuns.finishedAt, status: jobRuns.status, summary: jobRuns.summary,
+      unitCount: jobRuns.unitCount,
+    })
     .from(jobRuns)
     .where(eq(jobRuns.job, jobId))
     .orderBy(desc(jobRuns.startedAt))
@@ -172,7 +179,7 @@ export type BuildInputOpts = {
  * immediate는 늘 센다(SQL count라 싸고 화면 "백로그 N"의 재료다).
  */
 function worthCounting(
-  j: Pick<JobState, "meta" | "policy" | "manual" | "lastOkAt" | "rateRemaining">, inWin: boolean, now: Date,
+  j: Pick<JobState, "meta" | "policy" | "manual" | "lastOkAt" | "lastDoneAt" | "rateRemaining">, inWin: boolean, now: Date,
 ): boolean {
   if (j.manual) return true;
   if (!j.policy.enabled) return false;

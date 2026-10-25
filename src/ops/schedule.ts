@@ -6,7 +6,7 @@
  *
  * 실행 구조 리뉴얼(Task 10) — 간격의 원천은 잡 레지스트리 메타(`JOB_META[id].defaults.intervalDays`) 한 벌이다.
  * 예전 이 파일의 잡 간격 표는 주간 러너 가드·데몬 큐레이션 주기·신선도 카드가 함께 읽었는데, 주기 판정이
- * 데몬의 pickNextJob(src/jobs/scheduler.ts — periodic: lastOkAt + intervalDays ≤ now)과 실패 백오프
+ * 데몬의 pickNextJob(src/jobs/scheduler.ts — periodic: lastDoneAt(ok ∪ 처리 1건 이상 partial) + intervalDays ≤ now)과 실패 백오프
  * (src/jobs/backoff.ts)로 옮겨 간 뒤에도 표가 여기 따로 있으면 한쪽만 고쳐지는 날이 온다. 그래서 여기 남는 것은
  * **화면의 신선도 판정**뿐이다(주간 러너의 6일 중복 가드는 러너와 함께 은퇴 — 데몬 기동 만회가 대신한다).
  * 카드의 간격은 **유효 정책**이다(audit A35 — 잡별 덮어쓰기 job_policy.interval_days ∪ 메타 기본값, /status/jobs·데몬과

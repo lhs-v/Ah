@@ -44,8 +44,12 @@ export type JobState = {
   /** 마지막으로 한 단위(주기 잡은 한 회차)를 **끝낸** 시각 — 성공·실패·blocked 무관. 라운드로빈의 열쇠라
    *  데몬 메모리 값이 정본이다(기동 직후엔 job_runs 최신 행으로 시드 — T6). */
   lastRunAt: Date | null;
-  /** 마지막 status='ok' 회차의 시각 — 주기 판정용. partial은 ok가 아니다(다음 틱에 이어가야 한다). */
+  /** 마지막 status='ok' 회차의 시각 — 화면 "마지막 성공"용. 주기 판정은 lastDoneAt을 먼저 본다. */
   lastOkAt: Date | null;
+  /** 마지막으로 "돌았다"고 칠 회차의 시작 시각 = 종결된 ok ∪ 처리 1건 이상인 partial(job-runs isDoneRun — 2026-10-25 후속 5).
+   *  주기 판정의 기준이다. 비어 있으면(테스트·옛 조립) lastOkAt으로 폴백한다. 종전에는 lastOkAt만 봐서 429 한 건으로
+   *  partial이 된 s2·authors(주기 1일)가 lastOkAt을 못 움직여 매시간 "도래"였다(10-22~ 매시간 회차). */
+  lastDoneAt?: Date | null;
   /** 잡 백오프 만료(backoff.ts jobBackoffUntil) — 주기 잡만 채운다. 즉시·배치 잡의 단위 실패는
    *  failure-cooldown(단위 id 키)이 받으므로 여기는 null이다. */
   backoffUntil: Date | null;
@@ -102,14 +106,16 @@ export function routeProvider(
   return fb != null && !isPaused(paused[fb], now) ? fb : null;
 }
 
-/** 주기 도래 — 마지막 성공 + 간격 ≤ now(경계 포함: "이제 돌릴까"는 제때여야 한다). 간격은 잡별 덮어쓰기
- *  → 메타 기본값 순. 둘 다 없으면(주기 잡 선언 누락) 돌리지 않는다 — 무한 반복보다 멈춤이 안전하다.
+/** 주기 도래 — 마지막으로 돈 회차(lastDoneAt — 없으면 lastOkAt) + 간격 ≤ now(경계 포함: "이제 돌릴까"는 제때여야 한다).
+ *  처리 0건 partial(전부 실패)은 "돌았다"가 아니라 곧바로 도래한다 — 그 대기는 백오프(backoff.ts — partial 1단계·S2 429 회로)가 건다.
+ *  간격은 잡별 덮어쓰기 → 메타 기본값 순. 둘 다 없으면(주기 잡 선언 누락) 돌리지 않는다 — 무한 반복보다 멈춤이 안전하다.
  *  export 이유: 입력 조립(state.ts worthCounting)의 hasWork 문턱이 같은 규칙을 다시 적지 않게(한 벌). */
-export function periodicDue(job: Pick<JobState, "policy" | "meta" | "lastOkAt">, now: Date): boolean {
+export function periodicDue(job: Pick<JobState, "policy" | "meta" | "lastOkAt" | "lastDoneAt">, now: Date): boolean {
   const days = job.policy.intervalDays ?? job.meta.defaults.intervalDays ?? null;
   if (days == null) return false;
-  if (job.lastOkAt == null) return true;
-  return job.lastOkAt.getTime() + days * DAY_MS <= now.getTime();
+  const at = job.lastDoneAt ?? job.lastOkAt;
+  if (at == null) return true;
+  return at.getTime() + days * DAY_MS <= now.getTime();
 }
 
 export function jobVerdict(job: JobState, s: SchedulerInput): JobVerdict {

@@ -8,7 +8,8 @@ import { createTestDb } from "../helpers/db";
 import { jobRuns } from "@/db/schema";
 import { JOB_IDS, type JobId, type JobRunStatus } from "@/jobs/ids";
 import { JOB_META } from "@/jobs/registry-meta";
-import { requestManual, saveJobPolicy, saveLlmPolicy, pauseProvider, loadJobPolicies } from "@/jobs/policy";
+import { requestManual, saveJobPolicy, saveLlmPolicy, pauseProvider, loadJobPolicies, type EffectiveJobPolicy } from "@/jobs/policy";
+import { periodicDue } from "@/jobs/scheduler";
 import { jobBackoffUntil } from "@/jobs/backoff";
 import { unitCooldown, clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import { todayLlmCalls } from "@/jobs/run-record";
@@ -332,7 +333,33 @@ describe("runFactsOf · pausedProviders (순수)", () => {
     ({ startedAt: ago(h), finishedAt: ago(fin), status });
 
   it("이력이 없으면 전부 null", () => {
-    expect(runFactsOf([], true)).toEqual({ lastRunAt: null, lastOkAt: null, backoffUntil: null });
+    expect(runFactsOf([], true)).toEqual({ lastRunAt: null, lastOkAt: null, lastDoneAt: null, backoffUntil: null });
+  });
+  // 2026-10-25 후속 5 — s2·authors(주기 1일)가 429 한 건으로 partial이 되면 lastOkAt이 안 움직여 매시간 "도래"였다.
+  it("주기 판정은 lastDoneAt(ok ∪ 처리 1건 이상 partial) — partial(5건) → 1일 뒤 · partial(0건) → 곧바로 · ok → 1일", () => {
+    const s2 = { meta: JOB_META.s2, policy: { intervalDays: null } as EffectiveJobPolicy };
+    const done = (n: number, status: JobRunStatus, h: number): RunFactRow => ({ ...row(h, status), unitCount: n });
+    const dueAt = (rows: RunFactRow[], at: Date) => periodicDue({ ...s2, ...runFactsOf(rows, true) }, at);
+    expect(JOB_META.s2.defaults.intervalDays).toBe(1);
+    // 처리 5건 partial — 돌았다: 24시간 동안 도래하지 않는다(그 사이 1단계 백오프는 무관)
+    const p5 = [done(5, "partial", 1), done(3, "ok", 30)];
+    expect(runFactsOf(p5, true)).toMatchObject({ lastOkAt: ago(30), lastDoneAt: ago(1) });
+    expect(dueAt(p5, NOW)).toBe(false);
+    expect(dueAt(p5, new Date(ago(1).getTime() + 24 * H - 1))).toBe(false);
+    expect(dueAt(p5, new Date(ago(1).getTime() + 24 * H))).toBe(true);
+    // 처리 0건 partial(전부 실패) — 돌았다고 치지 않는다: 앞 ok(30시간 전) 기준이라 이미 도래(대기는 백오프 몫)
+    const p0 = [done(0, "partial", 1), done(3, "ok", 30)];
+    expect(runFactsOf(p0, true).lastDoneAt).toEqual(ago(30));
+    expect(dueAt(p0, NOW)).toBe(true);
+    expect(dueAt([done(0, "partial", 1)], NOW)).toBe(true); // 성공 기록도 없으면 곧바로
+    // 진행 중(finished_at null) partial은 세지 않는다
+    expect(runFactsOf([{ ...done(5, "partial", 1), finishedAt: null }], true).lastDoneAt).toBeNull();
+    // ok — 처리 수와 무관하게 1일
+    const ok = [done(0, "ok", 2)];
+    expect(dueAt(ok, NOW)).toBe(false);
+    expect(dueAt(ok, new Date(ago(2).getTime() + 24 * H))).toBe(true);
+    // lastDoneAt이 없는 옛 조립(테스트 JobState)은 lastOkAt 폴백
+    expect(periodicDue({ ...s2, lastOkAt: ago(2) }, NOW)).toBe(false);
   });
   it("회차 잡의 백오프는 Task 3 jobBackoffUntil 한 벌(partial = 다음 틱 — 판정 R12)", () => {
     const rows = [row(1, "partial", 0.5), row(30, "ok")];

@@ -374,9 +374,10 @@ export function runTimingOf(rows: JobRunRow[], roundJob: boolean, lockHeld: bool
   return { runs, running, facts, boMs };
 }
 
-/** 주기 잡의 다음 도래 = max(마지막 성공(ok만 — 데몬 periodicDue와 같은 lastOkAt) + 간격, 살아 있는 백오프 끝). */
-export function periodicNextAt(lastOkAt: Date | null, intervalDays: number, boMs: number | null, now: Date): Date {
-  const due = lastOkAt == null ? now.getTime() : lastOkAt.getTime() + intervalDays * DAY;
+/** 주기 잡의 다음 도래 = max(마지막으로 돈 회차 + 간격, 살아 있는 백오프 끝). lastAt은 데몬 periodicDue와 같은 칸 —
+ *  호출부가 `facts.lastDoneAt ?? facts.lastOkAt`(성공 ∪ 처리 1건 이상 partial — 2026-10-25 후속 5)을 넘긴다. */
+export function periodicNextAt(lastAt: Date | null, intervalDays: number, boMs: number | null, now: Date): Date {
+  const due = lastAt == null ? now.getTime() : lastAt.getTime() + intervalDays * DAY;
   return new Date(Math.max(due, boMs ?? 0));
 }
 
@@ -415,7 +416,7 @@ async function jobRow(
   if (rateReset != null) next.rateResetAt = rateReset.toISOString();
   if (meta.mode === "periodic") {
     const interval = policy.intervalDays ?? meta.defaults.intervalDays ?? 7;
-    next.at = periodicNextAt(facts.lastOkAt, interval, boMs, now).toISOString();
+    next.at = periodicNextAt(facts.lastDoneAt ?? facts.lastOkAt, interval, boMs, now).toISOString();
   } else if (boMs != null) {
     next.at = new Date(boMs).toISOString();
   }
