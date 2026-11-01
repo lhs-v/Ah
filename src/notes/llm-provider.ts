@@ -117,3 +117,16 @@ export function resolveCodexExecutable(d: {
   return found[0]?.path ?? null;
 }
 
+/** 기억해 둔 codex 경로가 더는 없다(2026-11-01 운영 사고): Codex 데스크톱 앱(알파 채널)은 하루에도 몇 번 갱신하며 `bin\<해시>\`를
+ *  갈아 치운다 — 데몬이 프로세스 수명 동안 처음 찾은 경로를 그대로 쓰면 그 폴더가 사라진 뒤 모든 LLM 잡이
+ *  "codex.exe · exit 1 — The system cannot find the path specified."로 죽는다. 호출 전에 존재를 확인해 사라졌으면 다시 찾는다. */
+export function codexExecutableStale(memo: string | null | undefined, exists: (p: string) => boolean): boolean {
+  return typeof memo === "string" && !exists(memo);
+}
+
+/** 실행 실패 메시지가 "경로가 없다" 꼴인가 — 이 꼴이면 기억한 경로를 버려 다음 호출이 다시 찾게 한다(cmd.exe 한국어·영어, Node ENOENT). */
+export const CODEX_PATH_LOST_RE = /cannot find the path specified|not recognized as an internal or external command|지정된 경로를 찾을 수 없습니다|ENOENT/i;
+export function codexPathLost(message: string): boolean {
+  return CODEX_PATH_LOST_RE.test(message);
+}
+

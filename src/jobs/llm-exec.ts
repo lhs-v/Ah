@@ -11,14 +11,21 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { limitFromExecError, readProviderOutput, LimitError } from "@/notes/llm-limit";
-import { resolveCodexExecutable, CLAUDE_CALL_TIMEOUT_MS, type ProviderCommand } from "@/notes/llm-provider";
+import { resolveCodexExecutable, codexExecutableStale, codexPathLost, CLAUDE_CALL_TIMEOUT_MS, type ProviderCommand } from "@/notes/llm-provider";
 import type { LlmRunEnv } from "@/jobs/llm-call";
 
 let codexExecutableMemo: string | null | undefined;
 
+/** 기억한 codex 경로를 버린다 — 다음 codexExecutableOnce가 다시 찾는다(실행 실패가 "경로 없음" 꼴일 때 execCommand가 부른다). */
+export function forgetCodexExecutable(): void {
+  codexExecutableMemo = undefined;
+}
+
 /** codex 실행 파일은 프로세스당 한 번만 찾는다(호출마다 `where`를 띄우면 회당 수십 회 프로세스 낭비).
- *  탐색 규칙(PATH → Codex 데스크톱 번들 최신)은 llm-provider.ts에 있고 여기는 OS 접근만 주입한다. */
+ *  탐색 규칙(PATH → Codex 데스크톱 번들 최신)은 llm-provider.ts에 있고 여기는 OS 접근만 주입한다.
+ *  단 기억한 경로가 사라졌으면(데스크톱 앱 갱신이 bin\<해시>\를 갈아 치움 — 2026-11-01 사고) 다시 찾는다(existsSync 한 번은 싸다). */
 export function codexExecutableOnce(): string | null {
+  if (codexExecutableStale(codexExecutableMemo, fs.existsSync)) codexExecutableMemo = undefined;
   if (codexExecutableMemo !== undefined) return codexExecutableMemo;
   codexExecutableMemo = resolveCodexExecutable({
     which: (n) => {
@@ -106,6 +113,11 @@ export function execCommand(cmd: ProviderCommand): string {
     if (e instanceof LimitError) throw e; // 성공 경로가 이미 판정한 것 — 두 번 판정하지 않는다
     const limit = limitFromExecError(cmd.provider, e);
     if (limit) throw limit;
+    // codex 경로가 사라진 꼴(앱 갱신 — 2026-11-01)이면 기억을 버려 다음 호출이 다시 찾게 한다. 이번 호출은 그대로 실패.
+    if (cmd.provider === "codex") {
+      const err = e as { message?: unknown; stderr?: unknown };
+      if (codexPathLost(`${String(err?.message ?? "")}\n${String(err?.stderr ?? "")}`)) forgetCodexExecutable();
+    }
     throw e; // 한도가 아니면 원 예외 그대로(stack·stderr가 살아 있어야 진단이 된다)
   }
 }

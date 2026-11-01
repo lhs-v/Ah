@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { buildClaudeArgs, CLI_DEFAULT } from "@/notes/claude-args";
 import {
-  buildProviderCommand, providerLabel, resolveCodexExecutable, CODEX_PROMPT_PREFIX,
+  buildProviderCommand, providerLabel, resolveCodexExecutable, codexExecutableStale, codexPathLost, CODEX_PROMPT_PREFIX,
   CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_MODELS, CODEX_EFFORTS, PROVIDER_VOCAB,
 } from "@/notes/llm-provider";
 import { CODEX_MODELS as SCHEMA_CODEX_MODELS, LLM_PROVIDERS } from "@/db/schema";
@@ -63,6 +63,17 @@ describe("llm-provider/resolveCodexExecutable", () => {
     expect(resolveCodexExecutable({ which: () => null, localAppData: "C:\\L", glob: (d) => [{ path: `${d}\\a\\codex.exe`, mtimeMs: 1 }, { path: `${d}\\b\\codex.exe`, mtimeMs: 5 }] }))
       .toBe("C:\\L\\OpenAI\\Codex\\bin\\b\\codex.exe");
     expect(resolveCodexExecutable({ which: () => null, localAppData: undefined, glob: () => [] })).toBeNull();
+  });
+
+  it("기억한 경로가 사라지면 stale(2026-11-01 앱 갱신 사고) · null·미탐색은 stale 아님 · '경로 없음' 메시지 판정(영·한·ENOENT)", () => {
+    expect(codexExecutableStale("C:\\L\\OpenAI\\Codex\\bin\\a\\codex.exe", () => false)).toBe(true);
+    expect(codexExecutableStale("C:\\L\\OpenAI\\Codex\\bin\\a\\codex.exe", () => true)).toBe(false);
+    expect(codexExecutableStale(null, () => false)).toBe(false);
+    expect(codexExecutableStale(undefined, () => false)).toBe(false);
+    expect(codexPathLost("Command failed: codex.exe · exit 1 — The system cannot find the path specified.")).toBe(true);
+    expect(codexPathLost("지정된 경로를 찾을 수 없습니다.")).toBe(true);
+    expect(codexPathLost("spawn codex ENOENT")).toBe(true);
+    expect(codexPathLost("Semantic Scholar 429")).toBe(false);
   });
 });
 describe("llm-provider/otherProvider·providerLabel", () => {
