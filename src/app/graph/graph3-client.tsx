@@ -2760,6 +2760,27 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   //   코어 팝오버는 탭으로 열고 다른 곳 탭으로 닫는다 · 위성 탭 = 그 별의 레포·HF 링크 peek 시트.
   // 시트가 닫히면(선택 해제) 단계·초점을 처음으로 — 다음 선택은 peek에서 열린다.
   useEffect(() => { if (!selected) { setSheetStage("peek"); setSheetFocus(null); } }, [selected]);
+  // 폴드: 시트를 ×·끌기로 닫아도 탭이 켠 호버 표시(티커·간선)가 남지 않게.
+  useEffect(() => { if (touchLayout && !selected) setHoverId(null); }, [selected, touchLayout]);
+  // 겹침 개선: 칸 폭이 편수를 따르면 1편 칸이 좁아져 태스크 이름이 겹친다 — 겹치면 넓은(편수 많은) 칸의 이름을 남긴다(placeLabels).
+  //   글자 폭·칸 자리가 그대로면 결과도 그대로라 장면 회전이 1° 넘게 움직일 때만 다시 잰다(회전은 분당 2° — 이름이 깜박이지 않게).
+  const taskLabelCacheRef = useRef<{ tasks: unknown; font: number; rot: number; shown: Set<string> } | null>(null);
+  const taskLabelsShown = (ctx: CanvasRenderingContext2D, font: number, rot: number): Set<string> => {
+    const c = taskLabelCacheRef.current;
+    if (c && c.tasks === layout.tasks && c.font === font && Math.abs(c.rot - rot) < Math.PI / 180) return c.shown;
+    const keys = [...layout.tasks.keys()];
+    const rects = keys.map((k) => {
+      const s = layout.tasks.get(k)!;
+      const mid = s.start + s.span / 2 + rot;
+      const x = Math.cos(mid) * R_MAX * 0.5, y = Math.sin(mid) * R_MAX * 0.5;
+      const w = ctx.measureText(sectorTaskSlug(k)).width;
+      return { x0: x - w / 2, x1: x + w / 2, y0: y - font / 2, y1: y + font / 2 };
+    });
+    const vis = placeLabels(rects, keys.map((k) => layout.tasks.get(k)!.span));
+    const shown = new Set(keys.filter((_, i) => vis[i]));
+    taskLabelCacheRef.current = { tasks: layout.tasks, font, rot, shown };
+    return shown;
+  };
   // 통계는 우하단 창이라 필터 시트에 가린다 — 통계를 켜면 필터 시트를 내린다.
   useEffect(() => { if (touchLayout && statsOpen) setFilterOpen(false); }, [touchLayout, statsOpen]);
   // 폭이 데스크톱으로 돌아가면 터치 상태를 거둔다(창은 다시 왼쪽 컨트롤 창).
@@ -3543,8 +3564,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             if (chromeK > 0) {
               ctx.font = `${Math.max(9, 11 / globalScale)}px sans-serif`;
               ctx.globalAlpha = (dim ? 0.18 : 0.42) * chromeK * cDimMul;
+              const shownTasks = spreadOn ? taskLabelsShown(ctx, Math.max(9, 11 / globalScale), sceneRot) : null;
               for (const [key, tsec] of layout.tasks) {
                 if (tsec.areaName !== name || tsec.span < 1e-3) continue;
+                if (shownTasks && !shownTasks.has(key)) continue;
                 const tmid = tsec.start + tsec.span / 2 + sceneRot; // C-1: 위치만 회전
                 const tr = R_MAX * 0.5;
                 ctx.fillText(sectorTaskSlug(key), Math.cos(tmid) * tr, Math.sin(tmid) * tr);
