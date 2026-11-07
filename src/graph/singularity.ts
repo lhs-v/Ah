@@ -104,8 +104,14 @@ export const sectorTaskSlug = (key: string): string => key.slice(key.indexOf(SEC
 export type SectorSpan = { start: number; span: number; areaName: string };
 const GAP = (2 * Math.PI) / 180;
 const MIN_SPAN = (4 * Math.PI) / 180;
+/** 모든 태스크의 바닥 폭 합이 가용 각도에서 차지할 수 있는 최대 몫 — 나머지 각도는 언제나 편수 비례다. */
+export const SECTOR_FLOOR_SHARE = 0.25;
+/** 칸 안 별 각도에서 순위 간격이 차지하는 비중 — 나머지는 인용 끌림 각도(assignAngles). */
+export const SECTOR_RANK_MIX = 0.7;
 
-/** Area 순서에 따라 Task 소섹터 배치 — 폭=count 비례(최소 4°), Area 사이 갭 2°. */
+/** Area 순서에 따라 Task 소섹터 배치 — 폭 = 바닥 + 편수 비례 나머지, Area 사이 갭 2°. 바닥은 4°이되 전체 바닥 합이 가용 각도의
+ *  SECTOR_FLOOR_SHARE를 넘지 않게 낮춘다. 왜(2026-11-07 겹침 진단): 옛 규칙은 태스크 수 × 4°가 가용 각도를 넘자(98개) 최소 폭이
+ *  평균이 되어 모든 칸이 3.55°로 같아졌다 — 27편 칸과 1편 칸의 폭이 같아 별이 한 칸에 몰렸다. */
 export function buildSectors(
   areaOrder: string[],
   tasks: Map<string, { areaName: string; count: number }>,
@@ -117,25 +123,17 @@ export function buildSectors(
   const totalCount = Math.max(1, [...tasks.values()].reduce((s, t) => s + t.count, 0));
   const avail = Math.PI * 2 - GAP * areaOrder.length;
   const taskCount = tasks.size;
-  // 오버플로 가드: taskCount × MIN_SPAN > avail이면 유효 최소폭을 avail/taskCount로 낮춤
-  const effectiveMin = taskCount * MIN_SPAN > avail ? avail / taskCount : MIN_SPAN;
-  // 1차 비례 폭 → 최소 폭 부족분을 큰 태스크에서 회수(비례 축소)
-  const rawSpans = new Map<string, number>();
-  for (const [slug, t] of tasks) rawSpans.set(slug, (t.count / totalCount) * avail);
-  const deficit = [...rawSpans].reduce((s, [, w]) => s + Math.max(0, effectiveMin - w), 0);
-  const surplusTotal = [...rawSpans].reduce((s, [, w]) => s + Math.max(0, w - effectiveMin), 0) || 1;
-  const spanOf = (slug: string) => {
-    const w = rawSpans.get(slug)!;
-    return w < effectiveMin ? effectiveMin : w - (deficit * (w - effectiveMin)) / surplusTotal;
-  };
+  const floor = Math.min(MIN_SPAN, (avail * SECTOR_FLOOR_SHARE) / Math.max(1, taskCount));
+  const rest = avail - floor * taskCount;
+  const spanOf = (count: number) => floor + rest * (count / totalCount);
   const areas = new Map<string, SectorSpan>();
   const taskSectors = new Map<string, SectorSpan>();
   let cursor = -Math.PI / 2; // 12시 시작(기존 자오선 문법)
   for (const a of areaOrder) {
     const list = byArea.get(a)!;
     const areaStart = cursor;
-    for (const { slug } of list) {
-      const span = spanOf(slug);
+    for (const { slug, count } of list) {
+      const span = spanOf(count);
       taskSectors.set(slug, { start: cursor, span, areaName: a });
       cursor += span;
     }
@@ -145,7 +143,15 @@ export function buildSectors(
   return { areas, tasks: taskSectors };
 }
 
-/** 바리센트릭 3회 — 부모(grade 가중) 평균각으로 끌고 소섹터 클램프. 초기값=소섹터 내 균등(제목순). */
+/** 각도를 [−π, π)로 접는다. */
+export function wrapPi(a: number): number {
+  const tau = Math.PI * 2;
+  return (((a + Math.PI) % tau) + tau) % tau - Math.PI;
+}
+
+/** 칸 안 각도 — 초기값은 칸 안 균등(제목순), 바리센트릭 3회로 부모(grade 가중) 평균각 쪽으로 끌고, 끌린 결과는 **칸 안의 순서**로 쓴다:
+ *  순위 간격 SECTOR_RANK_MIX + 끌린 각도 나머지. Sugiyama 계층 배치가 바리센터를 순서에만 쓰는 것과 같은 이유다 — 좌표에 바로 쓰면
+ *  같은 논문을 인용한 별들이 간격 1/8로 수축해 한 점에 쌓인다(2026-11-07 진단: Agents 2026 무더기 23편). */
 export function assignAngles(
   nodes: { id: string; taskSlug: string; year: number; title: string }[],
   parents: Map<string, { id: string; grade: number }[]>,
@@ -178,9 +184,22 @@ export function assignAngles(
       }
       if (!wsum) continue;
       const target = Math.atan2(sy / wsum, sx / wsum);
-      const clamped = Math.min(Math.max(target, sec.start), sec.start + sec.span);
+      // 칸 중심 기준으로 펼친 뒤 클램프 — atan2는 (−π, π]인데 칸은 −π/2 ~ 3π/2라, π를 넘는 칸에서 그대로 클램프하면 부모가 같은 칸에 있어도
+      // 전부 칸 시작으로 쏠린다(2026-11-07 진단).
+      const mid = sec.start + sec.span / 2;
+      const near = mid + wrapPi(target - mid);
+      const clamped = Math.min(Math.max(near, sec.start), sec.start + sec.span);
       angles.set(n.id, (angles.get(n.id)! + clamped) / 2); // 절반 이동 — 진동 방지
     }
+  }
+  for (const [slug, list] of byTask) {
+    const sec = taskSectors.get(slug);
+    if (!sec) continue;
+    const ordered = [...list].sort((a, b) => angles.get(a.id)! - angles.get(b.id)! || cmpStr(a.id, b.id));
+    ordered.forEach((n, i) => {
+      const even = sec.start + ((i + 0.5) / ordered.length) * sec.span;
+      angles.set(n.id, SECTOR_RANK_MIX * even + (1 - SECTOR_RANK_MIX) * angles.get(n.id)!);
+    });
   }
   return angles;
 }
