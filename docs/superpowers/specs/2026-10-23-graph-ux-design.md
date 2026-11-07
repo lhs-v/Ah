@@ -123,3 +123,39 @@ UI motion: 디즈니 12원칙 → Willenskomer "UI Animation Principles"·Val He
 - 화면: `src/app/graph/graph3-client.tsx`(호출만) · `bottom-sheet.tsx` · `lineage-card.tsx`(variant `sheet`) · `card-shell.tsx` · `page.tsx`(UA·`?layout=touch`).
 - 테스트: `tests/graph/{constellation,tour,comet-heading,comet-render,motion,citation-velocity,query2-velocity,nebula,satellite-encoding,fx-scale,scintillation,light-color}.test.ts` · `tests/db/schema.test.ts`(0072) · `tests/graph/bottom-sheet.test.tsx` · `tests/graph/journal-lens.test.ts` · 은퇴 이름 `tests/jobs/retired-names.test.ts`(hiddenAfter·lensSel·FxFlags·FX_FINAL·CAMERA_LEGACY_MS·setReplayCaption·"내 시간 슬라이더" · 혜성 2묶음 trendingSource·ghVelocityByKey·cwcTrending · 별 빛 정식 FORBIDDEN_STARS_LIGHT — lightStars·?stars=·?lines=·잇기 변형·constellationStyle·후광/빛살/혜성 띠 스프라이트·satOrbit 등 · 혜성 v3 정식 FORBIDDEN_COMET_V3 — cometV3·?comet=·COMET3_·SAT3_·활꼴·먼지 꼬리·먼지 입자·위성 꼬리 띠) · 글자 리터럴 `tests/home/font-scale.test.ts`(src/graph 포함).
 - 성능(§4.3): 성운·vignette·별 빛 아틀라스·빛살 막대·별가루·혜성 앞 점·자취는 오프스크린 캐시(카메라 변환만 매 프레임), 혜성 먼지는 혜성당 ≤ 2알(궤적 4세그먼트), 인용자 목록은 그래프가 바뀔 때만.
+
+## 8. 별 겹침 개선(2026-11-07 — 시안, 브랜치 `graph-spread`, 사용자 폴드 비교 대기)
+사용자: "그래프에서 별들이 너무 겹쳐 불편하다." 승인된 순서: 계보 모드의 배치와 탭 선택을 먼저 고치고, 실제 주소에서 켜고 끄는 시안으로 폴드에서 비교한 뒤, 군집·개념·출처로 넓힌다. 마이그레이션 없음.
+
+### 8.1 진단(실데이터 288편, 폴드 줌 0.76)
+1. **칸 폭이 사라짐**: `buildSectors`의 최소 폭 가드 — 태스크 98개 × 4°가 가용 348°를 넘어 모든 칸이 3.55°로 같아졌다(27편 칸 = 1편 칸, 1편 칸 50개).
+2. **끌림이 간격을 줄임**: 바리센트릭이 좌표를 직접 3회 절반 이동해 같은 부모를 인용한 별의 간격이 1/8이 됐다(Agents 2026 무더기 23편).
+3. **π 넘는 칸**: 칸이 π보다 넓으면 atan2 범위 때문에 끌림 목표가 칸 시작으로 쏠린다(수축비 0.12, 새 코드 0.97).
+4. **고르기**: 라이브러리 pick은 shadow canvas 1픽셀이라 나중에 칠한 별이 이겨, 별 한가운데를 눌러도 다른 별이 잡혔다(72편, 줌 무관).
+
+### 8.2 규칙(근거)
+- **칸 폭** = 공평한 바닥(가용의 25% ÷ 칸 수, 상한 `MIN_SPAN` · `SECTOR_FLOOR_SHARE`) + 나머지는 편수 비례.
+- **인용 끌림은 칸 안 순서로만**(Sugiyama 1981 — 바리센터는 순서를 정한다): 끌린 각도로 정렬한 뒤 균등 자리 70% + 끌린 각도 30%(`SECTOR_RANK_MIX`). 칸 중심 기준으로 펼친 뒤 클램프한다(`wrapPi`).
+- **남은 겹침은 각도로만 민다**(`src/graph/star-spread.ts` — beeswarm · Misue 외 1995 Mental Map · Dwyer 외 2005 Fast Node Overlap Removal): 반지름(시간)·칸·각도 순서는 그대로, 코어 사이 틈 10단위(`SPREAD_GAP`, 기준 줌 0.76), 안 겹치는 별은 움직이지 않는다. 지평선과 무관하게 전체 눈금으로 계산한다.
+- **고르기 = 누른 자리에서 가장 가까운 별**(Grossman·Balakrishnan 2005 Bubble Cursor): 탭·클릭·호버 공통. 폴드는 손가락 폭 44px 안의 다른 별을 peek 시트 위 근처 줄에 최대 5개 보여 준다(`NEARBY_MAX` — Leaflet spiderfy·맵 앱 bottom sheet).
+- **태스크 이름**: 칸 폭이 넓어지며 이름 겹침이 26 → 42로 늘어 `placeLabels`로 넓은 칸부터 남긴다(74/98 표시). 폴드에서 시트를 닫으면 호버 표시도 닫는다.
+
+### 8.3 실측(개선 전 함수 대비, 폴드 줌 0.76, 틈 10)
+| 지표 | 개선 전 | 개선 |
+|---|---|---|
+| 27편 태스크 칸 폭 | 3.55° | 약 25° |
+| 코어가 겹치는 별 | 79 | 0 |
+| 가장 큰 무더기 | 23 | 없음 |
+| 10px 안의 쌍 | 198 | 0 |
+| 3배 확대에도 코어 겹침 | 37 | 0 |
+| 3배 확대 시 44px 안에 이웃이 있는 별 | 103 | 0 |
+| 한가운데를 눌러도 다른 별이 잡힘 | 72 | 0(가장 가까운 별, 칠한 순 기준이면 3) |
+| 인용선 길이 ÷ 무작위 쌍 거리 | 0.675 | 0.680 |
+
+완화 이동은 중앙 0, p90 3.4단위, 최대 27.2단위. 계산은 288편 약 25ms, 1152편 337ms. **감수할 점**: 앵커 부채꼴이 한 번 바뀐다(Agents 50→69°, Image generation 25→18°, Reinforcement Learning 50→34°, Reasoning 57→50°, Image Classification 57→54°, 잔여 110→124°, 중심 이동 최대 15°) · 같은 해 별이 많은 구역은 호를 따라 줄지어 보인다 · 폴드 첫 화면 44px 안 이웃은 234 → 227로 배치만으로 못 풀어 근처 줄로 대응한다. 칸 폭을 그대로 둔 대안은 코어 겹침 22가 남았고, 시간 축 평활은 효과가 작았다.
+
+### 8.4 시안 토글(정식화 때 지움)
+폴드 칩 `겹침 개선` · 데스크톱 컨트롤 창 `겹침 개선 ·켜짐/꺼짐` · `?spread=0`(끈 채로 열기). 재로드 없이 `anglePlan`만 다시 계산해 별이 새 자리로 움직인다. 지울 것: `src/graph/sector-legacy.ts`(개선 전 함수 그대로) · `spreadOn`·`spreadDefault`·`?spread=` · 토글 UI. 테스트: `tests/graph/star-spread.test.ts`.
+
+### 8.5 다음
+사용자가 폴드에서 고르면 정식화(토글 제거 · 전량 테스트 · master 병합 · 배포). 그 뒤 2단계: 군집·개념은 2D 미세 완화(코어 겹침 군집 111 → 0, 이동 중앙 1.3·p90 9.4·최대 23.1 / 개념 56/191 → 0, 중앙 2.2·p90 8.6·최대 15.3) · 출처는 레인 안 제약(56편, 시뮬레이션 전) · 스텁 29개는 지금 완화 대상 밖이라 따로 본다.
