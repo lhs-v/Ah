@@ -28,6 +28,9 @@ export const HOME_VIEW_FRAC = 0.6;
 export const CAM_K_MAX = 4;
 /** 구도를 맞출 때의 줌 상한 — 별이 몇 개 없어도 이 이상 들이대지 않는다(주변 하늘이 함께 보이게. 1.3은 별 하나짜리 질문이 빈 하늘에 떠 있었다). */
 export const CAM_COMPOSE_K_MAX = 1;
+/** 이미 다 보여도 맞춘 구도의 이 비율보다 작으면 옮겨 간다(큰 별자리가 줄여 놓은 줌에 다음 별자리가 작게 갇히지 않게) · 별 구도에서 이 각도(rad, 20°)보다 어긋나면 돌린다. */
+export const CAM_KEEP_RATIO = 0.7;
+export const CAM_ROT_KEEP = (20 * Math.PI) / 180;
 /** 줌 하한에서 원반 바깥 여백(화면 px) — 앵커 이름 자리. */
 export const CAM_FIT_MARGIN_PX = 90;
 /** 구도 영역 좌우 여백(화면 px) — 별 번짐이 가장자리에 잘리지 않게. */

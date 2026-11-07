@@ -20,10 +20,14 @@ export const REPLAY_TOTAL_MS = 18000;
 export const BG_ROT_RATE = ((0.8 * Math.PI) / 180) / 1000;
 /** 장면 회전(rad/ms) — 2°/min(유휴 IDLE 뒤 시작). */
 export const SCENE_ROT_RATE = ((2 * Math.PI) / 180) / 60000;
-/** 구도 카메라(지도 UX §9 — 시안): 별을 누르고 이만큼 머물면 구도를 맞춘다(이어서 누르는 동안 지도가 움직이지 않게) · 순회가 다음 별자리로 옮겨 가는 시간 ·
- *  경계 밖에서 돌아오는 시간 · 입장 뒤 첫 순회까지(그 뒤 유휴는 IDLE). */
+/** 구도 카메라(지도 UX §9 — 시안): 별을 누르고 이만큼 머물면 구도를 맞춘다(이어서 누르는 동안 지도가 움직이지 않게) ·
+ *  순회가 다음 별자리로 옮겨 가는 시간 = 경로 길이 비례(하한·상한 — 고정 2.4초는 멀리 갈 때 빨랐다, 사용자 폴드 피드백) ·
+ *  도는 비행은 반 바퀴 3초 빠르기 · 경계 밖에서 돌아오는 시간 · 입장 뒤 첫 순회까지(그 뒤 유휴는 IDLE). */
 export const CAM_DWELL_MS = 900;
-export const CAM_TOUR_MS = MOTION.LONG * 2;
+export const CAM_TOUR_MIN_MS = 2000;
+export const CAM_TOUR_MAX_MS = 5000;
+export const CAM_TOUR_MS_PER_SPAN = 2500;
+export const CAM_ROT_RAD_PER_MS = Math.PI / 3000;
 export const CAM_SNAP_MS = MOTION.SHORT;
 export const TOUR_ENTRY_IDLE_MS = 2000;
 /** 위성 공전 한 바퀴. (카메라 이동은 호 이동 LONG — 옛 직선 800ms 상수는 걷었다.) */
@@ -105,6 +109,8 @@ export function stepFade(f: StepFade, target: number, now: number, dur: number):
 
 /** 표준(움직임 전반) — Material standard. */
 export const EASE_STANDARD = cubicBezier(0.2, 0, 0, 1);
+/** 카메라 비행(지도 UX §9) — 처음과 끝이 모두 부드럽다. 표준 이징은 출발이 가장 빨라 먼 비행에서 화면이 튀었다. */
+export const EASE_CAMERA = (u: number): number => (1 - Math.cos(Math.PI * u)) / 2;
 /** 들어옴(감속). */
 export const EASE_OUT = cubicBezier(0, 0, 0, 1);
 /** 나감(가속). */

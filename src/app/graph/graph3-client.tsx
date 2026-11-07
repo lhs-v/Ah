@@ -20,7 +20,7 @@ import { nodeRadiusByCitations } from "@/graph/force-config";
 import { relaxAngles, starClearance, starsNear } from "@/graph/star-spread";
 import { buildSectorsLegacy, assignAnglesLegacy } from "@/graph/sector-legacy"; // 시안 비교용 — `겹침 개선`을 끈 쪽(새 배치를 고르면 지운다)
 import {
-  composeCamera, elasticCenter, flightOf, focusAngle, minZoomFor, panLimit, starsFit, uprightRot,
+  composeCamera, elasticCenter, flightOf, minZoomFor, panLimit, rotationMs, stayPut, uprightRot, zoomFlight,
   type BaseStar, type Camera, type ViewRect,
 } from "@/graph/camera-compose";
 import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants"; // 클라 안전 상수(§9 — DB 계층 무의존)
@@ -33,8 +33,8 @@ import {
 import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import {
   MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, TOUR_STEP_MIN_MS, TOUR_TICK_MS,
-  CAM_DWELL_MS, CAM_TOUR_MS, CAM_SNAP_MS, TOUR_ENTRY_IDLE_MS,
-  EASE_STANDARD, EASE_STANDARD_CSS, LONG_PRESS, stepFade, newStepFade, type StepFade,
+  CAM_DWELL_MS, CAM_TOUR_MIN_MS, CAM_TOUR_MAX_MS, CAM_TOUR_MS_PER_SPAN, CAM_ROT_RAD_PER_MS, CAM_SNAP_MS, TOUR_ENTRY_IDLE_MS,
+  EASE_CAMERA, EASE_STANDARD, EASE_STANDARD_CSS, LONG_PRESS, stepFade, newStepFade, type StepFade,
 } from "@/graph/motion";
 import { recentCiters, headingFrom, topShareOf } from "@/graph/comet-heading";
 import {
@@ -44,7 +44,7 @@ import {
 import { tourReducer, tourInit, tourOrder, tourTimes, tourLook } from "@/graph/tour";
 import {
   ZOOM_Z2, zoomStageOf, LABEL_TOP_PER_ANCHOR, HOME_VIEW_FRAC,
-  CAM_K_MAX, CAM_COMPOSE_K_MAX, CAM_FIT_MARGIN_PX, CAM_PAD_PX, CAM_PAN_VIEW_SHARE, LIGHT_SIZE_REF_ZOOM, lightSizeMul,
+  CAM_K_MAX, CAM_COMPOSE_K_MAX, CAM_KEEP_RATIO, CAM_ROT_KEEP, CAM_FIT_MARGIN_PX, CAM_PAD_PX, CAM_PAN_VIEW_SHARE, LIGHT_SIZE_REF_ZOOM, lightSizeMul,
   NEBULA_STAGE_ALPHA, NEBULA_ALPHA_MAX, NEBULA_GRID, NEBULA_SIGMA_FRAC, NEBULA_SAT_MUL, NEBULA_LIGHT_ADD,
   spikeThresholds, spikeTier,
   COMET_BREATH_AMP, COMET_BREATH_LONGS, COMET_ION_LEN_BASE, COMET_ION_LEN_SPEED, COMET_ION_ALPHA,
@@ -1887,9 +1887,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
 
   // ── 구도 카메라(지도 UX §9 — 시안) ──────────────────────────────────────────────────
   //   손으로 움직이는 자유는 남기고(줌 범위·고무줄 경계 안), 의미 있는 순간에는 카메라가 구도를 잡는다. 계보 모드 전용(장면각이 계보에만 있다).
-  //   - 별 탭: 선택은 즉시, 이어서 누르는 동안 지도는 그대로. CAM_DWELL_MS 머물면 그 별 + 직접 인용을 시트 위에 맞춘다(이미 다 보이면 그대로).
-  //     그 별 방향을 위로 돌려 대개 위 = 인용한 쪽(최근) · 아래 = 인용된 쪽. 닫으면 손대지 않은 경우 제자리로.
-  //   - 순회·고정: 그 질문의 별자리에 맞춘다. 초기 성도(별자리 없음)면 첫 구도로.
+  //   - 별 탭: 선택은 즉시, 이어서 누르는 동안 지도는 그대로. CAM_DWELL_MS 머물면 그 별 + 직접 인용을 시트 위에 맞춘다.
+  //     그 별 방향을 위로 돌려 대개 위 = 인용한 쪽(최근) · 아래 = 인용된 쪽. 다 보이고 크기·방향도 맞으면 그대로. 닫으면 손대지 않은 경우 제자리로.
+  //   - 순회·고정: 그 질문의 별자리에 맞춘다(장면각 그대로, 경로 길이에 비례한 시간). 다 보이고 충분히 크면 그대로. 초기 성도(별자리 없음)면 첫 구도로.
   //   - 손이 닿으면 비행·대기는 바로 멈춘다(손이 이긴다).
   const guided = guidedOn && mode === "geneology";
   const guidedRef = useRef(guided);
@@ -1899,6 +1899,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const composeSnapRef = useRef<Camera | null>(null); // 별 구도를 잡기 전 카메라(닫으면 돌아갈 자리)
   const composeSoonRef = useRef(false);  // 다음 선택은 머묾 없이 바로(검색·관계 항목·딥링크처럼 일부러 고른 경우)
   const entryPendingRef = useRef(!initialFocusId && !initialSessionId); // 입장 뒤 첫 순회를 앞당길지
+  const tourFlightMsRef = useRef(0);     // 지금 기록으로 옮겨 가는 비행 시간 — 그만큼 머묾을 늘린다
   // 별이 닿는 반지름(줌 하한·이동 경계의 기준).
   const rExt = useMemo(() => {
     let m = 0;
@@ -1930,28 +1931,42 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     const k = Number(fg?.zoom?.());
     return c && k ? { rot: reducedMotion ? 0 : sceneRotRef.current, k, cx: c.x, cy: c.y } : null;
   };
-  /** 카메라 비행 — 장면각·줌·중심을 함께. 움직임 줄이기면 즉시(장면각은 움직임 줄이기에서 쓰지 않는다). */
-  const flyCamera = (to: Camera, ms: number) => {
+  const applyCamera = (cam: Camera) => {
     const fg = fgRef.current;
-    if (!fg) return;
+    camBusyRef.current = true;
+    if (!reducedMotion) { sceneRotRef.current = cam.rot; sceneVelRef.current = 0; }
+    fg.centerAt(cam.cx, cam.cy, 0);
+    fg.zoom(cam.k, 0);
+  };
+  const runFlight = (path: (e: number) => Camera, ms: number, to: Camera) => {
     cancelAnimationFrame(camAnimRef.current);
-    const apply = (cam: Camera) => {
-      camBusyRef.current = true;
-      if (!reducedMotion) { sceneRotRef.current = cam.rot; sceneVelRef.current = 0; }
-      fg.centerAt(cam.cx, cam.cy, 0);
-      fg.zoom(cam.k, 0);
-    };
-    const from = currentCamera();
-    if (reducedMotion || ms <= 0 || !from) { apply(to); camBusyRef.current = false; return; }
-    const path = flightOf(from, to);
     const t0 = performance.now();
     const step = (now: number) => {
       const u = Math.min(1, (now - t0) / ms);
-      apply(path(EASE_STANDARD(u)));
+      applyCamera(path(EASE_CAMERA(u)));
       if (u < 1) camAnimRef.current = requestAnimationFrame(step);
       else { camBusyRef.current = false; limitFloorRef.current = Math.hypot(to.cx, to.cy); }
     };
     camAnimRef.current = requestAnimationFrame(step);
+  };
+  /** 도는 비행(별 구도·제자리·첫 구도) — 장면각·줌·중심을 함께, 도는 각도에 비례한 시간. 움직임 줄이기면 즉시(장면각은 움직임 줄이기에서 쓰지 않는다). 돌려준 값 = 걸리는 ms. */
+  const flyCamera = (to: Camera, minMs: number = MOTION.LONG): number => {
+    if (!fgRef.current) return 0;
+    const from = currentCamera();
+    if (reducedMotion || !from) { cancelAnimationFrame(camAnimRef.current); applyCamera(to); camBusyRef.current = false; return 0; }
+    const ms = rotationMs(from, to, CAM_ROT_RAD_PER_MS, minMs);
+    runFlight(flightOf(from, to), ms, to);
+    return ms;
+  };
+  /** 판 이동·줌 비행(별자리) — 장면각은 그대로, 멀면 잠깐 줄였다가 다시 키운다. 경로 길이에 비례한 시간. 돌려준 값 = 걸리는 ms. */
+  const flyZoom = (to: Camera): number => {
+    const size = canvasCssRef.current, from = currentCamera();
+    if (!fgRef.current || !size) return 0;
+    if (reducedMotion || !from) { cancelAnimationFrame(camAnimRef.current); applyCamera(to); camBusyRef.current = false; return 0; }
+    const f = zoomFlight(from, to, size);
+    const ms = Math.max(CAM_TOUR_MIN_MS, Math.min(CAM_TOUR_MAX_MS, f.span * CAM_TOUR_MS_PER_SPAN));
+    runFlight(f.at, ms, to);
+    return ms;
   };
   // 고무줄 경계(§9): d3-zoom은 손 제스처를 놓친 자리와 상관없이 "손가락 밑 그래프 점" 기준으로 변환을 새로 계산해 __zoom에 쓴다.
   //   그 쓰기를 가로채 경계 밖이면 눌러 준다 — 제스처 계산은 그대로, 끌수록 덜 따라오는 저항만 생긴다. 비행 중·구도 카메라 꺼짐이면 그대로 통과.
@@ -2019,24 +2034,30 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     if (!size || !self || stars.length < 2) return;
     const area = composeRect(touchLayout ? sheetHeight(sheetStage, window.innerHeight) : 0);
     const cur = currentCamera();
-    if (!area || !cur || starsFit(stars, cur, area.rect, size)) return;
+    if (!area || !cur) return;
+    const target = composeCamera(stars, reducedMotion ? cur.rot : uprightRot(self.baseAngle), area.rect, size, kMin, CAM_COMPOSE_K_MAX);
+    if (stayPut(stars, cur, target, area.rect, size, { keepRatio: CAM_KEEP_RATIO, rotTol: CAM_ROT_KEEP })) return;
     if (!composeSnapRef.current) composeSnapRef.current = cur;
-    flyCamera(composeCamera(stars, reducedMotion ? 0 : uprightRot(self.baseAngle), area.rect, size, kMin, CAM_COMPOSE_K_MAX), MOTION.LONG);
+    flyCamera(target);
   };
-  /** 별자리 구도 — 그 질문의 별 전부. 초기 성도(별자리 없음)면 첫 구도로. */
+  /** 별자리 구도 — 그 질문의 별 전부. 장면각은 그대로(순회 때 온 하늘이 도는 것이 가장 정신 사나웠다 — 별자리 사이 회전 중앙 87°·최대 163°). 초기 성도(별자리 없음)면 첫 구도로. */
   const composeSession = (session: LensSession) => {
     if (!tourLook(session.kind).drawStars) {
       const home = homeCamera();
-      if (home) flyCamera(home, CAM_TOUR_MS);
+      tourFlightMsRef.current = home ? flyCamera(home) : 0;
       return;
     }
     const size = canvasCssRef.current;
     const stars = baseStarsOf(session.paperIds);
     const area = composeRect(0);
     const cur = currentCamera();
-    if (!size || !area || !cur || stars.length === 0 || starsFit(stars, cur, area.rect, size)) return; // 이미 다 보이면 움직이지 않는다
-    flyCamera(composeCamera(stars, reducedMotion ? 0 : uprightRot(focusAngle(stars)), area.rect, size, kMin, CAM_COMPOSE_K_MAX), CAM_TOUR_MS);
-    if (!reducedMotion) shownAtRef.current = performance.now() + CAM_TOUR_MS / 2; // 선은 비행 중간부터 — 도착할 때 다 그려진다
+    tourFlightMsRef.current = 0;
+    if (!size || !area || !cur || stars.length === 0) return;
+    const target = composeCamera(stars, cur.rot, area.rect, size, kMin, CAM_COMPOSE_K_MAX);
+    if (stayPut(stars, cur, target, area.rect, size, { keepRatio: CAM_KEEP_RATIO, rotTol: Math.PI })) return;
+    const ms = flyZoom(target);
+    tourFlightMsRef.current = ms; // 비행만큼 머묾을 늘린다 — 도착한 뒤 보는 시간은 그대로
+    if (!reducedMotion) shownAtRef.current = performance.now() + Math.max(0, ms - mo.LONG); // 도착할 때 선이 다 그려지게
   };
   /** 경계 밖에서 손을 떼면 경계로 돌아온다(고무줄). */
   const snapBack = () => {
@@ -2046,7 +2067,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     const d = Math.hypot(cur.cx, cur.cy);
     if (d <= lim) return;
     const t = d > 0 ? lim / d : 0;
-    flyCamera({ ...cur, cx: cur.cx * t, cy: cur.cy * t }, CAM_SNAP_MS);
+    flyCamera({ ...cur, cx: cur.cx * t, cy: cur.cy * t }, CAM_SNAP_MS); // 장면각이 같으니 시간은 하한 그대로
   };
   /** `전체` — 선택·기록 줄을 거두고 첫 구도로. */
   const goHome = () => {
@@ -2056,7 +2077,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     setSelected(null);
     tourDispatch({ type: "empty" });
     const home = homeCamera();
-    if (home) flyCamera(home, MOTION.LONG);
+    if (home) flyCamera(home);
   };
   const toggleGuided = () => {
     window.clearTimeout(dwellTimerRef.current);
@@ -2105,7 +2126,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     if (selected) return;
     const snap = composeSnapRef.current;
     composeSnapRef.current = null;
-    if (guided && snap && !handMovedRef.current) flyCamera(snap, MOTION.LONG);
+    if (guided && snap && !handMovedRef.current) flyCamera(snap);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected]);
 
@@ -2481,7 +2502,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     if (lastPointerMsRef.current === 0) lastPointerMsRef.current = now; // 마운트 직후 — 유휴 시계를 지금부터
     // 구도 카메라(§9): 입장 뒤 첫 순회는 앞당긴다 — 최근 질문을 먼저 한 번 보이고 손에 넘긴다(Segel·Heer 마티니 글라스). 손이 닿으면 평소 유휴로.
     const idleMs = guided && entryPendingRef.current ? TOUR_ENTRY_IDLE_MS : tt.idle;
-    tourDispatch({ type: "tick", now, lastInput: lastPointerMsRef.current, order: tourSeq, blocked: tourBlocked, idleMs, dwellMs: tt.dwell, seeds: seedSids });
+    tourDispatch({ type: "tick", now, lastInput: lastPointerMsRef.current, order: tourSeq, blocked: tourBlocked, idleMs, dwellMs: tt.dwell + (guided ? tourFlightMsRef.current : 0), seeds: seedSids });
   }, [tourSeq, tourBlocked, tt.idle, tt.dwell, seedSids, guided]);
   useEffect(() => {
     tourTick(); // 막는 상태가 바뀌면 곧바로(도는 줄 거두기)

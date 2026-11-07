@@ -26,13 +26,6 @@ export function uprightRot(angle: number): number {
   return -Math.PI / 2 - angle;
 }
 
-/** 별들의 무게중심 방향(장면각 0 기준). */
-export function focusAngle(stars: readonly BaseStar[]): number {
-  let sx = 0, sy = 0;
-  for (const s of stars) { const p = rotated(s, 0); sx += p.x; sy += p.y; }
-  return Math.atan2(sy, sx);
-}
-
 /** 별들이 영역에 다 들어오는 카메라 — 장면각 rot에서 줌 = 영역 ÷ 별 범위(kMin~kMax로 자른다), 별 범위 가운데가 영역 가운데로. */
 export function composeCamera(stars: readonly BaseStar[], rot: number, rect: ViewRect, canvas: CanvasSize, kMin: number, kMax: number): Camera {
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
@@ -55,6 +48,48 @@ export function starsFit(stars: readonly BaseStar[], cam: Camera, rect: ViewRect
     const p = screenOf(s, cam, canvas);
     return p.x >= rect.left && p.x <= rect.right && p.y >= rect.top && p.y <= rect.bottom;
   });
+}
+
+/** 그대로 둘까 — 별이 전부 보이고, 맞춘 구도보다 많이 작지 않고(keepRatio), 방향도 크게 어긋나지 않으면(rotTol rad) 움직이지 않는다.
+ *  "다 보이면 그대로"만으로는 큰 별자리가 줄여 놓은 줌에 다음 별자리들이 작게 갇혔다. */
+export function stayPut(
+  stars: readonly BaseStar[], cur: Camera, target: Camera, rect: ViewRect, canvas: CanvasSize,
+  opts: { keepRatio: number; rotTol: number },
+): boolean {
+  return starsFit(stars, cur, rect, canvas) && cur.k >= target.k * opts.keepRatio && Math.abs(wrapPi(target.rot - cur.rot)) <= opts.rotTol;
+}
+
+/** 판 이동·줌 비행(van Wijk & Nuij 2003 — d3 interpolateZoom·Mapbox flyTo와 같은 경로, ρ = √2). 장면각은 그대로(from.rot).
+ *  멀면 줌을 잠깐 줄여 양쪽이 한 화면에 들게 하고, 가까우면 거의 줄이지 않는다. span = 경로 길이(화면 폭 기준) — 시간은 여기에 비례시킨다.
+ *  at(t): t는 0..1(이징은 호출측). */
+export function zoomFlight(from: Camera, to: Camera, canvas: CanvasSize): { at: (t: number) => Camera; span: number } {
+  const rho = Math.SQRT2, rho2 = 2, rho4 = 4;
+  const w0 = canvas.w / from.k, w1 = canvas.w / to.k;
+  const dx = to.cx - from.cx, dy = to.cy - from.cy, d2 = dx * dx + dy * dy;
+  const cam = (u: number, w: number): Camera => ({ rot: from.rot, k: canvas.w / w, cx: from.cx + u * dx, cy: from.cy + u * dy });
+  if (d2 < 1e-6) {
+    const S = Math.log(w1 / w0) / rho;
+    return { span: Math.abs(S), at: (t) => cam(t, w0 * Math.exp(rho * t * S)) };
+  }
+  const d1 = Math.sqrt(d2);
+  const b0 = (w1 * w1 - w0 * w0 + rho4 * d2) / (2 * w0 * rho2 * d1);
+  const b1 = (w1 * w1 - w0 * w0 - rho4 * d2) / (2 * w1 * rho2 * d1);
+  const r0 = Math.log(Math.sqrt(b0 * b0 + 1) - b0);
+  const r1 = Math.log(Math.sqrt(b1 * b1 + 1) - b1);
+  const S = (r1 - r0) / rho;
+  const coshR0 = Math.cosh(r0), sinhR0 = Math.sinh(r0);
+  return {
+    span: S,
+    at: (t) => {
+      const s = t * S;
+      return cam((w0 / (rho2 * d1)) * (coshR0 * Math.tanh(rho * s + r0) - sinhR0), (w0 * coshR0) / Math.cosh(rho * s + r0));
+    },
+  };
+}
+
+/** 도는 비행의 시간 — 도는 각도에 비례(speed rad/ms), 하한 minMs. */
+export function rotationMs(from: Camera, to: Camera, speed: number, minMs: number): number {
+  return Math.max(minMs, Math.abs(wrapPi(to.rot - from.rot)) / speed);
 }
 
 /** 줌 하한 — 원반(별이 닿는 반지름 rExt) 전체가 여백 margin을 남기고 짧은 변 안에 드는 줌. */

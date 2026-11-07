@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  composeCamera, elasticCenter, flightOf, focusAngle, minZoomFor, panLimit, rubberBand, screenOf, starsFit, uprightRot,
+  composeCamera, elasticCenter, flightOf, minZoomFor, panLimit, rotationMs, rubberBand, screenOf, starsFit, stayPut, uprightRot, zoomFlight,
   type BaseStar, type ViewRect,
 } from "@/graph/camera-compose";
 
@@ -27,7 +27,7 @@ describe("구도 맞춤", () => {
   });
 
   it("맞춘 별이 전부 영역 안에 들어온다", () => {
-    const cam = composeCamera(stars, uprightRot(focusAngle(stars)), rect, canvas, 0.3, 1.3);
+    const cam = composeCamera(stars, uprightRot(0.3), rect, canvas, 0.3, 1.3);
     for (const s of stars) expect(inRect(screenOf(s, cam, canvas), rect)).toBe(true);
     expect(starsFit(stars, cam, rect, canvas)).toBe(true);
   });
@@ -57,16 +57,6 @@ describe("구도 맞춤", () => {
     const cam = { rot: 0, k: 1, cx: 0, cy: 0 };
     expect(starsFit([{ angle: 0, radius: 100 }], cam, rect, canvas)).toBe(true);
     expect(starsFit([{ angle: 0, radius: 100 }, { angle: 0, radius: 800 }], cam, rect, canvas)).toBe(false);
-  });
-});
-
-describe("focusAngle", () => {
-  it("별들의 무게중심 방향", () => {
-    expect(focusAngle([{ angle: 0.1, radius: 100 }, { angle: 0.3, radius: 100 }])).toBeCloseTo(0.2, 6);
-  });
-  it("12시 이음매를 넘어도 평균이 맞다", () => {
-    const a = focusAngle([{ angle: Math.PI - 0.1, radius: 100 }, { angle: -Math.PI + 0.1, radius: 100 }]);
-    expect(Math.abs(Math.abs(a) - Math.PI)).toBeLessThan(1e-6);
   });
 });
 
@@ -106,6 +96,70 @@ describe("고무줄", () => {
     expect(e.y).toBeCloseTo(0, 6);
     expect(e.x).toBeGreaterThan(100);
     expect(e.x).toBeLessThan(300);
+  });
+});
+
+describe("stayPut — 그대로 둘까", () => {
+  const stars: BaseStar[] = [{ angle: 0, radius: 100 }, { angle: 0.2, radius: 120 }];
+  const target = composeCamera(stars, 0, rect, canvas, 0.3, 1);
+  const opts = { keepRatio: 0.7, rotTol: 0.35 };
+  it("다 보이고 충분히 크고 방향도 맞으면 그대로", () => {
+    expect(stayPut(stars, { rot: 0, k: 0.8, cx: 100, cy: 0 }, target, rect, canvas, opts)).toBe(true);
+  });
+  it("다 보여도 맞춘 구도보다 많이 작으면 움직인다 — 큰 별자리 뒤 축소에 갇히지 않게", () => {
+    expect(stayPut(stars, { rot: 0, k: 0.48, cx: 100, cy: 0 }, target, rect, canvas, opts)).toBe(false);
+  });
+  it("다 보여도 방향이 어긋나면 움직인다", () => {
+    const up = composeCamera(stars, uprightRot(0.1), rect, canvas, 0.3, 1);
+    expect(stayPut(stars, { rot: 0, k: up.k, cx: 100, cy: 0 }, up, rect, canvas, opts)).toBe(false);
+  });
+  it("안 보이는 별이 있으면 움직인다", () => {
+    expect(stayPut(stars, { rot: 0, k: 1, cx: 2000, cy: 0 }, target, rect, canvas, opts)).toBe(false);
+  });
+});
+
+describe("zoomFlight — 판 이동·줌 비행", () => {
+  const near = { rot: 0.4, k: 1, cx: 0, cy: 0 };
+  it("시작과 끝이 정확하고 장면각은 그대로", () => {
+    const to = { rot: 0.4, k: 0.6, cx: 900, cy: -300 };
+    const f = zoomFlight(near, to, canvas);
+    const a = f.at(0), b = f.at(1);
+    expect(a.cx).toBeCloseTo(0, 6); expect(a.cy).toBeCloseTo(0, 6); expect(a.k).toBeCloseTo(1, 6);
+    expect(b.cx).toBeCloseTo(900, 6); expect(b.cy).toBeCloseTo(-300, 6); expect(b.k).toBeCloseTo(0.6, 6);
+    expect(f.at(0.5).rot).toBe(0.4);
+  });
+  it("멀면 중간에 줌을 줄였다가 다시 키운다", () => {
+    const to = { rot: 0.4, k: 1, cx: 1600, cy: 0 };
+    expect(zoomFlight(near, to, canvas).at(0.5).k).toBeLessThan(0.8);
+  });
+  it("가까우면 거의 줄이지 않는다", () => {
+    const to = { rot: 0.4, k: 1, cx: 60, cy: 0 };
+    expect(zoomFlight(near, to, canvas).at(0.5).k).toBeGreaterThan(0.97);
+  });
+  it("경로 길이는 멀수록 길다", () => {
+    const span = (cx: number) => zoomFlight(near, { rot: 0.4, k: 1, cx, cy: 0 }, canvas).span;
+    expect(span(200)).toBeLessThan(span(800));
+    expect(span(800)).toBeLessThan(span(1600));
+  });
+  it("같은 자리에서 줌만 바꿔도 끝이 맞고 경로 길이가 양수다", () => {
+    const f = zoomFlight(near, { rot: 0.4, k: 2, cx: 0, cy: 0 }, canvas);
+    expect(f.at(1).k).toBeCloseTo(2, 6);
+    expect(f.span).toBeGreaterThan(0);
+  });
+  it("전혀 움직이지 않으면 경로 길이 0", () => {
+    expect(zoomFlight(near, near, canvas).span).toBeCloseTo(0, 6);
+  });
+});
+
+describe("rotationMs — 도는 비행의 시간", () => {
+  it("많이 돌수록 길고, 짧아도 하한은 지킨다", () => {
+    const at = (rot: number) => rotationMs({ rot: 0, k: 1, cx: 0, cy: 0 }, { rot, k: 1, cx: 0, cy: 0 }, Math.PI / 3000, 1200);
+    expect(at(0.1)).toBe(1200);
+    expect(at(Math.PI)).toBeCloseTo(3000, 6);
+    expect(at(Math.PI / 2)).toBeCloseTo(1500, 6);
+  });
+  it("짧은 쪽으로 잰다", () => {
+    expect(rotationMs({ rot: 3, k: 1, cx: 0, cy: 0 }, { rot: -3, k: 1, cx: 0, cy: 0 }, Math.PI / 3000, 100)).toBeLessThan(500);
   });
 });
 
