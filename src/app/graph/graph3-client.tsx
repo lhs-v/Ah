@@ -17,6 +17,8 @@ import {
 } from "@/graph/singularity";
 import { buildVenueLanes } from "@/graph/venue-lanes";
 import { nodeRadiusByCitations } from "@/graph/force-config";
+import { relaxAngles, starClearance, starsNear } from "@/graph/star-spread";
+import { buildSectorsLegacy, assignAnglesLegacy } from "@/graph/sector-legacy"; // 시안 비교용 — `겹침 개선`을 끈 쪽(새 배치를 고르면 지운다)
 import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants"; // 클라 안전 상수(§9 — DB 계층 무의존)
 import { buildVenueCard } from "@/insights/venue-card";
 import { loadProgress } from "@/viewer/reading-store";
@@ -55,7 +57,7 @@ import { nebulaTint, mixHex, coldestHue } from "@/graph/light-color";
 import { createStarSprites, drawLight, drawStar, scintillation } from "./star-render";
 import { drawSatellites, satInkOf } from "./satellite-render";
 import { drawCometTail, createCometSprites, createCometDustTrails } from "./comet-render";
-import { BottomSheet, type SheetStage } from "./bottom-sheet";
+import { BottomSheet, sheetHeight, type SheetStage } from "./bottom-sheet";
 import { authorLabel } from "@/graph/authors-format";
 import { LineageCard, type CardEntry } from "./lineage-card";
 import { VenueDetailCard, VenueSimpleCard } from "./venue-card";
@@ -70,7 +72,7 @@ import { parseEntityUrl } from "./entity-map-ui";
 import { cmpStr } from "@/lib/cmp";
 import { BTN, BTN_SM, GROUP_DIVIDER, PANEL, PANEL_INK, SEG_ON_BG, seg, toggle } from "./panel-style";
 import { apiCall } from "@/app/api-call";
-import { FS, FS_BADGE, GAP, ROW_BAR_ALPHA, GRAPH_TOUCH_MAX_W, GRAPH_COVER_MAX_W, GRAPH_CARD_W, TOUCH_TARGET, TABLE_ROW_H } from "@/app/home/home-scale";
+import { FS, FS_BADGE, GAP, ROW_BAR_ALPHA, GRAPH_TOUCH_MAX_W, GRAPH_COVER_MAX_W, GRAPH_CARD_W, TOUCH_TARGET, TABLE_ROW_H, SHEET_HANDLE_H } from "@/app/home/home-scale";
 
 /** "내 시간"(일지 2묶음) 렌즈가 없을 때 — 세션 0(그룹 자체를 그리지 않는다). */
 const EMPTY_LENS: JournalLens = { sessions: [] };
@@ -138,6 +140,8 @@ const COMET_DEMO_N = 6;
 const COMET_DEMO_NORM_STEP = 0.2;
 
 // ── 폴드 터치 레이아웃(지도 UX 스펙 §3 — 폭 600~959·터치 UA, 데스크톱 검수는 `?layout=touch`) ─────────────────────
+/** 폴드 근처 줄에 보이는 별 수 상한(겹침 개선 2026-11-07). */
+const NEARBY_MAX = 5;
 /** 칩 줄 높이(§3.2) — 표 행 + 요소 간격. 보이는 칩은 TABLE_ROW_H, 누르는 영역은 TOUCH_TARGET(줄 아래로 4px 넘친다 — 투명). */
 const CHIP_ROW_H = TABLE_ROW_H + GAP.inner;
 /** 칩 줄·검색 줄 배경 — `--bg` 알파 0.85, 블러 없음(§3.2). 지도가 비쳐 보인다. */
@@ -411,7 +415,7 @@ function paintSpiralEdge(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false }: {
+export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, spreadDefault = true }: {
   graph: Graph2; initialFocusId?: string; arrive?: boolean;
   /** 관측 일지 렌즈(일지 2묶음) — 서버가 loadJournal → toLens로 싣는다. 관측 기록 순회·별자리·질문 목록의 재료. */
   journal?: JournalLens;
@@ -422,6 +426,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   layoutTouch?: boolean;
   /** TODO(시연 제거): 인용 속도 실측이 생기면 삭제 — `?comets=demo`(지도 연출 4묶음 B) 별 혜성 시연. */
   cometsDemo?: boolean;
+  /** 시안 비교(2026-11-07 겹침 개선): 처음 켜 둘지 — `?spread=0`이면 끈 채로 연다. 화면의 `겹침 개선`으로 바로 바꾼다. 새 배치를 고르면 지운다. */
+  spreadDefault?: boolean;
 }) {
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
@@ -446,6 +452,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const [filterOpen, setFilterOpen] = useState(false);  // `필터` 칩 → 아래 시트(half)
   const [sheetStage, setSheetStage] = useState<SheetStage>("peek"); // 노드 시트 단계
   const [sheetFocus, setSheetFocus] = useState<"resources" | null>(null); // 위성 탭으로 연 peek = 자원 줄
+  // 겹침 개선(2026-11-07): 켜면 칸 폭 비례·끌림은 순서로·각도 미세 완화·가장 가까운 별 고르기. 끄면 이전 방식(시안 비교).
+  const [spreadOn, setSpreadOn] = useState(spreadDefault);
+  // 폴드: 방금 탭한 자리 근처의 별 — 가까운 순. 고른 별이 이 안에 있을 때만 근처 줄을 보인다(다른 경로로 고르면 자동으로 숨는다).
+  const [nearbyGroup, setNearbyGroup] = useState<string[]>([]);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null); // 마우스 호버의 가장 가까운 별 판정용
   const suppressTapRef = useRef(false); // 길게 누름 직후 따라오는 클릭(라이브러리 pointerup) 한 번 삼키기
   const pressRef = useRef<{ id: number; x: number; y: number; timer: number; moved: boolean; fired: boolean } | null>(null);
   const touchPointersRef = useRef(new Set<number>()); // 화면에 닿은 손가락(둘 이상 = 핀치 — 탭·길게 누름 아님)
@@ -583,7 +594,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
 
   // ── 고정 배치(§1.1): 섹터(CWC Area·Task) + 바리센트릭 족보 각도. useMemo 1회 계산·불변. ──
   // horizon 변화는 반지름만 바꾸므로 각도 계산(layout)은 graph에만 의존(전이 시 각도 안정 = 멘탈맵 보존).
-  const layout = useMemo(() => {
+  const anglePlan = useMemo(() => {
     // F-1 §6.6 ①: 레이아웃(섹터 폭·seriation·족보 각도)은 active 논문만으로 계산 — 지도는 "보이는 것들의
     //   관계" 공간. 내린(shelved)·미입장(pending_entry) 논문은 공간에서 빠져 자리를 재배분한다.
     //   mapStatus 변경으로 이 useMemo가 재계산되면 프레임 루프가 남은 노드를 400ms lerp로 새 배치에 이앙.
@@ -636,7 +647,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     const hasMisc = [...taskMap.values()].some((t) => t.areaName === RESIDUAL_ANCHOR.key);
     const areaOrder = hasMisc ? [...seriated, RESIDUAL_ANCHOR.key] : seriated;
     // 4) 섹터 배치
-    const { areas, tasks } = buildSectors(areaOrder, taskMap);
+    const { areas, tasks } = (spreadOn ? buildSectors : buildSectorsLegacy)(areaOrder, taskMap);
     // 5) 부모 맵(바리센트릭): load 인용의 조상(target 방향) — grade 가중. cites는 source=신→target=구.
     const parents = new Map<string, { id: string; grade: number }[]>();
     const paperIds = new Set(papers.map((p) => p.id));
@@ -651,8 +662,28 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     const angleNodes = papers.map((n) => ({
       id: n.id, taskSlug: taskOfNode.get(n.id) ?? MISC_TASK, year: n.t ?? maxYear, title: n.title,
     }));
-    const angles = assignAngles(angleNodes, parents, tasks);
+    const baseAngles = (spreadOn ? assignAngles : assignAnglesLegacy)(angleNodes, parents, tasks);
+    // 6-1) 남은 겹침만 각도로 민다(star-spread). 지평선을 옮겨도 각도가 그대로이게(전이 시 각도 안정) 항상 지평선 없는 반지름으로 잰다.
+    let angles = baseAngles;
+    if (spreadOn) {
+      const fullScale = makeRadialScale({ minYear, maxYear, horizon: minYear });
+      angles = relaxAngles(papers.flatMap((n) => {
+        const angle = baseAngles.get(n.id);
+        if (angle == null) return [];
+        return [{
+          id: n.id, angle,
+          radius: n.t != null ? fullScale.radius(n.t) : R_MAX,
+          clear: starClearance(nodeRadiusByCitations(n.citationCount, n.degree)),
+          sector: tasks.get(taskOfNode.get(n.id) ?? MISC_TASK),
+        }];
+      }));
+    }
 
+    return { papers, taskOfNode, areaByNode, areas, tasks, areaOrder, areaMeta, areaCounts, angles };
+  }, [graph, minYear, maxYear, spreadOn]);
+  const layout = useMemo(() => {
+    const { papers, taskOfNode, areaByNode, areas, tasks, areaOrder, areaMeta, areaCounts, angles } = anglePlan;
+    const areaOf = (id: string): string => areaByNode.get(id) ?? RESIDUAL_ANCHOR.key;
     // 7) 극좌표 확정: baseAngle·baseRadius. 무날짜 논문은 R_MAX(프런티어).
     const pos = new Map<string, { baseAngle: number; baseRadius: number; area: string; absorbed: boolean }>();
     for (const n of papers) {
@@ -688,7 +719,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     });
 
     return { pos, areas, tasks, areaOrder, areaMeta, areaCounts };
-  }, [graph, radial, maxYear]);
+  }, [graph, radial, anglePlan]);
   // 그룹 키(anchorId | 잔여) → 색·이름 조회(노드가 들고 온 anchorHue·anchorName). 섹터·칩·라벨·도넛이 소비.
   const areaHueOf = (key: string): string => layout.areaMeta.get(key)?.hue ?? RESIDUAL_ANCHOR.hue;
   const areaNameOf = (key: string): string => layout.areaMeta.get(key)?.name ?? RESIDUAL_ANCHOR.name;
@@ -785,6 +816,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       if (n.x != null && n.y != null) m.set(n.id, { x: n.x, y: n.y });
     }
     return m;
+  };
+  // 겹침 개선 켜고 끄기(시안 비교) — 재로드 없이 layout만 다시 계산하고, 별은 재배분 전이로 새 자리까지 움직인다.
+  const toggleSpread = () => {
+    redistributeRef.current = reducedMotion ? null : { start: performance.now(), from: snapshotPositions() };
+    setSpreadOn((v) => !v);
   };
   // 방출 도크(F-1 §6.6 ③, 07-16 캔버스 이전): 좌하단 "지도 밖"의 조용한 공간. 셸브=노드가 도크로
   //   방출(점 비행+테두리 펄스), 복원=도크에서 자기 링 자리로 재진입(entryFrom 주입 — 재배분 lerp 재사용).
@@ -2247,7 +2283,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       if (!n || n.x == null || n.y == null || hidden.has(id)) continue;
       ids.push(id); xs.push(n.x); ys.push(n.y);
     }
-    const key = `${c.sid}|${mode}|${ids.length}`;
+    const key = `${c.sid}|${mode}|${ids.length}|${spreadOn}`;
     const cached = mstRef.current;
     if (cached && cached.key === key) return cached;
     const tree = { key, ...constellationTree(ids, xs, ys) };
@@ -2728,19 +2764,19 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   useEffect(() => { if (touchLayout && statsOpen) setFilterOpen(false); }, [touchLayout, statsOpen]);
   // 폭이 데스크톱으로 돌아가면 터치 상태를 거둔다(창은 다시 왼쪽 컨트롤 창).
   useEffect(() => { if (!touchLayout) { setFilterOpen(false); setSearchOpen(false); } }, [touchLayout]);
-  /** 화면 좌표(캔버스 기준) 아래 별 — 히트 반경은 nodePointerAreaPaint와 같은 max(12, 반지름). 가장 가까운 것. */
-  const nodeAtScreen = (px: number, py: number): (G2Node & { x?: number; y?: number }) | null => {
-    const gp = fgRef.current?.screen2GraphCoords?.(px, py);
-    if (!gp) return null;
-    let best: (G2Node & { x?: number; y?: number }) | null = null;
-    let bestD = Infinity;
-    for (const n of renderData.nodes as (G2Node & { x?: number; y?: number })[]) {
-      if (n.x == null || n.y == null || absorbedHiddenRef.current.has(n.id)) continue;
-      const d = Math.hypot(n.x - gp.x, n.y - gp.y);
-      if (d <= Math.max(12, nodeRadiusByCitations(n.citationCount, n.degree)) && d < bestD) { best = n; bestD = d; }
-    }
-    return best;
+  /** 화면 좌표(캔버스 기준) 근처의 별 — 가까운 순. 닿는 거리 = 히트 반경(nodePointerAreaPaint와 같은 max(12, 반지름))과 minReachPx(화면 px) 중 큰 쪽. */
+  const starsAtScreen = (px: number, py: number, minReachPx = 0): (G2Node & { x?: number; y?: number })[] => {
+    const fg = fgRef.current;
+    const gp = fg?.screen2GraphCoords?.(px, py);
+    if (!gp) return [];
+    const k = Number(fg.zoom()) || 1;
+    return starsNear((renderData.nodes as (G2Node & { x?: number; y?: number })[]).flatMap((n) => {
+      if (n.x == null || n.y == null || absorbedHiddenRef.current.has(n.id)) return [];
+      const r = (mode === "venue" ? venuePos.get(n.id)?.r : undefined) ?? nodeRadiusByCitations(n.citationCount, n.degree);
+      return [{ id: n.id, x: n.x, y: n.y, reach: Math.max(12, r, minReachPx / k), node: n }];
+    }), gp.x, gp.y).map((s) => s.node);
   };
+  const nodeAtScreen = (px: number, py: number): (G2Node & { x?: number; y?: number }) | null => starsAtScreen(px, py)[0] ?? null;
   /** 화면 좌표 아래 위성(이번 프레임 satHitsRef) — 손가락 여유 TOUCH_TARGET/4(화면 px). 호스트 별 id. */
   const satAtScreen = (px: number, py: number): string | null => {
     const fg = fgRef.current;
@@ -2785,6 +2821,51 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       return;
     }
     if (selected) { setSheetStage("full"); setFilterOpen(false); }
+  };
+  /** 별 클릭·탭 공통 — 라이브러리 onNodeClick과 폴드 빈 곳 탭의 손가락 여유가 같이 쓴다. */
+  const tapStar = (hit: G2Node & { x?: number; y?: number }, ev?: MouseEvent) => {
+    // 겹침 개선: 라이브러리는 나중에 칠한 별을 준다 — 누른 자리에서 가장 가까운 별로 바꾼다(겹친 작은 별도 고를 수 있게).
+    const near = spreadOn && ev ? starsAtScreen(ev.offsetX, ev.offsetY, touchLayout ? TOUCH_TARGET / 2 : 0) : [];
+    const n = near[0] ?? hit;
+    if (absorbedHiddenRef.current.has(n.id)) return;
+    if (interactionLockedRef.current) return; // 모드 전이 중 상호작용 잠금(§1.6)
+    if (replaying) { setReplaying(false); return; } // 리플레이 중 클릭 = 스킵(§1.9)
+    markPointer();
+    // 폴드 터치 문법(§3.4): 길게 누름 뒤 클릭 삼킴 · 위성 탭(별 원 밖) · 탭 = 선택·점화·시트(+ 호버 티커) · 선택된 별 재탭은 닫지 않음.
+    //   두 번 탭(센터+확대)은 없앴다 — 첫 탭이 이미 선택·점화·시트라 묻혔다. 센터+Z2는 시트 머리 `이 별로 →`.
+    if (touchLayout) {
+      if (suppressTapRef.current) { suppressTapRef.current = false; return; }
+      if (ev && n.x != null && n.y != null) {
+        const sat = satAtScreen(ev.offsetX, ev.offsetY);
+        const gp = fgRef.current?.screen2GraphCoords?.(ev.offsetX, ev.offsetY);
+        if (sat && gp && Math.hypot(gp.x - n.x, gp.y - n.y) > nodeRadiusByCitations(n.citationCount, n.degree)) { openSatSheet(sat); return; }
+      }
+      setNearbyGroup(near.filter((s) => s.kind === "paper").map((s) => s.id));
+      setHoverId(n.id);
+      if (n.kind !== "stub") {
+        if (selected?.id === n.id) return; // 닫기 = 빈 곳 탭·아래로 끌기
+        setSheetFocus(null); setFilterOpen(false);
+      }
+    }
+    // (구 shift+클릭 비교는 07-17d 폐지.)
+    // 스텁(§1.7 Task 8): 카드 대신 간이 팝오버(제목·"코퍼스 밖"·[+수집]). 화면 좌표에 앵커.
+    if (n.kind === "stub") {
+      const sc = fgRef.current?.graph2ScreenCoords?.(n.x ?? 0, n.y ?? 0);
+      setStubPopover({ node: n, sx: sc?.x ?? 0, sy: sc?.y ?? 0 });
+      setCollectState("idle");
+      return;
+    }
+    // 점화 해제 UX(2026-07-15): 선택된 노드 재클릭 = 토글 해제(카드 닫힘). 다른 노드 클릭은 그 노드로 점화 전환.
+    if (selected?.id === n.id) { setSelected(null); return; }
+    setSelected(n);
+    setVenueSelKey(null); // 노드 카드 열면 레인 선택 해제(상호 배타, 07-19)
+  };
+  /** 근처 줄에서 고르기 — 이미 가까이 있는 별이라 카메라는 그대로다. */
+  const pickNearby = (id: string) => {
+    const n = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((x) => x.id === id);
+    if (!n) return;
+    markPointer();
+    setSelected(n); setVenueSelKey(null); setHoverId(id); setSheetFocus(null);
   };
   const onTouchDown = (e: React.PointerEvent<HTMLDivElement>) => {
     // 터치 레이아웃이면 마우스도 받는다(데스크톱 pane에서 ?layout=touch 검수 — 왼쪽 버튼 길게 누름 = 길게 누름).
@@ -2933,6 +3014,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         // 폴드 터치: 손가락 끌기는 호버가 아니다 — 길게 누름 취소 판정만(코어 팝오버는 탭으로 연다, onTouchEnd).
         if (touchLayout) onTouchMove(e);
         if (touchLayout && e.pointerType === "touch") return;
+        // 겹침 개선: 겹친 별 위를 지나갈 때도 포인터에 가장 가까운 별을 비춘다(라이브러리는 같은 별 위라 호버를 다시 내지 않는다).
+        lastPointerRef.current = { x: px, y: py };
+        if (spreadOn && !touchLayout && hoverId != null) {
+          const nearest = nodeAtScreen(px, py);
+          if (nearest && nearest.id !== hoverId) setHoverId(nearest.id);
+        }
         // 코어 호버 팝오버 판정: 코어 반경 내이고 흡수>0이면 표시.
         const rr = graphRadiusAt(e.clientX, e.clientY, rect);
         if (rr != null) {
@@ -3107,6 +3194,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             통계
           </button>
         </div>
+        {/* 시안 비교(2026-11-07): 겹침 개선 켜고 끄기 — 별이 새 자리까지 움직여 차이가 바로 보인다. 새 배치를 고르면 지운다. 폴드는 칩 줄에도 있다. */}
+        <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
+          <button onClick={toggleSpread} style={toggle(spreadOn)} title="별 배치와 고르기 — 끄면 이전 방식과 비교">
+            겹침 개선{spreadOn ? " ·켜짐" : " ·꺼짐"}
+          </button>
+        </div>
         {/* venue 전용: v2 흐름은 "레인 클릭 시만"이라 상시 흐름 토글 없음(§R5 — "전체 흐름" 폐지). */}
         {mode === "venue" && venueSelKey == null && (
           <div style={{ display: "flex", marginTop: 4, fontSize: FS_BADGE, color: "var(--muted)", lineHeight: 1.4 }}>
@@ -3206,6 +3299,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
                 질문{lensSession ? ` · ${KIND_GLYPH[lensSession.kind]}` : ""}
               </TouchChip>
             )}
+            <TouchChip on={spreadOn} label="겹침 개선 — 끄면 이전 방식과 비교" onClick={() => { markPointer(); toggleSpread(); }}>
+              겹침 개선
+            </TouchChip>
           </div>
           {searchOpen && (
             <div
@@ -3937,40 +4033,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           ctx.fillStyle = color;
           ctx.fill();
         }}
-        onNodeClick={(n: G2Node & { x?: number; y?: number }, ev?: MouseEvent) => {
-          if (absorbedHiddenRef.current.has(n.id)) return;
-          if (interactionLockedRef.current) return; // 모드 전이 중 상호작용 잠금(§1.6)
-          if (replaying) { setReplaying(false); return; } // 리플레이 중 클릭 = 스킵(§1.9)
+        onNodeClick={tapStar}
+        onNodeHover={(n: G2Node | null) => {
           markPointer();
-          // 폴드 터치 문법(§3.4): 길게 누름 뒤 클릭 삼킴 · 위성 탭(별 원 밖) · 탭 = 선택·점화·시트(+ 호버 티커) · 선택된 별 재탭은 닫지 않음.
-          //   두 번 탭(센터+확대)은 없앴다 — 첫 탭이 이미 선택·점화·시트라 묻혔다. 센터+Z2는 시트 머리 `이 별로 →`.
-          if (touchLayout) {
-            if (suppressTapRef.current) { suppressTapRef.current = false; return; }
-            if (ev && n.x != null && n.y != null) {
-              const sat = satAtScreen(ev.offsetX, ev.offsetY);
-              const gp = fgRef.current?.screen2GraphCoords?.(ev.offsetX, ev.offsetY);
-              if (sat && gp && Math.hypot(gp.x - n.x, gp.y - n.y) > nodeRadiusByCitations(n.citationCount, n.degree)) { openSatSheet(sat); return; }
-            }
-            setHoverId(n.id);
-            if (n.kind !== "stub") {
-              if (selected?.id === n.id) return; // 닫기 = 빈 곳 탭·아래로 끌기
-              setSheetFocus(null); setFilterOpen(false);
-            }
-          }
-          // (구 shift+클릭 비교는 07-17d 폐지.)
-          // 스텁(§1.7 Task 8): 카드 대신 간이 팝오버(제목·"코퍼스 밖"·[+수집]). 화면 좌표에 앵커.
-          if (n.kind === "stub") {
-            const sc = fgRef.current?.graph2ScreenCoords?.(n.x ?? 0, n.y ?? 0);
-            setStubPopover({ node: n, sx: sc?.x ?? 0, sy: sc?.y ?? 0 });
-            setCollectState("idle");
-            return;
-          }
-          // 점화 해제 UX(2026-07-15): 선택된 노드 재클릭 = 토글 해제(카드 닫힘). 다른 노드 클릭은 그 노드로 점화 전환.
-          if (selected?.id === n.id) { setSelected(null); return; }
-          setSelected(n);
-          setVenueSelKey(null); // 노드 카드 열면 레인 선택 해제(상호 배타, 07-19)
+          if (touchLayout) return; // 폴드: 호버 = 탭(onNodeClick·빈 곳 탭이 연다·닫는다)
+          // 겹침 개선: 겹친 별 위에서는 포인터에 가장 가까운 별을 비춘다(라이브러리는 나중에 칠한 별을 준다).
+          const p = lastPointerRef.current;
+          const h = (spreadOn && n && p ? nodeAtScreen(p.x, p.y) : null) ?? n;
+          setHoverId(h && !absorbedHiddenRef.current.has(h.id) ? h.id : null); // §3.5 호버 0악장 — 흡수 노드 제외
         }}
-        onNodeHover={(n: G2Node | null) => { markPointer(); if (touchLayout) return; /* 폴드: 호버 = 탭(onNodeClick·빈 곳 탭이 연다·닫는다) */ setHoverId(n && !absorbedHiddenRef.current.has(n.id) ? n.id : null); }} // §3.5 호버 0악장 — 흡수 노드 제외
         // 노드 드래그 폐지(2026-07-15): 각도=바리센트릭 족보 정보(§1)라 드래그(구 링 슬라이드·baseAngle 영속)는
         //   정보를 파괴한다. 라이브러리 드래그 자체를 끈다 — 위치=정보 고정, 움직임=전이만.
         enableNodeDrag={false}
@@ -3985,6 +4056,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             const sat = satAtScreen(ev.offsetX, ev.offsetY);
             if (sat) { openSatSheet(sat); return; }
             if (filterOpen) { setFilterOpen(false); return; }
+            // 겹침 개선: 손가락 여유(TOUCH_TARGET/2) 안에 별이 있으면 빈 곳이 아니라 그 별을 누른 것이다.
+            if (spreadOn) {
+              const near = starsAtScreen(ev.offsetX, ev.offsetY, TOUCH_TARGET / 2)[0];
+              if (near) { tapStar(near, ev); return; }
+            }
           }
           if (stubPopover) setStubPopover(null); // 배경 클릭 = 스텁 팝오버 닫기
           // 점화 해제 UX(2026-07-15): 점화 중이면 배경 클릭 = 해제(카드 닫힘). 이때 Area 격리 판정은 스킵
@@ -4277,6 +4353,32 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           {card}
         </BottomSheet>
       ) : card; })()}
+      {/* 폴드 근처 줄(2026-11-07 겹침 개선): 첫 화면에서는 손가락 안에 별이 여럿 들 수 있다 — 탭한 자리 근처의 다른 별을 시트 바로 위에서 고른다.
+          시트 손잡이의 투명 누름 띠 위에 놓는다. peek에서만(시트가 올라오면 지도가 가려져 뜻이 없다). */}
+      {touchLayout && selected && !filterOpen && sheetStage === "peek" && nearbyGroup.includes(selected.id) && nearbyGroup.length > 1 && (
+        <div
+          role="toolbar"
+          aria-label="탭한 자리 근처의 별"
+          style={{
+            position: "absolute", zIndex: 4, left: 0, right: 0, bottom: sheetHeight("peek", 0) + TOUCH_TARGET - SHEET_HANDLE_H, height: TOUCH_TARGET,
+            boxSizing: "border-box", display: "flex", alignItems: "flex-start", gap: GAP.inner, padding: `0 ${GAP.inner}px`,
+            overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none", pointerEvents: "none",
+          }}
+        >
+          <span
+            style={{
+              flex: "0 0 auto", height: TABLE_ROW_H, marginTop: GAP.inner / 2, padding: `0 ${GAP.inner}px`, display: "flex", alignItems: "center",
+              fontSize: FS_BADGE, color: "var(--muted)", background: CHIP_ROW_BG, borderRadius: 6, whiteSpace: "nowrap",
+            }}
+          >
+            근처
+          </span>
+          {nearbyGroup.filter((id) => id !== selected.id).slice(0, NEARBY_MAX).map((id) => {
+            const n = graph.nodes.find((x) => x.id === id);
+            return n ? <TouchChip key={id} on={false} label={n.title} onClick={() => pickNearby(id)}>{n.alias || n.title}</TouchChip> : null;
+          })}
+        </div>
+      )}
       {/* 출처 인사이트 카드(§Task 6 재작성): venue 모드에서 레인 클릭 → 출처 집계 셸(venue-card.tsx). */}
       {mode === "venue" && venueCard && (
         <VenueDetailCard card={venueCard} onClose={() => setVenueSelKey(null)}
