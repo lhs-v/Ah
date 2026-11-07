@@ -14,7 +14,7 @@ import {
   COMET_CORE_MUL, COMET_FRONT_WHITE, COMET_WAKE_LEN, COMET_WAKE_W, COMET_WAKE_ALPHA, COMET_WAKE_WHITE,
   COMET_WAKE_SPRITE_W, COMET_WAKE_SPRITE_H, COMET_WAKE_BLUR_PX, COMET_KNOT_R,
   COMET_DUST_ALPHA, COMET_DUST_WHITE, COMET_DUST_TRAIL_N, COMET_DUST_LINE_W,
-  smearDots, smearScale,
+  smearDots, smearScale, lightSizeMul,
 } from "@/graph/fx-scale";
 import { cometFlow, cometKnots, cometDustCount, cometDust } from "@/graph/comet-geom";
 import { towardWhite } from "@/graph/light-color";
@@ -111,6 +111,8 @@ export type CometTailParams = {
   now: number; reduced: boolean; seed: number; drift: { dx: number; dy: number }; dpr: number;
   /** 혜성 별 id(먼지 궤적 버퍼 키) · 앵커 hue(자취·먼지 색 — 같은 hue의 변주). */
   id: string; hue: string;
+  /** 별 크기 기준 줌(구도 카메라 §9 — star-render sizeRef와 같은 값). 없으면 지금 줌 기준. */
+  sizeRef?: number | null;
 };
 
 /** 혜성 꼬리 하나 — 번짐 꼬리 → 자취(wake) → 매듭 → 스쳐 가는 먼지(자기 궤적 선). 전부 lighter, 전부 ctx에 직접.
@@ -122,8 +124,10 @@ export function drawCometTail(
   const G = ctx.getTransform(); // 그래프 → device(먼지 궤적은 그래프 좌표로 저장)
   const Gi = G.inverse();
   const co = Math.cos(ang), si = Math.sin(ang);
-  const r3 = p.rW * LIGHT_OUTER_R * p.toDev; // ③ 반경(device px)
-  const core = Math.min(p.rW * LIGHT_CORE_R * p.toDev, LIGHT_CORE_MAX_PX * p.dpr) * COMET_CORE_MUL; // ① 코어 반경(device px)
+  const gs = p.toDev / p.dpr; // 줌
+  const size = p.sizeRef ? lightSizeMul(gs, p.sizeRef) : 1;
+  const r3 = p.rW * size * LIGHT_OUTER_R * p.toDev; // ③ 반경(device px)
+  const core = Math.min(p.rW * LIGHT_CORE_R, LIGHT_CORE_MAX_PX / (p.sizeRef ?? gs)) * size * p.toDev * COMET_CORE_MUL; // ① 코어 반경(device px) — star-render와 같은 규칙
   const flow = cometFlow(p.now, p.seed, p.reduced);
   const P = LIGHT_SPRITE_PX;
   // 번짐 점(smearDots — 흐름·페이드인·머리 밝힘). 머리 겹침 합 ≤ CAP 계수는 정지 배치로 재서 출렁이지 않게.

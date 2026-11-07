@@ -23,6 +23,24 @@ export const LABEL_TOP_PER_ANCHOR = 3;
 /** 첫 카메라 — 서재 밀도 중심에서 전체 반지름(R_MAX)의 이 비율이 화면 짧은 변 반에 들어오는 줌(원 끝이 화면 밖 — 경계는 vignette). */
 export const HOME_VIEW_FRAC = 0.6;
 
+// ── 구도 카메라(§9 — 시안, 켜고 끄며 비교 중) ──────────────────────────────────────
+/** 손 줌 상한. 하한은 캔버스·별 범위에서 계산한다(camera-compose minZoomFor). */
+export const CAM_K_MAX = 4;
+/** 구도를 맞출 때의 줌 상한 — 별이 몇 개 없어도 이 이상 들이대지 않는다(주변 하늘이 함께 보이게. 1.3은 별 하나짜리 질문이 빈 하늘에 떠 있었다). */
+export const CAM_COMPOSE_K_MAX = 1;
+/** 줌 하한에서 원반 바깥 여백(화면 px) — 앵커 이름 자리. */
+export const CAM_FIT_MARGIN_PX = 90;
+/** 구도 영역 좌우 여백(화면 px) — 별 번짐이 가장자리에 잘리지 않게. */
+export const CAM_PAD_PX = 48;
+/** 이동 경계 — 화면 가운데가 코어에서 떨어질 수 있는 거리를 정하는 화면 짧은 변 몫(camera-compose panLimit). */
+export const CAM_PAN_VIEW_SHARE = 0.6;
+/** 별 크기 기준 줌(폴드 첫 화면 줌) — 이보다 확대하면 별·번짐이 더 커지지 않고 별 사이만 벌어진다. 이보다 축소하면 코어까지 지도와 같은 비율로 준다. */
+export const LIGHT_SIZE_REF_ZOOM = 0.76;
+/** 기준 줌 ref 위에서 별 크기를 화면에 묶는 배율(그래프 단위 반지름에 곱한다). */
+export function lightSizeMul(gs: number, ref: number): number {
+  return Math.min(1, ref / gs);
+}
+
 // ── 성운(§2) ────────────────────────────────────────────────────────────────────
 // 혜성 2묶음 E(사용자 2026-10-23 "성운은 뜻은 알겠는데 시각적으로 잘 안 보인다"): 알파 상한 0.12 → 0.25 · σ 0.035 → 0.06 · Z1 단계 0.3 → 0.4,
 //   색은 앵커 hue 그대로가 아니라 같은 hue의 채도를 낮추고 밝힌 변주(별과 구분 — 새 색 아님, light-color.ts nebulaTint).

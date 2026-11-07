@@ -1,0 +1,99 @@
+/**
+ * 구도 카메라 계산(지도 UX 스펙 §9 — 시안, 켜고 끄며 비교 중) — 순수 모듈(DB·react 무의존, `"use client"` 없음).
+ *
+ * 카메라 = 장면각 rot + 줌 k + 그래프 좌표의 화면 가운데 (cx, cy). 별 위치는 극좌표(장면각 0 기준)로 받아 돌린다.
+ * 화면 좌표(캔버스 CSS px) = 캔버스 가운데 + k × (돌린 별 − (cx, cy)).
+ */
+import { wrapPi } from "@/graph/singularity";
+
+/** 장면각 0 기준 극좌표 — layout.pos의 baseAngle·baseRadius. */
+export type BaseStar = { angle: number; radius: number };
+/** 별을 맞춰 넣을 화면 영역(캔버스 CSS px) — 칩 줄·기록 줄·시트를 뺀 자리. */
+export type ViewRect = { left: number; top: number; right: number; bottom: number };
+export type Camera = { rot: number; k: number; cx: number; cy: number };
+export type CanvasSize = { w: number; h: number };
+
+const rotated = (s: BaseStar, rot: number) => ({ x: s.radius * Math.cos(s.angle + rot), y: s.radius * Math.sin(s.angle + rot) });
+
+/** 별의 화면 좌표(캔버스 CSS px). */
+export function screenOf(s: BaseStar, cam: Camera, canvas: CanvasSize): { x: number; y: number } {
+  const p = rotated(s, cam.rot);
+  return { x: canvas.w / 2 + cam.k * (p.x - cam.cx), y: canvas.h / 2 + cam.k * (p.y - cam.cy) };
+}
+
+/** 이 방향이 화면 위(바깥 = 위, 시간이 위로 흐른다)로 오는 장면각. */
+export function uprightRot(angle: number): number {
+  return -Math.PI / 2 - angle;
+}
+
+/** 별들의 무게중심 방향(장면각 0 기준). */
+export function focusAngle(stars: readonly BaseStar[]): number {
+  let sx = 0, sy = 0;
+  for (const s of stars) { const p = rotated(s, 0); sx += p.x; sy += p.y; }
+  return Math.atan2(sy, sx);
+}
+
+/** 별들이 영역에 다 들어오는 카메라 — 장면각 rot에서 줌 = 영역 ÷ 별 범위(kMin~kMax로 자른다), 별 범위 가운데가 영역 가운데로. */
+export function composeCamera(stars: readonly BaseStar[], rot: number, rect: ViewRect, canvas: CanvasSize, kMin: number, kMax: number): Camera {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const s of stars) {
+    const p = rotated(s, rot);
+    x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
+    y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+  }
+  const rw = rect.right - rect.left, rh = rect.bottom - rect.top;
+  const fit = Math.min(rw / Math.max(1e-6, x1 - x0), rh / Math.max(1e-6, y1 - y0));
+  const k = Math.max(kMin, Math.min(kMax, fit));
+  const midX = (x0 + x1) / 2, midY = (y0 + y1) / 2;
+  const rectMidX = (rect.left + rect.right) / 2, rectMidY = (rect.top + rect.bottom) / 2;
+  return { rot, k, cx: midX - (rectMidX - canvas.w / 2) / k, cy: midY - (rectMidY - canvas.h / 2) / k };
+}
+
+/** 이 카메라로 별이 전부 영역 안에 보이는가. */
+export function starsFit(stars: readonly BaseStar[], cam: Camera, rect: ViewRect, canvas: CanvasSize): boolean {
+  return stars.every((s) => {
+    const p = screenOf(s, cam, canvas);
+    return p.x >= rect.left && p.x <= rect.right && p.y >= rect.top && p.y <= rect.bottom;
+  });
+}
+
+/** 줌 하한 — 원반(별이 닿는 반지름 rExt) 전체가 여백 margin을 남기고 짧은 변 안에 드는 줌. */
+export function minZoomFor(canvas: CanvasSize, rExt: number, margin: number): number {
+  const short = Math.min(canvas.w, canvas.h) / 2;
+  return Math.max(short - margin, short * 0.25) / Math.max(1, rExt);
+}
+
+/** 화면 가운데가 코어에서 떨어질 수 있는 거리(그래프 단위) — 별이 닿는 반지름에서 화면 짧은 변 반의 share만큼 안쪽.
+ *  넘어서면 고무줄. 끝까지 끌어도 가장자리 별이 화면에 남고, 확대할수록 넓어진다. */
+export function panLimit(k: number, canvas: CanvasSize, rExt: number, share: number): number {
+  return Math.max(0, rExt - (Math.min(canvas.w, canvas.h) / 2 / k) * share);
+}
+
+/** 고무줄 — 넘은 거리 over를 dim 아래로 눌러 준다(iOS 스크롤의 x·c·d/(d + c·x) 꼴). */
+export function rubberBand(over: number, dim: number): number {
+  const c = 0.55;
+  return (1 - 1 / ((over * c) / dim + 1)) * dim;
+}
+
+/** 경계 limit 안이면 null, 밖이면 고무줄을 건 중심. dim = 고무줄이 늘어나는 상한(그래프 단위). */
+export function elasticCenter(cx: number, cy: number, limit: number, dim: number): { x: number; y: number } | null {
+  const d = Math.hypot(cx, cy);
+  if (d <= limit) return null;
+  const r = limit + rubberBand(d - limit, dim);
+  return { x: (cx / d) * r, y: (cy / d) * r };
+}
+
+/** 카메라 비행 — 이징 값 e(0..1) → 그때의 카메라. 장면각은 짧은 쪽, 줌은 로그 보간, 도착 화면 가운데에 올 점이 지금 화면 자리에서 가운데로 곧게 간다
+ *  (돌면서 옮겨도 그 점을 놓치지 않는다). 장면각은 누적값이라 끝 값이 to.rot와 2π 배수만큼 다를 수 있다. */
+export function flightOf(from: Camera, to: Camera): (e: number) => Camera {
+  const dRot = wrapPi(to.rot - from.rot);
+  const pr = Math.hypot(to.cx, to.cy);
+  const pa = Math.atan2(to.cy, to.cx) - to.rot;
+  const sx0 = (pr * Math.cos(pa + from.rot) - from.cx) * from.k;
+  const sy0 = (pr * Math.sin(pa + from.rot) - from.cy) * from.k;
+  return (e) => {
+    const rot = from.rot + dRot * e;
+    const k = from.k * Math.pow(to.k / from.k, e);
+    return { rot, k, cx: pr * Math.cos(pa + rot) - (sx0 * (1 - e)) / k, cy: pr * Math.sin(pa + rot) - (sy0 * (1 - e)) / k };
+  };
+}

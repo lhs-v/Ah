@@ -19,6 +19,10 @@ import { buildVenueLanes } from "@/graph/venue-lanes";
 import { nodeRadiusByCitations } from "@/graph/force-config";
 import { relaxAngles, starClearance, starsNear } from "@/graph/star-spread";
 import { buildSectorsLegacy, assignAnglesLegacy } from "@/graph/sector-legacy"; // 시안 비교용 — `겹침 개선`을 끈 쪽(새 배치를 고르면 지운다)
+import {
+  composeCamera, elasticCenter, flightOf, focusAngle, minZoomFor, panLimit, starsFit, uprightRot,
+  type BaseStar, type Camera, type ViewRect,
+} from "@/graph/camera-compose";
 import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants"; // 클라 안전 상수(§9 — DB 계층 무의존)
 import { buildVenueCard } from "@/insights/venue-card";
 import { loadProgress } from "@/viewer/reading-store";
@@ -29,6 +33,7 @@ import {
 import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import {
   MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, TOUR_STEP_MIN_MS, TOUR_TICK_MS,
+  CAM_DWELL_MS, CAM_TOUR_MS, CAM_SNAP_MS, TOUR_ENTRY_IDLE_MS,
   EASE_STANDARD, EASE_STANDARD_CSS, LONG_PRESS, stepFade, newStepFade, type StepFade,
 } from "@/graph/motion";
 import { recentCiters, headingFrom, topShareOf } from "@/graph/comet-heading";
@@ -39,6 +44,7 @@ import {
 import { tourReducer, tourInit, tourOrder, tourTimes, tourLook } from "@/graph/tour";
 import {
   ZOOM_Z2, zoomStageOf, LABEL_TOP_PER_ANCHOR, HOME_VIEW_FRAC,
+  CAM_K_MAX, CAM_COMPOSE_K_MAX, CAM_FIT_MARGIN_PX, CAM_PAD_PX, CAM_PAN_VIEW_SHARE, LIGHT_SIZE_REF_ZOOM, lightSizeMul,
   NEBULA_STAGE_ALPHA, NEBULA_ALPHA_MAX, NEBULA_GRID, NEBULA_SIGMA_FRAC, NEBULA_SAT_MUL, NEBULA_LIGHT_ADD,
   spikeThresholds, spikeTier,
   COMET_BREATH_AMP, COMET_BREATH_LONGS, COMET_ION_LEN_BASE, COMET_ION_LEN_SPEED, COMET_ION_ALPHA,
@@ -415,7 +421,7 @@ function paintSpiralEdge(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, spreadDefault = true }: {
+export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, spreadDefault = true, guidedDefault = true }: {
   graph: Graph2; initialFocusId?: string; arrive?: boolean;
   /** 관측 일지 렌즈(일지 2묶음) — 서버가 loadJournal → toLens로 싣는다. 관측 기록 순회·별자리·질문 목록의 재료. */
   journal?: JournalLens;
@@ -428,6 +434,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   cometsDemo?: boolean;
   /** 시안 비교(2026-11-07 겹침 개선): 처음 켜 둘지 — `?spread=0`이면 끈 채로 연다. 화면의 `겹침 개선`으로 바로 바꾼다. 새 배치를 고르면 지운다. */
   spreadDefault?: boolean;
+  /** 시안 비교(지도 UX §9 구도 카메라): 처음 켜 둘지 — `?cam=0`이면 끈 채로 연다. 화면의 `구도`로 바로 바꾼다. 정식이 되면 지운다. */
+  guidedDefault?: boolean;
 }) {
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
@@ -454,6 +462,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const [sheetFocus, setSheetFocus] = useState<"resources" | null>(null); // 위성 탭으로 연 peek = 자원 줄
   // 겹침 개선(2026-11-07): 켜면 칸 폭 비례·끌림은 순서로·각도 미세 완화·가장 가까운 별 고르기. 끄면 이전 방식(시안 비교).
   const [spreadOn, setSpreadOn] = useState(spreadDefault);
+  // 구도 카메라(지도 UX §9 — 시안): 켜면 줌 범위·고무줄 경계 · 머물면 구도 · 별자리 구도 · 관심 기준 인용선 · 별 크기 고정. 끄면 지금 방식.
+  const [guidedOn, setGuidedOn] = useState(guidedDefault);
+  const [canvasSize, setCanvasSize] = useState<{ w: number; h: number } | null>(null); // 줌 하한 계산용 — post 층이 크기가 바뀔 때만 적는다
   // 폴드: 방금 탭한 자리 근처의 별 — 가까운 순. 고른 별이 이 안에 있을 때만 근처 줄을 보인다(다른 경로로 고르면 자동으로 숨는다).
   const [nearbyGroup, setNearbyGroup] = useState<string[]>([]);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null); // 마우스 호버의 가장 가까운 별 판정용
@@ -1843,6 +1854,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // 카메라 한 번 옮기기(§4.2 카메라) — 현재 → 목표를 직선이 아니라 살짝 바깥(원점 반대쪽)으로 휜 2차 베지어로, LONG·EASE_STANDARD,
   //   줌은 로그 보간. 움직임 줄이기 = 즉시(이동 자체는 유지).
   const camAnimRef = useRef(0);
+  const camBusyRef = useRef(false); // 카메라 비행 중 — onZoom이 손으로 치지 않게, 고무줄이 끼어들지 않게
   const cameraTo = (x: number, y: number, k: number) => {
     const fg = fgRef.current;
     if (!fg) return;
@@ -1864,12 +1876,238 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     const step = (now: number) => {
       const u = Math.min(1, (now - t0) / MOTION.LONG);
       const e = EASE_STANDARD(u);
+      camBusyRef.current = true;
       fg.centerAt(bezier2(c0.x, cx, x, e), bezier2(c0.y, cy, y, e), 0);
       fg.zoom(k0 * Math.pow(k / k0, e), 0);
       if (u < 1) camAnimRef.current = requestAnimationFrame(step);
+      else camBusyRef.current = false;
     };
     camAnimRef.current = requestAnimationFrame(step);
   };
+
+  // ── 구도 카메라(지도 UX §9 — 시안) ──────────────────────────────────────────────────
+  //   손으로 움직이는 자유는 남기고(줌 범위·고무줄 경계 안), 의미 있는 순간에는 카메라가 구도를 잡는다. 계보 모드 전용(장면각이 계보에만 있다).
+  //   - 별 탭: 선택은 즉시, 이어서 누르는 동안 지도는 그대로. CAM_DWELL_MS 머물면 그 별 + 직접 인용을 시트 위에 맞춘다(이미 다 보이면 그대로).
+  //     그 별 방향을 위로 돌려 대개 위 = 인용한 쪽(최근) · 아래 = 인용된 쪽. 닫으면 손대지 않은 경우 제자리로.
+  //   - 순회·고정: 그 질문의 별자리에 맞춘다. 초기 성도(별자리 없음)면 첫 구도로.
+  //   - 손이 닿으면 비행·대기는 바로 멈춘다(손이 이긴다).
+  const guided = guidedOn && mode === "geneology";
+  const guidedRef = useRef(guided);
+  guidedRef.current = guided;
+  const dwellTimerRef = useRef<number | undefined>(undefined);
+  const handMovedRef = useRef(false);    // 마지막 구도 뒤 손으로 움직였나 — 닫을 때 제자리로 돌아갈지
+  const composeSnapRef = useRef<Camera | null>(null); // 별 구도를 잡기 전 카메라(닫으면 돌아갈 자리)
+  const composeSoonRef = useRef(false);  // 다음 선택은 머묾 없이 바로(검색·관계 항목·딥링크처럼 일부러 고른 경우)
+  const entryPendingRef = useRef(!initialFocusId && !initialSessionId); // 입장 뒤 첫 순회를 앞당길지
+  // 별이 닿는 반지름(줌 하한·이동 경계의 기준).
+  const rExt = useMemo(() => {
+    let m = 0;
+    for (const n of graph.nodes) {
+      if (n.kind !== "paper") continue;
+      const p = layout.pos.get(n.id);
+      if (p) m = Math.max(m, p.baseRadius);
+    }
+    return m || R_MAX;
+  }, [graph, layout]);
+  const rExtRef = useRef(rExt);
+  rExtRef.current = rExt;
+  const kMin = canvasSize ? minZoomFor(canvasSize, rExt, CAM_FIT_MARGIN_PX) : 0.01;
+  const cancelCamera = () => {
+    cancelAnimationFrame(camAnimRef.current);
+    camBusyRef.current = false;
+  };
+  const handActiveRef = useRef(false); // 손 제스처 중(누름·휠 ~ 라이브러리 zoom end) — 첫 카메라·라이브러리 초기화의 zoom 이벤트를 손으로 치지 않게
+  /** 손이 닿았다 — 비행·머묾 대기를 멈춘다. */
+  const handDown = () => {
+    handActiveRef.current = true;
+    cancelCamera();
+    window.clearTimeout(dwellTimerRef.current);
+    entryPendingRef.current = false;
+  };
+  const currentCamera = (): Camera | null => {
+    const fg = fgRef.current;
+    const c = fg?.centerAt?.() as { x: number; y: number } | undefined;
+    const k = Number(fg?.zoom?.());
+    return c && k ? { rot: reducedMotion ? 0 : sceneRotRef.current, k, cx: c.x, cy: c.y } : null;
+  };
+  /** 카메라 비행 — 장면각·줌·중심을 함께. 움직임 줄이기면 즉시(장면각은 움직임 줄이기에서 쓰지 않는다). */
+  const flyCamera = (to: Camera, ms: number) => {
+    const fg = fgRef.current;
+    if (!fg) return;
+    cancelAnimationFrame(camAnimRef.current);
+    const apply = (cam: Camera) => {
+      camBusyRef.current = true;
+      if (!reducedMotion) { sceneRotRef.current = cam.rot; sceneVelRef.current = 0; }
+      fg.centerAt(cam.cx, cam.cy, 0);
+      fg.zoom(cam.k, 0);
+    };
+    const from = currentCamera();
+    if (reducedMotion || ms <= 0 || !from) { apply(to); camBusyRef.current = false; return; }
+    const path = flightOf(from, to);
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const u = Math.min(1, (now - t0) / ms);
+      apply(path(EASE_STANDARD(u)));
+      if (u < 1) camAnimRef.current = requestAnimationFrame(step);
+      else { camBusyRef.current = false; limitFloorRef.current = Math.hypot(to.cx, to.cy); }
+    };
+    camAnimRef.current = requestAnimationFrame(step);
+  };
+  // 고무줄 경계(§9): d3-zoom은 손 제스처를 놓친 자리와 상관없이 "손가락 밑 그래프 점" 기준으로 변환을 새로 계산해 __zoom에 쓴다.
+  //   그 쓰기를 가로채 경계 밖이면 눌러 준다 — 제스처 계산은 그대로, 끌수록 덜 따라오는 저항만 생긴다. 비행 중·구도 카메라 꺼짐이면 그대로 통과.
+  //   구도가 경계 밖 자리(가장자리 별 구도)에 섰으면 그 거리까지는 경계로 친다 — 손을 대는 순간 튀지 않게. 경계 안으로 돌아오면 풀린다.
+  const limitFloorRef = useRef(0);
+  const elasticInstalledRef = useRef(false);
+  const elasticTransform = (t: { k: number; x: number; y: number; constructor: any }) => {
+    const size = canvasCssRef.current;
+    if (!guidedRef.current || camBusyRef.current || !size) return t;
+    const cx = (size.w / 2 - t.x) / t.k, cy = (size.h / 2 - t.y) / t.k;
+    const free = panLimit(t.k, size, rExtRef.current, CAM_PAN_VIEW_SHARE);
+    if (Math.hypot(cx, cy) <= free) limitFloorRef.current = 0;
+    const e = elasticCenter(cx, cy, Math.max(free, limitFloorRef.current), Math.min(size.w, size.h) / 2 / t.k);
+    return e ? new t.constructor(t.k, size.w / 2 - e.x * t.k, size.h / 2 - e.y * t.k) : t;
+  };
+  const installElastic = (el: any) => {
+    if (elasticInstalledRef.current) return;
+    elasticInstalledRef.current = true;
+    let cur = el.__zoom;
+    Object.defineProperty(el, "__zoom", { configurable: true, get: () => cur, set: (t) => { cur = elasticTransform(t); } });
+  };
+  /** 첫 구도 — 장면각 0, 서재 밀도 중심, 첫 카메라와 같은 줌. */
+  const homeCamera = (): Camera | null => {
+    const size = canvasCssRef.current;
+    if (!size) return null;
+    let sx = 0, sy = 0, m = 0;
+    for (const n of graph.nodes) {
+      if (n.kind !== "paper" || n.mapStatus !== "active" || absorbedHiddenRef.current.has(n.id)) continue;
+      const p = layout.pos.get(n.id);
+      if (!p) continue;
+      sx += Math.cos(p.baseAngle) * p.baseRadius; sy += Math.sin(p.baseAngle) * p.baseRadius; m++;
+    }
+    if (m === 0) return null;
+    return { rot: 0, k: Math.min(size.w, size.h) / 2 / (HOME_VIEW_FRAC * R_MAX), cx: sx / m, cy: sy / m };
+  };
+  /** 별을 맞출 화면 영역 — 칩 줄·기록 줄·컨트롤 창·오른쪽 카드·시트를 뺀 자리. bottomReserve = 아래에서 비울 높이(시트). */
+  const composeRect = (bottomReserve: number): { rect: ViewRect; visH: number } | null => {
+    const size = canvasCssRef.current, el = canvasElRef.current;
+    if (!size || !el) return null;
+    const visH = Math.min(size.h, window.innerHeight - el.getBoundingClientRect().top);
+    return {
+      visH,
+      rect: {
+        left: touchLayout ? CAM_PAD_PX : (PANEL.left as number) + (PANEL.width as number) + CAM_PAD_PX,
+        right: size.w - CAM_PAD_PX - (!touchLayout && selected ? GRAPH_CARD_W : 0),
+        top: (touchLayout ? CHIP_ROW_H : 0) + TABLE_ROW_H * 2 + GAP.inner,
+        bottom: visH - bottomReserve - GAP.block,
+      },
+    };
+  };
+  const baseStarsOf = (ids: Iterable<string>): BaseStar[] => {
+    const out: BaseStar[] = [];
+    for (const id of ids) {
+      const p = layout.pos.get(id);
+      if (p && visibleIds.has(id) && !absorbedHiddenRef.current.has(id)) out.push({ angle: p.baseAngle, radius: p.baseRadius });
+    }
+    return out;
+  };
+  /** 별 구도 — 그 별과 직접 인용을 시트 위에. 이미 다 보이면 움직이지 않는다. 관계 없는 별은 그대로. */
+  const composeSelection = () => {
+    if (!guidedRef.current || !selected || !fire || selected.kind !== "paper" || handMovedRef.current || sheetStage === "full") return;
+    const size = canvasCssRef.current;
+    const self = layout.pos.get(selected.id);
+    const stars = baseStarsOf(fire.all);
+    if (!size || !self || stars.length < 2) return;
+    const area = composeRect(touchLayout ? sheetHeight(sheetStage, window.innerHeight) : 0);
+    const cur = currentCamera();
+    if (!area || !cur || starsFit(stars, cur, area.rect, size)) return;
+    if (!composeSnapRef.current) composeSnapRef.current = cur;
+    flyCamera(composeCamera(stars, reducedMotion ? 0 : uprightRot(self.baseAngle), area.rect, size, kMin, CAM_COMPOSE_K_MAX), MOTION.LONG);
+  };
+  /** 별자리 구도 — 그 질문의 별 전부. 초기 성도(별자리 없음)면 첫 구도로. */
+  const composeSession = (session: LensSession) => {
+    if (!tourLook(session.kind).drawStars) {
+      const home = homeCamera();
+      if (home) flyCamera(home, CAM_TOUR_MS);
+      return;
+    }
+    const size = canvasCssRef.current;
+    const stars = baseStarsOf(session.paperIds);
+    const area = composeRect(0);
+    const cur = currentCamera();
+    if (!size || !area || !cur || stars.length === 0 || starsFit(stars, cur, area.rect, size)) return; // 이미 다 보이면 움직이지 않는다
+    flyCamera(composeCamera(stars, reducedMotion ? 0 : uprightRot(focusAngle(stars)), area.rect, size, kMin, CAM_COMPOSE_K_MAX), CAM_TOUR_MS);
+    if (!reducedMotion) shownAtRef.current = performance.now() + CAM_TOUR_MS / 2; // 선은 비행 중간부터 — 도착할 때 다 그려진다
+  };
+  /** 경계 밖에서 손을 떼면 경계로 돌아온다(고무줄). */
+  const snapBack = () => {
+    const size = canvasCssRef.current, cur = currentCamera();
+    if (!size || !cur) return;
+    const lim = Math.max(panLimit(cur.k, size, rExtRef.current, CAM_PAN_VIEW_SHARE), limitFloorRef.current);
+    const d = Math.hypot(cur.cx, cur.cy);
+    if (d <= lim) return;
+    const t = d > 0 ? lim / d : 0;
+    flyCamera({ ...cur, cx: cur.cx * t, cy: cur.cy * t }, CAM_SNAP_MS);
+  };
+  /** `전체` — 선택·기록 줄을 거두고 첫 구도로. */
+  const goHome = () => {
+    markPointer();
+    composeSnapRef.current = null;
+    handMovedRef.current = false;
+    setSelected(null);
+    tourDispatch({ type: "empty" });
+    const home = homeCamera();
+    if (home) flyCamera(home, MOTION.LONG);
+  };
+  const toggleGuided = () => {
+    window.clearTimeout(dwellTimerRef.current);
+    cancelCamera();
+    composeSnapRef.current = null;
+    setGuidedOn((v) => !v);
+  };
+  // 타이머·폴링이 나중에 부를 때 이번 렌더의 값(레이아웃·시트 단계·줌 하한)을 읽게 — 첫 렌더의 클로저는 데스크톱 레이아웃으로 남아 있다.
+  const composeLatestRef = useRef({ composeSelection, composeSession });
+  composeLatestRef.current = { composeSelection, composeSession };
+  /** 캔버스 크기가 잡힌 뒤 한 번(딥링크 진입은 첫 프레임 전에 온다). 정리 함수를 돌려준다. */
+  const whenCanvas = (fn: () => void) => {
+    if (canvasCssRef.current && canvasElRef.current) { fn(); return undefined; }
+    const id = window.setInterval(() => {
+      if (canvasCssRef.current && canvasElRef.current) { window.clearInterval(id); fn(); }
+    }, 200);
+    return () => window.clearInterval(id);
+  };
+  // 별 선택: 머문 뒤 구도. 다른 별을 누르면 대기를 새로 잡는다(이어서 누르는 동안 지도는 그대로).
+  useEffect(() => {
+    if (!guided || !selected || replaying) return;
+    handMovedRef.current = false;
+    const soon = composeSoonRef.current;
+    composeSoonRef.current = false;
+    const stop = whenCanvas(() => {
+      dwellTimerRef.current = window.setTimeout(() => composeLatestRef.current.composeSelection(), soon ? MOTION.MICRO : CAM_DWELL_MS);
+    });
+    return () => { stop?.(); window.clearTimeout(dwellTimerRef.current); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guided, selected?.id, replaying]);
+  // 순회·고정: 그 질문의 별자리에 맞춘다. 손이 닿아 순회가 멈추면 그 자리에 둔다. 별을 고른 동안은 별 구도가 먼저다.
+  useEffect(() => {
+    if (!guided || replaying || selected || !lensSession || (!tourRunning && !pinnedSid)) return;
+    const s = lensSession;
+    return whenCanvas(() => composeLatestRef.current.composeSession(s));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guided, lensSession?.id, tourRunning, pinnedSid]);
+  useEffect(() => { if (tourRunning) entryPendingRef.current = false; }, [tourRunning]);
+  // 시트 단계가 바뀌면 다시 맞춘다(half면 영역이 좁아진다). 손으로 움직였으면 그대로.
+  useEffect(() => {
+    if (guided && selected && dwellTimerRef.current != null) composeSelection();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sheetStage]);
+  // 별 닫기: 구도를 잡았고 그 뒤 손대지 않았으면 제자리로.
+  useEffect(() => {
+    if (selected) return;
+    const snap = composeSnapRef.current;
+    composeSnapRef.current = null;
+    if (guided && snap && !handMovedRef.current) flyCamera(snap, MOTION.LONG);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected]);
 
   // 카메라 이동의 단일 출처(§단일 출처): 노드 좌표가 잡히는 순간 centerAt+zoom.
   // 시뮬 수렴 전엔 node.x/y가 미확정이라 200ms×10 폴링(focus 딥링크의 기존 관례).
@@ -1896,10 +2134,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const igniteById = useCallback((id: string) => {
     const n = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((x) => x.id === id);
     if (!n) return;
+    if (guided) composeSoonRef.current = true; // 구도 카메라: 일부러 고른 별 — 곧바로 구도(§9)
     setSelected(n);
     setVenueSelKey(null); // onNodeClick(2613)·venue 레인 선택(2661)과 동일한 상호배타 불변식
-    if (mode !== "venue") centerOnNode(n); // venue는 카메라 고정 — 스트림 전체 조망 유지
-  }, [graph, mode, centerOnNode]);
+    if (mode !== "venue" && !guided) centerOnNode(n); // venue는 카메라 고정 — 스트림 전체 조망 유지
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [graph, mode, centerOnNode, guided]);
 
   // §3.4 외부 진입 점화: /graph?focus=<id>로 진입 시 해당 노드를 선택(setSelected)하고 화면 중앙에 위치시킨다.
   // 타이밍 전략: 시뮬레이션 수렴 전엔 노드 x/y가 미확정이므로 즉시 centerAt이 불가하다.
@@ -1918,10 +2158,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     if (arrive && !reducedMotion && node.kind === "paper" && node.mapStatus === "active") {
       fallInRef.current.set(node.id, performance.now());
     }
+    if (guided) composeSoonRef.current = true; // 구도 카메라: 딥링크로 고른 별 — 곧바로 구도(§9)
     setSelected(node); // 계보 카드 즉시 표시(좌표 대기 없이)
     // W1-D18: venue 카메라 고정 정책 단일화 — igniteById(1384행)와 동일 가드. 점화(카드)는 유지.
-    if (mode === "venue") return;
+    if (mode === "venue" || guided) return;
     return centerOnNode(node); // 좌표 대기 후 centerAt+zoom(단일 출처) — 정리 함수 그대로 반환
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fgReady, initialFocusId, graph, centerOnNode, mode, arrive, reducedMotion]);
 
   // 질문 딥링크(일지 2묶음 → 지도 UX §1): /graph?session=sN — pinnedSid 초기값이 이미 그 세션(고정)이다. 여기서는 그 세션의 첫 별(지도에 있는 것)로
@@ -1934,8 +2176,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     sessionFiredRef.current = true;
     const byId = new Map((graph.nodes as (G2Node & { x?: number; y?: number })[]).map((n) => [n.id, n]));
     const first = s.paperIds.map((id) => byId.get(id)).find((n) => n != null);
-    if (!first || mode === "venue") return;
+    if (!first || mode === "venue" || guided) return; // 구도 카메라는 별자리 전체에 맞춘다(§9)
     return centerOnNode(first);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fgReady, initialSessionId, lensById, graph, centerOnNode, mode]);
 
   // §Task 10 ?task= 딥링크: /graph?task=<slug>로 진입 시 해당 Task 소섹터로 centerAt + 그 태스크의 앵커 그룹 격리 on.
@@ -1980,6 +2223,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   //   밀도 중심 = 앵커별 별 수 가중 무게중심 = (앵커 무게중심 × 별 수)의 합 / 전체 별 수 = 보이는 논문 별 전부의 평균 좌표(같은 값이라 한 번에 낸다).
   //   좌표·캔버스 크기가 잡힐 때까지 200ms × 10 폴링(focus 딥링크와 같은 관례). 즉시(애니메이션 없이). venue는 카메라 고정 정책 그대로.
   const canvasCssRef = useRef<{ w: number; h: number } | null>(null); // post 층이 매 프레임 적는 캔버스 CSS 크기
+  const canvasElRef = useRef<HTMLCanvasElement | null>(null); // 같은 층이 적는 캔버스 요소(보이는 높이 계산용)
+  const worldViewRef = useRef<{ x0: number; y0: number; x1: number; y1: number } | null>(null); // 이번 프레임에 화면에 보이는 그래프 범위(간선 판정용)
   const homeFiredRef = useRef(false);
   useEffect(() => {
     if (!fgReady || homeFiredRef.current) return;
@@ -2234,8 +2479,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const tourTick = useCallback(() => {
     const now = performance.now();
     if (lastPointerMsRef.current === 0) lastPointerMsRef.current = now; // 마운트 직후 — 유휴 시계를 지금부터
-    tourDispatch({ type: "tick", now, lastInput: lastPointerMsRef.current, order: tourSeq, blocked: tourBlocked, idleMs: tt.idle, dwellMs: tt.dwell, seeds: seedSids });
-  }, [tourSeq, tourBlocked, tt.idle, tt.dwell, seedSids]);
+    // 구도 카메라(§9): 입장 뒤 첫 순회는 앞당긴다 — 최근 질문을 먼저 한 번 보이고 손에 넘긴다(Segel·Heer 마티니 글라스). 손이 닿으면 평소 유휴로.
+    const idleMs = guided && entryPendingRef.current ? TOUR_ENTRY_IDLE_MS : tt.idle;
+    tourDispatch({ type: "tick", now, lastInput: lastPointerMsRef.current, order: tourSeq, blocked: tourBlocked, idleMs, dwellMs: tt.dwell, seeds: seedSids });
+  }, [tourSeq, tourBlocked, tt.idle, tt.dwell, seedSids, guided]);
   useEffect(() => {
     tourTick(); // 막는 상태가 바뀌면 곧바로(도는 줄 거두기)
     const id = window.setInterval(tourTick, TOUR_TICK_MS);
@@ -2295,7 +2542,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     const rOf = (id: string) => {
       const n = nodeById.get(id);
       const r = n ? (mode === "venue" ? venuePos.get(id)?.r : undefined) ?? nodeRadiusByCitations(n.citationCount, n.degree) : 0;
-      return r + endGap;
+      return (guided ? r * lightSizeMul(gs, LIGHT_SIZE_REF_ZOOM) : r) + endGap;
     };
     const path = new Path2D();
     for (let j = 1; j < tree.seq.length; j++) {
@@ -2486,7 +2733,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       //   (확대해도 무한히 길어지지 않게 — 폭은 그대로라 확대하면 별보다 가늘다) · 하한 COMET_TAIL_MIN_PX(원경에서 지배하지 않게).
       const rW = nodeRadiusByCitations(n.citationCount, n.degree); // 그래프 단위 반지름
       const toDev = T.a; // 그래프 단위 → device px(회전 없는 변환)
-      const L = Math.min(2 * rW * (COMET_ION_LEN_BASE + COMET_ION_LEN_SPEED * norm) * toDev, 2 * rW * COMET_LEN_MAX_DIAM * dpr)
+      const rWs = guided ? rW * lightSizeMul(toDev / dpr, LIGHT_SIZE_REF_ZOOM) : rW; // 구도 카메라: 별과 같은 크기 규칙(§9)
+      const L = Math.min(2 * rWs * (COMET_ION_LEN_BASE + COMET_ION_LEN_SPEED * norm) * toDev, 2 * rW * COMET_LEN_MAX_DIAM * dpr)
         * LIGHT_COMET_LEN_MUL;
       if (L < COMET_TAIL_MIN_PX * dpr) continue;
       // 머리 화면 좌표(device px) · 꼬리 방향 = 머리 방향의 반대(변환을 거친 화면 방향).
@@ -2498,6 +2746,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       drawCometTail(ctx, cometDustTrails, lightAtlas(n.anchorHue), cometArt, {
         sx, sy, ang, len: L, rW, toDev, norm, now, reduced: reducedMotion,
         seed: jitters.get(n.id)?.phase ?? 0, drift: driftOf(n.id), dpr, id: n.id, hue: n.anchorHue,
+        sizeRef: guided ? LIGHT_SIZE_REF_ZOOM : null,
       });
     }
   };
@@ -2811,6 +3060,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const centerOnId = (id: string) => {
     const n = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((x) => x.id === id);
     if (!n || n.x == null || n.y == null || mode === "venue") return;
+    composeSnapRef.current = null; handMovedRef.current = true; // 일부러 옮겼다 — 닫아도 제자리로 돌아가지 않는다
     cameraTo(n.x, n.y, Number(fgRef.current?.zoom?.()) || ZOOM_Z2);
   };
   /** 시트 머리 `이 별로 →`(두 번 탭 대신): 선택한 별로 센터 + Z2 줌(이미 더 깊으면 그 줌), 호 이동. */
@@ -2818,6 +3068,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     const n = selected as (G2Node & { x?: number; y?: number }) | null;
     if (!n || n.x == null || n.y == null || mode === "venue") return;
     markPointer();
+    composeSnapRef.current = null; handMovedRef.current = true; // 일부러 옮겼다 — 닫아도 제자리로 돌아가지 않는다
     cameraTo(n.x, n.y, Math.max(ZOOM_Z2, Number(fgRef.current?.zoom?.()) || 0));
   };
   const onLongPress = (px: number, py: number) => {
@@ -2996,7 +3247,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       onPointerDown={onTouchDown}
       onPointerCancel={onTouchEnd}
       onContextMenu={touchLayout ? (e) => e.preventDefault() : undefined /* 길게 누름이 문맥 메뉴를 띄우지 않게 */}
+      onWheelCapture={handDown}
       onPointerDownCapture={(e) => {
+        if ((e.target as HTMLElement).tagName === "CANVAS") handDown(); // 구도 카메라(§9): 지도에 손이 닿으면 비행·머묾 대기를 멈춘다
         // (구 코어 핸들 그랩(§1.7)은 07-16 제거 — 보이지 않는 히트 링의 팬·클릭 가로채기 충돌. 지평선=슬라이더 단일.)
         // 폴드: 시트·칩 줄이 도크 자리를 덮을 수 있다 — 지도(캔버스) 위 누름만 도크 판정(시트 누름을 도크가 삼키지 않게).
         if (touchLayout && (e.target as HTMLElement).tagName !== "CANVAS") return;
@@ -3209,6 +3462,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             겹침 개선{spreadOn ? " ·켜짐" : " ·꺼짐"}
           </button>
         </div>
+        {/* 시안 비교(지도 UX §9): 구도 카메라 켜고 끄기 · 첫 구도로. 정식이 되면 토글은 지운다. 폴드는 칩 줄에도 있다. */}
+        {mode === "geneology" && (
+          <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
+            <button onClick={toggleGuided} style={toggle(guidedOn)} title="구도 카메라 — 끄면 지금 방식과 비교">
+              구도{guidedOn ? " ·켜짐" : " ·꺼짐"}
+            </button>
+            {guided && <button onClick={goHome} style={toggle(false)} title="선택·기록 줄을 거두고 첫 구도로">전체</button>}
+          </div>
+        )}
         {/* venue 전용: v2 흐름은 "레인 클릭 시만"이라 상시 흐름 토글 없음(§R5 — "전체 흐름" 폐지). */}
         {mode === "venue" && venueSelKey == null && (
           <div style={{ display: "flex", marginTop: 4, fontSize: FS_BADGE, color: "var(--muted)", lineHeight: 1.4 }}>
@@ -3311,6 +3573,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             <TouchChip on={spreadOn} label="겹침 개선 — 끄면 이전 방식과 비교" onClick={() => { markPointer(); toggleSpread(); }}>
               겹침 개선
             </TouchChip>
+            {mode === "geneology" && (
+              <TouchChip on={guidedOn} label="구도 카메라 — 끄면 지금 방식과 비교" onClick={() => { markPointer(); toggleGuided(); }}>
+                구도
+              </TouchChip>
+            )}
+            {guided && <TouchChip on={false} label="전체 — 선택·기록 줄을 거두고 첫 구도로" onClick={goHome}>전체</TouchChip>}
           </div>
           {searchOpen && (
             <div
@@ -3358,6 +3626,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         onRenderFramePre={(ctx: CanvasRenderingContext2D, globalScale: number) => {
           // §1.2·회전 3층·진동: 프레임 최초에 노드 좌표 재계산(장면 회전·미세 진동 반영). 히트테스트(node.x/y) 일치.
           applyLayoutFrame(performance.now());
+          { // 이번 프레임에 화면에 보이는 그래프 범위 — 구도 카메라의 간선 판정(§9, 양 끝이 다 보이는 인용만)
+            const T0 = ctx.getTransform();
+            worldViewRef.current = { x0: -T0.e / T0.a, y0: -T0.f / T0.d, x1: (ctx.canvas.width - T0.e) / T0.a, y1: (ctx.canvas.height - T0.f) / T0.d };
+          }
           if (touchLayoutRef.current) satHitsRef.current.length = 0; // 폴드: 위성 히트 버퍼는 이번 프레임 것만(⑦에서 채움)
           ctx.globalAlpha = 1; // 이전 프레임 상태 방어적 리셋
           drawParallax(ctx); // 배경 시차 2층(맨 아래 층)
@@ -3623,6 +3895,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           // G-3: 출처 라벨은 노드 위 층(post 초입 — 월드 변환 유지 상태)에서 그린다. 도크·티커는 그 뒤(스크린 고정층).
           if (mode === "venue") drawVenueLabels(ctx, globalScale, venueLabelFadeRef.current);
           canvasCssRef.current = { w: ctx.canvas.clientWidth, h: ctx.canvas.clientHeight }; // 첫 카메라 줌 계산용
+          canvasElRef.current = ctx.canvas;
+          installElastic(ctx.canvas); // 구도 카메라 고무줄 경계(§9) — 캔버스당 한 번
+          if (!canvasSize || canvasSize.w !== ctx.canvas.clientWidth || canvasSize.h !== ctx.canvas.clientHeight) setCanvasSize({ w: ctx.canvas.clientWidth, h: ctx.canvas.clientHeight });
           if (mode === "cluster" && modeTransitionRef.current == null) drawClusterPoles(ctx, globalScale); // 앵커 극점 라벨(월드 좌표 — 전이 중엔 숨김)
           drawRipple(ctx, globalScale); drawFallGlow(ctx, globalScale); // fx 점화 파동·낙하 잔광(월드 좌표, 별 위 층)
           drawConstellationName(ctx); // 별자리 이름(성도 글씨, 화면 좌표)
@@ -3745,6 +4020,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           // L1(먼·중간 줌): 간선 잉크 전무(사용자 07-16 — 호버 승격 선까지 제거). 구조(섹터·라벨)만 읽히고,
           //   호버 정보는 선 대신 노드 티커(onRenderFramePost)가 준다. 점화 중엔 항상 L2.
           if (lod === "L1") return;
+          // 구도 카메라(§9): 확대해도 전부 그리지 않는다 — 양 끝이 다 보이는 인용만(줌 1.5 화면의 선 391개 중 54개). 끝이 안 보이는 선은 읽을 수 없다.
+          if (guided && !promoted) {
+            const v = worldViewRef.current;
+            if (v && !(s.x >= v.x0 && s.x <= v.x1 && s.y >= v.y0 && s.y <= v.y1 && t.x >= v.x0 && t.x <= v.x1 && t.y >= v.y0 && t.y <= v.y1)) return;
+          }
           // L2: 개별 나선 베지어 + 꼬리→머리 그라데이션(citing 0.15→cited 0.75), 두께 0.6+0.5*grade.
           // 비선택 상시 잉크는 한 단계(ROW_BAR_ALPHA) 낮춘다 — 흐르는 선택 간선이 앞에 서게(§4.2 간선).
           const inkStep = !promoted && !sibling ? ROW_BAR_ALPHA : 1;
@@ -3861,7 +4141,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             role: role ? { hue: role, m: Math.min(1, ringAlpha * ringDecay) } : null,
             tw: scintillation(nowMs, n.id, inside, reducedMotion),
             ring: ringColor && !role ? { color: cssRef.current.text, alpha: ringAlpha } : null,
+            sizeRef: guided ? LIGHT_SIZE_REF_ZOOM : null,
           });
+          if (guided) r *= lightSizeMul(globalScale, LIGHT_SIZE_REF_ZOOM); // 구도 카메라(§9): 위성·링·라벨도 화면에 묶인 별 크기를 따른다
           // 내 시간(일지 2묶음): 짚은 세션의 별 = 실선 링 · 그 세션이 다시 본 별 = 점선 링(일지 두루마리와 같은 규약). 색은 그 별의 색
           //   그대로(새 색 없음), 굵기 LENS_STROKE(화면 px), 역할 링 바깥에 한 획 띄워 둘이 겹치지 않게. 리플레이 중엔 그리지 않는다.
           if (lensRing && !replaying) {
@@ -4026,7 +4308,23 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         // 노드 드래그 폐지(2026-07-15): 각도=바리센트릭 족보 정보(§1)라 드래그(구 링 슬라이드·baseAngle 영속)는
         //   정보를 파괴한다. 라이브러리 드래그 자체를 끈다 — 위치=정보 고정, 움직임=전이만.
         enableNodeDrag={false}
-        onZoom={markPointer}
+        // 구도 카메라(§9): 줌 범위 — 하한 = 원반 전체가 드는 줌, 상한 CAM_K_MAX. 끄면 라이브러리 기본값 그대로(비교용).
+        minZoom={guided ? kMin : 0.01}
+        maxZoom={guided ? CAM_K_MAX : 1000}
+        onZoom={() => {
+          if (camBusyRef.current) return; // 카메라 비행은 손이 아니다
+          markPointer();
+          if (!handActiveRef.current) return;
+          // 손으로 움직였다 — 머묾 대기를 거두고, 닫아도 제자리로 돌아가지 않는다.
+          handMovedRef.current = true;
+          composeSnapRef.current = null;
+          window.clearTimeout(dwellTimerRef.current);
+        }}
+        onZoomEnd={() => {
+          if (!handActiveRef.current) return;
+          handActiveRef.current = false;
+          if (guidedRef.current && !camBusyRef.current) snapBack();
+        }}
         onBackgroundClick={(ev: any) => {
           // Area 라벨 클릭 격리(§1.5): 배경 클릭 좌표의 각도로 Area 판정 → 토글. dimSet과 동일 감쇠 문법(nodeDim에서 적용).
           markPointer();

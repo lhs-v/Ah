@@ -20,6 +20,12 @@ export const REPLAY_TOTAL_MS = 18000;
 export const BG_ROT_RATE = ((0.8 * Math.PI) / 180) / 1000;
 /** 장면 회전(rad/ms) — 2°/min(유휴 IDLE 뒤 시작). */
 export const SCENE_ROT_RATE = ((2 * Math.PI) / 180) / 60000;
+/** 구도 카메라(지도 UX §9 — 시안): 별을 누르고 이만큼 머물면 구도를 맞춘다(이어서 누르는 동안 지도가 움직이지 않게) · 순회가 다음 별자리로 옮겨 가는 시간 ·
+ *  경계 밖에서 돌아오는 시간 · 입장 뒤 첫 순회까지(그 뒤 유휴는 IDLE). */
+export const CAM_DWELL_MS = 900;
+export const CAM_TOUR_MS = MOTION.LONG * 2;
+export const CAM_SNAP_MS = MOTION.SHORT;
+export const TOUR_ENTRY_IDLE_MS = 2000;
 /** 위성 공전 한 바퀴. (카메라 이동은 호 이동 LONG — 옛 직선 800ms 상수는 걷었다.) */
 export const ORBIT_PERIOD_MS = 60000;
 /** 위성 종류별 궤도 주기(스펙 §4.2 위성) — 중간 궤도(HF 모델, 반대 방향) · 바깥 궤도(HF 데이터셋). 레포(안쪽)는 ORBIT_PERIOD_MS 규칙(스타 속도) 그대로. */

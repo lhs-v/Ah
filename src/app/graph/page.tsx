@@ -33,6 +33,7 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
   const cometsDemo = searchParams.comets === "demo";
   // 시안 비교(2026-11-07 겹침 개선): /graph?spread=0이면 이전 배치로 연다. 화면의 `겹침 개선`으로 바로 바꾼다. 새 배치를 고르면 지운다.
   const spreadDefault = searchParams.spread !== "0";
+  const guidedDefault = searchParams.cam !== "0"; // 시안 비교(지도 UX §9) — 화면의 `구도`로 바로 바꾼다. 정식이 되면 지운다.
   // 관측 일지 렌즈(일지 2묶음 → 지도 UX §1): 관측 일지를 지도에 싣는다 — 세션 순서·별 id만(toLens). 순회·별자리·질문 목록의 재료.
   const [graph, journal] = await Promise.all([loadGraph2(db), loadJournal(db).then(toLens)]);
   // G-3(07-22 사용자 "지도는 왜 서재로만 돌아가나"): /graph도 ?from= 수신 — G-2a 수신 목록의 누락분.
@@ -52,7 +53,7 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
           <Link href={back} style={{ fontSize: FS[0], color: "var(--muted)", flex: "0 0 auto" }}>{backLabel(back)}</Link>
         </header>
       )}
-      <Graph3Client graph={graph} initialFocusId={focus} arrive={arrive} journal={journal} initialSessionId={session} layoutTouch={layoutTouch} cometsDemo={cometsDemo} spreadDefault={spreadDefault} />
+      <Graph3Client graph={graph} initialFocusId={focus} arrive={arrive} journal={journal} initialSessionId={session} layoutTouch={layoutTouch} cometsDemo={cometsDemo} spreadDefault={spreadDefault} guidedDefault={guidedDefault} />
     </main>
   );
 }

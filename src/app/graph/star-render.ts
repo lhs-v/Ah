@@ -15,7 +15,7 @@ import {
   LIGHT_SPIKE_W, LIGHT_SPIKE_LEN_LONG, LIGHT_SPIKE_LEN_SHORT, LIGHT_SPIKE_ALPHA, LIGHT_SPIKE_SPRITE_W, LIGHT_SPIKE_SPRITE_H,
   COMET_CORE_MUL, COMET_CORE_STRETCH, COMET_CORE_SHIFT, COMET_MID_MUL, COMET_OUTER_MUL,
   COMET_FRONT_AT, COMET_FRONT_R, COMET_FRONT_ALPHA,
-  HALO_ALPHA_EPS, HALO_MY_SKY, HALO_CAUGHT, SPIKE_BLUR_PX, type SpikeTier,
+  HALO_ALPHA_EPS, HALO_MY_SKY, HALO_CAUGHT, SPIKE_BLUR_PX, lightSizeMul, type SpikeTier,
 } from "@/graph/fx-scale";
 import { towardWhite, nebulaTint } from "@/graph/light-color";
 import { scintOf, twinkleAt, type Scint, type Twinkle } from "@/graph/scintillation";
@@ -142,6 +142,8 @@ export type StarParams = {
   tw: Twinkle;
   /** 선택 링(가장자리가 없으니 선택·카드 호버만 테두리 — ② 반경에 color 1px) — 없으면 null. */
   ring: { color: string; alpha: number } | null;
+  /** 별 크기 기준 줌(구도 카메라 §9). 있으면 이보다 확대해도 ①②③이 커지지 않고, 축소하면 코어까지 지도와 같은 비율로 준다(코어·번짐 비가 줌과 무관). 없으면 코어만 화면 상한. */
+  sizeRef?: number | null;
 };
 
 /** 별 하나: ③ → ② → 빛살 → ① 코어(혜성 머리면 늘어난 코어 + 앞 점), 전부 lighter. 그다음 선택 링(source-over). ctx 상태는 save/restore로 되돌린다.
@@ -153,10 +155,11 @@ export function drawStar(ctx: CanvasRenderingContext2D, sprites: StarSprites, p:
   const spread = lightSpread(r);
   const breath = comet ? comet.breath : 1;
   const head = comet?.tail ? { tail: comet.tail, front: comet.front } : null; // 혜성 머리(방향 있을 때만 — 없으면 둥근 코마)
-  const coreR = Math.min(r * (residual ? LIGHT_RESIDUAL_CORE_R : LIGHT_CORE_R), (residual ? LIGHT_RESIDUAL_CORE_MAX_PX : LIGHT_CORE_MAX_PX) / gs)
+  const size = p.sizeRef ? lightSizeMul(gs, p.sizeRef) : 1;
+  const coreR = Math.min(r * (residual ? LIGHT_RESIDUAL_CORE_R : LIGHT_CORE_R), (residual ? LIGHT_RESIDUAL_CORE_MAX_PX : LIGHT_CORE_MAX_PX) / (p.sizeRef ?? gs)) * size
     * (head ? COMET_CORE_MUL : comet ? LIGHT_COMA_CORE_MUL : 1) * (inside ? LIGHT_CST_CORE_MUL : 1);
-  const midR = r * LIGHT_MID_R * (head ? COMET_MID_MUL : comet ? LIGHT_COMA_MID_MUL : 1);
-  const outR0 = r * LIGHT_OUTER_R; // 빛살 길이의 기준(코마 확대 전)
+  const midR = r * size * LIGHT_MID_R * (head ? COMET_MID_MUL : comet ? LIGHT_COMA_MID_MUL : 1);
+  const outR0 = r * size * LIGHT_OUTER_R; // 빛살 길이의 기준(코마 확대 전)
   const outR = outR0 * (head ? COMET_OUTER_MUL : comet ? LIGHT_COMA_OUTER_MUL : 1);
   const aMid = Math.min(tw.midCap, (LIGHT_MID_ALPHA * spread * (inside ? LIGHT_CST_MID_MUL : 1) + (inside ? HALO_CAUGHT * p.caught : 0)) * k * breath) * tw.midMul;
   const aOut = (LIGHT_OUTER_ALPHA * spread + LIGHT_INFLUENCE_ADD * p.bright + (p.mine ? HALO_MY_SKY : 0)) * (inside ? LIGHT_CST_OUTER_MUL : 1) * k;
