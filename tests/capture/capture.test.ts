@@ -1,6 +1,7 @@
 /**
  * 대화 포착 본체(스펙 §4 · §6 단위) — ref 3갈래 · 중복 3단계 · 이유 이어 쓰기 · 재포착 · 되돌린 뒤 exists · unresolved
- * · 2묶음(2026-10-23): 같은 대화 중복 창 · 로컬 먼저(DOI·제목 로컬 일치면 S2 미호출) · 못 찾은 ref 기억(14일).
+ * · 2묶음(2026-10-23): 같은 대화 중복 창 · 로컬 먼저(DOI·제목 로컬 일치면 S2 미호출) · 못 찾은 ref 기억(14일)
+ * · 제목 매칭 대조(2026-11-07): S2 match 첫 결과를 ref 제목과 대조 — 표의 ref·근접 쌍은 실제 원장·서재의 제목이고(문턱 근거, 스펙 §9), 손으로 만든 변형은 표 안 주석에 적었다.
  * S2는 가짜 deps로 주입한다(실 네트워크 0). 원장은 중복 창만 빼고 status와 무관하게 항상 한 행이다.
  */
 import { describe, it, expect } from "vitest";
@@ -8,7 +9,8 @@ import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { ingestJobs, paperCaptures, papers } from "@/db/schema";
 import {
-  CAPTURE_DEDUPE_MS, DEFAULT_CAPTURE_DEPS, UNRESOLVED_MEMORY_DAYS, capturePaper, findExisting, normalizeTitle, resolveRef, type CaptureDeps,
+  CAPTURE_DEDUPE_MS, DEFAULT_CAPTURE_DEPS, TITLE_MATCH_MIN, UNRESOLVED_MEMORY_DAYS, capturePaper, findExisting, normalizeTitle, refMatchesTitle, resolveRef,
+  stripCitationTail, titleSimilarity, type CaptureDeps,
 } from "@/capture/capture";
 import type { PaperMeta } from "@/ingest/semantic-scholar";
 
@@ -274,5 +276,229 @@ describe("capturePaper — 로컬 먼저 · 못 찾은 ref 기억(2묶음)", () 
     const late = await capturePaper(db2, { ref: "Old Ref", why: "보름 뒤" }, f.deps, at(15 * DAY));
     expect(late.knownUnresolved).toBeUndefined();
     expect(f.calls).toEqual(["title:Old Ref", "title:Old Ref"]);
+  });
+});
+
+describe("stripCitationTail — 끝의 출처 꼬리(원장의 실제 ref 모양)", () => {
+  it.each([
+    // 저자·연도
+    ["Mixture Density Networks (Bishop, 1994)", "Mixture Density Networks"],
+    ["Postural Hand Synergies for Tool Use (Santello, Flanders, Soechting, 1998)", "Postural Hand Synergies for Tool Use"],
+    ["Ten Simple Rules for Reproducible Computational Research (Sandve et al., 2013)", "Ten Simple Rules for Reproducible Computational Research"],
+    ["Designing Calm Technology (Mark Weiser, John Seely Brown, 1995)", "Designing Calm Technology"],
+    ["Hearing thresholds for pure tones above 16 kHz (Ashihara, JASA 2007)", "Hearing thresholds for pure tones above 16 kHz"],
+    // 학회·연도 — 가운데 괄호는 제목이라 남는다
+    ["SoundWave: Using the Doppler Effect to Sense Gestures (CHI 2012)", "SoundWave: Using the Doppler Effect to Sense Gestures"],
+    [
+      "Near-Ultrasound Inaudible Trojan (NUIT): Exploiting Your Speaker to Attack Your Microphone (USENIX Security 2023)",
+      "Near-Ultrasound Inaudible Trojan (NUIT): Exploiting Your Speaker to Attack Your Microphone",
+    ],
+    // 별칭·저자·학회·연도
+    ["Device-Free Gesture Tracking Using Acoustic Signals (LLAP, MobiCom 2016)", "Device-Free Gesture Tracking Using Acoustic Signals"],
+    ["Smooth and efficient zooming and panning (van Wijk, Nuij, InfoVis 2003)", "Smooth and efficient zooming and panning"],
+    // 괄호 안 괄호(권·호)
+    ["Using Smartwatches to Detect Face Touching (Sensors 2021, 21(19), 6528)", "Using Smartwatches to Detect Face Touching"],
+    ["TextTiling: Segmenting Text into Multi-paragraph Subtopic Passages (Hearst 1997, Computational Linguistics 23(1))", "TextTiling: Segmenting Text into Multi-paragraph Subtopic Passages"],
+    // 꼬리 뒤 URL
+    ["Dust: Pretraining Transformers Without Backpropagation (Dahal, Mandal, Gülbahar, Vegesna, Q Labs 2026) https://qlabs.sh/research/dust", "Dust: Pretraining Transformers Without Backpropagation"],
+    // 끝 구두점 · 전각 괄호 · 연도 접미 · 붙여 쓴 연도
+    ["Mixture Density Networks (Bishop, 1994).", "Mixture Density Networks"],
+    ["Mixture Density Networks （Bishop, 1994）", "Mixture Density Networks"],
+    ["Mixture Density Networks (Bishop, 1994a)", "Mixture Density Networks"],
+    ["Mixture Density Networks (NIPS1994)", "Mixture Density Networks"],
+  ])("%s → 꼬리를 뗀다", (ref, bare) => {
+    expect(stripCitationTail(ref)).toBe(bare);
+  });
+
+  it.each([
+    ["연도 없는 괄호는 제목일 수 있다", "Near-Ultrasound Inaudible Trojan (NUIT)"],
+    ["연도 없는 끝 괄호", "BAT: Learning to Reason (Extended Abstract)"],
+    ["괄호가 끝이 아니면 꼬리가 아니다(검색어 모양 ref)", "UltraPoser (UIST 2025) smartphone smartwatch ultrasonic pose ZC-OFDM interleaved subcarriers"],
+    ["권·호뿐이고 연도가 없다", "Hearst 1997 TextTiling: Segmenting Text into Multi-paragraph Subtopic Passages (Computational Linguistics 23(1), ACL J97-1003)"],
+    ["꼬리뿐이면 뗀 뒤 남는 것이 없으므로 원문", "(Bishop, 1994)"],
+  ])("%s", (_why, ref) => {
+    expect(stripCitationTail(ref)).toBe(ref);
+  });
+});
+
+/** 2026-11-07 실사례 — 원장의 ref 원문과 그때 S2 match가 돌려준 첫 결과. */
+const BUBBLE = "The Bubble Cursor: Enhancing Target Acquisition by Dynamic Resizing of the Cursor's Activation Area (Grossman, Balakrishnan, 2005)";
+const SAMIG = "[Abstracts of the XV Annual Congress of the SAMIG (Argentine Society of General Internal Medicine), 28-29 October 2005, Buenos Aires, Argentina].";
+
+describe("refMatchesTitle — ref 제목 ↔ S2 제목 대조", () => {
+  const sim = (a: string, b: string) => titleSimilarity(normalizeTitle(a), normalizeTitle(b));
+
+  it("문턱은 실제 쌍의 틈 안에 있다 — 서재의 다른 논문 최고(0.875) < 문턱 < 같은 논문 표기 잡음 최저(0.980)", () => {
+    expect(sim("Qwen2.5 Technical Report", "Qwen3 Technical Report")).toBeCloseTo(0.875, 3);
+    expect(sim("LoRA: Low-Rank Adaptation of Large Lan-guage Models", "LoRA: Low-Rank Adaptation of Large Language Models")).toBeCloseTo(0.98, 3);
+    expect(TITLE_MATCH_MIN).toBeGreaterThan(0.875);
+    expect(TITLE_MATCH_MIN).toBeLessThan(0.98);
+  });
+
+  it("유사도 — 같으면 1 · 전혀 다르면 0 · 빈 문자열은 0(나눗셈 없음)", () => {
+    expect(titleSimilarity("abc def", "abc def")).toBe(1);
+    expect(titleSimilarity("abc", "xyz")).toBe(0);
+    expect(titleSimilarity("", "abc")).toBe(0);
+    expect(titleSimilarity("", "")).toBe(0);
+  });
+
+  it.each([
+    // 인쇄된 제목 ↔ S2 제목(같은 논문임은 arXiv ID가 보증 — 줄바꿈 하이픈이 남은 실제 표기 잡음)
+    ["LoRA: Low-Rank Adaptation of Large Lan-guage Models", "LoRA: Low-Rank Adaptation of Large Language Models"],
+    ["ReAc-T: Synergizing Reasoning and Acting in Language Models", "ReAct: Synergizing Reasoning and Acting in Language Models"],
+    ["Can Agents Forget When Asked? A Bench-mark for Memory Unlearning in LLM Agents", "Can Agents Forget When Asked? A Benchmark for Memory Unlearning in LLM Agents"],
+    // 대소문자·구두점만 다르다(서재의 실제 S2 제목)
+    ["Attention Is All You Need", "Attention is All you Need"],
+    ["Gemini 2.5: Pushing the Frontier with Advanced Reasoning, Multimodality, Long Context, and Next Generation Agentic Capabilities", "Gemini 2.5: Pushing the Frontier with Advanced Reasoning, Multimodality, Long Context, and Next Generation Agentic Capabilities."],
+    // 꼬리가 붙은 원장의 실제 ref(S2 쪽은 그 논문의 제목)
+    ["Attention Is All You Need (Vaswani et al., 2017)", "Attention is All you Need"],
+    ["The Sensemaking Process and Leverage Points for Analyst Technology as Identified Through Cognitive Task Analysis (Pirolli & Card, 2005)", "The sensemaking process and leverage points for analyst technology as identified through cognitive task analysis"],
+    ["Near-Ultrasound Inaudible Trojan (NUIT): Exploiting Your Speaker to Attack Your Microphone (USENIX Security 2023)", "Near-Ultrasound Inaudible Trojan (NUIT): Exploiting Your Speaker to Attack Your Microphone"],
+    ["Dust: Pretraining Transformers Without Backpropagation (Dahal, Mandal, Gülbahar, Vegesna, Q Labs 2026) https://qlabs.sh/research/dust", "Dust: Pretraining Transformers Without Backpropagation"],
+    // 자잘한 표기 차이(손으로 만든 변형)
+    ["Pre-training Deep Bidirectional Transformers for Language Understanding", "Pretraining Deep Bidirectional Transformers for Language Understanding"],
+    ["Optimisation of Neural Networks at Scale", "Optimization of Neural Networks at Scale"],
+    // 제목 자체가 연도 괄호로 끝나면 뗀 쪽이 아니라 원문으로 맞는다(손으로 만든 변형)
+    ["SemEval-2017 Task 1: Semantic Textual Similarity (SemEval 2017)", "SemEval-2017 Task 1: Semantic Textual Similarity (SemEval 2017)"],
+  ])("같은 논문: %s", (ref, title) => {
+    expect(refMatchesTitle(ref, title)).toBe(true);
+  });
+
+  it.each([
+    // 실사례
+    [BUBBLE, SAMIG],
+    // 서재의 서로 다른 논문 — 유사도 상위(41,328쌍 전수의 최고 근처)
+    ["Qwen2.5 Technical Report", "Qwen3 Technical Report"],
+    ["Qwen3-TTS Technical Report", "Qwen3 Technical Report"],
+    ["Are Emergent Abilities of Large Language Models a Mirage?", "Emergent Abilities of Large Language Models"],
+    ["Latent Spatial Memory for Video World Models", "Addressable Memory for Video World Models"],
+    ["Language Models are Few-Shot Learners", "Finetuned Language Models Are Zero-Shot Learners"],
+    // 원장의 실제 ref ↔ 서재의 다른 논문(토큰 Dice 0.909 — 낱말이 거의 겹쳐도 다른 논문이다)
+    ["Smooth and efficient zooming and panning (van Wijk, Nuij, InfoVis 2003)", "Smooth, Efficient, and Interruptible Zooming and Panning"],
+    // 서재 밖의 실제 근접 쌍 — 부정·개선판
+    ["Attention Is Not All You Need", "Attention Is All You Need"],
+    ["Improved Denoising Diffusion Probabilistic Models", "Denoising Diffusion Probabilistic Models"],
+    // 비arXiv URL은 제목 갈래로 온다 — S2가 무엇을 돌려줘도 제목이 아니다
+    ["https://aclanthology.org/2026.acl-long.27/", "Attention is All you Need"],
+    // 문자가 없는 ref
+    [":::", "Attention is All you Need"],
+  ])("다른 논문: %s ↔ %s", (ref, title) => {
+    expect(refMatchesTitle(ref, title)).toBe(false);
+  });
+
+  it("버전 번호만 다른 제목 — 유사도는 문턱을 넘지만 숫자가 다르면 다른 논문이다(새 판을 S2가 아직 모를 때 옛 판이 온다)", () => {
+    expect(sim("DeepSeek-V2 Technical Report", "DeepSeek-V3 Technical Report")).toBeGreaterThan(TITLE_MATCH_MIN);
+    expect(refMatchesTitle("DeepSeek-V2 Technical Report", "DeepSeek-V3 Technical Report")).toBe(false);
+    expect(refMatchesTitle("Qwen4 Technical Report", "Qwen3 Technical Report")).toBe(false);
+    // 숫자 표기만 다른 것은 같다(3D ↔ 3-D)
+    expect(refMatchesTitle("Real-time 3D Human Pose Estimation", "Real-time 3-D Human Pose Estimation")).toBe(true);
+  });
+
+  it("알고 있는 놓침(안전한 쪽) — 부제가 한쪽에만 있으면 기각되어 사람에게 간다", () => {
+    // 서재의 실제 쌍 — S2 제목이 "TransPose"뿐인 레코드(같은 논문임은 arXiv ID가 보증)
+    expect(refMatchesTitle("TransPose: Real-time 3D Human Translation and Pose Estimation with Six Inertial Sensors", "TransPose")).toBe(false);
+    // 원장의 실제 ref 모양 — 이름만 준 ref(오른쪽 제목은 손으로 만든 예)
+    expect(refMatchesTitle("GalaxyPPG", "GalaxyPPG: A Dataset for PPG-Based Stress Prediction")).toBe(false);
+  });
+});
+
+describe("capturePaper — 제목 매칭 대조(2026-11-07 실사례: S2 match 첫 결과가 엉뚱한 논문)", () => {
+  it("오매칭 · arXiv ID 없음 — unresolved · 응답 title은 ref(엉뚱한 제목이 나가지 않는다) · 원장엔 ref_raw만", async () => {
+    const db = await createTestDb();
+    const { deps, calls } = fakeDeps({ byTitle: { [BUBBLE]: meta({ s2Id: "S-SAMIG", title: SAMIG }) } });
+    const r = await capturePaper(db, { ref: BUBBLE, why: "커서 확장 근거", surface: "code" }, deps, NOW);
+    expect(r.status).toBe("unresolved");
+    expect(r.title).toBe(BUBBLE);
+    expect(r.paperId).toBeUndefined();
+    expect(calls).toEqual([`title:${BUBBLE}`]);
+    expect(await db.select().from(papers)).toEqual([]);
+    expect(await ledger(db)).toEqual([expect.objectContaining({ id: r.captureId, paperId: null, refRaw: BUBBLE, resolvedBy: "none", undoneAt: null })]);
+  });
+
+  it("오매칭 · arXiv ID 있음 — 엉뚱한 논문을 만들지 않는다(인입 큐도 없음)", async () => {
+    const db = await createTestDb();
+    const { deps } = fakeDeps({ byTitle: { [BUBBLE]: meta({ s2Id: "S-SAMIG", title: SAMIG, arxivId: "2501.00001" }) } });
+    const r = await capturePaper(db, { ref: BUBBLE, why: "커서 확장 근거" }, deps, NOW);
+    expect(r).toMatchObject({ status: "unresolved", title: BUBBLE });
+    expect(r.paperId).toBeUndefined();
+    expect(await db.select().from(papers)).toEqual([]);
+    expect(await db.select().from(ingestJobs)).toEqual([]);
+    expect(await ledger(db)).toEqual([expect.objectContaining({ paperId: null, resolvedBy: "none" })]);
+  });
+
+  it.each([
+    ["s2_id", { s2Id: "S-SAMIG", title: "Uploaded Copy Of Something Else" }],
+    ["arxiv_id", { arxivId: "2501.00001", title: "Uploaded Copy Of Something Else" }],
+    ["정규화 제목", { title: "Abstracts of the XV Annual Congress of the SAMIG (Argentine Society of General Internal Medicine) 28-29 October 2005 Buenos Aires Argentina" }],
+  ])("오매칭 레코드의 %s가 서재의 다른 논문과 같아도 — 그 논문에 잇지 않고 이유도 덧붙이지 않는다", async (_key, row) => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ kind: "uploaded", whyNote: "내가 적은 이유", ...row }).returning();
+    const { deps } = fakeDeps({ byTitle: { [BUBBLE]: meta({ s2Id: "S-SAMIG", title: SAMIG, arxivId: "2501.00001" }) } });
+    const r = await capturePaper(db, { ref: BUBBLE, why: "커서 확장 근거" }, deps, NOW);
+    expect(r).toMatchObject({ status: "unresolved", title: BUBBLE });
+    expect(r.paperId).toBeUndefined();
+    expect(await db.select().from(papers)).toHaveLength(1);
+    const [after] = await db.select({ whyNote: papers.whyNote }).from(papers).where(eq(papers.id, p.id));
+    expect(after.whyNote).toBe("내가 적은 이유");
+    expect(await ledger(db)).toEqual([expect.objectContaining({ paperId: null, resolvedBy: "none" })]);
+  });
+
+  it("근접 오답 — 버전 번호만 다른 실제 논문은 arXiv ID가 있어도 만들지 않는다", async () => {
+    const db = await createTestDb();
+    const { deps } = fakeDeps({ byTitle: { "DeepSeek-V2 Technical Report": meta({ s2Id: "S-V3", title: "DeepSeek-V3 Technical Report", arxivId: "2412.19437" }) } });
+    const r = await capturePaper(db, { ref: "DeepSeek-V2 Technical Report", why: "MoE 비교" }, deps, NOW);
+    expect(r).toMatchObject({ status: "unresolved", title: "DeepSeek-V2 Technical Report" });
+    expect(await db.select().from(papers)).toEqual([]);
+  });
+
+  it("기각도 못 찾은 ref로 기억한다 — 14일 안에 같은 ref를 S2에 다시 묻지 않는다", async () => {
+    const db = await createTestDb();
+    const { deps, calls } = fakeDeps({ byTitle: { [BUBBLE]: meta({ s2Id: "S-SAMIG", title: SAMIG }) } });
+    await capturePaper(db, { ref: BUBBLE, why: "처음" }, deps, NOW);
+    const again = await capturePaper(db, { ref: BUBBLE, why: "다시" }, deps, at(DAY));
+    expect(again).toMatchObject({ status: "unresolved", knownUnresolved: true, title: BUBBLE });
+    expect(calls).toEqual([`title:${BUBBLE}`]);
+  });
+
+  it("올바른 매칭 · arXiv ID 있음 — 꼬리·대소문자가 달라도 생성(resolved_by title) · 응답 title은 S2 제목", async () => {
+    const db = await createTestDb();
+    const ref = "Attention Is All You Need (Vaswani et al., 2017)";
+    const { deps } = fakeDeps({ byTitle: { [ref]: meta({ s2Id: "S-ATT", title: "Attention is All you Need", arxivId: "1706.03762" }) } });
+    const r = await capturePaper(db, { ref, why: "트랜스포머 기원" }, deps, NOW);
+    expect(r).toMatchObject({ status: "created", title: "Attention is All you Need" });
+    const [p] = await db.select().from(papers).where(eq(papers.id, r.paperId!));
+    expect(p).toMatchObject({ arxivId: "1706.03762", whyNote: "트랜스포머 기원" });
+    expect(await ledger(db)).toEqual([expect.objectContaining({ paperId: r.paperId, refRaw: ref, resolvedBy: "title" })]);
+  });
+
+  it("올바른 매칭 · s2_id가 서재 논문과 같음 — exists로 잇고 이유를 덧붙인다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ kind: "uploaded", title: "attention-is-all-you-need.pdf", s2Id: "S-ATT" }).returning();
+    const ref = "Attention Is All You Need (Vaswani et al., 2017)";
+    const { deps } = fakeDeps({ byTitle: { [ref]: meta({ s2Id: "S-ATT", title: "Attention is All you Need" }) } });
+    const r = await capturePaper(db, { ref, why: "트랜스포머 기원" }, deps, NOW);
+    expect(r).toMatchObject({ status: "exists", paperId: p.id });
+    const [after] = await db.select({ whyNote: papers.whyNote }).from(papers).where(eq(papers.id, p.id));
+    expect(after.whyNote).toBe("트랜스포머 기원");
+    expect(await ledger(db)).toEqual([expect.objectContaining({ paperId: p.id, resolvedBy: "title" })]);
+  });
+
+  it("올바른 매칭 · arXiv ID 없음 — 그대로 unresolved(응답 title은 S2 제목)", async () => {
+    const db = await createTestDb();
+    const ref = "Mixture Density Networks (Bishop, 1994)";
+    const { deps } = fakeDeps({ byTitle: { [ref]: meta({ s2Id: "S-MDN", title: "Mixture density networks" }) } });
+    const r = await capturePaper(db, { ref, why: "MDN 기원" }, deps, NOW);
+    expect(r).toMatchObject({ status: "unresolved", title: "Mixture density networks" });
+    expect(await db.select().from(papers)).toEqual([]);
+  });
+
+  it("꼬리 붙은 ref — 서재에 같은 제목이 있으면 S2 없이 exists(로컬 먼저 · S2가 틀린 답을 줘도 카드가 서지 않는다)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ kind: "external", title: "Attention is All you Need", arxivId: "1706.03762" }).returning();
+    const { deps, calls } = fakeDeps({ byTitle: { "Attention Is All You Need (Vaswani et al., 2017)": meta({ s2Id: "S-X", title: SAMIG }) } });
+    const r = await capturePaper(db, { ref: "Attention Is All You Need (Vaswani et al., 2017)", why: "트랜스포머 기원" }, deps, NOW);
+    expect(r).toMatchObject({ status: "exists", paperId: p.id, title: "Attention is All you Need" });
+    expect(calls).toEqual([]);
+    expect((await ledger(db))[0]).toMatchObject({ paperId: p.id, resolvedBy: "title" });
   });
 });

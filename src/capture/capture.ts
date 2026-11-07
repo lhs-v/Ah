@@ -6,12 +6,15 @@
  *
  *   1 파싱   resolveRef(ref) — arXiv ID/URL(parseArxivInput) → DOI(10.…) → 제목, 순서대로 첫 갈래. 빈 ref는 곧 unresolved.
  *   2 로컬   findLocal — 갈래 값으로 서재부터 본다(S2 없음): arXiv = papers.arxiv_id · DOI = papers.doi(대소문자 무시) ·
- *            제목 = 정규화 제목(소문자·구두점·연속 공백 제거) 완전 일치. 있으면 5로.
+ *            제목 = 정규화 제목(소문자·구두점·연속 공백 제거) 완전 일치 — ref 끝의 출처 꼬리("(저자, 연도)")는 뗀 것도 본다. 있으면 5로.
  *   3 기억   DOI·제목 갈래가 로컬에 없고, 같은 ref_raw(trim 후 완전 일치)가 최근 UNRESOLVED_MEMORY_DAYS(14일) 안에 미해결(paper_id null·
  *            되돌림 아님)로 원장에 있으면 **S2 없이** unresolved + knownUnresolved(원장 행은 남긴다 — linkUnresolvedCaptures가 나중에
  *            제목으로 잇는다).
  *   4 식별   identify — 제목·DOI는 S2 레코드를 얻어 externalIds.ArXiv가 있으면 arXiv ID로 환원한다(arXiv 갈래는 운영 deps에 S2 조회가
  *            없다 — 테스트 deps만 s2_id 중복 재료를 준다). 그 결과로 findExisting(arxiv_id → s2_id → 정규화 제목)을 한 번 더 본다.
+ *            제목 갈래의 S2 응답은 "가장 가까운 것"일 뿐이라 ref 제목과 대조한다(refMatchesTitle) — 못 넘으면 매칭이 없었던 것으로 친다:
+ *            arXiv ID·s2_id를 쓰지 않고 제목은 ref로 남아 unresolved가 된다(파일 인입은 같은 매칭을 title_match로 사람에게 묻지만 포착에는
+ *            그 확인이 없다 — 2026-11-07 실사례: 커서 논문 ref에 아르헨티나 내과 학회 초록집이 왔다).
  *   5 있음   exists. 단 **같은 대화 중복 창**: 같은 surface(없으면 null끼리)·되돌림 아님·captured_at이 now − CAPTURE_DEDUPE_MS(30분)
  *            이후인 원장 행이 그 논문에 있으면 새 행도 이유도 쓰지 않고 그 행을 돌려준다(duplicateOf — 같은 대화의 반복 호출이
  *            원장·why 문단을 불리지 않게). 되돌린 논문(원장에 undone_at)은 exists + previouslyUndone — 다시 살리지 않는다: 이유도
@@ -65,6 +68,72 @@ export function normalizeTitle(title: string): string {
   return title.normalize("NFKC").toLowerCase().replace(/\p{P}/gu, " ").replace(/\s+/g, " ").trim();
 }
 
+/** 끝의 괄호 한 덩어리 — 괄호 안 괄호 한 겹("21(19)")까지, 뒤따르는 문장 부호 포함. */
+const TAIL_PAREN_RE = /\(((?:[^()]|\([^()]*\))*)\)[\s.,;:]*$/;
+/** 꼬리의 표지는 연도다 — 없으면 제목의 일부일 수 있다("(NUIT)"·"(Extended Abstract)"). 붙여 쓴 "ICML2019"·접미 "1994a"도 연도로 본다. */
+const TAIL_YEAR_RE = /(?<!\d)(?:19|20)\d{2}(?!\d)/;
+/** 꼬리 뒤에 붙어 온 URL(원장 실례 — "… (…, Q Labs 2026) https://qlabs.sh/research/dust"). */
+const TAIL_URL_RE = /\s+https?:\/\/\S+$/i;
+
+/**
+ * ref 끝의 출처 꼬리를 뗀다 — "(Bishop, 1994)"·"(UIST 2016)"·"(Wang et al., J Otolaryngol Head Neck Surg 2021)"·"(Sensors 2021, 21(19), 6528)".
+ * 원장의 미해결 제목 ref 61건 중 34건이 이 모양이다(2026-11-07). 가운데 괄호·연도 없는 괄호는 제목이라 남기고, 떼고 나서 남는 것이 없으면 원문이다.
+ */
+export function stripCitationTail(ref: string): string {
+  const s = ref.normalize("NFKC").trim().replace(TAIL_URL_RE, "");
+  const m = TAIL_PAREN_RE.exec(s);
+  if (!m || !TAIL_YEAR_RE.test(m[1])) return s;
+  return s.slice(0, m.index).trim() || s;
+}
+
+/** ref의 제목 비교 열쇠 — 꼬리를 뗀 정규화 제목과 원문의 정규화 제목(제목 자체가 연도 괄호로 끝나는 논문도 있다). 꼬리가 없으면 하나. */
+export function refTitleKeys(ref: string): string[] {
+  const full = normalizeTitle(ref);
+  const bare = normalizeTitle(stripCitationTail(ref));
+  return bare === full ? [full] : [bare, full];
+}
+
+/**
+ * 제목 대조 문턱 — titleSimilarity가 이 값 이상이어야 같은 제목이다. 실측(2026-11-07, 운영 DB 읽기 전용):
+ *   다른 논문  서재 288편의 41,328쌍 + 원장의 미해결 제목 ref 61건 × 서재 17,568쌍 — 최고 0.875(Qwen2.5 ↔ Qwen3 Technical Report).
+ *   같은 논문  인쇄된 제목 ↔ S2 제목 284쌍(같은 논문임은 arXiv ID가 보증) — 270쌍 1.0 · 줄바꿈 하이픈이 남은 6쌍 0.980~0.987 · 나머지 8쌍은 0.864 이하.
+ * 0.875와 0.980 사이의 어느 값이든 이 쌍들의 판정은 같다(같은 논문 276/284 통과 · 다른 논문 0/58,896 통과). 0.9는 그 틈에서 다른 논문 쪽 여유를 두면서
+ * 40자 제목의 넉 자 차이까지 받는 값이다. 놓치는 8쌍은 부제·머리말이 한쪽에만 있거나(S2 제목이 "TransPose"뿐인 레코드) S2가 다른 제목으로 적은 경우 —
+ * 사람에게 가는 안전한 쪽이라 받아들인다(인박스 카드에서 arXiv ID를 넣는다).
+ * 지표: 토큰 Dice는 틈이 없고(다른 논문 0.909 > 표기 잡음 0.824), 문자 3-gram Dice는 좁다(0.909 < 0.945) — 편집 거리만 길이 차("Are … a Mirage?")에 엄하다.
+ */
+export const TITLE_MATCH_MIN = 0.9;
+
+/** 편집 거리(Levenshtein) — 두 줄 DP. */
+function editDistance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/** 정규화된 두 제목의 유사도 — 1 − 편집 거리 / 긴 쪽 길이(0~1). 어느 쪽이든 비면 0. */
+export function titleSimilarity(a: string, b: string): number {
+  if (a === "" || b === "") return 0;
+  return 1 - editDistance(a, b) / Math.max(a.length, b.length);
+}
+
+const digitRuns = (normalized: string): string => (normalized.match(/\d+/g) ?? []).join(" ");
+
+/**
+ * ref와 S2 제목이 같은 제목인가 — 열쇠(refTitleKeys) 중 하나가 문턱을 넘고 **숫자까지 같아야** 한다. 숫자를 따로 보는 까닭: 버전만 다른 제목은 한두 글자 차이라
+ * 문턱으로 못 가른다(DeepSeek-V2 ↔ V3 Technical Report 0.964 — 새 판을 S2가 아직 모르면 옛 판이 온다). 같은 논문 276쌍 중 숫자 때문에 떨어지는 쌍은 없다.
+ */
+export function refMatchesTitle(ref: string, title: string): boolean {
+  const want = normalizeTitle(title);
+  return refTitleKeys(ref).some((key) => digitRuns(key) === digitRuns(want) && titleSimilarity(key, want) >= TITLE_MATCH_MIN);
+}
+
 export type CaptureDeps = {
   /** arXiv 갈래의 S2 조회(s2_id 중복 재료) — 없으면 건너뛴다(ID만으로 충분히 생성된다). */
   s2ByArxivId?: (arxivId: string) => Promise<PaperMeta | null>;
@@ -82,7 +151,7 @@ export type Identity = { arxivId: string | null; s2Id: string | null; title: str
 /**
  * 식별(스펙 §4-1) — 갈래별 S2 레코드로 arXiv ID·s2_id·제목을 모은다. S2가 던지면 그 갈래가 이미 아는 것만 남긴다(머리 주석).
  * resolvedBy는 **무엇으로 arXiv ID에 닿았나**다: arxiv(ref 자체) · doi · title. arXiv ID가 없으면 none(unresolved 후보 —
- * 로컬 중복으로 exists가 될 수는 있다).
+ * 로컬 중복으로 exists가 될 수는 있다). 제목 갈래는 S2 응답을 ref와 대조해 못 넘으면 버린다(머리 주석 4) — DOI·arXiv는 식별자라 대조하지 않는다.
  */
 export async function identify(parsed: ParsedRef, deps: CaptureDeps): Promise<Identity> {
   const safe = async (f: () => Promise<PaperMeta | null>): Promise<PaperMeta | null> => {
@@ -98,14 +167,18 @@ export async function identify(parsed: ParsedRef, deps: CaptureDeps): Promise<Id
     const meta = lookup ? await safe(() => lookup(parsed.value)) : null;
     return { arxivId: parsed.value, s2Id: meta?.s2Id ?? null, title: meta?.title ?? null, resolvedBy: "arxiv" };
   }
-  const meta = parsed.kind === "doi"
+  let meta = parsed.kind === "doi"
     ? await safe(() => deps.s2ByDoi(parsed.value))
     : await safe(() => deps.s2MatchByTitle(parsed.value));
+  if (parsed.kind === "title" && meta && !refMatchesTitle(parsed.value, meta.title)) {
+    console.warn(`[capture] S2 제목 매칭 기각 — ref "${parsed.value}" ↔ S2 "${meta.title}"`);
+    meta = null;
+  }
   const arxivId = meta?.arxivId ? parseArxivInput(meta.arxivId) : null; // S2의 ArXiv 값도 같은 규칙으로 접는다(판본 접미 등)
   return {
     arxivId,
     s2Id: meta?.s2Id ?? null,
-    // 제목 갈래는 S2가 못 찾아도 ref가 곧 제목이다(로컬 중복 재료)
+    // 제목 갈래는 S2가 못 찾아도(대조에서 기각해도) ref가 곧 제목이다(로컬 중복 재료 · 응답 title)
     title: meta?.title ?? (parsed.kind === "title" ? parsed.value : null),
     resolvedBy: arxivId === null ? "none" : parsed.kind,
   };
@@ -153,7 +226,10 @@ export async function findByDoi(db: Db, doi: string): Promise<ExistingPaper | nu
 export async function findLocal(db: Db, parsed: ParsedRef): Promise<ExistingPaper | null> {
   if (parsed.kind === "arxiv") return findExisting(db, { arxivId: parsed.value });
   if (parsed.kind === "doi") return findByDoi(db, parsed.value);
-  return findExisting(db, { title: parsed.value });
+  const exact = await findExisting(db, { title: parsed.value });
+  if (exact) return exact;
+  const bare = stripCitationTail(parsed.value);
+  return bare === parsed.value ? null : findExisting(db, { title: bare });
 }
 
 /** 같은 대화 중복 창(머리 주석 5) — 같은 대화에서 같은 논문을 다시 부르면 새 행을 쓰지 않는다. */

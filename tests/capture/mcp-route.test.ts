@@ -171,4 +171,28 @@ describe("tools/call", () => {
     expect(brief.content[0].text).toContain("정리 노트 아직 없음");
     expect(brief.structuredContent).toMatchObject({ paperId: p.id, hasNote: false, summary: null, sections: [] });
   });
+
+  it("capture_paper — S2가 엉뚱한 논문을 돌려주면(2026-11-07 실사례) 응답 title은 ref · 그 제목은 응답 어디에도 나가지 않는다", async () => {
+    const ref = "The Bubble Cursor: Enhancing Target Acquisition by Dynamic Resizing of the Cursor's Activation Area (Grossman, Balakrishnan, 2005)";
+    const wrong = "[Abstracts of the XV Annual Congress of the SAMIG (Argentine Society of General Internal Medicine), 28-29 October 2005, Buenos Aires, Argentina].";
+    setCaptureDepsForTest({
+      s2MatchByTitle: async () => ({
+        s2Id: "S-SAMIG", title: wrong, abstract: null, venue: null, publicationDate: null, arxivId: "2501.00001", citationCount: null, influentialCitationCount: null,
+        referenceCount: null, fieldsOfStudy: [], tldr: null, doi: null, openAccessPdfUrl: null, publicationVenue: null, authors: [],
+      }),
+      s2ByDoi: async () => { throw new Error("부르지 않아야 한다"); },
+    });
+    const result = await rpcResult(await call({
+      jsonrpc: "2.0", id: 11, method: "tools/call",
+      params: { name: "capture_paper", arguments: { ref, why: "커서 확장 근거", context: { surface: "code" } } },
+    }));
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toEqual({ status: "unresolved", title: ref });
+    expect(result.content).toEqual([{ type: "text", text: "arXiv에서 찾지 못했습니다 — 인박스 수집 복구에 올렸습니다." }]);
+    const db = await dbPromise;
+    expect(await db.select().from(papers).where(eq(papers.arxivId, "2501.00001"))).toEqual([]);
+    expect(await db.select().from(paperCaptures).where(eq(paperCaptures.refRaw, ref))).toEqual([
+      expect.objectContaining({ paperId: null, resolvedBy: "none" }),
+    ]);
+  });
 });

@@ -1,6 +1,6 @@
 /**
  * unresolved 포착 행 자동 연결(2026-10-19 실사고 — 제목 포착이 unresolved로 남은 뒤 같은 논문이 arXiv ID로 들어왔다).
- * 인입 metadata 단계가 제목을 확정한 직후 linkUnresolvedCaptures로 같은 제목(정규화)의 unresolved 행을 잇는다(PGlite · 실 네트워크 0).
+ * 인입 metadata 단계가 제목을 확정한 직후 linkUnresolvedCaptures로 같은 제목(정규화 · ref 끝의 출처 꼬리는 뗀 것도)의 unresolved 행을 잇는다(PGlite · 실 네트워크 0).
  */
 import { describe, it, expect, vi } from "vitest";
 import os from "node:os";
@@ -24,6 +24,24 @@ describe("capturesMatchingTitle(순수)", () => {
     expect(capturesMatchingTitle(rows, TITLE)).toEqual(["a"]);
     expect(capturesMatchingTitle(rows, null)).toEqual([]);
     expect(capturesMatchingTitle(rows, " :: ")).toEqual([]);
+  });
+
+  it("끝의 저자·연도 꼬리는 떼고 비교한다(원장의 실제 ref 모양) · 연도 없는 괄호·다른 제목은 잇지 않는다", () => {
+    const rows = [
+      { id: "author", refRaw: `${TITLE} (Yang, Liu, 2024)` },
+      { id: "venue", refRaw: `${TITLE} (NeurIPS 2024).` },
+      { id: "nested", refRaw: `${TITLE} (Sensors 2024, 21(19), 6528)` },
+      { id: "url", refRaw: `${TITLE} (Yang et al., 2024) https://example.org/bat` },
+      { id: "no-year", refRaw: `${TITLE} (Extended Abstract)` },
+      { id: "other", refRaw: "Some Other Paper (Yang, Liu, 2024)" },
+    ];
+    expect(capturesMatchingTitle(rows, TITLE)).toEqual(["author", "venue", "nested", "url"]);
+  });
+
+  it("제목 자체가 연도 괄호로 끝나면 원문 그대로도 잇는다 · 꼬리를 떼도 제목과 다르면 잇지 않는다", () => {
+    const title = "SemEval-2017 Task 1: Semantic Textual Similarity (SemEval 2017)";
+    expect(capturesMatchingTitle([{ id: "a", refRaw: title }], title)).toEqual(["a"]);
+    expect(capturesMatchingTitle([{ id: "b", refRaw: "Task 1: Semantic Textual Similarity (2017)" }], title)).toEqual([]);
   });
 });
 
@@ -56,6 +74,21 @@ describe("linkUnresolvedCaptures", () => {
     expect(withWhy.whyNote).toContain(sameToo.why);
     expect(await linkUnresolvedCaptures(db, paper.id, TITLE)).toBe(0); // 다시 불러도 무해
     expect(await linkUnresolvedCaptures(db, paper.id, null)).toBe(0);
+  });
+
+  it("저자·연도 꼬리가 붙은 unresolved 행도 나중에 들어온 같은 논문에 이어진다(2026-11-07 실사례 ref) · 이유도 이어 쓴다", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ firstPage: "x", pdfPath: "/x.pdf" }).returning();
+    const [tailed] = await db.insert(paperCaptures).values({
+      refRaw: "The Bubble Cursor: Enhancing Target Acquisition by Dynamic Resizing of the Cursor's Activation Area (Grossman, Balakrishnan, 2005)",
+      resolvedBy: "none", why: "커서 확장 근거",
+    }).returning();
+    const title = "The bubble cursor: enhancing target acquisition by dynamic resizing of the cursor's activation area";
+    expect(await linkUnresolvedCaptures(db, paper.id, title)).toBe(1);
+    const [row] = await db.select().from(paperCaptures).where(eq(paperCaptures.id, tailed.id));
+    expect(row).toMatchObject({ paperId: paper.id, resolvedBy: "title" });
+    const [withWhy] = await db.select({ whyNote: papers.whyNote }).from(papers).where(eq(papers.id, paper.id));
+    expect(withWhy.whyNote).toBe("커서 확장 근거");
   });
 
   it("metadata 단계가 제목을 확정하면 저절로 잇는다", async () => {
