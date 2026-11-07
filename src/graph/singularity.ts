@@ -204,10 +204,10 @@ export function assignAngles(
   return angles;
 }
 
-export type EdgeLod = "L0" | "L1" | "L2";
+/** 비점화 간선의 줌 단계 — L1 = 간선 없음, L2 = 개별 나선. (구 L0 Area 번들은 R27에서 걷었다.) */
+export type EdgeLod = "L1" | "L2";
 export function edgeLod(zoom: number, firing: boolean): EdgeLod {
   if (firing) return "L2";
-  if (zoom < 0.5) return "L0";
   if (zoom < 1.4) return "L1";
   return "L2";
 }
@@ -222,17 +222,6 @@ export function spiralPath(s: { x: number; y: number }, t: { x: number; y: numbe
   const rm = (rs + rt) / 2;
   const am = as + dA * 0.5 + (dA === 0 ? 0.08 : dA * 0.25); // 축퇴(동각)도 미세 편향
   return { c: { x: Math.cos(am) * rm, y: Math.sin(am) * rm } };
-}
-
-/** L0 — Area 쌍(무방향) 집계. 두께 2*log2(1+n). */
-export function bundleGroups(links: { sourceArea: string; targetArea: string }[]) {
-  const m = new Map<string, number>();
-  for (const l of links) {
-    if (!l.sourceArea || !l.targetArea || l.sourceArea === l.targetArea) continue;
-    const k = l.sourceArea < l.targetArea ? `${l.sourceArea}|${l.targetArea}` : `${l.targetArea}|${l.sourceArea}`;
-    m.set(k, (m.get(k) ?? 0) + 1);
-  }
-  return [...m].map(([pair, n]) => ({ pair, n, width: 2 * Math.log2(1 + n) }));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

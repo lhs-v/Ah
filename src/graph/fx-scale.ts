@@ -279,7 +279,7 @@ export const DUST_PER_LAYER = 150;
 export const PARALLAX_LAYERS = [{ rate: 0.3, alpha: 0.2 }, { rate: 0.6, alpha: 0.35 }] as const;
 
 // ── 시야 가장자리 vignette ────────────────────────────────────────────────────────────
-/** --bg 알파 0 → VIGNETTE_ALPHA(화면 가장자리). 안쪽 반경 = 화면 반대각선 × VIGNETTE_INNER(거기까지 알파 0). */
+/** --bg 알파 0 → VIGNETTE_ALPHA(화면 가장자리). 안쪽 반경 = 화면 반대각선 × VIGNETTE_INNER(거기까지 알파 0). 별가루·성운 위, 별·간선 아래(R26). */
 export const VIGNETTE_ALPHA = 0.6;
 export const VIGNETTE_INNER = 0.4;
 

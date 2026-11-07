@@ -40,7 +40,6 @@ const EXTS = new Set([".ts", ".tsx", ".mts", ".mjs", ".ps1"]);
 // 걸지 않는다(`-`는 단어 문자가 아니다). 그 옛 인자 이름은 여기 적지 않는다 — stage-names는 tests/까지 주석째 훑는다.
 // 앵커 묶음 T9가 더한 9개 — 내 Area 층(my_areas·task_area_map 표 · 시드 · 노드 칸 이름). 소속은 anchors + 읽기 시 계산(src/anchors/load.ts)이다.
 // 엔티티 지도 T9가 더한 3개 — 행위자 모드(actorLayout 배치 · actorPos · actorOrgGroups 조직 hull/번들). 대체는 src/entity-map/*·entity-map-client.
-// bundleGroups는 넣지 않는다 — 계보 모드 L0 Area 번들(graph3-client bundles memo)이 계속 쓴다.
 // 09-25 감사 B1이 더한 4개 — 레인 색 표(view3 laneHue·LANE_HUE, 지도 소비 0) · 브루트포스 유사 논문(topKSimilar, 호출 0) ·
 // 도착 라운지 준비도 모듈(src/onboarding/readiness.ts, 여정 큐가 흡수 — B3에서 토큰을 `onboarding/readiness|paperReadiness`로
 // 좁혔다: 맨 `readiness`는 일반어라 오탐 위험).
@@ -121,6 +120,8 @@ const EXTS = new Set([".ts", ".tsx", ".mts", ".mjs", ".ps1"]);
 // 먼지 입자 LIGHT_COMET_DUST_WIDTH·LIGHT_COMET_DUST_MIN·COMET_DUST_SPEED·COMET_DUST_CAP·COMET_DUST_SPREAD·dustBudget · 두 꼬리 벌어짐
 // COMET_DUST_TAIL_SPLIT_DEG·COMET_TAIL_BEND) · 구 위성 꼬리 띠(createSatTailSprite · satTailSprite · SAT_TAIL_SPRITE_* · SAT_TAIL_ALPHA · SAT_TAIL_WIDTH).
 // searchParams.comets(`?comets=demo` 시연)는 살아 있다 — `comet\b`라 걸리지 않는다.
+// 지도 UX R27이 걷은 L0 Area 번들 — 앵커 쌍 강줄기(bundleGroups, 줌<0.5 띠). 어느 별에도 닿지 않아 감상만 가렸다.
+const FORBIDDEN_L0_BUNDLE = /\bbundleGroups\b/g;
 const FORBIDDEN_COMET_V3 =
   /\b(cometV3|COMET3_\w+|SAT3_\w+|drawComet3|createComet3Sprites|Comet3Sprites|Comet3Params|comet3Sprites|LIGHT_BOW_\w+|LIGHT_COMET_SMEAR_DUST_\w+|LIGHT_COMET_ION_ALPHA_MUL|LIGHT_COMET_DUST_WIDTH|LIGHT_COMET_DUST_MIN|COMET_DUST_SPEED|COMET_DUST_CAP|COMET_DUST_SPREAD|dustBudget|COMET_DUST_TAIL_SPLIT_DEG|COMET_TAIL_BEND|createSatTailSprite|satTailSprite|SAT_TAIL_SPRITE_W|SAT_TAIL_SPRITE_H|SAT_TAIL_ALPHA|SAT_TAIL_WIDTH)\b|searchParams\.comet\b/g;
 const FORBIDDEN_STARS_LIGHT =
@@ -193,6 +194,10 @@ describe("은퇴 이름 트립와이어(실행 구조 리뉴얼)", () => {
 
   it("혜성 v3 정식 — ?comet=·시안 이름(COMET3_·SAT3_)·활꼴·먼지 꼬리·먼지 입자·위성 꼬리 띠가 코드로 되돌아오지 않는다", () => {
     expect(scan(FORBIDDEN_COMET_V3, () => false)).toEqual([]);
+  });
+
+  it("지도 UX R27 — 앵커 쌍 강줄기(L0 Area 번들)가 코드로 되돌아오지 않는다", () => {
+    expect(scan(FORBIDDEN_L0_BUNDLE, () => false)).toEqual([]);
   });
 
   it("은퇴 잡 이름의 값(evolution·weekly)은 LEGACY_HOLDERS 밖 코드에서 0건", () => {

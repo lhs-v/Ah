@@ -10,7 +10,7 @@ import {
   tickLevels, type Pt,
 } from "@/graph/view3";
 import {
-  makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath, bundleGroups,
+  makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath,
   seriateAreas, buildSectors, assignAngles, conceptLayout, matchNodes, dockItems,
   venueLayout, VENUE_UNDATED_X, VENUE_UNDATED_BIN, sectorTaskKey, sectorTaskSlug,
   R_CORE, R_MAX, type Jitter,
@@ -735,19 +735,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     for (const n of graph.nodes) m.set(n.id, jitterPhase(n.id));
     return m;
   }, [graph]);
-
-  // L0 엣지 번들(§1.3): 하중 인용을 노드 Area 쌍으로 집계 → 두께 2*log2(1+n). 프레임 루프가 소비(각도는 layout.areas).
-  const bundles = useMemo(() => {
-    const areaOfNode = (id: string) => layout.pos.get(id)?.area ?? null;
-    const links: { sourceArea: string; targetArea: string }[] = [];
-    for (const l of graph.links) {
-      if (l.type !== "cites" || l.tier !== "load") continue;
-      const sa = areaOfNode(l.source), ta = areaOfNode(l.target);
-      if (!sa || !ta) continue;
-      links.push({ sourceArea: sa, targetArea: ta });
-    }
-    return bundleGroups(links); // [{pair, n, width}]
-  }, [graph, layout]);
 
   // 흡수 질량(§1.7): horizon 밑으로 흡수된 논문 집합·수·대표 3편(코어 반경·광도·팝오버 소비).
   //   대표 = 흡수 논문 중 피인용(citationCount) 상위 3 제목. layout.pos.absorbed(=radial.isAbsorbed(t))가 진실원.
@@ -2593,9 +2580,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     ctx.drawImage(nb.canvas, nb.bake.minX, nb.bake.minY, nb.bake.span, nb.bake.span);
     ctx.restore();
   };
-  // ── 시야 가장자리 vignette(§2): --bg를 알파 0 → VIGNETTE_ALPHA 방사 그라데이션으로 화면 가장자리에 — 원의 끝(경계)이 보이지 않게.
+  // ── 시야 가장자리 vignette(§2): --bg를 알파 0 → VIGNETTE_ALPHA 방사 그라데이션으로 화면 가장자리에 — 하늘이 가장자리로 저문다.
   //   오프스크린 1장(캔버스 크기·--bg가 바뀔 때만 다시 굽는다): --bg로 채우고 흰→투명 방사 마스크를 destination-in(마스크 색은 화면에 안 나온다).
-  //   줌과 무관하게 화면 고정(post 층 맨 아래 — 별·간선 위, 라벨·도크·티커 아래). venue(사각 스트림 축)는 제외.
+  //   줌과 무관하게 화면 고정. 별가루·성운 바로 위, 별·간선 아래(R26 — 별 위에 덮으면 같은 별이 화면 자리에 따라 회색으로 바래
+  //   축소할 때 코어가 커지는 것처럼 보였다). venue(사각 스트림 축)는 제외.
   const vignetteRef = useRef<{ w: number; h: number; bg: string; c: HTMLCanvasElement } | null>(null);
   const drawVignette = (ctx: CanvasRenderingContext2D) => {
     const w = ctx.canvas.width, h = ctx.canvas.height;
@@ -3375,6 +3363,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           drawParallax(ctx); // 배경 시차 2층(맨 아래 층)
           updateStageFades(globalScale, performance.now()); // 확대 단계(§2) 수준 — 이 프레임의 크롬·라벨·성운이 읽는다
           drawNebula(ctx, stageKRef.current.nebula, mode === "geneology" && !reducedMotion ? sceneRotRef.current : 0); // 성운(별가루 위·섹터 아래)
+          if (mode !== "venue") drawVignette(ctx); // 시야 가장자리 — 하늘(별가루·성운)만 저문다. 별·간선은 이 위에 그려 화면 자리와 무관하게 같은 밝기다
           litLabelRectsRef.current = []; // G-3: 점화 라벨 겹침 컬링 — 프레임마다 초기화(nodeCanvasObject가 채움)
           const levels = tickLevels(globalScale);
           const bgRot = reducedMotion ? 0 : bgRotRef.current;
@@ -3516,36 +3505,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             }
             ctx.globalAlpha = 1;
           }
-          // ④' L0 엣지 번들(§1.3): 줌<0.5에서 Area 쌍 강줄기(중간각·R_MAX*0.45 제어점 2차 베지어, 알파 0.10).
-          //   점화 중에도 비계보 간선은 번들로 집계(계보 나선에 시선 집중) — linkCanvasObject 비계보 분기와 LOD 일치(둘 다 firing=false 기준).
-          //   개별 간선(L1/L2)은 linkCanvasObject가 그리며 상호 배타. 회전 반영(sceneRot).
-          if (edgeLod(globalScale, false) === "L0") {
-            const midAngle = (name: string) => {
-              const sec = layout.areas.get(name);
-              if (!sec) return null;
-              return sec.start + sec.span / 2 + (reducedMotion ? 0 : sceneRotRef.current);
-            };
-            ctx.lineJoin = "round";
-            ctx.lineCap = "round";
-            ctx.strokeStyle = "rgba(150,162,200,1)";
-            for (const g of bundles) {
-              const [a, b] = g.pair.split("|");
-              const aa = midAngle(a), ab = midAngle(b);
-              if (aa == null || ab == null) continue;
-              const rEnd = R_MAX * 0.9;
-              const sx = Math.cos(aa) * rEnd, sy = Math.sin(aa) * rEnd;
-              const tx = Math.cos(ab) * rEnd, ty = Math.sin(ab) * rEnd;
-              const mid = (aa + ab) / 2;
-              const cx = Math.cos(mid) * R_MAX * 0.45, cy = Math.sin(mid) * R_MAX * 0.45;
-              ctx.globalAlpha = 0.1;
-              ctx.lineWidth = g.width / globalScale;
-              ctx.beginPath();
-              ctx.moveTo(sx, sy);
-              ctx.quadraticCurveTo(cx, cy, tx, ty);
-              ctx.stroke();
-            }
-            ctx.globalAlpha = 1;
-          }
+          // (구 ④' L0 Area 번들: 줌<0.5의 앵커 쌍 강줄기는 R27에서 걷었다 — 어느 별에도 닿지 않는 굵은 띠라 읽을 것 없이 감상만 가렸다.)
           // ⑤ Area 라벨(§1.5 줌 LOD · 지도 UX §2 라벨 층): Z0 → 앵커명만(호 바깥), Z1부터 Task명 추가(소섹터 중앙·수평, SHORT 페이드).
           //   라벨은 항상 수평(회전 무관). 라벨색=앵커 hue(노드 소유) · 글자=areaNameOf(키). Area 격리 시 선택 밖은 흐리게.
           ctx.textAlign = "center";
@@ -3662,7 +3622,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         onRenderFramePost={(ctx: CanvasRenderingContext2D, globalScale: number) => {
           // G-3: 출처 라벨은 노드 위 층(post 초입 — 월드 변환 유지 상태)에서 그린다. 도크·티커는 그 뒤(스크린 고정층).
           if (mode === "venue") drawVenueLabels(ctx, globalScale, venueLabelFadeRef.current);
-          else drawVignette(ctx); // 시야 가장자리 vignette — 별·간선 위, 라벨·도크·티커 아래
           canvasCssRef.current = { w: ctx.canvas.clientWidth, h: ctx.canvas.clientHeight }; // 첫 카메라 줌 계산용
           if (mode === "cluster" && modeTransitionRef.current == null) drawClusterPoles(ctx, globalScale); // 앵커 극점 라벨(월드 좌표 — 전이 중엔 숨김)
           drawRipple(ctx, globalScale); drawFallGlow(ctx, globalScale); // fx 점화 파동·낙하 잔광(월드 좌표, 별 위 층)
@@ -3769,9 +3728,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             paintSpiralEdge(ctx, t, s, globalScale, { grade, role: kind, progress, dashPhase: flowPhase, alphaScale });
             return;
           }
-          // 비점화(또는 점화 중 비계보) 간선: 줌별 LOD(§1.3). L0=번들(pre-frame 배치)·L1=grade≥2 얇은 실선·L2=개별 나선.
+          // 비점화(또는 점화 중 비계보) 간선: 줌별 LOD(§1.3). L1=간선 없음 · L2=개별 나선.
           const lod = edgeLod(globalScale, false); // 점화 계보 간선은 위 분기에서 처리 완료 — 여기선 항상 비점화 문법
-          if (lod === "L0") return; // 번들은 onRenderFramePre가 Area 쌍으로 집계 렌더
           // §3.5 호버 승격: 링크 양 끝 중 하나가 hover면 강조.
           //   + 카드 호버 스포트라이트(07-17): 카드 행 호버 중이면 자기(self)↔그 노드 간선을 승격.
           const spot = cardHoverRef.current;
@@ -3784,8 +3742,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           //   ② 배경선 — 그 외 비계보 간선. ambientDim 0.08로 소등(비계보 노드 감쇠와 동급). G 모드에선 0.
           const sibling = !!fire && fire.all.has(src.id) && fire.all.has(tgt.id);
           const ambientDim = fire ? (sibling ? 0.3 : 0.08) : 1; // (G 모드 변주는 07-17d 폐지)
-          // L1(중간 줌): 간선 잉크 전무(사용자 07-16 — 호버 승격 선까지 제거). 중간 줌은 구조(번들·섹터·
-          //   라벨)만 읽히고, 호버 정보는 선 대신 노드 티커(onRenderFramePost)가 준다. 점화 중엔 항상 L2.
+          // L1(먼·중간 줌): 간선 잉크 전무(사용자 07-16 — 호버 승격 선까지 제거). 구조(섹터·라벨)만 읽히고,
+          //   호버 정보는 선 대신 노드 티커(onRenderFramePost)가 준다. 점화 중엔 항상 L2.
           if (lod === "L1") return;
           // L2: 개별 나선 베지어 + 꼬리→머리 그라데이션(citing 0.15→cited 0.75), 두께 0.6+0.5*grade.
           // 비선택 상시 잉크는 한 단계(ROW_BAR_ALPHA) 낮춘다 — 흐르는 선택 간선이 앞에 서게(§4.2 간선).

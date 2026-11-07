@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { makeRadialScale, coreRadius, jitterPhase, jitterAt, R_CORE, R_MAX } from "@/graph/singularity";
 import { seriateAreas, buildSectors, assignAngles } from "@/graph/singularity";
-import { edgeLod, spiralPath, bundleGroups } from "@/graph/singularity";
+import { edgeLod, spiralPath } from "@/graph/singularity";
 import { clusterLayout, conceptLayout } from "@/graph/singularity";
 import { matchNodes, dockItems, sectorTaskKey, sectorTaskSlug } from "@/graph/singularity";
 
@@ -157,8 +157,8 @@ describe("jitterPhase — 결정적 미세 진동", () => {
 });
 
 describe("edgeLod (§1.3)", () => {
-  it("줌·점화에 따라 L0/L1/L2", () => {
-    expect(edgeLod(0.3, false)).toBe("L0");
+  it("줌·점화에 따라 L1/L2 — 먼 줌도 간선 없음(R27 L0 번들 걷음)", () => {
+    expect(edgeLod(0.3, false)).toBe("L1");
     expect(edgeLod(1.0, false)).toBe("L1");
     expect(edgeLod(1.6, false)).toBe("L2");
     expect(edgeLod(0.3, true)).toBe("L2"); // 점화 중엔 항상 개별
@@ -173,20 +173,6 @@ describe("spiralPath — 중심 낙하 나선 베지어", () => {
     const rC = Math.hypot(c.x, c.y);
     expect(rC).toBeGreaterThan(200); expect(rC).toBeLessThan(800);
     expect(Math.abs(c.x)).toBeGreaterThan(1); // 회전 편향으로 축 이탈
-  });
-});
-
-describe("bundleGroups — Area 쌍 집계", () => {
-  it("같은 Area쌍 간선을 묶고 두께 log 스케일", () => {
-    const groups = bundleGroups([
-      { sourceArea: "A", targetArea: "B" },
-      { sourceArea: "A", targetArea: "B" },
-      { sourceArea: "B", targetArea: "A" },
-      { sourceArea: "A", targetArea: "C" },
-    ]);
-    const ab = groups.find((g) => g.pair === "A|B")!;
-    expect(ab.n).toBe(3); // 무방향 합산
-    expect(ab.width).toBeCloseTo(2 * Math.log2(4), 6);
   });
 });
 
