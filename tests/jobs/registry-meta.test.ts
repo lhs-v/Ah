@@ -176,6 +176,15 @@ describe("recommend ⓘ — 무엇·언제·비용을 사실대로", () => {
   });
 });
 
+describe("s2 ⓘ — 포착 다시 묻기(2026-11-08)를 상한까지 사실대로", () => {
+  it("what은 다시 묻는 ref 상한(RECAPTURE_PER_ROUND)을, why는 429로 놓친 포착을 다시 찾는다는 것을 말한다", async () => {
+    const { RECAPTURE_PER_ROUND } = await import("@/capture/capture");
+    const d = JOB_META.s2.describe;
+    expect(d.what).toContain(`대화 포착에서 S2가 답하지 못했던 ref를 ${RECAPTURE_PER_ROUND}개까지 다시 물어`);
+    expect(d.why).toContain("대화 포착이 S2 거절(429)로 놓친 논문");
+  });
+});
+
 describe("citations.snapshot ⓘ — 요청 수·주기·인용 수를 고치지 않는 이유를 사실대로(2026-10-23 혜성 3묶음)", () => {
   it("what은 묶음 상한(S2_BATCH_MAX)을, when은 3일·부분·백오프를, why는 별 크기 인용 수를 재수확이 고친다는 것을 말한다", async () => {
     const { S2_BATCH_MAX } = await import("@/ingest/semantic-scholar");

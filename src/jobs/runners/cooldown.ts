@@ -14,13 +14,16 @@
  *   보지 않고 한 번 시도하며, 성공하면 행이 지워져 포기가 풀린다.
  * 표를 못 읽고 못 쓰면(마이그레이션 전·DB 오류) 메모리 책만으로 종전처럼 돈다 — 억제 기록이 단위를 죽이면 안 된다.
  *
- * 잡마다 따로 두는 이유는 키 공간이 달라서다(note·suggest = 논문 id · enrich = `kind:id` · verify = `name/label`) — 같은 논문이
- * note에서 실패해도 suggest 큐의 그 논문은 굶기지 않는다.
+ * 잡마다 따로 두는 이유는 키 공간이 달라서다(note·suggest = 논문 id · enrich = `kind:id` · verify = `name/label` · s2 = `capture:<ref>` —
+ * 2026-11-08 포착 다시 묻기) — 같은 논문이 note에서 실패해도 suggest 큐의 그 논문은 굶기지 않는다.
+ * 데몬 밖에서 쓰는 자리가 하나 있다(2026-11-08): 웹의 대화 포착이 S2가 답하지 못한(429·5xx·망) ref를 `bumpUnitFailure`로 s2 칸에 남기고,
+ * s2 회차가 `failingUnits`로 골라 다시 묻는다(capture.ts recaptureTransient — 억제·포기는 다른 잡과 같은 unitSkipIds). 웹 프로세스에는
+ * 걸음이 없으므로 bumpUnitFailure는 표만 쓰고 메모리 책·걸음 기록은 건드리지 않는다.
  * 비우는 자리(데몬): `run:<id>` 수동 신호 → clearUnitCooldowns(id) · `resume:<provider>` → clearUnitCooldowns(). 메모리 책만 비운다
  * (표의 연속 실패 수는 사실이라 그대로다 — 포기된 단위는 수동 회차가 성공시켜야 풀린다).
  * 한도(blocked)·공급자 정지는 여기 오지 않는다 — 대상 탓이 아니라 공급자의 벽이다(러너가 blockedUnit으로 먼저 착지한다).
  */
-import { and, eq, lte, sql } from "drizzle-orm";
+import { and, asc, eq, lte, sql } from "drizzle-orm";
 import { NOTE_RUNNER_FAIL_COOLDOWN_MS, jobUnitFailures } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { createFailureCooldown, type FailureCooldown } from "@/notes/failure-cooldown";
@@ -106,11 +109,14 @@ export function takeNotedUnitFailures(): NotedUnitFailure[] {
   return out;
 }
 
-/** 단위가 실패했다 — 메모리 책에 넣고 표의 연속 실패 수를 1 올린다. 포기 상한에 닿는 순간 로그 한 줄. */
-export async function noteUnitFailure(
+/**
+ * 표의 연속 실패 수만 1 올린다 — 메모리 책·걸음 기록(notedThisStep)은 건드리지 않는다. 데몬 밖에서 단위를 다음 회차에 맡기는 자리다(파일 머리 —
+ * 웹 프로세스에는 걸음이 없어 걸음 기록은 쌓이기만 한다). noteUnitFailure의 표 쓰기도 이것이다(쓰기 한 벌).
+ * 반환 = 올린 뒤의 연속 실패 수. 못 썼으면 null(로그만 — 기록이 단위를 죽이면 안 된다).
+ */
+export async function bumpUnitFailure(
   db: Db, job: JobId, unitId: string, error: string, now: Date, log?: Log,
-): Promise<void> {
-  unitCooldown(job).add(unitId, now);
+): Promise<number | null> {
   try {
     const lastError = error.slice(0, LAST_ERROR_MAX);
     const [row] = await db
@@ -121,12 +127,59 @@ export async function noteUnitFailure(
         set: { failures: sql`${jobUnitFailures.failures} + 1`, lastFailedAt: now, lastError },
       })
       .returning({ failures: jobUnitFailures.failures });
-    notedThisStep.push({ job, unitId });
-    if (row?.failures === UNIT_FAILURE_GIVE_UP) {
-      log?.(`포기 ${job} ${unitId} — 연속 실패 ${UNIT_FAILURE_GIVE_UP}회, 더 시도하지 않는다([지금 실행]은 한 번 더 시도한다)`);
-    }
+    return row?.failures ?? null;
   } catch (e) {
     log?.(`실패 기억 쓰기 실패(${job} ${unitId}): ${formatRunError(e)}`);
+    return null;
+  }
+}
+
+/** 단위가 실패했다 — 메모리 책에 넣고 표의 연속 실패 수를 1 올린다(bumpUnitFailure). 포기 상한에 닿는 순간 로그 한 줄. */
+export async function noteUnitFailure(
+  db: Db, job: JobId, unitId: string, error: string, now: Date, log?: Log,
+): Promise<void> {
+  unitCooldown(job).add(unitId, now);
+  const failures = await bumpUnitFailure(db, job, unitId, error, now, log);
+  if (failures === null) return;
+  notedThisStep.push({ job, unitId });
+  if (failures === UNIT_FAILURE_GIVE_UP) {
+    log?.(`포기 ${job} ${unitId} — 연속 실패 ${UNIT_FAILURE_GIVE_UP}회, 더 시도하지 않는다([지금 실행]은 한 번 더 시도한다)`);
+  }
+}
+
+export type FailingUnit = { unitId: string; failures: number; lastFailedAt: Date };
+
+/**
+ * 이 잡에서 지금 연속 실패 중인 단위 중 열쇠가 prefix로 시작하는 것 — 오래 기다린 순(마지막 실패가 이른 순, 같으면 열쇠 순). 다시 시도할 대상을
+ * 표에서 고르는 자리(s2 회차의 포착 다시 묻기)가 쓴다. 억제·포기를 거르지 않는다 — 그것은 unitSkipIds의 일이다. 못 읽으면 빈 목록(로그만).
+ */
+export async function failingUnits(db: Db, job: JobId, prefix: string, log?: Log): Promise<FailingUnit[]> {
+  try {
+    const rows = await db
+      .select({ unitId: jobUnitFailures.unitId, failures: jobUnitFailures.failures, lastFailedAt: jobUnitFailures.lastFailedAt })
+      .from(jobUnitFailures)
+      .where(eq(jobUnitFailures.job, job))
+      .orderBy(asc(jobUnitFailures.lastFailedAt), asc(jobUnitFailures.unitId));
+    return rows.filter((r) => r.unitId.startsWith(prefix));
+  } catch (e) {
+    log?.(`실패 기억 읽기 실패(${job}): ${formatRunError(e)}`);
+    return [];
+  }
+}
+
+/** 이 단위가 지금 연속 실패 중인가(열쇠가 정확히 같아야) — 포착의 14일 기억이 "S2가 답하지 못한 ref"를 "못 찾은 ref"로 치지 않으려고 묻는다.
+ *  못 읽으면 false(종전처럼 — 기억 쪽 판단으로 돌아간다). */
+export async function isFailingUnit(db: Db, job: JobId, unitId: string, log?: Log): Promise<boolean> {
+  try {
+    const [hit] = await db
+      .select({ unitId: jobUnitFailures.unitId })
+      .from(jobUnitFailures)
+      .where(and(eq(jobUnitFailures.job, job), eq(jobUnitFailures.unitId, unitId)))
+      .limit(1);
+    return hit != null;
+  } catch (e) {
+    log?.(`실패 기억 읽기 실패(${job} ${unitId}): ${formatRunError(e)}`);
+    return false;
   }
 }
 

@@ -168,6 +168,9 @@ describe("summarizeRun — 잡별 라벨 표", () => {
     expect(summarizeRun("s2", { filled: 0, done: 3, skipped: 0, missing: 0, failed: 0, remaining: 0, retries: 0 }, 3)).toBe("수확 3");
     // 변경이 없어 안 보낸 요청 수(10-04 refsSkipped·receptionSkipped)는 counters에만 남고 줄에는 안 나온다.
     expect(summarizeRun("s2", { filled: 0, done: 3, skipped: 0, missing: 0, failed: 0, remaining: 0, retries: 0, refsSkipped: 3, receptionSkipped: 2 }, 3)).toBe("수확 3");
+    // 포착 다시 묻기(11-08) — S2가 답하지 못했던 포착 ref를 이번 회차에 찾아 이은 수. 0이면 줄에 안 나오고, 과거 행엔 키가 없다.
+    expect(summarizeRun("s2", { filled: 1, done: 3, skipped: 0, missing: 0, failed: 0, remaining: 0, retries: 0, recaptured: 2 }, 6)).toBe("수확 3 · 폴백 채움 1 · 포착 다시 찾음 2");
+    expect(summarizeRun("s2", { filled: 0, done: 3, skipped: 0, missing: 0, failed: 0, remaining: 0, retries: 0, recaptured: 0 }, 3)).toBe("수확 3");
     expect(summarizeRun("authors", { value: 12 } satisfies ValueRunSummary, 0)).toBe("프로필 12");
   });
 

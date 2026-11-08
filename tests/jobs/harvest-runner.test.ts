@@ -8,7 +8,9 @@
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, authors, paperAuthors, paperCitationHistory } from "@/db/schema";
+import { papers, authors, paperAuthors, paperCitationHistory, jobUnitFailures } from "@/db/schema";
+import { UNIT_FAILURE_GIVE_UP } from "@/jobs/runners/cooldown";
+import type { CaptureDeps, RecaptureReport } from "@/capture/capture";
 import { citationHistoryDay } from "@/ingest/citation-history";
 import type { Db } from "@/db/client";
 import {
@@ -56,9 +58,12 @@ function fns(over: Partial<HarvestFns> = {}): HarvestFns {
     })),
     s2CountsBatch: vi.fn(async () => new Map()),
     s2Retries: { reset: vi.fn(), count: vi.fn(() => 0) },
+    captureDeps: { s2MatchByTitle: vi.fn(async () => null), s2ByDoi: vi.fn(async () => null) },
+    recapture: vi.fn(async () => NO_RECAPTURE),
     ...over,
   };
 }
+const NO_RECAPTURE: RecaptureReport = { tried: 0, resolved: 0, notFound: 0, cleared: 0, skipped: 0, failed: [] };
 
 describe("harvest runRound — 전부 성공이면 ok", () => {
   it("6잡 모두 ok · 카운터·단위 수는 현행 리포트에서(counters 키 표 R36 — 값은 전부 숫자)", async () => {
@@ -71,7 +76,7 @@ describe("harvest runRound — 전부 성공이면 ok", () => {
       status: "ok", unitCount: 1,
       counters: { conferences: 4, scanned: 1, deferred: 0, matched: 7, labeled: 5, errors: 0 },
     });
-    expect(await r.s2.runRound(ctx)).toEqual({ status: "ok", unitCount: 10, counters: { filled: 2, done: 8, skipped: 0, missing: 1, failed: 0, remaining: 0, retries: 0, refsSkipped: 5, receptionSkipped: 3 } });
+    expect(await r.s2.runRound(ctx)).toEqual({ status: "ok", unitCount: 10, counters: { filled: 2, done: 8, skipped: 0, missing: 1, failed: 0, remaining: 0, retries: 0, refsSkipped: 5, receptionSkipped: 3, recaptured: 0 } });
     expect(await r.authors.runRound(ctx)).toEqual({ status: "ok", unitCount: 4, counters: { updated: 4, failed: 0, retries: 0 } });
     expect(await r.rebuild.runRound(ctx)).toEqual({
       status: "ok", unitCount: 1,
@@ -347,6 +352,73 @@ describe("S2 회차 — 목표 나이를 넘긴 대상만 · 429 회로", () => 
     expect(retried).toHaveBeenCalledTimes(2);
     expect(tripped.error).toMatch(/^S2 429 회로 — 6건 뒤 중단/);
     expect(tripped.counters).toMatchObject({ retries: 4, circuit: 1 });
+  });
+});
+
+// 2026-11-08 — 대화 포착 중 S2가 답하지 못한(429·5xx·망) ref를 s2 회차가 다시 묻는다(capture.ts recaptureTransient). 새 잡이 아니라 s2 회차의
+// 한 갈래다: 같은 S2 회로·간격·이력 줄을 쓴다(파편화하지 않는다 — 다른 S2 잡과 같은 규칙).
+describe("s2 회차 — 포착 다시 묻기(2026-11-08)", () => {
+  const S2_429 = "Semantic Scholar 429: Too Many Requests";
+
+  it("재수확 뒤에 같은 S2 회로로 감싼 deps로 부른다 · 다시 찾은 수는 counters.recaptured·단위 수에 · 그 일시 실패는 partial 사유에", async () => {
+    let seen: { deps: CaptureDeps; opts: { manual: boolean; shouldStop: () => boolean } } | null = null;
+    const titles: string[] = [];
+    const order: string[] = [];
+    const f = fns({
+      s2Batch: vi.fn(async () => { order.push("batch"); return { done: 8, skipped: 0, missing: 1, failed: [], remaining: 0, refsSkipped: 5, receptionSkipped: 3 }; }),
+      captureDeps: { s2MatchByTitle: vi.fn(async (t: string) => { titles.push(t); return null; }), s2ByDoi: vi.fn(async () => null) },
+      recapture: vi.fn(async (_db: Db, deps: CaptureDeps, opts: { manual: boolean; shouldStop: () => boolean }) => {
+        order.push("recapture");
+        seen = { deps, opts };
+        await deps.s2MatchByTitle("Some Ref");
+        return { tried: 3, resolved: 2, notFound: 0, cleared: 1, skipped: 0, failed: [`Error: ${S2_429}`] };
+      }),
+    });
+    const r = await createHarvestRunners(f).s2.runRound(ctxOf(NODB));
+    expect(order).toEqual(["batch", "recapture"]);
+    expect(titles).toEqual(["Some Ref"]); // 감싼 deps가 원래 함수를 부른다
+    expect(seen!.opts.manual).toBe(false);
+    expect(seen!.opts.shouldStop()).toBe(false);
+    expect(r).toMatchObject({ status: "partial", unitCount: 12, counters: expect.objectContaining({ recaptured: 2, failed: 1 }) });
+    expect(r.error).toContain(S2_429);
+  });
+
+  it("앞 갈래에서 429 회로가 열리면 다시 묻기는 묻지 않는다 — shouldStop이 같은 회로를 본다", async () => {
+    let stopSeen: boolean | null = null;
+    const f = fns({
+      s2Deps: { paper: vi.fn(async () => { throw new Error(S2_429); }), references: vi.fn(async () => []), reception: vi.fn(async () => []), paceMs: 0 },
+      s2Batch: vi.fn(async (_db: Db, deps: HarvestFns["s2Deps"]) => {
+        for (let i = 0; i < S2_429_CIRCUIT; i++) await deps.paper("x").catch(() => {});
+        return { done: 0, skipped: 0, missing: 0, failed: [], remaining: 0, refsSkipped: 0, receptionSkipped: 0 };
+      }),
+      recapture: vi.fn(async (_db: Db, _deps: CaptureDeps, opts: { shouldStop: () => boolean }) => { stopSeen = opts.shouldStop(); return NO_RECAPTURE; }),
+    });
+    const r = await createHarvestRunners(f).s2.runRound(ctxOf(NODB));
+    expect(stopSeen).toBe(true);
+    expect(r.counters.circuit).toBe(1);
+  });
+
+  it("수동 회차([지금 실행])면 manual로 넘긴다 — 억제·포기를 무시하고 한 번 더 묻는다", async () => {
+    const recapture = vi.fn(async () => NO_RECAPTURE);
+    await createHarvestRunners(fns({ recapture })).s2.runRound({ ...ctxOf(NODB), manual: true } as JobCtx);
+    expect(recapture).toHaveBeenCalledWith(NODB, expect.anything(), expect.objectContaining({ manual: true }));
+  });
+
+  it("다시 묻기가 던져도 회차는 산다 — 그 오류는 격리된 실패 하나(일시 실패가 아니면 partial이 아니다)", async () => {
+    const f = fns({ recapture: vi.fn(async () => { throw new Error('relation "job_unit_failures" does not exist'); }) });
+    const r = await createHarvestRunners(f).s2.runRound(ctxOf(NODB));
+    expect(r).toMatchObject({ status: "ok", unitCount: 10, counters: expect.objectContaining({ recaptured: 0, failed: 1 }) });
+  });
+
+  it("hasWork — 포기 전의 포착 다시 묻기 대기도 할 일이다(다른 잡의 단위 실패는 세지 않는다)", async () => {
+    const db = await createTestDb();
+    const t = new Date();
+    await db.insert(jobUnitFailures).values([
+      { job: "s2", unitId: "capture:Ref A", failures: 1, lastFailedAt: t },
+      { job: "s2", unitId: "capture:Ref B", failures: UNIT_FAILURE_GIVE_UP, lastFailedAt: t },
+      { job: "note", unitId: "capture:Ref C", failures: 1, lastFailedAt: t },
+    ]);
+    expect(await HARVEST_RUNNERS.s2.hasWork(ctxOf(db))).toBe(1);
   });
 });
 

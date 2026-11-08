@@ -11,7 +11,7 @@ import { createTestDb, type TestDb } from "../../helpers/db";
 import { jobUnitFailures, papers, NOTE_RUNNER_FAIL_COOLDOWN_MS } from "@/db/schema";
 import { LimitError } from "@/notes/llm-limit";
 import {
-  UNIT_FAILURE_GIVE_UP, clearUnitCooldowns, noteUnitFailure, noteUnitSuccess, unitCooldown, unitSkipIds,
+  UNIT_FAILURE_GIVE_UP, bumpUnitFailure, clearUnitCooldowns, failingUnits, isFailingUnit, noteUnitFailure, noteUnitSuccess, unitCooldown, unitSkipIds,
   takeNotedUnitFailures, undoUnitFailure,
 } from "@/jobs/runners/cooldown";
 import { noteRunners } from "@/jobs/runners/note";
@@ -207,5 +207,37 @@ describe("공급자 고장 구간의 단위 실패 되돌리기(B2)", () => {
     expect(await unitSkipIds(db, "enrich", new Date(NOW.getTime() + 48 * HOUR))).toContain("method:x"); // 포기
     await undoUnitFailure(db, "enrich", "method:x");
     expect(await unitSkipIds(db, "enrich", new Date(NOW.getTime() + 48 * HOUR))).not.toContain("method:x");
+  });
+});
+
+describe("데몬 밖에서 남기는 실패(2026-11-08 — 웹의 대화 포착이 S2 일시 실패를 s2 회차에 맡긴다)", () => {
+  it("bumpUnitFailure는 표만 +1 한다 — 메모리 책·걸음 기록은 그대로(웹 프로세스에는 걸음이 없다) · 올린 뒤 수를 돌려준다", async () => {
+    takeNotedUnitFailures();
+    expect(await bumpUnitFailure(db, "s2", "capture:Some Ref", "Semantic Scholar 429", T0)).toBe(1);
+    expect(await bumpUnitFailure(db, "s2", "capture:Some Ref", "Semantic Scholar 429 again", after(HOUR))).toBe(2);
+    expect(await rows()).toEqual([["s2", "capture:Some Ref", 2]]);
+    const [row] = await db.select().from(jobUnitFailures);
+    expect(row).toMatchObject({ lastError: "Semantic Scholar 429 again", lastFailedAt: after(HOUR) });
+    expect(unitCooldown("s2").activeIds(after(HOUR))).toEqual([]);
+    expect(takeNotedUnitFailures()).toEqual([]);
+  });
+
+  it("데몬이 처음 조회할 때 표로 억제를 시드한다 — 웹이 남긴 실패도 같은 대기 곡선(1시간)을 탄다", async () => {
+    await bumpUnitFailure(db, "s2", "capture:Some Ref", "e", T0);
+    expect(await unitSkipIds(db, "s2", after(HOUR / 2))).toEqual(["capture:Some Ref"]);
+    expect(await unitSkipIds(db, "s2", after(2 * HOUR))).toEqual([]);
+  });
+
+  it("failingUnits는 잡·접두로 고른다(오래 기다린 순) · isFailingUnit은 열쇠가 정확히 같아야 참", async () => {
+    await bumpUnitFailure(db, "s2", "capture:b", "e", after(HOUR));
+    await bumpUnitFailure(db, "s2", "capture:a", "e", T0);
+    await bumpUnitFailure(db, "s2", "other:c", "e", T0);
+    await bumpUnitFailure(db, "note", "capture:a", "e", T0);
+    expect((await failingUnits(db, "s2", "capture:")).map((u) => [u.unitId, u.failures])).toEqual([["capture:a", 1], ["capture:b", 1]]);
+    expect(await isFailingUnit(db, "s2", "capture:a")).toBe(true);
+    expect(await isFailingUnit(db, "s2", "capture:")).toBe(false);
+    expect(await isFailingUnit(db, "authors", "capture:a")).toBe(false);
+    await noteUnitSuccess(db, "s2", "capture:a");
+    expect(await isFailingUnit(db, "s2", "capture:a")).toBe(false);
   });
 });
