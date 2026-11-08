@@ -45,12 +45,16 @@ export function setCaptureDepsForTest(deps: CaptureDeps | null): void {
 }
 
 /** capture_paper의 한 줄 사람 문장(스펙 §3 응답 — Claude가 대화에 한 줄로 알린다). */
-export function captureSentence(r: Pick<CaptureResult, "status" | "url" | "previouslyUndone" | "duplicateOf" | "knownUnresolved">): string {
+export function captureSentence(
+  r: Pick<CaptureResult, "status" | "url" | "previouslyUndone" | "duplicateOf" | "knownUnresolved" | "retryLater">,
+): string {
   if (r.status === "created") return `서재에 추가했습니다 — 처리 중(메타·본문·노트 순). ${r.url}`;
   if (r.status === "exists" && r.duplicateOf) return `이미 이 대화에서 포착한 논문입니다 — 다시 적지 않았습니다. ${r.url}`;
   if (r.status === "exists" && r.previouslyUndone) return "이전에 되돌린 논문입니다 — 서재 소식에서 다시 살릴 수 있습니다.";
   if (r.status === "exists") return `이미 서재에 있습니다 — 이유를 덧붙였습니다. ${r.url}`;
   if (r.knownUnresolved) return "지난번에도 arXiv에서 찾지 못한 논문입니다 — 인박스 수집 복구에 있습니다.";
+  // S2가 답하지 못했다(429·5xx·망) — "없다"가 아니다. s2 회차가 다시 묻는다(capture.ts 머리 주석 다시 묻기).
+  if (r.retryLater) return "S2가 잠시 응답하지 않아 찾지 못했습니다 — 다음 S2 회차에 다시 찾고, 그동안 인박스 수집 복구에 둡니다.";
   return "arXiv에서 찾지 못했습니다 — 인박스 수집 복구에 올렸습니다.";
 }
 
@@ -164,6 +168,7 @@ export function registerTools(server: Parameters<Parameters<typeof createMcpHand
         previouslyUndone: z.boolean().optional(),
         duplicateOf: z.string().optional(),
         knownUnresolved: z.boolean().optional(),
+        retryLater: z.boolean().optional(),
       }),
     },
     ({ ref, why, context }) => logged("capture_paper", async () => {
@@ -176,6 +181,7 @@ export function registerTools(server: Parameters<Parameters<typeof createMcpHand
         ...(r.previouslyUndone ? { previouslyUndone: true } : {}),
         ...(r.duplicateOf ? { duplicateOf: r.duplicateOf } : {}),
         ...(r.knownUnresolved ? { knownUnresolved: true } : {}),
+        ...(r.retryLater ? { retryLater: true } : {}),
       };
       return { content: [text(captureSentence(r))], structuredContent: structured };
     }),

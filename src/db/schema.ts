@@ -1264,8 +1264,9 @@ export const jobRuns = pgTable("job_runs", {
 // 단위(논문·엔티티·검증 대상)별 **연속** 실패 수. 종전의 실패 억제는 프로세스 메모리뿐이라(src/jobs/runners/cooldown.ts) 데몬이
 // 재시작할 때마다(로그상 44회) 0이 되어, 결정적으로 실패하는 단위가 재시작마다 다시 시도됐다(note가 가장 비싼 호출이다).
 // 실패 시 upsert(+1), 성공 시 행 삭제 — 행이 있다는 것이 "지금 연속 실패 중"이다. 한도·공급자 정지로 인한 중단(blocked)은 세지 않는다.
-// unit_id는 잡마다 어휘가 다르다(note·suggest = 논문 id · enrich = `kind:id` · verify.* = `name/label`) — 그래서 FK가 없다.
-// 읽고 쓰는 곳은 cooldown.ts 한 벌(메모리 억제 시드 + 포기 상한 UNIT_FAILURE_GIVE_UP).
+// unit_id는 잡마다 어휘가 다르다(note·suggest = 논문 id · enrich = `kind:id` · verify.* = `name/label` · s2 = `capture:<ref>` — 2026-11-08
+// 포착 다시 묻기: 웹의 대화 포착이 S2가 답하지 못한 ref를 남기고 s2 회차가 다시 묻는다) — 그래서 FK가 없다.
+// 읽고 쓰는 곳은 cooldown.ts 한 벌(메모리 억제 시드 + 포기 상한 UNIT_FAILURE_GIVE_UP · 웹 쪽 입구 bumpUnitFailure·isFailingUnit — src/capture/capture.ts가 부른다).
 export const jobUnitFailures = pgTable("job_unit_failures", {
   job: text("job").notNull(),
   unitId: text("unit_id").notNull(),

@@ -2,16 +2,19 @@
  * 대화 포착 본체(스펙 §4 · §6 단위) — ref 3갈래 · 중복 3단계 · 이유 이어 쓰기 · 재포착 · 되돌린 뒤 exists · unresolved
  * · 2묶음(2026-10-23): 같은 대화 중복 창 · 로컬 먼저(DOI·제목 로컬 일치면 S2 미호출) · 못 찾은 ref 기억(14일)
  * · 제목 매칭 대조(2026-11-07): S2 match 첫 결과를 ref 제목과 대조 — 표의 ref·근접 쌍은 실제 원장·서재의 제목이고(문턱 근거, 스펙 §9), 손으로 만든 변형은 표 안 주석에 적었다.
+ * · S2가 답하지 못한 ref 다시 묻기(2026-11-08): 던짐(429·5xx·망)은 "없다"는 답과 다르다 — 단위 실패 기억에 남기고 s2 회차가 다시 묻는다.
+ *   표의 ref는 운영 원장에서 실제로 429를 맞고 미해결로 남은 것들이다(17건 중 일부).
  * S2는 가짜 deps로 주입한다(실 네트워크 0). 원장은 중복 창만 빼고 status와 무관하게 항상 한 행이다.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { ingestJobs, paperCaptures, papers } from "@/db/schema";
+import { ingestJobs, jobUnitFailures, paperCaptures, papers } from "@/db/schema";
 import {
-  CAPTURE_DEDUPE_MS, DEFAULT_CAPTURE_DEPS, TITLE_MATCH_MIN, UNRESOLVED_MEMORY_DAYS, capturePaper, findExisting, normalizeTitle, refMatchesTitle, resolveRef,
-  stripCitationTail, titleSimilarity, type CaptureDeps,
+  CAPTURE_DEDUPE_MS, DEFAULT_CAPTURE_DEPS, RECAPTURE_JOB, TITLE_MATCH_MIN, UNRESOLVED_MEMORY_DAYS, capturePaper, findExisting, normalizeTitle,
+  recaptureTransient, recaptureUnitId, refMatchesTitle, resolveRef, stripCitationTail, titleSimilarity, type CaptureDeps,
 } from "@/capture/capture";
+import { UNIT_FAILURE_GIVE_UP, clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import type { PaperMeta } from "@/ingest/semantic-scholar";
 
 const NOW = new Date(2026, 9, 19, 14, 0, 0); // 로컬 2026-10-19
@@ -500,5 +503,209 @@ describe("capturePaper — 제목 매칭 대조(2026-11-07 실사례: S2 match �
     expect(r).toMatchObject({ status: "exists", paperId: p.id, title: "Attention is All you Need" });
     expect(calls).toEqual([]);
     expect((await ledger(db))[0]).toMatchObject({ paperId: p.id, resolvedBy: "title" });
+  });
+});
+
+// ── S2가 답하지 못한 ref — 다시 묻기(2026-11-08) ─────────────────────────────────────────────
+/** 실 클라이언트가 재시도를 다 쓰고 던지는 문장(semantic-scholar.ts s2Request) — 운영 로그의 포착 429 줄(11-03·11-07)과 같은 머리. */
+const S2_429 = 'Semantic Scholar 429: {"message": "Too Many Requests. Please wait and try again or apply for a key for higher rate limits."}';
+/** S2가 답하지 못하는 가짜 — 제목·DOI 모두 던진다. 부른 기록이 남는다. */
+function silentDeps(message = S2_429) {
+  const calls: string[] = [];
+  const deps: CaptureDeps = {
+    s2MatchByTitle: async (t) => { calls.push(`title:${t}`); throw new Error(message); },
+    s2ByDoi: async (d) => { calls.push(`doi:${d}`); throw new Error(message); },
+  };
+  return { deps, calls };
+}
+const memory = async (db: TestDb) => (await db.select().from(jobUnitFailures)).map((r) => [r.job, r.unitId, r.failures]);
+const byTime = <T extends { capturedAt: Date }>(rows: T[]) => [...rows].sort((a, b) => a.capturedAt.getTime() - b.capturedAt.getTime());
+const HOUR = 60 * MIN;
+
+describe("capturePaper — S2가 답하지 못하면 다시 묻기로 남긴다(2026-11-08)", () => {
+  beforeEach(() => clearUnitCooldowns());
+
+  it("제목·DOI ref에 S2가 던지면 unresolved + retryLater · 단위 실패 기억(s2 · capture:<trim한 ref>)에 1과 사유", async () => {
+    const db = await createTestDb();
+    const { deps } = silentDeps();
+    const t = await capturePaper(db, { ref: "  A Multi-Level Typology of Abstract Visualization Tasks ", why: "시각화 과업 분류" }, deps, NOW);
+    expect(t).toMatchObject({ status: "unresolved", retryLater: true, title: "A Multi-Level Typology of Abstract Visualization Tasks" });
+    expect(t.knownUnresolved).toBeUndefined();
+    const d = await capturePaper(db, { ref: "10.1145/2971648.2971736", why: "DOI 논문" }, deps, NOW);
+    expect(d).toMatchObject({ status: "unresolved", retryLater: true });
+    expect(RECAPTURE_JOB).toBe("s2");
+    expect(recaptureUnitId("  A Multi-Level Typology of Abstract Visualization Tasks ")).toBe("capture:A Multi-Level Typology of Abstract Visualization Tasks");
+    const mem = await memory(db);
+    expect(mem).toHaveLength(2);
+    expect(mem).toEqual(expect.arrayContaining([
+      ["s2", "capture:A Multi-Level Typology of Abstract Visualization Tasks", 1],
+      ["s2", "capture:10.1145/2971648.2971736", 1],
+    ]));
+    const [row] = await db.select().from(jobUnitFailures).where(eq(jobUnitFailures.unitId, "capture:10.1145/2971648.2971736"));
+    expect(row.lastError).toBe(S2_429);
+    expect((await ledger(db)).every((r) => r.paperId === null && r.resolvedBy === "none")).toBe(true);
+  });
+
+  it("S2가 '없다'고 답했거나(404 → null) 제목 대조로 기각했으면 기억에 안 남는다 — 종전의 못 찾은 ref", async () => {
+    const db = await createTestDb();
+    const { deps } = fakeDeps({ byTitle: { [BUBBLE]: meta({ s2Id: "S-SAMIG", title: SAMIG }) } });
+    const a = await capturePaper(db, { ref: "Nothing Matches This", why: "없음" }, deps, NOW);
+    const b = await capturePaper(db, { ref: BUBBLE, why: "기각" }, deps, NOW);
+    expect([a.retryLater, b.retryLater]).toEqual([undefined, undefined]);
+    expect(await memory(db)).toEqual([]);
+  });
+
+  it("다시 묻기를 기다리는 ref는 14일 기억으로 막지 않는다 — 다시 언급되면 S2에 다시 묻고, 또 못 답하면 연속 실패가 는다", async () => {
+    const db = await createTestDb();
+    const ref = "WordRecorder: Accurate Acoustic-based Handwriting Recognition Using Deep Learning";
+    const s = silentDeps();
+    await capturePaper(db, { ref, why: "처음" }, s.deps, NOW);
+    const again = await capturePaper(db, { ref, why: "다음 날" }, s.deps, at(DAY));
+    expect(again).toMatchObject({ status: "unresolved", retryLater: true });
+    expect(again.knownUnresolved).toBeUndefined();
+    expect(s.calls).toEqual([`title:${ref}`, `title:${ref}`]);
+    expect(await memory(db)).toEqual([["s2", `capture:${ref}`, 2]]);
+  });
+
+  it("다시 언급에서 찾으면 그 ref의 앞 미해결 행까지 그 논문에 잇고(이유도 이어 쓴다) 기억을 지운다", async () => {
+    const db = await createTestDb();
+    const ref = "VSkin: Sensing Touch Gestures on Surfaces of Mobile Devices Using Acoustic Signals";
+    await capturePaper(db, { ref, why: "처음 — 429" }, silentDeps().deps, NOW);
+    const { deps } = fakeDeps({ byTitle: { [ref]: meta({ s2Id: "S-VSKIN", title: ref, arxivId: "2401.00077" }) } });
+    const r = await capturePaper(db, { ref, why: "다음 날" }, deps, at(DAY));
+    expect(r.status).toBe("created");
+    expect(byTime(await ledger(db)).map((x) => [x.paperId, x.resolvedBy])).toEqual([[r.paperId, "title"], [r.paperId, "title"]]);
+    const [p] = await db.select({ whyNote: papers.whyNote }).from(papers).where(eq(papers.id, r.paperId!));
+    expect(p.whyNote).toContain("다음 날");
+    expect(p.whyNote).toContain("처음 — 429");
+    expect(await memory(db)).toEqual([]);
+  });
+
+  it("ref가 서재 논문에 닿으면 같은 ref의 앞 미해결 행도 잇는다 — DOI ref는 인입의 제목 잇기(linkUnresolvedCaptures)가 못 잇는 자리", async () => {
+    const db = await createTestDb();
+    const doi = "10.1145/3544548.3580801";
+    await capturePaper(db, { ref: doi, why: "처음 — S2가 없다고" }, fakeDeps().deps, NOW);
+    const [p] = await db.insert(papers).values({ kind: "external", title: "Venue Paper", doi, arxivId: "2302.00001" }).returning();
+    const r = await capturePaper(db, { ref: doi, why: "다시" }, fakeDeps().deps, at(DAY));
+    expect(r).toMatchObject({ status: "exists", paperId: p.id });
+    expect(byTime(await ledger(db)).map((x) => [x.paperId, x.resolvedBy])).toEqual([[p.id, "doi"], [p.id, "doi"]]);
+  });
+});
+
+describe("recaptureTransient — s2 회차가 S2가 답하지 못한 ref를 다시 묻는다(2026-11-08)", () => {
+  beforeEach(() => clearUnitCooldowns());
+  const ROUND = at(2 * DAY); // 다음 날 s2 회차 — 마지막 실패의 억제(1시간)가 풀린 뒤
+
+  it("arXiv ID가 오면 논문을 만들고(입장 chat_capture · agent) 그 ref의 미해결 행을 전부 잇는다 · 이유를 이어 쓴다 · 기억을 지운다", async () => {
+    const db = await createTestDb();
+    const ref = "Device-Free Gesture Tracking Using Acoustic Signals";
+    await capturePaper(db, { ref, why: "첫 대화" }, silentDeps().deps, NOW);
+    await capturePaper(db, { ref: ` ${ref} `, why: "둘째 대화" }, silentDeps().deps, at(DAY));
+    const { deps, calls } = fakeDeps({ byTitle: { [ref]: meta({ s2Id: "S-LLAP", title: ref, arxivId: "2401.12345" }) } });
+    const report = await recaptureTransient(db, deps, { limit: 10, now: ROUND });
+    expect(report).toEqual({ tried: 1, resolved: 1, notFound: 0, cleared: 0, skipped: 0, failed: [] });
+    expect(calls).toEqual([`title:${ref}`]);
+    const [p] = await db.select().from(papers);
+    expect(p).toMatchObject({ arxivId: "2401.12345", entryVia: "chat_capture", entryBy: "agent" });
+    expect(p.whyNote).toContain("첫 대화");
+    expect(p.whyNote).toContain("둘째 대화");
+    expect(byTime(await ledger(db)).map((x) => [x.paperId, x.resolvedBy])).toEqual([[p.id, "title"], [p.id, "title"]]);
+    expect(await memory(db)).toEqual([]);
+  });
+
+  it("또 답하지 못하면 기억이 하나 늘고 행은 그대로 — 사유를 돌려준다(러너가 일시 실패로 센다)", async () => {
+    const db = await createTestDb();
+    const ref = "10.1109/infocom42981.2021.9488881";
+    await capturePaper(db, { ref, why: "x" }, silentDeps().deps, NOW);
+    const report = await recaptureTransient(db, silentDeps().deps, { limit: 10, now: ROUND });
+    expect(report).toEqual({ tried: 1, resolved: 0, notFound: 0, cleared: 0, skipped: 0, failed: [S2_429] });
+    expect(await memory(db)).toEqual([["s2", `capture:${ref}`, 2]]);
+    expect((await ledger(db)).map((x) => x.paperId)).toEqual([null]);
+  });
+
+  it("S2가 '없다'고 답하면 기억을 지워 보통의 못 찾은 ref로 돌린다 — 그 뒤엔 14일 기억이 S2를 막는다", async () => {
+    const db = await createTestDb();
+    const ref = "Simultaneous measurement of impulse response and distortion with a swept-sine technique";
+    await capturePaper(db, { ref, why: "x" }, silentDeps().deps, NOW);
+    const report = await recaptureTransient(db, fakeDeps().deps, { limit: 10, now: ROUND });
+    expect(report).toEqual({ tried: 1, resolved: 0, notFound: 1, cleared: 0, skipped: 0, failed: [] });
+    expect(await memory(db)).toEqual([]);
+    const f = fakeDeps();
+    const again = await capturePaper(db, { ref, why: "다시" }, f.deps, at(3 * DAY));
+    expect(again).toMatchObject({ status: "unresolved", knownUnresolved: true });
+    expect(f.calls).toEqual([]);
+  });
+
+  it("그 ref의 미해결 행이 남아 있지 않으면(무시했거나 사람이 풀었다) S2 없이 기억만 지운다 — 포기한 ref도", async () => {
+    const db = await createTestDb();
+    await capturePaper(db, { ref: "Ignored By Human", why: "x" }, silentDeps().deps, NOW);
+    await db.update(paperCaptures).set({ undoneAt: at(HOUR) }); // 인박스 [무시]
+    await capturePaper(db, { ref: "Given Up Long Ago", why: "y" }, fakeDeps().deps, NOW);
+    await db.update(paperCaptures).set({ undoneAt: at(HOUR) }).where(eq(paperCaptures.refRaw, "Given Up Long Ago"));
+    await db.insert(jobUnitFailures).values({ job: "s2", unitId: recaptureUnitId("Given Up Long Ago"), failures: UNIT_FAILURE_GIVE_UP, lastFailedAt: NOW, lastError: S2_429 });
+    const { deps, calls } = fakeDeps();
+    const report = await recaptureTransient(db, deps, { limit: 10, now: ROUND });
+    expect(report).toEqual({ tried: 0, resolved: 0, notFound: 0, cleared: 2, skipped: 0, failed: [] });
+    expect(calls).toEqual([]);
+    expect(await memory(db)).toEqual([]);
+  });
+
+  it("그 사이 서재에 생겼으면 S2 없이 잇는다(resolved_by는 ref의 갈래)", async () => {
+    const db = await createTestDb();
+    const doi = "10.1038/s42003-021-01824-9";
+    await capturePaper(db, { ref: doi, why: "x" }, silentDeps().deps, NOW);
+    const [p] = await db.insert(papers).values({ kind: "external", title: "Ear Canal", doi, arxivId: "2101.00009" }).returning();
+    const { deps, calls } = fakeDeps();
+    const report = await recaptureTransient(db, deps, { limit: 10, now: ROUND });
+    expect(report).toEqual({ tried: 0, resolved: 1, notFound: 0, cleared: 0, skipped: 0, failed: [] });
+    expect(calls).toEqual([]);
+    expect((await ledger(db)).map((x) => [x.paperId, x.resolvedBy])).toEqual([[p.id, "doi"]]);
+    expect(await memory(db)).toEqual([]);
+  });
+
+  it("억제 중(마지막 실패에서 1시간 안)·포기(연속 5회)인 ref는 건너뛴다 — 수동 회차는 한 번 더 묻는다", async () => {
+    const db = await createTestDb();
+    await capturePaper(db, { ref: "Fresh Failure", why: "x" }, silentDeps().deps, NOW);
+    await capturePaper(db, { ref: "Given Up", why: "y" }, fakeDeps().deps, NOW);
+    await db.insert(jobUnitFailures).values({ job: "s2", unitId: recaptureUnitId("Given Up"), failures: UNIT_FAILURE_GIVE_UP, lastFailedAt: NOW, lastError: S2_429 });
+    const soon = fakeDeps();
+    expect(await recaptureTransient(db, soon.deps, { limit: 10, now: at(10 * MIN) })).toEqual({ tried: 0, resolved: 0, notFound: 0, cleared: 0, skipped: 2, failed: [] });
+    expect(soon.calls).toEqual([]);
+    const later = fakeDeps();
+    expect(await recaptureTransient(db, later.deps, { limit: 10, now: at(2 * HOUR) })).toMatchObject({ tried: 1, notFound: 1, skipped: 1 });
+    expect(later.calls).toEqual(["title:Fresh Failure"]);
+    const manual = fakeDeps();
+    expect(await recaptureTransient(db, manual.deps, { limit: 10, now: at(3 * HOUR), manual: true })).toMatchObject({ tried: 1, notFound: 1, skipped: 0 });
+    expect(manual.calls).toEqual(["title:Given Up"]);
+  });
+
+  it("회차당 limit개까지만 묻는다(오래 기다린 ref부터) · shouldStop이면 묻기 전에 멈춘다", async () => {
+    const db = await createTestDb();
+    for (const [i, ref] of ["Ref One", "Ref Two", "Ref Three"].entries()) {
+      await capturePaper(db, { ref, why: "x" }, silentDeps().deps, at(i * MIN));
+    }
+    const stopped = fakeDeps();
+    expect(await recaptureTransient(db, stopped.deps, { limit: 10, now: ROUND, shouldStop: () => true })).toMatchObject({ tried: 0 });
+    expect(stopped.calls).toEqual([]);
+    const { deps, calls } = fakeDeps();
+    expect(await recaptureTransient(db, deps, { limit: 2, now: ROUND })).toMatchObject({ tried: 2, notFound: 2 });
+    expect(calls).toEqual(["title:Ref One", "title:Ref Two"]);
+    expect(await memory(db)).toEqual([["s2", "capture:Ref Three", 1]]);
+  });
+
+  it("되돌린 논문에 닿으면 행을 잇되 되돌린 채로 둔다 — 살리지 않고 이유도 안 쓴다", async () => {
+    const db = await createTestDb();
+    // 제목이 아직 없는 논문(수집 전에 되돌림) — 로컬 제목 일치로는 안 잡히고 S2의 arXiv ID로만 닿는다.
+    const [p] = await db.insert(papers).values({ kind: "external", title: null, arxivId: "2402.00002", mapStatus: "shelved" }).returning();
+    await db.insert(paperCaptures).values({ paperId: p.id, refRaw: "2402.00002", resolvedBy: "arxiv", why: "예전", capturedAt: NOW, undoneAt: NOW });
+    const ref = "Undone Paper";
+    await capturePaper(db, { ref, why: "새 이유" }, silentDeps().deps, at(MIN));
+    const { deps } = fakeDeps({ byTitle: { [ref]: meta({ s2Id: "S-UNDONE", title: ref, arxivId: "2402.00002" }) } });
+    const report = await recaptureTransient(db, deps, { limit: 10, now: ROUND });
+    expect(report).toMatchObject({ tried: 1, resolved: 1 });
+    const rows = await db.select().from(paperCaptures).where(eq(paperCaptures.refRaw, ref));
+    expect(rows).toEqual([expect.objectContaining({ paperId: p.id, resolvedBy: "title", undoneAt: ROUND })]);
+    const [after] = await db.select({ whyNote: papers.whyNote, mapStatus: papers.mapStatus }).from(papers).where(eq(papers.id, p.id));
+    expect(after).toEqual({ whyNote: null, mapStatus: "shelved" });
   });
 });

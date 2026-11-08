@@ -8,7 +8,7 @@
 import { describe, it, expect, vi, afterAll } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { paperCaptures, papers } from "@/db/schema";
+import { jobUnitFailures, paperCaptures, papers } from "@/db/schema";
 
 const dbPromise = createTestDb();
 vi.mock("@/db/client", async () => ({ db: await dbPromise }));
@@ -116,7 +116,7 @@ describe("tools/list — 도구 3개 이름·설명·입력 스키마 핀(설명
     ]);
     // 출력 구조(스펙 §3 출력 열) — capture_paper는 status 필수 + paperId·title·url 선택 + 응답 문장의 근거(되돌림·같은 대화 중복·지난번 못 찾음).
     expect(tools[0].outputSchema.required).toEqual(["status"]);
-    expect(Object.keys(tools[0].outputSchema.properties)).toEqual(["status", "paperId", "title", "url", "previouslyUndone", "duplicateOf", "knownUnresolved"]);
+    expect(Object.keys(tools[0].outputSchema.properties)).toEqual(["status", "paperId", "title", "url", "previouslyUndone", "duplicateOf", "knownUnresolved", "retryLater"]);
   });
 });
 
@@ -193,6 +193,25 @@ describe("tools/call", () => {
     expect(await db.select().from(papers).where(eq(papers.arxivId, "2501.00001"))).toEqual([]);
     expect(await db.select().from(paperCaptures).where(eq(paperCaptures.refRaw, ref))).toEqual([
       expect.objectContaining({ paperId: null, resolvedBy: "none" }),
+    ]);
+  });
+
+  it("capture_paper — S2가 답하지 못하면(2026-11-03·11-07 운영 429) retryLater · 다음 S2 회차에 다시 찾는다는 문장 · 다시 묻기 기억 1", async () => {
+    const ref = "Expression Recognition Based on Ear Canal Shape Detection";
+    setCaptureDepsForTest({
+      s2MatchByTitle: async () => { throw new Error('Semantic Scholar 429: {"message": "Too Many Requests."}'); },
+      s2ByDoi: async () => { throw new Error("부르지 않아야 한다"); },
+    });
+    const result = await rpcResult(await call({
+      jsonrpc: "2.0", id: 12, method: "tools/call",
+      params: { name: "capture_paper", arguments: { ref, why: "귀 형상 인식", context: { surface: "code" } } },
+    }));
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toEqual({ status: "unresolved", title: ref, retryLater: true });
+    expect(result.content).toEqual([{ type: "text", text: "S2가 잠시 응답하지 않아 찾지 못했습니다 — 다음 S2 회차에 다시 찾고, 그동안 인박스 수집 복구에 둡니다." }]);
+    const db = await dbPromise;
+    expect(await db.select().from(jobUnitFailures).where(eq(jobUnitFailures.unitId, `capture:${ref}`))).toEqual([
+      expect.objectContaining({ job: "s2", failures: 1 }),
     ]);
   });
 });

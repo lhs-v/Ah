@@ -47,6 +47,9 @@ import {
   harvestConferences, cwcConferenceList, hfDatasetSha, hfRowsPage, type ConfDeps, type ConfReport,
 } from "@/ingest/conferences";
 import { buildCitationsForCorpus, type BuildReport } from "@/citations/build";
+import {
+  DEFAULT_CAPTURE_DEPS, RECAPTURE_PER_ROUND, countRecaptureBacklog, recaptureTransient, type CaptureDeps, type RecaptureReport,
+} from "@/capture/capture";
 import { formatRunError } from "@/ops/job-runs";
 import { TARGET_MAX_AGE_DAYS, countDueTargets, countTargets, dueCutoff, roundSizeFor } from "@/jobs/coverage";
 import { JOB_META } from "@/jobs/registry-meta";
@@ -111,6 +114,10 @@ export type HarvestFns = {
   /** S2 요청 층의 재시도 눈금(semantic-scholar.ts 모듈 카운터) — s2·authors 회차가 시작에 reset, 끝에 count를 읽어
    *  counters.retries로 남긴다(S2가 그 회차에 얼마나 거절했는지가 이력에 보인다). */
   s2Retries: { reset: () => void; count: () => number };
+  /** 포착 다시 묻기(2026-11-08)의 S2 조회 원천 — 포착과 같은 운영 deps(DEFAULT_CAPTURE_DEPS). 러너가 S2 429 회로로 감싸 recapture에 넘긴다. */
+  captureDeps: CaptureDeps;
+  /** 포착 다시 묻기 — 대화 포착 중 S2가 답하지 못한 ref를 s2 회차가 다시 묻는다(capture.ts recaptureTransient). manual = [지금 실행](억제·포기 무시). */
+  recapture: (db: Db, deps: CaptureDeps, opts: { manual: boolean; shouldStop: () => boolean; log: (m: string) => void }) => Promise<RecaptureReport>;
 };
 
 /** 실전 조립 — 회차 크기는 상수가 아니라 실행 때 계산한다: ⌈대상 × 주기 ÷ 목표 최대 나이⌉(src/jobs/coverage.ts TARGET_MAX_AGE_DAYS —
@@ -144,6 +151,8 @@ export const REAL_HARVEST_FNS: HarvestFns = {
   rebuild: (db) => buildCitationsForCorpus(db),
   s2CountsBatch: s2CitationCountsBatch,
   s2Retries: { reset: resetS2RetryCount, count: s2RetryCount },
+  captureDeps: DEFAULT_CAPTURE_DEPS,
+  recapture: (db, deps, opts) => recaptureTransient(db, deps, { limit: RECAPTURE_PER_ROUND, ...opts }),
 };
 
 // ─── 판정 ──────────────────────────────────────────────────────────────────
@@ -300,8 +309,9 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
       }),
     },
     s2: {
-      hasWork: ({ db }) => s2Backlog(db),
-      runRound: guarded(async ({ db, policy, shouldStop }) => {
+      // 할 일 = 폴백 논문 + 재수확 대상(s2Backlog) + 포착 다시 묻기 대기(포기 전 — 2026-11-08).
+      hasWork: async ({ db }) => (await s2Backlog(db)) + (await countRecaptureBacklog(db)),
+      runRound: guarded(async ({ db, policy, shouldStop, manual, log }) => {
         fns.s2Retries.reset();
         // S2 429 회로 하나를 채움·재수확이 함께 쓴다(같은 S2) — 걸리면 그 자리에서 멈추고 남은 대상은 다음 회차(s2Circuit).
         const circuit = s2Circuit(fns.s2Retries.count);
@@ -313,14 +323,24 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
         const r = await fns.s2Batch(db, {
           ...d, paper: circuit.guard(d.paper), references: circuit.guard(d.references), reception: circuit.guard(d.reception),
         }, intervalOf("s2", policy), stop);
+        // 포착 다시 묻기(2026-11-08) — 대화 포착 중 S2가 답하지 못한 ref를 같은 회로로 다시 묻는다. 재수확 뒤에 둔다: 회차의 본업이 먼저고,
+        // 앞에서 회로가 열렸으면 묻지 않는다(stop). 새 논문은 인입이 s2_id를 채운 뒤 다음 회차의 재수확에 합류한다. 던지면 격리된 실패 하나.
+        let rc: RecaptureReport;
+        try {
+          const cd = fns.captureDeps;
+          rc = await fns.recapture(db, { ...cd, s2MatchByTitle: circuit.guard(cd.s2MatchByTitle), s2ByDoi: circuit.guard(cd.s2ByDoi) }, { manual, shouldStop: stop, log });
+        } catch (e) {
+          rc = { tried: 0, resolved: 0, notFound: 0, cleared: 0, skipped: 0, failed: [String(e).slice(0, 200)] };
+        }
         // 재수확이 paper_authors.affiliation·affiliations를 다시 쓰므로 새 raw를 pending으로 들이고 링크를 재구축한다.
         await fns.seedAliases(db);
-        // failed = 채움 단계에서 가로챈 실패 + 재수확 실패(키 표 R36은 그대로 — 두 단계의 합).
-        const errors = [...fill.errors, ...r.failed.map((f) => f.error)];
+        // failed = 채움 단계에서 가로챈 실패 + 재수확 실패 + 다시 묻기에서 또 답하지 못한 것(키 표 R36은 그대로 — 세 갈래의 합).
+        const errors = [...fill.errors, ...r.failed.map((f) => f.error), ...rc.failed];
         // refsSkipped·receptionSkipped = 답이 바뀔 수 없어 안 보낸 요청 수(10-04 — harvestPaper 머리 주석). 요약 문장에는 안 싣는다(counters만).
-        return settle(filled + r.done, {
+        // recaptured = 다시 물어(또는 그 사이 서재에 생겨) 논문에 이은 포착 ref 수 — 요약 "포착 다시 찾음 n".
+        return settle(filled + r.done + rc.resolved, {
           filled, done: r.done, skipped: r.skipped, missing: r.missing, failed: errors.length, remaining: r.remaining,
-          retries: fns.s2Retries.count(), refsSkipped: r.refsSkipped, receptionSkipped: r.receptionSkipped,
+          retries: fns.s2Retries.count(), refsSkipped: r.refsSkipped, receptionSkipped: r.receptionSkipped, recaptured: rc.resolved,
           ...(circuit.tripped() ? { circuit: 1 } : {}),
         }, errors, circuit.trippedAt());
       }),

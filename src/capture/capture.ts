@@ -9,7 +9,7 @@
  *            제목 = 정규화 제목(소문자·구두점·연속 공백 제거) 완전 일치 — ref 끝의 출처 꼬리("(저자, 연도)")는 뗀 것도 본다. 있으면 5로.
  *   3 기억   DOI·제목 갈래가 로컬에 없고, 같은 ref_raw(trim 후 완전 일치)가 최근 UNRESOLVED_MEMORY_DAYS(14일) 안에 미해결(paper_id null·
  *            되돌림 아님)로 원장에 있으면 **S2 없이** unresolved + knownUnresolved(원장 행은 남긴다 — linkUnresolvedCaptures가 나중에
- *            제목으로 잇는다).
+ *            제목으로 잇는다). 단 S2가 **답하지 못해** 다시 묻기를 기다리는 ref(아래 "다시 묻기")는 못 찾은 것이 아니라 막지 않는다.
  *   4 식별   identify — 제목·DOI는 S2 레코드를 얻어 externalIds.ArXiv가 있으면 arXiv ID로 환원한다(arXiv 갈래는 운영 deps에 S2 조회가
  *            없다 — 테스트 deps만 s2_id 중복 재료를 준다). 그 결과로 findExisting(arxiv_id → s2_id → 정규화 제목)을 한 번 더 본다.
  *            제목 갈래의 S2 응답은 "가장 가까운 것"일 뿐이라 ref 제목과 대조한다(refMatchesTitle) — 못 넘으면 매칭이 없었던 것으로 친다:
@@ -23,9 +23,15 @@
  *            arXiv ID가 없으면 unresolved(paper_id null 원장 행 — 인박스 수집 복구 카드, 비arXiv 인입은 §8 이월).
  *   이유     why_note가 비면 채우고, 차 있으면 `\n\n[YYYY-MM-DD 대화] <why>`로 **이어 쓴다**(사용자 소유 칸 — 덮지 않는다).
  *   원장     중복 창(5)만 빼고 status와 무관하게 **항상 한 행**(다른 대화의 재포착 — 관심의 반복이 신호다, §7).
+ *   ref 단위 ref가 서재 논문에 닿으면(5·6, 다시 묻기, 인박스 [포착 재시도]) 같은 ref(trim)의 미해결 행도 전부 그 논문에 잇는다(settleRef) —
+ *            같은 ref가 풀린 행과 미해결 행으로 갈라져 인박스 카드가 남지 않게(DOI ref는 인입의 제목 잇기가 못 잇는다).
  *
- * S2가 던지면(망·스로틀 상한) 식별 없이 진행한다 — 로컬은 이미 봤으므로 제목·DOI 갈래는 unresolved(인박스 카드에서 사람이 arXiv ID를
- * 넣는다). 대화 한가운데서 도구가 실패하는 것보다 원장에 남는 편이 낫다.
+ * S2가 던지면(망·스로틀 — 요청 층 재시도를 다 쓴 뒤) 식별 없이 진행한다 — 로컬은 이미 봤으므로 제목·DOI 갈래는 unresolved다. 대화 한가운데서
+ * 도구가 실패하는 것보다 원장에 남는 편이 낫다. 그런데 던짐은 S2가 **답하지 못한** 것이지 "없다"는 답이 아니다(2026-11-08 — 운영 원장에서 429를
+ * 맞은 포착 17건이 전부 미해결로 남아 있었다: 3의 기억이 14일 동안 다시 묻지 않았고 뒤에서 다시 묻는 곳도 없었다). 그래서
+ *   다시 묻기  그 ref를 단위 실패 기억(job_unit_failures)의 s2 칸 `capture:<ref>`에 남기고(retryLater — 응답 문장이 알린다) s2 회차가 다시
+ *            묻는다(recaptureTransient — 같은 S2 429 회로·간격·이력 줄 · 억제·포기는 다른 잡과 같은 cooldown.ts 규칙). 다시 물어 arXiv ID가 오면
+ *            잇거나 만들고, "없다"는 답이면 기억을 지워 보통의 못 찾은 ref로 돌린다. 인박스 카드는 그대로 선다(사람이 먼저 풀어도 된다).
  */
 import { and, asc, desc, eq, gte, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
@@ -35,8 +41,15 @@ import { s2ByDoi, s2MatchByTitle, type PaperMeta } from "@/ingest/semantic-schol
 import { createExternalPaper } from "@/corpus/external-paper";
 import { normalizeWhyNote } from "@/corpus/why-note";
 import { localDayKey } from "@/spotlight/kinds";
+import {
+  UNIT_FAILURE_GIVE_UP, bumpUnitFailure, failingUnits, isFailingUnit, noteUnitFailure, noteUnitSuccess, unitSkipIds,
+} from "@/jobs/runners/cooldown";
 import type { CaptureResolvedBy, CaptureSurface } from "./vocab";
+import { refKeyOf, sameRef } from "./ledger";
 import { paperUrl } from "./urls";
+
+/** 포착 로그 한 줄(웹 서버 로그 — 운영 ProjectHub logs/ah.log). 단위 실패 기억 쓰기·읽기 실패도 여기로 남긴다. */
+const warn = (m: string): void => console.warn(`[capture] ${m}`);
 
 export type ParsedRef = { kind: "arxiv" | "doi" | "title"; value: string };
 
@@ -146,26 +159,33 @@ export type CaptureDeps = {
  *  인입 메타 단계가 채운다). 제목·DOI 갈래만 S2로 arXiv ID에 닿는다. */
 export const DEFAULT_CAPTURE_DEPS: CaptureDeps = { s2MatchByTitle, s2ByDoi };
 
-export type Identity = { arxivId: string | null; s2Id: string | null; title: string | null; resolvedBy: CaptureResolvedBy };
+export type Identity = {
+  arxivId: string | null; s2Id: string | null; title: string | null; resolvedBy: CaptureResolvedBy;
+  /** S2가 답하지 못했다(던짐 — 429·5xx·망·회로 열림) — 그 사유. null이면 S2가 답했다(레코드든 "없음"이든). "없다"와 "모른다"를 가르는 칸(머리 주석 다시 묻기). */
+  s2Error: string | null;
+};
 
 /**
- * 식별(스펙 §4-1) — 갈래별 S2 레코드로 arXiv ID·s2_id·제목을 모은다. S2가 던지면 그 갈래가 이미 아는 것만 남긴다(머리 주석).
+ * 식별(스펙 §4-1) — 갈래별 S2 레코드로 arXiv ID·s2_id·제목을 모은다. S2가 던지면 그 갈래가 이미 아는 것만 남기고 사유를 s2Error에 싣는다(머리 주석).
  * resolvedBy는 **무엇으로 arXiv ID에 닿았나**다: arxiv(ref 자체) · doi · title. arXiv ID가 없으면 none(unresolved 후보 —
  * 로컬 중복으로 exists가 될 수는 있다). 제목 갈래는 S2 응답을 ref와 대조해 못 넘으면 버린다(머리 주석 4) — DOI·arXiv는 식별자라 대조하지 않는다.
+ * 기각은 S2가 **답한** 것이라 s2Error가 아니다(못 찾은 ref다).
  */
 export async function identify(parsed: ParsedRef, deps: CaptureDeps): Promise<Identity> {
+  let s2Error: string | null = null;
   const safe = async (f: () => Promise<PaperMeta | null>): Promise<PaperMeta | null> => {
     try {
       return await f();
     } catch (e) {
-      console.warn(`[capture] S2 조회 실패 — 식별 없이 진행: ${e instanceof Error ? e.message : String(e)}`);
+      s2Error = e instanceof Error ? e.message : String(e);
+      warn(`S2 조회 실패 — 식별 없이 진행: ${s2Error}`);
       return null;
     }
   };
   if (parsed.kind === "arxiv") {
     const lookup = deps.s2ByArxivId;
     const meta = lookup ? await safe(() => lookup(parsed.value)) : null;
-    return { arxivId: parsed.value, s2Id: meta?.s2Id ?? null, title: meta?.title ?? null, resolvedBy: "arxiv" };
+    return { arxivId: parsed.value, s2Id: meta?.s2Id ?? null, title: meta?.title ?? null, resolvedBy: "arxiv", s2Error };
   }
   let meta = parsed.kind === "doi"
     ? await safe(() => deps.s2ByDoi(parsed.value))
@@ -181,6 +201,7 @@ export async function identify(parsed: ParsedRef, deps: CaptureDeps): Promise<Id
     // 제목 갈래는 S2가 못 찾아도(대조에서 기각해도) ref가 곧 제목이다(로컬 중복 재료 · 응답 title)
     title: meta?.title ?? (parsed.kind === "title" ? parsed.value : null),
     resolvedBy: arxivId === null ? "none" : parsed.kind,
+    s2Error,
   };
 }
 
@@ -237,6 +258,15 @@ export const CAPTURE_DEDUPE_MS = 30 * 60_000;
 /** 못 찾은 ref 기억(머리 주석 3) — 이 날 수 안에 같은 ref_raw가 미해결이었으면 S2에 다시 묻지 않는다. */
 export const UNRESOLVED_MEMORY_DAYS = 14;
 
+/** 다시 묻기(머리 주석)의 자리 — 단위 실패 기억 표의 s2 칸. 다시 묻는 일은 s2 회차(S2 계량)가 한다: 같은 S2 429 회로·간격·이력 줄을 쓰려고
+ *  새 잡을 두지 않았다. 열쇠는 ref 단위(인박스 카드·sameRef와 같은 trim). */
+export const RECAPTURE_JOB = "s2" as const;
+const RECAPTURE_PREFIX = "capture:";
+export const recaptureUnitId = (ref: string): string => `${RECAPTURE_PREFIX}${refKeyOf(ref)}`;
+/** s2 회차 하나가 S2에 다시 묻는 ref 수 상한 — 폴백 채움과 같은 몫(10). 운영 원장(11-08): 3주 동안 429를 맞고 남은 포착이 17건이라 하루 몫으로 넉넉하다.
+ *  S2를 부르지 않는 정리(행이 이미 풀렸다)·로컬 잇기는 상한에 들지 않는다. */
+export const RECAPTURE_PER_ROUND = 10;
+
 /** 같은 대화의 앞 포착 행 — 같은 논문·같은 surface(null끼리)·되돌림 아님·now − CAPTURE_DEDUPE_MS 이후. 여럿이면 가장 최근 행. */
 export async function recentCapture(db: Db, paperId: string, surface: CaptureSurface | null, now: Date): Promise<string | null> {
   const [hit] = await db.select({ id: paperCaptures.id }).from(paperCaptures)
@@ -250,8 +280,10 @@ export async function recentCapture(db: Db, paperId: string, surface: CaptureSur
   return hit?.id ?? null;
 }
 
-/** 이 ref를 최근에 못 찾았나 — 같은 ref_raw(trim 후 완전 일치)·paper_id null·되돌림 아님·최근 UNRESOLVED_MEMORY_DAYS 안. */
+/** 이 ref를 최근에 못 찾았나 — 같은 ref_raw(trim 후 완전 일치)·paper_id null·되돌림 아님·최근 UNRESOLVED_MEMORY_DAYS 안.
+ *  S2가 답하지 못해 다시 묻기를 기다리는 ref는 못 찾은 것이 아니다 — 다시 언급되면 S2에 다시 묻는다(머리 주석 3·다시 묻기). */
 export async function knownUnresolved(db: Db, ref: string, now: Date): Promise<boolean> {
+  if (await isFailingUnit(db, RECAPTURE_JOB, recaptureUnitId(ref), warn)) return false;
   const [hit] = await db.select({ id: paperCaptures.id }).from(paperCaptures)
     .where(and(
       eq(paperCaptures.refRaw, ref.trim()),
@@ -303,6 +335,8 @@ export type CaptureResult = {
   duplicateOf?: string;
   /** unresolved인데 최근 14일 안에 같은 ref를 이미 못 찾았다 — S2에 다시 묻지 않았다(머리 주석 3). */
   knownUnresolved?: true;
+  /** unresolved인데 S2가 답하지 못했다(429·5xx·망) — s2 회차가 다시 묻는다(머리 주석 다시 묻기 · 응답 문장이 알린다). */
+  retryLater?: true;
 };
 
 /** 원장 한 행 — 모든 갈래가 여기로 끝난다(스펙 §4-5). */
@@ -317,7 +351,24 @@ async function record(
   return row.id;
 }
 
-/** 이미 있는 논문(머리 주석 5) — 중복 창 → 되돌림 → 이유 이어 쓰기 + 원장 한 행. */
+/**
+ * ref 하나가 서재 논문에 닿았다(머리 주석 ref 단위) — 그 ref(trim 같음)의 미해결 행 전부를 그 논문에 잇고 이유를 why_note에 이어 쓴 뒤 다시 묻기
+ * 기억을 지운다. 되돌린 논문이면(undone) 잇되 그 행들도 되돌린 채로 둔다 — 살리지 않고 이유도 안 쓴다(5의 "되돌린 논문은 다시 와도 살리지 않는다").
+ * 포착(이번 행을 쓴 뒤 — 이번 행은 이미 paper_id가 있어 걸리지 않는다)·s2 회차의 다시 묻기·인박스 [포착 재시도]가 같은 한 벌이다. 이은 행 수를 돌려준다.
+ */
+export async function settleRef(
+  db: Db, ref: string, paperId: string, resolvedBy: CaptureResolvedBy, now: Date, undone = false,
+): Promise<number> {
+  const linked = await db.update(paperCaptures)
+    .set({ paperId, resolvedBy, ...(undone ? { undoneAt: now } : {}) })
+    .where(and(sameRef(ref), isNull(paperCaptures.paperId), isNull(paperCaptures.undoneAt)))
+    .returning({ why: paperCaptures.why });
+  if (!undone) for (const r of linked) await appendWhyNote(db, paperId, r.why, now);
+  await noteUnitSuccess(db, RECAPTURE_JOB, recaptureUnitId(ref), warn);
+  return linked.length;
+}
+
+/** 이미 있는 논문(머리 주석 5) — 중복 창 → 되돌림 → 이유 이어 쓰기 + 원장 한 행 + 같은 ref의 앞 미해결 행 잇기(settleRef). */
 async function captureExisting(
   db: Db, input: CaptureInput, existing: ExistingPaper, by: CaptureResolvedBy, title: string | null, now: Date,
 ): Promise<CaptureResult> {
@@ -327,6 +378,7 @@ async function captureExisting(
   const undone = await wasUndone(db, existing.id);
   if (!undone) await appendWhyNote(db, existing.id, input.why, now);
   const captureId = await record(db, input, existing.id, by, now, undone);
+  await settleRef(db, input.ref, existing.id, by, now, undone);
   return { ...base, captureId, ...(undone ? { previouslyUndone: true as const } : {}) };
 }
 
@@ -357,14 +409,102 @@ export async function capturePaper(
     return captureExisting(db, input, existing, by, ident.title, now);
   }
   if (ident.arxivId === null) {
-    return { status: "unresolved", captureId: await record(db, input, null, "none", now, false), title: ident.title };
+    const captureId = await record(db, input, null, "none", now, false);
+    if (ident.s2Error === null) return { status: "unresolved", captureId, title: ident.title };
+    // S2가 답하지 못했다 — "없다"와 다르다. s2 회차가 다시 묻도록 단위 실패 기억에 남긴다(머리 주석 다시 묻기).
+    await bumpUnitFailure(db, RECAPTURE_JOB, recaptureUnitId(input.ref), ident.s2Error, now, warn);
+    return { status: "unresolved", captureId, title: ident.title, retryLater: true };
   }
   const created = await createExternalPaper(db, { arxivId: ident.arxivId, entry: { via: "chat_capture", by: "agent" } });
   await appendWhyNote(db, created.id, input.why, now);
   const captureId = await record(db, input, created.id, ident.resolvedBy, now, false);
+  await settleRef(db, input.ref, created.id, ident.resolvedBy, now);
   return {
     // findExisting과 생성 사이에 같은 arxiv_id가 들어왔으면(동시 호출) createExternalPaper가 기존 행을 돌려준다 — 생성이 아니다.
     status: created.existing ? "exists" : "created", captureId, paperId: created.id,
     title: created.row.title ?? ident.title, url: paperUrl(created.id),
   };
+}
+
+export type RecaptureReport = {
+  /** S2에 다시 물은 ref 수(상한 RECAPTURE_PER_ROUND). */
+  tried: number;
+  /** 서재 논문에 이은 ref 수 — S2 없이 로컬에서 찾은 것(그 사이 서재에 생겼다)도 센다. */
+  resolved: number;
+  /** S2가 "없다"고 답한 ref 수 — 기억을 지워 보통의 못 찾은 ref로 돌렸다(그때부터 3의 14일 기억이 막는다). */
+  notFound: number;
+  /** 그 ref의 미해결 행이 남지 않아(인박스 [무시]·사람이 풀었다·인입이 제목으로 이었다) 기억만 지운 수 — S2 없음. */
+  cleared: number;
+  /** 억제(대기 곡선) 중이거나 포기(연속 UNIT_FAILURE_GIVE_UP회)라 이번엔 건너뛴 수. */
+  skipped: number;
+  /** 또 답하지 못한 사유(기억 +1) — 러너가 일시 실패로 센다(partial 사유). */
+  failed: string[];
+};
+
+/**
+ * 다시 묻기(머리 주석) — s2 회차가 부른다. 대상 = 단위 실패 기억 s2 칸의 `capture:` 열쇠, 오래 기다린 순. 열쇠마다:
+ *   그 ref의 미해결 행이 없으면 기억만 지운다(S2 없음 — 포기한 열쇠도) → 억제·포기면 건너뛴다(unitSkipIds — 다른 잡과 같은 규칙, 수동 회차는 무시)
+ *   → 서재에 생겼으면(findLocal) S2 없이 잇는다 → 상한 안이면 S2에 묻는다: 또 답하지 못하면 기억 +1(noteUnitFailure — 대기 곡선·포기가 이어진다),
+ *   arXiv ID가 오면 잇거나 만든다(포착과 같은 입구·입장 chat_capture/agent), "없다"는 답이면 기억을 지운다.
+ * shouldStop(러너의 S2 429 회로·종료 신호)은 열쇠 사이마다 묻는다. 기억 쓰기·읽기 실패는 로그만 남기고 이어 간다(cooldown.ts 관례).
+ */
+export async function recaptureTransient(
+  db: Db, deps: CaptureDeps,
+  opts: { limit: number; manual?: boolean; shouldStop?: () => boolean; now?: Date; log?: (m: string) => void },
+): Promise<RecaptureReport> {
+  const now = opts.now ?? new Date();
+  const log = opts.log ?? warn;
+  const report: RecaptureReport = { tried: 0, resolved: 0, notFound: 0, cleared: 0, skipped: 0, failed: [] };
+  const units = await failingUnits(db, RECAPTURE_JOB, RECAPTURE_PREFIX, log);
+  if (units.length === 0) return report;
+  const skip = new Set(await unitSkipIds(db, RECAPTURE_JOB, now, { manual: opts.manual, log }));
+  for (const u of units) {
+    if (opts.shouldStop?.()) break;
+    const ref = u.unitId.slice(RECAPTURE_PREFIX.length);
+    const [open] = await db.select({ id: paperCaptures.id }).from(paperCaptures)
+      .where(and(sameRef(ref), isNull(paperCaptures.paperId), isNull(paperCaptures.undoneAt))).limit(1);
+    const parsed = open ? resolveRef(ref) : null;
+    // 풀린 ref(또는 다시 물을 갈래가 아닌 열쇠 — arXiv 갈래는 S2 없이 만들어져 기억이 생기지 않는다)는 기억만 지운다.
+    if (parsed === null || parsed.kind === "arxiv") {
+      await noteUnitSuccess(db, RECAPTURE_JOB, u.unitId, log);
+      report.cleared++;
+      continue;
+    }
+    if (skip.has(u.unitId)) { report.skipped++; continue; }
+    const local = await findLocal(db, parsed);
+    if (local) {
+      await settleRef(db, ref, local.id, parsed.kind, now, await wasUndone(db, local.id));
+      report.resolved++;
+      continue;
+    }
+    if (report.tried >= opts.limit) continue; // 남은 ref는 다음 회차 — 정리·로컬 잇기는 끝까지 본다
+    report.tried++;
+    const ident = await identify(parsed, deps);
+    if (ident.s2Error !== null) {
+      report.failed.push(ident.s2Error);
+      await noteUnitFailure(db, RECAPTURE_JOB, u.unitId, ident.s2Error, now, log);
+      continue;
+    }
+    const existing = await findExisting(db, ident);
+    if (existing) {
+      const by: CaptureResolvedBy = ident.resolvedBy === "none" ? parsed.kind : ident.resolvedBy;
+      await settleRef(db, ref, existing.id, by, now, await wasUndone(db, existing.id));
+      report.resolved++;
+      continue;
+    }
+    if (ident.arxivId !== null) {
+      const created = await createExternalPaper(db, { arxivId: ident.arxivId, entry: { via: "chat_capture", by: "agent" } });
+      await settleRef(db, ref, created.id, ident.resolvedBy, now);
+      report.resolved++;
+      continue;
+    }
+    await noteUnitSuccess(db, RECAPTURE_JOB, u.unitId, log); // S2가 답했다 — "없다". 보통의 못 찾은 ref로 돌린다.
+    report.notFound++;
+  }
+  return report;
+}
+
+/** s2 회차의 할 일에 더하는 다시 묻기 대기 — 포기(UNIT_FAILURE_GIVE_UP) 전의 열쇠 수. 억제 중인 것도 센다(하루 한 회차라 다음 회차엔 풀린다). */
+export async function countRecaptureBacklog(db: Db): Promise<number> {
+  return (await failingUnits(db, RECAPTURE_JOB, RECAPTURE_PREFIX, warn)).filter((u) => u.failures < UNIT_FAILURE_GIVE_UP).length;
 }
