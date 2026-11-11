@@ -119,7 +119,7 @@
   | 데몬 등록 | `scripts/register-task.ps1` + `add-daemon-watchdog.ps1`(예약 작업 `Ah-NotesRunner`) | `scripts/mac/install-daemon.sh`(LaunchAgent `com.lhs.ah.notes-runner` · `--status` · `--remove`) |
   | 데몬 셰임(로그 `logs/notes-run.log` · 시작 때 5MB 회전) | `scripts/run-hidden.vbs` | `scripts/mac/run-daemon.sh` |
   | 실행 환경 | 로그온 세션 그대로 | `scripts/mac/env.sh` — Node 24 PATH · `LANG=ko_KR.UTF-8` · `~/.claude-token`(launchd·허브 아래에서는 키체인 로그인이 안 읽힌다) |
-  | DB 옮겨 싣기 | — | `scripts/mac/restore-db.sh <pg_dump -Fc 파일>`(역할·DB 생성 · ICU ko-KR · DB 단위 `timezone=UTC`) |
+  | DB 옮겨 싣기 | — | `scripts/mac/restore-db.sh <pg_dump -Fc 파일>`(역할·DB 생성 · ICU ko-KR · DB 단위 `timezone=UTC`) → 끝에 `scripts/mac/tune-db.sh`(DB 단위 `work_mem=16MB` — 재서 확인된 것만 · `--show` · `--reset`) |
 
   기기를 옮겨도 깨지지 않게 코드가 지는 것 둘: ① `papers.pdf_path`는 쓴 기기의 절대 경로라 디스크를 건드리는 자리(PDF 응답·extract·삭제)는 `src/papers/pdf-file.ts` `localPdfPath`를 거친다(POSIX에서 `C:\…` 꼴이면 이 기기 보관 폴더 밑의 같은 파일 이름으로). ② codex `CODEX_HOME`은 그 OS의 구분자로 잇는다(`src/notes/llm-provider.ts`). **알려진 차이**: 전역 정책의 주 공급자가 codex인데 그 기기에 codex CLI가 없으면 호출이 폴백 없이 "codex CLI 없음"으로 던진다(`llm-call.ts` — 보조 조립 실패만 삼키고 주 조립 실패는 던진다) — codex를 설치·로그인하거나 `/status/jobs`에서 주 공급자를 claude로 바꾼다.
 

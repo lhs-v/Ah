@@ -65,4 +65,6 @@ select '소유자가 다른 테이블 ' || count(*) || '개' from pg_tables wher
 select '크기 ' || pg_size_pretty(pg_database_size(current_database()));
 select '세션 시간대 ' || current_setting('timezone');
 SQL
+# 성능 설정(DB 단위라 DB를 새로 만들면 사라진다 — 근거·되돌리기는 tune-db.sh 머리).
+sh "$ROOT/scripts/mac/tune-db.sh" apply "$ENV_FILE"
 echo "복원 끝: $DB_NAME"
