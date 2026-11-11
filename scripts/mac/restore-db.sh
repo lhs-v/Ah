@@ -48,11 +48,21 @@ SQL
 
 # 소유자는 덤프에 적힌 이름이 아니라 위 역할로(--no-owner + --role). 한 트랜잭션이 아니라 병렬로 싣는다(색인이 크다).
 "$PGBIN/pg_restore" --no-owner --no-privileges --role="$DB_USER" -p "$DB_PORT" -d "$DB_NAME" -j 4 --exit-on-error "$DUMP"
-# drizzle 스키마(마이그레이션 원장)도 같은 소유자여야 db:migrate가 읽고 쓴다 — --role로 만들어졌는지 확인만 한다.
+# 데이터베이스 단위 설정은 pg_dump(-Fc, 한 DB)에 실리지 않는다 — PC의 pg_db_role_setting·서버 설정과 같은 값을 여기서 건다.
+#   timezone UTC: 2026-09 사고의 조치(ARCHITECTURE §5 J 잔무). 앱은 연결마다 스스로 UTC로 고정하지만(src/db/pg-options.ts)
+#     psql·예약 확인 스크립트처럼 그냥 붙는 세션도 PC와 같은 시계로 읽게 한다(안 걸면 Mac 서버 기본 Asia/Seoul).
+#   default_text_search_config·DateStyle: PC 서버(한국어 Windows 설치)의 값. 지금 코드가 기대는 곳은 없지만 같게 둔다.
+$SU -v n="$DB_NAME" <<'SQL'
+select format('alter database %I set timezone = ''UTC''', :'n') \gexec
+select format('alter database %I set default_text_search_config = ''pg_catalog.simple''', :'n') \gexec
+select format('alter database %I set datestyle = ''ISO, YMD''', :'n') \gexec
+SQL
+# 소유자: --no-owner + --role이라 drizzle 스키마(마이그레이션 원장)까지 전부 위 역할 것이다 — 아래에서 세어 확인한다.
 "$PGBIN/psql" -X -q -p "$DB_PORT" -d "$DB_NAME" -c "analyze"
 "$PGBIN/psql" -X -At -p "$DB_PORT" -d "$DB_NAME" <<'SQL'
 select '테이블 ' || count(*) || '개(public)' from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE';
 select '소유자가 다른 테이블 ' || count(*) || '개' from pg_tables where schemaname in ('public', 'drizzle') and tableowner <> (select pg_get_userbyid(datdba) from pg_database where datname = current_database());
 select '크기 ' || pg_size_pretty(pg_database_size(current_database()));
+select '세션 시간대 ' || current_setting('timezone');
 SQL
 echo "복원 끝: $DB_NAME"

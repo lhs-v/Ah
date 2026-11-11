@@ -111,6 +111,17 @@
   **스텝 은퇴 절차**: 레지스트리·CHAIN_NEXT 삭제 + RETIRED_STEPS 등재 + enum 존치(과거 원장 행 보호).
 - **수입**: 전 도메인의 잔량 로더(관측이 본업 — 유일하게 전 도메인을 읽는 것이 정당한 도메인). 사람 판단 대기 수는 인박스의 `loadInboxCounts` 한 벌을 그대로 싣는다(구 `loadOpsQueueCounts`·덱 순환 `queue-cycle`·`/api/ops/queue`는 10-04 은퇴).
 - **세션 독립성**: **중간** — 관측 대상이 늘 때마다 같이 자람. 단 계약(요약 키 satisfies)이 통합을 지킴. 수확 잡은 목표 최대 나이(`src/jobs/coverage.ts`) → 회차 크기 계산·커버리지 표시(`/status/jobs` 범위 줄)·홈 경보(수확 지연)(10-03).
+- **기기별 기동 수단(2026-11-11 Mac 이관 — 코드는 한 벌, 띄우는 껍데기만 OS별)**:
+
+  | 무엇 | Windows | macOS |
+  |---|---|---|
+  | 웹(허브가 띄움) | `npm run build` → `npm run start` | `scripts/mac/run.sh npm run build` → `scripts/mac/run.sh npm run start` |
+  | 데몬 등록 | `scripts/register-task.ps1` + `add-daemon-watchdog.ps1`(예약 작업 `Ah-NotesRunner`) | `scripts/mac/install-daemon.sh`(LaunchAgent `com.lhs.ah.notes-runner` · `--status` · `--remove`) |
+  | 데몬 셰임(로그 `logs/notes-run.log` · 시작 때 5MB 회전) | `scripts/run-hidden.vbs` | `scripts/mac/run-daemon.sh` |
+  | 실행 환경 | 로그온 세션 그대로 | `scripts/mac/env.sh` — Node 24 PATH · `LANG=ko_KR.UTF-8` · `~/.claude-token`(launchd·허브 아래에서는 키체인 로그인이 안 읽힌다) |
+  | DB 옮겨 싣기 | — | `scripts/mac/restore-db.sh <pg_dump -Fc 파일>`(역할·DB 생성 · ICU ko-KR · DB 단위 `timezone=UTC`) |
+
+  기기를 옮겨도 깨지지 않게 코드가 지는 것 둘: ① `papers.pdf_path`는 쓴 기기의 절대 경로라 디스크를 건드리는 자리(PDF 응답·extract·삭제)는 `src/papers/pdf-file.ts` `localPdfPath`를 거친다(POSIX에서 `C:\…` 꼴이면 이 기기 보관 폴더 밑의 같은 파일 이름으로). ② codex `CODEX_HOME`은 그 OS의 구분자로 잇는다(`src/notes/llm-provider.ts`). **알려진 차이**: 전역 정책의 주 공급자가 codex인데 그 기기에 codex CLI가 없으면 호출이 폴백 없이 "codex CLI 없음"으로 던진다(`llm-call.ts` — 보조 조립 실패만 삼키고 주 조립 실패는 던진다) — codex를 설치·로그인하거나 `/status/jobs`에서 주 공급자를 claude로 바꾼다.
 
 ### 공유 커널 (모든 도메인이 기대는 것 — 변경은 특별 취급)
 
