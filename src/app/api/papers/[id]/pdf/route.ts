@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import { db } from "@/db/client";
-import { getPdfPath } from "@/papers/pdf-file";
+import { getPdfPath, localPdfPath } from "@/papers/pdf-file";
 import { parseIdParam } from "@/lib/uuid";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +13,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   if (!pdfPath) return new Response("not found", { status: 404 });
   let buf: Buffer;
   try {
-    buf = await fs.readFile(pdfPath);
+    buf = await fs.readFile(localPdfPath(pdfPath)); // 다른 OS에서 쓴 경로면 이 기기 보관 폴더에서 찾는다
   } catch {
     return new Response("pdf file missing", { status: 404 });
   }

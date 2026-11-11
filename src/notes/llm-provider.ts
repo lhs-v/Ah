@@ -73,7 +73,9 @@ export function buildProviderCommand(
     };
   }
   if (!o.codexExecutable)
-    throw new Error("codex CLI 없음 — PATH 또는 %LOCALAPPDATA%\\OpenAI\\Codex\\bin\\*\\codex.exe");
+    throw new Error(o.isWin
+      ? "codex CLI 없음 — PATH 또는 %LOCALAPPDATA%\\OpenAI\\Codex\\bin\\*\\codex.exe"
+      : "codex CLI 없음 — PATH에 codex가 없다(설치·로그인 필요)");
   // 전역 플래그(`--ask-for-approval`·`--search`)는 **`exec` 앞**에만 붙는다 — 뒤에 두면 codex가 거부한다(실측).
   const search = o.allowedTools?.includes("WebSearch") ? ["--search"] : [];
   // `-c key="value"`는 한 토큰이 아니라 `-c` + `key="value"` 두 토큰이다(값 안에 공백이 없어야 셸 경유에도 안전).
@@ -90,8 +92,10 @@ export function buildProviderCommand(
   ];
   // CODEX_HOME: 호출자 환경에 이미 있으면 그대로 존중하고(사용자 설정 위치), 없으면 홈 밑 기본값을 명시한다
   // — `--ephemeral`·`--ignore-user-config`와 달리 인증 파일은 여기서 읽히므로 비워 두면 로그인을 못 찾는다.
-  const homeBase = o.env.USERPROFILE ?? o.env.HOME;
-  const home = o.env.CODEX_HOME ?? (homeBase ? `${homeBase}\\.codex` : undefined);
+  // 구분자는 그 OS의 것으로 잇는다 — 역슬래시로 고정하면 POSIX에서 `/Users/x\.codex`라는 **한 이름**이 되어
+  // codex가 엉뚱한 새 폴더를 홈으로 삼고 로그인을 못 찾는다(2026-11-11 Mac 이관). win32 결과는 종전과 같다.
+  const homeBase = o.isWin ? (o.env.USERPROFILE ?? o.env.HOME) : (o.env.HOME ?? o.env.USERPROFILE);
+  const home = o.env.CODEX_HOME ?? (homeBase ? `${homeBase}${o.isWin ? "\\" : "/"}.codex` : undefined);
   return {
     provider,
     file: o.codexExecutable,

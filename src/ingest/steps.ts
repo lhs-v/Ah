@@ -21,6 +21,7 @@ import { cwcPaperByArxiv, cwcEvalsByPaper, cwcLeaderboardCount } from "./cwc";
 import { resolveVenueForPaper, hfFilterArxivOnce } from "./conferences";
 import { applyS2Venue } from "./venues";
 import { linkUnresolvedCaptures } from "@/capture/link";
+import { localPdfPath } from "@/papers/pdf-file";
 
 type StepDeps = {
   extractPdf: typeof extractPdfText;
@@ -89,7 +90,7 @@ export function makeSteps(
     async extract(db: Db, paperId: string) {
       const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
       if (!paper?.pdfPath) throw new Error(`paper ${paperId} has no pdfPath`);
-      const buf = await fs.readFile(paper.pdfPath);
+      const buf = await fs.readFile(localPdfPath(paper.pdfPath, { storageDir: deps.storageDir })); // 다른 OS에서 쓴 경로 대비
       const { firstPage, fullText, pages } = await deps.extractPdf(new Uint8Array(buf));
       // 일부 PDF(Neural ODE·NeRF 실측)의 추출 텍스트에 NUL(U+0000)이 섞인다 — Postgres text가
       // 거부(22021)하므로 저장 직전에 정화한다. 추출기 구현과 무관하게 이 경계에서 방어.

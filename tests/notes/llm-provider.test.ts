@@ -8,6 +8,7 @@ import { CODEX_MODELS as SCHEMA_CODEX_MODELS, LLM_PROVIDERS } from "@/db/schema"
 import { LLM_PROVIDERS as VOCAB_PROVIDERS, isLlmProvider, otherProvider } from "@/jobs/llm-vocab";
 
 const base = { model: null, codexModel: null, effort: null, cwd: "C:\\Claude\\Ah", outputFile: "C:\\tmp\\out.md", isWin: true, codexExecutable: "C:\\x\\codex.exe", env: { USERPROFILE: "C:\\Users\\u" } as unknown as NodeJS.ProcessEnv };
+const posix = { ...base, cwd: "/Users/u/Claude/Ah", outputFile: "/tmp/out.md", isWin: false, codexExecutable: "/opt/homebrew/bin/codex", env: { HOME: "/Users/u" } as unknown as NodeJS.ProcessEnv };
 
 describe("llm-provider/buildProviderCommand — claude", () => {
   it("claude는 buildClaudeArgs와 바이트 동일·프롬프트 무변·stdout·라벨 cli-default", () => {
@@ -55,6 +56,19 @@ describe("llm-provider/buildProviderCommand — codex", () => {
   });
   it("codex 실행 파일이 없으면 throw('codex CLI 없음')", () => {
     expect(() => buildProviderCommand("codex", "P", { ...base, codexExecutable: null })).toThrow("codex CLI 없음");
+    // POSIX에는 %LOCALAPPDATA% 번들이 없다 — 안내가 Windows 경로를 말하지 않는다.
+    expect(() => buildProviderCommand("codex", "P", { ...posix, codexExecutable: null })).toThrow("PATH에 codex가 없다");
+  });
+  // 2026-11-11 Mac 이관: 역슬래시로 고정해 이으면 POSIX에서 "/Users/u\.codex"라는 한 이름이 된다(홈 밑이 아니다).
+  it("POSIX(isWin false): CODEX_HOME은 HOME 밑 '/.codex' · 실행 파일·경로 인자는 받은 그대로 · 기존 CODEX_HOME 존중", () => {
+    const c = buildProviderCommand("codex", "P", posix);
+    expect(c.env?.CODEX_HOME).toBe("/Users/u/.codex");
+    expect(c.file).toBe("/opt/homebrew/bin/codex");
+    expect(c.args.slice(c.args.indexOf("-C"))).toEqual(["-C", "/Users/u/Claude/Ah", "-m", "gpt-6-astra", "-o", "/tmp/out.md"]);
+    expect(buildProviderCommand("codex", "P", { ...posix, env: { HOME: "/Users/u", CODEX_HOME: "/opt/ch" } as unknown as NodeJS.ProcessEnv }).env?.CODEX_HOME).toBe("/opt/ch");
+    // 두 변수가 다 있으면 그 OS의 것이 이긴다(POSIX에 USERPROFILE이 새어 들어와도 HOME).
+    expect(buildProviderCommand("codex", "P", { ...posix, env: { HOME: "/Users/u", USERPROFILE: "C:\\Users\\w" } as unknown as NodeJS.ProcessEnv }).env?.CODEX_HOME).toBe("/Users/u/.codex");
+    expect(buildProviderCommand("codex", "P", { ...base, env: { HOME: "/h", USERPROFILE: "C:\\Users\\u" } as unknown as NodeJS.ProcessEnv }).env?.CODEX_HOME).toBe("C:\\Users\\u\\.codex");
   });
 });
 describe("llm-provider/resolveCodexExecutable", () => {
@@ -63,6 +77,9 @@ describe("llm-provider/resolveCodexExecutable", () => {
     expect(resolveCodexExecutable({ which: () => null, localAppData: "C:\\L", glob: (d) => [{ path: `${d}\\a\\codex.exe`, mtimeMs: 1 }, { path: `${d}\\b\\codex.exe`, mtimeMs: 5 }] }))
       .toBe("C:\\L\\OpenAI\\Codex\\bin\\b\\codex.exe");
     expect(resolveCodexExecutable({ which: () => null, localAppData: undefined, glob: () => [] })).toBeNull();
+    // POSIX: LOCALAPPDATA가 없다 — PATH에서 찾은 것 하나가 전부고, 번들 탐색(glob)은 부르지 않는다.
+    expect(resolveCodexExecutable({ which: (n) => (n === "codex" ? "/opt/homebrew/bin/codex" : null), localAppData: undefined, glob: () => { throw new Error("glob 호출 금지"); } }))
+      .toBe("/opt/homebrew/bin/codex");
   });
 
   it("기억한 경로가 사라지면 stale(2026-11-01 앱 갱신 사고) · null·미탐색은 stale 아님 · '경로 없음' 메시지 판정(영·한·ENOENT)", () => {

@@ -4,6 +4,7 @@ import { papers, edges, citationMentions, wikiPages, wikiLinks, activityLog, cla
 import type { Db } from "@/db/client";
 import { rebuildEdgesForPaper } from "@/graph/edges";
 import { ensureCrossFor } from "@/insights/cross-attention";
+import { localPdfPath } from "@/papers/pdf-file";
 
 export type DeleteResult = { ok: true } | { ok: false; reason: "not_found" };
 
@@ -78,7 +79,7 @@ export async function deletePaper(db: Db, id: string): Promise<DeleteResult> {
   }
 
   // 커밋 후: PDF 파일 삭제(best-effort — ENOENT·경로 부재 무해 흡수).
-  if (pdfPath) await fs.unlink(pdfPath).catch(() => {});
+  if (pdfPath) await fs.unlink(localPdfPath(pdfPath)).catch(() => {});
 
   return { ok: true };
 }
