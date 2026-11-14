@@ -20,6 +20,16 @@ export function anchorBarStyle(hue: string): CSSProperties {
   return { background: anchorInks(hue).mid, boxShadow: `0 0 ${ANCHOR_BAR_GLOW_PX}px ${glowOf(hue)}` };
 }
 
+/** 여러 앵커가 이어 붙은 막대(분포 띠·기관 궤적)의 번짐 층 — 같은 조각을 앵커 색(hue)으로 깔고 통째로 흐린다. 몸(중간 색 조각)은
+ *  그 위에 또렷하게 얹는다. 조각마다 그림자를 주면 이웃 조각 위로 번져 경계가 섞인다 — 층을 아래에 두면 몸 안은 또렷하고 둘레만 번진다.
+ *  blur = 그림자 blur의 절반(CSS blur는 표준편차, box-shadow blur는 그 두 배) · 알파 같은 값. */
+export function anchorGlowLayer(radius: number): CSSProperties {
+  return {
+    position: "absolute", inset: 0, display: "flex", borderRadius: radius, overflow: "hidden", pointerEvents: "none",
+    filter: `blur(${ANCHOR_BAR_GLOW_PX / 2}px)`, opacity: ANCHOR_BAR_GLOW_ALPHA,
+  };
+}
+
 /** 왼쪽 강조선 — 선은 중간 색, 바깥(왼쪽)으로만 옅게 번진다(음수 퍼짐 그림자 — 상자 전체가 번지지 않게). base = 바탕색. */
 export function anchorEdgeStyle(hue: string, width: number, base?: string): CSSProperties {
   const g = ANCHOR_BAR_GLOW_PX;

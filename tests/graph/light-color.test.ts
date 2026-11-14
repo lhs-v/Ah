@@ -10,7 +10,7 @@ import {
 } from "@/graph/fx-scale";
 import * as fx from "@/graph/fx-scale";
 import * as star from "@/app/anchor-star";
-import { anchorStarStyle, anchorBarStyle, anchorEdgeStyle } from "@/app/anchor-star";
+import { anchorStarStyle, anchorBarStyle, anchorEdgeStyle, anchorGlowLayer } from "@/app/anchor-star";
 
 const ALL = [...ANCHOR_HUES, RESIDUAL_HUE].map((h) => h.toLowerCase());
 
@@ -122,6 +122,9 @@ describe("anchorInks — 앵커 색 정본(지도 별 세 겹과 같은 값, 11-
       background: "var(--surface)",
     });
     expect(anchorEdgeStyle("#6f9dff", 2)).not.toHaveProperty("background");
+  });
+  it("이어 붙은 막대의 번짐 층 — 몸 아래 같은 조각을 흐리게(blur = 그림자 blur의 절반 · 같은 알파)", () => {
+    expect(anchorGlowLayer(3)).toMatchObject({ position: "absolute", inset: 0, borderRadius: 3, filter: "blur(2px)", opacity: 0.75 });
   });
   it("은퇴 — 빛줄기 막대(anchorTube · ANCHOR_BAR_EDGE_FRAC, 11-14 하루 쓰고 뺐다)", () => {
     expect((star as Record<string, unknown>).anchorTube).toBeUndefined();
