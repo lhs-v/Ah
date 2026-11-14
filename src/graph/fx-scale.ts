@@ -65,8 +65,9 @@ export const STRIP_FAINT_ALPHA = 0.45;
 export const STRIP_GLINT_R = 12;
 /** 선 끝 꼭지 = 작은 별 — 지도 별 세 겹과 같은 색 변주(light-color towardWhite 코어 · nebulaTint 중간 · hue 그대로 바깥 번짐).
  *  반지름(px) 코어 · 중간 · 바깥 번짐, 바깥 번짐 중심 알파, 이 논문 별의 배율. 대표가 아닌 선은 바깥 번짐 없이 코어·중간만
- *  (11-14 사용자 "꼭지는 앵커 색이 더 잘 보였으면" — 전엔 대표 선에만 8×2.6 막대). */
-export const STRIP_STAR_CORE_R = 1.6;
+ *  (11-14 사용자 "꼭지는 앵커 색이 더 잘 보였으면" — 전엔 대표 선에만 8×2.6 막대). 코어 1.6 → 1.0(같은 날 "가운데 옅은 것이
+ *  더 작아야 서로 구분하기 좋다" — 옅은 코어가 넓으면 앵커 색 고리가 얇아져 색끼리 헷갈린다). */
+export const STRIP_STAR_CORE_R = 1.0;
 export const STRIP_STAR_MID_R = 3.4;
 export const STRIP_STAR_GLOW_R = 8;
 export const STRIP_STAR_GLOW_ALPHA = 0.5;
@@ -74,7 +75,13 @@ export const STRIP_STAR_SELF_MUL = 1.4;
 /** 앵커 별 점(AnchorStar — 서재·논문·기관·저자·태스크·앵커·스포트라이트의 작은 별 점, light-color anchorInks 정본):
  *  코어가 차지하는 반지름 비율(띠 꼭지와 같은 비) · 바깥 번짐 blur = 지름 × GLOW_MUL(11-14 "지도 별 색으로 맞춰 달라"). */
 export const ANCHOR_STAR_CORE_FRAC = STRIP_STAR_CORE_R / STRIP_STAR_MID_R;
+/** 중간 색이 꽉 차기 시작하는 반지름 비율 — 코어 → 중간 섞임을 짧게(길면 가운데가 넓게 옅어 보여 앵커끼리 구분이 흐려진다). */
+export const ANCHOR_STAR_MID_FRAC = 0.5;
 export const ANCHOR_STAR_GLOW_MUL = 0.6;
+/** 앵커 막대 = 빛줄기(anchorTube — 11-14 사용자 "막대가 이전 색과 차이가 거의 없다": 중간 색 한 칸은 원래 색과 거의 같았다).
+ *  두께 방향으로 가장자리 앵커 색(중간)이 EDGE_FRAC까지, 가운데로 모이며 옅은 코어 줄 하나(점처럼 옅은 곳은 좁게) · 행 막대 번짐 blur(px). */
+export const ANCHOR_BAR_EDGE_FRAC = 0.3;
+export const ANCHOR_BAR_GLOW_PX = 4;
 /** 서재 밖 토대 중 이름을 붙이는 수(서재가 가장 많이 같이 인용한 순) · 같은 빛 중 이름을 붙이는 수(가장 무겁게 공유한 순). */
 export const STRIP_OUT_LABELS = 5;
 export const STRIP_PEER_LABELS = 3;

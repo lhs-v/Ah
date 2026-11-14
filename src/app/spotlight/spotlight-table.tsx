@@ -6,8 +6,7 @@ import Link from "next/link";
 import { apiCall, type EntityApiResult } from "@/app/api-call";
 import { withFrom } from "@/app/nav-back";
 import { BAR_W, CHIP_MIN_H, DOT_D, FS, FS_BADGE, GAP, LIST_ROW_H, LIST_TIME_W, RADIUS, ROW_BAR_ALPHA } from "@/app/home/home-scale";
-import { anchorInks } from "@/graph/light-color";
-import { AnchorStar } from "@/app/anchor-star";
+import { AnchorStar, anchorBarStyle } from "@/app/anchor-star";
 import { timeLabel, toneColor } from "@/app/home/spotlight-rotation";
 import { RESIDUAL_HUE } from "@/anchors/palette";
 import { isUuid } from "@/lib/uuid";
@@ -143,7 +142,7 @@ function CardRow(props: {
     <li id={v.id} style={{ borderBottom: "1px solid var(--border)", background: target ? "var(--surface)" : undefined }}>
       <div style={{ display: "flex", alignItems: "stretch", height: LIST_ROW_H, boxSizing: "border-box", minWidth: 0 }}>
         {/* 앵커 막대(스펙 §5 요소 4·11) — 기본 ROW_BAR_ALPHA, #로 가리킨 행은 1.0(홈 목록의 "떠 있는 행"과 같은 문법). */}
-        <span aria-hidden style={{ width: BAR_W, flex: "0 0 auto", background: anchorInks(v.anchor?.hue ?? RESIDUAL_HUE).mid, opacity: target ? 1 : ROW_BAR_ALPHA }} />
+        <span aria-hidden style={{ width: BAR_W, flex: "0 0 auto", ...anchorBarStyle(v.anchor?.hue ?? RESIDUAL_HUE, "v"), opacity: target ? 1 : ROW_BAR_ALPHA }} />
         <Link
           href={withFrom(v.href, "/spotlight")}
           style={{

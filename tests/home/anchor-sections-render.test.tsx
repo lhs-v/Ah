@@ -24,8 +24,7 @@ import {
   type SectionView,
 } from "@/app/anchor-sections";
 import { ANCHOR_HUES, RESIDUAL_ANCHOR } from "@/anchors/palette";
-import { anchorInks } from "@/graph/light-color";
-import { anchorStarStyle } from "@/app/anchor-star";
+import { anchorStarStyle, anchorTube } from "@/app/anchor-star";
 import { NAV_BAR_H } from "@/app/nav-tabs";
 import { ANCHOR_MAX, SECTION_ROW_LIMIT } from "@/anchors/vocab";
 import { CONTENT_MAX_W, GAP, PAGE_PAD, RAIL_W, TWO_COL_MIN_W } from "@/app/home/home-scale";
@@ -132,7 +131,7 @@ describe("AnchorChipBar", () => {
     const html = wrap(<AnchorChipBar basePath="/tasks" view={v({ anchor: "a0" })} total={10} chips={chips} />);
     const active = anchorTag(html, "/tasks?anchor=a0");
     expect(active).toContain('aria-current="page"');
-    expect(active).toContain(`background:${anchorInks(ANCHOR_HUES[0]).mid}`); // 앵커 색 정본의 중간 색(11-14 지도 별빛 통일)
+    expect(active).toContain(`background:${anchorTube(ANCHOR_HUES[0], "h")}`); // 활성 칩 = 앵커 빛줄기(11-14 지도 별빛 통일)
     expect(anchorTag(html, "/tasks")).not.toContain("aria-current");
     const all = wrap(<AnchorChipBar basePath="/tasks" view={v()} total={10} chips={chips} />);
     expect(anchorTag(all, "/tasks")).toContain("background:var(--text)");
@@ -325,8 +324,8 @@ describe("AnchorRail", () => {
     expect(row).toContain('aria-current="page"');
     expect(row).toContain("width:60px");
     expect(row).toContain("height:4px");
-    expect(row).toContain(`width:37.5%;background:${anchorInks(ANCHOR_HUES[0]).mid}`); // 30/80 · 막대 = 중간 색
-    expect(anchorTag(side, `/concepts?anchor=${RESIDUAL_ANCHOR.key}`)).toContain(`width:12.5%;background:${anchorInks(RESIDUAL_ANCHOR.hue).mid}`);
+    expect(row).toContain(`width:37.5%;background:${anchorTube(ANCHOR_HUES[0], "h")}`); // 30/80 · 막대 = 빛줄기
+    expect(anchorTag(side, `/concepts?anchor=${RESIDUAL_ANCHOR.key}`)).toContain(`width:12.5%;background:${anchorTube(RESIDUAL_ANCHOR.hue, "h")}`);
     expect(anchorTag(side, "/concepts?anchor=a1")).toContain("opacity:0.45");
     expect(side.indexOf("전체")).toBeLessThan(side.indexOf("Language Models"));
   });

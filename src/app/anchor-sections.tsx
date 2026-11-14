@@ -8,7 +8,7 @@ import { ANCHOR_PARAM, readAnchorParam } from "./anchor-param";
 import { NAV_BAR_H } from "./nav-tabs";
 import { withFrom } from "./nav-back";
 import { anchorInks } from "@/graph/light-color";
-import { AnchorStar } from "./anchor-star";
+import { AnchorStar, anchorTube } from "./anchor-star";
 
 // 앵커 절 공용 부품(/tasks·/concepts — 2026-09-25 사용자 결정 · 목록 UX 정리 2026-10-01). 서버 컴포넌트, JS 없음.
 //  - 페이지네이션·탭 대신: 앵커 칩 줄(전체·공통·앵커·잔여, 개수 — 클릭 = 그 절만 = ?anchor=) + sticky 절 머리 +
@@ -114,7 +114,7 @@ function chipStyle(active: boolean, hue: string | null, empty: boolean): CSSProp
     padding: "3px 9px",
     borderRadius: 999,
     border: `1px solid ${active && hue ? anchorInks(hue).mid : "var(--border)"}`,
-    background: active ? (hue ? anchorInks(hue).mid : "var(--text)") : "var(--surface)",
+    background: active ? (hue ? anchorTube(hue, "h") : "var(--text)") : "var(--surface)",
     color: active ? "#0b0d10" : "var(--muted)",
     textDecoration: "none",
     whiteSpace: "nowrap",
@@ -208,10 +208,10 @@ export function ShareBar({ share, anchors }: { share: readonly number[]; anchors
       role="img"
       title={label}
       aria-label={label}
-      style={{ display: "flex", width: 72, height: 6, borderRadius: 3, overflow: "hidden", background: anchorInks(RESIDUAL_HUE).mid, alignSelf: "center" }}
+      style={{ display: "flex", width: 72, height: 6, borderRadius: 3, overflow: "hidden", background: anchorTube(RESIDUAL_HUE, "h"), alignSelf: "center" }}
     >
       {parts.map(({ s, i }) => (
-        <span key={i} style={{ flex: `0 0 ${(s * 100).toFixed(1)}%`, background: anchorInks(anchors[i]?.hue ?? RESIDUAL_HUE).mid }} />
+        <span key={i} style={{ flex: `0 0 ${(s * 100).toFixed(1)}%`, background: anchorTube(anchors[i]?.hue ?? RESIDUAL_HUE, "h") }} />
       ))}
     </span>
   );
@@ -239,7 +239,7 @@ function RailRow(props: { href: string; active: boolean; hue: string | null; nam
         <span />
       ) : (
         <span aria-hidden style={{ display: "block", width: 60, height: 4, borderRadius: 2, background: "var(--border)", overflow: "hidden" }}>
-          <span style={{ display: "block", height: "100%", width: pct(share), background: hue ? anchorInks(hue).mid : "var(--text)" }} />
+          <span style={{ display: "block", height: "100%", width: pct(share), background: hue ? anchorTube(hue, "h") : "var(--text)" }} />
         </span>
       )}
     </Link>

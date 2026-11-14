@@ -4,7 +4,7 @@
  * import 순서 = 구현 순서(Step 14~19). 모듈이 하나씩 생길 때마다 RED 메시지가 다음 모듈로 옮겨간다.
  */
 import { describe, it, expect } from "vitest";
-import { anchorInks } from "@/graph/light-color";
+import { anchorTube } from "@/app/anchor-star";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import type { ReactElement } from "react";
@@ -138,7 +138,7 @@ describe("TrajectoryBars — ⑤", () => {
   it("연도 오름 · 영역 hue · 잔여는 회색·'잔여' 라벨 · 0건이면 블록 생략", () => {
     const html = render(<TrajectoryBars trajectory={detail.trajectory} areaMeta={detail.areaMeta} />);
     expect(html.indexOf("2017")).toBeLessThan(html.indexOf("2021"));
-    expect(html).toContain(anchorInks("#7aa2f7").mid); // 막대 = 앵커 색 정본의 중간 색(11-14 지도 별빛 통일)
+    expect(html).toContain(anchorTube("#7aa2f7", "h")); // 막대 = 앵커 빛줄기(11-14 지도 별빛 통일)
     expect(html).toContain("var(--muted)"); // 잔여(areaMeta 밖)
     expect(html).toContain("잔여 1편"); // 조각 title = RESIDUAL_ANCHOR.name
     expect(render(<TrajectoryBars trajectory={[]} areaMeta={{}} />)).toBe("");

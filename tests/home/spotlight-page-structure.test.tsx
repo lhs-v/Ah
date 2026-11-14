@@ -16,7 +16,7 @@ import { factorLine, fmtFactor, fmtScore } from "@/spotlight/factor-text";
 import { withFrom } from "@/app/nav-back";
 import { fmtDate } from "@/app/format-time";
 import { RESIDUAL_HUE, hueForPosition } from "@/anchors/palette";
-import { anchorInks } from "@/graph/light-color";
+import { anchorTube } from "@/app/anchor-star";
 import type { CardView } from "@/spotlight/types";
 
 const ROOT = process.cwd();
@@ -198,7 +198,7 @@ describe("SpotlightTable 렌더", () => {
     expect(html).toContain("height:48px");
     expect(html).toContain("width:56px");
     expect(html).toContain("width:3px");
-    expect(html).toContain(`background:${anchorInks(hueForPosition(0)).mid}`); // 행 막대 = 중간 색(11-14 지도 별빛 통일)
+    expect(html).toContain(`background:${anchorTube(hueForPosition(0), "v")}`); // 행 막대 = 앵커 빛줄기(11-14 지도 별빛 통일)
     expect(html).toContain(`href="${amp(withFrom("/papers/p1", "/spotlight"))}"`);
     expect(html).toContain("Attention Is All You Need");
     expect(html).toMatch(/width:56px;[^"]*white-space:nowrap[^"]*">2일 전</); // 시각 칸 줄바꿈 없음(리뷰 M5)
@@ -224,7 +224,7 @@ describe("SpotlightTable 렌더", () => {
       <SpotlightTable rows={[row(view({ visited: true, anchor: null, occurredAt: old.toISOString() }))]} prefs={[]} hidden={[]} records={NO_RECORDS} now={NOW} />,
     );
     expect(html).toContain("color:var(--muted);font-weight:400");
-    expect(html).toContain(`background:${anchorInks(RESIDUAL_HUE).mid}`);
+    expect(html).toContain(`background:${anchorTube(RESIDUAL_HUE, "v")}`);
     expect(html).toContain(fmtDate(old));
     expect(html).not.toContain("잔여");
   });

@@ -52,8 +52,7 @@ import type { CardView } from "@/spotlight/types";
 import { KIND_META } from "@/spotlight/kinds";
 import { factorLine } from "@/spotlight/factor-text";
 import { RESIDUAL_HUE } from "@/anchors/palette";
-import { anchorInks } from "@/graph/light-color";
-import { AnchorStar } from "@/app/anchor-star";
+import { AnchorStar, anchorEdgeStyle } from "@/app/anchor-star";
 import { withFrom } from "@/app/nav-back";
 import {
   BAR_W, CTRL, DOT_D, FS, FS_BADGE, GAP, PROSE_LINE_H, RADIUS, SPOTLIGHT_H, TAG_RADIUS,
@@ -397,7 +396,7 @@ export default function SpotlightCard(props: SpotlightCardProps) {
       style={{
         position: "relative", height: SPOTLIGHT_H, boxSizing: "border-box", padding: GAP.inner * 2, minWidth: 0,
         display: "flex", flexDirection: "column",
-        background: "var(--surface)", borderWidth: 1, borderStyle: "solid", borderLeft: `${BAR_W}px solid ${anchorInks(hue).mid}`,
+        borderWidth: 1, borderStyle: "solid", ...anchorEdgeStyle(hue, BAR_W, "var(--surface)"), // 왼쪽 강조선 = 앵커 빛줄기
         borderRadius: `0 ${RADIUS}px ${RADIUS}px 0`,
         // 가로 끌기는 넘기기, 세로는 그대로 페이지 스크롤(브라우저가 세로 팬을 가져가고 가로만 포인터 이벤트로 온다).
         touchAction: "pan-y",

@@ -11,6 +11,7 @@ import { useRouter, usePathname } from "next/navigation";
 import { anchorPatch } from "./anchor-param";
 import { FS, GAP } from "@/app/home/home-scale";
 import { anchorInks } from "@/graph/light-color";
+import { anchorTube } from "@/app/anchor-star";
 
 const SORT_OPTIONS = [
   { value: "added", label: "최신 추가순" },
@@ -163,7 +164,7 @@ export default function LibraryFilters({
                 padding: "3px 9px",
                 borderRadius: 999,
                 border: `1px solid ${active ? anchorInks(a.hue).mid : "var(--border)"}`,
-                background: active ? anchorInks(a.hue).mid : "var(--surface)",
+                background: active ? anchorTube(a.hue, "h") : "var(--surface)",
                 color: active ? "#0b0d10" : "var(--muted)",
                 cursor: "pointer",
                 whiteSpace: "nowrap",

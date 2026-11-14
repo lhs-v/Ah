@@ -11,7 +11,7 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import SpotlightList, { LIST_TITLE } from "@/app/home/spotlight-list";
 import { tKo } from "@/app/terms";
 import { RESIDUAL_HUE } from "@/anchors/palette";
-import { anchorInks } from "@/graph/light-color";
+import { anchorTube } from "@/app/anchor-star";
 import type { CardView } from "@/spotlight/types";
 import { cardView, VIEW_NOW } from "../helpers/spotlight-views";
 
@@ -87,8 +87,8 @@ describe("SpotlightList", () => {
   it("앵커 막대 = 앵커 색, 없으면 잔여 회색('잔여' 낱말은 띄우지 않는다)", () => {
     const html = render(feed);
     const r = rows(html);
-    expect(r[0]).toContain(`background:${anchorInks("#5ecb8a").mid}`); // 행 막대 = 중간 색(11-14 지도 별빛 통일)
-    expect(r[2]).toContain(`background:${anchorInks(RESIDUAL_HUE).mid}`);
+    expect(r[0]).toContain(`background:${anchorTube("#5ecb8a", "v")}`); // 행 막대 = 앵커 빛줄기(11-14 지도 별빛 통일)
+    expect(r[2]).toContain(`background:${anchorTube(RESIDUAL_HUE, "v")}`);
     expect(html).not.toContain("잔여");
   });
 

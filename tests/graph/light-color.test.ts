@@ -5,8 +5,10 @@
 import { describe, it, expect } from "vitest";
 import { parseHex, hexToHsl, hslToHex, nebulaTint, towardWhite, mixHex, coldestHue, anchorInks } from "@/graph/light-color";
 import { ANCHOR_HUES, RESIDUAL_HUE } from "@/anchors/palette";
-import { LIGHT_CORE_WHITE, LIGHT_MID_SAT, LIGHT_RESIDUAL_CORE_WHITE, LIGHT_RESIDUAL_MID_SAT, ANCHOR_STAR_GLOW_MUL } from "@/graph/fx-scale";
-import { anchorStarStyle } from "@/app/anchor-star";
+import {
+  LIGHT_CORE_WHITE, LIGHT_MID_SAT, LIGHT_RESIDUAL_CORE_WHITE, LIGHT_RESIDUAL_MID_SAT, ANCHOR_STAR_GLOW_MUL, ANCHOR_STAR_CORE_FRAC, ANCHOR_STAR_MID_FRAC,
+} from "@/graph/fx-scale";
+import { anchorStarStyle, anchorTube, anchorBarStyle, anchorEdgeStyle } from "@/app/anchor-star";
 
 const ALL = [...ANCHOR_HUES, RESIDUAL_HUE].map((h) => h.toLowerCase());
 
@@ -102,10 +104,21 @@ describe("anchorInks — 앵커 색 정본(지도 별 세 겹과 같은 값, 11-
   it("값 핀 — 파랑 #6f9dff: 코어 #c2d0ed · 중간 #7aa1f4", () => {
     expect(anchorInks("#6f9dff")).toMatchObject({ core: "#c2d0ed", mid: "#7aa1f4" });
   });
-  it("앵커 별 점 스타일 — 코어 → 중간 방사 채움 + hue 번짐(지름 × GLOW_MUL)", () => {
+  it("앵커 별 점 스타일 — 옅은 코어는 반지름 29%까지, 50%부터 중간 색 + hue 번짐(지름 × GLOW_MUL)", () => {
+    expect([Math.round(ANCHOR_STAR_CORE_FRAC * 100), ANCHOR_STAR_MID_FRAC]).toEqual([29, 0.5]); // 11-14 "가운데 옅은 것이 더 작아야"
     const s = anchorStarStyle("#6f9dff", 10);
     expect([s.width, s.height]).toEqual([10, 10]);
-    expect(String(s.background)).toMatch(/^radial-gradient\(circle, #c2d0ed 0 \d+%, #7aa1f4 100%\)$/);
+    expect(s.background).toBe("radial-gradient(circle, #c2d0ed 0 29%, #7aa1f4 50% 100%)");
     expect(s.boxShadow).toBe(`0 0 ${(10 * ANCHOR_STAR_GLOW_MUL).toFixed(1)}px #6f9dff`);
+  });
+  it("앵커 막대 = 빛줄기 — 두께 방향으로 중간 색 30% · 가운데 옅은 코어 줄 · 중간 색(11-14 \"막대가 이전 색과 차이가 거의 없다\")", () => {
+    expect(anchorTube("#6f9dff", "h")).toBe("linear-gradient(to bottom, #7aa1f4 0 30%, #c2d0ed 50%, #7aa1f4 70% 100%)");
+    expect(anchorTube("#6f9dff", "v")).toMatch(/^linear-gradient\(to right, /);
+    expect(anchorBarStyle("#6f9dff", "v").boxShadow).toMatch(/px #6f9dff$/);
+    // 왼쪽 강조선: 테두리는 투명, 같은 자리에 빛줄기 층(바탕색이 있으면 그 아래)
+    expect(anchorEdgeStyle("#6f9dff", 3, "var(--surface)")).toEqual({
+      borderLeft: "3px solid transparent",
+      background: `${anchorTube("#6f9dff", "v")} left top / 3px 100% no-repeat border-box, var(--surface)`,
+    });
   });
 });

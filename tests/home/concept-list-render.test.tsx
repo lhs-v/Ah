@@ -11,8 +11,7 @@ import type { ConceptAnchorRow, ConceptsByAnchor } from "@/classify/lens-queries
 import type { SectionView } from "@/app/anchor-sections";
 import { SECTION_ROW_LIMIT } from "@/anchors/vocab";
 import { ANCHOR_HUES, RESIDUAL_ANCHOR } from "@/anchors/palette";
-import { anchorInks } from "@/graph/light-color";
-import { anchorStarStyle } from "@/app/anchor-star";
+import { anchorStarStyle, anchorTube } from "@/app/anchor-star";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 
@@ -91,7 +90,7 @@ describe("ConceptListBody", () => {
     expect(html).toContain('href="/papers/p-top?from=%2Fconcepts"'); // nav-back 규약(withFrom)
     expect(html).toContain("Attention Is All You Need");
     expect(html).toContain("width:72px");
-    expect(html).toContain(`background:${anchorInks(ANCHOR_HUES[1]).mid}`); // Attention의 Vision 1/3 구간(막대 = 중간 색)
+    expect(html).toContain(`background:${anchorTube(ANCHOR_HUES[1], "h")}`); // Attention의 Vision 1/3 구간(막대 = 빛줄기)
     expect(html).not.toContain("이 논문에서만");
     expect(html).not.toContain("only=single");
   });

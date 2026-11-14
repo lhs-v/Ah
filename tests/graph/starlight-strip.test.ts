@@ -21,8 +21,8 @@ describe("별빛 띠 — 정본 값(스펙 §10과 함께 바꾼다)", () => {
     expect(Math.round((STRIP_ALIGN_TOL * 180) / Math.PI)).toBe(60);
     expect([STRIP_THREAD_ALPHA, STRIP_FAINT_ALPHA, STRIP_GLINT_R]).toEqual([0.85, 0.45, 12]);
   });
-  it("꼭지 = 작은 별 — 코어 1.6 · 중간 3.4 · 바깥 번짐 8px(알파 0.5) · 이 논문 ×1.4", () => {
-    expect([STRIP_STAR_CORE_R, STRIP_STAR_MID_R, STRIP_STAR_GLOW_R, STRIP_STAR_GLOW_ALPHA, STRIP_STAR_SELF_MUL]).toEqual([1.6, 3.4, 8, 0.5, 1.4]);
+  it("꼭지 = 작은 별 — 코어 1.0(옅은 가운데는 작게) · 중간 3.4 · 바깥 번짐 8px(알파 0.5) · 이 논문 ×1.4", () => {
+    expect([STRIP_STAR_CORE_R, STRIP_STAR_MID_R, STRIP_STAR_GLOW_R, STRIP_STAR_GLOW_ALPHA, STRIP_STAR_SELF_MUL]).toEqual([1, 3.4, 8, 0.5, 1.4]);
   });
   it("은퇴 — 읽는 별을 지나는 시간 고리(11-14, 얻을 정보가 없었다)", () => {
     expect((fx as Record<string, unknown>).STRIP_ARC_SPAN).toBeUndefined();

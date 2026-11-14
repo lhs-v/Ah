@@ -27,8 +27,7 @@ import QueueStateButtons from "../queue-state-buttons";
 import { withFrom } from "../nav-back";
 import { tFull } from "../terms";
 import { CONTENT_MAX_W, FS, FS_BADGE, PAGE_PAD } from "../home/home-scale";
-import { anchorInks } from "@/graph/light-color";
-import { AnchorStar } from "../anchor-star";
+import { AnchorStar, anchorEdgeStyle } from "../anchor-star";
 
 // 앵커 묶음: 서재 칩·행 색은 앵커(요청당 로더 1회 — 소속은 저장하지 않고 읽기 시 계산). 어느 앵커에도 안 든 논문은 잔여(회색).
 
@@ -215,7 +214,7 @@ export default async function LibraryPage({
           <Link key={p.id} href={withFrom(`/papers/${p.id}`, selfPath)} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
             <article
               style={{
-                borderLeft: `2px solid ${anchorInks(rowArea.hue).mid}`,
+                ...anchorEdgeStyle(rowArea.hue, 2), // 왼쪽 강조선 = 앵커 빛줄기
                 borderBottom: "1px solid var(--border)",
                 padding: "0.55rem 0.8rem",
                 marginBottom: 0,

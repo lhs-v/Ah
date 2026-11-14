@@ -23,7 +23,7 @@ import { apiCall } from "@/app/api-call";
 import { withFrom } from "@/app/nav-back";
 import { tKo } from "@/app/terms";
 import { BAR_W, FS, FS_BADGE, GAP, LIST_ROW_H, LIST_TIME_W, ROW_BAR_ALPHA } from "./home-scale";
-import { anchorInks } from "@/graph/light-color";
+import { anchorBarStyle } from "@/app/anchor-star";
 import { cardHref, timeLabel, toneColor } from "./spotlight-rotation";
 
 /** 목록 제목 — 용어 표 한 벌(R9 — /spotlight h1·⌘K와 같은 낱말). */
@@ -92,7 +92,7 @@ export default function SpotlightList({
               >
                 <span
                   aria-hidden
-                  style={{ width: BAR_W, flex: "0 0 auto", background: anchorInks(c.anchor?.hue ?? RESIDUAL_HUE).mid, opacity: ROW_BAR_ALPHA }}
+                  style={{ width: BAR_W, flex: "0 0 auto", ...anchorBarStyle(c.anchor?.hue ?? RESIDUAL_HUE, "v"), opacity: ROW_BAR_ALPHA }}
                 />
                 <span
                   style={{
