@@ -8,3 +8,6 @@ export const GRAPH_MODE_COPY: Record<GraphMode, { label: string; description: st
   concept: { label: "개념", description: "공유하는 방법·개념을 중심으로 본 연구 연결" },
   venue: { label: "출처", description: "학회·저널별 코퍼스 분포와 논문 흐름" },
 };
+
+/** 사람 보기(엔티티 지도 스펙 §9 · 11-15 리뉴얼 시안) 설명 — `기관·저자`가 계보 하늘 위에 사람 목록을 띄울 때(옛 지도 설명은 위 entity). */
+export const PEOPLE_MODE_DESCRIPTION = "앵커마다 이끄는 기관·저자 — 고르면 그 논문 별이 하늘에서 별자리로 이어진다";

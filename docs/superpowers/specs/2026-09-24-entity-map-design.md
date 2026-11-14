@@ -125,6 +125,37 @@ type EntityMap = { lens: Lens; collapsed: boolean; nodes: EntityNode[]; edges: E
 
 ego 포커스 뷰(E3) · 키보드 노드 순회·ARIA 목록 · 표 뷰 · 노드별 상위 기관 펼침 애니메이션 · 저자 논문 소속 재료 보강(5/113 — 첫 페이지 추출기는 사용자 "굳이 필요 없음") · 두 연도 나란히 보기 · 상위 기관 component/associate 구분 · 이동 판정 강화(연속 논문에서 바뀌고 이전 소속이 다시 안 나올 때만).
 
+## §9 사람 보기 — 리뉴얼 시안(2026-11-15, 브랜치 graph-spread, 사용자 폴드 비교 대기)
+
+사용자 11-14~15: "기관·저자는 아예 새로 리뉴얼하는 게 좋아 보인다" → "기존 구조는 아닌 것 같다 — 무엇을 직관적으로 보여 주려는지 모르겠다" → 질문 넷 중 추천(①·③ 중심)으로 "한번 진행해 봐". 원인: 이 지도는 노드 크기·색 고리·두 배치·인용 흐름·이동·공저·껍질·슬라이더 여덟 신호를 한 그림에 겹쳐 어느 질문의 답인지가 흐렸고, 데스크톱 1440×900 기준이라 폴드는 대상도 아니었다(§4).
+
+### 9.1 답하는 질문
+| 질문 | 보이는 곳 | 근거 |
+|---|---|---|
+| ① 내 앵커마다 어느 기관·누가 이끄나 | 목록 — 앵커 줄마다 상위 `PEOPLE_TOP_N`(5): 그 앵커가 1순위인 논문 수 → 서재 안 하중 인용 수(inLoad) → 이름, 넘으면 "그 외 n" | 순위 과제는 표·막대가 노드-링크보다 낫다(Ghoniem·Fekete·Castagliola 2004 — 정점 약 20 넘으면 대부분 과제에서 행렬 우세 · LineUp 2013 · Nobre 외 2019 "기법은 과제를 따라") · 도구들도 표로 보인다(Dimensions·Inciteful) · 편수만으로 세우지 않는다(Dimensions 안내서의 929편·인용 20 저자) |
+| ② 요즘 누가 떠오르나 | 줄의 표시 "올해 n편" — 올해 논문 `RISING_MIN`(2)편 이상이고 전체의 절반 이상 | 떠오름 ≠ 이끎(SciVal Prominence "중요도를 뜻하지 않는다") · 늘어난 양과 기간을 적는다(GitHub Trending · Scholar 최근 인용) |
+| ③ 그 기관·사람이 내 하늘 어디에 빛을 남겼나 | 고르면 계보 하늘에서 그 논문 별만 별자리로(최소 신장 트리 — 관측 기록 별자리와 같은 선·끝 끊김), 나머지는 흐림(숨기지 않음), 구도 = 그 별 전체 | 고른 별자리만 보이기(Stellarium) · 가는 선, 윤곽·채움 없음(Star Walk) · 초점 하나에서 시작해 맥락만(van Ham & Perer 2009) |
+| ④ 누가 누구와 일하고 어디로 옮겼나 | 고른 엔티티 카드 안 목록 — 함께 쓴 저자 / 오간 사람이 있는 기관 · 서재 안에서 오간 인용, 상위 5 | 연결 질문만 노드-링크가 낫다(Okoe·Jianu·Kobourov 2017) — 작게, 고른 것 중심으로 |
+
+### 9.2 화면
+| 자리 | 데스크톱 | 폴드 |
+|---|---|---|
+| 들어가기 | 모드 `기관·저자` — 하늘은 계보 그대로(모드 값도 geneology — 배치·별빛 띠·점화 재사용), 주소 `?mode=entity&lens=&ent=` | 같음 |
+| 목록 | 오른쪽 카드 자리(`CardShell` side) | 아래 시트 half·full — 지도와 같이 쓰는 비모달(HIG Sheets · Material 표준 시트) |
+| 카드 | 같은 자리가 고른 엔티티 카드로: 내 하늘에 남긴 빛(논문·지도의 별·서재 인용·활동·떠오름) · 앵커(작은 별 점 + 번지는 막대) · 논문(연도순, 누르면 지도에서 그 별) · 함께 쓴 저자/오간 사람이 있는 기관 · 서재 안에서 오간 인용 | 같음 |
+| 해제 | `← 목록` · Esc(논문 카드가 없을 때) · 닫기 = 사람 보기 끝 | 시트 닫기 = 끝 |
+| 별을 고르면 | 논문 카드가 먼저(사람 선택·별자리는 그대로), 닫으면 사람 카드로 | 논문 시트가 먼저 |
+관측 기록 순회는 사람 보기 동안 멈추고(`tourBlocked`), 사람 별자리가 떠 있으면 관측 기록 별자리·이름은 쉰다(`peopleOn`).
+
+### 9.3 데이터
+`GET /api/graph/entity?lens=`(옛 지도 응답 그대로 — 노드 문턱 기관 2편·저자 3편, E4). 11-15 실측: 기관 노드 45(미달 68) · 저자 346(미달 7,076). 큰 앵커는 순위가 선다(추론: Google 14 · Meta 7 · MIT 5 · 강화학습: OpenAI 5 · Google 4). 작은 앵커(Agent Memory)는 기관마다 1편씩이라 얕다 — 앵커 단위 문턱은 이월.
+
+### 9.4 코드·시안 토글
+순수 `src/graph/people-lens.ts`(`peopleByAnchor`·`risingOf`·`anchorCountsOf`·`relatedOf`·`entityStars` — 테스트 `tests/graph/people-lens.test.ts`) · 화면 `src/app/graph/people-view.tsx`(`PeopleList`·`PeopleCard`) · 지도 `graph3-client`(`people`·`peopleSel` 상태, `constellationOf` 사람 갈래, `drawPeopleConstellation`, `composePeople`, 모드 버튼, 주소) · 설명 `mode-copy` `PEOPLE_MODE_DESCRIPTION`. 토글 `?people=0` = 옛 엔티티 지도(비교용). 정식 때 지울 것: `peopleDefault`·`?people=`·`EntityMapClient` 조기 반환과 옛 지도 파일(entity-map-client·legend·card·ui, `src/entity-map`의 배치·껍질 — API의 layouts·hulls 계산 포함).
+
+### 9.5 하지 않음·이월
+줄마다 연도별 스파크라인(Tufte · Javed 외 2010 · 폰은 선형이 빠르다 — Brehmer 외 2019) · 두 엔티티 비교 고정(Stellarium 쌓기) · 앵커 단위 문턱 · 하늘 위 엔티티 이름 글씨 · 지도의 별에서 그 논문의 기관·저자로 들어가기. 레퍼런스 23건 = `reports/graph-ux/2026-11-15-people-view/research-sources.md`.
+
 [^frac]: Perianes-Rodriguez, Waltman, van Eck 2016 "Constructing bibliometric networks: A comparison between full and fractional counting" https://arxiv.org/abs/1607.02452 — 분수 계수가 대부분 용도에서 낫다.
 [^vos]: VOSviewer Manual 1.6.20 §"Normalization"·"Counting method" https://www.vosviewer.com/documentation/Manual_VOSviewer_1.6.20.pdf — 기본 association strength, 무정규화는 비권장, 기본 선 0개·상위 N개.
 [^s2]: Semantic Scholar "Highly Influential Citations"(Valenzuela et al. 2015) https://www.semanticscholar.org/faq — 전체의 약 15%.
