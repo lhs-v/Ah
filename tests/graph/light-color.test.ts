@@ -8,7 +8,9 @@ import { ANCHOR_HUES, RESIDUAL_HUE } from "@/anchors/palette";
 import {
   LIGHT_CORE_WHITE, LIGHT_MID_SAT, LIGHT_RESIDUAL_CORE_WHITE, LIGHT_RESIDUAL_MID_SAT, ANCHOR_STAR_GLOW_MUL, ANCHOR_STAR_CORE_FRAC, ANCHOR_STAR_MID_FRAC,
 } from "@/graph/fx-scale";
-import { anchorStarStyle, anchorTube, anchorBarStyle, anchorEdgeStyle } from "@/app/anchor-star";
+import * as fx from "@/graph/fx-scale";
+import * as star from "@/app/anchor-star";
+import { anchorStarStyle, anchorBarStyle, anchorEdgeStyle } from "@/app/anchor-star";
 
 const ALL = [...ANCHOR_HUES, RESIDUAL_HUE].map((h) => h.toLowerCase());
 
@@ -111,14 +113,18 @@ describe("anchorInks — 앵커 색 정본(지도 별 세 겹과 같은 값, 11-
     expect(s.background).toBe("radial-gradient(circle, #c2d0ed 0 29%, #7aa1f4 50% 100%)");
     expect(s.boxShadow).toBe(`0 0 ${(10 * ANCHOR_STAR_GLOW_MUL).toFixed(1)}px #6f9dff`);
   });
-  it("앵커 막대 = 빛줄기 — 두께 방향으로 중간 색 30% · 가운데 옅은 코어 줄 · 중간 색(11-14 \"막대가 이전 색과 차이가 거의 없다\")", () => {
-    expect(anchorTube("#6f9dff", "h")).toBe("linear-gradient(to bottom, #7aa1f4 0 30%, #c2d0ed 50%, #7aa1f4 70% 100%)");
-    expect(anchorTube("#6f9dff", "v")).toMatch(/^linear-gradient\(to right, /);
-    expect(anchorBarStyle("#6f9dff", "v").boxShadow).toMatch(/px #6f9dff$/);
-    // 왼쪽 강조선: 테두리는 투명, 같은 자리에 빛줄기 층(바탕색이 있으면 그 아래)
+  it("앵커 막대 = 또렷한 중간 색 + 둘레만 앵커 색으로 옅게 번짐(11-14 빛줄기는 \"별로\" → 번짐)", () => {
+    expect(anchorBarStyle("#6f9dff")).toEqual({ background: "#7aa1f4", boxShadow: "0 0 4px rgba(111,157,255,0.75)" });
+    // 왼쪽 강조선: 선은 중간 색, 왼쪽 바깥으로만 번진다(음수 퍼짐) · 바탕색은 그대로
     expect(anchorEdgeStyle("#6f9dff", 3, "var(--surface)")).toEqual({
-      borderLeft: "3px solid transparent",
-      background: `${anchorTube("#6f9dff", "v")} left top / 3px 100% no-repeat border-box, var(--surface)`,
+      borderLeft: "3px solid #7aa1f4",
+      boxShadow: "-2px 0 6px -2px rgba(111,157,255,0.75)",
+      background: "var(--surface)",
     });
+    expect(anchorEdgeStyle("#6f9dff", 2)).not.toHaveProperty("background");
+  });
+  it("은퇴 — 빛줄기 막대(anchorTube · ANCHOR_BAR_EDGE_FRAC, 11-14 하루 쓰고 뺐다)", () => {
+    expect((star as Record<string, unknown>).anchorTube).toBeUndefined();
+    expect((fx as Record<string, unknown>).ANCHOR_BAR_EDGE_FRAC).toBeUndefined();
   });
 });

@@ -5,29 +5,28 @@
  * 주 앵커 색점(anchor-dist `AnchorDot`)·앵커 화면 점처럼 역할·이름 속성을 따로 다는 자리는 `anchorStarStyle`로 같은 겉모습을 쓴다.
  */
 import type { CSSProperties } from "react";
-import { anchorInks } from "@/graph/light-color";
-import { ANCHOR_STAR_CORE_FRAC, ANCHOR_STAR_MID_FRAC, ANCHOR_STAR_GLOW_MUL, ANCHOR_BAR_EDGE_FRAC, ANCHOR_BAR_GLOW_PX } from "@/graph/fx-scale";
+import { anchorInks, parseHex } from "@/graph/light-color";
+import { ANCHOR_STAR_CORE_FRAC, ANCHOR_STAR_MID_FRAC, ANCHOR_STAR_GLOW_MUL, ANCHOR_BAR_GLOW_PX, ANCHOR_BAR_GLOW_ALPHA } from "@/graph/fx-scale";
 
 const pct = (f: number) => Math.round(f * 100);
+const glowOf = (hue: string) => {
+  const rgb = parseHex(anchorInks(hue).glow);
+  return rgb ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${ANCHOR_BAR_GLOW_ALPHA})` : hue;
+};
 
-/** 앵커 막대 = 빛줄기 — 두께 방향으로 앵커 색 → 가운데 옅은 코어 줄 → 앵커 색(지도 별 세 겹을 한 줄로).
- *  axis = 막대가 뻗는 방향(가로 막대는 위아래로, 세로 막대·왼쪽 강조선은 좌우로 칠한다). background 값 하나라 층으로 겹쳐 쓸 수 있다. */
-export function anchorTube(hue: string, axis: "h" | "v"): string {
-  const { core, mid } = anchorInks(hue);
-  const e = pct(ANCHOR_BAR_EDGE_FRAC);
-  return `linear-gradient(${axis === "h" ? "to bottom" : "to right"}, ${mid} 0 ${e}%, ${core} 50%, ${mid} ${100 - e}% 100%)`;
+/** 앵커 막대 = 별처럼 번지는 빛 — 몸은 또렷한 중간 색, 둘레만 앵커 색으로 옅게 번진다(끝이 또렷해 길이 읽기에 지장 없다).
+ *  홀로 선 막대·행 막대·활성 칩이 쓴다. 여러 앵커가 이어 붙은 분포 막대는 번짐 없이 `anchorInks(hue).mid`만(이웃 번짐이 섞인다). */
+export function anchorBarStyle(hue: string): CSSProperties {
+  return { background: anchorInks(hue).mid, boxShadow: `0 0 ${ANCHOR_BAR_GLOW_PX}px ${glowOf(hue)}` };
 }
 
-/** 틀 밖으로 번져도 되는 막대(행 막대) — 빛줄기 + hue 번짐. 잘리는 틀 안의 막대는 anchorTube만 쓴다. */
-export function anchorBarStyle(hue: string, axis: "h" | "v"): CSSProperties {
-  return { background: anchorTube(hue, axis), boxShadow: `0 0 ${ANCHOR_BAR_GLOW_PX}px ${anchorInks(hue).glow}` };
-}
-
-/** 왼쪽 강조선을 빛줄기로 — 테두리는 투명하게 두고 같은 자리에 빛줄기 층을 깐다(테두리에는 그라데이션을 칠할 수 없다). */
+/** 왼쪽 강조선 — 선은 중간 색, 바깥(왼쪽)으로만 옅게 번진다(음수 퍼짐 그림자 — 상자 전체가 번지지 않게). base = 바탕색. */
 export function anchorEdgeStyle(hue: string, width: number, base?: string): CSSProperties {
+  const g = ANCHOR_BAR_GLOW_PX;
   return {
-    borderLeft: `${width}px solid transparent`,
-    background: `${anchorTube(hue, "v")} left top / ${width}px 100% no-repeat border-box${base ? `, ${base}` : ""}`,
+    borderLeft: `${width}px solid ${anchorInks(hue).mid}`,
+    boxShadow: `-${g / 2}px 0 ${g * 1.5}px -${g / 2}px ${glowOf(hue)}`,
+    ...(base ? { background: base } : {}),
   };
 }
 

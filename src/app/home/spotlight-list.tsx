@@ -92,7 +92,7 @@ export default function SpotlightList({
               >
                 <span
                   aria-hidden
-                  style={{ width: BAR_W, flex: "0 0 auto", ...anchorBarStyle(c.anchor?.hue ?? RESIDUAL_HUE, "v"), opacity: ROW_BAR_ALPHA }}
+                  style={{ width: BAR_W, flex: "0 0 auto", ...anchorBarStyle(c.anchor?.hue ?? RESIDUAL_HUE), opacity: ROW_BAR_ALPHA }}
                 />
                 <span
                   style={{

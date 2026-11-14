@@ -78,10 +78,12 @@ export const ANCHOR_STAR_CORE_FRAC = STRIP_STAR_CORE_R / STRIP_STAR_MID_R;
 /** 중간 색이 꽉 차기 시작하는 반지름 비율 — 코어 → 중간 섞임을 짧게(길면 가운데가 넓게 옅어 보여 앵커끼리 구분이 흐려진다). */
 export const ANCHOR_STAR_MID_FRAC = 0.5;
 export const ANCHOR_STAR_GLOW_MUL = 0.6;
-/** 앵커 막대 = 빛줄기(anchorTube — 11-14 사용자 "막대가 이전 색과 차이가 거의 없다": 중간 색 한 칸은 원래 색과 거의 같았다).
- *  두께 방향으로 가장자리 앵커 색(중간)이 EDGE_FRAC까지, 가운데로 모이며 옅은 코어 줄 하나(점처럼 옅은 곳은 좁게) · 행 막대 번짐 blur(px). */
-export const ANCHOR_BAR_EDGE_FRAC = 0.3;
+/** 앵커 막대 = 별처럼 번지는 빛(anchorBarStyle — 11-14 사용자 "막대가 이전 색과 차이가 거의 없다" → 빛줄기(가운데 옅은 줄)는
+ *  "별로" → 막대 몸은 또렷한 중간 색, 둘레만 앵커 색으로 옅게 번진다): 번짐 blur(px) · 번짐 색 알파.
+ *  끝이 또렷해 길이를 읽는 데 지장이 없다. 여러 앵커가 이어 붙은 분포 막대는 이웃 번짐이 섞이지 않게 번짐 없이 중간 색만.
+ *  (빛줄기 상수 ANCHOR_BAR_EDGE_FRAC는 같은 날 은퇴.) */
 export const ANCHOR_BAR_GLOW_PX = 4;
+export const ANCHOR_BAR_GLOW_ALPHA = 0.75;
 /** 서재 밖 토대 중 이름을 붙이는 수(서재가 가장 많이 같이 인용한 순) · 같은 빛 중 이름을 붙이는 수(가장 무겁게 공유한 순). */
 export const STRIP_OUT_LABELS = 5;
 export const STRIP_PEER_LABELS = 3;
