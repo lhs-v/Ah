@@ -144,6 +144,22 @@ describe("글자 상자 배치", () => {
     );
     expect(out.map((o) => [o.key, o.anchor])).toEqual([["a", "start"], ["b", "end"]]);
   });
+  it("선 끝 자리가 막히면 같은 선 위로 한 줄씩 올린다(yMin까지) — 없으면 버린다", () => {
+    const bounds = { x0: 0, x1: 300, y0: 0, y1: 100 };
+    const a = { key: "a", x: 100, y: 80, w: 60, h: 10 };
+    const b = { key: "b", x: 110, y: 80, w: 60, h: 10 };
+    expect(placeStripLabels([a, b], bounds).map((o) => o.key)).toEqual(["a"]);
+    const out = placeStripLabels([a, { ...b, yMin: 20 }], bounds);
+    expect(out.map((o) => [o.key, o.anchor, o.y, o.raised])).toEqual([["a", "start", 80, false], ["b", "start", 69, true]]);
+    // 올릴 자리가 yMin보다 위뿐이면 놓지 않는다.
+    expect(placeStripLabels([a, { ...b, yMin: 75 }], bounds).map((o) => o.key)).toEqual(["a"]);
+  });
+  it("선 끝이 그림 맨 위에 닿으면 선 옆으로 내린다(yMax까지, 올린 것이 아니다)", () => {
+    const bounds = { x0: 0, x1: 300, y0: 0, y1: 100 };
+    const tall = { key: "t", x: 100, y: 5, w: 60, h: 10 };
+    expect(placeStripLabels([tall], bounds)).toEqual([]);
+    expect(placeStripLabels([{ ...tall, yMin: 0, yMax: 90 }], bounds).map((o) => [o.y, o.raised])).toEqual([[16, false]]);
+  });
   it("경계를 넘는 자리는 쓰지 않는다", () => {
     expect(placeStripLabels([{ key: "a", x: 295, y: 50, w: 60, h: 12 }], { x0: 0, x1: 300, y0: 0, y1: 100 })[0].anchor).toBe("end");
   });

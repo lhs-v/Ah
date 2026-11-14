@@ -160,23 +160,38 @@ export function emphasizedIds(lines: readonly StripLine[], tier: StripTier, topK
   return new Set(emphasisOrder(lines).slice(0, topK).map((l) => l.id));
 }
 
-/** 글자 상자 배치 — 후보 순서대로 오른쪽 → 왼쪽 자리를 보고, 이미 놓인 상자·막는 상자와 겹치지 않으면 놓는다. */
+/** 글자 상자 배치 — 후보 순서대로 오른쪽 → 왼쪽 자리를 보고, 이미 놓인 상자·막는 상자와 겹치지 않으면 놓는다.
+ *  선 끝 자리가 막히면 같은 x에서 한 줄씩 위로 올려 본다(`yMin`까지 — 선 위쪽은 대개 비어 있다). 올린 이름은 그리는 쪽이 점선으로 선 끝과 잇는다.
+ *  위가 막히면(인용이 아주 많아 선 끝이 그림 맨 위에 닿으면) 선 옆으로 한 줄씩 내린다(`yMax`까지 — 선이 이름 옆을 지나므로 점선이 필요 없다). */
 export type LabelBox = { x0: number; x1: number; y0: number; y1: number };
-export type LabelAsk = { key: string; x: number; y: number; w: number; h: number };
-export type LabelPlaced = { key: string; x: number; y: number; anchor: "start" | "end" };
+export type LabelAsk = {
+  key: string; x: number; y: number; w: number; h: number;
+  /** 올릴 수 있는 가장 높은 글자 바닥 — 없으면 올리지 않는다. */ yMin?: number;
+  /** 내릴 수 있는 가장 낮은 글자 바닥 — 없으면 내리지 않는다. */ yMax?: number;
+};
+export type LabelPlaced = { key: string; x: number; y: number; anchor: "start" | "end"; raised: boolean };
 export function placeStripLabels(asks: readonly LabelAsk[], bounds: LabelBox, blocked: readonly LabelBox[] = [], gap = 3): LabelPlaced[] {
   const taken: LabelBox[] = [...blocked];
   const out: LabelPlaced[] = [];
   const hit = (b: LabelBox) => taken.some((o) => b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0);
   for (const a of asks) {
-    for (const anchor of ["start", "end"] as const) {
-      const x = anchor === "start" ? a.x + gap : a.x - gap;
-      const b: LabelBox = { x0: anchor === "start" ? x : x - a.w, x1: anchor === "start" ? x + a.w : x, y0: a.y - a.h, y1: a.y };
-      if (b.x0 < bounds.x0 || b.x1 > bounds.x1 || b.y0 < bounds.y0 || b.y1 > bounds.y1) continue;
-      if (hit(b)) continue;
-      taken.push(b);
-      out.push({ key: a.key, x, y: a.y, anchor });
-      break;
+    const step = a.h + 1;
+    const ys = [a.y];
+    for (let y = a.y - step; y >= (a.yMin ?? a.y) - 1e-9; y -= step) ys.push(y);
+    for (let y = a.y + step; y <= (a.yMax ?? a.y) + 1e-9; y += step) ys.push(y);
+    let done = false;
+    for (const y of ys) {
+      if (done) break;
+      for (const anchor of ["start", "end"] as const) {
+        const x = anchor === "start" ? a.x + gap : a.x - gap;
+        const b: LabelBox = { x0: anchor === "start" ? x : x - a.w, x1: anchor === "start" ? x + a.w : x, y0: y - a.h, y1: y };
+        if (b.x0 < bounds.x0 || b.x1 > bounds.x1 || b.y0 < bounds.y0 || b.y1 > bounds.y1) continue;
+        if (hit(b)) continue;
+        taken.push(b);
+        out.push({ key: a.key, x, y, anchor, raised: y < a.y });
+        done = true;
+        break;
+      }
     }
   }
   return out;

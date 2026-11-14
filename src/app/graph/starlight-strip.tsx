@@ -324,7 +324,10 @@ export function StarlightStrip({
       .slice(0, STRIP_OUT_LABELS + (outGroups.some((g) => g.lines.some((l) => l.id === readId)) ? 1 : 0));
     const cands = [...labelCandidates(inGroups, viewTier, STRIP_DENSE_TOP_K, readId, cameFromId), ...outCands];
     const readFirst = cands.sort((a, b) => Number(b === readGroup) - Number(a === readGroup));
-    const asks: LabelAsk[] = readFirst.map((g) => ({ key: g.top.id, x: g.x, y: capY(g.top) - 2, w: approxTextW(labelText(g), FS_BADGE), h: FS_BADGE }));
+    // 선 끝이 막히면 위로 올려도 된다(그림 위쪽은 대개 비어 있다 — 펼친 해의 이름이 다 붙게). 위가 막히면 선 옆으로 내린다.
+    const asks: LabelAsk[] = readFirst.map((g) => ({
+      key: g.top.id, x: g.x, y: capY(g.top) - 2, w: approxTextW(labelText(g), FS_BADGE), h: FS_BADGE, yMin: plotTop + FS_BADGE, yMax: base - 2,
+    }));
     const blocked = [restBox, legendBox, cohortBox].filter((b): b is NonNullable<typeof b> => b != null);
     return placeStripLabels(asks, { x0: 0, x1: width, y0: plotTop, y1: base }, blocked);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -595,11 +598,18 @@ export function StarlightStrip({
             const isRead = readGroup === g;
             const cameFrom = g.lines.some((l) => l.id === cameFromId);
             const col = g.kind === "anc" ? GOLD : g.kind === "desc" ? TEAL : "var(--muted)";
+            // 올린 이름 — 선 끝에서 이름까지 점선(선 높이 = 인용 수라 실선으로 늘이지 않는다).
+            const leaderTo = capY(g.top) - 3;
             return (
-              <text key={`l${g.top.id}`} x={p.x} y={p.y} textAnchor={p.anchor} fontSize={FS_BADGE} fill={isRead ? WHITE : col} fontWeight={isRead ? 700 : 400}
-                stroke="var(--bg)" strokeWidth={3} strokeOpacity={0.8} paintOrder="stroke">
-                {labelText(g)}{cameFrom ? " · 방금 온 별" : ""}
-              </text>
+              <g key={`l${g.top.id}`}>
+                {p.raised && leaderTo > p.y + 2 && (
+                  <line x1={g.x} y1={p.y + 2} x2={g.x} y2={leaderTo} stroke={isRead ? WHITE : col} strokeOpacity={STRIP_FAINT_ALPHA} strokeDasharray="1 3" />
+                )}
+                <text x={p.x} y={p.y} textAnchor={p.anchor} fontSize={FS_BADGE} fill={isRead ? WHITE : col} fontWeight={isRead ? 700 : 400}
+                  stroke="var(--bg)" strokeWidth={3} strokeOpacity={0.8} paintOrder="stroke">
+                  {labelText(g)}{cameFrom ? " · 방금 온 별" : ""}
+                </text>
+              </g>
             );
           })}
           {/* 연도 줄 */}
