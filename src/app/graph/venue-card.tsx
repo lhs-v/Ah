@@ -14,6 +14,8 @@ import { CardShell, CardHead, CardSection, CardRow, CARD } from "./card-shell";
 import { clampInline } from "@/app/ui";
 import { NONE_SLUG } from "@/insights/venue-constants";
 import { FS, FS_BADGE } from "@/app/home/home-scale";
+import { anchorInks } from "@/graph/light-color";
+import { AnchorStar, anchorGlowLayer, anchorGlowInk } from "@/app/anchor-star";
 
 /** 카드 → 밖으로 나가는 행동 줄(감사 B5 A108 — 출처 카드는 href가 0인 막다른 카드였다). 서재 필터(slug 있을 때)와
  *  출처 목록(/venues). 두 목적지 모두 목록 화면이라 ?from을 읽지 않는다 — 싣지 않는다(복귀는 nav 탭). */
@@ -60,15 +62,21 @@ export function VenueDetailCard({ card, onClose, onSelectPaper, onHoverPaper }: 
       {/* 분야 구성 막대 — pct는 count/total로 계산(areaBreakdown엔 count만) */}
       {card.areaBreakdown.length > 0 && (
         <CardSection label="앵커 구성">
-          <div style={{ display: "flex", height: 8, borderRadius: 4, overflow: "hidden", margin: "0 0 6px" }}>
-            {card.areaBreakdown.map((a) => (
-              <span key={a.key} style={{ width: `${(a.count / total) * 100}%`, background: a.hue }} title={`${a.name} ${a.count}편`} />
-            ))}
+          {/* 앵커 구성 막대 = 앵커 빛(몸은 중간 색 조각, 아래 흐린 조각 층이 둘레만 번진다 — 화면 곳곳과 같은 문법) */}
+          <div style={{ position: "relative", display: "flex", height: 8, margin: "0 0 6px" }}>
+            <span aria-hidden style={anchorGlowLayer(4)}>
+              {card.areaBreakdown.map((a) => <span key={a.key} style={{ width: `${(a.count / total) * 100}%`, background: anchorGlowInk(a.hue) }} />)}
+            </span>
+            <div style={{ position: "relative", display: "flex", width: "100%", height: "100%", borderRadius: 4, overflow: "hidden" }}>
+              {card.areaBreakdown.map((a) => (
+                <span key={a.key} style={{ width: `${(a.count / total) * 100}%`, background: anchorInks(a.hue).mid }} title={`${a.name} ${a.count}편`} />
+              ))}
+            </div>
           </div>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: FS_BADGE, color: "#aeb6d6" }}>
             {card.areaBreakdown.map((a) => (
               <span key={a.key}>
-                <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 2, background: a.hue, marginRight: 4 }} />
+                <AnchorStar hue={a.hue} size={8} style={{ marginRight: 4 }} />
                 {a.name} {Math.round((a.count / total) * 100)}%
               </span>
             ))}

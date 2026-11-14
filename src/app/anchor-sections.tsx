@@ -8,7 +8,7 @@ import { ANCHOR_PARAM, readAnchorParam } from "./anchor-param";
 import { NAV_BAR_H } from "./nav-tabs";
 import { withFrom } from "./nav-back";
 import { anchorInks } from "@/graph/light-color";
-import { AnchorStar, anchorBarStyle, anchorGlowLayer } from "./anchor-star";
+import { AnchorStar, anchorBarStyle, anchorGlowLayer, anchorGlowInk } from "./anchor-star";
 
 // 앵커 절 공용 부품(/tasks·/concepts — 2026-09-25 사용자 결정 · 목록 UX 정리 2026-10-01). 서버 컴포넌트, JS 없음.
 //  - 페이지네이션·탭 대신: 앵커 칩 줄(전체·공통·앵커·잔여, 개수 — 클릭 = 그 절만 = ?anchor=) + sticky 절 머리 +
@@ -212,9 +212,9 @@ export function ShareBar({ share, anchors }: { share: readonly number[]; anchors
       style={{ position: "relative", display: "flex", width: 72, height: 6, alignSelf: "center" }}
     >
       {/* 번짐 층 — 같은 조각을 앵커 색 그대로 흐리게(몸 아래) */}
-      <span aria-hidden style={{ ...anchorGlowLayer(3), background: RESIDUAL_HUE }}>
+      <span aria-hidden style={anchorGlowLayer(3)}>
         {parts.map(({ s, i }) => (
-          <span key={i} style={{ flex: `0 0 ${(s * 100).toFixed(1)}%`, background: anchors[i]?.hue ?? RESIDUAL_HUE }} />
+          <span key={i} style={{ flex: `0 0 ${(s * 100).toFixed(1)}%`, background: anchorGlowInk(anchors[i]?.hue ?? RESIDUAL_HUE) }} />
         ))}
       </span>
       {/* 몸 — 또렷한 중간 색 조각 */}

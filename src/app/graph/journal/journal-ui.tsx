@@ -9,6 +9,7 @@ import { JOURNAL_PATH, slotOf } from "@/graph/journal-lens";
 import { withFrom } from "@/app/nav-back";
 import { fmtAbs } from "@/app/format-time";
 import { cmpStr } from "@/lib/cmp";
+import { AnchorStar } from "@/app/anchor-star";
 import {
   CTRL, DOT_D, FS_BADGE, GAP, LIST_TIME_W, RAIL_W, ROW_BAR_ALPHA, TABLE_ROW_H,
 } from "@/app/home/home-scale";
@@ -148,7 +149,7 @@ export function Legend({ journal }: { journal: Journal }) {
         앵커
         {journal.anchors.map((a) => (
           <span key={a.id} style={{ marginLeft: GAP.inner, whiteSpace: "nowrap" }}>
-            <Icon><circle cx={C} cy={C} r={STAR_R} fill={a.hue} /></Icon> {a.name}
+            <AnchorStar hue={a.hue} size={STAR_R * 2} style={{ verticalAlign: "middle" }} /> {a.name}
           </span>
         ))}
       </span>

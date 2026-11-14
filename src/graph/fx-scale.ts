@@ -84,6 +84,13 @@ export const ANCHOR_STAR_GLOW_MUL = 0.6;
  *  (빛줄기 상수 ANCHOR_BAR_EDGE_FRAC는 같은 날 은퇴.) */
 export const ANCHOR_BAR_GLOW_PX = 4;
 export const ANCHOR_BAR_GLOW_ALPHA = 0.75;
+/** 잔여 = 빈 고리(11-14 사용자 "잔여와 6번째 앵커(회청색)의 차이가 애매하다" — 둘 다 회색 계열이라 색으로는 갈리지 않아 모양으로):
+ *  화면의 잔여 점 고리 두께(px) · 지도 잔여 별의 코어 고리 두께(코어 반지름 대비). 잔여 막대·강조선은 번지지 않는다(빛이 없다).
+ *  지도 별의 번짐(②③)은 그대로 둔다 — 번짐 크기가 뜻하는 중요도는 잔여도 같다(Attention도 잔여). */
+export const ANCHOR_RESIDUAL_RING_PX = 1.5;
+export const LIGHT_RESIDUAL_RING_W = 0.45;
+/** 하늘의 앵커 이름(군집 극) = 별빛 글자 — 글자는 그 앵커 별의 코어 색, 둘레만 앵커 색으로 번진다(blur px · 11-14 "그래프의 앵커는 그대로"). */
+export const ANCHOR_LABEL_GLOW_PX = 6;
 /** 서재 밖 토대 중 이름을 붙이는 수(서재가 가장 많이 같이 인용한 순) · 같은 빛 중 이름을 붙이는 수(가장 무겁게 공유한 순). */
 export const STRIP_OUT_LABELS = 5;
 export const STRIP_PEER_LABELS = 3;

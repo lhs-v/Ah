@@ -11,6 +11,7 @@ import type { EntityApiResult } from "@/app/api-call";
 import { currentPathWithQuery, withFrom } from "@/app/nav-back";
 import { PANEL_INK } from "./panel-style";
 import { FS_BADGE } from "@/app/home/home-scale";
+import { AnchorStar } from "@/app/anchor-star";
 
 // /graph 앵커 범례(앵커 묶음 A6 · 스펙 §3) — 순서·색은 결과가 보이는 그래프에서 고른다. 앵커 순서대로 색견본·이름·편수·애매,
 // ▲▼ 순서(PATCH — 색이 따라 바뀐다) · [내리기] · 겹침 경고 · 승격 제안 [올리기] · 앵커 0 안내 · 머리의 "앵커 관리 →"(/anchors — 검색·미리보기). 데이터는 GET /api/anchors
@@ -57,7 +58,7 @@ export function AnchorLegendView(props: {
           const href = raw == null ? null : withFrom(raw, from);
           return (
             <div key={a.id} style={{ display: "flex", alignItems: "center", gap: 5 }}>
-              <span style={{ flex: "0 0 8px", width: 8, height: 8, borderRadius: "50%", background: a.hue }} />
+              <AnchorStar hue={a.hue} size={8} />
               {row === "gone" || href == null
                 ? <span style={{ ...link, ...gold }} title={a.name}>{ANCHOR_GONE_LABEL[a.kind]}</span>
                 : <a href={href} style={link} title={a.name}>{a.name}</a>}

@@ -64,7 +64,9 @@ import {
   STRIP_ALIGN_TOL, STRIP_THREAD_ALPHA, STRIP_GLINT_R,
 } from "@/graph/fx-scale";
 import { bakeNebula, type NebulaBake, type NebulaStar } from "@/graph/nebula";
-import { nebulaTint, mixHex, coldestHue } from "@/graph/light-color";
+import { nebulaTint, mixHex, coldestHue, anchorInks } from "@/graph/light-color";
+import { AnchorStar, anchorStarStyle, isResidualHue } from "@/app/anchor-star";
+import { ANCHOR_RESIDUAL_RING_PX, ANCHOR_LABEL_GLOW_PX } from "@/graph/fx-scale";
 import { createStarSprites, drawLight, drawStar, scintillation } from "./star-render";
 import { drawSatellites, satInkOf } from "./satellite-render";
 import { drawCometTail, createCometSprites, createCometDustTrails } from "./comet-render";
@@ -927,12 +929,20 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       const cx = x + pad + (i % cols) * cell + cell / 2 + d.dx;
       const cy = y + pad + 13 + Math.floor(i / cols) * cell + cell / 2 - 3 + d.dy;
       const hot = dockHoverRef.current === it.id;
+      // 꺼진 별도 앵커 빛 색(anchorInks 중간) · 잔여는 빈 고리(화면 전체와 같은 문법)
+      const residualDot = isResidualHue(it.hue);
       ctx.beginPath();
       ctx.arc(cx, cy, hot ? 6.5 : 5, 0, Math.PI * 2);
-      ctx.fillStyle = it.hue;
       ctx.globalAlpha = hot ? 0.95 : 0.4;
-      if (hot) { ctx.shadowBlur = 8; ctx.shadowColor = it.hue; }
-      ctx.fill();
+      if (hot && !residualDot) { ctx.shadowBlur = 8; ctx.shadowColor = it.hue; }
+      if (residualDot) {
+        ctx.strokeStyle = anchorInks(it.hue).mid;
+        ctx.lineWidth = ANCHOR_RESIDUAL_RING_PX;
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = anchorInks(it.hue).mid;
+        ctx.fill();
+      }
       ctx.shadowBlur = 0;
       ctx.globalAlpha = 1;
       dots.push({ id: it.id, x: cx, y: cy, r: 9 });
@@ -1668,10 +1678,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     ctx.textBaseline = "middle";
     ctx.font = `${Math.max(11, 15 / globalScale)}px sans-serif`;
     ctx.globalAlpha = 0.8 * dimMulAt(performance.now()); // 관측 기록 별자리 중엔 앵커 글자도 별과 같이 눌린다
+    // 앵커 이름 = 별빛 글자 — 그 앵커 별의 코어 색, 둘레만 앵커 색으로 번진다(화면 곳곳의 앵커 점·막대와 같은 정본 anchorInks)
+    ctx.shadowBlur = ANCHOR_LABEL_GLOW_PX;
     for (const p of clusterPoles) {
-      ctx.fillStyle = p.hue;
+      const ink = anchorInks(p.hue);
+      ctx.fillStyle = ink.core;
+      ctx.shadowColor = ink.glow;
       ctx.fillText(p.name, p.x * 1.08, p.y * 1.08);
     }
+    ctx.shadowBlur = 0;
     ctx.restore();
   };
 
@@ -4778,8 +4793,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             anim.onfinish = () => { setEjects((es) => es.filter((x) => x.key !== e.key)); dockPulseAtRef.current = performance.now(); };
           }}
           style={{
-            position: "absolute", zIndex: 4, left: e.x - 5, top: e.y - 5, width: 10, height: 10,
-            borderRadius: "50%", background: e.hue, boxShadow: `0 0 8px ${e.hue}`, pointerEvents: "none",
+            position: "absolute", zIndex: 4, left: e.x - 5, top: e.y - 5, ...anchorStarStyle(e.hue, 10), pointerEvents: "none",
           }}
         />
       ))}
@@ -4980,8 +4994,10 @@ function StatsPanel({
           ctx.moveTo(cx, cy);
           ctx.arc(cx, cy, rOut, a0, a1);
           ctx.closePath();
-          ctx.fillStyle = areaHueOf(name);
-          ctx.globalAlpha = 0.85;
+          // 앵커 빛 색(anchorInks 중간) · 잔여는 빛이 없게 옅게(화면 전체와 같은 문법)
+          const wedgeHue = areaHueOf(name);
+          ctx.fillStyle = anchorInks(wedgeHue).mid;
+          ctx.globalAlpha = isResidualHue(wedgeHue) ? 0.4 : 0.85;
           ctx.fill();
           a0 = a1;
         });
@@ -5040,7 +5056,7 @@ function StatsPanel({
             <div style={{ display: "flex", flexDirection: "column", gap: 2, marginTop: 6 }}>
               {areaTop.rows.map((a) => (
                 <div key={a.key ?? a.name} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: FS_BADGE }}>
-                  <span style={{ flex: "0 0 8px", width: 8, height: 8, borderRadius: "50%", background: a.hue }} />
+                  <AnchorStar hue={a.hue} size={8} />
                   <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={a.name}>{a.name}</span>
                   <span style={{ color: "var(--muted)", flexShrink: 0 }}>{a.count}</span>
                 </div>

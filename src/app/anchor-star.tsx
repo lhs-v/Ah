@@ -6,17 +6,25 @@
  */
 import type { CSSProperties } from "react";
 import { anchorInks, parseHex } from "@/graph/light-color";
-import { ANCHOR_STAR_CORE_FRAC, ANCHOR_STAR_MID_FRAC, ANCHOR_STAR_GLOW_MUL, ANCHOR_BAR_GLOW_PX, ANCHOR_BAR_GLOW_ALPHA } from "@/graph/fx-scale";
+import { RESIDUAL_HUE } from "@/anchors/palette";
+import {
+  ANCHOR_STAR_CORE_FRAC, ANCHOR_STAR_MID_FRAC, ANCHOR_STAR_GLOW_MUL, ANCHOR_BAR_GLOW_PX, ANCHOR_BAR_GLOW_ALPHA, ANCHOR_RESIDUAL_RING_PX,
+} from "@/graph/fx-scale";
 
 const pct = (f: number) => Math.round(f * 100);
 const glowOf = (hue: string) => {
   const rgb = parseHex(anchorInks(hue).glow);
   return rgb ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${ANCHOR_BAR_GLOW_ALPHA})` : hue;
 };
+/** 잔여(어느 앵커에도 들지 않음)는 빛이 없다 — 빈 고리 점 · 번지지 않는 막대(11-14, 6번째 앵커 회청색과 모양으로 가른다). */
+export const isResidualHue = (hue: string) => hue === RESIDUAL_HUE;
+/** 이어 붙은 막대의 번짐 층에 칠할 색 — 잔여 조각은 번지지 않게 비운다. */
+export const anchorGlowInk = (hue: string) => (isResidualHue(hue) ? "transparent" : hue);
 
 /** 앵커 막대 = 별처럼 번지는 빛 — 몸은 또렷한 중간 색, 둘레만 앵커 색으로 옅게 번진다(끝이 또렷해 길이 읽기에 지장 없다).
  *  홀로 선 막대·행 막대·활성 칩이 쓴다. 여러 앵커가 이어 붙은 분포 막대는 번짐 없이 `anchorInks(hue).mid`만(이웃 번짐이 섞인다). */
 export function anchorBarStyle(hue: string): CSSProperties {
+  if (isResidualHue(hue)) return { background: anchorInks(hue).mid }; // 잔여는 번지지 않는다
   return { background: anchorInks(hue).mid, boxShadow: `0 0 ${ANCHOR_BAR_GLOW_PX}px ${glowOf(hue)}` };
 }
 
@@ -35,13 +43,19 @@ export function anchorEdgeStyle(hue: string, width: number, base?: string): CSSP
   const g = ANCHOR_BAR_GLOW_PX;
   return {
     borderLeft: `${width}px solid ${anchorInks(hue).mid}`,
-    boxShadow: `-${g / 2}px 0 ${g * 1.5}px -${g / 2}px ${glowOf(hue)}`,
+    ...(isResidualHue(hue) ? {} : { boxShadow: `-${g / 2}px 0 ${g * 1.5}px -${g / 2}px ${glowOf(hue)}` }), // 잔여는 번지지 않는다
     ...(base ? { background: base } : {}),
   };
 }
 
 export function anchorStarStyle(hue: string, size: number): CSSProperties {
   const { core, mid, glow } = anchorInks(hue);
+  if (isResidualHue(hue)) {
+    return {
+      display: "inline-block", width: size, height: size, borderRadius: 999, flex: "0 0 auto", boxSizing: "border-box",
+      background: "transparent", border: `${ANCHOR_RESIDUAL_RING_PX}px solid ${mid}`,
+    };
+  }
   return {
     display: "inline-block", width: size, height: size, borderRadius: 999, flex: "0 0 auto", boxSizing: "border-box",
     // 옅은 코어는 작은 점 하나 · 바로 앵커 색 고리(11-14 "가운데 옅은 것이 더 작아야 구분된다").

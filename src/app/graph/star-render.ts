@@ -9,7 +9,7 @@
 import {
   LIGHT_SPRITE_PX, LIGHT_CORE_FLAT, LIGHT_MID_SIGMA, LIGHT_STOPS, LIGHT_CORE_R, LIGHT_CORE_MAX_PX,
   LIGHT_MID_R, LIGHT_MID_ALPHA, LIGHT_OUTER_R, LIGHT_OUTER_ALPHA, LIGHT_INFLUENCE_ADD, lightSpread,
-  LIGHT_RESIDUAL_CORE_R, LIGHT_RESIDUAL_CORE_MAX_PX,
+  LIGHT_RESIDUAL_CORE_R, LIGHT_RESIDUAL_CORE_MAX_PX, LIGHT_RESIDUAL_RING_W,
   LIGHT_SELECT_RING_W, LIGHT_SELECT_RING_ALPHA,
   LIGHT_COMA_CORE_MUL, LIGHT_COMA_MID_MUL, LIGHT_COMA_OUTER_MUL, LIGHT_CST_MID_MUL, LIGHT_CST_OUTER_MUL, LIGHT_CST_CORE_MUL,
   LIGHT_SPIKE_W, LIGHT_SPIKE_LEN_LONG, LIGHT_SPIKE_LEN_SHORT, LIGHT_SPIKE_ALPHA, LIGHT_SPIKE_SPRITE_W, LIGHT_SPIKE_SPRITE_H,
@@ -198,6 +198,16 @@ export function drawStar(ctx: CanvasRenderingContext2D, sprites: StarSprites, p:
       ctx.globalAlpha = Math.min(1, fa);
       ctx.drawImage(head.front, x + hx * fd - fr, y + hy * fd - fr, fr * 2, fr * 2);
     }
+  } else if (residual) {
+    // 잔여 = 빈 고리(11-14 — 6번째 앵커(회청색)와 색으로는 갈리지 않아 화면 전체와 같이 모양으로). 번짐(②③)은 그대로 둔다 —
+    //  번짐 크기가 뜻하는 중요도는 잔여도 같다(Attention도 잔여). 코어 자리에 흰 쪽 고리 하나(lighter 그대로 — 번짐 위에 더해진다).
+    const w = coreR * LIGHT_RESIDUAL_RING_W;
+    ctx.globalAlpha = Math.min(1, k * breath * tw.coreA);
+    ctx.strokeStyle = anchorInks(hue).core;
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(w / 2, coreR - w / 2), 0, 2 * Math.PI);
+    ctx.stroke();
   } else {
     drawLight(ctx, atlas, 0, x, y, coreR, k * breath * tw.coreA);
   }

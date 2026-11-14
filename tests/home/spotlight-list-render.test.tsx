@@ -89,7 +89,7 @@ describe("SpotlightList", () => {
     const r = rows(html);
     const lit = (h: string) => `background:${anchorBarStyle(h).background};box-shadow:${anchorBarStyle(h).boxShadow}`;
     expect(r[0]).toContain(lit("#5ecb8a")); // 행 막대 = 앵커 빛(11-14 지도 별빛 통일)
-    expect(r[2]).toContain(lit(RESIDUAL_HUE));
+    expect(r[2]).toContain(`background:${anchorBarStyle(RESIDUAL_HUE).background};opacity`); // 잔여는 번지지 않는다(빛이 없다 — 11-14)
     expect(html).not.toContain("잔여");
   });
 

@@ -7,7 +7,7 @@ import { cmpStr } from "@/lib/cmp";
 import type { InstitutionDetail } from "@/classify/lens-queries";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { anchorInks } from "@/graph/light-color";
-import { anchorGlowLayer } from "@/app/anchor-star";
+import { anchorGlowLayer, anchorGlowInk } from "@/app/anchor-star";
 import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 export function TrajectoryBars(props: { trajectory: InstitutionDetail["trajectory"]; areaMeta: InstitutionDetail["areaMeta"] }) {
@@ -42,7 +42,7 @@ export function TrajectoryBars(props: { trajectory: InstitutionDetail["trajector
               <span style={{ position: "relative", display: "flex", width: `${(total / max) * 100}%`, height: 12 }}>
                 {/* 번짐 층 — 같은 조각을 앵커 색 그대로 흐리게(몸 아래) */}
                 <span aria-hidden style={anchorGlowLayer(3)}>
-                  {cells.map((c) => <span key={c.area} style={{ flex: c.count, background: hueOf(c.area) }} />)}
+                  {cells.map((c) => <span key={c.area} style={{ flex: c.count, background: anchorGlowInk(hueOf(c.area)) }} />)}
                 </span>
                 {/* 몸 — 또렷한 중간 색 조각 */}
                 <span style={{ position: "relative", display: "flex", width: "100%", height: "100%", borderRadius: 3, overflow: "hidden" }}>

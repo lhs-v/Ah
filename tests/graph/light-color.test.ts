@@ -10,7 +10,7 @@ import {
 } from "@/graph/fx-scale";
 import * as fx from "@/graph/fx-scale";
 import * as star from "@/app/anchor-star";
-import { anchorStarStyle, anchorBarStyle, anchorEdgeStyle, anchorGlowLayer } from "@/app/anchor-star";
+import { anchorStarStyle, anchorBarStyle, anchorEdgeStyle, anchorGlowLayer, anchorGlowInk } from "@/app/anchor-star";
 
 const ALL = [...ANCHOR_HUES, RESIDUAL_HUE].map((h) => h.toLowerCase());
 
@@ -125,6 +125,16 @@ describe("anchorInks — 앵커 색 정본(지도 별 세 겹과 같은 값, 11-
   });
   it("이어 붙은 막대의 번짐 층 — 몸 아래 같은 조각을 흐리게(blur = 그림자 blur의 절반 · 같은 알파)", () => {
     expect(anchorGlowLayer(3)).toMatchObject({ position: "absolute", inset: 0, borderRadius: 3, filter: "blur(2px)", opacity: 0.75 });
+  });
+  it("잔여 = 빈 고리 · 빛이 없다(11-14 — 6번째 앵커 회청색과 색으로 갈리지 않아 모양으로)", () => {
+    const mid = anchorInks(RESIDUAL_HUE).mid;
+    expect(anchorStarStyle(RESIDUAL_HUE, 9)).toMatchObject({ background: "transparent", border: `1.5px solid ${mid}` });
+    expect(anchorStarStyle(RESIDUAL_HUE, 9)).not.toHaveProperty("boxShadow");
+    expect(anchorBarStyle(RESIDUAL_HUE)).toEqual({ background: mid });
+    expect(anchorEdgeStyle(RESIDUAL_HUE, 3)).toEqual({ borderLeft: `3px solid ${mid}` });
+    expect([anchorGlowInk(RESIDUAL_HUE), anchorGlowInk(ANCHOR_HUES[5])]).toEqual(["transparent", ANCHOR_HUES[5]]);
+    // 6번째 앵커는 그대로 작은 별(번짐 있음)
+    expect(anchorStarStyle(ANCHOR_HUES[5], 9)).toHaveProperty("boxShadow");
   });
   it("은퇴 — 빛줄기 막대(anchorTube · ANCHOR_BAR_EDGE_FRAC, 11-14 하루 쓰고 뺐다)", () => {
     expect((star as Record<string, unknown>).anchorTube).toBeUndefined();

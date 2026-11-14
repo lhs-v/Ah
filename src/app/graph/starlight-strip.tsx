@@ -22,7 +22,8 @@ import {
 } from "@/graph/fx-scale";
 import { anchorInks } from "@/graph/light-color";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
-import { AnchorStar } from "@/app/anchor-star";
+import { AnchorStar, isResidualHue } from "@/app/anchor-star";
+import { ANCHOR_RESIDUAL_RING_PX } from "@/graph/fx-scale";
 import { STRIP_ZOOM_MS, EASE_STANDARD } from "@/graph/motion";
 import {
   stripTier, fullWindow, yearWindow, lerpWindow, stripTimeScale, logFrac, lineXs, groupLines, nearestGroup, labelCandidates, emphasizedIds,
@@ -48,6 +49,10 @@ const anchorNameOf = (a: string | null | undefined) => a ?? RESIDUAL_ANCHOR.name
 /** 선 끝 꼭지 = 작은 별(코어·중간 + 대표 선·이 논문만 바깥 번짐) — 지도에서 그 별이 띠는 색 그대로. */
 function StarCap({ x, y, hue, glowId, scale = 1 }: { x: number; y: number; hue: string; glowId: string | null; scale?: number }) {
   const { core, mid } = starInks(hue);
+  // 잔여 = 빈 고리 · 번짐 없음(화면 전체와 같은 문법 — 6번째 앵커 회청색과 모양으로 가른다)
+  if (isResidualHue(hue)) {
+    return <circle cx={x} cy={y} r={STRIP_STAR_MID_R * scale - ANCHOR_RESIDUAL_RING_PX / 2} fill="none" stroke={mid} strokeWidth={ANCHOR_RESIDUAL_RING_PX} />;
+  }
   return (
     <g>
       {glowId && <circle cx={x} cy={y} r={STRIP_STAR_GLOW_R * scale} fill={`url(#${glowId})`} />}
