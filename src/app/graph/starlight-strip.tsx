@@ -224,7 +224,7 @@ export function StarlightStrip({
   // 꼭지 바깥 번짐 — 앵커 색마다 방사 그라데이션 하나(지도 ③ 바깥 번짐처럼 hue 그대로 → 0). id는 띠마다 따로.
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const glowId = (hue: string) => `${uid}g${hue.replace(/[^a-zA-Z0-9]/g, "")}`;
-  const glowHues = useMemo(() => [...new Set([self.hue, ...inLib.map((l) => l.hue)])], [self.hue, inLib]);
+  const glowHues = useMemo(() => [...new Set([self.hue, ...inLib.map((l) => l.hue), ...peerShown.map((p) => p.hue)])], [self.hue, inLib, peerShown]);
   const restX = self.t >= win.from && self.t <= win.to ? xOf(self.t) : null;
   const peerX = (p: StripPeerLine) => peerXs.get(p.id) ?? xOf(p.t);
 
@@ -687,8 +687,14 @@ export function StarlightStrip({
               <text x={2} y={laneY + STRIP_LANE_H / 2 + FS_BADGE / 3} fontSize={FS_BADGE} fill="var(--muted)">같은 빛</text>
               <line x1={x0} y1={laneY + STRIP_LANE_H / 2} x2={x1} y2={laneY + STRIP_LANE_H / 2} stroke="var(--muted)" strokeOpacity={0.15} />
               {peerShown.map((p) => {
-                const isRead = p.id === readId;
-                return <circle key={p.id} cx={peerX(p)} cy={laneY + STRIP_LANE_H / 2} r={isRead ? 4.5 : 3.5} fill={isRead ? WHITE : "var(--bg)"} stroke={isRead ? WHITE : p.hue} strokeWidth={1.4} />;
+                // 같은 빛 = 꼭지와 같은 작은 별(잔여만 빈 고리 — 빈 고리가 두 뜻을 갖지 않게) · 읽는 별은 흰 고리
+                const isRead = p.id === readId, cy = laneY + STRIP_LANE_H / 2;
+                return (
+                  <g key={p.id}>
+                    <StarCap x={peerX(p)} y={cy} hue={p.hue} glowId={isRead ? glowId(p.hue) : null} />
+                    {isRead && <circle cx={peerX(p)} cy={cy} r={STRIP_STAR_MID_R + 2} fill="none" stroke={WHITE} strokeWidth={1.4} />}
+                  </g>
+                );
               })}
               {peerLabels.map((l) => (
                 <text key={`pl${l.id}`} x={l.x} y={laneY + STRIP_LANE_H / 2 + FS_BADGE / 3} textAnchor={l.anchor} fontSize={FS_BADGE} fill={l.id === readId ? WHITE : "var(--muted)"} fontWeight={l.id === readId ? 700 : 400}

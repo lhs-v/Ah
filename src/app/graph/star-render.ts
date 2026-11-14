@@ -190,8 +190,19 @@ export function drawStar(ctx: CanvasRenderingContext2D, sprites: StarSprites, p:
     ctx.save();
     ctx.translate(x + hx * coreR * COMET_CORE_SHIFT, y + hy * coreR * COMET_CORE_SHIFT);
     ctx.rotate(Math.atan2(hy, hx));
-    ctx.scale(COMET_CORE_STRETCH, 1);
-    drawLight(ctx, atlas, 0, 0, 0, coreR, k * breath * tw.coreA);
+    if (residual) {
+      // 잔여 혜성도 빈 고리 — 늘어난 코어 모양 그대로 테두리만(11-14 사용자 "잔여는 뚫었는데 혜성은 안이 채워져 있다").
+      const w = coreR * LIGHT_RESIDUAL_RING_W;
+      ctx.globalAlpha = Math.min(1, k * breath * tw.coreA);
+      ctx.strokeStyle = anchorInks(hue).core;
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, Math.max(w / 2, coreR * COMET_CORE_STRETCH - w / 2), Math.max(w / 2, coreR - w / 2), 0, 0, 2 * Math.PI);
+      ctx.stroke();
+    } else {
+      ctx.scale(COMET_CORE_STRETCH, 1);
+      drawLight(ctx, atlas, 0, 0, 0, coreR, k * breath * tw.coreA);
+    }
     ctx.restore();
     const fr = coreR * COMET_FRONT_R, fd = coreR * COMET_FRONT_AT, fa = COMET_FRONT_ALPHA * k;
     if (fa > HALO_ALPHA_EPS && fr > 0) {

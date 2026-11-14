@@ -234,9 +234,18 @@ const LEGEND = {
  *  색을 안 쓰는 줄이 무의미한 색 키를 차용하지 않도록 color를 타입에서 배제한다. */
 type LegendRowProps = { label: string } & (
   | { kind: "none"; color?: never }
-  | { kind?: "dot" | "line" | "ring" | "square"; color: string }
+  | { kind?: "dot" | "line" | "ring" | "square" | "anchor"; color: string }
 );
 function LegendRow(props: LegendRowProps) {
+  // 앵커 줄 = 지도 별과 같은 작은 별 점(anchorInks 정본 · 잔여는 빈 고리 — 11-14 "계보 왼쪽 앵커가 그대로")
+  if (props.kind === "anchor") {
+    return (
+      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <span style={{ flex: "0 0 14px", display: "flex", justifyContent: "center" }}><AnchorStar hue={props.color} size={9} /></span>
+        <span>{props.label}</span>
+      </div>
+    );
+  }
   const swatch: CSSProperties =
     props.kind === "none"
       ? {}
@@ -308,7 +317,7 @@ function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false }: { mod
           <>
             <div style={{ marginTop: 3, opacity: 0.75 }}>앵커색(편수 상위)</div>
             {areaKey.rows.map((a) => (
-              <LegendRow key={a.key ?? a.name} color={a.hue} label={a.name} />
+              <LegendRow key={a.key ?? a.name} kind="anchor" color={a.hue} label={a.name} />
             ))}
             {areaKey.restCount > 0 && <LegendRow kind="none" label={`그 외 ${areaKey.restCount}편`} />}
           </>
@@ -3582,7 +3591,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
                     opacity: fire ? 0.45 : 1,
                   }}
                 >
-                  <span style={{ width: 8, height: 8, borderRadius: "50%", background: areaHueOf(area) }} />
+                  <AnchorStar hue={areaHueOf(area)} size={8} />
                   {areaNameOf(area)}
                 </button>
               );
@@ -4010,9 +4019,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             const rLabel = R_MAX * 1.02;
             const dim = areaIsolate && areaIsolate !== name;
             ctx.globalAlpha = (dim ? 0.25 : 0.7) * cDimMul;
-            ctx.fillStyle = areaHueOf(name);
+            // 앵커 이름 = 별빛 글자(그 앵커 별의 코어 색 + 앵커 색 번짐 — 군집 극 라벨과 같은 문법)
+            const areaInk = anchorInks(areaHueOf(name));
+            ctx.fillStyle = areaInk.core;
+            ctx.shadowBlur = ANCHOR_LABEL_GLOW_PX;
+            ctx.shadowColor = areaInk.glow;
             ctx.font = `${Math.max(11, 15 / globalScale)}px sans-serif`;
             ctx.fillText(areaNameOf(name), Math.cos(mid) * rLabel, Math.sin(mid) * rLabel);
+            ctx.shadowBlur = 0;
             // 태스크 라벨은 Z1부터(§2 "Z0 앵커 라벨만") — 크롬과 같은 페이드.
             if (chromeK > 0) {
               ctx.font = `${Math.max(9, 11 / globalScale)}px sans-serif`;
