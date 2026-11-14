@@ -233,13 +233,13 @@ Bring & Go와 비교: 이웃을 한눈에(띠) · 고르면 자동 이동(`가 �
 | 드묾 | 1~`STRIP_SPARSE_MAX`(3) | 낮은 띠(표 행 2), 선마다 "이름 · 연도". 서재 밖 토대가 기본으로 켜진다 |
 | 보통 | 4~20 | 가까운 같은 쪽 선은 하나로(`STRIP_BLEND_DX`, "이름 외 n"), 이름은 깊이 이어진 순(하중 신호 수 → 인용 수) |
 | 빽빽 | `STRIP_DENSE_MIN`(21)~ | 대표 `STRIP_DENSE_TOP_K`(8)편만 굵게·이름, 나머지는 흐리게(`STRIP_FAINT_ALPHA`) — 그림 위에 "굵은 선 = 가장 깊이 이어진 8편" · 연도 줄에 해마다 편수("2026 · 16") · 요약 "2026년에 가장 많음 16편 · 연도를 누르면 그 해를 펼칩니다" |
-공통: 같은 달 선은 그 달 칸 가운데 80%에 벌린다(t는 달 정밀도 — 달 안 자리는 모른다) · 선이 몰린 달은 넓힌다(`STRIP_DENSITY_GAIN` 2) · 위쪽 색인 줄의 눈금이 몰림을 바코드로 보인다 · **연도 줄을 누르면 그 해만 펼친다**(그 해의 선 수로 단계를 다시 골라 이름이 다 붙는다 — A-MEM 2026년 16편 전부) · 이름 자리(`placeStripLabels`): 선 끝 오른쪽 → 왼쪽, 막히면 같은 선 위로 한 줄씩 올리고 점선으로 선 끝과 잇는다(선 높이 = 인용 수라 실선으로 늘이지 않는다), 위가 막히면(인용이 아주 많아 선 끝이 그림 맨 위) 선 옆으로 내린다 — Attention 대표 8편 전부, 그래도 자리가 없으면 이름 없이 두고 짚으면 읽는다 · 또래 중앙 계단선(해마다 서재가 인용한 논문들의 인용 수 중앙값 — 이 선보다 위면 나이에 비해 많이 인용) · 서재 안 후속이 없는 논문은 오른쪽 빈 폭(발표 뒤 흐른 실제 시간)에 청록 점선 괄호와 "n개월".
+공통: 같은 달 선은 그 달 칸 가운데 80%에 벌린다(t는 달 정밀도 — 달 안 자리는 모른다) · 선이 몰린 달은 넓힌다(`STRIP_DENSITY_GAIN` 2) · 위쪽 색인 줄의 눈금이 몰림을 바코드로 보인다 · **연도 줄을 누르면 그 해만 펼친다**(그 해의 선 수로 단계를 다시 골라 이름이 다 붙는다 — A-MEM 2026년 16편 전부) · 이름 자리(`placeStripLabels`): 선 끝 오른쪽 → 왼쪽, 막히면 같은 선 위로 한 줄씩 올리고 점선으로 선 끝과 잇는다(선 높이 = 인용 수라 실선으로 늘이지 않는다), 위가 막히면(인용이 아주 많아 선 끝이 그림 맨 위) 선 옆으로 내린다 — Attention 대표 8편 전부, 그래도 자리가 없으면 이름 없이 두고 짚으면 읽는다 · 동년 중앙값 계단선(해마다 서재가 인용한 그해 논문들의 인용 수 중앙값 — 이 선보다 위면 나이에 비해 많이 인용. 11-14 사용자 "또래는 이상하다, 격식 있는 말로" → 이름 변경) · 서재 안 후속이 없는 논문은 오른쪽 빈 폭(발표 뒤 흐른 실제 시간)에 청록 점선 괄호와 "n개월".
 
 ### 10.4 데이터(S2를 새로 부르지 않는다)
 | 무엇 | 원천 | 실측 |
 |---|---|---|
 | 선 | 점화 집합(하중 1홉, 지도 페이로드) | — |
-| 또래 중앙 | `loadGraph2` → `Graph2.cohort`(`cohortMedians` — 서재가 인용한 논문을 cited_s2_id로 한 번씩, 가장 큰 인용 수) | 2020 168 · 2023 196 · 2025 52 · 2026 14(일부 해) |
+| 동년 중앙값 | `loadGraph2` → `Graph2.cohort`(`cohortMedians` — 서재가 인용한 논문을 cited_s2_id로 한 번씩, 가장 큰 인용 수) | 2020 168 · 2023 196 · 2025 52 · 2026 14(일부 해) |
 | 왜 이어졌나 | 계보 응답 `evidence`(`pickEvidence` — 인용한 쪽 PDF 본문 citation_mentions에서 방법 → 실험 → 관련 → 서론 → 기타, 같으면 먼저 나온 문장. 줄바꿈 하이픈·공백 다듬기 `cleanEvidence`) | 하중 1,219 중 1,163(11-13) |
 | 서재 밖 토대 | `GET /api/papers/[id]/strip-extras`(`loadStripExtras`) — 이 논문이 인용했고 서재 `STRIP_SHARED_MIN`(3)편 이상이 같이 인용하는데 서재에 없는 논문. 점선, 그해 가운데, 하늘 시간 자보다 오래되면 왼쪽 띠 "{해} 이전". `+ 수집` = 스텁 수집과 같은 경로(gap_collect) | A-MEM 14 · Modular Memory 36 · Attention 18(11-14, 질의 14~56ms) |
 | 같은 빛 | 같은 질의 — 서로 인용하지 않고 흔하지 않은 공유 참고문헌(서재 `STRIP_GENERIC_MAX`(15)편 이하가 인용) `STRIP_PEER_MIN`(3)개 이상, Adamic–Adar 순. 연도 줄 아래 동그라미 줄, 서재 안 후속이 없을 때 기본으로 켜진다. 읽으면 빛실·`가 보기` | A-MEM 2 · Modular Memory 18 · Attention 3 |
@@ -252,7 +252,7 @@ Bring & Go와 비교: 이웃을 한눈에(띠) · 고르면 자동 이동(`가 �
 - **2홉**: 중앙 47~87편(서재 절반). **서재 밖 인용자**: 30행 표본에 연도·인용 수 없음, S2 매일 429. **모멘텀 축**: 인용 이력 19일.
 
 ### 10.6 코드·시안 토글(정식화 때 토글만 지움)
-순수 계산 `src/graph/starlight-strip.ts`(단계·기간·가로 자·묶기·달 안 벌리기·이름 순서·글자 상자 — 테스트 `tests/graph/starlight-strip.test.ts`) · 회전·보이기 `camera-compose` `alignRightRot`·`keepInRect` · 그리기 `src/app/graph/starlight-strip.tsx`(`StarlightStrip`·`StarlightBarcode`) · 덧붙임 `src/graph/strip-extras.ts` + `api/papers/[id]/strip-extras`(테스트 `tests/graph/strip-extras.test.ts`) · 또래·문장 `query2` `cohortMedians`·`lineage` `pickEvidence`(테스트 `tests/graph/starlight-strip-data.test.ts`) · 지도 연결 `graph3-client`(`stripActive`·`stripLines`·`readLine`·`goLine`·`drawStripLight`) · 시트 `BottomSheet` `header`·`handleDecor` · 카드 `LineageCard` `activeId`·`stripMode`, `CardRow` `active`·`note`. 수치 `fx-scale` `STRIP_*` · 시간 `motion` `STRIP_*` · 치수 `home-scale` `STRIP_*`. 토글: 폴드 칩 `별빛 띠` · 데스크톱 컨트롤 창 `별빛 띠 ·켜짐/꺼짐` · `?strip=0`. 끄면 지금 방식(위로 세우는 구도, 띠 없음). 지울 것: `stripOn`·`stripDefault`·`?strip=`·토글 UI와 `stripOn ?` 갈래의 꺼짐 쪽·`uprightRot` 소비.
+순수 계산 `src/graph/starlight-strip.ts`(단계·기간·가로 자·묶기·달 안 벌리기·이름 순서·글자 상자 — 테스트 `tests/graph/starlight-strip.test.ts`) · 회전·보이기 `camera-compose` `alignRightRot`·`keepInRect` · 그리기 `src/app/graph/starlight-strip.tsx`(`StarlightStrip`·`StarlightBarcode`) · 덧붙임 `src/graph/strip-extras.ts` + `api/papers/[id]/strip-extras`(테스트 `tests/graph/strip-extras.test.ts`) · 동년 중앙값·문장 `query2` `cohortMedians`·`lineage` `pickEvidence`(테스트 `tests/graph/starlight-strip-data.test.ts`) · 지도 연결 `graph3-client`(`stripActive`·`stripLines`·`readLine`·`goLine`·`drawStripLight`) · 시트 `BottomSheet` `header`·`handleDecor` · 카드 `LineageCard` `activeId`·`stripMode`, `CardRow` `active`·`note`. 수치 `fx-scale` `STRIP_*` · 시간 `motion` `STRIP_*` · 치수 `home-scale` `STRIP_*`. 토글: 폴드 칩 `별빛 띠` · 데스크톱 컨트롤 창 `별빛 띠 ·켜짐/꺼짐` · `?strip=0`. 끄면 지금 방식(위로 세우는 구도, 띠 없음). 지울 것: `stripOn`·`stripDefault`·`?strip=`·토글 UI와 `stripOn ?` 갈래의 꺼짐 쪽·`uprightRot` 소비.
 
 ### 10.7 확인한 것 · 못 한 것(11-14)
 띠 부품은 서버 렌더로 실데이터 10장(관계 0·1·10·22·72편, 읽기·연도 펼치기·서재 밖 토대·같은 빛·데스크톱 독 폭)을 그림으로 떠서 확인했다(`reports/graph-ux/2026-11-14-starlight-strip-build/`). 지도 위 빛줄기·빛실·시간 고리, 폴드 터치, 데스크톱 독의 실제 화면은 이 Mac에 브라우저 자동화 도구가 없어 보지 못했다 — 사용자가 폴드에서 본다.

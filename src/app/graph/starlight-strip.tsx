@@ -87,7 +87,7 @@ export function StarlightStrip({
   rOf: (t: number) => number;
   /** 하늘 시간 자가 시작하는 해(서재의 가장 이른 해) — 그보다 오래된 서재 밖 토대는 왼쪽 띠에 모은다. */
   rulerFrom: number;
-  /** 해마다 또래 중앙(서재가 인용한 논문들의 인용 수 중앙값) — 없으면 선을 그리지 않는다. */
+  /** 해마다 동년 중앙값(서재가 인용한 그해 논문들의 인용 수 중앙값) — 없으면 선을 그리지 않는다. */
   cohort?: Record<number, number> | null;
   readId: string | null;
   /** 방금 떠나온 별(가 보기 전의 별) — 그 선에 표시. */
@@ -279,7 +279,7 @@ export function StarlightStrip({
     const left = restX + w + GAP.inner > x1 ? restX - w - GAP.inner / 2 : restX + GAP.inner / 2;
     return { x0: left, x1: left + w, y0: plotTop, y1: plotTop + FS_BADGE + 2, left };
   })() : null;
-  // 또래 중앙(계단) — 해마다 서재가 인용한 논문들의 인용 수 중앙값. 이 선보다 위면 나이에 비해 많이 인용된 논문이다.
+  // 동년 중앙값(계단) — 해마다 서재가 인용한 그해 논문들의 인용 수 중앙값. 이 선보다 위면 나이에 비해 많이 인용된 논문이다.
   const cohortSegs = useMemo(() => {
     if (!cohort) return [];
     const segs: { a: number; b: number; y: number }[] = [];
@@ -293,7 +293,7 @@ export function StarlightStrip({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cohort, win, xOf, base, stemTop]);
   const cohortPath = cohortSegs.length ? cohortSegs.map((s) => `M ${s.a.toFixed(1)} ${s.y.toFixed(1)} H ${s.b.toFixed(1)}`).join(" ") : null;
-  const cohortLabel = "또래 중앙";
+  const cohortLabel = "동년 중앙값";
   // 이름은 계단 왼쪽 끝에 — 오른쪽 끝은 "이 논문"·미래 쪽 괄호와 자리를 다툰다.
   const cohortBox = cohortSegs.length ? (() => {
     const s = cohortSegs[0], w = approxTextW(cohortLabel, FS_BADGE);
@@ -449,7 +449,7 @@ export function StarlightStrip({
     if (readLine) {
       const role = readLine.kind === "anc" ? "이 논문이 인용" : "이 논문을 인용";
       const peer = cohort?.[Math.floor(readLine.t)];
-      const cite = readLine.c != null ? `인용 ${fmt(readLine.c)}${peer != null ? ` (또래 ${fmt(Math.round(peer))})` : ""}` : "인용 수 없음";
+      const cite = readLine.c != null ? `인용 ${fmt(readLine.c)}${peer != null ? ` (동년 중앙값 ${fmt(Math.round(peer))})` : ""}` : "인용 수 없음";
       return (
         <>
           <span style={{ color: readLine.kind === "anc" ? GOLD : TEAL, fontSize: FS_BADGE, flex: "0 0 auto" }}>{role}</span>
@@ -545,7 +545,7 @@ export function StarlightStrip({
               <text x={x1 + STRIP_EDGE_W - nowLabelW - 2} y={axisY + FS_BADGE + 2} fontSize={FS_BADGE} fill="var(--muted)">지금</text>
             </>
           ) : null}
-          {/* 또래 중앙 */}
+          {/* 동년 중앙값 */}
           {cohortPath && <path d={cohortPath} fill="none" stroke="var(--muted)" strokeOpacity={0.6} strokeWidth={1.2} strokeDasharray="4 3" />}
           {cohortBox && <text x={cohortBox.x0} y={cohortBox.y1} fontSize={FS_BADGE} fill="var(--muted)">{cohortLabel}</text>}
           {legend && legendBox && <text x={legendBox.x0} y={legendBox.y1 - 2} fontSize={FS_BADGE} fill="var(--muted)">{legend}</text>}

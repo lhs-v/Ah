@@ -79,7 +79,7 @@ export type G2Link = {
   tier?: "load" | "nominal"; // cites 전용 (§3.3 — 상시 잉크 필터의 술어)
   grade?: number;            // 하중 신호 수 1~3 (§3.3 — 3등급 잉크)
 };
-/** cohort(별빛 띠 §10): 해마다 또래 중앙 — 서재가 인용한 논문들의 인용 수 중앙값(cohortMedians). */
+/** cohort(별빛 띠 §10): 해마다 동년 중앙값 — 서재가 인용한 그해 논문들의 인용 수 중앙값(cohortMedians). */
 export type Graph2 = { nodes: G2Node[]; links: G2Link[]; cohort?: Record<number, number> };
 
 export const monthValue = (pub: string | null): number | null => {
@@ -585,8 +585,9 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
   return { nodes: allNodes, links: allLinks, cohort: cohortMedians(referenceRows) };
 }
 
-/** 또래 중앙(별빛 띠 §10) — 해마다 이 서재가 인용한 논문들(cited_s2_id로 한 번씩, 행마다 다르면 가장 큰 수)의 인용 수 중앙값.
- *  서재 논문만으로 재면 2013~2016년이 1~5편이라 흔들린다(2020년도 1,245 대 168) — 서재가 인용한 논문 전체가 그해의 또래다. */
+/** 동년 중앙값(별빛 띠 §10) — 해마다 이 서재가 인용한 논문들(cited_s2_id로 한 번씩, 행마다 다르면 가장 큰 수)의 인용 수 중앙값.
+ *  서재 논문만으로 재면 해마다 편수가 적고 고전이 끌어올려 흔들린다(11-14: 2015년 3편 중앙 49,680 · 2020년 17편 1,289 대
+ *  참고문헌 377편 321 · 741편 168) — 서재가 인용한 논문 전체를 그해의 모집단으로 쓴다. */
 export function cohortMedians(rows: readonly { citedS2Id: string | null; citedYear: number | null; citedCitationCount: number | null }[]): Record<number, number> {
   const best = new Map<string, { y: number; c: number }>();
   for (const r of rows) {

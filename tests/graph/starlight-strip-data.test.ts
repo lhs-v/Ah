@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { cohortMedians } from "@/graph/query2";
 import { cleanEvidence, pickEvidence } from "@/graph/lineage";
 
-describe("또래 중앙(별빛 띠 §10) — 해마다 서재가 인용한 논문들의 인용 수 중앙값", () => {
+describe("동년 중앙값(별빛 띠 §10) — 해마다 서재가 인용한 그해 논문들의 인용 수 중앙값", () => {
   it("같은 논문(cited_s2_id)은 한 번만, 행마다 다르면 가장 큰 수", () => {
     const rows = [
       { citedS2Id: "a", citedYear: 2020, citedCitationCount: 10 },
