@@ -58,11 +58,19 @@ export const STRIP_DENSITY_GAIN = 2;
 export const STRIP_LOG_TOP = 5.5;
 /** 별을 누를 때의 회전 — 위로 세우지 않고 최근 쪽이 화면 오른쪽 이 각도(±) 안에 들 때까지만 가장 작게 돌린다. */
 export const STRIP_ALIGN_TOL = (60 * Math.PI) / 180;
-/** 읽는 별을 지나는 시간 고리의 반폭(rad) · 빛실 알파 · 빽빽할 때 대표가 아닌 선의 알파 · 읽는 별 반짝 고리 반경(화면 px). */
-export const STRIP_ARC_SPAN = 0.4;
+/** 빛실 알파 · 빽빽할 때 대표가 아닌 선의 알파 · 읽는 별 반짝 고리 반경(화면 px).
+ *  (읽는 별을 지나는 시간 고리 STRIP_ARC_SPAN은 11-14 은퇴 — 사용자 "얻을 정보가 있는지 모르겠다", 띠 가로 자리와 빛실이 같은 일을 한다.) */
 export const STRIP_THREAD_ALPHA = 0.85;
 export const STRIP_FAINT_ALPHA = 0.45;
 export const STRIP_GLINT_R = 12;
+/** 선 끝 꼭지 = 작은 별 — 지도 별 세 겹과 같은 색 변주(light-color towardWhite 코어 · nebulaTint 중간 · hue 그대로 바깥 번짐).
+ *  반지름(px) 코어 · 중간 · 바깥 번짐, 바깥 번짐 중심 알파, 이 논문 별의 배율. 대표가 아닌 선은 바깥 번짐 없이 코어·중간만
+ *  (11-14 사용자 "꼭지는 앵커 색이 더 잘 보였으면" — 전엔 대표 선에만 8×2.6 막대). */
+export const STRIP_STAR_CORE_R = 1.6;
+export const STRIP_STAR_MID_R = 3.4;
+export const STRIP_STAR_GLOW_R = 8;
+export const STRIP_STAR_GLOW_ALPHA = 0.5;
+export const STRIP_STAR_SELF_MUL = 1.4;
 /** 서재 밖 토대 중 이름을 붙이는 수(서재가 가장 많이 같이 인용한 순) · 같은 빛 중 이름을 붙이는 수(가장 무겁게 공유한 순). */
 export const STRIP_OUT_LABELS = 5;
 export const STRIP_PEER_LABELS = 3;

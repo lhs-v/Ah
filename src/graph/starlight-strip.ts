@@ -19,6 +19,8 @@ export type StripLine = {
   grade: number;
   label: string;
   hue: string;
+  /** 앵커 이름(읽기 줄에 색과 함께) — 잔여는 null, 서재 밖 토대는 없음. */
+  anchor?: string | null;
 };
 
 export type StripTier = "none" | "sparse" | "normal" | "dense";

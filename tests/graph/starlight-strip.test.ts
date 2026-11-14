@@ -5,9 +5,11 @@ import {
   type StripLine,
 } from "@/graph/starlight-strip";
 import { makeRadialScale } from "@/graph/singularity";
+import * as fx from "@/graph/fx-scale";
 import {
   STRIP_SPARSE_MAX, STRIP_DENSE_MIN, STRIP_DENSE_TOP_K, STRIP_DENSITY_GAIN, STRIP_BLEND_DX, STRIP_LOG_TOP, STRIP_ALIGN_TOL,
-  STRIP_ARC_SPAN, STRIP_THREAD_ALPHA, STRIP_FAINT_ALPHA, STRIP_GLINT_R,
+  STRIP_THREAD_ALPHA, STRIP_FAINT_ALPHA, STRIP_GLINT_R,
+  STRIP_STAR_CORE_R, STRIP_STAR_MID_R, STRIP_STAR_GLOW_R, STRIP_STAR_GLOW_ALPHA, STRIP_STAR_SELF_MUL,
 } from "@/graph/fx-scale";
 import { STRIP_BEAM_DELAY_MS, STRIP_BEAM_MS, STRIP_ZOOM_MS, MOTION } from "@/graph/motion";
 
@@ -15,9 +17,15 @@ describe("별빛 띠 — 정본 값(스펙 §10과 함께 바꾼다)", () => {
   it("단계 경계 3·21 · 대표 8 · 묶기 4px · 밀도 이득 2 · 세로 꼭대기 5.5", () => {
     expect([STRIP_SPARSE_MAX, STRIP_DENSE_MIN, STRIP_DENSE_TOP_K, STRIP_BLEND_DX, STRIP_DENSITY_GAIN, STRIP_LOG_TOP]).toEqual([3, 21, 8, 4, 2, 5.5]);
   });
-  it("회전 허용 ±60° · 시간 고리 반폭 0.4 · 빛실 0.85 · 흐린 선 0.45 · 반짝 고리 12px", () => {
+  it("회전 허용 ±60° · 빛실 0.85 · 흐린 선 0.45 · 반짝 고리 12px", () => {
     expect(Math.round((STRIP_ALIGN_TOL * 180) / Math.PI)).toBe(60);
-    expect([STRIP_ARC_SPAN, STRIP_THREAD_ALPHA, STRIP_FAINT_ALPHA, STRIP_GLINT_R]).toEqual([0.4, 0.85, 0.45, 12]);
+    expect([STRIP_THREAD_ALPHA, STRIP_FAINT_ALPHA, STRIP_GLINT_R]).toEqual([0.85, 0.45, 12]);
+  });
+  it("꼭지 = 작은 별 — 코어 1.6 · 중간 3.4 · 바깥 번짐 8px(알파 0.5) · 이 논문 ×1.4", () => {
+    expect([STRIP_STAR_CORE_R, STRIP_STAR_MID_R, STRIP_STAR_GLOW_R, STRIP_STAR_GLOW_ALPHA, STRIP_STAR_SELF_MUL]).toEqual([1.6, 3.4, 8, 0.5, 1.4]);
+  });
+  it("은퇴 — 읽는 별을 지나는 시간 고리(11-14, 얻을 정보가 없었다)", () => {
+    expect((fx as Record<string, unknown>).STRIP_ARC_SPAN).toBeUndefined();
   });
   it("시간은 표의 이름 — 빛줄기 지연 MEDIUM · 머묾 LONG · 연도 펼치기 MEDIUM", () => {
     expect([STRIP_BEAM_DELAY_MS, STRIP_BEAM_MS, STRIP_ZOOM_MS]).toEqual([MOTION.MEDIUM, MOTION.LONG, MOTION.MEDIUM]);

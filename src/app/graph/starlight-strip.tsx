@@ -10,7 +10,7 @@
 //   지도 캔버스의 빛실·반짝 고리·시간 고리는 graph3-client가 onGeom으로 받은 자리에 그린다(DOM ↔ 캔버스).
 //   글자는 FS 표의 단만, 치수는 home-scale, 수치는 fx-scale, 시간은 motion.ts — 리터럴 없음. 색은 지도 역할색(금·청록·흰)과 CSS 변수.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   FS, FS_BADGE, GAP, TABLE_ROW_H, STRIP_PLOT_H, STRIP_PLOT_H_SPARSE, STRIP_PLOT_H_FULL, STRIP_AXIS_H, STRIP_GUTTER_W,
   STRIP_EDGE_W, STRIP_INDEX_H, STRIP_LANE_H, STRIP_BAND_W, TOUCH_TARGET,
@@ -18,7 +18,11 @@ import {
 import {
   STRIP_SPARSE_MAX, STRIP_DENSE_MIN, STRIP_DENSE_TOP_K, STRIP_BLEND_DX, STRIP_DENSITY_GAIN, STRIP_LOG_TOP, STRIP_FAINT_ALPHA,
   STRIP_OUT_LABELS, STRIP_PEER_LABELS,
+  STRIP_STAR_CORE_R, STRIP_STAR_MID_R, STRIP_STAR_GLOW_R, STRIP_STAR_GLOW_ALPHA, STRIP_STAR_SELF_MUL,
+  LIGHT_CORE_WHITE, LIGHT_MID_SAT, LIGHT_RESIDUAL_CORE_WHITE, LIGHT_RESIDUAL_MID_SAT,
 } from "@/graph/fx-scale";
+import { towardWhite, nebulaTint } from "@/graph/light-color";
+import { RESIDUAL_HUE, RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { STRIP_ZOOM_MS, EASE_STANDARD } from "@/graph/motion";
 import {
   stripTier, fullWindow, yearWindow, lerpWindow, stripTimeScale, logFrac, lineXs, groupLines, nearestGroup, labelCandidates, emphasizedIds,
@@ -32,9 +36,48 @@ const GOLD = "#ffd166";
 const TEAL = "#4ececb";
 const WHITE = "#ffffff";
 
-export type StripSelf = { id: string; t: number; c: number | null; label: string };
+/** 이 논문 — hue·anchor = 지도 노드의 앵커 색·이름(잔여는 이름 null, 화면은 RESIDUAL_ANCHOR.name). */
+export type StripSelf = { id: string; t: number; c: number | null; label: string; hue: string; anchor: string | null };
 /** 같은 빛 한 편 — 지도에 있는 서재 논문(부모가 노드로 풀어 준다). shared = 흔하지 않은 공유 참고문헌 수. */
-export type StripPeerLine = { id: string; t: number; label: string; hue: string; shared: number };
+export type StripPeerLine = { id: string; t: number; label: string; hue: string; anchor?: string | null; shared: number };
+
+/** 지도 별 세 겹과 같은 색(light-color 정본 — 새 색 아님): 코어 = 흰 쪽으로 · 중간 = 채도 ↓. 잔여 회색은 지도처럼 더 희게. */
+function starInks(hue: string): { core: string; mid: string } {
+  const residual = hue === RESIDUAL_HUE;
+  return {
+    core: towardWhite(hue, residual ? LIGHT_RESIDUAL_CORE_WHITE : LIGHT_CORE_WHITE),
+    mid: nebulaTint(hue, residual ? LIGHT_RESIDUAL_MID_SAT : LIGHT_MID_SAT, 0),
+  };
+}
+const anchorNameOf = (a: string | null | undefined) => a ?? RESIDUAL_ANCHOR.name;
+
+/** 선 끝 꼭지 = 작은 별(코어·중간 + 대표 선·이 논문만 바깥 번짐) — 지도에서 그 별이 띠는 색 그대로. */
+function StarCap({ x, y, hue, glowId, scale = 1 }: { x: number; y: number; hue: string; glowId: string | null; scale?: number }) {
+  const { core, mid } = starInks(hue);
+  return (
+    <g>
+      {glowId && <circle cx={x} cy={y} r={STRIP_STAR_GLOW_R * scale} fill={`url(#${glowId})`} />}
+      <circle cx={x} cy={y} r={STRIP_STAR_MID_R * scale} fill={mid} />
+      <circle cx={x} cy={y} r={STRIP_STAR_CORE_R * scale} fill={core} />
+    </g>
+  );
+}
+
+/** 읽기 줄의 앵커 표 — 같은 작은 별 점 + 이름(중간 색). 꼭지 색을 읽는 열쇠. */
+function AnchorTag({ hue, name }: { hue: string; name: string }) {
+  const { core, mid } = starInks(hue);
+  const d = STRIP_STAR_MID_R * 2;
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: GAP.inner / 2, color: mid, whiteSpace: "nowrap", verticalAlign: "middle" }}>
+      <span aria-hidden style={{
+        width: d, height: d, borderRadius: 999, flex: "0 0 auto",
+        background: `radial-gradient(circle, ${core} 0 ${Math.round((STRIP_STAR_CORE_R / STRIP_STAR_MID_R) * 100)}%, ${mid} 100%)`,
+        boxShadow: `0 0 ${STRIP_STAR_GLOW_R / 2}px ${hue}`,
+      }} />
+      {name}
+    </span>
+  );
+}
 
 /** 캔버스가 매 프레임 읽는 자리 — el의 화면 사각형 + 그 안의 x(로컬 px). 위쪽 색인 줄(top)에 빛실이 닿는다. */
 export type StripGeom = { el: Element; xs: Map<string, number>; restX: number | null };
@@ -185,6 +228,10 @@ export function StarlightStrip({
     STRIP_BLEND_DX,
   ), [shown, hasBand, bandLines, rulerFrom, bandX, xsLine, xOf]);
   const strong = useMemo(() => emphasizedIds(inLib, viewTier, STRIP_DENSE_TOP_K), [inLib, viewTier]);
+  // 꼭지 바깥 번짐 — 앵커 색마다 방사 그라데이션 하나(지도 ③ 바깥 번짐처럼 hue 그대로 → 0). id는 띠마다 따로.
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
+  const glowId = (hue: string) => `${uid}g${hue.replace(/[^a-zA-Z0-9]/g, "")}`;
+  const glowHues = useMemo(() => [...new Set([self.hue, ...inLib.map((l) => l.hue)])], [self.hue, inLib]);
   const restX = self.t >= win.from && self.t <= win.to ? xOf(self.t) : null;
   const peerX = (p: StripPeerLine) => peerXs.get(p.id) ?? xOf(p.t);
 
@@ -274,9 +321,11 @@ export function StarlightStrip({
     return viewTier === "sparse" ? `${name} · ${Math.floor(g.top.t)}` : name;
   };
   const restLabel = `이 논문 ${self.c != null ? fmt(self.c) : "인용 수 없음"}`;
+  // 이 논문이 어느 앵커인지 — 이름을 그 앵커의 빛 색으로 붙인다(11-14 사용자 "선택한 논문도 어떤 앵커에 속하는지").
+  const restAnchor = ` · ${anchorNameOf(self.anchor)}`;
   const restBox = restX != null ? (() => {
-    const w = approxTextW(restLabel, FS_BADGE);
-    const left = restX + w + GAP.inner > x1 ? restX - w - GAP.inner / 2 : restX + GAP.inner / 2;
+    const w = approxTextW(restLabel + restAnchor, FS_BADGE);
+    const left = restX + w + GAP.inner > x1 ? Math.max(0, restX - w - GAP.inner / 2) : restX + GAP.inner / 2;
     return { x0: left, x1: left + w, y0: plotTop, y1: plotTop + FS_BADGE + 2, left };
   })() : null;
   // 동년 중앙값(계단) — 해마다 서재가 인용한 그해 논문들의 인용 수 중앙값. 이 선보다 위면 나이에 비해 많이 인용된 논문이다.
@@ -441,7 +490,7 @@ export function StarlightStrip({
       return (
         <>
           <span style={{ color: "var(--muted)", fontSize: FS_BADGE, flex: "0 0 auto" }} title="서로 인용하지 않지만 같은 참고문헌 위에 선 서재 논문">같은 빛</span>
-          <span style={ellipsis}><b>{readPeer.label}</b> · {monthLabel(readPeer.t)} · 흔하지 않은 참고문헌 {readPeer.shared}개 공유</span>
+          <span style={ellipsis}><b>{readPeer.label}</b> <AnchorTag hue={readPeer.hue} name={anchorNameOf(readPeer.anchor)} /> · {monthLabel(readPeer.t)} · 흔하지 않은 참고문헌 {readPeer.shared}개 공유</span>
           <button type="button" onClick={() => onGo(readPeer.id)} style={linkBtn} title="망원경을 이 별로 — 하늘은 돌지 않고 옮기고 맞춘다">가 보기 →</button>
         </>
       );
@@ -454,7 +503,7 @@ export function StarlightStrip({
         <>
           <span style={{ color: readLine.kind === "anc" ? GOLD : TEAL, fontSize: FS_BADGE, flex: "0 0 auto" }}>{role}</span>
           <span style={ellipsis}>
-            <b>{readLine.label}</b> · {monthLabel(readLine.t)} · {cite}{readLine.id === cameFromId ? " · 방금 온 별" : ""}
+            <b>{readLine.label}</b> <AnchorTag hue={readLine.hue} name={anchorNameOf(readLine.anchor)} /> · {monthLabel(readLine.t)} · {cite}{readLine.id === cameFromId ? " · 방금 온 별" : ""}
           </span>
           <button type="button" onClick={() => onGo(readLine.id)} style={linkBtn} title="망원경을 이 별로 — 하늘은 돌지 않고 옮기고 맞춘다">가 보기 →</button>
         </>
@@ -526,6 +575,14 @@ export function StarlightStrip({
           onPointerCancel={() => { press.current = null; }}
           style={{ display: "block", touchAction: "none", cursor: "crosshair", outline: "none" }}
         >
+          <defs>
+            {glowHues.map((h) => (
+              <radialGradient key={h} id={glowId(h)}>
+                <stop offset="0" stopColor={h} stopOpacity={STRIP_STAR_GLOW_ALPHA} />
+                <stop offset="1" stopColor={h} stopOpacity={0} />
+              </radialGradient>
+            ))}
+          </defs>
           {/* 세로 눈금 */}
           {logTicks.map(([v, lb]) => {
             const y = yOf(logFrac(v, STRIP_LOG_TOP) ?? 0);
@@ -573,12 +630,16 @@ export function StarlightStrip({
             const emph = isRead || g.lines.some((l) => strong.has(l.id) || l.id === cameFromId);
             const grade = Math.max(...g.lines.map((l) => l.grade));
             return (
-              <g key={g.top.id} opacity={emph ? 1 : STRIP_FAINT_ALPHA}>
-                {isRead && <rect x={g.x - GAP.inner} y={plotTop} width={GAP.inner * 2} height={base - plotTop} fill={WHITE} fillOpacity={0.08} rx={2} />}
-                <line x1={g.x} y1={0} x2={g.x} y2={STRIP_INDEX_H - 2} stroke={col} strokeOpacity={0.85} />
-                <line x1={g.x} y1={base} x2={g.x} y2={y} stroke={col} strokeWidth={emph ? 1 + 0.6 * grade : 1} strokeDasharray={g.top.c == null ? "2 2" : undefined} />
-                {g.top.c != null && g.top.c > 0 && emph && <rect x={g.x - 4} y={y - 1.3} width={8} height={2.6} fill={g.top.hue} />}
-                {(g.top.c === 0 || g.top.c == null) && <circle cx={g.x} cy={y - 2} r={2.4} fill="none" stroke={col} />}
+              <g key={g.top.id}>
+                <g opacity={emph ? 1 : STRIP_FAINT_ALPHA}>
+                  {isRead && <rect x={g.x - GAP.inner} y={plotTop} width={GAP.inner * 2} height={base - plotTop} fill={WHITE} fillOpacity={0.08} rx={2} />}
+                  <line x1={g.x} y1={0} x2={g.x} y2={STRIP_INDEX_H - 2} stroke={col} strokeOpacity={0.85} />
+                  <line x1={g.x} y1={base} x2={g.x} y2={y} stroke={col} strokeWidth={emph ? 1 + 0.6 * grade : 1} strokeDasharray={g.top.c == null ? "2 2" : undefined} />
+                </g>
+                {/* 꼭지 = 그 별의 앵커 빛 — 흐린 선도 색은 보이게(바깥 번짐만 뺀다). 인용 0·모름은 빈 동그라미(앵커 색). */}
+                {g.top.c != null && g.top.c > 0
+                  ? <StarCap x={g.x} y={y} hue={g.top.hue} glowId={emph ? glowId(g.top.hue) : null} />
+                  : <circle cx={g.x} cy={y - 2} r={2.4} fill="none" stroke={starInks(g.top.hue).mid} />}
               </g>
             );
           })}
@@ -586,9 +647,21 @@ export function StarlightStrip({
           {restX != null && (
             <g>
               <line x1={restX} y1={plotTop} x2={restX} y2={base} stroke={WHITE} strokeOpacity={0.85} strokeWidth={1.2} />
-              <circle cx={restX} cy={self.c != null ? yOf(logFrac(self.c, STRIP_LOG_TOP) ?? 0) : base} r={4} fill="none" stroke={WHITE} strokeWidth={1.6} />
+              {(() => {
+                const ry = self.c != null ? yOf(logFrac(self.c, STRIP_LOG_TOP) ?? 0) : base;
+                return (
+                  <>
+                    <StarCap x={restX} y={ry} hue={self.hue} glowId={glowId(self.hue)} scale={STRIP_STAR_SELF_MUL} />
+                    <circle cx={restX} cy={ry} r={STRIP_STAR_MID_R * STRIP_STAR_SELF_MUL + 2} fill="none" stroke={WHITE} strokeWidth={1.6} />
+                  </>
+                );
+              })()}
               <line x1={restX} y1={0} x2={restX} y2={STRIP_INDEX_H} stroke={WHITE} strokeWidth={1.6} />
-              {restBox && <text x={restBox.left} y={plotTop + FS_BADGE} fontSize={FS_BADGE} fill={WHITE} fontWeight={700}>{restLabel}</text>}
+              {restBox && (
+                <text x={restBox.left} y={plotTop + FS_BADGE} fontSize={FS_BADGE} fill={WHITE} fontWeight={700}>
+                  {restLabel}<tspan fill={starInks(self.hue).mid} fontWeight={400}>{restAnchor}</tspan>
+                </text>
+              )}
             </g>
           )}
           {/* 이름 */}

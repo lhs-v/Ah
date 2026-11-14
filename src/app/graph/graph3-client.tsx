@@ -61,7 +61,7 @@ import {
   CAMERA_ARC_BEND,
   LIGHT_OUTER_R, LIGHT_OUTER_ALPHA, LIGHT_SKY_TINT, LIGHT_CST_LINE_W, LIGHT_CST_LINE_ALPHA, LIGHT_CST_GLOW_W, LIGHT_CST_GLOW_ALPHA,
   LIGHT_COMET_LEN_MUL,
-  STRIP_ALIGN_TOL, STRIP_ARC_SPAN, STRIP_THREAD_ALPHA, STRIP_GLINT_R,
+  STRIP_ALIGN_TOL, STRIP_THREAD_ALPHA, STRIP_GLINT_R,
 } from "@/graph/fx-scale";
 import { bakeNebula, type NebulaBake, type NebulaStar } from "@/graph/nebula";
 import { nebulaTint, mixHex, coldestHue } from "@/graph/light-color";
@@ -1851,7 +1851,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const stripActive = stripOn && mode === "geneology" && !!selected && selected.kind === "paper" && selected.t != null;
   const stripSelf = useMemo((): StripSelf | null => (
     stripActive && selected && selected.t != null
-      ? { id: selected.id, t: selected.t, c: selected.citationCount, label: selected.alias || selected.title }
+      ? { id: selected.id, t: selected.t, c: selected.citationCount, label: selected.alias || selected.title, hue: selected.anchorHue, anchor: selected.anchorName }
       : null
   ), [stripActive, selected]);
   const stripLines = useMemo((): StripLine[] => {
@@ -1869,7 +1869,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       for (const id of ids) {
         const n = nodeIndex.get(id);
         if (!n || n.kind !== "paper" || n.mapStatus !== "active" || n.t == null) continue;
-        out.push({ id, t: n.t, c: n.citationCount, kind, grade: grade.get(id) ?? 0, label: n.alias || n.title, hue: n.anchorHue });
+        out.push({ id, t: n.t, c: n.citationCount, kind, grade: grade.get(id) ?? 0, label: n.alias || n.title, hue: n.anchorHue, anchor: n.anchorName });
       }
     }
     return out;
@@ -1891,7 +1891,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const stripPeers = useMemo((): StripPeerLine[] | null => (extras
     ? extras.peers.flatMap((p) => {
       const n = nodeIndex.get(p.id);
-      return n && n.kind === "paper" && n.mapStatus === "active" && n.t != null ? [{ id: p.id, t: n.t, label: n.alias || n.title, hue: n.anchorHue, shared: p.shared }] : [];
+      return n && n.kind === "paper" && n.mapStatus === "active" && n.t != null ? [{ id: p.id, t: n.t, label: n.alias || n.title, hue: n.anchorHue, anchor: n.anchorName, shared: p.shared }] : [];
     })
     : null), [extras, nodeIndex]);
   /** 띠의 `+ 수집` — 스텁 수집과 같은 경로(gap_collect). 지도는 지금 다시 그리지 않는다(들어오면 입장 연출로). */
@@ -2249,11 +2249,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     const rid = stripReadIdRef.current;
     const n = rid ? (nodeIndex.get(rid) as (G2Node & { x?: number; y?: number }) | undefined) : undefined;
     if (rid && n && n.x != null && n.y != null && !absorbedHiddenRef.current.has(rid)) {
-      const s = fg.graph2ScreenCoords(n.x, n.y), core = fg.graph2ScreenCoords(0, 0);
-      const rr = Math.hypot(s.x - core.x, s.y - core.y), ang = Math.atan2(s.y - core.y, s.x - core.x);
-      ctx.strokeStyle = "rgba(255,255,255,0.45)";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.arc(core.x, core.y, rr, ang - STRIP_ARC_SPAN, ang + STRIP_ARC_SPAN); ctx.stroke();
+      const s = fg.graph2ScreenCoords(n.x, n.y);
       ctx.strokeStyle = "rgba(255,255,255,0.9)";
       ctx.lineWidth = 1.6;
       ctx.shadowBlur = 8; ctx.shadowColor = "rgba(255,255,255,0.8)";
