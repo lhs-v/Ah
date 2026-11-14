@@ -1,5 +1,6 @@
 "use client";
 import type React from "react";
+import { useEffect, useRef } from "react";
 import { FS, FS_BADGE, GAP, GRAPH_CARD_W } from "@/app/home/home-scale";
 
 // 카드 공통 색 토큰(단일 출처). 관계 방향: 금=Cites(이 논문/출처가 인용·출발)·청록=Cited by(피인용).
@@ -76,17 +77,27 @@ export function CardSection({ label, aside, children }: { label?: string; aside?
 /** 관계/대표작 공용 행 — [방향+연도 34px 고정][제목(2줄 클램프)+신호 열][우측 action].
  *  onClick=점화, onHover=스포트라이트. action(W1-A6)은 행 본체 클릭과 별개의 우측 상시 액션
  *  (예: 허브 ↗) — 전파를 막아 행 클릭(점화)과 충돌하지 않는다. 기존 소비처는 생략 가능(optional). */
-export function CardRow({ dir, dirColor, title, insight, signals, onClick, onHover, action }: {
+export function CardRow({ dir, dirColor, title, insight, signals, onClick, onHover, action, active = false, note }: {
   dir: string; dirColor?: string; title: string; insight?: string | null;
   signals?: React.ReactNode; onClick?: () => void; onHover?: (on: boolean) => void;
   action?: React.ReactNode;
+  /** 지금 읽는 행(별빛 띠 §10 — 띠·지도와 같은 논문) — 옅게 밝히고 보이는 자리로 스크롤. */
+  active?: boolean;
+  /** 제목 아래 한 줄(2줄 클램프) — "왜 이어졌나" 본문 인용 문장. */
+  note?: React.ReactNode;
 }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => { if (active) ref.current?.scrollIntoView?.({ block: "nearest" }); }, [active]);
   return (
     <div
+      ref={ref}
       onClick={onClick}
       onMouseEnter={onHover ? () => onHover(true) : undefined}
       onMouseLeave={onHover ? () => onHover(false) : undefined}
-      style={{ padding: "7px 0", borderTop: `1px solid ${CARD.rowBorder}`, cursor: onClick ? "pointer" : "default" }}
+      style={{
+        padding: "7px 0", borderTop: `1px solid ${CARD.rowBorder}`, cursor: onClick ? "pointer" : "default",
+        background: active ? "rgba(255,255,255,0.06)" : undefined, borderRadius: active ? 6 : undefined,
+      }}
     >
       <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
         {dir ? <span style={{ flex: "0 0 34px", fontSize: FS_BADGE, color: dirColor ?? CARD.muted }}>{dir}</span> : null}
@@ -95,6 +106,7 @@ export function CardRow({ dir, dirColor, title, insight, signals, onClick, onHov
           <span onClick={(e) => e.stopPropagation()} style={{ flex: "0 0 auto" }}>{action}</span>
         )}
       </div>
+      {note != null && <div style={{ marginLeft: dir ? 42 : 0, marginTop: 4, fontSize: FS_BADGE, color: CARD.muted, lineHeight: 1.45, ...clamp2 }}>{note}</div>}
       {signals != null && <div style={{ marginLeft: dir ? 42 : 0, marginTop: 4, display: "flex", gap: 5, flexWrap: "wrap" }}>{signals}</div>}
     </div>
   );

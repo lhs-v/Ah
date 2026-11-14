@@ -79,7 +79,8 @@ export type G2Link = {
   tier?: "load" | "nominal"; // cites 전용 (§3.3 — 상시 잉크 필터의 술어)
   grade?: number;            // 하중 신호 수 1~3 (§3.3 — 3등급 잉크)
 };
-export type Graph2 = { nodes: G2Node[]; links: G2Link[] };
+/** cohort(별빛 띠 §10): 해마다 또래 중앙 — 서재가 인용한 논문들의 인용 수 중앙값(cohortMedians). */
+export type Graph2 = { nodes: G2Node[]; links: G2Link[]; cohort?: Record<number, number> };
 
 export const monthValue = (pub: string | null): number | null => {
   const year = yearOf(pub);
@@ -161,6 +162,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       citedArxivId: paperReferences.citedArxivId,
       citedTitle: paperReferences.citedTitle,
       citedYear: paperReferences.citedYear,
+      citedCitationCount: paperReferences.citedCitationCount,
     }).from(paperReferences),
     db.select({
       paperId: paperMethods.paperId,
@@ -580,5 +582,25 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
   const nodeIds = new Set(allNodes.map((n) => n.id));
   const allLinks = [...linksOut, ...stubLinks].filter((l) => nodeIds.has(l.source) && nodeIds.has(l.target));
 
-  return { nodes: allNodes, links: allLinks };
+  return { nodes: allNodes, links: allLinks, cohort: cohortMedians(referenceRows) };
+}
+
+/** 또래 중앙(별빛 띠 §10) — 해마다 이 서재가 인용한 논문들(cited_s2_id로 한 번씩, 행마다 다르면 가장 큰 수)의 인용 수 중앙값.
+ *  서재 논문만으로 재면 2013~2016년이 1~5편이라 흔들린다(2020년도 1,245 대 168) — 서재가 인용한 논문 전체가 그해의 또래다. */
+export function cohortMedians(rows: readonly { citedS2Id: string | null; citedYear: number | null; citedCitationCount: number | null }[]): Record<number, number> {
+  const best = new Map<string, { y: number; c: number }>();
+  for (const r of rows) {
+    if (!r.citedS2Id || r.citedYear == null || r.citedCitationCount == null) continue;
+    const cur = best.get(r.citedS2Id);
+    if (!cur || r.citedCitationCount > cur.c) best.set(r.citedS2Id, { y: r.citedYear, c: r.citedCitationCount });
+  }
+  const byYear = new Map<number, number[]>();
+  for (const { y, c } of best.values()) { const a = byYear.get(y) ?? []; a.push(c); byYear.set(y, a); }
+  const out: Record<number, number> = {};
+  for (const [y, cs] of byYear) {
+    cs.sort((a, b) => a - b);
+    const m = cs.length / 2;
+    out[y] = cs.length % 2 ? cs[Math.floor(m)] : (cs[m - 1] + cs[m]) / 2;
+  }
+  return out;
 }

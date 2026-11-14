@@ -20,9 +20,12 @@ import { nodeRadiusByCitations } from "@/graph/force-config";
 import { relaxAngles, starClearance, starsNear } from "@/graph/star-spread";
 import { buildSectorsLegacy, assignAnglesLegacy } from "@/graph/sector-legacy"; // 시안 비교용 — `겹침 개선`을 끈 쪽(새 배치를 고르면 지운다)
 import {
-  composeCamera, elasticCenter, flightOf, minZoomFor, panLimit, rotationMs, stayPut, uprightRot, zoomFlight,
+  alignRightRot, composeCamera, elasticCenter, flightOf, keepInRect, minZoomFor, panLimit, rotationMs, stayPut, uprightRot, zoomFlight,
   type BaseStar, type Camera, type ViewRect,
 } from "@/graph/camera-compose";
+import { nowT, type StripLine } from "@/graph/starlight-strip";
+import { StarlightStrip, StarlightBarcode, stripBlockHeight, type StripGeom, type StripSelf, type StripPeerLine } from "./starlight-strip";
+import type { StripExtras, StripFoundation } from "@/graph/strip-extras";
 import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants"; // 클라 안전 상수(§9 — DB 계층 무의존)
 import { buildVenueCard } from "@/insights/venue-card";
 import { loadProgress } from "@/viewer/reading-store";
@@ -34,6 +37,7 @@ import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import {
   MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, TOUR_STEP_MIN_MS, TOUR_TICK_MS,
   CAM_DWELL_MS, CAM_TOUR_MIN_MS, CAM_TOUR_MAX_MS, CAM_TOUR_MS_PER_SPAN, CAM_ROT_RAD_PER_MS, CAM_SNAP_MS, TOUR_ENTRY_IDLE_MS,
+  STRIP_BEAM_DELAY_MS, STRIP_BEAM_MS,
   EASE_CAMERA, EASE_STANDARD, EASE_STANDARD_CSS, LONG_PRESS, stepFade, newStepFade, type StepFade,
 } from "@/graph/motion";
 import { recentCiters, headingFrom, topShareOf } from "@/graph/comet-heading";
@@ -57,6 +61,7 @@ import {
   CAMERA_ARC_BEND,
   LIGHT_OUTER_R, LIGHT_OUTER_ALPHA, LIGHT_SKY_TINT, LIGHT_CST_LINE_W, LIGHT_CST_LINE_ALPHA, LIGHT_CST_GLOW_W, LIGHT_CST_GLOW_ALPHA,
   LIGHT_COMET_LEN_MUL,
+  STRIP_ALIGN_TOL, STRIP_ARC_SPAN, STRIP_THREAD_ALPHA, STRIP_GLINT_R,
 } from "@/graph/fx-scale";
 import { bakeNebula, type NebulaBake, type NebulaStar } from "@/graph/nebula";
 import { nebulaTint, mixHex, coldestHue } from "@/graph/light-color";
@@ -421,7 +426,7 @@ function paintSpiralEdge(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, spreadDefault = true, guidedDefault = true }: {
+export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, spreadDefault = true, guidedDefault = true, stripDefault = true }: {
   graph: Graph2; initialFocusId?: string; arrive?: boolean;
   /** 관측 일지 렌즈(일지 2묶음) — 서버가 loadJournal → toLens로 싣는다. 관측 기록 순회·별자리·질문 목록의 재료. */
   journal?: JournalLens;
@@ -436,6 +441,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   spreadDefault?: boolean;
   /** 시안 비교(지도 UX §9 구도 카메라): 처음 켜 둘지 — `?cam=0`이면 끈 채로 연다. 화면의 `구도`로 바로 바꾼다. 정식이 되면 지운다. */
   guidedDefault?: boolean;
+  /** 시안 비교(지도 UX §10 별빛 띠): 처음 켜 둘지 — `?strip=0`이면 끈 채로 연다. 화면의 `별빛 띠`로 바로 바꾼다. 정식이 되면 지운다. */
+  stripDefault?: boolean;
 }) {
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
@@ -464,6 +471,21 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const [spreadOn, setSpreadOn] = useState(spreadDefault);
   // 구도 카메라(지도 UX §9 — 시안): 켜면 줌 범위·고무줄 경계 · 머물면 구도 · 별자리 구도 · 관심 기준 인용선 · 별 크기 고정. 끄면 지금 방식.
   const [guidedOn, setGuidedOn] = useState(guidedDefault);
+  // 별빛 띠(지도 UX §10 — 시안): 별을 옮기지 않고 빛을 가져온다 — 누른 별의 서재 안 관계가 시트(폴드)·아래 독(데스크톱)의 띠로 모인다.
+  //   읽는 선 = 지도의 그 별까지 빛실 + 반짝 고리 + 시간 고리. `가 보기` = 망원경이 그 별로(돌지 않고). 끄면 지금 방식(위로 세우는 구도).
+  const [stripOn, setStripOn] = useState(stripDefault);
+  const stripOnRef = useRef(stripOn);
+  stripOnRef.current = stripOn;
+  const [stripReadId, setStripReadId] = useState<string | null>(null);
+  const stripReadIdRef = useRef(stripReadId);
+  stripReadIdRef.current = stripReadId;
+  const [cameFromId, setCameFromId] = useState<string | null>(null);
+  const goingRef = useRef(false);   // 가 보기로 고른 다음 선택 — 방금 온 별을 남긴다
+  const beamAtRef = useRef(0);      // 빛줄기 시작 시각(performance.now) — 0이면 없음
+  const stripGeomRef = useRef<StripGeom | null>(null);   // 시트 half·full의 띠 또는 데스크톱 독
+  const barcodeGeomRef = useRef<StripGeom | null>(null); // 폴드 peek 손잡이 줄무늬
+  const onStripGeom = useCallback((g: StripGeom | null) => { stripGeomRef.current = g; }, []);
+  const onBarcodeGeom = useCallback((g: StripGeom | null) => { barcodeGeomRef.current = g; }, []);
   const [canvasSize, setCanvasSize] = useState<{ w: number; h: number } | null>(null); // 줌 하한 계산용 — post 층이 크기가 바뀔 때만 적는다
   // 폴드: 방금 탭한 자리 근처의 별 — 가까운 순. 고른 별이 이 안에 있을 때만 근처 줄을 보인다(다른 경로로 고르면 자동으로 숨는다).
   const [nearbyGroup, setNearbyGroup] = useState<string[]>([]);
@@ -1825,6 +1847,70 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     return { anc, desc, ancDepth, descDepth, all, self: selected.id, ancEras: eraOf(anc), descEras: eraOf(desc) };
   }, [selected, graph]);
 
+  // ── 별빛 띠 재료(§10): 점화 집합(하중 1홉) = 띠의 선. 지도에 있는 실물(active)·날짜 있는 것만. ──
+  const stripActive = stripOn && mode === "geneology" && !!selected && selected.kind === "paper" && selected.t != null;
+  const stripSelf = useMemo((): StripSelf | null => (
+    stripActive && selected && selected.t != null
+      ? { id: selected.id, t: selected.t, c: selected.citationCount, label: selected.alias || selected.title }
+      : null
+  ), [stripActive, selected]);
+  const stripLines = useMemo((): StripLine[] => {
+    if (!stripActive || !fire || !selected) return [];
+    const endId = (v: unknown) => (typeof v === "object" && v != null ? (v as { id: string }).id : (v as string));
+    const grade = new Map<string, number>();
+    for (const l of graph.links) {
+      if (l.type !== "cites" || l.tier !== "load") continue;
+      const s = endId(l.source), t = endId(l.target);
+      if (s === selected.id) grade.set(t, l.grade ?? 0);
+      else if (t === selected.id) grade.set(s, l.grade ?? 0);
+    }
+    const out: StripLine[] = [];
+    for (const [ids, kind] of [[fire.anc, "anc"], [fire.desc, "desc"]] as const) {
+      for (const id of ids) {
+        const n = nodeIndex.get(id);
+        if (!n || n.kind !== "paper" || n.mapStatus !== "active" || n.t == null) continue;
+        out.push({ id, t: n.t, c: n.citationCount, kind, grade: grade.get(id) ?? 0, label: n.alias || n.title, hue: n.anchorHue });
+      }
+    }
+    return out;
+  }, [stripActive, fire, selected, graph, nodeIndex]);
+  // 가로 자의 바탕 = 하늘 시간 자(지평선 없이 — 띠는 흡수 여부와 무관하게 참 시기를 쓴다) · 오른쪽 끝 = 오늘.
+  const stripRuler = useMemo(() => makeRadialScale({ minYear, maxYear, horizon: minYear }).radius, [minYear, maxYear]);
+  const stripNow = useMemo(() => nowT(new Date()), []);
+  // 덧붙임(서재 밖 토대·같은 빛) — 띠를 열 때 한 번(저장된 참고문헌만 센다, S2 호출 없음). 같은 빛은 지도의 서재 별로 풀어 둔다.
+  const [stripExtras, setStripExtras] = useState<{ id: string; data: StripExtras } | null>(null);
+  useEffect(() => {
+    if (!stripActive || !selected) return;
+    const id = selected.id;
+    let cancelled = false;
+    apiCall<StripExtras>(`/api/papers/${id}/strip-extras`, "GET").then((r) => { if (!cancelled && r.ok && r.data) setStripExtras({ id, data: r.data }); });
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stripActive, selected?.id]);
+  const extras = stripExtras && selected && stripExtras.id === selected.id ? stripExtras.data : null;
+  const stripPeers = useMemo((): StripPeerLine[] | null => (extras
+    ? extras.peers.flatMap((p) => {
+      const n = nodeIndex.get(p.id);
+      return n && n.kind === "paper" && n.mapStatus === "active" && n.t != null ? [{ id: p.id, t: n.t, label: n.alias || n.title, hue: n.anchorHue, shared: p.shared }] : [];
+    })
+    : null), [extras, nodeIndex]);
+  /** 띠의 `+ 수집` — 스텁 수집과 같은 경로(gap_collect). 지도는 지금 다시 그리지 않는다(들어오면 입장 연출로). */
+  const collectFoundation = async (f: StripFoundation): Promise<boolean> => {
+    const r = await apiCall<{ result?: string }>("/api/papers/collect", "POST", {
+      s2Id: f.s2Id, arxivId: f.arxivId, title: f.title, openAccessPdfUrl: f.openAccessPdfUrl, entryVia: "gap_collect",
+    });
+    const result = (r.data as { result?: string } | null)?.result;
+    return r.ok && (result === "queued" || result === "exists");
+  };
+  // 고른 별이 바뀌면 읽기를 비우고, 가 보기로 온 게 아니면 방금 온 별도 비운다. 빛줄기는 시트가 올라온 뒤.
+  useEffect(() => {
+    setStripReadId(null);
+    if (!goingRef.current) setCameFromId(null);
+    goingRef.current = false;
+    beamAtRef.current = selected && stripOnRef.current && !reducedMotion ? performance.now() + STRIP_BEAM_DELAY_MS : 0;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.id]);
+
   // (구 유령 소환(F-1 §6.6 ②)은 07-16 사용자 결정으로 제거 — shelved는 지도에서 렌더 완전 제외.
   //  점화 BFS는 데이터 기준 유지: 깊이 2+에서 내린 논문을 "보이지 않는 다리"로 건너 점화될 수 있다.
   //  기본 깊이 1이라 통상 비노출. 시대 띠(eraOf)는 active 도착만 집계해 보이지 않는 원인의 띠를 막는다.)
@@ -2017,6 +2103,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       },
     };
   };
+  /** 구도 영역 아래에서 비울 높이 — 폴드는 시트, 데스크톱은 별빛 띠 독(켜져 있을 때). */
+  const stripBottomReserve = (): number =>
+    touchLayout ? sheetHeight(sheetStage, window.innerHeight) : stripActive ? stripBlockHeight(stripLines.length, false, {
+      lane: !!stripPeers?.length && !stripLines.some((l) => l.kind === "desc"),
+      extras: !!(extras && (extras.foundations.length || extras.peers.length)),
+    }) + GAP.inner : 0;
   const baseStarsOf = (ids: Iterable<string>): BaseStar[] => {
     const out: BaseStar[] = [];
     for (const id of ids) {
@@ -2032,10 +2124,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     const self = layout.pos.get(selected.id);
     const stars = baseStarsOf(fire.all);
     if (!size || !self || stars.length < 2) return;
-    const area = composeRect(touchLayout ? sheetHeight(sheetStage, window.innerHeight) : 0);
+    const area = composeRect(stripBottomReserve());
     const cur = currentCamera();
     if (!area || !cur) return;
-    const target = composeCamera(stars, reducedMotion ? cur.rot : uprightRot(self.baseAngle), area.rect, size, kMin, CAM_COMPOSE_K_MAX);
+    // 별빛 띠(§10): 위로 세우지 않는다 — 최근 쪽이 화면 오른쪽(띠의 지금 쪽) ±60° 안에 들 때까지만 가장 작게, 그것도 고르기를 처음 시작할 때만
+    //   (가 보기·이어 고르기로 옮겨 가는 동안은 하늘 방향을 지킨다). 줌 하한에 걸려도 고른 별은 영역 안에(시트 밑으로 숨지 않게).
+    const chain = composeSnapRef.current != null;
+    const rot = reducedMotion ? cur.rot : stripOn ? (chain ? cur.rot : alignRightRot(self.baseAngle, cur.rot, STRIP_ALIGN_TOL)) : uprightRot(self.baseAngle);
+    let target = composeCamera(stars, rot, area.rect, size, kMin, CAM_COMPOSE_K_MAX);
+    if (stripOn) target = keepInRect(target, { angle: self.baseAngle, radius: self.baseRadius }, area.rect, size, CAM_PAD_PX);
     if (stayPut(stars, cur, target, area.rect, size, { keepRatio: CAM_KEEP_RATIO, rotTol: CAM_ROT_KEEP })) return;
     if (!composeSnapRef.current) composeSnapRef.current = cur;
     flyCamera(target);
@@ -2085,10 +2182,88 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     composeSnapRef.current = null;
     setGuidedOn((v) => !v);
   };
+  const toggleStrip = () => {
+    setStripReadId(null);
+    cardHoverRef.current = null;
+    setStripOn((v) => !v);
+  };
+  /** 별빛 띠에서 읽는 별이 구도 영역 밖이면 판 이동만으로 보이게(장면각 그대로). 손으로 옮긴 것으로 치지 않는다 — 닫으면 제자리로. */
+  const revealStar = (id: string) => {
+    if (!guidedRef.current) return;
+    const p = layout.pos.get(id), size = canvasCssRef.current, cur = currentCamera();
+    if (!p || !size || !cur || absorbedHiddenRef.current.has(id)) return;
+    const area = composeRect(stripBottomReserve());
+    if (!area) return;
+    const to = keepInRect(cur, { angle: p.baseAngle, radius: p.baseRadius }, area.rect, size, CAM_PAD_PX);
+    if (to !== cur) flyCamera(to, MOTION.LONG);
+  };
+  /** 띠·카드 행에서 한 관계를 읽는다 — 띠 커서·카드 행·지도의 그 별(빛실·반짝 고리·시간 고리)이 같은 논문을 가리킨다. */
+  const readLine = (id: string | null) => {
+    setStripReadId(id);
+    cardHoverRef.current = id;
+    if (id) revealStar(id);
+  };
+  /** `가 보기` — 망원경이 그 별로 간다(점화 전환 + 돌지 않는 구도). 떠나온 별은 새 띠에 `방금 온 별`로 남는다. */
+  const goLine = (id: string) => {
+    if (!selected) return;
+    markPointer();
+    goingRef.current = true;
+    setCameFromId(selected.id);
+    igniteById(id);
+  };
   // 타이머·폴링이 나중에 부를 때 이번 렌더의 값(레이아웃·시트 단계·줌 하한)을 읽게 — 첫 렌더의 클로저는 데스크톱 레이아웃으로 남아 있다.
   const composeLatestRef = useRef({ composeSelection, composeSession });
   composeLatestRef.current = { composeSelection, composeSession };
   /** 캔버스 크기가 잡힌 뒤 한 번(딥링크 진입은 첫 프레임 전에 온다). 정리 함수를 돌려준다. */
+  /** 별빛 띠의 빛(§10) — 화면 고정층(CSS px). ① 빛줄기: 고른 별 → 띠의 `이 논문` 자리(시트가 올라온 뒤 STRIP_BEAM_MS) ·
+   *  ② 읽는 선: 그 별의 반짝 고리 + 그 별을 지나는 시간 고리(코어 중심 원의 짧은 호 — 띠의 가로 자리와 하늘의 반지름이 같은 시간) +
+   *  빛실(별 → 띠의 그 선 자리, 별 쪽이 밝다). 띠·독은 DOM이라 캔버스 위에 있다 — 빛실은 그 가장자리에서 끝나 보인다. */
+  const drawStripLight = (ctx: CanvasRenderingContext2D) => {
+    if (!stripOnRef.current || mode !== "geneology") return;
+    const sel = selectedRef.current as (G2Node & { x?: number; y?: number }) | null;
+    const fg = fgRef.current;
+    if (!sel || sel.kind !== "paper" || sel.x == null || sel.y == null || !fg?.graph2ScreenCoords) return;
+    const dpr = window.devicePixelRatio || 1;
+    const cr = ctx.canvas.getBoundingClientRect();
+    const at = (g: StripGeom, x: number) => { const r = g.el.getBoundingClientRect(); return { x: r.left + x - cr.left, y: r.top - cr.top }; };
+    const line = (a: { x: number; y: number }, b: { x: number; y: number }, a0: number, a1: number, w: number) => {
+      const grad = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+      grad.addColorStop(0, `rgba(255,255,255,${a0})`);
+      grad.addColorStop(1, `rgba(255,255,255,${a1})`);
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = w;
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    };
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const now = performance.now(), t0 = beamAtRef.current;
+    if (t0 > 0 && now >= t0 && now <= t0 + STRIP_BEAM_MS) {
+      const g = stripGeomRef.current ?? barcodeGeomRef.current;
+      if (g && g.restX != null) {
+        const a = fg.graph2ScreenCoords(sel.x, sel.y), b = at(g, g.restX);
+        const u = (now - t0) / STRIP_BEAM_MS;
+        const grow = Math.min(1, u / 0.25), env = Math.min(1, (1 - u) / 0.3);
+        line(a, { x: a.x + (b.x - a.x) * grow, y: a.y + (b.y - a.y) * grow }, 0.9 * env, 0.25 * env, 1.6);
+      }
+    }
+    const rid = stripReadIdRef.current;
+    const n = rid ? (nodeIndex.get(rid) as (G2Node & { x?: number; y?: number }) | undefined) : undefined;
+    if (rid && n && n.x != null && n.y != null && !absorbedHiddenRef.current.has(rid)) {
+      const s = fg.graph2ScreenCoords(n.x, n.y), core = fg.graph2ScreenCoords(0, 0);
+      const rr = Math.hypot(s.x - core.x, s.y - core.y), ang = Math.atan2(s.y - core.y, s.x - core.x);
+      ctx.strokeStyle = "rgba(255,255,255,0.45)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(core.x, core.y, rr, ang - STRIP_ARC_SPAN, ang + STRIP_ARC_SPAN); ctx.stroke();
+      ctx.strokeStyle = "rgba(255,255,255,0.9)";
+      ctx.lineWidth = 1.6;
+      ctx.shadowBlur = 8; ctx.shadowColor = "rgba(255,255,255,0.8)";
+      ctx.beginPath(); ctx.arc(s.x, s.y, STRIP_GLINT_R, 0, Math.PI * 2); ctx.stroke();
+      ctx.shadowBlur = 0;
+      const g = stripGeomRef.current, x = g?.xs.get(rid);
+      if (g && x != null) line(s, at(g, x), STRIP_THREAD_ALPHA, 0.18, 1.4);
+    }
+    ctx.restore();
+  };
   const whenCanvas = (fn: () => void) => {
     if (canvasCssRef.current && canvasElRef.current) { fn(); return undefined; }
     const id = window.setInterval(() => {
@@ -2355,7 +2530,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     //   비계보 모드에선 각속도를 0으로 감속(포인터 진입 정지 문법 재사용)해 잔여 회전을 정리한다.
     if (!reducedMotion) {
       const idle = nowMs - lastPointerMsRef.current;
-      const wantMoving = mode === "geneology" && !pointerInsideRef.current && idle >= SCENE_IDLE_MS;
+      // 별빛 띠(§10): 별을 고른 동안은 하늘이 돌지 않는다 — 망원경이 대상을 따라가는 동안 띠와 하늘의 방향이 어긋나지 않게.
+      const wantMoving = mode === "geneology" && !pointerInsideRef.current && idle >= SCENE_IDLE_MS && !(stripOnRef.current && selectedRef.current);
       const targetVel = wantMoving ? SCENE_ROT_RATE : 0;
       const k = 1 - Math.exp(-dt / SCENE_EASE_MS); // 지수 접근(ease) — 600ms 시정수
       sceneVelRef.current += (targetVel - sceneVelRef.current) * k;
@@ -3492,6 +3668,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             {guided && <button onClick={goHome} style={toggle(false)} title="선택·기록 줄을 거두고 첫 구도로">전체</button>}
           </div>
         )}
+        {/* 시안 비교(지도 UX §10): 별빛 띠 켜고 끄기 — 끄면 지금 방식(위로 세우는 구도, 띠 없음). 정식이 되면 토글은 지운다. 폴드는 칩 줄에도 있다. */}
+        {mode === "geneology" && (
+          <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
+            <button onClick={toggleStrip} style={toggle(stripOn)} title="별빛 띠 — 누른 별의 관계를 아래 띠(가로 발표 시기 × 세로 인용 수)로 읽는다. 끄면 지금 방식과 비교">
+              별빛 띠{stripOn ? " ·켜짐" : " ·꺼짐"}
+            </button>
+          </div>
+        )}
         {/* venue 전용: v2 흐름은 "레인 클릭 시만"이라 상시 흐름 토글 없음(§R5 — "전체 흐름" 폐지). */}
         {mode === "venue" && venueSelKey == null && (
           <div style={{ display: "flex", marginTop: 4, fontSize: FS_BADGE, color: "var(--muted)", lineHeight: 1.4 }}>
@@ -3597,6 +3781,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             {mode === "geneology" && (
               <TouchChip on={guidedOn} label="구도 카메라 — 끄면 지금 방식과 비교" onClick={() => { markPointer(); toggleGuided(); }}>
                 구도
+              </TouchChip>
+            )}
+            {mode === "geneology" && (
+              <TouchChip on={stripOn} label="별빛 띠 — 누른 별의 관계를 시트의 띠로 읽는다. 끄면 지금 방식과 비교" onClick={() => { markPointer(); toggleStrip(); }}>
+                별빛 띠
               </TouchChip>
             )}
             {guided && <TouchChip on={false} label="전체 — 선택·기록 줄을 거두고 첫 구도로" onClick={goHome}>전체</TouchChip>}
@@ -3922,7 +4111,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           if (mode === "cluster" && modeTransitionRef.current == null) drawClusterPoles(ctx, globalScale); // 앵커 극점 라벨(월드 좌표 — 전이 중엔 숨김)
           drawRipple(ctx, globalScale); drawFallGlow(ctx, globalScale); // fx 점화 파동·낙하 잔광(월드 좌표, 별 위 층)
           drawConstellationName(ctx); // 별자리 이름(성도 글씨, 화면 좌표)
-          drawDock(ctx); drawHoverTicker(ctx);
+          drawDock(ctx); drawHoverTicker(ctx); drawStripLight(ctx);
         }}
         // 상시화(§3.1): renderData가 하중 cites뿐이라 링크를 무조건 커스텀 렌더(상시 잉크 = tier==="load").
         // 줌별 LOD(E-2 §1.3 · R27): L1 간선 없음 · L2 나선을 여기서 개별 렌더.
@@ -4613,7 +4802,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         // 카드 호버 스포트라이트(07-17, 07-20 전 모드 개방): 행 호버 → 지도 그 노드 강조(확대+흰 링).
         //   소비처(nodeCanvasObject·linkCanvasObject)는 모드-무관. 비계보 모드는 노드 강조만 —
         //   간선 승격은 self↔spot 사이 cites/load 간선이 있을 때만 자연 발동(별도 게이팅 불요).
-        onHoverItem={(id) => { cardHoverRef.current = id; }}
+        // 별빛 띠(§10)가 켜져 있으면 행 = 읽기(띠 커서·지도의 빛실이 함께) — 마우스가 떠나도 읽기는 남는다(별 확대만 걷힌다).
+        onHoverItem={(id) => { if (stripActive && id && stripLines.some((l) => l.id === id)) readLine(id); else cardHoverRef.current = id; }}
+        activeId={stripActive ? stripReadId : null}
+        stripMode={stripActive}
         // 카드 행 클릭(07-20): 그 논문으로 점화 전환 + 카메라 이동(단일 진입점 igniteById).
         onSelectItem={igniteById}
         // 입장 줄(일지 2묶음): 들어온 때·세션 + [이 세션 짚기] → 그 질문 고정(별자리·관측 기록 줄 — tour.ts "pin").
@@ -4645,14 +4837,48 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           }
         } : undefined}
       />);
+      // 별빛 띠(§10): 폴드 peek = 손잡이 띠의 줄무늬, half·full = 스크롤되지 않는 머리. 데스크톱 = 지도 아래 독(아래 블록).
+      const strip = stripSelf ? (
+        <StarlightStrip
+          key={stripSelf.id}
+          variant={touchLayout ? "sheet" : "dock"}
+          tall={touchLayout && sheetStage === "full"}
+          self={stripSelf} lines={stripLines} now={stripNow} rOf={stripRuler} rulerFrom={minYear} cohort={graph.cohort ?? null}
+          readId={stripReadId} cameFromId={cameFromId} onRead={(id) => { markPointer(); readLine(id); }} onGo={goLine}
+          reduced={reducedMotion} onGeom={onStripGeom}
+          foundations={extras?.foundations ?? null} foundationTotal={extras?.foundationTotal ?? 0}
+          peers={stripPeers} peerTotal={stripPeers?.length ?? 0} onCollect={collectFoundation}
+        />
+      ) : null;
       return touchLayout ? (
         <BottomSheet
           open={!!selected && !filterOpen} stage={sheetStage} onStage={setSheetStage}
           onClose={() => setSelected(null)} reduced={reducedMotion} label="논문 카드"
+          header={strip && sheetStage !== "peek" ? strip : undefined}
+          handleDecor={stripSelf && sheetStage === "peek" ? (
+            <StarlightBarcode key={stripSelf.id} self={stripSelf} lines={stripLines} now={stripNow} rOf={stripRuler} height={SHEET_HANDLE_H} onGeom={onBarcodeGeom} />
+          ) : undefined}
         >
           {card}
         </BottomSheet>
-      ) : card; })()}
+      ) : (
+        <>
+          {card}
+          {strip && (
+            <div
+              role="region"
+              aria-label="별빛 띠"
+              style={{
+                position: "absolute", zIndex: 4, bottom: GAP.inner,
+                left: (PANEL.left as number) + (PANEL.width as number) + GAP.inner, right: GRAPH_CARD_W + GAP.inner,
+                background: PANEL.background, border: PANEL.border, borderRadius: PANEL.borderRadius, boxSizing: "border-box",
+              }}
+            >
+              {strip}
+            </div>
+          )}
+        </>
+      ); })()}
       {/* 폴드 근처 줄(2026-11-07 겹침 개선): 첫 화면에서는 손가락 안에 별이 여럿 들 수 있다 — 탭한 자리 근처의 다른 별을 시트 바로 위에서 고른다.
           시트 손잡이의 투명 누름 띠 위에 놓는다. peek에서만(시트가 올라오면 지도가 가려져 뜻이 없다). */}
       {touchLayout && selected && !filterOpen && sheetStage === "peek" && nearbyGroup.includes(selected.id) && nearbyGroup.length > 1 && (

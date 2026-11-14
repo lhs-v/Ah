@@ -169,3 +169,15 @@ export const SHEET_HALF_PCT = 50;
 export const SHEET_FULL_PCT = 90;
 /** 시트 손잡이 띠 높이(보이는 부분) — 1:3:4의 블록 간격. 누르는 영역은 위로 TOUCH_TARGET까지 지도 쪽에 늘린다(보이지 않음). */
 export const SHEET_HANDLE_H = GAP.block;
+/** 별빛 띠(지도 UX §10 — 시안) 치수: 그림 높이(보통 표 행 4 · 드묾 2 · 시트 full 8) · 연도 줄(누르면 그 해를 펼친다) ·
+ *  왼쪽 인용 눈금 칸 · 오른쪽 여백(안드로이드 가장자리 뒤로 제스처와 다투지 않게) · 위쪽 색인 줄(빛실이 닿는 곳). */
+export const STRIP_PLOT_H = TABLE_ROW_H * 4;
+export const STRIP_PLOT_H_SPARSE = TABLE_ROW_H * 2;
+export const STRIP_PLOT_H_FULL = TABLE_ROW_H * 8;
+export const STRIP_AXIS_H = GAP.block;
+export const STRIP_GUTTER_W = GAP.column;
+export const STRIP_EDGE_W = GAP.column;
+export const STRIP_INDEX_H = GAP.inner;
+/** 같은 빛 줄(연도 줄 아래 한 줄) 높이 · 하늘 시간 자보다 오래된 서재 밖 토대를 모으는 왼쪽 띠 폭. */
+export const STRIP_LANE_H = GAP.block;
+export const STRIP_BAND_W = GAP.block;

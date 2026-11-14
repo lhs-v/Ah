@@ -26,7 +26,7 @@ export function sheetHeight(stage: SheetStage, H: number): number {
   }
 }
 
-export function BottomSheet({ open, stage, stages = ORDER, onStage, onClose, reduced, label, children }: {
+export function BottomSheet({ open, stage, stages = ORDER, onStage, onClose, reduced, label, children, header, handleDecor }: {
   open: boolean;
   stage: SheetStage;
   /** 허용 단계(필터 시트 = ["half"]). */
@@ -38,6 +38,10 @@ export function BottomSheet({ open, stage, stages = ORDER, onStage, onClose, red
   /** 접근성 이름(dialog 아님 — 지도와 같이 쓰는 비모달 영역). */
   label: string;
   children: ReactNode;
+  /** 스크롤되지 않는 머리 — 손잡이 띠 바로 아래(별빛 띠 §10: 읽는 선과 지도의 별이 빛실로 이어지려면 띠가 스크롤에 밀려나면 안 된다). */
+  header?: ReactNode;
+  /** 손잡이 띠 안의 장식(누를 수 없다 — 손잡이가 받는다). 별빛 띠 §10의 peek 줄무늬. */
+  handleDecor?: ReactNode;
 }) {
   const dur = motionOf(reduced).MEDIUM;
   const ref = useRef<HTMLDivElement | null>(null);
@@ -148,7 +152,8 @@ export function BottomSheet({ open, stage, stages = ORDER, onStage, onClose, red
           }}
         />
       </div>
-      <div style={{ flex: "0 0 auto", height: SHEET_HANDLE_H }} />
+      <div style={{ flex: "0 0 auto", height: SHEET_HANDLE_H, position: "relative", pointerEvents: "none" }}>{handleDecor}</div>
+      {header != null && <div style={{ flex: "0 0 auto" }}>{header}</div>}
       {/* peek은 높이 고정(TABLE_ROW_H×3) — 넘치는 것은 잘라 스크롤 손잡이가 생기지 않게(폴드 실측). half·full은 세로 스크롤. */}
       <div style={{ flex: 1, minHeight: 0, overflowY: stage === "peek" && dragH == null ? "hidden" : "auto", overscrollBehavior: "contain" }}>
         {lastChildren.current}

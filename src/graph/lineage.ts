@@ -1,5 +1,5 @@
 import { eq, or, and, inArray } from "drizzle-orm";
-import { papers, paperReferences, citations } from "@/db/schema";
+import { papers, paperReferences, citations, citationMentions } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { monthValue } from "./query2";
 import { ensureCrossFor } from "@/insights/cross-attention";
@@ -47,6 +47,8 @@ export type LineageItem = {
   methodology: boolean;
   mentionCount: number;
   sections: string[];
+  /** 왜 이어졌나(별빛 띠 §10) — 인용한 쪽 PDF 본문에서 이 쌍을 부른 문장 하나(서재 자체 파싱 citation_mentions, S2 호출 없음). 없으면 null. */
+  evidence: { sentence: string; section: string } | null;
 };
 export type Lineage = {
   ancestors: LineageItem[];
@@ -60,6 +62,29 @@ export type Lineage = {
    *  카드 미니 허브가 표시만 한다 — 별도 fetch 없이 계보 응답에 편입(가드레일: 무저장, 캐시는 예외 1테이블). */
   crossCount: number;
 };
+
+/** 본문 인용 문장 고르기의 절 순위 — 방법이 가장 "어떻게 썼나"를 말하고, 서론·기타는 나열일 때가 많다. */
+export const EVIDENCE_SECTION_RANK: Record<string, number> = { method: 0, experiment: 1, related: 2, intro: 3, other: 4 };
+
+/** PDF에서 뽑은 문장 다듬기 — 공백 한 칸, 줄바꿈 하이픈("par- ticular" → "particular", 뒤가 소문자일 때만), 길면 자른다. */
+export function cleanEvidence(s: string, max = 300): string {
+  const t = s.replace(/\s+/g, " ").replace(/(\p{L})- (\p{Ll})/gu, "$1$2").trim();
+  return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
+}
+
+/** 쌍("citing|cited")마다 문장 하나 — 절 순위가 앞선 것, 같으면 ord가 작은(먼저 나온) 것. */
+export function pickEvidence(
+  rows: readonly { citingId: string; citedId: string; ord: number; sentence: string; section: string }[],
+): Map<string, { sentence: string; section: string }> {
+  const best = new Map<string, { sentence: string; section: string; rank: number; ord: number }>();
+  for (const m of rows) {
+    const key = `${m.citingId}|${m.citedId}`;
+    const rank = EVIDENCE_SECTION_RANK[m.section] ?? 5;
+    const cur = best.get(key);
+    if (!cur || rank < cur.rank || (rank === cur.rank && m.ord < cur.ord)) best.set(key, { sentence: m.sentence, section: m.section, rank, ord: m.ord });
+  }
+  return new Map([...best].map(([k, v]) => [k, { sentence: cleanEvidence(v.sentence), section: v.section }]));
+}
 
 export async function loadLineage(db: Db, paperId: string): Promise<Lineage | null> {
   const [self] = await db.select().from(papers).where(eq(papers.id, paperId));
@@ -132,6 +157,13 @@ export async function loadLineage(db: Db, paperId: string): Promise<Lineage | nu
     };
   };
 
+  // 왜 이어졌나(별빛 띠 §10): 이 논문이 걸린 쌍의 본문 인용 문장을 한 번에 — 쌍마다 절 순위(evidenceRank)가 가장 앞선 것, 같으면 먼저 나온 것.
+  const mentionRows = await db
+    .select({ citingId: citationMentions.citingId, citedId: citationMentions.citedId, ord: citationMentions.ord, sentence: citationMentions.sentence, section: citationMentions.section })
+    .from(citationMentions)
+    .where(or(eq(citationMentions.citingId, paperId), eq(citationMentions.citedId, paperId)));
+  const evidenceOf = pickEvidence(mentionRows);
+
   // Change 2: infoOf에 없는 id는 flatMap으로 건너뜀 (방어 가드)
   const build = (ids: string[], dir: "anc" | "desc"): LineageItem[] =>
     ids.flatMap((id) => {
@@ -146,6 +178,7 @@ export async function loadLineage(db: Db, paperId: string): Promise<Lineage | nu
         intent: dir === "anc" ? intentFor(id) : (descIntentOf.get(id) ?? null),
         insight: null, // W1-E25: edgeInsights 봉인 — D-2c 부활 전까지 항상 null
         ...signals,
+        evidence: evidenceOf.get(`${citing}|${cited}`) ?? null,
       }];
     });
 

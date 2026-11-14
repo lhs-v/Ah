@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  composeCamera, elasticCenter, flightOf, minZoomFor, panLimit, rotationMs, rubberBand, screenOf, starsFit, stayPut, uprightRot, zoomFlight,
+  alignRightRot, composeCamera, elasticCenter, flightOf, keepInRect, minZoomFor, panLimit, rotationMs, rubberBand, screenOf, starsFit, stayPut, uprightRot, zoomFlight,
   type BaseStar, type ViewRect,
 } from "@/graph/camera-compose";
 
@@ -181,5 +181,40 @@ describe("flightOf — 카메라 비행", () => {
   it("줌은 로그 보간", () => {
     const f = flightOf({ rot: 0, k: 1, cx: 0, cy: 0 }, { rot: 0, k: 4, cx: 0, cy: 0 });
     expect(f(0.5).k).toBeCloseTo(2, 6);
+  });
+});
+
+describe("alignRightRot — 최근 쪽을 오른쪽 ±tol 안으로(별빛 띠 §10)", () => {
+  const tol = (60 * Math.PI) / 180;
+  const deg = (r: number) => Math.round((r * 180) / Math.PI);
+  it("이미 들어 있으면 지금 각 그대로", () => {
+    expect(alignRightRot(0.3, 0, tol)).toBe(0);
+    expect(alignRightRot(-0.9, 0.2, tol)).toBe(0.2);
+  });
+  it("넘으면 가장 가까운 끝(±tol)까지만 돈다", () => {
+    expect(deg(alignRightRot((-75 * Math.PI) / 180, 0, tol))).toBe(15);
+    expect(deg(alignRightRot((129 * Math.PI) / 180, 0, tol))).toBe(-69);
+  });
+  it("돌린 뒤 방향은 ±tol 경계에 있다", () => {
+    for (const a of [-3, -2, 1.5, 2.9]) {
+      const r = alignRightRot(a, 0.4, tol);
+      const d = Math.atan2(Math.sin(a + r), Math.cos(a + r));
+      expect(Math.abs(d)).toBeCloseTo(tol, 6);
+    }
+  });
+});
+
+describe("keepInRect — 고른 별이 영역 안에 남게 판 이동만", () => {
+  it("이미 안이면 그대로", () => {
+    const cam = { rot: 0, k: 0.5, cx: 0, cy: 0 };
+    expect(keepInRect(cam, { angle: 0, radius: 100 }, rect, canvas, 48)).toBe(cam);
+  });
+  it("영역 밖(아래)이면 안쪽 여백까지 옮긴다 — 줌·장면각은 그대로", () => {
+    const cam = { rot: 0, k: 0.4, cx: 0, cy: -900 };
+    const s: BaseStar = { angle: Math.PI / 2, radius: 600 };
+    const out = keepInRect(cam, s, rect, canvas, 48);
+    const p = screenOf(s, out, canvas);
+    expect(p.y).toBeCloseTo(rect.bottom - 48, 6);
+    expect([out.k, out.rot]).toEqual([cam.k, cam.rot]);
   });
 });

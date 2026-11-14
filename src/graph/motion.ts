@@ -30,6 +30,10 @@ export const CAM_TOUR_MS_PER_SPAN = 2500;
 export const CAM_ROT_RAD_PER_MS = Math.PI / 3000;
 export const CAM_SNAP_MS = MOTION.SHORT;
 export const TOUR_ENTRY_IDLE_MS = 2000;
+/** 별빛 띠(지도 UX §10 — 시안): 시트가 올라온 뒤 빛줄기가 떨어지기까지 · 빛줄기가 머무는 시간 · 연도를 펼치고 접는 전이. */
+export const STRIP_BEAM_DELAY_MS = MOTION.MEDIUM;
+export const STRIP_BEAM_MS = MOTION.LONG;
+export const STRIP_ZOOM_MS = MOTION.MEDIUM;
 /** 위성 공전 한 바퀴. (카메라 이동은 호 이동 LONG — 옛 직선 800ms 상수는 걷었다.) */
 export const ORBIT_PERIOD_MS = 60000;
 /** 위성 종류별 궤도 주기(스펙 §4.2 위성) — 중간 궤도(HF 모델, 반대 방향) · 바깥 궤도(HF 데이터셋). 레포(안쪽)는 ORBIT_PERIOD_MS 규칙(스타 속도) 그대로. */

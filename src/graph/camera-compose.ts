@@ -26,6 +26,25 @@ export function uprightRot(angle: number): number {
   return -Math.PI / 2 - angle;
 }
 
+/** 별빛 띠(§10)의 회전 — 이 방향(바깥 = 최근)이 화면 오른쪽 ±tol 안에 들 때까지만 가장 작게 돌린 장면각. 이미 들면 지금 각 그대로.
+ *  위로 세우기(uprightRot)는 반 바퀴까지 돌았다(서재 325편 × 하늘 각도 12가지: 중앙 90°, 안 도는 탭 11%) — 이것은 중앙 30°, 33%가 돌지 않는다. */
+export function alignRightRot(angle: number, curRot: number, tol: number): number {
+  const a = wrapPi(angle + curRot);
+  if (Math.abs(a) <= tol) return curRot;
+  return curRot + (Math.sign(a) * tol - a);
+}
+
+/** 카메라를 판 이동만으로 고쳐 이 별이 영역(안쪽 margin) 안에 들게 — 이미 들면 그대로. 줌 하한에 걸려 별 범위가 영역보다 크면
+ *  가운데 맞춤이 고른 별을 시트 밑으로 밀어낼 수 있다(폴드 half 실측) — 고른 별은 늘 보여야 한다. */
+export function keepInRect(cam: Camera, star: BaseStar, rect: ViewRect, canvas: CanvasSize, margin: number): Camera {
+  const p = screenOf(star, cam, canvas);
+  const l = rect.left + margin, r = rect.right - margin, t = rect.top + margin, b = rect.bottom - margin;
+  const dx = l > r ? p.x - (rect.left + rect.right) / 2 : p.x < l ? p.x - l : p.x > r ? p.x - r : 0;
+  const dy = t > b ? p.y - (rect.top + rect.bottom) / 2 : p.y < t ? p.y - t : p.y > b ? p.y - b : 0;
+  if (dx === 0 && dy === 0) return cam;
+  return { ...cam, cx: cam.cx + dx / cam.k, cy: cam.cy + dy / cam.k };
+}
+
 /** 별들이 영역에 다 들어오는 카메라 — 장면각 rot에서 줌 = 영역 ÷ 별 범위(kMin~kMax로 자른다), 별 범위 가운데가 영역 가운데로. */
 export function composeCamera(stars: readonly BaseStar[], rot: number, rect: ViewRect, canvas: CanvasSize, kMin: number, kMax: number): Camera {
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;

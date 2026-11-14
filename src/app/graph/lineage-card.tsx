@@ -36,7 +36,12 @@ type Item = {
   id: string; title: string; publicationDate: string | null; intent: string | null; insight: string | null;
   tier: "load" | "nominal" | null; grade: number;
   influential: boolean; methodology: boolean; mentionCount: number; sections: string[];
+  /** 왜 이어졌나(별빛 띠 §10) — 본문 인용 문장(서재 PDF 파싱). 계보 응답이 싣는다. */
+  evidence?: { sentence: string; section: string } | null;
 };
+
+/** 본문 인용 문장이 나온 절 — 문장 앞 짧은 표지. */
+const EVIDENCE_SECTION_LABEL: Record<string, string> = { method: "방법 절", experiment: "실험 절", related: "관련 연구 절", intro: "서론", other: "본문" };
 type Lineage = { ancestors: Item[]; descendants: Item[]; selfDate: string | null; crossCount: number };
 
 /** L2 카드 확장 데이터 — 부모(graph3-client)가 G2Node에서 계산해 주입. 카드는 표시만(자체 fetch 금지). */
@@ -152,6 +157,8 @@ export function LineageCard({
   sheetFocus = null,
   onCenterItem,
   onCenterSelf,
+  activeId = null,
+  stripMode = false,
 }: {
   // E-3 §1.10: lane 철거 — 카드는 id·title·hue·kind만 소비.
   node: { id: string; title: string; hue?: string | null; isStub?: boolean } | null;
@@ -179,6 +186,10 @@ export function LineageCard({
   onCenterItem?: (id: string) => void;
   /** 시트 머리 `이 별로 →` —이 별로 센터 + Z2 줌. 없으면 버튼 없음(데스크톱·venue). */
   onCenterSelf?: () => void;
+  /** 별빛 띠(§10)에서 지금 읽는 관계 — 그 행을 밝히고 보이게 한다. */
+  activeId?: string | null;
+  /** 별빛 띠가 켜져 있다 — 관계 머리를 띠와 같은 방향(왼쪽 과거 · 오른쪽 미래)으로 적는다. */
+  stripMode?: boolean;
 }) {
   const sheet = variant === "sheet";
   const stage = sheet ? sheetStage : "full";
@@ -227,7 +238,17 @@ export function LineageCard({
   ];
   // 시트 half(§3.3)는 관계 상위 5 고정(더보기 없음) — full·side는 지금 그대로 점진 확장.
   const shownRelations = relations.slice(0, shownRelationCount(relations.length, stage, shownCount));
+  // 띠에서 읽는 관계가 잘린 뒤쪽에 있으면 그 행을 덧붙인다(읽는 행은 늘 카드에 보인다).
+  if (activeId && stage !== "peek" && !shownRelations.some((r) => r.it.id === activeId)) {
+    const r = relations.find((x) => x.it.id === activeId);
+    if (r) shownRelations.push(r);
+  }
   const moreCount = relations.length - shownRelations.length;
+  // 왜 이어졌나 — 데스크톱 카드는 모든 행, 시트는 읽는 행만(자리가 좁다).
+  const noteOf = (it: Item) => {
+    if (!it.evidence || (sheet && it.id !== activeId)) return undefined;
+    return <><span style={{ color: "var(--text)" }}>{EVIDENCE_SECTION_LABEL[it.evidence.section] ?? "본문"}</span> “{it.evidence.sentence}”</>;
+  };
 
   const actionBtn: React.CSSProperties = {
     background: "none", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)",
@@ -421,12 +442,17 @@ export function LineageCard({
         <>
           <CardSection
             label="관계"
-            aside={
+            aside={stripMode ? (
+              <span style={{ display: "inline-flex", gap: 8 }} title="별빛 띠와 같은 방향 — 왼쪽 금색이 이 논문이 인용한 쪽, 오른쪽 청록이 이 논문을 인용한 쪽">
+                <span style={{ color: GOLD }}>과거 쪽 {loadAnc.length}편</span>
+                <span style={{ color: TEAL }}>미래 쪽 {loadDesc.length}편</span>
+              </span>
+            ) : (
               <span style={{ display: "inline-flex", gap: 8 }}>
                 <span style={{ color: GOLD }}>→ Cites {loadAnc.length}</span>
                 <span style={{ color: TEAL }}>← Cited by {loadDesc.length}</span>
               </span>
-            }
+            )}
           >
             {relations.length === 0 ? (
               <div style={{ color: "var(--muted)", fontSize: FS_BADGE, opacity: 0.6, padding: "4px 0" }}>서재 안에 연결된 논문 없음</div>
@@ -439,6 +465,8 @@ export function LineageCard({
                     dirColor={dir === "cites" ? GOLD : TEAL}
                     title={it.title}
                     insight={it.insight}
+                    active={activeId === it.id}
+                    note={noteOf(it)}
                     // 시트(§3.3): 탭 = 그 별 점화(호버의 터치판) · 항목 끝 `→` = 센터 이동(두 번 탭 대신).
                     //   호버 이벤트는 쓰지 않는다(터치 호환 mouseenter 오발 방지).
                     onClick={sheet ? () => onRowTap(it.id) : onSelectItem ? () => onSelectItem(it.id) : undefined}

@@ -44,6 +44,29 @@ export function lightSizeMul(gs: number, ref: number): number {
   return Math.min(1, ref / gs);
 }
 
+// ── 별빛 띠(§10 — 시안, 켜고 끄며 비교 중) ──────────────────────────────────────────
+/** 서재 안 관계 수에 따른 띠 단계 — 1~STRIP_SPARSE_MAX편 = 드묾(낮은 띠, 선마다 이름) · STRIP_DENSE_MIN편 이상 = 빽빽
+ *  (대표 선 STRIP_DENSE_TOP_K개만 굵게·이름, 연도마다 편수). 그 사이 = 보통. 실측 2026-11-14: 관계 중앙 4·p90 17·최대 72. */
+export const STRIP_SPARSE_MAX = 3;
+export const STRIP_DENSE_MIN = 21;
+export const STRIP_DENSE_TOP_K = 8;
+/** 같은 쪽 선이 이보다 가까우면(화면 px) 하나로 묶는다(겹친 선 ×n). */
+export const STRIP_BLEND_DX = 4;
+/** 선이 몰린 달을 넓히는 이득 — 달 폭 = 하늘 시간 자 폭 × (1 + 이득 × 그 달의 선 수). 0이면 하늘 자 그대로. */
+export const STRIP_DENSITY_GAIN = 2;
+/** 세로 = log10(1 + 인용) — 0 ~ 이 값(10만 위까지). 모든 논문이 같은 높이 자를 쓴다(옮겨 가도 높이가 그대로). */
+export const STRIP_LOG_TOP = 5.5;
+/** 별을 누를 때의 회전 — 위로 세우지 않고 최근 쪽이 화면 오른쪽 이 각도(±) 안에 들 때까지만 가장 작게 돌린다. */
+export const STRIP_ALIGN_TOL = (60 * Math.PI) / 180;
+/** 읽는 별을 지나는 시간 고리의 반폭(rad) · 빛실 알파 · 빽빽할 때 대표가 아닌 선의 알파 · 읽는 별 반짝 고리 반경(화면 px). */
+export const STRIP_ARC_SPAN = 0.4;
+export const STRIP_THREAD_ALPHA = 0.85;
+export const STRIP_FAINT_ALPHA = 0.45;
+export const STRIP_GLINT_R = 12;
+/** 서재 밖 토대 중 이름을 붙이는 수(서재가 가장 많이 같이 인용한 순) · 같은 빛 중 이름을 붙이는 수(가장 무겁게 공유한 순). */
+export const STRIP_OUT_LABELS = 5;
+export const STRIP_PEER_LABELS = 3;
+
 // ── 성운(§2) ────────────────────────────────────────────────────────────────────
 // 혜성 2묶음 E(사용자 2026-10-23 "성운은 뜻은 알겠는데 시각적으로 잘 안 보인다"): 알파 상한 0.12 → 0.25 · σ 0.035 → 0.06 · Z1 단계 0.3 → 0.4,
 //   색은 앵커 hue 그대로가 아니라 같은 hue의 채도를 낮추고 밝힌 변주(별과 구분 — 새 색 아님, light-color.ts nebulaTint).
