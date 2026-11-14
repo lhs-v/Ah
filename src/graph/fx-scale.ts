@@ -71,6 +71,10 @@ export const STRIP_STAR_MID_R = 3.4;
 export const STRIP_STAR_GLOW_R = 8;
 export const STRIP_STAR_GLOW_ALPHA = 0.5;
 export const STRIP_STAR_SELF_MUL = 1.4;
+/** 앵커 별 점(AnchorStar — 서재·논문·기관·저자·태스크·앵커·스포트라이트의 작은 별 점, light-color anchorInks 정본):
+ *  코어가 차지하는 반지름 비율(띠 꼭지와 같은 비) · 바깥 번짐 blur = 지름 × GLOW_MUL(11-14 "지도 별 색으로 맞춰 달라"). */
+export const ANCHOR_STAR_CORE_FRAC = STRIP_STAR_CORE_R / STRIP_STAR_MID_R;
+export const ANCHOR_STAR_GLOW_MUL = 0.6;
 /** 서재 밖 토대 중 이름을 붙이는 수(서재가 가장 많이 같이 인용한 순) · 같은 빛 중 이름을 붙이는 수(가장 무겁게 공유한 순). */
 export const STRIP_OUT_LABELS = 5;
 export const STRIP_PEER_LABELS = 3;

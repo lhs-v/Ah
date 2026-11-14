@@ -7,9 +7,9 @@
  * 수치 정본 fx-scale(LIGHT_*), 색 변주 정본 light-color, 떨림·글린트 계산 scintillation. 새 색 없음(같은 hue의 변주·역할색 교차만).
  */
 import {
-  LIGHT_SPRITE_PX, LIGHT_CORE_FLAT, LIGHT_MID_SIGMA, LIGHT_STOPS, LIGHT_CORE_R, LIGHT_CORE_MAX_PX, LIGHT_CORE_WHITE,
-  LIGHT_MID_R, LIGHT_MID_SAT, LIGHT_MID_ALPHA, LIGHT_OUTER_R, LIGHT_OUTER_ALPHA, LIGHT_INFLUENCE_ADD, lightSpread,
-  LIGHT_RESIDUAL_CORE_R, LIGHT_RESIDUAL_CORE_MAX_PX, LIGHT_RESIDUAL_CORE_WHITE, LIGHT_RESIDUAL_MID_SAT,
+  LIGHT_SPRITE_PX, LIGHT_CORE_FLAT, LIGHT_MID_SIGMA, LIGHT_STOPS, LIGHT_CORE_R, LIGHT_CORE_MAX_PX,
+  LIGHT_MID_R, LIGHT_MID_ALPHA, LIGHT_OUTER_R, LIGHT_OUTER_ALPHA, LIGHT_INFLUENCE_ADD, lightSpread,
+  LIGHT_RESIDUAL_CORE_R, LIGHT_RESIDUAL_CORE_MAX_PX,
   LIGHT_SELECT_RING_W, LIGHT_SELECT_RING_ALPHA,
   LIGHT_COMA_CORE_MUL, LIGHT_COMA_MID_MUL, LIGHT_COMA_OUTER_MUL, LIGHT_CST_MID_MUL, LIGHT_CST_OUTER_MUL, LIGHT_CST_CORE_MUL,
   LIGHT_SPIKE_W, LIGHT_SPIKE_LEN_LONG, LIGHT_SPIKE_LEN_SHORT, LIGHT_SPIKE_ALPHA, LIGHT_SPIKE_SPRITE_W, LIGHT_SPIKE_SPRITE_H,
@@ -17,7 +17,7 @@ import {
   COMET_FRONT_AT, COMET_FRONT_R, COMET_FRONT_ALPHA,
   HALO_ALPHA_EPS, HALO_MY_SKY, HALO_CAUGHT, SPIKE_BLUR_PX, lightSizeMul, type SpikeTier,
 } from "@/graph/fx-scale";
-import { towardWhite, nebulaTint } from "@/graph/light-color";
+import { anchorInks } from "@/graph/light-color";
 import { scintOf, twinkleAt, type Scint, type Twinkle } from "@/graph/scintillation";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 
@@ -38,10 +38,11 @@ export function createStarSprites(): StarSprites {
     c = document.createElement("canvas");
     c.width = P * 3; c.height = P;
     const g = c.getContext("2d")!;
-    const residual = hue === RESIDUAL_ANCHOR.hue;
+    // 코어·중간 색 = 앵커 색 정본(light-color anchorInks — 띠 꼭지·화면 곳곳의 앵커 점과 같은 값).
+    const ink = anchorInks(hue);
     const cells: [string, (t: number) => number][] = [
-      [towardWhite(hue, residual ? LIGHT_RESIDUAL_CORE_WHITE : LIGHT_CORE_WHITE), (t) => (t < LIGHT_CORE_FLAT ? 1 : (1 - t) / (1 - LIGHT_CORE_FLAT))],
-      [nebulaTint(hue, residual ? LIGHT_RESIDUAL_MID_SAT : LIGHT_MID_SAT, 0), (t) => (t >= 1 ? 0 : Math.exp(-(t * t) / (2 * LIGHT_MID_SIGMA * LIGHT_MID_SIGMA)))],
+      [ink.core, (t) => (t < LIGHT_CORE_FLAT ? 1 : (1 - t) / (1 - LIGHT_CORE_FLAT))],
+      [ink.mid, (t) => (t >= 1 ? 0 : Math.exp(-(t * t) / (2 * LIGHT_MID_SIGMA * LIGHT_MID_SIGMA)))],
       [hue, (t) => (1 - t) * (1 - t)],
     ];
     cells.forEach(([color, fall], i) => {

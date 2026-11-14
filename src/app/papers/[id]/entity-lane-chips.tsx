@@ -20,6 +20,7 @@ import Link from "next/link";
 import type { CSSProperties } from "react";
 import { withFrom } from "@/app/nav-back";
 import { FS, FS_BADGE } from "@/app/home/home-scale";
+import { AnchorStar } from "@/app/anchor-star";
 
 export type LaneChipItem = {
   key: string; // React key(엔티티 id)
@@ -79,7 +80,7 @@ export function EntityLaneChips(props: {
         {props.items.map((item) => (
           <Link key={item.key} href={props.from ? withFrom(props.href(item.slug), props.from) : props.href(item.slug)} title={item.title} aria-label={item.title} style={chipStyle}>
             {item.dot && (
-              <span aria-hidden style={{ width: 7, height: 7, borderRadius: 999, background: item.dot, flex: "0 0 auto" }} />
+              <AnchorStar hue={item.dot} size={7} />
             )}
             {item.name}
             {item.badge && (

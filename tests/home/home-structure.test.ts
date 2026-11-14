@@ -24,6 +24,8 @@ const ALLOWED = new Set([
   "react", "next/link", "@/app/api-call", "@/app/format-time", "@/app/nav-back", "@/anchors/palette",
   "@/app/no-log", "@/app/terms", "@/spotlight/kinds",
   "@/spotlight/factor-text", // 요인 문장 한 벌(순수 — 카드 호버 도움말의 점수 줄이 /spotlight와 같은 글자)
+  "@/graph/light-color", // 앵커 색 정본 anchorInks(순수 — palette·fx-scale만, 11-14 지도 별빛 통일)
+  "@/app/anchor-star", // 작은 별 점(순수 렌더 — light-color·fx-scale만)
   "next/navigation", // 무대가 덱·목록이 다 빠지면 router.refresh()로 서버에 다시 그리게 한다(빈 왼쪽 열 방지)
   // md 본문 렌더(10-07 2차 — 읽을 거리 카드의 payload가 md 원문): 정리 노트 뷰(papers/[id]/note-view.tsx)가 이미 쓰는 같은 네 패키지
   // (react-markdown + remark-gfm + remark-math + rehype-katex). 순수 렌더 라이브러리라 DB·node 모듈이 아니고, 새 라이브러리도 아니다.

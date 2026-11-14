@@ -19,10 +19,10 @@ import {
   STRIP_SPARSE_MAX, STRIP_DENSE_MIN, STRIP_DENSE_TOP_K, STRIP_BLEND_DX, STRIP_DENSITY_GAIN, STRIP_LOG_TOP, STRIP_FAINT_ALPHA,
   STRIP_OUT_LABELS, STRIP_PEER_LABELS,
   STRIP_STAR_CORE_R, STRIP_STAR_MID_R, STRIP_STAR_GLOW_R, STRIP_STAR_GLOW_ALPHA, STRIP_STAR_SELF_MUL,
-  LIGHT_CORE_WHITE, LIGHT_MID_SAT, LIGHT_RESIDUAL_CORE_WHITE, LIGHT_RESIDUAL_MID_SAT,
 } from "@/graph/fx-scale";
-import { towardWhite, nebulaTint } from "@/graph/light-color";
-import { RESIDUAL_HUE, RESIDUAL_ANCHOR } from "@/anchors/palette";
+import { anchorInks } from "@/graph/light-color";
+import { RESIDUAL_ANCHOR } from "@/anchors/palette";
+import { AnchorStar } from "@/app/anchor-star";
 import { STRIP_ZOOM_MS, EASE_STANDARD } from "@/graph/motion";
 import {
   stripTier, fullWindow, yearWindow, lerpWindow, stripTimeScale, logFrac, lineXs, groupLines, nearestGroup, labelCandidates, emphasizedIds,
@@ -41,14 +41,8 @@ export type StripSelf = { id: string; t: number; c: number | null; label: string
 /** 같은 빛 한 편 — 지도에 있는 서재 논문(부모가 노드로 풀어 준다). shared = 흔하지 않은 공유 참고문헌 수. */
 export type StripPeerLine = { id: string; t: number; label: string; hue: string; anchor?: string | null; shared: number };
 
-/** 지도 별 세 겹과 같은 색(light-color 정본 — 새 색 아님): 코어 = 흰 쪽으로 · 중간 = 채도 ↓. 잔여 회색은 지도처럼 더 희게. */
-function starInks(hue: string): { core: string; mid: string } {
-  const residual = hue === RESIDUAL_HUE;
-  return {
-    core: towardWhite(hue, residual ? LIGHT_RESIDUAL_CORE_WHITE : LIGHT_CORE_WHITE),
-    mid: nebulaTint(hue, residual ? LIGHT_RESIDUAL_MID_SAT : LIGHT_MID_SAT, 0),
-  };
-}
+/** 지도 별 세 겹과 같은 색 — light-color anchorInks 정본(새 색 아님). */
+const starInks = anchorInks;
 const anchorNameOf = (a: string | null | undefined) => a ?? RESIDUAL_ANCHOR.name;
 
 /** 선 끝 꼭지 = 작은 별(코어·중간 + 대표 선·이 논문만 바깥 번짐) — 지도에서 그 별이 띠는 색 그대로. */
@@ -65,15 +59,9 @@ function StarCap({ x, y, hue, glowId, scale = 1 }: { x: number; y: number; hue: 
 
 /** 읽기 줄의 앵커 표 — 같은 작은 별 점 + 이름(중간 색). 꼭지 색을 읽는 열쇠. */
 function AnchorTag({ hue, name }: { hue: string; name: string }) {
-  const { core, mid } = starInks(hue);
-  const d = STRIP_STAR_MID_R * 2;
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: GAP.inner / 2, color: mid, whiteSpace: "nowrap", verticalAlign: "middle" }}>
-      <span aria-hidden style={{
-        width: d, height: d, borderRadius: 999, flex: "0 0 auto",
-        background: `radial-gradient(circle, ${core} 0 ${Math.round((STRIP_STAR_CORE_R / STRIP_STAR_MID_R) * 100)}%, ${mid} 100%)`,
-        boxShadow: `0 0 ${STRIP_STAR_GLOW_R / 2}px ${hue}`,
-      }} />
+    <span style={{ display: "inline-flex", alignItems: "center", gap: GAP.inner / 2, color: starInks(hue).mid, whiteSpace: "nowrap", verticalAlign: "middle" }}>
+      <AnchorStar hue={hue} size={STRIP_STAR_MID_R * 2} />
       {name}
     </span>
   );

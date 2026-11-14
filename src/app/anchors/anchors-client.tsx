@@ -12,6 +12,7 @@ import { SEARCH_DELAY, type EntityApiResult } from "@/app/api-call";
 import type { PaletteItem } from "@/app/api/palette/route";
 import { withFrom } from "@/app/nav-back";
 import { tFull } from "@/app/terms";
+import { anchorStarStyle } from "@/app/anchor-star";
 
 // 앵커 관리 페이지(/anchors — 앵커 공간). 두 칸: 왼쪽 현재 앵커 ANCHOR_MAX칸(순서 ▲▼ = 색 · [내리기] · 겹침 경고),
 // 오른쪽 후보(개념·태스크 검색 + 승격 제안 → 미리보기 한 줄 → [올리기]). 규칙·문구·API 래퍼는 범례(anchor-legend)와 같은
@@ -37,9 +38,10 @@ const heading: CSSProperties = { fontSize: FS[0], fontWeight: 600, margin: "0 0 
 const rowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: 8, minHeight: 32, fontSize: FS[0] };
 const nameStyle: CSSProperties = { flex: 1, minWidth: 0, color: "var(--text)", textDecoration: "none", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
 const chip: CSSProperties = { fontSize: FS_BADGE, padding: "0 6px", borderRadius: 999, border: "1px solid var(--border)", color: "var(--muted)", whiteSpace: "nowrap" };
-const dot = (hue: string | null): CSSProperties => ({
-  flex: "0 0 10px", width: 10, height: 10, borderRadius: "50%", background: hue ?? "transparent", border: hue ? "none" : "1px dashed var(--border)", boxSizing: "border-box",
-});
+// 앵커 점 = 지도 별과 같은 작은 별(anchor-star) · 색 없는 자리는 점선 빈 칸.
+const dot = (hue: string | null): CSSProperties => (hue
+  ? { ...anchorStarStyle(hue, 10), flex: "0 0 10px" }
+  : { flex: "0 0 10px", width: 10, height: 10, borderRadius: "50%", background: "transparent", border: "1px dashed var(--border)", boxSizing: "border-box" });
 // 2열(현재 앵커 | 후보) 분기는 앱 공통 TWO_COL_MIN_W 960(10-07 통일 — 옛 900 폐지, 홈·인박스·렌즈 레일과 한 값).
 const gridCss = `.anchors-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 @media (min-width: ${TWO_COL_MIN_W}px) { .anchors-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }`;

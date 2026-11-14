@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { apiCall, type EntityApiResult } from "@/app/api-call";
 import { withFrom } from "@/app/nav-back";
-import { BAR_W, CHIP_MIN_H, FS, FS_BADGE, GAP, LIST_ROW_H, LIST_TIME_W, RADIUS, ROW_BAR_ALPHA } from "@/app/home/home-scale";
+import { BAR_W, CHIP_MIN_H, DOT_D, FS, FS_BADGE, GAP, LIST_ROW_H, LIST_TIME_W, RADIUS, ROW_BAR_ALPHA } from "@/app/home/home-scale";
+import { anchorInks } from "@/graph/light-color";
+import { AnchorStar } from "@/app/anchor-star";
 import { timeLabel, toneColor } from "@/app/home/spotlight-rotation";
 import { RESIDUAL_HUE } from "@/anchors/palette";
 import { isUuid } from "@/lib/uuid";
@@ -82,7 +84,7 @@ export function FactorBreakdown(props: { row: SpotlightRow; busy?: boolean; onAc
   const text = factorLine(row);
   // 메타 조각 — 빈 근거 조각은 자리를 비운다(구분점만 남기지 않는다 — R40).
   const meta: React.ReactNode[] = [<span key="family"><span aria-hidden>{v.glyph}</span> {FAMILY_LABEL[v.family]}</span>];
-  if (v.anchor) meta.push(<span key="anchor"><span aria-hidden style={{ color: v.anchor.hue }}>●</span> {v.anchor.name}</span>);
+  if (v.anchor) meta.push(<span key="anchor"><AnchorStar hue={v.anchor.hue} size={DOT_D} style={{ verticalAlign: "middle" }} /> {v.anchor.name}</span>);
   if (v.reason !== "") meta.push(<span key="reason">{v.reason}</span>);
   if (v.auto) meta.push(<span key="auto" title="LLM·큐레이터가 한 변경">자동</span>);
   meta.push(<span key="seen" style={nums}>노출 {row.seenCount}회</span>);
@@ -141,7 +143,7 @@ function CardRow(props: {
     <li id={v.id} style={{ borderBottom: "1px solid var(--border)", background: target ? "var(--surface)" : undefined }}>
       <div style={{ display: "flex", alignItems: "stretch", height: LIST_ROW_H, boxSizing: "border-box", minWidth: 0 }}>
         {/* 앵커 막대(스펙 §5 요소 4·11) — 기본 ROW_BAR_ALPHA, #로 가리킨 행은 1.0(홈 목록의 "떠 있는 행"과 같은 문법). */}
-        <span aria-hidden style={{ width: BAR_W, flex: "0 0 auto", background: v.anchor?.hue ?? RESIDUAL_HUE, opacity: target ? 1 : ROW_BAR_ALPHA }} />
+        <span aria-hidden style={{ width: BAR_W, flex: "0 0 auto", background: anchorInks(v.anchor?.hue ?? RESIDUAL_HUE).mid, opacity: target ? 1 : ROW_BAR_ALPHA }} />
         <Link
           href={withFrom(v.href, "/spotlight")}
           style={{

@@ -3,8 +3,10 @@
  *   towardWhite(별 코어) · mixHex(위성 글리프·하늘) · nebulaTint(성운·별 ② 채도) 값 핀 · hex ↔ hsl 왕복 · coldestHue · 형식 밖은 지어내지 않는다.
  */
 import { describe, it, expect } from "vitest";
-import { parseHex, hexToHsl, hslToHex, nebulaTint, towardWhite, mixHex, coldestHue } from "@/graph/light-color";
+import { parseHex, hexToHsl, hslToHex, nebulaTint, towardWhite, mixHex, coldestHue, anchorInks } from "@/graph/light-color";
 import { ANCHOR_HUES, RESIDUAL_HUE } from "@/anchors/palette";
+import { LIGHT_CORE_WHITE, LIGHT_MID_SAT, LIGHT_RESIDUAL_CORE_WHITE, LIGHT_RESIDUAL_MID_SAT, ANCHOR_STAR_GLOW_MUL } from "@/graph/fx-scale";
+import { anchorStarStyle } from "@/app/anchor-star";
 
 const ALL = [...ANCHOR_HUES, RESIDUAL_HUE].map((h) => h.toLowerCase());
 
@@ -83,5 +85,27 @@ describe("coldestHue — 하늘 남색의 재료", () => {
     expect(coldestHue(["#808080", "#ffffff"])).toBeNull();
     expect(coldestHue([])).toBeNull();
     expect(coldestHue(ANCHOR_HUES)).toBe("#6f9dff");
+  });
+});
+
+describe("anchorInks — 앵커 색 정본(지도 별 세 겹과 같은 값, 11-14 화면 전부가 이것만 읽는다)", () => {
+  it("코어·중간은 지도 별 아틀라스와 같은 변주, 바깥 번짐은 hue 그대로", () => {
+    for (const h of ANCHOR_HUES) {
+      expect(anchorInks(h)).toEqual({ core: towardWhite(h, LIGHT_CORE_WHITE), mid: nebulaTint(h, LIGHT_MID_SAT, 0), glow: h });
+    }
+  });
+  it("잔여 회색은 지도처럼 코어를 더 희게·중간 채도를 덜", () => {
+    expect(anchorInks(RESIDUAL_HUE)).toEqual({
+      core: towardWhite(RESIDUAL_HUE, LIGHT_RESIDUAL_CORE_WHITE), mid: nebulaTint(RESIDUAL_HUE, LIGHT_RESIDUAL_MID_SAT, 0), glow: RESIDUAL_HUE,
+    });
+  });
+  it("값 핀 — 파랑 #6f9dff: 코어 #c2d0ed · 중간 #7aa1f4", () => {
+    expect(anchorInks("#6f9dff")).toMatchObject({ core: "#c2d0ed", mid: "#7aa1f4" });
+  });
+  it("앵커 별 점 스타일 — 코어 → 중간 방사 채움 + hue 번짐(지름 × GLOW_MUL)", () => {
+    const s = anchorStarStyle("#6f9dff", 10);
+    expect([s.width, s.height]).toEqual([10, 10]);
+    expect(String(s.background)).toMatch(/^radial-gradient\(circle, #c2d0ed 0 \d+%, #7aa1f4 100%\)$/);
+    expect(s.boxShadow).toBe(`0 0 ${(10 * ANCHOR_STAR_GLOW_MUL).toFixed(1)}px #6f9dff`);
   });
 });

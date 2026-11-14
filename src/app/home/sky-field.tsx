@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { skyLayout, type SkyRow } from "@/graph/sky";
 import { BAND_VH } from "./home-scale";
+import { anchorInks } from "@/graph/light-color";
 import { apiCall } from "@/app/api-call";
 
 const GOLD = "#d4af37";
@@ -66,7 +67,7 @@ export default function SkyField({ compact = false, band = false }: { compact?: 
         }
         ctx.beginPath();
         ctx.arc(s.x, s.y, s.isNew ? 2.1 : 1.6, 0, Math.PI * 2);
-        ctx.fillStyle = s.hue;
+        ctx.fillStyle = anchorInks(s.hue).core; // 지도 별 코어와 같은 색(앵커 색 정본) — 후광은 위의 hue 그대로
         ctx.globalAlpha = 0.42; // 저채도 — 다크 배경과 섞여 본문 대비를 해치지 않는다
         ctx.fill();
         if (s.milestone) {

@@ -5,7 +5,10 @@
  * 입력을 그대로 돌려준다(성운은 parseHex가 걸러 안개에 넣지 않는다).
  * 소비처: 별 아틀라스(① 코어 towardWhite · ② 중간 번짐 nebulaTint 채도 ↓) · 성운(nebulaTint 채도 ↓·명도 ↑ — nebula.ts가 parseHex로 굽는다) ·
  * 위성 글리프(SAT_COLOR와 --muted의 mixHex) · 하늘(--bg와 가장 차가운 앵커 hue의 mixHex — coldestHue).
+ * 앵커 색이 나오는 화면 전부(지도 별 아틀라스 · 별빛 띠 꼭지 · 서재·논문·기관·저자·태스크·앵커·스포트라이트의 점·막대)는 anchorInks 한 벌을 읽는다.
  */
+import { RESIDUAL_HUE } from "@/anchors/palette";
+import { LIGHT_CORE_WHITE, LIGHT_MID_SAT, LIGHT_RESIDUAL_CORE_WHITE, LIGHT_RESIDUAL_MID_SAT } from "@/graph/fx-scale";
 
 /** "#rrggbb" → [r,g,b]. 형식 밖이면 null(색을 지어내지 않는다). */
 export function parseHex(hue: string): [number, number, number] | null {
@@ -79,4 +82,16 @@ export function coldestHue(hues: readonly string[]): string | null {
     if (d < bestD) { bestD = d; best = c; }
   }
   return best;
+}
+
+/** 앵커 색의 빛 변주 정본 — 지도 별 아틀라스(star-render)의 ① 코어 · ② 중간 번짐 · ③ 바깥 번짐과 같은 값.
+ *  잔여 회색은 지도처럼 코어를 더 희게·중간 채도를 덜. 점은 세 겹을 다(AnchorDot·띠 꼭지), 막대·테두리·칩 채움은 mid를 쓴다
+ *  (11-14 사용자 "지도 별 색으로 맞춰 달라" — 다른 화면은 원색을 평평하게 칠해 지도의 빛과 따로 놀았다). 형식 밖 입력은 그대로 돌려준다. */
+export function anchorInks(hue: string): { core: string; mid: string; glow: string } {
+  const residual = hue === RESIDUAL_HUE;
+  return {
+    core: towardWhite(hue, residual ? LIGHT_RESIDUAL_CORE_WHITE : LIGHT_CORE_WHITE),
+    mid: nebulaTint(hue, residual ? LIGHT_RESIDUAL_MID_SAT : LIGHT_MID_SAT, 0),
+    glow: hue,
+  };
 }

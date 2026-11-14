@@ -41,6 +41,8 @@ import { getPaperNextAction, type PaperNextActionInput } from "@/insights/paper-
 import { VisitBeacon } from "@/app/visit-beacon";
 import { latestCaptureOf } from "@/capture/ledger";
 import { FS, FS_BADGE, FS_READ, READ_LINE_H, READ_MEASURE_W } from "@/app/home/home-scale";
+import { anchorInks } from "@/graph/light-color";
+import { AnchorStar } from "@/app/anchor-star";
 
 // 하이라이트/코멘트가 실시간으로 변하므로 캐싱하지 않는다 (로드맵 설계 입력 #3의 의도적 결정)
 export const dynamic = "force-dynamic";
@@ -320,17 +322,14 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                             fontSize: FS[0],
                             padding: "6px 10px",
                             borderRadius: 999,
-                            border: `1px solid ${hub.paperArea.hue}`,
+                            border: `1px solid ${anchorInks(hub.paperArea.hue).mid}`,
                             background: "var(--surface)",
                             color: "var(--text)",
                             textDecoration: "none",
                             whiteSpace: "nowrap",
                           }}
                         >
-                          <span
-                            aria-hidden
-                            style={{ width: 7, height: 7, borderRadius: 999, background: hub.paperArea.hue, flex: "0 0 auto" }}
-                          />
+                          <AnchorStar hue={hub.paperArea.hue} size={7} />
                           {hub.paperArea.name}
                         </Link>
                       )}

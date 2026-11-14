@@ -11,6 +11,8 @@ import type { ConceptAnchorRow, ConceptsByAnchor } from "@/classify/lens-queries
 import type { SectionView } from "@/app/anchor-sections";
 import { SECTION_ROW_LIMIT } from "@/anchors/vocab";
 import { ANCHOR_HUES, RESIDUAL_ANCHOR } from "@/anchors/palette";
+import { anchorInks } from "@/graph/light-color";
+import { anchorStarStyle } from "@/app/anchor-star";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 
@@ -60,7 +62,7 @@ describe("ConceptListBody", () => {
     const html = render(data);
     expect(html).toContain("Language Models");
     expect(html).toContain("개념 3 · 6편");
-    expect(html).toContain(`background:${ANCHOR_HUES[0]}`);
+    expect(html).toContain(`background:${anchorStarStyle(ANCHOR_HUES[0], 9).background}`); // 색점 = 작은 별
     expect(html).toContain("개념 2 · 2편");
     expect(html.indexOf("Language Models")).toBeLessThan(html.indexOf(`>${RESIDUAL_ANCHOR.name}<`));
   });
@@ -89,7 +91,7 @@ describe("ConceptListBody", () => {
     expect(html).toContain('href="/papers/p-top?from=%2Fconcepts"'); // nav-back 규약(withFrom)
     expect(html).toContain("Attention Is All You Need");
     expect(html).toContain("width:72px");
-    expect(html).toContain(`background:${ANCHOR_HUES[1]}`); // Attention의 Vision 1/3 구간
+    expect(html).toContain(`background:${anchorInks(ANCHOR_HUES[1]).mid}`); // Attention의 Vision 1/3 구간(막대 = 중간 색)
     expect(html).not.toContain("이 논문에서만");
     expect(html).not.toContain("only=single");
   });

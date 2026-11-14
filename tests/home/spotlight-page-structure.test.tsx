@@ -16,6 +16,7 @@ import { factorLine, fmtFactor, fmtScore } from "@/spotlight/factor-text";
 import { withFrom } from "@/app/nav-back";
 import { fmtDate } from "@/app/format-time";
 import { RESIDUAL_HUE, hueForPosition } from "@/anchors/palette";
+import { anchorInks } from "@/graph/light-color";
 import type { CardView } from "@/spotlight/types";
 
 const ROOT = process.cwd();
@@ -94,6 +95,8 @@ describe("spotlight-table 클라 번들 규율", () => {
       "@/app/home/home-scale", "@/app/home/spotlight-rotation", "@/anchors/palette", "@/lib/uuid",
       "@/spotlight/kinds", // import 0인 정본 표(갈래 이름)
       "@/spotlight/factor-text", // 요인 문장 한 벌(순수 — 홈 카드 도움말과 같은 글자)
+      "@/graph/light-color", // 앵커 색 정본 anchorInks(순수 — palette·fx-scale만, 11-14 지도 별빛 통일)
+      "@/app/anchor-star", // 작은 별 점(순수 렌더 — light-color·fx-scale만)
     ]);
     expect(valueImports(t).filter((s) => !allowed.has(s))).toEqual([]);
     expect(t).not.toMatch(/\bfetch\(/);
@@ -195,7 +198,7 @@ describe("SpotlightTable 렌더", () => {
     expect(html).toContain("height:48px");
     expect(html).toContain("width:56px");
     expect(html).toContain("width:3px");
-    expect(html).toContain(`background:${hueForPosition(0)}`);
+    expect(html).toContain(`background:${anchorInks(hueForPosition(0)).mid}`); // 행 막대 = 중간 색(11-14 지도 별빛 통일)
     expect(html).toContain(`href="${amp(withFrom("/papers/p1", "/spotlight"))}"`);
     expect(html).toContain("Attention Is All You Need");
     expect(html).toMatch(/width:56px;[^"]*white-space:nowrap[^"]*">2일 전</); // 시각 칸 줄바꿈 없음(리뷰 M5)
@@ -221,7 +224,7 @@ describe("SpotlightTable 렌더", () => {
       <SpotlightTable rows={[row(view({ visited: true, anchor: null, occurredAt: old.toISOString() }))]} prefs={[]} hidden={[]} records={NO_RECORDS} now={NOW} />,
     );
     expect(html).toContain("color:var(--muted);font-weight:400");
-    expect(html).toContain(`background:${RESIDUAL_HUE}`);
+    expect(html).toContain(`background:${anchorInks(RESIDUAL_HUE).mid}`);
     expect(html).toContain(fmtDate(old));
     expect(html).not.toContain("잔여");
   });

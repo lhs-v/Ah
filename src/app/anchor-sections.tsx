@@ -7,6 +7,8 @@ import { RESIDUAL_HUE } from "@/anchors/palette";
 import { ANCHOR_PARAM, readAnchorParam } from "./anchor-param";
 import { NAV_BAR_H } from "./nav-tabs";
 import { withFrom } from "./nav-back";
+import { anchorInks } from "@/graph/light-color";
+import { AnchorStar } from "./anchor-star";
 
 // 앵커 절 공용 부품(/tasks·/concepts — 2026-09-25 사용자 결정 · 목록 UX 정리 2026-10-01). 서버 컴포넌트, JS 없음.
 //  - 페이지네이션·탭 대신: 앵커 칩 줄(전체·공통·앵커·잔여, 개수 — 클릭 = 그 절만 = ?anchor=) + sticky 절 머리 +
@@ -111,8 +113,8 @@ function chipStyle(active: boolean, hue: string | null, empty: boolean): CSSProp
     fontSize: FS[0],
     padding: "3px 9px",
     borderRadius: 999,
-    border: `1px solid ${active && hue ? hue : "var(--border)"}`,
-    background: active ? (hue ?? "var(--text)") : "var(--surface)",
+    border: `1px solid ${active && hue ? anchorInks(hue).mid : "var(--border)"}`,
+    background: active ? (hue ? anchorInks(hue).mid : "var(--text)") : "var(--surface)",
     color: active ? "#0b0d10" : "var(--muted)",
     textDecoration: "none",
     whiteSpace: "nowrap",
@@ -162,7 +164,7 @@ export function AnchorSectionHead({ hue, name, meta }: { hue: string; name: stri
         display: "flex", alignItems: "center", gap: 8, marginBottom: 6, padding: "4px 0", borderBottom: "1px solid var(--border)",
       }}
     >
-      <span aria-hidden style={{ width: 9, height: 9, borderRadius: 999, background: hue, flex: "0 0 auto" }} />
+      <AnchorStar hue={hue} size={9} />
       <span style={{ fontSize: FS[1], fontWeight: 600, color: "var(--text)" }}>{name}</span>
       <span style={{ fontSize: FS[0], color: "var(--muted)" }}>{meta}</span>
     </div>
@@ -206,10 +208,10 @@ export function ShareBar({ share, anchors }: { share: readonly number[]; anchors
       role="img"
       title={label}
       aria-label={label}
-      style={{ display: "flex", width: 72, height: 6, borderRadius: 3, overflow: "hidden", background: RESIDUAL_HUE, alignSelf: "center" }}
+      style={{ display: "flex", width: 72, height: 6, borderRadius: 3, overflow: "hidden", background: anchorInks(RESIDUAL_HUE).mid, alignSelf: "center" }}
     >
       {parts.map(({ s, i }) => (
-        <span key={i} style={{ flex: `0 0 ${(s * 100).toFixed(1)}%`, background: anchors[i]?.hue ?? RESIDUAL_HUE }} />
+        <span key={i} style={{ flex: `0 0 ${(s * 100).toFixed(1)}%`, background: anchorInks(anchors[i]?.hue ?? RESIDUAL_HUE).mid }} />
       ))}
     </span>
   );
@@ -230,14 +232,14 @@ function RailRow(props: { href: string; active: boolean; hue: string | null; nam
         ...(empty ? { opacity: DIM } : {}),
       }}
     >
-      {hue == null ? <HollowDot /> : <span aria-hidden style={{ width: 9, height: 9, borderRadius: 999, background: hue }} />}
+      {hue == null ? <HollowDot /> : <AnchorStar hue={hue} size={9} />}
       <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={name}>{name}</span>
       <span style={{ fontSize: FS[0], fontVariantNumeric: "tabular-nums" }}>{count}</span>
       {share == null ? (
         <span />
       ) : (
         <span aria-hidden style={{ display: "block", width: 60, height: 4, borderRadius: 2, background: "var(--border)", overflow: "hidden" }}>
-          <span style={{ display: "block", height: "100%", width: pct(share), background: hue ?? "var(--text)" }} />
+          <span style={{ display: "block", height: "100%", width: pct(share), background: hue ? anchorInks(hue).mid : "var(--text)" }} />
         </span>
       )}
     </Link>

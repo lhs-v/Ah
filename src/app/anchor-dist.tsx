@@ -13,6 +13,7 @@ import {
   type SectionView,
 } from "./anchor-sections";
 import { FS } from "@/app/home/home-scale";
+import { anchorStarStyle } from "@/app/anchor-star";
 
 // 앵커 분포 레일(2단계 2026-09-30 — /benchmarks·/authors·/institutions·/venues). 서버 컴포넌트, JS 없음.
 // 태스크·개념처럼 절로 나누지 않는다: 항목마다 앵커 분포(anchors/distribution — 엔티티 지도와 같은 규칙)와 주 앵커가 있고,
@@ -88,7 +89,9 @@ export function AnchorDot({ dominantKey, anchors, labelled }: { dominantKey: str
       aria-hidden={name == null ? true : undefined}
       title={name}
       data-dominant={dominantKey ?? undefined}
-      style={{ display: "inline-block", width: 9, height: 9, borderRadius: 999, background: hue, flex: "0 0 auto", alignSelf: "center" }}
+      style={dominantKey == null
+        ? { display: "inline-block", width: 9, height: 9, borderRadius: 999, background: hue, flex: "0 0 auto", alignSelf: "center" }
+        : { ...anchorStarStyle(hue, 9), alignSelf: "center" }}
     />
   );
 }

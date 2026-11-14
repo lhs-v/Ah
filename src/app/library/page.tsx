@@ -27,6 +27,8 @@ import QueueStateButtons from "../queue-state-buttons";
 import { withFrom } from "../nav-back";
 import { tFull } from "../terms";
 import { CONTENT_MAX_W, FS, FS_BADGE, PAGE_PAD } from "../home/home-scale";
+import { anchorInks } from "@/graph/light-color";
+import { AnchorStar } from "../anchor-star";
 
 // 앵커 묶음: 서재 칩·행 색은 앵커(요청당 로더 1회 — 소속은 저장하지 않고 읽기 시 계산). 어느 앵커에도 안 든 논문은 잔여(회색).
 
@@ -213,7 +215,7 @@ export default async function LibraryPage({
           <Link key={p.id} href={withFrom(`/papers/${p.id}`, selfPath)} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
             <article
               style={{
-                borderLeft: `2px solid ${rowArea.hue}`,
+                borderLeft: `2px solid ${anchorInks(rowArea.hue).mid}`,
                 borderBottom: "1px solid var(--border)",
                 padding: "0.55rem 0.8rem",
                 marginBottom: 0,
@@ -243,7 +245,7 @@ export default async function LibraryPage({
               </div>
               {/* ② 색점 + 레인명 + PaperMetaLine */}
               <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3, minWidth: 0 }}>
-                <span style={{ width: 7, height: 7, borderRadius: 999, background: rowArea.hue, flex: "0 0 auto" }} />
+                <AnchorStar hue={rowArea.hue} size={7} />
                 <span style={{ fontSize: FS[0], color: "var(--muted)", flex: "0 0 auto" }}>{rowArea.name}</span>
                 <span style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
                   <PaperMetaLine

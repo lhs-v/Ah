@@ -6,6 +6,7 @@
 import { cmpStr } from "@/lib/cmp";
 import type { InstitutionDetail } from "@/classify/lens-queries";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
+import { anchorInks } from "@/graph/light-color";
 import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 export function TrajectoryBars(props: { trajectory: InstitutionDetail["trajectory"]; areaMeta: InstitutionDetail["areaMeta"] }) {
@@ -39,7 +40,7 @@ export function TrajectoryBars(props: { trajectory: InstitutionDetail["trajector
             <span style={{ flex: 1, minWidth: 0 }}>
               <span style={{ display: "flex", width: `${(total / max) * 100}%`, height: 12, borderRadius: 3, overflow: "hidden" }}>
                 {cells.map((c) => (
-                  <span key={c.area} title={`${nameOf(c.area)} ${c.count}편`} style={{ flex: c.count, background: hueOf(c.area) }} />
+                  <span key={c.area} title={`${nameOf(c.area)} ${c.count}편`} style={{ flex: c.count, background: anchorInks(hueOf(c.area)).mid }} />
                 ))}
               </span>
             </span>

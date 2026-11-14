@@ -10,6 +10,7 @@ import { TaskListBody } from "@/app/tasks/task-list-body";
 import type { TaskTreeArea, TaskTreeItem } from "@/classify/lens-queries";
 import type { SectionView } from "@/app/anchor-sections";
 import { ANCHOR_HUES, RESIDUAL_ANCHOR } from "@/anchors/palette";
+import { anchorStarStyle } from "@/app/anchor-star";
 import { SECTION_ROW_LIMIT } from "@/anchors/vocab";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
@@ -49,7 +50,7 @@ describe("TaskListBody", () => {
   it("절 머리(sticky·색점·이름·'태스크 N · M편') → 태스크 행(이름·편수·대표작) · 잔여 절은 꼬리", () => {
     const html = bodyOf(render(tree));
     expect(html).toContain("position:sticky");
-    expect(html).toContain(`background:${ANCHOR_HUES[0]}`);
+    expect(html).toContain(`background:${anchorStarStyle(ANCHOR_HUES[0], 9).background}`); // 색점 = 작은 별(11-14 지도 별빛 통일)
     expect(html).toContain("태스크 3 · 6편");
     expect(html).toContain('href="/tasks/old-big"');
     expect(html).toContain("Big Paper");

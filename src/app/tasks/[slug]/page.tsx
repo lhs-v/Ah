@@ -18,6 +18,7 @@ import { anchorSectionLink } from "@/app/anchor-sections";
 import { VisitBeacon } from "@/app/visit-beacon";
 // 깊이 읽기 화면(2026-10-07 통일 2묶음): 틀 864·글 열 640은 home-scale 정본(옛 860·760·"1rem").
 import { FS, FS_BADGE, PAGE_PAD, READ_FRAME_W, READ_MEASURE_W } from "@/app/home/home-scale";
+import { AnchorStar } from "@/app/anchor-star";
 
 // 분야 렌즈 상세 /tasks/[slug] (E-3 §4): 설명(마크다운·태스크 링크 재작성) · 내 논문 목록 ·
 // 대표 자원 · "지도에서 이 섹터"(/graph?task=) · 수집 후보(CollectButton 재사용).
@@ -68,7 +69,7 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
       {/* 제목 + 앵커 표지(이 태스크가 앵커 자신일 때만 — 소속은 논문 단위) + 편수 */}
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         {detail.area && (
-          <span aria-hidden style={{ width: 10, height: 10, borderRadius: 999, background: detail.area.hue, flex: "0 0 auto" }} />
+          <AnchorStar hue={detail.area.hue} size={10} />
         )}
         <h1 style={{ margin: 0, fontSize: FS[1] }}>{detail.name}</h1>
         {/* 절이 비면(트리에 그 절이 없다) 링크 대신 문구만 — 빈 필터 화면으로 보내지 않는다.

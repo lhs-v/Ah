@@ -19,8 +19,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import SpotlightCard, { CONTEXT_LABEL, CONTINUE_LABEL, WHY_LABEL, type SpotlightCardProps } from "@/app/home/spotlight-card";
 import { RESIDUAL_HUE } from "@/anchors/palette";
+import { anchorInks } from "@/graph/light-color";
+import { anchorStarStyle } from "@/app/anchor-star";
 import { KIND_META } from "@/spotlight/kinds";
-import { FS, FS_BADGE, PROSE_LINE_H, SPOTLIGHT_H } from "@/app/home/home-scale";
+import { DOT_D, FS, FS_BADGE, PROSE_LINE_H, SPOTLIGHT_H } from "@/app/home/home-scale";
 import { cardView, VIEW_NOW } from "../helpers/spotlight-views";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
@@ -183,7 +185,7 @@ describe("SpotlightCard — 머리말 · 변화 값 · 막대", () => {
 
   it("왼쪽 3px 막대 = 앵커 색 · 상자 높이 고정 352(home-scale SPOTLIGHT_H — 내용에 따라 왔다 갔다 하지 않는다) · 넘침은 내용 영역에서 자른다", () => {
     const html = render();
-    expect(html).toContain("border-left:3px solid #5ecb8a");
+    expect(html).toContain(`border-left:3px solid ${anchorInks("#5ecb8a").mid}`); // 앵커 띠 = 중간 색(11-14 지도 별빛 통일)
     expect(SPOTLIGHT_H).toBe(352);
     expect(html).toContain(`height:${SPOTLIGHT_H}px`);
     expect(html).toMatch(/aria-live="off" style="[^"]*overflow:hidden/);
@@ -293,13 +295,13 @@ describe("SpotlightCard — 머리말 · 변화 값 · 막대", () => {
 describe("SpotlightCard — 메타 줄(R37·R40)", () => {
   it("앵커가 있으면 점(앵커 색) + 이름 · 근거 조각", () => {
     const meta = metaOf(render());
-    expect(meta).toContain("background:#5ecb8a");
+    expect(meta).toContain(`background:${anchorStarStyle("#5ecb8a", DOT_D).background}`); // 점 = 작은 별
     expect(meta).toContain("Reinforcement Learning · 서재 7편이 인용");
   });
 
   it("앵커가 없으면 막대는 잔여 회색, 메타 줄엔 근거 조각만 — 점·이름·'잔여' 낱말 없음", () => {
     const html = render({ card: cardView({ anchor: null }) });
-    expect(html).toContain(`border-left:3px solid ${RESIDUAL_HUE}`);
+    expect(html).toContain(`border-left:3px solid ${anchorInks(RESIDUAL_HUE).mid}`);
     expect(html).not.toContain("Reinforcement Learning");
     expect(html).not.toContain("잔여");
     const meta = metaOf(html);
