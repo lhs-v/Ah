@@ -2,11 +2,12 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { authors, entityRevisions, entitySections, institutionAliases, institutions, paperAuthors, papers } from "@/db/schema";
+import { INSTITUTION_ALIAS_LAYERS, authors, entityRevisions, entitySections, institutionAliases, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
 import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
 import { buildInstitutionPrompt, INSTITUTION_LIST_CAP, INSTITUTION_PROFILE_VERSION, rawOccurrences } from "@/verify/institution/prompt";
 import { selectInstitutionTargets } from "@/verify/institution/select";
-import { seedAffiliatedPaper, seedLibraryInstitution, seedPendingRaw } from "./institution-fixture";
+import { seedAffiliatedPaper, seedLibraryInstitution, seedPaper, seedPendingRaw } from "./institution-fixture";
+import { printed, seedPrintedFailed, seedPrintedRead } from "../institutions/printed-fixture";
 import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
 
 let db: TestDb;
@@ -39,6 +40,28 @@ describe("buildInstitutionPrompt — promote", () => {
     for (const s of ["existing", "new", "skip", "공식 영문 표기", "실재·상위 관계 확인", '"decisions"', '"action": "existing|new|skip"', "기존 기관 3곳"]) expect(p).toContain(s);
     expect(p).not.toContain("…외");
   });
+  it("층 범례(§15.1·§15.2) — 원장 층 전부의 뜻을 raw 목록 앞에 싣는다(줄의 '층 paper_byline'이 설명 없이 서지 않게)", async () => {
+    await seedPendingRaw(db, "Qwen Team", { layer: "paper_byline" });
+    const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "promote"));
+    expect(p).toContain("층 = 그 표기가 처음 발견된 곳 · 논문 = 그 표기가 나온 서재 논문 수 · 저자 = 현 소속이 그 표기인 저자 수");
+    for (const layer of INSTITUTION_ALIAS_LAYERS) expect(p, layer).toMatch(new RegExp(`^- ${layer}: \\S`, "m")); // 층이 늘면 범례도 는다(Record)
+    expect(p).toContain("- author_affiliation: 논문 첫 쪽에 그 저자의 소속으로 적힌 이름");
+    expect(p).toContain("- paper_byline: 첫 쪽에 저자 표시 없이 적힌 팀·조직 바이라인, 또는 서재 저자 목록 밖 사람의 소속");
+    expect(p).toContain("- paper_org: 서재가 논문 단위로 적어 둔 기관 값");
+    expect(p).toContain("- current_affiliation: 저자 검증(LLM)이 확인한 그 저자의 현 소속");
+    expect(p.indexOf("- paper_byline: ")).toBeLessThan(p.indexOf('[1] "Qwen Team" · 층 paper_byline')); // 범례가 목록보다 먼저
+  });
+  it("팀 바이라인 규칙(§15.4) — 팀 기관 + 모기업 parent(qwen-team 상위 alibaba) · 회사 이름은 그 회사 · skip 아님", async () => {
+    await seedPendingRaw(db, "Kimi Team", { layer: "paper_byline" });
+    const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "promote"));
+    for (const s of [
+      "팀 바이라인(\"X Team\"·\"Qwen\"·\"Kimi\"·\"Llama Core Team\"", "회사 안의 팀이다", "그 팀 이름의 기관이 기존 목록에 있으면 existing",
+      "name은 **적힌 팀 이름 그대로**", "parent는 그 회사의 기존 slug(회사가 목록에 없으면 null)", "qwen-team(Qwen Team, 상위 alibaba)",
+      "회사 이름 자체가 적힌 바이라인(\"DeepSeek-AI\")은 그 회사다", "팀 바이라인은 skip이 아니다",
+    ]) expect(p).toContain(s);
+    expect(p).toContain('"name": "new일 때 기관의 공식 영문 표기(팀 바이라인은 적힌 팀 이름)"'); // 스키마 설명도 같은 말
+    expect(p).toContain('"parent": "new일 때 상위 조직의 기존 slug 또는 null"'); // 팀의 모기업은 parent 칸(parse.ts — 미지 slug는 apply가 null 강등)
+  });
   it("rawOccurrences — affiliations 배열 항목 전부(겸직 둘째 소속 raw도 편수에 든다 · 같은 논문은 1편 · btrim)", async () => {
     const { paperId } = await seedAffiliatedPaper(db, "p1", "Google Brain");
     const other = await db.insert(authors).values({ name: "Dual", slug: "dual" }).returning();
@@ -48,6 +71,20 @@ describe("buildInstitutionPrompt — promote", () => {
     const dual = await seedAffiliatedPaper(db, "p2", "Stanford");
     await db.update(paperAuthors).set({ affiliations: ["Stanford", "MIT"] }).where(eq(paperAuthors.paperId, dual.paperId));
     expect((await rawOccurrences(db, ["MIT"])).get("MIT")).toEqual({ papers: 2, authors: 0 }); // 둘째 소속 raw
+  });
+  it("rawOccurrences — 첫 쪽 바이라인(§15.2)도 편수에 든다(논문당 1회 · trim 키) · now_at·위치 있는 이름·실패 기록은 세지 않는다", async () => {
+    await seedPendingRaw(db, "Qwen Team", { layer: "paper_byline" });
+    const team = await seedPaper(db, { title: "team report", date: "2024-01-01" });
+    await seedPrintedRead(db, team, [printed(" Qwen Team ", [], "team"), printed("Qwen Team")]); // 같은 논문 두 줄 → 1편
+    const other = await seedPaper(db, { title: "other report", date: "2024-02-01" });
+    await seedPrintedRead(db, other, [printed("Qwen Team", [], "team")]);
+    const skipped = await seedPaper(db, { title: "skipped", date: "2024-03-01" });
+    await seedPrintedRead(db, skipped, [printed("Qwen Team", [], "now_at"), printed("Qwen Team", [0])]);
+    await seedPrintedFailed(db, await seedPaper(db, { title: "unread", date: "2024-04-01" }));
+    await seedAffiliatedPaper(db, "p-aff", "Qwen Team"); // 저자 층 +1(SQL 집계와 더한다)
+    expect((await rawOccurrences(db, ["Qwen Team"])).get("Qwen Team")).toEqual({ papers: 3, authors: 0 });
+    const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "promote"));
+    expect(p).toContain('"Qwen Team" · 층 paper_byline · 논문 3편 · 저자 0명');
   });
 
   it("기존 기관 목록은 INSTITUTION_LIST_CAP(200) 뒤 잘라 '…외 N'", async () => {
@@ -76,6 +113,18 @@ describe("buildInstitutionPrompt — initial/refresh", () => {
     expect(p).toContain('"kind": "homepage|research|github"');
     for (const s of ["공개 정보 범위", "추측 URL 금지", "출처 유형", "한국어", "영어 고유명사"]) expect(p).toContain(s);
     expect(p).not.toContain('"changes"');
+  });
+  it("서재 논문 줄 — via paper_byline·paper_org 링크는 저자 수(0명) 대신 원천을 적는다(§15.2 — 첫 쪽 바이라인 · 논문 단위 기관)", async () => {
+    const a = await seedLibraryInstitution(db, "qwen-team", { name: "Qwen Team", papers: 3 });
+    await db.update(paperInstitutions).set({ via: "paper_byline", authorCount: 0 }).where(eq(paperInstitutions.paperId, a.paperIds[0]));
+    await db.update(paperInstitutions).set({ via: "paper_org", authorCount: 0 }).where(eq(paperInstitutions.paperId, a.paperIds[1]));
+    const [byline] = await db.select({ title: papers.title }).from(papers).where(eq(papers.id, a.paperIds[0]));
+    const [org] = await db.select({ title: papers.title }).from(papers).where(eq(papers.id, a.paperIds[1]));
+    const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "initial"));
+    expect(p).toMatch(new RegExp(`${byline.title}[^\\n]* · 첫 쪽 바이라인\\(저자 표시 없음\\)`));
+    expect(p).toMatch(new RegExp(`${org.title}[^\\n]* · 논문 단위 기관\\(서재 기록\\)`));
+    expect(p).not.toContain("소속 저자 0명");
+    expect(p).toContain("소속 저자 1명"); // 나머지 한 편(author_affiliation)은 그대로
   });
   it("refresh: '마지막 갱신 이후' 문단(formatInstitutionDiff 재사용) · 최신 llm 행 대비 서재 신규 논문 · 이전 절 본문·작성일 · changes 스키마", async () => {
     const a = await seedLibraryInstitution(db, "meta", { name: "Meta AI", papers: 3, over: { profileCheckedAt: t("2026-09-01T00:00:00Z"), profileRefreshRequestedAt: t("2026-09-05T00:00:00Z") } });

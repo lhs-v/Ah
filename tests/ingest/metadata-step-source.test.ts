@@ -10,7 +10,7 @@ import { describe, it, expect, vi } from "vitest";
 import os from "node:os";
 import { eq } from "drizzle-orm";
 import { createTestDb, seedMinimalNote } from "../helpers/db";
-import { papers, paperAuthors, paperEvents, paperNotes } from "@/db/schema";
+import { authors, papers, paperAuthors, paperEvents, paperNotes } from "@/db/schema";
 import { makeSteps } from "@/ingest/steps";
 import type { ResolvedMeta } from "@/ingest/resolve";
 import type { PaperMeta } from "@/ingest/semantic-scholar";
@@ -49,19 +49,28 @@ describe("metadata 스텝 — meta_source 3경로 기록(§4.B)", () => {
     expect(after.metaConfirmedAt).toBeNull();
   });
 
-  it("paper_authors에 affiliation(첫 항목)과 affiliations(전체 목록)를 함께 쓴다(기관 후속 ⑤)", async () => {
+  it("S2 소속 문자열은 paper_authors에 쓰지 않고 빈 authors.s2_affiliations에만 채운다(기관 스펙 §15.1 — 그 칸은 첫 쪽 소속) · 이름만 온 S2 항목은 채우지 않는다", async () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ firstPage: "x", pdfPath: "/x.pdf" }).returning();
     const meta: PaperMeta = {
       ...META,
-      authors: [{ name: "Ashish Vaswani", affiliation: "Google Brain", affiliations: ["Google Brain", "University of Toronto"], authorId: null }],
+      authors: [
+        { name: "Ashish Vaswani", affiliation: "Google Brain", affiliations: ["Google Brain", "University of Toronto"], authorId: "1741101" },
+        { name: "Noam Shazeer", affiliation: "Google", affiliations: ["Google"], authorId: null }, // 저자 id 없이 이름만 — 대조 키가 없다
+      ],
     };
     await resolving(meta, "arxiv_id").metadata(db, p.id);
     const rows = await db
       .select({ affiliation: paperAuthors.affiliation, affiliations: paperAuthors.affiliations })
       .from(paperAuthors)
-      .where(eq(paperAuthors.paperId, p.id));
-    expect(rows).toEqual([{ affiliation: "Google Brain", affiliations: ["Google Brain", "University of Toronto"] }]);
+      .where(eq(paperAuthors.paperId, p.id))
+      .orderBy(paperAuthors.position);
+    expect(rows).toEqual([{ affiliation: null, affiliations: [] }, { affiliation: null, affiliations: [] }]);
+    const s2 = await db.select({ name: authors.name, s2: authors.s2Affiliations }).from(authors).orderBy(authors.name);
+    expect(s2).toEqual([
+      { name: "Ashish Vaswani", s2: ["Google Brain", "University of Toronto"] },
+      { name: "Noam Shazeer", s2: [] },
+    ]);
   });
 
   it("title_match 경로: meta_source='title_match'·미확인(확인 카드 대상)", async () => {
@@ -347,10 +356,18 @@ describe("metadata 스텝 — override 래치(결정 A)", () => {
     expect(notes[0].sourceHash).toBe(`h-${p.id}`);
   });
 
-  it("재해소는 파생 표를 전량 교체한다 — 이전 저자가 남지 않는다(steps.ts:146 규약)", async () => {
+  it("재해소는 파생 표를 전량 교체한다 — 이전 저자가 남지 않고 첫 쪽 읽기 원본이 비워진다(steps.ts metadata · paper-authors.ts)", async () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ firstPage: "x", pdfPath: "/x.pdf" }).returning();
     await resolving(META, "title_match").metadata(db, p.id);
+    // 잘못 붙은 논문의 저자 목록으로 첫 쪽이 이미 읽혀 있었다(소속 읽기 잡 — 기관 스펙 §15.3).
+    await db.update(paperAuthors).set({ affiliation: "Google Brain", affiliations: ["Google Brain"] }).where(eq(paperAuthors.paperId, p.id));
+    await db.update(papers).set({
+      printedAffiliations: {
+        v: 1, status: "read", source: "llm", readAt: "2026-11-15T00:00:00.000Z", model: null, hasInfo: true, authorListMatches: false,
+        unassigned: [], institutions: [{ name: "Google", unit: null, printed: "Google Brain", kind: "affiliation", authorPositions: [0] }],
+      },
+    }).where(eq(papers.id, p.id));
 
     const other: PaperMeta = {
       ...META, s2Id: "s2-other", title: "정답 논문", arxivId: "2401.00001",
@@ -359,10 +376,13 @@ describe("metadata 스텝 — override 래치(결정 A)", () => {
     await resolving(other, "manual").metadata(db, p.id);
 
     const rows = await db
-      .select({ affiliation: paperAuthors.affiliation })
+      .select({ name: authors.name, affiliation: paperAuthors.affiliation })
       .from(paperAuthors)
+      .innerJoin(authors, eq(authors.id, paperAuthors.authorId))
       .where(eq(paperAuthors.paperId, p.id));
-    expect(rows).toHaveLength(1);
-    expect(rows[0].affiliation).toBeNull(); // 구 "Google Brain" 행이 남지 않았다
+    expect(rows).toEqual([{ name: "Other Author", affiliation: null }]); // 구 Vaswani·"Google Brain" 행이 남지 않았다
+    // 위치 0의 저자가 바뀌었다 — 원본의 위치가 더는 맞지 않아 비운다(읽기 잡이 새 목록으로 다시 읽는다).
+    const [after] = await db.select({ v: papers.printedAffiliations }).from(papers).where(eq(papers.id, p.id));
+    expect(after.v).toBeNull();
   });
 });

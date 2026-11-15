@@ -1,9 +1,13 @@
 /**
- * 기관 파생 재구축(기관 스펙 §3.4·§7) — paper_institutions의 **유일한 원천**. 별칭이 바뀌는 모든 경로
- * (applySeedAliases·승격 apply·재지정·되돌리기·s2 잡 재수확 뒤)가 같은 트랜잭션에서 통째로 다시 만든다.
- * 증분 갱신 없음. 결정론(같은 aliases·paper_authors.affiliations·papers.org → 같은 행 집합·같은 INSERT 순서).
- * 저자 층은 paper_authors.affiliations **배열 전부**를 돈다(기관 후속 ⑤ — 겸직 저자는 두 기관에 각 +1, 같은 저자의
- * 같은 기관은 표기가 여럿이어도 1회). affiliation 컬럼은 읽지 않는다(0055 백필로 [affiliation]과 동치).
+ * 기관 파생 재구축(기관 스펙 §3.4·§7·§15.2) — paper_institutions의 **유일한 원천**. 별칭이 바뀌는 모든 경로
+ * (applySeedAliases — 소속 읽기 잡·s2 잡 회차 뒤 · 승격 apply·재지정·되돌리기)가 같은 트랜잭션에서 통째로 다시 만든다.
+ * 증분 갱신 없음. 결정론(같은 aliases·paper_authors.affiliations·papers.printed_affiliations·papers.org → 같은 행 집합·같은 INSERT 순서).
+ * 원천은 **논문에 적힌 소속** 하나다(§15 — S2 저자 프로필 문자열은 날짜가 없어 링크 원천이 아니다. authors.s2_affiliations는 읽지 않는다):
+ *   ① 저자별 — paper_authors.affiliations **배열 전부**(그 논문 첫 쪽에 그 저자로 적힌 소속, §15.1). 겸직 저자는 두 기관에 각 +1,
+ *      같은 저자의 같은 기관은 표기가 여럿이어도 1회(기관 후속 ⑤). affiliation 컬럼은 읽지 않는다(배열의 첫 항목일 뿐).
+ *   ② 바이라인 — papers.printed_affiliations에서 저자 위치 없이 적힌 논문 당시 기관(팀 바이라인·목록 밖 저자의 소속 —
+ *      printed-shape bylineNames) → via paper_byline, author_count 0. ①에 이미 있는 기관은 건너뛴다(저자 수가 있는 행이 남는다).
+ *   ③ papers.org — 그 논문에 ①②가 **하나도 없을 때만**(모기업 수준 값이 세밀한 값을 덮지 않게).
  * 재구축은 aliases를 **읽기만** 한다 — 사용자·LLM 결정은 aliases에만 산다(§12 위험 3).
  *
  * 키 규칙: institution_aliases.raw는 전처리 **전** 원문을 trim만 한 값(§3.2) — 원천 문자열과의 조인도
@@ -14,6 +18,7 @@ import { isNotNull, sql } from "drizzle-orm";
 import { institutionAliases, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { cmpStr } from "@/lib/cmp";
+import { bylineNames, readOf } from "./printed-shape";
 
 export type InstitutionRow = Pick<typeof institutions.$inferSelect, "id" | "slug" | "name" | "parentId" | "mergedIntoId">;
 
@@ -76,6 +81,10 @@ export async function rebuildPaperInstitutions(db: Db): Promise<{ links: number 
     .select({ paperId: paperAuthors.paperId, affiliations: paperAuthors.affiliations })
     .from(paperAuthors)
     .where(sql`jsonb_array_length(${paperAuthors.affiliations}) > 0`);
+  const printedRows = await db
+    .select({ id: papers.id, printed: papers.printedAffiliations })
+    .from(papers)
+    .where(isNotNull(papers.printedAffiliations));
   const orgRows = await db
     .select({ id: papers.id, org: papers.org })
     .from(papers)
@@ -99,14 +108,31 @@ export async function rebuildPaperInstitutions(db: Db): Promise<{ links: number 
   for (const [paperId, m] of byPaper) {
     for (const [institutionId, authorCount] of m) rows.push({ paperId, institutionId, via: "author_affiliation", authorCount });
   }
-  // ② papers.org는 그 논문에 author_affiliation 링크가 **하나도 없을 때만**(모기업 수준 값이 세밀한 값을 덮지 않게)
+  // ② 바이라인(§15.2) — 읽은 결과(readOf — null·실패 기록은 건너뛴다)의 저자 위치 없는 논문 당시 이름만(bylineNames).
+  //    ①에 있는 기관은 건너뛰고, 두 이름이 한 기관으로 접혀도 그 논문에 1행(via paper_byline · author_count 0).
+  const bylineByPaper = new Map<string, Set<string>>();
+  for (const p of printedRows) {
+    const read = readOf(p.printed);
+    if (!read) continue;
+    const authored = byPaper.get(p.id);
+    for (const name of bylineNames(read)) {
+      const instId = aliasMap.get(aliasKey(name));
+      if (!instId || authored?.has(instId)) continue;
+      let s = bylineByPaper.get(p.id);
+      if (!s) { s = new Set(); bylineByPaper.set(p.id, s); }
+      if (s.has(instId)) continue;
+      s.add(instId);
+      rows.push({ paperId: p.id, institutionId: instId, via: "paper_byline", authorCount: 0 });
+    }
+  }
+  // ③ papers.org는 그 논문에 ①② 링크가 **하나도 없을 때만**(모기업 수준 값이 세밀한 값을 덮지 않게)
   for (const p of orgRows) {
-    if (byPaper.has(p.id)) continue;
+    if (byPaper.has(p.id) || bylineByPaper.has(p.id)) continue;
     const instId = aliasMap.get(aliasKey(p.org!));
     if (!instId) continue;
     rows.push({ paperId: p.id, institutionId: instId, via: "paper_org", authorCount: 0 });
   }
-  // ③ INSERT 순서 고정(결정론 핀 — Map 순회 순서는 원천 행 순서에 묶여 있어 정렬로 끊는다)
+  // ④ INSERT 순서 고정(결정론 핀 — Map 순회 순서는 원천 행 순서에 묶여 있어 정렬로 끊는다)
   rows.sort((a, b) => cmpStr(a.paperId, b.paperId) || cmpStr(a.institutionId, b.institutionId));
 
   await db.transaction(async (tx) => {

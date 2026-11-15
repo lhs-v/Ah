@@ -1,11 +1,13 @@
 import { sql, eq, asc, inArray } from "drizzle-orm";
-import { papers, edges, paperReception, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods, repoStats, venues, authors, paperAuthors, paperCitationHistory, repoStarHistory } from "@/db/schema";
+import { papers, edges, paperReception, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods, repoStats, venues, authors, paperAuthors, paperCitationHistory, repoStarHistory, paperInstitutions } from "@/db/schema";
 import { citationVelocityOf, starVelocityOf, type CitationObservation, type StarObservation } from "./citation-velocity";
 import type { Db } from "@/db/client";
 import { nodeAlias } from "./node-alias";
 import { CONFIRMED_CITATION_STATUSES } from "@/citations/tier";
-// 기관 스펙 §7: 소속 표기 정규화는 별칭 원장(institution_aliases) 한 벌 — 구 normalizeOrg(부분 문자열 사슬)는 흡수·삭제.
-import { aliasDisplayName, loadAliasMap, loadInstitutionsById } from "@/institutions/rebuild";
+// 기관 스펙 §15: 노드의 기관은 서재·팔레트·논문 머리와 같은 한 규칙(institutions/display.ts — paper_institutions를 상위로 접은 이름).
+//   구 normalizeOrg(부분 문자열 사슬)와 CWC organizations·papers.org 추출 사슬은 지웠다(papers.org는 링크 없는 논문의 폴백으로만 남는다).
+import { loadAliasMap, loadInstitutionsById } from "@/institutions/rebuild";
+import { orgSearchLine, paperOrgsOf } from "@/institutions/display";
 // 앵커 묶음(스펙 §3): 노드의 색·상위 그룹은 앵커 소속이 든다 — loadPaperAnchors를 요청당 1회(A7 저장 없음).
 //   잔여(문턱 미달·임베딩 없음)·스텁 = id/slug/name null + RESIDUAL_ANCHOR.hue. 통계 도넛(map-stats)도 같은 로더를 읽는다(G-1).
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
@@ -33,6 +35,8 @@ export type G2Node = {
   isMilestone: boolean;
   degree: number;
   reception: number;
+  // 접기 전 기관 이름 한 줄("Google DeepMind, Stanford University" — display.ts orgSearchLine). 표시가 아니라 검색 재료다:
+  //   지도 검색(matchNodes)이 orgs(접은 이름)와 함께 읽어 하위 조직 이름으로도 찾는다. 없으면 null.
   org: string | null;
   createdAtMs: number; // 신생 글로우(lastVisit 대비) 판정용
   citationCount: number | null; // §2.1 실제 인용수(S2). null=미수확. nodeRadiusByCitations 소비.
@@ -44,7 +48,7 @@ export type G2Node = {
   citationVelocity: number | null;  // 인용 속도(주당) — paper_citation_history 실측만(두 점·6일 이상·최근 28일 창, citation-velocity.ts) · 별 혜성 판정
   starVelocity: number | null;      // 공식 레포 스타 속도(주당) — repo_star_history 실측만(같은 규칙, 사라진 레포 제외) · 위성 꼬리 판정
   isStub: boolean;                  // 스텁(미보유) 노드 여부
-  orgs: string[];                   // 정규화된 소속 기관 목록 (orgs 폴백 체인)
+  orgs: string[];                   // 이 논문의 기관 — 한 줄 표시 이름(상위로 접고 중복 제거 · display.ts, 기관 스펙 §15). 카드 메타 = orgs[0]
   firstAuthorName: string | null; // 제1저자명(paperAuthors.position=0) — 카드 메타 줄
   authorCount: number;            // 총 저자 수
   repoKeys: string[];               // "owner/name" 상위 3 (스타순)
@@ -108,6 +112,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     paperAuthorRows,
     citationHistoryRows,
     starHistoryRows,
+    institutionLinkRows,
   ] = await Promise.all([
     db
       .select({
@@ -116,11 +121,10 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         fields: papers.fields,
         publicationDate: papers.publicationDate,
         isMilestone: papers.isMilestone,
-        org: papers.org,
+        org: papers.org, // 기관 링크가 없는 논문의 폴백 재료(display.ts) — 노드에 그대로 싣지 않는다
         createdAt: papers.createdAt,
         citationCount: papers.citationCount,
         influentialCitationCount: papers.influentialCitationCount,
-        organizations: papers.organizations,
         arxivId: papers.arxivId,
         s2Id: papers.s2Id,
         cwcSuccessors: papers.cwcSuccessors,
@@ -183,10 +187,15 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       .from(paperCitationHistory),
     db.select({ repoKey: repoStarHistory.repoKey, observedAt: repoStarHistory.observedAt, stars: repoStarHistory.stars })
       .from(repoStarHistory),
+    // 기관 링크(기관 스펙 §15 — 재구축 파생, 첫 쪽 소속이 원천) — 노드 orgs·org의 재료(display.ts).
+    db.select({ paperId: paperInstitutions.paperId, institutionId: paperInstitutions.institutionId, via: paperInstitutions.via, authorCount: paperInstitutions.authorCount })
+      .from(paperInstitutions),
   ]);
-  // 기관 별칭 원장(§7 normalizeOrg 흡수) — orgs 표시는 지금처럼 모기업 이름(상위 있으면 상위 name).
+  // 기관 이름(기관 스펙 §15) — 서재·팔레트·논문 머리와 같은 한 규칙(display.ts): 링크를 상위(모기업) 이름으로 접어 orgs,
+  //   접기 전 이름은 검색용 org 한 줄. 링크가 없는 논문만 papers.org를 같은 접기로(원장에 없으면 원문 trim).
   const institutionsById = await loadInstitutionsById(db);
   const aliasMap = await loadAliasMap(db, institutionsById);
+  const orgsByPaper = paperOrgsOf(paperRows, institutionLinkRows, { insts: institutionsById, aliasMap });
   const anchorView = await loadPaperAnchors(db); // 앵커 소속 — 요청당 1회(Global Constraints — 파생 사본 금지)
   // 속도 재료(혜성 2묶음): 논문별 인용 관측 · 레포별 스타 관측(실측만 — citation-velocity.ts). 사라진 레포(gone_at)는 속도 계산에서 뺀다
   //   (지난 속도가 남으면 지도가 아직 크는 레포로 읽는다 — github.ts가 starsPerHour를 비우는 것과 같은 이유).
@@ -308,30 +317,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     if (pa.position === 0) e.first = pa.name;
   }
 
-  // orgs 폴백 체인 헬퍼
-  // ① papers.organizations가 비지 않으면 이름 필드 추출(실측 2026-09-17: 전부 비어 있음 — 방어 유지)
-  // ② 비면 papers.org(CWC 논문 단위 — 모기업 수준)
-  //    표기 정규화는 기관 별칭 원장 한 벌(aliasDisplayName — 기관 스펙 §7): 접힌 표기는 상위(모기업) name,
-  //    원장에 없으면 raw trim. 구 normalizeOrg(부분 문자열 사슬 — "meta" 함정)는 삭제됐다.
-  const display = (raw: string) => aliasDisplayName(aliasMap, institutionsById, raw);
-  function extractOrgs(p: { organizations: unknown; org: string | null }): string[] {
-    const orgsRaw = p.organizations;
-    if (Array.isArray(orgsRaw) && orgsRaw.length > 0) {
-      // organizations가 있으면 name 필드 추출 (방어: name ?? title ?? String(항목))
-      return orgsRaw
-        .map((item: unknown) => {
-          if (item && typeof item === "object") {
-            const o = item as Record<string, unknown>;
-            return display((o.name ?? o.title ?? String(item)) as string);
-          }
-          return display(String(item));
-        })
-        .filter((s) => s.length > 0);
-    }
-    // ② 폴백: 기존 org 필드
-    if (p.org) return [display(p.org)].filter((s) => s.length > 0);
-    return [];
-  }
+  // (구 orgs 폴백 체인 — CWC papers.organizations → papers.org — 은 기관 스펙 §15에서 지웠다. 11-15 실DB 177편이 CWC 기관을 보여
+  //  논문 페이지·서재와 다른 기관이 지도에 떴다. 이제 위 orgsByPaper 한 벌.)
 
   const nodes: G2Node[] = [
     ...paperRows.map((p) => {
@@ -365,7 +352,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         isMilestone: p.isMilestone,
         degree: degreeMap.get(p.id) ?? 0,
         reception: receptionMap.get(p.id) ?? 0,
-        org: p.org,
+        org: orgSearchLine(orgsByPaper.get(p.id)),
         createdAtMs: p.createdAt.getTime(),
         citationCount: p.citationCount ?? null,
         influentialCitationCount: p.influentialCitationCount ?? null,
@@ -375,7 +362,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         citationVelocity,
         starVelocity,
         isStub: false,
-        orgs: extractOrgs(p),
+        orgs: orgsByPaper.get(p.id)?.names ?? [],
         firstAuthorName: authorsByPaper.get(p.id)?.first ?? null,
         authorCount: authorsByPaper.get(p.id)?.count ?? 0,
         repoKeys: repos

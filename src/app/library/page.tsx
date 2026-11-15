@@ -14,6 +14,7 @@ import {
 import { venueLabel, metaSourceBadge } from "../display-helpers";
 import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants";
 import { loadPaperAnchors } from "@/anchors/load";
+import { loadPaperOrgs, orgLine } from "@/institutions/display";
 import { libraryAnchors } from "../library-anchors";
 import { ANCHOR_PARAM, readAnchorParam } from "../anchor-param";
 import { UploadAtHomeHint } from "./upload-hint";
@@ -84,10 +85,13 @@ export default async function LibraryPage({
   const venueFilterRow = venueParam && venueParam !== NONE_SLUG ? venueRows.find((v) => v.slug === venueParam) ?? null : null;
   // 목록엔 1저자 + 인원수만 필요 — 전체 저자 로드는 대작(Gemini 1,343명)에서 렌더가 폭주한다
   const firstAuthors = await db
-    .select({ paperId: paperAuthors.paperId, name: authors.name, affiliation: paperAuthors.affiliation })
+    .select({ paperId: paperAuthors.paperId, name: authors.name })
     .from(paperAuthors)
     .innerJoin(authors, eq(paperAuthors.authorId, authors.id))
     .where(eq(paperAuthors.position, 0));
+  // 행 메타의 기관 = 지도·팔레트·논문 머리와 같은 한 규칙(institutions/display.ts — paper_institutions를 상위로 접은 첫 이름,
+  //   기관 스펙 §15). 로더 1회(행마다 쿼리 금지). 구 "papers.org → 1저자 소속" 사슬은 지웠다.
+  const orgsOf = await loadPaperOrgs(db);
   const authorCounts = await db
     .select({ paperId: paperAuthors.paperId, n: count() })
     .from(paperAuthors)
@@ -199,7 +203,7 @@ export default async function LibraryPage({
         const nAuthors = countOf.get(p.id) ?? 0;
         const nHighlights = highlightOf.get(p.id) ?? 0;
         const rowArea = anchorLib.labelOf(p.id);
-        const org = p.org ?? fa?.affiliation ?? null;
+        const org = orgLine(orgsOf.get(p.id));
         const badge = STATUS_BADGE[p.status];
         const year = p.publicationDate?.slice(0, 7) ?? null;
         const summary = p.tldr ?? p.abstract ?? null;

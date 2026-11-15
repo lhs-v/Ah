@@ -26,6 +26,7 @@ import type { HarvestReport } from "@/ingest/harvest";
 import type { CwcHarvestReport } from "@/ingest/harvest-cwc";
 import type { ConfReport } from "@/ingest/conferences";
 import type { SpotlightRunSummary } from "@/spotlight/run";
+import type { AffiliationsCounters } from "@/jobs/runners/affiliations";
 
 const lead = (job: JobId, n: number) => `${JOB_META[job].unit} ${n}`;
 
@@ -76,6 +77,27 @@ describe("summarizeRun — 잡별 라벨 표", () => {
     // 근거 URL 재시도 — 실패 칸이 아니라 "다시 볼 것"(검증 수에 든다)
     expect(summarizeRun("verify.venue", { doneV: 1, vVenueRetry: 1 } satisfies Partial<PassVTally>, 1)).toBe(`${lead("verify.venue", 1)} · 검증 1 · 다시 볼 것 1`);
     expect(summarizeRun("verify.citation", { vVenueAssigned: 2 } satisfies Partial<PassVTally>, 0)).toBe("완료");
+  });
+
+  it("affiliations(기관 스펙 §15.3): 논문 머리 + 읽음·첫 쪽 소속 없음·저자 목록 다름·S2 다시 받기·저자 목록 바뀜·읽기 실패·읽기 포기·호출 실패·새 승격 대기 표기 — LLM 칸은 싣지 않는다", () => {
+    const zero: AffiliationsCounters = {
+      read: 0, noInfo: 0, mismatch: 0, refetch: 0, stale: 0, failed: 0, gaveUp: 0, callFailed: 0, aliasesPending: 0,
+    };
+    const round = {
+      ...zero, read: 4, noInfo: 1, mismatch: 1, refetch: 1, stale: 1, failed: 1, gaveUp: 1, callFailed: 1, aliasesPending: 3,
+      llmClaude: 6, llmCodex: 0, llmFallbacks: 0,
+    };
+    expect(summarizeRun("affiliations", round, 6)).toBe(
+      `${lead("affiliations", 6)} · 읽음 4 · 첫 쪽 소속 없음 1 · 저자 목록 다름 1 · S2 다시 받기 1 · 저자 목록 바뀜 1`
+      + " · 읽기 실패 1 · 읽기 포기 1 · 호출 실패 1 · 새 승격 대기 표기 3",
+    );
+    // 0 칸은 싣지 않는다 · 마지막 씨앗 적용이 실패한 partial 회차는 해낸 일 뒤에 "오류:"
+    expect(summarizeRun("affiliations", { ...zero, read: 2, aliasesPending: 1, llmClaude: 2, error: "씨앗 적용 실패: boom" }, 2))
+      .toBe(`${lead("affiliations", 2)} · 읽음 2 · 새 승격 대기 표기 1 · 오류: 씨앗 적용 실패: boom`);
+    // 못 읽은 답만 있던 회차는 "마지막 실패:"(회차는 ok — 행 전체 예외가 아니다)
+    expect(summarizeRun("affiliations", { ...zero, failed: 1, lastError: "SWE-bench: JSON 객체 없음" }, 1))
+      .toBe(`${lead("affiliations", 1)} · 읽기 실패 1 · 마지막 실패: SWE-bench: JSON 객체 없음`);
+    expect(summarizeRun("verify.institution", { read: 3, stale: 1 }, 0)).toBe("완료"); // 이 잡의 칸이 남의 줄에 새지 않는다
   });
 
   it("curate: 후보·호출·병합·개명·제안·건너뜀·못 읽음 — 새 행 called는 0/1(Task 4 curateCounters), 과거 행은 불리언 · 주기 잡이라 단위 머리가 없다", () => {

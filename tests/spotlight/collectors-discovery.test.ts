@@ -258,6 +258,26 @@ describe("author_move — 기관을 옮긴 저자(서재 2편 이상 · 도착�
     const second = only(await collect(db), "author_move");
     expect(second.map((d) => d.key)).toEqual(first.map((d) => d.key));
   });
+
+  it("상위 기관으로 접어 센다(기관 스펙 §15 — 첫 쪽 소속은 부서 표기) · 같은 회사 안의 부서 차이는 이동이 아니다 · 꼬리도 접은 열 · 키·이름은 접은 기관", async () => {
+    const db = await createTestDb();
+    const { inst, author, column } = await seedMoves(db);
+    const [google] = await db.insert(institutions).values({ slug: "google", name: "Google" }).returning();
+    for (const [slug, name] of [["google-research", "Google Research"], ["google-deepmind", "Google DeepMind"]]) {
+      const [row] = await db.insert(institutions).values({ slug, name, parentId: google.id }).returning();
+      await db.insert(institutionAliases).values({ raw: name, institutionId: row.id, source: "rule", layer: "author_affiliation" });
+    }
+    // 부서만 바뀐 저자 — 접지 않으면 "Google Research → Google DeepMind" 카드였다
+    const div = await author("div");
+    await column(div.id, [[2019, "Google Research"], [2020, "Google Research"], [2022, "Google DeepMind"], [2023, "Google DeepMind"]]);
+    // 밖에서 Google 부서들로 — 도착 꼬리는 접으면 Google 두 칸(Research · DeepMind)이라 자리 잡은 이동이다(접지 않으면 DeepMind 한 칸뿐)
+    const out = await author("out");
+    await column(out.id, [[2018, "Alpha Lab"], [2021, "Google Research"], [2022, "Google DeepMind"]]);
+    const ds = only(await collect(db), "author_move");
+    expect(ds.map((d) => [d.key, d.payload])).toEqual([
+      [`author_move:${out.id}:${inst["Alpha Lab"]}:${google.id}`, { name: "out", fromInst: "Alpha Lab", toInst: "Google", papers: 3, year: "2021" }],
+    ]);
+  });
 });
 
 describe("anchor_bridge — 두 앵커에 걸친 개념·논문(1·2위 차 ≤ 0.15 · 두 앵커가 분포를 지배)", () => {

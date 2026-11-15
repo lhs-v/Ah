@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import {
-  papers, authors, paperAuthors, paperReferences, paperReception, paperEvents,
+  papers, authors, paperAuthors, paperReferences, paperReception, paperEvents, paperCitationHistory,
 } from "@/db/schema";
 import {
   harvestPaper, harvestBatch, harvestAuthorProfiles, fillS2ForFallbackPapers,
@@ -190,7 +190,10 @@ describe("harvestPaper — 씨앗 논문 전량 재수확 (§2.5)", () => {
       title: "옛 제목", s2Id: "s2-seed", venue: "옛 학회",
     }).returning();
     const [legacyAuthor] = await db.insert(authors).values({ name: "Ashish Vaswani", slug: "ashish-vaswani" }).returning();
-    await db.insert(paperAuthors).values({ paperId: p.id, authorId: legacyAuthor.id, position: 0 });
+    // 첫 쪽 소속이 이미 읽혀 있던 저자 행(소속 읽기 잡이 쓴 값 — 기관 스펙 §15.1)
+    await db.insert(paperAuthors).values({
+      paperId: p.id, authorId: legacyAuthor.id, position: 0, affiliation: "Google Brain", affiliations: ["Google Brain"],
+    });
     await db.insert(paperReferences).values({ paperId: p.id, citedS2Id: "stale-ref" });
     await db.insert(paperReception).values({
       paperId: p.id, source: "s2_context", text: "옛 수용", isInfluential: false,
@@ -213,10 +216,15 @@ describe("harvestPaper — 씨앗 논문 전량 재수확 (§2.5)", () => {
     expect(va.s2AuthorId).toBe("1741101");
     const allAuthors = await db.select().from(authors);
     expect(allAuthors).toHaveLength(2);
-    const links = await db.select().from(paperAuthors).where(eq(paperAuthors.paperId, p.id));
+    const links = await db.select().from(paperAuthors).where(eq(paperAuthors.paperId, p.id)).orderBy(paperAuthors.position);
     expect(links).toHaveLength(2);
-    // 재수확도 소속 전체 목록을 함께 쓴다(기관 후속 ⑤)
-    expect(links.map((l) => l.affiliations)).toEqual([["Google"], ["Google"]]);
+    // 재수확은 S2 소속 문자열("Google")을 paper_authors에 쓰지 않는다 — 같은 저자의 첫 쪽 소속을 옮기고 새 저자는 비어 있다(기관 스펙 §15.1).
+    // S2 문자열은 비어 있던 authors.s2_affiliations로만 간다(표시만).
+    expect(links.map((l) => [l.authorId, l.affiliation, l.affiliations])).toEqual([
+      [legacyAuthor.id, "Google Brain", ["Google Brain"]],
+      [links[1].authorId, null, []],
+    ]);
+    expect(allAuthors.map((a) => a.s2Affiliations)).toEqual([["Google"], ["Google"]]);
 
     // refs: 목으로 전량 교체
     const refs = await db.select().from(paperReferences).where(eq(paperReferences.paperId, p.id));
@@ -404,6 +412,10 @@ describe("harvestPaper — 교정은 재수확을 이긴다(저자 스펙 §8.3 
     const [again] = await db.select().from(authors).where(eq(authors.id, vaswani.id));
     expect(again.s2AuthorId).toBe("1741101-real");
     expect(again.s2IdAliases).toEqual(["1741101"]);
+    // 교정이 비운 프로필 칸에 옛 id 주인의 S2 문자열("Google")을 되채우지 않는다(paper-authors.ts ③ — S2 id 대조) · 대조가 맞는 새 저자는 채운다.
+    expect(again.s2Affiliations).toEqual([]);
+    const shazeer = all.find((a) => a.s2AuthorId === "2827616");
+    expect(shazeer?.s2Affiliations).toEqual(["Google"]);
   });
 });
 
@@ -619,10 +631,13 @@ describe("fillS2ForFallbackPapers — s2Id null ∧ arxivId 있음 논문에 S2 
     expect(after.publicationDate).toBe("2017-06-12");
     expect(after.metaSource).toBe("arxiv_id"); // 배지 소멸
     const links = await db
-      .select({ authorId: paperAuthors.authorId })
+      .select({ authorId: paperAuthors.authorId, affiliations: paperAuthors.affiliations })
       .from(paperAuthors)
       .where(eq(paperAuthors.paperId, guessed.id));
     expect(links).toHaveLength(2); // metadata 스텝과 같은 resolveAuthor 경로로 전량 삽입
+    // S2 소속 문자열은 첫 쪽 소속 칸에 쓰지 않고(기관 스펙 §15.1) 빈 authors.s2_affiliations로만 간다.
+    expect(links.map((l) => l.affiliations)).toEqual([[], []]);
+    expect((await db.select().from(authors)).map((a) => a.s2Affiliations)).toEqual([["Google"], ["Google"]]);
   });
 
   it("S2가 여전히 모르면(null·예외) 서지는 그대로 두되 **시도 시각**은 찍는다 — 다음 회전에서 뒤로 간다", async () => {
@@ -724,6 +739,22 @@ describe("harvestPaper — 기록 갱신(citation_milestone) 방출(홈 스포�
     await harvestPaper(db, mockDeps(), p.id); // 9,000 → 120,000: Δ≥100 급증 + 10만 문턱
     const evs = await db.select().from(paperEvents).where(eq(paperEvents.paperId, p.id));
     expect(evs.map((e) => e.kind).sort()).toEqual(["citation_milestone", "citation_surge"]);
+  });
+
+  it("수확 시각이 비었으면(소속 읽기 잡의 재수확 요청) fromAt = 이전 값과 같은 수였던 마지막 관측 점 — 스냅숏의 다른 값 점은 건너뛴다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers)
+      .values({ title: "R", s2Id: "s2-seed", citationCount: 9_000, s2FetchedAt: null, createdAt: new Date(Date.now() - 60 * 86_400_000) })
+      .returning();
+    const seen = new Date(Date.UTC(2026, 10, 1));
+    await db.insert(paperCitationHistory).values([
+      { paperId: p.id, observedAt: new Date(Date.UTC(2026, 9, 20)), citationCount: 9_000 },
+      { paperId: p.id, observedAt: seen, citationCount: 9_000 },
+      { paperId: p.id, observedAt: new Date(Date.UTC(2026, 10, 4)), citationCount: 9_400 }, // 스냅숏 잡의 점 — papers.citation_count는 그대로
+    ]);
+    await harvestPaper(db, mockDeps(), p.id); // 9,000 → 120,000: 급증 + 10만
+    const evs = await db.select().from(paperEvents).where(eq(paperEvents.paperId, p.id));
+    expect(evs.map((e) => (e.detail as { fromAt: string }).fromAt)).toEqual([seen.toISOString(), seen.toISOString()]);
   });
 
   it("급증·기록 갱신 detail에 이전 값을 읽은 시각 fromAt(ISO) — 직전 수확 시각(s2FetchedAt), 이력이 없으면 적재 시각", async () => {

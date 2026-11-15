@@ -4,9 +4,10 @@
  * 대상: 자동 처리가 재시도 상한까지 실패한 표기 — ALIAS_AWAITING_USER(verify/institution/select) 한 벌을 src/inbox/counts.ts와
  * 같이 쓴다. 카드 근거 = 표기(raw) · 층 · 결정 시각 · **그 표기가 붙은 서재 논문**(제목 최대 3 + 나머지 수).
  *   표기 ↔ 논문 대응은 파생 재구축(src/institutions/rebuild.ts rebuildPaperInstitutions)과 **같은 원천·같은 키**다: 원천은
- *   paper_authors.affiliations 배열의 원소와 papers.org, 키는 aliasKey(= trim) 하나. 다만 재구축은 papers.org를 저자 소속
- *   링크가 하나도 없는 논문에서만 쓰고, 여기는 표기가 붙은 논문 **전부**를 센다(판단 근거 — 링크 규칙이 아니다).
- *   셋째 층(authors.current_affiliation)은 논문에 붙은 표기가 아니라 세지 않는다(재구축도 읽지 않는다). JS에서 같은 키로
+ *   paper_authors.affiliations 배열의 원소 · 첫 쪽 바이라인(papers.printed_affiliations — printed-shape bylineNames, 기관 스펙 §15.2) ·
+ *   papers.org, 키는 aliasKey(= trim) 하나. 다만 재구축은 바이라인을 저자 링크에 없는 기관에만, papers.org를 그 둘의 링크가
+ *   하나도 없는 논문에만 쓰고, 여기는 표기가 붙은 논문 **전부**를 센다(판단 근거 — 링크 규칙이 아니다).
+ *   현재 소속 층(authors.current_affiliation)은 논문에 붙은 표기가 아니라 세지 않는다(재구축도 읽지 않는다). JS에서 같은 키로
  *   맞춘다 — SQL btrim은 공백만 깎아 JS trim(공백류 전부)과 갈릴 수 있다.
  * 순서: 붙은 서재 논문 수 내림 → raw(cmpStr) — 많이 걸린 표기부터. 서재 논문 순서는 저자 카드와 같다(연도 오름 nulls last → 제목).
  * 카드마다 재지정 select 목록(aliasReassignTargets → aliasReassignOptions — /institutions 표기 표와 같은 목록·같은 옵션)을 싣는다
@@ -17,6 +18,7 @@ import type { Db } from "@/db/client";
 import { institutionAliases, paperAuthors, papers, type InstitutionAliasLayer } from "@/db/schema";
 import { ALIAS_AWAITING_USER } from "@/verify/institution/select";
 import { aliasKey } from "@/institutions/rebuild";
+import { bylineNames, readOf } from "@/institutions/printed-shape";
 import { aliasReassignTargets } from "@/classify/lens-queries";
 import { aliasReassignOptions } from "@/app/institutions/institution-labels";
 import { cmpStr } from "@/lib/cmp";
@@ -48,6 +50,7 @@ export async function loadAliasDeck(db: Db): Promise<AliasItem[]> {
     .select({ paperId: paperAuthors.paperId, affiliations: paperAuthors.affiliations })
     .from(paperAuthors)
     .where(sql`jsonb_array_length(${paperAuthors.affiliations}) > 0`);
+  const printedRows = await db.select({ id: papers.id, printed: papers.printedAffiliations }).from(papers).where(isNotNull(papers.printedAffiliations));
   const orgRows = await db.select({ id: papers.id, org: papers.org }).from(papers).where(isNotNull(papers.org));
   const papersOf = new Map<string, Set<string>>();
   const hit = (raw: string, paperId: string) => {
@@ -58,6 +61,10 @@ export async function loadAliasDeck(db: Db): Promise<AliasItem[]> {
     papersOf.set(k, s);
   };
   for (const r of paRows) for (const a of r.affiliations) hit(a, r.paperId);
+  for (const r of printedRows) {
+    const read = readOf(r.printed);
+    if (read) for (const name of bylineNames(read)) hit(name, r.id);
+  }
   for (const r of orgRows) if (r.org) hit(r.org, r.id);
 
   const allIds = [...new Set([...papersOf.values()].flatMap((s) => [...s]))];

@@ -1,6 +1,7 @@
 /**
  * 기관 표기 정규화 — 순수 모듈(기관 엔티티 설계 §4). **import 0**: DB·네트워크·스키마 어느 것도 끌지 않는다.
- * 소비처는 T3 applySeedAliases(세 층의 distinct raw를 rule/pending으로 가르는 자리)와 T4 승격 apply뿐이고,
+ * 소비처는 T3 applySeedAliases(네 층 — 저자별 첫 쪽 소속·첫 쪽 바이라인·papers.org·현 소속(§15.2) — 의 distinct raw를
+ * rule/pending으로 가르는 자리)와 T4 승격 apply뿐이고,
  * 이 파일은 그 둘이 같은 규칙을 두 벌 갖지 않게 하는 단일 원천이다(§12 "규칙 오접" 완화).
  *
  * 왜 부분 문자열 사슬이 아닌가: 선례 normalizeOrg(src/graph/map-stats.ts:14-30)는 `s.includes("meta")`로 접어

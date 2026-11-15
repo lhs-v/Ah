@@ -2,8 +2,9 @@
  * 기관 프로필 스냅샷(기관 스펙 §3.1 InstitutionProfileSnapshot) — 저자 author-snapshot.ts 동형이되 원천이 다르다:
  * 저자는 C(S2 수확)가 채우는 파생 캐시고, 기관은 **결정론 지표**(paper_institutions·paper_authors·궤적)라 K가
  * 필요할 때(프로필 apply의 마커 갱신 — snapshot_at_refresh ← 지금 계산) 계산한다.
- *   computeInstitutionSnapshot — paperCount(링크 수·연도 없는 편 포함) · authorCount(affiliations 항목 중 하나라도 이 기관으로 접힌
- *                                distinct 저자 — via paper_org 링크는 저자를 세지 않는다, §3.4 author_count 0과 같은 뜻) ·
+ *   computeInstitutionSnapshot — paperCount(링크 수·연도 없는 편 포함) · authorCount(affiliations — 그 논문 첫 쪽에 그 저자로 적힌 소속,
+ *                                §15.1 — 항목 중 하나라도 이 기관으로 접힌 distinct 저자 — via paper_org·paper_byline 링크는 저자를 세지
+ *                                않는다, §3.4·§15.2 author_count 0과 같은 뜻) ·
  *                                byYearArea(institutionTrajectory — 안쪽 키 anchorId|"residual": 앵커를 바꾸면 바뀌지만 diff는 바깥 키(연도)만 본다) · topAuthors(편수 desc → name 코드유닛 asc ≤ 10) ·
  *                                latestYear(링크 논문 최댓값 연도).
  *   diffInstitutionSnapshots  — "마지막 LLM 갱신 이후"(base = profile_snapshot_at_refresh) 달라진 것.

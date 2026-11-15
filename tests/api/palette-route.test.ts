@@ -3,10 +3,14 @@
  * A26: 개념 항목은 /concepts 목록과 같은 원천(conceptList — 1편 이상 · active만)이다. 구 "2편+" 문턱과
  *      merged·discarded 누수가 없어야 한다.
  * A27: 논문은 created_at 내림(최근 먼저) — 빈 질의가 "최근 논문"을 약속하므로 힙 순서면 안 된다.
+ * 기관(기관 스펙 §15): 논문 항목의 기관은 지도·서재·논문 머리와 같은 한 규칙(institutions/display.ts) — 보조 줄 = 접은 첫 이름,
+ *      검색 칸 = 접은 이름(orgs) + 접기 전 이름(org). 옛 "papers.org → 1저자 소속" 사슬이 아니다.
  */
 import { describe, it, expect, vi } from "vitest";
-import { authors, methods, paperAuthors, paperMethods, papers } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import { authors, institutionAliases, institutions, methods, paperAuthors, paperInstitutions, paperMethods, papers } from "@/db/schema";
 import { conceptList } from "@/classify/lens-queries";
+import { matchNodes } from "@/graph/singularity";
 import type { PaletteItem } from "@/app/api/palette/route";
 
 const { dbPromise } = vi.hoisted(() => ({
@@ -49,12 +53,20 @@ function seed(): Promise<void> {
       { name: "Percent 100% Sure", slug: "percent-sure" },
     ]).returning({ id: authors.id });
     void outside;
+    // 기관(기관 스펙 §15): Newest = 첫 쪽 링크(부서 → 상위 접기) · 1저자 소속·papers.org는 일부러 다른 값(옛 사슬이 보이면 갈라진다).
+    //   Middle = 링크 없음 → papers.org 폴백(원장에 없으면 원문 trim). Older = 링크·org 둘 다 없고 1저자 소속만 있다 → 기관 없음.
     await db.insert(paperAuthors).values([
-      { paperId: newest.id, authorId: vaswani.id, position: 0 },
+      { paperId: newest.id, authorId: vaswani.id, position: 0, affiliation: "Stale Profile Lab", affiliations: ["Stale Profile Lab"] },
       { paperId: older.id, authorId: vaswani.id, position: 1 },
       { paperId: middle.id, authorId: vasquez.id, position: 0 },
-      { paperId: older.id, authorId: pct.id, position: 0 },
+      { paperId: older.id, authorId: pct.id, position: 0, affiliation: "Only First Author Lab", affiliations: ["Only First Author Lab"] },
     ]);
+    const [google] = await db.insert(institutions).values({ slug: "google", name: "Google" }).returning({ id: institutions.id });
+    const [brain] = await db.insert(institutions).values({ slug: "google-brain", name: "Google Brain", parentId: google.id }).returning({ id: institutions.id });
+    await db.insert(institutionAliases).values({ raw: "Google Brain", institutionId: brain.id, source: "rule", layer: "author_affiliation" });
+    await db.insert(paperInstitutions).values({ paperId: newest.id, institutionId: brain.id, via: "author_affiliation", authorCount: 1 });
+    await db.update(papers).set({ org: "OpenAI" }).where(eq(papers.id, newest.id));
+    await db.update(papers).set({ org: "  Anthropic " }).where(eq(papers.id, middle.id));
   })();
   return seeded;
 }
@@ -97,6 +109,21 @@ describe("GET /api/palette", () => {
     const all = await items();
     expect(all.some((i) => i.type === "author")).toBe(false);
     expect(all.find((i) => i.label === "Newest")?.alias).toContain("Ashish Vaswani");
+  });
+
+  it("논문 기관 = display.ts 한 규칙 — 보조 줄은 접은 첫 이름 · 링크 없으면 papers.org 폴백 · 1저자 소속으로 메우지 않는다 · 검색은 접은·접기 전 이름 둘 다", async () => {
+    const papersOnly = (await items()).filter((i) => i.type === "paper");
+    const by = (label: string) => papersOnly.find((i) => i.label === label)!;
+    expect([by("Newest").sub, by("Newest").org, by("Newest").orgs]).toEqual(["Ashish Vaswani · Google", "Google Brain", ["Google"]]);
+    expect([by("Middle").sub, by("Middle").org, by("Middle").orgs]).toEqual(["Maria Vasquez · Anthropic", "Anthropic", ["Anthropic"]]);
+    expect([by("Older").sub, by("Older").org, by("Older").orgs]).toEqual(["Percent 100% Sure", null, []]);
+    // 클라 matchNodes와 같은 평탄 필드로 — "brain"(접기 전)도 "google"(접은 이름)도 Newest를 찾고, 옛 사슬의 값으로는 못 찾는다
+    const match = (q: string) => [...matchNodes(papersOnly, q)].map((id) => papersOnly.find((i) => i.id === id)!.label);
+    expect(match("brain")).toEqual(["Newest"]);
+    expect(match("google")).toEqual(["Newest"]);
+    expect(match("openai")).toEqual([]);
+    expect(match("stale profile")).toEqual([]);
+    expect(match("only first author")).toEqual([]);
   });
 
   it("A96: 잡 관리(/status/jobs)가 페이지 항목에 있다", async () => {

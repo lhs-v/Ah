@@ -2,6 +2,7 @@ import { and, eq, inArray, isNotNull, isNull, lt, or, sql as dsql, type SQL } fr
 import { papers, paperReferences, paperReception, paperAuthors, authors, AUTHOR_ENTITY_MIN_PAPERS } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { resolveAuthor } from "./authors";
+import { replacePaperAuthors } from "./paper-authors";
 import { applyS2Venue } from "./venues";
 import {
   emitPaperEvent, isCitationSurge, paperOlderThan, citationSurgeHighWater, NEWS_MIN_PAPER_AGE_DAYS,
@@ -12,7 +13,7 @@ import type { AuthorPaperSnap } from "@/db/schema";
 import { pickAuthorSnapshot } from "./author-snapshot";
 import { topAuthors } from "@/graph/top-authors";
 import { arxivMonthDate } from "./arxiv-date";
-import { recordCitationCount } from "./citation-history";
+import { lastObservedWithCount, recordCitationCount } from "./citation-history";
 
 export type HarvestDeps = {
   paper: (s2Id: string) => Promise<PaperMeta | null>; // /paper/{s2Id}?fields=FIELDS
@@ -105,8 +106,13 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
   // 새 값의 시각은 이벤트 createdAt이다. 두 시각이 홈 카드의 "N일 사이(MM-DD~MM-DD)"가 된다(스포트라이트 스펙 §5 요소 8).
   // 뒤 단계에서 실패한 회차는 피인용 수도 s2FetchedAt도 안 쓴다(둘 다 완주 뒤에만) — 다음 회차가 같은 이전 값·같은 시각에서 다시
   // 비교하고, 이미 낸 소식은 고수위 게이트가 다시 내지 않는다. 알려진 한계: missing으로 찍힌 뒤(위 분기 — 시도 시각만) S2에 다시 나타나면
-  // fromAt이 값을 읽은 시각이 아니라 마지막 시도 시각이라 기간이 짧게 말해진다.
-  const fromAt = (p.s2FetchedAt ?? p.createdAt).toISOString();
+  // fromAt이 값을 읽은 시각이 아니라 마지막 시도 시각이라 기간이 짧게 말해진다. s2FetchedAt이 비었으면(첫 수확 · 소속 읽기 잡이 저자 목록
+  // 불일치로 비운 재수확 요청 — 기관 스펙 §15.3) 이전 값을 마지막으로 본 관측 점을 쓴다 — 인용 수 스냅숏 잡(citations.snapshot)이
+  // papers.citation_count는 두고 점만 찍어서(사흘마다) "마지막 점"이 아니라 "그 수였던 마지막 점"이다(lastObservedWithCount). 그것도
+  // 없으면 적재 시각 — 안 그러면 비운 수확 시각 때문에 기간이 서재 입장부터로 길게 말해진다.
+  const fromAt = (p.s2FetchedAt
+    ?? (p.citationCount != null ? await lastObservedWithCount(db, paperId, p.citationCount) : null)
+    ?? p.createdAt).toISOString();
   if (
     isCitationSurge(p.citationCount, meta.citationCount) &&
     paperOlderThan(p.createdAt, NEWS_MIN_PAPER_AGE_DAYS) &&
@@ -141,16 +147,12 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
   } catch (e) {
     console.warn(`[paper-events] 기록 갱신 판정 실패: ${String(e).slice(0, 120)}`);
   }
-  // 저자 재구축(정체성 해소 — 레거시 병합은 resolveAuthor가 수행, DB만이라 페이싱 불요)
+  // 저자 재구축(정체성 해소 — 레거시 병합은 resolveAuthor가 수행, DB만이라 페이싱 불요). 행 교체는 replacePaperAuthors 한 벌 —
+  // S2 소속 문자열은 paper_authors에 쓰지 않고 같은 저자의 첫 쪽 소속을 옮긴다(기관 스펙 §15.1). s2AuthorId = 이 항목의 S2 저자 id —
+  // 교정된 저자(옛 id로 와서 s2_id_aliases로 이어진 행)에 남의 프로필 문자열을 채우지 않는 대조 키(paper-authors.ts ③).
   const ids: string[] = [];
   for (const a of meta.authors) ids.push(await resolveAuthor(db, { name: a.name, authorId: a.authorId }));
-  await db.delete(paperAuthors).where(eq(paperAuthors.paperId, paperId));
-  for (const [i, a] of meta.authors.entries()) {
-    await db
-      .insert(paperAuthors)
-      .values({ paperId, authorId: ids[i], position: i, affiliation: a.affiliation, affiliations: a.affiliations })
-      .onConflictDoNothing();
-  }
+  await replacePaperAuthors(db, paperId, meta.authors.map((a, i) => ({ authorId: ids[i], s2AuthorId: a.authorId, s2Affiliations: a.affiliations })));
   // 참고문헌 — 수가 지난번과 같고 S2분 행이 이미 있으면 요청하지 않는다(머리 주석).
   const refsSkipped = p.referenceCount != null && meta.referenceCount === p.referenceCount
     && (await db.select({ id: paperReferences.id }).from(paperReferences)
@@ -365,16 +367,11 @@ export async function fillS2ForFallbackPapers(
           .where(eq(papers.id, t.id));
         await recordCitationCount(db, t.id, meta.citationCount, attemptedAt); // 인용 속도 재료(0072)
         if (wasPdfOnly) {
-          // 저자 전량 교체(metadata 스텝 규약과 동일) — pdf_only는 저자가 0명이었다.
+          // 저자 전량 교체(metadata 스텝과 같은 replacePaperAuthors) — pdf_only는 저자가 0명이었다. 저자 없이 읽힌 첫 쪽 원본이
+          // 있으면 거기서 비워진다(소속 읽기 잡이 이 저자 목록으로 다시 읽는다).
           const ids: string[] = [];
           for (const a of meta.authors) ids.push(await resolveAuthor(db, { name: a.name, authorId: a.authorId }));
-          await db.delete(paperAuthors).where(eq(paperAuthors.paperId, t.id));
-          for (const [i, a] of meta.authors.entries()) {
-            await db
-              .insert(paperAuthors)
-              .values({ paperId: t.id, authorId: ids[i], position: i, affiliation: a.affiliation, affiliations: a.affiliations })
-              .onConflictDoNothing();
-          }
+          await replacePaperAuthors(db, t.id, meta.authors.map((a, i) => ({ authorId: ids[i], s2AuthorId: a.authorId, s2Affiliations: a.affiliations })));
         }
         filled++;
       } else {

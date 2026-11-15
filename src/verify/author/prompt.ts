@@ -39,7 +39,7 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
   if (!row) throw new Error(`저자 없음: ${target.slug}`); // 선별~호출 창의 삭제 — 러너 종 단위 try가 failedV로 착지
   const ids = target.libraryPaperIds;
 
-  // ① 서재 논문 표(연도 asc → 제목) + position·affiliation.
+  // ① 서재 논문 표(연도 asc → 제목) + position·affiliation(그 논문 첫 쪽에 이 저자로 적힌 첫 소속 — 기관 스펙 §15.1).
   const lib = ids.length === 0 ? [] : await db
     .select({ id: papers.id, title: papers.title, date: papers.publicationDate, venue: papers.venue, arxivId: papers.arxivId, s2Id: papers.s2Id,
       position: paperAuthors.position, affiliation: paperAuthors.affiliation })
@@ -47,7 +47,7 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
     .where(inArray(papers.id, ids))
     .orderBy(sql`${papers.publicationDate} asc nulls last`, asc(papers.title));
   const libBlock = lib.length === 0 ? "(없음)" : lib.map((p, i) =>
-    `[${i + 1}] ${p.title?.trim() || "(제목 없음)"} (${yearStr(p.date) ?? "연도 미상"}${p.venue ? ` · ${p.venue}` : ""}) · 저자 순번 ${p.position + 1}${p.affiliation ? ` · 논문 표기 소속: ${p.affiliation}` : ""}${p.arxivId ? ` · arXiv ${p.arxivId}` : ""}`,
+    `[${i + 1}] ${p.title?.trim() || "(제목 없음)"} (${yearStr(p.date) ?? "연도 미상"}${p.venue ? ` · ${p.venue}` : ""}) · 저자 순번 ${p.position + 1}${p.affiliation ? ` · 논문 첫 쪽 소속: ${p.affiliation}` : ""}${p.arxivId ? ` · arXiv ${p.arxivId}` : ""}`,
   ).join("\n");
 
   // 서재 공저자 상위 5(공저 편수 desc → 이름 asc).
@@ -58,14 +58,14 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
     .groupBy(authors.id, authors.name).orderBy(desc(sql`count(*)`), asc(authors.name)).limit(MAX_COAUTHORS);
   const coBlock = co.length === 0 ? "(없음)" : co.map((c) => `- ${c.name} (${c.n}편)`).join(", ");
 
-  // ② authors 행.
+  // ② authors 행. S2 소속은 저자가 S2 프로필에 적은 값이라 날짜가 없다(§14) — 모델이 논문 당시·현재 소속의 근거로 읽지 않게 줄에 적는다.
   const snap = row.profileSnapshot;
   const authorBlock = [
     `- 표시명: ${row.name}${row.aliases.length > 0 ? ` · 표기 변형: ${row.aliases.join(", ")}` : ""}`,
     `- S2 author id: ${row.s2AuthorId ?? "(없음)"}${row.s2IdAliases.length > 0 ? ` · 옛 id: ${row.s2IdAliases.join(", ")}` : ""}`,
     `- S2 지표: h-index ${row.hIndex ?? "?"} · 논문 ${row.paperCount ?? "?"} · 인용 ${row.citationCount ?? "?"}`,
-    `- S2 소속(2층): ${row.s2Affiliations.length > 0 ? row.s2Affiliations.join(", ") : "(없음)"} · S2 홈페이지: ${row.s2Homepage ?? "(없음)"}`,
-    `- 현 소속(LLM 1층): ${row.currentAffiliation ?? "(없음)"}`,
+    `- S2 프로필 소속(저자가 S2에 적은 값 · 날짜 없음 — 논문 당시·현재 소속의 근거가 아님): ${row.s2Affiliations.length > 0 ? row.s2Affiliations.join(", ") : "(없음)"} · S2 홈페이지: ${row.s2Homepage ?? "(없음)"}`,
+    `- 현 소속(LLM 확인): ${row.currentAffiliation ?? "(없음)"}`,
   ].join("\n");
 
   // ③ 스냅샷 표 2 + ④ 겹침.

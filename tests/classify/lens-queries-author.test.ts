@@ -91,7 +91,7 @@ describe("authorDetail — 8블록 재료", () => {
     expect(await authorDetail(db, "no-such")).toBeNull();
   });
 
-  it("헤더·서재 논문(연도 오름)·position·affiliation·공저자(자기 제외·slug)·3층 소속", async () => {
+  it("헤더·서재 논문(연도 오름)·position·affiliation·공저자(자기 제외·slug)·소속 세 갈래", async () => {
     const db = await createTestDb();
     const s = await seedAuthors(db);
     const d = await authorDetail(db, "ilya-sutskever");
@@ -101,7 +101,7 @@ describe("authorDetail — 8블록 재료", () => {
     expect(d!.s2AuthorId).toBe("1701686");
     expect(d!.currentAffiliation).toBe("SSI");
     expect(d!.s2Affiliations).toEqual(["OpenAI"]);
-    // 3층: 최신 논문(2026 Brand New)의 paper_authors.affiliation
+    // 논문 칸: 최신 논문(2026 Brand New)의 paper_authors.affiliation(그 논문 첫 쪽에 적힌 첫 소속 — 기관 스펙 §15.1)
     expect(d!.latestPaperAffiliation).toBe("SSI (paper)");
     expect(d!.libraryPapers.map((p) => p.title)).toEqual(["Attention Is All You Need", "Third Paper", "Brand New"]);
     const attn = d!.libraryPapers[0];

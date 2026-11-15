@@ -284,8 +284,9 @@ export const authors = pgTable("authors", {
   // 충돌 -N·빈 base author-<id8>); 이후 신규 행은 resolveAuthor(ingest/authors.ts)가 authorSlug()로 준다.
   // **생성 후 불변** — 표시명 정규화(V 검증기)가 slug를 바꾸지 않는다(피드·backPath 링크 안정).
   slug: text("slug").notNull().unique(),
-  // S2 author details의 affiliations/homepage — 기관 씨앗 **2층**(1층 currentAffiliation=LLM, 3층
-  // paper_authors.affiliation). authors 잡 수확이 덮어쓴다. []/null의 뜻 구분 없음(aliases 동형) — notNull [].
+  // S2 author details의 affiliations/homepage. affiliations = S2 저자 프로필 소속(저자가 S2 페이지에 직접 적은 값 — 날짜·자동
+  // 갱신 없음, 기관 스펙 §14·§15.1): **표시만** 하고 기관 링크·이동·씨앗에 쓰지 않는다(논문 당시 소속은 paper_authors.affiliations — 첫 쪽).
+  // authors 잡 수확이 덮어쓰고, 논문 수확(S2 authors[].affiliations)은 이 칸이 비었을 때만 채운다. []/null의 뜻 구분 없음(aliases 동형) — notNull [].
   s2Affiliations: jsonb("s2_affiliations").$type<string[]>().notNull().default([]),
   s2Homepage: text("s2_homepage"),
   // 서재 밖 논문·지표 스냅샷 — authors 잡 수확이 전량 교체하는 파생 캐시. null = 미수확. 교정 직후에도 null로
@@ -326,10 +327,12 @@ export const paperAuthors = pgTable(
     paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
     authorId: uuid("author_id").notNull().references(() => authors.id),
     position: integer("position").notNull(),
+    // 첫 쪽 소속의 첫 항목(= affiliations[0], 없으면 null) — 이동(movement.ts)·표시가 읽는 주 소속. 아래 배열과 늘 같이 쓴다.
     affiliation: text("affiliation"),
-    // S2 authors[].affiliations 전체 목록(기관 후속 ⑤ · 0055) — 문자열·trim·빈 값 제외·중복 제거(첫 등장 순서).
-    // affiliation = 이 배열의 첫 항목(표시용 원문으로 유지). 기관 재구축 ①·씨앗 author_affiliation 층은 이 배열만 읽는다
-    // (0055 백필로 기존 행은 [affiliation]과 동치). 겸직 저자는 두 기관에 각각 센다.
+    // 그 논문 **첫 쪽에 그 저자로 적힌** 논문 당시 소속 이름(기관 스펙 §15.1 — 정리한 인쇄 표기, now_at 제외, trim·빈 값 제외·
+    // 첫 등장 순·중복 제거). 쓰는 곳은 소속 읽기 잡(`affiliations` — papers.printed_affiliations의 위치별 투영)과 §15.5 이행 백필뿐이다.
+    // S2 수확은 더 쓰지 않는다(S2 authors[].affiliations는 날짜 없는 저자 프로필 값 — authors.s2_affiliations로 간다, §14) — 저자 행을
+    // 다시 넣을 때는 같은 저자의 값을 그대로 옮긴다. 기관 재구축 ①·씨앗 author_affiliation 층은 이 배열만 읽고, 겸직 저자는 두 기관에 각각 센다.
     affiliations: jsonb("affiliations").$type<string[]>().notNull().default([]),
   },
   (t) => [primaryKey({ columns: [t.paperId, t.authorId] })],
@@ -374,8 +377,10 @@ export const authorIdentityRevisions = pgTable(
 // 절·이력은 entity_sections/entity_revisions 다형 저장소의 entityKind='institution'을 재사용한다. 네 테이블은
 // **소유 층**이 다르다(ARCHITECTURE §1 소유권 표 — T7이 등재): institutions·institution_aliases·
 // institution_alias_revisions = K(V 기관 검증기·사용자 API·시드 CLI가 쓴다) / paper_institutions = K의 **파생**
-// (rebuildPaperInstitutions 하나가 전량 교체 — §3.4·§7, 증분 갱신 없음). C는 씨앗 세 층(authors.current_affiliation·
-// paper_authors.affiliations·papers.org)을 **읽기만** 내주고 이 네 테이블에 쓰지 않는다(§3.6 — ingest 무변).
+// (rebuildPaperInstitutions 하나가 전량 교체 — §3.4·§7, 증분 갱신 없음). 씨앗 층은 넷이고 이 블록은 **읽기만** 한다(§15.2 — 처음 발견된
+// 층 순): paper_authors.affiliations(첫 쪽에 그 저자로 적힌 소속 — 소속 읽기 잡이 쓴다) · papers.printed_affiliations의 바이라인
+// (저자 표시 없는 논문 당시 기관) · papers.org · authors.current_affiliation. C는 이 네 테이블에 쓰지 않는다(§3.6).
+// authors.s2_affiliations(S2 저자 프로필 — 날짜 없음)는 씨앗도 링크 원천도 아니다(§14·§15.1).
 // 저자 블록(위)과 동형이되 정체성 층(S2 id)이 없다: 기관의 정체성은 slug·name 자체이고, 표기 변형은 컬럼(aliases)이
 // 아니라 **별칭 원장**(institution_aliases)이 흡수한다 — 그래서 ENTITY_KIND_TABLES.institution.aliases는 null이다.
 
@@ -401,7 +406,10 @@ export const INSTITUTION_VERIFY_MAX_ATTEMPTS = 3;
  *  institution_id null이면 "기관 아님") · manual(사용자 재지정 — 규칙 재적용·LLM이 덮지 않는다). */
 export const INSTITUTION_ALIAS_SOURCES = ["pending", "rule", "llm", "manual"] as const;
 export type InstitutionAliasSource = (typeof INSTITUTION_ALIAS_SOURCES)[number];
-/** raw가 처음 발견된 씨앗 층(§2 ①③④ — 표시용). */
+/** raw가 처음 발견된 씨앗 층(표시용) — 넷(§15.2): author_affiliation(paper_authors.affiliations — 첫 쪽에 그 저자로 적힌 소속) ·
+ *  paper_org(papers.org) · current_affiliation(authors.current_affiliation — LLM 현 소속) · paper_byline(papers.printed_affiliations에서
+ *  저자 표시 없이 적힌 논문 당시 기관 — printed-shape bylineNames). 배열 순서는 어휘가 늘어난 순서이고, 씨앗 적용(seed.ts)이 층을 훑는
+ *  순서(= 처음 발견 판정)는 저자 → 바이라인 → org → 현 소속이다. */
 export const INSTITUTION_ALIAS_LAYERS = ["author_affiliation", "paper_org", "current_affiliation", "paper_byline"] as const;
 export type InstitutionAliasLayer = (typeof INSTITUTION_ALIAS_LAYERS)[number];
 /** 되돌리기 원장의 action 어휘(§3.3). */
@@ -417,9 +425,13 @@ export type PrintedInstitution = { name: string; unit: string | null; printed: s
 export type PrintedAffiliations =
   | {
       v: 1; status: "read"; source: "llm" | "dryrun"; readAt: string; model: string | null;
+      /** llm 읽기의 프롬프트 판(src/institutions/printed.ts PRINTED_PROMPT_VERSION — 규칙을 바꾼 뒤 옛 판 읽기를 가리는 표지).
+       *  dryrun(§14 시험값 이행)은 이 프롬프트로 읽은 것이 아니라 없다. */
+      promptVersion?: number;
       /** 첫 쪽에 소속·팀 바이라인·쓸 수 있는 메일이 하나라도 있었나. */
       hasInfo: boolean;
-      /** 첫 쪽 저자와 DB 저자 목록이 같은 사람들인가 — null = 첫 쪽에 저자 이름이 없다(팀 보고서 등). */
+      /** 첫 쪽 저자와 DB 저자 목록이 같은 사람들인가 — null = 첫 쪽에 저자 이름이 없다(팀 보고서 등) · 대조할 DB 목록이 비었다 ·
+       *  source "dryrun"이면 대조하지 않았다(시험은 이 칸을 묻지 않았다). */
       authorListMatches: boolean | null;
       /** 첫 쪽에 이름은 있는데 소속을 못 찾은 저자 위치. */
       unassigned: number[];
@@ -427,8 +439,9 @@ export type PrintedAffiliations =
     }
   | { v: 1; status: "failed"; attempts: number; at: string; error: string };
 
-/** 파생 링크의 원천 층(§3.4) — paper_org는 그 논문에 author_affiliation 링크가 하나도 없을 때만 보탠다(§7).
- *  paper_byline(§15.2) = 첫 쪽에 저자 표시 없이 적힌 논문 당시 기관(팀 바이라인·목록 밖 저자) — 저자별 링크에 없는 기관만. */
+/** 파생 링크의 원천 층(§3.4·§15.2) — author_affiliation = 저자별(paper_authors.affiliations) · paper_byline = 첫 쪽에 저자 표시 없이
+ *  적힌 논문 당시 기관(팀 바이라인·목록 밖 저자 — 저자별 링크에 없는 기관만) · paper_org = 그 논문에 author_affiliation·paper_byline
+ *  링크가 하나도 없을 때만 보탠다(§7·§15.2 ③ — 모기업 수준 값이 세밀한 값을 덮지 않게). */
 export const PAPER_INSTITUTION_VIA = ["author_affiliation", "paper_org", "paper_byline"] as const;
 export type PaperInstitutionVia = (typeof PAPER_INSTITUTION_VIA)[number];
 
@@ -484,7 +497,8 @@ export const institutions = pgTable("institutions", {
 /**
  * 별칭 원장(§3.2) — 원문 표기 → 기관. 규칙·LLM·사용자 결정의 **단일 원장**이고 재구축(§7)은 이 표를 **읽기만** 한다
  * (결정은 여기에만 산다 — §12 "재구축이 사용자 결정을 덮음" 완화). raw는 전처리 **전** 원문을 trim만 한 값 —
- * 원천 문자열(paper_authors.affiliations 항목·papers.org·authors.current_affiliation)과 정확히 조인돼야 재구축이 결정론이다.
+ * 원천 문자열(paper_authors.affiliations 항목·papers.printed_affiliations의 바이라인 institutions[].name(printed-shape bylineNames)·
+ * papers.org·authors.current_affiliation)과 정확히 조인돼야 재구축이 결정론이다.
  * 행은 지우지 않는다. 재지정은 UPDATE + 원장 행(아래 institution_alias_revisions).
  */
 export const institutionAliases = pgTable("institution_aliases", {
@@ -541,7 +555,7 @@ export const paperInstitutions = pgTable(
     paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
     institutionId: uuid("institution_id").notNull().references(() => institutions.id),
     via: text("via", { enum: PAPER_INSTITUTION_VIA }).notNull(),
-    // 그 논문에서 이 기관 소속 저자 수 — via paper_org면 0.
+    // 그 논문에서 이 기관 소속 저자 수 — via paper_org·paper_byline이면 0(저자 표시 없는 링크).
     authorCount: integer("author_count").notNull().default(0),
   },
   (t) => [primaryKey({ columns: [t.paperId, t.institutionId] })],

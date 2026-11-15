@@ -41,7 +41,7 @@ authors 4,050(S2 id 3,124) · paper_authors 5,096 · 편수 분포 8편×2·7편
 
 **C 소유 결정론 층**(시드·주간 수확이 쓴다)
 - `slug text NOT NULL UNIQUE` — 마이그레이션에서 **전 행(4,050) 백필**: kebab(name)(소문자·비영숫자→`-`·양끝 trim), 충돌은 `row_number()` 접미(`-2`…), 빈 base는 `author-` + id 앞 8자. 이후 신규 행은 `resolveAuthor`의 insert 2곳(`ingest/authors.ts:26·38`)이 같은 순수 함수 `authorSlug()`로 부여. **생성 후 불변**(표시명 정규화가 slug를 바꾸지 않는다 — ENTITY_PAGE_HREF·피드·backPath 링크 안정). 전 행에 주는 이유: 허브 저자 줄·Top 10 표가 어느 저자든 상세로 갈 수 있어야 하고, 3편 도달 자동 편입에 slug 부여 단계가 끼지 않는다.
-- `s2_affiliations jsonb string[] NOT NULL DEFAULT []` · `s2_homepage text NULL` — `s2AuthorDetails` fields 확장(**기관 씨앗 2층**; `paper_authors.affiliation`이 3층).
+- `s2_affiliations jsonb string[] NOT NULL DEFAULT []` · `s2_homepage text NULL` — `s2AuthorDetails` fields 확장(**기관 씨앗 2층**; `paper_authors.affiliation`이 3층). (→ 기관 스펙 §15가 대체, 2026-11-15: s2_affiliations는 날짜 없는 프로필 값이라 표시만 · `paper_authors.affiliation`은 그 논문 첫 쪽에 적힌 소속.)
 - `profile_snapshot jsonb NULL` — 주간 수확이 전량 교체. 형상 `AuthorProfileSnapshot = { fetchedAt, hIndex, paperCount, citationCount, truncated: boolean(응답 길이 == limit), topCited: AuthorPaperSnap[≤10], recent: AuthorPaperSnap[≤30] }`, `AuthorPaperSnap = { s2Id, arxivId|null, title, year|null, venue|null, citationCount|null }`.
 
 **K 소유 정체성·프로필 층**(V 저자 검증기·사용자 API가 쓴다)
@@ -217,7 +217,7 @@ F-2 플래그 관례(`status/page.tsx:109-110` 채택 사유 그대로): 클라 
 
 - **/authors**(기존 page.tsx 수정): LensTabs·Top 10 전역/Area 표 유지(terms·nav-back·lens-tabs 기존 배선 — 추가 불필요). 이름 링크를 `/library?q=`에서 `ENTITY_PAGE_HREF.author(slug)`로 교체(`TopAuthorRow` +slug·identityVerdict). 새 섹션 "프로필 저자(서재 3편+) N명" 표: 이름·편수·h·정체성 배지(미검증/confirmed/corrected/ambiguous/reverted)·마지막 갱신·"갱신 요청됨" 점 — 첫 소진 진행이 여기서 보인다.
 - **/authors/[slug]**(신설 — `benchmarks/[slug]/page.tsx` 템플릿 동형; `lens-queries.ts` 말미(`:419` 동결 경계 뒤)에 `authorList`/`authorDetail` 신규 추가 — sections를 반환값에 실어 이중 로드 회피):
-  ① 헤더: name h1 · aliases · 지표 3(h/논문/인용 + authorFetchedAt; 교정 후 미수확이면 "재수확 대기") · S2 프로필 앵커(결정론 조립) · 정체성 배지 + 최신 원장 사유 툴팁 · **현 소속 3층 병기**(current_affiliation 'LLM' / s2_affiliations / 최신 논문 affiliation — 기관 사이클 씨앗 주석) · 서재 검색 링크.
+  ① 헤더: name h1 · aliases · 지표 3(h/논문/인용 + authorFetchedAt; 교정 후 미수확이면 "재수확 대기") · S2 프로필 앵커(결정론 조립) · 정체성 배지 + 최신 원장 사유 툴팁 · **현 소속 3층 병기**(current_affiliation 'LLM' / s2_affiliations / 최신 논문 affiliation — 기관 사이클 씨앗 주석. → 기관 스펙 §15, 2026-11-15: S2 칸은 "S2 프로필(날짜 없음)", 논문 칸은 첫 쪽 값) · 서재 검색 링크.
   ② 링크 카드: `benchmarks/link-cards.tsx`를 `EntityLinkCards({ links, labels })`로 일반화(BenchmarkLinkCards는 래퍼 — 렌더 테스트 바이트 불변) + `AuthorLinkCards`(라벨 homepage 홈페이지·scholar Scholar·github GitHub·affiliation 소속). null이면 생략.
   ③ 누구인가: definition 절(`ENTITY_MARKDOWN.author`) + 출처 배지; 없으면 "아직 프로필이 없습니다"(ambiguous "정체성 미확정 — 프로필 생략", corrected "교정됨 — 다음 주간 수확 후 자동 작성").
   ④ `EntitySectionsView kind='author'`(✎·잠금·인라인 출처·갱신 후보 배너·이력 접이식 — 코드 무변 재사용). 절 제목은 `entity-labels.ts` `SECTION_LABEL`을 `SECTION_LABEL_BY_KIND: Record<EntityKind, Record<SectionKey, string>>`로 전환(author: definition "누구인가"·usage "서재에서의 궤적"; 기존 3종 문구 그대로 이관) — 소비처 `entity-sections-view.tsx`(historyRow에 kind 인자·usage h2). **체크리스트에 없던 수동 자리 → 전환 후 tsc 강제 자리로 등재.**

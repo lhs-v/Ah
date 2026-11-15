@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, edges, paperReception, citations, paperRepos, authors, paperAuthors, institutions, institutionAliases } from "@/db/schema";
+import { papers, edges, paperReception, citations, paperRepos, authors, paperAuthors, institutions, institutionAliases, paperInstitutions } from "@/db/schema";
 import { loadGraph2 } from "@/graph/query2";
+import { matchNodes } from "@/graph/singularity";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
 
@@ -18,7 +19,7 @@ describe("loadGraph2", () => {
     expect((n as Record<string, unknown>).lane).toBeUndefined();
     expect(n.t).toBeCloseTo(2020 + 4.5 / 12, 3); // 5월 → 연+월 스케일
     expect(n.isMilestone).toBe(true);
-    expect(n.org).toBe("OpenAI");
+    expect(n.org).toBe("OpenAI"); // 기관 링크가 없는 논문 — papers.org 폴백(원장에 없으면 원문 trim, display.ts)
   });
 
   it("앵커가 있으면 1순위 앵커의 id·slug·name·hue·sims(position 순) · 문턱 미달·임베딩 없음은 잔여", async () => {
@@ -57,6 +58,27 @@ describe("loadGraph2", () => {
     expect(orgsOf(p1.id)).toEqual(["Google"]);           // 구 normalizeOrg("DeepMind")="DeepMind"였다 — 이제 상위(모기업) name
     expect(orgsOf(p2.id)).toEqual(["Oxford University"]);
     expect(orgsOf(p3.id)).toEqual([]);
+  });
+
+  it("기관 링크가 있으면 orgs·org는 그 한 원천(display.ts — 기관 스펙 §15) · CWC organizations·papers.org는 읽지 않는다 · org = 접기 전 이름(검색)", async () => {
+    const db = await createTestDb();
+    const [g] = await db.insert(institutions).values({ slug: "google", name: "Google" }).returning({ id: institutions.id });
+    const [dm] = await db.insert(institutions).values({ slug: "google-deepmind", name: "Google DeepMind", parentId: g.id }).returning({ id: institutions.id });
+    const [st] = await db.insert(institutions).values({ slug: "stanford", name: "Stanford University" }).returning({ id: institutions.id });
+    // 옛 사슬의 두 칸(CWC organizations → papers.org)을 일부러 다른 기관으로 채운다 — 지도가 이걸 보이면 논문 페이지와 갈라진다
+    const [p] = await db.insert(papers).values({ title: "P", org: "OpenAI", organizations: [{ name: "Meta" }] }).returning({ id: papers.id });
+    await db.insert(paperInstitutions).values([
+      { paperId: p.id, institutionId: st.id, via: "author_affiliation", authorCount: 1 },
+      { paperId: p.id, institutionId: dm.id, via: "author_affiliation", authorCount: 3 },
+    ]);
+    const n = (await loadGraph2(db)).nodes.find((x) => x.id === p.id)!;
+    expect(n.orgs).toEqual(["Google", "Stanford University"]); // 소속 저자 수 내림 · 상위로 접음 — 카드 메타(orgs[0]) = "Google"
+    expect(n.org).toBe("Google DeepMind, Stanford University");
+    // 지도 검색(matchNodes)은 접은 이름과 접기 전 이름으로 찾고, 옛 CWC 값으로는 찾지 않는다
+    expect(matchNodes([n], "deepmind")).toEqual(new Set([p.id]));
+    expect(matchNodes([n], "google")).toEqual(new Set([p.id]));
+    expect(matchNodes([n], "openai").size).toBe(0);
+    expect(matchNodes([n], "meta").size).toBe(0);
   });
 
   // (구 "3편+가 링크한 개념만 노드로 승격" 케이스는 08-04 제거 — 승격 원천 wiki_pages·wiki_links가

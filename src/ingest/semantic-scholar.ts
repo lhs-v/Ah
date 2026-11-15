@@ -33,8 +33,9 @@ export type PaperMeta = {
   doi: string | null;
   openAccessPdfUrl: string | null;
   publicationVenue: S2PublicationVenue | null;
-  /** affiliations = S2 소속 전체 목록(문자열·trim·빈 값 제외·중복 제거, 첫 등장 순서 — 기관 후속 ⑤).
-   *  affiliation = 그 첫 항목(없으면 null) — paper_authors 두 컬럼에 그대로 실린다. */
+  /** affiliations = S2 소속 전체 목록(문자열·trim·빈 값 제외·중복 제거, 첫 등장 순서 — 기관 후속 ⑤) · affiliation = 그 첫 항목(없으면 null).
+   *  S2 **저자 레코드** 값(저자가 프로필에 적은 것 — 날짜 없음)이라 그 논문 당시 소속이 아니다(기관 스펙 §14). paper_authors에는
+   *  싣지 않고(그 칸은 첫 쪽 소속 — §15.1), 저자 행 교체(paper-authors.ts replacePaperAuthors)가 authors.s2_affiliations가 빈 저자에게만 채운다. */
   authors: { name: string; affiliation: string | null; affiliations: string[]; authorId: string | null }[];
 };
 
@@ -275,9 +276,10 @@ export async function s2References(s2Id: string): Promise<ReferenceItem[]> {
   return data.map(toReferenceItem).filter((r): r is ReferenceItem => r !== null);
 }
 
-/** 저자 상세(§2.2 지표) + 기관 씨앗 2층(저자 스펙 §3.1): affiliations·homepage는 S2가 주는 결정론
- * 값이라 LLM 소속(current_affiliation, 1층)·논문별 소속(paper_authors.affiliation, 3층)과 provenance가
- * 다르다 — 컬럼도 s2_ 접두로 분리 저장한다. 트립와이어: fields 목록과 아래 매핑 키가 함께 바뀌어야 한다. */
+/** 저자 상세(§2.2 지표) + S2 프로필 소속(저자 스펙 §3.1): affiliations·homepage는 S2가 주는 결정론 값이라 LLM 현 소속
+ * (current_affiliation)·논문별 소속(paper_authors.affiliations — 그 논문 첫 쪽에 적힌 값, 기관 스펙 §15.1)과 provenance가
+ * 다르다 — 컬럼도 s2_ 접두로 분리 저장한다. 날짜 없는 프로필 값이라 표시만 한다(기관 링크·이동·씨앗에 쓰지 않는다 — §15.1).
+ * 트립와이어: fields 목록과 아래 매핑 키가 함께 바뀌어야 한다. */
 export type AuthorDetails = {
   hIndex: number | null;
   paperCount: number | null;

@@ -19,7 +19,7 @@ async function targetOf(slug: string) {
 describe("buildAuthorPrompt", () => {
   it("initial: 서재 표(제목·연도·venue·position·affiliation·공저자 상위 5)·authors 행·스냅샷 표 2·겹침 k/N·이상 신호·절 2종·규율·스키마", async () => {
     const a = await seedAuthor(db, "i-sutskever", { name: "I. Sutskever", papers: 3, over: {
-      hIndex: 2, paperCount: 1, s2Affiliations: ["OpenAI"], s2Homepage: "https://example.org/ilya", aliases: ["Sutskever, I."],
+      hIndex: 2, paperCount: 1, s2Affiliations: ["OpenAI"], s2Homepage: "https://example.org/ilya", aliases: ["Sutskever, I."], currentAffiliation: "SSI",
       profileSnapshot: snapshotHitting("i-sutskever", 0, { topCited: [snapPaper({ s2Id: "s2-top", title: "Top Cited One", citationCount: 999 })] }),
     } });
     // 서재 공저자 1명
@@ -33,6 +33,11 @@ describe("buildAuthorPrompt", () => {
 
     const p = await buildAuthorPrompt(db, await targetOf("i-sutskever"));
     for (const s of ["i-sutskever-p0", "NeurIPS", "Uni X", "Co Author", "I. Sutskever", "Sutskever, I.", "OpenAI", "https://example.org/ilya", "Top Cited One", "Outside Paper"]) expect(p).toContain(s);
+    // 소속 세 출처(기관 스펙 §15.1) — 논문 첫 쪽(그 논문 당시) · S2 프로필(날짜 없음 — 근거가 아님) · LLM 확인 현 소속. 옛 층 번호는 없다.
+    expect(p).toContain("· 논문 첫 쪽 소속: Uni X");
+    expect(p).toContain("- S2 프로필 소속(저자가 S2에 적은 값 · 날짜 없음 — 논문 당시·현재 소속의 근거가 아님): OpenAI · S2 홈페이지: https://example.org/ilya");
+    expect(p).toContain("- 현 소속(LLM 확인): SSI");
+    for (const old of ["2층", "1층", "논문 표기 소속"]) expect(p).not.toContain(old);
     expect(p).toContain("겹침 0/3");
     expect(p).toContain("**오해소 의심**");
     expect(p).toContain("이니셜형 표시명");

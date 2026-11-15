@@ -2,13 +2,15 @@
  * 씨앗 적용(기관 스펙 §4 applySeedAliases) — DB 있는 K 함수. 순수 규칙(normalize.ts classifyRaw)을 원장에 옮긴다.
  *   ① 씨앗 기관 slug 기준 upsert — name·parent·merged **만**(프로필 마커·links 무접촉). parent·merged는 slug라
  *      2패스(전 slug INSERT 뒤 id로 풀어 UPDATE — 씨앗 무결성 테스트가 "목록 안 존재"를 핀하므로 미해소는 없다).
- *   ② 세 층(paper_authors.affiliations 배열 전부 → papers.org → authors.current_affiliation 순 — layer는 처음 발견된 층)의
+ *   ② 네 층(paper_authors.affiliations 배열 전부 → 첫 쪽 바이라인(papers.printed_affiliations — printed-shape bylineNames, §15.2) →
+ *      papers.org → authors.current_affiliation 순 — layer는 처음 발견된 층)의
  *      distinct raw(trim·빈 값 제외)를 모아 원장에 **없는 raw만** INSERT: rule(씨앗 일치 → decided_at now) 또는 pending.
  *      기존 행(manual·llm·rule·pending)은 절대 건드리지 않는다 — 사용자·LLM 결정 존중(§3.2).
  *   ③ 끝에 rebuildPaperInstitutions(같은 트랜잭션).
  * 멱등: 두 번 돌리면 institutions 0·aliases 0·links 같음. 호출처: scripts/institutions-seed.ts(운영 §11) ·
- * 수확 잡 s2 회차 뒤(src/jobs/runners/harvest.ts — 재수확이 실어온 새 raw를 pending으로 들여 다음 승격 회차가 잡는다, §12).
- * s2_affiliations(②층)는 씨앗으로 세지 않는다(§2 — 7명뿐, 읽기만).
+ * 소속 읽기 잡 `affiliations`이 읽기를 하나 적용할 때마다(§15.3 — 새 인쇄 이름을 pending으로 들여 다음 승격 회차가 잡는다) ·
+ * 수확 잡 s2 회차 뒤(src/jobs/runners/harvest.ts).
+ * authors.s2_affiliations(S2 저자 프로필 — 날짜 없음)는 씨앗으로 세지 않는다(§14·§15.1 — 표시만).
  */
 import { eq, isNotNull } from "drizzle-orm";
 import {
@@ -16,6 +18,7 @@ import {
 } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { SEED_INSTITUTIONS, classifyRaw } from "./normalize";
+import { bylineNames, readOf } from "./printed-shape";
 import { aliasKey, rebuildPaperInstitutions } from "./rebuild";
 import { cmpStr } from "@/lib/cmp";
 
@@ -44,7 +47,7 @@ export async function applySeedAliases(db: Db): Promise<SeedApplyResult> {
     }
     const newInstitutions = SEED_INSTITUTIONS.filter((s) => !before.has(s.slug)).length;
 
-    // ② 세 층 distinct raw — 처음 발견된 층이 layer
+    // ② 네 층 distinct raw — 처음 발견된 층이 layer
     const raws = new Map<string, InstitutionAliasLayer>();
     const collect = (values: (string | null)[], layer: InstitutionAliasLayer) => {
       for (const v of values) {
@@ -56,6 +59,9 @@ export async function applySeedAliases(db: Db): Promise<SeedApplyResult> {
     };
     // 저자 층은 affiliations 배열 전부(기관 후속 ⑤ — 겸직의 둘째 소속도 원장에 들어와야 재구축이 접는다).
     collect((await tx.select({ v: paperAuthors.affiliations }).from(paperAuthors)).flatMap((r) => r.v), "author_affiliation");
+    // 바이라인 층(§15.2)은 재구축 ②와 같은 투영(readOf → bylineNames)만 모은다 — 저자 위치 있는 이름은 위 저자 층에 이미 펼쳐져 있다.
+    collect((await tx.select({ v: papers.printedAffiliations }).from(papers).where(isNotNull(papers.printedAffiliations)))
+      .flatMap((r) => { const read = readOf(r.v); return read ? bylineNames(read) : []; }), "paper_byline");
     collect((await tx.select({ v: papers.org }).from(papers).where(isNotNull(papers.org))).map((r) => r.v), "paper_org");
     collect((await tx.select({ v: authors.currentAffiliation }).from(authors).where(isNotNull(authors.currentAffiliation))).map((r) => r.v), "current_affiliation");
 

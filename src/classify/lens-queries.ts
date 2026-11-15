@@ -846,7 +846,7 @@ export type AuthorLibraryPaperRow = {
   year: string | null;
   position: number; // paper_authors.position(0-base)
   authorCount: number; // 그 논문의 paper_authors 행 수(자기 포함) — 순번 라벨(1저자/말미/공저) 재료
-  affiliation: string | null; // paper_authors.affiliation — 기관 씨앗 3층
+  affiliation: string | null; // paper_authors.affiliation — 그 논문 첫 쪽에 이 저자로 적힌 첫 소속(기관 스펙 §15.1)
   coauthors: { authorId: string; slug: string; name: string }[]; // position 순, 자기 제외 → /authors/[slug] 칩
 };
 
@@ -870,10 +870,10 @@ export type AuthorDetail = {
   paperCount: number | null;
   citationCount: number | null;
   authorFetchedAt: Date | null;
-  s2Affiliations: string[];
+  s2Affiliations: string[]; // S2 프로필 소속 — 저자가 S2에 적은 날짜 없는 값, 표시만(기관 스펙 §15.1)
   s2Homepage: string | null;
-  currentAffiliation: string | null; // provenance 'llm' — 기관 씨앗 1층
-  latestPaperAffiliation: string | null; // 최신 서재 논문의 paper_authors.affiliation — 3층
+  currentAffiliation: string | null; // LLM 확인 현 소속(provenance 'llm' — 저자 검증)
+  latestPaperAffiliation: string | null; // 최신 서재 논문의 paper_authors.affiliation — 그 논문 첫 쪽에 이 저자로 적힌 첫 소속(기관 스펙 §15.1)
   links: AuthorLink[] | null;
   identityVerdict: (typeof authors.$inferSelect)["identityVerdict"];
   identityCheckedAt: Date | null;
@@ -937,7 +937,8 @@ export async function authorDetail(db: Db, slug: string): Promise<AuthorDetail |
     affiliation: r.affiliation, coauthors: coByPaper.get(r.id) ?? [],
   }));
 
-  // 3층 소속 — 최신(publicationDate 최대) 서재 논문의 paper_authors.affiliation(null 제외). 날짜 없는 논문은 뒤로.
+  // 논문 첫 쪽 소속 — 최신(publicationDate 최대) 서재 논문의 paper_authors.affiliation(그 논문 첫 쪽에 이 저자로 적힌 첫 소속 —
+  // 기관 스펙 §15.1 · null 제외). 날짜 없는 논문은 뒤로.
   const latestPaperAffiliation = libRows
     .filter((r) => r.affiliation != null)
     .sort((x, y) => cmpStr(y.publicationDate ?? "", x.publicationDate ?? ""))[0]?.affiliation ?? null;

@@ -17,9 +17,9 @@ import {
 } from "@/jobs/ids";
 
 describe("잡 id 정본", () => {
-  it("JOB_IDS 18개 — 계약 순서 그대로, 중복 없음(구 judge는 2026-09-24 은퇴 → LEGACY · spotlight는 2026-10-02 · verify.citation·verify.venue는 2026-10-04 · recommend는 2026-10-21 · citations.snapshot은 2026-10-23 추가)", () => {
+  it("JOB_IDS 19개 — 계약 순서 그대로, 중복 없음(구 judge는 2026-09-24 은퇴 → LEGACY · spotlight는 2026-10-02 · verify.citation·verify.venue는 2026-10-04 · recommend는 2026-10-21 · citations.snapshot은 2026-10-23 · affiliations는 2026-11-15 verify.institution 앞에 추가)", () => {
     expect([...JOB_IDS]).toEqual([
-      "note", "suggest", "enrich", "verify.benchmark", "verify.author", "verify.institution", "verify.citation", "verify.venue",
+      "note", "suggest", "enrich", "verify.benchmark", "verify.author", "affiliations", "verify.institution", "verify.citation", "verify.venue",
       "curate", "cwc", "github", "conferences", "s2", "authors", "rebuild", "spotlight", "recommend", "citations.snapshot",
     ]);
     expect(new Set(JOB_IDS).size).toBe(JOB_IDS.length);

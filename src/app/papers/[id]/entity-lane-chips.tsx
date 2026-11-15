@@ -2,7 +2,8 @@
  * 허브 헤더 레인 칩 — 태스크/개념/벤치마크 pill 블록 3벌의 공통 골격(E-Task 4 · 스펙 §5).
  * page.tsx가 라벨(terms.ts tKo — G-3 사용자 확정 단일 원천이라 여기 kind→명사 맵을 두지 않는다,
  * E-Task 1 리뷰의 ENTITY_NOUN 제거와 같은 근거)·href 빌더(ENTITY_PAGE_HREF[kind] — 경로 하드코딩
- * 3벌 제거)·항목만 다르게 넘긴다. **4번째 레인(저자·기관) = props 한 벌**이 계약이다.
+ * 3벌 제거)·항목만 다르게 넘긴다. 넷째 기관 레인은 이 골격이 아니다 — 칩이 링크가 아니라 저자를 펼치는 버튼이라
+ * InstitutionLane(institution-lane.tsx)이 따로 맡는다(기관 스펙 §15). 저자 칩 레인은 두지 않는다(page.tsx 저자 줄이 그 자리).
  *
  * 표시 전용: 소스 정렬(cwc→note_auto 결정론)·교차분야 판별·title 조립 등 데이터 로직은
  * paper-hub-data/page.tsx에 남는다. 세 레인의 실제 차이는 전부 props로 표면화한다(숨은 kind 분기

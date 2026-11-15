@@ -1,6 +1,7 @@
 /**
  * GET /api/palette — ⌘K 커맨드 팔레트 소스(1회 fetch 세션 캐시).
- *   논문(id·제목·저자·org·앵커, 최근 추가 먼저)·태스크·개념(/concepts 목록과 같은 conceptList)·벤치마크·기관(흡수 제외)·정적 페이지.
+ *   논문(id·제목·저자·기관·앵커, 최근 추가 먼저)·태스크·개념(/concepts 목록과 같은 conceptList)·벤치마크·기관(흡수 제외)·정적 페이지.
+ *   논문의 기관은 지도·서재·논문 머리와 같은 한 규칙(institutions/display.ts — paper_institutions를 상위로 접은 이름, 기관 스펙 §15).
  *   매칭은 클라가 matchNodes(singularity) 재사용 — 각 항목을 MatchableNode 필드로 평탄화해 전달.
  * GET /api/palette?q= — 저자 검색(감사 B5 A111): 저자는 규모가 커서 위 소스에 싣지 않고 질의마다 서버에서 찾는다
  *   (authors.ts — 이름·별칭 ILIKE, 상위 N). 이 모드는 저자 항목만 돌려준다.
@@ -23,6 +24,7 @@ import { nodeAlias } from "@/graph/node-alias";
 import { t } from "@/app/terms";
 import { inboxHref } from "@/inbox/streams";
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
+import { loadPaperOrgs, orgLine, orgSearchLine } from "@/institutions/display";
 import { institutionPaletteItems } from "./institutions";
 import { authorPaletteItems } from "./authors";
 import { anchorCandidatePaletteItems } from "./anchor-candidates";
@@ -39,8 +41,8 @@ export type PaletteItem = {
   // MatchableNode 평탄 필드 — 클라 matchNodes가 이 셋으로 질의.
   title: string;
   alias: string;
-  org?: string | null;
-  orgs?: string[];
+  org?: string | null; // 논문: 접기 전 기관 이름 한 줄(검색 재료 — display.ts orgSearchLine). 표시는 sub
+  orgs?: string[]; // 논문: 기관 한 줄 표시 이름(상위로 접음 — 지도 노드 orgs와 같은 값)
   primaryTaskSlug?: string | null;
   anchorName?: string | null; // 논문의 앵커 이름(잔여 null) — matchNodes의 anchorName 필드
   methodSlugs?: string[];
@@ -55,18 +57,20 @@ export async function GET(req?: Request) {
 
   const items: PaletteItem[] = [];
 
-  // ── 논문: 제목·1저자·org·주 태스크·앵커 — 최근 추가 먼저(빈 질의 "최근 논문"이 이 순서를 쓴다, audit A27) ──
+  // ── 논문: 제목·1저자·기관·주 태스크·앵커 — 최근 추가 먼저(빈 질의 "최근 논문"이 이 순서를 쓴다, audit A27) ──
   const paperRows = await db
-    .select({ id: papers.id, title: papers.title, org: papers.org })
+    .select({ id: papers.id, title: papers.title })
     .from(papers)
     .orderBy(desc(papers.createdAt), asc(papers.id));
   // 1저자명(position 0) 맵.
   const firstAuthorRows = await db
-    .select({ paperId: paperAuthors.paperId, name: authors.name, affiliation: paperAuthors.affiliation })
+    .select({ paperId: paperAuthors.paperId, name: authors.name })
     .from(paperAuthors)
     .innerJoin(authors, eq(paperAuthors.authorId, authors.id))
     .where(eq(paperAuthors.position, 0));
   const firstOf = new Map(firstAuthorRows.map((a) => [a.paperId, a]));
+  // 논문 → 기관 이름(display.ts 로더 1회 — 지도·서재·논문 머리와 같은 규칙. 구 "papers.org → 1저자 소속" 사슬은 지웠다).
+  const orgsOf = await loadPaperOrgs(db);
   // 논문 → 주 태스크 slug(primaryTaskSlug 매칭 — 구 조인은 내 Area 매핑된 주 태스크만 실었다; 이제 주 태스크 전부).
   const primaryRows = await db
     .select({ paperId: paperTasks.paperId, taskSlug: tasks.slug })
@@ -80,7 +84,8 @@ export async function GET(req?: Request) {
   for (const p of paperRows) {
     const title = p.title ?? "(제목 인식 중)";
     const fa = firstOf.get(p.id);
-    const org = p.org ?? fa?.affiliation ?? null;
+    const orgs = orgsOf.get(p.id);
+    const org = orgLine(orgs); // 보조 줄의 기관 = 첫 이름(상위로 접음)
     const subParts: string[] = [];
     if (fa?.name) subParts.push(fa.name);
     if (org) subParts.push(org);
@@ -93,7 +98,9 @@ export async function GET(req?: Request) {
       title,
       // 1저자명도 별칭에 싣는다(감사 B5 A111 — "Vaswani"로 그 논문이 나오게). 표시는 sub가 이미 한다.
       alias: fa?.name ? `${nodeAlias(title)} ${fa.name}` : nodeAlias(title),
-      org,
+      // 기관 검색 — 접은 이름(orgs)과 접기 전 이름(org)을 함께 싣는다("Alibaba"로도 "Qwen"으로도 그 논문이 나오게).
+      org: orgSearchLine(orgs),
+      orgs: orgs?.names ?? [],
       primaryTaskSlug: primaryOf.get(p.id) ?? null,
       anchorName: paperAnchorOf(anchorView, p.id).name,
     });

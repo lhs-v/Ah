@@ -3,11 +3,16 @@
  * **첫 소속만 읽는 것은 의도다**(기관 후속 ⑤ 리뷰 m3): 이동은 저자의 주 소속 궤적이라 paper_authors.affiliation(= affiliations[0])만
  * 쓰고, 겸직의 둘째 소속은 이동으로 세지 않는다(링크·저자 수·스냅샷은 배열 전부 — 재구축 ①).
  * 저자별 (year, inst) 열 = paper_authors.affiliation(논문 연도 = yearStr(publicationDate)) + 꼬리로
- * authors.current_affiliation(year null = "현재"). 둘 다 aliases로 접고 흡수처를 해소(loadAliasMap) —
+ * authors.current_affiliation(LLM 확인 현 소속 — year null = "현재"). paper_authors.affiliation은 그 논문 **첫 쪽에 그 저자로 적힌**
+ * 논문 당시 소속(now_at을 뺀 다섯 종류)의 첫 항목이다(기관 스펙 §15.1 — 소속 읽기 잡이 쓴다). 옛 값은 날짜 없는 S2 프로필 문자열이라
+ * 저자마다 상수였고 논문 순서 이동이 0건이었다(§14). S2 프로필(authors.s2_affiliations)은 이동에 쓰지 않는다.
+ * 두 칸 다 aliases로 접고 흡수처를 해소(loadAliasMap) —
  * 합병(merged_into)은 이동으로 세지 않는다(D3). 연도 asc(동년은 논문 title asc — 코드유닛 비교,
  * author-snapshot.ts cmpTitle 관례) 정렬 뒤 **인접 서로 다른 기관 쌍**이 이동 1건. 연도 없는 논문·
  * 미접힘 소속은 열에서 빠진다(자리를 정할 수 없다). 저자 순서는 slug asc(결정론).
  * parent 접기는 소비처(E 소형 그래프 토글)가 collapseToParent로 매핑한다 — 여기서 미리 접지 않는다.
+ * 첫 쪽의 now_at 각주("Now at X" — 논문 당시가 아니라 그 뒤의 소속)는 **아직 이동에 쓰지 않는다**: 저자 행에 오지 않고(printed-shape
+ * 투영 밖) 논문 페이지의 "지금" 줄만 읽는다(§15.1). 이동의 "현재" 칸은 current_affiliation 꼬리 하나다.
  */
 import { eq, isNotNull } from "drizzle-orm";
 import { authors, paperAuthors, papers } from "@/db/schema";
@@ -20,7 +25,7 @@ export type InstitutionMove = {
   authorId: string; authorSlug: string; authorName: string;
   fromId: string; toId: string;
   year: string | null;            // 도착 논문의 연도 · current 꼬리는 null
-  source: "paper" | "current";    // 도착 칸의 원천
+  source: "paper" | "current";    // 도착 칸의 원천 — paper = 그 논문 첫 쪽 소속(논문 연도) · current = LLM 확인 현 소속 꼬리
 };
 
 /** pre: 같은 요청에서 이미 읽은 별칭 맵(또는 기관 전량)을 넘기면 다시 읽지 않는다(InstitutionPreload — 결과 동일). */

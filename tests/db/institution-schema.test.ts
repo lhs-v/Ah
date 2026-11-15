@@ -24,9 +24,10 @@ describe("기관 스키마(0047) — 상수 어휘", () => {
     expect(INSTITUTION_VERIFY_MAX_ATTEMPTS).toBe(3);
     expect([...INSTITUTION_LINK_KINDS]).toEqual(["homepage", "research", "github"]);
     expect([...INSTITUTION_ALIAS_SOURCES]).toEqual(["pending", "rule", "llm", "manual"]);
-    expect([...INSTITUTION_ALIAS_LAYERS]).toEqual(["author_affiliation", "paper_org", "current_affiliation"]);
+    // 넷째 층·셋째 경로 = 첫 쪽 바이라인(기관 스펙 §15.2 — 저자 표시 없이 적힌 논문 당시 기관). 어휘는 뒤에 붙인다(옛 행의 값 그대로).
+    expect([...INSTITUTION_ALIAS_LAYERS]).toEqual(["author_affiliation", "paper_org", "current_affiliation", "paper_byline"]);
     expect([...INSTITUTION_ALIAS_ACTIONS]).toEqual(["promote", "reassign", "revert", "skip"]);
-    expect([...PAPER_INSTITUTION_VIA]).toEqual(["author_affiliation", "paper_org"]);
+    expect([...PAPER_INSTITUTION_VIA]).toEqual(["author_affiliation", "paper_org", "paper_byline"]);
   });
 });
 

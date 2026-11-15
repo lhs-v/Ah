@@ -12,10 +12,10 @@ import RetryButton from "../../retry-button";
 import { ReferencesTab } from "./references-tab";
 import { RelationsTab } from "./relations-tab";
 import { loadRelations } from "@/citations/relations-view";
-import { loadPaperHubData } from "./paper-hub-data";
+import { loadPaperHubData, printedBasis, printedMismatchNote, type PaperHubData } from "./paper-hub-data";
+import { loadPaperOrgs, orgLine } from "@/institutions/display";
 import { EntityLaneChips } from "./entity-lane-chips";
 import { InstitutionLane } from "./institution-lane";
-import { printedInstitutionChips } from "./printed-affiliations-prototype";
 import PrimaryTaskControl from "./primary-task-control";
 import WhyNoteEdit from "./why-note-edit";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
@@ -56,7 +56,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   const [paper] = await db.select().from(papers).where(eq(papers.id, id)).catch(() => []);
   if (!paper) notFound();
   const authorRows = await db
-    .select({ id: authors.id, slug: authors.slug, name: authors.name, affiliation: paperAuthors.affiliation })
+    .select({ id: authors.id, slug: authors.slug, name: authors.name })
     .from(paperAuthors)
     .innerJoin(authors, eq(paperAuthors.authorId, authors.id))
     .where(eq(paperAuthors.paperId, id))
@@ -68,13 +68,14 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     .from(ingestJobs)
     .where(and(eq(ingestJobs.paperId, id), eq(ingestJobs.status, "failed")));
   const refs = await paperReferencesView(db, id).catch(() => []);
-  // 허브 헤더·개요 자원(태스크·개념 칩·저장소·아티팩트) — 논문 1편 스코프 단순 조회.
-  const hub = await loadPaperHubData(db, id).catch(() => ({
+  // 허브 헤더·개요 자원(태스크·개념·기관 칩·저장소·아티팩트) — 논문 1편 스코프 단순 조회.
+  const hub = await loadPaperHubData(db, id).catch((): PaperHubData => ({
     taskChips: [],
     paperArea: null,
     conceptChips: [],
     benchmarkChips: [],
     institutions: [],
+    printed: { state: "unread", unassigned: 0, authorListMatches: null, s2Pending: false },
     officialRepos: [],
     communityRepos: [],
     artifacts: [],
@@ -101,23 +102,16 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   }
   // 피인용 탭(07-17 — 구 "세상의 밑줄" PDF 오버레이 대체): 인용 논문 단위 그룹 + 인용 문장.
   const citedByGroups = await loadCitedBy(db, id).catch(() => []);
-  // 시안 비교(11-15 첫 쪽 소속) — ?aff=0이면 옛 기관 레인(S2 프로필 링크 · 호버 수). 정식 파이프라인이 생기면 지운다.
-  const affProto = searchParams.aff !== "0";
-  const printed = affProto ? await printedInstitutionChips(db, id).catch(() => null) : null;
-  const printedChips = printed?.status === "printed" ? printed.chips : null;
-  const institutionItems = printedChips ?? hub.institutions;
-  const institutionBasis = printedChips
-    ? `논문 첫 쪽에 적힌 소속 · 11-15 시험으로 읽은 값${printed?.status === "printed" && printed.unassigned > 0 ? ` · 첫 쪽에서 소속을 못 찾은 저자 ${printed.unassigned}명` : ""}`
-    : printed?.status === "none"
-      ? "첫 쪽에 소속 표기 없음 · 아래는 날짜 없는 S2 프로필 소속"
-      : "S2 프로필 소속 · 날짜가 없어 논문 당시 소속과 다를 수 있습니다";
 
   // 히어로 메타 파생 — 홈과 동일 문법: 1저자 · 연도 · venue · org
   const first = authorRows[0] ?? null;
   const year = paper.publicationDate?.slice(0, 7) ?? null;
-  // 첫 쪽 소속 시안이 있으면 1저자의 S2 프로필 문자열 대신 첫 쪽에 적힌 1저자 소속(없으면 비운다 — 프로필 값으로 메우지 않는다).
-  const printedFirstOrg = printed ? (printedChips?.find((c) => c.authors.some((a) => a.id === first?.id))?.name ?? null) : undefined;
-  const org = paper.org ?? (printedFirstOrg !== undefined ? printedFirstOrg : first?.affiliation) ?? null;
+  // 기관 = 이 논문의 기관 한 줄(institutions/display.ts — paper_institutions를 상위로 접은 첫 이름, 기관 스펙 §15). 지도 카드·서재 행·
+  //   팔레트와 같은 규칙이고, 실제 표기는 아래 기관 칩이 보인다. 구 "papers.org → 1저자 소속" 사슬은 지웠다. 읽기 실패는 조용히 비운다
+  //   (헤더 한 칸 때문에 페이지가 무너지지 않게 — hub·relations와 같은 catch 관례).
+  const org = orgLine((await loadPaperOrgs(db, [id]).catch(() => null))?.get(id));
+  // 저자 목록 어긋남 한 줄(§15.3 — 기관 레인 아래). 첫 쪽이 서재 저자 목록과 같다고 읽혔거나 아직 안 읽었으면 null.
+  const mismatchNote = printedMismatchNote(hub.printed);
   const restAuthors = authorRows.slice(1);
   // §9 venue 정본 우선 표시("NeurIPS 2017 · oral") — 정본 없으면 원문 문자열 폴백.
   const [venueRow] = paper.venueId
@@ -136,7 +130,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   // W1-A4: 출처는 렌즈(/library?venue=)로 이동 가능한 링크 — 허브가 막다른 표기가 되지 않게. 정본 없으면
   //   원문 문자열이라 링크 대상이 없어 텍스트 유지. 1저자는 저자 사이클(스펙 §9)부터 /authors/[slug](서재
   //   검색 링크는 그 페이지 헤더가 가진다) — ?from=/papers/<id>로 백링크가 허브로 복귀(W2-1).
-  //   **4번째 칩 레인은 두지 않는다**: 저자는 position 순서가 의미인 서지 축이지 집합형 분류 레인이 아니며
+  //   **저자 칩 레인은 두지 않는다**: 저자는 position 순서가 의미인 서지 축이지 집합형 분류 레인이 아니며
   //   이 저자 줄이 이미 그 자리다(paper-hub-data·EntityLaneChips·아래 래퍼 조건 무변 — 의식적 비적용).
   const venueNode = venueDisplay ? (
     venueRow?.slug ? (
@@ -321,7 +315,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                       사용자 피드백: 서로 다른 디자인으로 줄 바꿔 구분 + +K 숨김 폐지(전부 표시).
                       라벨은 terms.ts 단일 원천(tKo). provenance(cwc/note_auto)는 칩에 안 보임 —
                       title 툴팁 한 마디만(감사 표면 아님). */}
-                  {(hub.paperArea || hub.taskChips.length > 0 || hub.conceptChips.length > 0 || hub.benchmarkChips.length > 0 || institutionItems.length > 0) && (
+                  {(hub.paperArea || hub.taskChips.length > 0 || hub.conceptChips.length > 0 || hub.benchmarkChips.length > 0 || hub.institutions.length > 0 || mismatchNote != null) && (
                     <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
                       {hub.paperArea && (
                         <Link
@@ -349,7 +343,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                       )}
                       {/* 3레인은 EntityLaneChips 한 벌(E-Task 4 · 스펙 §5) — 라벨(tKo)·href 빌더
                           (ENTITY_PAGE_HREF)·항목만 다르다. 데이터 로직(교차분야 판별·title 조립)은
-                          여기 호출부 몫이고 컴포넌트는 표시만 — 4번째 레인 = props 한 벌. */}
+                          여기 호출부 몫이고 컴포넌트는 표시만. 넷째 기관 레인은 칩이 펼침 버튼이라 InstitutionLane(아래)이 맡는다. */}
                       <EntityLaneChips
                         label={tKo("fields")}
                         href={ENTITY_PAGE_HREF.task}
@@ -394,25 +388,23 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                         variant="dashed"
                         items={hub.benchmarkChips.map((b) => ({ key: b.benchmarkId, slug: b.slug, name: b.name, title: `${b.name} · 벤치마크` }))}
                       />
-                      {/* 기관 레인(기관 후속 ①) — 4번째 레인 = props 한 벌. 원천은 paper_institutions(재구축 파생 —
-                          흡수처로 접힌 뒤). 헤더 저자 줄의 소속 문자열은 원문 표기로 두고 정본 링크는 칩이 맡는다.
+                      {/* 기관 레인(기관 후속 ① · 기관 스펙 §15) — 원천은 paper_institutions(재구축 파생 — 흡수처로 접힌 뒤)이고
+                          그 재료는 논문 첫 쪽에 적힌 소속 하나다(DB만 읽는다 — 11-15 시험값 파일·?aff= 비교는 지웠다).
+                          칩을 누르면 그 기관으로 묶인 이 논문 저자와 근거(첫 쪽 원문 · 어긋나는 S2 프로필 · 지금 소속)가 펼쳐진다.
+                          칩은 실제 표기(Qwen Team)이고, 헤더 저자 줄의 기관은 같은 링크를 상위로 접은 한 줄(display.ts orgLine)이다 —
+                          정본 링크는 펼친 칸이 맡는다. 레인 아래 기준 한 마디 = 첫 쪽 읽기 상태.
                           링크 0인 논문은 빈 레인 생략(현재 소속으로 메우지 않는다 — 시간 불일치). */}
-                      {/* 11-15 시안: 칩을 누르면 그 기관으로 묶인 이 논문 저자와 근거가 펼쳐진다(institution-lane). ?aff=0 = 옛 레인. */}
-                      {affProto ? (
-                        <InstitutionLane
-                          label={tKo("institutions")}
-                          from={`/papers/${id}`}
-                          items={institutionItems}
-                          basis={institutionBasis}
-                        />
-                      ) : (
-                        <EntityLaneChips
-                          label={tKo("institutions")}
-                          href={ENTITY_PAGE_HREF.institution}
-                          from={`/papers/${id}`}
-                          variant="dashed"
-                          items={hub.institutions}
-                        />
+                      <InstitutionLane
+                        label={tKo("institutions")}
+                        from={`/papers/${id}`}
+                        items={hub.institutions}
+                        basis={printedBasis(hub.printed)}
+                      />
+                      {/* 첫 쪽 저자가 서재 저자 목록과 다르게 읽혔다(§15.3 — S2가 다른 논문의 저자를 붙였을 때). 소속 읽기 잡이 s2_fetched_at을
+                          비워 s2 잡이 곧 다시 받는다 — "다시 받는 중"은 그동안만 말한다(printedMismatchNote). 칩이 없어도 선다.
+                          들여쓰기 42 = 레인 라벨 칸 34 + GAP.inner(레인 기준 줄과 같은 자리). */}
+                      {mismatchNote && (
+                        <div style={{ marginLeft: 42, fontSize: FS_BADGE, color: "var(--muted)" }}>{mismatchNote}</div>
                       )}
                     </div>
                   )}

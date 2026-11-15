@@ -332,7 +332,8 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
         } catch (e) {
           rc = { tried: 0, resolved: 0, notFound: 0, cleared: 0, skipped: 0, failed: [String(e).slice(0, 200)] };
         }
-        // 재수확이 paper_authors.affiliation·affiliations를 다시 쓰므로 새 raw를 pending으로 들이고 링크를 재구축한다.
+        // 재수확은 저자 행을 갈아 끼운다(소속은 같은 저자의 첫 쪽 값을 옮길 뿐 S2 문자열은 쓰지 않는다 — 기관 스펙 §15.1). 저자 목록이 바뀐
+        // 논문은 링크의 저자 수가 달라지고 첫 쪽 읽기 원본이 비워지므로(paper-authors.ts) 씨앗 적용(재구축까지 한다)으로 링크를 맞춘다.
         await fns.seedAliases(db);
         // failed = 채움 단계에서 가로챈 실패 + 재수확 실패 + 다시 묻기에서 또 답하지 못한 것(키 표 R36은 그대로 — 세 갈래의 합).
         const errors = [...fill.errors, ...r.failed.map((f) => f.error), ...rc.failed];

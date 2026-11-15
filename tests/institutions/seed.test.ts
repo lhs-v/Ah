@@ -6,13 +6,15 @@ import { institutionAliases, institutions, paperInstitutions } from "@/db/schema
 import { SEED_ALIASES, SEED_INSTITUTIONS } from "@/institutions/normalize";
 import { applySeedAliases } from "@/institutions/seed";
 import { linkAuthor, seedAlias, seedAuthorRow, seedInstitution, seedPaper } from "./fixture";
+import { printed, seedPrintedFailed, seedPrintedRead } from "./printed-fixture";
+import { cmpStr } from "@/lib/cmp";
 
 const UNKNOWN = "Zzz Qqq Nowhere Institute"; // 어떤 씨앗 key와도 토큰 일치하지 않는 표기
 const seedRaw = SEED_ALIASES[0].key;          // preprocess 고정점(T2 무결성) — classifyRaw가 rule로 접는다
 const seedSlug = SEED_ALIASES[0].slug;
 
-describe("applySeedAliases — 세 층 distinct raw → 없는 raw만 rule|pending, 씨앗 기관 upsert, 끝에 재구축(§4)", () => {
-  it("세 층(paper_authors.affiliation·papers.org·authors.current_affiliation)에서 raw를 모아 layer는 처음 발견된 층", async () => {
+describe("applySeedAliases — 씨앗 층 distinct raw → 없는 raw만 rule|pending, 씨앗 기관 upsert, 끝에 재구축(§4)", () => {
+  it("저자·논문 기관·현 소속 층(paper_authors.affiliation·papers.org·authors.current_affiliation)에서 raw를 모아 layer는 처음 발견된 층", async () => {
     const db = await createTestDb();
     const p = await seedPaper(db, { title: "P", date: "2023-01-01", org: "Org Layer Only" });
     const a = await seedAuthorRow(db, "a", { currentAffiliation: "Current Layer Only" });
@@ -107,5 +109,42 @@ describe("applySeedAliases — 세 층 distinct raw → 없는 raw만 rule|pendi
     const r = await applySeedAliases(db);
     expect(r.aliases).toEqual({ rule: 0, pending: 0 });
     expect(await db.select().from(institutionAliases)).toHaveLength(0);
+  });
+});
+
+describe("applySeedAliases — 첫 쪽 바이라인 층 paper_byline(§15.2: 저자 층 다음 · papers.org 앞)", () => {
+  it("새 바이라인 이름은 paper_byline 층 pending · 저자 층에도 있으면 author_affiliation · org에도 있으면 paper_byline이 먼저", async () => {
+    const db = await createTestDb();
+    const p = await seedPaper(db, { title: "P", date: "2024-01-01", org: "Zzz Org Too" });
+    await linkAuthor(db, p, await seedAuthorRow(db, "a"), 0, "Zzz Shared Lab");
+    await seedPrintedRead(db, p, [
+      printed("Zzz Shared Lab", [0]),
+      printed(" Zzz Byline Team ", [], "team"), // trim만 — 원장 raw는 공백 없이
+      printed("Zzz Shared Lab"),                // 목록 밖 저자도 같은 이름 — 저자 층이 먼저 발견했다
+      printed("Zzz Org Too"),                   // papers.org와 같은 이름 — 바이라인 층이 먼저
+      printed("Zzz Positioned Only", [1]),      // 위치 있는 이름은 저자 행으로만 들어온다(저자 행 없음 → 모으지 않음)
+      printed("Zzz Now Lab", [], "now_at"),     // 논문 당시 소속이 아니다
+    ]);
+    await seedPrintedFailed(db, await seedPaper(db, { title: "unread", date: "2024-01-01" }));
+    const r = await applySeedAliases(db);
+    const rows = await db.select().from(institutionAliases);
+    expect(rows.map((x) => [x.raw, x.source, x.layer]).sort(([a], [b]) => cmpStr(String(a), String(b)))).toEqual([
+      ["Zzz Byline Team", "pending", "paper_byline"],
+      ["Zzz Org Too", "pending", "paper_byline"],
+      ["Zzz Shared Lab", "pending", "author_affiliation"],
+    ]);
+    expect(r.aliases).toEqual({ rule: 0, pending: 3 });
+  });
+
+  it("씨앗 key와 일치하는 바이라인은 rule로 접히고 끝의 재구축이 via paper_byline 링크를 만든다", async () => {
+    const db = await createTestDb();
+    const p = await seedPaper(db, { title: "Team report", date: "2024-01-01" });
+    await seedPrintedRead(db, p, [printed(seedRaw, [], "team")]);
+    const r = await applySeedAliases(db);
+    const [alias] = await db.select().from(institutionAliases).where(eq(institutionAliases.raw, seedRaw));
+    expect([alias.source, alias.layer]).toEqual(["rule", "paper_byline"]);
+    expect(r.links).toBe(1);
+    const links = await db.select().from(paperInstitutions);
+    expect(links.map((l) => [l.paperId, l.via, l.authorCount])).toEqual([[p, "paper_byline", 0]]);
   });
 });

@@ -9,7 +9,7 @@
  * 속도 계산(src/graph/citation-velocity.ts)은 날 단위면 충분하다(문턱 6일). 인용 수가 없으면(null — S2 미색인) 점을 남기지 않는다.
  * 0072 백필도 같은 날 경계(date_trunc('day', …))를 쓴다.
  */
-import { and, asc, eq, isNotNull, ne } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, ne } from "drizzle-orm";
 import { paperCitationHistory, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { S2_BATCH_MAX, type S2BatchFacts } from "@/ingest/semantic-scholar";
@@ -17,6 +17,21 @@ import { S2_BATCH_MAX, type S2BatchFacts } from "@/ingest/semantic-scholar";
 /** 관측 시각 → 그날 UTC 자정(이력 점의 키). */
 export function citationHistoryDay(at: Date): Date {
   return new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate()));
+}
+
+/**
+ * 이 인용 수를 마지막으로 본 관측 날(같은 수의 이력 점 중 가장 늦은 것) — 없으면 null. 재수확 소식의 "이전 값을 읽은 시각" 대용이다
+ * (harvest.ts fromAt — s2_fetched_at이 비었을 때: 첫 수확이거나 소속 읽기 잡의 재수확 요청 — 기관 스펙 §15.3). 인용 수 스냅숏 잡은
+ * papers.citation_count를 두고 점만 찍으므로(아래) "마지막 점"이 아니라 "그 수였던 마지막 점"을 고른다.
+ */
+export async function lastObservedWithCount(db: Db, paperId: string, citationCount: number): Promise<Date | null> {
+  const [r] = await db
+    .select({ at: paperCitationHistory.observedAt })
+    .from(paperCitationHistory)
+    .where(and(eq(paperCitationHistory.paperId, paperId), eq(paperCitationHistory.citationCount, citationCount)))
+    .orderBy(desc(paperCitationHistory.observedAt))
+    .limit(1);
+  return r?.at ?? null;
 }
 
 export async function recordCitationCount(db: Db, paperId: string, citationCount: number | null, at: Date = new Date()): Promise<void> {

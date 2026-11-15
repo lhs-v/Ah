@@ -3,7 +3,7 @@
 // lens-queries에서 schema 상수로 판정한 attemptsExhausted를 읽는다 — 클라 번들에 drizzle을 끌고 오지 않으면서
 // 숫자 3은 schema 한 곳에만 산다.
 import { cmpStr } from "@/lib/cmp";
-import type { InstitutionLinkKind, InstitutionAliasSource, InstitutionAliasLayer } from "@/db/schema";
+import type { InstitutionLinkKind, InstitutionAliasSource, InstitutionAliasLayer, PaperInstitutionVia } from "@/db/schema";
 import type { InstitutionAliasRow } from "@/classify/lens-queries";
 
 export const INSTITUTION_LINK_KIND_LABEL: Record<InstitutionLinkKind, string> = {
@@ -13,7 +13,11 @@ export const ALIAS_SOURCE_LABEL: Record<InstitutionAliasSource, string> = {
   pending: "자동 처리 대기", rule: "규칙", llm: "자동 판정", manual: "사용자",
 };
 export const ALIAS_LAYER_LABEL: Record<InstitutionAliasLayer, string> = {
-  author_affiliation: "논문 소속", paper_org: "논문 기관", current_affiliation: "현재 소속", paper_byline: "논문 바이라인",
+  author_affiliation: "논문 소속", paper_org: "논문 기관", current_affiliation: "현재 소속", paper_byline: "첫 쪽 바이라인",
+};
+/** 기관 링크 근거(paper_institutions.via — 기관 스펙 §15.2) — 기관 페이지 배지·논문 허브 칩이 같은 말을 쓴다(기관 프로필 프롬프트는 LLM에게 풀어 쓴 말을 따로 둔다). */
+export const PAPER_INSTITUTION_VIA_LABEL: Record<PaperInstitutionVia, string> = {
+  author_affiliation: "저자 소속", paper_byline: "첫 쪽 바이라인", paper_org: "논문 단위 기관",
 };
 /** select의 "새 기관…" 센티넬 — 기관 id(uuid)와 겹치지 않는 값이어야 한다. */
 export const NEW_INSTITUTION_VALUE = "__new__";

@@ -1,21 +1,26 @@
 /**
  * 기관 검증 프롬프트(기관 스펙 §5.3) — **호출 직전 재독·네트워크 0**(verifier.ts buildPrompt 계약). 저자 prompt.ts 골격 동형.
- * promote: 묶음 raw 목록(처음 발견된 층·등장 편수·저자 수) + 기존 기관 목록 전체(slug·name·상위·흡수 — INSTITUTION_LIST_CAP 뒤 "…외 N")
- *   + 규칙(existing/new/skip·공식 영문 표기·웹 검색은 실재·상위 관계 확인에만) + JSON 스키마.
+ * promote: 묶음 raw 목록(처음 발견된 층 — 네 층의 뜻은 범례 LAYER_NOTE로 싣는다 · 등장 편수·저자 수) + 기존 기관 목록 전체(slug·name·
+ *   상위·흡수 — INSTITUTION_LIST_CAP 뒤 "…외 N") + 규칙(existing/new/skip·공식 영문 표기·팀 바이라인은 적힌 이름의 팀 기관 + 모기업 parent
+ *   — §15.4 · 웹 검색은 실재·상위 관계 확인에만) + JSON 스키마.
  * initial/refresh: 로컬 증거 표 — institutions 행(상위·별칭·links) · 결정론 스냅샷(computeInstitutionSnapshot — 편수·저자 수·상위 저자) ·
  *   연도×영역 궤적(institutionTrajectory) · 유입/유출 요약(institutionMovements) · 연도별 서재 논문 · 현재 절 2종(잠긴 절은 맥락만·출력
  *   제외 — prompts.ts 잠금 문법) · refresh면 formatInstitutionDiff 문단 + 최신 llm 행 대비 서재 신규 논문.
  * 절 질문 표는 ENRICH_SECTION_LABELS.institution(= INSTITUTION_SECTION_LABEL — 단일 원천). 출력 스키마는 mode별(initial엔 changes 없음).
  */
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
-import { INSTITUTION_LINK_KINDS, authors, entityRevisions, institutionAliases, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
+import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import {
+  INSTITUTION_LINK_KINDS, authors, entityRevisions, institutionAliases, institutions, paperAuthors, paperInstitutions, papers,
+  type InstitutionAliasLayer, type PaperInstitutionVia,
+} from "@/db/schema";
 import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { Db } from "@/db/client";
 import { loadEntitySections } from "@/classify/entity-description";
 import { ENRICH_SECTION_LABELS } from "@/notes/prompts";
 import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
 import { institutionTrajectory } from "@/institutions/trajectory";
-import { loadInstitutionContext } from "@/institutions/rebuild";
+import { aliasKey, loadInstitutionContext } from "@/institutions/rebuild";
+import { bylineNames, readOf } from "@/institutions/printed-shape";
 import { loadPaperAnchors } from "@/anchors/load";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { institutionMovements, type InstitutionMove } from "@/institutions/movement";
@@ -34,8 +39,20 @@ const LINK_KIND_LABEL: Record<(typeof INSTITUTION_LINK_KINDS)[number], string> =
   homepage: "공식 홈페이지", research: "연구 조직·연구 소개 페이지", github: "GitHub 조직",
 };
 
-/** raw별 등장 편수(paper_authors.affiliations 배열 항목 전부 — 기관 후속 ⑤ · papers.org — btrim 정확 일치)·저자 수(authors.current_affiliation). 원장 raw는 trim만 한
- *  원문(§3.2)이라 btrim 조인이 결정론이다. **한계(D22 기록)**: 원장 키 규칙은 T3 `aliasKey`(JS `trim` — 유니코드 공백 포함)인데 SQL
+/** 원장 층(institution_aliases.layer — 그 표기가 처음 발견된 곳)의 뜻 — 승격 프롬프트가 raw 줄의 "층 …" 앞에 범례로 싣는다
+ *  (기관 스펙 §15.1·§15.2). 층이 늘면 Record가 tsc에서 깨진다. 적는 순서 = 씨앗이 층을 모으는 순서(seed.ts ② — 처음 발견된 층이 layer). */
+const LAYER_NOTE: Record<InstitutionAliasLayer, string> = {
+  author_affiliation: "논문 첫 쪽에 그 저자의 소속으로 적힌 이름",
+  paper_byline: "첫 쪽에 저자 표시 없이 적힌 팀·조직 바이라인, 또는 서재 저자 목록 밖 사람의 소속",
+  paper_org: "서재가 논문 단위로 적어 둔 기관 값",
+  current_affiliation: "저자 검증(LLM)이 확인한 그 저자의 현 소속",
+};
+
+/** raw별 등장 편수(paper_authors.affiliations 배열 항목 전부 — 기관 후속 ⑤ · 첫 쪽 바이라인 — §15.2 · papers.org)·저자 수(authors.current_affiliation).
+ *  편수는 층마다 더한다(같은 논문이 두 층에 같은 raw로 걸리면 2 — 표시용 수치라 허용). 바이라인은 JS에서 센다: printed-shape bylineNames
+ *  (재구축·씨앗과 같은 투영 — "논문 당시 종류·저자 위치 없음" 규칙을 SQL로 두 벌 두지 않는다)를 `aliasKey`로 맞춰 논문당 1회.
+ *  저자 층·papers.org는 btrim 정확 일치다 — 원장 raw는 trim만 한 원문(§3.2)이라 btrim 조인이 결정론이다.
+ *  **한계(D22 기록)**: 원장 키 규칙은 T3 `aliasKey`(JS `trim` — 유니코드 공백 포함)인데 SQL
  *  `btrim`은 **ASCII 공백만** 깎는다 — NBSP 등 유니코드 공백이 든 원문은 여기서 0으로 집계된다. 프롬프트 표시용 수치라 허용(판정·원장에
  *  쓰이지 않는다). 정확 일치가 필요해지면 JS에서 `aliasKey`로 접은 뒤 inArray로 바꾼다. */
 export async function rawOccurrences(db: Db, raws: readonly string[]): Promise<Map<string, { papers: number; authors: number }>> {
@@ -52,11 +69,21 @@ export async function rawOccurrences(db: Db, raws: readonly string[]): Promise<M
     .from(papers).where(inArray(sql`btrim(${papers.org})`, list)).groupBy(sql`btrim(${papers.org})`);
   const au = await db.select({ raw: sql<string>`btrim(${authors.currentAffiliation})`, n: sql<number>`count(*)::int` })
     .from(authors).where(inArray(sql`btrim(${authors.currentAffiliation})`, list)).groupBy(sql`btrim(${authors.currentAffiliation})`);
+  const pr = await db.select({ printed: papers.printedAffiliations }).from(papers).where(isNotNull(papers.printedAffiliations));
   for (const r of pa) out.get(r.raw)!.papers += Number(r.n);
   for (const r of po) out.get(r.raw)!.papers += Number(r.n);
   for (const r of au) out.get(r.raw)!.authors += Number(r.n);
+  for (const r of pr) {
+    const read = readOf(r.printed);
+    if (!read) continue;
+    for (const name of bylineNames(read)) { const o = out.get(aliasKey(name)); if (o) o.papers += 1; } // bylineNames는 논문 안에서 이미 중복 제거
+  }
   return out;
 }
+
+/** 서재 논문 줄의 링크 근거 — paper_org·paper_byline 링크는 author_count가 0이라 저자 수 대신 원천을 적는다(§15.2). */
+const viaNote = (via: PaperInstitutionVia, authorCount: number): string =>
+  via === "paper_org" ? "논문 단위 기관(서재 기록)" : via === "paper_byline" ? "첫 쪽 바이라인(저자 표시 없음)" : `소속 저자 ${authorCount}명`;
 
 async function buildPromotePrompt(db: Db, target: PromoteTarget): Promise<string> {
   const rows = await db.select({ raw: institutionAliases.raw, layer: institutionAliases.layer }).from(institutionAliases).where(inArray(institutionAliases.raw, target.raws));
@@ -66,6 +93,10 @@ async function buildPromotePrompt(db: Db, target: PromoteTarget): Promise<string
     const o = occ.get(raw) ?? { papers: 0, authors: 0 };
     return `[${i + 1}] "${raw}" · 층 ${layerOf.get(raw) ?? "?"} · 논문 ${o.papers}편 · 저자 ${o.authors}명`;
   }).join("\n");
+  const legend = [
+    "층 = 그 표기가 처음 발견된 곳 · 논문 = 그 표기가 나온 서재 논문 수 · 저자 = 현 소속이 그 표기인 저자 수",
+    ...Object.entries(LAYER_NOTE).map(([layer, note]) => `- ${layer}: ${note}`),
+  ].join("\n");
 
   const inst = await db.select({ id: institutions.id, slug: institutions.slug, name: institutions.name, parentId: institutions.parentId, mergedIntoId: institutions.mergedIntoId })
     .from(institutions).orderBy(asc(institutions.slug));
@@ -75,7 +106,7 @@ async function buildPromotePrompt(db: Db, target: PromoteTarget): Promise<string
     `- ${r.slug} — ${r.name}${r.parentId ? ` (상위 ${slugOf.get(r.parentId)})` : ""}${r.mergedIntoId ? ` (흡수됨 → ${slugOf.get(r.mergedIntoId)})` : ""}`).join("\n"))
     + (inst.length > INSTITUTION_LIST_CAP ? `\n…외 ${inst.length - INSTITUTION_LIST_CAP}` : "");
 
-  const schema = `{"decisions": [{"raw": "위 목록의 표기를 따옴표 안 그대로", "action": "existing|new|skip", "slug": "existing일 때 기존 slug", "name": "new일 때 기관의 공식 영문 표기", "parent": "new일 때 상위 조직의 기존 slug 또는 null", "mergedInto": "new일 때 흡수처(합병·개명)의 기존 slug 또는 null", "reason": "판정 근거 한 문장"}]}`;
+  const schema = `{"decisions": [{"raw": "위 목록의 표기를 따옴표 안 그대로", "action": "existing|new|skip", "slug": "existing일 때 기존 slug", "name": "new일 때 기관의 공식 영문 표기(팀 바이라인은 적힌 팀 이름)", "parent": "new일 때 상위 조직의 기존 slug 또는 null", "mergedInto": "new일 때 흡수처(합병·개명)의 기존 slug 또는 null", "reason": "판정 근거 한 문장"}]}`;
   return [
     "너는 개인 논문 서재의 기관 페이지를 관리한다. 아래 소속 표기 각각이 어느 기관인지 판정하라. 웹 검색(WebSearch)은 기관의 실재·상위 관계 확인에만 써라. JSON으로만 출력(설명·서문 금지).",
     [
@@ -84,11 +115,12 @@ async function buildPromotePrompt(db: Db, target: PromoteTarget): Promise<string
       "- raw는 목록의 표기를 따옴표 안 그대로 복사하라 — 다른 표기는 버려진다.",
       "- existing: 기존 기관 목록의 slug만. 목록에 없는 slug를 적으면 그 표기는 다음 회차에 다시 묻는다.",
       "- new: 정본 이름은 기관의 **공식 영문 표기**(Google DeepMind·Meta AI·Allen Institute for AI). 정본 단위는 연구 조직이고, 상위(parent)는 모기업·모대학 수준의 **기존 slug**만(없으면 null — 미지 slug는 null로 강등된다). 합병·개명으로 다른 기관에 흡수된 조직은 mergedInto에 흡수처 slug(없으면 null).",
+      "- 팀 바이라인(\"X Team\"·\"Qwen\"·\"Kimi\"·\"Llama Core Team\" — 주로 층 paper_byline)은 회사 안의 팀이다. 그 팀 이름의 기관이 기존 목록에 있으면 existing. 없으면 new — name은 **적힌 팀 이름 그대로**(회사 이름으로 바꾸지 않는다), parent는 그 회사의 기존 slug(회사가 목록에 없으면 null). 예: qwen-team(Qwen Team, 상위 alibaba) — Google DeepMind가 Google 아래 있는 것과 같은 2단 구조다. 회사 이름 자체가 적힌 바이라인(\"DeepSeek-AI\")은 그 회사다(목록에 있으면 existing, 없으면 new). 팀 바이라인은 skip이 아니다.",
       "- skip: 기관이 아닌 표기(Independent Researcher·개인·불명)에만.",
       "- reason은 한국어 한 문장(출처 유형을 괄호로 — 홈페이지/위키/서재 논문). 근거 없는 판정은 쓰지 마라.",
     ].join("\n"),
     `출력 형식(JSON): ${schema}`,
-    `# 표기 ${target.raws.length}건(묶음 ${target.batchId})\n${rawBlock}`,
+    `# 표기 ${target.raws.length}건(묶음 ${target.batchId})\n${legend}\n\n${rawBlock}`,
     `# 기존 기관 ${inst.length}곳(slug — 정본 이름)\n${instBlock}`,
     "이제 위 출력 형식의 JSON만 출력하라.",
   ].join("\n\n");
@@ -127,7 +159,7 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
     .where(eq(paperInstitutions.institutionId, row.id))
     .orderBy(sql`${papers.publicationDate} asc nulls last`, asc(papers.title));
   const libBlock = lib.length === 0 ? "(없음)" : lib.map((p, i) =>
-    `[${i + 1}] ${p.title?.trim() || "(제목 없음)"} (${yearStr(p.date) ?? "연도 미상"}${p.venue ? ` · ${p.venue}` : ""}) · ${p.via === "paper_org" ? "논문 기관 표기" : `소속 저자 ${p.authorCount}명`}`).join("\n");
+    `[${i + 1}] ${p.title?.trim() || "(제목 없음)"} (${yearStr(p.date) ?? "연도 미상"}${p.venue ? ` · ${p.venue}` : ""}) · ${viaNote(p.via, p.authorCount)}`).join("\n");
 
   // ③ 유입·유출 요약(T3 institutionMovements — 전체 이동에서 이 기관 것만).
   const moves = await institutionMovements(db, institutionCtx);

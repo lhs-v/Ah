@@ -7,6 +7,8 @@ import {
   aliasDisplayName, loadAliasMap, loadInstitutionsById, rebuildPaperInstitutions, resolveMerged,
 } from "@/institutions/rebuild";
 import { linkAuthor, seedAlias, seedAuthorRow, seedInstitution, seedPaper } from "./fixture";
+import { printed, seedPrintedFailed, seedPrintedRead } from "./printed-fixture";
+import { cmpStr } from "@/lib/cmp";
 
 const rows = async (db: Awaited<ReturnType<typeof createTestDb>>) =>
   (await db.select().from(paperInstitutions))
@@ -152,5 +154,101 @@ describe("rebuildPaperInstitutions — 파생 링크 전량 재생성(§3.4·§7
     expect(aliasDisplayName(map, insts, " AI2 ")).toBe("Allen Institute for AI");
     expect(aliasDisplayName(map, insts, "Independent")).toBe("Independent");
     expect(aliasDisplayName(map, insts, "  Oxford University  ")).toBe("Oxford University");
+  });
+});
+
+describe("rebuildPaperInstitutions — ② 첫 쪽 바이라인(§15.2: 저자 위치 없는 논문 당시 기관 → via paper_byline)", () => {
+  const sortLinks = <T extends { paperId: string; institutionId: string }>(xs: T[]): T[] =>
+    [...xs].sort((a, b) => cmpStr(a.paperId, b.paperId) || cmpStr(a.institutionId, b.institutionId));
+
+  it("바이라인만 있는 논문도 링크를 얻는다(author_count 0) · 두 이름이 한 기관이면 1행 · now_at·위치 있는 이름·실패 기록은 바이라인이 아니다", async () => {
+    const db = await createTestDb();
+    const alibaba = await seedInstitution(db, "alibaba", { name: "Alibaba" });
+    const qwen = await seedInstitution(db, "qwen-team", { name: "Qwen Team", parentId: alibaba });
+    const mit = await seedInstitution(db, "mit");
+    const later = await seedInstitution(db, "later-lab");
+    await seedAlias(db, "Qwen Team", qwen, { layer: "paper_byline" });
+    await seedAlias(db, "Qwen", qwen, { layer: "paper_byline" });
+    await seedAlias(db, "MIT", mit);
+    await seedAlias(db, "Later Lab", later);
+    // 팀 보고서 — 저자 행은 있어도 저자별 소속이 없다(①이 비어 있다)
+    const p = await seedPaper(db, { title: "Qwen report", date: "2024-01-01" });
+    await linkAuthor(db, p, await seedAuthorRow(db, "a"), 0, null);
+    await seedPrintedRead(db, p, [
+      printed(" Qwen Team ", [], "team"),   // trim만으로 원장 raw와 조인된다
+      printed("Qwen"),                      // 같은 기관으로 접히는 둘째 바이라인 — 그 논문에 1행
+      printed("MIT", [0]),                  // 위치 있는 이름은 저자 행(①)으로만 들어온다 — 여기선 읽지 않는다
+      printed("Later Lab", [], "now_at"),   // 논문 당시 소속이 아니다
+    ]);
+    const failed = await seedPaper(db, { title: "unread", date: "2024-01-01" });
+    await seedPrintedFailed(db, failed);
+    await seedPaper(db, { title: "never read", date: "2024-01-01" }); // printed_affiliations null
+
+    const r1 = await rebuildPaperInstitutions(db);
+    const first = await rows(db);
+    expect(r1).toEqual({ links: 1 });
+    // 링크는 실제 표기의 기관(Qwen Team)에 붙는다 — 상위(Alibaba)로 접는 것은 소비처 몫(aliasDisplayName·collapseToParent)
+    expect(first).toEqual([{ paperId: p, institutionId: qwen, via: "paper_byline", authorCount: 0 }]);
+    await rebuildPaperInstitutions(db);
+    expect(await rows(db)).toEqual(first); // 결정론
+  });
+
+  it("①에 이미 있는 기관은 바이라인으로 다시 붙지 않는다(저자 수 행이 남는다) · ①에 없는 바이라인 기관만 보탠다", async () => {
+    const db = await createTestDb();
+    const g = await seedInstitution(db, "google");
+    const dm = await seedInstitution(db, "google-deepmind", { parentId: g });
+    const gemini = await seedInstitution(db, "gemini-team", { parentId: g });
+    await seedAlias(db, "Google DeepMind", dm);
+    await seedAlias(db, "DeepMind", dm);
+    await seedAlias(db, "Gemini Team", gemini, { layer: "paper_byline" });
+    const p = await seedPaper(db, { title: "P", date: "2024-01-01" });
+    await linkAuthor(db, p, await seedAuthorRow(db, "a1"), 0, "Google DeepMind");
+    await linkAuthor(db, p, await seedAuthorRow(db, "a2"), 1, "DeepMind");
+    await seedPrintedRead(db, p, [
+      printed("Google DeepMind", [0]),
+      printed("DeepMind", [1]),
+      printed("DeepMind"),               // 목록 밖 저자의 소속 — 이미 ①에 있는 기관(같은 PK를 두 번 넣으면 INSERT가 깨진다)
+      printed("Gemini Team", [], "team"),
+    ]);
+    await rebuildPaperInstitutions(db);
+    expect(sortLinks(await rows(db))).toEqual(sortLinks([
+      { paperId: p, institutionId: dm, via: "author_affiliation", authorCount: 2 },
+      { paperId: p, institutionId: gemini, via: "paper_byline", authorCount: 0 },
+    ]));
+  });
+
+  it("③ papers.org는 바이라인 링크가 있으면 건너뛴다 — 바이라인이 안 접히면(원장 없음·pending·기관 아님) 그대로 폴백한다", async () => {
+    const db = await createTestDb();
+    const alibaba = await seedInstitution(db, "alibaba");
+    const qwen = await seedInstitution(db, "qwen-team", { parentId: alibaba });
+    await seedAlias(db, "Alibaba", alibaba, { layer: "paper_org" });
+    await seedAlias(db, "Qwen Team", qwen, { layer: "paper_byline" });
+    await seedAlias(db, "Pending Team", null, { source: "pending", layer: "paper_byline" });
+    await seedAlias(db, "Not An Org", null, { source: "llm", layer: "paper_byline" });
+    // 바이라인이 접힌 논문: org(모기업 수준)는 보태지 않는다
+    const p1 = await seedPaper(db, { title: "P1", date: "2024-01-01", org: "Alibaba" });
+    await seedPrintedRead(db, p1, [printed("Qwen Team", [], "team")]);
+    // 바이라인이 하나도 안 접힌 논문: org로 폴백
+    const p2 = await seedPaper(db, { title: "P2", date: "2024-01-01", org: "Alibaba" });
+    await seedPrintedRead(db, p2, [printed("Pending Team", [], "team"), printed("Not An Org"), printed("Nowhere Team")]);
+    // 아직 안 읽은 논문: 전처럼 org
+    const p3 = await seedPaper(db, { title: "P3", date: "2024-01-01", org: "Alibaba" });
+    await rebuildPaperInstitutions(db);
+    expect(sortLinks(await rows(db))).toEqual(sortLinks([
+      { paperId: p1, institutionId: qwen, via: "paper_byline", authorCount: 0 },
+      { paperId: p2, institutionId: alibaba, via: "paper_org", authorCount: 0 },
+      { paperId: p3, institutionId: alibaba, via: "paper_org", authorCount: 0 },
+    ]));
+  });
+
+  it("바이라인 기관도 흡수처로 접힌다(merged_into 사슬)", async () => {
+    const db = await createTestDb();
+    const meta = await seedInstitution(db, "meta");
+    const fair = await seedInstitution(db, "fair", { mergedIntoId: meta });
+    await seedAlias(db, "FAIR Team", fair, { layer: "paper_byline" });
+    const p = await seedPaper(db, { title: "P", date: "2024-01-01" });
+    await seedPrintedRead(db, p, [printed("FAIR Team", [], "team")]);
+    await rebuildPaperInstitutions(db);
+    expect(await rows(db)).toEqual([{ paperId: p, institutionId: meta, via: "paper_byline", authorCount: 0 }]);
   });
 });

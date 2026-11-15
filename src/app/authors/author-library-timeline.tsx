@@ -1,5 +1,5 @@
 // 서재 논문 궤적 ⑥(저자 스펙 §9) — 연도순 타임라인(벤치마크 사용 타임라인 행 문법) + 저자 순번(1저자/말미/공저)·
-// paper_authors.affiliation(기관 씨앗 3층)·서재 공저자 칩(→ /authors/[slug], withFrom backPath).
+// paper_authors.affiliation(그 논문 첫 쪽에 이 저자로 적힌 첫 소속 — 기관 스펙 §15.1)·서재 공저자 칩(→ /authors/[slug], withFrom backPath).
 
 import Link from "next/link";
 import type { AuthorDetail, AuthorLibraryPaperRow } from "@/classify/lens-queries";

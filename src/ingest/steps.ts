@@ -1,13 +1,14 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { eq, and, ne, or } from "drizzle-orm";
-import { papers, paperAuthors, ingestJobs, paperReception, paperReferences } from "@/db/schema";
+import { papers, ingestJobs, paperReception, paperReferences } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { extractPdfText, stripNul } from "./extract";
 import { resolveMetadataWithSource, type ResolvedMeta } from "./resolve";
 import { s2CitationContexts, s2References, type ReceptionItem, type ReferenceItem } from "./semantic-scholar";
 import { parseBibliography } from "@/citations/parse-references";
 import { resolveAuthor } from "./authors";
+import { replacePaperAuthors } from "./paper-authors";
 import { mergePaperPair, recordAbsorbedDuplicate } from "@/corpus/dedupe";
 import { embed as embedText, embedModelName } from "@/embeddings/model";
 import { upsertEmbedding } from "@/embeddings/store";
@@ -185,17 +186,11 @@ export function makeSteps(
       }
       // §9 venue 정본 — S2 publicationVenue를 단일 관문으로 적용(arXiv.org 가드 내장, source s2).
       await applyS2Venue(db, paperId, meta.publicationVenue);
-      // §2.2 저자 정체성 해소 — s2AuthorId 우선(name unique 해제로 구 upsert는 파손). 전량 교체:
-      // 해당 논문 paperAuthors 삭제 후 재삽입해 재수확 시 position·소속 갱신을 보장한다.
+      // §2.2 저자 정체성 해소 — s2AuthorId 우선(name unique 해제로 구 upsert는 파손). 전량 교체(replacePaperAuthors — 재수확과 한 벌):
+      // position은 이번 목록으로 다시 쓰고 소속은 같은 저자의 첫 쪽 값을 옮긴다 — S2 소속 문자열은 paper_authors에 쓰지 않는다(기관 스펙 §15.1).
       const authorIds: string[] = [];
       for (const a of meta.authors) authorIds.push(await resolveAuthor(db, { name: a.name, authorId: a.authorId }));
-      await db.delete(paperAuthors).where(eq(paperAuthors.paperId, paperId));
-      for (const [i, a] of meta.authors.entries()) {
-        await db
-          .insert(paperAuthors)
-          .values({ paperId, authorId: authorIds[i], position: i, affiliation: a.affiliation, affiliations: a.affiliations })
-          .onConflictDoNothing(); // 동일 저자 중복 표기 방어(같은 논문에 두 번)
-      }
+      await replacePaperAuthors(db, paperId, meta.authors.map((a, i) => ({ authorId: authorIds[i], s2AuthorId: a.authorId, s2Affiliations: a.affiliations })));
       // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 embed·cwc 잡 중복 생성 방지.
       // embed·cwc는 metadata 완료 후 병렬 분기(단선 cwc는 체인 말단). 단일 insert로 원자화.
       await db.insert(ingestJobs).values([{ paperId, step: "embed" }, { paperId, step: "cwc" }]);

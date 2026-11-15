@@ -331,7 +331,7 @@ describe("s2Get 재시도 — 상한 2회(5 + 10초)·30초 시간 상한·재�
   });
 });
 
-describe("s2AuthorDetails — fields 확장(§8.1: affiliations·homepage = 기관 씨앗 2층)", () => {
+describe("s2AuthorDetails — fields 확장(§8.1: affiliations·homepage — S2 프로필 값, 표시만 · 기관 스펙 §15.1)", () => {
   it("affiliations·homepage를 fields에 싣고 매핑한다(문자열 아닌 항목은 버림)", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({
       authorId: "A1", hIndex: 74, paperCount: 120, citationCount: 300000,

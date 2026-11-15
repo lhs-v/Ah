@@ -28,8 +28,8 @@ export type JobMeta = {
   usesProvider: boolean;
   /** 조용한 시간 창을 지키는가(즉시 잡·수확은 false). */
   usesWindow: boolean;
-  /** 웹 표의 backlog 칸이 이 잡의 `hasWork(webCtx)`를 불러도 될 만큼 싼가(판정 R40). 즉시·검증 잡과 spotlight(존재 질의
-   *  일곱 줄)만 true — 나머지(enrich·curate·수확)는 전수 스캔·외부 호출이 껴 있어 화면 요청마다 돌리면 비싸다.
+  /** 웹 표의 backlog 칸이 이 잡의 `hasWork(webCtx)`를 불러도 될 만큼 싼가(판정 R40). 즉시·검증 잡과 affiliations(대상 count 한 문장)·
+   *  spotlight(존재 질의 일곱 줄)만 true — 나머지(enrich·curate·수확)는 전수 스캔·외부 호출이 껴 있어 화면 요청마다 돌리면 비싸다.
    *  false인 잡은 T7이 backlog 칸을 "—"로 그린다. true인 잡은 데몬도 판정마다 캐시 없이 다시 센다(state.ts). */
   cheapBacklog: boolean;
   /** 요약 문장의 단위(summarizeRun — T7). */
@@ -89,6 +89,21 @@ export const JOB_META: Record<JobId, JobMeta> = {
       why: "이름이 같은 다른 사람을 한 페이지에 섞지 않게 하는 확인이다. 벤치마크 검증이 예산을 먼저 먹어 저자 검증이 한 건도 돌지 못하던 굶김(113명 중 0)을 끊는다.",
     },
     defaults: { enabled: true, perHour: 5 }, usesProvider: true, usesWindow: true, cheapBacklog: true,
+  },
+  // 출처: src/jobs/runners/affiliations.ts 머리주석(대상 = 첫 쪽 PRINTED_MIN_FIRST_PAGE(200)자 이상 ∧ (안 읽음 ∨ 실패 기록 attempts < PRINTED_MAX_ATTEMPTS(3)) ·
+  //       새 논문 먼저 · 호출 실패는 시도로 세지 않고 단위 억제 · 저자 목록 다름 → s2_fetched_at null · 읽기마다 applySeedAliases) ·
+  //       src/institutions/printed.ts(프롬프트·파서·적용 — now_at은 논문 당시 소속이 아니다 · 팀 바이라인은 적힌 이름 그대로) ·
+  //       src/ingest/paper-authors.ts(S2 저자 목록이 바뀌면 읽기 원본을 비운다) · 기관 스펙 §14·§15
+  // batch 회차 잡(spotlight·recommend와 같은 결) — 읽기 하나를 적용할 때마다 씨앗 적용이 새 표기를 원장에 들이고 링크를 다시 만든다(회차 도중
+  // 데몬이 내려가도 적용한 읽기의 링크가 남게 — runners/affiliations.ts 머리주석).
+  affiliations: {
+    id: "affiliations", group: "llm", mode: "batch", label: "첫 쪽 소속 읽기", unit: "논문",
+    describe: {
+      what: "논문 첫 쪽 글과 서재의 저자 목록(위치:이름)을 함께 LLM에 보여, 첫 쪽에 그 저자로 적힌 소속(저자 칸·소속 각주·메일 도메인·팀 바이라인)을 읽어 저자 행의 소속으로 쓴다. '현재 …' 각주는 논문 당시 소속으로 치지 않는다. 논문 한 편에 호출 1회이고 웹 검색은 하지 않는다. 논문 한 편을 읽을 때마다 새 소속 표기를 기관 승격 대기열에 들이고 논문-기관 링크를 다시 만든다. 첫 쪽 저자가 서재 저자 목록과 다른 사람들로 읽히면(S2가 다른 논문의 저자를 붙인 경우) S2 id가 있는 논문은 다음 S2 계량 회차가 그 논문의 저자를 다시 받게 한다.",
+      when: "첫 쪽 글이 200자 이상 있는 논문 중 아직 안 읽었거나 답을 못 읽은(자동 시도 3회 미만) 논문이 있을 때, 새 논문부터, 조용한 시간 창 안에서 시간당 상한까지 한 회차에 여러 편. S2가 저자 목록을 바꿔 준 논문은 읽은 값이 비워져 다시 읽는다. 호출 자체가 실패한 논문은 시도로 세지 않고 잠시 건너뛴다.",
+      why: "S2가 주는 저자 소속은 저자가 프로필에 적은 날짜 없는 값이라 그 저자의 모든 논문에 같은 기관이 붙는다(2016년 Google 논문에 Stanford가 섞였다). 논문 당시 소속은 그 논문 첫 쪽에 적힌 것 하나만 원천으로 두어 기관 링크·이동·순위·논문 페이지가 같은 값을 보게 한다. 팀 바이라인(Qwen Team 등)은 적힌 이름 그대로 두고, 모기업으로 접는 일은 기관 승격이 한다.",
+    },
+    defaults: { enabled: true, perHour: 20 }, usesProvider: true, usesWindow: true, cheapBacklog: true,
   },
   // 출처: src/verify/institution/select.ts(승격 INSTITUTION_PROMOTE_BATCH(20)씩 · 서재 ≥ INSTITUTION_ENTITY_MIN_PAPERS(3) · attempts<3)
   "verify.institution": {
@@ -169,13 +184,14 @@ export const JOB_META: Record<JobId, JobMeta> = {
     defaults: { enabled: true, intervalDays: 14 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
   },
   // 출처: 구 주간 s2 스텝(fillS2ForFallbackPapers 10 → harvestBatch → applySeedAliases — Task 10에서 은퇴) · harvest.ts 머리주석 · 판정 R9(partial = 429·5xx·네트워크) ·
-  //       src/jobs/coverage.ts(목표 최대 나이 → 재수확 회차 크기 ⌈대상 × 주기 ÷ 목표⌉, 10-03)
+  //       src/jobs/coverage.ts(목표 최대 나이 → 재수확 회차 크기 ⌈대상 × 주기 ÷ 목표⌉, 10-03) ·
+  //       src/ingest/paper-authors.ts(저자 행 교체 — S2 소속 문자열은 paper_authors에 안 쓴다 · 저자 목록이 바뀌면 첫 쪽 읽기 원본을 비운다 · 기관 스펙 §15.1)
   s2: {
     id: "s2", group: "harvest", mode: "periodic", label: "S2 계량", unit: "회차",
     describe: {
-      what: "S2 id가 없는 폴백 논문 10편에 arXiv ID로 S2를 한 번씩 두드린 뒤, 가장 오래 안 본 논문부터 한 회차 크기만큼 계량·저자를 갱신하고(참고문헌은 S2의 참고문헌 수가, 인용 맥락은 피인용 수가 지난번과 달라졌을 때만 다시 받는다), 대화 포착에서 S2가 답하지 못했던 ref를 10개까지 다시 물어 찾으면 서재에 잇고, 새 소속 표기를 기관 승격 대기열에 들인다.",
+      what: "S2 id가 없는 폴백 논문 10편에 arXiv ID로 S2를 한 번씩 두드린 뒤, 가장 오래 안 본 논문부터 한 회차 크기만큼 계량·저자를 갱신하고(참고문헌은 S2의 참고문헌 수가, 인용 맥락은 피인용 수가 지난번과 달라졌을 때만 다시 받는다), 대화 포착에서 S2가 답하지 못했던 ref를 10개까지 다시 물어 찾으면 서재에 잇는다. 저자를 갱신할 때 S2가 주는 소속 문자열은 저자 행에 쓰지 않고 같은 저자의 첫 쪽 소속을 그대로 옮긴다(S2 값은 S2 프로필 소속이 빈 저자에게 표시용으로만 채운다). 저자 목록이 바뀐 논문은 첫 쪽에서 읽은 값을 비워 첫 쪽 소속 읽기 잡이 새 저자 목록으로 다시 읽게 하고, 회차 끝에 논문-기관 링크를 다시 만든다.",
       when: "마지막 성공에서 1일마다 한 회차 — 회차 크기는 ⌈대상 × 주기 ÷ 목표 10일⌉이라 논문마다 10일 안에 다시 본다(10-03까지는 주 10편이라 한 논문이 열 주에 한 번이었다). S2가 일부를 거절하면(429·5xx·네트워크) 부분으로 남기고 다음 틱에 이어 간다.",
-      why: "인용 수·출처·참고문헌이 지도와 인용 재구축의 재료고, 인용 급증·기록 갱신 소식은 재수확이 와야 생긴다. S2가 나중에 색인한 폴백 논문도 계량이 영영 비지 않게 하고, 대화 포착이 S2 거절(429)로 놓친 논문도 사람 손 없이 다시 찾는다.",
+      why: "인용 수·출처·참고문헌이 지도와 인용 재구축의 재료고, 인용 급증·기록 갱신 소식은 재수확이 와야 생긴다. S2가 나중에 색인한 폴백 논문도 계량이 영영 비지 않게 하고, 대화 포착이 S2 거절(429)로 놓친 논문도 사람 손 없이 다시 찾는다. S2의 저자 소속은 저자가 프로필에 적은 날짜 없는 값이라 논문의 소속으로 쓰지 않는다 — 논문 당시 소속은 그 논문 첫 쪽에 적힌 것이 원천이다.",
     },
     // 매일 한 회차 — 회차 크기가 서재 크기와 주기를 따라간다(주기를 늘리면 한 회차가 그 날수만큼 커진다 — 사용자 결정 10-03 "상한 × 주기 ≥ 대상 수").
     // 포착 다시 묻기(2026-11-08 — capture.ts recaptureTransient, RECAPTURE_PER_ROUND 10)도 이 잡의 한 갈래다: 같은 S2 회로·간격·이력 줄을 쓰려고 새 잡을 두지 않았다.
@@ -245,10 +261,12 @@ export const JOB_META: Record<JobId, JobMeta> = {
   },
 };
 
-/** 화면 표 순서 — LLM 그룹(호출 흐름 순 → 관심 모델·인용 재료를 읽는 recommend가 끝) → 수확 그룹(구 주간 스텝 순 — 인용 수 스냅숏은
- *  같은 S2 계량의 가벼운 갈래라 s2 바로 뒤 → 그 산출을 읽는 spotlight). 판정 동률 타이브레이크(T3)도 이 순서. */
+/** 화면 표 순서 — LLM 그룹(호출 흐름 순 — 첫 쪽 소속 읽기는 그 산출(새 소속 표기)을 승격하는 기관 검증 바로 앞 → 관심 모델·인용 재료를
+ *  읽는 recommend가 끝) → 수확 그룹(구 주간 스텝 순 — 인용 수 스냅숏은 같은 S2 계량의 가벼운 갈래라 s2 바로 뒤 → 그 산출을 읽는 spotlight).
+ *  판정 동률 타이브레이크(T3)도 이 순서. */
 export const JOB_ORDER: readonly JobId[] = [
-  "note", "suggest", "enrich", "verify.benchmark", "verify.author", "verify.institution", "verify.citation", "verify.venue", "curate", "recommend",
+  "note", "suggest", "enrich", "verify.benchmark", "verify.author", "affiliations", "verify.institution", "verify.citation", "verify.venue",
+  "curate", "recommend",
   "cwc", "github", "conferences", "s2", "citations.snapshot", "authors", "rebuild", "spotlight",
 ];
 

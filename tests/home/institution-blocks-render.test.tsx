@@ -116,6 +116,16 @@ describe("InstitutionPapers / InstitutionAuthors / InstitutionMoves — ⑥⑦�
     expect(html).toContain("논문 단위 기관"); // via paper_org
     expect(render(<InstitutionPapers papers={[]} backPath={backPath} />)).toContain("아직 이 기관의 서재 논문이 없습니다");
   });
+  it("근거 배지(기관 스펙 §15.2) — 저자 칩이 없는 두 근거만: 첫 쪽 바이라인·논문 단위 기관(논문 허브와 같은 말) · 저자 소속 행엔 배지가 없다", () => {
+    const byline = { id: "00000000-0000-4000-8000-000000000012", title: "Qwen3 Technical Report", year: "2025", via: "paper_byline" as const, authors: [], authorCount: 0 };
+    const html = render(<InstitutionPapers papers={[...detail.libraryPapers, byline]} backPath={backPath} />);
+    expect(html).toContain("첫 쪽 바이라인");
+    expect(html.match(/논문 단위 기관/g)).toHaveLength(1);
+    const authorOnly = render(<InstitutionPapers papers={[detail.libraryPapers[0]]} backPath={backPath} />);
+    expect(authorOnly).not.toContain("첫 쪽 바이라인");
+    expect(authorOnly).not.toContain("논문 단위 기관");
+    expect(authorOnly).not.toContain("저자 소속"); // author_affiliation은 옆 저자 칩이 근거다
+  });
   it("저자 표는 편수와 '→ 현재'(다를 때만·접혔으면 기관 링크)", () => {
     const html = render(<InstitutionAuthors rows={detail.authorRows} backPath={backPath} />);
     expect(html).toContain("Alice A");

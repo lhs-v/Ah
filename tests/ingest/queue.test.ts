@@ -340,9 +340,12 @@ describe("metadata step", () => {
     expect(p.venue).toBe("NeurIPS");
     const pa = await db.select().from(paperAuthors).where(eq(paperAuthors.paperId, paper.id));
     expect(pa).toHaveLength(1);
-    expect(pa[0].affiliation).toBe("Google Brain");
+    // S2 소속 문자열은 첫 쪽 소속 칸에 쓰지 않는다(기관 스펙 §15.1). authors.s2_affiliations로도 가지 않는다 — 이 S2 항목은 저자 id 없이
+    // 이름만 왔다(META authorId null): 그 프로필 문자열이 이 저자 행의 것인지 대조할 키가 없다(paper-authors.ts ③ — 채움 갈래는 그 테스트).
+    expect(pa[0].affiliation).toBeNull();
     const [a] = await db.select().from(authors);
     expect(a.name).toBe("Ashish Vaswani");
+    expect(a.s2Affiliations).toEqual([]);
   });
 
   it("resolve 실패 시 needs_review", async () => {

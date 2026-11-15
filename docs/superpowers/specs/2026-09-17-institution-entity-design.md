@@ -42,7 +42,7 @@ A(엔티티 kind + 검증기) / B(2단 사이클 — 결정론 먼저, LLM 다�
 - `InstitutionProfileSnapshot = { takenAt, paperCount, authorCount, byYearArea: Record<year, Record<areaSlug|"misc", n>>, topAuthors: {slug,name,papers}[≤10], latestYear }` — **결정론 지표**(§7 `computeInstitutionSnapshot`이 계산; 저장은 검증기 apply 시점의 감사값 — 플랜 D13·D19). "마지막 갱신 이후 달라진 것"은 화면·프롬프트가 **라이브로 계산**한 now와 `profile_snapshot_at_refresh`의 `diffInstitutionSnapshots(atRefresh, now)`(편수·저자 수·신규 논문·새 연도 칸).
 
 ### 3.2 `institution_aliases` — 원문 표기 → 기관(규칙·LLM·사용자 결정의 단일 원장)
-- `raw text pk`(전처리 **전** 원문을 trim만 — 원천 문자열과 정확히 조인되어야 재구축이 결정론) · `institution_id uuid null → institutions.id`(null = 아직 못 접음 또는 "기관 아님") · `source text enum ['pending','rule','llm','manual'] not null` · `verify_attempts int not null default 0`(승격 재시도 상한 — pending에만 의미) · `decided_at timestamp null` · `layer text enum ['author_affiliation','paper_org','current_affiliation'] not null`(처음 발견된 층 — 표시용).
+- `raw text pk`(전처리 **전** 원문을 trim만 — 원천 문자열과 정확히 조인되어야 재구축이 결정론) · `institution_id uuid null → institutions.id`(null = 아직 못 접음 또는 "기관 아님") · `source text enum ['pending','rule','llm','manual'] not null` · `verify_attempts int not null default 0`(승격 재시도 상한 — pending에만 의미) · `decided_at timestamp null` · `layer text enum ['author_affiliation','paper_org','current_affiliation'] not null`(처음 발견된 층 — 표시용. → §15.2가 `paper_byline`을 보탠다, 2026-11-15).
 - 의미: `pending`(규칙이 못 접음 → 검증기 버킷 ①) · `rule`(씨앗표 일치) · `llm`(승격 판정 — institution_id null이면 "기관이 아님" 판정: Independent·개인 등) · `manual`(사용자 재지정 — 규칙 재적용·LLM이 덮지 않는다).
 - 행은 지우지 않는다. 재지정은 UPDATE + 원장 행(3.3).
 
@@ -51,7 +51,7 @@ A(엔티티 kind + 검증기) / B(2단 사이클 — 결정론 먼저, LLM 다�
 - 되돌리기는 **최신 행만**(저자 identity-revert 규칙): before_id를 aliases에 복원(source=manual, actor user) + revert 행 + 원 행 reverted_by_id.
 
 ### 3.4 `paper_institutions` — 다섯째 kind의 `paper_X` 링크 테이블(**파생**)
-- `(paper_id, institution_id) pk` · `via enum ['author_affiliation','paper_org']` · `author_count int not null default 0`(그 논문에서 이 기관 소속 저자 수 — via paper_org면 0).
+- `(paper_id, institution_id) pk` · `via enum ['author_affiliation','paper_org']`(→ §15.2가 `paper_byline`을 보탠다, 2026-11-15) · `author_count int not null default 0`(그 논문에서 이 기관 소속 저자 수 — via paper_org·paper_byline이면 0).
 - 원천은 §7 `rebuildPaperInstitutions(db)` 하나. 별칭이 바뀌는 모든 경로(규칙 적용·승격 apply·재지정·되돌리기·ingest 재수확 뒤)가 같은 트랜잭션에서 통째로 다시 만든다. **증분 갱신 없음**. 흡수된 기관(merged_into)은 링크에 남지 않고 흡수처로 접힌다.
 - quotes 컬럼 없음(paper_authors 동형 — 발췌 폴백 경로는 도달하지 않는다: on_demand).
 
@@ -62,6 +62,7 @@ A(엔티티 kind + 검증기) / B(2단 사이클 — 결정론 먼저, LLM 다�
 
 ### 3.6 무변(의식적)
 authors·paper_authors·papers 컬럼 무변(씨앗 층은 읽기만). ingest(steps.ts:146·harvest.ts:70)의 affiliation 쓰기 경로 무변 — 단 재수확 뒤 재구축 훅 1줄(§7).
+(→ §15가 대체, 2026-11-15: `papers.printed_affiliations` 신규(0074) · 인입·재수확은 `paper_authors` 소속을 더 쓰지 않고 같은 저자의 값을 옮긴다 · S2 문자열은 `authors.s2_affiliations`로 — 표시만.)
 
 ## §4 정규화 — 순수 모듈 `src/institutions/normalize.ts`(네트워크·DB 0)
 
@@ -110,10 +111,10 @@ raw는 URL 경로에 안전하지 않은 문자를 담을 수 있다 — 경로 
 
 ## §7 파생 재구축·이동·궤적 — 결정론(`src/institutions/{rebuild,movement,trajectory}.ts`)
 
-- `rebuildPaperInstitutions(db)`: aliases(institution_id not null) 맵을 만들고 → paper_authors.affiliation 행마다 raw→기관(흡수처로 접음)→`(paper, inst)` author_count 누적(via author_affiliation) → papers.org는 그 논문에 author_affiliation 링크가 **하나도 없을 때만** via paper_org로 보탠다(모기업 수준 값이 세밀한 값을 덮지 않게) → DELETE 전량 + INSERT. 결정론(같은 입력 같은 출력 — 테스트 핀). 호출처: applySeedAliases·승격 apply·재지정·되돌리기·주간 재수확 스텝 끝(harvest 뒤 1줄 — C→K 호출은 weekly-steps에서 순서로만).
+- `rebuildPaperInstitutions(db)`: aliases(institution_id not null) 맵을 만들고 → paper_authors.affiliation 행마다 raw→기관(흡수처로 접음)→`(paper, inst)` author_count 누적(via author_affiliation) → papers.org는 그 논문에 author_affiliation 링크가 **하나도 없을 때만** via paper_org로 보탠다(모기업 수준 값이 세밀한 값을 덮지 않게 — → §15.2: 첫 쪽 바이라인 다음, 저자별·바이라인 둘 다 없을 때만) → DELETE 전량 + INSERT. 결정론(같은 입력 같은 출력 — 테스트 핀). 호출처: applySeedAliases·승격 apply·재지정·되돌리기·주간 재수확 스텝 끝(harvest 뒤 1줄 — C→K 호출은 weekly-steps에서 순서로만).
 - `institutionMovements(db): Move[]` — 저자별 `(year, inst)` 열: paper_authors.affiliation(논문 연도) + 꼬리로 authors.current_affiliation(year null = "현재"), 둘 다 aliases로 접고 흡수처 해소. 연도 asc(동년은 논문 title asc) 정렬 뒤 **인접 서로 다른 기관 쌍**이 이동 1건 `{authorSlug, name, from, to, year|null, source: "paper"|"current"}`. parent 접기 토글은 소비처가 `collapseToParent(move)`로 매핑(같은 상위면 이동 아님 → 제거).
 - `institutionTrajectory(db, institutionId): {year, area|"misc", count}[]` — paper_institutions × paper_tasks(is_primary) × task_area_map × my_areas. 영역 없는 편은 "misc". 흡수된 기관은 흡수처에 합산.
-- `normalizeOrg` 흡수: map-stats.ts의 함수를 지우고 query2 extractOrgs가 `aliasLookup(rawList)`(aliases → 상위 있으면 상위 name, 없으면 자기 name, 미접힘은 raw trim)을 쓴다. 그래프 표시는 지금처럼 모기업 이름 — 별칭 규칙 한 벌.
+- `normalizeOrg` 흡수: map-stats.ts의 함수를 지우고 query2 extractOrgs가 `aliasLookup(rawList)`(aliases → 상위 있으면 상위 name, 없으면 자기 name, 미접힘은 raw trim)을 쓴다. 그래프 표시는 지금처럼 모기업 이름 — 별칭 규칙 한 벌. (→ §15.2, 2026-11-15: 지도 카드·검색의 기관도 papers.org가 아니라 paper_institutions — `src/institutions/display.ts`.)
 
 ## §8 화면(E)
 
@@ -216,32 +217,58 @@ raw는 URL 경로에 안전하지 않은 문자를 담을 수 있다 — 경로 
 |---|---|---|
 | `paper_authors.affiliations` / `.affiliation` | 그 논문 **첫 쪽에 그 저자로 적힌** 소속 이름(정리한 인쇄 표기, 첫 등장 순·중복 제거) · `affiliation` = 첫 항목 | 소속 읽기 잡(`affiliations`)과 이번 백필만. S2 수확은 더 쓰지 않고, 저자 행을 다시 넣을 때 **같은 저자의 값을 그대로 옮긴다** |
 | `papers.printed_affiliations`(신규 jsonb, 0074) | 첫 쪽 읽기 원본 — 기관마다 이름·부속·인쇄 원문·종류·저자 위치, 소속을 못 찾은 저자 위치, 저자 목록 일치 여부. null = 아직 안 읽음 | 소속 읽기 잡·백필 |
-| `authors.s2_affiliations` | S2 저자 프로필 소속(날짜 없음 — 표시만, 기관 링크·이동·씨앗에 안 쓴다) | authors 잡(그대로) + 논문 수확이 그 저자 칸이 비었을 때만 채운다 |
+| `authors.s2_affiliations` | S2 저자 프로필 소속(날짜 없음 — 표시만, 기관 링크·이동·씨앗에 안 쓴다) | authors 잡(그대로) + 논문 수확이 그 저자 칸이 비었고 S2 저자 id가 그 저자의 것일 때만 채운다(신원 교정으로 지운 남의 값을 되살리지 않게) |
 
 종류(`kind`): affiliation(저자 칸·소속 각주) · email_domain(이름 없이 메일만) · team(팀 바이라인 — "Qwen Team"·"Gemini Team, Google") ·
-work_done_at · now_at · visiting. **논문 당시 소속** = now_at을 뺀 다섯. now_at은 "지금" 표시와 이동의 재료로만 쓴다.
+work_done_at · now_at · visiting. **논문 당시 소속** = now_at을 뺀 다섯. 한 위치에 여럿이면 종류 순(affiliation → email_domain → team →
+work_done_at → visiting)으로 세워, 첫 항목(`affiliation` — 이동·지도·논문 머리가 읽는 주 소속)이 각주로만 적힌 곳이 되지 않게 한다.
+now_at은 논문 페이지 "지금" 줄의 재료로만 쓴다 — 이동·별칭 원장에는 아직 넣지 않는다(11-15 시험 6건).
+저자 목록이 첫 쪽과 다르다고 읽힌 원본(`authorListMatches` false)은 위치가 다른 사람을 가리키므로 저자 행에 펼치지 않고 논문 당시 기관
+전부를 바이라인으로 둔다. `authorListMatches` null = 첫 쪽에 사람 이름이 없음, `source: "dryrun"`이면 대조하지 않음. 이 투영은
+`src/institutions/printed-shape.ts` 한 곳이다 — 저자 행 펼치기·재구축·씨앗·승격 집계·논문 허브가 같은 함수를 쓴다.
 
 ### 15.2 기관 링크(재구축 — `rebuildPaperInstitutions`)
 ① 저자별: `paper_authors.affiliations` → 별칭 원장(그대로 — 뜻만 바뀌었다) ② 바이라인: 읽기 원본에서 **저자 위치가 없는** 논문 당시 기관
 (팀 바이라인·목록 밖 저자의 소속) → via `paper_byline`, author_count 0, ①에 이미 있는 기관은 건너뛴다 ③ `papers.org`는 ①②가 하나도 없을 때만.
 S2 프로필 문자열은 링크 원천이 아니다. 씨앗(`applySeedAliases`)은 바이라인 이름을 새 층 `paper_byline`으로 모은다. 인박스 별칭 카드·
 기관 검증 프롬프트의 등장 편수도 바이라인을 센다.
+한 줄 표시(지도 별 카드·검색, 논문 머리, 서재 행, 명령 팔레트)는 `src/institutions/display.ts` 한 벌이다 — 그 논문의 paper_institutions를
+근거 순(author_affiliation → paper_byline → paper_org)·저자 수로 세워 모기업 이름으로 접는다. 링크가 하나도 없는 논문만 `papers.org`를
+접어 보인다. 스포트라이트 "기관을 옮긴 저자"도 모기업 수준에서 센다(첫 쪽 이름은 부서 단위라 Google Research → Google DeepMind가
+이동 카드가 되지 않게 — /institutions·사람 보기와 같은 접기).
 
 ### 15.3 소속 읽기 잡 `affiliations`(LLM · batch)
-- 대상: `first_page`가 있고 `printed_affiliations`가 null이거나 실패 기록(attempts < 3)인 논문, 새 논문 먼저.
+- 대상: `first_page`가 200자 이상이고 `printed_affiliations`가 null이거나 실패 기록(attempts < 3)인 논문, 새 논문 먼저. 인입의
+  fetch_pdf·extract·metadata가 대기·진행 중인 논문은 뺀다(첫 쪽이 저자 목록보다 먼저 들어온다).
 - 호출 1회/논문: 규칙(§14 시험의 규칙 + 팀 바이라인은 인쇄된 팀 이름을 kind team으로 + 첫 쪽 저자와 DB 저자 목록이 같은 사람들인가) +
-  첫 쪽 + DB 저자 목록(위치:이름). 답은 JSON 한 개. 파싱·검증(위치 범위·종류 어휘·길이) 실패는 실패 기록(attempts+1).
-- 적용(한 트랜잭션): 읽기 원본 저장 + 그 논문 저자 행의 affiliations/affiliation을 위치로 다시 쓴다(없는 위치는 비운다).
-- 회차 끝에 씨앗 적용(새 이름은 pending → 기존 기관 검증 잡이 승격) + 재구축(씨앗 적용이 재구축까지 한다).
-- 저자 목록이 다르다고 읽으면(GAN처럼 S2가 다른 논문을 붙였을 때) `s2_fetched_at`을 비워 s2 잡이 곧 다시 받게 하고 요약에 센다.
-  논문 페이지는 그 사실을 한 줄로 알린다.
+  첫 쪽 + DB 저자 목록(위치:이름, 앞 60명). 답은 JSON 한 개. 형식·종류 어휘·이름 길이 실패는 실패 기록(attempts+1 — 3회면 더 묻지
+  않는다). 프롬프트에 실은 위치 밖의 위치는 걸러낸다(답을 버리지 않는다 — 위치가 다 걸러진 기관은 바이라인이 된다). `hasInfo`는 기관
+  목록에서 다시 센다. 호출 실패(공급자 오류·시간 초과)는 시도로 세지 않는다.
+- 적용(한 트랜잭션, 첫 문장이 논문 행 잠금 — 저자 행 교체와 같은 잠금 순서): 프롬프트를 만든 때의 저자 목록(앞 60명의 위치·저자 id와
+  전체 수)이 그대로인지 다시 보고, 바뀌었거나 그새 읽혔으면 쓰지 않는다(다음 회차가 다시 읽는다 — 시도로 세지 않는다). 그대로면 읽기
+  원본(프롬프트 판 포함) 저장 + 그 논문 저자 행의 affiliations/affiliation을 위치로 다시 쓴다(없는 위치는 비운다).
+- 읽기를 하나 적용할 때마다 씨앗 적용(새 이름은 pending → 기관 검증 잡이 승격) + 재구축 — 회차 도중 데몬이 내려가도 적용한 읽기의 링크가 남는다.
+- 저자 목록이 다르다고 읽으면(GAN처럼 S2가 다른 논문을 붙였을 때) s2_id가 있으면 같은 트랜잭션에서 `s2_fetched_at`을 비워 s2 잡이 곧
+  다시 받게 하고 요약에 센다. 재수확의 피인용 소식 기간은 마지막 인용 관측 시각에서 잰다(비운 수확 시각 때문에 기간이 서재 입장일로
+  늘지 않게). 논문 페이지는 어긋남을 한 줄로 알리고, "S2를 다시 받는 중"은 실제로 다시 받기를 기다릴 때만 말한다.
 
 ### 15.4 Qwen Team·팀 바이라인
 팀은 별도 기관 행 + 상위 기관(모기업)으로 둔다 — Google DeepMind·Google과 같은 2단 구조. Qwen Team = 상위 Alibaba(이미 그렇다),
-그래서 사람 보기·지도·순위는 Alibaba로 접히고 논문 페이지는 실제 표기(Qwen Team)를 보인다. 새 팀 이름은 승격이 같은 원칙으로 접는다.
+그래서 사람 보기·지도·순위·논문 머리는 Alibaba로 접히고 논문 페이지 칩은 실제 표기(Qwen Team)를 보인다.
+회사와 함께 적힌 팀("Gemini Team, Google")은 읽기가 기관 = 회사, 부속 = 팀으로 적는다(팀 행을 따로 만들지 않는다 — §14 시험값과 같은 규칙).
+회사 없이 적힌 팀("Kimi Team")은 적힌 이름 그대로 원장에 들어가고 승격 프롬프트의 팀 규칙이 접는다: 그 팀 이름의 기관이 있으면 그것,
+없으면 새 기관(이름 = 적힌 팀, 상위 = 회사의 기존 기관), 회사 이름 자체("DeepSeek-AI")면 그 회사. 팀 바이라인을 "기관 아님"으로 버리지 않는다.
 
 ### 15.5 이행(한 번)
-① 0074 적용 ② S2 문자열을 `authors.s2_affiliations`가 빈 저자에게 옮긴다 ③ `paper_authors.affiliations`/`affiliation`을 전부 비운다
-④ §14 시험값(372편)을 저자 목록이 그때와 같은 논문에만 `source: "dryrun"`으로 적용(첫 쪽에 소속이 없던 12편·목록이 바뀐 논문은 잡이 읽는다)
-⑤ 씨앗 적용 + 재구축 ⑥ GAN 재수확(S2가 이미 고쳤다 — 저자 목록이 바뀌어 읽기 원본은 null로, 잡이 다시 읽는다) ⑦ 웹·데몬 재시작.
-논문 페이지 시안(`printed-affiliations-prototype.ts`·`?aff=`)은 지운다 — 칩은 DB만 읽는다.
+코디네이터가 `scripts/backfill-printed-affiliations.ts`로 한다. 옛 코드는 S2 문자열을 저자 행에 다시 쓰고 옛 재구축은 바이라인 링크를
+지우므로, 옛 데몬·웹이 도는 동안에는 적용하지 않는다(스크립트가 데몬 잠금 advisory 7101을 쥐고, 다른 앱 연결이 있으면 멈춘다).
+① 테스트·tsc 통과 후 커밋(데몬은 다시 뜰 때 디스크의 코드를 읽는다) ② 데몬 내림 ③ 백업(pg_dump 전체 + 바뀌는 칸의 CSV)
+④ 0074 적용(nullable 칸 추가라 옛 웹은 그대로 돈다) ⑤ 백필 셈만 ⑥ 웹 내림
+⑦ 백필 적용 — 한 트랜잭션: S2 문자열을 `authors.s2_affiliations`가 빈 저자에게(최근 수확한 논문의 값 먼저) → 읽지 않은 논문의 저자 행
+소속을 비운다 → §14 시험값(372편 중 저자 목록이 그때와 같은 논문)을 `source: "dryrun"`으로 적용 → 씨앗 적용 + 재구축 → 링크가 바뀐
+프로필 기관에 갱신 요청(옛 링크로 쓴 "서재에서의 궤적" 같은 LLM 절을 기관 검증이 다시 쓴다). 첫 쪽에 소속이 없던 12편·목록이 바뀐
+논문·시험 밖 논문은 null로 두어 잡이 읽는다. 다시 돌리면 S2 옮기기·비우기는 건너뛴다(dryrun 읽기가 이미 있으면)
+⑧ GAN의 `s2_fetched_at`을 비운다(새 데몬의 s2 회차가 다시 받는다 — S2가 이미 고쳤다. 저자 목록이 바뀌면 읽기 원본이 비워져 잡이 다시 읽는다)
+⑨ 웹 올림(build + start)·데몬 올림 ⑩ 소속 읽기·기관 검증을 수동으로 돌려 남은 논문과 승격 대기를 줄인다.
+되돌리기: 백업 CSV로 저자 행·S2 칸·읽기 원본·별칭·링크를 되돌리고 이전 커밋으로 웹·데몬을 띄운다(0074 칸은 남겨도 옛 코드가 무시한다).
+논문 페이지 시안(`printed-affiliations-prototype.ts`·`?aff=`)은 지웠다 — 칩은 DB만 읽는다.

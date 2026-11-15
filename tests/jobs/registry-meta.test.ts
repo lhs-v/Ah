@@ -37,6 +37,8 @@ describe("JOB_META 전수", () => {
       note: "llm·immediate", suggest: "llm·immediate", enrich: "llm·batch",
       "verify.benchmark": "llm·batch", "verify.author": "llm·batch", "verify.institution": "llm·batch",
       "verify.citation": "llm·batch", "verify.venue": "llm·batch",
+      // 첫 쪽 소속 읽기(2026-11-15 기관 스펙 §15.3) — 읽기마다 씨앗 적용이 새 표기를 들이는 batch 회차 잡
+      affiliations: "llm·batch",
       curate: "llm·periodic",
       // 주간 추천(2026-10-21) — 2묶음에서 LLM 가점이 들어와 LLM 그룹, 도는 때는 데이터 조건(전체 회차 7일·소비·새 주제)이 정하는 batch 회차 잡
       recommend: "llm·batch",
@@ -55,6 +57,7 @@ describe("JOB_META 전수", () => {
       "verify.benchmark": { enabled: true, perHour: 5 }, "verify.author": { enabled: true, perHour: 5 },
       "verify.institution": { enabled: true, perHour: 5 }, "verify.citation": { enabled: true, perHour: 5 },
       "verify.venue": { enabled: true, perHour: 2 }, // 웹 검색 여러 턴 — 인용 검증(묶음 1호출)보다 무겁다(2026-10-04 최종 리뷰)
+      affiliations: { enabled: true, perHour: 20 }, // 논문 1편 = 도구 없는 호출 1(첫 쪽 ≤ 7,500자) — 정리 노트와 같은 상한
       curate: { enabled: true, intervalDays: 7 },
       cwc: { enabled: true, intervalDays: 1 }, github: { enabled: true, intervalDays: 1 },
       conferences: { enabled: true, intervalDays: 14 }, s2: { enabled: true, intervalDays: 1 },
@@ -96,6 +99,7 @@ describe("JOB_META 전수", () => {
     expect(Object.fromEntries(JOB_IDS.map((id) => [id, JOB_META[id].cheapBacklog]))).toEqual({
       note: true, suggest: true, enrich: false,
       "verify.benchmark": true, "verify.author": true, "verify.institution": true, "verify.citation": true, "verify.venue": true,
+      affiliations: true, // hasWork = 대상 논문 count 한 문장 + 단위 억제 표 읽기 — backlog는 읽을 논문 수다
       curate: false,
       cwc: false, github: false, conferences: false, s2: false, authors: false, rebuild: false,
       spotlight: true,
@@ -110,6 +114,7 @@ describe("JOB_META 전수", () => {
       "verify.benchmark": "제안", "verify.author": "저자", "verify.institution": "기관",
       "verify.citation": "묶음", // 20쌍 묶음 = 호출 1(기관 승격과 같은 모양 — 쌍 수는 요약의 확인·아님·못 정함·못 읽음 칸)
       "verify.venue": "논문", // 논문 1편 = 호출 1(저자 검증과 같은 모양 — 답은 요약의 확정·출처 없음·못 정함 칸)
+      affiliations: "논문", // 회차 잡이지만 unitCount = 호출한 논문 수(링 단위)라 요약 머리 "논문 N"이 사실이다
       curate: "회차",
       cwc: "회차", github: "회차", conferences: "회차", s2: "회차", authors: "회차", rebuild: "회차",
       spotlight: "회차",
@@ -183,6 +188,15 @@ describe("s2 ⓘ — 포착 다시 묻기(2026-11-08)를 상한까지 사실대�
     expect(d.what).toContain(`대화 포착에서 S2가 답하지 못했던 ref를 ${RECAPTURE_PER_ROUND}개까지 다시 물어`);
     expect(d.why).toContain("대화 포착이 S2 거절(429)로 놓친 논문");
   });
+  it("소속(2026-11-15 기관 스펙 §15.1) — S2 문자열은 저자 행에 안 쓰고, 저자 목록이 바뀐 논문은 첫 쪽 읽기를 비워 다시 읽게 하고 링크를 다시 만든다", () => {
+    const d = JOB_META.s2.describe;
+    expect(d.what).toContain("S2가 주는 소속 문자열은 저자 행에 쓰지 않고 같은 저자의 첫 쪽 소속을 그대로 옮긴다");
+    expect(d.what).toContain(`저자 목록이 바뀐 논문은 첫 쪽에서 읽은 값을 비워 ${JOB_META.affiliations.label} 잡이 새 저자 목록으로 다시 읽게`);
+    expect(d.what).toContain("회차 끝에 논문-기관 링크를 다시 만든다");
+    // S2 문자열은 씨앗이 아니다 — 새 인쇄 표기를 승격 대기열에 들이는 것은 첫 쪽 소속 읽기 회차다(그 행의 what이 말한다).
+    expect(d.what).not.toContain("기관 승격 대기열");
+    expect(d.why).toContain("날짜 없는 값");
+  });
 });
 
 describe("citations.snapshot ⓘ — 요청 수·주기·인용 수를 고치지 않는 이유를 사실대로(2026-10-23 혜성 3묶음)", () => {
@@ -196,6 +210,22 @@ describe("citations.snapshot ⓘ — 요청 수·주기·인용 수를 고치지
     expect(d.when).toContain(JOB_META.cwc.describe.when.slice(JOB_META.cwc.describe.when.indexOf("실패하면")));
     expect(d.why).toContain("재수확이 고친다");
     expect(JOB_ORDER.indexOf("citations.snapshot")).toBe(JOB_ORDER.indexOf("s2") + 1);
+  });
+});
+
+describe("affiliations ⓘ — 대상·시도 상한·실패 규율을 사실대로(2026-11-15 기관 스펙 §15.3)", () => {
+  it("when은 첫 쪽 하한·시도 상한·호출 실패를 시도로 안 센다는 것을, what은 도구 없는 호출 1회·씨앗 적용·S2 재수확을 말한다 · 기관 검증 바로 앞", async () => {
+    const { PRINTED_MIN_FIRST_PAGE } = await import("@/institutions/printed-shape");
+    const { PRINTED_MAX_ATTEMPTS } = await import("@/institutions/printed");
+    const d = JOB_META.affiliations.describe;
+    expect(d.when).toContain(`첫 쪽 글이 ${PRINTED_MIN_FIRST_PAGE}자 이상`);
+    expect(d.when).toContain(`자동 시도 ${PRINTED_MAX_ATTEMPTS}회 미만`);
+    expect(d.when).toContain("호출 자체가 실패한 논문은 시도로 세지 않고");
+    expect(d.what).toContain("논문 한 편에 호출 1회이고 웹 검색은 하지 않는다");
+    expect(d.what).toContain("기관 승격 대기열");
+    expect(d.what).toContain("다음 S2 계량 회차가 그 논문의 저자를 다시 받게");
+    expect(d.what).not.toMatch(/\d+편씩/); // 회차 크기는 시간당 상한(사람이 바꾸는 숫자)이라 문장에 적지 않는다
+    expect(JOB_ORDER.indexOf("affiliations")).toBe(JOB_ORDER.indexOf("verify.institution") - 1);
   });
 });
 

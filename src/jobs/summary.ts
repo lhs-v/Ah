@@ -40,6 +40,7 @@ import type { GithubReport } from "@/ingest/github";
 import type { ConfReport } from "@/ingest/conferences";
 import type { SpotlightRunSummary } from "@/spotlight/run";
 import type { CitationSnapshotReport } from "@/ingest/citation-history";
+import type { AffiliationsCounters } from "./runners/affiliations";
 
 /** 라벨 표 한 줄 = [생산자 키, 화면 라벨]. 키를 생산자 타입의 keyof로 묶는다(개명하면 여기가 tsc 빨강). */
 type Vocab<T> = readonly (readonly [key: keyof T & string, label: string])[];
@@ -91,6 +92,15 @@ const VERIFY_CITATION: Vocab<PassVTally> = [
 const VERIFY_VENUE: Vocab<PassVTally> = [
   ["doneV", "검증"], ["vVenueAssigned", "확정"], ["vVenueUnpublished", "출처 없음"], ["vVenueUnsure", "못 정함"], ["vVenueRetry", "다시 볼 것"],
   ...VERIFY_FAIL,
+];
+// 첫 쪽 소속 읽기(기관 스펙 §15.3 — runners/affiliations.ts counters): 단위 논문 1편 = 호출 1. 읽음 = 적용한 읽기 · 첫 쪽 소속 없음·저자 목록
+// 다름은 그중(앞은 논문 당시 소속이 하나도 없던 것, 뒤는 첫 쪽 저자가 서재 목록과 다른 사람들로 읽힌 것) · S2 다시 받기 = 그래서 s2_fetched_at을
+// 비운 논문 · 저자 목록 바뀜 = 호출 사이 저자 목록이 바뀌었거나 그사이 읽혀 쓰지 않은 답(실패가 아니다 — 시도로 안 세고 다음 회차가 다시 읽는다) ·
+// 읽기 실패 = 못 읽은 답(실패 기록 attempts+1) · 읽기 포기 = 그 실패로 시도 상한에 닿은 논문 · 호출 실패 = 시도로 세지 않은 공급자 실패 ·
+// 새 승격 대기 표기 = 이 회차 씨앗 적용들이 원장에 새로 들인 pending 표기(기관 검증이 승격한다). LLM 칸(llm*)은 다른 LLM 잡처럼 싣지 않는다.
+const AFFILIATIONS: Vocab<AffiliationsCounters> = [
+  ["read", "읽음"], ["noInfo", "첫 쪽 소속 없음"], ["mismatch", "저자 목록 다름"], ["refetch", "S2 다시 받기"], ["stale", "저자 목록 바뀜"],
+  ["failed", "읽기 실패"], ["gaveUp", "읽기 포기"], ["callFailed", "호출 실패"], ["aliasesPending", "새 승격 대기 표기"],
 ];
 // 라벨 "건너뜀"(최종 리뷰 m6): 안전장치 강등분은 `제안`이 세고, 이 칸은 회차가 손대지 않은 항목(중복·부재·실패)이다.
 // "출력 못 읽음"(수정 라운드 1 C): 그 묶음은 노출 도장도 "다르다" 기억도 안 남겨 다음 회차가 같은 후보를 다시 본다.
@@ -216,6 +226,7 @@ export const SUMMARY_RULES: Record<JobRunName, SummaryRule> = {
   enrich: { counters: ENRICH },
   "verify.benchmark": { counters: VERIFY_BENCHMARK },
   "verify.author": { counters: VERIFY_AUTHOR },
+  affiliations: { counters: AFFILIATIONS },
   "verify.institution": { counters: VERIFY_INSTITUTION },
   "verify.citation": { counters: VERIFY_CITATION },
   "verify.venue": { counters: VERIFY_VENUE },

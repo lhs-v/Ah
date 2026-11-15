@@ -9,6 +9,7 @@ import { createTestDb } from "../helpers/db";
 import { authors, institutionAliases, institutions, paperAuthors, papers } from "@/db/schema";
 import { loadAliasDeck } from "@/inbox/load-alias";
 import { loadInboxCounts } from "@/inbox/counts";
+import { printed, seedPrintedFailed, seedPrintedRead } from "../institutions/printed-fixture";
 
 describe("loadAliasDeck", () => {
   it("대기 표기가 없으면 빈 배열", async () => {
@@ -59,5 +60,32 @@ describe("loadAliasDeck", () => {
     expect(x.options).toEqual([
       { value: alpha.id, label: "Alphabet" }, { value: google.id, label: "Google" }, { value: "__new__", label: "새 기관…" },
     ]);
+  });
+
+  it("첫 쪽 바이라인(기관 스펙 §15.2)도 붙은 논문으로 센다 — 같은 논문의 저자 층·바이라인은 1편 · now_at·위치 있는 이름·실패 기록은 세지 않는다", async () => {
+    const db = await createTestDb();
+    await db.insert(institutionAliases).values([
+      { raw: "Qwen Team", institutionId: null, source: "pending", layer: "paper_byline", verifyAttempts: 3 },
+      { raw: "Lab Z", institutionId: null, source: "pending", layer: "author_affiliation", verifyAttempts: 3 },
+    ]);
+    const ps = await db.insert(papers).values([
+      { title: "Q2023", publicationDate: "2023-01", status: "ready" as const },
+      { title: "Q2024", publicationDate: "2024-01", status: "ready" as const },
+      { title: "Z2022", publicationDate: "2022-01", status: "ready" as const },
+      { title: "NowOnly", publicationDate: "2021-01", status: "ready" as const },
+      { title: "Unread", publicationDate: "2020-01", status: "ready" as const },
+    ]).returning();
+    const [a] = await db.insert(authors).values([{ name: "A", slug: "a" }]).returning();
+    await seedPrintedRead(db, ps[0].id, [printed("Qwen Team", [], "team")]);
+    await seedPrintedRead(db, ps[1].id, [printed(" Qwen Team ", [], "team")]); // trim 키
+    await db.insert(paperAuthors).values({ paperId: ps[2].id, authorId: a.id, position: 0, affiliations: ["Lab Z"] });
+    await seedPrintedRead(db, ps[2].id, [printed("Lab Z", [0]), printed("Lab Z")]); // 저자 층과 바이라인이 같은 논문 — 1편
+    await seedPrintedRead(db, ps[3].id, [printed("Qwen Team", [], "now_at"), printed("Lab Z", [5])]); // 논문 당시 아님 · 위치 있음
+    await seedPrintedFailed(db, ps[4].id);
+
+    const deck = await loadAliasDeck(db);
+    expect(deck.map((d) => [d.raw, d.layer, d.paperCount])).toEqual([["Qwen Team", "paper_byline", 2], ["Lab Z", "author_affiliation", 1]]);
+    expect(deck[0].papers.map((p) => p.title)).toEqual(["Q2023", "Q2024"]);
+    expect(deck[1].papers.map((p) => p.title)).toEqual(["Z2022"]);
   });
 });

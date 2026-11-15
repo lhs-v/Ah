@@ -17,6 +17,7 @@ import { curateRunners } from "./runners/curate";
 import { HARVEST_RUNNERS } from "./runners/harvest";
 import { spotlightRunners } from "./runners/spotlight";
 import { recommendRunners } from "./runners/recommend";
+import { affiliationsRunners } from "./runners/affiliations";
 import type { JobDef, JobRunners } from "./runners/types";
 
 export type {
@@ -29,6 +30,7 @@ const RUNNERS: Record<JobId, JobRunners> = {
   enrich: enrichRunners,
   "verify.benchmark": createVerifyRunners("benchmark"),
   "verify.author": createVerifyRunners("author"),
+  affiliations: affiliationsRunners, // 첫 쪽 소속 읽기(기관 스펙 §15.3) — batch 회차 잡
   "verify.institution": createVerifyRunners("institution"),
   "verify.citation": createVerifyRunners("citation"),
   "verify.venue": createVerifyRunners("venue"),

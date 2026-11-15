@@ -7,7 +7,7 @@
  * 링크를 품은 펼침은 disclosure(WAI-ARIA APG — button aria-expanded), 한 번에 하나·다른 칩 한 번에 전환·바깥 누름·Esc로 닫힘
  * (Apple HIG popovers), 펼침 표시(▾)로 "떠나는 링크"와 구분(GOV.UK details). 펼친 칸 = Nature "Authors and Affiliations"
  * 한 항목(기관 아래 이 논문 저자) — 지금 소속은 자리를 옮기지 않고 따로 단 줄(출판사 "Present address" 관례).
- * 표시 전용 — 칩·저자·근거 문구는 호출부(paper-hub-data · 첫 쪽 소속 시안)가 만든다.
+ * 표시 전용 — 칩·저자·근거 문구는 호출부(paper-hub-data — 논문 첫 쪽에 적힌 소속, 기관 스펙 §15)가 만든다.
  */
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";

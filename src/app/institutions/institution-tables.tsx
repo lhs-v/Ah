@@ -8,6 +8,7 @@ import type { InstitutionAuthorRow, InstitutionMoveRow, InstitutionPaperRow } fr
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { withFrom } from "@/app/nav-back";
 import { authorPositionLabel } from "@/app/authors/author-labels";
+import { PAPER_INSTITUTION_VIA_LABEL } from "@/app/institutions/institution-labels";
 import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 const H2: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 };
@@ -31,8 +32,12 @@ export function InstitutionPapers(props: { papers: InstitutionPaperRow[]; backPa
             <Link href={withFrom(`/papers/${p.id}`, backPath)} title={p.title ?? undefined} style={{ fontSize: FS[0], color: "var(--text)", textDecoration: "none", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flex: 1, minWidth: 0 }}>
               {p.title ?? "(제목 인식 중)"}
             </Link>
-            {/* via: author_affiliation은 저자 소속으로 접힌 것, paper_org는 논문 단위 기관 표기(§3.4 보조 규칙). */}
-            {p.via === "paper_org" && <span style={{ fontSize: FS_BADGE, color: "var(--muted)", flex: "0 0 auto" }}>논문 단위 기관</span>}
+            {/* via(기관 스펙 §15.2): author_affiliation = 첫 쪽에 그 저자로 적힌 소속(배지 없음 — 옆 저자 칩이 근거다) ·
+                paper_byline = 첫 쪽에 저자 표시 없이 적힌 기관(팀 바이라인) · paper_org = 그 둘이 없을 때 서재에 적어 둔 논문 단위 기관 값.
+                저자 칩이 없는 두 근거만 배지를 단다 — 말은 논문 허브와 같은 PAPER_INSTITUTION_VIA_LABEL. */}
+            {p.via !== "author_affiliation" && (
+              <span style={{ fontSize: FS_BADGE, color: "var(--muted)", flex: "0 0 auto" }}>{PAPER_INSTITUTION_VIA_LABEL[p.via]}</span>
+            )}
             {p.authors.map((a) => (
               <span key={a.slug} style={{ display: "inline-flex", alignItems: "baseline", gap: 4, flex: "0 0 auto" }}>
                 <Link href={withFrom(ENTITY_PAGE_HREF.author(a.slug), backPath)} style={{ fontSize: FS_BADGE, color: "var(--link)", border: "1px dashed var(--border)", borderRadius: 999, padding: "1px 8px", textDecoration: "none", whiteSpace: "nowrap" }}>

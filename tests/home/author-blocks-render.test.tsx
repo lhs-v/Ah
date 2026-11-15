@@ -85,7 +85,7 @@ const detail: AuthorDetail = {
 const backPath = "/authors/ilya-sutskever";
 
 describe("AuthorHeader — ①", () => {
-  it("이름·별칭·지표 3·S2 앵커·배지·3층 소속·서재 검색 링크", () => {
+  it("이름·별칭·지표 3·S2 앵커·배지·소속 세 출처(LLM·S2 프로필·논문 첫 쪽)·서재 검색 링크", () => {
     const html = render(<AuthorHeader detail={detail} latestReason="첫 검증" />);
     expect(html).toContain("Ilya Sutskever");
     expect(html).toContain("I. Sutskever");
@@ -96,9 +96,12 @@ describe("AuthorHeader — ①", () => {
     expect(html).toContain('title="첫 검증"');
     expect(html).toContain("확인됨");
     expect(html).toContain("LLM: SSI");
-    expect(html).toContain("S2: OpenAI");
+    expect(html).toContain("S2 프로필(날짜 없음): OpenAI"); // 날짜 없는 저자 프로필 값임을 라벨이 말한다(기관 스펙 §15.1)
+    expect(html).toContain("논문 첫 쪽: <a"); // 최신 서재 논문 첫 쪽 소속 — 접혔으면 기관 링크
     expect(html).toContain('href="/institutions/google-deepmind"'); // 접힌 소속만 링크
     expect(html).toContain(">Google Brain</a>");
+    expect(html).not.toContain("S2: "); // 옛 라벨
+    expect(html).not.toContain("논문: ");
     expect(html).toContain(`href="/library?q=${encodeURIComponent("Ilya Sutskever")}"`);
     expect(html).not.toContain("재수확 대기");
   });
