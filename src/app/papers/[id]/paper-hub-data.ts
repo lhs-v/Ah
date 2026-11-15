@@ -10,8 +10,11 @@ import {
   benchmarks,
   paperInstitutions,
   institutions,
+  paperAuthors,
+  authors,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { aliasKey, loadInstitutionContext, type InstitutionRow } from "@/institutions/rebuild";
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
 import { RESIDUAL_HUE } from "@/anchors/palette";
 import type { AnchorKind } from "@/anchors/vocab";
@@ -44,8 +47,25 @@ export type PaperConceptChip = { methodId: string; slug: string; name: string };
 
 export type PaperBenchmarkChip = { benchmarkId: string; slug: string; name: string };
 
-/** 기관 칩(기관 후속 ①) — EntityLaneChips 항목 형상 그대로(key = institutionId). title은 여기서 조립한다. */
-export type PaperInstitutionChip = { key: string; slug: string; name: string; title: string; authorCount: number };
+/** 칩을 눌러 펼치는 저자 한 줄 — 무엇이 이 칩을 세웠는지(note = 출처 원문)와, 다르면 지금 소속(now = 저자 검증이 찾은 현 소속). */
+export type PaperInstitutionAuthor = {
+  id: string; slug: string; name: string; source: "s2_profile" | "printed"; note: string; now: string | null;
+  /** 근거가 논문 첫 쪽일 때, S2 프로필 소속이 다른 기관이면 그 원문(어긋남을 숨기지 않는다). */
+  profile?: string | null;
+};
+
+/** 펼친 칸의 "지금" 줄 — 저자 검증이 찾은 현 소속과 그 확인 달. S2 프로필 값은 날짜가 없어 "지금"이라 부르지 않는다. */
+export function nowLine(current: string, checkedAt: Date | null): string {
+  const ym = checkedAt ? `${checkedAt.getFullYear()}-${String(checkedAt.getMonth() + 1).padStart(2, "0")}` : null;
+  return ym ? `지금 ${current} · ${ym} 확인` : `지금 ${current}`;
+}
+
+/** 기관 칩(기관 후속 ①) — key = institutionId. title은 여기서 조립한다. authors = 이 논문에서 그 기관으로 접힌 저자(재구축 ①과 같은 규칙). */
+export type PaperInstitutionChip = {
+  key: string; slug: string; name: string; title: string; authorCount: number; authors: PaperInstitutionAuthor[];
+  /** 펼친 칸에 저자 줄이 없을 때 그 까닭 한 마디(서재에 적어 둔 기관 값 · 저자별 표시 없는 소속). */
+  emptyNote?: string | null;
+};
 
 export type PaperRepoRow = {
   id: string;
@@ -151,12 +171,41 @@ export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHu
     .innerJoin(institutions, eq(institutions.id, paperInstitutions.institutionId))
     .where(eq(paperInstitutions.paperId, paperId))
     .orderBy(desc(paperInstitutions.authorCount), asc(institutions.name));
+  // 칩마다 그 기관으로 접힌 저자 — 재구축 ①과 같은 규칙(행 = 논문·저자, 같은 저자의 같은 기관은 표기가 여럿이어도 1회).
+  //   note = 그 기관을 세운 S2 원문. 사용자 11-15 "호버의 소속 저자 n명보다 그 저자가 누구인지 눌렀을 때".
+  const { insts, aliasMap } = piRows.length ? await loadInstitutionContext(db) : { insts: new Map<string, InstitutionRow>(), aliasMap: new Map<string, string>() };
+  const topOf = (id: string): string => insts.get(id)?.parentId ?? id;
+  const paRows = piRows.length
+    ? await db
+      .select({ id: authors.id, slug: authors.slug, name: authors.name, affiliations: paperAuthors.affiliations, currentAffiliation: authors.currentAffiliation, checkedAt: authors.identityCheckedAt })
+      .from(paperAuthors)
+      .innerJoin(authors, eq(authors.id, paperAuthors.authorId))
+      .where(eq(paperAuthors.paperId, paperId))
+      .orderBy(asc(paperAuthors.position))
+    : [];
+  const authorsByInst = new Map<string, PaperInstitutionAuthor[]>();
+  for (const r of paRows) {
+    const curId = r.currentAffiliation ? aliasMap.get(aliasKey(r.currentAffiliation)) : undefined;
+    const seen = new Set<string>();
+    for (const raw of r.affiliations) {
+      const instId = aliasMap.get(aliasKey(raw));
+      if (!instId || seen.has(instId)) continue;
+      seen.add(instId);
+      // 현 소속이 같은 기관(모기업 수준)으로 접히면 말하지 않는다 — 다를 때만 "지금".
+      const now = r.currentAffiliation && !(curId && topOf(curId) === topOf(instId)) ? nowLine(r.currentAffiliation, r.checkedAt) : null;
+      const list = authorsByInst.get(instId) ?? [];
+      list.push({ id: r.id, slug: r.slug, name: r.name, source: "s2_profile", note: raw, now });
+      authorsByInst.set(instId, list);
+    }
+  }
   const institutionChips: PaperInstitutionChip[] = piRows.map((r) => ({
     key: r.id,
     slug: r.slug,
     name: r.name,
     title: r.via === "paper_org" ? `${r.name} · 논문 소속(org)` : `${r.name} · 소속 저자 ${r.authorCount}명`,
     authorCount: r.authorCount,
+    authors: authorsByInst.get(r.id) ?? [],
+    emptyNote: r.via === "paper_org" ? "저자 줄이 아니라 서재에 적어 둔 기관 값으로 붙었습니다" : null,
   }));
 
   // ── 저장소: 공식(스타 내림) + 커뮤니티(스타 내림). 개요에서 공식 1행 + 커뮤니티 상위 2 접이식. ──

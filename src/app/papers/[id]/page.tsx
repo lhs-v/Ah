@@ -14,6 +14,8 @@ import { RelationsTab } from "./relations-tab";
 import { loadRelations } from "@/citations/relations-view";
 import { loadPaperHubData } from "./paper-hub-data";
 import { EntityLaneChips } from "./entity-lane-chips";
+import { InstitutionLane } from "./institution-lane";
+import { printedInstitutionChips } from "./printed-affiliations-prototype";
 import PrimaryTaskControl from "./primary-task-control";
 import WhyNoteEdit from "./why-note-edit";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
@@ -99,11 +101,23 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   }
   // 피인용 탭(07-17 — 구 "세상의 밑줄" PDF 오버레이 대체): 인용 논문 단위 그룹 + 인용 문장.
   const citedByGroups = await loadCitedBy(db, id).catch(() => []);
+  // 시안 비교(11-15 첫 쪽 소속) — ?aff=0이면 옛 기관 레인(S2 프로필 링크 · 호버 수). 정식 파이프라인이 생기면 지운다.
+  const affProto = searchParams.aff !== "0";
+  const printed = affProto ? await printedInstitutionChips(db, id).catch(() => null) : null;
+  const printedChips = printed?.status === "printed" ? printed.chips : null;
+  const institutionItems = printedChips ?? hub.institutions;
+  const institutionBasis = printedChips
+    ? `논문 첫 쪽에 적힌 소속 · 11-15 시험으로 읽은 값${printed?.status === "printed" && printed.unassigned > 0 ? ` · 첫 쪽에서 소속을 못 찾은 저자 ${printed.unassigned}명` : ""}`
+    : printed?.status === "none"
+      ? "첫 쪽에 소속 표기 없음 · 아래는 날짜 없는 S2 프로필 소속"
+      : "S2 프로필 소속 · 날짜가 없어 논문 당시 소속과 다를 수 있습니다";
 
   // 히어로 메타 파생 — 홈과 동일 문법: 1저자 · 연도 · venue · org
   const first = authorRows[0] ?? null;
   const year = paper.publicationDate?.slice(0, 7) ?? null;
-  const org = paper.org ?? first?.affiliation ?? null;
+  // 첫 쪽 소속 시안이 있으면 1저자의 S2 프로필 문자열 대신 첫 쪽에 적힌 1저자 소속(없으면 비운다 — 프로필 값으로 메우지 않는다).
+  const printedFirstOrg = printed ? (printedChips?.find((c) => c.authors.some((a) => a.id === first?.id))?.name ?? null) : undefined;
+  const org = paper.org ?? (printedFirstOrg !== undefined ? printedFirstOrg : first?.affiliation) ?? null;
   const restAuthors = authorRows.slice(1);
   // §9 venue 정본 우선 표시("NeurIPS 2017 · oral") — 정본 없으면 원문 문자열 폴백.
   const [venueRow] = paper.venueId
@@ -307,7 +321,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                       사용자 피드백: 서로 다른 디자인으로 줄 바꿔 구분 + +K 숨김 폐지(전부 표시).
                       라벨은 terms.ts 단일 원천(tKo). provenance(cwc/note_auto)는 칩에 안 보임 —
                       title 툴팁 한 마디만(감사 표면 아님). */}
-                  {(hub.paperArea || hub.taskChips.length > 0 || hub.conceptChips.length > 0 || hub.benchmarkChips.length > 0 || hub.institutions.length > 0) && (
+                  {(hub.paperArea || hub.taskChips.length > 0 || hub.conceptChips.length > 0 || hub.benchmarkChips.length > 0 || institutionItems.length > 0) && (
                     <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
                       {hub.paperArea && (
                         <Link
@@ -383,13 +397,23 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                       {/* 기관 레인(기관 후속 ①) — 4번째 레인 = props 한 벌. 원천은 paper_institutions(재구축 파생 —
                           흡수처로 접힌 뒤). 헤더 저자 줄의 소속 문자열은 원문 표기로 두고 정본 링크는 칩이 맡는다.
                           링크 0인 논문은 빈 레인 생략(현재 소속으로 메우지 않는다 — 시간 불일치). */}
-                      <EntityLaneChips
-                        label={tKo("institutions")}
-                        href={ENTITY_PAGE_HREF.institution}
-                        from={`/papers/${id}`}
-                        variant="dashed"
-                        items={hub.institutions}
-                      />
+                      {/* 11-15 시안: 칩을 누르면 그 기관으로 묶인 이 논문 저자와 근거가 펼쳐진다(institution-lane). ?aff=0 = 옛 레인. */}
+                      {affProto ? (
+                        <InstitutionLane
+                          label={tKo("institutions")}
+                          from={`/papers/${id}`}
+                          items={institutionItems}
+                          basis={institutionBasis}
+                        />
+                      ) : (
+                        <EntityLaneChips
+                          label={tKo("institutions")}
+                          href={ENTITY_PAGE_HREF.institution}
+                          from={`/papers/${id}`}
+                          variant="dashed"
+                          items={hub.institutions}
+                        />
+                      )}
                     </div>
                   )}
 
