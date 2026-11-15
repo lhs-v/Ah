@@ -37,16 +37,20 @@ export const CLAUDE_MODELS = ["sonnet", "opus"] as const;
 /** `claude -p --effort <e>` 허용값(claude --help 확인 — 구 정책 API EFFORT_LEVELS와 같은 값). null = 플래그 미전달. */
 export const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 /** codex `-m <model>` 허용값(공급자 이중화 설계 §3) — 기본은 최상위 gpt-6-astra(schema.ts CODEX_DEFAULT_MODEL,
- *  사용자 결정: Opus 5급, 비용 무관). null = CODEX_DEFAULT_MODEL. schema.ts·llm-provider.ts는 이 배열을 재수출한다. */
-export const CODEX_MODELS = ["gpt-6-astra", "gpt-5.6-sol", "gpt-5.5"] as const;
+ *  사용자 결정: Opus 5급, 비용 무관). null = CODEX_DEFAULT_MODEL. schema.ts·llm-provider.ts는 이 배열을 재수출한다.
+ *  11-15 갱신(사용자 "5.6은 옛날 버전"): codex CLI 0.166이 받아 둔 모델 목록(~/.codex/models_cache.json)의 현 세대만 —
+ *  최상위 astra · 주력 6.1-sol · 균형 6.1-terra · 빠르고 싼 6-luna. 옛 세대(gpt-6-sol·gpt-5.6-*)와 목록에서 사라진 gpt-5.5는 뺐다. */
+export const CODEX_MODELS = ["gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna"] as const;
 /**
  * codex `-c model_reasoning_effort="<e>"` 허용값 — 실행 구조 리뉴얼 코디네이터 판정 R7(codex CLI 문서 어휘,
  * 실측 확정은 스펙 §7 운영 절차). ⚠ 공급자 이중화 설계(2026-09-17) §1·§3은 low|medium|high|xhigh|max(ultra 제외)를
  * 적었다 — 두 근거가 갈리는 값은 `minimal`(여기만)·`max`(설계 문서만)다. 실측이 뒤집으면 이 한 줄과
  * tests/notes/llm-provider.test.ts 한 줄만 고친다(검증·화면은 PROVIDER_VOCAB를 거쳐 따라온다).
+ * 11-15 실측(같은 모델 캐시의 supported_reasoning_levels): 허용 모델 넷이 모두 받는 값 = low~max. minimal은 어느 모델도
+ * 받지 않아 뺐고, ultra는 gpt-6-luna가 받지 않아 넣지 않는다.
  * claude와 상수를 따로 두는 이유: 두 CLI의 어휘는 각자 바뀐다 — 공유하면 한쪽 값이 다른 CLI로 샌다.
  */
-export const CODEX_EFFORTS = ["minimal", "low", "medium", "high", "xhigh"] as const;
+export const CODEX_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 /**
  * 공급자 → 허용 모델·effort. 정책 검증·유효 정책 해석(src/jobs/policy.ts)이 "그 공급자의 칸에 그 공급자의 값만"을
  * 이 표로 판정한다. 키는 같은 파일 LLM_PROVIDERS다(Record<LlmProvider> — 공급자가 늘면 tsc가 이 표에서 잡는다).

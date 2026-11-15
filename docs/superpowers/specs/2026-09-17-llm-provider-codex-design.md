@@ -174,3 +174,9 @@ export function buildProviderCommand(
 5. **win32 전용 탐색.** 설계에 없던 실행 파일 탐색이 붙었다 — `where`로 찾고(확장자 우선순위), 실패하면
    `LOCALAPPDATA` 아래 glob, 그리고 `CODEX_HOME`은 백슬래시 경로로 다룬다. 회차당 1회만 돈다
    (호출마다 `where`를 띄우면 회당 수십 프로세스 낭비).
+6. **2026-11-15 어휘 갱신(사용자 "5.6은 옛날 버전").** 근거는 codex CLI 0.166이 받아 둔 모델 목록
+   `~/.codex/models_cache.json`(11-15 08:58Z)이다. 허용 모델은 현 세대 넷 `gpt-6-astra`(기본·최상위)·`gpt-6.1-sol`(주력)·
+   `gpt-6.1-terra`·`gpt-6-luna`(빠르고 쌈)로 바꿨다. 옛 세대 `gpt-6-sol`·`gpt-5.6-*`와 목록에서 사라진 `gpt-5.5`는 뺐다.
+   effort는 네 모델이 모두 받는 `low|medium|high|xhigh|max`다. `minimal`은 어느 모델도 받지 않아 뺐고, `ultra`는
+   `gpt-6-luna`가 받지 않아 넣지 않았다. 갱신 시점의 정책 표는 전역·잡 덮어쓰기 모두 모델 칸이 비어 있었다(전부 기본값).
+   최근 14일 실행 274회도 전부 `gpt-6-astra`라 옮길 행은 없었다.

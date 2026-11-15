@@ -42,8 +42,8 @@ describe("llm-provider/buildProviderCommand — codex", () => {
     expect(buildProviderCommand("codex", "P", { ...base, allowedTools: [] }).args).not.toContain("--search");
   });
   it("effort는 -c model_reasoning_effort=\"e\" 한 토큰·codexModel 지정 반영·CODEX_HOME 기존값 존중", () => {
-    const c = buildProviderCommand("codex", "P", { ...base, effort: "high", codexModel: "gpt-5.5", env: { CODEX_HOME: "D:\\ch" } as unknown as NodeJS.ProcessEnv });
-    expect(c.args).toContain('model_reasoning_effort="high"'); expect(c.args[c.args.indexOf("-m") + 1]).toBe("gpt-5.5");
+    const c = buildProviderCommand("codex", "P", { ...base, effort: "high", codexModel: "gpt-6.1-sol", env: { CODEX_HOME: "D:\\ch" } as unknown as NodeJS.ProcessEnv });
+    expect(c.args).toContain('model_reasoning_effort="high"'); expect(c.args[c.args.indexOf("-m") + 1]).toBe("gpt-6.1-sol");
     expect(c.args.every((a) => !/\s/.test(a) || a.startsWith("C:\\"))).toBe(true); // 공백 토큰 금지(경로 제외)
     expect(c.env?.CODEX_HOME).toBe("D:\\ch");
   });
@@ -109,10 +109,14 @@ describe("llm-provider/허용 어휘 표", () => {
   it("codex 모델은 스키마 화이트리스트 그 자체(재선언 아님)", () => {
     expect(CODEX_MODELS).toBe(SCHEMA_CODEX_MODELS);
   });
-  it("codex effort는 코디네이터 판정 R7 어휘 — max·ultra는 codex 칸 밖", () => {
-    expect([...CODEX_EFFORTS]).toEqual(["minimal", "low", "medium", "high", "xhigh"]);
-    expect(CODEX_EFFORTS as readonly string[]).not.toContain("max");
+  it("codex effort는 허용 모델 넷이 모두 받는 값(11-15 codex 0.166 모델 캐시) — minimal은 사라졌고 ultra는 6-luna가 안 받는다", () => {
+    expect([...CODEX_EFFORTS]).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(CODEX_EFFORTS as readonly string[]).not.toContain("minimal");
     expect(CODEX_EFFORTS as readonly string[]).not.toContain("ultra");
+  });
+  it("codex 모델은 현 세대 넷 — 옛 세대·목록에서 사라진 이름은 다시 들어오지 않는다(11-15 사용자 \"5.6은 옛날 버전\")", () => {
+    expect([...CODEX_MODELS]).toEqual(["gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna"]);
+    for (const old of ["gpt-5.5", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-sol"]) expect(CODEX_MODELS as readonly string[]).not.toContain(old);
   });
   it("공급자 어휘·가드 한 벌(최종 리뷰 m7) — schema LLM_PROVIDERS는 llm-vocab 재수출(참조 동일) · isLlmProvider", () => {
     expect(LLM_PROVIDERS).toBe(VOCAB_PROVIDERS);

@@ -281,7 +281,7 @@ describe("한도 관찰 승격(최종 리뷰 m1) — onLimit 관찰이 StepOutco
     // 호출기 흉내(llm-call): 주 claude가 한도 → onLimit 관찰 → 폴백 codex가 답한다(호출은 성공).
     const callLlm: JobCtx["callLlm"] = async () => {
       seen.note({ provider: "claude", resetAt: RESET });
-      return { text: "ok", provider: "codex", model: "gpt-5.5", effort: null, fellBack: true };
+      return { text: "ok", provider: "codex", model: "gpt-6.1-sol", effort: null, fellBack: true };
     };
     const ctx = { policy: { provider: "claude" }, callLlm } as unknown as JobCtx;
     const def: Pick<JobDef, "runOne"> = {
@@ -320,11 +320,11 @@ describe("한도 관찰 승격(최종 리뷰 m1) — onLimit 관찰이 StepOutco
 describe("routedPolicy — 주 공급자 정지 시 반대편 전역 칸(판정 R11)", () => {
   const policy = {
     jobId: "note", enabled: true, perHour: 20, intervalDays: null, provider: "claude", fallback: true,
-    model: "opus", effort: "max", fallbackProvider: "codex", fallbackModel: "gpt-5.5", fallbackEffort: "low",
+    model: "opus", effort: "max", fallbackProvider: "codex", fallbackModel: "gpt-6.1-sol", fallbackEffort: "low",
     manualRequestedAt: null,
   } as EffectiveJobPolicy;
   const llm = {
-    claudeModel: "sonnet", claudeEffort: "high", codexModel: "gpt-5.5", codexEffort: "low",
+    claudeModel: "sonnet", claudeEffort: "high", codexModel: "gpt-6.1-sol", codexEffort: "low",
     pausedClaudeUntil: null, pausedCodexUntil: null,
   } as LlmPolicy;
   const LATER = new Date(NOW.getTime() + 3_600_000);
@@ -334,7 +334,7 @@ describe("routedPolicy — 주 공급자 정지 시 반대편 전역 칸(판정 
     expect(routedPolicy(policy, llm, null, NOW)).toBe(policy);
   });
   it("반대편으로 바꿔 타면 그 공급자의 **전역** 칸 + 폴백 끔", () => {
-    expect(routedPolicy(policy, llm, "codex", NOW)).toEqual({ ...policy, provider: "codex", fallback: false, model: "gpt-5.5", effort: "low" });
+    expect(routedPolicy(policy, llm, "codex", NOW)).toEqual({ ...policy, provider: "codex", fallback: false, model: "gpt-6.1-sol", effort: "low" });
     const codexFirst = { ...policy, provider: "codex" } as EffectiveJobPolicy;
     expect(routedPolicy(codexFirst, llm, "claude", NOW)).toMatchObject({ provider: "claude", fallback: false, model: "sonnet", effort: "high" });
   });

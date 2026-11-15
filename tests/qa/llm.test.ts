@@ -23,10 +23,10 @@ describe("globalCallPolicy — 잡 밖 호출의 정책은 전역 칸 그대로 
   it("codex 주·폴백 켜짐 → 폴백 칸은 claude의 전역 모델·effort", async () => {
     const db = await createTestDb();
     const llm = await saveLlmPolicy(db, {
-      provider: "codex", fallback: true, codexModel: "gpt-5.5", codexEffort: "high", claudeModel: "opus", claudeEffort: "max",
+      provider: "codex", fallback: true, codexModel: "gpt-6.1-sol", codexEffort: "high", claudeModel: "opus", claudeEffort: "max",
     });
     expect(globalCallPolicy(llm)).toEqual({
-      provider: "codex", fallback: true, model: "gpt-5.5", effort: "high",
+      provider: "codex", fallback: true, model: "gpt-6.1-sol", effort: "high",
       fallbackProvider: "claude", fallbackModel: "opus", fallbackEffort: "max",
     });
   });
@@ -53,13 +53,13 @@ describe("createQaCall", () => {
 
   it("주 공급자가 정지면 폴백 공급자를 주로(전역 칸) 쓰고 폴백은 끈다 — 데몬 routedPolicy와 한 벌", async () => {
     const db = await createTestDb();
-    await saveLlmPolicy(db, { provider: "claude", fallback: true, claudeModel: "opus", codexModel: "gpt-5.5", codexEffort: "medium" });
+    await saveLlmPolicy(db, { provider: "claude", fallback: true, claudeModel: "opus", codexModel: "gpt-6.1-sol", codexEffort: "medium" });
     await pauseProvider(db, "claude", later(3_600_000), NOW);
     const seen: { policy: LlmCallPolicy; prompt: string }[] = [];
     const call = createQaCall(db, { forPolicy: fakeForPolicy(seen), now: () => NOW });
     const out = await call({ system: "s", prompt: "p" });
     expect(out.provider).toBe("codex");
-    expect(seen[0].policy).toMatchObject({ provider: "codex", model: "gpt-5.5", effort: "medium", fallback: false });
+    expect(seen[0].policy).toMatchObject({ provider: "codex", model: "gpt-6.1-sol", effort: "medium", fallback: false });
   });
 
   it("둘 다 정지면 실행 없이 안내 오류(사용자가 /status/jobs에서 재개)", async () => {

@@ -59,8 +59,8 @@ describe("HistoryTable", () => {
   });
 
   it("공급자/모델은 실제 기록값 · 없으면 —", () => {
-    const html = render([run(1, { provider: "codex", model: "gpt-5.5" }), run(2)]);
-    expect(html).toContain(">codex · gpt-5.5<");
+    const html = render([run(1, { provider: "codex", model: "gpt-6.1-sol" }), run(2)]);
+    expect(html).toContain(">codex · gpt-6.1-sol<");
     expect(html).toContain(">—<");
   });
 

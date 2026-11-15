@@ -90,15 +90,15 @@ describe("loadJobPolicies — 행 없음 → 메타 기본값", () => {
 describe("loadJobPolicies — 덮어쓰기 상속", () => {
   it("provider 덮어쓰기는 그 공급자의 전역 모델·effort를, 명시 model·effort는 그 값을 쓴다", async () => {
     const db = await freshDb();
-    await saveLlmPolicy(db, { provider: "claude", claudeModel: "opus", claudeEffort: "high", codexModel: "gpt-5.5", codexEffort: "low" });
+    await saveLlmPolicy(db, { provider: "claude", claudeModel: "opus", claudeEffort: "high", codexModel: "gpt-6.1-sol", codexEffort: "low" });
     await saveJobPolicy(db, "note", { provider: "codex", model: null, effort: null });
-    await saveJobPolicy(db, "enrich", { provider: "codex", model: "gpt-5.6-sol", effort: "xhigh" });
+    await saveJobPolicy(db, "enrich", { provider: "codex", model: "gpt-6.1-terra", effort: "xhigh" });
     await saveJobPolicy(db, "verify.author", { enabled: false, perHour: 2 });
     await saveJobPolicy(db, "curate", { intervalDays: 14 });
     const all = await loadJobPolicies(db);
-    expect(all.note).toMatchObject({ provider: "codex", model: "gpt-5.5", effort: "low", perHour: 20 });
+    expect(all.note).toMatchObject({ provider: "codex", model: "gpt-6.1-sol", effort: "low", perHour: 20 });
     expect(all.suggest).toMatchObject({ provider: "claude", model: "opus", effort: "high", perHour: 20 });
-    expect(all.enrich).toMatchObject({ provider: "codex", model: "gpt-5.6-sol", effort: "xhigh", perHour: 10 });
+    expect(all.enrich).toMatchObject({ provider: "codex", model: "gpt-6.1-terra", effort: "xhigh", perHour: 10 });
     expect(all["verify.author"]).toMatchObject({ enabled: false, perHour: 2, provider: "claude", model: "opus" });
     expect(all.curate).toMatchObject({ intervalDays: 14, perHour: null, provider: "claude", model: "opus" });
     // 공급자를 쓰지 않는 잡(수확)은 모델·effort·폴백을 싣지 않는다(호출하지 않는 값)
@@ -107,11 +107,11 @@ describe("loadJobPolicies — 덮어쓰기 상속", () => {
 
   it("전역 공급자를 바꾸면 덮어쓰기 없는 잡만 따라간다", async () => {
     const db = await freshDb();
-    await saveLlmPolicy(db, { claudeModel: "sonnet", codexModel: "gpt-6-astra", codexEffort: "minimal" });
+    await saveLlmPolicy(db, { claudeModel: "sonnet", codexModel: "gpt-6-astra", codexEffort: "max" });
     await saveJobPolicy(db, "note", { provider: "claude", model: null, effort: null });
     await saveLlmPolicy(db, { provider: "codex" });
     const all = await loadJobPolicies(db);
-    expect(all.suggest).toMatchObject({ provider: "codex", model: "gpt-6-astra", effort: "minimal" });
+    expect(all.suggest).toMatchObject({ provider: "codex", model: "gpt-6-astra", effort: "max" });
     expect(all.note).toMatchObject({ provider: "claude", model: "sonnet", effort: null });
   });
 
@@ -119,7 +119,7 @@ describe("loadJobPolicies — 덮어쓰기 상속", () => {
     const db = await freshDb();
     await db.insert(jobPolicy).values({ jobId: "curate", perHour: 9 });
     await db.insert(jobPolicy).values({ jobId: "enrich", intervalDays: 3, perHour: null });
-    await db.insert(jobPolicy).values({ jobId: "cwc", provider: "codex", model: "gpt-5.5" });
+    await db.insert(jobPolicy).values({ jobId: "cwc", provider: "codex", model: "gpt-6.1-sol" });
     await db.insert(jobPolicy).values({ jobId: "suggest", provider: "gemini" as never });
     const all = await loadJobPolicies(db);
     expect(all.curate).toMatchObject({ perHour: null, intervalDays: 7 });
@@ -130,22 +130,22 @@ describe("loadJobPolicies — 덮어쓰기 상속", () => {
 
   it("검증을 우회한 행의 model·effort가 그 provider 어휘 밖이면 버리고 그 공급자의 전역값을 쓴다(수정 1-2)", async () => {
     const db = await freshDb();
-    await saveLlmPolicy(db, { claudeModel: "opus", claudeEffort: "max", codexModel: "gpt-5.5", codexEffort: "low" });
-    await db.insert(jobPolicy).values({ jobId: "note", provider: "codex", model: "sonnet", effort: "max" }); // "codex에 sonnet"
+    await saveLlmPolicy(db, { claudeModel: "opus", claudeEffort: "max", codexModel: "gpt-6.1-sol", codexEffort: "low" });
+    await db.insert(jobPolicy).values({ jobId: "note", provider: "codex", model: "sonnet", effort: "minimal" }); // "codex에 sonnet" · 사라진 minimal
     await db.insert(jobPolicy).values({ jobId: "enrich", provider: "claude", model: "opus", effort: "minimal" }); // 한 칸만 밖
     const all = await loadJobPolicies(db);
-    expect(all.note).toMatchObject({ provider: "codex", model: "gpt-5.5", effort: "low" });
+    expect(all.note).toMatchObject({ provider: "codex", model: "gpt-6.1-sol", effort: "low" });
     expect(all.enrich).toMatchObject({ provider: "claude", model: "opus", effort: "max" });
   });
 
   it("폴백 칸 — 보조 공급자 = 유효 provider의 상대, 모델·effort는 그 공급자의 전역 칸. 폴백 끔·공급자 안 쓰는 잡은 null(수정 1-3)", async () => {
     const db = await freshDb();
     await saveLlmPolicy(db, { provider: "claude", fallback: true, claudeModel: "sonnet", claudeEffort: "high", codexModel: "gpt-6-astra", codexEffort: "xhigh" });
-    await saveJobPolicy(db, "enrich", { provider: "codex", model: "gpt-5.5", effort: "minimal" });
+    await saveJobPolicy(db, "enrich", { provider: "codex", model: "gpt-6.1-sol", effort: "max" });
     let all = await loadJobPolicies(db);
     expect(all.note).toMatchObject({ provider: "claude", fallbackProvider: "codex", fallbackModel: "gpt-6-astra", fallbackEffort: "xhigh" });
     // 잡 덮어쓰기가 codex면 폴백은 claude의 **전역** 칸(덮어쓰기 값은 주 공급자에만)
-    expect(all.enrich).toMatchObject({ provider: "codex", model: "gpt-5.5", fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: "high" });
+    expect(all.enrich).toMatchObject({ provider: "codex", model: "gpt-6.1-sol", fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: "high" });
     expect(all.cwc).toMatchObject({ fallback: false, fallbackProvider: null, fallbackModel: null, fallbackEffort: null });
     await saveLlmPolicy(db, { fallback: false });
     all = await loadJobPolicies(db);
@@ -236,7 +236,7 @@ describe("validateLlmPolicyPatch", () => {
   it("허용 조합은 그대로 통과", () => {
     const body = {
       provider: "codex", fallback: false, claudeModel: null, claudeEffort: "max",
-      codexModel: "gpt-5.5", codexEffort: "minimal", windowStartHour: 22, windowEndHour: 6, dailyCap: null,
+      codexModel: "gpt-6.1-sol", codexEffort: "max", windowStartHour: 22, windowEndHour: 6, dailyCap: null,
     };
     expect(validateLlmPolicyPatch(body)).toEqual({ ok: true, patch: body });
     expect(validateLlmPolicyPatch({ dailyCap: 50 })).toEqual({ ok: true, patch: { dailyCap: 50 } });
@@ -250,11 +250,11 @@ describe("validateLlmPolicyPatch", () => {
     ["provider null(전역 공급자는 비울 수 없다)", { provider: null }],
     ["fallback 비불리언", { fallback: "yes" }],
     ["claude 모델 어휘 밖", { claudeModel: "haiku" }],
-    ["codex 모델을 claude 칸에", { claudeModel: "gpt-5.5" }],
+    ["codex 모델을 claude 칸에", { claudeModel: "gpt-6.1-sol" }],
     ["claude 모델을 codex 칸에", { codexModel: "opus" }],
     ["claude effort 어휘 밖(ultra)", { claudeEffort: "ultra" }],
-    ["claude 칸에 codex 전용 effort(minimal)", { claudeEffort: "minimal" }],
-    ["codex 칸에 claude 전용 effort(max — R7)", { codexEffort: "max" }],
+    ["claude effort 어휘 밖(minimal)", { claudeEffort: "minimal" }],
+    ["codex effort 어휘 밖(minimal — 11-15 codex 0.166에서 사라짐)", { codexEffort: "minimal" }],
     ["codex effort ultra", { codexEffort: "ultra" }],
     ["창 시각 범위 밖", { windowStartHour: 24 }],
     ["창 시각 소수", { windowEndHour: 1.5 }],
@@ -275,8 +275,8 @@ describe("validateJobPolicyPatch", () => {
   it("배치 잡: enabled·perHour, 공급자 묶음", () => {
     expect(validateJobPolicyPatch("enrich", { enabled: false, perHour: 3 }))
       .toEqual({ ok: true, jobId: "enrich", patch: { enabled: false, perHour: 3 } });
-    expect(validateJobPolicyPatch("enrich", { provider: "codex", model: "gpt-5.5", effort: "minimal" }))
-      .toEqual({ ok: true, jobId: "enrich", patch: { provider: "codex", model: "gpt-5.5", effort: "minimal" } });
+    expect(validateJobPolicyPatch("enrich", { provider: "codex", model: "gpt-6.1-sol", effort: "max" }))
+      .toEqual({ ok: true, jobId: "enrich", patch: { provider: "codex", model: "gpt-6.1-sol", effort: "max" } });
     expect(validateJobPolicyPatch("note", { perHour: null }))
       .toEqual({ ok: true, jobId: "note", patch: { perHour: null } });
   });
@@ -311,13 +311,13 @@ describe("validateJobPolicyPatch", () => {
     ["intervalDays 0", "cwc", { intervalDays: 0 }],
     ["intervalDays 상한 초과", "cwc", { intervalDays: 61 }],
     ["공급자 안 쓰는 잡(수확)에 provider", "cwc", { provider: "claude" }],
-    ["공급자 안 쓰는 잡(수확)에 model", "s2", { provider: "codex", model: "gpt-5.5" }],
+    ["공급자 안 쓰는 잡(수확)에 model", "s2", { provider: "codex", model: "gpt-6.1-sol" }],
     ["provider 없이 model", "note", { model: "sonnet" }],
     ["provider 없이 effort", "note", { effort: "high" }],
     ["provider null인데 model", "note", { provider: null, model: "sonnet" }],
     ["공급자와 안 맞는 model", "note", { provider: "codex", model: "sonnet" }],
     ["공급자와 안 맞는 effort(claude에 minimal)", "note", { provider: "claude", effort: "minimal" }],
-    ["공급자와 안 맞는 effort(codex에 max)", "note", { provider: "codex", effort: "max" }],
+    ["어휘 밖 effort(codex에 minimal — 11-15 사라짐)", "note", { provider: "codex", effort: "minimal" }],
     ["provider 어휘 밖", "note", { provider: "ollama" }],
     ["수동 표지는 실행 요청 경로로만", "note", { manualRequestedAt: "2026-09-23T00:00:00Z" }],
     ["구 정책 필드", "note", { limitPerRun: 3 }],
