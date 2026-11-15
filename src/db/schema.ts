@@ -76,6 +76,9 @@ export const papers = pgTable("papers", {
   firstPage: text("first_page"),
   fullText: text("full_text"),
   pages: jsonb("pages").$type<string[]>(),
+  // 첫 쪽에 적힌 저자 소속의 읽기 원본(기관 스펙 §15 — 소속 읽기 잡 `affiliations`·이행 백필만 쓴다). null = 아직 안 읽음.
+  // 저자별 값은 paper_authors.affiliations로 펼쳐 둔다(같은 트랜잭션) — 기관 링크·이동·씨앗은 그 칸을 읽는다.
+  printedAffiliations: jsonb("printed_affiliations").$type<PrintedAffiliations>(),
   // 이정표 지위 — kind(출처)와 분리된 단일 진실. 승인된 제안만 이 값을 바꾼다 (스펙 §3.3)
   isMilestone: boolean("is_milestone").notNull().default(false),
   // 코퍼스 큐레이션 메타 (업로드 논문은 전부 기본값 — 스펙 §3.5)
@@ -399,13 +402,34 @@ export const INSTITUTION_VERIFY_MAX_ATTEMPTS = 3;
 export const INSTITUTION_ALIAS_SOURCES = ["pending", "rule", "llm", "manual"] as const;
 export type InstitutionAliasSource = (typeof INSTITUTION_ALIAS_SOURCES)[number];
 /** raw가 처음 발견된 씨앗 층(§2 ①③④ — 표시용). */
-export const INSTITUTION_ALIAS_LAYERS = ["author_affiliation", "paper_org", "current_affiliation"] as const;
+export const INSTITUTION_ALIAS_LAYERS = ["author_affiliation", "paper_org", "current_affiliation", "paper_byline"] as const;
 export type InstitutionAliasLayer = (typeof INSTITUTION_ALIAS_LAYERS)[number];
 /** 되돌리기 원장의 action 어휘(§3.3). */
 export const INSTITUTION_ALIAS_ACTIONS = ["promote", "reassign", "revert", "skip"] as const;
 export type InstitutionAliasAction = (typeof INSTITUTION_ALIAS_ACTIONS)[number];
-/** 파생 링크의 원천 층(§3.4) — paper_org는 그 논문에 author_affiliation 링크가 하나도 없을 때만 보탠다(§7). */
-export const PAPER_INSTITUTION_VIA = ["author_affiliation", "paper_org"] as const;
+/** 첫 쪽 소속의 종류(기관 스펙 §15.1). now_at을 뺀 다섯이 **논문 당시 소속**이다(PAPER_TIME_KINDS). */
+export const PRINTED_KINDS = ["affiliation", "email_domain", "team", "work_done_at", "now_at", "visiting"] as const;
+export type PrintedKind = (typeof PRINTED_KINDS)[number];
+export const PAPER_TIME_KINDS: readonly PrintedKind[] = ["affiliation", "email_domain", "team", "work_done_at", "visiting"];
+/** 첫 쪽에 적힌 기관 하나 — name = 정리한 인쇄 표기(별칭 원장 raw로 쓰인다), printed = 인쇄 원문 조각(≤120자), authorPositions = paper_authors.position. */
+export type PrintedInstitution = { name: string; unit: string | null; printed: string; kind: PrintedKind; authorPositions: number[] };
+/** papers.printed_affiliations — 읽은 결과 또는 실패 기록. source dryrun = 11-15 시험값 이행(§15.5), llm = 소속 읽기 잡. */
+export type PrintedAffiliations =
+  | {
+      v: 1; status: "read"; source: "llm" | "dryrun"; readAt: string; model: string | null;
+      /** 첫 쪽에 소속·팀 바이라인·쓸 수 있는 메일이 하나라도 있었나. */
+      hasInfo: boolean;
+      /** 첫 쪽 저자와 DB 저자 목록이 같은 사람들인가 — null = 첫 쪽에 저자 이름이 없다(팀 보고서 등). */
+      authorListMatches: boolean | null;
+      /** 첫 쪽에 이름은 있는데 소속을 못 찾은 저자 위치. */
+      unassigned: number[];
+      institutions: PrintedInstitution[];
+    }
+  | { v: 1; status: "failed"; attempts: number; at: string; error: string };
+
+/** 파생 링크의 원천 층(§3.4) — paper_org는 그 논문에 author_affiliation 링크가 하나도 없을 때만 보탠다(§7).
+ *  paper_byline(§15.2) = 첫 쪽에 저자 표시 없이 적힌 논문 당시 기관(팀 바이라인·목록 밖 저자) — 저자별 링크에 없는 기관만. */
+export const PAPER_INSTITUTION_VIA = ["author_affiliation", "paper_org", "paper_byline"] as const;
 export type PaperInstitutionVia = (typeof PAPER_INSTITUTION_VIA)[number];
 
 /** profile_snapshot의 형상(§3.1) — 저자와 달리 외부 수확물이 아니라 **결정론 지표**다(computeInstitutionSnapshot이

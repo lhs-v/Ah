@@ -13,7 +13,7 @@ export const ALIAS_SOURCE_LABEL: Record<InstitutionAliasSource, string> = {
   pending: "자동 처리 대기", rule: "규칙", llm: "자동 판정", manual: "사용자",
 };
 export const ALIAS_LAYER_LABEL: Record<InstitutionAliasLayer, string> = {
-  author_affiliation: "논문 소속", paper_org: "논문 기관", current_affiliation: "현재 소속",
+  author_affiliation: "논문 소속", paper_org: "논문 기관", current_affiliation: "현재 소속", paper_byline: "논문 바이라인",
 };
 /** select의 "새 기관…" 센티넬 — 기관 id(uuid)와 겹치지 않는 값이어야 한다. */
 export const NEW_INSTITUTION_VALUE = "__new__";
