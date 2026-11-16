@@ -28,6 +28,8 @@
  *      바뀌었을 수 있어(다음/이전·다른 결정) 무대가 엉뚱한 카드를 숨긴다.
  *   ④ 카드 이름 — `label(item)`. 한 줄 요약(논문 제목·저자 이름·표기 등). 결정이 실패했을 때 사용자가 이미 다른 카드로
  *      넘어갔으면 무대가 오류 줄에 "저장 실패: {label}"로 어느 카드였는지 적는다.
+ *   (선택) question(item)·effect(item) — 한 흐름에 질문이 둘인 카드(인용 신원·중요도 · 저자 신원·지금 소속)의 질문과 "판단하면" 줄.
+ *      없으면 STREAM_META의 것.
  *   (선택) optional(item) — 대기 수에 들지 않는 선택 카드(인용 중요도 · 출처 scope=arxiv)면 true. 무대가 "i / N"을 대기 구간과
  *      "선택 i / M" 구간으로 따로 센다. 선택 카드는 대기 카드 뒤에 선다(로더가 그렇게 싣고 무대도 그 순서로 세운다).
  *   (선택) optionalTrailing(item) — 이 선택 카드가 대기 카드 **뒤에 같은 덱으로** 이어지는 종류(인용 중요도)면 true. 대기가 0건이고
@@ -98,8 +100,10 @@ export type StreamCard<T> = {
   idOf: (item: T) => string;
   /** 카드 이름 한 줄(머리 주석 ④) — 저장 실패 줄이 어느 카드인지 적는다. */
   label: (item: T) => string;
-  /** 카드별 질문(없으면 STREAM_META[stream].question). 한 흐름에 질문이 둘인 경우(인용 신원·중요도). */
+  /** 카드별 질문(없으면 STREAM_META[stream].question). 한 흐름에 질문이 둘인 경우(인용 신원·중요도 · 저자 신원·지금 소속). */
   question?: (item: T) => string;
+  /** 카드별 "판단하면: …" 줄(없으면 STREAM_META[stream].effect) — 질문이 다른 카드는 바뀌는 것도 다르다(저자 지금 소속). */
+  effect?: (item: T) => string;
   /** 질문 옆 작은 꼬리표(선택 카드 표시 등). null이면 없음. */
   tag?: (item: T) => string | null;
   /** 대기 수에 들지 않는 선택 카드인가(없으면 전부 대기). */

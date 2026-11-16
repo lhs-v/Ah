@@ -3,9 +3,10 @@ import { describe, it, expect } from "vitest";
 import { containsPii, parseAuthorVerdict, PII_REASON_DISCARDED } from "@/verify/author/parse";
 
 const initCtx = { mode: "initial" as const, currentS2AuthorId: "s2-cur" };
+const SSI = { name: "SSI", url: "https://ssi.inc/", quote: "Ilya Sutskever is a co-founder of SSI", asOf: "2024-06" };
 const valid = {
   identity: { verdict: "confirmed", s2AuthorId: "s2-cur", reason: "서재 8편 전부 스냅샷에 있다", evidence: ["겹침 8/8"] },
-  canonicalName: "Ilya Sutskever", aliases: ["I. Sutskever"], currentAffiliation: "SSI",
+  canonicalName: "Ilya Sutskever", aliases: ["I. Sutskever"], currentAffiliation: SSI,
   sections: { definition: { text: "OpenAI 공동창업자(출처: 홈페이지)", reason: "첫 프로필" }, usage: "no_change" },
   links: [{ kind: "homepage", url: "https://example.org/ilya", reason: "서재 논문 소속과 대응" }],
 };
@@ -55,11 +56,42 @@ describe("parseAuthorVerdict — initial", () => {
     // reason 자체가 빈 문자열인 것과는 다르다 — 그건 여전히 빈손.
     expect(parseAuthorVerdict(JSON.stringify({ ...valid, identity: { ...valid.identity, reason: "" } }), initCtx)).toBeNull();
   });
-  it("🔴 PII 게이트는 currentAffiliation에도 — 걸리면 null(다음 회차가 다시 제안한다)", () => {
-    const v = parseAuthorVerdict(JSON.stringify({ ...valid, currentAffiliation: "SSI (contact: ilya@example.com)" }), initCtx);
+  it("🔴 PII 게이트는 currentAffiliation에도 — 이름·인용이 걸리면 그 칸만 null(다음 회차가 다시 제안한다)", () => {
+    const v = parseAuthorVerdict(JSON.stringify({ ...valid, currentAffiliation: { ...SSI, quote: "SSI (contact: ilya@example.com)" } }), initCtx);
     expect(v?.currentAffiliation).toBeNull();
     expect(v?.mode === "initial" && v.identity.verdict).toBe("confirmed"); // 판정은 산다
-    expect(parseAuthorVerdict(JSON.stringify(valid), initCtx)?.currentAffiliation).toBe("SSI");
+    expect(parseAuthorVerdict(JSON.stringify(valid), initCtx)?.currentAffiliation).toEqual(SSI);
+  });
+  it("🔴 currentAffiliation = { name, url, quote, asOf } — 이름·인용 trim·공백 고르기 · asOf 셋 꼴(YYYY·YYYY-MM·YYYY-MM-DD)", () => {
+    const p = (ca: unknown) => parseAuthorVerdict(JSON.stringify({ ...valid, currentAffiliation: ca }), initCtx)?.currentAffiliation;
+    expect(p({ name: "  Google   DeepMind ", url: "https://deepmind.google/about/people/", quote: "Research Scientist,\n Google DeepMind", asOf: null }))
+      .toEqual({ name: "Google DeepMind", url: "https://deepmind.google/about/people/", quote: "Research Scientist, Google DeepMind", asOf: null });
+    for (const asOf of ["2023", "2023-04", "2023-04-20"]) expect(p({ ...SSI, asOf })?.asOf).toBe(asOf);
+    // 형식 밖·미래·없는 날의 asOf는 null로(소속은 산다 — 날짜만 모른다)
+    for (const asOf of ["since 2023", "2023/04", "2999", "2023-02-30", 2023]) expect(p({ ...SSI, asOf })).toEqual({ ...SSI, asOf: null });
+    // 대소문자·공백·구두점이 달라도 인용 안의 이름(낱말 경계는 지킨다)
+    expect(p({ ...SSI, name: "Character.AI", quote: "co-founder of character ai" })?.name).toBe("Character.AI");
+    expect(p({ ...SSI, name: "DeepMind", quote: "a researcher at Deep Mind" })?.name).toBe("DeepMind");
+  });
+  it("🔴 url·quote 없음 · http · 사설 주소 · S2 프로필 · 인용에 이름 없음 · 옛 문자열 꼴 → 그 칸만 null(판정은 산다)", () => {
+    const p = (ca: unknown) => parseAuthorVerdict(JSON.stringify({ ...valid, currentAffiliation: ca }), initCtx);
+    for (const bad of [
+      { ...SSI, url: undefined }, { ...SSI, quote: undefined }, { ...SSI, quote: "  " }, { ...SSI, name: "" },
+      { ...SSI, url: "http://ssi.inc/" }, { ...SSI, url: "https://localhost/x" }, { ...SSI, url: "https://192.168.0.2/" },
+      { ...SSI, url: "https://www.semanticscholar.org/author/1" }, { ...SSI, url: "not a url" },
+      { ...SSI, quote: "Ilya Sutskever co-founded a new company" },             // 인용에 기관 이름이 없다
+      { ...SSI, name: "MIT", quote: "the paper was submitted in 2024" },        // 낱말 경계 — "submitted" 안의 "mit"는 이름이 아니다
+      { ...SSI, quote: `SSI ${"x".repeat(1001)}` },                              // 인용 상한
+      "SSI", ["SSI"], 7,
+    ]) {
+      const v = p(bad);
+      expect({ bad, ca: v?.currentAffiliation ?? null }).toEqual({ bad, ca: null });
+      expect(v?.mode === "initial" && v.identity.verdict).toBe("confirmed");
+    }
+  });
+  it("한중일 이름은 글자 이음으로 인용 안을 본다(띄어 쓰지 않거나 조사가 붙는다)", () => {
+    const v = parseAuthorVerdict(JSON.stringify({ ...valid, currentAffiliation: { name: "서울대학교", url: "https://snu.ac.kr/people", quote: "현재 서울대학교에서 연구한다", asOf: null } }), initCtx);
+    expect(v?.currentAffiliation?.name).toBe("서울대학교");
   });
   it("PII 전화 패턴의 4-4-4 충돌 방지: 연속 연도 범위는 통과·실제 전화 표기는 차단", () => {
     expect(containsPii("2010-2015 2016-2020 두 시기의 논문")).toBe(false); // 4-4-4 거짓 양성(리뷰 라운드 1)
@@ -81,10 +113,13 @@ describe("parseAuthorVerdict — refresh", () => {
   });
   it("🔴 PII 게이트는 changes[] 원소에도 — 걸린 원소만 탈락(나머지 변경 요약·소속은 산다)", () => {
     const v = parseAuthorVerdict(JSON.stringify({
-      changes: ["신규 3편", "연락처 ilya@example.com 추가", "인용 +412"], currentAffiliation: "SSI", links: [],
+      changes: ["신규 3편", "연락처 ilya@example.com 추가", "인용 +412"], currentAffiliation: SSI, links: [],
     }), ctx);
     expect(v?.mode === "refresh" && v.changes).toEqual(["신규 3편", "인용 +412"]);
-    expect(v?.currentAffiliation).toBe("SSI");
+    expect(v?.currentAffiliation).toEqual(SSI);
+  });
+  it("refresh도 같은 꼴·같은 규칙 — 인용에 이름이 없으면 null", () => {
+    expect(parseAuthorVerdict(JSON.stringify({ changes: [], currentAffiliation: { ...SSI, quote: "a new lab" } }), ctx)?.currentAffiliation).toBeNull();
   });
   it("JSON 없음은 빈손", () => { expect(parseAuthorVerdict("", ctx)).toBeNull(); });
 });

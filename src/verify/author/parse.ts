@@ -13,11 +13,17 @@
  *   • changes[] 원소 → 그 원소만 탈락 · currentAffiliation → null(다음 회차가 다시 제안한다)
  * evidence[]는 게이트 밖이다 — 겹침 근거(논문 제목·k/N)라 사람 연락처가 들어올 자리가 아니고, 화면에
  * 직접 뜨지 않고 원장 evidence JSON에만 남는다.
+ *
+ * currentAffiliation(2026-11-16 — 저자 스펙 §16)은 문자열이 아니라 { name, url, quote, asOf } | null이다(initial·refresh 공통). 규칙은
+ * affiliation-source.ts toAffiliationProposal 한 벌(인박스 "출처 넣기" API와 같다): url은 https 공개 주소이고 S2 프로필이 아니다 · quote에 기관
+ * 이름이 들어 있다(대소문자·공백·구두점 무시) · 이름 ≤ 200자·인용 ≤ 1000자 · asOf는 YYYY-MM-DD·YYYY-MM·YYYY(미래·형식 밖은 null로 — 소속은
+ * 산다). 어긋나면 **그 칸만** null(판정·절은 산다 — 옛 문자열 꼴도 null). 이름·인용이 PII에 걸려도 그 칸만 null.
  */
 import { AUTHOR_LINK_KINDS, type AuthorLink } from "@/db/schema";
 import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { SectionProposals } from "@/classify/section-write";
 import { extractJson, parseLinks, toEnrichSection } from "@/notes/types";
+import { toAffiliationProposal, type AffiliationProposal } from "./affiliation-source";
 
 export const AUTHOR_IDENTITY_VERDICTS = ["confirmed", "mismatch", "ambiguous"] as const;
 export type AuthorIdentityVerdictKind = (typeof AUTHOR_IDENTITY_VERDICTS)[number];
@@ -34,8 +40,8 @@ export type AuthorSectionProposals = SectionProposals;
 
 export type AuthorVerdict =
   | { mode: "initial"; identity: AuthorIdentityVerdict; canonicalName: string | null; aliases: string[];
-      currentAffiliation: string | null; sections: AuthorSectionProposals; links: AuthorLink[] | null }
-  | { mode: "refresh"; sections: AuthorSectionProposals; changes: string[]; currentAffiliation: string | null; links: AuthorLink[] | null };
+      currentAffiliation: AffiliationProposal | null; sections: AuthorSectionProposals; links: AuthorLink[] | null }
+  | { mode: "refresh"; sections: AuthorSectionProposals; changes: string[]; currentAffiliation: AffiliationProposal | null; links: AuthorLink[] | null };
 
 export type ParseAuthorVerdictCtx = { mode: AuthorVerdict["mode"]; currentS2AuthorId: string | null };
 
@@ -59,10 +65,14 @@ export function containsPii(text: string): boolean {
 /** identity.reason이 PII에 걸렸을 때 그 자리에 남기는 문구(verdict는 그대로 산다 — 머리주석). */
 export const PII_REASON_DISCARDED = "개인정보 패턴으로 사유 폐기";
 
-/** PII에 걸리면 버리는 단일 문자열용 — null 착지(currentAffiliation 등). */
-const piiSafe = (v: string | null): string | null => (v != null && containsPii(v) ? null : v);
-
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
+
+/** 현 소속 칸(머리주석) — 객체가 아니거나 규칙 밖·PII면 null. */
+function affiliationOf(v: unknown): AffiliationProposal | null {
+  if (v == null || typeof v !== "object" || Array.isArray(v)) return null;
+  const p = toAffiliationProposal(v as Record<string, unknown>);
+  return p == null || containsPii(p.name) || containsPii(p.quote) ? null : p;
+}
 const strArr = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim()) : [];
 
@@ -92,7 +102,7 @@ export function parseAuthorVerdict(raw: string, ctx: ParseAuthorVerdictCtx): Aut
   if (typeof j !== "object" || j === null || Array.isArray(j)) return null;
   const sections = sectionsOf(j.sections);
   const links = parseLinks(j.links, AUTHOR_LINK_KINDS);
-  const currentAffiliation = piiSafe(str(j.currentAffiliation));
+  const currentAffiliation = affiliationOf(j.currentAffiliation);
 
   if (ctx.mode === "refresh") {
     // changes[]는 원장 reason 접두·러너 로그로 그대로 나간다 — 걸린 원소만 뺀다(나머지 변경 요약은 산다).

@@ -3,6 +3,8 @@
  * 서재 논문 표 · authors 행 · 스냅샷 표 2 · 결정론 겹침(local-evidence) · 이상 신호 · 현재 절 2종(잠긴 절은
  * 맥락만·출력 제외 — prompts.ts 잠금 문법 재사용) · refresh면 diffAuthorSnapshots 문단 + 서재 신규 논문.
  * 절 질문 표는 ENRICH_SECTION_LABELS.author(단일 원천). 출력 스키마는 mode별(refresh에 identity 없음 — §4.3).
+ * 현 소속(2026-11-16 — 저자 스펙 §16): 답의 currentAffiliation은 { name, url, quote, asOf } | null이고(그 소속을 직접 적은 페이지 · 그 페이지의
+ * 문장 그대로 · 그 페이지가 밝힌 날짜), 재료의 "현 소속" 줄은 지금 값과 그 출처(관찰 근거 — 없으면 "출처 없음 — 다시 확인할 값")를 싣는다.
  */
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { AUTHOR_LINK_KINDS, authors, entityRevisions, paperAuthors, papers, type AuthorPaperSnap } from "@/db/schema";
@@ -11,14 +13,30 @@ import type { Db } from "@/db/client";
 import { loadEntitySections } from "@/classify/entity-description";
 import { ENRICH_SECTION_LABELS } from "@/notes/prompts";
 import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
+import { CURRENT_AFFILIATION_SOURCES, loadAuthorObservations, observationAffiliationSource } from "@/institutions/relations";
 import { computeOverlap } from "./local-evidence";
 import type { AuthorTarget } from "./select";
 import { yearStr } from "@/lib/year";
 import { fmtYmd } from "@/app/format-time";
 
 /** 저자 프로필 프롬프트 버전 — entity_revisions.passDVersion에 실린다("그 절을 만든 프롬프트 버전" — §3.3).
- *  상향은 자동 재큐잉을 만들지 않는다(결정 5 — 다음 refresh 프롬프트에만 반영). */
-export const AUTHOR_PROFILE_VERSION = "ap1";
+ *  상향은 자동 재큐잉을 만들지 않는다(결정 5 — 다음 refresh 프롬프트에만 반영).
+ *  ap2(2026-11-16): currentAffiliation이 이름 한 줄에서 { name, url, quote, asOf } | null로 — 그 소속을 적은 페이지·문장·날짜를 받고
+ *  적기 전에 그 페이지에서 문장을 확인한다(저자 스펙 §16). 출처 없이 적힌 옛 값(ap1 회차) 94건은 scripts/request-affiliation-reverify.ts가
+ *  갱신 요청으로 다시 묻는다(재큐잉은 버전 상향이 아니라 그 스크립트의 일). */
+export const AUTHOR_PROFILE_VERSION = "ap2";
+
+/** 재료 "현 소속" 줄 — 캐시 값과 그 값을 세운 관찰의 출처(현 소속 출처 관찰 중 최신 = 캐시가 고른 것 · 같은 정렬). */
+async function currentAffiliationLine(db: Db, authorId: string, cached: string | null): Promise<string> {
+  if (cached == null) return "- 현 소속: (없음)";
+  const standing = (await loadAuthorObservations(db, [authorId]))
+    .filter((o) => (CURRENT_AFFILIATION_SOURCES as readonly string[]).includes(o.source));
+  const cur = standing.at(-1); // valid_from 오름(모름 먼저) → 적은 순 — 끝이 캐시가 고른 관찰
+  const src = cur ? observationAffiliationSource(cur.evidence) : null;
+  if (src) return `- 현 소속: ${cached} — 출처 ${src.url} 「${src.quote}」${src.asOf ? ` (${src.asOf} 기준)` : ""}`;
+  if (cur?.source === "user") return `- 현 소속: ${cached} — 사람이 정한 값(출처 칸 없음)`;
+  return `- 현 소속: ${cached} — **출처 없음**(예전 검증이 근거 없이 적은 값 — 그 소속을 적은 페이지를 찾아 다시 확인하라. 못 찾으면 null)`;
+}
 
 const LINK_KIND_LABEL: Record<(typeof AUTHOR_LINK_KINDS)[number], string> = {
   homepage: "개인 홈페이지", scholar: "Google Scholar", github: "GitHub", affiliation: "소속 기관 페이지",
@@ -65,7 +83,7 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
     `- S2 author id: ${row.s2AuthorId ?? "(없음)"}${row.s2IdAliases.length > 0 ? ` · 옛 id: ${row.s2IdAliases.join(", ")}` : ""}`,
     `- S2 지표: h-index ${row.hIndex ?? "?"} · 논문 ${row.paperCount ?? "?"} · 인용 ${row.citationCount ?? "?"}`,
     `- S2 프로필 소속(저자가 S2에 적은 값 · 날짜 없음 — 논문 당시·현재 소속의 근거가 아님): ${row.s2Affiliations.length > 0 ? row.s2Affiliations.join(", ") : "(없음)"} · S2 홈페이지: ${row.s2Homepage ?? "(없음)"}`,
-    `- 현 소속(LLM 확인): ${row.currentAffiliation ?? "(없음)"}`,
+    await currentAffiliationLine(db, target.authorId, row.currentAffiliation),
   ].join("\n");
 
   // ③ 스냅샷 표 2 + ④ 겹침.
@@ -123,9 +141,10 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
 
   const kindVocab = AUTHOR_LINK_KINDS.join("|");
   const sectionSchema = openKeys.map((k) => `"${k}": {"text": string, "reason": string} | "no_change"`).join(", ");
+  const affiliationSchema = `"currentAffiliation": {"name": "기관 이름(그 페이지 표기 그대로)", "url": "https://… 그 소속을 직접 적은 페이지", "quote": "그 페이지의 문장·구절 글자 그대로(그 사람이 그 기관에 있다는 말 — 기관 이름만은 안 됨)", "asOf": "YYYY-MM-DD|YYYY-MM|YYYY 또는 null"} 또는 null`;
   const schema = target.mode === "initial"
-    ? `{"identity": {"verdict": "confirmed|mismatch|ambiguous", "s2AuthorId": "mismatch일 때 진짜 인물의 S2 author id 또는 null", "reason": "판정 근거 한 문장", "evidence": ["근거 항목"]}, "canonicalName": "정식 표기 또는 null", "aliases": ["표기 변형"], "currentAffiliation": "현 소속 또는 null", "sections": {${sectionSchema}}, "links": [{"kind": "${kindVocab}", "url": "https://…", "reason": "서재 논문 제목/소속과 어떻게 대응하는가"}]}`
-    : `{"sections": {${sectionSchema}}, "changes": [string], "currentAffiliation": "현 소속 또는 null", "links": [{"kind": "${kindVocab}", "url": "https://…", "reason": "서재 논문 제목/소속과 어떻게 대응하는가"}]}`;
+    ? `{"identity": {"verdict": "confirmed|mismatch|ambiguous", "s2AuthorId": "mismatch일 때 진짜 인물의 S2 author id 또는 null", "reason": "판정 근거 한 문장", "evidence": ["근거 항목"]}, "canonicalName": "정식 표기 또는 null", "aliases": ["표기 변형"], ${affiliationSchema}, "sections": {${sectionSchema}}, "links": [{"kind": "${kindVocab}", "url": "https://…", "reason": "서재 논문 제목/소속과 어떻게 대응하는가"}]}`
+    : `{"sections": {${sectionSchema}}, "changes": [string], ${affiliationSchema}, "links": [{"kind": "${kindVocab}", "url": "https://…", "reason": "서재 논문 제목/소속과 어떻게 대응하는가"}]}`;
 
   return [
     `너는 개인 논문 서재의 저자 페이지를 관리한다. 아래 저자의 ${target.mode === "initial" ? "S2 정체성을 검증하고 첫 프로필·링크를 작성" : "프로필을 갱신"}하라. 웹 검색(WebSearch)을 쓸 수 있다. JSON으로만 출력(설명·서문 금지).`,
@@ -134,12 +153,16 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
       "- 범위는 **공개 학술 프로필 범위**(소속·직위·연구 분야·경력·수상)만이다. 금지 목록: 연락처·가족·건강·주소·나이·사생활 — 절 본문에 넣으면 그 절은 버려진다.",
       "- 문장마다 출처 유형을 괄호로 표기하라(홈페이지/소속 페이지/S2/서재 논문). 근거 없는 서술은 쓰지 마라.",
       `- links 규율: kind는 ${AUTHOR_LINK_KINDS.map((k) => `${k}(${LINK_KIND_LABEL[k]})`).join("·")} 중에서만. 실제로 확인한 URL만 담고 기억·관례로 URL을 만들지 마라(추측 URL 금지). 각 항목의 reason에 "서재 논문 제목/소속과 어떻게 대응하는가"를 한국어 한 줄로 필수 기재 — reason 없는 항목은 버려진다. S2 프로필 링크는 넣지 마라(id에서 조립한다).`,
+      "- currentAffiliation(지금 소속)은 **그 소속을 직접 적은 페이지**를 찾았을 때만 쓴다 — 본인·연구실 홈페이지, 기관의 사람 소개 페이지, 최근 논문의 첫 쪽(HTML 판 — PDF는 확인할 수 없다), 기관·본인의 공식 발표. S2 프로필·기억·추측은 출처가 아니다. 로그인해야 보이는 페이지(LinkedIn 등)도 확인할 수 없다. 찾지 못하면 null — 출처 없는 값은 적히지 않는다.",
+      "- currentAffiliation.url은 그 페이지 주소(https), quote는 그 페이지에 적힌 문장·구절을 **글자 그대로** 옮긴 것이다(기관 이름과 함께 그 사람이 거기 있다는 말이 있어야 한다 — 예: 「Research Scientist at Google DeepMind」. 기관 이름만 옮기지 말고, 고쳐 쓰거나 요약·번역하지 마라). 적기 전에 그 페이지를 받아 quote가 실제로 있는지 확인하고, 없으면 적지 않는다.",
+      "- currentAffiliation.asOf는 그 페이지가 그 소속에 대해 밝힌 날짜(예: \"since 2023\" → 2023)나 페이지 자체의 날짜(게시·갱신일)가 보이면 YYYY-MM-DD·YYYY-MM·YYYY로, 보이지 않으면 null(추측 금지).",
       "- 한국어 문장으로 쓰되 영어 고유명사(이름·기관·논문 제목)는 보존하라.",
       ...(target.mode === "initial" ? [
         "- identity: 서재 논문·S2 프로필 논문 목록·겹침 k/N·소속을 대조하라. 같은 사람이면 confirmed. 다른 사람이면 mismatch이고 진짜 인물의 S2 author id를 웹에서 확인해 s2AuthorId에 적어라(못 찾으면 null). 확신이 없으면 ambiguous — 오판보다 보류가 낫다.",
         "- canonicalName은 정식 전체 표기(이니셜 축약·인코딩 잔재 정정). 성(姓)이 현 표시명과 다르면 채택되지 않는다.",
       ] : [
         "- changes에는 마지막 갱신 이후 달라진 사실을 한국어 한 줄씩 담아라(없으면 빈 배열). 절은 바꿀 것이 있는 절만 새 본문을 쓰고 나머지는 \"no_change\"다.",
+        "- currentAffiliation은 바뀌지 않았어도 출처와 함께 다시 적어라. null은 \"출처 있는 지금 소속을 찾지 못했다\"로 읽힌다(출처 없이 적혀 있던 값은 거두어진다).",
       ]),
       ...(lockedKeys.length > 0 ? [`- 잠긴 절(${lockedKeys.join(", ")})은 출력에 넣지 마라 — 넣어도 버려진다.`] : []),
     ].join("\n"),

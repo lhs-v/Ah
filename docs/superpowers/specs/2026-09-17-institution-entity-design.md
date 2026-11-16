@@ -304,7 +304,7 @@ S2 프로필 문자열은 링크 원천이 아니다. 씨앗(`applySeedAliases`)
   카드·목록 카드·팔레트 "기관 · 계열 전체 N편 · 직접 M편"·기관 페이지 머리)에서 계열 전체가 첫 수, 직접이 둘째 수다. 잎은 그대로다.
   기관 페이지에는 산하 기관 표와 논문 목록 범위 전환(계열 전체 | 직접 — `?scope=direct`)이 선다. 궤적·저자 표·프로필 스냅샷은 그 기관
   자신의 값이다(머리에 "직접"). 한 줄 표시(display.ts)·논문 허브 칩의 "같은 기관" 판정·스포트라이트·사람 보기·이동 그래프 접기가 같은 맨 위를 쓴다.
-- **이동**(`src/institutions/movement.ts`): 칸 열을 세우는 곳은 하나다(`buildAuthorColumns` — 날짜 있는 칸 목록을 받는다. 날짜 붙은 저자
+- **이동**(`src/institutions/movement.ts` — 11-16 밤부터 규칙은 자리 한 벌 positions.ts, §16.6): 칸 열을 세우는 곳은 하나다(`buildAuthorColumns` — 날짜 있는 칸 목록을 받는다. 날짜 붙은 저자
   관측 같은 원천이 늘면 같은 목록에 보탠다). 순서 = 발행일 전체 → 제목 → 논문 id(전엔 연도 → 제목이라 같은 해 안에서 제목순이 시간을
   이겼다 — 실DB에서 출발이 도착보다 늦은 이동 15건, Amanda Askell "Anthropic → OpenAI 2022"). 이동마다 출발·도착 발행일을 싣는다.
   옵션 = 접기 none|family(칸을 맨 위로 바꾼 뒤 인접 쌍) · 꼬리(현재 소속) 포함 여부. 사람 수 = 쌍마다 **서로 다른 저자**(`moversByPair` —
@@ -357,9 +357,9 @@ S2 프로필 문자열은 링크 원천이 아니다. 씨앗(`applySeedAliases`)
 | `kind` | 저자 `affiliated_with` · 기관 `part_of`·`merged_into`(주어마다 서 있는 관계 하나 — 캐시가 있다) · `renamed_to`·`spun_out_of`(기록만) |
 | `object_institution_id` / `object_raw` | 기관 관계는 기관 id(FK cascade) · 저자 관찰은 **적힌 표기 그대로**(접은 기관 id를 적지 않는다 — 표기 → 기관은 별칭 원장 하나의 결정) |
 | `valid_from`·`valid_to` | 날짜(모르면 null) · valid_to null = 아직 서 있다 |
-| `source` | 저자: `paper_version`(v2 이후 판에만 적힌 이름)·`now_at`(첫 쪽 각주)·`author_verify`(저자 검증기)·`user`(사람 되돌리기) · 기관: `seed`·`llm`·`user` |
+| `source` | 저자: `paper_version`(v2 이후 판에만 적힌 이름)·`now_at`(첫 쪽 각주)·`author_verify`(저자 검증기)·`user`(사람 — 되돌리기 · 인박스 "출처 넣기") · 기관: `seed`·`llm`·`user` |
 | `paper_id`·`paper_version` | 논문 출처 관찰(paper_version·now_at)만 — 논문이 지워지면 함께 간다 · 판 "v9"(스탬프 없는 쪽이면 null) |
-| `evidence` | 인쇄 원문 조각·URL·사유·묶음 id·원장 행 id · 뒤 판 관찰은 `samePage`(그 뒤 판 첫 쪽에 그 저자로 적힌 논문 당시 이름 전부 — 첫 항목 = 그 쪽의 주 소속, §16.5) |
+| `evidence` | 인쇄 원문 조각·URL·사유·묶음 id·원장 행 id · 뒤 판 관찰은 `samePage`(그 뒤 판 첫 쪽에 그 저자로 적힌 논문 당시 이름 전부 — 첫 항목 = 그 쪽의 주 소속, §16.5) · 현 소속 관찰(author_verify·user)의 출처 `{ url, quote, asOf, fetchedAt }`(그 소속을 적은 페이지 · 그 페이지의 문장 그대로 · 그 페이지가 밝힌 날짜 · 받아서 문장을 확인한 시각 — url·quote가 있어야 출처가 있는 관찰, `observationAffiliationSource` · 저자 스펙 §16) |
 | `superseded_by` | 대신한 행(틀린 기록의 정정) · 자기 id = 대체 없이 철회(사람이 되돌린 관찰) · null = 서 있는 기록 |
 제약: 주어·종류·목적어·출처 조합 CHECK · 논문 출처 관찰만 paper_id(paper_version은 판 필수) · valid_to ≥ valid_from · 같은 관찰은 한 번(서 있는
 행끼리 유일 — superseded_by까지 키, NULLS NOT DISTINCT). 끝난 사실은 valid_to로 닫고(prior end), 틀린 기록은 대체한다(prior supersede — 기본).
@@ -391,12 +391,16 @@ author_verify|user 관찰 중 최신(valid_from → 적은 순) · `institutions
 - 요약 칸(summary.ts): v1로 읽음·v1 첫 쪽 받음·최신판 읽기 재사용·이후 소속 관찰·지금 소속 관찰·v1 실패·v1 포기·v1 받기 미룸.
 
 ### 16.3 쓰는 길 — 전부 relations.ts를 지난다
-- 저자 검증기 apply(initial confirmed·refresh): 현 소속을 칸에 쓰지 않고 관찰을 적는다(author_verify · valid_from = 검증한 날 · 근거 = 그 원장 행
-  id·사유·생존 링크). 캐시는 모듈이 맞추고 원장 after는 맞춘 값을 싣는다.
-  (→ 2026-11-16 사용자 승인: 이 관찰의 근거는 정체성 사유이지 소속의 출처가 아니다 — 11-16 실DB 서 있는 author_verify 90건 중 관찰 근거에 소속 이름과
+- 저자 검증기 apply(initial confirmed·refresh): 현 소속을 칸에 쓰지 않고 관찰을 적는다. 캐시는 모듈이 맞추고 원장 after는 맞춘 값을 싣는다.
+  (→ 2026-11-16 사용자 승인: 옛 관찰의 근거는 정체성 사유이지 소속의 출처가 아니었다 — 11-16 실DB 서 있는 author_verify 90건 중 관찰 근거에 소속 이름과
   URL이 함께 있는 것 5, 원문 인용 0. 그래서 근거가 저자 검증뿐인 사실은 "이후 소속" 화면(`src/institutions/afterwards.ts`)의 한눈 줄·머리 꼬리와 기관
-  페이지 "오기 전" 행·들어온 사람에 서지 않고, 논문 페이지 펼친 칸에만 "저자 확인만 · 줄에 세지 않음"으로 선다. 소속 출처를 검증기 답에 칸으로
-  받는 일은 제안 단계 — 프롬프트 무변.)
+  페이지 "오기 전" 행·들어온 사람에 서지 않고, 논문 페이지 펼친 칸에만 "저자 확인만 · 줄에 세지 않음"으로 선다.)
+  (→ 같은 날 사용자 승인 "추천대로 해줘" — 저자 스펙 §16: 소속 출처를 검증기 답의 칸으로 받는다. 답의 소속은 `{ name, url, quote, asOf }`(프롬프트 ap2)이고
+  apply는 그 페이지를 받아 문장을 확인한 **뒤에만** `settleCurrentAffiliation`으로 적는다 — author_verify · valid_from = asOf(모자란 자리 01) 또는 검증한 날 ·
+  근거 `{ url, quote, asOf, fetchedAt, revisionId, mode, match }`. 그때 출처 없는 옛 author_verify 관찰은 거두어 새 관찰로 대체하고, 확인하지 못한
+  회차는 새 값을 적지 않고 출처 없는 옛 값만 거둔다(자기 id 철회 — 캐시가 비거나 사람·출처 있는 값으로 내려간다). 확인 못 한 소속은 인박스 저자 흐름의
+  "지금 소속" 카드로 온다(사람이 출처를 넣으면 같은 확인 뒤 user 관찰). 옛 출처 없는 관찰 94건은 `scripts/request-affiliation-reverify.ts`가 갱신 요청으로
+  다시 묻는다. "이후 소속" 화면이 출처 있는 author_verify 관찰을 한눈 줄에 세울지는 그 화면의 다음 손이다 — 읽기는 `observationAffiliationSource`.)
 - 사람의 정체성 되돌리기(`POST /api/authors/[id]/identity-revert`): `revertAuthorAffiliation` — 그 원장 행이 세운 관찰을 철회하고 before 값을
   user 관찰로 세운다(값이 없으면 자기 id 철회). 배선은 API 쪽 파일의 다음 손이다(그때까지 그 API는 칸에 직접 쓴다).
 - 새 기관: 기관 승격 apply는 `createInstitution`(행 + part_of·merged_into 관계, source llm · 근거 = 묶음 id·표기·사유). 별칭 재지정 API의 새
@@ -433,3 +437,52 @@ arXiv·LLM을 부르지 않는다).
   잡이 채운다).
 - 11-16 실DB 셈만(쓰기 0 — v1 바꿔 끼우기가 끝난 뒤: 읽기 418편 v1 · 스탬프 없음 3): 뒤 판 관찰 181(58편) — 채움 181(함께 적힘 54 · 주 소속 127,
   그 판에 새 기관이 앞에 적혔다) · 건너뜀 0. 데몬을 새 코드로 다시 띄우면 그 뒤의 관찰은 잡이 바로 채운다(이 스크립트는 옛 코드가 적은 관찰의 몫).
+
+### 16.6 자리 한 벌 — "사람 · 기관 · 때"의 단위(`src/institutions/positions.ts`, 2026-11-16 밤 · UX 감사 방향 A의 데이터 층)
+감사(`reports/institutions/2026-11-16-ux-audit/audit.md` §3·§4 — 사용자가 방향 A "자리 줄"을 골랐다): 같은 사실(Kingma의 Adam 뒤 자리)을 소비처
+여덟이 저마다 세워 화면마다 열두 모양이었고, 확인한 날이 사건의 날처럼 쓰였고(해마다 2026년 칸 무리 31), 2020년 Google Brain 논문에 지금 이름이
+붙었다. 원칙(§15와 같다): "사람 · 기관 · 때"는 positions.ts 한 곳이 세우고 소비처는 고르기만 한다. 화면 손질은 이 단위가 아니다(시안 승인 뒤).
+- **칸**(§15.6 칸 원천 셋 — movement.ts에 있던 칸 빌더를 positions.ts로 옮겼다. 빌더는 한 벌이고 movement.ts가 같은 이름을 다시 내보낸다):
+  논문 칸 = v1 첫 쪽(주 소속 `affiliations[0]` · 둘째부터는 **같은 쪽에 함께 적힌 기관** — 전엔 버렸다) · 날짜 = 논문 날짜(`paperDateFromMeta` — v1 읽기면
+  그 판 날짜, 아니면 발행일 · 전엔 발행일만, 11-16 실DB에서 갈리는 논문 12편) · 개정판 칸(samePage 첫 이름) · 각주 칸 · 확인 칸(현 소속 캐시 —
+  그 값을 적은 최신 author_verify|user 관찰, 근거 = 출처·관찰 id·사유·링크·소속 출처 url·quote·asOf). 확인은 저자마다 최신 하나다(값이 다른 옛 확인은
+  사실이 아니다 — 전 "이후 소속"은 관찰을 전부 읽었다). 근거 samePage가 없는 옛 뒤 판 관찰은 칸이 아니다(§15.6과 같다 · 실DB 0건).
+  칸마다 **그때 이름**(`thenId` — `thenInstitution`): 별칭 원장이 가리킨 기관 행에서 흡수 사슬을 따라가되, **날짜 있는 흡수**(merged_into
+  valid_from — 지금은 씨앗 Google Brain → Google DeepMind 2023-04-20 하나)가 칸 날짜보다 뒤면 거기서 멈춘다. 날짜 없는 흡수(같은 이름 중복 합치기
+  31행 · 같은 팀 다른 표기)는 같은 기관의 다른 행이라 늘 푼다. instId·ownId는 전처럼 지금 기관(흡수 해소)이다.
+- **자리**(run): 칸 열에서 같은 기관이 이어진 토막(`segmentCells` — movement.ts `movesWithRuns`가 같은 함수로 이동을 가른다). 단계 둘:
+  institution(지금 그 기관 — 산하 기관 페이지의 단위) · family(계열 맨 위 — 사람 단위 화면의 단위). 담는 것: names(그때 이름 토막 — now = 흡수처·흡수
+  날짜) · firstSeen·lastSeen(날짜 + 근거 종류 paper·version·footnote·check — 화면 말 논문·개정판·각주·확인) · coListedWith(같은 쪽에 그 저자로 함께
+  적힌 다른 기관 — 옮김이 아니다) · evidence(논문 id·판·인쇄 조각·적힌 이름·확인 근거) · asOfOnly(칸이 전부 확인 — 시작 날짜가 없다) ·
+  ambiguousPerson(검증기 판정 ambiguous ∨ 흔한 이름 합침 위험 = 검증 전 ∧ (서재에 같은 이름의 저자 행이 둘 이상 ∨ S2 id 없이 이름으로만 이어진 행)).
+- **옮김**(transition): 이웃한 두 자리. 사이 = 출발의 lastSeen과 도착의 firstSeen(옮긴 날은 모른다). **해 = 도착 자리의 첫 칸이 인쇄 근거면 그
+  해, 확인이면 null(해 모름)**(`transitionYear` — movement.ts `InstitutionMove.year`도 이것이다. 출처가 있는 확인도 as-of라 같다) · asOfOnly = 도착
+  자리를 확인으로만 안다("확인으로만") · sameFamily(institution 단계에만 생긴다 — 사람 단위 화면은 family 단계를 읽어 같은 계열 옮김·자기 이동이
+  없고, 산하 기관 페이지는 institution 단계를 읽는다) · coListed(`coListedBetween`).
+- **사람 수**(`peopleAt` — 단계의 열쇠마다 서로 다른 저자): 논문에 적힘(인쇄 근거 — 주 소속·함께 적힘·개정판·각주, 확인뿐인 자리 제외) · 온 · 간(그
+  단계 옮김) · 지금 확인(마지막 자리에 확인 칸 — 확인 뒤에 다른 기관 논문이 나왔으면 아니다 · 그 확인의 날짜).
+- **논문 도우미**(`laterPositionsAt` · 로더 `loadPaperPositions`): 그 논문 저자마다 이 논문의 자리(atPaper)와 논문 날짜 뒤 다른 계열의 자리·함께 적힘
+  (근거는 그 논문 뒤 것만). 다른 논문의 첫 쪽도 근거다 — 전 "이후 소속"은 관찰 표만 읽어 Kaiser 2021 첫 쪽·Kingma 2020 Google Brain을 보지 못했다
+  (감사 §3-2). 따지지 않는 논문·같은 계열·첫 쪽 같은 이름(비교 키)·판정 ambiguous는 §16 "이후 소속" 규칙 그대로. 저자 검증뿐인 자리(verifiedOnly)는
+  한눈 자리에 서지 않는다(11-16 결정 — 사람 확인 user는 선다 · 출처 있는 저자 검증을 세울지는 화면의 다음 손 — 근거 칸은 이미 싣는다).
+- **기관 도우미**(`institutionBeforeOf` · 로더 `loadInstitutionBefore`): 저자가 그 뒤 이 기관(범위 — 산하를 둔 기관의 계열 전체 | 그 기관)에 자리·
+  함께 적힘이 있는데 첫 쪽엔 그 계열이 없는 논문. 기본은 한눈 자리(논문 근거)이고, 저자 검증뿐인 자리는 사람마다 한 줄(그 전 서재 논문을 품는다 —
+  한 확인이 여러 행을 세우지 않게).
+- **소비처(옮김)**: movement.ts 이동(토막·해·함께 적힘을 positions에서 · `InstitutionMove.asOfOnly`) — 그래서 기관 페이지 유입·유출·기관 프로필
+  프롬프트·/institutions 그래프·사람 보기 선도 같은 규칙 · afterwards.ts(뒤 기록 줄·오기 전 — 사실 = 뒤 자리의 근거 하나, 근거 종류 `first_page` ·
+  기관은 그때 이름 · 펼친 칸 "Google Brain(2023년 4월부터 Google DeepMind)" — 날짜 없는 "지금"은 쓰지 않는다 · 저자 검증뿐인 사람 줄 `verifiedOnly`) ·
+  entity-map/moves.ts(오간 사람 — family 단계 옮김 · 해마다 = 옮김의 해, 해 모름은 끝 칸 `none:` · 사이 해도 인쇄 근거만 · `MoveEnd.thenId` ·
+  `MoveEntry.year/asOfOnly` · `MoveGroup.unknownYear`) · 스포트라이트 author_move(자리 책 · 확인 칸 없음). 화면 손질은 말 셋뿐이다: 사람 보기 해
+  모름 칸 이름 "해 모름 · 확인으로만" · 머리 곁말 · 사람 줄의 그때 이름.
+- **옮기지 않은 소비처**(다음 손 — 자리 줄 시안 승인 뒤 화면과 함께): 기관 페이지 ⑦ 서재 저자 표(author-counts.ts — 직접 링크 논문의 affiliations
+  접기 · "→ 현재 X"는 캐시 문자열) · 저자 페이지 머리(최신 논문 첫 쪽·S2·LLM 값 나란히)와 서재 논문 행(그 논문 첫 소속) · 사람 보기 저자 렌즈 무리
+  (hullGroup — 현 소속 캐시) · load.ts 이동 선의 근거 논문(첫 소속 맵을 따로 만든다) · 논문 허브 기관 칩(논문 단위 — 사람·때가 없다) · LLM 산문
+  (entity_sections — 생성 때의 셈) · 기관 스냅샷(편수·저자 수).
+- 11-16 실DB(읽기 전용 연결 — default_transaction_read_only on, 바꾸기 전·뒤 같은 셈): 오간 사람 옮김 93 — 해 모름 칸 0 → 24(전부 확인으로만) ·
+  해마다 2026년 무리 31 → 9(해 모름 22무리 · 24명) · 사람 단위 자기 이동 0 · 유입·유출 OpenAI 6/13 그대로. Kingma = [University of Amsterdam
+  2014-12-22 논문 ~ 2017-01-30 개정판 · OpenAI 함께 적힘 2017-01-30] → [Google Brain(2023-04-20부터 Google DeepMind) · 계열 Google · 2020-11-26 논문] ·
+  옮김 해 2020. OpenAI 사람 넷(계열) = 논문에 적힘 103(저자 표 98 + 개정판 첫 쪽에만 적힌 5 — Kingma 함께 적힘 · 2021-07-14 판 4명 · 빠진 사람 0) ·
+  온 6(확인으로만 2 — Shazeer·Lee) · 간 13 · 지금 확인 11(2026-09-20~10-05). OpenAI 오기 전(논문 근거) 1편 → 4편(Adam · Attention · GNMT ·
+  Megatron-LM) · 저자 검증뿐 2명(Lee 3편 · Shazeer 7편 — 한 사람 한 줄). Adam 줄 "OpenAI · 2017년 1월 Kingma, …함께 · v9 첫 쪽" → "OpenAI 외 1곳 ·
+  2017~2020년 Kingma 소속 · v9 첫 쪽, 다른 논문 첫 쪽". 그때 이름이 지금과 다른 자리 토막 24(전부 Google Brain). 동명이인 위험 표지 230/2,623
+  (판정 ambiguous 1).

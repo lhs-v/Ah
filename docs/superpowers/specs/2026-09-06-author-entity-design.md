@@ -103,12 +103,13 @@ auto 2버킷은 항상 `[]`(저자엔 어휘 일치·거절 명부가 없다 —
 규율: **공개 학술 프로필 범위**(소속·직위·연구 분야·경력·수상)만 · 금지 목록(연락처·가족·건강·주소·나이·사생활) · 추측 URL 금지 · 문장마다 출처 유형(홈페이지/소속 페이지/S2/서재 논문) 표기 · links 각 reason에 "서재 논문 제목/소속과 어떻게 대응하는가" 필수 · 한국어 문장 + 영어 고유명사 보존.
 
 출력 스키마:
-- initial: `{ identity: { verdict: 'confirmed'|'mismatch'|'ambiguous', s2AuthorId: string|null, reason, evidence: string[] }, canonicalName: string|null, aliases: string[], currentAffiliation: string|null, sections: { definition: {text, reason}|'no_change'|null, usage: 동형 }, links: [{kind, url, reason}] }`
+- initial: `{ identity: { verdict: 'confirmed'|'mismatch'|'ambiguous', s2AuthorId: string|null, reason, evidence: string[] }, canonicalName: string|null, aliases: string[], currentAffiliation: {name, url, quote, asOf}|null, sections: { definition: {text, reason}|'no_change'|null, usage: 동형 }, links: [{kind, url, reason}] }`
 - refresh: `{ sections, changes: string[], currentAffiliation, links }` — **identity 블록 없음**(정체성 판정은 initial·재검증 경로에서만 — 되돌린 튜플을 갱신 회차가 다시 덮는 경로를 원천 봉쇄).
+- currentAffiliation은 2026-11-16부터 문자열이 아니라 `{ name, url, quote, asOf } | null`이다(프롬프트 ap2 — §16). 재료의 현 소속 줄도 지금 값과 그 출처(없으면 "출처 없음 — 다시 확인할 값")를 싣는다.
 
 ### 4.4 parse(raw) — 던지지 않는 빈손
 
-팩토리 클로저 ctx `{ mode }`(benchmark/factory.ts ctx 관례). extractJson 실패 · `identity.verdict` 화이트리스트 밖 · reason 빈 문자열 → null. `mismatch`인데 후보 id === 현 id면 모순 → null. sections는 `toPassDSection` 재사용(없어도 됨 — 정체성만으로 인입 성립). links는 `parseLinks(v, AUTHOR_LINK_KINDS)`(`types.ts:248-262` `parseBenchmarkLinks`를 kind 집합 인자화 — 벤치마크 호출은 래퍼로 바이트 동일). **PII 게이트**: 이메일·전화 패턴이 절 본문에 있으면 그 절만 null 착지(unparsed 집계가 아니라 그 절 미저장).
+팩토리 클로저 ctx `{ mode }`(benchmark/factory.ts ctx 관례). extractJson 실패 · `identity.verdict` 화이트리스트 밖 · reason 빈 문자열 → null. `mismatch`인데 후보 id === 현 id면 모순 → null. sections는 `toPassDSection` 재사용(없어도 됨 — 정체성만으로 인입 성립). links는 `parseLinks(v, AUTHOR_LINK_KINDS)`(`types.ts:248-262` `parseBenchmarkLinks`를 kind 집합 인자화 — 벤치마크 호출은 래퍼로 바이트 동일). **PII 게이트**: 이메일·전화 패턴이 절 본문에 있으면 그 절만 null 착지(unparsed 집계가 아니라 그 절 미저장). currentAffiliation의 규칙(https·인용에 이름 등)은 §16.1 — 어긋나면 그 칸만 null.
 
 ### 4.5 apply(db, target, verdict) — 한 트랜잭션, 첫 문장은 전이 가드
 
@@ -187,7 +188,7 @@ F-2 플래그 관례(`status/page.tsx:109-110` 채택 사유 그대로): 클라 
 
 러너: 다음 OS 틱(60분)에 `shouldRunNow`가 runNowRequested 최우선 → `consumeRunNow` → `countVerifyTargets`가 저자 select(갱신 버킷)를 세어 대상 0건 게이트를 통과 → runVerify 갱신 버킷이 최초 버킷보다 앞이라 남은 예산 1이면 갱신이 먹는다.
 
-**웹 서버는 claude -p·S2·HTTP 실측을 하지 않는다**: (i) claudeP는 execFileSync 동기·CLAUDE_CALL_TIMEOUT_MS라 Next 라우트에 못 둔다 (ii) note-run 동시 실행 가드가 러너 밖 호출을 모른다 (iii) s2Gate 프로세스 싱글턴(§3 R-d).
+**웹 서버는 claude -p·S2·HTTP 실측을 하지 않는다**: (i) claudeP는 execFileSync 동기·CLAUDE_CALL_TIMEOUT_MS라 Next 라우트에 못 둔다 (ii) note-run 동시 실행 가드가 러너 밖 호출을 모른다 (iii) s2Gate 프로세스 싱글턴(§3 R-d). 예외 하나(2026-11-16 — §16.4): 인박스 "출처 넣기"는 사람이 응답을 기다리는 페이지 확인 한 번이라 웹이 받는다(사유 셋 어디에도 해당하지 않는다 — 관문·타임아웃·UA는 데몬과 한 벌).
 
 알려진 지연·소실 창(정직 기록): `consumeRunNow`(`note-run.ts:149-153`)가 가드(`:173-182`)·0건 게이트(`:203`)보다 **앞**이라 러너 실행 중 누르면 runNow만 소비되고 저자 플래그는 남아 다음 정규 창(0~8시) 틱에 처리된다 — `scripts/note-run.ts`는 무변(커널 접촉 회피)하고 페이지 문구가 "다음 러너 회차(최대 60분·러너 실행 중이면 다음 시간 창)"로 말한다.
 
@@ -316,3 +317,60 @@ F-2 플래그 관례(`status/page.tsx:109-110` 채택 사유 그대로): 클라 
 | §4.5 공용 절 쓰기 시그니처 | proposals 전체 Record | `SectionProposals = Partial<…>` — 키 부재 = 그 절 무접촉(ambiguous 갈래는 usage만). `SectionWriteTally` 6칸(unparsed 포함). (D5·D17) |
 | §4.2 버킷 2(교정 후속) 술어 | `identity_verdict='corrected' ∧ profile_snapshot IS NOT NULL ∧ profile_snapshot_at_refresh IS NULL ∧ verify_attempts<3` | + **`identity_checked_at IS NOT NULL`** — apply의 refresh 가드와 정합. 재검증 API가 checked_at을 내린 corrected 저자는 버킷 3(initial)이 잡는다(T5 리뷰 실측: 없으면 select→refresh→가드 0행→failed 3회→영구 탈락). |
 | §5.1 mismatch+후보 통과 시 저장 | "name/aliases 정규화 … identity_verdict='corrected' … 이 회차엔 절·links를 쓰지 않는다" | **current_affiliation도 쓰지 않는다** — 정체성이 틀린 재료로 뽑은 LLM 소속은 다음 refresh 회차의 몫(절·links 무쓰기 원칙과 일관). |
+
+## §16 현 소속의 출처 — 페이지·문장·날짜(2026-11-16)
+
+사용자 11-16 승인("추천대로 해줘"). 실측(읽기 전용): 서 있는 author_verify 관찰 90건(적용 직전 94건) 중 소속을 적은 URL이 근거에 있는 것 5,
+이름만 있고 URL이 없는 것 53, 이름조차 없는 것 32 — 원문 인용 0. valid_from은 검증한 날이라 "언제부터"를 몰랐고(연도 보기에서 이동이 2026에 몰렸다),
+예: Noam Shazeer "OpenAI" — 정체성 근거가 noamshazeer.com을 들었고 그 페이지가 OpenAI라고 말하는데도 관찰은 그것을 보일 수 없었다.
+사용자 11-16 추가("파편화되지 않게 만약 검증을 못하면 Inbox로 들어오는 건가?"): 확인하지 못한 소속은 원장에만 묻히지 않고 인박스로 온다(§16.4).
+
+### 16.1 답의 꼴 — `{ name, url, quote, asOf } | null`(프롬프트 ap2)
+- initial·refresh 공통. url = 그 소속을 **직접 적은 페이지**(본인·연구실 홈페이지 · 기관 사람 소개 · 최근 논문 첫 쪽의 HTML 판 · 공식 발표) — S2 프로필·기억·
+  추측·로그인 벽 페이지는 아니다. quote = 그 페이지의 문장·구절 글자 그대로(기관 이름 포함). asOf = 그 페이지가 그 소속에 대해 밝힌 날짜(또는 페이지의
+  날짜) — YYYY-MM-DD·YYYY-MM·YYYY, 안 보이면 null. refresh 규칙: 바뀌지 않았어도 출처와 함께 다시 적는다 — null은 "출처 있는 지금 소속을 못 찾음"이다.
+- 파서 규칙(`src/verify/author/affiliation-source.ts` toAffiliationProposal — 인박스 API와 한 벌): url은 https 공개 주소(SSRF 관문 isPublicHttpUrl)이고
+  semanticscholar.org가 아니다 · quote에 이름이 있다(글자·숫자 낱말 열 — 대소문자·공백·구두점 무시, 낱말 경계는 지킨다 · 한중일 이름은 글자 이음) ·
+  이름 ≤ 200자·인용 ≤ 1000자 · 이름·인용 PII 게이트. 어긋나면 그 칸만 null(판정·절은 산다). asOf가 형식 밖·미래·없는 날이면 asOf만 null.
+- 재료의 현 소속 줄: 지금 값 + 출처(주소·문장·날짜) · 사람이 정한 값 · "출처 없음 — 다시 확인하라. 못 찾으면 null".
+- AUTHOR_PROFILE_VERSION ap1 → **ap2**(passDVersion). 버전 상향은 재큐잉을 만들지 않는다(§4.7) — 옛 값 다시 묻기는 §16.5.
+
+### 16.2 apply — 확인한 뒤에만 적는다(initial confirmed·refresh — 교정·모호 갈래는 무쓰기 그대로)
+1. 트랜잭션 **앞**: 그 url을 받아(`src/verify/http-check.ts` fetchPageText — defaultHttpCheck와 같은 홉마다 관문·8초·리다이렉트 5홉 + 이름 밝힌 UA ·
+   2MB 상한 · PDF·이미지 아님 · 던지지 않는다) 사람이 읽는 글로 펴고(htmlToText — 실행 스크립트·스타일 버림, JSON 데이터 스크립트·설명 메타는 남김)
+   quote가 있는지 본다(checkAffiliationSource): 인용 전체가 이어서 있으면 exact, 아니면 페이지의 기관 이름 자리 앞뒤로 인용 길이만큼의 창 안에 인용
+   낱말의 80% 이상이 있으면 window. 의존은 `VerifierDeps.fetchPage`(러너 closeVerifierDeps 기본값 — 테스트는 가짜).
+2. 확인됨 → `relations.ts settleCurrentAffiliation`: 출처 없는 서 있는 author_verify 관찰을 전부 거두고(먼저 자기 id — 같은 표기·같은 날의 새 관찰이
+   유일 제약에 걸리지 않게) 새 관찰(author_verify · valid_from = asOf(모자란 자리 01) 또는 검증한 날 · evidence `{ url, quote, asOf, fetchedAt,
+   revisionId, mode, match }`)을 세운 뒤 거둔 행을 그 관찰로 대체한다. 출처 있는 옛 관찰·user 관찰은 그대로(기간이 남는다).
+3. 확인 못 함(제안 없음·페이지를 못 엶·문장이 없음) → 새 소속을 적지 않고 출처 없는 옛 author_verify 관찰만 거둔다(자기 id 철회 — 캐시는 비거나 사람·
+   출처 있는 값으로 내려간다). 결과(decideUnverifiedAffiliation): 같은 이름이 이미 출처 있는 값·사람 값으로 서 있으면 kept(판단할 것 없음) · 제안이
+   있었거나 캐시가 바뀌었거나(거둠) 사람 차례가 이미 열려 있으면 awaiting(사유·제안·이전 값 — 열린 것이 있으면 이전 값을 이어받는다 · 시각) ·
+   지금 값은 그대로이고 출처 없던 옛 값만 거뒀으면 kept · 그 밖은 없음.
+4. 결과는 그 회차 원장 행의 `evidence.affiliationCheck`에 싣는다 — "어느 페이지가 무엇을 말했나 · 왜 못 적었나"가 원장에 남는다. refresh는 links가
+   바뀌었거나 소속 결과가 있을 때만 profile_set 행을 남긴다. 러너 결과 로그: "소속 출처 확인" · "소속 그대로(사유)" · "소속 사람 확인 대기(사유)" ·
+   "출처 없는 소속 N 거둠".
+
+### 16.3 상태는 새 칸이 아니라 원장 근거 칸(마이그레이션 없음)
+`src/verify/author/affiliation-review.ts`: 그 저자의 **되돌리지 않은 원장 행 중 affiliationCheck가 있는 최신 행**(created_at 내림 → id 내림)이 지금 상태다 —
+sourced(by llm|user) · kept · awaiting(+ closed). 정체성 되돌리기가 그 행을 되돌리면 그 앞 행이 지금 상태가 된다(되돌리기 = 그 행 이전으로).
+
+### 16.4 사람 차례 — 인박스 저자 흐름의 둘째 카드
+- 술어 `AFFILIATION_AWAITING_USER` = 지금 상태가 awaiting ∧ closed 없음 ∧ identity_checked_at 있음 ∧ 모호 아님(모호면 신원 카드가 먼저 — 두 술어는 겹치지
+  않는다) ∧ (갱신 요청 없음 ∨ 시도 상한(3) — 검증기가 더 집지 않으면 다시 사람 차례). 인박스 수(`counts.ts` — 신원 술어와 OR 한 방)와 카드
+  (`load-author.ts`)가 한 벌로 쓴다. 흐름 이름 "저자 신원·소속".
+- 카드(`author-card.tsx`): 질문 "이 저자는 지금 어디 소속인가?" · "판단하면: 저자의 지금 소속이 출처와 함께 적히거나, 모르는 채로 남는다" · 근거 "지금
+  소속을 출처로 확인하지 못함 · 지금 값 · 이전 값 · 2026년 11월 시도" · 확인하지 못한 까닭 · 검증기가 찾은 곳(이름·페이지·문장·날짜) · 저자 페이지.
+  행동: **출처 넣기**(local — 소속·주소·문장 세 칸, 검증기 제안으로 미리 채움 · [확인하고 적기] → `POST /api/authors/[id]/affiliation {action:"source"}` —
+  같은 규칙·같은 페이지 확인 뒤에만 user 관찰(valid_from = 제안과 같은 페이지면 그 asOf, 아니면 오늘 · 근거 by "inbox") + 사람 원장 행(profile_set ·
+  sourced by user — 사람 행이라 앞선 자동 판정의 되돌리기를 막는다: 되돌리면 사람이 정한 소속을 옛 값으로 덮는다). 못 찾으면 422 "확인하지 못했습니다
+  — <사유>"이고 아무것도 쓰지 않는다 · 되돌릴 수 없음) · **모름으로 두기**(`{action:"unknown"}` — 관찰 없음 · 사람 원장 행을 새로 쓰지 않고 그 awaiting
+  행에 closed를 단다(소속을 모름으로 둔 일이 정체성 되돌리기를 막지 않게) · 되돌리기 `{undo:true}`) · **다시 찾기**(갱신 요청 — refresh API 그대로 ·
+  요청이 서 있는 동안 검증기 차례 · 못 찾으면 카드가 새 시각으로 다시 온다 · 되돌릴 수 없음).
+- 웹이 페이지를 받는다 — §7 "웹 서버는 HTTP 실측을 하지 않는다"의 예외(사람이 응답을 기다리는 확인 한 번 · §7 사유 셋 밖 · 관문·타임아웃·UA는 데몬과 한 벌).
+
+### 16.5 옛 값 다시 묻기(한 번 — `scripts/request-affiliation-reverify.ts`)
+셈만이 기본(읽기만) · `--apply`면 출처 없는 서 있는 author_verify 관찰이 있는 저자 중 검증 지남 ∧ 모호 아님 ∧ 이미 줄에 있지 않음(요청이 서 있고 시도 <
+상한)인 저자에게 갱신 요청을 세운다 — profile_refresh_requested_at = 지금(UTC 벽시계 — refresh API와 같은 new Date() · 세션 tz UTC) · verify_attempts = 0.
+두 칸만 쓰므로 데몬을 내리지 않아도 된다([갱신] 버튼과 같은 쓰기 · apply의 refresh 가드가 경쟁을 가린다). 잡 수동 요청은 세우지 않는다(verify.author가
+간격·시간당 상한대로 집는다 — 서두르려면 잡 관리 [지금 실행]). 다시 돌리면 이미 줄에 선 저자는 건너뛴다.

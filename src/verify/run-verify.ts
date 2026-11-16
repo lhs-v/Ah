@@ -15,7 +15,7 @@
  * 반영"의 구현이다.
  */
 import type { VerifierDeps, VerifyItemKind, VerifyOutcome, VerifyOutcomeKind } from "@/verify/verifier";
-import { defaultHttpCheck } from "@/verify/http-check";
+import { defaultHttpCheck, fetchPageText, type PageText } from "@/verify/http-check";
 import { s2AuthorDetails } from "@/ingest/semantic-scholar";
 
 /** 실전 의존 덮어쓰기(테스트 스텁 자리) — 미지정 칸은 closeVerifierDeps가 실전 기본값으로 닫는다. */
@@ -25,6 +25,8 @@ export type VerifierDepsOverrides = {
   /** S2 저자 id 실재 확인 — 미지정이면 s2AuthorDetails(id) != null(verifier.ts VerifierDeps 도크 — 404만
    *  false, 그 밖의 S2 오류는 던져 종 단위 실패로). 테스트 스텁 자리(실 네트워크 0). */
   s2AuthorExists?: (id: string) => Promise<boolean>;
+  /** 근거 페이지 본문 받기 — 미지정이면 fetchPageText(src/verify/http-check.ts). 테스트 스텁 자리(실 네트워크 0). */
+  fetchPage?: (url: string) => Promise<PageText>;
 };
 
 /** VerifierDeps.s2AuthorExists의 실전 기본값 — K→C 수입 1건(저자 스펙 §10 §1 경계). s2AuthorDetails는
@@ -39,6 +41,7 @@ export function closeVerifierDeps(deps: VerifierDepsOverrides): VerifierDeps {
   return {
     httpCheck: deps.httpCheck ?? defaultHttpCheck,
     s2AuthorExists: deps.s2AuthorExists ?? defaultS2AuthorExists,
+    fetchPage: deps.fetchPage ?? fetchPageText,
   };
 }
 

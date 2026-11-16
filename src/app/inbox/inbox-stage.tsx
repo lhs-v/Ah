@@ -163,6 +163,7 @@ export default function InboxStage({ stream, items, above, below }: {
 
   const meta = STREAM_META[stream];
   const question = item !== undefined && card.question ? card.question(item) : meta.question;
+  const effect = item !== undefined && card.effect ? card.effect(item) : meta.effect;
   const tag = item !== undefined && card.tag ? card.tag(item) : null;
   const Evidence = card.Evidence;
   // 대기 0건 ∧ 선택 카드만 남음(선택이 대기 뒤에 이어지는 종류 — 인용 중요도): 레일과 같은 말을 카드 위에 먼저 적는다.
@@ -215,7 +216,7 @@ export default function InboxStage({ stream, items, above, below }: {
                 </span>
               )}
             </div>
-            <p style={mutedLine}>{meta.effect}</p>
+            <p style={mutedLine}>{effect}</p>
           </>
         )}
       </section>

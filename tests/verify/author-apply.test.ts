@@ -5,9 +5,12 @@ import { createTestDb, type TestDb } from "../helpers/db";
 import { authorIdentityRevisions, authors, entityRevisions, entitySections } from "@/db/schema";
 import { selectAuthorTargets, type AuthorTarget } from "@/verify/author/select";
 import type { AuthorVerdict } from "@/verify/author/parse";
-import { applyAuthorVerdict, noteAuthorAttempt, surnameMatches } from "@/verify/author/apply";
+import { applyAuthorVerdict, noteAuthorAttempt, surnameMatches, type AuthorApplyDeps } from "@/verify/author/apply";
 import { AUTHOR_PROFILE_VERSION } from "@/verify/author/prompt";
 import { dateOf, loadAuthorObservations, observeAuthorAffiliation, revertAuthorAffiliation } from "@/institutions/relations";
+import { htmlToText } from "@/verify/http-check";
+import { NO_SOURCED_AFFILIATION, QUOTE_NOT_ON_PAGE, type FetchPage } from "@/verify/author/affiliation-source";
+import { AFFILIATION_AWAITING_USER } from "@/verify/author/affiliation-review";
 import { seedAuthor, snapshotHitting, snapshotOf } from "./author-fixture";
 
 let db: TestDb;
@@ -15,6 +18,17 @@ beforeEach(async () => { db = await createTestDb(); });
 const t = (iso: string) => new Date(iso);
 const httpOk = async () => true;
 const exists = async () => true;
+/** 현 소속 출처 — 가짜 사이트(실 네트워크 0). 주소 → HTML, 없는 주소는 404. */
+const UNI_X = { name: "Uni X", url: "https://unix.example.org/people", quote: "Professor of Computer Science, Uni X", asOf: null };
+const SITE: Record<string, string> = {
+  "https://unix.example.org/people": "<html><body><h1>People</h1><p>Jane Roe &mdash; Professor of Computer Science,\n Uni X</p></body></html>",
+  "https://b.example.org/": "<html><head><title>B</title></head><body><p>Now a research scientist at B (since 2024).</p></body></html>",
+};
+const fakeFetch = (pages: Record<string, string> = SITE, seen: string[] = []): FetchPage => async (url) => {
+  seen.push(url);
+  return url in pages ? { ok: true, url, text: htmlToText(pages[url]) } : { ok: false, reason: "페이지를 열지 못함(HTTP 404)" };
+};
+const deps = (over: Partial<AuthorApplyDeps> = {}): AuthorApplyDeps => ({ httpCheck: httpOk, s2AuthorExists: exists, fetchPage: fakeFetch(), ...over });
 async function targetOf(slug: string): Promise<AuthorTarget> {
   const f = (await selectAuthorTargets(db, 50)).verify.find((x) => x.slug === slug);
   if (!f) throw new Error(`선별에 대상 없음: ${slug}`);
@@ -23,7 +37,7 @@ async function targetOf(slug: string): Promise<AuthorTarget> {
 const initial = (over: Partial<Extract<AuthorVerdict, { mode: "initial" }>> = {}): AuthorVerdict => ({
   mode: "initial",
   identity: { verdict: "confirmed", s2AuthorId: null, reason: "겹침 3/3", evidence: ["e1"] },
-  canonicalName: null, aliases: [], currentAffiliation: "Uni X",
+  canonicalName: null, aliases: [], currentAffiliation: UNI_X,
   sections: { definition: { text: "누구인가 본문", reason: "첫 프로필" }, usage: { text: "궤적 본문", reason: "첫 궤적" } },
   links: [{ kind: "homepage", url: "https://alive.org", reason: "서재 논문 소속과 대응" }],
   ...over,
@@ -41,7 +55,7 @@ describe("전이 가드(§4.5·§11 (4)) — 사람 우선", () => {
     const target = await targetOf("raced");
     await db.update(authors).set({ identityCheckedAt: t("2026-09-06T00:00:00Z") }).where(eq(authors.id, a.id)); // 되돌리기/재검증과 경쟁
     const measured: string[] = [];
-    const r = await applyAuthorVerdict(db, target, initial(), { httpCheck: async (u) => (measured.push(u), true), s2AuthorExists: exists });
+    const r = await applyAuthorVerdict(db, target, initial(), deps({ httpCheck: async (u) => (measured.push(u), true) }));
     expect(r.outcome).toBe("failed");
     expect(r.failReason).toContain("사람 우선");
     expect(measured).toEqual(["https://alive.org"]); // 실측은 트랜잭션 앞(가드보다 앞)
@@ -54,7 +68,7 @@ describe("전이 가드(§4.5·§11 (4)) — 사람 우선", () => {
     const a = await seedAuthor(db, "r0", { over: { identityCheckedAt: t("2026-09-01T00:00:00Z"), profileRefreshRequestedAt: t("2026-09-05T00:00:00Z"), profileSnapshot: snapshotOf() } });
     const target = await targetOf("r0");
     await db.update(authors).set({ profileRefreshRequestedAt: null }).where(eq(authors.id, a.id)); // 사용자 "요청 취소"
-    const r = await applyAuthorVerdict(db, target, refresh({ sections: { definition: { text: "새", reason: "r" }, usage: "no_change" } }), { httpCheck: httpOk, s2AuthorExists: exists });
+    const r = await applyAuthorVerdict(db, target, refresh({ sections: { definition: { text: "새", reason: "r" }, usage: "no_change" } }), deps());
     expect(r.outcome).toBe("failed");
     expect(await revisions(a.id)).toEqual([]);
     expect((await row(a.id)).profileSnapshotAtRefresh).toBeNull();
@@ -66,7 +80,7 @@ describe("전이 가드(§4.5·§11 (4)) — 사람 우선", () => {
     } });
     const target = await targetOf("amb-race");
     await db.update(authors).set({ identityVerdict: "ambiguous" }).where(eq(authors.id, a.id)); // 되돌리기·경쟁 회차
-    const r = await applyAuthorVerdict(db, target, refresh({ sections: { definition: { text: "새 누구인가", reason: "r" }, usage: "no_change" } }), { httpCheck: httpOk, s2AuthorExists: exists });
+    const r = await applyAuthorVerdict(db, target, refresh({ sections: { definition: { text: "새 누구인가", reason: "r" }, usage: "no_change" } }), deps());
     expect(r.outcome).toBe("failed");
     expect(r.failReason).toContain("사람 우선");
     const x = await row(a.id);
@@ -81,7 +95,7 @@ describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
   it("confirmed: 마커·verdict·절 2(create)·links·소속·원장 verify 행(before/after) · reviewedPaperIds=서재·passDVersion=ap1", async () => {
     const a = await seedAuthor(db, "ok", { over: { profileSnapshot: snapshotHitting("ok", 3) } });
     const target = await targetOf("ok");
-    const r = await applyAuthorVerdict(db, target, initial(), { httpCheck: httpOk, s2AuthorExists: exists });
+    const r = await applyAuthorVerdict(db, target, initial(), deps());
     expect(r).toMatchObject({ outcome: "profiled", slug: "ok", cards: 3, mode: "initial", identity: "confirmed", links: 1, droppedLinks: 0, skippedLocked: 0, changes: 0 });
     const x = await row(a.id);
     expect(x.identityCheckedAt).not.toBeNull(); expect(x.verifyAttempts).toBe(0);
@@ -101,7 +115,7 @@ describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
 
   it("confirmed + canonicalName: 성 일치면 name 교체·옛 name→aliases·LLM aliases 합류(중복·자기 제외) / 성 불일치면 그 필드만 포기(evidence 기록)", async () => {
     const a = await seedAuthor(db, "i-sutskever", { name: "I. Sutskever", over: { profileSnapshot: snapshotHitting("i-sutskever", 3), aliases: ["Sutskever, I."] } });
-    const r = await applyAuthorVerdict(db, await targetOf("i-sutskever"), initial({ canonicalName: "Ilya Sutskever", aliases: ["Ilya Sutskever", "I. Sutskever", "Ilia Sutskever"] }), { httpCheck: httpOk, s2AuthorExists: exists });
+    const r = await applyAuthorVerdict(db, await targetOf("i-sutskever"), initial({ canonicalName: "Ilya Sutskever", aliases: ["Ilya Sutskever", "I. Sutskever", "Ilia Sutskever"] }), deps());
     expect(r.outcome).toBe("profiled");
     const x = await row(a.id);
     expect(x.name).toBe("Ilya Sutskever");
@@ -109,7 +123,7 @@ describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
     expect(x.slug).toBe("i-sutskever"); // slug 불변
 
     const b = await seedAuthor(db, "naman", { name: "Naman Goyal", over: { profileSnapshot: snapshotHitting("naman", 3) } });
-    await applyAuthorVerdict(db, await targetOf("naman"), initial({ canonicalName: "Naman Agarwal" }), { httpCheck: httpOk, s2AuthorExists: exists });
+    await applyAuthorVerdict(db, await targetOf("naman"), initial({ canonicalName: "Naman Agarwal" }), deps());
     const y = await row(b.id);
     expect(y.name).toBe("Naman Goyal"); // 포기
     const L = await ledger(b.id);
@@ -121,7 +135,7 @@ describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
     const measured: string[] = [];
     const r = await applyAuthorVerdict(db, await targetOf("wrong"),
       initial({ identity: { verdict: "mismatch", s2AuthorId: "s2-real", reason: "다른 사람", evidence: ["e"] } }),
-      { httpCheck: async (u) => (measured.push(u), true), s2AuthorExists: async (id) => id === "s2-real" });
+      deps({ httpCheck: async (u) => (measured.push(u), true), s2AuthorExists: async (id) => id === "s2-real" }));
     expect(r).toMatchObject({ outcome: "corrected", identity: "corrected→s2-real", links: 0 });
     expect(measured).toEqual([]); // 안 실을 URL에 실 GET 없음
     const x = await row(a.id);
@@ -144,7 +158,7 @@ describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
     const a = await seedAuthor(db, "sym", { s2AuthorId: "s2-back", over: { s2IdAliases: ["s2-fwd", "s2-older"], profileSnapshot: snapshotHitting("sym", 1) } });
     const r = await applyAuthorVerdict(db, await targetOf("sym"),
       initial({ identity: { verdict: "mismatch", s2AuthorId: "s2-fwd", reason: "다시 교정", evidence: [] } }),
-      { httpCheck: httpOk, s2AuthorExists: async (id) => id === "s2-fwd" });
+      deps({ s2AuthorExists: async (id) => id === "s2-fwd" }));
     expect(r).toMatchObject({ outcome: "corrected", identity: "corrected→s2-fwd" });
     const x = await row(a.id);
     expect(x.s2AuthorId).toBe("s2-fwd");
@@ -156,25 +170,25 @@ describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
     // (i) 실재하지 않음
     const a = await seedAuthor(db, "a", { over: { profileSnapshot: snapshotHitting("a", 1) } });
     const mm = (cand: string) => initial({ identity: { verdict: "mismatch", s2AuthorId: cand, reason: "다른 사람", evidence: [] }, sections: { definition: { text: "정의", reason: "r" }, usage: { text: "궤적", reason: "r" } } });
-    let r = await applyAuthorVerdict(db, await targetOf("a"), mm("ghost"), { httpCheck: httpOk, s2AuthorExists: async () => false });
+    let r = await applyAuthorVerdict(db, await targetOf("a"), mm("ghost"), deps({ s2AuthorExists: async () => false }));
     expect(r).toMatchObject({ outcome: "ambiguous", identity: "ambiguous" });
     expect((await row(a.id)).s2AuthorId).toBe("s2-a");
     expect((await ledger(a.id))[0].evidence).toMatchObject({ candidate: "ghost", failedCheck: "exists" });
     // (ii) 다른 행이 점유 — s2IdAliases 팔
     await seedAuthor(db, "owner", { s2AuthorId: "s2-owner", over: { s2IdAliases: ["s2-old-owner"] } });
     const b = await seedAuthor(db, "b", { over: { profileSnapshot: snapshotHitting("b", 1) } });
-    r = await applyAuthorVerdict(db, await targetOf("b"), mm("s2-old-owner"), { httpCheck: httpOk, s2AuthorExists: exists });
+    r = await applyAuthorVerdict(db, await targetOf("b"), mm("s2-old-owner"), deps());
     expect(r.outcome).toBe("ambiguous");
     expect((await ledger(b.id))[0].evidence).toMatchObject({ failedCheck: "taken" });
     // (ii)' 같은 점유라도 s2AuthorId 직접 팔(별칭이 아니라 현 id를 지목) — 같은 강등
     const d = await seedAuthor(db, "d", { over: { profileSnapshot: snapshotHitting("d", 1) } });
-    r = await applyAuthorVerdict(db, await targetOf("d"), mm("s2-owner"), { httpCheck: httpOk, s2AuthorExists: exists });
+    r = await applyAuthorVerdict(db, await targetOf("d"), mm("s2-owner"), deps());
     expect(r.outcome).toBe("ambiguous");
     expect((await ledger(d.id))[0].evidence).toMatchObject({ candidate: "s2-owner", failedCheck: "taken" });
     expect((await row(d.id)).s2AuthorId).toBe("s2-d"); // 재지정 없음
     // (iii) 절단 스냅샷 ∧ 겹침 0
     const c = await seedAuthor(db, "c", { over: { profileSnapshot: snapshotHitting("c", 0, { truncated: true }) } });
-    r = await applyAuthorVerdict(db, await targetOf("c"), mm("s2-fine"), { httpCheck: httpOk, s2AuthorExists: exists });
+    r = await applyAuthorVerdict(db, await targetOf("c"), mm("s2-fine"), deps());
     expect(r.outcome).toBe("ambiguous");
     expect((await ledger(c.id))[0].evidence).toMatchObject({ failedCheck: "overlap" });
     // 강등도 ambiguous 갈래 규칙: usage만 저장·definition·links 미저장·마커는 선다.
@@ -189,7 +203,7 @@ describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
     // 플래그만 남으면 화면은 닫혀 있고("요청 취소" 버튼조차 없다) 러너만 그것을 본다).
     const a = await seedAuthor(db, "amb", { over: { profileSnapshot: snapshotHitting("amb", 0), profileRefreshRequestedAt: t("2026-09-05T00:00:00Z") } });
     const measured: string[] = [];
-    const r = await applyAuthorVerdict(db, await targetOf("amb"), initial({ identity: { verdict: "ambiguous", s2AuthorId: null, reason: "겹침 0/3", evidence: [] } }), { httpCheck: async (u) => (measured.push(u), true), s2AuthorExists: exists });
+    const r = await applyAuthorVerdict(db, await targetOf("amb"), initial({ identity: { verdict: "ambiguous", s2AuthorId: null, reason: "겹침 0/3", evidence: [] } }), deps({ httpCheck: async (u) => (measured.push(u), true) }));
     expect(r).toMatchObject({ outcome: "ambiguous", links: 0 });
     expect(measured).toEqual([]);
     const x = await row(a.id);
@@ -201,7 +215,7 @@ describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
     expect((await revisions(a.id)).map((v) => v.sectionKey)).toEqual(["usage"]);
     expect((await ledger(a.id))[0]).toMatchObject({ action: "verify", verdict: "ambiguous" });
     const b = await seedAuthor(db, "nocand", { over: { profileSnapshot: snapshotHitting("nocand", 0) } });
-    const r2 = await applyAuthorVerdict(db, await targetOf("nocand"), initial({ identity: { verdict: "mismatch", s2AuthorId: null, reason: "다른 사람 같으나 후보 없음", evidence: [] } }), { httpCheck: httpOk, s2AuthorExists: exists });
+    const r2 = await applyAuthorVerdict(db, await targetOf("nocand"), initial({ identity: { verdict: "mismatch", s2AuthorId: null, reason: "다른 사람 같으나 후보 없음", evidence: [] } }), deps());
     expect(r2.outcome).toBe("ambiguous");
     expect((await row(b.id)).identityVerdict).toBe("ambiguous");
   });
@@ -219,7 +233,7 @@ describe("refresh(§4.5·§11 (8))", () => {
       { entityKind: "author", entityId: a.id, sectionKey: "definition", text: "u1", actor: "user", lockedAt: t("2026-09-01T00:00:00Z") },
       { entityKind: "author", entityId: a.id, sectionKey: "usage", text: "u2", actor: "user", lockedAt: t("2026-09-01T00:00:00Z") },
     ]);
-    const r = await applyAuthorVerdict(db, await targetOf("locked"), refresh({ sections: { definition: { text: "x", reason: "r" }, usage: { text: "y", reason: "r" } } }), { httpCheck: httpOk, s2AuthorExists: exists });
+    const r = await applyAuthorVerdict(db, await targetOf("locked"), refresh({ sections: { definition: { text: "x", reason: "r" }, usage: { text: "y", reason: "r" } } }), deps());
     expect(r).toMatchObject({ outcome: "profiled", mode: "refresh", identity: null, skippedLocked: 2, links: 0 });
     const x = await row(a.id);
     expect(x.profileRefreshRequestedAt).toBeNull(); expect(x.verifyAttempts).toBe(0);
@@ -237,7 +251,7 @@ describe("refresh(§4.5·§11 (8))", () => {
     } });
     const target = await targetOf("follow");
     expect(target.mode).toBe("refresh");
-    const r = await applyAuthorVerdict(db, target, refresh({ sections: { definition: { text: "교정 후 첫 프로필", reason: "첫 작성" }, usage: "no_change" } }), { httpCheck: httpOk, s2AuthorExists: exists });
+    const r = await applyAuthorVerdict(db, target, refresh({ sections: { definition: { text: "교정 후 첫 프로필", reason: "첫 작성" }, usage: "no_change" } }), deps());
     expect(r).toMatchObject({ outcome: "profiled", mode: "refresh", identity: null });
     const x = await row(a.id);
     expect(x.profileSnapshotAtRefresh).toEqual(x.profileSnapshot);
@@ -251,8 +265,9 @@ describe("refresh(§4.5·§11 (8))", () => {
     await db.insert(entitySections).values({ entityKind: "author", entityId: a.id, sectionKey: "definition", text: "old", actor: "llm" });
     const r = await applyAuthorVerdict(db, await targetOf("chg"), refresh({
       sections: { definition: { text: "new", reason: "소속 변경" }, usage: "no_change" }, changes: ["소속이 A에서 B로", "h +2"],
-      currentAffiliation: "B", links: [{ kind: "scholar", url: "https://scholar.google.com/x", reason: "서재 논문과 대응" }],
-    }), { httpCheck: httpOk, s2AuthorExists: exists });
+      currentAffiliation: { name: "B", url: "https://b.example.org/", quote: "Now a research scientist at B (since 2024).", asOf: "2024" },
+      links: [{ kind: "scholar", url: "https://scholar.google.com/x", reason: "서재 논문과 대응" }],
+    }), deps());
     expect(r).toMatchObject({ outcome: "profiled", changes: 2, links: 1 });
     const revs = await revisions(a.id);
     expect(revs.map((v) => [v.sectionKey, v.action, v.reason])).toEqual([
@@ -277,56 +292,174 @@ describe("links HTTP 실측(§11 (9))", () => {
     const measured: string[] = [];
     const r = await applyAuthorVerdict(db, await targetOf("half"), initial({ links: [
       { kind: "homepage", url: "https://alive.org", reason: "a" }, { kind: "github", url: "https://github.com/dead", reason: "b" },
-    ] }), { httpCheck: async (u) => (measured.push(u), !u.includes("dead")), s2AuthorExists: exists });
+    ] }), deps({ httpCheck: async (u) => (measured.push(u), !u.includes("dead")) }));
     expect(r).toMatchObject({ links: 1, droppedLinks: 1 });
     expect(measured).toEqual(["https://alive.org", "https://github.com/dead"]);
     expect((await row(a.id)).links).toEqual([{ kind: "homepage", url: "https://alive.org", reason: "a" }]);
     const b = await seedAuthor(db, "dead", { over: { profileSnapshot: snapshotHitting("dead", 3) } });
-    const r2 = await applyAuthorVerdict(db, await targetOf("dead"), initial(), { httpCheck: async () => false, s2AuthorExists: exists });
+    const r2 = await applyAuthorVerdict(db, await targetOf("dead"), initial(), deps({ httpCheck: async () => false }));
     expect(r2).toMatchObject({ outcome: "profiled", links: 0, droppedLinks: 1 });
     expect((await row(b.id)).links).toBeNull(); // [] 저장 금지
   });
 });
 
-describe("현 소속 = 날짜 있는 관찰(기관 스펙 §16 — relations.ts)", () => {
-  it("confirmed: author_verify 관찰 하나(valid_from = 검증한 날 · 근거 = 그 원장 행 id·사유·생존 링크)가 서고 캐시가 그 값 · 원장 after가 같은 값", async () => {
+describe("현 소속 = 출처 있는 날짜 있는 관찰(기관 스펙 §16 · 저자 스펙 §16 — relations.ts settleCurrentAffiliation)", () => {
+  const seedChecked = (slug: string) => seedAuthor(db, slug, { over: {
+    identityCheckedAt: t("2026-09-01T00:00:00Z"), identityVerdict: "confirmed", profileRefreshRequestedAt: t("2026-09-05T00:00:00Z"),
+    profileSnapshot: snapshotOf(),
+  } });
+  /** 11-16 이전 검증기가 남긴 꼴 — 근거에 정체성 사유뿐(출처 없음). */
+  const seedUnsourced = (authorId: string, raw: string, validFrom = "2026-10-05") =>
+    observeAuthorAffiliation(db, { authorId, raw, validFrom, source: "author_verify", evidence: { revisionId: "old", reason: "겹침 3/3", backfill: true } });
+  const seedSourced = (authorId: string, raw: string, validFrom = "2025-03-01") =>
+    observeAuthorAffiliation(db, { authorId, raw, validFrom, source: "author_verify", evidence: { revisionId: "old", url: "https://old.example.org/", quote: `I am at ${raw}`, asOf: "2025-03", fetchedAt: "2025-03-02T00:00:00.000Z" } });
+  const awaitingIds = async () => (await db.select({ id: authors.id }).from(authors).where(AFFILIATION_AWAITING_USER)).map((r) => r.id);
+
+  it("🔴 출처 확인 → 관찰 근거 { url, quote, asOf, fetchedAt, revisionId } · valid_from = 검증한 날(asOf 없음) · 캐시·원장 after · 원장 affiliationCheck sourced", async () => {
     const a = await seedAuthor(db, "obs", { over: { profileSnapshot: snapshotHitting("obs", 3) } });
-    await applyAuthorVerdict(db, await targetOf("obs"), initial({ currentAffiliation: "Uni X" }), { httpCheck: httpOk, s2AuthorExists: exists });
+    const seen: string[] = [];
+    const r = await applyAuthorVerdict(db, await targetOf("obs"), initial(), deps({ fetchPage: fakeFetch(SITE, seen) }));
+    expect(r).toMatchObject({ outcome: "profiled", affiliation: "sourced", affiliationReason: null, retractedAffiliations: 0 });
+    expect(seen).toEqual([UNI_X.url]); // 받는 것은 트랜잭션 앞 한 번
     const x = await row(a.id);
     const [obs] = await loadAuthorObservations(db, [a.id]);
     const [L] = await ledger(a.id);
     expect(obs).toMatchObject({
       raw: "Uni X", source: "author_verify", validFrom: dateOf(x.identityCheckedAt!), paperId: null,
-      evidence: { revisionId: L.id, mode: "initial", reason: "겹침 3/3", links: [{ kind: "homepage", url: "https://alive.org" }] },
+      evidence: { url: UNI_X.url, quote: UNI_X.quote, asOf: null, revisionId: L.id, mode: "initial", match: "exact" },
     });
+    expect(typeof obs.evidence?.fetchedAt).toBe("string");
     expect(x.currentAffiliation).toBe("Uni X");
     expect(L.after).toMatchObject({ currentAffiliation: "Uni X" });
+    expect(L.evidence).toMatchObject({ affiliationCheck: { state: "sourced", by: "llm", name: "Uni X", url: UNI_X.url, quote: UNI_X.quote, match: "exact", retracted: [] } });
 
-    // 소속 없는 판정은 관찰을 세우지 않는다(캐시도 그대로)
+    // 소속 없는 판정은 관찰을 세우지 않는다(캐시도 그대로 · 원장에 소속 칸 없음)
     const b = await seedAuthor(db, "none", { over: { profileSnapshot: snapshotHitting("none", 3) } });
-    await applyAuthorVerdict(db, await targetOf("none"), initial({ currentAffiliation: null }), { httpCheck: httpOk, s2AuthorExists: exists });
+    const r2 = await applyAuthorVerdict(db, await targetOf("none"), initial({ currentAffiliation: null }), deps());
+    expect(r2.affiliation).toBeNull();
     expect(await loadAuthorObservations(db, [b.id])).toEqual([]);
     expect((await row(b.id)).currentAffiliation).toBeNull();
+    expect((await ledger(b.id))[0].evidence).not.toHaveProperty("affiliationCheck");
   });
 
-  it("refresh: 새 소속은 관찰로 쌓이고(옛 관찰은 그대로 — 기간이 남는다) 캐시는 최신 · 사람이 그 profile_set 행을 되돌리면 관찰이 철회되고 이전 값이 user 관찰로 선다", async () => {
-    const a = await seedAuthor(db, "mover", { over: {
-      identityCheckedAt: t("2026-09-01T00:00:00Z"), identityVerdict: "confirmed", profileRefreshRequestedAt: t("2026-09-05T00:00:00Z"),
-      profileSnapshot: snapshotOf(),
-    } });
-    await observeAuthorAffiliation(db, { authorId: a.id, raw: "Uni A", validFrom: "2026-09-01", source: "author_verify", evidence: { revisionId: "old" } });
-    await applyAuthorVerdict(db, await targetOf("mover"), refresh({ currentAffiliation: "Uni B" }), { httpCheck: httpOk, s2AuthorExists: exists });
-    expect((await row(a.id)).currentAffiliation).toBe("Uni B");
-    const obs = await loadAuthorObservations(db, [a.id]);
-    expect(obs.map((o) => [o.raw, o.source])).toEqual([["Uni A", "author_verify"], ["Uni B", "author_verify"]]);
+  it("🔴 asOf가 있으면 valid_from = asOf(모자란 자리 01) — 그 페이지가 밝힌 날짜가 '언제부터'가 된다(검증한 날로 몰리지 않는다)", async () => {
+    const a = await seedChecked("dated");
+    await applyAuthorVerdict(db, await targetOf("dated"), refresh({
+      currentAffiliation: { name: "B", url: "https://b.example.org/", quote: "Now a research scientist at B (since 2024).", asOf: "2024-08" },
+    }), deps());
+    const [obs] = await loadAuthorObservations(db, [a.id]);
+    expect(obs).toMatchObject({ raw: "B", validFrom: "2024-08-01", evidence: { asOf: "2024-08", url: "https://b.example.org/" } });
+  });
+
+  it("🔴 페이지에 그 문장이 없음 → 새 소속 무쓰기 · 원장 affiliationCheck awaiting(사유·제안·시각) · 사람 차례 술어에 든다", async () => {
+    const a = await seedAuthor(db, "noquote", { over: { profileSnapshot: snapshotHitting("noquote", 3) } });
+    const pages = { [UNI_X.url]: "<html><body><p>Jane Roe works on vision at Uni X.</p></body></html>" };
+    const r = await applyAuthorVerdict(db, await targetOf("noquote"), initial(), deps({ fetchPage: fakeFetch(pages) }));
+    expect(r).toMatchObject({ outcome: "profiled", affiliation: "awaiting", affiliationReason: QUOTE_NOT_ON_PAGE });
+    expect(await loadAuthorObservations(db, [a.id])).toEqual([]);
+    expect((await row(a.id)).currentAffiliation).toBeNull();
     const [L] = await ledger(a.id);
-    expect(L).toMatchObject({ action: "profile_set", after: { currentAffiliation: "Uni B" }, before: { currentAffiliation: "Uni A" } });
+    expect(L.evidence).toMatchObject({ affiliationCheck: { state: "awaiting", reason: QUOTE_NOT_ON_PAGE, proposed: UNI_X, previous: null, retracted: [] } });
+    expect(await awaitingIds()).toEqual([a.id]);
+  });
+
+  it("페이지를 못 엶(404) → 같은 착지 · 사유가 그 까닭", async () => {
+    const a = await seedAuthor(db, "nopage", { over: { profileSnapshot: snapshotHitting("nopage", 3) } });
+    const r = await applyAuthorVerdict(db, await targetOf("nopage"), initial(), deps({ fetchPage: fakeFetch({}) }));
+    expect(r).toMatchObject({ affiliation: "awaiting", affiliationReason: "페이지를 열지 못함(HTTP 404)" });
+    expect((await row(a.id)).currentAffiliation).toBeNull();
+  });
+
+  it("🔴 refresh에 출처 있는 소속이 없으면 출처 없는 옛 관찰을 거둔다(자기 id 철회) · 캐시 null · 원장 awaiting(이전 값) · 다시 찾아도 없으면 새 시각으로 이어받는다", async () => {
+    const a = await seedChecked("shazeer");
+    await seedUnsourced(a.id, "OpenAI");
+    expect((await row(a.id)).currentAffiliation).toBe("OpenAI");
+    const r = await applyAuthorVerdict(db, await targetOf("shazeer"), refresh({ currentAffiliation: null }), deps());
+    expect(r).toMatchObject({ outcome: "profiled", affiliation: "awaiting", affiliationReason: NO_SOURCED_AFFILIATION, retractedAffiliations: 1 });
+    expect((await row(a.id)).currentAffiliation).toBeNull();
+    expect(await loadAuthorObservations(db, [a.id])).toEqual([]); // 서 있는 관찰 없음
+    const [gone] = await loadAuthorObservations(db, [a.id], { includeSuperseded: true });
+    expect(gone.supersededBy).toBe(gone.id); // 철회(대신할 값이 없다)
+    const [L] = await ledger(a.id);
+    expect(L).toMatchObject({ action: "profile_set", before: { currentAffiliation: "OpenAI" }, after: { currentAffiliation: null } });
+    expect(L.evidence).toMatchObject({ affiliationCheck: { state: "awaiting", reason: NO_SOURCED_AFFILIATION, proposed: null, previous: "OpenAI", retracted: ["OpenAI"] } });
+    expect(await awaitingIds()).toEqual([a.id]);
+
+    // 다시 찾기(갱신 요청) — 요청이 서 있는 동안은 검증기 차례(술어 밖) · 그 회차도 못 찾으면 새 awaiting이 이전 값을 이어받는다
+    await db.update(authors).set({ profileRefreshRequestedAt: t("2026-11-17T00:00:00Z") }).where(eq(authors.id, a.id));
+    expect(await awaitingIds()).toEqual([]);
+    const r2 = await applyAuthorVerdict(db, await targetOf("shazeer"), refresh({ currentAffiliation: null }), deps());
+    expect(r2).toMatchObject({ affiliation: "awaiting", retractedAffiliations: 0 });
+    const L2 = await ledger(a.id);
+    expect(L2).toHaveLength(2);
+    expect(L2[1].evidence).toMatchObject({ affiliationCheck: { state: "awaiting", previous: "OpenAI", retracted: [] } });
+    expect(await awaitingIds()).toEqual([a.id]);
+  });
+
+  it("🔴 출처 있는 새 관찰이 서면 출처 없는 옛 관찰은 그 관찰로 대체된다 — 같은 표기·같은 날이어도(유일 제약 앞에서 먼저 거둔다)", async () => {
+    const a = await seedChecked("same-day");
+    await seedUnsourced(a.id, "Uni X", dateOf(new Date())); // 오늘 검증기가 출처 없이 적은 같은 값
+    const r = await applyAuthorVerdict(db, await targetOf("same-day"), refresh({ currentAffiliation: UNI_X }), deps());
+    expect(r).toMatchObject({ affiliation: "sourced", retractedAffiliations: 1 });
+    const standing = await loadAuthorObservations(db, [a.id]);
+    expect(standing.map((o) => [o.raw, o.evidence?.url])).toEqual([["Uni X", UNI_X.url]]);
+    const all = await loadAuthorObservations(db, [a.id], { includeSuperseded: true });
+    const old = all.find((o) => o.evidence?.url == null)!;
+    expect(old.supersededBy).toBe(standing[0].id);
+    expect((await row(a.id)).currentAffiliation).toBe("Uni X");
+  });
+
+  it("kept: 제안을 확인하지 못했지만 같은 이름이 이미 출처 있는 값으로 서 있으면 사람 차례가 아니다 · 출처 있는 값은 refresh null에도 그대로(원장 행 없음)", async () => {
+    const a = await seedChecked("steady");
+    await seedSourced(a.id, "Uni X");
+    const r = await applyAuthorVerdict(db, await targetOf("steady"), refresh({ currentAffiliation: UNI_X }), deps({ fetchPage: fakeFetch({}) }));
+    expect(r).toMatchObject({ affiliation: "kept", affiliationReason: "페이지를 열지 못함(HTTP 404)", retractedAffiliations: 0 });
+    expect((await row(a.id)).currentAffiliation).toBe("Uni X");
+    expect(await awaitingIds()).toEqual([]);
+    expect((await ledger(a.id))[0].evidence).toMatchObject({ affiliationCheck: { state: "kept", name: "Uni X" } });
+
+    const b = await seedChecked("quiet");
+    await seedSourced(b.id, "Lab Q");
+    const r2 = await applyAuthorVerdict(db, await targetOf("quiet"), refresh({ currentAffiliation: null }), deps());
+    expect(r2).toMatchObject({ affiliation: null, retractedAffiliations: 0 });
+    expect((await row(b.id)).currentAffiliation).toBe("Lab Q");
+    expect(await ledger(b.id)).toEqual([]);
+  });
+
+  it("다른 이름을 확인하지 못하면 출처 있는 지금 값은 그대로 두고 사람 차례(지금 값·제안을 함께 본다)", async () => {
+    const a = await seedChecked("mover2");
+    await seedSourced(a.id, "Lab Q");
+    const r = await applyAuthorVerdict(db, await targetOf("mover2"), refresh({ currentAffiliation: UNI_X }), deps({ fetchPage: fakeFetch({}) }));
+    expect(r).toMatchObject({ affiliation: "awaiting" });
+    expect((await row(a.id)).currentAffiliation).toBe("Lab Q");
+    expect((await ledger(a.id))[0].evidence).toMatchObject({ affiliationCheck: { state: "awaiting", proposed: UNI_X, previous: "Lab Q", retracted: [] } });
+  });
+
+  it("refresh: 출처 있는 새 소속은 관찰로 쌓이고(출처 있는 옛 관찰은 그대로 — 기간이 남는다) 캐시는 최신 · 사람이 그 profile_set 행을 되돌리면 관찰이 철회되고 이전 값이 user 관찰로 선다", async () => {
+    const a = await seedChecked("mover");
+    await seedSourced(a.id, "Uni A");
+    await applyAuthorVerdict(db, await targetOf("mover"), refresh({
+      currentAffiliation: { name: "B", url: "https://b.example.org/", quote: "Now a research scientist at B (since 2024).", asOf: null },
+    }), deps());
+    expect((await row(a.id)).currentAffiliation).toBe("B");
+    const obs = await loadAuthorObservations(db, [a.id]);
+    expect(obs.map((o) => [o.raw, o.source])).toEqual([["Uni A", "author_verify"], ["B", "author_verify"]]);
+    const [L] = await ledger(a.id);
+    expect(L).toMatchObject({ action: "profile_set", after: { currentAffiliation: "B" }, before: { currentAffiliation: "Uni A" } });
     expect(obs[1].evidence).toMatchObject({ revisionId: L.id, mode: "refresh" });
 
     // identity-revert API가 부를 자리(revertAuthorAffiliation) — 그 행이 세운 관찰을 철회하고 before 값으로
     const r = await revertAuthorAffiliation(db, { authorId: a.id, revisionId: L.id, restored: L.before!.currentAffiliation, at: t("2026-11-16T00:00:00Z") });
     expect(r).toEqual({ currentAffiliation: "Uni A", retracted: 1, observed: true });
     expect((await loadAuthorObservations(db, [a.id])).map((o) => [o.raw, o.source])).toEqual([["Uni A", "author_verify"], ["Uni A", "user"]]);
+  });
+
+  it("교정·모호 갈래는 소속을 다루지 않는다 — 페이지를 받지 않는다", async () => {
+    await seedAuthor(db, "amb2", { over: { profileSnapshot: snapshotHitting("amb2", 0) } });
+    const seen: string[] = [];
+    const r = await applyAuthorVerdict(db, await targetOf("amb2"), initial({ identity: { verdict: "ambiguous", s2AuthorId: null, reason: "r", evidence: [] } }), deps({ fetchPage: fakeFetch(SITE, seen) }));
+    expect(r).toMatchObject({ outcome: "ambiguous", affiliation: null });
+    expect(seen).toEqual([]);
   });
 });
 

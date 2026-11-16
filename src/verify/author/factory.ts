@@ -5,6 +5,7 @@
  */
 import type { Db } from "@/db/client";
 import type { VerifierDeps, VerifierSelection } from "@/verify/verifier";
+import { fetchPageText } from "@/verify/http-check";
 import { selectAuthorTargets, type AuthorTarget } from "./select";
 import { buildAuthorPrompt } from "./prompt";
 import { parseAuthorVerdict, type AuthorVerdict, type ParseAuthorVerdictCtx } from "./parse";
@@ -45,7 +46,8 @@ export function createAuthorVerifier(deps: VerifierDeps): AuthorVerifier {
       if (ctx == null) return null; // buildPrompt 선행 계약 밖의 호출 — mode를 모르면 판독 불가
       return parseAuthorVerdict(raw, ctx);
     },
-    apply: (db, target, verdict) => applyAuthorVerdict(db, target, verdict, { httpCheck: deps.httpCheck, s2AuthorExists }),
+    // fetchPage — 현 소속 출처 페이지 받기(저자 스펙 §16). 러너는 closeVerifierDeps가 늘 닫아 넘긴다 · 팩토리를 직접 조립하는 자리는 실전 기본값.
+    apply: (db, target, verdict) => applyAuthorVerdict(db, target, verdict, { httpCheck: deps.httpCheck, s2AuthorExists, fetchPage: deps.fetchPage ?? fetchPageText }),
     // auto 2버킷은 select가 항상 []이라 호출되지 않는다 — 오배선은 던져서 failedV로 표면화(벤치마크 autoApprove 동형).
     applyAutoApprove: async (_db, target) => { throw new Error(`저자 검증기에 auto 버킷 없음: ${target.slug}`); },
     applyAutoReject: async (_db, target) => { throw new Error(`저자 검증기에 auto 버킷 없음: ${target.slug}`); },
@@ -60,6 +62,11 @@ export function createAuthorVerifier(deps: VerifierDeps): AuthorVerifier {
       if (r.droppedLinks > 0) parts.push(`죽은 링크 ${r.droppedLinks} 버림`);
       if (r.skippedLocked > 0) parts.push(`잠김 ${r.skippedLocked}`);
       if (r.changes > 0) parts.push(`changes ${r.changes}`);
+      // 현 소속(저자 스펙 §16) — 출처 확인해 적음 · 같은 값이 출처와 함께 서 있음 · 사람 차례(인박스) + 사유 · 거둔 출처 없는 옛 값 수.
+      if (r.affiliation === "sourced") parts.push("소속 출처 확인");
+      else if (r.affiliation === "kept") parts.push(`소속 그대로(${r.affiliationReason ?? ""})`);
+      else if (r.affiliation === "awaiting") parts.push(`소속 사람 확인 대기(${r.affiliationReason ?? ""})`);
+      if (r.retractedAffiliations > 0) parts.push(`출처 없는 소속 ${r.retractedAffiliations} 거둠`);
       return parts;
     },
   };

@@ -17,6 +17,10 @@
  * 관찰 근거(evidence)의 칸 하나는 이 모듈이 뜻을 정한다 — samePage(뒤 판 관찰: 그 쪽에 그 저자로 적힌 논문 당시 이름 전부, 첫 항목 = 그 쪽의
  * 주 소속 · observationSamePage). 이동 한 규칙(movement.ts)의 "함께 적힘"이 이 칸을 읽는다. 쓰기 둘: 소속 읽기 잡의 새 관찰(printed.ts
  * paperObservations — 다시 읽을 때 서 있는 같은 관찰의 근거도 새 값으로 맞춘다) · 옛 관찰의 근거 백필(extendObservationEvidence).
+ * 현 소속 관찰(author_verify·user)의 **출처** 칸도 이 모듈이 뜻을 정한다(2026-11-16 — 저자 스펙 §16): { url, quote, asOf, fetchedAt } — 그 소속을
+ * 적은 페이지 · 그 페이지의 문장 그대로 · 그 페이지가 밝힌 날짜(없으면 null) · 받아서 문장을 확인한 시각. 넷 중 url·quote가 있어야 출처가 있는
+ * 관찰이다(observationAffiliationSource). 쓰는 자리는 저자 검증기 apply와 인박스 "출처 넣기"(둘 다 페이지를 받아 문장을 확인한 뒤에만).
+ * 출처 없는 author_verify 관찰(11-16 이전 검증기가 정체성 사유만 근거로 적은 값)은 새 회차가 거둔다(settleCurrentAffiliation).
  */
 import { and, asc, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import {
@@ -143,6 +147,21 @@ export function observationSamePage(evidence: Record<string, unknown> | null | u
   return v.map((x) => x.trim());
 }
 
+/** 현 소속 관찰의 출처(머리주석) — url·quote는 필수, asOf(YYYY-MM-DD·YYYY-MM·YYYY)·fetchedAt(ISO)은 없을 수 있다. */
+export type AffiliationSourceEvidence = { url: string; quote: string; asOf: string | null; fetchedAt: string | null };
+
+/** 관찰 근거에서 출처를 읽는다 — url·quote가 비지 않은 문자열이면 출처가 있는 관찰, 아니면 null(11-16 이전 검증기 관찰·되돌리기 user 관찰). */
+export function observationAffiliationSource(evidence: Record<string, unknown> | null | undefined): AffiliationSourceEvidence | null {
+  const s = (k: string): string | null => {
+    const v = evidence?.[k];
+    return typeof v === "string" && v.trim() !== "" ? v : null;
+  };
+  const url = s("url");
+  const quote = s("quote");
+  if (url == null || quote == null) return null;
+  return { url, quote, asOf: s("asOf"), fetchedAt: s("fetchedAt") };
+}
+
 /** 키 순서와 무관한 JSON(jsonb는 키 순서를 바꿔 돌려준다 — 같은 근거를 "다르다"고 보지 않게). */
 function stableJson(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
@@ -237,7 +256,8 @@ export async function addAuthorObservations(db: Db, inputs: readonly AuthorObser
   });
 }
 
-/** 관찰 하나(저자 검증기 apply — 현 소속). 돌려주는 currentAffiliation = 다시 맞춘 캐시 값(원장 after 스냅숏 재료). */
+/** 관찰 하나(더하기만 — 옛 관찰을 거두지 않는다). 돌려주는 currentAffiliation = 다시 맞춘 캐시 값. 저자 검증기 apply·인박스 "출처 넣기"는
+ *  출처 기준으로 맞추는 settleCurrentAffiliation을 쓴다(2026-11-16 — 저자 스펙 §16). */
 export async function observeAuthorAffiliation(
   db: Db, input: AuthorObservationInput,
 ): Promise<{ id: string; inserted: boolean; currentAffiliation: string | null }> {
@@ -245,6 +265,48 @@ export async function observeAuthorAffiliation(
     const { inserted, ids } = await addAuthorObservations(tx, [input]);
     const [a] = await tx.select({ v: authors.currentAffiliation }).from(authors).where(eq(authors.id, input.authorId)).limit(1);
     return { id: ids[0], inserted: inserted > 0, currentAffiliation: a?.v ?? null };
+  });
+}
+
+/**
+ * 현 소속을 출처 기준으로 맞춘다(머리주석 · 저자 스펙 §16) — 저자 검증기 apply(initial confirmed·refresh)와 인박스 "출처 넣기"가 부른다.
+ *   ① 그 저자의 서 있는 author_verify 관찰 중 근거에 출처(url·quote)가 없는 것을 전부 거둔다(먼저 자기 id로 — 같은 표기·같은 날의 새 관찰이
+ *      유일 제약에 걸려 옛 행을 돌려받지 않게).
+ *   ② observation이 있으면 세운다(같은 관찰이 서 있으면 그 행) — 출처가 있어야 하고(근거 url·quote) 현 소속 출처(author_verify·user)여야 한다
+ *      (아니면 던진다: 출처 없는 값을 새로 세우는 길이 아니다). 그러면 ①에서 거둔 행은 그 관찰로 대체된 것으로 고쳐 적는다.
+ *   ③ 캐시를 다시 맞춘다.
+ * user 관찰(사람의 결정)과 출처 있는 관찰은 거두지 않는다. retracted = 거둔 관찰(id·표기 — 적은 순).
+ */
+export async function settleCurrentAffiliation(
+  db: Db, p: { authorId: string; observation: AuthorObservationInput | null },
+): Promise<{ id: string | null; inserted: boolean; retracted: { id: string; raw: string }[]; currentAffiliation: string | null }> {
+  const value = p.observation == null ? null : authorValues(p.observation);
+  if (p.observation != null && value != null) {
+    if (value.subjectId !== p.authorId) throw new Error("settleCurrentAffiliation: 다른 저자의 관찰");
+    if (!(CURRENT_AFFILIATION_SOURCES as readonly string[]).includes(value.source)) throw new Error(`settleCurrentAffiliation: 현 소속 출처가 아님(${value.source})`);
+    if (observationAffiliationSource(p.observation.evidence) == null) throw new Error("settleCurrentAffiliation: 출처(url·quote) 없는 관찰");
+  }
+  return db.transaction(async (tx) => {
+    const rows = await tx.select({ id: entityRelations.id, raw: entityRelations.objectRaw, evidence: entityRelations.evidence })
+      .from(entityRelations)
+      .where(and(
+        eq(entityRelations.subjectKind, "author"), eq(entityRelations.subjectId, p.authorId), eq(entityRelations.kind, "affiliated_with"),
+        eq(entityRelations.source, "author_verify"), isNull(entityRelations.supersededBy),
+      ))
+      .orderBy(asc(entityRelations.createdAt), asc(entityRelations.id));
+    const retracted = rows.filter((r) => observationAffiliationSource(r.evidence) == null).map((r) => ({ id: r.id, raw: r.raw ?? "" }));
+    for (const r of retracted) await tx.update(entityRelations).set({ supersededBy: r.id }).where(eq(entityRelations.id, r.id));
+    let id: string | null = null;
+    let inserted = false;
+    if (value != null) {
+      ({ id, inserted } = await insertOnce(tx, value));
+      if (retracted.length > 0) {
+        await tx.update(entityRelations).set({ supersededBy: id }).where(inArray(entityRelations.id, retracted.map((r) => r.id)));
+      }
+    }
+    await refreshAuthorAffiliationCache(tx, [p.authorId]);
+    const [a] = await tx.select({ v: authors.currentAffiliation }).from(authors).where(eq(authors.id, p.authorId)).limit(1);
+    return { id, inserted, retracted, currentAffiliation: a?.v ?? null };
   });
 }
 

@@ -6,8 +6,10 @@
  *
  *   repair   loadJourneyQueue.remaining(여정에 남은 **논문 수** — 카드 수가 아니다, §6.1) + 대화 포착 unresolved 원장 행 수
  *            (capture/ledger countUnresolvedCaptures — arXiv ID를 넣거나 무시해야 끝나는 일, 2026-10-19 MCP 커넥터 포착 §4-3)
- *   author   authors.identity_verdict = 'ambiguous' ∧ identity_checked_at IS NOT NULL(재검증 대기는 검증기 차례) —
+ *   author   신원: authors.identity_verdict = 'ambiguous' ∧ identity_checked_at IS NOT NULL(재검증 대기는 검증기 차례) —
  *            identity-guards AMBIGUOUS_AWAITING_USER 한 벌(카드 로더 load-author.ts와 같은 상수)
+ *            + 지금 소속: 검증기가 출처로 확인하지 못해 사람 차례인 저자 — verify/author/affiliation-review AFFILIATION_AWAITING_USER 한 벌
+ *            (카드 로더와 같은 상수 · 신원 술어와 겹치지 않는다 — 모호한 저자는 소속 카드가 아니다). 한 방(두 술어의 OR)으로 센다.
  *   alias    institution_aliases: institution_id IS NULL ∧ source = 'pending' ∧ verify_attempts ≥ INSTITUTION_VERIFY_MAX_ATTEMPTS
  *            (자동 처리가 포기한 것만 — 아직 시도 중인 pending은 기계 몫이고 "기관 아님" 판정은 끝난 일이다, H6) —
  *            verify/institution/select aliasesAwaitingUser 한 벌(카드 로더 load-alias.ts와 같은 함수 — 쓰이지 않는 옛 표기 제외)
@@ -23,8 +25,9 @@
  * layout이 매 요청 부르므로 요청당 1회로 묶는다(React cache — 감사 G-3 규율).
  */
 import { cache } from "react";
-import { count } from "drizzle-orm";
+import { count, or } from "drizzle-orm";
 import { AMBIGUOUS_AWAITING_USER } from "@/verify/author/identity-guards";
+import { AFFILIATION_AWAITING_USER } from "@/verify/author/affiliation-review";
 import { aliasesAwaitingUser } from "@/verify/institution/select";
 import { citationAwaitingUser, loadCitationJobOn } from "@/citations/awaiting";
 import type { Db } from "@/db/client";
@@ -41,7 +44,7 @@ export const loadInboxCounts = cache(async function loadInboxCounts(db: Db): Pro
   const [journey, captures, [author], [alias], [citation], venueGap, proposals] = await Promise.all([
     loadJourneyQueue(db),
     countUnresolvedCaptures(db),
-    db.select({ n: count() }).from(authors).where(AMBIGUOUS_AWAITING_USER),
+    db.select({ n: count() }).from(authors).where(or(AMBIGUOUS_AWAITING_USER, AFFILIATION_AWAITING_USER)),
     aliasesAwaitingUser(db).then((rows) => [{ n: rows.length }]),
     loadCitationJobOn(db).then((on) => db.select({ n: count() }).from(citations).where(citationAwaitingUser(on))),
     loadVenueGap(db),

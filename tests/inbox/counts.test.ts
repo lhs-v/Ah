@@ -13,7 +13,7 @@ import { listProposals } from "@/curate/proposals";
 import { loadJourneyQueue } from "@/journey/queue";
 import { saveJobPolicy } from "@/jobs/policy";
 import {
-  authors, citations, institutionAliases, institutions, methodRevisions, methods, papers, INSTITUTION_VERIFY_MAX_ATTEMPTS,
+  authorIdentityRevisions, authors, citations, institutionAliases, institutions, methodRevisions, methods, papers, INSTITUTION_VERIFY_MAX_ATTEMPTS,
 } from "@/db/schema";
 
 const P1 = "11111111-1111-1111-1111-111111111111";
@@ -42,6 +42,28 @@ describe("loadInboxCounts", () => {
     ]);
     expect((await loadInboxCounts(db)).author).toBe(2);
     expect((await loadAuthorDeck(db)).map((d) => d.slug)).toEqual(["a", "b"]); // 술어 한 벌(AMBIGUOUS_AWAITING_USER)
+  });
+
+  it("author — 지금 소속 사람 차례도 센다(AFFILIATION_AWAITING_USER — 신원 술어와 겹치지 않는다) · 수 = 카드 수", async () => {
+    const db = await createTestDb();
+    const checked = new Date("2026-09-01T00:00:00Z");
+    const [amb, aff, both, done] = await db.insert(authors).values([
+      { name: "Amb", slug: "amb", identityVerdict: "ambiguous", identityCheckedAt: checked },
+      { name: "Aff", slug: "aff", identityVerdict: "confirmed", identityCheckedAt: checked },
+      { name: "Both", slug: "both", identityVerdict: "ambiguous", identityCheckedAt: checked }, // 모호 + 소속 기록 — 신원 카드 하나만
+      { name: "Done", slug: "done", identityVerdict: "confirmed", identityCheckedAt: checked }, // 소속 sourced — 대기 아님
+    ]).returning();
+    const check = (state: string) => ({ affiliationCheck: { state, reason: "r", proposed: null, previous: "X", retracted: [], at: "2026-11-16T00:00:00.000Z" } });
+    await db.insert(authorIdentityRevisions).values([
+      { authorId: aff.id, action: "profile_set", actor: "llm", evidence: check("awaiting") },
+      { authorId: both.id, action: "profile_set", actor: "llm", evidence: check("awaiting") },
+      { authorId: done.id, action: "profile_set", actor: "llm", evidence: { affiliationCheck: { state: "sourced", by: "llm", name: "X", url: "https://x.org/", quote: "at X", asOf: null, fetchedAt: "t", match: "exact", retracted: [] } } },
+    ]);
+    const counts = await loadInboxCounts(db);
+    const deck = await loadAuthorDeck(db);
+    expect(counts.author).toBe(3);
+    expect(counts.author).toBe(deck.length);
+    expect(deck.map((d) => [d.kind, d.authorId])).toEqual([["identity", amb.id], ["identity", both.id], ["affiliation", aff.id]]);
   });
 
   it("alias — 자동 처리가 포기한 표기만(상한 전 pending·기관 아님 판정·접힌 표기는 아니다 — H6)", async () => {

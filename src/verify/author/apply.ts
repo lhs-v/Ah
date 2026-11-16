@@ -10,10 +10,18 @@
  * 절 reason에 결정론 diff 접두 · links 교체·소속 갱신은 원장 profile_set 행.
  * 수렴 마커(§4.7): 어느 판정이든 가드 UPDATE가 identity_checked_at을 세우고(최초 버킷 탈락), refresh는
  * requested를 내리고 AtRefresh를 채운다 — 절 전부 잠김·links 0·no_change여도 마커는 선다.
- * 현 소속(기관 스펙 §16): authors.current_affiliation은 날짜 있는 관찰의 캐시다 — 여기서 칸에 직접 쓰지 않고 관찰 하나를 적는다
- * (relations.ts observeAuthorAffiliation — source author_verify · valid_from = 검증한 날(가드가 세운 시각의 날짜) · evidence = 그 원장 행 id·
- * 판정 사유·생존 링크). 같은 트랜잭션에서 그 모듈이 캐시를 다시 맞추고, 원장 after 스냅숏은 맞춘 값을 싣는다. 원장 행 id를 먼저 정해
- * 관찰 근거에 싣는 까닭: 사람이 그 행을 되돌리면(identity-revert) 그 행이 세운 관찰을 찾아 철회한다(revertAuthorAffiliation).
+ * 현 소속(기관 스펙 §16 · 저자 스펙 §16 — 2026-11-16 출처 있는 소속): authors.current_affiliation은 날짜 있는 관찰의 캐시다 — 여기서 칸에 직접
+ * 쓰지 않는다. initial confirmed·refresh 회차만 다룬다(교정·모호 갈래는 무쓰기 그대로):
+ *   ① 트랜잭션 **앞**: 답의 소속 { name, url, quote, asOf }이 있으면 그 url을 받아 quote가 페이지에 있는지 본다(affiliation-source.ts
+ *      checkAffiliationSource — deps.fetchPage = http-check fetchPageText의 관문·타임아웃·UA).
+ *   ② 확인됐으면 relations.ts settleCurrentAffiliation이 출처 없는 옛 author_verify 관찰을 거두고 새 관찰을 세운다(source author_verify ·
+ *      valid_from = asOf(모자란 자리 01) 또는 검증한 날 · evidence = { url, quote, asOf, fetchedAt, revisionId, mode, match }).
+ *   ③ 확인 못 했으면(제안 없음·페이지를 못 엶·문장이 없음) 새 소속을 적지 않고, 출처 없는 옛 author_verify 관찰만 거둔다(자기 id 철회 — 캐시가
+ *      비거나 사람·출처 있는 값으로 내려간다). 결과는 사람 차례(awaiting — 인박스 author 흐름의 소속 카드)이거나, 같은 이름이 이미 출처 있는 값·
+ *      사람 값으로 서 있으면 kept(판단할 것 없음). 정하는 규칙은 decideUnverifiedAffiliation 한 곳.
+ *   결과(AffiliationCheck — affiliation-review.ts)는 그 회차의 원장 행 evidence.affiliationCheck에 싣는다(사유 포함 — "어느 페이지가 무엇을 말했나 ·
+ *   왜 못 적었나"가 원장에 남는다). 원장 행 id를 먼저 정해 관찰 근거에 싣는 까닭: 사람이 그 행을 되돌리면(identity-revert) 그 행이 세운 관찰을
+ *   찾아 철회한다(revertAuthorAffiliation). refresh는 links가 바뀌었거나 소속 결과가 있을 때만 profile_set 행을 남긴다.
  */
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
@@ -21,7 +29,9 @@ import { authorIdentityRevisions, authors, papers, type AuthorLink, type Identit
 import type { Db } from "@/db/client";
 import { applySectionProposals, type SectionWriteTally } from "@/classify/section-write";
 import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
-import { dateOf, observeAuthorAffiliation } from "@/institutions/relations";
+import {
+  CURRENT_AFFILIATION_SOURCES, dateOf, loadAuthorObservations, observationAffiliationSource, settleCurrentAffiliation,
+} from "@/institutions/relations";
 import type { VerifyOutcome } from "@/verify/verifier";
 import { countsAsAttempt, type AttemptCause } from "@/verify/attempt";
 import { computeOverlap, type OverlapResult } from "./local-evidence";
@@ -29,12 +39,21 @@ import { NOT_AMBIGUOUS, s2IdTakenByOther } from "./identity-guards";
 import { AUTHOR_PROFILE_VERSION } from "./prompt";
 import type { AuthorSectionProposals, AuthorVerdict } from "./parse";
 import type { AuthorTarget } from "./select";
+import {
+  NO_SOURCED_AFFILIATION, asOfToDate, checkAffiliationSource, matchTokens,
+  type AffiliationProposal, type AffiliationSourceCheck, type FetchPage,
+} from "./affiliation-source";
+import {
+  AFFILIATION_CHECK_KEY, loadLatestAffiliationChecks, openAwaiting, type AffiliationCheck, type AwaitingAffiliation,
+} from "./affiliation-review";
 
 export type AuthorApplyDeps = {
   /** URL 생사 실측 — 던지지 않는 계약(VerifierDeps.httpCheck). */
   httpCheck: (url: string) => Promise<boolean>;
   /** mismatch 후보 S2 id의 실재 확인(러너 기본값 = s2AuthorDetails(id) != null — T3). */
   s2AuthorExists: (id: string) => Promise<boolean>;
+  /** 현 소속 출처 페이지 받기(러너 기본값 = http-check fetchPageText) — 던지지 않는 계약(던져도 확인 실패로 착지). */
+  fetchPage: FetchPage;
 };
 
 export type AuthorApplyResult = VerifyOutcome & {
@@ -45,7 +64,44 @@ export type AuthorApplyResult = VerifyOutcome & {
   droppedLinks: number;
   skippedLocked: number;
   changes: number;
+  /** 현 소속 결과(머리주석 — 원장 evidence.affiliationCheck의 state) · 다루지 않았거나 실을 것이 없으면 null. */
+  affiliation: AffiliationCheck["state"] | null;
+  /** awaiting·kept의 사유(로그 한 조각). */
+  affiliationReason: string | null;
+  /** 이번 회차가 거둔 출처 없는 옛 소속 수. */
+  retractedAffiliations: number;
 };
+
+/** 같은 이름인가 — 글자·숫자 낱말을 이은 것이 같다(대소문자·공백·구두점 무시 — affiliation-source matchTokens). */
+const sameAffiliationName = (a: string, b: string): boolean => matchTokens(a).join("") === matchTokens(b).join("");
+
+/** 출처를 확인하지 못한 회차의 결과(머리주석 ③) — 순수. authoritativeBefore = 회차 앞 캐시를 세운 관찰이 사람 값이거나 출처가 있으면 그 표기. */
+export function decideUnverifiedAffiliation(i: {
+  proposal: AffiliationProposal | null;
+  /** proposal이 있으면 그 확인 결과(ok false). */
+  check: Extract<AffiliationSourceCheck, { ok: false }> | null;
+  prevCache: string | null;
+  authoritativeBefore: string | null;
+  afterCache: string | null;
+  retracted: string[];
+  pending: AwaitingAffiliation | null;
+  at: string;
+}): AffiliationCheck | null {
+  if (i.proposal != null && i.authoritativeBefore != null && sameAffiliationName(i.authoritativeBefore, i.proposal.name)) {
+    return { state: "kept", name: i.authoritativeBefore, reason: i.check?.reason ?? NO_SOURCED_AFFILIATION, proposed: i.proposal, retracted: i.retracted };
+  }
+  const lost = i.prevCache != null && i.afterCache !== i.prevCache;
+  if (i.proposal != null || lost || i.pending != null) {
+    return {
+      state: "awaiting", reason: i.proposal != null ? i.check?.reason ?? NO_SOURCED_AFFILIATION : NO_SOURCED_AFFILIATION,
+      proposed: i.proposal, previous: i.prevCache ?? i.pending?.previous ?? null, retracted: i.retracted, at: i.at,
+    };
+  }
+  if (i.retracted.length > 0) {
+    return { state: "kept", name: i.afterCache ?? i.prevCache ?? "", reason: "출처 없이 적혀 있던 옛 값만 거둠", proposed: null, retracted: i.retracted };
+  }
+  return null;
+}
 
 type AuthorRow = typeof authors.$inferSelect;
 
@@ -95,7 +151,10 @@ export async function noteAuthorAttempt(db: Db, target: AuthorTarget, cause: Att
 }
 
 export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: AuthorVerdict, deps: AuthorApplyDeps): Promise<AuthorApplyResult> {
-  const base = { slug: target.slug, cards: target.libraryPaperCount, mode: verdict.mode, identity: null as string | null, links: 0, droppedLinks: 0, skippedLocked: 0, changes: 0 };
+  const base = {
+    slug: target.slug, cards: target.libraryPaperCount, mode: verdict.mode, identity: null as string | null, links: 0, droppedLinks: 0, skippedLocked: 0, changes: 0,
+    affiliation: null as AffiliationCheck["state"] | null, affiliationReason: null as string | null, retractedAffiliations: 0,
+  };
   const failed = (failReason: string): AuthorApplyResult => ({ ...base, outcome: "failed", cards: 0, failReason });
 
   // ── 트랜잭션 앞: 읽기(가드 앞 상태 — diff 기준·사전 확인 (iii) 재료)·네트워크(실측·실재 확인).
@@ -127,6 +186,9 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
   // refresh의 결정론 diff 접두(§4.5) — 가드 UPDATE가 AtRefresh를 덮기 전 값이 기준.
   const diffPrefix = verdict.mode === "refresh" && pre.profileSnapshot != null
     ? formatSnapshotDiff(diffAuthorSnapshots(pre.profileSnapshotAtRefresh, pre.profileSnapshot)) : "";
+  // 현 소속 출처 확인(머리주석 ①) — 소속을 다루는 갈래(confirmed·refresh)에서만, 트랜잭션 앞(행 잠금을 쥔 채 페이지를 기다리지 않는다).
+  const proposal = kind === "confirmed" || kind === "refresh" ? verdict.currentAffiliation : null;
+  const sourceCheck = proposal == null ? null : await checkAffiliationSource(proposal, deps.fetchPage);
 
   return db.transaction(async (tx): Promise<AuthorApplyResult> => {
     // ── 첫 문장: 전이 가드 UPDATE(사람 우선). initial/refresh 두 WHERE(§4.5).
@@ -151,27 +213,65 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
         { reviewedPaperIds: target.libraryPaperIds, version: AUTHOR_PROFILE_VERSION, sourcePaperId: null });
     const ledger = async (v: { id?: string; action: "verify" | "correct" | "profile_set"; verdict: "confirmed" | "corrected" | "ambiguous" | null; after: IdentitySnapshot; reason: string | null; evidence: Record<string, unknown> }) =>
       tx.insert(authorIdentityRevisions).values({ ...(v.id ? { id: v.id } : {}), authorId: target.authorId, action: v.action, verdict: v.verdict, before, after: v.after, reason: v.reason, evidence: v.evidence, actor: "llm" });
-    /** 현 소속 관찰(머리주석) — 원장 행 id를 근거에 싣는다. 캐시는 relations.ts가 같은 트랜잭션에서 맞춘다. */
-    const observeAffiliation = async (raw: string, revisionId: string, reason: string | null) =>
-      observeAuthorAffiliation(tx, {
-        authorId: target.authorId, raw, validFrom: verifiedOn, source: "author_verify",
-        evidence: { revisionId, mode: verdict.mode, reason, links: alive.map((l) => ({ kind: l.kind, url: l.url })) },
+    /** 현 소속 맞추기(머리주석 ②③) — 결과를 원장 근거 칸에 실을 꼴로 돌려준다(null = 실을 것 없음). 원장 행 id를 관찰 근거에 싣는다. */
+    const settleAffiliation = async (revisionId: string): Promise<AffiliationCheck | null> => {
+      if (proposal != null && sourceCheck?.ok) {
+        const s = await settleCurrentAffiliation(tx, {
+          authorId: target.authorId,
+          observation: {
+            authorId: target.authorId, raw: proposal.name, source: "author_verify",
+            validFrom: proposal.asOf != null ? asOfToDate(proposal.asOf) : verifiedOn,
+            evidence: {
+              url: proposal.url, quote: proposal.quote, asOf: proposal.asOf, fetchedAt: sourceCheck.fetchedAt,
+              revisionId, mode: verdict.mode, match: sourceCheck.match,
+            },
+          },
+        });
+        return {
+          state: "sourced", by: "llm", name: proposal.name, url: proposal.url, quote: proposal.quote, asOf: proposal.asOf,
+          fetchedAt: sourceCheck.fetchedAt, match: sourceCheck.match, retracted: s.retracted.map((r) => r.raw),
+        };
+      }
+      // 회차 앞 캐시를 세운 관찰(현 소속 출처 중 최신 — 캐시와 같은 정렬의 끝)이 사람 값이거나 출처가 있으면 그 표기.
+      const standing = (await loadAuthorObservations(tx, [target.authorId]))
+        .filter((o) => (CURRENT_AFFILIATION_SOURCES as readonly string[]).includes(o.source));
+      const cur = standing.at(-1);
+      const authoritativeBefore = cur != null && (cur.source === "user" || observationAffiliationSource(cur.evidence) != null) ? cur.raw : null;
+      const s = await settleCurrentAffiliation(tx, { authorId: target.authorId, observation: null });
+      return decideUnverifiedAffiliation({
+        proposal, check: sourceCheck != null && !sourceCheck.ok ? sourceCheck : null,
+        prevCache: row.currentAffiliation, authoritativeBefore, afterCache: s.currentAffiliation,
+        retracted: s.retracted.map((r) => r.raw),
+        pending: openAwaiting((await loadLatestAffiliationChecks(tx, [target.authorId])).get(target.authorId)),
+        at: new Date().toISOString(),
       });
+    };
+    const affiliationResult = (c: AffiliationCheck | null) => ({
+      affiliation: c?.state ?? null,
+      affiliationReason: c != null && c.state !== "sourced" ? c.reason : null,
+      retractedAffiliations: c?.retracted.length ?? 0,
+    });
     const reread = async () => (await tx.select().from(authors).where(eq(authors.id, target.authorId)).limit(1))[0];
 
-    // ── refresh: identity 무쓰기 — 절(접두)·links 교체·소속 관찰·profile_set 행.
+    // ── refresh: identity 무쓰기 — 절(접두)·links 교체·소속 맞추기·profile_set 행.
     if (verdict.mode === "refresh") {
       const prefix = [diffPrefix, ...verdict.changes].filter((s) => s !== "").join(" · ");
       const proposals = Object.fromEntries(Object.entries(verdict.sections).map(([k, p]) =>
         [k, p != null && p !== "no_change" && prefix !== "" ? { ...p, reason: `${prefix} · ${p.reason}` } : p])) as AuthorSectionProposals;
       const tally = await sections(proposals);
-      if (alive.length > 0 || verdict.currentAffiliation != null) {
-        const revisionId = randomUUID();
-        if (alive.length > 0) await tx.update(authors).set({ links: alive }).where(eq(authors.id, target.authorId));
-        if (verdict.currentAffiliation != null) await observeAffiliation(verdict.currentAffiliation, revisionId, prefix || null);
-        await ledger({ id: revisionId, action: "profile_set", verdict: null, after: identitySnapshot(await reread()), reason: prefix || null, evidence: { droppedLinks: dropped } });
+      const revisionId = randomUUID();
+      if (alive.length > 0) await tx.update(authors).set({ links: alive }).where(eq(authors.id, target.authorId));
+      const affiliation = await settleAffiliation(revisionId);
+      if (alive.length > 0 || affiliation != null) {
+        await ledger({
+          id: revisionId, action: "profile_set", verdict: null, after: identitySnapshot(await reread()), reason: prefix || null,
+          evidence: { droppedLinks: dropped, ...(affiliation != null ? { [AFFILIATION_CHECK_KEY]: affiliation } : {}) },
+        });
       }
-      return { ...base, outcome: "profiled", links: alive.length, droppedLinks: dropped, skippedLocked: tally.skippedLocked, changes: verdict.changes.length };
+      return {
+        ...base, outcome: "profiled", links: alive.length, droppedLinks: dropped, skippedLocked: tally.skippedLocked, changes: verdict.changes.length,
+        ...affiliationResult(affiliation),
+      };
     }
 
     // ── initial
@@ -225,9 +325,15 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
       identityVerdict: "confirmed", name: norm.name, aliases: norm.aliases,
       ...(alive.length > 0 ? { links: alive } : {}), // 실측 생존 0건이면 기존값 유지([] 저장 금지)
     }).where(eq(authors.id, target.authorId));
-    if (verdict.currentAffiliation != null) await observeAffiliation(verdict.currentAffiliation, revisionId, identity.reason);
+    const affiliation = await settleAffiliation(revisionId);
     await ledger({ id: revisionId, action: "verify", verdict: "confirmed", after: identitySnapshot(await reread()), reason: identity.reason,
-      evidence: { llmEvidence: identity.evidence, nameRejected: norm.rejected, droppedLinks: dropped } });
-    return { ...base, outcome: "profiled", identity: "confirmed", links: alive.length, droppedLinks: dropped, skippedLocked: tally.skippedLocked };
+      evidence: {
+        llmEvidence: identity.evidence, nameRejected: norm.rejected, droppedLinks: dropped,
+        ...(affiliation != null ? { [AFFILIATION_CHECK_KEY]: affiliation } : {}),
+      } });
+    return {
+      ...base, outcome: "profiled", identity: "confirmed", links: alive.length, droppedLinks: dropped, skippedLocked: tally.skippedLocked,
+      ...affiliationResult(affiliation),
+    };
   });
 }

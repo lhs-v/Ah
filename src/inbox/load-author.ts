@@ -10,20 +10,52 @@
  *   원장 사유는 검증기(actor llm) 행 중 최신 1행(created_at 내림 → id 내림 — 상세 원장 목록과 같은 정렬)의 reason — "왜 모호하다고
  *   봤나"가 근거라 사람 행(되돌리기 "사용자 되돌리기 #uuid"·지정·확인)의 사유는 싣지 않는다.
  * 질의는 묶어서 세 방(대상 저자 · 서재 논문 · 원장) — 저자마다 따로 읽지 않는다.
+ *
+ * 둘째 카드 — 지금 소속(2026-11-16 사용자 "사람 판단은 인박스 한 곳" · 저자 스펙 §16.4): 검증기가 지금 소속을 출처로 확인하지 못한 저자(제안한 페이지를
+ * 못 열었거나 문장이 없었다 · 출처 없던 옛 값을 거뒀다). 대기 술어 AFFILIATION_AWAITING_USER(verify/author/affiliation-review) 한 벌을 counts.ts와
+ * 같이 쓰고(정체성 모호 술어와 겹치지 않는다 — 모호면 소속 카드가 아니다), 근거는 그 원장 행(loadLatestAffiliationChecks — 술어와 같은 정렬):
+ * 사유 · 검증기 제안(이름·페이지·문장·날짜) · 이전 값 · 시도한 달 · 지금 값. 순서: 신원 카드 뒤, 서재 편수 내림 → slug.
  */
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { authorIdentityRevisions, authors, paperAuthors, papers } from "@/db/schema";
 import { computeOverlap, type OverlapResult } from "@/verify/author/local-evidence";
 import { AMBIGUOUS_AWAITING_USER } from "@/verify/author/identity-guards";
+import { AFFILIATION_AWAITING_USER, loadLatestAffiliationChecks, openAwaiting } from "@/verify/author/affiliation-review";
+import type { AffiliationProposal } from "@/verify/author/affiliation-source";
 import { s2AuthorUrl } from "@/app/authors/author-labels";
 import { ENTITY_HREF } from "@/lib/entity-href"; // 순수 경로 문법(entity-kind-ui는 렌더러를 끌고 온다)
 import { cmpStr } from "@/lib/cmp";
+import { fmtYmd } from "@/app/format-time";
 
 /** 카드에 싣는 서재 논문 제목 수(스펙 §2 "제목 3편"). */
 export const AUTHOR_CARD_TITLES = 3;
 
-export type AuthorItem = {
+/** 저자 흐름 카드 — 신원(이 S2 프로필이 이 저자인가) · 지금 소속(출처로 확인하지 못함). */
+export type AuthorItem = AuthorIdentityItem | AuthorAffiliationItem;
+
+export type AuthorAffiliationItem = {
+  kind: "affiliation";
+  authorId: string;
+  slug: string;
+  name: string;
+  pageHref: string;
+  libraryCount: number;
+  /** 지금 값(authors.current_affiliation) — 거뒀으면 null. */
+  current: string | null;
+  /** 확인하지 못한 까닭(사람 말). */
+  reason: string;
+  /** 검증기가 낸 제안(이름·페이지·문장·날짜) — 없으면 null. */
+  proposed: AffiliationProposal | null;
+  /** 그 확인 직전 값. */
+  previous: string | null;
+  /** 시도한 때(ISO)와 그 달("2026년 11월" — 서버 로컬 시각). */
+  at: string;
+  atMonth: string | null;
+};
+
+export type AuthorIdentityItem = {
+  kind: "identity";
   authorId: string;
   slug: string;
   name: string;
@@ -47,6 +79,43 @@ export type AuthorItem = {
 };
 
 export async function loadAuthorDeck(db: Db): Promise<AuthorItem[]> {
+  return [...await loadIdentityCards(db), ...await loadAffiliationCards(db)];
+}
+
+/** "2026년 11월"(서버 로컬 — 사용자 PC). 못 읽으면 null. */
+function monthOf(iso: string): string | null {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const [y, m] = fmtYmd(d).split("-");
+  return `${y}년 ${Number(m)}월`;
+}
+
+async function loadAffiliationCards(db: Db): Promise<AuthorAffiliationItem[]> {
+  const rows = await db
+    .select({ id: authors.id, slug: authors.slug, name: authors.name, current: authors.currentAffiliation })
+    .from(authors)
+    .where(AFFILIATION_AWAITING_USER);
+  if (rows.length === 0) return [];
+  const ids = rows.map((r) => r.id);
+  const checks = await loadLatestAffiliationChecks(db, ids);
+  const libRows = await db.select({ authorId: paperAuthors.authorId, n: count() }).from(paperAuthors)
+    .where(inArray(paperAuthors.authorId, ids)).groupBy(paperAuthors.authorId);
+  const libOf = new Map(libRows.map((r) => [r.authorId, Number(r.n)]));
+  // 술어가 고른 저자는 다 싣는다(수와 카드가 같은 집합 — 근거를 못 읽는 경쟁 창이면 빈 근거로).
+  const items: AuthorAffiliationItem[] = rows.map((a) => {
+    const w = openAwaiting(checks.get(a.id));
+    const at = w?.at ?? checks.get(a.id)?.createdAt.toISOString() ?? "";
+    return {
+      kind: "affiliation", authorId: a.id, slug: a.slug, name: a.name, pageHref: ENTITY_HREF.author(a.slug),
+      libraryCount: libOf.get(a.id) ?? 0, current: a.current,
+      reason: w?.reason ?? "", proposed: w?.proposed ?? null, previous: w?.previous ?? null,
+      at, atMonth: at ? monthOf(at) : null,
+    };
+  });
+  return items.sort((x, y) => y.libraryCount - x.libraryCount || cmpStr(x.slug, y.slug));
+}
+
+async function loadIdentityCards(db: Db): Promise<AuthorIdentityItem[]> {
   const rows = await db
     .select({
       id: authors.id, slug: authors.slug, name: authors.name, s2AuthorId: authors.s2AuthorId,
@@ -78,10 +147,10 @@ export async function loadAuthorDeck(db: Db): Promise<AuthorItem[]> {
   const reasonOf = new Map<string, string | null>();
   for (const r of revRows) if (!reasonOf.has(r.authorId)) reasonOf.set(r.authorId, r.reason);
 
-  const items: AuthorItem[] = rows.map((a) => {
+  const items: AuthorIdentityItem[] = rows.map((a) => {
     const lib = libOf.get(a.id) ?? [];
     return {
-      authorId: a.id, slug: a.slug, name: a.name, s2AuthorId: a.s2AuthorId,
+      kind: "identity", authorId: a.id, slug: a.slug, name: a.name, s2AuthorId: a.s2AuthorId,
       s2Url: a.s2AuthorId ? s2AuthorUrl(a.s2AuthorId) : null,
       pageHref: ENTITY_HREF.author(a.slug),
       libraryCount: lib.length,

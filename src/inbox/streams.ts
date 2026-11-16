@@ -44,11 +44,13 @@ export const STREAM_META: Record<StreamKey, { label: string; question: string; e
     emptyNote: "PDF가 없거나 수집에 실패했거나 검토를 기다리는 논문, 제목 검색으로 붙은 서지를 아직 확인하지 않은 논문, 대화에서 다뤘지만 arXiv에서 찾지 못한 논문이 여기로 온다",
   },
   author: {
-    label: "저자 신원 모호",
+    label: "저자 신원·소속",
     question: "이 S2 프로필이 서재의 이 저자인가?",
     effect: "판단하면: 프로필·지표와 저자 프로필 변화 카드가 풀린다",
-    // 술어 = authors.identity_verdict = 'ambiguous'(저자 검증기 apply가 세운다 — src/verify/author/apply.ts).
-    emptyNote: "검증기가 S2 프로필과 같은 사람인지 확정하지 못한 저자가 여기로 온다",
+    // 술어 둘(겹치지 않는다): 신원 = authors.identity_verdict = 'ambiguous'(저자 검증기 apply가 세운다 — src/verify/author/apply.ts) ·
+    // 지금 소속 = 검증기가 출처로 확인하지 못한 저자(src/verify/author/affiliation-review.ts — 2026-11-16). 소속 카드는 질문·"판단하면" 줄을
+    // 카드가 따로 적는다(src/app/inbox/author-card.tsx) — 위 question·effect는 신원 카드의 것.
+    emptyNote: "검증기가 S2 프로필과 같은 사람인지 확정하지 못한 저자와, 지금 소속을 출처로 확인하지 못한 저자가 여기로 온다",
   },
   alias: {
     label: "소속 표기",

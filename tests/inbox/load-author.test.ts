@@ -6,8 +6,19 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { authorIdentityRevisions, authors, paperAuthors, papers, type AuthorProfileSnapshot } from "@/db/schema";
-import { loadAuthorDeck } from "@/inbox/load-author";
+import { loadAuthorDeck, type AuthorAffiliationItem, type AuthorIdentityItem, type AuthorItem } from "@/inbox/load-author";
 import { authorDetail } from "@/classify/lens-queries";
+import { observeAuthorAffiliation } from "@/institutions/relations";
+
+/** 신원 카드로 좁힌다(아니면 실패). */
+function identity(it: AuthorItem | undefined): AuthorIdentityItem {
+  if (it?.kind !== "identity") throw new Error(`신원 카드가 아님: ${it?.kind}`);
+  return it;
+}
+function affiliation(it: AuthorItem | undefined): AuthorAffiliationItem {
+  if (it?.kind !== "affiliation") throw new Error(`소속 카드가 아님: ${it?.kind}`);
+  return it;
+}
 
 const snap = (s2Ids: string[], truncated = false): AuthorProfileSnapshot => ({
   fetchedAt: "2026-10-01T00:00:00Z", hIndex: 10, paperCount: 50, citationCount: 1000, truncated,
@@ -48,7 +59,8 @@ describe("loadAuthorDeck", () => {
 
     const deck = await loadAuthorDeck(db);
     expect(deck.map((d) => d.slug)).toEqual(["many", "ay", "bee"]); // 5편 → 1편 둘은 slug 순
-    const m = deck[0];
+    expect(deck.map((d) => d.kind)).toEqual(["identity", "identity", "identity"]);
+    const m = identity(deck[0]);
     expect(m).toMatchObject({
       name: "Many Papers", s2AuthorId: "111", libraryCount: 5,
       paperTitles: ["P1", "P2", "P3"], morePapers: 2,             // 연도 오름 nulls last(상세 타임라인 순)
@@ -69,10 +81,65 @@ describe("loadAuthorDeck", () => {
     const [p] = await db.insert(papers).values({ title: null }).returning();
     const [a] = await db.insert(authors).values({ name: "N", slug: "n", identityVerdict: "ambiguous", identityCheckedAt: new Date() }).returning();
     await db.insert(paperAuthors).values({ paperId: p.id, authorId: a.id, position: 0 });
-    expect((await loadAuthorDeck(db))[0].paperTitles).toEqual(["(제목 없음)"]);
+    expect(identity((await loadAuthorDeck(db))[0]).paperTitles).toEqual(["(제목 없음)"]);
   });
 
   it("비면 빈 배열", async () => {
     expect(await loadAuthorDeck(await createTestDb())).toEqual([]);
+  });
+});
+
+describe("loadAuthorDeck — 지금 소속 카드(저자 스펙 §16.4 — 술어 AFFILIATION_AWAITING_USER 한 벌)", () => {
+  const checked = new Date("2026-09-01T00:00:00Z");
+  const awaiting = (over: Record<string, unknown> = {}) => ({
+    affiliationCheck: {
+      state: "awaiting", reason: "페이지에서 그 문장을 찾지 못함",
+      proposed: { name: "Google", url: "https://noamshazeer.com/", quote: "I returned to Google", asOf: "2024" },
+      previous: "OpenAI", retracted: ["OpenAI"], at: "2026-11-16T03:00:00.000Z", ...over,
+    },
+  });
+
+  it("최신 소속 기록이 사람 차례(awaiting · 닫힘 없음)인 저자만 · 신원 카드 뒤 · 근거(사유·제안·이전 값·시도한 달·지금 값)", async () => {
+    const db = await createTestDb();
+    const [p1, p2] = await db.insert(papers).values([{ title: "P1" }, { title: "P2" }]).returning();
+    const rows = await db.insert(authors).values([
+      { name: "Noam", slug: "noam", identityVerdict: "confirmed", identityCheckedAt: checked },
+      { name: "Amb", slug: "amb", identityVerdict: "ambiguous", identityCheckedAt: checked },              // 신원 카드(소속 카드 아님)
+      { name: "Fixed", slug: "fixed", identityVerdict: "confirmed", identityCheckedAt: checked },        // 뒤에 출처로 확인 — 대기 아님
+      { name: "Again", slug: "again", identityVerdict: "confirmed", identityCheckedAt: checked,
+        profileRefreshRequestedAt: new Date("2026-11-16T05:00:00Z") },                                    // 다시 찾는 중 — 검증기 차례
+      { name: "GaveUp", slug: "gave-up", identityVerdict: "confirmed", identityCheckedAt: checked,
+        profileRefreshRequestedAt: new Date("2026-11-16T05:00:00Z"), verifyAttempts: 3 },               // 검증기가 3회 실패 — 다시 사람 차례
+      { name: "Closed", slug: "closed", identityVerdict: "confirmed", identityCheckedAt: checked },     // 모름으로 둠
+      { name: "Reverted", slug: "reverted", identityVerdict: "confirmed", identityCheckedAt: checked }, // 그 행을 되돌림
+    ]).returning();
+    const id = Object.fromEntries(rows.map((r) => [r.slug, r.id]));
+    await db.insert(paperAuthors).values([{ paperId: p1.id, authorId: id["gave-up"], position: 0 }, { paperId: p2.id, authorId: id["gave-up"], position: 0 }]);
+    await observeAuthorAffiliation(db, {
+      authorId: id.noam, raw: "Lab Q", validFrom: "2025-01-01", source: "user", evidence: { revertOf: "x" },
+    });
+    const at = (iso: string) => new Date(iso);
+    const [undo] = await db.insert(authorIdentityRevisions).values({ authorId: id.noam, action: "revert", actor: "user", createdAt: at("2026-11-16T06:00:00Z") }).returning();
+    await db.insert(authorIdentityRevisions).values([
+      { authorId: id.noam, action: "profile_set", actor: "llm", evidence: awaiting(), createdAt: at("2026-11-16T03:00:00Z") },
+      // 사람 행(되돌리기 · 소속 칸 없음)은 상태가 아니다 — 최신 상태 행은 위 awaiting
+      { authorId: id.amb, action: "verify", verdict: "ambiguous", actor: "llm", evidence: awaiting(), createdAt: at("2026-11-16T03:00:00Z") },
+      { authorId: id.fixed, action: "profile_set", actor: "llm", evidence: awaiting(), createdAt: at("2026-11-15T03:00:00Z") },
+      { authorId: id.fixed, action: "profile_set", actor: "user", evidence: { affiliationCheck: { state: "sourced", by: "user", name: "Google", url: "https://g.co/", quote: "at Google", asOf: null, fetchedAt: "x", match: "exact", retracted: [] } }, createdAt: at("2026-11-16T03:00:00Z") },
+      { authorId: id.again, action: "profile_set", actor: "llm", evidence: awaiting(), createdAt: at("2026-11-16T03:00:00Z") },
+      { authorId: id["gave-up"], action: "profile_set", actor: "llm", evidence: awaiting({ previous: null, proposed: null, reason: "출처가 있는 지금 소속을 찾지 못함" }), createdAt: at("2026-11-16T03:00:00Z") },
+      { authorId: id.closed, action: "profile_set", actor: "llm", evidence: awaiting({ closed: { by: "user", choice: "unknown", at: "2026-11-16T04:00:00Z" } }), createdAt: at("2026-11-16T03:00:00Z") },
+      { authorId: id.reverted, action: "profile_set", actor: "llm", evidence: awaiting(), revertedById: undo.id, createdAt: at("2026-11-16T03:00:00Z") },
+    ]);
+
+    const deck = await loadAuthorDeck(db);
+    expect(deck.map((d) => [d.kind, d.slug])).toEqual([["identity", "amb"], ["affiliation", "gave-up"], ["affiliation", "noam"]]); // 신원 뒤 · 편수 내림 → slug
+    expect(affiliation(deck[2])).toEqual({
+      kind: "affiliation", authorId: id.noam, slug: "noam", name: "Noam", pageHref: "/authors/noam", libraryCount: 0,
+      current: "Lab Q", reason: "페이지에서 그 문장을 찾지 못함",
+      proposed: { name: "Google", url: "https://noamshazeer.com/", quote: "I returned to Google", asOf: "2024" },
+      previous: "OpenAI", at: "2026-11-16T03:00:00.000Z", atMonth: "2026년 11월",
+    });
+    expect(affiliation(deck[1])).toMatchObject({ libraryCount: 2, proposed: null, previous: null, current: null });
   });
 });

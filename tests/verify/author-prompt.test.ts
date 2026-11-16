@@ -5,6 +5,7 @@ import { createTestDb, type TestDb } from "../helpers/db";
 import { authors, entityRevisions, entitySections, papers, paperAuthors } from "@/db/schema";
 import { buildAuthorPrompt, AUTHOR_PROFILE_VERSION } from "@/verify/author/prompt";
 import { selectAuthorTargets } from "@/verify/author/select";
+import { observeAuthorAffiliation } from "@/institutions/relations";
 import { seedAuthor, snapshotHitting, snapshotOf, snapPaper } from "./author-fixture";
 
 let db: TestDb;
@@ -36,8 +37,9 @@ describe("buildAuthorPrompt", () => {
     // 소속 세 출처(기관 스펙 §15.1) — 논문 첫 쪽(그 논문 당시) · S2 프로필(날짜 없음 — 근거가 아님) · LLM 확인 현 소속. 옛 층 번호는 없다.
     expect(p).toContain("· 논문 첫 쪽 소속: Uni X");
     expect(p).toContain("- S2 프로필 소속(저자가 S2에 적은 값 · 날짜 없음 — 논문 당시·현재 소속의 근거가 아님): OpenAI · S2 홈페이지: https://example.org/ilya");
-    expect(p).toContain("- 현 소속(LLM 확인): SSI");
-    for (const old of ["2층", "1층", "논문 표기 소속"]) expect(p).not.toContain(old);
+    // 현 소속 줄 = 지금 값 + 출처(관찰 근거) — 출처 없는 값은 "다시 확인할 값"으로(저자 스펙 §16).
+    expect(p).toContain("- 현 소속: SSI — **출처 없음**");
+    for (const old of ["2층", "1층", "논문 표기 소속", "현 소속(LLM 확인)"]) expect(p).not.toContain(old);
     expect(p).toContain("겹침 0/3");
     expect(p).toContain("**오해소 의심**");
     expect(p).toContain("이니셜형 표시명");
@@ -56,6 +58,24 @@ describe("buildAuthorPrompt", () => {
     expect(p).toContain('"identity": {"verdict": "confirmed|mismatch|ambiguous"');
     expect(p).toContain('"kind": "homepage|scholar|github|affiliation"');
     expect(p).not.toContain('"changes"');
+    // 현 소속 = { name, url, quote, asOf } | null + 규칙(출처 페이지 · S2·기억 아님 · 글자 그대로 · 날짜) — 저자 스펙 §16
+    expect(p).toContain('"currentAffiliation": {"name": "기관 이름(그 페이지 표기 그대로)", "url": "https://… 그 소속을 직접 적은 페이지", "quote": "그 페이지의 문장·구절 글자 그대로(그 사람이 그 기관에 있다는 말 — 기관 이름만은 안 됨)", "asOf": "YYYY-MM-DD|YYYY-MM|YYYY 또는 null"} 또는 null');
+    for (const s of ["그 소속을 직접 적은 페이지", "S2 프로필·기억·추측은 출처가 아니다", "글자 그대로", "quote가 실제로 있는지 확인", "YYYY-MM-DD·YYYY-MM·YYYY", "PDF는 확인할 수 없다"]) expect(p).toContain(s);
+  });
+
+  it("현 소속 줄 — 출처 있는 관찰이면 주소·문장·날짜, 사람 값이면 그렇다고, 없으면 (없음)", async () => {
+    const a = await seedAuthor(db, "src", { over: { profileSnapshot: snapshotOf() } });
+    await observeAuthorAffiliation(db, {
+      authorId: a.id, raw: "Google DeepMind", validFrom: "2024-08-01", source: "author_verify",
+      evidence: { url: "https://example.org/me", quote: "I am a research scientist at Google DeepMind", asOf: "2024-08", fetchedAt: "2026-11-16T00:00:00.000Z" },
+    });
+    expect(await buildAuthorPrompt(db, await targetOf("src")))
+      .toContain("- 현 소속: Google DeepMind — 출처 https://example.org/me 「I am a research scientist at Google DeepMind」 (2024-08 기준)");
+    const b = await seedAuthor(db, "usr", { over: { profileSnapshot: snapshotOf() } });
+    await observeAuthorAffiliation(db, { authorId: b.id, raw: "Lab U", validFrom: "2026-11-01", source: "user", evidence: { revertOf: "x" } });
+    expect(await buildAuthorPrompt(db, await targetOf("usr"))).toContain("- 현 소속: Lab U — 사람이 정한 값");
+    await seedAuthor(db, "nob", { over: { profileSnapshot: snapshotOf() } });
+    expect(await buildAuthorPrompt(db, await targetOf("nob"))).toContain("- 현 소속: (없음)");
   });
 
   it("refresh: identity 블록 없음 · diffAuthorSnapshots 문단(신규 편·인용 +) · 최신 llm 행 대비 서재 신규 논문 · 이전 절 본문·작성일", async () => {
@@ -78,6 +98,9 @@ describe("buildAuthorPrompt", () => {
     expect(p).toContain("2026-08-01");
     expect(p).toContain('"changes": [string]');
     expect(p).not.toContain('"identity"');
-    expect(AUTHOR_PROFILE_VERSION).toBe("ap1");
+    expect(p).toContain('"currentAffiliation": {"name"'); // refresh도 같은 꼴
+    expect(p).toContain("null은 \"출처 있는 지금 소속을 찾지 못했다\"로 읽힌다");
+    // ap2(2026-11-16): 현 소속 꼴이 { name, url, quote, asOf }로 바뀐 버전 — passDVersion에 실린다.
+    expect(AUTHOR_PROFILE_VERSION).toBe("ap2");
   });
 });

@@ -11,8 +11,8 @@ import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import InboxStage from "@/app/inbox/inbox-stage";
-import { overlapText } from "@/app/inbox/author-card";
-import type { AuthorItem } from "@/inbox/load-author";
+import { AFFILIATION_EFFECT, AFFILIATION_QUESTION, affiliationStatusLine, asOfText, overlapText } from "@/app/inbox/author-card";
+import type { AuthorAffiliationItem, AuthorItem } from "@/inbox/load-author";
 import { STREAM_META } from "@/inbox/streams";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
@@ -20,6 +20,7 @@ const render = (el: React.ReactElement) =>
   renderToStaticMarkup(<AppRouterContext.Provider value={routerStub}>{el}</AppRouterContext.Provider>);
 
 const item: AuthorItem = {
+  kind: "identity",
   authorId: "00000000-0000-4000-8000-000000000001", slug: "jane-doe", name: "Jane Doe", s2AuthorId: "1701686",
   s2Url: "https://www.semanticscholar.org/author/1701686", pageHref: "/authors/jane-doe",
   libraryCount: 5, paperTitles: ["Paper One", "Paper Two", "Paper Three"], morePapers: 2,
@@ -85,5 +86,50 @@ describe("저자 카드 — 갈래", () => {
     const html = render(<InboxStage stream="author" items={[]} />);
     expect(html).toContain("진행할 목록 없음");
     expect(html).toContain(STREAM_META.author.emptyNote);
+  });
+});
+
+describe("InboxStage — 저자 지금 소속 카드(저자 스펙 §16.4)", () => {
+  const aff: AuthorAffiliationItem = {
+    kind: "affiliation", authorId: "00000000-0000-4000-8000-000000000003", slug: "noam-shazeer", name: "Noam Shazeer",
+    pageHref: "/authors/noam-shazeer", libraryCount: 4, current: null, reason: "페이지에서 그 문장을 찾지 못함",
+    proposed: { name: "Google", url: "https://noamshazeer.com/", quote: "In 2024 I returned to Google", asOf: "2024-08" },
+    previous: "OpenAI", at: "2026-11-16T03:00:00.000Z", atMonth: "2026년 11월",
+  };
+  const html = render(<InboxStage stream="author" items={[aff]} />);
+
+  it("카드의 질문·판단하면 줄은 소속의 것(신원 카드 문구가 아니다)", () => {
+    expect(html).toContain(AFFILIATION_QUESTION);
+    expect(html).toContain(AFFILIATION_EFFECT);
+    expect(html).not.toContain(STREAM_META.author.question);
+    expect(html).not.toContain(STREAM_META.author.effect);
+  });
+  it("근거 — 사람 말 한 줄(이전 값 · 시도한 달) · 까닭 · 검증기가 찾은 곳(외부 링크 · 문장 · 날짜) · 저자 페이지", () => {
+    expect(html).toContain("지금 소속을 출처로 확인하지 못함 · 이전 값 OpenAI · 2026년 11월 시도");
+    expect(html).toContain("페이지에서 그 문장을 찾지 못함");
+    expect(html).toContain('href="https://noamshazeer.com/" target="_blank"');
+    expect(html).toContain("In 2024 I returned to Google");
+    expect(html).toContain("2024년 8월 기준");
+    expect(html).toContain(`href="/authors/noam-shazeer?from=%2Finbox%3Fstream%3Dauthor"`);
+    // 내부 용어 없음
+    for (const term of ["awaiting", "author_verify", "affiliationCheck", "observation", "관찰"]) expect(html).not.toContain(term);
+  });
+  it("출처 넣기 칸 셋은 검증기 제안으로 미리 채운다", () => {
+    expect(html).toContain('aria-label="소속"');
+    expect(html).toContain('value="Google"');
+    expect(html).toContain('value="https://noamshazeer.com/"');
+    expect(html).toContain('value="In 2024 I returned to Google"');
+    expect(html).toContain("확인하고 적기");
+  });
+  it("행동 셋 — 출처 넣기(강조 · 되돌릴 수 없음) · 모름으로 두기(되돌릴 수 있다) · 다시 찾기(되돌릴 수 없음)", () => {
+    expect(html).toMatch(/border:1px solid var\(--accent-gold\)[^>]*>출처 넣기<\/button><span[^>]*>되돌릴 수 없음/);
+    expect(html).toMatch(/<button[^>]*>모름으로 두기<\/button><\/span>/);
+    expect(html).toMatch(/<button[^>]*>다시 찾기<\/button><span[^>]*>되돌릴 수 없음/);
+  });
+  it("한 줄 문구의 갈래 — 지금 값이 남아 있으면 지금 값 · 같은 값이면 이전 값을 겹쳐 적지 않는다 · 날짜 꼴", () => {
+    expect(affiliationStatusLine({ current: "Lab Q", previous: "Lab Q", atMonth: null })).toBe("지금 소속을 출처로 확인하지 못함 · 지금 값 Lab Q");
+    expect(affiliationStatusLine({ current: "Lab Q", previous: "OpenAI", atMonth: "2026년 1월" }))
+      .toBe("지금 소속을 출처로 확인하지 못함 · 지금 값 Lab Q · 이전 값 OpenAI · 2026년 1월 시도");
+    expect([asOfText("2024"), asOfText("2024-08"), asOfText("2024-08-05"), asOfText(null)]).toEqual(["2024년 기준", "2024년 8월 기준", "2024년 8월 5일 기준", null]);
   });
 });

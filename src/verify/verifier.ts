@@ -24,6 +24,7 @@
  * 있다(무한 루프 없음·조용한 유실 없음).
  */
 import type { Db } from "@/db/client";
+import type { PageText } from "@/verify/http-check";
 // 순환 없음: benchmark/factory는 이 파일에서 **타입만** 가져간다(import type — 런타임에 지워진다).
 import { createBenchmarkVerifier } from "@/verify/benchmark/factory";
 import { createAuthorVerifier } from "@/verify/author/factory";
@@ -155,6 +156,9 @@ export type VerifierDeps = {
    *  영구 착지시키지 않고 종 단위 실패(failedV — 시도 수는 안 태운다)로 재시도에 맡긴다. 옵셔널인
    *  이유: 벤치마크 팩토리(BenchmarkApplyDeps)는 httpCheck만 알고, 러너가 항상 닫아 넘긴다. */
   s2AuthorExists?: (id: string) => Promise<boolean>;
+  /** 근거 페이지 본문 받기(저자 검증기 현 소속 출처 확인 — 저자 스펙 §16). 러너 기본값은 src/verify/http-check.ts fetchPageText
+   *  (httpCheck와 같은 관문·타임아웃 · **던지지 않는 계약**). 옵셔널인 이유는 s2AuthorExists와 같다(쓰는 검증기만 안다 · 러너가 늘 닫는다). */
+  fetchPage?: (url: string) => Promise<PageText>;
 };
 
 /** 팩토리 시그니처 — 인스턴스가 아니라 팩토리인 이유: 인스턴스 목록은 조립 시점에 의존이 닫혀

@@ -4,7 +4,9 @@
 // 원본이고 옛 경로는 같은 함수 객체 — 두 벌이면 타임아웃·판독 규칙 드리프트)과 SSRF 관문(2026-10-04 LLM 검증 잡 최종 리뷰)을 핀한다.
 // 실 네트워크 0 — global fetch 스텁.
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { defaultHttpCheck, HTTP_CHECK_MAX_REDIRECTS, HTTP_CHECK_TIMEOUT_MS, isPublicHttpUrl } from "@/verify/http-check";
+import {
+  defaultHttpCheck, fetchPageText, htmlToText, HTTP_CHECK_MAX_REDIRECTS, HTTP_CHECK_TIMEOUT_MS, HTTP_CHECK_USER_AGENT, isPublicHttpUrl, PAGE_TEXT_MAX_BYTES,
+} from "@/verify/http-check";
 import * as factory from "@/verify/benchmark/factory";
 
 describe("http-check — 공용 승격(이사)", () => {
@@ -80,5 +82,70 @@ describe("defaultHttpCheck — 관문은 요청 전에 · 리다이렉트는 홉
     vi.stubGlobal("fetch", async () => res(302, `https://loop.example/${++n}`));
     expect(await defaultHttpCheck("https://loop.example/0")).toBe(false);
     expect(n).toBe(HTTP_CHECK_MAX_REDIRECTS + 1);
+  });
+});
+
+describe("htmlToText — 사람이 읽는 글(순수 · 저자 현 소속 출처 확인의 재료)", () => {
+  it("실행 스크립트·스타일·SVG·주석은 버리고 태그는 공백으로 · 문자 참조를 풀고 공백을 고른다", () => {
+    const html = `<html><head><title>Jane Roe</title><style>.x{color:red}</style><script>var a = "Fake Corp";</script></head>
+      <body><!-- Old Lab --><h1>Jane&nbsp;Roe</h1><p>Research Scientist,<br>Google&#x20;DeepMind &amp; friends</p><svg><text>Logo Inc</text></svg>
+      <p>Caf&eacute; &#8212; done</p></body></html>`;
+    const t = htmlToText(html);
+    expect(t).toBe("Jane Roe Jane Roe Research Scientist, Google DeepMind & friends Café — done");
+    for (const gone of ["Fake Corp", "color:red", "Old Lab", "Logo Inc"]) expect(t).not.toContain(gone);
+  });
+  it("데이터 스크립트(json)의 글과 설명 메타는 남긴다 — 자바스크립트로 그리는 페이지의 본문 대신", () => {
+    const html = `<head><meta name="description" content="Researcher at OpenAI."><meta property="og:image" content="x.png"></head>
+      <body><div id="root"></div><script id="__NEXT_DATA__" type="application/json">{"bio":"I lead research at OpenAI"}</script></body>`;
+    const t = htmlToText(html);
+    expect(t).toContain("Researcher at OpenAI.");
+    expect(t).toContain("I lead research at OpenAI");
+    expect(t).not.toContain("x.png");
+  });
+});
+
+describe("fetchPageText — 관문·리다이렉트·형식·상한(실 네트워크 0 — fetch 스텁)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const page = (status: number, body: string, headers: Record<string, string> = { "content-type": "text/html; charset=utf-8" }) =>
+    new Response(status >= 300 && status < 400 ? null : body, { status, headers });
+
+  it("2xx HTML → 글 · 최종 주소 · 이름 밝힌 UA · 홉마다 관문", async () => {
+    const seen: { url: string; ua: string | null }[] = [];
+    vi.stubGlobal("fetch", async (u: string, init: RequestInit) => {
+      seen.push({ url: u, ua: new Headers(init.headers).get("user-agent") });
+      if (u === "https://me.example/") return page(301, "", { location: "/about" });
+      return page(200, "<p>I am at <b>Uni X</b>.</p>");
+    });
+    expect(await fetchPageText("https://me.example/")).toEqual({ ok: true, url: "https://me.example/about", text: "I am at Uni X ." });
+    expect(seen).toEqual([{ url: "https://me.example/", ua: HTTP_CHECK_USER_AGENT }, { url: "https://me.example/about", ua: HTTP_CHECK_USER_AGENT }]);
+  });
+  it("관문 밖(사설 주소로 넘김 포함)은 요청하지 않는다 · 4xx·PDF·이미지·시간 초과는 사람 말 사유", async () => {
+    const fetchSpy = vi.fn(async (u: string) => {
+      if (u === "https://hop.example/") return page(302, "", { location: "http://127.0.0.1/admin" });
+      if (u === "https://forbidden.example/") return page(403, "nope");
+      if (u === "https://paper.example/x.pdf") return page(200, "%PDF", { "content-type": "application/pdf" });
+      if (u === "https://img.example/a.png") return page(200, "png", { "content-type": "image/png" });
+      const e = new Error("timeout"); e.name = "TimeoutError"; throw e;
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+    expect(await fetchPageText("http://localhost:3000/")).toEqual({ ok: false, reason: "공개 웹 주소가 아니라 열지 않음" });
+    expect(await fetchPageText("https://hop.example/")).toEqual({ ok: false, reason: "공개 웹 주소가 아니라 열지 않음" });
+    expect(await fetchPageText("https://forbidden.example/")).toEqual({ ok: false, reason: "페이지를 열지 못함(HTTP 403)" });
+    expect(await fetchPageText("https://paper.example/x.pdf")).toEqual({ ok: false, reason: "PDF라 문장을 확인하지 못함" });
+    expect(await fetchPageText("https://img.example/a.png")).toEqual({ ok: false, reason: "읽을 수 없는 형식(image/png)" });
+    expect(await fetchPageText("https://slow.example/")).toEqual({ ok: false, reason: "페이지를 열지 못함(시간 초과)" });
+    expect(fetchSpy.mock.calls.map((c) => c[0])).not.toContain("http://localhost:3000/");
+    expect(fetchSpy.mock.calls.map((c) => c[0])).not.toContain("http://127.0.0.1/admin");
+  });
+  it("본문은 상한까지만 · 평문은 그대로 · 헤더 charset을 따른다", async () => {
+    vi.stubGlobal("fetch", async (u: string) => {
+      if (u === "https://big.example/") return page(200, `<p>${"a ".repeat(PAGE_TEXT_MAX_BYTES)}</p><p>tail marker</p>`);
+      if (u === "https://plain.example/") return page(200, "Jane\n  at  Uni X", { "content-type": "text/plain" });
+      return new Response(new Uint8Array([0x43, 0x61, 0x66, 0xe9]), { status: 200, headers: { "content-type": "text/html; charset=iso-8859-1" } });
+    });
+    const big = await fetchPageText("https://big.example/");
+    expect(big.ok && big.text.includes("tail marker")).toBe(false);
+    expect(await fetchPageText("https://plain.example/")).toEqual({ ok: true, url: "https://plain.example/", text: "Jane at Uni X" });
+    expect(await fetchPageText("https://latin.example/")).toEqual({ ok: true, url: "https://latin.example/", text: "Café" });
   });
 });
