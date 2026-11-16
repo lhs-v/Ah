@@ -61,8 +61,10 @@ export type MoveBasis = "first_page" | "later_page" | "footnote" | "confirmed";
 export type MoveEnd = {
   /** 계열 맨 위(무리의 축 — institutions 사전의 키) */
   familyId: string;
-  /** 그 칸의 기관(접기 전 — 기관 페이지 링크 · institutions 사전의 키) */
+  /** 그 칸의 기관(접기 전 · 지금 그 기관 — 흡수 해소 · 기관 페이지 링크 · institutions 사전의 키) */
   instId: string;
+  /** 그 칸의 그때 이름(positions.ts thenId — 2020년 칸의 Google Brain · instId와 다르면 그 이름이 그 뒤 instId로 흡수됐다 · institutions 사전의 키) */
+  thenId: string;
   /** YYYY-MM-DD(연도뿐인 값 허용) · null = 확인한 날을 모르는 옛 현 소속 */
   date: string | null;
   basis: MoveBasis;
@@ -82,30 +84,36 @@ export type MoveEntry = {
   from: MoveEnd; to: MoveEnd;
   /** 함께 적힘 — 도착(또는 출발) 쪽에 상대 기관이 같은 쪽에 남았다(주 소속은 바뀌었다) */
   coListed: boolean;
+  /** 옮긴 것이 처음 보인 해(positions.ts transitionYear — 도착 쪽 첫 근거가 인쇄 근거일 때만) · null = 해 모름(도착 쪽 첫 근거가 확인) */
+  year: string | null;
+  /** 확인으로만 — 도착 쪽을 현 소속 확인으로만 안다(시작 날짜가 없다) */
+  asOfOnly: boolean;
 };
 
 /** 함께 적힘 — 뒤 판 첫 쪽이 그 저자에게 주 소속과 함께 적은 새 기관. 옮김으로 세지 않는다(무리·사람 수 밖). */
 export type CoListingEntry = {
   authorId: string; authorSlug: string; authorName: string;
-  /** 함께 적힌 새 기관(계열 맨 위 · 접기 전) — 표기가 원장에 없으면 둘 다 null(raw만) */
-  familyId: string | null; instId: string | null; raw: string;
-  /** 그 쪽의 주 소속(계열 맨 위 · 접기 전) */
-  withFamilyId: string; withInstId: string;
+  /** 함께 적힌 새 기관(계열 맨 위 · 접기 전 · 그때 이름) — 표기가 원장에 없으면 셋 다 null(raw만) */
+  familyId: string | null; instId: string | null; thenId: string | null; raw: string;
+  /** 그 쪽의 주 소속(계열 맨 위 · 접기 전 · 그때 이름) */
+  withFamilyId: string; withInstId: string; withThenId: string;
   date: string; version: string | null; paperId: string | null; title: string;
 };
 
-/** 무리 — 같은 계열 쌍으로 옮긴 사람들. year 무리는 도착 근거의 해마다, pair 무리는 해를 가리지 않는다. */
+/** 무리 — 같은 계열 쌍으로 옮긴 사람들. year 무리는 옮긴 것이 처음 보인 해마다(해 모름은 따로), pair 무리는 해를 가리지 않는다. */
 export type MoveGroup = {
-  /** 주소 키 — year "2022:openai~anthropic" · pair "openai~anthropic"(계열 맨 위 slug) */
+  /** 주소 키 — year "2022:openai~anthropic"(해 모름은 "none:…") · pair "openai~anthropic"(계열 맨 위 slug) */
   key: string;
   fromId: string; toId: string;
-  /** 도착 근거의 해(year 무리) · pair 무리 = null · 날짜 없는 꼬리 도착만 모인 year 무리 = null */
+  /** 옮긴 것이 처음 보인 해(year 무리 — MoveEntry.year) · pair 무리 = null · 해 모름(확인으로만 아는 도착)만 모인 year 무리 = null */
   year: string | null;
   /** 서로 다른 사람 수(movement.ts moversByPair) */
   people: number;
+  /** 그중 해 모름인 사람 수 — 이 무리 안의 옮김이 전부 해 모름(확인으로만 아는 도착)인 사람 */
+  unknownYear: number;
   /** 이 무리의 이동 — moves 인덱스(도착 날짜 내림 → 저자 slug) */
   moves: number[];
-  /** 사이의 해 — 출발 근거 해의 최솟값 ~ 도착 근거 해의 최댓값(모르면 출발 쪽만) · 해를 하나도 모르면 null */
+  /** 사이의 해 — 인쇄 근거의 해만(출발 쪽 마지막 근거 · 옮김의 해 — 확인한 날은 넣지 않는다) · 해를 하나도 모르면 null */
   span: [number, number] | null;
 };
 
@@ -114,7 +122,7 @@ export type MoveLog = {
   moves: MoveEntry[];
   /** 날짜 내림 → 저자 slug */
   coListings: CoListingEntry[];
-  /** year = 해마다(최근 해 먼저 — 해 안에서 사람 수 내림 → 가장 늦은 근거 날짜 내림 → 이름) · pair = 계열 쌍마다(사람 수 내림 → 가장 늦은 근거 날짜 내림 → 이름) */
+  /** year = 해마다(최근 해 먼저 · 해 모름은 맨 뒤 — 해 안에서 사람 수 내림 → 가장 늦은 근거 날짜 내림 → 이름) · pair = 계열 쌍마다(사람 수 내림 → 가장 늦은 근거 날짜 내림 → 이름) */
   groups: { year: MoveGroup[]; pair: MoveGroup[] };
   /** 이름 사전 — moves·coListings가 가리키는 기관(계열 맨 위·접기 전 모두) */
   institutions: Record<string, { name: string; slug: string }>;

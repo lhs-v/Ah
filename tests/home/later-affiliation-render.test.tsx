@@ -226,7 +226,7 @@ describe("시안 막대 · 고르기", () => {
     expect(paperLaterStatus(v({ skipped: "no_reading" }))).toBe("첫 쪽 읽기 전 · 따지지 않음");
     expect(paperLaterStatus(v({ unfolded: ["Ohm Chip"] }))).toBe("해당 없음 · 목록에 없는 이름 1개");
     expect(paperLaterStatus(v({}))).toBe("이 논문엔 해당 없음");
-    expect(institutionLaterStatus({ institutionId: "i", name: "OpenAI", familyWide: false, rows: [], arrivals: [] })).toBe("이 기관엔 해당 없음");
+    expect(institutionLaterStatus({ institutionId: "i", name: "OpenAI", familyWide: false, rows: [], arrivals: [], verifiedOnly: [] })).toBe("이 기관엔 해당 없음");
   });
 });
 

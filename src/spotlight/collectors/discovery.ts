@@ -7,13 +7,13 @@
  *   · 키는 **사실이 같으면 같다**: 대상 id(+ 이동·앵커 쌍처럼 사실을 가르는 값). 다시 돌아도 같은 카드라 노출 기록이 이어지고,
  *     사실이 바뀌면(다른 기관으로 또 옮김·다른 앵커 쌍) 새 카드다. 앵커 쌍은 순위가 아니라 id 순서로 적는다(1·2위 뒤집힘은
  *     같은 사실). 상위 N 자르기도 동률을 키로 갈라 회차마다 같은 N장이다 — 회차마다 바뀌는 값(바깥 피인용)은 순서에 쓰지 않는다.
- * 재료는 새로 정의하지 않는다: 서재 내부 피인용(insights/next-read) · 이동 한 규칙(movement.ts 칸 열 — 접기 family·꼬리 없음) · 앵커 소속·분포.
+ * 재료는 새로 정의하지 않는다: 서재 내부 피인용(insights/next-read) · 자리 한 벌(positions.ts — family 단계 옮김·확인 칸 없음) · 앵커 소속·분포.
  * 서재가 커지면 종류마다 수백 장이 될 수 있어 상위 DISCOVERY_TOP만 싣는다(드묾 요인은 장수로 나눌 뿐 표를 줄이지 않는다).
  * actor "system"·확인 가치 중립(1.0) — 서재 상태에서 계산한 것이라 검증 재료가 따로 없다.
  */
 import { eq, inArray } from "drizzle-orm";
 import { institutions, methods, paperMethods, papers } from "@/db/schema";
-import { loadAuthorColumns, movesOf, type InstitutionMove } from "@/institutions/movement";
+import { loadPositionsBook, type PositionTransition } from "@/institutions/positions";
 import { entityAnchorShare } from "@/anchors/distribution";
 import type { AnchorsView } from "@/anchors/load";
 import { ANCHOR_THRESHOLD, GENERIC_SHARE } from "@/anchors/vocab";
@@ -116,58 +116,53 @@ const unopenedHub: Collector = {
 };
 
 /**
- * author_move — 저자의 **논문으로 뒷받침되는 가장 최근 이동** 하나. 열·이동은 이동 한 규칙(movement.ts)의 옵션 **접기 family · 꼬리 없음**이다:
- *   · 꼬리 없음 — 현재 소속(authors.current_affiliation, LLM 출처)은 열에 넣지 않는다. 실측에서 그 꼬리만으로 "Google → OpenAI"처럼
- *     사실과 다른 이동을 단정했다(근거 있는 후킹이 아니다). 이동·직전 이동·꼬리 칸 수 모두 논문 칸만으로 읽는다.
- *   · 접기 family — 계열 맨 위로 접어 센다(기관 스펙 §15 — /institutions "상위로 접기"·사람 보기와 같은 family.ts 규칙): 첫 쪽 소속은
+ * author_move — 저자의 **논문으로 뒷받침되는 가장 최근 옮김** 하나. 자리·옮김은 자리 한 벌(positions.ts — 기관 스펙 §16.6)의 family 단계를
+ * **확인 칸 없이**(checks false) 읽는다:
+ *   · 확인 칸 없음 — 현 소속(authors.current_affiliation — 저자 검증의 as-of 값)은 자리에 넣지 않는다. 실측에서 그 칸만으로 "Google → OpenAI"처럼
+ *     사실과 다른 이동을 단정했다(근거 있는 후킹이 아니다). 옮김·직전 옮김·도착 자리 칸 수 모두 인쇄 근거(논문·개정판·각주)만으로 읽는다.
+ *   · family 단계 — 계열 맨 위로 접어 센다(기관 스펙 §15 — /institutions "상위로 접기"·사람 보기와 같은 family.ts 규칙): 첫 쪽 소속은
  *     부서 수준 표기라("Google Research" → "Google DeepMind", "Alibaba Group" → "Qwen Team") 접지 않으면 같은 회사 안의 표기 차이가
- *     이동 카드가 된다. 키·전후 기관 이름도 접은 기관이다.
- * 이동과 꼬리 칸 수는 **같은 열**에서 읽는다(전엔 꼬리를 따로 다시 세워 두 규칙이 어긋날 자리가 있었다). 열이 흔들리는 경우(겸직 저자의
- * A→B→A 왕복)에 회차마다 "마지막 이동"이 바뀌어 카드가 깜빡이지 않게(리뷰 I3), 도착이 자리 잡은 이동만 낸다:
- *   · 도착 기관이 열 끝에서 2칸 이상 이어질 때
- *   · 그리고 직전 이동의 역방향(왕복 — 겸직이 번갈아 첫 소속으로 찍힌 것)이 아닐 때
- * 정렬은 도착 연도 내림 → 서재 편수 내림 → 키 — "최근에 옮긴 저자"가 앞이다. 도착 칸이 논문이라 연도는 늘 있다.
+ *     이동 카드가 된다. 키·전후 기관 이름도 계열 맨 위다.
+ * 옮김과 도착 자리는 **같은 자리 열**에서 읽는다. 열이 흔들리는 경우(겸직 저자의 A→B→A 왕복)에 회차마다 "마지막 옮김"이 바뀌어 카드가
+ * 깜빡이지 않게(리뷰 I3), 도착이 자리 잡은 옮김만 낸다:
+ *   · 마지막 옮김의 도착 자리(= 마지막 자리)가 2칸 이상일 때
+ *   · 그리고 직전 옮김의 역방향(왕복 — 겸직이 번갈아 첫 소속으로 찍힌 것)이 아닐 때
+ * 정렬은 옮김의 해 내림 → 서재 편수 내림 → 키 — "최근에 옮긴 저자"가 앞이다. 도착 칸이 인쇄 근거라 해는 늘 있다.
  */
 const authorMove: Collector = {
   name: "author_move",
   kinds: ["author_move"],
   async collect({ db, now, anchors }) {
-    const columns = await loadAuthorColumns(db, { fold: "family", tail: false });
-    // 저자마다 열 순서대로 — 마지막 이동이 가장 최근, 그 앞이 직전 이동. 꼬리 칸 수 = 열 끝에서부터 같은 기관이 이어진 칸 수.
-    const byAuthor = new Map<string, { moves: InstitutionMove[]; tailRun: number }>();
-    for (const c of columns) {
-      const moves = movesOf([c]);
-      if (moves.length === 0) continue;
-      const tailInst = c.cells[c.cells.length - 1].instId;
-      let tailRun = 0;
-      for (let i = c.cells.length - 1; i >= 0 && c.cells[i].instId === tailInst; i--) tailRun++;
-      byAuthor.set(c.authorId, { moves, tailRun });
-    }
+    const book = await loadPositionsBook(db, { checks: false });
+    const byAuthor = new Map<string, PositionTransition[]>();
+    for (const p of book.authors) if (p.familyTransitions.length > 0) byAuthor.set(p.authorId, p.familyTransitions);
     if (byAuthor.size === 0) return [];
     const links = await linkedPaperIds(db, "author", [...byAuthor.keys()]);
-    const keep: InstitutionMove[] = [];
-    for (const [authorId, { moves, tailRun }] of byAuthor) {
+    const keep: PositionTransition[] = [];
+    for (const [authorId, moves] of byAuthor) {
       if ((links.get(authorId)?.length ?? 0) < AUTHOR_MOVE_MIN_PAPERS) continue;
       const last = moves[moves.length - 1];
       const prev = moves.length >= 2 ? moves[moves.length - 2] : null;
-      if (prev && prev.fromId === last.toId && prev.toId === last.fromId) continue; // 왕복
-      if (tailRun < 2) continue; // 도착이 한 칸뿐 — 다음 논문이 이어질 때 낸다(마지막 이동의 도착 = 열 끝 기관이라 칸 수만 본다)
+      if (prev && prev.from.id === last.to.id && prev.to.id === last.from.id) continue; // 왕복
+      if (last.to.cells.length < 2) continue; // 도착이 한 칸뿐 — 다음 논문이 이어질 때 낸다(마지막 옮김의 도착 = 마지막 자리)
       keep.push(last);
     }
     if (keep.length === 0) return [];
-    const instIds = [...new Set(keep.flatMap((m) => [m.fromId, m.toId]))];
+    const instIds = [...new Set(keep.flatMap((m) => [m.from.id, m.to.id]))];
     const names = new Map((await db.select({ id: institutions.id, name: institutions.name })
       .from(institutions).where(inArray(institutions.id, instIds))).map((r) => [r.id, r.name]));
+    const nameOfAuthor = new Map(book.authors.map((p) => [p.authorId, p] as const));
     const drafts = keep.map((m) => {
       const paperIds = links.get(m.authorId) ?? [];
+      const who = nameOfAuthor.get(m.authorId)!;
       const draft: CardDraft<"author_move"> = {
         // 이동 사실(전·후 기관)까지 키에 — 같은 저자가 또 옮기면 새 소식이다.
-        key: `author_move:${m.authorId}:${m.fromId}:${m.toId}`, kind: "author_move", subjectKind: "author", subjectId: m.authorId,
+        key: `author_move:${m.authorId}:${m.from.id}:${m.to.id}`, kind: "author_move", subjectKind: "author", subjectId: m.authorId,
         payload: {
-          name: m.authorName, fromInst: names.get(m.fromId) ?? "(알 수 없음)", toInst: names.get(m.toId) ?? "(알 수 없음)",
+          name: who.name, fromInst: names.get(m.from.id) ?? "(알 수 없음)", toInst: names.get(m.to.id) ?? "(알 수 없음)",
           papers: paperIds.length, year: m.year,
         },
-        href: hrefOf.author(m.authorSlug), anchorKey: anchorKeyOf(anchors, paperIds), occurredAt: now,
+        href: hrefOf.author(who.slug), anchorKey: anchorKeyOf(anchors, paperIds), occurredAt: now,
         magnitudeRaw: paperIds.length, verify: DISCOVERY_VERIFY, paperIds, actor: "system",
         subjectAlive: true, // 저자 행은 지워지지 않는다(병합은 열을 옮길 뿐 — 이동 열이 이미 그 결과다)
       };

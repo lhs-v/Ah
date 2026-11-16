@@ -50,9 +50,9 @@ describe("moves-words — 로/으로 · 날짜 · 사이", () => {
 });
 
 const end = (familyId: string, instId: string, date: string | null, stars: string[], over: Partial<MoveEnd> = {}): MoveEnd =>
-  ({ familyId, instId, date, basis: "first_page", version: null, paperId: stars[0] ?? null, title: "T", stars, ...over });
+  ({ familyId, instId, thenId: instId, date, basis: "first_page", version: null, paperId: stars[0] ?? null, title: "T", stars, ...over });
 const move = (authorSlug: string, from: MoveEnd, to: MoveEnd): MoveEntry =>
-  ({ authorId: `id-${authorSlug}`, authorSlug, authorName: authorSlug.toUpperCase(), verified: authorSlug !== "kim", from, to, coListed: false });
+  ({ authorId: `id-${authorSlug}`, authorSlug, authorName: authorSlug.toUpperCase(), verified: authorSlug !== "kim", from, to, coListed: false, year: to.date?.slice(0, 4) ?? null, asOfOnly: false });
 
 function log(): MoveLog {
   const moves = [
@@ -62,15 +62,18 @@ function log(): MoveLog {
   ];
   return {
     moves,
-    coListings: [{ authorId: "id-kingma", authorSlug: "kingma", authorName: "Kingma", familyId: "openai", instId: "openai", raw: "OpenAI", withFamilyId: "uva", withInstId: "uva", date: "2017-01-30", version: "v9", paperId: "adam", title: "Adam" }],
+    coListings: [{
+      authorId: "id-kingma", authorSlug: "kingma", authorName: "Kingma", familyId: "openai", instId: "openai", thenId: "openai", raw: "OpenAI",
+      withFamilyId: "uva", withInstId: "uva", withThenId: "uva", date: "2017-01-30", version: "v9", paperId: "adam", title: "Adam",
+    }],
     groups: {
       year: [
-        { key: "2022:google~openai", fromId: "google", toId: "openai", year: "2022", people: 1, moves: [2], span: [2019, 2022] },
-        { key: "2021:openai~anthropic", fromId: "openai", toId: "anthropic", year: "2021", people: 2, moves: [0, 1], span: [2020, 2021] },
+        { key: "2022:google~openai", fromId: "google", toId: "openai", year: "2022", people: 1, unknownYear: 0, moves: [2], span: [2019, 2022] },
+        { key: "2021:openai~anthropic", fromId: "openai", toId: "anthropic", year: "2021", people: 2, unknownYear: 0, moves: [0, 1], span: [2020, 2021] },
       ],
       pair: [
-        { key: "openai~anthropic", fromId: "openai", toId: "anthropic", year: null, people: 2, moves: [0, 1], span: [2020, 2021] },
-        { key: "google~openai", fromId: "google", toId: "openai", year: null, people: 1, moves: [2], span: [2019, 2022] },
+        { key: "openai~anthropic", fromId: "openai", toId: "anthropic", year: null, people: 2, unknownYear: 0, moves: [0, 1], span: [2020, 2021] },
+        { key: "google~openai", fromId: "google", toId: "openai", year: null, people: 1, unknownYear: 0, moves: [2], span: [2019, 2022] },
       ],
     },
     institutions: {

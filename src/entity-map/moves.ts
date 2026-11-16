@@ -1,21 +1,26 @@
 /**
- * 사람 보기 `오간 사람` 렌즈 재료(엔티티 지도 스펙 §9.6 · 기관 스펙 §15.6) — 순수(DB 0). load.ts가 기관 렌즈 응답에 싣는다(EntityMap.moveLog).
- * 재료는 이동 한 규칙(movement.ts)의 접기 none 열 하나다(꼬리 포함 — 사람 보기 선과 같다). 여기서 family로 접는다(foldColumns — 같은 열·칸 순서):
- *   - 이동 = 접은 열의 movesWithRuns — 같은 계열 안의 부서 이동은 이동이 아니다(/institutions "상위로 접기"·스포트라이트와 같은 접기).
- *   - 두 끝 = InstitutionMove.fromCell(출발 기관의 마지막 근거)·toCell(도착 기관의 첫 근거). 옮긴 날은 모른다 — 화면은 두 날짜 "사이"로 쓴다.
- *     별 = 그 끝 무리(run)의 논문 칸 중 하늘에 있는 논문(onSky) — 관찰·확인 칸은 별이 아니다(그 논문의 별은 논문 당시 자리에 이미 있다).
+ * 사람 보기 `오간 사람` 렌즈 재료(엔티티 지도 스펙 §9.6 · 기관 스펙 §15.6·§16.6) — 순수(DB 0). load.ts가 기관 렌즈 응답에 싣는다(EntityMap.moveLog).
+ * 재료는 칸 열 하나(접기 none·확인 칸 포함 — 사람 보기 선과 같다)이고, 옮김은 자리 한 벌(positions.ts)의 family 단계 옮김이다:
+ *   - 이동 = 계열 단계 자리 사이(transitionsOf) — 같은 계열 안의 부서 이동은 이동이 아니다(/institutions "상위로 접기"·스포트라이트와 같은 접기).
+ *   - 두 끝 = 출발 자리의 마지막 칸 · 도착 자리의 첫 칸. 옮긴 날은 모른다 — 화면은 두 날짜 "사이"로 쓴다. 끝마다 그때 이름(thenId — 2020년
+ *     칸의 Google Brain)과 지금 기관(instId — 흡수 해소)을 함께 싣는다. 별 = 그 끝 자리의 논문 칸 중 하늘에 있는 논문(onSky) — 관찰·확인
+ *     칸은 별이 아니다(그 논문의 별은 논문 당시 자리에 이미 있다).
+ *   - 해 = 옮김의 해(positions.ts transitionYear) — 도착의 첫 근거가 인쇄 근거(논문·개정판·각주)면 그 해, 확인이면 null. 확인한 날은 사건의
+ *     날이 아니라 해마다 묶음에서 끝의 "해 모름" 칸(year null)으로 간다(감사 §4-8 — 저자 검증 관찰이 모두 2026년이라 2026년 칸에 무리 31이 몰렸다).
+ *     사이 해(span)도 인쇄 근거의 해만 쓴다.
  *   - 함께 적힘 = 접기 none 열의 coListingsOf를 계열로 접어 본다 — 함께 적힌 새 기관이 그 쪽의 주 소속과 같은 계열이면 뺀다(같은 회사 부서 이름).
  *     옮김이 아니라 무리·사람 수에 들지 않는다(sources §4-1 권고 — 사용자 확인 대기).
- *   - 무리: year = (도착 근거의 해, 출발 계열, 도착 계열) · pair = (출발 계열, 도착 계열). 사람 수 = 서로 다른 저자(movement.ts moversByPair).
+ *   - 무리: year = (옮김의 해 · 모르면 null, 출발 계열, 도착 계열) · pair = (출발 계열, 도착 계열). 사람 수 = 서로 다른 저자(movement.ts moversByPair).
  * 결정론: 이동 = 도착 날짜 내림(모름은 맨 뒤) → 저자 slug → 출발 날짜 내림 · 무리 정렬은 types.ts MoveLog 주석 · 이름 비교는 cmpStr.
  */
 import { cmpStr } from "@/lib/cmp";
 import { yearStr } from "@/lib/year";
-import { coListingsOf, foldColumns, movesWithRuns, moversByPair, type AuthorColumn, type MoveCell } from "@/institutions/movement";
+import { coListingsOf, moversByPair, type AuthorColumn } from "@/institutions/movement";
+import { runsOfColumn, transitionsOf, type MoveCell, type PositionContext } from "@/institutions/positions";
 import type { CoListingEntry, MoveEnd, MoveEntry, MoveGroup, MoveLog } from "./types";
 
 export type MoveLogInput = {
-  /** 접기 none·꼬리 포함 열(movement.ts loadAuthorColumns) */
+  /** 접기 none·확인 칸 포함 열(positions.ts loadAuthorColumns) */
   columns: readonly AuthorColumn[];
   /** 계열 맨 위(family.ts topOf) */
   topOf: (id: string) => string;
@@ -38,20 +43,20 @@ function endOf(cell: MoveCell, run: readonly MoveCell[], onSky: ReadonlySet<stri
     stars.push(c.paperId);
   }
   return {
-    familyId: cell.instId, instId: cell.ownId, date: cell.date, basis: cell.basis, version: cell.version,
+    familyId: cell.instId, instId: cell.ownId, thenId: cell.thenId, date: cell.date, basis: cell.basis, version: cell.version,
     paperId: cell.paperId, title: cell.title, stars,
   };
 }
 
 const yearNum = (d: string | null): number | null => { const y = yearStr(d); return y == null ? null : Number(y); };
 
-/** 무리의 사이 해 — 출발 근거 해의 최솟값 ~ 도착 근거 해의 최댓값(도착 해를 모르면 출발 쪽 해로). */
+/** 무리의 사이 해 — 인쇄 근거의 해만(출발 = 출발 쪽 마지막 근거가 확인이 아니면 그 해 · 도착 = 옮김의 해). 해를 하나도 모르면 null. */
 function spanOf(moves: readonly MoveEntry[]): [number, number] | null {
   let lo: number | null = null;
   let hi: number | null = null;
   for (const m of moves) {
-    const f = yearNum(m.from.date);
-    const t = yearNum(m.to.date) ?? f;
+    const f = m.from.basis === "confirmed" ? null : yearNum(m.from.date);
+    const t = m.year == null ? null : Number(m.year);
     for (const y of [f, t]) {
       if (y == null) continue;
       lo = lo == null ? y : Math.min(lo, y);
@@ -63,13 +68,15 @@ function spanOf(moves: readonly MoveEntry[]): [number, number] | null {
 
 export function buildMoveLog(input: MoveLogInput): MoveLog {
   const { topOf, onSky } = input;
-  const folded = foldColumns(input.columns, { topOf });
+  // 계열 단계 자리만 쓴다 — 그때 이름의 지금 기관(nowOf)은 끝마다 instId로 이미 싣는다.
+  const ctx: PositionContext = { topOf, nowOf: () => null };
   const moves: MoveEntry[] = [];
-  for (const c of folded) {
-    for (const r of movesWithRuns(c)) {
+  for (const c of input.columns) {
+    for (const t of transitionsOf(runsOfColumn(c, "family", ctx))) {
       moves.push({
         authorId: c.authorId, authorSlug: c.authorSlug, authorName: c.authorName, verified: input.verified.has(c.authorId),
-        from: endOf(r.move.fromCell, r.fromRun, onSky), to: endOf(r.move.toCell, r.toRun, onSky), coListed: r.move.coListed,
+        from: endOf(t.from.cells[t.from.cells.length - 1], t.from.cells, onSky), to: endOf(t.to.cells[0], t.to.cells, onSky),
+        coListed: t.coListed, year: t.year, asOfOnly: t.asOfOnly,
       });
     }
   }
@@ -87,7 +94,7 @@ export function buildMoveLog(input: MoveLogInput): MoveLog {
     seen.add(key);
     coListings.push({
       authorId: cl.authorId, authorSlug: cl.authorSlug, authorName: cl.authorName,
-      familyId, instId: cell.observedId, raw: cell.raw ?? "", withFamilyId, withInstId: cell.instId,
+      familyId, instId: cell.observedId, thenId: cell.observedThenId, raw: cell.raw ?? "", withFamilyId, withInstId: cell.instId, withThenId: cell.thenId,
       date: cell.date, version: cell.version, paperId: cell.paperId, title: cell.title,
     });
   }
@@ -99,7 +106,10 @@ export function buildMoveLog(input: MoveLogInput): MoveLog {
   const groupOf = (idx: number[], fromId: string, toId: string, year: string | null, key: string): MoveGroup => {
     const ms = idx.map((i) => moves[i]);
     const people = moversByPair(ms.map((m) => ({ fromId, toId, authorId: m.authorId })), (m) => m.authorId)[0]?.authors.length ?? 0;
-    return { key, fromId, toId, year, people, moves: idx, span: spanOf(ms) };
+    // 해 모름인 사람 — 이 무리 안의 옮김이 전부 해 모름(확인으로만 아는 도착)
+    const dated = new Set(ms.filter((m) => m.year != null).map((m) => m.authorId));
+    const unknownYear = new Set(ms.filter((m) => !dated.has(m.authorId)).map((m) => m.authorId)).size;
+    return { key, fromId, toId, year, people, unknownYear, moves: idx, span: spanOf(ms) };
   };
   const byName = (a: MoveGroup, b: MoveGroup) => cmpStr(nameOf(a.fromId), nameOf(b.fromId)) || cmpStr(nameOf(a.toId), nameOf(b.toId));
   /** 무리의 가장 늦은 근거 날짜(도착 — 모르면 출발) — 같은 사람 수면 최근 무리가 앞. */
@@ -110,9 +120,8 @@ export function buildMoveLog(input: MoveLogInput): MoveLog {
   const yearBuckets = new Map<string, { year: string | null; fromId: string; toId: string; idx: number[] }>();
   const pairBuckets = new Map<string, { fromId: string; toId: string; idx: number[] }>();
   moves.forEach((m, i) => {
-    const year = yearStr(m.to.date);
-    const yk = JSON.stringify([year, m.from.familyId, m.to.familyId]);
-    const yb = yearBuckets.get(yk) ?? { year, fromId: m.from.familyId, toId: m.to.familyId, idx: [] };
+    const yk = JSON.stringify([m.year, m.from.familyId, m.to.familyId]);
+    const yb = yearBuckets.get(yk) ?? { year: m.year, fromId: m.from.familyId, toId: m.to.familyId, idx: [] };
     yb.idx.push(i);
     yearBuckets.set(yk, yb);
     const pk = JSON.stringify([m.from.familyId, m.to.familyId]);
@@ -134,7 +143,7 @@ export function buildMoveLog(input: MoveLogInput): MoveLog {
     const i = input.institutions.get(id);
     if (i) institutions[id] = { name: i.name, slug: i.slug };
   };
-  for (const m of moves) for (const id of [m.from.familyId, m.from.instId, m.to.familyId, m.to.instId]) note(id);
-  for (const c of coListings) for (const id of [c.familyId, c.instId, c.withFamilyId, c.withInstId]) note(id);
+  for (const m of moves) for (const id of [m.from.familyId, m.from.instId, m.from.thenId, m.to.familyId, m.to.instId, m.to.thenId]) note(id);
+  for (const c of coListings) for (const id of [c.familyId, c.instId, c.thenId, c.withFamilyId, c.withInstId, c.withThenId]) note(id);
   return { moves, coListings, groups: { year, pair }, institutions };
 }

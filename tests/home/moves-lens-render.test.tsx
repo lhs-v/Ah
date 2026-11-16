@@ -18,39 +18,41 @@ const RELATIVE = /나중에|이전|지금/;
 const DIRECTION_COLOR = /color:var\(--accent-(gold|teal)\)">[→←]/;
 
 const end = (familyId: string, instId: string, date: string | null, stars: string[], over: Partial<MoveEnd> = {}): MoveEnd =>
-  ({ familyId, instId, date, basis: "first_page", version: null, paperId: stars[0] ?? null, title: `${instId} paper`, stars, ...over });
+  ({ familyId, instId, thenId: instId, date, basis: "first_page", version: null, paperId: stars[0] ?? null, title: `${instId} paper`, stars, ...over });
 const move = (slug: string, name: string, from: MoveEnd, to: MoveEnd, over: Partial<MoveEntry> = {}): MoveEntry =>
-  ({ authorId: `id-${slug}`, authorSlug: slug, authorName: name, verified: true, from, to, coListed: false, ...over });
+  ({ authorId: `id-${slug}`, authorSlug: slug, authorName: name, verified: true, from, to, coListed: false, year: to.date?.slice(0, 4) ?? null, asOfOnly: false, ...over });
 
 function log(): MoveLog {
   const moves: MoveEntry[] = [
     move("ann", "Ann Lee", end("openai", "openai", "2020-05-28", ["gpt3"]), end("anthropic", "anthropic", "2021-12-01", ["hh"])),
+    // Bob — 도착 쪽을 현 소속 확인으로만 안다(positions.ts): 옮김의 해가 없다(해 모름 칸)
     move("bob", "Bob Park", end("openai", "openai", "2020-05-28", ["gpt3"]), end("anthropic", "anthropic", "2026-11-02", [], { basis: "confirmed", paperId: null, title: "" }),
-      { verified: false }),
+      { verified: false, year: null, asOfOnly: true }),
     move("kingma", "Diederik P. Kingma",
       end("uva", "uva", "2017-01-30", ["adam"], { basis: "later_page", version: "v9", paperId: "adam", title: "Adam: A Method for Stochastic Optimization" }),
-      end("google", "gdm", "2020-11-26", ["sde"], { title: "Score-Based Generative Modeling" })),
+      end("google", "gdm", "2020-11-26", ["sde"], { thenId: "brain", title: "Score-Based Generative Modeling" })),
   ];
   return {
     moves,
     coListings: [{
-      authorId: "id-kingma", authorSlug: "kingma", authorName: "Diederik P. Kingma", familyId: "openai", instId: "openai", raw: "OpenAI",
-      withFamilyId: "uva", withInstId: "uva", date: "2017-01-30", version: "v9", paperId: "adam", title: "Adam: A Method for Stochastic Optimization",
+      authorId: "id-kingma", authorSlug: "kingma", authorName: "Diederik P. Kingma", familyId: "openai", instId: "openai", thenId: "openai", raw: "OpenAI",
+      withFamilyId: "uva", withInstId: "uva", withThenId: "uva", date: "2017-01-30", version: "v9", paperId: "adam", title: "Adam: A Method for Stochastic Optimization",
     }],
     groups: {
       year: [
-        { key: "2026:openai~anthropic", fromId: "openai", toId: "anthropic", year: "2026", people: 1, moves: [1], span: [2020, 2026] },
-        { key: "2021:openai~anthropic", fromId: "openai", toId: "anthropic", year: "2021", people: 1, moves: [0], span: [2020, 2021] },
-        { key: "2020:university-of-amsterdam~google", fromId: "uva", toId: "google", year: "2020", people: 1, moves: [2], span: [2017, 2020] },
+        { key: "2021:openai~anthropic", fromId: "openai", toId: "anthropic", year: "2021", people: 1, unknownYear: 0, moves: [0], span: [2020, 2021] },
+        { key: "2020:university-of-amsterdam~google", fromId: "uva", toId: "google", year: "2020", people: 1, unknownYear: 0, moves: [2], span: [2017, 2020] },
+        { key: "none:openai~anthropic", fromId: "openai", toId: "anthropic", year: null, people: 1, unknownYear: 1, moves: [1], span: [2020, 2020] },
       ],
       pair: [
-        { key: "openai~anthropic", fromId: "openai", toId: "anthropic", year: null, people: 2, moves: [0, 1], span: [2020, 2026] },
-        { key: "university-of-amsterdam~google", fromId: "uva", toId: "google", year: null, people: 1, moves: [2], span: [2017, 2020] },
+        { key: "openai~anthropic", fromId: "openai", toId: "anthropic", year: null, people: 2, unknownYear: 1, moves: [0, 1], span: [2020, 2021] },
+        { key: "university-of-amsterdam~google", fromId: "uva", toId: "google", year: null, people: 1, unknownYear: 0, moves: [2], span: [2017, 2020] },
       ],
     },
     institutions: {
       openai: { name: "OpenAI", slug: "openai" }, anthropic: { name: "Anthropic", slug: "anthropic" }, google: { name: "Google", slug: "google" },
       gdm: { name: "Google DeepMind", slug: "google-deepmind" }, uva: { name: "University of Amsterdam", slug: "university-of-amsterdam" },
+      brain: { name: "Google Brain", slug: "google-brain" },
     },
   };
 }
@@ -61,11 +63,15 @@ const list = (over: Partial<typeof MOVES_VIEW_DEFAULT> = {}, variant: "side" | "
 describe("MovesList — 무리 목록(해마다 | 쌍마다)", () => {
   it("렌즈 셋(기관 | 저자 | 오간 사람) · 머리 · 해마다 절 · 무리 줄 `OpenAI에서 Anthropic으로 · n명 · 사이 해` · 함께 적힘 절", () => {
     const html = list();
-    for (const s of [">기관<", ">저자<", ">오간 사람<", "누가 어디서 어디로", "첫 쪽 주 소속이 바뀐 때", "해 = 도착 쪽 첫 근거의 해"]) expect(html).toContain(s);
-    expect(html).toMatch(/aria-pressed="true"[^>]*>오간 사람</);
-    for (const s of ["2026년", "2021년", "2020년", "OpenAI에서 Anthropic으로", "University of Amsterdam에서 Google로", "1명", "2020~2021년 사이", "2017~2020년 사이"]) {
+    for (const s of [">기관<", ">저자<", ">오간 사람<", "누가 어디서 어디로", "첫 쪽 주 소속이 바뀐 때", "해 = 도착 쪽 첫 인쇄 근거의 해(확인으로만 아는 옮김은 해 모름)"]) {
       expect(html).toContain(s);
     }
+    expect(html).toMatch(/aria-pressed="true"[^>]*>오간 사람</);
+    for (const s of ["2021년", "2020년", "해 모름 · 확인으로만", "OpenAI에서 Anthropic으로", "University of Amsterdam에서 Google로", "1명", "2020~2021년 사이", "2017~2020년 사이"]) {
+      expect(html).toContain(s);
+    }
+    expect(html).not.toContain("2026년"); // 확인한 날(2026-11)은 옮긴 해가 아니다 — 해 모름 칸(감사 §4-8)
+    expect(html.indexOf("2020년")).toBeLessThan(html.indexOf("해 모름 · 확인으로만")); // 해 모름은 끝
     expect(html).toContain("OpenAI에서 Anthropic으로 · 1명 · 2020~2021년 사이"); // 무리 한 줄(행 제목 풀이)
     expect(html).toContain("함께 적힘 · 옮김으로 세지 않음");
     expect(html).toContain("University of Amsterdam · OpenAI — Adam: A Method for Stochastic Optimization");
@@ -79,7 +85,7 @@ describe("MovesList — 무리 목록(해마다 | 쌍마다)", () => {
     const html = list({ by: "pair", refs: true });
     expect(html).toContain("쌍마다 · 모든 해");
     expect(html).toContain("2명");
-    expect(html).toContain("2020~2026년 사이");
+    expect(html).toContain("2020~2021년 사이"); // 사이 해는 인쇄 근거의 해만(Bob의 2026년 확인은 넣지 않는다)
     expect(html).toContain("근거 24·25");
     expect(html).toContain("근거 §4-6·9");
   });
@@ -115,12 +121,13 @@ describe("MovesCard — 고른 무리의 사람", () => {
     expect(html).not.toMatch(DIRECTION_COLOR);
   });
 
-  it("Kingma — Amsterdam에서 Google DeepMind로 · 2017년 1월(v9 첫 쪽)과 2020년 11월 사이 · 함께 적힘 OpenAI(옮김 아님)", () => {
+  it("Kingma — Amsterdam에서 Google Brain으로(그때 이름) · 2017년 1월(v9 첫 쪽)과 2020년 11월 사이 · 함께 적힘 OpenAI(옮김 아님)", () => {
     const l = log();
     const pick = pickOf(l, { ...MOVES_VIEW_DEFAULT, grp: "2020:university-of-amsterdam~google" });
     const html = renderToStaticMarkup(<MovesCard log={l} pick={pick} view={MOVES_VIEW_DEFAULT} onView={noop} variant="sheet" onClose={noop} />);
     expect(html).toContain("University of Amsterdam에서 Google로"); // 무리(계열)
-    expect(html).toContain("University of Amsterdam에서 Google DeepMind로"); // 사람(접기 전 기관)
+    expect(html).toContain("University of Amsterdam에서 Google Brain으로"); // 사람(그때 이름 — 2020년 첫 쪽의 Google Brain, 지금 기관 이름이 아니다)
+    expect(html).not.toContain("University of Amsterdam에서 Google DeepMind로");
     expect(html).toContain("2017년 1월과 2020년 11월 사이");
     expect(html).toContain("출발 근거 · 2017년 1월 v9 첫 쪽 · Adam: A Method for Stochastic Optimization");
     expect(html).toContain("함께 적힘 · OpenAI — Adam: A Method for Stochastic Optimization 2017년 1월 v9 첫 쪽");

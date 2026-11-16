@@ -5,7 +5,7 @@ import { describe, it, expect } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
 import {
   buildAuthorColumns, coListingsOf, confirmedDateOf, flowsOf, foldColumns, institutionMovements, loadAuthorColumns, movesOf, movesWithRuns,
-  moversByPair, observationCells, type InstitutionMove,
+  moversByPair, observationCells, type InstitutionMove, type MoveCell,
 } from "@/institutions/movement";
 import { institutionFamily } from "@/institutions/family";
 import { loadInstitutionsById } from "@/institutions/rebuild";
@@ -220,7 +220,11 @@ describe("관찰 칸 — 날짜 붙은 저자 관찰(entity_relations)이 같은
       { authorId: a, raw: "Elsewhere", validFrom: "2026-01-01", source: "author_verify" },
     ]); // 캐시 = 최신(Anthropic 2026-11-02)
     const moves = await institutionMovements(db, NONE_TAIL);
-    expect(moves.map(brief)).toEqual([[openai, anthropic, "2020-05-28", "2026-11-02", "2026", "current", "first_page", "confirmed"]]);
+    // 11-16 자리 한 벌(positions.ts): 확인한 날은 사건의 날이 아니다 — 도착 칸이 확인이면 해 없음(해 모름) · 도착을 확인으로만 안다(asOfOnly).
+    // 사이의 끝 날짜(toDate)는 그대로 확인한 날이다("2020년 5월과 2026년 11월 사이").
+    expect(moves.map(brief)).toEqual([[openai, anthropic, "2020-05-28", "2026-11-02", null, "current", "first_page", "confirmed"]]);
+    expect(moves[0].asOfOnly).toBe(true);
+    expect(moves[0].toCell.check).toMatchObject({ source: "author_verify" });
     expect(await institutionMovements(db, { fold: "none", tail: false })).toEqual([]);
   });
 
@@ -236,8 +240,9 @@ describe("관찰 칸 — 날짜 붙은 저자 관찰(entity_relations)이 같은
       { ...base, raw: "OpenAI", source: "author_verify", paperId: null, evidence: null },
     ], fold, paperOf);
     expect(r.cells).toEqual([{
-      authorId: "k", instId: "uva", date: "2017-01-30", paperId: "adam", title: "Adam", source: "observation", basis: "later_page",
-      version: "v9", alongside: ["oa"], observedId: "oa", raw: "OpenAI",
+      authorId: "k", instId: "uva", thenId: "uva", date: "2017-01-30", paperId: "adam", title: "Adam", source: "observation", basis: "later_page",
+      version: "v9", alongside: ["oa"], pageMates: [{ id: "oa", thenId: "oa", raw: "OpenAI" }], observedId: "oa", observedThenId: "oa", raw: "OpenAI",
+      printed: null, observationId: null,
     }]);
     expect(r.skipped).toEqual({ noSamePage: 1, unfolded: 1, undated: 1 });
     const at = (ms: number) => new Date(ms);
@@ -276,11 +281,16 @@ describe("접기 family — 칸을 계열 맨 위로 바꾼 뒤 인접 쌍(famil
   });
 });
 
+/** 이동 손 픽스처의 칸(낱칸 값만 — 쌍·유입 판정은 칸을 보지 않는다). */
+const handCell = (): MoveCell => ({
+  instId: "x", ownId: "x", thenId: "x", date: "2020-01-01", paperId: null, title: "", source: "paper", basis: "first_page", version: null,
+  alongside: [], pageMates: [], observedId: null, observedThenId: null, raw: null, printed: null, observationId: null, check: null,
+});
+
 describe("moversByPair — 쌍마다 서로 다른 저자", () => {
-  const cell = { instId: "x", ownId: "x", date: "2020-01-01", paperId: null, title: "", source: "paper", basis: "first_page", version: null, alongside: [], observedId: null, raw: null } as const;
   const mv = (authorId: string, fromId: string, toId: string): InstitutionMove => ({
     authorId, authorSlug: authorId, authorName: authorId, fromId, toId, fromDate: "2020-01-01", toDate: "2021-01-01", year: "2021", source: "paper",
-    fromCell: { ...cell, alongside: [] }, toCell: { ...cell, alongside: [] }, coListed: false,
+    fromCell: handCell(), toCell: handCell(), coListed: false, asOfOnly: false,
   });
   // 11-16 실DB: 사람 보기의 OpenAI → Anthropic "8명"은 이동 8건 — 한 사람이 같은 쌍을 두 번 옮겨 사람은 7명이었다.
   it("A→B→A→B인 사람은 A→B 1명 · 같은 곳 이동은 버린다 · 결과는 from → to 코드유닛 순 · 이동은 쌍마다 입력 순으로 남는다", () => {
@@ -300,10 +310,9 @@ describe("flowsOf — 기관 페이지 ⑧·프로필 프롬프트의 유입·�
     ["meta", { id: "meta", slug: "meta", name: "Meta", parentId: null, mergedIntoId: null }],
   ]);
   const family = institutionFamily(insts);
-  const cell = { instId: "x", ownId: "x", date: "2020-01-01", paperId: null, title: "", source: "paper", basis: "first_page", version: null, alongside: [], observedId: null, raw: null } as const;
   const mv = (fromId: string, toId: string): InstitutionMove => ({
     authorId: `${fromId}>${toId}`, authorSlug: "a", authorName: "A", fromId, toId, fromDate: "2020-01-01", toDate: "2021-01-01", year: "2021", source: "paper",
-    fromCell: { ...cell, alongside: [] }, toCell: { ...cell, alongside: [] }, coListed: false,
+    fromCell: handCell(), toCell: handCell(), coListed: false, asOfOnly: false,
   });
   const moves = [mv("gr", "google"), mv("meta", "gdm"), mv("gdm", "gr"), mv("google", "meta"), mv("gr", "meta")];
   it("산하를 둔 기관은 계열 단위 — 같은 계열 안의 이동(gr → google · gdm → gr)은 유입·유출이 아니다 · 반대편은 접지 않는다", () => {

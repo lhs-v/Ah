@@ -238,6 +238,9 @@ function Empty(): React.JSX.Element {
 // ── 오간 사람(엔티티 지도 스펙 §9.6 · sources §3-3 A) ─────────────────────────────────────────
 
 const nameIn = (log: MoveLog, id: string | null): string => (id == null ? "" : log.institutions[id]?.name ?? "");
+/** 한 끝의 기관 이름 — 그때 이름(positions.ts thenId — 2020년 칸의 Google Brain). 사전에 없으면 지금 기관. */
+const endName = (log: MoveLog, e: Pick<MoveEnd, "thenId" | "instId">): string =>
+  log.institutions[e.thenId] ? nameIn(log, e.thenId) : nameIn(log, e.instId);
 const MUTED_LINE: React.CSSProperties = { fontSize: FS_BADGE, color: CARD.muted, lineHeight: 1.5 };
 
 /** 글 링크 — 시트(폴드)에서는 누르는 높이 TOUCH_TARGET. */
@@ -303,7 +306,7 @@ export function MovesList({ log, view, onView, onLens, onPickPaper, loading, var
         title="누가 어디서 어디로"
         meta={
           <>
-            {`첫 쪽 주 소속이 바뀐 때 · 고르면 두 별자리와 건넌 선 · ${view.by === "year" ? "해 = 도착 쪽 첫 근거의 해" : "쌍마다 모든 해"}`}
+            {`첫 쪽 주 소속이 바뀐 때 · 고르면 두 별자리와 건넌 선 · ${view.by === "year" ? "해 = 도착 쪽 첫 인쇄 근거의 해(확인으로만 아는 옮김은 해 모름)" : "쌍마다 모든 해"}`}
             <Refs on={view.refs} ids={view.by === "year" ? "37·28" : "24·25"} />
           </>
         }
@@ -322,7 +325,7 @@ export function MovesList({ log, view, onView, onLens, onPickPaper, loading, var
       {sections.map((s) => (
         <CardSection
           key={s.year ?? (view.by === "year" ? "none" : "pair")}
-          label={view.by === "pair" ? "쌍마다 · 모든 해" : s.year ? `${s.year}년` : "확인한 날 모름"}
+          label={view.by === "pair" ? "쌍마다 · 모든 해" : s.year ? `${s.year}년` : "해 모름 · 확인으로만"}
           aside={`무리 ${s.groups.length}`}
         >
           {s.groups.map(groupRow)}
@@ -383,7 +386,7 @@ function PersonBlock({ log, p, active, onPick, variant, refs, from }: {
       </button>
       {p.moves.map((m) => (
         <div key={`${m.from.date}|${m.to.date}|${m.from.instId}|${m.to.instId}`} style={{ marginTop: 4 }}>
-          <div style={{ fontSize: FS[0] }}>{fromToText(nameIn(log, m.from.instId), nameIn(log, m.to.instId))}</div>
+          <div style={{ fontSize: FS[0] }}>{fromToText(endName(log, m.from), endName(log, m.to))}</div>
           <div style={{ fontSize: FS_BADGE, color: "var(--text)" }}>{betweenText(m.from, m.to)}</div>
           <EvidenceLine label="출발 근거" end={m.from} />
           <EvidenceLine label="도착 근거" end={m.to} />
