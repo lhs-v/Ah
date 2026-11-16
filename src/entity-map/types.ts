@@ -48,4 +48,74 @@ export type EntityMap = {
   papers: Record<string, { title: string; year: number | null; slug: string; anchorIdx: number | null }>;
   layouts: { time: Record<string, XY>; force: Record<string, XY> };
   hulls: { group: string; name: string; members: string[]; path: XY[] }[];
+  /** 사람 보기 `오간 사람` 렌즈 재료 — 기관 렌즈 응답에만 싣는다(load.ts · entity-map/moves.ts). */
+  moveLog?: MoveLog;
+};
+
+// ── 오간 사람(사람 보기 셋째 렌즈 — 엔티티 지도 스펙 §9.6 · 기관 스펙 §15.6) ─────────────────────────────
+
+/** 그 끝의 날짜가 무엇의 날짜인가 — 첫 쪽(논문 당시 · 발행일) · 뒤 판 첫 쪽(그 판의 날짜) · 각주(첫 쪽 "Now at") · 확인(현 소속 확인한 날). */
+export type MoveBasis = "first_page" | "later_page" | "footnote" | "confirmed";
+
+/** 이동 한 끝 — 출발 = 출발 기관의 마지막 근거 · 도착 = 도착 기관의 첫 근거(옮긴 날은 모른다 — 화면은 두 날짜 "사이"로 쓴다). */
+export type MoveEnd = {
+  /** 계열 맨 위(무리의 축 — institutions 사전의 키) */
+  familyId: string;
+  /** 그 칸의 기관(접기 전 — 기관 페이지 링크 · institutions 사전의 키) */
+  instId: string;
+  /** YYYY-MM-DD(연도뿐인 값 허용) · null = 확인한 날을 모르는 옛 현 소속 */
+  date: string | null;
+  basis: MoveBasis;
+  /** 판("v9") — 뒤 판 첫 쪽·각주만 */
+  version: string | null;
+  /** 근거 논문(확인이면 null) */
+  paperId: string | null;
+  title: string;
+  /** 그 쪽 무리의 서재 논문 별(열 순서 — 출발은 마지막이, 도착은 첫째가 선의 끝) — 논문 칸만(관찰·확인 칸은 그 논문의 별이 논문 당시 자리에 있다) */
+  stars: string[];
+};
+
+export type MoveEntry = {
+  authorId: string; authorSlug: string; authorName: string;
+  /** 저자 신원 검증을 지났나(confirmed·corrected) — 아니면 화면이 `확인 전`을 붙인다(흔한 이름은 동명이인일 수 있다) */
+  verified: boolean;
+  from: MoveEnd; to: MoveEnd;
+  /** 함께 적힘 — 도착(또는 출발) 쪽에 상대 기관이 같은 쪽에 남았다(주 소속은 바뀌었다) */
+  coListed: boolean;
+};
+
+/** 함께 적힘 — 뒤 판 첫 쪽이 그 저자에게 주 소속과 함께 적은 새 기관. 옮김으로 세지 않는다(무리·사람 수 밖). */
+export type CoListingEntry = {
+  authorId: string; authorSlug: string; authorName: string;
+  /** 함께 적힌 새 기관(계열 맨 위 · 접기 전) — 표기가 원장에 없으면 둘 다 null(raw만) */
+  familyId: string | null; instId: string | null; raw: string;
+  /** 그 쪽의 주 소속(계열 맨 위 · 접기 전) */
+  withFamilyId: string; withInstId: string;
+  date: string; version: string | null; paperId: string | null; title: string;
+};
+
+/** 무리 — 같은 계열 쌍으로 옮긴 사람들. year 무리는 도착 근거의 해마다, pair 무리는 해를 가리지 않는다. */
+export type MoveGroup = {
+  /** 주소 키 — year "2022:openai~anthropic" · pair "openai~anthropic"(계열 맨 위 slug) */
+  key: string;
+  fromId: string; toId: string;
+  /** 도착 근거의 해(year 무리) · pair 무리 = null · 날짜 없는 꼬리 도착만 모인 year 무리 = null */
+  year: string | null;
+  /** 서로 다른 사람 수(movement.ts moversByPair) */
+  people: number;
+  /** 이 무리의 이동 — moves 인덱스(도착 날짜 내림 → 저자 slug) */
+  moves: number[];
+  /** 사이의 해 — 출발 근거 해의 최솟값 ~ 도착 근거 해의 최댓값(모르면 출발 쪽만) · 해를 하나도 모르면 null */
+  span: [number, number] | null;
+};
+
+export type MoveLog = {
+  /** 도착 날짜 내림(모름은 맨 뒤) → 저자 slug */
+  moves: MoveEntry[];
+  /** 날짜 내림 → 저자 slug */
+  coListings: CoListingEntry[];
+  /** year = 해마다(최근 해 먼저 — 해 안에서 사람 수 내림 → 가장 늦은 근거 날짜 내림 → 이름) · pair = 계열 쌍마다(사람 수 내림 → 가장 늦은 근거 날짜 내림 → 이름) */
+  groups: { year: MoveGroup[]; pair: MoveGroup[] };
+  /** 이름 사전 — moves·coListings가 가리키는 기관(계열 맨 위·접기 전 모두) */
+  institutions: Record<string, { name: string; slug: string }>;
 };

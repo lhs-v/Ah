@@ -103,14 +103,18 @@ describe("nowAtByPosition·paperObservations — 관찰 입력(§16)", () => {
   it("paperObservations — 뒤 판 이름은 paper_version(그 판의 날짜·판), now_at은 그 쪽의 판·날짜 · 모르는 위치·모호한 저자(null)는 건너뛴다", () => {
     const v1 = read([inst("University of Amsterdam", [0]), inst("University of Toronto", [1]), inst("Google Brain", [1], "now_at", "*Now at Google Brain")],
       { version: "v1", versionDate: "2014-12-22" });
-    const v9 = read([inst("OpenAI", [0], "affiliation", "University of Amsterdam, OpenAI"), inst("Vector Institute", [1]), inst("Google", [2], "now_at")],
-      { version: "v9", versionDate: "2017-01-30" });
+    // v9 첫 쪽(실제): Kingma "University of Amsterdam, OpenAI" — 두 이름이 한 칸에 함께 적혔다(11-15 시험값과 같은 읽기 모양).
+    const v9 = read([
+      inst("University of Amsterdam", [0], "affiliation", "University of Amsterdam, OpenAI"), inst("OpenAI", [0], "affiliation", "University of Amsterdam, OpenAI"),
+      inst("Vector Institute", [1]), inst("Google", [2], "now_at"),
+    ], { version: "v9", versionDate: "2017-01-30" });
     const ids: Record<number, string | null> = { 0: "kingma", 1: "ba", 2: null };
+    // 뒤 판 관찰의 근거 samePage = 그 뒤 판 첫 쪽에 그 저자로 적힌 논문 당시 이름 전부(첫 항목 = 그 쪽의 주 소속 — 함께 적힘 규칙의 재료)
     expect(paperObservations({ paperId: "P", paperTime: v1, later: v9, authorAt: (p) => ids[p] ?? null })).toEqual([
       { authorId: "kingma", raw: "OpenAI", validFrom: "2017-01-30", source: "paper_version", paperId: "P", paperVersion: "v9",
-        evidence: { printed: "University of Amsterdam, OpenAI", kind: "affiliation", unit: null } },
+        evidence: { printed: "University of Amsterdam, OpenAI", kind: "affiliation", unit: null, samePage: ["University of Amsterdam", "OpenAI"] } },
       { authorId: "ba", raw: "Vector Institute", validFrom: "2017-01-30", source: "paper_version", paperId: "P", paperVersion: "v9",
-        evidence: { printed: "Vector Institute", kind: "affiliation", unit: null } },
+        evidence: { printed: "Vector Institute", kind: "affiliation", unit: null, samePage: ["Vector Institute"] } },
       { authorId: "ba", raw: "Google Brain", validFrom: "2014-12-22", source: "now_at", paperId: "P", paperVersion: "v1",
         evidence: { printed: "*Now at Google Brain", kind: "now_at", unit: null } },
     ]);

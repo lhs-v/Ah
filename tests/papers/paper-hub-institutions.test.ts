@@ -16,7 +16,9 @@ import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { authors, paperInstitutions, papers, type PrintedAffiliations, type PrintedInstitution, type PrintedKind } from "@/db/schema";
-import { loadPaperHubData, printedBasis, printedMismatchNote, printedState, type PaperPrinted } from "@/app/papers/[id]/paper-hub-data";
+import {
+  footnoteLine, loadPaperHubData, nowLine, printedBasis, printedMismatchNote, printedState, type PaperPrinted,
+} from "@/app/papers/[id]/paper-hub-data";
 import { rebuildPaperInstitutions } from "@/institutions/rebuild";
 import { paperTimeNamesByPosition, PRINTED_MIN_FIRST_PAGE, readOf } from "@/institutions/printed-shape";
 import { linkAuthor, seedAlias, seedAuthorRow, seedInstitution, seedPaper } from "../institutions/fixture";
@@ -197,17 +199,26 @@ describe("loadPaperHubData — 기관 칩(논문 첫 쪽에 적힌 소속)", () 
       at("Beta", "affiliation", "2Beta", [0, 1, 2]),
       at("Google DeepMind", "now_at", "†Now at Google DeepMind.", [2]),
       at("Delta Labs", "now_at", "‡Now at Delta Labs.", [2]),
-    ]));
+    ], { version: "v2", versionDate: "2019-05-20" }));
     await rebuildPaperInstitutions(db);
     const chips = (await loadPaperHubData(db, p)).institutions;
+    // 날짜 없는 "지금"은 쓰지 않는다(사용자 결정 11-16) — 각주는 읽은 쪽의 판 날짜, 현 소속은 확인 달이 붙는다
     expect(chips.map((c) => [c.name, c.authors.map((a) => [a.name, a.now])])).toEqual([
       ["Beta", [
-        ["x", "지금 Gamma"], // 확인 날짜가 없으면 달 없이
-        ["y", "지금 Gamma · 2026-10 확인"],
-        ["z", "각주 · 지금 Google DeepMind, Delta Labs"], // 논문이 직접 적은 각주가 확인된 현 소속보다 먼저
+        ["x", "확인 기준 Gamma · 확인 날짜 없음"], // 확인 날짜가 없으면 그 사실을 적는다
+        ["y", "2026년 10월 확인 기준 Gamma"],
+        ["z", "2019년 5월 판 각주에 Google DeepMind, Delta Labs"], // 논문이 직접 적은 각주가 확인된 현 소속보다 먼저 — 그 판 날짜의 사실
       ]],
       ["Gamma Research", [["x", null]]], // 현 소속 Gamma와 같은 모기업 — 말하지 않는다
     ]);
+    for (const c of chips) for (const a of c.authors) expect(a.now ?? "").not.toMatch(/지금|나중에/);
+  });
+
+  it("footnoteLine·nowLine(순수) — 판 날짜를 모르는 각주 · 확인 날짜는 UTC 날짜의 달", () => {
+    expect(footnoteLine(["Anthropic"], "2022-03-04")).toBe("2022년 3월 판 각주에 Anthropic");
+    expect(footnoteLine(["Anthropic", "ARC"], null)).toBe("첫 쪽 각주에 Anthropic, ARC · 판 날짜 없음");
+    expect(nowLine("OpenAI", new Date(Date.UTC(2026, 10, 30, 23, 30)))).toBe("2026년 11월 확인 기준 OpenAI");
+    expect(nowLine("OpenAI", null)).toBe("확인 기준 OpenAI · 확인 날짜 없음");
   });
 
   it("바이라인 칩(via paper_byline) — 저자 줄 없이 첫 쪽 원문을 말한다 · Qwen Team은 실제 표기 그대로(상위 Alibaba로 접는 것은 사람 보기·지도 몫)", async () => {

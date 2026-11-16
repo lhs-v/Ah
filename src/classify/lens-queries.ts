@@ -1199,6 +1199,9 @@ export type InstitutionMoveRow = {
   authorSlug: string; authorName: string;
   otherSlug: string | null; otherName: string; // 유입이면 이전 기관, 유출이면 다음 기관
   year: string | null; source: InstitutionMove["source"];
+  /** 두 끝 — 출발 기관의 마지막 근거와 도착 기관의 첫 근거(날짜·무엇의 날짜인가·판). 옮긴 날은 모르니 화면은 "사이"로 쓴다(사용자 11-16). */
+  from: { date: string | null; basis: InstitutionMove["toCell"]["basis"]; version: string | null };
+  to: { date: string | null; basis: InstitutionMove["toCell"]["basis"]; version: string | null };
 };
 
 export type InstitutionAliasRow = {
@@ -1404,6 +1407,8 @@ export async function institutionDetail(db: Db, slug: string, view?: AnchorsView
     authorSlug: m.authorSlug, authorName: m.authorName,
     otherSlug: metaOf(otherId)?.slug ?? null, otherName: metaOf(otherId)?.name ?? "(미상)",
     year: m.year, source: m.source,
+    from: { date: m.fromCell.date, basis: m.fromCell.basis, version: m.fromCell.version },
+    to: { date: m.toCell.date, basis: m.toCell.basis, version: m.toCell.version },
   });
   const movesIn = flows.inbound.map((m) => toRow(m, m.fromId));
   const movesOut = flows.outbound.map((m) => toRow(m, m.toId));

@@ -156,6 +156,35 @@ ego 포커스 뷰(E3) · 키보드 노드 순회·ARIA 목록 · 표 뷰 · 노�
 ### 9.5 하지 않음·이월
 줄마다 연도별 스파크라인(Tufte · Javed 외 2010 · 폰은 선형이 빠르다 — Brehmer 외 2019) · 두 엔티티 비교 고정(Stellarium 쌓기) · 앵커 단위 문턱 · 하늘 위 엔티티 이름 글씨 · 지도의 별에서 그 논문의 기관·저자로 들어가기. 레퍼런스 23건 = `reports/graph-ux/2026-11-15-people-view/research-sources.md`.
 
+### 9.6 셋째 렌즈 `오간 사람` — 시안(2026-11-16, sources §3-3 A · 사용자 폴드 비교 대기)
+근거 = `reports/institutions/2026-11-16-later-affiliation-ux/sources.md`(참고 번호는 화면의 `근거` 토글이 요소 옆에 보인다). 이동 규칙은 기관 스펙 §15.6
+(칸 원천 셋 · 함께 적힘 · 두 근거 사이).
+- **목록**: 렌즈 세그먼트 `기관 | 저자 | 오간 사람`. 무리 = 같은 출발·도착 계열(family 접기 — 같은 계열 안의 부서 이동은 무리가 아니다)로 옮긴 사람들.
+  `moves=year`(기본 — 도착 쪽 첫 근거의 해마다 절, 최근 해 먼저 · 해 안에서 사람 수 → 가장 늦은 근거) | `moves=pair`(해를 가리지 않는 쌍 — 사람 수 →
+  가장 늦은 근거). 무리 줄 `OpenAI에서 Anthropic으로 · 7명 · 2020~2026년 사이`(사람 수 = 서로 다른 저자, 사이 해 = 출발 근거 해 최솟값 ~ 도착
+  근거 해 최댓값). 맨 끝 절 `함께 적힘 · 옮김으로 세지 않음`(뒤 판 첫 쪽이 주 소속 곁에 새 기관을 함께 적은 사람 — 누르면 그 논문 별). `ent=`(기관
+  slug·id)면 그 계열이 출발·도착인 무리만(`Google 쪽 무리만 · 전체 보기`).
+- **카드**(무리를 고르면): 사람마다 이름(누르면 하늘에 그 사람의 선만 — `who=`) · `확인 전`(신원 검증 전) · 접기 전 기관으로 `A에서 B로` · 두 근거 사이
+  (`2017년 1월과 2020년 11월 사이` — 같은 달이면 그 달 하나, 확인한 날을 모르면 `…과 확인한 날(날짜 모름) 사이`) · 근거 줄 `출발 근거 · 2017년 1월
+  v9 첫 쪽 · Adam…` / `도착 근거 · 2026년 9월 확인` · 함께 적힘 · `도착 쪽 서재 논문 없음` · 링크(저자 페이지 · 두 기관 페이지). 하늘 범례 한 줄.
+  말 규칙(사용자 11-16): 맨 상대 시간 말 없음 · 개념 이름은 낱말 "이동" 하나가 아니라 `오간 사람`(sources §4-6) · 이름 옆 기호 없음(§4-4).
+- **하늘**(고른 무리·사람): 출발 쪽 별자리와 도착 쪽 별자리(각각 최소 신장 트리 — 사람 보기 별자리와 같은 선) + 사람마다 "출발 쪽 마지막 별 →
+  도착 쪽 첫 별"을 조금 휜 선 하나와 가운데 작은 화살촉(Jenny 외 — sources 32 · 휜 정도 0.12). 도착 쪽 서재 논문이 없으면 출발 별에 짧은 방향
+  표시(도착 별자리 쪽, 없으면 출발 별자리 바깥쪽 — sources 35). 별 = 그 끝 무리의 논문 칸뿐(관찰·확인 칸은 그 논문의 별이 논문 당시 자리에 이미
+  있다). 나머지 별은 흐리게 두되 숨기지 않는다. 새 색 없음 — 선 = `--text` 알파, 별자리 = `--muted`(LIGHT_CST_*), 방향은 화살과 낱말뿐(금·청록은
+  인용 방향 몫 — §4-2). 별에 꼬리를 달지 않는다(혜성 = 인용 속도). 같은 까닭으로 기관 카드의 `오간 사람이 있는 기관` 줄도 금·청록을 뺐다.
+- **주소**: `/graph?mode=entity&lens=moves[&moves=pair][&ent=<기관 slug>][&grp=<무리 키 — year "2022:openai~anthropic" · pair "openai~anthropic">]
+  [&who=<저자 slug>][&refs=1]`(`movesLensHref`). 들어오는 길: /institutions 그림 머리와 목록 줄의 `지도에서 보기 →`(쌍 무리 · 출발 기관으로 거름) ·
+  기관 카드 `오간 사람에서 X 보기 →`. 기관 페이지 ⑧ 머리의 링크는 그 화면의 다음 손.
+- **데이터**: 기관 렌즈 응답(`GET /api/graph/entity?lens=institution`)에 `moveLog`(`src/entity-map/moves.ts buildMoveLog` — 이동 · 함께 적힘 · 무리 두 벌 ·
+  이름 사전)를 싣는다. 두 렌즈가 응답 한 벌을 나눈다(새 라우트 없음).
+- **시안 막대**(`moves-proto-bar.tsx`): 하늘 위에 떠 있는 작은 막대 — `시안 · 해마다 | 쌍마다 · 근거`(누르는 높이 44 · 데스크톱 = 컨트롤 창 오른쪽
+  아래, 폴드 = 칩 줄 아래 · 논문 카드가 열리면 쉰다). 정식이 되면 막대·`refs`를 지운다.
+- **폴드**: 목록·카드는 사람 시트(half·full), 누르는 것은 TOUCH_TARGET. 폴드 칩 줄의 `기관·저자`가 데스크톱 모드 줄과 같은 규칙으로 사람 보기를
+  연다(전엔 옛 엔티티 지도를 열어 사람 보기가 주소로만 열렸다).
+- **/institutions 그림**: 옮긴 사람 이름을 그림 아래 목록에 글로 둔다(`A에서 B로 · n명` + 이름 · 앞 8쌍, 나머지는 펼침 — 전엔 SVG `<title>`뿐이라
+  호버 전용, sources §4-3). 절 이름 `기관 사이를 오간 사람`.
+
 [^frac]: Perianes-Rodriguez, Waltman, van Eck 2016 "Constructing bibliometric networks: A comparison between full and fractional counting" https://arxiv.org/abs/1607.02452 — 분수 계수가 대부분 용도에서 낫다.
 [^vos]: VOSviewer Manual 1.6.20 §"Normalization"·"Counting method" https://www.vosviewer.com/documentation/Manual_VOSviewer_1.6.20.pdf — 기본 association strength, 무정규화는 비권장, 기본 선 0개·상위 N개.
 [^s2]: Semantic Scholar "Highly Influential Citations"(Valenzuela et al. 2015) https://www.semanticscholar.org/faq — 전체의 약 15%.

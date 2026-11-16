@@ -14,6 +14,9 @@
  * 관찰은 superseded_by = 자기 id(철회).
  * 깊이·순환 가드는 여기가 아니라 호출자(hierarchy-guards resolveHierarchy — 승격 apply·별칭 API)의 몫이다 — 이 모듈은 정한 것을 적는다.
  * 읽기(나중 화면 — "이후 소속"·기관 연혁)는 loadAuthorObservations·loadInstitutionRelations 두 함수로만 한다.
+ * 관찰 근거(evidence)의 칸 하나는 이 모듈이 뜻을 정한다 — samePage(뒤 판 관찰: 그 쪽에 그 저자로 적힌 논문 당시 이름 전부, 첫 항목 = 그 쪽의
+ * 주 소속 · observationSamePage). 이동 한 규칙(movement.ts)의 "함께 적힘"이 이 칸을 읽는다. 쓰기 둘: 소속 읽기 잡의 새 관찰(printed.ts
+ * paperObservations — 다시 읽을 때 서 있는 같은 관찰의 근거도 새 값으로 맞춘다) · 옛 관찰의 근거 백필(extendObservationEvidence).
  */
 import { and, asc, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import {
@@ -123,6 +126,58 @@ function authorValues(o: AuthorObservationInput): RowValues {
 const observationKey = (v: Pick<RowValues, "subjectId" | "objectRaw" | "validFrom" | "source" | "paperId" | "paperVersion">): string =>
   JSON.stringify([v.subjectId, v.objectRaw ?? null, v.validFrom ?? null, v.source, v.paperId ?? null, v.paperVersion ?? null]);
 
+// ── 관찰 근거(evidence) ─────────────────────────────────────────────────────────────────────
+
+/** 근거 칸 이름 — 뒤 판 관찰(paper_version)의 "같은 쪽에 그 저자로 적힌 논문 당시 이름 전부"(머리주석). */
+export const SAME_PAGE_KEY = "samePage";
+
+/**
+ * 뒤 판 관찰의 samePage — 그 뒤 판 첫 쪽에 그 저자로 적힌 논문 당시 이름 전부(printed-shape paperTimeNamesByPosition 순서: 종류 우선 → 읽기 순 ·
+ * 첫 항목 = 그 쪽의 주 소속). 칸이 없거나 형식이 아니면 null(근거 백필 전의 옛 관찰 — 그 쪽의 주 소속을 모른다). 빈 배열도 null이다(관찰한
+ * 이름 자신이 늘 그 안에 있어야 한다).
+ */
+export function observationSamePage(evidence: Record<string, unknown> | null | undefined): string[] | null {
+  const v = evidence?.[SAME_PAGE_KEY];
+  if (!Array.isArray(v) || v.length === 0) return null;
+  if (!v.every((x): x is string => typeof x === "string" && x.trim() !== "")) return null;
+  return v.map((x) => x.trim());
+}
+
+/** 키 순서와 무관한 JSON(jsonb는 키 순서를 바꿔 돌려준다 — 같은 근거를 "다르다"고 보지 않게). */
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
+  if (v != null && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${stableJson(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v ?? null);
+}
+
+/**
+ * 서 있는 논문 출처 관찰(paper_version·now_at)의 근거에 칸을 **보탠다**(jsonb || — 있던 칸은 그대로, 같은 이름의 칸은 새 값). 관찰 키·날짜·
+ * 대체 여부는 건드리지 않는다. 대체된(철회된) 행·다른 출처 행은 건너뛴다. 옛 관찰의 근거 백필(scripts/backfill-observation-evidence.ts)이
+ * 부른다. updated = 실제로 바뀐 행 수.
+ */
+export async function extendObservationEvidence(
+  db: Db, patches: readonly { id: string; evidence: Record<string, unknown> }[],
+): Promise<{ updated: number }> {
+  if (patches.length === 0) return { updated: 0 };
+  return db.transaction(async (tx) => {
+    let updated = 0;
+    for (const p of patches) {
+      const rows = await tx.update(entityRelations)
+        .set({ evidence: sql`coalesce(${entityRelations.evidence}, '{}'::jsonb) || ${JSON.stringify(p.evidence)}::jsonb` })
+        .where(and(
+          eq(entityRelations.id, p.id), eq(entityRelations.subjectKind, "author"),
+          inArray(entityRelations.source, [...PAPER_OBSERVATION_SOURCES]), isNull(entityRelations.supersededBy),
+        ))
+        .returning({ id: entityRelations.id });
+      updated += rows.length;
+    }
+    return { updated };
+  });
+}
+
 // ── 캐시 ────────────────────────────────────────────────────────────────────────────────────
 
 /** authors.current_affiliation을 관찰에서 다시 맞춘다 — 서 있는 author_verify|user 관찰 중 최신, 없으면 null. 이 칸의 유일한 쓰기다. */
@@ -196,11 +251,12 @@ export async function observeAuthorAffiliation(
 /**
  * 한 논문의 논문 출처 관찰(paper_version·now_at)을 inputs로 통째로 맞춘다 — 소속 읽기 잡이 읽기를 적용할 때(같은 트랜잭션). 읽기에서 다시
  * 나오는 값이라 지난 읽기의 관찰(저자 목록이 바뀌어 다시 읽은 논문 등)은 지우고 새로 나온 것만 넣는다. 대체된(사람이 철회한) 관찰과 같은
- * 키는 다시 세우지 않는다. inputs는 전부 그 논문의 논문 출처여야 한다(아니면 던진다 — 호출자 실수). 캐시에는 닿지 않는다.
+ * 키는 다시 세우지 않는다. 서 있는 같은 키의 관찰은 그대로 두되 근거가 달라졌으면 새 근거로 맞춘다(refreshed — 근거 칸 samePage가 생기기
+ * 전에 적힌 관찰을 다시 읽을 때 채운다). inputs는 전부 그 논문의 논문 출처여야 한다(아니면 던진다 — 호출자 실수). 캐시에는 닿지 않는다.
  */
 export async function replacePaperObservations(
   db: Db, paperId: string, inputs: readonly AuthorObservationInput[],
-): Promise<{ inserted: number; removed: number; bySource: Partial<Record<AuthorObservationSource, number>> }> {
+): Promise<{ inserted: number; removed: number; refreshed: number; bySource: Partial<Record<AuthorObservationSource, number>> }> {
   const values = inputs.map(authorValues);
   for (const v of values) {
     if (v.paperId !== paperId) throw new Error(`replacePaperObservations: 다른 논문의 관찰(${v.paperId ?? "null"})`);
@@ -210,6 +266,7 @@ export async function replacePaperObservations(
       .select({
         id: entityRelations.id, subjectId: entityRelations.subjectId, objectRaw: entityRelations.objectRaw, validFrom: entityRelations.validFrom,
         source: entityRelations.source, paperId: entityRelations.paperId, paperVersion: entityRelations.paperVersion, supersededBy: entityRelations.supersededBy,
+        evidence: entityRelations.evidence,
       })
       .from(entityRelations)
       .where(and(
@@ -218,22 +275,33 @@ export async function replacePaperObservations(
       ));
     const wanted = new Set(values.map(observationKey));
     const known = new Set(rows.map(observationKey));
+    const standing = new Map(rows.filter((r) => r.supersededBy == null).map((r) => [observationKey(r), r] as const));
     const stale = rows.filter((r) => r.supersededBy == null && !wanted.has(observationKey(r))).map((r) => r.id);
     if (stale.length > 0) await tx.delete(entityRelations).where(inArray(entityRelations.id, stale));
     let inserted = 0;
+    let refreshed = 0;
     const bySource: Partial<Record<AuthorObservationSource, number>> = {};
     const seen = new Set<string>();
     for (const v of values) {
       const key = observationKey(v);
-      if (known.has(key) || seen.has(key)) continue;
+      if (seen.has(key)) continue;
       seen.add(key);
+      if (known.has(key)) {
+        // 서 있는 같은 관찰 — 근거만 새 읽기에 맞춘다(철회된 같은 키는 그대로 둔다 — 되살리지 않는다).
+        const row = standing.get(key);
+        if (row && v.evidence != null && stableJson(row.evidence) !== stableJson(v.evidence)) {
+          await tx.update(entityRelations).set({ evidence: v.evidence }).where(eq(entityRelations.id, row.id));
+          refreshed++;
+        }
+        continue;
+      }
       if ((await insertOnce(tx, v)).inserted) {
         inserted++;
         const source = v.source as AuthorObservationSource;
         bySource[source] = (bySource[source] ?? 0) + 1;
       }
     }
-    return { inserted, removed: stale.length, bySource };
+    return { inserted, removed: stale.length, refreshed, bySource };
   });
 }
 

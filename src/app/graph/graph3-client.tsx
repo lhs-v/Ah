@@ -84,7 +84,12 @@ import { EntityMapClient } from "./entity-map-client"; // 엔티티 지도(T9) �
 import { parseEntityUrl } from "./entity-map-ui";
 import type { EntityMap, Lens as PeopleLens } from "@/entity-map/types";
 import { entityStars } from "@/graph/people-lens";
-import { PeopleList, PeopleCard } from "./people-view";
+import { PeopleList, PeopleCard, MovesList, MovesCard, type PeopleLensKey } from "./people-view";
+import {
+  MOVES_VIEW_DEFAULT, MOVE_ARROW_ALPHA, MOVE_ARROW_HEAD_L, MOVE_ARROW_HEAD_W, MOVE_ARROW_LINE_W, MOVE_MARK_LEN,
+  bowedCurve, groupKeyFor, parseMovesView, pickOf, skyOf, writeMovesView, type MovesView,
+} from "./moves-lens";
+import { MovesProtoBar } from "./moves-proto-bar";
 import { cmpStr } from "@/lib/cmp";
 import { BTN, BTN_SM, GROUP_DIVIDER, PANEL, PANEL_INK, SEG_ON_BG, seg, toggle } from "./panel-style";
 import { apiCall } from "@/app/api-call";
@@ -554,6 +559,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       if (e.key === "Escape") {
         // 사람 보기(§9): 논문 카드가 없을 때 Esc = 고른 기관·사람 해제(목록으로) — 논문 카드가 있으면 그것부터 닫는다.
         if (!selectedRef.current && peopleSelRef.current) setPeopleSel(null);
+        // 오간 사람(§9.6): 고른 사람 → 무리 → 목록 순으로 한 단계씩 푼다.
+        if (!selectedRef.current && movesSelRef.current) setMovesView((v) => (v.who ? { ...v, who: null } : { ...v, grp: null }));
         if (selectedRef.current) setSelected(null);
         if (venueSelKeyRef.current) setVenueSelKey(null); // venue 레인 선택(named·minor·unpublished) Esc로 해제(상호 배타)
       }
@@ -1115,13 +1122,23 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // 사람 보기(엔티티 지도 스펙 §9 · 11-15 기관·저자 리뉴얼 시안): `기관·저자`를 누르면 계보 하늘은 그대로 두고 오른쪽 카드 자리(폴드 = 아래 시트)에
   //   앵커마다 이끄는 기관·저자 목록 → 고르면 그 논문 별만 선명하게 별자리로 이어지고 같은 자리가 그 기관·사람 카드가 된다.
   //   모드는 geneology 그대로(하늘 배치·띠·점화 재사용), URL은 ?mode=entity&lens=&ent=. ?people=0이면 옛 엔티티 지도(정식이 되면 지운다).
-  const [people, setPeople] = useState<{ lens: PeopleLens } | null>(null);
+  //   셋째 렌즈 `오간 사람`(§9.6 — 11-16 시안): 기관 렌즈 응답의 moveLog를 읽는다. 주소 ?lens=moves&moves=year|pair&ent=<기관>&grp=<무리>&who=<저자>&refs=1.
+  const [people, setPeople] = useState<{ lens: PeopleLensKey } | null>(null);
   const [peopleSel, setPeopleSel] = useState<string | null>(null);
   const peopleSelRef = useRef<string | null>(null);
   peopleSelRef.current = peopleSel;
+  const [movesView, setMovesView] = useState<MovesView>(MOVES_VIEW_DEFAULT);
+  const movesSelRef = useRef(false);
+  movesSelRef.current = people?.lens === "moves" && movesView.grp != null;
   const [peopleMaps, setPeopleMaps] = useState<Partial<Record<PeopleLens, EntityMap>>>({});
   const [peopleSheetStage, setPeopleSheetStage] = useState<SheetStage>("half");
-  const closePeople = () => { setPeople(null); setPeopleSel(null); };
+  const closePeople = () => { setPeople(null); setPeopleSel(null); setMovesView(MOVES_VIEW_DEFAULT); };
+  /** 렌즈 바꾸기 — 고른 것을 풀고 연다(오간 사람은 기관 거르기만 받을 수 있다 — ent). */
+  const openPeopleLens = (lens: PeopleLensKey, ent: string | null = null) => {
+    setPeopleSel(null);
+    setMovesView({ ...MOVES_VIEW_DEFAULT, by: movesView.by, refs: movesView.refs, ent: lens === "moves" ? ent : null });
+    setPeople({ lens });
+  };
 
   // ?mode= 딥링크 시딩(E-3 §Task 10): 렌즈 왕복 진입 시 초기 모드 복원. 마운트 후 1회(?h= 패턴 대칭).
   //   조합 순서 mode→task→focus 중 첫 단계 — task 격리는 geneology 전제라 concept/cluster/entity/venue만 반영한다.
@@ -1132,9 +1149,13 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     const q = new URLSearchParams(window.location.search);
     const m = q.get("mode");
     if (m === "entity" && peopleDefault) {
-      setPeople({ lens: q.get("lens") === "author" ? "author" : "institution" });
-      const ent = q.get("ent");
-      if (ent) setPeopleSel(ent);
+      const l = q.get("lens");
+      setPeople({ lens: l === "author" ? "author" : l === "moves" ? "moves" : "institution" });
+      if (l === "moves") setMovesView(parseMovesView(q)); // ent = 기관 거르기(slug·id) · grp·who = 고른 무리·사람
+      else {
+        const ent = q.get("ent");
+        if (ent) setPeopleSel(ent);
+      }
     } else if (m === "concept" || m === "cluster" || m === "entity" || m === "venue") setMode(m);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1147,16 +1168,22 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     const m = people ? "entity" : mode; // 사람 보기는 계보 하늘 위에 얹히지만 주소는 entity(새로고침·공유가 사람 보기로 돌아온다)
     if (m === "geneology") url.searchParams.delete("mode");
     else url.searchParams.set("mode", m);
+    const clearMoves = () => { for (const k of ["moves", "grp", "who", "refs"]) url.searchParams.delete(k); };
     if (people) {
       url.searchParams.set("lens", people.lens);
-      if (peopleSel) url.searchParams.set("ent", peopleSel);
-      else url.searchParams.delete("ent");
+      if (people.lens === "moves") writeMovesView(url.searchParams, movesView); // ent = 기관 거르기
+      else {
+        clearMoves();
+        if (peopleSel) url.searchParams.set("ent", peopleSel);
+        else url.searchParams.delete("ent");
+      }
     } else {
       url.searchParams.delete("ent");
+      clearMoves();
       if (mode !== "entity") url.searchParams.delete("lens");
     }
     window.history.replaceState(null, "", url.toString());
-  }, [mode, people, peopleSel]);
+  }, [mode, people, peopleSel, movesView]);
   // 내 흔적 오버레이(§1.6 Step 4): reading-store 진행률 테두리 호+highlightCount 글로우. 전 모드 공통.
   const [traceOn, setTraceOn] = useState(false);
   // 읽기 진행률 맵(paperId→ratio 0~1). traceOn 켤 때 localStorage 1회 스캔(reading-store 클라 계산).
@@ -1253,18 +1280,39 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const visibleIds = useMemo(() => new Set(graph.nodes.filter(isVisibleNode).map((n) => n.id)), [graph]);
   // 사람 보기 재료(§9): 렌즈마다 엔티티 지도 응답 한 번(GET /api/graph/entity — 기관·저자 노드·논문·관계) · 고른 엔티티의 보이는 별.
   const peopleLens = people?.lens ?? null;
+  // `오간 사람`은 기관 렌즈 응답(moveLog)을 같이 쓴다 — 응답 한 벌을 두 렌즈가 나눈다.
+  const dataLens: PeopleLens | null = peopleLens === "moves" ? "institution" : peopleLens;
   useEffect(() => {
-    if (!peopleLens || peopleMaps[peopleLens]) return;
+    if (!dataLens || peopleMaps[dataLens]) return;
     let cancelled = false;
-    apiCall<EntityMap>(`/api/graph/entity?lens=${peopleLens}`, "GET").then((r) => {
-      if (!cancelled && r.ok && r.data) setPeopleMaps((m) => ({ ...m, [peopleLens]: r.data as EntityMap }));
+    apiCall<EntityMap>(`/api/graph/entity?lens=${dataLens}`, "GET").then((r) => {
+      if (!cancelled && r.ok && r.data) setPeopleMaps((m) => ({ ...m, [dataLens]: r.data as EntityMap }));
     });
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [peopleLens]);
-  const peopleMap = peopleLens ? peopleMaps[peopleLens] ?? null : null;
-  const peopleNode = peopleMap && peopleSel ? peopleMap.nodes.find((n) => n.id === peopleSel) ?? null : null;
-  const peopleStars = useMemo(() => (peopleNode ? entityStars(peopleNode, visibleIds) : []), [peopleNode, visibleIds]);
+  }, [dataLens]);
+  const peopleMap = dataLens ? peopleMaps[dataLens] ?? null : null;
+  const peopleNode = peopleMap && peopleSel && peopleLens !== "moves" ? peopleMap.nodes.find((n) => n.id === peopleSel) ?? null : null;
+  // 오간 사람(§9.6): 고른 무리·사람 → 하늘 재료(출발 쪽 별·도착 쪽 별·사람마다 선). 별은 지도에 보이는 것만.
+  const movesLog = peopleLens === "moves" ? peopleMap?.moveLog ?? null : null;
+  const movesPick = useMemo(() => pickOf(movesLog, movesView), [movesLog, movesView]);
+  const movesSky = useMemo(() => skyOf(movesPick.moves, visibleIds), [movesPick, visibleIds]);
+  /** 오간 사람 주소·화면 상태 바꾸기 — 무리 기준을 바꾸면 고른 무리를 그 기준의 같은 쌍으로 잇는다(groupKeyFor). */
+  const patchMovesView = (patch: Partial<MovesView>) => {
+    markPointer();
+    setMovesView((v) => {
+      const next = { ...v, ...patch };
+      if (patch.by && patch.by !== v.by && movesLog) {
+        next.grp = groupKeyFor(movesLog, v.grp, patch.by);
+        if (!next.grp) next.who = null;
+      }
+      return next;
+    });
+  };
+  const peopleStars = useMemo(() => {
+    if (peopleLens === "moves") return [...movesSky.fromStars, ...movesSky.toStars.filter((s) => !movesSky.fromStars.includes(s))];
+    return peopleNode ? entityStars(peopleNode, visibleIds) : [];
+  }, [peopleLens, movesSky, peopleNode, visibleIds]);
   const peopleStarSet = useMemo(() => new Set(peopleStars), [peopleStars]);
   const peopleOn = peopleStarSet.size > 0; // 사람 별자리가 지금 하늘에 있다(관측 기록 별자리보다 먼저 — 둘이 겹쳐 그려지지 않게)
   const nowYear = useMemo(() => new Date().getFullYear(), []);
@@ -2371,13 +2419,13 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [guided, lensSession?.id, tourRunning, pinnedSid]);
   useEffect(() => { if (tourRunning) entryPendingRef.current = false; }, [tourRunning]);
-  // 사람 보기(§9): 기관·사람을 고르면 그 별자리에 맞춘다(별을 고른 동안은 별 구도가 먼저).
+  // 사람 보기(§9): 기관·사람을 고르면 그 별자리에 맞춘다(별을 고른 동안은 별 구도가 먼저). 오간 사람은 두 기관 별자리 전체(§9.6).
   useEffect(() => {
     if (!guided || replaying || selected || peopleStars.length === 0) return;
     const ids = peopleStars;
     return whenCanvas(() => composeLatestRef.current.composePeople(ids));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [guided, peopleSel, peopleStars.length]);
+  }, [guided, peopleSel, movesView.grp, movesView.who, peopleStars.length]);
   // 시트 단계가 바뀌면 다시 맞춘다(half면 영역이 좁아진다). 손으로 움직였으면 그대로.
   useEffect(() => {
     if (guided && selected && dwellTimerRef.current != null) composeSelection();
@@ -2811,7 +2859,117 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // 사람 보기 별자리(§9): 고른 기관·사람의 보이는 별을 최소 신장 트리로 한 번에 잇는다 — 관측 기록 별자리와 같은 선(LIGHT_CST_*)·
   //   별 앞 끊김(trimSegment). 그리는 순서 연출은 없다(고르는 즉시 전체). 트리는 (엔티티·모드·별 수)가 같으면 캐시.
   const peopleTreeRef = useRef<(ConstellationTree & { key: string }) | null>(null);
+  // 오간 사람(§9.6 · sources §3-3 A): 출발 쪽·도착 쪽 별자리(각각 최소 신장 트리 — 위와 같은 선) + 사람마다 "출발 쪽 마지막 별 → 도착 쪽 첫 별"
+  //   조금 휜 선 하나와 가운데 작은 화살촉(Jenny 외 — sources 32). 도착 쪽 별이 없으면 출발 별에 짧은 방향 표시(도착 별자리 쪽, 없으면 출발
+  //   별자리 바깥쪽 — sources 35). 별에 꼬리를 달지 않는다(혜성 문법). 색 = --text 알파(새 색 없음), 방향은 화살 모양만.
+  const movesTreeRef = useRef<Record<"from" | "to", (ConstellationTree & { key: string }) | null>>({ from: null, to: null });
+  const drawMovesSky = (ctx: CanvasRenderingContext2D, gs: number) => {
+    if (movesSky.fromStars.length + movesSky.toStars.length === 0) return;
+    const hidden = absorbedHiddenRef.current;
+    const endGap = (GAP.inner * CONSTELLATION_END_GAP) / gs;
+    const rOf = (id: string) => {
+      const n = nodeById.get(id);
+      const r = n ? nodeRadiusByCitations(n.citationCount, n.degree) : 0;
+      return (guided ? r * lightSizeMul(gs, LIGHT_SIZE_REF_ZOOM) : r) + endGap;
+    };
+    const ptOf = (id: string): { x: number; y: number } | null => {
+      const n = nodeById.get(id);
+      return n && n.x != null && n.y != null && !hidden.has(id) ? { x: n.x, y: n.y } : null;
+    };
+    const centroid = (stars: readonly string[]) => {
+      let sx = 0, sy = 0, k = 0;
+      for (const id of stars) { const p = ptOf(id); if (p) { sx += p.x; sy += p.y; k++; } }
+      return k === 0 ? null : { x: sx / k, y: sy / k };
+    };
+    const treePath = (side: "from" | "to", stars: readonly string[]): Path2D | null => {
+      const ids: string[] = [], xs: number[] = [], ys: number[] = [];
+      for (const id of stars) { const p = ptOf(id); if (p) { ids.push(id); xs.push(p.x); ys.push(p.y); } }
+      if (ids.length < 2) return null;
+      const key = `${movesView.grp}|${movesView.who}|${side}|${mode}|${ids.join(",")}|${spreadOn}`;
+      let tree = movesTreeRef.current[side];
+      if (!tree || tree.key !== key) {
+        tree = { key, ...constellationTree(ids, xs, ys) };
+        if (modeTransitionRef.current == null) movesTreeRef.current[side] = tree;
+      }
+      const path = new Path2D();
+      for (let j = 1; j < tree.seq.length; j++) {
+        const pid = tree.parent.get(tree.seq[j]) ?? "";
+        const a = ptOf(pid), b = ptOf(tree.seq[j]);
+        if (!a || !b) continue;
+        const s = trimSegment(a, b, rOf(pid), rOf(tree.seq[j]));
+        if (!s) continue;
+        path.moveTo(s.x0, s.y0);
+        path.lineTo(s.x1, s.y1);
+      }
+      return path;
+    };
+    ctx.save();
+    ctx.lineJoin = "round"; ctx.lineCap = "round";
+    ctx.strokeStyle = cssRef.current.muted;
+    for (const path of [treePath("from", movesSky.fromStars), treePath("to", movesSky.toStars)]) {
+      if (!path) continue;
+      ctx.globalCompositeOperation = "lighter";
+      ctx.lineWidth = LIGHT_CST_GLOW_W / gs;
+      ctx.globalAlpha = LIGHT_CST_GLOW_ALPHA;
+      ctx.stroke(path);
+      ctx.globalCompositeOperation = "source-over";
+      ctx.lineWidth = LIGHT_CST_LINE_W / gs;
+      ctx.globalAlpha = LIGHT_CST_LINE_ALPHA;
+      ctx.stroke(path);
+    }
+    // 사람마다 건넌 선 — 가운데 화살촉(진행 방향 dir, 끝이 도착 쪽)
+    ctx.globalCompositeOperation = "source-over";
+    ctx.strokeStyle = cssRef.current.text;
+    ctx.fillStyle = cssRef.current.text;
+    ctx.globalAlpha = MOVE_ARROW_ALPHA;
+    ctx.lineWidth = MOVE_ARROW_LINE_W / gs;
+    const headL = MOVE_ARROW_HEAD_L / gs, headW = MOVE_ARROW_HEAD_W / gs;
+    /** 화살촉 — "mid"면 at이 촉의 가운데(선 가운데), "end"면 at이 촉 끝(짧은 방향 표시의 끝). */
+    const head = (at: { x: number; y: number }, dir: { x: number; y: number }, tipAt: "mid" | "end") => {
+      const ahead = tipAt === "mid" ? headL / 2 : 0;
+      const tip = { x: at.x + dir.x * ahead, y: at.y + dir.y * ahead };
+      const base = { x: tip.x - dir.x * headL, y: tip.y - dir.y * headL };
+      ctx.beginPath();
+      ctx.moveTo(tip.x, tip.y);
+      ctx.lineTo(base.x - dir.y * headW, base.y + dir.x * headW);
+      ctx.lineTo(base.x + dir.y * headW, base.y - dir.x * headW);
+      ctx.closePath();
+      ctx.fill();
+    };
+    const toC = centroid(movesSky.toStars), fromC = centroid(movesSky.fromStars);
+    for (const a of movesSky.arrows) {
+      const pa = ptOf(a.from);
+      if (!pa) continue;
+      const pb = a.to ? ptOf(a.to) : null;
+      if (a.to && pb) {
+        const s = trimSegment(pa, pb, rOf(a.from), rOf(a.to));
+        if (!s) continue;
+        const p0 = { x: s.x0, y: s.y0 }, p2 = { x: s.x1, y: s.y1 };
+        const { c, mid, dir } = bowedCurve(p0, p2);
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.quadraticCurveTo(c.x, c.y, p2.x, p2.y);
+        ctx.stroke();
+        head(mid, dir, "mid");
+        continue;
+      }
+      // 도착 쪽 서재 논문 없음 — 짧은 방향 표시(도착 별자리 쪽 · 없으면 출발 별자리 바깥쪽 · 그것도 없으면 오른쪽)
+      const toward = toC ? { x: toC.x - pa.x, y: toC.y - pa.y } : fromC ? { x: pa.x - fromC.x, y: pa.y - fromC.y } : { x: 1, y: 0 };
+      const len = Math.hypot(toward.x, toward.y);
+      const dir = len > 1e-9 ? { x: toward.x / len, y: toward.y / len } : { x: 1, y: 0 };
+      const r0 = rOf(a.from);
+      const start = { x: pa.x + dir.x * r0, y: pa.y + dir.y * r0 };
+      const end = { x: start.x + dir.x * (MOVE_MARK_LEN / gs), y: start.y + dir.y * (MOVE_MARK_LEN / gs) };
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.stroke();
+      head(end, dir, "end");
+    }
+    ctx.restore();
+  };
   const drawPeopleConstellation = (ctx: CanvasRenderingContext2D, gs: number) => {
+    if (peopleLens === "moves") { drawMovesSky(ctx, gs); return; }
     if (peopleStars.length < 2) return;
     const hidden = absorbedHiddenRef.current;
     const ids: string[] = [], xs: number[] = [], ys: number[] = [];
@@ -3909,11 +4067,29 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               pointerEvents: coverLayout ? "auto" : "none", // 펼침은 칩만 누른다(칩 사이 틈은 지도) · 커버는 줄 전체가 스크롤 손잡이
             }}
           >
-            {(["geneology", "cluster", "entity", "concept", "venue"] as const).map((m) => (
-              <TouchChip key={m} on={mode === m} onClick={() => { if (m !== mode) { markPointer(); setMode(m); } }}>
-                {GRAPH_MODE_COPY[m].label}
-              </TouchChip>
-            ))}
+            {(["geneology", "cluster", "entity", "concept", "venue"] as const).map((m) => {
+              // 사람 보기(§9)는 데스크톱 모드 줄과 같은 규칙 — `기관·저자` = 계보 하늘 + 사람 시트(모드는 geneology), 다른 모드를 고르면 닫는다.
+              //   (전엔 폴드 칩이 setMode("entity")로 옛 엔티티 지도를 열어 사람 보기가 주소로만 열렸다.)
+              const on = m === "entity" ? people != null : mode === m && people == null; // 여기서 mode는 entity가 아니다(위 조기 반환)
+              return (
+                <TouchChip
+                  key={m} on={on}
+                  onClick={() => {
+                    if (on) return;
+                    markPointer();
+                    if (m === "entity" && peopleDefault) {
+                      setPeople({ lens: "institution" });
+                      if (mode !== "geneology") setMode("geneology");
+                      return;
+                    }
+                    closePeople();
+                    if (m !== mode) setMode(m);
+                  }}
+                >
+                  {GRAPH_MODE_COPY[m].label}
+                </TouchChip>
+              );
+            })}
             <TouchChip
               on={searchOpen || query.trim() !== ""} label="검색: 제목·저자·태스크·개념"
               onClick={() => { markPointer(); setSearchOpen((v) => !v); }}
@@ -5041,17 +5217,28 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           그 기관·사람 카드. 별을 고르면 그 논문 카드가 먼저 서고, 닫으면 사람 카드로 돌아온다(사람 선택·별자리는 그대로). */}
       {people && (() => {
         const variant = touchLayout ? "sheet" : "side";
-        const body = peopleNode && peopleMap ? (
+        const onLens = (l: PeopleLensKey) => { markPointer(); openPeopleLens(l); };
+        const body = people.lens === "moves" ? (
+          movesLog && movesPick.group ? (
+            <MovesCard variant={variant} log={movesLog} pick={movesPick} view={movesView} onView={patchMovesView} onClose={closePeople} />
+          ) : (
+            <MovesList
+              variant={variant} log={movesLog} view={movesView} onView={patchMovesView} onLens={onLens} loading={!peopleMap}
+              onPickPaper={(pid) => { markPointer(); igniteById(pid); }} onClose={closePeople}
+            />
+          )
+        ) : peopleNode && peopleMap ? (
           <PeopleCard
             variant={variant} map={peopleMap} node={peopleNode} nowYear={nowYear} onsky={peopleStars.length}
             onBack={() => setPeopleSel(null)} onClose={closePeople}
             onSelect={(id) => { markPointer(); setPeopleSel(id); }}
             onPickPaper={(pid) => { markPointer(); igniteById(pid); }}
+            onMoves={(slug) => { markPointer(); openPeopleLens("moves", slug); }}
           />
         ) : (
           <PeopleList
             variant={variant} map={peopleMap} lens={people.lens} nowYear={nowYear} loading={!peopleMap}
-            onLens={(l) => { markPointer(); setPeopleSel(null); setPeople({ lens: l }); }}
+            onLens={onLens}
             onSelect={(id) => { markPointer(); setPeopleSel(id); }}
             onClose={closePeople}
           />
@@ -5065,6 +5252,17 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           </BottomSheet>
         ) : (selected ? null : body);
       })()}
+      {/* 오간 사람 시안 막대(§9.6 — 11-16 실제 경로 시안): 무리 기준 해마다|쌍마다 · 근거 번호. 하늘 위에 떠서 카드·시트와 겹치지 않는다
+          (데스크톱 = 컨트롤 창 오른쪽 아래 — 위 가운데는 관측 기록 줄 자리 · 폴드 = 칩 줄 아래). 논문 카드가 열리면 쉰다(그 자리에 별빛 띠
+          독이 선다 — 막대가 다루는 목록도 그동안 가려진다). 정식이 되면 지운다. */}
+      {people?.lens === "moves" && !selected && (
+        <MovesProtoBar
+          view={movesView} onView={patchMovesView}
+          style={touchLayout
+            ? { top: touchTop, left: GAP.inner }
+            : { bottom: GAP.inner, left: (PANEL.left as number) + (PANEL.width as number) + GAP.inner }}
+        />
+      )}
       {/* 폴드 근처 줄(2026-11-07 겹침 개선): 첫 화면에서는 손가락 안에 별이 여럿 들 수 있다 — 탭한 자리 근처의 다른 별을 시트 바로 위에서 고른다.
           시트 손잡이의 투명 누름 띠 위에 놓는다. peek에서만(시트가 올라오면 지도가 가려져 뜻이 없다). */}
       {touchLayout && selected && !filterOpen && sheetStage === "peek" && nearbyGroup.includes(selected.id) && nearbyGroup.length > 1 && (

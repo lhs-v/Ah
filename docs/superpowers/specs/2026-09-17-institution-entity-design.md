@@ -222,7 +222,8 @@ raw는 URL 경로에 안전하지 않은 문자를 담을 수 있다 — 경로 
 종류(`kind`): affiliation(저자 칸·소속 각주) · email_domain(이름 없이 메일만) · team(팀 바이라인 — "Qwen Team"·"Gemini Team, Google") ·
 work_done_at · now_at · visiting. **논문 당시 소속** = now_at을 뺀 다섯. 한 위치에 여럿이면 종류 순(affiliation → email_domain → team →
 work_done_at → visiting)으로 세워, 첫 항목(`affiliation` — 이동·지도·논문 머리가 읽는 주 소속)이 각주로만 적힌 곳이 되지 않게 한다.
-now_at은 논문 페이지 "지금" 줄의 재료로만 쓴다 — 이동·별칭 원장에는 아직 넣지 않는다(11-15 시험 6건).
+now_at은 논문 페이지 "지금" 줄의 재료로만 쓴다 — 이동·별칭 원장에는 아직 넣지 않는다(11-15 시험 6건). → 11-16 저녁: now_at 관찰이 이동의
+날짜 있는 칸이 된다(§15.6 칸 원천 셋 — 별칭 원장은 그대로 넣지 않는다, 원장에 있는 이름만 칸이 된다).
 저자 목록이 첫 쪽과 다르다고 읽힌 원본(`authorListMatches` false)은 위치가 다른 사람을 가리키므로 저자 행에 펼치지 않고 논문 당시 기관
 전부를 바이라인으로 둔다. `authorListMatches` null = 첫 쪽에 사람 이름이 없음, `source: "dryrun"`이면 대조하지 않음. 이 투영은
 `src/institutions/printed-shape.ts` 한 곳이다 — 저자 행 펼치기·재구축·씨앗·승격 집계·논문 허브가 같은 함수를 쓴다.
@@ -289,7 +290,27 @@ S2 프로필 문자열은 링크 원천이 아니다. 씨앗(`applySeedAliases`)
   사람 보기 OpenAI → Anthropic "8명"은 7명이었다). 소비처 옵션: 기관 페이지 유입·유출과 기관 프로필 프롬프트 = none·꼬리 + `flowsOf`(산하를
   둔 기관은 계열 단위 — 같은 계열 안의 이동은 그 계열의 유입·유출이 아니다, 반대편은 접지 않는다) · /institutions 그래프 = none | family 토글 ·
   사람 보기 선 = none·꼬리(끝점은 노드 접기로 — family 열과 같은 이동) · 스포트라이트 "기관을 옮긴 저자" = family·꼬리 없음(같은 열에서 도착
-  칸 수까지 센다). 이동을 보여 주는 말·모양은 그대로다(UX 단계가 따로 다룬다).
+  칸 수까지 센다) · 사람 보기 `오간 사람` 렌즈 = family·꼬리(엔티티 지도 스펙 §9.6).
+- **칸 원천 셋(11-16 저녁 — §16 관찰을 같은 열에)**: `buildAuthorColumns`가 받는 날짜 있는 칸에 원천(source)과 "그 날짜가 무엇의 날짜인가"
+  (basis)를 싣는다. ① 논문 칸(paper · 첫 쪽 — 발행일) ② 관찰 칸(observation — `entity_relations` 논문 출처 관찰, relations.ts
+  `loadAuthorObservations`로 읽는다): 뒤 판 첫 쪽(paper_version · 그 판의 날짜) · 각주(now_at · 그 쪽 판의 날짜, 판 없는 쪽이면 그 논문
+  발행일 — §15.1의 "now_at은 이동에 넣지 않는다"를 대신한다) ③ 꼬리(current · 확인 — `authors.current_affiliation` 캐시 값 + 그 값을 적은
+  서 있는 author_verify|user 관찰 중 최신의 valid_from, 같은 값의 관찰이 없으면 날짜 없음). 관찰 이름도 별칭 원장으로 접는다. 정렬 = 날짜 전체 →
+  같은 날이면 꼬리가 뒤 → 제목 → 논문 id → 원천(같은 논문은 논문 칸이 관찰 칸 앞) · 날짜 없는 꼬리만 열 끝 — 날짜 있는 꼬리는 날짜 자리에
+  선다(확인한 날 뒤에 나온 논문이 다른 기관을 적었으면 그 논문이 뒤 — "사이"의 두 날짜가 거꾸로 서지 않는다). 칸 빌더는 여전히 하나다.
+- **함께 적힘 규칙(sources §4-1 권고 — 사용자 확인 대기)**: 이동은 첫 쪽 **주 소속**(첫 항목)이 바뀐 때만이다. 뒤 판 관찰 칸의 기관 = 그 뒤 판
+  첫 쪽에서 그 저자의 주 소속(근거 `samePage[0]` — §16.5). 관찰한 이름이 주 소속이 아니면 이전 기관과 **함께 적힌** 것이라 이동이 아니고
+  곁말로 남는다(`coListingsOf` — Adam v9 Kingma "University of Amsterdam, OpenAI": 칸은 Amsterdam, OpenAI는 함께 적힘). 뒤 판이 새 기관을
+  앞에 적었으면 그 칸이 이동의 도착이고, 이전 기관이 같은 쪽에 남았으면 그 이동에 `coListed`를 단다. samePage가 없는 옛 관찰은 주 소속을 몰라
+  칸이 아니다(근거 백필 전 — 셈 `observationCells.skipped.noSamePage`).
+- **옮긴 날은 모른다**: 이동마다 출발 칸(출발 기관의 마지막 근거)·도착 칸(도착 기관의 첫 근거)을 둘 다 싣고(`fromCell`·`toCell` — 날짜·basis·
+  논문·판, 접기 전 기관 `ownId`), 화면은 "두 날짜 사이"로 쓴다(`movesWithRuns`는 두 끝의 무리까지 — 하늘의 별). 말 규칙(사용자 11-16): 맨
+  상대 시간 말("나중에"·"이전"·날짜 없는 "지금") 대신 절대 날짜 + 무엇의 날짜(첫 쪽·v9 첫 쪽·각주·확인) + 누구.
+- 11-16 실DB(읽기 전용 · 같은 시각 두 코드 · v1 바꿔 끼우기가 끝난 뒤): family·꼬리 이동 75(71명) → 78(73명 — 각주 도착 4, 뒤 판 관찰 181건은
+  samePage가 없어 아직 칸이 아니다) → 근거 백필 뒤(되감는 트랜잭션에서 계산) 95(90명 — 관찰 도착 22: 뒤 판 18·각주 4) · 함께 적힘 35(계열 —
+  접기 none 50) · 거꾸로 선 사이 0. OpenAI → Anthropic은 그대로 7명. 남은 것: 기관 페이지 ⑧ 표의 원천 칸이 `observation`을 "현재 소속"으로
+  읽는다(institution-tables.tsx — 그 화면의 다음 손) · 같은 이름의 기관 두 행(National University of Singapore ×2 · UC San Diego ×2)이 자기 이름끼리의
+  무리를 만든다(합칠 후보).
 - **S2 흔적**: 저자 페이지의 S2 프로필 값은 평문이다 — 기관 링크는 첫 쪽 소속·현재 소속에서만 선다(감사: S2 값으로만 선 링크 215건(188명)이
   첫 쪽 소속과 달랐다). 표기의 지금 등장은 한 벌(`src/institutions/occurrences.ts` — 논문 소속 배열·첫 쪽 바이라인·papers.org는 distinct 논문,
   현재 소속은 저자 수. S2 프로필은 세지 않는다)이고, 승격 프롬프트·인박스 카드가 같은 셈을 읽는다. 어디에도 없는 표기(11-16 실DB 89행 — llm 78·
@@ -317,7 +338,7 @@ S2 프로필 문자열은 링크 원천이 아니다. 씨앗(`applySeedAliases`)
 | `valid_from`·`valid_to` | 날짜(모르면 null) · valid_to null = 아직 서 있다 |
 | `source` | 저자: `paper_version`(v2 이후 판에만 적힌 이름)·`now_at`(첫 쪽 각주)·`author_verify`(저자 검증기)·`user`(사람 되돌리기) · 기관: `seed`·`llm`·`user` |
 | `paper_id`·`paper_version` | 논문 출처 관찰(paper_version·now_at)만 — 논문이 지워지면 함께 간다 · 판 "v9"(스탬프 없는 쪽이면 null) |
-| `evidence` | 인쇄 원문 조각·URL·사유·묶음 id·원장 행 id |
+| `evidence` | 인쇄 원문 조각·URL·사유·묶음 id·원장 행 id · 뒤 판 관찰은 `samePage`(그 뒤 판 첫 쪽에 그 저자로 적힌 논문 당시 이름 전부 — 첫 항목 = 그 쪽의 주 소속, §16.5) |
 | `superseded_by` | 대신한 행(틀린 기록의 정정) · 자기 id = 대체 없이 철회(사람이 되돌린 관찰) · null = 서 있는 기록 |
 제약: 주어·종류·목적어·출처 조합 CHECK · 논문 출처 관찰만 paper_id(paper_version은 판 필수) · valid_to ≥ valid_from · 같은 관찰은 한 번(서 있는
 행끼리 유일 — superseded_by까지 키, NULLS NOT DISTINCT). 끝난 사실은 valid_to로 닫고(prior end), 틀린 기록은 대체한다(prior supersede — 기본).
@@ -335,7 +356,7 @@ author_verify|user 관찰 중 최신(valid_from → 적은 순) · `institutions
   같은 UA · `papers.first_page_v1`에 둔다) 읽고, 그 읽기가 읽기 원본·저자 행·링크가 된다. 기록에는 대신한 최신판 읽기의 출처(`later` —
   판·날짜·읽은 때)를 싣는다.
 - **뒤 판 = 관찰**: 최신판 읽기에만 있는 논문 당시 이름(비교 키 preprocessAffiliation — 대소문자·구두점만 고르고 기관으로 접지 않는다)은 저자
-  위치마다 affiliated_with 관찰(source paper_version · valid_from = 그 판의 날짜 · paper_version · 근거 = 인쇄 조각), 두 읽기의 now_at 각주는
+  위치마다 affiliated_with 관찰(source paper_version · valid_from = 그 판의 날짜 · paper_version · 근거 = 인쇄 조각 + samePage), 두 읽기의 now_at 각주는
   source now_at(valid_from = 그 쪽 판의 날짜). 위치는 서재 저자 목록(S2 — 최신판 기준)이다. 건너뛰는 자리: 저자 목록이 다르다고 읽힌 읽기 ·
   v1이 그 저자를 적었는데 소속을 못 찾음(unassigned — 없었다고 말할 수 없다) · 정체성이 모호한 저자(identity_verdict ambiguous — 남의 사실이
   붙을 수 있다). 관찰은 적용 트랜잭션 안에서 논문마다 통째로 맞춘다(다시 읽으면 지난 관찰을 지운다 · 사람이 철회한 것은 되살리지 않는다).
@@ -369,3 +390,21 @@ arXiv·LLM을 부르지 않는다).
 기관 관계 38(seed 7 — Google Brain 흡수 포함, llm 31) · 현 소속 관찰 84(전부 검증기 원장 행이 세운 값 — author_verify) · now_at 관찰 7(5편).
 순서: 테스트·tsc 뒤 커밋 → 데몬 내림 → 백업 → 0075 적용(표·nullable 칸 추가 — 옛 웹은 그대로 돈다) → 셈만 → 웹 내림 → `--apply` → 웹·데몬
 올림 → 소속 읽기 회차가 v1 대상을 줄인다(논문당 호출 1 + v1 PDF 받기 1).
+
+### 16.5 뒤 판 관찰의 근거 samePage — 함께 적힘의 재료(2026-11-16 저녁)
+이동 한 규칙의 함께 적힘(§15.6 — 주 소속이 바뀐 때만 이동)은 뒤 판 첫 쪽에서 그 저자의 **주 소속**을 알아야 한다. 관찰의 근거는 다른 이름
+하나(`{kind, unit, printed}`)뿐이었다 — v9의 "OpenAI"가 Amsterdam을 대신했는지 곁에 붙었는지 모른다.
+- **쓰는 길**: 소속 읽기 잡의 새 뒤 판 관찰은 근거에 `samePage`(그 뒤 판 첫 쪽에 그 저자로 적힌 논문 당시 이름 전부 — printed-shape
+  `paperTimeNamesByPosition` 순서라 첫 항목이 주 소속)를 싣는다(printed.ts `paperObservations`). 다시 읽을 때 서 있는 같은 관찰은 그대로 두되
+  근거가 다르면 새 근거로 맞춘다(relations.ts `replacePaperObservations` refreshed). 칸의 뜻·읽기는 relations.ts 한 곳(`SAME_PAGE_KEY`·
+  `observationSamePage`), 옛 관찰에 칸을 보태는 쓰기도 그 모듈(`extendObservationEvidence` — jsonb `||`, 서 있는 논문 출처 관찰만).
+- **이행(한 번 — `scripts/backfill-observation-evidence.ts`)**: 잡은 최신판 읽기를 v1 읽기로 바꿔 끼우며 그 기관 목록을 버렸다(later는 판·날짜·
+  읽은 때만). 0075 직전 백업 `storage/backups/2026-11-16-entity-relations/papers-printed.csv`의 `printed_affiliations`가 그 최신판 읽기 원본이고
+  위치는 같은 백업 `paper-authors.csv`의 저자 목록을 가리킨다. 서 있는 paper_version 관찰마다 ① 백업에 읽기가 있고 ② 지금 기록의 `later`가 바로
+  그 읽기(readAt·판)이며 ③ 지금 저자 목록이 백업 때와 같고 ④ 그 저자가 목록에 있고 ⑤ 그 위치의 이름에 관찰한 이름이 있으면(비교 키
+  preprocessAffiliation) samePage를 채운다 — 아니면 건너뛰고 사유별로 센다. 이미 칸이 있으면 건드리지 않는다(다시 돌리면 쓰기 0). 셈만이 기본
+  (같은 트랜잭션을 되감는다 — lock_timeout 10s · entity_relations share row exclusive), `--apply`는 §16.4와 같은 규율(데몬 잠금 7101·다른 앱 연결
+  없음). 0075 뒤에 처음 읽힌 논문(백업에 읽기가 없다)은 채우지 못한다 — 그 관찰은 주 소속을 몰라 이동의 칸이 아니다(다음에 그 논문을 다시 읽으면
+  잡이 채운다).
+- 11-16 실DB 셈만(쓰기 0 — v1 바꿔 끼우기가 끝난 뒤: 읽기 418편 v1 · 스탬프 없음 3): 뒤 판 관찰 181(58편) — 채움 181(함께 적힘 54 · 주 소속 127,
+  그 판에 새 기관이 앞에 적혔다) · 건너뜀 0. 데몬을 새 코드로 다시 띄우면 그 뒤의 관찰은 잡이 바로 채운다(이 스크립트는 옛 코드가 적은 관찰의 몫).

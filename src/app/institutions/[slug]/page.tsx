@@ -18,8 +18,12 @@ import { fmtAbs } from "@/app/format-time";
 import { InstitutionHeader } from "@/app/institutions/institution-header";
 import { InstitutionProfileSection } from "@/app/institutions/institution-profile-section";
 import {
-  InstitutionAuthors, InstitutionChildren, InstitutionMoves, InstitutionPapers, paperScopeHref, parsePaperScope,
+  InstitutionAuthors, InstitutionChildren, InstitutionLaterPapers, InstitutionMoves, InstitutionPapers, paperScopeHref, parsePaperScope,
 } from "@/app/institutions/institution-tables";
+import { institutionLaterView, loadInstitutionAfterwards } from "@/institutions/afterwards";
+import {
+  INSTITUTION_LATER_VARIANTS, LATER_REFS, LaterProtoBar, institutionLaterStatus, parseLaterVariant, protoHref, type InstitutionLaterVariant,
+} from "@/app/institutions/[slug]/later-proto";
 import { TrajectoryBars } from "@/app/institutions/trajectory-bars";
 import { AliasSections } from "@/app/institutions/alias-table";
 import { VisitBeacon } from "@/app/visit-beacon";
@@ -35,9 +39,13 @@ import { FS, PAGE_PAD, READ_FRAME_W, READ_MEASURE_W } from "@/app/home/home-scal
 // force-dynamic: 재지정·되돌리기·갱신 요청이 router.refresh()로 이 페이지를 재조회한다(상태기가 그 재조회로 전이).
 export const dynamic = "force-dynamic";
 
-export default async function InstitutionDetailPage(props: { params: Promise<{ slug: string }>; searchParams: Promise<{ from?: string; scope?: string }> }) {
+export default async function InstitutionDetailPage(props: {
+  params: Promise<{ slug: string }>;
+  searchParams: Promise<{ from?: string; scope?: string; later?: string; refs?: string }>;
+}) {
   const { slug } = await props.params;
-  const { from, scope: scopeRaw } = await props.searchParams;
+  const searchParams = await props.searchParams;
+  const { from, scope: scopeRaw } = searchParams;
   // 앵커 로더는 요청당 1회(앵커 묶음) — 상세(궤적·areaMeta)와 라이브 스냅샷(byYearArea)이 같은 view를 본다.
   const anchorView = await loadPaperAnchors(db);
   // 기관 전량·별칭 원장도 요청당 1회(감사 A76) — 상세(이동·궤적)와 라이브 스냅샷이 같은 값을 나눠 쓴다.
@@ -76,17 +84,31 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
 
   const label = backLabel(back); // "/institutions"도 nav-back 표에 있다(audit A24)
 
+  // 저자 소속 기록(2026-11-16 시안 — 기관 스펙 §16 "이후 소속" · afterwards.ts): 첫 쪽엔 이 기관이 없는데 저자가 그 뒤 날짜에 이 기관에 있던
+  //   기록으로 이어진 논문. 이 기관 논문으로 세지 않고(머리 수·궤적·순위·⑥ 편수 무변) 다른 표시로만 보인다 — ?later=section(기본 · ⑥ 뒤 따로 선
+  //   절)|inline(⑥ 안 꼬리표)|authors(⑧ 들어온 사람 단위)|off(지금) · ?refs=1이면 요소 곁에 조사 번호. 범위는 ⑥과 같다(산하를 둔 기관의 계열 전체 |
+  //   직접). 고르면 고른 것만 남기고 나머지와 막대(later-proto)는 지운다. 읽기 실패는 조용히 없음.
+  const laterVariant: InstitutionLaterVariant = parseLaterVariant(searchParams.later, INSTITUTION_LATER_VARIANTS, "section");
+  const refsOn = searchParams.refs === "1";
+  const keep: Record<string, string> = {
+    ...(searchParams.later ? { later: laterVariant } : {}),
+    ...(refsOn ? { refs: "1" } : {}),
+  };
+
   // 논문 목록 범위 — 산하를 둔 기관만 고른다(잎은 늘 이 기관 자신의 목록). 전환 링크는 ?from을 그대로 싣는다(백링크가 남게).
   const fam = detail.family;
   const scope = parsePaperScope(scopeRaw);
   const papers = fam && scope === "family" ? fam.papers : detail.libraryPapers;
   const scopeSwitch = fam ? {
     value: scope,
-    familyHref: paperScopeHref(detail.slug, "family", from),
-    directHref: paperScopeHref(detail.slug, "direct", from),
+    familyHref: paperScopeHref(detail.slug, "family", from, keep),
+    directHref: paperScopeHref(detail.slug, "direct", from, keep),
     familyCount: fam.paperCount,
     directCount: detail.paperCount,
   } : undefined;
+  const afterwards = await loadInstitutionAfterwards(db, detail.institutionId, scope, institutionCtx).catch(() => null);
+  const laterView = afterwards ? institutionLaterView(afterwards) : null;
+  const protoParams: Record<string, string | undefined> = { ...searchParams };
 
   return (
     <main style={{ maxWidth: READ_FRAME_W, margin: "0 auto", padding: PAGE_PAD }}>
@@ -128,15 +150,46 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
 
       {/* ⑤ 궤적 ⑥ 논문 ⑦ 저자 ⑧ 유입·유출 */}
       <TrajectoryBars trajectory={detail.trajectory} areaMeta={detail.areaMeta} note={fam ? `직접 ${detail.paperCount}편` : undefined} />
-      <InstitutionPapers papers={papers} backPath={backPath} scope={scopeSwitch} />
+      <InstitutionPapers
+        papers={papers}
+        backPath={backPath}
+        scope={scopeSwitch}
+        later={laterView && laterVariant === "inline" ? { rows: laterView.rows, refs: refsOn ? LATER_REFS.inline : null } : undefined}
+        laterJump={laterView && laterVariant === "section" ? { text: `${laterView.title} ↓`, href: "#later-papers" } : undefined}
+      />
+      {laterView && laterVariant === "section" && (
+        <InstitutionLaterPapers view={laterView} backPath={backPath} refs={refsOn ? LATER_REFS.section : null} countRefs={refsOn ? LATER_REFS.count : null} />
+      )}
       <InstitutionAuthors rows={detail.authorRows} backPath={backPath} note={fam ? "직접 소속" : undefined} />
-      <InstitutionMoves movesIn={detail.movesIn} movesOut={detail.movesOut} backPath={backPath} />
+      <InstitutionMoves
+        movesIn={detail.movesIn}
+        movesOut={detail.movesOut}
+        backPath={backPath}
+        slug={detail.slug}
+        arrivals={laterView && laterVariant === "authors" ? {
+          head: laterView.arrivalsHead, rows: laterView.arrivals, recordLabel: laterView.recordLabel, refs: refsOn ? LATER_REFS.authors : null,
+        } : undefined}
+      />
 
       {/* ⑨ 표기(별칭) — 재지정·되돌리기·재시도 · 지금 쓰이지 않는 옛 표기는 접힘(§15.6) */}
       <section style={{ marginTop: 20 }}>
         <h2 style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>표기(별칭)</h2>
         <AliasSections rows={detail.aliases} institutions={institutionOptions} />
       </section>
+
+      {/* 시안 막대(저자 소속 기록 — later-proto.tsx): 고르는 동안 늘 보인다. 고르면 막대와 나머지 시안을 지운다. */}
+      <LaterProtoBar
+        title="저자 소속 기록"
+        options={INSTITUTION_LATER_VARIANTS.map((v) => ({
+          key: v,
+          label: { section: "따로 선 절(기본)", inline: "목록 안", authors: "사람 단위", off: "끄기" }[v],
+          href: protoHref(backPath, protoParams, { later: v }),
+        }))}
+        current={laterVariant}
+        refsOn={refsOn}
+        refsHref={protoHref(backPath, protoParams, { refs: refsOn ? null : "1" })}
+        status={institutionLaterStatus(afterwards)}
+      />
     </main>
   );
 }

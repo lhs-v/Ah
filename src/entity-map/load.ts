@@ -21,23 +21,30 @@
  * - 이동은 한 규칙(movement.ts — 접기 none·꼬리 포함)이고, 접기가 켜지면 build가 끝점을 노드 접기(위 parentId)로 접는다 — family 열의
  *   이동과 같다. 선의 "N명"은 쌍마다 서로 다른 저자(edges.ts moveEdges → movement.ts moversByPair).
  * - 이동 근거 papers는 그 저자의 도착 기관 ready 논문 전부다. source "current"(도착 = 현재 소속) 이동은 [null] 한 줄이다(3차 판정).
+ *   source "observation"(도착 = 뒤 판 첫 쪽·각주 관찰)은 그 관찰의 논문 한 줄이다(도착 기관 소속으로 쓴 논문이 아직 없을 수 있다).
  *   판정 기준은 paper_authors.affiliation이 별칭 원장으로 도착 기관에 접히는지다(institutionMovements와 같은 첫 소속 규칙).
  *   단순함을 위해 이동 연도로 거르지 않는다.
+ * - `오간 사람` 렌즈(moveLog — entity-map/moves.ts)는 같은 칸 열(접기 none·꼬리 포함)을 한 번 읽어 선과 함께 낸다. 신원 검증 여부는
+ *   authors.identity_verdict(confirmed·corrected = 검증을 지남).
  */
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { authors, citations, paperAuthors, paperInstitutions, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
-import { institutionMovements } from "@/institutions/movement";
+import { loadAuthorColumns, movesOf } from "@/institutions/movement";
 import { institutionFamily } from "@/institutions/family";
 import { aliasKey, loadAliasMap, loadInstitutionsById, type InstitutionRow } from "@/institutions/rebuild";
 import { buildEntityMap, type BuildInput } from "./build";
+import { buildMoveLog } from "./moves";
 import { cmpStr } from "@/lib/cmp";
 import { CONFIRMED_CITATION_STATUSES } from "@/citations/tier";
-import type { EntityMap, Lens } from "./types";
+import type { EntityMap, Lens, MoveLog } from "./types";
 import { yearOf } from "@/lib/year";
 
-type Material = Pick<BuildInput, "entities" | "memberships" | "moves" | "authorCountOf" | "hullNames">;
+type Material = Pick<BuildInput, "entities" | "memberships" | "moves" | "authorCountOf" | "hullNames"> & { moveLog?: MoveLog };
+
+/** 신원 검증을 지난 판정(오간 사람 렌즈 — 나머지는 `확인 전`). */
+const VERIFIED_VERDICTS = ["confirmed", "corrected"] as const;
 
 async function institutionMaterial(db: Db, insts: Map<string, InstitutionRow>, ready: Set<string>): Promise<Material> {
   const family = institutionFamily(insts);
@@ -49,13 +56,15 @@ async function institutionMaterial(db: Db, insts: Map<string, InstitutionRow>, r
     })
     .sort((a, b) => cmpStr(a.slug, b.slug));
   // 별칭 맵은 한 번 읽어 이동 계산과 근거 매핑이 나눠 쓴다(감사 A76 — 전엔 institutionMovements가 기관 전량·별칭을 다시 읽었다).
+  // 칸 열도 한 번 — 선(접기 none 이동)과 `오간 사람` 렌즈(같은 열을 계열로 접는다)가 나눠 쓴다.
   const aliasMap = await loadAliasMap(db, insts);
-  const [links, rawMoves, affRows] = await Promise.all([
+  const [links, columns, affRows] = await Promise.all([
     db.select({ paperId: paperInstitutions.paperId, entityId: paperInstitutions.institutionId }).from(paperInstitutions),
-    institutionMovements(db, { fold: "none", tail: true }, { insts, aliasMap }),
+    loadAuthorColumns(db, { fold: "none", tail: true }, { insts, aliasMap }),
     db.select({ authorId: paperAuthors.authorId, paperId: paperAuthors.paperId, affiliation: paperAuthors.affiliation })
       .from(paperAuthors).where(isNotNull(paperAuthors.affiliation)),
   ]);
+  const rawMoves = movesOf(columns);
   const memberships = links.filter((l) => ready.has(l.paperId));
   // (저자, 기관) → 그 기관 소속으로 쓴 ready 논문 — 이동 근거
   const at = new Map<string, string[]>();
@@ -68,10 +77,20 @@ async function institutionMaterial(db: Db, insts: Map<string, InstitutionRow>, r
   }
   const moves = rawMoves.map((m) => ({
     authorSlug: m.authorSlug, authorName: m.authorName, fromId: m.fromId, toId: m.toId, year: m.year,
-    // current 꼬리(도착 = 현재 소속)는 서재 논문이 없다 — 근거 한 줄 null(3차 판정). paper 도착은 그 기관 소속 논문들.
-    papers: m.source === "current" ? [null] : [...(at.get(`${m.authorId}|${m.toId}`) ?? [])].sort(cmpStr),
+    // current 꼬리(도착 = 현재 소속)는 서재 논문이 없다 — 근거 한 줄 null(3차 판정). observation 도착은 그 관찰의 논문(뒤 판·각주).
+    // paper 도착은 그 기관 소속 논문들.
+    papers: m.source === "current" ? [null]
+      : m.source === "observation" ? [m.toCell.paperId]
+      : [...(at.get(`${m.authorId}|${m.toId}`) ?? [])].sort(cmpStr),
   }));
-  return { entities, memberships, moves };
+  const moverIds = [...new Set(rawMoves.map((m) => m.authorId))];
+  const verified = new Set(moverIds.length === 0 ? [] : (await db.select({ id: authors.id }).from(authors)
+    .where(and(inArray(authors.id, moverIds), inArray(authors.identityVerdict, [...VERIFIED_VERDICTS])))).map((r) => r.id));
+  const moveLog = buildMoveLog({
+    columns, topOf: family.topOf, onSky: ready, verified,
+    institutions: new Map([...insts.values()].map((i) => [i.id, { name: i.name, slug: i.slug }] as const)),
+  });
+  return { entities, memberships, moves, moveLog };
 }
 
 async function authorMaterial(db: Db, insts: Map<string, InstitutionRow>, ready: Set<string>): Promise<Material> {
@@ -107,8 +126,8 @@ export async function loadEntityMap(db: Db, lens: Lens, opts: { collapseParents:
   const paperList: BuildInput["papers"] = paperRows
     .map((p) => ({ id: p.id, slug: p.id, title: p.title ?? "", year: yearOf(p.publicationDate), anchorId: paperAnchorOf(view, p.id).anchorId }))
     .sort((a, b) => cmpStr(a.id, b.id));
-  const material = lens === "institution" ? await institutionMaterial(db, insts, ready) : await authorMaterial(db, insts, ready);
-  return buildEntityMap({
+  const { moveLog, ...material } = lens === "institution" ? await institutionMaterial(db, insts, ready) : await authorMaterial(db, insts, ready);
+  const map = buildEntityMap({
     lens,
     collapseParents: opts.collapseParents,
     minPapers: opts.minPapers,
@@ -117,4 +136,5 @@ export async function loadEntityMap(db: Db, lens: Lens, opts: { collapseParents:
     cites: citeRows.filter((c) => ready.has(c.citing) && ready.has(c.cited)),
     ...material,
   });
+  return moveLog ? { ...map, moveLog } : map;
 }

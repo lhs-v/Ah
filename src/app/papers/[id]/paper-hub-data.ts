@@ -22,6 +22,8 @@ import type { Db } from "@/db/client";
 import { aliasKey, loadInstitutionContext, type InstitutionRow } from "@/institutions/rebuild";
 import { institutionFamily } from "@/institutions/family";
 import { authorListMismatch, bylineEntries, PRINTED_MIN_FIRST_PAGE, readOf } from "@/institutions/printed-shape";
+import { ymText } from "@/institutions/afterwards";
+import { dateOf } from "@/institutions/relations";
 import { PAPER_INSTITUTION_VIA_LABEL } from "@/app/institutions/institution-labels";
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
 import { RESIDUAL_HUE } from "@/anchors/palette";
@@ -63,10 +65,17 @@ export type PaperInstitutionAuthor = {
   profile: string | null;
 };
 
-/** 펼친 칸의 "지금" 줄 — 저자 검증이 찾은 현 소속과 그 확인 달. S2 프로필 값은 날짜가 없어 "지금"이라 부르지 않는다. */
+/** 펼친 칸의 확인 줄 — 저자 검증이 찾은 현 소속과 그 확인 달("2026년 10월 확인 기준 X" — 저자 소속 기록 줄 afterwards.ts와 같은 말).
+ *  날짜 없는 "지금"은 쓰지 않는다(사용자 결정 11-16) — 확인 날짜를 모르면 그 사실을 적는다. S2 프로필 값은 날짜가 없어 이 줄에 오지 않는다. */
 export function nowLine(current: string, checkedAt: Date | null): string {
-  const ym = checkedAt ? `${checkedAt.getFullYear()}-${String(checkedAt.getMonth() + 1).padStart(2, "0")}` : null;
-  return ym ? `지금 ${current} · ${ym} 확인` : `지금 ${current}`;
+  return checkedAt ? `${ymText(dateOf(checkedAt))} 확인 기준 ${current}` : `확인 기준 ${current} · 확인 날짜 없음`;
+}
+
+/** 펼친 칸의 각주 줄 — 첫 쪽 "Now at X" 각주는 그 판 날짜의 사실이지 오늘의 사실이 아니다(사용자 11-16: 옛 "각주 · 지금 X"):
+ *  "2019년 5월 판 각주에 X"(읽은 쪽의 판 날짜 — 읽기 기록 versionDate). 판 날짜를 모르면(스탬프 없는 쪽 · 판을 적기 전 기록) 그 사실을 적는다. */
+export function footnoteLine(names: readonly string[], versionDate: string | null | undefined): string {
+  const list = names.join(", ");
+  return versionDate && /^\d{4}-\d{2}/.test(versionDate) ? `${ymText(versionDate)} 판 각주에 ${list}` : `첫 쪽 각주에 ${list} · 판 날짜 없음`;
 }
 
 /** 근거 원문 앞말 — 저자 칸·소속 각주(affiliation)는 원문 그대로, 나머지는 어떤 표기인지 한 마디(now_at은 "지금" 줄의 재료라 근거로 오지 않는다). */
@@ -330,9 +339,10 @@ export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHu
       const entry = mismatch ? undefined : paperTime.find((i) => i.authorPositions.includes(r.position) && foldOf(i.name) === instId);
       // S2 프로필은 날짜가 없어 근거가 아니다 — 이 기관(모기업 수준)으로 접히지 않을 때만 함께 보인다(어긋남을 숨기지 않는다).
       const profile = r.s2Affiliations.length > 0 && !profileTops.includes(topOf(instId)) ? r.s2Affiliations.join(", ") : null;
-      // 지금 — 논문이 직접 적은 now_at 각주가 먼저. 없으면 저자 검증이 찾은 현 소속이 같은 기관(모기업 수준)으로 접히지 않을 때만.
+      // 뒤 소속 줄 — 논문이 직접 적은 now_at 각주가 먼저(그 판 날짜의 사실 — footnoteLine). 없으면 저자 검증이 찾은 현 소속이 같은 기관(모기업
+      //   수준)으로 접히지 않을 때만(그 확인 달 — nowLine).
       const now = foot
-        ? `각주 · 지금 ${foot.join(", ")}`
+        ? footnoteLine(foot, reading?.versionDate)
         : r.currentAffiliation && !(curId && topOf(curId) === topOf(instId)) ? nowLine(r.currentAffiliation, r.checkedAt) : null;
       const list = authorsByInst.get(instId) ?? [];
       list.push({ id: r.id, slug: r.slug, name: r.name, source: "printed", note: entry ? printedNote(entry) : raw, now, profile });

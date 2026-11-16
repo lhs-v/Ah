@@ -25,7 +25,9 @@
  *   ③ ㉡: 서 있는 최신판 읽기를 그대로 다시 쓰고(LLM 다시 안 묻는다 — 11-16의 읽기 239편이 이 경우) v1 쪽만 받아 읽는다(호출 1).
  *      v1을 못 받으면(못 읽으면) 그 기록에 v1Attempts를 센다(notePrintedV1Failure — 호출 0) · 상한이면 note를 남기고 최신판을 논문 당시로 둔다.
  * 관찰(paperObservations → 적용 트랜잭션 안의 replacePaperObservations — relations.ts): 위치는 서재 저자 목록(S2 — 최신판 기준)이고, 정체성이
- * 모호한 저자(identity_verdict ambiguous)의 자리는 건너뛴다. v1 쪽은 https://arxiv.org/pdf/<id>v1.pdf(arXiv 관문 하나 — 3초) 1쪽이다.
+ * 모호한 저자(identity_verdict ambiguous)의 자리는 건너뛴다. 뒤 판 관찰의 근거는 그 뒤 판 첫 쪽에 그 저자로 적힌 이름 전부(samePage — 첫 항목이
+ * 그 쪽의 주 소속)를 싣는다: 이동 한 규칙의 "함께 적힘"(Adam v9 Kingma "University of Amsterdam, OpenAI"는 옮김이 아니다 — 기관 스펙 §15.6)이
+ * 이 칸을 읽는다. ③은 서 있는 최신판 읽기 전부를 쥐고 있어 그 자리에서 채운다. v1 쪽은 https://arxiv.org/pdf/<id>v1.pdf(arXiv 관문 하나 — 3초) 1쪽이다.
  *
  * 호출 사이의 경합: 호출(30~120초) 동안 S2 재수확·인입 metadata가 저자 목록을 갈아 끼울 수 있다. 프롬프트에 실은 목록(위치·저자 id)과 전체
  * 저자 수를 expect로 넘기면 applyPrintedRead가 논문 행을 잠근 뒤 다시 대조해, 다르거나 그사이 읽혔으면(③은 바꿔 끼울 그 읽기가 그대로인지 —

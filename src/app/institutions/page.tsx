@@ -25,6 +25,8 @@ import { FS } from "@/app/home/home-scale";
 // 두 레이아웃(원본·상위 접기)을 **서버에서 둘 다** 계산해 내려보낸다 — 토글은 클라 상태뿐이라 재조회가 없다.
 // 이동은 한 규칙(movement.ts): 칸 열을 한 번 읽어(접기 none·꼬리 포함) 원본은 그대로, 접기는 foldColumns(계열 맨 위 — family.ts)로
 // 같은 열에서 낸다 — 화면이 "같은 계열이면 이동 아님" 규칙을 복제하지 않는다. 접은 노드의 편수는 계열 distinct 편수(목록과 같은 수).
+// 그림 아래 목록은 옮긴 사람 이름을 글로 두고(호버 전용 아님), 줄마다 지도 `오간 사람` 렌즈로 간다 — 렌즈의 무리 키가 계열 slug라
+// 노드마다 계열 맨 위 slug를 함께 내려보낸다(familySlug).
 export const dynamic = "force-dynamic";
 
 export default async function InstitutionsPage(props: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -47,6 +49,7 @@ export default async function InstitutionsPage(props: { searchParams: Promise<Re
   const collapsed = layoutMovementGraph(
     buildMovementGraph(collapseMovementNodes(nodes, family, familyPapers), movesOf(foldColumns(columns, family))),
   );
+  const familySlug = Object.fromEntries(nodes.map((n) => [n.id, ctx.insts.get(family.topOf(n.id))?.slug ?? n.slug] as const));
 
   const muted: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)" };
 
@@ -74,7 +77,7 @@ export default async function InstitutionsPage(props: { searchParams: Promise<Re
         after={
           <>
             <div style={{ marginTop: 20 }}>
-              <MovementGraph raw={raw} collapsed={collapsed} />
+              <MovementGraph raw={raw} collapsed={collapsed} familySlug={familySlug} />
             </div>
             {/* 승격 회차 진행 한 줄(§11 운영) — /status 카드(T7)와 같은 사실을 여기서도 한 줄로 말한다.
                 "3회 실패" = 인박스 소속 표기 흐름의 대기 수(같은 술어 ALIAS_AWAITING_USER) — 그 흐름으로 잇는다. */}

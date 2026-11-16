@@ -36,7 +36,7 @@ import {
 import type { Db } from "@/db/client";
 import { sanitizeJsonEscapes } from "@/notes/types";
 import { laterOnlyByPosition, nowAtByPosition, paperTimeNamesByPosition, type ArxivStamp, versionLabel } from "./printed-shape";
-import { replacePaperObservations, type AuthorObservationInput } from "./relations";
+import { SAME_PAGE_KEY, replacePaperObservations, type AuthorObservationInput } from "./relations";
 
 /** 프롬프트 판 — 규칙을 바꾸면 올린다. llm 읽기 기록이 promptVersion으로 싣는다(dryrun 기록엔 없다). */
 export const PRINTED_PROMPT_VERSION = 1;
@@ -393,28 +393,34 @@ export async function annotatePrintedVersion(db: Db, paperId: string, stamp: Arx
  *   ① later(v2 이후 판 읽기)가 있으면 그 판에만 보이는 논문 당시 이름(printed-shape laterOnlyByPosition) → paper_version 관찰
  *      (valid_from = 그 판의 날짜 · paper_version = 그 판). later의 판을 모르면 싣지 않는다(paper_version 관찰은 판이 있어야 한다).
  *   ② 두 읽기의 now_at 각주 전부(nowAtByPosition) → now_at 관찰(valid_from = 그 쪽 판의 날짜 · 판을 모르면 둘 다 null).
- * 근거 = 인쇄 원문 조각·종류·부속. 순서는 결정론(읽기 → 위치 오름 → 항목 순).
+ * 근거 = 인쇄 원문 조각·종류·부속 + paper_version은 samePage(relations.ts SAME_PAGE_KEY — 그 뒤 판 첫 쪽에 그 저자로 적힌 논문 당시 이름
+ * 전부, paperTimeNamesByPosition 순서라 첫 항목이 그 쪽의 주 소속: Adam v9 Kingma ["University of Amsterdam", "OpenAI"]). 이동 한 규칙의
+ * "함께 적힘"(주 소속이 바뀐 때만 이동 — 기관 스펙 §15.6)이 이 칸으로 그 쪽의 주 소속을 안다. 순서는 결정론(읽기 → 위치 오름 → 항목 순).
  */
 export function paperObservations(p: {
   paperId: string; paperTime: PrintedRead; later: PrintedRead | null; authorAt: (position: number) => string | null;
 }): AuthorObservationInput[] {
   const out: AuthorObservationInput[] = [];
   const evidence = (i: PrintedInstitution) => ({ printed: i.printed, kind: i.kind, unit: i.unit });
-  const push = (byPos: Map<number, PrintedInstitution[]>, source: "paper_version" | "now_at", r: PrintedRead) => {
+  const push = (
+    byPos: Map<number, PrintedInstitution[]>, source: "paper_version" | "now_at", r: PrintedRead, samePage: Map<number, string[]> | null,
+  ) => {
     for (const pos of [...byPos.keys()].sort((a, b) => a - b)) {
       const authorId = p.authorAt(pos);
       if (authorId == null) continue;
       for (const inst of byPos.get(pos)!) {
         out.push({
           authorId, raw: inst.name, validFrom: r.versionDate ?? null, source, paperId: p.paperId, paperVersion: r.version ?? null,
-          evidence: evidence(inst),
+          evidence: samePage ? { ...evidence(inst), [SAME_PAGE_KEY]: samePage.get(pos) ?? [inst.name.trim()] } : evidence(inst),
         });
       }
     }
   };
-  if (p.later && p.later.version != null) push(laterOnlyByPosition(p.paperTime, p.later), "paper_version", p.later);
-  push(nowAtByPosition(p.paperTime), "now_at", p.paperTime);
-  if (p.later) push(nowAtByPosition(p.later), "now_at", p.later);
+  if (p.later && p.later.version != null) {
+    push(laterOnlyByPosition(p.paperTime, p.later), "paper_version", p.later, paperTimeNamesByPosition(p.later));
+  }
+  push(nowAtByPosition(p.paperTime), "now_at", p.paperTime, null);
+  if (p.later) push(nowAtByPosition(p.later), "now_at", p.later, null);
   return out;
 }
 

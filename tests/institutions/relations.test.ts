@@ -5,8 +5,8 @@ import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { authors, entityRelations, institutions } from "@/db/schema";
 import {
-  addAuthorObservations, createInstitution, dateOf, deleteInstitutionRelations, loadAuthorObservations, loadInstitutionRelations,
-  observeAuthorAffiliation, recordInstitutionRelation, replacePaperObservations, revertAuthorAffiliation, type AuthorObservationInput,
+  addAuthorObservations, createInstitution, dateOf, deleteInstitutionRelations, extendObservationEvidence, loadAuthorObservations, loadInstitutionRelations,
+  observationSamePage, observeAuthorAffiliation, recordInstitutionRelation, replacePaperObservations, revertAuthorAffiliation, type AuthorObservationInput,
 } from "@/institutions/relations";
 import { seedAuthorRow, seedInstitution, seedPaper } from "./fixture";
 import { cmpStr } from "@/lib/cmp";
@@ -87,13 +87,13 @@ describe("저자 관찰 → 현 소속 캐시", () => {
       ({ authorId, raw, validFrom: "2017-01-30", source, paperId, paperVersion: "v9", evidence: { printed: raw } });
 
     expect(await replacePaperObservations(db, p, [obs(a, "OpenAI"), obs(b, "DeepMind", "now_at"), obs(a, "OpenAI")]))
-      .toEqual({ inserted: 2, removed: 0, bySource: { paper_version: 1, now_at: 1 } });
+      .toEqual({ inserted: 2, removed: 0, refreshed: 0, bySource: { paper_version: 1, now_at: 1 } });
     await replacePaperObservations(db, other, [obs(a, "Elsewhere", "paper_version", other)]);
     const kept = (await loadAuthorObservations(db, [a])).find((o) => o.raw === "OpenAI")!;
 
     // 다시 읽기 — OpenAI는 그대로(같은 id), DeepMind는 사라지고, Anthropic이 새로 선다. 다른 논문의 관찰은 무접촉.
     expect(await replacePaperObservations(db, p, [obs(a, "OpenAI"), obs(b, "Anthropic")]))
-      .toEqual({ inserted: 1, removed: 1, bySource: { paper_version: 1 } });
+      .toEqual({ inserted: 1, removed: 1, refreshed: 0, bySource: { paper_version: 1 } });
     const now = await loadAuthorObservations(db, [a, b]);
     expect(now.map((o) => [o.raw, o.paperId === p])).toEqual([["OpenAI", true], ["Elsewhere", false], ["Anthropic", true]]);
     expect(now.find((o) => o.raw === "OpenAI")!.id).toBe(kept.id);
@@ -104,6 +104,46 @@ describe("저자 관찰 → 현 소속 캐시", () => {
     expect((await loadAuthorObservations(db, [a])).map((o) => o.raw)).toEqual(["Elsewhere"]);
 
     await expect(replacePaperObservations(db, p, [obs(a, "X", "paper_version", other)])).rejects.toThrow(/다른 논문/);
+  });
+
+  // 11-16 근거 칸 samePage(함께 적힘 규칙의 재료): 근거 칸이 생기기 전에 적힌 관찰을 다시 읽으면 서 있는 같은 관찰의 근거가 새 값이 된다.
+  it("replacePaperObservations — 서 있는 같은 키의 관찰은 그대로 두고 근거만 새 읽기에 맞춘다(refreshed) · 같은 근거면 쓰지 않는다 · 철회된 행은 손대지 않는다", async () => {
+    const a = await seedAuthorRow(db, "kingma");
+    const p = await seedPaper(db, { title: "Adam" });
+    const v9 = (evidence: Record<string, unknown>): AuthorObservationInput =>
+      ({ authorId: a, raw: "OpenAI", validFrom: "2017-01-30", source: "paper_version", paperId: p, paperVersion: "v9", evidence });
+    await replacePaperObservations(db, p, [v9({ printed: "University of Amsterdam, OpenAI", kind: "affiliation", unit: null })]);
+    const before = (await loadAuthorObservations(db, [a]))[0];
+    expect(observationSamePage(before.evidence)).toBeNull(); // 옛 관찰 — 그 쪽의 주 소속을 모른다
+    const fresh = { printed: "University of Amsterdam, OpenAI", kind: "affiliation", unit: null, samePage: ["University of Amsterdam", "OpenAI"] };
+    expect(await replacePaperObservations(db, p, [v9(fresh)])).toMatchObject({ inserted: 0, removed: 0, refreshed: 1 });
+    const after = (await loadAuthorObservations(db, [a]))[0];
+    expect(after.id).toBe(before.id);
+    expect(observationSamePage(after.evidence)).toEqual(["University of Amsterdam", "OpenAI"]);
+    // 키 순서만 다른 같은 근거(jsonb는 키 순서를 바꿔 돌려준다)는 다시 쓰지 않는다
+    expect(await replacePaperObservations(db, p, [v9({ samePage: ["University of Amsterdam", "OpenAI"], unit: null, kind: "affiliation", printed: "University of Amsterdam, OpenAI" })]))
+      .toMatchObject({ refreshed: 0 });
+    await db.update(entityRelations).set({ supersededBy: after.id }).where(eq(entityRelations.id, after.id));
+    expect(await replacePaperObservations(db, p, [v9({ printed: "x" })])).toMatchObject({ inserted: 0, refreshed: 0 });
+  });
+
+  it("extendObservationEvidence — 서 있는 논문 출처 관찰의 근거에 칸을 보탠다(있던 칸은 그대로) · 현 소속 관찰·철회 행은 건너뛴다 · observationSamePage 형식", async () => {
+    const a = await seedAuthorRow(db, "kingma");
+    const p = await seedPaper(db, { title: "Adam" });
+    await replacePaperObservations(db, p, [{ authorId: a, raw: "OpenAI", validFrom: "2017-01-30", source: "paper_version", paperId: p, paperVersion: "v9", evidence: { printed: "Amsterdam, OpenAI" } }]);
+    const { ids: [verifyId] } = await addAuthorObservations(db, [verify(a, "Anthropic", "2026-11-01")]);
+    const obs = (await loadAuthorObservations(db, [a])).find((o) => o.source === "paper_version")!;
+    expect(await extendObservationEvidence(db, [
+      { id: obs.id, evidence: { samePage: ["University of Amsterdam", "OpenAI"] } },
+      { id: verifyId, evidence: { samePage: ["X"] } },
+    ])).toEqual({ updated: 1 });
+    const got = (await loadAuthorObservations(db, [a])).find((o) => o.id === obs.id)!;
+    expect(got.evidence).toEqual({ printed: "Amsterdam, OpenAI", samePage: ["University of Amsterdam", "OpenAI"] });
+    expect((await loadAuthorObservations(db, [a])).find((o) => o.id === verifyId)!.evidence).toBeNull();
+    expect(observationSamePage({ samePage: [] })).toBeNull();
+    expect(observationSamePage({ samePage: ["A", 3] })).toBeNull();
+    expect(observationSamePage({ samePage: [" A ", "B"] })).toEqual(["A", "B"]);
+    expect(observationSamePage(null)).toBeNull();
   });
 
   it("DB 제약 — 저자 관찰에 기관 id·논문 출처가 아닌 관찰에 논문·판 없는 paper_version은 들어가지 않는다", async () => {

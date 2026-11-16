@@ -14,8 +14,12 @@ import { RelationsTab } from "./relations-tab";
 import { loadRelations } from "@/citations/relations-view";
 import { loadPaperHubData, printedBasis, printedMismatchNote, type PaperHubData } from "./paper-hub-data";
 import { loadPaperOrgs, orgLine } from "@/institutions/display";
+import { loadPaperAfterwards, paperLaterHead, paperLaterLine, paperLaterPanel } from "@/institutions/afterwards";
 import { EntityLaneChips } from "./entity-lane-chips";
-import { InstitutionLane } from "./institution-lane";
+import { InstitutionLane, type LaterLaneView } from "./institution-lane";
+import {
+  LATER_REFS, LaterProtoBar, PAPER_LATER_VARIANTS, ProtoRefTag, paperLaterStatus, parseLaterVariant, protoHref, type PaperLaterVariant,
+} from "@/app/institutions/[slug]/later-proto";
 import PrimaryTaskControl from "./primary-task-control";
 import WhyNoteEdit from "./why-note-edit";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
@@ -80,6 +84,18 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     communityRepos: [],
     artifacts: [],
   }));
+  // 저자 소속 기록(2026-11-16 시안 — 기관 스펙 §16 "이후 소속" · afterwards.ts): 이 논문 첫 쪽에 없는 기관이 저자의 날짜 있는 기록(뒤 판 첫 쪽·
+  //   각주·확인)에 있으면 펼치지 않아도 보이게 — 시안은 ?later=line(기본 · 레인 밑 한 줄)|chip(칩 줄 끝)|head(머리 저자 줄 꼬리)|off(지금),
+  //   ?refs=1이면 요소 곁에 조사 번호. 고르면 고른 것만 남기고 나머지와 막대(later-proto)는 지운다. 읽기 실패는 조용히 없음(hub와 같은 catch 관례).
+  const laterVariant: PaperLaterVariant = parseLaterVariant(searchParams.later, PAPER_LATER_VARIANTS, "line");
+  const refsOn = searchParams.refs === "1";
+  const afterwards = await loadPaperAfterwards(db, id).catch(() => null);
+  const laterLine = afterwards ? paperLaterLine(afterwards) : null;
+  const laterPanel = afterwards ? paperLaterPanel(afterwards) : null;
+  const laterLane: LaterLaneView | undefined = laterLine && laterPanel && (laterVariant === "line" || laterVariant === "chip")
+    ? { variant: laterVariant, ...laterLine, panel: laterPanel, refs: refsOn ? LATER_REFS[laterVariant] : null, panelRefs: refsOn ? LATER_REFS.panel : null }
+    : undefined;
+  const laterHead = afterwards && laterVariant === "head" ? paperLaterHead(afterwards) : null;
   // 관계 탭(유래·파급 Top5+문맥·미니 계보) — Task 7.
   const relations = await loadRelations(db, id).catch(() => ({ origins: [], impacts: [] }));
   // 여정 카드(§6.2) — 헤더 한 자리의 주인을 정하는 **1방** 조회. 실패는 조용히 null(배지로 폴백) —
@@ -173,6 +189,16 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
       {entryBadge(paper, capture)}
     </span>,
   );
+  // head 시안 — 머리 저자 줄 끝의 조용한 꼬리(사람 먼저 · 날짜·근거와 함께 — "Kingma, 2017년 1월 v9에 OpenAI"). 저자 줄은 다저자면 <summary>
+  //   안이라 누름 요소를 겹치지 않는다(근거 펼친 칸은 line·chip 시안의 몫).
+  if (laterHead) {
+    metaTail.push(
+      <span key="later-head" style={{ color: "var(--muted)" }}>
+        {laterHead}
+        <ProtoRefTag text={refsOn ? LATER_REFS.head : null} />
+      </span>,
+    );
+  }
   const metaSuffix = metaTail.length > 0 ? (
     <>{metaTail.map((n, i) => <span key={i}>{i > 0 || first ? " · " : ""}{n}</span>)}</>
   ) : null;
@@ -315,7 +341,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                       사용자 피드백: 서로 다른 디자인으로 줄 바꿔 구분 + +K 숨김 폐지(전부 표시).
                       라벨은 terms.ts 단일 원천(tKo). provenance(cwc/note_auto)는 칩에 안 보임 —
                       title 툴팁 한 마디만(감사 표면 아님). */}
-                  {(hub.paperArea || hub.taskChips.length > 0 || hub.conceptChips.length > 0 || hub.benchmarkChips.length > 0 || hub.institutions.length > 0 || mismatchNote != null) && (
+                  {(hub.paperArea || hub.taskChips.length > 0 || hub.conceptChips.length > 0 || hub.benchmarkChips.length > 0 || hub.institutions.length > 0 || mismatchNote != null || laterLane != null) && (
                     <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
                       {hub.paperArea && (
                         <Link
@@ -393,12 +419,15 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                           칩을 누르면 그 기관으로 묶인 이 논문 저자와 근거(첫 쪽 원문 · 어긋나는 S2 프로필 · 지금 소속)가 펼쳐진다.
                           칩은 실제 표기(Qwen Team)이고, 헤더 저자 줄의 기관은 같은 링크를 상위로 접은 한 줄(display.ts orgLine)이다 —
                           정본 링크는 펼친 칸이 맡는다. 레인 아래 기준 한 마디 = 첫 쪽 읽기 상태.
-                          링크 0인 논문은 빈 레인 생략(현재 소속으로 메우지 않는다 — 시간 불일치). */}
+                          링크 0인 논문은 빈 레인 생략(현재 소속으로 메우지 않는다 — 시간 불일치).
+                          later = 저자 소속 기록 시안(line·chip — 첫 쪽에 없는 기관을 날짜·누구·근거와 함께 · 같은 펼친 칸). */}
                       <InstitutionLane
                         label={tKo("institutions")}
                         from={`/papers/${id}`}
                         items={hub.institutions}
                         basis={printedBasis(hub.printed)}
+                        later={laterLane}
+                        nowRefs={refsOn ? LATER_REFS.footnote : null}
                       />
                       {/* 첫 쪽 저자가 서재 저자 목록과 다르게 읽혔다(§15.3 — S2가 다른 논문의 저자를 붙였을 때). 소속 읽기 잡이 s2_fetched_at을
                           비워 s2 잡이 곧 다시 받는다 — "다시 받는 중"은 그동안만 말한다(printedMismatchNote). 칩이 없어도 선다.
@@ -509,6 +538,19 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
           }
         />
       </ReaderBridgeProvider>
+      {/* 시안 막대(저자 소속 기록 — later-proto.tsx): 고르는 동안 늘 보인다. 고르면 막대와 나머지 시안을 지운다. */}
+      <LaterProtoBar
+        title="저자 소속 기록"
+        options={PAPER_LATER_VARIANTS.map((v) => ({
+          key: v,
+          label: { line: "한 줄(기본)", chip: "칩", head: "머리", off: "끄기" }[v],
+          href: protoHref(`/papers/${id}`, searchParams, { later: v }),
+        }))}
+        current={laterVariant}
+        refsOn={refsOn}
+        refsHref={protoHref(`/papers/${id}`, searchParams, { refs: refsOn ? null : "1" })}
+        status={paperLaterStatus(afterwards)}
+      />
     </div>
   );
 }

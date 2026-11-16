@@ -63,7 +63,10 @@ const detail: InstitutionDetail = {
     },
   ],
   movesIn: [],
-  movesOut: [{ authorSlug: "alice-a", authorName: "Alice A", otherSlug: "meta", otherName: "Meta", year: "2023", source: "paper" }],
+  movesOut: [{
+    authorSlug: "alice-a", authorName: "Alice A", otherSlug: "meta", otherName: "Meta", year: "2023", source: "paper",
+    from: { date: "2021-06-01", basis: "first_page", version: null }, to: { date: "2023-03-01", basis: "first_page", version: null },
+  }],
   trajectory: [{ year: "2017", area: "llm", count: 2 }, { year: "2021", area: "residual", count: 1 }],
   areaMeta: { llm: { name: "LLM", hue: "#7aa2f7", position: 1 } },
   aliases: [
@@ -215,13 +218,17 @@ describe("InstitutionPapers / InstitutionAuthors / InstitutionMoves — ⑥⑦�
     expect(html).toContain("Meta AI");
     expect(html).toContain('href="/institutions/meta"'); // 접힌 현재 소속 → 기관 페이지
   });
-  it("유입·유출 표는 저자·연도·상대 기관·원천 배지, 0건이면 문구", () => {
-    const html = render(<InstitutionMoves movesIn={detail.movesIn} movesOut={detail.movesOut} backPath={backPath} />);
+  it("유입·유출 표는 저자·옮긴 때(두 근거 사이)·상대 기관·근거, 0건이면 문구 · 머리에 지도의 오간 사람 렌즈 링크", () => {
+    const html = render(<InstitutionMoves movesIn={detail.movesIn} movesOut={detail.movesOut} backPath={backPath} slug="google" />);
     expect(html).toContain("유입 없음");
     expect(html).toContain("Alice A");
     expect(html).toContain("Meta");
-    expect(html).toContain("2023");
-    expect(html).toContain("논문"); // source "paper" 배지
+    expect(html).toContain("2021년 6월과 2023년 3월 사이"); // 옮긴 날은 모른다 — 두 근거의 사이(사용자 11-16)
+    expect(html).toContain("2023년 3월 첫 쪽"); // 도착 근거 — 날짜와 무엇의 날짜인가
+    expect(html).not.toContain("현재 소속");
+    expect(html).toContain("지도에서 보기 →");
+    expect(html).toContain("lens=moves");
+    expect(render(<InstitutionMoves movesIn={[]} movesOut={[]} backPath={backPath} slug="google" />)).not.toContain("지도에서 보기");
   });
 });
 
