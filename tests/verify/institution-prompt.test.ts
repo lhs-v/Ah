@@ -93,12 +93,42 @@ describe("buildInstitutionPrompt — promote", () => {
     expect(p).toContain('"Qwen Team" · 층 paper_byline · 논문 3편 · 저자 0명');
   });
 
-  it("기존 기관 목록은 INSTITUTION_LIST_CAP(200) 뒤 잘라 '…외 N'", async () => {
-    await seedPendingRaw(db, "X");
-    for (let i = 0; i < INSTITUTION_LIST_CAP + 5; i++) await db.insert(institutions).values({ slug: `i-${String(i).padStart(3, "0")}`, name: `I ${i}` });
+  // 2026-11-16: 옛 목록은 slug 순 앞 200곳에서 잘려, 목록 밖 기관과 같은 이름의 새 기관이 실DB에 33번 생겼다(same-name.ts 머리주석).
+  it("표기마다 이름이 닮은 기존 기관 — 약어(UCLA)·낱말(UT-Austin)·앞부분(Penn)·원장 표기(흡수된 쌍둥이의 표기도 정본 이름) · 없으면 (없음) · 같은 이름 new 금지 규율", async () => {
+    const ucla = await seedInstitution(db, "university-of-california-los-angeles", { name: "University of California, Los Angeles" });
+    const twin = await seedInstitution(db, "university-of-california-los-angeles-2", { name: "University of California, Los Angeles", mergedIntoId: ucla });
+    await db.insert(institutionAliases).values({ raw: "Samueli School, UCLA", institutionId: twin, source: "llm", layer: "author_affiliation" });
+    await seedInstitution(db, "university-of-pennsylvania", { name: "University of Pennsylvania" });
+    await seedInstitution(db, "the-university-of-texas-at-austin", { name: "The University of Texas at Austin" });
+    await seedInstitution(db, "stanford-university", { name: "Stanford University" });
+    for (const raw of ["UCLA", "UT-Austin", "Penn", "Samueli School of Engineering", "Independent Researcher"]) await seedPendingRaw(db, raw);
     const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "promote"));
-    expect(p).toContain("…외 5");
-    expect(p).toContain("- i-199 — I 199"); expect(p).not.toContain("- i-200 — I 200");
+    const line = (raw: string, cands: string) => `"${raw}" · 층 author_affiliation · 논문 0편 · 저자 1명\n    이름이 닮은 기존 기관: ${cands}`;
+    expect(p).toContain(line("UCLA", "university-of-california-los-angeles — University of California, Los Angeles"));
+    expect(p).toContain(line("UT-Austin", "the-university-of-texas-at-austin — The University of Texas at Austin"));
+    expect(p).toContain(line("Penn", "university-of-pennsylvania — University of Pennsylvania"));
+    expect(p).toContain(line("Samueli School of Engineering", "university-of-california-los-angeles — University of California, Los Angeles")); // 흡수된 쌍둥이의 원장 표기
+    expect(p).toContain(line("Independent Researcher", "(없음)"));
+    expect(p).toContain("기존 기관과 **같은 이름으로 new를 만들지 마라**");
+    expect(p).toContain("이름이 닮은 기존 기관 = 이름 낱말·약어가 그 표기와 겹치는 기존 기관(같은 기관이라는 뜻은 아니다 — 판정은 너의 몫)");
+    expect(p).toContain("# 기존 기관 5곳(slug — 정본 이름)"); // 상한 이하 — 전부(흡수된 행도 흡수 표시와 함께)
+    expect(p).toContain("- university-of-california-los-angeles-2 — University of California, Los Angeles (흡수됨 → university-of-california-los-angeles)");
+  });
+  it("기존 기관이 INSTITUTION_LIST_CAP을 넘으면 표기들의 닮은 기관 + 상위 기관만 — slug 순으로 맨 뒤여도 그 표기의 기관은 선다 · 나머지는 '…외 N곳'", async () => {
+    expect(INSTITUTION_LIST_CAP).toBeGreaterThanOrEqual(499); // 11-16 실DB 499곳은 전부 싣는다
+    await seedPendingRaw(db, "Zeta University, Dept. of CS");
+    await db.insert(institutions).values(Array.from({ length: INSTITUTION_LIST_CAP + 5 }, (_, i) => ({ slug: `i-${String(i).padStart(3, "0")}`, name: `Filler Institute ${i}` })));
+    const acme = await seedInstitution(db, "acme", { name: "Acme" });
+    await seedInstitution(db, "acme-lab", { name: "Acme Lab", parentId: acme });
+    await seedInstitution(db, "zz-zeta-university", { name: "Zeta University" }); // slug 순 맨 뒤 — 옛 목록이면 잘린 자리
+    const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "promote"));
+    const total = INSTITUTION_LIST_CAP + 8;
+    expect(p).toContain(`# 기존 기관 ${total}곳 중 2곳(slug — 정본 이름 · 표기와 이름이 닮은 기관 + 상위 기관)`);
+    expect(p).toContain("- acme — Acme"); // 상위가 될 기관(산하를 둔 기관) — new의 parent 재료
+    expect(p).toContain("- zz-zeta-university — Zeta University");
+    expect(p).toContain("이름이 닮은 기존 기관: zz-zeta-university — Zeta University");
+    expect(p).not.toContain("- i-000 — Filler Institute 0");
+    expect(p).toContain(`…외 ${total - 2}곳 — 이 묶음의 표기와 이름이 닮지 않아 뺐다`);
   });
 });
 

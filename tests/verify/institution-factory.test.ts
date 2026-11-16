@@ -75,6 +75,13 @@ describe("createInstitutionVerifier", () => {
     expect(u.unitId).toMatch(/^institution\/promote-[0-9a-f]{8}$/);
     expect(ctx.logs.some((l) => /완료\(Pass V\) institution\/promote-[0-9a-f]{8} → 승격\(promote-[0-9a-f]{8}\) — 카드 1장·기존 1·신규 0·기관 아님 0$/.test(l))).toBe(true);
   });
+  it("결과 로그 — 같은 이름 가드가 접은 수(sameName)는 >0일 때만 '같은 이름 n'(깨끗한 회차의 로그 바이트 무변)", () => {
+    const v = createInstitutionVerifier(deps);
+    const zero = { existing: 0, created: 0, skipped: 0, demoted: 0, requeued: 0, omitted: 0, dropped: 0, mergedResolved: 0, sameName: 0, links: 0, droppedLinks: 0, skippedLocked: 0, changes: 0 };
+    const r = { ...zero, outcome: "promoted" as const, slug: "promote-x", cards: 2, mode: "promote" as const, existing: 2 };
+    expect(v.resultLogParts(r)).toEqual(["기존 2", "신규 0", "기관 아님 0"]);
+    expect(v.resultLogParts({ ...r, sameName: 2 })).toEqual(["기존 2", "신규 0", "기관 아님 0", "같은 이름 2"]);
+  });
   it("정상 경로: 프로필 → vProfiled 1 · 결과 로그 'initial'", async () => {
     // 승격 apply는 끝에 paper_institutions를 원천 층에서 재구축하므로(fixture 도크) 직접 심은 서재 편수와 같은 판에 두지 않는다.
     await seedLibraryInstitution(db, "google", { papers: 3 });

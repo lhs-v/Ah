@@ -1,15 +1,18 @@
 /**
  * 기관 검증 프롬프트(기관 스펙 §5.3) — **호출 직전 재독·네트워크 0**(verifier.ts buildPrompt 계약). 저자 prompt.ts 골격 동형.
- * promote: 묶음 raw 목록(처음 발견된 층 — 네 층의 뜻은 범례 LAYER_NOTE로 싣는다 · 등장 편수·저자 수 = occurrences.ts 한 벌) + 기존 기관 목록
- *   전체(slug·name·상위·흡수 — INSTITUTION_LIST_CAP 뒤 "…외 N") + 규칙(existing/new/skip·공식 영문 표기·팀 바이라인은 적힌 이름의 팀 기관 +
- *   모기업 parent — §15.4 · 웹 검색은 실재·상위 관계 확인에만) + JSON 스키마.
+ * promote: 묶음 raw 목록(처음 발견된 층 — 네 층의 뜻은 범례 LAYER_NOTE로 싣는다 · 등장 편수·저자 수 = occurrences.ts 한 벌 · 표기마다
+ *   **이름이 닮은 기존 기관** — same-name.ts nameCandidateMatcher, 정본 이름·흡수된 기관 이름·원장 표기로 잰다) + 기존 기관 목록(slug·name·상위·
+ *   흡수 — INSTITUTION_LIST_CAP 이하면 전부, 넘으면 표기들의 닮은 기관 + 상위가 될 기관만 싣고 "…외 N") + 규칙(existing/new/skip·공식 영문 표기·
+ *   같은 이름의 new 금지·팀 바이라인은 적힌 이름의 팀 기관 + 모기업 parent — §15.4 · 웹 검색은 실재·상위 관계 확인에만) + JSON 스키마.
+ *   어느 쪽이든 표기가 가리킬 수 있는 기존 기관은 LLM 눈에 선다(2026-11-16 — 옛 목록은 slug 순 앞 200곳에서 잘려 목록 밖 기관의 쌍둥이가 생겼다,
+ *   same-name.ts 머리주석). 그래도 같은 이름을 새로 제안하면 apply의 같은 이름 가드가 접는다.
  * initial/refresh: 로컬 증거 표 — institutions 행(상위·별칭 — **지금 쓰이는 표기만**, 어디에도 없는 S2 시절 옛 표기는 빼고 수만 적는다 §15.6 ·
  *   links) · 결정론 스냅샷(computeInstitutionSnapshot — 편수·저자 수·상위 저자) · 연도×영역 궤적(institutionTrajectory) · 유입/유출 요약
  *   (movement.ts flowsOf — 기관 페이지 ⑧과 같은 행, 상대 기관별 **서로 다른 저자** 수) · 연도별 서재 논문 · 현재 절 2종(잠긴 절은 맥락만·출력
  *   제외 — prompts.ts 잠금 문법) · refresh면 formatInstitutionDiff 문단 + 최신 llm 행 대비 서재 신규 논문.
  * 절 질문 표는 ENRICH_SECTION_LABELS.institution(= INSTITUTION_SECTION_LABEL — 단일 원천). 출력 스키마는 mode별(initial엔 changes 없음).
  */
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import {
   INSTITUTION_LINK_KINDS, entityRevisions, institutionAliases, institutions, paperInstitutions, papers,
   type InstitutionAliasLayer, type PaperInstitutionVia,
@@ -20,7 +23,8 @@ import { loadEntitySections } from "@/classify/entity-description";
 import { ENRICH_SECTION_LABELS } from "@/notes/prompts";
 import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
 import { institutionTrajectory } from "@/institutions/trajectory";
-import { loadInstitutionContext } from "@/institutions/rebuild";
+import { loadInstitutionContext, resolveMerged } from "@/institutions/rebuild";
+import { nameCandidateMatcher } from "@/institutions/same-name";
 import { institutionFamily } from "@/institutions/family";
 import { aliasOccurrences, isUnused } from "@/institutions/occurrences";
 import { loadPaperAnchors } from "@/anchors/load";
@@ -33,8 +37,12 @@ import { fmtYmd } from "@/app/format-time";
 
 /** 기관 프로필 프롬프트 버전 — entity_revisions.passDVersion에 실린다(저자 AUTHOR_PROFILE_VERSION 'ap1' 동형). */
 export const INSTITUTION_PROFILE_VERSION = "ip1";
-/** 기존 기관 목록 상한(§5.3 — 현재 ≤ 50, 넘으면 "…외 N"). */
-export const INSTITUTION_LIST_CAP = 200;
+/** 기존 기관 목록 상한(§5.3) — 이 수 이하면 기존 기관 전부를 싣는다(11-16 실DB 499곳 · 한 줄 평균 약 52자 — 전부 약 26KB). 넘으면 표기마다 이름이 닮은
+ *  기존 기관과 상위가 될 기관(산하를 둔 기관)만 싣고 나머지는 수만 적는다. 옛 상한 200은 slug 순 앞 200곳만 실어 목록 밖 기관과 같은 이름의 새 기관을
+ *  33번 만들게 했다(same-name.ts 머리주석). */
+export const INSTITUTION_LIST_CAP = 600;
+/** 표기 한 줄 밑 "이름이 닮은 기존 기관" 상한(점수 순 — same-name.ts nameCandidateMatcher). */
+export const INSTITUTION_CANDIDATES_PER_RAW = 8;
 const MAX_MOVE_ROWS = 5;
 
 const LINK_KIND_LABEL: Record<(typeof INSTITUTION_LINK_KINDS)[number], string> = {
@@ -57,24 +65,48 @@ const viaNote = (via: PaperInstitutionVia, authorCount: number): string =>
 async function buildPromotePrompt(db: Db, target: PromoteTarget): Promise<string> {
   const rows = await db.select({ raw: institutionAliases.raw, layer: institutionAliases.layer }).from(institutionAliases).where(inArray(institutionAliases.raw, target.raws));
   const layerOf = new Map(rows.map((r) => [r.raw, r.layer]));
+  const inst = await db.select({ id: institutions.id, slug: institutions.slug, name: institutions.name, parentId: institutions.parentId, mergedIntoId: institutions.mergedIntoId })
+    .from(institutions).orderBy(asc(institutions.slug));
+  const byId = new Map(inst.map((r) => [r.id, r]));
+  const slugOf = new Map(inst.map((r) => [r.id, r.slug]));
+
+  // 표기마다 이름이 닮은 기존 기관(same-name.ts — 판정이 아니라 보여 줄 후보). 재료는 흡수되지 않은 기관마다 그 기관을 부르는 이름 전부: 정본 이름 ·
+  // 흡수된 기관의 이름 · 그 기관으로 접힌 원장 표기(흡수 사슬은 resolveMerged 한 벌 — 흡수된 쌍둥이의 표기 "UCLA"도 정본의 이름이 된다).
+  const mergedInto = new Map(inst.map((r) => [r.id, r.mergedIntoId] as const));
+  const namesOf = new Map<string, string[]>();
+  const addName = (id: string, name: string) => {
+    const end = resolveMerged(id, mergedInto);
+    if (byId.get(end)?.mergedIntoId !== null) return; // 미지 id·순환
+    namesOf.set(end, [...(namesOf.get(end) ?? []), name]);
+  };
+  for (const r of inst) addName(r.id, r.name);
+  for (const a of await db.select({ raw: institutionAliases.raw, institutionId: institutionAliases.institutionId })
+    .from(institutionAliases).where(isNotNull(institutionAliases.institutionId))) addName(a.institutionId!, a.raw);
+  const match = nameCandidateMatcher([...namesOf].map(([id, names]) => ({ id, slug: slugOf.get(id)!, names })));
+  const candidatesOf = new Map(target.raws.map((raw) => [raw, match(raw, INSTITUTION_CANDIDATES_PER_RAW)] as const));
+
   // 등장 = occurrences.ts 한 벌(인박스 카드·옛 표기 판정과 같은 셈 — 논문은 층을 가로질러 distinct).
   const occ = await aliasOccurrences(db, target.raws);
   const rawBlock = target.raws.map((raw, i) => {
     const o = occ.get(raw);
-    return `[${i + 1}] "${raw}" · 층 ${layerOf.get(raw) ?? "?"} · 논문 ${o?.paperIds.size ?? 0}편 · 저자 ${o?.authors ?? 0}명`;
+    const cands = (candidatesOf.get(raw) ?? []).map((id) => `${slugOf.get(id)} — ${byId.get(id)?.name}`);
+    return `[${i + 1}] "${raw}" · 층 ${layerOf.get(raw) ?? "?"} · 논문 ${o?.paperIds.size ?? 0}편 · 저자 ${o?.authors ?? 0}명`
+      + `\n    이름이 닮은 기존 기관: ${cands.length === 0 ? "(없음)" : cands.join(" · ")}`;
   }).join("\n");
   const legend = [
     "층 = 그 표기가 처음 발견된 곳 · 논문 = 그 표기가 나온 서재 논문 수 · 저자 = 현 소속이 그 표기인 저자 수",
+    "이름이 닮은 기존 기관 = 이름 낱말·약어가 그 표기와 겹치는 기존 기관(같은 기관이라는 뜻은 아니다 — 판정은 너의 몫)",
     ...Object.entries(LAYER_NOTE).map(([layer, note]) => `- ${layer}: ${note}`),
   ].join("\n");
 
-  const inst = await db.select({ id: institutions.id, slug: institutions.slug, name: institutions.name, parentId: institutions.parentId, mergedIntoId: institutions.mergedIntoId })
-    .from(institutions).orderBy(asc(institutions.slug));
-  const slugOf = new Map(inst.map((r) => [r.id, r.slug]));
-  const listed = inst.slice(0, INSTITUTION_LIST_CAP);
+  // 기존 기관 목록 — 상한 이하면 전부. 넘으면 표기들의 닮은 기관 + 상위가 될 기관(산하를 둔 기관 — new의 parent 재료)만, 나머지는 수만.
+  const fits = inst.length <= INSTITUTION_LIST_CAP;
+  const want = new Set([...[...candidatesOf.values()].flat(), ...inst.flatMap((r) => (r.parentId ? [r.parentId] : []))]);
+  const listed = fits ? inst : inst.filter((r) => want.has(r.id)).slice(0, INSTITUTION_LIST_CAP);
   const instBlock = (listed.length === 0 ? "(아직 없음)" : listed.map((r) =>
     `- ${r.slug} — ${r.name}${r.parentId ? ` (상위 ${slugOf.get(r.parentId)})` : ""}${r.mergedIntoId ? ` (흡수됨 → ${slugOf.get(r.mergedIntoId)})` : ""}`).join("\n"))
-    + (inst.length > INSTITUTION_LIST_CAP ? `\n…외 ${inst.length - INSTITUTION_LIST_CAP}` : "");
+    + (fits ? "" : `\n…외 ${inst.length - listed.length}곳 — 이 묶음의 표기와 이름이 닮지 않아 뺐다(표기마다 "이름이 닮은 기존 기관"이 그 표기와 이름 낱말·약어가 겹치는 기관이다)`);
+  const instHead = fits ? `# 기존 기관 ${inst.length}곳(slug — 정본 이름)` : `# 기존 기관 ${inst.length}곳 중 ${listed.length}곳(slug — 정본 이름 · 표기와 이름이 닮은 기관 + 상위 기관)`;
 
   const schema = `{"decisions": [{"raw": "위 목록의 표기를 따옴표 안 그대로", "action": "existing|new|skip", "slug": "existing일 때 기존 slug", "name": "new일 때 기관의 공식 영문 표기(팀 바이라인은 적힌 팀 이름)", "parent": "new일 때 상위 조직의 기존 slug 또는 null", "mergedInto": "new일 때 흡수처(합병·개명)의 기존 slug 또는 null", "reason": "판정 근거 한 문장"}]}`;
   return [
@@ -84,6 +116,7 @@ async function buildPromotePrompt(db: Db, target: PromoteTarget): Promise<string
       "- 각 raw에 대해 existing(slug) / new(name, parent, mergedInto) / skip(기관이 아님) 중 **하나**. 묶음의 raw 전부에 대해 판정하라(빠진 raw는 재시도 횟수가 오른다).",
       "- raw는 목록의 표기를 따옴표 안 그대로 복사하라 — 다른 표기는 버려진다.",
       "- existing: 기존 기관 목록의 slug만. 목록에 없는 slug를 적으면 그 표기는 다음 회차에 다시 묻는다.",
+      "- 먼저 표기 줄 밑 \"이름이 닮은 기존 기관\"을 보라 — 그중 그 표기가 가리키는 기관이 있으면 existing이다(약어·옛 이름·다른 언어 표기·캠퍼스 표기 포함). 기존 기관과 **같은 이름으로 new를 만들지 마라** — 같은 이름의 new는 그 기존 기관으로 접힌다.",
       "- new: 정본 이름은 기관의 **공식 영문 표기**(Google DeepMind·Meta AI·Allen Institute for AI). 정본 단위는 연구 조직이고, 상위(parent)는 모기업·모대학 수준의 **기존 slug**만(없으면 null — 미지 slug는 null로 강등된다). 합병·개명으로 다른 기관에 흡수된 조직은 mergedInto에 흡수처 slug(없으면 null).",
       "- 팀 바이라인(\"X Team\"·\"Qwen\"·\"Kimi\"·\"Llama Core Team\" — 주로 층 paper_byline)은 회사 안의 팀이다. 그 팀 이름의 기관이 기존 목록에 있으면 existing. 없으면 new — name은 **적힌 팀 이름 그대로**(회사 이름으로 바꾸지 않는다), parent는 그 회사의 기존 slug(회사가 목록에 없으면 null). 예: qwen-team(Qwen Team, 상위 alibaba) — Google DeepMind가 Google 아래 있는 것과 같은 2단 구조다. 회사 이름 자체가 적힌 바이라인(\"DeepSeek-AI\")은 그 회사다(목록에 있으면 existing, 없으면 new). 팀 바이라인은 skip이 아니다.",
       "- skip: 기관이 아닌 표기(Independent Researcher·개인·불명)에만.",
@@ -91,7 +124,7 @@ async function buildPromotePrompt(db: Db, target: PromoteTarget): Promise<string
     ].join("\n"),
     `출력 형식(JSON): ${schema}`,
     `# 표기 ${target.raws.length}건(묶음 ${target.batchId})\n${legend}\n\n${rawBlock}`,
-    `# 기존 기관 ${inst.length}곳(slug — 정본 이름)\n${instBlock}`,
+    `${instHead}\n${instBlock}`,
     "이제 위 출력 형식의 JSON만 출력하라.",
   ].join("\n\n");
 }

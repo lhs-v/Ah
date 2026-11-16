@@ -129,6 +129,66 @@ describe("promote — 가드·판정별 인입·재구축(§5.5)", () => {
     expect((await links()).map((l) => l.institutionId)).toEqual([b.id]);
     expect(a.id).not.toBe(b.id);
   });
+  // 같은 이름 가드(§5.5 — 2026-11-16): 승격 목록이 잘려(옛 상한 200) LLM이 목록 밖 기존 기관과 같은 이름을 new로 낸 일이 실DB에 33번 있었다.
+  it("🔴 같은 이름 가드: new의 이름이 기존 기관과 비교 키가 같으면(대소문자·구두점·발음 기호·The·Inc.) 만들지 않고 그 기관 — existing·sameName 집계 · 원장 reason·evidence에 한 줄", async () => {
+    const ucla = await seedLibraryInstitution(db, "university-of-california-los-angeles", { name: "University of California, Los Angeles", papers: 0 });
+    const udem = await seedLibraryInstitution(db, "universit-de-montr-al", { name: "Université de Montréal", papers: 0 });
+    const ut = await seedLibraryInstitution(db, "the-university-of-texas-at-austin", { name: "The University of Texas at Austin", papers: 0 });
+    const ntt = await seedLibraryInstitution(db, "ntt-inc", { name: "NTT, Inc.", papers: 0 });
+    for (const raw of ["UCLA", "Universite de Montreal", "UT-Austin", "NTT"]) await seedPendingRaw(db, raw);
+    const { paperId } = await seedAffiliatedPaper(db, "p-ucla", "UCLA");
+    const before = (await db.select().from(institutions)).length;
+    const r = await applyInstitutionVerdict(db, await promoteTarget(), promote([
+      dec("UCLA", "new", { name: "University of California Los Angeles", parent: "ghost" }),
+      dec("Universite de Montreal", "new", { name: "Universite de Montreal" }),
+      dec("UT-Austin", "new", { name: "University of Texas at Austin" }),
+      dec("NTT", "new", { name: "NTT Inc" }),
+    ]), { httpCheck: httpOk });
+    expect(r).toMatchObject({ outcome: "promoted", existing: 4, created: 0, sameName: 4, demoted: 0 });
+    expect((await db.select().from(institutions)).length).toBe(before); // 새 행 0
+    expect((await alias("UCLA")).institutionId).toBe(ucla.id);
+    expect((await alias("Universite de Montreal")).institutionId).toBe(udem.id);
+    expect((await alias("UT-Austin")).institutionId).toBe(ut.id);
+    expect((await alias("NTT")).institutionId).toBe(ntt.id);
+    const [row] = await ledger("UCLA");
+    expect(row).toMatchObject({ action: "promote", afterId: ucla.id, actor: "llm" });
+    expect(row.reason).toContain('새 기관 제안 "University of California Los Angeles" — 같은 이름의 기존 기관 university-of-california-los-angeles로 접음');
+    expect(row.evidence).toMatchObject({ sameName: { slug: "university-of-california-los-angeles", name: "University of California, Los Angeles" } });
+    expect((row.evidence as { demoted: string[] }).demoted).toHaveLength(1);
+    expect(await links()).toEqual([expect.objectContaining({ paperId, institutionId: ucla.id })]);
+  });
+  it("같은 이름 가드 — 흡수되지 않은 쌍둥이가 여럿이면 먼저 생긴 행(충돌 접미 작은 쪽) · 흡수된 같은 이름 행만 있으면 그 흡수처(via 한 줄) · 괄호 속이 다르면 다른 이름", async () => {
+    const p2 = await seedLibraryInstitution(db, "princeton-university-2", { name: "Princeton University", papers: 0 });
+    const p1 = await seedLibraryInstitution(db, "princeton-university", { name: "Princeton University", papers: 0 });
+    const gdm = await seedLibraryInstitution(db, "google-deepmind", { name: "Google DeepMind", papers: 0 });
+    await seedLibraryInstitution(db, "google-brain", { name: "Google Brain", papers: 0, over: { mergedIntoId: gdm.id } });
+    await seedLibraryInstitution(db, "hkust", { name: "The Hong Kong University of Science and Technology", papers: 0 });
+    for (const raw of ["Princeton", "Brain Team", "HKUST(GZ)"]) await seedPendingRaw(db, raw);
+    const r = await applyInstitutionVerdict(db, await promoteTarget(), promote([
+      dec("Princeton", "new", { name: "Princeton University" }),
+      dec("Brain Team", "new", { name: "Google Brain" }),
+      dec("HKUST(GZ)", "new", { name: "The Hong Kong University of Science and Technology (Guangzhou)" }),
+    ]), { httpCheck: httpOk });
+    expect(r).toMatchObject({ outcome: "promoted", existing: 2, created: 1, sameName: 2 });
+    expect((await alias("Princeton")).institutionId).toBe(p1.id);
+    expect(p2.id).not.toBe(p1.id);
+    expect((await alias("Brain Team")).institutionId).toBe(gdm.id);
+    expect((await ledger("Brain Team"))[0].reason).toContain("같은 이름 google-brain는 google-deepmind에 흡수");
+    const gz = await inst("the-hong-kong-university-of-science-and-technology-guangzhou");
+    expect((await alias("HKUST(GZ)")).institutionId).toBe(gz.id);
+  });
+  it("같은 묶음 안 — 앞 항목이 만든 기관과 비교 키가 같은 둘째 new는 그 행 재사용(\"같은 묶음의 신규 기관 재사용\" · sameName으로 세지 않는다)", async () => {
+    await seedPendingRaw(db, "UChicago"); await seedPendingRaw(db, "Univ. of Chicago");
+    const r = await applyInstitutionVerdict(db, await promoteTarget(), promote([
+      dec("UChicago", "new", { name: "The University of Chicago" }),
+      dec("Univ. of Chicago", "new", { name: "University of Chicago" }),
+    ]), { httpCheck: httpOk });
+    expect(r).toMatchObject({ outcome: "promoted", created: 1, existing: 1, sameName: 0 });
+    const made = await inst("the-university-of-chicago");
+    expect((await alias("Univ. of Chicago")).institutionId).toBe(made.id);
+    expect((await ledger("Univ. of Chicago"))[0].reason).toContain("같은 묶음의 신규 기관 재사용");
+    expect(await inst("university-of-chicago")).toBeUndefined();
+  });
   it("판정 누락 raw(LLM이 빠뜨림)는 pending 유지 + attempts+1(omitted) · 부분 가드: 사람이 먼저 손댄 raw는 판정을 무시", async () => {
     await seedLibraryInstitution(db, "google", { name: "Google", papers: 0 });
     await seedPendingRaw(db, "kept"); await seedPendingRaw(db, "omitted"); await seedPendingRaw(db, "raced");

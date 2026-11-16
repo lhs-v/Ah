@@ -221,7 +221,7 @@ describe("시안 막대 · 고르기", () => {
     expect(render(<ProtoRefTag text="13·14" />)).toContain("시안 근거 13·14");
   });
   it("상태 한 마디 — 따지지 않은 까닭을 말한다", () => {
-    const v = (over: Partial<PaperAfterwards>): PaperAfterwards => ({ paperId: "p", paperDate: null, skipped: null, groups: [], unfolded: [], ...over });
+    const v = (over: Partial<PaperAfterwards>): PaperAfterwards => ({ paperId: "p", paperDate: null, skipped: null, groups: [], verifiedOnly: [], unfolded: [], ...over });
     expect(paperLaterStatus(null)).toBe("기록을 읽지 못함");
     expect(paperLaterStatus(v({ skipped: "no_reading" }))).toBe("첫 쪽 읽기 전 · 따지지 않음");
     expect(paperLaterStatus(v({ unfolded: ["Ohm Chip"] }))).toBe("해당 없음 · 목록에 없는 이름 1개");

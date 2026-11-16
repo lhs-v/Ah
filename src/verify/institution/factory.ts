@@ -2,7 +2,7 @@
  * 기관 검증기 조립(팩토리 — 기관 스펙 §5.1). author/factory.ts 관례: ctx(mode·promote면 묶음 raw)를 클로저로 닫아 계약 시그니처
  * parse(raw)로 어댑트하고, 외부 의존(httpCheck)은 여기서 닫는다. 계약 적합 핀은 verifier.ts VERIFIER_FACTORIES 등록(대입 — 메서드
  * 이변성). 저자 **뒤**(셋째)에 꽂힌다 — 목록 순서 = 예산 우선(§5.1: benchmark → author → institution).
- * resultLogParts(D18 — 스펙 §5.5 문언 보강): promote는 스펙 3칸 `기존 n·신규 n·기관 아님 n`을 **항상** 찍고, 확장 관측 `강등·재질문·누락·폐기·흡수 해소`는
+ * resultLogParts(D18 — 스펙 §5.5 문언 보강): promote는 스펙 3칸 `기존 n·신규 n·기관 아님 n`을 **항상** 찍고, 확장 관측 `강등·재질문·누락·폐기·흡수 해소·같은 이름`은
  * 각각 >0일 때만 잇는다(벤치마크 droppedLinks·저자 관례 — 깨끗한 회차의 로그 바이트를 바꾸지 않는다). profile은 `<mode>` + links/죽은 링크/잠김/changes >0만.
  */
 import type { Db } from "@/db/client";
@@ -60,6 +60,7 @@ export function createInstitutionVerifier(deps: VerifierDeps): InstitutionVerifi
         if (r.omitted > 0) parts.push(`누락 ${r.omitted}`);
         if (r.dropped > 0) parts.push(`폐기 ${r.dropped}`);
         if (r.mergedResolved > 0) parts.push(`흡수 해소 ${r.mergedResolved}`);
+        if (r.sameName > 0) parts.push(`같은 이름 ${r.sameName}`); // new 제안을 같은 이름의 기존 기관으로 접음(apply.ts 같은 이름 가드)
         return parts;
       }
       const parts: string[] = [r.mode];

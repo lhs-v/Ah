@@ -12,7 +12,7 @@ import path from "node:path";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { authors, institutionAliases, institutionAliasRevisions, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
-import { reassignAlias, DEPTH_EXCEEDED_ERROR, MERGED_PARENT_ERROR, MERGED_TARGET_ERROR } from "@/app/api/institutions/aliases/[raw]/logic";
+import { reassignAlias, DEPTH_EXCEEDED_ERROR, MERGED_PARENT_ERROR, MERGED_TARGET_ERROR, SAME_NAME_ERROR_PREFIX } from "@/app/api/institutions/aliases/[raw]/logic";
 import { revertAlias } from "@/app/api/institutions/aliases/[raw]/revert/logic";
 import { ALIAS_NOT_FOUND, aliasForUpdateQuery } from "@/app/api/institutions/institution-api";
 
@@ -147,7 +147,7 @@ describe("reassignAlias — 기관 아님(institutionId: null)", () => {
 describe("reassignAlias — 새 기관 생성", () => {
   it("slug는 pickInstitutionSlug(name, taken)·충돌이면 -2 · parentSlug 연결 · 링크 재구축", async () => {
     const db = await createTestDb();
-    await seedInst(db, { slug: "meta", name: "Meta" });        // slug 선점
+    await seedInst(db, { slug: "meta", name: "Meta Platforms" }); // slug 선점(이름은 다르다 — 같은 이름이면 아래 같은 이름 가드가 409)
     const parent = await seedInst(db, { slug: "alphabet", name: "Alphabet" });
     await seedAlias(db, RAW, null, "pending");
     await seedPaperWith(db, RAW);
@@ -195,6 +195,39 @@ describe("reassignAlias — 새 기관 생성", () => {
     expect(r).toMatchObject({ ok: true, slug: "fresh-lab" });
     const [created] = await db.select().from(institutions).where(eq(institutions.slug, "fresh-lab"));
     expect(created.parentId).toBeNull();
+  });
+
+  // 같은 이름 가드(기관 스펙 §6 — 2026-11-16): 승격 apply와 같은 비교 키(same-name.ts). 사람 입력은 바꿔 붙이지 않고 409로 되묻는다(이 API의 관례).
+  it("새 기관 이름이 기존 기관과 비교 키가 같으면(대소문자·구두점·발음 기호·The·Inc.) 409 — 문구에 그 기관 이름·slug · 무쓰기", async () => {
+    const db = await createTestDb();
+    await seedInst(db, { slug: "university-of-california-los-angeles", name: "University of California, Los Angeles" });
+    await seedInst(db, { slug: "universit-de-montr-al", name: "Université de Montréal" });
+    await seedAlias(db, RAW, null, "pending");
+    const r = await reassignAlias(db, RAW, { newInstitution: { name: "the university of california los angeles", parentSlug: "nope" } });
+    expect(r).toEqual({
+      ok: false, status: 409,
+      error: `${SAME_NAME_ERROR_PREFIX}: University of California, Los Angeles (university-of-california-los-angeles) — 새로 만들지 말고 그 기관을 고르세요`,
+    });
+    const r2 = await reassignAlias(db, RAW, { newInstitution: { name: "Universite de Montreal" } });
+    expect(r2.ok).toBe(false);
+    if (!r2.ok) { expect(r2.status).toBe(409); expect(r2.error).toContain("(universit-de-montr-al)"); }
+    expect(await db.select().from(institutions)).toHaveLength(2);
+    expect(await aliasRow(db, RAW)).toMatchObject({ source: "pending", institutionId: null });
+    expect(await revRows(db, RAW)).toEqual([]);
+  });
+
+  it("흡수된 같은 이름 행만 있으면 그 흡수처를 알린다 · 괄호 속이 다른 이름(다른 캠퍼스)은 같은 이름이 아니다 — 만든다", async () => {
+    const db = await createTestDb();
+    const gdm = await seedInst(db, { slug: "google-deepmind", name: "Google DeepMind" });
+    await seedInst(db, { slug: "google-brain", name: "Google Brain", mergedIntoId: gdm.id });
+    await seedInst(db, { slug: "hkust", name: "The Hong Kong University of Science and Technology" });
+    await seedAlias(db, RAW, null, "pending");
+    expect(await reassignAlias(db, RAW, { newInstitution: { name: "Google Brain" } })).toEqual({
+      ok: false, status: 409,
+      error: `${SAME_NAME_ERROR_PREFIX}: Google DeepMind (google-deepmind) — 같은 이름의 google-brain는 이 기관에 흡수됨 — 새로 만들지 말고 그 기관을 고르세요`,
+    });
+    const r = await reassignAlias(db, RAW, { newInstitution: { name: "The Hong Kong University of Science and Technology (Guangzhou)" } });
+    expect(r).toMatchObject({ ok: true, slug: "the-hong-kong-university-of-science-and-technology-guangzhou" });
   });
 });
 

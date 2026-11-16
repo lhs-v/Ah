@@ -85,6 +85,12 @@ autoApprove·autoReject는 항상 `[]`(저자 동형). 같은 기관이 2·3에 
 
 ### 5.3 buildPrompt — 호출 직전 재독·네트워크 0
 - promote: 묶음의 raw 목록(각각 처음 발견된 층·등장 편수) + **기존 기관 목록 전체**(slug·name·parent — 현재 ≤ 50, 상한 200 뒤 잘라 "…외 N" 표기) + 규칙: "각 raw에 대해 existing(slug) / new(name, parent slug|null, merged_into slug|null) / skip(기관이 아님) 중 하나. 정본 이름은 기관의 공식 영문 표기. 웹 검색은 실재·상위 관계 확인에만." JSON 스키마 명시.
+  (→ 2026-11-16: 상한 200은 slug 순 앞 200곳만 실었다 — 11-15 이행으로 기관이 200곳을 넘자 목록 밖 기관과 같은 이름의 새 기관이 33번 생겼다(실DB
+  쌍둥이 33쌍 전부, 만들어질 때 먼저 있던 쪽이 목록 200번째 뒤). 이제 raw 줄마다 **이름이 닮은 기존 기관**(`src/institutions/same-name.ts`
+  nameCandidateMatcher — 정본 이름·흡수된 기관 이름·그 기관으로 접힌 원장 표기로 잰다: 같은 비교 키 · 약어 UCLA · 흔한 낱말 밖 낱말 겹침 · 앞부분
+  Penn↔Pennsylvania, 8곳)을 싣고, 목록은 `INSTITUTION_LIST_CAP` 600 이하면 전부(11-16 499곳), 넘으면 닮은 기관 + 상위가 될 기관(산하를 둔 기관)만
+  싣고 "…외 N곳". 규율에 "기존 기관과 같은 이름으로 new를 만들지 마라" — 그래도 내면 §5.5 같은 이름 가드가 접는다. 되짚기(실DB 이름·원장으로, 그
+  표기 자신의 원장 행은 빼고): 쌍둥이를 만든 표기 33개 중 32개에서 먼저 있던 기관이 후보에 선다 — "UChicago"만 낱말·약어 겹침이 없다.)
 - initial/refresh: 저자 프로필 프롬프트 골격(prompts.ts의 PASS_D_SECTION_LABELS.institution 표 참조) + 로컬 증거 표(서재 편수·연도×영역 궤적·상위 저자·유입/유출 요약·현재 절·"마지막 갱신 이후 달라진 것" diff) + 출력 `{sections:{definition, usage}, changes[], links[]}`. definition 라벨 "어떤 곳인가"(설립·소속 조직·연구 분야·대표 그룹 — 공개 정보), usage "서재에서의 궤적".
 
 ### 5.4 parse(raw) — 던지지 않는 빈손
@@ -94,6 +100,21 @@ promote: `decisions[]` 각 항목 `{raw, action, slug?, name?, parent?, mergedIn
 - promote: 가드 `UPDATE institution_aliases SET source='llm', decided_at=now() WHERE raw IN (...) AND source='pending'` — 0행이면 failed 착지(사람이 먼저 손댐, noteAttempt 안 부름). 항목별: existing → institution_id=slug의 id · new → institutions INSERT(slug 충돌 -N, parent·merged는 **기존 slug만** 허용 — 미지 slug면 null로 강등하고 reason에 기록, 깊이·순환 위반이면 null 강등) · skip → institution_id null. 항목마다 revisions 행(action promote|skip, actor llm, evidence=LLM reason). 끝에 `rebuildPaperInstitutions`. outcome `promoted`(신규 어휘 → 요약 키 `vPromoted`, 단위 = 묶음 1) · resultLogParts `기존 n·신규 n·기관 아님 n`(+ `강등·재질문·폐기`는 >0일 때만 — 플랜 D18).
 - initial/refresh: 저자 apply 동형 — 가드(initial: `profile_checked_at is null` / refresh: `profile_refresh_requested_at is not null`) → `applySectionProposals`(section-write.ts 재사용, kind institution) → links는 httpCheck 생존분만(0건이면 null 유지) → 마커 갱신(checked_at·requested null·snapshot_at_refresh ← snapshot·attempts 0) → outcome `profiled`(vProfiled 공용 — 로그 ref `institution/<slug>`가 kind를 말한다).
 - 어휘 확장: `VerifyOutcomeKind` +`promoted` → run-verify OUTCOME_KEY·passVTargetLine·job-runs(+`vPromoted`)·passVDoneLine 칸·tests satisfies 핀 — 저자 §4.6과 같은 6자리.
+- **같은 이름 가드(2026-11-16)**: new는 만들기 전에 제안 이름의 비교 키(`same-name.ts` institutionNameKey — preprocessAffiliation의 대소문자·구두점·
+  `&`·꼬리 법인 접미 + 발음 구별 기호 접기 + 머리 "The" 떼기, **괄호 속은 남긴다**: "… (Guangzhou)"는 다른 캠퍼스)를 기존 기관과 견준다. 같으면
+  만들지 않고 그 기관으로 접는다 — 흡수되지 않은 같은 이름 행이 있으면 그중 충돌 접미가 작은 행(먼저 생긴 행), 없으면 흡수된 같은 이름 행의 흡수처
+  끝(existing의 흡수 해소와 같은 판단). existing으로 세고 `sameName` +1(로그 `같은 이름 n`, >0일 때만) · 원장 reason·evidence.demoted에
+  `새 기관 제안 "X" — 같은 이름의 기존 기관 slug로 접음` + evidence.sameName{slug,name}. 같은 묶음 앞 항목이 막 만든 기관이면 옛 문구
+  "같은 묶음의 신규 기관 재사용"(옛 slug 바탕 비교를 같은 키로 넓혔다 — sameName으로 세지 않는다). 약어·어순·언어 차이는 가드가 접지 않는다(같다고
+  단정할 근거가 없다 — 프롬프트의 닮은 기관 후보와 LLM 판정의 몫).
+- **이미 생긴 쌍둥이 합치기(한 번 — 사용자 11-16 "합치기")**: `scripts/merge-duplicate-institutions.ts`(`src/institutions/duplicate-merge.ts`) — 흡수되지
+  않은 기관을 같은 비교 키로 묶어 정본(서재 링크 → 프로필 → 별칭 → slug 충돌 접미)을 고르고 나머지를 relations.ts `recordInstitutionRelation`
+  (merged_into · source user · 근거 = 사유 "같은 이름 중복 — 사용자 2026-11-16 합치기 승인"·무리 키·구성원)으로 흡수 → 재구축. 별칭 원장은 그대로
+  (흡수 사슬로 푼다 — Google Brain과 같은 모양). 흡수될 행에 산하·흡수된 기관이 있거나 상위가 정본과 다르면 남기고 알린다 · 괄호 속만·낱말 순서만
+  다른 쌍은 보고만. 셈만이 기본(같은 트랜잭션을 되감는다) · `--apply`는 §15.5와 같은 규율(데몬 잠금 7101·다른 앱 연결 없음). 11-16 실DB 셈만:
+  무리 28 · 흡수 31행(UCLA ×3 · UT Austin ×3 · UT Dallas ×3 · NUS · Princeton · UC San Diego 쉼표 · The University of Chicago …) · 남김 0 · 닮은 쌍 1
+  (HKUST ↔ HKUST (Guangzhou) — 합치지 않음) · paper_institutions 940 → 938 · 링크가 늘어난 프로필 정본 5(갱신 요청은 하지 않는다 — 기관 페이지
+  "달라진 것"·갱신 버튼).
 
 ### 5.6 수렴·재시도
 pending은 승격 뒤 source가 바뀌어 버킷에서 빠진다. 프로필은 checked_at·requested_at 두 마커. `verify_attempts<3`이 세 버킷 공통(aliases·institutions 각자 카운터) · 버튼(갱신·승격 재시도)이 0으로 리셋. noteAttempt: promote는 묶음 raw 전부 +1, profile은 기관 행 +1.
@@ -103,7 +124,7 @@ pending은 승격 뒤 source가 바뀌어 버킷에서 빠진다. 프로필은 c
 | API | 동작 |
 |---|---|
 | `POST/DELETE [id]/refresh` | requested_at=now()/null · attempts 0 · 흡수된 기관이면 409 |
-| `PATCH aliases/[raw]` body `{institutionId | newInstitution:{name,parentSlug?}}` | source=manual · revisions(reassign, actor user, before/after) · 새 기관이면 INSERT(깊이·순환 가드) · 재구축 — 한 트랜잭션 |
+| `PATCH aliases/[raw]` body `{institutionId | newInstitution:{name,parentSlug?}}` | source=manual · revisions(reassign, actor user, before/after) · 새 기관이면 INSERT(깊이·순환 가드 · **같은 이름 가드** — §5.5와 같은 비교 키로 같은 이름의 기관이 이미 있으면 409, 문구에 그 기관 이름·slug(흡수된 같은 이름 행만 있으면 그 흡수처). 러너처럼 접어 주지 않는 까닭: 이 API는 사람 입력을 강등·해소하지 않고 되묻는다 — 깊이 초과·흡수된 대상과 같은 관례, 2026-11-16) · 재구축 — 한 트랜잭션 |
 | `POST aliases/[raw]/revert` | 최신 revisions 행만 · before_id 복원(source=manual) · revert 행 · 재구축 |
 | `POST aliases/repromote` body `{raws[]}` | source='pending'·attempts 0 (llm skip 판정을 다시 묻기 · 3회 실패 재시도) |
 
@@ -310,7 +331,7 @@ S2 프로필 문자열은 링크 원천이 아니다. 씨앗(`applySeedAliases`)
   samePage가 없어 아직 칸이 아니다) → 근거 백필 뒤(되감는 트랜잭션에서 계산) 95(90명 — 관찰 도착 22: 뒤 판 18·각주 4) · 함께 적힘 35(계열 —
   접기 none 50) · 거꾸로 선 사이 0. OpenAI → Anthropic은 그대로 7명. 남은 것: 기관 페이지 ⑧ 표의 원천 칸이 `observation`을 "현재 소속"으로
   읽는다(institution-tables.tsx — 그 화면의 다음 손) · 같은 이름의 기관 두 행(National University of Singapore ×2 · UC San Diego ×2)이 자기 이름끼리의
-  무리를 만든다(합칠 후보).
+  무리를 만든다(합칠 후보 → 11-16 사용자 "합치기": §5.5 같은 이름 가드·합치기 스크립트 — 28무리 31행).
 - **S2 흔적**: 저자 페이지의 S2 프로필 값은 평문이다 — 기관 링크는 첫 쪽 소속·현재 소속에서만 선다(감사: S2 값으로만 선 링크 215건(188명)이
   첫 쪽 소속과 달랐다). 표기의 지금 등장은 한 벌(`src/institutions/occurrences.ts` — 논문 소속 배열·첫 쪽 바이라인·papers.org는 distinct 논문,
   현재 소속은 저자 수. S2 프로필은 세지 않는다)이고, 승격 프롬프트·인박스 카드가 같은 셈을 읽는다. 어디에도 없는 표기(11-16 실DB 89행 — llm 78·
@@ -372,6 +393,10 @@ author_verify|user 관찰 중 최신(valid_from → 적은 순) · `institutions
 ### 16.3 쓰는 길 — 전부 relations.ts를 지난다
 - 저자 검증기 apply(initial confirmed·refresh): 현 소속을 칸에 쓰지 않고 관찰을 적는다(author_verify · valid_from = 검증한 날 · 근거 = 그 원장 행
   id·사유·생존 링크). 캐시는 모듈이 맞추고 원장 after는 맞춘 값을 싣는다.
+  (→ 2026-11-16 사용자 승인: 이 관찰의 근거는 정체성 사유이지 소속의 출처가 아니다 — 11-16 실DB 서 있는 author_verify 90건 중 관찰 근거에 소속 이름과
+  URL이 함께 있는 것 5, 원문 인용 0. 그래서 근거가 저자 검증뿐인 사실은 "이후 소속" 화면(`src/institutions/afterwards.ts`)의 한눈 줄·머리 꼬리와 기관
+  페이지 "오기 전" 행·들어온 사람에 서지 않고, 논문 페이지 펼친 칸에만 "저자 확인만 · 줄에 세지 않음"으로 선다. 소속 출처를 검증기 답에 칸으로
+  받는 일은 제안 단계 — 프롬프트 무변.)
 - 사람의 정체성 되돌리기(`POST /api/authors/[id]/identity-revert`): `revertAuthorAffiliation` — 그 원장 행이 세운 관찰을 철회하고 before 값을
   user 관찰로 세운다(값이 없으면 자기 id 철회). 배선은 API 쪽 파일의 다음 손이다(그때까지 그 API는 칸에 직접 쓴다).
 - 새 기관: 기관 승격 apply는 `createInstitution`(행 + part_of·merged_into 관계, source llm · 근거 = 묶음 id·표기·사유). 별칭 재지정 API의 새

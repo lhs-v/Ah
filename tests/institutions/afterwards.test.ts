@@ -130,10 +130,16 @@ describe("③ 계열 · ④ 원장 · ⑤ 따지지 않는 논문", () => {
   it("같은 계열이면 소식이 아니다(Google Research 논문의 저자가 Google DeepMind) · 다른 계열은 그대로", () => {
     const p = adamPaper({ linkedInstitutionIds: ["gr"], printed: reading([at("Google Research", "affiliation", "Google Research", [0, 1])], { version: "v1", versionDate: "2014-12-22" }) });
     const v = group(p, [
+      obs({ raw: "Google DeepMind", source: "user", paperId: null, paperVersion: null, validFrom: "2026-09-01", evidence: null }),
+      obs({ authorId: "ba", raw: "Anthropic", source: "user", paperId: null, paperVersion: null, validFrom: "2026-09-01", evidence: null }),
+    ]);
+    expect(v.groups.map((g) => g.name)).toEqual(["Anthropic"]);
+    // 저자 검증뿐이면 같은 판단을 거쳐 verifiedOnly로만 선다(같은 계열은 거기에도 없다)
+    const w = group(p, [
       obs({ raw: "Google DeepMind", source: "author_verify", paperId: null, paperVersion: null, validFrom: "2026-09-01", evidence: null }),
       obs({ authorId: "ba", raw: "Anthropic", source: "author_verify", paperId: null, paperVersion: null, validFrom: "2026-09-01", evidence: null }),
     ]);
-    expect(v.groups.map((g) => g.name)).toEqual(["Anthropic"]);
+    expect([w.groups, w.verifiedOnly.map((g) => g.name)]).toEqual([[], ["Anthropic"]]);
   });
   it("첫 쪽에 같은 이름이 적혀 있으면(원장에서 아직 못 접혀 링크가 없어도) 소식이 아니다", () => {
     const p = adamPaper({ linkedInstitutionIds: ["uoft"], printed: reading([
@@ -165,15 +171,40 @@ describe("③ 계열 · ④ 원장 · ⑤ 따지지 않는 논문", () => {
 });
 
 describe("묶음 순서 · 함께 적힘", () => {
-  it("근거는 이 논문 자신 → 출처 순(뒤 판 첫 쪽 → 각주 → 확인) → 서재 편수 — 사람 안의 사실도 같은 순서", () => {
+  it("근거는 이 논문 자신 → 출처 순(뒤 판 첫 쪽 → 각주 → 사람 확인 → 저자 검증) → 서재 편수 — 사람 안의 사실도 같은 순서", () => {
     const v = group(adamPaper(), [
       obs({ id: "verify", source: "author_verify", paperId: null, paperVersion: null, validFrom: "2026-09-01", raw: "Anthropic", evidence: null }),
       obs({ id: "other", authorId: "ba", source: "now_at", paperId: OTHER, paperVersion: "v2", validFrom: "2016-05-01", raw: "Google", evidence: { kind: "now_at", printed: "‡Now at Google." } }),
       v9({ id: "mine" }),
       obs({ id: "later-verify", source: "author_verify", paperId: null, paperVersion: null, validFrom: "2026-09-01", raw: "OpenAI", evidence: null }),
+      obs({ id: "human", authorId: "ba", source: "user", paperId: null, paperVersion: null, validFrom: "2026-10-01", raw: "Anthropic", evidence: null }),
     ], ctxOf(), new Map([["ant", 30], ["g", 50]]));
-    expect(v.groups.map((g) => g.name)).toEqual(["OpenAI", "Google", "Anthropic"]); // 이 논문 근거 > 다른 논문 각주 > 확인
-    expect(v.groups[0].persons[0].facts.map((f) => f.observationId)).toEqual(["mine", "later-verify"]);
+    expect(v.groups.map((g) => g.name)).toEqual(["OpenAI", "Google", "Anthropic"]); // 이 논문 근거 > 다른 논문 각주 > 사람 확인
+    expect(v.groups[0].persons[0].facts.map((f) => f.observationId)).toEqual(["mine", "later-verify"]); // 저자 검증 관찰은 덧사실로 남는다
+    // Anthropic — 사람 확인이 있는 Ba만 줄에 선다 · Kingma의 Anthropic은 저자 검증뿐이라 verifiedOnly
+    expect(v.groups[2].persons.map((p) => p.name)).toEqual(["Jimmy Ba"]);
+    expect(v.verifiedOnly.map((g) => [g.name, g.persons.map((p) => p.name)])).toEqual([["Anthropic", ["Diederik P. Kingma"]]]);
+  });
+  it("저자 검증뿐인 사실(사용자 11-16) — 줄·머리 꼬리에 서지 않고 펼친 칸에만 \"저자 확인만 · 줄에 세지 않음\"(같은 계열은 한 묶음 · 줄에 없는 계열은 뒤) · 그것뿐이면 줄도 칸도 없다", () => {
+    const verify = (id: string, authorId: string, raw: string) =>
+      obs({ id, authorId, raw, validFrom: "2026-09-20", source: "author_verify", paperId: null, paperVersion: null, evidence: null });
+    const onlyVerify = group(adamPaper(), [verify("a", "kingma", "OpenAI"), verify("b", "ba", "Anthropic")]);
+    expect(onlyVerify.groups).toEqual([]);
+    expect(onlyVerify.verifiedOnly.map((g) => g.name)).toEqual(["Anthropic", "OpenAI"]);
+    expect([paperLaterLine(onlyVerify), paperLaterHead(onlyVerify), paperLaterPanel(onlyVerify)]).toEqual([null, null, null]);
+
+    const v = group(adamPaper(), [v9(), verify("ba-oai", "ba", "OpenAI"), verify("ba-ant", "ba", "Anthropic")]);
+    expect(paperLaterLine(v)).toEqual({ lead: "OpenAI", rest: "2017년 1월 Kingma, University of Amsterdam과 OpenAI 함께 · v9 첫 쪽" });
+    expect(paperLaterHead(v)).toBe("Kingma, 2017년 1월 v9에 University of Amsterdam과 OpenAI 함께");
+    const panel = paperLaterPanel(v)!;
+    expect(panel.groups.map((g) => [g.name, g.persons.map((p) => [p.name, p.facts.map((f) => f.text)])])).toEqual([
+      ["OpenAI", [
+        ["Diederik P. Kingma", ["2017년 1월 v9 첫 쪽 · University of Amsterdam과 함께"]],
+        ["Jimmy Ba", ["2026년 9월 저자 확인만 · 줄에 세지 않음"]], // 같은 계열 묶음 뒤
+      ]],
+      ["Anthropic", [["Jimmy Ba", ["2026년 9월 저자 확인만 · 줄에 세지 않음"]]]], // 줄에 없는 계열은 묶음들 뒤에 따로
+    ]);
+    expect(new Set(panel.groups.map((g) => g.slug)).size).toBe(panel.groups.length); // 화면 열쇠(slug)가 겹치지 않는다
   });
   it("함께 적힘은 samePage로만 — 칸이 없는 옛 관찰은 한 사실 · 뒤 기관과 같은 계열 이름은 함께라 하지 않는다", () => {
     const noSame = group(adamPaper(), [obs({})]).groups[0].persons[0].facts[0];
@@ -193,7 +224,11 @@ describe("기관 쪽 — 같은 짝을 대상 기관(계열 범위)으로", () =
       linkedInstitutionIds: ["uva"], authors: [kingma],
     };
     const p3: AfterwardsPaperInput = { ...adamPaper(), id: "oai-paper", title: "Own OpenAI paper", linkedInstitutionIds: ["oai"], publicationDate: "2018-01-01", printed: reading([at("OpenAI", "affiliation", "OpenAI", [0])], { version: "v1", versionDate: "2018-01-01" }) };
-    const o = [v9(), obs({ id: "gdm", authorId: "ba", raw: "Google DeepMind", source: "author_verify", paperId: null, paperVersion: null, validFrom: "2026-09-01", evidence: null })];
+    const o = [
+      v9(),
+      obs({ id: "gdm", authorId: "ba", raw: "Google DeepMind", source: "user", paperId: null, paperVersion: null, validFrom: "2026-09-01", evidence: null }),
+      obs({ id: "ant", authorId: "ba", raw: "Anthropic", source: "author_verify", paperId: null, paperVersion: null, validFrom: "2026-09-01", evidence: null }),
+    ];
     return [p1, p2, p3].map((paper) => ({ paper, core: afterwardsPairs(paper, o, ctx) }));
   };
   it("대상 기관으로 접히는 짝을 가진 논문만 — 한 논문 한 행 · 논문 날짜 내림 · 그 기관에 링크된 논문은 없다", () => {
@@ -207,9 +242,15 @@ describe("기관 쪽 — 같은 짝을 대상 기관(계열 범위)으로", () =
     expect([other.ofThisPaper, factRowRest(other)]).toEqual([false, "2017년 1월 Adam v9에 University of Amsterdam과 OpenAI 함께"]);
     expect(factRowRest(rows[0].persons[0].facts[0])).toBe("2017년 1월 v9에 University of Amsterdam과 OpenAI 함께");
   });
+  it("저자 검증뿐인 사실은 기관 페이지 행·들어온 사람이 아니다(사용자 11-16) — Ba의 Anthropic 저자 검증은 어느 논문에도 행을 세우지 않는다", () => {
+    const pairs = items().flatMap((x) => x.core.pairs).filter((x) => x.fact.topId === "ant");
+    expect(pairs.length).toBeGreaterThan(0); // 짝은 선다(논문 쪽 펼친 칸의 재료) — 행만 아니다
+    expect(institutionAfterwardsRows(items(), new Set(["ant"]))).toEqual([]);
+    expect(institutionArrivals(institutionAfterwardsRows(items(), new Set(["ant"])))).toEqual([]);
+  });
   it("계열 범위 — 구성원 어디로든 접히면(Google 페이지의 Google DeepMind) · 들어온 사람 단위(첫 기록 · 그 기록으로 이어진 논문)", () => {
     const fam = institutionAfterwardsRows(items(), new Set(["g", "gr", "gdm"]));
-    // Ba의 2026 Google DeepMind 확인 — OpenAI 논문(2018)과 Adam(2014) 둘 다 Google 계열에 링크되지 않았다 · 날짜 내림
+    // Ba의 2026 Google DeepMind 사람 확인 — OpenAI 논문(2018)과 Adam(2014) 둘 다 Google 계열에 링크되지 않았다 · 날짜 내림
     expect(fam.map((r) => r.paperId)).toEqual(["oai-paper", ADAM]);
     expect(institutionAfterwardsRows(items(), new Set(["gr"]))).toEqual([]); // 직접 범위(산하 하나)엔 없다
     const arrivals = institutionArrivals(institutionAfterwardsRows(items(), new Set(["oai"])));
@@ -246,20 +287,28 @@ describe("말 — 날짜·근거·누구(상대 시간 낱말만으로 쓰지 �
     expect(paperLaterLine(group(adamPaper(), [v9()]))).toEqual({ lead: "OpenAI", rest: "2017년 1월 Kingma, University of Amsterdam과 OpenAI 함께 · v9 첫 쪽" });
     const foot = obs({ source: "now_at", paperId: OTHER, paperVersion: "v2", validFrom: "2016-05-01", raw: "Anthropic", evidence: { kind: "now_at", printed: "†Now at Anthropic." } });
     expect(paperLaterLine(group(adamPaper(), [foot]))).toEqual({ lead: "Anthropic", rest: "2016년 5월 Kingma 소속 · Auto-Encoding Variational Bayes v2 각주" });
+    // 확인 줄은 사람 확인(user)으로 — 저자 검증(author_verify)뿐인 사실은 줄에 서지 않는다(아래 줄 · 위 "저자 검증뿐인 사실")
+    const human = (authorId: string, raw: string, validFrom: string) => obs({ id: `${authorId}-${raw}`, authorId, raw, validFrom, source: "user", paperId: null, paperVersion: null, evidence: null });
+    expect(paperLaterLine(group(adamPaper(), [human("kingma", "OpenAI", "2026-09-10"), human("ba", "Anthropic", "2026-09-20")])))
+      .toEqual({ lead: "OpenAI 외 1곳", rest: "2026년 9월 저자 2명 소속 · 사람 확인" });
+    expect(paperLaterLine(group(adamPaper(), [v9(), human("ba", "Anthropic", "2019-02-01")])))
+      .toEqual({ lead: "OpenAI 외 1곳", rest: "2017~2019년 저자 2명 소속 · v9 첫 쪽, 사람 확인" });
     const verify = (authorId: string, raw: string, validFrom: string) => obs({ id: `${authorId}-${raw}`, authorId, raw, validFrom, source: "author_verify", paperId: null, paperVersion: null, evidence: null });
-    expect(paperLaterLine(group(adamPaper(), [verify("kingma", "OpenAI", "2026-09-10"), verify("ba", "Anthropic", "2026-09-20")])))
-      .toEqual({ lead: "OpenAI 외 1곳", rest: "2026년 9월 저자 2명 소속 · 확인" });
+    expect(paperLaterLine(group(adamPaper(), [verify("kingma", "OpenAI", "2026-09-10"), verify("ba", "Anthropic", "2026-09-20")]))).toBeNull();
     expect(paperLaterLine(group(adamPaper(), [v9(), verify("ba", "Anthropic", "2019-02-01")])))
-      .toEqual({ lead: "OpenAI 외 1곳", rest: "2017~2019년 저자 2명 소속 · v9 첫 쪽, 확인" });
+      .toEqual({ lead: "OpenAI", rest: "2017년 1월 Kingma, University of Amsterdam과 OpenAI 함께 · v9 첫 쪽" });
     expect(paperLaterLine(group(adamPaper(), []))).toBeNull();
   });
   it("머리 꼬리(사람 먼저) · 기관 행 꼬리 — 사용자 예시 `Kingma, 2017년 1월 v9에 OpenAI`", () => {
     expect(paperLaterHead(group(adamPaper(), [obs({})]))).toBe("Kingma, 2017년 1월 v9에 OpenAI");
     expect(paperLaterHead(group(adamPaper(), [v9()]))).toBe("Kingma, 2017년 1월 v9에 University of Amsterdam과 OpenAI 함께");
-    const verify = (authorId: string, raw: string) => obs({ id: `${authorId}-${raw}`, authorId, raw, validFrom: "2026-09-10", source: "author_verify", paperId: null, paperVersion: null, evidence: null });
+    const human = (authorId: string, raw: string) => obs({ id: `${authorId}-${raw}`, authorId, raw, validFrom: "2026-09-10", source: "user", paperId: null, paperVersion: null, evidence: null });
     // 근거·서재 편수·날짜가 같으면 이름 순(Anthropic < OpenAI — 결정론)
-    expect(paperLaterHead(group(adamPaper(), [verify("kingma", "OpenAI"), verify("ba", "Anthropic")]))).toBe("저자 2명, 2026년 9월 확인 기준 Anthropic 외 1곳");
-    expect(paperLaterHead(group(adamPaper(), [v9(), verify("ba", "Anthropic")]))).toBe("저자 2명, 2017~2026년 OpenAI 외 1곳 · v9 첫 쪽, 확인");
+    expect(paperLaterHead(group(adamPaper(), [human("kingma", "OpenAI"), human("ba", "Anthropic")]))).toBe("저자 2명, 2026년 9월 사람 확인 기준 Anthropic 외 1곳");
+    expect(paperLaterHead(group(adamPaper(), [v9(), human("ba", "Anthropic")]))).toBe("저자 2명, 2017~2026년 OpenAI 외 1곳 · v9 첫 쪽, 사람 확인");
+    const verify = (authorId: string, raw: string) => obs({ id: `${authorId}-${raw}`, authorId, raw, validFrom: "2026-09-10", source: "author_verify", paperId: null, paperVersion: null, evidence: null });
+    expect(paperLaterHead(group(adamPaper(), [verify("kingma", "OpenAI"), verify("ba", "Anthropic")]))).toBeNull(); // 저자 검증뿐
+    expect(paperLaterHead(group(adamPaper(), [v9(), verify("ba", "Anthropic")]))).toBe("Kingma, 2017년 1월 v9에 University of Amsterdam과 OpenAI 함께");
     expect(basisSummary([])).toBe("");
   });
   it("펼친 칸 — 머리는 논문 날짜와 판 · 사람마다 사실 줄·인쇄 원문·arXiv 판 링크 · 다른 논문이면 그 논문 링크 · 못 접은 이름 수", () => {
@@ -338,9 +387,12 @@ describe("로더(PGlite) — 관찰은 relations.ts 읽기 함수로만 · 접�
       { authorId: k, raw: "OpenAI", validFrom: "2017-01-30", source: "paper_version", paperId: adam, paperVersion: "v9",
         evidence: { kind: "affiliation", unit: null, printed: "University of Amsterdam, OpenAI", samePage: ["University of Amsterdam", "OpenAI"] } },
       { authorId: b, raw: "Alignment Research Center", validFrom: "2026-01-02", source: "author_verify", evidence: null },
+      { authorId: b, raw: "OpenAI", validFrom: "2026-09-20", source: "author_verify", evidence: { reason: "정체성 사유만" } }, // 저자 검증뿐 — 줄·기관 행 아님
     ]);
     const a = await loadPaperAfterwards(db, adam);
     expect(paperLaterLine(a)).toEqual({ lead: "OpenAI", rest: "2017년 1월 Kingma, University of Amsterdam과 OpenAI 함께 · v9 첫 쪽" });
+    expect(a.verifiedOnly.map((g) => [g.name, g.persons.map((p) => p.name)])).toEqual([["OpenAI", ["Jimmy Ba"]]]);
+    expect(paperLaterPanel(a)!.groups.map((g) => g.persons.map((p) => p.name))).toEqual([["Diederik P. Kingma", "Jimmy Ba"]]);
     expect(a.unfolded).toEqual(["Alignment Research Center"]);
     expect(paperLaterPanel(a)!.groups[0].persons[0].facts[0].links[0].href).toBe("https://arxiv.org/abs/1412.6980v9");
     expect(paperLaterLine(await loadPaperAfterwards(db, vae))).toEqual({ lead: "OpenAI", rest: "2017년 1월 Kingma, University of Amsterdam과 OpenAI 함께 · Adam v9 첫 쪽" });

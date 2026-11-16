@@ -27,10 +27,15 @@
  *   ⑤ rebuildPaperInstitutions(tx) — 파생 테이블의 원천은 이 함수 하나다(§3.4 "증분 갱신 없음").
  *      rebuild는 스스로 transaction을 열지만(D5) 여기선 savepoint로 접힌다.
  *
- * 가드 둘 더: 흡수된 기관으로는 재지정 불가(409 — 재구축이 흡수처로 접으므로 별칭만 죽은 행을 가리킨다) ·
+ * 가드 셋 더: 흡수된 기관으로는 재지정 불가(409 — 재구축이 흡수처로 접으므로 별칭만 죽은 행을 가리킨다) ·
  * **흡수된 기관을 상위로 고를 수도 없다**(409 — resolveHierarchy는 mergedInto 체인만 보고 "부모가 흡수됐는지"는
  * 보지 않는다(T4 리뷰 이월). 그런 부모를 허용하면 새 기관의 표시 이름·그래프가 죽은 행을 가리킨다:
- * 계열 접기(family.ts)는 흡수 사슬을 풀지만, 새 기관의 상위 칸이 죽은 행을 가리키는 것 자체를 막는다).
+ * 계열 접기(family.ts)는 흡수 사슬을 풀지만, 새 기관의 상위 칸이 죽은 행을 가리키는 것 자체를 막는다) ·
+ * **같은 이름의 기관이 이미 있으면 새로 만들지 않는다**(409 SAME_NAME — 기관 스펙 §6, 2026-11-16 · 비교 키는 승격 apply의 같은 이름 가드와
+ * 한 벌 same-name.ts: 대소문자·구두점·발음 구별 기호·머리 "The"·꼬리 법인 접미). 문구에 그 기관의 이름·slug를 싣는다(오류 본문은 errorBody
+ * 계약 { error, message? }라 칸을 더 싣지 않는다 — 사람이 그 기관을 골라 다시 보낸다). 왜 그 기관으로 바꿔 주지 않고 409인가: 이 API의 관례가
+ * "사람 입력은 강등·해소하지 않고 거부한다"이다 — 깊이 초과·흡수된 대상도 러너(LLM)는 강등·흡수처 해소로 내지만 여기선 409로 사람에게 되묻는다.
+ * 조용히 다른 기관에 붙이면 사람이 고른 상위(parentSlug)도 함께 사라진다.
  *
  * 같은 기관으로의 재지정은 **오류가 아니다** — "llm 판정을 manual로 고정"이 정당한 사용자 의도다
  * (before==after 원장 행이 남고, 되돌리기는 그 행을 그대로 되감는다).
@@ -45,6 +50,7 @@ import { resolveHierarchy, type HierarchyNode } from "@/institutions/hierarchy-g
 import { aliasPrevState, loadAliasForUpdate, ALIAS_NOT_FOUND } from "../../institution-api";
 import { isUuid } from "@/lib/uuid";
 import { createInstitution } from "@/institutions/relations";
+import { sameNameIndex, type SameNameHit } from "@/institutions/same-name";
 
 /** institutionId: null = "기관 아님"(사람 판정 — 2026-10-04 인박스 alias 흐름의 3번 행동). */
 export type ReassignBody = { institutionId: string | null } | { newInstitution: { name: string; parentSlug?: string | null } };
@@ -55,6 +61,10 @@ export type ReassignResult =
 export const MERGED_TARGET_ERROR = "흡수된 기관으로는 재지정할 수 없습니다 — 흡수처 기관을 고르세요";
 export const MERGED_PARENT_ERROR = "흡수된 기관은 상위 기관으로 지정할 수 없습니다 — 흡수처 기관을 고르세요";
 export const DEPTH_EXCEEDED_ERROR = "상위 기관 깊이 초과 — 최대 2단계입니다";
+/** 같은 이름 409 문구의 머리 — 뒤에 그 기관의 이름·slug가 붙는다(sameNameError). */
+export const SAME_NAME_ERROR_PREFIX = "같은 이름의 기관이 이미 있습니다";
+export const sameNameError = (hit: SameNameHit): string =>
+  `${SAME_NAME_ERROR_PREFIX}: ${hit.name} (${hit.slug})${hit.via ? ` — 같은 이름의 ${hit.via.slug}는 이 기관에 흡수됨` : ""} — 새로 만들지 말고 그 기관을 고르세요`;
 const BODY_SHAPE_ERROR = "body는 { institutionId }(uuid 또는 null — 기관 아님) 또는 { newInstitution: { name, parentSlug? } } 하나여야 합니다";
 
 /** 화이트리스트 — 정확히 한 형태. 형식 오류는 DB·트랜잭션 앞에서 끊는다. institutionId는 uuid 또는 **명시적 null**
@@ -99,9 +109,9 @@ export async function reassignAlias(db: Db, raw: unknown, body: unknown): Promis
       return { ok: true, raw, institutionId: null, slug: null, revisionId: rev.id, links };
     }
 
-    // ① 기관 전량 1회 읽기 — 대상 조회·계층 노드·점유 slug를 한 스냅샷에서 뽑는다(T4 apply와 같은 조립).
+    // ① 기관 전량 1회 읽기 — 대상 조회·계층 노드·점유 slug·같은 이름 색인을 한 스냅샷에서 뽑는다(T4 apply와 같은 조립).
     const rows = await tx
-      .select({ id: institutions.id, slug: institutions.slug, parentId: institutions.parentId, mergedIntoId: institutions.mergedIntoId })
+      .select({ id: institutions.id, slug: institutions.slug, name: institutions.name, parentId: institutions.parentId, mergedIntoId: institutions.mergedIntoId })
       .from(institutions);
     const byId = new Map(rows.map((r) => [r.id, r]));
     const idBySlug = new Map(rows.map((r) => [r.slug, r.id]));
@@ -115,8 +125,10 @@ export async function reassignAlias(db: Db, raw: unknown, body: unknown): Promis
       if (row.mergedIntoId != null) return { ok: false, status: 409, error: MERGED_TARGET_ERROR };
       target = { id: row.id, slug: row.slug };
     } else {
-      // ② 새 기관 — parentSlug는 **기존 slug만**(§3.1), 깊이는 resolveHierarchy 한 벌이 판정(D2).
+      // ② 새 기관 — 같은 이름의 기관이 이미 있으면 409(머리주석), parentSlug는 **기존 slug만**(§3.1), 깊이는 resolveHierarchy 한 벌이 판정(D2).
       const { name, parentSlug } = parsed.newInstitution;
+      const twin = sameNameIndex(rows).find(name);
+      if (twin != null) return { ok: false, status: 409, error: sameNameError(twin) };
       let parentId: string | null = null;
       if (parentSlug != null && parentSlug !== "") {
         const found = idBySlug.get(parentSlug);

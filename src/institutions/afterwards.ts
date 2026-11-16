@@ -18,6 +18,11 @@
  *      저자 목록과 다르다고 읽힌 논문(서재 저자가 다른 사람이다) · 정체성이 모호한 저자(남의 사실이 붙을 수 있다 — §16.2와 같은 자리).
  * 기관 쪽(역방향)도 같은 짝을 쓴다 — 기관 페이지의 "오기 전 논문" = 이 기관(산하를 둔 기관의 계열 전체 범위면 구성원)으로 접히는 짝을 가진
  * 논문. 그 논문은 ③ 때문에 이미 이 계열에 링크되지 않은 논문이다. 한 논문은 한 번 · 논문 날짜 내림. 편수·궤적·순위·스포트라이트에는 넣지 않는다.
+ * 저자 검증만으로 선 사실(사용자 11-16 승인 — isGlanceFact): 근거가 저자 검증(author_verify)뿐인 (사람, 계열) 사실은 한눈 줄(논문 줄·머리 꼬리)과
+ * 기관 페이지 "오기 전" 행·들어온 사람에 서지 않는다 — 검증기의 현 소속은 그 소속의 출처를 따로 적지 않고 정체성 사유만 남긴다(11-16 실DB 90건 중
+ * 관찰 근거에 소속 URL이 붙은 것 5건). 논문 쪽은 그런 사실을 verifiedOnly로 따로 묶어 펼친 칸에만 "저자 확인만 · 줄에 세지 않음"으로 싣는다(펼친 칸은
+ * 줄이 있을 때만 열린다). 같은 사람에게 논문 근거(뒤 판 첫 쪽·각주)나 사람 확인이 있으면 그 사실이 줄에 서고, 그 사람의 저자 검증 관찰은 펼친 칸의
+ * 덧줄로만 남는다.
  *
  * 화면 말(사용자 결정 11-16) — 상대 시간 낱말("나중에"·"이전"·날짜 없는 "지금")만으로 쓰지 않는다: 날짜, 그 날짜가 무엇인지(판 첫 쪽 · 각주 ·
  * 확인), 누구의 사실인지를 적는다(`OpenAI · 2017년 1월 Kingma 소속 · v9 첫 쪽`). 저자 이름 옆에 기호(†·*·위첨자)를 달지 않는다 — 논문들이
@@ -65,8 +70,12 @@ export function isAfterPaper(observed: string, paper: PaperDate, sameDayOk: bool
 
 // ── 짝(순수) ─────────────────────────────────────────────────────────────────────────────────
 
-/** 근거의 앞뒤(조사 §4-5) — 그 논문 자신의 근거(뒤 판 첫 쪽 → 각주)가 저자 확인보다 먼저. 줄에 올릴 기관·사실을 고르는 첫 기준. */
-export const AFTERWARDS_SOURCE_RANK: Record<AuthorObservationSource, number> = { paper_version: 0, now_at: 1, author_verify: 2, user: 3 };
+/** 근거의 앞뒤(조사 §4-5) — 그 논문 자신의 근거(뒤 판 첫 쪽 → 각주)가 확인보다 먼저, 사람 확인(user)이 저자 검증(author_verify)보다 먼저(저자
+ *  검증만으로 선 사실은 줄에 서지 않는다 — 머리주석). 줄에 올릴 기관·사실을 고르는 첫 기준 — 줄에 서는 사람의 첫 사실이 늘 줄에 설 수 있는 사실이 된다. */
+export const AFTERWARDS_SOURCE_RANK: Record<AuthorObservationSource, number> = { paper_version: 0, now_at: 1, user: 2, author_verify: 3 };
+
+/** 한눈 줄·기관 페이지 행에 설 수 있는 근거인가 — 저자 검증(author_verify)은 아니다(머리주석 "저자 검증만으로 선 사실"). */
+export const isGlanceSource = (source: AuthorObservationSource): boolean => source !== "author_verify";
 
 /** 관찰이 나온 논문 — 근거 낱말("Adam v9 첫 쪽")·arXiv 판 링크의 재료. */
 export type AfterwardsSourcePaper = { id: string; title: string | null; arxivId: string | null };
@@ -95,6 +104,9 @@ export type AfterwardsFact = {
   /** 뒤 판 첫 쪽이 같은 저자 칸에 함께 적은 그 저자의 논문 당시 기관(인쇄 조각으로 가른 것만 — 못 가르면 빈 배열, 짐작하지 않는다) */
   alongside: string[];
 };
+
+/** 사실 하나가 한눈 줄·기관 페이지 행에 설 수 있나(isGlanceSource). */
+export const isGlanceFact = (f: Pick<AfterwardsFact, "source">): boolean => isGlanceSource(f.source);
 
 export type AfterwardsAuthor = { id: string; slug: string; name: string; position: number; ambiguous: boolean };
 
@@ -227,11 +239,25 @@ export type PaperAfterwards = {
   paperId: string;
   paperDate: PaperDate | null;
   skipped: AfterwardsSkip | null;
+  /** 한눈 줄에 서는 묶음 — 사람마다 줄에 설 수 있는 사실(isGlanceFact)이 하나 이상(그 사람의 첫 사실이 그것이다). 저자 검증 관찰도 덧사실로 든다. */
   groups: AfterwardsGroup[];
+  /** 근거가 저자 검증뿐인 사람의 묶음(머리주석) — 펼친 칸에만 선다. 같은 계열이 groups에도 있으면 펼친 칸이 한 묶음으로 잇는다. */
+  verifiedOnly: AfterwardsGroup[];
   unfolded: string[];
 };
 
-/** 짝 → 계열 묶음. 사람은 첫 사실 순 → 위치, 묶음은 첫 사실의 근거(이 논문 자신 → 출처 순) → 서재 편수 내림 → 이른 날짜 → 이름. */
+/** 묶음 순서 — 첫 사람의 첫 사실 근거(이 논문 자신 → 출처 순) → 서재 편수 내림 → 이른 날짜 → 이름 → 계열 id. */
+function compareGroups(a: AfterwardsGroup, b: AfterwardsGroup): number {
+  const fa = a.persons[0].facts[0];
+  const fb = b.persons[0].facts[0];
+  return Number(fb.ofThisPaper) - Number(fa.ofThisPaper)
+    || AFTERWARDS_SOURCE_RANK[fa.source] - AFTERWARDS_SOURCE_RANK[fb.source]
+    || b.libraryPapers - a.libraryPapers
+    || cmpStr(fa.date, fb.date) || cmpStr(a.name, b.name) || cmpStr(a.topId, b.topId);
+}
+
+/** 짝 → 계열 묶음 두 벌(groups·verifiedOnly). 사람은 첫 사실 순 → 위치, 묶음은 compareGroups. 묶음의 표시 기관은 그 묶음이 보이는 사실(groups는
+ *  줄에 설 수 있는 사실, verifiedOnly는 전부)의 구성원이 하나면 그 기관, 둘 이상이면 계열 맨 위. */
 export function groupPaperAfterwards(
   paperId: string, core: AfterwardsPairs, ctx: { insts: ReadonlyMap<string, InstitutionRow>; libraryPapers?: ReadonlyMap<string, number> },
 ): PaperAfterwards {
@@ -243,24 +269,27 @@ export function groupPaperAfterwards(
     persons.set(author.id, p);
     byTop.set(fact.topId, persons);
   }
-  const groups: AfterwardsGroup[] = [...byTop].map(([topId, persons]) => {
-    const list = [...persons.values()];
-    for (const p of list) p.facts.sort(compareFacts);
+  const groupOf = (topId: string, list: AfterwardsPerson[], shows: (f: AfterwardsFact) => boolean): AfterwardsGroup => {
     list.sort((a, b) => compareFacts(a.facts[0], b.facts[0]) || a.position - b.position || cmpStr(a.authorId, b.authorId));
-    const members = new Set(list.flatMap((p) => p.facts.map((f) => f.institutionId)));
+    const members = new Set(list.flatMap((p) => p.facts.filter(shows).map((f) => f.institutionId)));
     const shownId = members.size === 1 ? [...members][0] : topId;
     const inst = ctx.insts.get(shownId) ?? ctx.insts.get(topId);
     return { topId, institutionId: shownId, name: inst?.name ?? shownId, slug: inst?.slug ?? null, libraryPapers: ctx.libraryPapers?.get(topId) ?? 0, persons: list };
-  });
-  groups.sort((a, b) => {
-    const fa = a.persons[0].facts[0];
-    const fb = b.persons[0].facts[0];
-    return Number(fb.ofThisPaper) - Number(fa.ofThisPaper)
-      || AFTERWARDS_SOURCE_RANK[fa.source] - AFTERWARDS_SOURCE_RANK[fb.source]
-      || b.libraryPapers - a.libraryPapers
-      || cmpStr(fa.date, fb.date) || cmpStr(a.name, b.name) || cmpStr(a.topId, b.topId);
-  });
-  return { paperId, paperDate: core.paperDate, skipped: core.skipped, groups, unfolded: core.unfolded };
+  };
+  const groups: AfterwardsGroup[] = [];
+  const verifiedOnly: AfterwardsGroup[] = [];
+  for (const [topId, persons] of byTop) {
+    const list = [...persons.values()];
+    for (const p of list) p.facts.sort(compareFacts);
+    const seen = list.filter((p) => p.facts.some(isGlanceFact));
+    const only = list.filter((p) => !p.facts.some(isGlanceFact));
+    if (seen.length > 0) groups.push(groupOf(topId, seen, isGlanceFact));
+    if (only.length > 0) verifiedOnly.push(groupOf(topId, only, () => true));
+  }
+  return {
+    paperId, paperDate: core.paperDate, skipped: core.skipped,
+    groups: groups.sort(compareGroups), verifiedOnly: verifiedOnly.sort(compareGroups), unfolded: core.unfolded,
+  };
 }
 
 // ── 기관 쪽(역방향) ──────────────────────────────────────────────────────────────────────────
@@ -289,7 +318,8 @@ export type InstitutionAfterwards = {
 const byPaperDateDesc = (a: { paperDate: PaperDate; title: string | null; paperId: string }, b: typeof a): number =>
   cmpStr(startOf(b.paperDate.date), startOf(a.paperDate.date)) || cmpStr(a.title ?? "", b.title ?? "") || cmpStr(a.paperId, b.paperId);
 
-/** 짝 → 기관 페이지 행(target = 이 기관 또는 계열 구성원 id). 한 논문은 한 행. */
+/** 짝 → 기관 페이지 행(target = 이 기관 또는 계열 구성원 id). 한 논문은 한 행. 줄에 설 수 있는 사실만(isGlanceFact — 저자 검증뿐인 사람은 이 기관의
+ *  "오기 전" 저자가 아니다, 머리주석). */
 export function institutionAfterwardsRows(
   items: readonly { paper: AfterwardsPaperInput; core: AfterwardsPairs }[], target: ReadonlySet<string>,
 ): InstitutionAfterwardsRow[] {
@@ -298,7 +328,7 @@ export function institutionAfterwardsRows(
     if (!core.paperDate) continue;
     const byAuthor = new Map<string, { author: AfterwardsAuthor; facts: AfterwardsFact[] }>();
     for (const { author, fact } of core.pairs) {
-      if (!target.has(fact.institutionId)) continue;
+      if (!target.has(fact.institutionId) || !isGlanceFact(fact)) continue;
       const e = byAuthor.get(author.id) ?? { author, facts: [] };
       e.facts.push(fact);
       byAuthor.set(author.id, e);
@@ -446,7 +476,7 @@ export async function loadPapersAfterwards(db: Db, paperIds: readonly string[], 
 /** 한 편(논문 페이지). 서재에 없는 id면 빈 결과(skipped no_reading). */
 export async function loadPaperAfterwards(db: Db, paperId: string, pre?: InstitutionPreload): Promise<PaperAfterwards> {
   return (await loadPapersAfterwards(db, [paperId], pre)).get(paperId)
-    ?? { paperId, paperDate: null, skipped: "no_reading", groups: [], unfolded: [] };
+    ?? { paperId, paperDate: null, skipped: "no_reading", groups: [], verifiedOnly: [], unfolded: [] };
 }
 
 /** 기관 페이지의 "오기 전 논문" — scope family는 산하를 둔 기관이면 계열 구성원 전부, 그 밖(잎·direct)은 이 기관 하나. */
@@ -462,7 +492,7 @@ export async function loadInstitutionAfterwards(
   const target = new Set(familyWide ? family.membersOf(institutionId) : [institutionId]);
   const allAuthors = (await db.select({ id: authors.id }).from(authors)).map((r) => r.id);
   const hits = (await observationsFor(db, allAuthors)).filter((o) => {
-    if (o.validFrom == null) return false;
+    if (o.validFrom == null || !isGlanceSource(o.source)) return false; // 저자 검증뿐인 사실은 행이 아니다(institutionAfterwardsRows와 같은 규칙)
     const id = ctx.aliasMap.get(aliasKey(o.raw));
     return id != null && target.has(id);
   });
@@ -632,32 +662,40 @@ export function arxivVersionHref(f: AfterwardsFact): string | null {
   return `https://arxiv.org/abs/${id}${f.version}`;
 }
 
+/** 펼친 칸에서 저자 검증뿐인 사람의 사실 말(머리주석 — 줄에 서지 않는 까닭을 그 자리에서 밝힌다). */
+export const VERIFIED_ONLY_TEXT = "저자 확인만 · 줄에 세지 않음";
+
 /** 펼친 칸 — 사람마다 사실 줄("2017년 1월 v9 첫 쪽 · University of Amsterdam과 함께")·인쇄 원문·링크. 저자 확인의 원문은 적힌 값이 기관
- *  이름과 다를 때만 싣는다. 뒤 기록이 없으면 null. */
+ *  이름과 다를 때만 싣는다. 줄에 서는 묶음(groups)이 없으면 null — 펼친 칸은 줄을 눌러 여는 칸이다. 저자 검증뿐인 사람(verifiedOnly)은 같은 계열
+ *  묶음의 뒤에, 그 계열이 줄에 없으면 묶음들 뒤에 따로 서고 사실 말이 VERIFIED_ONLY_TEXT다(한 계열은 한 묶음 — 화면이 slug를 열쇠로 쓴다). */
 export function paperLaterPanel(v: PaperAfterwards): LaterPanel | null {
   if (v.groups.length === 0 || !v.paperDate) return null;
   const when = v.paperDate.basis === "v1" ? `${ymText(v.paperDate.date)} v1` : `발행일 ${ymText(v.paperDate.date)}`;
+  const factOf = (g: AfterwardsGroup, f: AfterwardsFact, verifiedOnly: boolean): LaterPanelFact => {
+    const links: LaterLink[] = [];
+    if (f.sourcePaper && !f.ofThisPaper) links.push({ href: `/papers/${f.sourcePaper.id}`, label: `${shortTitle(f.sourcePaper.title)} →`, external: false });
+    const arxiv = arxivVersionHref(f);
+    if (arxiv) links.push({ href: arxiv, label: `arXiv ${f.version} ↗`, external: true });
+    const along = f.alongside.length > 0 ? ` · ${withGwa(f.alongside)} 함께` : "";
+    const name = f.institutionName !== g.name ? ` · ${f.institutionName}` : "";
+    return {
+      text: `${ymText(f.date)} ${verifiedOnly ? VERIFIED_ONLY_TEXT : basisText(f)}${name}${along}`,
+      quote: f.printed ?? (f.raw !== f.institutionName ? f.raw : null),
+      links,
+    };
+  };
+  const personOf = (g: AfterwardsGroup, p: AfterwardsPerson, verifiedOnly: boolean): LaterPanelPerson =>
+    ({ name: p.name, slug: p.slug, facts: p.facts.map((f) => factOf(g, f, verifiedOnly)) });
+  const onlyByTop = new Map(v.verifiedOnly.map((g) => [g.topId, g] as const));
   const groups: LaterPanelGroup[] = v.groups.map((g) => ({
     name: g.name,
     slug: g.slug,
-    persons: g.persons.map((p) => ({
-      name: p.name,
-      slug: p.slug,
-      facts: p.facts.map((f) => {
-        const links: LaterLink[] = [];
-        if (f.sourcePaper && !f.ofThisPaper) links.push({ href: `/papers/${f.sourcePaper.id}`, label: `${shortTitle(f.sourcePaper.title)} →`, external: false });
-        const arxiv = arxivVersionHref(f);
-        if (arxiv) links.push({ href: arxiv, label: `arXiv ${f.version} ↗`, external: true });
-        const along = f.alongside.length > 0 ? ` · ${withGwa(f.alongside)} 함께` : "";
-        const name = f.institutionName !== g.name ? ` · ${f.institutionName}` : "";
-        return {
-          text: `${ymText(f.date)} ${basisText(f)}${name}${along}`,
-          quote: f.printed ?? (f.raw !== f.institutionName ? f.raw : null),
-          links,
-        };
-      }),
-    })),
+    persons: [...g.persons.map((p) => personOf(g, p, false)), ...(onlyByTop.get(g.topId)?.persons ?? []).map((p) => personOf(g, p, true))],
   }));
+  const shownTops = new Set(v.groups.map((g) => g.topId));
+  for (const g of v.verifiedOnly) {
+    if (!shownTops.has(g.topId)) groups.push({ name: g.name, slug: g.slug, persons: g.persons.map((p) => personOf(g, p, true)) });
+  }
   const unfoldedNote = v.unfolded.length > 0 ? `기관 목록에 아직 없는 이름 ${v.unfolded.length}개는 세지 않음 · ${v.unfolded.join(", ")}` : null;
   return { head: `첫 쪽엔 없는 기관 · ${when} 이후의 저자 기록`, groups, unfoldedNote };
 }
