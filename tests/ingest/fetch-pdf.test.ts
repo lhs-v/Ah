@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { fetchArxivPdf } from "@/ingest/fetch-pdf";
+import { fetchArxivPdf, fetchArxivVersionPdf } from "@/ingest/fetch-pdf";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -24,5 +24,35 @@ describe("fetchArxivPdf", () => {
   it("비-200 응답이면 throw한다", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("nope", { status: 404 })));
     await expect(fetchArxivPdf("9999.99999")).rejects.toThrow(/404/);
+  });
+});
+
+describe("fetchArxivVersionPdf — 판 PDF(기관 스펙 §16 v1 첫 쪽) · 던지지 않고 실패 갈래를 돌려준다", () => {
+  const pdf = () => new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]).buffer, { status: 200, headers: { "content-type": "application/pdf" } });
+
+  it("https://arxiv.org/pdf/<id>v<n>.pdf · 같은 UA · arXiv 관문을 먼저 지난다", async () => {
+    const order: string[] = [];
+    const fetchMock = vi.fn(async () => { order.push("fetch"); return pdf(); });
+    const out = await fetchArxivVersionPdf("1412.6980", 1, { fetch: fetchMock as unknown as typeof fetch, gate: async () => { order.push("gate"); } });
+    expect(order).toEqual(["gate", "fetch"]);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://arxiv.org/pdf/1412.6980v1.pdf",
+      expect.objectContaining({ headers: expect.objectContaining({ "user-agent": expect.stringContaining("paper-wiki") }) }),
+    );
+    expect(out.ok && Array.from(out.bytes)).toEqual([0x25, 0x50, 0x44, 0x46]);
+  });
+
+  it("404·410 같은 4xx = 그 판이 없다(transient false) · 408·429·5xx·PDF 아닌 응답·망 오류 = 일시 장애(transient true)", async () => {
+    const gate = async () => {};
+    const status = (s: number, headers: Record<string, string> = {}) =>
+      fetchArxivVersionPdf("1412.6980", 1, { gate, fetch: (async () => new Response("x", { status: s, headers })) as unknown as typeof fetch });
+    expect(await status(404)).toEqual({ ok: false, transient: false, error: "HTTP 404" });
+    expect(await status(410)).toMatchObject({ ok: false, transient: false });
+    expect(await status(429)).toMatchObject({ ok: false, transient: true, error: "HTTP 429" });
+    expect(await status(408)).toMatchObject({ ok: false, transient: true });
+    expect(await status(503)).toMatchObject({ ok: false, transient: true });
+    expect(await status(200, { "content-type": "text/html" })).toMatchObject({ ok: false, transient: true, error: expect.stringContaining("text/html") });
+    const boom = await fetchArxivVersionPdf("1412.6980", 1, { gate, fetch: (async () => { throw new Error("ECONNRESET"); }) as unknown as typeof fetch });
+    expect(boom).toEqual({ ok: false, transient: true, error: "ECONNRESET" });
   });
 });

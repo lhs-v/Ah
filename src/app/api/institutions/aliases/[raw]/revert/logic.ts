@@ -37,6 +37,7 @@ import type { Db } from "@/db/client";
 import { rebuildPaperInstitutions } from "@/institutions/rebuild";
 import { loadAliasForUpdate, readAliasPrevState, ALIAS_NOT_FOUND } from "../../../institution-api";
 import { isUuid } from "@/lib/uuid";
+import { deleteInstitutionRelations } from "@/institutions/relations";
 
 export type RevertAliasResult =
   | { ok: true; raw: string; revisionId: string; restoredId: string | null; links: number; removedInstitution: boolean }
@@ -116,6 +117,7 @@ async function dropIfEmpty(tx: Db, id: string): Promise<boolean> {
   const [{ n: sectionN }] = await tx.select({ n: count() }).from(entitySections)
     .where(and(eq(entitySections.entityKind, "institution"), eq(entitySections.entityId, id)));
   if (Number(aliasN) + Number(linkN) + Number(relN) + Number(sectionN) > 0) return false;
+  await deleteInstitutionRelations(tx, id); // 그 기관이 주어인 관계(상위·흡수) — 목적어 쪽은 FK cascade
   const gone = await tx.delete(institutions).where(eq(institutions.id, id)).returning({ id: institutions.id });
   return gone.length > 0;
 }

@@ -30,7 +30,7 @@
  * 가드 둘 더: 흡수된 기관으로는 재지정 불가(409 — 재구축이 흡수처로 접으므로 별칭만 죽은 행을 가리킨다) ·
  * **흡수된 기관을 상위로 고를 수도 없다**(409 — resolveHierarchy는 mergedInto 체인만 보고 "부모가 흡수됐는지"는
  * 보지 않는다(T4 리뷰 이월). 그런 부모를 허용하면 새 기관의 표시 이름·그래프가 죽은 행을 가리킨다:
- * aliasDisplayName은 parent를 그대로 쓰고 재구축의 접기는 자기 merged_into만 따른다).
+ * 계열 접기(family.ts)는 흡수 사슬을 풀지만, 새 기관의 상위 칸이 죽은 행을 가리키는 것 자체를 막는다).
  *
  * 같은 기관으로의 재지정은 **오류가 아니다** — "llm 판정을 manual로 고정"이 정당한 사용자 의도다
  * (before==after 원장 행이 남고, 되돌리기는 그 행을 그대로 되감는다).
@@ -44,6 +44,7 @@ import { pickInstitutionSlug } from "@/institutions/slug";
 import { resolveHierarchy, type HierarchyNode } from "@/institutions/hierarchy-guards";
 import { aliasPrevState, loadAliasForUpdate, ALIAS_NOT_FOUND } from "../../institution-api";
 import { isUuid } from "@/lib/uuid";
+import { createInstitution } from "@/institutions/relations";
 
 /** institutionId: null = "기관 아님"(사람 판정 — 2026-10-04 인박스 alias 흐름의 3번 행동). */
 export type ReassignBody = { institutionId: string | null } | { newInstitution: { name: string; parentSlug?: string | null } };
@@ -127,9 +128,10 @@ export async function reassignAlias(db: Db, raw: unknown, body: unknown): Promis
       const h = resolveHierarchy(nodes, null, { parentId, mergedIntoId: null });
       if (h.demoted.length > 0) return { ok: false, status: 409, error: DEPTH_EXCEEDED_ERROR };
       const slug = pickInstitutionSlug(name, taken);
-      const [ins] = await tx.insert(institutions)
-        .values({ slug, name, parentId: h.parentId, mergedIntoId: h.mergedIntoId })
-        .returning({ id: institutions.id });
+      // 상위·흡수처는 관계 표(entity_relations)에 사용자 관계로 남기고 parent_id·merged_into_id 캐시는 그 모듈이 채운다(기관 스펙 §16).
+      const ins = await createInstitution(tx, {
+        slug, name, parentId: h.parentId, mergedIntoId: h.mergedIntoId, source: "user", evidence: { raw, reason: "사용자 재지정" },
+      });
       target = { id: ins.id, slug };
     }
 

@@ -1,10 +1,11 @@
-// 기관 상세 표 3종 ⑥⑦⑧(기관 스펙 §8) — 연도별 서재 논문 · 서재 저자 · 유입/유출.
-// 셋을 한 파일에 두는 이유: 같은 13px 표 문법을 공유하고(열 패딩·구분선·muted 색) 전부 순수 렌더라
+// 기관 상세 표 3종 ⑥⑦⑧(기관 스펙 §8) — 연도별 서재 논문 · 서재 저자 · 유입/유출 + 산하를 둔 기관의 산하 기관 표(§15.6).
+// 한 파일에 두는 이유: 같은 13px 표 문법을 공유하고(열 패딩·구분선·muted 색) 전부 순수 렌더라
 // 한 렌더 테스트가 함께 닫는다. 링크는 withFrom(backPath)로 복귀 좌표를 싣는다("/institutions"는
 // nav-back 허용 목록에 있다 — audit A24).
+// 논문 목록 범위(계열 전체 | 직접 — ?scope=direct)는 URL 한 칸이다(렌즈 탭·열 머리 정렬과 같은 링크 전환 — 클라 상태 없음).
 
 import Link from "next/link";
-import type { InstitutionAuthorRow, InstitutionMoveRow, InstitutionPaperRow } from "@/classify/lens-queries";
+import type { InstitutionAuthorRow, InstitutionFamilyDetail, InstitutionMoveRow, InstitutionPaperRow } from "@/classify/lens-queries";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { withFrom } from "@/app/nav-back";
 import { authorPositionLabel } from "@/app/authors/author-labels";
@@ -17,12 +18,85 @@ const TH: React.CSSProperties = { padding: "4px 8px" };
 const TABLE: React.CSSProperties = { width: "100%", borderCollapse: "collapse", fontSize: FS[0] };
 const HEAD_ROW: React.CSSProperties = { color: "var(--muted)", textAlign: "left", borderBottom: "1px solid var(--border)" };
 
-/** ⑥ 연도별 서재 논문 — 이 기관 소속으로 참여한 저자를 순번 라벨과 함께 칩으로. */
-export function InstitutionPapers(props: { papers: InstitutionPaperRow[]; backPath: string }) {
-  const { papers, backPath } = props;
+/** 논문 목록 범위 — 산하를 둔 기관 페이지만 고른다. 기본 = 계열 전체(헤더의 첫 수와 같은 묶음), ?scope=direct = 이 기관 자신의 링크. */
+export type InstitutionPaperScope = "family" | "direct";
+
+/** ?scope= 값 → 범위. "direct"만 직접이고 나머지(없음·오타)는 기본 계열 전체. */
+export function parsePaperScope(raw: string | string[] | undefined): InstitutionPaperScope {
+  return (Array.isArray(raw) ? raw[0] : raw) === "direct" ? "direct" : "family";
+}
+
+/** 범위 전환 링크 — 기본(계열 전체)은 맨 주소, 직접은 ?scope=direct. from(복귀 좌표)을 싣고 목록 자리(#papers)로 돌아온다. */
+export function paperScopeHref(slug: string, scope: InstitutionPaperScope, from?: string | null): string {
+  const base = `${ENTITY_PAGE_HREF.institution(slug)}${scope === "direct" ? "?scope=direct" : ""}#papers`;
+  return from ? withFrom(base, from) : base;
+}
+
+export type PaperScopeSwitch = {
+  value: InstitutionPaperScope;
+  familyHref: string; directHref: string;
+  familyCount: number; directCount: number;
+};
+
+/** 범위 전환 줄 — 렌즈 탭과 같은 링크 칩(현재 = aria-current·굵게·테두리 배경). 수를 칩에 함께 적는다(호버 없이 두 묶음의 크기가 보인다). */
+function ScopeSwitch({ scope }: { scope: PaperScopeSwitch }) {
+  const chip = (on: boolean): React.CSSProperties => ({
+    fontSize: FS[0], padding: "3px 10px", borderRadius: 6, textDecoration: "none", whiteSpace: "nowrap",
+    color: on ? "var(--text)" : "var(--muted)", background: on ? "var(--border)" : "transparent", fontWeight: on ? 600 : 400,
+  });
+  return (
+    <nav aria-label="논문 범위" style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap", margin: "0 0 8px" }}>
+      <Link href={scope.familyHref} aria-current={scope.value === "family" ? "page" : undefined} style={chip(scope.value === "family")}>
+        계열 전체 {scope.familyCount}편
+      </Link>
+      <Link href={scope.directHref} aria-current={scope.value === "direct" ? "page" : undefined} style={chip(scope.value === "direct")}>
+        직접 {scope.directCount}편
+      </Link>
+    </nav>
+  );
+}
+
+/** ①′ 산하 기관 — 산하를 둔 계열 맨 위 페이지만(family.ts). 편수는 각 기관 자신의 링크(직접)라 합이 계열 전체보다 클 수 있다 —
+ *  두 산하에 걸린 논문을 계열 전체는 한 번 센다(그 사실을 표 아래 한 줄로 말한다 — 호버가 아니라 글로). */
+export function InstitutionChildren(props: { family: InstitutionFamilyDetail; directCount: number; backPath: string }) {
+  const { family, directCount, backPath } = props;
+  if (family.children.length === 0) return null;
   return (
     <section style={{ marginTop: 20 }}>
+      <h2 style={H2}>산하 기관 {family.children.length}곳</h2>
+      <table style={TABLE}>
+        <thead>
+          <tr style={HEAD_ROW}>
+            <th style={TH}>기관</th>
+            <th style={{ ...TH, textAlign: "right" }}>편수</th>
+          </tr>
+        </thead>
+        <tbody>
+          {family.children.map((c) => (
+            <tr key={c.slug} style={{ borderBottom: "1px solid var(--border)" }}>
+              <td style={TD}>
+                <Link href={withFrom(ENTITY_PAGE_HREF.institution(c.slug), backPath)} style={{ color: "var(--text)" }}>{c.name}</Link>
+              </td>
+              <td style={{ ...TD, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{c.papers}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p style={{ fontSize: FS[0], color: "var(--muted)", margin: "6px 0 0" }}>
+        계열 전체 {family.paperCount}편 = 이 기관 직접 {directCount}편과 산하 기관 논문을 합친 수 — 두 곳에 함께 걸린 논문은 한 번 셉니다.
+      </p>
+    </section>
+  );
+}
+
+/** ⑥ 연도별 서재 논문 — 이 기관 소속으로 참여한 저자를 순번 라벨과 함께 칩으로. scope가 있으면(산하를 둔 기관) 머리 아래 범위 전환 —
+ *  papers는 고른 범위의 목록이다(계열 전체면 구성원 어디에 소속이든 칩이 선다). */
+export function InstitutionPapers(props: { papers: InstitutionPaperRow[]; backPath: string; scope?: PaperScopeSwitch }) {
+  const { papers, backPath, scope } = props;
+  return (
+    <section id="papers" style={{ marginTop: 20 }}>
       <h2 style={H2}>연도별 서재 논문 {papers.length}편</h2>
+      {scope && <ScopeSwitch scope={scope} />}
       {papers.length === 0 ? (
         <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>아직 이 기관의 서재 논문이 없습니다.</p>
       ) : (
@@ -53,12 +127,13 @@ export function InstitutionPapers(props: { papers: InstitutionPaperRow[]; backPa
   );
 }
 
-/** ⑦ 서재 저자 — 이 기관 소속으로 쓴 편수 내림. "→ 현재 X"는 현재 소속이 이 기관이 **아닐 때만**(축이 다른 층). */
-export function InstitutionAuthors(props: { rows: InstitutionAuthorRow[]; backPath: string }) {
-  const { rows, backPath } = props;
+/** ⑦ 서재 저자 — 이 기관 소속으로 쓴 편수 내림. "→ 현재 X"는 현재 소속이 이 기관이 **아닐 때만**(축이 다른 층).
+ *  note: 산하를 둔 기관 페이지에서 이 표가 이 기관 자신의 소속만 센다는 것을 머리에 적는다("직접 소속" — 논문 목록의 계열 전체와 갈리는 수). */
+export function InstitutionAuthors(props: { rows: InstitutionAuthorRow[]; backPath: string; note?: string }) {
+  const { rows, backPath, note } = props;
   return (
     <section style={{ marginTop: 20 }}>
-      <h2 style={H2}>서재 저자 {rows.length}명</h2>
+      <h2 style={H2}>서재 저자 {rows.length}명{note ? ` · ${note}` : ""}</h2>
       {rows.length === 0 ? (
         <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>이 기관 소속으로 기록된 서재 저자가 없습니다.</p>
       ) : (
@@ -141,8 +216,8 @@ function MoveTable(props: { title: string; rows: InstitutionMoveRow[]; emptyText
   );
 }
 
-/** ⑧ 유입·유출 — 원천은 T3 institutionMovements 하나(그래프와 같은 재료). 표가 두 개인 이유: 방향이
- *  섞이면 "누가 왔나/갔나"를 읽는 데 매번 화살표를 해석해야 한다(저자 서재 밖 표 2개와 같은 판단). */
+/** ⑧ 유입·유출 — 원천은 이동 한 규칙(movement.ts flowsOf — 그래프와 같은 재료. 산하를 둔 기관은 계열 단위라 같은 계열 안의 이동이 없다).
+ *  표가 두 개인 이유: 방향이 섞이면 "누가 왔나/갔나"를 읽는 데 매번 화살표를 해석해야 한다(저자 서재 밖 표 2개와 같은 판단). */
 export function InstitutionMoves(props: { movesIn: InstitutionMoveRow[]; movesOut: InstitutionMoveRow[]; backPath: string }) {
   const { movesIn, movesOut, backPath } = props;
   return (

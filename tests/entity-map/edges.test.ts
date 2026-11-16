@@ -100,6 +100,22 @@ describe("coauthorEdges · moveEdges", () => {
     expect(edges[0].evidence).toEqual([{ paper: "P1" }, { paper: "P2" }]);
   });
 
+  // 11-16 행위 변경: count = 쌍마다 서로 다른 저자(movement.ts moversByPair) — 전엔 이동 건수라 사람 보기 OpenAI → Anthropic "8명"이 7명이었다.
+  it("이동 count는 사람 수 — 같은 저자가 같은 쌍을 두 번 옮겨도 1(weight도 같다) · 근거는 두 번의 논문 모두", () => {
+    const edges = moveEdges([
+      { fromId: "o", toId: "a", authorSlug: "kim", authorName: "Kim", papers: ["p1"] },
+      { fromId: "a", toId: "o", authorSlug: "kim", authorName: "Kim", papers: ["p2"] },
+      { fromId: "o", toId: "a", authorSlug: "kim", authorName: "Kim", papers: ["p3"] },
+      { fromId: "o", toId: "a", authorSlug: "lee", authorName: "Lee", papers: [null] },
+    ]);
+    expect(edges.map((e) => [e.source, e.target, e.count, e.weight])).toEqual([["a", "o", 1, 1], ["o", "a", 2, 2]]);
+    expect(edges[1].evidence).toEqual([
+      { paper: "p1", authorSlug: "kim", authorName: "Kim" },
+      { paper: "p3", authorSlug: "kim", authorName: "Kim" },
+      { paper: null, authorSlug: "lee", authorName: "Lee" },
+    ]);
+  });
+
   it("이동은 (from,to)로 묶고 전부 shown·norm 1 · 같은 곳 이동은 버린다", () => {
     const edges = moveEdges([
       { fromId: "i2", toId: "i1", authorSlug: "kim", authorName: "Kim", papers: ["p9", "p1"] },

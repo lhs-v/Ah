@@ -16,8 +16,9 @@ const ARXIV_QUERY = "https://export.arxiv.org/api/query?id_list=";
 const TIMEOUT_MS = 15_000;
 
 /** arXiv 권고(API 이용 약관): 호출 간 3초 이상. S2의 s2Gate와 같은 문법 — 프로세스 전역 단일 관문이라
- *  업로드 파이프라인과 수확 잡이 겹쳐도 합산 간격이 지켜진다. 테스트는 deps.gate로 우회한다. */
-const arxivGate = makeRateGate(3000);
+ *  업로드 파이프라인과 수확 잡이 겹쳐도 합산 간격이 지켜진다. 테스트는 deps.gate로 우회한다.
+ *  소속 읽기 잡의 v1 첫 쪽 받기(fetch-pdf.ts fetchArxivVersionPdf — 기관 스펙 §16)도 이 관문 하나를 같이 탄다(둘째 관문을 두지 않는다). */
+export const arxivGate = makeRateGate(3000);
 
 /** Atom <entry> 한 건에서 뽑은 원시 6칸(표시·저장은 toArxivMeta가 PaperMeta로 옮긴다). */
 export type ArxivEntry = {

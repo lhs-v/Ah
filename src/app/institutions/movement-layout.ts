@@ -8,6 +8,8 @@
  */
 import { nodeRadius } from "@/graph/force-config";
 import { cmpStr } from "@/lib/cmp";
+import type { InstitutionFamily } from "@/institutions/family";
+import { moversByPair } from "@/institutions/movement";
 
 /* 동률 가르기 — `cmpStr`(@/lib/cmp — UTF-16 코드유닛 비교, 로케일 비교 아님). src/institutions/*와
  *  같은 판단이다: 이 블록의 노드 순서·간선 순서가 곧 좌표라(고정 반복 배치), 로케일에 기대면
@@ -15,29 +17,30 @@ import { cmpStr } from "@/lib/cmp";
 
 export const MOVEMENT_MAX_NODES = 50;
 
-export type MovementNodeInput = { id: string; slug: string; name: string; papers: number; parentId: string | null };
-export type MovementMoveInput = { fromId: string; toId: string; authorName: string };
+export type MovementNodeInput = { id: string; slug: string; name: string; papers: number };
+export type MovementMoveInput = { fromId: string; toId: string; authorId: string; authorName: string };
+/** authors = 그 간선으로 옮긴 **서로 다른 저자**의 이름(툴팁 재료 · 굵기 = 사람 수 — movement.ts moversByPair) */
 export type MovementEdge = { from: string; to: string; authors: string[] };
 export type MovementGraph = { nodes: MovementNodeInput[]; edges: MovementEdge[] };
 export type PlacedNode = MovementNodeInput & { x: number; y: number; r: number };
 export type MovementLayout = { width: number; height: number; nodes: PlacedNode[]; edges: MovementEdge[] };
 
-/** 자식 편수를 상위로 합치고 자식을 지운다("상위로 접기" 토글의 노드 쪽 — 간선 쪽은 T3 collapseToParent).
- *  상위가 목록에 없으면(상한에 잘림) 자기 자신이 접기 대상이다 — 노드가 증발하지 않는다. */
-export function collapseMovementNodes(nodes: readonly MovementNodeInput[]): MovementNodeInput[] {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const targetOf = (n: MovementNodeInput) => (n.parentId != null && byId.has(n.parentId) ? n.parentId : n.id);
-  const sum = new Map<string, number>();
-  for (const n of nodes) {
-    const tid = targetOf(n);
-    sum.set(tid, (sum.get(tid) ?? 0) + n.papers);
-  }
-  return [...sum.entries()]
-    .map(([id, papers]) => ({ ...byId.get(id)!, papers }))
+/**
+ * "상위로 접기" 토글의 노드 쪽 — 계열 맨 위(family.ts topOf)만 남기고 편수를 **계열 distinct 편수**(familyPapers — 기관 목록의 첫 수,
+ * family.ts familyPaperSets)로 바꾼다. 전엔 자식 편수를 더해 두 자식에 걸린 논문을 두 번 셌다(11-16 실DB: Google 59 — distinct 50).
+ * 간선 쪽은 같은 칸 열의 접기(movement.ts foldColumns). 맨 위가 목록에 없으면 자기 자신으로 남는다 — 노드가 증발하지 않는다.
+ */
+export function collapseMovementNodes(
+  nodes: readonly MovementNodeInput[], family: Pick<InstitutionFamily, "topOf">, familyPapers: ReadonlyMap<string, number>,
+): MovementNodeInput[] {
+  const ids = new Set(nodes.map((n) => n.id));
+  return nodes
+    .filter((n) => { const top = family.topOf(n.id); return top === n.id || !ids.has(top); })
+    .map((n) => ({ ...n, papers: familyPapers.get(n.id) ?? n.papers }))
     .sort((a, b) => b.papers - a.papers || cmpStr(a.name, b.name));
 }
 
-/** 노드 상한 적용 + 간선 집계(같은 (from,to)의 저자 이름을 모아 툴팁 재료로). 전부 결정론 정렬. */
+/** 노드 상한 적용 + 간선 집계(같은 (from,to)의 서로 다른 저자 — 이름은 툴팁 재료). 전부 결정론 정렬. */
 export function buildMovementGraph(
   nodes: readonly MovementNodeInput[],
   moves: readonly MovementMoveInput[],
@@ -47,20 +50,11 @@ export function buildMovementGraph(
     .sort((a, b) => b.papers - a.papers || cmpStr(a.name, b.name))
     .slice(0, opts.maxNodes ?? MOVEMENT_MAX_NODES);
   const ids = new Set(kept.map((n) => n.id));
-  const agg = new Map<string, Set<string>>();
-  for (const m of moves) {
-    if (m.fromId === m.toId || !ids.has(m.fromId) || !ids.has(m.toId)) continue;
-    const key = `${m.fromId} ${m.toId}`;
-    const s = agg.get(key) ?? new Set<string>();
-    s.add(m.authorName);
-    agg.set(key, s);
-  }
-  const edges = [...agg.entries()]
-    .map(([key, s]) => {
-      const [from, to] = key.split(" ");
-      return { from, to, authors: [...s].sort(cmpStr) };
-    })
-    .sort((a, b) => cmpStr(a.from, b.from) || cmpStr(a.to, b.to));
+  const edges = moversByPair(moves.filter((m) => ids.has(m.fromId) && ids.has(m.toId)), (m) => m.authorId)
+    .map((g) => {
+      const nameOf = new Map(g.moves.map((m) => [m.authorId, m.authorName] as const));
+      return { from: g.fromId, to: g.toId, authors: g.authors.map((id) => nameOf.get(id)!).sort(cmpStr) };
+    });
   return { nodes: kept, edges };
 }
 

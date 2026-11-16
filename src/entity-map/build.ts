@@ -8,8 +8,11 @@
  * 노드 통계 중 selfCites·inLoad·outLoad만 인용 엣지 계산 뒤에 채운다(값의 원천이 citationEdges다).
  *
  * 규칙:
- * - 접기는 문턱보다 먼저다. 상위(parentId)가 entities에 있으면 상위로 치환하고, 없으면 자기 자신이다. 깊이 ≤ 2라 한 단계면 된다.
- *   이동은 같은 규칙으로 from·to를 치환한다. 둘이 같아지면 이동이 아니다(movement.ts collapseToParent와 같은 뜻).
+ * - 접기는 문턱보다 먼저다. parentId(= 계열 맨 위 — load가 family.ts topOf로 채운다, 접는 규칙은 family.ts 한 벌)가 entities에 있으면
+ *   그리로 치환하고, 없으면 자기 자신이다. 맨 위라 한 단계면 된다. 편수는 접은 뒤 중복 제거한 논문 수(계열 distinct — 두 자식에 걸린
+ *   논문 1편)이고, 산하를 접어 받은 노드는 자기 링크 수(directPapers)를 함께 싣는다(카드 "계열 전체 N편 · 직접 M편").
+ *   이동은 같은 규칙으로 from·to를 치환한다. 둘이 같아지면 이동이 아니다(movement.ts fold "family"와 같은 이동). 선의 사람 수는
+ *   moveEdges가 쌍마다 서로 다른 저자로 센다.
  * - 분모 allCount는 문턱과 무관하다. 기관 렌즈에서는 접은 뒤 중복 제거한 그 논문의 기관 수이고,
  *   저자 렌즈에서는 authorCountOf.get(paperId) ?? 멤버십 저자 수다.
  *   그래서 인용 분수 계수·공저 1/(k−1)·fractional(Σ 1/allCount)이 같은 k를 쓴다.
@@ -73,21 +76,25 @@ export function buildEntityMap(input: BuildInput): EntityMap {
   const paperById = new Map(input.papers.map((p) => [p.id, p] as const));
   const entityById = new Map(input.entities.map((e) => [e.id, e] as const));
 
-  // ① 접기 — 상위가 목록에 있으면 상위로, 없으면 자기 자신(흡수 기관은 load가 이미 뺐다)
+  // ① 접기 — 계열 맨 위(parentId)가 목록에 있으면 그리로, 없으면 자기 자신(흡수 기관은 load가 이미 뺐다)
   const top = (id: string): string => {
     if (!input.collapseParents) return id;
     const parent = entityById.get(id)?.parentId;
     return parent != null && entityById.has(parent) ? parent : id;
   };
+  // 산하를 접어 받는 노드(접기 켜짐) — 카드가 계열 전체와 자기 링크를 함께 보인다
+  const foldedInto = new Set(input.entities.map((e) => top(e.id)).filter((t, i) => t !== input.entities[i].id));
 
-  // ② 엔티티별 논문 집합(중복 제거)과 그 역(논문별 엔티티)
+  // ② 엔티티별 논문 집합(중복 제거 — 접은 뒤라 계열 distinct)과 그 역(논문별 엔티티) · 접기 전 자기 링크(directOf)
   const papersOf = new Map<string, Set<string>>();
   const entitiesOf = new Map<string, Set<string>>();
+  const directOf = new Map<string, Set<string>>();
   for (const m of input.memberships) {
     if (!paperById.has(m.paperId) || !entityById.has(m.entityId)) continue;
     const e = top(m.entityId);
     addTo(papersOf, e, m.paperId);
     addTo(entitiesOf, m.paperId, e);
+    addTo(directOf, m.entityId, m.paperId);
   }
 
   // ③ 문턱 · ④ 그 외 — 편수 desc → slug asc → id asc
@@ -136,7 +143,7 @@ export function buildEntityMap(input: BuildInput): EntityMap {
     const { share: anchorShare, dominant } = anchorShareBy(paperIds, anchorIds, (p) => paperById.get(p)!.anchorId);
     return {
       id, kind: lens, slug: e.slug, name: e.name,
-      papers: paperIds.length, fractional, paperIds, years,
+      papers: paperIds.length, ...(foldedInto.has(id) ? { directPapers: directOf.get(id)?.size ?? 0 } : {}), fractional, paperIds, years,
       medianYear: median(years),
       span: years.length === 0 ? null : ([years[0], years[years.length - 1]] as [number, number]),
       anchorShare, dominant,

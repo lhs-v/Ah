@@ -31,12 +31,17 @@ export async function seedLibraryInstitution(
   return { id, slug, paperIds: paperIds.sort() };
 }
 
-/** pending 표기 1건(원장 행) — 승격 버킷 재료. T3 seedAlias는 verify_attempts를 받지 않아 직접 INSERT(decided_at null). */
+let occurrenceSeq = 0;
+
+/** pending 표기 1건(원장 행) — 승격 버킷 재료. T3 seedAlias는 verify_attempts를 받지 않아 직접 INSERT(decided_at null).
+ *  승격 선별은 **지금 어딘가에 나오는 표기**만 집는다(occurrences.ts — 기관 스펙 §15.6) — 그래서 기본으로 현재 소속이 그 표기인 저자
+ *  한 명을 함께 심는다(논문·링크는 건드리지 않는다). 등장 수를 단언하는 테스트는 occurs: false로 끄고 등장을 직접 심는다. */
 export async function seedPendingRaw(
   db: TestDb, raw: string,
-  opts: { layer?: InstitutionAliasLayer; attempts?: number; over?: Partial<typeof institutionAliases.$inferInsert> } = {},
+  opts: { layer?: InstitutionAliasLayer; attempts?: number; occurs?: boolean; over?: Partial<typeof institutionAliases.$inferInsert> } = {},
 ): Promise<void> {
   await db.insert(institutionAliases).values({ raw, institutionId: null, source: "pending", layer: opts.layer ?? "author_affiliation", verifyAttempts: opts.attempts ?? 0, ...opts.over });
+  if (opts.occurs !== false) await seedAuthorRow(db, `occurs-${occurrenceSeq++}`, { currentAffiliation: raw });
 }
 
 /** 논문 1편 + 저자 1명 + paper_authors.affiliation = raw(+ papers.org) — 재구축이 읽는 원천 층(T3 seedPaper·seedAuthorRow·linkAuthor 조합). */

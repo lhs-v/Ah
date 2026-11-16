@@ -3,8 +3,8 @@
  * 왜 한 곳인가: 같은 사실(이 논문의 기관)을 화면마다 다른 칸에서 읽으면 갈라진다. 지도는 CWC 큐레이션(papers.organizations →
  * papers.org)을, 서재·팔레트·논문 머리는 "papers.org → 1저자 소속"을 따로 읽어, 첫 쪽 소속으로 다시 만든 기관 링크와 다른 기관을
  * 보였다(사용자 11-15 "그래프는 아직 예전 기관 — 벌써 파편화"). 원천은 paper_institutions 하나다(재구축 — 첫 쪽 저자 소속 →
- * 첫 쪽 바이라인 → papers.org, rebuild.ts). 한 줄은 짧아야 해서 aliasDisplayName과 같은 접기(상위가 있으면 상위 이름 —
- * Google DeepMind → Google · Qwen Team → Alibaba)를 쓰고, 실제 표기는 논문 페이지 기관 칩이 보인다.
+ * 첫 쪽 바이라인 → papers.org, rebuild.ts). 한 줄은 짧아야 해서 계열 맨 위 이름으로 접고(family.ts nameOf — 계열 한 규칙:
+ * Google DeepMind → Google · Qwen Team → Alibaba), 실제 표기는 논문 페이지 기관 칩이 보인다.
  *   - 순서: 링크 근거(저자 소속 → 첫 쪽 바이라인 → 논문 단위 기관) → 그 기관 소속 저자 수 내림 → 기관 이름(코드유닛 — cmpStr).
  *     접은 이름이 겹치면 첫 자리만 남는다.
  *   - 링크가 하나도 없는 논문은 papers.org를 같은 접기로 보인다(원장에 없으면 원문 trim) — 원장에 아직 없는 기관 값도 지금처럼 보인다.
@@ -16,7 +16,8 @@ import { inArray } from "drizzle-orm";
 import { paperInstitutions, papers, type PaperInstitutionVia } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { cmpStr } from "@/lib/cmp";
-import { aliasDisplayName, aliasKey, loadAliasMap, loadInstitutionsById, type InstitutionRow } from "./rebuild";
+import { aliasKey, loadAliasMap, loadInstitutionsById, type InstitutionRow } from "./rebuild";
+import { institutionFamily } from "./family";
 
 /** paper_institutions 한 행(재구축 파생 — 흡수처로 접힌 뒤의 기관 id). */
 export type PaperInstitutionLink = { paperId: string; institutionId: string; via: PaperInstitutionVia; authorCount: number };
@@ -29,7 +30,8 @@ export type PaperOrgs = {
   actual: string[];
 };
 
-const VIA_RANK: Record<PaperInstitutionVia, number> = { author_affiliation: 0, paper_byline: 1, paper_org: 2 };
+/** 링크 근거의 앞뒤 — 저자 소속 → 첫 쪽 바이라인 → 논문 단위 기관. 기관 페이지 "계열 전체" 목록이 한 논문의 여러 링크 중 앞선 근거를 고를 때도 쓴다. */
+export const VIA_RANK: Record<PaperInstitutionVia, number> = { author_affiliation: 0, paper_byline: 1, paper_org: 2 };
 
 const pushOnce = (list: string[], name: string): void => {
   if (name !== "" && !list.includes(name)) list.push(name);
@@ -42,8 +44,8 @@ export function paperOrgsOf(
   ctx: { insts: Map<string, InstitutionRow>; aliasMap: Map<string, string> },
 ): Map<string, PaperOrgs> {
   const { insts, aliasMap } = ctx;
-  // 링크는 이미 기관 id라 원장을 거치지 않는다 — 접기는 aliasDisplayName 한 벌을 쓰려고 id를 자기 자신으로 잇는 맵을 넘긴다.
-  const selfIds = new Map([...insts.keys()].map((id) => [id, id] as const));
+  // 링크는 이미 기관 id라 원장을 거치지 않는다 — 접기는 계열 한 규칙(family.ts nameOf). papers.org 폴백도 원장 → 같은 접기다.
+  const family = institutionFamily(insts);
   const linksByPaper = new Map<string, { link: PaperInstitutionLink; inst: InstitutionRow }[]>();
   for (const link of links) {
     const inst = insts.get(link.institutionId);
@@ -64,12 +66,12 @@ export function paperOrgsOf(
         || cmpStr(a.inst.name, b.inst.name)
         || cmpStr(a.inst.id, b.inst.id));
       for (const { inst } of own) {
-        pushOnce(names, aliasDisplayName(selfIds, insts, inst.id));
+        pushOnce(names, family.nameOf(inst.id) ?? inst.name);
         pushOnce(actual, inst.name);
       }
     } else if (p.org != null && aliasKey(p.org) !== "") {
       const instId = aliasMap.get(aliasKey(p.org));
-      pushOnce(names, aliasDisplayName(aliasMap, insts, p.org));
+      pushOnce(names, (instId ? family.nameOf(instId) : null) ?? aliasKey(p.org));
       pushOnce(actual, (instId ? insts.get(instId)?.name : undefined) ?? aliasKey(p.org));
     }
     out.set(p.id, { names, actual });

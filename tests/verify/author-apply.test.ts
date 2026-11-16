@@ -7,6 +7,7 @@ import { selectAuthorTargets, type AuthorTarget } from "@/verify/author/select";
 import type { AuthorVerdict } from "@/verify/author/parse";
 import { applyAuthorVerdict, noteAuthorAttempt, surnameMatches } from "@/verify/author/apply";
 import { AUTHOR_PROFILE_VERSION } from "@/verify/author/prompt";
+import { dateOf, loadAuthorObservations, observeAuthorAffiliation, revertAuthorAffiliation } from "@/institutions/relations";
 import { seedAuthor, snapshotHitting, snapshotOf } from "./author-fixture";
 
 let db: TestDb;
@@ -284,6 +285,48 @@ describe("links HTTP 실측(§11 (9))", () => {
     const r2 = await applyAuthorVerdict(db, await targetOf("dead"), initial(), { httpCheck: async () => false, s2AuthorExists: exists });
     expect(r2).toMatchObject({ outcome: "profiled", links: 0, droppedLinks: 1 });
     expect((await row(b.id)).links).toBeNull(); // [] 저장 금지
+  });
+});
+
+describe("현 소속 = 날짜 있는 관찰(기관 스펙 §16 — relations.ts)", () => {
+  it("confirmed: author_verify 관찰 하나(valid_from = 검증한 날 · 근거 = 그 원장 행 id·사유·생존 링크)가 서고 캐시가 그 값 · 원장 after가 같은 값", async () => {
+    const a = await seedAuthor(db, "obs", { over: { profileSnapshot: snapshotHitting("obs", 3) } });
+    await applyAuthorVerdict(db, await targetOf("obs"), initial({ currentAffiliation: "Uni X" }), { httpCheck: httpOk, s2AuthorExists: exists });
+    const x = await row(a.id);
+    const [obs] = await loadAuthorObservations(db, [a.id]);
+    const [L] = await ledger(a.id);
+    expect(obs).toMatchObject({
+      raw: "Uni X", source: "author_verify", validFrom: dateOf(x.identityCheckedAt!), paperId: null,
+      evidence: { revisionId: L.id, mode: "initial", reason: "겹침 3/3", links: [{ kind: "homepage", url: "https://alive.org" }] },
+    });
+    expect(x.currentAffiliation).toBe("Uni X");
+    expect(L.after).toMatchObject({ currentAffiliation: "Uni X" });
+
+    // 소속 없는 판정은 관찰을 세우지 않는다(캐시도 그대로)
+    const b = await seedAuthor(db, "none", { over: { profileSnapshot: snapshotHitting("none", 3) } });
+    await applyAuthorVerdict(db, await targetOf("none"), initial({ currentAffiliation: null }), { httpCheck: httpOk, s2AuthorExists: exists });
+    expect(await loadAuthorObservations(db, [b.id])).toEqual([]);
+    expect((await row(b.id)).currentAffiliation).toBeNull();
+  });
+
+  it("refresh: 새 소속은 관찰로 쌓이고(옛 관찰은 그대로 — 기간이 남는다) 캐시는 최신 · 사람이 그 profile_set 행을 되돌리면 관찰이 철회되고 이전 값이 user 관찰로 선다", async () => {
+    const a = await seedAuthor(db, "mover", { over: {
+      identityCheckedAt: t("2026-09-01T00:00:00Z"), identityVerdict: "confirmed", profileRefreshRequestedAt: t("2026-09-05T00:00:00Z"),
+      profileSnapshot: snapshotOf(),
+    } });
+    await observeAuthorAffiliation(db, { authorId: a.id, raw: "Uni A", validFrom: "2026-09-01", source: "author_verify", evidence: { revisionId: "old" } });
+    await applyAuthorVerdict(db, await targetOf("mover"), refresh({ currentAffiliation: "Uni B" }), { httpCheck: httpOk, s2AuthorExists: exists });
+    expect((await row(a.id)).currentAffiliation).toBe("Uni B");
+    const obs = await loadAuthorObservations(db, [a.id]);
+    expect(obs.map((o) => [o.raw, o.source])).toEqual([["Uni A", "author_verify"], ["Uni B", "author_verify"]]);
+    const [L] = await ledger(a.id);
+    expect(L).toMatchObject({ action: "profile_set", after: { currentAffiliation: "Uni B" }, before: { currentAffiliation: "Uni A" } });
+    expect(obs[1].evidence).toMatchObject({ revisionId: L.id, mode: "refresh" });
+
+    // identity-revert API가 부를 자리(revertAuthorAffiliation) — 그 행이 세운 관찰을 철회하고 before 값으로
+    const r = await revertAuthorAffiliation(db, { authorId: a.id, revisionId: L.id, restored: L.before!.currentAffiliation, at: t("2026-11-16T00:00:00Z") });
+    expect(r).toEqual({ currentAffiliation: "Uni A", retracted: 1, observed: true });
+    expect((await loadAuthorObservations(db, [a.id])).map((o) => [o.raw, o.source])).toEqual([["Uni A", "author_verify"], ["Uni A", "user"]]);
   });
 });
 

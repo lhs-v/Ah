@@ -44,11 +44,13 @@ describe("InstitutionPreload — 넘겨도 결과가 같다", () => {
     const db = await createTestDb();
     const ids = await seed(db);
     const ctx = await loadInstitutionContext(db);
-    const bare = await institutionMovements(db);
-    expect(bare.length).toBeGreaterThan(0);
-    expect(await institutionMovements(db, ctx)).toEqual(bare);
-    expect(await institutionMovements(db, { insts: ctx.insts })).toEqual(bare);
-    expect(await institutionMovements(db, { aliasMap: ctx.aliasMap })).toEqual(bare);
+    for (const opts of [{ fold: "none", tail: true }, { fold: "family", tail: false }] as const) {
+      const bare = await institutionMovements(db, opts);
+      expect(bare.length).toBeGreaterThan(0);
+      expect(await institutionMovements(db, opts, ctx)).toEqual(bare);
+      expect(await institutionMovements(db, opts, { insts: ctx.insts })).toEqual(bare);
+      expect(await institutionMovements(db, opts, { aliasMap: ctx.aliasMap })).toEqual(bare);
+    }
     expect(await resolveInstitutionId(db, ids.old, ctx.insts)).toBe(await resolveInstitutionId(db, ids.old));
     const view = await loadPaperAnchors(db);
     for (const id of Object.values(ids)) {

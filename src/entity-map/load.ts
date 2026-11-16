@@ -14,9 +14,12 @@
  * 규칙:
  * - 논문 연도는 publicationDate 앞 4자리 정수이고, 없거나 숫자가 아니면 null이다.
  * - 논문 slug는 id다. papers에 slug 컬럼이 없고, 링크는 /papers/[id]다.
- * - 흡수 기관(merged_into_id not null)은 엔티티가 아니다. parentId는 resolveMerged로 흡수처까지 따라간다.
+ * - 흡수 기관(merged_into_id not null)은 엔티티가 아니다. parentId는 계열 맨 위(family.ts topOf — 흡수처 해소 뒤 상위, 계열 한 규칙)이고
+ *   자기 자신이 맨 위면 null이다. build의 "접기"는 이 칸을 따를 뿐이다(접는 규칙은 family.ts 하나).
  * - 저자 렌즈 hullGroup은 current_affiliation을 별칭 원장으로 접은 기관 id다(loadAliasMap이 흡수처까지 해소한다). 없으면 null이다.
  *   저자 엔티티는 ready 논문 멤버십이 있는 저자만이다(4천 명 전량을 build에 넘기지 않는다).
+ * - 이동은 한 규칙(movement.ts — 접기 none·꼬리 포함)이고, 접기가 켜지면 build가 끝점을 노드 접기(위 parentId)로 접는다 — family 열의
+ *   이동과 같다. 선의 "N명"은 쌍마다 서로 다른 저자(edges.ts moveEdges → movement.ts moversByPair).
  * - 이동 근거 papers는 그 저자의 도착 기관 ready 논문 전부다. source "current"(도착 = 현재 소속) 이동은 [null] 한 줄이다(3차 판정).
  *   판정 기준은 paper_authors.affiliation이 별칭 원장으로 도착 기관에 접히는지다(institutionMovements와 같은 첫 소속 규칙).
  *   단순함을 위해 이동 연도로 거르지 않는다.
@@ -26,7 +29,8 @@ import { authors, citations, paperAuthors, paperInstitutions, papers } from "@/d
 import type { Db } from "@/db/client";
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
 import { institutionMovements } from "@/institutions/movement";
-import { aliasKey, loadAliasMap, loadInstitutionsById, resolveMerged, type InstitutionRow } from "@/institutions/rebuild";
+import { institutionFamily } from "@/institutions/family";
+import { aliasKey, loadAliasMap, loadInstitutionsById, type InstitutionRow } from "@/institutions/rebuild";
 import { buildEntityMap, type BuildInput } from "./build";
 import { cmpStr } from "@/lib/cmp";
 import { CONFIRMED_CITATION_STATUSES } from "@/citations/tier";
@@ -36,20 +40,19 @@ import { yearOf } from "@/lib/year";
 type Material = Pick<BuildInput, "entities" | "memberships" | "moves" | "authorCountOf" | "hullNames">;
 
 async function institutionMaterial(db: Db, insts: Map<string, InstitutionRow>, ready: Set<string>): Promise<Material> {
-  const mergedInto = new Map([...insts.values()].map((i) => [i.id, i.mergedIntoId] as const));
+  const family = institutionFamily(insts);
   const entities = [...insts.values()]
     .filter((i) => i.mergedIntoId == null)
-    .map((i) => ({
-      id: i.id, slug: i.slug, name: i.name,
-      parentId: i.parentId == null ? null : resolveMerged(i.parentId, mergedInto),
-      hullGroup: null,
-    }))
+    .map((i) => {
+      const top = family.topOf(i.id);
+      return { id: i.id, slug: i.slug, name: i.name, parentId: top === i.id ? null : top, hullGroup: null };
+    })
     .sort((a, b) => cmpStr(a.slug, b.slug));
   // 별칭 맵은 한 번 읽어 이동 계산과 근거 매핑이 나눠 쓴다(감사 A76 — 전엔 institutionMovements가 기관 전량·별칭을 다시 읽었다).
   const aliasMap = await loadAliasMap(db, insts);
   const [links, rawMoves, affRows] = await Promise.all([
     db.select({ paperId: paperInstitutions.paperId, entityId: paperInstitutions.institutionId }).from(paperInstitutions),
-    institutionMovements(db, { insts, aliasMap }),
+    institutionMovements(db, { fold: "none", tail: true }, { insts, aliasMap }),
     db.select({ authorId: paperAuthors.authorId, paperId: paperAuthors.paperId, affiliation: paperAuthors.affiliation })
       .from(paperAuthors).where(isNotNull(paperAuthors.affiliation)),
   ]);

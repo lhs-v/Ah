@@ -4,15 +4,21 @@ import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { INSTITUTION_ALIAS_LAYERS, authors, entityRevisions, entitySections, institutionAliases, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
 import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
-import { buildInstitutionPrompt, INSTITUTION_LIST_CAP, INSTITUTION_PROFILE_VERSION, rawOccurrences } from "@/verify/institution/prompt";
+import { buildInstitutionPrompt, INSTITUTION_LIST_CAP, INSTITUTION_PROFILE_VERSION } from "@/verify/institution/prompt";
+import { aliasOccurrences } from "@/institutions/occurrences";
 import { selectInstitutionTargets } from "@/verify/institution/select";
-import { seedAffiliatedPaper, seedLibraryInstitution, seedPaper, seedPendingRaw } from "./institution-fixture";
+import { linkAuthor, seedAffiliatedPaper, seedAuthorRow, seedInstitution, seedLibraryInstitution, seedPaper, seedPendingRaw } from "./institution-fixture";
 import { printed, seedPrintedFailed, seedPrintedRead } from "../institutions/printed-fixture";
 import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
 
 let db: TestDb;
 beforeEach(async () => { db = await createTestDb(); });
 const t = (iso: string) => new Date(iso);
+/** 등장 한 벌(occurrences.ts — 옛 rawOccurrences를 합쳤다)을 프롬프트 줄의 두 수로. */
+async function occurrences(raws: string[]): Promise<Map<string, { papers: number; authors: number }>> {
+  const occ = await aliasOccurrences(db, raws);
+  return new Map([...occ].map(([raw, o]) => [raw, { papers: o.paperIds.size, authors: o.authors }] as const));
+}
 async function targetOf(pick: (x: Awaited<ReturnType<typeof selectInstitutionTargets>>["verify"][number]) => boolean) {
   const f = (await selectInstitutionTargets(db, 50)).verify.find(pick);
   if (!f) throw new Error("선별에 대상 없음");
@@ -21,14 +27,14 @@ async function targetOf(pick: (x: Awaited<ReturnType<typeof selectInstitutionTar
 
 describe("buildInstitutionPrompt — promote", () => {
   it("raw 목록(층·논문 편수·저자 수) · 기존 기관 목록(slug·name·상위·흡수) · 규율·JSON 스키마", async () => {
-    await seedPendingRaw(db, "Google Brain", { layer: "author_affiliation" });
-    await seedPendingRaw(db, "Meta", { layer: "paper_org" });
+    await seedPendingRaw(db, "Google Brain", { layer: "author_affiliation", occurs: false }); // 등장은 아래에서 직접(수를 단언한다)
+    await seedPendingRaw(db, "Meta", { layer: "paper_org", occurs: false });
     await seedAffiliatedPaper(db, "p1", "Google Brain"); await seedAffiliatedPaper(db, "p2", "Google Brain", { org: "Meta" });
     await db.insert(authors).values({ name: "Cur", slug: "cur", currentAffiliation: "Meta" });
     const g = await seedLibraryInstitution(db, "google", { name: "Google", papers: 0 });
     await seedLibraryInstitution(db, "google-deepmind", { name: "Google DeepMind", papers: 0, over: { parentId: g.id } });
     await seedLibraryInstitution(db, "google-brain-old", { name: "Google Brain (old)", papers: 0, over: { mergedIntoId: g.id } });
-    const occ = await rawOccurrences(db, ["Google Brain", "Meta"]);
+    const occ = await occurrences(["Google Brain", "Meta"]);
     expect(occ.get("Google Brain")).toEqual({ papers: 2, authors: 0 });
     expect(occ.get("Meta")).toEqual({ papers: 1, authors: 1 });
     const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "promote"));
@@ -62,18 +68,18 @@ describe("buildInstitutionPrompt — promote", () => {
     expect(p).toContain('"name": "new일 때 기관의 공식 영문 표기(팀 바이라인은 적힌 팀 이름)"'); // 스키마 설명도 같은 말
     expect(p).toContain('"parent": "new일 때 상위 조직의 기존 slug 또는 null"'); // 팀의 모기업은 parent 칸(parse.ts — 미지 slug는 apply가 null 강등)
   });
-  it("rawOccurrences — affiliations 배열 항목 전부(겸직 둘째 소속 raw도 편수에 든다 · 같은 논문은 1편 · btrim)", async () => {
+  it("등장(occurrences.ts) — affiliations 배열 항목 전부(겸직 둘째 소속 raw도 편수에 든다 · 같은 논문은 1편 · trim 키)", async () => {
     const { paperId } = await seedAffiliatedPaper(db, "p1", "Google Brain");
     const other = await db.insert(authors).values({ name: "Dual", slug: "dual" }).returning();
     await db.insert(paperAuthors).values({ paperId, authorId: other[0].id, position: 1, affiliation: "MIT", affiliations: ["MIT", " Google Brain "] });
-    const occ = await rawOccurrences(db, ["Google Brain", "MIT"]);
+    const occ = await occurrences(["Google Brain", "MIT"]);
     expect(occ.get("Google Brain")).toEqual({ papers: 1, authors: 0 }); // 같은 논문 두 저자 → 1편
     const dual = await seedAffiliatedPaper(db, "p2", "Stanford");
     await db.update(paperAuthors).set({ affiliations: ["Stanford", "MIT"] }).where(eq(paperAuthors.paperId, dual.paperId));
-    expect((await rawOccurrences(db, ["MIT"])).get("MIT")).toEqual({ papers: 2, authors: 0 }); // 둘째 소속 raw
+    expect((await occurrences(["MIT"])).get("MIT")).toEqual({ papers: 2, authors: 0 }); // 둘째 소속 raw
   });
-  it("rawOccurrences — 첫 쪽 바이라인(§15.2)도 편수에 든다(논문당 1회 · trim 키) · now_at·위치 있는 이름·실패 기록은 세지 않는다", async () => {
-    await seedPendingRaw(db, "Qwen Team", { layer: "paper_byline" });
+  it("등장(occurrences.ts) — 첫 쪽 바이라인(§15.2)도 편수에 든다(논문당 1회 · trim 키) · now_at·위치 있는 이름·실패 기록은 세지 않는다", async () => {
+    await seedPendingRaw(db, "Qwen Team", { layer: "paper_byline", occurs: false });
     const team = await seedPaper(db, { title: "team report", date: "2024-01-01" });
     await seedPrintedRead(db, team, [printed(" Qwen Team ", [], "team"), printed("Qwen Team")]); // 같은 논문 두 줄 → 1편
     const other = await seedPaper(db, { title: "other report", date: "2024-02-01" });
@@ -81,8 +87,8 @@ describe("buildInstitutionPrompt — promote", () => {
     const skipped = await seedPaper(db, { title: "skipped", date: "2024-03-01" });
     await seedPrintedRead(db, skipped, [printed("Qwen Team", [], "now_at"), printed("Qwen Team", [0])]);
     await seedPrintedFailed(db, await seedPaper(db, { title: "unread", date: "2024-04-01" }));
-    await seedAffiliatedPaper(db, "p-aff", "Qwen Team"); // 저자 층 +1(SQL 집계와 더한다)
-    expect((await rawOccurrences(db, ["Qwen Team"])).get("Qwen Team")).toEqual({ papers: 3, authors: 0 });
+    await seedAffiliatedPaper(db, "p-aff", "Qwen Team"); // 저자 층 +1(다른 논문 — 층을 가로질러 distinct)
+    expect((await occurrences(["Qwen Team"])).get("Qwen Team")).toEqual({ papers: 3, authors: 0 });
     const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "promote"));
     expect(p).toContain('"Qwen Team" · 층 paper_byline · 논문 3편 · 저자 0명');
   });
@@ -100,19 +106,50 @@ describe("buildInstitutionPrompt — initial/refresh", () => {
   it("initial: 헤더(이름·상위·별칭)·서재 논문 연도별·궤적 표·상위 저자·유입/유출·절 2종(잠금 문법)·규율·스키마(changes 없음)", async () => {
     const g = await seedLibraryInstitution(db, "google", { name: "Google", papers: 0 });
     const a = await seedLibraryInstitution(db, "deepmind", { name: "Google DeepMind", papers: 3, over: { parentId: g.id } });
-    await db.insert(institutionAliases).values([{ raw: "DeepMind", institutionId: a.id, source: "rule", layer: "author_affiliation" }, { raw: "Google DeepMind", institutionId: a.id, source: "manual", layer: "paper_org" }]);
+    await db.insert(institutionAliases).values([
+      { raw: "DeepMind", institutionId: a.id, source: "rule", layer: "author_affiliation" },
+      { raw: "Google DeepMind", institutionId: a.id, source: "manual", layer: "paper_org" },
+      { raw: "DeepMind Technologies (S2)", institutionId: a.id, source: "llm", layer: "author_affiliation" }, // 지금 어디에도 없는 옛 표기
+    ]);
+    // 별칭 목록은 지금 쓰이는 표기만(§15.6) — 두 표기가 논문 소속·현재 소속으로 나온다.
+    await seedAffiliatedPaper(db, "dm-aff", "DeepMind");
+    await db.insert(authors).values({ name: "Cur", slug: "cur-gdm", currentAffiliation: "Google DeepMind" });
     await db.insert(entitySections).values([
       { entityKind: "institution", entityId: a.id, sectionKey: "definition", text: "사용자가 쓴 소개", actor: "user", lockedAt: t("2026-09-01T00:00:00Z") },
       { entityKind: "institution", entityId: a.id, sectionKey: "usage", text: "옛 궤적", actor: "llm" },
     ]);
     const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "initial"));
-    for (const s of ["Google DeepMind", "상위: Google", "DeepMind, Google DeepMind", "deepmind-p0", "NeurIPS", "## 연도×영역 궤적", "## 상위 저자", "## 유입", "## 유출", "[잠김]", "사용자가 쓴 소개", "잠긴 절(definition)은 출력에 넣지 마라", "옛 궤적"]) expect(p).toContain(s);
+    for (const s of ["Google DeepMind", "상위: Google", "DeepMind, Google DeepMind (지금 쓰이지 않는 옛 표기 1개 제외)", "deepmind-p0", "NeurIPS", "## 연도×영역 궤적", "## 상위 저자", "## 유입", "## 유출", "[잠김]", "사용자가 쓴 소개", "잠긴 절(definition)은 출력에 넣지 마라", "옛 궤적"]) expect(p).toContain(s);
+    expect(p).not.toContain("DeepMind Technologies (S2)");
     expect(p).toContain("어떤 곳인가"); // ENRICH_SECTION_LABELS.institution = INSTITUTION_SECTION_LABEL(T1) 단일 원천
     expect(p).toContain('"usage": {"text": string, "reason": string} | "no_change"');
     expect(p).not.toContain('"definition": {"text"');
     expect(p).toContain('"kind": "homepage|research|github"');
     for (const s of ["공개 정보 범위", "추측 URL 금지", "출처 유형", "한국어", "영어 고유명사"]) expect(p).toContain(s);
     expect(p).not.toContain('"changes"');
+  });
+  // 11-16 행위 변경 둘: ① 사람 수 = 상대 기관별 서로 다른 저자(전엔 이동 건수 — 같은 사람이 같은 쌍을 두 번 옮기면 2명)
+  // ② 산하를 둔 기관은 기관 페이지 ⑧과 같은 계열 단위 행(movement.ts flowsOf — 같은 계열 안의 이동은 유입·유출이 아니다).
+  it("유입·유출 요약 — 상대 기관별 서로 다른 저자 · 산하를 둔 기관은 계열 단위(산하로 온 사람도 유입, 계열 안 이동은 빠진다)", async () => {
+    const g = await seedLibraryInstitution(db, "google", { name: "Google", papers: 3 });
+    const gdm = await seedInstitution(db, "google-deepmind", { name: "Google DeepMind", parentId: g.id });
+    const gr = await seedInstitution(db, "google-research", { name: "Google Research", parentId: g.id });
+    const openai = await seedInstitution(db, "openai", { name: "OpenAI" });
+    for (const [raw, id] of [["Google", g.id], ["Google DeepMind", gdm], ["Google Research", gr], ["OpenAI", openai]] as const) {
+      await db.insert(institutionAliases).values({ raw, institutionId: id, source: "rule", layer: "author_affiliation" });
+    }
+    const column = async (slug: string, cells: [string, string][], currentAffiliation?: string) => {
+      const authorId = await seedAuthorRow(db, slug, { name: slug, currentAffiliation: currentAffiliation ?? null });
+      for (const [date, aff] of cells) await linkAuthor(db, await seedPaper(db, { title: `${slug}-${date}`, date }), authorId, 0, aff);
+    };
+    // kim: OpenAI → DeepMind → OpenAI → DeepMind — 유입 OpenAI는 두 번이지만 한 사람
+    await column("kim", [["2019-01-01", "OpenAI"], ["2020-01-01", "Google DeepMind"], ["2021-01-01", "OpenAI"], ["2022-01-01", "Google DeepMind"]]);
+    // lee: Research → Google(계열 안 — 유입 아님) → 현재 OpenAI(꼬리 — 유출)
+    await column("lee", [["2019-01-01", "Google Research"], ["2020-01-01", "Google"]], "OpenAI");
+    const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "initial" && x.slug === "google"));
+    expect(p).toContain("## 유입(다른 기관 → 이 기관)\n- OpenAI: 1명(kim)\n\n");
+    expect(p).toContain("## 유출(이 기관 → 다른 기관)\n- OpenAI: 2명(kim, lee)\n\n");
+    expect(p).not.toContain("- Google Research: "); // 옛 규칙은 lee의 Research → Google을 Google의 유입으로 셌다
   });
   it("서재 논문 줄 — via paper_byline·paper_org 링크는 저자 수(0명) 대신 원천을 적는다(§15.2 — 첫 쪽 바이라인 · 논문 단위 기관)", async () => {
     const a = await seedLibraryInstitution(db, "qwen-team", { name: "Qwen Team", papers: 3 });

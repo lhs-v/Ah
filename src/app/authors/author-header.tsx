@@ -4,7 +4,6 @@
 // 첫 소속(paper_authors.affiliation)·서재 검색 링크(구 W1-A5 탈출).
 // 순수 렌더 — 페이지가 detail·latestReason을 읽어 내려준다.
 
-import { Fragment } from "react";
 import Link from "next/link";
 import type { AuthorDetail } from "@/classify/lens-queries";
 import { fmtAbs } from "@/app/format-time";
@@ -19,8 +18,9 @@ export function AuthorHeader(props: { detail: AuthorDetail; latestReason: string
   // 교정·되돌리기는 C 컬럼(지표·스냅샷)을 null로만 만든다(스펙 §5.1) — 그 뒤 authors 잡(매일 한 회차 — 미수확 저자가 맨 앞) 회차 전까지 "재수확 대기".
   const awaitingHarvest = d.authorFetchedAt == null && (d.identityVerdict === "corrected" || d.identityVerdict === "reverted");
   const autoFailed = d.verifyAttempts >= 3 && d.profileRefreshRequestedAt == null;
-  // 기관 사이클 §8: 소속 문자열이 **표기 원장으로 접힌 경우에만** 기관 페이지로 건다(이름 추측 금지). S2 프로필 문자열은 원장에
-  // 들이지 않으므로 같은 표기가 다른 층에서 이미 접혀 있을 때만 걸린다.
+  // 기관 사이클 §8: 소속 문자열이 **표기 원장으로 접힌 경우에만** 기관 페이지로 건다(이름 추측 금지). 링크는 논문 첫 쪽 소속과
+  // LLM 현 소속(current_affiliation)에만 선다 — S2 프로필 값은 같은 표기가 다른 층에서 접혀 있어도 **평문**이다(기관 스펙 §15.6:
+  // 날짜 없는 저자 입력이라 11-16 감사에서 그 값으로만 선 링크 215건(188명)이 첫 쪽 소속과 달랐다 — 논문이 말하지 않는 소속을 단정한다).
   // 세 출처의 라벨(LLM/S2 프로필/논문 첫 쪽)은 그대로다 — 출처를 합치지 않는 것이 이 줄의 계약이다(머리주석).
   // 조회 키는 T3 aliasKey 한 벌(D22) — 쿼리가 그 키로 넣었으므로 화면이 trim을 다시 적으면 규칙이 두 벌이 된다.
   const instLink = (raw: string) => {
@@ -64,14 +64,8 @@ export function AuthorHeader(props: { detail: AuthorDetail; latestReason: string
           <span>소속</span>
           {d.currentAffiliation && <span>LLM: {instLink(d.currentAffiliation)}</span>}
           {d.s2Affiliations.length > 0 && (
-            <span>
-              S2 프로필(날짜 없음):{" "}
-              {/* Fragment로 감싼다(span 아님) — 접히지 않은 소속은 **평문 그대로** 나와야 한다:
-                  기존 회귀 핀 tests/home/author-blocks-render.test.tsx의 "S2 프로필(날짜 없음): OpenAI"가 그 계약이다. */}
-              {d.s2Affiliations.map((s, i) => (
-                <Fragment key={`${s}:${i}`}>{i > 0 ? " · " : null}{instLink(s)}</Fragment>
-              ))}
-            </span>
+            // S2 프로필 값은 늘 평문(기관 링크 없음 — 위 주석). 회귀 핀 tests/home/author-blocks-render.test.tsx의 "S2 프로필(날짜 없음): OpenAI".
+            <span>S2 프로필(날짜 없음): {d.s2Affiliations.join(" · ")}</span>
           )}
           {d.latestPaperAffiliation && <span>논문 첫 쪽: {instLink(d.latestPaperAffiliation)}</span>}
         </div>

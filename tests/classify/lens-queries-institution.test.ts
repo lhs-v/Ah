@@ -63,9 +63,16 @@ describe("institutionList — 편수 내림 → 이름 오름, 흡수 기관 제
     const db = await createTestDb();
     const s = await seedInstitutions(db);
     const list = await institutionList(db);
-    expect(list.map((r) => r.slug)).toEqual(["google-deepmind", "meta", "google"]); // 3편 · 1편 · 0편(이름 오름 동률)
+    // 11-16 행위 변경(계열 한 규칙 §15.6): google은 산하(gdm)를 둔 기관이라 편수 = 계열 전체 3편 — 전엔 직접 0편이라 맨 끝이었다.
+    // 3편 동률은 이름 오름(Google < Google DeepMind).
+    expect(list.map((r) => r.slug)).toEqual(["google", "google-deepmind", "meta"]);
     expect(list.map((r) => r.slug)).not.toContain("old-ai"); // merged_into는 목록에 없다
-    const gdm = list[0];
+    const google = list[0];
+    expect([google.paperCount, google.directPaperCount, google.childCount, google.parentId]).toEqual([3, 0, 1, null]);
+    expect(google.latestYear).toBe("2023"); // 연도·앵커 분포도 같은 계열 묶음
+    expect(google.authorCount).toBe(0); // 저자 수는 그 기관 자신의 소속(직접) — 계열 묶음이 아니다
+    const gdm = list[1];
+    expect([gdm.paperCount, gdm.directPaperCount, gdm.childCount]).toEqual([3, 3, 0]);
     expect(gdm.paperCount).toBe(3);
     expect(gdm.authorCount).toBe(2); // alice(Google Brain·DeepMind) + bob(Google DeepMind) — 중복 제거
     expect(gdm.latestYear).toBe("2023");
@@ -98,9 +105,14 @@ describe("겸직 저자(affiliations 둘 — 기관 후속 ⑤) — 재구축과
 });
 
 describe("institutionAliasSummary — 승격 회차 진행 표시(스펙 §11 운영)", () => {
-  it("pending·3회 실패·기관 아님을 센다", async () => {
+  // "자동 처리 대기"는 승격 선별과 같은 술어 — 지금 어디에도 없는 옛 표기는 묻지 않으므로 세지 않는다(§15.6, 11-16 행위 변경).
+  it("pending·3회 실패·기관 아님을 센다 · 대기는 지금 쓰이는 표기만", async () => {
     const db = await createTestDb();
     await seedInstitutions(db);
+    // Fresh Lab(대기)·Some Lab, Inc.(3회 실패)는 아직 어디에도 없다 — 승격도 사람도 묻지 않는다(§15.6).
+    expect(await institutionAliasSummary(db)).toEqual({ pending: 0, failed: 0, notInstitution: 1 });
+    await db.insert(authors).values({ name: "Fresh", slug: "fresh", currentAffiliation: "Fresh Lab" });
+    await db.insert(papers).values({ title: "Org Paper", status: "ready", org: "Some Lab, Inc." });
     expect(await institutionAliasSummary(db)).toEqual({ pending: 1, failed: 1, notInstitution: 1 });
   });
 
@@ -133,6 +145,7 @@ describe("institutionAliasSummary — 승격 회차 진행 표시(스펙 §11 �
       { raw: "Stale Pending", institutionId: inst.id, source: "pending", layer: "author_affiliation", verifyAttempts: 3 },
       { raw: "Trying", institutionId: null, source: "pending", layer: "author_affiliation", verifyAttempts: 1 },
     ]);
+    await db.insert(authors).values({ name: "Given", slug: "given", currentAffiliation: "Given Up" }); // 지금 쓰이는 표기여야 사람 차례
     const summary = await institutionAliasSummary(db);
     expect(summary.failed).toBe(1);
     expect(summary.failed).toBe((await loadInboxCounts(db)).alias);
@@ -257,6 +270,74 @@ describe("institutionDetail — 상세 9블록 재료", () => {
   });
 });
 
+// 기관 스펙 §15.6(11-16) — 산하를 둔 기관의 페이지 재료: 계열 전체(두 자식에 걸린 논문 1편)·산하 기관 표·계열 단위 유입·유출.
+describe("institutionDetail — 산하를 둔 기관(family.ts)", () => {
+  /** seedInstitutions + google의 둘째 산하 google-research · 두 산하에 함께 걸린 논문(p21) · google 직접 1편 · 계열 안 이동 하나. */
+  async function seedFamily(db: TestDb) {
+    const s = await seedInstitutions(db);
+    const [gr] = await db.insert(institutions).values({ slug: "google-research", name: "Google Research", parentId: s.google.id }).returning();
+    const [pg] = await db.insert(papers).values({ title: "Direct Google", publicationDate: "2024-05-01" }).returning();
+    await db.insert(institutionAliases).values([
+      { raw: "Google Research", institutionId: gr.id, source: "rule", layer: "author_affiliation" },
+      { raw: "Google", institutionId: s.google.id, source: "rule", layer: "author_affiliation" },
+    ]);
+    // bob: 2023 gdm(p23) → 2024 Google 직접(pg) — 같은 계열 안 이동
+    await db.insert(paperAuthors).values({ paperId: pg.id, authorId: s.bob.id, position: 0, affiliation: "Google", affiliations: ["Google"] });
+    const [carol] = await db.insert(authors).values({ name: "Carol C", slug: "carol-c" }).returning();
+    await db.insert(paperAuthors).values({ paperId: s.p21.id, authorId: carol.id, position: 0, affiliation: "Google Research", affiliations: ["Google Research"] });
+    await db.insert(paperInstitutions).values([
+      { paperId: s.p21.id, institutionId: gr.id, via: "author_affiliation", authorCount: 1 }, // p21은 gdm·gr 둘 다
+      { paperId: pg.id, institutionId: s.google.id, via: "author_affiliation", authorCount: 1 },
+    ]);
+    return { ...s, gr, pg, carol };
+  }
+
+  it("헤더 두 수(계열 전체 4 = 직접 1 + gdm 3 + gr 1 − 겹침 1) · 산하 표(직접 편수 내림) · 계열 전체 목록(한 논문 한 줄 · 구성원 소속 칩) · 직접 목록은 그대로", async () => {
+    const db = await createTestDb();
+    const s = await seedFamily(db);
+    const d = (await institutionDetail(db, "google"))!;
+    expect(d.paperCount).toBe(1); // 직접
+    expect(d.family!.paperCount).toBe(4);
+    expect(d.family!.children).toEqual([{ slug: "google-deepmind", name: "Google DeepMind", papers: 3 }, { slug: "google-research", name: "Google Research", papers: 1 }]);
+    expect(d.family!.papers.map((p) => p.title)).toEqual(["Attention Is All You Need", "Chinchilla", "Gemini", "Direct Google"]);
+    expect(d.family!.papers.find((p) => p.id === s.p21.id)!.authors.map((a) => a.slug)).toEqual(["carol-c", "alice-a"]); // gr·gdm 소속 둘 다(저자 순번 순)
+    expect(d.libraryPapers.map((p) => p.id)).toEqual([s.pg.id]);
+    expect(d.libraryPapers[0].authors.map((a) => a.slug)).toEqual(["bob-b"]);
+    expect(d.authorRows.map((a) => a.slug)).toEqual(["bob-b"]); // 저자 표는 이 기관 자신의 소속
+    expect(d.parent).toBeNull();
+    // 잎(산하 기관)은 전과 같다 — 계열 재료가 없고 상위는 계열 맨 위
+    const leaf = (await institutionDetail(db, "google-research"))!;
+    expect(leaf.family).toBeNull();
+    expect(leaf.parent).toEqual({ slug: "google", name: "Google" });
+    expect(leaf.paperCount).toBe(1);
+  });
+
+  it("유입·유출은 계열 단위 — 계열 안 이동(bob: DeepMind → Google)은 Google의 유입이 아니다 · 산하에서 나간 사람은 계열의 유출 · 잎 페이지는 그대로", async () => {
+    const db = await createTestDb();
+    await seedFamily(db);
+    const d = (await institutionDetail(db, "google"))!;
+    expect(d.movesIn).toEqual([]); // 옛 규칙(toId === google)은 bob의 gdm → google을 유입으로 셌다
+    expect(d.movesOut.map((m) => [m.authorSlug, m.otherSlug])).toEqual([["alice-a", "meta"]]); // alice: gdm → meta(2023)
+    const gdm = (await institutionDetail(db, "google-deepmind"))!;
+    expect(gdm.movesOut.map((m) => [m.authorSlug, m.otherSlug]).sort()).toEqual([["alice-a", "meta"], ["bob-b", "google"]]);
+  });
+});
+
+describe("별칭 행의 unused — 지금 어디에도 없는 표기(occurrences.ts · §15.6)", () => {
+  it("논문 소속·papers.org·현재 소속 어디에도 없으면 unused · S2 프로필에만 있어도 unused · 행은 그대로 남는다", async () => {
+    const db = await createTestDb();
+    const s = await seedInstitutions(db);
+    await db.insert(institutionAliases).values({ raw: "Stanford University", institutionId: s.gdm.id, source: "llm", layer: "author_affiliation" });
+    await db.update(authors).set({ s2Affiliations: ["Stanford University"] }).where(eq(authors.id, s.bob.id));
+    const d = (await institutionDetail(db, "google-deepmind"))!;
+    expect(d.aliases.map((a) => [a.raw, a.unused])).toEqual([
+      ["DeepMind", false], ["Google Brain", false], ["Google DeepMind", false], ["Stanford University", true],
+    ]);
+    const orphans = await orphanAliases(db);
+    expect(orphans.map((a) => [a.raw, a.unused])).toEqual([["Fresh Lab", true], ["Independent Researcher", true], ["Some Lab, Inc.", true]]);
+  });
+});
+
 describe("authorDetail.affiliationInstitutions — 소속 raw → 기관(기관 스펙 §8)", () => {
   it("접힌 raw만 · 흡수처 해소 · 기관 아님 판정은 링크 없음", async () => {
     const db = await createTestDb();
@@ -265,6 +346,19 @@ describe("authorDetail.affiliationInstitutions — 소속 raw → 기관(기관 
     expect(a.affiliationInstitutions["Google Brain"]).toEqual({ slug: "google-deepmind", name: "Google DeepMind" });
     expect(a.affiliationInstitutions["Meta AI"]).toEqual({ slug: "meta", name: "Meta" });
     expect(a.affiliationInstitutions["Independent Researcher"]).toBeUndefined();
+  });
+
+  // §15.6(11-16 행위 변경): S2 프로필 값은 링크 원천이 아니다 — 전엔 원장으로 접히면 S2 값에서도 기관 링크가 섰다.
+  it("S2 프로필에만 있는 표기는 접혀 있어도 표에 없다 — 첫 쪽 소속·현재 소속에 같은 표기가 있으면 그 층의 링크로 선다", async () => {
+    const db = await createTestDb();
+    const s = await seedInstitutions(db);
+    const [stanford] = await db.insert(institutions).values({ slug: "stanford", name: "Stanford University" }).returning();
+    await db.insert(institutionAliases).values({ raw: "Stanford University", institutionId: stanford.id, source: "llm", layer: "author_affiliation" });
+    await db.update(authors).set({ s2Affiliations: ["Stanford University", "Meta AI"] }).where(eq(authors.id, s.alice.id));
+    const a = (await authorDetail(db, "alice-a"))!;
+    expect(a.s2Affiliations).toEqual(["Stanford University", "Meta AI"]); // 값은 그대로 싣는다(헤더가 평문으로 보인다)
+    expect(a.affiliationInstitutions["Stanford University"]).toBeUndefined();
+    expect(a.affiliationInstitutions["Meta AI"]).toEqual({ slug: "meta", name: "Meta" }); // 현재 소속·첫 쪽 층에서
   });
 });
 

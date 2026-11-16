@@ -112,7 +112,15 @@ export function PeopleCard({ map, node, nowYear, onsky, onBack, onClose, onSelec
       />
       <CardSection label="내 하늘에 남긴 빛">
         <div style={{ display: "flex", gap: 4, flexWrap: "wrap", alignItems: "center" }}>
-          <SigChip on>{`논문 ${node.papers}편`}</SigChip>
+          {/* 산하를 접어 받은 기관(family.ts 계열 맨 위)은 계열 전체 distinct 편수와 자기 링크 수 — 기관 목록·페이지·팔레트와 같은 두 수 */}
+          {node.directPapers != null ? (
+            <>
+              <SigChip on>{`논문 계열 전체 ${node.papers}편`}</SigChip>
+              <SigChip on>{`직접 ${node.directPapers}편`}</SigChip>
+            </>
+          ) : (
+            <SigChip on>{`논문 ${node.papers}편`}</SigChip>
+          )}
           <SigChip on>{`지도의 별 ${onsky}`}</SigChip>
           <SigChip on={node.inLoad > 0}>{`서재 인용 ${node.inLoad}`}</SigChip>
           <SigChip on>{`활동 ${spanText(node.span)}`}</SigChip>

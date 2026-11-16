@@ -7,6 +7,8 @@ import { selectInstitutionTargets, type PromoteTarget, type ProfileTarget } from
 import type { InstitutionDecision, InstitutionVerdict } from "@/verify/institution/parse";
 import { applyInstitutionVerdict, noteInstitutionAttempt } from "@/verify/institution/apply";
 import { INSTITUTION_PROFILE_VERSION } from "@/verify/institution/prompt";
+import { loadInstitutionRelations } from "@/institutions/relations";
+import { cmpStr } from "@/lib/cmp";
 import { seedAffiliatedPaper, seedLibraryInstitution, seedPendingRaw } from "./institution-fixture";
 
 let db: TestDb;
@@ -223,5 +225,28 @@ describe("initial/refresh — 프로필 마커 전이·절·links(§5.5 저자 a
     expect(r.outcome).toBe("failed");
     expect(await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, i.id))).toEqual([]);
     expect((await inst("meta")).profileSnapshotAtRefresh).toBeNull();
+  });
+});
+
+describe("promote new — 상위·흡수는 날짜 있는 관계(기관 스펙 §16 — relations.ts createInstitution)", () => {
+  it("새 기관의 상위·흡수가 entity_relations(source llm · 근거 = 묶음 id·표기·사유)로 서고 캐시 parent_id·merged_into_id가 따른다 · 시작일은 모른다(null)", async () => {
+    const g = await seedLibraryInstitution(db, "google", { name: "Google", papers: 0 });
+    const gdm = await seedLibraryInstitution(db, "google-deepmind", { name: "Google DeepMind", papers: 0, over: { parentId: g.id } });
+    await seedPendingRaw(db, "Google AR Team"); await seedPendingRaw(db, "Brain Team");
+    const target = await promoteTarget();
+    await applyInstitutionVerdict(db, target, promote([
+      dec("Google AR Team", "new", { name: "Google AR", parent: "google" }),
+      dec("Brain Team", "new", { name: "Google Brain", mergedInto: "google-deepmind" }),
+    ]), { httpCheck: httpOk });
+    const ar = await inst("google-ar");
+    const brain = await inst("google-brain");
+    expect([ar.parentId, ar.mergedIntoId]).toEqual([g.id, null]);
+    expect([brain.parentId, brain.mergedIntoId]).toEqual([null, gdm.id]);
+    const rels = await loadInstitutionRelations(db, { institutionIds: [ar.id, brain.id] });
+    expect(rels.map((r) => [r.subjectId, r.kind, r.objectId, r.source, r.validFrom, r.current]).sort((x, y) => cmpStr(String(x[1]), String(y[1])))).toEqual([
+      [brain.id, "merged_into", gdm.id, "llm", null, true],
+      [ar.id, "part_of", g.id, "llm", null, true],
+    ]);
+    expect(rels.find((r) => r.subjectId === ar.id)!.evidence).toEqual({ batchId: target.batchId, raw: "Google AR Team", reason: "r:Google AR Team" });
   });
 });

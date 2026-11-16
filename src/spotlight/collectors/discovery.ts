@@ -7,20 +7,17 @@
  *   · 키는 **사실이 같으면 같다**: 대상 id(+ 이동·앵커 쌍처럼 사실을 가르는 값). 다시 돌아도 같은 카드라 노출 기록이 이어지고,
  *     사실이 바뀌면(다른 기관으로 또 옮김·다른 앵커 쌍) 새 카드다. 앵커 쌍은 순위가 아니라 id 순서로 적는다(1·2위 뒤집힘은
  *     같은 사실). 상위 N 자르기도 동률을 키로 갈라 회차마다 같은 N장이다 — 회차마다 바뀌는 값(바깥 피인용)은 순서에 쓰지 않는다.
- * 재료는 새로 정의하지 않는다: 서재 내부 피인용(insights/next-read) · institutionMovements · 앵커 소속·분포.
+ * 재료는 새로 정의하지 않는다: 서재 내부 피인용(insights/next-read) · 이동 한 규칙(movement.ts 칸 열 — 접기 family·꼬리 없음) · 앵커 소속·분포.
  * 서재가 커지면 종류마다 수백 장이 될 수 있어 상위 DISCOVERY_TOP만 싣는다(드묾 요인은 장수로 나눌 뿐 표를 줄이지 않는다).
  * actor "system"·확인 가치 중립(1.0) — 서재 상태에서 계산한 것이라 검증 재료가 따로 없다.
  */
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
-import type { Db } from "@/db/client";
-import { institutions, methods, paperAuthors, paperMethods, papers } from "@/db/schema";
-import { collapseToParent, institutionMovements, type InstitutionMove } from "@/institutions/movement";
-import { aliasKey, loadAliasMap, loadInstitutionsById } from "@/institutions/rebuild";
+import { eq, inArray } from "drizzle-orm";
+import { institutions, methods, paperMethods, papers } from "@/db/schema";
+import { loadAuthorColumns, movesOf, type InstitutionMove } from "@/institutions/movement";
 import { entityAnchorShare } from "@/anchors/distribution";
 import type { AnchorsView } from "@/anchors/load";
 import { ANCHOR_THRESHOLD, GENERIC_SHARE } from "@/anchors/vocab";
 import { cmpStr } from "@/lib/cmp";
-import { yearStr } from "@/lib/year";
 import { visitKey } from "@/spotlight/kinds";
 import type { CardDraft } from "@/spotlight/types";
 import { anchorKeyOf, hrefOf, internalCites, linkedPaperIds, round2, type Collector } from "./ctx";
@@ -119,86 +116,44 @@ const unopenedHub: Collector = {
 };
 
 /**
- * 저자별 **논문 소속 열**의 꼬리 칸 수 — 열 끝에서부터 같은 기관이 몇 칸 이어지나와 그 기관.
- * institutionMovements는 이동(인접 쌍)만 돌려주고 열을 내주지 않아, 같은 재료·같은 규칙으로 꼬리만 다시 센다:
- * paper_authors.affiliation(첫 소속) → 별칭 접기(aliasMap) → 상위 접기(top — 이동과 같은 collapseToParent 단계) · 논문 연도(yearStr) 없는 칸 제외 ·
- * (연도, 제목) 코드유닛 정렬. 상위로 접은 열이라 "Google Research, Google DeepMind"는 Google 두 칸이다.
- * authors.current_affiliation(LLM이 준 현재 소속)은 열에 넣지 않는다 — 카드의 근거는 논문 칸뿐이다(아래 author_move).
- * 규칙이 그 함수와 어긋나면 꼬리 기관이 마지막 이동의 도착과 달라지고, 호출자는 그 저자를 내지 않는다(틀린 카드보다 없는 카드).
- */
-async function paperColumnTails(
-  db: Db, aliasMap: Map<string, string>, top: (instId: string) => string, authorIds: string[],
-): Promise<Map<string, { instId: string; run: number }>> {
-  const rows = await db.select({ authorId: paperAuthors.authorId, affiliation: paperAuthors.affiliation, publicationDate: papers.publicationDate, title: papers.title })
-    .from(paperAuthors).innerJoin(papers, eq(papers.id, paperAuthors.paperId))
-    .where(and(isNotNull(paperAuthors.affiliation), inArray(paperAuthors.authorId, authorIds)));
-  const cells = new Map<string, { instId: string; year: string; title: string }[]>();
-  for (const r of rows) {
-    const instId = aliasMap.get(aliasKey(r.affiliation!));
-    const year = yearStr(r.publicationDate);
-    if (!instId || !year) continue;
-    const arr = cells.get(r.authorId) ?? [];
-    arr.push({ instId: top(instId), year, title: r.title ?? "" });
-    cells.set(r.authorId, arr);
-  }
-  const out = new Map<string, { instId: string; run: number }>();
-  for (const [authorId, arr] of cells) {
-    const column = arr.sort((x, y) => cmpStr(x.year, y.year) || cmpStr(x.title, y.title)).map((c) => c.instId);
-    const last = column[column.length - 1];
-    let run = 0;
-    for (let i = column.length - 1; i >= 0 && column[i] === last; i--) run++;
-    out.set(authorId, { instId: last, run });
-  }
-  return out;
-}
-
-/**
- * author_move — 저자의 **논문으로 뒷받침되는 가장 최근 이동** 하나.
- * 현재 소속 꼬리(InstitutionMove.source === "current" — authors.current_affiliation, LLM 출처)로 도착한 이동은 내지 않는다:
- * 실측에서 그 꼬리만으로 "Google → OpenAI"처럼 사실과 다른 이동을 단정했다(근거 있는 후킹이 아니다). 그래서 이동·직전 이동·
- * 꼬리 모두 논문 칸(paper_authors)만으로 읽는다. 열이 흔들리는 경우(겸직 저자의 A→B→A 왕복 · 같은 해 안의 제목순 정렬)에
- * 회차마다 "마지막 이동"이 바뀌어 카드가 깜빡이지 않게(리뷰 I3), 도착이 자리 잡은 이동만 낸다:
- *   · 도착 기관이 논문 열 끝에서 2칸 이상 이어질 때
+ * author_move — 저자의 **논문으로 뒷받침되는 가장 최근 이동** 하나. 열·이동은 이동 한 규칙(movement.ts)의 옵션 **접기 family · 꼬리 없음**이다:
+ *   · 꼬리 없음 — 현재 소속(authors.current_affiliation, LLM 출처)은 열에 넣지 않는다. 실측에서 그 꼬리만으로 "Google → OpenAI"처럼
+ *     사실과 다른 이동을 단정했다(근거 있는 후킹이 아니다). 이동·직전 이동·꼬리 칸 수 모두 논문 칸만으로 읽는다.
+ *   · 접기 family — 계열 맨 위로 접어 센다(기관 스펙 §15 — /institutions "상위로 접기"·사람 보기와 같은 family.ts 규칙): 첫 쪽 소속은
+ *     부서 수준 표기라("Google Research" → "Google DeepMind", "Alibaba Group" → "Qwen Team") 접지 않으면 같은 회사 안의 표기 차이가
+ *     이동 카드가 된다. 키·전후 기관 이름도 접은 기관이다.
+ * 이동과 꼬리 칸 수는 **같은 열**에서 읽는다(전엔 꼬리를 따로 다시 세워 두 규칙이 어긋날 자리가 있었다). 열이 흔들리는 경우(겸직 저자의
+ * A→B→A 왕복)에 회차마다 "마지막 이동"이 바뀌어 카드가 깜빡이지 않게(리뷰 I3), 도착이 자리 잡은 이동만 낸다:
+ *   · 도착 기관이 열 끝에서 2칸 이상 이어질 때
  *   · 그리고 직전 이동의 역방향(왕복 — 겸직이 번갈아 첫 소속으로 찍힌 것)이 아닐 때
  * 정렬은 도착 연도 내림 → 서재 편수 내림 → 키 — "최근에 옮긴 저자"가 앞이다. 도착 칸이 논문이라 연도는 늘 있다.
- * **상위 기관으로 접어 센다**(기관 스펙 §15 — /institutions "상위로 접기"·사람 보기와 같은 collapseToParent): 첫 쪽 소속은 부서 수준
- * 표기라("Google Research" → "Google DeepMind", "Alibaba Group" → "Qwen Team") 접지 않으면 같은 회사 안의 표기 차이가 이동 카드가 된다.
- * 이동·꼬리 열 둘 다 접은 뒤에 마지막·직전 이동을 고르고, 키·전후 기관 이름도 접은 기관이다.
  */
 const authorMove: Collector = {
   name: "author_move",
   kinds: ["author_move"],
   async collect({ db, now, anchors }) {
-    const insts = await loadInstitutionsById(db);
-    const aliasMap = await loadAliasMap(db, insts); // institutionMovements와 꼬리 세기가 같은 맵을 본다
-    const parentOf = new Map([...insts.values()].map((i) => [i.id, i.parentId] as const));
-    const top = (id: string): string => parentOf.get(id) ?? id; // collapseToParent와 같은 한 단계(깊이 ≤ 2)
-    // 저자마다 열 순서대로 나온다 — 마지막 원소가 가장 최근 이동, 그 앞이 직전 이동. 현재 소속 꼬리 이동은 여기서 버린다.
-    //   상위로 접어 같은 기관이 된 쌍은 collapseToParent가 지운다(인접 쌍을 접는 것 = 접은 열의 인접 쌍 — 순서가 그대로다).
-    const byAuthor = new Map<string, InstitutionMove[]>();
-    for (const m of collapseToParent(await institutionMovements(db, { aliasMap }), parentOf)) {
-      if (m.source !== "paper" || m.year == null) continue;
-      const arr = byAuthor.get(m.authorId) ?? [];
-      arr.push(m);
-      byAuthor.set(m.authorId, arr);
+    const columns = await loadAuthorColumns(db, { fold: "family", tail: false });
+    // 저자마다 열 순서대로 — 마지막 이동이 가장 최근, 그 앞이 직전 이동. 꼬리 칸 수 = 열 끝에서부터 같은 기관이 이어진 칸 수.
+    const byAuthor = new Map<string, { moves: InstitutionMove[]; tailRun: number }>();
+    for (const c of columns) {
+      const moves = movesOf([c]);
+      if (moves.length === 0) continue;
+      const tailInst = c.cells[c.cells.length - 1].instId;
+      let tailRun = 0;
+      for (let i = c.cells.length - 1; i >= 0 && c.cells[i].instId === tailInst; i--) tailRun++;
+      byAuthor.set(c.authorId, { moves, tailRun });
     }
     if (byAuthor.size === 0) return [];
     const links = await linkedPaperIds(db, "author", [...byAuthor.keys()]);
-    const candidates: InstitutionMove[] = [];
-    for (const [authorId, moves] of byAuthor) {
+    const keep: InstitutionMove[] = [];
+    for (const [authorId, { moves, tailRun }] of byAuthor) {
       if ((links.get(authorId)?.length ?? 0) < AUTHOR_MOVE_MIN_PAPERS) continue;
       const last = moves[moves.length - 1];
       const prev = moves.length >= 2 ? moves[moves.length - 2] : null;
       if (prev && prev.fromId === last.toId && prev.toId === last.fromId) continue; // 왕복
-      candidates.push(last);
+      if (tailRun < 2) continue; // 도착이 한 칸뿐 — 다음 논문이 이어질 때 낸다(마지막 이동의 도착 = 열 끝 기관이라 칸 수만 본다)
+      keep.push(last);
     }
-    if (candidates.length === 0) return [];
-    const tails = await paperColumnTails(db, aliasMap, top, candidates.map((m) => m.authorId));
-    const keep = candidates.filter((m) => {
-      const tail = tails.get(m.authorId);
-      // 열을 읽는 사이 바뀜 — 확인 못 한 이동은 내지 않는다. 도착이 한 칸뿐이면 다음 논문이 이어질 때 낸다.
-      return tail != null && tail.instId === m.toId && tail.run >= 2;
-    });
     if (keep.length === 0) return [];
     const instIds = [...new Set(keep.flatMap((m) => [m.fromId, m.toId]))];
     const names = new Map((await db.select({ id: institutions.id, name: institutions.name })

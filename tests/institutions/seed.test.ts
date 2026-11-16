@@ -2,9 +2,10 @@
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { institutionAliases, institutions, paperInstitutions } from "@/db/schema";
+import { entityRelations, institutionAliases, institutions, paperInstitutions } from "@/db/schema";
 import { SEED_ALIASES, SEED_INSTITUTIONS } from "@/institutions/normalize";
-import { applySeedAliases } from "@/institutions/seed";
+import { loadInstitutionRelations, recordInstitutionRelation } from "@/institutions/relations";
+import { applySeedAliases, seedRelations } from "@/institutions/seed";
 import { linkAuthor, seedAlias, seedAuthorRow, seedInstitution, seedPaper } from "./fixture";
 import { printed, seedPrintedFailed, seedPrintedRead } from "./printed-fixture";
 import { cmpStr } from "@/lib/cmp";
@@ -81,14 +82,14 @@ describe("applySeedAliases — 씨앗 층 distinct raw → 없는 raw만 rule|pe
     ].sort(byRaw));
   });
 
-  it("씨앗 기관 upsert는 name·parent·merged만 — 프로필 마커(profile_checked_at·verify_attempts)는 무접촉", async () => {
+  it("씨앗 기관은 한 번만 넣는다(§16) — 이미 있는 행은 name·프로필 마커 그대로, 없는 slug만 INSERT · parent·merged는 관계(source seed)로 서고 캐시가 따른다", async () => {
     const db = await createTestDb();
     const s = SEED_INSTITUTIONS[0];
     const checked = new Date("2026-09-01T00:00:00Z");
     await db.insert(institutions).values({ slug: s.slug, name: "old name", profileCheckedAt: checked, verifyAttempts: 2 });
     const r = await applySeedAliases(db);
     const [row] = await db.select().from(institutions).where(eq(institutions.slug, s.slug));
-    expect(row.name).toBe(s.name);
+    expect(row.name).toBe("old name"); // 사람·승격이 바꾼 이름을 씨앗값으로 되돌리지 않는다
     expect(row.profileCheckedAt?.toISOString()).toBe(checked.toISOString());
     expect(row.verifyAttempts).toBe(2);
     expect(r.institutions).toBe(SEED_INSTITUTIONS.length - 1); // 신규 INSERT 수(기존 1행 제외)
@@ -100,6 +101,37 @@ describe("applySeedAliases — 씨앗 층 distinct raw → 없는 raw만 rule|pe
       expect(row.parentId).toBe(seed.parent ? bySlug.get(seed.parent)!.id : null);
       expect(row.mergedIntoId).toBe(seed.mergedInto ? bySlug.get(seed.mergedInto)!.id : null);
     }
+    const rels = await loadInstitutionRelations(db);
+    expect(rels).toHaveLength(seedRelations().length);
+    expect(rels.every((x) => x.source === "seed" && x.current)).toBe(true);
+    // Google Brain → Google DeepMind만 날짜가 있다(2023-04-20 발표) · 나머지 씨앗 관계는 모른다(null)
+    const brain = rels.find((x) => x.subjectId === bySlug.get("google-brain")!.id)!;
+    expect([brain.kind, brain.objectId, brain.validFrom]).toEqual(["merged_into", bySlug.get("google-deepmind")!.id, "2023-04-20"]);
+    expect(rels.filter((x) => x !== brain).every((x) => x.validFrom === null)).toBe(true);
+
+    // 두 번째 적용은 아무것도 더하지 않는다(관계 행도)
+    expect((await applySeedAliases(db)).institutions).toBe(0);
+    expect(await loadInstitutionRelations(db, { includeSuperseded: true })).toHaveLength(seedRelations().length);
+  });
+
+  it("씨앗은 바뀐 상위를 다시 덮지 않는다(§16) — 승격이 바꾼 관계도, 관계 행이 생기기 전의 옛 캐시 값도 존중한다", async () => {
+    const db = await createTestDb();
+    await applySeedAliases(db);
+    const id = async (slug: string) => (await db.select({ id: institutions.id }).from(institutions).where(eq(institutions.slug, slug)))[0].id;
+    const parentOf = async (slug: string) => (await db.select({ p: institutions.parentId }).from(institutions).where(eq(institutions.slug, slug)))[0].p;
+    // ① 관계로 바뀐 상위 — Google Research를 Alphabet 아래로(승격 판정). 씨앗 관계는 대체된다.
+    const alphabet = await seedInstitution(db, "alphabet", { name: "Alphabet" });
+    await recordInstitutionRelation(db, { subjectId: await id("google-research"), kind: "part_of", objectId: alphabet, source: "llm" });
+    expect(await parentOf("google-research")).toBe(alphabet);
+    // ② 관계 행 없이 캐시만 바뀐 옛 값(이행 백필 전) — 씨앗 관계가 아직 없는 기관(새 DB를 흉내 내려고 그 기관의 씨앗 관계를 지운다)
+    const msr = await id("microsoft-research");
+    await db.delete(entityRelations).where(eq(entityRelations.subjectId, msr));
+    await db.update(institutions).set({ parentId: alphabet }).where(eq(institutions.id, msr));
+
+    await applySeedAliases(db);
+    expect(await parentOf("google-research")).toBe(alphabet);
+    expect(await parentOf("microsoft-research")).toBe(alphabet);
+    expect(await loadInstitutionRelations(db, { institutionIds: [msr] })).toEqual([]); // 씨앗이 옛 값과 다른 관계를 세우지 않았다
   });
 
   it("빈 문자열·공백만인 원천 값은 raw로 세지 않는다", async () => {

@@ -1,9 +1,11 @@
 /**
  * 기관 검증기 — 선별(기관 스펙 §5.2). `Verifier.select` 구현체 — **순수 읽기·결정론**(저자 select.ts 동형).
  * auto 2버킷은 항상 [](기관엔 어휘 일치·거절 명부가 없다). verify 버킷은 셋을 이어 붙인다(limit은 verify만):
- *   1. 승격 — aliases.source='pending' ∧ verify_attempts<3을 raw **코드유닛 asc**로 정렬해 INSTITUTION_PROMOTE_BATCH(20)씩 묶음.
+ *   1. 승격 — aliases.source='pending' ∧ verify_attempts<3 ∧ **지금 어딘가에 나오는 표기**(occurrences.ts — 논문 소속·바이라인·papers.org·
+ *      현재 소속 중 하나. 어디에도 없는 옛 표기는 물을 이유가 없다 — §15.6)를 raw **코드유닛 asc**로 정렬해 INSTITUTION_PROMOTE_BATCH(20)씩 묶음.
  *      묶음 1 = 호출 1 = 예산 1. batchId는 묶음 내용의 sha1 앞 8자(같은 묶음이면 회차가 달라도 같은 id — 원장 evidence·로그 ref 대조).
  *      정렬을 SQL이 아니라 JS에서 하는 이유: raw는 임의 문자열(공백·대소문자·비라틴)이라 DB collation과 코드유닛이 갈릴 수 있다 — 결정론이 우선.
+ *      등장이 다시 생기면(재수확·소속 읽기) 다음 select가 그대로 집는다 — 행은 pending으로 남아 있다.
  *   2. 갱신 — checked ∧ requested ∧ merged null ∧ attempts<3, requested asc → slug asc → refresh
  *   3. 최초 — 서재 편수(paper_institutions) ≥ INSTITUTION_ENTITY_MIN_PAPERS ∧ checked null ∧ merged null ∧ attempts<3, 편수 desc → slug asc → initial
  * 3편 도달 자동 편입 = 매 select의 카운트(별도 플래그 없음). 같은 기관이 2·3에 동시 만족하면 앞 버킷만(id dedup — 마커상 동시 만족은
@@ -15,6 +17,7 @@ import { and, asc, desc, eq, gte, isNotNull, isNull, lt, sql } from "drizzle-orm
 import { INSTITUTION_ENTITY_MIN_PAPERS, INSTITUTION_PROMOTE_BATCH, INSTITUTION_VERIFY_MAX_ATTEMPTS, institutionAliases, institutions, paperInstitutions } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { VerifierSelection } from "@/verify/verifier";
+import { aliasOccurrences, isUnused } from "@/institutions/occurrences";
 import { cmpStr } from "@/lib/cmp";
 
 export type InstitutionTarget =
@@ -40,6 +43,18 @@ export const ALIAS_AWAITING_USER = and(
   gte(institutionAliases.verifyAttempts, INSTITUTION_VERIFY_MAX_ATTEMPTS),
 );
 
+/**
+ * 사람 차례 표기 — ALIAS_AWAITING_USER 중 지금 어딘가에 나오는 것만(occurrences.ts). 어디에도 없는 옛 표기는 승격 선별이 묻지 않듯
+ * 사람에게도 묻지 않는다(§15.6). 인박스 소속 표기 수(inbox/counts.ts)·인박스 카드(inbox/load-alias.ts)·/institutions "3회 실패"
+ * (lens-queries institutionAliasSummary)가 이 한 벌을 읽는다 — 셋이 같은 수를 보인다.
+ */
+export async function aliasesAwaitingUser(db: Db): Promise<(typeof institutionAliases.$inferSelect)[]> {
+  const rows = await db.select().from(institutionAliases).where(ALIAS_AWAITING_USER);
+  if (rows.length === 0) return [];
+  const occ = await aliasOccurrences(db, rows.map((r) => r.raw));
+  return rows.filter((r) => !isUnused(occ.get(r.raw)));
+}
+
 /** 서재 편수 — 상관 서브쿼리(paper_institutions 카운트). 최초 버킷 술어·정렬·반환 셋 다 이 식. */
 const libraryCount = sql<number>`(select count(*) from ${paperInstitutions} where ${paperInstitutions.institutionId} = ${institutions.id})`;
 
@@ -47,7 +62,8 @@ export async function selectInstitutionTargets(db: Db, limit: number): Promise<V
   // ① 승격 묶음
   const pending = await db.select({ raw: institutionAliases.raw }).from(institutionAliases)
     .where(and(eq(institutionAliases.source, "pending"), lt(institutionAliases.verifyAttempts, INSTITUTION_VERIFY_MAX_ATTEMPTS)));
-  const raws = pending.map((r) => r.raw).sort(cmpStr);
+  const occ = await aliasOccurrences(db, pending.map((r) => r.raw));
+  const raws = pending.map((r) => r.raw).filter((raw) => !isUnused(occ.get(raw))).sort(cmpStr);
   const batches: InstitutionTarget[] = [];
   for (let i = 0; i < raws.length; i += INSTITUTION_PROMOTE_BATCH) {
     const chunk = raws.slice(i, i + INSTITUTION_PROMOTE_BATCH);

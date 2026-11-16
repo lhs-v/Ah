@@ -11,7 +11,7 @@ import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { yearOf } from "@/lib/year";
 
-// (구 normalizeOrg 별칭 사슬은 기관 사이클 §7에서 institution_aliases 원장으로 흡수 — institutions/rebuild.ts aliasDisplayName.)
+// (구 normalizeOrg 별칭 사슬은 기관 사이클 §7에서 institution_aliases 원장으로 흡수 — 한 줄 표시는 institutions/display.ts, 접기는 family.ts.)
 
 // ---------------------------------------------------------------------------
 // 통계 타입

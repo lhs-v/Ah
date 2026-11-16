@@ -216,12 +216,14 @@ describe("citations.snapshot ⓘ — 요청 수·주기·인용 수를 고치지
 describe("affiliations ⓘ — 대상·시도 상한·실패 규율을 사실대로(2026-11-15 기관 스펙 §15.3)", () => {
   it("when은 첫 쪽 하한·시도 상한·호출 실패를 시도로 안 센다는 것을, what은 도구 없는 호출 1회·씨앗 적용·S2 재수확을 말한다 · 기관 검증 바로 앞", async () => {
     const { PRINTED_MIN_FIRST_PAGE } = await import("@/institutions/printed-shape");
-    const { PRINTED_MAX_ATTEMPTS } = await import("@/institutions/printed");
+    const { PRINTED_MAX_ATTEMPTS, PRINTED_V1_MAX_ATTEMPTS } = await import("@/institutions/printed");
     const d = JOB_META.affiliations.describe;
     expect(d.when).toContain(`첫 쪽 글이 ${PRINTED_MIN_FIRST_PAGE}자 이상`);
     expect(d.when).toContain(`자동 시도 ${PRINTED_MAX_ATTEMPTS}회 미만`);
     expect(d.when).toContain("호출 자체가 실패한 논문은 시도로 세지 않고");
-    expect(d.what).toContain("논문 한 편에 호출 1회이고 웹 검색은 하지 않는다");
+    expect(d.what).toContain("논문 당시 소속은 v1에서 정하고"); // 기관 스펙 §16 — 뒤 판 첫 쪽은 이후 소속 관측
+    expect(d.what).toContain("웹 검색은 하지 않는다");
+    expect(d.when).toContain(`v1을 받지 못한 시도 ${PRINTED_V1_MAX_ATTEMPTS}회면`);
     expect(d.what).toContain("기관 승격 대기열");
     expect(d.what).toContain("다음 S2 계량 회차가 그 논문의 저자를 다시 받게");
     expect(d.what).not.toMatch(/\d+편씩/); // 회차 크기는 시간당 상한(사람이 바꾸는 숫자)이라 문장에 적지 않는다

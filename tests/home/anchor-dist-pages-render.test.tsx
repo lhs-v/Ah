@@ -274,7 +274,8 @@ describe("ProfileAuthorTable(/authors 레일 목록)", () => {
 
 // ── /institutions ───────────────────────────────────────────────────────────
 const inst = (slug: string, paperCount: number, anchorShare: number[], dominantKey: string): InstitutionListItem => ({
-  institutionId: slug, slug, name: slug.toUpperCase(), parentId: null, parentSlug: null, parentName: null, paperCount, authorCount: 1,
+  institutionId: slug, slug, name: slug.toUpperCase(), parentId: null, parentSlug: null, parentName: null, paperCount,
+  directPaperCount: paperCount, childCount: 0, authorCount: 1,
   latestYear: "2024", profileCheckedAt: null, refreshRequestedAt: null, verifyAttempts: 0, ...dist(paperCount, anchorShare), dominantKey, lastYear: 2024,
 });
 const insts = [inst("mit", 7, [1, 0], "a0"), inst("cmu", 5, [0.4, 0.6], "a1"), inst("seed", 0, [], R)];
@@ -361,6 +362,14 @@ describe("레일 머리줄·요약 타일 — 앵커 N/6 + [관리] 버튼 · st
     expect(tileValue(html, "검증")).not.toBeNull();
     expect(tileValue(html, "미검증")).not.toBeNull();
     expect(side(html)).toContain('href="/anchors?from=%2Fauthors"');
+  });
+  // 기관 스펙 §15.6: 산하를 둔 기관 행의 편수는 계열 전체(family.ts distinct) — 이름 옆에 그 사실과 직접 편수를 글로 둔다(잎은 없음).
+  it("산하를 둔 기관 행 — 편수 칸 = 계열 전체 · 이름 옆 '계열 전체 · 직접 N편' · 잎 행에는 없다", () => {
+    const parent: InstitutionListItem = { ...inst("google", 50, [1, 0], "a0"), directPaperCount: 16, childCount: 4 };
+    const html = wrap(<InstitutionListBody list={[parent, ...insts]} anchors={anchors} view={V()} />);
+    expect(bodyOf(html)).toContain(">50편<");
+    expect(bodyOf(html)).toContain("계열 전체 · 직접 16편");
+    expect((bodyOf(html).match(/계열 전체 · 직접/g) ?? []).length).toBe(1);
   });
   it("/institutions — 서재 기관·편수 0·상위 있음 타일", () => {
     const html = wrap(<InstitutionListBody list={insts} anchors={anchors} view={V()} />);

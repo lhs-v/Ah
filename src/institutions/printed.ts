@@ -22,6 +22,10 @@
  *     남기지 않는다) — 저자 목록 불일치 읽기는 투영이 빈 지도라 그 논문 저자 행이 전부 비고 기관은 바이라인으로만 링크된다.
  *     refetchOnMismatch면 그 불일치 읽기와 같은 문장에서 s2_fetched_at도 비운다(s2_id가 있을 때만 — s2 잡이 곧 저자 목록을 다시 받는다).
  *   - 실패 기록: 행 잠금 아래 다시 읽어 attempts+1. 그사이 읽기 기록이 섰으면 덮지 않는다(recorded false).
+ *   - 판(기관 스펙 §16): 읽기 기록은 읽은 쪽의 판(version "v1"·"v9"·null = 스탬프 없음)과 그 날짜를 싣는다. 논문 당시 읽기는 v1 쪽에서
+ *     — v2 이후 판에만 적힌 이름과 now_at 각주는 링크가 아니라 entity_relations의 날짜 있는 관찰(paperObservations → 적용 트랜잭션 안에서
+ *     relations.ts replacePaperObservations)이다. 최신판 읽기를 v1 읽기로 바꿔 끼울 때는 expect.readAt(그 최신판 읽기)이 그대로인지 잠근
+ *     뒤 본다. v1 쪽을 못 받으면(못 읽으면) 최신판 읽기에 v1Attempts를 세고(notePrintedV1Failure), 상한이면 note를 남겨 더 받지 않는다.
  * PRINTED_PROMPT_VERSION은 llm 읽기 기록마다 promptVersion으로 남는다(규칙을 바꾼 뒤 옛 판 읽기를 가릴 표지). dryrun(§14 시험값 이행)은
  * 이 프롬프트로 읽은 것이 아니라 promptVersion이 없다.
  */
@@ -31,7 +35,8 @@ import {
 } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { sanitizeJsonEscapes } from "@/notes/types";
-import { paperTimeNamesByPosition } from "./printed-shape";
+import { laterOnlyByPosition, nowAtByPosition, paperTimeNamesByPosition, type ArxivStamp, versionLabel } from "./printed-shape";
+import { replacePaperObservations, type AuthorObservationInput } from "./relations";
 
 /** 프롬프트 판 — 규칙을 바꾸면 올린다. llm 읽기 기록이 promptVersion으로 싣는다(dryrun 기록엔 없다). */
 export const PRINTED_PROMPT_VERSION = 1;
@@ -41,6 +46,8 @@ export const PRINTED_FIRST_PAGE_MAX = 7500;
 export const PRINTED_AUTHOR_LIST_MAX = 60;
 /** 실패 기록 attempts가 이 값에 이르면 잡이 더 묻지 않는다(§15.3 — attempts < 3만 대상). */
 export const PRINTED_MAX_ATTEMPTS = 3;
+/** v1 쪽 받기·읽기 실패(시도로 세는 것)가 이 값에 이르면 최신판 읽기를 논문 당시로 두고 더 받지 않는다(§16 — 읽기 기록 v1Attempts). */
+export const PRINTED_V1_MAX_ATTEMPTS = 3;
 
 /** 기관 이름 상한 — 넘으면 답을 버린다(부속·주소를 이름에 붙인 답 — 원장 raw로 들어가면 승격 카드가 쓰레기 표기를 받는다). */
 const NAME_MAX = 120;
@@ -49,7 +56,7 @@ const PRINTED_MAX = 120;
 /** 실패 기록 사유 상한. */
 const ERROR_MAX = 300;
 
-type PrintedRead = Extract<PrintedAffiliations, { status: "read" }>;
+export type PrintedRead = Extract<PrintedAffiliations, { status: "read" }>;
 type ListedAuthor = { position: number; name: string };
 
 export type ParsedPrinted = { hasInfo: boolean; authorListMatches: boolean | null; unassigned: number[]; institutions: PrintedInstitution[] };
@@ -235,14 +242,23 @@ export function parsePrintedAnswer(text: string, listed: readonly number[]): { o
 /**
  * 적용 직전 대조의 기준 — 잡이 프롬프트를 만들 때 읽은 저자 목록. authors = 위치순(같으면 저자 id순) 앞 PRINTED_AUTHOR_LIST_MAX행의
  * (위치, 저자 id) — 프롬프트에 실은 목록 그대로 · authorCount = 그 논문 저자 행 전체 수(목록 밖 저자가 바뀐 것도 잡는다).
+ * readAt = 바꿔 끼울 읽기 기록의 readAt(§16 — 최신판 읽기를 v1 읽기로 바꿀 때): 주면 지금 기록이 바로 그 읽기여야 하고, 없으면 지금 기록이
+ * 읽기가 아니어야 한다(null·실패 기록 — "그사이 읽힘").
  */
-export type PrintedExpect = { authors: { position: number; authorId: string }[]; authorCount: number };
-/** applied.refetch = 저자 목록 불일치 읽기라 s2_fetched_at을 같은 문장에서 비웠다 · stale = 아무것도 쓰지 않았다(사유는 로그용 짧은 말). */
-export type ApplyPrintedResult = { status: "applied"; refetch: boolean } | { status: "stale"; reason: string };
+export type PrintedExpect = { authors: { position: number; authorId: string }[]; authorCount: number; readAt?: string };
+/** applied.refetch = 저자 목록 불일치 읽기라 s2_fetched_at을 같은 문장에서 비웠다 · observations = 논문 출처 관찰을 맞춘 수(넘겼을 때만) ·
+ *  stale = 아무것도 쓰지 않았다(사유는 로그용 짧은 말). */
+export type ApplyPrintedResult =
+  | { status: "applied"; refetch: boolean; observations?: Awaited<ReturnType<typeof replacePaperObservations>> }
+  | { status: "stale"; reason: string };
+/** 읽기 기록에 싣는 판 칸(§16) — schema PrintedAffiliations read의 선택 칸 그대로. */
+export type PrintedVersionMeta = Pick<PrintedRead, "version" | "versionDate" | "v1Attempts" | "note" | "later">;
 
 /** expect 대조 — 잠근 논문 행 아래에서 부른다. 어긋나면 사유, 같으면 null. */
 async function staleReason(db: Db, paperId: string, current: PrintedAffiliations | null, expect: PrintedExpect): Promise<string | null> {
-  if (current?.status === "read") return "그사이 읽힘";
+  if (expect.readAt !== undefined) {
+    if (current?.status !== "read" || current.readAt !== expect.readAt) return "읽기 바뀜";
+  } else if (current?.status === "read") return "그사이 읽힘";
   const rows = await db
     .select({ position: paperAuthors.position, authorId: paperAuthors.authorId })
     .from(paperAuthors)
@@ -263,18 +279,15 @@ async function staleReason(db: Db, paperId: string, current: PrintedAffiliations
  * jsonb로 새지 않게). 저자 행 쓰기는 문장 수를 위치 수에 묶는다: 원본에 위치가 없는 행은 한 문장으로 비우고, 위치마다 한 문장(큰 팀
  * 논문의 저자 1,000여 행을 하나씩 돌지 않는다). 논문 행이 없으면(그사이 지워짐) stale.
  * expect 없이 부르는 쪽(이행 백필)은 대조 없이 덮어쓴다 — 저자 목록 대조는 그쪽이 계획 단계에서 한다.
+ * meta의 판 칸(§16 — version·versionDate·v1Attempts·note·later)은 넘긴 것만 싣는다(옛 호출은 칸 없이 그대로). observations를 넘기면
+ * (소속 읽기 잡) 같은 트랜잭션에서 그 논문의 논문 출처 관찰을 그 목록으로 맞춘다 — 저자 행과 같은 대조를 지난 뒤에만.
  */
 export async function applyPrintedRead(
   db: Db, paperId: string, value: ParsedPrinted,
-  meta: { source: "llm" | "dryrun"; model: string | null; readAt: Date; promptVersion?: number },
-  opts: { expect?: PrintedExpect; refetchOnMismatch?: boolean } = {},
+  meta: { source: "llm" | "dryrun"; model: string | null; readAt: Date; promptVersion?: number } & PrintedVersionMeta,
+  opts: { expect?: PrintedExpect; refetchOnMismatch?: boolean; observations?: readonly AuthorObservationInput[] } = {},
 ): Promise<ApplyPrintedResult> {
-  const read: PrintedRead = {
-    v: 1, status: "read", source: meta.source, readAt: meta.readAt.toISOString(), model: meta.model,
-    ...(meta.promptVersion === undefined ? {} : { promptVersion: meta.promptVersion }),
-    hasInfo: value.hasInfo, authorListMatches: value.authorListMatches, unassigned: value.unassigned,
-    institutions: value.institutions.map((i) => ({ name: i.name, unit: i.unit, printed: i.printed, kind: i.kind, authorPositions: i.authorPositions })),
-  };
+  const read = toPrintedRead(value, meta);
   const byPosition = paperTimeNamesByPosition(read); // 저자 목록 불일치면 빈 지도 — 그 논문 저자 행이 전부 빈다(printed-shape)
   const named = [...byPosition.keys()];
   return db.transaction(async (tx): Promise<ApplyPrintedResult> => {
@@ -301,8 +314,108 @@ export async function applyPrintedRead(
       await tx.update(paperAuthors).set({ affiliations: names, affiliation: names[0] ?? null })
         .where(and(ofPaper, eq(paperAuthors.position, position)));
     }
-    return { status: "applied", refetch };
+    if (opts.observations === undefined) return { status: "applied", refetch };
+    const observations = await replacePaperObservations(tx, paperId, opts.observations);
+    return { status: "applied", refetch, observations };
   });
+}
+
+/** 읽은 값 + 출처 → 저장 형상(applyPrintedRead가 쓰는 것 그대로). 칸을 골라 만든다 — 넘긴 객체의 다른 칸(시험값의 confidence·note 같은)이
+ *  jsonb로 새지 않게. 잡은 적용 전에 같은 형상으로 관찰 재료(paperObservations)를 만든다. */
+export function toPrintedRead(
+  value: ParsedPrinted, meta: { source: "llm" | "dryrun"; model: string | null; readAt: Date; promptVersion?: number } & PrintedVersionMeta,
+): PrintedRead {
+  return {
+    v: 1, status: "read", source: meta.source, readAt: meta.readAt.toISOString(), model: meta.model,
+    ...(meta.promptVersion === undefined ? {} : { promptVersion: meta.promptVersion }),
+    hasInfo: value.hasInfo, authorListMatches: value.authorListMatches, unassigned: value.unassigned,
+    institutions: value.institutions.map((i) => ({ name: i.name, unit: i.unit, printed: i.printed, kind: i.kind, authorPositions: i.authorPositions })),
+    ...versionFields(meta),
+  };
+}
+
+/** 판 칸 — 넘긴 것만(undefined는 칸째 뺀다: 옛 기록과 같은 모양을 지킨다). */
+function versionFields(m: PrintedVersionMeta): PrintedVersionMeta {
+  return {
+    ...(m.version === undefined ? {} : { version: m.version }),
+    ...(m.versionDate === undefined ? {} : { versionDate: m.versionDate }),
+    ...(m.v1Attempts === undefined ? {} : { v1Attempts: m.v1Attempts }),
+    ...(m.note === undefined ? {} : { note: m.note }),
+    ...(m.later === undefined ? {} : { later: m.later }),
+  };
+}
+
+/** 첫 쪽 스탬프 → 읽기 기록의 판 칸 둘(스탬프가 없으면 둘 다 null — "스탬프 없는 쪽"이라고 적은 것). */
+export function stampFields(stamp: ArxivStamp | null): { version: string | null; versionDate: string | null } {
+  return stamp ? { version: versionLabel(stamp.version), versionDate: stamp.date } : { version: null, versionDate: null };
+}
+
+/**
+ * v1 쪽을 받지(읽지) 못한 한 번을 최신판 읽기 기록에 센다(§16) — 시도로 세는 실패만 부른다(404·추출 실패·답 못 읽음 — 일시 장애는 안 센다).
+ * 행을 잠그고 지금 기록이 readAt의 그 읽기인지 다시 본다(아니면 recorded false — 그사이 바뀌었다). PRINTED_V1_MAX_ATTEMPTS에 닿으면
+ * note를 남긴다 — 잡은 그 뒤로 v1을 받지 않고 이 최신판 읽기를 논문 당시로 둔다. 저자 행·링크는 건드리지 않는다.
+ */
+export async function notePrintedV1Failure(
+  db: Db, paperId: string, p: { readAt: string; error: string },
+): Promise<{ attempts: number; gaveUp: boolean; recorded: boolean }> {
+  return db.transaction(async (tx) => {
+    const [row] = await tx.select({ printed: papers.printedAffiliations }).from(papers).where(eq(papers.id, paperId)).limit(1).for("update");
+    const cur = row?.printed;
+    if (cur?.status !== "read" || cur.readAt !== p.readAt) return { attempts: 0, gaveUp: false, recorded: false };
+    const attempts = (Number.isInteger(cur.v1Attempts) ? cur.v1Attempts! : 0) + 1;
+    const gaveUp = attempts >= PRINTED_V1_MAX_ATTEMPTS;
+    const next: PrintedRead = {
+      ...cur, v1Attempts: attempts,
+      ...(gaveUp ? { note: `v1 첫 쪽을 ${attempts}번 못 받아(읽어) ${cur.version ?? "최신판"} 첫 쪽을 논문 당시로 둔다: ${p.error.slice(0, ERROR_MAX)}` } : {}),
+    };
+    await tx.update(papers).set({ printedAffiliations: next }).where(eq(papers.id, paperId));
+    return { attempts, gaveUp, recorded: true };
+  });
+}
+
+/**
+ * 판을 적기 전의 읽기 기록에 판 칸을 채운다(§16 이행 백필 ① — 그 기록은 지금 first_page에서 읽었다). 기록이 읽기이고 version 칸이 아직
+ * 없을 때만(이미 있으면 updated false — 다시 돌려도 같은 상태). 저자 행·링크는 건드리지 않는다.
+ */
+export async function annotatePrintedVersion(db: Db, paperId: string, stamp: ArxivStamp | null): Promise<{ updated: boolean }> {
+  return db.transaction(async (tx) => {
+    const [row] = await tx.select({ printed: papers.printedAffiliations }).from(papers).where(eq(papers.id, paperId)).limit(1).for("update");
+    const cur = row?.printed;
+    if (cur?.status !== "read" || cur.version !== undefined) return { updated: false };
+    await tx.update(papers).set({ printedAffiliations: { ...cur, ...stampFields(stamp) } }).where(eq(papers.id, paperId));
+    return { updated: true };
+  });
+}
+
+/**
+ * 읽기(들) → 논문 출처 관찰 입력(§16 — DB 0). authorAt(위치) = 그 자리의 저자 id, 모르는 위치·정체성이 모호한 저자(identity_verdict
+ * ambiguous — 남의 사실이 붙을 수 있다)는 null을 돌려 그 자리를 건너뛴다.
+ *   ① later(v2 이후 판 읽기)가 있으면 그 판에만 보이는 논문 당시 이름(printed-shape laterOnlyByPosition) → paper_version 관찰
+ *      (valid_from = 그 판의 날짜 · paper_version = 그 판). later의 판을 모르면 싣지 않는다(paper_version 관찰은 판이 있어야 한다).
+ *   ② 두 읽기의 now_at 각주 전부(nowAtByPosition) → now_at 관찰(valid_from = 그 쪽 판의 날짜 · 판을 모르면 둘 다 null).
+ * 근거 = 인쇄 원문 조각·종류·부속. 순서는 결정론(읽기 → 위치 오름 → 항목 순).
+ */
+export function paperObservations(p: {
+  paperId: string; paperTime: PrintedRead; later: PrintedRead | null; authorAt: (position: number) => string | null;
+}): AuthorObservationInput[] {
+  const out: AuthorObservationInput[] = [];
+  const evidence = (i: PrintedInstitution) => ({ printed: i.printed, kind: i.kind, unit: i.unit });
+  const push = (byPos: Map<number, PrintedInstitution[]>, source: "paper_version" | "now_at", r: PrintedRead) => {
+    for (const pos of [...byPos.keys()].sort((a, b) => a - b)) {
+      const authorId = p.authorAt(pos);
+      if (authorId == null) continue;
+      for (const inst of byPos.get(pos)!) {
+        out.push({
+          authorId, raw: inst.name, validFrom: r.versionDate ?? null, source, paperId: p.paperId, paperVersion: r.version ?? null,
+          evidence: evidence(inst),
+        });
+      }
+    }
+  };
+  if (p.later && p.later.version != null) push(laterOnlyByPosition(p.paperTime, p.later), "paper_version", p.later);
+  push(nowAtByPosition(p.paperTime), "now_at", p.paperTime);
+  if (p.later) push(nowAtByPosition(p.later), "now_at", p.later);
+  return out;
 }
 
 /**

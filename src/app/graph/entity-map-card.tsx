@@ -146,7 +146,12 @@ export function EntityMapCard({ node, map, range, share, onSelect, onClose, onTo
 
       <CardSection label="숫자">
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
-          <Stat label="편수" value={node.papers} sub={`분수 ${node.fractional.toFixed(1)}`} />
+          {/* 산하를 접어 받은 기관(family.ts)은 계열 전체 distinct 편수 — 자기 링크 수를 아래 줄에 함께(사람 보기 카드와 같은 두 수) */}
+          <Stat
+            label={node.directPapers != null ? "계열 전체 편수" : "편수"}
+            value={node.papers}
+            sub={`${node.directPapers != null ? `직접 ${node.directPapers} · ` : ""}분수 ${node.fractional.toFixed(1)}`}
+          />
           <Stat label="load 유입" value={node.inLoad} />
           <Stat label="load 유출" value={node.outLoad} />
         </div>

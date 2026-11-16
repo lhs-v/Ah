@@ -55,7 +55,11 @@ describe("loadInboxCounts", () => {
       { raw: "not an institution", source: "llm", layer: "author_affiliation", verifyAttempts: MAX },
       { raw: "manual skip", source: "manual", layer: "author_affiliation", verifyAttempts: MAX },
       { raw: "MIT", source: "rule", layer: "author_affiliation", institutionId: inst.id },
+      { raw: "ghost", source: "pending", layer: "author_affiliation", verifyAttempts: MAX }, // 지금 어디에도 없는 옛 표기 — 사람에게도 묻지 않는다
     ]);
+    // 포기한 두 표기는 지금 쓰이는 표기다(현 소속·논문 기관 값) — 등장이 없으면 대기가 아니다(aliasesAwaitingUser · §15.6).
+    await db.insert(authors).values({ name: "G", slug: "g", currentAffiliation: "gave up" });
+    await db.insert(papers).values({ id: P1, title: "O", status: "ready", org: "gave up harder" });
     expect((await loadInboxCounts(db)).alias).toBe(2);
   });
 

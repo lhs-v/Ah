@@ -86,6 +86,36 @@ function AliasRow(props: { row: InstitutionAliasRow; options: { value: string; l
   );
 }
 
+/**
+ * 표기 표 + "쓰이지 않는 옛 표기" 접힘(기관 스펙 §15.6) — 지금 어디에도 없는 표기(row.unused — occurrences.ts: 논문 소속·바이라인·
+ * 논문 단위 기관·현재 소속 0)는 대부분 S2 저자 프로필 시절에 들어온 원장 행이다. 행은 지우지 않으므로(§3.2 되돌리기 이력) 지우지 않고
+ * 접어 둔다 — 접힌 쪽도 같은 AliasTable이라 재지정·되돌리기·재시도가 그대로 선다. 기관 상세 ⑨와 /institutions 미귀속 절이 같이 쓴다.
+ */
+export function AliasSections(props: { rows: InstitutionAliasRow[]; institutions: { institutionId: string; name: string }[] }) {
+  const { rows, institutions } = props;
+  const used = rows.filter((r) => !r.unused);
+  const unused = rows.filter((r) => r.unused);
+  return (
+    <>
+      {used.length > 0 || unused.length === 0 ? (
+        <AliasTable rows={used} institutions={institutions} />
+      ) : (
+        <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>지금 쓰이는 표기가 없습니다.</p>
+      )}
+      {unused.length > 0 && (
+        <details style={{ marginTop: 8 }}>
+          <summary style={{ fontSize: FS[0], color: "var(--muted)", cursor: "pointer" }}>쓰이지 않는 옛 표기 {unused.length}개</summary>
+          <p style={{ fontSize: FS[0], color: "var(--muted)", margin: "6px 0" }}>
+            지금 서재의 논문 소속·첫 쪽 바이라인·논문 단위 기관·현재 소속 어디에도 나오지 않는 표기입니다(대부분 S2 저자 프로필에서 온 것).
+            판정 이력이 남아 있어 지우지 않고 접어 둡니다 — 팔레트 검색·기관 프로필 프롬프트·승격 대상에서는 빠집니다.
+          </p>
+          <AliasTable rows={unused} institutions={institutions} />
+        </details>
+      )}
+    </>
+  );
+}
+
 export function AliasTable(props: { rows: InstitutionAliasRow[]; institutions: { institutionId: string; name: string }[] }) {
   const { rows, institutions } = props;
   if (rows.length === 0) {

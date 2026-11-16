@@ -20,6 +20,7 @@ import {
 } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { aliasKey, loadInstitutionContext, type InstitutionRow } from "@/institutions/rebuild";
+import { institutionFamily } from "@/institutions/family";
 import { authorListMismatch, bylineEntries, PRINTED_MIN_FIRST_PAGE, readOf } from "@/institutions/printed-shape";
 import { PAPER_INSTITUTION_VIA_LABEL } from "@/app/institutions/institution-labels";
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
@@ -301,7 +302,8 @@ export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHu
   // 칩마다 그 기관으로 접힌 저자 — 재구축 ①과 같은 규칙(행 = 논문·저자, 같은 저자의 같은 기관은 표기가 여럿이어도 1회).
   //   사용자 11-15 "호버의 소속 저자 n명보다 그 저자가 누구인지 눌렀을 때".
   const { insts, aliasMap } = piRows.length ? await loadInstitutionContext(db) : { insts: new Map<string, InstitutionRow>(), aliasMap: new Map<string, string>() };
-  const topOf = (id: string): string => insts.get(id)?.parentId ?? id;
+  // "같은 기관(모기업 수준)"의 판정은 계열 한 규칙(family.ts topOf — 흡수처 해소 뒤 상위). 전엔 parent_id 한 칸을 그대로 따랐다.
+  const topOf = institutionFamily(insts).topOf;
   const foldOf = (raw: string): string | undefined => aliasMap.get(aliasKey(raw));
   const paRows = piRows.length
     ? await db

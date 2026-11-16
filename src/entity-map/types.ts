@@ -10,7 +10,11 @@ export type XY = { x: number; y: number };
 
 export type EntityNode = {
   id: string; kind: Lens; slug: string; name: string;
-  papers: number; fractional: number; paperIds: string[]; years: number[];
+  /** 접은 뒤 중복 제거한 논문 수 — 산하를 접어 받은 기관이면 계열 전체(두 자식에 걸린 논문 1편) */
+  papers: number;
+  /** 산하를 접어 받은 기관 노드(접기 켜짐)만 — 그 기관 자신의 링크 수(카드 "계열 전체 N편 · 직접 M편"). 그 밖은 없다. */
+  directPapers?: number;
+  fractional: number; paperIds: string[]; years: number[];
   medianYear: number | null; span: [number, number] | null;
   /** anchors.position 순, 합 1(앵커 있는 논문 기준) · 전부 잔여면 [] */
   anchorShare: number[];

@@ -10,10 +10,12 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import type { ReactElement } from "react";
 import { InstitutionHeader } from "@/app/institutions/institution-header";
 import { InstitutionProfileSection } from "@/app/institutions/institution-profile-section";
-import { InstitutionPapers, InstitutionAuthors, InstitutionMoves } from "@/app/institutions/institution-tables";
+import {
+  InstitutionPapers, InstitutionAuthors, InstitutionMoves, InstitutionChildren, paperScopeHref, parsePaperScope,
+} from "@/app/institutions/institution-tables";
 import { TrajectoryBars } from "@/app/institutions/trajectory-bars";
 import { MovementGraph } from "@/app/institutions/movement-graph";
-import { AliasTable } from "@/app/institutions/alias-table";
+import { AliasSections, AliasTable } from "@/app/institutions/alias-table";
 import { reassignChoice } from "@/app/institutions/institution-labels";
 import { buildMovementGraph, layoutMovementGraph } from "@/app/institutions/movement-layout";
 import { backTarget, withFrom } from "@/app/nav-back";
@@ -49,6 +51,7 @@ const detail: InstitutionDetail = {
     },
     { id: P23, title: "Gemini", year: "2023", via: "paper_org", authors: [], authorCount: 2 },
   ],
+  family: null, // 산하 없는 기관(잎) — 산하를 둔 기관의 형상은 아래 parentDetail
   authorRows: [
     {
       authorId: "00000000-0000-4000-8000-00000000000a", slug: "alice-a", name: "Alice A", papers: 2,
@@ -66,17 +69,95 @@ const detail: InstitutionDetail = {
   aliases: [
     {
       raw: "Google Brain", institutionId: INST_ID, source: "rule", layer: "author_affiliation", decidedAt: at, verifyAttempts: 0,
-      attemptsExhausted: false, latestRevision: null, canRevert: false,
+      attemptsExhausted: false, latestRevision: null, canRevert: false, unused: false,
     },
     {
       raw: "DeepMind", institutionId: INST_ID, source: "pending", layer: "paper_org", decidedAt: null, verifyAttempts: 3,
       attemptsExhausted: true,
       latestRevision: { id: "00000000-0000-4000-8000-0000000000r1", action: "reassign", actor: "user", reason: "재지정", createdAt: at, revertedById: null },
-      canRevert: true,
+      canRevert: true, unused: false,
     },
   ],
   runnerActiveSinceRequest: false,
 };
+
+// ── 산하를 둔 기관(기관 스펙 §15.6 — family.ts) — institutionDetail이 family 재료를 싣는 형상. 계열 전체 3편 = 직접 1편(P30) +
+//    산하 두 곳(DeepMind 2편 · Research 1편) — P17은 두 산하에 함께 걸려 계열 전체에서 한 번만 센다(합 4 ≠ 3).
+const P30 = "00000000-0000-4000-8000-000000000030";
+const parentDetail: InstitutionDetail = {
+  ...detail,
+  institutionId: "00000000-0000-4000-8000-0000000000g1", slug: "google", name: "Google", parent: null,
+  paperCount: 1, authorCount: 1, latestYear: "2024",
+  libraryPapers: [{ id: P30, title: "Direct Paper", year: "2024", via: "author_affiliation", authors: [], authorCount: 1 }],
+  family: {
+    paperCount: 3,
+    children: [{ slug: "google-deepmind", name: "Google DeepMind", papers: 2 }, { slug: "google-research", name: "Google Research", papers: 1 }],
+    papers: [
+      { id: P17, title: "Attention Is All You Need", year: "2017", via: "author_affiliation", authors: [{ slug: "alice-a", name: "Alice A", position: 0, isFirst: true }], authorCount: 3 },
+      { id: P23, title: "Gemini", year: "2023", via: "paper_org", authors: [], authorCount: 2 },
+      { id: P30, title: "Direct Paper", year: "2024", via: "author_affiliation", authors: [], authorCount: 1 },
+    ],
+  },
+};
+
+describe("산하를 둔 기관 — 헤더 두 수 · 산하 기관 표 · 논문 범위 전환(§15.6)", () => {
+  const parentPath = "/institutions/google";
+  it("헤더: 계열 전체가 첫 수, 직접이 둘째 수 — 잎의 '서재 N편'은 서지 않는다", () => {
+    const html = render(<InstitutionHeader detail={parentDetail} />);
+    expect(html).toContain("계열 전체 3편");
+    expect(html).toContain("직접 1편");
+    expect(html).not.toContain("서재 1편");
+    expect(html.indexOf("계열 전체 3편")).toBeLessThan(html.indexOf("직접 1편"));
+    expect(render(<InstitutionHeader detail={detail} />)).toContain("서재 3편"); // 잎은 그대로
+  });
+  it("산하 기관 표: 이름 → 그 기관 페이지(복귀 좌표) · 직접 편수 · 합이 계열 전체와 갈리는 까닭을 글로 · 산하 없으면 블록 없음", () => {
+    const html = render(<InstitutionChildren family={parentDetail.family!} directCount={parentDetail.paperCount} backPath={parentPath} />);
+    expect(html).toContain("산하 기관 2곳");
+    expect(html).toContain("<table");
+    expect(html).toContain(`href="${withFrom("/institutions/google-deepmind", parentPath)}"`);
+    expect(html).toContain(`href="${withFrom("/institutions/google-research", parentPath)}"`);
+    expect(html.indexOf("Google DeepMind")).toBeLessThan(html.indexOf("Google Research")); // 편수 내림(로더 순서 그대로)
+    expect(html).toContain("계열 전체 3편 = 이 기관 직접 1편과 산하 기관 논문을 합친 수 — 두 곳에 함께 걸린 논문은 한 번 셉니다.");
+    expect(html).not.toContain("title="); // 정보가 호버에만 있지 않다
+    expect(render(<InstitutionChildren family={{ ...parentDetail.family!, children: [] }} directCount={1} backPath={parentPath} />)).toBe("");
+  });
+  it("범위 전환: 기본 = 계열 전체(aria-current) · 직접 = ?scope=direct · 두 칩에 수 · 목록 자리(#papers)로 · ?from 유지", () => {
+    expect(parsePaperScope(undefined)).toBe("family");
+    expect(parsePaperScope("direct")).toBe("direct");
+    expect(parsePaperScope(["direct", "family"])).toBe("direct");
+    expect(parsePaperScope("Direct")).toBe("family"); // 오타·대소문자는 기본
+    expect(paperScopeHref("google", "family")).toBe("/institutions/google#papers");
+    expect(paperScopeHref("google", "direct")).toBe("/institutions/google?scope=direct#papers");
+    expect(paperScopeHref("google", "direct", "/institutions")).toBe(`/institutions/google?scope=direct&from=${encodeURIComponent("/institutions")}#papers`);
+    const scope = (value: "family" | "direct") => ({
+      value, familyHref: paperScopeHref("google", "family"), directHref: paperScopeHref("google", "direct"), familyCount: 3, directCount: 1,
+    });
+    /** 글이 text인 링크의 여는 태그 — 속성 순서(next/link는 href를 끝에 둔다)에 기대지 않는다. */
+    const tagOf = (html: string, text: string) => {
+      const end = html.indexOf(`>${text}</a>`);
+      return end < 0 ? "" : html.slice(html.lastIndexOf("<a", end), end + 1);
+    };
+    const fam = render(<InstitutionPapers papers={parentDetail.family!.papers} backPath={parentPath} scope={scope("family")} />);
+    expect(fam).toContain('id="papers"');
+    expect(fam).toContain("연도별 서재 논문 3편");
+    expect(tagOf(fam, "계열 전체 3편")).toContain('href="/institutions/google#papers"');
+    expect(tagOf(fam, "계열 전체 3편")).toContain('aria-current="page"');
+    expect(tagOf(fam, "직접 1편")).toContain('href="/institutions/google?scope=direct#papers"');
+    expect(tagOf(fam, "직접 1편")).not.toContain("aria-current");
+    expect(fam).toContain(`href="${withFrom("/authors/alice-a", parentPath)}"`); // 계열 전체 목록의 칩(구성원 소속 저자)
+    const direct = render(<InstitutionPapers papers={parentDetail.libraryPapers} backPath={parentPath} scope={scope("direct")} />);
+    expect(direct).toContain("연도별 서재 논문 1편");
+    expect(tagOf(direct, "직접 1편")).toContain('aria-current="page"');
+    expect(tagOf(direct, "계열 전체 3편")).not.toContain("aria-current");
+    expect(direct).not.toContain("Attention Is All You Need");
+    expect(render(<InstitutionPapers papers={detail.libraryPapers} backPath={backPath} />)).not.toContain('aria-label="논문 범위"'); // 잎은 전환 없음
+  });
+  it("궤적·저자 표는 이 기관 자신의 값 — 산하를 둔 기관에선 머리에 '직접'을 적는다", () => {
+    expect(render(<TrajectoryBars trajectory={detail.trajectory} areaMeta={detail.areaMeta} note="직접 1편" />)).toContain("연도별 궤적 · 직접 1편");
+    expect(render(<InstitutionAuthors rows={detail.authorRows} backPath={parentPath} note="직접 소속" />)).toContain("서재 저자 2명 · 직접 소속");
+    expect(render(<InstitutionAuthors rows={detail.authorRows} backPath={backPath} />)).toContain("서재 저자 2명</h2>");
+  });
+});
 
 describe("InstitutionHeader — ①", () => {
   it("이름·상위 링크·지표 3 · links 카드", () => {
@@ -158,10 +239,10 @@ describe("TrajectoryBars — ⑤", () => {
 describe("MovementGraph — ③", () => {
   it("노드 원·반경·방향 화살 marker·title 툴팁 저자 이름 · 토글 버튼", () => {
     const nodes = [
-      { id: "d", slug: "google-deepmind", name: "Google DeepMind", papers: 4, parentId: "g" },
-      { id: "m", slug: "meta", name: "Meta", papers: 2, parentId: null },
+      { id: "d", slug: "google-deepmind", name: "Google DeepMind", papers: 4 },
+      { id: "m", slug: "meta", name: "Meta", papers: 2 },
     ];
-    const raw = layoutMovementGraph(buildMovementGraph(nodes, [{ fromId: "d", toId: "m", authorName: "Alice A" }]));
+    const raw = layoutMovementGraph(buildMovementGraph(nodes, [{ fromId: "d", toId: "m", authorId: "a", authorName: "Alice A" }]));
     const html = render(<MovementGraph raw={raw} collapsed={raw} />);
     expect(html).toContain("<svg");
     expect(html).toContain("marker-end");
@@ -194,6 +275,33 @@ describe("AliasTable — ⑨", () => {
   });
 });
 
+// 쓰이지 않는 옛 표기(§15.6 — occurrences.ts가 등장 0으로 판정한 원장 행)는 지우지 않고 접는다 — 접힌 쪽도 같은 표라 버튼이 선다.
+describe("AliasSections — 쓰이지 않는 옛 표기 접힘", () => {
+  const unusedRow: InstitutionDetail["aliases"][number] = {
+    raw: "Stanford University", institutionId: INST_ID, source: "llm", layer: "author_affiliation", decidedAt: at, verifyAttempts: 0,
+    attemptsExhausted: false, latestRevision: null, canRevert: false, unused: true,
+  };
+  it("쓰이는 표기는 표, 옛 표기는 <details> 접힘(수·까닭) — 표 둘", () => {
+    const html = render(<AliasSections rows={[...detail.aliases, unusedRow]} institutions={[{ institutionId: "g", name: "Google" }]} />);
+    const fold = html.indexOf("<details");
+    expect(fold).toBeGreaterThan(html.indexOf("Google Brain")); // 쓰이는 표가 먼저
+    expect(html.indexOf("Stanford University")).toBeGreaterThan(fold); // 옛 표기는 접힌 쪽에만
+    expect(html).toContain("쓰이지 않는 옛 표기 1개");
+    expect(html).toContain("판정 이력이 남아 있어 지우지 않고 접어 둡니다");
+    expect((html.match(/<table/g) ?? []).length).toBe(2);
+    expect(html).not.toMatch(/<details[^>]* open/); // 기본은 접힘
+  });
+  it("전부 옛 표기면 안내 한 줄 + 접힘 · 옛 표기가 없으면 접힘이 없다(전과 같은 표 하나)", () => {
+    const only = render(<AliasSections rows={[unusedRow]} institutions={[]} />);
+    expect(only).toContain("지금 쓰이는 표기가 없습니다.");
+    expect(only).not.toContain("이 기관으로 접힌 표기가 없습니다");
+    expect((only.match(/<table/g) ?? []).length).toBe(1);
+    const none = render(<AliasSections rows={detail.aliases} institutions={[]} />);
+    expect(none).not.toContain("<details");
+    expect(none).toBe(render(<AliasTable rows={detail.aliases} institutions={[]} />));
+  });
+});
+
 // 재지정 폼(alias-reassign-form — 표와 인박스 alias 카드가 같이 쓴다)의 선택 → PATCH 본문 조립(institution-labels reassignChoice).
 describe("reassignChoice — 재지정 폼 본문", () => {
   const options = [{ value: "g", label: "Google" }, { value: "__new__", label: "새 기관…" }];
@@ -216,13 +324,13 @@ describe("미귀속 표기 — AliasTable 재사용", () => {
   const orphans: InstitutionDetail["aliases"] = [
     {
       raw: "Fresh Lab", institutionId: null, source: "pending", layer: "author_affiliation", decidedAt: null, verifyAttempts: 0,
-      attemptsExhausted: false, latestRevision: null, canRevert: false,
+      attemptsExhausted: false, latestRevision: null, canRevert: false, unused: false,
     },
     {
       raw: "Independent Researcher", institutionId: null, source: "llm", layer: "author_affiliation", decidedAt: at, verifyAttempts: 0,
       attemptsExhausted: false,
       latestRevision: { id: "00000000-0000-4000-8000-0000000000r2", action: "skip", actor: "llm", reason: "기관 아님", createdAt: at, revertedById: null },
-      canRevert: true,
+      canRevert: true, unused: false,
     },
   ];
   // 재시도 버튼은 pending뿐 아니라 **미귀속 전량**에 선다: "기관 아님"(llm·institution_id null) 판정도

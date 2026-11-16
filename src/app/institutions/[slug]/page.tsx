@@ -17,9 +17,11 @@ import { EntityMapLink } from "@/app/entity-map-link";
 import { fmtAbs } from "@/app/format-time";
 import { InstitutionHeader } from "@/app/institutions/institution-header";
 import { InstitutionProfileSection } from "@/app/institutions/institution-profile-section";
-import { InstitutionAuthors, InstitutionMoves, InstitutionPapers } from "@/app/institutions/institution-tables";
+import {
+  InstitutionAuthors, InstitutionChildren, InstitutionMoves, InstitutionPapers, paperScopeHref, parsePaperScope,
+} from "@/app/institutions/institution-tables";
 import { TrajectoryBars } from "@/app/institutions/trajectory-bars";
-import { AliasTable } from "@/app/institutions/alias-table";
+import { AliasSections } from "@/app/institutions/alias-table";
 import { VisitBeacon } from "@/app/visit-beacon";
 // 깊이 읽기 화면(2026-10-07 통일 2묶음): 틀 864·글 열 640은 home-scale 정본(옛 860·760·"1rem").
 import { FS, PAGE_PAD, READ_FRAME_W, READ_MEASURE_W } from "@/app/home/home-scale";
@@ -27,12 +29,15 @@ import { FS, PAGE_PAD, READ_FRAME_W, READ_MEASURE_W } from "@/app/home/home-scal
 // 기관 상세 /institutions/[slug](기관 스펙 §8 — authors/[slug]/page.tsx 템플릿 동형): 9블록을 조립만 한다.
 // ① 헤더(+links 카드) ② 어떤 곳인가 ③ 절 블록(EntitySectionsView kind=institution — 코드 무변 재사용)
 // ④ 프로필 갱신(상태기 + "달라진 것" 한 줄) ⑤ 궤적 막대 ⑥ 연도별 서재 논문 ⑦ 서재 저자 ⑧ 유입·유출 ⑨ 표기.
+// 산하를 둔 기관(family.ts — §15.6)은 ①′ 산하 기관 표가 헤더 아래 서고, ⑥은 범위 전환(계열 전체 | 직접 — ?scope=direct)을 단다.
+//   기본은 계열 전체(헤더 첫 수와 같은 묶음). ⑤·⑦은 이 기관 자신의 값이라(프로필 스냅샷과 같은 묶음) 머리에 "직접"을 적는다.
+//   ⑧은 계열 단위다(같은 계열 안의 이동은 유입·유출이 아니다 — movement.ts flowsOf). 잎 기관은 전과 같다.
 // force-dynamic: 재지정·되돌리기·갱신 요청이 router.refresh()로 이 페이지를 재조회한다(상태기가 그 재조회로 전이).
 export const dynamic = "force-dynamic";
 
-export default async function InstitutionDetailPage(props: { params: Promise<{ slug: string }>; searchParams: Promise<{ from?: string }> }) {
+export default async function InstitutionDetailPage(props: { params: Promise<{ slug: string }>; searchParams: Promise<{ from?: string; scope?: string }> }) {
   const { slug } = await props.params;
-  const { from } = await props.searchParams;
+  const { from, scope: scopeRaw } = await props.searchParams;
   // 앵커 로더는 요청당 1회(앵커 묶음) — 상세(궤적·areaMeta)와 라이브 스냅샷(byYearArea)이 같은 view를 본다.
   const anchorView = await loadPaperAnchors(db);
   // 기관 전량·별칭 원장도 요청당 1회(감사 A76) — 상세(이동·궤적)와 라이브 스냅샷이 같은 값을 나눠 쓴다.
@@ -71,6 +76,18 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
 
   const label = backLabel(back); // "/institutions"도 nav-back 표에 있다(audit A24)
 
+  // 논문 목록 범위 — 산하를 둔 기관만 고른다(잎은 늘 이 기관 자신의 목록). 전환 링크는 ?from을 그대로 싣는다(백링크가 남게).
+  const fam = detail.family;
+  const scope = parsePaperScope(scopeRaw);
+  const papers = fam && scope === "family" ? fam.papers : detail.libraryPapers;
+  const scopeSwitch = fam ? {
+    value: scope,
+    familyHref: paperScopeHref(detail.slug, "family", from),
+    directHref: paperScopeHref(detail.slug, "direct", from),
+    familyCount: fam.paperCount,
+    directCount: detail.paperCount,
+  } : undefined;
+
   return (
     <main style={{ maxWidth: READ_FRAME_W, margin: "0 auto", padding: PAGE_PAD }}>
       <VisitBeacon kind="institution" id={detail.institutionId} />
@@ -79,8 +96,9 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
         <EntityMapLink lens="institution" from={backPath} />
       </p>
 
-      {/* ① 헤더 + links 카드(헤더가 품는다) */}
+      {/* ① 헤더 + links 카드(헤더가 품는다) · ①′ 산하 기관(산하를 둔 기관만 — 헤더의 "계열 전체"가 무엇을 합친 수인지) */}
       <InstitutionHeader detail={detail} />
+      {fam && <InstitutionChildren family={fam} directCount={detail.paperCount} backPath={backPath} />}
 
       {/* ② 어떤 곳인가 */}
       <InstitutionProfileSection detail={detail} />
@@ -109,15 +127,15 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
       </section>
 
       {/* ⑤ 궤적 ⑥ 논문 ⑦ 저자 ⑧ 유입·유출 */}
-      <TrajectoryBars trajectory={detail.trajectory} areaMeta={detail.areaMeta} />
-      <InstitutionPapers papers={detail.libraryPapers} backPath={backPath} />
-      <InstitutionAuthors rows={detail.authorRows} backPath={backPath} />
+      <TrajectoryBars trajectory={detail.trajectory} areaMeta={detail.areaMeta} note={fam ? `직접 ${detail.paperCount}편` : undefined} />
+      <InstitutionPapers papers={papers} backPath={backPath} scope={scopeSwitch} />
+      <InstitutionAuthors rows={detail.authorRows} backPath={backPath} note={fam ? "직접 소속" : undefined} />
       <InstitutionMoves movesIn={detail.movesIn} movesOut={detail.movesOut} backPath={backPath} />
 
-      {/* ⑨ 표기(별칭) — 재지정·되돌리기·재시도 */}
+      {/* ⑨ 표기(별칭) — 재지정·되돌리기·재시도 · 지금 쓰이지 않는 옛 표기는 접힘(§15.6) */}
       <section style={{ marginTop: 20 }}>
         <h2 style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>표기(별칭)</h2>
-        <AliasTable rows={detail.aliases} institutions={institutionOptions} />
+        <AliasSections rows={detail.aliases} institutions={institutionOptions} />
       </section>
     </main>
   );

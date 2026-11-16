@@ -1,7 +1,7 @@
 /**
  * 논문의 기관 한 줄(institutions/display.ts · 기관 스펙 §15) — 지도·서재·팔레트·논문 머리가 읽는 **한 규칙**.
  * 잡는 계약: ① 원천은 paper_institutions 하나 — 순서 = 근거(저자 소속 → 첫 쪽 바이라인 → 논문 단위 기관) → 소속 저자 수 내림 → 이름(코드유닛)
- * ② 이름은 aliasDisplayName과 같은 접기(상위가 있으면 상위 이름)·접은 이름이 겹치면 첫 자리만 — actual은 접기 전 이름(검색 재료)
+ * ② 이름은 계열 접기(family.ts nameOf — 상위가 있으면 상위 이름)·접은 이름이 겹치면 첫 자리만 — actual은 접기 전 이름(검색 재료)
  * ③ 링크가 없는 논문만 papers.org 폴백(원장으로 접고, 없으면 원문 trim · 빈 값은 없음) ④ 한 줄 = 첫 이름(orgLine) · 검색 한 줄 = actual을 ", "로
  * ⑤ 로더는 논문 id로 좁힐 수 있다 ⑥ 한 줄 화면 넷이 이 모듈을 읽고 옛 사슬("papers.org → 1저자 소속" · CWC organizations)이 돌아오지 않는다.
  */
@@ -78,6 +78,25 @@ describe("paperOrgsOf — 순수 규칙", () => {
     ], { insts, aliasMap: new Map() });
     expect([...got.keys()]).toEqual(["p"]);
     expect(got.get("p")).toEqual({ names: ["MIT"], actual: ["MIT"] });
+  });
+
+  // 계열 한 규칙(family.ts — 11-16): 접기는 흡수처 해소 뒤 상위. 옛 접기(parent_id 한 칸)는 흡수된 상위의 이름("Old Parent")을 냈다.
+  it("상위가 흡수됐으면 흡수처 이름으로 접는다 — 링크도 papers.org 폴백도 같은 규칙", () => {
+    const withMerged = new Map([
+      ...insts,
+      ...[
+        { id: "alphabet", slug: "alphabet", name: "Alphabet", parentId: null, mergedIntoId: null },
+        { id: "old", slug: "old", name: "Old Parent", parentId: null, mergedIntoId: "alphabet" },
+        { id: "xlab", slug: "xlab", name: "X Lab", parentId: "old", mergedIntoId: null },
+      ].map((i) => [i.id, i] as const),
+    ]);
+    const got = paperOrgsOf(
+      [{ id: "linked", org: null }, { id: "fallback", org: "X" }],
+      [link("linked", "xlab", "author_affiliation", 1)],
+      { insts: withMerged, aliasMap: new Map([["X", "xlab"]]) },
+    );
+    expect(got.get("linked")).toEqual({ names: ["Alphabet"], actual: ["X Lab"] });
+    expect(got.get("fallback")).toEqual({ names: ["Alphabet"], actual: ["X Lab"] });
   });
 
   it("orgLine = 첫 이름(지도 카드 orgs[0]과 같은 값) · orgSearchLine = 접기 전 이름을 \", \"로 · 없으면 null", () => {

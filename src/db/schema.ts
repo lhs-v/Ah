@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision, real, unique, index, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, date, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision, real, unique, index, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 // 잡 id·상태 어휘 정본(실행 구조 리뉴얼 §2·§5). 상대 경로인 이유: drizzle-kit이 이 파일을 번들할 때 `@/` 별칭을 풀지 못한다.
 import { JOB_IDS, JOB_RUN_NAMES, JOB_STATUSES } from "../jobs/ids";
 import { CODEX_MODELS, LLM_PROVIDERS } from "../jobs/llm-vocab";
@@ -79,6 +79,10 @@ export const papers = pgTable("papers", {
   // 첫 쪽에 적힌 저자 소속의 읽기 원본(기관 스펙 §15 — 소속 읽기 잡 `affiliations`·이행 백필만 쓴다). null = 아직 안 읽음.
   // 저자별 값은 paper_authors.affiliations로 펼쳐 둔다(같은 트랜잭션) — 기관 링크·이동·씨앗은 그 칸을 읽는다.
   printedAffiliations: jsonb("printed_affiliations").$type<PrintedAffiliations>(),
+  // 첫 쪽의 v1 판 글(기관 스펙 §16) — first_page는 인입 때 받은 **최신판**(버전 없는 arXiv 주소)이라 v2 이후 판이면 그 판의 소속이 적혀
+  // 있다(Adam v9의 OpenAI). 그런 arXiv 논문에서만 소속 읽기 잡이 https://arxiv.org/pdf/<id>v1.pdf의 1쪽을 받아 둔다 — 논문 당시 소속은
+  // 이 쪽에서 읽는다. null = 안 받음·받을 필요 없음(first_page가 v1·스탬프 없음·arXiv id 없음). 쓰는 곳은 affiliations 잡 하나.
+  firstPageV1: text("first_page_v1"),
   // 이정표 지위 — kind(출처)와 분리된 단일 진실. 승인된 제안만 이 값을 바꾼다 (스펙 §3.3)
   isMilestone: boolean("is_milestone").notNull().default(false),
   // 코퍼스 큐레이션 메타 (업로드 논문은 전부 기본값 — 스펙 §3.5)
@@ -436,6 +440,17 @@ export type PrintedAffiliations =
       /** 첫 쪽에 이름은 있는데 소속을 못 찾은 저자 위치. */
       unassigned: number[];
       institutions: PrintedInstitution[];
+      // ── 판(기관 스펙 §16 — 칸이 없으면 판을 적기 전의 옛 기록: 이행 백필이 first_page 스탬프로 채운다) ──
+      /** 읽은 쪽의 arXiv 판("v1"·"v9" — 스탬프 "arXiv:1412.6980v9 [cs.LG] 30 Jan 2017"). null = 스탬프 없는 쪽(arXiv 밖 PDF 등). */
+      version?: string | null;
+      /** 그 판의 날짜(YYYY-MM-DD — 스탬프의 날짜). version이 null이면 null. */
+      versionDate?: string | null;
+      /** v1이 아닌 판을 논문 당시로 둔 기록에서 v1 쪽 받기·읽기가 실패한 수(시도로 세는 실패만 — 일시 장애는 안 센다). 상한이면 더 받지 않는다. */
+      v1Attempts?: number;
+      /** v1 쪽을 끝내 못 받아(읽어) 최신판을 논문 당시로 둔 까닭 한 줄 — 있으면 잡이 다시 받지 않는다. */
+      note?: string;
+      /** 이 v1 읽기가 대신한 최신판 읽기의 출처 — 그 판에만 보인 소속은 entity_relations 관찰(source paper_version)로 갔다. */
+      later?: { version: string; versionDate: string | null; source: "llm" | "dryrun"; readAt: string; model: string | null };
     }
   | { v: 1; status: "failed"; attempts: number; at: string; error: string };
 
@@ -559,6 +574,95 @@ export const paperInstitutions = pgTable(
     authorCount: integer("author_count").notNull().default(0),
   },
   (t) => [primaryKey({ columns: [t.paperId, t.institutionId] })],
+);
+
+// ── 날짜 있는 관계(2026-11-16 기관 스펙 §16 · 0075) — 저자 소속 관찰 · 기관 사이 관계 ─────────────────────────────
+// 소속과 계층에 **시간**이 없었다: authors.current_affiliation은 날짜 없이 덮어쓰는 문장 하나, institutions.parent_id·merged_into_id는
+// 날짜·이력 없는 칸, 씨앗표는 씨앗 적용마다 다시 덮었다. 한 표가 "언제부터 언제까지 무엇이었나"를 행으로 담는다.
+// entity_sections·entity_revisions와 같은 **다형**(subject_kind + subject_id) — 주어가 저자·기관 두 표에 걸쳐 subject_id에 FK가 없다
+// (참조 무결성은 쓰기 모듈의 kind와 읽기 함수의 조인에 있다). 목적어는 기관 관계면 기관 id(FK), 저자 관찰이면 **인쇄·원문 표기 그대로**
+// (object_raw — 표기 → 기관 접기는 별칭 원장 하나의 결정이라 저자 관찰에 접은 기관 id를 적지 않는다).
+// 쓰는 곳은 src/institutions/relations.ts 한 모듈이고, 이 표에서 나오는 캐시 둘도 그 모듈만 쓴다(같은 트랜잭션):
+//   authors.current_affiliation = 그 저자의 최신 author_verify|user 관찰 · institutions.parent_id·merged_into_id = 지금 서 있는
+//   part_of·merged_into 관계(valid_to null ∧ 대체되지 않음). 논문 당시 소속(paper_authors.affiliations — v1 첫 쪽)은 여기 다시 적지 않는다.
+
+/** 주어 종류 — author(저자 소속 관찰) · institution(기관 사이 관계). */
+export const ENTITY_RELATION_SUBJECT_KINDS = ["author", "institution"] as const;
+export type EntityRelationSubjectKind = (typeof ENTITY_RELATION_SUBJECT_KINDS)[number];
+/** 저자 관계 어휘 — 소속 관찰 하나. */
+export const AUTHOR_RELATION_KINDS = ["affiliated_with"] as const;
+/** 기관 관계 어휘 — part_of(상위 조직 · 캐시 parent_id) · merged_into(흡수 · 캐시 merged_into_id) · renamed_to(개명 — 기록만) ·
+ *  spun_out_of(분사 — 기록만). 앞의 둘은 주어마다 지금 서 있는 관계가 하나다. */
+export const INSTITUTION_RELATION_KINDS = ["part_of", "merged_into", "renamed_to", "spun_out_of"] as const;
+export type InstitutionRelationKind = (typeof INSTITUTION_RELATION_KINDS)[number];
+export const ENTITY_RELATION_KINDS = [...AUTHOR_RELATION_KINDS, ...INSTITUTION_RELATION_KINDS] as const;
+export type EntityRelationKind = (typeof ENTITY_RELATION_KINDS)[number];
+/** 저자 관찰의 출처 — paper_version(논문의 v2 이후 판 첫 쪽에만 적힌 이름 · valid_from = 그 판의 날짜) · now_at(첫 쪽 "Now at X" 각주 ·
+ *  valid_from = 그 쪽 판의 날짜) · author_verify(저자 검증기의 현 소속 · valid_from = 검증한 날) · user(사람 — 되돌리기). 캐시
+ *  current_affiliation은 뒤의 둘만 본다. */
+export const AUTHOR_OBSERVATION_SOURCES = ["paper_version", "now_at", "author_verify", "user"] as const;
+export type AuthorObservationSource = (typeof AUTHOR_OBSERVATION_SOURCES)[number];
+/** 기관 관계의 출처 — seed(씨앗표 · 한 번만 넣는다) · llm(기관 승격) · user(별칭 재지정 API의 새 기관). */
+export const INSTITUTION_RELATION_SOURCES = ["seed", "llm", "user"] as const;
+export type InstitutionRelationSource = (typeof INSTITUTION_RELATION_SOURCES)[number];
+export const ENTITY_RELATION_SOURCES = ["paper_version", "now_at", "author_verify", "user", "seed", "llm"] as const;
+export type EntityRelationSource = (typeof ENTITY_RELATION_SOURCES)[number];
+
+const sqlList = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
+
+export const entityRelations = pgTable(
+  "entity_relations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    subjectKind: text("subject_kind", { enum: ENTITY_RELATION_SUBJECT_KINDS }).notNull(),
+    // 다형 — authors.id 또는 institutions.id(FK 없음 · 머리주석).
+    subjectId: uuid("subject_id").notNull(),
+    kind: text("kind", { enum: ENTITY_RELATION_KINDS }).notNull(),
+    // 기관 관계의 목적어. 기관 행이 지워지면(별칭 되돌리기의 빈 새 기관 삭제) 그 기관을 가리키던 관계도 함께 간다.
+    objectInstitutionId: uuid("object_institution_id").references(() => institutions.id, { onDelete: "cascade" }),
+    // 저자 관찰의 목적어 — 첫 쪽에 적힌 이름·검증기가 적은 현 소속 문장 그대로(trim). 별칭 원장 raw와 같은 키 규칙.
+    objectRaw: text("object_raw"),
+    // 그 사실이 서 있던 기간(날짜 — 시각이 아니다). null = 모름. valid_to null = 아직 서 있다(끝난 날을 모름 포함).
+    validFrom: date("valid_from", { mode: "string" }),
+    validTo: date("valid_to", { mode: "string" }),
+    source: text("source", { enum: ENTITY_RELATION_SOURCES }).notNull(),
+    // 논문 출처 관찰(paper_version·now_at)의 논문과 판("v9" — 스탬프 없는 쪽이면 null). 논문이 지워지면 함께 간다.
+    paperId: uuid("paper_id").references(() => papers.id, { onDelete: "cascade" }),
+    paperVersion: text("paper_version"),
+    // 근거 — 인쇄 원문 조각·URL·사유·묶음 id·원장 행 id(형상은 relations.ts 생산자가 정한다). 화면은 접이식 JSON.
+    evidence: jsonb("evidence").$type<Record<string, unknown>>(),
+    // 이 행을 대신한 행(정정 — 끝난 사실은 valid_to로 닫고, 틀렸던 기록은 대체한다). 자기 id면 대체 없이 철회(사람이 되돌린 관찰).
+    // null = 서 있는 기록. 자기참조라 반환 타입 주석(AnyPgColumn) 필요 — author_identity_revisions.reverted_by_id 관례.
+    supersededBy: uuid("superseded_by").references((): AnyPgColumn => entityRelations.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    // 주어·종류·목적어·출처의 조합 — 저자는 affiliated_with + 원문 표기, 기관은 네 관계 + 기관 id(자기 자신 금지).
+    check("entity_relations_shape", sql`(
+      ${t.subjectKind} = 'author' and ${t.kind} in (${sqlList(AUTHOR_RELATION_KINDS)})
+        and ${t.objectInstitutionId} is null and ${t.objectRaw} is not null and btrim(${t.objectRaw}) <> ''
+        and ${t.source} in (${sqlList(AUTHOR_OBSERVATION_SOURCES)})
+    ) or (
+      ${t.subjectKind} = 'institution' and ${t.kind} in (${sqlList(INSTITUTION_RELATION_KINDS)})
+        and ${t.objectInstitutionId} is not null and ${t.objectRaw} is null and ${t.objectInstitutionId} <> ${t.subjectId}
+        and ${t.source} in (${sqlList(INSTITUTION_RELATION_SOURCES)})
+    )`),
+    // 논문 출처 관찰만 논문을 든다 · 판은 논문이 있을 때만 · paper_version 관찰은 판이 있다(v2 이후 판에서 왔다).
+    check("entity_relations_paper", sql`(${t.source} in ('paper_version', 'now_at')) = (${t.paperId} is not null)
+      and (${t.paperVersion} is null or ${t.paperId} is not null)
+      and (${t.source} <> 'paper_version' or ${t.paperVersion} is not null)`),
+    check("entity_relations_period", sql`${t.validFrom} is null or ${t.validTo} is null or ${t.validTo} >= ${t.validFrom}`),
+    // 같은 관찰은 한 번(relations.ts가 ON CONFLICT DO NOTHING으로 거른다). superseded_by까지 키에 넣어 **서 있는 행끼리만** 겹치지 않게
+    // 한다 — 대체된 행과 같은 관찰을 다시 적는 것(되돌린 뒤 다시 검증)은 막지 않는다. null끼리도 같다고 본다(NULLS NOT DISTINCT).
+    unique("entity_relations_same_uq").on(
+      t.subjectKind, t.subjectId, t.kind, t.objectInstitutionId, t.objectRaw, t.validFrom, t.source, t.paperId, t.paperVersion, t.supersededBy,
+    ).nullsNotDistinct(),
+    // 주어별 읽기·캐시 다시 맞추기(relations.ts) — entity_revisions_entity_created_idx와 같은 선행열 규칙.
+    index("entity_relations_subject_idx").on(t.subjectKind, t.subjectId, t.kind),
+    // 목적어 기관별 역조회(하위·흡수 관계를 가진 기관 찾기) · 논문별 관찰 교체(소속 읽기 잡).
+    index("entity_relations_object_idx").on(t.objectInstitutionId),
+    index("entity_relations_paper_idx").on(t.paperId),
+  ],
 );
 
 export const ingestJobs = pgTable("ingest_jobs", {

@@ -30,6 +30,7 @@ describe("loadAliasDeck", () => {
       { raw: "Trying", institutionId: null, source: "pending", layer: "author_affiliation", verifyAttempts: 2 }, // 기계 차례
       { raw: "Not Inst", institutionId: null, source: "llm", layer: "author_affiliation", verifyAttempts: 3 },  // 기관 아님 판정 — 끝난 일
       { raw: "Folded", institutionId: google.id, source: "rule", layer: "author_affiliation", verifyAttempts: 3 },
+      { raw: "Ghost", institutionId: null, source: "pending", layer: "author_affiliation", verifyAttempts: 3 }, // 어디에도 없는 옛 표기 — 카드 아님
     ]);
     const ps = await db.insert(papers).values([
       { title: "P2021", publicationDate: "2021-01", status: "ready" as const },
@@ -38,7 +39,7 @@ describe("loadAliasDeck", () => {
       { title: "P2020", publicationDate: "2020-01", status: "ready" as const },
       { title: "Org", publicationDate: "2018-01", status: "ready" as const, org: " Lab Y " },
     ]).returning();
-    const [a, b] = await db.insert(authors).values([{ name: "A", slug: "a" }, { name: "B", slug: "b" }]).returning();
+    const [a, b] = await db.insert(authors).values([{ name: "A", slug: "a" }, { name: "B", slug: "b" }, { name: "L", slug: "l", currentAffiliation: "Lone" }]).returning();
     await db.insert(paperAuthors).values([
       { paperId: ps[0].id, authorId: a.id, position: 0, affiliations: ["Lab X", "Other"] },
       { paperId: ps[0].id, authorId: b.id, position: 1, affiliations: ["  Lab X"] }, // 같은 논문 두 저자 — 1편으로 센다

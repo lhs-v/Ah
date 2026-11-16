@@ -1,13 +1,15 @@
 import Link from "next/link";
 import { db } from "@/db/client";
 import { aliasReassignTargets, institutionAliasSummary, institutionList, orphanAliases } from "@/classify/lens-queries";
-import { collapseToParent, institutionMovements } from "@/institutions/movement";
+import { foldColumns, loadAuthorColumns, movesOf } from "@/institutions/movement";
+import { institutionFamily } from "@/institutions/family";
+import { loadInstitutionContext } from "@/institutions/rebuild";
 import { tFull } from "@/app/terms";
 import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-back";
 import { inboxHref } from "@/inbox/streams";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import LensTabs, { LENSES } from "@/app/lens-tabs";
-import { AliasTable } from "@/app/institutions/alias-table";
+import { AliasSections } from "@/app/institutions/alias-table";
 import { MovementGraph } from "@/app/institutions/movement-graph";
 import { buildMovementGraph, collapseMovementNodes, layoutMovementGraph } from "@/app/institutions/movement-layout";
 import { InstitutionListBody } from "@/app/institutions/institution-list-body";
@@ -21,7 +23,8 @@ import { FS } from "@/app/home/home-scale";
 // 감사 B5 A112: 렌즈 탭 6칸의 한 칸(전엔 탭 밖 — 4렌즈 동결 어휘). 백링크는 렌즈 탭·nav 탭이 이미 덮는 맨 경로면 숨긴다
 // (규약 2 — 폴백 /authors는 렌즈 탭 "Authors"와 같은 목적지). 컨텍스트 실린 복귀(지도·상세발 ?from)만 남는다.
 // 두 레이아웃(원본·상위 접기)을 **서버에서 둘 다** 계산해 내려보낸다 — 토글은 클라 상태뿐이라 재조회가 없다.
-// 간선 접기는 T3 collapseToParent(§7 소유)를 부른다 — 화면이 "같은 상위면 이동 아님" 규칙을 복제하지 않는다.
+// 이동은 한 규칙(movement.ts): 칸 열을 한 번 읽어(접기 none·꼬리 포함) 원본은 그대로, 접기는 foldColumns(계열 맨 위 — family.ts)로
+// 같은 열에서 낸다 — 화면이 "같은 계열이면 이동 아님" 규칙을 복제하지 않는다. 접은 노드의 편수는 계열 distinct 편수(목록과 같은 수).
 export const dynamic = "force-dynamic";
 
 export default async function InstitutionsPage(props: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -31,16 +34,18 @@ export default async function InstitutionsPage(props: { searchParams: Promise<Re
   const back = backTarget(typeof sp.from === "string" ? sp.from : undefined, "/authors");
   const anchorsView = await loadPaperAnchors(db);
   const list = await institutionList(db, anchorsView);
-  const moves = await institutionMovements(db);
+  const ctx = await loadInstitutionContext(db);
+  const family = institutionFamily(ctx.insts);
+  const columns = await loadAuthorColumns(db, { fold: "none", tail: true }, ctx);
   const aliasSummary = await institutionAliasSummary(db);
   const orphans = await orphanAliases(db);
 
-  const nodes = list.map((r) => ({ id: r.institutionId, slug: r.slug, name: r.name, papers: r.paperCount, parentId: r.parentId }));
-  const parentOf = new Map(list.map((r) => [r.institutionId, r.parentId]));
-  const toEdgeInput = (m: { fromId: string; toId: string; authorName: string }) => ({ fromId: m.fromId, toId: m.toId, authorName: m.authorName });
-  const raw = layoutMovementGraph(buildMovementGraph(nodes, moves.map(toEdgeInput)));
+  // 원본 노드 = 기관 자신의 링크 수 · 접은 노드 = 계열 맨 위만, 계열 distinct 편수(목록 카드의 첫 수와 같다 — 두 자식에 걸린 논문 1편).
+  const nodes = list.map((r) => ({ id: r.institutionId, slug: r.slug, name: r.name, papers: r.directPaperCount }));
+  const familyPapers = new Map(list.map((r) => [r.institutionId, r.paperCount] as const));
+  const raw = layoutMovementGraph(buildMovementGraph(nodes, movesOf(columns)));
   const collapsed = layoutMovementGraph(
-    buildMovementGraph(collapseMovementNodes(nodes), collapseToParent(moves, parentOf).map(toEdgeInput)),
+    buildMovementGraph(collapseMovementNodes(nodes, family, familyPapers), movesOf(foldColumns(columns, family))),
   );
 
   const muted: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)" };
@@ -83,7 +88,8 @@ export default async function InstitutionsPage(props: { searchParams: Promise<Re
 
             {/* 미귀속 표기(institution_id IS NULL) — 기관별 별칭 표는 기관 문맥이라 승격 대기·"기관 아님" 행이 갈 곳이
                 없다(§11 운영 "별칭 표에서 훑어보기"를 화면이 닫는 자리 — 코디네이터 판정, 스펙 §8 보강).
-                표 컴포넌트는 상세 ⑨와 **같은 AliasTable**이다 — 재지정 select·되돌리기·재시도가 같은 술어로 선다.
+                표 컴포넌트는 상세 ⑨와 **같은 AliasSections**(AliasTable + "쓰이지 않는 옛 표기" 접힘 — §15.6)다 — 재지정 select·되돌리기·
+                재시도가 같은 술어로 선다.
                 행이 든 institutionId(null이면 미귀속)로 재시도 버튼이 갈린다: 이 절의 행은 전부 null이라 "기관 아님"·
                 되돌려 미귀속이 된 행에도 버튼이 서고, 상세 ⑨의 행은 전부 귀속이라 pending 조건만 남아 표시가 무변이다.
                 0행이면 절째 생략 — 빈 틀은 정보가 없다(EntityLinkCards와 같은 판단). */}
@@ -93,7 +99,7 @@ export default async function InstitutionsPage(props: { searchParams: Promise<Re
                 <p style={{ ...muted, marginTop: 0 }}>
                   아직 기관으로 접히지 않은 표기(승격 대기)와 &ldquo;기관 아님&rdquo; 판정 — 재지정하거나 다음 승격 회차로 되돌릴 수 있습니다.
                 </p>
-                <AliasTable rows={orphans} institutions={institutionOptions} />
+                <AliasSections rows={orphans} institutions={institutionOptions} />
               </section>
             )}
           </>

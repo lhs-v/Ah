@@ -1,0 +1,400 @@
+/**
+ * 날짜 있는 관계(entity_relations — 기관 스펙 §16)의 **유일한 쓰기 자리**이자, 그 표에서 나오는 캐시 둘의 유일한 쓰기 자리.
+ *   - 저자 소속 관찰(subject author · kind affiliated_with · object_raw = 적힌 표기 그대로 — 접은 기관 id를 적지 않는다: 표기 → 기관은 별칭
+ *     원장 하나의 결정이다). 출처 넷: paper_version(v2 이후 판 첫 쪽에만 적힌 이름) · now_at(첫 쪽 "Now at X" 각주) · author_verify(저자
+ *     검증기의 현 소속) · user(사람 — 되돌리기). 캐시 **authors.current_affiliation = 그 저자의 서 있는 author_verify|user 관찰 중 최신**
+ *     (valid_from 내림 → 적은 시각 내림). 논문 출처 관찰(앞의 둘)은 캐시에 닿지 않는다 — "이후 소속"을 보일 재료일 뿐 현 소속 판정이 아니다.
+ *   - 기관 관계(subject institution · 목적어 기관 id) — part_of·merged_into(주어마다 지금 서 있는 관계 하나 — 캐시 institutions.parent_id·
+ *     merged_into_id) · renamed_to·spun_out_of(기록만). 출처 셋: seed(씨앗표 — 한 번만) · llm(기관 승격) · user(별칭 재지정 API의 새 기관).
+ * 쓰기마다 캐시를 **같은 트랜잭션에서** 다시 맞춘다(호출자가 트랜잭션 안이면 savepoint로 접힌다). 다시 맞추는 칸은 쓴 관계의 칸 하나뿐이다 —
+ * 관계 행이 아직 없는 옛 캐시 값(이행 백필 전)을 다른 종류의 쓰기가 null로 지우지 않게.
+ * 같은 관찰은 한 번: 표의 유일 제약(entity_relations_same_uq — 서 있는 행끼리, null끼리도 같다) + ON CONFLICT DO NOTHING. 겹치면 서 있던 행의
+ * id를 돌려준다. "최신"이 같은 트랜잭션 안에서도 쓴 순서를 따르도록 created_at은 단조 증가 시계(writeClock)로 적는다(now()는 트랜잭션 시작 시각이다).
+ * 끝난 사실은 valid_to로 닫고(prior "end"), 틀렸던 기록은 대체한다(superseded_by — prior "supersede", 기본). 사람이 되돌려 대체할 값이 없는
+ * 관찰은 superseded_by = 자기 id(철회).
+ * 깊이·순환 가드는 여기가 아니라 호출자(hierarchy-guards resolveHierarchy — 승격 apply·별칭 API)의 몫이다 — 이 모듈은 정한 것을 적는다.
+ * 읽기(나중 화면 — "이후 소속"·기관 연혁)는 loadAuthorObservations·loadInstitutionRelations 두 함수로만 한다.
+ */
+import { and, asc, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import {
+  authors, entityRelations, institutions,
+  type AuthorObservationSource, type InstitutionRelationKind, type InstitutionRelationSource,
+} from "@/db/schema";
+import type { Db } from "@/db/client";
+
+/** 현 소속 캐시가 보는 출처 — 사람·검증기가 "지금 여기"라고 말한 것. */
+export const CURRENT_AFFILIATION_SOURCES = ["author_verify", "user"] as const satisfies readonly AuthorObservationSource[];
+/** 논문에서 읽은 관찰 — 소속 읽기 잡이 논문마다 통째로 맞춘다(replacePaperObservations). */
+export const PAPER_OBSERVATION_SOURCES = ["paper_version", "now_at"] as const satisfies readonly AuthorObservationSource[];
+/** 캐시 칸이 있는 기관 관계 — 주어마다 지금 서 있는 관계가 하나다. */
+const CACHED_KINDS = ["part_of", "merged_into"] as const satisfies readonly InstitutionRelationKind[];
+type CachedKind = (typeof CACHED_KINDS)[number];
+const isCachedKind = (k: InstitutionRelationKind): k is CachedKind => (CACHED_KINDS as readonly string[]).includes(k);
+
+export type AuthorObservationInput = {
+  authorId: string;
+  /** 적힌 표기 그대로(trim만 — 별칭 원장 raw와 같은 키 규칙). */
+  raw: string;
+  /** YYYY-MM-DD · null = 모름. */
+  validFrom: string | null;
+  source: AuthorObservationSource;
+  /** 논문 출처(paper_version·now_at)만 — 그 밖의 출처는 null. */
+  paperId?: string | null;
+  /** "v9" — 스탬프 없는 쪽이면 null. */
+  paperVersion?: string | null;
+  evidence?: Record<string, unknown> | null;
+};
+
+export type AuthorObservation = {
+  id: string; authorId: string; raw: string; validFrom: string | null; validTo: string | null; source: AuthorObservationSource;
+  paperId: string | null; paperVersion: string | null; evidence: Record<string, unknown> | null; supersededBy: string | null; createdAt: Date;
+};
+
+export type InstitutionRelationInput = {
+  subjectId: string; kind: InstitutionRelationKind; objectId: string;
+  validFrom?: string | null; validTo?: string | null;
+  source: InstitutionRelationSource; evidence?: Record<string, unknown> | null;
+};
+
+export type InstitutionRelation = {
+  id: string; subjectId: string; kind: InstitutionRelationKind; objectId: string;
+  validFrom: string | null; validTo: string | null; source: InstitutionRelationSource;
+  evidence: Record<string, unknown> | null; supersededBy: string | null; createdAt: Date;
+  /** 지금 서 있나 — valid_to null ∧ 대체되지 않음. */
+  current: boolean;
+};
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** 날짜 칸 값(YYYY-MM-DD, UTC) — 검증 시각 같은 timestamp를 관계의 날짜로 적을 때. DB timestamp 칸이 UTC 벽시계라 `::date`와 같은 날이 된다. */
+export function dateOf(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+function checkDate(v: string | null | undefined, what: string): string | null {
+  if (v == null) return null;
+  if (!DATE_RE.test(v)) throw new Error(`entity_relations ${what}가 YYYY-MM-DD가 아님: ${v}`);
+  return v;
+}
+
+const eqOrNull = <T extends string>(col: Parameters<typeof eq>[0], v: T | null): SQL => (v == null ? isNull(col) : eq(col, v));
+
+type RowValues = typeof entityRelations.$inferInsert;
+
+/** 적은 시각 — 프로세스 안에서 늘 앞 값보다 1ms 이상 늦다(같은 트랜잭션·같은 밀리초에 적은 두 관찰도 "나중에 적은 것"이 가려진다 —
+ *  now()는 트랜잭션 시작 시각이고, clock_timestamp()는 PGlite에서 밀리초 안의 두 행을 가르지 못했다). */
+let lastWriteMs = 0;
+function writeClock(): Date {
+  lastWriteMs = Math.max(Date.now(), lastWriteMs + 1);
+  return new Date(lastWriteMs);
+}
+
+/** 행 하나 넣기 — 서 있는 같은 행이 있으면 넣지 않고 그 id. created_at = writeClock()(머리주석). */
+async function insertOnce(tx: Db, v: RowValues): Promise<{ id: string; inserted: boolean }> {
+  const [row] = await tx.insert(entityRelations)
+    .values({ ...v, createdAt: writeClock() })
+    .onConflictDoNothing()
+    .returning({ id: entityRelations.id });
+  if (row) return { id: row.id, inserted: true };
+  const [same] = await tx.select({ id: entityRelations.id }).from(entityRelations).where(and(
+    eq(entityRelations.subjectKind, v.subjectKind), eq(entityRelations.subjectId, v.subjectId), eq(entityRelations.kind, v.kind),
+    eqOrNull(entityRelations.objectInstitutionId, v.objectInstitutionId ?? null), eqOrNull(entityRelations.objectRaw, v.objectRaw ?? null),
+    eqOrNull(entityRelations.validFrom, v.validFrom ?? null), eq(entityRelations.source, v.source),
+    eqOrNull(entityRelations.paperId, v.paperId ?? null), eqOrNull(entityRelations.paperVersion, v.paperVersion ?? null),
+    isNull(entityRelations.supersededBy),
+  )).limit(1);
+  if (!same) throw new Error("entity_relations 삽입이 겹쳤는데 서 있는 같은 행이 없다(유일 제약 밖의 충돌)");
+  return { id: same.id, inserted: false };
+}
+
+function authorValues(o: AuthorObservationInput): RowValues {
+  const raw = o.raw.trim();
+  if (raw === "") throw new Error("저자 관찰 raw가 비었다");
+  const fromPaper = (PAPER_OBSERVATION_SOURCES as readonly string[]).includes(o.source);
+  if (fromPaper !== (o.paperId != null)) throw new Error(`저자 관찰 ${o.source}: 논문 출처만 paperId를 든다`);
+  return {
+    subjectKind: "author", subjectId: o.authorId, kind: "affiliated_with", objectRaw: raw, objectInstitutionId: null,
+    validFrom: checkDate(o.validFrom, "valid_from"), source: o.source,
+    paperId: o.paperId ?? null, paperVersion: o.paperVersion ?? null, evidence: o.evidence ?? null,
+  };
+}
+
+/** 관찰 키(같은 관찰 판정 — 유일 제약과 같은 칸, superseded_by 제외). */
+const observationKey = (v: Pick<RowValues, "subjectId" | "objectRaw" | "validFrom" | "source" | "paperId" | "paperVersion">): string =>
+  JSON.stringify([v.subjectId, v.objectRaw ?? null, v.validFrom ?? null, v.source, v.paperId ?? null, v.paperVersion ?? null]);
+
+// ── 캐시 ────────────────────────────────────────────────────────────────────────────────────
+
+/** authors.current_affiliation을 관찰에서 다시 맞춘다 — 서 있는 author_verify|user 관찰 중 최신, 없으면 null. 이 칸의 유일한 쓰기다. */
+export async function refreshAuthorAffiliationCache(db: Db, authorIds: readonly string[]): Promise<void> {
+  const ids = [...new Set(authorIds)];
+  if (ids.length === 0) return;
+  const latest = db
+    .select({ raw: entityRelations.objectRaw })
+    .from(entityRelations)
+    .where(and(
+      eq(entityRelations.subjectKind, "author"), sql`${entityRelations.subjectId} = ${authors.id}`, eq(entityRelations.kind, "affiliated_with"),
+      inArray(entityRelations.source, [...CURRENT_AFFILIATION_SOURCES]), isNull(entityRelations.supersededBy),
+    ))
+    .orderBy(sql`${entityRelations.validFrom} desc nulls last`, sql`${entityRelations.createdAt} desc`, sql`${entityRelations.id} desc`)
+    .limit(1);
+  await db.update(authors).set({ currentAffiliation: sql`(${latest})` }).where(inArray(authors.id, ids));
+}
+
+/** institutions.parent_id(part_of) 또는 merged_into_id(merged_into)를 관계에서 다시 맞춘다 — 지금 서 있는 관계 중 최신, 없으면 null.
+ *  두 칸의 유일한 쓰기다. 칸은 kind 하나만 — 머리주석. */
+export async function refreshInstitutionCache(db: Db, institutionIds: readonly string[], kind: CachedKind): Promise<void> {
+  const ids = [...new Set(institutionIds)];
+  if (ids.length === 0) return;
+  const latest = db
+    .select({ id: entityRelations.objectInstitutionId })
+    .from(entityRelations)
+    .where(and(
+      eq(entityRelations.subjectKind, "institution"), sql`${entityRelations.subjectId} = ${institutions.id}`, eq(entityRelations.kind, kind),
+      isNull(entityRelations.validTo), isNull(entityRelations.supersededBy),
+    ))
+    .orderBy(sql`${entityRelations.validFrom} desc nulls last`, sql`${entityRelations.createdAt} desc`, sql`${entityRelations.id} desc`)
+    .limit(1);
+  const value = sql`(${latest})`;
+  await db.update(institutions).set(kind === "part_of" ? { parentId: value } : { mergedIntoId: value }).where(inArray(institutions.id, ids));
+}
+
+// ── 저자 관찰 ────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * 관찰 여럿을 넣는다(같은 관찰은 건너뛴다) — 현 소속 출처가 하나라도 있으면 그 저자들의 캐시를 다시 맞춘다. inserted = 새로 선 행 수.
+ * 논문 출처 관찰을 논문 몫으로 통째로 맞추는 쪽은 replacePaperObservations다(이 함수는 더하기만 한다 — 이행 백필).
+ */
+export async function addAuthorObservations(db: Db, inputs: readonly AuthorObservationInput[]): Promise<{ inserted: number; ids: string[] }> {
+  if (inputs.length === 0) return { inserted: 0, ids: [] };
+  const values = inputs.map(authorValues);
+  return db.transaction(async (tx) => {
+    let inserted = 0;
+    const ids: string[] = [];
+    for (const v of values) {
+      const r = await insertOnce(tx, v);
+      if (r.inserted) inserted++;
+      ids.push(r.id);
+    }
+    const cached = values.filter((v) => (CURRENT_AFFILIATION_SOURCES as readonly string[]).includes(v.source)).map((v) => v.subjectId);
+    await refreshAuthorAffiliationCache(tx, cached);
+    return { inserted, ids };
+  });
+}
+
+/** 관찰 하나(저자 검증기 apply — 현 소속). 돌려주는 currentAffiliation = 다시 맞춘 캐시 값(원장 after 스냅숏 재료). */
+export async function observeAuthorAffiliation(
+  db: Db, input: AuthorObservationInput,
+): Promise<{ id: string; inserted: boolean; currentAffiliation: string | null }> {
+  return db.transaction(async (tx) => {
+    const { inserted, ids } = await addAuthorObservations(tx, [input]);
+    const [a] = await tx.select({ v: authors.currentAffiliation }).from(authors).where(eq(authors.id, input.authorId)).limit(1);
+    return { id: ids[0], inserted: inserted > 0, currentAffiliation: a?.v ?? null };
+  });
+}
+
+/**
+ * 한 논문의 논문 출처 관찰(paper_version·now_at)을 inputs로 통째로 맞춘다 — 소속 읽기 잡이 읽기를 적용할 때(같은 트랜잭션). 읽기에서 다시
+ * 나오는 값이라 지난 읽기의 관찰(저자 목록이 바뀌어 다시 읽은 논문 등)은 지우고 새로 나온 것만 넣는다. 대체된(사람이 철회한) 관찰과 같은
+ * 키는 다시 세우지 않는다. inputs는 전부 그 논문의 논문 출처여야 한다(아니면 던진다 — 호출자 실수). 캐시에는 닿지 않는다.
+ */
+export async function replacePaperObservations(
+  db: Db, paperId: string, inputs: readonly AuthorObservationInput[],
+): Promise<{ inserted: number; removed: number; bySource: Partial<Record<AuthorObservationSource, number>> }> {
+  const values = inputs.map(authorValues);
+  for (const v of values) {
+    if (v.paperId !== paperId) throw new Error(`replacePaperObservations: 다른 논문의 관찰(${v.paperId ?? "null"})`);
+  }
+  return db.transaction(async (tx) => {
+    const rows = await tx
+      .select({
+        id: entityRelations.id, subjectId: entityRelations.subjectId, objectRaw: entityRelations.objectRaw, validFrom: entityRelations.validFrom,
+        source: entityRelations.source, paperId: entityRelations.paperId, paperVersion: entityRelations.paperVersion, supersededBy: entityRelations.supersededBy,
+      })
+      .from(entityRelations)
+      .where(and(
+        eq(entityRelations.paperId, paperId), eq(entityRelations.subjectKind, "author"),
+        inArray(entityRelations.source, [...PAPER_OBSERVATION_SOURCES]),
+      ));
+    const wanted = new Set(values.map(observationKey));
+    const known = new Set(rows.map(observationKey));
+    const stale = rows.filter((r) => r.supersededBy == null && !wanted.has(observationKey(r))).map((r) => r.id);
+    if (stale.length > 0) await tx.delete(entityRelations).where(inArray(entityRelations.id, stale));
+    let inserted = 0;
+    const bySource: Partial<Record<AuthorObservationSource, number>> = {};
+    const seen = new Set<string>();
+    for (const v of values) {
+      const key = observationKey(v);
+      if (known.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      if ((await insertOnce(tx, v)).inserted) {
+        inserted++;
+        const source = v.source as AuthorObservationSource;
+        bySource[source] = (bySource[source] ?? 0) + 1;
+      }
+    }
+    return { inserted, removed: stale.length, bySource };
+  });
+}
+
+/**
+ * 사람의 정체성 되돌리기(POST /api/authors/[id]/identity-revert)가 현 소속을 restored로 되돌린다 — 그 원장 행(revisionId)이 세운 관찰
+ * (evidence.revisionId)을 철회하고, restored가 있으면 user 관찰로 다시 세운다(valid_from = 되돌린 날). 철회 행의 superseded_by =
+ * 그 user 관찰, restored가 null이면 자기 id. 그 원장 행이 관찰을 세우지 않았고 현 소속도 이미 restored면 아무것도 쓰지 않는다
+ * (교정 correct 되돌리기 — 소속 칸은 그대로다). 끝에 캐시를 다시 맞춘다.
+ */
+export async function revertAuthorAffiliation(
+  db: Db, p: { authorId: string; revisionId: string; restored: string | null; at: Date },
+): Promise<{ currentAffiliation: string | null; retracted: number; observed: boolean }> {
+  return db.transaction(async (tx) => {
+    const retract = await tx.select({ id: entityRelations.id }).from(entityRelations).where(and(
+      eq(entityRelations.subjectKind, "author"), eq(entityRelations.subjectId, p.authorId), eq(entityRelations.kind, "affiliated_with"),
+      inArray(entityRelations.source, [...CURRENT_AFFILIATION_SOURCES]), isNull(entityRelations.supersededBy),
+      sql`${entityRelations.evidence} ->> 'revisionId' = ${p.revisionId}`,
+    ));
+    const [cur] = await tx.select({ v: authors.currentAffiliation }).from(authors).where(eq(authors.id, p.authorId)).limit(1);
+    const restored = p.restored?.trim() ? p.restored.trim() : null;
+    if (retract.length === 0 && (cur?.v ?? null) === restored) return { currentAffiliation: restored, retracted: 0, observed: false };
+    let by: string | null = null;
+    if (restored != null) {
+      by = (await insertOnce(tx, authorValues({
+        authorId: p.authorId, raw: restored, validFrom: dateOf(p.at), source: "user", evidence: { revertOf: p.revisionId },
+      }))).id;
+    }
+    for (const r of retract) {
+      await tx.update(entityRelations).set({ supersededBy: by ?? r.id }).where(eq(entityRelations.id, r.id));
+    }
+    await refreshAuthorAffiliationCache(tx, [p.authorId]);
+    const [after] = await tx.select({ v: authors.currentAffiliation }).from(authors).where(eq(authors.id, p.authorId)).limit(1);
+    return { currentAffiliation: after?.v ?? null, retracted: retract.length, observed: by != null };
+  });
+}
+
+// ── 기관 관계 ────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * 기관 관계 하나를 적는다. part_of·merged_into(주어마다 서 있는 관계 하나)는 같은 목적어의 서 있는 관계가 이미 있으면 그 행을 돌려주고
+ * (출처만 다른 같은 사실을 두 줄로 세우지 않는다), 다른 목적어의 서 있는 관계는 prior에 따라 닫는다 — "supersede"(기본 — 틀린 기록을
+ * 대체) · "end"(그 사실이 끝났다 — valid_to = 새 관계의 valid_from, 날짜가 없으면 던진다). 끝에 그 칸의 캐시를 다시 맞춘다.
+ * ifAbsent(씨앗 — 한 번만 넣기): 그 주어에 이 종류의 관계 행이 하나라도 있었거나(누가 이미 정했다 — 닫히거나 대체된 것도), 캐시 칸에
+ * 다른 값이 이미 있으면(관계 행이 생기기 전의 옛 결정) 아무것도 쓰지 않는다 — skipped.
+ */
+export async function recordInstitutionRelation(
+  db: Db, input: InstitutionRelationInput, opts: { ifAbsent?: boolean; prior?: "supersede" | "end" } = {},
+): Promise<{ id: string | null; inserted: boolean; skipped: boolean }> {
+  if (input.subjectId === input.objectId) throw new Error("기관 관계의 주어와 목적어가 같다");
+  const validFrom = checkDate(input.validFrom, "valid_from");
+  const validTo = checkDate(input.validTo, "valid_to");
+  return db.transaction(async (tx) => {
+    const ofSubject = and(
+      eq(entityRelations.subjectKind, "institution"), eq(entityRelations.subjectId, input.subjectId), eq(entityRelations.kind, input.kind),
+    );
+    if (opts.ifAbsent) {
+      const [any] = await tx.select({ id: entityRelations.id }).from(entityRelations).where(ofSubject).limit(1);
+      if (any) return { id: null, inserted: false, skipped: true };
+      if (isCachedKind(input.kind)) {
+        const [row] = await tx.select({ parentId: institutions.parentId, mergedIntoId: institutions.mergedIntoId })
+          .from(institutions).where(eq(institutions.id, input.subjectId)).limit(1);
+        const cached = input.kind === "part_of" ? row?.parentId : row?.mergedIntoId;
+        if (cached != null && cached !== input.objectId) return { id: null, inserted: false, skipped: true };
+      }
+    }
+    let priorIds: string[] = [];
+    if (isCachedKind(input.kind)) {
+      const standing = await tx.select({ id: entityRelations.id, objectId: entityRelations.objectInstitutionId, validFrom: entityRelations.validFrom })
+        .from(entityRelations)
+        .where(and(ofSubject, isNull(entityRelations.validTo), isNull(entityRelations.supersededBy)));
+      const same = standing.find((s) => s.objectId === input.objectId);
+      if (same && validTo == null) {
+        await refreshInstitutionCache(tx, [input.subjectId], input.kind);
+        return { id: same.id, inserted: false, skipped: false };
+      }
+      if (validTo == null) {
+        priorIds = standing.filter((s) => s.objectId !== input.objectId).map((s) => s.id);
+        if (opts.prior === "end" && priorIds.length > 0) {
+          if (validFrom == null) throw new Error("prior end에는 새 관계의 valid_from이 있어야 한다");
+          const late = standing.find((s) => priorIds.includes(s.id) && s.validFrom != null && s.validFrom > validFrom);
+          if (late) throw new Error(`닫을 관계가 새 관계보다 늦게 시작했다(${late.validFrom} > ${validFrom})`);
+        }
+      }
+    }
+    const r = await insertOnce(tx, {
+      subjectKind: "institution", subjectId: input.subjectId, kind: input.kind, objectInstitutionId: input.objectId, objectRaw: null,
+      validFrom, validTo, source: input.source, paperId: null, paperVersion: null, evidence: input.evidence ?? null,
+    });
+    if (priorIds.length > 0) {
+      await tx.update(entityRelations)
+        .set(opts.prior === "end" ? { validTo: validFrom } : { supersededBy: r.id })
+        .where(and(inArray(entityRelations.id, priorIds), ne(entityRelations.id, r.id)));
+    }
+    if (isCachedKind(input.kind)) await refreshInstitutionCache(tx, [input.subjectId], input.kind);
+    return { id: r.id, inserted: r.inserted, skipped: false };
+  });
+}
+
+/**
+ * 새 기관 행 + 그 상위·흡수 관계 — 기관 승격 apply(source llm)·별칭 재지정 API의 새 기관(source user)이 같은 길로 만든다. parent_id·
+ * merged_into_id는 행에 직접 적지 않고 관계를 적은 뒤 캐시로 선다(칸의 쓰기는 이 모듈 하나). 깊이·순환은 호출자가 이미 판정한 값이다.
+ */
+export async function createInstitution(
+  db: Db,
+  p: { slug: string; name: string; parentId: string | null; mergedIntoId: string | null; source: InstitutionRelationSource; evidence?: Record<string, unknown> | null },
+): Promise<{ id: string }> {
+  return db.transaction(async (tx) => {
+    const [ins] = await tx.insert(institutions).values({ slug: p.slug, name: p.name }).returning({ id: institutions.id });
+    if (p.parentId != null) await recordInstitutionRelation(tx, { subjectId: ins.id, kind: "part_of", objectId: p.parentId, source: p.source, evidence: p.evidence });
+    if (p.mergedIntoId != null) await recordInstitutionRelation(tx, { subjectId: ins.id, kind: "merged_into", objectId: p.mergedIntoId, source: p.source, evidence: p.evidence });
+    return { id: ins.id };
+  });
+}
+
+/** 기관 행을 지우기 직전에 그 기관이 주어인 관계를 지운다(별칭 되돌리기의 빈 새 기관 삭제 — 목적어 쪽은 FK cascade가 지운다). */
+export async function deleteInstitutionRelations(db: Db, institutionId: string): Promise<number> {
+  const gone = await db.delete(entityRelations)
+    .where(and(eq(entityRelations.subjectKind, "institution"), eq(entityRelations.subjectId, institutionId)))
+    .returning({ id: entityRelations.id });
+  return gone.length;
+}
+
+// ── 읽기 ────────────────────────────────────────────────────────────────────────────────────
+
+/** 저자들의 소속 관찰 — valid_from 오름(모름 먼저) → 적은 순. 기본은 서 있는 관찰만(includeSuperseded면 대체·철회된 것도). */
+export async function loadAuthorObservations(
+  db: Db, authorIds: readonly string[], opts: { includeSuperseded?: boolean } = {},
+): Promise<AuthorObservation[]> {
+  const ids = [...new Set(authorIds)];
+  if (ids.length === 0) return [];
+  const rows = await db.select().from(entityRelations).where(and(
+    eq(entityRelations.subjectKind, "author"), inArray(entityRelations.subjectId, ids), eq(entityRelations.kind, "affiliated_with"),
+    opts.includeSuperseded ? undefined : isNull(entityRelations.supersededBy),
+  )).orderBy(sql`${entityRelations.validFrom} asc nulls first`, asc(entityRelations.createdAt), asc(entityRelations.id));
+  return rows.map((r) => ({
+    id: r.id, authorId: r.subjectId, raw: r.objectRaw ?? "", validFrom: r.validFrom, validTo: r.validTo,
+    source: r.source as AuthorObservationSource, paperId: r.paperId, paperVersion: r.paperVersion,
+    evidence: r.evidence ?? null, supersededBy: r.supersededBy, createdAt: r.createdAt,
+  }));
+}
+
+/** 기관 관계 전부(날짜 포함 · 끝난 관계도) — 주어가 지워진 기관인 행은 뺀다(다형이라 FK가 없다). 기본은 대체되지 않은 행만.
+ *  institutionIds를 주면 그 기관이 주어나 목적어인 행만. 순서: 주어 → 종류 → valid_from 오름(모름 먼저) → 적은 순. */
+export async function loadInstitutionRelations(
+  db: Db, opts: { includeSuperseded?: boolean; institutionIds?: readonly string[] } = {},
+): Promise<InstitutionRelation[]> {
+  const only = opts.institutionIds ? [...new Set(opts.institutionIds)] : null;
+  if (only != null && only.length === 0) return [];
+  const rows = await db.select({ r: entityRelations }).from(entityRelations)
+    .innerJoin(institutions, eq(institutions.id, entityRelations.subjectId))
+    .where(and(
+      eq(entityRelations.subjectKind, "institution"),
+      opts.includeSuperseded ? undefined : isNull(entityRelations.supersededBy),
+      only ? or(inArray(entityRelations.subjectId, only), inArray(entityRelations.objectInstitutionId, only)) : undefined,
+    ))
+    .orderBy(asc(entityRelations.subjectId), asc(entityRelations.kind), sql`${entityRelations.validFrom} asc nulls first`,
+      asc(entityRelations.createdAt), asc(entityRelations.id));
+  return rows.map(({ r }) => ({
+    id: r.id, subjectId: r.subjectId, kind: r.kind as InstitutionRelationKind, objectId: r.objectInstitutionId ?? "",
+    validFrom: r.validFrom, validTo: r.validTo, source: r.source as InstitutionRelationSource,
+    evidence: r.evidence ?? null, supersededBy: r.supersededBy, createdAt: r.createdAt,
+    current: r.validTo == null && r.supersededBy == null,
+  }));
+}

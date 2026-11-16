@@ -27,6 +27,7 @@ import type { Db } from "@/db/client";
 import { ENTITY_NOT_FOUND } from "@/classify/entity-kind-tables";
 import { identitySnapshotOf, loadAuthorIdentity, s2IdTakenByOther } from "../author-identity";
 import { isUuid } from "@/lib/uuid";
+import { revertAuthorAffiliation } from "@/institutions/relations";
 
 export type RevertResult =
   | { ok: true; revisionId: string; restored: IdentitySnapshot }
@@ -120,7 +121,8 @@ export async function revertIdentityRevision(db: Db, authorId: string, revisionI
         s2IdAliases: restored.s2IdAliases,
         name: restored.name,
         aliases: restored.aliases,
-        currentAffiliation: restored.currentAffiliation,
+        // currentAffiliation은 여기서 쓰지 않는다 — 관계 표(entity_relations)의 캐시라 아래 revertAuthorAffiliation이 관측을 거두고
+        // 복원값을 사용자 관측으로 남긴 뒤 캐시를 다시 계산한다(기관 스펙 §16 — 쓰는 길 하나).
         links: restored.links,
         ...(isCorrect
           ? {
@@ -133,6 +135,7 @@ export async function revertIdentityRevision(db: Db, authorId: string, revisionI
         // identity_checked_at: 의도적으로 없음(유지 — 머리주석).
       })
       .where(eq(authors.id, authorId));
+    await revertAuthorAffiliation(tx, { authorId, revisionId: target.id, restored: restored.currentAffiliation, at: new Date() });
 
     const [revertRow] = await tx
       .insert(authorIdentityRevisions)

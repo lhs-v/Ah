@@ -3,7 +3,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { INSTITUTION_PROMOTE_BATCH, INSTITUTION_VERIFY_MAX_ATTEMPTS, institutionAliases, institutions, paperInstitutions, papers } from "@/db/schema";
+import { INSTITUTION_PROMOTE_BATCH, INSTITUTION_VERIFY_MAX_ATTEMPTS, authors, institutionAliases, institutions, paperInstitutions, papers } from "@/db/schema";
 import { countInstitutionVerifyTargets, promoteBatchId, selectInstitutionTargets, type PromoteTarget } from "@/verify/institution/select";
 import { seedLibraryInstitution, seedPendingRaw } from "./institution-fixture";
 
@@ -29,6 +29,19 @@ describe("selectInstitutionTargets — 승격 묶음", () => {
     expect((await selectInstitutionTargets(db, 10)).verify).toEqual(sel.verify); // 결정론(두 번 같다)
     const [row] = await db.select().from(institutionAliases).where(eq(institutionAliases.raw, "raw-00"));
     expect(row.source).toBe("pending"); expect(row.decidedAt).toBeNull(); // 순수 읽기
+  });
+});
+
+// 기관 스펙 §15.6(11-16): 지금 어디에도 없는 표기(S2 프로필 시절에 들어와 남은 원장 행)는 물을 이유가 없다 — 승격 선별 밖.
+// 행은 pending으로 남아, 등장이 다시 생기면(재수확·소속 읽기·현재 소속) 다음 select가 그대로 집는다. /status 수도 같은 select다.
+describe("selectInstitutionTargets — 쓰이지 않는 옛 표기는 승격 밖", () => {
+  it("등장 0인 pending은 묶음에 없다 · 현재 소속 하나라도 나오면 다시 든다 · count도 같은 술어", async () => {
+    await seedPendingRaw(db, "Used Lab");
+    await seedPendingRaw(db, "Old S2 Lab", { occurs: false });
+    expect((await selectInstitutionTargets(db, 10)).verify).toEqual([{ mode: "promote", batchId: promoteBatchId(["Used Lab"]), raws: ["Used Lab"] }]);
+    expect(await countInstitutionVerifyTargets(db)).toEqual({ promote: 1, profile: 0 });
+    await db.insert(authors).values({ name: "Back", slug: "back", currentAffiliation: "Old S2 Lab" });
+    expect(((await selectInstitutionTargets(db, 10)).verify[0] as PromoteTarget).raws).toEqual(["Old S2 Lab", "Used Lab"]);
   });
 });
 

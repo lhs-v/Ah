@@ -10,12 +10,18 @@
  * 절 reason에 결정론 diff 접두 · links 교체·소속 갱신은 원장 profile_set 행.
  * 수렴 마커(§4.7): 어느 판정이든 가드 UPDATE가 identity_checked_at을 세우고(최초 버킷 탈락), refresh는
  * requested를 내리고 AtRefresh를 채운다 — 절 전부 잠김·links 0·no_change여도 마커는 선다.
+ * 현 소속(기관 스펙 §16): authors.current_affiliation은 날짜 있는 관찰의 캐시다 — 여기서 칸에 직접 쓰지 않고 관찰 하나를 적는다
+ * (relations.ts observeAuthorAffiliation — source author_verify · valid_from = 검증한 날(가드가 세운 시각의 날짜) · evidence = 그 원장 행 id·
+ * 판정 사유·생존 링크). 같은 트랜잭션에서 그 모듈이 캐시를 다시 맞추고, 원장 after 스냅숏은 맞춘 값을 싣는다. 원장 행 id를 먼저 정해
+ * 관찰 근거에 싣는 까닭: 사람이 그 행을 되돌리면(identity-revert) 그 행이 세운 관찰을 찾아 철회한다(revertAuthorAffiliation).
  */
+import { randomUUID } from "node:crypto";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { authorIdentityRevisions, authors, papers, type AuthorLink, type IdentitySnapshot } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { applySectionProposals, type SectionWriteTally } from "@/classify/section-write";
 import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
+import { dateOf, observeAuthorAffiliation } from "@/institutions/relations";
 import type { VerifyOutcome } from "@/verify/verifier";
 import { countsAsAttempt, type AttemptCause } from "@/verify/attempt";
 import { computeOverlap, type OverlapResult } from "./local-evidence";
@@ -138,24 +144,32 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
     const row = guarded[0];
     if (!row) return failed("사람 우선(되돌리기·재검증과 경쟁) — 전이 가드 0행");
     const before = identitySnapshot(row);
+    // 검증한 날 — 가드가 세운 시각(initial identity_checked_at)과 같은 순간의 날짜. 관찰의 valid_from이 된다.
+    const verifiedOn = dateOf(verdict.mode === "initial" && row.identityCheckedAt != null ? row.identityCheckedAt : new Date());
     const sections = async (proposals: AuthorSectionProposals): Promise<SectionWriteTally> =>
       applySectionProposals(tx, { kind: "author", id: target.authorId }, proposals,
         { reviewedPaperIds: target.libraryPaperIds, version: AUTHOR_PROFILE_VERSION, sourcePaperId: null });
-    const ledger = async (v: { action: "verify" | "correct" | "profile_set"; verdict: "confirmed" | "corrected" | "ambiguous" | null; after: IdentitySnapshot; reason: string | null; evidence: Record<string, unknown> }) =>
-      tx.insert(authorIdentityRevisions).values({ authorId: target.authorId, action: v.action, verdict: v.verdict, before, after: v.after, reason: v.reason, evidence: v.evidence, actor: "llm" });
+    const ledger = async (v: { id?: string; action: "verify" | "correct" | "profile_set"; verdict: "confirmed" | "corrected" | "ambiguous" | null; after: IdentitySnapshot; reason: string | null; evidence: Record<string, unknown> }) =>
+      tx.insert(authorIdentityRevisions).values({ ...(v.id ? { id: v.id } : {}), authorId: target.authorId, action: v.action, verdict: v.verdict, before, after: v.after, reason: v.reason, evidence: v.evidence, actor: "llm" });
+    /** 현 소속 관찰(머리주석) — 원장 행 id를 근거에 싣는다. 캐시는 relations.ts가 같은 트랜잭션에서 맞춘다. */
+    const observeAffiliation = async (raw: string, revisionId: string, reason: string | null) =>
+      observeAuthorAffiliation(tx, {
+        authorId: target.authorId, raw, validFrom: verifiedOn, source: "author_verify",
+        evidence: { revisionId, mode: verdict.mode, reason, links: alive.map((l) => ({ kind: l.kind, url: l.url })) },
+      });
+    const reread = async () => (await tx.select().from(authors).where(eq(authors.id, target.authorId)).limit(1))[0];
 
-    // ── refresh: identity 무쓰기 — 절(접두)·links 교체·소속 갱신·profile_set 행.
+    // ── refresh: identity 무쓰기 — 절(접두)·links 교체·소속 관찰·profile_set 행.
     if (verdict.mode === "refresh") {
       const prefix = [diffPrefix, ...verdict.changes].filter((s) => s !== "").join(" · ");
       const proposals = Object.fromEntries(Object.entries(verdict.sections).map(([k, p]) =>
         [k, p != null && p !== "no_change" && prefix !== "" ? { ...p, reason: `${prefix} · ${p.reason}` } : p])) as AuthorSectionProposals;
       const tally = await sections(proposals);
-      const patch: Partial<typeof authors.$inferInsert> = {};
-      if (alive.length > 0) patch.links = alive;
-      if (verdict.currentAffiliation != null) patch.currentAffiliation = verdict.currentAffiliation;
-      if (Object.keys(patch).length > 0) {
-        const [after] = await tx.update(authors).set(patch).where(eq(authors.id, target.authorId)).returning();
-        await ledger({ action: "profile_set", verdict: null, after: identitySnapshot(after), reason: prefix || null, evidence: { droppedLinks: dropped } });
+      if (alive.length > 0 || verdict.currentAffiliation != null) {
+        const revisionId = randomUUID();
+        if (alive.length > 0) await tx.update(authors).set({ links: alive }).where(eq(authors.id, target.authorId));
+        if (verdict.currentAffiliation != null) await observeAffiliation(verdict.currentAffiliation, revisionId, prefix || null);
+        await ledger({ id: revisionId, action: "profile_set", verdict: null, after: identitySnapshot(await reread()), reason: prefix || null, evidence: { droppedLinks: dropped } });
       }
       return { ...base, outcome: "profiled", links: alive.length, droppedLinks: dropped, skippedLocked: tally.skippedLocked, changes: verdict.changes.length };
     }
@@ -206,12 +220,13 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
     // confirmed
     const norm = normalizeName(row, verdict.canonicalName, verdict.aliases);
     const tally = await sections(verdict.sections);
-    const [after] = await tx.update(authors).set({
+    const revisionId = randomUUID();
+    await tx.update(authors).set({
       identityVerdict: "confirmed", name: norm.name, aliases: norm.aliases,
       ...(alive.length > 0 ? { links: alive } : {}), // 실측 생존 0건이면 기존값 유지([] 저장 금지)
-      ...(verdict.currentAffiliation != null ? { currentAffiliation: verdict.currentAffiliation } : {}),
-    }).where(eq(authors.id, target.authorId)).returning();
-    await ledger({ action: "verify", verdict: "confirmed", after: identitySnapshot(after), reason: identity.reason,
+    }).where(eq(authors.id, target.authorId));
+    if (verdict.currentAffiliation != null) await observeAffiliation(verdict.currentAffiliation, revisionId, identity.reason);
+    await ledger({ id: revisionId, action: "verify", verdict: "confirmed", after: identitySnapshot(await reread()), reason: identity.reason,
       evidence: { llmEvidence: identity.evidence, nameRejected: norm.rejected, droppedLinks: dropped } });
     return { ...base, outcome: "profiled", identity: "confirmed", links: alive.length, droppedLinks: dropped, skippedLocked: tally.skippedLocked };
   });

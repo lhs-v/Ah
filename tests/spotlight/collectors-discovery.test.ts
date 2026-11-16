@@ -259,6 +259,34 @@ describe("author_move — 기관을 옮긴 저자(서재 2편 이상 · 도착�
     expect(second.map((d) => d.key)).toEqual(first.map((d) => d.key));
   });
 
+  // 이동 한 규칙(movement.ts — 11-16 행위 변경): 같은 해 안의 칸 순서는 발행일이다(전엔 제목순 — 같은 해의 늦은 논문이 제목 때문에 앞섰다).
+  it("같은 해 안의 순서는 발행일 — 3월 Beta(제목 Z…) → 11월 Alpha(제목 A…) → 다음 해 Alpha가 자리 잡은 이동이다(제목순이면 왕복이라 빠졌다)", async () => {
+    const db = await createTestDb();
+    const { inst, author } = await seedMoves(db);
+    const ann = await author("ann");
+    for (const [date, title, aff] of [["2020-03-01", "Zeta paper", "Beta Univ"], ["2020-11-01", "Alpha paper", "Alpha Lab"], ["2021-01-01", "Later", "Alpha Lab"]] as const) {
+      const p = await paper(db, title, { publicationDate: date });
+      await db.insert(paperAuthors).values({ paperId: p.id, authorId: ann.id, position: 0, affiliation: aff, affiliations: [aff] });
+    }
+    expect(only(await collect(db), "author_move").map((d) => [d.key, yearOf(d)]))
+      .toEqual([[`author_move:${ann.id}:${inst["Beta Univ"]}:${inst["Alpha Lab"]}`, "2020"]]);
+  });
+
+  it("흡수된 상위도 계열 한 규칙으로 접는다(family.ts — 흡수처 해소 뒤 상위): 흡수된 옛 모기업 산하 → 흡수처 계열 안의 이동은 카드가 아니다", async () => {
+    const db = await createTestDb();
+    const { author, column } = await seedMoves(db);
+    const [alphabet] = await db.insert(institutions).values({ slug: "alphabet", name: "Alphabet" }).returning();
+    const [oldParent] = await db.insert(institutions).values({ slug: "old-google", name: "Old Google", mergedIntoId: alphabet.id }).returning();
+    for (const [slug, name, parentId] of [["x-lab", "X Lab", oldParent.id], ["y-lab", "Y Lab", alphabet.id]] as const) {
+      const [row] = await db.insert(institutions).values({ slug, name, parentId }).returning();
+      await db.insert(institutionAliases).values({ raw: name, institutionId: row.id, source: "rule", layer: "author_affiliation" });
+    }
+    // X Lab의 상위는 흡수된 Old Google → Alphabet. 옛 한 칸 접기는 Old Google ≠ Alphabet이라 "Old Google → Alphabet" 카드를 냈다.
+    const xy = await author("xy");
+    await column(xy.id, [[2019, "X Lab"], [2020, "X Lab"], [2022, "Y Lab"], [2023, "Y Lab"]]);
+    expect(only(await collect(db), "author_move")).toEqual([]);
+  });
+
   it("상위 기관으로 접어 센다(기관 스펙 §15 — 첫 쪽 소속은 부서 표기) · 같은 회사 안의 부서 차이는 이동이 아니다 · 꼬리도 접은 열 · 키·이름은 접은 기관", async () => {
     const db = await createTestDb();
     const { inst, author, column } = await seedMoves(db);

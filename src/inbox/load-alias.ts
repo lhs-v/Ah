@@ -1,24 +1,22 @@
 /**
  * 소속 표기 흐름의 카드 데이터(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §2 alias 행).
  *
- * 대상: 자동 처리가 재시도 상한까지 실패한 표기 — ALIAS_AWAITING_USER(verify/institution/select) 한 벌을 src/inbox/counts.ts와
+ * 대상: 자동 처리가 재시도 상한까지 실패한 표기 중 지금 어딘가에 나오는 것 — aliasesAwaitingUser(verify/institution/select) 한 벌을 src/inbox/counts.ts와
  * 같이 쓴다. 카드 근거 = 표기(raw) · 층 · 결정 시각 · **그 표기가 붙은 서재 논문**(제목 최대 3 + 나머지 수).
- *   표기 ↔ 논문 대응은 파생 재구축(src/institutions/rebuild.ts rebuildPaperInstitutions)과 **같은 원천·같은 키**다: 원천은
- *   paper_authors.affiliations 배열의 원소 · 첫 쪽 바이라인(papers.printed_affiliations — printed-shape bylineNames, 기관 스펙 §15.2) ·
- *   papers.org, 키는 aliasKey(= trim) 하나. 다만 재구축은 바이라인을 저자 링크에 없는 기관에만, papers.org를 그 둘의 링크가
- *   하나도 없는 논문에만 쓰고, 여기는 표기가 붙은 논문 **전부**를 센다(판단 근거 — 링크 규칙이 아니다).
- *   현재 소속 층(authors.current_affiliation)은 논문에 붙은 표기가 아니라 세지 않는다(재구축도 읽지 않는다). JS에서 같은 키로
- *   맞춘다 — SQL btrim은 공백만 깎아 JS trim(공백류 전부)과 갈릴 수 있다.
+ *   표기 ↔ 논문 대응은 등장 한 벌(src/institutions/occurrences.ts aliasOccurrences — 승격 프롬프트·옛 표기 판정과 같은 셈)의 논문 쪽이다:
+ *   paper_authors.affiliations 배열의 원소 · 첫 쪽 바이라인(printed-shape bylineNames, 기관 스펙 §15.2) · papers.org, 키는 aliasKey(= trim)
+ *   하나, 논문은 distinct. 재구축은 바이라인을 저자 링크에 없는 기관에만, papers.org를 그 둘의 링크가 하나도 없는 논문에만 쓰지만
+ *   여기는 표기가 붙은 논문 **전부**를 센다(판단 근거 — 링크 규칙이 아니다). 현재 소속 층(authors.current_affiliation)은 논문에 붙은
+ *   표기가 아니라 카드의 논문 수에 들지 않는다(등장 한 벌은 저자 수로 따로 센다).
  * 순서: 붙은 서재 논문 수 내림 → raw(cmpStr) — 많이 걸린 표기부터. 서재 논문 순서는 저자 카드와 같다(연도 오름 nulls last → 제목).
  * 카드마다 재지정 select 목록(aliasReassignTargets → aliasReassignOptions — /institutions 표기 표와 같은 목록·같은 옵션)을 싣는다
  * (무대 계약은 카드 데이터만 Evidence에 넘긴다 — 출처 카드의 allVenues와 같은 판단). 대상이 0이면 질의하지 않는다.
  */
-import { asc, inArray, isNotNull, sql } from "drizzle-orm";
+import { asc, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { institutionAliases, paperAuthors, papers, type InstitutionAliasLayer } from "@/db/schema";
-import { ALIAS_AWAITING_USER } from "@/verify/institution/select";
-import { aliasKey } from "@/institutions/rebuild";
-import { bylineNames, readOf } from "@/institutions/printed-shape";
+import { papers, type InstitutionAliasLayer } from "@/db/schema";
+import { aliasesAwaitingUser } from "@/verify/institution/select";
+import { aliasOccurrences } from "@/institutions/occurrences";
 import { aliasReassignTargets } from "@/classify/lens-queries";
 import { aliasReassignOptions } from "@/app/institutions/institution-labels";
 import { cmpStr } from "@/lib/cmp";
@@ -41,31 +39,12 @@ export type AliasItem = {
 };
 
 export async function loadAliasDeck(db: Db): Promise<AliasItem[]> {
-  const rows = await db.select().from(institutionAliases).where(ALIAS_AWAITING_USER);
+  const rows = await aliasesAwaitingUser(db);
   if (rows.length === 0) return [];
-  const wanted = new Set(rows.map((r) => r.raw));
 
-  // 표기 → 논문 id(재구축과 같은 원천·같은 키).
-  const paRows = await db
-    .select({ paperId: paperAuthors.paperId, affiliations: paperAuthors.affiliations })
-    .from(paperAuthors)
-    .where(sql`jsonb_array_length(${paperAuthors.affiliations}) > 0`);
-  const printedRows = await db.select({ id: papers.id, printed: papers.printedAffiliations }).from(papers).where(isNotNull(papers.printedAffiliations));
-  const orgRows = await db.select({ id: papers.id, org: papers.org }).from(papers).where(isNotNull(papers.org));
-  const papersOf = new Map<string, Set<string>>();
-  const hit = (raw: string, paperId: string) => {
-    const k = aliasKey(raw);
-    if (!wanted.has(k)) return;
-    const s = papersOf.get(k) ?? new Set<string>();
-    s.add(paperId);
-    papersOf.set(k, s);
-  };
-  for (const r of paRows) for (const a of r.affiliations) hit(a, r.paperId);
-  for (const r of printedRows) {
-    const read = readOf(r.printed);
-    if (read) for (const name of bylineNames(read)) hit(name, r.id);
-  }
-  for (const r of orgRows) if (r.org) hit(r.org, r.id);
+  // 표기 → 논문 id(등장 한 벌의 논문 쪽 — 재구축과 같은 원천·같은 키).
+  const occ = await aliasOccurrences(db, rows.map((r) => r.raw));
+  const papersOf = new Map([...occ].map(([raw, o]) => [raw, o.paperIds] as const));
 
   const allIds = [...new Set([...papersOf.values()].flatMap((s) => [...s]))];
   const titled = allIds.length === 0 ? [] : await db

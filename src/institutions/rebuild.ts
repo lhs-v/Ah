@@ -142,15 +142,3 @@ export async function rebuildPaperInstitutions(db: Db): Promise<{ links: number 
   return { links: rows.length };
 }
 
-/**
- * 표시 이름 — /graph extractOrgs(query2.ts)가 구 normalizeOrg 대신 소비(§7 "별칭 규칙 한 벌"). 상위(모기업)가 있으면
- * 상위 name(그래프 표시는 지금처럼 모기업 수준), 없으면 자기 name, 원장에 없거나 "기관 아님"이면 raw trim.
- */
-export function aliasDisplayName(aliasMap: Map<string, string>, institutionsById: Map<string, InstitutionRow>, raw: string): string {
-  const key = aliasKey(raw);
-  const id = aliasMap.get(key);
-  const inst = id ? institutionsById.get(id) : undefined;
-  if (!inst) return key;
-  const parent = inst.parentId ? institutionsById.get(inst.parentId) : undefined;
-  return parent?.name ?? inst.name;
-}

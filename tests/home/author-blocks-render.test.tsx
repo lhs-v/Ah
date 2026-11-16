@@ -105,6 +105,16 @@ describe("AuthorHeader — ①", () => {
     expect(html).toContain(`href="/library?q=${encodeURIComponent("Ilya Sutskever")}"`);
     expect(html).not.toContain("재수확 대기");
   });
+  // 기관 스펙 §15.6(11-16): S2 프로필 값은 날짜 없는 저자 입력 — 같은 표기가 다른 층에서 기관으로 접혀 있어도 링크가 아니다.
+  // 행위 변경: 전엔 "Google Brain"이 첫 쪽에서 접혀 있으면 S2 칸의 같은 표기도 /institutions 링크로 걸렸다.
+  it("S2 프로필 값은 평문 — affiliationInstitutions에 같은 표기가 있어도 href 없음(첫 쪽·LLM 칸만 기관 링크)", () => {
+    const html = render(<AuthorHeader detail={{ ...detail, s2Affiliations: ["Google Brain", "Stanford University"] }} latestReason={null} />);
+    expect(html).toContain("S2 프로필(날짜 없음): Google Brain · Stanford University</span>");
+    const s2Span = html.slice(html.indexOf("S2 프로필(날짜 없음)"), html.indexOf("논문 첫 쪽:"));
+    expect(s2Span).not.toContain("<a");
+    expect(s2Span).not.toContain("href=");
+    expect((html.match(/href="\/institutions\/google-deepmind"/g) ?? []).length).toBe(1); // 논문 첫 쪽 칸의 링크 하나뿐
+  });
   it("교정 후 미수확(authorFetchedAt null ∧ corrected) → '재수확 대기' · attempts≥3(요청 없음) → 자동 실패 배지", () => {
     const html = render(<AuthorHeader detail={{ ...detail, identityVerdict: "corrected", authorFetchedAt: null, hIndex: null, verifyAttempts: 3 }} latestReason={null} />);
     expect(html).toContain("재수확 대기");

@@ -77,13 +77,36 @@ describe("buildEntityMap", () => {
     expect(pairs(on, "move")).toEqual([["o", "g"]]);
     expect(on.edges.find((e) => e.kind === "move")!.evidence).toEqual([{ paper: "p2", authorSlug: "y", authorName: "Y" }]);
 
+    // 산하를 접어 받은 노드는 자기 링크 수를 함께 싣는다(카드 "계열 전체 3편 · 직접 1편" — family.ts와 같은 두 수) · 접지 않은 노드는 없다
+    expect(node(on, "g").directPapers).toBe(1);
+    expect(node(on, "o").directPapers).toBeUndefined();
+
     const off = buildEntityMap(collapseWorld(false));
     expect(off.collapsed).toBe(false);
+    expect(node(off, "gd").directPapers).toBeUndefined();
     expect(ids(off)).toEqual(["gd", "o"]);          // g는 1편 — 그 외
     expect(off.others).toEqual({ count: 1, list: [{ name: "N-g", slug: "g", papers: 1 }] });
     expect(node(off, "gd").parentId).toBe("g");
     expect(pairs(off, "cite")).toEqual([["o", "gd"]]); // p2→p1은 g가 노드가 아니라 선이 없다
     expect(pairs(off, "move")).toEqual([["o", "gd"]]); // gd→g는 끝점이 노드가 아니라 버린다
+  });
+
+  // 사람 보기 = 계열 distinct(11-16: Google 50 — /institutions 접기의 59와 갈렸던 수가 같은 규칙으로 섰다).
+  it("두 자식에 걸린 논문은 계열에서 1편 · 같은 사람이 같은 쌍을 두 번 옮겨도 이동 선의 사람 수는 1", () => {
+    const m = buildEntityMap(input({
+      papers: ["p1", "p2", "p3", "p4", "p5"].map((id) => paper(id)),
+      entities: [ent("g"), ent("c1", { parentId: "g" }), ent("c2", { parentId: "g" }), ent("o")],
+      memberships: [...mem("p1", "c1", "c2"), ...mem("p2", "c1"), ...mem("p3", "g"), ...mem("p4", "o"), ...mem("p5", "o")],
+      moves: [
+        { authorSlug: "kim", authorName: "Kim", fromId: "o", toId: "c1", year: "2020", papers: ["p1"] },
+        { authorSlug: "kim", authorName: "Kim", fromId: "c1", toId: "o", year: "2021", papers: ["p4"] },
+        { authorSlug: "kim", authorName: "Kim", fromId: "o", toId: "c2", year: "2022", papers: ["p1"] }, // 접으면 다시 o → g
+        { authorSlug: "lee", authorName: "Lee", fromId: "o", toId: "g", year: "2022", papers: [null] },
+      ],
+    }));
+    expect(node(m, "g").papers).toBe(3); // p1·p2·p3 — 자식 편수를 더하면 1 + 2 + 1 = 4
+    expect(node(m, "g").directPapers).toBe(1);
+    expect(m.edges.filter((e) => e.kind === "move").map((e) => [e.source, e.target, e.count])).toEqual([["g", "o", 1], ["o", "g", 2]]); // o → g: kim·lee
   });
 
   it("hullGroup·hulls(3명 미만 없음) — 저자 렌즈에서 보이는 멤버가 HULL_MIN_MEMBERS 이상인 그룹만 껍질 · 이름은 hullNames · 기관 렌즈는 껍질 없음", () => {

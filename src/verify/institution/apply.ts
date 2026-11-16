@@ -7,7 +7,8 @@
  *   pending 유지 + attempts+1(omitted — 무한 재질문은 attempts 상한이 끊는다). 항목별: existing → 기존 slug의 id(미지 slug면 그 raw만
  *   pending 복귀 + attempts+1 — "기관 아님"이 아니라 "다시 묻는다": requeued. 그 id가 이미 흡수된 기관이면 resolveMerged로 **흡수처 끝**까지
  *   접어 그 id를 쓴다: mergedResolved — 사용자 API PATCH의 409 MERGED_TARGET_ERROR와 같은 판단을 러너는 거부 대신 해소로 낸다) ·
- *   new → institutions INSERT(slug는 pickInstitutionSlug —
+ *   new → relations.ts createInstitution(행 INSERT + 상위·흡수를 entity_relations source llm 관계로 — 캐시 parent_id·merged_into_id는 그 모듈이
+ *   세운다, 기관 스펙 §16 · slug는 pickInstitutionSlug —
  *   충돌 -N · 같은 묶음 안 같은 이름은 첫 행 재사용 · parent·mergedInto는 **기존 slug만**, 미지 slug는 여기서 null(unknown), 깊이·순환·체인
  *   위반은 resolveHierarchy(src/institutions/hierarchy-guards — T5 API와 한 벌, D2)가 null 강등 → 사유 문구는 demotionLabel 한 벌로
  *   원장 reason에 잇는다) · skip → institution_id null. 항목마다 원장 행(action promote|skip · actor llm · evidence
@@ -26,6 +27,7 @@ import type { Db } from "@/db/client";
 import { applySectionProposals, type SectionProposals } from "@/classify/section-write";
 import { demotionLabel, resolveHierarchy, type HierarchyNode } from "@/institutions/hierarchy-guards";
 import { rebuildPaperInstitutions, resolveMerged } from "@/institutions/rebuild";
+import { createInstitution } from "@/institutions/relations";
 import { institutionSlugBase, pickInstitutionSlug } from "@/institutions/slug";
 import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
 import type { VerifyOutcome } from "@/verify/verifier";
@@ -155,7 +157,11 @@ async function applyPromote(db: Db, target: PromoteTarget, verdict: PromoteVerdi
           });
           notes.push(...h.demoted.map((x) => demotionLabel(x, names))); // depth·cycle — 가드가 id로 판정, 문구는 LLM이 준 slug로
           const slug = pickInstitutionSlug(d.name!, taken);
-          const [ins] = await tx.insert(institutions).values({ slug, name: d.name!, parentId: h.parentId, mergedIntoId: h.mergedIntoId }).returning({ id: institutions.id });
+          // 상위·흡수는 날짜 있는 관계로 적고 캐시가 선다(기관 스펙 §16 — relations.ts 한 모듈). 시작일은 모른다(null).
+          const ins = await createInstitution(tx, {
+            slug, name: d.name!, parentId: h.parentId, mergedIntoId: h.mergedIntoId, source: "llm",
+            evidence: { batchId: target.batchId, raw, reason: d.reason },
+          });
           taken.add(slug); idBySlug.set(slug, ins.id); nodes.set(ins.id, { parentId: h.parentId, mergedIntoId: h.mergedIntoId }); createdByBase.set(baseSlug, ins.id);
           mergedInto.set(ins.id, h.mergedIntoId); slugById.set(ins.id, slug); // 뒤 항목의 existing 판정이 이 행을 골라도 해소된다
           afterId = ins.id; created++;

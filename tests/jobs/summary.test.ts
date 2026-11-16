@@ -82,6 +82,7 @@ describe("summarizeRun — 잡별 라벨 표", () => {
   it("affiliations(기관 스펙 §15.3): 논문 머리 + 읽음·첫 쪽 소속 없음·저자 목록 다름·S2 다시 받기·저자 목록 바뀜·읽기 실패·읽기 포기·호출 실패·새 승격 대기 표기 — LLM 칸은 싣지 않는다", () => {
     const zero: AffiliationsCounters = {
       read: 0, noInfo: 0, mismatch: 0, refetch: 0, stale: 0, failed: 0, gaveUp: 0, callFailed: 0, aliasesPending: 0,
+      v1Read: 0, v1Fetched: 0, v1Failed: 0, v1GaveUp: 0, v1Deferred: 0, laterReused: 0, laterObs: 0, nowAtObs: 0,
     };
     const round = {
       ...zero, read: 4, noInfo: 1, mismatch: 1, refetch: 1, stale: 1, failed: 1, gaveUp: 1, callFailed: 1, aliasesPending: 3,
@@ -98,6 +99,12 @@ describe("summarizeRun — 잡별 라벨 표", () => {
     expect(summarizeRun("affiliations", { ...zero, failed: 1, lastError: "SWE-bench: JSON 객체 없음" }, 1))
       .toBe(`${lead("affiliations", 1)} · 읽기 실패 1 · 마지막 실패: SWE-bench: JSON 객체 없음`);
     expect(summarizeRun("verify.institution", { read: 3, stale: 1 }, 0)).toBe("완료"); // 이 잡의 칸이 남의 줄에 새지 않는다
+    // v1 묶음(기관 스펙 §16) — 읽기 칸 뒤에 같은 순서로
+    const v1 = { ...zero, read: 3, v1Read: 2, v1Fetched: 1, laterReused: 1, laterObs: 2, nowAtObs: 1, v1Failed: 1, v1GaveUp: 1, v1Deferred: 1 };
+    expect(summarizeRun("affiliations", v1, 4)).toBe(
+      `${lead("affiliations", 4)} · 읽음 3 · v1로 읽음 2 · v1 첫 쪽 받음 1 · 최신판 읽기 재사용 1 · 이후 소속 관찰 2 · 지금 소속 관찰 1`
+      + " · v1 실패 1 · v1 포기 1 · v1 받기 미룸 1",
+    );
   });
 
   it("curate: 후보·호출·병합·개명·제안·건너뜀·못 읽음 — 새 행 called는 0/1(Task 4 curateCounters), 과거 행은 불리언 · 주기 잡이라 단위 머리가 없다", () => {

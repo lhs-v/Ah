@@ -10,7 +10,8 @@ import { AnchorDistList, AnchorDot, listShare, type DistAnchor, type DistKey } f
 import { FS, FS_BADGE } from "@/app/home/home-scale";
 
 // /institutions 본문(기관 스펙 §8 → 앵커 분포 레일 2단계) — page.tsx가 async라 동기 본문으로 내렸다(렌더 테스트 경계).
-// 레일 목록 = 서재 편수 1+ 기관(한 목록, 캡 없음). 열 = 주 앵커 색점 · 이름(산하) · 편수 · 앵커 비율 막대 · 연도(링크 논문 최근 게재 연도) ·
+// 레일 목록 = 서재 편수 1+ 기관(한 목록, 캡 없음). 산하를 둔 기관(family.ts)의 편수·막대·연도는 계열 전체 묶음이다(lens-queries institutionList —
+// 이름 옆에 "계열 전체 · 직접 N편"). 열 = 주 앵커 색점 · 이름(산하) · 편수 · 앵커 비율 막대 · 연도(링크 논문 최근 게재 연도) ·
 // 저자 수·프로필 마커 — 편수·앵커·연도 열 머리가 정렬 링크(ListHead, 목록 UX 2026-10-01). 편수 0 기관은 분포가 없어(전부 잔여) 레일에 넣지 않고
 // 목록 아래 접힘 줄로 둔다 — 씨앗만 선 기관이 **사라지면** "왜 안 보이나"를 화면이 답할 수 없다(기존 판단 유지).
 // after = 페이지가 넣는 이동 소형 그래프·표기 요약·미귀속 표기(본문 아래 — 레일 필터와 무관).
@@ -39,6 +40,8 @@ function Card({ r, anchors, selfPath }: { r: InstitutionListItem; anchors: reado
           {r.name}
         </Link>
         {r.parentName && <span style={{ ...muted, fontSize: FS_BADGE, whiteSpace: "nowrap" }}>{r.parentName} 산하</span>}
+        {/* 산하를 둔 기관 — 편수 칸은 계열 전체(family.ts distinct)라 그 사실과 자기 링크 수를 이름 옆에 글로 둔다(호버 아님) */}
+        {r.childCount > 0 && <span style={{ ...muted, fontSize: FS_BADGE, whiteSpace: "nowrap" }}>계열 전체 · 직접 {r.directPaperCount}편</span>}
       </span>
       <span style={{ ...muted, textAlign: "right" }}>{r.paperCount}편</span>
       <span style={{ display: "flex", alignSelf: "center" }}>{anchors && <ShareBar share={listShare(r)} anchors={anchors} />}</span>

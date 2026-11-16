@@ -10,7 +10,7 @@
  */
 
 import { and, asc, count, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
-import { ALIAS_AWAITING_USER } from "@/verify/institution/select";
+import { aliasesAwaitingUser } from "@/verify/institution/select";
 import {
   papers,
   paperTasks,
@@ -45,10 +45,13 @@ import {
   descriptionFromSections, loadEntitySections, type EntitySectionEntry, type ResolvedDescription,
 } from "@/classify/entity-description";
 import { computeOverlap } from "@/verify/author/local-evidence";
-import { aliasKey, loadAliasMap, loadInstitutionsById, type InstitutionPreload } from "@/institutions/rebuild";
-import { institutionMovements, type InstitutionMove } from "@/institutions/movement";
+import { aliasKey, loadAliasMap, loadInstitutionsById, type InstitutionPreload, type InstitutionRow } from "@/institutions/rebuild";
+import { flowsOf, institutionMovements, type InstitutionMove } from "@/institutions/movement";
+import { familyPaperSets, institutionFamily } from "@/institutions/family";
+import { VIA_RANK } from "@/institutions/display";
+import { aliasOccurrences, isUnused } from "@/institutions/occurrences";
 import { institutionTrajectory } from "@/institutions/trajectory";
-import { foldsInto, institutionAuthorCounts, institutionAuthorTotals } from "@/institutions/author-counts";
+import { foldsInto, foldsIntoAny, institutionAuthorCounts, institutionAuthorTotals } from "@/institutions/author-counts";
 import { loadPaperAnchors, paperAnchorOf, type AnchorsView } from "@/anchors/load";
 import { anchorDistFields, type AnchorDistFields } from "@/anchors/distribution";
 import { listAnchors } from "@/anchors/store";
@@ -888,7 +891,8 @@ export type AuthorDetail = {
   overlap: { k: number; n: number; undecidable: boolean } | null; // computeOverlap — 스냅샷 없으면 null
   identityRevisions: AuthorIdentityRevisionRow[]; // 원장 최신순
   runnerActiveSinceRequest: boolean; // 상태기 running 재료(author-refresh-state.ts 도크)
-  /** 소속 raw(aliasKey) → 기관 — **접힌 것만**(기관 스펙 §8). 헤더·타임라인이 이 표로만 링크한다. */
+  /** 소속 raw(aliasKey) → 기관 — **접힌 것만**(기관 스펙 §8). 헤더·타임라인이 이 표로만 링크한다. 원천은 논문 첫 쪽 소속과
+   *  current_affiliation뿐이다 — S2 프로필 값(s2Affiliations)은 날짜 없는 저자 입력이라 기관 링크가 아니다(§15.6 — 헤더가 평문으로 보인다). */
   affiliationInstitutions: Record<string, { slug: string; name: string }>;
 };
 
@@ -987,8 +991,10 @@ export async function authorDetail(db: Db, slug: string): Promise<AuthorDetail |
   // 기관 사이클 §8: 소속 문자열 → 기관 링크. **접힌 raw만**(표기 원장이 정본 — 화면이 이름으로 추측하지 않는다).
   // loadAliasMap이 흡수처까지 해소하므로 흡수된 기관을 가리키는 raw는 흡수처 페이지로 간다.
   // 키는 aliasKey(D22) — 화면도 같은 키로 조회한다(raw.trim()을 화면에서 다시 적으면 규칙이 두 벌).
+  // S2 프로필 값(a.s2Affiliations)은 넣지 않는다(§15.6): 날짜 없는 저자 입력이라 11-16 감사에서 그 값으로만 선 링크 215건(188명)이
+  // 첫 쪽 소속과 달랐다(alex-tamkin — S2 "Stanford University" · 첫 쪽 Anthropic). 걸면 논문이 말하지 않는 소속을 단정한다.
   const aliasMap = await loadAliasMap(db);
-  const rawList = [a.currentAffiliation, latestPaperAffiliation, ...a.s2Affiliations, ...libRows.map((r) => r.affiliation)]
+  const rawList = [a.currentAffiliation, latestPaperAffiliation, ...libRows.map((r) => r.affiliation)]
     .filter((x): x is string => x != null)
     .map((x) => aliasKey(x));
   const instIds = [...new Set(rawList.map((r) => aliasMap.get(r)).filter((x): x is string => x != null))];
@@ -1050,11 +1056,17 @@ export type InstitutionListItem = {
   institutionId: string;
   slug: string;
   name: string;
-  parentId: string | null; // collapseToParent(T3)의 parentOf 맵 재료 — 소형 그래프 "상위로 접기"
+  parentId: string | null; // 계열 맨 위(family.ts topOf — 자기 자신이면 null). "산하" 표시·"상위 있음" 타일
   parentSlug: string | null;
   parentName: string | null;
-  paperCount: number; // paper_institutions 링크 수
-  authorCount: number;
+  /** 표시 편수 — 산하를 둔 계열 맨 위면 **계열 전체** distinct 편수(family.ts — 두 자식에 걸린 논문 1편), 아니면 그 기관의 링크 수.
+   *  정렬·앵커 막대·연도 열(AnchorDistFields)·latestYear도 같은 논문 묶음이다 — 행의 숫자가 한 묶음을 말한다. */
+  paperCount: number;
+  /** 그 기관 자신의 paper_institutions 링크 수 — 산하를 둔 기관만 paperCount와 갈린다(카드 "계열 전체 · 직접 N편"). */
+  directPaperCount: number;
+  /** 산하 기관 수(계열 맨 위일 때 — family.ts childrenOf). 0 = 잎이거나 산하 없는 기관 */
+  childCount: number;
+  authorCount: number; // 그 기관 자신 소속 저자(링크 논문 기준 — author-counts.ts)
   latestYear: string | null;
   profileCheckedAt: Date | null;
   refreshRequestedAt: Date | null;
@@ -1069,26 +1081,34 @@ export type InstitutionListItem = {
  * (분야·개념·저자·벤치마크) 정렬도 감사 B6에서 같은 cmpStr로 합류했다.
  */
 
-/** 흡수되지 않은 기관 전량, 편수 내림 → 이름 오름(코드유닛·결정론). 편수 0 기관도 준다 — 씨앗만 선 기관이
+/** 흡수되지 않은 기관 전량, 편수(산하를 둔 기관은 계열 전체) 내림 → 이름 오름(코드유닛·결정론). 편수 0 기관도 준다 — 씨앗만 선 기관이
  *  목록에서 사라지면 승격 회차 뒤 "왜 안 보이나"를 화면이 답할 수 없다(페이지가 0편 묶음을 접어 둔다). */
 export async function institutionList(db: Db, view?: AnchorsView): Promise<InstitutionListItem[]> {
   const v = view ?? (await loadPaperAnchors(db));
   const rows = await db.select().from(institutions);
   const byId = new Map(rows.map((r) => [r.id, r]));
+  // 계열 한 규칙(family.ts) — 행 전량에서 그대로 세운다(목록은 마커 칸까지 읽으므로 loadInstitutionsById를 따로 부르지 않는다).
+  const family = institutionFamily(new Map<string, InstitutionRow>(rows.map((r) => [r.id, r])));
 
   const linkRows = await db
     .select({ institutionId: paperInstitutions.institutionId, paperId: paperInstitutions.paperId, publicationDate: papers.publicationDate })
     .from(paperInstitutions)
     .innerJoin(papers, eq(papers.id, paperInstitutions.paperId));
+  const dateOf = new Map(linkRows.map((l) => [l.paperId, l.publicationDate] as const));
+  const sets = familyPaperSets(family, linkRows);
+  // 한 기관 행의 논문 묶음 — 산하를 둔 맨 위면 계열 전체(distinct), 아니면 자기 링크. 편수·연도·앵커 분포가 같은 묶음을 센다.
+  const shownOf = (id: string): Set<string> =>
+    (family.isParent(id) ? sets.family.get(id) : undefined) ?? sets.direct.get(id) ?? new Set<string>();
   const paperAgg = new Map<string, { n: number; latest: string | null; papers: string[]; years: (number | null)[] }>();
-  for (const l of linkRows) {
-    const cur = paperAgg.get(l.institutionId) ?? { n: 0, latest: null, papers: [], years: [] };
-    cur.n += 1;
-    cur.papers.push(l.paperId);
-    cur.years.push(yearOf(l.publicationDate));
-    const y = yearStr(l.publicationDate);
-    if (y != null && (cur.latest == null || y > cur.latest)) cur.latest = y;
-    paperAgg.set(l.institutionId, cur);
+  for (const r of rows) {
+    const papersOfRow = [...shownOf(r.id)];
+    if (papersOfRow.length === 0) continue;
+    let latest: string | null = null;
+    for (const p of papersOfRow) {
+      const y = yearStr(dateOf.get(p));
+      if (y != null && (latest == null || y > latest)) latest = y;
+    }
+    paperAgg.set(r.id, { n: papersOfRow.length, latest, papers: papersOfRow, years: papersOfRow.map((p) => yearOf(dateOf.get(p))) });
   }
 
   // 저자 수 — 상세·스냅샷과 한 정의(author-counts.ts institutionAuthorTotals — 감사 잔여: 목록이 따로 세던 것을 합류).
@@ -1098,18 +1118,20 @@ export async function institutionList(db: Db, view?: AnchorsView): Promise<Insti
   const affRows = await db
     .select({ paperId: paperAuthors.paperId, authorId: paperAuthors.authorId, affiliations: paperAuthors.affiliations })
     .from(paperAuthors);
-  const linkedPapers = new Map([...paperAgg].map(([id, a]) => [id, new Set(a.papers)] as const));
-  const authorTotals = institutionAuthorTotals(affRows, aliasMap, linkedPapers);
+  // 저자 수는 그 기관 **자신의** 링크 논문 기준(계열 묶음이 아니다 — 저자 표·스냅샷과 같은 정의).
+  const authorTotals = institutionAuthorTotals(affRows, aliasMap, sets.direct);
 
   return rows
     .filter((r) => r.mergedIntoId == null)
     .map((r) => {
-      const parent = r.parentId != null ? byId.get(r.parentId) ?? null : null;
+      const top = family.topOf(r.id);
+      const parent = top !== r.id ? byId.get(top) ?? null : null;
       const agg = paperAgg.get(r.id);
       return {
         institutionId: r.id, slug: r.slug, name: r.name,
-        parentId: r.parentId, parentSlug: parent?.slug ?? null, parentName: parent?.name ?? null,
-        paperCount: agg?.n ?? 0, authorCount: authorTotals.get(r.id) ?? 0, latestYear: agg?.latest ?? null,
+        parentId: parent?.id ?? null, parentSlug: parent?.slug ?? null, parentName: parent?.name ?? null,
+        paperCount: agg?.n ?? 0, directPaperCount: sets.direct.get(r.id)?.size ?? 0, childCount: family.childrenOf(r.id).length,
+        authorCount: authorTotals.get(r.id) ?? 0, latestYear: agg?.latest ?? null,
         profileCheckedAt: r.profileCheckedAt, refreshRequestedAt: r.profileRefreshRequestedAt,
         verifyAttempts: r.verifyAttempts,
         ...anchorDistFields(agg?.papers ?? [], agg?.years ?? [], v),
@@ -1119,7 +1141,7 @@ export async function institutionList(db: Db, view?: AnchorsView): Promise<Insti
 }
 
 /** 승격 회차 진행 한 줄(스펙 §11 운영 — "pending 수 실측"을 화면이 답한다). 상한은 schema 상수(D21).
- *  "3회 실패"(failed) = 인박스 소속 표기 흐름의 대기 술어 ALIAS_AWAITING_USER 한 벌(verify/institution/select — 인박스 alias 수와
+ *  "3회 실패"(failed) = 인박스 소속 표기 흐름의 대기 aliasesAwaitingUser 한 벌(verify/institution/select — 쓰이지 않는 옛 표기 제외, 인박스 alias 수와
  *  같은 수, 2026-10-04 최종 리뷰 S5). 화면은 이 숫자를 그 흐름으로 잇는다.
  *  "기관 아님" = LLM 판정(llm·null) + 사람 판정(manual·null 중 원장 최신 행이 actor user·action skip — 2026-10-04 인박스 alias
  *  흐름의 3번 행동). 되돌려 미귀속이 된 manual·null(최신 행이 revert)은 원장으로 갈라 세지 않는다. */
@@ -1127,12 +1149,14 @@ export async function institutionAliasSummary(db: Db): Promise<{ pending: number
   const rows = await db
     .select({ raw: institutionAliases.raw, source: institutionAliases.source, institutionId: institutionAliases.institutionId, verifyAttempts: institutionAliases.verifyAttempts })
     .from(institutionAliases);
-  const [awaiting] = await db.select({ n: count() }).from(institutionAliases).where(ALIAS_AWAITING_USER);
-  const failed = Number(awaiting?.n ?? 0);
+  const failed = (await aliasesAwaitingUser(db)).length;
   let pending = 0, notInstitution = 0;
   const manualNull: string[] = [];
+  // "자동 처리 대기" = 승격 선별이 실제로 집을 표기(verify/institution/select와 같은 술어 — 지금 어디에도 없는 옛 표기는 묻지 않는다, §15.6).
+  const tryingRaws = rows.filter((r) => r.source === "pending" && r.verifyAttempts < INSTITUTION_VERIFY_MAX_ATTEMPTS).map((r) => r.raw);
+  const occ = await aliasOccurrences(db, tryingRaws);
   for (const r of rows) {
-    if (r.source === "pending") { if (r.verifyAttempts < INSTITUTION_VERIFY_MAX_ATTEMPTS) pending += 1; }
+    if (r.source === "pending") { if (r.verifyAttempts < INSTITUTION_VERIFY_MAX_ATTEMPTS && !isUnused(occ.get(r.raw))) pending += 1; }
     else if (r.source === "llm" && r.institutionId == null) notInstitution += 1;
     else if (r.source === "manual" && r.institutionId == null) manualNull.push(r.raw);
   }
@@ -1191,6 +1215,19 @@ export type InstitutionAliasRow = {
   attemptsExhausted: boolean;
   latestRevision: { id: string; action: string; actor: string; reason: string | null; createdAt: Date; revertedById: string | null } | null;
   canRevert: boolean;
+  /** 지금 어디에도 없는 표기(occurrences.ts — 논문 소속·바이라인·papers.org·현재 소속 0). S2 프로필 시절에 들어와 남은 원장 행이 대부분이다.
+   *  행은 지우지 않는다(§3.2 되돌리기 이력) — 표가 "쓰이지 않는 옛 표기" 접힘으로 내린다(§15.6). */
+  unused: boolean;
+};
+
+/** 기관 계열 재료(산하를 둔 계열 맨 위일 때만 — family.ts). 헤더 "계열 전체 N편 · 직접 M편"·산하 기관 표·논문 목록 범위 전환이 읽는다. */
+export type InstitutionFamilyDetail = {
+  /** 계열 전체 distinct 편수(두 자식에 걸린 논문 1편) */
+  paperCount: number;
+  /** 산하 기관 — 직접 편수 내림 → 이름(코드유닛) */
+  children: { slug: string; name: string; papers: number }[];
+  /** 계열 전체 논문(연도 오름 nulls last → 제목) — 저자 칩은 구성원 어디에 소속이든, via는 그 논문 링크 중 가장 앞선 근거 */
+  papers: InstitutionPaperRow[];
 };
 
 export type InstitutionDetail = {
@@ -1205,9 +1242,13 @@ export type InstitutionDetail = {
   profileSnapshotAtRefresh: InstitutionProfileSnapshot | null; // D19 diff의 base(저장값끼리 비교는 금지 — page가 라이브와 뺀다)
   description: ResolvedDescription;
   sections: EntitySectionEntry; // 페이지가 loadEntityHistory에 그대로 넘긴다(이중 로드 회피 — 저자 동형)
+  /** 그 기관 자신의 링크 수(직접) — 산하를 둔 기관의 계열 전체는 family.paperCount */
   paperCount: number; authorCount: number; latestYear: string | null;
   libraryPapers: InstitutionPaperRow[];
+  /** 산하를 둔 계열 맨 위면 계열 재료, 아니면 null(잎은 그대로) */
+  family: InstitutionFamilyDetail | null;
   authorRows: InstitutionAuthorRow[];
+  /** 유입·유출 — movement.ts flowsOf(접기 none·꼬리 포함 · 산하를 둔 기관은 계열 단위 — 같은 계열 안의 이동은 빠진다) */
   movesIn: InstitutionMoveRow[]; movesOut: InstitutionMoveRow[];
   trajectory: { year: string; area: string; count: number }[];
   areaMeta: Record<string, { name: string; hue: string; position: number }>;
@@ -1228,6 +1269,8 @@ async function decorateAliasRows(
     .orderBy(desc(institutionAliasRevisions.createdAt));
   const latestByRaw = new Map<string, (typeof revRows)[number]>();
   for (const r of revRows) if (!latestByRaw.has(r.raw)) latestByRaw.set(r.raw, r);
+  // 지금 등장 — occurrences.ts 한 벌(승격 선별·팔레트·프로필 프롬프트와 같은 판정). 0행이면 읽지 않는다.
+  const occ = await aliasOccurrences(db, aliasRows.map((a) => a.raw));
   return aliasRows.map((a) => {
     const latest = latestByRaw.get(a.raw) ?? null;
     return {
@@ -1236,6 +1279,7 @@ async function decorateAliasRows(
       latestRevision: latest && { id: latest.id, action: latest.action, actor: latest.actor, reason: latest.reason, createdAt: latest.createdAt, revertedById: latest.revertedById },
       // 되돌리기는 **최신 행 하나**만(§3.3) — 이미 되돌린 행과 revert 행 자신은 제외(D8: API 409와 같은 술어).
       canRevert: latest != null && latest.revertedById == null && latest.action !== "revert",
+      unused: isUnused(occ.get(a.raw)),
     };
   });
 }
@@ -1272,15 +1316,22 @@ export async function institutionDetail(db: Db, slug: string, view?: AnchorsView
   const insts = pre?.insts ?? (await loadInstitutionsById(db));
   const metaById = insts;
   const metaOf = (id: string | null) => (id == null ? null : metaById.get(id) ?? null);
+  // 계열 한 규칙(family.ts) — 산하를 둔 계열 맨 위면 헤더·논문 목록·유입·유출이 계열 단위 재료를 함께 받는다(잎은 전과 같다).
+  const family = institutionFamily(insts);
+  const isParent = inst.mergedIntoId == null && family.isParent(inst.id);
+  const memberIds = isParent ? family.membersOf(inst.id) : [inst.id];
 
-  // ⑥ 서재 논문 — 연도 오름 nulls last → 제목 오름(conceptDetail.usage·authorDetail과 같은 정렬).
+  // ⑥ 서재 논문 — 연도 오름 nulls last → 제목 오름(conceptDetail.usage·authorDetail과 같은 정렬) → 논문 id(동률 결정론).
+  //    산하를 둔 기관은 구성원 링크까지 한 번에 읽는다(직접 = 이 기관 링크 · 계열 전체 = 구성원 링크의 distinct 논문).
   const linkRows = await db
-    .select({ paperId: paperInstitutions.paperId, via: paperInstitutions.via, title: papers.title, publicationDate: papers.publicationDate })
+    .select({ paperId: paperInstitutions.paperId, institutionId: paperInstitutions.institutionId, via: paperInstitutions.via, title: papers.title, publicationDate: papers.publicationDate })
     .from(paperInstitutions)
     .innerJoin(papers, eq(papers.id, paperInstitutions.paperId))
-    .where(eq(paperInstitutions.institutionId, inst.id))
-    .orderBy(sql`${papers.publicationDate} ASC NULLS LAST`, asc(papers.title));
-  const paperIds = linkRows.map((r) => r.paperId);
+    .where(inArray(paperInstitutions.institutionId, memberIds))
+    .orderBy(sql`${papers.publicationDate} ASC NULLS LAST`, asc(papers.title), asc(paperInstitutions.paperId));
+  const directLinks = linkRows.filter((r) => r.institutionId === inst.id);
+  const paperIds = [...new Set(linkRows.map((r) => r.paperId))];
+  const directIds = new Set(directLinks.map((r) => r.paperId));
 
   const paRows = paperIds.length === 0 ? [] : await db
     .select({
@@ -1294,21 +1345,49 @@ export async function institutionDetail(db: Db, slug: string, view?: AnchorsView
 
   const aliasMap = pre?.aliasMap ?? (await loadAliasMap(db, insts));
   // 한 행(논문·저자)의 affiliations 중 하나라도 이 기관으로 접히면 소속 저자(재구축 ①과 같은 규칙 — 행당 1회).
+  // 계열 전체 목록의 칩은 같은 술어의 계열판(구성원 어디로든 접히면 — foldsIntoAny).
+  const members = new Set(memberIds);
   const mineByPaper = new Map<string, InstitutionPaperRow["authors"]>();
+  const familyMineByPaper = new Map<string, InstitutionPaperRow["authors"]>();
   const totalByPaper = new Map<string, number>();
+  const push = (m: Map<string, InstitutionPaperRow["authors"]>, r: (typeof paRows)[number]) => {
+    const list = m.get(r.paperId) ?? [];
+    list.push({ slug: r.slug, name: r.name, position: r.position, isFirst: r.position === 0 });
+    m.set(r.paperId, list);
+  };
   for (const r of paRows) {
     totalByPaper.set(r.paperId, (totalByPaper.get(r.paperId) ?? 0) + 1);
-    if (!foldsInto(r.affiliations, aliasMap, inst.id)) continue;
-    const list = mineByPaper.get(r.paperId) ?? [];
-    list.push({ slug: r.slug, name: r.name, position: r.position, isFirst: r.position === 0 });
-    mineByPaper.set(r.paperId, list);
+    if (directIds.has(r.paperId) && foldsInto(r.affiliations, aliasMap, inst.id)) push(mineByPaper, r);
+    if (isParent && foldsIntoAny(r.affiliations, aliasMap, members)) push(familyMineByPaper, r);
   }
-  const libraryPapers: InstitutionPaperRow[] = linkRows.map((r) => ({
+  const libraryPapers: InstitutionPaperRow[] = directLinks.map((r) => ({
     id: r.paperId, title: r.title, year: yearStr(r.publicationDate), via: r.via,
     authors: mineByPaper.get(r.paperId) ?? [], authorCount: totalByPaper.get(r.paperId) ?? 0,
   }));
-  // 저자 표 — 집계는 기관 스냅샷과 한 벌(author-counts.ts — 감사 이월 B6-1: 두 화면 값이 같다).
-  const authorRows: InstitutionAuthorRow[] = institutionAuthorCounts(paRows, aliasMap, inst.id).map(({ row: r, papers }) => {
+  let familyDetail: InstitutionFamilyDetail | null = null;
+  if (isParent) {
+    // 계열 전체 — 한 논문이 구성원 둘에 걸려도 한 줄(첫 등장 = 같은 정렬 자리). via는 그 논문 링크 중 가장 앞선 근거(저자 소속 → 바이라인 → 논문 단위).
+    const byPaper = new Map<string, InstitutionPaperRow>();
+    for (const r of linkRows) {
+      const cur = byPaper.get(r.paperId);
+      if (cur) { if (VIA_RANK[r.via] < VIA_RANK[cur.via]) cur.via = r.via; continue; }
+      byPaper.set(r.paperId, {
+        id: r.paperId, title: r.title, year: yearStr(r.publicationDate), via: r.via,
+        authors: familyMineByPaper.get(r.paperId) ?? [], authorCount: totalByPaper.get(r.paperId) ?? 0,
+      });
+    }
+    const childPapers = new Map<string, number>();
+    for (const r of linkRows) if (r.institutionId !== inst.id) childPapers.set(r.institutionId, (childPapers.get(r.institutionId) ?? 0) + 1);
+    familyDetail = {
+      paperCount: byPaper.size,
+      children: family.childrenOf(inst.id)
+        .map((id) => ({ slug: metaOf(id)?.slug ?? id, name: metaOf(id)?.name ?? id, papers: childPapers.get(id) ?? 0 }))
+        .sort((a, b) => b.papers - a.papers || cmpStr(a.name, b.name) || cmpStr(a.slug, b.slug)),
+      papers: [...byPaper.values()],
+    };
+  }
+  // 저자 표 — 집계는 기관 스냅샷과 한 벌(author-counts.ts — 감사 이월 B6-1: 두 화면 값이 같다). 재료는 이 기관 자신의 링크 논문 행.
+  const authorRows: InstitutionAuthorRow[] = institutionAuthorCounts(paRows.filter((r) => directIds.has(r.paperId)), aliasMap, inst.id).map(({ row: r, papers }) => {
     const curId = r.currentAffiliation != null ? aliasMap.get(aliasKey(r.currentAffiliation)) ?? null : null;
     return {
       authorId: r.authorId, slug: r.slug, name: r.name, papers,
@@ -1318,15 +1397,16 @@ export async function institutionDetail(db: Db, slug: string, view?: AnchorsView
     };
   });
 
-  // ⑧ 유입·유출 — T3 결정론 함수를 이 기관으로 거른다(그래프 계약과 같은 원천 하나).
-  const moves = await institutionMovements(db, { insts, aliasMap });
+  // ⑧ 유입·유출 — 이동 한 규칙(movement.ts): 접기 none·꼬리 포함 이동을 flowsOf가 이 기관(산하를 둔 기관은 계열 — 같은 계열
+  //    안의 이동은 그 계열의 유입·유출이 아니다)으로 고른다. 기관 프로필 프롬프트가 같은 행을 요약한다.
+  const flows = flowsOf(await institutionMovements(db, { fold: "none", tail: true }, { insts, aliasMap }), inst.id, family);
   const toRow = (m: InstitutionMove, otherId: string | null): InstitutionMoveRow => ({
     authorSlug: m.authorSlug, authorName: m.authorName,
     otherSlug: metaOf(otherId)?.slug ?? null, otherName: metaOf(otherId)?.name ?? "(미상)",
     year: m.year, source: m.source,
   });
-  const movesIn = moves.filter((m) => m.toId === inst.id).map((m) => toRow(m, m.fromId));
-  const movesOut = moves.filter((m) => m.fromId === inst.id).map((m) => toRow(m, m.toId));
+  const movesIn = flows.inbound.map((m) => toRow(m, m.fromId));
+  const movesOut = flows.outbound.map((m) => toRow(m, m.toId));
 
   // ⑤ 궤적 + 색 — 앵커 로더 1회(호출자가 넘기면 재사용 — 기관 페이지가 라이브 스냅샷과 같은 view를 쓴다). 키 = anchorId(R17),
   //   색 = 앵커 position 팔레트(AnchorStat.hue — 새 색 발명 금지). 잔여("residual")는 areaMeta에 싣지 않는다 — 막대가 muted 회색·
@@ -1352,7 +1432,9 @@ export async function institutionDetail(db: Db, slug: string, view?: AnchorsView
   }
 
   const sections = (await loadEntitySections(db, "institution", [inst.id])).get(inst.id) ?? {};
-  const parentMeta = metaOf(inst.parentId);
+  // 상위 = 계열 맨 위(family.ts — 흡수처로 풀린 상위). 흡수된 기관은 페이지가 흡수처로 넘기므로 상위를 세우지 않는다.
+  const top = family.topOf(inst.id);
+  const parentMeta = inst.mergedIntoId == null && top !== inst.id ? metaOf(top) : null;
   const mergedMeta = metaOf(inst.mergedIntoId);
   return {
     institutionId: inst.id, slug: inst.slug, name: inst.name,
@@ -1362,8 +1444,8 @@ export async function institutionDetail(db: Db, slug: string, view?: AnchorsView
     profileRefreshRequestedAt: inst.profileRefreshRequestedAt,
     profileSnapshot: inst.profileSnapshot, profileSnapshotAtRefresh: inst.profileSnapshotAtRefresh,
     description: descriptionFromSections({ description: null }, sections), sections,
-    paperCount: linkRows.length, authorCount: authorRows.length,
+    paperCount: directLinks.length, authorCount: authorRows.length,
     latestYear: libraryPapers.reduce<string | null>((m, p) => (p.year != null && (m == null || p.year > m) ? p.year : m), null),
-    libraryPapers, authorRows, movesIn, movesOut, trajectory, areaMeta, aliases, runnerActiveSinceRequest,
+    libraryPapers, family: familyDetail, authorRows, movesIn, movesOut, trajectory, areaMeta, aliases, runnerActiveSinceRequest,
   };
 }

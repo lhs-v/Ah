@@ -342,11 +342,17 @@ describe("loadStatusData 대기열 카운트", () => {
       { raw: "Google Brain", source: "pending", layer: "author_affiliation" },
       { raw: "Meta AI Research", source: "pending", layer: "paper_org" },
       { raw: "Institut Nowhere", source: "pending", layer: "current_affiliation", verifyAttempts: 3 }, // 3회 실패 — 버킷 밖
+      { raw: "Old S2 Lab", source: "pending", layer: "author_affiliation" }, // 지금 어디에도 없는 옛 표기 — 버킷 밖(§15.6)
       { raw: "Google DeepMind", source: "rule", institutionId: gdm.id, layer: "author_affiliation", decidedAt: new Date("2026-09-10T00:00:00Z") }, // 이미 접힘
+    ]);
+    // 승격 선별은 지금 어딘가에 나오는 표기만 집는다(occurrences.ts) — 두 표기는 저자 현재 소속으로 나온다.
+    await db.insert(authors).values([
+      { name: "Cur One", slug: "cur-one", currentAffiliation: "Google Brain" },
+      { name: "Cur Two", slug: "cur-two", currentAffiliation: "Meta AI Research" },
     ]);
 
     const data = await loadStatusData(db);
-    // 승격 2(attempts 3 제외·rule 제외 — **표기 수 단위**, D4) · 프로필 1(gdm만 — tiny는 2편·absorbed는 흡수)
+    // 승격 2(attempts 3 제외·rule 제외·등장 0 제외 — **표기 수 단위**, D4) · 프로필 1(gdm만 — tiny는 2편·absorbed는 흡수)
     expect(data.queue.institutionVerifyPending).toEqual({ promote: 2, profile: 1 });
     expect(data.queue.notesPendingD).toBe(0); // institution kind도 절 보강 큐 밖(ENRICH_SCHEDULE on_demand — §9 짝 단언)
   });

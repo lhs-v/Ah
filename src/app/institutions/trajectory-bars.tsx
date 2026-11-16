@@ -10,8 +10,9 @@ import { anchorInks } from "@/graph/light-color";
 import { anchorGlowLayer, anchorGlowInk } from "@/app/anchor-star";
 import { FS, FS_BADGE } from "@/app/home/home-scale";
 
-export function TrajectoryBars(props: { trajectory: InstitutionDetail["trajectory"]; areaMeta: InstitutionDetail["areaMeta"] }) {
-  const { trajectory, areaMeta } = props;
+/** note: 산하를 둔 기관 페이지에서 궤적이 이 기관 자신의 링크만 센다는 것을 머리에 적는다("직접 N편" — 프로필 스냅샷과 같은 묶음). */
+export function TrajectoryBars(props: { trajectory: InstitutionDetail["trajectory"]; areaMeta: InstitutionDetail["areaMeta"]; note?: string }) {
+  const { trajectory, areaMeta, note } = props;
   if (trajectory.length === 0) return null;
 
   const byYear = new Map<string, InstitutionDetail["trajectory"]>();
@@ -28,7 +29,7 @@ export function TrajectoryBars(props: { trajectory: InstitutionDetail["trajector
 
   return (
     <section style={{ marginTop: 20 }}>
-      <h2 style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>연도별 궤적</h2>
+      <h2 style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>연도별 궤적{note ? ` · ${note}` : ""}</h2>
       {years.map((y) => {
         // 조각 순서도 결정론: 앵커 position 오름 → 키 오름(잔여는 뒤).
         const cells = [...byYear.get(y)!].sort(

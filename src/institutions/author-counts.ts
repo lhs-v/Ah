@@ -24,6 +24,14 @@ export function foldsInto(raws: readonly string[], aliasMap: ReadonlyMap<string,
   return raws.some((raw) => aliasMap.get(aliasKey(raw)) === institutionId);
 }
 
+/** 같은 술어의 계열판 — 하나라도 ids(계열 구성원 — family.ts membersOf) 중 어느 기관에 접히는가. 기관 페이지 "계열 전체" 논문의 저자 칩. */
+export function foldsIntoAny(raws: readonly string[], aliasMap: ReadonlyMap<string, string>, ids: ReadonlySet<string>): boolean {
+  return raws.some((raw) => {
+    const id = aliasMap.get(aliasKey(raw));
+    return id != null && ids.has(id);
+  });
+}
+
 export function institutionAuthorCounts<R extends InstitutionAuthorInputRow>(
   rows: readonly R[], aliasMap: ReadonlyMap<string, string>, institutionId: string,
 ): { row: R; papers: number }[] {

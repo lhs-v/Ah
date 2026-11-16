@@ -6,45 +6,56 @@ import { describe, it, expect } from "vitest";
 import { buildMovementGraph, collapseMovementNodes, layoutMovementGraph, MOVEMENT_MAX_NODES } from "@/app/institutions/movement-layout";
 
 const nodes = [
-  { id: "g", slug: "google", name: "Google", papers: 9, parentId: null },
-  { id: "d", slug: "google-deepmind", name: "Google DeepMind", papers: 4, parentId: "g" },
-  { id: "m", slug: "meta", name: "Meta", papers: 2, parentId: null },
+  { id: "g", slug: "google", name: "Google", papers: 9 },
+  { id: "d", slug: "google-deepmind", name: "Google DeepMind", papers: 4 },
+  { id: "m", slug: "meta", name: "Meta", papers: 2 },
 ];
 const moves = [
-  { fromId: "d", toId: "m", authorName: "Alice A" },
-  { fromId: "d", toId: "m", authorName: "Bob B" },
-  { fromId: "m", toId: "g", authorName: "Carol C" },
-  { fromId: "g", toId: "d", authorName: "Dan D" }, // 같은 상위 안 — collapse 뒤 사라진다(간선 접기는 T3)
+  { fromId: "d", toId: "m", authorId: "a", authorName: "Alice A" },
+  { fromId: "d", toId: "m", authorId: "b", authorName: "Bob B" },
+  { fromId: "m", toId: "g", authorId: "c", authorName: "Carol C" },
+  { fromId: "g", toId: "d", authorId: "d", authorName: "Dan D" }, // 같은 계열 안 — 접은 열(movement.ts foldColumns)에선 이동이 아니다
 ];
+/** 계열 한 규칙(family.ts)의 topOf 자리 — d는 g의 산하. */
+const family = { topOf: (id: string) => (id === "d" ? "g" : id) };
 
 describe("buildMovementGraph", () => {
-  it("간선은 (from,to)별 **저자 이름 집합**(툴팁 재료)·이름 오름, 노드는 편수 내림 → 이름 오름", () => {
+  it("간선은 (from,to)별 **서로 다른 저자**(movement.ts moversByPair)의 이름(툴팁 재료)·이름 오름, 노드는 편수 내림 → 이름 오름", () => {
     const g = buildMovementGraph(nodes, moves);
     expect(g.nodes.map((n) => n.slug)).toEqual(["google", "google-deepmind", "meta"]);
     const dm = g.edges.find((e) => e.from === "d" && e.to === "m")!;
     expect(dm.authors).toEqual(["Alice A", "Bob B"]);
     expect(g.edges.map((e) => `${e.from}>${e.to}`)).toEqual(["d>m", "g>d", "m>g"]); // from·to 오름(결정론)
   });
+  it("같은 사람이 같은 쌍을 두 번 옮겨도 1명 — 동명이인은 두 명(이름이 아니라 저자로 센다)", () => {
+    const g = buildMovementGraph(nodes, [
+      { fromId: "d", toId: "m", authorId: "a", authorName: "Alice A" },
+      { fromId: "d", toId: "m", authorId: "a", authorName: "Alice A" }, // A→B→A→B의 둘째 d→m
+      { fromId: "d", toId: "m", authorId: "a2", authorName: "Alice A" }, // 다른 사람, 같은 이름
+    ]);
+    expect(g.edges).toEqual([{ from: "d", to: "m", authors: ["Alice A", "Alice A"] }]);
+  });
   it("노드 상한 — 편수 상위 MOVEMENT_MAX_NODES개만, 잘린 노드의 간선도 사라진다", () => {
-    const many = Array.from({ length: 60 }, (_, i) => ({ id: `n${i}`, slug: `s${i}`, name: `N${String(i).padStart(2, "0")}`, papers: 60 - i, parentId: null }));
-    const g = buildMovementGraph(many, [{ fromId: "n0", toId: "n59", authorName: "X" }]);
+    const many = Array.from({ length: 60 }, (_, i) => ({ id: `n${i}`, slug: `s${i}`, name: `N${String(i).padStart(2, "0")}`, papers: 60 - i }));
+    const g = buildMovementGraph(many, [{ fromId: "n0", toId: "n59", authorId: "x", authorName: "X" }]);
     expect(MOVEMENT_MAX_NODES).toBe(50);
     expect(g.nodes).toHaveLength(50);
     expect(g.edges).toEqual([]);
   });
   it("자기 간선(from===to)은 이동이 아니다", () => {
-    expect(buildMovementGraph(nodes, [{ fromId: "g", toId: "g", authorName: "X" }]).edges).toEqual([]);
+    expect(buildMovementGraph(nodes, [{ fromId: "g", toId: "g", authorId: "x", authorName: "X" }]).edges).toEqual([]);
   });
 });
 
 describe("collapseMovementNodes — '상위로 접기'", () => {
-  it("자식 편수를 상위로 합치고 자식 노드를 지운다(간선 접기는 T3 collapseToParent의 몫)", () => {
-    const c = collapseMovementNodes(nodes);
-    expect(c.map((n) => [n.slug, n.papers])).toEqual([["google", 13], ["meta", 2]]);
+  // 11-16 행위 변경: 전엔 자식 편수를 더했다(g 9 + d 4 = 13). 두 자식에 걸린 논문이 두 번 세어져 실DB Google이 59(distinct 50)였다.
+  it("계열 맨 위(family.topOf)만 남기고 편수는 계열 distinct 편수(familyPapers — 합이 아니다) · 산하 노드는 지운다", () => {
+    const c = collapseMovementNodes(nodes, family, new Map([["g", 11], ["d", 4], ["m", 2]]));
+    expect(c.map((n) => [n.slug, n.papers])).toEqual([["google", 11], ["meta", 2]]);
   });
-  it("상위가 목록 밖이면 자기 자신으로 남는다(상한에 잘린 상위 — 노드가 증발하지 않는다)", () => {
-    const orphan = [{ id: "d", slug: "google-deepmind", name: "Google DeepMind", papers: 4, parentId: "zzz" }];
-    expect(collapseMovementNodes(orphan)).toEqual(orphan);
+  it("맨 위가 목록 밖이면 자기 자신으로 남는다(상한에 잘린 상위 — 노드가 증발하지 않는다) · 계열 수가 없으면 자기 편수", () => {
+    const orphan = [{ id: "d", slug: "google-deepmind", name: "Google DeepMind", papers: 4 }];
+    expect(collapseMovementNodes(orphan, family, new Map())).toEqual(orphan);
   });
 });
 

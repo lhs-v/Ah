@@ -35,7 +35,7 @@ A(엔티티 kind + 검증기) / B(2단 사이클 — 결정론 먼저, LLM 다�
 
 ### 3.1 `institutions` — 정본 기관 한 행
 - `id uuid pk` · `slug text unique not null`(kebab(name)·충돌 -N — 생성 후 불변) · `name text not null`(정본 표기).
-- `parent_id uuid null → institutions.id`(D3 상위) · `merged_into_id uuid null → institutions.id`(흡수처). 둘 다 자기 참조 — drizzle `AnyPgColumn` 반환 주석 관례(author_identity_revisions.reverted_by_id 동형). **깊이 ≤ 2, 순환 금지**는 apply·API 가드가 강제한다(DB 제약 아님).
+- `parent_id uuid null → institutions.id`(D3 상위) · `merged_into_id uuid null → institutions.id`(흡수처). 둘 다 자기 참조 — drizzle `AnyPgColumn` 반환 주석 관례(author_identity_revisions.reverted_by_id 동형). **깊이 ≤ 2, 순환 금지**는 apply·API 가드가 강제한다(DB 제약 아님). (→ §16, 2026-11-16: 두 칸은 `entity_relations`의 캐시 — 관계를 적으면 relations.ts가 맞춘다.)
 - `links jsonb null`(`InstitutionLink[] = {kind: "homepage"|"research"|"github", url, reason}` — `INSTITUTION_LINK_KINDS` 상수, AUTHOR_LINK_KINDS 동형 · null = 미탐색 · `[]` 저장 금지).
 - 프로필 마커 한 벌(저자 §3.1 동형): `profile_checked_at`(최초 수렴 마커) · `verify_attempts int not null default 0` · `profile_refresh_requested_at` · `profile_snapshot jsonb`(`InstitutionProfileSnapshot`) · `profile_snapshot_at_refresh jsonb`.
 - `created_at`. 인덱스: `(profile_checked_at, profile_refresh_requested_at)`(select 버킷 술어).
@@ -70,7 +70,7 @@ authors·paper_authors·papers 컬럼 무변(씨앗 층은 읽기만). ingest(st
 - `SEED_ALIASES: readonly { key: string; slug: string }[]`와 `SEED_INSTITUTIONS: readonly { slug; name; parent?: slug; mergedInto?: slug }[]` — 손수 씨앗(약 40 표기·약 25 기관). 실측 표기(§2)를 전부 덮는다. 무결성은 테스트가 핀: slug 유일 · parent·mergedInto가 목록 안에 존재 · 순환 없음 · 깊이 ≤ 2 · key는 preprocess의 고정점(`preprocess(key) === key`).
 - `matchSeed(key): slug | null` — **정확 일치 또는 단어 경계 토큰 일치**. 토큰 일치는 씨앗 key가 **2토큰 이상**일 때만: `key`의 토큰 집합이 씨앗 key 토큰 집합을 정확히 포함하고 길이 차 ≤ 1 토큰("google deepmind london" → google-deepmind). 씨앗 key가 **1토큰**(google·meta·cohere…)이면 정확 일치만("meta" 단독 → meta · "meta analysis"·"cohere health"·"berkeley lab" → null → pending; T2 리뷰 판정 — 1토큰 브랜드명 + 꼬리 1토큰은 다른 기관인 경우가 실재). 동점(최다 토큰 후보가 서로 다른 기관) → null. "metabolic institute" → null. 부분 문자열 포함 규칙은 쓰지 않는다(normalizeOrg의 "meta" 함정).
 - `classifyRaw(raw): {kind: "rule", slug} | {kind: "pending"}` — 위 둘의 합성. 순수·결정론 — 같은 입력 같은 출력.
-- 규칙 적용 함수 `applySeedAliases(db)`(K, DB 있음): 세 층의 distinct raw를 모아 aliases에 **없는 raw만** INSERT(rule 또는 pending), 기존 행은 건드리지 않는다(manual·llm 존중). 씨앗 기관은 slug 기준 upsert(name·parent·merged만 — 프로필 마커 무접촉). 끝에 재구축.
+- 규칙 적용 함수 `applySeedAliases(db)`(K, DB 있음): 세 층의 distinct raw를 모아 aliases에 **없는 raw만** INSERT(rule 또는 pending), 기존 행은 건드리지 않는다(manual·llm 존중). 씨앗 기관은 slug 기준 upsert(name·parent·merged만 — 프로필 마커 무접촉). 끝에 재구축. (→ §16.3, 2026-11-16: 씨앗 기관·관계는 한 번만 넣는다 — 다시 덮지 않는다.)
 
 ## §5 검증기 `institution` — V 라인 셋째 검증기(`src/verify/institution/{select,prompt,parse,apply,factory}.ts`)
 
@@ -112,7 +112,7 @@ raw는 URL 경로에 안전하지 않은 문자를 담을 수 있다 — 경로 
 ## §7 파생 재구축·이동·궤적 — 결정론(`src/institutions/{rebuild,movement,trajectory}.ts`)
 
 - `rebuildPaperInstitutions(db)`: aliases(institution_id not null) 맵을 만들고 → paper_authors.affiliation 행마다 raw→기관(흡수처로 접음)→`(paper, inst)` author_count 누적(via author_affiliation) → papers.org는 그 논문에 author_affiliation 링크가 **하나도 없을 때만** via paper_org로 보탠다(모기업 수준 값이 세밀한 값을 덮지 않게 — → §15.2: 첫 쪽 바이라인 다음, 저자별·바이라인 둘 다 없을 때만) → DELETE 전량 + INSERT. 결정론(같은 입력 같은 출력 — 테스트 핀). 호출처: applySeedAliases·승격 apply·재지정·되돌리기·주간 재수확 스텝 끝(harvest 뒤 1줄 — C→K 호출은 weekly-steps에서 순서로만).
-- `institutionMovements(db): Move[]` — 저자별 `(year, inst)` 열: paper_authors.affiliation(논문 연도) + 꼬리로 authors.current_affiliation(year null = "현재"), 둘 다 aliases로 접고 흡수처 해소. 연도 asc(동년은 논문 title asc) 정렬 뒤 **인접 서로 다른 기관 쌍**이 이동 1건 `{authorSlug, name, from, to, year|null, source: "paper"|"current"}`. parent 접기 토글은 소비처가 `collapseToParent(move)`로 매핑(같은 상위면 이동 아님 → 제거).
+- `institutionMovements(db): Move[]` — 저자별 `(year, inst)` 열: paper_authors.affiliation(논문 연도) + 꼬리로 authors.current_affiliation(year null = "현재"), 둘 다 aliases로 접고 흡수처 해소. 연도 asc(동년은 논문 title asc) 정렬 뒤 **인접 서로 다른 기관 쌍**이 이동 1건 `{authorSlug, name, from, to, year|null, source: "paper"|"current"}`. parent 접기 토글은 소비처가 `collapseToParent(move)`로 매핑(같은 상위면 이동 아님 → 제거). (→ §15.6, 2026-11-16: 정렬은 발행일 전체 → 제목 · 이동에 출발·도착 발행일 · 접기·꼬리는 옵션 `{fold: none|family, tail}` · collapseToParent는 은퇴.)
 - `institutionTrajectory(db, institutionId): {year, area|"misc", count}[]` — paper_institutions × paper_tasks(is_primary) × task_area_map × my_areas. 영역 없는 편은 "misc". 흡수된 기관은 흡수처에 합산.
 - `normalizeOrg` 흡수: map-stats.ts의 함수를 지우고 query2 extractOrgs가 `aliasLookup(rawList)`(aliases → 상위 있으면 상위 name, 없으면 자기 name, 미접힘은 raw trim)을 쓴다. 그래프 표시는 지금처럼 모기업 이름 — 별칭 규칙 한 벌. (→ §15.2, 2026-11-15: 지도 카드·검색의 기관도 papers.org가 아니라 paper_institutions — `src/institutions/display.ts`.)
 
@@ -272,3 +272,100 @@ S2 프로필 문자열은 링크 원천이 아니다. 씨앗(`applySeedAliases`)
 ⑨ 웹 올림(build + start)·데몬 올림 ⑩ 소속 읽기·기관 검증을 수동으로 돌려 남은 논문과 승격 대기를 줄인다.
 되돌리기: 백업 CSV로 저자 행·S2 칸·읽기 원본·별칭·링크를 되돌리고 이전 커밋으로 웹·데몬을 띄운다(0074 칸은 남겨도 옛 코드가 무시한다).
 논문 페이지 시안(`printed-affiliations-prototype.ts`·`?aff=`)은 지웠다 — 칩은 DB만 읽는다.
+
+### 15.6 계열 한 규칙 · 이동 한 규칙 · S2 흔적 정리(2026-11-16)
+사용자 11-16 "얘기한대로 묶어주고 · 3번은 추천대로". 감사(읽기 전용): 링크 원천은 하나가 됐는데 그 위의 규칙이 여러 벌이었다 — 상위 접기
+여섯 자리가 셈이 달라 같은 Google이 기관 페이지·목록·팔레트 16편(직접), 사람 보기 50편(계열 distinct), /institutions 이동 그래프 접기
+59편(자식 편수 합 — 두 자식에 걸린 논문을 두 번)이었고, 이동은 네 규칙이었다.
+- **계열**(`src/institutions/family.ts`): 맨 위 = 흡수 사슬 끝 → 상위(상위도 흡수처로 해소 · 깊이 ≤ 2라 보통 한 단계 · 순환은 멈춘다).
+  구성원 = 맨 위가 같은 흡수되지 않은 기관. 계열 편수 = 구성원 링크의 **distinct** 논문. 산하를 둔 기관은 수 하나가 서는 자리(사람 보기
+  카드·목록 카드·팔레트 "기관 · 계열 전체 N편 · 직접 M편"·기관 페이지 머리)에서 계열 전체가 첫 수, 직접이 둘째 수다. 잎은 그대로다.
+  기관 페이지에는 산하 기관 표와 논문 목록 범위 전환(계열 전체 | 직접 — `?scope=direct`)이 선다. 궤적·저자 표·프로필 스냅샷은 그 기관
+  자신의 값이다(머리에 "직접"). 한 줄 표시(display.ts)·논문 허브 칩의 "같은 기관" 판정·스포트라이트·사람 보기·이동 그래프 접기가 같은 맨 위를 쓴다.
+- **이동**(`src/institutions/movement.ts`): 칸 열을 세우는 곳은 하나다(`buildAuthorColumns` — 날짜 있는 칸 목록을 받는다. 날짜 붙은 저자
+  관측 같은 원천이 늘면 같은 목록에 보탠다). 순서 = 발행일 전체 → 제목 → 논문 id(전엔 연도 → 제목이라 같은 해 안에서 제목순이 시간을
+  이겼다 — 실DB에서 출발이 도착보다 늦은 이동 15건, Amanda Askell "Anthropic → OpenAI 2022"). 이동마다 출발·도착 발행일을 싣는다.
+  옵션 = 접기 none|family(칸을 맨 위로 바꾼 뒤 인접 쌍) · 꼬리(현재 소속) 포함 여부. 사람 수 = 쌍마다 **서로 다른 저자**(`moversByPair` —
+  사람 보기 OpenAI → Anthropic "8명"은 7명이었다). 소비처 옵션: 기관 페이지 유입·유출과 기관 프로필 프롬프트 = none·꼬리 + `flowsOf`(산하를
+  둔 기관은 계열 단위 — 같은 계열 안의 이동은 그 계열의 유입·유출이 아니다, 반대편은 접지 않는다) · /institutions 그래프 = none | family 토글 ·
+  사람 보기 선 = none·꼬리(끝점은 노드 접기로 — family 열과 같은 이동) · 스포트라이트 "기관을 옮긴 저자" = family·꼬리 없음(같은 열에서 도착
+  칸 수까지 센다). 이동을 보여 주는 말·모양은 그대로다(UX 단계가 따로 다룬다).
+- **S2 흔적**: 저자 페이지의 S2 프로필 값은 평문이다 — 기관 링크는 첫 쪽 소속·현재 소속에서만 선다(감사: S2 값으로만 선 링크 215건(188명)이
+  첫 쪽 소속과 달랐다). 표기의 지금 등장은 한 벌(`src/institutions/occurrences.ts` — 논문 소속 배열·첫 쪽 바이라인·papers.org는 distinct 논문,
+  현재 소속은 저자 수. S2 프로필은 세지 않는다)이고, 승격 프롬프트·인박스 카드가 같은 셈을 읽는다. 어디에도 없는 표기(11-16 실DB 89행 — llm 78·
+  rule 11)는 지우지 않고(§3.2) 기관 페이지·/institutions 별칭 표에서 "쓰이지 않는 옛 표기"로 접으며, 팔레트 alias·기관 프로필 프롬프트 별칭
+  목록·승격 선별(과 같은 술어의 "자동 처리 대기" 수)에서 뺀다. 등장이 다시 생기면 다음 회차가 그대로 집는다.
+- 남은 것: `rebuild.ts aliasDisplayName`은 소비처가 없다(옛 parent 한 칸 접기 — 지우거나 family.ts nameOf로 넘길 자리).
+
+## §16 시간 — 날짜 있는 관계(`entity_relations`)·v1 첫 쪽·씨앗은 한 번(2026-11-16)
+
+사용자 11-16 승인. 발견 둘(읽기 전용 실측):
+① 논문 당시 소속을 읽던 첫 쪽은 인입 때 판 없이 받은 **최신판**이다 — 읽은 421편 중 418편에 arXiv 스탬프("arXiv:1412.6980v9 [cs.LG]
+30 Jan 2017")가 있고 v1은 175편뿐이다. Adam(2014-12-22)의 v9 첫 쪽(2017-01-30)은 Kingma를 "University of Amsterdam, OpenAI"로 적어
+2014년 논문이 OpenAI(2015-12 설립)에 링크됐다. v1 첫 쪽은 Amsterdam(dpkingma@uva.nl)뿐이다.
+② 다른 자리에도 시간이 없다 — authors.current_affiliation은 날짜 없이 덮어쓰는 한 칸, institutions.parent_id·merged_into_id는 날짜·이력이
+없고, 씨앗 적용(§4 — §15.3 뒤로는 읽기 하나마다 돈다)이 SEED_INSTITUTIONS의 name·parent·merged를 매번 다시 덮었다.
+원칙(§15와 같다): 같은 사실은 칸 하나 — 논문 당시 소속은 v1 첫 쪽 읽기(paper_authors.affiliations · 그대로), **그 밖의 날짜 있는 사실은 한
+표**. v9의 "Kingma — OpenAI"는 링크가 아니라 2017-01-30의 관찰(나중 UX의 "이후 소속")이다.
+
+### 16.1 `entity_relations`(0075 — 표 하나 + `papers.first_page_v1` 칸)
+| 칸 | 뜻 |
+|---|---|
+| `subject_kind`·`subject_id` | author · institution — 다형(entity_sections 관례, subject에 FK 없음) |
+| `kind` | 저자 `affiliated_with` · 기관 `part_of`·`merged_into`(주어마다 서 있는 관계 하나 — 캐시가 있다) · `renamed_to`·`spun_out_of`(기록만) |
+| `object_institution_id` / `object_raw` | 기관 관계는 기관 id(FK cascade) · 저자 관찰은 **적힌 표기 그대로**(접은 기관 id를 적지 않는다 — 표기 → 기관은 별칭 원장 하나의 결정) |
+| `valid_from`·`valid_to` | 날짜(모르면 null) · valid_to null = 아직 서 있다 |
+| `source` | 저자: `paper_version`(v2 이후 판에만 적힌 이름)·`now_at`(첫 쪽 각주)·`author_verify`(저자 검증기)·`user`(사람 되돌리기) · 기관: `seed`·`llm`·`user` |
+| `paper_id`·`paper_version` | 논문 출처 관찰(paper_version·now_at)만 — 논문이 지워지면 함께 간다 · 판 "v9"(스탬프 없는 쪽이면 null) |
+| `evidence` | 인쇄 원문 조각·URL·사유·묶음 id·원장 행 id |
+| `superseded_by` | 대신한 행(틀린 기록의 정정) · 자기 id = 대체 없이 철회(사람이 되돌린 관찰) · null = 서 있는 기록 |
+제약: 주어·종류·목적어·출처 조합 CHECK · 논문 출처 관찰만 paper_id(paper_version은 판 필수) · valid_to ≥ valid_from · 같은 관찰은 한 번(서 있는
+행끼리 유일 — superseded_by까지 키, NULLS NOT DISTINCT). 끝난 사실은 valid_to로 닫고(prior end), 틀린 기록은 대체한다(prior supersede — 기본).
+**쓰기는 `src/institutions/relations.ts` 하나**이고 캐시 둘도 그 모듈만 같은 트랜잭션에서 쓴다: `authors.current_affiliation` = 그 저자의 서 있는
+author_verify|user 관찰 중 최신(valid_from → 적은 순) · `institutions.parent_id`·`merged_into_id` = 서 있는 part_of·merged_into(valid_to null ∧ 대체
+안 됨). 쓴 종류의 칸 하나만 다시 맞춘다(관계 행이 생기기 전의 옛 캐시 값을 다른 종류의 쓰기가 지우지 않게). 논문 출처 관찰은 캐시에 닿지 않는다.
+읽기(나중 UX)는 둘: `loadAuthorObservations(저자 id들)`(valid_from 순) · `loadInstitutionRelations()`(날짜 포함·끝난 관계도 — 지워진 주어는 뺀다).
+깊이 ≤ 2·순환 금지는 그대로 호출자 가드(§3.1)다.
+
+### 16.2 v1 규칙 — 소속 읽기 잡 `affiliations`(§15.3에 보탠다)
+- **판**: 첫 쪽 스탬프 파서 `parseArxivStamp`(printed-shape — 공백·줄바꿈·거꾸로 뽑힌 세로 스탬프·옛 번호 형식을 읽고, 분류·날짜 없는 자기
+  인용 "arXiv:2603.06642v1."은 스탬프가 아니다). 읽기 기록은 읽은 쪽의 `version`("v1"·"v9"·null = 스탬프 없음)·`versionDate`를 싣는다(칸이
+  없으면 판을 적기 전의 옛 기록 — 16.4 ①이 채운다). 스탬프 없는 논문은 오늘과 같다.
+- **논문 당시 = v1 첫 쪽**: first_page가 v2 이후 판인 arXiv 논문은 `https://arxiv.org/pdf/<id>v1.pdf` 1쪽을 받아(arXiv 관문 하나 — 3초 ·
+  같은 UA · `papers.first_page_v1`에 둔다) 읽고, 그 읽기가 읽기 원본·저자 행·링크가 된다. 기록에는 대신한 최신판 읽기의 출처(`later` —
+  판·날짜·읽은 때)를 싣는다.
+- **뒤 판 = 관찰**: 최신판 읽기에만 있는 논문 당시 이름(비교 키 preprocessAffiliation — 대소문자·구두점만 고르고 기관으로 접지 않는다)은 저자
+  위치마다 affiliated_with 관찰(source paper_version · valid_from = 그 판의 날짜 · paper_version · 근거 = 인쇄 조각), 두 읽기의 now_at 각주는
+  source now_at(valid_from = 그 쪽 판의 날짜). 위치는 서재 저자 목록(S2 — 최신판 기준)이다. 건너뛰는 자리: 저자 목록이 다르다고 읽힌 읽기 ·
+  v1이 그 저자를 적었는데 소속을 못 찾음(unassigned — 없었다고 말할 수 없다) · 정체성이 모호한 저자(identity_verdict ambiguous — 남의 사실이
+  붙을 수 있다). 관찰은 적용 트랜잭션 안에서 논문마다 통째로 맞춘다(다시 읽으면 지난 관찰을 지운다 · 사람이 철회한 것은 되살리지 않는다).
+- **최신판 읽기는 다시 묻지 않는다**: 이미 그 판에서 읽은 기록(11-15 시험값·잡 읽기 — 11-16 실DB 243편, 판은 16.4 ①이 적는다)은 그대로 쓰고 v1만 읽는다
+  (호출 1). 안 읽은 논문은 최신판 → v1 순으로 읽는다(호출 2 — 단위·시간당 상한은 그대로 논문이라 그 편은 호출을 둘 쓴다). 대상 = 오늘의 대상 + "판이 v2 이후인 읽기 ∧
+  arXiv id ∧ v1 실패 상한 전". 인입 앞단 제외·저자 목록 대조(바꿔 끼울 읽기가 그대로인지도)·읽기마다 씨앗 적용은 그대로다.
+- **실패**: 그 판이 없다(404 같은 4xx)·추출 실패·짧은 쪽·다른 판 스탬프·v1 쪽의 답을 못 읽음 = v1 실패(읽기 기록 `v1Attempts` — LLM 시도와
+  따로 센다) · 3회면 `note`를 남기고 최신판을 논문 당시로 둔다(더 받지 않는다). 망·시간 초과·429·5xx·PDF 아닌 응답은 세지 않는다(단위 억제 ·
+  연속 2회면 남은 논문은 다음 회차). v1을 못 받은 안 읽은 논문은 최신판 읽기를 v1Attempts와 함께 논문 당시로 적용해 두고, 다음 회차가 v1만
+  다시 해 본다.
+- 요약 칸(summary.ts): v1로 읽음·v1 첫 쪽 받음·최신판 읽기 재사용·이후 소속 관찰·지금 소속 관찰·v1 실패·v1 포기·v1 받기 미룸.
+
+### 16.3 쓰는 길 — 전부 relations.ts를 지난다
+- 저자 검증기 apply(initial confirmed·refresh): 현 소속을 칸에 쓰지 않고 관찰을 적는다(author_verify · valid_from = 검증한 날 · 근거 = 그 원장 행
+  id·사유·생존 링크). 캐시는 모듈이 맞추고 원장 after는 맞춘 값을 싣는다.
+- 사람의 정체성 되돌리기(`POST /api/authors/[id]/identity-revert`): `revertAuthorAffiliation` — 그 원장 행이 세운 관찰을 철회하고 before 값을
+  user 관찰로 세운다(값이 없으면 자기 id 철회). 배선은 API 쪽 파일의 다음 손이다(그때까지 그 API는 칸에 직접 쓴다).
+- 새 기관: 기관 승격 apply는 `createInstitution`(행 + part_of·merged_into 관계, source llm · 근거 = 묶음 id·표기·사유). 별칭 재지정 API의 새
+  기관(source user)과 별칭 되돌리기의 빈 기관 삭제(지우기 전 `deleteInstitutionRelations`)도 같은 함수를 부를 자리다(배선은 다음 손).
+- **씨앗은 한 번**: `applySeedAliases`는 씨앗 기관을 slug가 없을 때만 넣고, 상위·흡수는 그 주어에 그 종류의 관계 행이 한 번도 없었고 캐시가
+  비었거나 같을 때만 seed 관계로 적는다 — 있는 기관의 name·parent·merged를 다시 덮지 않는다. 날짜는 출처를 댈 수 있는 것만: Google Brain →
+  Google DeepMind 2023-04-20(합병 발표일 — `SEED_RELATION_SINCE`), 나머지 null.
+
+### 16.4 이행(한 번 — `scripts/backfill-entity-relations.ts`)
+셈만이 기본(같은 트랜잭션을 되감는다) · `--apply` · 데몬 잠금(advisory 7101)·다른 앱 연결이 있으면 적용하지 않는다(§15.5와 같은 규율) · 한 트랜잭션:
+① 판을 적기 전의 읽기 기록에 first_page 스탬프로 판 ② 지금의 parent_id·merged_into_id → 관계(씨앗과 같은 관계면 seed, 재지정 API가 만든
+기관이면 user, 그 밖 llm — 승격 원장 행의 묶음 id·사유를 근거로) ③ 지금의 current_affiliation → 관찰(그 값을 세운 마지막 원장 행의 날짜·출처,
+없으면 identity_checked_at) ④ 읽기 기록의 now_at 각주 → 관찰(더하기만). 다시 돌리면 아무것도 쓰지 않는다. v1 다시 읽기는 잡이 한다(이 스크립트는
+arXiv·LLM을 부르지 않는다).
+11-16 실DB 셈(읽기 전용 질의): 읽기 421 — v1 175·v2 132·v3 65·v4 18·v5 19·v6 3·v7 3·v9 1·v11 1·v13 1·스탬프 없음 3 → 잡의 v1 대상 243편 ·
+기관 관계 38(seed 7 — Google Brain 흡수 포함, llm 31) · 현 소속 관찰 84(전부 검증기 원장 행이 세운 값 — author_verify) · now_at 관찰 7(5편).
+순서: 테스트·tsc 뒤 커밋 → 데몬 내림 → 백업 → 0075 적용(표·nullable 칸 추가 — 옛 웹은 그대로 돈다) → 셈만 → 웹 내림 → `--apply` → 웹·데몬
+올림 → 소속 읽기 회차가 v1 대상을 줄인다(논문당 호출 1 + v1 PDF 받기 1).

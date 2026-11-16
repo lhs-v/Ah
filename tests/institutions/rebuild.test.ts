@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { institutionAliases, paperInstitutions } from "@/db/schema";
 import {
-  aliasDisplayName, loadAliasMap, loadInstitutionsById, rebuildPaperInstitutions, resolveMerged,
+  loadAliasMap, loadInstitutionsById, rebuildPaperInstitutions, resolveMerged,
 } from "@/institutions/rebuild";
 import { linkAuthor, seedAlias, seedAuthorRow, seedInstitution, seedPaper } from "./fixture";
 import { printed, seedPrintedFailed, seedPrintedRead } from "./printed-fixture";
@@ -140,21 +140,6 @@ describe("rebuildPaperInstitutions — 파생 링크 전량 재생성(§3.4·§7
     expect(resolveMerged("c", m)).toBe("c");
   });
 
-  it("aliasDisplayName — 상위 있으면 상위 name · 없으면 자기 name · 미접힘·institution_id null은 raw trim", async () => {
-    const db = await createTestDb();
-    const g = await seedInstitution(db, "google", { name: "Google" });
-    const dm = await seedInstitution(db, "google-deepmind", { name: "Google DeepMind", parentId: g });
-    const ai2 = await seedInstitution(db, "ai2", { name: "Allen Institute for AI" });
-    await seedAlias(db, "DeepMind", dm);
-    await seedAlias(db, "AI2", ai2);
-    await seedAlias(db, "Independent", null, { source: "llm" }); // 기관 아님 판정
-    const insts = await loadInstitutionsById(db);
-    const map = await loadAliasMap(db, insts);
-    expect(aliasDisplayName(map, insts, "DeepMind")).toBe("Google");
-    expect(aliasDisplayName(map, insts, " AI2 ")).toBe("Allen Institute for AI");
-    expect(aliasDisplayName(map, insts, "Independent")).toBe("Independent");
-    expect(aliasDisplayName(map, insts, "  Oxford University  ")).toBe("Oxford University");
-  });
 });
 
 describe("rebuildPaperInstitutions — ② 첫 쪽 바이라인(§15.2: 저자 위치 없는 논문 당시 기관 → via paper_byline)", () => {
@@ -187,7 +172,7 @@ describe("rebuildPaperInstitutions — ② 첫 쪽 바이라인(§15.2: 저자 �
     const r1 = await rebuildPaperInstitutions(db);
     const first = await rows(db);
     expect(r1).toEqual({ links: 1 });
-    // 링크는 실제 표기의 기관(Qwen Team)에 붙는다 — 상위(Alibaba)로 접는 것은 소비처 몫(aliasDisplayName·collapseToParent)
+    // 링크는 실제 표기의 기관(Qwen Team)에 붙는다 — 상위(Alibaba)로 접는 것은 소비처 몫(계열 한 규칙 family.ts)
     expect(first).toEqual([{ paperId: p, institutionId: qwen, via: "paper_byline", authorCount: 0 }]);
     await rebuildPaperInstitutions(db);
     expect(await rows(db)).toEqual(first); // 결정론

@@ -62,7 +62,8 @@ const answer = (over: Record<string, unknown> = {}) => JSON.stringify({
   institutions: [inst("Princeton University", [0]), inst("Stanford University", [1])], ...over,
 });
 
-/** 씨앗 적용은 가짜(부른 횟수만 센다 · seedFails(n) = n번째 부름이 던지나) — 실전 씨앗 적용은 맨 아래 한 테스트가 본다. */
+/** 씨앗 적용은 가짜(부른 횟수만 센다 · seedFails(n) = n번째 부름이 던지나) — 실전 씨앗 적용은 맨 아래 한 테스트가 본다.
+ *  v1 쪽 받기도 가짜 — 이 파일의 첫 쪽(PAGE)에는 arXiv 스탬프가 없어 불리면 안 된다(v1 길은 affiliations-v1.test.ts). */
 function runners(opts: { seedFails?: (n: number) => boolean } = {}) {
   let seeded = 0;
   const r = createAffiliationsRunners({
@@ -72,6 +73,7 @@ function runners(opts: { seedFails?: (n: number) => boolean } = {}) {
       return { institutions: 0, aliases: { rule: 1, pending: 2 }, links: 3 };
     },
     now: () => NOW,
+    fetchV1: async () => { throw new Error("v1 받기가 불리면 안 되는 경로"); },
   });
   return { r, seeded: () => seeded };
 }
@@ -166,6 +168,7 @@ describe("affiliations 잡 — 답 적용·실패 기록", () => {
       status: "ok", unitCount: 1, provider: "claude", model: "sonnet",
       counters: {
         read: 1, noInfo: 0, mismatch: 0, refetch: 0, stale: 0, failed: 0, gaveUp: 0, callFailed: 0, aliasesPending: 2,
+        v1Read: 0, v1Fetched: 0, v1Failed: 0, v1GaveUp: 0, v1Deferred: 0, laterReused: 0, laterObs: 0, nowAtObs: 0,
         llmClaude: 1, llmCodex: 0, llmFallbacks: 0,
       },
     });
@@ -178,6 +181,7 @@ describe("affiliations 잡 — 답 적용·실패 기록", () => {
     expect(await printedOf(id)).toMatchObject({
       v: 1, status: "read", source: "llm", model: "claude:sonnet", readAt: NOW.toISOString(), promptVersion: PRINTED_PROMPT_VERSION,
       hasInfo: true, authorListMatches: true,
+      version: null, versionDate: null, // 스탬프 없는 첫 쪽 — "판 없음"이라고 적는다(기관 스펙 §16)
     });
     // 옛 S2 프로필 값(University of Washington)은 첫 쪽 값으로 바뀐다.
     expect(await rowsOf(id)).toEqual([
