@@ -2,7 +2,7 @@
  * "오늘의 하늘"(G-2c §4) 순수 투영 — 홈 시그니처 비주얼(구 미니맵 대체, C4).
  *   입력: /api/sky 경량 행(id·t·hue·milestone·createdAtMs). 출력: 캔버스 별 좌표.
  *   x=시간(t 연+월 연속값) 선형 스케일(왼쪽=과거), 무날짜=왼쪽 미상 여백.
- *   y=id FNV-1a 해시 결정적 jitter(재렌더·재방문 안정 — venueLayout hash01과 동일 알고리즘).
+ *   y=id FNV-1a 해시 결정적 jitter(재렌더·재방문 안정 — venue-sky hash01과 동일 알고리즘).
  *   isNew=createdAt 최근 14일(밝은 글로우 대상). 애니메이션 없음 — 정적 스냅숏 전제.
  */
 
@@ -24,7 +24,7 @@ const X_PAD = 0.06;
 const UNDATED_X = 0.02;
 const Y_PAD = 8;
 
-/** FNV-1a 0~1 해시(id 기반 결정적) — singularity venueLayout의 hash01과 동일 알고리즘. */
+/** FNV-1a 0~1 해시(id 기반 결정적) — venue-sky hash01과 동일 알고리즘. */
 function hash01(s: string): number {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) {

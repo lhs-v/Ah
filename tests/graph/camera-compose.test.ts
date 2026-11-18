@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   alignRightRot, composeCamera, elasticCenter, flightOf, keepInRect, minZoomFor, panLimit, rotationMs, rubberBand, screenOf, starsFit, stayPut, uprightRot, zoomFlight,
-  type BaseStar, type ViewRect,
+  baseOf, boxFitZoom, boxCamera, boxPanRange, elasticInRange, clampToRange,
+  type BaseStar, type Box, type ViewRect,
 } from "@/graph/camera-compose";
 
 const canvas = { w: 821, h: 1049 };
@@ -216,5 +217,100 @@ describe("keepInRect — 고른 별이 영역 안에 남게 판 이동만", () =
     const p = screenOf(s, out, canvas);
     expect(p.y).toBeCloseTo(rect.bottom - 48, 6);
     expect([out.k, out.rot]).toEqual([cam.k, cam.rot]);
+  });
+});
+
+// ── 상자 카메라(출처 은하수 — 지도 UX §13): 계보 원반 경계의 상자판 ─────────────────────────────────────────────
+describe("상자 카메라 — 출처 은하수의 줌 범위 · 이동 경계 · 구도", () => {
+  const band: Box = { x0: -800, y0: -210, x1: 800, y1: 430 };
+  const desk = { w: 1440, h: 856 };
+  const deskRect: ViewRect = { left: 288, right: 1420, top: 72, bottom: 821 }; // 왼쪽 창(268) + 여백 · 기록 줄 · 시간 눈금
+  const scr = (x: number, y: number, cam: { k: number; cx: number; cy: number }, c = desk) => ({ x: c.w / 2 + cam.k * (x - cam.cx), y: c.h / 2 + cam.k * (y - cam.cy) });
+
+  it("boxFitZoom — 은하수 전체가 영역에 드는 줌(가로·세로 중 빡빡한 쪽)", () => {
+    const k = boxFitZoom(band, deskRect);
+    expect(k).toBeCloseTo(Math.min(1132 / 1600, 749 / 640), 9);
+    const cam = boxCamera(band, deskRect, desk, k);
+    for (const [x, y] of [[band.x0, band.y0], [band.x1, band.y1], [band.x0, band.y1], [band.x1, band.y0]]) {
+      const p = scr(x, y, cam);
+      expect(p.x).toBeGreaterThanOrEqual(deskRect.left - 1e-6);
+      expect(p.x).toBeLessThanOrEqual(deskRect.right + 1e-6);
+      expect(p.y).toBeGreaterThanOrEqual(deskRect.top - 1e-6);
+      expect(p.y).toBeLessThanOrEqual(deskRect.bottom + 1e-6);
+    }
+  });
+
+  it("boxCamera — 상자 가운데가 영역 가운데(왼쪽 창만큼 비켜 선 영역)로 · 장면각은 받은 그대로", () => {
+    const cam = boxCamera(band, deskRect, desk, 0.5, 1.23);
+    const c = scr(0, (band.y0 + band.y1) / 2, cam);
+    expect(c.x).toBeCloseTo((deskRect.left + deskRect.right) / 2, 6);
+    expect(c.y).toBeCloseTo((deskRect.top + deskRect.bottom) / 2, 6);
+    expect(cam.rot).toBe(1.23);
+  });
+
+  it("boxPanRange — 은하수 전체가 드는 줌: 가로는 첫 구도 한 점(띠를 끌어도 최근 쪽이 잘리지 않는다) · 세로는 띠가 영역 안에 있는 범위", () => {
+    const k = boxFitZoom(band, deskRect);
+    const home = boxCamera(band, deskRect, desk, k);
+    const r = boxPanRange(band, k, deskRect, desk, 0.6);
+    expect(r.x[0]).toBeCloseTo(home.cx, 6);
+    expect(r.x[1]).toBeCloseTo(home.cx, 6);
+    expect(home.cy).toBeGreaterThanOrEqual(r.y[0] - 1e-6);
+    expect(home.cy).toBeLessThanOrEqual(r.y[1] + 1e-6);
+    for (const cy of r.y) {
+      const cam = { k, cx: home.cx, cy };
+      expect(scr(0, band.y0, cam).y).toBeGreaterThanOrEqual(deskRect.top - 1e-6);
+      expect(scr(0, band.y1, cam).y).toBeLessThanOrEqual(deskRect.bottom + 1e-6);
+    }
+  });
+
+  it("boxPanRange — 띠보다 넓게 줄여 보면 띠는 영역 안에서만 움직인다(점이 되거나 날아가지 않는다)", () => {
+    const k = boxFitZoom(band, deskRect) * 0.9;
+    const r = boxPanRange(band, k, deskRect, desk, 0.6);
+    for (const cx of r.x) for (const cy of r.y) {
+      const cam = { k, cx, cy };
+      expect(scr(band.x0, band.y0, cam).x).toBeGreaterThanOrEqual(deskRect.left - 1e-6);
+      expect(scr(band.x1, band.y1, cam).x).toBeLessThanOrEqual(deskRect.right + 1e-6);
+    }
+  });
+
+  it("boxPanRange — 당기면 범위가 열리고, 끝 너머 빈 하늘은 0에서 이어져 영역 반폭의 (1 − share)까지 자란다", () => {
+    const share = 0.6, halfPx = (deskRect.right - deskRect.left) / 2, mid = (deskRect.left + deskRect.right) / 2;
+    const fit = boxFitZoom(band, deskRect);
+    const emptyAtRightEnd = (k: number) => {
+      const r = boxPanRange(band, k, deskRect, desk, share);
+      const cam = { k, cx: r.x[1], cy: (r.y[0] + r.y[1]) / 2 };
+      return deskRect.right - scr(band.x1, 0, cam).x;
+    };
+    expect(emptyAtRightEnd(fit * 1.001)).toBeLessThan(2);              // 막 넓어질 때는 거의 0
+    expect(emptyAtRightEnd(fit * 1.2)).toBeGreaterThan(emptyAtRightEnd(fit * 1.05));
+    expect(emptyAtRightEnd(3)).toBeCloseTo((1 - share) * halfPx, 6);  // 많이 당기면 계보와 같은 몫
+    const r = boxPanRange(band, 3, deskRect, desk, share);
+    expect(r.x[1] - r.x[0]).toBeGreaterThan(0);
+    expect(scr(band.x1, 0, { k: 3, cx: r.x[1], cy: 0 }).x - mid).toBeCloseTo(share * halfPx, 6);
+  });
+
+  it("elasticInRange — 안이면 null, 밖이면 넘은 만큼보다 덜 따라온다(고무줄) · clampToRange는 범위 안으로", () => {
+    const r = { x: [-100, 100] as [number, number], y: [0, 0] as [number, number] };
+    expect(elasticInRange(50, 0, r, 400)).toBeNull();
+    const e = elasticInRange(300, 0, r, 400)!;
+    expect(e.x).toBeGreaterThan(100);
+    expect(e.x).toBeLessThan(300);
+    expect(e.x - 100).toBeCloseTo(rubberBand(200, 400), 9);
+    const e2 = elasticInRange(0, -50, r, 400)!;
+    expect(e2.y).toBeLessThan(0);
+    expect(e2.y).toBeGreaterThan(-50);
+    expect(clampToRange(300, -50, r)).toEqual({ x: 100, y: 0 });
+  });
+
+  it("baseOf — 직교 좌표를 장면각 0 극좌표로: composeCamera·starsFit을 출처에서도 그대로 쓴다", () => {
+    const pts = [{ x: 600, y: -100 }, { x: 700, y: 200 }, { x: 650, y: 380 }];
+    const stars = pts.map((q) => baseOf(q.x, q.y));
+    const cam = composeCamera(stars, 0, deskRect, desk, 0.1, 4);
+    expect(starsFit(stars, cam, deskRect, desk)).toBe(true);
+    for (const q of pts) {
+      const a = screenOf(baseOf(q.x, q.y), { ...cam, rot: 0 }, desk), b = scr(q.x, q.y, cam);
+      expect(a.x).toBeCloseTo(b.x, 6);
+      expect(a.y).toBeCloseTo(b.y, 6);
+    }
   });
 });

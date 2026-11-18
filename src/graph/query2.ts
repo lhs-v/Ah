@@ -13,6 +13,7 @@ import { orgSearchLine, paperOrgsOf } from "@/institutions/display";
 import { loadPaperAnchors, paperAnchorOf, type AnchorFit } from "@/anchors/load";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { yearOf } from "@/lib/year";
+import { arxivMonthDate } from "@/ingest/arxiv-date";
 
 // (구 CONCEPT_MIN_PAPERS(개념 승격 하한 3편)는 08-04 제거 — 승격 원천이던 wiki_links가 동결로 0행.)
 
@@ -74,6 +75,10 @@ export type G2Node = {
   // §9 venue 렌즈(07-18): 정본 슬러그·약칭 — ?venue= 스포트라이트·표시용. null=미게재/비논문.
   venueSlug: string | null;
   venueShort: string | null;
+  // 출처 은하수 빛줄기(지도 UX §13 · 2026-11-18): 학회·저널에 실린 해(papers.venue_year — 학회 목록 채널 등이 확정한 것만, 모르면 null)와
+  //   arXiv에 처음 올라온 달(arXiv id 연월 → t와 같은 눈금, 구형 id·없음 = null). 학회 해가 arXiv 해보다 늦으면 가스에서 제 물줄기로 오르는 빛줄기를 그린다.
+  venueYear: number | null;
+  arxivT: number | null;
 };
 // cites: source=인용자(신)→피인용(구) — citations 방향쌍 고유·항상 directed(07-18 단일 원천화,
 // 동월 쌍은 build 시간 게이트가 원천 배제)(구 concept 링크 타입은 감사 B4에서 삭제 — kind 주석 참조)
@@ -140,6 +145,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         cwcPredecessors: papers.cwcPredecessors,
         mapStatus: papers.mapStatus,
         venueId: papers.venueId,
+        venueYear: papers.venueYear,
       })
       // F-1 §6.6: query2는 전량 전달(mapStatus 실어서) — 도크(shelved 목록)·통계 대비. 렌더·히트·레이아웃
       //   필터(active만)는 graph3-client 몫. pending_entry는 클라 렌더 필터에서 자연 제외(active 아님).
@@ -394,6 +400,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         mapStatus: p.mapStatus, // F-1 §6.6 (전량 전달 — 클라가 active만 렌더, shelved는 도크가 소비)
         venueSlug: p.venueId ? venueById.get(p.venueId)?.slug ?? null : null,
         venueShort: p.venueId ? venueById.get(p.venueId)?.shortName ?? null : null,
+        venueYear: p.venueId ? p.venueYear ?? null : null,
+        arxivT: monthValue(arxivMonthDate(p.arxivId)),
       };
     }),
     // (구 개념 노드 주입은 08-04 제거 — 위 승격 집계와 함께 소멸. kind "concept"도 B4에서 계약째 삭제.)
@@ -500,6 +508,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       mapStatus: "active" as const, // 스텁은 논문 실물이 아니므로 상시 렌더 대상(윤곽원)
       venueSlug: null,
       venueShort: null,
+      venueYear: null,
+      arxivT: null,
     });
     // 간선: 인용 논문 → 스텁 (kind "stub")
     for (const pid of gap.pids) {
@@ -556,6 +566,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       mapStatus: "active" as const, // 스텁은 논문 실물이 아니므로 상시 렌더 대상(윤곽원)
       venueSlug: null,
       venueShort: null,
+      venueYear: null,
+      arxivT: null,
     });
     for (const pid of referencingPapers) {
       stubLinks.push({ source: pid, target: stubId, type: "stub", weight: 1, directed: true });

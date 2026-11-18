@@ -11,16 +11,21 @@ import {
 import {
   makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath,
   buildSectors, assignAngles, matchNodes, dockItems,
-  venueLayout, VENUE_UNDATED_X, VENUE_UNDATED_BIN, sectorTaskKey, sectorTaskSlug, MISC_TASK,
+  sectorTaskKey, sectorTaskSlug, MISC_TASK,
   R_CORE, R_MAX, type Jitter,
 } from "@/graph/singularity";
 import { buildVenueLanes } from "@/graph/venue-lanes";
+import {
+  venueSky, laneLabelSpots, placeAtSpots, axisMarks, venueStageOf, venueListRows, streamEdgeYAt, hash01,
+  VENUE_SKY_W, VENUE_SKY_H, VENUE_GAS_H, VENUE_GAS_GAP, type SpotAsk, type ScreenRect, type SkyBand,
+} from "@/graph/venue-sky";
 import { nodeRadiusByCitations } from "@/graph/force-config";
 import { relaxAngles, starClearance, starsNear } from "@/graph/star-spread";
 import { buildSectorsLegacy, assignAnglesLegacy } from "@/graph/sector-legacy"; // 시안 비교용 — `겹침 개선`을 끈 쪽(새 배치를 고르면 지운다)
 import {
   alignRightRot, composeCamera, elasticCenter, flightOf, keepInRect, minZoomFor, panLimit, rotationMs, stayPut, uprightRot, zoomFlight,
-  type BaseStar, type Camera, type ViewRect,
+  baseOf, boxFitZoom, boxCamera, boxPanRange, elasticInRange, clampToRange, starsFit,
+  type BaseStar, type Box, type Camera, type ViewRect,
 } from "@/graph/camera-compose";
 import { nowT, type StripLine } from "@/graph/starlight-strip";
 import { StarlightStrip, StarlightBarcode, stripBlockHeight, type StripGeom, type StripSelf, type StripPeerLine } from "./starlight-strip";
@@ -29,7 +34,7 @@ import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants"; // 클라 �
 import { buildVenueCard } from "@/insights/venue-card";
 import { loadProgress } from "@/viewer/reading-store";
 import {
-  FIND_COPY, GRAPH_MODE_COPY, LAYOUT_MODES, MAP_GROUP, MAP_GROUP_HELP, OVERLAY_COPY, type GraphMode, type LayoutMode,
+  FIND_COPY, GRAPH_MODE_COPY, LAYOUT_MODES, MAP_GROUP, MAP_GROUP_HELP, OVERLAY_COPY, VENUE_COPY, type GraphMode, type LayoutMode,
 } from "@/graph/mode-copy";
 import { bySkyOrder, citationAnchorOrder, skyOrderNotice } from "@/graph/anchor-order";
 import {
@@ -44,7 +49,7 @@ import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import {
   MOTION, motionOf, REPLAY_TOTAL_MS, BG_ROT_RATE, SCENE_ROT_RATE, TOUR_STEP_MIN_MS, TOUR_TICK_MS,
   CAM_DWELL_MS, CAM_TOUR_MIN_MS, CAM_TOUR_MAX_MS, CAM_TOUR_MS_PER_SPAN, CAM_ROT_RAD_PER_MS, CAM_SNAP_MS, TOUR_ENTRY_IDLE_MS,
-  STRIP_BEAM_DELAY_MS, STRIP_BEAM_MS,
+  STRIP_BEAM_DELAY_MS, STRIP_BEAM_MS, VENUE_PATH_FLOW_MS,
   EASE_CAMERA, EASE_STANDARD, EASE_STANDARD_CSS, LONG_PRESS, stepFade, newStepFade, type StepFade,
 } from "@/graph/motion";
 import { recentCiters, headingFrom, radialHeading, topShareOf } from "@/graph/comet-heading";
@@ -69,7 +74,10 @@ import {
   CAMERA_ARC_BEND,
   LIGHT_OUTER_R, LIGHT_OUTER_ALPHA, LIGHT_SKY_TINT, LIGHT_CST_LINE_W, LIGHT_CST_LINE_ALPHA, LIGHT_CST_GLOW_W, LIGHT_CST_GLOW_ALPHA,
   LIGHT_COMET_LEN_MUL,
-  STRIP_ALIGN_TOL, STRIP_THREAD_ALPHA, STRIP_GLINT_R,
+  STRIP_ALIGN_TOL, STRIP_THREAD_ALPHA, STRIP_GLINT_R, STRIP_DENSITY_GAIN, LIGHT_CORE_R, LIGHT_MID_R,
+  VENUE_Z1_RATIO, VENUE_Z2_RATIO, VENUE_K_MIN_FRAC, VENUE_PAD_PX, VENUE_LANE_K_MUL, VENUE_NAME_FIT, VENUE_STAR_STAGE_K, VENUE_GAS_STAR_K,
+  VENUE_GLOW_ALPHA_MAX, VENUE_GLOW_SIGMA_FRAC, VENUE_GAS_ALPHA_MAX, VENUE_GAS_SIGMA_FRAC, VENUE_GAS_STAGE_ALPHA, VENUE_GAS_INK, VENUE_GLOW_INK,
+  VENUE_LANE_STAGE_K, VENUE_LANE_CORE_INSET, VENUE_LANE_CORE_ALPHA, VENUE_END_FADE, VENUE_PATH_W, VENUE_PATH_ALPHA, VENUE_PATH_BEAD_R,
 } from "@/graph/fx-scale";
 import { bakeNebula, type NebulaBake, type NebulaStar } from "@/graph/nebula";
 import { nebulaTint, mixHex, coldestHue, anchorInks } from "@/graph/light-color";
@@ -81,7 +89,7 @@ import { drawCometTail, createCometSprites, createCometDustTrails } from "./come
 import { BottomSheet, sheetHeight, type SheetStage } from "./bottom-sheet";
 import { authorLabel } from "@/graph/authors-format";
 import { LineageCard, type CardEntry } from "./lineage-card";
-import { VenueDetailCard, VenueSimpleCard } from "./venue-card";
+import { VenueDetailCard, VenueSimpleCard, VenueList } from "./venue-card";
 import { SAT_COLOR, satOrbitPeriodMs } from "./satellite-encoding";
 import { cometColor } from "./comet-color";
 import { topAreaLabels, showsAreaKey, areaCountsFromNodes, type AreaCount } from "@/graph/area-legend";
@@ -303,8 +311,12 @@ function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false, cometRu
         <LegendRow kind="line" color={C.desc} label="청록 = 후손(미래로 · 이 논문을 인용)" />
         {venue ? (
           <>
-            <LegendRow kind="line" color={LEGEND.lane} label="레인 = 출처(면적=편수)" />
-            <LegendRow color={LEGEND.sibling} label="별 = 논문(앵커색 토글)" />
+            {/* 출처 은하수(§13): 물줄기 · 가스 · 빛줄기 · 가로(시간 자) — 말은 mode-copy VENUE_COPY 정본과 같은 뜻 */}
+            <LegendRow kind="line" color={LEGEND.lane} label="물줄기 = 학회·저널(두께 = 그해 편수)" />
+            <LegendRow color={LEGEND.sibling} label="별 = 논문(앵커색 켜고 끄기)" />
+            <LegendRow color={VENUE_GAS_INK} label="아래 가스 = 아직 게재 전(arXiv) — 가스 안 별은 흐리게" />
+            <LegendRow kind="line" color={VENUE_GLOW_INK} label="빛줄기 = arXiv에 먼저 나오고 해를 넘겨 실린 논문(가스 → 물줄기)" />
+            <LegendRow kind="none" label="가로 = 발표 시기(별이 많은 달은 넓게 — 눈금 사이가 해마다 다르다)" />
           </>
         ) : (
           <>
@@ -350,12 +362,7 @@ const LAST_VISIT_KEY = "g3:lastVisit";
 const SKY_SEEN_KEY = "g3:skyOrderSeen";
 const FIRE_MS = 700; // 4악장 안무 총 길이 (스펙 §7)
 
-// ── venue v2 좌표계 상수(§venueLayout v2·R2) — 면적·라벨·맥동·리본·클릭 판정·눈금이 전부
-//   이 상수만 참조 → 하드코딩 산재 제거·통일 좌표계.
-//   VENUE_UNDATED_X·VENUE_UNDATED_BIN은 S-Task C2에서 리터럴 사본 → singularity import로
-//   (배치와 렌더가 같은 값을 같은 원천에서 — R_CORE류와 동일 방식). W/H는 호출자 소유가 맞다:
-//   venueLayout opts.width/height로 이쪽이 **넘겨주는** 값이라 사본이 아니다.
-const VENUE_W = 1600, VENUE_H = 1000;      // 배치 폭·높이(원점 중심 → x∈[-W/2,+W/2], y∈[-H/2,+H/2])
+// (출처 은하수의 좌표계 — 띠 폭·두께·가스 두께 — 는 venue-sky.ts가 정한다: VENUE_SKY_W·VENUE_SKY_H·VENUE_GAS_H. 배치와 렌더가 그 한 벌을 쓴다.)
 
 // E-2 §1.2: force 상시 시뮬레이션 폐지 — 위치=정보 고정. 배치는 useMemo 1회 계산·fx/fy 고정.
 // 좌표 캐시(g3:coords)도 폐지 — 결정적 배치라 재방문 안정성이 캐시 없이 보장된다.
@@ -1145,7 +1152,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
   // (구 계보만 남기기(G)·비교 모드(shift+클릭)는 07-17d 사용자 결정으로 폐지 — 점화 여운 2등급이 계보 강조를 전담.)
 
   // ── 배치 2개(지도 보기 구조 2026-11-18 — 사용자 결정 S1): 계보(기본) · 출처. 군집·개념은 걷었다(`?mode=cluster|concept`는 계보로 연다).
-  //   출처는 사전 배치(venueLayout)로 고정 좌표를 낸다. entity는 배치가 아니다 — 옛 엔티티 지도(`?people=0` 비교용)의 값으로만 남아, 아래 return 직전
+  //   출처는 사전 배치(venue-sky venueSky — 출처 은하수)로 고정 좌표를 낸다. entity는 배치가 아니다 — 옛 엔티티 지도(`?people=0` 비교용)의 값으로만 남아, 아래 return 직전
   //   조기 반환이 EntityMapClient 하나만 그린다. 전환 시 LONG lerp(modeTransitionRef)로 현 좌표→목표 좌표 보간, 진행 중 상호작용 잠금.
   const [mode, setMode] = useState<GraphMode>("geneology");
   const modeRef = useRef(mode); // 키 핸들러 등 이벤트 클로저에서 최신 모드 참조(스테일 방지)
@@ -1450,12 +1457,12 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
   // (구 개념 배치 — 빈도 상위 12 개념 허브 원 — 와 군집 배치(앵커 극점)는 지도 보기 구조 2026-11-18 사용자 결정으로 걷었다. 개념은 논문 개념 칩·
   //  개념 페이지·검색이, 군집만의 정보(두 앵커 사이 · 잔여 구성)는 별 카드 한 줄과 앵커 관리 페이지가 맡는다.)
 
-  // 출처 배치(스펙 §venueLayout, 07-19): 레인 구성 + venueLayout. active 논문만(§6.6 ①ㅡ 다른 모드와 동일 기준).
+  // 출처 배치(출처 스펙 07-19 · 2단계 §13): 레인 구성(buildVenueLanes — 명명 · 기타 · 미게재) + 아래 venueSky. active 논문만(§6.6 ①ㅡ 다른 모드와 동일 기준).
   const venueLanes = useMemo(() => {
     const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active");
     return buildVenueLanes(papers.map((n) => ({ id: n.id, venueSlug: n.venueSlug, venueShort: n.venueShort })));
   }, [graph]);
-  // 노드 id → 레인 키(버그3: 선택 레인 논문 강조 판정용 — nodeCanvasObject가 소비). 레인 키 규칙은 venueGeom.laneKey와 동형.
+  // 노드 id → 레인 키(버그3: 선택 레인 논문 강조 판정용 — nodeCanvasObject가 소비). 레인 키 규칙은 venue-sky venueLaneKey와 같다(named:slug · minor · unpublished).
   const venueLaneKeyOf = useMemo(() => {
     const m = new Map<string, string>();
     for (const lane of venueLanes) {
@@ -1464,99 +1471,49 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
     }
     return m;
   }, [venueLanes]);
-  // venue v2 좌표계 단일 원천(스펙 §venueLayout v2·R2): W×H·원점 중심. venueLayout·크롬·면적·리본이
-  //   전부 이 상수와 아래 venueGeom 하나만 쓴다(하드코딩 산재 금지 — "같은 좌표계" 통일의 근거).
-  const venuePos = useMemo(() => {
+  // ── 출처 은하수(지도 UX §13 · 출처 스펙 v8 — venue-sky.ts 한 벌) ─────────────────────────────────────────────
+  //   시간 자(별빛 띠와 같은 규칙 — 하늘 시간 자를 펴고 별이 몰린 달을 넓힌다) · 물줄기(명명·기타 — 해마다 편수를 쌓아 원점 가운데) ·
+  //   성간 가스(게재 전 — 물줄기 아래, 하늘의 앵커 순서로 층을 이룬 구름) · 빛줄기(arXiv 뒤 해를 넘겨 실린 논문 — 가스에서 제 물줄기로) ·
+  //   별 자리 · 테두리 상자를 한 번에 낸다. 배치와 렌더가 같은 정점·곡선을 쓴다(옛 venueLayout + venueGeom 이중 구현은 걷었다).
+  const venueSkyGeo = useMemo(() => {
     const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active");
-    const ts = papers.map((n) => n.t).filter((t): t is number => t != null);
-    const timeMin = ts.length ? Math.min(...ts) : 2010, timeMax = ts.length ? Math.max(...ts) : 2025;
-    // v7: 별 반지름을 배치에 주입 → venueLayout이 별 원 전체를 면적 곡선 안([+r,-r])에 넣는다(큰 별 삐짐 방지).
-    //   반지름 로직은 force-config 단일 출처(nodeRadiusByCitations) — 여기선 주입만(이중화 심화 없음).
-    const rById = new Map(papers.map((n) => [n.id, nodeRadiusByCitations(n.citationCount, n.degree)]));
-    return venueLayout(
-      papers.map((n) => ({ id: n.id, venueSlug: n.venueSlug, t: n.t })),
+    return venueSky(
+      papers.map((n) => ({
+        id: n.id, venueSlug: n.venueSlug, t: n.t, arxivT: n.arxivT, venueYear: n.venueYear,
+        anchorKey: n.anchorId ?? RESIDUAL_ANCHOR.key, r: nodeRadiusByCitations(n.citationCount, n.degree),
+      })),
       venueLanes,
-      { timeMin, timeMax, width: VENUE_W, height: VENUE_H, radiusOf: (id) => rById.get(id) ?? 0 },
+      {
+        width: VENUE_SKY_W, height: VENUE_SKY_H, gasHeight: VENUE_GAS_H, gasGap: VENUE_GAS_GAP, gain: STRIP_DENSITY_GAIN,
+        anchorOrder: layout.areaOrder, coreFrac: LIGHT_CORE_R,
+      },
     );
-  }, [graph, venueLanes]);
-  // venueLayout에서 쓴 timeMin/timeMax — 크롬 눈금·면적·리본이 같은 x 변환식 재사용(§venueLayout, 07-19).
-  const venueTimeRange = useMemo(() => {
-    const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active");
-    const ts = papers.map((n) => n.t).filter((t): t is number => t != null);
-    return { timeMin: ts.length ? Math.min(...ts) : 2010, timeMax: ts.length ? Math.max(...ts) : 2025 };
-  }, [graph]);
-  // ── venue 통일 기하(§v2 통일): 스트림 면적 경계·라벨·맥동·리본 앵커가 전부 여기서 파생(단일 좌표계). ──
-  //   venueLayout(singularity.ts)의 누적 스택 알고리즘을 **그대로** 재현해 면적 경계 폴리곤을 낸다:
-  //   perPaper = H/max(1,maxTotal), 각 bin에서 레인이 그해 편수만큼 위→아래 누적, bin 총 두께를 원점 중심 정렬.
-  //   면적 = 레인별 (bin x, top y, bot y) 시계열. 별(venuePos)은 이 면적 안에 배치되므로 서로 어긋나지 않는다.
-  const venueGeom = useMemo(() => {
-    const { timeMin, timeMax } = venueTimeRange;
-    const span = Math.max(1e-9, timeMax - timeMin);
-    // x 변환(venueLayout xOf 동일 식 — 원점 중심). 미상(t=null)은 왼쪽 미상 존.
-    const xOf = (t: number | null) =>
-      (t == null ? VENUE_UNDATED_X * VENUE_W : (((t - timeMin) / span) * 0.92 + 0.04) * VENUE_W) - VENUE_W / 2;
-    const laneKey = (l: typeof venueLanes[number]) => (l.kind === "named" ? `named:${l.slug}` : l.kind);
-    // 1) (레인, bin=연) 편수 집계 — venueLayout와 동일(id 유무는 count만 쓰므로 정렬 불요).
-    const nodeT = new Map(
-      (graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active") as G2Node[]).map((n) => [n.id, n.t]),
-    );
-    const binOf = (t: number | null) => (t == null ? VENUE_UNDATED_BIN : Math.floor(t));
-    const laneBinCount = new Map<string, Map<number, number>>();
-    const binTotal = new Map<number, number>();
-    const allBins = new Set<number>();
-    for (const lane of venueLanes) {
-      const key = laneKey(lane);
-      const byBin = new Map<number, number>();
-      for (const id of lane.ids) {
-        const b = binOf(nodeT.get(id) ?? null);
-        byBin.set(b, (byBin.get(b) ?? 0) + 1);
-        binTotal.set(b, (binTotal.get(b) ?? 0) + 1);
-        allBins.add(b);
-      }
-      laneBinCount.set(key, byBin);
+  }, [graph, venueLanes, layout.areaOrder]);
+  const venuePos = venueSkyGeo.pos;
+  // 클릭·짚기 판정용 경계 곡선(렌더와 같은 정점 — streamEdgeYAt). 물줄기 위 → 아래, 그다음 가스(키 "unpublished").
+  const venueHitGeo = useMemo(() => ({
+    lanes: venueSkyGeo.lanes.map((l) => ({
+      key: l.key,
+      top: l.bands.map((b) => ({ x: b.x, y: b.yTop })),
+      bot: l.bands.map((b) => ({ x: b.x, y: b.yBot })),
+    })),
+  }), [venueSkyGeo]);
+  /** 그래프 점 → 그 자리의 물줄기 키(가스면 "unpublished") — 경계 곡선 안이면 그 물줄기, 아니면 가까운 쪽(perPaper × 0.6 안). */
+  const venueLaneAt = (gx: number, gy: number): string | null => {
+    let best: string | null = null, bestD = venueSkyGeo.perPaper * 0.6;
+    for (const l of venueHitGeo.lanes) {
+      const t = streamEdgeYAt(l.top, gx), b = streamEdgeYAt(l.bot, gx);
+      if (b - t < 1e-6) continue; // 그 자리에 없는 물줄기(두께 0)는 잡지 않는다
+      const d = gy < t ? t - gy : gy > b ? gy - b : 0;
+      if (d < bestD || (d === 0 && bestD === 0)) { bestD = d; best = l.key; if (d === 0) break; }
     }
-    let maxTotal = 0;
-    for (const c of binTotal.values()) if (c > maxTotal) maxTotal = c;
-    const perPaper = VENUE_H / Math.max(1, maxTotal);
-    // 2) 각 레인의 면적 경계: 정렬된 bin마다 (x, yTop, yBot). yTop = binTop + above*perPaper.
-    //    binTop = -(total*perPaper)/2 (원점 중심). above = 위 레인들 그 bin 편수 합.
-    const sortedBins = [...allBins].filter((b) => b !== VENUE_UNDATED_BIN).sort((a, b) => a - b);
-    const undatedPresent = allBins.has(VENUE_UNDATED_BIN);
-    // bin 리스트: 미상 존을 맨 앞에(x가 가장 왼쪽), 이후 연 오름차순.
-    const binList = undatedPresent ? [VENUE_UNDATED_BIN, ...sortedBins] : sortedBins;
-    type Band = { x: number; yTop: number; yBot: number; cy: number; count: number };
-    const laneBands = new Map<string, Band[]>();
-    for (const lane of venueLanes) {
-      const key = laneKey(lane);
-      const bands: Band[] = [];
-      for (const b of binList) {
-        const cnt = laneBinCount.get(key)?.get(b) ?? 0;
-        // 버그1 수정(07-19): cnt===0 스킵 제거 — 모든 레인이 전체 binList에 걸치게(논문 없는 bin은 두께 0 밴드).
-        //   같은 x에서 모든 레인 경계가 정확히 스택 → 인접 면적 겹침 소멸. 시작/끝도 전 레인 통일(전체 연도 범위).
-        //   cnt=0이면 yTop=yBot(0두께). above는 cnt와 무관하게 그 bin 위 레인 편수 합이라 스택 위치 정합.
-        const total = binTotal.get(b) ?? 0; // 0두께 레인이 있어도 total=그 bin 전체 편수(스택 안 밀어냄)
-        const binTop = -(total * perPaper) / 2;
-        let above = 0;
-        for (const upper of venueLanes) {
-          const uk = laneKey(upper);
-          if (uk === key) break;
-          above += laneBinCount.get(uk)?.get(b) ?? 0;
-        }
-        // v6(07-20): raw 경계 = 인접 레인 경계 공유(위 레인 yBot == 아래 레인 yTop, 동일 above 산식). 겹침 0 보장.
-        //   v5의 대칭 확대(±perPaper*0.6)는 공유 경계를 양쪽에서 침범해 2*pad 겹침을 낳았다 → 되돌림.
-        //   "별이 얇은 밴드 spline 곡선 밖으로 보임"은 면적을 키우지 않고 별 클램프(singularity pad 0.9)로 흡수한다.
-        const yTop = binTop + above * perPaper;
-        const yBot = yTop + cnt * perPaper; // cnt=0 → yBot=yTop(0두께 밴드 = 스택 위치 정합용)
-        const bandCy = (yTop + yBot) / 2;
-        const x = xOf(b === VENUE_UNDATED_BIN ? null : b);
-        bands.push({ x, yTop, yBot, cy: bandCy, count: cnt });
-      }
-      laneBands.set(key, bands);
+    if (best == null && venueSkyGeo.gasTop.length > 0) {
+      const t = streamEdgeYAt(venueSkyGeo.gasTop, gx), b = streamEdgeYAt(venueSkyGeo.gasBot, gx);
+      const pad = venueSkyGeo.perPaper;
+      if (gy >= t - pad && gy <= Math.max(b, t + pad) + pad) best = "unpublished";
     }
-    // 소비: 눈금(timeMin/timeMax/xOf)·면적/라벨/클릭(laneBands·laneKey)·별 정합(perPaper). span/maxTotal은
-    //   지역 계산 전용(각각 xOf 클로저·perPaper에 흡수)·laneCentroid는 리본 앵커였으나 v6 리본 제거로 삭제.
-    return { timeMin, timeMax, xOf, laneKey, laneBands, perPaper };
-  }, [graph, venueLanes, venueTimeRange]);
+    return best;
+  };
   // (구 venueFlows: 출처 간 지식 흐름을 레인 쌍으로 방향 집계 — 리본 렌더 전용이었다. v5에서 리본 제거,
   //  v6에서 useMemo 자체 삭제. 클릭 카드의 오가는 출처(inflow/outflow)는 buildVenueCard가 graph.links에서
   //  독립 재집계하므로 이 집계는 소비처 0의 유령이었다.)
@@ -1571,6 +1528,11 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
   //   venueCardSlug(named slug)는 이 마스터에서 파생 — buildVenueCard의 slug 계약 유지.
   const [venueSelKey, setVenueSelKey] = useState<string | null>(null); // 출처 클릭 선택(레인 키, §Task 7·버그2)
   venueSelKeyRef.current = venueSelKey; // Esc 클로저([] deps) 최신 값 동기화(selectedRef 동형 패턴)
+  // 폴드·폰(§13): 이름표의 짝 = 학회·저널 목록(아래 시트). 칩 `학회·저널`로 열고, 물줄기를 고르면 같은 시트가 그 물줄기 카드가 된다(← 목록).
+  const [venueListOpen, setVenueListOpen] = useState(false);
+  const [venueSheetStage, setVenueSheetStage] = useState<SheetStage>("half");
+  // 출처 시트가 지금 올라와 있나 — 별 카드·필터 시트가 먼저다(한 번에 한 시트).
+  const venueSheetOpen = touchLayout && mode === "venue" && (venueListOpen || venueSelKey != null) && !selected && !filterOpen;
   const venueCardSlug = venueSelKey?.startsWith("named:") ? venueSelKey.slice(6) : null; // named 레인만 상세 카드 slug
   // 출처 카드 집계(§Task 7): named 레인 선택 시 buildVenueCard 재계산. graph.nodes/links에서 직접 추출.
   const venueCard = useMemo(() => {
@@ -1604,186 +1566,365 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
       .map((n) => ({ id: n.id, title: n.title ?? "(제목 없음)", citationCount: n.citationCount }));
     return {
       kind: lane.kind,
-      title: lane.kind === "minor" ? `기타 ${lane.members.length}곳` : "미게재(arXiv)",
+      title: lane.kind === "minor" ? VENUE_COPY.minorName(lane.members.length) : VENUE_COPY.gasName,
       count: lane.count,
       yearMin, yearMax,
       // minor: 개별 출처 목록(편수순 상위). unpublished: 목록 없음.
       members: lane.kind === "minor" ? lane.members.slice(0, 8) : [],
       topPapers,
+      // 가스(게재 전): 해마다 수를 글로(면적은 편수를 정확히 읽게 하지 않는다 — 검토 §4.7 안 2). 늦은 해부터.
+      years: lane.kind === "unpublished"
+        ? [...venueSkyGeo.gasYears].sort((a, b) => b.year - a.year).map((g) => VENUE_COPY.gasYear(g.year, g.count, g.total))
+        : [],
     };
-  }, [venueSelKey, venueLanes, graph]);
+  }, [venueSelKey, venueLanes, graph, venueSkyGeo]);
+  // 폴드·폰 학회·저널 목록(§13 — 이름표의 짝): 지도와 같은 순서 · 해마다 막대(빛줄기 별은 학회 해) · 최근 논문 둘.
+  const venueRows = useMemo(() => venueListRows(
+    venueLanes,
+    graph.nodes
+      .filter((n) => n.kind === "paper" && n.mapStatus === "active")
+      .map((n) => ({ id: n.id, title: n.title ?? "(제목 없음)", t: n.t, venueSlug: n.venueSlug, arxivT: n.arxivT, venueYear: n.venueYear })),
+    { recentN: 2, unpublishedName: VENUE_COPY.gasName, minorName: VENUE_COPY.minorName },
+  ), [venueLanes, graph]);
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // venue 통일 렌더(§R2~R8, v6) — 면적·라벨·맥동이 venueGeom 단일 좌표계·같은 색 규칙 공유.
-  //   호출 순서(onRenderFramePre, 노드 아래): drawVenueTicks → drawVenueStreams(면적+맥동+페이드) →
-  //   drawVenueLabels. (구 drawVenueRibbons는 v5·v6에서 제거.) 별은 nodeCanvasObject가 면적 위 층에 그린다.
+  // 출처 은하수 렌더(지도 UX §13) — 전부 venueSkyGeo 한 벌. 층(아래 → 위):
+  //   pre: 띠의 빛(물줄기 별의 밀도 성운 — Z0에서 은하수는 "넓은 흐린 빛") → 성간 가스(게재 전 별의 밀도 성운) → 물줄기 면(맥동 · 단계 알파) →
+  //        빛줄기(가스 → 물줄기) → (별 = nodeCanvasObject, 점광원 — 계보와 같은 drawStar)
+  //   post: 이름(물줄기 · 가스 · 별 — 한 번에 자리를 정해 겹치지 않는다) → 시간 눈금(띠 아래, 띠가 화면 밖이면 화면 바닥에 붙는다)
   // ═══════════════════════════════════════════════════════════════════════════
 
-  // 레인 평소 색 = 저채도 중립(R3): 청회색 명도 단계만으로 구분(출처 15색 상시 금지 — 라벨이 정체성).
-  //   named는 인덱스별 명도 계단, minor/unpublished는 별도 톤. 반환 = {r,g,b}(알파는 draw가 결정).
+  // 물줄기 평소 색 = 저채도 중립(R3): 청회색 명도 단계만으로 구분(출처 15색 상시 금지 — 이름표가 정체성). 기타는 한 단계 어둡게.
   const venueLaneRGB = (key: string, namedIdx: number, namedCount: number): { r: number; g: number; b: number } => {
-    if (key === "unpublished") return { r: 120, g: 132, b: 158 }; // 성간 가스 — 가장 어두운 청회
-    if (key === "minor") return { r: 138, g: 150, b: 176 };       // 소수 기타 — 중간 청회
-    // named: 밝은 청백(150~200) 명도 계단 — 위(0)에서 아래로 미세 하강, 채도 낮게.
+    if (key === "minor") return { r: 138, g: 150, b: 176 };
     const t = namedCount > 1 ? namedIdx / (namedCount - 1) : 0;
     const l = 196 - Math.round(t * 40); // 196→156
     return { r: Math.round(l * 0.9), g: Math.round(l * 0.95), b: l };
   };
 
-  // ① 시간축 눈금(하단) — 원점 중심 좌표(venueGeom.xOf). 라벨·눈금선만(스윕·리더 점선 없음).
-  const drawVenueTicks = (ctx: CanvasRenderingContext2D, gs: number, fade: number) => {
-    const { timeMin, timeMax, xOf } = venueGeom;
-    const H = VENUE_H;
-    const tickY = H / 2 + 18 / gs;   // 스트림 하단(원점 중심 → +H/2) 아래 여백
-    const labelY = tickY + 12 / gs;
-    ctx.save();
-    ctx.font = `${Math.max(9, 11 / gs)}px sans-serif`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "top";
-    const startYear = Math.ceil(timeMin), endYear = Math.floor(timeMax);
-    for (let y = startYear; y <= endYear; y++) {
-      const isFive = y % 5 === 0;
-      if (!isFive && gs < 0.6) continue;
-      const x = xOf(y);
-      const tickH = isFive ? 8 / gs : 4 / gs;
-      ctx.strokeStyle = "rgba(120,132,175,1)";
-      ctx.lineWidth = (isFive ? 1.2 : 0.6) / gs;
-      ctx.globalAlpha = (isFive ? 0.55 : 0.28) * fade;
-      ctx.beginPath();
-      ctx.moveTo(x, tickY);
-      ctx.lineTo(x, tickY + tickH);
-      ctx.stroke();
-      if (isFive || gs >= 1.2) {
-        ctx.globalAlpha = (isFive ? 0.7 : 0.38) * fade;
-        ctx.fillStyle = "rgba(150,162,200,1)";
-        ctx.fillText(String(y), x, labelY + (isFive ? 0 : 2 / gs));
-      }
-    }
-    ctx.globalAlpha = 1;
-    ctx.restore();
-  };
+  // 짚은 물줄기(데스크톱 포인터 — 숨은 이름은 짚으면 보인다, 검토 §4.7) · 지금 구도 영역(카메라 경계·이름 영역) · 첫 구도 줌(확대 단계의 기준).
+  const venueHoverLaneRef = useRef<{ key: string; gx: number } | null>(null);
+  // G-3: 점화(lit) 라벨 겹침 컬링용(계보 nodeCanvasObject) — 프레임마다 초기화되는 이미 그린 라벨 rect 목록.
+  const litLabelRectsRef = useRef<Array<[number, number, number, number]>>([]);
+  const venueRectRef = useRef<ViewRect | null>(null);
+  const venueHomeKRef = useRef(1);
 
-  // ② 채워진 스트림 면적(R3) + 맥동(R6) + 페이드인(R8). venueGeom.laneBands를 부드러운 spline 폴리곤으로.
-  //    상단 경계 왼→오, 하단 경계 오→왼으로 닫아 면적을 채운다. 밴드 중점 사이 이차 스무딩(quadratic).
-  //    맥동: pulse 토글·!reducedMotion·클릭 안 된 레인이면 알파를 sin 호흡(하중 큰 출처일수록 강). 클릭 레인은 정지·선명.
-  //    클릭 상태(venueSelKey): 선택 레인 선명, 나머지 감쇠(0.2) — 흐름 강조와 통일된 "선택" 규칙.
-  const drawVenueStreams = (ctx: CanvasRenderingContext2D, gs: number, now: number, fade: number, pulseOn: boolean) => {
-    const { laneBands, laneKey } = venueGeom;
-    const namedLanes = venueLanes.filter((l) => l.kind === "named");
-    const selKey = venueSelKey; // 버그2: 선택 레인 키(named/minor/unpublished 모두)
+  // ① 물줄기 면(R3) + 맥동(R6) + 페이드인(R8) + 단계 알파(Z0은 빛이 면을 대신한다 — VENUE_LANE_STAGE_K).
+  //    정점을 부드러운 2차 곡선으로(streamEdgeYAt과 같은 곡선 — 별이 그 사이에 놓였다). 물줄기마다 가운데 결(두께의 가운데 40%)을 한 번 더 밝혀
+  //    붙어 있는 물줄기들이 한 장의 회색 판이 아니라 나란히 흐르는 빛줄기로 읽히게 한다. 띠의 양끝(시간 자 끝 VENUE_END_FADE)은 옅어진다 —
+  //    오른쪽 끝은 벽이 아니라 지금이다. 고른 물줄기는 맥동을 멈추고 선명, 나머지는 감쇠.
+  const traceLane = (ctx: CanvasRenderingContext2D, bands: readonly SkyBand[], inset: number) => {
+    const top = (b: SkyBand) => b.yTop + (b.yBot - b.yTop) * inset;
+    const bot = (b: SkyBand) => b.yBot - (b.yBot - b.yTop) * inset;
+    ctx.beginPath();
+    ctx.moveTo(bands[0].x, top(bands[0]));
+    for (let i = 1; i < bands.length; i++) {
+      ctx.quadraticCurveTo(bands[i - 1].x, top(bands[i - 1]), (bands[i - 1].x + bands[i].x) / 2, (top(bands[i - 1]) + top(bands[i])) / 2);
+    }
+    ctx.lineTo(bands[bands.length - 1].x, top(bands[bands.length - 1]));
+    ctx.lineTo(bands[bands.length - 1].x, bot(bands[bands.length - 1]));
+    for (let i = bands.length - 2; i >= 0; i--) {
+      ctx.quadraticCurveTo(bands[i + 1].x, bot(bands[i + 1]), (bands[i + 1].x + bands[i].x) / 2, (bot(bands[i + 1]) + bot(bands[i])) / 2);
+    }
+    ctx.lineTo(bands[0].x, bot(bands[0]));
+    ctx.closePath();
+  };
+  const drawVenueStreams = (ctx: CanvasRenderingContext2D, gs: number, now: number, fade: number, pulseOn: boolean, stageK: number) => {
+    const namedCount = venueSkyGeo.lanes.filter((l) => l.lane.kind === "named").length;
+    const selKey = venueSelKey;
+    const hoverKey = venueHoverLaneRef.current?.key ?? null;
+    const { x0, x1 } = venueSkyGeo.ruler;
+    const endFrac = VENUE_END_FADE;
     ctx.save();
     ctx.lineJoin = "round";
     let namedIdx = -1;
-    for (const lane of venueLanes) {
-      const key = laneKey(lane);
+    for (const { key, lane, bands } of venueSkyGeo.lanes) {
       if (lane.kind === "named") namedIdx++;
-      const bands = laneBands.get(key);
-      if (!bands || bands.length === 0) continue;
-      const rgb = venueLaneRGB(key, lane.kind === "named" ? namedIdx : 0, namedLanes.length);
-      // 면적 경로: 상단(왼→오) 밴드 중점 스무딩 → 하단(오→왼). 단일 밴드는 사각으로 근사.
-      ctx.beginPath();
-      if (bands.length === 1) {
-        const b = bands[0];
-        const hw = Math.max(6 / gs, venueGeom.perPaper * 0.5); // 단일 시점 폭(x 좌우 여유)
-        ctx.moveTo(b.x - hw, b.yTop);
-        ctx.lineTo(b.x + hw, b.yTop);
-        ctx.lineTo(b.x + hw, b.yBot);
-        ctx.lineTo(b.x - hw, b.yBot);
-        ctx.closePath();
-      } else {
-        // 상단 경계: 첫 점 → 이후 중점 기준 quadraticCurveTo(부드러운 spline).
-        ctx.moveTo(bands[0].x, bands[0].yTop);
-        for (let i = 1; i < bands.length; i++) {
-          const mx = (bands[i - 1].x + bands[i].x) / 2;
-          const my = (bands[i - 1].yTop + bands[i].yTop) / 2;
-          ctx.quadraticCurveTo(bands[i - 1].x, bands[i - 1].yTop, mx, my);
-        }
-        ctx.lineTo(bands[bands.length - 1].x, bands[bands.length - 1].yTop);
-        // 하단 경계(오→왼)
-        ctx.lineTo(bands[bands.length - 1].x, bands[bands.length - 1].yBot);
-        for (let i = bands.length - 2; i >= 0; i--) {
-          const mx = (bands[i + 1].x + bands[i].x) / 2;
-          const my = (bands[i + 1].yBot + bands[i].yBot) / 2;
-          ctx.quadraticCurveTo(bands[i + 1].x, bands[i + 1].yBot, mx, my);
-        }
-        ctx.lineTo(bands[0].x, bands[0].yBot);
-        ctx.closePath();
-      }
-      // 기저 알파: named 밝게·minor/unpublished 은은. 맥동으로 은은히 호흡(하중=count 클수록 진폭 소·기저 강).
-      const base = lane.kind === "named" ? 0.16 : lane.kind === "minor" ? 0.11 : 0.09;
+      if (bands.length < 2) continue;
+      const rgb = venueLaneRGB(key, lane.kind === "named" ? namedIdx : 0, namedCount);
+      const base = lane.kind === "named" ? 0.16 : 0.11;
       const isSel = selKey === key;
       let alpha = base;
       if (pulseOn && !isSel) {
-        // 하중 큰 출처일수록 밝게(기저 상향) + 은은 호흡(±0.02).
-        const weight = Math.min(0.06, (lane.count ?? lane.ids.length) / 400);
-        const breathe = Math.sin(now / 1600 + namedIdx * 0.9) * 0.02;
-        alpha = base + weight + breathe;
-      } else if (isSel) {
-        alpha = base + 0.12; // 클릭 레인: 맥동 멈추고 선명
-      }
-      // 클릭 상태에서 비선택 레인 감쇠(0.2 배) — 흐름 강조와 통일.
+        const weight = Math.min(0.06, lane.count / 400);
+        alpha = base + weight + Math.sin(now / 1600 + namedIdx * 0.9) * 0.02;
+      } else if (isSel) alpha = base + 0.12;
+      if (hoverKey === key && !isSel) alpha += 0.05;
       if (selKey && !isSel) alpha *= 0.35;
-      alpha = Math.max(0, Math.min(0.4, alpha)) * fade;
+      alpha = Math.max(0, Math.min(0.4, alpha)) * fade * (isSel ? 1 : stageK);
+      // 양끝이 옅어지는 가로 물감(시간 자 끝에서 VENUE_END_FADE 안쪽까지)
+      const ink = (a: number) => `rgba(${rgb.r},${rgb.g},${rgb.b},${a})`;
+      const grad = ctx.createLinearGradient(x0, 0, x1, 0);
+      grad.addColorStop(0, ink(0.2)); grad.addColorStop(endFrac, ink(1)); grad.addColorStop(1 - endFrac, ink(1)); grad.addColorStop(1, ink(0.2));
+      traceLane(ctx, bands, 0);
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = `rgb(${rgb.r},${rgb.g},${rgb.b})`;
+      ctx.fillStyle = grad;
       ctx.fill();
-      // 레인 경계 1px 실선(§소속 표현 — 겹친 몸통 구획만, 은은).
-      ctx.globalAlpha = alpha * 0.6;
-      ctx.strokeStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},1)`;
+      ctx.globalAlpha = alpha * 0.45;
+      ctx.strokeStyle = grad;
       ctx.lineWidth = 0.8 / gs;
       ctx.stroke();
+      // 가운데 결 — 같은 물감으로 한 번 더(빛나는 물줄기)
+      traceLane(ctx, bands, VENUE_LANE_CORE_INSET);
+      ctx.globalAlpha = alpha * VENUE_LANE_CORE_ALPHA;
+      ctx.fill();
     }
     ctx.globalAlpha = 1;
     ctx.restore();
   };
 
-  // ③ 레인 라벨 + 편수(R4) — 각 면적 좌측 끝·중앙 y에 출처 short + 편수. 리더 점선 폐지.
-  //    minor: "기타 N곳"(호버 시 개별 목록은 툴팁 대체 — 여기선 화면 라벨). unpublished: "미게재(arXiv)".
-  // G-3: 라벨 페이드를 pre→post로 나르는 ref(같은 프레임 내 전달 — 상태 아님).
-  const venueLabelFadeRef = useRef(1);
-  // G-3: 점화(lit) 라벨 겹침 컬링용 — 프레임마다 초기화되는 이미 그린 라벨 rect 목록.
-  const litLabelRectsRef = useRef<Array<[number, number, number, number]>>([]);
-  const drawVenueLabels = (ctx: CanvasRenderingContext2D, gs: number, fade: number) => {
-    const { laneBands, laneKey } = venueGeom;
-    const selKey = venueSelKey; // 버그2: 선택 레인 키(named/minor/unpublished)
+  // ② 띠의 빛 · 성간 가스 — 계보 성운과 같은 굽기(nebula.ts bakeNebula: 별 밀도를 가우시안으로 번진 한 장, 색 = 앵커 hue의 변주 nebulaTint).
+  //    띠의 빛 = 물줄기 별(잔여는 밝은 회청) — 낱낱이 보이지 않는 별들의 빛(Stellarium "넓은 흐린 빛"). Z0 1 → Z1 0.5 → Z2 0(계보 성운과 같은 단계).
+  //    가스 = 게재 전 별(잔여는 가스 청회) — 더 넓게 번지고 가까이 가도 남는다. 별 자리가 바뀔 때만 다시 굽고, 매 프레임은 drawImage만.
+  const venueNebulaStars = useMemo(() => {
+    const tints = new Map<string, string>();
+    const tint = (hue: string) => {
+      let t = tints.get(hue);
+      if (t == null) { t = nebulaTint(hue, NEBULA_SAT_MUL, NEBULA_LIGHT_ADD); tints.set(hue, t); }
+      return t;
+    };
+    const glow: NebulaStar[] = [], gas: NebulaStar[] = [];
+    for (const n of graph.nodes) {
+      if (n.kind !== "paper" || n.mapStatus !== "active") continue;
+      const p = venuePos.get(n.id);
+      if (!p) continue;
+      const plain = !venueFieldColor || n.anchorId == null;
+      (p.gas ? gas : glow).push({ x: p.x, y: p.y, hue: plain ? (p.gas ? VENUE_GAS_INK : VENUE_GLOW_INK) : tint(n.anchorHue) });
+    }
+    return { glow, gas };
+  }, [graph, venuePos, venueFieldColor]);
+  const venueNebulaRef = useRef<({ src: NebulaStar[]; canvas: HTMLCanvasElement | null; bake: NebulaBake | null } | null)[]>([null, null]);
+  const drawVenueNebula = (ctx: CanvasRenderingContext2D, which: 0 | 1, level: number) => {
+    const src = which === 0 ? venueNebulaStars.glow : venueNebulaStars.gas;
+    if (level <= 0.005 || src.length === 0) return;
+    let nb = venueNebulaRef.current[which];
+    if (!nb || nb.src !== src) {
+      const bake = bakeNebula(src, which === 0
+        ? { size: NEBULA_GRID, sigmaFrac: VENUE_GLOW_SIGMA_FRAC, alphaMax: VENUE_GLOW_ALPHA_MAX }
+        : { size: NEBULA_GRID, sigmaFrac: VENUE_GAS_SIGMA_FRAC, alphaMax: VENUE_GAS_ALPHA_MAX });
+      let canvas: HTMLCanvasElement | null = null;
+      if (bake) {
+        canvas = document.createElement("canvas");
+        canvas.width = canvas.height = bake.size;
+        canvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(bake.data), bake.size, bake.size), 0, 0);
+      }
+      nb = { src, canvas, bake };
+      venueNebulaRef.current[which] = nb;
+    }
+    if (!nb.canvas || !nb.bake) return;
     ctx.save();
-    // v7.1(07-20): 제목 가시성 강화 — 폰트 키움(13px)·볼드·반투명 배경 칩(노드에 가려도 대비 확보).
-    //   앵커를 레인 왼쪽 끝에서 더 바깥(별 소분산 영역 밖)으로 빼 노드 겹침 최소화. 칩+글로우로 스트림 위에서도 선명.
-    const fontPx = Math.max(11, 13 / gs);
-    ctx.font = `600 ${fontPx}px sans-serif`;
-    ctx.textAlign = "right";
-    ctx.textBaseline = "middle";
-    const padX = 6 / gs, padY = 3 / gs;
-    for (const lane of venueLanes) {
-      const key = laneKey(lane);
-      const bands = laneBands.get(key);
-      if (!bands || bands.length === 0) continue;
-      // 라벨 앵커: 이 레인 논문이 실제 있는(두께>0) 첫 밴드. x는 그 밴드 왼쪽 끝에서 더 바깥(별 소분산 폭 밖).
-      const first = bands.find((b) => b.count > 0) ?? bands[0];
-      const labelRight = first.x - 18 / gs; // 텍스트 오른쪽 끝(우측 정렬 기준) — 별 소분산 영역 밖으로 더 뺌
-      const cy = first.cy;
-      let text: string;
-      // G-3(07-22 사용자): "NeurIPS 17"이 17년도 학회인지 17건인지 모호 → "· N편"으로 단위 명시.
-      if (lane.kind === "named") text = `${lane.short.length > 20 ? lane.short.slice(0, 19) + "…" : lane.short} · ${lane.count}편`;
-      else if (lane.kind === "minor") text = `기타 ${lane.members.length}곳 · ${lane.count}편`;
-      else text = `미게재(arXiv) · ${lane.count}편`;
-      const isSel = selKey === key;
-      const dim = selKey && !isSel ? 0.4 : 1;
-      const tw = ctx.measureText(text).width;
-      // 반투명 배경 칩(어두운 라운드 박스) — 별·스트림 위에서 텍스트 대비 확보(노드에 가려도 읽힘).
-      ctx.globalAlpha = dim * fade * 0.7;
-      ctx.fillStyle = "rgba(10,14,26,0.82)";
-      const chipX = labelRight - tw - padX, chipY = cy - fontPx / 2 - padY;
-      const chipW = tw + padX * 2, chipH = fontPx + padY * 2;
-      const rr = Math.min(4 / gs, chipH / 2);
-      rrPath(ctx, chipX, chipY, chipW, chipH, rr); // 폴백 포함 라운드 사각(beginPath 내장)
-      ctx.fill();
-      // 텍스트: 선택 레인은 밝은 흰, 비선택도 이전보다 밝게(0.92).
-      ctx.globalAlpha = dim * fade;
-      ctx.fillStyle = isSel ? "rgba(238,244,255,1)" : "rgba(214,224,246,1)";
-      ctx.fillText(text, labelRight - padX, cy);
+    ctx.globalAlpha = level;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(nb.canvas, nb.bake.minX, nb.bake.minY, nb.bake.span, nb.bake.span);
+    ctx.restore();
+  };
+
+  // ③ 빛줄기(안 ② — 별이 가스에서 태어나 제 물줄기로 들어간다): arXiv 달의 가스 자리 → 학회 해 물줄기의 별. 가스 쪽은 0에서 시작해 별 쪽으로 밝아지는
+  //    가는 선(별의 코어 색) — 수평으로 떠나 물줄기 높이로 휘어 오른다(시간은 오른쪽으로 흐른다). 빛 한 알이 가스 → 별로 흘러 방향을 말한다(움직임 줄이기면 없음).
+  //    별이 흐려지면(찾기 · 점화 · 물줄기 선택) 길도 같이 흐려진다.
+  const drawCondensePaths = (ctx: CanvasRenderingContext2D, gs: number, now: number, fade: number) => {
+    if (venueSkyGeo.paths.length === 0) return;
+    ctx.save();
+    ctx.lineCap = "round";
+    for (const p of venueSkyGeo.paths) {
+      const n = nodeById.get(p.id) as (G2Node & { x?: number; y?: number }) | undefined;
+      if (!n || n.x == null || n.y == null) continue;
+      let k = 1;
+      if (nodeDim(p.id)) k = 0.15;
+      if (fire && fire.self !== p.id) k = Math.min(k, fire.all.has(p.id) ? 0.5 : 0.12);
+      if (venueSelKey && venueSelKey !== "unpublished" && venueLaneKeyOf.get(p.id) !== venueSelKey) k = Math.min(k, 0.2);
+      const a = VENUE_PATH_ALPHA * k * fade;
+      if (a <= 0.01) continue;
+      const fx = p.from.x, fy = p.from.y, tx = n.x, ty = n.y, mx = (fx + tx) / 2;
+      const ink = anchorInks(venueFieldColor ? n.anchorHue : VENUE_GLOW_INK).mid;
+      const grad = ctx.createLinearGradient(fx, fy, tx, ty);
+      grad.addColorStop(0, `${ink}00`);
+      grad.addColorStop(0.35, `${ink}66`);
+      grad.addColorStop(1, ink);
+      ctx.globalAlpha = a;
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = VENUE_PATH_W / gs;
+      ctx.beginPath();
+      ctx.moveTo(fx, fy);
+      ctx.bezierCurveTo(mx, fy, mx, ty, tx, ty);
+      ctx.stroke();
+      if (!reducedMotion) {
+        const u = (now / VENUE_PATH_FLOW_MS + hash01(p.id)) % 1;
+        const v = 1 - u;
+        const bx = v * v * v * fx + 3 * v * v * u * mx + 3 * v * u * u * mx + u * u * u * tx;
+        const by = v * v * v * fy + 3 * v * v * u * fy + 3 * v * u * u * ty + u * u * u * ty;
+        ctx.globalCompositeOperation = "lighter";
+        drawLight(ctx, lightAtlas(venueFieldColor ? n.anchorHue : VENUE_GLOW_INK), 1, bx, by, (VENUE_PATH_BEAD_R * 2) / gs, a * Math.sin(Math.PI * u));
+        ctx.globalCompositeOperation = "source-over";
+      }
     }
     ctx.globalAlpha = 1;
+    ctx.restore();
+  };
+
+  // ④ 이름(물줄기 · 가스 · 별) — 한 번에 자리 정하기(venue-sky placeAtSpots: 우선순위가 높은 이름부터, 놓인 이름끼리 겹치지 않는다).
+  //    우선순위: 고른 별 · 짚은 별 · 점화로 켜진 별 · 찾은 사람의 별 > 짚은 물줄기 > 가스 이름 > 물줄기 이름(편수 순) >
+  //             Z1 가스 해마다 수 · 밝은 별 이름 > Z2 별 제목(인용 순).
+  //    물줄기 이름 = 화면에서 글자 높이의 VENUE_NAME_FIT배 이상 굵은 곳에만(가장 굵은 해부터 — 줄이면 큰 물줄기 이름만, 당기면 차례로 나온다).
+  //    별 이름 자리 = 아래 → 오른쪽 → 왼쪽 → 위. 글자는 화면 크기 고정(줌으로 커지지 않는다 — 옛 화면 11 "제목이 화면을 덮는다").
+  const venueNotable = useMemo(() => {
+    // 물줄기 · 가스 층마다 인용 상위 2 + 빛살 별(영향력 인용 상위 5%) — Z1 "몇 해" 단계의 밝은 별.
+    const out = new Set<string>();
+    const groups = new Map<string, G2Node[]>();
+    for (const n of graph.nodes) {
+      if (n.kind !== "paper" || n.mapStatus !== "active") continue;
+      const p = venuePos.get(n.id);
+      if (!p) continue;
+      const g = p.gas ? `gas:${n.anchorId ?? RESIDUAL_ANCHOR.key}` : venueLaneKeyOf.get(n.id) ?? "";
+      const a = groups.get(g) ?? [];
+      a.push(n);
+      groups.set(g, a);
+      if (spikeTier(n.influentialCitationCount ?? 0, spikeTh) != null) out.add(n.id);
+    }
+    for (const xs of groups.values()) {
+      xs.sort((a, b) => (b.citationCount ?? -1) - (a.citationCount ?? -1) || cmpStr(a.id, b.id));
+      for (const n of xs.slice(0, 2)) out.add(n.id);
+    }
+    return out;
+  }, [graph, venuePos, venueLaneKeyOf, spikeTh]);
+  const drawVenueLabels = (ctx: CanvasRenderingContext2D, fade: number) => {
+    const rect = venueRectRef.current;
+    if (!rect || fade <= 0.01) return;
+    const dpr = window.devicePixelRatio || 1;
+    const T = ctx.getTransform();
+    const k = T.a / dpr;
+    const sx = (gx: number) => (T.a * gx + T.e) / dpr, sy = (gy: number) => (T.d * gy + T.f) / dpr;
+    const stage = venueStageOf(k, venueHomeKRef.current, VENUE_Z1_RATIO, VENUE_Z2_RATIO);
+    const laneFont = `600 ${FS[0]}px sans-serif`, gasFont = `500 ${FS[0]}px sans-serif`, starFont = `${FS_BADGE}px sans-serif`, smallFont = `${FS_BADGE}px sans-serif`;
+    type Txt = { text: string; font: string; color: string; alpha: number };
+    const texts = new Map<string, Txt>();
+    const asks: SpotAsk[] = [];
+    ctx.save();
+    const widthOf = (text: string, font: string) => { ctx.font = font; return ctx.measureText(text).width; };
+    const bounds: ScreenRect = { x0: rect.left - VENUE_PAD_PX / 2, y0: rect.top, x1: rect.right + VENUE_PAD_PX / 2, y1: rect.bottom };
+    const ask = (key: string, priority: number, t: Txt, h: number, spots: { x: number; y: number }[]) => {
+      if (spots.length === 0) return;
+      texts.set(key, t);
+      asks.push({ key, priority, w: widthOf(t.text, t.font) + 6, h: h + 2, spots });
+    };
+    const selKey = venueSelKey;
+    // 별 이름 — 후보 별: 고른·짚은·점화·찾은 사람 별(늘), Z1 밝은 별, Z2 모든 별(화면 안).
+    const now = performance.now();
+    const starAsk = (n: G2Node & { x?: number; y?: number }, priority: number, text: string, color: string) => {
+      if (n.x == null || n.y == null) return;
+      const x = sx(n.x), y = sy(n.y);
+      if (x < bounds.x0 || x > bounds.x1 || y < bounds.y0 || y > bounds.y1) return;
+      const r = (venuePos.get(n.id)?.r ?? 7) * Math.min(k, LIGHT_SIZE_REF_ZOOM) * LIGHT_MID_R * 0.8 + 3;
+      const w = widthOf(text, starFont) + 6, h = FS_BADGE + 2;
+      ask(`s:${n.id}`, priority, { text, font: starFont, color, alpha: 1 }, FS_BADGE, [
+        { x, y: y + r + h / 2 }, { x: x + r + w / 2, y }, { x: x - r - w / 2, y }, { x, y: y - r - h / 2 },
+      ]);
+    };
+    for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
+      if (n.kind !== "paper" || n.mapStatus !== "active" || !n.alias) continue;
+      const cite = Math.min(99999, n.citationCount ?? 0);
+      const isSel = selected?.id === n.id, isHover = hoverId === n.id;
+      const role = fire ? (fire.self === n.id ? "self" : fire.anc.has(n.id) ? "anc" : fire.desc.has(n.id) ? "desc" : null) : null;
+      const lit = role != null && inFindOrSelf(n.id);
+      const cst = constellationOf(n.id, now);
+      const year = n.t != null ? Math.floor(n.t) : null;
+      if (isSel || isHover) starAsk(n, 9e6 + (isSel ? 1e5 : 0), year != null ? `${n.alias} · ${year}` : n.alias, "#ffffff");
+      else if (lit) starAsk(n, 8e6 + cite, year != null ? `${n.alias} · ${year}` : n.alias, role === "anc" ? C.anc : role === "desc" ? C.desc : "#ffffff");
+      else if (cst?.inside) starAsk(n, 7e6 + cite, n.alias, "#d6def6");
+      else if (fire || (selKey && venueLaneKeyOf.get(n.id) !== selKey)) continue; // 점화·물줄기 선택 중에는 그 밖 별 이름을 달지 않는다
+      else if (nodeDim(n.id)) continue;
+      else if (stage >= 2) starAsk(n, 1e5 + cite, n.alias, "#aeb9de");
+      else if (stage >= 1 && venueNotable.has(n.id)) starAsk(n, 2e5 + cite, n.alias, "#aeb9de");
+    }
+    // 물줄기 이름 — 짚은 물줄기는 짚은 자리(그 x에서 굵으면)부터.
+    const hover = venueHoverLaneRef.current;
+    for (const { key, lane, bands } of venueSkyGeo.lanes) {
+      const name = lane.kind === "named" ? lane.short : VENUE_COPY.minorName(lane.members.length);
+      const t: Txt = { text: VENUE_COPY.laneLabel(name.length > 20 ? `${name.slice(0, 19)}…` : name, lane.count), font: laneFont, color: selKey === key ? "#eef4ff" : "#d6e0f6", alpha: selKey && selKey !== key ? 0.4 : 1 };
+      const isHover = hover?.key === key;
+      // 이름을 실을 만큼 굵은 곳만(가장 굵은 해부터) — 짚은 물줄기·고른 물줄기는 가늘어도 그 물줄기 위에
+      const spots = laneLabelSpots(bands, sx, sy, k, isHover || selKey === key ? 0 : FS[0] * VENUE_NAME_FIT);
+      if (isHover && hover) {
+        const top = streamEdgeYAt(bands.map((b) => ({ x: b.x, y: b.yTop })), hover.gx), bot = streamEdgeYAt(bands.map((b) => ({ x: b.x, y: b.yBot })), hover.gx);
+        if (bot - top > 1e-6) spots.unshift({ x: sx(hover.gx), y: sy((top + bot) / 2) });
+      }
+      ask(`l:${key}`, (isHover ? 6e6 : selKey === key ? 5.5e6 : 4e6) + lane.count, t, FS[0], spots);
+    }
+    // 가스 — Z0: 한 이름(그 수) · Z1 이상: 해마다 수(그해 논문 몫) — 면적은 편수를 정확히 읽게 하지 않는다(수는 글로).
+    if (venueSkyGeo.gasCount > 0) {
+      const gasColor = "#c4cce6", gasAlpha = selKey && selKey !== "unpublished" ? 0.4 : 0.92;
+      const gy = [...venueSkyGeo.gasYears].sort((a, b) => b.count - a.count || b.year - a.year);
+      const fitH = FS[0] * VENUE_NAME_FIT;
+      ask("g:all", (hover?.key === "unpublished" ? 6e6 : 5e6), { text: VENUE_COPY.gasLabel(venueSkyGeo.gasCount), font: gasFont, color: gasColor, alpha: gasAlpha }, FS[0],
+        gy.filter((g) => g.thick * k >= fitH).map((g) => ({ x: sx(g.x), y: sy(g.y) })));
+      if (stage >= 1) {
+        for (const g of gy) {
+          if (g.thick * k < FS_BADGE * VENUE_NAME_FIT) continue;
+          // 그 해 가스 가운데 → 그 아래·위 한 줄(가스 이름이 가장 굵은 해 가운데를 차지하면 그 아래로)
+          const gx = sx(g.x), gyy = sy(g.y), step = FS[0] * 1.6;
+          ask(`g:${g.year}`, 3e6 + g.year, { text: VENUE_COPY.gasYear(g.year, g.count, g.total), font: smallFont, color: gasColor, alpha: gasAlpha * 0.9 }, FS_BADGE,
+            [{ x: gx, y: gyy }, { x: gx, y: gyy + step }, { x: gx, y: gyy - step }]);
+        }
+      }
+    }
+    const placed = placeAtSpots(asks, { bounds, pad: 3 });
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+    for (const [key, p] of placed) {
+      const t = texts.get(key)!;
+      ctx.font = t.font;
+      ctx.globalAlpha = LABEL_HALO_ALPHA * t.alpha * fade;
+      ctx.strokeStyle = cssRef.current.bg;
+      ctx.lineWidth = LABEL_HALO_W;
+      ctx.strokeText(t.text, p.x, p.y);
+      ctx.globalAlpha = t.alpha * fade;
+      ctx.fillStyle = t.color;
+      ctx.fillText(t.text, p.x, p.y);
+    }
+    ctx.restore();
+  };
+
+  // ⑤ 시간 눈금(화면 고정층) — 해 경계 큰 눈금 + 해 이름은 해 칸 가운데(칸 폭이 해마다 다르다는 것을 알린다 — 별이 많은 해가 넓다), 칸이 넓은 달은
+  //    작은 눈금과 달 이름(axisMarks — 자리가 모자라면 마지막 해 · 5의 배수 해 · 늦은 해 순). 띠 바로 아래, 띠가 화면 아래로 나가면 화면 바닥에 붙는다.
+  const drawVenueAxis = (ctx: CanvasRenderingContext2D, fade: number) => {
+    const rect = venueRectRef.current;
+    if (!rect || fade <= 0.01) return;
+    const dpr = window.devicePixelRatio || 1;
+    const T = ctx.getTransform();
+    const sx = (gx: number) => (T.a * gx + T.e) / dpr;
+    const boxBottom = (T.d * venueSkyGeo.box.y1 + T.f) / dpr;
+    const y = Math.min(boxBottom + GAP.inner * 2, rect.bottom + GAP.block - FS_BADGE);
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.font = `${FS_BADGE}px sans-serif`;
+    const yearW = ctx.measureText("2026").width + 4, monthW = ctx.measureText("12월").width + 2;
+    const { marks, labels } = axisMarks(venueSkyGeo.ruler, sx, { left: rect.left, right: rect.right }, {
+      yearW, monthW, minTickPx: 5, gap: GAP.inner, monthText: VENUE_COPY.month,
+    });
+    ctx.strokeStyle = "rgba(120,132,175,1)";
+    for (const m of marks) {
+      ctx.globalAlpha = (m.kind === "year" ? 0.55 : 0.28) * fade;
+      ctx.lineWidth = m.kind === "year" ? 1.2 : 0.6;
+      ctx.beginPath();
+      ctx.moveTo(m.x, y - (m.kind === "year" ? 6 : 3));
+      ctx.lineTo(m.x, y);
+      ctx.stroke();
+    }
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.lineJoin = "round";
+    for (const l of labels) {
+      ctx.globalAlpha = LABEL_HALO_ALPHA * fade;
+      ctx.strokeStyle = cssRef.current.bg;
+      ctx.lineWidth = LABEL_HALO_W;
+      ctx.strokeText(l.text, l.x, y + 3);
+      ctx.globalAlpha = (l.kind === "year" ? 0.75 : 0.45) * fade;
+      ctx.fillStyle = "rgba(150,162,200,1)";
+      ctx.fillText(l.text, l.x, y + 3);
+    }
     ctx.restore();
   };
 
@@ -1795,9 +1936,8 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
   //   출처는 사전 배치 맵. 미배치 노드(스텁 등)는 폴백으로 geneology 좌표 사용.
   const modeTargets: Map<string, { x: number; y: number }> | null = useMemo(() => {
     if (mode !== "venue") return null; // entity는 ForceGraph2D 자체가 없다(T9 조기 반환)
-    const src = venuePos;
     // 폴백: 사전 배치에 없는 노드는 geneology 극좌표(회전 0 기준)로.
-    const out = new Map(src);
+    const out = new Map<string, { x: number; y: number }>(venuePos);
     for (const n of graph.nodes) {
       if (out.has(n.id)) continue;
       const p = layout.pos.get(n.id);
@@ -2125,6 +2265,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
     handActiveRef.current = true;
     cancelCamera();
     window.clearTimeout(dwellTimerRef.current);
+    window.clearTimeout(venueDwellRef.current);
     entryPendingRef.current = false;
   };
   const currentCamera = (): Camera | null => {
@@ -2177,7 +2318,16 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
   const elasticInstalledRef = useRef(false);
   const elasticTransform = (t: { k: number; x: number; y: number; constructor: any }) => {
     const size = canvasCssRef.current;
-    if (!guidedRef.current || camBusyRef.current || !size) return t;
+    if (camBusyRef.current || !size) return t;
+    // 출처(§13): 띠 상자 안 — 축마다 고무줄(boxPanRange · elasticInRange). 이 함수는 캔버스에 한 번 설치되니 ref만 읽는다.
+    if (venueCamRef.current) {
+      const rect = venueRectRef.current;
+      if (!rect) return t;
+      const vx = (size.w / 2 - t.x) / t.k, vy = (size.h / 2 - t.y) / t.k;
+      const e = elasticInRange(vx, vy, boxPanRange(venueBoxRef.current, t.k, rect, size, CAM_PAN_VIEW_SHARE), Math.min(size.w, size.h) / 2 / t.k);
+      return e ? new t.constructor(t.k, size.w / 2 - e.x * t.k, size.h / 2 - e.y * t.k) : t;
+    }
+    if (!guidedRef.current) return t;
     const cx = (size.w / 2 - t.x) / t.k, cy = (size.h / 2 - t.y) / t.k;
     const free = panLimit(t.k, size, rExtRef.current, CAM_PAN_VIEW_SHARE);
     if (Math.hypot(cx, cy) <= free) limitFloorRef.current = 0;
@@ -2341,8 +2491,164 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
     igniteById(id);
   };
   // 타이머·폴링이 나중에 부를 때 이번 렌더의 값(레이아웃·시트 단계·줌 하한)을 읽게 — 첫 렌더의 클로저는 데스크톱 레이아웃으로 남아 있다.
-  const composeLatestRef = useRef({ composeSelection, composeSession, composePeople });
-  composeLatestRef.current = { composeSelection, composeSession, composePeople };
+  // ── 출처 구도 카메라(지도 UX §13 — 계보 §9 구도 카메라의 상자판 · 출처 2단계 안 ① "꼭 할 것"이라 시안 토글 없이 늘 켠다) ─────────────────
+  //   줌 = 은하수 전체가 드는 줌 × VENUE_K_MIN_FRAC ~ CAM_K_MAX(계보와 같은 상한) · 이동 = 띠 상자 안(boxPanRange — 끌면 고무줄, 놓으면 돌아온다,
+  //   Leaflet maxBounds R23) · 들어올 때 · `전체` = 은하수 전체 구도(460·폴드에서도 최근 쪽이 잘리지 않는다) · 물줄기를 누르면(목록에서 고르면)
+  //   그 물줄기 구도 · 별을 누르고 머물면 안 보이는 관계가 있을 때만 판 이동·줄이기(줌을 키우지 않는다 — 07-20 사용자 "출처는 산재 조망").
+  //   장면각은 건드리지 않는다(출처는 돌지 않고, 계보로 돌아갔을 때 하늘 방향이 그대로 남게).
+  const venueCamRef = useRef(false);
+  venueCamRef.current = mode === "venue";
+  const venueBoxRef = useRef<Box>(venueSkyGeo.box);
+  venueBoxRef.current = venueSkyGeo.box;
+  /** 출처 구도 영역(캔버스 CSS px) — 계보 composeRect와 같은 자리(칩 줄 · 기록 줄 · 왼쪽 창 · 오른쪽 카드 · 아래 시트를 뺀다), 좌우 여백 VENUE_PAD_PX,
+   *  아래는 시간 눈금 한 줄. card·sheet = 비울 오른쪽 폭 · 아래 높이. */
+  const venueRectFor = (size: { w: number; h: number }, card: number, sheet: number, visH: number = size.h): ViewRect => ({
+    left: touchLayout ? VENUE_PAD_PX : (PANEL.left as number) + (PANEL.width as number) + VENUE_PAD_PX,
+    right: size.w - VENUE_PAD_PX - card,
+    top: (touchLayout ? CHIP_ROW_H : 0) + TABLE_ROW_H * 2 + GAP.inner,
+    bottom: visH - sheet - GAP.block - FS_BADGE,
+  });
+  /** 지금 구도 영역 — full이면 카드·시트를 비우지 않은 영역(확대 단계의 기준 줌이 카드를 열 때마다 흔들리지 않게). */
+  const venueComposeRect = (full = false): ViewRect | null => {
+    const size = canvasCssRef.current, el = canvasElRef.current;
+    if (!size || !el) return null;
+    const visH = Math.min(size.h, window.innerHeight - el.getBoundingClientRect().top);
+    const H = window.innerHeight;
+    const sheet = full || !touchLayout ? 0
+      : selected ? sheetHeight(sheetStage, H) : venueSheetOpen ? sheetHeight(venueSheetStage, H) : people ? sheetHeight(peopleSheetStage, H) : 0;
+    const card = !full && !touchLayout && (selected || people || venueCard || venueSimpleCard) ? GRAPH_CARD_W : 0;
+    return venueRectFor(size, card, sheet, visH);
+  };
+  /** 은하수 전체 구도(첫 구도 · `전체`)와 줌 하한. home.k = 띠 상자가 영역에 드는 줌(상한 CAM_K_MAX). */
+  const venueFit = (full = false): { home: Camera; kMin: number } | null => {
+    const size = canvasCssRef.current, rect = venueComposeRect(full);
+    if (!size || !rect) return null;
+    const k = Math.min(CAM_K_MAX, boxFitZoom(venueSkyGeo.box, rect));
+    return { home: boxCamera(venueSkyGeo.box, rect, size, k, reducedMotion ? 0 : sceneRotRef.current), kMin: k * VENUE_K_MIN_FRAC };
+  };
+  /** 줌 하한(렌더 시점 — ForceGraph minZoom): 캔버스 크기만으로. 폴드는 반 시트가 올라온 영역 기준(목록·카드를 열어도 은하수 전체가 든다). */
+  const venueKMin = canvasSize
+    ? Math.min(CAM_K_MAX, boxFitZoom(venueSkyGeo.box, venueRectFor(canvasSize, 0, touchLayout ? sheetHeight("half", canvasSize.h) : 0))) * VENUE_K_MIN_FRAC
+    : 0.01;
+  /** 판 이동·줌 비행(장면각 그대로) — 시간 ms. 움직임 줄이기면 즉시. */
+  const flyVenue = (to: Camera, ms: number) => {
+    const size = canvasCssRef.current, from = currentCamera();
+    if (!fgRef.current || !size) return;
+    if (reducedMotion || !from) { cancelAnimationFrame(camAnimRef.current); applyCamera(to); camBusyRef.current = false; return; }
+    runFlight(zoomFlight(from, to, size).at, ms, to);
+  };
+  /** 띠 밖에서 손을 떼면 띠 안으로(고무줄). */
+  const venueSnapBack = () => {
+    const size = canvasCssRef.current, cur = currentCamera(), rect = venueRectRef.current;
+    if (!size || !cur || !rect) return;
+    const c = clampToRange(cur.cx, cur.cy, boxPanRange(venueSkyGeo.box, cur.k, rect, size, CAM_PAN_VIEW_SHARE));
+    if (Math.abs(c.x - cur.cx) < 1e-3 && Math.abs(c.y - cur.cy) < 1e-3) return;
+    flyVenue({ ...cur, cx: c.x, cy: c.y }, CAM_SNAP_MS);
+  };
+  /** `전체`(출처) — 선택·물줄기 선택·기록 줄을 거두고 은하수 전체 구도로. */
+  const goVenueHome = () => {
+    markPointer();
+    setSelected(null);
+    setVenueSelKey(null);
+    tourDispatch({ type: "empty" });
+    handMovedRef.current = false;
+    const f = venueFit();
+    if (f) flyVenue(f.home, MOTION.LONG);
+  };
+  /** 별 무리 구도 — 그 별들이 영역에 다 들게. 줌은 은하수 전체 ~ 그 VENUE_LANE_K_MUL배(몇 해 — Z2까지 들이대지 않는다). 이미 다 보이고 충분히 크면 그대로.
+   *  물줄기(가스)를 고를 때와 기관·저자 찾기(계보 §9 사람 구도와 같은 일)가 쓴다. */
+  const composeVenueStars = (ids: Iterable<string>) => {
+    const size = canvasCssRef.current, rect = venueComposeRect(), cur = currentCamera(), f = venueFit();
+    if (!size || !rect || !cur || !f) return;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    const stars: BaseStar[] = [];
+    for (const id of ids) {
+      const p = venuePos.get(id);
+      if (!p) continue;
+      x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+      stars.push(baseOf(p.x, p.y));
+    }
+    if (stars.length === 0) return;
+    const pad = venueSkyGeo.perPaper;
+    const box: Box = { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad };
+    const k = Math.max(f.kMin, Math.min(f.home.k * VENUE_LANE_K_MUL, boxFitZoom(box, rect)));
+    const target = boxCamera(box, rect, size, k, cur.rot);
+    if (stayPut(stars, cur, target, rect, size, { keepRatio: CAM_KEEP_RATIO, rotTol: Math.PI })) return;
+    flyVenue(target, MOTION.LONG);
+  };
+  /** 물줄기 구도 — 그 물줄기(가스면 게재 전 별 전부)의 별들. */
+  const composeVenueLane = (key: string) => {
+    const ids: string[] = [];
+    for (const [id, p] of venuePos) if (key === "unpublished" ? p.gas : venueLaneKeyOf.get(id) === key) ids.push(id);
+    composeVenueStars(ids);
+  };
+  /** 별 구도(출처) — 그 별과 직접 인용(찾기와 함께면 찾은 별 안의 관계) 가운데 영역 밖 별이 있을 때만. 줌은 지금보다 키우지 않는다. */
+  const composeVenueSelection = () => {
+    if (mode !== "venue" || !selected || !fire || selected.kind !== "paper" || handMovedRef.current) return;
+    const size = canvasCssRef.current, rect = venueComposeRect(), cur = currentCamera(), f = venueFit();
+    const self = venuePos.get(selected.id);
+    if (!size || !rect || !cur || !f || !self) return;
+    const fs = findSetRef.current;
+    const ids = fs && !showAllRelRef.current ? [...fire.all].filter((id) => id === selected.id || fs.has(id)) : [...fire.all];
+    const stars: BaseStar[] = [];
+    for (const id of ids) { const p = venuePos.get(id); if (p) stars.push(baseOf(p.x, p.y)); }
+    if (stars.length === 0 || starsFit(stars, cur, rect, size)) return;
+    const target = keepInRect(composeCamera(stars, cur.rot, rect, size, f.kMin, Math.max(f.kMin, cur.k)), baseOf(self.x, self.y), rect, size, VENUE_PAD_PX);
+    flyVenue(target, MOTION.LONG);
+  };
+  // 타이머·폴링이 나중에 부를 때 이번 렌더의 값(레이아웃·시트 단계·줌 하한)을 읽게 — 첫 렌더의 클로저는 데스크톱 레이아웃으로 남아 있다.
+  const composeLatestRef = useRef({ composeSelection, composeSession, composePeople, composeVenueLane, composeVenueSelection, composeVenueStars });
+  composeLatestRef.current = { composeSelection, composeSession, composePeople, composeVenueLane, composeVenueSelection, composeVenueStars };
+  // 출처에 들어오면(첫 화면 포함) 은하수 전체 구도로 — 별이 제 물줄기로 흐르는 전이(LONG)와 함께. 계보로 돌아가면(구도 켬) 계보 첫 구도로.
+  const venueWasRef = useRef(false);
+  useEffect(() => {
+    if (!fgReady) return;
+    if (mode !== "venue") {
+      if (!venueWasRef.current) return;
+      venueWasRef.current = false;
+      if (!guidedRef.current) return;
+      return whenCanvas(() => { const h = homeCamera(); if (h) flyCamera(h); });
+    }
+    venueWasRef.current = true;
+    handMovedRef.current = false;
+    return whenCanvas(() => { const f = venueFit(); if (f) flyVenue(f.home, MOTION.LONG); });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, fgReady]);
+  // 출처 별 선택: 머문 뒤 구도(안 보이는 관계가 있을 때만). 다른 별을 누르면 대기를 새로 잡는다.
+  const venueDwellRef = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (mode !== "venue" || !selected || replaying) return;
+    handMovedRef.current = false;
+    const stop = whenCanvas(() => {
+      venueDwellRef.current = window.setTimeout(() => composeLatestRef.current.composeVenueSelection(), CAM_DWELL_MS);
+    });
+    return () => { stop?.(); window.clearTimeout(venueDwellRef.current); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, selected?.id, replaying]);
+  // 물줄기를 고르면(지도에서 누르거나 목록에서 고르면) 그 물줄기 구도로 — 오른쪽 카드·아래 시트가 열린 뒤의 영역으로.
+  useEffect(() => {
+    if (mode !== "venue" || !venueSelKey) return;
+    const key = venueSelKey;
+    return whenCanvas(() => composeLatestRef.current.composeVenueLane(key));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, venueSelKey]);
+  // 기관·저자 찾기(출처): 고른 기관·사람의 별 전체에 맞춘다(계보 §9 사람 구도와 같은 일 — 별을 고른 동안은 별 구도가 먼저).
+  useEffect(() => {
+    if (mode !== "venue" || replaying || selected || peopleStars.length === 0) return;
+    const ids = peopleStars;
+    return whenCanvas(() => composeLatestRef.current.composeVenueStars(ids));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, peopleSel, movesView.grp, movesView.who, peopleStars.length]);
+  // 폴드·폰: 학회·저널 시트가 오르내리거나 단계가 바뀌면 남은 영역에 다시 맞춘다 — 고른 물줄기가 있으면 그 물줄기, 없으면(목록만) 은하수 전체(손으로 옮겼으면 그대로).
+  //   (이 효과는 시트 상태가 바뀔 때만 돈다 — 처음 그릴 때는 mode가 아직 계보라 들어올 때 구도와 겹치지 않는다.)
+  useEffect(() => {
+    if (mode !== "venue" || !touchLayout) return;
+    return whenCanvas(() => {
+      if (venueSelKey) composeLatestRef.current.composeVenueLane(venueSelKey);
+      else if (!selected && !handMovedRef.current) { const f = venueFit(); if (f) flyVenue(f.home, MOTION.LONG); }
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [venueSheetOpen, venueSheetStage]);
   /** 캔버스 크기가 잡힌 뒤 한 번(딥링크 진입은 첫 프레임 전에 온다). 정리 함수를 돌려준다. */
   /** 별빛 띠의 빛(§10) — 화면 고정층(CSS px). ① 빛줄기: 고른 별 → 띠의 `이 논문` 자리(시트가 올라온 뒤 STRIP_BEAM_MS) ·
    *  ② 읽는 선: 그 별의 반짝 고리 + 그 별을 지나는 시간 고리(코어 중심 원의 짧은 호 — 띠의 가로 자리와 하늘의 반지름이 같은 시간) +
@@ -2584,7 +2890,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fgReady]);
 
-  // venue 모드 전용 가시성 술어(A — 스텁·개념 숨김): venueLayout은 paper만 배치하므로
+  // venue 모드 전용 가시성 술어(A — 스텁·개념 숨김): 출처 배치(venueSky)는 paper만 배치하므로
   //   스텁·개념 노드는 폴백 좌표(계보 극좌표)로 은하수 띠 밖에 떠 유령이 된다.
   //   venue 모드에서는 paper active만 보이게(다른 모드는 isVisibleNode 그대로).
   //   searchMatch·renderData가 소비하므로 그 앞에 정의(const는 호이스팅 안 됨 — TDZ 방지).
@@ -3274,7 +3580,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
       //   (확대해도 무한히 길어지지 않게 — 폭은 그대로라 확대하면 별보다 가늘다) · 하한 COMET_TAIL_MIN_PX(원경에서 지배하지 않게).
       const rW = nodeRadiusByCitations(n.citationCount, n.degree); // 그래프 단위 반지름
       const toDev = T.a; // 그래프 단위 → device px(회전 없는 변환)
-      const rWs = guided ? rW * lightSizeMul(toDev / dpr, LIGHT_SIZE_REF_ZOOM) : rW; // 구도 카메라: 별과 같은 크기 규칙(§9)
+      const rWs = guided || mode === "venue" ? rW * lightSizeMul(toDev / dpr, LIGHT_SIZE_REF_ZOOM) : rW; // 구도 카메라·출처: 별과 같은 크기 규칙(§9 · §13)
       const L = Math.min(2 * rWs * (COMET_ION_LEN_BASE + COMET_ION_LEN_SPEED * norm) * toDev, 2 * rW * COMET_LEN_MAX_DIAM * dpr)
         * LIGHT_COMET_LEN_MUL;
       if (L < COMET_TAIL_MIN_PX * dpr) continue;
@@ -3287,23 +3593,31 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
       drawCometTail(ctx, cometDustTrails, lightAtlas(n.anchorHue), cometArt, {
         sx, sy, ang, len: L, rW, toDev, norm, now, reduced: reducedMotion,
         seed: jitters.get(n.id)?.phase ?? 0, drift: driftOf(n.id), dpr, id: n.id, hue: n.anchorHue,
-        sizeRef: guided ? LIGHT_SIZE_REF_ZOOM : null,
+        sizeRef: guided || mode === "venue" ? LIGHT_SIZE_REF_ZOOM : null,
       });
     }
   };
   // ── 확대 단계 페이드(§2): 줌이 Z1·Z2 문턱을 넘나들 때 수준을 SHORT·표준 이징으로(움직임 줄이기 = MICRO). 프레임 머리(pre)에서 한 번 —
   //   z1 = 눈금 크롬(섹터·링·연도·코어 윤곽)·태스크 라벨·앵커 안 상위 인용 별 라벨, z2 = 그 밖 별 라벨, nebula = 성운 알파(NEBULA_STAGE_ALPHA — Z0 1 · Z1 0.5 · Z2 0,
   //   모드 전이·리플레이 중 0). 처음(at = −∞)은 즉시 목표값 — 첫 화면이 Z1 이상이면 링이 이미 있고, 아니면 없다.
-  const stageFadeRef = useRef({ z1: newStepFade(), z2: newStepFade(), nebula: newStepFade() });
-  const stageKRef = useRef({ z1: 0, z2: 0, nebula: 0 });
+  //   출처(§13)는 확대 단계를 첫 구도 줌에 견준 배율로 정하고(venueStageOf), 띠의 빛(glow — 계보 성운과 같은 [1, 0.5, 0]) · 가스(gas) ·
+  //   별 밝기(star) · 물줄기 면(lane)의 단계 수준을 같은 페이드로 낸다.
+  const stageFadeRef = useRef({ z1: newStepFade(), z2: newStepFade(), nebula: newStepFade(), glow: newStepFade(), gas: newStepFade(), star: newStepFade(1), lane: newStepFade(1) });
+  const stageKRef = useRef({ z1: 0, z2: 0, nebula: 0, glow: 0, gas: 0, star: 1, lane: 1 });
+  const venueFadeRef = useRef(1); // 출처 모드 전이 진행도(pre → post 같은 프레임)
   const updateStageFades = (gs: number, now: number) => {
     const f = stageFadeRef.current, k = stageKRef.current;
     const dur = mo.SHORT || mo.MICRO;
-    const stage = zoomStageOf(gs);
+    const venue = mode === "venue";
+    const stage = venue ? venueStageOf(gs, venueHomeKRef.current, VENUE_Z1_RATIO, VENUE_Z2_RATIO) : zoomStageOf(gs);
     k.z1 = stepFade(f.z1, stage >= 1 ? 1 : 0, now, dur);
     k.z2 = stepFade(f.z2, stage >= 2 ? 1 : 0, now, dur);
-    const quiet = modeTransitionRef.current != null || replaying || mode === "venue";
+    const quiet = modeTransitionRef.current != null || replaying || venue;
     k.nebula = stepFade(f.nebula, quiet ? 0 : NEBULA_STAGE_ALPHA[stage], now, dur);
+    k.glow = stepFade(f.glow, venue && !replaying ? NEBULA_STAGE_ALPHA[stage] : 0, now, dur);
+    k.gas = stepFade(f.gas, venue ? VENUE_GAS_STAGE_ALPHA[stage] : 0, now, dur);
+    k.star = stepFade(f.star, venue ? VENUE_STAR_STAGE_K[stage] : 1, now, dur);
+    k.lane = stepFade(f.lane, venue ? VENUE_LANE_STAGE_K[stage] : 1, now, dur);
   };
   // Z1에서 라벨을 다는 별 — 앵커 그룹마다 피인용 상위 LABEL_TOP_PER_ANCHOR(같으면 id 순 — 결정적).
   const topLabelIds = useMemo(() => {
@@ -3772,7 +4086,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
   const togglePeopleFind = () => {
     markPointer();
     if (!peopleDefault) { setMode("entity"); return; }
-    if (touchLayout) setFilterOpen(false); // 폴드: 목록은 아래 시트 — 필터 시트를 내려야 보인다
+    if (touchLayout) { setFilterOpen(false); setVenueListOpen(false); setVenueSelKey(null); } // 폴드: 목록은 아래 시트 — 필터·학회·저널 시트를 내려야 보인다
     if (people) closePeople(); else setPeople({ lens: "institution" });
   };
   const clearFinds = () => { markPointer(); setQuery(""); closePeople(); setVenueSpotlight(null); setConceptFind(null); setAreaIsolate(null); };
@@ -3890,7 +4204,15 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
         const px = e.clientX - rect.left, py = e.clientY - rect.top;
         const dot = g ? g.dots.find((d) => Math.hypot(d.x - px, d.y - py) <= d.r) : undefined;
         dockHoverRef.current = dot ? dot.id : null;
-        (e.currentTarget as HTMLElement).style.cursor = dot ? "pointer" : "";
+        // 출처(§13): 짚은 물줄기·가스 — 숨은 이름이 짚은 자리에 서고 물줄기가 살짝 밝아진다(검토 §4.7 "숨은 이름은 물줄기를 짚으면 보인다"). 누를 수 있다는 표시로 손가락 커서.
+        let overLane = false;
+        if (mode === "venue" && !touchLayout && !dot && (e.target as HTMLElement).tagName === "CANVAS") {
+          const gp = fgRef.current?.screen2GraphCoords?.(px, py);
+          const key = gp ? venueLaneAt(gp.x, gp.y) : null;
+          venueHoverLaneRef.current = key && gp ? { key, gx: gp.x } : null;
+          overLane = key != null;
+        } else venueHoverLaneRef.current = null;
+        (e.currentTarget as HTMLElement).style.cursor = dot || overLane ? "pointer" : "";
         // 폴드 터치: 손가락 끌기는 호버가 아니다 — 길게 누름 취소 판정만(코어 팝오버는 탭으로 연다, onTouchEnd).
         if (touchLayout) onTouchMove(e);
         if (touchLayout && e.pointerType === "touch") return;
@@ -3927,7 +4249,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
         {/* 출처: 물줄기를 누르면 그 출처 카드(v2 흐름은 "누를 때만" — §R5). */}
         {mode === "venue" && venueSelKey == null && (
           <div style={{ marginTop: 4, fontSize: FS_BADGE, color: "var(--muted)", lineHeight: 1.4 }}>
-            물줄기를 누르면 그 학회·저널 카드가 열립니다
+            {VENUE_COPY.laneHint}
           </div>
         )}
         {skyNotice && (
@@ -4112,6 +4434,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
             </button>
           )}
           {guided && <button onClick={goHome} style={trialBtn(false)} title="선택·기록 줄을 거두고 첫 구도로">전체</button>}
+          {mode === "venue" && <button onClick={goVenueHome} style={trialBtn(false)} title={VENUE_COPY.homeTitle}>{VENUE_COPY.home}</button>}
           {/* 출처: 동적 효과(§venue-fx v5 — 입자·스윕 제거) — 움직임 줄이기면 그리지 않으므로 손잡이도 없다. */}
           {mode === "venue" && !reducedMotion && (["drift", "pulse"] as const).map((k) => {
             const labels = { drift: "표류", pulse: "맥동" } as const;
@@ -4181,6 +4504,14 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
             <TouchChip on={people != null} label={FIND_COPY.peopleTitle} onClick={() => { setFilterOpen(false); togglePeopleFind(); }}>
               기관·저자
             </TouchChip>
+            {mode === "venue" && (
+              <TouchChip
+                on={venueListOpen} label={VENUE_COPY.listChipTitle}
+                onClick={() => { markPointer(); setFilterOpen(false); setSelected(null); closePeople(); setVenueListOpen((v) => !v); }}
+              >
+                {VENUE_COPY.listChip}
+              </TouchChip>
+            )}
             <TouchChip on={filterOpen} label="필터 — 찾기(출처·앵커)·겹쳐 보기·시간·시안 비교·범례·통계" onClick={() => { markPointer(); setFilterOpen((v) => !v); }}>
               필터
             </TouchChip>
@@ -4203,6 +4534,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
               </TouchChip>
             )}
             {guided && <TouchChip on={false} label="전체 — 선택·기록 줄을 거두고 첫 구도로" onClick={goHome}>전체</TouchChip>}
+            {mode === "venue" && <TouchChip on={false} label={VENUE_COPY.homeTitle} onClick={goVenueHome}>{VENUE_COPY.home}</TouchChip>}
           </div>
           {searchOpen && (
             <div
@@ -4438,8 +4770,8 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
           ctx.globalAlpha = 1;
           } // end geneology chrome
 
-          // ── 출처(venue) 통일 렌더(§R2~R8, v5 07-20): 눈금 → 면적 스트림(맥동·페이드) → 라벨. ──
-          //   전부 venueGeom 단일 좌표계. 별(논문 점)은 이 아래 nodeCanvasObject가 면적 위 층에 그린다.
+          // ── 출처 은하수(§13): 띠의 빛 → 가스 → 물줄기 면(맥동·페이드) → 빛줄기. 이름·시간 눈금은 post(별 위 층). ──
+          //   전부 venueSkyGeo 한 벌(§13). 별(논문 점)은 이 아래 nodeCanvasObject가 면적 위 층에 그린다.
           //   R8 페이드인: 모드 전이 진행도(fade 0→1)를 크롬 알파에 곱해 점 이동과 함께 면적·라벨이 응결.
           //   출처 간 흐름 리본은 지도에서 제거(v5·v6). 흐름(inflow/outflow)은 클릭 카드에서만 노출.
           if (mode === "venue") {
@@ -4447,11 +4779,13 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
             const mtv = modeTransitionRef.current;
             const fade = mtv ? Math.min(1, (fxNow - mtv.start) / MODE_LERP_MS) : 1; // 전이 진행도(cubic 없이 선형 램프)
             const pulseOn = !reducedMotion && venueFx.pulse;
-            drawVenueTicks(ctx, globalScale, fade);
-            drawVenueStreams(ctx, globalScale, fxNow, fade, pulseOn); // 면적(R3)+맥동(R6)+페이드(R8)
-            // G-3(07-22 사용자): 라벨이 노드(별) 밑에 깔려 가려짐 → onRenderFramePost(노드 위 층)로 이동.
-            //   fade만 ref로 넘긴다(pre에서 계산 — post는 같은 프레임에서 읽음).
-            venueLabelFadeRef.current = fade;
+            const sk = stageKRef.current;
+            // 출처 은하수(§13): 띠의 빛 → 가스 → 물줄기 면 → 빛줄기 → (별). 이름·눈금은 post(별 위 층)에서 — fade만 ref로 넘긴다.
+            drawVenueNebula(ctx, 0, sk.glow * fade);
+            drawVenueNebula(ctx, 1, sk.gas * fade);
+            drawVenueStreams(ctx, globalScale, fxNow, fade, pulseOn, sk.lane);
+            drawCondensePaths(ctx, globalScale, fxNow, fade);
+            venueFadeRef.current = fade;
           }
           // ⑥ 혜성 채널(§1.7 Task 8 · 지도 UX §4.2 · 혜성 2묶음): 인용 속도 상위 20% 별의 꼬리(전 모드) — 노드 뒤(여기=pre-frame).
           //   방향 = 서재 안 최근 인용자 쪽의 반대(drawCometTails). (구 계보 전용 접선 꼬리 그라데이션은 걷었다.)
@@ -4498,9 +4832,16 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
         // 스크린 고정층(모든 노드·간선 위): 방출 도크(§6.6 ③) + 노드 호버 티커(§3.5 개정) — 지도와 같은 렌더러.
         onRenderFramePost={(ctx: CanvasRenderingContext2D, globalScale: number) => {
           // G-3: 출처 라벨은 노드 위 층(post 초입 — 월드 변환 유지 상태)에서 그린다. 도크·티커는 그 뒤(스크린 고정층).
-          if (mode === "venue") drawVenueLabels(ctx, globalScale, venueLabelFadeRef.current);
           canvasCssRef.current = { w: ctx.canvas.clientWidth, h: ctx.canvas.clientHeight }; // 첫 카메라 줌 계산용
           canvasElRef.current = ctx.canvas;
+          if (mode === "venue") {
+            // 출처 은하수(§13): 지금 구도 영역(카메라 경계 · 이름 영역)과 첫 구도 줌(확대 단계 기준)을 이 프레임 값으로 — 이름 → 시간 눈금.
+            venueRectRef.current = venueComposeRect();
+            const fit = venueFit(true); // 확대 단계의 기준 = 카드·시트를 비우지 않은 은하수 전체 줌(카드를 열 때마다 단계가 흔들리지 않게)
+            if (fit) venueHomeKRef.current = fit.home.k;
+            drawVenueLabels(ctx, venueFadeRef.current);
+            drawVenueAxis(ctx, venueFadeRef.current);
+          }
           installElastic(ctx.canvas); // 구도 카메라 고무줄 경계(§9) — 캔버스당 한 번
           if (!canvasSize || canvasSize.w !== ctx.canvas.clientWidth || canvasSize.h !== ctx.canvas.clientHeight) setCanvasSize({ w: ctx.canvas.clientWidth, h: ctx.canvas.clientHeight });
           drawRipple(ctx, globalScale); drawFallGlow(ctx, globalScale); // fx 점화 파동·낙하 잔광(월드 좌표, 별 위 층)
@@ -4741,9 +5082,11 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
           const inside = !!cst?.inside;
           const role = ringColor === C.anc || ringColor === C.desc ? ringColor : null;
           const nowMs = performance.now();
+          // 출처 은하수(§13): 확대 단계마다 별 밝기(Z0은 은하수의 빛이 앞에 선다) · 가스 안 별은 한 단계 흐리게(가스에 묻힌 빛). 크기·색은 그대로.
+          const venueK = mode === "venue" ? stageKRef.current.star * (venuePos.get(n.id)?.gas ? VENUE_GAS_STAR_K : 1) : 1;
           drawStar(ctx, starSprites, {
             x, y, r, gs: globalScale, hue: drawHue,
-            k: Math.min(1, alpha / natural), bright, mine: mySky.has(n.id) || n.highlightCount > 0,
+            k: Math.min(1, alpha / natural) * venueK, bright, mine: mySky.has(n.id) || n.highlightCount > 0,
             inside, caught: cst?.caught ?? 0,
             comet: isComet ? {
               breath: cometBreath(n.id, nowMs), tail: cometTailDirRef.current.get(n.id),
@@ -4753,9 +5096,9 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
             role: role ? { hue: role, m: Math.min(1, ringAlpha * ringDecay) } : null,
             tw: scintillation(nowMs, n.id, inside, reducedMotion),
             ring: ringColor && !role ? { color: cssRef.current.text, alpha: ringAlpha } : null,
-            sizeRef: guided ? LIGHT_SIZE_REF_ZOOM : null,
+            sizeRef: guided || mode === "venue" ? LIGHT_SIZE_REF_ZOOM : null, // 구도 카메라(§9)와 출처(§13)는 확대해도 별이 커지지 않는다 — 별 사이만 벌어진다
           });
-          if (guided) r *= lightSizeMul(globalScale, LIGHT_SIZE_REF_ZOOM); // 구도 카메라(§9): 위성·링·라벨도 화면에 묶인 별 크기를 따른다
+          if (guided || mode === "venue") r *= lightSizeMul(globalScale, LIGHT_SIZE_REF_ZOOM); // 구도 카메라(§9 · 출처 §13): 위성·링·라벨도 화면에 묶인 별 크기를 따른다
           // 내 시간(일지 2묶음): 짚은 세션의 별 = 실선 링 · 그 세션이 다시 본 별 = 점선 링(일지 두루마리와 같은 규약). 색은 그 별의 색
           //   그대로(새 색 없음), 굵기 LENS_STROKE(화면 px), 역할 링 바깥에 한 획 띄워 둘이 겹치지 않게. 리플레이 중엔 그리지 않는다.
           if (lensRing && !replaying) {
@@ -4787,7 +5130,8 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
           const labelDim = cst ? 1 - (1 - CONSTELLATION_DIM_ALPHA) * cst.dim : 1; // 별자리 밖 별의 라벨도 별과 같이 눌린다
           // 별자리 별 라벨 겹침(4묶음 D): placeConstellationLabels(pre 층)가 겹쳐 숨긴 별자리 별은 라벨 없음 — 점화 lit 라벨은 제 규칙대로.
           const cstLabelCut = !!cst?.inside && !lit && cstLabelShownRef.current != null && !cstLabelShownRef.current.has(n.id);
-          if (labelK > 0.01 && n.alias && !cstLabelCut) {
+          // 출처(§13)는 이름을 별마다 그리지 않는다 — post 층 drawVenueLabels가 물줄기·가스·별 이름을 한 번에 자리 정해(겹치지 않게) 그린다.
+          if (mode !== "venue" && labelK > 0.01 && n.alias && !cstLabelCut) {
             const year = n.t != null ? Math.floor(n.t) : null;
             const fontPx = Math.max(10, 12 / globalScale);
             ctx.font = `${fontPx}px sans-serif`;
@@ -4921,8 +5265,9 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
         //   정보를 파괴한다. 라이브러리 드래그 자체를 끈다 — 위치=정보 고정, 움직임=전이만.
         enableNodeDrag={false}
         // 구도 카메라(§9): 줌 범위 — 하한 = 원반 전체가 드는 줌, 상한 CAM_K_MAX. 끄면 라이브러리 기본값 그대로(비교용).
-        minZoom={guided ? kMin : 0.01}
-        maxZoom={guided ? CAM_K_MAX : 1000}
+        // 출처(§13): 하한 = 은하수 전체가 드는 줌 × VENUE_K_MIN_FRAC(폴드는 반 시트가 올라온 영역 기준), 상한 = 계보와 같은 CAM_K_MAX.
+        minZoom={mode === "venue" ? venueKMin : guided ? kMin : 0.01}
+        maxZoom={mode === "venue" || guided ? CAM_K_MAX : 1000}
         onZoom={() => {
           if (camBusyRef.current) return; // 카메라 비행은 손이 아니다
           markPointer();
@@ -4935,7 +5280,8 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
         onZoomEnd={() => {
           if (!handActiveRef.current) return;
           handActiveRef.current = false;
-          if (guidedRef.current && !camBusyRef.current) snapBack();
+          if (venueCamRef.current && !camBusyRef.current) venueSnapBack(); // 출처: 띠 밖에서 놓으면 띠 안으로
+          else if (guidedRef.current && !camBusyRef.current) snapBack();
         }}
         onBackgroundClick={(ev: any) => {
           // Area 라벨 클릭 격리(§1.5): 배경 클릭 좌표의 각도로 Area 판정 → 토글. dimSet과 동일 감쇠 문법(nodeDim에서 적용).
@@ -4960,41 +5306,13 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
           // 관측 기록(지도 UX §1): 고정된 질문·펼친 목록이 있으면 빈 곳 클릭 = 그것만 해제(한 번의 클릭 = 한 가지 해제).
           // 순회가 멈춰 둔(또는 도는) 기록 줄만 있으면 그것을 거둔다(tour.ts "empty").
           if (pinnedSid || questionsOpen || tourSid) { tourDispatch({ type: "empty" }); return; }
-          // venue 모드: 클릭 위치에 가장 가까운 레인 판정 → 출처 인사이트 카드(오가는 출처 포함) + 논문 강조(§Task 7·버그2/3).
-          //   v2 R2 정합: 클릭 판정을 렌더된 면적(venueGeom.laneBands·원점 중심)과 같은 기하로 — 클릭 x에
-          //   가장 가까운 밴드의 [yTop,yBot] 대역까지 y 거리로 최근접 레인. 그린 면적과 클릭이 항상 일치.
-          //   버그2: named뿐 아니라 minor·unpublished 레인도 클릭 대상(레인 키로 선택 일반화).
+          // 출처(§13): 누른 자리의 물줄기(경계 곡선 안 — 렌더와 같은 정점 streamEdgeYAt) 또는 가스(키 "unpublished") → 그 카드 + 그 물줄기 별 강조 +
+          //   그 물줄기 구도(아래 effect). 띠 밖 빈 하늘이면 선택을 거둔다. 폴드는 같은 카드가 아래 시트로(목록에서 고른 것과 같다).
           if (mode === "venue") {
             const gp = fgRef.current?.screen2GraphCoords?.(ev.offsetX, ev.offsetY);
-            if (!gp) { setVenueSelKey(null); return; }
-            const { laneBands, laneKey } = venueGeom;
-            let hitKey: string | null = null;
-            let bestDist = Infinity;
-            let bestCyGap = Infinity; // 동거리 tie-break: 밴드 중심(cy)까지 y 간격 작은 쪽
-            for (const lane of venueLanes) {
-              const key = laneKey(lane);
-              const bands = laneBands.get(key);
-              if (!bands || bands.length === 0) continue;
-              // 클릭 x에 가장 가까운 밴드(시점) 중 **두께 있는(count>0)** 것을 우선 선택.
-              //   0두께 유령 밴드(cnt=0·yTop==yBot)는 클릭 y가 정확히 걸리면 dist=0으로 잡혀 실제 두꺼운 레인을
-              //   가로채므로(minor/unpublished 클릭 먹통 원인), x 근접 + count>0을 우선한다.
-              let nb = bands[0];
-              for (const b of bands) {
-                const better = (b.count > 0 && nb.count === 0) // 두께 있는 밴드 우선
-                  || (b.count > 0 === nb.count > 0 && Math.abs(b.x - gp.x) < Math.abs(nb.x - gp.x));
-                if (better) nb = b;
-              }
-              const dist = gp.y < nb.yTop ? nb.yTop - gp.y : gp.y > nb.yBot ? gp.y - nb.yBot : 0;
-              const cyGap = Math.abs(gp.y - nb.cy);
-              // dist 우선, 동거리(경계·0두께 tie)면 밴드 중심에 가까운 레인 — 첫 레인(named) 고정 편향 제거.
-              if (dist < bestDist - 1e-6 || (Math.abs(dist - bestDist) <= 1e-6 && cyGap < bestCyGap)) {
-                bestDist = dist; bestCyGap = cyGap; hitKey = key;
-              }
-            }
-            // 대역에서 멀면(레인 간격 수준 초과) 선택 없음 — 배치 높이의 8%.
-            if (bestDist > VENUE_H * 0.08) hitKey = null;
+            const hitKey = gp ? venueLaneAt(gp.x, gp.y) : null;
             setVenueSelKey(hitKey);
-            if (hitKey) setSelected(null); // 레인 선택 시 노드 카드 닫기(상호 배타, 07-19 — 위 guard로 이미 null이나 명시적 보장)
+            if (hitKey) setSelected(null); // 물줄기 카드와 별 카드는 한 번에 하나(07-19)
             return;
           }
           if (mode !== "geneology") { setAreaIsolate(null); return; } // 섹터는 계보 모드 전용 — 격리 판정 스킵
@@ -5371,15 +5689,43 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
           })}
         </div>
       )}
-      {/* 출처 인사이트 카드(§Task 6 재작성): venue 모드에서 레인 클릭 → 출처 집계 셸(venue-card.tsx). */}
-      {mode === "venue" && venueCard && (
+      {/* 출처 인사이트 카드(§Task 6 재작성): venue 모드에서 레인 클릭 → 출처 집계 셸(venue-card.tsx). 데스크톱 = 오른쪽 카드 자리. */}
+      {mode === "venue" && !touchLayout && venueCard && (
         <VenueDetailCard card={venueCard} onClose={() => setVenueSelKey(null)}
           onSelectPaper={igniteById} onHoverPaper={(id) => { cardHoverRef.current = id; }} />
       )}
       {/* 버그2: minor·unpublished 레인 간이 카드 — 동일 셸(대표작 클릭=점화). */}
-      {mode === "venue" && venueSimpleCard && (
+      {mode === "venue" && !touchLayout && venueSimpleCard && (
         <VenueSimpleCard card={venueSimpleCard} onClose={() => setVenueSelKey(null)}
           onSelectPaper={igniteById} onHoverPaper={(id) => { cardHoverRef.current = id; }} />
+      )}
+      {/* 폴드·폰(§13): 학회·저널 목록(이름표의 짝) ↔ 물줄기 카드 — 아래 시트 하나(half·full). 칩 `학회·저널`로 열고, 행을 고르거나 지도의 물줄기를 누르면
+          같은 시트가 그 물줄기 카드가 된다(목록에서 왔으면 ← 학회·저널 목록). 별을 고르면 논문 카드 시트가 먼저 서고, 닫으면 이 시트로 돌아온다. */}
+      {mode === "venue" && touchLayout && (
+        <BottomSheet
+          open={venueSheetOpen} stage={venueSheetStage} stages={["half", "full"]} onStage={setVenueSheetStage}
+          onClose={() => { setVenueSelKey(null); setVenueListOpen(false); }} reduced={reducedMotion} label={VENUE_COPY.listChip}
+        >
+          {venueCard ? (
+            <VenueDetailCard
+              variant="sheet" card={venueCard} onClose={() => { setVenueSelKey(null); setVenueListOpen(false); }}
+              onBack={venueListOpen ? () => { markPointer(); setVenueSelKey(null); } : undefined}
+              onSelectPaper={igniteById} onHoverPaper={(id) => { cardHoverRef.current = id; }}
+            />
+          ) : venueSimpleCard ? (
+            <VenueSimpleCard
+              variant="sheet" card={venueSimpleCard} onClose={() => { setVenueSelKey(null); setVenueListOpen(false); }}
+              onBack={venueListOpen ? () => { markPointer(); setVenueSelKey(null); } : undefined}
+              onSelectPaper={igniteById} onHoverPaper={(id) => { cardHoverRef.current = id; }}
+            />
+          ) : (
+            <VenueList
+              rows={venueRows} gasCount={venueSkyGeo.gasCount} recentWhen={VENUE_COPY.when}
+              onPick={(key) => { markPointer(); setVenueSelKey(key); }}
+              onSelectPaper={igniteById} onClose={() => setVenueListOpen(false)}
+            />
+          )}
+        </BottomSheet>
       )}
     </div>
   );

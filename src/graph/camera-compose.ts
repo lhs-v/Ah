@@ -137,6 +137,57 @@ export function elasticCenter(cx: number, cy: number, limit: number, dim: number
   return { x: (cx / d) * r, y: (cy / d) * r };
 }
 
+// ── 상자 카메라(출처 은하수 — 지도 UX 스펙 §13): 계보의 원반 경계(minZoomFor · panLimit · elasticCenter)를 띠 상자로 ─────────────────
+/** 그래프 좌표 상자(출처 은하수 venue-sky box). */
+export type Box = { x0: number; y0: number; x1: number; y1: number };
+
+/** 직교 좌표 → 장면각 0 기준 극좌표 — 출처(가로 띠, 장면각 없음)에서도 composeCamera·stayPut·keepInRect를 그대로 쓴다. */
+export function baseOf(x: number, y: number): BaseStar {
+  return { angle: Math.atan2(y, x), radius: Math.hypot(x, y) };
+}
+
+/** 상자가 영역에 다 드는 줌. */
+export function boxFitZoom(box: Box, rect: ViewRect): number {
+  const w = Math.max(1e-6, box.x1 - box.x0), h = Math.max(1e-6, box.y1 - box.y0);
+  return Math.min((rect.right - rect.left) / w, (rect.bottom - rect.top) / h);
+}
+
+/** 상자 가운데가 영역 가운데에 오는 카메라(줌 k · 장면각 rot — 출처는 장면각을 건드리지 않는다). */
+export function boxCamera(box: Box, rect: ViewRect, canvas: CanvasSize, k: number, rot = 0): Camera {
+  const mx = (box.x0 + box.x1) / 2, my = (box.y0 + box.y1) / 2;
+  return { rot, k, cx: mx - ((rect.left + rect.right) / 2 - canvas.w / 2) / k, cy: my - ((rect.top + rect.bottom) / 2 - canvas.h / 2) / k };
+}
+
+/** 이 줌에서 카메라 가운데(cx, cy)가 머물 수 있는 범위(축마다 같은 규칙) — 영역 반폭 h(그래프 단위) · 상자 폭 B:
+ *  - 상자가 영역에 들면(B ≤ 2h): 상자가 영역 밖으로 한 점도 나가지 않는 범위 — 은하수 전체가 보이는 줌에서 띠를 끌어도 최근 쪽이 잘리지 않는다
+ *    (줌 하한 근처에서는 영역 안에서만 조금 떠다닌다).
+ *  - 상자가 영역보다 넓으면(B > 2h): 끝까지 끌었을 때 상자 끝 너머 빈 하늘 e = min((B − 2h)/2, (1 − share)·h) — 넓어질수록 계보 panLimit과 같은 몫
+ *    ((1 − share)·h)까지 끝을 볼 여유가 생기고, 처음 넓어질 때는 0에서 이어진다(줌을 조금 당겼다고 띠가 갑자기 밀리지 않게).
+ *  범위는 영역이 캔버스 가운데에서 비켜 선 만큼(왼쪽 창 · 오른쪽 카드 · 아래 시트) 옮겨 둔다. 계보 panLimit(원반)의 상자판. */
+export function boxPanRange(box: Box, k: number, rect: ViewRect, canvas: CanvasSize, share: number): { x: [number, number]; y: [number, number] } {
+  const axis = (b0: number, b1: number, half: number, off: number): [number, number] => {
+    const e = Math.max(0, Math.min((b1 - b0 - 2 * half) / 2, (1 - share) * half));
+    const lo = b0 + half - e, hi = b1 - half + e;
+    return lo <= hi ? [lo - off, hi - off] : [hi - off, lo - off];
+  };
+  return {
+    x: axis(box.x0, box.x1, (rect.right - rect.left) / 2 / k, ((rect.left + rect.right) / 2 - canvas.w / 2) / k),
+    y: axis(box.y0, box.y1, (rect.bottom - rect.top) / 2 / k, ((rect.top + rect.bottom) / 2 - canvas.h / 2) / k),
+  };
+}
+
+/** 범위 밖이면 축마다 고무줄(넘은 거리를 dim 아래로 — rubberBand), 안이면 null. Leaflet maxBoundsViscosity·iOS 스크롤과 같은 저항. */
+export function elasticInRange(cx: number, cy: number, range: { x: [number, number]; y: [number, number] }, dim: number): { x: number; y: number } | null {
+  const one = (v: number, [lo, hi]: [number, number]) => (v < lo ? lo - rubberBand(lo - v, dim) : v > hi ? hi + rubberBand(v - hi, dim) : v);
+  const x = one(cx, range.x), y = one(cy, range.y);
+  return x === cx && y === cy ? null : { x, y };
+}
+
+/** 범위 안으로 — 손을 떼면 돌아갈 자리. */
+export function clampToRange(cx: number, cy: number, range: { x: [number, number]; y: [number, number] }): { x: number; y: number } {
+  return { x: Math.min(range.x[1], Math.max(range.x[0], cx)), y: Math.min(range.y[1], Math.max(range.y[0], cy)) };
+}
+
 /** 카메라 비행 — 이징 값 e(0..1) → 그때의 카메라. 장면각은 짧은 쪽, 줌은 로그 보간, 도착 화면 가운데에 올 점이 지금 화면 자리에서 가운데로 곧게 간다
  *  (돌면서 옮겨도 그 점을 놓치지 않는다). 장면각은 누적값이라 끝 값이 to.rot와 2π 배수만큼 다를 수 있다. */
 export function flightOf(from: Camera, to: Camera): (e: number) => Camera {

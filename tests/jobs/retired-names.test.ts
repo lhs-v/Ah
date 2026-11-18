@@ -128,6 +128,11 @@ const FORBIDDEN_L0_BUNDLE = /\bbundleGroups\b/g;
 // 군집만의 정보(두 앵커 사이 · 잔여 구성)는 별 카드 한 줄(anchors/load.ts fitOf)과 앵커 관리(anchors/review.ts)가, 개념은 ?concept= 찾기가 맡는다.
 const FORBIDDEN_MAP_VIEWS =
   /\b(clusterLayout|conceptLayout|anchorPoleLayout|anchorClusterPayload|conceptHubsFromNodes|CONCEPT_HUB_R|CONCEPT_RING_R|CLUSTER_R_MAX|CLUSTER_TAU|RESIDUAL_RADIUS|ClusterPole|PEOPLE_MODE_DESCRIPTION)\b|api\/graph\/cluster|지도에서 개념 모드/g;
+// 2026-11-18 출처 은하수(지도 UX §13 · 사용자 결정 안 ①·②)가 걷은 옛 출처 배치 — 직선 시간 × 연 bin 배치(venueLayout)와 그 곡선(venueStreamEdgeYAt →
+// venue-sky streamEdgeYAt로 옮김) · 별 x 소분산(VENUE_STAR_XJITTER — 지금은 달 칸 가운데 80%) · 미상 존 상수(VENUE_UNDATED_X · VENUE_UNDATED_BIN) ·
+// 클라 이중 구현(venueGeom · venueTimeRange — 배치와 렌더가 venueSky 한 벌) · 시간 눈금 drawVenueTicks(→ drawVenueAxis) · 라벨 페이드 ref.
+const FORBIDDEN_VENUE_V7 =
+  /\b(venueLayout|venueStreamEdgeYAt|VENUE_STAR_XJITTER|VENUE_UNDATED_X|VENUE_UNDATED_BIN|venueGeom|venueTimeRange|drawVenueTicks|venueLabelFadeRef)\b/g;
 const FORBIDDEN_COMET_V3 =
   /\b(cometV3|COMET3_\w+|SAT3_\w+|drawComet3|createComet3Sprites|Comet3Sprites|Comet3Params|comet3Sprites|LIGHT_BOW_\w+|LIGHT_COMET_SMEAR_DUST_\w+|LIGHT_COMET_ION_ALPHA_MUL|LIGHT_COMET_DUST_WIDTH|LIGHT_COMET_DUST_MIN|COMET_DUST_SPEED|COMET_DUST_CAP|COMET_DUST_SPREAD|dustBudget|COMET_DUST_TAIL_SPLIT_DEG|COMET_TAIL_BEND|createSatTailSprite|satTailSprite|SAT_TAIL_SPRITE_W|SAT_TAIL_SPRITE_H|SAT_TAIL_ALPHA|SAT_TAIL_WIDTH)\b|searchParams\.comet\b/g;
 const FORBIDDEN_STARS_LIGHT =
@@ -208,6 +213,10 @@ describe("은퇴 이름 트립와이어(실행 구조 리뉴얼)", () => {
 
   it("지도 보기 구조(2026-11-18) — 군집·개념 탭의 배치·허브·상수·API가 코드로 되돌아오지 않는다", () => {
     expect(scan(FORBIDDEN_MAP_VIEWS, () => false)).toEqual([]);
+  });
+
+  it("출처 은하수(2026-11-18 §13) — 옛 출처 배치(직선 시간 × 연 bin · 이중 구현)가 코드로 되돌아오지 않는다", () => {
+    expect(scan(FORBIDDEN_VENUE_V7, () => false)).toEqual([]);
   });
 
   it("은퇴 잡 이름의 값(evolution·weekly)은 LEGACY_HOLDERS 밖 코드에서 0건", () => {

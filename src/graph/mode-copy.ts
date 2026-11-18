@@ -12,8 +12,49 @@ export const LAYOUT_MODES: readonly LayoutMode[] = ["geneology", "venue"];
 /** 배치 이름과 설명 — 설명은 그 배치가 무엇을 자리로 쓰는지 말한다(누르면 무엇이 되는지가 아니라 — 검토 §2.1). */
 export const GRAPH_MODE_COPY: Record<LayoutMode, { label: string; description: string }> = {
   geneology: { label: "계보", description: "가운데가 옛날, 바깥이 최근 · 칸마다 앵커 · 별을 누르면 인용으로 이어진 별이 켜집니다" },
-  venue: { label: "출처", description: "왼쪽 옛날에서 오른쪽 최근으로 흐르는 은하수 · 물줄기마다 학회·저널(두께 = 그해 편수) · 맨 아래 미게재는 아직 게재 전(arXiv)" },
+  // 출처 은하수(2단계 · 2026-11-18 사용자 결정 안 ①·② — 지도 UX 스펙 §13): 시간 자가 별이 많은 달을 넓히고, 게재 전은 맨 아래 물줄기가 아니라
+  //   띠 아래 성간 가스(새 별이 태어나는 곳)이며, arXiv 뒤 해를 넘겨 실린 논문은 가스에서 제 물줄기로 오르는 빛줄기를 남긴다.
+  venue: {
+    label: "출처",
+    description: "왼쪽 옛날에서 오른쪽 최근으로 흐르는 은하수(별이 많은 달은 넓게) · 물줄기마다 학회·저널(두께 = 그해 편수) · 아래 가스는 아직 게재 전(arXiv) · 가스에서 물줄기로 오르는 빛줄기 = arXiv에 먼저 나오고 해를 넘겨 실린 논문",
+  },
 };
+
+/** 출처 은하수의 말(지도 UX 스펙 §13 · 기관 스펙 §17.1 용어집 "출처 은하수" 줄) — 지도 이름표 · 눈금 · 가스 수 · 폴드 목록 · 카드. */
+export const VENUE_COPY = {
+  /** 왼쪽 창 배치 설명 아래 한 줄(데스크톱) — 누르면 무엇이 되나. */
+  laneHint: "물줄기를 누르면 그 학회·저널 카드가 열리고 지도가 그 물줄기로 갑니다",
+  /** 물줄기 이름표 — 이름 + 편수(옛 "NeurIPS 17"이 17년인지 17편인지 모호해 단위를 붙였다, 07-22). */
+  laneLabel: (name: string, n: number) => `${name} · ${n}편`,
+  minorName: (members: number) => `기타 ${members}곳`,
+  /** 가스(옛 "미게재(arXiv)" 레인) — 이름 · 지도 이름표 · 해마다 수(가스 면적은 편수를 정확히 읽게 하지 않는다 — 수는 글로). */
+  gasName: "아직 게재 전(arXiv)",
+  gasLabel: (n: number) => `아직 게재 전(arXiv) · ${n}편`,
+  gasYear: (year: number, n: number, total: number) => `${year}년 ${n}편 · 그해 논문의 ${Math.round((n / Math.max(1, total)) * 100)}%`,
+  gasAbout: "아직 학회·저널에 실리지 않은 논문입니다(arXiv에만 있습니다). 실린 곳이 확인되면 그 학회·저널 물줄기로 옮겨 갑니다.",
+  gasYears: "해마다 아직 게재 전",
+  minorAbout: "1~2편씩 실린 학회·저널을 한 물줄기로 묶었습니다.",
+  /** 눈금 달 이름. */
+  month: (m: number) => `${m}월`,
+  /** 폴드 칩 · 목록 시트(이름표의 짝 — 학회를 보는 표준 형식은 목록이다, 검토 R24·R4). */
+  listChip: "학회·저널",
+  listChipTitle: "학회·저널 목록 — 물줄기마다 편수 · 해마다 막대 · 발표 시기가 가장 늦은 논문 둘 · 고르면 지도가 그 물줄기로 갑니다",
+  listTitle: "어디에 실렸나",
+  listMeta: (lanes: number, gas: number) =>
+    `물줄기 ${lanes}개 · 아직 게재 전 ${gas}편 · 줄마다 발표 시기가 가장 늦은 논문 둘 · 고르면 지도가 그 물줄기로 갑니다`,
+  listBack: "← 학회·저널 목록",
+  /** 발표 시기 → "2026년 10월"(절대 날짜 — 용어집 규칙 2). */
+  when: (t: number | null) => {
+    if (t == null) return "날짜 없음";
+    const y = Math.floor(t);
+    return `${y}년 ${Math.min(12, Math.max(1, Math.round((t - y) * 12 + 0.5)))}월`;
+  },
+  /** 별을 고른 카드 맥락이 아닌, 빛줄기 별의 시기 한 줄(카드 메타) — arXiv 달과 학회 해. */
+  condensed: (arxivMonth: string, venue: string, year: number) => `arXiv ${arxivMonth} → ${venue} ${year}`,
+  /** 첫 구도로(구도 카메라 `전체`와 같은 말). */
+  home: "전체",
+  homeTitle: "은하수 전체로 — 선택을 거두고 첫 구도로",
+} as const;
 
 /** 왼쪽 창의 묶음 머리. */
 export const MAP_GROUP = {

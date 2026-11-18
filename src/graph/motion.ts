@@ -46,6 +46,8 @@ export const COMET_FLOW_MS = 4800;
 export const COMET_DUST_PASS_MS = 750;
 /** 위성 꼬리(별 혜성과 같은 문법의 축소판) 매듭 하나가 글리프 뒤에서 끝까지 흘러가는 시간. 움직임 줄이기면 정지. */
 export const SAT_KNOT_FLOW_MS = 1600;
+/** 출처 은하수 빛줄기(§13): 빛 한 알이 가스(arXiv 달)에서 물줄기의 별(학회 해)까지 흘러가는 시간 — 혜성 꼬리 흐름과 같은 느린 결. 움직임 줄이기면 알 없음. */
+export const VENUE_PATH_FLOW_MS = 4800;
 /** 별 떨림(scintillation — 스펙 §4.2 별, 계산 scintillation.ts): 사인 세 개의 평균 — 주기 범위 셋(별마다 id 해시로 한 값씩, 범위가 겹치지 않아
  *  합이 비주기적). 느리고 불규칙하게 — 빠르고 규칙적이면 별이 아니라 전구 같다. */
 export const TWINKLE_A_MIN_MS = 2200;

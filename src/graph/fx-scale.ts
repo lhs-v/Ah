@@ -58,6 +58,50 @@ export const STRIP_DENSITY_GAIN = 2;
 export const STRIP_LOG_TOP = 5.5;
 /** 별을 누를 때의 회전 — 위로 세우지 않고 최근 쪽이 화면 오른쪽 이 각도(±) 안에 들 때까지만 가장 작게 돌린다. */
 export const STRIP_ALIGN_TOL = (60 * Math.PI) / 180;
+
+// ── 출처 은하수(§13 — 2026-11-18 사용자 결정 안 ①·②: 시간 자 · 확대 단계 · 구도 카메라 · 성간 가스) ─────────────────────
+//   배치 치수(띠 폭·두께·가스 두께)는 venue-sky.ts, 카메라 산식은 camera-compose.ts(상자판), 시간은 motion.ts.
+/** 확대 단계 — 첫 구도(은하수 전체가 드는 줌)에 견준 배율. Z1 = 몇 해(물줄기 이름 + 밝은 별 이름) · Z2 = 가까이(별 제목). 폰(첫 줌 0.27)과
+ *  데스크톱(0.67)의 첫 줌이 달라 계보의 절대 문턱(ZOOM_Z1 1.6 · ZOOM_Z2 3)은 맞지 않는다. 1440에서 Z2 ≈ 3(계보와 같은 배율). */
+export const VENUE_Z1_RATIO = 2;
+export const VENUE_Z2_RATIO = 4.5;
+/** 줌 하한 = 은하수 전체가 드는 줌 × 이 값(조금 물러설 여유 — 그 아래로는 띠가 점이 된다). 상한은 계보와 같은 CAM_K_MAX. */
+export const VENUE_K_MIN_FRAC = 0.9;
+/** 구도 영역 좌우 여백(화면 px) — 계보 CAM_PAD_PX(48)는 폰(460)에서 띠를 너무 줄인다. 이름표·눈금 글자가 가장자리에 붙지 않을 만큼. */
+export const VENUE_PAD_PX = 20;
+/** 물줄기 구도의 줌 상한 = 은하수 전체 줌 × 이 값 — 작은 물줄기를 골라도 "몇 해"(Z1) 너머로 들이대지 않는다(주변 물줄기가 함께 보이게, 계보 CAM_COMPOSE_K_MAX와 같은 뜻). */
+export const VENUE_LANE_K_MUL = 2.5;
+/** 물줄기 이름은 화면에서 그 물줄기가 글자 높이의 이 배 이상 굵은 곳에만 쓴다 — 이름을 실을 만큼 굵은 물줄기. 줄이면 큰 물줄기 이름만 남고
+ *  당기면 작은 물줄기 이름이 차례로 나온다(단계 문턱 없이 같은 규칙). 숨은 이름은 물줄기를 짚으면 보인다. */
+export const VENUE_NAME_FIT = 1.15;
+/** 별 밝기(단계별 — Z0은 은하수의 빛이 앞에 서도록 별을 흐리게, "멀리서는 넓은 흐린 빛" R10). 크기·색(정보 채널)은 그대로. */
+export const VENUE_STAR_STAGE_K = [0.6, 0.88, 1] as const;
+/** 가스 안 별 — 가스에 묻힌 빛(검토 §4.7 안 2 "구름 안 제 발표 시기 자리에 흐리게"). */
+export const VENUE_GAS_STAR_K = 0.62;
+/** 띠의 빛 = 물줄기 별의 밀도를 번진 빛(계보 성운과 같은 굽기 nebula.ts — 은하수는 낱낱이 보이지 않는 별들의 빛이다). 단계 알파는 계보 성운과 같은 [1, 0.5, 0]. */
+export const VENUE_GLOW_ALPHA_MAX = 0.3;
+export const VENUE_GLOW_SIGMA_FRAC = 0.016;
+/** 가스 = 게재 전 별의 밀도를 더 넓게 번진 성운 — 가까이 가도 남는다(구름은 Z2에서도 구름이다). 잔여 별의 가스 색은 VENUE_GAS_INK. */
+export const VENUE_GAS_ALPHA_MAX = 0.48;
+export const VENUE_GAS_SIGMA_FRAC = 0.03;
+export const VENUE_GAS_STAGE_ALPHA = [1, 0.9, 0.8] as const;
+/** 가스의 바탕 색(잔여 별·앵커색 끔) — 옛 미게재 레인의 청회(성간 가스, 출처 스펙 v2 R3)를 한 단계 밝힌 같은 색. */
+export const VENUE_GAS_INK = "#8a96b4";
+/** 띠의 빛 바탕 색(잔여 별·앵커색 끔) — 범례 물줄기 견본과 같은 밝은 회청. */
+export const VENUE_GLOW_INK = "#cbd2ea";
+/** 물줄기 면 알파 배율(단계별 — Z0은 빛이 면을 대신하고, Z1에서 물줄기 면과 경계가 가장 또렷하고, Z2(별 제목)에서는 물줄기 안에 들어와 있어 면을
+ *  한 단계 낮춘다 — 면이 화면 전체를 회색 줄무늬로 덮지 않게). */
+export const VENUE_LANE_STAGE_K = [0.55, 0.9, 0.6] as const;
+/** 물줄기 가운데 결 — 두께의 위아래 이 몫을 덜어 낸 가운데를 면 알파 × VENUE_LANE_CORE_ALPHA로 한 번 더 칠한다(붙은 물줄기들이 한 장의 판이 아니라
+ *  나란히 흐르는 빛으로 읽히게). */
+export const VENUE_LANE_CORE_INSET = 0.3;
+export const VENUE_LANE_CORE_ALPHA = 0.9;
+/** 띠 양끝이 옅어지는 폭(시간 자 폭 몫) — 오른쪽 끝은 벽이 아니라 지금이다. */
+export const VENUE_END_FADE = 0.03;
+/** 빛줄기(가스 → 물줄기): 선폭(화면 px) · 별 쪽 끝 알파(가스 쪽은 0에서 시작 — 가는 실이지 길이 아니다) · 흐르는 빛 한 알 반지름(화면 px). 흐름 주기는 motion VENUE_PATH_FLOW_MS. */
+export const VENUE_PATH_W = 1;
+export const VENUE_PATH_ALPHA = 0.32;
+export const VENUE_PATH_BEAD_R = 2;
 /** 빛실 알파 · 빽빽할 때 대표가 아닌 선의 알파 · 읽는 별 반짝 고리 반경(화면 px).
  *  (읽는 별을 지나는 시간 고리 STRIP_ARC_SPAN은 11-14 은퇴 — 사용자 "얻을 정보가 있는지 모르겠다", 띠 가로 자리와 빛실이 같은 일을 한다.) */
 export const STRIP_THREAD_ALPHA = 0.85;
