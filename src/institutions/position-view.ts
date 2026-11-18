@@ -21,15 +21,16 @@ import { yearStr } from "@/lib/year";
 import type { InstitutionPreload, InstitutionRow } from "./rebuild";
 import { authorListMismatch, bylineEntries, readOf } from "./printed-shape";
 import {
-  loadInstitutionBefore, loadPaperPositions, paperDateOf, peopleAt,
-  type AuthorPositions, type BeforeRow, type LaterPosition, type PaperAuthorPositions, type PaperDate, type PeopleAt, type PositionContext,
-  type PositionEvidence, type PositionRun, type PositionsBook, type RunLevel,
+  evidenceOf, loadInstitutionBefore, loadPaperPositions, loadPositionsBook, paperDateOf, peopleAt,
+  type AuthorPositions, type BeforeRow, type LaterPosition, type MoveCell, type PaperAuthorPositions, type PaperDate, type PeopleAt,
+  type PositionContext, type PositionEvidence, type PositionRun, type PositionsBook, type RunLevel,
 } from "./positions";
 import {
-  AMBIGUOUS_NOTE, CO_LISTED_NOTE, EMPTY_CELL, NO_AFFILIATION, PAPER_ORG_SUFFIX, PEOPLE_VIEWS, PRINTED_WORD, READING_STATE_TEXT,
-  S2_PROFILE_TEXT, TEAM_ONLY_ROW, arrivedFlowHead, asideParts, beforeRowText, bylineSuffix, bylineText, checkSourceText, checkText, departedFlowHead,
-  laterSummaryHead, mergedNote, mismatchText, moreItems, morePeople, morePlaces, noAffiliationCount, otherPaperParts, ownFootnoteText,
-  ownPrintedText, ownRevisionText, pageDateText, papersCount, printedInstitutionsText, teamAlsoText, teamOnlyText, yearOfDate, yearSpan, yearWhen,
+  AMBIGUOUS_NOTE, CO_LISTED_NOTE, EMPTY_CELL, NOW_AFFILIATION_HEAD, NOW_AFFILIATION_NONE, NO_AFFILIATION, PAPER_ORG_SUFFIX, PEOPLE_VIEWS,
+  PRINTED_WORD, READING_STATE_TEXT, S2_PROFILE_TEXT, TEAM_ONLY_ROW, THEN_PREFIX, arrivedFlowHead, asideParts, authorSlotText, beforeRowText,
+  bylineSuffix, bylineText, checkSourceText, checkText, coauthorTail, departedFlowHead, laterSummaryHead, mergedNote, mismatchText, moreItems,
+  morePeople, morePlaces, noAffiliationCount, nowCheckedText, otherPaperParts, ownFootnoteText, ownPrintedText, ownRevisionText, pageDateText,
+  papersCount, printedInstitutionsText, teamAlsoText, teamOnlyText, yearOfDate, yearSpan, yearWhen,
   type AsideKind, type PeopleView, type ReadingState,
 } from "./position-words";
 
@@ -58,8 +59,9 @@ export type SourceItem = {
   tail?: string;
 };
 export type SourcePanel = { items: SourceItem[]; notes: string[] };
-/** 자리 줄 한 줄 — cells[0] = 줄 머리(사람 이름), 그 뒤 칸들. compact = 좁은 칸의 둘째 줄(없으면 cells[1..]을 잇는다). */
-export type PositionLineView = { key: string; cells: Seg[][]; compact?: Seg[]; sources: SourcePanel | null };
+/** 자리 줄 한 줄 — cells[0] = 줄 머리(사람 이름 · 저자 페이지는 기관 이름), 그 뒤 칸들. compact = 좁은 칸의 둘째 줄(없으면 cells[1..]을 잇는다).
+ *  role(줄 꼴 — 저자 소속 이력): head = 묶음 머리(회사 이름 한 줄 · 출처 없음) · sub = 그 아래 줄(들여 쓴다). */
+export type PositionLineView = { key: string; cells: Seg[][]; compact?: Seg[]; sources: SourcePanel | null; role?: "head" | "sub" };
 
 // ── 공용 ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -450,11 +452,12 @@ export function peopleRow(
     neighbor(prevThen, prevEv),
     neighbor(nextThen, nextEv),
   ];
-  // 좁은 칸 둘째 줄 — 오기 전 → X(적힌 해) → 떠난 뒤(있는 것만)
+  // 좁은 칸 둘째 줄 — 오기 전 → X(적힌 해) → 떠난 뒤(있는 것만). 때는 덩이(unit)라 두 줄로 접힐 때 `2026년 11월 확인`이 갈리지 않는다(2단계).
   const compact: Seg[] = [];
-  if (prevEv && prevThen) compact.push({ text: nameOf(insts, prevThen), tone: "text" }, { text: ` ${shortWhen(prevEv)} → `, tone: "muted" });
-  compact.push({ text: ctx.x, tone: "text" }, { text: yearsText === EMPTY_CELL ? "" : ` ${yearsText}`, tone: "muted" });
-  if (nextEv && nextThen) compact.push({ text: " → ", tone: "muted" }, { text: nameOf(insts, nextThen), tone: "text" }, { text: ` ${shortWhen(nextEv)}`, tone: "muted" });
+  const when = (text: string): Seg[] => (text === "" ? [] : [{ text: " ", tone: "muted" }, { text, tone: "muted", unit: true }]);
+  if (prevEv && prevThen) compact.push({ text: nameOf(insts, prevThen), tone: "text" }, ...when(shortWhen(prevEv)), { text: " → ", tone: "muted" });
+  compact.push({ text: ctx.x, tone: "text" }, ...when(yearsText === EMPTY_CELL ? "" : yearsText));
+  if (nextEv && nextThen) compact.push({ text: " → ", tone: "muted" }, { text: nameOf(insts, nextThen), tone: "text" }, ...when(shortWhen(nextEv)));
   // 출처 — 때 순서: 앞 자리의 마지막 근거 → 그 기관의 근거(인쇄 · 마지막 확인) → 뒤 자리의 첫 근거
   const items = [
     ...(prevEv ? [evidenceItem(prevEv, null, ctx.papersById)] : []),
@@ -636,5 +639,177 @@ export async function loadInstitutionPositions(
   return institutionPositionsView({
     institutionId: args.institutionId, name: args.name, level, targetIds, ownPapers: args.ownPapers, paperAuthorOrder, teamBylinePapers,
     before: before.rows, book, papersById: await loadSourcePapers(db, evidencePapers),
+  });
+}
+
+// ── 저자 페이지(§17.4 저자 · 2단계) ─────────────────────────────────────────────────────────────
+
+/** 서재 논문 행(저자) — 기관 페이지 논문 행과 같은 꼴(해 · 제목 / 둘째 줄). */
+export type AuthorPaperRowView = InstitutionPaperRowView;
+
+export type AuthorPositionsView = {
+  /** 머리 한 줄 — `지금 소속: X (2026년 11월 확인)` · `지금 소속: 확인된 기록 없음` + 출처 칸(확인 · 가장 늦은 논문에 적힌 소속 · Semantic Scholar 프로필) */
+  now: { segs: Seg[]; checked: boolean; sources: SourcePanel | null };
+  /** 소속 이력 — 자리 줄(줄 꼴 · 저자 페이지는 기관 이름으로 시작) · 회사 토막 안에 그때 이름이 둘 이상이면 머리 한 줄 + 들여 쓴 줄 */
+  history: PositionLineView[];
+  papers: AuthorPaperRowView[];
+};
+
+/** 서재 논문 한 편(저자 상세 libraryPapers의 투영 — 공저자는 자기 제외 · 저자 순서). */
+export type AuthorLibraryInput = {
+  id: string; title: string | null; year: string | null; position: number; authorCount: number; affiliation: string | null;
+  coauthors: readonly { slug: string; name: string }[];
+};
+
+export type AuthorViewInput = {
+  name: string;
+  /** 자리 한 벌(칸이 하나도 없는 저자는 null) */
+  positions: AuthorPositions | null;
+  insts: Insts;
+  ctx: PositionContext;
+  papersById: ReadonlyMap<string, SourcePaper>;
+  library: readonly AuthorLibraryInput[];
+  /** Semantic Scholar 프로필 소속(날짜 없음 — 출처 칸에만) */
+  s2Profile: readonly string[];
+};
+
+const HISTORY_EVIDENCE = 6;
+const isCheck = (e: PositionEvidence): boolean => e.kind === "check";
+
+/** 자리 한 벌의 근거 중 인쇄 근거(논문·개정판·각주)의 가장 늦은 것 — 머리 출처 칸의 "가장 늦은 서재 논문에 적힌 소속". */
+function latestPrinted(p: AuthorPositions): PositionEvidence | null {
+  const all = p.runs.flatMap((r) => r.evidence.filter((e) => !isCheck(e) && e.date != null));
+  return all.sort((a, b) => cmpStr(b.date!, a.date!))[0] ?? null;
+}
+
+/** 머리의 지금 소속 — 마지막 자리(계열 단계)에 확인이 있으면 그 확인(기관 페이지 "지금 X에 있다고 확인된 사람"과 같은 셈 — peopleAt confirmedNow).
+ *  확인한 날 뒤에 다른 기관 논문이 나왔으면 지금 소속으로 말하지 않는다(그 확인은 출처 칸에 남는다). */
+export function authorNow(input: Pick<AuthorViewInput, "positions" | "insts" | "ctx" | "papersById" | "s2Profile">): AuthorPositionsView["now"] {
+  const { positions: p, insts, ctx } = input;
+  const lastRun = p?.familyRuns[p.familyRuns.length - 1] ?? null;
+  const nowCheck = lastRun ? [...lastRun.evidence].reverse().find(isCheck) ?? null : null;
+  const anyCheck = p ? [...p.runs.flatMap((r) => r.evidence.filter(isCheck))].pop() ?? null : null;
+  const printed = p ? latestPrinted(p) : null;
+  const items: SourceItem[] = [];
+  const notes: string[] = [];
+  const check = nowCheck ?? anyCheck;
+  if (check) {
+    items.push(evidenceItem(check, null, input.papersById));
+    notes.push(...mergedNotes(insts, ctx, [check.thenId]));
+  }
+  if (printed) items.push(evidenceItem(printed, null, input.papersById));
+  if (input.s2Profile.length > 0) items.push({ parts: [{ text: S2_PROFILE_TEXT }], quote: input.s2Profile.join(", "), links: [] });
+  const sources = items.length + notes.length > 0 ? { items, notes } : null;
+  if (!nowCheck) return { segs: [{ text: NOW_AFFILIATION_NONE, tone: "text" }], checked: false, sources };
+  return {
+    segs: [
+      { text: NOW_AFFILIATION_HEAD, tone: "text" },
+      { text: nameOf(insts, nowCheck.thenId), href: thenHref(insts, ctx, nowCheck.thenId), tone: "text" },
+      { text: nowCheckedText(checkedOn(nowCheck)), tone: "muted" },
+    ],
+    checked: true, sources,
+  };
+}
+
+/**
+ * 소속 이력(§17.2 저자 꼴) — `기관(그때 이름) · 논문에 적힌 해 · 함께 적힌 기관 · 출처 ▾`, 회사(계열 맨 위) 단위로 묶는다(LinkedIn Experience).
+ * 계열 단계 자리마다(시간 순) 그 칸들을 그때 이름으로 모은다(같은 이름의 떨어진 칸도 한 줄 — 첫 등장 순). 줄이 둘 이상이면 회사 이름 머리 한 줄 + 들여 쓴 줄.
+ * 함께 적힌 기관은 다른 회사의 것만(같은 회사의 부서 이름 — PaLM "Google Research, Google" — 은 옮김도 함께 적힘도 아니다). 확인은 그 줄에 `YYYY년 M월 확인`.
+ */
+export function authorHistory(input: Pick<AuthorViewInput, "positions" | "insts" | "ctx" | "papersById">): PositionLineView[] {
+  const { positions: p, insts, ctx } = input;
+  if (!p) return [];
+  const out: PositionLineView[] = [];
+  p.familyRuns.forEach((run, ri) => {
+    const byThen = new Map<string, MoveCell[]>();
+    for (const c of run.cells) byThen.set(c.thenId, [...(byThen.get(c.thenId) ?? []), c]);
+    const lines: PositionLineView[] = [...byThen].map(([thenId, cells]) => {
+      const evidence = cells.map(evidenceOf);
+      const printed = evidence.filter((e) => !isCheck(e) && e.date != null);
+      const checks = evidence.filter(isCheck);
+      const dates = printed.map((e) => e.date!).sort(cmpStr);
+      const span = yearSpan(yearOfDate(dates[0]), yearOfDate(dates[dates.length - 1]));
+      const lastCheck = checks[checks.length - 1] ?? null;
+      const when = [span, lastCheck ? checkText(checkedOn(lastCheck)) : null].filter((t): t is string => t != null);
+      // 함께 적힌 다른 회사 — 칸의 같은 쪽 기관 중 계열 맨 위가 이 회사가 아닌 것(첫 쪽 순서 · 회사마다 하나)
+      const mates: { thenId: string; family: string; date: string }[] = [];
+      for (const c of cells) {
+        for (const m of c.pageMates) {
+          const family = ctx.topOf(m.id);
+          if (family === run.familyId || mates.some((x) => x.family === family) || c.date == null) continue;
+          mates.push({ thenId: m.thenId, family, date: c.date });
+        }
+      }
+      const cellsOut: Seg[][] = [thenSegs(insts, ctx, thenId), when.length > 0 ? unitSegs(when) : [{ text: EMPTY_CELL, tone: "muted" }]];
+      const first = mates[0];
+      if (first) {
+        const { before, after } = asideParts("coListed", first.date);
+        cellsOut.push([
+          { text: before, tone: "muted" },
+          { text: nameOf(insts, first.thenId), href: thenHref(insts, ctx, first.thenId), tone: "text" },
+          { text: `${after}${morePlaces(mates.length - 1)}`, tone: "muted" },
+        ]);
+      }
+      const ordered = [...printed, ...(lastCheck ? [lastCheck] : [])];
+      const items = evidenceItems(ordered, HISTORY_EVIDENCE, null, input.papersById);
+      const notes: string[] = [];
+      if (mates.length > 0) notes.push(CO_LISTED_NOTE);
+      notes.push(...mergedNotes(insts, ctx, [thenId, ...mates.map((m) => m.thenId)]));
+      return { key: `${ri}:${thenId}`, cells: cellsOut, sources: items.length + notes.length > 0 ? { items, notes } : null };
+    });
+    if (lines.length > 1) {
+      out.push({ key: `${ri}:head`, cells: [[{ text: nameOf(insts, run.familyId), href: instHref(insts, run.familyId), tone: "text" }]], sources: null, role: "head" });
+      out.push(...lines.map((l) => ({ ...l, role: "sub" as const })));
+    } else out.push(...lines);
+  });
+  return out;
+}
+
+/** 서재 논문 행(§17.4 저자) — 해 · 제목 / `그때 University of Amsterdam · 1저자 · Jimmy Ba와`. 그때 이름은 그 논문 칸(같은 쪽에 함께 적힌 기관까지),
+ *  칸이 없으면 적힌 글자 그대로(원장에 없는 이름 · 날짜 모르는 논문). 함께 쓴 사람은 저자 순서의 첫 사람 하나 + 나머지 수(칩 벽 대신). */
+export function authorPaperRows(input: Pick<AuthorViewInput, "positions" | "insts" | "ctx" | "library">): AuthorPaperRowView[] {
+  const { positions: p, insts, ctx } = input;
+  const cellOf = new Map<string, MoveCell>();
+  for (const r of p?.runs ?? []) for (const c of r.cells) if (c.source === "paper" && c.paperId != null && !cellOf.has(c.paperId)) cellOf.set(c.paperId, c);
+  return input.library.map((paper) => {
+    const second: Seg[] = [];
+    const cell = cellOf.get(paper.id);
+    const thenIds = cell ? [...new Set([cell.thenId, ...cell.pageMates.map((m) => m.thenId)])] : [];
+    if (thenIds.length > 0) {
+      second.push({ text: THEN_PREFIX, tone: "muted" });
+      thenIds.forEach((id, i) => {
+        if (i > 0) second.push({ text: ", ", tone: "muted" });
+        second.push({ text: nameOf(insts, id), href: thenHref(insts, ctx, id), tone: "text" });
+      });
+    } else if (paper.affiliation) {
+      second.push({ text: THEN_PREFIX, tone: "muted" }, { text: paper.affiliation, tone: "text" });
+    }
+    const slot = authorSlotText(paper.position, paper.authorCount);
+    if (second.length > 0) second.push({ text: UNIT_SEP, tone: "muted" });
+    second.push({ text: slot, tone: "muted", unit: true });
+    const co = paper.coauthors[0];
+    if (co) {
+      second.push({ text: UNIT_SEP, tone: "muted" });
+      second.push({ text: co.name, href: authorHref(co.slug), tone: "text", join: true }, { text: coauthorTail(co.name, paper.coauthors.length - 1), tone: "muted" });
+    }
+    return { paperId: paper.id, year: paper.year, title: paper.title ?? "(제목 인식 중)", href: paperHref(paper.id), second };
+  });
+}
+
+/** 저자 페이지 재료(순수). */
+export function authorPositionsView(input: AuthorViewInput): AuthorPositionsView {
+  return { now: authorNow(input), history: authorHistory(input), papers: authorPaperRows(input) };
+}
+
+/** 저자 페이지 로더 — 그 저자만 읽는 자리 책(확인 칸 포함) + 근거 논문(제목 · arXiv 번호). */
+export async function loadAuthorPositions(
+  db: Db, args: { authorId: string; name: string; library: readonly AuthorLibraryInput[]; s2Profile: readonly string[] }, pre?: InstitutionPreload,
+): Promise<AuthorPositionsView> {
+  const book = await loadPositionsBook(db, { checks: true, authorIds: [args.authorId] }, pre);
+  const positions = book.byId.get(args.authorId) ?? null;
+  const evidencePapers = (positions?.runs ?? []).flatMap((r) => r.evidence.flatMap((e) => (e.paperId ? [e.paperId] : [])));
+  return authorPositionsView({
+    name: args.name, positions, insts: book.insts, ctx: book.ctx, papersById: await loadSourcePapers(db, evidencePapers),
+    library: args.library, s2Profile: args.s2Profile,
   });
 }

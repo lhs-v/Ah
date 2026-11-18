@@ -89,7 +89,7 @@ describe("EntityMapCard", () => {
     expect(html).toContain(">기관<");
     expect(html).toContain(">Google<");
     expect(html).toContain('href="/institutions/google?from=');
-    expect(html).toContain("기관 페이지 →");
+    expect(html).not.toContain("기관 페이지 →"); // 제목 이름이 링크다(기관 스펙 §17.5)
     expect(html).toContain("중앙값 2021년");
     expect(html).toMatch(/편수<\/div><div[^>]*>3</);
     expect(html).toContain("분수 1.5");

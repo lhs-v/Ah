@@ -136,12 +136,8 @@ export function EntityMapCard({ node, map, range, share, onSelect, onClose, onTo
       <CardHead
         kindLabel={kindLabel}
         title={node.name}
-        meta={
-          <>
-            <a href={withFrom(entityHref(node), from)} style={{ color: CARD.teal, textDecoration: "none" }}>{`${kindLabel} 페이지 →`}</a>
-            {node.medianYear != null ? ` · 중앙값 ${node.medianYear}년` : ""}
-          </>
-        }
+        titleHref={withFrom(entityHref(node), from)}
+        meta={node.medianYear != null ? `중앙값 ${node.medianYear}년` : undefined}
       />
 
       <CardSection label="숫자">

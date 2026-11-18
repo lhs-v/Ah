@@ -8,13 +8,19 @@
  *     2018 — 휜 흐름·화살촉이 가늘어지는 폭보다 방향을 잘 전한다, sources 32). 도착 쪽 서재 논문이 없으면 선 대신 출발 별에 짧은 방향 표시
  *     (sources 35). 나머지 별은 흐리게 두되 숨기지 않는다. 별에 꼬리를 달지 않는다(꼬리는 혜성 — 인용 속도의 문법).
  * 색: 새 색 없음 — 선은 --muted·--text, 방향은 화살과 낱말뿐(금·청록은 인용 방향 몫 — sources §4-2).
+ * 묶음 행(기관 스펙 §17.4 지도 오간 사람 · 2단계): `OpenAI → Anthropic · 7명 · 2021–2022년` / `Dario Amodei · … 외 4명 · 옮긴 해를 모름 1명` —
+ *   지도 두 보기와 /institutions 오간 사람 절이 같은 조각(groupRowSegs)을 그린다. 해는 옮긴 해(MoveEntry.year)의 범위 · 사람 순서는 옮긴 해 오름(모름은 끝)
+ *   → 도착 날짜 → 이름(peopleOf — 카드의 사람 줄도 같은 순서).
  */
 import type { CoListingEntry, MoveEntry, MoveGroup, MoveLog } from "@/entity-map/types";
+import type { Seg } from "@/institutions/position-view";
+import { morePeople, unknownYearPeople, yearSpan } from "@/institutions/position-words";
+import { cmpStr } from "@/lib/cmp";
 
 export type MovesBy = "year" | "pair";
-/** 주소·화면 상태 — moves(무리 기준) · ent(기관 거르기) · grp(무리) · who(사람) · refs(시안 근거 번호 보이기). */
-export type MovesView = { by: MovesBy; ent: string | null; grp: string | null; who: string | null; refs: boolean };
-export const MOVES_VIEW_DEFAULT: MovesView = { by: "year", ent: null, grp: null, who: null, refs: false };
+/** 주소·화면 상태 — moves(보기 전환 `옮긴 해별로 | 어디서 어디로`) · ent(기관 거르기) · grp(고른 묶음) · who(사람). 옛 시안 주소 refs=는 걷었다. */
+export type MovesView = { by: MovesBy; ent: string | null; grp: string | null; who: string | null };
+export const MOVES_VIEW_DEFAULT: MovesView = { by: "year", ent: null, grp: null, who: null };
 
 /** 주소 읽기 — 모르는 값은 기본값. */
 export function parseMovesView(q: URLSearchParams): MovesView {
@@ -23,18 +29,17 @@ export function parseMovesView(q: URLSearchParams): MovesView {
     ent: q.get("ent") || null,
     grp: q.get("grp") || null,
     who: q.get("who") || null,
-    refs: q.get("refs") === "1",
   };
 }
 
-/** 주소 쓰기(사람 보기 `lens=moves` 일 때) — 기본값은 지운다. 다른 칸은 그대로 둔다. */
+/** 주소 쓰기(사람 보기 `lens=moves` 일 때) — 기본값은 지운다. 다른 칸은 그대로 둔다(옛 시안 칸 refs는 늘 지운다). */
 export function writeMovesView(q: URLSearchParams, v: MovesView): void {
   const set = (k: string, val: string | null) => (val == null ? q.delete(k) : q.set(k, val));
   set("moves", v.by === "pair" ? "pair" : null);
   set("ent", v.ent);
   set("grp", v.grp);
   set("who", v.who);
-  set("refs", v.refs ? "1" : null);
+  q.delete("refs");
 }
 
 /** 렌즈로 가는 주소 — /graph?mode=entity&lens=moves[&moves=pair][&ent=<slug>][&grp=<무리 키>]. */
@@ -84,11 +89,19 @@ export function visibleCoListings(log: MoveLog, ent: string | null): CoListingEn
   return fam == null ? log.coListings : log.coListings.filter((c) => c.withFamilyId === fam || c.familyId === fam);
 }
 
-/** 무리 안의 사람(서로 다른 저자 — 첫 등장 순) · 사람마다 그 무리의 이동들과 그 사람의 함께 적힘. */
+/** 무리 안의 사람(서로 다른 저자) · 사람마다 그 무리의 이동들과 그 사람의 함께 적힘. */
 export type MovePerson = {
   authorId: string; authorSlug: string; authorName: string; verified: boolean;
   moves: MoveEntry[]; coListings: CoListingEntry[];
 };
+/** 사람 순서 — 옮긴 해 오름(그 사람의 가장 이른 해 · 모름은 끝) → 도착 날짜 오름(모름은 끝) → 이름(코드유닛). 묶음 행 둘째 줄과 카드가 같은 순서다. */
+function personOrder(a: MovePerson, b: MovePerson): number {
+  const year = (p: MovePerson) => p.moves.map((m) => m.year).filter((y): y is string => y != null).sort(cmpStr)[0] ?? null;
+  const date = (p: MovePerson) => p.moves.map((m) => m.to.date).filter((d): d is string => d != null).sort(cmpStr)[0] ?? null;
+  const ya = year(a), yb = year(b), da = date(a), db = date(b);
+  return Number(ya == null) - Number(yb == null) || cmpStr(ya ?? "", yb ?? "")
+    || Number(da == null) - Number(db == null) || cmpStr(da ?? "", db ?? "") || cmpStr(a.authorName, b.authorName);
+}
 export function peopleOf(log: MoveLog, group: MoveGroup): MovePerson[] {
   const out: MovePerson[] = [];
   for (const i of group.moves) {
@@ -104,7 +117,43 @@ export function peopleOf(log: MoveLog, group: MoveGroup): MovePerson[] {
     }
     p.moves.push(m);
   }
-  return out;
+  return out.sort(personOrder);
+}
+
+/** 묶음의 옮긴 해 범위(MoveEntry.year — 새 기관 소속으로 논문에 처음 적힌 해) · 해를 하나도 모르면 null. 옛 무리 "사이 해"(출발 쪽 해까지)와 다르다. */
+export function moveYearSpan(log: MoveLog, group: MoveGroup): [string, string] | null {
+  const ys = group.moves.map((i) => log.moves[i]?.year).filter((y): y is string => y != null).sort(cmpStr);
+  return ys.length === 0 ? null : [ys[0], ys[ys.length - 1]];
+}
+
+/** 묶음 행 둘째 줄의 이름 수. */
+export const GROUP_ROW_PEOPLE = 3;
+const DOT: Seg = { text: "\u00a0· ", tone: "muted" };
+
+/**
+ * 묶음 행 한 꼴(기관 스펙 §17.1 · §17.4) — 첫 줄 `A → B · N명 · 2021–2022년` · 둘째 줄 `사람 셋 외 N명 · 옮긴 해를 모름 N명`.
+ * showYears = 첫 줄에 해 범위(해별 보기는 칸 이름이 해를 말하므로 false) · showUnknown = 둘째 줄의 해 모름 수(해 모름 칸에서는 false) ·
+ * links = 이름이 기관·저자 페이지 링크(/institutions — 지도에서는 행 전체가 고르는 단추라 링크를 두지 않는다).
+ */
+export function groupRowSegs(
+  log: MoveLog, group: MoveGroup, opts: { showYears: boolean; showUnknown: boolean; links: boolean },
+): { first: Seg[]; second: Seg[] } {
+  const inst = (id: string): Seg => {
+    const i = log.institutions[id];
+    return { text: i?.name ?? "", href: opts.links && i ? `/institutions/${i.slug}` : undefined, tone: "text" };
+  };
+  const first: Seg[] = [inst(group.fromId), { text: " → ", tone: "muted" }, inst(group.toId), DOT, { text: `${group.people}명`, tone: "muted", unit: true }];
+  const span = opts.showYears ? moveYearSpan(log, group) : null;
+  if (span) first.push(DOT, { text: `${yearSpan(span[0], span[1])}년`, tone: "muted", unit: true });
+  const people = peopleOf(log, group);
+  const second: Seg[] = [];
+  people.slice(0, GROUP_ROW_PEOPLE).forEach((p, i) => {
+    if (i > 0) second.push(DOT);
+    second.push({ text: p.authorName, href: opts.links ? `/authors/${p.authorSlug}` : undefined, tone: "text" });
+  });
+  if (people.length > GROUP_ROW_PEOPLE) second.push({ text: morePeople(people.length - GROUP_ROW_PEOPLE), tone: "muted" });
+  if (opts.showUnknown && group.unknownYear > 0) second.push(DOT, { text: unknownYearPeople(group.unknownYear), tone: "muted", unit: true });
+  return { first, second };
 }
 
 /** 고른 것 — 무리(grp가 그 기준의 무리에 없으면 null · 기관 거르기 밖이어도 고른 무리는 연다 — 주소로 온 쌍) · 그 무리의 사람(who가 없으면

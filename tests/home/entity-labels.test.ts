@@ -18,9 +18,9 @@ describe("SECTION_LABEL_BY_KIND", () => {
     expect(SECTION_LABEL_BY_KIND.method).toBe(SECTION_LABEL_BY_KIND.benchmark); // 같은 객체 — 두 벌이 아니다
   });
 
-  it("author만 갈린다 — '누구인가' / '서재에서의 궤적'(history·related는 프롬프트가 묻지 않아 빈 절로 남는다)", () => {
+  it("author만 갈린다 — '누구인가' / '서재 논문 요약'(2026-11-18 2단계 — \"궤적\"은 §17.1 금지어 · history·related는 프롬프트가 묻지 않아 빈 절로 남는다)", () => {
     expect(SECTION_LABEL_BY_KIND.author).toEqual({
-      definition: "누구인가", history: "이력의 변화", usage: "서재에서의 궤적", related: "가까운 연구자·그룹",
+      definition: "누구인가", history: "이력의 변화", usage: "서재 논문 요약", related: "가까운 연구자·그룹",
     });
   });
 

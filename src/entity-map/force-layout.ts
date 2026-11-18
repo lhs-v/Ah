@@ -1,7 +1,7 @@
 /**
  * 관계(힘) 배치(스펙 §3 "관계" · E2·E8) — 순수(DB·네트워크·난수 0), 같은 입력 같은 좌표.
  *
- * 초기 = 편수 desc(동률 slug) 황금각 나선(큰 노드가 안쪽 — src/app/institutions/movement-layout.ts와 같은 발상, 코드는 별개).
+ * 초기 = 편수 desc(동률 slug) 황금각 나선(큰 노드가 안쪽 — 옛 /institutions 이동 그림(2026-11-18 지움)과 같은 발상).
  * FORCE_ITER회 고정 반복, 회차마다 힘을 모아 한 번에 옮기되 이동 폭 상한 FORCE_STEP_MAX를 선형으로 식힌다.
  * 힘: ① 척력 전 쌍 FORCE_REPULSE/d²(쌍당 FORCE_REPULSE_MAX 상한) ② 스프링 FORCE_SPRING·norm·(d − FORCE_L0) —
  * shown 여부와 무관하게 **후보 엣지 전부**(숨은 선도 위치에는 기여) ③ 중심 중력 FORCE_GRAVITY(약하게)

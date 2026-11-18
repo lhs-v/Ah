@@ -10,12 +10,17 @@
 // 서버 순수 렌더 + 클라 조각 4종(author-identity-controls.tsx)을 자리마다 심는다.
 
 import type { AuthorDetail } from "@/classify/lens-queries";
-import { fmtAbs } from "@/app/format-time";
+import { fmtAbs, fmtDayKo } from "@/app/format-time";
 import { identityRowLabel, newestRevertibleRevisionId, summarizeIdentityChange } from "@/app/authors/author-labels";
 import { AuthorConfirmButton, AuthorReverifyButton, AuthorRevertButton, AuthorS2IdForm } from "@/app/authors/author-identity-controls";
+import { MANAGE_IDENTITY } from "@/institutions/position-words";
 import { FS } from "@/app/home/home-scale";
 
-export function AuthorIdentityBlock({ detail: d }: { detail: AuthorDetail }) {
+/** 원장 행을 남긴 쪽 — 화면 말(자동 판정 · 사람 — 기관 스펙 §17.1 규칙 3: 원장 값 llm·user를 그대로 내지 않는다). */
+const ACTOR_TEXT: Record<"llm" | "user", string> = { llm: "자동 판정", user: "사람" };
+
+/** `▸ 관리` 안의 절(저자 페이지 2단계 — 기관 스펙 §17.4 저자): 제목 `신원 확인 기록 N건` 아래 S2 id·겹침·폼·이력. h3 = 관리 절 제목 글꼴(페이지가 준다). */
+export function AuthorIdentityBlock({ detail: d, headingStyle }: { detail: AuthorDetail; headingStyle?: React.CSSProperties }) {
   const muted: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)" };
   const showReverify = d.identityVerdict === "ambiguous" || d.identityVerdict === "reverted" || d.verifyAttempts >= 3;
   // [맞다 — 이 프로필로 확정] = ambiguous ∧ S2 id 있음(API confirm 가드와 같은 말 — 없으면 409·400). 인박스 저자 카드 1번 행동과 같은 API.
@@ -24,13 +29,13 @@ export function AuthorIdentityBlock({ detail: d }: { detail: AuthorDetail }) {
   // 행이 있으면 버튼 없음(서버 identity-revert가 409로 막는 것과 같은 규칙 — author-labels newestRevertibleRevisionId).
   const newestRevertibleId = newestRevertibleRevisionId(d.identityRevisions);
   const overlapText = d.overlap == null
-    ? "겹침 — (스냅샷 없음)"
-    : d.overlap.undecidable ? `겹침 판정 불가(절단) · ${d.overlap.k}/${d.overlap.n}` : `겹침 ${d.overlap.k}/${d.overlap.n}`;
+    ? "Semantic Scholar 논문 목록 없음"
+    : d.overlap.undecidable ? `Semantic Scholar 논문 목록과 겹침 판정 불가(절단) · ${d.overlap.k}/${d.overlap.n}` : `Semantic Scholar 논문 목록과 겹침 ${d.overlap.k}/${d.overlap.n}`;
   return (
-    <details style={{ marginTop: 20 }}>
-      <summary style={{ fontSize: FS[0], color: "var(--muted)", cursor: "pointer" }}>정체성 · 이력 {d.identityRevisions.length}건</summary>
+    <section>
+      <h3 style={headingStyle}>{`${MANAGE_IDENTITY} ${d.identityRevisions.length}건`}</h3>
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", marginTop: 8, ...muted }}>
-        <span>S2 id {d.s2AuthorId ?? "—"}</span>
+        <span>Semantic Scholar 저자 id {d.s2AuthorId ?? "—"}</span>
         {d.s2IdAliases.length > 0 && <span>옛 id {d.s2IdAliases.join(" · ")}</span>}
         <span>{overlapText}</span>
         {confirmS2Id != null && <AuthorConfirmButton authorId={d.authorId} s2AuthorId={confirmS2Id} />}
@@ -42,15 +47,15 @@ export function AuthorIdentityBlock({ detail: d }: { detail: AuthorDetail }) {
         const detailText = [r.verdict, summarizeIdentityChange(r.before, r.after), r.reason].filter((x) => x != null).join(" · ");
         return (
           <div key={r.id} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
-            <span style={{ ...muted, flex: "0 0 84px" }}>{fmtAbs(r.createdAt)}</span>
+            <span style={{ ...muted, flex: "0 0 140px" }}>{`${fmtDayKo(r.createdAt)} ${fmtAbs(r.createdAt).slice(6)}`}</span>
             <span style={{ flex: "0 0 72px", fontSize: FS[0], color: "var(--text)" }}>{identityRowLabel(r)}</span>
-            <span style={{ ...muted, flex: "0 0 40px" }}>{r.actor}</span>
+            <span style={{ ...muted, flex: "0 0 56px" }}>{ACTOR_TEXT[r.actor]}</span>
             <span style={{ ...muted, flex: "1 1 auto", minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={detailText}>{detailText}</span>
             {r.revertedById != null && <span style={{ ...muted, flex: "0 0 auto" }}>되돌림</span>}
             {revertible && <AuthorRevertButton authorId={d.authorId} revisionId={r.id} />}
           </div>
         );
       })}
-    </details>
+    </section>
   );
 }

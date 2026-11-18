@@ -1,18 +1,17 @@
 /**
- * `오간 사람` 렌즈의 말·고르기·하늘 재료(src/app/graph/moves-words.ts · moves-lens.ts — 엔티티 지도 스펙 §9.6) — 순수.
- * 낱말 규칙(사용자 11-16): 맨 상대 시간 말 없이 절대 날짜 + 그 날짜가 무엇인가 + 누구 · 옮긴 날은 두 근거 "사이".
+ * `오간 사람` 렌즈의 말·고르기·하늘 재료(src/app/graph/moves-words.ts · moves-lens.ts — 엔티티 지도 스펙 §9.6 · 기관 스펙 §17.4 2단계) — 순수.
+ * 2단계: 묶음 행 한 꼴(groupRowSegs — `A → B · N명 · 2021–2022년` / `사람 셋 외 N명 · 옮긴 해를 모름 N명`) · 해 = 옮긴 해의 범위 · 사람 순서 = 옮긴 해 오름.
  */
 import { describe, it, expect } from "vitest";
+import { fromToText, roParticle } from "@/app/graph/moves-words";
 import {
-  basisText, betweenText, dateText, endText, fromToText, groupLine, personLine, roParticle, spanText,
-} from "@/app/graph/moves-words";
-import {
-  MOVES_VIEW_DEFAULT, bowedCurve, entFamily, groupKeyFor, movesLensHref, parseMovesView, peopleOf, pickOf, skyOf, visibleCoListings, visibleGroups,
-  writeMovesView,
+  MOVES_VIEW_DEFAULT, bowedCurve, entFamily, groupKeyFor, groupRowSegs, moveYearSpan, movesLensHref, parseMovesView, peopleOf, pickOf, skyOf,
+  visibleCoListings, visibleGroups, writeMovesView,
 } from "@/app/graph/moves-lens";
-import type { MoveEnd, MoveEntry, MoveLog } from "@/entity-map/types";
+import type { MoveEnd, MoveEntry, MoveLine, MoveLog } from "@/entity-map/types";
+import type { Seg } from "@/institutions/position-view";
 
-describe("moves-words — 로/으로 · 날짜 · 사이", () => {
+describe("moves-words — 로/으로(기관 카드의 오간 사람 줄)", () => {
   it("roParticle — 받침(한글) · 로마자 끝소리 어림 · 대문자 약어는 글자 이름(M·N만 으로) · 끝 괄호는 건너뛴다", () => {
     const cases: [string, string][] = [
       ["Anthropic", "으로"], ["OpenAI", "로"], ["University of Amsterdam", "으로"], ["Google", "로"], ["Google DeepMind", "로"],
@@ -25,34 +24,13 @@ describe("moves-words — 로/으로 · 날짜 · 사이", () => {
     expect(fromToText("University of Amsterdam", "OpenAI")).toBe("University of Amsterdam에서 OpenAI로");
   });
 
-  it("날짜 글 · 근거 낱말 · 두 근거 사이(같은 달이면 하나 · 확인한 날 모름) · 무리 사이 해", () => {
-    expect([dateText("2014-12-22"), dateText("2022"), dateText(null), dateText("n.d.")]).toEqual(["2014년 12월", "2022년", null, null]);
-    expect([basisText("first_page", null), basisText("later_page", "v9"), basisText("footnote", "v1"), basisText("confirmed", null)])
-      .toEqual(["첫 쪽", "v9 첫 쪽", "각주", "확인"]);
-    expect(endText({ date: "2017-01-30", basis: "later_page", version: "v9" })).toBe("2017년 1월 v9 첫 쪽");
-    expect(endText({ date: null, basis: "confirmed", version: null })).toBe("확인(날짜 모름)");
-    expect(betweenText({ date: "2014-12-22" }, { date: "2017-01-30" })).toBe("2014년 12월과 2017년 1월 사이");
-    expect(betweenText({ date: "2022-03-04" }, { date: "2022-03-04" })).toBe("2022년 3월");
-    expect(betweenText({ date: "2023-05-01" }, { date: null })).toBe("2023년 5월과 확인한 날(날짜 모름) 사이");
-    expect([spanText([2020, 2022]), spanText([2022, 2022]), spanText(null)]).toEqual(["2020~2022년 사이", "2022년", null]);
-    expect(groupLine("OpenAI", "Anthropic", 7, [2020, 2022])).toBe("OpenAI에서 Anthropic으로 · 7명 · 2020~2022년 사이");
-    expect(personLine("Kingma", "Amsterdam", "OpenAI", { date: "2014-12-22" }, { date: "2017-01-30" }))
-      .toBe("Kingma · Amsterdam에서 OpenAI로 · 2014년 12월과 2017년 1월 사이");
-  });
-
-  it("맨 상대 시간 말이 없다 — 나중에·이전·날짜 없는 지금(낱말 규칙 11-16)", () => {
-    const out = [
-      groupLine("A", "B", 1, null), betweenText({ date: "2023-05-01" }, { date: null }), endText({ date: null, basis: "confirmed", version: null }),
-      basisText("later_page", null),
-    ].join(" ");
-    expect(out).not.toMatch(/나중에|이전|지금/);
-  });
 });
 
 const end = (familyId: string, instId: string, date: string | null, stars: string[], over: Partial<MoveEnd> = {}): MoveEnd =>
   ({ familyId, instId, thenId: instId, date, basis: "first_page", version: null, paperId: stars[0] ?? null, title: "T", stars, ...over });
-const move = (authorSlug: string, from: MoveEnd, to: MoveEnd): MoveEntry =>
-  ({ authorId: `id-${authorSlug}`, authorSlug, authorName: authorSlug.toUpperCase(), verified: authorSlug !== "kim", from, to, coListed: false, year: to.date?.slice(0, 4) ?? null, asOfOnly: false });
+const LINE: MoveLine = { fromYears: null, toYears: null, fromChecked: null, toChecked: null, fromThen: [], toThen: [], sources: { items: [], notes: [] } };
+const move = (authorSlug: string, from: MoveEnd, to: MoveEnd, over: Partial<MoveEntry> = {}): MoveEntry =>
+  ({ authorId: `id-${authorSlug}`, authorSlug, authorName: authorSlug.toUpperCase(), verified: authorSlug !== "kim", from, to, coListed: false, year: to.date?.slice(0, 4) ?? null, asOfOnly: false, line: LINE, ...over });
 
 function log(): MoveLog {
   const moves = [
@@ -85,8 +63,9 @@ function log(): MoveLog {
 
 describe("moves-lens — 주소 · 거르기 · 고르기 · 하늘", () => {
   it("주소 읽기·쓰기 — 기본값은 지운다 · 렌즈로 가는 주소(/institutions·기관 페이지의 지도에서 보기)", () => {
+    // 옛 시안 주소 refs=는 읽지 않고(MovesView에 칸이 없다) 쓸 때 지운다
     expect(parseMovesView(new URLSearchParams("moves=pair&ent=openai&grp=openai~anthropic&who=ann&refs=1")))
-      .toEqual({ by: "pair", ent: "openai", grp: "openai~anthropic", who: "ann", refs: true });
+      .toEqual({ by: "pair", ent: "openai", grp: "openai~anthropic", who: "ann" });
     expect(parseMovesView(new URLSearchParams("moves=zzz"))).toEqual(MOVES_VIEW_DEFAULT);
     const q = new URLSearchParams("mode=entity&lens=moves&moves=pair&refs=1&focus=x");
     writeMovesView(q, { ...MOVES_VIEW_DEFAULT, ent: "openai" });
@@ -133,5 +112,61 @@ describe("moves-lens — 주소 · 거르기 · 고르기 · 하늘", () => {
     expect(mid.x).toBeCloseTo(5, 9);
     expect(mid.y).toBeCloseTo(0.6, 9);
     expect(dir).toEqual({ x: 1, y: 0 });
+  });
+});
+
+const text = (segs: readonly Seg[]) => segs.map((x) => x.text).join("");
+
+describe("묶음 행 한 꼴(groupRowSegs — 지도 두 보기 · /institutions)", () => {
+  /** OpenAI → Anthropic 7명 꼴 — 2021년 3명 · 2022년 3명 · 해 모름(확인으로만) 1명. */
+  function pairLog(): MoveLog {
+    const o = (d: string) => end("openai", "openai", d, []);
+    const a = (d: string, over: Partial<MoveEnd> = {}) => end("anthropic", "anthropic", d, [], over);
+    const moves = [
+      move("jan-leike", o("2022-03-04"), a("2026-11-16", { basis: "confirmed" }), { authorName: "Jan Leike", year: null, asOfOnly: true }),
+      move("tom-brown", o("2020-05-28"), a("2022-12-15"), { authorName: "Tom B. Brown" }),
+      move("amanda-askell", o("2022-03-04"), a("2022-03-04", { basis: "footnote" }), { authorName: "Amanda Askell" }),
+      move("sam-mccandlish", o("2020-05-28"), a("2021-07-07"), { authorName: "Sam McCandlish" }),
+      move("dario-amodei", o("2020-05-28"), a("2021-07-07"), { authorName: "Dario Amodei" }),
+      move("jared-kaplan", o("2020-05-28"), a("2021-07-07"), { authorName: "Jared Kaplan" }),
+      move("ben-mann", o("2020-05-28"), a("2022-12-15"), { authorName: "Benjamin Mann" }),
+    ];
+    const g = (key: string, year: string | null, idx: number[], unknownYear = 0) =>
+      ({ key, fromId: "openai", toId: "anthropic", year, people: idx.length, unknownYear, moves: idx, span: [2020, 2022] as [number, number] });
+    return {
+      moves, coListings: [],
+      groups: {
+        year: [g("2022:openai~anthropic", "2022", [1, 2, 6]), g("2021:openai~anthropic", "2021", [3, 4, 5]), g("none:openai~anthropic", null, [0], 1)],
+        pair: [g("openai~anthropic", null, [0, 1, 2, 3, 4, 5, 6], 1)],
+      },
+      institutions: { openai: { name: "OpenAI", slug: "openai" }, anthropic: { name: "Anthropic", slug: "anthropic" } },
+    };
+  }
+
+  it("어디서 어디로 — `OpenAI → Anthropic · 7명 · 2021–2022년`(옮긴 해 범위 — 출발 쪽 해·확인한 해 없음) / 옮긴 해 순 셋 외 4명 · 옮긴 해를 모름 1명", () => {
+    const l = pairLog();
+    const pair = l.groups.pair[0];
+    expect(moveYearSpan(l, pair)).toEqual(["2021", "2022"]);
+    const r = groupRowSegs(l, pair, { showYears: true, showUnknown: true, links: false });
+    expect(text(r.first)).toBe("OpenAI → Anthropic\u00a0· 7명\u00a0· 2021–2022년");
+    expect(text(r.second)).toBe("Dario Amodei\u00a0· Jared Kaplan\u00a0· Sam McCandlish 외 4명\u00a0· 옮긴 해를 모름 1명");
+    expect([...r.first, ...r.second].every((x) => x.href == null)).toBe(true); // 지도 — 행 전체가 단추
+    expect(peopleOf(l, pair).map((p) => p.authorSlug)).toEqual([
+      "dario-amodei", "jared-kaplan", "sam-mccandlish", "amanda-askell", "ben-mann", "tom-brown", "jan-leike", // 옮긴 해 → 도착 날짜 → 이름 · 해 모름은 끝
+    ]);
+  });
+
+  it("옮긴 해별로 — 같은 행 꼴(칸 이름이 해를 말하므로 해를 되풀이하지 않는다) · 해 모름 칸의 행 · /institutions는 이름이 링크", () => {
+    const l = pairLog();
+    const y2022 = groupRowSegs(l, l.groups.year[0], { showYears: false, showUnknown: false, links: false });
+    expect(text(y2022.first)).toBe("OpenAI → Anthropic\u00a0· 3명");
+    expect(text(y2022.second)).toBe("Amanda Askell\u00a0· Benjamin Mann\u00a0· Tom B. Brown");
+    const none = groupRowSegs(l, l.groups.year[2], { showYears: false, showUnknown: false, links: false });
+    expect(text(none.first)).toBe("OpenAI → Anthropic\u00a0· 1명");
+    expect(text(none.second)).toBe("Jan Leike");
+    expect(moveYearSpan(l, l.groups.year[2])).toBeNull();
+    const linked = groupRowSegs(l, l.groups.pair[0], { showYears: true, showUnknown: true, links: true });
+    expect(linked.first.filter((x) => x.href).map((x) => x.href)).toEqual(["/institutions/openai", "/institutions/anthropic"]);
+    expect(linked.second.find((x) => x.text === "Dario Amodei")?.href).toBe("/authors/dario-amodei");
   });
 });

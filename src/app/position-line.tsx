@@ -112,17 +112,23 @@ function useOneOpen() {
 const plainText = (segs: readonly Seg[]): string => segs.map((s) => s.text).join("");
 
 /**
- * 자리 줄 목록. mode line(논문 저자 블록 — `이름 · 그때 소속 · 다른 때 소속 · 출처 ▾`) | table(기관 사람 표 — columns 다섯: 사람 · 적힌 해 ·
- * 오기 전 · 떠난 뒤 · 출처). idPrefix = 펼친 칸 id의 앞(한 페이지에 목록이 둘이어도 겹치지 않게).
+ * 자리 줄 목록. mode line(논문 저자 블록 — `이름 · 그때 소속 · 다른 때 소속 · 출처 ▾` · 저자 소속 이력 — `기관 · 적힌 해 · 함께 적힌 기관 · 출처 ▾`,
+ * role head·sub로 회사 묶음) | table(기관 사람 표 — columns 다섯: 사람 · 적힌 해 · 오기 전 · 떠난 뒤 · 출처) | card(지도 오간 사람 카드 —
+ * 둘째 줄이 카드 폭 전체: `이름 … 출처 ▾` / `2020–2022 → 2022–2023 · 저자 페이지`). idPrefix = 펼친 칸 id의 앞(한 페이지에 목록이 둘이어도 겹치지 않게).
+ * renderLead = 줄 머리를 링크 대신 다른 것으로(지도 카드의 이름 = 지도에서 그 사람의 선만 — 단추) · renderEnd = 줄 끝(카드의 작은 글 링크
+ * `저자 페이지`) · activeKey = 지금 고른 줄(옅게 밝힌다).
  */
 export function PositionLines(props: {
   rows: readonly PositionLineView[];
-  mode: "line" | "table";
+  mode: "line" | "table" | "card";
   from: string;
   idPrefix: string;
   label: string;
   columns?: readonly string[];
   empty?: ReactNode;
+  renderLead?: (row: PositionLineView) => ReactNode;
+  renderEnd?: (row: PositionLineView) => ReactNode;
+  activeKey?: string | null;
 }) {
   const { rows, mode, from, idPrefix } = props;
   const { open, setOpen, rootRef, onKeyDown } = useOneOpen();
@@ -130,7 +136,7 @@ export function PositionLines(props: {
   const toggle = (key: string) => setOpen(open === key ? null : key);
   if (rows.length === 0) return <>{props.empty ?? null}</>;
 
-  if (mode === "line") {
+  if (mode === "card") {
     return (
       <div ref={rootRef} onKeyDown={onKeyDown} className="pl-list" role="list" aria-label={props.label} style={{ fontSize: FS[0] }}>
         {rows.map((r) => {
@@ -138,6 +144,44 @@ export function PositionLines(props: {
           const isOpen = open === r.key && r.sources != null;
           return (
             <div key={r.key} role="listitem" className="pl-item">
+              <div className="pl-crow" data-active={props.activeKey === r.key ? "true" : undefined}>
+                <span className="pl-clead">{props.renderLead ? props.renderLead(r) : <Segs segs={r.cells[0] ?? []} base="text" from={from} />}</span>
+                {r.sources
+                  ? <SourceButton open={isOpen} controls={panelId(r.key)} label={name} onToggle={() => toggle(r.key)} />
+                  : <span className="pl-src" aria-hidden />}
+                <span className="pl-crest">
+                  <span className="pl-ctext">
+                    {r.cells.slice(1).map((c, i) => (
+                      <span key={i}>{i > 0 && <span className="pl-sep">{" · "}</span>}<Segs segs={c} base="muted" from={from} /></span>
+                    ))}
+                  </span>
+                  {props.renderEnd && <span className="pl-cend">{props.renderEnd(r)}</span>}
+                </span>
+              </div>
+              {isOpen && <SourcePanelBox id={panelId(r.key)} label={`${name} 출처`} panel={r.sources!} from={from} />}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  if (mode === "line") {
+    return (
+      <div ref={rootRef} onKeyDown={onKeyDown} className="pl-list" role="list" aria-label={props.label} style={{ fontSize: FS[0] }}>
+        {rows.map((r) => {
+          const name = plainText(r.cells[0] ?? []);
+          const isOpen = open === r.key && r.sources != null;
+          if (r.role === "head") {
+            // 회사 묶음 머리(저자 소속 이력) — 이름 한 줄 · 출처 없음(아래 줄마다 출처가 있다)
+            return (
+              <div key={r.key} role="listitem" className="pl-item pl-head">
+                <span className="pl-lead"><Segs segs={r.cells[0] ?? []} base="text" from={from} /></span>
+              </div>
+            );
+          }
+          return (
+            <div key={r.key} role="listitem" className={r.role === "sub" ? "pl-item pl-sub" : "pl-item"}>
               <div className="pl-row">
                 <div className="pl-main">
                   <span className="pl-lead"><Segs segs={r.cells[0] ?? []} base="text" from={from} /></span>
@@ -208,6 +252,26 @@ export function PositionLines(props: {
           })}
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * 출처 칸이 딸린 한 줄(저자 머리 `지금 소속: X (2026년 11월 확인)` — §17.3). 줄 끝 `출처 ▾`(출처가 없으면 단추 없이) · 펼치면 줄 바로 아래.
+ * 바깥 누름·Esc로 닫힘은 목록과 같다.
+ */
+export function SourceLine(props: { segs: readonly Seg[]; sources: SourcePanel | null; from: string; id: string; label: string }) {
+  const { open, setOpen, rootRef, onKeyDown } = useOneOpen();
+  const isOpen = open === props.id && props.sources != null;
+  return (
+    <div ref={rootRef} onKeyDown={onKeyDown} className="pl-list" style={{ fontSize: FS[0] }}>
+      <div className="pl-row pl-solo">
+        <div className="pl-main"><span className="pl-lead"><Segs segs={props.segs} base="text" from={props.from} /></span></div>
+        {props.sources && (
+          <SourceButton open={isOpen} controls={props.id} label={props.label} onToggle={() => setOpen(isOpen ? null : props.id)} />
+        )}
+      </div>
+      {isOpen && <SourcePanelBox id={props.id} label={`${props.label} 출처`} panel={props.sources!} from={props.from} />}
     </div>
   );
 }

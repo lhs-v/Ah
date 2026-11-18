@@ -395,9 +395,29 @@ span.pl-src { cursor: default; }
   .pl-trow { grid-template-columns: minmax(0, 1fr) 64px; grid-template-areas: "lead src" "compact src"; padding: 4px 0; }
   .pl-trow > .pl-c1, .pl-trow > .pl-c2, .pl-trow > .pl-c3 { display: none; }
   .pl-trow > .pl-c0 { grid-area: lead; }
-  .pl-trow > .pl-compact { display: block; grid-area: compact; }
+  /* 둘째 줄(화살 사슬)은 두 줄까지 접힌다 — 끝의 확인 달이 말줄임으로 지워지지 않게(2단계 · 덩이 사이에서만 줄을 바꾼다) */
+  .pl-trow > .pl-compact {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; grid-area: compact; white-space: normal; text-overflow: clip;
+  }
   .pl-trow > .pl-c4 { grid-area: src; }
 }
+/* 홀로 선 줄(저자 머리 `지금 소속: …` · 출처 ▾) — 목록 줄의 밑줄이 없다. 줄 간격은 머리 글줄과 같게. */
+.pl-row.pl-solo { border-bottom: 0; justify-content: flex-start; }
+.pl-row.pl-solo > .pl-main { flex: 0 1 auto; }
+/* 저자 소속 이력의 회사 묶음(§17.2 저자 — LinkedIn Experience): 머리 한 줄(회사 이름) + 그 아래 줄은 들여 쓴다(16 = GAP.inner × 2). */
+.pl-head { display: flex; align-items: center; min-height: 44px; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; }
+.pl-sub > .pl-row { padding-left: 16px; }
+/* 지도 오간 사람 카드의 자리 줄(§17.2 지도 카드) — 첫 줄 = 이름 · 출처 단추, 둘째 줄 = 카드 폭 전체(해 → 해 · 줄 끝 작은 글 링크 `저자 페이지`). */
+.pl-crow {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "lead src" "rest rest"; column-gap: 8px; align-items: center;
+  padding: 0 4px 6px; border-bottom: 1px solid var(--border);
+}
+.pl-crow[data-active="true"] { background: var(--surface); border-radius: 6px; }
+.pl-crow > .pl-clead { grid-area: lead; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-crow > .pl-src { grid-area: src; }
+.pl-crow > .pl-crest { grid-area: rest; min-width: 0; display: flex; align-items: baseline; gap: 8px; line-height: 1.5; }
+.pl-ctext { flex: 1 1 auto; min-width: 0; color: var(--muted); }
+.pl-cend { flex: 0 0 auto; white-space: nowrap; }
 /* 세로 고르기 목록(§17.1 규칙 5) — 항목 하나가 한 문장 · 누르는 높이 44 · 고른 것은 왼쪽 막대와 글 색(굵기는 부품이 준다). 범위 고르기 링크도 같다. */
 .pl-choices { display: flex; flex-direction: column; align-items: stretch; margin: 0 0 8px; }
 .pl-choice {

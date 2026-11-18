@@ -216,6 +216,29 @@ export async function undoAuthorsDistinct(db: Db, p: { relationId: string; at: D
   return { ok: r.retracted };
 }
 
+/** 이 저자로 합쳐진 행 하나(서 있는 merged_into — 저자 페이지 `▸ 관리`의 "합친 저자" · 되돌리기는 undoAuthorMerge 그 길). papers = 옮긴 논문 행 수. */
+export type AbsorbedAuthor = { relationId: string; authorId: string; slug: string; name: string; papers: number; byUser: boolean; at: Date };
+
+/** 이 저자로 바로 합쳐진 행들(합친 날 오름 → 관계 id). 사슬의 더 앞 행(A → B → 이 저자의 A)은 B의 일이라 싣지 않는다 — 되돌리기는 쌓은 반대 순서다. */
+export async function loadAbsorbedAuthors(db: Db, canonicalId: string): Promise<AbsorbedAuthor[]> {
+  const rels = await db.select({
+    id: entityRelations.id, subjectId: entityRelations.subjectId, source: entityRelations.source, evidence: entityRelations.evidence,
+    createdAt: entityRelations.createdAt,
+  }).from(entityRelations).where(and(
+    eq(entityRelations.subjectKind, "author"), eq(entityRelations.kind, "merged_into"), eq(entityRelations.objectAuthorId, canonicalId),
+    isNull(entityRelations.supersededBy),
+  )).orderBy(asc(entityRelations.createdAt), asc(entityRelations.id));
+  if (rels.length === 0) return [];
+  const people = new Map((await db.select({ id: authors.id, slug: authors.slug, name: authors.name }).from(authors)
+    .where(inArray(authors.id, rels.map((r) => r.subjectId)))).map((a) => [a.id, a] as const));
+  return rels.flatMap((r) => {
+    const a = people.get(r.subjectId);
+    return a ? [{
+      relationId: r.id, authorId: a.id, slug: a.slug, name: a.name, papers: asMoves(r.evidence)?.papers.length ?? 0, byUser: r.source === "user", at: r.createdAt,
+    }] : [];
+  });
+}
+
 /** 합쳐진 행의 정본 — 사슬 끝(합쳐지지 않은 행). 행이 없으면 null · 순환은 멈춘다(관계 쓰기가 막지만 방어). */
 export async function resolveMergedAuthor(db: Db, authorId: string): Promise<string | null> {
   let id = authorId;

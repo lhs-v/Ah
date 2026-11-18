@@ -9,7 +9,7 @@
  * ingest에 남는다 — papers.benchEvals 컬럼 형상(C의 수출 경계)이고 화면은 type-only import.
  */
 import { cmpStr } from "@/lib/cmp";
-import { fmtYmd } from "@/app/format-time";
+import { fmtDayKo } from "@/app/format-time";
 import { CAPTURE_SURFACE_LABEL, type CaptureSurface } from "@/capture/vocab";
 import type { EntryVia } from "@/db/schema";
 
@@ -34,8 +34,7 @@ export function entryLine(
   latestCapture: { surface: CaptureSurface | null } | null,
   tz?: string,
 ): string {
-  const [y, m, d] = fmtYmd(paper.createdAt, tz).split("-").map(Number);
-  const day = `${y}년 ${m}월 ${d}일`;
+  const day = fmtDayKo(paper.createdAt, tz);
   if (paper.entryVia === "chat_capture") {
     const surface = latestCapture?.surface ?? null;
     return `${day} ${surface ? `${CAPTURE_SURFACE_LABEL[surface]} ` : ""}대화에서 서재에 들임`;

@@ -11,13 +11,19 @@
  *   - 함께 적힘 = 접기 none 열의 coListingsOf를 계열로 접어 본다 — 함께 적힌 새 기관이 그 쪽의 주 소속과 같은 계열이면 뺀다(같은 회사 부서 이름).
  *     옮김이 아니라 무리·사람 수에 들지 않는다(sources §4-1 권고 — 사용자 확인 대기).
  *   - 무리: year = (옮김의 해 · 모르면 null, 출발 계열, 도착 계열) · pair = (출발 계열, 도착 계열). 사람 수 = 서로 다른 저자(movement.ts moversByPair).
+ *   - 카드 자리 줄(기관 스펙 §17.2 지도 카드 · 2단계): 옮김마다 두 자리의 인쇄 근거 해 · 확인 달 · 그때 이름 · 출처 칸(MoveEntry.line). 출처 칸 항목은
+ *     자리 줄 부품과 같은 함수(position-view.ts evidenceItem)가 세운다 — 출발 자리의 마지막 근거 둘 · 도착 자리의 첫 근거 둘 · 확인(출처 페이지의 문장).
  * 결정론: 이동 = 도착 날짜 내림(모름은 맨 뒤) → 저자 slug → 출발 날짜 내림 · 무리 정렬은 types.ts MoveLog 주석 · 이름 비교는 cmpStr.
  */
 import { cmpStr } from "@/lib/cmp";
 import { yearStr } from "@/lib/year";
 import { coListingsOf, moversByPair, type AuthorColumn } from "@/institutions/movement";
-import { runsOfColumn, transitionsOf, type MoveCell, type PositionContext } from "@/institutions/positions";
-import type { CoListingEntry, MoveEnd, MoveEntry, MoveGroup, MoveLog } from "./types";
+import {
+  runsOfColumn, transitionsOf, type MoveCell, type PositionContext, type PositionEvidence, type PositionRun, type PositionTransition,
+} from "@/institutions/positions";
+import { checkedOn, evidenceItem, type SourceItem, type SourcePaper } from "@/institutions/position-view";
+import { CO_LISTED_NOTE, mergedNote } from "@/institutions/position-words";
+import type { CoListingEntry, MoveEnd, MoveEntry, MoveGroup, MoveLine, MoveLog } from "./types";
 
 export type MoveLogInput = {
   /** 접기 none·확인 칸 포함 열(positions.ts loadAuthorColumns) */
@@ -30,7 +36,47 @@ export type MoveLogInput = {
   onSky: ReadonlySet<string>;
   /** 신원 검증을 지난 저자(confirmed·corrected) */
   verified: ReadonlySet<string>;
+  /** 그때 이름의 지금 기관(흡수됐으면 — positions.ts PositionContext.nowOf) — 출처 칸 덧말 "Google Brain은 2023년 4월 Google DeepMind로 합쳐짐". 없으면 덧말 없음 */
+  nowOf?: PositionContext["nowOf"];
+  /** 근거 논문의 제목·arXiv 번호(출처 칸의 판 링크 `arXiv v9 ↗`) — 없으면 칸의 제목만 */
+  papers?: ReadonlyMap<string, SourcePaper>;
 };
+
+/** 카드 출처 칸의 근거 수 — 출발 자리의 마지막 둘 · 도착 자리의 첫 둘(+ 확인). */
+const LINE_EVIDENCE = 2;
+
+const isCheckEv = (e: PositionEvidence): boolean => e.kind === "check";
+const byEvDate = (a: PositionEvidence, b: PositionEvidence): number => cmpStr(a.date ?? "9999", b.date ?? "9999");
+
+/** 자리의 인쇄 근거 해(첫·마지막) · 마지막 확인 · 그때 이름. */
+function runFacts(run: PositionRun): { years: [string, string] | null; check: PositionEvidence | null; printed: PositionEvidence[]; then: string[] } {
+  const printed = run.evidence.filter((e) => !isCheckEv(e) && e.date != null).sort(byEvDate);
+  const ys = printed.map((e) => yearStr(e.date)).filter((y): y is string => y != null);
+  const check = [...run.evidence].reverse().find(isCheckEv) ?? null;
+  return { years: ys.length > 0 ? [ys[0], ys[ys.length - 1]] : null, check, printed, then: [...new Set(run.names.map((n) => n.thenId))] };
+}
+
+/** 옮김 한 줄의 재료(MoveLine) — 출처 칸은 자리 줄 부품과 같은 항목 함수(evidenceItem)로. */
+function lineOf(t: PositionTransition, input: MoveLogInput, nameOf: (id: string) => string): MoveLine {
+  const f = runFacts(t.from);
+  const to = runFacts(t.to);
+  const papers = input.papers ?? new Map<string, SourcePaper>();
+  const fromEv = [...f.printed.slice(-LINE_EVIDENCE), ...(f.check ? [f.check] : [])].sort(byEvDate);
+  const toEv = [...to.printed.slice(0, LINE_EVIDENCE), ...(to.check ? [to.check] : [])].sort(byEvDate);
+  const items: SourceItem[] = [...fromEv, ...toEv].map((e) => evidenceItem(e, null, papers));
+  const notes: string[] = [];
+  if (t.coListed) notes.push(CO_LISTED_NOTE);
+  for (const id of new Set([...f.then, ...to.then])) {
+    const now = input.nowOf?.(id);
+    if (!now || now.id === id) continue;
+    const note = mergedNote(nameOf(id), nameOf(now.id), now.since);
+    if (!notes.includes(note)) notes.push(note);
+  }
+  return {
+    fromYears: f.years, toYears: to.years, fromChecked: f.check ? checkedOn(f.check) : null, toChecked: to.check ? checkedOn(to.check) : null,
+    fromThen: f.then, toThen: to.then, sources: { items, notes },
+  };
+}
 
 /** 날짜 내림(모름은 맨 뒤) — 코드유닛 비교(YYYY-MM-DD라 곧 날짜순). */
 const byDateDesc = (a: string | null, b: string | null): number =>
@@ -68,15 +114,16 @@ function spanOf(moves: readonly MoveEntry[]): [number, number] | null {
 
 export function buildMoveLog(input: MoveLogInput): MoveLog {
   const { topOf, onSky } = input;
-  // 계열 단계 자리만 쓴다 — 그때 이름의 지금 기관(nowOf)은 끝마다 instId로 이미 싣는다.
-  const ctx: PositionContext = { topOf, nowOf: () => null };
+  // 계열 단계 자리만 쓴다 — 그때 이름의 지금 기관(nowOf)은 끝마다 instId로 이미 싣고, 출처 칸 덧말(합쳐진 기관)에만 쓴다.
+  const ctx: PositionContext = { topOf, nowOf: input.nowOf ?? (() => null) };
+  const nameOfInst = (id: string) => input.institutions.get(id)?.name ?? id;
   const moves: MoveEntry[] = [];
   for (const c of input.columns) {
     for (const t of transitionsOf(runsOfColumn(c, "family", ctx))) {
       moves.push({
         authorId: c.authorId, authorSlug: c.authorSlug, authorName: c.authorName, verified: input.verified.has(c.authorId),
         from: endOf(t.from.cells[t.from.cells.length - 1], t.from.cells, onSky), to: endOf(t.to.cells[0], t.to.cells, onSky),
-        coListed: t.coListed, year: t.year, asOfOnly: t.asOfOnly,
+        coListed: t.coListed, year: t.year, asOfOnly: t.asOfOnly, line: lineOf(t, input, nameOfInst),
       });
     }
   }
@@ -143,7 +190,9 @@ export function buildMoveLog(input: MoveLogInput): MoveLog {
     const i = input.institutions.get(id);
     if (i) institutions[id] = { name: i.name, slug: i.slug };
   };
-  for (const m of moves) for (const id of [m.from.familyId, m.from.instId, m.from.thenId, m.to.familyId, m.to.instId, m.to.thenId]) note(id);
+  for (const m of moves) {
+    for (const id of [m.from.familyId, m.from.instId, m.from.thenId, m.to.familyId, m.to.instId, m.to.thenId, ...m.line.fromThen, ...m.line.toThen]) note(id);
+  }
   for (const c of coListings) for (const id of [c.familyId, c.instId, c.thenId, c.withFamilyId, c.withInstId, c.withThenId]) note(id);
   return { moves, coListings, groups: { year, pair }, institutions };
 }

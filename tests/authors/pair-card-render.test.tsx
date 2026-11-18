@@ -19,7 +19,7 @@ const pair: AuthorPairItem = {
   canonical: { authorId: "00000000-0000-4000-8000-000000000001", slug: "amanda-askell", name: "Amanda Askell", pageHref: "/authors/amanda-askell", libraryCount: 4, paperTitles: ["P1", "P2", "P3"], morePapers: 1, years: "2020–2022" },
   absorbed: { authorId: "00000000-0000-4000-8000-000000000002", slug: "a-askell", name: "A. Askell", pageHref: "/authors/a-askell", libraryCount: 1, paperTitles: ["P5"], morePapers: 0, years: "2023" },
   match: "initial", closeCoauthors: 3, closeCoauthorNames: ["Coa One", "Cob Two"], reportCoauthors: 5,
-  sameInstitution: [{ name: "Anthropic", years: [2022, 2023] }], sameOrg: true, conflict: false, common: false,
+  sameInstitution: [{ name: "Anthropic", years: [2022, 2023] }], sameOrg: true, conflict: false, common: false, pieces: 2,
 };
 
 describe("두 저자 카드", () => {

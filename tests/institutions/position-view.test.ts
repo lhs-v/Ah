@@ -15,11 +15,12 @@ import { addAuthorObservations, recordInstitutionRelation, replacePaperObservati
 import { rebuildPaperInstitutions } from "@/institutions/rebuild";
 import { loadPositionsBook, peopleAt } from "@/institutions/positions";
 import {
-  AUTHOR_SUMMARY_MIN, loadInstitutionPositions, loadPaperAuthorBlock, peopleLevel, type PaperReadingFacts, type PositionLineView, type Seg,
+  AUTHOR_SUMMARY_MIN, loadAuthorPositions, loadInstitutionPositions, loadPaperAuthorBlock, peopleLevel, type PaperReadingFacts, type PositionLineView,
+  type Seg,
 } from "@/institutions/position-view";
 import {
-  AMBIGUOUS_NOTE, CO_LISTED_NOTE, PEOPLE_VIEWS, beforePapersNote, beforePapersText, checkSourceText, mergedNote, ownPapersText, peopleColumns,
-  peopleViewText, scopeName, thenNowText,
+  AMBIGUOUS_NOTE, CO_LISTED_NOTE, NOW_AFFILIATION_NONE, PEOPLE_VIEWS, beforePapersNote, beforePapersText, checkSourceText, mergedNote, ownPapersText,
+  peopleColumns, peopleViewText, scopeName, thenNowText,
 } from "@/institutions/position-words";
 import { institutionDetail } from "@/classify/lens-queries";
 
@@ -313,5 +314,95 @@ describe("기관 페이지 재료(§17.4 기관) — 사람 표 한 벌 · 논�
     expect(peopleLevel(fam, "google", "family")).toBe("family");
     expect(peopleLevel(fam, "google", "direct")).toBe("institution");
     expect(peopleLevel(fam, "qwen", "family")).toBe("institution");
+  });
+});
+
+// ── 저자 페이지(§17.4 저자 · 2단계) ────────────────────────────────────────────────────────────────
+
+describe("저자 페이지 재료(loadAuthorPositions — 머리 지금 소속 · 소속 이력 · 서재 논문 행)", () => {
+  const lib = (id: string, title: string, year: string, position: number, authorCount: number, affiliation: string | null, coauthors: { slug: string; name: string }[] = []) =>
+    ({ id, title, year, position, authorCount, affiliation, coauthors });
+
+  it("Kingma — `지금 소속: 확인된 기록 없음`(출처 칸 = 가장 늦은 논문에 적힌 소속) · 이력 둘(그때 이름 · 함께 적힌 기관) · 서재 논문 행 `그때 … · 1저자 · Jimmy Ba와`", async () => {
+    const db = await createTestDb();
+    const s = await stage(db);
+    const view = await loadAuthorPositions(db, {
+      authorId: s.kingma, name: "Diederik P. Kingma", s2Profile: [],
+      library: [
+        lib(s.adam, "Adam: A Method for Stochastic Optimization", "2014", 0, 2, "University of Amsterdam", [{ slug: "jimmy-ba", name: "Jimmy Ba" }]),
+        lib(s.sde, "Score-Based Generative Modeling through Stochastic Differential Equations", "2020", 2, 3, "Google Brain"),
+      ],
+    });
+    // 머리 — 확인이 없다 · 출처 칸은 가장 늦은 서재 논문에 적힌 소속(옛 "논문 첫 쪽:" 칸)
+    expect([segText(view.now.segs), view.now.checked]).toEqual([NOW_AFFILIATION_NONE, false]);
+    expect(view.now.sources!.items.map((it) => [segText(it.parts), it.quote])).toEqual([
+      ["2020년 11월 논문 Score-Based Generative Modeling through Stochastic Differential Equations에 적힌 소속", "Google Brain"],
+    ]);
+    // 소속 이력 — 기관(그때 이름) · 논문에 적힌 해 · 함께 적힌 기관(다른 회사만)
+    expect(view.history.map(lineText)).toEqual([
+      "University of Amsterdam · 2014–2017 · 2017년엔 OpenAI에도 소속",
+      "Google Brain, 지금은 Google DeepMind · 2020",
+    ]);
+    expect(view.history.every((l) => l.role == null)).toBe(true); // 회사마다 이름 하나 — 묶음 머리 없음
+    expect(view.history[0].cells[0][0]).toMatchObject({ text: "University of Amsterdam", href: "/institutions/university-of-amsterdam" });
+    expect(view.history[0].sources!.items.map((it) => it.links.map((l) => l.label))).toEqual([[], ["arXiv v9 ↗"]]);
+    expect(view.history[0].sources!.notes).toEqual([CO_LISTED_NOTE]);
+    expect(view.history[1].sources!.notes).toEqual(["Google Brain은 2023년 4월 Google DeepMind로 합쳐짐"]);
+    // 서재 논문 행 둘째 줄 — 그때 이름(지금은 … 없이 — 소속 이력이 말한다) · 저자 자리 · 함께 쓴 사람 하나 + 수
+    expect(view.papers.map((p) => [p.year, segText(p.second)])).toEqual([
+      ["2014", "그때 University of Amsterdam · 1저자 · Jimmy Ba와"],
+      ["2020", "그때 Google Brain · 3번째 저자"],
+    ]);
+    expect(view.papers[0].second.find((x) => x.text === "Jimmy Ba")?.href).toBe("/authors/jimmy-ba");
+    expect(view.papers[1].second.find((x) => x.text === "Google Brain")?.href).toBe("/institutions/google-deepmind");
+  });
+
+  it("지금 소속 — 마지막 자리에 확인이 있을 때만(`OpenAI (2026년 11월 확인)` — 우리가 확인한 달) · 출처 칸 첫 항목은 그 확인(페이지의 문장 · 페이지에 적힌 날짜)", async () => {
+    const db = await createTestDb();
+    const s = await stage(db);
+    const radford = await loadAuthorPositions(db, { authorId: s.radford, name: "Alec Radford", s2Profile: ["OpenAI"], library: [] });
+    expect([segText(radford.now.segs), radford.now.checked]).toEqual(["지금 소속: OpenAI (2026년 11월 확인)", true]);
+    expect(radford.now.segs[1]).toMatchObject({ text: "OpenAI", href: "/institutions/openai" });
+    const [check, , profile] = radford.now.sources!.items;
+    expect(segText(check.parts)).toBe(checkSourceText("2026-11-17", "example.org"));
+    expect([check.quote, check.tail]).toEqual(["Alec Radford is a researcher at OpenAI.", "페이지에 적힌 날짜 2026년 8월"]);
+    expect([segText(profile.parts), profile.quote]).toEqual(["Semantic Scholar 프로필(날짜 없음)", "OpenAI"]);
+    // 이력의 확인 — 그 기관 줄에 `2026년 11월 확인`
+    expect(radford.history.map(lineText)).toEqual(["OpenAI · 2020–2021\u00a0· 2026년 11월 확인"]); // 해와 확인 달은 한 칸의 두 덩이
+    // 출처 문장 없는 확인(Sutskever → SSI)도 마지막 자리면 지금 소속 — 출처 칸이 "출처 페이지 기록 없음"이라고 말한다
+    const sutskever = await loadAuthorPositions(db, { authorId: s.sutskever, name: "Ilya Sutskever", s2Profile: [], library: [] });
+    expect(segText(sutskever.now.segs)).toBe("지금 소속: Safe Superintelligence Inc. (2026년 9월 확인)");
+    expect(segText(sutskever.now.sources!.items[0].parts)).toBe("2026년 9월 확인 — 출처 페이지 기록 없음");
+  });
+
+  it("확인 뒤에 다른 회사 논문이 나오면 지금 소속으로 말하지 않는다(기관 페이지 `지금 X에 있다고 확인된 사람`과 같은 셈) · 회사 안 그때 이름이 둘이면 회사 머리 + 들여 쓴 줄", async () => {
+    const db = await createTestDb();
+    const s = await stage(db);
+    const research = await seedInstitution(db, "google-research", { name: "Google Research", parentId: s.google });
+    await seedAlias(db, "Google Research", research);
+    const noam = await seedAuthorRow(db, "noam-shazeer", { name: "Noam Shazeer" });
+    const p2017 = await seedPaper(db, { title: "Outrageously Large Neural Networks", date: "2017-01-23" });
+    const p2019 = await seedPaper(db, { title: "Exploring the Limits of Transfer Learning", date: "2019-10-23" });
+    const p2021 = await seedPaper(db, { title: "Switch Transformers", date: "2021-01-11" });
+    await linkAuthor(db, p2017, noam, 0, "Google Brain");
+    await linkAuthor(db, p2019, noam, 1, "Google Research");
+    await linkAuthor(db, p2021, noam, 2, "Google Brain");
+    // 확인(OpenAI) 뒤에 나온 Anthropic 논문 — 마지막 자리가 Anthropic이라 OpenAI 확인은 지금 소속이 아니다
+    await addAuthorObservations(db, [{ authorId: noam, raw: "OpenAI", validFrom: "2025-01-01", source: "author_verify", evidence: { url: "https://noam.example/", quote: "Noam is at OpenAI.", fetchedAt: "2025-01-02T00:00:00.000Z" } }]);
+    await db.update(authors).set({ currentAffiliation: "OpenAI", s2AuthorId: "s2-noam" }).where(eq(authors.id, noam));
+    const p2026 = await seedPaper(db, { title: "A 2026 Anthropic Paper", date: "2026-03-01" });
+    await linkAuthor(db, p2026, noam, 0, "Anthropic");
+    const view = await loadAuthorPositions(db, { authorId: noam, name: "Noam Shazeer", s2Profile: [], library: [] });
+    expect([segText(view.now.segs), view.now.checked]).toEqual([NOW_AFFILIATION_NONE, false]);
+    expect(segText(view.now.sources!.items[0].parts)).toBe(checkSourceText("2025-01-02", "noam.example")); // 지난 확인은 출처 칸에 남는다
+    expect(view.history.map((l) => [l.role ?? "", lineText(l)])).toEqual([
+      ["head", "Google"],
+      ["sub", "Google Brain, 지금은 Google DeepMind · 2017–2021"],
+      ["sub", "Google Research · 2019"],
+      ["", "OpenAI · 2025년 1월 확인"],
+      ["", "Anthropic · 2026"],
+    ]);
+    expect(view.history[0].cells[0][0]).toMatchObject({ href: "/institutions/google" });
+    expect(view.history[0].sources).toBeNull();
   });
 });

@@ -18,7 +18,8 @@
  *
  * 셋째 카드 — 같은 사람일 수 있는 두 저자(2026-11-18 · 저자 스펙 §17.4): 결정론 규칙이 근거는 있으나 스스로 합치지 않은 쌍(카드 표 author_merge_candidates).
  * 대기 술어 PAIR_AWAITING_USER(authors/pair-awaiting) 한 벌을 counts.ts와 같이 쓴다. 근거는 그 행의 evidence(규칙이 본 것 그대로)와 두 저자의
- * 서재 논문(제목 3 + 나머지 수 · 해). 순서: 소속 카드 뒤, 가까운 함께 쓴 사람 많은 순 → 같은 기관 있음 → 이름.
+ * 서재 논문(제목 3 + 나머지 수 · 해). 순서: 소속 카드 뒤, 근거가 센 쌍 먼저(comparePairStrength — 2026-11-18 2단계: 엇갈림 없음 → 규칙 조각 수 →
+ * 이름 꼴 → 흔하지 않은 이름 → 가까운 함께 쓴 사람 → 같은 기관 → 큰 보고서 겹침 → 같은 조직 → 이름). 순서만 바꾼다 — 술어는 수와 카드가 한 벌 그대로.
  */
 import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
@@ -61,7 +62,34 @@ export type AuthorPairItem = {
   sameOrg: boolean;
   conflict: boolean;
   common: boolean;
+  /** 규칙 조각 수(close2 · close1_inst · exact_inst · org — 자동으로 합칠 때 세는 근거 단위 · duplicates.ts) */
+  pieces: number;
 };
+
+/** 이름 꼴의 세기 — 같음 → 가운데 이름만 다름 → 머리글자 → 앞부분(서로 다른 사람이 대부분 — 저자 스펙 §17.4 보정). */
+const MATCH_RANK: Record<NameMatch, number> = { exact: 0, middle: 1, initial: 2, prefix: 3 };
+
+/**
+ * "이 두 저자는 같은 사람인가?" 카드 순서 — 근거가 센 쌍 먼저(2026-11-18 2단계 · 사람이 쉬운 판단부터 내리게):
+ *   ① 엇갈림 없음(같은 무렵 서로 다른 기관 — 다른 사람이라는 근거라 뒤로) ② 규칙 조각 수 많은 순(자동 합치기가 세는 근거 단위)
+ *   ③ 이름 꼴(같음 → 가운데 이름 → 머리글자 → 앞부분) ④ 흔하지 않은 이름 ⑤ 가까운 함께 쓴 사람 많은 순 ⑥ 같은 기관 많은 순
+ *   ⑦ 큰 보고서를 거친 함께 쓴 사람 많은 순 ⑧ 같은 조직 → 이름(남을 저자 · 합쳐질 저자 slug — 코드유닛).
+ * 대기 술어(PAIR_AWAITING_USER)는 그대로다 — 수(counts.ts)와 카드가 같은 술어를 쓰고 순서만 여기서 정한다.
+ */
+export function comparePairStrength(
+  x: Pick<AuthorPairItem, "conflict" | "pieces" | "match" | "common" | "closeCoauthors" | "sameInstitution" | "reportCoauthors" | "sameOrg" | "canonical" | "absorbed">,
+  y: Pick<AuthorPairItem, "conflict" | "pieces" | "match" | "common" | "closeCoauthors" | "sameInstitution" | "reportCoauthors" | "sameOrg" | "canonical" | "absorbed">,
+): number {
+  return Number(x.conflict) - Number(y.conflict)
+    || y.pieces - x.pieces
+    || MATCH_RANK[x.match] - MATCH_RANK[y.match]
+    || Number(x.common) - Number(y.common)
+    || y.closeCoauthors - x.closeCoauthors
+    || y.sameInstitution.length - x.sameInstitution.length
+    || y.reportCoauthors - x.reportCoauthors
+    || Number(y.sameOrg) - Number(x.sameOrg)
+    || cmpStr(x.canonical.name, y.canonical.name) || cmpStr(x.absorbed.slug, y.absorbed.slug);
+}
 
 export type AuthorAffiliationItem = {
   kind: "affiliation";
@@ -144,10 +172,10 @@ async function loadPairCards(db: Db): Promise<AuthorPairItem[]> {
       kind: "pair", canonical, absorbed, match: e.match ?? "exact",
       closeCoauthors: e.closeCoauthors ?? 0, closeCoauthorNames: e.closeCoauthorNames ?? [], reportCoauthors: e.reportCoauthors ?? 0,
       sameInstitution: e.sameInstitution ?? [], sameOrg: e.sameOrg ?? false, conflict: e.conflict ?? false, common: e.common?.common ?? false,
+      pieces: e.pieces?.length ?? 0,
     });
   }
-  return items.sort((x, y) => y.closeCoauthors - x.closeCoauthors || y.sameInstitution.length - x.sameInstitution.length
-    || cmpStr(x.canonical.name, y.canonical.name) || cmpStr(x.absorbed.slug, y.absorbed.slug));
+  return items.sort(comparePairStrength);
 }
 
 /** "2026년 11월"(서버 로컬 — 사용자 PC). 못 읽으면 null. */

@@ -1,36 +1,50 @@
 /**
- * `오간 사람` 렌즈 정적 렌더(엔티티 지도 스펙 §9.6 · sources §3-3 A) — 렌즈 이름 셋 · 무리 줄·사람 줄의 말(절대 날짜 + 무엇의 날짜 + 누구,
- * 두 근거 "사이") · 함께 적힘(옮김으로 세지 않음) · 맨 상대 시간 말 없음 · 방향에 금·청록을 쓰지 않음 · 시안 막대 · /institutions 이름이 글로 보임.
+ * `오간 사람` 렌즈 정적 렌더(엔티티 지도 스펙 §9.6 · 기관 스펙 §17.4 지도 오간 사람 · 2단계) — 보기 전환 `옮긴 해별로 | 어디서 어디로`(실제 화면 ·
+ * 시안 막대 없음) · 두 보기가 같은 묶음 행 · 해별 끝 칸 `옮긴 해를 모름 — 지금 소속 확인만 있음` · 고른 카드(제목에 두 기관 링크 한 번 · 사람마다 자리 줄 ·
+ * 줄 끝 작은 글 링크 `저자 페이지` · 사람마다 되풀이하던 `→ OpenAI → Anthropic` 링크 없음) · §17.1 규칙 3 금지어 없음 · 방향에 금·청록 없음 ·
+ * /institutions 오간 사람 절(같은 행 · 이름이 링크 · 지도 링크 하나).
  */
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MovesCard, MovesList, PeopleCard, PeopleList } from "@/app/graph/people-view";
-import { MovesProtoBar } from "@/app/graph/moves-proto-bar";
-import { MOVES_VIEW_DEFAULT, pickOf } from "@/app/graph/moves-lens";
-import { MovementGraph } from "@/app/institutions/movement-graph";
-import { buildMovementGraph, layoutMovementGraph } from "@/app/institutions/movement-layout";
-import type { EntityMap, EntityNode, MoveEnd, MoveEntry, MoveLog } from "@/entity-map/types";
+import { MovesCard, MovesList, PeopleCard, PeopleList, moveLines } from "@/app/graph/people-view";
+import { MOVES_VIEW_DEFAULT, groupRowSegs, pickOf } from "@/app/graph/moves-lens";
+import { InstitutionMoves } from "@/app/institutions/institution-moves";
+import type { EntityMap, EntityNode, MoveEnd, MoveEntry, MoveLine, MoveLog } from "@/entity-map/types";
+import {
+  AUTHOR_PAGE, IDENTITY_UNCHECKED, MAP_MOVES_TEXT, MOVES_BY_PAIR, MOVES_BY_YEAR, MOVE_YEAR_HELP, UNKNOWN_YEAR_SECTION, moveCardHelp,
+} from "@/institutions/position-words";
 
 const noop = () => {};
-/** 맨 상대 시간 말(사용자 11-16) — 나중에·이전·날짜 없는 지금. */
-const RELATIVE = /나중에|이전|지금/;
+/** §17.1 규칙 3 — 화면에 쓰지 않는 내부 분류어(출처 칸 원문 · 판 링크 이름 밖). */
+const FORBIDDEN = /이름으로|있었던|근거|첫 쪽|바이라인|계열|직접|확인 기준|유입|유출|무리|쌍|궤적|v1|v9|LLM|S2|정리됨|러너|잡 /;
+/** 규칙 2 — 상대 시간어. */
+const RELATIVE = /나중에|그 뒤|이후|최근|이전/;
 /** 방향 낱말·화살 칸에 금·청록 색이 붙었나 — CardRow dir 칸(`color:…">→`). */
 const DIRECTION_COLOR = /color:var\(--accent-(gold|teal)\)">[→←]/;
+/** 태그를 걷은 글(규칙 검사는 보이는 글만 — title·href 속성 밖). */
+const visible = (html: string) => html.replace(/<[^>]+>/g, " ");
 
 const end = (familyId: string, instId: string, date: string | null, stars: string[], over: Partial<MoveEnd> = {}): MoveEnd =>
   ({ familyId, instId, thenId: instId, date, basis: "first_page", version: null, paperId: stars[0] ?? null, title: `${instId} paper`, stars, ...over });
+const line = (over: Partial<MoveLine> = {}): MoveLine => ({
+  fromYears: null, toYears: null, fromChecked: null, toChecked: null, fromThen: [], toThen: [],
+  sources: { items: [{ parts: [{ text: "2020년 5월 논문 " }, { text: "GPT-3", href: "/papers/gpt3" }, { text: "에 적힌 소속" }], quote: "OpenAI", links: [] }], notes: [] },
+  ...over,
+});
 const move = (slug: string, name: string, from: MoveEnd, to: MoveEnd, over: Partial<MoveEntry> = {}): MoveEntry =>
-  ({ authorId: `id-${slug}`, authorSlug: slug, authorName: name, verified: true, from, to, coListed: false, year: to.date?.slice(0, 4) ?? null, asOfOnly: false, ...over });
+  ({ authorId: `id-${slug}`, authorSlug: slug, authorName: name, verified: true, from, to, coListed: false, year: to.date?.slice(0, 4) ?? null, asOfOnly: false, line: line(), ...over });
 
 function log(): MoveLog {
   const moves: MoveEntry[] = [
-    move("ann", "Ann Lee", end("openai", "openai", "2020-05-28", ["gpt3"]), end("anthropic", "anthropic", "2021-12-01", ["hh"])),
-    // Bob — 도착 쪽을 현 소속 확인으로만 안다(positions.ts): 옮김의 해가 없다(해 모름 칸)
+    move("ann", "Ann Lee", end("openai", "openai", "2020-05-28", ["gpt3"]), end("anthropic", "anthropic", "2021-12-01", ["hh"]),
+      { line: line({ fromYears: ["2020", "2021"], toYears: ["2021", "2023"], fromThen: ["openai"], toThen: ["anthropic"] }) }),
+    // Bob — 도착 쪽을 현 소속 확인으로만 안다(positions.ts): 옮긴 해가 없다(해 모름 칸) · 신원 검증 전
     move("bob", "Bob Park", end("openai", "openai", "2020-05-28", ["gpt3"]), end("anthropic", "anthropic", "2026-11-02", [], { basis: "confirmed", paperId: null, title: "" }),
-      { verified: false, year: null, asOfOnly: true }),
+      { verified: false, year: null, asOfOnly: true, line: line({ fromYears: ["2020", "2020"], toChecked: "2026-11-02", fromThen: ["openai"], toThen: ["anthropic"] }) }),
     move("kingma", "Diederik P. Kingma",
       end("uva", "uva", "2017-01-30", ["adam"], { basis: "later_page", version: "v9", paperId: "adam", title: "Adam: A Method for Stochastic Optimization" }),
-      end("google", "gdm", "2020-11-26", ["sde"], { thenId: "brain", title: "Score-Based Generative Modeling" })),
+      end("google", "gdm", "2020-11-26", ["sde"], { thenId: "brain", title: "Score-Based Generative Modeling" }),
+      { line: line({ fromYears: ["2014", "2017"], toYears: ["2020", "2020"], fromThen: ["uva"], toThen: ["brain"], sources: { items: [], notes: ["Google Brain은 2023년 4월 Google DeepMind로 합쳐짐"] } }) }),
   ];
   return {
     moves,
@@ -60,91 +74,115 @@ const list = (over: Partial<typeof MOVES_VIEW_DEFAULT> = {}, variant: "side" | "
   <MovesList log={log()} view={{ ...MOVES_VIEW_DEFAULT, ...over }} onView={noop} onLens={noop} onPickPaper={noop} loading={false} variant={variant} onClose={noop} />,
 );
 
-describe("MovesList — 무리 목록(해마다 | 쌍마다)", () => {
-  it("렌즈 셋(기관 | 저자 | 오간 사람) · 머리 · 해마다 절 · 무리 줄 `OpenAI에서 Anthropic으로 · n명 · 사이 해` · 함께 적힘 절", () => {
+describe("MovesList — 보기 전환 `옮긴 해별로 | 어디서 어디로` · 같은 묶음 행", () => {
+  it("옮긴 해별로(기본) — 칸 = `YYYY년에 옮긴 사람 N명` · 끝 칸 = 옮긴 해를 모름 — 지금 소속 확인만 있음 · 행이 해를 되풀이하지 않는다 · 도움말 한 번", () => {
     const html = list();
-    for (const s of [">기관<", ">저자<", ">오간 사람<", "누가 어디서 어디로", "첫 쪽 주 소속이 바뀐 때", "해 = 도착 쪽 첫 인쇄 근거의 해(확인으로만 아는 옮김은 해 모름)"]) {
+    for (const s of [">기관<", ">저자<", ">오간 사람<", "누가 어디서 어디로", MOVE_YEAR_HELP, "2021년에 옮긴 사람 1명", "2020년에 옮긴 사람 1명", `${UNKNOWN_YEAR_SECTION} · 1명`]) {
       expect(html).toContain(s);
     }
-    expect(html).toMatch(/aria-pressed="true"[^>]*>오간 사람</);
-    for (const s of ["2021년", "2020년", "해 모름 · 확인으로만", "OpenAI에서 Anthropic으로", "University of Amsterdam에서 Google로", "1명", "2020~2021년 사이", "2017~2020년 사이"]) {
-      expect(html).toContain(s);
-    }
-    expect(html).not.toContain("2026년"); // 확인한 날(2026-11)은 옮긴 해가 아니다 — 해 모름 칸(감사 §4-8)
-    expect(html.indexOf("2020년")).toBeLessThan(html.indexOf("해 모름 · 확인으로만")); // 해 모름은 끝
-    expect(html).toContain("OpenAI에서 Anthropic으로 · 1명 · 2020~2021년 사이"); // 무리 한 줄(행 제목 풀이)
-    expect(html).toContain("함께 적힘 · 옮김으로 세지 않음");
-    expect(html).toContain("University of Amsterdam · OpenAI — Adam: A Method for Stochastic Optimization");
-    expect(html).toContain("2017년 1월 v9 첫 쪽");
-    expect(html).not.toMatch(RELATIVE);
-    expect(html).not.toContain("accent-gold"); // 금은 쓰지 않는다(인용 방향 몫)
-    expect(html).not.toContain("근거 37"); // 근거 번호는 시안 막대가 켤 때만
+    expect(html).toMatch(new RegExp(`role="radio" aria-checked="true"[^>]*>${MOVES_BY_YEAR}<`));
+    expect(html).toMatch(new RegExp(`role="radio" aria-checked="false"[^>]*>${MOVES_BY_PAIR}<`));
+    expect(html).not.toContain("2026년"); // 확인한 날(2026-11)은 옮긴 해가 아니다
+    expect(html.indexOf("2020년에 옮긴 사람")).toBeLessThan(html.indexOf(UNKNOWN_YEAR_SECTION)); // 해 모름은 끝
+    const text = visible(html);
+    expect(text).toMatch(/OpenAI\s*→\s*Anthropic\s*·\s*1명/);
+    expect(text).not.toMatch(/OpenAI\s*→\s*Anthropic\s*·\s*1명\s*·\s*2021/); // 칸 이름이 해를 말한다
+    expect(text).not.toMatch(FORBIDDEN);
+    expect(text).not.toMatch(RELATIVE);
+    expect(html).not.toContain("accent-gold");
+    expect(html).not.toContain("근거 37"); // 옛 시안 근거 번호
   });
 
-  it("쌍마다 — 모든 해 한 절 · 사람 수 2명 · 근거를 켜면 참고 번호", () => {
-    const html = list({ by: "pair", refs: true });
-    expect(html).toContain("쌍마다 · 모든 해");
-    expect(html).toContain("2명");
-    expect(html).toContain("2020~2021년 사이"); // 사이 해는 인쇄 근거의 해만(Bob의 2026년 확인은 넣지 않는다)
-    expect(html).toContain("근거 24·25");
-    expect(html).toContain("근거 §4-6·9");
+  it("어디서 어디로 — 같은 행에 옮긴 해 범위 · `옮긴 해를 모름 N명` · 두 보기의 행 조각은 한 함수(groupRowSegs)", () => {
+    const html = list({ by: "pair" });
+    const text = visible(html);
+    expect(text).toMatch(/OpenAI\s*→\s*Anthropic\s*·\s*2명\s*·\s*2021년/);
+    expect(text).toMatch(/Ann Lee\s*·\s*Bob Park\s*·\s*옮긴 해를 모름 1명/);
+    expect(text).toContain("오간 사람 3명");
+    expect(html).toMatch(new RegExp(`role="radio" aria-checked="true"[^>]*>${MOVES_BY_PAIR}<`));
+    expect(text).not.toMatch(FORBIDDEN);
+    // 두 보기의 행이 같은 조각 함수 — 해 보기 행 = 같은 함수에서 해·해 모름만 끈 것
+    const l = log();
+    const a = groupRowSegs(l, l.groups.pair[0], { showYears: true, showUnknown: true, links: false });
+    expect(a.first[0].text).toBe("OpenAI");
   });
 
-  it("기관 거르기(ent) — 그 계열 무리만 · 전체 보기 · 폴드(시트)는 누르는 높이 44", () => {
+  it("기관 거르기(ent) — `Google을 오간 사람만 · 모두 보기` · 폴드(시트)는 누르는 높이 44 · 두 기관이 함께 적힌 사람 절(논문 꼴 자리 줄과 같은 말)", () => {
     const html = list({ ent: "google-deepmind" }, "sheet");
-    expect(html).toContain("Google 쪽 무리만");
-    expect(html).toContain("전체 보기");
-    expect(html).not.toContain("OpenAI에서 Anthropic으로");
-    expect(html).toContain("University of Amsterdam에서 Google로");
+    const text = visible(html);
+    expect(text).toContain("Google을 오간 사람만");
+    expect(text).toContain("모두 보기");
+    expect(text).not.toMatch(/OpenAI\s*→\s*Anthropic/);
+    expect(text).toMatch(/University of Amsterdam\s*→\s*Google/);
     expect(html).toContain("min-height:44px");
+    const all = visible(list());
+    expect(all).toContain("두 기관이 함께 적힌 사람 — 옮긴 것으로 세지 않음");
+    expect(all).toMatch(/Diederik P\. Kingma\s*·\s*University of Amsterdam\s*·\s*2017년엔\s*OpenAI\s*에도 소속/);
   });
 });
 
-describe("MovesCard — 고른 무리의 사람", () => {
-  it("사람 줄 = 누구 · 어디서 어디로(접기 전 기관) · 두 근거 사이 · 근거 줄(무엇의 날짜) · 링크 · 도착 쪽 서재 논문 없음 · 확인 전", () => {
+describe("MovesCard — 고른 묶음: 제목에 두 기관 링크 한 번 · 사람마다 자리 줄", () => {
+  it("제목 `OpenAI → Anthropic`(기관 링크 한 번씩) · 사람 줄 `Ann Lee · 2020–2021 → 2021–2023 · 출처 ▾ · 저자 페이지` · 확인으로만 아는 사람은 확인 달 · 옛 되풀이 링크 없음", () => {
     const l = log();
     const pick = pickOf(l, { ...MOVES_VIEW_DEFAULT, by: "pair", grp: "openai~anthropic" });
     const html = renderToStaticMarkup(<MovesCard log={l} pick={pick} view={{ ...MOVES_VIEW_DEFAULT, by: "pair" }} onView={noop} variant="side" onClose={noop} />);
-    expect(html).toContain("OpenAI에서 Anthropic으로");
-    expect(html).toContain("← 목록");
-    expect(html).toContain("Ann Lee");
-    expect(html).toContain("2020년 5월과 2021년 12월 사이");
-    expect(html).toContain("출발 근거 · 2020년 5월 첫 쪽 · openai paper");
-    expect(html).toContain("도착 근거 · 2026년 11월 확인"); // 확인 = 현 소속 확인한 날
-    expect(html).toContain("도착 쪽 서재 논문 없음");
-    expect(html).toContain("확인 전"); // 신원 검증 전(Bob)
-    expect(html).toContain('href="/authors/ann');
-    expect(html).toContain('href="/institutions/anthropic');
-    expect(html).toContain("가운데 화살이 도착 쪽");
-    expect(html).not.toMatch(RELATIVE);
+    const text = visible(html);
+    // 두 기관 링크는 제목에 한 번씩 — 사람 줄마다 되풀이하던 `OpenAI →`·`Anthropic →` 링크는 없다
+    expect((html.match(/href="\/institutions\/openai\?/g) ?? []).length).toBe(1);
+    expect((html.match(/href="\/institutions\/anthropic\?/g) ?? []).length).toBe(1);
+    expect(html).not.toContain("저자 페이지 →");
+    expect(text).not.toMatch(/OpenAI에서 Anthropic으로/);
+    expect(text).toContain("← 목록");
+    expect(text).toMatch(/2명\s*·\s*2021년\s*·\s*옮긴 해를 모름 1명/);
+    expect(text).toContain(moveCardHelp("OpenAI", "Anthropic"));
+    expect(text).toMatch(/Ann Lee[\s\S]*2020–2021\s*→\s*2021–2023/);
+    expect(text).toMatch(/Bob Park\s*확인 전[\s\S]*2020\s*→\s*2026년 11월 확인/);
+    expect((html.match(/>출처 ▾</g) ?? []).length).toBe(2);
+    expect((html.match(new RegExp(`>${AUTHOR_PAGE}<`, "g")) ?? []).length).toBe(2);
+    expect(html).toMatch(/href="\/authors\/ann\?from=[^"]*"[^>]*>저자 페이지</);
+    expect(html).toMatch(/aria-pressed="false"[^>]*>Ann Lee</); // 이름 = 지도에서 그 사람의 선만(단추)
+    expect(text).not.toMatch(FORBIDDEN);
+    expect(text).not.toMatch(RELATIVE);
     expect(html).not.toContain("accent-gold");
     expect(html).not.toMatch(DIRECTION_COLOR);
   });
 
-  it("Kingma — Amsterdam에서 Google Brain으로(그때 이름) · 2017년 1월(v9 첫 쪽)과 2020년 11월 사이 · 함께 적힘 OpenAI(옮김 아님)", () => {
+  it("Kingma — 사람 줄의 해 앞 이름은 그때 이름이 제목 이름과 다를 때만(`2014–2017 → Google Brain 2020`) · 시트는 누르는 높이 44 · 고른 사람은 밝힌 줄", () => {
     const l = log();
-    const pick = pickOf(l, { ...MOVES_VIEW_DEFAULT, grp: "2020:university-of-amsterdam~google" });
-    const html = renderToStaticMarkup(<MovesCard log={l} pick={pick} view={MOVES_VIEW_DEFAULT} onView={noop} variant="sheet" onClose={noop} />);
-    expect(html).toContain("University of Amsterdam에서 Google로"); // 무리(계열)
-    expect(html).toContain("University of Amsterdam에서 Google Brain으로"); // 사람(그때 이름 — 2020년 첫 쪽의 Google Brain, 지금 기관 이름이 아니다)
-    expect(html).not.toContain("University of Amsterdam에서 Google DeepMind로");
-    expect(html).toContain("2017년 1월과 2020년 11월 사이");
-    expect(html).toContain("출발 근거 · 2017년 1월 v9 첫 쪽 · Adam: A Method for Stochastic Optimization");
-    expect(html).toContain("함께 적힘 · OpenAI — Adam: A Method for Stochastic Optimization 2017년 1월 v9 첫 쪽");
+    const pick = pickOf(l, { ...MOVES_VIEW_DEFAULT, grp: "2020:university-of-amsterdam~google", who: "kingma" });
+    const html = renderToStaticMarkup(<MovesCard log={l} pick={pick} view={{ ...MOVES_VIEW_DEFAULT, who: "kingma" }} onView={noop} variant="sheet" onClose={noop} />);
+    const text = visible(html);
+    expect(text).toMatch(/2014–2017\s*→\s*Google Brain\s*2020/);
+    expect(text).not.toMatch(/→\s*Google DeepMind/); // 2020년에 없던 이름을 붙이지 않는다
+    expect(text).not.toContain(IDENTITY_UNCHECKED); // 검증 지남
+    expect(text).toContain("지도에 Diederik P. Kingma의 선만");
+    expect(text).toContain("모든 사람 보기");
+    expect(html).toContain('data-active="true"');
+    expect(html).toMatch(/aria-pressed="true"[^>]*>Diederik P\. Kingma</);
     expect(html).toContain("min-height:44px");
+    const rows = moveLines(l, pick.people, "University of Amsterdam", "Google");
+    expect(rows.map((r) => r.key)).toEqual(["id-kingma"]);
+    expect(rows[0].sources?.notes).toEqual(["Google Brain은 2023년 4월 Google DeepMind로 합쳐짐"]);
   });
 });
 
-describe("시안 막대 · 사람 카드의 오간 사람 줄", () => {
-  it("MovesProtoBar — 시안 · 해마다|쌍마다(aria-pressed) · 근거 · 누르는 높이 44", () => {
-    const html = renderToStaticMarkup(<MovesProtoBar view={{ ...MOVES_VIEW_DEFAULT, by: "pair" }} onView={noop} style={{ top: 8, left: 8 }} />);
-    expect(html).toContain('aria-label="오간 사람 시안"');
-    expect(html).toMatch(/aria-pressed="false"[^>]*>해마다</);
-    expect(html).toMatch(/aria-pressed="true"[^>]*>쌍마다</);
-    expect(html).toContain(">근거<");
-    expect(html).toContain("min-height:44px");
+describe("/institutions 오간 사람 절 — 같은 묶음 행 · 이름이 링크 · 지도 링크 하나", () => {
+  it("앞 8줄 뒤로 `어디서 어디로 N가지 모두 보기` · 이름(기관·저자)은 페이지 링크 · 끝에 `지도에서 오간 사람 보기 →` 하나", () => {
+    const l = log();
+    const rows = Array.from({ length: 9 }, (_, i) => ({ key: `k${i}`, segs: groupRowSegs(l, l.groups.pair[0], { showYears: true, showUnknown: true, links: true }) }));
+    const html = renderToStaticMarkup(
+      <InstitutionMoves title="기관 사이를 오간 사람" help="h" rows={rows} mapHref="/graph?mode=entity&lens=moves&moves=pair" mapText={MAP_MOVES_TEXT} from="/institutions" />,
+    );
+    expect(html).toContain("어디서 어디로 9가지 모두 보기");
+    expect((html.match(/href="\/institutions\/openai\?from=%2Finstitutions"/g) ?? []).length).toBe(8);
+    expect(html).toContain(`href="/authors/ann?from=${encodeURIComponent("/institutions")}"`);
+    expect((html.match(/지도에서 오간 사람 보기 →/g) ?? []).length).toBe(1);
+    expect(html).not.toContain("지도에서 보기 →"); // 옛 줄마다 단추꼴 링크
+    expect(visible(html)).not.toMatch(FORBIDDEN);
   });
+});
 
+describe("사람 카드의 오간 사람 줄", () => {
   it("PeopleCard(기관) — 오간 사람이 있는 기관 줄은 색 없이 화살과 낱말 · 오간 사람 렌즈로 가는 단추 · PeopleList 렌즈 셋", () => {
     const node = (id: string, name: string): EntityNode => ({
       id, kind: "institution", slug: id, name, papers: 2, fractional: 2, paperIds: ["p1"], years: [2021], medianYear: 2021, span: [2021, 2021],
@@ -167,25 +205,5 @@ describe("시안 막대 · 사람 카드의 오간 사람 줄", () => {
     expect(section).toContain("오간 사람에서 OpenAI 보기 →");
     const listHtml = renderToStaticMarkup(<PeopleList map={map} lens="institution" onLens={noop} onSelect={noop} nowYear={2026} loading={false} variant="side" onClose={noop} />);
     expect(listHtml).toContain(">오간 사람<");
-  });
-});
-
-describe("/institutions 그림 — 옮긴 사람 이름이 글로 보인다(호버 전용 아님 — sources §4-3)", () => {
-  it("그림 아래 목록 = `A에서 B로 · n명` + 이름 · 줄마다 지도 `오간 사람` 렌즈(그 쌍 · 출발 기관으로 거름) · 머리의 지도에서 보기", () => {
-    const nodes = [
-      { id: "d", slug: "google-deepmind", name: "Google DeepMind", papers: 4 },
-      { id: "m", slug: "meta", name: "Meta", papers: 2 },
-    ];
-    const raw = layoutMovementGraph(buildMovementGraph(nodes, [
-      { fromId: "d", toId: "m", authorId: "a", authorName: "Alice A" }, { fromId: "d", toId: "m", authorId: "b", authorName: "Bob B" },
-    ]));
-    const html = renderToStaticMarkup(<MovementGraph raw={raw} collapsed={raw} familySlug={{ d: "google", m: "meta" }} />);
-    expect(html).toContain("기관 사이를 오간 사람");
-    expect(html).toContain("Google DeepMind에서 Meta로 · 2명");
-    expect(html).toContain(">Alice A · Bob B</span>"); // <title> 밖의 글
-    expect(html).toContain('href="/graph?mode=entity&amp;lens=moves&amp;moves=pair&amp;ent=google-deepmind&amp;grp=google%7Emeta"');
-    expect(html).toContain('href="/graph?mode=entity&amp;lens=moves"');
-    expect(html).toContain("min-height:44px");
-    expect(html).not.toMatch(RELATIVE);
   });
 });

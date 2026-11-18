@@ -50,11 +50,14 @@ export function CardShell({ stripHue, onClose, children, variant = "side" }: { s
 }
 
 /** 제목(FS[1]·600, 2줄 클램프) + 메타 줄(칩·중립 텍스트). */
-export function CardHead({ kindLabel, title, meta }: { kindLabel?: string; title: string; meta?: React.ReactNode }) {
+/** titleHref = 그 실체의 페이지 — 제목 이름 자체가 링크다(기관 스펙 §17.5: 이름이 1차 링크, 버튼꼴 "… 페이지 →"는 없앤다). */
+export function CardHead({ kindLabel, title, titleHref, meta }: { kindLabel?: string; title: string; titleHref?: string; meta?: React.ReactNode }) {
   return (
     <div>
       {kindLabel && <div style={{ fontSize: FS_BADGE, letterSpacing: ".05em", textTransform: "uppercase", color: CARD.muted, marginBottom: 2 }}>{kindLabel}</div>}
-      <h3 style={{ margin: 0, fontSize: FS[1], fontWeight: 600, ...clamp2 }} title={title}>{title}</h3>
+      <h3 style={{ margin: 0, fontSize: FS[1], fontWeight: 600, ...clamp2 }} title={title}>
+        {titleHref ? <a href={titleHref} style={{ color: "inherit", textDecoration: "underline", textDecorationColor: CARD.border, textUnderlineOffset: 3 }}>{title}</a> : title}
+      </h3>
       {meta != null && <div style={{ fontSize: FS_BADGE, color: CARD.muted, marginTop: 5, lineHeight: 1.5 }}>{meta}</div>}
     </div>
   );

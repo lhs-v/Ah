@@ -1,8 +1,11 @@
 /**
- * 엔티티 지도 응답 계약(스펙 §2 types) — **순수 타입, import 0개**.
+ * 엔티티 지도 응답 계약(스펙 §2 types) — **순수 타입**(값 import 0개 — 타입 import는 지워지므로 클라 번들이 안전하다: 오간 사람 카드의 출처 칸 형상은
+ * 자리 줄 부품의 것 하나 — institutions/position-view.ts SourcePanel).
  * 서버(build·load·API)와 클라(entity-map-client·ui·legend·card)가 같은 형상을 본다. 앵커 비율·연도·편수는
  * 전체 기간 값이고, 연도 슬라이더 재계산은 클라가 paperIds·evidence·papers 사전으로 한다(서버 재요청 없음).
  */
+
+import type { SourcePanel } from "@/institutions/position-view";
 
 export type Lens = "institution" | "author";
 export type LayoutKind = "time" | "force";
@@ -88,6 +91,23 @@ export type MoveEntry = {
   year: string | null;
   /** 확인으로만 — 도착 쪽을 현 소속 확인으로만 안다(시작 날짜가 없다) */
   asOfOnly: boolean;
+  /** 카드 자리 줄의 재료(기관 스펙 §17.2 지도 카드 — `이름 · A 소속으로 적힌 해 → B 소속으로 적힌 해(또는 B 확인 달) · 출처 ▾`) */
+  line: MoveLine;
+};
+
+/** 옮김 한 줄의 재료 — 두 자리(계열 단계)의 인쇄 근거 해 · 확인 달 · 그때 이름 · 출처 칸(서버가 자리 한 벌에서 세운다 — 화면은 그리기만). */
+export type MoveLine = {
+  /** 출발 자리·도착 자리의 인쇄 근거(논문·개정판·각주) 해 — 첫 해·마지막 해(같으면 같은 해) · 인쇄 근거가 없으면 null */
+  fromYears: [string, string] | null;
+  toYears: [string, string] | null;
+  /** 그 자리의 확인 달(우리가 확인한 날 YYYY-MM-DD — positions.ts checkedOn) · 확인이 없으면 null */
+  fromChecked: string | null;
+  toChecked: string | null;
+  /** 두 자리의 그때 이름(칸 순서 · 서로 다른 것만 — institutions 사전의 키) */
+  fromThen: string[];
+  toThen: string[];
+  /** 출처 칸(§17.3) — 출발 자리의 마지막 근거 · 도착 자리의 첫 근거 · 도착 확인 · 덧말(함께 적힘 · 합쳐진 기관) */
+  sources: SourcePanel;
 };
 
 /** 함께 적힘 — 뒤 판 첫 쪽이 그 저자에게 주 소속과 함께 적은 새 기관. 옮김으로 세지 않는다(무리·사람 수 밖). */

@@ -16,7 +16,7 @@ import { BenchmarkListBody } from "@/app/benchmarks/benchmark-list-body";
 import { ProfileAuthorTable } from "@/app/authors/profile-author-table";
 import { TopAuthorsSection } from "@/app/authors/top-authors-section";
 import type { TopAuthorRow } from "@/graph/top-authors";
-import { InstitutionListBody } from "@/app/institutions/institution-list-body";
+import { InstitutionListBody, InstitutionListManage } from "@/app/institutions/institution-list-body";
 import { VenueListBody } from "@/app/venues/venue-list-body";
 import type { AuthorListItem, BenchmarkListItem, InstitutionListItem } from "@/classify/lens-queries";
 import type { VenueLensRow } from "@/insights/venue-lens";
@@ -281,13 +281,27 @@ const inst = (slug: string, paperCount: number, anchorShare: number[], dominantK
 const insts = [inst("mit", 7, [1, 0], "a0"), inst("cmu", 5, [0.4, 0.6], "a1"), inst("seed", 0, [], R)];
 
 describe("InstitutionListBody", () => {
-  it("편수 0 기관은 레일 밖 접힘 줄 · 잔여 칩 0 · after(이동 그래프 등)는 목록 아래", () => {
-    const html = wrap(<InstitutionListBody list={insts} anchors={anchors} view={V()} after={<p>MOVE-GRAPH</p>} />);
+  it("서재 논문이 없는 기관은 목록 밖(관리 안 접힘 — 2단계) · 잔여 칩 0 · after(오간 사람 절 · 관리)는 목록 아래 · 행의 사람 수 = 내려준 셈", () => {
+    const html = wrap(<InstitutionListBody list={insts} anchors={anchors} view={V()} people={{ mit: 12, cmu: 3 }} after={<p>MOVES-SECTION</p>} />);
     expect(chipCount(html, "/institutions", R, RESIDUAL_ANCHOR.name)).toBe(0);
     expect(chipCount(html, "/institutions", "a0", "Alpha")).toBe(1);
-    expect(html).toContain("서재 편수 0인 기관 1곳");
-    expect(html.indexOf(">CMU<")).toBeLessThan(html.indexOf("MOVE-GRAPH"));
+    expect(html).not.toContain(">SEED<");
+    expect(html).not.toMatch(/서재 편수 0|편수 0/);
+    expect(html.indexOf(">CMU<")).toBeLessThan(html.indexOf("MOVES-SECTION"));
     expect(html).toContain('aria-label="Alpha 40% · Beta 60%"');
+    expect(bodyOf(html)).toContain(">12명<");
+    expect(html).toContain("▼ 서재 논문"); // 편수 열 머리 = 서재 논문(기본 정렬)
+    expect(html).toContain(">사람<");
+    // 운영 표지는 행에서 걷었다 — 관리(InstitutionListManage)로
+    const ops = [{ ...insts[0], refreshRequestedAt: new Date(), verifyAttempts: 3 }, insts[1], insts[2]];
+    const body = wrap(<InstitutionListBody list={ops} anchors={anchors} view={V()} />);
+    expect(body).not.toMatch(/갱신 요청됨|프로필 없음|3회 실패/);
+    const manage = wrap(<InstitutionListManage list={ops} view={V()} />);
+    expect(manage).toContain("프로필 갱신을 기다리는 기관 1곳");
+    expect(manage).toContain("자동 처리 3회 실패한 기관 1곳");
+    expect(manage).toContain("프로필이 없는 기관 3곳");
+    expect(manage).toContain("서재 논문이 없는 기관 1곳");
+    expect(manage).toContain(">SEED<");
   });
   it("?anchor=a1 — Beta 주 앵커 기관만 · 열 머리 'Beta 비율'", () => {
     const html = wrap(<InstitutionListBody list={insts} anchors={anchors} view={V({ anchor: "a1" })} />);
@@ -360,22 +374,26 @@ describe("레일 머리줄·요약 타일 — 앵커 N/6 + [관리] 버튼 · st
     const html = wrap(<ProfileAuthorTable rows={aus} anchors={anchors} view={V()} />);
     expect(tileValue(html, "프로필 저자")).toBe(String(aus.length));
     expect(tileValue(html, "검증")).not.toBeNull();
-    expect(tileValue(html, "미검증")).not.toBeNull();
+    expect(tileValue(html, "확인 전")).not.toBeNull();
     expect(side(html)).toContain('href="/anchors?from=%2Fauthors"');
   });
-  // 기관 스펙 §15.6: 산하를 둔 기관 행의 편수는 계열 전체(family.ts distinct) — 이름 옆에 그 사실과 직접 편수를 글로 둔다(잎은 없음).
-  it("산하를 둔 기관 행 — 편수 칸 = 계열 전체 · 이름 옆 '계열 전체 · 직접 N편' · 잎 행에는 없다", () => {
+  // 기관 스펙 §17.4 /institutions(2단계): 산하를 둔 기관 행의 편수는 계열 전체(family.ts distinct) — 이름 옆 꼬리는 `산하 N곳`(옛 "계열 전체 · 직접 N편" —
+  // §17.1 규칙 3 금지어) · 산하 기관 행은 `X 산하`.
+  it("산하를 둔 기관 행 — 편수 칸 = 계열 전체 · 이름 옆 `산하 4곳` · 산하 기관은 `GOOGLE 산하` · 잎 행에는 없다", () => {
     const parent: InstitutionListItem = { ...inst("google", 50, [1, 0], "a0"), directPaperCount: 16, childCount: 4 };
-    const html = wrap(<InstitutionListBody list={[parent, ...insts]} anchors={anchors} view={V()} />);
+    const child: InstitutionListItem = { ...inst("gdm", 20, [1, 0], "a0"), parentId: "google", parentSlug: "google", parentName: "GOOGLE" };
+    const html = wrap(<InstitutionListBody list={[parent, child, ...insts]} anchors={anchors} view={V()} />);
     expect(bodyOf(html)).toContain(">50편<");
-    expect(bodyOf(html)).toContain("계열 전체 · 직접 16편");
-    expect((bodyOf(html).match(/계열 전체 · 직접/g) ?? []).length).toBe(1);
+    expect(bodyOf(html)).toContain(">산하 4곳<");
+    expect(bodyOf(html)).toContain(">GOOGLE 산하<");
+    expect(bodyOf(html)).not.toMatch(/계열|직접/);
+    expect((bodyOf(html).match(/산하 \d+곳/g) ?? []).length).toBe(1);
   });
-  it("/institutions — 서재 기관·편수 0·상위 있음 타일", () => {
-    const html = wrap(<InstitutionListBody list={insts} anchors={anchors} view={V()} />);
-    expect(tileValue(html, "서재 기관")).toBe("2");
-    expect(tileValue(html, "편수 0")).toBe("1");
-    expect(tileValue(html, "상위 있음")).toBe("0");
+  it("/institutions — 산하 기관 · 오간 사람(→ #moves) 타일(옛 서재 기관 · 편수 0 · 상위 있음)", () => {
+    const html = wrap(<InstitutionListBody list={insts} anchors={anchors} view={V()} movers={85} />);
+    expect(tileValue(html, "산하 기관")).toBe("0");
+    expect(html).toContain('href="#moves"');
+    expect(html).not.toMatch(/서재 기관|편수 0|상위 있음/);
     expect(side(html)).toContain('href="/anchors?from=%2Finstitutions"');
   });
   it("/venues — 출처·게재(편)·미게재(편) 타일", () => {

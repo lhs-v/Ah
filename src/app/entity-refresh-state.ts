@@ -42,7 +42,7 @@ export const RUNNER_TIMING_NOTE = "러너가 지금 하던 1건을 마치는 대
 export const PLAIN_TIMING_NOTE = "자동 처리가 지금 하던 1건을 마치는 대로 처리합니다(자동 처리가 꺼져 있으면 다음에 켜질 때)";
 export const PLAIN_PAUSED_WARNING = "자동 처리에 쓰는 언어 모델의 사용 한도로 멈춰 있습니다 — 다시 열리면 처리합니다";
 /** 저자 차단 문구 — API 409(refresh/logic.ts AMBIGUOUS_BLOCKED_ERROR)와 같은 탈출구를 가리킨다. */
-export const AMBIGUOUS_BLOCKED_TEXT = "정체성 미확정 — 갱신 불가(이 프로필로 확정·S2 id 지정·재검증 중 하나 먼저)";
+export const AMBIGUOUS_BLOCKED_TEXT = "누구인지 확인 전이라 갱신할 수 없습니다 — 먼저 이 프로필로 확정하거나, Semantic Scholar 아이디를 지정하거나, 다시 확인하세요";
 /** 최초 검증 전 idle 문구(두 kind 공용) — 버튼 안내문 노출이 이 문자열과 같은지로 갈린다. */
 export const NO_PROFILE_PENDING_TEXT = "아직 프로필 없음 · 최초 검증 대기";
 /** 기관 전용 — 최초 프로필이 상한까지 실패한 좌초 상태(§5.6 탈출구). "기다리면 된다"가 거짓이 되는 자리라

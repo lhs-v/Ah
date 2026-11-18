@@ -42,9 +42,9 @@ export function identityRowLabel(r: { action: IdentityAction; actor: "llm" | "us
   return r.action === "verify" && r.actor === "user" ? USER_CONFIRM_LABEL : IDENTITY_ACTION_LABEL[r.action];
 }
 
-/** null(identity_checked_at 전) = 미검증. */
+/** null(identity_checked_at 전) = 확인 전(기관 스펙 §17.1 — "미검증 · 확인 전"을 하나로). */
 export function identityBadge(verdict: IdentityVerdict | null): string {
-  return verdict == null ? "미검증" : IDENTITY_VERDICT_LABEL[verdict];
+  return verdict == null ? "확인 전" : IDENTITY_VERDICT_LABEL[verdict];
 }
 
 /** 스펙 §4.7 — verify_attempts ≥ 3(요청 없이)일 때 헤더 배지 문구. 버튼이 0으로 리셋한다. */
@@ -62,17 +62,6 @@ export function reverifyMessage(warning: string | undefined, snapshotPresent: bo
       ? "다음 러너 회차에 처리됩니다"
       : "재수확 대기(저자 프로필 잡 — 매일 한 회차 · 잡 관리에서 [지금 실행] — 뒤 선정)");
   return `재검증을 요청했습니다 — ${tail}`;
-}
-
-/**
- * paper_authors.position(0-base — harvest.ts:74 `position: i`)·저자 수 → 순번 라벨.
- * "교신"은 데이터에 없다(paper_authors에 corresponding 표지 없음) — 말미 저자를 "말미"로만 부른다
- * (교신 관례로 읽는 것은 사용자 몫 — 없는 사실을 라벨로 만들지 않는다).
- */
-export function authorPositionLabel(position: number, authorCount: number): string {
-  if (position === 0) return "1저자";
-  if (authorCount >= 2 && position === authorCount - 1) return "말미";
-  return "공저";
 }
 
 /** S2 프로필 링크 — links 컬럼에 저장하지 않고 id에서 결정론 조립(스펙 §3.1). */

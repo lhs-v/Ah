@@ -10,6 +10,7 @@
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { fmtDayKo } from "@/app/format-time";
 import { EntitySectionsView } from "@/app/entity-sections-view";
 import type { EntityHistoryView } from "@/classify/entity-history";
 import { SECTION_LABEL_BY_KIND } from "@/app/entity-labels";
@@ -136,7 +137,7 @@ describe("EntitySectionsView kind=benchmark", () => {
 // ── kind=author(저자 사이클 §9 ④) — 절 라벨이 kind로 갈린다. historyRow의 kind 인자를 지우고
 // SECTION_LABEL_BY_KIND.method로 고정하는 뮤턴트는 여기서만 빨갛다.
 describe("EntitySectionsView kind=author — SECTION_LABEL_BY_KIND", () => {
-  it("usage h2가 '서재에서의 궤적', 이력 행 절 라벨이 '누구인가' — '정의'/'내 서재에서'는 나오지 않는다", () => {
+  it("usage h2가 '서재 논문 요약', 이력 행 절 라벨이 '누구인가' — '정의'/'내 서재에서'는 나오지 않는다", () => {
     const html = renderToStaticMarkup(
       <AppRouterContext.Provider value={routerStub}>
         <EntitySectionsView
@@ -159,7 +160,7 @@ describe("EntitySectionsView kind=author — SECTION_LABEL_BY_KIND", () => {
         />
       </AppRouterContext.Provider>,
     );
-    expect(html).toContain("서재에서의 궤적");
+    expect(html).toContain("서재 논문 요약");
     expect(html).toContain("누구인가");
     expect(html).not.toContain("내 서재에서");
     expect(html).not.toContain(">정의<");
@@ -168,7 +169,7 @@ describe("EntitySectionsView kind=author — SECTION_LABEL_BY_KIND", () => {
 
 // ── kind=author(저자 사이클 T7) — backPath·라벨 표 디스패치 핀 ─────────────────────────────
 describe("EntitySectionsView kind=author", () => {
-  it("backPath가 /authors/<slug>이고 usage h2가 '서재에서의 궤적'(SECTION_LABEL_BY_KIND.author)", () => {
+  it("backPath가 /authors/<slug>이고 usage h2가 '서재 논문 요약'(SECTION_LABEL_BY_KIND.author)", () => {
     const html = renderToStaticMarkup(
       <AppRouterContext.Provider value={routerStub}>
         <EntitySectionsView
@@ -187,7 +188,7 @@ describe("EntitySectionsView kind=author", () => {
     );
     expect(html).toContain(`from=${encodeURIComponent("/authors/ilya-sutskever")}`);
     expect(html).not.toContain(`from=${encodeURIComponent("/benchmarks/ilya-sutskever")}`);
-    expect(html).toContain("서재에서의 궤적");
+    expect(html).toContain("서재 논문 요약");
     expect(html).not.toContain("내 서재에서");
   });
 });
@@ -234,5 +235,9 @@ describe("EntitySectionsView — SECTION_KEYS 4절", () => {
     );
     expect(shown).toContain("수정 이력 1건");
     expect(hidden).not.toContain("수정 이력");
+    // 이력 행의 날짜는 절대 날짜(기관 스펙 §17.1 규칙 2 · 2단계) — 옛 상대 시각 "N일 전"은 읽는 날마다 뜻이 바뀐다
+    expect(shown).toContain(`>${fmtDayKo(at)}<`);
+    expect(fmtDayKo(new Date(2026, 9, 20, 15, 0))).toBe("2026년 10월 20일");
+    expect(shown).not.toMatch(/\d+(일|시간|분) 전|방금/);
   });
 });

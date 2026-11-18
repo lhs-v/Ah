@@ -29,7 +29,8 @@ export const SECTION_LABEL_BY_KIND: Record<EntityKind, Record<SectionKey, string
   // author·institution의 history·related는 **라벨만 둔다**(Record 전수성이 답을 요구한다). 그 kind의
   // 프롬프트는 2절만 요구하므로(PROMPT_SECTION_KEYS) 절이 비고, 빈 절은 렌더되지 않는다 — 사용자가
   // ✎로 직접 쓰면 그때 이 라벨이 화면에 선다.
-  author: { definition: "누구인가", history: "이력의 변화", usage: "서재에서의 궤적", related: "가까운 연구자·그룹" },
+  // usage "서재 논문 요약"(2026-11-18 2단계 — 기관과 같은 말 · "궤적"은 §17.1 규칙 3 금지어. 산문은 저자 `▸ 관리` 안 전문으로만 선다 — §17.4 저자).
+  author: { definition: "누구인가", history: "이력의 변화", usage: "서재 논문 요약", related: "가까운 연구자·그룹" },
   // 기관(기관 사이클 §9) — 화면용 짧은 형. 프롬프트용 긴 형은 prompts.ts INSTITUTION_SECTION_LABEL이 따로 든다
   // (층 분리 = 저자 AUTHOR_SECTION_LABEL 관례, prompts.ts:235 도크 · 결정 D15). usage 문구는 저자와 글자가 같지만
   // 객체는 별개다 — 저자 문구를 바꿔도 기관이 따라가지 않게(Step 17 ③의 not.toBe가 그걸 핀한다).

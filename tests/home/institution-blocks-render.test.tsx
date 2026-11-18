@@ -14,10 +14,8 @@ import { InstitutionHeader, externalLinkLabels } from "@/app/institutions/instit
 import { InstitutionProfileFull, InstitutionProfileSection } from "@/app/institutions/institution-profile-section";
 import { InstitutionChildren, paperScopeHref, parsePaperScope } from "@/app/institutions/institution-tables";
 import { TrajectoryBars } from "@/app/institutions/trajectory-bars";
-import { MovementGraph } from "@/app/institutions/movement-graph";
 import { AliasSections, AliasTable } from "@/app/institutions/alias-table";
 import { reassignChoice } from "@/app/institutions/institution-labels";
-import { buildMovementGraph, layoutMovementGraph } from "@/app/institutions/movement-layout";
 import { backTarget, withFrom } from "@/app/nav-back";
 import type { InstitutionDetail } from "@/classify/lens-queries";
 import type { InstitutionPositionsView } from "@/institutions/position-view";
@@ -192,26 +190,6 @@ describe("해마다 막대(§17.4) — 범례 글(호버 전용 없음) · 줄�
     expect(html).not.toContain("title=");
     expect(html).not.toContain("궤적");
     expect(render(<TrajectoryBars name="X" trajectory={[]} areaMeta={{}} />)).toBe("");
-  });
-});
-
-describe("MovementGraph — ③", () => {
-  it("노드 원·반경·방향 화살 marker·title 툴팁 저자 이름 · 토글 버튼", () => {
-    const nodes = [
-      { id: "d", slug: "google-deepmind", name: "Google DeepMind", papers: 4 },
-      { id: "m", slug: "meta", name: "Meta", papers: 2 },
-    ];
-    const raw = layoutMovementGraph(buildMovementGraph(nodes, [{ fromId: "d", toId: "m", authorId: "a", authorName: "Alice A" }]));
-    const html = render(<MovementGraph raw={raw} collapsed={raw} />);
-    expect(html).toContain("<svg");
-    expect(html).toContain("marker-end");
-    expect(html).toContain("<title>Alice A</title>");
-    expect(html).toContain("상위로 접기");
-    expect(html).toContain('href="/institutions/meta"');
-  });
-  it("노드 0개면 블록째 생략", () => {
-    const empty = layoutMovementGraph({ nodes: [], edges: [] });
-    expect(render(<MovementGraph raw={empty} collapsed={empty} />)).toBe("");
   });
 });
 

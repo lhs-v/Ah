@@ -1,17 +1,18 @@
 /**
- * 저자 화면 순수 라벨(author-labels.ts) — 정체성 배지·저자 순번·URL 조립·원장 before→after 요약.
+ * 저자 화면 순수 라벨(author-labels.ts) — 정체성 배지·URL 조립·원장 before→after 요약 · 저자 자리 말(position-words authorSlotText — 2단계).
  * 렌더 테스트가 문자열을 단언하기 전에 재료의 결정론을 여기서 못박는다.
  */
 import { describe, it, expect } from "vitest";
 import {
-  IDENTITY_VERDICT_LABEL, identityBadge, authorPositionLabel, s2AuthorUrl, snapPaperUrl,
+  IDENTITY_VERDICT_LABEL, identityBadge, s2AuthorUrl, snapPaperUrl,
   summarizeIdentityChange, AUTO_FAILED_BADGE, IDENTITY_ACTION_LABEL, reverifyMessage,
 } from "@/app/authors/author-labels";
 import { PROVIDER_PAUSED_WARNING } from "@/app/api/authors/[id]/author-identity";
+import { authorSlotText, coauthorTail } from "@/institutions/position-words";
 
 describe("identityBadge", () => {
   it("null은 '미검증', 4 verdict은 표의 라벨 — 표는 enum 전수(4종)", () => {
-    expect(identityBadge(null)).toBe("미검증");
+    expect(identityBadge(null)).toBe("확인 전");
     expect(identityBadge("confirmed")).toBe("확인됨");
     expect(identityBadge("corrected")).toBe("교정됨");
     expect(identityBadge("ambiguous")).toBe("모호");
@@ -31,12 +32,15 @@ describe("reverifyMessage — 재검증 성공 문구(§5.3)", () => {
   });
 });
 
-describe("authorPositionLabel — paper_authors.position(0-base)·저자 수", () => {
-  it("0 → 1저자 · 마지막(2인 이상) → 말미 · 그 외 공저 · 단독 저자는 1저자", () => {
-    expect(authorPositionLabel(0, 5)).toBe("1저자");
-    expect(authorPositionLabel(4, 5)).toBe("말미");
-    expect(authorPositionLabel(2, 5)).toBe("공저");
-    expect(authorPositionLabel(0, 1)).toBe("1저자");
+describe("authorSlotText — 서재 논문 행의 저자 자리(0-base · 저자 수 — 2단계, 옛 \"말미\"·\"공저\"는 걷었다)", () => {
+  it("0 → 1저자 · 그 밖 → N번째 저자(2저자 동등 기여도 마지막이라 말미로 읽히지 않게) · 혼자 → 단독 저자 · 함께 쓴 사람 뒷말", () => {
+    expect(authorSlotText(0, 5)).toBe("1저자");
+    expect(authorSlotText(4, 5)).toBe("5번째 저자");
+    expect(authorSlotText(1, 2)).toBe("2번째 저자");
+    expect(authorSlotText(0, 1)).toBe("단독 저자");
+    expect(coauthorTail("Jimmy Ba", 0)).toBe("와");
+    expect(coauthorTail("Ashish Vaswani", 6)).toBe(" 외 6명과");
+    expect(coauthorTail("Łukasz Kaiser", 0)).toBe("와");
   });
 });
 

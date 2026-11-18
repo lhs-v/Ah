@@ -90,7 +90,7 @@ export function ProfileAuthorTable(props: { rows: AuthorListItem[]; anchors: rea
       anchors={anchors}
       items={rows}
       get={keyOf}
-      stats={[{ label: "프로필 저자", value: rows.length }, { label: "검증", value: verified }, { label: "미검증", value: rows.length - verified }]}
+      stats={[{ label: "프로필 저자", value: rows.length }, { label: "검증", value: verified }, { label: "확인 전", value: rows.length - verified }]}
       head={<Head view={view} anchors={anchors} />}
       tableLabel="프로필 저자"
       render={(r) => <Row r={r} anchors={anchors} selfPath={selfPath} />}

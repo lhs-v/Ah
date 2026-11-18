@@ -22,7 +22,7 @@ import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { backLabel, backTarget, withFrom } from "@/app/nav-back";
 import { entityUrl } from "@/app/graph/entity-map-ui";
 import { movesLensHref } from "@/app/graph/moves-lens";
-import { fmtAbs } from "@/app/format-time";
+import { fmtDayTimeKo } from "@/app/format-time";
 import { InstitutionHeader } from "@/app/institutions/institution-header";
 import { InstitutionProfileFull, InstitutionProfileSection } from "@/app/institutions/institution-profile-section";
 import { InstitutionChildren, paperScopeHref, parsePaperScope } from "@/app/institutions/institution-tables";
@@ -95,7 +95,7 @@ export default async function InstitutionDetailPage(props: {
     runnerActiveSinceRequest: detail.runnerActiveSinceRequest,
     latestReview,
     providerPaused,
-  }, fmtAbs);
+  }, fmtDayTimeKo);
   // "마지막 갱신에서 달라진 것"은 **라이브 계산**이다(D19): 저장된 profile_snapshot은 apply 시점의 감사값이라 둘을 빼면 갱신 직후 영구히 0이
   // 된다. 지금 서재를 세어(computeInstitutionSnapshot) 갱신 시점 base와 뺀다. 궤적은 상세가 이미 계산했다 — 다시 계산하지 않고 넘긴다.
   const liveSnapshot = await computeInstitutionSnapshot(db, detail.institutionId, anchorView, { ...institutionCtx, trajectory: detail.trajectory });

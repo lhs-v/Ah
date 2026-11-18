@@ -62,12 +62,13 @@ function AliasRow(props: { row: InstitutionAliasRow; options: { value: string; l
         {row.raw}
         {badge && <span style={{ marginLeft: 6, fontSize: FS_BADGE, color: row.attemptsExhausted ? "var(--err)" : "var(--muted)" }}>{badge}</span>}
       </td>
-      <td style={{ ...TD, color: "var(--muted)" }}>{ALIAS_LAYER_LABEL[row.layer]}</td>
-      <td style={{ ...TD, color: "var(--muted)" }}>
+      {/* 좁은 칸의 짧은 말이 세로 글자로 쪼개지지 않게(감사 §2-4 "층 세로 글자") — 넓은 재지정 칸이 남은 폭을 가진다 */}
+      <td style={{ ...TD, color: "var(--muted)", whiteSpace: "nowrap" }}>{ALIAS_LAYER_LABEL[row.layer]}</td>
+      <td style={{ ...TD, color: "var(--muted)", whiteSpace: "nowrap" }}>
         {ALIAS_SOURCE_LABEL[row.source]}
         {row.latestRevision && <span style={{ marginLeft: 6 }} title={row.latestRevision.reason ?? undefined}>({ALIAS_ACTOR_LABEL[row.latestRevision.actor] ?? row.latestRevision.actor})</span>}
       </td>
-      <td style={{ ...TD, color: "var(--muted)" }}>{row.decidedAt ? fmtAbs(row.decidedAt) : "—"}</td>
+      <td style={{ ...TD, color: "var(--muted)", whiteSpace: "nowrap" }}>{row.decidedAt ? fmtAbs(row.decidedAt) : "—"}</td>
       <td style={TD}>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
           <AliasReassignForm
@@ -126,7 +127,7 @@ export function AliasTable(props: { rows: InstitutionAliasRow[]; institutions: {
     <div style={{ overflowX: "auto" }}>
       <table style={{ width: "100%", borderCollapse: "collapse", fontSize: FS[0] }}>
         <thead>
-          <tr style={{ color: "var(--muted)", textAlign: "left", borderBottom: "1px solid var(--border)" }}>
+          <tr style={{ color: "var(--muted)", textAlign: "left", borderBottom: "1px solid var(--border)", whiteSpace: "nowrap" }}>
             <th style={TH}>표기</th><th style={TH}>층</th><th style={TH}>출처</th><th style={TH}>결정</th><th style={TH}></th>
           </tr>
         </thead>

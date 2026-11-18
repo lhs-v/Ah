@@ -25,7 +25,7 @@ export type RefreshResult =
   | { ok: false; status: 400 | 404 | 409; error: string; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 /** ambiguous 차단 문구(머리주석) — 화면 상태기의 문구와 한 쌍이다(두 곳이 같은 탈출구를 가리킨다). */
-export const AMBIGUOUS_BLOCKED_ERROR = "정체성 미확정 — 이 프로필로 확정·S2 id 지정·재검증 중 하나 먼저";
+export const AMBIGUOUS_BLOCKED_ERROR = "누구인지 확인 전이라 갱신할 수 없습니다 — 먼저 이 프로필로 확정하거나, Semantic Scholar 아이디를 지정하거나, 다시 확인하세요";
 
 export async function requestProfileRefresh(db: Db, authorId: string): Promise<RefreshResult> {
   if (!isUuid(authorId)) return { ok: false, status: 404, error: "not_found" }; // 경로 id 형식 오류 = 404(감사 A74 판정)

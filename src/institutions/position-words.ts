@@ -222,3 +222,106 @@ export const MANAGE_ALIASES = "표기";
 export const MANAGE_FULL_INTRO = "자동으로 쓴 소개 전문";
 /** 관리 안 절 출처 — 촉발 논문 없는 자동 변경. */
 export const AUTO_UPDATED = "자동 갱신";
+
+// ── 2단계(§17.1 "2단계 구현에서 더한 말" — 저자 페이지 · /institutions · 지도 오간 사람) ───────────────────────────
+
+/** "2026년 10월 20일" — 날짜(YYYY-MM-DD)를 연·월·일로. 형식 밖이면 그대로. */
+export function ymdText(date: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(date);
+  return m ? `${Number(m[1])}년 ${Number(m[2])}월 ${Number(m[3])}일` : date;
+}
+
+// 저자 머리
+export const BACK_TO_AUTHORS = "← 저자 목록";
+/** 저자 머리의 지도 링크 — 기관의 `지도에서 X 보기 →`와 같은 꼴(이름 그대로 — 규칙 1). */
+export const mapPersonText = (p: string): string => `지도에서 ${p} 보기 →`;
+export const S2_PROFILE_LINK = "Semantic Scholar 프로필 ↗";
+/** 지금 소속 줄 — 앞말 `지금 소속: ` + 기관(링크) + `(2026년 11월 확인)` · 확인이 없으면 한 문장. */
+export const NOW_AFFILIATION_HEAD = "지금 소속: ";
+export const nowCheckedText = (date: string | null): string => ` (${checkText(date)})`;
+export const NOW_AFFILIATION_NONE = "지금 소속: 확인된 기록 없음";
+/** 다른 논문의 근거 앞말 — 가장 늦은 서재 논문에 적힌 소속(출처 칸). */
+export const IDENTITY_UNCHECKED = "확인 전";
+
+// 저자 소속 이력
+export const HISTORY_TITLE = "소속 이력";
+export const historyHelp = (p: string): string =>
+  `해는 ${p}${iga(p)} 논문·개정판·각주에 그 기관 소속으로 적힌 첫 해와 마지막 해입니다. 일한 기간이 아닙니다.`;
+export const historyEmpty = (p: string): string => `${p}의 논문에 적힌 소속이 아직 없습니다.`;
+
+// 저자 서재 논문
+export const THEN_PREFIX = "그때 ";
+/** 저자 자리 — 0 = 1저자 · 혼자 = 단독 저자 · 그 밖 = N번째 저자(옛 "말미"는 2저자 동등 기여도 말미로 읽혔다). */
+export function authorSlotText(position: number, authorCount: number): string {
+  if (authorCount <= 1) return "단독 저자";
+  return position === 0 ? "1저자" : `${position + 1}번째 저자`;
+}
+/** 함께 쓴 사람 — `Jimmy Ba와` · `Ashish Vaswani 외 6명과`(이름은 링크라 뒷말만). */
+export const coauthorTail = (name: string, others: number): string => (others > 0 ? ` 외 ${others}명${gwa("명")}` : gwa(name));
+export const libraryEmpty = (p: string): string => `서재에 ${p}의 논문이 아직 없습니다.`;
+
+// 저자 대표 논문(Semantic Scholar)
+export const REPRESENTATIVE_TITLE = "대표 논문";
+export function representativeCaption(s: { fetchedAt: string | null; paperCount: number | null; citationCount: number | null; hIndex: number | null }): string {
+  const parts = ["Semantic Scholar 기준"];
+  if (s.fetchedAt) parts.push(`${ymdText(s.fetchedAt)}에 받음`);
+  if (s.paperCount != null) parts.push(`논문 ${s.paperCount.toLocaleString("en-US")}편`);
+  if (s.citationCount != null) parts.push(`인용 ${s.citationCount.toLocaleString("en-US")}회`);
+  if (s.hIndex != null) parts.push(`h-index ${s.hIndex}`);
+  return parts.join(" · ");
+}
+export const topCitedText = (n: number): string => `Semantic Scholar에서 인용이 많은 논문 ${n}편`;
+export const recentPapersText = (from: number, to: number, n: number): string => `${from}–${to}년에 나온 논문 ${n}편`;
+export const citationsText = (n: number): string => `인용 ${n.toLocaleString("en-US")}회`;
+export const IN_LIBRARY = "서재에 있음";
+export const REPRESENTATIVE_NONE = "Semantic Scholar 논문 목록을 아직 받지 않았습니다.";
+export const REPRESENTATIVE_TRUNCATED = "Semantic Scholar 목록이 1,000편에서 잘려 빠진 논문이 있을 수 있습니다.";
+export const METRICS_REFETCHING = "Semantic Scholar 지표를 다시 받는 중";
+
+// 저자 관리
+export const MANAGE_IDENTITY = "신원 확인 기록";
+export const MANAGE_MERGED = "합친 저자";
+export const UNDO_MERGE = "합친 것 되돌리기";
+/** 합친 저자 한 줄 — `A. Askell (논문 1편) — 2026년 11월 18일 자동으로 합침`. */
+export const mergedAuthorText = (papers: number, date: string | null, byUser: boolean): string =>
+  ` (논문 ${papers}편) — ${date ? `${ymdText(date)} ` : ""}${byUser ? "인박스에서 합침" : "자동으로 합침"}`;
+
+// /institutions
+export const institutionsSubtitle = (n: number): string => `서재 논문에 소속으로 적힌 기관 ${n}곳 — 앵커로 거르고 열 머리로 정렬할 수 있습니다.`;
+export const childrenShortText = (n: number): string => `산하 ${n}곳`;
+/** 목록 열 머리 "사람"(§17.4 목록 행 `사람 N명` — 수는 기관 페이지 머리 "논문에 적힌 사람 N명"과 같은 셈). */
+export const LIST_PEOPLE_COLUMN = "사람";
+export const LIST_PAPERS_COLUMN = "서재 논문";
+export const MOVES_SECTION_TITLE = "기관 사이를 오간 사람";
+export const MOVES_SECTION_HELP = "논문에 적힌 소속이 다른 기관으로 바뀐 사람입니다. 산하 기관 사이를 오간 것은 세지 않습니다.";
+/** /institutions 오간 사람 절의 펼침 — 묶음 행(어디서 어디로 한 가지)의 수(사람 수로 세면 행마다 이름 셋뿐이라 "모두"가 거짓이 된다). */
+export const allPairsText = (n: number, open: boolean): string => (open ? `어디서 어디로 ${n}가지 접기` : `어디서 어디로 ${n}가지 모두 보기`);
+export const noPapersInstitutions = (n: number): string => `서재 논문이 없는 기관 ${n}곳`;
+export const REFRESH_WAITING_INSTITUTIONS = "프로필 갱신을 기다리는 기관";
+export const FAILED_INSTITUTIONS = "자동 처리 3회 실패한 기관";
+export const noProfileInstitutions = (n: number): string => `프로필이 없는 기관 ${n}곳`;
+export const orphanAliasesText = (n: number): string => `기관으로 묶이지 않은 표기 ${n}건`;
+
+// 지도 오간 사람
+export const MOVES_BY_YEAR = "옮긴 해별로";
+export const MOVES_BY_PAIR = "어디서 어디로";
+export const unknownYearPeople = (n: number): string => `옮긴 해를 모름 ${n}명`;
+export const yearSectionText = (year: string, n: number): string => `${year}년에 옮긴 사람 ${n}명`;
+export const UNKNOWN_YEAR_SECTION = "옮긴 해를 모름 — 지금 소속 확인만 있음";
+/** 카드 머리 곁말의 짧은 꼴(해별 보기 끝 칸의 묶음을 골랐을 때). */
+export const UNKNOWN_YEAR_SHORT = "옮긴 해를 모름";
+export const MOVE_YEAR_HELP = "옮긴 해는 새 기관 소속으로 논문에 처음 적힌 해입니다. 지금 소속 확인으로만 아는 사람은 해를 모릅니다.";
+export const MOVES_LIST_META = "논문에 적힌 소속이 다른 기관으로 바뀐 사람 · 고르면 지도에 두 기관의 별자리와 사람마다 선";
+export const movesFilterText = (x: string): string => `${x}${eulreul(x)} 오간 사람만`;
+export const SHOW_ALL_MOVES = "모두 보기";
+export const MOVES_FILTER_EMPTY = "고른 기관을 오간 사람이 없습니다";
+export const MOVES_EMPTY = "논문에 적힌 소속이 바뀐 사람이 아직 없습니다";
+export const CO_LISTED_SECTION = "두 기관이 함께 적힌 사람 — 옮긴 것으로 세지 않음";
+export const CO_LISTED_SECTION_NOTE = "개정판에 원래 소속과 다른 기관이 함께 적힌 사람 · 누르면 지도에서 그 논문 별";
+export const moveCardHelp = (a: string, b: string): string =>
+  `해는 ${a} 소속으로 적힌 해 → ${b} 소속으로 적힌 해(지금 소속 확인으로만 아는 사람은 확인한 달)입니다. 옮긴 날은 논문으로는 알 수 없습니다.`;
+export const AUTHOR_PAGE = "저자 페이지";
+export const onlyPersonText = (p: string): string => `지도에 ${p}의 선만`;
+export const ALL_PEOPLE = "모든 사람 보기";
+export const moveSkyLegend = (a: string, b: string): string =>
+  `지도 — ${a} 논문 별자리와 ${b} 논문 별자리 · 사람마다 휜 선(가운데 화살이 ${b} 쪽) · ${b} 소속 서재 논문이 없는 사람은 ${a} 별에 짧은 화살`;

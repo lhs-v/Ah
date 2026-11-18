@@ -1,33 +1,36 @@
 import Link from "next/link";
 import { db } from "@/db/client";
 import { aliasReassignTargets, institutionAliasSummary, institutionList, orphanAliases } from "@/classify/lens-queries";
-import { foldColumns, loadAuthorColumns, movesOf } from "@/institutions/movement";
-import { institutionFamily } from "@/institutions/family";
+import { loadPositionsBook, peopleAt } from "@/institutions/positions";
 import { loadInstitutionContext } from "@/institutions/rebuild";
+import { buildMoveLog } from "@/entity-map/moves";
+import { groupRowSegs, movesLensHref } from "@/app/graph/moves-lens";
 import { tFull } from "@/app/terms";
 import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-back";
 import { inboxHref } from "@/inbox/streams";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import LensTabs, { LENSES } from "@/app/lens-tabs";
 import { AliasSections } from "@/app/institutions/alias-table";
-import { MovementGraph } from "@/app/institutions/movement-graph";
-import { buildMovementGraph, collapseMovementNodes, layoutMovementGraph } from "@/app/institutions/movement-layout";
-import { InstitutionListBody } from "@/app/institutions/institution-list-body";
+import { InstitutionListBody, InstitutionListManage } from "@/app/institutions/institution-list-body";
+import { InstitutionMoves } from "@/app/institutions/institution-moves";
 import { loadPaperAnchors } from "@/anchors/load";
 import { AnchorRailMain, readSectionView } from "@/app/anchor-sections";
 import { ANCHOR_DIST_SORTS } from "@/app/anchor-dist";
-import { FS } from "@/app/home/home-scale";
+import {
+  MANAGE, MANAGE_ALIASES, MAP_MOVES_TEXT, MOVES_SECTION_HELP, MOVES_SECTION_TITLE, institutionsSubtitle, orphanAliasesText,
+} from "@/institutions/position-words";
+import { FS, GAP, TOUCH_TARGET } from "@/app/home/home-scale";
 
-// 기관 목록 /institutions(기관 스펙 §8 → 앵커 분포 레일 2단계) — 한 목록(주 앵커 색점·앵커 비율 막대 · ?anchor=·?sort=recent|anchor)
-// + 본문 아래 이동 소형 그래프·표기 요약·미귀속 표기(institution-list-body.tsx의 after).
-// 감사 B5 A112: 렌즈 탭 6칸의 한 칸(전엔 탭 밖 — 4렌즈 동결 어휘). 백링크는 렌즈 탭·nav 탭이 이미 덮는 맨 경로면 숨긴다
-// (규약 2 — 폴백 /authors는 렌즈 탭 "Authors"와 같은 목적지). 컨텍스트 실린 복귀(지도·상세발 ?from)만 남는다.
-// 두 레이아웃(원본·상위 접기)을 **서버에서 둘 다** 계산해 내려보낸다 — 토글은 클라 상태뿐이라 재조회가 없다.
-// 이동은 한 규칙(movement.ts): 칸 열을 한 번 읽어(접기 none·꼬리 포함) 원본은 그대로, 접기는 foldColumns(계열 맨 위 — family.ts)로
-// 같은 열에서 낸다 — 화면이 "같은 계열이면 이동 아님" 규칙을 복제하지 않는다. 접은 노드의 편수는 계열 distinct 편수(목록과 같은 수).
-// 그림 아래 목록은 옮긴 사람 이름을 글로 두고(호버 전용 아님), 줄마다 지도 `오간 사람` 렌즈로 간다 — 렌즈의 무리 키가 계열 slug라
-// 노드마다 계열 맨 위 slug를 함께 내려보낸다(familySlug).
+// 기관 목록 /institutions(기관 스펙 §17.4 /institutions · 2단계) — 목록(주 앵커 색점 · 이름 · 서재 논문 · 앵커 비율 막대 · 연도 · 논문에 적힌 사람 —
+// ?anchor=·?sort=recent|anchor) → 오간 사람(지도 `어디서 어디로` 보기와 같은 묶음 행 · 산하 접기만 · 앞 8줄 + 접기 · `지도에서 오간 사람 보기 →`) →
+// `▸ 관리`(운영 표지 · 서재 논문이 없는 기관 · 표기 요약 · 기관으로 묶이지 않은 표기 표).
+// 사람·기관·때의 재료는 자리 한 벌(positions.ts §16.6) 하나다: 자리 책을 한 번 읽어 ① 행의 사람 수(peopleAt — 맨 위 기관은 계열 단계, 산하 기관은
+// 기관 단계 · 기관 페이지 머리와 같은 셈) ② 오간 사람 묶음(entity-map/moves.ts buildMoveLog — 지도와 같은 함수 · 같은 열)을 낸다.
+// 옛 노드-링크 그림(movement-graph.tsx · movement-layout.ts — 이름이 겹쳐 읽을 수 없었다)과 "상위로 접기" 토글은 걷었다(감사 §2-4).
+// 감사 B5 A112: 렌즈 탭 6칸의 한 칸. 백링크는 렌즈 탭·nav 탭이 이미 덮는 맨 경로면 숨긴다(규약 2). 컨텍스트 실린 복귀(지도·상세발 ?from)만 남는다.
 export const dynamic = "force-dynamic";
+
+const H3: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3, fontWeight: 600 };
 
 export default async function InstitutionsPage(props: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   // W2-1(?from= 규약): 발신처로 1단계 복귀 — /authors 설명문의 "기관 보기"가 실어 보낸다. 무효/부재면 그 폴백.
@@ -37,24 +40,31 @@ export default async function InstitutionsPage(props: { searchParams: Promise<Re
   const anchorsView = await loadPaperAnchors(db);
   const list = await institutionList(db, anchorsView);
   const ctx = await loadInstitutionContext(db);
-  const family = institutionFamily(ctx.insts);
-  const columns = await loadAuthorColumns(db, { fold: "none", tail: true }, ctx);
+  const book = await loadPositionsBook(db, { checks: true }, ctx);
   const aliasSummary = await institutionAliasSummary(db);
   const orphans = await orphanAliases(db);
 
-  // 원본 노드 = 기관 자신의 링크 수 · 접은 노드 = 계열 맨 위만, 계열 distinct 편수(목록 카드의 첫 수와 같다 — 두 자식에 걸린 논문 1편).
-  const nodes = list.map((r) => ({ id: r.institutionId, slug: r.slug, name: r.name, papers: r.directPaperCount }));
-  const familyPapers = new Map(list.map((r) => [r.institutionId, r.paperCount] as const));
-  const raw = layoutMovementGraph(buildMovementGraph(nodes, movesOf(columns)));
-  const collapsed = layoutMovementGraph(
-    buildMovementGraph(collapseMovementNodes(nodes, family, familyPapers), movesOf(foldColumns(columns, family))),
-  );
-  const familySlug = Object.fromEntries(nodes.map((n) => [n.id, ctx.insts.get(family.topOf(n.id))?.slug ?? n.slug] as const));
+  // ① 행의 사람 수 — 기관 페이지 머리 "논문에 적힌 사람 N명"과 같은 셈(맨 위 기관 = 계열 단계 · 산하 기관 = 기관 단계)
+  const familyPeople = peopleAt(book.authors, "family");
+  const instPeople = peopleAt(book.authors, "institution");
+  const people = Object.fromEntries(list.map((r) => {
+    const at = (book.family.topOf(r.institutionId) === r.institutionId ? familyPeople : instPeople).get(r.institutionId);
+    return [r.institutionId, at?.printed.length ?? 0] as const;
+  }));
+  // ② 오간 사람 — 지도 `어디서 어디로` 보기와 같은 묶음(같은 열 · 같은 함수). 별(onSky)은 이 화면에 없다.
+  const log = buildMoveLog({
+    columns: book.columns, topOf: book.family.topOf, onSky: new Set(), nowOf: book.ctx.nowOf,
+    verified: new Set(book.authors.filter((p) => p.identity.verified).map((p) => p.authorId)),
+    institutions: new Map([...book.insts.values()].map((i) => [i.id, { name: i.name, slug: i.slug }] as const)),
+  });
+  const moveRows = log.groups.pair.map((g) => ({ key: g.key, segs: groupRowSegs(log, g, { showYears: true, showUnknown: true, links: true }) }));
+  const movers = new Set(log.moves.map((m) => m.authorId)).size;
 
   const muted: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)" };
+  const withPapers = list.filter((r) => r.paperCount > 0).length;
 
-  // 미귀속 표기의 재지정 대상 = 흡수되지 않은 기관 전량(aliasReassignTargets — 상세 페이지·인박스 alias 카드와 같은 목록).
-  // 미귀속 행이 없으면 절 자체를 그리지 않으므로 조회도 하지 않는다.
+  // 기관으로 묶이지 않은 표기의 재지정 대상 = 흡수되지 않은 기관 전량(aliasReassignTargets — 상세 페이지·인박스 alias 카드와 같은 목록).
+  // 그 행이 없으면 절 자체를 그리지 않으므로 조회도 하지 않는다.
   const institutionOptions = orphans.length === 0 ? [] : await aliasReassignTargets(db);
 
   return (
@@ -66,45 +76,45 @@ export default async function InstitutionsPage(props: { searchParams: Promise<Re
       )}
       <LensTabs current="institutions" />
       <h1 style={{ marginBottom: 4, marginTop: 0 }}>{tFull("institutions")}</h1>
-      <p style={{ ...muted, marginTop: 0 }}>
-        서재 논문의 소속·기관 표기를 표기 원장으로 접어 세운 기관 {list.length}곳(흡수된 기관 제외) — 앵커별로 거르고 열 머리(편수·앵커·연도)로 정렬할 수 있습니다
-      </p>
+      <p style={{ ...muted, marginTop: 0 }}>{institutionsSubtitle(withPapers)}</p>
 
       <InstitutionListBody
         list={list}
         anchors={anchorsView.anchors}
         view={view}
+        people={people}
+        movers={movers}
         after={
           <>
-            <div style={{ marginTop: 20 }}>
-              <MovementGraph raw={raw} collapsed={collapsed} familySlug={familySlug} />
-            </div>
-            {/* 승격 회차 진행 한 줄(§11 운영) — /status 카드(T7)와 같은 사실을 여기서도 한 줄로 말한다.
-                "3회 실패" = 인박스 소속 표기 흐름의 대기 수(같은 술어 ALIAS_AWAITING_USER) — 그 흐름으로 잇는다. */}
-            <p style={{ ...muted, marginTop: 16 }}>
-              표기: 자동 처리 대기 {aliasSummary.pending} ·{" "}
-              <Link href={withFrom(inboxHref("alias"), "/institutions")} style={{ color: "var(--link)" }}>
-                3회 실패 {aliasSummary.failed}
-              </Link>{" "}
-              · 기관 아님 {aliasSummary.notInstitution}
-            </p>
+            <InstitutionMoves
+              title={MOVES_SECTION_TITLE} help={MOVES_SECTION_HELP} rows={moveRows}
+              mapHref={movesLensHref({ by: "pair" })} mapText={MAP_MOVES_TEXT} from="/institutions"
+            />
 
-            {/* 미귀속 표기(institution_id IS NULL) — 기관별 별칭 표는 기관 문맥이라 승격 대기·"기관 아님" 행이 갈 곳이
-                없다(§11 운영 "별칭 표에서 훑어보기"를 화면이 닫는 자리 — 코디네이터 판정, 스펙 §8 보강).
-                표 컴포넌트는 상세 ⑨와 **같은 AliasSections**(AliasTable + "쓰이지 않는 옛 표기" 접힘 — §15.6)다 — 재지정 select·되돌리기·
-                재시도가 같은 술어로 선다.
-                행이 든 institutionId(null이면 미귀속)로 재시도 버튼이 갈린다: 이 절의 행은 전부 null이라 "기관 아님"·
-                되돌려 미귀속이 된 행에도 버튼이 서고, 상세 ⑨의 행은 전부 귀속이라 pending 조건만 남아 표시가 무변이다.
-                0행이면 절째 생략 — 빈 틀은 정보가 없다(EntityLinkCards와 같은 판단). */}
-            {orphans.length > 0 && (
-              <section style={{ marginTop: 20 }}>
-                <h2 style={{ fontSize: FS[1], marginBottom: 4 }}>미귀속 표기 {orphans.length}건</h2>
-                <p style={{ ...muted, marginTop: 0 }}>
-                  아직 기관으로 접히지 않은 표기(승격 대기)와 &ldquo;기관 아님&rdquo; 판정 — 재지정하거나 다음 승격 회차로 되돌릴 수 있습니다.
+            {/* ▸ 관리 — 읽는 흐름 밖(기관 상세와 같은 자리): 행에서 걷은 운영 표지 · 서재 논문이 없는 기관 · 표기 요약 · 기관으로 묶이지 않은 표기 표. */}
+            <details id="manage" style={{ marginTop: GAP.block, borderTop: "1px solid var(--border)", paddingTop: GAP.inner }}>
+              <summary className="pl-manage" style={{ fontSize: FS[0], color: "var(--muted)", cursor: "pointer", minHeight: TOUCH_TARGET, display: "flex", alignItems: "center" }}>{MANAGE}</summary>
+              <InstitutionListManage list={list} view={view} />
+              {/* 승격 회차 진행 한 줄(§11 운영) — /status 카드(T7)와 같은 사실. "3회 실패" = 인박스 소속 표기 흐름의 대기 수(같은 술어 ALIAS_AWAITING_USER). */}
+              <section style={{ marginTop: GAP.block }}>
+                <h3 style={H3}>{MANAGE_ALIASES}</h3>
+                <p style={{ ...muted, margin: "0 0 8px" }}>
+                  자동 처리 대기 {aliasSummary.pending} ·{" "}
+                  <Link href={withFrom(inboxHref("alias"), "/institutions")} style={{ color: "var(--link)" }}>
+                    3회 실패 {aliasSummary.failed}
+                  </Link>{" "}
+                  · 기관 아님 {aliasSummary.notInstitution}
                 </p>
-                <AliasSections rows={orphans} institutions={institutionOptions} />
+                {/* 기관으로 묶이지 않은 표기(institution_id IS NULL) — 기관별 별칭 표는 기관 문맥이라 승격 대기·"기관 아님" 행이 갈 곳이 없다(§11 운영).
+                    표 컴포넌트는 상세 관리와 같은 AliasSections(재지정 select·되돌리기·재시도가 같은 술어로 선다). 0행이면 절째 생략. */}
+                {orphans.length > 0 && (
+                  <>
+                    <p style={{ ...muted, margin: "8px 0 4px" }}>{orphanAliasesText(orphans.length)}</p>
+                    <AliasSections rows={orphans} institutions={institutionOptions} />
+                  </>
+                )}
               </section>
-            )}
+            </details>
           </>
         }
       />

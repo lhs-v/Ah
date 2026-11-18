@@ -56,6 +56,18 @@ export function fmtYmd(d: Date, tz?: string): string {
   return `${calParts(d, tz).y}-${fmtDate(d, tz)}`;
 }
 
+/** "2026년 10월 20일"(로컬 — fmtYmd와 같은 구성요소) — 읽는 화면의 날짜(기관 스펙 §17.1 규칙 2: 상대 시간어 대신 절대 날짜 · 수정 이력 행 ·
+ *  서재에 들임 줄). tz를 주면 그 시간대(IANA)로 읽는다. */
+export function fmtDayKo(d: Date, tz?: string): string {
+  const c = calParts(d, tz);
+  return `${c.y}년 ${c.mo}월 ${c.da}일`;
+}
+
+/** "2026년 10월 20일 14:03" — 관리 접힘의 갱신 상태 줄(기관·저자 `▸ 관리` — 해 없는 "10-20 14:03" 대신, 기관 스펙 §17.1 규칙 2). */
+export function fmtDayTimeKo(d: Date, tz?: string): string {
+  return `${fmtDayKo(d, tz)} ${fmtAbs(d, tz).slice(6)}`;
+}
+
 /** 상대 시각을 쓰는 기한 — 넘으면 날짜로 적는다("23일 전"은 날짜보다 읽기 어렵다 — 스포트라이트 스펙 §5 요소 5). */
 export const RECENT_REL_MS = 7 * 86_400_000;
 

@@ -89,7 +89,6 @@ import {
   MOVES_VIEW_DEFAULT, MOVE_ARROW_ALPHA, MOVE_ARROW_HEAD_L, MOVE_ARROW_HEAD_W, MOVE_ARROW_LINE_W, MOVE_MARK_LEN,
   bowedCurve, groupKeyFor, parseMovesView, pickOf, skyOf, writeMovesView, type MovesView,
 } from "./moves-lens";
-import { MovesProtoBar } from "./moves-proto-bar";
 import { cmpStr } from "@/lib/cmp";
 import { BTN, BTN_SM, GROUP_DIVIDER, PANEL, PANEL_INK, SEG_ON_BG, seg, toggle } from "./panel-style";
 import { apiCall } from "@/app/api-call";
@@ -1122,7 +1121,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // 사람 보기(엔티티 지도 스펙 §9 · 11-15 기관·저자 리뉴얼 시안): `기관·저자`를 누르면 계보 하늘은 그대로 두고 오른쪽 카드 자리(폴드 = 아래 시트)에
   //   앵커마다 이끄는 기관·저자 목록 → 고르면 그 논문 별만 선명하게 별자리로 이어지고 같은 자리가 그 기관·사람 카드가 된다.
   //   모드는 geneology 그대로(하늘 배치·띠·점화 재사용), URL은 ?mode=entity&lens=&ent=. ?people=0이면 옛 엔티티 지도(정식이 되면 지운다).
-  //   셋째 렌즈 `오간 사람`(§9.6 — 11-16 시안): 기관 렌즈 응답의 moveLog를 읽는다. 주소 ?lens=moves&moves=year|pair&ent=<기관>&grp=<무리>&who=<저자>&refs=1.
+  //   셋째 렌즈 `오간 사람`(§9.6 · 기관 스펙 §17.4 — 2단계): 기관 렌즈 응답의 moveLog를 읽는다. 주소 ?lens=moves&moves=pair(보기 전환 — 기본 옮긴 해별로)
+  //   &ent=<기관>&grp=<묶음>&who=<저자>. 옛 시안 막대(moves-proto-bar)와 refs=는 걷었다.
   const [people, setPeople] = useState<{ lens: PeopleLensKey } | null>(null);
   const [peopleSel, setPeopleSel] = useState<string | null>(null);
   const peopleSelRef = useRef<string | null>(null);
@@ -1136,7 +1136,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   /** 렌즈 바꾸기 — 고른 것을 풀고 연다(오간 사람은 기관 거르기만 받을 수 있다 — ent). */
   const openPeopleLens = (lens: PeopleLensKey, ent: string | null = null) => {
     setPeopleSel(null);
-    setMovesView({ ...MOVES_VIEW_DEFAULT, by: movesView.by, refs: movesView.refs, ent: lens === "moves" ? ent : null });
+    setMovesView({ ...MOVES_VIEW_DEFAULT, by: movesView.by, ent: lens === "moves" ? ent : null });
     setPeople({ lens });
   };
 
@@ -5252,17 +5252,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           </BottomSheet>
         ) : (selected ? null : body);
       })()}
-      {/* 오간 사람 시안 막대(§9.6 — 11-16 실제 경로 시안): 무리 기준 해마다|쌍마다 · 근거 번호. 하늘 위에 떠서 카드·시트와 겹치지 않는다
-          (데스크톱 = 컨트롤 창 오른쪽 아래 — 위 가운데는 관측 기록 줄 자리 · 폴드 = 칩 줄 아래). 논문 카드가 열리면 쉰다(그 자리에 별빛 띠
-          독이 선다 — 막대가 다루는 목록도 그동안 가려진다). 정식이 되면 지운다. */}
-      {people?.lens === "moves" && !selected && (
-        <MovesProtoBar
-          view={movesView} onView={patchMovesView}
-          style={touchLayout
-            ? { top: touchTop, left: GAP.inner }
-            : { bottom: GAP.inner, left: (PANEL.left as number) + (PANEL.width as number) + GAP.inner }}
-        />
-      )}
       {/* 폴드 근처 줄(2026-11-07 겹침 개선): 첫 화면에서는 손가락 안에 별이 여럿 들 수 있다 — 탭한 자리 근처의 다른 별을 시트 바로 위에서 고른다.
           시트 손잡이의 투명 누름 띠 위에 놓는다. peek에서만(시트가 올라오면 지도가 가려져 뜻이 없다). */}
       {touchLayout && selected && !filterOpen && sheetStage === "peek" && nearbyGroup.includes(selected.id) && nearbyGroup.length > 1 && (

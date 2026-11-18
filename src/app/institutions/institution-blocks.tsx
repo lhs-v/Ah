@@ -22,12 +22,12 @@ import { showAllText, type PeopleView } from "@/institutions/position-words";
 export const PAPERS_SHOWN = 20;
 export const PEOPLE_SHOWN = 15;
 
-/** `N편 모두 보기 ▾` / `N편 접기 ▴` — 누르는 높이 44 · aria-expanded. */
-function ShowAll(props: { n: number; unit: "명" | "편"; open: boolean; onToggle: () => void; controls: string }) {
+/** `N편 모두 보기 ▾` / `N편 접기 ▴` — 누르는 높이 44 · aria-expanded. text를 주면 그 말(저자 페이지 · /institutions 오간 사람). */
+export function ShowAll(props: { n: number; unit: "명" | "편"; open: boolean; onToggle: () => void; controls: string; text?: string }) {
   return (
     <button type="button" aria-expanded={props.open} aria-controls={props.controls} onClick={props.onToggle}
       style={{ display: "inline-flex", alignItems: "center", minHeight: TOUCH_TARGET, padding: 0, border: 0, background: "transparent", fontFamily: "inherit", fontSize: FS[0], color: "var(--link)", cursor: "pointer" }}>
-      {showAllText(props.n, props.unit, props.open)}
+      {props.text ?? showAllText(props.n, props.unit, props.open)}
       <span aria-hidden style={{ marginLeft: 4 }}>{props.open ? "▴" : "▾"}</span>
     </button>
   );
@@ -35,15 +35,21 @@ function ShowAll(props: { n: number; unit: "명" | "편"; open: boolean; onToggl
 
 const H2: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 };
 
-/** 논문 행 하나 — 해 · 제목(두 줄까지) / 둘째 줄. */
-function PaperRow(props: { row: InstitutionPaperRowView; from: string }) {
+/** 논문 행 하나 — 해 · 제목(두 줄까지) / 둘째 줄. external = 원문 링크(새 창 · 제목 끝 ↗ — 저자 대표 논문). 저자 서재 논문·대표 논문도 이 행이다. */
+export function PaperRow(props: { row: InstitutionPaperRowView & { external?: boolean }; from: string }) {
   const { row, from } = props;
   return (
     <div className="pl-paper" style={{ fontSize: FS[0] }}>
       <span style={{ color: "var(--muted)" }}>{row.year ?? "—"}</span>
-      <Link href={withFrom(row.href, from)} className="pl-paper-title" style={{ color: "var(--text)", textDecoration: "none", lineHeight: 1.45 }}>
-        {row.title}
-      </Link>
+      {row.external ? (
+        <a href={row.href} target="_blank" rel="noopener noreferrer" className="pl-paper-title" style={{ color: "var(--text)", textDecoration: "none", lineHeight: 1.45 }}>
+          {`${row.title} ↗`}
+        </a>
+      ) : (
+        <Link href={withFrom(row.href, from)} className="pl-paper-title" style={{ color: "var(--text)", textDecoration: "none", lineHeight: 1.45 }}>
+          {row.title}
+        </Link>
+      )}
       <span className="pl-paper-second" style={{ color: "var(--muted)", marginTop: 2 }}>
         <Segs segs={row.second} base="muted" from={from} />
       </span>

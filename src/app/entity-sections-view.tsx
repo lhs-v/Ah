@@ -3,7 +3,7 @@
 //   ① 정의 메타 줄(인라인 출처 + 편집 ✎ — **항상 렌더**: CWC-only 페이지가 첫 사용자 편집의
 //      주 사용처라, 출처 줄이 없어도 ✎만은 선다) + 갱신 후보 배너(잠긴 절 · 목업 ④)
 //   ② "서재에서의 쓰임"(usage 절 + 절이 있으면 ✎ + 같은 배너 — 절별 독립 판정. 라벨 문구의 단일
-//      원천은 app/entity-labels.ts SECTION_LABEL_BY_KIND이고 kind별로 갈린다 — 저자·기관은 "서재에서의 궤적")
+//      원천은 app/entity-labels.ts SECTION_LABEL_BY_KIND이고 kind별로 갈린다 — 저자·기관은 "서재 논문 요약")
 //   ③ CWC 원문 접이식 ④ 전체 이력 접이식.
 // 조회 없는 순수 렌더 — 절 스냅샷·이력은 페이지가 읽어 내려준다(테스트·재사용이 쉬운 쪽).
 
@@ -20,7 +20,7 @@ import type {
 import { ENTITY_MARKDOWN, ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { SectionEditor } from "@/app/section-editor";
 import { withFrom } from "@/app/nav-back";
-import { fmtAbs, fmtDate, fmtWhen } from "@/app/format-time";
+import { fmtAbs, fmtDayKo } from "@/app/format-time";
 // 라벨은 entity-labels.ts로 추출(Task 5) — /status 내부 피드와 단일 원천. 전수성 장치는 그쪽의
 // `Record<HistoryRow["action"], string>` 타입 주석 자체다(action 값이 늘면 정의 지점이 컴파일에서
 // 깨진다 — F-Task 5 리뷰 무력화 실측). 여기 직접 인덱싱은 그 정밀 타입의 수혜자다.
@@ -35,17 +35,17 @@ const metaRowStyle: React.CSSProperties = {
   display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", marginTop: 6, maxWidth: READ_MEASURE_W,
 };
 
-/** 절 인라인 출처(§6 목업: `08-04 <논문명> 때문에 갱신`) — 논문명은 그 논문 링크. */
+/** 절 인라인 출처(§6 목업: `08-04 <논문명> 때문에 갱신` → 2단계 `2026년 8월 4일 <논문명> 때문에 갱신` — 기관 스펙 §17.1 규칙 2, 해 없는 날짜를 걷었다) — 논문명은 그 논문 링크. */
 function InlineSource(props: { p: SectionProvenance; backPath: string; locked: boolean; autoLabel: string }) {
   const { p, backPath, locked, autoLabel } = props;
   if (p.actor === "user") {
     // "잠김"은 출처(마지막 변경 주체)가 아니라 절의 현재 잠금 상태를 따른다 — 사용자가 수정 후
     // 잠금만 해제한 절(Task 3의 unlock)에 "잠김"이 남아 거짓말하는 것을 막는다.
-    return <span style={metaTextStyle}>{fmtDate(p.at)} 내가 수정{locked ? " · 잠김" : ""}</span>;
+    return <span style={metaTextStyle}>{fmtDayKo(p.at)} 내가 수정{locked ? " · 잠김" : ""}</span>;
   }
   return (
     <span style={{ ...metaTextStyle, minWidth: 0 }}>
-      {fmtDate(p.at)}{" "}
+      {fmtDayKo(p.at)}{" "}
       {p.sourcePaperId != null && p.sourcePaperTitle != null ? (
         <>
           <Link
@@ -130,17 +130,17 @@ function UpdateBanner(props: { candidates: UpdateCandidate[] | undefined; backPa
   );
 }
 
-/** 이력 한 행 — /status 실행 이력과 같은 행 문법(flex·상대+절대 시각 2줄). 절 라벨은 kind별
- *  (SECTION_LABEL_BY_KIND — 저자 페이지는 "누구인가/서재에서의 궤적")이라 kind를 받는다. */
-function historyRow(r: HistoryRow, i: number, now: number, kind: EntityKind) {
+/** 이력 한 행 — /status 실행 이력과 같은 행 문법(flex · 날짜 + 시각 2줄). 날짜는 절대 날짜 "2026년 10월 20일"(기관 스펙 §17.1 규칙 2 —
+ *  옛 상대 시각 "29일 전"은 읽는 날마다 뜻이 바뀐다 · 2단계, 이 부품이 서는 모든 페이지). 절 라벨은 kind별(SECTION_LABEL_BY_KIND)이라 kind를 받는다. */
+function historyRow(r: HistoryRow, i: number, kind: EntityKind) {
   const detail = [r.sourcePaperTitle, r.reason].filter((x) => x != null).join(" · ");
   return (
     <div key={i} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
-      <span style={{ flex: "0 0 84px", display: "flex", flexDirection: "column", gap: 1 }}>
-        <span style={{ fontSize: FS[0], color: "var(--muted)" }}>{fmtWhen(r.createdAt, now)}</span>
-        <span style={{ fontSize: FS_BADGE, color: "var(--muted)", opacity: 0.75 }}>{fmtAbs(r.createdAt)}</span>
+      <span style={{ flex: "0 0 112px", display: "flex", flexDirection: "column", gap: 1 }}>
+        <span style={{ fontSize: FS[0], color: "var(--muted)", whiteSpace: "nowrap" }}>{fmtDayKo(r.createdAt)}</span>
+        <span style={{ fontSize: FS_BADGE, color: "var(--muted)", opacity: 0.75 }}>{fmtAbs(r.createdAt).slice(6)}</span>
       </span>
-      <span style={{ flex: "0 0 72px", fontSize: FS[0], color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+      <span style={{ flex: "0 0 96px", fontSize: FS[0], color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
         {SECTION_LABEL_BY_KIND[kind][r.sectionKey]}
       </span>
       <span style={{ flex: "0 0 56px", fontSize: FS[0], color: "var(--text)" }}>{ACTION_LABEL[r.action]}</span>
@@ -177,7 +177,6 @@ export function EntitySectionsView(props: {
 }) {
   const { kind, id, slug, descriptionSource, cwcDescription, sections, view, hideHistory, renderText } = props;
   const autoLabel = props.autoLabel ?? "LLM 갱신";
-  const now = Date.now();
   // href·렌더러 선택은 kind 화면 테이블에서(entity-kind-ui.ts — E-Task 1: 삼항·이분이던 자리.
   // "분야만 TaskMarkdown"의 근거는 ENTITY_MARKDOWN 항목 주석에 이사).
   const backPath = ENTITY_PAGE_HREF[kind](slug);
@@ -249,7 +248,7 @@ export function EntitySectionsView(props: {
       {!hideHistory && view.history.length > 0 && (
         <details style={{ marginTop: 16 }}>
           <summary style={{ fontSize: FS[0], color: "var(--muted)", cursor: "pointer" }}>수정 이력 {view.history.length}건</summary>
-          {view.history.map((r, i) => historyRow(r, i, now, kind))}
+          {view.history.map((r, i) => historyRow(r, i, kind))}
         </details>
       )}
     </>

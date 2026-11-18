@@ -1079,7 +1079,7 @@ export type InstitutionListItem = {
 /*
  * 기관 쪽 동률 가르기 — `cmpStr`(@/lib/cmp — UTF-16 코드유닛 비교, 로케일 비교 아님). 기관 사이클은
  * 이 규율 한 벌로 통일한다(T7 최종 리뷰 이월; 기관 상세 저자표도 감사 A68에서 합류):
- * 이동 그래프(movement-layout)·궤적(trajectory)·선별(select)·프롬프트가 이미 코드유닛이라, 목록만
+ * 오간 사람 묶음(entity-map/moves)·궤적(trajectory)·선별(select)·프롬프트가 이미 코드유닛이라, 목록만
  * 로케일에 기대면 러너가 보는 순서와 화면이 보는 순서가 ICU 로케일에 따라 갈린다. 이 파일의 다른 렌즈
  * (분야·개념·저자·벤치마크) 정렬도 감사 B6에서 같은 cmpStr로 합류했다.
  */
@@ -1185,7 +1185,7 @@ export type InstitutionPaperRow = {
   title: string | null;
   year: string | null;
   via: (typeof paperInstitutions.$inferSelect)["via"];
-  /** 이 논문에서 **이 기관 소속**인 서재 저자(position 오름) — 순번 라벨은 화면이 authorPositionLabel로. */
+  /** 이 논문에서 **이 기관 소속**인 서재 저자(position 오름) — 저자 자리 말은 화면이 position-words authorSlotText로. */
   authors: { slug: string; name: string; position: number; isFirst: boolean }[];
   authorCount: number; // 그 논문의 저자 총수(순번 라벨 분모)
 };

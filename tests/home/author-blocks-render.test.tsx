@@ -10,11 +10,14 @@ import type { ReactElement } from "react";
 import { ProfileAuthorTable } from "@/app/authors/profile-author-table";
 import type { AuthorListItem } from "@/classify/lens-queries";
 import type { SectionView } from "@/app/anchor-sections";
-import { AuthorHeader } from "@/app/authors/author-header";
-import { AuthorProfileSection } from "@/app/authors/author-profile-section";
-import { AuthorLibraryTimeline } from "@/app/authors/author-library-timeline";
-import { AuthorOutsideTables } from "@/app/authors/author-outside-tables";
+import { AuthorHeader, isVerifiedIdentity } from "@/app/authors/author-header";
+import { AuthorProfileSection, PROFILE_AMBIGUOUS_TEXT, PROFILE_CORRECTED_TEXT, PROFILE_NONE_TEXT } from "@/app/authors/author-profile-section";
+import { AuthorLibraryPapers, AuthorRepresentativePapers } from "@/app/authors/author-blocks";
+import { recentYears, representativeRows } from "@/app/authors/author-view";
 import { AuthorIdentityBlock } from "@/app/authors/author-identity-block";
+import {
+  IDENTITY_UNCHECKED, NOW_AFFILIATION_NONE, REPRESENTATIVE_NONE, REPRESENTATIVE_TRUNCATED, recentPapersText, representativeCaption, topCitedText,
+} from "@/institutions/position-words";
 import { CONFIRM_IDENTITY_LABEL } from "@/app/authors/author-identity-controls";
 import type { AuthorDetail } from "@/classify/lens-queries";
 
@@ -43,7 +46,7 @@ describe("ProfileAuthorTable — /authors '프로필 저자(서재 3편+)' 목�
   });
   it("미검증(null)은 '미검증' · 요청 중이면 '● 갱신 요청됨' 점 · attempts≥3이면 '3회 실패'", () => {
     const html = render(<ProfileAuthorTable anchors={[]} view={V} rows={[{ ...row, identityVerdict: null, refreshRequestedAt: at, verifyAttempts: 3, lastReviewedAt: null }]} />);
-    expect(html).toContain("미검증");
+    expect(html).toContain("확인 전");
     expect(html).toContain("● 갱신 요청됨");
     expect(html).toContain("3회 실패");
   });
@@ -85,97 +88,126 @@ const detail: AuthorDetail = {
 };
 const backPath = "/authors/ilya-sutskever";
 
-describe("AuthorHeader — ①", () => {
-  it("이름·별칭·지표 3·S2 앵커·배지·소속 세 출처(LLM·S2 프로필·논문 첫 쪽)·서재 검색 링크", () => {
-    const html = render(<AuthorHeader detail={detail} latestReason="첫 검증" />);
+// 지금 소속 재료(position-view authorNow의 모양) — 확인 있음 · 없음
+const nowChecked = {
+  segs: [
+    { text: "지금 소속: ", tone: "text" as const }, { text: "Safe Superintelligence Inc.", href: "/institutions/ssi", tone: "text" as const },
+    { text: " (2026년 9월 확인)", tone: "muted" as const },
+  ],
+  checked: true,
+  sources: {
+    items: [
+      { parts: [{ text: "2026년 9월 확인 — ssi.inc의 문장" }], quote: "Ilya is building SSI.", quoteJoin: " " as const, links: [{ label: "↗", href: "https://ssi.inc/", external: true, aria: "ssi.inc 열기" }] },
+      { parts: [{ text: "Semantic Scholar 프로필(날짜 없음)" }], quote: "OpenAI", links: [] },
+    ],
+    notes: [],
+  },
+};
+const nowNone = { segs: [{ text: NOW_AFFILIATION_NONE, tone: "text" as const }], checked: false, sources: null };
+
+describe("AuthorHeader — 머리(기관 스펙 §17.4 저자 · 2단계)", () => {
+  it("지금 소속: X (YYYY년 M월 확인) + 출처 ▾ · 다른 표기 · 밖 링크(Semantic Scholar 프로필 ↗) — 옛 세 출처 줄·지표·배지는 머리에 없다", () => {
+    const html = render(<AuthorHeader detail={detail} now={nowChecked} from={backPath} />);
     expect(html).toContain("Ilya Sutskever");
-    expect(html).toContain("I. Sutskever");
-    expect(html).toContain("h 74");
-    expect(html).toContain("논문 120");
-    expect(html).toContain("인용 300,000");
+    expect(html).toContain("다른 표기: I. Sutskever");
+    expect(html).toContain("지금 소속: ");
+    expect(html).toMatch(/href="\/institutions\/ssi\?from=[^"]*"[^>]*>Safe Superintelligence Inc\.<\/a>/);
+    expect(html).toContain(" (2026년 9월 확인)");
+    expect(html).toContain(">출처 ▾<");
     expect(html).toContain('href="https://www.semanticscholar.org/author/1701686"');
-    expect(html).toContain('title="첫 검증"');
-    expect(html).toContain("확인됨");
-    expect(html).toContain("LLM: SSI");
-    expect(html).toContain("S2 프로필(날짜 없음): OpenAI"); // 날짜 없는 저자 프로필 값임을 라벨이 말한다(기관 스펙 §15.1)
-    expect(html).toContain("논문 첫 쪽: <a"); // 최신 서재 논문 첫 쪽 소속 — 접혔으면 기관 링크
-    expect(html).toContain('href="/institutions/google-deepmind"'); // 접힌 소속만 링크
-    expect(html).toContain(">Google Brain</a>");
-    expect(html).not.toContain("S2: "); // 옛 라벨
-    expect(html).not.toContain("논문: ");
-    expect(html).toContain(`href="/library?q=${encodeURIComponent("Ilya Sutskever")}"`);
-    expect(html).not.toContain("재수확 대기");
+    expect(html).toContain(">Semantic Scholar 프로필 ↗<");
+    // 출처 셋 병기 줄 · 지표 · 배지 · 서재 검색은 읽는 머리에서 걷었다(출처 칸 · 대표 논문 · 관리로)
+    for (const gone of ["LLM:", "S2 프로필", "논문 첫 쪽", "h 74", "인용 300,000", "수확", "확인됨", "서재에서 검색", "재수확"]) expect(html).not.toContain(gone);
+    expect(html).not.toContain(IDENTITY_UNCHECKED); // confirmed
   });
-  // 기관 스펙 §15.6(11-16): S2 프로필 값은 날짜 없는 저자 입력 — 같은 표기가 다른 층에서 기관으로 접혀 있어도 링크가 아니다.
-  // 행위 변경: 전엔 "Google Brain"이 첫 쪽에서 접혀 있으면 S2 칸의 같은 표기도 /institutions 링크로 걸렸다.
-  it("S2 프로필 값은 평문 — affiliationInstitutions에 같은 표기가 있어도 href 없음(첫 쪽·LLM 칸만 기관 링크)", () => {
-    const html = render(<AuthorHeader detail={{ ...detail, s2Affiliations: ["Google Brain", "Stanford University"] }} latestReason={null} />);
-    expect(html).toContain("S2 프로필(날짜 없음): Google Brain · Stanford University</span>");
-    const s2Span = html.slice(html.indexOf("S2 프로필(날짜 없음)"), html.indexOf("논문 첫 쪽:"));
-    expect(s2Span).not.toContain("<a");
-    expect(s2Span).not.toContain("href=");
-    expect((html.match(/href="\/institutions\/google-deepmind"/g) ?? []).length).toBe(1); // 논문 첫 쪽 칸의 링크 하나뿐
-  });
-  it("교정 후 미수확(authorFetchedAt null ∧ corrected) → '재수확 대기' · attempts≥3(요청 없음) → 자동 실패 배지", () => {
-    const html = render(<AuthorHeader detail={{ ...detail, identityVerdict: "corrected", authorFetchedAt: null, hIndex: null, verifyAttempts: 3 }} latestReason={null} />);
-    expect(html).toContain("재수확 대기");
-    expect(html).toContain("자동 처리 3회 실패");
+  it("지금 소속: 확인된 기록 없음 · 신원 판정 전·모호·되돌림이면 이름 옆 `확인 전`(지도 오간 사람 카드와 같은 규칙) · 확인 대신 출처가 없으면 단추 없음", () => {
+    for (const verdict of [null, "ambiguous", "reverted"] as const) {
+      const html = render(<AuthorHeader detail={{ ...detail, identityVerdict: verdict }} now={nowNone} from={backPath} />);
+      expect(html).toContain(NOW_AFFILIATION_NONE);
+      expect(html).toContain(`>${IDENTITY_UNCHECKED}<`);
+      expect(html).not.toContain("출처 ▾");
+    }
+    expect(render(<AuthorHeader detail={{ ...detail, identityVerdict: "corrected" }} now={nowNone} from={backPath} />)).not.toContain(IDENTITY_UNCHECKED);
+    expect(isVerifiedIdentity("confirmed") && isVerifiedIdentity("corrected") && !isVerifiedIdentity(null)).toBe(true);
   });
 });
 
-describe("AuthorProfileSection — ③", () => {
-  it("definition 있으면 마크다운 + 출처 배지 '정리됨'", () => {
+describe("AuthorProfileSection — 관리 안 자동으로 쓴 소개 전문", () => {
+  it("definition 있으면 마크다운(출처 배지 '정리됨' 없음 — 출처는 절 블록이)", () => {
     const html = render(<AuthorProfileSection detail={{ ...detail, description: { text: "OpenAI **공동창업자**.", source: "curated" } }} />);
     expect(html).toContain("<strong>공동창업자</strong>");
-    expect(html).toContain("정리됨");
+    expect(html).not.toContain("정리됨");
   });
-  it("없으면 verdict별 문구 — ambiguous/corrected/그 외", () => {
-    expect(render(<AuthorProfileSection detail={{ ...detail, identityVerdict: "ambiguous" }} />)).toContain("정체성 미확정 — 프로필 생략");
-    expect(render(<AuthorProfileSection detail={{ ...detail, identityVerdict: "corrected" }} />)).toContain("교정됨 — 다음 저자 프로필 잡 뒤 자동 작성");
-    expect(render(<AuthorProfileSection detail={detail} />)).toContain("아직 프로필이 없습니다");
+  it("없으면 왜 없는지 쉬운 말 — 모호 · 바로잡은 뒤 다음 자동 처리 · 그 밖(잡·러너 없음)", () => {
+    expect(render(<AuthorProfileSection detail={{ ...detail, identityVerdict: "ambiguous" }} />)).toContain(PROFILE_AMBIGUOUS_TEXT);
+    expect(render(<AuthorProfileSection detail={{ ...detail, identityVerdict: "corrected" }} />)).toContain(PROFILE_CORRECTED_TEXT);
+    expect(render(<AuthorProfileSection detail={detail} />)).toContain(PROFILE_NONE_TEXT);
+    for (const t of [PROFILE_AMBIGUOUS_TEXT, PROFILE_CORRECTED_TEXT, PROFILE_NONE_TEXT]) expect(t).not.toMatch(/(^|\s)잡(\s|$)|프로필 잡|러너|LLM|S2/);
   });
-  it("🔴 corrected라도 profile_snapshot_at_refresh가 섰으면 '자동 작성' 약속을 하지 않는다 — 갱신 회차가 이미 돌았다", () => {
+  it("🔴 corrected라도 profile_snapshot_at_refresh가 섰으면 '다음 자동 처리' 약속을 하지 않는다 — 갱신 회차가 이미 돌았다", () => {
     const html = render(<AuthorProfileSection detail={{ ...detail, identityVerdict: "corrected", profileSnapshotAtRefresh: detail.profileSnapshot }} />);
-    expect(html).toContain("아직 프로필이 없습니다");
-    expect(html).not.toContain("다음 저자 프로필 잡 뒤 자동 작성");
+    expect(html).toContain(PROFILE_NONE_TEXT);
+    expect(html).not.toContain(PROFILE_CORRECTED_TEXT);
   });
 });
 
-describe("AuthorLibraryTimeline — ⑥", () => {
-  it("연도·제목(withFrom 허브 링크)·순번 라벨·소속·공저자 칩(/authors/<slug>?from=)", () => {
-    const html = render(<AuthorLibraryTimeline papers={detail.libraryPapers} backPath={backPath} affiliationInstitutions={detail.affiliationInstitutions} />);
+describe("AuthorLibraryPapers — 서재 논문(행 두 줄 고정 · 칩 벽 없음)", () => {
+  const rows = [
+    {
+      paperId: "00000000-0000-4000-8000-000000000010", year: "2017", title: "Attention Is All You Need", href: "/papers/00000000-0000-4000-8000-000000000010",
+      second: [
+        { text: "그때 ", tone: "muted" as const }, { text: "Google Brain", href: "/institutions/google-deepmind", tone: "text" as const },
+        { text: "\u00a0· ", tone: "muted" as const }, { text: "3번째 저자", tone: "muted" as const, unit: true },
+        { text: "\u00a0· ", tone: "muted" as const }, { text: "Carol Co", href: "/authors/carol-co", tone: "text" as const, join: true }, { text: "와", tone: "muted" as const },
+      ],
+    },
+  ];
+  it("해 · 제목(서재 논문 링크 ?from=) / `그때 Google Brain · 3번째 저자 · Carol Co와` — 이름은 링크 · 공저자 칩(테두리 알약) 없음", () => {
+    const html = render(<AuthorLibraryPapers title="서재 논문 1편" rows={rows} empty="—" from={backPath} />);
+    expect(html).toContain(">서재 논문 1편<");
     expect(html).toContain(`href="/papers/00000000-0000-4000-8000-000000000010?from=${encodeURIComponent(backPath)}"`);
-    expect(html).toContain("말미"); // position 2 of 3
-    expect(html).toContain("1저자"); // Solo
-    expect(html).toContain("Google Brain");
-    expect(html).toContain('href="/institutions/google-deepmind"'); // 논문별 소속도 접혔으면 기관 링크
+    expect(html).toContain("pl-paper-second");
+    expect(html).toContain(">그때 <");
     expect(html).toContain(`href="/authors/carol-co?from=${encodeURIComponent(backPath)}"`);
-    expect(html).toContain("Carol Co");
+    expect(html).toContain(">3번째 저자<");
+    expect(html).not.toContain("dashed"); // 옛 칩 테두리
+    expect(html).not.toMatch(/말미|공저/);
   });
-  it("0편이면 안내 한 줄", () => {
-    expect(render(<AuthorLibraryTimeline papers={[]} backPath={backPath} affiliationInstitutions={{}} />)).toContain("아직 서재에 이 저자의 논문이 없습니다");
+  it("0편이면 빈 줄 · 20편 넘으면 `N편 모두 보기`", () => {
+    expect(render(<AuthorLibraryPapers title="서재 논문 0편" rows={[]} empty="서재에 Ilya Sutskever의 논문이 아직 없습니다." from={backPath} />))
+      .toContain("서재에 Ilya Sutskever의 논문이 아직 없습니다.");
+    const many = Array.from({ length: 21 }, (_, i) => ({ ...rows[0], paperId: `p${i}` }));
+    expect(render(<AuthorLibraryPapers title="서재 논문 21편" rows={many} empty="" from={backPath} />)).toContain("21편 모두 보기");
   });
 });
 
-describe("AuthorOutsideTables — ⑦", () => {
-  it("두 표·제목 새 탭(arXiv 우선)·서재 보유 링크(withFrom)·양쪽 마커·캡션 fetchedAt", () => {
-    const html = render(<AuthorOutsideTables outside={detail.outside} snapshot={detail.profileSnapshot} backPath={backPath} />);
-    expect(html).toContain("인용 상위 10");
-    expect(html).toContain("최근 2년");
-    expect(html).toContain('href="https://arxiv.org/abs/1706.03762"');
-    expect(html).toContain('href="https://www.semanticscholar.org/paper/s2-new"');
+describe("AuthorRepresentativePapers — 대표 논문(Semantic Scholar 기준 · 서재에 있음)", () => {
+  const top = representativeRows(detail.outside!.topCited);
+  const recent = representativeRows(detail.outside!.recent);
+  it("서재에 있는 논문은 서재 논문 페이지 + `서재에 있음` · 없는 논문은 원문 ↗ · 머리 곁말 · 세로 고르기 둘", () => {
+    expect(top[0]).toMatchObject({ href: "/papers/00000000-0000-4000-8000-000000000010", external: false });
+    expect(recent[0]).toMatchObject({ href: "https://www.semanticscholar.org/paper/s2-new", external: true });
+    const caption = representativeCaption({ fetchedAt: "2026-09-07", paperCount: 120, citationCount: 300000, hIndex: 74 });
+    expect(caption).toBe("Semantic Scholar 기준 · 2026년 9월 7일에 받음 · 논문 120편 · 인용 300,000회 · h-index 74");
+    const html = render(
+      <AuthorRepresentativePapers title="대표 논문" caption={caption} notes={[]} topLabel={topCitedText(1)} top={top}
+        recentLabel={recentPapersText(2025, 2026, 1)} recent={recent} empty={null} from={backPath} />,
+    );
+    expect(html).toContain("Semantic Scholar에서 인용이 많은 논문 1편");
+    expect(html).toContain("2025–2026년에 나온 논문 1편");
+    expect(html).toContain('role="radiogroup"');
     expect(html).toContain(`href="/papers/00000000-0000-4000-8000-000000000010?from=${encodeURIComponent(backPath)}"`);
-    expect(html).toContain("상위·최근");
-    expect(html).toContain("서재 밖 인용 상위 미보유 0편");
-    expect(html).toContain("2026-09-07");
-    expect(html).not.toContain("잘려");
+    expect(html).toContain(">서재에 있음<");
+    expect(html).toContain("인용 100,000회");
+    expect(html).not.toMatch(/서재 밖|보유|상위·최근|S2 스냅샷/);
+    expect(recentYears({ fetchedAt: "2026-09-07T03:00:00.000Z" })).toEqual({ from: 2025, to: 2026 });
   });
-  it("truncated면 절단 안내 · 스냅샷 없으면 안내 한 줄만", () => {
-    const trunc = render(<AuthorOutsideTables outside={detail.outside} snapshot={{ ...detail.profileSnapshot!, truncated: true }} backPath={backPath} />);
-    expect(trunc).toContain("1,000편에서 잘려");
-    const none = render(<AuthorOutsideTables outside={null} snapshot={null} backPath={backPath} />);
-    expect(none).toContain("서재 밖 논문 스냅샷이 아직 없습니다");
-    expect(none).not.toContain("<table");
+  it("스냅샷이 없으면 한 줄(잡·러너 말 없음) · 1,000편에서 잘렸으면 덧말", () => {
+    const none = render(<AuthorRepresentativePapers title="대표 논문" caption="" notes={[]} topLabel="" top={[]} recentLabel={null} recent={[]} empty={REPRESENTATIVE_NONE} from={backPath} />);
+    expect(none).toContain(REPRESENTATIVE_NONE);
+    expect(none).not.toMatch(/잡|러너|지금 실행/);
+    const trunc = render(<AuthorRepresentativePapers title="대표 논문" caption="c" notes={[REPRESENTATIVE_TRUNCATED]} topLabel="t" top={top} recentLabel={null} recent={[]} empty={null} from={backPath} />);
+    expect(trunc).toContain(REPRESENTATIVE_TRUNCATED);
   });
 });
 

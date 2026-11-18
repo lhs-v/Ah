@@ -200,7 +200,8 @@ describe("엔티티 상세 5면 — 틀 READ_FRAME_W·PAGE_PAD(옛 860·'1rem') 
       ["benchmarks", "[slug]", "page.tsx"], ["tasks", "[slug]", "page.tsx"], ["concepts", "concept-wiki.tsx"],
       ["authors", "author-profile-section.tsx"], ["institutions", "institution-profile-section.tsx"],
     ]) {
-      expect({ f, has: code(src("app", ...f)).includes("<div style={{ marginTop: 16, maxWidth: READ_MEASURE_W }}>") }).toEqual({ f, has: true });
+      // 저자 소개 전문은 2단계(기관 스펙 §17.4 저자)부터 `▸ 관리` 안 절 제목 아래라 위 여백이 없다 — 글 열 폭만 본다
+      expect({ f, has: /<div style=\{\{ (marginTop: 16, )?maxWidth: READ_MEASURE_W \}\}>/.test(code(src("app", ...f))) }).toEqual({ f, has: true });
     }
     for (const dir of ["authors", "institutions"]) {
       expect({ dir, has: code(src("app", dir, "[slug]", "page.tsx")).includes('margin: "8px 0 0", maxWidth: READ_MEASURE_W }}>마지막 갱신에서 달라진 것') }).toEqual({ dir, has: true });
