@@ -3,7 +3,7 @@
  *   머리 = 서재 안 최근 인용자(연도 ≥ 올해−2)의 무게중심 쪽 · 연도 필터 · 스텁·서재 밖·자기 인용 제외 · 인용자 없음 → null.
  */
 import { describe, it, expect } from "vitest";
-import { cometHeading, headingFrom, recentCiters, RECENT_CITER_YEARS, topShareOf, COMET_TOP_SHARE } from "@/graph/comet-heading";
+import { cometHeading, headingFrom, recentCiters, RECENT_CITER_YEARS, topShareOf, COMET_TOP_SHARE, radialHeading } from "@/graph/comet-heading";
 
 // 혜성 2묶음 B — 별 혜성·위성 꼬리 판정(속도 > 0 중 상위 20%).
 describe("topShareOf", () => {
@@ -71,5 +71,12 @@ describe("cometHeading — 머리는 인용자 무게중심 쪽", () => {
     expect(cometHeading("c", links, nodes.map((n) => (n.id === "c" ? { ...n, x: undefined } : n)), NOW)).toBeNull();
     expect(headingFrom({ x: 0, y: 0 }, [{ x: 1, y: 0 }, { x: -1, y: 0 }])).toBeNull();
     expect(headingFrom({ x: 0, y: 0 }, [])).toBeNull();
+  });
+});
+
+describe("radialHeading — 인용자 없는 혜성의 머리(하늘 바깥 = 새 연도 쪽, 11-18)", () => {
+  it("원점에서 바깥 단위 벡터 · 원점이면 null", () => {
+    expect(radialHeading({ x: 3, y: 4 })).toEqual({ x: 0.6, y: 0.8 });
+    expect(radialHeading({ x: 0, y: 0 })).toBeNull();
   });
 });

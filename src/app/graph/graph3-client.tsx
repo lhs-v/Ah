@@ -40,7 +40,7 @@ import {
   STRIP_BEAM_DELAY_MS, STRIP_BEAM_MS,
   EASE_CAMERA, EASE_STANDARD, EASE_STANDARD_CSS, LONG_PRESS, stepFade, newStepFade, type StepFade,
 } from "@/graph/motion";
-import { recentCiters, headingFrom, topShareOf } from "@/graph/comet-heading";
+import { recentCiters, headingFrom, radialHeading, topShareOf } from "@/graph/comet-heading";
 import { COMET_RULES, pickComets, type CometRule } from "@/graph/comet-rise"; // 혜성 기준(지도 UX §11 — 규모 대비 성장률 · 비교용 `?comets=velocity`)
 import {
   constellationTitle, buildConstellation, constellationTree, constellationStep, pickNameSpot, trimSegment, placeLabels,
@@ -3221,7 +3221,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       if (replaying && replayHiddenRef.current.has(n.id)) continue;
       const x = n.x, y = n.y;
       if (x == null || y == null) continue;
-      // 방향: 보이는 최근 인용자들의 무게중심 쪽(머리) — 꼬리는 그 반대. 없으면 꼬리 없음(코마만).
+      // 방향: 보이는 최근 인용자들의 무게중심 쪽(머리) — 꼬리는 그 반대. 인용자가 없으면 하늘 바깥(새 연도) 쪽(radialHeading — 11-18).
       cometPts.length = 0;
       for (const cid of cometCiters.get(n.id) ?? []) {
         const c = nodeById.get(cid);
@@ -3229,7 +3229,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         if (replaying && replayHiddenRef.current.has(cid)) continue;
         cometPts.push({ x: c.x, y: c.y });
       }
-      const head = headingFrom({ x, y }, cometPts);
+      const head = headingFrom({ x, y }, cometPts) ?? radialHeading({ x, y });
       if (head) cometTailDirRef.current.set(n.id, { x: -head.x, y: -head.y }); // 단위 벡터(headingFrom) — 꼬리 쪽
       if (!head) continue; // 방향 없음 → 코마만(nodeCanvasObject)
       const norm = comets.normById.get(n.id) ?? 0;

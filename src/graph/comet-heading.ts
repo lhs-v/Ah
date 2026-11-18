@@ -65,6 +65,14 @@ export function headingFrom(self: { x: number; y: number }, citers: readonly { x
   return { x: dx / d, y: dy / d };
 }
 
+/** 인용자가 없는 혜성의 머리 방향 — 하늘 중심(원점)에서 바깥쪽 단위 벡터. 지도는 반지름이 연도라(singularity radius(year)) 바깥 = 새 연도
+ *  쪽이다: "아직 서재 안에서 인용한 논문이 없는 새 논문이 앞으로 뻗어 나간다". 11-18 성장률 기준에서 가장 빠른 혜성(서재 인용자 0편)이
+ *  꼬리 없는 둥근 코마로만 그려져 혜성으로 보이지 않았다(사용자 "혜성 아닌데?"). 원점이면 null. */
+export function radialHeading(self: { x: number; y: number }): { x: number; y: number } | null {
+  const d = Math.hypot(self.x, self.y);
+  return d > 1e-9 ? { x: self.x / d, y: self.y / d } : null;
+}
+
 /** 혜성 머리 방향 한 번 계산 — nodes의 x·y(그 모드의 좌표)를 쓴다. 좌표 없는 자기·인용자는 빠진다. 방향 없음 → null. */
 export function cometHeading(
   nodeId: string, links: readonly HeadingLink[], nodes: readonly HeadingNode[], nowYear: number,
