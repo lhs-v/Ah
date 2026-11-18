@@ -65,6 +65,9 @@ export type CellBasis = "first_page" | "later_page" | "footnote" | "confirmed";
 export type CheckNote = {
   source: "author_verify" | "user"; observationId: string; reason: string | null; links: string[];
   url: string | null; quote: string | null; asOf: string | null;
+  /** 우리가 확인한 날(YYYY-MM-DD) — 그 페이지를 받은 시각(evidence.fetchedAt), 없으면 그 관찰을 적은 날(UTC 날짜 — relations.ts dateOf와 같은
+   *  규칙). 화면의 "YYYY년 M월 확인"은 이 날이다 — valid_from(asOf — 페이지가 밝힌 날)은 칸의 자리·순서에만 쓴다(사용자 11-18). */
+  confirmedAt: string | null;
 };
 
 /** 같은 쪽에 그 저자로 함께 적힌 기관 하나(접기 전) — id = 지금 그 기관(흡수 해소) · thenId = 그때 이름 · raw = 적힌 이름(모르면 null). */
@@ -306,11 +309,13 @@ function linksOf(e: Record<string, unknown> | null | undefined): string[] {
   });
 }
 
-/** 확인 관찰 → 확인 칸의 근거(출처 · 관찰 id · 사유 · 링크 URL · 소속 출처 페이지·문장·날짜). */
-export function checkNoteOf(o: Pick<AuthorObservation, "id" | "source" | "evidence">): CheckNote {
+/** 확인 관찰 → 확인 칸의 근거(출처 · 관찰 id · 사유 · 링크 URL · 소속 출처 페이지·문장·날짜 · 우리가 확인한 날). */
+export function checkNoteOf(o: Pick<AuthorObservation, "id" | "source" | "evidence"> & { createdAt?: Date }): CheckNote {
+  const fetched = textOf(o.evidence, "fetchedAt");
+  const confirmedAt = fetched && /^\d{4}-\d{2}-\d{2}/.test(fetched) ? fetched.slice(0, 10) : o.createdAt ? o.createdAt.toISOString().slice(0, 10) : null;
   return {
     source: o.source === "user" ? "user" : "author_verify", observationId: o.id, reason: textOf(o.evidence, "reason"), links: linksOf(o.evidence),
-    url: textOf(o.evidence, "url"), quote: textOf(o.evidence, "quote"), asOf: textOf(o.evidence, "asOf"),
+    url: textOf(o.evidence, "url"), quote: textOf(o.evidence, "quote"), asOf: textOf(o.evidence, "asOf"), confirmedAt,
   };
 }
 
@@ -734,6 +739,8 @@ export type PaperAuthorPositions = {
   /** 이 논문의 자리 — 이 논문 첫 쪽에 그 저자의 소속이 원장으로 접혀 적혔으면 그 칸이 든 자리, 아니면 null */
   atPaper: PositionRun | null;
   later: LaterPosition[];
+  /** 이 논문에 그 저자로 적힌 이름 그대로(paper_authors.affiliations — 접기 전 · 원장에 아직 없는 이름도 보이게, 자리 줄의 기관 칸) */
+  printed: string[];
 };
 export type PaperPositions = {
   frame: PaperFrame;
@@ -742,7 +749,7 @@ export type PaperPositions = {
   /** 날짜가 논문 뒤인데 원장에 없거나 아직 못 접은 이름(aliasKey · 정렬 · 중복 제거) — 화면이 "세지 않음"으로 수만 말한다 */
   unfolded: string[];
 };
-export type PaperAuthorRef = { id: string; slug: string; name: string; position: number };
+export type PaperAuthorRef = { id: string; slug: string; name: string; position: number; affiliations?: readonly string[] };
 
 /** 논문 한 편 → 저자마다 자리(순수). 자리가 없는 저자(칸이 하나도 없다)도 서되 atPaper null · later []. */
 export function paperPositionsOf(
@@ -762,6 +769,7 @@ export function paperPositionsOf(
     return {
       authorId: a.id, slug: a.slug, name: a.name, position: a.position, identity, ambiguousPerson: p?.ambiguousPerson ?? false,
       atPaper, later: p ? laterPositionsAt(frame, p, ctx) : [],
+      printed: [...new Set((a.affiliations ?? []).map((n) => n.trim()).filter((n) => n !== ""))],
     };
   });
   return { frame, authors: list, unfolded: [...unfolded].sort(cmpStr) };
@@ -993,7 +1001,10 @@ async function paperPositionsFor(
     .select({ id: papers.id, title: papers.title, publicationDate: papers.publicationDate, printed: papers.printedAffiliations })
     .from(papers).where(inArray(papers.id, ids));
   const authorRows = await db
-    .select({ paperId: paperAuthors.paperId, id: authors.id, slug: authors.slug, name: authors.name, position: paperAuthors.position })
+    .select({
+      paperId: paperAuthors.paperId, id: authors.id, slug: authors.slug, name: authors.name, position: paperAuthors.position,
+      affiliations: paperAuthors.affiliations,
+    })
     .from(paperAuthors).innerJoin(authors, eq(authors.id, paperAuthors.authorId))
     .where(inArray(paperAuthors.paperId, ids))
     .orderBy(asc(paperAuthors.paperId), asc(paperAuthors.position));
@@ -1002,7 +1013,7 @@ async function paperPositionsFor(
   const authorsByPaper = new Map<string, PaperAuthorRef[]>();
   for (const r of authorRows) {
     if (onlyAuthors && !onlyAuthors.has(r.id)) continue;
-    authorsByPaper.set(r.paperId, [...(authorsByPaper.get(r.paperId) ?? []), { id: r.id, slug: r.slug, name: r.name, position: r.position }]);
+    authorsByPaper.set(r.paperId, [...(authorsByPaper.get(r.paperId) ?? []), { id: r.id, slug: r.slug, name: r.name, position: r.position, affiliations: r.affiliations }]);
   }
   const linksByPaper = new Map<string, string[]>();
   for (const l of linkRows) linksByPaper.set(l.paperId, [...(linksByPaper.get(l.paperId) ?? []), l.institutionId]);

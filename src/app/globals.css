@@ -354,3 +354,65 @@ h1 { font-size: 31px; }
 .note-view h4 { font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
 /* mermaid 미도입 폴백: ```mermaid 블록도 코드로 읽히게(다이어그램 소스 노출 — 없는 것보다 정보) */
 .note-view pre code.language-mermaid { color: var(--muted); }
+
+/* 자리 줄(기관 스펙 §17.2 — app/position-line.tsx): 논문 저자 블록(줄 꼴)·기관 사람 표(표 꼴)가 같은 부품이다. 배치만 여기 둔다 —
+   글자 크기·색은 부품이 home-scale 상수·CSS 변수로 준다. 숫자의 정본은 home-scale.ts: 44 = TOUCH_TARGET(줄 높이·출처 단추·고르기 항목) ·
+   8 = GAP.inner · 599 = GRAPH_COVER_MAX_W(칸이 이 폭 이하면 두 줄 — 폴드 커버 460) · 2 = 고른 항목 막대.
+   폭은 화면이 아니라 칸으로 가른다(컨테이너 질의) — 논문 페이지 오른쪽 칸은 1440에서도 화면의 절반이다.
+   행 계약(감사 §4-12): 높이는 꼴이 정한다 — 칸은 한 줄에서 말줄임(전체는 출처 칸), 기관 칸이 덧말보다 먼저 줄어든다. */
+.pl-list { container-type: inline-size; }
+.pl-row { display: flex; align-items: center; gap: 8px; min-height: 44px; border-bottom: 1px solid var(--border); }
+.pl-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; white-space: nowrap; overflow: hidden; }
+.pl-lead { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.pl-rest { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; overflow: hidden; }
+.pl-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-place { flex: 0 4 auto; }
+.pl-aside { flex: 0 1 auto; }
+.pl-sep { white-space: pre; color: var(--muted); }
+.pl-src { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: flex-end; min-height: 44px; min-width: 64px; padding: 0; border: 0; background: transparent; font: inherit; cursor: pointer; }
+span.pl-src { cursor: default; }
+.pl-list { word-break: keep-all; }
+.pl-thead, .pl-trow {
+  display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.25fr) minmax(0, 1.4fr) minmax(0, 1.4fr) 64px;
+  column-gap: 8px; align-items: center;
+}
+.pl-thead { align-items: end; padding: 4px 0; border-bottom: 1px solid var(--border); }
+.pl-th.pl-c4 { text-align: right; }
+.pl-trow { min-height: 44px; border-bottom: 1px solid var(--border); }
+.pl-c { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-compact { display: none; }
+.pl-c4 { display: flex; justify-content: flex-end; }
+.pl-split { display: flex; align-items: baseline; }
+.pl-shrink { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-keep { flex: 0 0 auto; white-space: pre; }
+/* "적힌 해" 칸은 덩이(적힌 해 · 편수 · 확인 달) 사이에서 줄을 바꾼다 — 확인 달이 말줄임으로 사라지지 않게(코디네이터 11-18).
+   두 줄(13px)이 44 행 높이 안에 들어 행 계약은 그대로다. */
+.pl-trow > .pl-c1 { white-space: normal; text-overflow: clip; }
+@container (max-width: 599px) {
+  .pl-main { flex-direction: column; align-items: stretch; }
+  .pl-rest .pl-cell:first-child .pl-sep { display: none; }
+  .pl-thead { display: none; }
+  .pl-trow { grid-template-columns: minmax(0, 1fr) 64px; grid-template-areas: "lead src" "compact src"; padding: 4px 0; }
+  .pl-trow > .pl-c1, .pl-trow > .pl-c2, .pl-trow > .pl-c3 { display: none; }
+  .pl-trow > .pl-c0 { grid-area: lead; }
+  .pl-trow > .pl-compact { display: block; grid-area: compact; }
+  .pl-trow > .pl-c4 { grid-area: src; }
+}
+/* 세로 고르기 목록(§17.1 규칙 5) — 항목 하나가 한 문장 · 누르는 높이 44 · 고른 것은 왼쪽 막대와 글 색(굵기는 부품이 준다). 범위 고르기 링크도 같다. */
+.pl-choices { display: flex; flex-direction: column; align-items: stretch; margin: 0 0 8px; }
+.pl-choice {
+  display: flex; align-items: center; min-height: 44px; padding: 0 8px; text-align: left; font: inherit; cursor: pointer; text-decoration: none;
+  color: var(--link); background: transparent; border: 0; border-left: 2px solid transparent;
+}
+.pl-choice[aria-checked="true"], .pl-choice[aria-current="page"] { color: var(--text); border-left-color: var(--text); background: var(--surface); }
+/* 두 줄 + 더 보기(§17.4 — app/clamp-more.tsx · 기관 소개 · 논문 왜 보는가): 첫 문단의 위 여백이 두 줄 높이를 먹지 않게. */
+.pl-intro .lens-md > :first-child { margin-top: 0; }
+/* 기관 페이지 논문 행 — 해 · 제목(두 줄까지) / 사람 셋 + 외 N명(두 줄까지 — 묶인 까닭 덧말은 한 덩이로 다음 줄에, 코디네이터 11-18). 행 높이는 꼴이 정한다(감사 §4-12). */
+.pl-paper { display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.pl-paper-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pl-paper-second { grid-column: 2; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+/* 관리 접힘의 표지(§17.4 `▸ 관리`) — summary를 flex로 두면 기본 표지가 사라져 글로 단다. */
+summary.pl-manage { list-style: none; }
+summary.pl-manage::-webkit-details-marker { display: none; }
+summary.pl-manage::before { content: "▸"; margin-right: 6px; }
+details[open] > summary.pl-manage::before { content: "▾"; }

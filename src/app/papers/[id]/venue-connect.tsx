@@ -53,7 +53,7 @@ export default function VenueConnect({
         title="이 논문의 출처를 정본에 연결 — 사람 판단은 자동 채널이 덮지 못합니다"
         style={{ fontSize: FS_BADGE, color: "var(--link)", background: "none", border: "none", cursor: "pointer", padding: 0, marginLeft: 6 }}
       >
-        정본 연결
+        학회 연결
       </button>
     );
   }

@@ -143,7 +143,7 @@ export function MetricStrip({
   if (citationCount != null) items.push({ value: citationCount, label: "인용" });
   if (influentialCitationCount != null)
     items.push({ value: influentialCitationCount, label: "영향력 인용" });
-  if (referenceCount != null) items.push({ value: referenceCount, label: "참고문헌(S2)" });
+  if (referenceCount != null) items.push({ value: referenceCount, label: "참고문헌(Semantic Scholar)" }); // 기관 스펙 §17.1 규칙 3 — 출처 이름은 줄여 쓰지 않는다(§17.3 "Semantic Scholar")
 
   if (items.length === 0) return null;
 

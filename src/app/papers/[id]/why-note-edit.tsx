@@ -21,6 +21,15 @@ import { useState } from "react";
 import { WHY_NOTE_MAX } from "@/corpus/why-note-rules";
 import { apiCall, serverError } from "@/app/api-call";
 import { FS, FS_BADGE } from "@/app/home/home-scale";
+import { ClampMore } from "@/app/clamp-more";
+
+/** 왜 보는가 표시의 줄 높이(두 줄까지 보이고 `더 보기` — 사용자 11-18: 두 문단이 레인을 밀어냈다). */
+const WHY_LINE_H = 1.5;
+
+/** 문단(빈 줄로 나뉜 덩어리) — 문단 사이 빈 줄을 그리지 않는다(접힌 두 줄의 한 줄을 빈 줄이 먹지 않게). 각 문단은 새 줄에서 시작한다. */
+export function whyParagraphs(value: string): string[] {
+  return value.split(/\n\s*\n/).map((p) => p.trim()).filter((p) => p.length > 0);
+}
 
 export default function WhyNoteEdit({ paperId, initial }: { paperId: string; initial: string | null }) {
   const [value, setValue] = useState<string | null>(initial);
@@ -64,19 +73,28 @@ export default function WhyNoteEdit({ paperId, initial }: { paperId: string; ini
             왜 보나요? +
           </button>
         ) : (
-          <>
-            <span style={{ whiteSpace: "pre-line" }}>왜 보는가: {value}</span>
-            <button
-              type="button"
-              onClick={() => { setDraft(value); setOpen(true); }}
-              style={{
-                marginLeft: 6, fontSize: FS_BADGE, color: "var(--muted)", background: "none", border: "none",
-                padding: 0, cursor: "pointer", textDecoration: "underline",
-              }}
-            >
-              고치기
-            </button>
-          </>
+          <ClampMore
+            id={`why-${paperId}-text`}
+            lineHeightPx={FS[0] * WHY_LINE_H}
+            extra={(
+              <button
+                type="button"
+                onClick={() => { setDraft(value); setOpen(true); }}
+                style={{
+                  fontSize: FS_BADGE, color: "var(--muted)", background: "none", border: "none",
+                  padding: 0, cursor: "pointer", textDecoration: "underline",
+                }}
+              >
+                고치기
+              </button>
+            )}
+          >
+            <div style={{ lineHeight: WHY_LINE_H, wordBreak: "keep-all", overflowWrap: "break-word" }}>
+              {whyParagraphs(value).map((p, i) => (
+                <div key={i} style={{ whiteSpace: "pre-line" }}>{i === 0 ? `왜 보는가: ${p}` : p}</div>
+              ))}
+            </div>
+          </ClampMore>
         )}
         {err && <span style={{ marginLeft: 6, color: "var(--err)" }}>{err}</span>}
       </div>

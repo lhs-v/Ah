@@ -191,8 +191,8 @@ describe("엔티티 상세 5면 — 틀 READ_FRAME_W·PAGE_PAD(옛 860·'1rem') 
     const text = src("app", dir, "[slug]", "page.tsx");
     const body = code(text);
     expect(body).toContain('<main style={{ maxWidth: READ_FRAME_W, margin: "0 auto", padding: PAGE_PAD }}>');
-    // 4묶음: 글자 단 FS(태스크는 배지 FS_BADGE도)가 같은 import 줄에 붙었다.
-    expect(text).toMatch(/import \{ FS, (FS_BADGE, )?PAGE_PAD, READ_FRAME_W(, READ_MEASURE_W)? \} from "@\/app\/home\/home-scale"/);
+    // 4묶음: 글자 단 FS(태스크는 배지 FS_BADGE도)가 같은 import 줄에 붙었다. 기관(2026-11-16 자리 줄 — §17.4)은 블록 간격 GAP·관리 접힘의 누르는 높이 TOUCH_TARGET도.
+    expect(text).toMatch(/import \{ FS, (FS_BADGE, )?(GAP, )?PAGE_PAD, READ_FRAME_W(, READ_MEASURE_W)?(, TOUCH_TARGET)? \} from "@\/app\/home\/home-scale"/);
     for (const bad of ["maxWidth: 860", "maxWidth: 760", '"1rem"']) expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
   });
   it("정의 본문 컨테이너(benchmarks·tasks page·concept-wiki)와 '달라진 것' 문단(authors·institutions)은 READ_MEASURE_W", () => {

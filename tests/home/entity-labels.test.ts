@@ -24,9 +24,9 @@ describe("SECTION_LABEL_BY_KIND", () => {
     });
   });
 
-  it("institution도 갈린다 — '어떤 곳인가' / '서재에서의 궤적'(화면용 짧은 형. 프롬프트용 긴 형과 별개 객체 — D15)", () => {
+  it("institution도 갈린다 — '어떤 곳인가' / '서재 논문 요약'(2026-11-16 — \"궤적\"이 세 뜻이었다 · 화면용 짧은 형. 프롬프트용 긴 형과 별개 객체 — D15)", () => {
     expect(SECTION_LABEL_BY_KIND.institution).toEqual({
-      definition: "어떤 곳인가", history: "연혁", usage: "서재에서의 궤적", related: "가까운 기관",
+      definition: "어떤 곳인가", history: "연혁", usage: "서재 논문 요약", related: "가까운 기관",
     });
     expect(SECTION_LABEL_BY_KIND.institution).not.toBe(SECTION_LABEL_BY_KIND.author);
   });

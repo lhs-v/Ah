@@ -26,11 +26,11 @@ describe("venueLabel — 표시 라벨(§9)", () => {
  */
 describe("metaSourceBadge — S2 밖 경로만 배지", () => {
   it("arxiv_api = arXiv 서지(S2 미색인)", () => {
-    expect(metaSourceBadge("arxiv_api")).toEqual({ label: "arXiv 서지(S2 미색인)", tone: "muted" });
+    expect(metaSourceBadge("arxiv_api")).toEqual({ label: "서지는 arXiv에서(Semantic Scholar에 없음)", tone: "muted" });
   });
 
   it("pdf_only = 서지 미확인(S2·arXiv 없음) — 눈에 띄는 톤", () => {
-    expect(metaSourceBadge("pdf_only")).toEqual({ label: "서지 미확인(S2·arXiv 없음)", tone: "gold" });
+    expect(metaSourceBadge("pdf_only")).toEqual({ label: "서지 미확인(Semantic Scholar·arXiv에 없음)", tone: "gold" });
   });
 
   it("S2 경로 3종과 null은 배지 없음(평시 화면에 군더더기를 늘리지 않는다)", () => {
@@ -50,12 +50,12 @@ describe("metaSourceBadge — S2 밖 경로만 배지", () => {
  * 말하고 평시(사람이 직접 고른 배치)는 침묵한다.
  */
 describe("primarySourceBadge", () => {
-  it("note_auto는 노트가 근거라고 말한다", () => {
-    expect(primarySourceBadge("note_auto")).toEqual({ label: "자동 · 노트 근거" });
+  it("note_auto는 정리 노트를 보고 자동으로 골랐다고 말한다(쉬운 말 — 2026-11-18 · 태스크 고치기 접힘 안)", () => {
+    expect(primarySourceBadge("note_auto")).toEqual({ label: "정리 노트를 보고 자동으로 고름" });
   });
 
-  it("cwc는 수확 출처를 그대로 말한다", () => {
-    expect(primarySourceBadge("cwc")).toEqual({ label: "CWC" });
+  it("cwc는 가져온 곳의 이름을 줄이지 않고 말한다", () => {
+    expect(primarySourceBadge("cwc")).toEqual({ label: "Papers with Code에서 가져옴" });
   });
 
   it("manual·어휘 밖 값·null은 배지 없음(사람이 고른 배치는 설명이 필요 없다)", () => {

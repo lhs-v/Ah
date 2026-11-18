@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
-import WhyNoteEdit from "@/app/papers/[id]/why-note-edit";
+import WhyNoteEdit, { whyParagraphs } from "@/app/papers/[id]/why-note-edit";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 
@@ -38,9 +38,14 @@ describe("WhyNoteEdit", () => {
     expect(html).not.toContain("저장");
   });
 
-  it("여러 줄 이유는 줄바꿈 그대로 보인다(pre-line) — 대화 포착이 이어 쓴 문단", () => {
+  it("여러 문단 이유(대화 포착이 이어 쓴 문단)는 문단마다 새 줄 — 빈 줄은 그리지 않는다 · 두 줄까지 보이고 `더 보기` · 고치기는 그대로(사용자 11-18)", () => {
     const html = render("첫 이유\n\n[2026-10-19 대화] 둘째 이유");
-    expect(html).toContain('<span style="white-space:pre-line">왜 보는가: 첫 이유\n\n[2026-10-19 대화] 둘째 이유</span>');
+    expect(html).toContain('<div style="white-space:pre-line">왜 보는가: 첫 이유</div><div style="white-space:pre-line">[2026-10-19 대화] 둘째 이유</div>');
+    expect(html).toMatch(/id="why-p1-text"[^>]*style="max-height:\d+px;overflow:hidden"/);
+    expect(html).toMatch(/aria-expanded="false" aria-controls="why-p1-text"[^>]*>더 보기</);
+    expect(html).toContain("고치기");
+    expect(whyParagraphs("a\n\n\n b \n\n")).toEqual(["a", "b"]);
+    expect(whyParagraphs("a\nb")).toEqual(["a\nb"]); // 한 줄 바꿈은 문단 안(pre-line)
   });
 
   // 편집 상태는 클릭 뒤에만 열려 정적 렌더로 닿지 않는다 — 소스로 못박는다(줄바꿈을 지우던 한 줄 input으로 돌아가지 않게).

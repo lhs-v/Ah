@@ -36,8 +36,8 @@ const metaRowStyle: React.CSSProperties = {
 };
 
 /** 절 인라인 출처(§6 목업: `08-04 <논문명> 때문에 갱신`) — 논문명은 그 논문 링크. */
-function InlineSource(props: { p: SectionProvenance; backPath: string; locked: boolean }) {
-  const { p, backPath, locked } = props;
+function InlineSource(props: { p: SectionProvenance; backPath: string; locked: boolean; autoLabel: string }) {
+  const { p, backPath, locked, autoLabel } = props;
   if (p.actor === "user") {
     // "잠김"은 출처(마지막 변경 주체)가 아니라 절의 현재 잠금 상태를 따른다 — 사용자가 수정 후
     // 잠금만 해제한 절(Task 3의 unlock)에 "잠김"이 남아 거짓말하는 것을 막는다.
@@ -64,7 +64,7 @@ function InlineSource(props: { p: SectionProvenance; backPath: string; locked: b
         </>
       ) : (
         // 촉발 논문이 없는 LLM 변경(여러 논문 일괄 반영 등 — sourcePaperId는 단일일 때만 남는다).
-        "LLM 갱신"
+        autoLabel
       )}
     </span>
   );
@@ -172,8 +172,11 @@ export function EntitySectionsView(props: {
    *  자체는 손대지 않는다: 에디터(✎)·저장 API에는 언제나 원문이 가야 하고(변환 결과를 저장하면 링크가
    *  본문으로 굳어 개념이 병합·폐기된 뒤 404가 박제된다), 화면만 볼 때마다 다시 푼다. 기본은 항등. */
   renderText?: (key: SectionKey, text: string) => string;
+  /** 촉발 논문 없는 자동 변경의 출처 말 — 기본 "LLM 갱신". 기관 페이지 `▸ 관리`는 "자동 갱신"(기관 스펙 §17.1 규칙 3 — LLM을 화면에 쓰지 않는다). */
+  autoLabel?: string;
 }) {
   const { kind, id, slug, descriptionSource, cwcDescription, sections, view, hideHistory, renderText } = props;
+  const autoLabel = props.autoLabel ?? "LLM 갱신";
   const now = Date.now();
   // href·렌더러 선택은 kind 화면 테이블에서(entity-kind-ui.ts — E-Task 1: 삼항·이분이던 자리.
   // "분야만 TaskMarkdown"의 근거는 ENTITY_MARKDOWN 항목 주석에 이사).
@@ -187,7 +190,7 @@ export function EntitySectionsView(props: {
           LLM·사용자 것으로 오표기한다. */}
       <div style={metaRowStyle}>
         {descriptionSource === "curated" && view.provenance.definition && (
-          <InlineSource p={view.provenance.definition} backPath={backPath} locked={sections.definition?.lockedAt != null} />
+          <InlineSource p={view.provenance.definition} backPath={backPath} locked={sections.definition?.lockedAt != null} autoLabel={autoLabel} />
         )}
         <SectionEditor
           kind={kind}
@@ -216,7 +219,7 @@ export function EntitySectionsView(props: {
             <Markdown content={renderText ? renderText(key, text) : text} />
             <div style={metaRowStyle}>
               {view.provenance[key] && (
-                <InlineSource p={view.provenance[key]!} backPath={backPath} locked={sections[key]?.lockedAt != null} />
+                <InlineSource p={view.provenance[key]!} backPath={backPath} locked={sections[key]?.lockedAt != null} autoLabel={autoLabel} />
               )}
               <SectionEditor
                 kind={kind}

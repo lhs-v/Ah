@@ -1,18 +1,18 @@
 /**
- * 기관 페이지 블록 정적 렌더(기관 스펙 §8) — page.tsx는 async 서버 컴포넌트라 정적 렌더가 안 되고,
- * 블록을 컴포넌트로 분리한 경계가 곧 테스트 경계다(저자 §9와 같은 판단).
- * import 순서 = 구현 순서(Step 14~19). 모듈이 하나씩 생길 때마다 RED 메시지가 다음 모듈로 옮겨간다.
+ * 기관 페이지 블록 정적 렌더(기관 스펙 §17.4 기관 — 방향 A "자리 줄") — page.tsx는 async 서버 컴포넌트라 정적 렌더가 안 되고,
+ * 블록을 컴포넌트로 분리한 경계가 곧 테스트 경계다(저자 §9와 같은 판단). 사람 표·논문 목록 둘(클라 블록)은
+ * tests/home/position-line-render.test.tsx가 맡는다.
  */
 import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import { anchorInks } from "@/graph/light-color";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import type { ReactElement } from "react";
-import { InstitutionHeader } from "@/app/institutions/institution-header";
-import { InstitutionProfileSection } from "@/app/institutions/institution-profile-section";
-import {
-  InstitutionPapers, InstitutionAuthors, InstitutionMoves, InstitutionChildren, paperScopeHref, parsePaperScope,
-} from "@/app/institutions/institution-tables";
+import { InstitutionHeader, externalLinkLabels } from "@/app/institutions/institution-header";
+import { InstitutionProfileFull, InstitutionProfileSection } from "@/app/institutions/institution-profile-section";
+import { InstitutionChildren, paperScopeHref, parsePaperScope } from "@/app/institutions/institution-tables";
 import { TrajectoryBars } from "@/app/institutions/trajectory-bars";
 import { MovementGraph } from "@/app/institutions/movement-graph";
 import { AliasSections, AliasTable } from "@/app/institutions/alias-table";
@@ -20,6 +20,7 @@ import { reassignChoice } from "@/app/institutions/institution-labels";
 import { buildMovementGraph, layoutMovementGraph } from "@/app/institutions/movement-layout";
 import { backTarget, withFrom } from "@/app/nav-back";
 import type { InstitutionDetail } from "@/classify/lens-queries";
+import type { InstitutionPositionsView } from "@/institutions/position-view";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 const render = (el: ReactElement) => renderToStaticMarkup(<AppRouterContext.Provider value={routerStub}>{el}</AppRouterContext.Provider>);
@@ -28,7 +29,6 @@ const at = new Date("2026-09-10T03:00:00Z");
 const INST_ID = "00000000-0000-4000-8000-0000000000d1";
 const P17 = "00000000-0000-4000-8000-000000000010";
 const P23 = "00000000-0000-4000-8000-000000000011";
-const backPath = "/institutions/google-deepmind";
 
 // ── 픽스처 = institutionDetail 반환 형상 그대로(자리표시자 금지 — 단언이 임의 결과에 기대면 RED가 성립하지 않는다).
 const detail: InstitutionDetail = {
@@ -52,23 +52,11 @@ const detail: InstitutionDetail = {
     { id: P23, title: "Gemini", year: "2023", via: "paper_org", authors: [], authorCount: 2 },
   ],
   family: null, // 산하 없는 기관(잎) — 산하를 둔 기관의 형상은 아래 parentDetail
-  authorRows: [
-    {
-      authorId: "00000000-0000-4000-8000-00000000000a", slug: "alice-a", name: "Alice A", papers: 2,
-      currentAffiliation: "Meta AI", currentInstitutionSlug: "meta", currentDiffers: true,
-    },
-    {
-      authorId: "00000000-0000-4000-8000-00000000000b", slug: "bob-b", name: "Bob B", papers: 1,
-      currentAffiliation: null, currentInstitutionSlug: null, currentDiffers: false,
-    },
-  ],
+  authorRows: [],
   movesIn: [],
-  movesOut: [{
-    authorSlug: "alice-a", authorName: "Alice A", otherSlug: "meta", otherName: "Meta", year: "2023", source: "paper",
-    from: { date: "2021-06-01", basis: "first_page", version: null }, to: { date: "2023-03-01", basis: "first_page", version: null },
-  }],
+  movesOut: [],
   trajectory: [{ year: "2017", area: "llm", count: 2 }, { year: "2021", area: "residual", count: 1 }],
-  areaMeta: { llm: { name: "LLM", hue: "#7aa2f7", position: 1 } },
+  areaMeta: { llm: { name: "Large language models", hue: "#7aa2f7", position: 1 } },
   aliases: [
     {
       raw: "Google Brain", institutionId: INST_ID, source: "rule", layer: "author_affiliation", decidedAt: at, verifyAttempts: 0,
@@ -84,8 +72,8 @@ const detail: InstitutionDetail = {
   runnerActiveSinceRequest: false,
 };
 
-// ── 산하를 둔 기관(기관 스펙 §15.6 — family.ts) — institutionDetail이 family 재료를 싣는 형상. 계열 전체 3편 = 직접 1편(P30) +
-//    산하 두 곳(DeepMind 2편 · Research 1편) — P17은 두 산하에 함께 걸려 계열 전체에서 한 번만 센다(합 4 ≠ 3).
+// ── 산하를 둔 기관(기관 스펙 §15.6 — family.ts) — 산하 포함 3편 = 그 기관 자체 1편(P30) + 산하 두 곳(DeepMind 2편 · Research 1편)
+//    — P17은 두 산하에 함께 걸려 산하 포함 수에서 한 번만 센다(합 4 ≠ 3).
 const P30 = "00000000-0000-4000-8000-000000000030";
 const parentDetail: InstitutionDetail = {
   ...detail,
@@ -95,151 +83,115 @@ const parentDetail: InstitutionDetail = {
   family: {
     paperCount: 3,
     children: [{ slug: "google-deepmind", name: "Google DeepMind", papers: 2 }, { slug: "google-research", name: "Google Research", papers: 1 }],
-    papers: [
-      { id: P17, title: "Attention Is All You Need", year: "2017", via: "author_affiliation", authors: [{ slug: "alice-a", name: "Alice A", position: 0, isFirst: true }], authorCount: 3 },
-      { id: P23, title: "Gemini", year: "2023", via: "paper_org", authors: [], authorCount: 2 },
-      { id: P30, title: "Direct Paper", year: "2024", via: "author_affiliation", authors: [], authorCount: 1 },
-    ],
+    papers: [],
   },
 };
+/** 머리 수 — 자리 줄 재료(position-view header)를 그대로 받는다(아래 블록과 같은 셈). */
+const counts = (over: Partial<InstitutionPositionsView["header"]> = {}): InstitutionPositionsView["header"] =>
+  ({ papers: 15, people: 103, years: "2017–2025", allTeamOnly: false, ...over });
 
-describe("산하를 둔 기관 — 헤더 두 수 · 산하 기관 표 · 논문 범위 전환(§15.6)", () => {
+describe("머리(§17.4) — 이름 · 상위 · 산하 수 · 서재 논문 · 논문에 적힌 사람 · 해 · 밖 링크(수는 아래 블록과 같은 셈)", () => {
+  it("잎·산하 기관 — `Google 산하 · 서재 논문 15편 · 논문에 적힌 사람 103명 · 2017–2025` · 옛 말(계열·직접·저자 N명·최근)은 없다", () => {
+    const html = render(<InstitutionHeader detail={{ ...detail, links: [{ kind: "homepage", url: "https://deepmind.google", reason: "공식" }] }} counts={counts()} childCount={0} />);
+    expect(html).toContain("<h1");
+    expect(html).toContain('href="/institutions/google"'); // 상위로
+    const text = html.replace(/<[^>]+>/g, "");
+    expect(text).toContain("Google 산하 · 서재 논문 15편 · 논문에 적힌 사람 103명 · 2017–2025 · 홈페이지 ↗");
+    for (const old of ["계열", "직접", "저자 2명", "최근", "프로필 없음"]) expect({ old, has: text.includes(old) }).toEqual({ old, has: false });
+  });
+  it("산하를 둔 기관은 `산하 기관 N곳`(범위 주소가 없을 때) · 팀 이름으로만 적힌 논문뿐이면 `N편 모두 팀 이름으로만 적힘`(\"사람 0명\"이 뜻을 거꾸로 전하지 않게)", () => {
+    const text = render(<InstitutionHeader detail={parentDetail} counts={counts({ papers: 3, people: 41, years: "2017–2024" })} childCount={2} />).replace(/<[^>]+>/g, "");
+    expect(text).toContain("산하 기관 2곳 · 서재 논문 3편 · 논문에 적힌 사람 41명 · 2017–2024");
+    const team = render(<InstitutionHeader detail={detail} counts={counts({ papers: 8, people: 0, allTeamOnly: true, years: "2024–2026" })} childCount={0} />).replace(/<[^>]+>/g, "");
+    expect(team).toContain("서재 논문 8편 · 8편 모두 팀 이름으로만 적힘");
+    expect(team).not.toContain("사람 0명");
+  });
+  it("밖 링크 이름 — 같은 종류가 둘이면 호스트를 괄호로(머리 줄의 ` · ` 구분과 겹치지 않게)", () => {
+    expect(externalLinkLabels([
+      { kind: "research", url: "https://qwen.readthedocs.io/en/v3.0/" }, { kind: "research", url: "https://www.alibabagroup.com/qwen" }, { kind: "github", url: "https://github.com/QwenLM" },
+    ])).toEqual(["연구(qwen.readthedocs.io)", "연구(alibabagroup.com)", "GitHub"]);
+  });
+});
+
+describe("범위 고르기(§17.1) · 산하 기관", () => {
   const parentPath = "/institutions/google";
-  it("헤더: 계열 전체가 첫 수, 직접이 둘째 수 — 잎의 '서재 N편'은 서지 않는다", () => {
-    const html = render(<InstitutionHeader detail={parentDetail} />);
-    expect(html).toContain("계열 전체 3편");
-    expect(html).toContain("직접 1편");
-    expect(html).not.toContain("서재 1편");
-    expect(html.indexOf("계열 전체 3편")).toBeLessThan(html.indexOf("직접 1편"));
-    expect(render(<InstitutionHeader detail={detail} />)).toContain("서재 3편"); // 잎은 그대로
-  });
-  it("산하 기관 표: 이름 → 그 기관 페이지(복귀 좌표) · 직접 편수 · 합이 계열 전체와 갈리는 까닭을 글로 · 산하 없으면 블록 없음", () => {
-    const html = render(<InstitutionChildren family={parentDetail.family!} directCount={parentDetail.paperCount} backPath={parentPath} />);
-    expect(html).toContain("산하 기관 2곳");
-    expect(html).toContain("<table");
-    expect(html).toContain(`href="${withFrom("/institutions/google-deepmind", parentPath)}"`);
-    expect(html).toContain(`href="${withFrom("/institutions/google-research", parentPath)}"`);
-    expect(html.indexOf("Google DeepMind")).toBeLessThan(html.indexOf("Google Research")); // 편수 내림(로더 순서 그대로)
-    expect(html).toContain("계열 전체 3편 = 이 기관 직접 1편과 산하 기관 논문을 합친 수 — 두 곳에 함께 걸린 논문은 한 번 셉니다.");
-    expect(html).not.toContain("title="); // 정보가 호버에만 있지 않다
-    expect(render(<InstitutionChildren family={{ ...parentDetail.family!, children: [] }} directCount={1} backPath={parentPath} />)).toBe("");
-  });
-  it("범위 전환: 기본 = 계열 전체(aria-current) · 직접 = ?scope=direct · 두 칩에 수 · 목록 자리(#papers)로 · ?from 유지", () => {
+  /** 글이 text인 링크의 여는 태그 — 속성 순서에 기대지 않는다. */
+  const tagOf = (html: string, text: string) => {
+    const end = html.indexOf(`>${text}</a>`);
+    return end < 0 ? "" : html.slice(html.lastIndexOf("<a", end), end + 1);
+  };
+  it("머리 줄의 작은 전환(코디네이터 11-18) — `Google과 산하 기관 2곳 | Google만` · 고른 칸 aria-current · 링크 전환(?scope=direct)", () => {
     expect(parsePaperScope(undefined)).toBe("family");
     expect(parsePaperScope("direct")).toBe("direct");
     expect(parsePaperScope(["direct", "family"])).toBe("direct");
     expect(parsePaperScope("Direct")).toBe("family"); // 오타·대소문자는 기본
-    expect(paperScopeHref("google", "family")).toBe("/institutions/google#papers");
-    expect(paperScopeHref("google", "direct")).toBe("/institutions/google?scope=direct#papers");
-    expect(paperScopeHref("google", "direct", "/institutions")).toBe(`/institutions/google?scope=direct&from=${encodeURIComponent("/institutions")}#papers`);
-    const scope = (value: "family" | "direct") => ({
-      value, familyHref: paperScopeHref("google", "family"), directHref: paperScopeHref("google", "direct"), familyCount: 3, directCount: 1,
-    });
-    /** 글이 text인 링크의 여는 태그 — 속성 순서(next/link는 href를 끝에 둔다)에 기대지 않는다. */
-    const tagOf = (html: string, text: string) => {
-      const end = html.indexOf(`>${text}</a>`);
-      return end < 0 ? "" : html.slice(html.lastIndexOf("<a", end), end + 1);
-    };
-    const fam = render(<InstitutionPapers papers={parentDetail.family!.papers} backPath={parentPath} scope={scope("family")} />);
-    expect(fam).toContain('id="papers"');
-    expect(fam).toContain("연도별 서재 논문 3편");
-    expect(tagOf(fam, "계열 전체 3편")).toContain('href="/institutions/google#papers"');
-    expect(tagOf(fam, "계열 전체 3편")).toContain('aria-current="page"');
-    expect(tagOf(fam, "직접 1편")).toContain('href="/institutions/google?scope=direct#papers"');
-    expect(tagOf(fam, "직접 1편")).not.toContain("aria-current");
-    expect(fam).toContain(`href="${withFrom("/authors/alice-a", parentPath)}"`); // 계열 전체 목록의 칩(구성원 소속 저자)
-    const direct = render(<InstitutionPapers papers={parentDetail.libraryPapers} backPath={parentPath} scope={scope("direct")} />);
-    expect(direct).toContain("연도별 서재 논문 1편");
-    expect(tagOf(direct, "직접 1편")).toContain('aria-current="page"');
-    expect(tagOf(direct, "계열 전체 3편")).not.toContain("aria-current");
-    expect(direct).not.toContain("Attention Is All You Need");
-    expect(render(<InstitutionPapers papers={detail.libraryPapers} backPath={backPath} />)).not.toContain('aria-label="논문 범위"'); // 잎은 전환 없음
+    expect(paperScopeHref("google", "family")).toBe("/institutions/google");
+    expect(paperScopeHref("google", "direct")).toBe("/institutions/google?scope=direct");
+    expect(paperScopeHref("google", "direct", "/institutions")).toBe(`/institutions/google?scope=direct&from=${encodeURIComponent("/institutions")}`);
+    const scope = (value: "family" | "direct") => ({ value, familyHref: paperScopeHref("google", "family"), directHref: paperScopeHref("google", "direct") });
+    const fam = render(<InstitutionHeader detail={parentDetail} counts={counts({ papers: 3, people: 41 })} childCount={2} scope={scope("family")} />);
+    expect(fam).toContain('aria-label="범위 고르기"');
+    expect(tagOf(fam, "Google과 산하 기관 2곳")).toContain('aria-current="page"');
+    expect(tagOf(fam, "Google만")).toContain('href="/institutions/google?scope=direct"');
+    expect(tagOf(fam, "Google만")).not.toContain("aria-current");
+    expect(fam.replace(/<[^>]+>/g, "")).toContain("Google과 산하 기관 2곳Google만 · 서재 논문 3편");
+    const direct = render(<InstitutionHeader detail={parentDetail} counts={counts({ papers: 1, people: 9 })} childCount={2} scope={scope("direct")} />);
+    expect(tagOf(direct, "Google만")).toContain('aria-current="page"');
+    expect(direct.replace(/<[^>]+>/g, "")).not.toContain("산하 기관 2곳 ·"); // 전환이 산하 수 칸을 대신한다
   });
-  it("궤적·저자 표는 이 기관 자신의 값 — 산하를 둔 기관에선 머리에 '직접'을 적는다", () => {
-    expect(render(<TrajectoryBars trajectory={detail.trajectory} areaMeta={detail.areaMeta} note="직접 1편" />)).toContain("연도별 궤적 · 직접 1편");
-    expect(render(<InstitutionAuthors rows={detail.authorRows} backPath={parentPath} note="직접 소속" />)).toContain("서재 저자 2명 · 직접 소속");
-    expect(render(<InstitutionAuthors rows={detail.authorRows} backPath={backPath} />)).toContain("서재 저자 2명</h2>");
+
+  it("범위를 따르는 이름(page 배선) — 막대 제목 · 논문 고르기 둘 · 팀 이름 덧말(수가 첫째 목록에서 나온다)은 범위 이름 xs, 사람 고르기는 기관 이름 x", () => {
+    const src = fs.readFileSync(path.join(process.cwd(), "src/app/institutions/[slug]/page.tsx"), "utf8");
+    expect(src).toContain('const xs = scopeName(x, fam != null && scope === "family");');
+    expect(src).toContain("<TrajectoryBars name={xs}");
+    expect(src).toContain("ownLabel={ownPapersText(xs, view.ownPapers.length)}");
+    expect(src).toContain("beforeLabel={beforePapersText(xs, view.beforePapers.length)}");
+    expect(src).toContain("teamPeopleNote(xs, view.teamOnlyPapers, view.header.allTeamOnly)");
+    expect(src).toContain("peopleViewText(v, x, view.counts[v])");
+  });
+  it("산하 기관 표 — 이름 → 그 기관 페이지(복귀 좌표) · 편수 · 합이 산하 포함 수와 갈리는 까닭을 글로 · 산하 없으면 블록 없음", () => {
+    const html = render(<InstitutionChildren name="Google" family={parentDetail.family!} directCount={parentDetail.paperCount} backPath={parentPath} />);
+    expect(html).toContain("산하 기관 2곳");
+    expect(html).toContain(`href="${withFrom("/institutions/google-deepmind", parentPath)}"`);
+    expect(html.indexOf("Google DeepMind")).toBeLessThan(html.indexOf("Google Research")); // 편수 내림(로더 순서 그대로)
+    expect(html).toContain("Google과 산하 기관이 소속으로 적힌 논문 3편은 Google 자체 1편과 산하 기관 논문을 합친 수입니다 — 두 곳에 함께 적힌 논문은 한 번 셉니다.");
+    expect(html).not.toContain("title="); // 정보가 호버에만 있지 않다
+    expect(html).not.toMatch(/계열|직접/);
+    expect(render(<InstitutionChildren name="Google" family={{ ...parentDetail.family!, children: [] }} directCount={1} backPath={parentPath} />)).toBe("");
   });
 });
 
-describe("InstitutionHeader — ①", () => {
-  it("이름·상위 링크·지표 3 · links 카드", () => {
-    const html = render(<InstitutionHeader detail={{ ...detail, links: [{ kind: "homepage", url: "https://deepmind.google", reason: "공식" }] }} />);
-    expect(html).toContain("Google DeepMind");
-    expect(html).toContain('href="/institutions/google"'); // 상위로
-    expect(html).toContain("서재 3편");
-    expect(html).toContain("저자 2명");
-    expect(html).toContain("최근 2023");
-    expect(html).toContain("홈페이지 ↗");
-    expect(html).not.toContain("프로필 없음");
-  });
-  it("프로필 미작성 마커(흡수 안내는 없다 — 흡수된 기관 페이지는 흡수처로 redirect)", () => {
-    expect(render(<InstitutionHeader detail={{ ...detail, profileCheckedAt: null }} />)).toContain("프로필 없음");
-  });
-});
-
-describe("InstitutionProfileSection — ②", () => {
-  it("definition 있으면 마크다운 + 출처 배지", () => {
-    const html = render(<InstitutionProfileSection detail={{ ...detail, description: { text: "Google의 **연구 조직**.", source: "curated" } }} />);
+describe("소개 두 줄 + 더 보기 · 관리 안 전문", () => {
+  it("소개는 두 줄 높이로 잘라 두고 `더 보기`(누르는 높이 44) — 출처 배지(정리됨)는 여기 없다 · 전문은 관리 안", () => {
+    const d = { ...detail, description: { text: "Google의 **연구 조직**.", source: "curated" as const } };
+    const html = render(<InstitutionProfileSection detail={d} />);
     expect(html).toContain("<strong>연구 조직</strong>");
-    expect(html).toContain("정리됨");
+    expect(html).toContain("더 보기");
+    expect(html).toContain("max-height:");
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain("정리됨");
+    expect(render(<InstitutionProfileFull detail={d} />)).toContain("<strong>연구 조직</strong>");
+    expect(render(<InstitutionProfileFull detail={detail} />)).toBe("");
   });
-  it("없으면 상태별 문구 — 최초 대기 / 그 외", () => {
-    expect(render(<InstitutionProfileSection detail={{ ...detail, profileCheckedAt: null }} />)).toContain("서재 3편 이상");
-    expect(render(<InstitutionProfileSection detail={detail} />)).toContain("아직 프로필이 없습니다.");
-  });
-});
-
-describe("InstitutionPapers / InstitutionAuthors / InstitutionMoves — ⑥⑦⑧", () => {
-  it("논문은 연도·제목 링크·이 기관 저자 칩·순번 라벨·paper_org 꼬리표", () => {
-    const html = render(<InstitutionPapers papers={detail.libraryPapers} backPath={backPath} />);
-    expect(html).toContain("2017");
-    expect(html).toContain(`href="${withFrom(`/papers/${P17}`, backPath)}"`);
-    expect(html).toContain(`href="${withFrom("/authors/alice-a", backPath)}"`);
-    expect(html).toContain("1저자");
-    expect(html).toContain("논문 단위 기관"); // via paper_org
-    expect(render(<InstitutionPapers papers={[]} backPath={backPath} />)).toContain("아직 이 기관의 서재 논문이 없습니다");
-  });
-  it("근거 배지(기관 스펙 §15.2) — 저자 칩이 없는 두 근거만: 첫 쪽 바이라인·논문 단위 기관(논문 허브와 같은 말) · 저자 소속 행엔 배지가 없다", () => {
-    const byline = { id: "00000000-0000-4000-8000-000000000012", title: "Qwen3 Technical Report", year: "2025", via: "paper_byline" as const, authors: [], authorCount: 0 };
-    const html = render(<InstitutionPapers papers={[...detail.libraryPapers, byline]} backPath={backPath} />);
-    expect(html).toContain("첫 쪽 바이라인");
-    expect(html.match(/논문 단위 기관/g)).toHaveLength(1);
-    const authorOnly = render(<InstitutionPapers papers={[detail.libraryPapers[0]]} backPath={backPath} />);
-    expect(authorOnly).not.toContain("첫 쪽 바이라인");
-    expect(authorOnly).not.toContain("논문 단위 기관");
-    expect(authorOnly).not.toContain("저자 소속"); // author_affiliation은 옆 저자 칩이 근거다
-  });
-  it("저자 표는 편수와 '→ 현재'(다를 때만·접혔으면 기관 링크)", () => {
-    const html = render(<InstitutionAuthors rows={detail.authorRows} backPath={backPath} />);
-    expect(html).toContain("Alice A");
-    expect(html).toContain("Bob B");
-    expect((html.match(/→ 현재/g) ?? []).length).toBe(1); // currentDiffers 행만
-    expect(html).toContain("Meta AI");
-    expect(html).toContain('href="/institutions/meta"'); // 접힌 현재 소속 → 기관 페이지
-  });
-  it("유입·유출 표는 저자·옮긴 때(두 근거 사이)·상대 기관·근거, 0건이면 문구 · 머리에 지도의 오간 사람 렌즈 링크", () => {
-    const html = render(<InstitutionMoves movesIn={detail.movesIn} movesOut={detail.movesOut} backPath={backPath} slug="google" />);
-    expect(html).toContain("유입 없음");
-    expect(html).toContain("Alice A");
-    expect(html).toContain("Meta");
-    expect(html).toContain("2021년 6월과 2023년 3월 사이"); // 옮긴 날은 모른다 — 두 근거의 사이(사용자 11-16)
-    expect(html).toContain("2023년 3월 첫 쪽"); // 도착 근거 — 날짜와 무엇의 날짜인가
-    expect(html).not.toContain("현재 소속");
-    expect(html).toContain("지도에서 보기 →");
-    expect(html).toContain("lens=moves");
-    expect(render(<InstitutionMoves movesIn={[]} movesOut={[]} backPath={backPath} slug="google" />)).not.toContain("지도에서 보기");
+  it("없으면 까닭 한 줄 — 서재 논문이 문턱 미만이면 자동 소개가 오지 않는다", () => {
+    expect(render(<InstitutionProfileSection detail={detail} />)).toContain("아직 소개가 없습니다 — 서재 논문이 3편 이상이면 자동으로 씁니다.");
   });
 });
 
-describe("TrajectoryBars — ⑤", () => {
-  it("연도 오름 · 영역 hue · 잔여는 회색·'잔여' 라벨 · 0건이면 블록 생략", () => {
-    const html = render(<TrajectoryBars trajectory={detail.trajectory} areaMeta={detail.areaMeta} />);
+describe("해마다 막대(§17.4) — 범례 글(호버 전용 없음) · 줄마다 그 해의 수와 영역별 수를 글로", () => {
+  it("해 오름 · 영역 hue · 범례 `이름 N편` · 어느 영역에도 들지 않은 조각은 `그 밖의 영역` · title 없음 · 0건이면 블록 생략", () => {
+    const html = render(<TrajectoryBars name="Google DeepMind" trajectory={detail.trajectory} areaMeta={detail.areaMeta} />);
+    expect(html).toContain("해마다 Google DeepMind가 소속으로 적힌 논문");
     expect(html.indexOf("2017")).toBeLessThan(html.indexOf("2021"));
-    expect(html).toContain(`background:${anchorInks("#7aa2f7").mid}`); // 궤적 막대 = 번짐 없는 중간 색(여러 앵커가 이어 붙는다)
-    expect(html).toContain("var(--muted)"); // 잔여(areaMeta 밖)
-    expect(html).toContain("잔여 1편"); // 조각 title = RESIDUAL_ANCHOR.name
-    expect(render(<TrajectoryBars trajectory={[]} areaMeta={{}} />)).toBe("");
+    expect(html).toContain(`background:${anchorInks("#7aa2f7").mid}`);
+    expect(html).toContain('aria-label="2017년 2편 — Large language models 2편"');
+    expect(html).toContain('aria-label="2021년 1편 — 그 밖의 영역 1편"');
+    const legend = html.slice(html.indexOf("<ul"));
+    expect(legend).toContain("Large language models");
+    expect(legend).toContain("그 밖의 영역");
+    expect(html).not.toContain("title=");
+    expect(html).not.toContain("궤적");
+    expect(render(<TrajectoryBars name="X" trajectory={[]} areaMeta={{}} />)).toBe("");
   });
 });
 
@@ -295,6 +247,7 @@ describe("AliasSections — 쓰이지 않는 옛 표기 접힘", () => {
     expect(html.indexOf("Stanford University")).toBeGreaterThan(fold); // 옛 표기는 접힌 쪽에만
     expect(html).toContain("쓰이지 않는 옛 표기 1개");
     expect(html).toContain("판정 이력이 남아 있어 지우지 않고 접어 둡니다");
+    expect(html).not.toMatch(/첫 쪽|바이라인|S2/); // 화면 말(§17.1 규칙 3)
     expect((html.match(/<table/g) ?? []).length).toBe(2);
     expect(html).not.toMatch(/<details[^>]* open/); // 기본은 접힘
   });

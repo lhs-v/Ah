@@ -32,17 +32,22 @@ export async function institutionTrajectory(db: Db, institutionId: string, view?
     .innerJoin(papers, eq(papers.id, paperInstitutions.paperId))
     .where(eq(paperInstitutions.institutionId, target));
   if (linked.length === 0) return [];
-  const v = view ?? (await loadPaperAnchors(db));
+  return trajectoryOfPapers(linked.map((l) => ({ paperId: l.paperId, year: yearStr(l.publicationDate) })), view ?? (await loadPaperAnchors(db)));
+}
+
+/**
+ * 논문 묶음 → 해 × 앵커 칸(순수 — institutionTrajectory와 같은 규칙). 기관 페이지의 해마다 막대가 첫째 목록(그 범위의 "X가 소속으로 적힌
+ * 논문")과 같은 묶음을 세게 한다 — 머리 수·목록·막대가 한 묶음을 말한다(기관 스펙 §17.4). 해 없는 편은 축에 놓을 수 없어 뺀다.
+ */
+export function trajectoryOfPapers(list: readonly { paperId: string; year: string | null }[], v: AnchorsView): TrajectoryCell[] {
   const rank = new Map(v.anchors.map((a, i) => [a.id, i] as const));
   const rankOf = (area: string) => rank.get(area) ?? v.anchors.length; // residual(과 모르는 키)는 꼬리
-
   const counts = new Map<string, TrajectoryCell>();
-  for (const l of linked) {
-    const year = yearStr(l.publicationDate);
-    if (!year) continue;
+  for (const l of list) {
+    if (!l.year) continue;
     const area = paperAnchorOf(v, l.paperId).anchorId ?? RESIDUAL_ANCHOR.key;
-    const key = `${year}|${area}`;
-    const cell = counts.get(key) ?? { year, area, count: 0 };
+    const key = `${l.year}|${area}`;
+    const cell = counts.get(key) ?? { year: l.year, area, count: 0 };
     cell.count += 1;
     counts.set(key, cell);
   }

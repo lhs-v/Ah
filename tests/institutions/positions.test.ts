@@ -3,7 +3,7 @@
  *   - 칸 → 자리(그때 이름 · 지금 기관 · 계열 · 처음/마지막 근거 · 함께 적힘 · 근거 · 표지) → 옮김(사이 · 해 · 확인으로만 · 같은 계열).
  *   - 확인(저자 검증·사람 확인)은 as-of 사실 — 시작 날짜가 없고 옮김의 해를 주지 않는다(해 모름 칸).
  *   - 사람 수 넷 · 논문 도우미 · 기관 도우미.
- *   - 소비처가 같은 사람에 같은 답을 낸다(회귀 핀) — 논문 도우미 · 오간 사람 렌즈 · 기관 도우미 · 이동(유입·유출) · 스포트라이트 · 뒤 기록 줄.
+ *   - 소비처가 같은 사람에 같은 답을 낸다(회귀 핀) — 논문 도우미 · 오간 사람 렌즈 · 기관 도우미 · 이동(유입·유출) · 스포트라이트 · 자리 줄(논문 저자 블록).
  * 예시는 Kingma — Adam v1(2014-12-22) University of Amsterdam · v9(2017-01-30) "University of Amsterdam, OpenAI" · 2020-11-26 Score SDE
  * Google Brain(2023-04-20 Google DeepMind에 흡수 — 씨앗 관계 날짜, 상위 Google).
  */
@@ -21,7 +21,7 @@ import {
 } from "@/institutions/positions";
 import { flowsOf, institutionMovements } from "@/institutions/movement";
 import { buildMoveLog } from "@/entity-map/moves";
-import { loadPaperAfterwards, paperLaterLine } from "@/institutions/afterwards";
+import { loadPaperAuthorBlock } from "@/institutions/position-view";
 import { buildCollectCtx } from "@/spotlight/collectors/ctx";
 import { DISCOVERY_COLLECTORS } from "@/spotlight/collectors/discovery";
 import type { CardDraft } from "@/spotlight/types";
@@ -137,7 +137,7 @@ const cell = (authorId: string, instId: string, date: string, paperId: string, o
   ({ authorId, instId, date, paperId, title: `T-${paperId}`, ...over });
 const person = (id: string, current: { instId: string; date: string | null; source?: "author_verify" | "user" } | null = null): ColumnAuthor => ({
   id, slug: id, name: id.toUpperCase(), currentInstId: current?.instId ?? null, currentDate: current?.date ?? null, currentRaw: current?.instId ?? null,
-  currentCheck: current ? { source: current.source ?? "author_verify", observationId: `${id}-check`, reason: null, links: [], url: null, quote: null, asOf: null } : null,
+  currentCheck: current ? { source: current.source ?? "author_verify", observationId: `${id}-check`, reason: null, links: [], url: null, quote: null, asOf: null, confirmedAt: current.date } : null,
 });
 
 describe("확인은 as-of — 옮김의 해를 주지 않는다(해 모름 칸)", () => {
@@ -322,7 +322,7 @@ describe("논문 도우미 · 기관 도우미", () => {
 });
 
 describe("회귀 핀 — 같은 사람에 같은 답(Kingma의 Adam 뒤 자리 · Shazeer의 확인)", () => {
-  it("논문 도우미 · 오간 사람 렌즈 · 기관 도우미 · 유입·유출 · 사람 수 · 뒤 기록 줄 · 스포트라이트가 Kingma의 뒤 자리를 같은 기관(그때 Google Brain · 계열 Google)·같은 날(2020-11-26)·같은 해(2020)로 낸다", async () => {
+  it("논문 도우미 · 오간 사람 렌즈 · 기관 도우미 · 유입·유출 · 사람 수 · 자리 줄 · 스포트라이트가 Kingma의 뒤 자리를 같은 기관(그때 Google Brain · 계열 Google)·같은 날(2020-11-26)·같은 해(2020)로 낸다", async () => {
     const db = await createTestDb();
     const s = await kingmaStage(db, { secondBrain: true });
     await shazeerStage(db, s);
@@ -361,9 +361,11 @@ describe("회귀 핀 — 같은 사람에 같은 답(Kingma의 Adam 뒤 자리 �
     expect([counts.get(s.google)!.arrived.includes(s.kingma), counts.get(s.uva)!.departed.includes(s.kingma)]).toEqual([true, true]);
     expect([counts.get(s.openai)!.printed.includes(s.kingma), counts.get(s.openai)!.arrived.includes(s.kingma)]).toEqual([true, false]);
 
-    // ⑥ 뒤 기록 줄(논문 페이지) — OpenAI(함께 적힘)가 앞, Google Brain(그때 이름)이 그 뒤
-    const line = paperLaterLine(await loadPaperAfterwards(db, s.adam))!;
-    expect(line).toEqual({ lead: "OpenAI 외 1곳", rest: "2017~2020년 Kingma 소속 · v9 첫 쪽, 다른 논문 첫 쪽" });
+    // ⑥ 자리 줄(논문 페이지 저자 블록 — §17.2) — 가장 가까운 OpenAI(함께 적힘 · 2017)가 덧말, Google Brain(그때 이름 · 2020)은 "외 1곳"과 출처 칸
+    const block = await loadPaperAuthorBlock(db, s.adam, { state: "read", mismatch: false, refetching: false });
+    const kLine = block.lines.find((l) => l.key === s.kingma)!;
+    expect(kLine.cells.map((c) => c.map((sg) => sg.text).join("")).join(" · ")).toBe("Diederik P. Kingma · University of Amsterdam · 2017년엔 OpenAI에도 소속 외 1곳");
+    expect(kLine.sources!.items.some((it) => it.quote === "Google Brain" && it.parts[0].text === "2020년 11월 논문 ")).toBe(true); // truth.before = 2020-11-26 논문
 
     // ⑦ 스포트라이트 "기관을 옮긴 저자"(확인 칸 없음 — 도착 자리 2칸) — 같은 쌍·같은 해
     const drafts: CardDraft[] = [];

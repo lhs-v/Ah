@@ -33,7 +33,8 @@ export const SECTION_LABEL_BY_KIND: Record<EntityKind, Record<SectionKey, string
   // 기관(기관 사이클 §9) — 화면용 짧은 형. 프롬프트용 긴 형은 prompts.ts INSTITUTION_SECTION_LABEL이 따로 든다
   // (층 분리 = 저자 AUTHOR_SECTION_LABEL 관례, prompts.ts:235 도크 · 결정 D15). usage 문구는 저자와 글자가 같지만
   // 객체는 별개다 — 저자 문구를 바꿔도 기관이 따라가지 않게(Step 17 ③의 not.toBe가 그걸 핀한다).
-  institution: { definition: "어떤 곳인가", history: "연혁", usage: "서재에서의 궤적", related: "가까운 기관" },
+  // usage "서재 논문 요약"(2026-11-16 — 기관 스펙 §17.1 규칙 3: "궤적"이 막대·산문·목록 세 뜻이었다. 산문은 `▸ 관리` 안 전문으로만 선다 — §17.4).
+  institution: { definition: "어떤 곳인가", history: "연혁", usage: "서재 논문 요약", related: "가까운 기관" },
 };
 
 /** action → 화면 라벨. HistoryRow.action이 no_change 빠진 정밀 유니언이라 Record가 전수성을 강제한다 —

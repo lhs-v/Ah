@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import type { InstitutionAliasRow } from "@/classify/lens-queries";
 import { reassignAlias, repromoteAliases, revertAlias } from "@/app/institutions/institution-client";
 import {
-  ALIAS_LAYER_LABEL, ALIAS_SOURCE_LABEL, aliasReassignOptions, aliasStatusBadge,
+  ALIAS_ACTOR_LABEL, ALIAS_LAYER_LABEL, ALIAS_SOURCE_LABEL, aliasReassignOptions, aliasStatusBadge,
 } from "@/app/institutions/institution-labels";
 import { AliasReassignForm, type AliasReassignFormStyles } from "@/app/institutions/alias-reassign-form";
 import { fmtAbs } from "@/app/format-time";
@@ -65,7 +65,7 @@ function AliasRow(props: { row: InstitutionAliasRow; options: { value: string; l
       <td style={{ ...TD, color: "var(--muted)" }}>{ALIAS_LAYER_LABEL[row.layer]}</td>
       <td style={{ ...TD, color: "var(--muted)" }}>
         {ALIAS_SOURCE_LABEL[row.source]}
-        {row.latestRevision && <span style={{ marginLeft: 6 }} title={row.latestRevision.reason ?? undefined}>({row.latestRevision.actor})</span>}
+        {row.latestRevision && <span style={{ marginLeft: 6 }} title={row.latestRevision.reason ?? undefined}>({ALIAS_ACTOR_LABEL[row.latestRevision.actor] ?? row.latestRevision.actor})</span>}
       </td>
       <td style={{ ...TD, color: "var(--muted)" }}>{row.decidedAt ? fmtAbs(row.decidedAt) : "—"}</td>
       <td style={TD}>
@@ -106,8 +106,8 @@ export function AliasSections(props: { rows: InstitutionAliasRow[]; institutions
         <details style={{ marginTop: 8 }}>
           <summary style={{ fontSize: FS[0], color: "var(--muted)", cursor: "pointer" }}>쓰이지 않는 옛 표기 {unused.length}개</summary>
           <p style={{ fontSize: FS[0], color: "var(--muted)", margin: "6px 0" }}>
-            지금 서재의 논문 소속·첫 쪽 바이라인·논문 단위 기관·현재 소속 어디에도 나오지 않는 표기입니다(대부분 S2 저자 프로필에서 온 것).
-            판정 이력이 남아 있어 지우지 않고 접어 둡니다 — 팔레트 검색·기관 프로필 프롬프트·승격 대상에서는 빠집니다.
+            지금 서재의 논문에 적힌 소속·저자 표시 없이 적힌 기관·서재에 따로 적은 기관·현재 소속 어디에도 나오지 않는 표기입니다(대부분 Semantic Scholar
+            저자 프로필에서 온 것). 판정 이력이 남아 있어 지우지 않고 접어 둡니다 — 검색·자동 소개·자동 판정 대상에서는 빠집니다.
           </p>
           <AliasTable rows={unused} institutions={institutions} />
         </details>

@@ -9,36 +9,39 @@
  * ingest에 남는다 — papers.benchEvals 컬럼 형상(C의 수출 경계)이고 화면은 type-only import.
  */
 import { cmpStr } from "@/lib/cmp";
-import { fmtDate } from "@/app/format-time";
-import { captureBadgeLabel } from "@/capture/badge";
-import type { CaptureSurface } from "@/capture/vocab";
+import { fmtYmd } from "@/app/format-time";
+import { CAPTURE_SURFACE_LABEL, type CaptureSurface } from "@/capture/vocab";
 import type { EntryVia } from "@/db/schema";
 
-/** 입장 경로 낱말(papers.entry_via — 0068). chat_capture는 captureBadgeLabel이 문구를 가진다("대화에서(앱·10-19)"). */
-const ENTRY_LABEL: Record<Exclude<EntryVia, "chat_capture">, string> = {
-  seed: "시드",
-  dock_pdf: "PDF 업로드",
-  dock_arxiv: "arXiv 입력",
-  gap_collect: "인용 빈틈 수집",
-  recommend: "추천", // 2026-10-21 추천 스펙 §4 — "추천(10-27)"
+/** 들어온 길(papers.entry_via — 0068)의 쉬운 말 — 메타 줄 `2026년 9월 20일 PDF로 서재에 들임`. 처음 목록(seed)과 모르는 길은 길을 말하지 않는다
+ *  (옛 "시드(09-20)" — 내부 말 · 해 없는 날짜, 사용자 11-18). chat_capture는 대화(앱·Code·웹). */
+const ENTRY_ROUTE: Record<Exclude<EntryVia, "chat_capture">, string | null> = {
+  seed: null,
+  dock_pdf: "PDF로",
+  dock_arxiv: "arXiv 번호로",
+  gap_collect: "인용 빈틈에서",
+  recommend: "추천에서", // 2026-10-21 추천 스펙 §4
 };
 
 /**
- * 입장 배지(2026-10-19 사용자 결정) — 논문 페이지 머리말의 "이 논문이 서재에 **어떤 경로로** 들어왔나" 한 마디. 구 "대화에서" 배지를
- * 일반화한 것이라 대화 포착은 그 문구 그대로("대화에서(앱·10-19)" — 출처는 원장 최신 행의 surface, 없으면 날짜만).
- * 날짜는 전 갈래 `created_at`의 로컬 MM-DD(서재에 들어온 날 — 포착 재시도로 늦게 들어온 논문은 재시도 날). null = "경로 미상".
+ * 들임 줄(2026-10-19 입장 배지 → 2026-11-18 쉬운 말 — 기관 스펙 §17.1): 논문 페이지 메타 줄의 "이 논문이 언제 어떤 길로 서재에 들어왔나" 한 마디.
+ * `2026년 9월 20일 서재에 들임` · `2026년 10월 19일 앱 대화에서 서재에 들임`(출처는 원장 최신 행의 surface, 없으면 "대화에서").
+ * 날짜는 전 갈래 `created_at`의 로컬 날짜(서재에 들어온 날 — 포착 재시도로 늦게 들어온 논문은 재시도 날).
  * 순수 — 페이지가 원장 행을 읽어 넘긴다(chat_capture일 때만 읽는다).
  */
-export function entryBadge(
+export function entryLine(
   paper: { entryVia: EntryVia | null; createdAt: Date },
   latestCapture: { surface: CaptureSurface | null } | null,
   tz?: string,
 ): string {
+  const [y, m, d] = fmtYmd(paper.createdAt, tz).split("-").map(Number);
+  const day = `${y}년 ${m}월 ${d}일`;
   if (paper.entryVia === "chat_capture") {
-    return captureBadgeLabel({ surface: latestCapture?.surface ?? null, capturedAt: paper.createdAt }, tz);
+    const surface = latestCapture?.surface ?? null;
+    return `${day} ${surface ? `${CAPTURE_SURFACE_LABEL[surface]} ` : ""}대화에서 서재에 들임`;
   }
-  const label = paper.entryVia === null ? "경로 미상" : ENTRY_LABEL[paper.entryVia];
-  return `${label}(${fmtDate(paper.createdAt, tz)})`;
+  const route = paper.entryVia === null ? null : ENTRY_ROUTE[paper.entryVia];
+  return route ? `${day} ${route} 서재에 들임` : `${day} 서재에 들임`;
 }
 
 /** 표시 라벨(§9) — 정본 우선("NeurIPS 2025 · oral"), 정본 없으면 원문 venue 문자열 폴백(시드 강등).
@@ -73,8 +76,9 @@ export function venueLabel(v: {
 export function metaSourceBadge(
   metaSource: string | null,
 ): { label: string; tone: "muted" | "gold" } | null {
-  if (metaSource === "arxiv_api") return { label: "arXiv 서지(S2 미색인)", tone: "muted" };
-  if (metaSource === "pdf_only") return { label: "서지 미확인(S2·arXiv 없음)", tone: "gold" };
+  // 2026-11-18(기관 스펙 §17.1 규칙 3) — 출처 이름은 줄여 쓰지 않는다(옛 "S2 미색인").
+  if (metaSource === "arxiv_api") return { label: "서지는 arXiv에서(Semantic Scholar에 없음)", tone: "muted" };
+  if (metaSource === "pdf_only") return { label: "서지 미확인(Semantic Scholar·arXiv에 없음)", tone: "gold" };
   return null;
 }
 
@@ -93,8 +97,9 @@ export function metaSourceBadge(
  * "언젠가 쓸지도"가 아니라 거짓 계약이다). 어휘가 늘면 그때 문구를 정한다.
  */
 export function primarySourceBadge(source: string | null): { label: string } | null {
-  if (source === "cwc") return { label: "CWC" };
-  if (source === "note_auto") return { label: "자동 · 노트 근거" };
+  // 2026-11-18 — 칩 옆이 아니라 `태스크 고치기` 접힘 안에서 쉬운 말로(기관 스펙 §17.1 규칙 3: 옛 "CWC" · "자동 · 노트 근거").
+  if (source === "cwc") return { label: "Papers with Code에서 가져옴" };
+  if (source === "note_auto") return { label: "정리 노트를 보고 자동으로 고름" };
   return null;
 }
 

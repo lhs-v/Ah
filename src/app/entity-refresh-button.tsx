@@ -7,7 +7,7 @@ import { cancelEntityRefresh, requestEntityRefresh } from "@/app/entity-refresh-
 // 깊이 읽기(2026-10-07 통일 2묶음): 이 블록의 폭은 그 아래 "달라진 것" 문단과 나란히 서는 값이라 글 열 640(옛 760)을 따른다.
 import { FS, FS_BADGE, READ_MEASURE_W } from "@/app/home/home-scale";
 import {
-  NO_PROFILE_PENDING_TEXT, REFRESH_PENDING_HINT, RUNNER_TIMING_NOTE,
+  NO_PROFILE_PENDING_TEXT, PLAIN_PAUSED_WARNING, PLAIN_TIMING_NOTE, PROVIDER_PAUSED_WARNING, REFRESH_PENDING_HINT, RUNNER_TIMING_NOTE,
   type EntityRefreshState, type RefreshKind,
 } from "@/app/entity-refresh-state";
 
@@ -17,8 +17,10 @@ import {
 // kind 매개변수화(기관 T6): 저자 래퍼는 AuthorRefreshButton으로 남고 렌더 출력은 **바이트 동일**이다
 // (tests/home/author-refresh-button-render.test.tsx 무변이 그 증명 — EntityLinkCards 승격과 같은 조건).
 
-export function EntityRefreshButton(props: { kind: RefreshKind; entityId: string; state: EntityRefreshState; lockedSectionCount: number }) {
-  const { kind, entityId, state, lockedSectionCount } = props;
+// plain(기관 페이지 `▸ 관리` — 기관 스펙 §17.1 규칙 3): 시점 안내·한도 경고를 쉬운 말로(러너·잡·LLM 없이). 없으면 지금 그대로(저자 페이지).
+export function EntityRefreshButton(props: { kind: RefreshKind; entityId: string; state: EntityRefreshState; lockedSectionCount: number; plain?: boolean }) {
+  const { kind, entityId, state, lockedSectionCount, plain } = props;
+  const timing = plain ? PLAIN_TIMING_NOTE : RUNNER_TIMING_NOTE;
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -30,7 +32,7 @@ export function EntityRefreshButton(props: { kind: RefreshKind; entityId: string
     const r = await requestEntityRefresh(kind, entityId);
     setBusy(false);
     if (!r.ok) { setMsg(r.error); return; }
-    setMsg(r.data.warning ?? `요청했습니다 — ${RUNNER_TIMING_NOTE}`);
+    setMsg((plain && r.data.warning === PROVIDER_PAUSED_WARNING ? PLAIN_PAUSED_WARNING : r.data.warning) ?? `요청했습니다 — ${timing}`);
     router.refresh();
   }
 
@@ -57,10 +59,10 @@ export function EntityRefreshButton(props: { kind: RefreshKind; entityId: string
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <span data-refresh-state={state.state} style={{ fontSize: FS[0], color: "var(--text)" }}>{state.text}</span>
         {state.state === "requested" && state.warning && (
-          <span style={{ fontSize: FS[0], color: "var(--accent-gold)" }}>{state.warning}</span>
+          <span style={{ fontSize: FS[0], color: "var(--accent-gold)" }}>{plain && state.warning === PROVIDER_PAUSED_WARNING ? PLAIN_PAUSED_WARNING : state.warning}</span>
         )}
         {showRequest && (
-          <button onClick={request} disabled={busy} title={RUNNER_TIMING_NOTE} style={btn}>
+          <button onClick={request} disabled={busy} title={timing} style={btn}>
             {state.state === "failed" ? "다시 요청" : "프로필 갱신 요청"}
           </button>
         )}
@@ -79,7 +81,7 @@ export function EntityRefreshButton(props: { kind: RefreshKind; entityId: string
       )}
       <span style={{ fontSize: FS_BADGE, color: "var(--muted)" }}>
         {/* 감사 B5 A104: 구 CLI 명령(`npm run notes:run -- --once --job verify.<kind>`) 노출 → 잡 관리의 [지금 실행]으로 안내 */}
-        {RUNNER_TIMING_NOTE}. 바로 돌리려면 <Link href="/status/jobs" style={{ color: "var(--link)" }}>잡 관리</Link>의 [지금 실행]
+        {timing}. 바로 돌리려면 <Link href="/status/jobs" style={{ color: "var(--link)" }}>{plain ? "자동 처리 화면" : "잡 관리"}</Link>의 [지금 실행]
       </span>
       {msg && <span style={{ fontSize: FS[0], color: "var(--muted)" }}>{msg}</span>}
     </div>
