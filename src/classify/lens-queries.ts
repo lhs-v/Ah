@@ -59,6 +59,7 @@ import { RESIDUAL_ANCHOR, hueForPosition } from "@/anchors/palette";
 import { GENERIC_SHARE } from "@/anchors/vocab";
 import { cmpStr } from "@/lib/cmp";
 import { yearOf, yearStr } from "@/lib/year";
+import { loadAuthorVariants, type AuthorVariant } from "@/authors/aliases";
 
 // ── taskTree ─────────────────────────────────────────────────────────────
 
@@ -867,6 +868,8 @@ export type AuthorDetail = {
   slug: string;
   name: string;
   aliases: string[];
+  /** 다른 표기와 그 이름으로 적힌 서재 논문 수(저자 스펙 §17.3 — src/authors/aliases.ts loadAuthorVariants) */
+  variants: AuthorVariant[];
   s2AuthorId: string | null;
   s2IdAliases: string[];
   hIndex: number | null;
@@ -1028,7 +1031,7 @@ export async function authorDetail(db: Db, slug: string): Promise<AuthorDetail |
   const sections = (await loadEntitySections(db, "author", [a.id])).get(a.id) ?? {};
 
   return {
-    authorId: a.id, slug: a.slug, name: a.name, aliases: a.aliases,
+    authorId: a.id, slug: a.slug, name: a.name, aliases: a.aliases, variants: await loadAuthorVariants(db, a.id),
     s2AuthorId: a.s2AuthorId, s2IdAliases: a.s2IdAliases,
     hIndex: a.hIndex, paperCount: a.paperCount, citationCount: a.citationCount, authorFetchedAt: a.authorFetchedAt,
     s2Affiliations: a.s2Affiliations, s2Homepage: a.s2Homepage,

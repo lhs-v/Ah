@@ -303,7 +303,7 @@ describe("affiliations 잡 — 호출 사이의 경합(stale)", () => {
     // 호출(30~120초) 한가운데 — 위치 0이 다른 사람이 된다(replacePaperAuthors는 논문 행을 잠그고 바꾼다).
     const llm = scriptedLlm(async () => {
       const old = await authorIdsOf(id);
-      await replacePaperAuthors(db, id, [newcomer.id, ...old].map((authorId) => ({ authorId, s2AuthorId: null, s2Affiliations: [] })));
+      await replacePaperAuthors(db, id, [newcomer.id, ...old].map((authorId) => ({ authorId, s2AuthorId: null, s2Affiliations: [], listedName: "x" })));
       return reply(answer({ authorListMatches: false })); // 옛 목록으로 본 답 — 불일치라 했어도 재수확을 부르지 않는다
     });
     const ctx = mkCtx(db, "affiliations", { callLlm: llm.fn });

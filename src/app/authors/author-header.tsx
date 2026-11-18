@@ -9,6 +9,7 @@ import type { AuthorDetail } from "@/classify/lens-queries";
 import { fmtAbs } from "@/app/format-time";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { aliasKey } from "@/institutions/rebuild";
+import { variantsLine } from "@/authors/aliases";
 import { AUTO_FAILED_BADGE, identityBadge, s2AuthorUrl } from "@/app/authors/author-labels";
 import { FS, FS_BADGE } from "@/app/home/home-scale";
 
@@ -35,7 +36,8 @@ export function AuthorHeader(props: { detail: AuthorDetail; latestReason: string
     <div>
       <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
         <h1 style={{ margin: 0, fontSize: FS[1] }}>{d.name}</h1>
-        {d.aliases.length > 0 && <span style={muted}>{d.aliases.join(" · ")}</span>}
+        {/* 다른 표기 — 표기마다 그 이름으로 적힌 서재 논문 수(저자 스펙 §17.3 · 기관 스펙 §17.1 용어집 "다른 표기: X (논문 N편)") */}
+        {variantsLine(d.variants) != null && <span style={muted}>{variantsLine(d.variants)}</span>}
         <span style={muted}>· 서재 {d.libraryPapers.length}편</span>
         <span style={{ ...muted, fontSize: FS_BADGE, border: "1px solid var(--border)", borderRadius: 999, padding: "1px 8px" }} title={latestReason ?? undefined}>
           {identityBadge(d.identityVerdict)}

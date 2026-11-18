@@ -367,6 +367,7 @@ const authorCorrected: Collector = {
       .where(and(
         eq(authorIdentityRevisions.action, "correct"),
         isNull(authorIdentityRevisions.revertedById),
+        isNull(authors.mergedIntoId), // 합쳐진 행의 교정은 소식이 아니다(저자 스펙 §17)
         since ? gte(authorIdentityRevisions.createdAt, since) : undefined,
       )).orderBy(asc(authorIdentityRevisions.createdAt), asc(authorIdentityRevisions.id));
     const links = await linkedPaperIds(db, "author", rows.map((r) => r.authorId));

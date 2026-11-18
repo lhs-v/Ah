@@ -11,7 +11,7 @@
  * 실행 구조 리뉴얼 Task 10). profile_snapshot이 null이면(correct 되돌리기 직후) 최초 버킷 술어가 스냅샷을 요구하므로
  * 다음 저자 수확 회차 뒤 선정된다 — 여기서 검사하지 않는다(페이지 문구 "재수확 대기").
  */
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { authors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { ENTITY_NOT_FOUND } from "@/classify/entity-kind-tables";
@@ -27,7 +27,7 @@ export async function requestReverify(db: Db, authorId: string): Promise<Reverif
     const updated = await tx
       .update(authors)
       .set({ identityCheckedAt: null, verifyAttempts: 0, profileRefreshRequestedAt: null })
-      .where(eq(authors.id, authorId))
+      .where(and(eq(authors.id, authorId), isNull(authors.mergedIntoId))) // 합쳐진 행은 검증 대상이 아니다(저자 스펙 §17)
       .returning({ id: authors.id });
     if (updated.length === 0) return null;
     return requestJobRun(tx, "verify.author");

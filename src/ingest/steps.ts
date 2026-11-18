@@ -190,7 +190,7 @@ export function makeSteps(
       // position은 이번 목록으로 다시 쓰고 소속은 같은 저자의 첫 쪽 값을 옮긴다 — S2 소속 문자열은 paper_authors에 쓰지 않는다(기관 스펙 §15.1).
       const authorIds: string[] = [];
       for (const a of meta.authors) authorIds.push(await resolveAuthor(db, { name: a.name, authorId: a.authorId }));
-      await replacePaperAuthors(db, paperId, meta.authors.map((a, i) => ({ authorId: authorIds[i], s2AuthorId: a.authorId, s2Affiliations: a.affiliations })));
+      await replacePaperAuthors(db, paperId, meta.authors.map((a, i) => ({ authorId: authorIds[i], s2AuthorId: a.authorId, s2Affiliations: a.affiliations, listedName: a.name })));
       // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 embed·cwc 잡 중복 생성 방지.
       // embed·cwc는 metadata 완료 후 병렬 분기(단선 cwc는 체인 말단). 단일 insert로 원자화.
       await db.insert(ingestJobs).values([{ paperId, step: "embed" }, { paperId, step: "cwc" }]);

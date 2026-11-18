@@ -26,6 +26,7 @@
  */
 import { and, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
+import { runAuthorDuplicates } from "@/authors/duplicate-run";
 import { papers } from "@/db/schema";
 import {
   harvestBatch, harvestAuthorProfiles, fillS2ForFallbackPapers, s2DueWhere,
@@ -105,6 +106,9 @@ export type HarvestFns = {
   s2Deps: HarvestDeps;
   s2Batch: (db: Db, deps: HarvestDeps, intervalDays: number, shouldStop: () => boolean) => Promise<HarvestReport>;
   seedAliases: (db: Db) => Promise<unknown>;
+  /** 같은 사람 두 저자 행 확인(저자 스펙 §17.5) — s2 회차 끝. 새 S2 저자 id로 새 행이 생기는 곳이 이 회차(재수확)와 인입이라, 갈린 행이 여기서
+   *  보인다. 규칙은 스크립트와 한 벌(runAuthorDuplicates — auto는 합치고 card는 인박스 카드 표로). merged = 이번에 합친 행 수. */
+  authorDuplicates: (db: Db) => Promise<{ merged: number; cards: number }>;
   /** authors는 deps를 러너가 감싸 실패를 센다(harvestAuthorProfiles는 개별 실패를 삼키고 number만 돌려준다). */
   authorDeps: AuthorHarvestDeps;
   authors: (db: Db, deps: AuthorHarvestDeps, intervalDays: number, shouldStop: () => boolean) => Promise<number>;
@@ -143,6 +147,10 @@ export const REAL_HARVEST_FNS: HarvestFns = {
     harvestBatch(db, deps, roundSizeFor(await countTargets(db, "s2"), TARGET_MAX_AGE_DAYS.s2, intervalDays),
       { staleBefore: dueCutoff("s2", new Date()), shouldStop }),
   seedAliases: (db) => applySeedAliases(db),
+  authorDuplicates: async (db) => {
+    const r = await runAuthorDuplicates(db, { apply: true });
+    return { merged: r.merged.length, cards: r.cards };
+  },
   authorDeps: authorHarvestDeps,
   authors: async (db, deps, intervalDays, shouldStop) =>
     harvestAuthorProfiles(db, deps, S2_PACE_MS,
@@ -335,13 +343,22 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
         // 재수확은 저자 행을 갈아 끼운다(소속은 같은 저자의 첫 쪽 값을 옮길 뿐 S2 문자열은 쓰지 않는다 — 기관 스펙 §15.1). 저자 목록이 바뀐
         // 논문은 링크의 저자 수가 달라지고 첫 쪽 읽기 원본이 비워지므로(paper-authors.ts) 씨앗 적용(재구축까지 한다)으로 링크를 맞춘다.
         await fns.seedAliases(db);
-        // failed = 채움 단계에서 가로챈 실패 + 재수확 실패 + 다시 묻기에서 또 답하지 못한 것(키 표 R36은 그대로 — 세 갈래의 합).
-        const errors = [...fill.errors, ...r.failed.map((f) => f.error), ...rc.failed];
+        // 같은 사람 두 저자 행(저자 스펙 §17.5) — 재수확·인입이 새 S2 저자 id로 새 행을 만든 뒤라 여기서 본다. 던지면 격리된 실패 하나(수확은 그대로 선다).
+        let merged = 0;
+        const dupErrors: string[] = [];
+        try {
+          merged = (await fns.authorDuplicates(db)).merged;
+        } catch (e) {
+          dupErrors.push(`저자 합치기 확인 실패: ${String(e).slice(0, 200)}`);
+        }
+        // failed = 채움 단계에서 가로챈 실패 + 재수확 실패 + 다시 묻기에서 또 답하지 못한 것 + 저자 합치기 확인 실패(키 표 R36은 그대로 — 갈래의 합).
+        const errors = [...fill.errors, ...r.failed.map((f) => f.error), ...rc.failed, ...dupErrors];
         // refsSkipped·receptionSkipped = 답이 바뀔 수 없어 안 보낸 요청 수(10-04 — harvestPaper 머리 주석). 요약 문장에는 안 싣는다(counters만).
         // recaptured = 다시 물어(또는 그 사이 서재에 생겨) 논문에 이은 포착 ref 수 — 요약 "포착 다시 찾음 n".
         return settle(filled + r.done + rc.resolved, {
           filled, done: r.done, skipped: r.skipped, missing: r.missing, failed: errors.length, remaining: r.remaining,
           retries: fns.s2Retries.count(), refsSkipped: r.refsSkipped, receptionSkipped: r.receptionSkipped, recaptured: rc.resolved,
+          ...(merged > 0 ? { authorsMerged: merged } : {}),
           ...(circuit.tripped() ? { circuit: 1 } : {}),
         }, errors, circuit.trippedAt());
       }),

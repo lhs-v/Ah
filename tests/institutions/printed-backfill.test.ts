@@ -305,9 +305,9 @@ describe("runPrintedBackfill — PGlite(이행 ⓐ~ⓔ)", () => {
     // 재수확이 GNMT 앞에 저자를 하나 끼운다 — 새 코드의 저자 행 교체는 첫 쪽 값을 옮기고 읽기 원본을 비운다.
     const ext2 = await authorNamed(db, "ext2", "Prepended Author");
     await replacePaperAuthors(db, PID(1), [
-      { authorId: ext2, s2AuthorId: null, s2Affiliations: [] },
-      { authorId: a.wu, s2AuthorId: null, s2Affiliations: [] },
-      { authorId: a.schuster, s2AuthorId: null, s2Affiliations: [] },
+      { authorId: ext2, s2AuthorId: null, s2Affiliations: [], listedName: "Prepended Author" },
+      { authorId: a.wu, s2AuthorId: null, s2Affiliations: [], listedName: "Yonghui Wu" },
+      { authorId: a.schuster, s2AuthorId: null, s2Affiliations: [], listedName: "Mike Schuster" },
     ]);
     expect(await printedOf(db, PID(1))).toBeNull();
     const carried = await rowsOf(db, PID(1));

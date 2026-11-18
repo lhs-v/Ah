@@ -1,14 +1,15 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { db } from "@/db/client";
 import { SECTION_KEYS } from "@/db/schema";
 import { authorDetail } from "@/classify/lens-queries";
+import { mergedAuthorRedirectSlug } from "@/authors/merge";
 import { loadEntityHistory, latestLlmReview } from "@/classify/entity-history";
 import { providerPausedFor } from "@/jobs/manual-request";
 import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
 import { EntitySectionsView } from "@/app/entity-sections-view";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
-import { backLabel, backTarget } from "@/app/nav-back";
+import { backLabel, backTarget, withFrom } from "@/app/nav-back";
 import { EntityMapLink } from "@/app/entity-map-link";
 import { fmtAbs } from "@/app/format-time";
 import { AuthorHeader } from "@/app/authors/author-header";
@@ -33,6 +34,9 @@ export const dynamic = "force-dynamic";
 export default async function AuthorDetailPage(props: { params: Promise<{ slug: string }>; searchParams: Promise<{ from?: string }> }) {
   const { slug } = await props.params;
   const { from } = await props.searchParams;
+  // 합쳐진 행(저자 스펙 §17 — 같은 사람의 다른 행)은 정본 페이지로(기관 상세의 흡수처 redirect와 같은 모양 · ?from= 유지).
+  const mergedTo = await mergedAuthorRedirectSlug(db, decodeURIComponent(slug));
+  if (mergedTo != null) redirect(from ? withFrom(ENTITY_PAGE_HREF.author(mergedTo), from) : ENTITY_PAGE_HREF.author(mergedTo));
   const detail = await authorDetail(db, decodeURIComponent(slug));
   if (!detail) notFound();
 

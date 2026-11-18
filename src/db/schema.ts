@@ -269,15 +269,31 @@ export type AuthorProfileSnapshot = {
 export type IdentitySnapshot = {
   s2AuthorId: string | null; s2IdAliases: string[]; name: string; aliases: string[];
   currentAffiliation: string | null; links: AuthorLink[] | null;
+  /** 정체성 층이 정한 다른 이름(authors.identity_aliases — 0076부터). 되돌리기는 이 값을 복원하고 aliases(파생 캐시)는 다시 계산한다.
+   *  0076 이전 행에는 없다 — 그때는 aliases가 그 값이다(저자 스펙 §17.3). */
+  identityAliases?: string[];
 };
 
 export const authors = pgTable("authors", {
   id: uuid("id").primaryKey().defaultRandom(),
   // §2.2 정체성 = s2AuthorId(unique, null 허용 — S2 미매칭 저자는 name 기반 잔존).
-  // name unique는 해제: 동명이인은 s2AuthorId로 갈라진다. 표기 변형은 aliases에 흡수.
+  // name unique는 해제: 동명이인은 s2AuthorId로 갈라진다.
   name: text("name").notNull(),
   s2AuthorId: text("s2_author_id").unique(),
+  // 다른 표기 — **파생 캐시**(저자 스펙 §17.3, 0076): 쓰는 곳은 src/authors/aliases.ts refreshAuthorAliases 하나다. 원천 넷 = 이 저자 논문 행에
+  // S2가 적은 이름(paper_authors.listed_name) · 이 저자로 합쳐진 행의 이름(merged_into_id) · 정체성 층이 정한 이름(identity_aliases) ·
+  // 0076 이전 값 중 출처를 가를 수 없는 것(legacy_aliases — 이름이 아직 없는 논문 행이 남은 동안만). 손으로 덧붙이지 않는다.
   aliases: jsonb("aliases").$type<string[]>().notNull().default([]),
+  // 정체성 층(K — V 저자 검증기의 이름 정규화·LLM이 낸 다른 이름 · 사람 되돌리기)이 정한 다른 이름. 원장(author_identity_revisions)이 before/after로 남긴다.
+  // 0076 백필 = 원장 행이 들인 이름 중 그때 aliases에 남아 있던 것.
+  identityAliases: jsonb("identity_aliases").$type<string[]>().notNull().default([]),
+  // 0076 이전 aliases 중 원장이 들이지 않은 것(같은 S2 id가 다른 표기로 왔을 때 resolveAuthor가 덧붙인 값 — 어느 논문의 표기인지 모른다). **얼린 값**:
+  // 0076 백필 뒤로 아무도 쓰지 않는다. 이 저자의 논문 행 중 이름(listed_name)이 아직 없는 것이 남은 동안만 캐시에 든다(다음 수확이 채우면 빠진다).
+  legacyAliases: jsonb("legacy_aliases").$type<string[]>().notNull().default([]),
+  // 합쳐진 행의 정본 — entity_relations의 서 있는 author merged_into 관계의 **캐시**(institutions.merged_into_id와 같은 꼴 · 쓰기는
+  // src/institutions/relations.ts 하나). not null이면 이 행은 남되 쓰이지 않는다: 논문 행은 정본으로 옮겨졌고, /authors/<slug>는 정본으로
+  // 가고, resolveAuthor는 이 행으로 풀지 않고 정본으로 간다(저자 스펙 §17).
+  mergedIntoId: uuid("merged_into_id").references((): AnyPgColumn => authors.id),
   hIndex: integer("h_index"),
   paperCount: integer("paper_count"),
   citationCount: integer("citation_count"),
@@ -323,6 +339,8 @@ export const authors = pgTable("authors", {
 }, (t) => [
   // V 저자 select의 세 버킷 술어(§4.2)가 두 마커로 갈린다 — 갱신(requested NOT NULL)·최초(checked NULL).
   index("authors_verify_queue_idx").on(t.identityCheckedAt, t.profileRefreshRequestedAt),
+  // 정본으로 합쳐진 행 찾기(다른 표기 캐시의 원천 · 되돌리기).
+  index("authors_merged_into_idx").on(t.mergedIntoId),
 ]);
 
 export const paperAuthors = pgTable(
@@ -338,6 +356,11 @@ export const paperAuthors = pgTable(
     // S2 수확은 더 쓰지 않는다(S2 authors[].affiliations는 날짜 없는 저자 프로필 값 — authors.s2_affiliations로 간다, §14) — 저자 행을
     // 다시 넣을 때는 같은 저자의 값을 그대로 옮긴다. 기관 재구축 ①·씨앗 author_affiliation 층은 이 배열만 읽고, 겸직 저자는 두 기관에 각각 센다.
     affiliations: jsonb("affiliations").$type<string[]>().notNull().default([]),
+    // 그 논문의 저자 목록(S2)에 그 자리로 적힌 이름 그대로 · S2 저자 id(이름만 온 항목은 null) — 저자 스펙 §17.1(0076). 저자 행 교체
+    // (ingest/paper-authors.ts replacePaperAuthors)가 넣을 때마다 쓴다. null·null = 0076 이전에 넣은 행(다음 수확이 채운다 — S2를 따로 묻지 않는다).
+    // 행이 합쳐질 때(src/authors/merge.ts) 옮겨 가는 행의 이름이 비었으면 흡수된 행의 이름을 받는다(다음 수확이 S2 값으로 바꾼다).
+    listedName: text("listed_name"),
+    listedS2AuthorId: text("listed_s2_author_id"),
   },
   (t) => [primaryKey({ columns: [t.paperId, t.authorId] })],
 );
@@ -591,11 +614,18 @@ export const ENTITY_RELATION_SUBJECT_KINDS = ["author", "institution"] as const;
 export type EntityRelationSubjectKind = (typeof ENTITY_RELATION_SUBJECT_KINDS)[number];
 /** 저자 관계 어휘 — 소속 관찰 하나. */
 export const AUTHOR_RELATION_KINDS = ["affiliated_with"] as const;
+/** 저자 사이 관계(저자 스펙 §17.2 · 0076) — merged_into(같은 사람 — 주어 행이 목적어 정본으로 합쳐졌다 · 캐시 authors.merged_into_id) ·
+ *  distinct_from(사람이 "다른 사람"이라고 판단했다 — 주어 = 두 id 중 코드유닛 순으로 앞). 목적어는 저자 id(object_author_id). */
+export const AUTHOR_PERSON_RELATION_KINDS = ["merged_into", "distinct_from"] as const;
+export type AuthorPersonRelationKind = (typeof AUTHOR_PERSON_RELATION_KINDS)[number];
+/** 저자 사이 관계의 출처 — auto(결정론 규칙 — src/authors/duplicates.ts) · user(사람 — 인박스). */
+export const AUTHOR_PERSON_RELATION_SOURCES = ["auto", "user"] as const;
+export type AuthorPersonRelationSource = (typeof AUTHOR_PERSON_RELATION_SOURCES)[number];
 /** 기관 관계 어휘 — part_of(상위 조직 · 캐시 parent_id) · merged_into(흡수 · 캐시 merged_into_id) · renamed_to(개명 — 기록만) ·
  *  spun_out_of(분사 — 기록만). 앞의 둘은 주어마다 지금 서 있는 관계가 하나다. */
 export const INSTITUTION_RELATION_KINDS = ["part_of", "merged_into", "renamed_to", "spun_out_of"] as const;
 export type InstitutionRelationKind = (typeof INSTITUTION_RELATION_KINDS)[number];
-export const ENTITY_RELATION_KINDS = [...AUTHOR_RELATION_KINDS, ...INSTITUTION_RELATION_KINDS] as const;
+export const ENTITY_RELATION_KINDS = [...AUTHOR_RELATION_KINDS, ...INSTITUTION_RELATION_KINDS, "distinct_from"] as const;
 export type EntityRelationKind = (typeof ENTITY_RELATION_KINDS)[number];
 /** 저자 관찰의 출처 — paper_version(논문의 v2 이후 판 첫 쪽에만 적힌 이름 · valid_from = 그 판의 날짜) · now_at(첫 쪽 "Now at X" 각주 ·
  *  valid_from = 그 쪽 판의 날짜) · author_verify(저자 검증기의 현 소속 · valid_from = 검증한 날) · user(사람 — 되돌리기). 캐시
@@ -605,7 +635,7 @@ export type AuthorObservationSource = (typeof AUTHOR_OBSERVATION_SOURCES)[number
 /** 기관 관계의 출처 — seed(씨앗표 · 한 번만 넣는다) · llm(기관 승격) · user(별칭 재지정 API의 새 기관). */
 export const INSTITUTION_RELATION_SOURCES = ["seed", "llm", "user"] as const;
 export type InstitutionRelationSource = (typeof INSTITUTION_RELATION_SOURCES)[number];
-export const ENTITY_RELATION_SOURCES = ["paper_version", "now_at", "author_verify", "user", "seed", "llm"] as const;
+export const ENTITY_RELATION_SOURCES = ["paper_version", "now_at", "author_verify", "user", "seed", "llm", "auto"] as const;
 export type EntityRelationSource = (typeof ENTITY_RELATION_SOURCES)[number];
 
 const sqlList = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
@@ -622,6 +652,8 @@ export const entityRelations = pgTable(
     objectInstitutionId: uuid("object_institution_id").references(() => institutions.id, { onDelete: "cascade" }),
     // 저자 관찰의 목적어 — 첫 쪽에 적힌 이름·검증기가 적은 현 소속 문장 그대로(trim). 별칭 원장 raw와 같은 키 규칙.
     objectRaw: text("object_raw"),
+    // 저자 사이 관계(merged_into·distinct_from — 0076)의 목적어 저자. 그 저자 행이 지워지면 관계도 함께 간다.
+    objectAuthorId: uuid("object_author_id").references((): AnyPgColumn => authors.id, { onDelete: "cascade" }),
     // 그 사실이 서 있던 기간(날짜 — 시각이 아니다). null = 모름. valid_to null = 아직 서 있다(끝난 날을 모름 포함).
     validFrom: date("valid_from", { mode: "string" }),
     validTo: date("valid_to", { mode: "string" }),
@@ -637,14 +669,19 @@ export const entityRelations = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [
-    // 주어·종류·목적어·출처의 조합 — 저자는 affiliated_with + 원문 표기, 기관은 네 관계 + 기관 id(자기 자신 금지).
+    // 주어·종류·목적어·출처의 조합 — 저자 소속은 affiliated_with + 원문 표기, 저자 사이는 merged_into·distinct_from + 저자 id(자기 자신 금지 —
+    // 0076), 기관은 네 관계 + 기관 id(자기 자신 금지).
     check("entity_relations_shape", sql`(
       ${t.subjectKind} = 'author' and ${t.kind} in (${sqlList(AUTHOR_RELATION_KINDS)})
-        and ${t.objectInstitutionId} is null and ${t.objectRaw} is not null and btrim(${t.objectRaw}) <> ''
+        and ${t.objectInstitutionId} is null and ${t.objectAuthorId} is null and ${t.objectRaw} is not null and btrim(${t.objectRaw}) <> ''
         and ${t.source} in (${sqlList(AUTHOR_OBSERVATION_SOURCES)})
     ) or (
+      ${t.subjectKind} = 'author' and ${t.kind} in (${sqlList(AUTHOR_PERSON_RELATION_KINDS)})
+        and ${t.objectAuthorId} is not null and ${t.objectAuthorId} <> ${t.subjectId} and ${t.objectInstitutionId} is null and ${t.objectRaw} is null
+        and ${t.source} in (${sqlList(AUTHOR_PERSON_RELATION_SOURCES)})
+    ) or (
       ${t.subjectKind} = 'institution' and ${t.kind} in (${sqlList(INSTITUTION_RELATION_KINDS)})
-        and ${t.objectInstitutionId} is not null and ${t.objectRaw} is null and ${t.objectInstitutionId} <> ${t.subjectId}
+        and ${t.objectInstitutionId} is not null and ${t.objectAuthorId} is null and ${t.objectRaw} is null and ${t.objectInstitutionId} <> ${t.subjectId}
         and ${t.source} in (${sqlList(INSTITUTION_RELATION_SOURCES)})
     )`),
     // 논문 출처 관찰만 논문을 든다 · 판은 논문이 있을 때만 · paper_version 관찰은 판이 있다(v2 이후 판에서 왔다).
@@ -655,15 +692,35 @@ export const entityRelations = pgTable(
     // 같은 관찰은 한 번(relations.ts가 ON CONFLICT DO NOTHING으로 거른다). superseded_by까지 키에 넣어 **서 있는 행끼리만** 겹치지 않게
     // 한다 — 대체된 행과 같은 관찰을 다시 적는 것(되돌린 뒤 다시 검증)은 막지 않는다. null끼리도 같다고 본다(NULLS NOT DISTINCT).
     unique("entity_relations_same_uq").on(
-      t.subjectKind, t.subjectId, t.kind, t.objectInstitutionId, t.objectRaw, t.validFrom, t.source, t.paperId, t.paperVersion, t.supersededBy,
+      t.subjectKind, t.subjectId, t.kind, t.objectInstitutionId, t.objectAuthorId, t.objectRaw, t.validFrom, t.source, t.paperId, t.paperVersion,
+      t.supersededBy,
     ).nullsNotDistinct(),
     // 주어별 읽기·캐시 다시 맞추기(relations.ts) — entity_revisions_entity_created_idx와 같은 선행열 규칙.
     index("entity_relations_subject_idx").on(t.subjectKind, t.subjectId, t.kind),
     // 목적어 기관별 역조회(하위·흡수 관계를 가진 기관 찾기) · 논문별 관찰 교체(소속 읽기 잡).
     index("entity_relations_object_idx").on(t.objectInstitutionId),
     index("entity_relations_paper_idx").on(t.paperId),
+    // 저자 사이 관계의 역조회(정본 쪽에서 합쳐진 행·"다른 사람" 판단 찾기).
+    index("entity_relations_object_author_idx").on(t.objectAuthorId),
   ],
 );
+
+/**
+ * 같은 사람일 수 있는 저자 두 행 — 인박스 저자 흐름의 셋째 카드("이 두 저자는 같은 사람인가?")의 재료(저자 스펙 §17.4 · 0076). **파생**:
+ * 결정론 규칙(src/authors/duplicates.ts)이 돌 때마다 통째로 다시 쓴다(사람의 판단은 여기가 아니라 entity_relations — merged_into·distinct_from).
+ * 대기 술어(src/authors/pair-awaiting.ts)는 두 행이 아직 합쳐지지 않았고 둘 사이에 서 있는 판단이 없을 때만 카드로 센다.
+ * canonical_id = 합치면 남을 행(규칙의 정본 순서) · absorbed_id = 합쳐질 행. evidence = 카드가 보이는 근거(DuplicateEvidence).
+ */
+export const authorMergeCandidates = pgTable("author_merge_candidates", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  canonicalId: uuid("canonical_id").notNull().references(() => authors.id, { onDelete: "cascade" }),
+  absorbedId: uuid("absorbed_id").notNull().references(() => authors.id, { onDelete: "cascade" }),
+  evidence: jsonb("evidence").$type<Record<string, unknown>>().notNull(),
+  computedAt: timestamp("computed_at").notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("author_merge_candidates_pair_uq").on(t.canonicalId, t.absorbedId),
+  check("author_merge_candidates_two", sql`${t.canonicalId} <> ${t.absorbedId}`),
+]);
 
 export const ingestJobs = pgTable("ingest_jobs", {
   id: uuid("id").primaryKey().defaultRandom(),

@@ -152,7 +152,7 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
   // 교정된 저자(옛 id로 와서 s2_id_aliases로 이어진 행)에 남의 프로필 문자열을 채우지 않는 대조 키(paper-authors.ts ③).
   const ids: string[] = [];
   for (const a of meta.authors) ids.push(await resolveAuthor(db, { name: a.name, authorId: a.authorId }));
-  await replacePaperAuthors(db, paperId, meta.authors.map((a, i) => ({ authorId: ids[i], s2AuthorId: a.authorId, s2Affiliations: a.affiliations })));
+  await replacePaperAuthors(db, paperId, meta.authors.map((a, i) => ({ authorId: ids[i], s2AuthorId: a.authorId, s2Affiliations: a.affiliations, listedName: a.name })));
   // 참고문헌 — 수가 지난번과 같고 S2분 행이 이미 있으면 요청하지 않는다(머리 주석).
   const refsSkipped = p.referenceCount != null && meta.referenceCount === p.referenceCount
     && (await db.select({ id: paperReferences.id }).from(paperReferences)
@@ -371,7 +371,7 @@ export async function fillS2ForFallbackPapers(
           // 있으면 거기서 비워진다(소속 읽기 잡이 이 저자 목록으로 다시 읽는다).
           const ids: string[] = [];
           for (const a of meta.authors) ids.push(await resolveAuthor(db, { name: a.name, authorId: a.authorId }));
-          await replacePaperAuthors(db, t.id, meta.authors.map((a, i) => ({ authorId: ids[i], s2AuthorId: a.authorId, s2Affiliations: a.affiliations })));
+          await replacePaperAuthors(db, t.id, meta.authors.map((a, i) => ({ authorId: ids[i], s2AuthorId: a.authorId, s2Affiliations: a.affiliations, listedName: a.name })));
         }
         filled++;
       } else {

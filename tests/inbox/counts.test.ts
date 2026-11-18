@@ -41,7 +41,7 @@ describe("loadInboxCounts", () => {
       { name: "F", slug: "f" },
     ]);
     expect((await loadInboxCounts(db)).author).toBe(2);
-    expect((await loadAuthorDeck(db)).map((d) => d.slug)).toEqual(["a", "b"]); // 술어 한 벌(AMBIGUOUS_AWAITING_USER)
+    expect((await loadAuthorDeck(db)).map((d) => (d.kind === "pair" ? d.canonical.slug : d.slug))).toEqual(["a", "b"]); // 술어 한 벌(AMBIGUOUS_AWAITING_USER)
   });
 
   it("author — 지금 소속 사람 차례도 센다(AFFILIATION_AWAITING_USER — 신원 술어와 겹치지 않는다) · 수 = 카드 수", async () => {
@@ -63,7 +63,7 @@ describe("loadInboxCounts", () => {
     const deck = await loadAuthorDeck(db);
     expect(counts.author).toBe(3);
     expect(counts.author).toBe(deck.length);
-    expect(deck.map((d) => [d.kind, d.authorId])).toEqual([["identity", amb.id], ["identity", both.id], ["affiliation", aff.id]]);
+    expect(deck.map((d) => [d.kind, d.kind === "pair" ? d.canonical.authorId : d.authorId])).toEqual([["identity", amb.id], ["identity", both.id], ["affiliation", aff.id]]);
   });
 
   it("alias — 자동 처리가 포기한 표기만(상한 전 pending·기관 아님 판정·접힌 표기는 아니다 — H6)", async () => {

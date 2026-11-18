@@ -40,9 +40,11 @@ const libraryCount = sql<number>`(select count(*) from ${paperAuthors} where ${p
 
 export async function selectAuthorTargets(db: Db, limit: number): Promise<VerifierSelection<AuthorTarget>> {
   const attemptsOk = lt(authors.verifyAttempts, AUTHOR_VERIFY_MAX_ATTEMPTS);
+  // 합쳐진 행(저자 스펙 §17)은 어느 버킷에도 들지 않는다 — 논문 행은 정본으로 갔고 검증은 정본의 일이다(남은 갱신 요청·교정 후속도).
+  const live = isNull(authors.mergedIntoId);
 
   const refreshRows = await db.select(cols).from(authors)
-    .where(and(isNotNull(authors.identityCheckedAt), isNotNull(authors.profileRefreshRequestedAt), NOT_AMBIGUOUS, attemptsOk))
+    .where(and(live, isNotNull(authors.identityCheckedAt), isNotNull(authors.profileRefreshRequestedAt), NOT_AMBIGUOUS, attemptsOk))
     .orderBy(asc(authors.profileRefreshRequestedAt), asc(authors.slug));
   // NOT_AMBIGUOUS(identity-guards 한 벌)는 apply의 refresh 가드와 **같은 술어**다: 이 버킷은 판정 무관이라
   // 이미 세워진 갱신 플래그가 ambiguous 저자를 refresh로 끌어와 definition·links·소속을 의심스러운 정체성으로
@@ -52,13 +54,13 @@ export async function selectAuthorTargets(db: Db, limit: number): Promise<Verifi
   // attempts 3회 → 영구 탈락한다. checked_at이 null인 corrected 저자는 버킷 3(initial)이 잡는다(initial 가드와 정합).
   const followUpRows = await db.select(cols).from(authors)
     .where(and(
-      isNotNull(authors.identityCheckedAt), eq(authors.identityVerdict, "corrected"),
+      live, isNotNull(authors.identityCheckedAt), eq(authors.identityVerdict, "corrected"),
       isNotNull(authors.profileSnapshot), isNull(authors.profileSnapshotAtRefresh), attemptsOk,
     ))
     .orderBy(asc(authors.slug));
   const initialRows = await db.select(cols).from(authors)
     .where(and(
-      sql`${libraryCount} >= ${AUTHOR_ENTITY_MIN_PAPERS}`, isNotNull(authors.s2AuthorId), isNotNull(authors.profileSnapshot),
+      live, sql`${libraryCount} >= ${AUTHOR_ENTITY_MIN_PAPERS}`, isNotNull(authors.s2AuthorId), isNotNull(authors.profileSnapshot),
       isNull(authors.identityCheckedAt), attemptsOk,
     ))
     .orderBy(desc(libraryCount), asc(authors.slug));

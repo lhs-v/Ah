@@ -50,7 +50,8 @@ export const STREAM_META: Record<StreamKey, { label: string; question: string; e
     // 술어 둘(겹치지 않는다): 신원 = authors.identity_verdict = 'ambiguous'(저자 검증기 apply가 세운다 — src/verify/author/apply.ts) ·
     // 지금 소속 = 검증기가 출처로 확인하지 못한 저자(src/verify/author/affiliation-review.ts — 2026-11-16). 소속 카드는 질문·"판단하면" 줄을
     // 카드가 따로 적는다(src/app/inbox/author-card.tsx) — 위 question·effect는 신원 카드의 것.
-    emptyNote: "검증기가 S2 프로필과 같은 사람인지 확정하지 못한 저자와, 지금 소속을 출처로 확인하지 못한 저자가 여기로 온다",
+    // + 셋째 카드(2026-11-18 — 저자 스펙 §17.4): 같은 사람일 수 있는 두 저자 — authors/pair-awaiting PAIR_AWAITING_USER(카드 표 author_merge_candidates).
+    emptyNote: "검증기가 S2 프로필과 같은 사람인지 확정하지 못한 저자, 지금 소속을 출처로 확인하지 못한 저자, 같은 사람인지 규칙만으로 정하지 못한 두 저자가 여기로 온다",
   },
   alias: {
     label: "소속 표기",

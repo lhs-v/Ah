@@ -50,6 +50,7 @@ function fns(over: Partial<HarvestFns> = {}): HarvestFns {
     s2Deps: { paper: vi.fn(async () => null), references: vi.fn(async () => []), reception: vi.fn(async () => []), paceMs: 0 },
     s2Batch: vi.fn(async () => ({ done: 8, skipped: 0, missing: 1, failed: [], remaining: 0, refsSkipped: 5, receptionSkipped: 3 })),
     seedAliases: vi.fn(async () => ({})),
+    authorDuplicates: vi.fn(async () => ({ merged: 0, cards: 0 })),
     authorDeps: { details: vi.fn(async () => null), papers: vi.fn(async () => ({ items: [], truncated: false })) },
     authors: vi.fn(async () => 4),
     rebuild: vi.fn(async () => ({

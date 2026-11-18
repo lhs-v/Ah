@@ -21,13 +21,19 @@
  * 적은 페이지 · 그 페이지의 문장 그대로 · 그 페이지가 밝힌 날짜(없으면 null) · 받아서 문장을 확인한 시각. 넷 중 url·quote가 있어야 출처가 있는
  * 관찰이다(observationAffiliationSource). 쓰는 자리는 저자 검증기 apply와 인박스 "출처 넣기"(둘 다 페이지를 받아 문장을 확인한 뒤에만).
  * 출처 없는 author_verify 관찰(11-16 이전 검증기가 정체성 사유만 근거로 적은 값)은 새 회차가 거둔다(settleCurrentAffiliation).
+ * 저자 사이 관계(2026-11-18 — 저자 스펙 §17.2): merged_into(같은 사람 — 주어 행이 목적어 정본으로 합쳐졌다 · 캐시 authors.merged_into_id) ·
+ * distinct_from(사람이 다른 사람이라고 판단 — 주어 = 두 id 중 코드유닛 순 앞). 출처 auto(결정론 규칙)·user(사람). 되돌리기는 철회(자기 id)이고
+ * 근거에 retracted({ at, by })를 보탠다. 합치기·되돌리기가 저자 소속 관찰을 옮기는 일(moveAuthorObservations·returnAuthorObservations)도
+ * 이 모듈이 한다 — 관찰의 주어를 바꾸는 쓰기이기 때문이다. 순서를 짜는 곳은 src/authors/merge.ts(논문 행 옮기기와 같은 트랜잭션).
  */
 import { and, asc, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import {
-  authors, entityRelations, institutions,
-  type AuthorObservationSource, type InstitutionRelationKind, type InstitutionRelationSource,
+  AUTHOR_PERSON_RELATION_KINDS, authors, entityRelations, institutions,
+  type AuthorObservationSource, type AuthorPersonRelationKind, type AuthorPersonRelationSource,
+  type InstitutionRelationKind, type InstitutionRelationSource,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { cmpStr } from "@/lib/cmp";
 
 /** 현 소속 캐시가 보는 출처 — 사람·검증기가 "지금 여기"라고 말한 것. */
 export const CURRENT_AFFILIATION_SOURCES = ["author_verify", "user"] as const satisfies readonly AuthorObservationSource[];
@@ -105,7 +111,8 @@ async function insertOnce(tx: Db, v: RowValues): Promise<{ id: string; inserted:
   if (row) return { id: row.id, inserted: true };
   const [same] = await tx.select({ id: entityRelations.id }).from(entityRelations).where(and(
     eq(entityRelations.subjectKind, v.subjectKind), eq(entityRelations.subjectId, v.subjectId), eq(entityRelations.kind, v.kind),
-    eqOrNull(entityRelations.objectInstitutionId, v.objectInstitutionId ?? null), eqOrNull(entityRelations.objectRaw, v.objectRaw ?? null),
+    eqOrNull(entityRelations.objectInstitutionId, v.objectInstitutionId ?? null), eqOrNull(entityRelations.objectAuthorId, v.objectAuthorId ?? null),
+    eqOrNull(entityRelations.objectRaw, v.objectRaw ?? null),
     eqOrNull(entityRelations.validFrom, v.validFrom ?? null), eq(entityRelations.source, v.source),
     eqOrNull(entityRelations.paperId, v.paperId ?? null), eqOrNull(entityRelations.paperVersion, v.paperVersion ?? null),
     isNull(entityRelations.supersededBy),
@@ -527,4 +534,189 @@ export async function loadInstitutionRelations(
     evidence: r.evidence ?? null, supersededBy: r.supersededBy, createdAt: r.createdAt,
     current: r.validTo == null && r.supersededBy == null,
   }));
+}
+
+// ── 저자 사이 관계(저자 스펙 §17.2 — 2026-11-18) ─────────────────────────────────────────────────
+
+export type AuthorPersonRelation = {
+  id: string; subjectId: string; kind: AuthorPersonRelationKind; objectId: string; source: AuthorPersonRelationSource;
+  evidence: Record<string, unknown> | null; supersededBy: string | null; createdAt: Date;
+  /** 지금 서 있나 — 철회되지 않음 */
+  current: boolean;
+};
+
+const PERSON_KINDS = [...AUTHOR_PERSON_RELATION_KINDS];
+
+/** authors.merged_into_id를 관계에서 다시 맞춘다 — 서 있는 merged_into 중 최신, 없으면 null. 이 칸의 유일한 쓰기다. */
+export async function refreshAuthorMergeCache(db: Db, authorIds: readonly string[]): Promise<void> {
+  const ids = [...new Set(authorIds)];
+  if (ids.length === 0) return;
+  const latest = db
+    .select({ id: entityRelations.objectAuthorId })
+    .from(entityRelations)
+    .where(and(
+      eq(entityRelations.subjectKind, "author"), sql`${entityRelations.subjectId} = ${authors.id}`, eq(entityRelations.kind, "merged_into"),
+      isNull(entityRelations.validTo), isNull(entityRelations.supersededBy),
+    ))
+    .orderBy(sql`${entityRelations.createdAt} desc`, sql`${entityRelations.id} desc`)
+    .limit(1);
+  await db.update(authors).set({ mergedIntoId: sql`(${latest})` }).where(inArray(authors.id, ids));
+}
+
+const personValues = (
+  kind: AuthorPersonRelationKind, subjectId: string, objectId: string, source: AuthorPersonRelationSource, evidence: Record<string, unknown> | null,
+): RowValues => ({
+  subjectKind: "author", subjectId, kind, objectAuthorId: objectId, objectInstitutionId: null, objectRaw: null,
+  validFrom: null, validTo: null, source, paperId: null, paperVersion: null, evidence,
+});
+
+/**
+ * 합치기 — absorbed merged_into canonical. 날짜는 적지 않는다(같은 사람이라는 사실에는 기간이 없다). 서 있는 같은 관계가 있으면 그 행 ·
+ * 주어에 다른 정본으로의 서 있는 관계가 있으면 던진다(한 행은 한 정본으로만 — 먼저 되돌린다). 끝에 캐시를 맞춘다.
+ */
+export async function recordAuthorMerge(
+  db: Db, p: { absorbedId: string; canonicalId: string; source: AuthorPersonRelationSource; evidence: Record<string, unknown> },
+): Promise<{ id: string; inserted: boolean }> {
+  if (p.absorbedId === p.canonicalId) throw new Error("저자 합치기의 두 행이 같다");
+  return db.transaction(async (tx) => {
+    const standing = await tx.select({ id: entityRelations.id, objectId: entityRelations.objectAuthorId }).from(entityRelations).where(and(
+      eq(entityRelations.subjectKind, "author"), eq(entityRelations.subjectId, p.absorbedId), eq(entityRelations.kind, "merged_into"),
+      isNull(entityRelations.supersededBy),
+    ));
+    const same = standing.find((r) => r.objectId === p.canonicalId);
+    if (same) {
+      await refreshAuthorMergeCache(tx, [p.absorbedId]);
+      return { id: same.id, inserted: false };
+    }
+    if (standing.length > 0) throw new Error("이미 다른 저자로 합쳐진 행이다 — 그 합치기를 먼저 되돌린다");
+    const r = await insertOnce(tx, personValues("merged_into", p.absorbedId, p.canonicalId, p.source, p.evidence));
+    await refreshAuthorMergeCache(tx, [p.absorbedId]);
+    return r;
+  });
+}
+
+/** "다른 사람" — 두 저자 사이의 판단 하나(주어 = 코드유닛 순 앞). 서 있는 같은 판단이 있으면 그 행. */
+export async function recordAuthorDistinct(
+  db: Db, p: { a: string; b: string; source: AuthorPersonRelationSource; evidence: Record<string, unknown> | null },
+): Promise<{ id: string; inserted: boolean }> {
+  if (p.a === p.b) throw new Error("다른 사람 판단의 두 행이 같다");
+  const [subjectId, objectId] = cmpStr(p.a, p.b) <= 0 ? [p.a, p.b] : [p.b, p.a];
+  return insertOnce(db, personValues("distinct_from", subjectId, objectId, p.source, p.evidence));
+}
+
+/** 저자 사이 관계 하나를 철회한다(되돌리기 — superseded_by = 자기 id · 근거에 retracted { at, by }). 서 있지 않으면 retracted false.
+ *  merged_into면 합쳐진 행의 캐시를 맞춘다. */
+export async function retractAuthorPersonRelation(
+  db: Db, p: { id: string; by: AuthorPersonRelationSource; at: Date },
+): Promise<{ retracted: boolean; subjectId: string | null; kind: AuthorPersonRelationKind | null }> {
+  return db.transaction(async (tx) => {
+    const note = JSON.stringify({ retracted: { at: p.at.toISOString(), by: p.by } });
+    const rows = await tx.update(entityRelations)
+      .set({ supersededBy: p.id, evidence: sql`coalesce(${entityRelations.evidence}, '{}'::jsonb) || ${note}::jsonb` })
+      .where(and(
+        eq(entityRelations.id, p.id), eq(entityRelations.subjectKind, "author"), inArray(entityRelations.kind, PERSON_KINDS),
+        isNull(entityRelations.supersededBy),
+      ))
+      .returning({ subjectId: entityRelations.subjectId, kind: entityRelations.kind });
+    if (rows.length === 0) return { retracted: false, subjectId: null, kind: null };
+    const kind = rows[0].kind as AuthorPersonRelationKind;
+    if (kind === "merged_into") await refreshAuthorMergeCache(tx, [rows[0].subjectId]);
+    return { retracted: true, subjectId: rows[0].subjectId, kind };
+  });
+}
+
+/** 저자 사이 관계 읽기 — authorIds를 주면 그 저자가 주어나 목적어인 것만. 기본은 서 있는 것만. 순서: 적은 순. */
+export async function loadAuthorPersonRelations(
+  db: Db, opts: { authorIds?: readonly string[]; includeSuperseded?: boolean } = {},
+): Promise<AuthorPersonRelation[]> {
+  const only = opts.authorIds ? [...new Set(opts.authorIds)] : null;
+  if (only != null && only.length === 0) return [];
+  const rows = await db.select().from(entityRelations).where(and(
+    eq(entityRelations.subjectKind, "author"), inArray(entityRelations.kind, PERSON_KINDS),
+    opts.includeSuperseded ? undefined : isNull(entityRelations.supersededBy),
+    only ? or(inArray(entityRelations.subjectId, only), inArray(entityRelations.objectAuthorId, only)) : undefined,
+  )).orderBy(asc(entityRelations.createdAt), asc(entityRelations.id));
+  return rows.map((r) => ({
+    id: r.id, subjectId: r.subjectId, kind: r.kind as AuthorPersonRelationKind, objectId: r.objectAuthorId ?? "",
+    source: r.source as AuthorPersonRelationSource, evidence: r.evidence ?? null, supersededBy: r.supersededBy, createdAt: r.createdAt,
+    current: r.supersededBy == null,
+  }));
+}
+
+/** 서 있는 소속 관찰들을 toId로 — 받는 쪽에 같은 관찰(표기·날짜·출처·논문·판)이 이미 서 있으면 옮기지 않고 그 행으로 대체한다(collapsed — 같은
+ *  사실 두 줄을 세우지 않는다). 나머지는 주어만 바꾼다(moved). */
+async function reassignObservations(
+  tx: Db, rows: readonly (typeof entityRelations.$inferSelect)[], toId: string,
+): Promise<{ moved: string[]; collapsed: { id: string; into: string }[] }> {
+  const moved: string[] = [];
+  const collapsed: { id: string; into: string }[] = [];
+  for (const r of rows) {
+    const [twin] = await tx.select({ id: entityRelations.id }).from(entityRelations).where(and(
+      eq(entityRelations.subjectKind, "author"), eq(entityRelations.subjectId, toId), eq(entityRelations.kind, "affiliated_with"),
+      eqOrNull(entityRelations.objectRaw, r.objectRaw), eqOrNull(entityRelations.validFrom, r.validFrom), eq(entityRelations.source, r.source),
+      eqOrNull(entityRelations.paperId, r.paperId), eqOrNull(entityRelations.paperVersion, r.paperVersion), isNull(entityRelations.supersededBy),
+    )).limit(1);
+    if (twin) {
+      await tx.update(entityRelations).set({ supersededBy: twin.id }).where(eq(entityRelations.id, r.id));
+      collapsed.push({ id: r.id, into: twin.id });
+    } else {
+      await tx.update(entityRelations).set({ subjectId: toId }).where(eq(entityRelations.id, r.id));
+      moved.push(r.id);
+    }
+  }
+  return { moved, collapsed };
+}
+
+const standingObservationsOf = (tx: Db, authorId: string, extra?: SQL) => tx.select().from(entityRelations).where(and(
+  eq(entityRelations.subjectKind, "author"), eq(entityRelations.subjectId, authorId), eq(entityRelations.kind, "affiliated_with"),
+  isNull(entityRelations.supersededBy), extra,
+)).orderBy(asc(entityRelations.createdAt), asc(entityRelations.id));
+
+/**
+ * 합치기(src/authors/merge.ts) — fromId(합쳐질 행)의 서 있는 소속 관찰을 전부 toId(정본)로 옮긴다(reassignObservations). 대체·철회된 행은
+ * 흡수된 행의 이력으로 둔다. 두 저자의 현 소속 캐시를 다시 맞춘다. 되돌리기는 returnAuthorObservations.
+ */
+export async function moveAuthorObservations(
+  db: Db, fromId: string, toId: string,
+): Promise<{ moved: string[]; collapsed: { id: string; into: string }[] }> {
+  return db.transaction(async (tx) => {
+    const r = await reassignObservations(tx, await standingObservationsOf(tx, fromId), toId);
+    await refreshAuthorAffiliationCache(tx, [fromId, toId]);
+    return r;
+  });
+}
+
+/**
+ * 합치기 되돌리기 — moveAuthorObservations의 반대. 옮겼던 행 중 아직 toId에 서 있는 것 + 옮겨 갔던 논문(paperIds)에서 toId로 선 논문 출처 관찰
+ * (합친 뒤 소속 읽기 잡이 그 논문을 다시 읽어 세운 것 — 그 논문의 저자는 이제 다시 fromId다)을 fromId로 돌려보낸다. collapsed 행은 대체를 걷는다
+ * (그사이 fromId에 같은 관찰이 다시 섰으면 그대로 둔다). 두 저자의 캐시를 다시 맞춘다.
+ */
+export async function returnAuthorObservations(
+  db: Db, p: { fromId: string; toId: string; moved: readonly string[]; collapsed: readonly { id: string; into: string }[]; paperIds: readonly string[] },
+): Promise<{ returned: number; restored: number }> {
+  return db.transaction(async (tx) => {
+    const movedIds = [...new Set(p.moved)];
+    const paperIds = [...new Set(p.paperIds)];
+    const back = await standingObservationsOf(tx, p.toId, or(
+      movedIds.length > 0 ? inArray(entityRelations.id, movedIds) : sql`false`,
+      paperIds.length > 0
+        ? and(inArray(entityRelations.paperId, paperIds), inArray(entityRelations.source, [...PAPER_OBSERVATION_SOURCES]))
+        : sql`false`,
+    ));
+    const r = await reassignObservations(tx, back, p.fromId);
+    let restored = 0;
+    for (const c of p.collapsed) {
+      const [row] = await tx.select().from(entityRelations).where(and(eq(entityRelations.id, c.id), eq(entityRelations.supersededBy, c.into))).limit(1);
+      if (!row) continue;
+      const [twin] = await standingObservationsOf(tx, p.fromId, and(
+        eqOrNull(entityRelations.objectRaw, row.objectRaw), eqOrNull(entityRelations.validFrom, row.validFrom), eq(entityRelations.source, row.source),
+        eqOrNull(entityRelations.paperId, row.paperId), eqOrNull(entityRelations.paperVersion, row.paperVersion),
+      ));
+      if (twin) continue;
+      await tx.update(entityRelations).set({ supersededBy: null }).where(eq(entityRelations.id, c.id));
+      restored++;
+    }
+    await refreshAuthorAffiliationCache(tx, [p.fromId, p.toId]);
+    return { returned: r.moved.length + r.collapsed.length, restored };
+  });
 }
