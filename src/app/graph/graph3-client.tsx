@@ -41,6 +41,7 @@ import {
   EASE_CAMERA, EASE_STANDARD, EASE_STANDARD_CSS, LONG_PRESS, stepFade, newStepFade, type StepFade,
 } from "@/graph/motion";
 import { recentCiters, headingFrom, topShareOf } from "@/graph/comet-heading";
+import { COMET_RULES, pickComets, type CometRule } from "@/graph/comet-rise"; // 혜성 기준(지도 UX §11 — 시안 `?comets=rise|rise-all`)
 import {
   constellationTitle, buildConstellation, constellationTree, constellationStep, pickNameSpot, trimSegment, placeLabels,
   type ConstellationTree, type LabelRect,
@@ -158,6 +159,12 @@ const LENS_STROKE = FS_BADGE / 8;
 // TODO(시연 제거): 인용 속도 실측이 생기면 삭제 — `?comets=demo` 별 혜성 시연(지도 연출 4묶음 B): 편수 · 정규화 속도 간격(1.0·0.8·…).
 const COMET_DEMO_N = 6;
 const COMET_DEMO_NORM_STEP = 0.2;
+// 시안 비교(지도 UX §11 혜성 기준, 2026-11-18) — 지도 왼쪽 아래 고르기 줄의 글자. 정식이 되면 지운다.
+const COMET_RULE_COPY: Record<CometRule, { label: string; title: string }> = {
+  velocity: { label: "인용 속도", title: "예전 기준 — 인용 속도(주당) 상위 20%(비교용 · 11-18까지 기본)" },
+  "rise-all": { label: "성장률 · 전체", title: "규모 대비 성장률 — 꾸준히 늘었고(최근 6일 이상 간격 둘 모두 증가·보정 점프 없음) 주 1편 이상인 논문의 인용 속도 ÷ (인용 수 + 50), 전체에서 상위 20%" },
+  rise: { label: "성장률 · 영역별", title: "같은 성장률을 영역(앵커 — 잔여도 한 영역)마다 자격 있는 논문의 상위 20%(올림)" },
+};
 
 // ── 폴드 터치 레이아웃(지도 UX 스펙 §3 — 폭 600~959·터치 UA, 데스크톱 검수는 `?layout=touch`) ─────────────────────
 /** 폴드 근처 줄에 보이는 별 수 상한(겹침 개선 2026-11-07). */
@@ -278,7 +285,7 @@ function LegendRow(props: LegendRowProps) {
  *  venue=레인·별·분야색만 + 점화색 / 그 외 모드=점화·엣지·노드·위성·스텁·혜성(지도 UX §4.2 — 전 모드).
  *  G-1: 마지막 절 = 분야색 키. 노드 채움이 anchorHue인데(전 모드) Area 키는 계보 전용 칩 행뿐이라
  *  비계보 4모드에선 색이 무엇을 뜻하는지 알 방법이 없었다 — 노출 조건은 showsAreaKey가 판정한다. */
-function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false }: { mode: string; areas: AreaCount[]; venueFieldColor: boolean; cometsDemo?: boolean }) {
+function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false, cometRule = "velocity" }: { mode: string; areas: AreaCount[]; venueFieldColor: boolean; cometsDemo?: boolean; cometRule?: CometRule }) {
   const venue = mode === "venue";
   // 칩 행과 달리 읽기 전용(클릭 없음) — 격리 토글은 계보 좌표 전제라 여기로 오지 않는다.
   //   도넛 Top3와 같은 topAreaLabels를 쓴다: 같은 순서·같은 접기 규칙(두 범례가 다른 말을 하지 않게).
@@ -314,7 +321,8 @@ function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false }: { mod
                 스텁은 노드 자체(라벨을 달고 배치 좌표를 차지), 위성은 노드를 도는 궤도 점. */}
             <LegendRow color={LEGEND.stub} label="코어 없는 옅은 빛(노드 자리) = 코퍼스 밖(스텁)" />
             {/* 혜성 2묶음: 속도 둘을 살짝 갈라 보인다 — 인용 급증은 별 자체가 혜성(머리·꼬리), 레포 스타 급증은 레포 위성 뒤 짧은 무채 꼬리. */}
-            <LegendRow kind="line" color={LEGEND.comet} label={`혜성(코마·꼬리) = 인용 급증(머리가 최근 인용 쪽)${cometsDemo ? " (시연)" : ""}`} />
+            {/* 혜성 기준 시안(§11): 성장률 기준이면 혜성이 말하는 것이 "급증"이 아니라 "제 규모보다 빨리 꾸준히 는다"다. */}
+            <LegendRow kind="line" color={LEGEND.comet} label={`혜성(코마·꼬리) = ${cometRule === "velocity" ? "인용 급증" : "규모 대비 인용 성장"}(머리가 최근 인용 쪽)${cometsDemo ? " (시연)" : ""}`} />
             <LegendRow kind="line" color={LEGEND.sat} label="위성 꼬리 = 레포 스타 급증" />
           </>
         )}
@@ -444,7 +452,7 @@ function paintSpiralEdge(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, spreadDefault = true, guidedDefault = true, stripDefault = true, peopleDefault = true }: {
+export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, cometRuleDefault = "velocity", cometSwitch = false, spreadDefault = true, guidedDefault = true, stripDefault = true, peopleDefault = true }: {
   graph: Graph2; initialFocusId?: string; arrive?: boolean;
   /** 관측 일지 렌즈(일지 2묶음) — 서버가 loadJournal → toLens로 싣는다. 관측 기록 순회·별자리·질문 목록의 재료. */
   journal?: JournalLens;
@@ -455,6 +463,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   layoutTouch?: boolean;
   /** TODO(시연 제거): 인용 속도 실측이 생기면 삭제 — `?comets=demo`(지도 연출 4묶음 B) 별 혜성 시연. */
   cometsDemo?: boolean;
+  /** 시안 비교(지도 UX §11 혜성 기준, 2026-11-18): 처음 고를 기준 — 기본 rise-all(규모 대비 성장률 · 11-18), 비교용 `?comets=velocity|rise`. */
+  cometRuleDefault?: CometRule;
+  /** 시안 비교(§11): `?comets=`가 있으면(demo 말고) 지도에 혜성 기준 고르기를 띄운다 — 재로드 없이 바로 바꾼다. 정식이 되면 지운다. */
+  cometSwitch?: boolean;
   /** 시안 비교(2026-11-07 겹침 개선): 처음 켜 둘지 — `?spread=0`이면 끈 채로 연다. 화면의 `겹침 개선`으로 바로 바꾼다. 새 배치를 고르면 지운다. */
   spreadDefault?: boolean;
   /** 시안 비교(지도 UX §9 구도 카메라): 처음 켜 둘지 — `?cam=0`이면 끈 채로 연다. 화면의 `구도`로 바로 바꾼다. 정식이 되면 지운다. */
@@ -489,6 +501,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const [sheetFocus, setSheetFocus] = useState<"resources" | null>(null); // 위성 탭으로 연 peek = 자원 줄
   // 겹침 개선(2026-11-07): 켜면 칸 폭 비례·끌림은 순서로·각도 미세 완화·가장 가까운 별 고르기. 끄면 이전 방식(시안 비교).
   const [spreadOn, setSpreadOn] = useState(spreadDefault);
+  // 혜성 기준(지도 UX §11 — 시안): 지금(인용 속도) · 성장률 전체 · 성장률 영역별. `?comets=`가 있을 때만 화면에서 바꾼다.
+  const [cometRule, setCometRule] = useState<CometRule>(cometRuleDefault);
   // 구도 카메라(지도 UX §9 — 시안): 켜면 줌 범위·고무줄 경계 · 머물면 구도 · 별자리 구도 · 관심 기준 인용선 · 별 크기 고정. 끄면 지금 방식.
   const [guidedOn, setGuidedOn] = useState(guidedDefault);
   // 별빛 띠(지도 UX §10 — 시안): 별을 옮기지 않고 빛을 가져온다 — 누른 별의 서재 안 관계가 시트(폴드)·아래 독(데스크톱)의 띠로 모인다.
@@ -813,10 +827,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   //   별 혜성 = 인용 속도(citationVelocity) 상위 → 혜성 머리·꼬리 · 위성 꼬리 = 공식 레포 스타 속도(starVelocity) 상위 → 레포 위성 뒤 짧은 꼬리.
   //   한 논문이 둘 다일 수 있다.
   //   정규화 속도(normById, 0..1 — 꼬리 길이·먼지 수)는 혜성 집합 최댓값 대비 log 척도.
+  //   별 혜성 고르기는 comet-rise pickComets 한 벌 — 지금 기준(velocity)은 위 규칙 그대로, 시안 `?comets=rise|rise-all`(§11)은 규모 대비
+  //   성장률(꾸준한 증가 ∧ 주 1편 이상 → 속도 ÷ (인용 수 + 50), 영역별 몫 또는 전체 상위) · 정규화는 고른 혜성 전체의 점수 log 자.
   const comets = useMemo(() => {
-    const scoreById = topShareOf(graph.nodes.filter((n) => n.kind === "paper").map((n) => ({ id: n.id, score: n.citationVelocity })));
-    const max = Math.max(1, ...scoreById.values());
-    const normById = new Map([...scoreById].map(([id, v]) => [id, Math.log1p(v) / Math.log1p(max)]));
+    const { scoreById, normById } = pickComets(graph.nodes, cometRule);
     // TODO(시연 제거): 인용 속도 실측이 생기면 삭제 — `?comets=demo`(지도 연출 4묶음 B). citationVelocity가 없는 논문 중
     //   citation_count / 나이(연, 최소 1) 상위 COMET_DEMO_N편에 가짜 정규화 속도(1.0·0.8·…)를 줘 별 혜성으로 그린다. 연출 확인용 —
     //   scoreById에는 넣지 않는다(가짜 수 금지: 카드 "인용 +n/주"는 node.citationVelocity만 읽으므로 시연 별엔 뜨지 않는다).
@@ -830,7 +844,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         .forEach(({ id }, i) => normById.set(id, Math.max(0, 1 - COMET_DEMO_NORM_STEP * i)));
     }
     return { ids: new Set(normById.keys()), scoreById, normById };
-  }, [graph, cometsDemo]);
+  }, [graph, cometsDemo, cometRule]);
   const satTails = useMemo(() => {
     const scoreById = topShareOf(graph.nodes.filter((n) => n.kind === "paper" && n.hasOfficialRepo).map((n) => ({ id: n.id, score: n.starVelocity })));
     return { scoreById, max: Math.max(1, ...scoreById.values()) };
@@ -1350,6 +1364,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active");
     return spikeThresholds(papers.map((n) => n.influentialCitationCount ?? 0), papers.length);
   }, [graph]);
+  // 혜성 기준 시안(§11) 고르기 줄의 수 — 빛살이 보이는 별 = 빛살 단이 있고 혜성이 아닌 별(혜성 별엔 빛살을 붙이지 않는다 — star-render).
+  const spikeShown = useMemo(() => graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active"
+    && spikeTier(n.influentialCitationCount ?? 0, spikeTh) != null && !comets.ids.has(n.id)).length, [graph, spikeTh, comets]);
   // ── 별 = 점광원 스프라이트(star-render createStarSprites — 색별 아틀라스 ①②③ · 빛살 막대, 지도 인스턴스 하나에 한 벌 캐시).
   const starSprites = useMemo(() => createStarSprites(), []);
   const lightAtlas = starSprites.atlas;
@@ -4038,7 +4055,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         {/* 범례(G-2b, V-7): 접이식·기본 접힘 — 모드별 무의미 항목 숨김. */}
         {/* 앵커 범례(앵커 묶음 A6) — 순서·내리기·경고·승격 제안. 모드 무관 상시, 기본 펼침. */}
         <AnchorLegend />
-        <LegendPanel mode={mode} areas={legendAreas} venueFieldColor={venueFieldColor} cometsDemo={cometsDemo} />
+        <LegendPanel mode={mode} areas={legendAreas} venueFieldColor={venueFieldColor} cometsDemo={cometsDemo} cometRule={cometRule} />
         {/* 하단 힌트(§6): muted 11px, 패널 240px에서 **2줄 이내**. 상호작용 관례 요약 — 항목이 늘면
             문구를 줄여 2줄을 지킨다(리뷰 라운드 1: 풀어 쓴 4항목이 3줄로 접혔다).
             (G 계보만·shift 비교·깊이는 폐지 — 07-16~17) */}
@@ -5092,6 +5109,37 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           }}
         >
           군집 배치 실패 — 계보 위치로 표시
+        </div>
+      )}
+      {/* 시안 비교(지도 UX §11 혜성 기준, 2026-11-18): `?comets=`가 있을 때만 — 지금(인용 속도) · 성장률 전체 · 성장률 영역별을 재로드 없이 바꾼다.
+          자리 = 지도 왼쪽 아래(데스크톱은 컨트롤 창 오른쪽) · 별을 고르면(시트·독·카드) 비킨다. 정식이 되면 지운다. */}
+      {cometSwitch && !selected && !(touchLayout && filterOpen) && (
+        <div
+          role="group"
+          aria-label="혜성 기준(시안)"
+          style={{
+            position: "absolute", zIndex: 4, bottom: GAP.inner,
+            left: touchLayout ? GAP.inner : (PANEL.left as number) + (PANEL.width as number) + GAP.inner,
+            background: PANEL.background, border: PANEL.border, borderRadius: PANEL.borderRadius, color: PANEL_INK,
+            padding: GAP.inner, boxSizing: "border-box", maxWidth: `calc(100% - ${GAP.inner * 2}px)`,
+          }}
+        >
+          <div style={{ fontSize: FS_BADGE, color: "var(--muted)", marginBottom: GAP.inner / 2 }}>
+            혜성 기준(시안) · 혜성 {comets.ids.size}편 · 빛살 {spikeShown}편
+          </div>
+          <div style={{ display: "flex", gap: GAP.inner / 2 }}>
+            {COMET_RULES.map((r) => (
+              <button
+                key={r}
+                onClick={() => { markPointer(); setCometRule(r); }}
+                title={COMET_RULE_COPY[r].title}
+                aria-pressed={cometRule === r}
+                style={{ ...seg(cometRule === r), padding: `0 ${GAP.inner}px`, whiteSpace: "nowrap", minHeight: touchLayout ? TOUCH_TARGET : TABLE_ROW_H }}
+              >
+                {COMET_RULE_COPY[r].label}
+              </button>
+            ))}
+          </div>
         </div>
       )}
       {/* 방출 점(§6.6 ③): 셸브 순간 노드 화면좌표→도크 공간으로 가속 비행(WAAPI 1회, DOM 점 — 캔버스 위를 난다).

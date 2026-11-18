@@ -1,6 +1,6 @@
 import { sql, eq, asc, inArray } from "drizzle-orm";
 import { papers, edges, paperReception, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods, repoStats, venues, authors, paperAuthors, paperCitationHistory, repoStarHistory, paperInstitutions } from "@/db/schema";
-import { citationVelocityOf, starVelocityOf, type CitationObservation, type StarObservation } from "./citation-velocity";
+import { citationSteadyOf, citationVelocityOf, starVelocityOf, type CitationObservation, type StarObservation } from "./citation-velocity";
 import type { Db } from "@/db/client";
 import { nodeAlias } from "./node-alias";
 import { CONFIRMED_CITATION_STATUSES } from "@/citations/tier";
@@ -46,6 +46,9 @@ export type G2Node = {
   areaName: string | null;          // CWC area 이름 (섹터 배치)
   // 혜성 2묶음(10-23 — 속도 기준 둘, 구 trendingScore·출처 칸은 은퇴): 단위는 둘 다 "주당".
   citationVelocity: number | null;  // 인용 속도(주당) — paper_citation_history 실측만(두 점·6일 이상·최근 28일 창, citation-velocity.ts) · 별 혜성 판정
+  // 인용이 꾸준히 늘었나(혜성 기준 시안 `?comets=rise|rise-all`, 지도 UX 스펙 §11) — 같은 이력·같은 창(citation-velocity citationSteadyOf):
+  //   최근 측정 간격(6일 이상) 둘 모두 증가 ∧ 창 안 보정 점프 없음. 스텁·이력 12일 미만 = false. 고르기는 src/graph/comet-rise.ts.
+  citationSteady: boolean;
   starVelocity: number | null;      // 공식 레포 스타 속도(주당) — repo_star_history 실측만(같은 규칙, 사라진 레포 제외) · 위성 꼬리 판정
   isStub: boolean;                  // 스텁(미보유) 노드 여부
   orgs: string[];                   // 이 논문의 기관 — 한 줄 표시 이름(상위로 접고 중복 제거 · display.ts, 기관 스펙 §15). 카드 메타 = orgs[0]
@@ -332,6 +335,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       //   인용 속도 = 이 논문의 인용 관측(실측만 — 두 점·6일·최근 4주 창, 이력이 없으면 null) → 별 혜성.
       //   스타 속도 = 공식 레포들의 스타 속도 최대(같은 규칙 · 위성 꼬리는 공식 레포 위성에 붙는다) → 위성 꼬리.
       const citationVelocity = citationVelocityOf(citationObsByPaper.get(p.id) ?? []);
+      const citationSteady = citationSteadyOf(citationObsByPaper.get(p.id) ?? []); // 혜성 기준 시안(§11) — 같은 이력·같은 창
       const starVelocity = allRepos.reduce<number | null>((m, r) => {
         if (!r.isOfficial || !r.owner || !r.name) return m;
         const v = starVelocityOfKey(`${r.owner}/${r.name}`);
@@ -360,6 +364,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         primaryTaskSlug: primaryTaskSlugByPaper.get(p.id) ?? null,
         areaName: primaryAreaNameByPaper.get(p.id) ?? null,
         citationVelocity,
+        citationSteady,
         starVelocity,
         isStub: false,
         orgs: orgsByPaper.get(p.id)?.names ?? [],
@@ -466,6 +471,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       primaryTaskSlug: null,
       areaName: null,
       citationVelocity: null,
+      citationSteady: false,
       starVelocity: null,
       isStub: true,
       orgs: [],
@@ -520,6 +526,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       primaryTaskSlug: null,
       areaName: null,
       citationVelocity: null,
+      citationSteady: false,
       starVelocity: null,
       isStub: true,
       orgs: [],
