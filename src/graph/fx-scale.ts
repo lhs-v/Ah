@@ -89,7 +89,7 @@ export const ANCHOR_BAR_GLOW_ALPHA = 0.75;
  *  지도 별의 번짐(②③)은 그대로 둔다 — 번짐 크기가 뜻하는 중요도는 잔여도 같다(Attention도 잔여). */
 export const ANCHOR_RESIDUAL_RING_PX = 1.5;
 export const LIGHT_RESIDUAL_RING_W = 0.45;
-/** 하늘의 앵커 이름(군집 극) = 별빛 글자 — 글자는 그 앵커 별의 코어 색, 둘레만 앵커 색으로 번진다(blur px · 11-14 "그래프의 앵커는 그대로"). */
+/** 하늘의 앵커 이름(계보 칸 이름) = 별빛 글자 — 글자는 그 앵커 별의 코어 색, 둘레만 앵커 색으로 번진다(blur px · 11-14 "그래프의 앵커는 그대로"). */
 export const ANCHOR_LABEL_GLOW_PX = 6;
 /** 서재 밖 토대 중 이름을 붙이는 수(서재가 가장 많이 같이 인용한 순) · 같은 빛 중 이름을 붙이는 수(가장 무겁게 공유한 순). */
 export const STRIP_OUT_LABELS = 5;

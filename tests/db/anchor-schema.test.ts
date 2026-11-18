@@ -14,8 +14,9 @@ import path from "node:path";
 import { describe, it, expect } from "vitest";
 import {
   ANCHOR_KINDS, ANCHOR_MAX, ANCHOR_THRESHOLD, AMBIGUOUS_MARGIN, OVERLAP_WARN,
-  DEF_PRIOR_WEIGHT, CLUSTER_TAU, RESIDUAL_RADIUS, PROPOSAL_LIMIT,
+  DEF_PRIOR_WEIGHT, PROPOSAL_LIMIT,
 } from "@/anchors/vocab";
+import * as vocab from "@/anchors/vocab";
 import { ANCHOR_HUES, RESIDUAL_ANCHOR, RESIDUAL_HUE, hueForPosition } from "@/anchors/palette";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -25,10 +26,11 @@ import { anchors } from "@/db/schema";
 import { createTestDb } from "../helpers/db";
 
 describe("앵커 어휘(src/anchors/vocab.ts)", () => {
-  it("상수 한 벌 — 스펙 §2·§3 값 그대로", () => {
+  it("상수 한 벌 — 스펙 §2 값 그대로(§3 군집 배치 상수 CLUSTER_TAU·RESIDUAL_RADIUS는 군집 탭과 함께 걷었다 — 2026-11-18)", () => {
     expect([...ANCHOR_KINDS]).toEqual(["method", "task"]);
-    expect({ ANCHOR_MAX, ANCHOR_THRESHOLD, AMBIGUOUS_MARGIN, OVERLAP_WARN, DEF_PRIOR_WEIGHT, CLUSTER_TAU, RESIDUAL_RADIUS, PROPOSAL_LIMIT })
-      .toEqual({ ANCHOR_MAX: 6, ANCHOR_THRESHOLD: 0.2, AMBIGUOUS_MARGIN: 0.05, OVERLAP_WARN: 0.8, DEF_PRIOR_WEIGHT: 3, CLUSTER_TAU: 0.15, RESIDUAL_RADIUS: 1.15, PROPOSAL_LIMIT: 3 });
+    expect({ ANCHOR_MAX, ANCHOR_THRESHOLD, AMBIGUOUS_MARGIN, OVERLAP_WARN, DEF_PRIOR_WEIGHT, PROPOSAL_LIMIT })
+      .toEqual({ ANCHOR_MAX: 6, ANCHOR_THRESHOLD: 0.2, AMBIGUOUS_MARGIN: 0.05, OVERLAP_WARN: 0.8, DEF_PRIOR_WEIGHT: 3, PROPOSAL_LIMIT: 3 });
+    expect("CLUSTER_TAU" in vocab || "RESIDUAL_RADIUS" in vocab).toBe(false);
   });
 
   it("vocab.ts·palette.ts는 import가 0개다(drizzle-kit·클라 번들 양쪽이 읽는다)", () => {

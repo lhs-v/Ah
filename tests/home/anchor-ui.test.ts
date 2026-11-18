@@ -86,9 +86,10 @@ describe("범례 순수층(T7)", () => {
     expect(moveInOrder(["a", "b"], "zz", 1)).toEqual(["a", "b"]);
   });
 
-  it("overlapLines — 앵커 이름 쌍 + 소수 2자리", () => {
-    const anchors = [stat({ id: "x", name: "Reasoning" }), stat({ id: "y", name: "LLM" })];
-    expect(overlapLines({ anchors, overlaps: [{ a: "x", b: "y", sim: 0.912 }] })).toEqual(["Reasoning ↔ LLM 거의 같은 축(0.91)"]);
+  it("overlapLines — 앵커 이름 쌍을 쉬운 말로(옛 \"A ↔ B 거의 같은 축(0.91)\" — \"축\"은 내부 말, 수는 줄의 title로 · 지도 보기 구조 2026-11-18) · 조사는 이름 끝소리", () => {
+    const anchors = [stat({ id: "x", name: "Reasoning" }), stat({ id: "y", name: "LLM" }), stat({ id: "z", name: "Agent Memory" })];
+    expect(overlapLines({ anchors, overlaps: [{ a: "x", b: "y", sim: 0.912 }, { a: "z", b: "x", sim: 0.85 }] }))
+      .toEqual(["Reasoning과 LLM은 거의 같은 주제입니다", "Agent Memory와 Reasoning은 거의 같은 주제입니다"]);
   });
 
   it("anchorEntityHref·legendRowState — 삭제된 대상(slug '')은 링크 없음·gone, 재료 0은 empty(M21)", () => {

@@ -4,8 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AMBIGUOUS_MARGIN, ANCHOR_MAX, OVERLAP_WARN, type AnchorKind } from "@/anchors/vocab";
 import {
-  ANCHOR_GONE_LABEL, anchorAdd, anchorEntityHref, anchorFailText, anchorMutate, anchorRemove, anchorReorder, anchorStateFetch,
-  legendRowState, moveInOrder, overlapLines, type AnchorsState,
+  ANCHOR_GONE_LABEL, COLOR_ORDER_HEAD, COLOR_ORDER_HELP, PROPOSALS_HEAD, anchorAdd, anchorEntityHref, anchorFailText, anchorMutate, anchorRemove,
+  anchorReorder, anchorStateFetch, legendRowState, moveInOrder, overlapLines, proposalShareText, proposalShareTitle, type AnchorsState,
 } from "@/app/anchor-ui";
 import type { EntityApiResult } from "@/app/api-call";
 import { currentPathWithQuery, withFrom } from "@/app/nav-back";
@@ -13,9 +13,10 @@ import { PANEL_INK } from "./panel-style";
 import { FS_BADGE } from "@/app/home/home-scale";
 import { AnchorStar } from "@/app/anchor-star";
 
-// /graph 앵커 범례(앵커 묶음 A6 · 스펙 §3) — 순서·색은 결과가 보이는 그래프에서 고른다. 앵커 순서대로 색견본·이름·편수·애매,
+// /graph 앵커 범례(앵커 묶음 A6 · 스펙 §3) — 작은 조종 칸(지도 보기 구조 2026-11-18: 점검 목록 — 잔여 구성·애매한 별 — 은 앵커 관리 페이지에만).
+// 색은 결과가 보이는 그래프에서 고른다. ▲▼ 목록 머리 = "색 순서"(하늘의 자리 순서와 다르다 — 자리는 인용으로 정한다). 색 순서대로 색견본·이름·편수·애매,
 // ▲▼ 순서(PATCH — 색이 따라 바뀐다) · [내리기] · 겹침 경고 · 승격 제안 [올리기] · 앵커 0 안내 · 머리의 "앵커 관리 →"(/anchors — 검색·미리보기). 데이터는 GET /api/anchors
-// (로더 부산물 그대로 — 클라 계산 없음 A7). 갱신 뒤 router.refresh(): 노드 색·섹터·군집 좌표는 서버가 다시 계산한다.
+// (로더 부산물 그대로 — 클라 계산 없음 A7). 갱신 뒤 router.refresh(): 노드 색·섹터·하늘의 앵커 순서는 서버가 다시 계산한다.
 // 변경이 실패해도(mismatch 등 — 다른 탭이 먼저 바꿈) 문구를 보인 뒤 목록을 다시 읽는다(anchorMutate). 서버 상태가 달라졌을 수
 // 있으니 router.refresh()도 성공·실패 모두 부른다 — 범례와 그래프 색이 갈라지지 않게.
 // 대상이 사라진 앵커(slug "" — 판정 R1·R12)는 링크 없이 [삭제된 개념]과 [내리기]만(M21 — 빈 경로 링크 금지).
@@ -52,6 +53,7 @@ export function AnchorLegendView(props: {
         {state.anchors.length === 0 && (
           <div style={muted}>앵커를 정하세요 — 아래 제안 또는 개념·태스크 페이지에서</div>
         )}
+        {state.anchors.length > 0 && <div style={muted} title={COLOR_ORDER_HELP}>{COLOR_ORDER_HEAD} — ▲▼로 색을 바꿉니다</div>}
         {state.anchors.map((a, i) => {
           const row = legendRowState(a);
           const raw = anchorEntityHref(a.kind, a.slug);
@@ -77,17 +79,17 @@ export function AnchorLegendView(props: {
             </div>
           );
         })}
-        {warnings.map((w) => (
-          <div key={w} style={gold} title={`centered cosine ≥ ${OVERLAP_WARN}`}>⚠ {w}</div>
+        {warnings.map((w, i) => (
+          <div key={w} style={gold} title={`두 앵커 중심의 닮음 ${state.overlaps[i]?.sim.toFixed(2) ?? "?"} — ${OVERLAP_WARN} 이상이면 알립니다`}>⚠ {w}</div>
         ))}
-        {state.proposals.length > 0 && <div style={{ ...muted, marginTop: 3 }}>승격 제안(태스크 먼저 · 잔여에 많이 걸린 순 · 범용 제외)</div>}
+        {state.proposals.length > 0 && <div style={{ ...muted, marginTop: 3 }}>{PROPOSALS_HEAD}</div>}
         {state.proposals.map((p) => {
           const raw = anchorEntityHref(p.kind, p.slug);
           const href = raw == null ? null : withFrom(raw, from);
           return (
             <div key={`${p.kind}:${p.entityId}`} style={{ display: "flex", alignItems: "center", gap: 5 }}>
               {href ? <a href={href} style={link}>{p.name}</a> : <span style={link}>{p.name}</span>}
-              <span style={muted}>{p.kind === "method" ? "개념" : "태스크"} · 잔여 {p.residualCount}편</span>
+              <span style={muted} title={proposalShareTitle(p)}>{p.kind === "method" ? "개념" : "태스크"} · {proposalShareText(p)}</span>
               <button disabled={busy || full} onClick={() => onPromote(p.kind, p.entityId)} style={mini}>올리기</button>
             </div>
           );
@@ -116,7 +118,7 @@ export function AnchorLegend() {
     setMsg(null);
     await anchorMutate(op, { reload, onError: setMsg });
     setBusy(false);
-    // 서버가 loadGraph2(→ loadPaperAnchors)를 다시 불러 노드 색·섹터·군집 좌표가 새로 온다. 새 graph가 오면
+    // 서버가 loadGraph2(→ loadPaperAnchors)를 다시 불러 노드 색·섹터·하늘의 앵커 순서(집합이 바뀌었으면 새로)가 온다. 새 graph가 오면
     // graph3-client의 통계(도넛) fetch도 graph 의존으로 다시 돈다 — 낡은 앵커 id가 회색 "잔여"로 남지 않게.
     router.refresh();
   }

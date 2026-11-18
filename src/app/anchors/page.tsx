@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { db } from "@/db/client";
-import { loadPaperAnchors } from "@/anchors/load";
+import { loadAnchorReview, loadPaperAnchors } from "@/anchors/load";
+import { loadSkyOrder, skyOrderMaterialFor } from "@/anchors/sky-order-store";
 import { CONTENT_MAX_W, FS, PAGE_PAD } from "@/app/home/home-scale";
 import type { AnchorsState } from "@/app/anchor-ui";
 import { backLabel, backLinkRedundant, backTarget } from "@/app/nav-back";
@@ -20,7 +21,9 @@ export default async function AnchorsPage(props: { searchParams?: Promise<Record
   const sp = props.searchParams ? await props.searchParams : {};
   const from = backTarget(sp.from, "/graph");
   const v = await loadPaperAnchors(db);
-  const initial: AnchorsState = { anchors: v.anchors, overlaps: v.overlaps, proposals: v.proposals, residualCount: v.residualCount, paperCount: v.paperCount };
+  // 점검 목록(잔여 구성 · 애매한 별)과 하늘 순서(지도와 같은 판단 — 앵커 집합이 바뀌었으면 여기서 새로 정한다)는 이 페이지에만 싣는다(지도 범례는 작은 조종 칸).
+  const [review, sky] = await Promise.all([loadAnchorReview(db, v), skyOrderMaterialFor(db, v).then((m) => loadSkyOrder(db, m))]);
+  const initial: AnchorsState = { anchors: v.anchors, overlaps: v.overlaps, proposals: v.proposals, residualCount: v.residualCount, paperCount: v.paperCount, review, sky };
   return (
     <main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD }}>
       {!backLinkRedundant(from, [...NAV_TAB_HREFS, ...LENSES.map((l) => l.href)]) && (

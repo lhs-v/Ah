@@ -105,6 +105,8 @@ export function seriateAreas(areaNames: string[], flows: Map<string, number>, cl
  *  1:1 표는 은퇴). 소섹터를 (그룹 키, 태스크 slug) 쌍으로 세워 "섹터 = 앵커"를 지킨다. 구분자는 id·slug에 나오지 않는 제어
  *  문자, 라벨은 sectorTaskSlug로 태스크 slug만 되읽는다. (SectorSpan.areaName 칸에는 그룹 키가 든다 — 이름은 호출자가 붙인다.) */
 const SECTOR_SEP = "\u0001";
+/** 주 태스크가 없는 논문의 가상 태스크(계보 칸 안의 작은 칸 · `?task=` 딥링크 값 — 앵커 관리의 잔여 구성 "주 태스크 없음" 줄이 이 값으로 지도를 연다). */
+export const MISC_TASK = "_misc";
 export const sectorTaskKey = (group: string, taskSlug: string): string => `${group}${SECTOR_SEP}${taskSlug}`;
 export const sectorTaskSlug = (key: string): string => key.slice(key.indexOf(SECTOR_SEP) + 1);
 export type SectorSpan = { start: number; span: number; areaName: string };
@@ -231,145 +233,11 @@ export function spiralPath(s: { x: number; y: number }, t: { x: number; y: numbe
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 모드 배치 2종 (E-2 §1.6) — 전부 순수·결정적. geneology(기본)는 buildSectors/assignAngles가,
-// cluster·concept는 아래 함수가 사전 계산해 Map<id,{x,y}>로 고정 좌표를 낸다. 전환은 클라가 lerp.
-// (행위자 배치 actorLayout은 엔티티 지도가 대체하며 은퇴 — src/entity-map/*, 2026-09-25.)
+// 배치(지도 보기 구조 2026-11-18 — 사용자 결정 S1: 계보 · 출처 둘). geneology(기본)는 buildSectors/assignAngles가, venue는 아래 venueLayout이
+// Map<id,{x,y}>로 고정 좌표를 낸다. 전환은 클라가 lerp. (구 군집 배치 clusterLayout — 임베딩 PCA·앵커 극점 — 와 개념 배치 conceptLayout — 빈도
+// 상위 12 개념 허브 — 는 그 결정으로 걷었다. 행위자 배치 actorLayout은 엔티티 지도가 대체하며 2026-09-25 은퇴.)
 // ═══════════════════════════════════════════════════════════════════════════
 export type XY = { x: number; y: number; r?: number }; // r: venue 전용 유효 반지름(별-면적 정합용, 렌더·히트 공유)
-export const CLUSTER_R_MAX = R_MAX * 0.85; // 군집 반지름 상한(프런티어 여백 — 라벨·hull 잘림 방지) · 앵커 극점 배치(anchor-cluster.ts)가 잔여 띠를 여기에 맞춘다
-
-/** 결정적 안정화 — 벡터를 첫 비영 성분 부호로 정렬(파워 이터레이션 부호 모호성 제거). */
-function signStabilize(v: number[]): number[] {
-  for (const c of v) {
-    if (Math.abs(c) > 1e-12) return c < 0 ? v.map((x) => -x) : v;
-  }
-  return v;
-}
-
-/** 대칭행렬 A(공분산)에 대한 주고유벡터 — 파워 이터레이션 iters회. 초기값 결정적(균등). */
-function powerIter(cov: number[][], iters: number, deflate: number[] | null): number[] {
-  const d = cov.length;
-  if (d === 0) return [];
-  let v = new Array<number>(d).fill(1 / Math.sqrt(d));
-  for (let it = 0; it < iters; it++) {
-    // w = cov · v
-    const w = new Array<number>(d).fill(0);
-    for (let i = 0; i < d; i++) {
-      let s = 0;
-      for (let j = 0; j < d; j++) s += cov[i][j] * v[j];
-      w[i] = s;
-    }
-    // 1차 성분 제거(deflation) — 2번째 성분 추출 시 첫 고유벡터 방향 사영 제거.
-    if (deflate) {
-      let dot = 0;
-      for (let i = 0; i < d; i++) dot += w[i] * deflate[i];
-      for (let i = 0; i < d; i++) w[i] -= dot * deflate[i];
-    }
-    let norm = 0;
-    for (const c of w) norm += c * c;
-    norm = Math.sqrt(norm);
-    if (norm < 1e-12) break; // 축퇴 — 현 v 유지
-    for (let i = 0; i < d; i++) v[i] = w[i] / norm;
-  }
-  return signStabilize(v);
-}
-
-/** 임베딩 PCA 2성분(파워 이터레이션 30회) → 반지름 정규화 → 이웃 끌림 3회(각 15% 이동).
- * embeddings: id→벡터(동일 차원 가정, 다르면 최소 차원으로 절단). neighbors: id→이웃 id 목록(레포·개념 공유).
- * 반환 좌표는 결정적·고정. 클러스터는 사전 계산 1회 후 불변(§1.2 위치=정보). */
-export function clusterLayout(embeddings: Map<string, number[]>, neighbors: Map<string, string[]>): Map<string, XY> {
-  const ids = [...embeddings.keys()];
-  const out = new Map<string, XY>();
-  if (ids.length === 0) return out;
-  const dim = Math.min(...ids.map((id) => embeddings.get(id)!.length));
-  if (dim === 0) { for (const id of ids) out.set(id, { x: 0, y: 0 }); return out; }
-  // 중심화(평균 0)
-  const mean = new Array<number>(dim).fill(0);
-  for (const id of ids) { const v = embeddings.get(id)!; for (let j = 0; j < dim; j++) mean[j] += v[j]; }
-  for (let j = 0; j < dim; j++) mean[j] /= ids.length;
-  const centered = ids.map((id) => { const v = embeddings.get(id)!; return Array.from({ length: dim }, (_, j) => v[j] - mean[j]); });
-  // 공분산(dim×dim) = (1/N) Σ x xᵀ
-  const cov = Array.from({ length: dim }, () => new Array<number>(dim).fill(0));
-  for (const x of centered) for (let i = 0; i < dim; i++) { const xi = x[i]; if (xi === 0) continue; for (let j = 0; j < dim; j++) cov[i][j] += xi * x[j]; }
-  for (let i = 0; i < dim; i++) for (let j = 0; j < dim; j++) cov[i][j] /= ids.length;
-  const pc1 = powerIter(cov, 30, null);
-  const pc2 = powerIter(cov, 30, pc1);
-  // 사영 → 2D
-  const proj = centered.map((x) => {
-    let a = 0, b = 0;
-    for (let j = 0; j < dim; j++) { a += x[j] * pc1[j]; b += x[j] * pc2[j]; }
-    return { x: a, y: b };
-  });
-  // 반지름 정규화: 최대 반지름을 CLUSTER_R_MAX로 스케일(중심 보존).
-  let maxR = 0;
-  for (const p of proj) maxR = Math.max(maxR, Math.hypot(p.x, p.y));
-  const scale = maxR > 1e-9 ? CLUSTER_R_MAX / maxR : 1;
-  ids.forEach((id, i) => out.set(id, { x: proj[i].x * scale, y: proj[i].y * scale }));
-  // 이웃 끌림 3회 — 각 반복에서 이웃 평균으로 15% 이동(사전 계산·결정적).
-  for (let iter = 0; iter < 3; iter++) {
-    const next = new Map<string, XY>();
-    for (const id of ids) {
-      const cur = out.get(id)!;
-      const ns = (neighbors.get(id) ?? []).filter((nid) => out.has(nid));
-      if (ns.length === 0) { next.set(id, cur); continue; }
-      let mx = 0, my = 0;
-      for (const nid of ns) { const p = out.get(nid)!; mx += p.x; my += p.y; }
-      mx /= ns.length; my /= ns.length;
-      next.set(id, { x: cur.x + (mx - cur.x) * 0.15, y: cur.y + (my - cur.y) * 0.15 });
-    }
-    for (const id of ids) out.set(id, next.get(id)!);
-  }
-  return out;
-}
-
-const CONCEPT_HUB_R = 420, CONCEPT_RING_R = 70; // 허브 원 반지름·논문 위성 링 반지름(§1.6)
-
-/** 개념(메서드) 허브 배치 — top12 메서드를 반지름 420 원에 등간격 허브로, 논문=소속 허브 주위 링.
- * 다중 소속은 허브 벡터들의 가중(균등) 평균 방향에 배치. top12 메서드 없는 논문은 배치 제외(반환에서 누락).
- * nodes: {id}. methodsOf: paperId→메서드 slug 목록. top12: 상위 12 메서드 slug(등장 순=허브 배치 순). */
-export function conceptLayout(
-  nodes: { id: string }[],
-  methodsOf: Map<string, string[]>,
-  top12: string[],
-): Map<string, XY> {
-  const out = new Map<string, XY>();
-  if (top12.length === 0) return out;
-  // 허브 위치: 등간격(12시 시작). 허브 id = "method:{slug}".
-  const hubAngle = new Map<string, number>();
-  top12.forEach((slug, i) => {
-    const a = -Math.PI / 2 + (i / top12.length) * Math.PI * 2;
-    hubAngle.set(slug, a);
-    out.set(`method:${slug}`, { x: Math.cos(a) * CONCEPT_HUB_R, y: Math.sin(a) * CONCEPT_HUB_R });
-  });
-  const hubSet = new Set(top12);
-  // 허브별 논문 배치 순번(링 위 등간격 분산 — 결정적, id 순).
-  const hubMembers = new Map<string, string[]>();
-  for (const n of nodes) {
-    const ms = (methodsOf.get(n.id) ?? []).filter((m) => hubSet.has(m));
-    if (ms.length === 0) continue; // top12 메서드 없는 논문 제외
-    // 대표 허브(첫 소속) 기준 링 분산 그룹핑.
-    const primary = ms[0];
-    const arr = hubMembers.get(primary) ?? [];
-    arr.push(n.id);
-    hubMembers.set(primary, arr);
-  }
-  for (const [, arr] of hubMembers) arr.sort();
-  for (const n of nodes) {
-    const ms = (methodsOf.get(n.id) ?? []).filter((m) => hubSet.has(m));
-    if (ms.length === 0) continue;
-    // 가중 평균각(원형): 소속 허브 방향 벡터 균등 합.
-    let sx = 0, sy = 0;
-    for (const m of ms) { const a = hubAngle.get(m)!; sx += Math.cos(a); sy += Math.sin(a); }
-    const meanA = Math.atan2(sy, sx);
-    // 링 오프셋: 대표 허브 그룹 내 순번으로 허브 중심 주위 소각 분산.
-    const grp = hubMembers.get(ms[0]) ?? [n.id];
-    const idx = grp.indexOf(n.id);
-    const ringA = grp.length > 1 ? (idx / grp.length) * Math.PI * 2 : 0;
-    const hx = Math.cos(meanA) * CONCEPT_HUB_R, hy = Math.sin(meanA) * CONCEPT_HUB_R;
-    out.set(n.id, { x: hx + Math.cos(ringA) * CONCEPT_RING_R, y: hy + Math.sin(ringA) * CONCEPT_RING_R });
-  }
-  return out;
-}
 
 // (구 ghostAngle(유령 소환 각도, F-1 §6.6 ②)은 07-16 사용자 결정(유령 기능 제거)으로 삭제.)
 

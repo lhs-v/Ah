@@ -10,7 +10,7 @@ const render = (state: AnchorsState) => renderToStaticMarkup(
 );
 const stat = (id: string, name: string, position: number, over: Partial<AnchorsState["anchors"][number]> = {}) =>
   ({ id, name, slug: name.toLowerCase(), kind: "task" as const, position, hue: "#6f9dff", count: 10, ambiguous: 0, noMaterial: false, ...over });
-const proposal = { kind: "method" as const, entityId: "m1", name: "Chain of Thought", slug: "cot", residualCount: 4 };
+const proposal = { kind: "method" as const, entityId: "m1", name: "Chain of Thought", slug: "cot", residualCount: 4, linkedCount: 6 };
 const count = (html: string, re: RegExp) => (html.match(re) ?? []).length;
 
 describe("AnchorLegendView", () => {
@@ -39,7 +39,9 @@ describe("AnchorLegendView", () => {
     expect(html).toContain("애매 3");
     expect(html).toContain('href="/tasks/agents?from=%2Fgraph"'); // 재료 0이어도 엔티티는 살아 있다 — 링크 유지
     expect(html).toContain("재료 없음");
-    expect(html).toContain("Reasoning ↔ Agents 거의 같은 축(0.90)");
+    expect(html).toContain("Reasoning과 Agents는 거의 같은 주제입니다");
+    expect(html).toContain("두 앵커 중심의 닮음 0.90"); // 수는 title로
+    expect(html).toContain("색 순서 — ▲▼로 색을 바꿉니다"); // ▲▼ 목록 머리(하늘의 자리 순서와 다르다)
     expect(count(html, /aria-label="위로" disabled/g)).toBe(1);
     expect(count(html, /aria-label="아래로" disabled/g)).toBe(1);
   });

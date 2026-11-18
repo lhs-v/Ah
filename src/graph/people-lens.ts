@@ -10,6 +10,7 @@
 import type { EntityMap, EntityNode } from "@/entity-map/types";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { cmpStr } from "@/lib/cmp";
+import { bySkyOrder } from "./anchor-order";
 
 /** 앵커 한 줄에 세우는 수 — 넘는 수는 숨기지 않고 "그 외 n"으로 센다. */
 export const PEOPLE_TOP_N = 5;
@@ -33,9 +34,9 @@ export function risingOf(years: readonly number[], nowYear: number): { thisYear:
   return { thisYear, rising: thisYear >= RISING_MIN && thisYear * 2 >= years.length };
 }
 
-/** 앵커별 순위 — 그 앵커가 1순위인 논문 수 내림 → 서재 안 하중 인용 내림 → 이름(코드유닛). 앵커 순서(position) 뒤에 잔여.
- *  그 앵커 논문이 0인 엔티티는 그 줄에 서지 않고, 줄이 빈 앵커는 빠진다. */
-export function peopleByAnchor(map: EntityMap, nowYear: number, topN = PEOPLE_TOP_N): PeopleSection[] {
+/** 앵커별 순위 — 그 앵커가 1순위인 논문 수 내림 → 서재 안 하중 인용 내림 → 이름(코드유닛). 절 순서 = 하늘의 앵커 순서(order — src/graph/anchor-order.ts
+ *  한 순서, 지도 보기 구조 2026-11-18) 뒤에 잔여 · order가 없으면 앵커 목록 순서(position). 그 앵커 논문이 0인 엔티티는 그 줄에 서지 않고, 줄이 빈 앵커는 빠진다. */
+export function peopleByAnchor(map: EntityMap, nowYear: number, topN = PEOPLE_TOP_N, order?: readonly string[]): PeopleSection[] {
   const heads = [
     ...map.anchors.map((a, i) => ({ anchorIdx: i as number | null, name: a.name, hue: a.hue })),
     { anchorIdx: null, name: RESIDUAL_ANCHOR.name, hue: RESIDUAL_ANCHOR.hue },
@@ -52,7 +53,13 @@ export function peopleByAnchor(map: EntityMap, nowYear: number, topN = PEOPLE_TO
     rows.sort((a, b) => b.inAnchor - a.inAnchor || b.inLoad - a.inLoad || cmpStr(a.name, b.name));
     out.push({ ...h, rows: rows.slice(0, topN), more: Math.max(0, rows.length - topN) });
   }
-  return out;
+  return order ? bySkyOrder(out, (s) => (s.anchorIdx == null ? RESIDUAL_ANCHOR.key : map.anchors[s.anchorIdx]?.id ?? ""), order) : out;
+}
+
+/** 주소의 ent= 값으로 엔티티 찾기 — id 또는 slug(`?mode=entity&ent=openai`가 조용히 무시되던 것 — 지도 보기 구조 2026-11-18 §2.3). */
+export function pickEntity(map: Pick<EntityMap, "nodes"> | null, sel: string | null): EntityNode | null {
+  if (!map || !sel) return null;
+  return map.nodes.find((n) => n.id === sel) ?? map.nodes.find((n) => n.slug === sel) ?? null;
 }
 
 /** 고른 엔티티의 별 — 지도에 보이는 논문만(별자리·흐림·구도의 재료). */

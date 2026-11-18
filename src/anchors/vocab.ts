@@ -1,8 +1,8 @@
 /**
- * 앵커 묶음 어휘 정본(스펙 §2 · A1·A8·A9 · §3 cluster) — **순수 상수 모듈, import 0개**.
+ * 앵커 묶음 어휘 정본(스펙 §2 · A1·A8·A9) — **순수 상수 모듈, import 0개**. (§3 군집 배치 상수 CLUSTER_TAU·RESIDUAL_RADIUS는 군집 탭과 함께 걷었다 — 2026-11-18.)
  *
  * 왜 여기 한 벌인가: 문턱(0.2)·애매 여유(0.05)·겹침 경고(0.8)·정의 가중(3)은 §1 탐침(C행)으로 잰 값이다.
- * 계산(assign), 범례(anchor-legend, 클라), 배치(layout), API가 같은 숫자를 봐야 편수와 색이 갈라지지 않는다.
+ * 계산(assign), 범례(anchor-legend, 클라), 앵커 관리(점검 목록), API가 같은 숫자를 봐야 편수와 색이 갈라지지 않는다.
  * 다른 파일에 숫자를 다시 적지 않는다.
  * 왜 import 0인가: schema.ts가 ANCHOR_KINDS를 상대 경로("../anchors/vocab")로 읽는다. drizzle-kit은 schema를 번들할 때
  * `@/` 별칭을 못 푼다(src/jobs/ids.ts 전례). "use client" 파일도 이 모듈을 읽는다(tests/db/anchor-schema.test.ts 핀).
@@ -22,10 +22,6 @@ export const AMBIGUOUS_MARGIN = 0.05;
 export const OVERLAP_WARN = 0.8;
 /** 중심 = (Σ링크 벡터 + 이 가중·정의 벡터)/(n + 가중) − μ, 곧 가중 평균(A8·R8). 링크가 적은 앵커에서만 눈에 띄게 작동한다(탐침: Agents 4↔9편). */
 export const DEF_PRIOR_WEIGHT = 3;
-/** cluster 배치 softmax 온도(§3 — 논문 위치 = Σ softmax(sims/τ)·극점). */
-export const CLUSTER_TAU = 0.15;
-/** 잔여 논문이 놓이는 바깥 띠 반지름(극점 원 = 1). */
-export const RESIDUAL_RADIUS = 1.15;
 /** 승격 제안 개수(A4 — 잔여 논문이 가장 많이 걸린 개념·태스크 상위 N). */
 export const PROPOSAL_LIMIT = 3;
 /**

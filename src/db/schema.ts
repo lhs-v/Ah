@@ -1262,6 +1262,19 @@ export const anchors = pgTable("anchors", {
 }, (t) => [uniqueIndex("anchors_kind_entity_uq").on(t.kind, t.entityId)]);
 export type AnchorRow = typeof anchors.$inferSelect;
 
+// 하늘의 앵커 순서(지도 보기 구조 2026-11-18 — 사용자 결정: 계보의 인용 기준 순서를 하늘 칸·앵커 칩·범례·사람 목록 절·출처 물줄기가 함께 쓴다).
+// 행 하나(slot "sky"). 색(anchors.position)과는 다른 일이다 — 색은 목록 순서, 자리는 이 순서. 앵커 집합(anchor_set — 행 id·가리키는 엔티티의
+// 서명)이 바뀔 때만 다시 정한다(src/graph/anchor-order.ts decideSkyOrder — 인용이 늘었다고 하늘이 돌지 않게). previous = 바로 앞 순서(id·그때
+// 이름 — 바뀐 날 알림 한 줄의 재료). 쓰는 곳은 src/anchors/sky-order-store.ts 하나다(지도·앵커 관리 페이지가 읽을 때 집합이 바뀌었으면 그 자리에서).
+export const anchorSkyOrder = pgTable("anchor_sky_order", {
+  slot: text("slot").primaryKey(),
+  anchorIds: jsonb("anchor_ids").$type<string[]>().notNull(),
+  names: jsonb("names").$type<string[]>().notNull(),
+  anchorSet: text("anchor_set").notNull(),
+  previous: jsonb("previous").$type<{ id: string; name: string }[]>(),
+  computedAt: timestamp("computed_at").notNull().defaultNow(),
+});
+
 // 분류 인박스: kind는 **노트 연결 제안 3종**(note_task/concept/benchmark_link)뿐이다 — 정본 목록은 src/notes/note-channels.ts
 // NOTE_INBOX_KINDS(context-package.test가 이 enum과의 동일성을 핀). 구 5종(unmapped_task·unclassified_paper·split/merge_proposal·
 // note_area_suggest)은 앵커 묶음에서 은퇴: 0053이 행을 지우고 T9가 enum을 좁혔다(text enum이라 DDL 없음 — 0054는 표 DROP만).

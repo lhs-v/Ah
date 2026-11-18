@@ -43,6 +43,12 @@ describe("loadGraph2", () => {
     expect(node(p1.id).anchorSims[1]).toBeCloseTo(-0.5, 6);
     expect([node(p3.id).anchorId, node(p3.id).anchorName, node(p3.id).anchorHue]).toEqual([null, null, RESIDUAL_ANCHOR.hue]);
     expect([node(p4.id).anchorId, node(p4.id).anchorSims]).toEqual([null, []]); // R3 — 벡터 없으면 byPaper 밖
+    // 앵커 맞춤(지도 보기 구조 2026-11-18 — 별 카드 한 줄): p1은 분명히 lm(차 1.5) · p3는 잔여 — 가장 가까운 앵커(동률이면 앞 position) · p4 벡터 없음 null
+    expect(node(p1.id).anchorFit).toBeNull();
+    expect(node(p3.id).anchorFit).toEqual({ kind: "far", nearest: "Language Modeling" });
+    expect(node(p4.id).anchorFit).toBeNull();
+    // 앵커 목록(position 순 — 논문 0편 앵커까지) — 하늘의 앵커 순서 재료
+    expect(g.anchors?.map((a) => a.name)).toEqual(["Language Modeling", "Object Detection"]);
   });
 
   it("orgs는 별칭 원장으로 접는다 — 상위 있으면 상위 name · 없으면 자기 name · 미접힘은 raw trim(기관 스펙 §7 normalizeOrg 흡수)", async () => {

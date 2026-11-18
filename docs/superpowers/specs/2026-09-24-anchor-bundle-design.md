@@ -59,7 +59,8 @@
 
 - **엔티티 페이지 토글**(`/concepts/[slug]`·`/tasks/[slug]` 머리): [앵커로 올리기]/[앵커에서 내리기]. 6개 차 있으면 비활성 + "앵커 6개 — /graph 범례에서 하나 내리세요". `POST /api/anchors {kind, entityId}`(409 상한·409 중복·404 엔티티) · `DELETE /api/anchors/[id]`.
 - **/graph 범례**: 앵커 순서대로 색견본·이름·소속 편수·애매 편수 · 위/아래로 순서 변경(`PATCH /api/anchors/order {ids}` — 색이 따라 바뀜) · [내리기] · 겹침 경고 한 줄 · 승격 제안 3([올리기] = POST) · 앵커 0개면 "앵커를 정하세요 — 제안 3 또는 개념·태스크 페이지에서". `GET /api/anchors` = 로더 부산물 그대로(정정: 플랜 판정 R10 — `/state` 접미 없이 POST와 같은 경로).
-- **그래프 cluster 모드**: 앵커 극점을 원주에 순서대로 놓고 논문 위치 = Σ softmax(sims/τ)·극점(τ 상수 vocab) + 잔여는 바깥 띠(반지름 1.15)·회색. 앵커 0개면 현행 PCA 배치. 색 = 1순위 hue.
+  **2026-11-18(§7)**: ▲▼ 목록 머리 `색 순서 — ▲▼로 색을 바꿉니다` · 겹침 경고 말 `A와 B는 거의 같은 주제입니다`(수는 title) · 승격 제안 머리·줄은 관리 페이지와 같은 말. 작은 조종 칸으로 남고 점검 목록은 관리 페이지에만.
+- ~~**그래프 cluster 모드**: 앵커 극점을 원주에 순서대로 놓고 논문 위치 = Σ softmax(sims/τ)·극점(τ 상수 vocab) + 잔여는 바깥 띠(반지름 1.15)·회색. 앵커 0개면 현행 PCA 배치. 색 = 1순위 hue.~~ — 2026-11-18 군집 탭을 걷었다(§7.3).
 - **소비처 이전(22파일)**: taskAreaMap/myAreas 조인을 `loadPaperAnchors`로 — `graph/query2.ts`(노드 myArea* 칸 → anchor*)·`graph3-client.tsx`(집계·격리·범례)·`graph/area-legend.ts`·`graph/lanes.ts`·`graph/view3.ts`·`graph/singularity.ts`(검색 매치 myAreaName→anchorName)·`graph/map-stats.ts`·`graph/top-authors.ts`·`app/authors/page.tsx`·`app/library/page.tsx`·`app/papers/[id]/paper-hub-data.ts`·`app/api/sky`·`app/api/palette`·`app/command-palette.tsx`·`classify/lens-queries.ts`(/tasks 트리: Area→앵커, 앵커 없는 태스크는 "잔여" 절)·`insights/venue-card.ts`·`institutions/trajectory.ts`·`notes/merge-method.ts`(주석)·`notes/anchor-color.ts`(무관 — 노트 섹션색, 이름만 겹침·무접촉)·`app/api/classify/route.ts`. 화면 문구 "내 Area" → "앵커". 테스트 11파일 동반 이전.
 - **빈 상태**: 앵커 0 = 전부 회색(현행과 같음) + 서재·/graph 안내 한 줄.
 
@@ -76,3 +77,32 @@
 
 ## §6 이월
 - suggest 컨텍스트 앵커 주입(A11) · 잔여 자동 군집·이름(서재가 수백 편이 되면 재평가) · 앵커 개념 개명 즉시 재임베딩(현재 ≤7일) · 다중 소속 표시(2순위는 파생값에 이미 있음) · 앵커 소속 캐시(만 단위 편수 때) · `areas`(CWC area) 표 정리 여부.
+
+## §7 하늘 순서 · 색 순서 · 앵커 관리 점검(2026-11-18 — 지도 보기 구조, 사용자 결정 · 검토 `docs/2026-11-18-map-views-review/README.md` §4.4·§4.6)
+
+### 7.1 자리와 색은 다른 일이다
+- **색 순서** = `anchors.position`(사용자가 ▲▼로 정한다 — A6 그대로). 화면 머리: 지도 범례 `색 순서 — ▲▼로 색을 바꿉니다` · /anchors `현재 앵커 · 색 순서` + `▲▼로 바꾸면 앵커 색이 바뀝니다. 하늘의 자리는 인용으로 정해 따로 둡니다.`
+- **하늘 순서** = 계보의 인용 기준 순서 **한 벌**(`src/graph/anchor-order.ts citationAnchorOrder` — 이웃 앵커 사이 서재 하중 인용 합 최대, 입력 이름순, 잔여 논문이 있으면 열린 줄 · 잔여는 늘 끝).
+  앵커가 순서대로 늘어선 자리가 모두 이것을 쓴다: 계보 칸 · 지도 `앵커만` 칩 · 범례 앵커색 줄 · 통계 도넛 · 기관·저자 찾기 목록의 앵커 절 · 2단계 출처 물줄기. /anchors는 `하늘에서 이웃한 순서: A → B → … → 잔여 — 서로 인용이 많은 앵커끼리 이웃합니다.` 한 줄로 보인다.
+  (/tasks·/concepts의 앵커 절 칩 줄은 아직 색 순서다 — 지도 밖이라 이번 범위 밖, 이월.)
+
+### 7.2 안정 — 앵커 집합이 바뀔 때만 다시 정한다
+- 표 `anchor_sky_order`(마이그레이션 **0077** — 더하기만, 행 하나 `slot = "sky"`): `anchor_ids jsonb`(하늘 순서) · `names jsonb`(그때 이름) · `anchor_set text`(행 id·종류·엔티티 id의 서명 — position은 넣지 않는다) · `previous jsonb`(바로 앞 순서 id·이름 — 알림 재료) · `computed_at`.
+- 판단 `decideSkyOrder`(순수): 서명이 같으면 저장 순서 그대로(인용이 늘어도 · 색 순서를 바꿔도 하늘이 돌지 않는다) · 다르면(올림 · 내림 · 큐레이터 합침으로 엔티티가 바뀜) 새로 정하고 앞 순서를 `previous`로 남긴다 · 처음 계산은 알리지 않는다.
+- 쓰기 = `src/anchors/sky-order-store.ts` 한 곳(`loadSkyOrder`) — /graph를 읽을 때(그래프 재료)와 /anchors·`GET /api/anchors?detail=1`을 읽을 때(`skyOrderMaterialFor` — 지도와 같은 사실: map_status active 논문의 1순위 앵커 · citations auto/approved 중 load). 어느 길로 앵커가 바뀌어도(API · 큐레이터 회차 · 손) 다음 읽기가 따라잡는다. 베스트 에포트 — 표가 없거나(0077 적용 전) 읽기 전용이면 계산한 순서를 그대로 낸다(같은 데이터 → 같은 순서).
+- 알림 한 줄(지도 배치 묶음 아래): `2026년 11월 18일에 하늘의 앵커 자리를 다시 정했습니다 — Speaker Diarization을 앵커로 올렸습니다. 서로 인용이 많은 앵커끼리 이웃합니다.` + `닫기`(이 브라우저 localStorage — 보는 사람의 편의). 이득 문턱으로 저절로 바꾸는 규칙은 두지 않는다(실측 전 — 빌린 수 금지).
+
+### 7.3 군집 탭을 걷으며 옮긴 것 — 앵커 관리 페이지(/anchors)의 두 칸을 넓혔다(새 페이지·새 칸 없음)
+사용자 11-18 "앵커 관리는 따로 페이지가 있는 거로 기억하는데 파편화 없이 하는 거 맞지?" — 그 페이지의 **기존 두 칸**(현재 앵커 · 후보)에 넣었고, 지도 범례는 작은 조종 칸(▲▼ · 내리기 · 경고 · 제안 · `앵커 관리 →`)으로 남긴다.
+- **현재 앵커 칸**: 머리 `현재 앵커 · 색 순서` · 하늘에서 이웃한 순서 한 줄 · **거의 같은 앵커**(옛 겹침 경고 줄 — OVERLAP_WARN 이상, 말 `A와 B는 거의 같은 주제입니다 · 두 앵커 사이 별 N편 — 합칠지 살펴보세요`) · **애매한 별 N편 — 두 앵커 사이에 걸친 별**(소속 논문 중 1·2순위 차 < AMBIGUOUS_MARGIN — 앵커 행의 "애매"와 같은 셈 · 두 앵커 쌍마다 접힘 · 줄 = `연도 · 제목` → `/graph?focus=<id>`).
+- **후보 칸**: 승격 제안을 **잔여에 든 비율 순**으로(아래) · **잔여 구성 — 어느 앵커에도 들지 않은 논문 N편의 주 태스크**(주 태스크별 편수 — 계보 잔여 칸 안의 작은 칸과 같은 열쇠 · 줄 = `/graph?task=<slug>`, 주 태스크 없음은 `_misc` · 앞 SECTION_ROW_LIMIT줄 뒤 접기).
+- 재료: `src/anchors/review.ts anchorReview`(순수) · `src/anchors/load.ts loadAnchorReview`(주 태스크·제목) — `GET /api/anchors?detail=1`과 /anchors 서버 렌더에만 싣는다(지도 범례 응답에는 없다).
+- **별 카드 한 줄**(지도): `두 앵커 사이: Agents · Agent Memory`(위와 같은 애매) · 잔여면 `어느 앵커에도 들지 않음 · 가장 가까운 앵커는 Reasoning`. 재료 `PaperAnchor.fit`(`fitOf` — top·second는 앵커 인덱스 R24, sims로 다시 짜지 않는다) → `G2Node.anchorFit`.
+- 걷은 것: `/api/graph/cluster` · `src/graph/anchor-cluster.ts` · `src/anchors/layout.ts`(anchorPoleLayout) · vocab `CLUSTER_TAU`·`RESIDUAL_RADIUS` · singularity `clusterLayout`·`CLUSTER_R_MAX`(은퇴 트립와이어 `FORBIDDEN_MAP_VIEWS`).
+
+### 7.4 승격 제안 — 빈도가 아니라 특유성
+- 실측(11-18): 편수 순이면 질문 응답 33/87(38% — 여러 앵커에 두루 걸친 범용 태스크)이 화자 나누기 30/30(100%) 앞에 섰다. 비율만으로 세우면 1/1·2/2 태스크가 맨 앞에 선다(잔여에 걸린 태스크 63개 중 29개가 2편 이하).
+- 규칙(`proposals.ts` — focus가 있을 때): 태스크 먼저(그대로) → **잔여에 든 비율의 아래 한계**(윌슨 점수 구간 하한 `shareFloor`, z = 1.96 — 95% 신뢰의 관례값을 빌렸다) → 잔여 편수 → 이름. 범용 제외(GENERIC_SHARE)는 그대로.
+  11-18 상위 3 = Speaker Diarization 30/30 · Automatic Speech Recognition 28/31 · Text classification 17/19(옛: 질문 응답 33 · 화자 나누기 30 · 음성 인식 28).
+- 말: 머리 `승격 제안(태스크 먼저 · 잔여에 든 비율 순 · 편수가 적으면 낮춰 셈)` · 줄 `태스크 · 잔여 30/30편`(title `X가 걸린 논문 30편 중 30편이 어느 앵커에도 들지 않았습니다`) — 지도 범례와 /anchors가 같은 상수(`anchor-ui.ts PROPOSALS_HEAD·proposalShareText`).
+

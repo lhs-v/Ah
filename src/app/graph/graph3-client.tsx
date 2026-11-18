@@ -4,15 +4,14 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSS
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import type { Graph2, G2Node } from "@/graph/query2";
-import { conceptHubsFromNodes } from "@/graph/concept-hubs";
 import {
   lineageChain, fireLinkKind, fireEdges,
   tickLevels, type Pt,
 } from "@/graph/view3";
 import {
   makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath,
-  seriateAreas, buildSectors, assignAngles, conceptLayout, matchNodes, dockItems,
-  venueLayout, VENUE_UNDATED_X, VENUE_UNDATED_BIN, sectorTaskKey, sectorTaskSlug,
+  buildSectors, assignAngles, matchNodes, dockItems,
+  venueLayout, VENUE_UNDATED_X, VENUE_UNDATED_BIN, sectorTaskKey, sectorTaskSlug, MISC_TASK,
   R_CORE, R_MAX, type Jitter,
 } from "@/graph/singularity";
 import { buildVenueLanes } from "@/graph/venue-lanes";
@@ -29,7 +28,15 @@ import type { StripExtras, StripFoundation } from "@/graph/strip-extras";
 import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants"; // 클라 안전 상수(§9 — DB 계층 무의존)
 import { buildVenueCard } from "@/insights/venue-card";
 import { loadProgress } from "@/viewer/reading-store";
-import { GRAPH_MODE_COPY, PEOPLE_MODE_DESCRIPTION, type GraphMode } from "@/graph/mode-copy";
+import {
+  FIND_COPY, GRAPH_MODE_COPY, LAYOUT_MODES, MAP_GROUP, MAP_GROUP_HELP, OVERLAY_COPY, type GraphMode, type LayoutMode,
+} from "@/graph/mode-copy";
+import { bySkyOrder, citationAnchorOrder, skyOrderNotice } from "@/graph/anchor-order";
+import {
+  anchorFitText, findCountText, findLeadText, foundTotalText, hiddenRelationsText, orderFound, stepFound, type FindPart,
+} from "@/graph/find-context";
+import type { SkyOrderView } from "@/anchors/sky-order-store";
+import { fmtDayKo } from "@/app/format-time";
 import {
   journalHref, lensOrder, revisitsOfPaper, sessionOfPaper, type JournalLens, type LensSession,
 } from "@/graph/journal-lens";
@@ -79,18 +86,18 @@ import { SAT_COLOR, satOrbitPeriodMs } from "./satellite-encoding";
 import { cometColor } from "./comet-color";
 import { topAreaLabels, showsAreaKey, areaCountsFromNodes, type AreaCount } from "@/graph/area-legend";
 import { RESIDUAL_ANCHOR, ANCHOR_HUES } from "@/anchors/palette"; // 순수 상수(클라 번들 안전 — 잔여 키·이름·색 한 벌)
-import type { ClusterPole } from "@/graph/anchor-cluster";
 import { AnchorLegend } from "./anchor-legend";
 import { EntityMapClient } from "./entity-map-client"; // 엔티티 지도(T9) — mode === "entity" 조기 반환에서만 렌더
 import { parseEntityUrl } from "./entity-map-ui";
 import type { EntityMap, Lens as PeopleLens } from "@/entity-map/types";
-import { entityStars } from "@/graph/people-lens";
+import { entityStars, pickEntity } from "@/graph/people-lens";
 import { PeopleList, PeopleCard, MovesList, MovesCard, type PeopleLensKey } from "./people-view";
 import {
   MOVES_VIEW_DEFAULT, MOVE_ARROW_ALPHA, MOVE_ARROW_HEAD_L, MOVE_ARROW_HEAD_W, MOVE_ARROW_LINE_W, MOVE_MARK_LEN,
   bowedCurve, groupKeyFor, parseMovesView, pickOf, skyOf, writeMovesView, type MovesView,
 } from "./moves-lens";
 import { cmpStr } from "@/lib/cmp";
+import { eulreul } from "@/lib/ko-particle";
 import { BTN, BTN_SM, GROUP_DIVIDER, PANEL, PANEL_INK, SEG_ON_BG, seg, toggle } from "./panel-style";
 import { apiCall } from "@/app/api-call";
 import { FS, FS_BADGE, GAP, ROW_BAR_ALPHA, GRAPH_TOUCH_MAX_W, GRAPH_COVER_MAX_W, GRAPH_CARD_W, TOUCH_TARGET, TABLE_ROW_H, SHEET_HANDLE_H } from "@/app/home/home-scale";
@@ -280,15 +287,14 @@ function LegendRow(props: LegendRowProps) {
   );
 }
 
-/** 범례 패널(V-7) — 기본 접힘(<details> — secondary-row 접이식 문법 재사용). 모드별로 무의미한 항목 숨김:
- *  venue=레인·별·분야색만 + 점화색 / 그 외 모드=점화·엣지·노드·위성·스텁·혜성(지도 UX §4.2 — 전 모드).
- *  G-1: 마지막 절 = 분야색 키. 노드 채움이 anchorHue인데(전 모드) Area 키는 계보 전용 칩 행뿐이라
- *  비계보 4모드에선 색이 무엇을 뜻하는지 알 방법이 없었다 — 노출 조건은 showsAreaKey가 판정한다. */
-function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false, cometRule = "rise" }: { mode: string; areas: AreaCount[]; venueFieldColor: boolean; cometsDemo?: boolean; cometRule?: CometRule }) {
+/** 범례 패널(V-7) — 기본 접힘(<details> — secondary-row 접이식 문법 재사용). 배치별로 무의미한 항목 숨김:
+ *  출처=물줄기·별·앵커색 + 점화색 / 계보=점화·엣지·노드·위성·스텁·혜성(지도 UX §4.2). 겹쳐 보기 `혜성과 빛살`을 끄면 그 줄도 뺀다.
+ *  G-1: 마지막 절 = 앵커색 키(출처에서만 — 계보는 왼쪽 창 `앵커만` 칩이 이미 키다, showsAreaKey). 줄 순서 = 하늘의 앵커 순서(지도 보기 구조 2026-11-18 —
+ *  areas는 layout.areaOrder 순으로 온다) · 앵커는 6개 상한이라 모두 적는다(옛 편수 상위 3 + 그 외 접기는 도넛 아래 라벨만 쓴다). */
+function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false, cometRule = "rise", cometsOn = true }: { mode: string; areas: AreaCount[]; venueFieldColor: boolean; cometsDemo?: boolean; cometRule?: CometRule; cometsOn?: boolean }) {
   const venue = mode === "venue";
-  // 칩 행과 달리 읽기 전용(클릭 없음) — 격리 토글은 계보 좌표 전제라 여기로 오지 않는다.
-  //   도넛 Top3와 같은 topAreaLabels를 쓴다: 같은 순서·같은 접기 규칙(두 범례가 다른 말을 하지 않게).
-  const areaKey = showsAreaKey(mode, venueFieldColor) ? topAreaLabels(areas) : null;
+  // 칩 행과 달리 읽기 전용(클릭 없음) — 앵커만 거르기는 왼쪽 창 칩이 한다.
+  const areaKey = showsAreaKey(mode, venueFieldColor) ? areas.filter((a) => a.count > 0) : null;
   return (
     <details style={{ marginTop: 6, fontSize: FS_BADGE, color: "var(--muted)" }}>
       <summary style={{ cursor: "pointer", listStyle: "revert" }}>범례</summary>
@@ -309,7 +315,7 @@ function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false, cometRu
                 바로 아래 위성 disc 견본과 붙어 판독이 어려웠다). */}
             {/* 별 = 점광원: 크기 대신 번짐 · 위성은 모양 셋 + 종류마다 궤도가 다르다. */}
             <LegendRow kind="none" label="별 번짐(넓이·밝기) = 피인용 · 바깥 빛 = 영향력 인용" />
-            <LegendRow kind="none" label="빛살 = 영향력 인용 상위(길수록 위)" />
+            {cometsOn && <LegendRow kind="none" label="빛살 = 영향력 인용 상위(길수록 위)" />}
             <LegendRow color={LEGEND.sat} label="위성 채운 원 = 공식 레포(크기=stars) · 안쪽 궤도" />
             <LegendRow kind="square" color={LEGEND.sat} label="위성 사각 = HF 모델 · 중간 궤도(반대로 돎)" />
             <LegendRow kind="ring" color={LEGEND.sat} label="위성 윤곽 원 = HF 데이터셋 · 바깥 궤도" />
@@ -321,19 +327,18 @@ function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false, cometRu
             <LegendRow color={LEGEND.stub} label="코어 없는 옅은 빛(노드 자리) = 코퍼스 밖(스텁)" />
             {/* 혜성 2묶음: 속도 둘을 살짝 갈라 보인다 — 인용 급증은 별 자체가 혜성(머리·꼬리), 레포 스타 급증은 레포 위성 뒤 짧은 무채 꼬리. */}
             {/* 혜성 기준(§11): 성장률 기준이면 혜성이 말하는 것이 "급증"이 아니라 "제 규모보다 빨리 는다"다. */}
-            <LegendRow kind="line" color={LEGEND.comet} label={`혜성(코마·꼬리) = ${cometRule === "velocity" ? "인용 급증" : "규모 대비 인용 성장"}(머리가 최근 인용 쪽)${cometsDemo ? " (시연)" : ""}`} />
-            <LegendRow kind="line" color={LEGEND.sat} label="위성 꼬리 = 레포 스타 급증" />
+            {cometsOn && <LegendRow kind="line" color={LEGEND.comet} label={`혜성(코마·꼬리) = ${cometRule === "velocity" ? "인용 급증" : "규모 대비 인용 성장"}(머리가 최근 인용 쪽)${cometsDemo ? " (시연)" : ""}`} />}
+            {cometsOn && <LegendRow kind="line" color={LEGEND.sat} label="위성 꼬리 = 레포 스타 급증" />}
           </>
         )}
-        {/* 분야색 키(G-1): 편수 상위 3개만 — Area는 분화로 계속 늘어나므로(진화 레이어) 전량 나열은
-            범례가 무한히 자란다. 나머지는 "그 외 N편"으로 접어 생략을 숨기지 않는다. */}
-        {areaKey && areaKey.rows.length > 0 && (
+        {/* 앵커색 키(G-1 → 2026-11-18): 하늘의 앵커 순서로 모두(앵커는 ANCHOR_MAX 6 상한이라 범례가 자라지 않는다 — 옛 "편수 상위 3 + 그 외"는
+            Area가 계속 늘던 시절의 접기였다). 줄마다 편수. */}
+        {areaKey && areaKey.length > 0 && (
           <>
-            <div style={{ marginTop: 3, opacity: 0.75 }}>앵커색(편수 상위)</div>
-            {areaKey.rows.map((a) => (
-              <LegendRow key={a.key ?? a.name} kind="anchor" color={a.hue} label={a.name} />
+            <div style={{ marginTop: 3, opacity: 0.75 }}>앵커색</div>
+            {areaKey.map((a) => (
+              <LegendRow key={a.key ?? a.name} kind="anchor" color={a.hue} label={`${a.name} · ${a.count}편`} />
             ))}
-            {areaKey.restCount > 0 && <LegendRow kind="none" label={`그 외 ${areaKey.restCount}편`} />}
           </>
         )}
       </div>
@@ -341,6 +346,8 @@ function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false, cometRu
   );
 }
 const LAST_VISIT_KEY = "g3:lastVisit";
+/** 하늘의 앵커 자리 바뀜 알림을 닫은 그 바뀜(SkyOrderView.change.at) — 보는 사람의 편의(지도 보기 구조 §4.6). */
+const SKY_SEEN_KEY = "g3:skyOrderSeen";
 const FIRE_MS = 700; // 4악장 안무 총 길이 (스펙 §7)
 
 // ── venue v2 좌표계 상수(§venueLayout v2·R2) — 면적·라벨·맥동·리본·클릭 판정·눈금이 전부
@@ -352,7 +359,6 @@ const VENUE_W = 1600, VENUE_H = 1000;      // 배치 폭·높이(원점 중심 �
 
 // E-2 §1.2: force 상시 시뮬레이션 폐지 — 위치=정보 고정. 배치는 useMemo 1회 계산·fx/fy 고정.
 // 좌표 캐시(g3:coords)도 폐지 — 결정적 배치라 재방문 안정성이 캐시 없이 보장된다.
-const MISC_TASK = "_misc";        // primaryTaskSlug 없는 논문의 가상 태스크
 // 앵커 묶음 §3: 상위 그룹 = 1순위 앵커(키 anchorId · 잔여 RESIDUAL_ANCHOR.key, 항상 최후미) — 키·이름·색은 palette 한 벌(순수 import, 사본 없음).
 // 렌더 가시 노드 술어(F-1 §6.6 ①): 지도에 실제 보이는 것 = active 실물 논문 + 스텁.
 //   renderData·검색(matchNodes 대상)·비계보 사전 배치가 공유 — "보이는 것들의 관계 공간" 단일 문법.
@@ -451,8 +457,12 @@ function paintSpiralEdge(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, cometRuleDefault = "rise", cometSwitch = false, spreadDefault = true, guidedDefault = true, stripDefault = true, peopleDefault = true }: {
+export default function Graph3Client({ graph, skyOrder, initialConcept, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, cometRuleDefault = "rise", cometSwitch = false, spreadDefault = true, guidedDefault = true, stripDefault = true, peopleDefault = true }: {
   graph: Graph2; initialFocusId?: string; arrive?: boolean;
+  /** 하늘의 앵커 순서(src/anchors/sky-order-store.ts — 서버가 정해 싣는다). 하늘 칸·앵커 칩·범례·사람 목록 절이 이 한 순서를 쓴다. 없으면 같은 함수로 여기서 센다. */
+  skyOrder?: SkyOrderView;
+  /** /graph?concept=<slug> — 개념 찾기(그 개념을 쓴 별만 켠다). 서버가 이름을 풀어 싣는다. */
+  initialConcept?: { slug: string; name: string };
   /** 관측 일지 렌즈(일지 2묶음) — 서버가 loadJournal → toLens로 싣는다. 관측 기록 순회·별자리·질문 목록의 재료. */
   journal?: JournalLens;
   /** /graph?session=sN — 그 질문을 고정(pinned) 상태로 진입(별자리·기록 줄). */
@@ -502,6 +512,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const [spreadOn, setSpreadOn] = useState(spreadDefault);
   // 혜성 기준(지도 UX §11): 성장률(기본) · 예전 인용 속도(비교용). `?comets=`가 있을 때만 화면에서 바꾼다.
   const [cometRule, setCometRule] = useState<CometRule>(cometRuleDefault);
+  // 겹쳐 보기 `혜성과 빛살`(지도 보기 구조 2026-11-18 §4.2 — 기본 켬, 전엔 끄는 손잡이 없이 늘 켜짐): 끄면 별 혜성·위성 꼬리·빛살을 그리지 않는다.
+  const [cometsOn, setCometsOn] = useState(true);
   // 구도 카메라(지도 UX §9 — 시안): 켜면 줌 범위·고무줄 경계 · 머물면 구도 · 별자리 구도 · 관심 기준 인용선 · 별 크기 고정. 끄면 지금 방식.
   const [guidedOn, setGuidedOn] = useState(guidedDefault);
   // 별빛 띠(지도 UX §10 — 시안): 별을 옮기지 않고 빛을 가져온다 — 누른 별의 서재 안 관계가 시트(폴드)·아래 독(데스크톱)의 띠로 모인다.
@@ -695,28 +707,22 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       if (t) t.count += 1;
       else taskMap.set(key, { areaName: area, count: 1 });
     }
-    // 2) 앵커 그룹 목록 — 잔여는 항상 최후미. seriate는 잔여 제외 후 부착. 입력은 이름순(키는 uuid라 뜻 없는 순서 —
-    //    같은 데이터가 같은 섹터 순서를 내게), 이름이 같으면 키순.
+    // 2) 앵커 그룹 목록 — 하늘의 앵커 순서 한 벌(src/graph/anchor-order.ts — 지도 보기 구조 2026-11-18: 계보의 인용 기준 순서를 칩·범례·사람 목록 절이
+    //    함께 쓴다). 서버가 정해 싣고(앵커 집합이 바뀔 때만 다시 — 인용이 늘어도 하늘이 돌지 않는다), 없으면 같은 함수로 센다. 잔여는 늘 맨 끝.
+    //    지도에 논문이 있는 앵커만 칸을 받는다(순서에 없는 키는 이름순으로 그 뒤 — bySkyOrder).
     const areaSet = new Set<string>();
     for (const t of taskMap.values()) areaSet.add(t.areaName);
     const nameOfKey = (k: string): string => areaMeta.get(k)?.name ?? RESIDUAL_ANCHOR.name;
     const realAreas = [...areaSet]
       .filter((a) => a !== RESIDUAL_ANCHOR.key)
       .sort((a, b) => cmpStr(nameOfKey(a), nameOfKey(b)) || cmpStr(a, b));
-    // 3) 앵커 그룹 간 load flow 집계(seriate 입력) — 두 끝점의 그룹 키 쌍(무방향).
-    const areaOf = (id: string): string => areaByNode.get(id) ?? RESIDUAL_ANCHOR.key;
-    const flows = new Map<string, number>();
-    for (const l of graph.links) {
-      if (l.type !== "cites" || l.tier !== "load") continue;
-      const sa = areaOf(l.source), ta = areaOf(l.target);
-      if (!sa || !ta || sa === ta || sa === RESIDUAL_ANCHOR.key || ta === RESIDUAL_ANCHOR.key) continue;
-      const k = sa < ta ? `${sa}|${ta}` : `${ta}|${sa}`;
-      flows.set(k, (flows.get(k) ?? 0) + 1);
-    }
+    const skyIds = skyOrder?.ids ?? citationAnchorOrder(
+      graph.anchors ?? realAreas.map((id) => ({ id, name: nameOfKey(id) })),
+      papers.map((n) => ({ id: n.id, anchorId: n.anchorId })), graph.links,
+    );
     const hasMisc = [...taskMap.values()].some((t) => t.areaName === RESIDUAL_ANCHOR.key);
-    // 잔여 칸이 있으면 마지막과 첫 앵커 사이를 끊는다 — 열린 줄로 순서를 고른다(seriateAreas closed=false, 11-18).
-    const seriated = seriateAreas(realAreas, flows, !hasMisc);
-    const areaOrder = hasMisc ? [...seriated, RESIDUAL_ANCHOR.key] : seriated;
+    const ordered = bySkyOrder(realAreas, (k) => k, skyIds);
+    const areaOrder = hasMisc ? [...ordered, RESIDUAL_ANCHOR.key] : ordered;
     // 4) 섹터 배치
     const { areas, tasks } = (spreadOn ? buildSectors : buildSectorsLegacy)(areaOrder, taskMap);
     // 5) 부모 맵(바리센트릭): load 인용의 조상(target 방향) — grade 가중. cites는 source=신→target=구.
@@ -750,8 +756,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       }));
     }
 
-    return { papers, taskOfNode, areaByNode, areas, tasks, areaOrder, areaMeta, areaCounts, angles };
-  }, [graph, minYear, maxYear, spreadOn]);
+    return { papers, taskOfNode, areaByNode, areas, tasks, areaOrder, areaMeta, areaCounts, angles, skyIds };
+  }, [graph, minYear, maxYear, spreadOn, skyOrder]);
   const layout = useMemo(() => {
     const { papers, taskOfNode, areaByNode, areas, tasks, areaOrder, areaMeta, areaCounts, angles } = anglePlan;
     const areaOf = (id: string): string => areaByNode.get(id) ?? RESIDUAL_ANCHOR.key;
@@ -794,8 +800,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // 그룹 키(anchorId | 잔여) → 색·이름 조회(노드가 들고 온 anchorHue·anchorName). 섹터·칩·라벨·도넛이 소비.
   const areaHueOf = (key: string): string => layout.areaMeta.get(key)?.hue ?? RESIDUAL_ANCHOR.hue;
   const areaNameOf = (key: string): string => layout.areaMeta.get(key)?.name ?? RESIDUAL_ANCHOR.name;
-  // 범례 분야색 절 입력(G-1) — 칩 행과 같은 원천(areaOrder·areaHueOf)에 활성 편수만 얹는다.
-  //   Top-N 선별·0편 제외는 topAreaLabels가 한다(여기서 걸러 두 규칙이 갈라지지 않게).
+  // 범례 앵커색 절 입력(G-1) — 칩 행과 같은 원천(areaOrder = 하늘의 앵커 순서·areaHueOf)에 활성 편수만 얹는다. 0편 줄은 범례가 뺀다.
   const legendAreas: AreaCount[] = layout.areaOrder.map((key) => ({
     key, name: areaNameOf(key), hue: areaHueOf(key), count: layout.areaCounts.get(key) ?? 0,
   }));
@@ -829,6 +834,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   //   별 혜성 기본(rise) = 규모 대비 성장률: 인용 속도 ÷ (인용 수 + 50) ≥ 주 2%, 창 안 보정 점프 없음 · 정규화(normById, 0..1 — 꼬리 길이·
   //   먼지 수) = 고른 혜성 전체의 점수 log 자. 비교용 `?comets=velocity` = 예전 인용 속도 상위 20% · 정규화 = 최댓값 대비 log1p.
   const comets = useMemo(() => {
+    // 겹쳐 보기 `혜성과 빛살`을 끄면 혜성이 없다(꼬리·머리가 빠진다 — 카드 메타의 "인용 +n/주"는 노드 칸이라 그대로).
+    if (!cometsOn) return { ids: new Set<string>(), scoreById: new Map<string, number>(), normById: new Map<string, number>() };
     const { scoreById, normById } = pickComets(graph.nodes, cometRule);
     // TODO(시연 제거): 인용 속도 실측이 생기면 삭제 — `?comets=demo`(지도 연출 4묶음 B). citationVelocity가 없는 논문 중
     //   citation_count / 나이(연, 최소 1) 상위 COMET_DEMO_N편에 가짜 정규화 속도(1.0·0.8·…)를 줘 별 혜성으로 그린다. 연출 확인용 —
@@ -843,11 +850,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         .forEach(({ id }, i) => normById.set(id, Math.max(0, 1 - COMET_DEMO_NORM_STEP * i)));
     }
     return { ids: new Set(normById.keys()), scoreById, normById };
-  }, [graph, cometsDemo, cometRule]);
+  }, [graph, cometsDemo, cometRule, cometsOn]);
   const satTails = useMemo(() => {
+    if (!cometsOn) return { scoreById: new Map<string, number>(), max: 1 }; // 위성 꼬리(레포 스타 급증)도 혜성 한 갈래 — 같이 끈다
     const scoreById = topShareOf(graph.nodes.filter((n) => n.kind === "paper" && n.hasOfficialRepo).map((n) => ({ id: n.id, score: n.starVelocity })));
     return { scoreById, max: Math.max(1, ...scoreById.values()) };
-  }, [graph]);
+  }, [graph, cometsOn]);
 
   // 코어 호버 팝오버(§1.7): 코어 히트 시 true — "N편 흡수 — 대표: 상위 3" 표시. 흡수 0이면 표시 안 함.
   const [coreHover, setCoreHover] = useState(false);
@@ -1072,6 +1080,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // §9 출처 스포트라이트(07-18): ?venue=<slug|none> — 매치 논문만 선명, 나머지 감쇠. 전 모드 공통
   //   (venue는 공간 군집이 아닌 산재 속성 — 섹터·centerAt 없음, Area 격리와 별개 축으로 합성).
   const [venueSpotlight, setVenueSpotlight] = useState<string | null>(null);
+  // 개념 찾기(지도 보기 구조 2026-11-18 — 개념 탭 대신): ?concept=<slug>로만 켠다(개념 페이지 링크). 그 개념을 쓴 별(methodSlugs)만 선명.
+  const [conceptFind, setConceptFind] = useState<{ slug: string; name: string } | null>(initialConcept ?? null);
   // id→venueSlug(렌더되는 active 논문만 — 개념·스텁·shelved·pending은 부재로 구분, 렌더 기준과 동일).
   //   NONE_SLUG 매치 술어가 has/get 쌍으로 소비.
   const venueOf = useMemo(() => {
@@ -1114,6 +1124,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     else url.searchParams.set("venue", venueSpotlight);
     window.history.replaceState(null, "", url.toString());
   }, [venueSpotlight]);
+  // ?concept= 주소 동기화 — 풀면 주소에서도 지운다(새로고침이 다시 켜지 않게).
+  useEffect(() => {
+    if (conceptFind) return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("concept")) return;
+    url.searchParams.delete("concept");
+    window.history.replaceState(null, "", url.toString());
+  }, [conceptFind]);
+  const conceptOf = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n.methodSlugs] as const)), [graph]);
+  const conceptMatch = (id: string) => conceptFind === null || (conceptOf.get(id)?.includes(conceptFind.slug) ?? false);
   // 출처 매치 술어 — nodeDim·검색 카운트·Enter가 공유(07-19 리뷰: 합성 어긋남 방지 단일 지점).
   const venueMatch = (id: string) =>
     venueSpotlight === null ||
@@ -1124,16 +1144,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   useEffect(() => { cardHoverRef.current = null; }, [selected?.id]); // 선택 변경·해제 시 잔상 방지
   // (구 계보만 남기기(G)·비교 모드(shift+클릭)는 07-17d 사용자 결정으로 폐지 — 점화 여운 2등급이 계보 강조를 전담.)
 
-  // ── 모드 5종(§1.6 Task 9 · 엔티티 지도 T9): 계보(기본)·군집·기관·저자(entity)·개념·출처 ──
-  //   비계보 논문 모드는 사전 배치(conceptLayout 순수 함수·cluster는 API)로 고정 좌표를 낸다.
-  //   entity는 논문 노드가 없는 별개 지도다 — 아래 return 직전 조기 반환이 EntityMapClient 하나만 그린다.
-  //   전환 시 800ms cubic-out lerp(modeTransitionRef)로 현 좌표→목표 좌표 보간, 진행 중 상호작용 잠금.
+  // ── 배치 2개(지도 보기 구조 2026-11-18 — 사용자 결정 S1): 계보(기본) · 출처. 군집·개념은 걷었다(`?mode=cluster|concept`는 계보로 연다).
+  //   출처는 사전 배치(venueLayout)로 고정 좌표를 낸다. entity는 배치가 아니다 — 옛 엔티티 지도(`?people=0` 비교용)의 값으로만 남아, 아래 return 직전
+  //   조기 반환이 EntityMapClient 하나만 그린다. 전환 시 LONG lerp(modeTransitionRef)로 현 좌표→목표 좌표 보간, 진행 중 상호작용 잠금.
   const [mode, setMode] = useState<GraphMode>("geneology");
   const modeRef = useRef(mode); // 키 핸들러 등 이벤트 클로저에서 최신 모드 참조(스테일 방지)
   modeRef.current = mode;
-  // 사람 보기(엔티티 지도 스펙 §9 · 11-15 기관·저자 리뉴얼 시안): `기관·저자`를 누르면 계보 하늘은 그대로 두고 오른쪽 카드 자리(폴드 = 아래 시트)에
-  //   앵커마다 이끄는 기관·저자 목록 → 고르면 그 논문 별만 선명하게 별자리로 이어지고 같은 자리가 그 기관·사람 카드가 된다.
-  //   모드는 geneology 그대로(하늘 배치·띠·점화 재사용), URL은 ?mode=entity&lens=&ent=. ?people=0이면 옛 엔티티 지도(정식이 되면 지운다).
+  // 기관·저자 찾기(엔티티 지도 스펙 §9 사람 보기 — 탭 줄에서 찾기로 옮겼다): 왼쪽 창 `기관·저자로 찾기`(폴드 칩)를 누르면 하늘(계보든 출처든)은 그대로
+  //   두고 오른쪽 카드 자리(폴드 = 아래 시트)에 앵커마다 이끄는 기관·저자 목록 → 고르면 그 논문 별만 켜지고(계보는 별자리 선까지, 출처는 선 없이 밝히기만)
+  //   같은 자리가 그 기관·사람 카드가 된다. 배치를 바꿔도 닫지 않는다. 주소 = lens=&ent=(+ 출처면 mode=venue) · 옛 주소 ?mode=entity&lens=&ent=는
+  //   계보 위 이 찾기를 연다. ent=는 id와 slug를 다 받는다(pickEntity). ?people=0이면 옛 엔티티 지도(정식이 되면 지운다).
   //   셋째 렌즈 `오간 사람`(§9.6 · 기관 스펙 §17.4 — 2단계): 기관 렌즈 응답의 moveLog를 읽는다. 주소 ?lens=moves&moves=pair(보기 전환 — 기본 옮긴 해별로)
   //   &ent=<기관>&grp=<묶음>&who=<저자>. 옛 시안 막대(moves-proto-bar)와 refs=는 걷었다.
   const [people, setPeople] = useState<{ lens: PeopleLensKey } | null>(null);
@@ -1153,51 +1173,32 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     setPeople({ lens });
   };
 
-  // ?mode= 딥링크 시딩(E-3 §Task 10): 렌즈 왕복 진입 시 초기 모드 복원. 마운트 후 1회(?h= 패턴 대칭).
-  //   조합 순서 mode→task→focus 중 첫 단계 — task 격리는 geneology 전제라 concept/cluster/entity/venue만 반영한다.
+  // ?mode= 딥링크 시딩(E-3 §Task 10): 렌즈 왕복 진입 시 초기 배치·찾기 복원. 마운트 후 1회(?h= 패턴 대칭).
+  //   조합 순서 mode→task→focus 중 첫 단계 — task 격리는 geneology 전제라 venue만 배치로 반영한다. cluster·concept(걷은 탭)는 계보 그대로.
+  //   기관·저자 찾기 = lens=(institution|author|moves) — 옛 주소 mode=entity는 lens가 없어도 기관 렌즈로 연다(계보 위).
   const modeSeededRef = useRef(false);
   useEffect(() => {
     if (modeSeededRef.current) return;
     modeSeededRef.current = true;
     const q = new URLSearchParams(window.location.search);
     const m = q.get("mode");
-    if (m === "entity" && peopleDefault) {
-      const l = q.get("lens");
+    const l = q.get("lens");
+    if (m === "venue") setMode("venue");
+    else if (m === "entity" && !peopleDefault) { setMode("entity"); return; } // 옛 엔티티 지도(?people=0 비교용)
+    if (peopleDefault && (m === "entity" || l === "institution" || l === "author" || l === "moves")) {
       setPeople({ lens: l === "author" ? "author" : l === "moves" ? "moves" : "institution" });
       if (l === "moves") setMovesView(parseMovesView(q)); // ent = 기관 거르기(slug·id) · grp·who = 고른 무리·사람
       else {
         const ent = q.get("ent");
-        if (ent) setPeopleSel(ent);
+        if (ent) setPeopleSel(ent); // id 또는 slug — pickEntity가 둘 다 찾는다
       }
-    } else if (m === "concept" || m === "cluster" || m === "entity" || m === "venue") setMode(m);
+    }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // ?mode= URL 동기화(W2-3 — ?venue=·?h= 문법과 동형): 모드 전환을 replaceState로 URL에 반영 —
-  //   북마크·새로고침·from 복귀가 실제 모드를 복원(seed-only는 전환이 URL에 안 남아 리셋됐다).
-  //   기본 모드(geneology)면 파라미터 제거. 시딩 전 스킵 — 초기 effect가 URL을 지우는 경쟁 방지.
-  useEffect(() => {
-    if (!modeSeededRef.current) return;
-    const url = new URL(window.location.href);
-    const m = people ? "entity" : mode; // 사람 보기는 계보 하늘 위에 얹히지만 주소는 entity(새로고침·공유가 사람 보기로 돌아온다)
-    if (m === "geneology") url.searchParams.delete("mode");
-    else url.searchParams.set("mode", m);
-    const clearMoves = () => { for (const k of ["moves", "grp", "who", "refs"]) url.searchParams.delete(k); };
-    if (people) {
-      url.searchParams.set("lens", people.lens);
-      if (people.lens === "moves") writeMovesView(url.searchParams, movesView); // ent = 기관 거르기
-      else {
-        clearMoves();
-        if (peopleSel) url.searchParams.set("ent", peopleSel);
-        else url.searchParams.delete("ent");
-      }
-    } else {
-      url.searchParams.delete("ent");
-      clearMoves();
-      if (mode !== "entity") url.searchParams.delete("lens");
-    }
-    window.history.replaceState(null, "", url.toString());
-  }, [mode, people, peopleSel, movesView]);
-  // 내 흔적 오버레이(§1.6 Step 4): reading-store 진행률 테두리 호+highlightCount 글로우. 전 모드 공통.
+  // 겹쳐 보기(지도 보기 구조 2026-11-18 §4.2): 같은 자리에 다른 채널을 더한다 — 여럿 켤 수 있고 두 배치에서 같다.
+  //   질문 별자리(관측 기록 순회·고정 — 기본 켬: 지금까지의 동작 그대로) · 혜성과 빛살(기본 켬 — 전엔 끄는 손잡이 없이 늘 켜짐) · 읽은 곳(아래 traceOn).
+  const [questionsOn, setQuestionsOn] = useState(true);
+  // 읽은 곳(옛 "내 흔적" — §1.6 Step 4): reading-store 진행률 테두리 호+highlightCount 글로우. 전 모드 공통.
   const [traceOn, setTraceOn] = useState(false);
   // 읽기 진행률 맵(paperId→ratio 0~1). traceOn 켤 때 localStorage 1회 스캔(reading-store 클라 계산).
   const [readProgress, setReadProgress] = useState<Map<string, number>>(new Map());
@@ -1305,7 +1306,33 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dataLens]);
   const peopleMap = dataLens ? peopleMaps[dataLens] ?? null : null;
-  const peopleNode = peopleMap && peopleSel && peopleLens !== "moves" ? peopleMap.nodes.find((n) => n.id === peopleSel) ?? null : null;
+  // 고른 기관·사람 — 주소의 ent=는 id든 slug든 받는다(지도 보기 구조 §2.3: `ent=openai`가 조용히 무시되던 것).
+  const peopleNode = peopleLens !== "moves" ? pickEntity(peopleMap, peopleSel) : null;
+  // 주소 동기화(W2-3 — ?venue=·?h= 문법과 동형): 배치·찾기를 replaceState로 URL에 반영 — 북마크·새로고침·from 복귀가 실제 상태를 복원.
+  //   mode = 출처일 때만(계보는 뺀다 — 걷은 cluster·concept 값도 여기서 지워진다) · 기관·저자 찾기 = lens=(+ ent= — 고른 엔티티가 지도 응답에서 찾아지면
+  //   slug로 적는다: 공유 주소가 읽힌다). 시딩 전 스킵 — 초기 effect가 URL을 지우는 경쟁 방지.
+  useEffect(() => {
+    if (!modeSeededRef.current) return;
+    const url = new URL(window.location.href);
+    if (mode === "geneology") url.searchParams.delete("mode");
+    else url.searchParams.set("mode", mode);
+    const clearMoves = () => { for (const k of ["moves", "grp", "who", "refs"]) url.searchParams.delete(k); };
+    if (people) {
+      url.searchParams.set("lens", people.lens);
+      if (people.lens === "moves") writeMovesView(url.searchParams, movesView); // ent = 기관 거르기
+      else {
+        clearMoves();
+        const ent = peopleNode?.slug ?? peopleSel;
+        if (ent) url.searchParams.set("ent", ent);
+        else url.searchParams.delete("ent");
+      }
+    } else if (mode !== "entity") {
+      url.searchParams.delete("ent");
+      clearMoves();
+      url.searchParams.delete("lens");
+    }
+    window.history.replaceState(null, "", url.toString());
+  }, [mode, people, peopleSel, movesView, peopleNode?.slug]);
   // 오간 사람(§9.6): 고른 무리·사람 → 하늘 재료(출발 쪽 별·도착 쪽 별·사람마다 선). 별은 지도에 보이는 것만.
   const movesLog = peopleLens === "moves" ? peopleMap?.moveLog ?? null : null;
   const movesPick = useMemo(() => pickOf(movesLog, movesView), [movesLog, movesView]);
@@ -1420,15 +1447,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   const MODE_LERP_MS = MOTION.LONG; // §4.1 모드 전환 총 시간(구 800 → LONG)
   const interactionLockedRef = useRef(false); // 전이 중 클릭·드래그·호버 잠금(프레임 루프가 갱신)
 
-  // concept 배치(§1.6): top12 메서드 허브 원+논문 위성 링. 집계 규칙은 concept-hubs.ts(순수·테스트됨).
-  const conceptHubs = useMemo(() => conceptHubsFromNodes(graph.nodes), [graph]);
-  const conceptTop12 = useMemo(() => conceptHubs.map((h) => h.slug), [conceptHubs]);
-  const conceptPos = useMemo(() => {
-    const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active"); // §6.6 ①
-    const methodsOf = new Map<string, string[]>();
-    for (const n of papers) methodsOf.set(n.id, n.methodSlugs);
-    return conceptLayout(papers.map((n) => ({ id: n.id })), methodsOf, conceptTop12);
-  }, [graph, conceptTop12]);
+  // (구 개념 배치 — 빈도 상위 12 개념 허브 원 — 와 군집 배치(앵커 극점)는 지도 보기 구조 2026-11-18 사용자 결정으로 걷었다. 개념은 논문 개념 칩·
+  //  개념 페이지·검색이, 군집만의 정보(두 앵커 사이 · 잔여 구성)는 별 카드 한 줄과 앵커 관리 페이지가 맡는다.)
 
   // 출처 배치(스펙 §venueLayout, 07-19): 레인 구성 + venueLayout. active 논문만(§6.6 ①ㅡ 다른 모드와 동일 기준).
   const venueLanes = useMemo(() => {
@@ -1771,52 +1791,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   //    흐름은 클릭 카드(buildVenueCard)의 inflow/outflow에서만 노출 — 카드가 graph.links에서 독립 재집계한다.
   //    (구 drawVenueRibbons: 무게중심 아크 리본 + 방향 그라데이션 + 해류 입자. v6에서 venueFlows까지 삭제.)
 
-  // cluster 배치(§1.6 · 앵커 묶음 §3): 서버(/api/graph/cluster)가 재료 있는 앵커 ≥1이면 극점 배치 + 극점, 아니면 PCA를 준다.
-  //   실패·미로드면 빈 맵 → 프레임 루프가 geneology 좌표 폴백. 가드는 "이 graph에 대해 한 번" — 범례(T7)가 앵커를
-  //   바꾸면 router.refresh로 새 graph가 오고 좌표·극점도 다시 받는다.
-  const [clusterPos, setClusterPos] = useState<Map<string, { x: number; y: number }>>(new Map());
-  const [clusterPoles, setClusterPoles] = useState<ClusterPole[]>([]);
-  const [clusterFailed, setClusterFailed] = useState(false); // 실패 시 좌상단 배지 표시(M-4)
-  const clusterFetchedForRef = useRef<Graph2 | null>(null);
-  useEffect(() => {
-    if (mode !== "cluster" || clusterFetchedForRef.current === graph) return;
-    clusterFetchedForRef.current = graph;
-    let cancelled = false;
-    void apiCall<{ pos?: Record<string, { x: number; y: number }>; poles?: ClusterPole[] }>("/api/graph/cluster", "GET")
-      .then((r) => {
-        if (cancelled) return;
-        if (!r.ok || !r.data.pos) { setClusterFailed(true); return; }
-        setClusterFailed(false);
-        setClusterPos(new Map(Object.entries(r.data.pos)));
-        setClusterPoles(r.data.poles ?? []);
-      });
-    return () => { cancelled = true; };
-  }, [mode, graph]);
-  // 앵커 극점 라벨 — post 초입(월드 변환 층)에서 극점 바깥 8%에 앵커 색으로. 글자 문법은 계보 섹터 라벨(⑤)과 같다.
-  const drawClusterPoles = (ctx: CanvasRenderingContext2D, globalScale: number) => {
-    if (clusterPoles.length === 0) return;
-    ctx.save();
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.font = `${Math.max(11, 15 / globalScale)}px sans-serif`;
-    ctx.globalAlpha = 0.8 * dimMulAt(performance.now()); // 관측 기록 별자리 중엔 앵커 글자도 별과 같이 눌린다
-    // 앵커 이름 = 별빛 글자 — 그 앵커 별의 코어 색, 둘레만 앵커 색으로 번진다(화면 곳곳의 앵커 점·막대와 같은 정본 anchorInks)
-    ctx.shadowBlur = ANCHOR_LABEL_GLOW_PX;
-    for (const p of clusterPoles) {
-      const ink = anchorInks(p.hue);
-      ctx.fillStyle = ink.core;
-      ctx.shadowColor = ink.glow;
-      ctx.fillText(p.name, p.x * 1.08, p.y * 1.08);
-    }
-    ctx.shadowBlur = 0;
-    ctx.restore();
-  };
-
-  // 현 모드의 목표 좌표(id→{x,y}). geneology는 null(프레임 루프가 baseAngle+회전+진동 전담).
-  //   비계보 모드는 사전 배치 맵. 미배치 노드(스텁·개념 노드 등)는 폴백으로 geneology 좌표 사용.
+  // 현 배치의 목표 좌표(id→{x,y}). geneology는 null(프레임 루프가 baseAngle+회전+진동 전담).
+  //   출처는 사전 배치 맵. 미배치 노드(스텁 등)는 폴백으로 geneology 좌표 사용.
   const modeTargets: Map<string, { x: number; y: number }> | null = useMemo(() => {
-    if (mode === "geneology" || mode === "entity") return null; // entity는 ForceGraph2D 자체가 없다(T9 조기 반환)
-    const src = mode === "cluster" ? clusterPos : mode === "venue" ? venuePos : conceptPos;
+    if (mode !== "venue") return null; // entity는 ForceGraph2D 자체가 없다(T9 조기 반환)
+    const src = venuePos;
     // 폴백: 사전 배치에 없는 노드는 geneology 극좌표(회전 0 기준)로.
     const out = new Map(src);
     for (const n of graph.nodes) {
@@ -1825,7 +1804,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       if (p) out.set(n.id, { x: Math.cos(p.baseAngle) * p.baseRadius, y: Math.sin(p.baseAngle) * p.baseRadius });
     }
     return out;
-  }, [mode, clusterPos, venuePos, conceptPos, graph, layout]);
+  }, [mode, venuePos, graph, layout]);
 
   // 모드 전환 감지 → 전이 시작(현 렌더 좌표를 from으로). reducedMotion이면 전이 없이 즉시 목표(틱 미가동 대비).
   useEffect(() => {
@@ -2259,7 +2238,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     if (!guidedRef.current || !selected || !fire || selected.kind !== "paper" || handMovedRef.current || sheetStage === "full") return;
     const size = canvasCssRef.current;
     const self = layout.pos.get(selected.id);
-    const stars = baseStarsOf(fire.all);
+    // 찾기와 함께면 찾은 별 안의 관계만 담는다(숨긴 관계선 쪽으로 카메라가 물러나지 않게) — `모두 보기`면 전부.
+    const fs = findSetRef.current;
+    const stars = baseStarsOf(fs && !showAllRelRef.current ? [...fire.all].filter((id) => id === selected.id || fs.has(id)) : fire.all);
     if (!size || !self || stars.length < 2) return;
     const area = composeRect(stripBottomReserve());
     const cur = currentCamera();
@@ -2642,6 +2623,59 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     [graph, mode],
   );
 
+  // ── 찾기(지도 보기 구조 2026-11-18 §4.2·§4.3 · src/graph/find-context.ts): 검색 · 기관·저자 · 출처 거르기 · 앵커만 — 하늘은 그대로 두고 맞는 별만 켠다.
+  //   여럿 켜면 모두 맞는 별만(교집합). 별을 누르면 카드는 언제나 논문 카드 — 찾기가 켜져 있으면 카드 맨 위 맥락 한 줄과 ‹ ›(찾은 별 사이).
+  //   흐림은 지금 그대로 두 길이 나눠 진다: 검색·출처·앵커는 nodeDim(알파 0.12), 기관·저자는 별자리 흐림(constellationOf). findSet은 그 교집합이다.
+  const anchorKeyOfNode = (id: string): string => layout.pos.get(id)?.area ?? RESIDUAL_ANCHOR.key;
+  const findParts = useMemo((): FindPart[] => {
+    const parts: FindPart[] = [];
+    if (searchMatch) parts.push({ kind: "search", query: query.trim() });
+    if (peopleOn) {
+      if (peopleLens === "moves" && movesLog && movesPick.group) {
+        const g = movesPick.group;
+        parts.push({ kind: "moves", from: movesLog.institutions[g.fromId]?.name ?? "", to: movesLog.institutions[g.toId]?.name ?? "", who: movesPick.person?.authorName ?? null });
+      } else if (peopleNode) parts.push(peopleNode.kind === "institution" ? { kind: "institution", name: peopleNode.name } : { kind: "author", name: peopleNode.name });
+    }
+    if (venueSpotlight != null) parts.push({ kind: "venue", label: venueOptions.find((o) => o.slug === venueSpotlight)?.short ?? venueSpotlight });
+    if (conceptFind) parts.push({ kind: "concept", name: conceptFind.name });
+    if (areaIsolate != null) parts.push({ kind: "anchor", label: areaNameOf(areaIsolate), residual: areaIsolate === RESIDUAL_ANCHOR.key });
+    return parts;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchMatch, query, peopleOn, peopleLens, movesLog, movesPick, peopleNode, venueSpotlight, venueOptions, conceptFind, areaIsolate, layout]);
+  const findSet = useMemo((): Set<string> | null => {
+    if (findParts.length === 0) return null;
+    const out = new Set<string>();
+    for (const n of renderData.nodes) {
+      if (n.kind !== "paper") continue;
+      if (searchMatch && !searchMatch.has(n.id)) continue;
+      if (!venueMatch(n.id)) continue;
+      if (!conceptMatch(n.id)) continue;
+      if (areaIsolate != null && anchorKeyOfNode(n.id) !== areaIsolate) continue;
+      if (peopleOn && !peopleStarSet.has(n.id)) continue;
+      out.add(n.id);
+    }
+    return out;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [findParts, renderData, searchMatch, venueSpotlight, conceptFind, areaIsolate, peopleOn, peopleStarSet, layout]);
+  const foundOrder = useMemo(() => (findSet ? orderFound(renderData.nodes, findSet) : []), [findSet, renderData]);
+  const findSetRef = useRef(findSet);
+  findSetRef.current = findSet;
+  // 찾은 별 밖으로 이어진 인용선 — 찾기와 점화가 함께면 숨긴다(검토 §2.3 "하늘이 인용 점화로 덮인다"). 카드 맥락 줄의 `모두 보기`로 켠다(별을 바꾸거나 찾기를 바꾸면 다시 숨김).
+  const [showAllRel, setShowAllRel] = useState(false);
+  const showAllRelRef = useRef(showAllRel);
+  showAllRelRef.current = showAllRel;
+  const findKey = findParts.map((p) => JSON.stringify(p)).join("|");
+  useEffect(() => { setShowAllRel(false); }, [selected?.id, findKey]);
+  // 하늘의 앵커 자리 바뀜 알림을 이 브라우저에서 닫은 바뀜 — undefined = 아직 안 읽음(마운트 전 — 줄을 그리지 않는다).
+  const [skySeen, setSkySeen] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    let v: string | null = null;
+    try { v = localStorage.getItem(SKY_SEEN_KEY); } catch { /* 막힌 저장소 — 알림은 뜬다 */ }
+    setSkySeen(v);
+  }, []);
+  /** 찾기와 함께 켠 관계(점화) 중 이 별을 밝게 둘까 — 찾은 별 · 고른 별 · `모두 보기`. */
+  const inFindOrSelf = (id: string): boolean => !findSet || showAllRel || findSet.has(id) || id === selected?.id;
+
   // 고정 배치(§1.2): force 전량 해제 → 위치는 프레임 루프(applyLayoutFrame)가 baseAngle+회전+진동으로 확정.
   // 노드 좌표(x/y)와 핀(fx/fy)을 함께 써 히트테스트(shadow canvas는 node.x/y 소비)와 시각을 일치시킨다.
   useEffect(() => {
@@ -2823,7 +2857,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   // ── 관측 기록 순회 구동(§1): 200ms 판정 틱. 시작 = 유휴 IDLE + 막는 상태 없음(선택·검색·리플레이·고정·목록·스텁 팝오버).
   //   도는 중 손(포인터·터치·키·줌)이 닿으면 멈춤(줄은 남고 흐림이 풀린다) · 막는 상태가 생기면 줄까지 거둔다 · DWELL마다 다음 기록.
   //   상태 전이는 tour.ts reducer — 여기서는 판정 틱(TOUR_TICK_MS)마다 지금 시각·마지막 손 시각·막는 상태를 보낸다(같은 상태면 다시 그리지 않는다).
-  const tourBlocked = !!selected || query.trim() !== "" || replaying || stubPopover != null || filterOpen || people != null; // filterOpen = 폴드 필터 시트(§1 "시트가 열려 있으면 시작하지 않는다") · 사람 보기 중엔 순회하지 않는다
+  const tourBlocked = !!selected || query.trim() !== "" || findParts.length > 0 || replaying || stubPopover != null || filterOpen || people != null || !questionsOn; // filterOpen = 폴드 필터 시트(§1 "시트가 열려 있으면 시작하지 않는다") · 찾기(검색·기관·저자·출처·앵커·개념)가 켜져 있으면 순회하지 않는다 · 겹쳐 보기 `질문 별자리`를 끄면 돌지 않는다
   const tourTick = useCallback(() => {
     const now = performance.now();
     if (lastPointerMsRef.current === 0) lastPointerMsRef.current = now; // 마운트 직후 — 유휴 시계를 지금부터
@@ -2985,6 +3019,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     ctx.restore();
   };
   const drawPeopleConstellation = (ctx: CanvasRenderingContext2D, gs: number) => {
+    // 출처(은하수)에서는 선 없이 밝히기만 한다(검토 §4.8 S1 — 띠 위 별자리 선은 물줄기를 가로질러 읽히지 않는다). 흐림은 constellationOf가 진다.
+    if (mode !== "geneology") return;
     if (peopleLens === "moves") { drawMovesSky(ctx, gs); return; }
     if (peopleStars.length < 2) return;
     const hidden = absorbedHiddenRef.current;
@@ -3494,7 +3530,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     if (toolVisible !== null && !toolVisible.has(id)) return true;
     // §9 출처 필터: 매치 논문만 선명 — NONE_SLUG는 라벨 없는 논문(개념·스텁은 venueOf 부재로 감쇠).
     if (!venueMatch(id)) return true;
-    if (mode === "geneology" && areaIsolate !== null && layout.pos.get(id)?.area !== areaIsolate) return true; // Area 격리(§1.5, 계보 전용)
+    if (!conceptMatch(id)) return true; // 개념 찾기(?concept=)
+    if (areaIsolate !== null && anchorKeyOfNode(id) !== areaIsolate) return true; // 앵커만(찾기 — 두 배치 모두, 자리는 노드의 앵커 소속)
     return false;
   };
 
@@ -3680,8 +3717,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
   //   좌표 미확정(비계보 전이 등)일 수 있으나 계보 모드 배치는 마운트 시 즉시 확정(x/y 존재) — 안전.
   const centerFirstMatch = () => {
     if (!searchMatch) return;
-    // 출처 필터 합성(07-19 리뷰): 디밍된 노드로 센터링·점화하지 않게 venueMatch 통과 매치만 대상.
-    const first = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((n) => searchMatch.has(n.id) && venueMatch(n.id));
+    // 찾기 합성(07-19 리뷰 → 지도 보기 구조 2026-11-18): 흐린 별로 센터링·점화하지 않게 — 다른 찾기와 함께면 찾은 별(교집합) 중 첫 별.
+    const first = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((n) => searchMatch.has(n.id) && (!findSet || findSet.has(n.id)));
     if (!first) return;
     if (first.kind === "paper") {
       setSelected(first); // 점화(스텁·개념은 카드 없음 — centerAt만)
@@ -3692,41 +3729,98 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
     markPointer();
   };
 
-  // 모드 세그먼트 + 설명(엔티티 지도 T9) — 논문 지도 컨트롤 창 [1]과 엔티티 지도 범례 창 머리가 같은 JSX를 쓴다.
-  //   값·스타일은 T9 전 [1] 블록 그대로(세 번째 버튼이 entity로 바뀐 것만 다르다).
+  // ── 왼쪽 창(지도 보기 구조 2026-11-18 §4.2 · 사용자 결정 S1): 배치 · 찾기 · 겹쳐 보기 · 시간 · 시안 비교. 묶음마다 머리 한 줄(이름 + 무엇을 하는
+  //   묶음인가). 배치만 별의 자리를 바꾼다(하나만 고른다) · 찾기는 별만 켠다 · 겹쳐 보기는 같은 자리에 층을 더한다(Google 지도 "지도 유형 / 세부 정보",
+  //   Stellarium 하늘 하나 + 표시선). 말의 정본은 기관 스펙 §17.1 용어집 "지도 구조" 절(src/graph/mode-copy.ts).
+  const layoutMode: LayoutMode = mode === "venue" ? "venue" : "geneology";
+  const groupHead = (key: keyof typeof MAP_GROUP) => (
+    <div style={{ fontSize: FS_BADGE, color: "var(--muted)", marginBottom: 4, lineHeight: 1.35 }}>
+      <span style={{ fontWeight: 600, color: PANEL_INK, letterSpacing: ".03em", marginRight: 6 }}>{MAP_GROUP[key]}</span>
+      {MAP_GROUP_HELP[key] && <span>{MAP_GROUP_HELP[key]}</span>}
+    </div>
+  );
+  // 배치 세그먼트(2칸) + 설명 — 논문 지도 왼쪽 창과 옛 엔티티 지도(?people=0) 범례 창 머리가 같은 JSX를 쓴다. 배치를 바꿔도 찾기(기관·저자 등)는 닫지 않는다.
   const modeSegment = (
     <>
-      <div style={{ display: "flex", gap: 4 }}>
-        {(["geneology", "cluster", "entity", "concept", "venue"] as const).map((m) => {
-          // 사람 보기(§9): `기관·저자` = 계보 하늘 + 사람 목록(모드는 geneology). 다른 모드를 고르면 사람 보기를 닫는다.
-          const on = m === "entity" ? people != null || mode === "entity" : mode === m && people == null;
+      <div role="radiogroup" aria-label={MAP_GROUP.layout} style={{ display: "flex", gap: 4 }}>
+        {LAYOUT_MODES.map((m) => {
+          const on = layoutMode === m && mode !== "entity";
           return (
             <button
-              key={m}
-              onClick={() => {
-                if (on) return;
-                markPointer();
-                if (m === "entity" && peopleDefault) {
-                  setPeople({ lens: "institution" });
-                  if (mode !== "geneology") setMode("geneology");
-                  return;
-                }
-                closePeople();
-                if (m !== mode) setMode(m);
-              }}
+              key={m} role="radio" aria-checked={on}
+              onClick={() => { if (on) return; markPointer(); setMode(m); }}
               style={seg(on)}
             >
               {GRAPH_MODE_COPY[m].label}
             </button>
           );
         })}
-        {/* (모드 줄 끝 "일지" 점선 링크는 일지 2묶음에서 없앴다 — 컨트롤 창 "내 시간" 그룹의 `일지 →`가 그 자리.) */}
       </div>
-      <div style={{ marginTop: 5, fontSize: FS_BADGE, lineHeight: 1.35, color: "var(--muted)" }}>
-        {people ? PEOPLE_MODE_DESCRIPTION : GRAPH_MODE_COPY[mode].description}
-      </div>
+      <div style={{ marginTop: 5, fontSize: FS_BADGE, lineHeight: 1.35, color: "var(--muted)" }}>{GRAPH_MODE_COPY[layoutMode].description}</div>
     </>
   );
+  // 하늘의 앵커 자리가 바뀐 날 한 줄(검토 §4.6 안정 장치 2) — 앵커 집합이 바뀌어 서버가 순서를 다시 정했을 때. 닫으면 이 브라우저에서 그 바뀜은 다시 안 보인다
+  //   (보는 사람의 편의라 localStorage — 기록이 0이어도·막혀도 줄은 그대로 뜬다). 마운트 전(undefined)에는 그리지 않는다(첫 화면 깜박임 방지).
+  const skyChange = skyOrder?.change ?? null;
+  const skyNotice = skyChange && skySeen !== undefined && skySeen !== skyChange.at ? skyOrderNotice(skyChange, fmtDayKo(new Date(skyChange.at))) : null;
+  const dismissSkyNotice = () => {
+    if (!skyChange) return;
+    try { localStorage.setItem(SKY_SEEN_KEY, skyChange.at); } catch { /* 저장이 막혀도 이번 화면에서는 닫는다 */ }
+    setSkySeen(skyChange.at);
+  };
+  // 찾기: 기관·저자(사람 목록 — 오른쪽 카드 자리 · 폴드는 아래 시트)를 열고 닫는다. ?people=0이면 옛 엔티티 지도(비교용).
+  const togglePeopleFind = () => {
+    markPointer();
+    if (!peopleDefault) { setMode("entity"); return; }
+    if (touchLayout) setFilterOpen(false); // 폴드: 목록은 아래 시트 — 필터 시트를 내려야 보인다
+    if (people) closePeople(); else setPeople({ lens: "institution" });
+  };
+  const clearFinds = () => { markPointer(); setQuery(""); closePeople(); setVenueSpotlight(null); setConceptFind(null); setAreaIsolate(null); };
+  // 겹쳐 보기 `질문 별자리`를 끄면 고정을 풀고 목록을 접는다(순회는 tourBlocked가 막는다).
+  const toggleQuestionsLayer = () => {
+    markPointer();
+    if (questionsOn) { pinSession(null); if (questionsOpen) toggleQuestions(); }
+    setQuestionsOn(!questionsOn);
+  };
+  /** 시안 비교 단추 — 사용자 기능과 모양이 섞이지 않게 작은 글(두 칸 격자). */
+  const trialBtn = (on: boolean): CSSProperties => ({ ...toggle(on), fontSize: FS_BADGE, padding: "4px 6px", whiteSpace: "nowrap", minHeight: touchLayout ? TOUCH_TARGET : 28 });
+  /** 겹쳐 보기 한 줄 — 체크 상자(여럿 켤 수 있는 층) + 이름 + 무엇을 그리는지(덧말, 호버 전용 아님). 폴드 시트는 누르는 높이 TOUCH_TARGET. */
+  const overlayRow = (key: keyof typeof OVERLAY_COPY, on: boolean, onToggle: () => void) => (
+    <label
+      key={key}
+      style={{ display: "flex", alignItems: "flex-start", gap: 6, cursor: "pointer", padding: "2px 0", minHeight: touchLayout ? TOUCH_TARGET : undefined }}
+    >
+      <input type="checkbox" checked={on} onChange={onToggle} style={{ marginTop: 4, accentColor: "var(--accent-teal)", flex: "0 0 auto" }} />
+      <span style={{ minWidth: 0, lineHeight: 1.35 }}>
+        <span style={{ color: on ? "var(--text)" : PANEL_INK }}>{OVERLAY_COPY[key].label}</span>
+        <span style={{ display: "block", fontSize: FS_BADGE, color: "var(--muted)" }}>{OVERLAY_COPY[key].help}</span>
+      </span>
+    </label>
+  );
+  // 별 카드 맨 위 맥락 한 줄(검토 §4.3) — 찾기가 켜져 있고 논문 별을 골랐을 때. ‹ ›는 찾은 별 사이(발표 시기 순)를 옮겨 다닌다.
+  const findLead = (() => {
+    if (!selected || !findSet || !findSet.has(selected.id)) return null;
+    const part = findParts.find((p) => p.kind === "institution" || p.kind === "moves");
+    if (!part) return null;
+    if (part.kind === "institution") return findLeadText(part, peopleNode?.leads?.[selected.id] ?? null);
+    const names = [...new Set(movesPick.moves.filter((m) => m.from.stars.includes(selected.id) || m.to.stars.includes(selected.id)).map((m) => m.authorName))];
+    return findLeadText(part, names.length > 0 ? { first: names[0], more: names.length - 1 } : null);
+  })();
+  const hiddenRelations = fire && findSet
+    ? [...fire.anc, ...fire.desc].filter((id) => visibleIds.has(id) && !findSet.has(id) && id !== fire.self).length
+    : 0;
+  const stepFind = (dir: -1 | 1) => {
+    markPointer();
+    const next = stepFound(foundOrder, selected?.id ?? null, dir);
+    if (next) igniteById(next);
+  };
+  const cardContext = selected && selected.kind === "paper" && findSet ? {
+    lead: findLead,
+    count: findCountText(findParts, foundOrder.length, foundOrder.includes(selected.id) ? foundOrder.indexOf(selected.id) : null),
+    onPrev: () => stepFind(-1), onNext: () => stepFind(1),
+    hidden: hiddenRelations > 0 ? { text: hiddenRelationsText(hiddenRelations, showAllRel), shown: showAllRel, onToggle: () => { markPointer(); setShowAllRel((v) => !v); } } : null,
+  } : null;
+  const cardFitLine = selected && selected.kind === "paper" ? anchorFitText(selected.anchorFit, selected.anchorName) : null;
 
   // 리플레이 시작·중지(일지 2묶음 — 버튼 둘이 한 기계): 같은 순서로 도는 중이면 중지, 아니면 그 순서로(도는 중이면 갈아탄다).
   const toggleReplay = (by: "year" | "mine") => {
@@ -3821,81 +3915,97 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         dockHoverRef.current = null; (e.currentTarget as HTMLElement).style.cursor = ""; // 도크 티커·커서 잔상 방지
       }}
     >
-      {/* 컨트롤 창(§6 통합 정비) — 위→아래 그룹: 모드 → 검색 → 출처 → Area 칩 → 시간(지평선·리플레이) → 표시(내 흔적·통계).
-          그룹 사이 1px 구분선. 기존 패널 다크 토큰·btn 문법만(새 색·새 버튼 금지). 터치 타깃 40px+(스펙 §10). */}
-      {/* 폴드 터치(§3.2): 같은 내용이 `필터` 칩의 아래 시트(half)로 — 모드·검색·질문은 칩 줄이 맡아 시트에서 뺀다. 데스크톱은 PANEL 창 그대로. */}
+      {/* 왼쪽 창(지도 보기 구조 2026-11-18 §4.2) — 위→아래 묶음: 배치 → 찾기 → 겹쳐 보기 → 시간 → 시안 비교 → 통계·앵커·범례. 묶음 사이 1px 구분선.
+          기존 패널 다크 토큰·btn 문법만(새 색·새 버튼 금지). 폴드 터치(§3.2): 같은 내용이 `필터` 칩의 아래 시트(half)로 — 배치 세그먼트·검색 입력·
+          질문 목록은 칩 줄이 맡아 시트에서 뺀다. 데스크톱은 PANEL 창 그대로. */}
       <ControlFrame touch={touchLayout} open={filterOpen} onClose={() => setFilterOpen(false)} reduced={reducedMotion}>
-        {/* [1] 모드 세그먼트(§1.6 Task 9): 계보·군집·기관·저자·개념·출처. 논문 지도 모드끼리는 전환 시 800ms lerp·상호작용 잠금,
-            entity(기관·저자)로 들고 날 때는 lerp 없이 즉시 바뀐다(조기 반환으로 캔버스 자체가 갈린다). JSX는 modeSegment 상수. */}
+        {/* [배치] 계보 · 출처 — 별의 자리를 바꾸는 것은 이것뿐(하나만 고른다, 전환 LONG lerp·상호작용 잠금). */}
+        {groupHead("layout")}
         {touchLayout ? (
-          <div style={{ fontSize: FS_BADGE, lineHeight: 1.35, color: "var(--muted)" }}>{people ? PEOPLE_MODE_DESCRIPTION : GRAPH_MODE_COPY[mode].description}</div>
+          <div style={{ fontSize: FS_BADGE, lineHeight: 1.35, color: "var(--muted)" }}>{GRAPH_MODE_COPY[layoutMode].description}</div>
         ) : modeSegment}
+        {/* 출처: 물줄기를 누르면 그 출처 카드(v2 흐름은 "누를 때만" — §R5). */}
+        {mode === "venue" && venueSelKey == null && (
+          <div style={{ marginTop: 4, fontSize: FS_BADGE, color: "var(--muted)", lineHeight: 1.4 }}>
+            물줄기를 누르면 그 학회·저널 카드가 열립니다
+          </div>
+        )}
+        {skyNotice && (
+          <div role="status" style={{ marginTop: 6, fontSize: FS_BADGE, lineHeight: 1.4, color: "var(--text)", display: "flex", gap: 6, alignItems: "flex-start" }}>
+            <span style={{ flex: 1, minWidth: 0 }}>{skyNotice}</span>
+            <button onClick={dismissSkyNotice} style={{ ...BTN_SM, flex: "0 0 auto" }}>닫기</button>
+          </div>
+        )}
 
         <div style={GROUP_DIVIDER} />
 
-        {/* [2] 검색(§4 고도화): 매치=제목·저자·태스크·개념. 직접 매치만 선명·나머지 감쇠. Enter=첫 매치 centerAt+점화.
-            W2-3(V-8): 점화 중엔 nodeDim이 도구·Area 격리를 무시(점화 디밍 우선)하므로, 검색·출처·격리
-            컨트롤에 비활성 "스타일"+title 고지만 얹는다 — 기능 차단 없음(최소 개입·시각 고지). 폴드는 칩 줄 검색 아이콘. */}
+        {/* [찾기] 검색 · 기관·저자 · 출처 거르기 · 앵커만 — 하늘은 그대로 두고 맞는 별만 켠다(나머지는 흐리게). 여럿 켜면 모두 맞는 별만(교집합).
+            별을 누르면 논문 카드 맨 위에 맥락 한 줄 + ‹ ›(찾은 별 사이). 폴드는 검색 입력이 칩 줄에 있다. */}
+        {groupHead("find")}
         {!touchLayout && <>
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); centerFirstMatch(); } }}
-          placeholder="검색: 제목·저자·태스크·개념"
-          title={fire ? "점화 해제 후 적용" : undefined}
-          style={{ width: "100%", boxSizing: "border-box", padding: 10, borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", minHeight: 40, opacity: fire ? 0.45 : 1 }}
+          placeholder={FIND_COPY.searchPlaceholder}
+          aria-label={FIND_COPY.searchPlaceholder}
+          style={{ width: "100%", boxSizing: "border-box", padding: 10, borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", minHeight: 40 }}
         />
         {searchMatch && (
           <div style={{ marginTop: 3, fontSize: FS_BADGE, color: "var(--muted)" }}>
-            {/* 출처 필터 활성 시 실제 선명 개수와 어긋나지 않게 교집합 표기(07-19 리뷰 — Enter 대상과 동일). */}
-            {[...searchMatch].filter(venueMatch).length}편 · Enter로 첫 매치 이동
+            {/* 검색 하나의 수 — 다른 찾기와 함께 켠 교집합은 아래 "찾은 별 N개"가 말한다(Enter는 그 교집합의 첫 별). */}
+            검색과 맞는 별 {searchMatch.size}개 · Enter로 첫 별로
           </div>
         )}
-
-        <div style={GROUP_DIVIDER} />
         </>}
-
-        {/* [2.5] 출처 필터(§9, 07-18 사용자: 지도 안에서 직접): 매치 논문만 선명·비매칭 감쇠 —
-            전 모드 공통(검색의 하위가 아닌 독립 디밍 축 — 구분선 분리, 07-19 리뷰),
-            /venues·?venue= 딥링크와 같은 상태("전체"=해제·URL 동기화). */}
+        <button
+          onClick={togglePeopleFind} aria-pressed={people != null} title={FIND_COPY.peopleTitle}
+          style={{ ...toggle(people != null), width: "100%", marginTop: touchLayout ? 0 : 6, minHeight: touchLayout ? TOUCH_TARGET : 32 }}
+        >
+          {FIND_COPY.people}{people ? " ·켜짐" : ""}
+        </button>
         <select
           value={venueSpotlight ?? ""}
           onChange={(e) => { markPointer(); setVenueSpotlight(e.target.value || null); }}
-          title={fire ? "점화 해제 후 적용" : undefined}
+          aria-label="출처로 거르기"
           style={{
-            width: "100%", boxSizing: "border-box", padding: "6px 8px", borderRadius: 6, fontSize: FS[0],
-            minHeight: 32, cursor: "pointer", opacity: fire ? 0.45 : 1,
+            width: "100%", boxSizing: "border-box", padding: "6px 8px", borderRadius: 6, fontSize: FS[0], marginTop: 6,
+            minHeight: touchLayout ? TOUCH_TARGET : 32, cursor: "pointer",
             border: `1px solid ${venueSpotlight ? "var(--accent-teal)" : "var(--border)"}`,
             background: venueSpotlight ? SEG_ON_BG : "var(--surface)",
             color: venueSpotlight ? "var(--accent-teal)" : PANEL_INK,
           }}
         >
-          <option value="">출처: 전체</option>
+          <option value="">{FIND_COPY.venueAll}</option>
           {venueOptions.map((o) => (
             <option key={o.slug} value={o.slug}>
               {o.short} · {o.n}편
             </option>
           ))}
         </select>
-
-        <div style={GROUP_DIVIDER} />
-
-        {/* [3] Area 칩 행(범례 겸 격리, §1.5·§5): seriation 순서(layout.areaOrder)로 색 점+Area명. 클릭=격리 토글(areaIsolate 공유·섹터 라벨과 양방향). 계보 모드 전용(섹터가 계보 배치 전제). */}
-        {mode === "geneology" && layout.areaOrder.length > 0 && (
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+        {/* 개념 찾기(?concept= — 개념 페이지에서 들어옴): 켜져 있을 때만 한 줄 · ×로 푼다. */}
+        {conceptFind && (
+          <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, fontSize: FS_BADGE }}>
+            <span style={{ flex: 1, minWidth: 0, color: "var(--accent-teal)" }}>개념 {conceptFind.name}{eulreul(conceptFind.name)} 쓴 별만</span>
+            <button onClick={() => { markPointer(); setConceptFind(null); }} aria-label={`개념 ${conceptFind.name} 찾기 풀기`} style={{ ...BTN_SM, minHeight: touchLayout ? TOUCH_TARGET : undefined }}>×</button>
+          </div>
+        )}
+        {/* 앵커만 — 칩 순서 = 하늘의 앵커 순서(layout.areaOrder · src/graph/anchor-order.ts). 누르면 그 앵커 별만(두 배치 모두). 계보 칸 이름을 눌러도 같다. */}
+        {layout.areaOrder.length > 0 && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 6, alignItems: "center" }} role="group" aria-label={FIND_COPY.anchors}>
+            <span style={{ fontSize: FS_BADGE, color: "var(--muted)", marginRight: 2 }}>{FIND_COPY.anchors}</span>
             {layout.areaOrder.map((area) => {
               const active = areaIsolate === area;
               return (
                 <button
                   key={area}
                   onClick={() => { markPointer(); setAreaIsolate((cur) => (cur === area ? null : area)); }}
-                  title={fire ? "점화 해제 후 적용" : undefined}
+                  aria-pressed={active}
                   style={{
                     display: "flex", alignItems: "center", gap: 4, fontSize: FS_BADGE, cursor: "pointer",
                     background: active ? SEG_ON_BG : "transparent",
                     border: `1px solid ${active ? "var(--accent-teal)" : "var(--border)"}`,
-                    borderRadius: 12, padding: "3px 8px", color: PANEL_INK, minHeight: 32,
-                    opacity: fire ? 0.45 : 1,
+                    borderRadius: 12, padding: "3px 8px", color: PANEL_INK, minHeight: touchLayout ? TOUCH_TARGET : 32,
                   }}
                 >
                   <AnchorStar hue={areaHueOf(area)} size={8} />
@@ -3905,29 +4015,75 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             })}
           </div>
         )}
+        {findSet && (
+          <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, fontSize: FS_BADGE, color: "var(--text)" }}>
+            <span style={{ flex: 1 }}>{foundTotalText(findSet.size)}</span>
+            <button onClick={clearFinds} style={{ ...BTN_SM, minHeight: touchLayout ? TOUCH_TARGET : undefined }}>{FIND_COPY.clear}</button>
+          </div>
+        )}
 
-        {/* [4] 시간 그룹(§6): 지평선 슬라이더(좌하단→이 창)+리플레이 ▶. 계보 모드 전용(비계보는 시간 링 없음 — 기존 게이트 유지). */}
-        {mode === "geneology" && (
+        <div style={GROUP_DIVIDER} />
+
+        {/* [겹쳐 보기] 질문 별자리 · 혜성과 빛살 · 읽은 곳 — 같은 자리에 다른 채널(선 · 꼬리와 빛 · 호)을 더한다. 여럿 켤 수 있고 두 배치에서 같다. */}
+        {groupHead("overlay")}
+        {lensN > 0 && overlayRow("questions", questionsOn, toggleQuestionsLayer)}
+        {lensN > 0 && questionsOn && (
+          <div style={{ display: "flex", gap: 4, margin: "2px 0 4px 20px" }}>
+            {!touchLayout && (
+              <button
+                onClick={() => { markPointer(); toggleQuestions(); }}
+                style={toggle(questionsOpen)}
+                title="질문 목록 — 고르면 그 질문의 별들을 별자리로 고정합니다"
+              >
+                질문 목록{lensSession ? ` · ${KIND_GLYPH[lensSession.kind]}` : ""}
+              </button>
+            )}
+            <a
+              href={journalHref(lensSession?.id ?? null, "/graph")}
+              title="관측 일지 — 서재가 언제·어떤 질문으로 자랐나(세션 두루마리)"
+              style={{ ...BTN, flex: 1, textDecoration: "none", textAlign: "center" }}
+            >
+              일지 →
+            </a>
+          </div>
+        )}
+        {overlayRow("comets", cometsOn, () => { markPointer(); setCometsOn((v) => !v); })}
+        {overlayRow("trace", traceOn, () => { markPointer(); setTraceOn((v) => !v); })}
+        {/* 출처만: 별을 앵커색으로(끄면 중립 청백 — B, 07-20 기본 켬). */}
+        {mode === "venue" && (
+          <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer", padding: "2px 0", minHeight: touchLayout ? TOUCH_TARGET : undefined }}>
+            <input type="checkbox" checked={venueFieldColor} onChange={() => setVenueFieldColor((v) => !v)} style={{ accentColor: "var(--accent-teal)" }} />
+            <span style={{ color: venueFieldColor ? "var(--text)" : PANEL_INK }}>앵커색 <span style={{ fontSize: FS_BADGE, color: "var(--muted)" }}>— 별을 앵커 색으로</span></span>
+          </label>
+        )}
+
+        {/* [시간] 계보: 지평선 슬라이더 + 리플레이 ▶ 발표 연도 · ▶ 내가 들인 순. 출처: ▶ 내가 들인 순만(시간 링이 없다). */}
+        {(mode === "geneology" || lensN > 0) && (
           <>
             <div style={GROUP_DIVIDER} />
-            <label style={{ display: "block" }}>
-              지평선 {effectiveHorizon}{effectiveHorizon > minYear ? ` · ${absorbedInfo.count}편 흡수` : ""}
-              <input
-                type="range" min={minYear} max={maxYear - 1} value={effectiveHorizon}
-                onChange={(e) => { markPointer(); setHorizon(Number(e.target.value)); }}
-                style={{ width: "100%" }}
-              />
-            </label>
+            {groupHead("time")}
+            {mode === "geneology" && (
+              <label style={{ display: "block" }}>
+                지평선 {effectiveHorizon}{effectiveHorizon > minYear ? ` · ${absorbedInfo.count}편 흡수` : ""}
+                <input
+                  type="range" min={minYear} max={maxYear - 1} value={effectiveHorizon}
+                  onChange={(e) => { markPointer(); setHorizon(Number(e.target.value)); }}
+                  style={{ width: "100%" }}
+                />
+              </label>
+            )}
             <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 2 }}>
-              <button
-                onClick={() => toggleReplay("year")}
-                style={toggle(replaying && replayBy === "year")}
-                title="발표 연도 순으로 별이 떨어진다 — 짝: 옆 '내가 들인 순'"
-              >
-                {replaying && replayBy === "year" ? "■ 리플레이 중지" : "▶ 발표 연도"}
-              </button>
+              {mode === "geneology" && (
+                <button
+                  onClick={() => toggleReplay("year")}
+                  style={toggle(replaying && replayBy === "year")}
+                  title="발표 연도 순으로 별이 떨어진다 — 짝: 옆 '내가 들인 순'"
+                >
+                  {replaying && replayBy === "year" ? "■ 리플레이 중지" : "▶ 발표 연도"}
+                </button>
+              )}
               {lensN > 0 && mineReplayBtn}
-              {effectiveHorizon > minYear && (
+              {mode === "geneology" && effectiveHorizon > minYear && (
                 <button onClick={() => { markPointer(); setHorizon(minYear); }} style={{ ...BTN, flex: 1 }}>
                   지평선 초기화
                 </button>
@@ -3936,128 +4092,52 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           </>
         )}
 
-        {/* [4.5] 질문(지도 UX 스펙 §1 — 옛 시간 축 숨김을 대체): `질문` = 질문 목록(최근순 `글리프 이름 · n편`) 펼침, 누르면 고정
-            (별자리 + 기록 줄). `일지 →` = 두루마리(고정된 질문이 있으면 그 행을 펼친다). 세션 순 리플레이 `▶ 내가 들인 순`은 계보에서 위 "발표 연도" 옆,
-            그 밖 논문 모드에서는 이 그룹 머리. */}
-        {lensN > 0 && (
-          <>
-            <div style={GROUP_DIVIDER} />
-            {/* 계보 밖 논문 모드(군집·개념·출처)에서는 `▶ 내가 들인 순`이 여기 — 계보의 시간 그룹은 그 모드에만 있다. */}
-            {mode !== "geneology" && <div style={{ display: "flex", gap: 4, marginBottom: 4 }}>{mineReplayBtn}</div>}
-            <div style={{ display: "flex", gap: 4 }}>
-              <button
-                onClick={() => { markPointer(); toggleQuestions(); }}
-                style={toggle(questionsOpen)}
-                title="어떤 질문이 이 별들을 담아 왔나 — 고르면 그 질문의 별들이 별자리로 이어진다"
-              >
-                질문{lensSession ? ` · ${KIND_GLYPH[lensSession.kind]}` : ""}
+        <div style={GROUP_DIVIDER} />
+
+        {/* [시안 비교] 정식이 되면 지울 켜고 끄기(겹침 개선 · 구도 카메라 · 별빛 띠 · 출처의 표류·맥동) — 사용자 기능과 모양이 섞이지 않게 따로 묶는다.
+            `전체`는 구도 카메라의 첫 구도로(구도 옆). 폴드는 칩 줄에도 있다. */}
+        {groupHead("trial")}
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
+          <button onClick={toggleSpread} style={trialBtn(spreadOn)} title="별 배치와 고르기 — 끄면 이전 방식과 비교">
+            겹침 개선{spreadOn ? " ·켜짐" : " ·꺼짐"}
+          </button>
+          {mode === "geneology" && (
+            <button onClick={toggleStrip} style={trialBtn(stripOn)} title="별빛 띠 — 누른 별의 관계를 아래 띠(가로 발표 시기 × 세로 인용 수)로 읽는다. 끄면 지금 방식과 비교">
+              별빛 띠{stripOn ? " ·켜짐" : " ·꺼짐"}
+            </button>
+          )}
+          {mode === "geneology" && (
+            <button onClick={toggleGuided} style={trialBtn(guidedOn)} title="구도 카메라 — 끄면 지금 방식과 비교">
+              구도{guidedOn ? " ·켜짐" : " ·꺼짐"}
+            </button>
+          )}
+          {guided && <button onClick={goHome} style={trialBtn(false)} title="선택·기록 줄을 거두고 첫 구도로">전체</button>}
+          {/* 출처: 동적 효과(§venue-fx v5 — 입자·스윕 제거) — 움직임 줄이기면 그리지 않으므로 손잡이도 없다. */}
+          {mode === "venue" && !reducedMotion && (["drift", "pulse"] as const).map((k) => {
+            const labels = { drift: "표류", pulse: "맥동" } as const;
+            const on = venueFx[k];
+            return (
+              <button key={k} onClick={() => setVenueFx((f) => ({ ...f, [k]: !f[k] }))} style={trialBtn(on)}>
+                {labels[k]}{on ? " ·켜짐" : " ·꺼짐"}
               </button>
-              <a
-                href={journalHref(lensSession?.id ?? null, "/graph")}
-                title="관측 일지 — 서재가 언제·어떤 질문으로 자랐나(세션 두루마리)"
-                style={{ ...BTN, flex: 1, textDecoration: "none", textAlign: "center" }}
-              >
-                일지 →
-              </a>
-            </div>
-          </>
-        )}
+            );
+          })}
+        </div>
 
         <div style={GROUP_DIVIDER} />
 
-        {/* [5] 표시 그룹(§6): 내 흔적 오버레이(전 모드)·통계. (구 계보만 남기기(G)는 07-17d 폐지.) */}
         <div style={{ display: "flex", gap: 4 }}>
-          <button
-            onClick={() => setTraceOn((v) => !v)}
-            style={toggle(traceOn)}
-          >
-            내 흔적{traceOn ? " ·켜짐" : ""}
-          </button>
-          <button
-            onClick={() => setStatsOpen((v) => !v)}
-            style={toggle(statsOpen, SEG_ON_BG)}
-          >
+          <button onClick={() => setStatsOpen((v) => !v)} style={toggle(statsOpen, SEG_ON_BG)}>
             통계
           </button>
         </div>
-        {/* 시안 비교(2026-11-07): 겹침 개선 켜고 끄기 — 별이 새 자리까지 움직여 차이가 바로 보인다. 새 배치를 고르면 지운다. 폴드는 칩 줄에도 있다. */}
-        <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
-          <button onClick={toggleSpread} style={toggle(spreadOn)} title="별 배치와 고르기 — 끄면 이전 방식과 비교">
-            겹침 개선{spreadOn ? " ·켜짐" : " ·꺼짐"}
-          </button>
-        </div>
-        {/* 시안 비교(지도 UX §9): 구도 카메라 켜고 끄기 · 첫 구도로. 정식이 되면 토글은 지운다. 폴드는 칩 줄에도 있다. */}
-        {mode === "geneology" && (
-          <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
-            <button onClick={toggleGuided} style={toggle(guidedOn)} title="구도 카메라 — 끄면 지금 방식과 비교">
-              구도{guidedOn ? " ·켜짐" : " ·꺼짐"}
-            </button>
-            {guided && <button onClick={goHome} style={toggle(false)} title="선택·기록 줄을 거두고 첫 구도로">전체</button>}
-          </div>
-        )}
-        {/* 시안 비교(지도 UX §10): 별빛 띠 켜고 끄기 — 끄면 지금 방식(위로 세우는 구도, 띠 없음). 정식이 되면 토글은 지운다. 폴드는 칩 줄에도 있다. */}
-        {mode === "geneology" && (
-          <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
-            <button onClick={toggleStrip} style={toggle(stripOn)} title="별빛 띠 — 누른 별의 관계를 아래 띠(가로 발표 시기 × 세로 인용 수)로 읽는다. 끄면 지금 방식과 비교">
-              별빛 띠{stripOn ? " ·켜짐" : " ·꺼짐"}
-            </button>
-          </div>
-        )}
-        {/* venue 전용: v2 흐름은 "레인 클릭 시만"이라 상시 흐름 토글 없음(§R5 — "전체 흐름" 폐지). */}
-        {mode === "venue" && venueSelKey == null && (
-          <div style={{ display: "flex", marginTop: 4, fontSize: FS_BADGE, color: "var(--muted)", lineHeight: 1.4 }}>
-            레인 클릭 → 그 출처의 지식 흐름·논문 강조·카드
-          </div>
-        )}
-        {/* venue 전용: 분야색 토글(B — 기본 ON, 07-20 사용자 요청. W1-D20 스테일 주석 수정) */}
-        {mode === "venue" && (
-          <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
-            <button
-              onClick={() => setVenueFieldColor((v) => !v)}
-              style={{
-                ...BTN, flex: 1,
-                background: venueFieldColor ? "#1a1e3a" : BTN.background,
-                border: `1px solid ${venueFieldColor ? "rgba(180,190,230,0.6)" : "var(--border)"}`,
-                color: venueFieldColor ? "rgba(200,210,240,1)" : BTN.color,
-              }}
-            >
-              앵커색 {venueFieldColor ? "켜짐" : "꺼짐"}
-            </button>
-          </div>
-        )}
-        {/* venue 전용: 동적 효과 토글(§venue-fx v5 — 입자·스윕 제거) — reducedMotion이면 스킵이라 표시만 */}
-        {mode === "venue" && !reducedMotion && (
-          <div style={{ display: "flex", gap: 4, marginTop: 4, flexWrap: "wrap" }}>
-            {(["drift", "pulse"] as const).map((k) => {
-              const labels = { drift: "표류", pulse: "맥동" } as const;
-              const on = venueFx[k];
-              return (
-                <button
-                  key={k}
-                  onClick={() => setVenueFx((f) => ({ ...f, [k]: !f[k] }))}
-                  style={{
-                    ...BTN,
-                    background: on ? "#1a1e3a" : BTN.background,
-                    border: `1px solid ${on ? "rgba(180,190,230,0.6)" : "var(--border)"}`,
-                    color: on ? "rgba(200,210,240,1)" : BTN.color,
-                  }}
-                >
-                  {labels[k]}{on ? "·켜짐" : ""}
-                </button>
-              );
-            })}
-          </div>
-        )}
         {growth && (
           <div style={{ marginTop: 6, color: "var(--text)", fontSize: FS[0] }}>지난 방문 이후 +논문 {growth.papers}</div>
         )}
-        {/* 범례(G-2b, V-7): 접이식·기본 접힘 — 모드별 무의미 항목 숨김. */}
-        {/* 앵커 범례(앵커 묶음 A6) — 순서·내리기·경고·승격 제안. 모드 무관 상시, 기본 펼침. */}
+        {/* 앵커 범례(앵커 묶음 A6) — 작은 조종 칸: 색 순서 ▲▼ · 내리기 · 거의 같은 앵커 · 승격 제안 · "앵커 관리 →"(점검 목록은 그 페이지에만). */}
         <AnchorLegend />
-        <LegendPanel mode={mode} areas={legendAreas} venueFieldColor={venueFieldColor} cometsDemo={cometsDemo} cometRule={cometRule} />
-        {/* 하단 힌트(§6): muted 11px, 패널 240px에서 **2줄 이내**. 상호작용 관례 요약 — 항목이 늘면
-            문구를 줄여 2줄을 지킨다(리뷰 라운드 1: 풀어 쓴 4항목이 3줄로 접혔다).
-            (G 계보만·shift 비교·깊이는 폐지 — 07-16~17) */}
+        <LegendPanel mode={mode} areas={legendAreas} venueFieldColor={venueFieldColor} cometsDemo={cometsDemo} cometRule={cometRule} cometsOn={cometsOn} />
+        {/* 하단 힌트(§6): muted 11px, 패널 폭에서 **2줄 이내**. */}
         <div style={{ marginTop: 6, fontSize: FS_BADGE, color: "var(--muted)", lineHeight: 1.4 }}>
           {touchLayout ? (
             // 폴드 터치 문법(§3.4) 요약 — 같은 2줄 규칙.
@@ -4068,7 +4148,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         </div>
       </ControlFrame>
 
-      {/* 폴드 칩 줄(§3.2): 모드 5 · 검색 아이콘 · `필터`(시트) · `질문`(목록). 높이 CHIP_ROW_H, 배경 --bg 0.85, 칩 누르는 영역 TOUCH_TARGET.
+      {/* 폴드 칩 줄(§3.2 · 지도 보기 구조 2026-11-18): 배치 2(계보 · 출처) · 검색 아이콘 · `기관·저자`(찾기 — 아래 시트) · `필터`(시트 — 나머지 찾기·겹쳐 보기·
+          시간·시안 비교) · `질문`(목록 — 겹쳐 보기 `질문 별자리`가 켜져 있을 때). 높이 CHIP_ROW_H, 배경 --bg 0.85, 칩 누르는 영역 TOUCH_TARGET.
           커버(< 600)는 가로 스크롤(스크롤바 숨김). 검색 아이콘을 누르면 입력칸이 줄 아래로 펼쳐진다. */}
       {touchLayout && (
         <>
@@ -4083,40 +4164,28 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               pointerEvents: coverLayout ? "auto" : "none", // 펼침은 칩만 누른다(칩 사이 틈은 지도) · 커버는 줄 전체가 스크롤 손잡이
             }}
           >
-            {(["geneology", "cluster", "entity", "concept", "venue"] as const).map((m) => {
-              // 사람 보기(§9)는 데스크톱 모드 줄과 같은 규칙 — `기관·저자` = 계보 하늘 + 사람 시트(모드는 geneology), 다른 모드를 고르면 닫는다.
-              //   (전엔 폴드 칩이 setMode("entity")로 옛 엔티티 지도를 열어 사람 보기가 주소로만 열렸다.)
-              const on = m === "entity" ? people != null : mode === m && people == null; // 여기서 mode는 entity가 아니다(위 조기 반환)
+            {LAYOUT_MODES.map((m) => {
+              const on = layoutMode === m; // 여기서 mode는 entity가 아니다(위 조기 반환)
               return (
-                <TouchChip
-                  key={m} on={on}
-                  onClick={() => {
-                    if (on) return;
-                    markPointer();
-                    if (m === "entity" && peopleDefault) {
-                      setPeople({ lens: "institution" });
-                      if (mode !== "geneology") setMode("geneology");
-                      return;
-                    }
-                    closePeople();
-                    if (m !== mode) setMode(m);
-                  }}
-                >
+                <TouchChip key={m} on={on} label={`${MAP_GROUP.layout}: ${GRAPH_MODE_COPY[m].label}`} onClick={() => { if (on) return; markPointer(); setMode(m); }}>
                   {GRAPH_MODE_COPY[m].label}
                 </TouchChip>
               );
             })}
             <TouchChip
-              on={searchOpen || query.trim() !== ""} label="검색: 제목·저자·태스크·개념"
+              on={searchOpen || query.trim() !== ""} label={FIND_COPY.searchPlaceholder}
               onClick={() => { markPointer(); setSearchOpen((v) => !v); }}
             >
               {SEARCH_ICON}
             </TouchChip>
-            <TouchChip on={filterOpen} label="필터 — 출처·앵커·지평선·범례·통계" onClick={() => { markPointer(); setFilterOpen((v) => !v); }}>
+            <TouchChip on={people != null} label={FIND_COPY.peopleTitle} onClick={() => { setFilterOpen(false); togglePeopleFind(); }}>
+              기관·저자
+            </TouchChip>
+            <TouchChip on={filterOpen} label="필터 — 찾기(출처·앵커)·겹쳐 보기·시간·시안 비교·범례·통계" onClick={() => { markPointer(); setFilterOpen((v) => !v); }}>
               필터
             </TouchChip>
-            {lensN > 0 && (
-              <TouchChip on={questionsOpen} label="질문 — 어떤 질문이 이 별들을 담아 왔나" onClick={() => { markPointer(); toggleQuestions(); }}>
+            {lensN > 0 && questionsOn && (
+              <TouchChip on={questionsOpen} label="질문 목록 — 어떤 질문이 이 별들을 담아 왔나" onClick={() => { markPointer(); toggleQuestions(); }}>
                 질문{lensSession ? ` · ${KIND_GLYPH[lensSession.kind]}` : ""}
               </TouchChip>
             )}
@@ -4147,16 +4216,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); centerFirstMatch(); } }}
-                placeholder="검색: 제목·저자·태스크·개념"
+                placeholder={FIND_COPY.searchPlaceholder}
+                aria-label={FIND_COPY.searchPlaceholder}
                 enterKeyHint="search"
-                title={fire ? "점화 해제 후 적용" : undefined}
                 style={{
                   flex: 1, minWidth: 0, boxSizing: "border-box", padding: `0 ${GAP.inner}px`, borderRadius: 6, border: "1px solid var(--border)",
-                  background: "var(--bg)", color: "var(--text)", height: TOUCH_TARGET, fontSize: FS[0], opacity: fire ? 0.45 : 1,
+                  background: "var(--bg)", color: "var(--text)", height: TOUCH_TARGET, fontSize: FS[0],
                 }}
               />
               {searchMatch && (
-                <span style={{ flex: "0 0 auto", fontSize: FS_BADGE, color: "var(--muted)" }}>{[...searchMatch].filter(venueMatch).length}편</span>
+                <span style={{ flex: "0 0 auto", fontSize: FS_BADGE, color: "var(--muted)" }}>{findSet ? foundTotalText(findSet.size) : `검색과 맞는 별 ${searchMatch.size}개`}</span>
               )}
             </div>
           )}
@@ -4344,7 +4413,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             const rLabel = R_MAX * 1.02;
             const dim = areaIsolate && areaIsolate !== name;
             ctx.globalAlpha = (dim ? 0.25 : 0.7) * cDimMul;
-            // 앵커 이름 = 별빛 글자(그 앵커 별의 코어 색 + 앵커 색 번짐 — 군집 극 라벨과 같은 문법)
+            // 앵커 이름 = 별빛 글자(그 앵커 별의 코어 색 + 앵커 색 번짐 — 화면 곳곳의 앵커 점·막대와 같은 정본 anchorInks)
             const areaInk = anchorInks(areaHueOf(name));
             ctx.fillStyle = areaInk.core;
             ctx.shadowBlur = ANCHOR_LABEL_GLOW_PX;
@@ -4369,31 +4438,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           ctx.globalAlpha = 1;
           } // end geneology chrome
 
-          // ── 개념 모드 크롬(§1.6 Step 3): 메서드 허브 라벨(허브 좌표). 위성 링은 노드가 그린다. ──
-          if (mode === "concept" && modeTransitionRef.current == null) {
-            ctx.textAlign = "center"; ctx.textBaseline = "middle";
-            ctx.font = `${Math.max(11, 13 / globalScale)}px sans-serif`;
-            for (const hub of conceptHubs) {
-              const t = conceptPos.get(`method:${hub.slug}`);
-              if (!t) continue;
-              // 1편 개념(§2.3 "이 논문에서만")은 흐리게 — 카탈로그에 갓 들어온 파편이 굵은 허브와
-              // 같은 무게로 보이면 지도가 거짓말을 한다. 술어는 **보이는 논문 기준** 편수다(§6.6 ① —
-              // 도크 대기 논문은 안 센다): 페이지 배지의 링크 편수와 값이 갈릴 수 있고, 지도는 자기가
-              // 그리는 것만 세는 쪽이 정직하다.
-              const solo = hub.paperCount === 1;
-              ctx.globalAlpha = solo ? 0.35 : 0.85;
-              ctx.fillStyle = "rgba(200,210,235,1)";
-              ctx.fillText(hub.slug, t.x, t.y);
-              // 허브 마커: 작은 링
-              ctx.globalAlpha = solo ? 0.15 : 0.35;
-              ctx.strokeStyle = "rgba(150,162,200,1)";
-              ctx.lineWidth = 1 / globalScale;
-              ctx.beginPath();
-              ctx.arc(t.x, t.y, 6 / globalScale, 0, 2 * Math.PI);
-              ctx.stroke();
-            }
-            ctx.globalAlpha = 1;
-          }
           // ── 출처(venue) 통일 렌더(§R2~R8, v5 07-20): 눈금 → 면적 스트림(맥동·페이드) → 라벨. ──
           //   전부 venueGeom 단일 좌표계. 별(논문 점)은 이 아래 nodeCanvasObject가 면적 위 층에 그린다.
           //   R8 페이드인: 모드 전이 진행도(fade 0→1)를 크롬 알파에 곱해 점 이동과 함께 면적·라벨이 응결.
@@ -4412,8 +4456,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           // ⑥ 혜성 채널(§1.7 Task 8 · 지도 UX §4.2 · 혜성 2묶음): 인용 속도 상위 20% 별의 꼬리(전 모드) — 노드 뒤(여기=pre-frame).
           //   방향 = 서재 안 최근 인용자 쪽의 반대(drawCometTails). (구 계보 전용 접선 꼬리 그라데이션은 걷었다.)
           drawCometTails(ctx);
-          // 시대 띠·드래그 피드백은 계보 모드 전용(시간 링 전제). (구 wiki 개념 버블(convex hull)은 서버가 concept 노드를 낸 적이
-          //  없어 상시 무동작이라 감사 B4(A13)에서 삭제 — 개념 모드(mode === "concept", method 허브 배치)와는 별개다.)
+          // 시대 띠·드래그 피드백은 계보 모드 전용(시간 링 전제). (구 wiki 개념 버블(convex hull)은 감사 B4(A13)에서, 개념 탭(허브 배치)은
+          //  지도 보기 구조 2026-11-18에서 걷었다.)
           if (mode === "geneology") {
           // 시대 띠 통일 문법(§5, Step 2): 조상 금·후손 청록 잉크가 도착한 링에 옅은 밴드 + 연도 태그.
           // (구 코호트 흰 특수형 밴드는 동시대 면제 제거(사용자 07-15)와 함께 폐지 — 두 변주가 한 함수를 공유한다.)
@@ -4459,7 +4503,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           canvasElRef.current = ctx.canvas;
           installElastic(ctx.canvas); // 구도 카메라 고무줄 경계(§9) — 캔버스당 한 번
           if (!canvasSize || canvasSize.w !== ctx.canvas.clientWidth || canvasSize.h !== ctx.canvas.clientHeight) setCanvasSize({ w: ctx.canvas.clientWidth, h: ctx.canvas.clientHeight });
-          if (mode === "cluster" && modeTransitionRef.current == null) drawClusterPoles(ctx, globalScale); // 앵커 극점 라벨(월드 좌표 — 전이 중엔 숨김)
           drawRipple(ctx, globalScale); drawFallGlow(ctx, globalScale); // fx 점화 파동·낙하 잔광(월드 좌표, 별 위 층)
           drawConstellationName(ctx); // 별자리 이름(성도 글씨, 화면 좌표)
           drawDock(ctx); drawHoverTicker(ctx); drawStripLight(ctx);
@@ -4483,6 +4526,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             if (!s || !t || s.x == null || s.y == null || t.x == null || t.y == null) return;
             // 선택 논문에 직접 연결된 간선만(사슬 전체가 아니라 1홉 — 지도 가독성). self가 양끝 중 하나.
             if (s.id !== fire.self && t.id !== fire.self) return;
+            if (!(inFindOrSelf(s.id) && inFindOrSelf(t.id))) return; // 찾기와 함께면 찾은 별 밖 관계선은 숨긴다(§4.3)
             // 방향 색: query2 규약 cites source=인용자(citing)·target=피인용(cited). self가 인용자면
             //   상대는 선조(anc=피인용, C.anc), self가 피인용이면 상대는 후손(desc=인용자, C.desc).
             const col = s.id === fire.self ? C.anc : C.desc;
@@ -4543,6 +4587,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           const grade = l.grade ?? 1;
           // fire 참여 링크(L2 강제): 역할색(상류 금·하류 청)·흐름 대시·악장 게이트 progress를 나선 경로에 얹는다(캐스케이드 로직 보존).
           const kind = fire ? fireLinkKind(src.id, tgt.id, fire.ancDepth, fire.descDepth, fire.self) : null;
+          // 찾기와 함께(§4.3): 찾은 별 밖으로 가는 관계선은 그리지 않는다 — 하늘이 인용 점화로 덮이지 않게(카드 맥락 줄 `모두 보기`로 켠다).
+          if (fire && kind && !(inFindOrSelf(src.id) && inFindOrSelf(tgt.id))) return;
           if (fire && kind) {
             // §4 세대 시차 캐스케이드: 링크 세대 = 두 끝점 깊이의 max(선택 노드 자신은 깊이 0). GEN_* 상수·전파 방향 불변.
             const depthMap = kind === "anc" ? fire.ancDepth : fire.descDepth;
@@ -4576,7 +4622,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           //   ① 형제선 — 양 끝 모두 fire.all(self 포함)에 있는 비사슬(role null) 간선 = 계보 내부의 결속.
           //      백색 계열 중간 밝기(L2 alphaScale 0.3 — 점화 중엔 항상 L2). 계보만(G) 모드에선 0.15.
           //   ② 배경선 — 그 외 비계보 간선. ambientDim 0.08로 소등(비계보 노드 감쇠와 동급). G 모드에선 0.
-          const sibling = !!fire && fire.all.has(src.id) && fire.all.has(tgt.id);
+          const sibling = !!fire && fire.all.has(src.id) && fire.all.has(tgt.id) && inFindOrSelf(src.id) && inFindOrSelf(tgt.id);
           const ambientDim = fire ? (sibling ? 0.3 : 0.08) : 1; // (G 모드 변주는 07-17d 폐지)
           // L1(먼·중간 줌): 간선 잉크 전무(사용자 07-16 — 호버 승격 선까지 제거). 구조(섹터·라벨)만 읽히고,
           //   호버 정보는 선 대신 노드 티커(onRenderFramePost)가 준다. 점화 중엔 항상 L2.
@@ -4662,10 +4708,13 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             const rg = !reducedMotion ? rippleGate(n.id, performance.now()) : -1;
             const gAnc = ad > 0 ? (rg >= 0 ? rg : gate(firePhaseRef.current, T_ANC + (ad - 1) * GEN_STEP)) : 0;
             const gDesc = dd > 0 ? (rg >= 0 ? rg : gate(firePhaseRef.current, T_DESC + (dd - 1) * GEN_STEP)) : 0;
+            // 찾기와 함께(지도 보기 구조 §4.3): 찾은 별 밖의 관계는 한 단계(ROW_BAR_ALPHA) 흐리게 — 카드 맥락 줄 `모두 보기`면 그대로. 찾은 별(관계가 아닌)은
+            //   한 단계 낮춰 남긴다(0.08로 지우면 찾은 별자리가 사라진다).
+            const step = inFindOrSelf(n.id) ? 1 : ROW_BAR_ALPHA;
             if (isSelf) { alpha = 1; ringColor = "#ffffff"; ringAlpha = 1; r *= 1 + 0.25 * firePhaseRef.current; }
-            else if (gAnc > 0) { alpha = 0.08 + (natural - 0.08) * gAnc; ringColor = C.anc; ringAlpha = gAnc; ringDecay = genDecay(ad); nodeDepth = ad; }
-            else if (gDesc > 0) { alpha = 0.08 + (natural - 0.08) * gDesc; ringColor = C.desc; ringAlpha = gDesc; ringDecay = genDecay(dd); nodeDepth = dd; }
-            else alpha = 0.08; // 비관련(동시대 포함 — 면제 제거, 사용자 07-15)
+            else if (gAnc > 0) { alpha = 0.08 + (natural - 0.08) * gAnc * step; ringColor = C.anc; ringAlpha = gAnc * step; ringDecay = genDecay(ad); nodeDepth = ad; }
+            else if (gDesc > 0) { alpha = 0.08 + (natural - 0.08) * gDesc * step; ringColor = C.desc; ringAlpha = gDesc * step; ringDecay = genDecay(dd); nodeDepth = dd; }
+            else alpha = findSet?.has(n.id) ? natural * ROW_BAR_ALPHA : 0.08; // 비관련(동시대 포함 — 면제 제거, 사용자 07-15) · 찾은 별은 한 단계 낮춰 남긴다
             // (구 계보만 남기기(G) 수축 분기는 07-17d 폐지 — 위 0.08 여운이 계보 강조를 전담.)
           }
           // 카드 호버 스포트라이트(07-17 사용자): 카드 목록 행 호버 = 지도의 그 노드 강조(카드↔지도 연동).
@@ -4680,7 +4729,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           //   (아래 코어 밝힘), 잡히는 별은 코어가 SHORT 동안 더 밝아진다.
           const cst = constellationOf(n.id, performance.now());
           if (cst) {
-            if (cst.dim > 0) alpha += (Math.min(alpha, CONSTELLATION_DIM_ALPHA) - alpha) * cst.dim;
+            // 기관·저자 찾기 중 `모두 보기`로 켠 관계 별은 별자리 흐림에서 뺀다(카드 맥락 줄이 켠 것을 하늘이 다시 끄지 않게).
+            const keepLit = showAllRel && !!fire && fire.all.has(n.id);
+            if (cst.dim > 0 && !keepLit) alpha += (Math.min(alpha, CONSTELLATION_DIM_ALPHA) - alpha) * cst.dim;
             if (cst.caught > 0) alpha += (1 - alpha) * cst.caught;
           }
           // ── 별 = 점광원(PSF) 세 겹(star-render drawStar): 흐림·점화 비율 k = 지금 알파 / 본래 알파. 별 혜성은 머리(늘어난 코어·앞 점 + 숨, 방향 없으면 둥근 코마).
@@ -4698,7 +4749,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
               breath: cometBreath(n.id, nowMs), tail: cometTailDirRef.current.get(n.id),
               front: cometArt.front(drawHue), // 머리 앞 점 — 방향 있을 때만 star-render가 쓴다
             } : null,
-            spike: spikeTier(n.influentialCitationCount ?? 0, spikeTh),
+            spike: cometsOn ? spikeTier(n.influentialCitationCount ?? 0, spikeTh) : null, // 겹쳐 보기 `혜성과 빛살`
             role: role ? { hue: role, m: Math.min(1, ringAlpha * ringDecay) } : null,
             tw: scintillation(nowMs, n.id, inside, reducedMotion),
             ring: ringColor && !role ? { color: cssRef.current.text, alpha: ringAlpha } : null,
@@ -4728,7 +4779,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           // 라벨: 점화 멤버는 줌 LOD 면제(별칭·연도 — 파동이 닿으면 이름이 붙는다).
           // §4 라벨 밀도 제어: lit 라벨(LOD 면제·역할색)은 깊이 ≤2만 — 선택 노드(깊이 0)는 항상.
           // 깊이 ≥3 노드는 링만 여운으로 남고 라벨은 일반 LOD(고배율에서만)로 폴백해 원경 텍스트 과밀 방지.
-          const lit = ringColor != null && ringAlpha > 0 && nodeDepth <= 2;
+          const lit = ringColor != null && ringAlpha > 0 && nodeDepth <= 2 && inFindOrSelf(n.id); // 찾기와 함께면 찾은 별 밖 관계는 이름을 달지 않는다
           // 라벨 층(지도 UX §2): 선택·점화·호버·별자리 별은 늘 · 앵커 안 상위 인용 별(앵커당 LABEL_TOP_PER_ANCHOR)은 Z1부터 · 그 밖은 Z2부터 —
           //   단계 경계는 SHORT 페이드(stageKRef).
           const labelK = lit || n.id === hoverId || n.id === selected?.id || cst?.inside ? 1
@@ -4811,7 +4862,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             });
             if (touchLayoutRef.current) for (const h of hits) satHitsRef.current.push({ id: n.id, ...h }); // 폴드: 위성 탭(§3.4) 히트 자리
           }
-          // 내 흔적 오버레이(§1.6 Step 4): 읽기 진행률=테두리 호(0~360°, 12시 시작 시계방향), 하이라이트 수=글로우 강도.
+          // 겹쳐 보기 `읽은 곳`(옛 내 흔적 — §1.6 Step 4): 읽기 진행률=테두리 호(0~360°, 12시 시작 시계방향), 하이라이트 수=글로우 강도.
           //   전 모드 공통(노드 좌표 기준). reading-store에서 진행률>0인 논문만, highlightCount로 청록 글로우 발광.
           if (traceOn) {
             const ratio = readProgress.get(n.id) ?? 0;
@@ -5087,6 +5138,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       {statsOpen && (
         <StatsPanel
           stats={stats}
+          order={anglePlan.skyIds}
           unreadPct={unreadPct}
           areaHueOf={areaHueOf}
           areaNameOf={areaNameOf}
@@ -5097,18 +5149,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
             if (node && node.x != null && node.y != null) cameraTo(node.x, node.y, 1.8);
           }}
         />
-      )}
-      {/* 군집 배치 실패 배지(M-4): fetch 실패/빈 응답 시 좌상단 알림. 계보 위치로 폴백 중임을 안내. */}
-      {mode === "cluster" && clusterFailed && (
-        <div
-          style={{
-            position: "absolute", zIndex: 4, left: 8, top: 60,
-            background: "rgba(12,16,32,0.92)", color: "var(--muted)", padding: "4px 10px",
-            borderRadius: 6, border: "1px solid var(--border)", fontSize: FS_BADGE, pointerEvents: "none",
-          }}
-        >
-          군집 배치 실패 — 계보 위치로 표시
-        </div>
       )}
       {/* 시안 비교(지도 UX §11 혜성 기준, 2026-11-18): `?comets=`가 있을 때만 — 성장률(기본) · 예전 인용 속도를 재로드 없이 바꾼다.
           자리 = 지도 왼쪽 아래(데스크톱은 컨트롤 창 오른쪽) · 별을 고르면(시트·독·카드) 비킨다. 정식이 되면 지운다. */}
@@ -5191,6 +5231,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         onSelectItem={igniteById}
         // 입장 줄(일지 2묶음): 들어온 때·세션 + [이 세션 짚기] → 그 질문 고정(별자리·관측 기록 줄 — tour.ts "pin").
         entry={cardEntry}
+        // 찾기 맥락 줄(지도 보기 구조 §4.3): 찾기가 켜져 있으면 카드 맨 위 한 줄 + ‹ ›(찾은 별 사이) + 숨긴 관계선 `모두 보기`.
+        context={cardContext}
+        // 앵커 맞춤 한 줄(군집 탭에서 옮겨 옴 — §4.4): 두 앵커 사이 · 잔여의 가장 가까운 앵커.
+        fitLine={cardFitLine}
         onPickSession={(sid) => { markPointer(); pinSession(sid); }}
         // (구 onCompare·onLineageOnly는 07-17d 기능 폐지와 함께 제거.)
         // 지도에서 내리기(F-1 §6.6): active 실물 논문만. shelved 전환 → 재배분 전이 + 선택 해제(카드 닫힘).
@@ -5264,6 +5308,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           그 기관·사람 카드. 별을 고르면 그 논문 카드가 먼저 서고, 닫으면 사람 카드로 돌아온다(사람 선택·별자리는 그대로). */}
       {people && (() => {
         const variant = touchLayout ? "sheet" : "side";
+        // 출처 물줄기 카드가 열려 있으면 그 카드가 먼저다(오른쪽 카드 자리는 한 번에 하나) — 닫으면 기관·저자 목록·카드로 돌아온다.
+        const laneCard = mode === "venue" && (venueCard != null || venueSimpleCard != null);
         const onLens = (l: PeopleLensKey) => { markPointer(); openPeopleLens(l); };
         const body = people.lens === "moves" ? (
           movesLog && movesPick.group ? (
@@ -5284,7 +5330,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
           />
         ) : (
           <PeopleList
-            variant={variant} map={peopleMap} lens={people.lens} nowYear={nowYear} loading={!peopleMap}
+            variant={variant} map={peopleMap} lens={people.lens} nowYear={nowYear} loading={!peopleMap} order={anglePlan.skyIds}
             onLens={onLens}
             onSelect={(id) => { markPointer(); setPeopleSel(id); }}
             onClose={closePeople}
@@ -5292,12 +5338,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
         );
         return touchLayout ? (
           <BottomSheet
-            open={!selected && !filterOpen} stage={peopleSheetStage} stages={["half", "full"]} onStage={setPeopleSheetStage}
-            onClose={closePeople} reduced={reducedMotion} label="사람 보기"
+            open={!selected && !filterOpen && !laneCard} stage={peopleSheetStage} stages={["half", "full"]} onStage={setPeopleSheetStage}
+            onClose={closePeople} reduced={reducedMotion} label={FIND_COPY.people}
           >
             {body}
           </BottomSheet>
-        ) : (selected ? null : body);
+        ) : (selected || laneCard ? null : body);
       })()}
       {/* 폴드 근처 줄(2026-11-07 겹침 개선): 첫 화면에서는 손가락 안에 별이 여럿 들 수 있다 — 탭한 자리 근처의 다른 별을 시트 바로 위에서 고른다.
           시트 손잡이의 투명 누름 띠 위에 놓는다. peek에서만(시트가 올라오면 지도가 가려져 뜻이 없다). */}
@@ -5341,7 +5387,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
 
 // ── 통계 패널 컴포넌트(§1.9 Task 10 Step 3): 미니 캔버스 히스토그램·도넛을 자체 ref로 그린다. ──
 function StatsPanel({
-  stats, unreadPct, areaHueOf, areaNameOf, onClose, onStubClick,
+  stats, unreadPct, areaHueOf, areaNameOf, onClose, onStubClick, order = [],
 }: {
   stats: {
     yearHistogram: Record<string, number>;
@@ -5355,6 +5401,8 @@ function StatsPanel({
   areaNameOf: (key: string) => string;
   onClose: () => void;
   onStubClick: (arxivId: string) => void;
+  /** 하늘의 앵커 순서 — 도넛 조각이 12시부터 시계 방향으로 하늘 칸과 같은 순서(잔여는 끝). */
+  order?: readonly string[];
 }) {
   const histRef = useRef<HTMLCanvasElement | null>(null);
   const donutRef = useRef<HTMLCanvasElement | null>(null);
@@ -5394,7 +5442,7 @@ function StatsPanel({
       if (ctx) {
         const W = dc.width, H = dc.height, cx = W / 2, cy = H / 2, rOut = Math.min(W, H) / 2 - 2, rIn = rOut * 0.58;
         ctx.clearRect(0, 0, W, H);
-        const entries = Object.entries(stats.areaCounts);
+        const entries = bySkyOrder(Object.entries(stats.areaCounts), ([k]) => k, order);
         const total = entries.reduce((s, [, n]) => s + n, 0) || 1;
         // 도넛 색은 항목(앵커 키)의 hue(areaHueOf) — 섹터·칩과 동일 색 원천(위치 팔레트 폐기).
         let a0 = -Math.PI / 2;
@@ -5420,7 +5468,7 @@ function StatsPanel({
         ctx.globalAlpha = 1;
       }
     }
-  }, [stats, areaHueOf]);
+  }, [stats, areaHueOf, order]);
 
   return (
     <div

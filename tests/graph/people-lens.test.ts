@@ -2,7 +2,7 @@
  * 사람 보기(엔티티 지도 스펙 §9 · 11-15 기관·저자 리뉴얼 시안) 순수 계산 — 앵커별 순위 · 떠오름 · 카드의 앵커 줄·관계 줄 · 보이는 별.
  */
 import { describe, it, expect } from "vitest";
-import { peopleByAnchor, risingOf, anchorCountsOf, relatedOf, entityStars, PEOPLE_TOP_N, RISING_MIN } from "@/graph/people-lens";
+import { peopleByAnchor, risingOf, anchorCountsOf, relatedOf, entityStars, pickEntity, PEOPLE_TOP_N, RISING_MIN } from "@/graph/people-lens";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import type { EntityMap, EntityNode } from "@/entity-map/types";
 
@@ -70,5 +70,24 @@ describe("카드 — 앵커 줄 · 관계 줄 · 보이는 별", () => {
   });
   it("보이는 별 = 지도에 떠 있는 논문만", () => {
     expect(entityStars({ paperIds: ["p1", "p2", "p3"] }, new Set(["p1", "p3"]))).toEqual(["p1", "p3"]);
+  });
+});
+
+describe("하늘의 앵커 순서(지도 보기 구조 2026-11-18) · 주소의 ent= — id와 slug", () => {
+  it("절 순서는 하늘 순서를 따른다(색 순서가 아니라) · 잔여는 늘 맨 끝", () => {
+    const s = peopleByAnchor(fixture(), 2026, PEOPLE_TOP_N, ["a1", "a0"]);
+    expect(s.map((x) => x.name)).toEqual(["Memory", "Agents", RESIDUAL_ANCHOR.name]);
+    // 순서가 없으면 예전 그대로(앵커 목록 순서)
+    expect(peopleByAnchor(fixture(), 2026).map((x) => x.name)).toEqual(["Agents", "Memory", RESIDUAL_ANCHOR.name]);
+  });
+
+  it("pickEntity — ent=가 id든 slug든 찾는다(`?mode=entity&ent=openai`가 조용히 무시되던 것) · 없으면 null", () => {
+    const map = fixture();
+    map.nodes[0] = { ...map.nodes[0], id: "uuid-alpha", slug: "openai" };
+    expect(pickEntity(map, "uuid-alpha")?.name).toBe("Alpha");
+    expect(pickEntity(map, "openai")?.name).toBe("Alpha");
+    expect(pickEntity(map, "nope")).toBeNull();
+    expect(pickEntity(null, "openai")).toBeNull();
+    expect(pickEntity(map, null)).toBeNull();
   });
 });

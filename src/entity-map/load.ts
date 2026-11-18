@@ -43,7 +43,9 @@ import { CONFIRMED_CITATION_STATUSES } from "@/citations/tier";
 import type { EntityMap, Lens, MoveLog } from "./types";
 import { yearOf } from "@/lib/year";
 
-type Material = Pick<BuildInput, "entities" | "memberships" | "moves" | "authorCountOf" | "hullNames"> & { moveLog?: MoveLog };
+/** 논문마다 기관(접기 전 id · 계열 맨 위 id)별로 그 소속으로 적힌 저자(이름 · 저자 순서) — 맥락 줄의 "이 별의 X 저자" 재료. */
+type LeadBook = { byInst: Map<string, Map<string, { name: string; position: number }[]>>; byTop: Map<string, Map<string, { name: string; position: number }[]>> };
+type Material = Pick<BuildInput, "entities" | "memberships" | "moves" | "authorCountOf" | "hullNames"> & { moveLog?: MoveLog; leads?: LeadBook };
 
 /** 신원 검증을 지난 판정(오간 사람 렌즈 — 나머지는 `확인 전`). */
 const VERIFIED_VERDICTS = ["confirmed", "corrected"] as const;
@@ -64,11 +66,14 @@ async function institutionMaterial(
   const aliasMap = await loadAliasMap(db, insts);
   // 칸 열은 자리 책으로 읽는다(접기 none·확인 칸 포함 — loadAuthorColumns와 같은 열) — 그때 이름의 지금 기관(ctx.nowOf)과 자리 한 벌(byId)을 오간 사람
   // 카드(합쳐진 기관 · 사람 카드)가 쓴다.
-  const [links, book, affRows] = await Promise.all([
+  const [links, book, affRows, listedRows] = await Promise.all([
     db.select({ paperId: paperInstitutions.paperId, entityId: paperInstitutions.institutionId }).from(paperInstitutions),
     loadPositionsBook(db, { checks: true }, { insts, aliasMap }),
     db.select({ authorId: paperAuthors.authorId, paperId: paperAuthors.paperId, affiliation: paperAuthors.affiliation })
       .from(paperAuthors).where(isNotNull(paperAuthors.affiliation)),
+    // 맥락 줄 재료 — 논문에 적힌 소속 전부(affiliations · 겸직은 두 기관에 각각)와 저자 순서·이름(기관 재구축 ①과 같은 칸).
+    db.select({ paperId: paperAuthors.paperId, position: paperAuthors.position, affiliations: paperAuthors.affiliations, name: authors.name })
+      .from(paperAuthors).innerJoin(authors, eq(authors.id, paperAuthors.authorId)),
   ]);
   const columns = book.columns;
   const rawMoves = movesOf(columns);
@@ -98,7 +103,37 @@ async function institutionMaterial(
     columns, topOf: family.topOf, onSky: ready, verified, nowOf: book.ctx.nowOf, papers: papersById, people: book.byId,
     institutions: new Map([...insts.values()].map((i) => [i.id, { name: i.name, slug: i.slug }] as const)),
   });
-  return { entities, memberships, moves, moveLog };
+  const leads: LeadBook = { byInst: new Map(), byTop: new Map() };
+  const put = (m: LeadBook["byInst"], inst: string, paperId: string, who: { name: string; position: number }) => {
+    const byPaper = m.get(inst) ?? new Map<string, { name: string; position: number }[]>();
+    const list = byPaper.get(paperId) ?? [];
+    if (!list.some((x) => x.position === who.position)) list.push(who);
+    byPaper.set(paperId, list);
+    m.set(inst, byPaper);
+  };
+  for (const r of listedRows) {
+    if (!ready.has(r.paperId)) continue;
+    const instIds = new Set((r.affiliations ?? []).flatMap((a) => { const id = aliasMap.get(aliasKey(a)); return id ? [id] : []; }));
+    for (const inst of instIds) {
+      put(leads.byInst, inst, r.paperId, { name: r.name, position: r.position });
+      put(leads.byTop, family.topOf(inst), r.paperId, { name: r.name, position: r.position });
+    }
+  }
+  return { entities, memberships, moves, moveLog, leads };
+}
+
+/** 노드의 논문마다 그 기관 소속으로 적힌 저자 — 저자 순서가 가장 앞인 이름 + 나머지 수(맥락 줄 "Alec Radford 외 2명"). */
+function leadsOf(book: LeadBook, collapsed: boolean, nodeId: string, paperIds: readonly string[]): Record<string, { first: string; more: number }> | undefined {
+  const byPaper = (collapsed ? book.byTop : book.byInst).get(nodeId);
+  if (!byPaper) return undefined;
+  const out: Record<string, { first: string; more: number }> = {};
+  for (const p of paperIds) {
+    const list = byPaper.get(p);
+    if (!list || list.length === 0) continue;
+    const first = [...list].sort((a, b) => a.position - b.position)[0];
+    out[p] = { first: first.name, more: list.length - 1 };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 async function authorMaterial(db: Db, insts: Map<string, InstitutionRow>, ready: Set<string>): Promise<Material> {
@@ -135,7 +170,7 @@ export async function loadEntityMap(db: Db, lens: Lens, opts: { collapseParents:
     .map((p) => ({ id: p.id, slug: p.id, title: p.title ?? "", year: yearOf(p.publicationDate), anchorId: paperAnchorOf(view, p.id).anchorId }))
     .sort((a, b) => cmpStr(a.id, b.id));
   const papersById = new Map(paperRows.map((p) => [p.id, { title: p.title, arxivId: p.arxivId }] as const));
-  const { moveLog, ...material } = lens === "institution" ? await institutionMaterial(db, insts, ready, papersById) : await authorMaterial(db, insts, ready);
+  const { moveLog, leads, ...material } = lens === "institution" ? await institutionMaterial(db, insts, ready, papersById) : await authorMaterial(db, insts, ready);
   const map = buildEntityMap({
     lens,
     collapseParents: opts.collapseParents,
@@ -145,5 +180,8 @@ export async function loadEntityMap(db: Db, lens: Lens, opts: { collapseParents:
     cites: citeRows.filter((c) => ready.has(c.citing) && ready.has(c.cited)),
     ...material,
   });
-  return moveLog ? { ...map, moveLog } : map;
+  const withLeads = leads
+    ? { ...map, nodes: map.nodes.map((n) => { const l = leadsOf(leads, opts.collapseParents, n.id, n.paperIds); return l ? { ...n, leads: l } : n; }) }
+    : map;
+  return moveLog ? { ...withLeads, moveLog } : withLeads;
 }

@@ -1,11 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { AMBIGUOUS_MARGIN, ANCHOR_MAX, OVERLAP_WARN, type AnchorKind } from "@/anchors/vocab";
+import { AMBIGUOUS_MARGIN, ANCHOR_MAX, OVERLAP_WARN, SECTION_ROW_LIMIT, type AnchorKind } from "@/anchors/vocab";
+import { RESIDUAL_ANCHOR } from "@/anchors/palette";
+import { MISC_TASK } from "@/graph/singularity";
 import { FS, FS_BADGE, TWO_COL_MIN_W } from "@/app/home/home-scale";
 import {
-  ANCHOR_GONE_LABEL, anchorAdd, anchorCandidateSearch, anchorEntityHref, anchorFailText, anchorMutate, anchorPreviewFetch, anchorRemove,
-  anchorReorder, anchorStateFetch, legendRowState, moveInOrder, overlapLines, paletteAnchorKind, previewLine,
+  ANCHOR_GONE_LABEL, COLOR_ORDER_HEAD, COLOR_ORDER_HELP, PROPOSALS_HEAD, anchorAdd, anchorCandidateSearch, anchorEntityHref, anchorFailText,
+  anchorMutate, anchorPreviewFetch, anchorRemove, anchorReorder, anchorStateFetch, legendRowState, moveInOrder, overlapLines, paletteAnchorKind,
+  previewLine, proposalShareText, proposalShareTitle,
   type AnchorPreview, type AnchorsState,
 } from "@/app/anchor-ui";
 import { SEARCH_DELAY, type EntityApiResult } from "@/app/api-call";
@@ -14,8 +17,10 @@ import { withFrom } from "@/app/nav-back";
 import { tFull } from "@/app/terms";
 import { anchorStarStyle } from "@/app/anchor-star";
 
-// 앵커 관리 페이지(/anchors — 앵커 공간). 두 칸: 왼쪽 현재 앵커 ANCHOR_MAX칸(순서 ▲▼ = 색 · [내리기] · 겹침 경고),
-// 오른쪽 후보(개념·태스크 검색 + 승격 제안 → 미리보기 한 줄 → [올리기]). 규칙·문구·API 래퍼는 범례(anchor-legend)와 같은
+// 앵커 관리 페이지(/anchors — 앵커 공간). 두 칸: 왼쪽 현재 앵커 ANCHOR_MAX칸(색 순서 ▲▼ · [내리기]) + 하늘에서 이웃한 순서 한 줄 +
+// 거의 같은 앵커(겹침 알림 — 그 쌍 사이 별 수) + 애매한 별(두 앵커 사이 — 쌍마다 접힘, 누르면 지도에서 그 별),
+// 오른쪽 후보(개념·태스크 검색 + 승격 제안(잔여에 든 비율 순) → 미리보기 한 줄 → [올리기]) + 잔여 구성(주 태스크별 — 누르면 계보 잔여 칸의 그 태스크).
+// 군집 탭을 걷으며 그 보기만의 정보를 이 두 칸에 넣었다(지도 보기 구조 2026-11-18 §4.4 — 새 페이지·새 칸 없이). 규칙·문구·API 래퍼는 범례(anchor-legend)와 같은
 // anchor-ui 한 벌이다. 변경(POST·DELETE·PATCH)은 성공·실패 모두 GET /api/anchors로 다시 읽는다(anchorMutate — 범례 관례).
 // 미리보기는 서버가 계산한다(GET /api/anchors/preview — 클라 계산 없음 A7). 표시(AnchorsPageView)와 상태(AnchorsClient)를
 // 나눈 것은 정적 렌더 테스트 경계다. import는 순수 모듈뿐(클라 번들 규율 — 팔레트 라우트는 type만).
@@ -32,6 +37,8 @@ export type AnchorsPageViewProps = {
 
 const KIND_LABEL: Record<AnchorKind, string> = { method: "개념", task: "태스크" };
 const muted: CSSProperties = { color: "var(--muted)" };
+const subhead: CSSProperties = { fontSize: FS[0], fontWeight: 600, margin: "14px 0 4px", color: "var(--text)" };
+const linkStyle: CSSProperties = { color: "var(--link)", textDecoration: "none" };
 const gold: CSSProperties = { color: "var(--accent-gold)" };
 const card: CSSProperties = { background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "12px 14px", minWidth: 0 };
 const heading: CSSProperties = { fontSize: FS[0], fontWeight: 600, margin: "0 0 10px", color: "var(--text)" };
@@ -69,6 +76,22 @@ export function AnchorsPageView(props: AnchorsPageViewProps) {
   };
   const promoteDisabled = busy || full || preview == null || preview.full;
   const selectedHref = selected ? entityLink(selected.kind, selected.slug) : null;
+  // 점검 목록(review — 관리 페이지만 받는다)과 하늘에서 이웃한 순서(sky — 지도와 같은 판단 · src/anchors/sky-order-store.ts).
+  const nameOf = (id: string) => state.anchors.find((a) => a.id === id)?.name ?? "?";
+  const between = state.review?.between ?? [];
+  const betweenTotal = between.reduce((n, g) => n + g.papers.length, 0);
+  const betweenCount = (a: string, b: string) => between.find((g) => (g.a === a && g.b === b) || (g.a === b && g.b === a))?.papers.length ?? 0;
+  const residualRows = state.review?.residualByTask ?? [];
+  const residualRow = (r: (typeof residualRows)[number]) => (
+    <li key={r.slug ?? "none"} style={{ ...rowStyle, minHeight: 28 }}>
+      <a href={withFrom(`/graph?task=${encodeURIComponent(r.slug ?? MISC_TASK)}`, SELF)} style={{ ...nameStyle, color: "var(--link)" }}>{r.name ?? "주 태스크 없음"}</a>
+      <span style={muted}>{r.count}편</span>
+    </li>
+  );
+  const skyIds = state.sky?.ids.filter((id) => state.anchors.some((a) => a.id === id)) ?? [];
+  const skyLine = skyIds.length > 0
+    ? `하늘에서 이웃한 순서: ${[...skyIds.map(nameOf), RESIDUAL_ANCHOR.name].join(" → ")} — 서로 인용이 많은 앵커끼리 이웃합니다.`
+    : null;
 
   return (
     <>
@@ -82,7 +105,8 @@ export function AnchorsPageView(props: AnchorsPageViewProps) {
       </div>
       <div className="anchors-grid">
         <section style={card} aria-label="현재 앵커">
-          <h2 style={heading}>현재 앵커</h2>
+          <h2 style={{ ...heading, marginBottom: 2 }}>현재 앵커 · {COLOR_ORDER_HEAD}</h2>
+          <p style={{ ...muted, fontSize: FS[0], margin: "0 0 8px" }}>{COLOR_ORDER_HELP}</p>
           <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
             {Array.from({ length: ANCHOR_MAX }, (_, i) => {
               const a = state.anchors[i];
@@ -117,9 +141,43 @@ export function AnchorsPageView(props: AnchorsPageViewProps) {
               );
             })}
           </ol>
-          {warnings.map((w) => (
-            <div key={w} style={{ ...gold, fontSize: FS[0], marginTop: 6 }} title={`centered cosine ≥ ${OVERLAP_WARN}`}>⚠ {w}</div>
-          ))}
+          {state.anchors.length > 0 && skyLine && (
+            <p style={{ ...muted, fontSize: FS[0], margin: "10px 0 0" }} data-sky-order="">
+              {skyLine}
+            </p>
+          )}
+          {warnings.length > 0 && <h3 style={subhead}>거의 같은 앵커</h3>}
+          {warnings.map((w, i) => {
+            const o = state.overlaps[i];
+            const n = o ? betweenCount(o.a, o.b) : 0;
+            return (
+              <div key={w} style={{ ...gold, fontSize: FS[0], marginTop: 4 }} title={`두 앵커 중심의 닮음 ${o?.sim.toFixed(2) ?? "?"} — ${OVERLAP_WARN} 이상이면 알립니다`}>
+                ⚠ {w}{n > 0 ? ` · 두 앵커 사이 별 ${n}편` : ""} — 합칠지 살펴보세요
+              </div>
+            );
+          })}
+          {between.length > 0 && (
+            <>
+              <h3 style={subhead}>애매한 별 {betweenTotal}편 — 두 앵커 사이에 걸친 별</h3>
+              <p style={{ ...muted, fontSize: FS[0], margin: "0 0 4px" }}>
+                두 앵커에 거의 같게 닮은 별입니다(닮음 차 {AMBIGUOUS_MARGIN} 미만). 누르면 지도에서 그 별을 고릅니다.
+              </p>
+              {between.map((g) => (
+                <details key={`${g.a}|${g.b}`} data-between-pair="" style={{ fontSize: FS[0], padding: "3px 0" }}>
+                  <summary style={{ cursor: "pointer" }}>{nameOf(g.a)} · {nameOf(g.b)} <span style={muted}>— {g.papers.length}편</span></summary>
+                  <ul style={{ listStyle: "none", margin: "4px 0 4px 14px", padding: 0 }}>
+                    {g.papers.map((p) => (
+                      <li key={p.id} style={{ padding: "2px 0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        <a href={withFrom(`/graph?focus=${p.id}`, SELF)} style={linkStyle} title={p.title}>
+                          <span style={muted}>{p.year ?? "연도 없음"} · </span>{p.title}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ))}
+            </>
+          )}
           {msg && <div style={{ ...gold, fontSize: FS[0], marginTop: 6 }}>{msg}</div>}
         </section>
 
@@ -141,12 +199,12 @@ export function AnchorsPageView(props: AnchorsPageViewProps) {
               ))}
             </ul>
           )}
-          {state.proposals.length > 0 && <div style={{ ...muted, fontSize: FS[0], margin: "12px 0 2px" }}>승격 제안(태스크 먼저 · 잔여에 많이 걸린 순 · 범용 제외)</div>}
+          {state.proposals.length > 0 && <div style={{ ...muted, fontSize: FS[0], margin: "12px 0 2px" }}>{PROPOSALS_HEAD}</div>}
           <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
             {state.proposals.map((p) => (
               <li key={`${p.kind}:${p.entityId}`} style={rowStyle}>
                 <button style={pickBtn} onClick={() => onPick({ kind: p.kind, entityId: p.entityId, name: p.name, slug: p.slug })}>{p.name}</button>
-                <span style={{ ...muted, fontSize: FS[0] }}>{KIND_LABEL[p.kind]} · 잔여 {p.residualCount}편</span>
+                <span style={{ ...muted, fontSize: FS[0] }} title={proposalShareTitle(p)}>{KIND_LABEL[p.kind]} · {proposalShareText(p)}</span>
               </li>
             ))}
           </ul>
@@ -171,6 +229,23 @@ export function AnchorsPageView(props: AnchorsPageViewProps) {
               </div>
             </div>
           )}
+          {residualRows.length > 0 && (
+            <div data-residual-tasks="">
+              <h3 style={subhead}>잔여 구성 — 어느 앵커에도 들지 않은 논문 {state.residualCount}편의 주 태스크</h3>
+              <p style={{ ...muted, fontSize: FS[0], margin: "0 0 4px" }}>누르면 지도 계보에서 그 태스크 칸으로 갑니다.</p>
+              <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+                {residualRows.slice(0, SECTION_ROW_LIMIT).map(residualRow)}
+              </ul>
+              {residualRows.length > SECTION_ROW_LIMIT && (
+                <details style={{ fontSize: FS[0] }}>
+                  <summary style={{ cursor: "pointer", ...muted }}>{residualRows.length - SECTION_ROW_LIMIT}개 더 보기</summary>
+                  <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+                    {residualRows.slice(SECTION_ROW_LIMIT).map(residualRow)}
+                  </ul>
+                </details>
+              )}
+            </div>
+          )}
         </section>
       </div>
     </>
@@ -190,7 +265,7 @@ export function AnchorsClient({ initial }: { initial: AnchorsState }) {
   const previewCtrl = useRef<AbortController | null>(null);
 
   const reload = useCallback(async () => {
-    const r = await anchorStateFetch();
+    const r = await anchorStateFetch(true); // 관리 페이지 — 점검 목록·하늘 순서까지
     if (r.ok) setState(r.data);
     else setMsg(anchorFailText(r));
   }, []);

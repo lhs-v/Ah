@@ -19,21 +19,30 @@
  * 이 행은 argmax에서 빠지므로(R4) 어느 논문도 이 앵커에 속하지 않는다.
  *
  * 벡터 없는 논문은 byPaper에 없다(R3). paperAnchorOf가 잔여 기본값을 준다. Ollama는 부르지 않는다(모델 이름만 읽는다).
- * view.assign(R9)은 assignAnchors 결과 원본이다. T6 배치는 anchorPoleLayout(view.assign, order)로 이것을 그대로 쓴다.
+ * view.assign(R9)은 assignAnchors 결과 원본이다. 앵커 점검(review.ts — 관리 페이지의 애매한 별)이 이것을 그대로 쓴다(군집 극점 배치는 2026-11-18에 걷었다).
  * top/second가 앵커 인덱스라는 계약(R24)이 여기서 끊기지 않게, 소비처가 sims로 재조립하는 것을 금지한다.
  * anchorRows(선택): 호출자가 같은 요청에서 이미 읽은 listAnchors 행 — 넘기면 다시 읽지 않는다(태스크 상세 — 이월 묶음 e·f).
  */
 import { and, eq, inArray } from "drizzle-orm";
-import { embeddings, methodEmbeddings, methods, paperMethods, paperTasks, tasks, type AnchorRow } from "@/db/schema";
+import { embeddings, methodEmbeddings, methods, paperMethods, papers, paperTasks, tasks, type AnchorRow } from "@/db/schema";
+import { yearOf } from "@/lib/year";
+import { anchorReview, type AnchorReview } from "./review";
 import type { Db } from "@/db/client";
 import { embedModelName } from "@/embeddings/model";
-import { assignAnchors, type AnchorInput, type AnchorStat, type AssignOutput } from "./assign";
+import { assignAnchors, type AnchorInput, type AnchorStat, type AssignOutput, type PaperAssignment } from "./assign";
 import { promotionProposals, type EntityLink, type Proposal } from "./proposals";
 import { RESIDUAL_HUE } from "./palette";
-import { PROPOSAL_LIMIT, type AnchorKind } from "./vocab";
+import { AMBIGUOUS_MARGIN, PROPOSAL_LIMIT, type AnchorKind } from "./vocab";
 import { listAnchors } from "./store";
 
-export type PaperAnchor = { anchorId: string | null; name: string | null; slug: string | null; hue: string; sims: number[]; residual: boolean };
+/**
+ * 앵커 맞춤(별 카드 한 줄 — 지도 보기 구조 2026-11-18 §4.3·§4.4: 군집 탭을 걷으며 그 보기만의 정보를 카드로 옮겼다).
+ *   between = 소속 논문인데 1·2순위 차(margin)가 AMBIGUOUS_MARGIN 미만 — 두 앵커 사이(other = 2순위 앵커 이름).
+ *   far = 잔여 논문의 가장 가까운 앵커(top — 재료 있는 앵커가 하나라도 있을 때).
+ *   그 밖(분명히 한 앵커에 든 논문 · 벡터 없음 · 재료 있는 앵커 0)은 null. top·second는 앵커 인덱스(R24) — 이름은 out.anchors[인덱스]에서 읽는다(sims로 다시 짜지 않는다).
+ */
+export type AnchorFit = { kind: "between"; other: string } | { kind: "far"; nearest: string };
+export type PaperAnchor = { anchorId: string | null; name: string | null; slug: string | null; hue: string; sims: number[]; residual: boolean; fit: AnchorFit | null };
 export type AnchorsView = {
   anchors: AnchorStat[];
   byPaper: Map<string, PaperAnchor>;
@@ -41,7 +50,7 @@ export type AnchorsView = {
   proposals: Proposal[];
   residualCount: number;
   paperCount: number;
-  /** assignAnchors 결과 원본(R9). anchors는 위 anchors와 같은 배열이다. 배치(T6)가 쓴다. API 응답에는 싣지 않는다. */
+  /** assignAnchors 결과 원본(R9). anchors는 위 anchors와 같은 배열이다. 앵커 점검(review.ts)이 쓴다. API 응답에는 싣지 않는다. */
   assign: AssignOutput;
   /** assign에 넣은 앵커 입력(position 순 · 재료 포함)과 논문 벡터(현재 모델) — 승격 미리보기(preview.ts)가 재료를 다시 읽지 않게. API 응답에는 싣지 않는다. */
   inputs: AnchorInput[];
@@ -132,7 +141,7 @@ export async function loadPaperAnchors(db: Db, anchorRows?: readonly AnchorRow[]
   const byPaper = new Map<string, PaperAnchor>();
   for (const [paperId, a] of out.byPaper) {
     const s = a.anchorId ? stat.get(a.anchorId) : undefined;
-    byPaper.set(paperId, { anchorId: s?.id ?? null, name: s?.name ?? null, slug: s?.slug ?? null, hue: s?.hue ?? RESIDUAL_HUE, sims: a.sims, residual: a.residual });
+    byPaper.set(paperId, { anchorId: s?.id ?? null, name: s?.name ?? null, slug: s?.slug ?? null, hue: s?.hue ?? RESIDUAL_HUE, sims: a.sims, residual: a.residual, fit: fitOf(a, out.anchors) });
   }
   return {
     anchors: out.anchors, byPaper, overlaps: out.overlaps,
@@ -166,5 +175,33 @@ export async function loadCandidateInput(db: Db, kind: AnchorKind, entityId: str
 
 /** 논문 하나의 앵커. 벡터 없는 논문(R3)이나 모르는 id에는 잔여 기본값(회색·이름 없음)을 준다. 호출자가 고쳐도 번지지 않게 매번 새 객체를 만든다. */
 export function paperAnchorOf(view: AnchorsView, paperId: string): PaperAnchor {
-  return view.byPaper.get(paperId) ?? { anchorId: null, name: null, slug: null, hue: RESIDUAL_HUE, sims: [], residual: true };
+  return view.byPaper.get(paperId) ?? { anchorId: null, name: null, slug: null, hue: RESIDUAL_HUE, sims: [], residual: true, fit: null };
+}
+
+/** 앵커 맞춤(AnchorFit) — 소속 논문은 margin < AMBIGUOUS_MARGIN일 때만 between(2순위가 있어야), 잔여는 가장 가까운 앵커(top)가 있으면 far. */
+export function fitOf(a: Pick<PaperAssignment, "top" | "second" | "margin" | "residual">, anchors: readonly Pick<AnchorStat, "name">[]): AnchorFit | null {
+  if (a.residual) {
+    const nearest = a.top == null ? undefined : anchors[a.top]?.name;
+    return nearest ? { kind: "far", nearest } : null;
+  }
+  if (a.second == null || a.margin >= AMBIGUOUS_MARGIN) return null;
+  const other = anchors[a.second]?.name;
+  return other ? { kind: "between", other } : null;
+}
+
+/**
+ * 앵커 관리 페이지(/anchors)의 점검 재료 — 잔여 구성(주 태스크별) · 두 앵커 사이 별(쌍마다). 계산은 review.ts(순수)가 한다.
+ * 호출자가 같은 요청의 view(loadPaperAnchors)를 넘긴다(소속을 다시 계산하지 않는다). 지도 범례(GET /api/anchors 기본)는 부르지 않는다 — 목록은 관리 페이지에만.
+ */
+export async function loadAnchorReview(db: Db, view: Pick<AnchorsView, "assign">): Promise<AnchorReview> {
+  const [primaryRows, paperRows] = await Promise.all([
+    db.select({ paperId: paperTasks.paperId, slug: tasks.slug, name: tasks.name })
+      .from(paperTasks).innerJoin(tasks, eq(tasks.id, paperTasks.taskId)).where(eq(paperTasks.isPrimary, true)),
+    db.select({ id: papers.id, title: papers.title, publicationDate: papers.publicationDate }).from(papers),
+  ]);
+  return anchorReview({
+    assign: view.assign,
+    primaryTask: new Map(primaryRows.map((r) => [r.paperId, { slug: r.slug, name: r.name }] as const)),
+    papers: new Map(paperRows.map((r) => [r.id, { title: r.title ?? "(제목 없음)", year: yearOf(r.publicationDate) }] as const)),
+  });
 }

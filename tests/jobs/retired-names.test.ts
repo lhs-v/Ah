@@ -49,7 +49,7 @@ const EXTS = new Set([".ts", ".tsx", ".mts", ".mjs", ".ps1"]);
 // JOURNEY_SUGGEST_KINDS·pendingSuggestionCount — stage-names의 gone은 파일만 막는다) · Ollama 텍스트 생성 경로(api/generate).
 // 09-25 감사 B4(A13)가 더한 1개 — graph3-client 개념 버블(wiki 개념 hull)의 소속 좌표 맵(conceptMembers). 서버가 concept 노드를
 // 낸 적이 없어 상시 무동작이던 블록이고, G2Node.kind·G2Link.type의 "concept"은 타입에서 지워 tsc가 막는다.
-// conceptLayout은 넣지 않는다 — 개념 모드(mode === "concept", methodSlugs로 `method:` 허브 배치)가 계속 쓰는 살아 있는 함수다.
+// (그때 conceptLayout은 넣지 않았다 — 개념 모드가 쓰던 살아 있는 함수였다. 2026-11-18 지도 보기 구조가 개념 탭째 걷어 아래 FORBIDDEN_MAP_VIEWS로 막는다.)
 // 같은 블록의 conceptTitle도 넣지 않는다 — 개념 페이지 쪽에서 자연스럽게 쓸 일반 이름이라 오탐 위험.
 // 09-25 감사 B6(이월 2)가 더한 1개 — localeCompare(결정론 규약: 문자열 정렬은 @/lib/cmp cmpStr 한 벌. 로케일 순은 실행
 // 환경마다 좌표·저장 기준선·LLM 프롬프트 순서를 바꾼다 — 화면 전용 목록도 예외 없음. 테스트 파일은 범위 밖).
@@ -122,6 +122,12 @@ const EXTS = new Set([".ts", ".tsx", ".mts", ".mjs", ".ps1"]);
 // searchParams.comets(`?comets=demo` 시연)는 살아 있다 — `comet\b`라 걸리지 않는다.
 // 지도 UX R27이 걷은 L0 Area 번들 — 앵커 쌍 강줄기(bundleGroups, 줌<0.5 띠). 어느 별에도 닿지 않아 감상만 가렸다.
 const FORBIDDEN_L0_BUNDLE = /\bbundleGroups\b/g;
+// 2026-11-18 지도 보기 구조(사용자 결정 S1 — 배치 2개 계보·출처 + 찾기 + 겹쳐 보기)가 걷은 군집·개념 탭: 배치 함수(clusterLayout · conceptLayout ·
+// anchorPoleLayout · anchorClusterPayload) · 개념 허브(conceptHubsFromNodes · CONCEPT_HUB_R · CONCEPT_RING_R) · 군집 상수·타입(CLUSTER_R_MAX · CLUSTER_TAU ·
+// RESIDUAL_RADIUS · ClusterPole) · 군집 API(api/graph/cluster) · 옛 탭 설명(PEOPLE_MODE_DESCRIPTION) · 화면 말 "지도에서 개념 모드".
+// 군집만의 정보(두 앵커 사이 · 잔여 구성)는 별 카드 한 줄(anchors/load.ts fitOf)과 앵커 관리(anchors/review.ts)가, 개념은 ?concept= 찾기가 맡는다.
+const FORBIDDEN_MAP_VIEWS =
+  /\b(clusterLayout|conceptLayout|anchorPoleLayout|anchorClusterPayload|conceptHubsFromNodes|CONCEPT_HUB_R|CONCEPT_RING_R|CLUSTER_R_MAX|CLUSTER_TAU|RESIDUAL_RADIUS|ClusterPole|PEOPLE_MODE_DESCRIPTION)\b|api\/graph\/cluster|지도에서 개념 모드/g;
 const FORBIDDEN_COMET_V3 =
   /\b(cometV3|COMET3_\w+|SAT3_\w+|drawComet3|createComet3Sprites|Comet3Sprites|Comet3Params|comet3Sprites|LIGHT_BOW_\w+|LIGHT_COMET_SMEAR_DUST_\w+|LIGHT_COMET_ION_ALPHA_MUL|LIGHT_COMET_DUST_WIDTH|LIGHT_COMET_DUST_MIN|COMET_DUST_SPEED|COMET_DUST_CAP|COMET_DUST_SPREAD|dustBudget|COMET_DUST_TAIL_SPLIT_DEG|COMET_TAIL_BEND|createSatTailSprite|satTailSprite|SAT_TAIL_SPRITE_W|SAT_TAIL_SPRITE_H|SAT_TAIL_ALPHA|SAT_TAIL_WIDTH)\b|searchParams\.comet\b/g;
 const FORBIDDEN_STARS_LIGHT =
@@ -200,6 +206,10 @@ describe("은퇴 이름 트립와이어(실행 구조 리뉴얼)", () => {
     expect(scan(FORBIDDEN_L0_BUNDLE, () => false)).toEqual([]);
   });
 
+  it("지도 보기 구조(2026-11-18) — 군집·개념 탭의 배치·허브·상수·API가 코드로 되돌아오지 않는다", () => {
+    expect(scan(FORBIDDEN_MAP_VIEWS, () => false)).toEqual([]);
+  });
+
   it("은퇴 잡 이름의 값(evolution·weekly)은 LEGACY_HOLDERS 밖 코드에서 0건", () => {
     expect(scan(LEGACY, (rel) => LEGACY_HOLDERS.has(rel)).filter((h) => !isTriggerWeekly(h))).toEqual([]);
   });
@@ -269,6 +279,9 @@ describe("은퇴 이름 트립와이어(실행 구조 리뉴얼)", () => {
       "src/app/gaps/page.tsx", "src/app/gaps/gap-cells.tsx",
       // 2026-10-23 별 빛 정식 — 빛살 문턱 테스트는 연출 수치 정본 핀(tests/graph/fx-scale.test.ts)으로 이사.
       "tests/graph/spike.test.ts",
+      // 2026-11-18 지도 보기 구조 — 군집 탭(극점 배치·PCA API)과 개념 탭(빈도 허브)을 걷었다. 군집만의 정보는 별 카드 한 줄과 앵커 관리가 맡는다.
+      "src/app/api/graph/cluster/route.ts", "src/graph/anchor-cluster.ts", "src/anchors/layout.ts", "src/graph/concept-hubs.ts",
+      "tests/graph/anchor-cluster.test.ts", "tests/anchors/layout.test.ts", "tests/graph/concept-hubs.test.ts",
       // 2026-09-24 문서 은퇴 — ARCHITECTURE.md가 대체(§5 머리). 옛 내용은 git 이력.
       "docs/SESSION_HANDOFF.md", "docs/superpowers/plans/ROADMAP.md",
     ];

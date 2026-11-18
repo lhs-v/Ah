@@ -41,10 +41,10 @@ describe("loadPaperAnchors", () => {
     const v = await loadPaperAnchors(db);
     expect(v).toMatchObject({ anchors: [], overlaps: [], paperCount: 4, residualCount: 4 });
     expect(v.assign.byPaper.size).toBe(4);
-    expect(v.byPaper.get(id.pA)).toEqual({ anchorId: null, name: null, slug: null, hue: RESIDUAL_HUE, sims: [], residual: true });
+    expect(v.byPaper.get(id.pA)).toEqual({ anchorId: null, name: null, slug: null, hue: RESIDUAL_HUE, sims: [], residual: true, fit: null });
     expect(v.byPaper.has(id.noVec) || v.byPaper.has(id.otherModel)).toBe(false);
     expect(v.proposals.map((p) => [p.name, p.residualCount])).toEqual([["Beta", 1], ["Alpha", 1], ["Gamma", 1]]); // 태스크 먼저
-    expect(paperAnchorOf(v, id.noVec)).toEqual({ anchorId: null, name: null, slug: null, hue: RESIDUAL_HUE, sims: [], residual: true });
+    expect(paperAnchorOf(v, id.noVec)).toEqual({ anchorId: null, name: null, slug: null, hue: RESIDUAL_HUE, sims: [], residual: true, fit: null });
   });
 
   it("제안 focus — 벡터 보유 논문의 30% 이상에 링크된 엔티티는 빠진다 · 총 링크는 벡터 보유 논문만 센다(분모와 같은 모집단)", async () => {

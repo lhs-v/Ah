@@ -1,5 +1,5 @@
 /**
- * GET /api/anchors — /graph 범례 state를 돌려준다(로더 부산물 그대로 · 스펙 §3).
+ * GET /api/anchors[?detail=1] — /graph 범례 state를 돌려준다(로더 부산물 그대로 · 스펙 §3). detail=1이면 관리 페이지의 점검 목록·하늘 순서까지.
  *   경로는 R10에 따라 /api/anchors다. 스펙 §3의 /api/anchors/state 표기는 조립 때 각주로 정정한다.
  *   T5 토글·T7 범례가 이 경로를 쓴다.
  *   byPaper·assign은 싣지 않는다. 둘 다 논문 수만큼 커지고, 노드 색·배치는 서버 렌더가 같은 로더에서 직접 읽는다.
@@ -9,15 +9,23 @@
  */
 import { NextResponse } from "next/server";
 import { db } from "@/db/client";
-import { loadPaperAnchors } from "@/anchors/load";
+import { loadAnchorReview, loadPaperAnchors } from "@/anchors/load";
+import { loadSkyOrder, skyOrderMaterialFor } from "@/anchors/sky-order-store";
 import { addAnchor } from "@/anchors/store";
 import { parseAnchorPost } from "./validate";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(req?: Request) {
   const v = await loadPaperAnchors(db);
-  return NextResponse.json({ anchors: v.anchors, overlaps: v.overlaps, proposals: v.proposals, residualCount: v.residualCount, paperCount: v.paperCount });
+  const state = { anchors: v.anchors, overlaps: v.overlaps, proposals: v.proposals, residualCount: v.residualCount, paperCount: v.paperCount };
+  // ?detail=1 — 앵커 관리 페이지(/anchors)가 바꾼 뒤 다시 읽을 때: 점검 목록(잔여 구성 · 두 앵커 사이 별)과 하늘 순서(지도와 같은 판단 — 집합이 바뀌었으면 여기서 새로 정한다)까지.
+  //   지도 범례(작은 조종 칸)는 기본 응답만 받는다(목록은 관리 페이지 한 곳에만 — 2026-11-18).
+  if (req && new URL(req.url).searchParams.get("detail") === "1") {
+    const [review, sky] = await Promise.all([loadAnchorReview(db, v), skyOrderMaterialFor(db, v).then((m) => loadSkyOrder(db, m))]);
+    return NextResponse.json({ ...state, review, sky });
+  }
+  return NextResponse.json(state);
 }
 
 export async function POST(req: Request) {

@@ -125,7 +125,24 @@ type EntityMap = { lens: Lens; collapsed: boolean; nodes: EntityNode[]; edges: E
 
 ego 포커스 뷰(E3) · 키보드 노드 순회·ARIA 목록 · 표 뷰 · 노드별 상위 기관 펼침 애니메이션 · 저자 논문 소속 재료 보강(5/113 — 첫 페이지 추출기는 사용자 "굳이 필요 없음". → 기관 스펙 §15가 대체, 2026-11-15: 첫 쪽 소속 읽기 잡 `affiliations`) · 두 연도 나란히 보기 · 상위 기관 component/associate 구분 · 이동 판정 강화(연속 논문에서 바뀌고 이전 소속이 다시 안 나올 때만).
 
-## §9 사람 보기 — 리뉴얼 시안(2026-11-15, 브랜치 graph-spread, 사용자 폴드 비교 대기)
+## §9 사람 보기 — 리뉴얼 시안(2026-11-15, 브랜치 graph-spread, 사용자 폴드 비교 대기) → **찾기 `기관·저자로 찾기`(2026-11-18)**
+
+> **2026-11-18 지도 보기 구조(사용자 결정 S1 — 지도 UX 스펙 §12 · 검토 `docs/2026-11-18-map-views-review/README.md` §2.3·§4.3)**: 사람 보기는 배치가
+> 아니라 **찾기**다(VOSviewer "지도 하나에는 항목 종류 하나" · Inciteful의 저자·기관 목록). 탭 줄의 `기관·저자`를 걷고 왼쪽 창 찾기 묶음의
+> `기관·저자로 찾기`(폴드 칩 `기관·저자`)가 같은 목록·카드를 연다. 달라진 것:
+> - **두 배치 모두**: 계보에서는 고른 별을 별자리 선으로 잇고, 출처(은하수)에서는 선 없이 밝히기만 한다. 배치를 바꿔도 찾기를 닫지 않는다(옛 `closePeople`).
+>   출처의 물줄기 카드가 열려 있으면 그 카드가 먼저다(오른쪽 카드 자리는 한 번에 하나).
+> - **다른 찾기와 교집합**: 검색 · 출처 거르기 · 앵커만 · 개념 찾기와 함께 켜면 모두 맞는 별만(지도 UX §12.3).
+> - **별을 누르면**: 논문 카드가 먼저(그대로) — 이제 카드 맨 위에 **맥락 한 줄**이 선다: `이 별의 OpenAI 저자 · Alec Radford 외 2명 · OpenAI 별 15개 중 5번째 ‹ ›`
+>   (저자 찾기 `Alec Radford의 별 9개 중 2번째` · 오간 사람 `이 별의 오간 사람 · Dario Amodei 외 1명 · OpenAI → Anthropic 오간 사람의 별 12개 중 3번째`).
+>   ‹ ›는 그 엔티티의 별 사이를 발표 시기 순으로 옮긴다. 하늘은 인용 점화로 덮이지 않는다 — 찾은 별 밖으로 가는 관계선은 숨기고(카드의 `모두 보기`로 켠다)
+>   그 관계 별은 한 단계 흐리게 둔다. 앞말의 재료는 기관 렌즈 응답의 `EntityNode.leads`(논문마다 그 기관 — 접으면 계열 — 소속으로 `paper_authors.affiliations`에
+>   적힌 저자 중 저자 순서 맨 앞 이름 + 나머지 수 · `src/entity-map/load.ts` · 테스트 `tests/entity-map/load.test.ts`).
+> - **주소**: 찾기 = `lens=`(+ `ent=`) · 출처 위면 `mode=venue&lens=…` · 옛 `?mode=entity&lens=&ent=`는 계보 위 이 찾기를 연다. **`ent=`는 id와 slug를 다 받는다**
+>   (`?mode=entity&ent=openai`가 조용히 무시되던 버그 — `people-lens.ts pickEntity`) · 찾아지면 주소에 slug로 적는다. 기관 페이지 `지도에서 X 보기 →`는 `ent=<slug>`로
+>   그 기관을 골라 둔다(산하로 접힌 기관은 지도에 노드가 없어 목록까지).
+> - **목록의 앵커 절 순서** = 하늘의 앵커 순서(`src/graph/anchor-order.ts` — 계보의 인용 기준 순서 한 벌, 지도 UX §12.5) 뒤에 잔여. 카드의 앵커 줄(편수 많은 순)은 그대로.
+> - 머리 글: kindLabel `기관·저자로 찾기`(옛 "사람 보기") · 메타 "… · 고르면 그 별들이 지도에서 켜집니다(계보에서는 별자리로 잇습니다)". 옛 설명 상수 `PEOPLE_MODE_DESCRIPTION`은 걷었다.
 
 사용자 11-14~15: "기관·저자는 아예 새로 리뉴얼하는 게 좋아 보인다" → "기존 구조는 아닌 것 같다 — 무엇을 직관적으로 보여 주려는지 모르겠다" → 질문 넷 중 추천(①·③ 중심)으로 "한번 진행해 봐". 원인: 이 지도는 노드 크기·색 고리·두 배치·인용 흐름·이동·공저·껍질·슬라이더 여덟 신호를 한 그림에 겹쳐 어느 질문의 답인지가 흐렸고, 데스크톱 1440×900 기준이라 폴드는 대상도 아니었다(§4).
 
@@ -140,7 +157,7 @@ ego 포커스 뷰(E3) · 키보드 노드 순회·ARIA 목록 · 표 뷰 · 노�
 ### 9.2 화면
 | 자리 | 데스크톱 | 폴드 |
 |---|---|---|
-| 들어가기 | 모드 `기관·저자` — 하늘은 계보 그대로(모드 값도 geneology — 배치·별빛 띠·점화 재사용), 주소 `?mode=entity&lens=&ent=` | 같음 |
+| 들어가기 | ~~모드 `기관·저자`~~ → 왼쪽 창 찾기 `기관·저자로 찾기`(2026-11-18) — 하늘은 지금 배치 그대로(계보 · 출처 — 배치·별빛 띠·점화 재사용), 주소 `lens=&ent=`(옛 `?mode=entity&lens=&ent=`도 연다) | 칩 `기관·저자` |
 | 목록 | 오른쪽 카드 자리(`CardShell` side) | 아래 시트 half·full — 지도와 같이 쓰는 비모달(HIG Sheets · Material 표준 시트) |
 | 카드 | 같은 자리가 고른 엔티티 카드로: 내 하늘에 남긴 빛(논문·지도의 별·서재 인용·활동·떠오름) · 앵커(작은 별 점 + 번지는 막대) · 논문(연도순, 누르면 지도에서 그 별) · 함께 쓴 저자/오간 사람이 있는 기관 · 서재 안에서 오간 인용 | 같음 |
 | 해제 | `← 목록` · Esc(논문 카드가 없을 때) · 닫기 = 사람 보기 끝 | 시트 닫기 = 끝 |
@@ -151,10 +168,10 @@ ego 포커스 뷰(E3) · 키보드 노드 순회·ARIA 목록 · 표 뷰 · 노�
 `GET /api/graph/entity?lens=`(옛 지도 응답 그대로 — 노드 문턱 기관 2편·저자 3편, E4). 11-15 실측: 기관 노드 45(미달 68) · 저자 346(미달 7,076). 큰 앵커는 순위가 선다(추론: Google 14 · Meta 7 · MIT 5 · 강화학습: OpenAI 5 · Google 4). 작은 앵커(Agent Memory)는 기관마다 1편씩이라 얕다 — 앵커 단위 문턱은 이월.
 
 ### 9.4 코드·시안 토글
-순수 `src/graph/people-lens.ts`(`peopleByAnchor`·`risingOf`·`anchorCountsOf`·`relatedOf`·`entityStars` — 테스트 `tests/graph/people-lens.test.ts`) · 화면 `src/app/graph/people-view.tsx`(`PeopleList`·`PeopleCard`) · 지도 `graph3-client`(`people`·`peopleSel` 상태, `constellationOf` 사람 갈래, `drawPeopleConstellation`, `composePeople`, 모드 버튼, 주소) · 설명 `mode-copy` `PEOPLE_MODE_DESCRIPTION`. 토글 `?people=0` = 옛 엔티티 지도(비교용). 정식 때 지울 것: `peopleDefault`·`?people=`·`EntityMapClient` 조기 반환과 옛 지도 파일(entity-map-client·legend·card·ui, `src/entity-map`의 배치·껍질 — API의 layouts·hulls 계산 포함).
+순수 `src/graph/people-lens.ts`(`peopleByAnchor`(+ 하늘 순서 `order`)·`risingOf`·`anchorCountsOf`·`relatedOf`·`entityStars`·`pickEntity` — 테스트 `tests/graph/people-lens.test.ts`) · 화면 `src/app/graph/people-view.tsx`(`PeopleList`·`PeopleCard`) · 지도 `graph3-client`(`people`·`peopleSel` 상태, `constellationOf` 사람 갈래, `drawPeopleConstellation`(계보만), `composePeople`, 찾기 단추 `togglePeopleFind`, 맥락 줄 `cardContext`, 주소) · 말 `mode-copy` `FIND_COPY`(옛 `PEOPLE_MODE_DESCRIPTION`은 2026-11-18에 걷었다). 토글 `?people=0` = 옛 엔티티 지도(비교용). 정식 때 지울 것: `peopleDefault`·`?people=`·`EntityMapClient` 조기 반환과 옛 지도 파일(entity-map-client·legend·card·ui, `src/entity-map`의 배치·껍질 — API의 layouts·hulls 계산 포함).
 
 ### 9.5 하지 않음·이월
-줄마다 연도별 스파크라인(Tufte · Javed 외 2010 · 폰은 선형이 빠르다 — Brehmer 외 2019) · 두 엔티티 비교 고정(Stellarium 쌓기) · 앵커 단위 문턱 · 하늘 위 엔티티 이름 글씨 · 지도의 별에서 그 논문의 기관·저자로 들어가기. 레퍼런스 23건 = `reports/graph-ux/2026-11-15-people-view/research-sources.md`.
+줄마다 연도별 스파크라인(Tufte · Javed 외 2010 · 폰은 선형이 빠르다 — Brehmer 외 2019) · 두 엔티티 비교 고정(Stellarium 쌓기) · 앵커 단위 문턱 · 하늘 위 엔티티 이름 글씨 · ~~지도의 별에서 그 논문의 기관·저자로 들어가기~~(2026-11-18 맥락 줄이 반쯤 맡는다 — 이 별의 그 기관 저자 · 몇 번째 · ‹ ›). 레퍼런스 23건 = `reports/graph-ux/2026-11-15-people-view/research-sources.md`.
 
 ### 9.6 셋째 렌즈 `오간 사람` — 시안(2026-11-16, sources §3-3 A · 사용자 폴드 비교 대기)
 근거 = `reports/institutions/2026-11-16-later-affiliation-ux/sources.md`(참고 번호는 화면의 `근거` 토글이 요소 옆에 보인다). 이동 규칙은 기관 스펙 §15.6

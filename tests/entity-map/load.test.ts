@@ -142,6 +142,20 @@ describe("loadEntityMap", () => {
     expect((bobMove.evidence as { paper: string }[]).map((x) => x.paper).sort()).toEqual([w.p2, w.p3].sort());
   });
 
+  it("기관 렌즈 leads — 논문마다 그 기관(접으면 계열) 소속으로 적힌 저자: 저자 순서가 가장 앞인 이름 + 나머지 수(지도 찾기 맥락 줄 재료)", async () => {
+    const w = await world();
+    const folded = await loadEntityMap(w.db, "institution", { collapseParents: true });
+    const google = bySlug(folded, "google");
+    expect(google.leads?.[w.p2]).toEqual({ first: "alice", more: 2 }); // alice@Google 0 · bob@DeepMind 1(계열) · carol@Google 2
+    expect(google.leads?.[w.p3]).toEqual({ first: "bob", more: 1 }); // alice는 이 논문에서 OpenAI
+    expect(bySlug(folded, "openai").leads?.[w.p4]).toEqual({ first: "dan", more: 1 });
+    const open = await loadEntityMap(w.db, "institution", { collapseParents: false });
+    expect(bySlug(open, "deepmind").leads?.[w.p2]).toEqual({ first: "bob", more: 0 }); // 펼치면 그 기관 자신만
+    expect(bySlug(open, "google").leads?.[w.p2]).toEqual({ first: "alice", more: 1 });
+    const authorsLens = await loadEntityMap(w.db, "author", { collapseParents: true });
+    expect(authorsLens.nodes.every((n) => n.leads === undefined)).toBe(true); // 저자 렌즈엔 싣지 않는다
+  });
+
   it("저자 렌즈 — 문턱 3편 · 그 외 dan·eve · hullGroup = current_affiliation을 별칭 원장으로 접은 기관 · 공저 엣지 · 이동 없음", async () => {
     const w = await world();
     const m = await loadEntityMap(w.db, "author", { collapseParents: true });

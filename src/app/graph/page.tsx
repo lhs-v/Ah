@@ -1,7 +1,10 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 import { db } from "@/db/client";
+import { and, eq } from "drizzle-orm";
+import { methods } from "@/db/schema";
 import { loadGraph2 } from "@/graph/query2";
+import { loadSkyOrder } from "@/anchors/sky-order-store";
 import { loadJournal } from "@/journal/sessions";
 import { isSlot, toLens } from "@/graph/journal-lens";
 import { cometRuleOf } from "@/graph/comet-rise";
@@ -43,7 +46,21 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
   const stripDefault = searchParams.strip !== "0";
   const peopleDefault = searchParams.people !== "0"; // 시안 비교(엔티티 지도 스펙 §9 사람 보기) — ?people=0이면 `기관·저자`가 옛 엔티티 지도. 정식이 되면 지운다. // 시안 비교(지도 UX §10 별빛 띠) — 화면의 `별빛 띠`로 바로 바꾼다. 정식이 되면 지운다.
   // 관측 일지 렌즈(일지 2묶음 → 지도 UX §1): 관측 일지를 지도에 싣는다 — 세션 순서·별 id만(toLens). 순회·별자리·질문 목록의 재료.
-  const [graph, journal] = await Promise.all([loadGraph2(db), loadJournal(db).then(toLens)]);
+  // concept 파라미터(지도 보기 구조 2026-11-18 — 개념 탭을 걷고 들인 찾기): /graph?concept=<slug> — 개념 페이지 `지도에서 X를 쓴 별 보기 →`. 그 개념을 쓴
+  //   별만 켠다. 이름은 여기서 풀어 싣는다(slug를 화면 말로 쓰지 않게). 활성 개념이 아니면 조용히 무시.
+  const conceptSlug = typeof searchParams.concept === "string" ? searchParams.concept : undefined;
+  const [graph, journal, conceptRows] = await Promise.all([
+    loadGraph2(db), loadJournal(db).then(toLens),
+    conceptSlug ? db.select({ slug: methods.slug, name: methods.name }).from(methods).where(and(eq(methods.slug, conceptSlug), eq(methods.status, "active"))) : Promise.resolve([]),
+  ]);
+  const initialConcept = conceptRows[0] ?? undefined;
+  // 하늘의 앵커 순서(지도 보기 구조 2026-11-18 — 한 순서를 하늘 칸·앵커 칩·범례·사람 목록 절이 함께 쓴다). 앵커 집합이 바뀌었을 때만 새로 정해 저장한다
+  //   (src/anchors/sky-order-store.ts — 저장은 베스트 에포트: 표가 없거나 읽기 전용이면 계산한 순서만 쓴다).
+  const skyOrder = await loadSkyOrder(db, {
+    anchors: (graph.anchors ?? []).map((a) => ({ id: a.id, name: a.name })),
+    papers: graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active").map((n) => ({ id: n.id, anchorId: n.anchorId })),
+    links: graph.links,
+  });
   // G-3(07-22 사용자 "지도는 왜 서재로만 돌아가나"): /graph도 ?from= 수신 — G-2a 수신 목록의 누락분.
   //   서버 컴포넌트라 searchParams에서 직접 해석(클라 시딩 불요). 폴백은 기존 서재.
   const back = backTarget(searchParams.from, "/library");
@@ -61,7 +78,7 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
           <Link href={back} style={{ fontSize: FS[0], color: "var(--muted)", flex: "0 0 auto" }}>{backLabel(back)}</Link>
         </header>
       )}
-      <Graph3Client graph={graph} initialFocusId={focus} arrive={arrive} journal={journal} initialSessionId={session} layoutTouch={layoutTouch} cometsDemo={cometsDemo} cometRuleDefault={cometRuleDefault} cometSwitch={cometSwitch} spreadDefault={spreadDefault} guidedDefault={guidedDefault} stripDefault={stripDefault} peopleDefault={peopleDefault} />
+      <Graph3Client graph={graph} skyOrder={skyOrder} initialConcept={initialConcept} initialFocusId={focus} arrive={arrive} journal={journal} initialSessionId={session} layoutTouch={layoutTouch} cometsDemo={cometsDemo} cometRuleDefault={cometRuleDefault} cometSwitch={cometSwitch} spreadDefault={spreadDefault} guidedDefault={guidedDefault} stripDefault={stripDefault} peopleDefault={peopleDefault} />
     </main>
   );
 }

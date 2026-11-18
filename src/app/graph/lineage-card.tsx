@@ -28,6 +28,14 @@ export function shownRelationCount(total: number, stage: "peek" | "half" | "full
   return Math.min(total, stage === "peek" ? 0 : stage === "half" ? SHEET_HALF_RELATIONS : shownCount);
 }
 
+/** 찾기 맥락 줄(지도 보기 구조 2026-11-18 §4.3) — 찾기(검색 · 기관·저자 · 출처 거르기 · 앵커만)가 켜진 채 별을 고르면 카드 맨 위 한 줄.
+ *  lead = 이 별에서 그 찾기가 무엇인가("이 별의 OpenAI 저자 · Alec Radford 외 2명") · count = 찾은 별 중 몇 번째 · ‹ › = 찾은 별 사이(발표 시기 순).
+ *  hidden = 찾은 별 밖으로 이어진 인용선(지도에서 숨김) 수의 말과 `모두 보기`. 말은 src/graph/find-context.ts. */
+export type CardContext = {
+  lead: string | null; count: string; onPrev: () => void; onNext: () => void;
+  hidden: { text: string; shown: boolean; onToggle: () => void } | null;
+};
+
 /** 입장 줄(일지 2묶음) 재료 —이 별이 선 관측 세션과 그 별을 다시 본 세션 수. 부모(graph3-client)가 관측 일지 렌즈에서 계산해 넣는다.
  *  일지 밖 노드(스텁·일지에 없는 논문)는 null → 줄 없음. */
 export type CardEntry = { sessionId: string; kind: LensSession["kind"]; label: string; day: string; revisits: number };
@@ -159,6 +167,8 @@ export function LineageCard({
   onCenterSelf,
   activeId = null,
   stripMode = false,
+  context = null,
+  fitLine = null,
 }: {
   // E-3 §1.10: lane 철거 — 카드는 id·title·hue·kind만 소비.
   node: { id: string; title: string; hue?: string | null; isStub?: boolean } | null;
@@ -190,6 +200,10 @@ export function LineageCard({
   activeId?: string | null;
   /** 별빛 띠가 켜져 있다 — 관계 머리를 띠와 같은 방향(왼쪽 과거 · 오른쪽 미래)으로 적는다. */
   stripMode?: boolean;
+  /** 찾기 맥락 줄 — 찾기가 켜져 있을 때만(없으면 줄 없음). */
+  context?: CardContext | null;
+  /** 앵커 맞춤 한 줄("두 앵커 사이: Agents · Agent Memory") — 군집 탭에서 옮겨 온 정보(§4.4). 없으면 줄 없음. */
+  fitLine?: string | null;
 }) {
   const sheet = variant === "sheet";
   const stage = sheet ? sheetStage : "full";
@@ -336,8 +350,42 @@ export function LineageCard({
   // 위성 탭(§3.4)으로 연 peek — 들어온 때 줄 대신 자원 줄.
   const peekResources = sheet && stage === "peek" && sheetFocus === "resources";
 
+  // ‹ › 단추 — 보이는 크기는 글 줄 높이(peek 세 줄 안에 제목이 남게), 폴드 시트는 누르는 자리만 위아래로 TOUCH_TARGET까지 넓힌다
+  //   (안쪽 여백 + 같은 크기의 바깥 음수 여백 — 오간 사람 카드의 작은 글 링크와 같은 수).
+  const stepPad = sheet ? (TOUCH_TARGET - 24) / 2 : 0;
+  const stepBtn: React.CSSProperties = {
+    flex: "0 0 auto", minWidth: sheet ? 36 : 26, height: 24 + stepPad * 2, padding: `${stepPad}px 0`, margin: `-${stepPad}px 0`,
+    border: "none", background: "transparent", cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center",
+  };
+  const stepFace: React.CSSProperties = {
+    display: "inline-flex", alignItems: "center", justifyContent: "center", width: "100%", height: 24, borderRadius: RADIUS,
+    border: "1px solid var(--border)", color: "var(--text)", fontSize: FS[0], lineHeight: 1,
+  };
   return (
     <CardShell stripHue={hue} onClose={onClose} variant={variant}>
+      {/* ── ⓪ 찾기 맥락 줄(§4.3): 찾기가 켜져 있으면 맨 위 — 이 별이 그 찾기에서 무엇인가 + 몇 번째 + ‹ ›. 카드 종류는 바뀌지 않는다(별은 언제나 논문). ── */}
+      {context && (
+        <div role="group" aria-label="찾은 별 사이 옮기기" data-find-context="" style={{
+          display: "flex", alignItems: "center", gap: GAP.inner / 2, marginBottom: peek ? GAP.inner / 2 : GAP.inner, paddingRight: 24, // 오른쪽 위 × 자리
+          fontSize: FS_BADGE, lineHeight: 1.45, color: "var(--text)",
+        }}>
+          {/* 폴드 peek은 세 줄(제목·메타·들어온 때)이 정해져 있다 — 앞말은 half부터, 이 줄은 한 줄로 자른다. */}
+          <span style={{ flex: "1 1 auto", minWidth: 0, ...(peek ? { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } : {}) }}>
+            {context.lead && !peek && <><span>{context.lead}</span><span style={{ color: CARD.muted }}> · </span></>}
+            <span style={{ color: context.lead && !peek ? CARD.muted : "var(--text)" }}>{context.count}</span>
+          </span>
+          <button type="button" aria-label="찾은 별 중 이전 별" title="이전 별(발표 시기 순)" onClick={context.onPrev} style={stepBtn}><span style={stepFace}>‹</span></button>
+          <button type="button" aria-label="찾은 별 중 다음 별" title="다음 별(발표 시기 순)" onClick={context.onNext} style={stepBtn}><span style={stepFace}>›</span></button>
+        </div>
+      )}
+      {context?.hidden && !peek && (
+        <div style={{ marginTop: -GAP.inner / 2, marginBottom: GAP.inner, fontSize: FS_BADGE, color: CARD.muted, lineHeight: 1.45 }}>
+          {context.hidden.text} ·{" "}
+          <button type="button" onClick={context.hidden.onToggle} style={{ background: "none", border: "none", padding: 0, color: "var(--link)", fontSize: FS_BADGE, cursor: "pointer", minHeight: sheet ? TOUCH_TARGET : undefined }}>
+            {context.hidden.shown ? "다시 숨기기" : "모두 보기"}
+          </button>
+        </div>
+      )}
       {/* ── ① 정체 ─────────────────────────────────────────────────────────── */}
       <CardHead
         title={node.title}
@@ -348,6 +396,11 @@ export function LineageCard({
           </span>
         ) : undefined}
       />
+      {/* 앵커 맞춤 한 줄(§4.4 — 군집 탭에서 옮겨 옴): 두 앵커 사이에 걸친 별 · 어느 앵커에도 들지 않은 별의 가장 가까운 앵커. 말로 쓴다(수 대신).
+          폴드 peek(세 줄 고정)에서는 half부터. */}
+      {fitLine && !peek && (
+        <div data-anchor-fit="" style={{ marginTop: GAP.inner / 2, fontSize: FS_BADGE, color: CARD.muted, lineHeight: 1.45 }}>{fitLine}</div>
+      )}
       {/* 입장 줄(일지 2묶음): 이 별이 언제·어떤 질문으로 들어왔나 — 라벨은 일지 두루마리의 그 행, [이 세션 짚기]는 그 질문 고정(별자리). */}
       {/* 위성 탭 peek(§3.4): 들어온 때 줄 대신 자원 줄(레포·HF 링크) + 논문 열기. */}
       {peekResources && (

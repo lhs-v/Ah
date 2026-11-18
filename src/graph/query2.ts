@@ -10,7 +10,7 @@ import { loadAliasMap, loadInstitutionsById } from "@/institutions/rebuild";
 import { orgSearchLine, paperOrgsOf } from "@/institutions/display";
 // 앵커 묶음(스펙 §3): 노드의 색·상위 그룹은 앵커 소속이 든다 — loadPaperAnchors를 요청당 1회(A7 저장 없음).
 //   잔여(문턱 미달·임베딩 없음)·스텁 = id/slug/name null + RESIDUAL_ANCHOR.hue. 통계 도넛(map-stats)도 같은 로더를 읽는다(G-1).
-import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
+import { loadPaperAnchors, paperAnchorOf, type AnchorFit } from "@/anchors/load";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { yearOf } from "@/lib/year";
 
@@ -19,8 +19,7 @@ import { yearOf } from "@/lib/year";
 export type G2Node = {
   id: string; // 논문 uuid 또는 "stub:{arxivId}"
   // (구 "concept" kind는 감사 B4(A13)에서 계약째 삭제 — 08-04 위키 동결 뒤 서버가 낸 적이 없고, 그것을 그리던
-  //  graph3-client 개념 버블(convex hull)도 함께 지웠다. 지도 "개념 모드"는 별개다 — 클라가 methodSlugs로
-  //  `method:` 허브를 직접 배치한다.)
+  //  graph3-client 개념 버블(convex hull)도 함께 지웠다. 지도 "개념 모드"(methodSlugs 허브 배치)는 2026-11-18에 걷었고, methodSlugs는 검색·?concept= 찾기가 읽는다.)
   kind: "paper" | "stub";
   title: string;
   alias: string;
@@ -31,6 +30,9 @@ export type G2Node = {
   anchorName: string | null;  // 1순위 앵커 이름(섹터 라벨·검색) · 잔여 null(화면은 RESIDUAL_ANCHOR.name)
   anchorHue: string;          // hueForPosition(position) · 잔여 RESIDUAL_ANCHOR.hue — 전 모드 노드 채움색
   anchorSims: number[];       // 앵커 전체에 대한 centered cosine(anchors.position 순 — R2) · 앵커 0·임베딩 없음 = []
+  // 앵커 맞춤(별 카드 한 줄 — 지도 보기 구조 2026-11-18 §4.3): 두 앵커 사이(1·2순위 차 < AMBIGUOUS_MARGIN) · 잔여의 가장 가까운 앵커.
+  //   로더(anchors/load.ts fitOf)가 앵커 인덱스(R24)로 정한다 — 클라가 anchorSims로 다시 짜지 않는다. 스텁·벡터 없음 = null.
+  anchorFit: AnchorFit | null;
   t: number | null; // 연+월 연속 스케일 x값. 무날짜는 null(자유 배치)
   isMilestone: boolean;
   degree: number;
@@ -65,7 +67,7 @@ export type G2Node = {
   hfDatasetId: string | null;       // 대표 HF 데이터셋 id
   hfDatasetCount: number;           // HF 데이터셋 총 개수
   highlightCount: number;           // 논문에 달린 하이라이트 수
-  methodSlugs: string[];            // CWC 메서드 slug 목록 (concept 모드 허브 배치, E-2 Task 9)
+  methodSlugs: string[];            // 이 논문의 개념(메서드) slug 목록 — 지도 검색(matchNodes)·개념 찾기(?concept=)가 읽는다(옛 개념 탭 허브 배치는 2026-11-18에 걷었다)
   // F-1 §6.6 지도 멤버십: 'active'(지도 실물)·'shelved'(렌더 제외 — 좌하단 도크 대기)·'pending_entry'(미입장·미렌더).
   //   graph3-client가 active만 레이아웃·렌더. 스텁 노드는 논문이 아니므로 'active'.
   mapStatus: "active" | "shelved" | "pending_entry";
@@ -87,7 +89,11 @@ export type G2Link = {
   grade?: number;            // 하중 신호 수 1~3 (§3.3 — 3등급 잉크)
 };
 /** cohort(별빛 띠 §10): 해마다 동년 중앙값 — 서재가 인용한 그해 논문들의 인용 수 중앙값(cohortMedians). */
-export type Graph2 = { nodes: G2Node[]; links: G2Link[]; cohort?: Record<number, number> };
+export type Graph2 = {
+  nodes: G2Node[]; links: G2Link[]; cohort?: Record<number, number>;
+  /** 앵커 목록(position 순 = 색 순서) — 논문이 0편인 앵커까지. 하늘의 앵커 순서(src/graph/anchor-order.ts)의 재료이자 칩·범례의 이름표. */
+  anchors?: { id: string; name: string; hue: string }[];
+};
 
 export const monthValue = (pub: string | null): number | null => {
   const year = yearOf(pub);
@@ -352,6 +358,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         anchorName: an.name,
         anchorHue: an.hue,
         anchorSims: an.sims,
+        anchorFit: an.fit,
         t: tMap.get(p.id) ?? null,
         isMilestone: p.isMilestone,
         degree: degreeMap.get(p.id) ?? 0,
@@ -460,6 +467,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       anchorName: null,
       anchorHue: RESIDUAL_ANCHOR.hue,
       anchorSims: [],
+      anchorFit: null,
       t: null,
       isMilestone: false,
       degree: gap.pids.size,
@@ -515,6 +523,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       anchorName: null,
       anchorHue: RESIDUAL_ANCHOR.hue,
       anchorSims: [],
+      anchorFit: null,
       t: null,
       isMilestone: false,
       degree: referencingPapers.size,
@@ -576,7 +585,10 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
   const nodeIds = new Set(allNodes.map((n) => n.id));
   const allLinks = [...linksOut, ...stubLinks].filter((l) => nodeIds.has(l.source) && nodeIds.has(l.target));
 
-  return { nodes: allNodes, links: allLinks, cohort: cohortMedians(referenceRows) };
+  return {
+    nodes: allNodes, links: allLinks, cohort: cohortMedians(referenceRows),
+    anchors: anchorView.anchors.map((a) => ({ id: a.id, name: a.name, hue: a.hue })),
+  };
 }
 
 /** 동년 중앙값(별빛 띠 §10) — 해마다 이 서재가 인용한 논문들(cited_s2_id로 한 번씩, 행마다 다르면 가장 큰 수)의 인용 수 중앙값.

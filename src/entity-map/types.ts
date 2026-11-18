@@ -28,6 +28,9 @@ export type EntityNode = {
   /** 저자 렌즈: 현재 소속 기관 id(별칭 원장으로 해소) · 없으면 null */
   hullGroup: string | null;
   selfCites: number; inLoad: number; outLoad: number;
+  /** 기관 렌즈만 — 논문마다 이 기관(접기 켜짐이면 계열) 소속으로 적힌 저자: 저자 순서가 가장 앞인 이름 + 나머지 수.
+   *  지도 찾기의 별 카드 맥락 줄 "이 별의 OpenAI 저자 · Alec Radford 외 2명"의 재료(지도 보기 구조 2026-11-18 §4.3). 적힌 저자가 없는 논문은 빠진다. */
+  leads?: Record<string, { first: string; more: number }>;
 };
 
 export type CiteEvidence = { citing: string; cited: string };

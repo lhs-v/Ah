@@ -13,7 +13,8 @@
  */
 import type React from "react";
 import type { EntityMap, EntityNode, Lens, MoveEntry, MoveGroup, MoveLog } from "@/entity-map/types";
-import { peopleByAnchor, anchorCountsOf, relatedOf, risingOf, RISING_MIN } from "@/graph/people-lens";
+import { peopleByAnchor, anchorCountsOf, relatedOf, risingOf, PEOPLE_TOP_N, RISING_MIN } from "@/graph/people-lens";
+import { FIND_COPY } from "@/graph/mode-copy";
 import { anchorInks } from "@/graph/light-color";
 import { AnchorStar, anchorBarStyle } from "@/app/anchor-star";
 import { currentPathWithQuery, withFrom } from "@/app/nav-back";
@@ -67,18 +68,19 @@ function RisingChip({ n }: { n: number }) {
   );
 }
 
-/** 사람 보기 목록 — 렌즈(기관·저자) · 앵커 줄마다 이끄는 곳. 렌즈 `오간 사람`은 MovesList. */
-export function PeopleList({ map, lens, onLens, onSelect, nowYear, loading, variant, onClose }: {
+/** 기관·저자 찾기 목록(지도 왼쪽 창 `기관·저자로 찾기` — 옛 "사람 보기" 탭) — 렌즈(기관·저자) · 앵커 줄마다 이끄는 곳. 렌즈 `오간 사람`은 MovesList.
+ *  절 순서 = 하늘의 앵커 순서(order — src/graph/anchor-order.ts, 지도 보기 구조 2026-11-18) 뒤에 잔여. */
+export function PeopleList({ map, lens, onLens, onSelect, nowYear, loading, variant, onClose, order }: {
   map: EntityMap | null; lens: Lens; onLens: (l: PeopleLensKey) => void; onSelect: (id: string) => void; nowYear: number;
-  loading: boolean; variant: "side" | "sheet"; onClose: () => void;
+  loading: boolean; variant: "side" | "sheet"; onClose: () => void; order?: readonly string[];
 }) {
-  const sections = map ? peopleByAnchor(map, nowYear) : [];
+  const sections = map ? peopleByAnchor(map, nowYear, PEOPLE_TOP_N, order) : [];
   return (
     <CardShell stripHue="var(--border)" onClose={onClose} variant={variant}>
       <CardHead
-        kindLabel="사람 보기"
+        kindLabel={FIND_COPY.people}
         title="앵커마다 누가 이끄나"
-        meta="순위 = 그 앵커에 든 논문 수, 같으면 서재 논문이 인용한 수 · 고르면 그 논문들이 지도에서 별자리로 이어진다"
+        meta="순위 = 그 앵커에 든 논문 수, 같으면 서재 논문이 인용한 수 · 고르면 그 별들이 지도에서 켜집니다(계보에서는 별자리로 잇습니다)"
       />
       <LensSeg lens={lens} onLens={onLens} variant={variant} />
       {loading && <div style={{ fontSize: FS_BADGE, color: CARD.muted, marginTop: GAP.inner }}>불러오는 중</div>}
@@ -195,7 +197,7 @@ export function PeopleCard({ map, node, nowYear, onsky, onBack, onClose, onSelec
         {/* 오간 사람 행은 색 없이 화살과 낱말로만 가른다(sources §4-2 — 금·청록은 별빛 띠·인용 행의 방향 몫이라 뜻이 겹친다). */}
         {near.length === 0 ? <Empty /> : near.map((x) => (
           <CardRow
-            key={x.id}
+            key={`${x.id}${x.out ? ">" : "<"}`} // 같은 기관과 오간 두 방향(→ · ←)이 따로 선다 — 아래 인용 줄과 같은 열쇠(React 중복 열쇠 경고)
             dir={node.kind === "institution" ? (x.out ? "→" : "←") : "공저"}
             title={x.name}
             note={node.kind === "institution" ? (x.out ? fromToText(node.name, x.name) : fromToText(x.name, node.name)) : undefined}
@@ -299,7 +301,7 @@ export function MovesList({ log, view, onView, onLens, onPickPaper, loading, var
   }
   return (
     <CardShell stripHue="var(--border)" onClose={onClose} variant={variant}>
-      <CardHead kindLabel="사람 보기" title="누가 어디서 어디로" meta={MOVES_LIST_META} />
+      <CardHead kindLabel={FIND_COPY.people} title="누가 어디서 어디로" meta={MOVES_LIST_META} />
       <LensSeg lens="moves" onLens={onLens} variant={variant} />
       <MovesSwitch by={view.by} onBy={(by) => onView({ by })} variant={variant} />
       {view.by === "year" && <div style={{ ...MUTED_LINE, marginTop: GAP.inner }}>{MOVE_YEAR_HELP}</div>}

@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import { makeRadialScale, coreRadius, jitterPhase, jitterAt, R_CORE, R_MAX } from "@/graph/singularity";
 import { seriateAreas, buildSectors, assignAngles } from "@/graph/singularity";
 import { edgeLod, spiralPath } from "@/graph/singularity";
-import { clusterLayout, conceptLayout } from "@/graph/singularity";
 import { matchNodes, dockItems, sectorTaskKey, sectorTaskSlug } from "@/graph/singularity";
 
 describe("makeRadialScale — 파워 압축·지평선 재정규화 (§1.1·1.7)", () => {
@@ -190,94 +189,7 @@ describe("spiralPath — 중심 낙하 나선 베지어", () => {
 
 // ── E-2 Task 9: 모드 배치 2종 (군집·개념) — 전부 순수·결정적·사전 배치 (행위자 배치는 엔티티 지도로 대체·삭제) ──
 
-describe("clusterLayout — 임베딩 PCA 2성분+이웃 끌림 (§1.6)", () => {
-  it("결정적: 같은 입력이면 같은 좌표", () => {
-    const emb = new Map<string, number[]>([
-      ["a", [1, 0, 0]], ["b", [0.9, 0.1, 0]], ["c", [0, 1, 0]], ["d", [0, 0.9, 0.1]],
-    ]);
-    const neigh = new Map<string, string[]>([["a", ["b"]], ["b", ["a"]], ["c", ["d"]], ["d", ["c"]]]);
-    const r1 = clusterLayout(emb, neigh);
-    const r2 = clusterLayout(emb, neigh);
-    expect([...r1.entries()]).toEqual([...r2.entries()]);
-  });
-
-  it("빈 입력이면 빈 맵", () => {
-    expect(clusterLayout(new Map(), new Map()).size).toBe(0);
-  });
-
-  it("모든 좌표가 유한하고 반지름이 정규화 범위 안(≤ R_MAX)", () => {
-    const emb = new Map<string, number[]>([
-      ["a", [1, 0, 0, 0]], ["b", [0.8, 0.2, 0, 0]], ["c", [0, 1, 0, 0]],
-      ["d", [0, 0, 1, 0]], ["e", [0, 0, 0.9, 0.1]],
-    ]);
-    const pos = clusterLayout(emb, new Map());
-    for (const { x, y } of pos.values()) {
-      expect(Number.isFinite(x)).toBe(true);
-      expect(Number.isFinite(y)).toBe(true);
-      expect(Math.hypot(x, y)).toBeLessThanOrEqual(R_MAX + 1e-6);
-    }
-  });
-
-  it("이웃 끌림: 이웃이 있으면 이웃 없는 동일 배치보다 이웃과 가까워진다", () => {
-    // a와 b는 임베딩이 멀지만(직교) 이웃으로 지정 → 끌림 후 거리 감소.
-    const emb = new Map<string, number[]>([
-      ["a", [1, 0, 0]], ["b", [0, 1, 0]], ["c", [-1, 0, 0]], ["d", [0, -1, 0]],
-    ]);
-    const noNeigh = clusterLayout(emb, new Map());
-    const withNeigh = clusterLayout(emb, new Map([["a", ["b"]], ["b", ["a"]]]));
-    const dist = (m: Map<string, { x: number; y: number }>) =>
-      Math.hypot(m.get("a")!.x - m.get("b")!.x, m.get("a")!.y - m.get("b")!.y);
-    expect(dist(withNeigh)).toBeLessThan(dist(noNeigh) + 1e-9);
-  });
-});
-
-describe("conceptLayout — 메서드 허브 원·위성 링 (§1.6)", () => {
-  it("빈 입력이면 빈 맵", () => {
-    expect(conceptLayout([], new Map(), []).size).toBe(0);
-  });
-
-  it("허브(top12 메서드)는 반지름 420 원에 등간격 배치", () => {
-    const top12 = ["m1", "m2", "m3"];
-    const pos = conceptLayout([], new Map(), top12);
-    for (const m of top12) {
-      const r = Math.hypot(pos.get(`method:${m}`)!.x, pos.get(`method:${m}`)!.y);
-      expect(r).toBeCloseTo(420, 3);
-    }
-    // 등간격: 3개면 서로 120°
-    const a1 = Math.atan2(pos.get("method:m1")!.y, pos.get("method:m1")!.x);
-    const a2 = Math.atan2(pos.get("method:m2")!.y, pos.get("method:m2")!.x);
-    let d = Math.abs(a1 - a2);
-    if (d > Math.PI) d = 2 * Math.PI - d;
-    expect(d).toBeCloseTo((2 * Math.PI) / 3, 3);
-  });
-
-  it("논문은 소속 허브 주위 링(허브와 가까운 방위), 무소속 메서드 논문은 배치 제외", () => {
-    const top12 = ["m1", "m2"];
-    const nodes = [
-      { id: "p1" }, { id: "p2" }, { id: "orphan" },
-    ];
-    const methodsOf = new Map<string, string[]>([
-      ["p1", ["m1"]], ["p2", ["m2"]], ["orphan", ["mX"]], // mX는 top12 밖
-    ]);
-    const pos = conceptLayout(nodes, methodsOf, top12);
-    expect(pos.has("orphan")).toBe(false); // top12 메서드 없음 → 배치 안 함
-    // p1은 m1 허브 근처(같은 방위 근사)
-    const aHub1 = Math.atan2(pos.get("method:m1")!.y, pos.get("method:m1")!.x);
-    const aP1 = Math.atan2(pos.get("p1")!.y, pos.get("p1")!.x);
-    let d = Math.abs(aHub1 - aP1);
-    if (d > Math.PI) d = 2 * Math.PI - d;
-    expect(d).toBeLessThan(Math.PI / 2); // 허브 방위에서 크게 벗어나지 않음
-  });
-
-  it("다중 소속 논문은 가중 평균각(허브들 사이)에 위치", () => {
-    const top12 = ["m1", "m2"];
-    const nodes = [{ id: "p" }];
-    const methodsOf = new Map<string, string[]>([["p", ["m1", "m2"]]]);
-    const pos = conceptLayout(nodes, methodsOf, top12);
-    expect(pos.has("p")).toBe(true);
-    expect(Number.isFinite(pos.get("p")!.x)).toBe(true);
-  });
-});
+// (군집 배치 clusterLayout·개념 배치 conceptLayout 테스트는 두 탭과 함께 걷었다 — 지도 보기 구조 2026-11-18.)
 
 describe("matchNodes — 검색 매칭 필드 (§4, E-3 재사용)", () => {
   const nodes = [

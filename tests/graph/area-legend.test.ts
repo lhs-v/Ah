@@ -70,17 +70,10 @@ describe("graph/area-legend — showsAreaKey(범례 분야색 절 노출 조건)
   // 노드 채움 = anchorHue(graph3-client drawHue)는 전 모드에서 살아 있는데 Area 키는 계보 전용
   // 칩 행뿐이었다. 칩 행은 격리 토글(areaIsolate)이 붙어 있고 그 소비처 3곳이 모두 계보 전용이라
   // 비계보로 확장하면 죽은 컨트롤이 된다 → 범례에 읽기 전용 절을 둔다.
-  // 모드 목록은 graph3-client의 mode 유니온(geneology·cluster·entity·concept·venue)을 반영한다 — entity는 이 범례를 그리지 않는다.
+  // 배치는 계보·출처 둘(지도 보기 구조 2026-11-18 — 군집·개념 탭을 걷었다). entity(옛 엔티티 지도)는 이 범례를 그리지 않는다.
   it("계보 모드는 숨긴다(Area 칩 행이 이미 전체 키 — 중복 표시 금지)", () => {
     expect(showsAreaKey("geneology", true)).toBe(false);
     expect(showsAreaKey("geneology", false)).toBe(false);
-  });
-
-  it("군집·개념은 항상 표시한다(채움이 무조건 anchorHue)", () => {
-    for (const m of ["cluster", "concept"]) {
-      expect(showsAreaKey(m, true), m).toBe(true);
-      expect(showsAreaKey(m, false), m).toBe(true);
-    }
   });
 
   it("출처 모드는 분야색 토글을 따른다(꺼짐이면 별이 중립 청백 — 키가 거짓이 된다)", () => {

@@ -10,7 +10,7 @@ import { ANCHOR_HUES, RESIDUAL_ANCHOR } from "@/anchors/palette";
 const stat = (id: string, position: number) =>
   ({ id, name: id.toUpperCase(), slug: id, kind: "task" as const, position, hue: ANCHOR_HUES[position], count: 0, ambiguous: 0, noMaterial: false });
 const pa = (anchorId: string | null): PaperAnchor =>
-  ({ anchorId, name: null, slug: null, hue: RESIDUAL_ANCHOR.hue, sims: [], residual: anchorId == null });
+  ({ anchorId, name: null, slug: null, hue: RESIDUAL_ANCHOR.hue, sims: [], residual: anchorId == null, fit: null });
 const view = (byPaper: Record<string, string | null>): AnchorsView =>
   ({ anchors: [stat("a", 0), stat("b", 1)], byPaper: new Map(Object.entries(byPaper).map(([k, v]) => [k, pa(v)])) }) as unknown as AnchorsView;
 

@@ -5,8 +5,10 @@ import { fmtDate } from "@/app/format-time";
 import type { ConceptDetail } from "@/classify/lens-queries";
 import type { ConceptLineageInfo } from "@/curate/history";
 import { FS, FS_BADGE } from "@/app/home/home-scale";
+import { eulreul } from "@/lib/ko-particle";
 
 // 개념 페이지 ① 헤더(§4): 이름·풀네임·별칭·편수·도입연도 + 계보 한 줄 + "이 논문에서만" 배지 + 지도 링크.
+// 지도 링크(지도 보기 구조 2026-11-18 — 개념 탭을 걷었다): 개념 모드 전체가 아니라 이 개념을 쓴 별만 켜는 찾기(/graph?concept=<slug>)로 간다.
 // 배지의 술어는 파생이다(§2.3 — 스키마 없음): 링크 편수 = detail.usage.length.
 export function ConceptHeader(props: { detail: ConceptDetail; lineage: ConceptLineageInfo }) {
   const { detail, lineage } = props;
@@ -42,10 +44,10 @@ export function ConceptHeader(props: { detail: ConceptDetail; lineage: ConceptLi
       </div>
       <div style={{ marginTop: 10 }}>
         <a
-          href={withFrom("/graph?mode=concept", backPath)}
+          href={withFrom(`/graph?concept=${encodeURIComponent(detail.slug)}`, backPath)}
           style={{ display: "inline-block", fontSize: FS[0], color: "var(--accent-teal)", border: "1px solid #2a5a58", borderRadius: 999, padding: "4px 14px", textDecoration: "none" }}
         >
-          지도에서 개념 모드 →
+          지도에서 {detail.name}{eulreul(detail.name)} 쓴 별 보기 →
         </a>
       </div>
     </>

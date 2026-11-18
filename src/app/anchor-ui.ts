@@ -13,6 +13,9 @@ import { ANCHOR_MAX, type AnchorKind } from "@/anchors/vocab";
 import { apiCall, serverCode, type ApiFail, type EntityApiResult } from "@/app/api-call";
 import type { AnchorStat, AssignOutput } from "@/anchors/assign";
 import type { Proposal } from "@/anchors/proposals";
+import type { AnchorReview } from "@/anchors/review";
+import type { SkyOrderView } from "@/anchors/sky-order-store";
+import { eunneun, gwa, iga } from "@/lib/ko-particle";
 import type { PromotionPreview } from "@/anchors/preview";
 import type { PaletteItem } from "@/app/api/palette/route";
 
@@ -68,15 +71,20 @@ export function anchorRemove(id: string): Promise<EntityApiResult<Record<string,
 
 // ── /graph 범례(T7) 몫 ─────────────────────────────────────────────────────────
 
-/** GET /api/anchors 응답 = 로더 부산물 그대로(A7 — 클라는 계산하지 않는다). 경로는 이것 하나다(R10). */
+/** GET /api/anchors 응답 = 로더 부산물 그대로(A7 — 클라는 계산하지 않는다). 경로는 이것 하나다(R10).
+ *  review·sky는 `?detail=1`(앵커 관리 페이지)일 때만 싣는다 — 지도 범례는 작은 조종 칸이라 목록을 받지 않는다(2026-11-18 사용자 "파편화 없이"). */
 export type AnchorsState = {
   anchors: AnchorStat[]; overlaps: AssignOutput["overlaps"]; proposals: Proposal[]; residualCount: number; paperCount: number;
+  /** 잔여 구성 · 두 앵커 사이 별(review.ts) — 관리 페이지만. */
+  review?: AnchorReview;
+  /** 하늘의 앵커 순서(지도와 같은 판단 — src/anchors/sky-order-store.ts) — 관리 페이지만. */
+  sky?: SkyOrderView;
 };
 
 /** GET /api/anchors — cache: "no-store"(범례가 낡은 상태를 보지 않게). 공용 헬퍼가 cache 옵션을 받게 되어(감사 A80)
- *  자체 fetch 사본을 지웠다. */
-export function anchorStateFetch(): Promise<EntityApiResult<AnchorsState>> {
-  return apiCall<AnchorsState>("/api/anchors", "GET", undefined, { cache: "no-store" });
+ *  자체 fetch 사본을 지웠다. detail = 관리 페이지의 점검 목록(review)·하늘 순서(sky)까지. */
+export function anchorStateFetch(detail = false): Promise<EntityApiResult<AnchorsState>> {
+  return apiCall<AnchorsState>(detail ? "/api/anchors?detail=1" : "/api/anchors", "GET", undefined, { cache: "no-store" });
 }
 
 /** PATCH /api/anchors/order — ids는 현재 집합과 정확히 같아야 한다(T3 400 mismatch). 순서 = 색(R2). */
@@ -109,11 +117,26 @@ export function moveInOrder(ids: readonly string[], id: string, dir: -1 | 1): st
   return out;
 }
 
-/** 겹침 경고 줄(A9 — 막지 않고 경고). 문턱(OVERLAP_WARN)은 로더가 이미 걸렀다. */
+/** 거의 같은 앵커 쌍(A9 — 막지 않고 알림 · 문턱 OVERLAP_WARN은 로더가 이미 걸렀다). 지도 범례와 관리 페이지가 같은 말을 쓴다.
+ *  옛 "A ↔ B 거의 같은 축(0.90)"은 "축"이 내부 말이라 바꿨다(지도 보기 구조 2026-11-18) — 수(두 앵커 중심의 닮음)는 줄의 title로. */
 export function overlapLines(state: Pick<AnchorsState, "anchors" | "overlaps">): string[] {
   const name = new Map(state.anchors.map((a) => [a.id, a.name]));
-  return state.overlaps.map((o) => `${name.get(o.a) ?? "?"} ↔ ${name.get(o.b) ?? "?"} 거의 같은 축(${o.sim.toFixed(2)})`);
+  return state.overlaps.map((o) => {
+    const a = name.get(o.a) ?? "?", b = name.get(o.b) ?? "?";
+    return `${a}${gwa(a)} ${b}${eunneun(b)} 거의 같은 주제입니다`;
+  });
 }
+
+/** 색 순서 — ▲▼ 목록의 머리(지도 앵커 범례 · /anchors). 이 순서가 색을 정하고, 하늘의 자리 순서와는 다르다(자리는 인용으로 정한다). */
+export const COLOR_ORDER_HEAD = "색 순서";
+export const COLOR_ORDER_HELP = "▲▼로 바꾸면 앵커 색이 바뀝니다. 하늘의 자리는 인용으로 정해 따로 둡니다.";
+
+/** 승격 제안 머리(지도 범례 · /anchors 후보 — 한 문구). 줄 세우기는 proposals.ts(잔여에 든 비율의 아래 한계 순 · 태스크 먼저 · 범용 제외). */
+export const PROPOSALS_HEAD = "승격 제안(태스크 먼저 · 잔여에 든 비율 순 · 편수가 적으면 낮춰 셈)";
+/** 승격 제안 한 줄의 수 — "잔여 30/30편"(그 개념·태스크가 걸린 논문 중 잔여에 든 논문). */
+export const proposalShareText = (p: Pick<Proposal, "residualCount" | "linkedCount">): string => `잔여 ${p.residualCount}/${p.linkedCount}편`;
+export const proposalShareTitle = (p: Pick<Proposal, "name" | "residualCount" | "linkedCount">): string =>
+  `${p.name}${iga(p.name)} 걸린 논문 ${p.linkedCount}편 중 ${p.residualCount}편이 어느 앵커에도 들지 않았습니다`;
 
 /** 엔티티 페이지 경로. slug가 빈 문자열(대상이 사라진 앵커 — 판정 R1·R12)이면 null: 빈 경로 링크를 만들지 않는다(M21). */
 export function anchorEntityHref(kind: AnchorKind, slug: string): string | null {

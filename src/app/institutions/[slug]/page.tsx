@@ -106,9 +106,11 @@ export default async function InstitutionDetailPage(props: {
 
   const anyMove = view.counts.arrived + view.counts.departed > 0;
   const flows = [view.flows.departed, view.flows.arrived].filter((f): f is NonNullable<typeof f> => f != null);
-  // 지도 링크(§17.5) — 절마다 하나, 목적지가 다르면 말도 다르다: 머리는 기관 렌즈(그 기관을 골라 두지는 못한다 — entity-map-link 한계),
-  //   사람 절은 이 기관으로 거른 `오간 사람` 렌즈. 지도는 캔버스 페이지라 <a>(하드 네비).
-  const mapHref = withFrom(`/graph?${entityUrl("institution", "time").toString()}`, backPath);
+  // 지도 링크(§17.5) — 절마다 하나, 목적지가 다르면 말도 다르다: 머리는 기관·저자 찾기에서 이 기관을 골라 둔 지도(ent=slug — 지도 보기 구조
+  //   2026-11-18: ent=가 slug도 받는다 · 산하로 접힌 기관은 지도에 노드가 없어 목록까지), 사람 절은 이 기관으로 거른 `오간 사람` 렌즈. 지도는 캔버스 페이지라 <a>(하드 네비).
+  const mapQuery = entityUrl("institution", "time");
+  mapQuery.set("ent", detail.slug);
+  const mapHref = withFrom(`/graph?${mapQuery.toString()}`, backPath);
 
   return (
     <main style={{ maxWidth: READ_FRAME_W, margin: "0 auto", padding: PAGE_PAD }}>

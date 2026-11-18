@@ -40,7 +40,7 @@ async function call(qs: string): Promise<{ status: number; body: unknown }> {
 const slugsOf = (body: unknown) => (body as EntityMap).nodes.map((n) => n.slug);
 
 describe("GET /api/graph/entity", () => {
-  it("force-dynamic(/api/graph/cluster 관례)", () => {
+  it("force-dynamic(지도 API 관례 — /api/graph/stats와 같다)", () => {
     expect(dynamic).toBe("force-dynamic");
   });
 

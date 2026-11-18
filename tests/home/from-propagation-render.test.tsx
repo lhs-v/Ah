@@ -53,7 +53,7 @@ describe("?from 발신 — 앵커 범례·토글", () => {
       <AnchorLegendView
         state={{
           anchors: [{ id: "a", name: "Reasoning", slug: "reasoning", kind: "task", position: 0, hue: "#6f9dff", count: 3, ambiguous: 0, noMaterial: false }],
-          overlaps: [], proposals: [{ kind: "method", entityId: "m1", name: "CoT", slug: "cot", residualCount: 2 }], residualCount: 1, paperCount: 4,
+          overlaps: [], proposals: [{ kind: "method", entityId: "m1", name: "CoT", slug: "cot", residualCount: 2, linkedCount: 4 }], residualCount: 1, paperCount: 4,
         }}
         busy={false} msg={null} onMove={noop} onRemove={noop} onPromote={noop} from="/graph?mode=cluster"
       />,

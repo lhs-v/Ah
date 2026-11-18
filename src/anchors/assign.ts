@@ -11,7 +11,7 @@
  * 문턱 0.2와 애매 여유 0.05도 이 식에서 잰 값이다. 식을 바꾸면 tests/anchors/assign.test.ts의 중심 공식 it가 먼저 깨진다.
  *
  * ⚠ 인덱스 계약(R24): PaperAssignment.top·second는 **앵커 인덱스**다. sims 배열의 위치이고 out.anchors의 위치와 같다.
- * 유사도 값이 아니며, 유사도는 sims[top]으로 읽는다. 소비처(T6 anchorPoleLayout 등)는 이 인덱스로 극점과 열을 찾는다.
+ * 유사도 값이 아니며, 유사도는 sims[top]으로 읽는다. 소비처(별 카드 앵커 맞춤 load.ts fitOf · 앵커 점검 review.ts)는 이 인덱스로 앵커와 열을 찾는다.
  *
  * 규칙:
  * - sims 열은 anchors.position 오름차순이다(R2).
