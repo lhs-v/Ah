@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { fetchArxivPdf, fetchArxivVersionPdf } from "@/ingest/fetch-pdf";
+import { arxivPdfUrl, fetchArxivLatestPdf, fetchArxivPdf, fetchArxivVersionPdf } from "@/ingest/fetch-pdf";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -54,5 +54,32 @@ describe("fetchArxivVersionPdf — 판 PDF(기관 스펙 §16 v1 첫 쪽) · 던
     expect(await status(200, { "content-type": "text/html" })).toMatchObject({ ok: false, transient: true, error: expect.stringContaining("text/html") });
     const boom = await fetchArxivVersionPdf("1412.6980", 1, { gate, fetch: (async () => { throw new Error("ECONNRESET"); }) as unknown as typeof fetch });
     expect(boom).toEqual({ ok: false, transient: true, error: "ECONNRESET" });
+  });
+});
+
+describe("arxivPdfUrl · fetchArxivLatestPdf — 판 없는 정본 주소(PDF 다시 받기)", () => {
+  it("판이 있으면 <id>v<n>.pdf, 없으면 <id>.pdf — 호스트는 arxiv.org", () => {
+    expect(arxivPdfUrl("2312.11805")).toBe("https://arxiv.org/pdf/2312.11805.pdf");
+    expect(arxivPdfUrl("2312.11805", null)).toBe("https://arxiv.org/pdf/2312.11805.pdf");
+    expect(arxivPdfUrl("2312.11805", 4)).toBe("https://arxiv.org/pdf/2312.11805v4.pdf");
+  });
+
+  it("정본 주소 · 같은 UA · 관문을 먼저 지난다 · 실패 갈래는 판 PDF와 같다", async () => {
+    const order: string[] = [];
+    const ok = vi.fn(async () => {
+      order.push("fetch");
+      return new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]).buffer, { status: 200, headers: { "content-type": "application/pdf" } });
+    });
+    const out = await fetchArxivLatestPdf("2312.11805", { fetch: ok as unknown as typeof fetch, gate: async () => { order.push("gate"); } });
+    expect(order).toEqual(["gate", "fetch"]);
+    expect(ok).toHaveBeenCalledWith(
+      "https://arxiv.org/pdf/2312.11805.pdf",
+      expect.objectContaining({ headers: expect.objectContaining({ "user-agent": expect.stringContaining("paper-wiki") }) }),
+    );
+    expect(out.ok && Array.from(out.bytes)).toEqual([0x25, 0x50, 0x44, 0x46]);
+    const gate = async () => {};
+    const res = (s: number) => fetchArxivLatestPdf("2312.11805", { gate, fetch: (async () => new Response("x", { status: s })) as unknown as typeof fetch });
+    expect(await res(404)).toEqual({ ok: false, transient: false, error: "HTTP 404" });
+    expect(await res(429)).toMatchObject({ ok: false, transient: true });
   });
 });

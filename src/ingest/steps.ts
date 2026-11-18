@@ -1,5 +1,4 @@
 import fs from "node:fs/promises";
-import path from "node:path";
 import { eq, and, ne, or } from "drizzle-orm";
 import { papers, ingestJobs, paperReception, paperReferences } from "@/db/schema";
 import type { Db } from "@/db/client";
@@ -21,7 +20,7 @@ import { cwcPaperByArxiv, cwcEvalsByPaper, cwcLeaderboardCount } from "./cwc";
 import { resolveVenueForPaper, hfFilterArxivOnce } from "./conferences";
 import { applyS2Venue } from "./venues";
 import { linkUnresolvedCaptures } from "@/capture/link";
-import { localPdfPath } from "@/papers/pdf-file";
+import { localPdfPath, paperPdfFile, pdfStorageDir } from "@/papers/pdf-file";
 
 type StepDeps = {
   extractPdf: typeof extractPdfText;
@@ -56,7 +55,7 @@ export function makeSteps(
     embed: embedText,
     fetchPdf: fetchArxivPdf,
     fetchPdfUrl: fetchPdfFromUrl,
-    storageDir: process.env.STORAGE_DIR ?? path.join(process.cwd(), "storage", "pdfs"),
+    storageDir: pdfStorageDir(),
     cwcPaper: cwcPaperByArxiv,
   },
 ) {
@@ -77,7 +76,7 @@ export function makeSteps(
           throw new Error(`paper ${paperId} has no arxivId or openAccessPdfUrl to fetch`);
         }
         await fs.mkdir(deps.storageDir, { recursive: true });
-        const pdfPath = path.join(deps.storageDir, `${paperId}.pdf`);
+        const pdfPath = paperPdfFile(paperId, deps.storageDir);
         await fs.writeFile(pdfPath, bytes);
         // 이정표는 seed 시 status="ready"였다 — 실물화 파이프라인이 도는 동안은 processing으로
         // 되돌려 UI가 "완료"로 오표시하지 않게 한다(수동 attachPdfToPaper와 동일 처리).

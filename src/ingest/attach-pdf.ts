@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
-import path from "node:path";
 import { eq } from "drizzle-orm";
 import { papers, ingestJobs } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { paperPdfFile } from "@/papers/pdf-file";
 
 /**
  * 기존 논문(주로 이정표)에 사용자가 지정 업로드한 PDF를 붙인다.
@@ -17,7 +17,7 @@ export async function attachPdfToPaper(
   const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
   if (!paper) throw new Error(`paper ${paperId} not found`);
   await fs.mkdir(storageDir, { recursive: true });
-  const pdfPath = path.join(storageDir, `${paperId}.pdf`);
+  const pdfPath = paperPdfFile(paperId, storageDir);
   await fs.writeFile(pdfPath, data);
   // status를 processing으로 되돌려 파이프라인 진행 상태를 반영(이정표는 seed 시 ready였음)
   await db.update(papers).set({ pdfPath, status: "processing" }).where(eq(papers.id, paperId));

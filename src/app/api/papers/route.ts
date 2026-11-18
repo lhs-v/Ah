@@ -4,10 +4,10 @@
  * 생성 **직후** 저장한다(createPaperFromUpload는 id만 돌려주는 시드 경로라 그대로 두고, 사람
  * 소유 텍스트는 이 어댑터가 얹는다 — 정규화 규칙은 corpus/why-note.ts 한 벌).
  */
-import path from "node:path";
 import { db } from "@/db/client";
 import { createPaperFromUpload } from "@/ingest/upload";
 import { normalizeWhyNote, setWhyNote } from "@/corpus/why-note";
+import { pdfStorageDir } from "@/papers/pdf-file";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +18,7 @@ export async function POST(req: Request) {
     return Response.json({ error: "PDF 파일이 필요합니다" }, { status: 400 });
   }
   const data = new Uint8Array(await file.arrayBuffer());
-  const storageDir = process.env.STORAGE_DIR ?? path.join(process.cwd(), "storage", "pdfs");
+  const storageDir = pdfStorageDir();
   const id = await createPaperFromUpload(db, data, storageDir);
   const whyNote = normalizeWhyNote(form.get("whyNote"));
   if (whyNote !== null) await setWhyNote(db, id, whyNote);

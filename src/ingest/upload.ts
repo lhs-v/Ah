@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
-import path from "node:path";
 import { papers, ingestJobs } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { paperPdfFile } from "@/papers/pdf-file";
 
 export async function createPaperFromUpload(db: Db, data: Uint8Array, storageDir: string): Promise<string> {
   const id = randomUUID();
   await fs.mkdir(storageDir, { recursive: true });
-  const pdfPath = path.join(storageDir, `${id}.pdf`);
+  const pdfPath = paperPdfFile(id, storageDir);
   await fs.writeFile(pdfPath, data);
   // 입장 경로(0068) — 업로드 독의 PDF 갈래(POST /api/papers). kind는 기본값 uploaded.
   await db.insert(papers).values({ id, pdfPath, entryVia: "dock_pdf", entryBy: "user" });

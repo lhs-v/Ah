@@ -1,7 +1,7 @@
-import path from "node:path";
 import { db } from "@/db/client";
 import { attachPdfToPaper } from "@/ingest/attach-pdf";
 import { parseIdParam } from "@/lib/uuid";
+import { pdfStorageDir } from "@/papers/pdf-file";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +14,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     return Response.json({ error: "PDF 파일이 필요합니다" }, { status: 400 });
   }
   const data = new Uint8Array(await file.arrayBuffer());
-  const storageDir = process.env.STORAGE_DIR ?? path.join(process.cwd(), "storage", "pdfs");
+  const storageDir = pdfStorageDir();
   try {
     await attachPdfToPaper(db, id, data, storageDir);
   } catch (e) {

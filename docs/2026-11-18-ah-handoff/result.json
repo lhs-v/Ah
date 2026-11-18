@@ -1,0 +1,7 @@
+{
+  "kind": "doc",
+  "title": "Ah 넘겨받기 — 다른 컴퓨터에 설치하기",
+  "summary": "서재(코드 번들·DB 덤프)를 넘겨받은 사람과 그 AI 에이전트가 다른 컴퓨터(macOS·리눅스·Windows)에서 복원·설정·실행·PDF 다시 받기·확인까지 따라 하는 안내서.",
+  "core": "README.md",
+  "tags": ["handoff", "install", "operations"]
+}
