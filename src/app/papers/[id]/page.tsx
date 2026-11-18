@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { cookies } from "next/headers";
 import { and, asc, eq } from "drizzle-orm";
 import Link from "next/link";
 import { db } from "@/db/client";
@@ -35,6 +36,7 @@ import NoteView from "./note-view";
 import { getNoteSummary, type NoteSections } from "@/notes/types";
 import { flattenNoteAnchors } from "@/notes/anchor-color";
 import ReaderSplit, { ReaderBridgeProvider, HighlightJumpList } from "./reader-shell";
+import { VIEWER_COLLAPSED_COOKIE, isViewerCollapsed } from "./viewer-pref";
 import { AttachPdf } from "./attach-pdf";
 import type { HighlightRow, AnswerRow } from "./annotation-layer";
 import type { HighlightRects } from "@/viewer/annotations";
@@ -54,6 +56,8 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   const { id } = await props.params;
   const searchParams = props.searchParams ? await props.searchParams : {};
   const resume = searchParams.resume === "1";
+  // 원문 접힘의 서버 사본(쿠키 — viewer-pref.ts): 접어 둔 사용자도 첫 그림부터 접힌 채(수화 뒤 펼침 → 접힘으로 튀지 않게 · 정본은 브라우저 저장소).
+  const viewerCollapsed = isViewerCollapsed((await cookies()).get(VIEWER_COLLAPSED_COOKIE)?.value);
   const [paper] = await db.select().from(papers).where(eq(papers.id, id)).catch(() => []);
   if (!paper) notFound();
   const authorRows = await db
@@ -225,6 +229,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
       <ReaderBridgeProvider>
         <ReaderSplit
           paperId={id}
+          viewerCollapsed={viewerCollapsed}
           paperTitle={paper.title ?? null}
           initialHighlights={highlightItems}
           initialAnswers={answerItems}

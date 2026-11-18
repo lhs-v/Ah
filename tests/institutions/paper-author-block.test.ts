@@ -9,8 +9,11 @@
  * 무대: tests/institutions/person-card-stage.ts(렌더 테스트와 한 벌).
  */
 import { describe, it, expect } from "vitest";
+import { inArray } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
+import { papers, type PrintedAffiliations } from "@/db/schema";
 import { READ, segText, stage } from "./person-card-stage";
+import { linkAuthor, seedAuthorRow, seedPaper } from "./fixture";
 import { loadPaperAuthorBlock, type PaperAuthorRow } from "@/institutions/position-view";
 import {
   CO_LISTED_NOTE, checkMonthsText, checkParen, mergeNoteTexts, nowSummaryHead, trailWhenParts, unionMergeFacts, type MergeFact,
@@ -99,6 +102,21 @@ describe("논문 저자 블록(B) — 그때 소속 · 길 · 사람 카드 · �
     expect(block.merged).toEqual([]);
     // 요약이 없는 논문(저자 7명 미만)은 셋째 줄도 없다
     expect((await loadPaperAuthorBlock(db, s.attention, READ)).summary).toEqual([]);
+  });
+
+  it("팀 이름만 적힌 논문 — 사람이 있으면 `저자 N명 · …만 적힘`, 사람이 없으면(S2 목록이 팀 이름뿐 — 저자 스펙 §17.7) 수 없이", async () => {
+    const db = await createTestDb();
+    const team: PrintedAffiliations = {
+      v: 1, status: "read", source: "llm", readAt: "2026-11-15T00:00:00.000Z", model: null, hasInfo: true, authorListMatches: null, unassigned: [],
+      institutions: [{ name: "Qwen Team", unit: null, printed: "Qwen Team", kind: "team", authorPositions: [] }],
+    };
+    const nobody = await seedPaper(db, { title: "TTS Report" });
+    const two = await seedPaper(db, { title: "Image Report" });
+    await db.update(papers).set({ printedAffiliations: team }).where(inArray(papers.id, [nobody, two]));
+    for (const [i, slug] of ["jane-doe", "john-roe"].entries()) await linkAuthor(db, two, await seedAuthorRow(db, slug), i, null);
+    const none = await loadPaperAuthorBlock(db, nobody, READ);
+    expect([none.total, none.summary.map(segText), none.rows]).toEqual([0, ["논문에는 팀 이름 Qwen Team만 적힘"], []]);
+    expect((await loadPaperAuthorBlock(db, two, READ)).summary.map(segText)).toEqual(["저자 2명 · 논문에는 팀 이름 Qwen Team만 적힘"]);
   });
 });
 

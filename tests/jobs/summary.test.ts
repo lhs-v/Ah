@@ -10,7 +10,7 @@
  * 잡 이름 라벨은 여기서 보지 않는다 — Task 2 registry-meta의 jobLabelOf 한 벌(R27)이고 그 테스트는 Task 2 몫이다.
  */
 import { describe, it, expect } from "vitest";
-import { summarizeRun, SUMMARY_RULES } from "@/jobs/summary";
+import { OUTCOME_RULES, summarizeRun, SUMMARY_RULES } from "@/jobs/summary";
 import { JOB_META } from "@/jobs/registry-meta";
 import { JOB_IDS, JOB_RUN_NAMES, LEGACY_JOB_NAMES, type JobId } from "@/jobs/ids";
 import {
@@ -320,6 +320,57 @@ describe("summarizeRun — 상태별 공통 규칙", () => {
     expect(summarizeRun("s2", { candidates: 7, called: 1 }, 0)).toBe("완료");    // curate 입구
     expect(summarizeRun("rebuild", { done: 3, remaining: 2 }, 0)).toBe("완료");  // 수확 키
     expect(summarizeRun("note", { doneB: 2 }, 0)).toBe("완료");                   // suggest 키(note 단위는 doneB를 안 싣는다)
+  });
+});
+
+describe("성공 · 실패 한 쌍 — 부분 회차의 머리(사용자 2026-11-18 \"부분이면 일부 성공인가 · 성공 수를 같이\")", () => {
+  it("s2 부분(S2 429 회로): 성공 = 재수확 + 폴백 채움 + 포착 다시 찾음 · 실패 = 실패 — 꼬리는 그 칸을 다시 싣지 않는다 · 옛 회로 말 \"n건 뒤 중단\"은 \"연속 거절 n건에 중단\"으로", () => {
+    const s2 = {
+      filled: 1, done: 11, skipped: 0, missing: 3, failed: 9, remaining: 40, retries: 12, recaptured: 2, circuit: 1,
+      error: "S2 429 회로 — 6건 뒤 중단(남은 대상은 다음 회차) · Semantic Scholar 429",
+    };
+    expect(summarizeRun("s2", s2, 14, "partial"))
+      .toBe("성공 14 · 실패 9 · S2에 없음 3 · 남음 40 · 재시도 12 · 오류: S2 429 회로 — 연속 거절 6건에 중단(남은 대상은 다음 회차) · Semantic Scholar 429");
+  });
+
+  it("authors 부분: 성공 = 갱신한 프로필(updated) — 회로 사유의 수(연속 거절)는 성공 수가 아니다 · 옛 행(value)도", () => {
+    const authors = { updated: 15, failed: 2, retries: 6, circuit: 1, error: "S2 429 회로 — 연속 거절 6건에 중단(남은 대상은 다음 회차)" };
+    expect(summarizeRun("authors", authors, 15, "partial"))
+      .toBe("성공 15 · 실패 2 · 재시도 6 · 오류: S2 429 회로 — 연속 거절 6건에 중단(남은 대상은 다음 회차)");
+    expect(summarizeRun("authors", { value: 4, failed: 1 }, 0, "partial")).toBe("성공 4 · 실패 1");
+  });
+
+  it("LLM 배치 부분: 버킷 행은 단위 칸으로(성공 = 끝낸 단위 + 곁일만 실패한 단위 · 실패 = 실패 단위) — 꼬리에서 그 잡의 성공·실패 칸이 빠지고 까닭은 마지막 실패로 · 회차 행(affiliations)은 표로", () => {
+    const bucket = { doneV: 3, vProfiled: 2, failedV: 1, unitsOk: 2, unitsPartial: 1, unitsFailed: 1, unitsBlocked: 0, lastUnitId: "a4", lastError: "JSON 객체 없음" };
+    expect(summarizeRun("verify.author", bucket, 4, "partial"))
+      .toBe(`성공 3 · 실패 1 · ${lead("verify.author", 4)} · 저자 프로필 2 · 마지막 실패: JSON 객체 없음`);
+    // 정리 노트(실DB 꼴) — 쌍의 "실패 1"과 표의 "실패 1"이 겹쳐 서지 않는다
+    const note = { doneA: 13, failed: 1, unitsOk: 12, unitsFailed: 1, unitsBlocked: 0, lastUnitId: "p13", lastError: "Expected ',' or '}'" };
+    expect(summarizeRun("note", note, 13, "partial")).toBe(`성공 12 · 실패 1 · ${lead("note", 13)} · 마지막 실패: Expected ',' or '}'`);
+    const aff = { read: 5, noInfo: 1, failed: 1, callFailed: 2, gaveUp: 0, error: "codex 호출 실패" } satisfies Partial<AffiliationsCounters> & { error: string };
+    expect(summarizeRun("affiliations", aff, 8, "partial")).toBe(`성공 5 · 실패 3 · ${lead("affiliations", 8)} · 첫 쪽 소속 없음 1 · 오류: codex 호출 실패`);
+  });
+
+  it("citations.snapshot 부분: 실패는 논문 수(대상 − 점 − S2에 없음) — 꼬리의 실패 묶음(요청 수)은 그대로", () => {
+    const c = { targets: 1200, requests: 3, points: 700, influential: 0, missing: 0, failed: 1, retries: 2, error: "Semantic Scholar 429" };
+    expect(summarizeRun("citations.snapshot", c, 700, "partial")).toBe("성공 700 · 실패 500 · 실패 묶음 1 · 재시도 2 · 오류: Semantic Scholar 429");
+  });
+
+  it("실패 회차는 성공이 하나라도 있을 때만 쌍을 세운다 · ok 회차는 그대로(쌍 없음 — status 생략도 ok) · blocked·aborted도 그대로", () => {
+    expect(summarizeRun("citations.snapshot", { targets: 500, requests: 1, points: 0, missing: 0, failed: 1, error: "HTTP 400" }, 0, "failed"))
+      .toBe("실패 묶음 1 · 오류: HTTP 400");
+    expect(summarizeRun("s2", { done: 2, failed: 3, error: "boom" }, 2, "failed")).toBe("성공 2 · 실패 3 · 오류: boom");
+    expect(summarizeRun("authors", { updated: 12, failed: 1, retries: 3 }, 12, "ok")).toBe("프로필 12 · 실패 1 · 재시도 3");
+    expect(summarizeRun("authors", { updated: 12, failed: 1, retries: 3 }, 12)).toBe("프로필 12 · 실패 1 · 재시도 3");
+    expect(summarizeRun("s2", { done: 2, failed: 1 }, 2, "blocked")).toBe("수확 2 · 실패 1");
+    // 회차 하나가 단위라 부분이 없는 잡은 쌍이 없다
+    expect(summarizeRun("spotlight", { collected: 3, inserted: 1, failedCollectors: 1 }, 1, "failed"))
+      .toBe(`${lead("spotlight", 1)} · 후보 3 · 새 카드 1 · 수집기 실패 1`);
+  });
+
+  it("OUTCOME_RULES도 job_runs.job 어휘 전부를 덮는다(Record — 빠지면 tsc) · 현행 잡 중 쌍이 없는 것은 회차 하나가 단위인 넷뿐", () => {
+    expect(Object.keys(OUTCOME_RULES).sort()).toEqual([...JOB_RUN_NAMES].sort());
+    expect(JOB_IDS.filter((id) => OUTCOME_RULES[id] == null).sort()).toEqual(["curate", "rebuild", "recommend", "spotlight"]);
   });
 });
 

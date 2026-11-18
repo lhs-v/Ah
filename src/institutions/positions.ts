@@ -921,8 +921,13 @@ async function loadColumnMaterial(db: Db, opts: { tail: boolean; authorIds?: rea
       verdict: authors.identityVerdict, s2AuthorId: authors.s2AuthorId,
     })
     .from(authors)
-    // 합쳐진 행(merged_into_id — 저자 스펙 §17)은 사람이 아니다: 논문 행·관찰은 정본으로 옮겨졌다.
-    .where(and(isNull(authors.mergedIntoId), only ? inArray(authors.id, only) : undefined))
+    // 합쳐진 행(merged_into_id — 저자 스펙 §17)은 사람이 아니다: 논문 행·관찰은 정본으로 옮겨졌다. 서재 논문 행이 하나도 없는 행도 사람 수에 들지
+    // 않는다(저자 스펙 §17.7) — 팀·기관 이름으로 만들어졌던 행("Qwen Team" — 검증기가 확인 칸까지 적었다)은 정리 뒤 논문 행이 없고, 수확이 다른 S2 id로
+    // 옮겨 간 옛 행도 같다. 남은 확인 칸 하나로 "지금 X에 있다고 확인된 사람"이 되지 않게 한다(팔레트·검증 대상·스포트라이트와 같은 "서재 저자").
+    .where(and(
+      isNull(authors.mergedIntoId), sql`exists (select 1 from ${paperAuthors} where ${paperAuthors.authorId} = ${authors.id})`,
+      only ? inArray(authors.id, only) : undefined,
+    ))
     .orderBy(authors.slug);
   // 흔한 이름 — 서재에 같은 이름의 저자 행이 둘 이상(이 열의 저자만 읽어도 서재 전체를 센다 · 합쳐진 행은 세지 않는다)
   const commonNames = new Set((await db.select({ name: authors.name }).from(authors).where(isNull(authors.mergedIntoId)).groupBy(authors.name)

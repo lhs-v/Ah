@@ -7,7 +7,8 @@
  *     `→ OpenAI 2021 (2026년 11월 확인)`(확인 달은 괄호 — 옮긴 달이 아니다) · 그때 소속과 같은 계열의 확인은 이름 없이 `OpenAI (2026년 11월 확인)`.
  *     길이 누르는 곳(점선 밑줄 · 44) — 누르면 사람 카드(person-card.tsx — 넓으면 길 아래 작은 칸, 화면 599 이하면 아래 시트).
  *   - 저자 7명 이상이면 요약 줄(`OpenAI 31명 · …` / `이 논문 뒤 다른 기관에 소속으로 적힌 저자 8명 — …` / `지금 소속이 확인된 저자 7명 — …`) 뒤로 접고
- *     `저자 N명 모두 보기 ▾`로 편다(접힌 줄도 문서에 있다 — hidden). 팀 이름만 적힌 논문은 `저자 N명 · 논문에는 팀 이름 Qwen Team만 적힘`.
+ *     `저자 N명 모두 보기 ▾`로 편다(접힌 줄도 문서에 있다 — hidden). 팀 이름만 적힌 논문은 `저자 N명 · 논문에는 팀 이름 Qwen Team만 적힘`
+ *     (저자 목록에 사람이 없으면 수 없이 — 저자 스펙 §17.7).
  *   - 블록 끝 합쳐진 기관 덧말 한 번(`Google Brain은 2023년 4월 Google DeepMind로 합쳐졌습니다.` — 기관이 주어).
  * 재료는 서버가 세운다(institutions/position-view.ts paperAuthorBlock) — 이 부품은 펼침과 카드 상태만 든다. 줄은 덩이(이름 · 그때 소속 · 길)로 접힌다:
  * 덩이가 남은 폭에 안 들면 통째로 다음 줄로(확인 달이 말줄임으로 지워지지 않게) · 칸이 599 이하면 이름이 한 줄을 갖는다(배치 클래스 pa-*는 globals.css).
@@ -57,7 +58,8 @@ export function PaperAuthorBlockView(props: { block: PaperAuthorBlock; from: str
   const { block, from } = props;
   const [open, setOpen] = useState(false);
   const host = useCardHost("paper-author");
-  if (block.total === 0 && block.notes.length === 0) return null;
+  // 사람이 없는 논문도 팀 이름 요약(`논문에는 팀 이름 Qwen Team만 적힘` — 저자 스펙 §17.7)이 있으면 선다.
+  if (block.total === 0 && block.notes.length === 0 && block.summary.length === 0) return null;
   const linesId = "paper-author-lines";
   return (
     <section aria-label="저자" style={{ marginTop: GAP.inner, fontSize: FS[0], wordBreak: "keep-all" }}>

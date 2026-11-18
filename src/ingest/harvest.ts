@@ -1,8 +1,7 @@
 import { and, eq, inArray, isNotNull, isNull, lt, or, sql as dsql, type SQL } from "drizzle-orm";
 import { papers, paperReferences, paperReception, paperAuthors, authors, AUTHOR_ENTITY_MIN_PAPERS } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { resolveAuthor } from "./authors";
-import { replacePaperAuthors } from "./paper-authors";
+import { writeS2Authors } from "./paper-authors";
 import { applyS2Venue } from "./venues";
 import {
   emitPaperEvent, isCitationSurge, paperOlderThan, citationSurgeHighWater, NEWS_MIN_PAPER_AGE_DAYS,
@@ -147,12 +146,11 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
   } catch (e) {
     console.warn(`[paper-events] 기록 갱신 판정 실패: ${String(e).slice(0, 120)}`);
   }
-  // 저자 재구축(정체성 해소 — 레거시 병합은 resolveAuthor가 수행, DB만이라 페이싱 불요). 행 교체는 replacePaperAuthors 한 벌 —
-  // S2 소속 문자열은 paper_authors에 쓰지 않고 같은 저자의 첫 쪽 소속을 옮긴다(기관 스펙 §15.1). s2AuthorId = 이 항목의 S2 저자 id —
-  // 교정된 저자(옛 id로 와서 s2_id_aliases로 이어진 행)에 남의 프로필 문자열을 채우지 않는 대조 키(paper-authors.ts ③).
-  const ids: string[] = [];
-  for (const a of meta.authors) ids.push(await resolveAuthor(db, { name: a.name, authorId: a.authorId }));
-  await replacePaperAuthors(db, paperId, meta.authors.map((a, i) => ({ authorId: ids[i], s2AuthorId: a.authorId, s2Affiliations: a.affiliations, listedName: a.name })));
+  // 저자 재구축(정체성 해소 — 레거시 병합은 resolveAuthor가 수행, DB만이라 페이싱 불요). 행 교체는 writeS2Authors 한 벌 —
+  // 팀·기관 이름 자리는 사람이 아니라 빼고, 팀 이름이 붙어 온 사람은 뒤 부분 이름으로 푼다(저자 스펙 §17.7). S2 소속 문자열은 paper_authors에
+  // 쓰지 않고 같은 저자의 첫 쪽 소속을 옮긴다(기관 스펙 §15.1). s2AuthorId = 이 항목의 S2 저자 id — 교정된 저자(옛 id로 와서 s2_id_aliases로
+  // 이어진 행)에 남의 프로필 문자열을 채우지 않는 대조 키(paper-authors.ts ③).
+  await writeS2Authors(db, paperId, meta.authors);
   // 참고문헌 — 수가 지난번과 같고 S2분 행이 이미 있으면 요청하지 않는다(머리 주석).
   const refsSkipped = p.referenceCount != null && meta.referenceCount === p.referenceCount
     && (await db.select({ id: paperReferences.id }).from(paperReferences)
@@ -367,11 +365,9 @@ export async function fillS2ForFallbackPapers(
           .where(eq(papers.id, t.id));
         await recordCitationCount(db, t.id, meta.citationCount, attemptedAt); // 인용 속도 재료(0072)
         if (wasPdfOnly) {
-          // 저자 전량 교체(metadata 스텝과 같은 replacePaperAuthors) — pdf_only는 저자가 0명이었다. 저자 없이 읽힌 첫 쪽 원본이
+          // 저자 전량 교체(metadata 스텝과 같은 writeS2Authors) — pdf_only는 저자가 0명이었다. 저자 없이 읽힌 첫 쪽 원본이
           // 있으면 거기서 비워진다(소속 읽기 잡이 이 저자 목록으로 다시 읽는다).
-          const ids: string[] = [];
-          for (const a of meta.authors) ids.push(await resolveAuthor(db, { name: a.name, authorId: a.authorId }));
-          await replacePaperAuthors(db, t.id, meta.authors.map((a, i) => ({ authorId: ids[i], s2AuthorId: a.authorId, s2Affiliations: a.affiliations, listedName: a.name })));
+          await writeS2Authors(db, t.id, meta.authors);
         }
         filled++;
       } else {

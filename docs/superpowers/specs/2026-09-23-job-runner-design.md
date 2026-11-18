@@ -75,6 +75,12 @@ export type JobDef = {
 ## §5 이력·요약
 - 상태 5어휘: `ok`(성공) · `partial`(부분: 일부 단위 실패/한도 전 중단) · `failed` · `blocked`(한도) · `aborted`(기동 시 좌초). 화면 색·라벨 표 한 벌(`src/jobs/status-vocab.ts`).
 - 요약 문장은 잡의 `unit`과 `RoundResult` 카운터로 `summarizeRun` 한 벌이 만든다(현행 3벌 → 1벌). 즉시·배치 잡은 단위 1개마다 job_runs 행을 만들지 않고 **틱 단위(60분) 묶음 행** 하나에 누적(unit_count·카운터 합산) — 행 폭증 방지.
+- 부분 회차의 머리 `성공 N · 실패 M`(2026-11-18 사용자 물음 "부분이면 일부 성공인가 · 성공 수를 같이"): `partial` 행과 성공이 하나라도 있는 `failed` 행은 맨 앞에
+  이 쌍을 세운다(ok·blocked·aborted 행은 그대로). 잡마다 성공을 세는 칸이 달라("수확 11" · "프로필 15" · "검증 3") 표 `OUTCOME_RULES`(summary.ts — SUMMARY_RULES 옆)가
+  잡별로 고른다 — 묶음 행은 단위 칸(성공 = unitsOk + unitsPartial · 실패 = unitsFailed), 회차 행은 counters(s2 = 재수확 + 폴백 채움 + 포착 다시 찾음 · authors =
+  갱신한 프로필 · citations.snapshot = 점, 실패는 대상 − 점 − S2에 없음). 쌍에 쓴 칸은 꼬리에 다시 싣지 않는다. 회차 하나가 단위인 잡(curate · rebuild ·
+  spotlight · recommend)과 구 잡은 쌍이 없다. 회로 사유는 "S2 429 회로 — 연속 거절 n건에 중단"(n = 회로를 연 연속 S2 거절 수 — 성공 수가 아니다 · 옛 행의
+  "n건 뒤 중단"도 요약이 같은 말로 읽는다).
 - /status/jobs 이력 표: 최근 50, 잡 필터, 열 = 잡·시각·소요·상태·요약·공급자/모델.
 
 ## §6 화면 `/status/jobs`(§4 접근 승인분)

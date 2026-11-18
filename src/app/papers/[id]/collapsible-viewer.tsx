@@ -1,7 +1,9 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { FS } from "@/app/home/home-scale";
+import { useStoredFlag } from "./stored-flag";
+import { isViewerCollapsed } from "./viewer-pref";
 
 const STORAGE_KEY = "paper:viewer:collapsed";
 
@@ -24,7 +26,7 @@ export { STORAGE_KEY as VIEWER_COLLAPSED_KEY };
  *    제어해야 하고, 하이라이트 탭 클릭 시 "펼침 + 스크롤"도 상위가 처리하므로 상태를 끌어올린다.
  *    onToggle로 사용자 토글을 상위에 위임하고, 저장은 상위가 담당.
  *
- * strict-mode 안전: uncontrolled 읽기는 useState 초기화자에서 1회(effect 아님).
+ * 렌더 중에 저장소를 읽지 않는다(stored-flag.ts — 2026-11-18 수화 어긋남): uncontrolled 첫 그림은 펼침(서버와 같다), 수화 뒤 저장소 값.
  */
 export default function CollapsibleViewer({
   children,
@@ -36,10 +38,7 @@ export default function CollapsibleViewer({
   onToggle?: () => void;
 }) {
   const isControlled = controlledCollapsed !== undefined;
-  const [uncontrolled, setUncontrolled] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false; // 기본 펼침
-    return window.localStorage.getItem(STORAGE_KEY) === "1";
-  });
+  const [uncontrolled, setUncontrolled] = useStoredFlag(STORAGE_KEY, isViewerCollapsed, false); // 기본 펼침
   const collapsed = isControlled ? controlledCollapsed! : uncontrolled;
 
   function toggle() {
@@ -47,15 +46,7 @@ export default function CollapsibleViewer({
       onToggle?.();
       return;
     }
-    setUncontrolled((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(STORAGE_KEY, next ? "1" : "0");
-      } catch {
-        // 프라이빗 모드 등 — 세션 내 토글만 유지
-      }
-      return next;
-    });
+    setUncontrolled(!uncontrolled);
   }
 
   // 접힘: 폭 34의 세로 스트립(펼치기 버튼)만. 상위 분할이 좌 컬럼을 이 폭으로 줄인다.

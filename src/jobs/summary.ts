@@ -24,7 +24,7 @@
  * 않는다 — registry-meta.ts의 jobLabelOf 한 벌(R27)이다.
  * 순수 모듈 — 값 import는 순수 상수 모듈 둘(ids·registry-meta)뿐이고 나머지는 타입이다(서버·화면 공용).
  */
-import { isJobId, LEGACY_JOB_NAMES, type JobRunName, type LegacyJobName } from "./ids";
+import { isJobId, LEGACY_JOB_NAMES, type JobRunName, type JobRunStatus, type LegacyJobName } from "./ids";
 import { JOB_META } from "./registry-meta";
 import type { BucketRunSummary } from "./run-record";
 import type {
@@ -256,13 +256,86 @@ function countOf(v: unknown): number {
   return 0;
 }
 
+// ── 성공 · 실패 한 쌍(부분 회차의 머리 — 사용자 2026-11-18 "부분이면 일부 성공했다는 것인가 · 성공 수를 같이") ──
+
 /**
- * 한 행의 요약 한 줄. 조각 순서: 중단 → ⏸ 한도 → 단위 머리 → 잡 입구(head) → 라벨 표 → 마지막 실패 → 오류 사유.
+ * 잡마다 성공을 세는 칸과 실패를 세는 칸. 라벨 표는 잡마다 다른 말로 성공을 적어("수확 11" · "프로필 15" · "검증 3") 부분 회차의 줄이 성공으로
+ * 읽히지 않았다 — 부분(partial) 회차와 성공이 하나라도 있는 실패(failed) 회차는 이 표로 센 `성공 N · 실패 M`을 맨 앞에 세운다(ok · blocked · aborted
+ * 행은 그대로). 쌍에 쓴 칸은 꼬리(라벨 표)에 다시 싣지 않는다.
+ *   - 버킷 행(즉시·배치 단위 잡 — summary에 unitsOk 칸)은 단위 칸으로 센다: 성공 = unitsOk + unitsPartial(곁일만 일부 실패한 단위 — 본 일은 했다,
+ *     run-record.ts bucketStatus) · 실패 = unitsFailed. 꼬리에서는 그 잡의 성공·실패 칸을 뺀다(정리 노트 "실패 1"이 쌍의 "실패 1"과 겹쳐 섰다 — 실패의
+ *     까닭은 "마지막 실패:"가 그대로 말한다).
+ *   - 회차 행은 counters에서: ok = 칸들의 합 · failed = 칸들의 합 또는 함수(단위가 다른 칸을 맞출 때).
+ * 잡별 성공 칸 — s2: 재수확 + 폴백 채움 + 포착 다시 찾음(러너의 unitCount와 같은 합 · 실패 칸 failed도 세 갈래의 합) · authors: updated(프로필을 갱신한 저자 —
+ * 회로 사유의 "연속 거절 N건"은 회로를 연 S2 거절 수라 성공 수가 아니다 · 옛 행은 value) · citations.snapshot: 점(논문) — 실패도 논문으로(대상 − 점 − S2에
+ * 없음 = 실패한 묶음 요청에 든 논문 · 꼬리의 "실패 묶음"은 요청 수라 그대로) · affiliations: 읽음 / 읽기 실패 + 호출 실패 · github: 갱신 / 건너뜀(일시 실패) ·
+ * conferences: 훑은 학회 / 스캔 오류. null = 쌍을 세우지 않는다(회차 하나가 단위라 부분이 없는 잡 — curate · rebuild · spotlight · recommend · 구 잡).
+ */
+type OutcomeRule = { ok: readonly string[]; failed: readonly string[] | ((s: Record<string, unknown>) => number) };
+const outcome = <T>(ok: readonly (keyof T & string)[], failed: readonly (keyof T & string)[] | ((s: Loose<T>) => number)): OutcomeRule =>
+  ({ ok, failed: failed as OutcomeRule["failed"] });
+const VERIFY_OUTCOME = outcome<PassVTally>(["doneV"], ["failedV", "vUnparsed"]);
+const LEGACY_OUTCOMES = Object.fromEntries(LEGACY_JOB_NAMES.map((name) => [name, null])) as Record<LegacyJobName, null>;
+
+export const OUTCOME_RULES: Record<JobRunName, OutcomeRule | null> = {
+  note: outcome<NoteRunSummary>(["doneA"], ["failed"]),
+  suggest: outcome<NoteRunSummary>(["doneB"], ["failed"]),
+  enrich: outcome<EnrichTally>(["doneD"], ["failedD"]),
+  "verify.benchmark": VERIFY_OUTCOME,
+  "verify.author": VERIFY_OUTCOME,
+  "verify.institution": VERIFY_OUTCOME,
+  "verify.citation": VERIFY_OUTCOME,
+  "verify.venue": VERIFY_OUTCOME,
+  affiliations: outcome<AffiliationsCounters>(["read"], ["failed", "callFailed"]),
+  curate: null,
+  cwc: outcome<CwcHarvestReport>(["done"], ["failed"]),
+  github: outcome<GithubReport>(["done"], ["skipped"]),
+  conferences: outcome<ConfReport>(["scanned"], ["errors"]),
+  s2: outcome<S2Counters>(["done", "filled", "s2Filled", "recaptured"], ["failed"]),
+  authors: outcome<AuthorsCounters>(["updated", "value"], ["failed"]),
+  rebuild: null,
+  spotlight: null,
+  recommend: null,
+  "citations.snapshot": outcome<CitationSnapshotReport>(["points"], (s) =>
+    Math.max(0, countOf(s.targets) - countOf(s.points) - countOf(s.missing))),
+  ...LEGACY_OUTCOMES,
+};
+
+/** 성공 · 실패 한 쌍(OUTCOME_RULES 머리주석) — 부분 회차, 또는 성공이 하나라도 있는 실패 회차만. omit = 꼬리(라벨 표)에서 뺄 칸. */
+export function outcomeOf(
+  job: JobRunName, summary: Record<string, unknown>, status: JobRunStatus,
+): { ok: number; failed: number; omit: ReadonlySet<string> } | null {
+  if (status !== "partial" && status !== "failed") return null;
+  // job은 DB text라 표 밖 값이 올 수 있다 — 그때는 버킷 행만 센다.
+  const rule: OutcomeRule | null = OUTCOME_RULES[job] ?? null;
+  const sum = (keys: readonly string[]) => keys.reduce((n, k) => n + countOf(summary[k]), 0);
+  // 꼬리에서 뺄 칸 — 쌍이 이미 말한 성공·실패 칸(실패가 함수면 그 칸은 단위가 달라 남긴다 — citations.snapshot "실패 묶음")
+  const omit = new Set([...(rule?.ok ?? []), ...(rule == null || typeof rule.failed === "function" ? [] : rule.failed)]);
+  let pair: { ok: number; failed: number; omit: ReadonlySet<string> };
+  if (typeof (summary as Loose<BucketRunSummary>).unitsOk === "number") {
+    const b = summary as Loose<BucketRunSummary>;
+    pair = { ok: countOf(b.unitsOk) + countOf(b.unitsPartial), failed: countOf(b.unitsFailed), omit };
+  } else {
+    if (rule == null) return null;
+    pair = { ok: sum(rule.ok), failed: typeof rule.failed === "function" ? rule.failed(summary) : sum(rule.failed), omit };
+  }
+  return status === "failed" && pair.ok === 0 ? null : pair;
+}
+
+/** 옛 회로 사유 "S2 429 회로 — N건 뒤 중단"의 N은 처리한 대상 수가 아니라 회로를 연 연속 S2 거절 수다(runners/harvest.ts s2Circuit trippedAt) —
+ *  "프로필 15 · … 6건 뒤 중단"이 앞뒤가 안 맞게 읽혀(사용자 11-18) 러너의 말을 "연속 거절 N건에 중단"으로 바꿨고, 옛 행도 같은 말로 읽는다. */
+const circuitWords = (err: string): string => err.replace(/^S2 429 회로 — (\d+)건 뒤 중단/, "S2 429 회로 — 연속 거절 $1건에 중단");
+
+/**
+ * 한 행의 요약 한 줄. 조각 순서: (부분·성공 있는 실패만) 성공 · 실패 → 중단 → ⏸ 한도 → 단위 머리 → 잡 입구(head) → 라벨 표(쌍에 쓴 칸은 뺀다) →
+ * 마지막 실패 → 오류 사유. status = 행의 상태(job_runs.status — view.ts가 넘긴다 · 생략하면 ok: 쌍 없이 종전 그대로).
  * summary는 DB jsonb(과거 행 포함)라 모든 칸을 런타임에 다시 확인한다(typeof·isArray) — 타입 캐스트는
  * 참조를 생산자 타입에 묶는 용도일 뿐이다.
  */
-export function summarizeRun(job: JobRunName, summary: Record<string, unknown>, unitCount: number): string {
+export function summarizeRun(job: JobRunName, summary: Record<string, unknown>, unitCount: number, status: JobRunStatus = "ok"): string {
   const parts: string[] = [];
+  const pair = outcomeOf(job, summary, status);
+  if (pair) parts.push(`성공 ${pair.ok} · 실패 ${pair.failed}`);
   // 좌초 종결(abortUnfinishedRuns)은 사유 칸을 기존 요약에 **병합**한다(Task 8 코디네이터 판정 a) — 버킷 행이면
   // 그 시간 앞 단위들의 집계가 남아 있으므로 사유를 맨 앞에 세우고 집계를 그대로 잇는다(회차 행은 사유뿐).
   if (typeof (summary as Loose<AbortedRunSummary>).reason === "string") parts.push("중단 — 러너 재시작");
@@ -283,6 +356,7 @@ export function summarizeRun(job: JobRunName, summary: Record<string, unknown>, 
   const rule: SummaryRule = SUMMARY_RULES[job] ?? { counters: [] };
   if (rule.head) parts.push(...rule.head(summary));
   for (const [key, label] of rule.counters) {
+    if (pair?.omit.has(key)) continue; // 쌍이 이미 말한 칸(성공 칸 — 회차 행은 실패 칸도)
     const n = countOf(summary[key]);
     if (n > 0) parts.push(`${label} ${n}`);
   }
@@ -291,6 +365,6 @@ export function summarizeRun(job: JobRunName, summary: Record<string, unknown>, 
   if (typeof lastError === "string") parts.push(`마지막 실패: ${lastError.slice(0, 80)}`);
   // 오류는 끝에 — partial 회차(S2 429 등)는 해낸 일과 멈춘 사유가 한 줄에 같이 선다.
   const err = (summary as Loose<ErrorRunSummary>).error;
-  if (typeof err === "string") parts.push(`오류: ${err.slice(0, 80)}`);
+  if (typeof err === "string") parts.push(`오류: ${circuitWords(err).slice(0, 80)}`);
   return parts.length > 0 ? parts.join(" · ") : "완료";
 }

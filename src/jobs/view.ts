@@ -337,7 +337,7 @@ export function toRunView(r: JobRunRow): RunView {
     finishedAt: r.finishedAt?.toISOString() ?? null,
     durationMs: r.finishedAt == null ? null : r.finishedAt.getTime() - r.startedAt.getTime(),
     status: r.status,
-    summary: done ? summarizeRun(r.job, (r.summary ?? {}) as Record<string, unknown>, r.unitCount) : "진행 중",
+    summary: done ? summarizeRun(r.job, (r.summary ?? {}) as Record<string, unknown>, r.unitCount, r.status) : "진행 중",
     provider: providerOf(r),
     model: r.model ?? null,
   };
@@ -431,7 +431,7 @@ async function jobRow(
     cadence: cadenceOf(meta, policy, llm),
     last: lastRow == null ? null : {
       at: lastRow.startedAt.toISOString(),
-      summary: summarizeRun(lastRow.job, (lastRow.summary ?? {}) as Record<string, unknown>, lastRow.unitCount),
+      summary: summarizeRun(lastRow.job, (lastRow.summary ?? {}) as Record<string, unknown>, lastRow.unitCount, lastRow.status),
       status: lastRow.status,
     },
     next,

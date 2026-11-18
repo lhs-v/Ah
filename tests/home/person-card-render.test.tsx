@@ -94,6 +94,12 @@ describe("논문 저자 블록 — B 사람 미리보기가 기본", () => {
     expect(html).toMatch(/id="paper-author-lines" hidden=""/);
     expect(text).toContain("Łukasz Kaiser");
   });
+  it("사람이 없는 팀 이름 논문(S2 목록이 팀 이름뿐 — 저자 스펙 §17.7)도 요약 한 줄이 선다 · 줄도 펼침도 없다 — 요약도 덧말도 없으면 블록이 없다", () => {
+    const teamOnly: PaperAuthorBlock = { total: 0, notes: [], collapsed: false, rows: [], merged: [], summary: [[{ text: "논문에는 팀 이름 Qwen Team만 적힘", tone: "muted" }]] };
+    const text = textOf(render(<PaperAuthorBlockView block={teamOnly} from={FROM} />));
+    expect(text).toBe("논문에는 팀 이름 Qwen Team만 적힘");
+    expect(render(<PaperAuthorBlockView block={{ ...teamOnly, summary: [] }} from={FROM} />)).toBe("");
+  });
 });
 
 describe("길 · 사람 카드", () => {

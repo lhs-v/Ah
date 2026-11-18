@@ -16,10 +16,15 @@ import { addAuthorObservations } from "@/institutions/relations";
 import { rebuildPaperInstitutions } from "@/institutions/rebuild";
 import { linkAuthor, seedAlias, seedAuthorRow, seedInstitution, seedPaper } from "../institutions/fixture";
 
-const { dbPromise } = vi.hoisted(() => ({
+const { dbPromise, cookieJar } = vi.hoisted(() => ({
   dbPromise: import("../helpers/db").then(({ createTestDb }) => createTestDb()),
+  cookieJar: new Map<string, string>(),
 }));
 vi.mock("@/db/client", async () => ({ db: await dbPromise }));
+// 요청 밖에서 페이지 함수를 부르므로 쿠키는 이 단지로(원문 접힘의 서버 사본 — viewer-pref.ts).
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: (name: string) => (cookieJar.has(name) ? { name, value: cookieJar.get(name)! } : undefined) }),
+}));
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => { throw new Error(`REDIRECT ${url}`); },
   notFound: () => { throw new Error("NOT_FOUND"); },
@@ -96,6 +101,18 @@ describe("논문 페이지 — 저자 블록(Adam)", () => {
       for (const gone of ["논문 첫 쪽에 적힌 소속", "v9 첫 쪽", "시안", "저자 소속 기록", "inst-panel"]) {
         expect({ later, gone, has: text.includes(gone) }).toEqual({ later, gone, has: false });
       }
+    }
+  });
+  it("원문 접힘의 서버 사본(쿠키) — 접힘이면 첫 그림부터 접힌 채(수화 뒤 펼침 → 접힘으로 튀지 않는다) · 쿠키가 없으면 펼침", async () => {
+    const open = await page();
+    expect([open.includes("접기 ◂"), open.includes("원문 ▸")]).toEqual([true, false]);
+    cookieJar.set("paper_viewer_collapsed", "1");
+    try {
+      const folded = await page();
+      expect([folded.includes("접기 ◂"), folded.includes("원문 ▸")]).toEqual([false, true]);
+      expect(folded).toContain('class="reader-split-left" style="flex:0 0 auto');
+    } finally {
+      cookieJar.clear();
     }
   });
 });

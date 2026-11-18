@@ -395,7 +395,8 @@ export function paperAuthorBlock(input: PaperBlockInput): PaperAuthorBlock {
   const summary: Seg[][] = [];
   /** 요약에 이름이 선 기관(앞에서 max개) — 합쳐진 기관 덧말의 재료(원장 밖 글자는 뺀다). */
   const shownIn = (entries: readonly { key: string }[], max: number) => shown.push(...entries.slice(0, max).map((e) => e.key).filter((k) => !k.startsWith("raw:")));
-  if (teamOnly) summary.push([{ text: `저자 ${total}명 · ${teamOnlyText(teams)}`, tone: "muted" }]);
+  // 사람이 없는 논문(Semantic Scholar 저자 목록이 팀 이름뿐 — 팀 이름은 저자 행이 아니다, 저자 스펙 §17.7)은 수 없이 팀 이름만(§17.1).
+  if (teamOnly) summary.push([{ text: total > 0 ? `저자 ${total}명 · ${teamOnlyText(teams)}` : teamOnlyText(teams), tone: "muted" }]);
   else if (total >= AUTHOR_SUMMARY_MIN) {
     const byInst = countBy(input.authors, (a) => {
       const { thenIds } = paperCellOf(a, paperId);

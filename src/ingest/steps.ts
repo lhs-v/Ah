@@ -7,8 +7,7 @@ import { extractPdfText, stripNul } from "./extract";
 import { resolveMetadataWithSource, type ResolvedMeta } from "./resolve";
 import { s2CitationContexts, s2References, type ReceptionItem, type ReferenceItem } from "./semantic-scholar";
 import { parseBibliography } from "@/citations/parse-references";
-import { resolveAuthor } from "./authors";
-import { replacePaperAuthors } from "./paper-authors";
+import { writeS2Authors } from "./paper-authors";
 import { mergePaperPair, recordAbsorbedDuplicate } from "@/corpus/dedupe";
 import { embed as embedText, embedModelName } from "@/embeddings/model";
 import { upsertEmbedding } from "@/embeddings/store";
@@ -186,11 +185,10 @@ export function makeSteps(
       }
       // §9 venue 정본 — S2 publicationVenue를 단일 관문으로 적용(arXiv.org 가드 내장, source s2).
       await applyS2Venue(db, paperId, meta.publicationVenue);
-      // §2.2 저자 정체성 해소 — s2AuthorId 우선(name unique 해제로 구 upsert는 파손). 전량 교체(replacePaperAuthors — 재수확과 한 벌):
-      // position은 이번 목록으로 다시 쓰고 소속은 같은 저자의 첫 쪽 값을 옮긴다 — S2 소속 문자열은 paper_authors에 쓰지 않는다(기관 스펙 §15.1).
-      const authorIds: string[] = [];
-      for (const a of meta.authors) authorIds.push(await resolveAuthor(db, { name: a.name, authorId: a.authorId }));
-      await replacePaperAuthors(db, paperId, meta.authors.map((a, i) => ({ authorId: authorIds[i], s2AuthorId: a.authorId, s2Affiliations: a.affiliations, listedName: a.name })));
+      // §2.2 저자 정체성 해소 — s2AuthorId 우선(name unique 해제로 구 upsert는 파손). 전량 교체(writeS2Authors — 재수확과 한 벌):
+      // 팀·기관 이름 자리는 빼고 팀 이름이 붙어 온 사람은 뒤 부분 이름으로 푼다(저자 스펙 §17.7) · position은 이번 목록(남은 사람)으로 다시 쓰고
+      // 소속은 같은 저자의 첫 쪽 값을 옮긴다 — S2 소속 문자열은 paper_authors에 쓰지 않는다(기관 스펙 §15.1).
+      await writeS2Authors(db, paperId, meta.authors);
       // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 embed·cwc 잡 중복 생성 방지.
       // embed·cwc는 metadata 완료 후 병렬 분기(단선 cwc는 체인 말단). 단일 insert로 원자화.
       await db.insert(ingestJobs).values([{ paperId, step: "embed" }, { paperId, step: "cwc" }]);

@@ -320,7 +320,7 @@ describe("S2 회차 — 목표 나이를 넘긴 대상만 · 429 회로", () => 
     expect(S2_429_CIRCUIT).toBe(5);
     expect(paper).toHaveBeenCalledTimes(5); // 남은 5편은 다음 회차 — 두드리지 않았다
     expect(out.status).toBe("partial");
-    expect(out.error).toMatch(/^S2 429 회로 — 5건 뒤 중단/);
+    expect(out.error).toMatch(/^S2 429 회로 — 연속 거절 5건에 중단/); // 5 = 회로를 연 연속 거절 수(처리한 대상 수가 아니다)
     expect(out.counters).toMatchObject({ done: 0, failed: 5, circuit: 1 });
     // 데몬이 닫는 그대로(run-record) 기록하면 판정 입력(loadRunFacts)이 1시간 물러남을 읽는다 — 다음 틱은 jobVerdict "backoff".
     const started = new Date(Date.now() - 3 * 60_000);
@@ -351,7 +351,7 @@ describe("S2 회차 — 목표 나이를 넘긴 대상만 · 429 회로", () => 
     const retried = vi.fn(async () => { n += 2; throw new Error(S2_429); });
     const tripped = await createHarvestRunners(s2Fns(retried, retries)).s2.runRound(ctxOf(db2, { intervalDays: 10 }));
     expect(retried).toHaveBeenCalledTimes(2);
-    expect(tripped.error).toMatch(/^S2 429 회로 — 6건 뒤 중단/);
+    expect(tripped.error).toMatch(/^S2 429 회로 — 연속 거절 6건에 중단/);
     expect(tripped.counters).toMatchObject({ retries: 4, circuit: 1 });
   });
 });

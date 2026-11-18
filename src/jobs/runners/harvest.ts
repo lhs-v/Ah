@@ -184,13 +184,16 @@ export function partialReason(errors: readonly string[]): string | null {
   return t.length === 0 ? null : `일시 실패 ${t.length}건 — ${t[0]}`.slice(0, 300);
 }
 /** circuitAfter = S2 429 회로가 걸렸으면 그때까지 이어진 429 수(s2Circuit.trippedAt) — 있으면 partial이고 사유 머리에
- *  "S2 429 회로 — n건 뒤 중단"이 선다(격리된 일시 실패 사유는 뒤에 잇는다). counters.circuit = 1은 호출부가 싣는다(backoff.ts가 읽는 표지). */
+ *  "S2 429 회로 — 연속 거절 n건에 중단"이 선다(격리된 일시 실패 사유는 뒤에 잇는다). counters.circuit = 1은 호출부가 싣는다(backoff.ts가 읽는 표지).
+ *  n은 처리한 대상 수가 아니다 — 회로를 연 연속 S2 거절(재시도 포함) 수다. 성공 수는 counters의 잡별 칸(authors updated · s2 done+filled+recaptured)이고
+ *  /status 요약이 부분 회차 머리에 "성공 N · 실패 M"으로 세운다(src/jobs/summary.ts OUTCOME_RULES — 옛 말 "n건 뒤 중단"은 2026-11-18까지 · 사용자가
+ *  "프로필 15 · … 6건 뒤 중단"을 앞뒤가 안 맞게 읽었다). */
 function settle(
   unitCount: number, counters: Record<string, number>, errors: readonly string[], circuitAfter: number | null = null,
 ): RoundResult {
   const reason = partialReason(errors);
   if (circuitAfter != null) {
-    const head = `S2 429 회로 — ${circuitAfter}건 뒤 중단(남은 대상은 다음 회차)`;
+    const head = `S2 429 회로 — 연속 거절 ${circuitAfter}건에 중단(남은 대상은 다음 회차)`;
     return { status: "partial", unitCount, counters, error: (reason ? `${head} · ${reason}` : head).slice(0, 300) };
   }
   return reason ? { status: "partial", unitCount, counters, error: reason } : { status: "ok", unitCount, counters };

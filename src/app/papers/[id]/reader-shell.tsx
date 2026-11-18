@@ -32,6 +32,8 @@ import AnnotationLayer, {
   type AnswerRow,
 } from "./annotation-layer";
 import CollapsibleViewer, { VIEWER_COLLAPSED_KEY } from "./collapsible-viewer";
+import { useStoredFlag } from "./stored-flag";
+import { isViewerCollapsed, viewerCollapsedCookie } from "./viewer-pref";
 import ReaderRails from "./reader-rails";
 import { loadProgress, saveProgress } from "@/viewer/reading-store";
 import { apiCall } from "@/app/api-call";
@@ -46,6 +48,9 @@ import { apiCall } from "@/app/api-call";
 const DARK_FILTER = "invert(0.92) hue-rotate(180deg)";
 const DARK_KEY = "reader:pdf-dark";
 const ANCHOR_OVERLAY_KEY = "reader:anchor-overlay"; // H-1d 앵커 오버레이 상시 표시 토글(기본 on).
+/** 저장소 글자 → 켜짐(useStoredFlag의 isOn — 모듈 상수라 렌더마다 새로 만들지 않는다). 다크는 "1"만 · 근거 밑줄은 "0"만 꺼짐(미설정 = on). */
+const darkOf = (raw: string | null): boolean => raw === "1";
+const anchorsOnOf = (raw: string | null): boolean => raw !== "0";
 const SAVE_DEBOUNCE_MS = 1000; // 이어읽기 저장 디바운스(§3.6 Task 6).
 
 // ── 점프 브리지 ──────────────────────────────────────────────────────────────
@@ -106,9 +111,12 @@ const SLIM_BAR_H = 40;
 export default function ReaderSplit({
   tabs,
   noteAnchors,
+  viewerCollapsed = false,
   ...shellProps
 }: {
   tabs: ReactNode;
+  // 원문 접힘의 서버 사본(쿠키 — viewer-pref.ts · page.tsx가 읽는다). 서버 그림과 수화 첫 그림이 이 값이다.
+  viewerCollapsed?: boolean;
   paperId: string;
   paperTitle: string | null;
   initialHighlights: HighlightRow[];
@@ -133,18 +141,17 @@ export default function ReaderSplit({
   useEffect(() => {
     setHere(currentPathWithQuery(`/papers/${paperId}`));
   }, [paperId]);
-  const [collapsed, setCollapsed] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false;
-    return window.localStorage.getItem(VIEWER_COLLAPSED_KEY) === "1";
-  });
-  const setCollapsedPersist = useCallback((next: boolean) => {
-    setCollapsed(next);
+  // 원문 접힘 — 정본은 브라우저 저장소지만 렌더 중에는 읽지 않는다(stored-flag.ts — 2026-11-18 수화 어긋남). 서버 그림·수화 첫 그림은 쿠키 사본
+  //   (viewerCollapsed — page.tsx가 읽는다)이라 접어 둔 사용자도 첫 그림부터 접힌 채다. 수화 뒤 저장소 값으로 맞추고, 바뀔 때마다 쿠키를 다시 적는다
+  //   (쿠키가 생기기 전에 접어 둔 사용자는 첫 방문 한 번만 펼침 → 접힘).
+  const [collapsed, setCollapsedPersist] = useStoredFlag(VIEWER_COLLAPSED_KEY, isViewerCollapsed, viewerCollapsed);
+  useEffect(() => {
     try {
-      window.localStorage.setItem(VIEWER_COLLAPSED_KEY, next ? "1" : "0");
+      document.cookie = viewerCollapsedCookie(collapsed);
     } catch {
-      // 프라이빗 모드 등 — 세션 내에서만 유지
+      // 쿠키가 막힌 창 — 첫 그림만 펼친 채로 남는다
     }
-  }, []);
+  }, [collapsed]);
 
   // ── 라이브 하이라이트 미러(수정 1) ──────────────────────────────────────────
   // 초기값 = 서버 스냅숏. 셸 안 annotation-layer가 items 변경마다 이 미러를 갱신하고(onHighlightsChange),
@@ -329,21 +336,9 @@ function ReaderShell({
   const [references, setReferences] = useState<ReferenceRow[]>([]);
   const bridge = useContext(ReaderBridgeContext);
   // H-1d 앵커 오버레이 상시 표시 on/off(기본 on). 원문 판독 방해를 우려한 사용자 토글(localStorage 지속).
-  const [anchorsOn, setAnchorsOn] = useState<boolean>(() => {
-    if (typeof window === "undefined") return true;
-    return window.localStorage.getItem(ANCHOR_OVERLAY_KEY) !== "0"; // 기본 on(미설정=on)
-  });
-  const toggleAnchors = useCallback(() => {
-    setAnchorsOn((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(ANCHOR_OVERLAY_KEY, next ? "1" : "0");
-      } catch {
-        // 프라이빗 모드 — 세션 내 유지
-      }
-      return next;
-    });
-  }, []);
+  //   렌더 중에 저장소를 읽지 않는다(stored-flag.ts — 서버 그림·수화 첫 그림은 기본 on, 수화 뒤 저장소 값).
+  const [anchorsOn, setAnchorsOn] = useStoredFlag(ANCHOR_OVERLAY_KEY, anchorsOnOf, true);
+  const toggleAnchors = useCallback(() => setAnchorsOn(!anchorsOn), [anchorsOn, setAnchorsOn]);
   // 앵커 펄스(요구 2): 진행 중 폴링 취소 슬롯(연타 시 이전 폴링 취소). 펄스 적용은 pulseAnchorMarks가 담당.
   const anchorPulseCancelRef = useRef<() => void>(() => {});
   // PDF→개요 역방향(H-1e 2차): PDF 앵커 밑줄 클릭 → 개요 탭의 해당 섹션으로. PaperTabs가 채운 브리지 슬롯 호출.
@@ -379,21 +374,9 @@ function ReaderShell({
   }, []);
 
   // ── PDF 다크 필터(캔버스 반전) · 포커스 룰러 토글 ──────────────────────────
-  const [dark, setDark] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false;
-    return window.localStorage.getItem(DARK_KEY) === "1";
-  });
-  const toggleDark = useCallback(() => {
-    setDark((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(DARK_KEY, next ? "1" : "0");
-      } catch {
-        // 프라이빗 모드 — 세션 내 유지
-      }
-      return next;
-    });
-  }, []);
+  //   렌더 중에 저장소를 읽지 않는다(stored-flag.ts — 서버 그림·수화 첫 그림은 꺼짐, 수화 뒤 저장소 값. 원문 캔버스는 수화 뒤에 그려져 튀는 그림이 없다).
+  const [dark, setDark] = useStoredFlag(DARK_KEY, darkOf, false);
+  const toggleDark = useCallback(() => setDark(!dark), [dark, setDark]);
 
   // (구 "세상의 밑줄" 토글·레이어·패널은 07-17 제거 — 국소화 5.9% 실측으로 무의미. 피인용 탭이 대체.)
 

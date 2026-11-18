@@ -115,7 +115,7 @@ const META_ARXIV: PaperMeta = {
 };
 
 describe("metadata 스텝 — S2 없는 메타(arxiv_api·pdf_only) 저장", () => {
-  it("arxiv_api: s2Id·s2FetchedAt는 null로 남고 나머지는 저장, 저자 2명이 링크되고 status ready", async () => {
+  it("arxiv_api: s2Id·s2FetchedAt는 null로 남고 나머지는 저장, 저자 목록의 사람만 링크되고(팀 이름 Gemini Team은 저자 행이 아니다 — 저자 스펙 §17.7) status ready", async () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ firstPage: "x", pdfPath: "/x.pdf" }).returning();
 
@@ -135,8 +135,9 @@ describe("metadata 스텝 — S2 없는 메타(arxiv_api·pdf_only) 저장", () 
     expect(after.doi).toBe("10.48550/arXiv.2312.11805");
     expect(after.citationCount).toBeNull();
 
-    const links = await db.select().from(paperAuthors).where(eq(paperAuthors.paperId, p.id));
-    expect(links).toHaveLength(2);
+    const links = await db.select({ position: paperAuthors.position, name: authors.name }).from(paperAuthors)
+      .innerJoin(authors, eq(authors.id, paperAuthors.authorId)).where(eq(paperAuthors.paperId, p.id));
+    expect(links).toEqual([{ position: 0, name: "Rohan Anil" }]);
   });
 
   it("pdf_only: 제목만 있는 메타도 ready로 들어온다(arxivId·저자 없음 — 중복 검사 자체를 생략)", async () => {

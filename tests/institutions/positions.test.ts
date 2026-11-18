@@ -12,7 +12,7 @@ import { eq } from "drizzle-orm";
 import { authors, papers, type PrintedAffiliations, type PrintedInstitution } from "@/db/schema";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { linkAuthor, seedAlias, seedAuthorRow, seedInstitution, seedPaper } from "./fixture";
-import { addAuthorObservations, recordInstitutionRelation, replacePaperObservations } from "@/institutions/relations";
+import { addAuthorObservations, recordInstitutionRelation, replacePaperObservations, settleCurrentAffiliation } from "@/institutions/relations";
 import { loadInstitutionsById, rebuildPaperInstitutions } from "@/institutions/rebuild";
 import { institutionFamily } from "@/institutions/family";
 import {
@@ -252,6 +252,23 @@ describe("사람 수 — 계열마다 넷(논문에 적힘 · 온 · 간 · 지�
       printed: ["ann", "fay"], arrived: ["ann", "bob", "fay"], departed: [], confirmedNow: [{ authorId: "bob", date: "2026-09-20" }],
     });
     expect(counts.get("g")!.printed).toEqual(["dan"]);
+  });
+
+  it("서재 논문 행이 없는 저자 행은 사람이 아니다 — 팀 이름 행에 남은 확인 칸이 \"지금 확인\"에 들지 않는다(저자 스펙 §17.7)", async () => {
+    const db = await createTestDb();
+    const s = await kingmaStage(db);
+    // 팀 이름으로 만들어져 저자 검증이 지금 소속까지 적은 행 — 정리로 논문 행이 빠졌다
+    const team = await seedAuthorRow(db, "example-team", { name: "Example Team" });
+    await settleCurrentAffiliation(db, {
+      authorId: team,
+      observation: { authorId: team, raw: "OpenAI", validFrom: "2026-11-16", source: "author_verify", evidence: { url: "https://example.org/team", quote: "Example Team, OpenAI" } },
+    });
+    const confirmedAtOpenAI = async () => peopleAt((await loadPositionsBook(db, { checks: true })).authors, "family").get(s.openai)?.confirmedNow.map((c) => c.authorId) ?? [];
+    expect((await loadPositionsBook(db, { checks: true })).byId.has(team)).toBe(false);
+    expect(await confirmedAtOpenAI()).not.toContain(team);
+    // 같은 행이 서재 논문에 적혀 있으면(정리 전) 그 확인이 사람으로 섰다 — 갈림은 논문 행 하나다
+    await linkAuthor(db, s.adam, team, 2, null);
+    expect(await confirmedAtOpenAI()).toContain(team);
   });
 });
 
