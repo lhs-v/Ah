@@ -48,7 +48,7 @@ const OBSERVED: readonly [string, string][] = [
   ["Google", "google"],
   ["Google Research", "google-research"],
   ["Google Brain", "google-brain"],
-  ["DeepMind", "google-deepmind"],
+  ["DeepMind", "deepmind"], // 그때 이름 — 2023-04-20 Google DeepMind로 흡수(씨앗 mergedInto)
   ["Google DeepMind", "google-deepmind"],
   ["Meta", "meta"],
   ["Meta AI", "meta-ai"],

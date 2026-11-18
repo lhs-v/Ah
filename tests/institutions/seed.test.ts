@@ -104,10 +104,10 @@ describe("applySeedAliases — 씨앗 층 distinct raw → 없는 raw만 rule|pe
     const rels = await loadInstitutionRelations(db);
     expect(rels).toHaveLength(seedRelations().length);
     expect(rels.every((x) => x.source === "seed" && x.current)).toBe(true);
-    // Google Brain → Google DeepMind만 날짜가 있다(2023-04-20 발표) · 나머지 씨앗 관계는 모른다(null)
-    const brain = rels.find((x) => x.subjectId === bySlug.get("google-brain")!.id)!;
-    expect([brain.kind, brain.objectId, brain.validFrom]).toEqual(["merged_into", bySlug.get("google-deepmind")!.id, "2023-04-20"]);
-    expect(rels.filter((x) => x !== brain).every((x) => x.validFrom === null)).toBe(true);
+    // Google Brain·DeepMind → Google DeepMind만 날짜가 있다(2023-04-20 발표) · 나머지 씨앗 관계는 모른다(null)
+    const dated = ["google-brain", "deepmind"].map((slug) => rels.find((x) => x.subjectId === bySlug.get(slug)!.id)!);
+    for (const r of dated) expect([r.kind, r.objectId, r.validFrom]).toEqual(["merged_into", bySlug.get("google-deepmind")!.id, "2023-04-20"]);
+    expect(rels.filter((x) => !dated.includes(x)).every((x) => x.validFrom === null)).toBe(true);
 
     // 두 번째 적용은 아무것도 더하지 않는다(관계 행도)
     expect((await applySeedAliases(db)).institutions).toBe(0);

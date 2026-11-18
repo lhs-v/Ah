@@ -40,7 +40,8 @@ export function preprocessAffiliation(raw: string): string {
 // ---------------------------------------------------------------------------
 // 씨앗표 — 손수(§4). 2단 구조만 싣는다(깊이 ≤ 2 = INSTITUTION_MAX_DEPTH).
 //   parent: 표시·집계를 상위로 접는 자리(계열 한 규칙 family.ts가 읽는다 — 처음 한 번만 관계 표에 넣는 초기값, 기관 스펙 §16).
-//   mergedInto: 흡수(폐지·개명) — Google Brain은 2023년 DeepMind와 합쳐 Google DeepMind가 됐다.
+//   mergedInto: 흡수(폐지·개명) — Google Brain과 DeepMind는 2023년 합쳐 Google DeepMind가 됐다. 둘 다 따로 세워야 그 전 논문의
+//   그때 이름이 선다(기관 스펙 §17.1 규칙 6 — 2017년 논문의 "DeepMind"가 "Google DeepMind"로 보이던 것을 11-18에 고침).
 // 여기 없는 표기는 pending으로 흘러 승격 회차(T4)가 판정한다 — 씨앗표를 넓히려 부분 문자열로 타협하지 않는다.
 // ---------------------------------------------------------------------------
 export type SeedInstitution = { slug: string; name: string; parent?: string; mergedInto?: string };
@@ -50,6 +51,7 @@ export const SEED_INSTITUTIONS: readonly SeedInstitution[] = [
   { slug: "google-research", name: "Google Research", parent: "google" },
   { slug: "google-deepmind", name: "Google DeepMind", parent: "google" },
   { slug: "google-brain", name: "Google Brain", mergedInto: "google-deepmind" },
+  { slug: "deepmind", name: "DeepMind", mergedInto: "google-deepmind" },
   { slug: "meta", name: "Meta" },
   { slug: "meta-ai", name: "Meta AI (FAIR)", parent: "meta" },
   { slug: "meta-superintelligence-labs", name: "Meta Superintelligence Labs", parent: "meta" },
@@ -84,7 +86,7 @@ export const SEED_ALIASES: readonly { key: string; slug: string }[] = [
   { key: "google", slug: "google" },
   { key: "google research", slug: "google-research" },
   { key: "google deepmind", slug: "google-deepmind" },
-  { key: "deepmind", slug: "google-deepmind" },
+  { key: "deepmind", slug: "deepmind" },
   { key: "google brain", slug: "google-brain" },
   { key: "meta", slug: "meta" },
   { key: "facebook", slug: "meta" },

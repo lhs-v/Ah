@@ -31,7 +31,10 @@ export type SeedApplyResult = { institutions: number; aliases: { rule: number; p
 
 /** 씨앗 관계의 시작일 — 출처를 댈 수 있는 것만(키 = `주어 slug→종류`). Google Brain은 2023-04-20 Google이 DeepMind와 합쳐 Google DeepMind를
  *  세운다고 발표한 날에 흡수됐다(normalize.ts 씨앗표 주석 "2023년 DeepMind와 합쳐"). 나머지 씨앗 상위 관계는 시작일을 모른다(null). */
-export const SEED_RELATION_SINCE: Readonly<Record<string, string>> = { "google-brain→merged_into": "2023-04-20" };
+export const SEED_RELATION_SINCE: Readonly<Record<string, string>> = {
+  "google-brain→merged_into": "2023-04-20",
+  "deepmind→merged_into": "2023-04-20", // 같은 발표 — DeepMind와 Google Brain이 합쳐 Google DeepMind(11-18 씨앗에 더함)
+};
 
 /** 씨앗표의 관계 한 줄씩(주어 slug · 종류 · 목적어 slug · 시작일) — 씨앗 적용과 이행 백필(출처 seed 판정)이 같은 목록을 쓴다. */
 export function seedRelations(): { subject: string; kind: InstitutionRelationKind; object: string; validFrom: string | null }[] {
