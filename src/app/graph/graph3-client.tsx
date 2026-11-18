@@ -713,8 +713,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive, journal, i
       const k = sa < ta ? `${sa}|${ta}` : `${ta}|${sa}`;
       flows.set(k, (flows.get(k) ?? 0) + 1);
     }
-    const seriated = seriateAreas(realAreas, flows);
     const hasMisc = [...taskMap.values()].some((t) => t.areaName === RESIDUAL_ANCHOR.key);
+    // 잔여 칸이 있으면 마지막과 첫 앵커 사이를 끊는다 — 열린 줄로 순서를 고른다(seriateAreas closed=false, 11-18).
+    const seriated = seriateAreas(realAreas, flows, !hasMisc);
     const areaOrder = hasMisc ? [...seriated, RESIDUAL_ANCHOR.key] : seriated;
     // 4) 섹터 배치
     const { areas, tasks } = (spreadOn ? buildSectors : buildSectorsLegacy)(areaOrder, taskMap);

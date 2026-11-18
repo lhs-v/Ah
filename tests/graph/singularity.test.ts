@@ -46,6 +46,18 @@ describe("seriateAreas — 인접 인용 최대화 순열 (§1.1)", () => {
     expect(adj(ib, ic)).toBe(true);
   });
 
+  it("열린 줄(잔여 칸이 끝과 처음 사이를 끊는다) — 감아 도는 쌍을 이웃으로 세지 않고, 강결합 쌍은 줄 안에서 붙는다(11-18)", () => {
+    // 실데이터 꼴: M–A 32는 닫힌 원에선 끝과 처음으로 붙여 세지만, 잔여 칸이 사이에 끼면 화면에선 떨어진다.
+    const flows = new Map([["A|R", 41], ["G|R", 49], ["L|R", 81], ["G|L", 47], ["I|L", 32], ["A|M", 32], ["A|G", 17], ["I|R", 23]]);
+    const names = ["A", "G", "I", "L", "M", "R"];
+    const open = seriateAreas(names, flows, false);
+    const i = (x: string) => open.indexOf(x);
+    expect(Math.abs(i("A") - i("M"))).toBe(1); // 줄 안에서 이웃(감아 돌지 않는다)
+    const score = (o: string[]) => o.slice(1).reduce((s, x, k) => s + (flows.get(o[k] < x ? `${o[k]}|${x}` : `${x}|${o[k]}`) ?? 0), 0);
+    expect(score(open)).toBe(211); // M–A–G–R–L–I = 32 + 17 + 49 + 81 + 32
+    expect(score(seriateAreas(names, flows))).toBeLessThan(211); // 닫힌 원 기준 답은 줄로 읽으면 더 낮다(감아 도는 32를 믿었다)
+  });
+
   it("9개 Area 강결합 사슬 — 1초 이내 greedy 전환, 사슬 인접성 유지", async () => {
     // A0-A1-A2-...-A8 사슬: 인접 flow=100, 비인접=0
     const names = ["A0","A1","A2","A3","A4","A5","A6","A7","A8"];

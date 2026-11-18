@@ -45,9 +45,14 @@ export function jitterAt(j: Jitter, tMs: number): { dx: number; dy: number } {
   return { dx: Math.cos(w) * 0.85, dy: Math.sin(w * 0.83) * 0.85 }; // hypot ≤ ~1.2
 }
 
-/** Area 전수 순열 seriation(6개=720) — 인접(원형) Area 간 flow 합 최대. 첫 원소 고정으로 회전 동치 제거.
- * 8개 이상이면 greedy 최근접 이웃으로 전환(시작=총 flow 최대 Area, 매 단계 현재 끝과 flow 최대 미방문 append). */
-export function seriateAreas(areaNames: string[], flows: Map<string, number>): string[] {
+/** Area 전수 순열 seriation(6개=720) — 인접 Area 간 flow 합 최대. 8개 이상이면 greedy 최근접 이웃으로 전환(시작=총 flow 최대
+ * Area, 매 단계 현재 끝과 flow 최대 미방문 append).
+ * closed = 원이 닫혀 있다(마지막과 첫째가 실제로 이웃): 첫 원소 고정으로 회전 동치를 지우고 감아 도는 쌍까지 센다.
+ * closed = false = 원 한 곳이 끊겨 있다 — 잔여 칸이 마지막 앵커와 첫 앵커 사이에 끼어(지금 421편 중 185편, 원의 절반 가까이) 둘은
+ * 화면에서 이웃이 아니다. 그때 감아 도는 쌍을 이웃으로 세면 계산은 붙였다고 믿는데 화면에선 멀리 떨어진다(11-18 사용자 "Agent Memory와
+ * Agents가 붙어 있고 Memory Lifecycle이 혼자 멀리" — Memory Lifecycle–Agent Memory 32가 잔여 칸 건너편 이웃으로 세졌다). 그래서
+ * 열린 줄로 세고 전체 순열을 본다(첫 원소 고정은 줄에서는 최적을 빠뜨린다). */
+export function seriateAreas(areaNames: string[], flows: Map<string, number>, closed = true): string[] {
   if (areaNames.length <= 2) return [...areaNames];
   const key = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
   const flowBetween = (a: string, b: string) => flows.get(key(a, b)) ?? 0;
@@ -81,17 +86,18 @@ export function seriateAreas(areaNames: string[], flows: Map<string, number>): s
   const [first, ...rest] = areaNames;
   let best: string[] = areaNames;
   let bestScore = -1;
+  const pairs = closed ? areaNames.length : areaNames.length - 1; // 열린 줄은 감아 도는 쌍을 세지 않는다
   const perm = (arr: string[], acc: string[]) => {
     if (!arr.length) {
-      const order = [first, ...acc];
+      const order = closed ? [first, ...acc] : acc;
       let s = 0;
-      for (let i = 0; i < order.length; i++) s += flowBetween(order[i], order[(i + 1) % order.length]);
+      for (let i = 0; i < pairs; i++) s += flowBetween(order[i], order[(i + 1) % order.length]);
       if (s > bestScore) { bestScore = s; best = order; }
       return;
     }
     for (let i = 0; i < arr.length; i++) perm([...arr.slice(0, i), ...arr.slice(i + 1)], [...acc, arr[i]]);
   };
-  perm(rest, []);
+  perm(closed ? rest : [...areaNames], []);
   return best;
 }
 
