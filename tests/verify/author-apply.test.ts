@@ -114,12 +114,14 @@ describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
   });
 
   it("confirmed + canonicalName: 성 일치면 name 교체·옛 name→aliases·LLM aliases 합류(중복·자기 제외) / 성 불일치면 그 필드만 포기(evidence 기록)", async () => {
-    const a = await seedAuthor(db, "i-sutskever", { name: "I. Sutskever", over: { profileSnapshot: snapshotHitting("i-sutskever", 3), aliases: ["Sutskever, I."] } });
+    // 0076부터 검증기가 쓰는 이름은 정체성 층(identity_aliases)이고 aliases는 원천에서 다시 맞춘 캐시다(저자 스펙 §17.3).
+    const a = await seedAuthor(db, "i-sutskever", { name: "I. Sutskever", over: { profileSnapshot: snapshotHitting("i-sutskever", 3), identityAliases: ["Sutskever, I."], aliases: ["Sutskever, I."] } });
     const r = await applyAuthorVerdict(db, await targetOf("i-sutskever"), initial({ canonicalName: "Ilya Sutskever", aliases: ["Ilya Sutskever", "I. Sutskever", "Ilia Sutskever"] }), deps());
     expect(r.outcome).toBe("profiled");
     const x = await row(a.id);
     expect(x.name).toBe("Ilya Sutskever");
-    expect(x.aliases).toEqual(["Sutskever, I.", "I. Sutskever", "Ilia Sutskever"]);
+    expect(x.identityAliases).toEqual(["Sutskever, I.", "I. Sutskever", "Ilia Sutskever"]);
+    expect(x.aliases).toEqual(["I. Sutskever", "Ilia Sutskever", "Sutskever, I."]); // 캐시 — 코드유닛 순
     expect(x.slug).toBe("i-sutskever"); // slug 불변
 
     const b = await seedAuthor(db, "naman", { name: "Naman Goyal", over: { profileSnapshot: snapshotHitting("naman", 3) } });

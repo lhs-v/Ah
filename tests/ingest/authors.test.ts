@@ -4,7 +4,9 @@ import path from "node:path";
 import { eq, sql } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { authorSlug, resolveAuthor } from "@/ingest/authors";
-import { authors } from "@/db/schema";
+import { replacePaperAuthors } from "@/ingest/paper-authors";
+import { authors, paperAuthors } from "@/db/schema";
+import { seedPaper } from "../institutions/fixture";
 
 describe("resolveAuthor — s2AuthorId 정체성 해소 (§2.2)", () => {
   it("authorId 최초 등장은 신규 행", async () => {
@@ -13,13 +15,19 @@ describe("resolveAuthor — s2AuthorId 정체성 해소 (§2.2)", () => {
     const [a] = await db.select().from(authors).where(eq(authors.id, id));
     expect(a.s2AuthorId).toBe("1701686");
   });
-  it("같은 authorId·다른 표기는 같은 행 + aliases 축적 (분열 해소)", async () => {
+  it("같은 authorId·다른 표기는 같은 행 — 표기는 resolveAuthor가 덧붙이지 않고 논문 행의 이름에서 온다(저자 스펙 §17.3)", async () => {
     const db = await createTestDb();
-    const id1 = await resolveAuthor(db, { name: "Ilya Sutskever", authorId: "1701686" });
-    const id2 = await resolveAuthor(db, { name: "I. Sutskever", authorId: "1701686" });
+    const id1 = await resolveAuthor(db, { name: "Amanda Askell", authorId: "119609682" });
+    const id2 = await resolveAuthor(db, { name: "A. Askell", authorId: "119609682" });
     expect(id2).toBe(id1);
-    const [a] = await db.select().from(authors).where(eq(authors.id, id1));
-    expect(a.aliases).toContain("I. Sutskever");
+    const [before] = await db.select().from(authors).where(eq(authors.id, id1));
+    expect(before.aliases).toEqual([]);
+    const paperId = await seedPaper(db, { title: "P" });
+    await replacePaperAuthors(db, paperId, [{ authorId: id2, s2AuthorId: "119609682", s2Affiliations: [], listedName: "A. Askell" }]);
+    const [after] = await db.select().from(authors).where(eq(authors.id, id1));
+    expect(after.aliases).toEqual(["A. Askell"]);
+    const [row] = await db.select().from(paperAuthors).where(eq(paperAuthors.paperId, paperId));
+    expect(row).toMatchObject({ listedName: "A. Askell", listedS2AuthorId: "119609682" });
   });
   it("기존 name-only 행은 authorId 도착 시 승격(새 행 아님)", async () => {
     const db = await createTestDb();

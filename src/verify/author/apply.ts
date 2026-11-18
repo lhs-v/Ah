@@ -37,6 +37,7 @@ import { countsAsAttempt, type AttemptCause } from "@/verify/attempt";
 import { computeOverlap, type OverlapResult } from "./local-evidence";
 import { NOT_AMBIGUOUS, s2IdTakenByOther } from "./identity-guards";
 import { AUTHOR_PROFILE_VERSION } from "./prompt";
+import { refreshAuthorAliases } from "@/authors/aliases";
 import type { AuthorSectionProposals, AuthorVerdict } from "./parse";
 import type { AuthorTarget } from "./select";
 import {
@@ -105,9 +106,15 @@ export function decideUnverifiedAffiliation(i: {
 
 type AuthorRow = typeof authors.$inferSelect;
 
-/** 원장 before/after 튜플(IdentitySnapshot — §3.2). */
-function identitySnapshot(r: Pick<AuthorRow, "s2AuthorId" | "s2IdAliases" | "name" | "aliases" | "currentAffiliation" | "links">): IdentitySnapshot {
-  return { s2AuthorId: r.s2AuthorId, s2IdAliases: r.s2IdAliases, name: r.name, aliases: r.aliases, currentAffiliation: r.currentAffiliation, links: r.links };
+/** 원장 before/after 튜플(IdentitySnapshot — §3.2). aliases = 그때의 다른 표기 캐시(화면 이력) · identityAliases = 정체성 층이 정한 이름(되돌리기가
+ *  복원하는 값 — 저자 스펙 §17.3). */
+function identitySnapshot(
+  r: Pick<AuthorRow, "s2AuthorId" | "s2IdAliases" | "name" | "aliases" | "identityAliases" | "currentAffiliation" | "links">,
+): IdentitySnapshot {
+  return {
+    s2AuthorId: r.s2AuthorId, s2IdAliases: r.s2IdAliases, name: r.name, aliases: r.aliases, identityAliases: r.identityAliases,
+    currentAffiliation: r.currentAffiliation, links: r.links,
+  };
 }
 
 /** 성(姓) 일치 결정론(§5.1) — canonicalName 마지막 토큰이 알려진 이름(현 name·aliases) 중 하나의 마지막 토큰과 같을 때만.
@@ -129,8 +136,9 @@ async function measureLinks(links: readonly AuthorLink[], httpCheck: AuthorApply
   return { alive, dropped };
 }
 
-/** name 정규화 + aliases 합류(중복 제거·자기 제외). 성 불일치면 name은 포기하고 사유를 돌려준다. */
-function normalizeName(row: AuthorRow, canonicalName: string | null, llmAliases: string[]): { name: string; aliases: string[]; rejected: string | null } {
+/** name 정규화 + 정체성 층 이름 합류(중복 제거·자기 제외 — 저자 스펙 §17.3: 바꾼 옛 이름과 검증기가 낸 다른 이름은 identity_aliases로 가고,
+ *  다른 표기 캐시 aliases는 refreshAuthorAliases가 다시 맞춘다). 성 불일치면 name은 포기하고 사유를 돌려준다. 성 대조는 알려진 이름 전부(현 name·캐시). */
+function normalizeName(row: AuthorRow, canonicalName: string | null, llmAliases: string[]): { name: string; identityAliases: string[]; rejected: string | null } {
   let name = row.name;
   let rejected: string | null = null;
   const nfc = canonicalName?.normalize("NFC") ?? null;
@@ -138,9 +146,9 @@ function normalizeName(row: AuthorRow, canonicalName: string | null, llmAliases:
     if (surnameMatches(nfc, [row.name, ...row.aliases])) name = nfc;
     else rejected = `canonicalName 포기(성 불일치): ${nfc}`;
   }
-  const merged = [...row.aliases, ...(name !== row.name ? [row.name] : []), ...llmAliases];
-  const aliases = [...new Set(merged.map((a) => a.normalize("NFC")))].filter((a) => a !== name);
-  return { name, aliases, rejected };
+  const merged = [...row.identityAliases, ...(name !== row.name ? [row.name] : []), ...llmAliases];
+  const identityAliases = [...new Set(merged.map((a) => a.normalize("NFC")))].filter((a) => a !== name);
+  return { name, identityAliases, rejected };
 }
 
 export async function noteAuthorAttempt(db: Db, target: AuthorTarget, cause: AttemptCause): Promise<void> {
@@ -290,15 +298,16 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
         ...row.s2IdAliases.filter((a) => a !== candidate),
         ...(row.s2AuthorId != null && row.s2AuthorId !== candidate ? [row.s2AuthorId] : []),
       ])];
-      const [after] = await tx.update(authors).set({
-        s2AuthorId: candidate, s2IdAliases, name: norm.name, aliases: norm.aliases, identityVerdict: "corrected",
+      await tx.update(authors).set({
+        s2AuthorId: candidate, s2IdAliases, name: norm.name, identityAliases: norm.identityAliases, identityVerdict: "corrected",
         // currentAffiliation은 **쓰지 않는다**(리뷰 라운드 1 Minor 1): 이 회차의 "절·links 무쓰기"와 같은 이유로,
         // 정체성이 틀린 재료(남의 S2 프로필)로 뽑은 LLM 소속도 싣지 않는다 — 다음 refresh 회차가 쓴다.
         // C 컬럼은 null로만(남의 수치·논문 목록을 남기지 않는다 — 다음 authors 잡 수확이 author_fetched_at IS NULL로 채운다).
         hIndex: null, paperCount: null, citationCount: null, authorFetchedAt: null,
         s2Affiliations: [], s2Homepage: null, profileSnapshot: null, profileSnapshotAtRefresh: null,
-      }).where(eq(authors.id, target.authorId)).returning();
-      await ledger({ action: "correct", verdict: "corrected", after: identitySnapshot(after), reason: identity.reason,
+      }).where(eq(authors.id, target.authorId));
+      await refreshAuthorAliases(tx, [target.authorId]);
+      await ledger({ action: "correct", verdict: "corrected", after: identitySnapshot(await reread()), reason: identity.reason,
         evidence: { candidate, overlap: overlap && { k: overlap.k, n: overlap.n, undecidable: overlap.undecidable }, llmEvidence: identity.evidence, nameRejected: norm.rejected } });
       // 이 회차엔 절·links를 쓰지 않는다 — select 버킷 2가 다음에 refresh로 첫 프로필을 쓴다.
       return { ...base, outcome: "corrected", identity: `corrected→${candidate}` };
@@ -322,9 +331,10 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
     const tally = await sections(verdict.sections);
     const revisionId = randomUUID();
     await tx.update(authors).set({
-      identityVerdict: "confirmed", name: norm.name, aliases: norm.aliases,
+      identityVerdict: "confirmed", name: norm.name, identityAliases: norm.identityAliases,
       ...(alive.length > 0 ? { links: alive } : {}), // 실측 생존 0건이면 기존값 유지([] 저장 금지)
     }).where(eq(authors.id, target.authorId));
+    await refreshAuthorAliases(tx, [target.authorId]);
     const affiliation = await settleAffiliation(revisionId);
     await ledger({ id: revisionId, action: "verify", verdict: "confirmed", after: identitySnapshot(await reread()), reason: identity.reason,
       evidence: {

@@ -58,7 +58,7 @@ describe("loadAuthorDeck", () => {
     ]);
 
     const deck = await loadAuthorDeck(db);
-    expect(deck.map((d) => d.slug)).toEqual(["many", "ay", "bee"]); // 5편 → 1편 둘은 slug 순
+    expect(deck.map((d) => (d.kind === "pair" ? d.canonical.slug : d.slug))).toEqual(["many", "ay", "bee"]); // 5편 → 1편 둘은 slug 순
     expect(deck.map((d) => d.kind)).toEqual(["identity", "identity", "identity"]);
     const m = identity(deck[0]);
     expect(m).toMatchObject({
@@ -133,7 +133,7 @@ describe("loadAuthorDeck — 지금 소속 카드(저자 스펙 §16.4 — 술�
     ]);
 
     const deck = await loadAuthorDeck(db);
-    expect(deck.map((d) => [d.kind, d.slug])).toEqual([["identity", "amb"], ["affiliation", "gave-up"], ["affiliation", "noam"]]); // 신원 뒤 · 편수 내림 → slug
+    expect(deck.map((d) => [d.kind, d.kind === "pair" ? d.canonical.slug : d.slug])).toEqual([["identity", "amb"], ["affiliation", "gave-up"], ["affiliation", "noam"]]); // 신원 뒤 · 편수 내림 → slug
     expect(affiliation(deck[2])).toEqual({
       kind: "affiliation", authorId: id.noam, slug: "noam", name: "Noam", pageHref: "/authors/noam", libraryCount: 0,
       current: "Lab Q", reason: "페이지에서 그 문장을 찾지 못함",

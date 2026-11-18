@@ -30,7 +30,7 @@
  * spotlight discovery author_move. movement.ts를 거치는 기관 페이지 유입·유출·기관 프로필 프롬프트·/institutions 그래프·사람 보기 선도 같은 규칙이다.
  * 순수 코어(DB 0) + 로더(loadAuthorColumns · loadPositionsBook · loadPaperPositions · loadInstitutionBefore).
  */
-import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import {
   authors, institutionAliases, paperAuthors, paperInstitutions, papers, PAPER_TIME_KINDS,
   type AuthorObservationSource, type PrintedAffiliations,
@@ -921,10 +921,11 @@ async function loadColumnMaterial(db: Db, opts: { tail: boolean; authorIds?: rea
       verdict: authors.identityVerdict, s2AuthorId: authors.s2AuthorId,
     })
     .from(authors)
-    .where(only ? inArray(authors.id, only) : undefined)
+    // 합쳐진 행(merged_into_id — 저자 스펙 §17)은 사람이 아니다: 논문 행·관찰은 정본으로 옮겨졌다.
+    .where(and(isNull(authors.mergedIntoId), only ? inArray(authors.id, only) : undefined))
     .orderBy(authors.slug);
-  // 흔한 이름 — 서재에 같은 이름의 저자 행이 둘 이상(이 열의 저자만 읽어도 서재 전체를 센다)
-  const commonNames = new Set((await db.select({ name: authors.name }).from(authors).groupBy(authors.name)
+  // 흔한 이름 — 서재에 같은 이름의 저자 행이 둘 이상(이 열의 저자만 읽어도 서재 전체를 센다 · 합쳐진 행은 세지 않는다)
+  const commonNames = new Set((await db.select({ name: authors.name }).from(authors).where(isNull(authors.mergedIntoId)).groupBy(authors.name)
     .having(sql`count(*) > 1`)).map((r) => r.name));
   // 날짜 붙은 저자 관찰(relations.ts 읽기 — 서 있는 것만): 논문 출처 관찰은 칸, 현 소속 관찰은 확인 칸의 날짜·근거. 저자 id는 묶음으로 나눠 묻는다.
   const observations: AuthorObservation[] = [];

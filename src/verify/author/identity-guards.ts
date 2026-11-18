@@ -20,9 +20,9 @@ export const NOT_AMBIGUOUS = or(isNull(authors.identityVerdict), ne(authors.iden
 /**
  * "사람 판단 차례" — 검증기가 모호로 끝냈고(ambiguous) 재검증 대기가 아니다(identity_checked_at NOT NULL — 재검증 API만 내린다:
  * 내려가 있으면 검증기 최초 버킷 차례지 사람 차례가 아니다). 인박스 author 흐름의 대기 술어 **한 벌** — 수(src/inbox/counts.ts)와
- * 카드 로더(src/inbox/load-author.ts)가 이 상수를 함께 쓴다(2026-10-04 인박스 스펙 §2 author 행).
+ * 카드 로더(src/inbox/load-author.ts)가 이 상수를 함께 쓴다(2026-10-04 인박스 스펙 §2 author 행). 합쳐진 행은 빠진다(저자 스펙 §17 — 정본의 일).
  */
-export const AMBIGUOUS_AWAITING_USER = and(eq(authors.identityVerdict, "ambiguous"), isNotNull(authors.identityCheckedAt));
+export const AMBIGUOUS_AWAITING_USER = and(eq(authors.identityVerdict, "ambiguous"), isNotNull(authors.identityCheckedAt), isNull(authors.mergedIntoId));
 
 /**
  * 사전 확인 (ii)(스펙 §5.1) — 후보 id가 **다른** authors 행의 s2_author_id·s2_id_aliases 어디에도 없는가.

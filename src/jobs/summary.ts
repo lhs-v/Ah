@@ -53,7 +53,7 @@ type AbortedRunSummary = typeof ABORTED_RUN_SUMMARY;
 
 // ── 생산자 타입이 없는 새 counters 키(R36) — 이름은 Task 5 runners/harvest.ts의 counters 리터럴 그대로 ──
 /** s2 회차: 새 행 = { filled, done, skipped, missing(10-04~), failed, remaining, retries(10-04~), refsSkipped·receptionSkipped(10-04~) } · 0051 이전 구 주간 s2 스텝 행 = 리포트 + s2Filled. */
-type S2Counters = HarvestReport & { filled: number; s2Filled: number; retries: number; recaptured: number };
+type S2Counters = HarvestReport & { filled: number; s2Filled: number; retries: number; recaptured: number; authorsMerged: number };
 /** authors 회차: 새 행 = { updated, failed, retries(10-04~) } · 0051 이전 행 = 숫자 원반환 {value}(은퇴한 구 잡 래퍼가 감싼 형상). */
 type AuthorsCounters = ValueRunSummary & { updated: number; failed: number; retries: number };
 
@@ -130,7 +130,8 @@ const CWC: Vocab<CwcHarvestReport> = [["done", "수확"], ["failed", "실패"], 
  *  세였고, 이 둘은 아낀 요청의 관측값이라 counters에만 남긴다.
  *  recaptured(11-08) = 포착 다시 묻기로 논문에 이은 포착 ref 수(capture.ts recaptureTransient). 과거 행엔 키가 없다. */
 const S2:Vocab<S2Counters> = [
-  ["done", "수확"], ["filled", "폴백 채움"], ["s2Filled", "폴백 채움"], ["recaptured", "포착 다시 찾음"], ["missing", "S2에 없음"], ["failed", "실패"],
+  ["done", "수확"], ["filled", "폴백 채움"], ["s2Filled", "폴백 채움"], ["recaptured", "포착 다시 찾음"], ["authorsMerged", "같은 사람 저자 합침"],
+  ["missing", "S2에 없음"], ["failed", "실패"],
   ["remaining", "남음"], ["retries", "재시도"],
 ];
 /** points = 이력 점(0061 repo_star_history) — 과거 행엔 키가 없고 0도 안 싣는다(24시간 안 재수확).

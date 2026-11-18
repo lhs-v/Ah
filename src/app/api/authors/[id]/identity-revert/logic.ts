@@ -13,7 +13,8 @@
  * 스냅샷이 A 위에 남고 verdict는 corrected, 2행은 여전히 "서 있는" 행으로 보인다. 되돌리기를 스택으로
  * 두면 각 단계가 자기 before로만 되감긴다. 동시각(PGlite ms 해상도)은 id로 가른다.
  *
- * 복원 = before 스냅샷의 **6키만**(s2AuthorId·s2IdAliases·name·aliases·currentAffiliation·links). 대칭이라
+ * 복원 = before 스냅샷의 **6키만**(s2AuthorId·s2IdAliases·name·aliases(→ 0076부터 정체성 층 이름 identity_aliases — 캐시 aliases는 다시 계산)·
+ * currentAffiliation·links). 대칭이라
  * 옛 id는 alias에서 빠지고 현 id는 alias에 들어가지 않는다. correct 되돌리기는 추가로 C 컬럼을 null
  * (지표 4·s2 층·스냅샷 2 — 교정과 같은 집합: 그 사이 authors 잡 수확이 채운 "새 인물"의 수치를 남기지 않는다)
  * + identity_verdict 'reverted'. verify·profile_set 되돌리기는 verdict·지표를 안 건드린다(§5.4 ③).
@@ -28,6 +29,7 @@ import { ENTITY_NOT_FOUND } from "@/classify/entity-kind-tables";
 import { identitySnapshotOf, loadAuthorIdentity, s2IdTakenByOther } from "../author-identity";
 import { isUuid } from "@/lib/uuid";
 import { revertAuthorAffiliation } from "@/institutions/relations";
+import { refreshAuthorAliases } from "@/authors/aliases";
 
 export type RevertResult =
   | { ok: true; revisionId: string; restored: IdentitySnapshot }
@@ -120,7 +122,8 @@ export async function revertIdentityRevision(db: Db, authorId: string, revisionI
         s2AuthorId: restored.s2AuthorId,
         s2IdAliases: restored.s2IdAliases,
         name: restored.name,
-        aliases: restored.aliases,
+        // 정체성 층 이름을 복원하고 다른 표기 캐시는 원천에서 다시 맞춘다(저자 스펙 §17.3 — 0076 이전 행에는 identityAliases가 없어 그때의 aliases가 그 값이다).
+        identityAliases: restored.identityAliases ?? restored.aliases,
         // currentAffiliation은 여기서 쓰지 않는다 — 관계 표(entity_relations)의 캐시라 아래 revertAuthorAffiliation이 관측을 거두고
         // 복원값을 사용자 관측으로 남긴 뒤 캐시를 다시 계산한다(기관 스펙 §16 — 쓰는 길 하나).
         links: restored.links,
@@ -135,6 +138,7 @@ export async function revertIdentityRevision(db: Db, authorId: string, revisionI
         // identity_checked_at: 의도적으로 없음(유지 — 머리주석).
       })
       .where(eq(authors.id, authorId));
+    await refreshAuthorAliases(tx, [authorId]);
     await revertAuthorAffiliation(tx, { authorId, revisionId: target.id, restored: restored.currentAffiliation, at: new Date() });
 
     const [revertRow] = await tx

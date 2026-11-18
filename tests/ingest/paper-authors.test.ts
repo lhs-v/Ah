@@ -22,7 +22,7 @@ const READ: PrintedAffiliations = {
 
 /** S2 항목 한 자리 — s2AuthorId 생략 = 이름만 온 S2 항목(null). */
 const row = (authorId: string, s2Affiliations: string[] = [], s2AuthorId: string | null = null): AuthorRowInput =>
-  ({ authorId, s2AuthorId, s2Affiliations });
+  ({ authorId, s2AuthorId, s2Affiliations, listedName: `listed ${authorId.slice(0, 4)}` });
 
 /** S2 정체성이 있는 저자 행(s2_author_id = `S2-<slug>`) — 채움 대조 키가 있어야 S2 문자열이 간다. */
 async function seedS2Author(db: TestDb, slug: string): Promise<{ id: string; s2: string }> {

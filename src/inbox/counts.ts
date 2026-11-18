@@ -10,6 +10,8 @@
  *            identity-guards AMBIGUOUS_AWAITING_USER 한 벌(카드 로더 load-author.ts와 같은 상수)
  *            + 지금 소속: 검증기가 출처로 확인하지 못해 사람 차례인 저자 — verify/author/affiliation-review AFFILIATION_AWAITING_USER 한 벌
  *            (카드 로더와 같은 상수 · 신원 술어와 겹치지 않는다 — 모호한 저자는 소속 카드가 아니다). 한 방(두 술어의 OR)으로 센다.
+ *            + 같은 사람일 수 있는 두 저자: author_merge_candidates 중 사람 차례 — authors/pair-awaiting PAIR_AWAITING_USER 한 벌(카드 로더와
+ *            같은 상수 — 저자 스펙 §17.4). 저자 행이 아니라 쌍을 센다(카드 하나 = 쌍 하나).
  *   alias    institution_aliases: institution_id IS NULL ∧ source = 'pending' ∧ verify_attempts ≥ INSTITUTION_VERIFY_MAX_ATTEMPTS
  *            (자동 처리가 포기한 것만 — 아직 시도 중인 pending은 기계 몫이고 "기관 아님" 판정은 끝난 일이다, H6) —
  *            verify/institution/select aliasesAwaitingUser 한 벌(카드 로더 load-alias.ts와 같은 함수 — 쓰이지 않는 옛 표기 제외)
@@ -28,10 +30,11 @@ import { cache } from "react";
 import { count, or } from "drizzle-orm";
 import { AMBIGUOUS_AWAITING_USER } from "@/verify/author/identity-guards";
 import { AFFILIATION_AWAITING_USER } from "@/verify/author/affiliation-review";
+import { PAIR_AWAITING_USER } from "@/authors/pair-awaiting";
 import { aliasesAwaitingUser } from "@/verify/institution/select";
 import { citationAwaitingUser, loadCitationJobOn } from "@/citations/awaiting";
 import type { Db } from "@/db/client";
-import { authors, citations } from "@/db/schema";
+import { authorMergeCandidates, authors, citations } from "@/db/schema";
 import { loadJourneyQueue } from "@/journey/queue";
 import { countUnresolvedCaptures } from "@/capture/ledger";
 import { loadVenueGap } from "@/ops/venue-confirm";
@@ -41,10 +44,11 @@ export type InboxCounts = Record<StreamKey, number>;
 
 export const loadInboxCounts = cache(async function loadInboxCounts(db: Db): Promise<InboxCounts> {
   // 여섯 질의는 서로 독립이라 한꺼번에 띄운다(layout이 매 요청 기다리는 시간 = 가장 느린 하나).
-  const [journey, captures, [author], [alias], [citation], venueGap, proposals] = await Promise.all([
+  const [journey, captures, [author], [authorPair], [alias], [citation], venueGap, proposals] = await Promise.all([
     loadJourneyQueue(db),
     countUnresolvedCaptures(db),
     db.select({ n: count() }).from(authors).where(or(AMBIGUOUS_AWAITING_USER, AFFILIATION_AWAITING_USER)),
+    db.select({ n: count() }).from(authorMergeCandidates).where(PAIR_AWAITING_USER),
     aliasesAwaitingUser(db).then((rows) => [{ n: rows.length }]),
     loadCitationJobOn(db).then((on) => db.select({ n: count() }).from(citations).where(citationAwaitingUser(on))),
     loadVenueGap(db),
@@ -54,7 +58,7 @@ export const loadInboxCounts = cache(async function loadInboxCounts(db: Db): Pro
   ]);
   return {
     repair: journey.remaining + captures,
-    author: Number(author?.n ?? 0),
+    author: Number(author?.n ?? 0) + Number(authorPair?.n ?? 0),
     alias: Number(alias?.n ?? 0),
     citation: Number(citation?.n ?? 0),
     venue: venueGap.awaitingUser.length,

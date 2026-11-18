@@ -89,6 +89,7 @@ const LATEST_CHECK_AWAITS = sql`coalesce((
 
 /** 현 소속 사람 차례 술어(머리주석) — 인박스 author 흐름의 수·카드가 같이 쓴다. */
 export const AFFILIATION_AWAITING_USER = and(
+  isNull(authors.mergedIntoId), // 합쳐진 행은 정본의 일이다(저자 스펙 §17)
   isNotNull(authors.identityCheckedAt),
   NOT_AMBIGUOUS,
   or(isNull(authors.profileRefreshRequestedAt), gte(authors.verifyAttempts, AUTHOR_VERIFY_MAX_ATTEMPTS)),

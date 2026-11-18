@@ -58,6 +58,7 @@ describe("ProfileAuthorTable — /authors '프로필 저자(서재 3편+)' 목�
 // ── 상세 블록 픽스처 — authorDetail 반환 형상 그대로(테스트가 타입을 강제한다: 필드가 늘면 여기가 tsc에서 깨진다).
 const detail: AuthorDetail = {
   authorId: "00000000-0000-4000-8000-000000000001", slug: "ilya-sutskever", name: "Ilya Sutskever", aliases: ["I. Sutskever"],
+  variants: [{ name: "I. Sutskever", papers: 0 }],
   s2AuthorId: "1701686", s2IdAliases: ["999"], hIndex: 74, paperCount: 120, citationCount: 300000, authorFetchedAt: at,
   s2Affiliations: ["OpenAI"], s2Homepage: null, currentAffiliation: "SSI", latestPaperAffiliation: "Google Brain",
   links: null, identityVerdict: "confirmed", identityCheckedAt: at, verifyAttempts: 0, profileRefreshRequestedAt: null,

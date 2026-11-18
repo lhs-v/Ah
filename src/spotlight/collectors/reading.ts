@@ -25,7 +25,7 @@
  * 수집기 하나 = 실패 격리 단위(run.ts) — 다섯 수집기(요약 · 노트 절 넷 · 인용 맥락 · 저자 · 개념).
  */
 import { createHash } from "node:crypto";
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { authors, entitySections, methods, paperNotes, paperReception, papers } from "@/db/schema";
 import { getNoteSummary, noteSectionElementId, type NoteSectionKey, type NoteSections } from "@/notes/types";
@@ -249,7 +249,8 @@ const authorIntro: Collector = {
   name: "author_intro",
   kinds: ["author_intro"],
   async collect({ db, anchors }) {
-    const rows = await db.select({ id: authors.id, name: authors.name, slug: authors.slug }).from(authors);
+    // 합쳐진 행(저자 스펙 §17)의 소개는 그 행의 것이라 소식이 아니다 — 페이지는 정본으로 간다.
+    const rows = await db.select({ id: authors.id, name: authors.name, slug: authors.slug }).from(authors).where(isNull(authors.mergedIntoId));
     const sections = await sectionsOf(db, "author", rows.map((r) => r.id));
     const linked = await linkedPaperIds(db, "author", [...sections.keys()]);
     const out: CardDraft[] = [];

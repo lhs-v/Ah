@@ -257,7 +257,7 @@ describe("applyPrintedRead — PGlite", () => {
       .toEqual({ status: "stale", reason: "저자 수 바뀜" });
 
     // 호출 사이 S2 재수확이 저자 순서를 바꿨다 — 답의 위치 0은 이제 다른 사람이다. 불일치 읽기·refetch를 줘도 s2_fetched_at까지 무접촉.
-    await replacePaperAuthors(db, paperId, [ids[1], ids[0], ids[2]].map((authorId) => ({ authorId, s2AuthorId: null, s2Affiliations: [] })));
+    await replacePaperAuthors(db, paperId, [ids[1], ids[0], ids[2]].map((authorId) => ({ authorId, s2AuthorId: null, s2Affiliations: [], listedName: "x" })));
     const swapped = await rowsOf(db, paperId);
     expect(await applyPrintedRead(db, paperId, mismatch, LLM, { expect: expectNow, refetchOnMismatch: true }))
       .toEqual({ status: "stale", reason: "저자 목록 바뀜" });

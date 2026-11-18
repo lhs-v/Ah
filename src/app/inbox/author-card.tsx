@@ -24,6 +24,12 @@
  *   모름으로 두기 — {action:"unknown"} — 출처 없이는 적지 않는다(관찰 없음 · 지금 값은 그대로). 되돌리기 = {action:"unknown", undo:true}.
  *   다시 찾기    — 갱신 요청(POST /api/authors/[id]/refresh — 저자 페이지 [갱신]과 같은 래퍼). 검증기가 다음 회차에 다시 찾고, 못 찾으면 카드가
  *                 다시 온다. 되돌릴 수 없음.
+ *
+ * ③ 같은 사람일 수 있는 두 저자(2026-11-18 — 저자 스펙 §17.4) — 질문 "이 두 저자는 같은 사람인가?" — 근거: 두 저자(이름 · 서재 논문 수 · 해 · 제목 3) ·
+ * 이름이 어떻게 이어지나 · 두 저자 모두와 함께 쓴 사람 · 같은 기관 · 엇갈림 · 흔한 이름 · "같은 논문에 함께 적힌 적 없음". 화면 말은 쉬운 말만(기관 스펙
+ * §17.1 규칙 — 내부 분류어를 쓰지 않는다). 행동(둘 다 되돌릴 수 있다 — 무대 [되돌리기]):
+ *   같은 사람 — 합치기 — POST /api/authors/merge {action:"merge"} — 합쳐질 저자의 논문·소속이 남을 저자로 옮는다. 되돌리기 = {action:"undo_merge"}.
+ *   다른 사람           — {action:"distinct"} — 그 쌍은 다시 묻지 않는다. 되돌리기 = {action:"undo_distinct"}.
  */
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
@@ -32,13 +38,14 @@ import { confirmAuthorIdentity, reverifyAuthor, type AuthorClientResult } from "
 import { reverifyMessage } from "@/app/authors/author-labels";
 import { AuthorS2IdForm } from "@/app/authors/author-identity-controls";
 import { requestEntityRefresh } from "@/app/entity-refresh-client";
-import type { AuthorAffiliationItem, AuthorIdentityItem, AuthorItem } from "@/inbox/load-author"; // 타입만(로더는 서버 모듈)
+import type { AuthorAffiliationItem, AuthorIdentityItem, AuthorItem, AuthorPairItem, AuthorPairSide } from "@/inbox/load-author"; // 타입만(로더는 서버 모듈)
 import type { OverlapResult } from "@/verify/author/local-evidence";
 import { STREAM_META } from "@/inbox/streams";
 import { FS, FS_BADGE, GAP } from "@/app/home/home-scale";
 import type { EvidenceProps, StageAction, StageResult, StreamCard, UndoResult } from "./stage-contract";
 import { actionButton, field, mutedLine } from "./stage-parts";
 import { leaveAuthorAffiliationUnknown, sourceAuthorAffiliation } from "./author-affiliation-client";
+import { markAuthorPairDistinct, mergeAuthorPair, undoAuthorPairDistinct, undoAuthorPairMerge } from "./author-pair-client";
 
 const fieldLabel = { fontSize: FS_BADGE, color: "var(--muted)" } as const;
 const linkStyle = { color: "var(--link)" } as const;
@@ -260,20 +267,124 @@ function affiliationActions(it: AuthorAffiliationItem): StageAction[] {
   ];
 }
 
+// ── ③ 같은 사람일 수 있는 두 저자 ────────────────────────────────────────────────────────────
+
+/** 두 저자 카드의 질문·"판단하면" 줄. */
+export const PAIR_QUESTION = "이 두 저자는 같은 사람인가?";
+export const PAIR_EFFECT = "판단하면: 같은 사람이면 두 저자가 한 사람으로 합쳐지고(논문·소속이 함께 보인다), 다른 사람이면 이 둘은 다시 묻지 않는다";
+
+/** 이름이 어떻게 이어지나 — 쉬운 말. */
+export function pairMatchText(match: AuthorPairItem["match"]): string {
+  switch (match) {
+    case "exact": return "이름이 같다(대소문자·발음 기호·띄어쓰기·하이픈만 다름)";
+    case "middle": return "첫 이름이 같고 가운데 이름만 다르다";
+    case "initial": return "한쪽은 이름을 머리글자로 적었다";
+    case "prefix": return "한쪽 이름이 다른 쪽 이름의 앞부분이다(줄여 부르는 이름일 수 있다)";
+  }
+}
+
+/** 판단을 돕는 줄들(순서 고정) — 렌더 테스트가 문장을 핀한다. */
+export function pairEvidenceLines(it: AuthorPairItem): string[] {
+  const lines = [pairMatchText(it.match)];
+  if (it.closeCoauthors > 0) {
+    const more = it.closeCoauthors - it.closeCoauthorNames.length;
+    lines.push(`두 저자 모두와 논문을 함께 쓴 사람 ${it.closeCoauthors}명: ${it.closeCoauthorNames.join(" · ")}${more > 0 ? ` 외 ${more}명` : ""}`);
+  }
+  if (it.reportCoauthors > 0) lines.push(`저자가 50명 넘는 논문들에서 두 저자 모두와 함께 적힌 사람 ${it.reportCoauthors}명`);
+  for (const s of it.sameInstitution) {
+    const [a, b] = s.years;
+    lines.push(`두 저자 모두 ${s.name} 소속으로 적힘 — ${a === b ? `${a}년` : `${a}년 · ${b}년`} 논문`);
+  }
+  if (it.sameInstitution.length === 0 && it.sameOrg) lines.push("저자 표시 없이 같은 기관이 적힌 논문에 두 저자가 각각 있다");
+  if (it.conflict) lines.push("같은 무렵 서로 다른 기관 소속으로 적혔다");
+  if (it.common) lines.push("흔한 이름이다 — 서재에 비슷한 이름의 저자가 여럿 있다");
+  lines.push("두 저자가 같은 논문에 함께 적힌 적은 없다");
+  return lines;
+}
+
+function PairSide({ side, label, from }: { side: AuthorPairSide; label: string; from: string }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner, flex: "1 1 240px", minWidth: 0 }}>
+      <span style={fieldLabel}>{label}</span>
+      <div style={{ display: "flex", alignItems: "baseline", gap: GAP.inner, flexWrap: "wrap" }}>
+        <strong style={{ fontSize: FS[1] }}>{side.name}</strong>
+        <span style={{ color: "var(--muted)" }}>서재 논문 {side.libraryCount}편{side.years ? ` · ${side.years}` : ""}</span>
+        <Link href={withFrom(side.pageHref, from)} style={linkStyle}>저자 페이지 →</Link>
+      </div>
+      {side.paperTitles.length > 0 && (
+        <ul style={{ margin: 0, paddingLeft: GAP.block }}>
+          {side.paperTitles.map((t, i) => <li key={i}>{t}</li>)}
+          {side.morePapers > 0 && <li style={{ listStyle: "none", color: "var(--muted)" }}>외 {side.morePapers}편</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function PairEvidence({ item: it, from }: EvidenceProps<AuthorPairItem>) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner, fontSize: FS[0], lineHeight: 1.5 }}>
+      <div style={{ display: "flex", gap: GAP.block, flexWrap: "wrap" }}>
+        <PairSide side={it.canonical} label="남을 저자" from={from} />
+        <PairSide side={it.absorbed} label="합쳐질 저자" from={from} />
+      </div>
+      <ul style={{ margin: 0, paddingLeft: GAP.block }}>
+        {pairEvidenceLines(it).map((l, i) => <li key={i}>{l}</li>)}
+      </ul>
+    </div>
+  );
+}
+
+/** 같은 사람 — 합치기 → 되돌리기 = 합치기 되돌리기(카드가 덱에 돌아온다). */
+export async function mergePair(it: AuthorPairItem): Promise<StageResult> {
+  const r = await mergeAuthorPair(it.canonical.authorId, it.absorbed.authorId);
+  if (!r.ok) return { ok: false, error: r.error };
+  const relationId = r.data.relationId;
+  return {
+    ok: true, summary: `${it.absorbed.name} → ${it.canonical.name} 같은 사람으로 합침`,
+    undo: async (): Promise<UndoResult> => {
+      const u = await undoAuthorPairMerge(relationId);
+      return u.ok ? { ok: true } : { ok: false, error: u.error };
+    },
+  };
+}
+
+/** 다른 사람 → 되돌리기 = 그 판단 걷기. */
+export async function distinctPair(it: AuthorPairItem): Promise<StageResult> {
+  const r = await markAuthorPairDistinct(it.canonical.authorId, it.absorbed.authorId);
+  if (!r.ok) return { ok: false, error: r.error };
+  const relationId = r.data.relationId;
+  return {
+    ok: true, summary: `${it.canonical.name} · ${it.absorbed.name} 다른 사람`,
+    undo: async (): Promise<UndoResult> => {
+      const u = await undoAuthorPairDistinct(relationId);
+      return u.ok ? { ok: true } : { ok: false, error: u.error };
+    },
+  };
+}
+
+function pairActions(it: AuthorPairItem): StageAction[] {
+  return [
+    { label: "같은 사람 — 합치기", title: `${it.absorbed.name}의 논문·소속을 ${it.canonical.name}으로 모은다(되돌릴 수 있다)`, run: () => mergePair(it) },
+    { label: "다른 사람", title: "두 저자를 따로 둔다 — 이 둘은 다시 묻지 않는다(되돌릴 수 있다)", run: () => distinctPair(it) },
+  ];
+}
+
 // ── 카드 ──────────────────────────────────────────────────────────────────────────────────
 
 function AuthorCardEvidence(props: EvidenceProps<AuthorItem>) {
   const { item } = props;
   if (item.kind === "affiliation") return <AffiliationEvidence {...props} item={item} />;
+  if (item.kind === "pair") return <PairEvidence {...props} item={item} />;
   return <AuthorEvidence {...props} item={item} />;
 }
 
 export const authorCard: StreamCard<AuthorItem> = {
-  // 신원 카드 id는 저자 id 그대로(옛 카드와 같다) · 소속 카드는 접두 — 한 흐름 안에서 유일.
-  idOf: (it) => (it.kind === "affiliation" ? `affiliation:${it.authorId}` : it.authorId),
-  label: (it) => (it.kind === "affiliation" ? `${it.name} — 지금 소속` : it.name),
-  question: (it) => (it.kind === "affiliation" ? AFFILIATION_QUESTION : STREAM_META.author.question),
-  effect: (it) => (it.kind === "affiliation" ? AFFILIATION_EFFECT : STREAM_META.author.effect),
-  actions: (it) => (it.kind === "affiliation" ? affiliationActions(it) : identityActions(it)),
+  // 신원 카드 id는 저자 id 그대로(옛 카드와 같다) · 소속 카드·두 저자 카드는 접두 — 한 흐름 안에서 유일.
+  idOf: (it) => (it.kind === "affiliation" ? `affiliation:${it.authorId}` : it.kind === "pair" ? `pair:${it.canonical.authorId}:${it.absorbed.authorId}` : it.authorId),
+  label: (it) => (it.kind === "affiliation" ? `${it.name} — 지금 소속` : it.kind === "pair" ? `${it.canonical.name} · ${it.absorbed.name}` : it.name),
+  question: (it) => (it.kind === "affiliation" ? AFFILIATION_QUESTION : it.kind === "pair" ? PAIR_QUESTION : STREAM_META.author.question),
+  effect: (it) => (it.kind === "affiliation" ? AFFILIATION_EFFECT : it.kind === "pair" ? PAIR_EFFECT : STREAM_META.author.effect),
+  actions: (it) => (it.kind === "affiliation" ? affiliationActions(it) : it.kind === "pair" ? pairActions(it) : identityActions(it)),
   Evidence: AuthorCardEvidence,
 };

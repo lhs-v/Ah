@@ -12,7 +12,7 @@
  * 여기서 identity_checked_at을 **세우면**(setS2) 러너 initial 가드 UPDATE(`… IS NULL`)가 0행이 되어
  * 사람 판정이 이기고, **내리면**(reverify) 최초 버킷에 재선정된다(스펙 §5.4 "사람 우선").
  */
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { authors, type IdentitySnapshot, type LlmProvider } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { PROVIDER_PAUSED_WARNING } from "@/app/entity-refresh-state";
@@ -29,21 +29,22 @@ export function isS2AuthorId(v: unknown): v is string {
  */
 export type AuthorIdentityRow = Pick<
   typeof authors.$inferSelect,
-  | "id" | "slug" | "name" | "aliases" | "s2AuthorId" | "s2IdAliases" | "currentAffiliation" | "links"
+  | "id" | "slug" | "name" | "aliases" | "identityAliases" | "s2AuthorId" | "s2IdAliases" | "currentAffiliation" | "links"
   | "identityVerdict" | "identityCheckedAt" | "verifyAttempts" | "profileRefreshRequestedAt"
 >;
 
+/** 합쳐진 행(merged_into_id — 저자 스펙 §17)은 null이다: 그 행의 페이지는 정본으로 가고, 정체성·소속·갱신은 정본의 일이다(API는 404). */
 export async function loadAuthorIdentity(db: Db, authorId: string): Promise<AuthorIdentityRow | null> {
   const [row] = await db
     .select({
-      id: authors.id, slug: authors.slug, name: authors.name, aliases: authors.aliases,
+      id: authors.id, slug: authors.slug, name: authors.name, aliases: authors.aliases, identityAliases: authors.identityAliases,
       s2AuthorId: authors.s2AuthorId, s2IdAliases: authors.s2IdAliases,
       currentAffiliation: authors.currentAffiliation, links: authors.links,
       identityVerdict: authors.identityVerdict, identityCheckedAt: authors.identityCheckedAt,
       verifyAttempts: authors.verifyAttempts, profileRefreshRequestedAt: authors.profileRefreshRequestedAt,
     })
     .from(authors)
-    .where(eq(authors.id, authorId))
+    .where(and(eq(authors.id, authorId), isNull(authors.mergedIntoId)))
     .limit(1);
   return row ?? null;
 }
@@ -55,6 +56,7 @@ export function identitySnapshotOf(row: AuthorIdentityRow): IdentitySnapshot {
     s2IdAliases: row.s2IdAliases,
     name: row.name,
     aliases: row.aliases,
+    identityAliases: row.identityAliases,
     currentAffiliation: row.currentAffiliation,
     links: row.links,
   };

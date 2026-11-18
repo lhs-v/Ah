@@ -15,6 +15,9 @@
  *      비운다(api/authors/[id]/identity/logic.ts·verify/author/apply.ts — s2_affiliations []). 이 응답의 문자열은 옛 id 주인의 레코드라 채우면
  *      그 비움을 되돌린다. S2 id가 없는 저자(이름만 온 S2 항목)도 같은 이유로 채우지 않는다 — 그 레코드가 이 행의 것인지 알 수 없다.
  *      문장은 CHUNK행마다 하나(update … from (values …)) — 저자 천여 명 보고서(Gemini 1,343행)에서 행마다 한 문장을 돌지 않는다.
+ *   ④ 그 자리의 이름·S2 저자 id(listed_name·listed_s2_author_id — 저자 스펙 §17.1)를 넣을 때마다 쓴다 — 그 논문이 그 자리에 적은 이름이 다른 표기의
+ *      원천이다. 끝에 이 논문의 저자(지난 행 ∪ 이번 행) 전부의 다른 표기 캐시를 다시 맞춘다(src/authors/aliases.ts — 같은 S2 id가 다른 표기로 와도
+ *      여기서 aliases에 덧붙이지 않는다).
  * 한 트랜잭션이다 — 호출자가 이미 트랜잭션 안이면 drizzle이 savepoint로 감싼다. 첫 문장은 논문 행 잠금이다(papers → paper_authors 순 —
  * 소속 읽기 적용 institutions/printed.ts applyPrintedRead와 같은 순서라 웹 인입 워커와 데몬이 서로를 기다리며 막히지 않고, 적용은 잠근 뒤
  * 저자 목록을 다시 대조하므로 그 사이 교체를 놓치지 않는다).
@@ -22,10 +25,11 @@
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { paperAuthors, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { refreshAuthorAliases } from "@/authors/aliases";
 
 /** 저자 한 자리 — authorId = resolveAuthor가 돌려준 authors.id · s2AuthorId = 이 S2 항목의 저자 id(S2 authors[].authorId — 이름만 온 항목은
- *  null) · s2Affiliations = S2 authors[].affiliations(정리된 값 — semantic-scholar.ts). */
-export type AuthorRowInput = { authorId: string; s2AuthorId: string | null; s2Affiliations: string[] };
+ *  null) · s2Affiliations = S2 authors[].affiliations(정리된 값 — semantic-scholar.ts) · listedName = 이 S2 항목의 이름 그대로(그 논문의 그 자리 표기). */
+export type AuthorRowInput = { authorId: string; s2AuthorId: string | null; s2Affiliations: string[]; listedName: string };
 
 /** 이 크기씩 나눠 넣는다 — 매개변수 상한 안(저자가 천 명을 넘는 보고서가 있다 — Gemini 1,343명). 행 삽입·S2 문자열 채움이 같은 크기를 쓴다. */
 const CHUNK = 500;
@@ -55,7 +59,14 @@ export async function replacePaperAuthors(db: Db, paperId: string, rows: AuthorR
     const seen = new Set<string>();
     const kept: (AuthorRowInput & { position: number })[] = [];
     rows.forEach((r, i) => {
-      if (seen.has(r.authorId)) return;
+      if (seen.has(r.authorId)) {
+        // 같은 행으로 풀린 두 자리 — S2 id까지 다르면 합쳐 둔 두 행이 한 논문에 함께 적혔다(같은 사람이면 생기지 않는다 — 저자 스펙 §17.6).
+        const first = kept.find((k) => k.authorId === r.authorId);
+        if (first && r.s2AuthorId != null && first.s2AuthorId != null && r.s2AuthorId !== first.s2AuthorId) {
+          console.warn(`[paper-authors] 한 논문(${paperId})에 같은 저자 행으로 풀린 두 S2 id(${first.s2AuthorId}·${r.s2AuthorId}) — 합치기를 다시 볼 것`);
+        }
+        return;
+      }
       seen.add(r.authorId);
       kept.push({ ...r, position: i });
     });
@@ -63,7 +74,10 @@ export async function replacePaperAuthors(db: Db, paperId: string, rows: AuthorR
     await tx.delete(paperAuthors).where(eq(paperAuthors.paperId, paperId));
     const values = kept.map((k) => {
       const c = carry.get(k.authorId);
-      return { paperId, authorId: k.authorId, position: k.position, affiliation: c?.affiliation ?? null, affiliations: c?.affiliations ?? [] };
+      return {
+        paperId, authorId: k.authorId, position: k.position, affiliation: c?.affiliation ?? null, affiliations: c?.affiliations ?? [],
+        listedName: k.listedName.trim() === "" ? null : k.listedName.trim(), listedS2AuthorId: k.s2AuthorId || null,
+      };
     });
     for (let i = 0; i < values.length; i += CHUNK) {
       // 위에서 중복을 걸렀지만 그대로 둔다 — 같은 저자 두 번(같은 논문)의 마지막 방어.
@@ -90,6 +104,7 @@ export async function replacePaperAuthors(db: Db, paperId: string, rows: AuthorR
         from (values ${sql.join(tuples, sql`, `)}) as v(id, s2_author_id, affiliations)
         where a.id = v.id and a.s2_author_id = v.s2_author_id and a.s2_affiliations = '[]'::jsonb`);
     }
+    await refreshAuthorAliases(tx, [...existing.map((e) => e.authorId), ...kept.map((k) => k.authorId)]);
     return { sequenceChanged };
   });
 }

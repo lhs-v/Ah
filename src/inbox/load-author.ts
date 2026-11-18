@@ -15,10 +15,18 @@
  * 못 열었거나 문장이 없었다 · 출처 없던 옛 값을 거뒀다). 대기 술어 AFFILIATION_AWAITING_USER(verify/author/affiliation-review) 한 벌을 counts.ts와
  * 같이 쓰고(정체성 모호 술어와 겹치지 않는다 — 모호면 소속 카드가 아니다), 근거는 그 원장 행(loadLatestAffiliationChecks — 술어와 같은 정렬):
  * 사유 · 검증기 제안(이름·페이지·문장·날짜) · 이전 값 · 시도한 달 · 지금 값. 순서: 신원 카드 뒤, 서재 편수 내림 → slug.
+ *
+ * 셋째 카드 — 같은 사람일 수 있는 두 저자(2026-11-18 · 저자 스펙 §17.4): 결정론 규칙이 근거는 있으나 스스로 합치지 않은 쌍(카드 표 author_merge_candidates).
+ * 대기 술어 PAIR_AWAITING_USER(authors/pair-awaiting) 한 벌을 counts.ts와 같이 쓴다. 근거는 그 행의 evidence(규칙이 본 것 그대로)와 두 저자의
+ * 서재 논문(제목 3 + 나머지 수 · 해). 순서: 소속 카드 뒤, 가까운 함께 쓴 사람 많은 순 → 같은 기관 있음 → 이름.
  */
 import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { authorIdentityRevisions, authors, paperAuthors, papers } from "@/db/schema";
+import { authorIdentityRevisions, authorMergeCandidates, authors, paperAuthors, papers } from "@/db/schema";
+import { PAIR_AWAITING_USER } from "@/authors/pair-awaiting";
+import type { DuplicateEvidence } from "@/authors/duplicates";
+import type { NameMatch } from "@/authors/names";
+import { yearOf } from "@/lib/year";
 import { computeOverlap, type OverlapResult } from "@/verify/author/local-evidence";
 import { AMBIGUOUS_AWAITING_USER } from "@/verify/author/identity-guards";
 import { AFFILIATION_AWAITING_USER, loadLatestAffiliationChecks, openAwaiting } from "@/verify/author/affiliation-review";
@@ -31,8 +39,29 @@ import { fmtYmd } from "@/app/format-time";
 /** 카드에 싣는 서재 논문 제목 수(스펙 §2 "제목 3편"). */
 export const AUTHOR_CARD_TITLES = 3;
 
-/** 저자 흐름 카드 — 신원(이 S2 프로필이 이 저자인가) · 지금 소속(출처로 확인하지 못함). */
-export type AuthorItem = AuthorIdentityItem | AuthorAffiliationItem;
+/** 저자 흐름 카드 — 신원(이 S2 프로필이 이 저자인가) · 지금 소속(출처로 확인하지 못함) · 같은 사람일 수 있는 두 저자. */
+export type AuthorItem = AuthorIdentityItem | AuthorAffiliationItem | AuthorPairItem;
+
+/** 두 저자 카드의 한쪽 — 서재 논문은 상세 타임라인과 같은 순(연도 오름 nulls last → 제목). years = 서재 논문의 첫 해–마지막 해. */
+export type AuthorPairSide = {
+  authorId: string; slug: string; name: string; pageHref: string;
+  libraryCount: number; paperTitles: string[]; morePapers: number; years: string | null;
+};
+
+export type AuthorPairItem = {
+  kind: "pair";
+  /** 합치면 남을 저자(규칙의 정본 순서) · 합쳐질 저자 */
+  canonical: AuthorPairSide;
+  absorbed: AuthorPairSide;
+  match: NameMatch;
+  closeCoauthors: number;
+  closeCoauthorNames: string[];
+  reportCoauthors: number;
+  sameInstitution: { name: string; years: [number, number] }[];
+  sameOrg: boolean;
+  conflict: boolean;
+  common: boolean;
+};
 
 export type AuthorAffiliationItem = {
   kind: "affiliation";
@@ -79,7 +108,46 @@ export type AuthorIdentityItem = {
 };
 
 export async function loadAuthorDeck(db: Db): Promise<AuthorItem[]> {
-  return [...await loadIdentityCards(db), ...await loadAffiliationCards(db)];
+  return [...await loadIdentityCards(db), ...await loadAffiliationCards(db), ...await loadPairCards(db)];
+}
+
+async function loadPairCards(db: Db): Promise<AuthorPairItem[]> {
+  const rows = await db.select().from(authorMergeCandidates).where(PAIR_AWAITING_USER);
+  if (rows.length === 0) return [];
+  const ids = [...new Set(rows.flatMap((r) => [r.canonicalId, r.absorbedId]))];
+  const people = new Map((await db.select({ id: authors.id, slug: authors.slug, name: authors.name }).from(authors)
+    .where(inArray(authors.id, ids))).map((a) => [a.id, a] as const));
+  const lib = await db.select({ authorId: paperAuthors.authorId, title: papers.title, publicationDate: papers.publicationDate })
+    .from(paperAuthors).innerJoin(papers, eq(papers.id, paperAuthors.paperId))
+    .where(inArray(paperAuthors.authorId, ids))
+    .orderBy(sql`${papers.publicationDate} ASC NULLS LAST`, asc(papers.title));
+  const libOf = new Map<string, typeof lib>();
+  for (const l of lib) libOf.set(l.authorId, [...(libOf.get(l.authorId) ?? []), l]);
+  const side = (id: string): AuthorPairSide | null => {
+    const a = people.get(id);
+    if (!a) return null;
+    const ps = libOf.get(id) ?? [];
+    const years = ps.map((p) => yearOf(p.publicationDate)).filter((y): y is number => y != null);
+    const span = years.length === 0 ? null : Math.min(...years) === Math.max(...years) ? `${years[0]}` : `${Math.min(...years)}–${Math.max(...years)}`;
+    return {
+      authorId: a.id, slug: a.slug, name: a.name, pageHref: ENTITY_HREF.author(a.slug), libraryCount: ps.length,
+      paperTitles: ps.slice(0, AUTHOR_CARD_TITLES).map((p) => p.title ?? "(제목 없음)"), morePapers: Math.max(0, ps.length - AUTHOR_CARD_TITLES), years: span,
+    };
+  };
+  const items: AuthorPairItem[] = [];
+  for (const r of rows) {
+    const canonical = side(r.canonicalId);
+    const absorbed = side(r.absorbedId);
+    if (!canonical || !absorbed) continue;
+    const e = r.evidence as Partial<DuplicateEvidence>;
+    items.push({
+      kind: "pair", canonical, absorbed, match: e.match ?? "exact",
+      closeCoauthors: e.closeCoauthors ?? 0, closeCoauthorNames: e.closeCoauthorNames ?? [], reportCoauthors: e.reportCoauthors ?? 0,
+      sameInstitution: e.sameInstitution ?? [], sameOrg: e.sameOrg ?? false, conflict: e.conflict ?? false, common: e.common?.common ?? false,
+    });
+  }
+  return items.sort((x, y) => y.closeCoauthors - x.closeCoauthors || y.sameInstitution.length - x.sameInstitution.length
+    || cmpStr(x.canonical.name, y.canonical.name) || cmpStr(x.absorbed.slug, y.absorbed.slug));
 }
 
 /** "2026년 11월"(서버 로컬 — 사용자 PC). 못 읽으면 null. */

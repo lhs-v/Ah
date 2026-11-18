@@ -182,7 +182,7 @@ describe("v1 규칙 — 논문 당시는 v1 첫 쪽, 뒤 판에만 적힌 것은
     const { id, kingma, ba } = await seedAdam({ printed: V9_READ });
     const llm = pageLlm({
       v1: async () => {
-        await replacePaperAuthors(db, id, [ba, kingma].map((authorId) => ({ authorId, s2AuthorId: null, s2Affiliations: [] })));
+        await replacePaperAuthors(db, id, [ba, kingma].map((authorId) => ({ authorId, s2AuthorId: null, s2Affiliations: [], listedName: "x" })));
         return V1_ANSWER;
       },
     });
