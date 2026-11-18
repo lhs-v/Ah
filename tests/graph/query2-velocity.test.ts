@@ -72,23 +72,25 @@ describe("loadGraph2 — citationVelocity·starVelocity(실측만)", () => {
     expect(v(c.id)).toBeNull();           // 사라진 레포
   });
 
-  // 혜성 기준 시안(지도 UX 스펙 §11) — 같은 이력에서 citationSteady(citation-velocity citationSteadyOf)를 싣는다.
-  it("citationSteady: 6일 간격 둘 모두 증가 → true · 한 간격만(한 번 뛴 수) → false · 보정 점프 → false · 이력 없음 → false", async () => {
+  // 혜성 기준(지도 UX 스펙 §11) — 같은 이력에서 citationJump(citation-velocity citationJumpOf)를 싣는다.
+  it("citationJump: 창 안 보정 점프 → true · 꾸준히 늘었거나 한 번 늘었으면 → false · 점프가 창 밖 → false · 이력 없음 → false", async () => {
     const db = await createTestDb();
     const mk = async (title: string) => (await db.insert(papers).values({ title, publicationDate: "2024-01", citationCount: 100 }).returning())[0];
-    const steady = await mk("Steady"), once = await mk("Once"), jump = await mk("Jump"), none = await mk("None");
+    const steady = await mk("Steady"), once = await mk("Once"), jump = await mk("Jump"), old = await mk("OldJump"), none = await mk("None");
     const pts = (paperId: string, vals: [number, number][]) => vals.map(([d, citationCount]) => ({ paperId, observedAt: daysAgo(d), citationCount }));
     await db.insert(paperCitationHistory).values([
       ...pts(steady.id, [[12, 100], [6, 104], [0, 109]]),
       ...pts(once.id, [[12, 100], [6, 100], [0, 130]]),
       ...pts(jump.id, [[18, 0], [12, 928], [6, 1155], [0, 1490]]),
+      ...pts(old.id, [[40, 0], [35, 928], [12, 1155], [0, 1490]]),
     ]);
     const g = await loadGraph2(db);
-    const s = (id: string) => g.nodes.find((n) => n.id === id)!.citationSteady;
-    expect(s(steady.id)).toBe(true);
-    expect(s(once.id)).toBe(false);
-    expect(s(jump.id)).toBe(false);
-    expect(s(none.id)).toBe(false);
+    const j = (id: string) => g.nodes.find((n) => n.id === id)!.citationJump;
+    expect(j(steady.id)).toBe(false);
+    expect(j(once.id)).toBe(false);
+    expect(j(jump.id)).toBe(true);
+    expect(j(old.id)).toBe(false);
+    expect(j(none.id)).toBe(false);
     expect(g.nodes.find((n) => n.id === jump.id)!.citationVelocity).toBeCloseTo(1490 / (18 / 7), 6); // 속도(카드 "인용 +n/주")는 그대로
   });
 });

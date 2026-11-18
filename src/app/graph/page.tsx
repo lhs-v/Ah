@@ -32,8 +32,8 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
   const layoutTouch = searchParams.layout === "touch" || MOBILE_UA.test(ua);
   // TODO(시연 제거): 인용 속도 실측이 생기면 삭제 — /graph?comets=demo(지도 연출 4묶음 B): 별 혜성 연출 확인용 시연(가짜 정규화 속도, 수 표시 없음).
   const cometsDemo = searchParams.comets === "demo";
-  // 시안 비교(지도 UX §11 혜성 기준, 2026-11-18): 기본 = 규모 대비 성장률 전체(rise-all · 11-18 사용자 "도입"), 비교용 /graph?comets=velocity(예전 인용 속도)|rise(영역별 할당).
-  //   `?comets=`가 있으면(demo 말고) 지도 왼쪽 아래에 기준 고르기가 뜬다 — 화면에서 바로 바꾼다. 없으면 기본 화면 그대로. 정식이 되면 지운다.
+  // 혜성 기준(지도 UX §11, 2026-11-18): 기본 = 규모 대비 성장률(rise — 주 2% 이상, 11-18 사용자 "도입"), 비교용 /graph?comets=velocity(예전 인용 속도).
+  //   `?comets=`가 있으면(demo 말고) 지도 왼쪽 아래에 기준 고르기(성장률 · 예전 인용 속도)가 뜬다 — 화면에서 바로 바꾼다. 없으면 기본 화면 그대로. 정식이 되면 지운다.
   const cometsParam = typeof searchParams.comets === "string" ? searchParams.comets : undefined;
   const cometRuleDefault = cometRuleOf(cometsParam);
   const cometSwitch = cometsParam !== undefined && !cometsDemo;
