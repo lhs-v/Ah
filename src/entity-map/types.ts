@@ -1,11 +1,12 @@
 /**
- * 엔티티 지도 응답 계약(스펙 §2 types) — **순수 타입**(값 import 0개 — 타입 import는 지워지므로 클라 번들이 안전하다: 오간 사람 카드의 출처 칸 형상은
- * 자리 줄 부품의 것 하나 — institutions/position-view.ts SourcePanel).
+ * 엔티티 지도 응답 계약(스펙 §2 types) — **순수 타입**(값 import 0개 — 타입 import는 지워지므로 클라 번들이 안전하다: 오간 사람 카드의 사람 카드 형상은
+ * 자리 줄 부품의 것 하나 — institutions/position-view.ts PersonCard · 합쳐진 기관은 position-words.ts MergeFact).
  * 서버(build·load·API)와 클라(entity-map-client·ui·legend·card)가 같은 형상을 본다. 앵커 비율·연도·편수는
  * 전체 기간 값이고, 연도 슬라이더 재계산은 클라가 paperIds·evidence·papers 사전으로 한다(서버 재요청 없음).
  */
 
-import type { SourcePanel } from "@/institutions/position-view";
+import type { PersonCard } from "@/institutions/position-view";
+import type { MergeFact } from "@/institutions/position-words";
 
 export type Lens = "institution" | "author";
 export type LayoutKind = "time" | "force";
@@ -91,11 +92,12 @@ export type MoveEntry = {
   year: string | null;
   /** 확인으로만 — 도착 쪽을 현 소속 확인으로만 안다(시작 날짜가 없다) */
   asOfOnly: boolean;
-  /** 카드 자리 줄의 재료(기관 스펙 §17.2 지도 카드 — `이름 · A 소속으로 적힌 해 → B 소속으로 적힌 해(또는 B 확인 달) · 출처 ▾`) */
+  /** 카드 자리 줄의 재료(기관 스펙 §17.2 지도 카드 — `이름` / `A 소속으로 적힌 해 → B 소속으로 적힌 해(또는 B 확인 달)` — 해 사슬을 누르면 사람 카드) */
   line: MoveLine;
 };
 
-/** 옮김 한 줄의 재료 — 두 자리(계열 단계)의 인쇄 근거 해 · 확인 달 · 그때 이름 · 출처 칸(서버가 자리 한 벌에서 세운다 — 화면은 그리기만). */
+/** 옮김 한 줄의 재료 — 두 자리(계열 단계)의 인쇄 근거 해 · 확인 달 · 그때 이름 · 합쳐진 기관(서버가 자리 한 벌에서 세운다 — 화면은 그리기만).
+ *  출처는 그 사람의 사람 카드(MoveLog.cards)가 진다. */
 export type MoveLine = {
   /** 출발 자리·도착 자리의 인쇄 근거(논문·개정판·각주) 해 — 첫 해·마지막 해(같으면 같은 해) · 인쇄 근거가 없으면 null */
   fromYears: [string, string] | null;
@@ -106,8 +108,8 @@ export type MoveLine = {
   /** 두 자리의 그때 이름(칸 순서 · 서로 다른 것만 — institutions 사전의 키) */
   fromThen: string[];
   toThen: string[];
-  /** 출처 칸(§17.3) — 출발 자리의 마지막 근거 · 도착 자리의 첫 근거 · 도착 확인 · 덧말(함께 적힘 · 합쳐진 기관) */
-  sources: SourcePanel;
+  /** 두 자리의 그때 이름 중 그 뒤 흡수된 기관(Google Brain → 2023년 4월 Google DeepMind) — 카드 끝 덧말 한 번의 재료(§17.1 규칙 6) */
+  merged: MergeFact[];
 };
 
 /** 함께 적힘 — 뒤 판 첫 쪽이 그 저자에게 주 소속과 함께 적은 새 기관. 옮김으로 세지 않는다(무리·사람 수 밖). */
@@ -146,4 +148,6 @@ export type MoveLog = {
   groups: { year: MoveGroup[]; pair: MoveGroup[] };
   /** 이름 사전 — moves·coListings가 가리키는 기관(계열 맨 위·접기 전 모두) */
   institutions: Record<string, { name: string; slug: string }>;
+  /** 옮긴 사람마다 사람 카드(저자 id → 카드 · 기관 스펙 §17.3 — 카드의 해 사슬을 누르면 뜬다). 자리 책을 받지 못한 빌드(시험 무대)는 빈 사전 */
+  cards: Record<string, PersonCard>;
 };

@@ -5,10 +5,10 @@
  *   - onClick이 있으면(지도) 행 전체가 고르는 단추다 — 이름은 링크가 아니다(단추 안에 링크를 두지 않는다). 고르면 카드와 지도에 두 기관 별자리.
  *   - 없으면(/institutions) 이름이 기관·저자 페이지 링크다(1차 링크 — §17.5) · 지도 링크는 절 끝에 하나(`지도에서 오간 사람 보기 →`).
  * 행 계약(감사 §4-12): 높이는 꼴이 정한다 — 칩·배지 없음 · 둘째 줄은 두 줄까지(덩이 사이에서만 줄을 바꾼다). 누르는 높이 44(touch).
- * 서버 페이지와 클라 카드가 함께 쓴다(훅 없음 — Segs는 클라 부품이라 서버에서도 그린다).
+ * 서버 페이지와 클라 카드가 함께 쓴다(훅 없음 — 조각 Segs는 상태 없는 부품이라 서버에서도 그대로 그린다).
  */
 import type { CSSProperties } from "react";
-import { Segs } from "@/app/position-line";
+import { Segs } from "@/app/position-parts";
 import type { Seg } from "@/institutions/position-view";
 import { FS, TOUCH_TARGET } from "@/app/home/home-scale";
 

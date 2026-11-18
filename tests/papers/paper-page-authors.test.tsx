@@ -2,8 +2,9 @@
  * 논문 페이지 /papers/[id] — 저자 블록(기관 스펙 §17.4 논문 · 자리 줄)을 페이지 **실물**로 그린다(PGlite · next/navigation 목 — 기관 상세
  * 테스트와 같은 기법). 잡는 계약:
  *   - 메타 줄 `2014년 12월 · 저자 2명`(기관 꼬리·1저자·"외 N명" 없음) → 저자 블록(저자 순서) → 레인.
- *   - Adam(v1 Amsterdam·Toronto · v9 관찰 OpenAI 2017-01-30) Kingma 줄 = `Diederik P. Kingma · University of Amsterdam · 2017년엔 OpenAI에도 소속`.
- *   - 옛 기관 칩 레인 · "논문 첫 쪽에 적힌 소속" 기준 줄 · 뒤 기록 줄 · 시안 막대(?later=)는 없다(옛 주소 칸은 무시된다).
+ *   - 출처 보이기 B가 기본(2026-11-18 사용자 결정): Adam(v1 Amsterdam·Toronto · v9 관찰 OpenAI 2017-01-30) Kingma 줄 =
+ *     `Diederik P. Kingma · University of Amsterdam · → OpenAI 2017(함께 적힘)` — 길이 사람 카드를 여는 단추 · `출처 ▾` 알약 없음.
+ *   - 옛 기관 칩 레인 · "논문 첫 쪽에 적힌 소속" 기준 줄 · 뒤 기록 줄 · 시안 막대(?later= · ?src=)는 없다(옛 주소 칸은 무시된다).
  */
 import { describe, it, expect, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -70,7 +71,7 @@ async function page(searchParams: Record<string, string> = {}): Promise<string> 
   const el = await PaperPage({ params: Promise.resolve({ id: adamId }), searchParams: Promise.resolve(searchParams) });
   return renderToStaticMarkup(<AppRouterContext.Provider value={routerStub}>{el as ReactElement}</AppRouterContext.Provider>);
 }
-const textOf = (html: string) => html.replace(/<[^>]+>/g, "");
+const textOf = (html: string) => html.replace(/<[^>]+>/g, "").replace(/\u00a0/g, " ");
 
 describe("논문 페이지 — 저자 블록(Adam)", () => {
   it("메타 줄 `2014년 12월 · 저자 2명` → 저자 블록(저자 순서 · 자리 줄) — 기관 꼬리·외 N명 없음", async () => {
@@ -78,17 +79,20 @@ describe("논문 페이지 — 저자 블록(Adam)", () => {
     const text = textOf(html);
     expect(text).toMatch(/2014년 12월 · 저자 2명/);
     expect(text).not.toContain("외 1명");
-    expect(text).toContain("Diederik P. Kingma · University of Amsterdam · 2017년엔 OpenAI에도 소속");
+    expect(text).toContain("Diederik P. Kingma · University of Amsterdam · → OpenAI 2017(함께 적힘)");
     expect(text).toContain("Jimmy Ba · University of Toronto");
     expect(html.indexOf("Diederik P. Kingma")).toBeLessThan(html.indexOf("Jimmy Ba"));
-    expect(html).toContain('aria-label="Diederik P. Kingma 출처"');
+    // 길이 사람 카드를 여는 단추(B) — 알약 · `지금은` 없음 · 카드는 누른 뒤에만
+    expect(html).toMatch(/<button id="paper-author-tap-[^"]+" type="button" class="pc-tap" aria-expanded="false" aria-controls="paper-author-card-[^"]+" aria-haspopup="dialog">/);
+    expect(text).not.toMatch(/출처 ▾|지금은/);
+    expect(html).not.toContain('role="dialog"');
     // 메타 줄의 들임 줄은 쉬운 말(옛 "시드(MM-DD)" 없음 — 날짜는 서재에 들어온 날)
     expect(text).toMatch(/\d{4}년 \d{1,2}월 \d{1,2}일 서재에 들임/);
     expect(text).not.toMatch(/시드\(|경로 미상/);
   });
   it("옛 칩 레인·기준 줄·뒤 기록 줄·시안 막대가 없다 · 옛 ?later= 주소 칸은 무시된다", async () => {
     for (const later of [undefined, "chip", "head"]) {
-      const text = textOf(await page(later ? { later, refs: "1" } : {}));
+      const text = textOf(await page(later ? { later, refs: "1", src: "words" } : {}));
       for (const gone of ["논문 첫 쪽에 적힌 소속", "v9 첫 쪽", "시안", "저자 소속 기록", "inst-panel"]) {
         expect({ later, gone, has: text.includes(gone) }).toEqual({ later, gone, has: false });
       }

@@ -106,14 +106,16 @@ const nowChecked = {
 const nowNone = { segs: [{ text: NOW_AFFILIATION_NONE, tone: "text" as const }], checked: false, sources: null };
 
 describe("AuthorHeader — 머리(기관 스펙 §17.4 저자 · 2단계)", () => {
-  it("지금 소속: X (YYYY년 M월 확인) + 출처 ▾ · 다른 표기 · 밖 링크(Semantic Scholar 프로필 ↗) — 옛 세 출처 줄·지표·배지는 머리에 없다", () => {
+  it("지금 소속: X (YYYY년 M월 확인) — 괄호 확인 달이 그 자리에서 출처를 펴는 단추(알약 없음) · 다른 표기 · 밖 링크(Semantic Scholar 프로필 ↗) — 옛 세 출처 줄·지표·배지는 머리에 없다", () => {
     const html = render(<AuthorHeader detail={detail} now={nowChecked} from={backPath} />);
     expect(html).toContain("Ilya Sutskever");
     expect(html).toContain("다른 표기: I. Sutskever");
     expect(html).toContain("지금 소속: ");
     expect(html).toMatch(/href="\/institutions\/ssi\?from=[^"]*"[^>]*>Safe Superintelligence Inc\.<\/a>/);
-    expect(html).toContain(" (2026년 9월 확인)");
-    expect(html).toContain(">출처 ▾<");
+    expect(html.replace(/<[^>]+>/g, "")).toContain("지금 소속: Safe Superintelligence Inc. (2026년 9월 확인)");
+    expect(html).toMatch(/<button id="now-affiliation-tap-now" type="button" class="pl-rest pc-tap" aria-expanded="false" aria-controls="now-affiliation-src-now">.*\(2026년 9월 확인\)/);
+    expect(html).not.toContain("출처 ▾");
+    expect(html).not.toContain("role=\"region\""); // 펼친 칸은 누른 뒤에만
     expect(html).toContain('href="https://www.semanticscholar.org/author/1701686"');
     expect(html).toContain(">Semantic Scholar 프로필 ↗<");
     // 출처 셋 병기 줄 · 지표 · 배지 · 서재 검색은 읽는 머리에서 걷었다(출처 칸 · 대표 논문 · 관리로)
@@ -126,6 +128,7 @@ describe("AuthorHeader — 머리(기관 스펙 §17.4 저자 · 2단계)", () =
       expect(html).toContain(NOW_AFFILIATION_NONE);
       expect(html).toContain(`>${IDENTITY_UNCHECKED}<`);
       expect(html).not.toContain("출처 ▾");
+      expect(html).not.toContain("pc-tap"); // 출처가 없으면 누르는 곳도 없다
     }
     expect(render(<AuthorHeader detail={{ ...detail, identityVerdict: "corrected" }} now={nowNone} from={backPath} />)).not.toContain(IDENTITY_UNCHECKED);
     expect(isVerifiedIdentity("confirmed") && isVerifiedIdentity("corrected") && !isVerifiedIdentity(null)).toBe(true);

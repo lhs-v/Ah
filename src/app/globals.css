@@ -355,68 +355,68 @@ h1 { font-size: 31px; }
 /* mermaid 미도입 폴백: ```mermaid 블록도 코드로 읽히게(다이어그램 소스 노출 — 없는 것보다 정보) */
 .note-view pre code.language-mermaid { color: var(--muted); }
 
-/* 자리 줄(기관 스펙 §17.2 — app/position-line.tsx): 논문 저자 블록(줄 꼴)·기관 사람 표(표 꼴)가 같은 부품이다. 배치만 여기 둔다 —
-   글자 크기·색은 부품이 home-scale 상수·CSS 변수로 준다. 숫자의 정본은 home-scale.ts: 44 = TOUCH_TARGET(줄 높이·출처 단추·고르기 항목) ·
+/* 자리 줄(기관 스펙 §17.2 — app/position-line.tsx): 저자 소속 이력(줄 꼴)·기관 사람 표(표 꼴)·지도 오간 사람 카드(카드 꼴)가 같은 부품이다. 배치만 여기 둔다 —
+   글자 크기·색은 부품이 home-scale 상수·CSS 변수로 준다. 숫자의 정본은 home-scale.ts: 44 = TOUCH_TARGET(줄 높이·누르는 곳·고르기 항목) ·
    8 = GAP.inner · 599 = GRAPH_COVER_MAX_W(칸이 이 폭 이하면 두 줄 — 폴드 커버 460) · 2 = 고른 항목 막대.
    폭은 화면이 아니라 칸으로 가른다(컨테이너 질의) — 논문 페이지 오른쪽 칸은 1440에서도 화면의 절반이다.
-   행 계약(감사 §4-12): 높이는 꼴이 정한다 — 칸은 한 줄에서 말줄임(전체는 출처 칸), 기관 칸이 덧말보다 먼저 줄어든다. */
-.pl-list { container-type: inline-size; }
+   행 계약(감사 §4-12): 높이는 꼴이 정한다 — 칸은 한 줄에서 말줄임(전체는 사람 카드 · 펼친 칸), 덧말이 앞 칸보다 먼저 줄어든다.
+   줄의 때 부분(해 · 사슬)이 누르는 곳이다(.pc-tap — 아래 사람 미리보기) · 사람 카드는 줄(.pl-item — 자리 잡은 조상) 기준으로 뜬다. */
+.pl-list { container-type: inline-size; word-break: keep-all; }
+.pl-item { position: relative; }
 .pl-row { display: flex; align-items: center; gap: 8px; min-height: 44px; border-bottom: 1px solid var(--border); }
-.pl-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; white-space: nowrap; overflow: hidden; }
+.pl-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; white-space: nowrap; overflow: hidden; }
 .pl-lead { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .pl-rest { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; overflow: hidden; }
-.pl-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pl-place { flex: 0 4 auto; }
-.pl-aside { flex: 0 1 auto; }
+.pl-rest.pc-tap { display: flex; align-items: center; }
+.pl-cell { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-cell ~ .pl-cell { flex-shrink: 4; }
 .pl-sep { white-space: pre; color: var(--muted); }
-.pl-src { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: flex-end; min-height: 44px; min-width: 64px; padding: 0; border: 0; background: transparent; font: inherit; cursor: pointer; }
-span.pl-src { cursor: default; }
-.pl-list { word-break: keep-all; }
 .pl-thead, .pl-trow {
-  display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.25fr) minmax(0, 1.4fr) minmax(0, 1.4fr) 64px;
+  display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.25fr) minmax(0, 1.4fr) minmax(0, 1.4fr);
   column-gap: 8px; align-items: center;
 }
 .pl-thead { align-items: end; padding: 4px 0; border-bottom: 1px solid var(--border); }
-.pl-th.pl-c4 { text-align: right; }
 .pl-trow { min-height: 44px; border-bottom: 1px solid var(--border); }
 .pl-c { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-compact { display: none; }
-.pl-c4 { display: flex; justify-content: flex-end; }
 .pl-split { display: flex; align-items: baseline; }
 .pl-shrink { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-keep { flex: 0 0 auto; white-space: pre; }
+/* 사람 표의 사슬 — 적힌 해 · 오기 전 · 떠난 뒤가 한 칸(aria-colspan 3)이자 한 누르는 곳(사람 카드). 열 머리 아래 그대로 서게 하위 격자(subgrid). */
+.pl-chain { grid-column: 2 / 5; display: grid; grid-template-columns: subgrid; align-self: stretch; min-width: 0; }
+.pl-chain-in, .pc-tap.pl-chain-in { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-width: 0; min-height: 44px; }
 /* "적힌 해" 칸은 덩이(적힌 해 · 편수 · 확인 달) 사이에서 줄을 바꾼다 — 확인 달이 말줄임으로 사라지지 않게(코디네이터 11-18).
    두 줄(13px)이 44 행 높이 안에 들어 행 계약은 그대로다. */
-.pl-trow > .pl-c1 { white-space: normal; text-overflow: clip; }
+.pl-chain-in > .pl-c1 { white-space: normal; text-overflow: clip; }
 @container (max-width: 599px) {
   .pl-main { flex-direction: column; align-items: stretch; }
+  /* 홀로 선 줄(저자 머리 `지금 소속: X (확인 달)`)은 쌓지 않는다 — 한 문장이라 좁으면 덩이째 다음 줄로만 */
+  .pl-row.pl-solo > .pl-main { flex-direction: row; flex-wrap: wrap; align-items: center; }
   .pl-rest .pl-cell:first-child .pl-sep { display: none; }
   .pl-thead { display: none; }
-  .pl-trow { grid-template-columns: minmax(0, 1fr) 64px; grid-template-areas: "lead src" "compact src"; padding: 4px 0; }
-  .pl-trow > .pl-c1, .pl-trow > .pl-c2, .pl-trow > .pl-c3 { display: none; }
-  .pl-trow > .pl-c0 { grid-area: lead; }
-  /* 둘째 줄(화살 사슬)은 두 줄까지 접힌다 — 끝의 확인 달이 말줄임으로 지워지지 않게(2단계 · 덩이 사이에서만 줄을 바꾼다) */
-  .pl-trow > .pl-compact {
-    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; grid-area: compact; white-space: normal; text-overflow: clip;
-  }
-  .pl-trow > .pl-c4 { grid-area: src; }
+  .pl-trow { grid-template-columns: minmax(0, 1fr); padding-top: 4px; }
+  .pl-chain { grid-column: 1; display: block; }
+  /* 둘째 줄(화살 사슬)은 두 줄까지 접힌다 — 끝의 확인 달이 말줄임으로 지워지지 않게(덩이 사이에서만 줄을 바꾼다) · 누르는 높이 44 */
+  .pl-chain-in, .pc-tap.pl-chain-in { display: flex; width: 100%; }
+  .pl-chain-in > .pl-c1, .pl-chain-in > .pl-c2, .pl-chain-in > .pl-c3 { display: none; }
+  .pl-chain-in > .pl-compact { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; text-overflow: clip; }
 }
-/* 홀로 선 줄(저자 머리 `지금 소속: …` · 출처 ▾) — 목록 줄의 밑줄이 없다. 줄 간격은 머리 글줄과 같게. */
+/* 홀로 선 줄(저자 머리 `지금 소속: …` — 괄호 확인 달이 누르는 곳) — 목록 줄의 밑줄이 없다. 줄 간격은 머리 글줄과 같게. */
 .pl-row.pl-solo { border-bottom: 0; justify-content: flex-start; }
 .pl-row.pl-solo > .pl-main { flex: 0 1 auto; }
 /* 저자 소속 이력의 회사 묶음(§17.2 저자 — LinkedIn Experience): 머리 한 줄(회사 이름) + 그 아래 줄은 들여 쓴다(16 = GAP.inner × 2). */
 .pl-head { display: flex; align-items: center; min-height: 44px; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; }
 .pl-sub > .pl-row { padding-left: 16px; }
-/* 지도 오간 사람 카드의 자리 줄(§17.2 지도 카드) — 첫 줄 = 이름 · 출처 단추, 둘째 줄 = 카드 폭 전체(해 → 해 · 줄 끝 작은 글 링크 `저자 페이지`). */
+/* 지도 오간 사람 카드의 자리 줄(§17.2 지도 카드) — 첫 줄 = 이름(지도에서 그 사람의 선만), 둘째 줄 = 해 사슬(누르면 사람 카드) · 줄 끝 작은 글 링크 `저자 페이지`. */
 .pl-crow {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "lead src" "rest rest"; column-gap: 8px; align-items: center;
-  padding: 0 4px 6px; border-bottom: 1px solid var(--border);
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "lead" "rest"; row-gap: 2px; align-items: center;
+  padding: 6px 4px; border-bottom: 1px solid var(--border);
 }
 .pl-crow[data-active="true"] { background: var(--surface); border-radius: 6px; }
 .pl-crow > .pl-clead { grid-area: lead; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pl-crow > .pl-src { grid-area: src; }
-.pl-crow > .pl-crest { grid-area: rest; min-width: 0; display: flex; align-items: baseline; gap: 8px; line-height: 1.5; }
+.pl-crow > .pl-crest { grid-area: rest; min-width: 0; display: flex; align-items: center; gap: 8px; line-height: 1.5; }
 .pl-ctext { flex: 1 1 auto; min-width: 0; color: var(--muted); }
+.pc-tap.pl-ctext { justify-content: flex-start; }
 .pl-cend { flex: 0 0 auto; white-space: nowrap; }
 /* 세로 고르기 목록(§17.1 규칙 5) — 항목 하나가 한 문장 · 누르는 높이 44 · 고른 것은 왼쪽 막대와 글 색(굵기는 부품이 준다). 범위 고르기 링크도 같다. */
 .pl-choices { display: flex; flex-direction: column; align-items: stretch; margin: 0 0 8px; }
@@ -437,49 +437,41 @@ summary.pl-manage::-webkit-details-marker { display: none; }
 summary.pl-manage::before { content: "▸"; margin-right: 6px; }
 details[open] > summary.pl-manage::before { content: "▾"; }
 
-/* 출처 보이기 시안(?src=words|card|notes — app/papers/[id]/source-variants.tsx · 2026-11-18 · 사용자가 하나를 고르면 나머지와 함께 걷는다).
-   줄은 덩이(이름 · 그때 소속 · 덧말 하나하나)로 접힌다: 덩이가 남은 폭에 안 들면 통째로 다음 줄로, 한 줄보다 길면 그 덩이 안에서만 줄을 바꾼다
-   (확인 달이 말줄임으로 지워지지 않게 — 기본 자리 줄의 한 줄 말줄임과 다른 점). `·`는 앞 덩이에 붙는다. 누르는 덧말·길·숫자는 누르는 높이
-   44 = TOUCH_TARGET · 칸이 599(GRAPH_COVER_MAX_W) 이하면 이름이 한 줄을 갖는다. 색은 기존 변수뿐 — 그림자·막 값은 부품이 준다(리더 팝오버·
-   커맨드 팔레트와 같은 값). */
-.sv-list { container-type: inline-size; word-break: keep-all; }
-.sv-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; column-gap: 4px; min-height: 44px; border-bottom: 1px solid var(--border); line-height: 1.5; }
-.sv-item { flex: 0 1 auto; min-width: 0; }
-.sv-dot { color: var(--muted); white-space: nowrap; }
-.sv-tap {
+/* 사람 미리보기(출처 보이기 B — app/person-card.tsx · 2026-11-18 사용자 결정): 누르는 곳(점선 밑줄 · 연 동안 실선 · 누르는 높이 44 = TOUCH_TARGET —
+   지도 옆 카드만 글 높이) · 뜨는 칸(넓으면 누른 곳 바로 아래 작은 칸 · 화면 599 이하면 아래 시트 · 그 자리에서 펴는 칸 .pc-panel). 색은 기존 변수뿐 —
+   그림자·막 값은 부품이 준다(리더 팝오버·커맨드 팔레트와 같은 값). 누르는 곳 안의 덩이(inline-block)도 밑줄을 받게 자식이 물려받는다. */
+.pc-tap {
   display: inline-flex; align-items: center; min-height: 44px; padding: 0; margin: 0; border: 0; background: transparent; font: inherit; color: var(--muted);
   text-align: left; cursor: pointer; text-decoration: underline dotted var(--muted); text-underline-offset: 4px; text-decoration-thickness: 1px;
 }
-.sv-tap > span { text-decoration: inherit; }
-.sv-tap[aria-expanded="true"] { text-decoration-style: solid; text-decoration-color: var(--text); }
-.sv-tap:focus-visible, .sv-ref:focus-visible, .sv-close:focus-visible, .sv-switch-item:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
-.sv-pop { position: absolute; z-index: 5; box-sizing: border-box; padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); line-height: 1.5; white-space: normal; }
-.sv-cline { padding: 6px 0; border-bottom: 1px solid var(--border); }
-.sv-csub { padding-left: 16px; }
-.sv-close {
+.pc-tap * { text-decoration: inherit; }
+.pc-tap[aria-expanded="true"] { text-decoration-style: solid; text-decoration-color: var(--text); }
+.pc-tap.pc-short { min-height: 0; }
+/* 말줄임 칸(overflow: hidden) 안의 밑줄이 칸 아래에서 잘리지 않게 위아래 여백을 둔다(줄 높이 44 안 — 행 계약은 그대로). */
+.pc-tap .pl-c, .pc-tap .pl-cell { padding-block: 3px; }
+/* 구분(` · `)과 빈칸(`—`)은 밑줄 밖 — 밑줄은 때와 이름의 글에만. 밑줄은 조상에서 퍼지므로(자식의 none으로는 못 지운다) 그 글을 안쪽 덩이(inline-block)로 막는다. */
+.pc-tap .pl-sep, .pc-tap .pl-empty > span { display: inline-block; text-decoration: none; }
+.pc-tap:focus-visible, .pc-close:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.pc-pop { position: absolute; z-index: 5; box-sizing: border-box; padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); line-height: 1.5; white-space: normal; text-align: left; }
+.pc-line { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.pc-sub { padding-left: 16px; }
+.pc-close {
   display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; padding: 0 8px; border: 0; background: transparent;
   font: inherit; color: var(--link); cursor: pointer;
 }
-.sv-scrim { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-end; }
-.sv-sheet {
+.pc-scrim { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-end; }
+.pc-sheet {
   box-sizing: border-box; width: 100%; overflow-y: auto; padding: 0 16px 16px; background: var(--surface); border-top: 1px solid var(--border);
   border-radius: 12px 12px 0 0;
 }
-.sv-grip { width: 40px; height: 4px; margin: 10px auto 2px; border-radius: 2px; background: var(--border); }
-/* 각주 숫자 — 글줄은 보통 위첨자 그대로 두고, 누르는 곳만 보이지 않는 칸으로 넓힌다(높이 44 · 폭 28 — 줄 높이를 바꾸지 않게). */
-.sv-ref { position: relative; padding: 0 1px; color: var(--link); text-decoration: none; }
-.sv-ref::after { content: ""; position: absolute; left: 50%; top: 50%; width: 28px; height: 44px; transform: translate(-50%, -50%); }
-.sv-ref > sup { line-height: 0; }
-.sv-note { display: grid; grid-template-columns: 20px minmax(0, 1fr); line-height: 1.5; scroll-margin-top: 96px; }
-.sv-note:target { background: var(--surface); border-radius: 6px; }
-.sv-num { color: var(--link); }
-.sv-switch {
-  position: fixed; z-index: 50; right: 16px; bottom: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 0 4px;
-  max-width: calc(100vw - 32px); box-sizing: border-box; background: var(--surface); border: 1px dashed var(--muted);
-}
-.sv-switch-item { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; color: var(--link); text-decoration: none; white-space: nowrap; }
-.sv-switch-item[aria-current="page"] { color: var(--text); font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+.pc-grip { width: 40px; height: 4px; margin: 10px auto 2px; border-radius: 2px; background: var(--border); }
+/* 논문 저자 블록 줄(paper-author-block.tsx): 줄은 덩이(이름 · 그때 소속 · 길)로 접힌다 — 덩이가 남은 폭에 안 들면 통째로 다음 줄로, 한 줄보다 길면 그 덩이
+   안에서만 줄을 바꾼다(확인 달이 말줄임으로 지워지지 않게 — 자리 줄의 한 줄 말줄임과 다른 점). `·`는 앞 덩이에 붙는다. 칸이 599 이하면 이름이 한 줄을 갖는다. */
+.pa-list { container-type: inline-size; word-break: keep-all; }
+.pa-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; column-gap: 4px; min-height: 44px; border-bottom: 1px solid var(--border); line-height: 1.5; }
+.pa-item { flex: 0 1 auto; min-width: 0; }
+.pa-dot { color: var(--muted); white-space: nowrap; }
 @container (max-width: 599px) {
-  .sv-name { flex-basis: 100%; padding-top: 4px; }
-  .sv-name > .sv-dot { display: none; }
+  .pa-name { flex-basis: 100%; padding-top: 4px; }
+  .pa-name > .pa-dot { display: none; }
 }

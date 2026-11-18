@@ -6,17 +6,20 @@
  *     (`해 · 제목(두 줄까지)` / `사람 셋 + 외 N명` 또는 `팀 이름으로만 적힘` · 둘째 목록은 `Łukasz Kaiser · 2021년 논문부터 OpenAI 소속으로 적힘`).
  *     둘째 목록의 설명은 한 번(`이 논문들에는 X가 소속으로 적혀 있지 않습니다. …`). 따로 선 '오기 전' 절과 점프 곁말은 없앴다(감사 §2-2).
  *   - 사람: 고르기 넷(논문에 적힌 · 온 · 간 · 지금 확인된 사람) → 흐름 요약 + `지도에서 오간 사람 보기 →`(한눈 자리 — 표 위, 사용자 11-18) →
- *     열 머리 도움말 한 번 → 표 한 벌(자리 줄 부품 — 표 꼴 · 앞 15명 + `N명 모두 보기 ▾`). 서재 저자 표·유입 표·유출 표는 이 표 한 벌로 합쳤다.
+ *     열 머리 도움말 한 번 → 표 한 벌(자리 줄 부품 — 표 꼴 · 앞 15명 + `N명 모두 보기 ▾` · 적힌 해부터 떠난 뒤까지의 사슬을 누르면 사람 카드 —
+ *     출처 보이기 B, 2026-11-18) → 표 끝 합쳐진 기관 덧말 한 번(지금 보이는 줄의 그때 이름 — §17.1 규칙 6). 서재 저자 표·유입 표·유출 표는 이 표 한
+ *     벌로 합쳤다.
  *   - 긴 목록은 접는다: 논문 20편 · 사람 15명 뒤로 `N편/N명 모두 보기 ▾`(사용자 11-18 — Google 논문 50편 · OpenAI 사람 103명).
  * 고르기는 이 화면 안의 상태다(주소를 바꾸지 않는다 — 범위 고르기만 주소 ?scope=).
  */
 import { useState } from "react";
 import Link from "next/link";
 import { withFrom } from "@/app/nav-back";
-import { ChoiceList, PositionLines, Segs } from "@/app/position-line";
+import { ChoiceList, PositionLines } from "@/app/position-line";
+import { MergeNote, Segs } from "@/app/position-parts";
 import { FS, GAP, TOUCH_TARGET } from "@/app/home/home-scale";
 import type { InstitutionPaperRowView, PeopleRowView, Seg } from "@/institutions/position-view";
-import { showAllText, type PeopleView } from "@/institutions/position-words";
+import { showAllText, unionMergeFacts, type PeopleView } from "@/institutions/position-words";
 
 /** 접힌 목록의 앞 몇 줄(사용자 11-18). */
 export const PAPERS_SHOWN = 20;
@@ -111,6 +114,7 @@ export function InstitutionPeople(props: {
   const [view, setView] = useState<PeopleView>(() => props.options.find((o) => props.rows.some((r) => r.views.includes(o.key)))?.key ?? "printed");
   const [all, setAll] = useState(false);
   const rows = props.rows.filter((r) => r.views.includes(view));
+  const shown = all ? rows : rows.slice(0, PEOPLE_SHOWN);
   return (
     <section id="people" style={{ marginTop: GAP.block, wordBreak: "keep-all" }}>
       <h2 style={H2}>사람</h2>
@@ -129,11 +133,13 @@ export function InstitutionPeople(props: {
       <p style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", lineHeight: 1.5 }}>{props.help}</p>
       <div id="people-rows">
         <PositionLines
-          rows={all ? rows : rows.slice(0, PEOPLE_SHOWN)} mode="table" columns={props.columns} from={props.from} idPrefix={`people-${view}`} label="사람"
+          rows={shown} mode="table" columns={props.columns} from={props.from} idPrefix={`people-${view}`} label="사람"
           empty={<p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>{props.empty}</p>}
         />
       </div>
       {rows.length > PEOPLE_SHOWN && <ShowAll n={rows.length} unit="명" open={all} onToggle={() => setAll(!all)} controls="people-rows" />}
+      {/* 표 끝 합쳐진 기관 덧말 한 번 — 지금 보이는 줄(고르기 · 접기를 따른다)의 그때 이름만 */}
+      <MergeNote facts={unionMergeFacts(shown.map((r) => r.merged))} style={{ marginTop: 8 }} />
       {props.teamNote && <p style={{ fontSize: FS[0], color: "var(--muted)", margin: "8px 0 0", lineHeight: 1.5 }}>{props.teamNote}</p>}
     </section>
   );

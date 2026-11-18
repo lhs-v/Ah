@@ -6,7 +6,8 @@
  *          함께한 곳(④ 공저·이동)·서재 안 인용을 목록으로 둔다(옛 지도의 선·점선·껍질 대신).
  *   셋째 렌즈 `오간 사람`(§9.6 · 기관 스펙 §17.4 지도 오간 사람 — 2단계): 논문에 적힌 소속이 다른 기관으로 바뀐 사람을 묶음 행으로 — 보기 둘
  *          `옮긴 해별로 | 어디서 어디로`(주소 `moves=`)가 같은 행(app/move-group-row.tsx)을 그린다 · 고르면 지도에 두 기관 별자리와 사람마다 건넌 선 ·
- *          카드는 제목에 두 기관 링크 한 번, 사람마다 자리 줄(position-line.tsx card 꼴 — 이름 = 지도에서 그 사람의 선만 · 출처 ▾ · 줄 끝 `저자 페이지`).
+ *          카드는 제목에 두 기관 링크 한 번, 사람마다 자리 줄(position-line.tsx card 꼴 — 이름 = 지도에서 그 사람의 선만 · 해 사슬을 누르면 사람 카드
+ *          (출처 보이기 B — 2026-11-18) · 줄 끝 `저자 페이지`) · 줄 아래 합쳐진 기관 덧말 한 번(§17.1 규칙 6).
  *          방향은 색이 아니라 낱말과 화살(금·청록은 인용 방향 몫 — §4-2) · 이름 옆에 기호를 붙이지 않는다(§4-4). 말은 §17.1 용어집(position-words.ts).
  *   데스크톱 = 오른쪽 카드 자리(CardShell side), 폴드 = 아래 시트(variant sheet) — 같은 내용. 시트에서는 누르는 것을 TOUCH_TARGET 높이로.
  */
@@ -24,12 +25,13 @@ import {
   entFamily, groupRowSegs, moveYearSpan, visibleCoListings, visibleGroups, type MovePerson, type MovesPick, type MovesView,
 } from "./moves-lens";
 import { MoveGroupRow } from "@/app/move-group-row";
-import { NAME_LINK, PositionLines } from "@/app/position-line";
+import { PositionLines } from "@/app/position-line";
+import { MergeNote, NAME_LINK } from "@/app/position-parts";
 import type { PositionLineView, Seg } from "@/institutions/position-view";
 import {
   ALL_PEOPLE, AUTHOR_PAGE, CO_LISTED_SECTION, CO_LISTED_SECTION_NOTE, EMPTY_CELL, IDENTITY_UNCHECKED, MOVES_BY_PAIR, MOVES_BY_YEAR, MOVES_EMPTY,
-  MOVES_FILTER_EMPTY, MOVES_LIST_META, MOVE_YEAR_HELP, SHOW_ALL_MOVES, UNKNOWN_YEAR_SECTION, UNKNOWN_YEAR_SHORT, asideParts, checkText, moveCardHelp,
-  moveSkyLegend, movesFilterText, onlyPersonText, unknownYearPeople, yearSectionText, yearSpan,
+  MOVES_FILTER_EMPTY, MOVES_LIST_META, MOVE_YEAR_HELP, SHOW_ALL_MOVES, UNKNOWN_YEAR_SECTION, UNKNOWN_YEAR_SHORT, asideParts, checkParen, checkText,
+  moveCardHelp, moveSkyLegend, movesFilterText, onlyPersonText, unionMergeFacts, unknownYearPeople, yearSectionText, yearSpan,
 } from "@/institutions/position-words";
 
 /** 사람 보기 렌즈 — 엔티티 지도 렌즈 둘(기관·저자) + 오간 사람(기관 렌즈 응답의 moveLog를 읽는다). */
@@ -346,13 +348,14 @@ export function MovesList({ log, view, onView, onLens, onPickPaper, loading, var
   );
 }
 
-/** 카드 자리 줄의 해 칸 — `2020–2022 → 2022–2023` · 확인으로만 아는 쪽은 `2026년 11월 확인` · 그때 이름이 제목 이름과 다르면 이름을 앞에(`→ Google Brain 2020`). */
+/** 카드 자리 줄의 해 칸 — `2020–2022 → 2022–2023` · 확인으로만 아는 쪽은 괄호 확인 달 `(2026년 11월 확인)`(화살 뒤에서 옮긴 달로 읽히지 않게 —
+ *  사용자 11-18) · 그때 이름이 제목 이름과 다르면 이름을 앞에(`→ Google Brain 2020` — 그때 이름만, §17.1 규칙 6). */
 export function moveYearsSegs(log: MoveLog, m: MoveEntry, fromTitle: string, toTitle: string): Seg[] {
   const side = (then: readonly string[], title: string, years: [string, string] | null, checked: string | null): Seg[] => {
     const segs: Seg[] = [];
     const only = then.length === 1 ? nameIn(log, then[0]) : "";
     if (only !== "" && only !== title) segs.push({ text: only, tone: "text" }, { text: " ", tone: "muted" });
-    segs.push({ text: years ? yearSpan(years[0], years[1]) ?? EMPTY_CELL : checked ? checkText(checked) : EMPTY_CELL, tone: "muted", unit: true });
+    segs.push({ text: years ? yearSpan(years[0], years[1]) ?? EMPTY_CELL : checked ? checkParen(checkText(checked)) : EMPTY_CELL, tone: "muted", unit: true });
     return segs;
   };
   return [
@@ -362,12 +365,14 @@ export function moveYearsSegs(log: MoveLog, m: MoveEntry, fromTitle: string, toT
   ];
 }
 
-/** 카드의 사람 줄 — 옮김마다 한 줄(사람 순서 = 묶음 행과 같다). 열쇠 = 저자 id(같은 사람의 둘째 옮김부터는 |번호). */
+/** 카드의 사람 줄 — 옮김마다 한 줄(사람 순서 = 묶음 행과 같다). 열쇠 = 저자 id(같은 사람의 둘째 옮김부터는 |번호). 해 사슬을 누르면 그 사람의 사람
+ *  카드(MoveLog.cards) · merged = 두 자리의 그때 이름 중 합쳐진 기관(카드 끝 덧말 한 번의 재료). */
 export function moveLines(log: MoveLog, people: readonly MovePerson[], fromTitle: string, toTitle: string): (PositionLineView & { person: MovePerson })[] {
   return people.flatMap((p) => p.moves.map((m, i) => ({
     key: i === 0 ? p.authorId : `${p.authorId}|${i}`,
     cells: [[{ text: p.authorName, tone: "text" as const }], moveYearsSegs(log, m, fromTitle, toTitle)],
-    sources: m.line.sources.items.length + m.line.sources.notes.length > 0 ? m.line.sources : null,
+    card: log.cards[p.authorId] ?? null,
+    merged: m.line.merged,
     person: p,
   })));
 }
@@ -377,7 +382,8 @@ const NAME_BUTTON: React.CSSProperties = {
   ...NAME_LINK, background: "none", border: "none", padding: 0, font: "inherit", fontSize: FS[0], cursor: "pointer", textAlign: "left",
 };
 
-/** 오간 사람 카드 — 제목에 두 기관 링크 한 번 · 도움말 한 번 · 사람마다 자리 줄(이름 = 지도에서 그 사람의 선만 · 출처 ▾ · 줄 끝 `저자 페이지`) · 지도 범례. */
+/** 오간 사람 카드 — 제목에 두 기관 링크 한 번 · 도움말 한 번 · 사람마다 자리 줄(이름 = 지도에서 그 사람의 선만 · 해 사슬 = 사람 카드 · 줄 끝
+ *  `저자 페이지`) · 합쳐진 기관 덧말 한 번 · 지도 범례. */
 export function MovesCard({ log, pick, view, onView, variant, onClose }: {
   log: MoveLog; pick: MovesPick; view: MovesView; onView: (patch: Partial<MovesView>) => void;
   variant: "side" | "sheet"; onClose: () => void;
@@ -420,7 +426,7 @@ export function MovesCard({ log, pick, view, onView, variant, onClose }: {
         <div style={{ ...MUTED_LINE, marginBottom: 4 }}>{moveCardHelp(A, B)}</div>
         <PositionLines
           rows={lines} mode="card" from={from} idPrefix="moves" label={`${A} → ${B}`}
-          activeKey={pick.person?.authorId ?? null}
+          activeKey={pick.person?.authorId ?? null} short={variant === "side"}
           renderLead={(row) => {
             const p = lines.find((l) => l.key === row.key)!.person;
             const active = pick.person?.authorId === p.authorId;
@@ -439,6 +445,8 @@ export function MovesCard({ log, pick, view, onView, variant, onClose }: {
             return <a href={withFrom(`/authors/${p.authorSlug}`, from)} style={linkSmall}>{AUTHOR_PAGE}</a>;
           }}
         />
+        {/* 카드 끝 합쳐진 기관 덧말 한 번(§17.1 규칙 6) — 줄에 그때 이름으로 선 기관(`2014–2017 → Google Brain 2020`) */}
+        <MergeNote facts={unionMergeFacts(lines.map((l) => l.merged))} style={{ marginTop: 6 }} />
       </CardSection>
       <CardSection>
         <div style={MUTED_LINE}>{moveSkyLegend(A, B)}</div>

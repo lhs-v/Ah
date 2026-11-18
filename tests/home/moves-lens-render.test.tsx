@@ -10,6 +10,7 @@ import { MovesCard, MovesList, PeopleCard, PeopleList, moveLines } from "@/app/g
 import { MOVES_VIEW_DEFAULT, groupRowSegs, pickOf } from "@/app/graph/moves-lens";
 import { InstitutionMoves } from "@/app/institutions/institution-moves";
 import type { EntityMap, EntityNode, MoveEnd, MoveEntry, MoveLine, MoveLog } from "@/entity-map/types";
+import type { PersonCard } from "@/institutions/position-view";
 import {
   AUTHOR_PAGE, IDENTITY_UNCHECKED, MAP_MOVES_TEXT, MOVES_BY_PAIR, MOVES_BY_YEAR, MOVE_YEAR_HELP, UNKNOWN_YEAR_SECTION, moveCardHelp,
 } from "@/institutions/position-words";
@@ -27,9 +28,14 @@ const visible = (html: string) => html.replace(/<[^>]+>/g, " ");
 const end = (familyId: string, instId: string, date: string | null, stars: string[], over: Partial<MoveEnd> = {}): MoveEnd =>
   ({ familyId, instId, thenId: instId, date, basis: "first_page", version: null, paperId: stars[0] ?? null, title: `${instId} paper`, stars, ...over });
 const line = (over: Partial<MoveLine> = {}): MoveLine => ({
-  fromYears: null, toYears: null, fromChecked: null, toChecked: null, fromThen: [], toThen: [],
-  sources: { items: [{ parts: [{ text: "2020년 5월 논문 " }, { text: "GPT-3", href: "/papers/gpt3" }, { text: "에 적힌 소속" }], quote: "OpenAI", links: [] }], notes: [] },
+  fromYears: null, toYears: null, fromChecked: null, toChecked: null, fromThen: [], toThen: [], merged: [],
   ...over,
+});
+const BRAIN = { name: "Google Brain", into: "Google DeepMind", since: "2023-04-20" };
+/** 사람 카드(재료는 position-view personCardOf — 여기선 꼴만) */
+const cardOf = (name: string, slug: string): PersonCard => ({
+  name, authorHref: `/authors/${slug}`, notes: [], merged: [],
+  lines: [{ key: "0", cells: [[{ text: "OpenAI", href: "/institutions/openai", tone: "text" }], [{ text: "2020", tone: "muted" }]], source: { parts: [{ text: "2020년 5월 논문 " }, { text: "GPT-3", href: "/papers/gpt3" }, { text: "에 적힌 소속" }], quote: "OpenAI", links: [] }, more: 0, notes: [] }],
 });
 const move = (slug: string, name: string, from: MoveEnd, to: MoveEnd, over: Partial<MoveEntry> = {}): MoveEntry =>
   ({ authorId: `id-${slug}`, authorSlug: slug, authorName: name, verified: true, from, to, coListed: false, year: to.date?.slice(0, 4) ?? null, asOfOnly: false, line: line(), ...over });
@@ -44,7 +50,7 @@ function log(): MoveLog {
     move("kingma", "Diederik P. Kingma",
       end("uva", "uva", "2017-01-30", ["adam"], { basis: "later_page", version: "v9", paperId: "adam", title: "Adam: A Method for Stochastic Optimization" }),
       end("google", "gdm", "2020-11-26", ["sde"], { thenId: "brain", title: "Score-Based Generative Modeling" }),
-      { line: line({ fromYears: ["2014", "2017"], toYears: ["2020", "2020"], fromThen: ["uva"], toThen: ["brain"], sources: { items: [], notes: ["Google Brain은 2023년 4월 Google DeepMind로 합쳐짐"] } }) }),
+      { line: line({ fromYears: ["2014", "2017"], toYears: ["2020", "2020"], fromThen: ["uva"], toThen: ["brain"], merged: [BRAIN] }) }),
   ];
   return {
     moves,
@@ -68,6 +74,7 @@ function log(): MoveLog {
       gdm: { name: "Google DeepMind", slug: "google-deepmind" }, uva: { name: "University of Amsterdam", slug: "university-of-amsterdam" },
       brain: { name: "Google Brain", slug: "google-brain" },
     },
+    cards: { "id-ann": cardOf("Ann Lee", "ann"), "id-bob": cardOf("Bob Park", "bob") },
   };
 }
 const list = (over: Partial<typeof MOVES_VIEW_DEFAULT> = {}, variant: "side" | "sheet" = "side") => renderToStaticMarkup(
@@ -136,8 +143,12 @@ describe("MovesCard — 고른 묶음: 제목에 두 기관 링크 한 번 · �
     expect(text).toMatch(/2명\s*·\s*2021년\s*·\s*옮긴 해를 모름 1명/);
     expect(text).toContain(moveCardHelp("OpenAI", "Anthropic"));
     expect(text).toMatch(/Ann Lee[\s\S]*2020–2021\s*→\s*2021–2023/);
-    expect(text).toMatch(/Bob Park\s*확인 전[\s\S]*2020\s*→\s*2026년 11월 확인/);
-    expect((html.match(/>출처 ▾</g) ?? []).length).toBe(2);
+    expect(text).toMatch(/Bob Park\s*확인 전[\s\S]*2020\s*→\s*\(2026년 11월 확인\)/); // 확인 달은 괄호 — 옮긴 달이 아니다(사용자 11-18)
+    // 출처 ▾ 알약 대신 해 사슬이 사람 카드를 여는 단추(옆 카드는 글 높이 — pc-short) · 카드는 닫힌 채
+    expect(html).not.toContain("출처 ▾");
+    expect((html.match(/<button id="moves-tap-id-(ann|bob)" type="button" class="pc-tap pc-short pl-ctext" aria-expanded="false" aria-controls="moves-card-id-(ann|bob)" aria-haspopup="dialog">/g) ?? []).length).toBe(2);
+    expect(html).not.toContain("role=\"dialog\"");
+    expect(text).not.toContain("지금은");
     expect((html.match(new RegExp(`>${AUTHOR_PAGE}<`, "g")) ?? []).length).toBe(2);
     expect(html).toMatch(/href="\/authors\/ann\?from=[^"]*"[^>]*>저자 페이지</);
     expect(html).toMatch(/aria-pressed="false"[^>]*>Ann Lee</); // 이름 = 지도에서 그 사람의 선만(단추)
@@ -162,7 +173,11 @@ describe("MovesCard — 고른 묶음: 제목에 두 기관 링크 한 번 · �
     expect(html).toContain("min-height:44px");
     const rows = moveLines(l, pick.people, "University of Amsterdam", "Google");
     expect(rows.map((r) => r.key)).toEqual(["id-kingma"]);
-    expect(rows[0].sources?.notes).toEqual(["Google Brain은 2023년 4월 Google DeepMind로 합쳐짐"]);
+    expect([rows[0].merged, rows[0].card]).toEqual([[BRAIN], null]);
+    // 합쳐진 기관은 카드 끝 덧말 한 번 — 기관이 주어 · 사람 줄에는 그때 이름(Google Brain)뿐
+    expect((text.match(/Google Brain은 2023년 4월 Google DeepMind로 합쳐졌습니다\./g) ?? []).length).toBe(1);
+    expect(text).not.toContain("지금은");
+    expect(html).not.toContain("pc-tap"); // 카드가 없는 사람(자리 책 밖)은 사슬이 글
   });
 });
 

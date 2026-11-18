@@ -1,5 +1,5 @@
 /**
- * 출처 보이기 시안 무대(PGlite) — 재료 테스트(tests/institutions/source-variants.test.ts)와 렌더 테스트(tests/home/source-variants-render.test.tsx)가
+ * 사람 미리보기(출처 보이기 B) 무대(PGlite) — 재료 테스트(tests/institutions/paper-author-block.test.ts)와 렌더 테스트(tests/home/person-card-render.test.tsx)가
  * 같은 무대를 쓴다. Adam(Kingma — v9 개정판에 OpenAI가 함께 적힘 · 2020 Google Brain 논문) / Attention 꼴(Kaiser — 2021 OpenAI 논문 + 출처 있는
  * 확인 OpenAI · Shazeer — 출처 있는 저자 검증 OpenAI뿐 · Vaswani — 출처 없는 저자 검증 · Jones — 판정 모호 + 출처 있는 확인) / GPT-3 꼴 7명(Brown —
  * 2021 Anthropic 논문 + 출처 있는 확인 · Chen — 출처 있는 확인 OpenAI(논문과 같은 계열) · Sutskever — 출처 없는 확인).

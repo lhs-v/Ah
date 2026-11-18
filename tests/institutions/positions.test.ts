@@ -361,11 +361,13 @@ describe("회귀 핀 — 같은 사람에 같은 답(Kingma의 Adam 뒤 자리 �
     expect([counts.get(s.google)!.arrived.includes(s.kingma), counts.get(s.uva)!.departed.includes(s.kingma)]).toEqual([true, true]);
     expect([counts.get(s.openai)!.printed.includes(s.kingma), counts.get(s.openai)!.arrived.includes(s.kingma)]).toEqual([true, false]);
 
-    // ⑥ 자리 줄(논문 페이지 저자 블록 — §17.2) — 가장 가까운 OpenAI(함께 적힘 · 2017)가 덧말, Google Brain(그때 이름 · 2020)은 "외 1곳"과 출처 칸
+    // ⑥ 자리 줄(논문 페이지 저자 블록 — §17.2 · 출처 보이기 B) — 길 = OpenAI(함께 적힘 · 2017) → Google Brain(그때 이름 · 2020) · 사람 카드의 그 줄 근거
     const block = await loadPaperAuthorBlock(db, s.adam, { state: "read", mismatch: false, refetching: false });
-    const kLine = block.lines.find((l) => l.key === s.kingma)!;
-    expect(kLine.cells.map((c) => c.map((sg) => sg.text).join("")).join(" · ")).toBe("Diederik P. Kingma · University of Amsterdam · 2017년엔 OpenAI에도 소속 외 1곳");
-    expect(kLine.sources!.items.some((it) => it.quote === "Google Brain" && it.parts[0].text === "2020년 11월 논문 ")).toBe(true); // truth.before = 2020-11-26 논문
+    const kRow = block.rows.find((r) => r.key === s.kingma)!;
+    expect(kRow.trail.map((p) => [p.name, p.year, p.coListed])).toEqual([["OpenAI", "2017", true], ["Google Brain", truth.year, false]]);
+    // 사람 카드의 Google Brain 줄 — 해는 truth.before(2020-11-26 논문)부터 · 근거는 가장 늦은 것(2021 논문) 한 줄 + 나머지 수
+    const brainLine = kRow.card!.lines.find((l) => l.cells[0].map((sg) => sg.text).join("") === "Google Brain")!;
+    expect([brainLine.cells[1].map((sg) => sg.text).join(""), brainLine.source?.quote, brainLine.source?.parts[0].text, brainLine.more]).toEqual(["2020–2021", "Google Brain", "2021년 7월 논문 ", 1]);
 
     // ⑦ 스포트라이트 "기관을 옮긴 저자"(확인 칸 없음 — 도착 자리 2칸) — 같은 쌍·같은 해
     const drafts: CardDraft[] = [];

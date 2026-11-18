@@ -31,12 +31,45 @@ export const checkText = (date: string | null): string => (date ? `${ymText(date
 
 // ── 이름 ─────────────────────────────────────────────────────────────────────────────────────
 
-/** 그때 이름과 지금 묶음 — `Google Brain, 지금은 Google DeepMind`(§17.1 규칙 6) · 지금 묶음이 같으면 이름만. */
-export const thenNowText = (then: string, now: string | null): string => (now != null && now !== then ? `${then}, 지금은 ${now}` : then);
+/**
+ * 합쳐진 기관 하나(§17.1 규칙 6) — 그때 이름(name) · 합쳐진 곳(into) · 합쳐진 날(since — YYYY-MM-DD, 모르면 null). 사람 줄·칸은 그때 이름만 쓰고,
+ * 이 사실은 블록마다 한 번 덧말로 쓴다(mergeNoteTexts). 직렬화 가능 — 서버가 줄마다 싣고 클라가 보이는 줄의 것만 모은다.
+ */
+export type MergeFact = { name: string; into: string; since: string | null };
 
-/** 합쳐진 날의 덧말(출처 칸) — `Google Brain은 2023년 4월 Google DeepMind로 합쳐짐` · 날짜를 모르면 날짜 없이. */
-export const mergedNote = (then: string, now: string, since: string | null): string =>
-  `${then}${eunneun(then)} ${since ? `${ymText(since)} ` : ""}${now}${euro(now)} 합쳐짐`;
+/** 여러 줄의 사실을 하나로(그때 이름이 같으면 한 번 — 처음 나온 순서 그대로). */
+export function unionMergeFacts(lists: Iterable<readonly MergeFact[] | null | undefined>): MergeFact[] {
+  const out: MergeFact[] = [];
+  for (const list of lists) for (const f of list ?? []) if (!out.some((x) => x.name === f.name)) out.push(f);
+  return out;
+}
+
+/** 이름 여럿을 잇는다 — `A` · `A와 B` · `A, B와 C`(조사는 바로 앞 이름의 끝소리). */
+function joinNames(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  const head = names.slice(0, -1);
+  const last = head[head.length - 1];
+  return `${head.join(", ")}${gwa(last)} ${names[names.length - 1]}`;
+}
+
+/**
+ * 합쳐진 기관 덧말(§17.1 규칙 6 — 블록마다 한 번 · 기관이 주어 · 절대 날짜) — 합쳐진 곳과 날마다 한 문장:
+ * `Google Brain과 DeepMind는 2023년 4월 Google DeepMind로 합쳐졌습니다.` · 날짜를 모르면 `A는 B로 합쳐졌습니다.` 사람의 지금 자리로 읽히는
+ * `지금은 X`는 쓰지 않는다(사용자 11-18).
+ */
+export function mergeNoteTexts(facts: readonly MergeFact[]): string[] {
+  const groups: { into: string; since: string | null; names: string[] }[] = [];
+  for (const f of facts) {
+    const g = groups.find((x) => x.into === f.into && x.since === f.since);
+    if (g) { if (!g.names.includes(f.name)) g.names.push(f.name); }
+    else groups.push({ into: f.into, since: f.since, names: [f.name] });
+  }
+  return groups.map((g) => {
+    const subject = joinNames(g.names);
+    const last = g.names[g.names.length - 1];
+    return `${subject}${eunneun(last)} ${g.since ? `${ymText(g.since)} ` : ""}${g.into}${euro(g.into)} 합쳐졌습니다.`;
+  });
+}
 
 /** 함께 적힘의 덧말(출처 칸). */
 export const CO_LISTED_NOTE = "두 곳이 함께 적힘 — 이 논문만으로는 옮겼는지 알 수 없음";
@@ -94,14 +127,8 @@ export const mismatchText = (refetching: boolean): string =>
 /** 저자 목록이 어긋난 논문에 적힌 기관(누구의 소속인지 짝짓지 않는다). */
 export const printedInstitutionsText = (names: readonly string[]): string => `논문에 적힌 기관: ${names.join(", ")}`;
 
-// ── 출처 칸(§17.3) ───────────────────────────────────────────────────────────────────────────
+// ── 출처 줄(§17.3 — 사람 카드 · 저자 소속 이력 펼침 · 저자 머리 펼침) ───────────────────────────────────────
 
-/** 논문에 적힌 항목의 종류 말 — 저자 칸 소속은 "소속", 나머지는 무엇이 적혔는지. */
-export const PRINTED_WORD: Record<string, string> = {
-  affiliation: "소속", email_domain: "메일 주소", team: "팀 이름", work_done_at: "연구한 곳", visiting: "방문한 곳",
-};
-/** 이 논문 자신의 판에 적힌 것 — `2014년 12월 판에 적힌 소속`(판 날짜를 아는 읽기) · `2014년 12월 논문에 적힌 소속`(발행일). */
-export const ownPrintedText = (date: string, byVersion: boolean, word = "소속"): string => `${ymText(date)} ${byVersion ? "판" : "논문"}에 적힌 ${word}`;
 /** 이 논문의 개정판 — `2017년 1월 개정판에 적힌 소속`(판 이름은 링크 `arXiv v9 ↗`가 든다). */
 export const ownRevisionText = (date: string): string => `${ymText(date)} 개정판에 적힌 소속`;
 /** 이 논문의 각주 — `2019년 5월 판 각주`. */
@@ -118,10 +145,8 @@ export const checkSourceText = (date: string | null, host: string | null): strin
   `${checkText(date)} — ${host ? `${host}의 문장` : "출처 페이지 기록 없음"}`;
 /** 확인 항목 끝 덧말 — 출처 페이지가 밝힌 날짜(보이는 "YYYY년 M월 확인"은 우리가 확인한 달이다 — 사용자 11-18). */
 export const pageDateText = (asOf: string): string => `페이지에 적힌 날짜 ${ymText(asOf)}`;
-/** Semantic Scholar 프로필 값(날짜가 없다 — 출처 칸에만). */
+/** Semantic Scholar 프로필 값(날짜가 없다 — 저자 머리 지금 소속의 출처에만). */
 export const S2_PROFILE_TEXT = "Semantic Scholar 프로필(날짜 없음)";
-/** 출처 단추. */
-export const sourceButtonText = (open: boolean): string => (open ? "출처 ▴" : "출처 ▾");
 
 // ── 기관 페이지 ──────────────────────────────────────────────────────────────────────────────
 
@@ -187,14 +212,16 @@ export function peopleViewText(view: PeopleView, x: string, n: number): string {
     case "confirmed": return `지금 ${x}에 있다고 확인된 사람 ${n}명`;
   }
 }
-/** 사람 표 열 머리. */
-export const peopleColumns = (x: string): [string, string, string, string, string] =>
-  ["사람", `${x} 소속으로 적힌 해`, `${x}에 오기 전`, `${x}${eulreul(x)} 떠난 뒤`, "출처"];
+/** 사람 표 열 머리(옛 `출처` 열은 걷었다 — 적힌 해부터 떠난 뒤까지가 사람 카드를 여는 한 누르는 곳, 2026-11-18). */
+export const peopleColumns = (x: string): [string, string, string, string] =>
+  ["사람", `${x} 소속으로 적힌 해`, `${x}에 오기 전`, `${x}${eulreul(x)} 떠난 뒤`];
 /** 열 머리 도움말(한 번) — 적힌 해는 일한 기간이 아니다. */
 export const yearsHelp = (x: string): string =>
   `${x} 소속으로 적힌 해는 논문·개정판·각주에 ${x} 소속으로 적힌 첫 해와 마지막 해입니다. 일한 기간이 아닙니다.`;
-/** 앞뒤 자리 칸의 때 — `Google Brain, 지금은 Google DeepMind (2017년)` · 확인 `Anthropic (2026년 9월 확인)`. */
+/** 앞뒤 자리 칸의 때 — `Google Brain (2017년)`(그때 이름만 — 규칙 6) · 확인 `Anthropic (2026년 9월 확인)`. */
 export const yearWhen = (year: string): string => `${year}년`;
+/** 화살 사슬 뒤의 확인 달 — 괄호 안(` (2026년 9월 확인)` — 옮긴 달로 읽히지 않게, 사용자 11-18). 날짜는 checkText의 글. */
+export const checkParen = (check: string): string => `(${check})`;
 export const PEOPLE_EMPTY = "해당하는 사람이 없습니다.";
 export const teamPeopleNote = (x: string, n: number, all: boolean): string => all
   ? `${x}${iga(x)} 소속으로 적힌 논문 ${n}편은 모두 팀 이름으로만 적혀 저자마다 소속이 없으므로, 그 저자들은 이 표에 없습니다.`
@@ -326,28 +353,7 @@ export const ALL_PEOPLE = "모든 사람 보기";
 export const moveSkyLegend = (a: string, b: string): string =>
   `지도 — ${a} 논문 별자리와 ${b} 논문 별자리 · 사람마다 휜 선(가운데 화살이 ${b} 쪽) · ${b} 소속 서재 논문이 없는 사람은 ${a} 별에 짧은 화살`;
 
-// ── 출처 보이기 시안(§17.1 "출처 보이기 시안에서 더한 말" — 논문 저자 블록 `?src=` · 사용자가 하나를 고르면 나머지를 걷는다) ──────────
-
-/** 시안 — pill(기본 · 지금의 `출처 ▾`) · words(A 말 속 출처) · card(B 사람 미리보기) · notes(C 각주). */
-export type SourceVariant = "pill" | "words" | "card" | "notes";
-export const SOURCE_VARIANTS: readonly SourceVariant[] = ["pill", "words", "card", "notes"];
-/** 주소 값 → 시안(모르는 값·없음은 기본). */
-export const sourceVariantOf = (v: string | string[] | null | undefined): SourceVariant =>
-  typeof v === "string" && (SOURCE_VARIANTS as readonly string[]).includes(v) ? (v as SourceVariant) : "pill";
-export const SOURCE_SWITCH_LABEL = "출처 보이기 시안";
-export const SOURCE_VARIANT_TEXT: Record<SourceVariant, string> = { pill: "지금", words: "말 속 출처", card: "사람 미리보기", notes: "각주" };
-
-/** 지금 소속(마지막 자리) — 이름(링크) 뒤 ` (2026년 11월 확인)`. */
-export const nowPointTail = (date: string | null): string => nowCheckedText(date);
-/** A — 확인한 페이지를 말 안에: 이름 뒤 ` (2026년 11월 noamshazeer.com에서 확인)`. */
-export const nowWordsTail = (date: string | null, host: string): string => ` (${date ? `${ymText(date)} ` : ""}${host}에서 확인)`;
-/** A — 다른 때 소속의 근거 종류를 말 안에: `2021년 논문엔 ` + X + ` 소속` · `2017년 개정판엔 ` + X + `에도 소속` · `2019년 각주엔 ` + X + ` 소속`. */
-export function asideWordsParts(kind: "run" | "coListed", evidence: Exclude<EvidenceWord, "check">, date: string): { before: string; after: string } {
-  const year = yearOfDate(date) ?? "";
-  return { before: `${year}년 ${EVIDENCE_WORD[evidence]}엔 `, after: kind === "coListed" ? "에도 소속" : " 소속" };
-}
-/** A — 합쳐진 기관의 날짜를 말 안에(출처 칸이 없다): `Google Brain` + `, 2023년 4월부터 ` + `Google DeepMind`(날짜를 모르면 규칙 6 그대로 `, 지금은 `). */
-export const sinceNowJoin = (since: string | null): string => (since ? `, ${ymText(since)}부터 ` : ", 지금은 ");
+// ── 출처 보이기 B — 사람 미리보기(§17.1 "출처 보이기 — B 사람 미리보기" · 2026-11-18 사용자 결정) ──────────────────────────
 
 /** 요약 셋째 줄 머리 — `지금 소속이 확인된 저자 7명`. */
 export const nowSummaryHead = (n: number): string => `지금 소속이 확인된 저자 ${n}명`;
@@ -362,21 +368,20 @@ export function checkMonthsText(dates: readonly (string | null)[]): string {
   return ay === by ? ` (${ay}년 ${am}–${bm}월 확인)` : ` (${ymText(a)}–${ymText(b)} 확인)`;
 }
 
-/** B — 사람 미리보기 길: 첫 화살 · 이어 화살 · 같은 자리에 붙는 확인 · 함께 적힘. */
+/** 길(사람 미리보기): 첫 화살 · 이어 화살 · 함께 적힘. */
 export const TRAIL_LEAD = "→ ";
 export const TRAIL_SEP = " → ";
-export const TRAIL_SAME = " · ";
 export const CO_LISTED_SHORT = "(함께 적힘)";
-/** B — 사람 카드. */
+/**
+ * 길의 한 점의 때(덩이들 — 그리는 쪽이 빈칸으로 잇고 덩이 안에서는 줄을 바꾸지 않는다) — 처음 적힌 해(인쇄 근거 · 함께 적힘이면 `(함께 적힘)`)와
+ * 확인 달(괄호 — 확인한 달이지 옮긴 달이 아니다, 사용자 11-18): `2021` · `2017(함께 적힘)` · `(2026년 11월 확인)` · `2021` + `(2026년 11월 확인)`.
+ * check = checkText의 글(`2026년 11월 확인`).
+ */
+export function trailWhenParts(p: { year: string | null; coListed: boolean; check: string | null }): string[] {
+  const year = p.year ? `${p.year}${p.coListed ? CO_LISTED_SHORT : ""}` : null;
+  const check = p.check ? checkParen(p.check) : null;
+  return [year, check].filter((t): t is string => t != null);
+}
+/** 사람 카드. */
 export const personCardTitle = (p: string): string => `${p}의 소속 이력`;
 export const CLOSE = "닫기";
-
-/** C — 각주 목록 머리 · 판 이름을 말 안에(`2017년 1월 개정판(arXiv v9)에 적힌 소속`). */
-export const NOTES_TITLE = "출처";
-export function versionInline(text: string, version: string): string {
-  const v = `arXiv ${version}`;
-  if (text.includes("개정판")) return text.replace("개정판", `개정판(${v})`); // 이 논문 · 다른 논문의 개정판
-  if (text.includes("판 각주")) return text.replace("판 각주", `판(${v}) 각주`); // 이 논문의 판 각주
-  if (text.includes("의 각주")) return text.replace("의 각주", `의 각주(${v})`); // 다른 논문의 각주
-  return text;
-}

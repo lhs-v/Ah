@@ -27,12 +27,14 @@ import { AuthorLibraryPapers, AuthorRepresentativePapers } from "@/app/authors/a
 import { AuthorMergeUndoButton } from "@/app/authors/author-merge-undo";
 import { recentYears, representativeRows } from "@/app/authors/author-view";
 import { PositionLines } from "@/app/position-line";
+import { MergeNote } from "@/app/position-parts";
 import { VisitBeacon } from "@/app/visit-beacon";
 // 깊이 읽기 화면(2026-10-07 통일 2묶음): 틀 864·글 열 640은 home-scale 정본(옛 860·760·"1rem").
 import { FS, GAP, PAGE_PAD, READ_FRAME_W, READ_MEASURE_W, TOUCH_TARGET } from "@/app/home/home-scale";
 
 // 저자 상세 /authors/[slug] — 기관 스펙 §17.4 저자(방향 A "자리 줄" · 2단계)의 블록 순서:
-//   `← 저자 목록` · `지도에서 P 보기 →` → 머리(이름 · `확인 전` · 다른 표기 · `지금 소속: …` + 출처 ▾ · 밖 링크 ↗) → 소속 이력(자리 줄 — 회사마다 묶음)
+//   `← 저자 목록` · `지도에서 P 보기 →` → 머리(이름 · `확인 전` · 다른 표기 · `지금 소속: …`(괄호 확인 달을 누르면 그 자리에서 출처) · 밖 링크 ↗) →
+//   소속 이력(자리 줄 — 회사마다 묶음 · 기관 이름 뒤를 누르면 그 줄 바로 아래 출처 · 블록 끝 합쳐진 기관 덧말 한 번)
 //   → 서재 논문(행 두 줄: 해 · 제목 / 그때 소속 · 저자 자리 · 함께 쓴 사람) → 대표 논문(Semantic Scholar 기준 · `서재에 있음`) → `▸ 관리`(프로필 갱신 ·
 //   신원 확인 기록 · 합친 저자 · 자동으로 쓴 소개 전문).
 // 사람·기관·때의 재료는 자리 한 벌(positions.ts §16.6) 하나다 — institutions/position-view.ts loadAuthorPositions가 고르고 말은 position-words.ts(§17.1).
@@ -64,7 +66,7 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
       id: p.id, title: p.title, year: p.year, position: p.position, authorCount: p.authorCount, affiliation: p.affiliation,
       coauthors: p.coauthors.map((c) => ({ slug: c.slug, name: c.name })),
     })),
-  }).catch(() => ({ now: { segs: [{ text: NOW_AFFILIATION_NONE }], checked: false, sources: null }, history: [], papers: [] }));
+  }).catch(() => ({ now: { segs: [{ text: NOW_AFFILIATION_NONE }], checked: false, sources: null }, history: [], merged: [], papers: [] }));
 
   // 대표 논문(Semantic Scholar 기준) — 스냅샷 두 목록 · 머리 곁말(받은 날 · 지표). 교정 뒤 아직 다시 받지 못한 저자는 지표 대신 "다시 받는 중".
   const snap = detail.profileSnapshot;
@@ -106,7 +108,8 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
 
       <AuthorHeader detail={detail} now={view.now} from={backPath} />
 
-      {/* 소속 이력 — 자리 줄(저자 페이지는 기관 이름으로 시작 · 회사마다 묶음) · 해의 뜻은 도움말 한 번 */}
+      {/* 소속 이력 — 자리 줄(저자 페이지는 기관 이름으로 시작 · 회사마다 묶음) · 해의 뜻은 도움말 한 번 · 줄마다 그 자리에서 펴는 출처(사람 카드는 이
+          페이지와 겹쳐 쓰지 않는다 — 출처 보이기 B 2026-11-18) · 블록 끝 합쳐진 기관 덧말 한 번(§17.1 규칙 6) */}
       <section id="history" style={{ marginTop: GAP.block, wordBreak: "keep-all" }}>
         <h2 style={H2}>{HISTORY_TITLE}</h2>
         {view.history.length > 0 && <p style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 4px", lineHeight: 1.5 }}>{historyHelp(detail.name)}</p>}
@@ -114,6 +117,7 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
           rows={view.history} mode="line" from={backPath} idPrefix="history" label={HISTORY_TITLE}
           empty={<p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>{historyEmpty(detail.name)}</p>}
         />
+        <MergeNote facts={view.merged} style={{ marginTop: 8 }} />
       </section>
 
       <AuthorLibraryPapers title={libraryPapersText(view.papers.length)} rows={view.papers} empty={libraryEmpty(detail.name)} from={backPath} />

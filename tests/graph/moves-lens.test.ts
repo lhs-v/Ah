@@ -28,7 +28,7 @@ describe("moves-words — 로/으로(기관 카드의 오간 사람 줄)", () =>
 
 const end = (familyId: string, instId: string, date: string | null, stars: string[], over: Partial<MoveEnd> = {}): MoveEnd =>
   ({ familyId, instId, thenId: instId, date, basis: "first_page", version: null, paperId: stars[0] ?? null, title: "T", stars, ...over });
-const LINE: MoveLine = { fromYears: null, toYears: null, fromChecked: null, toChecked: null, fromThen: [], toThen: [], sources: { items: [], notes: [] } };
+const LINE: MoveLine = { fromYears: null, toYears: null, fromChecked: null, toChecked: null, fromThen: [], toThen: [], merged: [] };
 const move = (authorSlug: string, from: MoveEnd, to: MoveEnd, over: Partial<MoveEntry> = {}): MoveEntry =>
   ({ authorId: `id-${authorSlug}`, authorSlug, authorName: authorSlug.toUpperCase(), verified: authorSlug !== "kim", from, to, coListed: false, year: to.date?.slice(0, 4) ?? null, asOfOnly: false, line: LINE, ...over });
 
@@ -58,6 +58,7 @@ function log(): MoveLog {
       openai: { name: "OpenAI", slug: "openai" }, anthropic: { name: "Anthropic", slug: "anthropic" }, google: { name: "Google", slug: "google" },
       gdm: { name: "Google DeepMind", slug: "google-deepmind" }, uva: { name: "University of Amsterdam", slug: "university-of-amsterdam" },
     },
+    cards: {},
   };
 }
 
@@ -140,6 +141,7 @@ describe("묶음 행 한 꼴(groupRowSegs — 지도 두 보기 · /institutions
         pair: [g("openai~anthropic", null, [0, 1, 2, 3, 4, 5, 6], 1)],
       },
       institutions: { openai: { name: "OpenAI", slug: "openai" }, anthropic: { name: "Anthropic", slug: "anthropic" } },
+      cards: {},
     };
   }
 

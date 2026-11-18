@@ -127,6 +127,12 @@ export default function ReaderSplit({
   useEffect(() => {
     setBack(backTarget(new URLSearchParams(window.location.search).get("from"), "/library"));
   }, []);
+  // 지도에서 점화의 ?from= — 지금 주소(쿼리 포함)로 돌아오게. 서버엔 쿼리가 없어(currentPathWithQuery 폴백) 첫 그림을 같은 값으로 두고 마운트 뒤에
+  //   채운다(같은 시딩 — 렌더 중에 window를 읽으면 `?x=1` 같은 주소에서 수화 속성이 어긋나 React가 서버 값을 그대로 둔다, 2026-11-18).
+  const [here, setHere] = useState(`/papers/${paperId}`);
+  useEffect(() => {
+    setHere(currentPathWithQuery(`/papers/${paperId}`));
+  }, [paperId]);
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     return window.localStorage.getItem(VIEWER_COLLAPSED_KEY) === "1";
@@ -195,7 +201,7 @@ export default function ReaderSplit({
           {paperTitle ?? "(제목 인식 중)"}
         </span>
         <a
-          href={withFrom(`/graph?focus=${paperId}`, currentPathWithQuery(`/papers/${paperId}`))}
+          href={withFrom(`/graph?focus=${paperId}`, here)}
           style={{
             flex: "0 0 auto",
             fontSize: FS[0],

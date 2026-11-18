@@ -15,12 +15,12 @@ import { addAuthorObservations, recordInstitutionRelation, replacePaperObservati
 import { rebuildPaperInstitutions } from "@/institutions/rebuild";
 import { loadPositionsBook, peopleAt } from "@/institutions/positions";
 import {
-  AUTHOR_SUMMARY_MIN, loadAuthorPositions, loadInstitutionPositions, loadPaperAuthorBlock, peopleLevel, type PaperReadingFacts, type PositionLineView,
-  type Seg,
+  AUTHOR_SUMMARY_MIN, loadAuthorPositions, loadInstitutionPositions, loadPaperAuthorBlock, peopleLevel, type PaperAuthorRow, type PaperReadingFacts,
+  type PositionLineView, type Seg,
 } from "@/institutions/position-view";
 import {
-  AMBIGUOUS_NOTE, CO_LISTED_NOTE, NOW_AFFILIATION_NONE, PEOPLE_VIEWS, beforePapersNote, beforePapersText, checkSourceText, mergedNote, ownPapersText,
-  peopleColumns, peopleViewText, scopeName, thenNowText,
+  AMBIGUOUS_NOTE, CO_LISTED_NOTE, NOW_AFFILIATION_NONE, PEOPLE_VIEWS, beforePapersNote, beforePapersText, checkSourceText, mergeNoteTexts, morePlaces,
+  ownPapersText, peopleColumns, peopleViewText, scopeName, trailWhenParts, type MergeFact,
 } from "@/institutions/position-words";
 import { institutionDetail } from "@/classify/lens-queries";
 
@@ -36,6 +36,20 @@ const READ: PaperReadingFacts = { state: "read", mismatch: false, refetching: fa
 /** 조각 → 글. 줄 = 칸을 " · "로 잇는다(화면의 구분과 같다). */
 const segText = (segs: readonly Seg[]): string => segs.map((s) => s.text).join("");
 const lineText = (l: PositionLineView): string => l.cells.map(segText).join(" · ");
+/** 길 → 글(화면 TrailText와 같은 꼴 — `→ OpenAI 2021 (2026년 11월 확인)` · 그때 소속과 같은 계열의 첫 점은 이름 없이). */
+const trailText = (r: PaperAuthorRow): string => r.trail.map((p, i) => {
+  const bare = i === 0 && p.sameAsThen;
+  const when = trailWhenParts(p).join(" ");
+  return `${i === 0 ? (bare ? "" : "→ ") : " → "}${bare ? "" : `${p.name}${when ? " " : ""}`}${when}`;
+}).join("") + morePlaces(r.trailMore);
+/** 저자 줄 → 글(화면과 같은 구분 ` · ` — 같은 계열의 확인은 그때 소속 바로 뒤에 `·` 없이). */
+const rowText = (r: PaperAuthorRow): string => {
+  const head = [segText(r.name), ...(r.then ? [segText(r.then)] : [])].join(" · ");
+  if (r.trail.length === 0) return head;
+  return r.then && r.trail[0].sameAsThen ? `${head} ${trailText(r)}` : `${head} · ${trailText(r)}`;
+};
+/** Google Brain → 2023-04-20 Google DeepMind(씨앗 · 날짜 있는 흡수). */
+const BRAIN: MergeFact = { name: "Google Brain", into: "Google DeepMind", since: "2023-04-20" };
 
 async function stage(db: TestDb) {
   const google = await seedInstitution(db, "google", { name: "Google" });
@@ -122,49 +136,61 @@ async function stage(db: TestDb) {
   return { google, gdm, brain, uva, uoft, openai, jhu, anthropic, ssi, alibaba, qwen, kingma, ba, kaiser, brown, mann, radford, sutskever, adam, sde, gpt, ant, attention, codex, clip, dalle, qwen3 };
 }
 
-describe("논문 저자 블록(§17.4 논문 · §17.2 자리 줄 꼴)", () => {
-  it("Adam — Kingma `University of Amsterdam · 2017년엔 OpenAI에도 소속 외 1곳`(가장 가까운 것 하나 + 다른 기관 수) · Ba는 기관만 · 요약 없음", async () => {
+describe("논문 저자 블록(§17.4 논문 · 출처 보이기 B — 이름 · 그때 소속 · 길 · 사람 카드)", () => {
+  it("Adam — Kingma `University of Amsterdam · → OpenAI 2017(함께 적힘) → Google Brain 2020` · Ba는 기관만 · 요약 없음 · 길에 선 Google Brain의 합쳐진 사실은 블록에 한 번", async () => {
     const db = await createTestDb();
     const s = await stage(db);
     const block = await loadPaperAuthorBlock(db, s.adam, READ);
     expect(block.total).toBe(2);
     expect([block.summary, block.collapsed, block.notes]).toEqual([[], false, []]);
-    expect(block.lines.map(lineText)).toEqual([
-      "Diederik P. Kingma · University of Amsterdam · 2017년엔 OpenAI에도 소속 외 1곳",
+    expect(block.rows.map(rowText)).toEqual([
+      "Diederik P. Kingma · University of Amsterdam · → OpenAI 2017(함께 적힘) → Google Brain 2020",
       "Jimmy Ba · University of Toronto",
     ]);
-    // 이름·기관은 링크(사람 → 저자 페이지 · 기관 → 기관 페이지) — 경로만(?from=은 부품이 싣는다)
-    const [k] = block.lines;
-    expect(k.cells[0][0].href).toBe("/authors/diederik-p-kingma");
-    expect(k.cells[1][0]).toMatchObject({ text: "University of Amsterdam", href: "/institutions/university-of-amsterdam" });
-    expect(k.cells[2].find((sg) => sg.text === "OpenAI")).toMatchObject({ href: "/institutions/openai", tone: "text" });
+    // 이름·기관은 링크(사람 → 저자 페이지 · 기관 → 기관 페이지) — 경로만(?from=은 부품이 싣는다) · 길이 있는 사람만 사람 카드
+    const [k, ba] = block.rows;
+    expect(k.name[0].href).toBe("/authors/diederik-p-kingma");
+    expect(k.then![0]).toMatchObject({ text: "University of Amsterdam", href: "/institutions/university-of-amsterdam" });
+    expect([k.card?.name, ba.card]).toEqual(["Diederik P. Kingma", null]);
+    expect(block.merged).toEqual([BRAIN]);
   });
 
-  it("출처 칸(§17.3) — 이 판에 적힌 소속 · 개정판 원문 + arXiv 판 링크 · 다른 논문(제목 링크) · 함께 적힘 덧말 · 합쳐진 날", async () => {
+  it("사람 카드(§17.3) — 소속 이력 줄마다 가장 늦은 근거 한 줄(이 논문의 개정판은 짧게 + arXiv 판 링크 · 다른 논문은 제목 링크) · 함께 적힘 덧말 · 카드의 합쳐진 사실", async () => {
     const db = await createTestDb();
     const s = await stage(db);
-    const [k] = (await loadPaperAuthorBlock(db, s.adam, READ)).lines;
-    const items = k.sources!.items.map((it) => ({ text: segText(it.parts), quote: it.quote, links: it.links.map((l) => `${l.label} ${l.href}`) }));
-    expect(items).toEqual([
-      { text: "2014년 12월 판에 적힌 소속", quote: "University of Amsterdam", links: [] },
-      { text: "2017년 1월 개정판에 적힌 소속", quote: "University of Amsterdam, OpenAI", links: ["arXiv v9 ↗ https://arxiv.org/abs/1412.6980v9"] },
-      { text: "2020년 11월 논문 Score-Based Generative Modeling through Stochastic Differential Equations에 적힌 소속", quote: "Google Brain", links: [] },
+    const [k] = (await loadPaperAuthorBlock(db, s.adam, READ)).rows;
+    const card = k.card!;
+    expect(card.lines.map((l) => l.cells.map(segText).join(" · "))).toEqual([
+      "University of Amsterdam · 2014–2017 · 2017년엔 OpenAI에도 소속", "Google Brain · 2020",
     ]);
-    expect(k.sources!.items[2].parts[1]).toMatchObject({ href: `/papers/${s.sde}` });
-    expect(k.sources!.notes).toEqual([CO_LISTED_NOTE, "Google Brain은 2023년 4월 Google DeepMind로 합쳐짐"]);
-    expect(mergedNote("Google Brain", "Google DeepMind", "2023-04-20")).toBe("Google Brain은 2023년 4월 Google DeepMind로 합쳐짐");
+    const [uva, brain] = card.lines;
+    expect([segText(uva.source!.parts), uva.source!.quote, uva.source!.links.map((l) => `${l.label} ${l.href}`), uva.more, uva.notes]).toEqual([
+      "2017년 1월 개정판에 적힌 소속", "University of Amsterdam, OpenAI", ["arXiv v9 ↗ https://arxiv.org/abs/1412.6980v9"], 1, [CO_LISTED_NOTE],
+    ]);
+    expect([segText(brain.source!.parts), brain.source!.quote]).toEqual([
+      "2020년 11월 논문 Score-Based Generative Modeling through Stochastic Differential Equations에 적힌 소속", "Google Brain",
+    ]);
+    expect(brain.source!.parts[1]).toMatchObject({ href: `/papers/${s.sde}` });
+    expect(card.merged).toEqual([BRAIN]);
+    expect(mergeNoteTexts(card.merged)).toEqual(["Google Brain은 2023년 4월 Google DeepMind로 합쳐졌습니다."]);
   });
 
-  it("그때 이름(§17.1 규칙 6) — 2020년 Google Brain 논문의 Kingma는 `Google Brain, 지금은 Google DeepMind` · Kaiser는 2021년 OpenAI 논문이 덧말", async () => {
+  it("그때 이름(§17.1 규칙 6) — 2020년 Google Brain 논문의 Kingma는 `Google Brain`만(옛 `, 지금은 Google DeepMind` 없음) · 합쳐진 사실은 블록 끝 한 번", async () => {
     const db = await createTestDb();
     const s = await stage(db);
-    expect((await loadPaperAuthorBlock(db, s.sde, READ)).lines.map(lineText)).toEqual(["Diederik P. Kingma · Google Brain, 지금은 Google DeepMind"]);
-    expect((await loadPaperAuthorBlock(db, s.attention, READ)).lines.map(lineText)).toEqual(["Łukasz Kaiser · Google Brain, 지금은 Google DeepMind · 2021년엔 OpenAI 소속"]);
-    expect(thenNowText("Google Brain", "Google DeepMind")).toBe("Google Brain, 지금은 Google DeepMind");
-    expect(thenNowText("OpenAI", null)).toBe("OpenAI");
+    const sde = await loadPaperAuthorBlock(db, s.sde, READ);
+    expect(sde.rows.map(rowText)).toEqual(["Diederik P. Kingma · Google Brain"]);
+    const att = await loadPaperAuthorBlock(db, s.attention, READ);
+    expect(att.rows.map(rowText)).toEqual(["Łukasz Kaiser · Google Brain · → OpenAI 2021"]);
+    for (const b of [sde, att]) {
+      expect(b.merged).toEqual([BRAIN]);
+      // 사람 줄(이름 · 그때 소속 · 길)엔 합쳐진 곳의 이름이 없다(링크 경로 google-deepmind는 따로 — 합쳐진 곳은 블록 · 카드의 사실에만)
+      expect(JSON.stringify(b.rows.map((r) => [r.name, r.then, r.trail]))).not.toMatch(/지금은|Google DeepMind"/);
+      expect(JSON.stringify(b)).not.toContain("지금은");
+    }
   });
 
-  it("저자 7명 이상 — 요약 두 줄(기관별 수 · 이 논문 뒤 다른 기관) + 줄은 접힘 · 저자 검증뿐인 자리(Sutskever → SSI)는 줄에도 요약에도 서지 않는다", async () => {
+  it("저자 7명 이상 — 요약 셋(기관별 수 · 이 논문 뒤 다른 기관 · 지금 소속이 확인된 저자) + 줄은 접힘 · 출처 없는 확인(Sutskever → SSI)은 줄에도 요약에도 서지 않는다", async () => {
     const db = await createTestDb();
     const s = await stage(db);
     const block = await loadPaperAuthorBlock(db, s.gpt, READ);
@@ -172,13 +198,16 @@ describe("논문 저자 블록(§17.4 논문 · §17.2 자리 줄 꼴)", () => {
     expect(block.summary.map(segText)).toEqual([
       "OpenAI 8명 · Johns Hopkins University 1명",
       "이 논문 뒤 다른 기관에 소속으로 적힌 저자 2명 — Anthropic 2명",
+      "지금 소속이 확인된 저자 1명 — OpenAI 1명 (2026년 11월 확인)",
     ]);
     expect(block.collapsed).toBe(true);
-    const text = block.lines.map(lineText);
-    expect(text).toContain("Tom B. Brown · OpenAI · 2021년엔 Anthropic 소속");
+    const text = block.rows.map(rowText);
+    expect(text).toContain("Tom B. Brown · OpenAI · → Anthropic 2021");
     expect(text).toContain("J. Kaplan · OpenAI, Johns Hopkins University");
-    expect(text).toContain("Ilya Sutskever · OpenAI"); // 확인뿐 — 덧말 없음
-    expect(text.join("\n")).not.toMatch(/Safe Superintelligence/);
+    expect(text).toContain("Ilya Sutskever · OpenAI"); // 출처 없는 확인 — 길 없음
+    expect(text).toContain("Alec Radford · OpenAI (2026년 11월 확인)"); // 같은 계열의 출처 있는 확인 — 이름 없이 그때 소속 바로 뒤
+    expect(JSON.stringify(block)).not.toMatch(/Safe Superintelligence/);
+    expect(block.merged).toEqual([]);
   });
 
   it("팀 이름만 적힌 논문 — `저자 8명 · 논문에는 팀 이름 Qwen Team만 적힘` · 줄은 이름만(기관 칸을 비운다) · 7명 이상이면 접힘", async () => {
@@ -187,19 +216,19 @@ describe("논문 저자 블록(§17.4 논문 · §17.2 자리 줄 꼴)", () => {
     const block = await loadPaperAuthorBlock(db, s.qwen3, READ);
     expect(block.summary.map(segText)).toEqual(["저자 8명 · 논문에는 팀 이름 Qwen Team만 적힘"]);
     expect(block.collapsed).toBe(true);
-    expect(block.lines.every((l) => l.cells.length === 1)).toBe(true);
+    expect(block.rows.every((r) => r.then == null && r.trail.length === 0)).toBe(true);
   });
 
-  it("까닭 한 줄 — 저자 목록 어긋남(다시 받는 중) · 아직 못 읽음 · 동명이인 의심은 출처 칸 덧말", async () => {
+  it("까닭 한 줄 — 저자 목록 어긋남(다시 받는 중) · 동명이인 의심은 사람 카드 덧말", async () => {
     const db = await createTestDb();
     const s = await stage(db);
     const mism = await loadPaperAuthorBlock(db, s.adam, { state: "read", mismatch: true, refetching: true });
     expect(mism.notes[0]).toBe("논문에 적힌 저자가 서재의 저자 목록과 달라 저자마다 소속을 붙이지 않음 · Semantic Scholar에서 저자 목록을 다시 받는 중");
-    // 이름이 같은 저자 행이 둘(검증 전) → 동명이인 위험
-    await seedAuthorRow(db, "jimmy-ba-2", { name: "Jimmy Ba" });
-    await db.update(authors).set({ s2AuthorId: null }).where(eq(authors.id, s.ba));
-    const [, ba] = (await loadPaperAuthorBlock(db, s.adam, READ)).lines;
-    expect(ba.sources!.notes).toContain(AMBIGUOUS_NOTE);
+    // 이름이 같은 저자 행이 둘(검증 전) → 동명이인 위험 — 길이 있는 사람(Kingma)의 카드가 말한다
+    await seedAuthorRow(db, "diederik-p-kingma-2", { name: "Diederik P. Kingma" });
+    await db.update(authors).set({ s2AuthorId: null }).where(eq(authors.id, s.kingma));
+    const [k] = (await loadPaperAuthorBlock(db, s.adam, READ)).rows;
+    expect(k.card!.notes).toContain(AMBIGUOUS_NOTE);
   });
 });
 
@@ -225,7 +254,7 @@ describe("기관 페이지 재료(§17.4 기관) — 사람 표 한 벌 · 논�
     expect(PEOPLE_VIEWS.map((v) => peopleViewText(v, "OpenAI", view.counts[v]))).toEqual([
       "논문에 OpenAI 소속으로 적힌 사람 10명", "다른 기관에서 OpenAI로 온 사람 1명", "OpenAI에서 다른 기관으로 간 사람 3명", "지금 OpenAI에 있다고 확인된 사람 1명",
     ]);
-    expect(peopleColumns("OpenAI")).toEqual(["사람", "OpenAI 소속으로 적힌 해", "OpenAI에 오기 전", "OpenAI를 떠난 뒤", "출처"]);
+    expect(peopleColumns("OpenAI")).toEqual(["사람", "OpenAI 소속으로 적힌 해", "OpenAI에 오기 전", "OpenAI를 떠난 뒤"]); // 출처 열은 걷었다 — 사슬이 사람 카드를 연다
   });
 
   it("표 행 — 적힌 해 · 편수 · 오기 전(그때 이름 · 해) · 떠난 뒤(확인은 우리가 확인한 달) · 함께 적힘만으로 선 사람(Kingma) · 지금 확인", async () => {
@@ -234,7 +263,7 @@ describe("기관 페이지 재료(§17.4 기관) — 사람 표 한 벌 · 논�
     const view = await openai(db, s);
     const row = (slug: string) => view.people.find((r) => r.cells[0][0].href === `/authors/${slug}`)!;
     const cells = (slug: string) => row(slug).cells.map(segText);
-    expect(cells("lukasz-kaiser")).toEqual(["Łukasz Kaiser", "2021\u00a0· 1편", "Google Brain, 지금은 Google DeepMind (2017년)", "—"]);
+    expect(cells("lukasz-kaiser")).toEqual(["Łukasz Kaiser", "2021\u00a0· 1편", "Google Brain (2017년)", "—"]); // 그때 이름만(§17.1 규칙 6)
     expect(row("lukasz-kaiser").views).toEqual(["printed", "arrived"]);
     expect(cells("tom-b-brown")).toEqual(["Tom B. Brown", "2020\u00a0· 1편", "—", "Anthropic (2021년)"]);
     expect(cells("ilya-sutskever")).toEqual(["Ilya Sutskever", "2020\u00a0· 1편", "—", "Safe Superintelligence Inc. (2026년 9월 확인)"]);
@@ -242,24 +271,28 @@ describe("기관 페이지 재료(§17.4 기관) — 사람 표 한 벌 · 논�
     expect(row("alec-radford").views).toEqual(["printed", "confirmed"]);
     // 적힌 해 칸은 덩이 셋 — 좁은 칸에서도 확인 달이 말줄임으로 사라지지 않고 덩이 사이에서만 줄이 바뀐다(코디네이터 11-18)
     expect(row("alec-radford").cells[1].filter((sg) => sg.unit).map((sg) => sg.text)).toEqual(["2020–2021", "2편", "2026년 11월 확인"]);
-    // 출처가 있는 확인(§17.3) — 보이는 달은 우리가 확인한 달(fetchedAt 2026-11) · 페이지가 밝힌 날(asOf 2026-08)은 덧말
-    const check = row("alec-radford").sources!.items.find((it) => it.quote === "Alec Radford is a researcher at OpenAI.")!;
-    expect([segText(check.parts), check.quoteJoin, check.links, check.tail]).toEqual([
-      "2026년 11월 확인 — example.org의 문장", " ", [{ label: "↗", href: "https://example.org/radford", external: true, aria: "example.org 열기" }],
-      "페이지에 적힌 날짜 2026년 8월",
+    // 출처가 있는 확인(§17.3) — 사람 카드의 그 줄 근거(가장 늦은 것): 보이는 달은 우리가 확인한 달(fetchedAt 2026-11) · 페이지가 밝힌 날(asOf 2026-08)은 덧말
+    const radford = row("alec-radford").card!;
+    expect(radford.lines.map((l) => l.cells.map(segText).join(" · "))).toEqual(["OpenAI · 2020–2021\u00a0· 2026년 11월 확인"]);
+    const check = radford.lines[0].source!;
+    expect([segText(check.parts), check.quote, check.quoteJoin, check.links, check.tail, radford.lines[0].more]).toEqual([
+      "2026년 11월 확인 — example.org의 문장", "Alec Radford is a researcher at OpenAI.", " ",
+      [{ label: "↗", href: "https://example.org/radford", external: true, aria: "example.org 열기" }], "페이지에 적힌 날짜 2026년 8월", 2,
     ]);
     expect(cells("diederik-p-kingma")).toEqual(["Diederik P. Kingma", "2017\u00a0· 1편", "—", "—"]);
     // 표 순서(코디네이터 11-18) — 편수 많은 사람 먼저 → 마지막 해 늦은 사람 → 이름
     const names = view.people.map((r) => segText(r.cells[0]));
     expect(names.slice(0, 2)).toEqual(["Alec Radford", "Łukasz Kaiser"]);
     expect(names.at(-1)).toBe("Diederik P. Kingma");
-    expect(row("diederik-p-kingma").sources!.notes).toContain(CO_LISTED_NOTE);
-    // 좁은 칸 둘째 줄(화살 사슬) · 출처 칸은 때 순서(앞 자리 → 그 기관 → 확인 → 뒤 자리)
+    expect(row("diederik-p-kingma").card!.lines.flatMap((l) => l.notes)).toContain(CO_LISTED_NOTE); // 함께 적힘만으로 선 사람 — 카드의 그 줄 덧말
+    // 좁은 칸 둘째 줄(화살 사슬) — 화살 뒤의 확인 달은 괄호(옮긴 달로 읽히지 않게 — 사용자 11-18)
     expect(segText(row("lukasz-kaiser").compact!)).toBe("Google Brain 2017 → OpenAI 2021 · 1편");
-    expect(segText(row("ilya-sutskever").compact!)).toBe("OpenAI 2020 · 1편 → Safe Superintelligence Inc. 2026년 9월 확인");
-    expect(row("ilya-sutskever").sources!.items.map((it) => segText(it.parts))).toEqual([
-      "2020년 5월 논문 Language Models are Few-Shot Learners에 적힌 소속", checkSourceText("2026-09-21", null),
-    ]);
+    expect(segText(row("ilya-sutskever").compact!)).toBe("OpenAI 2020 · 1편 → Safe Superintelligence Inc. (2026년 9월 확인)");
+    // 사람 카드에는 출처 없는 확인이 서지 않는다(§17.3 — 표의 떠난 뒤 칸은 그대로 · 서 있는 출처 없는 확인은 11-18 실DB 0건)
+    expect(row("ilya-sutskever").card!.lines.map((l) => l.cells.map(segText).join(" · "))).toEqual(["OpenAI · 2020"]);
+    expect(JSON.stringify(row("ilya-sutskever").card)).not.toMatch(/Safe Superintelligence|출처 페이지 기록 없음/);
+    // 합쳐진 기관 — 그 행의 그때 이름(오기 전 Google Brain)만 사실로 · 표 끝 덧말 한 번의 재료
+    expect([row("lukasz-kaiser").merged, row("tom-b-brown").merged]).toEqual([[BRAIN], []]);
     // 오기 전에 옮긴 해를 아는 칸은 고정 꼬리(좁으면 기관 이름이 먼저 줄어든다)
     expect(row("lukasz-kaiser").cells[2].at(-1)).toMatchObject({ text: " (2017년)", fixed: true });
   });
@@ -341,14 +374,17 @@ describe("저자 페이지 재료(loadAuthorPositions — 머리 지금 소속 �
     // 소속 이력 — 기관(그때 이름) · 논문에 적힌 해 · 함께 적힌 기관(다른 회사만)
     expect(view.history.map(lineText)).toEqual([
       "University of Amsterdam · 2014–2017 · 2017년엔 OpenAI에도 소속",
-      "Google Brain, 지금은 Google DeepMind · 2020",
+      "Google Brain · 2020",
     ]);
     expect(view.history.every((l) => l.role == null)).toBe(true); // 회사마다 이름 하나 — 묶음 머리 없음
     expect(view.history[0].cells[0][0]).toMatchObject({ text: "University of Amsterdam", href: "/institutions/university-of-amsterdam" });
     expect(view.history[0].sources!.items.map((it) => it.links.map((l) => l.label))).toEqual([[], ["arXiv v9 ↗"]]);
     expect(view.history[0].sources!.notes).toEqual([CO_LISTED_NOTE]);
-    expect(view.history[1].sources!.notes).toEqual(["Google Brain은 2023년 4월 Google DeepMind로 합쳐짐"]);
-    // 서재 논문 행 둘째 줄 — 그때 이름(지금은 … 없이 — 소속 이력이 말한다) · 저자 자리 · 함께 쓴 사람 하나 + 수
+    // 합쳐진 사실은 줄이 아니라 소속 이력 끝 덧말 한 번(§17.1 규칙 6) — 기관이 주어
+    expect([view.history[1].sources!.notes, view.history[1].merged]).toEqual([[], [BRAIN]]);
+    expect(view.merged).toEqual([BRAIN]);
+    expect(mergeNoteTexts(view.merged)).toEqual(["Google Brain은 2023년 4월 Google DeepMind로 합쳐졌습니다."]);
+    // 서재 논문 행 둘째 줄 — 그때 이름만(합쳐진 사실은 소속 이력 끝 덧말이 말한다) · 저자 자리 · 함께 쓴 사람 하나 + 수
     expect(view.papers.map((p) => [p.year, segText(p.second)])).toEqual([
       ["2014", "그때 University of Amsterdam · 1저자 · Jimmy Ba와"],
       ["2020", "그때 Google Brain · 3번째 저자"],
@@ -394,10 +430,10 @@ describe("저자 페이지 재료(loadAuthorPositions — 머리 지금 소속 �
     await linkAuthor(db, p2026, noam, 0, "Anthropic");
     const view = await loadAuthorPositions(db, { authorId: noam, name: "Noam Shazeer", s2Profile: [], library: [] });
     expect([segText(view.now.segs), view.now.checked]).toEqual([NOW_AFFILIATION_NONE, false]);
-    expect(segText(view.now.sources!.items[0].parts)).toBe(checkSourceText("2025-01-02", "noam.example")); // 지난 확인은 출처 칸에 남는다
+    expect(segText(view.now.sources!.items[0].parts)).toBe(checkSourceText("2025-01-02", "noam.example")); // 지난 확인은 출처에 남는다
     expect(view.history.map((l) => [l.role ?? "", lineText(l)])).toEqual([
       ["head", "Google"],
-      ["sub", "Google Brain, 지금은 Google DeepMind · 2017–2021"],
+      ["sub", "Google Brain · 2017–2021"],
       ["sub", "Google Research · 2019"],
       ["", "OpenAI · 2025년 1월 확인"],
       ["", "Anthropic · 2026"],

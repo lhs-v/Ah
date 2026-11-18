@@ -62,7 +62,8 @@ async function institutionMaterial(
   // 별칭 맵은 한 번 읽어 이동 계산과 근거 매핑이 나눠 쓴다(감사 A76 — 전엔 institutionMovements가 기관 전량·별칭을 다시 읽었다).
   // 칸 열도 한 번 — 선(접기 none 이동)과 `오간 사람` 렌즈(같은 열을 계열로 접는다)가 나눠 쓴다.
   const aliasMap = await loadAliasMap(db, insts);
-  // 칸 열은 자리 책으로 읽는다(접기 none·확인 칸 포함 — loadAuthorColumns와 같은 열) — 그때 이름의 지금 기관(ctx.nowOf)을 오간 사람 카드 출처 칸이 쓴다.
+  // 칸 열은 자리 책으로 읽는다(접기 none·확인 칸 포함 — loadAuthorColumns와 같은 열) — 그때 이름의 지금 기관(ctx.nowOf)과 자리 한 벌(byId)을 오간 사람
+  // 카드(합쳐진 기관 · 사람 카드)가 쓴다.
   const [links, book, affRows] = await Promise.all([
     db.select({ paperId: paperInstitutions.paperId, entityId: paperInstitutions.institutionId }).from(paperInstitutions),
     loadPositionsBook(db, { checks: true }, { insts, aliasMap }),
@@ -92,8 +93,9 @@ async function institutionMaterial(
   const moverIds = [...new Set(rawMoves.map((m) => m.authorId))];
   const verified = new Set(moverIds.length === 0 ? [] : (await db.select({ id: authors.id }).from(authors)
     .where(and(inArray(authors.id, moverIds), inArray(authors.identityVerdict, [...VERIFIED_VERDICTS])))).map((r) => r.id));
+  // 사람 카드(옮긴 사람마다 — 카드의 해 사슬을 누르면) — 같은 자리 책을 읽는다(논문 저자 줄 · 기관 사람 표와 같은 카드).
   const moveLog = buildMoveLog({
-    columns, topOf: family.topOf, onSky: ready, verified, nowOf: book.ctx.nowOf, papers: papersById,
+    columns, topOf: family.topOf, onSky: ready, verified, nowOf: book.ctx.nowOf, papers: papersById, people: book.byId,
     institutions: new Map([...insts.values()].map((i) => [i.id, { name: i.name, slug: i.slug }] as const)),
   });
   return { entities, memberships, moves, moveLog };
