@@ -436,3 +436,50 @@ summary.pl-manage { list-style: none; }
 summary.pl-manage::-webkit-details-marker { display: none; }
 summary.pl-manage::before { content: "▸"; margin-right: 6px; }
 details[open] > summary.pl-manage::before { content: "▾"; }
+
+/* 출처 보이기 시안(?src=words|card|notes — app/papers/[id]/source-variants.tsx · 2026-11-18 · 사용자가 하나를 고르면 나머지와 함께 걷는다).
+   줄은 덩이(이름 · 그때 소속 · 덧말 하나하나)로 접힌다: 덩이가 남은 폭에 안 들면 통째로 다음 줄로, 한 줄보다 길면 그 덩이 안에서만 줄을 바꾼다
+   (확인 달이 말줄임으로 지워지지 않게 — 기본 자리 줄의 한 줄 말줄임과 다른 점). `·`는 앞 덩이에 붙는다. 누르는 덧말·길·숫자는 누르는 높이
+   44 = TOUCH_TARGET · 칸이 599(GRAPH_COVER_MAX_W) 이하면 이름이 한 줄을 갖는다. 색은 기존 변수뿐 — 그림자·막 값은 부품이 준다(리더 팝오버·
+   커맨드 팔레트와 같은 값). */
+.sv-list { container-type: inline-size; word-break: keep-all; }
+.sv-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; column-gap: 4px; min-height: 44px; border-bottom: 1px solid var(--border); line-height: 1.5; }
+.sv-item { flex: 0 1 auto; min-width: 0; }
+.sv-dot { color: var(--muted); white-space: nowrap; }
+.sv-tap {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0; margin: 0; border: 0; background: transparent; font: inherit; color: var(--muted);
+  text-align: left; cursor: pointer; text-decoration: underline dotted var(--muted); text-underline-offset: 4px; text-decoration-thickness: 1px;
+}
+.sv-tap > span { text-decoration: inherit; }
+.sv-tap[aria-expanded="true"] { text-decoration-style: solid; text-decoration-color: var(--text); }
+.sv-tap:focus-visible, .sv-ref:focus-visible, .sv-close:focus-visible, .sv-switch-item:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sv-pop { position: absolute; z-index: 5; box-sizing: border-box; padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); line-height: 1.5; white-space: normal; }
+.sv-cline { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.sv-csub { padding-left: 16px; }
+.sv-close {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; padding: 0 8px; border: 0; background: transparent;
+  font: inherit; color: var(--link); cursor: pointer;
+}
+.sv-scrim { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-end; }
+.sv-sheet {
+  box-sizing: border-box; width: 100%; overflow-y: auto; padding: 0 16px 16px; background: var(--surface); border-top: 1px solid var(--border);
+  border-radius: 12px 12px 0 0;
+}
+.sv-grip { width: 40px; height: 4px; margin: 10px auto 2px; border-radius: 2px; background: var(--border); }
+/* 각주 숫자 — 글줄은 보통 위첨자 그대로 두고, 누르는 곳만 보이지 않는 칸으로 넓힌다(높이 44 · 폭 28 — 줄 높이를 바꾸지 않게). */
+.sv-ref { position: relative; padding: 0 1px; color: var(--link); text-decoration: none; }
+.sv-ref::after { content: ""; position: absolute; left: 50%; top: 50%; width: 28px; height: 44px; transform: translate(-50%, -50%); }
+.sv-ref > sup { line-height: 0; }
+.sv-note { display: grid; grid-template-columns: 20px minmax(0, 1fr); line-height: 1.5; scroll-margin-top: 96px; }
+.sv-note:target { background: var(--surface); border-radius: 6px; }
+.sv-num { color: var(--link); }
+.sv-switch {
+  position: fixed; z-index: 50; right: 16px; bottom: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 0 4px;
+  max-width: calc(100vw - 32px); box-sizing: border-box; background: var(--surface); border: 1px dashed var(--muted);
+}
+.sv-switch-item { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; color: var(--link); text-decoration: none; white-space: nowrap; }
+.sv-switch-item[aria-current="page"] { color: var(--text); font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+@container (max-width: 599px) {
+  .sv-name { flex-basis: 100%; padding-top: 4px; }
+  .sv-name > .sv-dot { display: none; }
+}

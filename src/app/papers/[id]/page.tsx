@@ -14,9 +14,10 @@ import { RelationsTab } from "./relations-tab";
 import { loadRelations } from "@/citations/relations-view";
 import { loadPaperHubData, type PaperHubData } from "./paper-hub-data";
 import { loadPaperAuthorBlock, type PaperAuthorBlock } from "@/institutions/position-view";
-import { TASK_MANAGE, authorCountText, ymText } from "@/institutions/position-words";
+import { SOURCE_VARIANTS, SOURCE_VARIANT_TEXT, TASK_MANAGE, authorCountText, sourceVariantOf, ymText } from "@/institutions/position-words";
 import { EntityLaneChips } from "./entity-lane-chips";
 import { PaperAuthorBlockView } from "./paper-author-block";
+import { SourceVariantBlock, SourceVariantSwitch } from "./source-variants";
 import PrimaryTaskControl from "./primary-task-control";
 import WhyNoteEdit from "./why-note-edit";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
@@ -83,9 +84,18 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   // 저자 블록(기관 스펙 §17.4 논문 — 자리 줄): 저자 순서대로 `이름 · 그때 소속 · 다른 때 소속 한 마디 · 출처 ▾`. 재료는 자리 한 벌(positions.ts
   //   §16.6) 하나 — 옛 기관 칩 레인·"논문 첫 쪽에 적힌 소속" 기준 줄·뒤 기록 줄·메타 줄 기관 꼬리와 ?later= 시안을 이 블록이 대신한다.
   //   읽기 실패는 조용히 빈 블록(hub와 같은 catch 관례 — 머리 한 칸 때문에 페이지가 무너지지 않게).
+  // 출처 보이기 시안(2026-11-18 · §17.1 "출처 보이기 시안에서 더한 말") — `?src=words|card|notes`면 그 시안으로 그리고, 주소에 `?src=`가 있을 때만
+  //   떠 있는 전환 막대를 단다. 없으면(기본 · pill) 지금 화면 그대로 — 시안 재료도 읽지 않는다. 사용자가 하나를 고르면 걷는다.
+  const sourceVariant = sourceVariantOf(searchParams.src);
   const authorBlock = await loadPaperAuthorBlock(db, id, {
     state: hub.printed.state, mismatch: hub.printed.authorListMatches === false, refetching: hub.printed.s2Pending,
-  }).catch((): PaperAuthorBlock | null => null);
+  }, undefined, { variants: sourceVariant !== "pill" }).catch((): PaperAuthorBlock | null => null);
+  const sourceSwitch = searchParams.src === undefined ? null : SOURCE_VARIANTS.map((v) => {
+    const q = new URLSearchParams();
+    for (const [k, val] of Object.entries(searchParams)) if (k !== "src" && typeof val === "string") q.set(k, val);
+    q.set("src", v);
+    return { key: v, text: SOURCE_VARIANT_TEXT[v], href: `/papers/${id}?${q.toString()}` };
+  });
   // 관계 탭(유래·파급 Top5+문맥·미니 계보) — Task 7.
   const relations = await loadRelations(db, id).catch(() => ({ origins: [], impacts: [] }));
   // 여정 카드(§6.2) — 헤더 한 자리의 주인을 정하는 **1방** 조회. 실패는 조용히 null(배지로 폴백) —
@@ -270,7 +280,10 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                     )}
                   </div>
                   {/* 저자 블록(§17.4) — 저자 순서대로 자리 줄. 기관 칩 레인·기준 줄·뒤 기록 줄·메타 줄 기관 꼬리를 대신한다. */}
-                  {authorBlock && <PaperAuthorBlockView block={authorBlock} from={`/papers/${id}`} />}
+                  {authorBlock && (sourceVariant !== "pill" && authorBlock.variants
+                    ? <SourceVariantBlock block={authorBlock} variant={sourceVariant} from={`/papers/${id}`} />
+                    : <PaperAuthorBlockView block={authorBlock} from={`/papers/${id}`} />)}
+                  {sourceSwitch && <SourceVariantSwitch current={sourceVariant} items={sourceSwitch} />}
                   {/* "왜 보는가" 한 줄(브리프 §5) — 업로드 독의 묶음 한 칸이 첫 입력이고
                       여기서 고친다. 비어 있으면 링크형 한 줄만(평시 침묵). */}
                   <WhyNoteEdit paperId={id} initial={paper.whyNote} />

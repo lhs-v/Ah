@@ -325,3 +325,58 @@ export const onlyPersonText = (p: string): string => `지도에 ${p}의 선만`;
 export const ALL_PEOPLE = "모든 사람 보기";
 export const moveSkyLegend = (a: string, b: string): string =>
   `지도 — ${a} 논문 별자리와 ${b} 논문 별자리 · 사람마다 휜 선(가운데 화살이 ${b} 쪽) · ${b} 소속 서재 논문이 없는 사람은 ${a} 별에 짧은 화살`;
+
+// ── 출처 보이기 시안(§17.1 "출처 보이기 시안에서 더한 말" — 논문 저자 블록 `?src=` · 사용자가 하나를 고르면 나머지를 걷는다) ──────────
+
+/** 시안 — pill(기본 · 지금의 `출처 ▾`) · words(A 말 속 출처) · card(B 사람 미리보기) · notes(C 각주). */
+export type SourceVariant = "pill" | "words" | "card" | "notes";
+export const SOURCE_VARIANTS: readonly SourceVariant[] = ["pill", "words", "card", "notes"];
+/** 주소 값 → 시안(모르는 값·없음은 기본). */
+export const sourceVariantOf = (v: string | string[] | null | undefined): SourceVariant =>
+  typeof v === "string" && (SOURCE_VARIANTS as readonly string[]).includes(v) ? (v as SourceVariant) : "pill";
+export const SOURCE_SWITCH_LABEL = "출처 보이기 시안";
+export const SOURCE_VARIANT_TEXT: Record<SourceVariant, string> = { pill: "지금", words: "말 속 출처", card: "사람 미리보기", notes: "각주" };
+
+/** 지금 소속(마지막 자리) — 이름(링크) 뒤 ` (2026년 11월 확인)`. */
+export const nowPointTail = (date: string | null): string => nowCheckedText(date);
+/** A — 확인한 페이지를 말 안에: 이름 뒤 ` (2026년 11월 noamshazeer.com에서 확인)`. */
+export const nowWordsTail = (date: string | null, host: string): string => ` (${date ? `${ymText(date)} ` : ""}${host}에서 확인)`;
+/** A — 다른 때 소속의 근거 종류를 말 안에: `2021년 논문엔 ` + X + ` 소속` · `2017년 개정판엔 ` + X + `에도 소속` · `2019년 각주엔 ` + X + ` 소속`. */
+export function asideWordsParts(kind: "run" | "coListed", evidence: Exclude<EvidenceWord, "check">, date: string): { before: string; after: string } {
+  const year = yearOfDate(date) ?? "";
+  return { before: `${year}년 ${EVIDENCE_WORD[evidence]}엔 `, after: kind === "coListed" ? "에도 소속" : " 소속" };
+}
+/** A — 합쳐진 기관의 날짜를 말 안에(출처 칸이 없다): `Google Brain` + `, 2023년 4월부터 ` + `Google DeepMind`(날짜를 모르면 규칙 6 그대로 `, 지금은 `). */
+export const sinceNowJoin = (since: string | null): string => (since ? `, ${ymText(since)}부터 ` : ", 지금은 ");
+
+/** 요약 셋째 줄 머리 — `지금 소속이 확인된 저자 7명`. */
+export const nowSummaryHead = (n: number): string => `지금 소속이 확인된 저자 ${n}명`;
+/** 확인한 달(여럿) — ` (2026년 11월 확인)` · ` (2026년 9–11월 확인)` · ` (2025년 10월–2026년 11월 확인)`. 날짜가 없으면 빈 글. */
+export function checkMonthsText(dates: readonly (string | null)[]): string {
+  const months = [...new Set(dates.filter((d): d is string => d != null && /^\d{4}-\d{2}/.test(d)).map((d) => d.slice(0, 7)))].sort();
+  if (months.length === 0) return "";
+  const [a, b] = [months[0], months[months.length - 1]];
+  if (a === b) return ` (${ymText(a)} 확인)`;
+  const [ay, am] = a.split("-").map(Number);
+  const [by, bm] = b.split("-").map(Number);
+  return ay === by ? ` (${ay}년 ${am}–${bm}월 확인)` : ` (${ymText(a)}–${ymText(b)} 확인)`;
+}
+
+/** B — 사람 미리보기 길: 첫 화살 · 이어 화살 · 같은 자리에 붙는 확인 · 함께 적힘. */
+export const TRAIL_LEAD = "→ ";
+export const TRAIL_SEP = " → ";
+export const TRAIL_SAME = " · ";
+export const CO_LISTED_SHORT = "(함께 적힘)";
+/** B — 사람 카드. */
+export const personCardTitle = (p: string): string => `${p}의 소속 이력`;
+export const CLOSE = "닫기";
+
+/** C — 각주 목록 머리 · 판 이름을 말 안에(`2017년 1월 개정판(arXiv v9)에 적힌 소속`). */
+export const NOTES_TITLE = "출처";
+export function versionInline(text: string, version: string): string {
+  const v = `arXiv ${version}`;
+  if (text.includes("개정판")) return text.replace("개정판", `개정판(${v})`); // 이 논문 · 다른 논문의 개정판
+  if (text.includes("판 각주")) return text.replace("판 각주", `판(${v}) 각주`); // 이 논문의 판 각주
+  if (text.includes("의 각주")) return text.replace("의 각주", `의 각주(${v})`); // 다른 논문의 각주
+  return text;
+}

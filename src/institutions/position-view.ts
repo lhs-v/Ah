@@ -22,7 +22,7 @@ import type { InstitutionPreload, InstitutionRow } from "./rebuild";
 import { authorListMismatch, bylineEntries, readOf } from "./printed-shape";
 import {
   evidenceOf, loadInstitutionBefore, loadPaperPositions, loadPositionsBook, paperDateOf, peopleAt,
-  type AuthorPositions, type BeforeRow, type LaterPosition, type MoveCell, type PaperAuthorPositions, type PaperDate, type PeopleAt,
+  type AuthorPositions, type BeforeRow, type EvidenceKind, type LaterPosition, type MoveCell, type PaperAuthorPositions, type PaperDate, type PeopleAt,
   type PositionContext, type PositionEvidence, type PositionRun, type PositionsBook, type RunLevel,
 } from "./positions";
 import {
@@ -31,7 +31,8 @@ import {
   bylineSuffix, bylineText, checkSourceText, checkText, coauthorTail, departedFlowHead, laterSummaryHead, mergedNote, mismatchText, moreItems,
   morePeople, morePlaces, noAffiliationCount, nowCheckedText, otherPaperParts, ownFootnoteText, ownPrintedText, ownRevisionText, pageDateText,
   papersCount, printedInstitutionsText, teamAlsoText, teamOnlyText, yearOfDate, yearSpan, yearWhen,
-  type AsideKind, type PeopleView, type ReadingState,
+  asideWordsParts, checkMonthsText, historyHelp, nowPointTail, nowSummaryHead, nowWordsTail, personCardTitle, sinceNowJoin, versionInline,
+  type AsideKind, type EvidenceWord, type PeopleView, type ReadingState,
 } from "./position-words";
 
 // ── 보이는 재료(직렬화 가능 — 서버가 세우고 클라 부품이 그린다) ─────────────────────────────────
@@ -76,11 +77,12 @@ const paperHref = (id: string): string => `/papers/${id}`;
 /** 그때 이름의 링크 — 흡수된 기관 페이지는 흡수처로 넘기므로 지금 기관으로 바로 간다. */
 const thenHref = (insts: Insts, ctx: PositionContext, thenId: string): string | undefined => instHref(insts, ctx.nowOf(thenId)?.id ?? thenId);
 
-/** 그때 이름 조각 — `Google Brain` + `, 지금은 Google DeepMind`(지금 묶음이 다를 때 — §17.1 규칙 6). */
-function thenSegs(insts: Insts, ctx: PositionContext, thenId: string): Seg[] {
+/** 그때 이름 조각 — `Google Brain` + `, 지금은 Google DeepMind`(지금 묶음이 다를 때 — §17.1 규칙 6). since = 출처 보이기 시안 A(말 속 출처)의
+ *  꼴 `, 2023년 4월부터 Google DeepMind`(출처 칸이 없어 합쳐진 날을 말 안에 쓴다). */
+function thenSegs(insts: Insts, ctx: PositionContext, thenId: string, since = false): Seg[] {
   const now = ctx.nowOf(thenId);
   const segs: Seg[] = [{ text: nameOf(insts, thenId), href: thenHref(insts, ctx, thenId), tone: "text" }];
-  if (now && now.id !== thenId) segs.push({ text: ", 지금은 ", tone: "muted" }, { text: nameOf(insts, now.id), tone: "text" });
+  if (now && now.id !== thenId) segs.push({ text: since ? sinceNowJoin(now.since) : ", 지금은 ", tone: "muted" }, { text: nameOf(insts, now.id), tone: "text" });
   return segs;
 }
 
@@ -202,6 +204,8 @@ export type PaperAuthorBlock = {
   /** 요약이 있고 저자가 7명 이상이면 줄은 `저자 N명 모두 보기` 뒤에 접힌다 */
   collapsed: boolean;
   lines: PositionLineView[];
+  /** 출처 보이기 시안(`?src=words|card|notes`)의 재료 — 시안을 고른 요청에서만 싣는다(기본 화면은 그대로) */
+  variants?: PaperSourceRows;
 };
 
 export type PaperBlockInput = {
@@ -217,6 +221,8 @@ export type PaperBlockInput = {
   papersById: ReadonlyMap<string, SourcePaper>;
   /** 저자 id → Semantic Scholar 프로필 소속(날짜 없음 — 출처 칸에만) */
   s2Profiles?: ReadonlyMap<string, readonly string[]>;
+  /** 출처 보이기 시안 — 저자 id → 그 사람의 자리 한 벌(지금 소속 확인 · 사람 카드의 소속 이력). 주면 블록에 variants를 싣는다 */
+  people?: ReadonlyMap<string, AuthorPositions>;
 };
 
 /** 메일 주소 원문 → 도메인만(개인 주소를 출처 칸에 늘어놓지 않는다). */
@@ -256,17 +262,27 @@ function paperCellOf(a: PaperAuthorPositions, paperId: string) {
   return { cell, thenIds: cell ? [...new Set([cell.thenId, ...cell.pageMates.map((m) => m.thenId)])] : [] };
 }
 
+/** 그때 소속 칸 — 이 논문 칸의 그때 이름(같은 쪽에 함께 적힌 기관까지 — 여럿이면 지금 이름은 출처 칸) · 원장에 없는 이름은 적힌 그대로 ·
+ *  quiet면 칸을 비운다(null). since = 시안 A 꼴(thenSegs). */
+function thenCellOf(a: PaperAuthorPositions, input: PaperBlockInput, quiet: boolean, since = false): Seg[] | null {
+  const { insts, ctx, paperId } = input;
+  const { thenIds } = paperCellOf(a, paperId);
+  if (thenIds.length === 1) return thenSegs(insts, ctx, thenIds[0], since);
+  if (thenIds.length > 1) {
+    return thenIds.flatMap((id, i): Seg[] => [...(i > 0 ? [{ text: ", ", tone: "muted" as const }] : []), { text: nameOf(insts, id), href: thenHref(insts, ctx, id), tone: "text" }]);
+  }
+  if (a.printed.length > 0 && !input.facts.mismatch) return [{ text: a.printed.join(", "), tone: "text" }];
+  return quiet ? null : [{ text: NO_AFFILIATION, tone: "muted" }];
+}
+
 /** 저자 한 명의 자리 줄(순수). quiet = 기관 칸을 비운다(팀 이름만·저자 목록 어긋남·아직 못 읽음 — 블록 위 한 줄이 까닭을 말한다). */
 export function paperAuthorLine(a: PaperAuthorPositions, input: PaperBlockInput, opts: { quiet: boolean }): PositionLineView {
   const { insts, ctx, paperId } = input;
   const { cell, thenIds } = paperCellOf(a, paperId);
   const cells: Seg[][] = [[{ text: a.name, href: authorHref(a.slug) }]];
-  // ① 그때 소속 — 이 논문 칸의 그때 이름(같은 쪽에 함께 적힌 기관까지 — 여럿이면 지금 이름은 출처 칸) · 원장에 없는 이름은 적힌 그대로
-  if (thenIds.length === 1) cells.push(thenSegs(insts, ctx, thenIds[0]));
-  else if (thenIds.length > 1) {
-    cells.push(thenIds.flatMap((id, i): Seg[] => [...(i > 0 ? [{ text: ", ", tone: "muted" as const }] : []), { text: nameOf(insts, id), href: thenHref(insts, ctx, id), tone: "text" }]));
-  } else if (a.printed.length > 0 && !input.facts.mismatch) cells.push([{ text: a.printed.join(", "), tone: "text" }]);
-  else if (!opts.quiet) cells.push([{ text: NO_AFFILIATION, tone: "muted" }]);
+  // ① 그때 소속
+  const then = thenCellOf(a, input, opts.quiet);
+  if (then) cells.push(then);
   // ② 다른 때 소속 한 마디 — 가장 가까운 것 하나 + 나머지 기관 수(계열로 센다 — 산하는 같은 곳)
   const glance = glanceLater(a);
   const first = glance[0];
@@ -346,11 +362,16 @@ export function paperAuthorBlock(input: PaperBlockInput): PaperAuthorBlock {
       summary.push([{ text: `${laterSummaryHead(nearest.length)} — `, tone: "muted" }, ...countSegs(places, LATER_PLACES)]);
     }
   }
-  return { total, notes, summary, collapsed: summary.length > 0 && total >= AUTHOR_SUMMARY_MIN, lines };
+  const block: PaperAuthorBlock = { total, notes, summary, collapsed: summary.length > 0 && total >= AUTHOR_SUMMARY_MIN, lines };
+  if (input.people) block.variants = paperSourceRows(blockInput, input.people, { quiet, summary: summary.length > 0 });
+  return block;
 }
 
-/** 논문 저자 블록 로더 — 자리 한 벌의 논문 도우미 + 그 논문의 읽기 원본 · 근거 논문 · Semantic Scholar 프로필. */
-export async function loadPaperAuthorBlock(db: Db, paperId: string, facts: PaperReadingFacts, pre?: InstitutionPreload): Promise<PaperAuthorBlock> {
+/** 논문 저자 블록 로더 — 자리 한 벌의 논문 도우미 + 그 논문의 읽기 원본 · 근거 논문 · Semantic Scholar 프로필.
+ *  opts.variants = 출처 보이기 시안의 재료도 싣는다(그 저자들의 자리 한 벌 · 사람 카드의 근거 논문 — 기본 화면은 읽지 않는다). */
+export async function loadPaperAuthorBlock(
+  db: Db, paperId: string, facts: PaperReadingFacts, pre?: InstitutionPreload, opts: { variants?: boolean } = {},
+): Promise<PaperAuthorBlock> {
   const { papers: list, book } = await loadPaperPositions(db, [paperId], pre);
   const pp = list.get(paperId);
   const [row] = await db.select({ publicationDate: papers.publicationDate, printed: papers.printedAffiliations }).from(papers).where(inArray(papers.id, [paperId]));
@@ -359,10 +380,241 @@ export async function loadPaperAuthorBlock(db: Db, paperId: string, facts: Paper
   const s2 = authorIds.length === 0 ? [] : await db.select({ id: authors.id, s2: authors.s2Affiliations }).from(authors).where(inArray(authors.id, authorIds));
   const s2Profiles = new Map(s2.filter((r) => r.s2.length > 0).map((r) => [r.id, r.s2] as const));
   const evidencePapers = pp.authors.flatMap((a) => a.later.flatMap((l) => l.evidence.flatMap((e) => (e.paperId ? [e.paperId] : []))));
+  // 시안 — 사람 카드는 그 사람의 소속 이력 전부를 보이므로 근거 논문도 전부(제목 · arXiv 번호)
+  const people = opts.variants ? book.byId : undefined;
+  const variantPapers = people
+    ? authorIds.flatMap((id) => (people.get(id)?.runs ?? []).flatMap((r) => r.evidence.flatMap((e) => (e.paperId ? [e.paperId] : []))))
+    : [];
   return paperAuthorBlock({
     paperId, publicationDate: row.publicationDate, printed: row.printed ?? null, facts, authors: pp.authors,
-    insts: book.insts, ctx: book.ctx, papersById: await loadSourcePapers(db, [paperId, ...evidencePapers]), s2Profiles,
+    insts: book.insts, ctx: book.ctx, papersById: await loadSourcePapers(db, [paperId, ...evidencePapers, ...variantPapers]), s2Profiles, people,
   });
+}
+
+// ── 출처 보이기 시안(§17.1 "출처 보이기 시안에서 더한 말" — 논문 저자 블록 `?src=words|card|notes` · 사용자가 하나를 고르면 나머지를 걷는다) ──
+// 세 시안 모두 출처(페이지 주소 · 문장)가 있는 지금 소속 확인을 그 저자의 마지막 자리로 세운다 — §16.6 "저자 검증뿐인 자리는 한눈 자리에 서지
+// 않는다"를 시안 안에서만 푼다. 출처 없는 확인은 어디에도 서지 않는다(덧말 · 길 · 카드 · 각주 · 요약).
+//   A words — 덧말이 근거 종류를 말하고 그 덧말이 단추(작은 칸: 기관 · 원문 · 때와 종류 · ↗).
+//   B card  — 줄은 짧게(이름 · 그때 소속 · 뒤 계열의 길) · 길을 누르면 사람 카드(소속 이력 + 줄마다 근거 한 줄 + 저자 페이지).
+//   C notes — 덧말 뒤 작은 숫자 · 블록 아래 번호 목록.
+
+/** 덧말 하나의 근거 — 때와 근거 종류(head — 다른 논문은 제목 링크) · 원문 · 밖 링크(arXiv 판 `arXiv v9` · 확인한 페이지 host) · 판 · 덧말
+ *  (페이지에 적힌 날짜). 시안마다 다르게 그린다(A 작은 칸은 원문 먼저 · C 각주는 한 줄). 출처 없는 확인은 만들지 않는다. */
+export type ClaimEvidence = {
+  kind: EvidenceKind;
+  /** 때와 근거 종류(A 작은 칸 — 원문 아래 한 줄) — `2017년 1월 개정판에 적힌 소속` · `2026년 11월 확인` */
+  head: Seg[];
+  /** 한 줄 꼴(C 각주) — 판 이름을 말 안에 `2017년 1월 개정판(arXiv v9)에 적힌 소속` · 확인은 §17.3 꼴 `2026년 11월 확인 — noamshazeer.com의 문장` */
+  line: Seg[];
+  /** 한 줄 꼴에서 앞말과 원문 사이(확인은 `…의 문장 "…"`이라 빈칸 하나) */
+  quoteJoin: " " | " — ";
+  quote: string | null;
+  link: { label: string; href: string } | null;
+  version: string | null;
+  tail?: string;
+};
+
+/** 줄의 덧말 하나 — later(다른 때 소속 한 마디 · 이 논문 뒤 가장 가까운 것 + 외 N곳) · now(지금 소속 — 마지막 자리). */
+export type SourceClaim = {
+  kind: "later" | "now";
+  /** B·C 꼴 — `2017년엔 OpenAI에도 소속 외 1곳` · `OpenAI (2026년 11월 확인)`(기관 이름은 링크) */
+  segs: Seg[];
+  /** A 꼴 — 근거 종류를 말하는 글(통째로 단추라 링크가 없다 · 기관 이름만 --text) — `2017년 개정판엔 OpenAI에도 소속 외 1곳` ·
+   *  `OpenAI (2026년 11월 noamshazeer.com에서 확인)` */
+  words: Seg[];
+  /** A 작은 칸 머리의 기관(링크 — 줄에서 단추가 된 이름의 1차 링크) */
+  place: Seg;
+  evidence: ClaimEvidence[];
+  /** 함께 적힘 · 동명이인 의심 덧말 */
+  notes: string[];
+};
+
+/** B 길의 한 점 — 계열 하나: 그때 이름 · 처음 적힌 해(인쇄 근거) · 확인 달 · 함께 적힘 · 이 논문의 그때 소속과 같은 계열(이름을 되풀이하지 않는다). */
+export type TrailPoint = { name: string; year: string | null; check: string | null; coListed: boolean; sameAsThen: boolean };
+
+/** B 사람 카드의 한 줄 — 소속 이력 줄(§17.2 저자 꼴 · 출처 칸은 떼고) + 그 줄의 가장 늦은 근거 한 줄 · 나머지 근거 수 · 덧말. */
+export type CardLine = { key: string; cells: Seg[][]; role?: "head" | "sub"; source: SourceItem | null; more: number; notes: string[] };
+export type PersonCard = { title: string; help: string; authorHref: string; lines: CardLine[] };
+
+export type SourceRow = {
+  key: string;
+  name: Seg[];
+  /** 그때 소속(B·C — 기본과 같은 꼴) · A 꼴(합쳐진 날을 말 안에) — 기관 칸을 비우는 논문(quiet)이면 null */
+  then: Seg[] | null;
+  thenWords: Seg[] | null;
+  claims: SourceClaim[];
+  trail: TrailPoint[];
+  /** 길에 서지 못한 계열 수(` 외 N곳`) */
+  trailMore: number;
+  /** 길이 있을 때만 */
+  card: PersonCard | null;
+  /** C — 합쳐진 기관 덧말(목록 끝에 번호 없이 한 번) */
+  merged: string[];
+};
+export type PaperSourceRows = {
+  rows: SourceRow[];
+  /** 요약 셋째 줄(요약이 있는 논문만) — `지금 소속이 확인된 저자 7명 — Anthropic 5명 · … (2026년 11월 확인)` */
+  nowSummary: Seg[] | null;
+};
+
+const TRAIL_POINTS = 3;
+/** 괄호 덧말(` (2026년 11월 확인)`) → 빈칸 + 한 덩이(안에서 줄을 바꾸지 않는다 — 덩이 앞에서만). */
+const tailUnit = (tail: string): Seg[] => [{ text: " ", tone: "muted" }, { text: tail.trim(), tone: "muted", unit: true }];
+const CARD_EVIDENCE = 99;
+
+const nonEmpty = (s: string | null | undefined): boolean => s != null && s.trim() !== "";
+/** 출처가 있는 확인 — 주소와 문장이 둘 다 있다(relations.ts observationAffiliationSource와 같은 규칙). */
+export const isSourcedCheck = (e: Pick<PositionEvidence, "kind" | "check">): boolean =>
+  e.kind === "check" && nonEmpty(e.check?.url) && nonEmpty(e.check?.quote);
+
+/** 그 사람의 지금 소속 확인 — 마지막 자리(계열 단계) 안의 마지막 확인이 출처 있는 것일 때만(저자 머리 authorNow와 같은 셈). 검증기가 모호하다고
+ *  판정한 사람은 없다(논문 도우미가 그 사람의 뒤 자리를 세우지 않는 것과 같다). */
+export function sourcedNowOf(p: AuthorPositions | null | undefined): PositionEvidence | null {
+  if (!p || p.identity.ambiguousVerdict) return null;
+  const lastRun = p.familyRuns[p.familyRuns.length - 1];
+  const nowCheck = lastRun ? [...lastRun.evidence].reverse().find((e) => e.kind === "check") ?? null : null;
+  return nowCheck && isSourcedCheck(nowCheck) ? nowCheck : null;
+}
+
+/** 근거 하나 → 덧말의 근거(출처 없는 확인은 null). 인쇄 근거는 출처 칸 항목(evidenceItem)과 같은 말이다. */
+export function claimEvidence(e: PositionEvidence, ownPaperId: string | null, papersById: ReadonlyMap<string, SourcePaper>): ClaimEvidence | null {
+  if (e.kind === "check") {
+    if (!isSourcedCheck(e)) return null;
+    const url = e.check!.url!.trim();
+    const asOf = e.check!.asOf;
+    return {
+      kind: "check", head: [{ text: checkText(checkedOn(e)) }], line: [{ text: checkSourceText(checkedOn(e), hostOf(url)) }], quoteJoin: " ",
+      quote: e.check!.quote!.trim(), link: { label: hostOf(url), href: url }, version: null,
+      tail: asOf && /^\d{4}/.test(asOf) ? pageDateText(asOf) : undefined,
+    };
+  }
+  const it = evidenceItem(e, ownPaperId, papersById);
+  const arxiv = it.links[0] ?? null;
+  const version = arxiv ? e.version : null;
+  // 한 줄 꼴 — 판 이름은 마지막 글 조각(`…개정판에 적힌 소속` · `…의 각주`) 안에
+  const line = version ? it.parts.map((sg, i) => (i === it.parts.length - 1 && sg.href == null ? { ...sg, text: versionInline(sg.text, version) } : sg)) : it.parts;
+  return {
+    kind: e.kind, head: it.parts, line, quoteJoin: " — ", quote: it.quote,
+    link: arxiv ? { label: arxiv.label.replace(/ ↗$/, ""), href: arxiv.href } : null, version,
+  };
+}
+
+/** 사람 카드의 자리 한 벌 — 출처 없는 확인 칸을 뺀다(카드에도 서지 않는다). */
+function withoutUnsourcedChecks(p: AuthorPositions): AuthorPositions {
+  const keep = (rs: readonly PositionRun[]): PositionRun[] => rs
+    .map((r) => ({ ...r, cells: r.cells.filter((c) => c.basis !== "confirmed" || (nonEmpty(c.check?.url) && nonEmpty(c.check?.quote))), evidence: r.evidence.filter((e) => e.kind !== "check" || isSourcedCheck(e)) }))
+    .filter((r) => r.cells.length > 0);
+  return { ...p, runs: keep(p.runs), familyRuns: keep(p.familyRuns) };
+}
+
+/** 사람 카드(B) — 저자 소속 이력(§17.2 저자 꼴)과 같은 줄 + 줄마다 가장 늦은 근거 한 줄(확인이 있으면 그 확인). */
+function personCardOf(p: AuthorPositions, input: Pick<PaperBlockInput, "insts" | "ctx" | "papersById">): PersonCard {
+  const lines = authorHistory({ positions: withoutUnsourcedChecks(p), insts: input.insts, ctx: input.ctx, papersById: input.papersById }, CARD_EVIDENCE);
+  return {
+    title: personCardTitle(p.name), help: historyHelp(p.name), authorHref: authorHref(p.slug),
+    lines: lines.map((l) => {
+      const items = l.sources?.items ?? [];
+      return { key: l.key, cells: l.cells, role: l.role, source: items[items.length - 1] ?? null, more: Math.max(0, items.length - 1), notes: l.sources?.notes ?? [] };
+    }),
+  };
+}
+
+/** 저자 한 명의 시안 재료(순수). */
+export function paperSourceRow(a: PaperAuthorPositions, input: PaperBlockInput, p: AuthorPositions | undefined, quiet: boolean): SourceRow {
+  const { insts, ctx, paperId, papersById } = input;
+  const now = sourcedNowOf(p);
+  const nowObs = now?.observationId ?? null;
+  const isNow = (e: PositionEvidence): boolean => now != null && e.kind === "check" && e.observationId === nowObs;
+  // 다른 때 소속 — 인쇄 근거가 있는 뒤 자리 + 출처 있는 확인뿐인 뒤 자리(지금 소속이 아닌 것) · 인쇄 근거의 첫 날짜(확인뿐이면 확인한 날) 순
+  const firstPrinted = (l: LaterPosition) => l.evidence.find((e) => e.kind !== "check") ?? null;
+  const later = a.later
+    .map((l, i) => ({ l, i, printed: firstPrinted(l) }))
+    .filter(({ l, printed }) => printed != null || (l.evidence.every((e) => e.kind === "check") && l.evidence.some((e) => isSourcedCheck(e) && !isNow(e))))
+    .sort((x, y) => cmpStr((x.printed ?? x.l.evidence[0]).date ?? "9999", (y.printed ?? y.l.evidence[0]).date ?? "9999") || x.i - y.i);
+  const claims: SourceClaim[] = [];
+  const notesFor = (coListed: boolean): string[] => [...(coListed ? [CO_LISTED_NOTE] : []), ...(a.ambiguousPerson ? [AMBIGUOUS_NOTE] : [])];
+  const first = later[0];
+  if (first) {
+    const { l, printed } = first;
+    const rest = new Set(later.slice(1).map((x) => x.l.familyId).filter((f) => f !== l.familyId));
+    const more = morePlaces(rest.size);
+    const name = nameOf(insts, printed ? printed.thenId : l.thenId);
+    const place: Seg = { text: name, href: thenHref(insts, ctx, printed ? printed.thenId : l.thenId), tone: "text" };
+    const kind: "run" | "coListed" = l.kind;
+    let segs: Seg[];
+    let words: Seg[];
+    if (printed) {
+      const base = asideParts(kind, printed.date ?? "");
+      segs = [{ text: base.before, tone: "muted" }, place, { text: `${base.after}${more}`, tone: "muted" }];
+      const w = asideWordsParts(kind, printed.kind as Exclude<EvidenceWord, "check">, printed.date ?? "");
+      words = [{ text: w.before, tone: "muted" }, { text: name, tone: "text" }, { text: `${w.after}${more}`, tone: "muted" }];
+    } else {
+      const check = l.evidence.find((e) => isSourcedCheck(e) && !isNow(e))!;
+      const base = asideParts("check", checkedOn(check) ?? "");
+      segs = [{ text: base.before, tone: "muted" }, place, { text: `${base.after}${more}`, tone: "muted" }];
+      words = [{ text: name, tone: "text" }, ...tailUnit(nowWordsTail(checkedOn(check), hostOf(check.check!.url!.trim()))), ...(more ? [{ text: more, tone: "muted" as const }] : [])];
+    }
+    const evidence = later.flatMap(({ l: x }) => x.evidence
+      .filter((e) => !isNow(e))
+      .slice(0, LATER_EVIDENCE)
+      .flatMap((e) => { const c = claimEvidence(e, paperId, papersById); return c ? [c] : []; }));
+    claims.push({ kind: "later", segs, words, place, evidence, notes: notesFor(later.some((x) => x.l.kind === "coListed")) });
+  }
+  if (now) {
+    const name = nameOf(insts, now.thenId);
+    const place: Seg = { text: name, href: thenHref(insts, ctx, now.thenId), tone: "text" };
+    const ev = claimEvidence(now, paperId, papersById)!;
+    claims.push({
+      kind: "now", segs: [place, ...tailUnit(nowPointTail(checkedOn(now)))],
+      words: [{ text: name, tone: "text" }, ...tailUnit(nowWordsTail(checkedOn(now), ev.link!.label))], place, evidence: [ev], notes: notesFor(false),
+    });
+  }
+  // B 길 — 뒤 계열마다 한 점(처음 적힌 해 · 함께 적힘) · 지금 소속 확인은 같은 계열 점에 붙이거나 새 점(이 논문의 그때 소속과 같은 계열이면 이름 없이)
+  const { thenIds } = paperCellOf(a, paperId);
+  const thenFamilies = new Set(thenIds.map((id) => ctx.topOf(ctx.nowOf(id)?.id ?? id)));
+  const points: (TrailPoint & { familyId: string })[] = [];
+  for (const { l, printed } of later) {
+    if (points.some((pt) => pt.familyId === l.familyId)) continue;
+    const check = printed ? null : l.evidence.find((e) => isSourcedCheck(e) && !isNow(e)) ?? null;
+    points.push({
+      familyId: l.familyId, name: nameOf(insts, printed ? printed.thenId : l.thenId), year: printed ? yearOfDate(printed.date) : null,
+      check: check ? checkText(checkedOn(check)) : null, coListed: l.kind === "coListed", sameAsThen: thenFamilies.has(l.familyId),
+    });
+  }
+  if (now) {
+    const fam = ctx.topOf(ctx.nowOf(now.thenId)?.id ?? now.thenId);
+    const at = points.find((pt) => pt.familyId === fam);
+    if (at) at.check = checkText(checkedOn(now));
+    else points.push({ familyId: fam, name: nameOf(insts, now.thenId), year: null, check: checkText(checkedOn(now)), coListed: false, sameAsThen: thenFamilies.has(fam) });
+  }
+  // 길은 앞에서 셋 — 지금 소속 점은 늘 남긴다(마지막 자리)
+  let trail = points;
+  if (points.length > TRAIL_POINTS) trail = now ? [...points.slice(0, TRAIL_POINTS - 1), points[points.length - 1]] : points.slice(0, TRAIL_POINTS);
+  const thenWords = thenCellOf(a, input, quiet, true);
+  const merged = mergedNotes(insts, ctx, [...thenIds, ...later.map((x) => (x.printed ?? x.l.evidence[0]).thenId), ...(now ? [now.thenId] : [])]);
+  return {
+    key: a.authorId, name: [{ text: a.name, href: authorHref(a.slug) }], then: thenCellOf(a, input, quiet), thenWords,
+    claims, trail: trail.map(({ familyId: _f, ...pt }) => pt), trailMore: points.length - trail.length,
+    card: trail.length > 0 && p ? personCardOf(p, input) : null, merged,
+  };
+}
+
+/** 논문 한 편의 시안 재료(순수) — 줄마다 재료 + 요약 셋째 줄(요약이 있는 논문만). */
+export function paperSourceRows(
+  input: PaperBlockInput, people: ReadonlyMap<string, AuthorPositions>, opts: { quiet: boolean; summary: boolean },
+): PaperSourceRows {
+  const rows = input.authors.map((a) => paperSourceRow(a, input, people.get(a.authorId), opts.quiet));
+  const nows = input.authors.flatMap((a) => { const n = sourcedNowOf(people.get(a.authorId)); return n ? [n] : []; });
+  let nowSummary: Seg[] | null = null;
+  if (opts.summary && nows.length > 0) {
+    const places = countBy(nows, (n) => [{ key: n.thenId, text: nameOf(input.insts, n.thenId), href: thenHref(input.insts, input.ctx, n.thenId) }]);
+    const months = checkMonthsText(nows.map((n) => checkedOn(n))).trim();
+    nowSummary = [
+      { text: `${nowSummaryHead(nows.length)} — `, tone: "muted" }, ...countSegs(places, SUMMARY_PLACES),
+      ...(months ? [{ text: " ", tone: "muted" as const }, { text: months, tone: "muted" as const, unit: true }] : []),
+    ];
+  }
+  return { rows, nowSummary };
 }
 
 // ── 기관 페이지 ───────────────────────────────────────────────────────────────────────────────
@@ -716,7 +968,7 @@ export function authorNow(input: Pick<AuthorViewInput, "positions" | "insts" | "
  * 계열 단계 자리마다(시간 순) 그 칸들을 그때 이름으로 모은다(같은 이름의 떨어진 칸도 한 줄 — 첫 등장 순). 줄이 둘 이상이면 회사 이름 머리 한 줄 + 들여 쓴 줄.
  * 함께 적힌 기관은 다른 회사의 것만(같은 회사의 부서 이름 — PaLM "Google Research, Google" — 은 옮김도 함께 적힘도 아니다). 확인은 그 줄에 `YYYY년 M월 확인`.
  */
-export function authorHistory(input: Pick<AuthorViewInput, "positions" | "insts" | "ctx" | "papersById">): PositionLineView[] {
+export function authorHistory(input: Pick<AuthorViewInput, "positions" | "insts" | "ctx" | "papersById">, maxEvidence = HISTORY_EVIDENCE): PositionLineView[] {
   const { positions: p, insts, ctx } = input;
   if (!p) return [];
   const out: PositionLineView[] = [];
@@ -751,7 +1003,7 @@ export function authorHistory(input: Pick<AuthorViewInput, "positions" | "insts"
         ]);
       }
       const ordered = [...printed, ...(lastCheck ? [lastCheck] : [])];
-      const items = evidenceItems(ordered, HISTORY_EVIDENCE, null, input.papersById);
+      const items = evidenceItems(ordered, maxEvidence, null, input.papersById);
       const notes: string[] = [];
       if (mates.length > 0) notes.push(CO_LISTED_NOTE);
       notes.push(...mergedNotes(insts, ctx, [thenId, ...mates.map((m) => m.thenId)]));
