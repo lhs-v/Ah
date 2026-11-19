@@ -63,7 +63,8 @@ export type StatusQueue = {
   // (검증기 선별과 같은 함수 — venue-awaiting venueLlmTurn) — ① 출처 미연결 후보(unlinked) ② 출처가 없는 논문(unpublished — 첫 확인은 전부 한 번,
   // 재확인은 90일마다 발표 3년 이내 논문만·"출처 없음" 2회 연속이면 중단: venue-awaiting.ts VENUE_RECHECK_* 상수).
   // 잡이 꺼져 있으면 둘 다 0이다: 미연결 후보는 사람 차례로 인박스 출처 확정 수(streams.venue)에 들어 있다(두 수가 겹치지 않게).
-  venueVerifyPending: { unlinked: number; unpublished: number };
+  // ③ yearless = 출처는 있는데 실린 해가 없는 논문 중 그 출처에 대해 아직 답이 없는 논문(2026-11-19) — 잡이 꺼져 있으면 0이고 기다린다(사람 대기로 가지 않는다).
+  venueVerifyPending: { unlinked: number; unpublished: number; yearless: number };
   venueVerifyJobOn: boolean;
   // ── 성장 임계 카운터(S-Task A4 · ARCHITECTURE §4 🟡 → G1) — 대기열이 아니라 성장 축이라
   // 상태 불문 **총 행수**다. 임계 도달 시의 처방이 각 저장소 도크에 적혀 있고, 이 두 숫자가 그
@@ -167,8 +168,8 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   // 출처 검증 대기 — 기계 차례인 논문 수(정본 미연결·active 행 1방 + 켜짐 job_policy 1행). 사람 차례는 위 streams.venue(같은 loadVenueGap 한 벌).
   const venueGap = await loadVenueGap(db, nowDate);
   const venueVerifyJobOn = venueGap.jobOn;
-  const venueTurn = (s: "unlinked" | "unpublished") => (venueVerifyJobOn ? venueGap.llmTurn.filter((t) => t.section === s).length : 0);
-  const venueVerifyPending = { unlinked: venueTurn("unlinked"), unpublished: venueTurn("unpublished") };
+  const venueTurn = (s: "unlinked" | "unpublished" | "yearless") => (venueVerifyJobOn ? venueGap.llmTurn.filter((t) => t.section === s).length : 0);
+  const venueVerifyPending = { unlinked: venueTurn("unlinked"), unpublished: venueTurn("unpublished"), yearless: venueTurn("yearless") };
 
   // 성장 임계 카운터(A4) — count(*) 두 개라 가볍다(위 D 스캔과 달리 payload를 끌어오지 않는다).
   const [revTotal] = await db.select({ n: count() }).from(entityRevisions);

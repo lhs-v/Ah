@@ -155,3 +155,44 @@ describe("InboxStage — 출처 카드 × LLM", () => {
     expect(html).not.toContain("진행할 목록 없음");
   });
 });
+
+// 실린 해 없는 논문(2026-11-19 — item.linked): 같은 카드 · 같은 흐름. 질문 "X에 실린 해는?" · 근거 = 이어진 출처 · 확인 단계가 그 출처를 미리 고른 채
+// 열려 있다(실린 해 입력) · 행동 = 그 출처 · 목록·새 출처. LLM 지정 목록의 해만 채운 지정은 "LLM이 실린 해를 채움" + [실린 해 취소].
+describe("InboxStage — 실린 해 없는 논문 카드", () => {
+  const yearless: VenueItem = {
+    ...other, paperId: "p8", title: "Proactive Agents", venueText: "CHI Conference on Human Factors in Computing Systems", pubYear: 2025,
+    linked: { venueId: "v-chi", shortName: "CHI", fullName: "Conference on Human Factors in Computing Systems", slug: "chi", kind: "conference", source: "s2", note: null },
+    llm: llmRec({ verdict: "unsure", reason: "알려진 출처 CHI와 어긋남(실린 기록을 찾지 못함) — 프리프린트뿐", at: AT }),
+  };
+  const html = render(<InboxStage stream="venue" items={[yearless]} />);
+  it("질문 · 근거(이어진 출처 · 실린 해 모름 · 원문 표기) · LLM 기록 줄", () => {
+    expect(html).toContain("이 논문이 CHI에 실린 해는?");
+    expect(html).toContain("<strong");
+    expect(html).toContain(">CHI</strong>");
+    expect(html).toContain("· 실린 해 모름 · 원문 출처 &quot;CHI Conference on Human Factors in Computing Systems&quot;");
+    expect(html).toContain("LLM이 못 정함 — 알려진 출처 CHI와 어긋남(실린 기록을 찾지 못함) — 프리프린트뿐");
+  });
+  it("확인 단계가 이어진 출처를 미리 고른 채 열려 있다(실린 해 입력 하나 — 목록·새 출처 칸은 닫혀 있다)", () => {
+    expect(html).toContain("이 논문이 <strong>CHI</strong>에 실린 해를 넣고 확정하세요(빈칸이면 해 없이 출처만 확정하고 다시 묻지 않습니다).");
+    expect(html).toContain('aria-label="실린 해"');
+    expect(html).toContain("2025 (발표 연도·확인 요)");
+    expect(html).not.toContain('aria-label="기존 출처 목록"');
+  });
+  it("행동 = 그 출처(강조) · 목록·새 출처 — 제안 줄은 없다", () => {
+    expect(html).toMatch(/border:1px solid var\(--accent-gold\)[^>]*>CHI<\/button>[\s\S]*<button[^>]*>목록·새 출처<\/button>/);
+    expect(html).not.toContain("제안 — 원문과");
+    expect(html).toContain("1 / 1"); // 대기 수에 든다(선택 목록이 아니다)
+  });
+  it("LLM 지정 목록 — 해만 채운 지정은 'LLM이 실린 해를 채움' · 질문 · 행동 [실린 해 취소]", () => {
+    const filled: VenueItem = {
+      ...other, paperId: "p9", title: "LoRA", venueText: "ICLR", scope: "llm",
+      llm: llmRec({ verdict: "assigned", reason: "DBLP ICLR 2022 항목", url: "https://dblp.org/rec/conf/iclr/HuSWALWWC22", at: AT, yearOnly: true }),
+      assigned: { venueId: "v-iclr", shortName: "ICLR", year: 2022, note: null },
+    };
+    expect(venueLlmNote(filled)).toBe("LLM이 실린 해를 채움: ICLR 2022 — DBLP ICLR 2022 항목");
+    const h = render(<InboxStage stream="venue" items={[filled]} />);
+    expect(h).toContain("LLM이 채운 실린 해가 맞는가?");
+    expect(h.match(/<button[^>]*>실린 해 취소<\/button>/g)).toHaveLength(1);
+    expect(h).not.toMatch(/<button[^>]*>LLM 지정 취소<\/button>/);
+  });
+});

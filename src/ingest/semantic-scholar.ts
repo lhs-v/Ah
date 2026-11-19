@@ -31,6 +31,10 @@ export type PaperMeta = {
   fieldsOfStudy: string[];
   tldr: string | null;
   doi: string | null;
+  /** S2 externalIds.DBLP — DBLP 레코드 키("conf/iclr/HuSWALWWC22" · "journals/corr/abs-2101-06283"). 실린 해의 재료(venues.ts dblpVenueYear —
+   *  applyS2Venue 한 관문만 읽는다). 저장하지 않는다(그 수확 회차의 사실). toPaperMeta는 늘 싣는다(없으면 null) — 선택 칸인 까닭은 S2가 아닌
+   *  폴백 메타·테스트 고정값(없음 = 키 모름, 해를 주지 않는다). */
+  dblpKey?: string | null;
   openAccessPdfUrl: string | null;
   publicationVenue: S2PublicationVenue | null;
   /** affiliations = S2 소속 전체 목록(문자열·trim·빈 값 제외·중복 제거, 첫 등장 순서 — 기관 후속 ⑤) · affiliation = 그 첫 항목(없으면 null).
@@ -66,6 +70,7 @@ export function toPaperMeta(raw: any): PaperMeta | null {
     fieldsOfStudy: Array.isArray(raw.fieldsOfStudy) ? raw.fieldsOfStudy : [],
     tldr: raw.tldr?.text ?? null,
     doi: raw.externalIds?.DOI ?? null,
+    dblpKey: strOrNull(raw.externalIds?.DBLP),
     openAccessPdfUrl: strOrNull(raw.openAccessPdf?.url), // S2는 닫힌 논문에 {url: "", status: "CLOSED"}를 준다 — 빈 문자열은 null(10-21 실측 3,555행)
     publicationVenue: raw.publicationVenue?.name
       ? {

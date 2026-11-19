@@ -169,6 +169,7 @@ export function LineageCard({
   stripMode = false,
   context = null,
   fitLine = null,
+  venueLine = null,
 }: {
   // E-3 §1.10: lane 철거 — 카드는 id·title·hue·kind만 소비.
   node: { id: string; title: string; hue?: string | null; isStub?: boolean } | null;
@@ -204,6 +205,8 @@ export function LineageCard({
   context?: CardContext | null;
   /** 앵커 맞춤 한 줄("두 앵커 사이: Agents · Agent Memory") — 군집 탭에서 옮겨 온 정보(§4.4). 없으면 줄 없음. */
   fitLine?: string | null;
+  /** 가스 별 한 줄(출처 은하수 v8.8 — "아직 게재 전 — 출처 못 정함(2026-11-15 자동 확인) · 다음 재확인 2027-02-13쯤"). 출처 배치의 가스 별만, 없으면 줄 없음. */
+  venueLine?: string | null;
 }) {
   const sheet = variant === "sheet";
   const stage = sheet ? sheetStage : "full";
@@ -400,6 +403,10 @@ export function LineageCard({
           폴드 peek(세 줄 고정)에서는 half부터. */}
       {fitLine && !peek && (
         <div data-anchor-fit="" style={{ marginTop: GAP.inner / 2, fontSize: FS_BADGE, color: CARD.muted, lineHeight: 1.45 }}>{fitLine}</div>
+      )}
+      {/* 가스 별 한 줄(v8.8): 이 별이 왜 가스에 있나 — 출처 없음 · 출처 못 정함 · 아직 찾아보지 않음 + 확인한 날 + 다음 재확인. 폴드 peek은 half부터(fitLine과 같다). */}
+      {venueLine && !peek && (
+        <div data-venue-gas="" style={{ marginTop: GAP.inner / 2, fontSize: FS_BADGE, color: CARD.muted, lineHeight: 1.45 }}>{venueLine}</div>
       )}
       {/* 입장 줄(일지 2묶음): 이 별이 언제·어떤 질문으로 들어왔나 — 라벨은 일지 두루마리의 그 행, [이 세션 짚기]는 그 질문 고정(별자리). */}
       {/* 위성 탭 peek(§3.4): 들어온 때 줄 대신 자원 줄(레포·HF 링크) + 논문 열기. */}

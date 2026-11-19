@@ -95,9 +95,9 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
       publicationDate: meta.publicationDate ?? p.publicationDate ?? arxivMonthDate(p.arxivId ?? null),
     })
     .where(eq(papers.id, paperId));
-  // §9 venue 정본 — publicationVenue(약칭·유형)를 단일 관문으로 적용(arXiv.org 가드 내장).
-  // 게재 전환(arXiv→학회/저널)이 s2 잡 재수확에서 자동 반영되는 경로(R1 Nature 실증과 동일 문법).
-  await applyS2Venue(db, paperId, meta.publicationVenue);
+  // §9 venue 정본 — publicationVenue(약칭·유형)를 단일 관문으로 적용(arXiv.org 가드 내장 · 실린 해는 DBLP 키에서 — venues.ts dblpVenueYear).
+  // 게재 전환(arXiv→학회/저널)이 s2 잡 재수확에서 자동 반영되는 경로(R1 Nature 실증과 동일 문법). 기준 날짜는 이 논문의 arXiv id(S2가 안 주면 서재 값).
+  await applyS2Venue(db, paperId, { ...meta, arxivId: meta.arxivId ?? p.arxivId });
   // 피인용 급증 소식(§9 소비자, 07-18): s2 잡 재수확 시점 비교 — 임계는 events 모듈 단일 원천.
   // 고수위 게이트: 과거 급증 도달값 이하로는 재방출 금지(하락 후 복원의 거짓 급증·동일 수위 스팸 방지).
   const highWater = isCitationSurge(p.citationCount, meta.citationCount) ? await citationSurgeHighWater(db, paperId) : null;

@@ -460,6 +460,24 @@ arXiv journal-ref는 저자 수기라 불채용.
   ⑥ 서재 "지도 →"가 활성 ?venue= 운반 ⑦ 모바일 — 필터 바 flexWrap·/venues 열 축소+ellipsis·
   globals color-scheme dark(네이티브 셀렉트 화살표 비가시) ⑧ 홈 카드 링크 하단 문법 정렬.
 
+**2026-11-19 실린 해(venue_year) — 한 관문으로(사용자 "파편화 없게 진행해줘")**: 실측(읽기 전용) — 출처가 있는 arXiv 논문 257편 중 190편이
+실린 해가 없었다(S2 수확 189 · LLM 1). S2 채널은 해를 쓴 적이 없고(S2 `year`는 arXiv 해 — Adam 1412.6980은 S2 2014 · ICLR 2015), 학회 목록 채널은
+2024–2026 목록뿐, 출처 검증 잡은 출처가 있는 논문을 보지 않았다 — 해를 채우는 이가 없었다. 고친 것(규칙은 한 자리씩):
+- **DBLP 키 → 실린 해**(`src/ingest/venues.ts` `dblpVenueYear` — `applyS2Venue`만 쓰기에 쓴다: 업로드 metadata · s2 재수확 · 백필). S2가 이미 주는
+  `externalIds.DBLP`(PaperMeta `dblpKey`)에서 해를 읽는 조건 셋: ① `conf/…`·`journals/…`이고 `journals/corr`가 아니다(CoRR 키는 어디 실렸는지 말하지 않는다 —
+  Adam `journals/corr/KingmaB14` = ICLR 2015) ② 키의 마디가 이어진 출처다(마디 = slug, 아니면 `DBLP_STREAM_SLUG` 표 — `nips`→`neurips` 등, 2026-11-19
+  서재의 67곳에서 다른 마디만 · S2 출처 id처럼 원천 키로만 잇는다 — §6.5 ②) ③ 꼬리 끝 두 자리(뒤 글자 하나는 구별)가 해이고, arXiv 달(없으면 발표일) 기준
+  **해의 마지막 달 ≥ 기준 − 6달 · 해의 첫 달 ≤ 기준 + 24달**(`DBLP_YEAR_EARLY_MONTHS`·`DBLP_YEAR_LATE_MONTHS` — 카메라 레디는 반년 안 · 심사·다시 내기·저널은
+  대개 두 해 안: 표본 학회 키 19개 = arXiv 다음 해 13 · 같은 해 6). 그 밖은 해 모름.
+- **게이트(`applyVenue` — 유일한 쓰기 지점)**: 사람(user)은 준 그대로(빈칸 = 해 없이). 기계 원천(seed·s2·llm·conferences)의 해 모름은 "모름" — **같은
+  출처**를 다시 쓰면 적힌 해를 지키고(같은 UPDATE 안의 CASE — CAS 유지) 다른 출처로 바뀌면 비운다. **해만 채운 쓰기**(같은 출처 · 같은 비고 · 해 null → 값 —
+  `isYearOnlyFill`)는 `venue_change` 소식을 내지 않는다("게재 확인"이 아니다 · 백필이 소식판을 덮지 않게). 해가 바뀜 · 비고가 붙음 · 출처가 바뀜은 그대로 소식.
+- **백필**: `scripts/fill-venue-years.ts`(본체 `src/ingest/venue-year-fill.ts` — s2 잡과 같은 S2 조회·429 회로, 쓰기는 `applyS2Venue`) — 셈만이 기본(갈래별 수·예),
+  `--apply`는 "실린 해를 채움" 갈래만 쓴다(출처가 바뀌는 논문은 s2 잡이 제 주기에). 더 강한 원천이 쥔 논문은 S2를 부르지 않는다.
+- **나머지는 출처 검증 잡의 셋째 갈래**(`yearless` — 인박스 스펙 §7): DBLP가 해를 말하지 않는 논문(CoRR 키 등)에 "그 출처에 몇 년에 실렸나"를 묻는다.
+  못 정하면 인박스 출처 확정(같은 카드 — 그 출처를 미리 고른 채 실린 해만). 지도·서재·논문 페이지·홈은 `papers.venue_year`를 그대로 읽어 바뀐 것이 없다
+  (출처 은하수의 빛줄기는 해가 생기면 저절로 선다 — 출처 스펙 v8.3).
+
 ## §10 운영 가시성·자동화 (07-18 사용자 확정)
 
 **목표**: 유지보수가 잘 되고 있는지를 프로젝트 주목적(읽기·지도)과 분리된 자리에서 한눈에 —

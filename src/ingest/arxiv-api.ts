@@ -102,6 +102,7 @@ export function toArxivMeta(entry: ArxivEntry, arxivId: string): PaperMeta {
     fieldsOfStudy: entry.primaryCategory ? [entry.primaryCategory] : [],
     tldr: null,
     doi: entry.doi,
+    dblpKey: null, // S2 칸 — arXiv API는 DBLP 키를 주지 않는다
     openAccessPdfUrl: `https://arxiv.org/pdf/${arxivId}`,
     publicationVenue: null,
     authors: entry.authors.map((name) => ({ name, affiliation: null, affiliations: [], authorId: null })),

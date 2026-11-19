@@ -285,3 +285,21 @@ describe("클라 번들 규율", () => {
     expect(src).not.toMatch(/\brequire\(/);
   });
 });
+
+describe("실린 해 ⓘ(2026-11-19) — s2·verify.venue가 규칙과 같은 말을 한다", () => {
+  it("s2 what은 DBLP 키에서만 · CoRR 아님 · 이어진 출처 · arXiv 달의 반년 전 ~ 두 해 뒤(상수와 같다) · S2 연도는 쓰지 않음", async () => {
+    const { DBLP_YEAR_EARLY_MONTHS, DBLP_YEAR_LATE_MONTHS } = await import("@/ingest/venues");
+    expect([DBLP_YEAR_EARLY_MONTHS, DBLP_YEAR_LATE_MONTHS]).toEqual([6, 24]); // 문장의 "반년 전 ~ 두 해 뒤"
+    const what = JOB_META.s2.describe.what;
+    expect(what).toContain("출처의 실린 해는 S2가 함께 주는 DBLP 키에서만 읽는다");
+    expect(what).toContain("arXiv에 올라온 달의 반년 전 ~ 두 해 뒤 안일 때만");
+    expect(what).toContain("S2의 연도는 arXiv 해라 쓰지 않는다");
+  });
+  it("verify.venue는 셋째 갈래(실린 해)를 순서대로 말하고, 꺼지면 실린 해 논문은 기다린다고 말한다", () => {
+    const d = JOB_META["verify.venue"].describe;
+    expect(d.what).toContain("출처는 있는데 실린 해가 없는 논문은 그 학회·저널에 몇 년에 실렸는지만 묻는다");
+    expect(d.what).toContain("'출처 없음'이 아니라 못 정함으로 남겨");
+    expect(d.when).toContain("그다음 출처는 있는데 실린 해가 없는 논문 중 그 출처에 대해 아직 답이 없는 논문, 마지막으로 출처가 없는 논문 중 본 지 90일 지난 논문");
+    expect(d.when).toContain("실린 해가 없는 논문은 인박스로 가지 않고 기다린다");
+  });
+});

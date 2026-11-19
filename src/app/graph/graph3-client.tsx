@@ -16,7 +16,7 @@ import {
 } from "@/graph/singularity";
 import { buildVenueLanes } from "@/graph/venue-lanes";
 import {
-  venueSky, laneLabelSpots, placeAtSpots, axisMarks, venueStageOf, venueListRows, streamEdgeYAt, hash01,
+  venueSky, laneLabelSpots, placeAtSpots, axisMarks, venueStageOf, venueListRows, streamEdgeYAt, hash01, gasSplitOf,
   VENUE_SKY_W, VENUE_SKY_H, VENUE_GAS_H, VENUE_GAS_GAP, type SpotAsk, type ScreenRect, type SkyBand,
 } from "@/graph/venue-sky";
 import { nodeRadiusByCitations } from "@/graph/force-config";
@@ -41,7 +41,7 @@ import {
   anchorFitText, findCountText, findLeadText, foundTotalText, hiddenRelationsText, orderFound, stepFound, type FindPart,
 } from "@/graph/find-context";
 import type { SkyOrderView } from "@/anchors/sky-order-store";
-import { fmtDayKo } from "@/app/format-time";
+import { fmtDayKo, fmtYmd } from "@/app/format-time";
 import {
   journalHref, lensOrder, revisitsOfPaper, sessionOfPaper, type JournalLens, type LensSession,
 } from "@/graph/journal-lens";
@@ -299,7 +299,11 @@ function LegendRow(props: LegendRowProps) {
  *  출처=물줄기·별·앵커색 + 점화색 / 계보=점화·엣지·노드·위성·스텁·혜성(지도 UX §4.2). 겹쳐 보기 `혜성과 빛살`을 끄면 그 줄도 뺀다.
  *  G-1: 마지막 절 = 앵커색 키(출처에서만 — 계보는 왼쪽 창 `앵커만` 칩이 이미 키다, showsAreaKey). 줄 순서 = 하늘의 앵커 순서(지도 보기 구조 2026-11-18 —
  *  areas는 layout.areaOrder 순으로 온다) · 앵커는 6개 상한이라 모두 적는다(옛 편수 상위 3 + 그 외 접기는 도넛 아래 라벨만 쓴다). */
-function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false, cometRule = "rise", cometsOn = true }: { mode: string; areas: AreaCount[]; venueFieldColor: boolean; cometsDemo?: boolean; cometRule?: CometRule; cometsOn?: boolean }) {
+function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false, cometRule = "rise", cometsOn = true, gasSplit = null }: {
+  mode: string; areas: AreaCount[]; venueFieldColor: boolean; cometsDemo?: boolean; cometRule?: CometRule; cometsOn?: boolean;
+  /** 출처 은하수 가스 안 별의 확인 결과 수(v8.8 — 출처 없음 · 출처 못 정함 · 아직 찾아보지 않음). 가스가 없으면 null. */
+  gasSplit?: { none: number; unsure: number; unchecked: number } | null;
+}) {
   const venue = mode === "venue";
   // 칩 행과 달리 읽기 전용(클릭 없음) — 앵커만 거르기는 왼쪽 창 칩이 한다.
   const areaKey = showsAreaKey(mode, venueFieldColor) ? areas.filter((a) => a.count > 0) : null;
@@ -315,6 +319,8 @@ function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false, cometRu
             <LegendRow kind="line" color={LEGEND.lane} label="물줄기 = 학회·저널(두께 = 그해 편수)" />
             <LegendRow color={LEGEND.sibling} label="별 = 논문(앵커색 켜고 끄기)" />
             <LegendRow color={VENUE_GAS_INK} label="아래 가스 = 아직 게재 전(arXiv) — 가스 안 별은 흐리게" />
+            {/* 가스 안 별의 확인 결과(v8.8 · 2026-11-19) — 못 정한 별을 "출처 없음"과 한 덩어리로 세지 않는다(실렸을 수 있다). */}
+            {gasSplit && <LegendRow kind="none" label={VENUE_COPY.gasLegend(gasSplit)} />}
             <LegendRow kind="line" color={VENUE_GLOW_INK} label="빛줄기 = arXiv에 먼저 나오고 해를 넘겨 실린 논문(가스 → 물줄기)" />
             <LegendRow kind="none" label="가로 = 발표 시기(별이 많은 달은 넓게 — 눈금 사이가 해마다 다르다)" />
           </>
@@ -1471,6 +1477,12 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
     }
     return m;
   }, [venueLanes]);
+  // 가스 안 별의 확인 결과(v8.8 · 2026-11-19): 출처 없음 · 출처 못 정함 · 아직 찾아보지 않음 — 범례 줄·가스 카드가 같은 수를 읽는다(서버가 정한 venueGas.state).
+  const venueGasIds = useMemo(() => venueLanes.find((l) => l.kind === "unpublished")?.ids ?? [], [venueLanes]);
+  const venueGasSplit = useMemo(() => {
+    const stateOf = new Map((graph.nodes as G2Node[]).map((n) => [n.id, n.venueGas?.state ?? null] as const));
+    return gasSplitOf(venueGasIds, (id) => stateOf.get(id));
+  }, [graph, venueGasIds]);
   // ── 출처 은하수(지도 UX §13 · 출처 스펙 v8 — venue-sky.ts 한 벌) ─────────────────────────────────────────────
   //   시간 자(별빛 띠와 같은 규칙 — 하늘 시간 자를 펴고 별이 몰린 달을 넓힌다) · 물줄기(명명·기타 — 해마다 편수를 쌓아 원점 가운데) ·
   //   성간 가스(게재 전 — 물줄기 아래, 하늘의 앵커 순서로 층을 이룬 구름) · 빛줄기(arXiv 뒤 해를 넘겨 실린 논문 — 가스에서 제 물줄기로) ·
@@ -1576,8 +1588,17 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
       years: lane.kind === "unpublished"
         ? [...venueSkyGeo.gasYears].sort((a, b) => b.year - a.year).map((g) => VENUE_COPY.gasYear(g.year, g.count, g.total))
         : [],
+      // 가스 안 별의 확인 결과(v8.8): 나눔 한 줄 + 출처를 못 정한 별(늦게 발표된 순 — 고르면 그 별로).
+      ...(lane.kind === "unpublished"
+        ? {
+            split: VENUE_COPY.gasSplit(venueGasSplit),
+            unsure: mine.filter((n) => n.venueGas?.state === "unsure")
+              .sort((a, b) => (b.t ?? -Infinity) - (a.t ?? -Infinity) || cmpStr(a.id, b.id))
+              .map((n) => ({ id: n.id, title: n.title ?? "(제목 없음)", citationCount: n.citationCount })),
+          }
+        : {}),
     };
-  }, [venueSelKey, venueLanes, graph, venueSkyGeo]);
+  }, [venueSelKey, venueLanes, graph, venueSkyGeo, venueGasSplit]);
   // 폴드·폰 학회·저널 목록(§13 — 이름표의 짝): 지도와 같은 순서 · 해마다 막대(빛줄기 별은 학회 해) · 최근 논문 둘.
   const venueRows = useMemo(() => venueListRows(
     venueLanes,
@@ -4135,6 +4156,10 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
     hidden: hiddenRelations > 0 ? { text: hiddenRelationsText(hiddenRelations, showAllRel), shown: showAllRel, onToggle: () => { markPointer(); setShowAllRel((v) => !v); } } : null,
   } : null;
   const cardFitLine = selected && selected.kind === "paper" ? anchorFitText(selected.anchorFit, selected.anchorName) : null;
+  // 가스 별 카드 한 줄(출처 은하수 v8.8 · 2026-11-19): 출처 배치에서 가스 안 별이면 확인 결과 · 확인한 날 · 다음 재확인 날짜 또는 멈춘 까닭.
+  const cardVenueLine = mode === "venue" && selected && selected.kind === "paper" && selected.venueGas
+    ? VENUE_COPY.gasStar(selected.venueGas.state, selected.venueGas.checkedAt ? fmtYmd(new Date(selected.venueGas.checkedAt)) : null, selected.venueGas.note)
+    : null;
 
   // 리플레이 시작·중지(일지 2묶음 — 버튼 둘이 한 기계): 같은 순서로 도는 중이면 중지, 아니면 그 순서로(도는 중이면 갈아탄다).
   const toggleReplay = (by: "year" | "mine") => {
@@ -4459,7 +4484,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
         )}
         {/* 앵커 범례(앵커 묶음 A6) — 작은 조종 칸: 색 순서 ▲▼ · 내리기 · 거의 같은 앵커 · 승격 제안 · "앵커 관리 →"(점검 목록은 그 페이지에만). */}
         <AnchorLegend />
-        <LegendPanel mode={mode} areas={legendAreas} venueFieldColor={venueFieldColor} cometsDemo={cometsDemo} cometRule={cometRule} cometsOn={cometsOn} />
+        <LegendPanel mode={mode} areas={legendAreas} venueFieldColor={venueFieldColor} cometsDemo={cometsDemo} cometRule={cometRule} cometsOn={cometsOn} gasSplit={venueSkyGeo.gasCount > 0 ? venueGasSplit : null} />
         {/* 하단 힌트(§6): muted 11px, 패널 폭에서 **2줄 이내**. */}
         <div style={{ marginTop: 6, fontSize: FS_BADGE, color: "var(--muted)", lineHeight: 1.4 }}>
           {touchLayout ? (
@@ -5553,6 +5578,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
         context={cardContext}
         // 앵커 맞춤 한 줄(군집 탭에서 옮겨 옴 — §4.4): 두 앵커 사이 · 잔여의 가장 가까운 앵커.
         fitLine={cardFitLine}
+        venueLine={cardVenueLine}
         onPickSession={(sid) => { markPointer(); pinSession(sid); }}
         // (구 onCompare·onLineageOnly는 07-17d 기능 폐지와 함께 제거.)
         // 지도에서 내리기(F-1 §6.6): active 실물 논문만. shelved 전환 → 재배분 전이 + 선택 해제(카드 닫힘).

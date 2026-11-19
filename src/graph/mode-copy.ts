@@ -20,6 +20,16 @@ export const GRAPH_MODE_COPY: Record<LayoutMode, { label: string; description: s
   },
 };
 
+/** 가스 안 별의 확인 결과 수(venue-sky gasSplitOf). */
+export type GasSplit = { none: number; unsure: number; unchecked: number };
+function gasSplitText(s: GasSplit): string {
+  return [
+    s.none > 0 ? `출처 없음 ${s.none}편` : null,
+    s.unsure > 0 ? `출처 못 정함 ${s.unsure}편` : null,
+    s.unchecked > 0 ? `아직 찾아보지 않음 ${s.unchecked}편` : null,
+  ].filter(Boolean).join(" · ");
+}
+
 /** 출처 은하수의 말(지도 UX 스펙 §13 · 기관 스펙 §17.1 용어집 "출처 은하수" 줄) — 지도 이름표 · 눈금 · 가스 수 · 폴드 목록 · 카드. */
 export const VENUE_COPY = {
   /** 왼쪽 창 배치 설명 아래 한 줄(데스크톱) — 누르면 무엇이 되나. */
@@ -33,6 +43,19 @@ export const VENUE_COPY = {
   gasYear: (year: number, n: number, total: number) => `${year}년 ${n}편 · 그해 논문의 ${Math.round((n / Math.max(1, total)) * 100)}%`,
   gasAbout: "아직 학회·저널에 실리지 않은 논문입니다(arXiv에만 있습니다). 실린 곳이 확인되면 그 학회·저널 물줄기로 옮겨 갑니다.",
   gasYears: "해마다 아직 게재 전",
+  /** 가스 안 별의 확인 결과(v8.8 · 2026-11-19) — 찾아봤지만 출처 없음 · 기록이 엇갈리거나 모자라 출처를 못 정함 · 아직 찾아보지 않음(0인 칸은 뺀다).
+   *  "출처 없음"과 "못 정함"을 한 덩어리 "아직 게재 전"으로 세지 않는다 — 못 정한 별은 실렸을 수 있다. */
+  gasSplit: gasSplitText,
+  /** 범례 줄(가스 줄 아래) — 나눔 + 별을 누르면 무엇이 보이나. */
+  gasLegend: (s: GasSplit) => `가스 안 별 — ${gasSplitText(s)}(별을 누르면 확인한 날과 다음 재확인 날짜)`,
+  /** 가스 카드의 절 이름(못 정한 별 목록) — 고르면 그 별로. */
+  gasUnsureTitle: (n: number) => `출처 못 정함 ${n}편`,
+  /** 가스 별 카드 한 줄 — 무엇이 아직 게재 전인가 + 확인한 날(자동 확인) + 다음 재확인 날짜 또는 멈춘 까닭(인박스 선택 카드와 같은 한 마디). */
+  gasStar: (state: "none" | "unsure" | "unchecked", checkedDay: string | null, note: string | null) => {
+    if (state === "unchecked") return "아직 게재 전 — 출처를 아직 찾아보지 않음";
+    const head = `아직 게재 전 — ${state === "none" ? "출처 없음" : "출처 못 정함"}${checkedDay ? `(${checkedDay} 자동 확인)` : ""}`;
+    return note ? `${head} · ${note}` : head;
+  },
   minorAbout: "1~2편씩 실린 학회·저널을 한 물줄기로 묶었습니다.",
   /** 눈금 달 이름. */
   month: (m: number) => `${m}월`,

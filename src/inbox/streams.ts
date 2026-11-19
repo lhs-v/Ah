@@ -75,9 +75,10 @@ export const STREAM_META: Record<StreamKey, { label: string; question: string; e
     question: "이 논문은 어디에 실렸나?",
     effect: "판단하면: 그 논문이 지도의 출처 축과 출처 소식에 잡힌다",
     // 술어 = venue_id IS NULL ∧ map_status='active' ∧ isVenueCandidate 중 사람 차례(src/ops/venue-confirm.ts loadVenueGap의 awaitingUser —
-    // verify.venue가 켜져 있으면 LLM이 끝내지 못한 것만, 스펙 §7 · 술어는 src/ops/venue-awaiting.ts).
+    // verify.venue가 켜져 있으면 LLM이 끝내지 못한 것만, 스펙 §7 · 술어는 src/ops/venue-awaiting.ts) + 출처는 있는데 실린 해가 없는 논문 중
+    // LLM이 못 정한 것(잡이 켜져 있을 때만 — 2026-11-19 isYearlessVenueTarget).
     // arXiv 전용·출처 문자열 없는 논문은 대기가 아니다(스펙 H6 — 원하면 하는 선택 목록).
-    emptyNote: "출처 문자열은 있는데 정본 출처에 연결되지 않았고 LLM도 정하지 못한 지도 위 논문이 여기로 온다",
+    emptyNote: "출처 문자열은 있는데 정본 출처에 연결되지 않았고 LLM도 정하지 못한 지도 위 논문, 출처는 있는데 실린 해를 LLM이 찾지 못한 논문이 여기로 온다",
   },
   concept: {
     label: "개념 제안",

@@ -182,8 +182,8 @@ export function makeSteps(
       } catch (e) {
         console.warn(`[ingest] 포착 자동 연결 실패(${paperId}): ${e instanceof Error ? e.message : String(e)}`);
       }
-      // §9 venue 정본 — S2 publicationVenue를 단일 관문으로 적용(arXiv.org 가드 내장, source s2).
-      await applyS2Venue(db, paperId, meta.publicationVenue);
+      // §9 venue 정본 — S2 publicationVenue를 단일 관문으로 적용(arXiv.org 가드 내장, source s2 · 실린 해는 DBLP 키에서 — venues.ts dblpVenueYear).
+      await applyS2Venue(db, paperId, { ...meta, arxivId: meta.arxivId ?? paper.arxivId });
       // §2.2 저자 정체성 해소 — s2AuthorId 우선(name unique 해제로 구 upsert는 파손). 전량 교체(writeS2Authors — 재수확과 한 벌):
       // 팀·기관 이름 자리는 빼고 팀 이름이 붙어 온 사람은 뒤 부분 이름으로 푼다(저자 스펙 §17.7) · position은 이번 목록(남은 사람)으로 다시 쓰고
       // 소속은 같은 저자의 첫 쪽 값을 옮긴다 — S2 소속 문자열은 paper_authors에 쓰지 않는다(기관 스펙 §15.1).

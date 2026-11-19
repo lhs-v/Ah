@@ -5,11 +5,14 @@
  * loadInboxCounts.venue와 같은 함수 · 누구 차례인지는 src/ops/venue-awaiting.ts)을 그대로 쓴다. 이 모듈은 고른 범위만 카드 배열로 편다.
  *   unlinked(기본)  원문 출처 문자열은 있는데 정본 미연결 중 **사람 차례**(verify.venue가 켜져 있으면 LLM이 끝내지 못한 것 — 답함·시도
  *                   소진·사람이 LLM 지정을 뒤집음, 꺼져 있으면 전부) — 대기 수에 든다. 제안(일치 종류)·LLM 기록 첨부.
+ *                   + 출처는 있는데 실린 해가 없는 논문 중 LLM이 못 정한 것(잡이 켜져 있을 때만 — 2026-11-19, item.linked: 카드가 그 출처를
+ *                   미리 고른 채 실린 해만 받는다 · 제안 없음). 같은 덱·같은 카드·같은 지정 API(user 원천).
  *   arxiv           출처가 없는 논문(덱의 unpublished — 정본 미연결이고 대기 후보도 아닌 것: arXiv 전용 + 출처 문자열이 없는 업로드)
  *                   — **대기 수에 넣지 않는 선택 목록**(H6). 제안 없음(원문이 출처 표기가 아니다). scope 값 "arxiv"는 주소 호환으로 둔다.
  *                   LLM이 게재처 없음으로 본 논문은 카드가 그 날짜를 적는다(venueLlmNote).
  *   llm             LLM이 최근 VENUE_LLM_RECENT_DAYS일에 지정한 출처(VENUE_LLM_ASSIGNED) — 대기 수 밖의 선택 목록(인용 scope=llm과 같은 모양).
- *                   카드 행동은 [되돌리기] 하나(기존 unassign — 되돌리면 overruled가 서 LLM이 다시 판정하지 않고 사람 대기로).
+ *                   카드 행동은 [되돌리기] 하나(기존 unassign — 되돌리면 overruled가 서 LLM이 다시 판정하지 않고 사람 대기로). 실린 해만
+ *                   채운 지정(venue_check.yearOnly)은 llm.yearOnly — 카드가 "실린 해를 채움"으로 읽고, 취소는 해만 거둔다(출처는 지정 전 그대로).
  * 카드마다 정본 출처 전체 목록(allVenues — "목록에서 고르기" select)을 같은 배열로 싣는다: 무대 계약은 카드 데이터만 Evidence에
  * 넘기므로(stage-contract.ts) 카드가 들고 다닌다. 출처 수십 개 × 카드 수십 장이라 직렬화 비용은 작다(실측 §1: 미연결 2 · arXiv 35).
  */
@@ -90,6 +93,7 @@ async function loadVenueLlmItems(db: Db, now: Date): Promise<VenueItem[]> {
       verdict: r.check?.verdict ?? null, reason: r.check?.reason ?? null, url: r.check?.url ?? null,
       at: r.checkedAt ? r.checkedAt.toISOString() : null, overruled: r.check?.overruled === true, attempts: r.attempts,
       recheckNote: null, // 출처가 붙은 논문 — 재확인 대상이 아니다
+      yearOnly: r.check?.yearOnly === true,
     };
     return {
       paperId: r.id, title: r.title, venueText: (r.venue ?? "").trim(), pubYear: m ? Number(m[0]) : null, suggestions: [], llm,

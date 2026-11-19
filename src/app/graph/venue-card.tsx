@@ -33,7 +33,8 @@ function VenueCardLinks({ slug }: { slug: string | null }) {
   );
 }
 
-/** 간이 카드 데이터(graph3-client venueSimpleCard useMemo 반환 형태 — 타입만 명명). years = 가스(게재 전)의 해마다 수 글(늦은 해부터). */
+/** 간이 카드 데이터(graph3-client venueSimpleCard useMemo 반환 형태 — 타입만 명명). years = 가스(게재 전)의 해마다 수 글(늦은 해부터).
+ *  split = 가스 안 별의 확인 결과 한 줄(VENUE_COPY.gasSplit — 출처 없음 · 출처 못 정함 · 아직 찾아보지 않음) · unsure = 출처를 못 정한 별(늦게 발표된 순). */
 export type VenueSimpleCardData = {
   kind: "minor" | "unpublished";
   title: string;
@@ -43,7 +44,12 @@ export type VenueSimpleCardData = {
   members: { slug: string; short: string; count: number }[];
   topPapers: { id: string; title: string; citationCount: number | null }[];
   years?: string[];
+  split?: string;
+  unsure?: { id: string; title: string; citationCount: number | null }[];
 };
+
+/** 가스 카드의 출처 못 정함 목록 — 다 싣는 상한(넘으면 "외 N편"). 못 정한 별은 몇 편뿐이라(2026-11-19 실측 3) 목록이 카드를 덮지 않는다. */
+const GAS_UNSURE_SHOWN = 5;
 
 /** 폴드 시트에서 목록으로 돌아가는 줄(목록에서 고른 카드만). */
 function BackToList({ onBack }: { onBack?: () => void }) {
@@ -168,6 +174,24 @@ export function VenueSimpleCard({ card, onClose, onSelectPaper, onHoverPaper, va
           {card.kind === "minor" ? VENUE_COPY.minorAbout : VENUE_COPY.gasAbout}
         </div>
       </CardSection>
+
+      {/* 가스 안 별의 확인 결과(v8.8 · 2026-11-19) — 못 정한 별은 "출처 없음"과 한 덩어리로 세지 않는다(실렸을 수 있다). 고르면 그 별로. */}
+      {card.kind === "unpublished" && card.split && (
+        <CardSection label="가스 안 별">
+          <div style={{ fontSize: FS[0], color: "var(--text)", lineHeight: 1.6 }}>{card.split}</div>
+        </CardSection>
+      )}
+      {card.kind === "unpublished" && card.unsure && card.unsure.length > 0 && (
+        <CardSection label={VENUE_COPY.gasUnsureTitle(card.unsure.length)} aside={<span style={{ color: CARD.muted, fontWeight: 400 }}>클릭 → 그 별로</span>}>
+          {card.unsure.slice(0, GAS_UNSURE_SHOWN).map((p) => (
+            <CardRow key={p.id} dir="" title={p.title}
+              onClick={() => onSelectPaper(p.id)} onHover={(on) => onHoverPaper(on ? p.id : null)} />
+          ))}
+          {card.unsure.length > GAS_UNSURE_SHOWN && (
+            <div style={{ fontSize: FS_BADGE, color: CARD.muted, padding: "3px 0" }}>외 {card.unsure.length - GAS_UNSURE_SHOWN}편</div>
+          )}
+        </CardSection>
+      )}
 
       {/* 가스: 해마다 아직 게재 전인 수와 그해 논문 몫 — 가스 면적은 편수를 정확히 읽게 하지 않는다(수는 글로, 검토 §4.7 안 2) */}
       {card.kind === "unpublished" && card.years && card.years.length > 0 && (

@@ -35,6 +35,7 @@ function pdfOnlyMeta(title: string, arxivId: string | null): PaperMeta {
     fieldsOfStudy: [],
     tldr: null,
     doi: null,
+    dblpKey: null,
     openAccessPdfUrl: null,
     publicationVenue: null,
     authors: [],

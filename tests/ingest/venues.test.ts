@@ -51,7 +51,7 @@ describe("applyS2Venue — arXiv.org 가드(§9: 미게재 = venueId null)", () 
   it("arXiv.org publicationVenue는 무시 — venue 행도 안 만든다(실측 28편 오염 회귀 방벽)", async () => {
     const db = await createTestDb();
     await db.insert(papers).values({ id: A, title: "Preprint only", status: "ready" });
-    const ok = await applyS2Venue(db, A, { id: "s2-arxiv", name: "arXiv.org", type: null, alternateNames: ["ArXiv"], url: null });
+    const ok = await applyS2Venue(db, A, { publicationVenue: { id: "s2-arxiv", name: "arXiv.org", type: null, alternateNames: ["ArXiv"], url: null }, dblpKey: null, arxivId: null, publicationDate: null });
     expect(ok).toBe(false);
     expect(await db.select().from(venues)).toHaveLength(0);
     const [p] = await db.select().from(papers).where(eq(papers.id, A));
@@ -62,7 +62,7 @@ describe("applyS2Venue — arXiv.org 가드(§9: 미게재 = venueId null)", () 
   it("정상 학회는 적용", async () => {
     const db = await createTestDb();
     await db.insert(papers).values({ id: A, title: "P", status: "ready" });
-    const ok = await applyS2Venue(db, A, { id: "s2-v", name: "Nature", type: "journal", alternateNames: [], url: null });
+    const ok = await applyS2Venue(db, A, { publicationVenue: { id: "s2-v", name: "Nature", type: "journal", alternateNames: [], url: null }, dblpKey: null, arxivId: null, publicationDate: null });
     expect(ok).toBe(true);
     const [p] = await db.select().from(papers).where(eq(papers.id, A));
     expect(p.venueId).not.toBeNull();

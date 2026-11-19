@@ -3,7 +3,7 @@
  *
  * 사람 대기 수(counts.ts)와 겹치지 않는다: 잡이 꺼져 있으면 기계 차례는 0이고 그 대기는 전부 사람 차례다.
  *   citation  citations/awaiting citationAwaitingLlm — 검증기 선별(verify/citation/select)과 같은 술어
- *   venue     loadVenueGap().llmTurn — 검증기 선별과 같은 집합(출처 미연결 후보 + 출처가 없는 논문)
+ *   venue     loadVenueGap().llmTurn — 검증기 선별과 같은 집합(출처 미연결 후보 + 출처가 없는 논문 + 출처는 있는데 실린 해가 없는 논문)
  * 레일(흐름 줄의 "LLM n")·무대 아래 상태 줄·`?scope=turn` 읽기 전용 목록이 이것만 읽는다.
  */
 import { cache } from "react";
@@ -54,7 +54,9 @@ export async function loadLlmTurnList(db: Db, stream: LlmTurnStream): Promise<Ll
     if (!gap.jobOn) return [];
     return gap.llmTurn.map(({ section, row }) => ({
       key: row.id, paperId: row.id, title: row.title ?? "(제목 없음)",
-      note: section === "unlinked" ? `원문 출처 "${venueTextOf(row.venue)}" — 정본 출처에 연결할지 확인` : "출처 없음 — 게재된 곳이 있는지 확인",
+      note: section === "unlinked" ? `원문 출처 "${venueTextOf(row.venue)}" — 정본 출처에 연결할지 확인`
+        : section === "yearless" ? `출처 ${row.linked?.shortName ?? "?"} — 실린 해를 확인`
+        : "출처 없음 — 게재된 곳이 있는지 확인",
     }));
   }
   const on = await loadCitationJobOn(db);

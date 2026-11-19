@@ -142,6 +142,7 @@ describe("toArxivMeta — PaperMeta 조립(S2 값은 전부 null)", () => {
       fieldsOfStudy: ["cs.CL"],
       tldr: null,
       doi: "10.48550/arXiv.2312.11805",
+      dblpKey: null, // S2 칸(실린 해의 재료 — 2026-11-19) — arXiv API는 주지 않는다
       openAccessPdfUrl: "https://arxiv.org/pdf/2312.11805",
       publicationVenue: null,
       authors: [

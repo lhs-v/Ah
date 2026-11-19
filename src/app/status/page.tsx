@@ -99,10 +99,10 @@ export default async function StatusPage() {
     // 출처 검증 대기(2026-10-04 인박스 스펙 §7) — verify.venue의 기계 차례인 논문 수(status-data.ts StatusQueue.venueVerifyPending) — 두 갈래의
     // **합**(기관 검증 카드와 같은 규율 — hint가 가른다). 단위 논문 1편 = 호출 1회. href가 null인 이유: 비우는 수단이 잡 회차다 — LLM이 끝내지
     // 못한 미연결 후보는 위 출처 확정 흐름 카드가 센다(겹치지 않는다). 잡이 꺼져 있으면 0이고 미연결 후보는 출처 확정으로 간다.
-    { label: "출처 검증 대기", n: queue.venueVerifyPending.unlinked + queue.venueVerifyPending.unpublished, href: null,
+    { label: "출처 검증 대기", n: queue.venueVerifyPending.unlinked + queue.venueVerifyPending.unpublished + queue.venueVerifyPending.yearless, href: null,
       hint: queue.venueVerifyJobOn
-        ? `LLM 출처 확인 — 출처 미연결 후보 중 LLM이 아직 보지 않은 논문 ${queue.venueVerifyPending.unlinked}편 · 출처가 없는 논문 중 LLM이 볼 차례인 ${queue.venueVerifyPending.unpublished}편(1편이 LLM 호출 1회 — 미연결 후보가 먼저). ${venueJobName} 잡이 시간당 상한만큼 처리하고, 못 정한 미연결 후보만 출처 확정에 남깁니다`
-        : `${venueJobName} 잡이 꺼져 있어 출처 미연결 후보 전부가 출처 확정(사람)으로 갑니다 — 켜면 LLM이 먼저 확인합니다` },
+        ? `LLM 출처 확인 — 출처 미연결 후보 중 LLM이 아직 보지 않은 논문 ${queue.venueVerifyPending.unlinked}편 · 출처가 없는 논문 중 LLM이 볼 차례인 ${queue.venueVerifyPending.unpublished}편 · 출처는 있는데 실린 해가 없는 논문 중 LLM이 아직 묻지 않은 ${queue.venueVerifyPending.yearless}편(1편이 LLM 호출 1회 — 미연결 후보 → 출처가 없는 논문의 첫 확인 → 실린 해 → 재확인 순). ${venueJobName} 잡이 시간당 상한만큼 처리하고, 못 정한 미연결 후보와 실린 해만 출처 확정에 남깁니다`
+        : `${venueJobName} 잡이 꺼져 있어 출처 미연결 후보 전부가 출처 확정(사람)으로 갑니다 — 실린 해가 없는 논문은 기다립니다(켜면 LLM이 먼저 확인합니다)` },
     // 성장 임계 카운터(S-Task A4 · ARCHITECTURE §4 🟡→G1) — 대기열이 아니라 성장 축(총 행수).
     // 임계 감시를 사람 기억에서 화면으로: 처방과 임계는 hint에(정본은 ARCHITECTURE 위험 대장).
     { label: "절 이력 총량", n: queue.revisionsTotal, href: null, hint: "entity_revisions 총 행수 — no_change까지 남겨 단조 증가(R17). 수천 행이면 /status·게이트의 전량 스캔을 DISTINCT ON+인덱스로 바꿀 임계(R12)" },

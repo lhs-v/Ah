@@ -111,6 +111,33 @@ describe("출처 확정 카드 배선", () => {
   });
 });
 
+describe("출처 확정 카드 배선 — 실린 해 없는 논문(2026-11-19)", () => {
+  const linked = { venueId: "v-chi", shortName: "CHI", fullName: "CHI full", slug: "chi", kind: "conference" as const, source: "s2", note: null };
+  it("이어진 출처에 해를 넣어 확정 → 되돌리기는 미연결이 아니라 지정 전 상태(restore — 그 출처 · 원천 · 비고)", async () => {
+    const calls = stubFetch((url) => (url === "/api/venues/assign" ? { ok: true, venueId: "v-chi", createdVenue: false } : { ok: true }));
+    const r = await assign({ paperId: "p3", title: "Agents", linked }, { body: { venueId: "v-chi" }, label: "CHI" }, 2026);
+    expect(r).toMatchObject({ ok: true, summary: "Agents → CHI 2026" });
+    await undoOf(r);
+    expect(calls).toEqual([
+      { url: "/api/venues/assign", method: "POST", body: { paperId: "p3", venueId: "v-chi", year: 2026 } },
+      { url: "/api/venues/unassign", method: "POST", body: { paperId: "p3", restore: { venueId: "v-chi", source: "s2", note: null } } },
+    ]);
+  });
+  it("지정 전 원천이 기계 원천이 아니면(모름) restore를 싣지 않는다 — 종전 되돌리기", async () => {
+    const calls = stubFetch((url) => (url === "/api/venues/assign" ? { ok: true, venueId: "v-chi", createdVenue: false } : { ok: true }));
+    await undoOf(await assign({ paperId: "p3", title: "Agents", linked: { ...linked, source: null } }, { body: { venueId: "v-chi" }, label: "CHI" }, 2026));
+    expect(calls[1].body).toEqual({ paperId: "p3" });
+  });
+  it("해만 채운 LLM 지정의 취소 — 같은 unassign · 요약은 '실린 해 취소(출처는 그대로)'", async () => {
+    stubFetch((url) => (url === "/api/venues/unassign" ? { ok: true, removedVenue: null } : { ok: true }));
+    const r = await undoLlm({
+      paperId: "p4", title: "LoRA", assigned: { venueId: "v-iclr", shortName: "ICLR", year: 2022, note: null },
+      llm: { verdict: "assigned", reason: "r", url: null, at: null, overruled: false, attempts: 0, recheckNote: null, yearOnly: true },
+    });
+    expect(r).toMatchObject({ ok: true, summary: "LoRA · LLM이 채운 실린 해 취소(출처 ICLR은 그대로)" });
+  });
+});
+
 describe("저자 신원 카드 배선", () => {
   it("맞다 → identity {action:\"confirm\"}, 되돌리기 없음(저자 페이지에서 다시 지정·재검증)", async () => {
     const calls = stubFetch(() => ({ ok: true, revisionId: "r" }));

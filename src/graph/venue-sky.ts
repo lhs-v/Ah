@@ -528,6 +528,18 @@ export function venueStageOf(k: number, kHome: number, z1: number, z2: number): 
   return r >= z2 ? 2 : r >= z1 ? 1 : 0;
 }
 
+// ── 가스 안 별의 확인 결과(v8.8 · 2026-11-19) ───────────────────────────────────────────────────────────
+/** 가스(아직 게재 전) 별을 확인 결과로 나눈 수 — none 찾아봤지만 출처 없음 · unsure 출처 못 정함 · unchecked 아직 찾아보지 않음. stateOf는 별마다
+ *  G2Node.venueGas.state(서버가 venue-awaiting venueGasState로 정한다) — 모르면(없음) unchecked로 센다("출처 없음"이라고 말할 근거가 없다).
+ *  범례 줄·가스 카드가 같은 수를 읽는다. 순수. */
+export function gasSplitOf(
+  ids: readonly string[], stateOf: (id: string) => "none" | "unsure" | "unchecked" | null | undefined,
+): { none: number; unsure: number; unchecked: number } {
+  const out = { none: 0, unsure: 0, unchecked: 0 };
+  for (const id of ids) out[stateOf(id) ?? "unchecked"] += 1;
+  return out;
+}
+
 // ── 폴드 목록(이름표의 짝) ────────────────────────────────────────────────────────────────────
 export type VenueListRow = {
   key: string;

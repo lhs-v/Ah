@@ -426,6 +426,20 @@ y=60이어도 그 x에서 곡선 y=68.75). 양끝만 `moveTo`/`lineTo`로 정점
 - 채택하지 않음: 안 ③(앵커 순서로 물줄기 쌓기 — 사용자 결정) · 하늘 시간 자 바탕(v8.2) · 가스를 띠 안에 겹쳐 그리기(가스 별이 물줄기 별로 읽힌다) · 가스
   두께 = 편수 직선 자(2026년 가스가 물줄기의 두 배 — 다시 벽) · 해 이름을 해 칸 가운데에(1월 이름이 해 이름보다 앞에 서서 "1월 · 2026"으로 읽혔다).
 
+### v8.8 가스 안 별의 확인 결과 · 실린 해(2026-11-19 — "파편화 없게")
+- 가스(venue_id null) 165편을 한 덩어리 "아직 게재 전"으로만 세면 출처를 **못 정한** 별(실측 3편 — LLM 답 unsure: 다른 해의 같은 제목 · 정식 이름이
+  없는 표기 · 색인마다 엇갈림)이 "찾아봤지만 없음"(162편 — unpublished)과 섞인다. 못 정한 별은 실렸을 수 있다. 그래서 나눈다(말은 `VENUE_COPY` — 기관 스펙
+  §17.1 "출처 은하수" 줄): 범례 가스 줄 아래 `가스 안 별 — 출처 없음 162편 · 출처 못 정함 3편(별을 누르면 확인한 날과 다음 재확인 날짜)` · 가스 카드
+  `가스 안 별` 절(같은 나눔) + `출처 못 정함 N편` 목록(고르면 그 별로 — 5편 넘으면 `외 N편`) · 가스 별 카드 한 줄(제목 아래 — `아직 게재 전 — 출처 못 정함
+  (2026-10-20 자동 확인) · 다음 재확인 2027-01-18쯤` · `… 출처 없음(…) · 재확인 중단 — 2회 연속 출처 없음` · `아직 게재 전 — 출처를 아직 찾아보지 않음`).
+  가스 이름표(`아직 게재 전(arXiv) · N편`)와 가스 면은 그대로다 — 셋 다 학회·저널이 알려지지 않은 별이다.
+- 재료(저장 0): `G2Node.venueGas` {state · checkedAt · note} — 서버(query2)가 출처의 "누구 차례" 술어 한 벌(`src/ops/venue-awaiting.ts` `venueGasState` — unpublished
+  답만 "출처 없음", 그 밖의 답·되돌림은 "출처 못 정함", 답이 없으면 "아직 찾아보지 않음" · `venueRecheckNote` — 인박스 선택 카드와 같은 한 마디)으로 정한다.
+  수는 `venue-sky` `gasSplitOf`(범례·가스 카드 한 벌 — 모르면 아직 찾아보지 않음으로 센다).
+- 실린 해(빛줄기의 재료 `papers.venue_year`)를 채우는 길이 생겼다 — S2 DBLP 키(§9 스펙 2026-11-19 · `dblpVenueYear`) · 출처 검증 잡의 실린 해 물음(인박스 스펙 §7) ·
+  인박스 출처 확정의 실린 해 카드. 지도는 그 칸을 그대로 읽어 해가 생기면 빛줄기가 저절로 선다(바뀐 배치 코드 없음).
+- 화면: `reports/graph/2026-11-19-venue-years/`.
+
 ### v8.7 코드 · 테스트
 순수 `src/graph/venue-sky.ts`(`venueRuler` · `venueSky` · `condenseOf` · `streamEdgeYAt` · `laneSpots`·`laneLabelSpots` · `placeAtSpots` · `axisMarks` · `venueStageOf` ·
 `venueListRows`) · 카메라 `camera-compose` `baseOf`·`boxFitZoom`·`boxCamera`·`boxPanRange`·`elasticInRange`·`clampToRange` · 수치 `fx-scale` `VENUE_*` · 시간 `motion`

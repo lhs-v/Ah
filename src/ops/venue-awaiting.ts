@@ -11,15 +11,22 @@
  *                                      unpublished(출처가 없는 논문): 첫 확인은 전부 한 번(발표 연도 무관 — 수확이 놓친 게재를 찾는다) ·
  *                                      재확인(두 번째부터)은 본 지 VENUE_RECHECK_DAYS일 지남 ∧ 발표 VENUE_RECHECK_MAX_AGE_YEARS년 이내 ∧
  *                                      "출처 없음" 답이 VENUE_RECHECK_STOP_STREAK회 연속이 아닐 때만(venueRecheckStop — 게재가 생기면 S2
- *                                      수확·학회 라벨 잡이 LLM 없이 잡는다. 10-04 감사: 옛 논문을 영영 다시 보지 않는다) }.
+ *                                      수확·학회 라벨 잡이 LLM 없이 잡는다. 10-04 감사: 옛 논문을 영영 다시 보지 않는다) ·
+ *                                      yearless(출처는 있는데 실린 해가 없는 논문 — isYearlessVenueTarget, 2026-11-19): 그 출처에 대해 아직 답이
+ *                                      없음(venue_check.yearFor ≠ 지금 papers.venue_id) — 시각과 무관, 답했으면 같은 출처는 다시 묻지 않는다 }.
  *                                    잡이 꺼져 있는지는 보지 않는다(인용 CITATION_AWAITING_LLM과 같은 규율 — 데몬이 꺼진 잡을 돌리지 않는다).
- *   venueAwaitingUser(행, jobOn)     사람 차례(출처 미연결 후보 행만 묻는다) — 잡이 켜져 있으면 ¬기계 차례(= LLM이 답함(unsure·
+ *   venueAwaitingUser(행, jobOn, 갈래) 사람 차례 — 미연결 후보(기본): 잡이 켜져 있으면 ¬기계 차례(= LLM이 답함(unsure·
  *                                    게재처 없음 — 원문 문자열과 어긋난 답도 사람이 본다) ∨ 시도 소진 ∨ 사람이 뒤집음), 꺼져 있으면 전부
  *                                    (LLM 잡 이전과 같은 동작). 잡이 켜져 있을 때 미연결 후보 = 기계 차례 + 사람 차례(겹치지 않고 빠지지 않는다).
+ *                                    실린 해 없는 논문(yearless): 잡이 켜져 있고 ¬기계 차례(그 출처에 답함(못 정함) ∨ 시도 소진 ∨ 사람이 뒤집음)일 때만 —
+ *                                    잡이 꺼져 있으면 기다린다(사람 대기로 쏟지 않는다: 지도·서재에는 출처가 이미 서 있고, 해는 S2 재수확의 DBLP 키가
+ *                                    LLM 없이도 채운다). 실린 해 물음의 차례는 미연결 후보 ① → 출처가 없는 논문의 첫 확인 → yearless → 출처가 없는 논문의
+ *                                    재확인 순(src/ops/venue-confirm.ts loadVenueGap — 새로 든 논문이 밀린 해 물음 뒤에 서지 않게).
  *   VENUE_LLM_ASSIGNED               LLM이 지정한 출처(venue_source = 'llm') — 인박스 `?scope=llm` 선택 목록(최근 30일 — load-venue.ts).
  *   loadVenueJobOn(db)               verify.venue의 유효 켜짐(job_policy — 행 없으면 메타 기본값). policy.ts loadJobEnabled 재사용.
  *   venueRecheckStop(행, now)        출처가 없는 논문 중 이미 한 번 본 논문이 더는 재확인 대상이 아닌 이유("streak" 연속 출처 없음 · "age"
  *                                    발표 연도 경과 · null 계속 본다). venueRecheckNote = 그 화면 한 마디(중단 사유 또는 다음 재확인 날짜).
+ *   venueGasState(행)                출처가 없는 논문의 확인 결과 한 낱말(지도 가스 — 출처 없음 · 못 정함 · 아직 찾아보지 않음).
  * 출처가 없는 논문(unpublished)은 사람 대기가 아니다(H6 — 선택 목록). LLM이 게재처 없음으로 본 논문은 그 목록이 날짜와 재확인 여부를 적는다.
  *
  * papers.venue_check 형상은 schema.ts VenueCheck. 쓰는 곳: 검증기 인입(src/verify/venue/apply.ts)·해제(src/ingest/venues.ts — overruled).
@@ -30,6 +37,7 @@ import type { Db } from "@/db/client";
 import { papers, type VenueCheck } from "@/db/schema";
 import { loadJobEnabled } from "@/jobs/policy";
 import { fmtYmd } from "@/app/format-time";
+import { VENUE_SOURCE_PRIORITY, type VenueSource } from "@/ingest/venues";
 
 /** 판정 못 한 시도(답을 못 읽음·근거 URL 확인 실패)의 상한 — 인용 CITATION_LLM_MAX_ATTEMPTS·기관 INSTITUTION_VERIFY_MAX_ATTEMPTS와 같은 값.
  *  상한에 닿으면: 미연결 후보는 사람 대기, 출처가 없는 논문은 "못 정함" 답으로 남아 재확인 규칙(venueRecheckStop)을 따른다(src/verify/venue/apply.ts). */
@@ -45,18 +53,30 @@ export const VENUE_VERIFY_JOB = "verify.venue" as const;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** 출처 미연결 집합의 두 갈래(src/ops/venue-confirm.ts loadVenueGap) — unlinked = 출처 미연결 후보(대기) · unpublished = 출처가 없는 논문(선택). */
-export type VenueGapSection = "unlinked" | "unpublished";
+/** 출처 확인의 세 갈래(src/ops/venue-confirm.ts loadVenueGap) — unlinked = 출처 미연결 후보(대기) · unpublished = 출처가 없는 논문(선택) ·
+ *  yearless = 출처는 있는데 실린 해가 없는 논문(2026-11-19 — LLM이 해를 찾고, 못 정하면 대기). */
+export type VenueGapSection = "unlinked" | "unpublished" | "yearless";
 
 /** LLM 확인 상태 세 칸(papers.venue_checked_at·venue_check·venue_verify_attempts) + 지금의 원문 출처 문자열(papers.venue — 판정 때의
- *  원문 venue_check.venueText와 비교한다) + 발표일(papers.publication_date — text 열, 재확인의 나이 판정). */
+ *  원문 venue_check.venueText와 비교한다) + 발표일(papers.publication_date — text 열, 재확인의 나이 판정) + 지금 이어진 출처(papers.venue_id —
+ *  yearless 갈래만: 실린 해 물음의 답 venue_check.yearFor와 견준다. 미연결 갈래는 없음·null). */
 export type VenueCheckState = {
   venueCheckedAt: Date | null;
   venueCheck: VenueCheck | null;
   venueVerifyAttempts: number;
   venue: string | null;
   publicationDate: string | null;
+  venueId?: string | null;
 };
+
+/** 출처는 있는데 실린 해가 없는 논문(yearless)인가 — 출처가 이어졌고 실린 해가 비었고, 그 출처를 쓴 원천을 LLM이 덮을 수 있다(우선순위 llm
+ *  이하 — seed·s2·llm, 모르는 값·null은 0). 사람(user)이 해 없이 정한 출처와 학회 목록(conferences — 늘 해가 있다)은 묻지 않는다: LLM의 쓰기가
+ *  우선순위 게이트에 막힌다(src/ingest/venues.ts applyVenue). 순수. */
+export function isYearlessVenueTarget(venueId: string | null, venueYear: number | null, venueSource: string | null): boolean {
+  if (venueId == null || venueYear != null) return false;
+  const rank = VENUE_SOURCE_PRIORITY[venueSource as VenueSource] ?? 0;
+  return rank <= VENUE_SOURCE_PRIORITY.llm;
+}
 
 /** 원문 출처 문자열의 비교 형태(앞뒤 공백 무시) — 인입이 venue_check.venueText에 같은 형태로 남긴다. */
 export const venueTextOf = (venue: string | null | undefined): string => (venue ?? "").trim();
@@ -93,10 +113,19 @@ export function venueRecheckNote(s: VenueCheckState, now: Date = new Date()): st
   return `다음 재확인 ${fmtYmd(new Date(s.venueCheckedAt.getTime() + VENUE_RECHECK_DAYS * DAY_MS))}쯤`;
 }
 
+/** 출처가 없는 논문(지도의 가스)의 확인 결과 — "none" 찾아봤지만 출처 없음(LLM unpublished 답) · "unsure" 출처 못 정함(그 밖의 답 — 못 정함 ·
+ *  사람이 LLM 지정을 되돌림 · 출처를 붙였다가 걷힘: "출처 없음"이라고 말할 근거가 없다) · "unchecked" 아직 찾아보지 않음. 순수. */
+export function venueGasState(s: Pick<VenueCheckState, "venueCheckedAt" | "venueCheck">): "none" | "unsure" | "unchecked" {
+  if (s.venueCheckedAt == null && s.venueCheck == null) return "unchecked";
+  return s.venueCheck?.verdict === "unpublished" && s.venueCheck.overruled !== true ? "none" : "unsure";
+}
+
 /** 기계 차례(머리 주석). */
 export function venueLlmTurn(section: VenueGapSection, s: VenueCheckState, now: Date = new Date()): boolean {
   if (s.venueCheck?.overruled === true) return false;
   if (s.venueVerifyAttempts >= VENUE_LLM_MAX_ATTEMPTS) return false;
+  // 실린 해 물음 — 그 출처에 대해 아직 답이 없을 때만(답의 시각과 무관 — 같은 출처는 다시 묻지 않는다, 출처가 바뀌면 다시 묻는다).
+  if (section === "yearless") return s.venueId != null && s.venueCheck?.yearFor !== s.venueId;
   if (s.venueCheckedAt == null) return true;
   if (section === "unlinked") {
     const seen = s.venueCheck?.venueText;
@@ -107,8 +136,10 @@ export function venueLlmTurn(section: VenueGapSection, s: VenueCheckState, now: 
   return now.getTime() - s.venueCheckedAt.getTime() >= VENUE_RECHECK_DAYS * DAY_MS;
 }
 
-/** 사람 차례 — 출처 미연결 후보 행에 대해(머리 주석). unlinked는 시각과 무관하다(본 적이 있으면 원문이 바뀌기 전엔 다시 보지 않는다). */
-export function venueAwaitingUser(s: VenueCheckState, jobOn: boolean): boolean {
+/** 사람 차례(머리 주석) — 미연결 후보(기본)와 실린 해 없는 논문(yearless) 행에 대해. 둘 다 시각과 무관하다(본 적이 있으면 원문·출처가 바뀌기
+ *  전엔 다시 보지 않는다). 출처가 없는 논문은 사람 대기가 아니다(H6). */
+export function venueAwaitingUser(s: VenueCheckState, jobOn: boolean, section: Exclude<VenueGapSection, "unpublished"> = "unlinked"): boolean {
+  if (section === "yearless") return jobOn && !venueLlmTurn("yearless", s);
   return !jobOn || !venueLlmTurn("unlinked", s);
 }
 

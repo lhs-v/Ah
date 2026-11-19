@@ -56,6 +56,13 @@ export type VenueCheck = {
   /** 연속 "출처 없음"(unpublished) 답 횟수 — unpublished 답에만 싣는다(다른 답이 끼면 끊긴다). 없는 옛 unpublished 기록은 1로 읽는다
    *  (src/ops/venue-awaiting.ts venueUnpublishedStreak — 재확인 중단 판정). */
   unpublishedStreak?: number;
+  /** 실린 해 물음(출처는 있는데 실린 해가 없는 논문 — venue-awaiting "yearless", 2026-11-19)의 답이면 그때 물은 출처 id. 같은 출처는
+   *  다시 묻지 않는다(지금 papers.venue_id와 같으면 답한 것). 다른 갈래의 답에는 없다. */
+  yearFor?: string;
+  /** 실린 해 물음에서 LLM이 출처·비고는 그대로 두고 실린 해만 채웠다 — 인박스 LLM 지정 목록이 "실린 해를 채움"으로 읽고, 취소는 해만 거둔다. */
+  yearOnly?: boolean;
+  /** 실린 해 물음에서 LLM이 쓰기 전의 원천·비고(출처는 yearFor) — LLM 지정 취소(unassignVenueByUser)가 그 상태로 되돌린다. */
+  prior?: { source: string | null; note: string | null };
 };
 
 export const papers = pgTable("papers", {
@@ -125,8 +132,8 @@ export const papers = pgTable("papers", {
   cwcPredecessors: jsonb("cwc_predecessors"),
   cwcSuccessors: jsonb("cwc_successors"),
   // ── venue 정본(§9, 07-18) — venue 텍스트 컬럼은 원문 보존, 표시·집계는 venueId 우선 ──
-  //   venueId null = 미게재(arXiv 직행 — 가짜 venue 행 금지). venueYear = 게재 인스턴스 연도
-  //   (conferences 채널만 확정 — arXiv 연도≠학회 연도). venueNote = oral/spotlight/poster.
+  //   venueId null = 미게재(arXiv 직행 — 가짜 venue 행 금지). venueYear = 게재 인스턴스 연도(실린 해 — arXiv 연도≠학회 연도:
+  //   학회 목록 채널·S2의 DBLP 키(같은 출처·그럴듯한 해만 — venues.ts dblpVenueYear)·LLM 확인·사람이 쓴다). venueNote = oral/spotlight/poster.
   //   venueSource = 공급 채널(conferences>s2>seed 우선순위 게이트는 applyVenue 단일 지점).
   venueId: uuid("venue_id").references(() => venues.id),
   venueYear: integer("venue_year"),
