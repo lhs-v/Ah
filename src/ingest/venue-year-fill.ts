@@ -1,6 +1,7 @@
 /**
  * 실린 해 백필(2026-11-19 — 한 번, 코디네이터가 돌린다 · CLI scripts/fill-venue-years.ts) — 출처는 있는데 실린 해(venue_year)가 없는 논문에
- * s2 잡과 같은 S2 조회(deps.paper = s2ById — 같은 관문·재시도, src/jobs/runners/harvest.ts s2HarvestDeps와 같은 원천)를 한 번씩 하고,
+ * s2 잡과 같은 S2 조회(deps.paper = s2ById — 같은 관문·재시도, src/jobs/runners/harvest.ts s2HarvestDeps와 같은 원천 · deps.batch가 있으면
+ * 먼저 묶음 조회 s2PaperMetaBatch — 같은 칸·같은 해석으로 한 번에 받고, 못 받은 논문만 한 편씩)를 한 번씩 하고,
  * 쓰기는 **applyS2Venue 한 관문**(DBLP 키 → 실린 해: src/ingest/venues.ts dblpVenueYear — 같은 출처·그럴듯한 해만)으로 한다. 이 모듈은 대상
  * 고르기·셈·출력 재료만 쥔다 — 규칙을 다시 쓰지 않는다.
  *
@@ -18,7 +19,7 @@
 import { and, asc, isNotNull, isNull, eq } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { papers, venues } from "@/db/schema";
-import type { PaperMeta } from "./semantic-scholar";
+import { S2_BATCH_MAX, type PaperMeta } from "./semantic-scholar";
 import { applyS2Venue, dblpVenueYear, findVenueForS2, VENUE_SOURCE_PRIORITY, type DblpNoYear, type VenueSource } from "./venues";
 
 export type FillClass = "fill" | DblpNoYear | "moved" | "noVenue" | "missing" | "noS2" | "held" | "failed";
@@ -46,6 +47,10 @@ export type FillDeps = {
   paper: (s2Id: string) => Promise<PaperMeta | null>;
   /** /paper/arXiv:{id} — S2 id가 없는 논문(s2ByArxivId). */
   byArxivId: (arxivId: string) => Promise<PaperMeta | null>;
+  /** 묶음 조회(s2PaperMetaBatch — 같은 칸·같은 해석) — 있으면 고른 논문을 S2_BATCH_MAX씩 먼저 한 번에 받고, 받은 논문은 한 편씩 부르지
+   *  않는다(2026-11-19 첫 적용: 한 편씩은 S2 429 회로가 12편째에 멈췄고, 다시 돌리면 수집 순 앞쪽 CoRR 논문부터 또 물었다). 키 = S2 id,
+   *  없으면 "arXiv:" + arXiv id. 묶음이 던지면(429 상한·이상한 응답) 그 묶음의 논문은 한 편씩(paper·byArxivId)으로 돌아간다. */
+  batch?: (keys: string[]) => Promise<Map<string, PaperMeta | null>>;
   /** 남은 논문을 멈출까(S2 429 회로·종료 신호) — 논문 사이마다 묻는다. */
   shouldStop?: () => boolean;
   /** S2를 부른 논문 사이 쉬는 시간 — 운영은 s2 잡과 같은 S2_PACE_MS(1100) · 테스트 0. */
@@ -93,22 +98,37 @@ export async function fillVenueYears(
     report.counts[c] += 1;
     if (report.examples[c].length < EXAMPLES_PER_CLASS) report.examples[c].push(ex);
   };
+  // s2가 쓰지 못하는 논문(더 강한 원천)은 부르지 않는다 — applyVenue 게이트와 같은 비교.
+  const held = (r: { venueSource: string | null }) => (VENUE_SOURCE_PRIORITY[r.venueSource as VenueSource] ?? 0) > VENUE_SOURCE_PRIORITY.s2;
+  const keyOf = (r: { s2Id: string | null; arxivId: string | null }) => r.s2Id ?? (r.arxivId ? `arXiv:${r.arxivId}` : null);
+  const prefetched = new Map<string, PaperMeta | null>();
+  if (deps.batch) {
+    const keys = picked.filter((r) => !held(r)).map(keyOf).filter((k): k is string => k != null);
+    for (let i = 0; i < keys.length && !deps.shouldStop?.(); i += S2_BATCH_MAX) {
+      try {
+        for (const [k, m] of await deps.batch(keys.slice(i, i + S2_BATCH_MAX))) prefetched.set(k, m);
+      } catch {
+        // 이 묶음의 논문은 아래에서 한 편씩 부른다(같은 칸·같은 해석).
+      }
+    }
+  }
   for (const r of picked) {
     if (deps.shouldStop?.()) { report.stopped = true; break; }
     report.seen += 1;
     const base = { paperId: r.id, title: (r.title ?? "(제목 없음)").slice(0, 60), arxivId: r.arxivId, venue: r.slug, dblpKey: null, year: null };
-    // s2가 쓰지 못하는 논문(더 강한 원천)은 부르지 않는다 — applyVenue 게이트와 같은 비교.
-    if ((VENUE_SOURCE_PRIORITY[r.venueSource as VenueSource] ?? 0) > VENUE_SOURCE_PRIORITY.s2) { note("held", { ...base, note: r.venueSource ?? undefined }); continue; }
+    if (held(r)) { note("held", { ...base, note: r.venueSource ?? undefined }); continue; }
     if (!r.s2Id && !r.arxivId) { note("noS2", base); continue; }
+    const key = keyOf(r)!;
+    const fromBatch = prefetched.has(key);
     let meta: PaperMeta | null;
     try {
-      meta = r.s2Id ? await deps.paper(r.s2Id) : await deps.byArxivId(r.arxivId!);
+      meta = fromBatch ? (prefetched.get(key) ?? null) : r.s2Id ? await deps.paper(r.s2Id) : await deps.byArxivId(r.arxivId!);
     } catch (e) {
       note("failed", { ...base, note: String(e).slice(0, 120) });
       if (deps.paceMs) await new Promise((r) => setTimeout(r, deps.paceMs));
       continue;
     }
-    if (deps.paceMs) await new Promise((r) => setTimeout(r, deps.paceMs));
+    if (deps.paceMs && !fromBatch) await new Promise((r) => setTimeout(r, deps.paceMs));
     if (!meta) { note("missing", base); continue; }
     const facts = { publicationVenue: meta.publicationVenue, dblpKey: meta.dblpKey, arxivId: meta.arxivId ?? r.arxivId, publicationDate: meta.publicationDate ?? r.publicationDate };
     const ex = { ...base, dblpKey: meta.dblpKey ?? null };

@@ -5,7 +5,8 @@
  *   `sh scripts/mac/run.sh npx tsx --env-file=.env.local scripts/fill-venue-years.ts --limit 20`     = 앞 20편만 셈(시험)
  *   `sh scripts/mac/run.sh npx tsx --env-file=.env.local scripts/fill-venue-years.ts --apply`        = 쓴다
  * 하는 일은 src/ingest/venue-year-fill.ts fillVenueYears 한 벌이고(대상·갈래·쓰기 = applyS2Venue 한 관문 — 그 파일 머리) 여기는 인자·연결·
- * S2 429 회로·신호·출력만 쥔다. S2 조회는 s2 잡과 같은 원천(s2ById·s2ByArxivId — 모듈 단일 큐 1초 간격·429/5xx 재시도)이고 같은 429 회로
+ * S2 429 회로·신호·출력만 쥔다. S2 조회는 먼저 묶음 한 번(s2PaperMetaBatch — 같은 칸·같은 해석, 2026-11-19 첫 적용이 한 편씩은 12편째에
+ * 429 회로로 멈춰서), 못 받은 논문만 s2 잡과 같은 원천(s2ById·s2ByArxivId — 모듈 단일 큐 1초 간격·429/5xx 재시도)이고 같은 429 회로
  * (S2_429_CIRCUIT — 연속 거절이면 멈춘다)를 건다. **S2 키 한도는 데몬의 s2·authors 잡과 나눠 쓴다**(같은 키 · 프로세스마다 따로 1초 간격) —
  * 그 잡이 도는 중이면 둘 다 429를 더 받는다. 데몬을 내리지 않아도 된다: 쓰기는 논문 한 편씩 applyVenue의 CAS(우선순위 게이트)라 s2 잡의
  * 같은 쓰기와 경쟁해도 깨지지 않는다(다시 돌리면 이미 채운 논문은 대상에서 빠진다).
@@ -17,7 +18,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import * as schema from "@/db/schema";
 import type { Db } from "@/db/client";
 import { PG_CONNECTION } from "@/db/pg-options"; // 세션 tz 고정(I-2) — pg-options.ts 도크
-import { s2ByArxivId, s2ById, s2RetryCount, resetS2RetryCount } from "@/ingest/semantic-scholar";
+import { s2ByArxivId, s2ById, s2PaperMetaBatch, s2RetryCount, resetS2RetryCount } from "@/ingest/semantic-scholar";
 import { S2_PACE_MS, s2Circuit } from "@/jobs/runners/harvest";
 import { FILL_CLASSES, FILL_CLASS_LABEL, fillVenueYears } from "@/ingest/venue-year-fill";
 
@@ -61,7 +62,10 @@ async function main() {
   try {
     const r = await fillVenueYears(
       db,
-      { paper: circuit.guard(s2ById), byArxivId: circuit.guard(s2ByArxivId), shouldStop: () => stopRequested || circuit.tripped(), paceMs: S2_PACE_MS },
+      {
+        paper: circuit.guard(s2ById), byArxivId: circuit.guard(s2ByArxivId), batch: s2PaperMetaBatch,
+        shouldStop: () => stopRequested || circuit.tripped(), paceMs: S2_PACE_MS,
+      },
       { apply: args.apply, limit: args.limit },
     );
     log(`출처는 있는데 실린 해가 없는 논문 ${r.targets}편 — 이번에 본 ${r.seen}편${r.stopped ? "(멈춤 — 남은 논문은 다음에)" : ""} · S2 재시도 ${s2RetryCount()}회`);

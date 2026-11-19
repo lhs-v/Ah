@@ -229,6 +229,30 @@ describe("fillVenueYears — 실린 해 백필(셈 = 쓰기 0 · 갈래 · apply
     expect([r.seen, r.stopped]).toEqual([3, true]);
   });
 
+  it("묶음 조회 — 고른 논문을 한 번에 받고 한 편씩 부르지 않는다(held·ids 없음은 묶음에도 없다) · 묶음이 던지면 한 편씩으로 돌아간다", async () => {
+    const { db, deps } = await seed();
+    let single = 0;
+    const asked: string[][] = [];
+    const r = await fillVenueYears(db, {
+      paper: async (id: string) => { single++; return deps.paper(id); },
+      byArxivId: async (a: string) => { single++; return deps.byArxivId(a); },
+      batch: async (keys) => { asked.push(keys); return new Map(await Promise.all(keys.map(async (k) => [k, await deps.paper(k)] as const))); },
+    });
+    expect(asked).toEqual([["s-lora", "s-adam", "s-resnet", "s-late", "s-moved", "s-gone"]]);
+    expect(single).toBe(0);
+    expect(r.counts).toMatchObject({ fill: 1, corr: 1, mismatch: 1, implausible: 1, moved: 1, missing: 1, held: 1, noS2: 1, failed: 0 });
+
+    const again = await seed();
+    let fallback = 0;
+    const r2 = await fillVenueYears(again.db, {
+      ...again.deps,
+      paper: async (id: string) => { fallback++; return again.deps.paper(id); },
+      batch: async () => { throw new Error("Semantic Scholar 429"); },
+    });
+    expect(fallback).toBe(6);
+    expect(r2.counts).toMatchObject({ fill: 1, missing: 1, failed: 0 });
+  });
+
   it("apply — fill 갈래만 applyS2Venue로 쓴다(해만 채움 = 소식 없음) · 출처가 바뀌는 논문은 건드리지 않는다 · 다시 돌리면 대상에서 빠진다", async () => {
     const { db, ids, deps } = await seed();
     const evBefore = (await db.select().from(paperEvents)).length;

@@ -427,6 +427,22 @@ export async function s2CitationCountsBatch(ids: readonly string[]): Promise<Map
   return toBatchFacts(Array.isArray(raw) ? raw : [], ids);
 }
 
+/**
+ * 논문 묶음 조회(2026-11-19 실린 해 백필) — `POST /paper/batch?fields=FIELDS` {ids}. 한 편씩 부르는 s2ById·s2ByArxivId와 **같은 칸(FIELDS)·같은
+ * 해석(toPaperMeta)**이라 같은 사실을 준다 — 나르는 방법만 다르다(편마다 1초 간격을 두고 429를 겹겹이 받는 대신 한 번). ids = S2 id 또는
+ * "arXiv:…". 응답은 요청 순서의 배열(모르는 id는 null) → 요청 id → PaperMeta(null = S2가 모름). 배열이 아니면 던진다(호출자가 한 편씩으로
+ * 돌아가게 — 전부 "모름"으로 읽으면 안 된다). ids가 S2_BATCH_MAX를 넘으면 던진다(나누는 것은 호출자).
+ */
+export async function s2PaperMetaBatch(ids: readonly string[]): Promise<Map<string, PaperMeta | null>> {
+  if (ids.length > S2_BATCH_MAX) throw new Error(`S2 batch는 ${S2_BATCH_MAX}개까지(${ids.length})`);
+  const out = new Map<string, PaperMeta | null>();
+  if (ids.length === 0) return out;
+  const raw = await s2Post(`/paper/batch?fields=${FIELDS}`, { ids });
+  if (!Array.isArray(raw)) throw new Error("S2 batch 응답이 배열이 아니다");
+  ids.forEach((id, i) => out.set(id, raw[i] ? toPaperMeta(raw[i]) : null));
+  return out;
+}
+
 /** 검색 원천 한 번에 받는 수(2026-10-21 추천 스펙 §5b "상위 20편"). */
 export const S2_SEARCH_LIMIT = 20;
 /** 검색 원천의 칸 — 초록이 응답에 와서 상세 호출 없이 바로 임베딩한다(1저자는 받지 않는다 — 브리프 2묶음 A 그대로). */
