@@ -108,6 +108,75 @@ export async function buildCitationsForPaper(db: Db, paperId: string): Promise<B
   return report;
 }
 
+export type PendingExcerptChange = {
+  citingId: string; citedId: string; citingTitle: string | null; citedTitle: string | null;
+  before: string | null; after: string;
+  /** 지금 행의 LLM 인용 확인 판정(없으면 null) — 발췌가 바뀌면 지워져(carryIdentityLlmSql) 검증기가 다시 본다. 사람이 뒤집은 표지는 남는다. */
+  llmVerdict: string | null;
+};
+export type PendingExcerptReport = {
+  apply: boolean;
+  /** 대기(pending) 쌍 수. */
+  pending: number;
+  /** 발췌가 바뀌는 쌍(apply면 쓰려고 한 쌍). */
+  changed: PendingExcerptChange[];
+  /** 발췌가 그대로인 쌍. */
+  same: number;
+  /** 1패스가 그 쌍을 더는 로컬 probable로 내지 않는다(본문·키가 바뀌었다 — 다음 재구축이 정리한다). 건드리지 않는다. */
+  notProbable: number;
+  /** apply일 때 실제로 바뀐 행 수(가드 — 그 사이 판정됐거나 발췌가 바뀐 행은 쓰지 않는다). */
+  written: number;
+};
+
+/**
+ * 대기(pending) 쌍의 발췌만 다시 만든다(2026-11-24 — 발췌 규칙을 고친 뒤 한 번 · scripts/refresh-pending-excerpts.ts). 발췌는 재구축 1패스와
+ * **같은 함수**(loadContext → buildPairsForCiting — 그 쌍의 피인용 키 하나로)가 만들고, 쓰기는 signals.excerpt 한 칸 + LLM 인용 확인 기록 잇기
+ * 규칙(carryIdentityLlmSql — 발췌가 바뀌면 identityLlm을 지운다 · 사람이 뒤집은 표지 overruled는 남긴다)뿐이다. 멘션·tier·다른 상태의 행은
+ * 건드리지 않는다(전체는 rebuild 잡의 몫 — 그 회차도 같은 발췌를 낸다). 쓰기 가드: status = 'pending' ∧ 발췌가 읽은 값 그대로(그 사이
+ * 사람이 판정했거나 재구축이 먼저 바꿨으면 0행). apply가 아니면 쓰기 0.
+ */
+export async function refreshPendingExcerpts(db: Db, opts: { apply?: boolean } = {}): Promise<PendingExcerptReport> {
+  const apply = opts.apply === true;
+  const pending = await db
+    .select({ citingId: citations.citingId, citedId: citations.citedId, signals: citations.signals })
+    .from(citations)
+    .where(eq(citations.status, "pending"));
+  const report: PendingExcerptReport = { apply, pending: pending.length, changed: [], same: 0, notProbable: 0, written: 0 };
+  if (pending.length === 0) return report;
+  const rows = await db
+    .select({ id: papers.id, title: papers.title, arxivId: papers.arxivId, s2Id: papers.s2Id, pub: papers.publicationDate })
+    .from(papers);
+  const ctx = await loadContext(db, rows);
+  const keyOf = new Map(ctx.keys.map((k) => [k.id, k] as const));
+  const titleOf = new Map(rows.map((r) => [r.id, r.title] as const));
+  const citingIds = [...new Set(pending.map((p) => p.citingId))];
+  const texts = await db.select({ id: papers.id, fullText: papers.fullText }).from(papers).where(inArray(papers.id, citingIds));
+  const textOf = new Map(texts.map((t) => [t.id, t] as const));
+  for (const p of pending) {
+    const citing = textOf.get(p.citingId);
+    const key = keyOf.get(p.citedId);
+    const f = citing && key ? buildPairsForCiting(ctx, citing, [key], emptyReport())[0] : undefined;
+    if (f == null || f.certainty !== "probable" || f.excerpt == null) { report.notProbable++; continue; }
+    const sig = (p.signals ?? {}) as { excerpt?: unknown; identityLlm?: { verdict?: unknown } };
+    const before = typeof sig.excerpt === "string" ? sig.excerpt : null;
+    if (before === f.excerpt) { report.same++; continue; }
+    report.changed.push({
+      citingId: p.citingId, citedId: p.citedId, citingTitle: titleOf.get(p.citingId) ?? null, citedTitle: titleOf.get(p.citedId) ?? null,
+      before, after: f.excerpt, llmVerdict: typeof sig.identityLlm?.verdict === "string" ? sig.identityLlm.verdict : null,
+    });
+    if (!apply) continue;
+    const updated = await db.update(citations)
+      .set({ signals: sql`(${citations.signals} - 'identityLlm') || jsonb_build_object('excerpt', ${f.excerpt}::text) || ${carryIdentityLlmSql(f.excerpt)}` })
+      .where(and(
+        eq(citations.citingId, p.citingId), eq(citations.citedId, p.citedId), eq(citations.status, "pending"),
+        sql`coalesce(${citations.signals} ->> 'excerpt', '') = ${before ?? ""}::text`,
+      ))
+      .returning({ citingId: citations.citingId });
+    report.written += updated.length;
+  }
+  return report;
+}
+
 async function loadContext(db: Db, rows: MetaRow[]): Promise<BuildContext> {
   // 1저자 성: paper_authors position=0 — 한 번에 로드
   const fa = await db

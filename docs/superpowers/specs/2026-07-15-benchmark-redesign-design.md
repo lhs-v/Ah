@@ -374,6 +374,35 @@ build 시간 게이트가 원천 보장, 월값 재판정 폐지). edges는 sema
 - 소진 실행: 미판정 needsLlm 0 — 적용(고확신) 5건(NeuralODE→ResNet 등 육안 타당),
   저확신 37건은 pending 승격(성격 판정 — 사람 몫, "확실한 것만 자동" 철학 그대로).
 
+**항목 발췌는 그 항목의 제목을 싣는다(2026-11-24 — `entryExcerpt`, markers.ts)**: 인박스 인용 확인 흐름의 7쌍이 전부 LLM "못 정함"이었고
+6쌍의 사유가 "발췌에 제목이 없다"였다(`signals.excerpt` — 대기 쌍의 대조 재료이자 verify.citation의 `<excerpt>`). 원인 셋, 고친 규칙 셋:
+- **연도-선행 양식(ACL·AAAI)이 연도에서 끊김** — 이름 판정(`namesOnly`)이 줄바꿈 하이픈을 공백 한 칸("Chowd- hery")만 붙여 PDF 원문의
+  `Cer-\nnocky`·`Jun-\ntao`·`Zu-\njie`를 이름 아님으로 읽었고, ACL 선집의 줄임 `and 1 others`는 숫자 때문에 떨어졌다 → 연도-선행 판별이 실패해
+  종결 연도 규칙(③)이 저자 목록 바로 뒤 연도에서 잘랐다. 이제 하이픈 뒤 공백류 전부를 붙이고 `and N others`를 `and others`로 접는다(`others`는
+  이름 접속어). 덧붙여 ① 이름 목록 시작을 거꾸로 찾을 때 마침표로 끝나는 한 낱말 조각(`IEEE.`·`Springer.`·`Proc.` — 앞 항목의 꼬리)은 넘지
+  않는다(성 앞의 이름 "Wujiang "처럼 마침표로 끝나지 않는 조각은 넘는다 — `nameSentence`) ② 다음 항목의 머리는 마침표 바로 뒤에 오는 연도만
+  본다(`Proc. Interspeech 2025.`는 이 항목 안의 연도) ③ 성과 연도 사이 상한 500 → 3000자(저자 수십 명 — 이름뿐이 실제 문지기).
+- **마침표식 번호(LNCS `61. Yang, J., …`)를 라벨로 몰랐다** — 대괄호만 라벨이라 ③으로 갔고 비대칭 창(앞 100·뒤 300)이 이웃 항목 둘에 걸쳐
+  제목 앞에서 끊겼다. 이제 라벨 ①'로 받는다(`periodEntryChain`): 토큰·일련성 검사는 `findNumericRefNumber`와 한 벌(약어 선행 제외 ·
+  `sequentialNumbering` = 시작 ≤ 3 · 연속 +1 60%+ — 리팩터만, 그 함수의 동작은 그대로), 경계는 앞 번호보다 1~3 큰 토큰만 잇는 사슬(항목 안의
+  `Systems 33. Curran`은 경계가 아니고, 소문자 성 `4. de Campos`처럼 토큰으로 안 잡힌 번호가 빠져도 사슬이 이어진다). 대괄호 번호가 둘 이상이면 빈 사슬.
+- **저자 수백 명 항목이 700자에서 잘림**(Qwen3-VL 보고서 `[8] Shuai Bai, …` 60명) — 이제 길면 자르지 않고 접는다(`clipEntry` — 상한
+  `EXCERPT_MAX` 700자 안이면 그대로, 넘으면 머리 240자(라벨·첫 저자들) + ` … `(`EXCERPT_GAP`) + 꼬리: 번호식은 항목 끝에서 거꾸로(제목·출처·
+  연도가 끝에 모인다), 연도-선행은 연도를 품는다(바로 뒤가 제목)). 그리고 라벨 토큰에서 600자 넘게 떨어진 앵커도 다음 토큰이 바로 다음 번호
+  (`[n]` → `[n+1]`, 마침표식도)면 그 항목으로 읽는다(그 사이가 한 항목이라는 확증). 종결 연도 경계(③)도 같은 `clipEntry`로 접는다.
+- **실측(운영 DB 읽기 전용 · 로컬로 잡힌 2,254쌍 전후 비교)**: 발췌가 바뀐 쌍 48(대기 6 · auto 42) — 제목(또는 그 항목의 실제 제목)을 **잃은 쌍 0**,
+  새로 실은 쌍 5, 전후 모두 실은 쌍 38(긴 항목을 접은 것), 대기 4쌍은 그 항목이 서재의 다른 논문이라 제목이 다를 뿐(A-mem·Qwen3·Egolife —
+  LLM이 "아님"을 말할 재료가 생겼다). auto 쌍은 발췌를 저장하지 않지만 선두 저자 성(`entryLeadSurname` — 마커 후보 `altSurname`)이 34쌍 바뀐다:
+  전부 옛 값이 앞 항목 조각이던 것("Vision"·"learning"·"Report"·"Lee")의 교정(`Bai`·`He`·`OpenAI`·`Team`(Gemini Team)…) — 다음 rebuild 회차가
+  그 쌍들의 멘션·tier를 다시 잰다(G2 diff 보고). 픽스처: 7쌍의 인용 논문 참고문헌 구역 앞부분(`tests/fixtures/citations/excerpt-unsure-pairs.json`
+  — 빌더의 앵커를 그대로 재현) · 규칙별 손 예시 · PGlite 재구축(`tests/citations/excerpt-title.test.ts`).
+- **대기 쌍만 다시**: `scripts/refresh-pending-excerpts.ts`(본체 `src/citations/build.ts` `refreshPendingExcerpts` — 재구축 1패스와 같은 함수
+  `loadContext → buildPairsForCiting`으로 그 쌍의 발췌를 만들고, 쓰기는 `signals.excerpt` 한 칸 + 재구축과 같은 LLM 기록 잇기 `carryIdentityLlmSql`
+  — 발췌가 바뀌면 `identityLlm`을 지워 verify.citation이 다시 보고, 사람이 뒤집은 표지 overruled는 남긴다 · 가드 status pending ∧ 읽은 발췌 그대로).
+  셈이 기본, `--apply`로 쓴다. 셈(11-24): 대기 7 · 바뀜 6 · 그대로 1. 남은 1쌍(ULMFiT — 서재 제목이 arXiv v1 제목 "Fine-tuned Language Models for
+  Text Classification"이고 참고문헌은 학회판 "Universal Language Model Fine-tuning for Text Classification")은 발췌가 온전하다 — 제목이 판본마다
+  다른 경우라 발췌 규칙의 몫이 아니다(사람이 인박스에서 판정한다).
+
 ## §9 venue 정본·학회 채널 (07-18 설계 확정)
 
 **정본 원칙(§6.5 ①② 준수)**: venues 테이블(slug·약칭·정식명·유형 conference|journal|workshop|other ※코드 기준으로 정정(W1-E26 — preprint는 venue가 아님))
