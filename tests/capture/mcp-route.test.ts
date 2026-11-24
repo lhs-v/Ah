@@ -116,7 +116,7 @@ describe("tools/list — 도구 3개 이름·설명·입력 스키마 핀(설명
     ]);
     // 출력 구조(스펙 §3 출력 열) — capture_paper는 status 필수 + paperId·title·url 선택 + 응답 문장의 근거(되돌림·같은 대화 중복·지난번 못 찾음).
     expect(tools[0].outputSchema.required).toEqual(["status"]);
-    expect(Object.keys(tools[0].outputSchema.properties)).toEqual(["status", "paperId", "title", "url", "previouslyUndone", "duplicateOf", "knownUnresolved", "retryLater"]);
+    expect(Object.keys(tools[0].outputSchema.properties)).toEqual(["status", "paperId", "title", "url", "previouslyUndone", "duplicateOf", "knownUnresolved", "retryLater", "notOnArxiv"]);
   });
 });
 
@@ -194,6 +194,32 @@ describe("tools/call", () => {
     expect(await db.select().from(paperCaptures).where(eq(paperCaptures.refRaw, ref))).toEqual([
       expect.objectContaining({ paperId: null, resolvedBy: "none" }),
     ]);
+  });
+
+  it("capture_paper — S2가 알아봤는데 arXiv 판이 없으면(서재 밖 논문, 2026-11-24) notOnArxiv · 서재 밖이고 기록은 남겼다는 문장 · 원장에 S2 서지", async () => {
+    const doi = "10.1145/3290605.3300234";
+    setCaptureDepsForTest({
+      s2MatchByTitle: async () => { throw new Error("부르지 않아야 한다"); },
+      s2ByDoi: async () => ({
+        s2Id: "S-CHI", title: "Guidelines for Human-AI Interaction", abstract: null, venue: "CHI", publicationDate: "2019-05-02", year: 2019,
+        arxivId: null, citationCount: null, influentialCitationCount: null, referenceCount: null, fieldsOfStudy: [], tldr: null, doi,
+        openAccessPdfUrl: null, publicationVenue: null, authors: [],
+      }),
+    });
+    const result = await rpcResult(await call({
+      jsonrpc: "2.0", id: 13, method: "tools/call",
+      params: { name: "capture_paper", arguments: { ref: doi, why: "사람-AI 상호작용 지침을 묻다가", context: { surface: "app" } } },
+    }));
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toEqual({ status: "unresolved", title: "Guidelines for Human-AI Interaction", notOnArxiv: true });
+    expect(result.content).toEqual([{
+      type: "text", text: "서재 밖 논문입니다 — arXiv에 없는 논문이라(Semantic Scholar 확인) 서재에 넣지 않았고, 대화 기록과 이유는 남겼습니다.",
+    }]);
+    const db = await dbPromise;
+    expect(await db.select().from(paperCaptures).where(eq(paperCaptures.refRaw, doi))).toEqual([expect.objectContaining({
+      paperId: null, resolvedBy: "none", s2CheckedAt: expect.any(Date),
+      s2Record: { s2Id: "S-CHI", title: "Guidelines for Human-AI Interaction", year: 2019, venue: "CHI", doi, openPdfUrl: null },
+    })]);
   });
 
   it("capture_paper — S2가 답하지 못하면(2026-11-03·11-07 운영 429) retryLater · 다음 S2 회차에 다시 찾는다는 문장 · 다시 묻기 기억 1", async () => {

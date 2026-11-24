@@ -547,6 +547,13 @@
       "when": 1795008769226,
       "tag": "0077_anchor_sky_order",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1795516101092,
+      "tag": "0078_capture_s2_answer",
+      "breakpoints": true
     }
   ]
 }

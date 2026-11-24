@@ -11,9 +11,10 @@ import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { ingestJobs, jobUnitFailures, paperCaptures, papers } from "@/db/schema";
 import {
-  CAPTURE_DEDUPE_MS, DEFAULT_CAPTURE_DEPS, RECAPTURE_JOB, TITLE_MATCH_MIN, UNRESOLVED_MEMORY_DAYS, capturePaper, findExisting, normalizeTitle,
-  recaptureTransient, recaptureUnitId, refMatchesTitle, resolveRef, stripCitationTail, titleSimilarity, type CaptureDeps,
+  CAPTURE_DEDUPE_MS, DEFAULT_CAPTURE_DEPS, RECAPTURE_JOB, TITLE_MATCH_MIN, UNRESOLVED_MEMORY_DAYS, captureS2Record, capturePaper, findExisting,
+  normalizeTitle, recaptureTransient, recaptureUnitId, refMatchesTitle, resolveRef, stripCitationTail, titleSimilarity, type CaptureDeps,
 } from "@/capture/capture";
+import { countUnresolvedCaptures, listOutsideCaptures } from "@/capture/ledger";
 import { UNIT_FAILURE_GIVE_UP, clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import type { PaperMeta } from "@/ingest/semantic-scholar";
 
@@ -707,5 +708,140 @@ describe("recaptureTransient — s2 회차가 S2가 답하지 못한 ref를 다�
     expect(rows).toEqual([expect.objectContaining({ paperId: p.id, resolvedBy: "title", undoneAt: ROUND })]);
     const [after] = await db.select({ whyNote: papers.whyNote, mapStatus: papers.mapStatus }).from(papers).where(eq(papers.id, p.id));
     expect(after).toEqual({ whyNote: null, mapStatus: "shelved" });
+  });
+});
+
+// ── 서재 밖 논문 — S2의 답을 원장에 남긴다(2026-11-24 · 0078) ─────────────────────────────────────────────
+/** 운영 원장의 실제 모양 — ACM DOI ref(S2가 알고 arXiv 판이 없다)·제목 ref. 서지는 손으로 만든 값. */
+const ACM_DOI = "10.1145/238386.238530";
+const ACM = meta({
+  s2Id: "S-ACM", title: "The Information Visualizer, an Information Workspace", doi: ACM_DOI, venue: "CHI", publicationDate: "1991-03-01",
+  openAccessPdfUrl: "https://example.org/iv.pdf",
+});
+const ACM_RECORD = {
+  s2Id: "S-ACM", title: "The Information Visualizer, an Information Workspace", year: 1991, venue: "CHI", doi: ACM_DOI, openPdfUrl: "https://example.org/iv.pdf",
+};
+
+describe("captureS2Record — S2 레코드 → 서재 밖 논문 서지", () => {
+  it("연도는 S2 year, 없으면 publicationDate 앞 넷, 둘 다 없으면 null · 출처·DOI·공개 PDF는 그대로", () => {
+    expect(captureS2Record(ACM)).toEqual(ACM_RECORD);
+    expect(captureS2Record({ ...ACM, year: 1990 }).year).toBe(1990);
+    expect(captureS2Record({ ...ACM, publicationDate: null }).year).toBeNull();
+    expect(captureS2Record({ ...ACM, openAccessPdfUrl: null, doi: null, venue: null })).toMatchObject({ openPdfUrl: null, doi: null, venue: null });
+  });
+});
+
+describe("capturePaper — 서재 밖 논문(S2가 알아봤는데 arXiv 판 없음)은 카드가 아니라 기록", () => {
+  beforeEach(() => clearUnitCooldowns());
+
+  it("DOI ref — 원장 행에 S2가 답한 시각·서지 · 응답 notOnArxiv(제목은 S2 제목) · 대기 수에 안 들고 회색 목록에 선다", async () => {
+    const db = await createTestDb();
+    const r = await capturePaper(db, { ref: ACM_DOI, why: "정보 시각화 역사", surface: "app" }, fakeDeps({ byDoi: { [ACM_DOI]: ACM } }).deps, NOW);
+    expect(r).toMatchObject({ status: "unresolved", notOnArxiv: true, title: ACM_RECORD.title });
+    expect(await ledger(db)).toEqual([expect.objectContaining({ refRaw: ACM_DOI, paperId: null, s2CheckedAt: NOW, s2Record: ACM_RECORD })]);
+    expect(await countUnresolvedCaptures(db)).toBe(0);
+    expect(await listOutsideCaptures(db)).toEqual([
+      { key: "s2:S-ACM", refs: [ACM_DOI], record: ACM_RECORD, repeats: 1, why: "정보 시각화 역사", lastCapturedAt: NOW.toISOString() },
+    ]);
+  });
+
+  it("제목 ref — 대조를 넘은 S2 레코드만 서지가 된다 · 기각·404는 S2가 모르는 것(답한 시각만, 서지 없음 — 카드로 남는다)", async () => {
+    const db = await createTestDb();
+    const ref = "Mixture Density Networks (Bishop, 1994)";
+    const { deps } = fakeDeps({
+      byTitle: { [ref]: meta({ s2Id: "S-MDN", title: "Mixture density networks", publicationDate: "1994-01-01" }), [BUBBLE]: meta({ s2Id: "S-SAMIG", title: SAMIG }) },
+    });
+    const a = await capturePaper(db, { ref, why: "MDN 기원" }, deps, NOW);
+    const b = await capturePaper(db, { ref: BUBBLE, why: "기각" }, deps, NOW);
+    const c = await capturePaper(db, { ref: "Nothing Matches This", why: "404" }, deps, NOW);
+    expect(a).toMatchObject({ status: "unresolved", notOnArxiv: true, title: "Mixture density networks" });
+    expect([b.notOnArxiv, c.notOnArxiv]).toEqual([undefined, undefined]);
+    const rows = await ledger(db);
+    expect(rows.map((x) => [x.refRaw, x.s2CheckedAt, x.s2Record?.s2Id ?? null])).toEqual(expect.arrayContaining([
+      [ref, NOW, "S-MDN"], [BUBBLE, NOW, null], ["Nothing Matches This", NOW, null],
+    ]));
+    expect(await countUnresolvedCaptures(db)).toBe(2); // 기각·404 둘은 카드
+    expect((await listOutsideCaptures(db)).map((o) => o.record.year)).toEqual([1994]);
+  });
+
+  it("같은 ref의 앞 미해결 행도 같은 답을 갖는다 — S2가 답하지 못했던 앞 행이 다시 언급의 답으로 함께 회색 목록에 간다(다시 묻기 기억도 지운다)", async () => {
+    const db = await createTestDb();
+    await capturePaper(db, { ref: ACM_DOI, why: "처음 — 429" }, silentDeps().deps, NOW);
+    expect(await memory(db)).toEqual([["s2", `capture:${ACM_DOI}`, 1]]);
+    const r = await capturePaper(db, { ref: ACM_DOI, why: "다음 날" }, fakeDeps({ byDoi: { [ACM_DOI]: ACM } }).deps, at(DAY));
+    expect(r).toMatchObject({ status: "unresolved", notOnArxiv: true });
+    expect(byTime(await ledger(db)).map((x) => [x.s2CheckedAt, x.s2Record?.s2Id])).toEqual([[at(DAY), "S-ACM"], [at(DAY), "S-ACM"]]);
+    expect(await memory(db)).toEqual([]);
+    expect(await listOutsideCaptures(db)).toEqual([
+      { key: "s2:S-ACM", refs: [ACM_DOI], record: ACM_RECORD, repeats: 2, why: "다음 날", lastCapturedAt: at(DAY).toISOString() },
+    ]);
+  });
+
+  it("14일 기억이 S2를 막아도 새 행은 그 ref의 지난 답을 물려받는다 — 응답 notOnArxiv + knownUnresolved · 카드로 갈라지지 않는다", async () => {
+    const db = await createTestDb();
+    const f = fakeDeps({ byDoi: { [ACM_DOI]: ACM } });
+    await capturePaper(db, { ref: ACM_DOI, why: "처음" }, f.deps, NOW);
+    const again = await capturePaper(db, { ref: ACM_DOI, why: "다른 대화" }, f.deps, at(3 * DAY));
+    expect(f.calls).toEqual([`doi:${ACM_DOI}`]);
+    expect(again).toMatchObject({ status: "unresolved", knownUnresolved: true, notOnArxiv: true, title: ACM_RECORD.title });
+    expect((await ledger(db)).every((x) => x.s2Record?.s2Id === "S-ACM" && x.s2CheckedAt?.getTime() === NOW.getTime())).toBe(true);
+    expect(await countUnresolvedCaptures(db)).toBe(0);
+    // S2가 모르는 ref의 기억 행은 답한 시각만 물려받는다(카드 그대로)
+    const g = fakeDeps();
+    await capturePaper(db, { ref: "Nothing Matches This", why: "처음" }, g.deps, NOW);
+    const k = await capturePaper(db, { ref: "Nothing Matches This", why: "다시" }, g.deps, at(DAY));
+    expect(k).toMatchObject({ status: "unresolved", knownUnresolved: true });
+    expect(k.notOnArxiv).toBeUndefined();
+    expect(await countUnresolvedCaptures(db)).toBe(1);
+  });
+
+  it("지난 답이 있는 ref에 S2가 이번엔 던지면 — 다시 묻기 기억은 그대로 남기고 새 행은 지난 답을 물려받는다(429로 카드가 되지 않는다)", async () => {
+    const db = await createTestDb();
+    await capturePaper(db, { ref: ACM_DOI, why: "처음" }, fakeDeps({ byDoi: { [ACM_DOI]: ACM } }).deps, NOW);
+    const r = await capturePaper(db, { ref: ACM_DOI, why: "보름 뒤 — 429" }, silentDeps().deps, at(15 * DAY));
+    expect(r).toMatchObject({ status: "unresolved", retryLater: true, notOnArxiv: true });
+    expect(await memory(db)).toEqual([["s2", `capture:${ACM_DOI}`, 1]]);
+    expect((await ledger(db)).map((x) => x.s2Record?.s2Id)).toEqual(["S-ACM", "S-ACM"]);
+    expect(await countUnresolvedCaptures(db)).toBe(0);
+  });
+
+  it("같은 논문을 DOI로도 제목으로도 포착하면 회색 목록은 한 줄(S2 논문 단위 — 11-24 셈 실측: PPG 데이터셋이 두 ref로 왔다)", async () => {
+    const db = await createTestDb();
+    const title = "The Information Visualizer, an Information Workspace (Card, Robertson, Mackinlay, CHI 1991)";
+    const { deps } = fakeDeps({ byDoi: { [ACM_DOI]: ACM }, byTitle: { [title]: ACM } });
+    await capturePaper(db, { ref: ACM_DOI, why: "DOI로" }, deps, NOW);
+    await capturePaper(db, { ref: title, why: "제목으로" }, deps, at(DAY));
+    expect(await listOutsideCaptures(db)).toEqual([
+      { key: "s2:S-ACM", refs: [ACM_DOI, title], record: ACM_RECORD, repeats: 2, why: "제목으로", lastCapturedAt: at(DAY).toISOString() },
+    ]);
+  });
+
+  it("서재 밖 논문도 그 논문이 서재에 들어오면(PDF 업로드 — 같은 DOI) 다음 포착이 잇는다 · 잇고 나면 회색 목록에서 내려간다", async () => {
+    const db = await createTestDb();
+    await capturePaper(db, { ref: ACM_DOI, why: "처음" }, fakeDeps({ byDoi: { [ACM_DOI]: ACM } }).deps, NOW);
+    const [p] = await db.insert(papers).values({ kind: "uploaded", title: ACM_RECORD.title, doi: ACM_DOI }).returning();
+    const r = await capturePaper(db, { ref: ACM_DOI, why: "올린 뒤" }, fakeDeps().deps, at(DAY));
+    expect(r).toMatchObject({ status: "exists", paperId: p.id });
+    expect((await ledger(db)).map((x) => x.paperId)).toEqual([p.id, p.id]);
+    expect(await listOutsideCaptures(db)).toEqual([]);
+  });
+});
+
+describe("recaptureTransient — 다시 물어 arXiv 판 없이 답이 오면 그 답을 원장에 남긴다(2026-11-24)", () => {
+  beforeEach(() => clearUnitCooldowns());
+
+  it("알아본 논문이면 서재 밖 논문(그 ref의 미해결 행 전부) · 모르는 논문이면 답한 시각만 — 둘 다 notFound · 기억을 지운다", async () => {
+    const db = await createTestDb();
+    await capturePaper(db, { ref: ACM_DOI, why: "a" }, silentDeps().deps, NOW);
+    await capturePaper(db, { ref: ` ${ACM_DOI} `, why: "b" }, silentDeps().deps, at(HOUR));
+    await capturePaper(db, { ref: "Unknown To S2", why: "c" }, silentDeps().deps, NOW);
+    const report = await recaptureTransient(db, fakeDeps({ byDoi: { [ACM_DOI]: ACM } }).deps, { limit: 10, now: at(2 * DAY) });
+    expect(report).toEqual({ tried: 2, resolved: 0, notFound: 2, cleared: 0, skipped: 0, failed: [] });
+    expect(await memory(db)).toEqual([]);
+    const rows = await ledger(db);
+    expect(rows.filter((x) => x.refRaw === ACM_DOI).map((x) => [x.s2CheckedAt, x.s2Record?.s2Id])).toEqual([[at(2 * DAY), "S-ACM"], [at(2 * DAY), "S-ACM"]]);
+    expect(rows.find((x) => x.refRaw === "Unknown To S2")).toMatchObject({ s2CheckedAt: at(2 * DAY), s2Record: null });
+    expect(await countUnresolvedCaptures(db)).toBe(1);
+    expect((await listOutsideCaptures(db)).map((o) => [o.refs, o.repeats])).toEqual([[[ACM_DOI], 2]]);
   });
 });

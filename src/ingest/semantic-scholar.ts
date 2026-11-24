@@ -2,7 +2,7 @@ import type { AuthorPaperSnap } from "@/db/schema"; // 이 파일의 유일한 s
 
 const S2_BASE = "https://api.semanticscholar.org/graph/v1";
 const FIELDS =
-  "title,abstract,venue,publicationVenue,publicationDate,externalIds,authors.authorId,authors.name,authors.affiliations,citationCount,influentialCitationCount,referenceCount,fieldsOfStudy,tldr,openAccessPdf";
+  "title,abstract,venue,publicationVenue,publicationDate,year,externalIds,authors.authorId,authors.name,authors.affiliations,citationCount,influentialCitationCount,referenceCount,fieldsOfStudy,tldr,openAccessPdf";
 
 /** S2 publicationVenue(§9) — venue 문자열과 달리 약칭(alternate_names)·유형을 준다.
  * 실측(07-18): {id, name:"Neural Information Processing Systems", type:"conference",
@@ -23,6 +23,9 @@ export type PaperMeta = {
   abstract: string | null;
   venue: string | null;
   publicationDate: string | null;
+  /** S2 year — publicationDate가 없는 옛 논문에도 대개 있다(2026-11-24 대화 포착의 서재 밖 논문 서지 — capture.ts captureS2Record만 읽는다).
+   *  toPaperMeta는 늘 싣는다(없으면 null) — 선택 칸인 까닭은 S2가 아닌 폴백 메타·테스트 고정값(dblpKey와 같다). */
+  year?: number | null;
   arxivId: string | null;
   // §2.1 계량 — null=미수확
   citationCount: number | null;
@@ -63,6 +66,7 @@ export function toPaperMeta(raw: any): PaperMeta | null {
     abstract: raw.abstract ?? null,
     venue: raw.venue || null,
     publicationDate: raw.publicationDate ?? null,
+    year: numOrNull(raw.year),
     arxivId: raw.externalIds?.ArXiv ?? null,
     citationCount: raw.citationCount ?? null,
     influentialCitationCount: raw.influentialCitationCount ?? null,

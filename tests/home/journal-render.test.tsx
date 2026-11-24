@@ -23,7 +23,7 @@ const star = (id: string, extra: Partial<JournalStar> = {}): JournalStar => ({
 });
 const sess = (id: string, day: number, extra: Partial<Session>): Session => ({
   id, kind: "chat", label: id, why: null, at: D(day), day: `2026-10-${String(day).padStart(2, "0")}`,
-  topics: [], papers: [], revisits: [], unresolved: 0, batch: null, ...extra,
+  topics: [], papers: [], revisits: [], unresolved: 0, outside: 0, batch: null, ...extra,
 });
 
 const journal: Journal = {
@@ -44,7 +44,7 @@ const journal: Journal = {
     { from: "recommend:b1", to: "chat:2026-10-20:라우팅", kind: "cite", n: 1 },
   ],
   anchors: [{ id: "residual", name: "잔여", hue: "#888888" }],
-  totals: { stars: 4, revisitedStars: 1, revisits: 1, unresolved: 2 },
+  totals: { stars: 4, revisitedStars: 1, revisits: 1, unresolved: 2, outside: 0 },
 };
 
 describe("관측 일지 — 머리", () => {
@@ -125,8 +125,23 @@ describe("관측 일지 — 행", () => {
     expect(html).toContain("아직 못 찾은 별 2 — 포착했지만 논문을 얻지 못했다.");
   });
 
+  it("서재 밖 논문(2026-11-24) — 못 찾은 별과 따로: 행 수 줄 링크(회색 목록 자리 #capture-outside) · 펼침 한 줄 · 머리 수 줄(있을 때만)", () => {
+    const withOutside: Journal = {
+      ...journal,
+      sessions: journal.sessions.map((s, i) => (i === 3 ? { ...s, outside: 3 } : s)),
+      totals: { ...journal.totals, outside: 3 },
+    };
+    const html = render(withOutside, "s3");
+    expect(html).toMatch(/<a href="\/inbox\?stream=repair&amp;from=%2Fgraph%2Fjournal#capture-outside"[^>]*title="대화에서 다뤘지만 arXiv에 없는 논문[^"]*"[^>]*>서재 밖 논문 3편<\/a>/);
+    expect(html.replace(/<!-- -->/g, "")).toContain("서재 밖 논문 3편 — arXiv에 없는 논문이라 서재에 넣지 않았다(Semantic Scholar 확인). 대화 기록은 남는다.");
+    expect(html).toContain("아직 못 찾은 별 2 — 포착했지만 논문을 얻지 못했다."); // 못 찾은 별은 그대로
+    expect(countLine(withOutside).text).toBe("세션 4 · 별 4 · 다시 본 별 1 · 아직 못 찾은 별 2 · 서재 밖 논문 3편");
+    expect(countLine(journal).text).not.toContain("서재 밖"); // 없으면 수 줄에 싣지 않는다
+    expect(countLine(withOutside).title).toContain("서재 밖 논문 = 대화에서 다뤘지만 arXiv에 없는 논문(Semantic Scholar 확인");
+  });
+
   it("세션이 없으면 빈 상태 한 줄", () => {
-    const html = render({ sessions: [], threads: [], anchors: [], totals: { stars: 0, revisitedStars: 0, revisits: 0, unresolved: 0 } });
+    const html = render({ sessions: [], threads: [], anchors: [], totals: { stars: 0, revisitedStars: 0, revisits: 0, unresolved: 0, outside: 0 } });
     expect(html).toContain("아직 관측한 세션이 없다");
   });
 });
