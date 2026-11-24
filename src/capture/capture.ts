@@ -208,9 +208,11 @@ export async function identify(parsed: ParsedRef, deps: CaptureDeps): Promise<Id
       s2Record: meta ? captureS2Record(meta) : null,
     };
   }
+  // 제목 갈래는 출처 꼬리를 뗀 제목으로 묻는다(2026-11-24 — "(Amershi et al., CHI 2019)" 같은 꼬리를 붙인 채 물으면 S2 제목 맞추기가 못 찾아,
+  // S2가 아는 논문 수십 편이 "S2도 모름" 카드로 남았다). 대조(refMatchesTitle)는 전처럼 꼬리를 뗀 열쇠와 원문 열쇠 둘 다 본다.
   let meta = parsed.kind === "doi"
     ? await safe(() => deps.s2ByDoi(parsed.value))
-    : await safe(() => deps.s2MatchByTitle(parsed.value));
+    : await safe(() => deps.s2MatchByTitle(stripCitationTail(parsed.value)));
   if (parsed.kind === "title" && meta && !refMatchesTitle(parsed.value, meta.title)) {
     console.warn(`[capture] S2 제목 매칭 기각 — ref "${parsed.value}" ↔ S2 "${meta.title}"`);
     meta = null;

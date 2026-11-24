@@ -14,6 +14,8 @@
  *            (카드 로더와 같은 상수 · 신원 술어와 겹치지 않는다 — 모호한 저자는 소속 카드가 아니다). 한 방(두 술어의 OR)으로 센다.
  *            + 같은 사람일 수 있는 두 저자: author_merge_candidates 중 사람 차례 — authors/pair-awaiting PAIR_AWAITING_USER 한 벌(카드 로더와
  *            같은 상수 — 저자 스펙 §17.4). 저자 행이 아니라 쌍을 센다(카드 하나 = 쌍 하나).
+ *            세 술어 모두 사람에게 물을 만한 저자만 센다(2026-11-24 — 팀 보고서(저자 30명 이상)를 뺀 서재 논문 3편 이상, 쌍은 두 쪽 합 ·
+ *            src/authors/worth-asking.ts 한 벌). 빠진 것은 /status 한 줄(status-data)이 센다 — 기계 선별은 그대로다.
  *   alias    institution_aliases: institution_id IS NULL ∧ source = 'pending' ∧ verify_attempts ≥ INSTITUTION_VERIFY_MAX_ATTEMPTS
  *            (자동 처리가 포기한 것만 — 아직 시도 중인 pending은 기계 몫이고 "기관 아님" 판정은 끝난 일이다, H6) —
  *            verify/institution/select aliasesAwaitingUser 한 벌(카드 로더 load-alias.ts와 같은 함수 — 쓰이지 않는 옛 표기 제외)

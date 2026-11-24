@@ -12,7 +12,9 @@
  *
  * 셈(apply = false, 기본)은 쓰기 0 — 묻고 갈래만 센다(answerKind — settleS2Answer와 같은 순서). 적용은 settleS2Answer(다시 묻기 기억도 지운다).
  * S2가 답하지 못하면(429·5xx·망·회로 열림) failed — 적용이면 포착과 같이 다시 묻기 기억에 남긴다(bumpUnitFailure — s2 회차가 이어 묻는다 ·
- * 답이 없으니 다음 백필도 다시 묻는다). limit = 앞에서 몇 개 ref(셈 시험용). shouldStop(429 회로·Ctrl-C)이 서면 남은 ref는 세지 않고 stopped.
+ * 답이 없으니 다음 백필도 다시 묻는다). limit = 앞에서 몇 개 ref(셈 시험용). shouldStop(429 회로·Ctrl-C)이 서면 S2를 불러야 하는 ref는 세지 않고
+ * stopped — 단 묶음으로 이미 받은 DOI 답은 끝까지 쓴다(S2를 다시 부르지 않는다 — 2026-11-24 첫 적용: 제목을 묻다 회로가 28번째 ref에서 서자 받아 둔
+ * DOI 답까지 멈춰, 다시 돌릴 때마다 조금씩만 나아갔다).
  */
 import { and, asc, isNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
@@ -67,31 +69,34 @@ export const EXAMPLES_PER_CLASS = 5;
 
 type Target = { ref: string; parsed: ParsedRef | null; firstAt: number; failures: number };
 
-/** 아직 답이 없는 미해결 ref — 순서(머리 주석): 기억 없는 ref(먼저 포착한 순) → 기억 있는 ref(실패가 적은 순 → 먼저 포착한 순). */
-async function loadTargets(db: Db, log: (m: string) => void): Promise<Target[]> {
-  const rows = await db.select({ refRaw: paperCaptures.refRaw, capturedAt: paperCaptures.capturedAt, checkedAt: paperCaptures.s2CheckedAt })
+/** 아직 답이 없는 미해결 ref — 순서(머리 주석): 기억 없는 ref(먼저 포착한 순) → 기억 있는 ref(실패가 적은 순 → 먼저 포착한 순).
+ *  recheckUnknown이면 S2가 "모름"으로 답한 **제목** ref도 다시 묻는다(2026-11-24 — 출처 꼬리를 붙인 채 물어 S2가 못 찾은 ref를 꼬리를 뗀 제목으로
+ *  다시 묻는다. 모르는 DOI는 꼬리가 없으니 다시 묻지 않는다). */
+async function loadTargets(db: Db, log: (m: string) => void, recheckUnknown = false): Promise<Target[]> {
+  const rows = await db.select({ refRaw: paperCaptures.refRaw, capturedAt: paperCaptures.capturedAt, checkedAt: paperCaptures.s2CheckedAt, record: paperCaptures.s2Record })
     .from(paperCaptures).where(and(isNull(paperCaptures.paperId), isNull(paperCaptures.undoneAt)))
     .orderBy(asc(paperCaptures.capturedAt), asc(paperCaptures.id));
-  const byRef = new Map<string, { firstAt: number; checked: boolean }>();
+  const byRef = new Map<string, { firstAt: number; checked: boolean; known: boolean }>();
   for (const r of rows) {
     const k = refKeyOf(r.refRaw);
-    const cur = byRef.get(k) ?? { firstAt: r.capturedAt.getTime(), checked: false };
+    const cur = byRef.get(k) ?? { firstAt: r.capturedAt.getTime(), checked: false, known: false };
     cur.checked ||= r.checkedAt != null;
+    cur.known ||= r.record != null;
     byRef.set(k, cur);
   }
   const failures = new Map((await failingUnits(db, RECAPTURE_JOB, RECAPTURE_PREFIX, log)).map((u) => [u.unitId, u.failures] as const));
-  return [...byRef].filter(([, v]) => !v.checked)
+  return [...byRef].filter(([ref, v]) => !v.checked || (recheckUnknown && !v.known && resolveRef(ref)?.kind === "title"))
     .map(([ref, v]): Target => ({ ref, parsed: resolveRef(ref), firstAt: v.firstAt, failures: failures.get(recaptureUnitId(ref)) ?? 0 }))
     .sort((a, b) => Number(a.failures > 0) - Number(b.failures > 0) || a.failures - b.failures || a.firstAt - b.firstAt);
 }
 
 export async function backfillCaptureS2(
-  db: Db, deps: CaptureS2BackfillDeps, opts: { apply?: boolean; limit?: number | null; now?: Date; log?: (m: string) => void } = {},
+  db: Db, deps: CaptureS2BackfillDeps, opts: { apply?: boolean; limit?: number | null; now?: Date; log?: (m: string) => void; recheckUnknown?: boolean } = {},
 ): Promise<CaptureS2BackfillReport> {
   const apply = opts.apply === true;
   const now = opts.now ?? new Date();
   const log = opts.log ?? ((m: string) => console.warn(`[capture-s2-backfill] ${m}`));
-  const targets = await loadTargets(db, log);
+  const targets = await loadTargets(db, log, opts.recheckUnknown === true);
   const picked = opts.limit != null ? targets.slice(0, Math.max(0, opts.limit)) : targets;
   const report: CaptureS2BackfillReport = {
     apply, targets: targets.length, seen: 0, skipped: 0, byKind: { doi: 0, title: 0 },
@@ -132,9 +137,10 @@ export async function backfillCaptureS2(
   };
 
   for (const t of picked) {
-    if (deps.shouldStop?.()) { report.stopped = true; break; }
-    report.seen += 1;
     const parsed = t.parsed;
+    // 멈춤(회로·Ctrl-C) 뒤에도 묶음으로 받은 DOI 답은 쓴다 — S2를 불러야 하는 ref만 다음 백필로 남긴다(머리 주석).
+    if (deps.shouldStop?.() && !(parsed?.kind === "doi" && prefetched.has(parsed.value))) { report.stopped = true; continue; }
+    report.seen += 1;
     if (parsed === null || parsed.kind === "arxiv") { report.skipped += 1; continue; }
     report.byKind[parsed.kind] += 1;
     // 그 사이 서재에 생겼으면 S2 없이 잇는다(다시 묻기와 같다).

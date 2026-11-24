@@ -32,11 +32,14 @@ function meta(p: Partial<PaperMeta> & { s2Id: string; title: string }): PaperMet
 }
 
 /** 부른 기록이 남는 가짜 S2 — 표에 없으면 null(S2 404). */
+/** 가짜 S2 제목 맞추기 — 표의 열쇠는 ref 원문이어도 된다(포착은 출처 꼬리를 뗀 제목으로 묻는다 — capture.ts identify, 2026-11-24). */
+const byTitleKey = (table: Record<string, PaperMeta> | undefined, t: string): PaperMeta | null =>
+  table?.[t] ?? Object.entries(table ?? {}).find(([k]) => stripCitationTail(k) === t)?.[1] ?? null;
 function fakeDeps(table: { byArxiv?: Record<string, PaperMeta>; byTitle?: Record<string, PaperMeta>; byDoi?: Record<string, PaperMeta> } = {}) {
   const calls: string[] = [];
   const deps: CaptureDeps = {
     s2ByArxivId: async (id) => { calls.push(`arxiv:${id}`); return table.byArxiv?.[id] ?? null; },
-    s2MatchByTitle: async (t) => { calls.push(`title:${t}`); return table.byTitle?.[t] ?? null; },
+    s2MatchByTitle: async (t) => { calls.push(`title:${t}`); return byTitleKey(table.byTitle, t); },
     s2ByDoi: async (d) => { calls.push(`doi:${d}`); return table.byDoi?.[d] ?? null; },
   };
   return { deps, calls };
@@ -414,7 +417,7 @@ describe("capturePaper — 제목 매칭 대조(2026-11-07 실사례: S2 match �
     expect(r.status).toBe("unresolved");
     expect(r.title).toBe(BUBBLE);
     expect(r.paperId).toBeUndefined();
-    expect(calls).toEqual([`title:${BUBBLE}`]);
+    expect(calls).toEqual([`title:${stripCitationTail(BUBBLE)}`]);
     expect(await db.select().from(papers)).toEqual([]);
     expect(await ledger(db)).toEqual([expect.objectContaining({ id: r.captureId, paperId: null, refRaw: BUBBLE, resolvedBy: "none", undoneAt: null })]);
   });
@@ -461,7 +464,7 @@ describe("capturePaper — 제목 매칭 대조(2026-11-07 실사례: S2 match �
     await capturePaper(db, { ref: BUBBLE, why: "처음" }, deps, NOW);
     const again = await capturePaper(db, { ref: BUBBLE, why: "다시" }, deps, at(DAY));
     expect(again).toMatchObject({ status: "unresolved", knownUnresolved: true, title: BUBBLE });
-    expect(calls).toEqual([`title:${BUBBLE}`]);
+    expect(calls).toEqual([`title:${stripCitationTail(BUBBLE)}`]);
   });
 
   it("올바른 매칭 · arXiv ID 있음 — 꼬리·대소문자가 달라도 생성(resolved_by title) · 응답 title은 S2 제목", async () => {
@@ -564,7 +567,7 @@ describe("capturePaper — S2가 답하지 못하면 다시 묻기로 남긴다(
     const again = await capturePaper(db, { ref, why: "다음 날" }, s.deps, at(DAY));
     expect(again).toMatchObject({ status: "unresolved", retryLater: true });
     expect(again.knownUnresolved).toBeUndefined();
-    expect(s.calls).toEqual([`title:${ref}`, `title:${ref}`]);
+    expect(s.calls).toEqual([`title:${stripCitationTail(ref)}`, `title:${stripCitationTail(ref)}`]);
     expect(await memory(db)).toEqual([["s2", `capture:${ref}`, 2]]);
   });
 
@@ -605,7 +608,7 @@ describe("recaptureTransient — s2 회차가 S2가 답하지 못한 ref를 다�
     const { deps, calls } = fakeDeps({ byTitle: { [ref]: meta({ s2Id: "S-LLAP", title: ref, arxivId: "2401.12345" }) } });
     const report = await recaptureTransient(db, deps, { limit: 10, now: ROUND });
     expect(report).toEqual({ tried: 1, resolved: 1, notFound: 0, cleared: 0, skipped: 0, failed: [] });
-    expect(calls).toEqual([`title:${ref}`]);
+    expect(calls).toEqual([`title:${stripCitationTail(ref)}`]);
     const [p] = await db.select().from(papers);
     expect(p).toMatchObject({ arxivId: "2401.12345", entryVia: "chat_capture", entryBy: "agent" });
     expect(p.whyNote).toContain("첫 대화");

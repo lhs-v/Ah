@@ -11,7 +11,7 @@ import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { jobUnitFailures, paperCaptures, papers } from "@/db/schema";
 import { backfillCaptureS2, type CaptureS2BackfillDeps } from "@/capture/s2-backfill";
-import { recaptureUnitId } from "@/capture/capture";
+import { recaptureUnitId, stripCitationTail } from "@/capture/capture";
 import { countUnresolvedCaptures, listOutsideCaptures } from "@/capture/ledger";
 import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import type { PaperMeta } from "@/ingest/semantic-scholar";
@@ -33,6 +33,9 @@ const NOPE = "10.1000/unknown";
 const TITLE = "Designing Calm Technology (Mark Weiser, John Seely Brown, 1995)";
 
 /** 부른 기록이 남는 가짜 S2 — 묶음은 표에서, 한 편씩도 같은 표에서. */
+/** 가짜 S2 제목 맞추기 — 표의 열쇠는 ref 원문이어도 된다(포착은 출처 꼬리를 뗀 제목으로 묻는다 — capture.ts identify, 2026-11-24). */
+const byTitleKey = (table: Record<string, PaperMeta> | undefined, t: string): PaperMeta | null =>
+  table?.[t] ?? Object.entries(table ?? {}).find(([k]) => stripCitationTail(k) === t)?.[1] ?? null;
 function fakeS2(table: { byDoi?: Record<string, PaperMeta>; byTitle?: Record<string, PaperMeta> } = {}, opts: { batchThrows?: boolean; titleThrows?: boolean } = {}) {
   const calls: string[] = [];
   const deps: CaptureS2BackfillDeps = {
@@ -40,7 +43,7 @@ function fakeS2(table: { byDoi?: Record<string, PaperMeta>; byTitle?: Record<str
     s2MatchByTitle: async (t) => {
       calls.push(`title:${t}`);
       if (opts.titleThrows) throw new Error(S2_429);
-      return table.byTitle?.[t] ?? null;
+      return byTitleKey(table.byTitle, t);
     },
     batch: async (ids) => {
       calls.push(`batch:${ids.join(",")}`);
@@ -85,7 +88,7 @@ describe("backfillCaptureS2 — 셈(기본 — 쓰기 0)", () => {
       apply: false, targets: 5, seen: 5, skipped: 1, byKind: { doi: 3, title: 1 },
       counts: { outside: 3, unknown: 1, resolved: 0, failed: 0 }, batch: { asked: 3, known: 2, failed: false }, stopped: false,
     });
-    expect(calls).toEqual([`batch:DOI:${ACM},DOI:${IEEE},DOI:${NOPE}`, `title:${TITLE}`]);
+    expect(calls).toEqual([`batch:DOI:${ACM},DOI:${IEEE},DOI:${NOPE}`, `title:${stripCitationTail(TITLE)}`]);
     expect(r.examples.outside.map((e) => e.title)).toEqual(["The Information Visualizer", "The Eyes Have It", "Designing Calm Technology"]);
     expect(await db.select().from(paperCaptures)).toEqual(before); // 쓰기 0
   });
@@ -131,7 +134,7 @@ describe("backfillCaptureS2 — 적용", () => {
     const { deps, calls } = fakeS2(table);
     const r = await backfillCaptureS2(db, deps, { apply: true, now: NOW });
     expect(r.counts).toMatchObject({ resolved: 2, outside: 1, unknown: 1 });
-    expect(calls).toEqual([`batch:DOI:${ACM},DOI:${IEEE},DOI:${NOPE}`, `title:${TITLE}`]);
+    expect(calls).toEqual([`batch:DOI:${ACM},DOI:${IEEE},DOI:${NOPE}`, `title:${stripCitationTail(TITLE)}`]);
     expect((await rowsOf(db, IEEE)).map((x) => [x.paperId, x.resolvedBy])).toEqual([[p.id, "doi"]]);
     const [created] = await db.select().from(papers).where(eq(papers.arxivId, "2402.00009"));
     expect(created).toMatchObject({ entryVia: "chat_capture", entryBy: "agent", whyNote: "조용한 기술" });
@@ -144,7 +147,7 @@ describe("backfillCaptureS2 — 적용", () => {
     const r = await backfillCaptureS2(db, deps, { apply: true, now: NOW, log: () => {} });
     expect(r.batch).toEqual({ asked: 3, known: 0, failed: true });
     expect(r.counts).toEqual({ outside: 2, unknown: 1, resolved: 0, failed: 1 });
-    expect(calls).toEqual([`batch:DOI:${ACM},DOI:${IEEE},DOI:${NOPE}`, `doi:${ACM}`, `doi:${IEEE}`, `doi:${NOPE}`, `title:${TITLE}`]);
+    expect(calls).toEqual([`batch:DOI:${ACM},DOI:${IEEE},DOI:${NOPE}`, `doi:${ACM}`, `doi:${IEEE}`, `doi:${NOPE}`, `title:${stripCitationTail(TITLE)}`]);
     expect(await db.select({ unitId: jobUnitFailures.unitId, failures: jobUnitFailures.failures }).from(jobUnitFailures))
       .toEqual([{ unitId: recaptureUnitId(TITLE), failures: 1 }]);
     expect(await rowsOf(db, TITLE)).toEqual([expect.objectContaining({ s2CheckedAt: null, s2Record: null })]);
@@ -155,6 +158,32 @@ describe("backfillCaptureS2 — 적용", () => {
     await db.insert(jobUnitFailures).values({ job: "s2", unitId: recaptureUnitId(ACM), failures: 2, lastFailedAt: T(0), lastError: S2_429 });
     await backfillCaptureS2(db, fakeS2(S2_TABLE).deps, { apply: true, now: NOW });
     expect(await db.select().from(jobUnitFailures)).toEqual([]);
+  });
+
+  it("회로가 멈춰도 묶음으로 받은 DOI 답은 끝까지 쓴다 — S2를 불러야 하는 ref(제목)만 다음 백필로 남긴다", async () => {
+    const db = await seed();
+    const { deps, calls } = fakeS2(S2_TABLE);
+    let batched = false;
+    const r = await backfillCaptureS2(db, {
+      ...deps, batch: async (ids) => { const m = await deps.batch!(ids); batched = true; return m; }, shouldStop: () => batched,
+    }, { apply: true, now: NOW });
+    expect(r).toMatchObject({ stopped: true, seen: 3, counts: { outside: 2, unknown: 1, resolved: 0, failed: 0 } });
+    expect(calls).toEqual([`batch:DOI:${ACM},DOI:${IEEE},DOI:${NOPE}`]); // 한 편씩 부르지 않았다
+    expect((await rowsOf(db, ACM)).every((x) => x.s2Record != null)).toBe(true);
+    expect(await rowsOf(db, TITLE)).toEqual([expect.objectContaining({ s2CheckedAt: null, s2Record: null })]); // 제목은 다음 백필
+  });
+
+  it("recheckUnknown — S2가 모른다던 제목 ref를 꼬리를 뗀 제목으로 다시 묻는다(모르는 DOI는 다시 묻지 않는다)", async () => {
+    const db = await seed();
+    await backfillCaptureS2(db, fakeS2({ byDoi: S2_TABLE.byDoi }).deps, { apply: true, now: NOW }); // 제목 표가 비어 TITLE은 "모름"
+    expect(await rowsOf(db, TITLE)).toEqual([expect.objectContaining({ s2Record: null, s2CheckedAt: expect.any(Date) })]);
+    expect((await backfillCaptureS2(db, fakeS2(S2_TABLE).deps, { now: NOW })).targets).toBe(1); // 보통은 arXiv ref뿐(묻지 않는 갈래)
+    const { deps, calls } = fakeS2(S2_TABLE);
+    const r = await backfillCaptureS2(db, deps, { apply: true, now: NOW, recheckUnknown: true });
+    expect(r.targets).toBe(2); // arXiv ref + 다시 묻는 제목 — 모르는 DOI(NOPE)는 빠진다
+    expect(calls).toEqual([`title:${stripCitationTail(TITLE)}`]);
+    expect(r.counts).toMatchObject({ outside: 1, unknown: 0 });
+    expect((await rowsOf(db, TITLE))[0].s2Record).toMatchObject({ s2Id: "S-CALM", title: "Designing Calm Technology" });
   });
 
   it("shouldStop이 서면 남은 ref는 세지 않고 stopped", async () => {

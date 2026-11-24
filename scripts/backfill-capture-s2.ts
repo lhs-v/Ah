@@ -4,6 +4,7 @@
  *   `sh scripts/mac/run.sh npx tsx --env-file=.env.local scripts/backfill-capture-s2.ts --limit 10`  = 앞 10개 ref만 셈(S2 조회는 하고 DB 쓰기 0)
  *   `sh scripts/mac/run.sh npx tsx --env-file=.env.local scripts/backfill-capture-s2.ts`             = 전부 셈
  *   `sh scripts/mac/run.sh npx tsx --env-file=.env.local scripts/backfill-capture-s2.ts --apply`     = 쓴다
+ *   `… --apply --recheck-unknown` = S2가 "모름"이라던 제목 ref도 출처 꼬리를 뗀 제목으로 다시 묻는다(2026-11-24 — 꼬리를 붙인 채 물어 못 찾은 ref)
  * 하는 일은 src/capture/s2-backfill.ts backfillCaptureS2 한 벌이다(대상·순서·갈래 — 그 파일 머리 · 묻기는 포착과 같은 identify, 쓰기는 다시 묻기와
  * 같은 settleS2Answer) — 여기는 인자·연결·S2 429 회로·신호·출력만 쥔다. DOI는 먼저 묶음 한 번(s2PaperMetaBatch "DOI:…" — 같은 칸·같은 해석),
  * 제목은 한 편씩(S2_PACE_MS 간격). 모든 S2 호출에 같은 429 회로(s2Circuit — 연속 거절이면 멈춘다)를 건다. **S2 키 한도는 데몬의 s2·authors 잡과
@@ -25,20 +26,22 @@ function log(msg: string) {
 }
 
 /** --apply · --limit N(또는 --limit=N). 그 밖은 거부. */
-function parseArgs(argv: string[]): { apply: boolean; limit: number | null } | string {
+function parseArgs(argv: string[]): { apply: boolean; limit: number | null; recheckUnknown: boolean } | string {
   let apply = false;
+  let recheckUnknown = false;
   let limit: number | null = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--apply") apply = true;
+    else if (a === "--recheck-unknown") recheckUnknown = true;
     else if (a === "--limit" || a.startsWith("--limit=")) {
       const v = a === "--limit" ? argv[++i] : a.slice("--limit=".length);
       const n = Number(v);
       if (!Number.isInteger(n) || n < 1) return `--limit 값이 1 이상의 정수가 아니다: ${v}`;
       limit = n;
-    } else return `알 수 없는 인자: ${a} — 인자는 --apply · --limit N 둘이다(없으면 셈만)`;
+    } else return `알 수 없는 인자: ${a} — 인자는 --apply · --limit N · --recheck-unknown이다(없으면 셈만)`;
   }
-  return { apply, limit };
+  return { apply, limit, recheckUnknown };
 }
 
 async function main() {
@@ -46,7 +49,7 @@ async function main() {
   if (typeof args === "string") { log(args); process.exit(2); }
   const url = process.env.DATABASE_URL;
   if (!url) { log("DATABASE_URL 미설정 — --env-file=.env.local 로 실행하세요"); process.exit(1); }
-  log(`${args.apply ? "APPLY — S2의 답을 원장에 쓴다(서재 밖 논문은 카드에서 회색 목록으로)" : "DRY-RUN(셈만 — DB 쓰기 0, --apply로 적용)"}${args.limit ? ` · 앞 ${args.limit}개 ref` : ""}`);
+  log(`${args.apply ? "APPLY — S2의 답을 원장에 쓴다(서재 밖 논문은 카드에서 회색 목록으로)" : "DRY-RUN(셈만 — DB 쓰기 0, --apply로 적용)"}${args.limit ? ` · 앞 ${args.limit}개 ref` : ""}${args.recheckUnknown ? " · S2가 모른다던 제목 ref도 다시 묻는다" : ""}`);
   let stopRequested = false;
   process.on("SIGINT", () => {
     if (stopRequested) process.exit(1);
@@ -64,7 +67,7 @@ async function main() {
         s2MatchByTitle: circuit.guard(s2MatchByTitle), s2ByDoi: circuit.guard(s2ByDoi), batch: circuit.guard(s2PaperMetaBatch),
         shouldStop: () => stopRequested || circuit.tripped(), paceMs: S2_PACE_MS,
       },
-      { apply: args.apply, limit: args.limit, log },
+      { apply: args.apply, limit: args.limit, log, recheckUnknown: args.recheckUnknown },
     );
     log(`아직 S2 답이 없는 미해결 ref ${r.targets}개 — 이번에 본 ${r.seen}개(DOI ${r.byKind.doi} · 제목 ${r.byKind.title} · 묻지 않음 ${r.skipped})`
       + `${r.stopped ? "(멈춤 — 남은 ref는 다음에)" : ""} · S2 재시도 ${s2RetryCount()}회`);
