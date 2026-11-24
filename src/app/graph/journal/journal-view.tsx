@@ -10,12 +10,14 @@ import { CONTENT_MAX_W, FS, FS_BADGE, GAP, PAGE_PAD } from "@/app/home/home-scal
 import JournalScroll from "./journal-scroll";
 import { JOURNAL_CSS, Legend, MAP_LINE, READING_LINE } from "./journal-ui";
 
-/** 수 줄 — "세션 N · 별 N · 다시 본 별 N · 아직 못 찾은 별 N". 다시 본 별은 서로 다른 논문 수, 재관측 횟수는 title. */
+/** 수 줄 — "세션 N · 별 N · 다시 본 별 N · 아직 못 찾은 별 N(· 서재 밖 논문 N편)". 다시 본 별은 서로 다른 논문 수, 재관측 횟수는 title.
+ *  서재 밖 논문(arXiv에 없는 논문 — 2026-11-24)은 못 찾은 별에 세지 않고 따로 적는다(있을 때만). */
 export function countLine(j: Journal): { text: string; title: string } {
   const t = j.totals;
   return {
-    text: `세션 ${j.sessions.length} · 별 ${t.stars} · 다시 본 별 ${t.revisitedStars} · 아직 못 찾은 별 ${t.unresolved}`,
-    title: `별 = 서재 논문(처음 들어온 세션에 한 번) · 다시 본 별 = 다른 질문이 다시 가리킨 논문(재관측 ${t.revisits}회) · 못 찾은 별 = 포착했지만 논문을 얻지 못한 ref`,
+    text: `세션 ${j.sessions.length} · 별 ${t.stars} · 다시 본 별 ${t.revisitedStars} · 아직 못 찾은 별 ${t.unresolved}${t.outside > 0 ? ` · 서재 밖 논문 ${t.outside}편` : ""}`,
+    title: `별 = 서재 논문(처음 들어온 세션에 한 번) · 다시 본 별 = 다른 질문이 다시 가리킨 논문(재관측 ${t.revisits}회) · 못 찾은 별 = 포착했지만 논문을 얻지 못한 ref`
+      + " · 서재 밖 논문 = 대화에서 다뤘지만 arXiv에 없는 논문(Semantic Scholar 확인 — 서재는 arXiv 논문만 들인다)",
   };
 }
 

@@ -15,6 +15,9 @@ import { loadInboxCounts } from "@/inbox/counts";
 import { retryCapture, undoCapture } from "@/capture/actions";
 import InboxStage from "@/app/inbox/inbox-stage";
 import { CAPTURE_QUESTION, CAPTURE_TAG, arxivSearchHref } from "@/app/inbox/capture-card";
+import OutsideLibrary, { outsideMetaParts } from "@/app/inbox/outside-library";
+import { OUTSIDE_LIBRARY_ANCHOR, OUTSIDE_LIBRARY_NOTE, outsideLibraryHeading } from "@/app/inbox/outside-words";
+import type { OutsideCapture } from "@/capture/ledger";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 const render = (el: React.ReactElement) =>
@@ -169,5 +172,59 @@ describe("ref 단위(일지 2묶음 F — 같은 ref를 다른 대화가 다시 
     }
     const deck = await loadRepairDeck(db);
     expect(deck.items.flatMap((c) => (c.stage === "capture" ? [c.capture.id] : []))).toEqual([other.id]);
+  });
+});
+
+describe("서재 밖 논문(2026-11-24 — S2가 알아봤는데 arXiv 판 없음)은 카드가 아니라 회색 기록 목록", () => {
+  const RECORD = { s2Id: "S-ACM", title: "The Information Visualizer", year: 1991, venue: "CHI", doi: "10.1145/108844.108874", openPdfUrl: "https://example.org/iv.pdf" };
+
+  it("덱·대기 수에 들지 않고 deck.outside에 선다(ref 단위 · 포착 횟수 · 가장 늦은 이유) — 카드 술어와 겹치지 않는다", async () => {
+    const { db, rep, open } = await seed();
+    await db.insert(paperCaptures).values([
+      { refRaw: "10.1145/108844.108874", resolvedBy: "none", why: "처음", capturedAt: AT, s2CheckedAt: AT, s2Record: RECORD },
+      { refRaw: "10.1145/108844.108874", resolvedBy: "none", why: "다른 대화에서 다시", capturedAt: LATER, s2CheckedAt: AT, s2Record: RECORD },
+      { refRaw: "Unknown To S2", resolvedBy: "none", why: "S2도 모름", capturedAt: LATER, s2CheckedAt: AT }, // 답은 했지만 모름 — 카드
+    ]);
+    const deck = await loadRepairDeck(db);
+    expect(deck.items.map((c) => (c.stage === "capture" ? c.capture.refRaw : c.paper.id))).toEqual([rep.id, "Venue Only Paper", "Unknown To S2"]);
+    expect(deck.total).toBe(3);
+    expect((await loadInboxCounts(db)).repair).toBe(3);
+    expect(deck.outside).toEqual([{ key: "s2:S-ACM", refs: ["10.1145/108844.108874"], record: RECORD, repeats: 2, why: "다른 대화에서 다시", lastCapturedAt: LATER.toISOString() }]);
+    expect(open.id).toBeTruthy();
+  });
+
+  const item = (extra: Partial<OutsideCapture["record"]> = {}, repeats = 2): OutsideCapture => ({
+    key: "s2:S-ACM", refs: ["10.1145/108844.108874"], record: { ...RECORD, ...extra }, repeats, why: "다른 대화에서 다시", lastCapturedAt: LATER.toISOString(),
+  });
+
+  it("목록 머리(접힌 줄) · 펼친 첫 줄 · 한 줄 = 제목 / 해 · 출처 · DOI 링크 · 공개 PDF · N번 포착 / 이유(마지막 포착 시각 title)", () => {
+    const html = render(<OutsideLibrary items={[item()]} />).replace(/<!-- -->/g, "");
+    expect(html).toContain(`<details id="${OUTSIDE_LIBRARY_ANCHOR}"`);
+    expect(html).toContain(`${outsideLibraryHeading(1)}</summary>`);
+    expect(outsideLibraryHeading(1)).toBe("서재 밖 논문 — arXiv에 없는 논문(Semantic Scholar 확인) 1편 · 판단할 것 없음");
+    expect(html).toContain(OUTSIDE_LIBRARY_NOTE);
+    expect(OUTSIDE_LIBRARY_NOTE).toBe("서재는 arXiv 논문만 들인다. 대화에서 다룬 기록과 이유는 여기 남는다.");
+    expect(html).toContain(">The Information Visualizer</div>");
+    expect(html).toContain('href="https://doi.org/10.1145/108844.108874"');
+    expect(html).toContain(">DOI 10.1145/108844.108874 ↗</a>");
+    expect(html).toContain('href="https://example.org/iv.pdf"');
+    expect(html).toContain(">공개 PDF ↗</a>");
+    expect(html).toContain('title="마지막 포착 10-19 07:00">이유: 다른 대화에서 다시</div>');
+    expect(outsideMetaParts(item()).map((p) => p.text)).toEqual(["1991", "CHI", "DOI 10.1145/108844.108874 ↗", "공개 PDF ↗", "2번 포착"]);
+  });
+
+  it("DOI가 없으면 Semantic Scholar 링크 · 공개 PDF·해·출처가 없으면 그 조각을 빼고 잇는다 · 한 번 포착도 적는다", () => {
+    const parts = outsideMetaParts(item({ doi: null, openPdfUrl: null, year: null, venue: null }, 1));
+    expect(parts).toEqual([
+      { key: "s2", text: "Semantic Scholar ↗", href: "https://www.semanticscholar.org/paper/S-ACM" },
+      { key: "count", text: "1번 포착" },
+    ]);
+  });
+
+  it("목록이 비면 아무것도 그리지 않는다 · 카드가 없어도 수집 복구 무대 아래 목록은 선다(진행할 목록 없음 + 회색 목록)", () => {
+    expect(render(<OutsideLibrary items={[]} />)).toBe("");
+    const html = render(<InboxStage stream="repair" items={[]} below={<OutsideLibrary items={[item()]} />} />);
+    expect(html).toContain("진행할 목록 없음");
+    expect(html).toContain(outsideLibraryHeading(1));
   });
 });

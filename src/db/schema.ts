@@ -10,7 +10,7 @@ import { ANCHOR_KINDS } from "../anchors/vocab";
 import { CARD_STATUSES, FAMILIES, KIND_IDS, SUBJECT_KINDS } from "../spotlight/kinds";
 import type { CardFactors, CardPayload } from "../spotlight/types";
 // 대화 포착 어휘(2026-10-19 MCP 커넥터 포착 §4-5). 상대 경로인 이유는 위 ../jobs/ids와 같다.
-import { CAPTURE_RESOLVED_BY, CAPTURE_SURFACES } from "../capture/vocab";
+import { CAPTURE_RESOLVED_BY, CAPTURE_SURFACES, type CaptureS2Record } from "../capture/vocab";
 // 추천 어휘·형(2026-10-21 추천 스펙 §2·§3). 상대 경로인 이유는 위 ../jobs/ids와 같다. types는 타입만 — 번들에서 지워진다.
 import { RECOMMEND_ACTIONS, RECOMMEND_EXCLUDED, RECOMMEND_SLOTS, RECOMMEND_TRIGGERS } from "../recommend/vocab";
 import type { CandidateSources, InterestProfile, LlmHint, PickComponents, ProfileSnapshot } from "../recommend/types";
@@ -1708,6 +1708,11 @@ export const paperCaptures = pgTable("paper_captures", {
   topic: text("topic"),
   capturedAt: timestamp("captured_at").notNull().defaultNow(),
   undoneAt: timestamp("undone_at"),
+  // S2가 이 ref에 답한 것(2026-11-24 — 0078, 추가만). s2_checked_at = S2가 답한 시각(알아봤든 모르든 — 백필이 이미 물은 ref를 건너뛰는 표지 ·
+  // S2가 답하지 못한 던짐은 찍지 않는다: 그건 다시 묻기 기억이 맡는다). s2_record = S2가 알아봤는데 arXiv 판이 없던 논문의 서지(서재 밖 논문 —
+  // 인박스 카드가 아니라 기록, UNRESOLVED_CAPTURE가 뺀다). 같은 ref(trim)의 미해결 행은 같은 답을 갖는다(src/capture/capture.ts noteS2Answer).
+  s2CheckedAt: timestamp("s2_checked_at"),
+  s2Record: jsonb("s2_record").$type<CaptureS2Record>(),
 }, (t) => [
   index("paper_captures_paper_idx").on(t.paperId),
   index("paper_captures_captured_idx").on(t.capturedAt),

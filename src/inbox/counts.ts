@@ -4,8 +4,10 @@
  * 내비 뱃지(layout)·홈 판단 대기·/status 대기열·인박스 레일이 이것만 읽는다(구 loadOpsQueueCounts를 대체 — 그것은
  * 인용·여정·출처·개념 넷만 셌고 뱃지는 출처를 뺐으며, 저자·표기는 어디에도 없었다).
  *
- *   repair   loadJourneyQueue.remaining(여정에 남은 **논문 수** — 카드 수가 아니다, §6.1) + 대화 포착 unresolved 원장 행 수
- *            (capture/ledger countUnresolvedCaptures — arXiv ID를 넣거나 무시해야 끝나는 일, 2026-10-19 MCP 커넥터 포착 §4-3)
+ *   repair   loadJourneyQueue.remaining(여정에 남은 **논문 수** — 카드 수가 아니다, §6.1) + 대화 포착 unresolved ref 수
+ *            (capture/ledger countUnresolvedCaptures — arXiv ID를 넣거나 무시해야 끝나는 일, 2026-10-19 MCP 커넥터 포착 §4-3). 서재 밖 논문
+ *            (S2가 알아봤는데 arXiv 판이 없는 ref — 2026-11-24)은 세지 않는다: 할 일이 아니라 기록이다(같은 술어 UNRESOLVED_CAPTURE가 뺀다 —
+ *            수집 복구의 회색 목록만 보인다)
  *   author   신원: authors.identity_verdict = 'ambiguous' ∧ identity_checked_at IS NOT NULL(재검증 대기는 검증기 차례) —
  *            identity-guards AMBIGUOUS_AWAITING_USER 한 벌(카드 로더 load-author.ts와 같은 상수)
  *            + 지금 소속: 검증기가 출처로 확인하지 못해 사람 차례인 저자 — verify/author/affiliation-review AFFILIATION_AWAITING_USER 한 벌

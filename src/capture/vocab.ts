@@ -20,3 +20,12 @@ export const CAPTURE_SURFACE_LABEL: Record<CaptureSurface, string> = { app: "앱
 export function isCaptureSurface(x: unknown): x is CaptureSurface {
   return typeof x === "string" && (CAPTURE_SURFACES as readonly string[]).includes(x);
 }
+
+/**
+ * S2가 ref를 알아봤는데 arXiv 판이 없던 논문의 서지(2026-11-24 — 원장 칸 paper_captures.s2_record, 0078). 서재는 arXiv 논문만 들이므로(스펙 §8
+ * 비arXiv 인입 이월) 이 ref는 카드가 아니라 기록이다 — 인박스 수집 복구의 회색 목록 "서재 밖 논문"·관측 일지·MCP 응답이 이 값을 읽는다.
+ * 값은 S2 응답 그대로(연도는 S2 year, 없으면 publicationDate 앞 넷 · 출처는 venue 문자열 · openPdfUrl은 공개 PDF가 있을 때만).
+ */
+export type CaptureS2Record = {
+  s2Id: string; title: string; year: number | null; venue: string | null; doi: string | null; openPdfUrl: string | null;
+};
