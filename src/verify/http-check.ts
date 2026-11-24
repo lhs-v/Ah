@@ -146,6 +146,13 @@ function decodeEntities(s: string): string {
 }
 
 /**
+ * 주석·스크립트·스타일·SVG·템플릿을 **앞에서부터 한 번에** 고른다 — 먼저 시작한 것이 이긴다(브라우저와 같다). 따로 차례로 걷으면 스크립트 안의
+ * `<!--`(옛 페이지가 스크립트를 숨기던 관례 — 닫는 `-->` 없이 `</script>`로 끝난다)를 주석 시작으로 읽어 다음 `-->`까지 본문을 통째로 삼킨다
+ * (2026-11-24 gabgoh.github.io: "I'm Gabe, machine learning researcher at OpenAI."가 사라져 "페이지에 그 문장도 기관 이름도 없음").
+ */
+const HIDDEN_BLOCK = /<!--[\s\S]*?(?:-->|$)|<script\b([^>]*)>([\s\S]*?)<\/script\s*>|<(style|svg|template)\b[^>]*>[\s\S]*?<\/\3\s*>/gi;
+
+/**
  * HTML → 사람이 읽는 글(순수). 실행 스크립트·스타일·SVG·템플릿·주석은 버리고, 데이터 스크립트(type에 json — JSON-LD·__NEXT_DATA__)의 글은
  * 남긴다(자바스크립트로 그리는 페이지는 본문이 비어도 그 안에 글이 있곤 하다). 설명 메타(description·og:description·twitter:description·
  * og:title)의 content를 앞에 싣는다. 태그는 공백으로 바꿔(이웃 요소의 낱말이 붙지 않게) 문자 참조를 풀고 공백을 하나로 고른다.
@@ -159,9 +166,8 @@ export function htmlToText(html: string): string {
     if (c) metas.push(c[1] ?? c[2] ?? "");
   }
   const body = html
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (_m, attrs: string, inner: string) => (/type\s*=\s*["']?[^"'\s>]*json/i.test(attrs) ? ` ${inner} ` : " "))
-    .replace(/<(style|svg|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
+    .replace(HIDDEN_BLOCK, (_m, attrs: string | undefined, inner: string | undefined) =>
+      (attrs != null && /type\s*=\s*["']?[^"'\s>]*json/i.test(attrs) ? ` ${inner ?? ""} ` : " "))
     .replace(/<\/?[a-z][^>]*>/gi, " ");
   return decodeEntities([...metas, body].join(" ")).replace(/\s+/g, " ").trim();
 }
@@ -193,8 +199,22 @@ async function readCapped(res: Response, max: number): Promise<Uint8Array> {
   return out;
 }
 
-/** 글자 인코딩 — 응답 헤더 charset → 앞쪽 <meta charset> → UTF-8. 모르는 이름이면 UTF-8. */
-function decodeBody(bytes: Uint8Array, contentType: string): string {
+/** 바이트 순서 표시(BOM) → 인코딩. 있으면 헤더·메타보다 먼저다(WHATWG 인코딩 판독 순서 — 브라우저도 BOM을 먼저 본다). */
+function bomEncoding(bytes: Uint8Array): "utf-8" | "utf-16le" | "utf-16be" | null {
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return "utf-8";
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
+  return null;
+}
+
+/**
+ * 글자 인코딩 — BOM → 응답 헤더 charset → 앞쪽 <meta charset> → UTF-8. 모르는 이름이면 UTF-8. BOM이 먼저인 까닭(2026-11-24): Word로 만든
+ * 홈페이지는 UTF-16LE + BOM인데 `text/html`(charset 없음)로 오고, 그 메타는 UTF-16이라 latin1 머리에서 읽히지 않는다 — UTF-8로 풀면 글자가
+ * 깨져 "페이지에서 그 문장을 찾지 못함"이 된다(people.eecs.berkeley.edu/~istoica/). BOM 글자는 TextDecoder가 떼어 낸다.
+ */
+export function decodeBody(bytes: Uint8Array, contentType: string): string {
+  const bom = bomEncoding(bytes);
+  if (bom != null) return new TextDecoder(bom).decode(bytes);
   const head = new TextDecoder("latin1").decode(bytes.subarray(0, 4096));
   const label = /charset\s*=\s*["']?([\w.:-]+)/i.exec(contentType)?.[1] ?? /<meta\b[^>]*charset\s*=\s*["']?([\w.:-]+)/i.exec(head)?.[1] ?? "utf-8";
   try {

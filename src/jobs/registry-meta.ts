@@ -80,13 +80,15 @@ export const JOB_META: Record<JobId, JobMeta> = {
     },
     defaults: { enabled: true, perHour: 5 }, usesProvider: true, usesWindow: true, cheapBacklog: true,
   },
-  // 출처: src/verify/author/select.ts(서재 ≥ AUTHOR_ENTITY_MIN_PAPERS(3) ∧ s2 ∧ snapshot · 갱신 요청 · attempts<3) · 스펙 §1(0/113)
+  // 출처: src/verify/author/select.ts(서재 ≥ AUTHOR_ENTITY_MIN_PAPERS(3) ∧ s2 ∧ snapshot · 갱신 요청 · attempts<3 · 지금 소속 다시 찾기 버킷 1·4 —
+  //       AFFILIATION_RECHECK_DAYS(30)) · apply.ts(소속은 규칙·페이지 확인 뒤에만 · 걸린 제안은 사유와 함께 인박스로) · prompt.ts buildAffiliationPrompt ·
+  //       src/authors/worth-asking.ts(인박스는 팀 보고서를 뺀 서재 3편 이상만 — 선별은 그대로) · 저자 스펙 §16·§16.6 · 스펙 §1(0/113)
   "verify.author": {
     id: "verify.author", group: "llm", mode: "batch", label: "저자 검증", unit: "저자",
     describe: {
-      what: "서재 논문 3편 이상 저자의 신원을 S2와 웹 검색으로 확인해 프로필(누구인가)을 쓰고, 교정·모호 판정을 남긴다.",
-      when: "최초 검증 전이거나 [갱신]이 요청된 저자(자동 시도 3회 미만)가 있을 때, 조용한 시간 창 안에서 시간당 상한까지.",
-      why: "이름이 같은 다른 사람을 한 페이지에 섞지 않게 하는 확인이다. 벤치마크 검증이 예산을 먼저 먹어 저자 검증이 한 건도 돌지 못하던 굶김(113명 중 0)을 끊는다.",
+      what: "서재 논문 3편 이상 저자의 신원을 S2와 웹 검색으로 확인해 프로필(누구인가)을 쓰고, 교정·모호 판정을 남긴다. 지금 소속은 그 소속을 직접 적은 페이지를 받아 문장을 확인한 뒤에만 적고, 확인하지 못하면 찾은 페이지·문장과 그 까닭을 인박스 저자 흐름에 남긴다. 그렇게 남은 저자는 지금 소속만 묻는 짧은 호출로 다시 찾는다(신원·프로필은 건드리지 않는다).",
+      when: "최초 검증 전이거나 [갱신]이 요청된 저자(자동 시도 3회 미만)가 있을 때, 조용한 시간 창 안에서 시간당 상한까지. 지금 소속이 사람 확인을 기다리는 저자는 [갱신]·인박스 '다시 찾기' 요청이면 곧바로, 요청이 없어도 마지막 확인에서 30일이 지나면 지금 소속만 다시 묻는다('모름으로 두기'로 닫은 저자는 다시 묻지 않는다).",
+      why: "이름이 같은 다른 사람을 한 페이지에 섞지 않게 하는 확인이다. 벤치마크 검증이 예산을 먼저 먹어 저자 검증이 한 건도 돌지 못하던 굶김(113명 중 0)을 끊는다. 지금 소속은 프로필 전체를 다시 쓰는 무거운 호출의 한 칸으로는 제대로 찾지 않아(2026-11-24 소속 카드 27건 중 22건은 소속을 찾은 이야기조차 없었다) 따로 짧게 묻는다. 인박스에는 팀 보고서를 뺀 서재 논문이 3편 이상인 저자만 올린다 — 검증은 그대로 다 한다.",
     },
     defaults: { enabled: true, perHour: 5 }, usesProvider: true, usesWindow: true, cheapBacklog: true,
   },

@@ -199,17 +199,22 @@ export async function searchAgain(it: AuthorAffiliationItem): Promise<StageResul
   return { ok: true, summary: `${it.name} — 지금 소속 다시 찾기 요청(다음 회차)${tail}` };
 }
 
+/** 검증기 제안의 페이지 주소 — 링크로 그릴 수 있는 http(s)만(원장은 쓸 때 이미 걸렀다 — 화면에서 한 번 더). */
+const proposedHref = (url: string): string | null => (/^https?:\/\//i.test(url) ? url : null);
+
 function AffiliationEvidence({ item: it, from, decide, registerLocal }: EvidenceProps<AuthorAffiliationItem>) {
   const urlRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => registerLocal(SOURCE_KEY, () => urlRef.current?.focus()), [registerLocal]);
-  const [name, setName] = useState(it.proposed?.name ?? it.previous ?? "");
-  const [url, setUrl] = useState(it.proposed?.url ?? "");
-  const [quote, setQuote] = useState(it.proposed?.quote ?? "");
+  // 검증기 제안으로 미리 채운다 — 규칙에 걸려 남긴 제안(빈 칸이 있을 수 있다)도 같다: 사람이 맞으면 [확인하고 적기] 한 번(저자 스펙 §16.4).
+  const [name, setName] = useState(it.proposed?.name || it.previous || "");
+  const [url, setUrl] = useState(it.proposed?.url || "");
+  const [quote, setQuote] = useState(it.proposed?.quote || "");
   const submit = (e: FormEvent) => {
     e.preventDefault();
     decide(submitSource(it, { name, url, quote })); // 제출 시점에 동기로(계약)
   };
   const asOf = asOfText(it.proposed?.asOf ?? null);
+  const href = it.proposed ? proposedHref(it.proposed.url) : null;
   const input = { ...field, width: "100%", maxWidth: "100%", boxSizing: "border-box" as const };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner, fontSize: FS[0], lineHeight: 1.5 }}>
@@ -228,10 +233,11 @@ function AffiliationEvidence({ item: it, from, decide, registerLocal }: Evidence
           <span style={fieldLabel}>검증기가 찾은 곳</span>
           <span>
             {it.proposed.name}
-            {" · "}<a href={it.proposed.url} target="_blank" rel="noreferrer" style={{ ...linkStyle, wordBreak: "break-all" }}>{it.proposed.url} ↗</a>
+            {it.proposed.name && href && " · "}
+            {href && <a href={href} target="_blank" rel="noreferrer" style={{ ...linkStyle, wordBreak: "break-all" }}>{href} ↗</a>}
             {asOf && <span style={{ color: "var(--muted)" }}>{` · ${asOf}`}</span>}
           </span>
-          <q style={{ color: "var(--muted)", wordBreak: "break-word" }}>{it.proposed.quote}</q>
+          {it.proposed.quote && <q style={{ color: "var(--muted)", wordBreak: "break-word" }}>{it.proposed.quote}</q>}
         </div>
       )}
       <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: GAP.inner }}>

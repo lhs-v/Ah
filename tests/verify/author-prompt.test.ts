@@ -2,8 +2,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { authors, entityRevisions, entitySections, papers, paperAuthors } from "@/db/schema";
-import { buildAuthorPrompt, AUTHOR_PROFILE_VERSION } from "@/verify/author/prompt";
+import { authorIdentityRevisions, authors, entityRevisions, entitySections, papers, paperAuthors } from "@/db/schema";
+import { AFFILIATION_RULE_LINES, AFFILIATION_SCHEMA, buildAffiliationPrompt, buildAuthorPrompt, AUTHOR_PROFILE_VERSION } from "@/verify/author/prompt";
 import { selectAuthorTargets } from "@/verify/author/select";
 import { observeAuthorAffiliation } from "@/institutions/relations";
 import { seedAuthor, snapshotHitting, snapshotOf, snapPaper } from "./author-fixture";
@@ -104,3 +104,34 @@ describe("buildAuthorPrompt", () => {
     expect(AUTHOR_PROFILE_VERSION).toBe("ap2");
   });
 });
+
+describe("buildAffiliationPrompt — 지금 소속만 묻는 짧은 프롬프트(저자 스펙 §16.6)", () => {
+  it("🔴 같은 규율 줄·같은 칸 · 알려진 것(이름·표기·S2 소속은 출처 아님·확인된 링크·현 소속 줄) · 서재 논문의 최근 첫 쪽 소속 · 지난 확인(까닭·그때 제안) · 신원·절·links는 묻지 않는다", async () => {
+    const a = await seedAuthor(db, "ilya", { name: "Ilya Sutskever", papers: 3, over: {
+      identityCheckedAt: t("2026-09-01T00:00:00Z"), identityVerdict: "confirmed", profileSnapshot: snapshotOf(),
+      profileRefreshRequestedAt: t("2026-11-20T00:00:00Z"), aliases: ["I. Sutskever"], s2Affiliations: ["OpenAI"],
+      links: [{ kind: "homepage", url: "https://ilya.example/", reason: "r" }],
+    } });
+    await db.insert(authorIdentityRevisions).values({
+      authorId: a.id, action: "profile_set", actor: "llm", createdAt: t("2026-11-16T00:00:00Z"),
+      evidence: { affiliationCheck: { state: "awaiting", reason: "검증기가 낸 문장에 기관 이름이 없음", previous: null, retracted: [], at: "2026-11-16T00:00:00.000Z",
+        proposed: { name: "Safe Superintelligence Inc.", url: "https://ssi.inc/updates", quote: "I will be CEO of SSI", asOf: null } } },
+    });
+    const target = (await selectAuthorTargets(db, 50)).verify.find((x) => x.slug === "ilya")!;
+    expect(target.mode).toBe("affiliation");
+    const p = await buildAffiliationPrompt(db, target);
+    expect(p).toContain("지금 소속 하나만");
+    for (const line of AFFILIATION_RULE_LINES) expect(p).toContain(line);
+    expect(p).toContain(`출력 형식(JSON): {${AFFILIATION_SCHEMA}}`);
+    expect(p).toContain("표기 변형: I. Sutskever");
+    expect(p).toContain("S2 프로필 소속(저자가 S2에 적은 값 · 날짜 없음 — 출처가 아님): OpenAI");
+    expect(p).toContain("개인 홈페이지: https://ilya.example/");
+    expect(p).toContain("- 현 소속: (없음)");
+    expect(p).toContain("2020 「ilya-p0」 — Uni X"); // 첫 쪽 소속이 있는 논문만(시드는 첫 논문에만 Uni X)
+    expect(p).not.toContain("「ilya-p2」");
+    expect(p).toContain("2026-11-16 확인하지 못한 까닭: 검증기가 낸 문장에 기관 이름이 없음");
+    expect(p).toContain("그때 제안: Safe Superintelligence Inc. · https://ssi.inc/updates 「I will be CEO of SSI」");
+    for (const absent of ['"identity"', '"sections"', '"links"', "canonicalName", "## S2 프로필 스냅샷"]) expect(p).not.toContain(absent);
+  });
+});
+

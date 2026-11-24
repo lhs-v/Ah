@@ -7,7 +7,11 @@
  */
 import { and, count, desc, eq, isNotNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { citations, classifyInbox, entityRevisions, papers, jobRuns, ingestJobs } from "@/db/schema";
+import { authorMergeCandidates, authors, citations, classifyInbox, entityRevisions, papers, jobRuns, ingestJobs } from "@/db/schema";
+import { AMBIGUOUS_NOT_ASKED } from "@/verify/author/identity-guards";
+import { AFFILIATION_NOT_ASKED } from "@/verify/author/affiliation-review";
+import { PAIR_NOT_ASKED } from "@/authors/pair-awaiting";
+import type { NotAskedCounts } from "@/authors/worth-asking";
 import { CITATION_IMPORTANCE_OPTIONAL, citationAwaitingLlm, loadCitationJobOn } from "@/citations/awaiting";
 import { loadInboxCounts, type InboxCounts } from "@/inbox/counts";
 import { buildFreshnessCards, freshnessIntervalDays, FRESHNESS_SOURCES, type FreshnessCard, type FreshnessSource } from "./schedule";
@@ -46,6 +50,10 @@ export type StatusQueue = {
   // 그대로 보인다(notesPendingD 관례). 이 검증기는 VERIFIER_FACTORIES에서 벤치마크 **뒤**라 회당
   // 예산이 벤치마크 선별에 다 먹히면 굶는다(E3 이월 기아) — 그 굶김을 사람이 보는 유일한 화면 자리.
   authorVerifyPending: number;
+  // 사람에게 묻지 않고 둔 저자 일(2026-11-24 — src/authors/worth-asking.ts): 인박스 저자 흐름의 세 술어와 같은 판단 대기 중 잣대(팀 보고서를 뺀
+  // 서재 논문 3편 이상 · 두 저자는 합쳐서)에 못 미친 것 — 신원 모호(저자) · 지금 소속(저자) · 같은 사람 후보(쌍). 각 술어의 반쪽(*_NOT_ASKED)이라
+  // 인박스 수와 겹치지 않고 둘을 더하면 잣대 앞의 판단 대기 전부다. 지워지지 않았다는 것을 보이는 한 줄의 재료(/status 대기열 아래).
+  authorNotAsked: NotAskedCounts;
   // 기관 검증 대기(기관 사이클 §9 — V 큐 셋째 검증기 institution의 백로그). **두 칸인 채로** 둔다:
   // promote는 아직 어느 기관으로도 못 접은 **원문 표기 수**(INSTITUTION_PROMOTE_BATCH건 묶음 = LLM 호출
   // 1회)이고 profile은 **기관 수**(1곳 = 호출 1회)라, 합쳐 저장하면 남은 호출 수를 속인다(승격 200표기는
@@ -156,6 +164,16 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   // 집계 1회라 D 스캔(위 도크)과 달리 payload를 끌어오지 않는다.
   const authorVerifyPending = await countAuthorVerifyTargets(db);
 
+  // 사람에게 묻지 않고 둔 저자 일 — 인박스 술어의 반쪽 셋(count 3방 · 잣대 부질의는 질의마다 한 번). /status 방문 때만 센다(layout 밖).
+  const [[notAskedIdentity], [notAskedAffiliation], [notAskedPair]] = await Promise.all([
+    db.select({ n: count() }).from(authors).where(AMBIGUOUS_NOT_ASKED),
+    db.select({ n: count() }).from(authors).where(AFFILIATION_NOT_ASKED),
+    db.select({ n: count() }).from(authorMergeCandidates).where(PAIR_NOT_ASKED),
+  ]);
+  const authorNotAsked = {
+    identity: Number(notAskedIdentity?.n ?? 0), affiliation: Number(notAskedAffiliation?.n ?? 0), pair: Number(notAskedPair?.n ?? 0),
+  };
+
   // 기관 검증 대기 — K의 select 순수 읽기(3버킷 술어 = 러너 선별과 같은 셈). aliases 집계 1회 +
   // paper_institutions 상관 count 1회라 D 스캔(위 도크)과 달리 jsonb payload를 끌어오지 않는다.
   const institutionVerifyPending = await countInstitutionVerifyTargets(db);
@@ -230,6 +248,7 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
       notesPendingD,
       baselinePolluted: enrichStats.baselinePolluted,
       authorVerifyPending,
+      authorNotAsked,
       institutionVerifyPending,
       citationVerifyPending,
       citationVerifyJobOn,

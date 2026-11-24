@@ -1,8 +1,9 @@
 /**
  * 저자 신원 흐름의 카드 데이터(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §2 author 행).
  *
- * 대상: identity_verdict = 'ambiguous' ∧ identity_checked_at NOT NULL(재검증 대기는 검증기 차례) — 대기 술어 AMBIGUOUS_AWAITING_USER
- * (identity-guards) 한 벌을 src/inbox/counts.ts와 같이 쓴다. 순서: 서재 편수 내림 → slug.
+ * 대상: identity_verdict = 'ambiguous' ∧ identity_checked_at NOT NULL(재검증 대기는 검증기 차례) ∧ 사람에게 물을 만한 저자(src/authors/worth-asking.ts —
+ * 팀 보고서를 뺀 서재 논문 3편 이상 · 2026-11-24) — 대기 술어 AMBIGUOUS_AWAITING_USER(identity-guards) 한 벌을 src/inbox/counts.ts와 같이 쓴다. 세 카드의
+ * 술어가 모두 같은 잣대를 품는다(못 미친 것은 /status 한 줄 — 여기 오지 않는다). 순서: 서재 편수 내림 → slug.
  * 카드 근거: 이름 · S2 id · 서재 논문 제목(최대 3 + 나머지 수) · 겹침 k/N · 최신 정체성 원장 사유 · S2 프로필 URL · 저자 페이지 주소.
  *   겹침은 저자 상세(lens-queries authorDetail)와 **같은 함수·같은 입력**이다 — computeOverlap(서재 논문 전량의 s2Id/arxivId,
  *   profile_snapshot). 스냅샷이 없으면 null(상세와 같다). 검증기 원장의 "겹침 k/N"과 카드의 숫자를 대조할 수 있어야 한다.
@@ -14,7 +15,8 @@
  * 둘째 카드 — 지금 소속(2026-11-16 사용자 "사람 판단은 인박스 한 곳" · 저자 스펙 §16.4): 검증기가 지금 소속을 출처로 확인하지 못한 저자(제안한 페이지를
  * 못 열었거나 문장이 없었다 · 출처 없던 옛 값을 거뒀다). 대기 술어 AFFILIATION_AWAITING_USER(verify/author/affiliation-review) 한 벌을 counts.ts와
  * 같이 쓰고(정체성 모호 술어와 겹치지 않는다 — 모호면 소속 카드가 아니다), 근거는 그 원장 행(loadLatestAffiliationChecks — 술어와 같은 정렬):
- * 사유 · 검증기 제안(이름·페이지·문장·날짜) · 이전 값 · 시도한 달 · 지금 값. 순서: 신원 카드 뒤, 서재 편수 내림 → slug.
+ * 사유 · 검증기 제안(이름·페이지·문장·날짜 — 규칙에 걸려 남긴 제안은 빈 칸이 있을 수 있다, 2026-11-24) · 이전 값 · 시도한 달 · 지금 값. 순서: 신원 카드 뒤,
+ * 서재 편수 내림 → slug.
  *
  * 셋째 카드 — 같은 사람일 수 있는 두 저자(2026-11-18 · 저자 스펙 §17.4): 결정론 규칙이 근거는 있으나 스스로 합치지 않은 쌍(카드 표 author_merge_candidates).
  * 대기 술어 PAIR_AWAITING_USER(authors/pair-awaiting) 한 벌을 counts.ts와 같이 쓴다. 근거는 그 행의 evidence(규칙이 본 것 그대로)와 두 저자의

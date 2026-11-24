@@ -231,6 +231,16 @@ describe("affiliations ⓘ — 대상·시도 상한·실패 규율을 사실대
   });
 });
 
+describe("verify.author ⓘ — 지금 소속 다시 찾기(2026-11-24 — 저자 스펙 §16.6)를 간격까지 사실대로", () => {
+  it("when은 다시 찾는 간격(AFFILIATION_RECHECK_DAYS)과 요청이면 곧바로를, what은 짧은 호출을 말한다", async () => {
+    const { AFFILIATION_RECHECK_DAYS } = await import("@/verify/author/select");
+    const d = JOB_META["verify.author"].describe;
+    expect(d.when).toContain(`마지막 확인에서 ${AFFILIATION_RECHECK_DAYS}일이 지나면 지금 소속만 다시 묻는다`);
+    expect(d.when).toContain("요청이면 곧바로");
+    expect(d.what).toContain("지금 소속만 묻는 짧은 호출");
+  });
+});
+
 describe("JOB_ORDER", () => {
   it("JOB_IDS의 순열이고 LLM 그룹이 수확 그룹보다 앞에 모여 있다", () => {
     expect([...JOB_ORDER].sort()).toEqual([...JOB_IDS].sort());

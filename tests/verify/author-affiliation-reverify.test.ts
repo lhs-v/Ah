@@ -4,7 +4,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { asc, eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { authors } from "@/db/schema";
+import { authorIdentityRevisions, authors } from "@/db/schema";
 import { observeAuthorAffiliation } from "@/institutions/relations";
 import { requestAffiliationReverify } from "@/verify/author/affiliation-reverify";
 import { selectAuthorTargets } from "@/verify/author/select";
@@ -43,7 +43,7 @@ describe("requestAffiliationReverify", () => {
     const before = await flags();
     const r = await requestAffiliationReverify(db, { apply: false, now: NOW });
     expect(r).toEqual({
-      apply: false, unsourcedObservations: 6, authors: 5, skippedUnchecked: 1, skippedAmbiguous: 1, alreadyRequested: 1,
+      apply: false, unsourcedObservations: 6, authors: 5, awaitingAuthors: 0, skippedUnchecked: 1, skippedAmbiguous: 1, alreadyRequested: 1,
       requested: 2, slugs: ["plain", "stuck"],
     });
     expect(await flags()).toEqual(before);
@@ -66,6 +66,27 @@ describe("requestAffiliationReverify", () => {
   });
 
   it("출처 없는 관찰이 없으면 빈 셈", async () => {
-    expect(await requestAffiliationReverify(db, { apply: true })).toMatchObject({ unsourcedObservations: 0, authors: 0, requested: 0, slugs: [] });
+    expect(await requestAffiliationReverify(db, { apply: true })).toMatchObject({ unsourcedObservations: 0, authors: 0, awaitingAuthors: 0, requested: 0, slugs: [] });
+  });
+
+  it("🔴 지금 소속이 사람 차례로 열린 저자(2026-11-24 — 인박스 소속 카드)도 요청을 세운다 → 선별 버킷 1이 지금 소속만 묻는 회차(affiliation)로 집는다 · 닫힌 것·모호는 그대로", async () => {
+    const s = async (slug: string, over: Partial<typeof authors.$inferInsert> = {}) =>
+      (await seedAuthor(db, slug, { papers: 1, over: { identityCheckedAt: checked, identityVerdict: "confirmed", profileSnapshot: snapshotOf(), ...over } })).id;
+    const ids = { open: await s("open"), closed: await s("closed"), amb: await s("amb2", { identityVerdict: "ambiguous" }), both: await s("both") };
+    const check = (over: Record<string, unknown> = {}) => ({ affiliationCheck: { state: "awaiting", reason: "r", proposed: null, previous: "X", retracted: [], at: "2026-11-16T00:00:00.000Z", ...over } });
+    // 원장 행은 요청(NOW)보다 먼저 섰다 — 실제로도 그 소속 확인 뒤에 다시 찾기 요청이 선다(select 버킷 1이 시각을 견준다).
+    const at = new Date("2026-11-16T00:00:00Z");
+    await db.insert(authorIdentityRevisions).values([
+      { authorId: ids.open, action: "profile_set", actor: "llm", createdAt: at, evidence: check() },
+      { authorId: ids.closed, action: "profile_set", actor: "llm", createdAt: at, evidence: check({ closed: { by: "user", choice: "unknown", at: "2026-11-17T00:00:00.000Z" } }) },
+      { authorId: ids.amb, action: "profile_set", actor: "llm", createdAt: at, evidence: check() },
+      { authorId: ids.both, action: "profile_set", actor: "llm", createdAt: at, evidence: check() },
+    ]);
+    await unsourced(ids.both, "Lab both"); // ①·② 둘 다 — 한 번 센다
+    const r = await requestAffiliationReverify(db, { apply: true, now: NOW });
+    expect(r).toMatchObject({ authors: 1, awaitingAuthors: 3, skippedAmbiguous: 1, requested: 2, slugs: ["both", "open"] });
+    const sel = (await selectAuthorTargets(db, 50, NOW)).verify;
+    expect(sel.filter((t) => t.slug === "open" || t.slug === "both").map((t) => [t.slug, t.mode])).toEqual([["both", "affiliation"], ["open", "affiliation"]]);
+    expect(sel.map((t) => t.slug)).not.toContain("closed");
   });
 });

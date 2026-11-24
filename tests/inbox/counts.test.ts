@@ -5,7 +5,7 @@
  *   기계가 끝낸 것(기관 아님 판정)·아직 기계 몫(상한 전 pending)·선택 사항(arXiv 전용)은 세지 않는다.
  */
 import { describe, it, expect } from "vitest";
-import { createTestDb } from "../helpers/db";
+import { createTestDb, type TestDb } from "../helpers/db";
 import { loadInboxCounts, inboxTotal, type InboxCounts } from "@/inbox/counts";
 import { loadAuthorDeck } from "@/inbox/load-author";
 import { loadVenueConfirmDeck } from "@/ops/venue-confirm";
@@ -13,8 +13,18 @@ import { listProposals } from "@/curate/proposals";
 import { loadJourneyQueue } from "@/journey/queue";
 import { saveJobPolicy } from "@/jobs/policy";
 import {
-  authorIdentityRevisions, authors, citations, institutionAliases, institutions, methodRevisions, methods, papers, INSTITUTION_VERIFY_MAX_ATTEMPTS,
+  authorIdentityRevisions, authors, citations, institutionAliases, institutions, methodRevisions, methods, paperAuthors, papers, INSTITUTION_VERIFY_MAX_ATTEMPTS,
 } from "@/db/schema";
+
+/** 사람에게 물을 만한 저자(src/authors/worth-asking.ts — 팀 보고서를 뺀 서재 논문 3편 이상) — 그 저자 혼자 쓴 서재 논문 n편. */
+async function libraryPapers(db: TestDb, authorIds: string[], n = 3): Promise<void> {
+  for (const authorId of authorIds) {
+    for (let i = 0; i < n; i++) {
+      const [p] = await db.insert(papers).values({ title: `${authorId}-${i}`, status: "ready" }).returning({ id: papers.id });
+      await db.insert(paperAuthors).values({ paperId: p.id, authorId, position: 0 });
+    }
+  }
+}
 
 const P1 = "11111111-1111-1111-1111-111111111111";
 const P2 = "22222222-2222-2222-2222-222222222222";
@@ -31,7 +41,7 @@ describe("loadInboxCounts", () => {
   it("author — ambiguous ∧ checked만(확정·교정·되돌림·미검증·재검증 대기는 아니다) · 카드 로더와 같은 집합", async () => {
     const db = await createTestDb();
     const checked = new Date("2026-09-01T00:00:00Z");
-    await db.insert(authors).values([
+    const rows = await db.insert(authors).values([
       { name: "A", slug: "a", identityVerdict: "ambiguous", identityCheckedAt: checked },
       { name: "B", slug: "b", identityVerdict: "ambiguous", identityCheckedAt: checked },
       { name: "G", slug: "g", identityVerdict: "ambiguous" }, // 재검증 요청됨(checked null) — 검증기 차례
@@ -39,7 +49,10 @@ describe("loadInboxCounts", () => {
       { name: "D", slug: "d", identityVerdict: "corrected" },
       { name: "E", slug: "e", identityVerdict: "reverted" },
       { name: "F", slug: "f" },
-    ]);
+      { name: "H", slug: "h", identityVerdict: "ambiguous", identityCheckedAt: checked }, // 서재 논문 2편 — 사람에게 묻지 않는다(worth-asking)
+    ]).returning();
+    await libraryPapers(db, rows.slice(0, 7).map((r) => r.id));
+    await libraryPapers(db, [rows[7].id], 2);
     expect((await loadInboxCounts(db)).author).toBe(2);
     expect((await loadAuthorDeck(db)).map((d) => (d.kind === "pair" ? d.canonical.slug : d.slug))).toEqual(["a", "b"]); // 술어 한 벌(AMBIGUOUS_AWAITING_USER)
   });
@@ -53,6 +66,7 @@ describe("loadInboxCounts", () => {
       { name: "Both", slug: "both", identityVerdict: "ambiguous", identityCheckedAt: checked }, // 모호 + 소속 기록 — 신원 카드 하나만
       { name: "Done", slug: "done", identityVerdict: "confirmed", identityCheckedAt: checked }, // 소속 sourced — 대기 아님
     ]).returning();
+    await libraryPapers(db, [amb.id, aff.id, both.id, done.id]);
     const check = (state: string) => ({ affiliationCheck: { state, reason: "r", proposed: null, previous: "X", retracted: [], at: "2026-11-16T00:00:00.000Z" } });
     await db.insert(authorIdentityRevisions).values([
       { authorId: aff.id, action: "profile_set", actor: "llm", evidence: check("awaiting") },

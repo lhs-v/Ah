@@ -11,20 +11,26 @@
  * 수렴 마커(§4.7): 어느 판정이든 가드 UPDATE가 identity_checked_at을 세우고(최초 버킷 탈락), refresh는
  * requested를 내리고 AtRefresh를 채운다 — 절 전부 잠김·links 0·no_change여도 마커는 선다.
  * 현 소속(기관 스펙 §16 · 저자 스펙 §16 — 2026-11-16 출처 있는 소속): authors.current_affiliation은 날짜 있는 관찰의 캐시다 — 여기서 칸에 직접
- * 쓰지 않는다. initial confirmed·refresh 회차만 다룬다(교정·모호 갈래는 무쓰기 그대로):
- *   ① 트랜잭션 **앞**: 답의 소속 { name, url, quote, asOf }이 있으면 그 url을 받아 quote가 페이지에 있는지 본다(affiliation-source.ts
- *      checkAffiliationSource — deps.fetchPage = http-check fetchPageText의 관문·타임아웃·UA).
+ * 쓰지 않는다. initial confirmed·refresh·affiliation 회차만 다룬다(교정·모호 갈래는 무쓰기 그대로):
+ *   ① 트랜잭션 **앞**: 답의 소속 { name, url, quote, asOf }(꼴만 읽은 것 — parse.ts)이 있으면 그 기관의 다른 이름(src/institutions/other-names.ts)을
+ *      읽어 규칙을 보고(affiliation-source.ts affiliationRuleProblem — 인박스 API와 한 벌), 규칙을 지나면 그 url을 받아 quote가 페이지에 있는지 본다
+ *      (checkAffiliationSource — deps.fetchPage = http-check fetchPageText의 관문·타임아웃·UA · 기관 이름 자리도 다른 이름까지).
  *   ② 확인됐으면 relations.ts settleCurrentAffiliation이 출처 없는 옛 author_verify 관찰을 거두고 새 관찰을 세운다(source author_verify ·
  *      valid_from = asOf(모자란 자리 01) 또는 검증한 날 · evidence = { url, quote, asOf, fetchedAt, revisionId, mode, match }).
- *   ③ 확인 못 했으면(제안 없음·페이지를 못 엶·문장이 없음) 새 소속을 적지 않고, 출처 없는 옛 author_verify 관찰만 거둔다(자기 id 철회 — 캐시가
- *      비거나 사람·출처 있는 값으로 내려간다). 결과는 사람 차례(awaiting — 인박스 author 흐름의 소속 카드)이거나, 같은 이름이 이미 출처 있는 값·
- *      사람 값으로 서 있으면 kept(판단할 것 없음). 정하는 규칙은 decideUnverifiedAffiliation 한 곳.
+ *   ③ 확인 못 했으면(제안 없음·규칙에 걸림·페이지를 못 엶·문장이 없음) 새 소속을 적지 않고, 출처 없는 옛 author_verify 관찰만 거둔다(자기 id 철회 —
+ *      캐시가 비거나 사람·출처 있는 값으로 내려간다). 결과는 사람 차례(awaiting — 인박스 author 흐름의 소속 카드)이거나, 같은 이름이 이미 출처 있는
+ *      값·사람 값으로 서 있으면 kept(판단할 것 없음). 정하는 규칙은 decideUnverifiedAffiliation 한 곳. 규칙에 걸린 제안도 **버리지 않는다**
+ *      (2026-11-24 — 저자 스펙 §16.2): 제안(상한에서 자른 꼴)과 걸린 까닭(AFFILIATION_PROBLEM_REASON)이 awaiting에 실려 카드가 그 페이지·문장을 보이고
+ *      "출처 넣기"를 미리 채운다.
  *   결과(AffiliationCheck — affiliation-review.ts)는 그 회차의 원장 행 evidence.affiliationCheck에 싣는다(사유 포함 — "어느 페이지가 무엇을 말했나 ·
  *   왜 못 적었나"가 원장에 남는다). 원장 행 id를 먼저 정해 관찰 근거에 싣는 까닭: 사람이 그 행을 되돌리면(identity-revert) 그 행이 세운 관찰을
  *   찾아 철회한다(revertAuthorAffiliation). refresh는 links가 바뀌었거나 소속 결과가 있을 때만 profile_set 행을 남긴다.
+ * affiliation 회차(지금 소속만 다시 찾기 — 저자 스펙 §16.6 · select.ts 버킷 1·4): 신원·절·links 무쓰기. 첫 문장 가드는 "지금 상태가 awaiting ∧ 닫힘
+ * 없음 ∧ 검증 지남 ∧ 모호 아님 ∧ 합쳐지지 않음"(LATEST_CHECK_AWAITS — 선별과 같은 술어)이고 갱신 요청을 내리며 시도를 0으로 — 그 사이 사람이 출처를
+ * 넣었거나 모름으로 뒀으면 0행 → failed(사람 우선). 소속 맞추기는 위 ①~③ 그대로이고 결과는 늘 profile_set 행 하나("지금 소속만 다시 찾음").
  */
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { authorIdentityRevisions, authors, papers, type AuthorLink, type IdentitySnapshot } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { applySectionProposals, type SectionWriteTally } from "@/classify/section-write";
@@ -41,12 +47,16 @@ import { refreshAuthorAliases } from "@/authors/aliases";
 import type { AuthorSectionProposals, AuthorVerdict } from "./parse";
 import type { AuthorTarget } from "./select";
 import {
-  NO_SOURCED_AFFILIATION, asOfToDate, checkAffiliationSource, matchTokens,
+  AFFILIATION_PROBLEM_REASON, NO_SOURCED_AFFILIATION, affiliationRuleProblem, asOfToDate, checkAffiliationSource, clipAffiliationProposal, matchTokens,
   type AffiliationProposal, type AffiliationSourceCheck, type FetchPage,
 } from "./affiliation-source";
 import {
-  AFFILIATION_CHECK_KEY, loadLatestAffiliationChecks, openAwaiting, type AffiliationCheck, type AwaitingAffiliation,
+  AFFILIATION_CHECK_KEY, LATEST_CHECK_AWAITS, loadLatestAffiliationChecks, openAwaiting, type AffiliationCheck, type AwaitingAffiliation,
 } from "./affiliation-review";
+import { loadInstitutionOtherNames } from "@/institutions/other-names";
+
+/** affiliation 회차 원장 행의 사유(저자 페이지 신원 확인 기록 한 줄 — 머리주석). */
+export const AFFILIATION_ONLY_REASON = "지금 소속만 다시 찾음";
 
 export type AuthorApplyDeps = {
   /** URL 생사 실측 — 던지지 않는 계약(VerifierDeps.httpCheck). */
@@ -76,11 +86,11 @@ export type AuthorApplyResult = VerifyOutcome & {
 /** 같은 이름인가 — 글자·숫자 낱말을 이은 것이 같다(대소문자·공백·구두점 무시 — affiliation-source matchTokens). */
 const sameAffiliationName = (a: string, b: string): boolean => matchTokens(a).join("") === matchTokens(b).join("");
 
-/** 출처를 확인하지 못한 회차의 결과(머리주석 ③) — 순수. authoritativeBefore = 회차 앞 캐시를 세운 관찰이 사람 값이거나 출처가 있으면 그 표기. */
+/** 출처를 확인하지 못한 회차의 결과(머리주석 ③) — 순수. authoritativeBefore = 회차 앞 캐시를 세운 관찰이 사람 값이거나 출처가 있으면 그 표기.
+ *  reason = proposal을 적지 못한 까닭(규칙에 걸림 — AFFILIATION_PROBLEM_REASON · 페이지 확인 실패 — 그 사유). proposal은 남길 꼴 그대로 싣는다. */
 export function decideUnverifiedAffiliation(i: {
   proposal: AffiliationProposal | null;
-  /** proposal이 있으면 그 확인 결과(ok false). */
-  check: Extract<AffiliationSourceCheck, { ok: false }> | null;
+  reason: string | null;
   prevCache: string | null;
   authoritativeBefore: string | null;
   afterCache: string | null;
@@ -89,12 +99,12 @@ export function decideUnverifiedAffiliation(i: {
   at: string;
 }): AffiliationCheck | null {
   if (i.proposal != null && i.authoritativeBefore != null && sameAffiliationName(i.authoritativeBefore, i.proposal.name)) {
-    return { state: "kept", name: i.authoritativeBefore, reason: i.check?.reason ?? NO_SOURCED_AFFILIATION, proposed: i.proposal, retracted: i.retracted };
+    return { state: "kept", name: i.authoritativeBefore, reason: i.reason ?? NO_SOURCED_AFFILIATION, proposed: i.proposal, retracted: i.retracted };
   }
   const lost = i.prevCache != null && i.afterCache !== i.prevCache;
   if (i.proposal != null || lost || i.pending != null) {
     return {
-      state: "awaiting", reason: i.proposal != null ? i.check?.reason ?? NO_SOURCED_AFFILIATION : NO_SOURCED_AFFILIATION,
+      state: "awaiting", reason: i.proposal != null ? i.reason ?? NO_SOURCED_AFFILIATION : NO_SOURCED_AFFILIATION,
       proposed: i.proposal, previous: i.prevCache ?? i.pending?.previous ?? null, retracted: i.retracted, at: i.at,
     };
   }
@@ -170,11 +180,12 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
   if (!pre) return failed("저자 행 없음");
 
   // 판정 갈래 확정 — 절·links를 쓰는 갈래에서만 HTTP 실측(안 실을 URL에 실 GET 없음).
-  let kind: "confirmed" | "corrected" | "ambiguous" | "refresh";
+  let kind: "confirmed" | "corrected" | "ambiguous" | "refresh" | "affiliation";
   let failedCheck: "exists" | "taken" | "overlap" | null = null;
   let overlap: OverlapResult | null = null;
   const candidate = verdict.mode === "initial" && verdict.identity.verdict === "mismatch" ? verdict.identity.s2AuthorId : null;
   if (verdict.mode === "refresh") kind = "refresh";
+  else if (verdict.mode === "affiliation") kind = "affiliation";
   else if (verdict.identity.verdict === "confirmed") kind = "confirmed";
   else if (candidate == null) kind = "ambiguous";
   else {
@@ -188,29 +199,42 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
   }
   let alive: AuthorLink[] = [];
   let dropped = 0;
-  if ((kind === "confirmed" || kind === "refresh") && verdict.links != null && verdict.links.length > 0) {
+  if (verdict.mode !== "affiliation" && (kind === "confirmed" || kind === "refresh") && verdict.links != null && verdict.links.length > 0) {
     ({ alive, dropped } = await measureLinks(verdict.links, deps.httpCheck));
   }
   // refresh의 결정론 diff 접두(§4.5) — 가드 UPDATE가 AtRefresh를 덮기 전 값이 기준.
   const diffPrefix = verdict.mode === "refresh" && pre.profileSnapshot != null
     ? formatSnapshotDiff(diffAuthorSnapshots(pre.profileSnapshotAtRefresh, pre.profileSnapshot)) : "";
-  // 현 소속 출처 확인(머리주석 ①) — 소속을 다루는 갈래(confirmed·refresh)에서만, 트랜잭션 앞(행 잠금을 쥔 채 페이지를 기다리지 않는다).
-  const proposal = kind === "confirmed" || kind === "refresh" ? verdict.currentAffiliation : null;
-  const sourceCheck = proposal == null ? null : await checkAffiliationSource(proposal, deps.fetchPage);
+  // 현 소속(머리주석 ①) — 소속을 다루는 갈래(confirmed·refresh·affiliation)에서만, 트랜잭션 앞(행 잠금을 쥔 채 페이지를 기다리지 않는다):
+  // 그 기관의 다른 이름 → 규칙 → (규칙을 지나면) 페이지 확인. 규칙에 걸린 제안은 받지 않는다(남기기만 — ③).
+  const proposal = kind === "confirmed" || kind === "refresh" || kind === "affiliation" ? verdict.currentAffiliation : null;
+  const otherNames = proposal != null && proposal.name !== "" ? await loadInstitutionOtherNames(db, proposal.name) : [];
+  const problem = proposal == null ? null : affiliationRuleProblem(proposal, otherNames);
+  const sourceCheck: AffiliationSourceCheck | null = proposal == null || problem != null
+    ? null : await checkAffiliationSource(proposal, deps.fetchPage, undefined, otherNames);
+  /** 제안을 적지 못한 까닭(③) — 규칙 · 페이지 확인 순. */
+  const unverifiedReason = problem != null ? AFFILIATION_PROBLEM_REASON[problem] : sourceCheck != null && !sourceCheck.ok ? sourceCheck.reason : null;
 
   return db.transaction(async (tx): Promise<AuthorApplyResult> => {
-    // ── 첫 문장: 전이 가드 UPDATE(사람 우선). initial/refresh 두 WHERE(§4.5).
+    // ── 첫 문장: 전이 가드 UPDATE(사람 우선). initial/refresh/affiliation 세 WHERE(§4.5 · §16.6).
     const guarded = verdict.mode === "initial"
       ? await tx.update(authors).set({ identityCheckedAt: new Date(), verifyAttempts: 0 })
           .where(and(eq(authors.id, target.authorId), sql`${authors.identityCheckedAt} is null`)).returning()
-      : await tx.update(authors).set({ profileRefreshRequestedAt: null, profileSnapshotAtRefresh: sql`${authors.profileSnapshot}`, verifyAttempts: 0 })
-          .where(and(
-            eq(authors.id, target.authorId), sql`${authors.identityCheckedAt} is not null`,
-            // select 버킷 1과 같은 한 벌(identity-guards NOT_AMBIGUOUS): 선별 뒤 ambiguous로 바뀐 행(되돌리기·
-            // 경쟁 회차)이 남은 플래그를 타고 들어와도 여기서 0행 → "사람 우선" failed 착지 — §5.1 usage 전용.
-            NOT_AMBIGUOUS,
-            or(sql`${authors.profileRefreshRequestedAt} is not null`, and(eq(authors.identityVerdict, "corrected"), sql`${authors.profileSnapshotAtRefresh} is null`)),
-          )).returning();
+      : verdict.mode === "affiliation"
+        // 선별(select 버킷 1·4)과 같은 술어 — 그 사이 사람이 출처를 넣었거나 모름으로 뒀으면(지금 상태가 awaiting이 아니거나 닫힘) 0행.
+        // 갱신 요청은 내리지 않는다 — 요청 하나 = 소속 먼저, 그다음 전체 갱신(select 버킷 1: 이 회차의 원장 행이 요청보다 새로우면 refresh).
+        ? await tx.update(authors).set({ verifyAttempts: 0 })
+            .where(and(
+              eq(authors.id, target.authorId), sql`${authors.identityCheckedAt} is not null`, NOT_AMBIGUOUS, isNull(authors.mergedIntoId), LATEST_CHECK_AWAITS,
+            )).returning()
+        : await tx.update(authors).set({ profileRefreshRequestedAt: null, profileSnapshotAtRefresh: sql`${authors.profileSnapshot}`, verifyAttempts: 0 })
+            .where(and(
+              eq(authors.id, target.authorId), sql`${authors.identityCheckedAt} is not null`,
+              // select 버킷 1과 같은 한 벌(identity-guards NOT_AMBIGUOUS): 선별 뒤 ambiguous로 바뀐 행(되돌리기·
+              // 경쟁 회차)이 남은 플래그를 타고 들어와도 여기서 0행 → "사람 우선" failed 착지 — §5.1 usage 전용.
+              NOT_AMBIGUOUS,
+              or(sql`${authors.profileRefreshRequestedAt} is not null`, and(eq(authors.identityVerdict, "corrected"), sql`${authors.profileSnapshotAtRefresh} is null`)),
+            )).returning();
     const row = guarded[0];
     if (!row) return failed("사람 우선(되돌리기·재검증과 경쟁) — 전이 가드 0행");
     const before = identitySnapshot(row);
@@ -223,7 +247,7 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
       tx.insert(authorIdentityRevisions).values({ ...(v.id ? { id: v.id } : {}), authorId: target.authorId, action: v.action, verdict: v.verdict, before, after: v.after, reason: v.reason, evidence: v.evidence, actor: "llm" });
     /** 현 소속 맞추기(머리주석 ②③) — 결과를 원장 근거 칸에 실을 꼴로 돌려준다(null = 실을 것 없음). 원장 행 id를 관찰 근거에 싣는다. */
     const settleAffiliation = async (revisionId: string): Promise<AffiliationCheck | null> => {
-      if (proposal != null && sourceCheck?.ok) {
+      if (proposal != null && problem == null && sourceCheck?.ok) {
         const s = await settleCurrentAffiliation(tx, {
           authorId: target.authorId,
           observation: {
@@ -247,7 +271,7 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
       const authoritativeBefore = cur != null && (cur.source === "user" || observationAffiliationSource(cur.evidence) != null) ? cur.raw : null;
       const s = await settleCurrentAffiliation(tx, { authorId: target.authorId, observation: null });
       return decideUnverifiedAffiliation({
-        proposal, check: sourceCheck != null && !sourceCheck.ok ? sourceCheck : null,
+        proposal: proposal == null ? null : clipAffiliationProposal(proposal), reason: unverifiedReason,
         prevCache: row.currentAffiliation, authoritativeBefore, afterCache: s.currentAffiliation,
         retracted: s.retracted.map((r) => r.raw),
         pending: openAwaiting((await loadLatestAffiliationChecks(tx, [target.authorId])).get(target.authorId)),
@@ -260,6 +284,19 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
       retractedAffiliations: c?.retracted.length ?? 0,
     });
     const reread = async () => (await tx.select().from(authors).where(eq(authors.id, target.authorId)).limit(1))[0];
+
+    // ── affiliation: 지금 소속만(머리주석) — 신원·절·links 무쓰기 · 소속 맞추기 · profile_set 행(결과가 있을 때 — 선별이 열린 awaiting을 골랐으니 늘 있다).
+    if (verdict.mode === "affiliation") {
+      const revisionId = randomUUID();
+      const affiliation = await settleAffiliation(revisionId);
+      if (affiliation != null) {
+        await ledger({
+          id: revisionId, action: "profile_set", verdict: null, after: identitySnapshot(await reread()), reason: AFFILIATION_ONLY_REASON,
+          evidence: { mode: "affiliation", [AFFILIATION_CHECK_KEY]: affiliation },
+        });
+      }
+      return { ...base, outcome: "profiled", ...affiliationResult(affiliation) };
+    }
 
     // ── refresh: identity 무쓰기 — 절(접두)·links 교체·소속 맞추기·profile_set 행.
     if (verdict.mode === "refresh") {

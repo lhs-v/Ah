@@ -10,20 +10,23 @@
  *   • 절 본문 → 그 절만 null(미저장 — unparsed 집계가 아니다)
  *   • identity.reason → PII_REASON_DISCARDED로 치환(reason은 verdict의 필수 짝이라 통째 빈손은 과하다 —
  *     판정을 버리면 그 저자는 attempts만 쌓다가 3회 실패로 멈춘다)
- *   • changes[] 원소 → 그 원소만 탈락 · currentAffiliation → null(다음 회차가 다시 제안한다)
+ *   • changes[] 원소 → 그 원소만 탈락 · currentAffiliation의 이름·주소·문장 → 그 칸만 ""(아래 문단 — 둘 다 비면 null)
  * evidence[]는 게이트 밖이다 — 겹침 근거(논문 제목·k/N)라 사람 연락처가 들어올 자리가 아니고, 화면에
  * 직접 뜨지 않고 원장 evidence JSON에만 남는다.
  *
- * currentAffiliation(2026-11-16 — 저자 스펙 §16)은 문자열이 아니라 { name, url, quote, asOf } | null이다(initial·refresh 공통). 규칙은
- * affiliation-source.ts toAffiliationProposal 한 벌(인박스 "출처 넣기" API와 같다): url은 https 공개 주소이고 S2 프로필이 아니다 · quote에 기관
- * 이름이 들어 있다(대소문자·공백·구두점 무시) · 이름 ≤ 200자·인용 ≤ 1000자 · asOf는 YYYY-MM-DD·YYYY-MM·YYYY(미래·형식 밖은 null로 — 소속은
- * 산다). 어긋나면 **그 칸만** null(판정·절은 산다 — 옛 문자열 꼴도 null). 이름·인용이 PII에 걸려도 그 칸만 null.
+ * currentAffiliation(2026-11-16 — 저자 스펙 §16)은 문자열이 아니라 { name, url, quote, asOf } | null이다(initial·refresh·affiliation 공통).
+ * 여기서는 **꼴만** 읽는다(affiliation-source.ts readAffiliationProposal — trim·공백 고르기 · 주소는 공개 http(s)만 · asOf는 YYYY-MM-DD·YYYY-MM·YYYY,
+ * 미래·형식 밖은 null). 규칙(이름·주소·문장·길이·문장에 기관 이름과 맥락)은 apply가 그 기관의 다른 이름과 함께 본다(affiliationRuleProblem —
+ * 인박스 "출처 넣기" API와 한 벌) — 2026-11-24부터 규칙에 걸린 제안도 버리지 않고 사유와 함께 원장·인박스 카드에 남긴다(저자 스펙 §16.2).
+ * 객체가 아니면(옛 문자열 꼴 포함) null. PII 게이트는 칸마다: 이름·주소·문장 중 걸린 칸만 비운다("" — 그 칸은 남기지 않는다 · 판정·절은 산다).
+ * affiliation 모드(지금 소속만 다시 찾는 짧은 회차 — 저자 스펙 §16.6)의 답은 { currentAffiliation }뿐이다 — 칸이 없으면 못 읽은 답(빈손)이고, null은
+ * "출처 있는 지금 소속을 못 찾음"이다.
  */
 import { AUTHOR_LINK_KINDS, type AuthorLink } from "@/db/schema";
 import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { SectionProposals } from "@/classify/section-write";
 import { extractJson, parseLinks, toEnrichSection } from "@/notes/types";
-import { toAffiliationProposal, type AffiliationProposal } from "./affiliation-source";
+import { readAffiliationProposal, type AffiliationProposal } from "./affiliation-source";
 
 export const AUTHOR_IDENTITY_VERDICTS = ["confirmed", "mismatch", "ambiguous"] as const;
 export type AuthorIdentityVerdictKind = (typeof AUTHOR_IDENTITY_VERDICTS)[number];
@@ -38,10 +41,12 @@ export type AuthorIdentityVerdict = {
 /** 절 제안 = T4 section-write의 정본 타입(Partial — 키 부재 = 그 절 무접촉). 별칭만 둔다(2벌 선언 금지). */
 export type AuthorSectionProposals = SectionProposals;
 
+/** currentAffiliation은 답 그대로의 꼴(규칙 전 — 머리주석)이다. */
 export type AuthorVerdict =
   | { mode: "initial"; identity: AuthorIdentityVerdict; canonicalName: string | null; aliases: string[];
       currentAffiliation: AffiliationProposal | null; sections: AuthorSectionProposals; links: AuthorLink[] | null }
-  | { mode: "refresh"; sections: AuthorSectionProposals; changes: string[]; currentAffiliation: AffiliationProposal | null; links: AuthorLink[] | null };
+  | { mode: "refresh"; sections: AuthorSectionProposals; changes: string[]; currentAffiliation: AffiliationProposal | null; links: AuthorLink[] | null }
+  | { mode: "affiliation"; currentAffiliation: AffiliationProposal | null };
 
 export type ParseAuthorVerdictCtx = { mode: AuthorVerdict["mode"]; currentS2AuthorId: string | null };
 
@@ -67,11 +72,13 @@ export const PII_REASON_DISCARDED = "개인정보 패턴으로 사유 폐기";
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
 
-/** 현 소속 칸(머리주석) — 객체가 아니거나 규칙 밖·PII면 null. */
+/** 현 소속 칸(머리주석) — 꼴만 읽고 PII에 걸린 칸은 비운다. 객체가 아니거나 남길 것(이름·주소)이 없으면 null. */
 function affiliationOf(v: unknown): AffiliationProposal | null {
   if (v == null || typeof v !== "object" || Array.isArray(v)) return null;
-  const p = toAffiliationProposal(v as Record<string, unknown>);
-  return p == null || containsPii(p.name) || containsPii(p.quote) ? null : p;
+  const p = readAffiliationProposal(v as Record<string, unknown>);
+  if (p == null) return null;
+  const clean = { ...p, name: containsPii(p.name) ? "" : p.name, url: containsPii(p.url) ? "" : p.url, quote: containsPii(p.quote) ? "" : p.quote };
+  return clean.name === "" && clean.url === "" ? null : clean;
 }
 const strArr = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim()) : [];
@@ -100,9 +107,11 @@ export function parseAuthorVerdict(raw: string, ctx: ParseAuthorVerdictCtx): Aut
   // 그 객체 자체가 j가 된다 — 관용). extractJson의 반환 계약이 `unknown`이라 그 구현이 바뀌어도 이 파서가
   // 배열을 객체처럼 읽는 일은 없게 세워 둔다. 테스트는 도달 가능한 경로(원소 2개)만 핀으로 박는다.
   if (typeof j !== "object" || j === null || Array.isArray(j)) return null;
+  const currentAffiliation = affiliationOf(j.currentAffiliation);
+  // 지금 소속만 묻는 회차 — 답의 칸은 하나다. 칸이 없으면 무엇을 답했는지 모른다(빈손 — 시도 1회).
+  if (ctx.mode === "affiliation") return "currentAffiliation" in j ? { mode: "affiliation", currentAffiliation } : null;
   const sections = sectionsOf(j.sections);
   const links = parseLinks(j.links, AUTHOR_LINK_KINDS);
-  const currentAffiliation = affiliationOf(j.currentAffiliation);
 
   if (ctx.mode === "refresh") {
     // changes[]는 원장 reason 접두·러너 로그로 그대로 나간다 — 걸린 원소만 뺀다(나머지 변경 요약은 산다).

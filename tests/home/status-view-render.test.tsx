@@ -15,6 +15,7 @@ import { JOB_META } from "@/jobs/registry-meta";
 import type { RunView } from "@/jobs/view";
 import type { RecentEvent } from "@/events/paper-events";
 import type { FeedRow } from "@/classify/entity-history";
+import { notAskedLine } from "@/authors/worth-asking";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 const NOW = Date.parse("2026-10-19T03:00:00Z");
@@ -116,5 +117,18 @@ describe("StatusBody — 한 화면 배치", () => {
     expect(html).toContain(">중단(프로세스 종료)<");
     expect(html).not.toContain("1200분");
     expect(html).toMatch(/text-align:right;font-variant-numeric:tabular-nums;color:var\(--muted\)">—</);
+  });
+
+  it("🔴 사람에게 묻지 않고 둔 저자 일 한 줄(2026-11-24) — 대기열 절 안 지표 칸 아래 · 보조 글 · 링크 없음 · 없으면 줄도 없다", () => {
+    const line = notAskedLine({ identity: 85, affiliation: 21, pair: 122 })!;
+    const html = render(props({ notAsked: line }));
+    const queue = html.split('data-status-sec="freshness"')[0];
+    expect(queue).toMatch(/<p data-status-not-asked="" style="font-size:11px;color:var\(--muted\)[^"]*">[^<]+<\/p>/);
+    expect(queue).toContain(`>${line}</p>`);
+    expect(queue.indexOf("data-status-metrics")).toBeLessThan(queue.indexOf("data-status-not-asked"));
+    expect(line).toContain("신원 확인 85명 · 지금 소속 확인 21명 · 같은 사람인지 확인 122건");
+    for (const term of ["LLM", "S2", "쌍", "잡"]) expect(line).not.toContain(term); // 용어집 규칙 3
+    expect(render(props())).not.toContain("data-status-not-asked");
+    expect(render(props({ notAsked: notAskedLine({ identity: 0, affiliation: 0, pair: 0 }) }))).not.toContain("data-status-not-asked");
   });
 });

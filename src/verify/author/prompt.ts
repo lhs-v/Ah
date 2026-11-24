@@ -5,6 +5,9 @@
  * 절 질문 표는 ENRICH_SECTION_LABELS.author(단일 원천). 출력 스키마는 mode별(refresh에 identity 없음 — §4.3).
  * 현 소속(2026-11-16 — 저자 스펙 §16): 답의 currentAffiliation은 { name, url, quote, asOf } | null이고(그 소속을 직접 적은 페이지 · 그 페이지의
  * 문장 그대로 · 그 페이지가 밝힌 날짜), 재료의 "현 소속" 줄은 지금 값과 그 출처(관찰 근거 — 없으면 "출처 없음 — 다시 확인할 값")를 싣는다.
+ * 지금 소속만 묻는 짧은 프롬프트(buildAffiliationPrompt — 2026-11-24 · 저자 스펙 §16.6)는 같은 규율 줄(AFFILIATION_RULE_LINES)·같은 출력 칸
+ * (AFFILIATION_SCHEMA)을 쓰고, 재료는 저자 행의 알려진 것(이름·표기·S2 프로필 소속(출처 아님)·확인된 링크·현 소속 줄)·서재 논문의 최근 첫 쪽 소속
+ * (그때 소속 — 출처 아님)·지난 확인(확인하지 못한 까닭과 그때 제안)뿐이다. 신원·절·links는 묻지 않는다.
  */
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { AUTHOR_LINK_KINDS, authors, entityRevisions, paperAuthors, papers, type AuthorPaperSnap } from "@/db/schema";
@@ -16,8 +19,20 @@ import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapsho
 import { CURRENT_AFFILIATION_SOURCES, loadAuthorObservations, observationAffiliationSource } from "@/institutions/relations";
 import { computeOverlap } from "./local-evidence";
 import type { AuthorTarget } from "./select";
+import { loadLatestAffiliationChecks, openAwaiting } from "./affiliation-review";
 import { yearStr } from "@/lib/year";
 import { fmtYmd } from "@/app/format-time";
+
+/** currentAffiliation 칸의 꼴 — 저자 검증 프롬프트(initial·refresh)와 지금 소속만 묻는 프롬프트가 같은 칸을 쓴다. */
+export const AFFILIATION_SCHEMA = `"currentAffiliation": {"name": "기관 이름(그 페이지 표기 그대로)", "url": "https://… 그 소속을 직접 적은 페이지", "quote": "그 페이지의 문장·구절 글자 그대로(그 사람이 그 기관에 있다는 말 — 기관 이름만은 안 됨)", "asOf": "YYYY-MM-DD|YYYY-MM|YYYY 또는 null"} 또는 null`;
+
+/** 지금 소속 규율 — 받는 출처의 종류와 규칙(affiliation-source.ts affiliationRuleProblem이 보는 것)을 말한다. 두 프롬프트가 같은 줄을 쓴다. */
+export const AFFILIATION_RULE_LINES: readonly string[] = [
+  "- currentAffiliation(지금 소속)은 **그 소속을 직접 적은 페이지**를 찾았을 때만 쓴다 — 본인·연구실 홈페이지, 기관의 사람 소개 페이지, 최근 논문의 첫 쪽(HTML 판 — PDF는 확인할 수 없다), 기관·본인의 공식 발표. S2 프로필·기억·추측은 출처가 아니다. 로그인해야 보이는 페이지(LinkedIn 등)도 확인할 수 없다. 찾지 못하면 null — 출처 없는 값은 적히지 않는다.",
+  "- currentAffiliation.url은 그 페이지 주소(https), quote는 그 페이지에 적힌 문장·구절을 **글자 그대로** 옮긴 것이다(기관 이름과 함께 그 사람이 거기 있다는 말이 있어야 한다 — 예: 「Research Scientist at Google DeepMind」. 기관 이름만 옮기지 말고, 고쳐 쓰거나 요약·번역하지 마라). 적기 전에 그 페이지를 받아 quote가 실제로 있는지 확인하고, 없으면 적지 않는다.",
+  "- currentAffiliation.quote에는 name이 글자 그대로 들어 있어야 한다 — 그 문장이 약칭만 쓰면(예: SSI) 정식 이름이 함께 적힌 문장을 고르거나, name을 그 문장의 표기대로 적어라.",
+  "- currentAffiliation.asOf는 그 페이지가 그 소속에 대해 밝힌 날짜(예: \"since 2023\" → 2023)나 페이지 자체의 날짜(게시·갱신일)가 보이면 YYYY-MM-DD·YYYY-MM·YYYY로, 보이지 않으면 null(추측 금지).",
+];
 
 /** 저자 프로필 프롬프트 버전 — entity_revisions.passDVersion에 실린다("그 절을 만든 프롬프트 버전" — §3.3).
  *  상향은 자동 재큐잉을 만들지 않는다(결정 5 — 다음 refresh 프롬프트에만 반영).
@@ -141,10 +156,9 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
 
   const kindVocab = AUTHOR_LINK_KINDS.join("|");
   const sectionSchema = openKeys.map((k) => `"${k}": {"text": string, "reason": string} | "no_change"`).join(", ");
-  const affiliationSchema = `"currentAffiliation": {"name": "기관 이름(그 페이지 표기 그대로)", "url": "https://… 그 소속을 직접 적은 페이지", "quote": "그 페이지의 문장·구절 글자 그대로(그 사람이 그 기관에 있다는 말 — 기관 이름만은 안 됨)", "asOf": "YYYY-MM-DD|YYYY-MM|YYYY 또는 null"} 또는 null`;
   const schema = target.mode === "initial"
-    ? `{"identity": {"verdict": "confirmed|mismatch|ambiguous", "s2AuthorId": "mismatch일 때 진짜 인물의 S2 author id 또는 null", "reason": "판정 근거 한 문장", "evidence": ["근거 항목"]}, "canonicalName": "정식 표기 또는 null", "aliases": ["표기 변형"], ${affiliationSchema}, "sections": {${sectionSchema}}, "links": [{"kind": "${kindVocab}", "url": "https://…", "reason": "서재 논문 제목/소속과 어떻게 대응하는가"}]}`
-    : `{"sections": {${sectionSchema}}, "changes": [string], ${affiliationSchema}, "links": [{"kind": "${kindVocab}", "url": "https://…", "reason": "서재 논문 제목/소속과 어떻게 대응하는가"}]}`;
+    ? `{"identity": {"verdict": "confirmed|mismatch|ambiguous", "s2AuthorId": "mismatch일 때 진짜 인물의 S2 author id 또는 null", "reason": "판정 근거 한 문장", "evidence": ["근거 항목"]}, "canonicalName": "정식 표기 또는 null", "aliases": ["표기 변형"], ${AFFILIATION_SCHEMA}, "sections": {${sectionSchema}}, "links": [{"kind": "${kindVocab}", "url": "https://…", "reason": "서재 논문 제목/소속과 어떻게 대응하는가"}]}`
+    : `{"sections": {${sectionSchema}}, "changes": [string], ${AFFILIATION_SCHEMA}, "links": [{"kind": "${kindVocab}", "url": "https://…", "reason": "서재 논문 제목/소속과 어떻게 대응하는가"}]}`;
 
   return [
     `너는 개인 논문 서재의 저자 페이지를 관리한다. 아래 저자의 ${target.mode === "initial" ? "S2 정체성을 검증하고 첫 프로필·링크를 작성" : "프로필을 갱신"}하라. 웹 검색(WebSearch)을 쓸 수 있다. JSON으로만 출력(설명·서문 금지).`,
@@ -153,9 +167,7 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
       "- 범위는 **공개 학술 프로필 범위**(소속·직위·연구 분야·경력·수상)만이다. 금지 목록: 연락처·가족·건강·주소·나이·사생활 — 절 본문에 넣으면 그 절은 버려진다.",
       "- 문장마다 출처 유형을 괄호로 표기하라(홈페이지/소속 페이지/S2/서재 논문). 근거 없는 서술은 쓰지 마라.",
       `- links 규율: kind는 ${AUTHOR_LINK_KINDS.map((k) => `${k}(${LINK_KIND_LABEL[k]})`).join("·")} 중에서만. 실제로 확인한 URL만 담고 기억·관례로 URL을 만들지 마라(추측 URL 금지). 각 항목의 reason에 "서재 논문 제목/소속과 어떻게 대응하는가"를 한국어 한 줄로 필수 기재 — reason 없는 항목은 버려진다. S2 프로필 링크는 넣지 마라(id에서 조립한다).`,
-      "- currentAffiliation(지금 소속)은 **그 소속을 직접 적은 페이지**를 찾았을 때만 쓴다 — 본인·연구실 홈페이지, 기관의 사람 소개 페이지, 최근 논문의 첫 쪽(HTML 판 — PDF는 확인할 수 없다), 기관·본인의 공식 발표. S2 프로필·기억·추측은 출처가 아니다. 로그인해야 보이는 페이지(LinkedIn 등)도 확인할 수 없다. 찾지 못하면 null — 출처 없는 값은 적히지 않는다.",
-      "- currentAffiliation.url은 그 페이지 주소(https), quote는 그 페이지에 적힌 문장·구절을 **글자 그대로** 옮긴 것이다(기관 이름과 함께 그 사람이 거기 있다는 말이 있어야 한다 — 예: 「Research Scientist at Google DeepMind」. 기관 이름만 옮기지 말고, 고쳐 쓰거나 요약·번역하지 마라). 적기 전에 그 페이지를 받아 quote가 실제로 있는지 확인하고, 없으면 적지 않는다.",
-      "- currentAffiliation.asOf는 그 페이지가 그 소속에 대해 밝힌 날짜(예: \"since 2023\" → 2023)나 페이지 자체의 날짜(게시·갱신일)가 보이면 YYYY-MM-DD·YYYY-MM·YYYY로, 보이지 않으면 null(추측 금지).",
+      ...AFFILIATION_RULE_LINES,
       "- 한국어 문장으로 쓰되 영어 고유명사(이름·기관·논문 제목)는 보존하라.",
       ...(target.mode === "initial" ? [
         "- identity: 서재 논문·S2 프로필 논문 목록·겹침 k/N·소속을 대조하라. 같은 사람이면 confirmed. 다른 사람이면 mismatch이고 진짜 인물의 S2 author id를 웹에서 확인해 s2AuthorId에 적어라(못 찾으면 null). 확신이 없으면 ambiguous — 오판보다 보류가 낫다.",
@@ -175,6 +187,62 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
     `## 이상 신호\n${anomalyBlock}`,
     `# 현재 절\n${sectionBlock}`,
     ...(refreshBlock ? [refreshBlock] : []),
+    "이제 위 출력 형식의 JSON만 출력하라.",
+  ].join("\n\n");
+}
+
+/** 지금 소속만 묻는 프롬프트에 싣는 서재 논문(첫 쪽 소속이 있는 최근 논문) 수. */
+const AFFILIATION_HINT_PAPERS = 3;
+
+/**
+ * 지금 소속만 묻는 짧은 프롬프트(머리주석 · 저자 스펙 §16.6) — 신원이 정해졌고 지금 소속이 사람 차례로 남은 저자(select.ts 버킷 1·4). 호출 직전 재독·
+ * 네트워크 0. 출력은 `{ currentAffiliation }` 하나(parse.ts affiliation 모드).
+ */
+export async function buildAffiliationPrompt(db: Db, target: AuthorTarget): Promise<string> {
+  const [row] = await db.select().from(authors).where(eq(authors.id, target.authorId)).limit(1);
+  if (!row) throw new Error(`저자 없음: ${target.slug}`); // 선별~호출 창의 삭제 — 러너 종 단위 try가 failedV로 착지
+  const ids = target.libraryPaperIds;
+
+  // 서재 논문의 최근 첫 쪽 소속(그 논문 당시 소속 — 어디를 찾아볼지의 실마리일 뿐 출처가 아니다).
+  const hints = ids.length === 0 ? [] : await db
+    .select({ title: papers.title, date: papers.publicationDate, affiliation: paperAuthors.affiliation })
+    .from(papers).innerJoin(paperAuthors, and(eq(paperAuthors.paperId, papers.id), eq(paperAuthors.authorId, target.authorId)))
+    .where(and(inArray(papers.id, ids), sql`${paperAuthors.affiliation} is not null`))
+    .orderBy(sql`${papers.publicationDate} desc nulls last`, asc(papers.title))
+    .limit(AFFILIATION_HINT_PAPERS);
+  const hintBlock = hints.length === 0 ? "(없음)" : hints.map((h) =>
+    `- ${yearStr(h.date) ?? "연도 미상"} 「${h.title?.trim() || "(제목 없음)"}」 — ${h.affiliation}`).join("\n");
+
+  const links = (row.links ?? []).map((l) => `- ${LINK_KIND_LABEL[l.kind]}: ${l.url}`);
+  const knownBlock = [
+    `- 표시명: ${row.name}${row.aliases.length > 0 ? ` · 표기 변형: ${row.aliases.join(", ")}` : ""}`,
+    `- S2 author id: ${row.s2AuthorId ?? "(없음)"}`,
+    `- S2 프로필 소속(저자가 S2에 적은 값 · 날짜 없음 — 출처가 아님): ${row.s2Affiliations.length > 0 ? row.s2Affiliations.join(", ") : "(없음)"} · S2 홈페이지: ${row.s2Homepage ?? "(없음)"}`,
+    await currentAffiliationLine(db, target.authorId, row.currentAffiliation),
+    ...(links.length > 0 ? ["- 앞서 확인된 링크(찾아볼 곳):", ...links.map((l) => `  ${l}`)] : []),
+  ].join("\n");
+
+  // 지난 확인 — 무엇을 찾았고 왜 적지 못했나(같은 실수를 되풀이하지 않게).
+  const latest = (await loadLatestAffiliationChecks(db, [target.authorId])).get(target.authorId);
+  const open = openAwaiting(latest);
+  const lastBlock = open == null || latest == null ? "(없음)" : [
+    `- ${fmtYmd(latest.createdAt)} 확인하지 못한 까닭: ${open.reason || "(사유 없음)"}`,
+    ...(open.proposed ? [`- 그때 제안: ${open.proposed.name || "(이름 없음)"} · ${open.proposed.url || "(주소 없음)"}${open.proposed.quote ? ` 「${open.proposed.quote}」` : ""}`] : []),
+  ].join("\n");
+
+  return [
+    "너는 개인 논문 서재의 저자 페이지를 관리한다. 아래 저자의 **지금 소속 하나만** 찾아라 — 신원·프로필·링크는 묻지 않는다. 웹 검색(WebSearch)을 쓸 수 있다. JSON으로만 출력(설명·서문 금지).",
+    [
+      "## 규율",
+      ...AFFILIATION_RULE_LINES,
+      "- 연락처(메일·전화)는 quote에 넣지 마라 — 넣은 칸은 버려진다.",
+      "- 아래 \"지난 확인\"의 제안이 같은 까닭으로 다시 걸리지 않게 하라: 그 페이지가 맞으면 페이지에 글자 그대로 있는 다른 문장을, 아니면 다른 출처를 찾는다.",
+    ].join("\n"),
+    `출력 형식(JSON): {${AFFILIATION_SCHEMA}}`,
+    `# 저자: ${row.name} (slug: ${target.slug}) — 서재 ${target.libraryPaperCount}편`,
+    `## 알려진 것(로컬)\n${knownBlock}`,
+    `## 서재 논문의 최근 첫 쪽 소속(그 논문 당시 소속 — 지금 소속의 출처가 아니다)\n${hintBlock}`,
+    `## 지난 확인\n${lastBlock}`,
     "이제 위 출력 형식의 JSON만 출력하라.",
   ].join("\n\n");
 }

@@ -5,7 +5,7 @@
 // 실 네트워크 0 — global fetch 스텁.
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
-  defaultHttpCheck, fetchPageText, htmlToText, HTTP_CHECK_MAX_REDIRECTS, HTTP_CHECK_TIMEOUT_MS, HTTP_CHECK_USER_AGENT, isPublicHttpUrl, PAGE_TEXT_MAX_BYTES,
+  decodeBody, defaultHttpCheck, fetchPageText, htmlToText, HTTP_CHECK_MAX_REDIRECTS, HTTP_CHECK_TIMEOUT_MS, HTTP_CHECK_USER_AGENT, isPublicHttpUrl, PAGE_TEXT_MAX_BYTES,
 } from "@/verify/http-check";
 import * as factory from "@/verify/benchmark/factory";
 
@@ -102,6 +102,51 @@ describe("htmlToText — 사람이 읽는 글(순수 · 저자 현 소속 출처
     expect(t).toContain("I lead research at OpenAI");
     expect(t).not.toContain("x.png");
   });
+  it("🔴 스크립트 안의 `<!--`는 주석 시작이 아니다 — 먼저 시작한 블록이 이긴다(2026-11-24 gabgoh.github.io: 본문이 다음 `-->`까지 사라졌다)", () => {
+    const html = `<h2>About</h2><script type="text/javascript"><!--
+      function gen_mail_to_link(lhs,rhs) { document.write("<A HREF=\"mailto:" + lhs + "@" + rhs + "\">"); }
+      </script>
+      <p>Welcome to my website. I'm Gabe, machine learning researcher at OpenAI.</p>
+      <!-- <p>PhD student at UC Davis</p>
+      -->
+      <p>Tail</p>`;
+    const t = htmlToText(html);
+    expect(t).toBe("About Welcome to my website. I'm Gabe, machine learning researcher at OpenAI. Tail");
+    // 주석 안의 스크립트·스타일도 주석과 함께 걷힌다 · 닫히지 않은 주석은 끝까지(브라우저와 같다)
+    expect(htmlToText("<p>A</p><!-- <script>x()</script> <style>.y{}</style> --><p>B</p><!-- never closed <p>C</p>")).toBe("A B");
+  });
+});
+
+describe("decodeBody — BOM → 헤더 charset → <meta charset> → UTF-8(2026-11-24)", () => {
+  const utf16le = (s: string, bom = true) => {
+    const out = new Uint8Array((bom ? 2 : 0) + s.length * 2);
+    if (bom) { out[0] = 0xff; out[1] = 0xfe; }
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); out[(bom ? 2 : 0) + i * 2] = c & 0xff; out[(bom ? 2 : 0) + i * 2 + 1] = c >> 8; }
+    return out;
+  };
+  const utf16be = (s: string) => {
+    const out = new Uint8Array(2 + s.length * 2);
+    out[0] = 0xfe; out[1] = 0xff;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); out[2 + i * 2] = c >> 8; out[3 + i * 2] = c & 0xff; }
+    return out;
+  };
+  const html = '<html><head><meta http-equiv=Content-Type content="text/html; charset=unicode"></head><body><p>I am a Professor of Computer Science Division at University of California, Berkeley</p></body></html>';
+
+  it("🔴 UTF-16LE + BOM이 charset 없는 text/html로 와도 글자가 선다(people.eecs.berkeley.edu/~istoica/ — Word로 만든 페이지) · BOM 글자는 떼어 낸다", () => {
+    const s = decodeBody(utf16le(html), "text/html");
+    expect(s.startsWith("<html>")).toBe(true);
+    expect(htmlToText(s)).toBe("I am a Professor of Computer Science Division at University of California, Berkeley");
+  });
+  it("UTF-16BE + BOM · UTF-8 + BOM · BOM이 헤더 charset보다 먼저(브라우저와 같다)", () => {
+    expect(decodeBody(utf16be("<p>Café</p>"), "text/html")).toBe("<p>Café</p>");
+    expect(decodeBody(new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode("<p>Café</p>")]), "text/html; charset=iso-8859-1")).toBe("<p>Café</p>");
+    expect(decodeBody(utf16le("<p>Uni X</p>"), "text/html; charset=utf-8")).toBe("<p>Uni X</p>");
+  });
+  it("BOM이 없으면 옛 순서 그대로 — 헤더 charset · <meta charset> · UTF-8", () => {
+    expect(decodeBody(new Uint8Array([0x43, 0x61, 0x66, 0xe9]), "text/html; charset=iso-8859-1")).toBe("Café");
+    expect(decodeBody(new Uint8Array([...new TextEncoder().encode('<meta charset="iso-8859-1">'), 0xe9]), "text/html")).toBe('<meta charset="iso-8859-1">é');
+    expect(decodeBody(new TextEncoder().encode("<p>Café</p>"), "")).toBe("<p>Café</p>");
+  });
 });
 
 describe("fetchPageText — 관문·리다이렉트·형식·상한(실 네트워크 0 — fetch 스텁)", () => {
@@ -147,5 +192,15 @@ describe("fetchPageText — 관문·리다이렉트·형식·상한(실 네트�
     expect(big.ok && big.text.includes("tail marker")).toBe(false);
     expect(await fetchPageText("https://plain.example/")).toEqual({ ok: true, url: "https://plain.example/", text: "Jane at Uni X" });
     expect(await fetchPageText("https://latin.example/")).toEqual({ ok: true, url: "https://latin.example/", text: "Café" });
+  });
+  it("🔴 UTF-16LE 바이트(BOM · charset 없는 text/html)도 글로 펴서 돌려준다 — 저자 현 소속 확인이 그 문장을 찾는다", async () => {
+    const src = "<html><body><p>I am a Professor of Computer Science Division at University of California, Berkeley</p></body></html>";
+    const bytes = new Uint8Array(2 + src.length * 2);
+    bytes[0] = 0xff; bytes[1] = 0xfe;
+    for (let i = 0; i < src.length; i++) { bytes[2 + i * 2] = src.charCodeAt(i) & 0xff; bytes[3 + i * 2] = src.charCodeAt(i) >> 8; }
+    vi.stubGlobal("fetch", async () => new Response(bytes, { status: 200, headers: { "content-type": "text/html" } }));
+    expect(await fetchPageText("https://people.example.edu/~stoica/")).toEqual({
+      ok: true, url: "https://people.example.edu/~stoica/", text: "I am a Professor of Computer Science Division at University of California, Berkeley",
+    });
   });
 });

@@ -18,6 +18,7 @@ import type { FetchPage } from "@/verify/author/affiliation-source";
 import { dateOf, loadAuthorObservations, observeAuthorAffiliation } from "@/institutions/relations";
 import { htmlToText } from "@/verify/http-check";
 import { seedAuthor, snapshotOf } from "../verify/author-fixture";
+import { seedAlias, seedInstitution } from "../institutions/fixture";
 import type { TestDb } from "../helpers/db";
 
 const { dbPromise } = vi.hoisted(() => ({
@@ -114,6 +115,22 @@ describe("출처 넣기 — 페이지에서 문장을 확인한 뒤에만 적는
     expect(seen).toEqual([]);
     expect(await recordAffiliationSource(db, "not-a-uuid", {}, { fetchPage: spy })).toEqual({ ok: false, status: 404, error: "not_found" });
     expect(await recordAffiliationSource(db, "123e4567-e89b-12d3-a456-426614174000", {}, { fetchPage: spy })).toMatchObject({ status: 404, error: "not_found" });
+  });
+});
+
+describe("출처 넣기 — 그 기관의 다른 이름(2026-11-24 — 검증기와 같은 규칙)", () => {
+  it("🔴 문장이 기관 표기 원장의 다른 이름(SSI)을 쓰면 받는다 — 규칙도 페이지 확인도 · 다른 이름이 없던 기관은 그대로 400", async () => {
+    const a = await awaitingAuthor(db);
+    const url = "https://ssi.example/updates";
+    const pages = { [url]: "<p>As of July 2025, I will be CEO of SSI. — Ilya</p>" };
+    const body = { name: "Safe Superintelligence Inc.", url, quote: "As of July 2025, I will be CEO of SSI." };
+    expect(await recordAffiliationSource(db, a.id, body, { fetchPage: fake(pages) }, () => NOW))
+      .toMatchObject({ ok: false, status: 400, error: "문장 안에 소속 이름이 들어 있어야 합니다" });
+    const inst = await seedInstitution(db, "safe-superintelligence-inc", { name: "Safe Superintelligence Inc." });
+    await seedAlias(db, "SSI", inst);
+    const r = await recordAffiliationSource(db, a.id, body, { fetchPage: fake(pages) }, () => NOW);
+    expect(r).toMatchObject({ ok: true, currentAffiliation: "Safe Superintelligence Inc." });
+    expect(await awaitingIds(db)).not.toContain(a.id);
   });
 });
 

@@ -4,14 +4,14 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { authors } from "@/db/schema";
+import { authorIdentityRevisions, authors } from "@/db/schema";
 import { createVerifyRunners } from "@/jobs/runners/verify";
 import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import { mkCtx, reply, scriptedLlm } from "../jobs/runners/ctx-fixture";
 import { VERIFIER_FACTORIES, type VerifierDeps } from "@/verify/verifier";
 import { createAuthorVerifier } from "@/verify/author/factory";
 import { selectAuthorTargets } from "@/verify/author/select";
-import { seedAuthor, snapshotHitting } from "./author-fixture";
+import { seedAuthor, snapshotHitting, snapshotOf } from "./author-fixture";
 
 let db: TestDb;
 beforeEach(async () => { db = await createTestDb(); clearUnitCooldowns(); });
@@ -84,5 +84,28 @@ describe("createAuthorVerifier", () => {
     expect(u).toMatchObject({ status: "ok", unitId: "author/good", counters: { vProfiled: 1, doneV: 1 } });
     expect(ctx.logs.some((l) => l.includes("완료(Pass V) author/good") && l.includes("initial") && l.includes("정체성 confirmed"))).toBe(true);
     expect(createAuthorVerifier(deps).parse(confirmedJson)).toBeNull();
+  });
+
+  it("🔴 지금 소속만 다시 찾기(저자 스펙 §16.6) — 같은 잡·같은 단위: 짧은 프롬프트 한 번 → {currentAffiliation} 답 → 같은 apply 길(awaiting 다시) · 로그 'affiliation'", async () => {
+    const a = await seedAuthor(db, "aff-runner", { over: {
+      identityCheckedAt: new Date("2026-09-01T00:00:00Z"), identityVerdict: "confirmed", profileSnapshot: snapshotOf(),
+      profileRefreshRequestedAt: new Date("2026-11-20T00:00:00Z"),
+    } });
+    await db.insert(authorIdentityRevisions).values({
+      authorId: a.id, action: "profile_set", actor: "llm", createdAt: new Date("2026-11-16T00:00:00Z"),
+      evidence: { affiliationCheck: { state: "awaiting", reason: "페이지에서 그 문장을 찾지 못함", proposed: null, previous: "Lab Q", retracted: [], at: "2026-11-16T00:00:00.000Z" } },
+    });
+    const llm = scriptedLlm(reply(JSON.stringify({ currentAffiliation: null })));
+    const ctx = mkCtx(db, "verify.author", { callLlm: llm.fn });
+    const u = await authorRunner().runOne!(ctx);
+    expect(u).toMatchObject({ status: "ok", unitId: "author/aff-runner", counters: { vProfiled: 1, doneV: 1 } });
+    expect(llm.calls).toHaveLength(1);
+    expect(llm.calls[0].prompt).toContain("지금 소속 하나만");
+    expect(llm.calls[0].prompt).not.toContain('"identity"');
+    expect(llm.calls[0].allowedTools).toEqual(["WebSearch"]);
+    expect(ctx.logs.some((l) => l.includes("Pass V: author/aff-runner — affiliation"))).toBe(true);
+    expect(ctx.logs.some((l) => l.includes("완료(Pass V) author/aff-runner") && l.includes("affiliation") && l.includes("소속 사람 확인 대기"))).toBe(true);
+    // 요청은 남는다 — 요청 하나 = 소속 먼저, 그다음 전체 갱신(select 버킷 1 · apply affiliation 가드).
+    expect((await db.select().from(authors).where(eq(authors.id, a.id)))[0].profileRefreshRequestedAt).toEqual(new Date("2026-11-20T00:00:00Z"));
   });
 });

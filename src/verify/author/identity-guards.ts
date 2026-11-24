@@ -5,6 +5,7 @@
 import { and, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { authors } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { NOT_WORTH_ASKING_AUTHOR, WORTH_ASKING_AUTHOR } from "@/authors/worth-asking";
 
 /**
  * "ambiguous가 아니다" — 갱신 경로의 **단일 술어**(§5.1 usage 전용 계약). select 버킷 1(갱신 요청)과
@@ -18,11 +19,18 @@ import type { Db } from "@/db/client";
 export const NOT_AMBIGUOUS = or(isNull(authors.identityVerdict), ne(authors.identityVerdict, "ambiguous"));
 
 /**
- * "사람 판단 차례" — 검증기가 모호로 끝냈고(ambiguous) 재검증 대기가 아니다(identity_checked_at NOT NULL — 재검증 API만 내린다:
- * 내려가 있으면 검증기 최초 버킷 차례지 사람 차례가 아니다). 인박스 author 흐름의 대기 술어 **한 벌** — 수(src/inbox/counts.ts)와
- * 카드 로더(src/inbox/load-author.ts)가 이 상수를 함께 쓴다(2026-10-04 인박스 스펙 §2 author 행). 합쳐진 행은 빠진다(저자 스펙 §17 — 정본의 일).
+ * 검증기가 모호로 끝냈고(ambiguous) 재검증 대기가 아니다(identity_checked_at NOT NULL — 재검증 API만 내린다: 내려가 있으면 검증기 최초 버킷
+ * 차례지 사람 차례가 아니다). 합쳐진 행은 빠진다(저자 스펙 §17 — 정본의 일). 사람에게 물을지는 아래 두 술어가 가른다.
  */
-export const AMBIGUOUS_AWAITING_USER = and(eq(authors.identityVerdict, "ambiguous"), isNotNull(authors.identityCheckedAt), isNull(authors.mergedIntoId));
+const AMBIGUOUS_UNRESOLVED = and(eq(authors.identityVerdict, "ambiguous"), isNotNull(authors.identityCheckedAt), isNull(authors.mergedIntoId));
+
+/**
+ * "사람 판단 차례" — 위 ∧ 사람에게 물을 만한 저자(src/authors/worth-asking.ts — 팀 보고서를 뺀 서재 논문 3편 이상). 인박스 author 흐름의 대기 술어
+ * **한 벌** — 수(src/inbox/counts.ts)와 카드 로더(src/inbox/load-author.ts)가 이 상수를 함께 쓴다(2026-10-04 인박스 스펙 §2 author 행).
+ */
+export const AMBIGUOUS_AWAITING_USER = and(AMBIGUOUS_UNRESOLVED, WORTH_ASKING_AUTHOR);
+/** 그 반쪽 — 묻지 않고 둔 모호 저자(/status 한 줄 — src/ops/status-data.ts). 저자 페이지의 "확인 전"은 그대로다. */
+export const AMBIGUOUS_NOT_ASKED = and(AMBIGUOUS_UNRESOLVED, NOT_WORTH_ASKING_AUTHOR);
 
 /**
  * 사전 확인 (ii)(스펙 §5.1) — 후보 id가 **다른** authors 행의 s2_author_id·s2_id_aliases 어디에도 없는가.

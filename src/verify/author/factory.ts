@@ -7,7 +7,7 @@ import type { Db } from "@/db/client";
 import type { VerifierDeps, VerifierSelection } from "@/verify/verifier";
 import { fetchPageText } from "@/verify/http-check";
 import { selectAuthorTargets, type AuthorTarget } from "./select";
-import { buildAuthorPrompt } from "./prompt";
+import { buildAffiliationPrompt, buildAuthorPrompt } from "./prompt";
 import { parseAuthorVerdict, type AuthorVerdict, type ParseAuthorVerdictCtx } from "./parse";
 import { applyAuthorVerdict, noteAuthorAttempt, type AuthorApplyResult } from "./apply";
 
@@ -40,7 +40,8 @@ export function createAuthorVerifier(deps: VerifierDeps): AuthorVerifier {
     select: (db, limit) => selectAuthorTargets(db, limit),
     async buildPrompt(db, target) {
       ctx = { mode: target.mode, currentS2AuthorId: target.s2AuthorId };
-      return buildAuthorPrompt(db, target);
+      // affiliation = 지금 소속만 묻는 짧은 회차(저자 스펙 §16.6 — 같은 잡·같은 시간당 상한 · 같은 apply 길).
+      return target.mode === "affiliation" ? buildAffiliationPrompt(db, target) : buildAuthorPrompt(db, target);
     },
     parse(raw) {
       if (ctx == null) return null; // buildPrompt 선행 계약 밖의 호출 — mode를 모르면 판독 불가

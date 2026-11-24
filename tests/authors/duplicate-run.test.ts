@@ -69,7 +69,10 @@ describe("runAuthorDuplicates", () => {
   });
 
   it("카드 — 인박스 수와 카드가 같은 술어 · 판단하면 바로 빠지고 되돌리면 돌아온다", async () => {
+    // 사람에게 물을 만한 쌍(src/authors/worth-asking.ts — 두 저자를 합쳐 서재 논문 3편 이상): Tobias 1편 + Tobi 1편으로는 묻지 않는다 — 한 편을 보탠다.
     await runAuthorDuplicates(db, { apply: true });
+    expect((await loadInboxCounts(db)).author).toBe(0);
+    await paper("P5", "2024-01-01", [["tobias", null]]);
     expect((await loadInboxCounts(db)).author).toBe(1);
     const deck = await loadAuthorDeck(db);
     expect(deck).toHaveLength(1);

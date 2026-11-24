@@ -1,22 +1,35 @@
 /**
  * 저자 검증기 — 선별(저자 엔티티 스펙 §4.2). `Verifier.select` 구현체 — **순수 읽기·결정론**.
- * auto 2버킷은 항상 [](저자엔 어휘 일치·거절 명부가 없다 — verifier.ts 계약이 허용). verify 버킷은 셋을
+ * auto 2버킷은 항상 [](저자엔 어휘 일치·거절 명부가 없다 — verifier.ts 계약이 허용). verify 버킷은 넷을
  * 이어 붙인다(limit은 verify만 자른다):
- *   1. 갱신    — checked ∧ requested ∧ ¬ambiguous ∧ attempts<3, requested asc → refresh
+ *   1. 갱신    — checked ∧ requested ∧ ¬ambiguous ∧ attempts<3, requested asc → refresh. 단 지금 소속이 사람 차례로 열려 있으면(awaiting ∧ 닫힘
+ *               없음 — affiliation-review LATEST_CHECK_AWAITS) affiliation(지금 소속만 묻는 짧은 회차 — 저자 스펙 §16.6): 인박스 "다시 찾기"와
+ *               scripts/request-affiliation-reverify.ts가 세우는 요청이 그 회차로 간다(프로필 전체를 다시 쓰는 무거운 호출은 소속을 제대로 찾지 않았다 —
+ *               11-24 감사: 소속 카드 27건 중 22건은 원장 사유에 소속 이야기가 아예 없었다).
  *   2. 교정 후속 — checked ∧ verdict corrected ∧ snapshot ∧ atRefresh null ∧ attempts<3, slug asc → refresh(2단 수렴 — 결정 6)
  *   3. 최초    — 서재 ≥ AUTHOR_ENTITY_MIN_PAPERS ∧ s2 ∧ snapshot ∧ checked null ∧ attempts<3, 편수 desc → slug asc → initial
- * 3편 도달 자동 편입 = 매 select의 카운트(별도 플래그 없음). 같은 저자가 1·2 술어를 동시에 만족하면
- * 1회만(id dedup — 첫 등장 유지). `verify_attempts < 3`이 세 버킷 공통이라 3회차에서 기아가 끝난다(§4.7).
+ *   4. 지금 소속 다시 찾기 — 합쳐지지 않음 ∧ checked ∧ ¬ambiguous ∧ attempts<3 ∧ 요청 없음 ∧ 지금 소속이 awaiting ∧ 닫힘 없음 ∧ 그 확인(원장 행)이
+ *               AFFILIATION_RECHECK_DAYS일 지남, 그 확인이 오래된 순 → slug asc → affiliation. 사람에게 묻는지(worth-asking)와 무관하다 — 기계는 다 본다.
+ *               "모름으로 두기"로 닫힌 것은 다시 찾지 않는다(사람이 정했다).
+ * 3편 도달 자동 편입 = 매 select의 카운트(별도 플래그 없음). 같은 저자가 여러 술어를 동시에 만족하면
+ * 1회만(id dedup — 첫 등장 유지). `verify_attempts < 3`이 네 버킷 공통이라 3회차에서 기아가 끝난다(§4.7).
+ * 시각(now)은 버킷 4의 날 셈에만 쓴다 — 원장 시각을 JS Date로 읽어 JS에서 비교한다(DB 시각 칸은 UTC 벽시계 · 문자열 시각 매개변수 비교 함정을 피한다).
  */
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { AUTHOR_ENTITY_MIN_PAPERS, authors, paperAuthors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { VerifierSelection } from "@/verify/verifier";
 import { NOT_AMBIGUOUS } from "./identity-guards";
+import { AUTHOR_VERIFY_MAX_ATTEMPTS } from "./attempts";
+import { LATEST_CHECK_AWAITS, loadLatestAffiliationChecks, openAwaiting } from "./affiliation-review";
 import { cmpStr } from "@/lib/cmp";
 
-/** 재시도 상한(§4.7) — 세 버킷 술어와 페이지 배지("자동 처리 3회 실패")의 단일 원천. */
-export const AUTHOR_VERIFY_MAX_ATTEMPTS = 3;
+/** 재시도 상한(§4.7) — 정본은 attempts.ts(잎 모듈 — 그 머리주석). 옛 수입처를 위해 같은 이름으로 내보낸다. */
+export { AUTHOR_VERIFY_MAX_ATTEMPTS };
+
+/** 지금 소속이 사람 차례로 남은 저자를 검증기가 다시 찾는 간격(버킷 4 — 마지막 확인으로부터). */
+export const AFFILIATION_RECHECK_DAYS = 30;
+const DAY_MS = 86_400_000;
 
 export type AuthorTarget = {
   authorId: string;
@@ -24,7 +37,8 @@ export type AuthorTarget = {
   name: string;
   aliases: string[];
   s2AuthorId: string | null;
-  mode: "initial" | "refresh";
+  /** initial = 신원·첫 프로필 · refresh = 프로필 갱신 · affiliation = 지금 소속만(§16.6). */
+  mode: "initial" | "refresh" | "affiliation";
   /** 서재 논문 id(코드유닛 asc) — apply의 reviewedPaperIds·프롬프트 재료·겹침 계산의 원천. */
   libraryPaperIds: string[];
   libraryPaperCount: number;
@@ -34,11 +48,12 @@ export type AuthorTarget = {
 const cols = {
   id: authors.id, slug: authors.slug, name: authors.name, aliases: authors.aliases,
   s2AuthorId: authors.s2AuthorId, snapshotPresent: sql<boolean>`${authors.profileSnapshot} is not null`,
+  requestedAt: authors.profileRefreshRequestedAt,
 };
 /** 서재 편수 — 상관 서브쿼리(paper_authors 카운트). 최초 버킷 술어·정렬 둘 다 이 식을 쓴다. */
 const libraryCount = sql<number>`(select count(*) from ${paperAuthors} where ${paperAuthors.authorId} = ${authors.id})`;
 
-export async function selectAuthorTargets(db: Db, limit: number): Promise<VerifierSelection<AuthorTarget>> {
+export async function selectAuthorTargets(db: Db, limit: number, now: Date = new Date()): Promise<VerifierSelection<AuthorTarget>> {
   const attemptsOk = lt(authors.verifyAttempts, AUTHOR_VERIFY_MAX_ATTEMPTS);
   // 합쳐진 행(저자 스펙 §17)은 어느 버킷에도 들지 않는다 — 논문 행은 정본으로 갔고 검증은 정본의 일이다(남은 갱신 요청·교정 후속도).
   const live = isNull(authors.mergedIntoId);
@@ -64,17 +79,46 @@ export async function selectAuthorTargets(db: Db, limit: number): Promise<Verifi
       isNull(authors.identityCheckedAt), attemptsOk,
     ))
     .orderBy(desc(libraryCount), asc(authors.slug));
+  // 버킷 4 후보 — 술어는 SQL(apply affiliation 가드와 같은 LATEST_CHECK_AWAITS), 날 셈은 아래 JS.
+  const recheckRows = await db.select(cols).from(authors)
+    .where(and(live, isNotNull(authors.identityCheckedAt), NOT_AMBIGUOUS, attemptsOk, isNull(authors.profileRefreshRequestedAt), LATEST_CHECK_AWAITS));
 
-  // 버킷 순서 그대로 잇고 id로 dedup(첫 등장 = 앞 버킷 우선). 버킷 안 정렬은 SQL orderBy에 맡긴다(1차 열쇠
+  // 지금 상태 행(버킷 1의 갈래 · 버킷 4의 마지막 확인 시각) — 한 쿼리.
+  const latest = await loadLatestAffiliationChecks(db, [...refreshRows, ...recheckRows].map((r) => r.id));
+  const openAt = (id: string): number | null => {
+    const l = latest.get(id);
+    return openAwaiting(l) != null ? l!.createdAt.getTime() : null;
+  };
+  const dueBefore = now.getTime() - AFFILIATION_RECHECK_DAYS * DAY_MS;
+  const recheckDue = recheckRows
+    .map((row) => ({ row, at: openAt(row.id) }))
+    .filter((x): x is { row: (typeof recheckRows)[number]; at: number } => x.at != null && x.at <= dueBefore)
+    .sort((a, b) => a.at - b.at || cmpStr(a.row.slug, b.row.slug))
+    .map((x) => x.row);
+
+  // 버킷 순서 그대로 잇고 id로 dedup(첫 등장 = 앞 버킷 우선). 버킷 1~3 안 정렬은 SQL orderBy에 맡긴다(1차 열쇠
   // requested asc·편수 desc, 2차 slug — slug는 kebab 소문자·숫자·'-'뿐이라 collation과 코드유닛이 갈리지 않는다).
   // byCodeUnit은 아래 libraryPaperIds(uuid) 정렬에만 쓴다(reviewedPaperIds 기준선의 결정론 — enrich-targets 관례).
   const seen = new Set<string>();
   const ordered: { row: (typeof refreshRows)[number]; mode: AuthorTarget["mode"] }[] = [];
-  for (const [rows, mode] of [[refreshRows, "refresh"], [followUpRows, "refresh"], [initialRows, "initial"]] as const) {
+  // 버킷 1의 갈래: 요청 하나 = 소속 먼저, 그다음 전체 갱신(2026-11-24 — 저자 페이지 [갱신]이 소속 확인만 하고 끝나지 않게). 열린 awaiting이
+  // 요청보다 먼저 섰으면 그 요청의 소속 회차가 아직이다 → affiliation(요청은 내리지 않는다 — apply). 그 회차가 새 awaiting을 남겼거나(또 못 찾음)
+  // 소속이 풀렸으면 → refresh(전체 갱신이 요청을 내린다). 요청마다 소속 회차는 한 번이다.
+  const requestedAtOf = new Map(refreshRows.map((r) => [r.id, r.requestedAt?.getTime() ?? null]));
+  const buckets: [typeof refreshRows, (id: string) => AuthorTarget["mode"]][] = [
+    [refreshRows, (id) => {
+      const open = openAt(id), req = requestedAtOf.get(id) ?? null;
+      return open != null && (req == null || open < req) ? "affiliation" : "refresh";
+    }],
+    [followUpRows, () => "refresh"],
+    [initialRows, () => "initial"],
+    [recheckDue, () => "affiliation"],
+  ];
+  for (const [rows, modeOf] of buckets) {
     for (const row of rows) {
       if (seen.has(row.id)) continue;
       seen.add(row.id);
-      ordered.push({ row, mode });
+      ordered.push({ row, mode: modeOf(row.id) });
     }
   }
   const verifyAll = ordered.slice(0, Math.max(0, limit));

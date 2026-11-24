@@ -15,6 +15,8 @@ import { INSTITUTION_ENTITY_MIN_PAPERS, INSTITUTION_PROMOTE_BATCH } from "@/db/s
 import { CITATION_VERIFY_BATCH } from "@/verify/citation/select";
 import { VENUE_VERIFY_JOB } from "@/ops/venue-awaiting";
 import { STREAM_KEYS, STREAM_META, inboxHref } from "@/inbox/streams";
+import { notAskedLine } from "@/authors/worth-asking";
+import { AFFILIATION_RECHECK_DAYS } from "@/verify/author/select";
 import { CONTENT_MAX_W, FS, GAP, PAGE_PAD } from "@/app/home/home-scale";
 import ViewportLine from "./viewport-line";
 
@@ -79,7 +81,7 @@ export default async function StatusPage() {
     // 저자 검증 대기(저자 사이클 §9) — 저자 검증기의 select 3버킷 합(K 수출 countAuthorVerifyTargets 소비 —
     // status-data.ts StatusQueue.authorVerifyPending 주석). 검증기 셋이 잡 3개로 갈라져(§2 — 예산 기아 해소)
     // 벤치마크 뒤에서 굶던 순서 문제는 사라졌다. 잡이 꺼져 있어도 백로그는 보인다(개념 보강 카드와 같은 원칙).
-    { label: "저자 검증 대기", n: queue.authorVerifyPending, href: null, hint: `저자 프로필 검증 — 서재 3편+ 저자의 정체성 검증·첫 프로필(최초) + 갱신 요청·교정 후속(갱신) 대상 수. ${jobName("verify.author")} 잡이 시간당 상한만큼 처리합니다(벤치마크·기관 검증과 예산을 나누지 않습니다). 초기 소진은 잡 관리에서 상한을 올리세요` },
+    { label: "저자 검증 대기", n: queue.authorVerifyPending, href: null, hint: `저자 프로필 검증 — 서재 3편+ 저자의 정체성 검증·첫 프로필(최초) + 갱신 요청·교정 후속(갱신) + 지금 소속을 출처로 확인하지 못한 저자의 다시 찾기(다시 찾기 요청 · 마지막 확인 ${AFFILIATION_RECHECK_DAYS}일 뒤 — 지금 소속만 묻는 짧은 호출) 대상 수. ${jobName("verify.author")} 잡이 시간당 상한만큼 처리합니다(벤치마크·기관 검증과 예산을 나누지 않습니다). 초기 소진은 잡 관리에서 상한을 올리세요` },
     // 기관 검증 대기(기관 사이클 §9) — 셋째 검증기 institution의 백로그. 카드 숫자는 두 갈래의 **합**이다:
     // 격자가 한 숫자만 크게 보여주므로 "0인가 아닌가"를 먼저 답하게 하고, 단위가 다른 두 수치(승격=**표기 수** —
     // 묶음 수가 아니다, D4 / 프로필=**기관 수**)는 hint가 갈라서 말한다(합만 보면 남은 호출 수를 오독한다 —
@@ -131,6 +133,7 @@ export default async function StatusPage() {
         now={now}
         streams={streamItems}
         metrics={metricItems}
+        notAsked={notAskedLine(queue.authorNotAsked)}
         freshness={freshness}
         runs={runs}
         runsMore={runsMore}

@@ -152,6 +152,24 @@ describe("loadStatusData 대기열 카운트", () => {
     expect(data.queue.streams.citation).toBe(1);
   });
 
+  it("🔴 사람에게 묻지 않고 둔 저자 일(2026-11-24) — 인박스 술어의 반쪽 셋을 종류마다 센다 · 인박스 수와 겹치지 않는다", async () => {
+    const db = await createTestDb();
+    const checked = new Date("2026-09-01T00:00:00Z");
+    const [asked, teamOnly] = await db.insert(authors).values([
+      { name: "Asked", slug: "asked", identityVerdict: "ambiguous", identityCheckedAt: checked },
+      { name: "Team Only", slug: "team-only", identityVerdict: "ambiguous", identityCheckedAt: checked },
+    ]).returning();
+    const fillers = await db.insert(authors).values(Array.from({ length: 29 }, (_, i) => ({ name: `F${i}`, slug: `f${i}` }))).returning();
+    for (let i = 0; i < 3; i++) {
+      const [small, team] = await db.insert(papers).values([{ title: `small-${i}`, status: "ready" }, { title: `team-${i}`, status: "ready" }]).returning();
+      await db.insert(paperAuthors).values({ paperId: small.id, authorId: asked.id, position: 0 });
+      await db.insert(paperAuthors).values([teamOnly, ...fillers].map((a, position) => ({ paperId: team.id, authorId: a.id, position }))); // 저자 30명 — 팀 보고서
+    }
+    const data = await loadStatusData(db);
+    expect(data.queue.authorNotAsked).toEqual({ identity: 1, affiliation: 0, pair: 0 });
+    expect(data.queue.streams.author).toBe(1);
+  });
+
   it("unrecognizedStyle은 최근 rebuild job_run.summary에서 읽는다", async () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values({

@@ -133,3 +133,37 @@ describe("InboxStage — 저자 지금 소속 카드(저자 스펙 §16.4)", () 
     expect([asOfText("2024"), asOfText("2024-08"), asOfText("2024-08-05"), asOfText(null)]).toEqual(["2024년 기준", "2024년 8월 기준", "2024년 8월 5일 기준", null]);
   });
 });
+
+describe("InboxStage — 규칙에 걸려 남긴 제안(2026-11-24 — 저자 스펙 §16.2)", () => {
+  const base: AuthorAffiliationItem = {
+    kind: "affiliation", authorId: "00000000-0000-4000-8000-000000000004", slug: "i-sutskever", name: "Ilya Sutskever",
+    pageHref: "/authors/i-sutskever", libraryCount: 7, current: null, reason: "검증기가 낸 문장에 기관 이름이 없음",
+    proposed: { name: "Safe Superintelligence Inc.", url: "https://ssi.inc/updates", quote: "I will be CEO of SSI", asOf: null },
+    previous: "Safe Superintelligence Inc.", at: "2026-11-16T15:00:16.606Z", atMonth: "2026년 11월",
+  };
+  it("🔴 까닭 · 검증기가 찾은 곳(페이지 링크 · 문장) · 출처 넣기 세 칸을 그 제안으로 미리 채운다 — 맞으면 [확인하고 적기] 한 번", () => {
+    const html = render(<InboxStage stream="author" items={[base]} />);
+    expect(html).toContain("확인하지 못한 까닭 </span>검증기가 낸 문장에 기관 이름이 없음");
+    expect(html).toContain('href="https://ssi.inc/updates" target="_blank"');
+    expect(html).toContain("I will be CEO of SSI");
+    expect(html).toContain('value="Safe Superintelligence Inc."');
+    expect(html).toContain('value="https://ssi.inc/updates"');
+    expect(html).toContain('value="I will be CEO of SSI"');
+    expect(html).toContain("확인하고 적기");
+  });
+  it("빈 칸이 있는 제안 — 문장이 없으면 따옴표 칸을 그리지 않고 · 주소가 없으면 링크 없이 이름만 · 미리 채우기는 있는 칸만(이름이 없으면 이전 값)", () => {
+    const noQuote = render(<InboxStage stream="author" items={[{ ...base, reason: "검증기가 그 페이지의 문장을 내지 않음", proposed: { ...base.proposed!, quote: "" } }]} />);
+    expect(noQuote).not.toContain("<q");
+    expect(noQuote).toContain('href="https://ssi.inc/updates" target="_blank"');
+    const noUrl = render(<InboxStage stream="author" items={[{ ...base, proposed: { name: "Windfall Trust", url: "", quote: "Advisor", asOf: null } }]} />);
+    expect(noUrl).toContain("Windfall Trust");
+    expect(noUrl).not.toContain('target="_blank"');
+    expect(noUrl).not.toContain("Windfall Trust · ");
+    const noName = render(<InboxStage stream="author" items={[{ ...base, proposed: { name: "", url: "https://ssi.inc/updates", quote: "", asOf: null } }]} />);
+    expect(noName).toContain('value="Safe Superintelligence Inc."'); // 이름 칸은 이전 값으로
+    // 링크로 그릴 수 없는 주소는 링크가 되지 않는다(원장은 쓸 때 걸렀다 — 화면에서 한 번 더)
+    const odd = render(<InboxStage stream="author" items={[{ ...base, proposed: { ...base.proposed!, url: "javascript:alert(1)" } }]} />);
+    expect(odd).not.toContain('href="javascript:');
+  });
+});
+

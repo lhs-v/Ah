@@ -5,11 +5,12 @@ import { createTestDb, type TestDb } from "../helpers/db";
 import { authorIdentityRevisions, authors, entityRevisions, entitySections } from "@/db/schema";
 import { selectAuthorTargets, type AuthorTarget } from "@/verify/author/select";
 import type { AuthorVerdict } from "@/verify/author/parse";
-import { applyAuthorVerdict, noteAuthorAttempt, surnameMatches, type AuthorApplyDeps } from "@/verify/author/apply";
+import { AFFILIATION_ONLY_REASON, applyAuthorVerdict, noteAuthorAttempt, surnameMatches, type AuthorApplyDeps } from "@/verify/author/apply";
 import { AUTHOR_PROFILE_VERSION } from "@/verify/author/prompt";
 import { dateOf, loadAuthorObservations, observeAuthorAffiliation, revertAuthorAffiliation } from "@/institutions/relations";
 import { htmlToText } from "@/verify/http-check";
-import { NO_SOURCED_AFFILIATION, QUOTE_NOT_ON_PAGE, type FetchPage } from "@/verify/author/affiliation-source";
+import { AFFILIATION_PROBLEM_REASON, NO_SOURCED_AFFILIATION, QUOTE_NOT_ON_PAGE, type FetchPage } from "@/verify/author/affiliation-source";
+import { seedAlias, seedInstitution } from "../institutions/fixture";
 import { AFFILIATION_AWAITING_USER } from "@/verify/author/affiliation-review";
 import { seedAuthor, snapshotHitting, snapshotOf } from "./author-fixture";
 
@@ -462,6 +463,108 @@ describe("현 소속 = 출처 있는 날짜 있는 관찰(기관 스펙 §16 · 
     const r = await applyAuthorVerdict(db, await targetOf("amb2"), initial({ identity: { verdict: "ambiguous", s2AuthorId: null, reason: "r", evidence: [] } }), deps({ fetchPage: fakeFetch(SITE, seen) }));
     expect(r).toMatchObject({ outcome: "ambiguous", affiliation: null });
     expect(seen).toEqual([]);
+  });
+});
+
+describe("규칙에 걸린 제안 · 다른 이름 · 지금 소속만 다시 찾기(2026-11-24 — 저자 스펙 §16.2·§16.6)", () => {
+  const seedChecked = (slug: string, over: Partial<typeof authors.$inferInsert> = {}) => seedAuthor(db, slug, { over: {
+    identityCheckedAt: t("2026-09-01T00:00:00Z"), identityVerdict: "confirmed", profileRefreshRequestedAt: t("2026-11-20T00:00:00Z"),
+    profileSnapshot: snapshotOf(), ...over,
+  } });
+  const awaitingIds = async () => (await db.select({ id: authors.id }).from(authors).where(AFFILIATION_AWAITING_USER)).map((r) => r.id);
+  const SSI_PAGE = { "https://ssi.example/updates": "<h1>Updates</h1><p>As of July 2025, I will be CEO of SSI. — Ilya</p>" };
+  const SSI = { name: "Safe Superintelligence Inc.", url: "https://ssi.example/updates", quote: "As of July 2025, I will be CEO of SSI.", asOf: "2025-07" };
+  /** 지금 소속이 사람 차례로 열린 저자 — 원장 awaiting 한 줄(검증기가 남긴 것). */
+  const openAwaitingRow = (authorId: string, at = "2026-11-16T00:00:00Z") => db.insert(authorIdentityRevisions).values({
+    authorId, action: "profile_set", actor: "llm", createdAt: t(at),
+    evidence: { affiliationCheck: { state: "awaiting", reason: NO_SOURCED_AFFILIATION, proposed: null, previous: "Uni X", retracted: ["Uni X"], at } },
+  });
+
+  it("🔴 규칙에 걸린 제안도 버리지 않는다 — 제안(꼴 그대로)과 까닭이 awaiting에 · 페이지는 받지 않는다 · 사람 차례에 든다", async () => {
+    const a = await seedAuthor(db, "lacks", { over: { profileSnapshot: snapshotHitting("lacks", 3) } });
+    const seen: string[] = [];
+    const quoteNoName = { ...UNI_X, quote: "Jane Roe teaches computer science" };
+    const r = await applyAuthorVerdict(db, await targetOf("lacks"), initial({ currentAffiliation: quoteNoName }), deps({ fetchPage: fakeFetch(SITE, seen) }));
+    expect(r).toMatchObject({ outcome: "profiled", affiliation: "awaiting", affiliationReason: AFFILIATION_PROBLEM_REASON.quote_lacks_name });
+    expect(seen).toEqual([]); // 규칙에 걸린 제안은 받지 않는다
+    const [L] = await ledger(a.id);
+    expect(L.evidence).toMatchObject({ affiliationCheck: { state: "awaiting", reason: AFFILIATION_PROBLEM_REASON.quote_lacks_name, proposed: quoteNoName } });
+    expect(await awaitingIds()).toEqual([a.id]);
+    expect(await loadAuthorObservations(db, [a.id])).toEqual([]);
+
+    // 칸이 빈 제안(문장 없음)도 — 남는 것은 이름·주소
+    const b = await seedAuthor(db, "noquote2", { over: { profileSnapshot: snapshotHitting("noquote2", 3) } });
+    const r2 = await applyAuthorVerdict(db, await targetOf("noquote2"), initial({ currentAffiliation: { ...UNI_X, quote: "" } }), deps());
+    expect(r2.affiliationReason).toBe(AFFILIATION_PROBLEM_REASON.no_quote);
+    expect((await ledger(b.id))[0].evidence).toMatchObject({ affiliationCheck: { state: "awaiting", proposed: { name: "Uni X", url: UNI_X.url, quote: "" } } });
+  });
+
+  it("🔴 문장이 그 기관의 다른 이름(표기 원장 — SSI)을 쓰면 받는다 · 표기가 없으면 규칙에 걸려 사유와 함께 남는다", async () => {
+    const without = await seedChecked("ilya-a");
+    const r0 = await applyAuthorVerdict(db, await targetOf("ilya-a"), refresh({ currentAffiliation: SSI }), deps({ fetchPage: fakeFetch(SSI_PAGE) }));
+    expect(r0).toMatchObject({ affiliation: "awaiting", affiliationReason: AFFILIATION_PROBLEM_REASON.quote_lacks_name });
+    expect((await ledger(without.id))[0].evidence).toMatchObject({ affiliationCheck: { proposed: SSI } });
+
+    const inst = await seedInstitution(db, "safe-superintelligence-inc", { name: "Safe Superintelligence Inc." });
+    await seedAlias(db, "SSI", inst);
+    const a = await seedChecked("ilya-b");
+    const r = await applyAuthorVerdict(db, await targetOf("ilya-b"), refresh({ currentAffiliation: SSI }), deps({ fetchPage: fakeFetch(SSI_PAGE) }));
+    expect(r).toMatchObject({ affiliation: "sourced" });
+    const [obs] = await loadAuthorObservations(db, [a.id]);
+    expect(obs).toMatchObject({ raw: "Safe Superintelligence Inc.", validFrom: "2025-07-01", evidence: { url: SSI.url, quote: SSI.quote, match: "exact" } });
+  });
+
+  it("🔴 지금 소속만 다시 찾기(affiliation 회차): 신원·절·links·스냅샷 기준 무쓰기 · 요청은 남기고(다음 회차가 전체 갱신) 시도 0 · 원장 profile_set 한 줄('지금 소속만 다시 찾음')", async () => {
+    const a = await seedChecked("aff-only", { verifyAttempts: 2, links: [{ kind: "homepage", url: "https://old.org", reason: "r" }] });
+    await openAwaitingRow(a.id);
+    const target = await targetOf("aff-only");
+    expect(target.mode).toBe("affiliation"); // 갱신 요청 + 열린 awaiting → 짧은 회차(select 버킷 1)
+    const before = await row(a.id);
+    const r = await applyAuthorVerdict(db, target, { mode: "affiliation", currentAffiliation: UNI_X }, deps());
+    expect(r).toMatchObject({ outcome: "profiled", mode: "affiliation", affiliation: "sourced", links: 0 });
+    const x = await row(a.id);
+    expect(x).toMatchObject({ verifyAttempts: 0, currentAffiliation: "Uni X", links: before.links, identityVerdict: "confirmed" });
+    // 요청 하나 = 소속 먼저, 그다음 전체 갱신 — 소속 회차는 요청을 내리지 않고, 다음 선별은 같은 요청을 refresh로 잡는다(select 버킷 1).
+    expect(x.profileRefreshRequestedAt).toEqual(before.profileRefreshRequestedAt);
+    expect(before.profileRefreshRequestedAt).not.toBeNull();
+    expect((await targetOf("aff-only")).mode).toBe("refresh");
+    expect(x.profileSnapshotAtRefresh).toEqual(before.profileSnapshotAtRefresh); // 프로필 갱신이 아니다 — diff 기준을 옮기지 않는다
+    expect(await revisions(a.id)).toEqual([]); // 절 무쓰기
+    const L = await ledger(a.id);
+    expect(L).toHaveLength(2);
+    expect(L[1]).toMatchObject({ action: "profile_set", actor: "llm", reason: AFFILIATION_ONLY_REASON, evidence: { mode: "affiliation", affiliationCheck: { state: "sourced", name: "Uni X" } } });
+    const [obs] = await loadAuthorObservations(db, [a.id]);
+    expect(obs.evidence).toMatchObject({ mode: "affiliation", revisionId: L[1].id });
+    expect(await awaitingIds()).toEqual([]);
+  });
+
+  it("affiliation 회차가 또 못 찾으면 새 시각의 awaiting(이전 값을 이어받는다) — 카드가 돌아온다", async () => {
+    const a = await seedChecked("aff-again");
+    await openAwaitingRow(a.id);
+    const r = await applyAuthorVerdict(db, await targetOf("aff-again"), { mode: "affiliation", currentAffiliation: null }, deps());
+    expect(r).toMatchObject({ affiliation: "awaiting", affiliationReason: NO_SOURCED_AFFILIATION });
+    const L = await ledger(a.id);
+    expect(L).toHaveLength(2);
+    expect(L[1].evidence).toMatchObject({ affiliationCheck: { state: "awaiting", previous: "Uni X", proposed: null } });
+    // 요청이 남아 있는 동안은 기계 차례 — 다음 회차가 전체 갱신(같은 요청의 둘째 걸음). 전체 갱신이 요청을 내리면 다시 사람 차례.
+    expect(await awaitingIds()).toEqual([]);
+    expect((await targetOf("aff-again")).mode).toBe("refresh");
+    await db.update(authors).set({ profileRefreshRequestedAt: null }).where(eq(authors.id, a.id));
+    expect(await awaitingIds()).toEqual([a.id]);
+  });
+
+  it("🔴 affiliation 회차 가드 — 선별 뒤 사람이 출처를 넣었거나 모름으로 뒀으면 0행 → failed(사람 우선) · 아무것도 쓰지 않는다", async () => {
+    const a = await seedChecked("aff-human");
+    await openAwaitingRow(a.id);
+    const target = await targetOf("aff-human");
+    await db.insert(authorIdentityRevisions).values({
+      authorId: a.id, action: "profile_set", actor: "user", createdAt: t("2026-11-21T00:00:00Z"),
+      evidence: { affiliationCheck: { state: "sourced", by: "user", name: "Lab Q", url: "https://q.org/", quote: "at Lab Q since 2024", asOf: null, fetchedAt: "x", match: "exact", retracted: [] } },
+    });
+    const r = await applyAuthorVerdict(db, target, { mode: "affiliation", currentAffiliation: UNI_X }, deps());
+    expect(r).toMatchObject({ outcome: "failed" });
+    expect(await ledger(a.id)).toHaveLength(2);
+    expect((await row(a.id)).profileRefreshRequestedAt).not.toBeNull();
   });
 });
 

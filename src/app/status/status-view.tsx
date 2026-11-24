@@ -105,6 +105,8 @@ export type StatusBodyProps = {
   streams: QueueItem[];
   /** 잡 대기열·성장 카운터 — 한 줄 칸. */
   metrics: QueueItem[];
+  /** 사람에게 묻지 않고 둔 저자 일 한 줄(src/authors/worth-asking.ts notAskedLine — 없으면 줄 없음). */
+  notAsked?: string | null;
   freshness: FreshnessCard[];
   runs: RunView[];
   /** "모두 보기 N →"의 N — /status/jobs 이력 표가 보이는 행 수(min(전체, 상한)). */
@@ -132,6 +134,9 @@ export function StatusBody(p: StatusBodyProps) {
         <div data-status-metrics="" style={{ ...TILE_GRID, marginTop: GAP.inner }}>
           {p.metrics.map((q) => <MetricCell key={q.label} q={q} />)}
         </div>
+        {/* 묻지 않고 둔 저자 일(2026-11-24) — 인박스 저자 흐름 수 밖의 판단 대기가 지워지지 않았다는 한 줄. 보조 글(FS_BADGE·muted) — 처리할 곳이 아니라
+            있는 줄 아는 자리라 링크 없이(저자 페이지가 그 상태를 그대로 보인다). */}
+        {p.notAsked && <p data-status-not-asked="" style={{ fontSize: FS_BADGE, color: "var(--muted)", margin: `${GAP.inner}px 0 0`, lineHeight: 1.5, wordBreak: "keep-all" }}>{p.notAsked}</p>}
       </section>
 
       {/* ② 소스 신선도 3색 — 소스별 주기(카드의 "주기 N일") 기준. */}

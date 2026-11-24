@@ -329,24 +329,36 @@ F-2 플래그 관례(`status/page.tsx:109-110` 채택 사유 그대로): 클라 
 - initial·refresh 공통. url = 그 소속을 **직접 적은 페이지**(본인·연구실 홈페이지 · 기관 사람 소개 · 최근 논문 첫 쪽의 HTML 판 · 공식 발표) — S2 프로필·기억·
   추측·로그인 벽 페이지는 아니다. quote = 그 페이지의 문장·구절 글자 그대로(기관 이름 포함). asOf = 그 페이지가 그 소속에 대해 밝힌 날짜(또는 페이지의
   날짜) — YYYY-MM-DD·YYYY-MM·YYYY, 안 보이면 null. refresh 규칙: 바뀌지 않았어도 출처와 함께 다시 적는다 — null은 "출처 있는 지금 소속을 못 찾음"이다.
-- 파서 규칙(`src/verify/author/affiliation-source.ts` toAffiliationProposal — 인박스 API와 한 벌): url은 https 공개 주소(SSRF 관문 isPublicHttpUrl)이고
-  semanticscholar.org가 아니다 · quote에 이름이 있다(글자·숫자 낱말 열 — 대소문자·공백·구두점 무시, 낱말 경계는 지킨다 · 한중일 이름은 글자 이음) ·
-  이름 ≤ 200자·인용 ≤ 1000자 · 이름·인용 PII 게이트. 어긋나면 그 칸만 null(판정·절은 산다). asOf가 형식 밖·미래·없는 날이면 asOf만 null.
+- 규칙(`src/verify/author/affiliation-source.ts` affiliationRuleProblem — 검증기 apply와 인박스 API가 같은 함수, 2026-11-24): 이름 있음·≤ 200자 · url은
+  https 공개 주소(SSRF 관문 isPublicHttpUrl)이고 semanticscholar.org가 아니다 · 문장 있음·≤ 1000자 · 문장에 기관 이름이 있다(글자·숫자 낱말 열 —
+  대소문자·공백·구두점 무시, 낱말 경계는 지킨다 · 한중일 이름은 글자 이음 · **그 기관의 다른 이름도 된다** — §16.2 ①) · 문장에 이름 말고 사람과 소속을 잇는
+  낱말이 둘 이상(quoteHasContext — 문장에 든 이름을 빼고 센다). 걸리면 첫 문제 하나(코드 — 검증기는 사람 말 사유 AFFILIATION_PROBLEM_REASON, API는 칸
+  안내로 옮긴다). 파서(parse.ts)는 **꼴만** 읽는다(readAffiliationProposal — trim·공백 고르기 · 주소는 공개 http(s)만, 그 밖은 "" · asOf가 형식 밖·미래·
+  없는 날이면 asOf만 null · 이름도 주소도 없거나 객체가 아니면 null) — 규칙은 다른 이름을 읽을 수 있는 apply가 본다. PII 게이트는 칸마다(이름·주소·문장 중
+  걸린 칸만 "" — 판정·절은 산다).
 - 재료의 현 소속 줄: 지금 값 + 출처(주소·문장·날짜) · 사람이 정한 값 · "출처 없음 — 다시 확인하라. 못 찾으면 null".
 - AUTHOR_PROFILE_VERSION ap1 → **ap2**(passDVersion). 버전 상향은 재큐잉을 만들지 않는다(§4.7) — 옛 값 다시 묻기는 §16.5.
 
 ### 16.2 apply — 확인한 뒤에만 적는다(initial confirmed·refresh — 교정·모호 갈래는 무쓰기 그대로)
-1. 트랜잭션 **앞**: 그 url을 받아(`src/verify/http-check.ts` fetchPageText — defaultHttpCheck와 같은 홉마다 관문·8초·리다이렉트 5홉 + 이름 밝힌 UA ·
-   2MB 상한 · PDF·이미지 아님 · 던지지 않는다) 사람이 읽는 글로 펴고(htmlToText — 실행 스크립트·스타일 버림, JSON 데이터 스크립트·설명 메타는 남김)
-   quote가 있는지 본다(checkAffiliationSource): 인용 전체가 이어서 있으면 exact, 아니면 페이지의 기관 이름 자리 앞뒤로 인용 길이만큼의 창 안에 인용
+1. 트랜잭션 **앞**: 제안 이름의 **다른 이름**을 읽고(`src/institutions/other-names.ts` loadInstitutionOtherNames — 기관 표기 원장 institution_aliases와
+   씨앗 표기 normalize.ts SEED_ALIASES뿐, 약어를 지어내지 않는다: 그 이름과 같은 표기·같은 이름 키(same-name.ts — 법인 접미·머리 "the"·대소문자 무시)인
+   기관과 그 기관으로 흡수된 기관의 이름·표기·씨앗 표기 + 각 이름의 이름 키 · 산하·상위는 넣지 않는다) 규칙을 본다(§16.1). 규칙을 지나면 그 url을 받아
+   (`src/verify/http-check.ts` fetchPageText — defaultHttpCheck와 같은 홉마다 관문·8초·리다이렉트 5홉 + 이름 밝힌 UA · 2MB 상한 · PDF·이미지 아님 ·
+   던지지 않는다 · 글자 인코딩은 **BOM → 헤더 charset → `<meta charset>` → UTF-8**(2026-11-24 — Word로 만든 UTF-16LE 페이지가 charset 없는 text/html로
+   왔다: people.eecs.berkeley.edu/~istoica/)) 사람이 읽는 글로 펴고(htmlToText — 실행 스크립트·스타일·SVG·템플릿·주석은 **앞에서부터 먼저 시작한 것이
+   이기게 한 번에** 버림(스크립트 안의 `<!--`가 본문을 삼키던 것 — gabgoh.github.io, 2026-11-24), JSON 데이터 스크립트·설명 메타는 남김) quote가 있는지
+   본다(checkAffiliationSource): 인용 전체가 이어서 있으면 exact, 아니면 페이지의 기관 이름(다른 이름 포함) 자리 앞뒤로 인용 길이만큼의 창 안에 인용
    낱말의 80% 이상이 있으면 window. 의존은 `VerifierDeps.fetchPage`(러너 closeVerifierDeps 기본값 — 테스트는 가짜).
 2. 확인됨 → `relations.ts settleCurrentAffiliation`: 출처 없는 서 있는 author_verify 관찰을 전부 거두고(먼저 자기 id — 같은 표기·같은 날의 새 관찰이
    유일 제약에 걸리지 않게) 새 관찰(author_verify · valid_from = asOf(모자란 자리 01) 또는 검증한 날 · evidence `{ url, quote, asOf, fetchedAt,
    revisionId, mode, match }`)을 세운 뒤 거둔 행을 그 관찰로 대체한다. 출처 있는 옛 관찰·user 관찰은 그대로(기간이 남는다).
-3. 확인 못 함(제안 없음·페이지를 못 엶·문장이 없음) → 새 소속을 적지 않고 출처 없는 옛 author_verify 관찰만 거둔다(자기 id 철회 — 캐시는 비거나 사람·
-   출처 있는 값으로 내려간다). 결과(decideUnverifiedAffiliation): 같은 이름이 이미 출처 있는 값·사람 값으로 서 있으면 kept(판단할 것 없음) · 제안이
-   있었거나 캐시가 바뀌었거나(거둠) 사람 차례가 이미 열려 있으면 awaiting(사유·제안·이전 값 — 열린 것이 있으면 이전 값을 이어받는다 · 시각) ·
-   지금 값은 그대로이고 출처 없던 옛 값만 거뒀으면 kept · 그 밖은 없음.
+3. 확인 못 함(제안 없음·규칙에 걸림·페이지를 못 엶·문장이 없음) → 새 소속을 적지 않고 출처 없는 옛 author_verify 관찰만 거둔다(자기 id 철회 — 캐시는
+   비거나 사람·출처 있는 값으로 내려간다). 결과(decideUnverifiedAffiliation): 같은 이름이 이미 출처 있는 값·사람 값으로 서 있으면 kept(판단할 것 없음) ·
+   제안이 있었거나 캐시가 바뀌었거나(거둠) 사람 차례가 이미 열려 있으면 awaiting(사유·제안·이전 값 — 열린 것이 있으면 이전 값을 이어받는다 · 시각) ·
+   지금 값은 그대로이고 출처 없던 옛 값만 거뒀으면 kept · 그 밖은 없음. **규칙에 걸린 제안도 버리지 않는다**(2026-11-24 — 11-24 감사: Ilya Sutskever는
+   검증기가 ssi.inc 페이지로 다시 확인했다고 사유에 적었는데 문장이 "SSI"만 써서 제안이 통째로 사라졌고 원장은 "출처가 있는 지금 소속을 찾지 못함"이었다):
+   제안(이름·문장을 상한에서 자른 꼴 — 빈 칸은 "")과 걸린 까닭(AFFILIATION_PROBLEM_REASON — 예 "검증기가 낸 문장에 기관 이름이 없음")이 awaiting에
+   실리고, 페이지는 받지 않는다(받아도 적을 수 없다). 인박스 카드가 그 페이지·문장을 보이고 "출처 넣기" 세 칸을 그 제안으로 미리 채운다(§16.4).
 4. 결과는 그 회차 원장 행의 `evidence.affiliationCheck`에 싣는다 — "어느 페이지가 무엇을 말했나 · 왜 못 적었나"가 원장에 남는다. refresh는 links가
    바뀌었거나 소속 결과가 있을 때만 profile_set 행을 남긴다. 러너 결과 로그: "소속 출처 확인" · "소속 그대로(사유)" · "소속 사람 확인 대기(사유)" ·
    "출처 없는 소속 N 거둠".
@@ -357,23 +369,69 @@ sourced(by llm|user) · kept · awaiting(+ closed). 정체성 되돌리기가 �
 
 ### 16.4 사람 차례 — 인박스 저자 흐름의 둘째 카드
 - 술어 `AFFILIATION_AWAITING_USER` = 지금 상태가 awaiting ∧ closed 없음 ∧ identity_checked_at 있음 ∧ 모호 아님(모호면 신원 카드가 먼저 — 두 술어는 겹치지
-  않는다) ∧ (갱신 요청 없음 ∨ 시도 상한(3) — 검증기가 더 집지 않으면 다시 사람 차례). 인박스 수(`counts.ts` — 신원 술어와 OR 한 방)와 카드
-  (`load-author.ts`)가 한 벌로 쓴다. 흐름 이름 "저자 신원·소속".
+  않는다) ∧ (갱신 요청 없음 ∨ 시도 상한(3) — 검증기가 더 집지 않으면 다시 사람 차례) ∧ **사람에게 물을 만한 저자**(§16.7 — 2026-11-24). 인박스 수
+  (`counts.ts` — 신원 술어와 OR 한 방)와 카드(`load-author.ts`)가 한 벌로 쓴다. 흐름 이름 "저자 신원·소속".
 - 카드(`author-card.tsx`): 질문 "이 저자는 지금 어디 소속인가?" · "판단하면: 저자의 지금 소속이 출처와 함께 적히거나, 모르는 채로 남는다" · 근거 "지금
-  소속을 출처로 확인하지 못함 · 지금 값 · 이전 값 · 2026년 11월 시도" · 확인하지 못한 까닭 · 검증기가 찾은 곳(이름·페이지·문장·날짜) · 저자 페이지.
-  행동: **출처 넣기**(local — 소속·주소·문장 세 칸, 검증기 제안으로 미리 채움 · [확인하고 적기] → `POST /api/authors/[id]/affiliation {action:"source"}` —
+  소속을 출처로 확인하지 못함 · 지금 값 · 이전 값 · 2026년 11월 시도" · 확인하지 못한 까닭 · 검증기가 찾은 곳(이름·페이지·문장·날짜 — 규칙에 걸려 남긴
+  제안이면 있는 칸만: 문장이 없으면 따옴표 칸 없음 · 주소가 없거나 http(s)가 아니면 링크 없음) · 저자 페이지.
+  행동: **출처 넣기**(local — 소속·주소·문장 세 칸, 검증기 제안으로 미리 채움(규칙에 걸려 남긴 제안도 — 맞으면 [확인하고 적기] 한 번 · 빈 칸은 이름이면
+  이전 값, 나머지는 비움) · [확인하고 적기] → `POST /api/authors/[id]/affiliation {action:"source"}` —
   같은 규칙·같은 페이지 확인 뒤에만 user 관찰(valid_from = 제안과 같은 페이지면 그 asOf, 아니면 오늘 · 근거 by "inbox") + 사람 원장 행(profile_set ·
   sourced by user — 사람 행이라 앞선 자동 판정의 되돌리기를 막는다: 되돌리면 사람이 정한 소속을 옛 값으로 덮는다). 못 찾으면 422 "확인하지 못했습니다
   — <사유>"이고 아무것도 쓰지 않는다 · 되돌릴 수 없음) · **모름으로 두기**(`{action:"unknown"}` — 관찰 없음 · 사람 원장 행을 새로 쓰지 않고 그 awaiting
   행에 closed를 단다(소속을 모름으로 둔 일이 정체성 되돌리기를 막지 않게) · 되돌리기 `{undo:true}`) · **다시 찾기**(갱신 요청 — refresh API 그대로 ·
-  요청이 서 있는 동안 검증기 차례 · 못 찾으면 카드가 새 시각으로 다시 온다 · 되돌릴 수 없음).
+  요청이 서 있는 동안 검증기 차례 — 지금 소속만 묻는 짧은 호출(§16.6) 다음 전체 갱신 · 못 찾으면 전체 갱신 뒤 카드가 새 시각으로 다시 온다 · 되돌릴 수 없음).
 - 웹이 페이지를 받는다 — §7 "웹 서버는 HTTP 실측을 하지 않는다"의 예외(사람이 응답을 기다리는 확인 한 번 · §7 사유 셋 밖 · 관문·타임아웃·UA는 데몬과 한 벌).
 
 ### 16.5 옛 값 다시 묻기(한 번 — `scripts/request-affiliation-reverify.ts`)
-셈만이 기본(읽기만) · `--apply`면 출처 없는 서 있는 author_verify 관찰이 있는 저자 중 검증 지남 ∧ 모호 아님 ∧ 이미 줄에 있지 않음(요청이 서 있고 시도 <
-상한)인 저자에게 갱신 요청을 세운다 — profile_refresh_requested_at = 지금(UTC 벽시계 — refresh API와 같은 new Date() · 세션 tz UTC) · verify_attempts = 0.
+셈만이 기본(읽기만) · `--apply`면 ① 출처 없는 서 있는 author_verify 관찰이 있는 저자 ② 지금 소속이 사람 차례로 열려 있는 저자(원장의 최신 affiliationCheck가
+awaiting ∧ 닫힘 없음 — 2026-11-24, 인박스 소속 카드 27건) 중 검증 지남 ∧ 모호 아님 ∧ 합쳐지지 않음 ∧ 이미 줄에 있지 않음(요청이 서 있고 시도 < 상한)인 저자에게
+갱신 요청을 세운다 — profile_refresh_requested_at = 지금(UTC 벽시계 — refresh API와 같은 new Date() · 세션 tz UTC) · verify_attempts = 0. ①은 refresh 회차로,
+②는 지금 소속만 묻는 짧은 회차(§16.6) 다음 refresh로 간다(선별 버킷 1이 가른다 — 요청 하나 = 소속 먼저, 그다음 전체 갱신). 보고에 `awaitingAuthors`(②의 수)를 싣는다. 11-24 실DB 셈만: ① 0 · ② 27 → 요청 27.
 두 칸만 쓰므로 데몬을 내리지 않아도 된다([갱신] 버튼과 같은 쓰기 · apply의 refresh 가드가 경쟁을 가린다). 잡 수동 요청은 세우지 않는다(verify.author가
 간격·시간당 상한대로 집는다 — 서두르려면 잡 관리 [지금 실행]). 다시 돌리면 이미 줄에 선 저자는 건너뛴다.
+
+### 16.6 지금 소속만 다시 찾기 — 같은 잡 안의 짧은 호출(2026-11-24)
+11-24 감사(읽기 전용): 인박스 소속 카드 27건은 이름난 사람들(Yann LeCun · Ilya Sutskever · John Schulman · Ion Stoica · Luke Zettlemoyer …)이고 실패는 우리
+쪽이었다 — 제안이 남은 3건: 페이지 글자 인코딩(Stoica · §16.2 ①) · 스크립트 안 주석 표지가 본문을 삼킴(Gabriel Goh · §16.2 ①) · 연결 실패 1 / 제안 없이 끝난
+24건: 찾았는데 규칙에 걸려 사라짐 2(Sutskever · Mishkin — 원장 사유에는 그 페이지가 적혀 있다 · §16.2 ③) · 나머지 22건은 원장 사유에 소속을 찾은 이야기가
+아예 없었다(프로필 전체를 다시 쓰는 무거운 호출의 한 칸이라 제대로 찾지 않았다). 그리고 awaiting 저자는 갱신 요청 없이는 검증기가 다시 보지 않았다.
+- 대상(`select.ts` — 새 잡 없음 · verify.author의 시간당 상한을 나눠 쓴다): **버킷 1의 갈래** — 갱신 요청이 선 저자의 지금 상태가 awaiting ∧ 닫힘 없음이면
+  그 요청의 첫 걸음은 affiliation(인박스 "다시 찾기" · §16.5 스크립트 · 저자 페이지 [갱신] 모두), 둘째 걸음은 refresh — **요청 하나 = 소속 먼저, 그다음 전체 갱신**
+  (2026-11-24 — 저자 페이지 [갱신]이 소속 확인만 하고 끝나지 않게): 열린 awaiting 원장 행이 요청보다 먼저 섰으면 affiliation, 그 회차가 새 행을 남겼거나(또 못 찾음)
+  소속이 풀렸으면 refresh(요청을 내린다). 요청마다 소속 회차는 한 번 ·
+  **버킷 4**(최초 뒤) — 합쳐지지 않음 ∧ 검증 지남 ∧ 모호 아님 ∧ 시도 < 3 ∧ 요청 없음 ∧ 지금 상태가 awaiting ∧ 닫힘 없음 ∧ 그 원장 행이
+  `AFFILIATION_RECHECK_DAYS`(30)일 지남, 오래된 순 → slug. "모름으로 두기"로 닫힌 것은 다시 묻지 않는다(사람이 정했다). 사람에게 묻는지(§16.7)와 무관하다.
+  날 셈은 원장 시각을 JS Date로 읽어 JS에서 한다(select의 now 인자 — 문자열 시각 매개변수 비교 함정을 피한다).
+- 프롬프트(`prompt.ts` buildAffiliationPrompt): 지금 소속 하나만 · 같은 규율 줄(AFFILIATION_RULE_LINES — 두 프롬프트 공용 · "quote에는 name이 글자 그대로 —
+  약칭만 쓰는 문장이면 정식 이름이 함께 적힌 문장을 고르거나 name을 그 문장의 표기대로" 한 줄을 보탰다)·같은 칸(AFFILIATION_SCHEMA) · 재료는 알려진 것(이름·
+  표기 변형·S2 id·S2 프로필 소속(출처 아님)·확인된 링크·현 소속 줄) · 서재 논문의 최근 첫 쪽 소속 3편(그때 소속 — 출처 아님) · 지난 확인(까닭·그때 제안).
+  신원·절·links·스냅샷은 싣지 않는다. 답 = `{ currentAffiliation }`(parse.ts affiliation 모드 — 칸이 없으면 빈손 · null은 "못 찾음").
+- apply: 신원·절·links·스냅샷 기준(profile_snapshot_at_refresh) 무쓰기 · 첫 문장 가드 = 검증 지남 ∧ 모호 아님 ∧ 합쳐지지 않음 ∧ 지금 상태가 awaiting ∧ 닫힘
+  없음(LATEST_CHECK_AWAITS — 선별과 같은 술어)이고 시도 0 — **갱신 요청은 내리지 않는다**(둘째 걸음 refresh가 내린다 — 그동안은 기계 차례라 카드가 서지 않는다) ·
+  그 사이 사람이 출처를 넣었거나 모름으로 뒀으면 0행 → failed(사람 우선) ·
+  소속 맞추기는 §16.2 ①~③ 그대로 · 원장 profile_set 한 줄(사유 "지금 소속만 다시 찾음" · evidence `{ mode: "affiliation", affiliationCheck }`) · 결과 outcome
+  profiled(vProfiled) · 로그 mode "affiliation". 못 찾으면 새 시각의 awaiting(이전 값을 이어받는다) — 30일 시계가 다시 선다.
+
+### 16.7 사람에게 물을 만한 저자 — 잣대 한 벌(2026-11-24 · `src/authors/worth-asking.ts`)
+사용자 11-24 "진행해줘"(감사 뒤 — 사람 관리를 늘리지 않는다: 서재 3편 미만 저자는 사람이 확인할 가치가 없다는 앞선 결정을 팀 보고서까지). 11-24 실DB(읽기
+전용): 인박스 저자 흐름 243 = 신원 모호 87 + 지금 소속 27 + 같은 사람 후보 129. 모호 87명 중 83명은 서재에 팀 보고서(저자 30명 이상 — DeepSeek-R1·V3·V4
+196–317명 · Gemini 1,342명 · Kimi · Gemma)로만 나오고 한 조직의 보고서 여러 편으로 검증 문턱(3편)에 닿았다 — S2 프로필이 갈라져 검증기가 맞추지 못하고 사람이
+봐도 판단할 재료가 없다. 같은 사람 후보 129건 중 84건이 양쪽 다 팀 보고서뿐("A. Applebaum" · "Andy Applebaum"), 77건은 양쪽 다 서재 1편.
+- 잣대: 팀 보고서(`TEAM_REPORT_MIN_AUTHORS` = 30 — 그 논문 저자 목록이 30번째 자리(position 29)나 그 뒤까지 간다: S2 목록 번호 그대로라 같은 사람이 두 번 적혀
+  빠진 자리는 빈 번호로 남는다 · 행을 세는 것과 11-24 실DB 419편에서 답이 같고 질의가 절반 값)를 뺀 서재 논문이 `WORTH_ASKING_MIN_PAPERS`(=
+  AUTHOR_ENTITY_MIN_PAPERS 3 — 둘째 3을 두지 않는다)편 이상 · 같은 사람 후보는 두 저자를 합쳐서.
+- 쓰는 곳은 사람 차례 술어 셋뿐: `AMBIGUOUS_AWAITING_USER`(identity-guards) · `AFFILIATION_AWAITING_USER`(affiliation-review) · `PAIR_AWAITING_USER`
+  (pair-awaiting) — 각 술어 = 판단 대기(*_UNRESOLVED — 모듈 안) ∧ 잣대. 그 반쪽 `*_NOT_ASKED`(판단 대기 ∧ ¬잣대)가 /status 한 줄의 수다(`status-data.ts`
+  authorNotAsked · `notAskedLine`): `사람에게 묻지 않고 둔 것 — 저자 30명 이상인 논문(팀 보고서)을 빼면 서재 논문이 3편이 안 되는 저자(두 저자는 합쳐서):
+  신원 확인 N명 · 지금 소속 확인 N명 · 같은 사람인지 확인 N건`(다 0이면 줄 없음 · 대기열 절 지표 칸 아래 보조 글 · 링크 없음). 검증기 선별은 그대로다(기계는
+  서재 3편 이상 저자를 다 본다 — §16.6 다시 찾기도). 저자 페이지는 그대로("확인 전" · "지금 소속: 확인된 기록 없음"). 카드 표(author_merge_candidates)도
+  그대로(규칙의 결과). "모름으로 두기" API의 사람 차례 확인도 같은 술어라 묻지 않은 저자에게는 409다(인박스에 없으니 닿지 않는다).
+- SQL: 잣대 부질의는 바깥 행을 보지 않는다(비상관 — Postgres가 질의마다 한 번 해시 집합으로 계산 · 신원·소속 OR도 집합 하나를 나눠 쓴다). layout이 매 요청
+  부르는 인박스 수(counts.ts — 고치지 않았다: 술어 상수가 바뀌어 따라온다) 실측 11-24(읽기 전용 · 같은 세션에서 옛 술어와 번갈아 11회 중앙값): 저자 수 질의
+  2.2 → 2.2ms(잣대가 먼저 걸러 상관 부질의를 덜 돈다) · 같은 사람 수 질의 2.7 → 1.7ms(NOT EXISTS 둘을 덜 돈다). 잣대 부질의만은 행을 모아 세면 6.3ms ·
+  자리로 세면 3.5ms.
+- 11-24 실DB 새 술어: 신원 2(묻지 않음 85) · 지금 소속 6(21) · 같은 사람 7(122) → 인박스 저자 흐름 15.
 
 ## §17 같은 사람 두 행 — 합치기·다른 표기(2026-11-18)
 
@@ -440,7 +498,8 @@ sourced(by llm|user) · kept · awaiting(+ closed). 정체성 되돌리기가 �
 - 인박스 셋째 카드(저자 흐름 "저자 신원·소속"): 질문 "이 두 저자는 같은 사람인가?" · 두 저자(이름·서재 논문 수·해·제목 3) · 근거 줄(쉬운 말 — 이름 꼴·두 저자
   모두와 함께 쓴 사람·같은 기관과 해·저자 표시 없이 같은 기관·엇갈림·흔한 이름·"같은 논문에 함께 적힌 적 없음") · 행동 [같은 사람 — 합치기]·[다른 사람](둘 다
   무대 [되돌리기] — POST /api/authors/merge merge·undo_merge·distinct·undo_distinct). 카드 재료는 `author_merge_candidates`(규칙이 돌 때마다 통째로 다시 쓰는
-  파생) · 대기 술어 `PAIR_AWAITING_USER`(두 행 모두 합쳐지지 않음 ∧ 둘 사이 서 있는 판단 없음) 한 벌을 수(counts.ts — 쌍을 센다)와 카드(load-author.ts)가 쓴다.
+  파생) · 대기 술어 `PAIR_AWAITING_USER`(두 행 모두 합쳐지지 않음 ∧ 둘 사이 서 있는 판단 없음 ∧ 사람에게 물을 만함 — 두 저자를 합쳐 팀 보고서를 뺀 서재
+  논문 3편 이상, §16.7 · 2026-11-24) 한 벌을 수(counts.ts — 쌍을 센다)와 카드(load-author.ts)가 쓴다. 못 미친 후보는 카드 표에 그대로 두고 /status 한 줄에 센다.
 
 ### 17.5 돌리기 — 스크립트 한 번 · s2 잡 회차 끝
 - `scripts/merge-duplicate-authors.ts`: 셈만이 기본(같은 트랜잭션을 끝까지 돌리고 되감는다) · `--apply`는 데몬 잠금(advisory 7101)·다른 앱 연결 없음일 때만

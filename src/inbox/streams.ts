@@ -51,7 +51,9 @@ export const STREAM_META: Record<StreamKey, { label: string; question: string; e
     // 지금 소속 = 검증기가 출처로 확인하지 못한 저자(src/verify/author/affiliation-review.ts — 2026-11-16). 소속 카드는 질문·"판단하면" 줄을
     // 카드가 따로 적는다(src/app/inbox/author-card.tsx) — 위 question·effect는 신원 카드의 것.
     // + 셋째 카드(2026-11-18 — 저자 스펙 §17.4): 같은 사람일 수 있는 두 저자 — authors/pair-awaiting PAIR_AWAITING_USER(카드 표 author_merge_candidates).
-    emptyNote: "검증기가 S2 프로필과 같은 사람인지 확정하지 못한 저자, 지금 소속을 출처로 확인하지 못한 저자, 같은 사람인지 규칙만으로 정하지 못한 두 저자가 여기로 온다",
+    // 셋 다 사람에게 물을 만한 저자만(2026-11-24 — src/authors/worth-asking.ts: 팀 보고서 TEAM_REPORT_MIN_AUTHORS(30)명 이상을 뺀 서재 논문
+    // WORTH_ASKING_MIN_PAPERS(3)편 이상 · 두 저자는 합쳐서). 나머지는 /status 한 줄에 수만 — import 0이라 숫자는 글자로 적고 테스트가 상수와 대조한다.
+    emptyNote: "검증기가 S2 프로필과 같은 사람인지 확정하지 못한 저자, 지금 소속을 출처로 확인하지 못한 저자, 같은 사람인지 규칙만으로 정하지 못한 두 저자가 여기로 온다 — 저자 30명 이상인 논문(팀 보고서)을 빼고 서재 논문이 3편 이상인 저자만(두 저자는 합쳐서 · 나머지는 운영 상태에 수만 적는다)",
   },
   alias: {
     label: "소속 표기",

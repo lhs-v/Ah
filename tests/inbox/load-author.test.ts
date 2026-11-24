@@ -4,7 +4,7 @@
  *   ④ 제목 최대 3 + 나머지 수(상세 타임라인 순) ⑤ 최신 원장 사유 · S2 프로필 URL · 저자 페이지 주소 · 스냅샷 없으면 겹침 null
  */
 import { describe, it, expect } from "vitest";
-import { createTestDb } from "../helpers/db";
+import { createTestDb, type TestDb } from "../helpers/db";
 import { authorIdentityRevisions, authors, paperAuthors, papers, type AuthorProfileSnapshot } from "@/db/schema";
 import { loadAuthorDeck, type AuthorAffiliationItem, type AuthorIdentityItem, type AuthorItem } from "@/inbox/load-author";
 import { authorDetail } from "@/classify/lens-queries";
@@ -18,6 +18,15 @@ function identity(it: AuthorItem | undefined): AuthorIdentityItem {
 function affiliation(it: AuthorItem | undefined): AuthorAffiliationItem {
   if (it?.kind !== "affiliation") throw new Error(`소속 카드가 아님: ${it?.kind}`);
   return it;
+}
+
+/** 사람에게 물을 만한 저자로 세운다(src/authors/worth-asking.ts — 팀 보고서를 뺀 서재 논문 3편 이상): 그 저자 혼자 쓴 서재 논문 n편
+ *  (발행일 2030년 — 원래 논문 뒤 · S2·arXiv id 없음 — 겹침 k는 그대로, N만 는다). */
+async function soloPapers(db: TestDb, authorId: string, slug: string, n: number): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    const [p] = await db.insert(papers).values({ title: `${slug}-x${i}`, publicationDate: `2030-01-0${i + 1}` }).returning();
+    await db.insert(paperAuthors).values({ paperId: p.id, authorId, position: 0 });
+  }
 }
 
 const snap = (s2Ids: string[], truncated = false): AuthorProfileSnapshot => ({
@@ -50,6 +59,9 @@ describe("loadAuthorDeck", () => {
       { paperId: ps[0].id, authorId: sure.id, position: 2 },
       ...ps.map((p, i) => ({ paperId: p.id, authorId: waiting.id, position: 10 + i })), // 편수가 많아도 빠진다
     ]);
+    await soloPapers(db, fewB.id, "bee", 2); // 1편 → 3편(사람에게 물을 만한 저자)
+    await soloPapers(db, fewA.id, "ay", 2);
+    await soloPapers(db, sure.id, "sure", 2);
     await db.insert(authorIdentityRevisions).values([
       { authorId: many.id, action: "verify", verdict: "confirmed", reason: "옛 사유", actor: "llm", createdAt: new Date("2026-09-01T00:00:00Z") },
       { authorId: many.id, action: "verify", verdict: "ambiguous", reason: "동명이인 의심", actor: "llm", createdAt: new Date("2026-09-20T00:00:00Z") },
@@ -58,7 +70,7 @@ describe("loadAuthorDeck", () => {
     ]);
 
     const deck = await loadAuthorDeck(db);
-    expect(deck.map((d) => (d.kind === "pair" ? d.canonical.slug : d.slug))).toEqual(["many", "ay", "bee"]); // 5편 → 1편 둘은 slug 순
+    expect(deck.map((d) => (d.kind === "pair" ? d.canonical.slug : d.slug))).toEqual(["many", "ay", "bee"]); // 5편 → 3편 둘은 slug 순
     expect(deck.map((d) => d.kind)).toEqual(["identity", "identity", "identity"]);
     const m = identity(deck[0]);
     expect(m).toMatchObject({
@@ -72,8 +84,8 @@ describe("loadAuthorDeck", () => {
     });
     // 저자 상세와 같은 함수·같은 입력 — 화면 두 곳의 k/N이 같다.
     expect((await authorDetail(db, "many"))!.overlap).toEqual(m.overlap);
-    expect(deck[1]).toMatchObject({ overlap: { k: 0, n: 1, undecidable: true }, reason: null, morePapers: 0 });
-    expect(deck[2]).toMatchObject({ overlap: null, s2Url: null, s2AuthorId: null, snapshotPresent: false, paperTitles: ["P1"] });
+    expect(deck[1]).toMatchObject({ overlap: { k: 0, n: 3, undecidable: true }, reason: null, morePapers: 0 });
+    expect(deck[2]).toMatchObject({ overlap: null, s2Url: null, s2AuthorId: null, snapshotPresent: false, paperTitles: ["P1", "bee-x0", "bee-x1"] });
   });
 
   it("제목 없는 서재 논문은 다른 화면과 같은 \"(제목 없음)\"", async () => {
@@ -81,7 +93,8 @@ describe("loadAuthorDeck", () => {
     const [p] = await db.insert(papers).values({ title: null }).returning();
     const [a] = await db.insert(authors).values({ name: "N", slug: "n", identityVerdict: "ambiguous", identityCheckedAt: new Date() }).returning();
     await db.insert(paperAuthors).values({ paperId: p.id, authorId: a.id, position: 0 });
-    expect(identity((await loadAuthorDeck(db))[0]).paperTitles).toEqual(["(제목 없음)"]);
+    await soloPapers(db, a.id, "n", 2);
+    expect(identity((await loadAuthorDeck(db))[0]).paperTitles).toEqual(["n-x0", "n-x1", "(제목 없음)"]); // 발행일 없는 논문은 끝(nulls last)
   });
 
   it("비면 빈 배열", async () => {
@@ -115,6 +128,8 @@ describe("loadAuthorDeck — 지금 소속 카드(저자 스펙 §16.4 — 술�
     ]).returning();
     const id = Object.fromEntries(rows.map((r) => [r.slug, r.id]));
     await db.insert(paperAuthors).values([{ paperId: p1.id, authorId: id["gave-up"], position: 0 }, { paperId: p2.id, authorId: id["gave-up"], position: 0 }]);
+    // 모두 사람에게 물을 만한 저자로(3편 이상) — 술어의 다른 조건만 가르게. gave-up은 2편 → 4편(noam 3편보다 앞).
+    for (const r of rows) await soloPapers(db, r.id, r.slug, r.slug === "gave-up" ? 2 : 3);
     await observeAuthorAffiliation(db, {
       authorId: id.noam, raw: "Lab Q", validFrom: "2025-01-01", source: "user", evidence: { revertOf: "x" },
     });
@@ -135,11 +150,11 @@ describe("loadAuthorDeck — 지금 소속 카드(저자 스펙 §16.4 — 술�
     const deck = await loadAuthorDeck(db);
     expect(deck.map((d) => [d.kind, d.kind === "pair" ? d.canonical.slug : d.slug])).toEqual([["identity", "amb"], ["affiliation", "gave-up"], ["affiliation", "noam"]]); // 신원 뒤 · 편수 내림 → slug
     expect(affiliation(deck[2])).toEqual({
-      kind: "affiliation", authorId: id.noam, slug: "noam", name: "Noam", pageHref: "/authors/noam", libraryCount: 0,
+      kind: "affiliation", authorId: id.noam, slug: "noam", name: "Noam", pageHref: "/authors/noam", libraryCount: 3,
       current: "Lab Q", reason: "페이지에서 그 문장을 찾지 못함",
       proposed: { name: "Google", url: "https://noamshazeer.com/", quote: "I returned to Google", asOf: "2024" },
       previous: "OpenAI", at: "2026-11-16T03:00:00.000Z", atMonth: "2026년 11월",
     });
-    expect(affiliation(deck[1])).toMatchObject({ libraryCount: 2, proposed: null, previous: null, current: null });
+    expect(affiliation(deck[1])).toMatchObject({ libraryCount: 4, proposed: null, previous: null, current: null });
   });
 });

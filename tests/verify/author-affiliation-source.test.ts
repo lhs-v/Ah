@@ -2,8 +2,9 @@
 // 실 네트워크 0 — 페이지는 가짜 fetchPage.
 import { describe, it, expect } from "vitest";
 import {
-  NAME_NOT_ON_PAGE, QUOTE_NOT_ON_PAGE, WINDOW_COVERAGE, asOfToDate, checkAffiliationSource, findQuoteOnPage, isAffiliationSourceUrl,
-  normalizeAsOf, quoteHasContext, quoteNamesAffiliation, toAffiliationProposal, type FetchPage,
+  AFFILIATION_PROBLEM_REASON, NAME_NOT_ON_PAGE, QUOTE_NOT_ON_PAGE, WINDOW_COVERAGE, affiliationRuleProblem, asOfToDate, checkAffiliationSource,
+  clipAffiliationProposal, findQuoteOnPage, isAffiliationSourceUrl, normalizeAsOf, quoteHasContext, quoteNamesAffiliation, readAffiliationProposal,
+  toAffiliationProposal, type FetchPage,
 } from "@/verify/author/affiliation-source";
 import { htmlToText } from "@/verify/http-check";
 
@@ -71,5 +72,54 @@ describe("checkAffiliationSource — 가짜 페이지", () => {
     expect(await checkAffiliationSource(p, fake({ [p.url]: "<p>Google Scholar profile</p>" }), () => NOW)).toMatchObject({ ok: false, reason: QUOTE_NOT_ON_PAGE });
     expect(await checkAffiliationSource(p, fake({ [p.url]: "<p>Hello</p>" }), () => NOW)).toMatchObject({ ok: false, reason: NAME_NOT_ON_PAGE });
     expect(await checkAffiliationSource(p, async () => { throw new Error("boom"); }, () => NOW)).toMatchObject({ ok: false, reason: "페이지를 열지 못함(연결 실패)" });
+  });
+});
+
+describe("규칙 한 벌 — affiliationRuleProblem(검증기 apply · 인박스 API) · 읽기는 꼴만(readAffiliationProposal — 2026-11-24)", () => {
+  const ok = { name: "Uni X", url: "https://x.org/", quote: "a professor at Uni X" };
+  it("검사 순서대로 첫 문제 하나 — 이름 · 이름 길이 · 주소 없음 · 출처가 될 수 없는 주소 · 문장 · 문장 길이 · 문장에 이름 · 맥락", () => {
+    expect(affiliationRuleProblem(ok)).toBeNull();
+    expect(affiliationRuleProblem({ ...ok, name: "" })).toBe("no_name");
+    expect(affiliationRuleProblem({ ...ok, name: "x".repeat(201) })).toBe("name_too_long");
+    expect(affiliationRuleProblem({ ...ok, url: "" })).toBe("no_url");
+    expect(affiliationRuleProblem({ ...ok, url: "http://x.org/" })).toBe("bad_url");
+    expect(affiliationRuleProblem({ ...ok, url: "https://www.semanticscholar.org/author/1" })).toBe("bad_url");
+    expect(affiliationRuleProblem({ ...ok, quote: "" })).toBe("no_quote");
+    expect(affiliationRuleProblem({ ...ok, quote: `Uni X ${"x".repeat(1000)}` })).toBe("quote_too_long");
+    expect(affiliationRuleProblem({ ...ok, quote: "a professor elsewhere" })).toBe("quote_lacks_name");
+    expect(affiliationRuleProblem({ ...ok, quote: "at Uni X" })).toBe("quote_lacks_context");
+    // 사유 문구는 사람 말 — 카드 "확인하지 못한 까닭" 자리에 그대로(내부 용어 없음)
+    for (const reason of Object.values(AFFILIATION_PROBLEM_REASON)) for (const term of ["LLM", "url", "quote", "S2"]) expect(reason).not.toContain(term);
+  });
+  it("🔴 그 기관의 다른 이름이면 문장이 그 기관을 말한 것이다(SSI = Safe Superintelligence Inc.) — 맥락 낱말은 문장에 든 이름을 빼고 센다", () => {
+    const ssi = { name: "Safe Superintelligence Inc.", url: "https://ssi.inc/updates", quote: "I will be CEO of SSI going forward" };
+    expect(affiliationRuleProblem(ssi)).toBe("quote_lacks_name");
+    expect(affiliationRuleProblem(ssi, ["SSI"])).toBeNull();
+    expect(quoteNamesAffiliation(ssi.quote, ssi.name, ["SSI"])).toBe(true);
+    expect(affiliationRuleProblem({ ...ssi, quote: "SSI" }, ["SSI"])).toBe("quote_lacks_context");
+    // 다른 이름도 낱말 경계를 지킨다("SSI"는 "assist" 안에 없다)
+    expect(affiliationRuleProblem({ ...ssi, quote: "I assist the team at a new lab" }, ["SSI"])).toBe("quote_lacks_name");
+  });
+  it("readAffiliationProposal — trim·공백 고르기 · 공개 http(s) 주소만(그 밖은 '') · asOf 정규화 · 이름도 주소도 없으면 null · 길이는 자르지 않는다(남길 때 clip)", () => {
+    expect(readAffiliationProposal({ name: "  Uni   X ", url: " https://x.org/ ", quote: "a\n professor at Uni X", asOf: "2024-13" }, NOW))
+      .toEqual({ name: "Uni X", url: "https://x.org/", quote: "a professor at Uni X", asOf: null });
+    expect(readAffiliationProposal({ name: "Uni X", url: "http://x.org/", quote: "q" }, NOW)?.url).toBe("http://x.org/");
+    for (const url of ["https://10.0.0.1/", "javascript:alert(1)", "ftp://x.org/", 7]) expect(readAffiliationProposal({ name: "Uni X", url, quote: "q" }, NOW)?.url).toBe("");
+    expect(readAffiliationProposal({ name: " ", url: "javascript:alert(1)", quote: "q" }, NOW)).toBeNull();
+    const long = readAffiliationProposal({ name: "Uni X", url: "https://x.org/", quote: "q".repeat(1500) }, NOW)!;
+    expect(long.quote).toHaveLength(1500);
+    expect(clipAffiliationProposal(long).quote).toHaveLength(1000);
+    // toAffiliationProposal = 읽기 + 규칙(다른 이름 포함)
+    expect(toAffiliationProposal({ name: "Safe Superintelligence Inc.", url: "https://ssi.inc/", quote: "CEO of SSI now" }, NOW, ["SSI"])).not.toBeNull();
+  });
+  it("🔴 페이지 확인도 다른 이름까지 — window 창은 다른 이름 자리에서도 열리고, 사유는 다른 이름이 있으면 '문장을 찾지 못함'", async () => {
+    const page = htmlToText("<h1>Updates</h1><p>Ilya Sutskever is now the chief executive officer of SSI, effective July 2025.</p>");
+    const fake: FetchPage = async (url) => ({ ok: true, url, text: page });
+    const p = { name: "Safe Superintelligence Inc.", url: "https://ssi.inc/updates", quote: "Daniel Gross is the CEO of Safe Superintelligence", asOf: null };
+    expect(await checkAffiliationSource(p, fake, () => NOW)).toMatchObject({ ok: false, reason: NAME_NOT_ON_PAGE });
+    expect(await checkAffiliationSource(p, fake, () => NOW, ["SSI"])).toMatchObject({ ok: false, reason: QUOTE_NOT_ON_PAGE });
+    const viaAlias = { ...p, quote: "Ilya Sutskever is now the CEO of SSI, effective July 2025" };
+    expect(findQuoteOnPage(page, viaAlias.quote, viaAlias.name)).toBeNull();
+    expect(findQuoteOnPage(page, viaAlias.quote, viaAlias.name, ["SSI"])).toBe("window");
   });
 });

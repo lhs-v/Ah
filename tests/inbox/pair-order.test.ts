@@ -6,7 +6,7 @@
 import { describe, it, expect } from "vitest";
 import { count } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { authorMergeCandidates, authors } from "@/db/schema";
+import { authorMergeCandidates, authors, paperAuthors, papers } from "@/db/schema";
 import { PAIR_AWAITING_USER } from "@/authors/pair-awaiting";
 import { comparePairStrength, loadAuthorDeck, type AuthorPairItem } from "@/inbox/load-author";
 import type { DuplicateEvidence } from "@/authors/duplicates";
@@ -49,6 +49,13 @@ describe("loadAuthorDeck — 카드 순서는 근거 순 · 수는 같은 술어
       { name: "Z. Chen", slug: "z-chen" }, { name: "Zhi-Fei Chen", slug: "zhi-fei-chen" },
     ]).returning();
     const id = (slug: string) => people.find((p) => p.slug === slug)!.id;
+    // 사람에게 물을 만한 쌍(src/authors/worth-asking.ts — 두 저자를 합쳐 팀 보고서를 뺀 서재 논문 3편 이상): 저자마다 혼자 쓴 논문 2편.
+    for (const person of people) {
+      for (let i = 0; i < 2; i++) {
+        const [paper] = await db.insert(papers).values({ title: `${person.slug}-${i}` }).returning();
+        await db.insert(paperAuthors).values({ paperId: paper.id, authorId: person.id, position: 0 });
+      }
+    }
     const ev = (over: Partial<DuplicateEvidence>): DuplicateEvidence => ({
       version: "am1", match: "prefix", names: { a: "", b: "" }, closeCoauthors: 0, closeCoauthorNames: [], reportCoauthors: 0, sameInstitution: [],
       sameOrg: false, conflict: false, common: { rows: 1, expected: 0, common: false }, ambiguous: false, undoneBefore: false, pieces: [], papers: { a: 1, b: 1 },
