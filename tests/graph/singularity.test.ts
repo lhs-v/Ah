@@ -1,71 +1,36 @@
 import { describe, it, expect } from "vitest";
-import { makeRadialScale, timeScaleOf, coreRadius, jitterPhase, jitterAt, R_CORE, R_MAX } from "@/graph/singularity";
+import { makeRadialScale, coreRadius, jitterPhase, jitterAt, R_CORE, R_MAX } from "@/graph/singularity";
 import { seriateAreas, buildSectors, assignAngles } from "@/graph/singularity";
 import { edgeLod, spiralPath } from "@/graph/singularity";
 import { matchNodes, dockItems, sectorTaskKey, sectorTaskSlug } from "@/graph/singularity";
 
-describe("makeRadialScale — 파워 압축·지평선 재정규화 (§1.1·1.7)", () => {
-  it("t0'=최소연도면 최소→R_CORE, maxYear+1→R_MAX", () => {
-    const s = makeRadialScale({ minYear: 2013, maxYear: 2024, horizon: 2013 });
-    expect(s.radius(2013)).toBeCloseTo(R_CORE, 6);
-    expect(s.radius(2025)).toBeCloseTo(R_MAX, 6);
-    // GAMMA=1.35 압축: 중간 연도는 선형보다 안쪽
-    const mid = s.radius(2019);
-    const linear = R_CORE + (R_MAX - R_CORE) * (2019 - 2013) / 12;
-    expect(mid).toBeLessThan(linear);
+describe("makeRadialScale — 로그 나이·지평선 재정규화 (§1.1·1.7·§14)", () => {
+  const ring = (s: { radius: (y: number) => number }, a: number, b: number) => s.radius(b) ** 2 - s.radius(a) ** 2; // 고리 면적(∝)
+
+  it("지평선(=최소 연도)→R_CORE, 프런티어(maxYear+1)→R_MAX, 늘 바깥으로", () => {
+    const s = makeRadialScale({ minYear: 1970, maxYear: 2027, horizon: 1970 });
+    expect(s.radius(1970)).toBeCloseTo(R_CORE, 6);
+    expect(s.radius(2028)).toBeCloseTo(R_MAX, 6);
+    for (let y = 1970; y < 2028; y++) expect(s.radius(y + 1)).toBeGreaterThan(s.radius(y));
   });
+
+  it("최근일수록 넓고 옛 연대일수록 촘촘하다 — 반지름 ∝ 1 − ln(1 + 남은 해) ÷ ln(1 + 전체 해)", () => {
+    const s = makeRadialScale({ minYear: 1970, maxYear: 2027, horizon: 1970 });
+    expect(s.radius(2026) - s.radius(2025)).toBeGreaterThan(5 * (s.radius(1971) - s.radius(1970)));
+    expect(s.radius(2000)).toBeCloseTo(R_CORE + (R_MAX - R_CORE) * (1 - Math.log(1 + 28) / Math.log(1 + 58)), 6);
+    // 11-25 실측 621편(최근 4년 논문 57%) — 그 4년이 받는 하늘 면적 ≈ 64%(옛 규칙 t^1.35는 20%)
+    const area = ring(s, 2023, 2028) / (R_MAX ** 2 - R_CORE ** 2);
+    expect(area).toBeGreaterThan(0.6);
+    expect(area).toBeLessThan(0.7);
+  });
+
   it("지평선을 올리면 남은 구간이 재정규화되고 이전 연도는 absorbed", () => {
     const s = makeRadialScale({ minYear: 2013, maxYear: 2024, horizon: 2018 });
     expect(s.isAbsorbed(2016)).toBe(true);
     expect(s.isAbsorbed(2018)).toBe(false);
     expect(s.radius(2018)).toBeCloseTo(R_CORE, 6);
     expect(s.radius(2025)).toBeCloseTo(R_MAX, 6);
-  });
-});
-
-describe("시간 축 시안(§14 — `?tscale=`) — 로그 나이 · 편수 균등", () => {
-  const ring = (s: { radius: (y: number) => number }, a: number, b: number) => s.radius(b) ** 2 - s.radius(a) ** 2; // 고리 면적(∝)
-
-  it("값 읽기 — log·even 밖은 지금 규칙 · mode 없으면 지금과 같은 반지름", () => {
-    expect([timeScaleOf("log"), timeScaleOf("even"), timeScaleOf(undefined), timeScaleOf("x")]).toEqual(["log", "even", "power", "power"]);
-    const a = makeRadialScale({ minYear: 1970, maxYear: 2027, horizon: 1970 });
-    const b = makeRadialScale({ minYear: 1970, maxYear: 2027, horizon: 1970, mode: "power" });
-    expect(b.radius(2010)).toBe(a.radius(2010));
-  });
-
-  it("로그 나이 — 지평선 R_CORE · 프런티어 R_MAX · 늘 바깥으로 · 최근 한 해가 옛 한 해보다 넓다", () => {
-    const s = makeRadialScale({ minYear: 1970, maxYear: 2027, horizon: 1970, mode: "log" });
-    expect(s.radius(1970)).toBeCloseTo(R_CORE, 6);
-    expect(s.radius(2028)).toBeCloseTo(R_MAX, 6);
-    for (let y = 1970; y < 2028; y++) expect(s.radius(y + 1)).toBeGreaterThan(s.radius(y));
-    expect(s.radius(2026) - s.radius(2025)).toBeGreaterThan(5 * (s.radius(1971) - s.radius(1970)));
-    // 지금 규칙보다 최근 4년에 면적을 더 준다(11-25 실측: 20% → 64%)
-    const p = makeRadialScale({ minYear: 1970, maxYear: 2027, horizon: 1970 });
-    expect(ring(s, 2023, 2028)).toBeGreaterThan(2 * ring(p, 2023, 2028));
-    expect(s.isAbsorbed(1969)).toBe(true);
-  });
-
-  it("편수 균등 — 고리 면적이 그 사이 논문 수에 비례(해 길이와 무관) · 같은 시기 묶음은 중간 순위 · 논문이 없으면 해 비례", () => {
-    // 논문 자리(중간 순위)에서 재면: 2001~2003 사이 두 편분, 2003~2010 사이 한 편분 — 해는 2년 대 7년이어도 면적은 2:1
-    const s = makeRadialScale({ minYear: 2000, maxYear: 2011, horizon: 2000, mode: "even", years: [2001, 2002, 2003, 2010] });
-    expect(s.radius(2000)).toBeCloseTo(R_CORE, 6);
-    expect(s.radius(2012)).toBeCloseTo(R_MAX, 6);
-    for (let y = 2000; y < 2012; y += 0.25) expect(s.radius(y + 0.25)).toBeGreaterThanOrEqual(s.radius(y));
-    expect(ring(s, 2001, 2003) / ring(s, 2003, 2010)).toBeCloseTo(2, 6);
-    // 같은 시기 세 편은 한 자리(중간 순위) — 그 자리의 누적 비율은 (앞 편수 + 3/2) ÷ 전체
-    const t = makeRadialScale({ minYear: 2000, maxYear: 2025, horizon: 2000, mode: "even", years: [2010, 2020.5, 2020.5, 2020.5] });
-    const area = (r: number) => (r ** 2 - R_CORE ** 2) / (R_MAX ** 2 - R_CORE ** 2);
-    expect(area(t.radius(2020.5))).toBeCloseTo((1 + 1.5) / 4, 6);
-    const empty = makeRadialScale({ minYear: 2000, maxYear: 2025, horizon: 2000, mode: "even", years: [] });
-    expect(area(empty.radius(2013))).toBeCloseTo(13 / 26, 6);
-  });
-
-  it("편수 균등 + 지평선 — 흡수된 논문은 세지 않는다(보이는 논문으로 띠를 채운다)", () => {
-    const years = [1990, 1991, 1992, 2020, 2021, 2022];
-    const s = makeRadialScale({ minYear: 1990, maxYear: 2023, horizon: 2020, mode: "even", years });
-    expect(s.isAbsorbed(1991)).toBe(true);
-    expect(s.radius(2020)).toBeCloseTo(R_CORE, 6);
-    expect(s.radius(2024)).toBeCloseTo(R_MAX, 6);
+    expect(s.radius(2016)).toBeCloseTo(R_CORE, 6); // 흡수 연대는 코어로 클램프
   });
 });
 
