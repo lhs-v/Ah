@@ -4,14 +4,15 @@
 #   sh scripts/make-handoff.sh                       # storage/handoff/<오늘 YYYY-MM-DD>/ 에 만든다
 #   sh scripts/make-handoff.sh --out <폴더>            # 다른 곳에(아직 없는 폴더여야 한다)
 #   sh scripts/make-handoff.sh --env <env 파일>        # DATABASE_URL을 다른 파일에서 읽는다(기본 .env.local — 시험용 DB 등)
-#   sh scripts/make-handoff.sh --allow-uncommitted   # 안내서·PDF 다시 받기(아래 NEEDED)가 graph-spread에 없거나 작업 트리와 달라도 만든다
+#   sh scripts/make-handoff.sh --allow-uncommitted   # 안내서·PDF 다시 받기(아래 NEEDED)가 master에 없거나 작업 트리와 달라도 만든다
 #                                                    # (시험용 — 받는 쪽 번들에는 커밋된 판만 실린다)
 #
 # 담는 것(이 넷뿐이다):
-#   ah.bundle        git bundle --all — 모든 브랜치와 이력. 받는 쪽: git clone ah.bundle Ah && cd Ah && git checkout graph-spread
+#   ah.bundle        git bundle --all — 모든 브랜치와 이력. 받는 쪽: git clone ah.bundle Ah && cd Ah && git checkout master
+#                    (코드만은 비공개 원격 저장소 github.com/lhs-v/Ah에서도 받는다 — 2026-11-25. DB·PDF·비밀은 저장소에 없다)
 #   paperwiki.dump   pg_dump -Fc --no-owner --no-privileges — DB 전체(public + drizzle 마이그레이션 원장). pg_dump는 읽기만 한다
 #                    (한 스냅숏 · 이 연결은 default_transaction_read_only=on). 웹·데몬을 내리지 않아도 된다.
-#   README.md        안내서(docs/2026-11-18-ah-handoff/README.md — graph-spread에 커밋된 판)
+#   README.md        안내서(docs/2026-11-18-ah-handoff/README.md — master에 커밋된 판)
 #   SHA256SUMS       위 셋의 sha256 — 받는 쪽: shasum -a 256 -c SHA256SUMS (리눅스 sha256sum -c SHA256SUMS)
 # 담지 않는 것: .env.local(비밀) · storage/pdfs(PDF 2.2GB — 받는 쪽이 npm run pdfs:refetch로 arXiv에서 다시 받는다) · node_modules · .next · logs.
 #   번들은 git 객체뿐이라 무시 파일(.gitignore)이 실릴 수 없다. 그래도 확인한다:
@@ -27,7 +28,7 @@ cd "$ROOT"
 # macOS 운영 환경(Node 24 PATH·로케일) — 있으면 얹는다. 값은 찍지 않는다.
 [ -f scripts/mac/env.sh ] && . scripts/mac/env.sh
 
-BRANCH=graph-spread
+BRANCH=master # 2026-11-25부터 기준 브랜치(그때까지 운영 줄이던 graph-spread를 그대로 합쳤다)
 GUIDE=docs/2026-11-18-ah-handoff/README.md
 # 안내서가 기대는 파일 — 번들에 실릴 브랜치에 커밋돼 있고 작업 트리와 같아야 한다(package.json = npm run pdfs:refetch).
 NEEDED="$GUIDE scripts/refetch-missing-pdfs.ts src/papers/refetch-pdfs.ts src/papers/pdf-file.ts src/ingest/fetch-pdf.ts package.json"

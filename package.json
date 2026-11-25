@@ -16,6 +16,9 @@
     "institutions:seed": "tsx --env-file=.env.local scripts/institutions-seed.ts",
     "pdfs:refetch": "tsx --env-file=.env.local scripts/refetch-missing-pdfs.ts"
   },
+  "engines": {
+    "node": "24.x"
+  },
   "keywords": [],
   "author": "",
   "license": "ISC",

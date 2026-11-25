@@ -1,5 +1,5 @@
 /**
- * PDF 다시 받기(2026-11-18 넘겨주기) — 이 기기에 없는 논문 PDF를 arXiv에서 받아 보관 폴더에 놓는다. CLI는 scripts/refetch-missing-pdfs.ts.
+ * PDF 다시 받기(2026-11-18 넘겨주기) — 이 기기에 없는 논문 PDF를 arXiv(또는 arXiv 밖 논문의 공개 PDF 주소)에서 받아 보관 폴더에 놓는다. CLI는 scripts/refetch-missing-pdfs.ts.
  *
  * 왜: PDF(약 2.2GB, `<보관 폴더>/<논문 id>.pdf`)는 DB 덤프에 실리지 않는다. 서재를 넘겨받은 쪽(또는 PDF 폴더 없이 DB만 옮긴 기기)은
  * 본문·메타·노트는 DB에 다 있는데 PDF만 없다 — 논문 페이지의 PDF 칸이 "pdf file missing"이 된다.
@@ -7,7 +7,10 @@
  * 대상: pdf_path가 있는 논문 중 이 기기에서 PDF가 안 열리는 것 — localPdfPath(src/papers/pdf-file.ts)로 푼 자리에 PDF 머리(`%PDF-`)로
  *   시작하는 파일이 없다(없음·빈 파일·반쪽·HTML이 다 여기 든다). pdf_path가 빈 논문은 대상이 아니다 — 원래 PDF가 없던 논문이고
  *   인입 파이프라인(복구 흐름)의 몫이다.
- * 받는 곳: 인입 fetch_pdf와 같은 arXiv 주소·UA·실패 판정(src/ingest/fetch-pdf.ts). arXiv ID는 업로드 독과 같은 규칙(parseArxivInput —
+ * 받는 곳: 수집 입구·인입 fetch_pdf와 같은 규칙(collect-rule pdfSourceOf — arXiv 정본 → 공개 PDF 주소 → 없음, 2026-11-25 arXiv 밖 논문).
+ *   공개 PDF 주소는 인입과 같은 fetchPdfFromUrl(UA·시간 상한·%PDF- 판정) — 막힘·없어짐(NoPdfError)은 다시 두드리지 않는다. 둘 다 없으면 받을 곳이 없다
+ *   (사람이 올린 PDF — 원래 기기의 파일을 손으로 옮긴다). 아래는 arXiv 갈래:
+ *   인입 fetch_pdf와 같은 arXiv 주소·UA·실패 판정(src/ingest/fetch-pdf.ts). arXiv ID는 업로드 독과 같은 규칙(parseArxivInput —
  *   arxiv.org 주소·`YYMM.NNNNN` 꼴)으로 확인하고, 어긋나면 받지 않는다. **판을 고른다**: 첫 쪽 글(papers.first_page)에 찍힌 arXiv 스탬프
  *   (`arXiv:2312.11805v4 [cs.CL] 17 Jun 2024`)가 그 논문을 처음 받을 때의 판이다 — 그 판(`…v4.pdf`)을 받아야 DB에 든 쪽 글(first_page·
  *   pages·full_text)과 PDF가 어긋나지 않는다(판 없는 주소는 **지금의** 최신 판이라, 그 사이 새 판이 나왔으면 쪽이 달라진다). 스탬프가 없거나
@@ -26,7 +29,8 @@ import { asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { parseArxivInput } from "@/ingest/arxiv-input";
-import { arxivPdfUrl, fetchArxivLatestPdf, fetchArxivVersionPdf, type ArxivVersionPdf } from "@/ingest/fetch-pdf";
+import { pdfSourceOf } from "@/ingest/collect-rule";
+import { arxivPdfUrl, fetchArxivLatestPdf, fetchArxivVersionPdf, fetchPdfFromUrl, NoPdfError, type ArxivVersionPdf } from "@/ingest/fetch-pdf";
 import { localPdfPath, paperPdfFile } from "@/papers/pdf-file";
 
 /** arXiv 요청 사이 최소 간격 — 앞 요청이 끝난 시각부터 잰다. deps.minGapMs로 늘릴 수는 있어도 이보다 줄일 수는 없다. */
@@ -112,7 +116,7 @@ export type RefetchReport = {
   left: number;
   /** 멈춘 사유(연속 실패·사람이 멈춤) — 끝까지 갔으면 null */
   stopped: string | null;
-  /** arXiv에 보낸 요청 수(다시 시도 포함) */
+  /** 보낸 요청 수(arXiv · 공개 PDF 주소 — 다시 시도 포함) */
   requests: number;
 };
 
@@ -141,7 +145,7 @@ export type RefetchDeps = {
   timeoutMs?: number;
 };
 
-type Row = { id: string; arxivId: string | null; pdfPath: string; firstPage: string | null };
+type Row = { id: string; arxivId: string | null; pdfPath: string; firstPage: string | null; openAccessPdfUrl: string | null };
 
 export async function refetchMissingPdfs(db: Db, opts: RefetchOptions, deps: RefetchDeps): Promise<RefetchReport> {
   const log = deps.log ?? (() => {});
@@ -152,7 +156,7 @@ export async function refetchMissingPdfs(db: Db, opts: RefetchOptions, deps: Ref
   const stopAfter = Math.max(1, deps.stopAfter ?? REFETCH_STOP_AFTER);
 
   const rows = (await db
-    .select({ id: papers.id, arxivId: papers.arxivId, pdfPath: papers.pdfPath, firstPage: papers.firstPage })
+    .select({ id: papers.id, arxivId: papers.arxivId, pdfPath: papers.pdfPath, firstPage: papers.firstPage, openAccessPdfUrl: papers.openAccessPdfUrl })
     .from(papers)
     .where(isNotNull(papers.pdfPath))
     .orderBy(asc(papers.createdAt), asc(papers.id))) as Row[];
@@ -192,10 +196,24 @@ export async function refetchMissingPdfs(db: Db, opts: RefetchOptions, deps: Ref
       lastEndAt = now();
     }
   };
-  const requestWithRetry = async (tag: string, arxivId: string, version: number | null): Promise<ArxivVersionPdf> => {
+  // 공개 PDF 주소(arXiv 밖 논문) — 인입과 같은 fetchPdfFromUrl. 같은 관문(앞 요청이 끝난 뒤 minGap)으로 하나씩 보낸다.
+  const requestUrlOnce = async (url: string): Promise<ArxivVersionPdf> => {
+    report.requests++;
+    await gate();
+    try {
+      return { ok: true, bytes: await fetchPdfFromUrl(url, deps.fetch ?? fetch) };
+    } catch (e) {
+      // 막힘·없어짐은 다시 해도 같은 거절이다(인입이 서지만 있는 논문으로 남기는 갈래) · 그 밖(시간 초과·5xx·망)은 일시 실패
+      if (e instanceof NoPdfError) return { ok: false, transient: false, error: e.message };
+      return { ok: false, transient: true, error: e instanceof Error ? e.message : String(e) };
+    } finally {
+      lastEndAt = now();
+    }
+  };
+  const requestWithRetry = async (tag: string, once: () => Promise<ArxivVersionPdf>): Promise<ArxivVersionPdf> => {
     let last: ArxivVersionPdf = { ok: false, transient: true, error: "요청 없음" };
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      last = await requestOnce(arxivId, version);
+      last = await once();
       if (last.ok || !last.transient) return last;
       if (attempt < maxAttempts) {
         const wait = refetchBackoffMs(attempt);
@@ -218,36 +236,54 @@ export async function refetchMissingPdfs(db: Db, opts: RefetchOptions, deps: Ref
     }
     handled++;
     const tag = `(${i + 1}/${missing.length}) ${r.id}`;
-    const arxivId = r.arxivId ? parseArxivInput(r.arxivId) : null;
-    if (!arxivId) {
-      const reason = r.arxivId ? `arXiv ID 꼴이 아님(${r.arxivId}) — 받지 않는다` : "arXiv ID 없음 — 받을 곳이 없다(원래 기기의 PDF를 손으로 옮긴다)";
+    const target = paperPdfFile(r.id, deps.storageDir);
+    // 받을 곳 — 수집 입구·인입 fetch_pdf와 같은 규칙(collect-rule pdfSourceOf): arXiv 정본 → 공개 PDF 주소 → 없음.
+    const source = pdfSourceOf(r);
+    let res: ArxivVersionPdf;
+    let from: string;
+    if (source === null) {
+      const reason = "받을 곳이 없다 — arXiv ID도 공개 PDF 주소도 없다(원래 기기의 PDF를 손으로 옮긴다)";
       fail(r, reason);
       log(`${tag} 받을 수 없음: ${reason}`);
-      continue; // arXiv 탓이 아니다 — 연속 실패로 세지 않는다
-    }
-    const version = stampedArxivVersion(r.firstPage, arxivId);
-    const target = paperPdfFile(r.id, deps.storageDir);
-
-    if (!opts.apply) {
-      report.planned++;
-      if (report.planned <= DRY_RUN_SHOW) {
-        log(`${tag} 없음 → ${arxivPdfUrl(arxivId, version)}${version == null ? " (첫 쪽에 판 스탬프 없음 — 지금의 최신 판)" : ""}`);
+      continue; // 받는 쪽 탓이 아니다 — 연속 실패로 세지 않는다
+    } else if (source === "url") {
+      from = r.openAccessPdfUrl!;
+      if (!opts.apply) {
+        report.planned++;
+        if (report.planned <= DRY_RUN_SHOW) log(`${tag} 없음 → ${from} (공개 PDF 주소 — arXiv 밖 논문)`);
+        continue;
       }
-      continue;
-    }
-
-    let res = await requestWithRetry(tag, arxivId, version);
-    let used = version;
-    if (!res.ok && !res.transient && version != null) {
-      log(`${tag} v${version} 받기 실패(${res.error}) — 판 없는 정본 주소로`);
-      res = await requestWithRetry(tag, arxivId, null);
-      used = null;
+      res = await requestWithRetry(tag, () => requestUrlOnce(from));
+    } else {
+      const arxivId = parseArxivInput(r.arxivId!);
+      if (!arxivId) {
+        const reason = `arXiv ID 꼴이 아님(${r.arxivId}) — 받지 않는다`;
+        fail(r, reason);
+        log(`${tag} 받을 수 없음: ${reason}`);
+        continue; // arXiv 탓이 아니다 — 연속 실패로 세지 않는다
+      }
+      const version = stampedArxivVersion(r.firstPage, arxivId);
+      if (!opts.apply) {
+        report.planned++;
+        if (report.planned <= DRY_RUN_SHOW) {
+          log(`${tag} 없음 → ${arxivPdfUrl(arxivId, version)}${version == null ? " (첫 쪽에 판 스탬프 없음 — 지금의 최신 판)" : ""}`);
+        }
+        continue;
+      }
+      res = await requestWithRetry(tag, () => requestOnce(arxivId, version));
+      let used = version;
+      if (!res.ok && !res.transient && version != null) {
+        log(`${tag} v${version} 받기 실패(${res.error}) — 판 없는 정본 주소로`);
+        res = await requestWithRetry(tag, () => requestOnce(arxivId, null));
+        used = null;
+      }
+      from = arxivPdfUrl(arxivId, used);
     }
     if (!res.ok) {
-      fail(r, `${arxivPdfUrl(arxivId, used)} — ${res.error}${res.transient ? ` (${maxAttempts}번 시도)` : ""}`);
+      fail(r, `${from} — ${res.error}${res.transient ? ` (${maxAttempts}번 시도)` : ""}`);
       log(`${tag} 실패: ${res.error}`);
       if (++consecutiveFails >= stopAfter) {
-        report.stopped = `연속 ${consecutiveFails}편 실패 — arXiv가 막고 있을 수 있다. 시간을 두고 다시 돌리면 남은 것만 받는다`;
+        report.stopped = `연속 ${consecutiveFails}편 실패 — arXiv(또는 그 사이트)가 막고 있을 수 있다. 시간을 두고 다시 돌리면 남은 것만 받는다`;
         break;
       }
       continue;
@@ -281,7 +317,7 @@ export async function refetchMissingPdfs(db: Db, opts: RefetchOptions, deps: Ref
     consecutiveFails = 0;
     report.downloaded++;
     report.downloadedBytes += res.bytes.length;
-    log(`${tag} 받음 ${arxivPdfUrl(arxivId, used)} · ${mb(res.bytes.length)}`);
+    log(`${tag} 받음 ${from} · ${mb(res.bytes.length)}`);
   }
 
   if (!opts.apply && report.planned > DRY_RUN_SHOW) log(`… 받을 것 ${report.planned - DRY_RUN_SHOW}편 더(줄은 처음 ${DRY_RUN_SHOW}편만)`);

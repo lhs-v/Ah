@@ -62,12 +62,12 @@ const otherMacPath = (id: string) => `/Users/someone-else/Ah/storage/pdfs/${id}.
 const stamp = (arxivId: string, v: number) => `Some Title\narXiv:${arxivId}v${v} [cs.CL] 17 Jun 2024\nAbstract …`;
 
 let seq = 0;
-async function seedPaper(db: TestDb, o: { arxivId: string | null; pdfPath: ((id: string) => string) | null; firstPage?: string | null }) {
+async function seedPaper(db: TestDb, o: { arxivId: string | null; pdfPath: ((id: string) => string) | null; firstPage?: string | null; openAccessPdfUrl?: string | null }) {
   const id = randomUUID();
   seq++;
   await db.insert(papers).values({
     id, kind: "external", status: "ready", arxivId: o.arxivId, pdfPath: o.pdfPath ? o.pdfPath(id) : null,
-    firstPage: o.firstPage ?? null, createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, seq)),
+    firstPage: o.firstPage ?? null, openAccessPdfUrl: o.openAccessPdfUrl ?? null, createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, seq)),
   });
   return id;
 }
@@ -144,7 +144,7 @@ describe("refetchMissingPdfs — 셈만", () => {
     expect(f.calls).toEqual([]);
     expect(r).toMatchObject({ apply: false, total: 7, withoutPath: 1, present: 2, missing: 5, planned: 3, downloaded: 0, left: 0, requests: 0, stopped: null });
     expect(r.failed.map((x) => x.paperId)).toEqual([pNoArxiv, pOldStyle]);
-    expect(r.failed[0].reason).toContain("arXiv ID 없음");
+    expect(r.failed[0].reason).toContain("받을 곳이 없다");
     expect(r.failed[1].reason).toContain("꼴이 아님");
     expect(fs.readdirSync(storage).sort()).toEqual(before);
     expect(await pdfPathOf(db, pWinStamped)).toBe(winPath(pWinStamped));
@@ -261,6 +261,31 @@ describe("refetchMissingPdfs — 받기", () => {
     // 첫 로그(대상 셈) 직후 멈춤 요청 → 남은 2편 중 한 편도 시작하지 않는다
     expect(stopped).toMatchObject({ missing: 2, downloaded: 0, left: 2 });
     expect(stopped.stopped).toContain("멈춤 요청");
+  });
+
+  it("arXiv 밖 논문은 공개 PDF 주소에서 받는다(수집 입구와 같은 받을 곳 — 2026-11-25) · 막힌 주소는 다시 두드리지 않는다 · 둘 다 없으면 받을 곳 없음", async () => {
+    const db = await createTestDb();
+    const storage = tmpStorage();
+    const OPEN = "https://research-repository.example.edu/a.pdf";
+    const pUrl = await seedPaper(db, { arxivId: null, pdfPath: winPath, openAccessPdfUrl: OPEN });
+    const pBlocked = await seedPaper(db, { arxivId: null, pdfPath: winPath, openAccessPdfUrl: "https://dl.acm.org/doi/pdf/10.1145/x" });
+    const pNone = await seedPaper(db, { arxivId: null, pdfPath: winPath });
+    const clock = makeClock();
+    const f = fakeFetch(clock, (url) => (url === OPEN ? pdfRes(pdfBytes("open")) : status(403)));
+
+    const dry = deps(storage, clock, f);
+    const plan = await refetchMissingPdfs(db as unknown as Db, { apply: false }, dry);
+    expect([plan.planned, plan.failed.map((x) => x.paperId), f.calls.length]).toEqual([2, [pNone], 0]);
+    expect(dry.lines.some((l) => l.includes(pUrl) && l.includes(OPEN) && l.includes("공개 PDF 주소"))).toBe(true);
+
+    const r = await refetchMissingPdfs(db as unknown as Db, { apply: true }, deps(storage, clock, f));
+    expect(r.downloaded).toBe(1);
+    expect(fs.readFileSync(path.join(storage, `${pUrl}.pdf`)).toString()).toContain("% open");
+    expect(await pdfPathOf(db, pUrl)).toBe(path.join(storage, `${pUrl}.pdf`));
+    expect(r.failed.map((x) => x.paperId).sort()).toEqual([pBlocked, pNone].sort());
+    expect(r.failed.find((x) => x.paperId === pBlocked)?.reason).toContain("blocked");
+    expect(f.calls.filter((c) => c.url.includes("dl.acm.org"))).toHaveLength(1); // 막힘(403)은 다시 시도하지 않는다
+    expect(f.calls.every((c) => c.ua != null)).toBe(true); // 인입과 같은 UA
   });
 
   it("받는 사이 논문이 지워졌으면 받은 파일도 지운다", async () => {
