@@ -729,16 +729,15 @@ describe("harvestPaper — 기록 갱신(citation_milestone) 방출(홈 스포�
     expect(evs.map((e) => (e.detail as { threshold: number }).threshold).sort((a, b) => a - b)).toEqual([100_000, 500_000]);
   });
 
-  it("급증과 기록 갱신이 같은 수확에서 둘 다 나온다 — 의도된 동작(서로 다른 사실: 증가 폭 · 자릿수 문턱)", async () => {
-    // 두 종류는 크기 척도가 달라(증가율 · 문턱 자릿수) 한 소식으로 합치지 않는다. 같은 논문에 카드 두 장이 서도
-    // 선택 단계(덱 추첨 전 대상별 최고점 1장)가 홈에서 하나만 고른다.
+  it("재수확은 기록 갱신만 낸다 — 인용 급증은 지도 혜성과 한 규칙(스냅숏 회차 끝 emitCitationRiseNews, 2026-11-25)", async () => {
+    // 예전에는 여기서 Δ≥100 ∨ (Δ≥30 ∧ 10%)로 급증도 냈다 — 큰 논문의 평소 누적을 급증이라 했고 지도 혜성과 거의 겹치지 않았다.
     const db = await createTestDb();
     const [p] = await db.insert(papers)
       .values({ title: "B", s2Id: "s2-seed", citationCount: 9_000, createdAt: new Date(Date.now() - 30 * 86_400_000) })
       .returning();
-    await harvestPaper(db, mockDeps(), p.id); // 9,000 → 120,000: Δ≥100 급증 + 10만 문턱
+    await harvestPaper(db, mockDeps(), p.id); // 9,000 → 120,000: 10만 문턱
     const evs = await db.select().from(paperEvents).where(eq(paperEvents.paperId, p.id));
-    expect(evs.map((e) => e.kind).sort()).toEqual(["citation_milestone", "citation_surge"]);
+    expect(evs.map((e) => e.kind)).toEqual(["citation_milestone"]);
   });
 
   it("수확 시각이 비었으면(소속 읽기 잡의 재수확 요청) fromAt = 이전 값과 같은 수였던 마지막 관측 점 — 스냅숏의 다른 값 점은 건너뛴다", async () => {
@@ -752,31 +751,30 @@ describe("harvestPaper — 기록 갱신(citation_milestone) 방출(홈 스포�
       { paperId: p.id, observedAt: seen, citationCount: 9_000 },
       { paperId: p.id, observedAt: new Date(Date.UTC(2026, 10, 4)), citationCount: 9_400 }, // 스냅숏 잡의 점 — papers.citation_count는 그대로
     ]);
-    await harvestPaper(db, mockDeps(), p.id); // 9,000 → 120,000: 급증 + 10만
+    await harvestPaper(db, mockDeps(), p.id); // 9,000 → 120,000: 10만
     const evs = await db.select().from(paperEvents).where(eq(paperEvents.paperId, p.id));
-    expect(evs.map((e) => (e.detail as { fromAt: string }).fromAt)).toEqual([seen.toISOString(), seen.toISOString()]);
+    expect(evs.map((e) => (e.detail as { fromAt: string }).fromAt)).toEqual([seen.toISOString()]);
   });
 
-  it("급증·기록 갱신 detail에 이전 값을 읽은 시각 fromAt(ISO) — 직전 수확 시각(s2FetchedAt), 이력이 없으면 적재 시각", async () => {
+  it("기록 갱신 detail에 이전 값을 읽은 시각 fromAt(ISO) — 직전 수확 시각(s2FetchedAt), 이력이 없으면 적재 시각", async () => {
     // 새 값의 시각은 이벤트 createdAt이다 — 두 시각이 카드의 "N일 사이(MM-DD~MM-DD)"가 된다(스펙 §5 요소 8).
     const db = await createTestDb();
     const loaded = new Date(Date.now() - 30 * 86_400_000);
     const [p] = await db.insert(papers)
       .values({ title: "W", s2Id: "s2-seed", citationCount: 9_000, createdAt: loaded })
       .returning();
-    await harvestPaper(db, mockDeps(), p.id); // 9,000 → 120,000: 급증 + 10만
+    await harvestPaper(db, mockDeps(), p.id); // 9,000 → 120,000: 10만
     const first = await db.select().from(paperEvents).where(eq(paperEvents.paperId, p.id));
-    expect(first.map((e) => [e.kind, e.detail]).sort()).toEqual([
+    expect(first.map((e) => [e.kind, e.detail])).toEqual([
       ["citation_milestone", { threshold: 100_000, from: 9_000, to: 120_000, fromAt: loaded.toISOString() }],
-      ["citation_surge", { from: 9_000, to: 120_000, fromAt: loaded.toISOString() }],
     ]);
 
     const [mid] = await db.select().from(papers).where(eq(papers.id, p.id));
     expect(mid.s2FetchedAt).not.toBeNull();
-    await harvestPaper(db, mockDeps({ paper: vi.fn(async () => ({ ...META, citationCount: 600_000 })) }), p.id); // 급증 + 50만
+    await harvestPaper(db, mockDeps({ paper: vi.fn(async () => ({ ...META, citationCount: 600_000 })) }), p.id); // 50만
     const second = (await db.select().from(paperEvents).where(eq(paperEvents.paperId, p.id)))
       .filter((e) => (e.detail as { to: number }).to === 600_000);
-    expect(second).toHaveLength(2);
+    expect(second).toHaveLength(1);
     for (const e of second) expect((e.detail as { fromAt: string }).fromAt).toBe(mid.s2FetchedAt!.toISOString());
   });
 

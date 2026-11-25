@@ -1,29 +1,14 @@
 /** 변경 소식(§9 소비자) — 임계·나이 게이트·왕복. */
 import { describe, it, expect } from "vitest";
+import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import {
-  isCitationSurge, paperOlderThan, emitPaperEvent, loadRecentEvents, citationSurgeHighWater,
+  paperOlderThan, emitPaperEvent, loadRecentEvents, emitCitationRiseNews, RISE_NEWS_FRESH_DAYS,
   crossedMilestone, citationMilestoneHighWater, CITATION_MILESTONES,
 } from "@/events/paper-events";
-import { papers, paperEvents } from "@/db/schema";
+import { papers, paperEvents, paperCitationHistory } from "@/db/schema";
 
 const A = "11111111-1111-1111-1111-111111111111";
-
-describe("isCitationSurge — Δ≥100 ∨ (Δ≥30 ∧ Δ/prev≥10%)", () => {
-  it("첫 관측(prev null)은 비방출", () => {
-    expect(isCitationSurge(null, 5000)).toBe(false);
-  });
-  it("절대 임계 100", () => {
-    expect(isCitationSurge(1000, 1099)).toBe(false); // Δ99·9.9% — 둘 다 미달
-    expect(isCitationSurge(1000, 1100)).toBe(true); // Δ100
-  });
-  it("비율 임계 — 소형 논문의 30+·10%+", () => {
-    expect(isCitationSurge(100, 135)).toBe(true); // Δ35·35%
-    expect(isCitationSurge(300, 335)).toBe(true); // Δ35·11.7%
-    expect(isCitationSurge(400, 435)).toBe(false); // Δ35·8.8%
-    expect(isCitationSurge(0, 40)).toBe(false); // prev 0 — 비율 정의 불가·Δ<100
-  });
-});
 
 describe("paperOlderThan — 백필 소음 게이트", () => {
   it("7일 기준", () => {
@@ -44,14 +29,6 @@ describe("emit·loadRecentEvents 왕복", () => {
     expect(events[0].paperTitle).toBe("News Paper");
     expect(events[0].kind).toBe("citation_surge");
   });
-  it("citationSurgeHighWater — 과거 급증 도달값(하락 후 복원의 거짓 급증 게이트)", async () => {
-    const db = await createTestDb();
-    await db.insert(papers).values({ id: A, title: "P", status: "ready" });
-    expect(await citationSurgeHighWater(db, A)).toBeNull();
-    await emitPaperEvent(db, { paperId: A, kind: "citation_surge", title: "x", detail: { from: 400, to: 500 } });
-    expect(await citationSurgeHighWater(db, A)).toBe(500);
-  });
-
   it("emit은 절대 throw하지 않는다(존재하지 않는 paperId — FK 위반 삼킴)", async () => {
     const db = await createTestDb();
     await expect(
@@ -111,5 +88,35 @@ describe("citationMilestoneHighWater — 과거에 낸 가장 큰 문턱", () =>
     await emitPaperEvent(db, { paperId: A, kind: "rank_change", title: "P — 순위 #3 → #1" });
     const events = await loadRecentEvents(db);
     expect(events.map((e) => e.kind)).toEqual(["rank_change"]);
+  });
+});
+
+describe("emitCitationRiseNews — 인용 급증 = 방금 혜성이 된 논문(지도 혜성과 한 규칙, 2026-11-25)", () => {
+  const DAY = 86_400_000;
+  const NOW = new Date("2026-11-25T00:00:00Z");
+  const ago = (d: number) => new Date(NOW.getTime() - d * DAY);
+  /** 지도에 선 논문 하나 + 이력 점들(며칠 전 → 인용 수). 규모(citationCount) 100 — 혜성 문턱은 주 (100 + 50) × 2% = 3편. */
+  async function paper(db: Awaited<ReturnType<typeof createTestDb>>, id: string, points: [number, number][], over: Partial<typeof papers.$inferInsert> = {}) {
+    await db.insert(papers).values({ id, title: `P-${id.slice(0, 4)}`, status: "ready", mapStatus: "active", citationCount: 100, ...over });
+    await db.insert(paperCitationHistory).values(points.map(([d, c]) => ({ paperId: id, observedAt: ago(d), citationCount: c })));
+  }
+  const ID = (n: number) => `${n}${n}${n}${n}${n}${n}${n}${n}-0000-0000-0000-000000000000`;
+
+  it("방금 혜성이 된 논문만 한 줄 — 이미 혜성 · 내린 논문 · 28일 안에 낸 논문 · 멈춘 이력 · 보정 점프는 아니다 · 다시 돌면 0", async () => {
+    const db = await createTestDb();
+    await paper(db, ID(1), [[20, 100], [10, 101], [0, 112]]);              // 지금 주 4.2편(2.8%) · 마지막 날 빼면 주 0.7편 → 방금 혜성
+    await paper(db, ID(2), [[20, 100], [10, 110], [0, 120]]);              // 마지막 날 빼도 주 7편 — 이미 혜성
+    await paper(db, ID(3), [[20, 100], [10, 101], [0, 112]], { mapStatus: "shelved" });
+    await paper(db, ID(4), [[20, 100], [10, 101], [0, 112]]);
+    await db.insert(paperEvents).values({ paperId: ID(4), kind: "citation_surge", title: "x", detail: { from: 1, to: 2 }, createdAt: ago(10) });
+    await paper(db, ID(5), [[30, 100], [20, 101], [RISE_NEWS_FRESH_DAYS + 3, 112]]); // 가장 늦은 점이 열흘 전 — 판정하지 않는다
+    await paper(db, ID(6), [[20, 10], [10, 11], [0, 200]]);                // 창 안 보정 점프(11 → 200) — 혜성이 아니다
+    expect(await emitCitationRiseNews(db, NOW)).toBe(1);
+    const evs = await db.select().from(paperEvents).where(eq(paperEvents.kind, "citation_surge"));
+    const mine = evs.filter((e) => e.paperId === ID(1));
+    expect(mine).toHaveLength(1);
+    expect(mine[0].detail).toEqual({ from: 100, to: 112, fromAt: ago(20).toISOString(), toAt: ago(0).toISOString(), perWeek: 4.2, growth: 0.028 });
+    expect(mine[0].title).toContain("인용이 제 규모보다 빨리 는다: 100→112 (주 +4)");
+    expect(await emitCitationRiseNews(db, NOW)).toBe(0); // 같은 논문은 창(28일)에 한 번
   });
 });

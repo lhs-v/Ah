@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { citationJumpOf, citationVelocityOf, starVelocityOf, VELOCITY_WINDOW_DAYS } from "@/graph/citation-velocity";
-import { GROWTH_SIZE_PRIOR } from "@/graph/comet-rise";
+import { citationJumpOf, citationVelocityOf, newlyRisingOf, starVelocityOf, VELOCITY_WINDOW_DAYS } from "@/graph/citation-velocity";
+import { GROWTH_SIZE_PRIOR, isRising, pickComets } from "@/graph/comet-rise";
 import { MIN_VELOCITY_INTERVAL_DAYS } from "@/recommend/rank";
 import { citationHistoryDay } from "@/ingest/citation-history";
 
@@ -80,5 +80,26 @@ describe("starVelocityOf — 스타 속도(같은 규칙)", () => {
     expect(starVelocityOf([s(5, 0), s(0, 300)])).toBeNull();
     expect(starVelocityOf([s(7, 1000), s(0, 1700)])).toBeCloseTo(700, 9);
     expect(starVelocityOf([s(40, 0), s(7, 1000), s(0, 1700)])).toBeCloseTo(700, 9);
+  });
+});
+
+describe("newlyRisingOf — 방금 혜성이 되었나(서재 소식 '인용 급증' = 지도 혜성과 한 규칙)", () => {
+  it("지금은 혜성 기준을 넘고 마지막 관측 날을 빼면 넘지 않을 때만 — 창의 양 끝 · 주당 인용 · 성장률", () => {
+    const hit = newlyRisingOf([c(20, 100), c(10, 101), c(0, 112)], 100);
+    expect(hit).toEqual({ from: c(20, 100), to: c(0, 112), perWeek: expect.closeTo(4.2, 6), growth: expect.closeTo(0.028, 6) });
+    expect(newlyRisingOf([c(20, 100), c(10, 110), c(0, 120)], 100)).toBeNull(); // 이미 혜성
+    expect(newlyRisingOf([c(20, 100), c(10, 101), c(0, 104)], 100)).toBeNull(); // 주 1.4편 — 문턱(주 3편) 아래
+    expect(newlyRisingOf([c(20, 10), c(10, 11), c(0, 200)], 100)).toBeNull();   // 창 안 보정 점프
+    expect(newlyRisingOf([c(0, 112)], 100)).toBeNull();                          // 점 하나 — 속도 없음
+  });
+
+  it("지도 혜성 고르기와 같은 술어(isRising) — 같은 노드면 둘의 판정이 같다", () => {
+    const nodes = [
+      { id: "a", kind: "paper", citationVelocity: 4.2, citationCount: 100, citationJump: false },
+      { id: "b", kind: "paper", citationVelocity: 1.4, citationCount: 100, citationJump: false },
+      { id: "c", kind: "paper", citationVelocity: 9, citationCount: 100, citationJump: true },
+    ];
+    const picked = pickComets(nodes, "rise").scoreById;
+    for (const n of nodes) expect(picked.has(n.id)).toBe(isRising(n));
   });
 });

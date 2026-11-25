@@ -14,7 +14,7 @@
  */
 import { MIN_VELOCITY_INTERVAL_DAYS } from "@/recommend/rank";
 // 규모 사전값(점수 분모의 +50) — 보정 점프의 바닥도 같은 값이다. 클라이언트도 읽는 순수 상수라 comet-rise에 둔다(이 모듈은 rank.ts를 거쳐 DB에 닿는다).
-import { GROWTH_SIZE_PRIOR } from "./comet-rise";
+import { GROWTH_SIZE_PRIOR, isRising, riseScoreOf } from "./comet-rise";
 
 /** 속도를 재는 창(일) — 가장 늦은 관측에서 거꾸로. 시간 상수지만 연출(motion.ts)이 아니라 데이터 창이라 여기 둔다. */
 export const VELOCITY_WINDOW_DAYS = 28;
@@ -25,16 +25,23 @@ const WEEK_MS = 7 * DAY_MS;
 export type CitationObservation = { observedAt: Date; citationCount: number };
 export type StarObservation = { observedAt: Date; stars: number };
 
-/** 관측 점들(시각·값) → 주당 증가. 가장 늦은 점과 그보다 창 안에서 가장 이른 점이 6일 이상 떨어져 있어야 값, 아니면 null. */
-function windowVelocity(points: readonly { at: number; value: number }[]): number | null {
+/** 창의 양 끝 — 가장 늦은 점과, 그보다 창(VELOCITY_WINDOW_DAYS) 안에서 가장 이른 점. 점이 둘 미만이면 null. 속도와 소식(인용 급증의 from → to)이 같은 끝을 쓴다. */
+function windowEnds<T extends { at: number }>(points: readonly T[]): { first: T; last: T } | null {
   if (points.length < 2) return null;
   let last = points[0];
   for (const p of points) if (p.at > last.at) last = p;
   let first = last;
   for (const p of points) if (p.at < first.at && last.at - p.at <= VELOCITY_WINDOW_DAYS * DAY_MS) first = p;
-  const span = last.at - first.at;
+  return { first, last };
+}
+
+/** 관측 점들(시각·값) → 주당 증가. 가장 늦은 점과 그보다 창 안에서 가장 이른 점이 6일 이상 떨어져 있어야 값, 아니면 null. */
+function windowVelocity(points: readonly { at: number; value: number }[]): number | null {
+  const ends = windowEnds(points);
+  if (!ends) return null;
+  const span = ends.last.at - ends.first.at;
   if (span < MIN_VELOCITY_INTERVAL_DAYS * DAY_MS) return null;
-  return (last.value - first.value) / (span / WEEK_MS);
+  return (ends.last.value - ends.first.value) / (span / WEEK_MS);
 }
 
 /** 인용 관측 → 주당 인용 증가(실측만 — 위 규칙). */
@@ -61,4 +68,25 @@ export function citationJumpOf(rows: readonly CitationObservation[]): boolean {
   const win = pts.filter((p) => last.at - p.at <= VELOCITY_WINDOW_DAYS * DAY_MS);
   for (let i = 1; i < win.length; i++) if (win[i].value - win[i - 1].value > win[i - 1].value + GROWTH_SIZE_PRIOR) return true;
   return false;
+}
+
+/** 방금 혜성이 된 논문의 소식 재료 — 창의 양 끝(from → to) · 주당 인용 · 규모 대비 성장률. */
+export type NewlyRising = { from: CitationObservation; to: CitationObservation; perWeek: number; growth: number };
+
+/**
+ * 방금 혜성이 되었나(서재 소식 '인용 급증' — 2026-11-25 사용자 "둘 다 개선해줘": 지도 혜성과 한 규칙). 지금 이력으로 혜성 기준(comet-rise isRising —
+ * 실측 속도 · 창 안 보정 점프 없음 · 규모 대비 성장률 주 2%)을 넘고, 가장 늦은 관측 날을 빼고 보면 넘지 않았다 — 이미 혜성이던 논문은 소식이 아니다
+ * (그래서 규칙을 바꾼 첫 회차에 지금의 혜성 전부가 한꺼번에 소식이 되지 않는다). 규모(citationCount)는 지도 별과 같은 칸(papers.citation_count)을
+ * 두 판정에 같이 쓴다. 넘었으면 소식의 수와 기간(창의 양 끝)을, 아니면 null.
+ */
+export function newlyRisingOf(rows: readonly CitationObservation[], citationCount: number | null): NewlyRising | null {
+  const stateOf = (obs: readonly CitationObservation[]) => ({
+    id: "", kind: "paper", citationVelocity: citationVelocityOf(obs), citationCount, citationJump: citationJumpOf(obs),
+  });
+  const now = stateOf(rows);
+  if (!isRising(now)) return null;
+  const latest = Math.max(...rows.map((r) => r.observedAt.getTime()));
+  if (isRising(stateOf(rows.filter((r) => r.observedAt.getTime() < latest)))) return null;
+  const ends = windowEnds(rows.map((r) => ({ at: r.observedAt.getTime(), obs: r })))!;
+  return { from: ends.first.obs, to: ends.last.obs, perWeek: now.citationVelocity!, growth: riseScoreOf(now)! };
 }

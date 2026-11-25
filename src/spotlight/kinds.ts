@@ -63,7 +63,7 @@ export type KindMeta = {
 // concept_new = conceptNew(CONCEPT_NEW_LATE_MS 24시간) · definition_change = definitionChange(DEFINITION_CHANGE_MIN_RATIO 0.3, create 제외) ·
 // author_corrected = authorCorrected(action=correct ∧ 되돌림 없음) · institution_change = institutionChange(before_id ≠ after_id, 첫 결정 제외 — R45) ·
 // citation_verified = citationVerified(CITATION_LLM_DECIDED, 로컬 하루) · citation_surge·milestone = 방출(events/paper-events.ts
-// isCitationSurge Δ≥100 ∨ (Δ≥30 ∧ ≥10%) · 서재 7일(NEWS_MIN_PAPER_AGE_DAYS) · CITATION_MILESTONES 1천~100만) · venue_rank =
+// citation_surge = 방금 혜성이 된 논문(2026-11-25 지도 혜성과 한 규칙 — emitCitationRiseNews · 28일에 한 번) · CITATION_MILESTONES 1천~100만) · venue_rank =
 // paper_events venue_change·rank_change(source user는 filters가 뺀다) · author_profile = world.ts authorProfile(3편 · 기준선 · 상향만) ·
 // unopened_hub·author_move·anchor_bridge = discovery.ts(UNOPENED_HUB_MIN_CITED 2 · AUTHOR_MOVE_MIN_PAPERS 2 +
 // 꼬리 2칸 · ANCHOR_BRIDGE_MAX_GAP 0.15 · MIN_PAIR_SHARE 0.7 · DISCOVERY_TOP 10) · weekly_pick = recommend.ts(최신 추천 묶음에 미처리 편이 있을 때

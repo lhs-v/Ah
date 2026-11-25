@@ -38,6 +38,7 @@ import {
   s2CitationCountsBatch, type S2BatchFacts,
 } from "@/ingest/semantic-scholar";
 import { snapshotCitationCounts } from "@/ingest/citation-history";
+import { emitCitationRiseNews } from "@/events/paper-events";
 import {
   harvestCwcBatch, seedCwcBenchmarks, syncCwcTaxonomy, seedCwcMethods, logCwcDescriptionChanges,
   type CwcHarvestDeps, type CwcHarvestReport,
@@ -404,9 +405,11 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
       runRound: guarded(async ({ db }) => {
         fns.s2Retries.reset();
         const r = await snapshotCitationCounts(db, fns.s2CountsBatch);
+        // 인용 급증 소식(2026-11-25 — 지도 혜성과 한 규칙): 점을 찍은 자리에서 방금 혜성이 된 논문만. 묶음 일부가 실패해도 찍힌 점으로 판정한다(던지지 않는다).
+        const news = await emitCitationRiseNews(db);
         const counters = {
           targets: r.targets, requests: r.requests, points: r.points, influential: r.influential, missing: r.missing,
-          failed: r.failed.length, retries: fns.s2Retries.count(),
+          failed: r.failed.length, retries: fns.s2Retries.count(), news,
         };
         const reason = partialReason(r.failed);
         if (reason) return { status: "partial", unitCount: r.points, counters, error: reason };

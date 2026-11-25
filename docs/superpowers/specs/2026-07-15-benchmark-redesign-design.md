@@ -461,7 +461,7 @@ arXiv journal-ref는 저자 수기라 불채용.
   범례 클릭 → /library?venue=<slug|none> 필터.
 - 변경 소식: paper_events(0023) + 방출 — venue_change(applyVenue, 나이 7일+ 게이트·seed 제외·
   실변화만·**철회 해제도 방출**), citation_surge(Δ≥100 ∨ Δ≥30∧10% + **고수위 게이트** —
-  하락 후 복원의 거짓 급증 방지), rank_change(bestRank **개선만** — "변동"보다 좁힘, 첫 진입
+  하락 후 복원의 거짓 급증 방지 · 2026-11-25 걷음 → 지도 혜성과 한 규칙, 지도 UX 스펙 §11.7), rank_change(bestRank **개선만** — "변동"보다 좁힘, 첫 진입
   비방출). **수상 라벨은 venue_change의 note 변화로 흡수**(별도 kind 아님 — 명문화). 홈 카드
   최근 14일·8건. emit은 best-effort(무음 금지 — warn 1줄).
 - 수동 확정: user 소스(우선순위 4) · assignVenueByUser(빈 slug 오병합 차단 — 비영숫자 약칭

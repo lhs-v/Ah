@@ -4,8 +4,7 @@ import type { Db } from "@/db/client";
 import { writeS2Authors } from "./paper-authors";
 import { applyS2Venue } from "./venues";
 import {
-  emitPaperEvent, isCitationSurge, paperOlderThan, citationSurgeHighWater, NEWS_MIN_PAPER_AGE_DAYS,
-  crossedMilestone, citationMilestoneHighWater,
+  emitPaperEvent, crossedMilestone, citationMilestoneHighWater,
 } from "@/events/paper-events";
 import type { PaperMeta, ReferenceItem, ReceptionItem, AuthorDetails } from "./semantic-scholar";
 import type { AuthorPaperSnap } from "@/db/schema";
@@ -98,13 +97,12 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
   // §9 venue 정본 — publicationVenue(약칭·유형)를 단일 관문으로 적용(arXiv.org 가드 내장 · 실린 해는 DBLP 키에서 — venues.ts dblpVenueYear).
   // 게재 전환(arXiv→학회/저널)이 s2 잡 재수확에서 자동 반영되는 경로(R1 Nature 실증과 동일 문법). 기준 날짜는 이 논문의 arXiv id(S2가 안 주면 서재 값).
   await applyS2Venue(db, paperId, { ...meta, arxivId: meta.arxivId ?? p.arxivId });
-  // 피인용 급증 소식(§9 소비자, 07-18): s2 잡 재수확 시점 비교 — 임계는 events 모듈 단일 원천.
-  // 고수위 게이트: 과거 급증 도달값 이하로는 재방출 금지(하락 후 복원의 거짓 급증·동일 수위 스팸 방지).
-  const highWater = isCitationSurge(p.citationCount, meta.citationCount) ? await citationSurgeHighWater(db, paperId) : null;
-  // 이전 값(p.citationCount)을 읽은 시각 — 직전 수확(s2FetchedAt), 수확 이력이 없으면 적재 때 처음 읽은 시각(createdAt).
+  // 인용 급증 소식은 여기서 내지 않는다(2026-11-25 — 지도 혜성과 한 규칙: 인용 수 스냅숏 회차 끝의 events emitCitationRiseNews). 재수확 때 비교하던
+  // 옛 규칙(Δ≥100 ∨ (Δ≥30 ∧ 10%))은 큰 논문의 평소 누적을 급증이라 했고, 뒤 단계가 실패한 회차 뒤 같은 논문을 되풀이했다.
+  // 이전 값(p.citationCount)을 읽은 시각(기록 갱신 소식의 기간) — 직전 수확(s2FetchedAt), 수확 이력이 없으면 적재 때 처음 읽은 시각(createdAt).
   // 새 값의 시각은 이벤트 createdAt이다. 두 시각이 홈 카드의 "N일 사이(MM-DD~MM-DD)"가 된다(스포트라이트 스펙 §5 요소 8).
   // 뒤 단계에서 실패한 회차는 피인용 수도 s2FetchedAt도 안 쓴다(둘 다 완주 뒤에만) — 다음 회차가 같은 이전 값·같은 시각에서 다시
-  // 비교하고, 이미 낸 소식은 고수위 게이트가 다시 내지 않는다. 알려진 한계: missing으로 찍힌 뒤(위 분기 — 시도 시각만) S2에 다시 나타나면
+  // 비교하고, 이미 낸 문턱은 고수위 게이트가 다시 내지 않는다. 알려진 한계: missing으로 찍힌 뒤(위 분기 — 시도 시각만) S2에 다시 나타나면
   // fromAt이 값을 읽은 시각이 아니라 마지막 시도 시각이라 기간이 짧게 말해진다. s2FetchedAt이 비었으면(첫 수확 · 소속 읽기 잡이 저자 목록
   // 불일치로 비운 재수확 요청 — 기관 스펙 §15.3) 이전 값을 마지막으로 본 관측 점을 쓴다 — 인용 수 스냅숏 잡(citations.snapshot)이
   // papers.citation_count는 두고 점만 찍어서(사흘마다) "마지막 점"이 아니라 "그 수였던 마지막 점"이다(lastObservedWithCount). 그것도
@@ -112,23 +110,10 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
   const fromAt = (p.s2FetchedAt
     ?? (p.citationCount != null ? await lastObservedWithCount(db, paperId, p.citationCount) : null)
     ?? p.createdAt).toISOString();
-  if (
-    isCitationSurge(p.citationCount, meta.citationCount) &&
-    paperOlderThan(p.createdAt, NEWS_MIN_PAPER_AGE_DAYS) &&
-    (highWater == null || meta.citationCount! > highWater)
-  ) {
-    await emitPaperEvent(db, {
-      paperId,
-      kind: "citation_surge",
-      title: `${p.title ?? "논문"} — 피인용 ${p.citationCount!.toLocaleString()}→${meta.citationCount!.toLocaleString()} (+${(meta.citationCount! - p.citationCount!).toLocaleString()})`,
-      detail: { from: p.citationCount, to: meta.citationCount, fromAt },
-    });
-  }
   // 기록 갱신 소식(홈 스포트라이트 §3 citation_milestone): 이전 값 < 문턱 ≤ 새 값인 가장 큰 문턱 하나.
   // 나이 게이트를 걸지 않는다 — 첫 관측(prev null)·이전 값 0 이하(S2의 일시적 0)는 crossedMilestone이 이미 빼고,
   // 그 밖의 문턱 통과는 서재에 들어온 날과 무관한 바깥 사실이다. 고수위: 이 코드가 이미 낸 문턱 이하는 다시 내지 않는다
   // (방출 도입 전에 넘은 문턱의 하락 후 복원은 못 막는다 — citationMilestoneHighWater 도크의 알려진 한계).
-  // 급증과 같은 수확에서 둘 다 나올 수 있다 — 서로 다른 사실이라 의도된 동작이다(홈은 대상별 최고점 한 장만 덱에 싣는다).
   // 방출은 부가물이라 고수위 질의까지 감싼다: 여기서 던지면 저자·refs·reception·s2FetchedAt이 통째로 밀린다.
   try {
     const milestone = crossedMilestone(p.citationCount, meta.citationCount);

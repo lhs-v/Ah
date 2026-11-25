@@ -464,7 +464,7 @@ describe("citations.snapshot — 인용 수 스냅숏", () => {
     const out = await r["citations.snapshot"].runRound(ctxOf(db));
     expect(out).toEqual({
       status: "ok", unitCount: BATCH,
-      counters: { targets: BATCH + 1, requests: 2, points: BATCH, influential: 1, missing: 1, failed: 0, retries: 0 },
+      counters: { targets: BATCH + 1, requests: 2, points: BATCH, influential: 1, missing: 1, failed: 0, retries: 0, news: 0 }, // news = 방금 혜성이 된 논문(지도에 선 논문만 — 여긴 없음)
     });
     expect(batch.mock.calls.map((c) => c[0].length)).toEqual([BATCH, 1]);
     const asked = batch.mock.calls.flatMap((c) => [...c[0]]);

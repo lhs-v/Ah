@@ -69,8 +69,8 @@ const paperEventsCollector: Collector = {
       const d = (r.detail ?? {}) as Record<string, unknown>;
       const citedInLibrary = internal.get(r.paperId) ?? 0;
       // 인용 수치 소식의 기간 — 이전 값을 읽은 시각(방출 detail.fromAt, 기록이 없는 옛 이벤트는 null — 지어내지 않는다) ~
-      // 새 값의 시각(이벤트 createdAt).
-      const period = { fromAt: typeof d.fromAt === "string" ? d.fromAt : null, toAt: r.createdAt.toISOString() };
+      // 새 값의 시각(인용 급증은 창의 마지막 관측 detail.toAt — 2026-11-25 혜성 규칙, 없으면 이벤트 createdAt).
+      const period = { fromAt: typeof d.fromAt === "string" ? d.fromAt : null, toAt: typeof d.toAt === "string" ? d.toAt : r.createdAt.toISOString() };
       const base = {
         subjectKind: "paper" as const, subjectId: r.paperId, href: hrefOf.paper(r.paperId),
         anchorKey: anchorKeyOf(anchors, [r.paperId]), occurredAt: r.createdAt, verify: WORLD_VERIFY,

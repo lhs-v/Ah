@@ -143,9 +143,9 @@ const AUTHORS: Vocab<AuthorsCounters> = [["updated", "프로필"], ["value", "�
 /** citations.snapshot 회차(2026-10-23 혜성 3묶음 — runners/harvest.ts counters · snapshotCitationCounts 리포트). points = 이력 점(인용 속도 재료) ·
  *  influential = 영향력 인용 수를 고친 논문 · missing = S2 응답에 인용 수가 없던 논문 · failed = 실패한 묶음 요청 수(리포트는 사유 목록 — 수로 센다) ·
  *  retries = S2 요청 층 재시도(s2와 같은 눈금). targets·requests는 싣지 않는다(대상 = 점 + 없음 + 실패 묶음의 편이라 점이 이미 말한다). */
-type CitationsSnapshotCounters = Omit<CitationSnapshotReport, "failed"> & { failed: number; retries: number };
+type CitationsSnapshotCounters = Omit<CitationSnapshotReport, "failed"> & { failed: number; retries: number; news?: number };
 const CITATIONS_SNAPSHOT: Vocab<CitationsSnapshotCounters> = [
-  ["points", "점"], ["influential", "영향력 갱신"], ["missing", "S2에 없음"], ["failed", "실패 묶음"], ["retries", "재시도"],
+  ["points", "점"], ["influential", "영향력 갱신"], ["missing", "S2에 없음"], ["failed", "실패 묶음"], ["retries", "재시도"], ["news", "인용 급증 소식"],
 ];
 /** spotlight 회차(홈 스포트라이트 — runners/spotlight.ts counters). kept는 싣지 않는다(후보 − 거름이라 새 카드·유지가 이미 말한다).
  *  updated의 라벨은 "유지"다 — 이미 있던 카드를 다시 쓴 수라 매 회차 활성 카드 수와 같다("갱신"이면 바뀐 것처럼 읽힌다).

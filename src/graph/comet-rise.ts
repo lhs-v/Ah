@@ -48,6 +48,13 @@ export function riseScoreOf(n: CometCandidate): number | null {
   return n.citationVelocity / (Math.max(0, n.citationCount ?? 0) + GROWTH_SIZE_PRIOR);
 }
 
+/** 혜성인가(규모 대비 성장률이 문턱 이상) — 지도 혜성 고르기(pickComets rise)와 서재 소식 '인용 급증'(citation-velocity newlyRisingOf →
+ *  events/paper-events emitCitationRiseNews, 2026-11-25)이 같은 한 술어를 읽는다. */
+export function isRising(n: CometCandidate): boolean {
+  const score = riseScoreOf(n);
+  return score != null && score >= RISE_MIN_GROWTH_PER_WEEK;
+}
+
 /** 고른 혜성 전체의 점수 log 자 — 가장 작은 점수 0 → 가장 큰 점수 1(하나뿐이거나 모두 같으면 1). 점수는 모두 ≥ 문턱(> 0). */
 export function riseNorm(scoreById: ReadonlyMap<string, number>): Map<string, number> {
   const vals = [...scoreById.values()];
@@ -67,9 +74,6 @@ export function pickComets(
     return { scoreById, normById: new Map([...scoreById].map(([id, v]) => [id, Math.log1p(v) / Math.log1p(max)])) };
   }
   const scoreById = new Map<string, number>();
-  for (const n of papers) {
-    const score = riseScoreOf(n);
-    if (score != null && score >= RISE_MIN_GROWTH_PER_WEEK) scoreById.set(n.id, score);
-  }
+  for (const n of papers) if (isRising(n)) scoreById.set(n.id, riseScoreOf(n)!);
   return { scoreById, normById: riseNorm(scoreById) };
 }

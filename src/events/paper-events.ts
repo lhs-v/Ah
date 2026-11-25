@@ -1,21 +1,14 @@
 /** 변경 소식(§9 소비자, 07-18) — 방출 규칙·임계의 단일 원천. 방출은 best-effort 로그:
  * 실패해도 본 작업(수확)은 계속돼야 하므로 emit은 절대 throw하지 않는다. */
 import { and, desc, gte, eq, notInArray, sql } from "drizzle-orm";
-import { paperEvents, papers } from "@/db/schema";
+import { paperCitationHistory, paperEvents, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { newlyRisingOf, VELOCITY_WINDOW_DAYS, type CitationObservation } from "@/graph/citation-velocity";
 
 export type PaperEventKind = "venue_change" | "citation_surge" | "rank_change" | "citation_milestone";
 
 /** 백필 소음 게이트 — 신규 업로드의 첫 라벨은 뉴스가 아니다. 오래된 논문의 전환이 뉴스다. */
 export const NEWS_MIN_PAPER_AGE_DAYS = 7;
-
-/** 피인용 급증 판정(s2 잡 재수확 시점 비교): Δ≥100 ∨ (Δ≥30 ∧ Δ/prev≥10%). 첫 관측(prev null)은 비방출. */
-export function isCitationSurge(prev: number | null, next: number | null): boolean {
-  if (prev == null || next == null) return false;
-  const delta = next - prev;
-  if (delta >= 100) return true;
-  return delta >= 30 && prev > 0 && delta / prev >= 0.1;
-}
 
 /** 피인용 기록 갱신 문턱(홈 스포트라이트 스펙 §3 citation_milestone) — 오름차순. 카드 크기는 문턱 자릿수다. */
 export const CITATION_MILESTONES = [1_000, 5_000, 10_000, 50_000, 100_000, 500_000, 1_000_000] as const;
@@ -48,14 +41,59 @@ export async function emitPaperEvent(
   }
 }
 
-/** 급증 고수위(07-18 리뷰) — S2 수치가 하락 후 복원(500→380→500)될 때의 거짓 급증 방지:
- * 과거 급증 이벤트의 도달값(detail.to)보다 높아야만 새 급증이다. 이벤트 이력이 없으면 null(제한 없음). */
-export async function citationSurgeHighWater(db: Db, paperId: string): Promise<number | null> {
-  const [row] = await db
-    .select({ m: sql<number | null>`max((${paperEvents.detail}->>'to')::int)` })
-    .from(paperEvents)
-    .where(and(eq(paperEvents.paperId, paperId), eq(paperEvents.kind, "citation_surge")));
-  return row?.m ?? null;
+/** 인용 급증 소식의 이력 신선도 — 가장 늦은 관측이 이보다 오래되었으면 판정하지 않는다(스냅숏이 사흘마다 — 멈춘 이력의 옛 급증을 창마다 다시 내지 않게). */
+export const RISE_NEWS_FRESH_DAYS = 7;
+
+/**
+ * 인용 급증 소식 방출(2026-11-25 사용자 "둘 다 개선해줘" — 지도 혜성과 한 규칙, 지도 UX 스펙 §11.7): 지도에 선 논문(map_status active) 중
+ * **방금 혜성이 된** 논문(citation-velocity newlyRisingOf — 혜성 기준 comet-rise isRising)마다 한 줄. 같은 논문은 창(28일)에 한 번 — 문턱 언저리를
+ * 들락거려도 되풀이되지 않는다. 예전 규칙(재수확 때 Δ≥100 ∨ (Δ≥30 ∧ 10%))은 걷었다: 큰 논문의 평소 누적을 급증이라 하고(GPT-4 +1.7%) 지도 혜성과
+ * 28일에 8편만 겹쳤으며, 재수확이 뒤 단계에서 실패하면 옛 값과 다시 비교해 같은 논문을 되풀이했다(CPC 6일에 4번).
+ * 인용 수 스냅숏 회차 끝(jobs/runners/harvest.ts citations.snapshot — 이력 점이 새로 찍히는 자리)에서 부른다. 낸 수를 돌려준다. 던지지 않는다.
+ */
+export async function emitCitationRiseNews(db: Db, now: Date = new Date()): Promise<number> {
+  try {
+    const day = 86_400_000;
+    const rows = await db.select({ id: papers.id, title: papers.title, citationCount: papers.citationCount })
+      .from(papers).where(eq(papers.mapStatus, "active"));
+    if (rows.length === 0) return 0;
+    // 지금 창과 "마지막 날을 뺀" 창을 둘 다 재려면 창 두 개 남짓의 이력이면 된다.
+    const hist = await db.select({ paperId: paperCitationHistory.paperId, observedAt: paperCitationHistory.observedAt, citationCount: paperCitationHistory.citationCount })
+      .from(paperCitationHistory).where(gte(paperCitationHistory.observedAt, new Date(now.getTime() - 3 * VELOCITY_WINDOW_DAYS * day)));
+    const byPaper = new Map<string, CitationObservation[]>();
+    for (const h of hist) {
+      const arr = byPaper.get(h.paperId) ?? [];
+      arr.push({ observedAt: h.observedAt, citationCount: h.citationCount });
+      byPaper.set(h.paperId, arr);
+    }
+    const recent = new Set((await db.select({ paperId: paperEvents.paperId }).from(paperEvents)
+      .where(and(eq(paperEvents.kind, "citation_surge"), gte(paperEvents.createdAt, new Date(now.getTime() - VELOCITY_WINDOW_DAYS * day)))))
+      .map((r) => r.paperId));
+    let emitted = 0;
+    for (const p of rows) {
+      const obs = byPaper.get(p.id);
+      if (!obs || recent.has(p.id)) continue;
+      if (now.getTime() - Math.max(...obs.map((o) => o.observedAt.getTime())) > RISE_NEWS_FRESH_DAYS * day) continue;
+      const hit = newlyRisingOf(obs, p.citationCount);
+      if (!hit) continue;
+      const perWeek = Math.round(hit.perWeek);
+      await emitPaperEvent(db, {
+        paperId: p.id,
+        kind: "citation_surge",
+        title: `${p.title ?? "논문"} — 인용이 제 규모보다 빨리 는다: ${hit.from.citationCount.toLocaleString()}→${hit.to.citationCount.toLocaleString()} (주 +${perWeek.toLocaleString()})`,
+        detail: {
+          from: hit.from.citationCount, to: hit.to.citationCount,
+          fromAt: hit.from.observedAt.toISOString(), toAt: hit.to.observedAt.toISOString(),
+          perWeek: Math.round(hit.perWeek * 10) / 10, growth: Math.round(hit.growth * 1000) / 1000,
+        },
+      });
+      emitted++;
+    }
+    return emitted;
+  } catch (e) {
+    console.warn(`[paper-events] 인용 급증 판정 실패: ${String(e).slice(0, 120)}`);
+    return 0;
+  }
 }
 
 /** 기록 갱신 고수위 — 이 논문에 이미 낸 가장 큰 문턱(detail.threshold). S2 수치가 문턱 아래로 내려갔다 복원되면 같은 문턱을
