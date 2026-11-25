@@ -70,16 +70,18 @@ export async function resolveMetadataWithSource(
   arxivHint?: string | null,
   opts?: { override?: boolean; known?: KnownIdentity | null },
 ): Promise<ResolvedMeta | null> {
-  // ── 0단 알려진 S2 신원(2026-11-25 — 수집 입구가 S2 id·DOI를 이미 안다: 참고문헌·추천·대화 포착의 arXiv 밖 논문) ──────────────
-  // 그 신원으로 **만** 묻는다: S2 id → DOI. 본문이 없어도(서지만 있는 논문) 서지가 붙고, 제목 검색을 타지 않는다 — S2가 준 신원을 PDF 첫 쪽의 추정
-  // 제목으로 다시 맞추면 "이 서지가 이 PDF의 논문인가?" 카드가 선다. 둘 다 모르면 null(호출부가 needs_review — S2가 제 신원을 모르는 드문 고장).
+  const hint = arxivHint?.trim() ? arxivHint.trim() : null;
+  // ── 0단 알려진 S2 신원(2026-11-25 — 수집 입구가 S2 id·DOI를 이미 안다: 참고문헌·추천·대화 포착) ──────────────
+  // 그 신원으로 먼저 묻는다: S2 id → DOI. 본문이 없어도(서지만 있는 논문) 서지가 붙고, 제목 검색을 타지 않는다 — S2가 준 신원을 PDF 첫 쪽의 추정
+  // 제목으로 다시 맞추면 "이 서지가 이 PDF의 논문인가?" 카드가 서고, 같은 연구진의 다른 논문에 붙기도 한다(EarDynamic 실사고). 둘 다 모르면(S2가 제
+  // 신원을 모르는 드문 고장) arXiv 논문은 아래 종전 사슬로(arXiv 서지라도 붙는다), arXiv에 없는 논문은 null(호출부가 needs_review — 제목 검색은 타지 않는다).
   if (opts?.known && !opts.override) {
     const { s2Id, doi } = opts.known;
     let meta = s2Id && deps.byS2Id ? await deps.byS2Id(s2Id) : null;
     if (!meta && doi && deps.byDoi) meta = await deps.byDoi(doi);
-    return meta ? { meta, source: "s2_id" } : null;
+    if (meta) return { meta, source: "s2_id" };
+    if (hint === null && findArxivId(firstPageText) === null) return null;
   }
-  const hint = arxivHint?.trim() ? arxivHint.trim() : null;
   const hintFirst = Boolean(opts?.override) && hint !== null;
   const bodyId = findArxivId(firstPageText);
   const title = guessTitle(firstPageText);

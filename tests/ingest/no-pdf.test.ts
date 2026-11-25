@@ -1,9 +1,10 @@
 /**
  * 서지만 있는 논문(2026-11-25 — 공개 PDF를 얻지 못한 논문, src/papers/no-pdf.ts)의 인입 사슬.
  *   ① fetch_pdf — 받을 곳이 없으면 no_open_pdf · 주소가 PDF를 주지 않으면(401·403·그 밖 4xx·웹 페이지) blocked · 없어지면(404·410) gone — 셋 다 실패가
- *      아니라 그 사실을 적고 metadata로 잇는다 · 잠깐의 실패(시간 초과·5xx·429)는 던진다(인입 재시도 — 종전 그대로)
+ *      아니라 그 사실을 적고 metadata로 잇는다 · 잠깐의 실패(시간 초과·5xx·429)는 던진다(인입 재시도) — 큐의 마지막 시도면 blocked(WRIST 실례 · arXiv 정본은 던진다)
  *   ② 공개 PDF 응답 갈래(classifyPdfResponse) — %PDF- 머리로 판정(content-type은 믿지 않는다)
- *   ③ metadata — 수집 입구가 아는 S2 신원(S2 id → DOI)으로만 묻는다(제목 검색 없음 — 도착 확인 카드 없음) · S2가 arXiv ID를 새로 주면 arXiv PDF를 받으러 간다
+ *   ③ metadata — 수집 입구가 아는 S2 신원(S2 id → DOI)으로 묻는다(제목 검색 없음 — 도착 확인 카드 없음 · arXiv 논문도 — EarDynamic 실사고) · S2가 arXiv ID를
+ *      새로 주면 arXiv PDF를 받으러 간다 · S2 레코드가 arXiv ID를 몰라도 이미 아는 arXiv ID는 지우지 않는다
  *   ④ embed — 초록도 본문도 없으면 제목(앵커·지도 자리)
  *   ⑤ PDF 붙이기 — 까닭을 지우고 보통 사슬(extract)
  *   ⑥ arXiv ID 한 규칙(s2ArxivIdOf) — 공개 PDF가 arXiv 주소면 arXiv 논문(EarDynamic 실례)
@@ -99,6 +100,20 @@ describe("classifyPdfResponse · fetchPdfFromUrl — 공개 PDF 응답의 갈래
     for (const s of [408, 429, 500, 503]) expect(classifyPdfResponse(s, null)).toMatchObject({ ok: false, transient: true });
   });
 
+  it("잠깐의 실패(5xx·시간 초과)는 던진다 — 큐의 마지막 시도면 blocked로 metadata에 잇는다 · arXiv 정본은 마지막 시도에도 던진다(그것은 고장)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ kind: "external", s2Id: "S-WRIST", openAccessPdfUrl: "https://research-repository.st-andrews.ac.uk/x.pdf" }).returning();
+    const busy = deps({ fetchPdfUrl: vi.fn(async () => { throw new Error("pdf url HTTP 503"); }) });
+    await expect(makeSteps(busy).fetch_pdf(db, p.id, { lastTry: false })).rejects.toThrow(/503/);
+    expect([(await paperOf(db, p.id)).noPdfReason, await jobs(db, p.id)]).toEqual([null, []]);
+    await makeSteps(busy).fetch_pdf(db, p.id, { lastTry: true });
+    expect([(await paperOf(db, p.id)).noPdfReason, await jobs(db, p.id)]).toEqual(["blocked", ["metadata"]]);
+    const [a] = await db.insert(papers).values({ kind: "external", arxivId: "1706.03762" }).returning();
+    const arxivDown = deps({ fetchPdf: vi.fn(async () => { throw new Error("arxiv HTTP 503"); }) });
+    await expect(makeSteps(arxivDown).fetch_pdf(db, a.id, { lastTry: true })).rejects.toThrow(/503/);
+    expect((await paperOf(db, a.id)).noPdfReason).toBeNull();
+  });
+
   it("fetchPdfFromUrl — 갈래대로 바이트 · NoPdfError · 보통 Error(리다이렉트는 fetch 기본으로 따라간다)", async () => {
     const res = (status: number, body: BodyInit | null, type = "application/pdf") => async () => new Response(body, { status, headers: { "content-type": type } });
     expect(Array.from(await fetchPdfFromUrl("https://x.edu/a.pdf", res(200, PDF.buffer as ArrayBuffer, "application/octet-stream") as unknown as typeof fetch))).toEqual(Array.from(PDF));
@@ -139,15 +154,23 @@ describe("metadata — 수집 입구가 아는 S2 신원으로만(제목 검색 
     expect(await jobs(db, p.id)).toEqual(["fetch_pdf"]);
   });
 
-  it("arXiv ID가 있거나 제목 검색으로 붙었던 논문은 종전 길(known 없음)", async () => {
+  it("arXiv 논문도 입구가 아는 S2 신원이 있으면 그 신원으로(EarDynamic 실사고) · S2 신원이 없거나 제목 검색으로 붙었던 논문은 종전 길(known 없음)", async () => {
     const db = await createTestDb();
-    const [a] = await db.insert(papers).values({ kind: "external", s2Id: "S1", arxivId: "1706.03762", firstPage: "x" }).returning();
+    const [a] = await db.insert(papers).values({ kind: "external", s2Id: "S-EAR", doi: "10.1145/3448098", arxivId: "2108.05432", firstPage: "x" }).returning();
     const [b] = await db.insert(papers).values({ kind: "uploaded", s2Id: "S2", firstPage: "y", metaSource: "title_match" }).returning();
+    const [c] = await db.insert(papers).values({ kind: "external", arxivId: "1706.03762", firstPage: "z" }).returning();
     const d = deps();
-    await makeSteps(d).metadata(db, a.id);
-    await makeSteps(d).metadata(db, b.id);
-    expect(d.resolve).toHaveBeenNthCalledWith(1, "x", "1706.03762", undefined);
+    for (const p of [a, b, c]) await makeSteps(d).metadata(db, p.id);
+    expect(d.resolve).toHaveBeenNthCalledWith(1, "x", "2108.05432", { known: { s2Id: "S-EAR", doi: "10.1145/3448098" } });
     expect(d.resolve).toHaveBeenNthCalledWith(2, "y", null, undefined);
+    expect(d.resolve).toHaveBeenNthCalledWith(3, "z", "1706.03762", undefined);
+  });
+
+  it("S2 레코드가 arXiv ID를 몰라도 이미 아는 arXiv ID는 지우지 않는다 — PDF를 그 ID로 받았다(EarDynamic 실사고)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ kind: "external", arxivId: "2108.05432", firstPage: "EarDynamic\n…" }).returning();
+    await makeSteps(deps({ resolve: vi.fn(async () => ({ meta: { ...META, s2Id: "S-OTHER", arxivId: null }, source: "title_match" as const })) })).metadata(db, p.id);
+    expect((await paperOf(db, p.id)).arxivId).toBe("2108.05432");
   });
 
   it("resolve 0단 — known이면 S2 id → DOI만 묻고 제목 검색을 부르지 않는다 · 둘 다 모르면 null(needs_review)", async () => {
@@ -159,6 +182,14 @@ describe("metadata — 수집 입구가 아는 S2 신원으로만(제목 검색 
     expect((await resolveMetadataWithSource("", d, null, { known: { s2Id: "S-NONE", doi: "10.1/x" } }))?.meta.s2Id).toBe("S-DOI");
     expect(await resolveMetadataWithSource("Some Title\nBody", d, null, { known: { s2Id: "S-NONE", doi: null } })).toBeNull();
     expect(byTitle).not.toHaveBeenCalled();
+  });
+
+  it("resolve 0단 — S2가 그 신원을 모르는 arXiv 논문은 종전 사슬로 이어진다(arXiv 서지라도 붙는다 — needs_review로 떨어지지 않게)", async () => {
+    const d = { byId: vi.fn(async () => null), byTitle: vi.fn(async () => null), byS2Id: vi.fn(async () => null), byDoi: vi.fn(async () => null),
+      arxiv: vi.fn(async (id: string) => ({ ...META, s2Id: null, arxivId: id, title: "EarDynamic" })) };
+    const r = await resolveMetadataWithSource("", d, "2108.05432", { known: { s2Id: "S-GONE", doi: null } });
+    expect([r?.source, r?.meta.arxivId]).toEqual(["arxiv_api", "2108.05432"]);
+    expect(d.byS2Id).toHaveBeenCalledWith("S-GONE");
   });
 });
 

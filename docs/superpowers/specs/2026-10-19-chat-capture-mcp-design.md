@@ -99,12 +99,15 @@ Claude Code(claude mcp add) ────┼─ https://mcp.lhs-v.com ─┤   /a
   ArXiv가 없는데 공개 PDF가 arXiv 주소였다(arXiv 논문).
   ① **상태 하나** — `papers.no_pdf_reason`(no_open_pdf · blocked · gone) + `no_pdf_at`(그 까닭을 확인한 때) 한 사실(`src/papers/no-pdf.ts` — 어휘·말·술어 `isBibliographyOnly`).
   쓰기 둘: 수집 입구(arXiv도 공개 PDF 주소도 없으면 그 자리에서 no_open_pdf — fetch_pdf 없이 metadata부터) · 인입 `fetch_pdf`(공개 PDF 주소가 PDF를 주지 않으면 blocked(401·403·그 밖 4xx·
-  `%PDF-` 머리 없는 본문) · gone(404·410) — `NoPdfError`, 실패가 아니라 그 사실을 적고 metadata로 · 잠깐의 실패(시간 초과 60초·5xx·408·429)는 종전 재시도). 지우기 둘: PDF 붙이기
+  `%PDF-` 머리 없는 본문) · gone(404·410) — `NoPdfError`, 실패가 아니라 그 사실을 적고 metadata로 · 잠깐의 실패(시간 초과 60초·5xx·408·429)는 종전 재시도 — 큐의 마지막 시도에서도
+  그러면 blocked(`StepContext.lastTry` — 고장으로 남기면 사람에게 할 일 없는 수집 복구 카드가 선다, WRIST 실례 11-25 · arXiv 정본은 그대로 고장)). 지우기 둘: PDF 붙이기
   (`attachPdfToPaper` — 보통 사슬) · metadata가 S2에서 arXiv ID를 새로 받을 때(arXiv PDF를 받으러 간다). **여정 규칙 하나**: `getJourneyStage` — PDF가 없어도 까닭이 있으면 repair가 아니다
   (카드·대기 수 없음 · 실패·검토 대기는 그대로 복구).
   ② **수집 입구 한 벌** — `collectPaper`가 arXiv 밖 논문 전부의 입구: 중복 arxiv_id → s2_id → DOI(대소문자 무시) · 규칙 `src/ingest/collect-rule.ts`(`canCollect` 신원 또는 공개 PDF 주소 ·
   `pdfSourceOf` arXiv → 주소 → 없음 — 인입 fetch_pdf와 [+ 수집] 글자가 같은 한 벌) · 응답 `noPdf`. not_collectable은 신원도 주소도 없을 때뿐. 서지는 metadata **0단**(`resolve.ts` —
-  수집 입구가 아는 S2 신원: S2 id → DOI로만 묻는다, `meta_source` s2_id · 제목 검색을 타지 않아 "이 서지가 이 PDF의 논문인가?" 카드가 서지 않는다 · PDF를 나중에 붙여도 같은 길). 본문이
+  수집 입구가 아는 S2 신원: S2 id → DOI로 묻는다, `meta_source` s2_id · 제목 검색을 타지 않아 "이 서지가 이 PDF의 논문인가?" 카드가 서지 않는다 · PDF를 나중에 붙여도 같은 길 ·
+  **arXiv 논문도** — 포착의 arXiv 입구(`createExternalPaper`)도 S2가 알아본 S2 id·DOI를 적는다: S2가 그 arXiv ID를 모르는 논문을 첫 쪽 제목 검색이 같은 연구진의 다른 논문에 붙였다(EarDynamic
+  실사고 11-25) · S2가 그 신원을 모르면 arXiv 논문은 종전 사슬, arXiv 밖 논문은 needs_review · S2 레코드가 arXiv ID를 몰라도 이미 아는 arXiv ID는 지우지 않는다). 본문이
   필요한 단계는 저절로 비켜 간다(정리 노트·소속 읽기는 본문·첫 쪽을 고른다 · references의 PDF 서지 폴백은 본문 없음이면 그대로 · cwc는 arXiv만). embed는 초록 → 본문 → **제목**(벡터가
   있어야 앵커·지도 자리가 선다). 지도 입장은 다른 포착과 같은 규칙(파이프라인 말단 ready → active).
   ③ **arXiv ID 한 규칙** — `s2ArxivIdOf`(semantic-scholar.ts): externalIds.ArXiv, 없으면 공개 PDF 주소가 arXiv면 그 ID(업로드 독과 같은 parseArxivInput) — toPaperMeta·toReferenceItem·

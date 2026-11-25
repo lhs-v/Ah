@@ -527,7 +527,10 @@ type Entered = { paperId: string; title: string | null; existing: boolean; notOn
  */
 async function enterLibrary(db: Db, ident: Identity, now: Date): Promise<Entered> {
   if (ident.arxivId !== null) {
-    const created = await createExternalPaper(db, { arxivId: ident.arxivId, entry: { via: "chat_capture", by: "agent" } });
+    // S2가 알아본 신원(S2 id·DOI)도 함께 적는다 — 서지 단계가 첫 쪽 제목 검색 대신 그 신원으로 묻는다(external-paper.ts).
+    const created = await createExternalPaper(db, {
+      arxivId: ident.arxivId, s2Id: ident.s2Id, doi: ident.s2Record?.doi ?? null, entry: { via: "chat_capture", by: "agent" },
+    });
     return { paperId: created.id, title: created.row.title, existing: created.existing, notOnArxiv: false, noPdf: null };
   }
   const r = ident.s2Record!;

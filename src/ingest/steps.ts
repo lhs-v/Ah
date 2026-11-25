@@ -23,6 +23,7 @@ import { resolveVenueForPaper, hfFilterArxivOnce } from "./conferences";
 import { applyS2Venue } from "./venues";
 import { linkUnresolvedCaptures } from "@/capture/link";
 import { localPdfPath, paperPdfFile, pdfStorageDir } from "@/papers/pdf-file";
+import type { StepContext } from "./queue";
 
 type StepDeps = {
   extractPdf: typeof extractPdfText;
@@ -63,14 +64,16 @@ export function makeSteps(
   },
 ) {
   return {
-    async fetch_pdf(db: Db, paperId: string) {
+    async fetch_pdf(db: Db, paperId: string, ctx?: StepContext) {
       const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
       if (!paper) throw new Error(`paper ${paperId} not found`);
       // 이미 실물화됨 — 다운로드 스킵(재부팅/중복 잡 idempotent). 곧바로 extract로.
       if (!paper.pdfPath) {
         // 받을 곳(collect-rule pdfSourceOf — 수집 입구와 같은 순서): arXiv 정본 → S2 공개 PDF 주소(비-arXiv 수집 §3.2) → 없음.
         // 공개 PDF를 얻지 못하면(받을 곳이 없다 · 주소가 PDF를 주지 않았다 — 다시 해도 같은 거절) 실패가 아니라 **서지만 있는 논문**이다
-        // (2026-11-25 — src/papers/no-pdf.ts): 그 사실을 적고 서지(metadata — S2 신원으로)로 잇는다. 잠깐의 실패(시간 초과·5xx·429)는 던져 재시도한다.
+        // (2026-11-25 — src/papers/no-pdf.ts): 그 사실을 적고 서지(metadata — S2 신원으로)로 잇는다. 잠깐의 실패(시간 초과·5xx·429)는 던져 재시도한다 —
+        // 큐의 마지막 시도에서도 그러면 그 사이트는 자동 내려받기에 PDF를 주지 않는 것이다(blocked). 고장(failed — 수집 복구 카드)으로 남기면 사람에게
+        // 할 일이 없는 카드가 선다(WRIST 실례: 대학 저장소가 세 번 다 503·시간 초과). arXiv 정본은 이 갈래가 아니다 — arXiv가 안 되면 그것은 고장이다.
         const source = pdfSourceOf(paper);
         const noPdf = async (reason: NoPdfReason) => {
           await db.update(papers).set({ noPdfReason: reason, noPdfAt: new Date() }).where(eq(papers.id, paperId));
@@ -87,6 +90,7 @@ export function makeSteps(
             bytes = await deps.fetchPdfUrl(paper.openAccessPdfUrl!);
           } catch (e) {
             if (e instanceof NoPdfError) return noPdf(e.reason);
+            if (ctx?.lastTry) return noPdf("blocked");
             throw e;
           }
         }
@@ -125,10 +129,11 @@ export function makeSteps(
       // 이미 있는 두 칸으로 전달한다 — 정상 여정에서 'manual'은 언제나 확인 완료와 함께 오므로
       // ('manual' 성공 시 아래에서 둘을 같이 쓴다) "manual ∧ 미확인"은 빈 조합 = 충돌 없는 1회용 래치다.
       const override = paper.metaSource === "manual" && paper.metaConfirmedAt === null;
-      // 수집 입구가 이미 아는 S2 신원(2026-11-25): arXiv ID가 없는 논문인데 S2 id·DOI가 있고, 서지가 아직 없거나 그 신원으로 붙은 것 — 그 신원으로만 묻는다
-      // (본문이 없어도 서지가 붙는다 · 제목 검색을 타지 않아 도착 확인 카드가 서지 않는다 · 나중에 PDF를 붙여도 같은 길). 업로드·시드는 S2 id 없이 들어와
-      // 여기 해당하지 않고, 제목 검색으로 붙었던 논문(title_match)·사람이 고친 논문(manual)은 종전 길이다.
-      const known: KnownIdentity | null = !override && !paper.arxivId && (paper.metaSource == null || paper.metaSource === "s2_id") && (paper.s2Id || paper.doi)
+      // 수집 입구가 이미 아는 S2 신원(2026-11-25): S2 id·DOI가 있고 서지가 아직 없거나 그 신원으로 붙은 논문 — 그 신원으로 묻는다
+      // (본문이 없어도 서지가 붙는다 · 제목 검색을 타지 않아 도착 확인 카드가 서지 않는다 · 나중에 PDF를 붙여도 같은 길). arXiv 논문도 같다: S2가 그 arXiv ID를
+      // 모르는 논문이 있다(EarDynamic 실사고 — 대화 포착이 DOI로 알아본 IMWUT 논문을 첫 쪽 제목 검색이 같은 연구진의 다른 논문에 붙였다). 업로드·시드는
+      // S2 id 없이 들어와 여기 해당하지 않고, 제목 검색으로 붙었던 논문(title_match)·사람이 고친 논문(manual)은 종전 길이다.
+      const known: KnownIdentity | null = !override && (paper.metaSource == null || paper.metaSource === "s2_id") && (paper.s2Id || paper.doi)
         ? { s2Id: paper.s2Id, doi: paper.doi }
         : null;
       // arxivId 힌트: needs_review 재개 시 사용자가 수동 지정한 arxivId(본문 추출 실패 폴백).
@@ -178,7 +183,8 @@ export function makeSteps(
           venue: meta.venue,
           // 날짜가 없으면 arXiv 달 → S2 해(2026-11-25 — arXiv에 없는 옛 논문은 S2에 해만 있는 일이 많다: 해가 없으면 지도 시간 축에 자리가 없다).
           publicationDate: meta.publicationDate ?? arxivMonthDate(meta.arxivId ?? paper.arxivId ?? null) ?? (meta.year != null ? String(meta.year) : null),
-          arxivId: meta.arxivId,
+          // S2 레코드가 arXiv ID를 몰라도 이미 아는 arXiv ID는 지우지 않는다 — PDF를 그 ID로 받았다(EarDynamic 실사고: 제목 검색 레코드가 빈 값으로 덮었다).
+          arxivId: meta.arxivId ?? paper.arxivId,
           s2Id: meta.s2Id,
           // §2.1 계량 저장 — 업로드 파이프라인에서 수집 가능한 값을 즉시 저장.
           // (citationYears는 07-14 수집 제외 → 07-17 컬럼·스파크라인 완전 철거.)

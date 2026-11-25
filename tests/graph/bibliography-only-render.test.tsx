@@ -93,7 +93,7 @@ describe("논문 페이지 알림 — 머리 · 까닭(확인한 날) · PDF를 
   it("막힌 공개 PDF — 그 주소 열기(호스트) · DOI · 브라우저에서 받아 올리면 된다는 말 · 올리는 칸(한 문장)", () => {
     const html = render(<NoPdfNotice paperId="p1" reason="blocked" at={AT} openAccessPdfUrl="https://dl.acm.org/doi/pdf/10.1145/108844.108874" doi="10.1145/108844.108874" />);
     expect(html).toContain(BIBLIO_ONLY_HEAD);
-    expect(html).toContain("공개 PDF를 받지 못함 — 사이트가 자동 내려받기를 막음(2026년 11월 25일 확인)");
+    expect(html).toContain("공개 PDF를 받지 못함 — 사이트가 자동 내려받기에 PDF를 주지 않음(2026년 11월 25일 확인)");
     expect(html).toContain('href="https://dl.acm.org/doi/pdf/10.1145/108844.108874"');
     expect(html).toContain(">공개 PDF 주소 열기(dl.acm.org) ↗</a>");
     expect(html).toContain('href="https://doi.org/10.1145/108844.108874"');

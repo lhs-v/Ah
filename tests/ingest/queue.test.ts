@@ -38,7 +38,7 @@ describe("runNextJob", () => {
     expect(await runNextJob(db, registry)).toBe(true);
     const [job] = await db.select().from(ingestJobs);
     expect(job.status).toBe("done");
-    expect(registry.extract).toHaveBeenCalledWith(db, paper.id);
+    expect(registry.extract).toHaveBeenCalledWith(db, paper.id, { lastTry: false }); // 첫 시도 — 큐가 마지막 시도인지 알려 준다(fetch_pdf가 읽는다)
   });
 
   it("스텝 실패 시 pending으로 되돌리고, 3회 실패하면 failed + 논문도 failed", async () => {
@@ -84,6 +84,21 @@ describe("runNextJob", () => {
     expect(job.status).toBe("failed");
     const [p] = await db.select().from(papers);
     expect(p.status).toBe("failed"); // fetch_pdf는 critical → 논문도 failed로 노출
+  });
+
+  it("공개 PDF 주소의 잠깐의 실패가 마지막 시도까지 이어지면 고장이 아니라 서지만 있는 논문(blocked) — WRIST 실례(2026-11-25)", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ kind: "external", s2Id: "S-WRIST", openAccessPdfUrl: "https://research-repository.st-andrews.ac.uk/x.pdf" }).returning();
+    await db.insert(ingestJobs).values({ paperId: paper.id, step: "fetch_pdf", attempts: 2 });
+    const real = makeSteps({
+      extractPdf: vi.fn(), resolve: vi.fn(), citations: vi.fn(), references: vi.fn(), embed: vi.fn(), fetchPdf: vi.fn(),
+      fetchPdfUrl: vi.fn(async () => { throw new Error("pdf url HTTP 503"); }), storageDir: os.tmpdir(),
+    });
+    await runNextJob(db, { fetch_pdf: real.fetch_pdf } as unknown as StepRegistry);
+    const [p] = await db.select().from(papers);
+    expect([p.status, p.noPdfReason, p.pdfPath]).toEqual(["processing", "blocked", null]); // failed(수집 복구 카드)가 아니다
+    const js = await db.select().from(ingestJobs);
+    expect(js.map((j) => [j.step, j.status]).sort()).toEqual([["fetch_pdf", "done"], ["metadata", "pending"]]);
   });
 
   it("run_after가 미래인 잡은 집지 않는다", async () => {

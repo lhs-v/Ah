@@ -24,6 +24,10 @@ export type ExternalPaperSeed = {
   title?: string | null;
   publicationDate?: string | null;
   venue?: string | null;
+  /** 입구가 이미 아는 S2 신원(대화 포착 — S2가 DOI·제목으로 알아본 논문의 arXiv 판). 있으면 서지 단계가 그 신원으로 묻는다(steps.ts metadata known —
+   *  S2가 그 arXiv ID를 모르는 논문을 첫 쪽 제목 검색이 다른 논문에 붙이지 않게, EarDynamic 실사고). 새 행에만 적는다. */
+  s2Id?: string | null;
+  doi?: string | null;
 };
 
 export type ExternalPaperResult = {
@@ -50,6 +54,8 @@ export async function createExternalPaper(db: Db, seed: ExternalPaperSeed): Prom
         publicationDate: seed.publicationDate ?? null,
         arxivId: seed.arxivId,
         venue: seed.venue ?? null,
+        s2Id: seed.s2Id ?? null,
+        doi: seed.doi ?? null,
         entryVia: seed.entry.via,
         entryBy: seed.entry.by,
       })

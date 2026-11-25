@@ -794,7 +794,8 @@ describe("capturePaper — S2가 알아본 arXiv 밖 논문은 수집 입구로 
     expect(b.status).toBe("created");
     expect(b.notOnArxiv).toBeUndefined();
     const ps = await db.select().from(papers);
-    expect(ps.map((p) => [p.s2Id, p.arxivId]).sort()).toEqual([[null, "2108.05432"], ["S-ACM", null]]); // arXiv 입구는 S2 id를 모른 채 만든다(metadata가 채운다)
+    // arXiv 입구도 S2가 알아본 신원을 함께 적는다 — 서지 단계가 첫 쪽 제목 검색 대신 그 신원으로 묻는다(EarDynamic 실사고: 제목 검색이 다른 논문에 붙였다)
+    expect(ps.map((p) => [p.s2Id, p.arxivId]).sort()).toEqual([["S-ACM", null], ["S-EAR", "2108.05432"]]);
     expect((await ledger(db)).every((x) => x.paperId != null)).toBe(true);
   });
 

@@ -3,7 +3,7 @@
  *
  * 사실 = papers.no_pdf_reason(까닭) + papers.no_pdf_at(그 까닭을 확인한 때) 한 쌍(0079 — 추가만). 쓰는 곳은 둘뿐이다:
  *   수집 입구 src/ingest/collect.ts collectPaper  arXiv도 공개 PDF 주소도 없는 논문 → no_open_pdf(그 자리에서 — 받아 볼 것이 없다)
- *   인입 fetch_pdf(src/ingest/steps.ts)           공개 PDF 주소가 PDF를 주지 않았다(거절·웹 페이지·없어짐) → blocked · gone
+ *   인입 fetch_pdf(src/ingest/steps.ts)           공개 PDF 주소가 PDF를 주지 않았다(거절·웹 페이지·마지막 시도까지 응답 없음·없어짐) → blocked · gone
  * 지우는 곳은 하나 — PDF 붙이기(src/ingest/attach-pdf.ts: 사람이 PDF를 올리면 본문이 생긴다). metadata가 S2에서 arXiv ID를 새로 받아
  * arXiv PDF를 받으러 갈 때도 지운다(steps.ts — 그때부터 서지만 있는 논문이 아니다).
  * 읽는 규칙도 하나 — isBibliographyOnly. 여정 단계(src/journey/stage.ts getJourneyStage)가 이것으로 "PDF가 없는데 받을 곳도 없다"를
@@ -14,8 +14,9 @@
  */
 
 /** 공개 PDF를 얻지 못한 까닭 — no_open_pdf 받을 곳이 없다(arXiv에 없고 공개 PDF 주소도 없다) · blocked 주소는 있는데 그 사이트가 자동 내려받기에
- *  PDF를 주지 않았다(401·403·그 밖의 거절 4xx·PDF 대신 웹 페이지) · gone 주소에 파일이 없다(404·410). 잠깐의 실패(시간 초과·5xx·408·429·망)는
- *  여기 오지 않는다 — 인입 재시도가 맡는다(src/ingest/queue.ts). 텍스트 enum이라 값 추가에 DDL이 없다. */
+ *  PDF를 주지 않았다(401·403·그 밖의 거절 4xx·PDF 대신 웹 페이지 · 잠깐의 실패가 큐의 마지막 시도까지 이어짐) · gone 주소에 파일이 없다(404·410).
+ *  잠깐의 실패(시간 초과·5xx·408·429·망)는 먼저 인입 재시도가 맡는다(src/ingest/queue.ts) — 마지막 시도에서도 실패하면 blocked(steps.ts fetch_pdf).
+ *  텍스트 enum이라 값 추가에 DDL이 없다. */
 export const NO_PDF_REASONS = ["no_open_pdf", "blocked", "gone"] as const;
 export type NoPdfReason = (typeof NO_PDF_REASONS)[number];
 
@@ -39,11 +40,11 @@ export const BIBLIO_ONLY = "서지만 있는 논문";
 /** 까닭 한 마디 — 무엇이 없고 왜 없는가(내부 말 "S2·HTTP 403"을 쓰지 않는다 — 용어집 규칙 3). */
 export const NO_PDF_REASON_TEXT: Record<NoPdfReason, string> = {
   no_open_pdf: "공개 PDF 없음 — arXiv에 없고 공개된 PDF 주소도 알려지지 않음",
-  blocked: "공개 PDF를 받지 못함 — 사이트가 자동 내려받기를 막음",
+  blocked: "공개 PDF를 받지 못함 — 사이트가 자동 내려받기에 PDF를 주지 않음",
   gone: "공개 PDF를 받지 못함 — 알려진 주소에 파일이 없음",
 };
 
-/** 까닭 + 확인한 날 — `공개 PDF를 받지 못함 — 사이트가 자동 내려받기를 막음(2026년 11월 25일 확인)`. 날은 서버가 그린 한국어 날(fmtDayKo)을 받는다
+/** 까닭 + 확인한 날 — `공개 PDF를 받지 못함 — 사이트가 자동 내려받기에 PDF를 주지 않음(2026년 11월 25일 확인)`. 날은 서버가 그린 한국어 날(fmtDayKo)을 받는다
  *  (이 모듈은 import 0 — 날짜 꼴은 호출측의 한 벌). 날을 모르면 까닭만. */
 export function noPdfReasonLine(reason: NoPdfReason, day: string | null): string {
   return day ? `${NO_PDF_REASON_TEXT[reason]}(${day} 확인)` : NO_PDF_REASON_TEXT[reason];

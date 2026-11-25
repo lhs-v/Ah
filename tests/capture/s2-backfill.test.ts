@@ -255,7 +255,7 @@ describe("backfillCaptureS2 — S2가 이미 알아본 옛 행을 서재로(0079
     expect(r.counts).toEqual({ library: 2, arxiv: 2, linked: 1, unknown: 0, failed: 0 });
     const ps = await papersOf(db);
     expect(ps.map((p) => [p.s2Id, p.arxivId, p.noPdfReason]).sort((a, b) => cmpStr(String(a[1] ?? a[0]), String(b[1] ?? b[0]))))
-      .toEqual([[null, "2108.05432", null], [null, "2501.00011", null], ["S-ACM", null, null], ["S-NOPDF", null, "no_open_pdf"]]);
+      .toEqual([["S-EAR", "2108.05432", null], ["S-NEW", "2501.00011", null], ["S-ACM", null, null], ["S-NOPDF", null, "no_open_pdf"]]); // arXiv 입구도 S2 신원을 적는다
     expect((await db.select().from(paperCaptures)).every((x) => x.paperId != null)).toBe(true);
     // 다시 돌리면 대상이 없다(들인 ref는 paper_id가 섰다)
     const again = fakeS2(KNOWN_S2);

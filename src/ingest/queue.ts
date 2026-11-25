@@ -8,8 +8,11 @@ import { steps } from "./steps";
 // 존치, schema.ts 주석) 스키마 enum ⊋ 레지스트리 키가 됐다. runNextJob 서두의 방어가 그 차를 흡수.
 export type StepRegistry = Record<
   "fetch_pdf" | "extract" | "metadata" | "embed" | "reception" | "references" | "graph" | "cwc",
-  (db: Db, paperId: string) => Promise<void>
+  (db: Db, paperId: string, ctx?: StepContext) => Promise<void>
 >;
+/** 큐가 스텝에 알려 주는 것 — lastTry: 이번 시도가 보통 실패로 끝나면 더 다시 하지 않는다(MAX_ATTEMPTS번째 시도). 쓰는 스텝은 fetch_pdf 하나 —
+ *  공개 PDF 주소의 잠깐의 실패가 마지막 시도까지 이어지면 고장이 아니라 서지만 있는 논문이다(steps.ts). */
+export type StepContext = { lastTry: boolean };
 
 // 은퇴 스텝 명부(S-Task B2 리뷰) — 레지스트리·사슬에서 제거됐지만 enum·과거 원장 행이 남는 스텝.
 // 잔존 pending 잡은 할 일이 없으므로 done으로 정직 종결한다(runNextJob 서두). 명부 **밖** 미등록
@@ -68,7 +71,7 @@ export async function runNextJob(db: Db, registry: StepRegistry = steps, deps: Q
   if (!job) return false;
 
   // S-Task B2 방어(08-22): 레지스트리에 없는 스텝의 pending 잡 — 명부 기반 두 갈래.
-  const run = (registry as Partial<Record<typeof job.step, (db: Db, paperId: string) => Promise<void>>>)[job.step];
+  const run = (registry as Partial<Record<typeof job.step, (db: Db, paperId: string, ctx?: StepContext) => Promise<void>>>)[job.step];
   if (!run) {
     if (RETIRED_STEPS.has(job.step)) {
       // 은퇴 스텝(구 'wiki')의 잔존 pending 잡. 과거 원장 행(done/failed)은 존치 관례로 남지만
@@ -89,7 +92,7 @@ export async function runNextJob(db: Db, registry: StepRegistry = steps, deps: Q
   const attempts = job.attempts + 1;
   await db.update(ingestJobs).set({ status: "running", attempts }).where(eq(ingestJobs.id, job.id));
   try {
-    await run(db, job.paperId);
+    await run(db, job.paperId, { lastTry: attempts >= MAX_ATTEMPTS });
     await db.update(ingestJobs).set({ status: "done" }).where(eq(ingestJobs.id, job.id));
     // 파이프라인 말단 한 번 — 자동 입장(§2)과 러너 깨우기(§7.8)가 같은 조건을 쓰므로 한 번만 센다.
     if (await pipelineFinished(db, job.paperId)) {
