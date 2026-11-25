@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, lt, or, sql as dsql, type SQL } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, isNull, lt, max, or, sql as dsql, type SQL } from "drizzle-orm";
 import { papers, paperReferences, paperReception, paperAuthors, authors, AUTHOR_ENTITY_MIN_PAPERS } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { writeS2Authors } from "./paper-authors";
@@ -31,13 +31,41 @@ export type HarvestReport = {
   remaining: number;
   /** 수확을 마친 논문 중 참고문헌 요청을 건너뛴 수(10-04 — S2의 참고문헌 수가 지난번과 같고 S2분 행이 이미 있다). */
   refsSkipped: number;
-  /** 수확을 마친 논문 중 인용 맥락 요청을 건너뛴 수(10-04 — 피인용 수가 지난번과 같고 맥락 행이 이미 있다). */
+  /** 수확을 마친 논문 중 인용 맥락 요청을 건너뛴 수(receptionWanted가 아니라고 한 논문 — 피인용 0편·새 인용 없음·꽉 찬 논문의 30일 안). */
   receptionSkipped: number;
 };
 /** 한 논문 수확의 결과 — outcome "done" = 완주 · "missing" = S2가 이 논문을 모른다고 확정(시도 시각만 찍고 건너뜀).
- *  refsSkipped·receptionSkipped = 답이 바뀔 수 없어 그 요청을 보내지 않았다(missing이면 둘 다 false). */
+ *  refsSkipped·receptionSkipped = 그 요청을 보내지 않았다 — 답이 바뀔 수 없거나, 인용 맥락은 꽉 찬 논문의 간격 안(missing이면 둘 다 false). */
 export type HarvestPaperResult = { outcome: "done" | "missing"; refsSkipped: boolean; receptionSkipped: boolean };
-const RECEPTION_LIMIT = 30;
+
+/** 한 논문에 두는 인용 맥락 문장 수(영향력 인용 우선) — 인입(steps.ts reception)과 재수확이 같은 값을 쓴다. */
+export const RECEPTION_LIMIT = 30;
+/** 꽉 찬(RECEPTION_LIMIT) 논문의 인용 맥락을 다시 받는 간격(2026-11-25 사용자 — S2 429). 꽉 찬 논문은 다시 받아도 30문장 중 몇 개가
+ *  바뀌는 정도라(실측 6편 중 5편이 4~20문장 · 새로 인용한 논문 1~3편) 피인용 수가 바뀌어도 이만큼 지난 뒤에 받는다. 재수확 간격(목표
+ *  나이 10일 — coverage.ts)이 10일보다 길어서 세 번째 수확이 늘 30일을 넘긴다 — 꽉 찬 논문은 수확 세 번에 한 번 받는다. */
+export const RECEPTION_FULL_REFRESH_DAYS = 30;
+const DAY_MS = 86_400_000;
+
+/**
+ * 인용 맥락을 S2에 물을 때인가 — 인입(steps.ts reception)과 재수확(harvestPaper)의 한 규칙.
+ *  ① 피인용 0편이면 묻지 않는다(인용 문장이 있을 수 없다 — 11-25 실측: 맥락 없는 논문 46편 중 37편이 0편인데 수확마다 물었다).
+ *  ② 꽉 찬 논문은 마지막으로 받은 지 RECEPTION_FULL_REFRESH_DAYS가 지났을 때만 — 피인용 수와 무관하게 간격이 기준이다(피인용 수는
+ *     수확마다 갱신되므로 "지난번과 같다"로는 그 사이 새 인용을 못 가린다).
+ *  ③ 그 밖에는 행이 없거나 피인용 수가 지난번과 다르면 묻는다(10-04 — 새 인용이 없으면 맥락도 그대로다).
+ * citations = 이번에 읽은 피인용 수 · prevCitations = 지난번 저장값(인입은 null) · stored = 저장된 맥락 행 수 · storedAt = 그 행을 받은
+ * 시각(paper_reception.created_at — 받을 때마다 전량 교체라 받은 시각이다).
+ */
+export function receptionWanted(
+  o: { citations: number | null; prevCitations: number | null; stored: number; storedAt: Date | null },
+  now: Date = new Date(),
+): boolean {
+  if (o.citations === 0) return false;
+  if (o.stored >= RECEPTION_LIMIT && o.storedAt != null) {
+    return now.getTime() - o.storedAt.getTime() >= RECEPTION_FULL_REFRESH_DAYS * DAY_MS;
+  }
+  if (o.stored === 0) return true;
+  return !(o.prevCitations != null && o.citations === o.prevCitations);
+}
 
 /**
  * 수확 회차의 선택 손잡이(2026-10-25 후속 5) — 세 수확 함수(harvestBatch·harvestAuthorProfiles·fillS2ForFallbackPapers) 공통.
@@ -68,7 +96,8 @@ export function authorDue(at: number | null, staleBefore: Date | null): boolean 
  * 10-04부터 뒤 두 요청은 **답이 바뀔 수 있을 때만** 보낸다 — 첫 응답(계량)이 변경 감지의 재료다:
  *  · 참고문헌: S2의 referenceCount가 지난번 값과 같고 이 논문에 S2분(source "s2") 참고문헌 행이 이미 있으면 건너뛴다(게재된 논문의
  *    참고문헌 목록은 사실상 안 바뀐다). 지난 값이 없거나 S2분 행이 없으면(PDF 폴백분만 있는 논문 포함) 요청한다 — S2가 나중에 색인했을 수 있다.
- *  · 인용 맥락: citationCount가 지난번 값과 같고 맥락 행이 이미 있으면 건너뛴다(새 인용이 없으면 맥락도 그대로다).
+ *  · 인용 맥락: citationCount가 지난번 값과 같고 맥락 행이 이미 있으면 건너뛴다(새 인용이 없으면 맥락도 그대로다). 11-25부터
+ *    피인용 0편은 묻지 않고, 꽉 찬 논문은 30일에 한 번만 받는다(receptionWanted — 인입과 한 규칙).
  * 두 수(referenceCount·citationCount)는 변경 감지의 표지라 **그 데이터를 실제로 받은(또는 건너뛴) 뒤에만** 쓴다 — 앞에서 쓰면
  * 뒤 요청이 실패한 회차 다음에 "지난번과 같다"로 읽혀 낡은 목록이 그대로 남는다. */
 export async function harvestPaper(
@@ -161,17 +190,23 @@ export async function harvestPaper(
     }
   }
   await db.update(papers).set({ referenceCount: meta.referenceCount }).where(eq(papers.id, paperId));
-  // 인용 맥락 — 피인용 수가 지난번과 같고 맥락 행이 이미 있으면 요청하지 않는다(머리 주석).
-  const receptionSkipped = p.citationCount != null && meta.citationCount === p.citationCount
-    && (await db.select({ id: paperReception.id }).from(paperReception)
-      .where(eq(paperReception.paperId, paperId)).limit(1)).length > 0;
+  // 인용 맥락 — 물을 때인지는 receptionWanted 한 규칙(머리 주석).
+  const [ctx] = await db.select({ n: count(), at: max(paperReception.createdAt) }).from(paperReception)
+    .where(eq(paperReception.paperId, paperId));
+  const receptionSkipped = !receptionWanted({
+    citations: meta.citationCount, prevCitations: p.citationCount, stored: ctx?.n ?? 0, storedAt: ctx?.at ?? null,
+  });
   if (!receptionSkipped) {
     await pace();
     const rec = await deps.reception(p.s2Id, RECEPTION_LIMIT);
-    await db.transaction(async (tx) => {
-      await tx.delete(paperReception).where(eq(paperReception.paperId, paperId));
-      if (rec.length) await tx.insert(paperReception).values(rec.map((r) => ({ ...r, paperId })));
-    });
+    // S2가 1건 이상 줄 때만 갈아 끼운다(참고문헌과 같은 규약 · 2026-11-25). S2 인용 목록은 최신순이라 피인용이 아주 많은 논문은 첫 쪽
+    // 100건이 막 나온 논문뿐이고 S2가 아직 문장을 못 뽑아 빈 답이 온다(실측: Attention 0/100 · ResNet 8/100) — 빈 답에 지우면 있던 문장이 사라진다.
+    if (rec.length > 0) {
+      await db.transaction(async (tx) => {
+        await tx.delete(paperReception).where(eq(paperReception.paperId, paperId));
+        await tx.insert(paperReception).values(rec.map((r) => ({ ...r, paperId })));
+      });
+    }
   }
   // s2FetchedAt은 연쇄(계량·저자·refs·reception) 전부 성공한 뒤에만 —
   // 중간 실패가 '완료'로 위장돼 재수확 순번에서 빠지는 결함 방지(리뷰 Critical).

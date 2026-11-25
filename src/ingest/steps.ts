@@ -14,6 +14,7 @@ import { rebuildEdgesForPaper } from "@/graph/edges";
 import { buildCitationsForPaper } from "@/citations/build";
 import { arxivMonthDate } from "./arxiv-date";
 import { recordCitationCount } from "./citation-history";
+import { receptionWanted, RECEPTION_LIMIT } from "./harvest";
 import { fetchArxivPdf, fetchPdfFromUrl, NoPdfError } from "./fetch-pdf";
 import { pdfSourceOf } from "./collect-rule";
 import { isBibliographyOnly, type NoPdfReason } from "@/papers/no-pdf";
@@ -46,7 +47,6 @@ type StepDeps = {
   confFilter?: (hfDataset: string, arxivId: string) => Promise<import("./conferences").ConfRow | null>;
 };
 
-const RECEPTION_LIMIT = 30; // S2 무료 레이트리밋과 프롬프트 크기의 균형 (영향력 인용 우선 상위 N)
 
 export function makeSteps(
   deps: StepDeps = {
@@ -229,7 +229,8 @@ export function makeSteps(
     async reception(db: Db, paperId: string) {
       const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
       if (!paper) throw new Error(`paper ${paperId} not found`);
-      if (paper.s2Id) {
+      // 물을 때인지는 재수확과 한 규칙(harvest.ts receptionWanted) — 새 논문이라 지난 값·저장 행이 없다: 피인용 0편이면 묻지 않는다.
+      if (paper.s2Id && receptionWanted({ citations: paper.citationCount, prevCitations: null, stored: 0, storedAt: null })) {
         const items = await deps.citations(paper.s2Id, RECEPTION_LIMIT);
         // 재실행 안전: 전량 교체
         await db.delete(paperReception).where(eq(paperReception.paperId, paperId));

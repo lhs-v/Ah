@@ -5,7 +5,7 @@ import {
   papers, authors, paperAuthors, paperReferences, paperReception, paperEvents, paperCitationHistory,
 } from "@/db/schema";
 import {
-  harvestPaper, harvestBatch, harvestAuthorProfiles, fillS2ForFallbackPapers,
+  harvestPaper, harvestBatch, harvestAuthorProfiles, fillS2ForFallbackPapers, RECEPTION_LIMIT,
   type HarvestDeps, type AuthorHarvestDeps,
 } from "@/ingest/harvest";
 import type {
@@ -179,6 +179,66 @@ describe("harvestPaper — 답이 바뀔 수 없으면 참고문헌·인용 맥�
     await db.insert(papers).values({ title: "새 논문", s2Id: "s2-new" });
     const report = await harvestBatch(db, mockDeps({ paper: vi.fn(async (s2Id: string) => ({ ...META, s2Id })) }), 10);
     expect([report.done, report.refsSkipped, report.receptionSkipped]).toEqual([2, 1, 1]);
+  });
+});
+
+describe("harvestPaper — 인용 맥락: 피인용 0편은 묻지 않는다 · 꽉 찬 논문은 30일에 한 번(2026-11-25 S2 429)", () => {
+  const DAY = 86_400_000;
+  /** 꽉 찬(RECEPTION_LIMIT) 맥락 행 — at = 그 행을 받은 시각(created_at). */
+  const fullRows = (paperId: string, at: Date, n = RECEPTION_LIMIT) => Array.from({ length: n }, (_, i) => ({
+    paperId, source: "s2_context" as const, text: `옛 문장 ${i}`, citingTitle: `P${i}`, createdAt: at,
+  }));
+
+  it("피인용 0편이면 맥락 행이 없어도 묻지 않는다 — 피인용 수는 쓴다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "막 나온 논문", s2Id: "s2-zero" }).returning();
+    const deps = mockDeps({ paper: vi.fn(async () => ({ ...META, citationCount: 0 })) });
+    expect(await harvestPaper(db, deps, p.id)).toEqual({ outcome: "done", refsSkipped: false, receptionSkipped: true });
+    expect(deps.reception).not.toHaveBeenCalled();
+    const [row] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(row.citationCount).toBe(0);
+  });
+
+  it("꽉 찬 논문은 피인용 수가 바뀌어도 받은 지 30일 안이면 묻지 않는다 — 문장은 그대로, 피인용 수는 갱신", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "인기 논문", s2Id: "s2-full", citationCount: 100 }).returning();
+    await db.insert(paperReception).values(fullRows(p.id, new Date(Date.now() - 29 * DAY)));
+    const deps = mockDeps({ paper: vi.fn(async () => ({ ...META, citationCount: 105 })) });
+    expect((await harvestPaper(db, deps, p.id)).receptionSkipped).toBe(true);
+    expect(deps.reception).not.toHaveBeenCalled();
+    const kept = await db.select().from(paperReception).where(eq(paperReception.paperId, p.id));
+    expect(kept).toHaveLength(RECEPTION_LIMIT);
+    const [row] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(row.citationCount).toBe(105);
+  });
+
+  it("꽉 찬 논문은 받은 지 30일이 지나면 다시 받는다 — 피인용 수가 그대로여도(간격이 기준이다)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "인기 논문", s2Id: "s2-full", citationCount: META.citationCount }).returning();
+    await db.insert(paperReception).values(fullRows(p.id, new Date(Date.now() - 31 * DAY)));
+    const deps = mockDeps();
+    expect((await harvestPaper(db, deps, p.id)).receptionSkipped).toBe(false);
+    expect(deps.reception).toHaveBeenCalledTimes(1);
+    expect(await db.select().from(paperReception).where(eq(paperReception.paperId, p.id))).toHaveLength(RECEPTION.length);
+  });
+
+  it("S2가 맥락 0건을 주면 있던 문장을 지우지 않는다 — 인용 목록이 최신순이라 막 나온 인용뿐인 첫 쪽은 비어 온다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "아주 많이 인용된 논문", s2Id: "s2-mega", citationCount: 246000 }).returning();
+    await db.insert(paperReception).values(fullRows(p.id, new Date(Date.now() - 1 * DAY), 6));
+    const deps = mockDeps({ paper: vi.fn(async () => ({ ...META, citationCount: 246100 })), reception: vi.fn(async () => []) });
+    expect((await harvestPaper(db, deps, p.id)).receptionSkipped).toBe(false);
+    expect(deps.reception).toHaveBeenCalledTimes(1);
+    expect(await db.select().from(paperReception).where(eq(paperReception.paperId, p.id))).toHaveLength(6);
+  });
+
+  it("덜 찬 논문은 지금처럼 피인용 수가 바뀌면 바로 다시 받는다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "보통 논문", s2Id: "s2-part", citationCount: 100 }).returning();
+    await db.insert(paperReception).values(fullRows(p.id, new Date(Date.now() - 1 * DAY), RECEPTION_LIMIT - 1));
+    const deps = mockDeps({ paper: vi.fn(async () => ({ ...META, citationCount: 101 })) });
+    expect((await harvestPaper(db, deps, p.id)).receptionSkipped).toBe(false);
+    expect(deps.reception).toHaveBeenCalledTimes(1);
   });
 });
 

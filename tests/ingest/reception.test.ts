@@ -43,6 +43,17 @@ describe("reception step", () => {
     expect(refsJobs).toHaveLength(2); // 재실행마다 enqueue — 단일 워커 + idempotent references라 허용
   });
 
+  it("피인용 0편이면 묻지 않고 references로 넘어간다(2026-11-25 — 재수확과 한 규칙 harvest.ts receptionWanted)", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ s2Id: "abc", citationCount: 0 }).returning();
+    const citations = vi.fn(async () => ITEMS);
+    await stepsWith(citations).reception(db, paper.id);
+    expect(citations).not.toHaveBeenCalled();
+    expect(await db.select().from(paperReception)).toHaveLength(0);
+    const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "references"));
+    expect(jobs).toHaveLength(1);
+  });
+
   it("s2Id가 없으면 수집 없이 references로 넘어간다", async () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({}).returning();
