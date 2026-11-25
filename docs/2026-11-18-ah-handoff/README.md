@@ -280,6 +280,8 @@ npm run pdfs:refetch -- --apply               # 전부 받는다
 ## 11. 함정
 
 - **DB 시각은 UTC 벽시계다.** 시각 칸이 `timestamp`(시간대 없음)라 값의 뜻이 그 세션의 시간대에 달려 있다. 앱은 연결마다 UTC로 고정한다(`src/db/pg-options.ts`). 새 스크립트에서 `postgres(...)`를 부르면 반드시 `PG_CONNECTION`을 펼쳐 넣는다(`tests/db/pg-options.test.ts`가 지킨다). postgres.js로 시각 칸을 바로 읽으면 로컬 시간대로 해석해 몇 시간 어긋나니, 문자열로 받거나 비교는 SQL 안에서 한다.
+- **npm 11은 패키지 설치 스크립트를 기본으로 막는다**(`npm warn install-scripts esbuild@… (postinstall: node install.js)`). esbuild는 플랫폼 패키지로 그대로 돌므로
+  무시해도 된다 — 2026-11-25 원격 저장소에서 받은 새 폴더로 `npm ci` · `npx tsc --noEmit` · 테스트(73파일 796건) · `npm run build`(DB 없이도 된다 — 모든 경로가 동적)를 확인했다.
 - **웹·데몬이 도는 중에 `npm install`/`npm ci`를 하지 않는다.** 돌던 프로세스 밑에서 `node_modules`가 바뀌어 죽는다. 둘을 내리고 설치하고, 다시 빌드하고 띄운다.
 - **데몬은 하나만 등록한다.** 잠금 덕에 일이 두 번 돌지는 않지만, 감시자 둘이 서로 다시 띄우는 소음이 생긴다.
 - **웹 서버를 하나 더 띄우면 인입 워커도 하나 더 돈다.** 둘째에는 `NEXT_PHASE=phase-production-build`(6.1).
