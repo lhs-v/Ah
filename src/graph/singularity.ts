@@ -10,15 +10,72 @@ export type RadialScale = {
   horizon: number;
 };
 
-export function makeRadialScale(o: { minYear: number; maxYear: number; horizon: number }): RadialScale {
+/**
+ * 시간 축 규칙(시안 비교 2026-11-25 — `?tscale=`, 지도 UX 스펙 §14). 정식이 되면 하나만 남긴다.
+ *   power 지금 — 해 비례에 GAMMA 압축(t^1.35). 서재가 최근에 몰려 있으면 최근 4년(논문 57%)이 면적 20%에 갇힌다(11-25 실측 621편).
+ *   log   로그 나이 — 반지름 ∝ 1 − ln(1 + 프런티어까지 남은 해) / ln(1 + 지평선부터 프런티어까지). 최근일수록 넓고 옛 연대는 촘촘하다
+ *         (지수로 느는 문헌의 나이를 로그로 펴는 재표현 — 서재 분포에 맞추지 않아 논문이 들어와도 자리가 흔들리지 않는다).
+ *   even  편수 균등 — 링 면적 = 그 사이 논문 수(보이는 논문의 발표 시기 누적 비율 · 면적이라 반지름은 제곱근). 빈 띠가 없지만 링 간격이 서재를 따라 바뀐다.
+ */
+export const TIME_SCALES = ["power", "log", "even"] as const;
+export type TimeScale = (typeof TIME_SCALES)[number];
+
+/** `?tscale=` 값 → 시간 축 규칙. log·even 밖(없음·오타)은 지금 규칙(power). */
+export function timeScaleOf(v: string | null | undefined): TimeScale {
+  return v === "log" || v === "even" ? v : "power";
+}
+
+/** 편수 균등의 누적 비율 F(y) — 지평선 h에서 0, 프런티어 top에서 1, 그 사이는 논문 발표 시기(중간 순위)를 잇는 꺾은선. 논문이 없으면 해 비례. */
+function evenShare(h: number, top: number, years: readonly number[]): (y: number) => number {
+  const vis = years.filter((y) => y >= h && y < top).sort((a, b) => a - b);
+  if (vis.length === 0) return (y) => (y - h) / (top - h);
+  const knots: { x: number; f: number }[] = [{ x: h, f: 0 }];
+  for (let i = 0; i < vis.length;) {
+    let j = i;
+    while (j < vis.length && vis[j] === vis[i]) j++;
+    const f = (i + (j - i) / 2) / vis.length; // 같은 시기 묶음은 중간 순위
+    const last = knots[knots.length - 1];
+    if (vis[i] <= last.x) last.f = Math.max(last.f, f);
+    else knots.push({ x: vis[i], f });
+    i = j;
+  }
+  knots.push({ x: top, f: 1 });
+  return (y) => {
+    if (y <= h) return 0;
+    if (y >= top) return 1;
+    let k = 1;
+    while (knots[k].x < y) k++;
+    const a = knots[k - 1], b = knots[k];
+    return a.f + (b.f - a.f) * ((y - a.x) / (b.x - a.x));
+  };
+}
+
+export function makeRadialScale(o: { minYear: number; maxYear: number; horizon: number; mode?: TimeScale; years?: readonly number[] }): RadialScale {
   const h = Math.min(Math.max(o.horizon, o.minYear), o.maxYear - 1);
   const top = o.maxYear + 1; // 프런티어 동형(기존 교훈)
   const span = top - h;
+  const clamp01 = (v: number) => Math.min(Math.max(v, 0), 1);
+  if (o.mode === "log") {
+    const full = Math.log(1 + span);
+    return {
+      horizon: h,
+      isAbsorbed: (y) => y < h,
+      radius: (y) => R_CORE + (R_MAX - R_CORE) * clamp01(1 - Math.log(1 + Math.max(top - y, 0)) / full),
+    };
+  }
+  if (o.mode === "even") {
+    const share = evenShare(h, top, o.years ?? []);
+    return {
+      horizon: h,
+      isAbsorbed: (y) => y < h,
+      radius: (y) => Math.sqrt(R_CORE ** 2 + (R_MAX ** 2 - R_CORE ** 2) * clamp01(share(y))),
+    };
+  }
   return {
     horizon: h,
     isAbsorbed: (y) => y < h,
     radius: (y) => {
-      const t = Math.min(Math.max((y - h) / span, 0), 1);
+      const t = clamp01((y - h) / span);
       return R_CORE + (R_MAX - R_CORE) * t ** GAMMA;
     },
   };

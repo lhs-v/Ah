@@ -8,6 +8,7 @@ import { loadSkyOrder } from "@/anchors/sky-order-store";
 import { loadJournal } from "@/journal/sessions";
 import { isSlot, toLens } from "@/graph/journal-lens";
 import { cometRuleOf } from "@/graph/comet-rise";
+import { timeScaleOf } from "@/graph/singularity";
 import { backTarget, backLabel, backLinkRedundant } from "@/app/nav-back";
 import { NAV_TAB_HREFS, NAV_BAR_H } from "@/app/nav-tabs";
 import { FS } from "@/app/home/home-scale";
@@ -44,6 +45,10 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
   const spreadDefault = searchParams.spread !== "0";
   const guidedDefault = searchParams.cam !== "0"; // 시안 비교(지도 UX §9) — 화면의 `구도`로 바로 바꾼다. 정식이 되면 지운다.
   const stripDefault = searchParams.strip !== "0";
+  // 시안 비교(지도 UX §14 시간 축, 2026-11-25): `?tscale=log|even` — 있으면 지도에 고르기 줄. 정식이 되면 지운다.
+  const tscaleParam = typeof searchParams.tscale === "string" ? searchParams.tscale : undefined;
+  const timeScaleDefault = timeScaleOf(tscaleParam);
+  const timeScaleSwitch = tscaleParam !== undefined;
   const peopleDefault = searchParams.people !== "0"; // 시안 비교(엔티티 지도 스펙 §9 사람 보기) — ?people=0이면 `기관·저자`가 옛 엔티티 지도. 정식이 되면 지운다. // 시안 비교(지도 UX §10 별빛 띠) — 화면의 `별빛 띠`로 바로 바꾼다. 정식이 되면 지운다.
   // 관측 일지 렌즈(일지 2묶음 → 지도 UX §1): 관측 일지를 지도에 싣는다 — 세션 순서·별 id만(toLens). 순회·별자리·질문 목록의 재료.
   // concept 파라미터(지도 보기 구조 2026-11-18 — 개념 탭을 걷고 들인 찾기): /graph?concept=<slug> — 개념 페이지 `지도에서 X를 쓴 별 보기 →`. 그 개념을 쓴
@@ -78,7 +83,7 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
           <Link href={back} style={{ fontSize: FS[0], color: "var(--muted)", flex: "0 0 auto" }}>{backLabel(back)}</Link>
         </header>
       )}
-      <Graph3Client graph={graph} skyOrder={skyOrder} initialConcept={initialConcept} initialFocusId={focus} arrive={arrive} journal={journal} initialSessionId={session} layoutTouch={layoutTouch} cometsDemo={cometsDemo} cometRuleDefault={cometRuleDefault} cometSwitch={cometSwitch} spreadDefault={spreadDefault} guidedDefault={guidedDefault} stripDefault={stripDefault} peopleDefault={peopleDefault} />
+      <Graph3Client graph={graph} skyOrder={skyOrder} initialConcept={initialConcept} initialFocusId={focus} arrive={arrive} journal={journal} initialSessionId={session} layoutTouch={layoutTouch} cometsDemo={cometsDemo} cometRuleDefault={cometRuleDefault} cometSwitch={cometSwitch} spreadDefault={spreadDefault} guidedDefault={guidedDefault} stripDefault={stripDefault} peopleDefault={peopleDefault} timeScaleDefault={timeScaleDefault} timeScaleSwitch={timeScaleSwitch} />
     </main>
   );
 }

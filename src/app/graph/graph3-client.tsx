@@ -12,7 +12,7 @@ import {
   makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath,
   buildSectors, assignAngles, matchNodes, dockItems,
   sectorTaskKey, sectorTaskSlug, MISC_TASK,
-  R_CORE, R_MAX, type Jitter,
+  R_CORE, R_MAX, type Jitter, TIME_SCALES, type TimeScale,
 } from "@/graph/singularity";
 import { buildVenueLanes } from "@/graph/venue-lanes";
 import {
@@ -175,6 +175,12 @@ const LENS_STROKE = FS_BADGE / 8;
 // TODO(시연 제거): 인용 속도 실측이 생기면 삭제 — `?comets=demo` 별 혜성 시연(지도 연출 4묶음 B): 편수 · 정규화 속도 간격(1.0·0.8·…).
 const COMET_DEMO_N = 6;
 const COMET_DEMO_NORM_STEP = 0.2;
+// 시안 비교(지도 UX §14 시간 축, 2026-11-25) — 지도 왼쪽 아래 고르기 줄의 글자. 정식이 되면 지운다.
+const TIME_SCALE_COPY: Record<TimeScale, { label: string; title: string }> = {
+  power: { label: "지금", title: "지금 — 해마다 같은 폭에 옛날을 조금 눌렀다(t^1.35). 최근 몇 년에 논문이 몰리면 바깥 띠가 붐빈다" },
+  log: { label: "로그 나이", title: "로그 나이 — 최근일수록 넓고 옛날일수록 촘촘하다(나이의 로그). 서재가 바뀌어도 자리가 흔들리지 않는다" },
+  even: { label: "편수 균등", title: "편수 균등 — 고리 넓이 = 그 사이 논문 수. 빈 띠가 없지만 링 간격이 서재를 따라 바뀐다" },
+};
 // 시안 비교(지도 UX §11 혜성 기준, 2026-11-18) — 지도 왼쪽 아래 고르기 줄의 글자. 정식이 되면 지운다.
 const COMET_RULE_COPY: Record<CometRule, { label: string; title: string }> = {
   rise: { label: "성장률", title: "규모 대비 성장률 — 주당 새 인용 ÷ (인용 수 + 50)이 2% 이상인 논문 전부(최근 4주 안에 한 번에 크게 뛴 수 보정이 있으면 뺀다)" },
@@ -476,7 +482,7 @@ function paintSpiralEdge(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph, skyOrder, initialConcept, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, cometRuleDefault = "rise", cometSwitch = false, spreadDefault = true, guidedDefault = true, stripDefault = true, peopleDefault = true }: {
+export default function Graph3Client({ graph, skyOrder, initialConcept, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, cometRuleDefault = "rise", cometSwitch = false, spreadDefault = true, guidedDefault = true, stripDefault = true, peopleDefault = true, timeScaleDefault = "power", timeScaleSwitch = false }: {
   graph: Graph2; initialFocusId?: string; arrive?: boolean;
   /** 하늘의 앵커 순서(src/anchors/sky-order-store.ts — 서버가 정해 싣는다). 하늘 칸·앵커 칩·범례·사람 목록 절이 이 한 순서를 쓴다. 없으면 같은 함수로 여기서 센다. */
   skyOrder?: SkyOrderView;
@@ -503,6 +509,10 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
   stripDefault?: boolean;
   /** 사람 보기(엔티티 지도 스펙 §9 · 11-15 기관·저자 리뉴얼 시안) — false(?people=0)면 `기관·저자`가 옛 엔티티 지도를 연다(비교용). */
   peopleDefault?: boolean;
+  /** 시안 비교(지도 UX §14 시간 축, 2026-11-25): 처음 고를 규칙 — 기본 power(지금), `?tscale=log`(로그 나이)·`?tscale=even`(편수 균등). */
+  timeScaleDefault?: TimeScale;
+  /** 시안 비교(§14): `?tscale=`가 있으면 지도에 시간 축 고르기를 띄운다 — 재로드 없이 바로 바꾼다. 정식이 되면 지운다. */
+  timeScaleSwitch?: boolean;
 }) {
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
@@ -531,6 +541,8 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
   const [spreadOn, setSpreadOn] = useState(spreadDefault);
   // 혜성 기준(지도 UX §11): 성장률(기본) · 예전 인용 속도(비교용). `?comets=`가 있을 때만 화면에서 바꾼다.
   const [cometRule, setCometRule] = useState<CometRule>(cometRuleDefault);
+  // 시간 축(지도 UX §14 — 시안): 지금 · 로그 나이 · 편수 균등. `?tscale=`가 있을 때만 화면에서 바꾼다.
+  const [timeScale, setTimeScale] = useState<TimeScale>(timeScaleDefault);
   // 겹쳐 보기 `혜성과 빛살`(지도 보기 구조 2026-11-18 §4.2 — 기본 켬, 전엔 끄는 손잡이 없이 늘 켜짐): 끄면 별 혜성·위성 꼬리·빛살을 그리지 않는다.
   const [cometsOn, setCometsOn] = useState(true);
   // 구도 카메라(지도 UX §9 — 시안): 켜면 줌 범위·고무줄 경계 · 머물면 구도 · 별자리 구도 · 관심 기준 인용선 · 별 크기 고정. 끄면 지금 방식.
@@ -630,6 +642,12 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
     return [min, max + 1];
   }, [graph]);
   const [minYear, maxYear] = corpusYearRange;
+  // 시간 축 시안(§14)의 재료 — 코퍼스 연도 범위와 같은 노드(논문·시기 있음)의 발표 시기. 편수 균등만 읽는다.
+  const scaleYears = useMemo(
+    () => graph.nodes.filter((n) => n.kind === "paper" && n.t != null).map((n) => n.t as number),
+    [graph],
+  );
+  const scaleOpts = useMemo(() => ({ mode: timeScale, years: scaleYears }), [timeScale, scaleYears]);
 
   // 사건의 지평선(§1.7·Task 7): 기본 minYear. 슬라이더·코어 핸들·URL(?h=)로 조정.
   //   초기값은 null(=minYear)로 두고 URL ?h=는 마운트 후 effect에서 1회 시딩 — SSR/CSR 동일 렌더 보장(하이드레이션 안전).
@@ -683,11 +701,19 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
   // 파워 압축 반지름 스케일(§1.1): makeRadialScale(horizon). 링·노드·간선이 공유하는 단일 반지름 원천.
   // 구 makeTimeToRadius(등면적 sqrt)를 대체 — 위치=정보 고정 문법으로 통일.
   const radial = useMemo(
-    () => makeRadialScale({ minYear, maxYear, horizon: effectiveHorizon }),
-    [minYear, maxYear, effectiveHorizon],
+    () => makeRadialScale({ minYear, maxYear, horizon: effectiveHorizon, ...scaleOpts }),
+    [minYear, maxYear, effectiveHorizon, scaleOpts],
   );
   // 연→반지름(무날짜/absorbed 폴백은 호출부에서 처리). 링·눈금·시대 띠가 소비.
   const radiusOfYear = (y: number) => radial.radius(y);
+  // 시간 축 시안(§14) 고르기 줄 머리 — 최근 4년(데이터 마지막 해 포함 넷)의 논문 몫과 하늘 면적 몫. 보이는(흡수 안 된) 논문만 센다.
+  const recentShare = useMemo(() => {
+    const cut = maxYear - 4; // maxYear = 데이터 마지막 해 + 1
+    const vis = scaleYears.filter((t) => !radial.isAbsorbed(t));
+    const papers = vis.length ? Math.round((100 * vis.filter((t) => t >= cut).length) / vis.length) : 0;
+    const area = Math.round((100 * (R_MAX ** 2 - radial.radius(cut) ** 2)) / (R_MAX ** 2 - R_CORE ** 2));
+    return { papers, area };
+  }, [radial, scaleYears, maxYear]);
   // (구 radiusOfT 헬퍼는 유일 소비자였던 유령 소환 제거(07-16)와 함께 삭제 — 월값 배치는 layout이 전담.)
   // (구 코어 가장자리 드래그(§1.7 Task 7 — yearOfRadius 역산 포함)는 07-16 사용자 검수로 제거:
   //  보이지 않는 ±14px 히트 링이 코어 부근의 팬·클릭을 상시 가로채고 pointerdown 즉시 지평선을
@@ -762,7 +788,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
     // 6-1) 남은 겹침만 각도로 민다(star-spread). 지평선을 옮겨도 각도가 그대로이게(전이 시 각도 안정) 항상 지평선 없는 반지름으로 잰다.
     let angles = baseAngles;
     if (spreadOn) {
-      const fullScale = makeRadialScale({ minYear, maxYear, horizon: minYear });
+      const fullScale = makeRadialScale({ minYear, maxYear, horizon: minYear, ...scaleOpts });
       angles = relaxAngles(papers.flatMap((n) => {
         const angle = baseAngles.get(n.id);
         if (angle == null) return [];
@@ -776,7 +802,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
     }
 
     return { papers, taskOfNode, areaByNode, areas, tasks, areaOrder, areaMeta, areaCounts, angles, skyIds };
-  }, [graph, minYear, maxYear, spreadOn, skyOrder]);
+  }, [graph, minYear, maxYear, spreadOn, skyOrder, scaleOpts]);
   const layout = useMemo(() => {
     const { papers, taskOfNode, areaByNode, areas, tasks, areaOrder, areaMeta, areaCounts, angles } = anglePlan;
     const areaOf = (id: string): string => areaByNode.get(id) ?? RESIDUAL_ANCHOR.key;
@@ -2162,7 +2188,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
     return out;
   }, [stripActive, fire, selected, graph, nodeIndex]);
   // 가로 자의 바탕 = 하늘 시간 자(지평선 없이 — 띠는 흡수 여부와 무관하게 참 시기를 쓴다) · 오른쪽 끝 = 오늘.
-  const stripRuler = useMemo(() => makeRadialScale({ minYear, maxYear, horizon: minYear }).radius, [minYear, maxYear]);
+  const stripRuler = useMemo(() => makeRadialScale({ minYear, maxYear, horizon: minYear, ...scaleOpts }).radius, [minYear, maxYear, scaleOpts]);
   const stripNow = useMemo(() => nowT(new Date()), []);
   // 덧붙임(서재 밖 토대·같은 빛) — 띠를 열 때 한 번(저장된 참고문헌만 센다, S2 호출 없음). 같은 빛은 지도의 서재 별로 풀어 둔다.
   const [stripExtras, setStripExtras] = useState<{ id: string; data: StripExtras } | null>(null);
@@ -4714,10 +4740,15 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
           ctx.textAlign = "left";
           ctx.textBaseline = "bottom"; // 링 위 라벨 = bottom. 미설정 시 이전 draw 상태 상속으로 프레임 간 비결정.
           ctx.fillStyle = "rgba(140,152,190,0.55)";
-          if (chromeK > 0) for (let y = minYear; y <= maxYear; y++) {
+          // 링 글자 솎기(§14 시간 축 시안): 링이 촘촘해지는 규칙(로그 나이·편수 균등의 옛 연대)에서 글자가 겹치지 않게 바깥(최근)부터 그리고,
+          //   앞 글자와 화면 12px 안이면 건너뛴다. 지금 규칙은 글자가 보이는 줌(Z1~)에서 5년 링이 늘 그보다 멀어 달라지지 않는다.
+          let lastLabelR = Infinity;
+          if (chromeK > 0) for (let y = maxYear; y >= minYear; y--) {
             if (radial.isAbsorbed(y)) continue;
             if (!(y % 5 === 0 || levels.yearly)) continue;
             const r = radiusOfYear(y);
+            if ((lastLabelR - r) * globalScale < 12) continue;
+            lastLabelR = r;
             ctx.fillText(String(y), 3 / globalScale, -r - 2 / globalScale);
           }
           ctx.globalAlpha = 1;
@@ -5508,6 +5539,37 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
             if (node && node.x != null && node.y != null) cameraTo(node.x, node.y, 1.8);
           }}
         />
+      )}
+      {/* 시안 비교(지도 UX §14 시간 축, 2026-11-25): `?tscale=`가 있을 때만 — 지금 · 로그 나이 · 편수 균등을 재로드 없이 바꾼다. 머리 줄 = 최근 4년의
+          논문 몫과 하늘 면적 몫(같은 지평선) — 두 수가 가까울수록 별이 고르게 퍼진다. 자리·모양은 혜성 기준 고르기와 같고, 둘 다 켜지면 그 위에 선다. 정식이 되면 지운다. */}
+      {timeScaleSwitch && mode === "geneology" && !selected && !(touchLayout && filterOpen) && (
+        <div
+          role="group"
+          aria-label="시간 축(시안)"
+          style={{
+            position: "absolute", zIndex: 4, bottom: cometSwitch ? GAP.inner * 5 + TABLE_ROW_H + FS_BADGE * 2 : GAP.inner,
+            left: touchLayout ? GAP.inner : (PANEL.left as number) + (PANEL.width as number) + GAP.inner,
+            background: PANEL.background, border: PANEL.border, borderRadius: PANEL.borderRadius, color: PANEL_INK,
+            padding: GAP.inner, boxSizing: "border-box", maxWidth: `calc(100% - ${GAP.inner * 2}px)`,
+          }}
+        >
+          <div style={{ fontSize: FS_BADGE, color: "var(--muted)", marginBottom: GAP.inner / 2 }}>
+            시간 축(시안) · 최근 4년 논문 {recentShare.papers}% · 하늘 면적 {recentShare.area}%
+          </div>
+          <div style={{ display: "flex", gap: GAP.inner / 2 }}>
+            {TIME_SCALES.map((k) => (
+              <button
+                key={k}
+                onClick={() => { markPointer(); setTimeScale(k); }}
+                title={TIME_SCALE_COPY[k].title}
+                aria-pressed={timeScale === k}
+                style={{ ...seg(timeScale === k), padding: `0 ${GAP.inner}px`, whiteSpace: "nowrap", minHeight: touchLayout ? TOUCH_TARGET : TABLE_ROW_H }}
+              >
+                {TIME_SCALE_COPY[k].label}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
       {/* 시안 비교(지도 UX §11 혜성 기준, 2026-11-18): `?comets=`가 있을 때만 — 성장률(기본) · 예전 인용 속도를 재로드 없이 바꾼다.
           자리 = 지도 왼쪽 아래(데스크톱은 컨트롤 창 오른쪽) · 별을 고르면(시트·독·카드) 비킨다. 정식이 되면 지운다. */}
