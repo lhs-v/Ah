@@ -7,7 +7,7 @@
 //   순수 미착수 1편(진행 중은 읽기 큐 몫 — 구 NextReadCard 계약). mounted 가드로 하이드레이션 안정.
 // 2026-10-21 추천 스펙 §4 "읽기 블록 통합": 위 = 서재에서 다음 1편(그대로), 아래 절 = "밖에서 이번 주"(최신 추천 묶음의 미처리 행, 최대 5,
 //   한 줄 행 TABLE_ROW_H) — 제목(S2/arXiv 새 탭)·연도·이유 한 줄·[+ 수집]·[관심 없음]. 묶음이 없으면 그 절만 생략한다.
-//   [+ 수집]은 arXiv 또는 공개 PDF(0071)가 있는 행 — 둘 다 없으면 그 자리에 "PDF 없음"(자리가 비어 "버튼이 안 보인다"가 되지 않게).
+//   [+ 수집]은 arXiv 또는 공개 PDF(0071)가 있는 행 — 둘 다 없으면 [+ 서지만 수집](2026-11-25 — 서지만 있는 논문으로 들인다 · 옛 "PDF 없음" 표지 대신).
 //   두 행동은 낙관 갱신(누르면 행이 사라지고, 실패면 돌아와 사유를 보인다). 행은 숨겨도 마운트를 유지한다(수집 버튼의 실패 문구가 살아 있게).
 
 import { useEffect, useState } from "react";
@@ -18,7 +18,7 @@ import { t } from "@/app/terms";
 import { formatWorld } from "@/app/ui";
 import { fmtDate } from "@/app/format-time";
 import { apiCall } from "@/app/api-call";
-import { CollectButton, NoPdfMark, canCollect } from "@/app/collect-button";
+import { CollectButton, canCollect } from "@/app/collect-button";
 import { outsideHref } from "@/recommend/vocab";
 import type { HomePicks } from "./home-data";
 import { BUTTON_H, BUTTON_PAD_X, FS, FS_BADGE, GAP, RADIUS, TABLE_ROW_H } from "./home-scale";
@@ -86,7 +86,7 @@ export function OutsidePicks({ picks }: { picks: HomePicks }) {
                 onStart={() => hide(r.id, true)}
                 onDone={(ok) => { if (!ok) hide(r.id, false); }}
               />
-            ) : <NoPdfMark />}
+            ) : null}
             <button type="button" onClick={() => dismiss(r.id)} style={quietBtn}>관심 없음</button>
           </li>
         ))}

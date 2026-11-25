@@ -1,4 +1,5 @@
 import type { AuthorPaperSnap } from "@/db/schema"; // 이 파일의 유일한 schema 의존(타입만)
+import { parseArxivInput } from "./arxiv-input";
 
 const S2_BASE = "https://api.semanticscholar.org/graph/v1";
 const FIELDS =
@@ -58,6 +59,19 @@ function cleanAffiliations(raw: unknown): string[] {
   return out;
 }
 
+/**
+ * S2 논문의 arXiv ID — externalIds.ArXiv, 없으면 공개 PDF 주소가 arXiv PDF일 때 그 ID(2026-11-25 — EarDynamic(2021)은 externalIds에 ArXiv가 없는데
+ * openAccessPdf가 https://arxiv.org/pdf/2108.05432였다: arXiv 논문이다). **한 규칙**: S2 응답에서 arXiv ID를 읽는 매퍼(toPaperMeta·toReferenceItem·
+ * toAuthorPaperSnap·toCandidatePaper·toBatchFacts·s2CitationContexts)가 전부 이것을 쓴다 — 포착·수집·추천·참고문헌이 같은 논문을 같은 길(arXiv)로 들인다.
+ * 주소 해석은 업로드 독과 같은 parseArxivInput(호스트 arxiv.org·경로 abs|pdf·자릿수를 다 본다 — 판 접미는 뗀다). 필드 값은 그대로 둔다(옛 꼴 id도 지나간다).
+ */
+export function s2ArxivIdOf(arxivField: unknown, openPdfUrl: unknown): string | null {
+  const direct = strOrNull(arxivField);
+  if (direct) return direct;
+  const url = strOrNull(openPdfUrl);
+  return url ? parseArxivInput(url) : null;
+}
+
 export function toPaperMeta(raw: any): PaperMeta | null {
   if (!raw?.paperId || !raw?.title) return null;
   return {
@@ -67,7 +81,7 @@ export function toPaperMeta(raw: any): PaperMeta | null {
     venue: raw.venue || null,
     publicationDate: raw.publicationDate ?? null,
     year: numOrNull(raw.year),
-    arxivId: raw.externalIds?.ArXiv ?? null,
+    arxivId: s2ArxivIdOf(raw.externalIds?.ArXiv, raw.openAccessPdf?.url),
     citationCount: raw.citationCount ?? null,
     influentialCitationCount: raw.influentialCitationCount ?? null,
     referenceCount: raw.referenceCount ?? null,
@@ -261,7 +275,7 @@ export function toReferenceItem(r: any): ReferenceItem | null {
   if (!cp?.paperId && !cp?.externalIds?.ArXiv) return null;
   return {
     citedS2Id: cp.paperId ?? null,
-    citedArxivId: cp.externalIds?.ArXiv ?? null,
+    citedArxivId: s2ArxivIdOf(cp.externalIds?.ArXiv, cp.openAccessPdf?.url),
     intents: Array.isArray(r.intents) ? r.intents : [],
     isInfluential: !!r.isInfluential,
     citedTitle: cp.title ?? null,
@@ -317,7 +331,7 @@ export function toAuthorPaperSnap(raw: unknown): AuthorPaperSnap | null {
   if (!r?.paperId || !r?.title) return null;
   return {
     s2Id: r.paperId,
-    arxivId: r.externalIds?.ArXiv ?? null,
+    arxivId: s2ArxivIdOf(r.externalIds?.ArXiv, r.openAccessPdf?.url),
     title: r.title,
     year: typeof r.year === "number" ? r.year : null,
     venue: r.venue || null,
@@ -374,7 +388,7 @@ export function toCandidatePaper(raw: any): S2CandidatePaper | null {
     abstract: strOrNull(raw.abstract),
     year: numOrNull(raw.year),
     citationCount: numOrNull(raw.citationCount),
-    arxivId: strOrNull(raw.externalIds?.ArXiv),
+    arxivId: s2ArxivIdOf(raw.externalIds?.ArXiv, raw.openAccessPdf?.url),
     firstAuthor: strOrNull(first?.name),
     openAccessPdfUrl: strOrNull(raw.openAccessPdf?.url),
   };
@@ -411,7 +425,7 @@ export function toBatchFacts(list: readonly any[], ids: readonly string[]): Map<
     if (i >= ids.length || !p || typeof p !== "object") return;
     const f: S2BatchFacts = {
       citationCount: numOrNull(p.citationCount), influentialCitationCount: numOrNull(p.influentialCitationCount),
-      arxivId: strOrNull(p.externalIds?.ArXiv), openAccessPdfUrl: strOrNull(p.openAccessPdf?.url),
+      arxivId: s2ArxivIdOf(p.externalIds?.ArXiv, p.openAccessPdf?.url), openAccessPdfUrl: strOrNull(p.openAccessPdf?.url),
     };
     if (f.citationCount != null || f.influentialCitationCount != null || f.arxivId != null || f.openAccessPdfUrl != null) out.set(ids[i], f);
   });
@@ -476,7 +490,7 @@ export async function s2CitationContexts(s2Id: string, limit: number): Promise<R
   for (const c of data) {
     for (const ctx of c.contexts ?? []) {
       if (!ctx?.trim()) continue;
-      const arxiv = c.citingPaper?.externalIds?.ArXiv;
+      const arxiv = s2ArxivIdOf(c.citingPaper?.externalIds?.ArXiv, null);
       items.push({
         source: "s2_context",
         text: ctx,

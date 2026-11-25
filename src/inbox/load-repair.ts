@@ -13,15 +13,13 @@
  * 그 논문이 덱에 없으면(처리 중은 큐가 세우지 않는다 — src/journey/queue.ts · 이미 끝남) leadMissing — page가 무대 위에 한 줄로
  * 알리고 논문 페이지로 잇는다(그 논문이 없는 덱에 말없이 떨어지지 않게).
  * 흡수 알림(absorbed_duplicate 미확인)·노트 대기는 판단이 아니라 수에 넣지 않는다 — 흐름 줄로만 싣는다.
- * 서재 밖 논문(대화에서 다뤘는데 S2가 arXiv에 없다고 확인한 논문 — 2026-11-24)도 같다: 카드가 아니라 카드 아래 회색 기록 목록(outside —
- * capture/ledger listOutsideCaptures, 대기 수 밖). 카드(UNRESOLVED_CAPTURE)와 목록(OUTSIDE_LIBRARY_CAPTURE)은 겹치지 않는다.
+ * 대화에서 다룬 arXiv 밖 논문은 카드가 아니다 — S2가 알아보면 서재 논문으로 들어가고(2026-11-25 — 수집 입구, 공개 PDF가 없으면 서지만 있는 논문),
+ * 서지만 있는 논문은 여정 단계가 할 일에서 뺀다(src/journey/stage.ts). 옛 "서재 밖 논문" 회색 목록은 그래서 걷었다.
  */
 import type { Db } from "@/db/client";
 import { loadJourneyQueue, type JourneyQueue } from "@/journey/queue";
 import { loadJourneyCardsData, type JourneyCardData } from "@/journey/card-data";
-import {
-  countUnresolvedCaptures, listOutsideCaptures, listUnresolvedCaptures, type OutsideCapture, type UnresolvedCapture,
-} from "@/capture/ledger";
+import { countUnresolvedCaptures, listUnresolvedCaptures, type UnresolvedCapture } from "@/capture/ledger";
 
 export const REPAIR_CARD_LIMIT = 20;
 
@@ -39,8 +37,6 @@ export type RepairDeck = {
   absorbedNotices: JourneyQueue["absorbedNotices"];
   /** 노트 대기 수(진행 상황 — 판단 아님). */
   awaitingNotes: number;
-  /** 서재 밖 논문(기록 — 판단 아님, 대기 수 밖). 가장 늦게 포착한 순. */
-  outside: OutsideCapture[];
   /** ?paper=·?expand=가 가리킨 논문이 덱에 없다(처리 중 — 큐가 세우지 않는다 · 이미 끝남 · 없는 id). 무대 위 안내 한 줄의 재료. */
   leadMissing: boolean;
 };
@@ -57,10 +53,9 @@ export async function loadRepairDeck(db: Db, lead: string | null = null): Promis
   const cards = await loadJourneyCardsData(db, ids);
   // 큐 계산과 카드 읽기 사이에 끝난 논문(done)은 뺀다 — 빈 카드를 세우지 않는다.
   const items = cards.filter((c): c is RepairItem => c.stage !== "done");
-  const [captureTotal, captures, outside] = await Promise.all([
+  const [captureTotal, captures] = await Promise.all([
     countUnresolvedCaptures(db),
     listUnresolvedCaptures(db, REPAIR_CARD_LIMIT - items.length),
-    listOutsideCaptures(db),
   ]);
   return {
     items: [...items, ...captures.map((capture): CaptureRepairItem => ({ stage: "capture", capture }))],
@@ -68,6 +63,5 @@ export async function loadRepairDeck(db: Db, lead: string | null = null): Promis
     total: queue.remaining + captureTotal,
     absorbedNotices: queue.absorbedNotices,
     awaitingNotes: queue.awaitingNotes.length,
-    outside,
   };
 }

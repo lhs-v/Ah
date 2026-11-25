@@ -27,7 +27,7 @@ export async function loadPaperStatus(db: Db, paperId: string): Promise<PaperSta
   if (!isUuid(paperId)) return { ok: false, status: 404, error: "not_found", message: "논문 없음" };
   const [paper] = await db
     .select({
-      status: papers.status, title: papers.title, pdfPath: papers.pdfPath,
+      status: papers.status, title: papers.title, pdfPath: papers.pdfPath, noPdfReason: papers.noPdfReason,
       metaSource: papers.metaSource, metaConfirmedAt: papers.metaConfirmedAt,
     })
     .from(papers)
@@ -37,6 +37,7 @@ export async function loadPaperStatus(db: Db, paperId: string): Promise<PaperSta
   const stage = getJourneyStage({
     status: paper.status,
     pdfPath: paper.pdfPath,
+    noPdfReason: paper.noPdfReason,
     metaSource: paper.metaSource,
     metaConfirmedAt: paper.metaConfirmedAt,
   });

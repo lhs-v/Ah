@@ -25,8 +25,10 @@ export type PayloadOf = {
   // captureId = 최신 원장 행(카드 행동 [되돌리기]의 주소 — load.ts actionOf) · noteReady = 정리 노트가 준비됐나(paper_notes 행 ∧ 논문
   // status ready — 키에도 들어 준비되면 새 카드, 근거 줄 "노트 준비됨|처리 중"). 갈래는 내 기록(10-19 사용자 결정 — 표 자리는 첫 판 그대로).
   // noteReady가 생기기 전(10-19 첫 판)에 저장된 재료에는 키가 없다(text가 견딘다 — 상태 낱말을 빼고 지어내지 않는다).
+  // bibliographyOnly = 서지만 있는 논문(본문이 없어 노트를 기다리지 않는다 — 2026-11-25) — 있을 때만 싣는다(옛 재료에는 없다).
   captured_from_chat: {
     title: string; why: string; surface: string | null; capturedAt: string; captures: number; captureId: string; noteReady: boolean;
+    bibliographyOnly?: boolean;
   };
   // fromAt = 이전 값을 읽은 시각(방출 detail — 기록이 없는 옛 이벤트는 null) · toAt = 새 값의 시각(이벤트 createdAt). ISO.
   // 두 시각이 근거 조각의 기간("N일 사이(MM-DD~MM-DD)")이 된다. 필드가 생기기 전에 저장된 재료에는 없을 수 있다(text가 견딘다).

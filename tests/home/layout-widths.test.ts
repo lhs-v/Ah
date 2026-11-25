@@ -238,8 +238,12 @@ describe("리더 /papers/[id] — 세로 스택 분기 TWO_COL_MIN_W(옛 900)", 
   it("reader-shell의 미디어 쿼리가 분기 − 1(홈·인박스 min-width 960과 같은 경계)로 적혀 있다", () => {
     const text = src("app", "papers", "[id]", "reader-shell.tsx");
     expect(code(text)).toContain("@media (max-width: ${TWO_COL_MIN_W - 1}px) {");
-    expect(text).toMatch(/import \{ FS, FS_BADGE, TWO_COL_MIN_W \} from "@\/app\/home\/home-scale"/);
+    expect(text).toMatch(/import \{ FS, FS_BADGE, READ_FRAME_W, TWO_COL_MIN_W \} from "@\/app\/home\/home-scale"/);
     expect(code(text)).not.toContain("900px");
+  });
+  it("원문 칸이 없으면(서지만 있는 논문 — 2026-11-25) 정보 탭은 읽기 틀 폭(READ_FRAME_W)으로 가운데 — 화면 전폭으로 늘지 않는다", () => {
+    const text = src("app", "papers", "[id]", "reader-shell.tsx");
+    expect(code(text)).toContain('...(reader ? {} : { maxWidth: READ_FRAME_W, margin: "0 auto", width: "100%" }),');
   });
 });
 

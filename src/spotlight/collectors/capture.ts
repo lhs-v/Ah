@@ -11,6 +11,8 @@
  *   준비도        정리 노트가 아직 없으면(paper_notes 행 없음 ∨ 논문 status ≠ ready) demote CAPTURE_NOT_READY_DEMOTE · noteReady false,
  *                 있으면 낮춤 없음 · noteReady true. 읽을 수 있게 된 순간이 사용자에게 의미 있는 변화라, 준비 여부를 키에 넣어
  *                 (capturedFromChatCardKey) 준비되면 **새 카드**로 뜬다 — 옛 pending 카드는 이 회차에 나오지 않아 expireMissing이 닫는다.
+ *                 서지만 있는 논문(공개 PDF를 얻지 못해 본문이 없다 — 2026-11-25 src/papers/no-pdf.ts)은 노트를 기다리지 않는다: bibliographyOnly를 싣고
+ *                 근거 줄이 "노트 처리 중" 대신 그 이름을 말한다(낮춤은 같다 — 읽을 본문이 없다). PDF를 올리면 노트가 생겨 새 카드가 된다.
  *   열어 보면 닫힘 논문 방문(entity_visits — 거리 요인과 같은 ctx.visits)이 1 이상이면 초안을 내지 않는다(mine.ts why_note와 같은
  *                 규율 "열면 다음 회차에 닫힌다" — 카드가 할 일을 했다).
  * actor "llm"(대화의 Claude가 넣었다 — filters가 빼는 것은 user뿐), 자동 표지는 kinds.ts가 끈다.
@@ -19,6 +21,7 @@
 import { and, asc, eq, gte, isNull } from "drizzle-orm";
 import { paperCaptures, paperNotes, papers } from "@/db/schema";
 import { capturedFromChatCardKey, visitKey } from "@/spotlight/kinds";
+import { isBibliographyOnly } from "@/papers/no-pdf";
 import type { CardDraft } from "@/spotlight/types";
 import { DAY_MS, anchorKeyOf, hrefOf, type Collector } from "./ctx";
 
@@ -37,7 +40,7 @@ export const capturedFromChat: Collector = {
     const rows = await db.select({
       id: paperCaptures.id, paperId: papers.id, refRaw: paperCaptures.refRaw, why: paperCaptures.why,
       surface: paperCaptures.surface, capturedAt: paperCaptures.capturedAt, title: papers.title,
-      status: papers.status, notePaperId: paperNotes.paperId,
+      status: papers.status, notePaperId: paperNotes.paperId, pdfPath: papers.pdfPath, noPdfReason: papers.noPdfReason,
     }).from(paperCaptures)
       .innerJoin(papers, eq(papers.id, paperCaptures.paperId))
       .leftJoin(paperNotes, eq(paperNotes.paperId, papers.id))
@@ -53,11 +56,13 @@ export const capturedFromChat: Collector = {
     for (const [paperId, { latest, count }] of byPaper) {
       if ((visits.get(visitKey("paper", paperId)) ?? 0) > 0) continue; // 연 논문 — 카드가 할 일을 했다
       const noteReady = latest.notePaperId != null && latest.status === "ready";
+      const bibliographyOnly = !noteReady && isBibliographyOnly(latest);
       out.push({
         key: capturedFromChatCardKey(paperId, noteReady), kind: "captured_from_chat", subjectKind: "paper", subjectId: paperId,
         payload: {
           title: latest.title ?? latest.refRaw, why: latest.why, surface: latest.surface ?? null,
           capturedAt: latest.capturedAt.toISOString(), captures: count, captureId: latest.id, noteReady,
+          ...(bibliographyOnly ? { bibliographyOnly: true } : {}),
         },
         href: hrefOf.paper(paperId), anchorKey: anchorKeyOf(anchors, [paperId]), occurredAt: latest.capturedAt,
         magnitudeRaw: count, verify: CAPTURE_VERIFY, paperIds: [paperId], actor: "llm", subjectAlive: true,

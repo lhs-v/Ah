@@ -20,7 +20,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { backLabel, backTarget, backLinkRedundant, withFrom, currentPathWithQuery } from "@/app/nav-back";
 import SlimNavTabs, { COMPACT_TAB_HREFS } from "@/app/slim-nav";
-import { FS, FS_BADGE, TWO_COL_MIN_W } from "@/app/home/home-scale";
+import { FS, FS_BADGE, READ_FRAME_W, TWO_COL_MIN_W } from "@/app/home/home-scale";
 import type { ReferenceRow } from "@/citations/references-view";
 import Reader, { type ReaderApi, type PageRenderInfo } from "./reader";
 import { LinkLayer } from "./link-layer";
@@ -112,9 +112,13 @@ export default function ReaderSplit({
   tabs,
   noteAnchors,
   viewerCollapsed = false,
+  reader = true,
   ...shellProps
 }: {
   tabs: ReactNode;
+  // 원문 칸(왼쪽 리더)을 여는가 — 서지만 있는 논문(본문 PDF가 없다 — 2026-11-25 src/papers/no-pdf.ts)은 열 PDF가 없어 칸을 두지 않고 정보 탭이 폭 전체를 쓴다
+  //   (열면 리더가 "PDF를 열 수 없습니다"를 그린다). 기본 true.
+  reader?: boolean;
   // 원문 접힘의 서버 사본(쿠키 — viewer-pref.ts · page.tsx가 읽는다). 서버 그림과 수화 첫 그림이 이 값이다.
   viewerCollapsed?: boolean;
   paperId: string;
@@ -258,8 +262,8 @@ export default function ReaderSplit({
           }
         `}</style>
 
-        {/* 좌: 원문(리더 셸). 접힘 시 얇은 스트립(width auto)만 남고, 펼침 시 50% 차지. */}
-        <div
+        {/* 좌: 원문(리더 셸). 접힘 시 얇은 스트립(width auto)만 남고, 펼침 시 50% 차지. 서지만 있는 논문은 칸이 없다(reader false). */}
+        {reader && <div
           className="reader-split-left"
           style={{
             flex: collapsed ? "0 0 auto" : "1 1 50%",
@@ -282,13 +286,15 @@ export default function ReaderSplit({
               deleteRef.current = fn;
             }}
           />
-        </div>
+        </div>}
 
         {/* 우: 기능 공간(정보 탭 — 개요/참고문헌/하이라이트. D-2c 위키가 합류 예정). 자체 세로 스크롤. */}
         <div
           className="reader-split-right"
           style={{
-            flex: collapsed ? "1 1 auto" : "1 1 50%",
+            flex: collapsed || !reader ? "1 1 auto" : "1 1 50%",
+            // 원문 칸이 없으면(서지만 있는 논문) 정보 탭이 화면 전폭으로 늘지 않게 읽기 틀 폭(READ_FRAME_W 864 — 깊이 읽기 화면과 같은 틀)으로 가운데에.
+            ...(reader ? {} : { maxWidth: READ_FRAME_W, margin: "0 auto", width: "100%" }),
             minWidth: 0,
             minHeight: 0,
             overflow: "auto",

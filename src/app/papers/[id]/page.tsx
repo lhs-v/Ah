@@ -38,6 +38,8 @@ import { flattenNoteAnchors } from "@/notes/anchor-color";
 import ReaderSplit, { ReaderBridgeProvider, HighlightJumpList } from "./reader-shell";
 import { VIEWER_COLLAPSED_COOKIE, isViewerCollapsed } from "./viewer-pref";
 import { AttachPdf } from "./attach-pdf";
+import { NoPdfNotice } from "./no-pdf-notice";
+import { BIBLIO_ONLY_NOTE_EMPTY, isBibliographyOnly } from "@/papers/no-pdf";
 import type { HighlightRow, AnswerRow } from "./annotation-layer";
 import type { HighlightRects } from "@/viewer/annotations";
 import { PaperHeaderAction } from "./paper-next-action";
@@ -200,6 +202,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     paperId: id,
     paperStatus: paper.status,
     pdfPath: paper.pdfPath,
+    noPdfReason: paper.noPdfReason,
     // 여정 단계 입력(여정 §3.1) — 분류·정리 단계 폐지 뒤로 재료는 서지 경로·확인 시각뿐이다.
     metaSource: paper.metaSource,
     metaConfirmedAt: paper.metaConfirmedAt,
@@ -210,6 +213,9 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     from: `/papers/${id}`,
   };
   const initialNextAction = getPaperNextAction({ ...nextActionBase, readingProgress: null });
+  // 서지만 있는 논문(2026-11-25 — 공개 PDF를 얻지 못해 본문이 없다, src/papers/no-pdf.ts 한 술어): 원문 칸을 열지 않고(열 PDF가 없다 — 리더가 오류를 그린다)
+  // 머리에 까닭·PDF를 구할 곳·올리는 칸 한 덩어리(NoPdfNotice). 정리 노트·초록의 빈 상태도 "기다리는 중"이 아니라 그 까닭을 말한다.
+  const biblioOnly = isBibliographyOnly(paper);
 
   return (
     // 히어로 제거(사용자 피드백): 분할 워크스페이스가 페이지의 전부. 제목·저자·계량은 개요 탭 상단
@@ -220,7 +226,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
       <VisitBeacon kind="paper" id={paper.id} />
       {/* W1 후속(#4): /wiki 봉인으로 소멸한 PDF 수동 첨부 구제 UI의 진입점을 허브로 이설 —
           fetch_pdf 영구 실패 논문의 유일한 수동 구제 통로(/api/papers/[id]/attach는 기존 그대로). */}
-      {!paper.pdfPath && <AttachPdf paperId={id} />}
+      {!paper.pdfPath && !biblioOnly && <AttachPdf paperId={id} />}
       {/* ── 분할 워크스페이스(사용자 피드백) ──────────────────────
           좌 50% 원문(리더 2.0) · 우 50% 기능 공간(정보 탭 — D-2c 위키 합류 예정). 슬림 상단 바 +
           분할이 sticky로 화면을 채운다. 접힘 소유·점프 브리지는 ReaderSplit/셸이 가지며, 하이라이트
@@ -230,6 +236,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
         <ReaderSplit
           paperId={id}
           viewerCollapsed={viewerCollapsed}
+          reader={!biblioOnly}
           paperTitle={paper.title ?? null}
           initialHighlights={highlightItems}
           initialAnswers={answerItems}
@@ -270,6 +277,9 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                         {/* §9 수동 확정 — 정본 없는 논문만 연결 액션 노출(user 소스) */}
                         {!paper.venueId && <VenueConnect paperId={id} options={venueOptions} />}
                       </div>
+                      {biblioOnly && paper.noPdfReason && (
+                        <NoPdfNotice paperId={id} reason={paper.noPdfReason} at={paper.noPdfAt} openAccessPdfUrl={paper.openAccessPdfUrl} doi={paper.doi} />
+                      )}
                     </div>
                     {paper.thumbnailUrl && (
                       <HubThumbnail url={paper.thumbnailUrl} alt={paper.title ?? "썸네일"} />
@@ -406,6 +416,9 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                     <div style={{ marginBottom: 20 }}>
                       <NoteView title={paper.title ?? "(무제)"} sections={note.sections as NoteSections} model={note.model} effort={note.effort} createdAt={note.createdAt} />
                     </div>
+                  ) : biblioOnly ? (
+                    // 서지만 있는 논문 — 노트 잡을 기다리는 것이 아니다(본문이 없어 만들지 않는다). PDF를 올리면 만든다(머리 알림의 칸).
+                    <p data-no-pdf-note="" style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 14px" }}>{BIBLIO_ONLY_NOTE_EMPTY}</p>
                   ) : (
                     <p style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 14px" }}>
                       {/* 감사 B5 A104: 구 "npm run notes:run…(H-1)·H-5" — CLI 노출에 내용도 낡았다(노트 잡이 이미 자동으로 돈다). */}
@@ -431,7 +444,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                       </p>
                     )
                   ) : (
-                    !note && <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>초록이 아직 없습니다.</p>
+                    !note && <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>{biblioOnly ? "초록 없음 — Semantic Scholar 서지에 초록이 없습니다." : "초록이 아직 없습니다."}</p>
                   )}
                   <OverviewResources
                     officialRepos={hub.officialRepos}

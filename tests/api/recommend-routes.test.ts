@@ -1,7 +1,7 @@
 /**
  * 추천 행동 API(2026-10-21 추천 스펙 §4 · 브리프 F) — 라우트는 @/db/client 싱글턴을 쓰므로 PGlite를 끼운다(visits-route 관례).
  *   POST /api/papers/collect { …, entryVia: "recommend", recommendationId } — 논문(입장 경로 recommend/user) + 원장 collected·paper_id(한 트랜잭션)
- *     · 이미 서재에 있으면 그 논문으로 collected · not_collectable이면 원장 그대로 · 형식 오류 400 · recommendationId 없으면 종전(gap_collect)
+ *     · 이미 서재에 있으면 그 논문으로 collected · PDF가 없으면 서지만 있는 논문으로 collected · not_collectable(신원 없음)이면 원장 그대로 · 형식 오류 400 · recommendationId 없으면 종전(gap_collect)
  *   POST /api/recommend/[id]/dismiss — 200 · 다시 누르면 409 · 형식 오류·없는 id 404
  */
 import { describe, it, expect, vi } from "vitest";
@@ -57,11 +57,17 @@ describe("POST /api/papers/collect — 추천 한 편", () => {
     expect(await rowOf(r.id)).toMatchObject({ action: "collected", paperId: existing.id });
   });
 
-  it("not_collectable(arXiv·OA PDF 없음) — 400, 원장은 미처리 그대로", async () => {
+  it("arXiv·OA PDF 없음 — 서지만 있는 논문으로 들이고(noPdf no_open_pdf · 2026-11-25) 원장은 collected · 신원이 하나도 없으면 400(원장 그대로)", async () => {
     const r = await pick({ s2Id: "RNC" });
     const res = await collect(post("http://localhost/api/papers/collect", { s2Id: "RNC", entryVia: "recommend", recommendationId: r.id }));
-    expect(res.status).toBe(400);
-    expect((await rowOf(r.id)).action).toBeNull();
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body).toMatchObject({ result: "queued", noPdf: "no_open_pdf" });
+    expect(await rowOf(r.id)).toMatchObject({ action: "collected", paperId: body.paperId });
+    const r2 = await pick({ s2Id: "RNC2" });
+    const bad = await collect(post("http://localhost/api/papers/collect", { title: "제목만", entryVia: "recommend", recommendationId: r2.id }));
+    expect(bad.status).toBe(400);
+    expect((await rowOf(r2.id)).action).toBeNull();
   });
 
   it("형식 오류 400 — entryVia 어휘 밖 · recommendationId가 UUID 아님", async () => {

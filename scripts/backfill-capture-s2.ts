@@ -1,14 +1,15 @@
 /**
- * 대화 포착 원장의 S2 답 백필 CLI(2026-11-24 — 0078 적용 뒤 한 번, 코디네이터가 돌린다) — dev 서버 없이 tsx로 직접 실행.
- * 실행(프로젝트 루트에서, **0078 마이그레이션을 먼저 적용**):
+ * 대화 포착 원장의 백필 CLI(2026-11-24 0078 — S2의 답을 원장에 · 2026-11-25 0079 — S2가 알아본 arXiv 밖 논문을 서재로) — dev 서버 없이 tsx로 직접 실행.
+ * 실행(프로젝트 루트에서, **0079 마이그레이션을 먼저 적용**):
  *   `sh scripts/mac/run.sh npx tsx --env-file=.env.local scripts/backfill-capture-s2.ts --limit 10`  = 앞 10개 ref만 셈(S2 조회는 하고 DB 쓰기 0)
  *   `sh scripts/mac/run.sh npx tsx --env-file=.env.local scripts/backfill-capture-s2.ts`             = 전부 셈
  *   `sh scripts/mac/run.sh npx tsx --env-file=.env.local scripts/backfill-capture-s2.ts --apply`     = 쓴다
  *   `… --apply --recheck-unknown` = S2가 "모름"이라던 제목 ref도 출처 꼬리를 뗀 제목으로 다시 묻는다(2026-11-24 — 꼬리를 붙인 채 물어 못 찾은 ref)
  * 하는 일은 src/capture/s2-backfill.ts backfillCaptureS2 한 벌이다(대상·순서·갈래 — 그 파일 머리 · 묻기는 포착과 같은 identify, 쓰기는 다시 묻기와
- * 같은 settleS2Answer) — 여기는 인자·연결·S2 429 회로·신호·출력만 쥔다. DOI는 먼저 묶음 한 번(s2PaperMetaBatch "DOI:…" — 같은 칸·같은 해석),
- * 제목은 한 편씩(S2_PACE_MS 간격). 모든 S2 호출에 같은 429 회로(s2Circuit — 연속 거절이면 멈춘다)를 건다. **S2 키 한도는 데몬의 s2·authors 잡과
- * 나눠 쓴다** — 그 잡이 도는 중이면 둘 다 429를 더 받는다. 다시 돌리면 이미 답을 받은 ref는 건너뛴다(s2_checked_at).
+ * 같은 settleS2Answer — 알아본 논문은 arXiv 입구 또는 수집 입구 collectPaper로 들인다) — 여기는 인자·연결·S2 429 회로·신호·출력만 쥔다.
+ * DOI·알아본 ref는 먼저 묶음 한 번(s2PaperMetaBatch "DOI:…"·S2 id — 같은 칸·같은 해석), 제목은 한 편씩(S2_PACE_MS 간격). 모든 S2 호출에 같은 429 회로
+ * (s2Circuit — 연속 거절이면 멈춘다)를 건다. **S2 키 한도는 데몬의 s2·authors 잡과 나눠 쓴다** — 그 잡이 도는 중이면 둘 다 429를 더 받는다.
+ * 다시 돌리면 들인 ref(paper_id)와 모른다고 답한 ref(s2_checked_at)는 건너뛴다. 들인 논문의 인입(PDF 받기·서지·임베딩…)은 인입 워커가 잇는다.
  * Ctrl-C 한 번 = 지금 ref를 마치고 멈춘 뒤 요약을 찍는다.
  * 출력: 갈래별 수와 예(앞 5개 — ref · S2 제목 · 해·출처·DOI) + 끝에 JSON 한 덩어리. 끝 코드: 0 = 다 됨 · 1 = 멈춤·실패가 있다 · 2 = 인자 오류.
  */
@@ -49,7 +50,7 @@ async function main() {
   if (typeof args === "string") { log(args); process.exit(2); }
   const url = process.env.DATABASE_URL;
   if (!url) { log("DATABASE_URL 미설정 — --env-file=.env.local 로 실행하세요"); process.exit(1); }
-  log(`${args.apply ? "APPLY — S2의 답을 원장에 쓴다(서재 밖 논문은 카드에서 회색 목록으로)" : "DRY-RUN(셈만 — DB 쓰기 0, --apply로 적용)"}${args.limit ? ` · 앞 ${args.limit}개 ref` : ""}${args.recheckUnknown ? " · S2가 모른다던 제목 ref도 다시 묻는다" : ""}`);
+  log(`${args.apply ? "APPLY — S2가 알아본 논문은 서재에 들이고(arXiv에 없으면 수집 입구 — 공개 PDF가 없으면 서지만 있는 논문), 모르는 논문은 답을 원장에 쓴다" : "DRY-RUN(셈만 — DB 쓰기 0, --apply로 적용)"}${args.limit ? ` · 앞 ${args.limit}개 ref` : ""}${args.recheckUnknown ? " · S2가 모른다던 제목 ref도 다시 묻는다" : ""}`);
   let stopRequested = false;
   process.on("SIGINT", () => {
     if (stopRequested) process.exit(1);
@@ -69,15 +70,16 @@ async function main() {
       },
       { apply: args.apply, limit: args.limit, log, recheckUnknown: args.recheckUnknown },
     );
-    log(`아직 S2 답이 없는 미해결 ref ${r.targets}개 — 이번에 본 ${r.seen}개(DOI ${r.byKind.doi} · 제목 ${r.byKind.title} · 묻지 않음 ${r.skipped})`
+    log(`대상 미해결 ref ${r.targets}개(그중 S2가 이미 알아본 ref ${r.known}) — 이번에 본 ${r.seen}개(DOI ${r.byKind.doi} · 제목 ${r.byKind.title} · 묻지 않음 ${r.skipped})`
       + `${r.stopped ? "(멈춤 — 남은 ref는 다음에)" : ""} · S2 재시도 ${s2RetryCount()}회`);
-    if (r.batch) log(`DOI 묶음: 물은 DOI ${r.batch.asked} · S2가 아는 DOI ${r.batch.known}${r.batch.failed ? " · 묶음 실패(한 편씩으로 물음)" : ""}`);
+    if (r.batch) log(`묶음: 물은 id ${r.batch.asked} · S2가 아는 id ${r.batch.known}${r.batch.failed ? " · 묶음 실패(DOI는 한 편씩 · 알아본 ref는 원장의 서지로)" : ""}`);
+    if (r.fromLedger > 0) log(`원장의 서지로 들인(셈한) ref ${r.fromLedger}개 — 지금의 S2 답을 받지 못했다`);
     for (const c of BACKFILL_CLASSES) {
       if (r.counts[c] === 0) continue;
       console.log(`  ${BACKFILL_CLASS_LABEL[c]}: ${r.counts[c]}개`);
       for (const e of r.examples[c]) console.log(`    · ${e.ref.slice(0, 80)}${e.title ? ` → ${e.title.slice(0, 80)}` : ""}${e.note ? ` · ${e.note}` : ""}`);
     }
-    log(args.apply ? "적용 — 원장에 답을 썼다" : "셈만 — 쓰기 0");
+    log(args.apply ? "적용 — 서재에 들이고 원장을 이었다(인입은 인입 워커가 잇는다)" : "셈만 — 쓰기 0");
     if (circuit.tripped()) log(`S2 429 회로 — 연속 거절 ${circuit.trippedAt()}건에 멈춤(데몬의 s2·authors 잡과 키 한도를 나눠 쓴다 — 잠시 뒤 다시)`);
     console.log(JSON.stringify({ ...r, examples: undefined }, null, 2));
     process.exitCode = r.stopped || r.counts.failed > 0 ? 1 : 0;

@@ -74,13 +74,14 @@ describe("OutsidePicks 렌더", () => {
     expect(html).toContain(`title="앵커 &#x27;X&#x27;와 가까움(0.43) · 서재 3편이 인용"`);
     expect(outsideHref({ s2Id: "Z", arxivId: null })).toBe("https://www.semanticscholar.org/paper/Z");
   });
-  it("버튼 3갈래 — arXiv(0·1)·공개 PDF만(2)이면 [+ 수집], 둘 다 없으면(3·4) 그 자리에 'PDF 없음' · [관심 없음]은 모든 행", () => {
-    expect(html.match(/\+ 수집/g)).toHaveLength(3);
-    expect(html.match(/>PDF 없음</g)).toHaveLength(2);
+  it("버튼 3갈래 — arXiv(0·1)·공개 PDF만(2)이면 [+ 수집], 둘 다 없으면(3·4) [+ 서지만 수집](2026-11-25 — 서지만 있는 논문으로 들인다) · [관심 없음]은 모든 행", () => {
+    expect(html.match(/>\+ 수집</g)).toHaveLength(3);
+    expect(html.match(/>\+ 서지만 수집</g)).toHaveLength(2);
+    expect(html).not.toContain(">PDF 없음<");
     expect(html.match(/>관심 없음</g)).toHaveLength(5);
     const li = html.split("<li ").slice(1);
-    expect(li.map((h) => (h.includes("+ 수집") ? "collect" : h.includes(">PDF 없음<") ? "none" : "?"))).toEqual(["collect", "collect", "collect", "none", "none"]);
-    expect(li[3]).toContain(`title="arXiv에도 공개 PDF에도 없어 본문을 받을 수 없다 — S2 페이지에서 직접 확인"`);
+    expect(li.map((h) => (h.includes(">+ 수집<") ? "collect" : h.includes(">+ 서지만 수집<") ? "biblio" : "?"))).toEqual(["collect", "collect", "collect", "biblio", "biblio"]);
+    expect(li[3]).toContain(`title="arXiv에도 공개 PDF에도 없어 본문(PDF) 없이 서지만 들입니다 — PDF는 논문 페이지에서 올릴 수 있습니다"`);
   });
 });
 

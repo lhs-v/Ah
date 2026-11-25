@@ -13,13 +13,16 @@ describe("paperReferencesView — 3상태·코퍼스 매칭·티어 동반 (§3.
       { paperId: reader.id, citedS2Id: "K", citedTitle: "Known", citedCitationCount: 100 },
       { paperId: reader.id, citedS2Id: "X1", citedTitle: "Collectable OA", citedCitationCount: 900, citedOpenAccessPdfUrl: "https://oa/x1" },
       { paperId: reader.id, citedS2Id: "X2", citedArxivId: "2001.00001", citedTitle: "Collectable arXiv", citedCitationCount: 50 },
-      { paperId: reader.id, citedS2Id: "X3", citedTitle: "Info only", citedCitationCount: 5000 },
+      // S2 신원만 있는 줄 — 2026-11-25부터 수집 가능(서지만 있는 논문으로 들인다 · 버튼 글자 "+ 서지만 수집")
+      { paperId: reader.id, citedS2Id: "X3", citedTitle: "S2 only", citedCitationCount: 5000 },
+      // 신원이 하나도 없는 줄(PDF 서지 파싱) — 표시만
+      { paperId: reader.id, citedTitle: "Info only", citedCitationCount: 7, source: "pdf" },
     ]);
     const rows = await paperReferencesView(db, reader.id);
-    expect(rows.map((r) => r.state)).toEqual(["in_corpus", "collectable", "collectable", "info_only"]);
+    expect(rows.map((r) => r.state)).toEqual(["in_corpus", "collectable", "collectable", "collectable", "info_only"]);
     expect(rows[0]).toMatchObject({ corpusPaperId: known.id, tier: "load", grade: 2, mentionCount: 4 });
-    // 수집 가능끼리는 인용수 내림차순 (OA 900 > arXiv 50)
-    expect(rows[1].citedTitle).toBe("Collectable OA");
+    // 수집 가능끼리는 인용수 내림차순 (S2만 5000 > OA 900 > arXiv 50)
+    expect(rows.slice(1, 4).map((r) => r.citedTitle)).toEqual(["S2 only", "Collectable OA", "Collectable arXiv"]);
   });
   it("citations.signals의 sections·influential을 in_corpus 행에 통과시킨다(§1.9)", async () => {
     const db = await createTestDb();

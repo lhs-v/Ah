@@ -1,23 +1,18 @@
 /**
- * 포착 원장 읽기(스펙 §4-5·§5) — 인박스 수집 복구 카드(unresolved)·대기 수가 같은 술어 한 벌(UNRESOLVED_CAPTURE)을 쓴다. 서재 밖 논문
- * (S2가 알아봤는데 arXiv 판이 없는 ref — 2026-11-24)은 카드가 아니라 기록이라 그 술어에서 빠지고, 같은 흐름의 회색 목록이 OUTSIDE_LIBRARY_CAPTURE
- * 한 벌로 읽는다(listOutsideCaptures — 대기 수에 들지 않는다).
+ * 포착 원장 읽기(스펙 §4-5·§5) — 인박스 수집 복구 카드(unresolved)·대기 수가 같은 술어 한 벌(UNRESOLVED_CAPTURE)을 쓴다.
+ * S2가 알아본 ref는 카드가 아니다 — arXiv 논문이든 아니든 서재 논문으로 들어간다(2026-11-25 — arXiv에 없는 논문은 수집 입구 collectPaper, 공개 PDF가
+ * 없으면 서지만 있는 논문 · src/capture/capture.ts). 그래서 카드는 S2가 모르거나 아직 답하지 못한 ref뿐이다(옛 "서재 밖 논문" 회색 목록은 걷었다).
  * 서버 전용(DB). 포착 본체(capture.ts — S2·생성 경로)를 import하지 않는다: 대기 수는 layout이 매 요청 읽는다(loadInboxCounts).
  */
-import { and, asc, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { paperCaptures } from "@/db/schema";
-import { cmpStr } from "@/lib/cmp";
-import type { CaptureS2Record, CaptureSurface } from "./vocab";
+import type { CaptureSurface } from "./vocab";
 
-/** 논문에 닿지 않았고(paper_id null) 무시·되돌림도 아닌(undone_at null) 원장 행 — 카드와 회색 목록이 이 위에서 갈린다. */
-const OPEN_CAPTURE = and(isNull(paperCaptures.paperId), isNull(paperCaptures.undoneAt));
-
-/** unresolved 원장 행(인박스 수집 복구 카드의 재료) 술어 — paper_id null ∧ undone_at null ∧ 서재 밖 논문 아님(s2_record null — S2가 모르거나
- *  아직 답하지 않은 ref). 카드 로더·카운트가 같은 한 벌을 쓴다. */
-export const UNRESOLVED_CAPTURE = and(OPEN_CAPTURE, isNull(paperCaptures.s2Record));
-/** 서재 밖 논문 원장 행(수집 복구의 회색 목록 — 할 일이 아니라 기록) — paper_id null ∧ undone_at null ∧ S2가 알아봤는데 arXiv 판이 없다(s2_record). */
-export const OUTSIDE_LIBRARY_CAPTURE = and(OPEN_CAPTURE, isNotNull(paperCaptures.s2Record));
+/** unresolved 원장 행(인박스 수집 복구 카드의 재료) 술어 — paper_id null ∧ undone_at null ∧ S2 서지 없음(s2_record null — S2가 모르거나 아직 답하지 않은
+ *  ref). 카드 로더·카운트·관측 일지(못 찾은 별)가 같은 한 벌을 쓴다. S2 서지가 있는데 논문에 닿지 않은 행은 0079 전의 옛 행뿐이다(그때는 서재 밖 논문으로
+ *  원장에만 남았다) — 할 일이 아니라 백필(scripts/backfill-capture-s2.ts)이 서재에 들인다. 새 포착은 들인 뒤에 행을 쓰므로 이런 행을 남기지 않는다. */
+export const UNRESOLVED_CAPTURE = and(isNull(paperCaptures.paperId), isNull(paperCaptures.undoneAt), isNull(paperCaptures.s2Record));
 
 /** 같은 ref 판정 열쇠 — ref_raw 앞뒤 공백을 걷어낸 값(인박스 카드는 ref 단위, 2026-10-23 일지 2묶음 F). */
 export const refKeyOf = (refRaw: string) => refRaw.trim();
@@ -43,39 +38,6 @@ export async function latestCaptureOf(db: Db, paperId: string): Promise<{ surfac
   const [row] = await db.select({ surface: paperCaptures.surface, capturedAt: paperCaptures.capturedAt }).from(paperCaptures)
     .where(eq(paperCaptures.paperId, paperId)).orderBy(desc(paperCaptures.capturedAt), desc(paperCaptures.id)).limit(1);
   return row ? { surface: row.surface ?? null, capturedAt: row.capturedAt } : null;
-}
-
-/** 서재 밖 논문 한 줄의 열쇠 — S2 논문 id(같은 논문을 DOI로도 제목으로도 포착하면 한 줄 — 2026-11-24 셈 실측), 없으면 ref(trim). 관측 일지도 같은 열쇠로 센다. */
-export const outsideKeyOf = (record: CaptureS2Record | null, refRaw: string): string => (record?.s2Id ? `s2:${record.s2Id}` : refKeyOf(refRaw));
-
-/** 서재 밖 논문 한 편(회색 목록 한 줄 — 직렬화형, 시각은 ISO). 논문 단위(outsideKeyOf): refs = 그 논문을 가리킨 ref(trim)들(먼저 포착한 순),
- *  record = S2 서지(가장 최근에 답한 행의 것), repeats = 원장 행 수(몇 번 포착했나), why·lastCapturedAt = 가장 늦게 포착한 행의 이유·시각. */
-export type OutsideCapture = { key: string; refs: string[]; record: CaptureS2Record; repeats: number; why: string; lastCapturedAt: string };
-
-/** 서재 밖 논문 — 논문 단위, 가장 늦게 포착한 순(최근에 다룬 논문이 위). 기록이라 상한 없이 전부(원장 규모 수백 행 — 카드 재료처럼 무겁지 않다). */
-export async function listOutsideCaptures(db: Db): Promise<OutsideCapture[]> {
-  const rows = await db.select().from(paperCaptures).where(OUTSIDE_LIBRARY_CAPTURE)
-    .orderBy(asc(paperCaptures.capturedAt), asc(paperCaptures.id));
-  const byPaper = new Map<string, OutsideCapture & { checkedAt: number }>();
-  for (const r of rows) {
-    const record = r.s2Record!;
-    const key = outsideKeyOf(record, r.refRaw);
-    const ref = refKeyOf(r.refRaw);
-    const checkedAt = r.s2CheckedAt?.getTime() ?? 0;
-    const cur = byPaper.get(key);
-    if (!cur) {
-      byPaper.set(key, { key, refs: [ref], record, repeats: 1, why: r.why, lastCapturedAt: r.capturedAt.toISOString(), checkedAt });
-      continue;
-    }
-    if (!cur.refs.includes(ref)) cur.refs.push(ref);
-    cur.repeats++;
-    cur.why = r.why; // 시각 오름차순 — 뒤에 온 행이 더 늦다
-    cur.lastCapturedAt = r.capturedAt.toISOString();
-    if (checkedAt >= cur.checkedAt) { cur.record = record; cur.checkedAt = checkedAt; }
-  }
-  return [...byPaper.values()]
-    .sort((a, b) => cmpStr(b.lastCapturedAt, a.lastCapturedAt) || cmpStr(a.key, b.key))
-    .map(({ key, refs, record, repeats, why, lastCapturedAt }) => ({ key, refs, record, repeats, why, lastCapturedAt }));
 }
 
 /** unresolved 카드 — ref 단위(같은 trim(ref_raw)를 한 장으로), 대표 행이 먼저 들어온 순(대기열), 앞 limit장.

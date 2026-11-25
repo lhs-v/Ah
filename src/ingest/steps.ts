@@ -3,7 +3,7 @@ import { eq, and, ne, or } from "drizzle-orm";
 import { papers, ingestJobs, paperReception, paperReferences } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { extractPdfText, stripNul } from "./extract";
-import { resolveMetadataWithSource, type ResolvedMeta } from "./resolve";
+import { resolveMetadataWithSource, type KnownIdentity, type ResolvedMeta } from "./resolve";
 import { s2CitationContexts, s2References, type ReceptionItem, type ReferenceItem } from "./semantic-scholar";
 import { parseBibliography } from "@/citations/parse-references";
 import { writeS2Authors } from "./paper-authors";
@@ -14,7 +14,9 @@ import { rebuildEdgesForPaper } from "@/graph/edges";
 import { buildCitationsForPaper } from "@/citations/build";
 import { arxivMonthDate } from "./arxiv-date";
 import { recordCitationCount } from "./citation-history";
-import { fetchArxivPdf, fetchPdfFromUrl } from "./fetch-pdf";
+import { fetchArxivPdf, fetchPdfFromUrl, NoPdfError } from "./fetch-pdf";
+import { pdfSourceOf } from "./collect-rule";
+import { isBibliographyOnly, type NoPdfReason } from "@/papers/no-pdf";
 import { harvestCwcPaper } from "./harvest-cwc";
 import { cwcPaperByArxiv, cwcEvalsByPaper, cwcLeaderboardCount } from "./cwc";
 import { resolveVenueForPaper, hfFilterArxivOnce } from "./conferences";
@@ -24,12 +26,13 @@ import { localPdfPath, paperPdfFile, pdfStorageDir } from "@/papers/pdf-file";
 
 type StepDeps = {
   extractPdf: typeof extractPdfText;
-  /** 인박스 여정 §4.B — 메타와 함께 **경로**(arxiv_id|title_match|manual)를 돌려준다.
-   *  opts.override는 "[다른 논문]" 재해소(사람이 준 arXiv ID 우선). */
+  /** 인박스 여정 §4.B — 메타와 함께 **경로**(arxiv_id|title_match|manual|s2_id…)를 돌려준다.
+   *  opts.override는 "[다른 논문]" 재해소(사람이 준 arXiv ID 우선). opts.known은 수집 입구가 이미 아는 S2 신원(2026-11-25 — arXiv ID 없는 수집·포착
+   *  논문: 그 신원으로만 묻는다 — 본문이 없어도 서지가 붙고, 제목 검색을 타지 않는다. resolve.ts 0단). */
   resolve: (
     firstPage: string,
     arxivHint?: string | null,
-    opts?: { override?: boolean },
+    opts?: { override?: boolean; known?: KnownIdentity },
   ) => Promise<ResolvedMeta | null>;
   citations: (s2Id: string, limit: number) => Promise<ReceptionItem[]>;
   references: (s2Id: string) => Promise<ReferenceItem[]>;
@@ -48,7 +51,7 @@ export function makeSteps(
   deps: StepDeps = {
     extractPdf: extractPdfText,
     // arxivHint·opts를 3·4번째 인자 위치로 넘기려면 래핑(resolveMetadataWithSource의 2번째는 deps).
-    resolve: (firstPage: string, arxivHint?: string | null, opts?: { override?: boolean }) =>
+    resolve: (firstPage: string, arxivHint?: string | null, opts?: { override?: boolean; known?: KnownIdentity }) =>
       resolveMetadataWithSource(firstPage, undefined, arxivHint, opts),
     citations: s2CitationContexts,
     references: s2References,
@@ -65,15 +68,27 @@ export function makeSteps(
       if (!paper) throw new Error(`paper ${paperId} not found`);
       // 이미 실물화됨 — 다운로드 스킵(재부팅/중복 잡 idempotent). 곧바로 extract로.
       if (!paper.pdfPath) {
+        // 받을 곳(collect-rule pdfSourceOf — 수집 입구와 같은 순서): arXiv 정본 → S2 공개 PDF 주소(비-arXiv 수집 §3.2) → 없음.
+        // 공개 PDF를 얻지 못하면(받을 곳이 없다 · 주소가 PDF를 주지 않았다 — 다시 해도 같은 거절) 실패가 아니라 **서지만 있는 논문**이다
+        // (2026-11-25 — src/papers/no-pdf.ts): 그 사실을 적고 서지(metadata — S2 신원으로)로 잇는다. 잠깐의 실패(시간 초과·5xx·429)는 던져 재시도한다.
+        const source = pdfSourceOf(paper);
+        const noPdf = async (reason: NoPdfReason) => {
+          await db.update(papers).set({ noPdfReason: reason, noPdfAt: new Date() }).where(eq(papers.id, paperId));
+          // 반드시 이 갈래의 마지막 문장 — 재시도 시 metadata 잡 중복 생성 방지(extract 갈래와 같은 규율)
+          await db.insert(ingestJobs).values({ paperId, step: "metadata" });
+        };
+        if (source === null) return noPdf("no_open_pdf");
         let bytes: Uint8Array;
-        if (paper.arxivId) {
+        if (source === "arxiv") {
           // arXiv 우선 — openAccessPdfUrl이 있어도 arXiv 정본을 쓴다
-          bytes = await deps.fetchPdf(paper.arxivId);
-        } else if (paper.openAccessPdfUrl) {
-          // 비-arXiv 수집(§3.2): S2 openAccessPdf URL 폴백
-          bytes = await deps.fetchPdfUrl(paper.openAccessPdfUrl);
+          bytes = await deps.fetchPdf(paper.arxivId!);
         } else {
-          throw new Error(`paper ${paperId} has no arxivId or openAccessPdfUrl to fetch`);
+          try {
+            bytes = await deps.fetchPdfUrl(paper.openAccessPdfUrl!);
+          } catch (e) {
+            if (e instanceof NoPdfError) return noPdf(e.reason);
+            throw e;
+          }
         }
         await fs.mkdir(deps.storageDir, { recursive: true });
         const pdfPath = paperPdfFile(paperId, deps.storageDir);
@@ -110,17 +125,26 @@ export function makeSteps(
       // 이미 있는 두 칸으로 전달한다 — 정상 여정에서 'manual'은 언제나 확인 완료와 함께 오므로
       // ('manual' 성공 시 아래에서 둘을 같이 쓴다) "manual ∧ 미확인"은 빈 조합 = 충돌 없는 1회용 래치다.
       const override = paper.metaSource === "manual" && paper.metaConfirmedAt === null;
+      // 수집 입구가 이미 아는 S2 신원(2026-11-25): arXiv ID가 없는 논문인데 S2 id·DOI가 있고, 서지가 아직 없거나 그 신원으로 붙은 것 — 그 신원으로만 묻는다
+      // (본문이 없어도 서지가 붙는다 · 제목 검색을 타지 않아 도착 확인 카드가 서지 않는다 · 나중에 PDF를 붙여도 같은 길). 업로드·시드는 S2 id 없이 들어와
+      // 여기 해당하지 않고, 제목 검색으로 붙었던 논문(title_match)·사람이 고친 논문(manual)은 종전 길이다.
+      const known: KnownIdentity | null = !override && !paper.arxivId && (paper.metaSource == null || paper.metaSource === "s2_id") && (paper.s2Id || paper.doi)
+        ? { s2Id: paper.s2Id, doi: paper.doi }
+        : null;
       // arxivId 힌트: needs_review 재개 시 사용자가 수동 지정한 arxivId(본문 추출 실패 폴백).
       const resolved = await deps.resolve(
         paper.firstPage ?? "",
         paper.arxivId,
-        override ? { override: true } : undefined,
+        override ? { override: true } : known ? { known } : undefined,
       );
       if (!resolved) {
         await db.update(papers).set({ status: "needs_review" }).where(eq(papers.id, paperId));
         return;
       }
       const { meta, source } = resolved;
+      // 서지만 있는 논문인데 S2가 이제 arXiv ID를 준다(그 사이 arXiv 판이 생겼거나 공개 PDF가 arXiv 주소다 — semantic-scholar s2ArxivIdOf) → arXiv 논문이 된다:
+      // 까닭을 지우고 arXiv PDF를 받으러 간다(fetch_pdf → extract → metadata — 그때부터 보통 arXiv 논문의 길).
+      const toArxiv = isBibliographyOnly(paper) && meta.arxivId != null;
       // 중복 승격 병합 (§2.6): arxivId ∨ s2Id 일치 — 비-arXiv 논문(S2만 아는 경우) 방어 추가.
       // 새 행(지금 처리 중)을 기존 행으로 흡수하고 파이프라인을 여기서 끝낸다.
       // (기존 행은 이미 완주한 논문 — 후속 스텝 불필요.
@@ -152,7 +176,8 @@ export function makeSteps(
           title: meta.title,
           abstract: meta.abstract,
           venue: meta.venue,
-          publicationDate: meta.publicationDate ?? arxivMonthDate(meta.arxivId ?? paper.arxivId ?? null),
+          // 날짜가 없으면 arXiv 달 → S2 해(2026-11-25 — arXiv에 없는 옛 논문은 S2에 해만 있는 일이 많다: 해가 없으면 지도 시간 축에 자리가 없다).
+          publicationDate: meta.publicationDate ?? arxivMonthDate(meta.arxivId ?? paper.arxivId ?? null) ?? (meta.year != null ? String(meta.year) : null),
           arxivId: meta.arxivId,
           s2Id: meta.s2Id,
           // §2.1 계량 저장 — 업로드 파이프라인에서 수집 가능한 값을 즉시 저장.
@@ -172,6 +197,7 @@ export function makeSteps(
           // S2를 실제로 읽은 경로에서만 찍는다 — 폴백(arxiv_api·pdf_only)은 null로 남겨 두어야
           // s2 잡의 fillS2ForFallbackPapers(harvest.ts)가 "아직 S2 없음"을 알아본다.
           ...(meta.s2Id ? { s2FetchedAt: new Date() } : {}),
+          ...(toArxiv ? { noPdfReason: null, noPdfAt: null, status: "processing" as const } : {}),
         })
         .where(eq(papers.id, paperId));
       await recordCitationCount(db, paperId, meta.citationCount); // 인용 속도 재료(0072 — 인용 수가 없으면 점 없음)
@@ -189,8 +215,9 @@ export function makeSteps(
       // 소속은 같은 저자의 첫 쪽 값을 옮긴다 — S2 소속 문자열은 paper_authors에 쓰지 않는다(기관 스펙 §15.1).
       await writeS2Authors(db, paperId, meta.authors);
       // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 embed·cwc 잡 중복 생성 방지.
-      // embed·cwc는 metadata 완료 후 병렬 분기(단선 cwc는 체인 말단). 단일 insert로 원자화.
-      await db.insert(ingestJobs).values([{ paperId, step: "embed" }, { paperId, step: "cwc" }]);
+      // embed·cwc는 metadata 완료 후 병렬 분기(단선 cwc는 체인 말단). 단일 insert로 원자화. arXiv 논문이 된 서지만 논문은 PDF부터(위 toArxiv).
+      if (toArxiv) await db.insert(ingestJobs).values({ paperId, step: "fetch_pdf" });
+      else await db.insert(ingestJobs).values([{ paperId, step: "embed" }, { paperId, step: "cwc" }]);
     },
 
     async reception(db: Db, paperId: string) {
@@ -234,10 +261,11 @@ export function makeSteps(
     async embed(db: Db, paperId: string) {
       const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
       if (!paper) throw new Error(`paper ${paperId} not found`);
-      // 초록이 있으면 초록 우선(밀도 높음), 없으면 본문 앞부분. 8K자 절단은 요청 크기 상한일 뿐이다 —
+      // 초록이 있으면 초록 우선(밀도 높음), 없으면 본문 앞부분, 둘 다 없으면 제목(2026-11-25 — 초록도 본문도 없는 서지만 있는 논문: 벡터가 없으면
+      // 앵커에 들지 못해 지도에서 잔여로 떨어진다 · 본문이 있는 논문은 이 갈래에 오지 않는다). 8K자 절단은 요청 크기 상한일 뿐이다 —
       // 모델이 실제로 읽는 것은 앞 512토큰(embed의 truncate:true — embeddings/model.ts 머리주석)이라
       // 초록 우선 순서가 곧 벡터의 내용이다.
-      const source = (paper.abstract?.trim() || paper.fullText?.trim() || "").slice(0, 8_000);
+      const source = (paper.abstract?.trim() || paper.fullText?.trim() || paper.title?.trim() || "").slice(0, 8_000);
       if (source) {
         const vec = await deps.embed(source);
         await upsertEmbedding(db, paperId, embedModelName(), vec);

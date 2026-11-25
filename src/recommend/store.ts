@@ -86,8 +86,9 @@ export type ActResult = "ok" | "not_found" | "already";
 
 /**
  * 추천 한 편의 [+ 수집] — 논문 생성(collectPaper, 입장 경로 recommend/user)과 원장 기록(action collected·paper_id)을 **한 트랜잭션**에.
- * 이미 서재에 있으면(exists) 그 논문을 가리키며 collected로 적는다(그 편은 처리됐다). not_collectable(arXiv·OA PDF 없음)이면 원장을 건드리지
- * 않는다(행이 그대로 남아 [관심 없음]을 고를 수 있다). 이미 처리된 행은 덮지 않는다(action null인 행만).
+ * 이미 서재에 있으면(exists) 그 논문을 가리키며 collected로 적는다(그 편은 처리됐다). arXiv·공개 PDF가 없는 편은 서지만 있는 논문으로 들어온다
+ * (2026-11-25 — collectPaper). not_collectable(신원이 하나도 없다 — 추천 후보는 늘 S2 id가 있어 사실상 없다)이면 원장을 건드리지 않는다(행이 그대로
+ * 남아 [관심 없음]을 고를 수 있다). 이미 처리된 행은 덮지 않는다(action null인 행만).
  */
 export async function collectRecommended(db: Db, recommendationId: string, input: Omit<CollectInput, "entry">, now: Date): Promise<CollectResult> {
   return db.transaction(async (tx) => {

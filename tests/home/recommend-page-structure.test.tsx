@@ -16,7 +16,6 @@ import { TERM, tFull } from "@/app/terms";
 import { measureLine, MEASURE_BATCHES, pickMetric } from "@/recommend/measure";
 import { PickActions } from "@/app/recommend/pick-actions";
 import { RunJobButton } from "@/app/run-job-button";
-import { FS_BADGE } from "@/app/home/home-scale";
 
 const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), "utf8");
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
@@ -74,7 +73,7 @@ describe("/recommend 페이지 구조", () => {
     expect(src).toContain('loadSourceRows(db, "reception", SOURCE_ROWS)');
     expect(src).toContain('loadSourceRows(db, "search", SOURCE_ROWS)');
     expect(src.match(/<CollectButton /g)).toHaveLength(2); // 빈틈 표 + SourceTable(피인용·검색 공용)
-    expect(src.match(/: <NoPdfMark \/>/g)).toHaveLength(2); // 수집 경로가 없으면 자리를 비우지 않고 "PDF 없음"(0071)
+    expect(src).not.toContain("NoPdfMark"); // 2026-11-25 — PDF가 없어도 [+ 서지만 수집](collect-button collectLabel) — 옛 "PDF 없음" 표지는 걷었다
     expect(src).toContain('import { GapEvidence, GapTitle } from "./gap-cells";');
     expect(src).toContain("scrollMarginTop: NAV_BAR_H + GAP.inner"); // 앵커로 와도 sticky 내비 밑에 가리지 않는다
   });
@@ -146,19 +145,16 @@ describe("pickMetric — 자리별 지표 한 칸(2묶음 E)", () => {
 
 describe("PickActions · RunJobButton 렌더", () => {
   const base = { id: "00000000-0000-4000-8000-000000000001", s2Id: "S", arxivId: "2501.00001", openAccessPdfUrl: null, title: "T", action: null, paperId: null };
-  it("미처리 3갈래 — arXiv → [+ 수집] · 공개 PDF만 → [+ 수집] · 둘 다 없음 → 'PDF 없음'(배지 글자·muted·이유 title) · [관심 없음]은 늘", () => {
+  it("미처리 3갈래 — arXiv → [+ 수집] · 공개 PDF만 → [+ 수집] · 둘 다 없음 → [+ 서지만 수집](2026-11-25 — 서지만 있는 논문으로 들인다 · 그 뜻을 title로) · [관심 없음]은 늘", () => {
     const h = wrap(<PickActions row={base} />);
-    expect(h).toContain("+ 수집");
-    expect(h).not.toContain("PDF 없음");
+    expect(h).toContain(">+ 수집<");
     expect(h).toContain(">관심 없음<");
     const oaOnly = wrap(<PickActions row={{ ...base, arxivId: null, openAccessPdfUrl: "https://x.org/p.pdf" }} />);
-    expect(oaOnly).toContain("+ 수집");
-    expect(oaOnly).not.toContain("PDF 없음");
+    expect(oaOnly).toContain(">+ 수집<");
     const none = wrap(<PickActions row={{ ...base, arxivId: null }} />);
-    expect(none).not.toContain("+ 수집");
-    expect(none).toContain(`title="arXiv에도 공개 PDF에도 없어 본문을 받을 수 없다 — S2 페이지에서 직접 확인"`);
-    expect(none).toContain(`font-size:${FS_BADGE}px;color:var(--muted)`);
-    expect(none).toContain(">PDF 없음<");
+    expect(none).toContain(">+ 서지만 수집<");
+    expect(none).toContain(`title="arXiv에도 공개 PDF에도 없어 본문(PDF) 없이 서지만 들입니다 — PDF는 논문 페이지에서 올릴 수 있습니다"`);
+    expect(none).not.toContain("PDF 없음<");
     expect(none).toContain(">관심 없음<");
   });
   it("처리됨 — 수집함(논문 열기, ?from=/recommend) · 관심 없음(버튼 없음)", () => {

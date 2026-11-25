@@ -16,6 +16,7 @@ import { yearOf } from "@/lib/year";
 import { arxivMonthDate } from "@/ingest/arxiv-date";
 // 가스 별의 확인 결과(출처 은하수 v8.8 — 2026-11-19): 출처가 없는 논문의 "누구 차례" 술어 한 벌에서 한 낱말과 재확인 한 마디를 읽는다.
 import { venueGasState, venueRecheckNote } from "@/ops/venue-awaiting";
+import { isBibliographyOnly, type NoPdfReason } from "@/papers/no-pdf";
 
 // (구 CONCEPT_MIN_PAPERS(개념 승격 하한 3편)는 08-04 제거 — 승격 원천이던 wiki_links가 동결로 0행.)
 
@@ -85,6 +86,9 @@ export type G2Node = {
   //   unchecked 아직 찾아보지 않음(venue-awaiting venueGasState) · checkedAt = 그 확인의 날(ISO — 없으면 null) · note = 다음 재확인 날짜 또는 재확인을
   //   멈춘 까닭(venueRecheckNote — 인박스 선택 카드와 같은 한 마디). 출처가 있는 논문·스텁 = null. 범례·가스 카드의 나눔과 별 카드 한 줄의 재료.
   venueGas: { state: "none" | "unsure" | "unchecked"; checkedAt: string | null; note: string | null } | null;
+  // 서지만 있는 논문(2026-11-25 — 공개 PDF를 얻지 못해 본문이 없다, src/papers/no-pdf.ts isBibliographyOnly 한 술어)이면 그 까닭 · 아니면 null(스텁도 null).
+  //   지도가 속이 빈 옅은 별로 그리고(star-render bodiless) 별 카드가 까닭 한 마디와 `PDF 올리기 →`를 단다.
+  noPdf: NoPdfReason | null;
 };
 // cites: source=인용자(신)→피인용(구) — citations 방향쌍 고유·항상 directed(07-18 단일 원천화,
 // 동월 쌍은 build 시간 게이트가 원천 배제)(구 concept 링크 타입은 감사 B4에서 삭제 — kind 주석 참조)
@@ -155,6 +159,8 @@ export async function loadGraph2(db: Db, now: Date = new Date()): Promise<Graph2
         venueYear: papers.venueYear,
         venueCheckedAt: papers.venueCheckedAt,
         venueCheck: papers.venueCheck,
+        pdfPath: papers.pdfPath,
+        noPdfReason: papers.noPdfReason,
       })
       // F-1 §6.6: query2는 전량 전달(mapStatus 실어서) — 도크(shelved 목록)·통계 대비. 렌더·히트·레이아웃
       //   필터(active만)는 graph3-client 몫. pending_entry는 클라 렌더 필터에서 자연 제외(active 아님).
@@ -416,6 +422,7 @@ export async function loadGraph2(db: Db, now: Date = new Date()): Promise<Graph2
           checkedAt: p.venueCheckedAt ? p.venueCheckedAt.toISOString() : null,
           note: venueRecheckNote({ ...p, venue: null, venueVerifyAttempts: 0 }, now),
         },
+        noPdf: isBibliographyOnly(p) ? p.noPdfReason : null,
       };
     }),
     // (구 개념 노드 주입은 08-04 제거 — 위 승격 집계와 함께 소멸. kind "concept"도 B4에서 계약째 삭제.)
@@ -525,6 +532,7 @@ export async function loadGraph2(db: Db, now: Date = new Date()): Promise<Graph2
       venueYear: null,
       arxivT: null,
       venueGas: null,
+      noPdf: null,
     });
     // 간선: 인용 논문 → 스텁 (kind "stub")
     for (const pid of gap.pids) {
@@ -584,6 +592,7 @@ export async function loadGraph2(db: Db, now: Date = new Date()): Promise<Graph2
       venueYear: null,
       arxivT: null,
       venueGas: null,
+      noPdf: null,
     });
     for (const pid of referencingPapers) {
       stubLinks.push({ source: pid, target: stubId, type: "stub", weight: 1, directed: true });

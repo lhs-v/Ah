@@ -3,7 +3,7 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { taskDetail } from "@/classify/lens-queries";
 import { TaskMarkdown } from "@/app/lens-markdown";
-import { CollectButton } from "@/app/collect-button";
+import { CollectButton, canCollect } from "@/app/collect-button";
 import { backLabel, backTarget, withFrom } from "@/app/nav-back";
 import { clampInline } from "@/app/ui";
 import {
@@ -179,7 +179,8 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
             이 태스크의 논문들이 공통으로 인용하지만 아직 서재에 없는 논문입니다.
           </p>
           {detail.candidates.map((c, i) => {
-            const collectable = c.citedArxivId != null || c.citedOpenAccessPdfUrl != null;
+            // 수집 입구와 같은 규칙(collect-rule canCollect — 2026-11-25부터 PDF가 없어도 S2 신원이 있으면 서지만 있는 논문으로 들인다 · 버튼 글자가 갈래를 말한다).
+            const collectable = canCollect({ arxivId: c.citedArxivId, openAccessPdfUrl: c.citedOpenAccessPdfUrl, s2Id: c.citedS2Id });
             return (
               <div
                 key={c.citedS2Id ?? c.citedArxivId ?? i}

@@ -31,7 +31,7 @@ const STAGE_RANK: Record<Exclude<JourneyStage, "done">, number> = { repair: 0, c
 export const loadJourneyQueue = cache(async function loadJourneyQueue(db: Db): Promise<JourneyQueue> {
   const rows = await db
     .select({
-      id: papers.id, title: papers.title, status: papers.status, pdfPath: papers.pdfPath,
+      id: papers.id, title: papers.title, status: papers.status, pdfPath: papers.pdfPath, noPdfReason: papers.noPdfReason,
       metaSource: papers.metaSource, metaConfirmedAt: papers.metaConfirmedAt,
       createdAt: papers.createdAt,
       mapStatus: papers.mapStatus,
@@ -49,6 +49,7 @@ export const loadJourneyQueue = cache(async function loadJourneyQueue(db: Db): P
     const stage = getJourneyStage({
       status: r.status,
       pdfPath: r.pdfPath,
+      noPdfReason: r.noPdfReason,
       metaSource: r.metaSource,
       metaConfirmedAt: r.metaConfirmedAt,
     });

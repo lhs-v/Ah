@@ -22,7 +22,7 @@ import { NAV_BAR_H, NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import { fmtAbs } from "@/app/format-time";
 import { RunJobAction } from "@/app/run-job-button";
-import { CollectButton, NoPdfMark, canCollect } from "@/app/collect-button";
+import { CollectButton, canCollect } from "@/app/collect-button";
 import { CONTENT_MAX_W, FS, GAP, PAGE_PAD, READ_MEASURE_W, TABLE_ROW_H } from "@/app/home/home-scale";
 import { GapEvidence, GapTitle } from "./gap-cells";
 import { PickActions } from "./pick-actions";
@@ -73,7 +73,7 @@ function SourceTable({ rows, evidenceLabel, evidence }: { rows: SourceRow[]; evi
             <td style={cell}>
               {canCollect(r)
                 ? <CollectButton input={{ s2Id: r.s2Id, arxivId: r.arxivId, title: r.title, openAccessPdfUrl: r.openAccessPdfUrl }} />
-                : <NoPdfMark />}
+                : null}
             </td>
           </tr>
         ))}
@@ -256,9 +256,9 @@ export default async function RecommendPage(props: { searchParams: Promise<{ fro
                 <td style={mutedNumCell}>{g.citedCitationCount != null ? g.citedCitationCount.toLocaleString() : "—"}</td>
                 <td style={cell}><GapEvidence papers={g.citerIds.map((id) => ({ id, title: titles.get(id) ?? null }))} /></td>
                 <td style={cell}>
-                  {canCollect({ arxivId: g.citedArxivId, openAccessPdfUrl: g.citedOpenAccessPdfUrl })
+                  {canCollect({ arxivId: g.citedArxivId, openAccessPdfUrl: g.citedOpenAccessPdfUrl, s2Id: g.citedS2Id })
                     ? <CollectButton input={{ s2Id: g.citedS2Id, arxivId: g.citedArxivId, title: g.citedTitle, openAccessPdfUrl: g.citedOpenAccessPdfUrl }} />
-                    : <NoPdfMark />}
+                    : null}
                 </td>
               </tr>
             ))}

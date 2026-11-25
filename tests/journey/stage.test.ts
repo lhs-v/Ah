@@ -10,6 +10,7 @@ import { getJourneyStage, isAwaitingNotes, type JourneyStageInput } from "@/jour
 const base: JourneyStageInput = {
   status: "ready",
   pdfPath: "/papers/p.pdf",
+  noPdfReason: null,
   metaSource: "arxiv_id",
   metaConfirmedAt: null,
 };
@@ -19,6 +20,19 @@ describe("getJourneyStage — 순서 고정(repair → confirm_meta → done)", 
     expect(getJourneyStage({ ...base, status: "failed" })).toBe("repair");
     expect(getJourneyStage({ ...base, status: "needs_review" })).toBe("repair");
     expect(getJourneyStage({ ...base, pdfPath: null })).toBe("repair");
+  });
+
+  // 서지만 있는 논문(2026-11-25 — 공개 PDF를 얻지 못한 까닭이 적힌 논문): PDF가 없어도 할 일이 아니다(카드·대기 수 없음 — 인박스 H6).
+  //   실패·검토 대기는 여전히 복구다(까닭과 무관 — 그건 기계가 끝내지 못한 일). PDF를 붙이면 까닭이 지워진다(attach-pdf — 그때부터 보통 논문).
+  it("PDF가 없어도 받을 곳이 없어서면(서지만 있는 논문) done — 까닭 셋 모두 · 실패·검토 대기는 그대로 repair", () => {
+    for (const noPdfReason of ["no_open_pdf", "blocked", "gone"] as const) {
+      expect(getJourneyStage({ ...base, pdfPath: null, noPdfReason })).toBe("done");
+      expect(getJourneyStage({ ...base, pdfPath: null, noPdfReason, status: "processing" })).toBe("done");
+      expect(getJourneyStage({ ...base, pdfPath: null, noPdfReason, status: "failed" })).toBe("repair");
+      expect(getJourneyStage({ ...base, pdfPath: null, noPdfReason, status: "needs_review" })).toBe("repair");
+    }
+    // 까닭이 없는 PDF 없음은 종전대로 복구(받다 멈춘 논문)
+    expect(getJourneyStage({ ...base, pdfPath: null, noPdfReason: null })).toBe("repair");
   });
 
   it("repair는 메타 확인을 이긴다", () => {

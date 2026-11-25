@@ -22,7 +22,8 @@ describe("여정 상수 어휘(0048)", () => {
   it("계약 표 그대로(값·순서)", () => {
     // 0048 계약 3종 + 폴백 사슬 2종(2026-09-20 — 텍스트 enum이라 DDL 없음, 0048 이후 마이그레이션도
     // 없다). 순서는 "S2 경로 3 → S2 밖 폴백 2" — 뒤에 덧붙이기만 한다(기존 행의 뜻이 안 흔들린다).
-    expect([...META_SOURCES]).toEqual(["arxiv_id", "title_match", "manual", "arxiv_api", "pdf_only"]);
+    // + s2_id(2026-11-25 — 수집 입구가 아는 S2 신원으로 붙은 서지 · 서지만 있는 논문의 길, 무음).
+    expect([...META_SOURCES]).toEqual(["arxiv_id", "title_match", "manual", "arxiv_api", "pdf_only", "s2_id"]);
     // 실행 구조 리뉴얼 0051 — partial 신설(정본 src/jobs/ids.ts JOB_STATUSES).
     expect([...JOB_STATUSES]).toEqual(["ok", "partial", "failed", "blocked", "aborted"]);
     // 개념 층 K6 — 정리 단계가 폐지되며 그 단계 전용 상수도 사라졌다(소비처 0 실측).

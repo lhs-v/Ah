@@ -25,7 +25,6 @@ import { CONTENT_MAX_W, FS, GAP, PAGE_PAD } from "@/app/home/home-scale";
 import AbsorbedNotices from "@/app/home/absorbed-notice";
 import InboxRail from "./inbox-rail";
 import InboxStage from "./inbox-stage";
-import OutsideLibrary from "./outside-library";
 import { LeadMissingLine, LlmTurnLine, LlmTurnList, exitTarget, mutedLine, streamHref } from "./stage-parts";
 
 // /inbox = 사람이 판단해야 끝나는 일의 유일한 처리 화면(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §0 H1 · §3).
@@ -78,8 +77,8 @@ export default async function InboxPage(props: {
   let stage: ReactNode;
   if (stream === "repair") {
     // 수집 복구·메타 확인 — 옛 링크(?paper=·?expand=)가 가리킨 논문 카드를 맨 앞에. 흡수 알림은 카드 위(홈 정리 블록과 같은
-    // 컴포넌트 — 제목 링크의 복귀처만 이 흐름), 상한·노트 대기는 아래 한 줄.
-    // 서재 밖 논문(arXiv에 없는 대화 포착 — 2026-11-24)은 노트 대기 줄 아래 접힌 회색 목록(기록 — 대기 수 밖).
+    // 컴포넌트 — 제목 링크의 복귀처만 이 흐름), 상한·노트 대기는 아래 한 줄. 서지만 있는 논문(공개 PDF를 얻지 못한 논문 — 2026-11-25)은 할 일이 아니라
+    // 여기 오지 않는다(여정 단계 — src/journey/stage.ts · 논문 페이지에서 PDF를 올릴 수 있다).
     const lead = journeyParams.paper ?? journeyParams.expand;
     const deck = await loadRepairDeck(db, lead);
     const status = [
@@ -96,10 +95,9 @@ export default async function InboxPage(props: {
             {deck.absorbedNotices.length > 0 && <AbsorbedNotices notices={deck.absorbedNotices} from={streamHref("repair", null)} />}
           </>
         ) : undefined}
-        below={status.length > 0 || deck.outside.length > 0 ? (
+        below={status.length > 0 ? (
           <>
             {status.map((s) => <p key={s} style={mutedLine}>{s}</p>)}
-            <OutsideLibrary items={deck.outside} />
           </>
         ) : undefined}
       />

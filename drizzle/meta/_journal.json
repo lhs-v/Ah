@@ -554,6 +554,13 @@
       "when": 1795516101092,
       "tag": "0078_capture_s2_answer",
       "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1795570052073,
+      "tag": "0079_no_pdf",
+      "breakpoints": true
     }
   ]
 }

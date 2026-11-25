@@ -44,7 +44,7 @@ export async function loadJourneyCardsData(db: Db, paperIds: string[]): Promise<
   if (paperIds.length === 0) return [];
   const rows = await db
     .select({
-      id: papers.id, title: papers.title, status: papers.status, pdfPath: papers.pdfPath,
+      id: papers.id, title: papers.title, status: papers.status, pdfPath: papers.pdfPath, noPdfReason: papers.noPdfReason,
       arxivId: papers.arxivId, s2Id: papers.s2Id, venue: papers.venue, publicationDate: papers.publicationDate,
       firstPage: papers.firstPage,
       metaSource: papers.metaSource, metaConfirmedAt: papers.metaConfirmedAt,
@@ -56,6 +56,7 @@ export async function loadJourneyCardsData(db: Db, paperIds: string[]): Promise<
     stage: getJourneyStage({
       status: paper.status,
       pdfPath: paper.pdfPath,
+      noPdfReason: paper.noPdfReason,
       metaSource: paper.metaSource,
       metaConfirmedAt: paper.metaConfirmedAt,
     }),

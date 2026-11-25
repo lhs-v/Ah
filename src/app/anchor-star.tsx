@@ -9,6 +9,7 @@ import { anchorInks, parseHex } from "@/graph/light-color";
 import { RESIDUAL_HUE } from "@/anchors/palette";
 import {
   ANCHOR_STAR_CORE_FRAC, ANCHOR_STAR_MID_FRAC, ANCHOR_STAR_GLOW_MUL, ANCHOR_BAR_GLOW_PX, ANCHOR_BAR_GLOW_ALPHA, ANCHOR_RESIDUAL_RING_PX,
+  ANCHOR_BIBLIO_ALPHA,
 } from "@/graph/fx-scale";
 
 const pct = (f: number) => Math.round(f * 100);
@@ -48,12 +49,14 @@ export function anchorEdgeStyle(hue: string, width: number, base?: string): CSSP
   };
 }
 
-export function anchorStarStyle(hue: string, size: number): CSSProperties {
+/** hollow = 서지만 있는 별(2026-11-25 — 본문 PDF가 없는 논문): 지도와 같은 **속이 빈 옅은 별** — 앵커 색 빈 고리 + 알파 ANCHOR_BIBLIO_ALPHA(번지지 않는다).
+ *  잔여는 원래 빈 고리라 hollow면 거기에 옅음만 더한다. */
+export function anchorStarStyle(hue: string, size: number, hollow = false): CSSProperties {
   const { core, mid, glow } = anchorInks(hue);
-  if (isResidualHue(hue)) {
+  if (isResidualHue(hue) || hollow) {
     return {
       display: "inline-block", width: size, height: size, borderRadius: 999, flex: "0 0 auto", boxSizing: "border-box",
-      background: "transparent", border: `${ANCHOR_RESIDUAL_RING_PX}px solid ${mid}`,
+      background: "transparent", border: `${ANCHOR_RESIDUAL_RING_PX}px solid ${mid}`, ...(hollow ? { opacity: ANCHOR_BIBLIO_ALPHA } : {}),
     };
   }
   return {
@@ -64,6 +67,6 @@ export function anchorStarStyle(hue: string, size: number): CSSProperties {
   };
 }
 
-export function AnchorStar({ hue, size, style }: { hue: string; size: number; style?: CSSProperties }) {
-  return <span aria-hidden style={{ ...anchorStarStyle(hue, size), ...style }} />;
+export function AnchorStar({ hue, size, style, hollow = false }: { hue: string; size: number; style?: CSSProperties; hollow?: boolean }) {
+  return <span aria-hidden style={{ ...anchorStarStyle(hue, size, hollow), ...style }} />;
 }

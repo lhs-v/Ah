@@ -11,6 +11,8 @@ import { CARD_STATUSES, FAMILIES, KIND_IDS, SUBJECT_KINDS } from "../spotlight/k
 import type { CardFactors, CardPayload } from "../spotlight/types";
 // 대화 포착 어휘(2026-10-19 MCP 커넥터 포착 §4-5). 상대 경로인 이유는 위 ../jobs/ids와 같다.
 import { CAPTURE_RESOLVED_BY, CAPTURE_SURFACES, type CaptureS2Record } from "../capture/vocab";
+// 서지만 있는 논문 어휘(2026-11-25 — 공개 PDF를 얻지 못한 까닭). 상대 경로인 이유는 위 ../jobs/ids와 같다.
+import { NO_PDF_REASONS } from "../papers/no-pdf";
 // 추천 어휘·형(2026-10-21 추천 스펙 §2·§3). 상대 경로인 이유는 위 ../jobs/ids와 같다. types는 타입만 — 번들에서 지워진다.
 import { RECOMMEND_ACTIONS, RECOMMEND_EXCLUDED, RECOMMEND_SLOTS, RECOMMEND_TRIGGERS } from "../recommend/vocab";
 import type { CandidateSources, InterestProfile, LlmHint, PickComponents, ProfileSnapshot } from "../recommend/types";
@@ -22,9 +24,11 @@ import type { CandidateSources, InterestProfile, LlmHint, PickComponents, Profil
  *  arxiv_api = S2가 모르는 논문을 arXiv Atom API로 붙인 경로(계량·venue 없음 — s2 잡의
  *  fillS2ForFallbackPapers가 나중에 채운다) · pdf_only = 첫 페이지에서 제목만 추정한 경로(서지 미확인).
  *  null = 확인 불필요(구 데이터·중복 흡수).
+ *  s2_id = 수집 입구가 이미 아는 S2 논문(S2 id, 없으면 DOI)을 그대로 물은 경로(2026-11-25 — arXiv ID 없는 수집·포착 논문, 무음·확인 불필요:
+ *  S2가 준 신원이다 — 본문이 없어도 서지가 붙는다, resolve.ts 0단). 제목 검색을 타지 않으므로 도착 확인 카드가 서지 않는다.
  *  텍스트 enum이라 값 추가에 DDL(마이그레이션)이 없다 — 표시 문구는 app/display-helpers.ts
  *  metaSourceBadge 한 곳뿐이고, 단계 판정(journey/stage.ts)은 title_match만 본다. */
-export const META_SOURCES = ["arxiv_id", "title_match", "manual", "arxiv_api", "pdf_only"] as const;
+export const META_SOURCES = ["arxiv_id", "title_match", "manual", "arxiv_api", "pdf_only", "s2_id"] as const;
 export type MetaSource = (typeof META_SOURCES)[number];
 
 /** 입장 경로(2026-10-19 사용자 결정 — papers.entry_via·0068): 논문이 서재에 **어떤 경로로** 들어왔나. kind(uploaded/external)는
@@ -106,6 +110,11 @@ export const papers = pgTable("papers", {
   tldr: text("tldr"),
   doi: text("doi"),
   openAccessPdfUrl: text("open_access_pdf_url"),
+  // 서지만 있는 논문(2026-11-25 · 0079 — 추가만, 둘 다 nullable): 공개 PDF를 얻지 못한 까닭과 그 까닭을 확인한 때 — **한 사실**(src/papers/no-pdf.ts).
+  //   쓰기 = 수집 입구 collectPaper(받을 곳 없음 — no_open_pdf)·인입 fetch_pdf(주소가 PDF를 주지 않음 — blocked·gone) · 지우기 = PDF 붙이기(attach-pdf)와
+  //   metadata가 arXiv ID를 새로 받아 arXiv PDF를 받으러 갈 때. 읽기 = isBibliographyOnly 한 술어(여정 단계가 할 일에서 뺀다 · 지도·카드·논문 페이지·서재 목록).
+  noPdfReason: text("no_pdf_reason", { enum: NO_PDF_REASONS }),
+  noPdfAt: timestamp("no_pdf_at"),
   // (구 citationYears 수용 곡선은 07-17 철거 — 연도 수집이 S2 부하로 07-14 제외된 뒤 레거시 잔재였다. 0019에서 컬럼 drop.)
   s2FetchedAt: timestamp("s2_fetched_at"),
   // ── 지도 멤버십(F-1 §6.6) — 온보딩·셸빙 ──

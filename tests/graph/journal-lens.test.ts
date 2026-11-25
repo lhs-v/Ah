@@ -10,11 +10,11 @@ import { KIND_GLYPH as UI_GLYPH } from "@/app/graph/journal/journal-ui";
 
 const T0 = Date.UTC(2026, 9, 20, 1, 0);
 const star = (id: string, min: number): JournalStar => ({
-  id, title: id, anchorId: null, hue: "#888", createdAt: new Date(T0 + min * 60_000), noteReady: false, visited: false,
+  id, title: id, anchorId: null, hue: "#888", createdAt: new Date(T0 + min * 60_000), noteReady: false, visited: false, bibliographyOnly: false,
 });
 const rv = (paperId: string, from: string): Revisit => ({ paperId, fromSessionId: from, title: paperId, anchorId: null, hue: "#888", at: new Date(T0) });
 const session = (id: string, kind: SessionKind, min: number, papers: JournalStar[], revisits: Revisit[] = [], unresolved = 0): Session => ({
-  id, kind, label: `L-${id}`, why: null, at: new Date(T0 + min * 60_000), day: "2026-10-20", topics: [], papers, revisits, unresolved, outside: 0, batch: null,
+  id, kind, label: `L-${id}`, why: null, at: new Date(T0 + min * 60_000), day: "2026-10-20", topics: [], papers, revisits, unresolved, batch: null,
 });
 
 // at 오름차순 — seed(0분) · chat A(60분) · chat B(60분, 같은 시각) · recommend(120분)
@@ -25,7 +25,7 @@ const journal: Journal = {
     session("chat:app:b", "chat", 60, [star("p5", 60)], [rv("p1", "seed")]),
     session("recommend:x", "recommend", 120, [star("p6", 120)], [rv("p3", "chat:code:a")]),
   ],
-  threads: [], anchors: [], totals: { stars: 6, revisitedStars: 2, revisits: 3, unresolved: 2, outside: 0 },
+  threads: [], anchors: [], totals: { stars: 6, revisitedStars: 2, revisits: 3, unresolved: 2 },
 };
 const lens = toLens(journal);
 

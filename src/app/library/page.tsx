@@ -29,6 +29,8 @@ import { withFrom } from "../nav-back";
 import { tFull } from "../terms";
 import { CONTENT_MAX_W, FS, FS_BADGE, PAGE_PAD } from "../home/home-scale";
 import { AnchorStar, anchorEdgeStyle } from "../anchor-star";
+import { BIBLIO_ONLY, isBibliographyOnly, noPdfReasonLine } from "@/papers/no-pdf";
+import { fmtDayKo } from "../format-time";
 
 // 앵커 묶음: 서재 칩·행 색은 앵커(요청당 로더 1회 — 소속은 저장하지 않고 읽기 시 계산). 어느 앵커에도 안 든 논문은 잔여(회색).
 
@@ -214,6 +216,8 @@ export default async function LibraryPage({
         // 서지 출처 배지(2026-09-20 폴백 사슬) — S2 밖 경로(arxiv_api·pdf_only)만. 문구는
         // 논문 페이지 헤더와 같은 원천(display-helpers metaSourceBadge).
         const metaBadge = metaSourceBadge(p.metaSource);
+        // 서지만 있는 논문(2026-11-25 — 본문 PDF 없음, src/papers/no-pdf.ts 한 술어): 앵커 별 점이 지도와 같은 속이 빈 옅은 별 + 표지 한 마디(title = 까닭·확인한 날).
+        const biblioOnly = isBibliographyOnly(p) && p.noPdfReason != null;
         return (
           <Link key={p.id} href={withFrom(`/papers/${p.id}`, selfPath)} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
             <article
@@ -248,7 +252,7 @@ export default async function LibraryPage({
               </div>
               {/* ② 색점 + 레인명 + PaperMetaLine */}
               <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3, minWidth: 0 }}>
-                <AnchorStar hue={rowArea.hue} size={7} />
+                <AnchorStar hue={rowArea.hue} size={7} hollow={biblioOnly} />
                 <span style={{ fontSize: FS[0], color: "var(--muted)", flex: "0 0 auto" }}>{rowArea.name}</span>
                 <span style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
                   <PaperMetaLine
@@ -264,7 +268,16 @@ export default async function LibraryPage({
                     org={org}
                   />
                 </span>
-                {/* 마이크로 뱃지(11px muted) — 서지 출처·공식 저장소 ★·모델 수·혜성 */}
+                {/* 마이크로 뱃지(11px muted) — 서지만 있는 논문·서지 출처·공식 저장소 ★·모델 수·혜성 */}
+                {biblioOnly && (
+                  <span
+                    data-no-pdf=""
+                    style={{ fontSize: FS_BADGE, color: "var(--muted)", flex: "0 0 auto", whiteSpace: "nowrap" }}
+                    title={`본문(PDF) 없음 — ${noPdfReasonLine(p.noPdfReason!, p.noPdfAt ? fmtDayKo(p.noPdfAt) : null)}`}
+                  >
+                    {BIBLIO_ONLY}
+                  </span>
+                )}
                 {metaBadge && (
                   <span
                     style={{

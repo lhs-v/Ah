@@ -1,6 +1,6 @@
 /**
- * 논문 한 편의 여정 단계(2026-09-19 인박스 여정 스펙 §3.1) — **새 표 없이** papers 컬럼 3개에서
- * 파생하는 순수 함수.
+ * 논문 한 편의 여정 단계(2026-09-19 인박스 여정 스펙 §3.1) — **새 표 없이** papers 컬럼(status·pdf_path·meta_source·meta_confirmed_at, 2026-11-25부터
+ * + no_pdf_reason — 서지만 있는 논문)에서 파생하는 순수 함수.
  *
  * 규칙을 여기 한 벌만 둔다: /inbox 여정 큐·카드 로더·Home 정리 블록은 물론
  * `getPaperNextAction`(src/insights/paper-next-action.ts)도 이 함수를 호출해 repair·confirm_meta를
@@ -21,12 +21,15 @@
  * drizzle 테이블 실물을 클라 번들로 끌고 온다(entity-kind-tables.ts와 같은 분리 규율).
  */
 import type { MetaSource } from "@/db/schema";
+import { isBibliographyOnly, type NoPdfReason } from "@/papers/no-pdf";
 
 export type JourneyStage = "repair" | "confirm_meta" | "done";
 
 export type JourneyStageInput = {
   status: "processing" | "needs_review" | "ready" | "failed";
   pdfPath: string | null;
+  /** 공개 PDF를 얻지 못한 까닭(papers.no_pdf_reason — 0079). 있으면 PDF가 없어도 할 일이 아니다(서지만 있는 논문 — src/papers/no-pdf.ts). */
+  noPdfReason: NoPdfReason | null;
   metaSource: MetaSource | null;
   metaConfirmedAt: Date | null;
 };
@@ -37,7 +40,10 @@ export type JourneyStageInput = {
 /** 여정 §3.1 표 — 위에서부터 **첫 번째 참인 단계**가 현재 단계다(순서가 곧 우선순위). */
 export function getJourneyStage(i: JourneyStageInput): JourneyStage {
   // 1 복구 — 읽을 PDF도 붙일 서지도 없는 상태. status가 실패·검토대기면 pdf 유무와 무관하다.
-  if (i.status === "failed" || i.status === "needs_review" || i.pdfPath == null) return "repair";
+  if (i.status === "failed" || i.status === "needs_review") return "repair";
+  //   PDF가 없는 것은 **받을 곳이 없어서**가 아니면 복구다(2026-11-25 — 서지만 있는 논문). 공개 PDF가 없거나 사이트가 막아 받지 못한 논문은
+  //   기계가 끝낸 일이라 사람 할 일이 아니다: 카드도 대기 수도 없다(인박스 H6). PDF를 올리면 본문이 생긴다(논문 페이지 — 원하면 하는 일).
+  if (i.pdfPath == null && !isBibliographyOnly(i)) return "repair";
   // 2 도착 확인 — 제목 검색으로 붙은 메타만 사람에게 묻는다(arXiv ID 직접·힌트 경로는 무음 — D3).
   if (i.metaSource === "title_match" && i.metaConfirmedAt == null) return "confirm_meta";
   // 3 완료 — 큐에서 저절로 사라진다(D2 자동 판정).

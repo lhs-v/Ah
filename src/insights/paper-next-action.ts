@@ -2,6 +2,7 @@ import { withFrom } from "@/app/nav-back";
 import { SUMMARY_KEY } from "@/notes/types";
 import { getJourneyStage } from "@/journey/stage";
 import type { MetaSource } from "@/db/schema";
+import type { NoPdfReason } from "@/papers/no-pdf";
 
 export type PaperNextActionKind = "repair" | "triage" | "continue" | "review" | "note" | "explore";
 
@@ -32,6 +33,8 @@ export type PaperNextActionInput = {
   paperId: string;
   paperStatus: "processing" | "needs_review" | "ready" | "failed";
   pdfPath: string | null;
+  /** 공개 PDF를 얻지 못한 까닭(서지만 있는 논문 — 여정 단계가 할 일에서 뺀다, src/papers/no-pdf.ts). */
+  noPdfReason: NoPdfReason | null;
   /** 여정 단계 입력(여정 §3.1) — 규칙은 getJourneyStage 한 곳에만 산다. 분류 단계(2026-09-20)와
    *  정리 단계(개념 층 K6)가 차례로 폐지되며 그 입력들도 함께 사라졌다. */
   metaSource: MetaSource | null;
@@ -57,6 +60,7 @@ export function getPaperNextAction(input: PaperNextActionInput): PaperNextAction
   const stage = getJourneyStage({
     status: input.paperStatus,
     pdfPath: input.pdfPath,
+    noPdfReason: input.noPdfReason,
     metaSource: input.metaSource,
     metaConfirmedAt: input.metaConfirmedAt,
   });

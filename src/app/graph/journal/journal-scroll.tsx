@@ -12,7 +12,7 @@ import type { Journal, Session } from "@/journal/sessions";
 import { fmtAbs, fmtDate } from "@/app/format-time";
 import { withFrom } from "@/app/nav-back";
 import { inboxHref } from "@/inbox/streams";
-import { OUTSIDE_LIBRARY_ANCHOR } from "@/app/inbox/outside-words";
+import { BIBLIO_ONLY } from "@/papers/no-pdf";
 import { DOT_D, FS, FS_BADGE, GAP, LIST_ROW_H } from "@/app/home/home-scale";
 import {
   DATE_W, FOLD_DAYS, GLYPH_W, Icon, JOURNAL_PATH, KIND_GLYPH, KIND_NAME, LABEL_W, RevisitMark, STAR_GAP, STAR_LINE_H, STAR_R,
@@ -23,10 +23,8 @@ const MUTED = { color: "var(--muted)" } as const;
 /** 질문 칸 왼쪽 끝 — 계보 줄·펼침 본문이 여기서 시작한다(날짜 + 글리프 + 칸 사이 둘). */
 const BODY_INDENT = DATE_W + GLYPH_W + GAP.inner * 2;
 const repairHref = withFrom(inboxHref("repair"), JOURNAL_PATH);
-/** 서재 밖 논문 목록(인박스 수집 복구 카드 아래 회색 기록 — src/app/inbox/outside-library.tsx의 자리 id). */
-const outsideHref = `${repairHref}#${OUTSIDE_LIBRARY_ANCHOR}`;
-/** 서재 밖 논문의 설명(세션 줄 title · 펼침 본문) — 기관 스펙 §17.1 용어집. */
-const OUTSIDE_TITLE = "대화에서 다뤘지만 arXiv에 없는 논문(Semantic Scholar 확인) — 서재는 arXiv 논문만 들인다. 대화 기록은 남는다";
+/** 별 한 개의 상태 덧말 — 노트가 있으면 없음 · 서지만 있는 논문(본문이 없어 노트를 기다리지 않는다 — 2026-11-25) · 그 밖은 "노트 전". */
+const noteTail = (p: { noteReady: boolean; bibliographyOnly: boolean }) => (p.noteReady ? "" : p.bibliographyOnly ? ` · ${BIBLIO_ONLY}` : " · 노트 전");
 /** 세션 행 → 지도(일지 2묶음): /graph?session=sN — 지도가 이 질문을 고정(별자리·관측 기록 줄)한 채로 연다(journal-lens 같은 slot). */
 const mapHref = (slot: string) => withFrom(`/graph?session=${slot}`, JOURNAL_PATH);
 
@@ -54,7 +52,7 @@ function StarLine({ s, ctx }: { s: Session; ctx: Ctx }) {
   return (
     <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", alignContent: "center", gap: STAR_GAP, minHeight: STAR_LINE_H, minWidth: 0 }}>
       {stars.map((p) => (
-        <a key={p.id} href={starHref(p.id)} title={`${p.title}\n${ctx.anchorName.get(anchorKey(p.anchorId)) ?? "잔여"}${p.noteReady ? "" : " · 노트 전"}${p.visited ? " · 열어 봄" : ""}`}>
+        <a key={p.id} href={starHref(p.id)} title={`${p.title}\n${ctx.anchorName.get(anchorKey(p.anchorId)) ?? "잔여"}${noteTail(p)}${p.visited ? " · 열어 봄" : ""}`}>
           <Cell><StarMark className="jr-star" cx={0} cy={0} hue={p.hue} noteReady={p.noteReady} visited={p.visited} /></Cell>
         </a>
       ))}
@@ -92,7 +90,7 @@ function LineageLine({ s, journal, ctx }: { s: Session; journal: Journal; ctx: C
   );
 }
 
-/** 펼침 본문 — 이유 전문 · 별 목록 · 다시 본 별(원래 세션 링크) · 못 찾은 별 · 서재 밖 논문. */
+/** 펼침 본문 — 이유 전문 · 별 목록 · 다시 본 별(원래 세션 링크) · 못 찾은 별. */
 function SessionBody({ s, ctx }: { s: Session; ctx: Ctx }) {
   return (
     <div style={{ padding: `0 0 ${GAP.inner}px ${BODY_INDENT}px`, fontSize: FS[0] }}>
@@ -104,7 +102,7 @@ function SessionBody({ s, ctx }: { s: Session; ctx: Ctx }) {
               <Icon><StarMark cx={0} cy={0} hue={p.hue} noteReady={p.noteReady} visited={p.visited} /></Icon>{" "}
               <Link href={starHref(p.id)} style={{ color: "var(--link)" }}>{p.title}</Link>{" "}
               <span style={{ ...MUTED, fontSize: FS_BADGE }}>
-                {ctx.anchorName.get(anchorKey(p.anchorId)) ?? "잔여"} · {fmtDate(p.createdAt)}{p.noteReady ? "" : " · 노트 전"}{p.visited ? " · 열어 봄" : ""}
+                {ctx.anchorName.get(anchorKey(p.anchorId)) ?? "잔여"} · {fmtDate(p.createdAt)}{noteTail(p)}{p.visited ? " · 열어 봄" : ""}
               </span>
             </li>
           ))}
@@ -129,12 +127,6 @@ function SessionBody({ s, ctx }: { s: Session; ctx: Ctx }) {
       {s.unresolved > 0 && (
         <p style={{ ...MUTED, fontSize: FS_BADGE, margin: `${GAP.inner / 2}px 0 0` }}>
           아직 못 찾은 별 {s.unresolved} — 포착했지만 논문을 얻지 못했다. <Link href={repairHref} style={{ color: "var(--link)" }}>인박스 수집 복구 →</Link>
-        </p>
-      )}
-      {s.outside > 0 && (
-        <p style={{ ...MUTED, fontSize: FS_BADGE, margin: `${GAP.inner / 2}px 0 0` }}>
-          서재 밖 논문 {s.outside}편 — arXiv에 없는 논문이라 서재에 넣지 않았다(Semantic Scholar 확인). 대화 기록은 남는다.{" "}
-          <Link href={outsideHref} style={{ color: "var(--link)" }}>인박스에서 목록 보기 →</Link>
         </p>
       )}
     </div>
@@ -165,12 +157,6 @@ function SessionRow({ s, slot, isOpen, journal, ctx }: { s: Session; slot: strin
               <>
                 {" · "}
                 <a href={repairHref} style={{ color: "var(--link)" }} title="포착했지만 논문을 얻지 못한 ref — 인박스 수집 복구">못 찾은 {s.unresolved}</a>
-              </>
-            )}
-            {s.outside > 0 && (
-              <>
-                {" · "}
-                <a href={outsideHref} style={{ color: "var(--link)" }} title={OUTSIDE_TITLE}>서재 밖 논문 {s.outside}편</a>
               </>
             )}
             {" · "}

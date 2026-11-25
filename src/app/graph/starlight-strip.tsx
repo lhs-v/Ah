@@ -31,6 +31,8 @@ import {
   type StripLine, type StripWindow, type StripGroup, type StripTier, type LabelAsk, type LabelBox,
 } from "@/graph/starlight-strip";
 import type { StripFoundation } from "@/graph/strip-extras";
+import { canCollect } from "@/ingest/collect-rule";
+import { collectLabel } from "@/app/collect-button";
 
 /** 지도 역할색(graph3-client C.anc·C.desc와 같은 값 — 새 색 아님). */
 const GOLD = "#ffd166";
@@ -465,7 +467,9 @@ export function StarlightStrip({
   const readout = (() => {
     if (readOut) {
       const st = collectState[readOut.s2Id];
-      const can = !!(readOut.arxivId || readOut.openAccessPdfUrl) && !!onCollect;
+      // 수집 입구와 같은 규칙(collect-rule — 2026-11-25: 공개 PDF가 없어도 S2 신원으로 서지만 있는 논문으로 들인다 · 글자가 갈래를 말한다).
+      const can = canCollect(readOut) && !!onCollect;
+      const how = collectLabel(readOut);
       return (
         <>
           <span style={{ color: "var(--muted)", fontSize: FS_BADGE, flex: "0 0 auto" }}>서재 밖</span>
@@ -474,8 +478,8 @@ export function StarlightStrip({
           </span>
           {st === "queued" ? <span style={{ color: "var(--muted)", fontSize: FS_BADGE }}>수집 요청됨</span>
             : st === "failed" ? <span style={{ color: "var(--muted)", fontSize: FS_BADGE }}>수집 실패</span>
-            : can ? <button type="button" onClick={() => collect(readOut)} style={{ ...linkBtn, color: GOLD }} title="서재로 들인다 — PDF를 받아 메타를 채운 뒤 지도에 들어온다">+ 수집</button>
-            : <span style={{ color: "var(--muted)", fontSize: FS_BADGE }} title="arXiv ID·공개 PDF가 없어 자동으로 받을 수 없다">PDF 없음</span>}
+            : can ? <button type="button" onClick={() => collect(readOut)} style={{ ...linkBtn, color: GOLD }} title={how.title}>{how.label}</button>
+            : null}
         </>
       );
     }

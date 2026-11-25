@@ -63,7 +63,7 @@ describe("loadJournal — 세션", () => {
     expect(j.sessions[0].topics).toEqual([]); // 대화 세션이 아니면 topic 목록은 비어 있다
     // 추천 묶음 측정(스펙 §D) — 수집 n / 묶음 크기
     expect(j.sessions[2].batch).toEqual({ collected: 1, size: 5 });
-    expect(j.totals).toEqual({ stars: 7, revisitedStars: 0, revisits: 0, unresolved: 0, outside: 0 });
+    expect(j.totals).toEqual({ stars: 7, revisitedStars: 0, revisits: 0, unresolved: 0 });
   });
 
   it("topic 없는 포착 — 이름은 세션의 가장 이른 이유 앞 24자", async () => {
@@ -229,19 +229,18 @@ describe("loadJournal — 실 · 미해결", () => {
     expect(j.totals.unresolved).toBe(3);
   });
 
-  it("서재 밖 논문(2026-11-24 — S2가 알아봤는데 arXiv 판 없음, s2_record)은 못 찾은 별이 아니라 outside로 센다 · 같은 논문(S2 id)은 한 번(DOI·제목 ref 둘이어도) · 세션 경계는 그대로", async () => {
+  it("못 찾은 별은 인박스 카드와 같은 술어(UNRESOLVED_CAPTURE) — S2가 알아본 옛 행(0079 전 서재 밖 논문 — 백필이 들인다)은 세지 않는다 · 서지만 있는 논문은 별(bibliographyOnly)", async () => {
     const db = await createTestDb();
     const record = { s2Id: "S-ACM", title: "Sketchpad", year: 1963, venue: "AFIPS", doi: "10.1145/1461551.1461591", openPdfUrl: null };
     await capture(db, null, D(5), "HCI", "역사적 근거", { refRaw: "10.1145/1461551.1461591", s2CheckedAt: D(5), s2Record: record });
-    await capture(db, null, D(5, 9, 10), null, "같은 대화에서 다시", { refRaw: "10.1145/1461551.1461591", s2CheckedAt: D(5), s2Record: record });
-    await capture(db, null, D(5, 9, 15), null, "같은 논문을 제목으로", { refRaw: "Sketchpad: A Man-Machine Graphical Communication System", s2CheckedAt: D(5), s2Record: record });
     await capture(db, null, D(5, 9, 20), null, "S2도 모름", { refRaw: "Unknown Title", s2CheckedAt: D(5, 9, 20) });
-    await capture(db, null, D(8), "외딴 질문", "서재 밖만", { refRaw: "Other Venue Paper", s2CheckedAt: D(8), s2Record: { ...record, s2Id: "S-2", title: "Other" } });
+    const p = await paper(db, "Sketchpad", "chat_capture", D(6), { noPdfReason: "no_open_pdf", noPdfAt: D(6) });
+    await capture(db, p, D(6), "HCI 2", "서지만 들어온 논문");
+    const q = await paper(db, "With Body", "chat_capture", D(6, 10), { pdfPath: "/tmp/x.pdf" });
+    await capture(db, q, D(6, 10), null, "본문 있는 논문");
     const j = await loadJournal(db);
-    expect(j.sessions.map((s) => [s.id, s.label, s.unresolved, s.outside])).toEqual([
-      [K(D(5)), "HCI", 1, 1],
-      [K(D(8)), "외딴 질문", 0, 1],
-    ]);
-    expect(j.totals).toMatchObject({ unresolved: 1, outside: 2 });
+    expect(j.totals.unresolved).toBe(1);
+    const stars = j.sessions.flatMap((s) => s.papers);
+    expect(stars.map((s) => [s.title, s.bibliographyOnly])).toEqual([["Sketchpad", true], ["With Body", false]]);
   });
 });

@@ -29,7 +29,7 @@ Claude Code(claude mcp add) ────┼─ https://mcp.lhs-v.com ─┤   /a
 ## 3. 도구 3개(이름·설명이 곧 "언제 부를지"의 규칙이다)
 | 도구 | 입력 | 출력 | 설명(Claude가 읽는 호출 규칙) |
 |---|---|---|---|
-| `capture_paper` | `{ ref: string, why: string, context?: { surface?: "app"\|"code"\|"web", topic?: string } }` — ref = arXiv ID/URL·DOI·제목 중 하나 | `{ status: "created"\|"exists"\|"unresolved", paperId?, title?, url?, previouslyUndone?, duplicateOf?, knownUnresolved?, retryLater?, notOnArxiv? }` | **대화에서 논문 한 편을 실질적으로 다뤘을 때마다**(사용자가 그 논문을 묻거나, 답하면서 그 논문을 요약·비교·근거로 제시했을 때) 사용자 확인 없이 호출한다. 지나가는 언급·목록 나열은 제외. `why`는 한국어 1~2문장: 사용자가 무엇을 묻다가 이 논문이 나왔는지. **같은 대화에서는 같은 논문을 한 번만** 호출한다. 다른 대화·다른 날에 다시 다루면 다시 호출한다(서버가 중복을 가리고 이유만 보탠다). |
+| `capture_paper` | `{ ref: string, why: string, context?: { surface?: "app"\|"code"\|"web", topic?: string } }` — ref = arXiv ID/URL·DOI·제목 중 하나 | `{ status: "created"\|"exists"\|"unresolved", paperId?, title?, url?, previouslyUndone?, duplicateOf?, knownUnresolved?, retryLater?, notOnArxiv?, bibliographyOnly? }` | **대화에서 논문 한 편을 실질적으로 다뤘을 때마다**(사용자가 그 논문을 묻거나, 답하면서 그 논문을 요약·비교·근거로 제시했을 때) 사용자 확인 없이 호출한다. 지나가는 언급·목록 나열은 제외. `why`는 한국어 1~2문장: 사용자가 무엇을 묻다가 이 논문이 나왔는지. **같은 대화에서는 같은 논문을 한 번만** 호출한다. 다른 대화·다른 날에 다시 다루면 다시 호출한다(서버가 중복을 가리고 이유만 보탠다). |
 | `search_library` | `{ query: string, limit?: number }` | 논문 목록(제목·연도·arXiv·서재 링크·정리 노트 유무) | 서재에 이미 있는지, 관련 논문이 무엇인지 볼 때. |
 | `paper_brief` | `{ paperId: string }` | 리드 요약·핵심 절 제목·앵커·인용 수 | 서재의 정리 노트를 답에 쓰고 싶을 때(양방향 — 서재가 대화를 돕는다). |
 
@@ -39,7 +39,7 @@ Claude Code(claude mcp add) ────┼─ https://mcp.lhs-v.com ─┤   /a
 ## 4. 서버 처리(결정론)
 1. **식별**: ref 파싱 순서 arXiv ID/URL(`parseArxivInput`) → DOI(`10.…`) → 제목. 제목·DOI는 `s2MatchByTitle`/S2 DOI 조회로 S2 레코드를 얻고 `externalIds.ArXiv`가 있으면 arXiv ID로 환원. 제목 갈래의 S2 응답은 ref 제목과 대조해 문턱 미달이면 매칭이 없었던 것으로 친다(§9 제목 매칭 대조). S2가 던지면(답하지 못함 — 429·5xx·망) "없다"는 답과 가르고, s2 회차가 다시 묻는다(§9 다시 묻기).
 2. **중복**: `papers.arxiv_id` → `papers.s2_id` → 정규화 제목(소문자·구두점 제거) 완전 일치 순으로 찾는다. 있으면 `exists`.
-3. **생성**: arXiv ID가 있으면 `createExternalPaper`(기존 업로드 독 경로 — 인입 체인·여정·정리 노트가 그대로 돈다). arXiv ID가 없으면 **unresolved**(원장 행, 논문 없음) — 비arXiv 인입은 별도 설계(§8). 2026-11-24부터 S2의 답을 그 행에 남겨 둘로 가른다(§9 "서재 밖 논문"): S2가 그 논문을 **알아봤는데 arXiv 판이 없으면 서재 밖 논문** — 할 일이 아니라 기록이라 카드·대기 수에서 빠지고 수집 복구 흐름의 회색 목록에 선다(응답 `notOnArxiv`). S2가 **모르면**(레코드 없음·제목 대조 기각) 종전 그대로 인박스 "수집 복구" 카드(제목·이유·arXiv 검색 링크·"arXiv ID 입력" 한 칸).
+3. **생성**: arXiv ID가 있으면 `createExternalPaper`(기존 업로드 독 경로 — 인입 체인·여정·정리 노트가 그대로 돈다). arXiv ID가 없는데 S2가 그 논문을 **알아봤으면**(대조를 넘은 레코드) **수집 입구** `collectPaper`(`src/ingest/collect.ts` — [+ 수집]과 같은 한 벌, 입장 chat_capture/agent)로 들인다(2026-11-25 — §9 "arXiv에 없는 논문도 서재로"): 공개 PDF가 있으면 받아 보고, 없거나 받지 못하면 **서지만 있는 논문**(본문 없음 — 할 일이 아니다, 응답 `notOnArxiv` · 공개 PDF가 아예 없으면 `bibliographyOnly`). S2가 **모르면**(레코드 없음·제목 대조 기각) 종전 그대로 인박스 "수집 복구" 카드(제목·이유·arXiv 검색 링크·"arXiv ID 입력" 한 칸). S2의 답은 원장 행에 남는다(`s2_checked_at`·`s2_record` — 0078, 답의 기록).
 4. **이유**: `papers.why_note`가 비면 채우고(기존 `fillWhyNoteIfEmpty`), 차 있으면 **덧붙인다**(빈 줄 + 날짜 + 이유 — 이유 칸은 사용자가 쓰던 자유 글이므로 이어 쓰기가 안전).
 5. **원장** `paper_captures`(신설, 추가 전용): `id · paper_id(null 허용 — unresolved) · ref_raw · resolved_by(arxiv|doi|title|none) · why · surface · topic · captured_at · undone_at`. 추천(§7)과 "대화에서 온 논문" 표시의 원천. 같은 논문 재포착도 행을 더한다(관심의 반복 = 신호).
 6. **소식**: 스포트라이트 변화 종류 `captured_from_chat`(갈래 **mine "내 기록"**, base 0.7, 첫 줄 "대화에서 들어온 논문 — <제목>", 둘째 줄 = why)이 서재 소식 목록에 오른다.
@@ -51,7 +51,7 @@ Claude Code(claude mcp add) ────┼─ https://mcp.lhs-v.com ─┤   /a
 
 ## 5. 화면
 - **홈 서재 소식**: 위 종류 한 줄(새 모양 없음).
-- **인박스 수집 복구**: unresolved 카드(기존 카드 틀 + why 줄). 서재 밖 논문(§4-3 · §9)은 카드 아래 접힌 회색 목록 "서재 밖 논문 — arXiv에 없는 논문(Semantic Scholar 확인) N편 · 판단할 것 없음"(노트 대기 줄과 같은 자리 — 대기 수 밖).
+- **인박스 수집 복구**: unresolved 카드(기존 카드 틀 + why 줄) — Semantic Scholar도 모르는 ref만. arXiv에 없는 논문은 서재 논문이 되고(§4-3 · §9), 서지만 있는 논문은 할 일이 아니라 오지 않는다(2026-11-24의 회색 목록 "서재 밖 논문"은 11-25에 걷었다).
 - **논문 페이지 "왜" 칸**: 그대로(이어 쓰기만). 머리말에 "대화에서(앱·10-19)" 배지 하나 — `paper_captures`에서 읽는다.
 - **/status 대기열**: 없음(기계가 끝내는 일이라 사람 대기 수에 안 든다 — 인박스 H6 규칙).
 
@@ -67,7 +67,7 @@ Claude Code(claude mcp add) ────┼─ https://mcp.lhs-v.com ─┤   /a
 - 데이터가 쌓인 뒤(포착 20건 이상) 설계한다.
 
 ## 8. 이월·열린 질문
-- 비arXiv 논문 인입(S2 레코드만으로 생성) — 인입 체인이 arXiv PDF를 전제한다. 2026-11-24부터 그 재료(S2가 알아본 서지 — `paper_captures.s2_record`)는 원장에 남는다(§9 "서재 밖 논문" — 인입은 여전히 이월).
+- ~~비arXiv 논문 인입(S2 레코드만으로 생성)~~ — **2026-11-25 완료**(§9 "arXiv에 없는 논문도 서재로"): 수집 입구 `collectPaper`가 arXiv 밖 논문 전부의 입구가 되고, 공개 PDF를 얻지 못하면 서지만 있는 논문(0079)으로 들어온다.
 - 커넥터 설명문의 "다뤘다" 판단은 Claude의 재량이라 과소·과다 포착이 있을 수 있다 → 한 달 뒤 `paper_captures`로 정밀도 확인, 문구 조정.
 - 경로 토큰이 대화 로그(Code의 `.mcp.json`·앱 설정)에 남는다 — 유출 시 토큰 교체 절차만 문서화.
 
@@ -93,3 +93,35 @@ Claude Code(claude mcp add) ────┼─ https://mcp.lhs-v.com ─┤   /a
   54개였는데 "Guidelines for Human-AI Interaction (Amershi et al., CHI 2019)"·"Smooth and efficient zooming and panning (van Wijk, Nuij, InfoVis 2003)"처럼 S2가 아는 논문이
   섞여 있었다 — 대조(`refMatchesTitle`)는 꼬리를 뗀 열쇠도 봤지만 **S2에 물을 때는 꼬리를 붙인 원문**을 보냈다 → `identify`가 `stripCitationTail`로 뗀 제목으로 묻는다(포착·다시 묻기·백필
   한 벌). ③ 이미 "모름"으로 답이 적힌 **제목** ref를 다시 물을 선택지 `--recheck-unknown`(모르는 DOI는 꼬리가 없으니 다시 묻지 않는다).
+- **arXiv에 없는 논문도 서재로 — 서지만 있는 논문(11-25 · 마이그레이션 0079, 추가만 · 사용자 "진행해줘")**: 11-24의 "서재 밖 논문" 198편(217 ref — DOI 190 · DOI 없음 8, ACM 96 · IEEE 31 · Springer 7 · Elsevier 6…)이
+  원장에만 남는 것은 파편이었다. 같은 논문 표·같은 입구·**상태 하나**로 들인다. 실측(읽기 전용): S2가 공개 PDF를 알려 준 80편을 받아 보니(브라우저 UA · 리다이렉트 · `%PDF-`) 진짜 PDF는 15편 —
+  dl.acm.org 0/18 · doi.org 1/15 · link.springer.com 0/5 · hal.science 0/5 · MDPI 0/4 · PMC 0/3(봇 차단·웹 페이지), 대학 저장소·개인 페이지·nature.com은 받혔다. EarDynamic(2021)은 S2 externalIds에
+  ArXiv가 없는데 공개 PDF가 arXiv 주소였다(arXiv 논문).
+  ① **상태 하나** — `papers.no_pdf_reason`(no_open_pdf · blocked · gone) + `no_pdf_at`(그 까닭을 확인한 때) 한 사실(`src/papers/no-pdf.ts` — 어휘·말·술어 `isBibliographyOnly`).
+  쓰기 둘: 수집 입구(arXiv도 공개 PDF 주소도 없으면 그 자리에서 no_open_pdf — fetch_pdf 없이 metadata부터) · 인입 `fetch_pdf`(공개 PDF 주소가 PDF를 주지 않으면 blocked(401·403·그 밖 4xx·
+  `%PDF-` 머리 없는 본문) · gone(404·410) — `NoPdfError`, 실패가 아니라 그 사실을 적고 metadata로 · 잠깐의 실패(시간 초과 60초·5xx·408·429)는 종전 재시도). 지우기 둘: PDF 붙이기
+  (`attachPdfToPaper` — 보통 사슬) · metadata가 S2에서 arXiv ID를 새로 받을 때(arXiv PDF를 받으러 간다). **여정 규칙 하나**: `getJourneyStage` — PDF가 없어도 까닭이 있으면 repair가 아니다
+  (카드·대기 수 없음 · 실패·검토 대기는 그대로 복구).
+  ② **수집 입구 한 벌** — `collectPaper`가 arXiv 밖 논문 전부의 입구: 중복 arxiv_id → s2_id → DOI(대소문자 무시) · 규칙 `src/ingest/collect-rule.ts`(`canCollect` 신원 또는 공개 PDF 주소 ·
+  `pdfSourceOf` arXiv → 주소 → 없음 — 인입 fetch_pdf와 [+ 수집] 글자가 같은 한 벌) · 응답 `noPdf`. not_collectable은 신원도 주소도 없을 때뿐. 서지는 metadata **0단**(`resolve.ts` —
+  수집 입구가 아는 S2 신원: S2 id → DOI로만 묻는다, `meta_source` s2_id · 제목 검색을 타지 않아 "이 서지가 이 PDF의 논문인가?" 카드가 서지 않는다 · PDF를 나중에 붙여도 같은 길). 본문이
+  필요한 단계는 저절로 비켜 간다(정리 노트·소속 읽기는 본문·첫 쪽을 고른다 · references의 PDF 서지 폴백은 본문 없음이면 그대로 · cwc는 arXiv만). embed는 초록 → 본문 → **제목**(벡터가
+  있어야 앵커·지도 자리가 선다). 지도 입장은 다른 포착과 같은 규칙(파이프라인 말단 ready → active).
+  ③ **arXiv ID 한 규칙** — `s2ArxivIdOf`(semantic-scholar.ts): externalIds.ArXiv, 없으면 공개 PDF 주소가 arXiv면 그 ID(업로드 독과 같은 parseArxivInput) — toPaperMeta·toReferenceItem·
+  toAuthorPaperSnap·toCandidatePaper·toBatchFacts·인용 문맥이 전부 쓴다(EarDynamic형 레코드가 어디서 와도 arXiv 논문).
+  ④ **포착** — S2가 알아본 arXiv 밖 논문은 `collectPaper`(chat_capture/agent)로 만들고 `settleRef`로 원장 행을 잇는다(`enterLibrary` — 포착·다시 묻기·백필 한 벌). 14일 기억이 S2를 막거나
+  S2가 이번엔 던져도 그 ref의 지난 답이 알아본 논문이면 그 서지로 들인다(`identityFromRecord` — S2 0회). MCP 문장: `서재에 서지만 있는 논문으로 추가했습니다 — arXiv에도 공개 PDF에도 없어
+  본문(PDF)과 정리 노트가 없습니다. PDF를 올리면 본문을 읽고 정리 노트를 만듭니다.` · `서재에 추가했습니다 — arXiv에 없는 논문이라 공개 PDF를 받아 봅니다(받지 못하면 서지만 있는 논문으로
+  남습니다).` · 미해결 `어떤 논문인지 찾지 못했습니다(Semantic Scholar에 없음) — …`. 출력 스키마에 `bibliographyOnly?`. 회색 목록(`outside-library.tsx`·`outside-words.ts`)·
+  `OUTSIDE_LIBRARY_CAPTURE`·`listOutsideCaptures`·`outsideKeyOf`·일지의 `outside` 수를 걷었다(원장의 `s2_checked_at`·`s2_record`는 S2 답의 기록으로 남는다). `UNRESOLVED_CAPTURE`는 그대로
+  (S2 서지 없는 미해결 행 — S2 서지가 있는데 논문이 없는 행은 0079 전의 옛 행뿐이고 백필이 들인다).
+  ⑤ **백필** — 같은 CLI `scripts/backfill-capture-s2.ts`(본체 `s2-backfill.ts`): 대상에 S2가 알아본 미해결 ref(`s2_record`)를 더했다. 지금의 S2를 S2 id 묶음 한 번(`s2PaperMetaBatch`)으로
+  다시 읽어(그 사이 arXiv 판 · 공개 PDF가 arXiv 주소) `settleS2Answer` → arXiv 입구 또는 수집 입구 · 묶음이 던지거나 그 id를 모르면 원장의 서지로(`fromLedger` — S2를 다시 부르지 않는다).
+  갈래 library · arxiv · linked · unknown · failed. 셈이 기본, `--apply` · 다시 돌리면 들인 ref(paper_id)는 빠진다 · s2 429 회로 그대로.
+  ⑥ **화면** — 지도(계보·출처 같은 별 그리기 `star-render` `bodiless`): 속이 빈 옅은 별(앵커 색 빈 고리 + 세 겹 알파 × `LIGHT_BIBLIO_K` 0.45 · 빛살 없음) · 범례 줄 `속이 빈 옅은 별 = 서지만 있는
+  논문(본문 PDF 없음) · N편` · 별 카드 한 줄 `서지만 있는 논문 · 까닭 · PDF 올리기 →` · 논문 페이지 알림 `NoPdfNotice`(머리 · 까닭(날 확인) · 공개 PDF 주소 열기(호스트) ↗ · DOI ↗ · 올리는 칸) +
+  원문 칸 없음 + 노트 빈 상태 `정리 노트 없음 — 본문(PDF)이 없어 만들지 않았습니다. PDF를 올리면 만듭니다.` · 서재 목록 표지 `서지만 있는 논문`(앵커 점도 속이 빈 옅은 별) · [+ 수집]은 받을 PDF가
+  없으면 `+ 서지만 수집`(옛 "PDF 없음" 표지 대신 — 참고문헌·인용 팝오버·추천·태스크·별빛 띠) · 서재 소식 근거 줄 `서지만 있는 논문`(옛 "노트 처리 중") · 관측 일지 별 덧말. 말은 기관 스펙 §17.1 용어집.
+  **운영 반영 순서**: 병합 → 0079 적용(`db:migrate`) → 백필 셈(`--limit 10`) → `--apply`(429로 멈추면 잠시 뒤 다시) → 웹 재빌드·재기동(인입 워커가 들인 논문의 사슬을 돈다 · 포착·화면) →
+  데몬 재기동(s2 회차 다시 묻기). **남은 것**: 공개 PDF 대부분이 봇 차단이라 서지만 있는 논문이 많다 — 사람이 브라우저로 받아 올리는 길만 있다(대신 받는 길은 두지 않았다) · 서지만 있는 논문의
+  주기 재확인(그 사이 공개 PDF가 생겼나)은 없다(다시 수집·포착될 때 S2를 다시 읽는다).

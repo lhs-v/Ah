@@ -33,9 +33,9 @@ describe("embed step", () => {
     expect((embedFn.mock.calls as unknown as [string[]][])[0][0]).toContain("only body");
   });
 
-  it("임베딩할 텍스트가 전혀 없으면 저장 없이 reception으로 넘어간다", async () => {
+  it("임베딩할 텍스트가 전혀 없으면(초록·본문·제목 모두 없음) 저장 없이 reception으로 넘어간다 — 제목만 있으면 제목(2026-11-25 서지만 있는 논문 — tests/ingest/no-pdf.test.ts)", async () => {
     const db = await createTestDb();
-    const [paper] = await db.insert(papers).values({ title: "T" }).returning();
+    const [paper] = await db.insert(papers).values({ title: null }).returning();
     const embedFn = vi.fn(async () => [1]);
     const steps = makeSteps({ extractPdf: vi.fn(), resolve: vi.fn(), citations: vi.fn(), references: vi.fn(), embed: embedFn, fetchPdf: vi.fn(), fetchPdfUrl: vi.fn(), storageDir: os.tmpdir() });
     await steps.embed(db, paper.id);

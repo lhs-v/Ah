@@ -101,7 +101,14 @@ metadata 병합 판정에 s2Id 추가(arxivId ∨ s2Id 일치 → mergePaperPair
    fetch_pdf 잡 큐잉. **fetch_pdf 스텝을 URL 지원으로 확장**(현행 arXiv 전용 → openAccessPdfUrl
    폴백). 이후 파이프라인 전자동(추출→메타데이터→…→rebuild가 인용 엣지 연결) —
    "읽다가 뿌리를 심으면 지도에 조상이 실체로 등장".
-3. 저작권 안전: arXiv + S2 openAccessPdf(오픈액세스만 제공됨) 외 수집 경로 없음.
+   **2026-11-25 갱신(포착 스펙 §9 "arXiv에 없는 논문도 서재로" · 0079)**: `collectPaper`(`src/ingest/collect.ts`)가 arXiv 밖 논문 **전부의 입구**다(대화 포착도 이 한 벌).
+   중복은 arxivId·s2Id·**DOI**(대소문자 무시). arXiv도 공개 PDF도 없으면 거절(옛 not_collectable)이 아니라 **서지만 있는 논문**(`papers.no_pdf_reason` no_open_pdf + `no_pdf_at`)으로
+   만들고 fetch_pdf 없이 metadata부터 — 서지는 수집 입구가 아는 S2 신원(S2 id → DOI)으로만 묻는다(제목 검색 없음 — 도착 확인 카드 없음). 공개 PDF 주소가 PDF를 주지 않으면(401·403·그 밖
+   거절 4xx·웹 페이지 → blocked · 404·410 → gone) fetch_pdf가 같은 사실을 적고 metadata로 잇는다 — 실패가 아니다(잠깐의 실패 — 시간 초과·5xx·429 — 만 재시도). not_collectable은 신원
+   (arXiv·S2 id·DOI)도 공개 PDF 주소도 없을 때뿐. 버튼은 받을 PDF가 없으면 `+ 서지만 수집`(규칙 한 벌 `src/ingest/collect-rule.ts`). 서지만 있는 논문은 할 일이 아니고(인박스 카드 없음)
+   지도에 속이 빈 옅은 별로 서며, PDF를 올리면(논문 페이지) 보통 사슬이 돈다.
+3. 저작권 안전: arXiv + S2 openAccessPdf(오픈액세스만 제공됨) 외 수집 경로 없음. (2026-11-25: 그대로다 — 본문을 얻지 못한 논문은 서지만 들이고, 사람이 브라우저로 받은 PDF를 올리는 길만
+   있다. 대신 받는 길(다른 사이트·우회)은 두지 않는다.)
 4. **뷰어 인용 팝오버(사용자 요청 07-14)**: PDF 원문에서 인용 마커를 클릭하면 참고문헌 줄로
    점프하는 대신, 그 피인용 논문의 실체 카드(제목·연도·저자·인용수 — §2.3 데이터)를 팝오버로
    띄우고, 코퍼스 보유면 해당 논문 링크 / 수집 가능(arXiv·openAccess)이면 [+ 수집] 버튼을 단다.

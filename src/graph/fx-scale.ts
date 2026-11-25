@@ -133,6 +133,12 @@ export const ANCHOR_BAR_GLOW_ALPHA = 0.75;
  *  지도 별의 번짐(②③)은 그대로 둔다 — 번짐 크기가 뜻하는 중요도는 잔여도 같다(Attention도 잔여). */
 export const ANCHOR_RESIDUAL_RING_PX = 1.5;
 export const LIGHT_RESIDUAL_RING_W = 0.45;
+/** 서지만 있는 별(2026-11-25 — 공개 PDF를 얻지 못해 본문이 없는 논문, src/papers/no-pdf.ts): **속이 빈 옅은 별** — "몸(본문)이 없다".
+ *  코어 = 그 앵커 색의 빈 고리(잔여와 같은 그리기 — 두께 LIGHT_RESIDUAL_RING_W · 색은 앵커 코어 색이라 잔여의 회색 고리와 색으로 갈린다) ·
+ *  세 겹 모두 알파 × LIGHT_BIBLIO_K(옅게 — 번짐 크기는 그대로: 피인용이 뜻하는 중요도는 본문이 없어도 같다) · 빛살 없음(밝게 빛나는 별이 아니다).
+ *  화면 점(서재 목록·범례)은 같은 모양의 앵커 색 빈 고리 + 알파 ANCHOR_BIBLIO_ALPHA(anchor-star hollow). */
+export const LIGHT_BIBLIO_K = 0.45;
+export const ANCHOR_BIBLIO_ALPHA = 0.7;
 /** 하늘의 앵커 이름(계보 칸 이름) = 별빛 글자 — 글자는 그 앵커 별의 코어 색, 둘레만 앵커 색으로 번진다(blur px · 11-14 "그래프의 앵커는 그대로"). */
 export const ANCHOR_LABEL_GLOW_PX = 6;
 /** 서재 밖 토대 중 이름을 붙이는 수(서재가 가장 많이 같이 인용한 순) · 같은 빛 중 이름을 붙이는 수(가장 무겁게 공유한 순). */

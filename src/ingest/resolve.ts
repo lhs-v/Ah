@@ -1,5 +1,5 @@
 import { findArxivId, guessTitle } from "./firstpage";
-import { s2ByArxivId, s2MatchByTitle, type PaperMeta } from "./semantic-scholar";
+import { s2ByArxivId, s2ByDoi, s2ById, s2MatchByTitle, type PaperMeta } from "./semantic-scholar";
 import { arxivById } from "./arxiv-api";
 import type { MetaSource } from "@/db/schema";
 
@@ -9,9 +9,15 @@ type Deps = {
   /** 사슬 2단(arXiv Atom API). 실물은 defaultDeps가 들고 있다 — **미주입이면 2단을 건너뛴다**
    *  (목을 빠뜨린 테스트가 실 네트워크로 새지 않게. 프로덕션 호출부는 전부 defaultDeps 경유). */
   arxiv?: (arxivId: string) => Promise<PaperMeta | null>;
+  /** 0단(알려진 S2 신원 — S2 id · DOI). 미주입이면 그 칸을 건너뛴다(arxiv와 같은 규율 — 목을 빠뜨린 테스트가 실 네트워크로 새지 않게). */
+  byS2Id?: (s2Id: string) => Promise<PaperMeta | null>;
+  byDoi?: (doi: string) => Promise<PaperMeta | null>;
 };
 
-const defaultDeps: Deps = { byId: s2ByArxivId, byTitle: s2MatchByTitle, arxiv: arxivById };
+const defaultDeps: Deps = { byId: s2ByArxivId, byTitle: s2MatchByTitle, arxiv: arxivById, byS2Id: s2ById, byDoi: s2ByDoi };
+
+/** 수집 입구가 이미 아는 S2 신원(2026-11-25 — arXiv ID 없는 수집·포착 논문). S2가 준 신원이라 사람 확인이 필요 없다. */
+export type KnownIdentity = { s2Id: string | null; doi: string | null };
 
 /** 붙은 메타 + **어느 경로로 붙었나**(인박스 여정 §3.2 papers.meta_source).
  *  arxiv_id = 본문에서 뽑은 arXiv ID 직행(무음) / title_match = 제목 검색 첫 결과(사람 확인 대상) /
@@ -62,8 +68,17 @@ export async function resolveMetadataWithSource(
   firstPageText: string,
   deps: Deps = defaultDeps,
   arxivHint?: string | null,
-  opts?: { override?: boolean },
+  opts?: { override?: boolean; known?: KnownIdentity | null },
 ): Promise<ResolvedMeta | null> {
+  // ── 0단 알려진 S2 신원(2026-11-25 — 수집 입구가 S2 id·DOI를 이미 안다: 참고문헌·추천·대화 포착의 arXiv 밖 논문) ──────────────
+  // 그 신원으로 **만** 묻는다: S2 id → DOI. 본문이 없어도(서지만 있는 논문) 서지가 붙고, 제목 검색을 타지 않는다 — S2가 준 신원을 PDF 첫 쪽의 추정
+  // 제목으로 다시 맞추면 "이 서지가 이 PDF의 논문인가?" 카드가 선다. 둘 다 모르면 null(호출부가 needs_review — S2가 제 신원을 모르는 드문 고장).
+  if (opts?.known && !opts.override) {
+    const { s2Id, doi } = opts.known;
+    let meta = s2Id && deps.byS2Id ? await deps.byS2Id(s2Id) : null;
+    if (!meta && doi && deps.byDoi) meta = await deps.byDoi(doi);
+    return meta ? { meta, source: "s2_id" } : null;
+  }
   const hint = arxivHint?.trim() ? arxivHint.trim() : null;
   const hintFirst = Boolean(opts?.override) && hint !== null;
   const bodyId = findArxivId(firstPageText);

@@ -9,7 +9,7 @@
 import {
   LIGHT_SPRITE_PX, LIGHT_CORE_FLAT, LIGHT_MID_SIGMA, LIGHT_STOPS, LIGHT_CORE_R, LIGHT_CORE_MAX_PX,
   LIGHT_MID_R, LIGHT_MID_ALPHA, LIGHT_OUTER_R, LIGHT_OUTER_ALPHA, LIGHT_INFLUENCE_ADD, lightSpread,
-  LIGHT_RESIDUAL_CORE_R, LIGHT_RESIDUAL_CORE_MAX_PX, LIGHT_RESIDUAL_RING_W,
+  LIGHT_RESIDUAL_CORE_R, LIGHT_RESIDUAL_CORE_MAX_PX, LIGHT_RESIDUAL_RING_W, LIGHT_BIBLIO_K,
   LIGHT_SELECT_RING_W, LIGHT_SELECT_RING_ALPHA,
   LIGHT_COMA_CORE_MUL, LIGHT_COMA_MID_MUL, LIGHT_COMA_OUTER_MUL, LIGHT_CST_MID_MUL, LIGHT_CST_OUTER_MUL, LIGHT_CST_CORE_MUL,
   LIGHT_SPIKE_W, LIGHT_SPIKE_LEN_LONG, LIGHT_SPIKE_LEN_SHORT, LIGHT_SPIKE_ALPHA, LIGHT_SPIKE_SPRITE_W, LIGHT_SPIKE_SPRITE_H,
@@ -145,14 +145,19 @@ export type StarParams = {
   ring: { color: string; alpha: number } | null;
   /** 별 크기 기준 줌(구도 카메라 §9). 있으면 이보다 확대해도 ①②③이 커지지 않고, 축소하면 코어까지 지도와 같은 비율로 준다(코어·번짐 비가 줌과 무관). 없으면 코어만 화면 상한. */
   sizeRef?: number | null;
+  /** 서지만 있는 별(2026-11-25 — 본문 PDF가 없는 논문, G2Node.noPdf): 속이 빈 옅은 별 — 코어는 앵커 색 빈 고리, 세 겹 알파 × LIGHT_BIBLIO_K, 빛살 없음. 계보·출처 같은 한 벌. */
+  bodiless?: boolean;
 };
 
 /** 별 하나: ③ → ② → 빛살 → ① 코어(혜성 머리면 늘어난 코어 + 앞 점), 전부 lighter. 그다음 선택 링(source-over). ctx 상태는 save/restore로 되돌린다.
  *  ② 알파 = min(떨림 상한, (MID_ALPHA × spread × 별자리 배율 + 잡힘) × k × 숨) × 떨림 배율 · ③ 알파 = (OUTER_ALPHA × spread + 영향력 + 내 하늘) × 별자리 배율 × k ·
  *  ① 알파 = k × 숨 × 떨림 코어 알파. 반지름 — ① min(r × CORE_R, 상한 px / gs) × 코마 × 별자리 · ② r × MID_R × 코마 × 글린트 · ③ r × OUTER_R × 코마. */
 export function drawStar(ctx: CanvasRenderingContext2D, sprites: StarSprites, p: StarParams): void {
-  const { x, y, r, gs, hue, k, inside, comet, tw } = p;
+  const { x, y, r, gs, hue, inside, comet, tw } = p;
   const residual = hue === RESIDUAL_ANCHOR.hue;
+  // 빈 고리 코어 = 잔여(회색 — 빛이 없다) · 서지만 있는 별(앵커 색 — 몸이 없다). 서지만은 세 겹을 다 옅게(k에 곱 — 흐림·점화 비율과 같은 자리).
+  const hollow = residual || p.bodiless === true;
+  const k = p.bodiless ? p.k * LIGHT_BIBLIO_K : p.k;
   const spread = lightSpread(r);
   const breath = comet ? comet.breath : 1;
   const head = comet?.tail ? { tail: comet.tail, front: comet.front } : null; // 혜성 머리(방향 있을 때만 — 없으면 둥근 코마)
@@ -179,7 +184,7 @@ export function drawStar(ctx: CanvasRenderingContext2D, sprites: StarSprites, p:
   layer(1, midRx, aMid);
   // 빛살(밝은 별 — 영향력 인용 상위 5%, 상위 2% 길게): 중심 폭 = 코어 × LIGHT_SPIKE_W · 길이 = ③ 반경(코마 확대 전) × LIGHT_SPIKE_LEN_* ·
   //   중심 알파 LIGHT_SPIKE_ALPHA. 코어 아래 층. 혜성 별에는 붙이지 않는다.
-  if (p.spike && !comet) {
+  if (p.spike && !comet && !p.bodiless) {
     const L = outR0 * (p.spike === "long" ? LIGHT_SPIKE_LEN_LONG : LIGHT_SPIKE_LEN_SHORT);
     drawLightSpike(ctx, sprites.spike(hue), x, y, L, coreR * LIGHT_SPIKE_W, LIGHT_SPIKE_ALPHA * k);
   }
@@ -190,8 +195,8 @@ export function drawStar(ctx: CanvasRenderingContext2D, sprites: StarSprites, p:
     ctx.save();
     ctx.translate(x + hx * coreR * COMET_CORE_SHIFT, y + hy * coreR * COMET_CORE_SHIFT);
     ctx.rotate(Math.atan2(hy, hx));
-    if (residual) {
-      // 잔여 혜성도 빈 고리 — 늘어난 코어 모양 그대로 테두리만(11-14 사용자 "잔여는 뚫었는데 혜성은 안이 채워져 있다").
+    if (hollow) {
+      // 잔여 혜성도 빈 고리 — 늘어난 코어 모양 그대로 테두리만(11-14 사용자 "잔여는 뚫었는데 혜성은 안이 채워져 있다"). 서지만 있는 혜성도 같다.
       const w = coreR * LIGHT_RESIDUAL_RING_W;
       ctx.globalAlpha = Math.min(1, k * breath * tw.coreA);
       ctx.strokeStyle = anchorInks(hue).core;
@@ -209,9 +214,10 @@ export function drawStar(ctx: CanvasRenderingContext2D, sprites: StarSprites, p:
       ctx.globalAlpha = Math.min(1, fa);
       ctx.drawImage(head.front, x + hx * fd - fr, y + hy * fd - fr, fr * 2, fr * 2);
     }
-  } else if (residual) {
+  } else if (hollow) {
     // 잔여 = 빈 고리(11-14 — 6번째 앵커(회청색)와 색으로는 갈리지 않아 화면 전체와 같이 모양으로). 번짐(②③)은 그대로 둔다 —
     //  번짐 크기가 뜻하는 중요도는 잔여도 같다(Attention도 잔여). 코어 자리에 흰 쪽 고리 하나(lighter 그대로 — 번짐 위에 더해진다).
+    //  서지만 있는 별(2026-11-25)도 같은 고리 — 색은 그 앵커의 코어 색이고 세 겹이 옅다(k × LIGHT_BIBLIO_K): 속이 빈 옅은 별 = 본문이 없다.
     const w = coreR * LIGHT_RESIDUAL_RING_W;
     ctx.globalAlpha = Math.min(1, k * breath * tw.coreA);
     ctx.strokeStyle = anchorInks(hue).core;

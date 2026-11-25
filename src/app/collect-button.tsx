@@ -6,29 +6,22 @@ import { currentPathWithQuery, withFrom } from "./nav-back";
 import { ACTION } from "./terms";
 import { apiCall } from "@/app/api-call";
 import { FS, FS_BADGE } from "@/app/home/home-scale";
+import { pdfSourceOf, type CollectKey } from "@/ingest/collect-rule";
+import { COLLECT_BIBLIO_LABEL, COLLECT_BIBLIO_TITLE } from "@/papers/no-pdf";
 
-type CollectInput = {
-  s2Id?: string | null;
-  arxivId?: string | null;
-  title?: string | null;
-  openAccessPdfUrl?: string | null;
-};
+type CollectInput = CollectKey & { title?: string | null };
 
 type CollectState = "idle" | "queued" | "exists";
 
-/** 수집 경로가 있나 — collectPaper 규칙 그대로(arXiv 또는 공개 PDF). 없으면 버튼 대신 NoPdfMark. */
-export const canCollect = (r: { arxivId?: string | null; openAccessPdfUrl?: string | null }) => !!(r.arxivId || r.openAccessPdfUrl);
+/** 들일 수 있나 — 수집 입구(collectPaper)와 같은 규칙 한 벌(src/ingest/collect-rule.ts canCollect — 신원 또는 공개 PDF 주소). 2026-11-25부터 PDF가 없다는
+ *  것은 거절 사유가 아니다(서지만 있는 논문으로 들인다) — 옛 "PDF 없음" 표지(NoPdfMark)는 그래서 걷었다. */
+export { canCollect } from "@/ingest/collect-rule";
 
-/**
- * 버튼 자리의 "PDF 없음"(추천 묶음 — 홈·/recommend). arXiv도 공개 PDF도 없는 편에서 자리가 비어 "버튼이 안 보인다"가 되지 않게
- * 왜 없는지를 한 마디로 둔다. 배지 글자·--muted(새 색·치수 없음).
- */
-export function NoPdfMark() {
-  return (
-    <span title="arXiv에도 공개 PDF에도 없어 본문을 받을 수 없다 — S2 페이지에서 직접 확인" style={{ fontSize: FS_BADGE, color: "var(--muted)", whiteSpace: "nowrap" }}>
-      PDF 없음
-    </span>
-  );
+/** 버튼 글자 — 받을 PDF가 있으면 "+ 수집", 없으면 "+ 서지만 수집"(collect-rule pdfSourceOf — 입구가 서지만 있는 논문으로 만드는 같은 갈래). title = 그 뜻. */
+export function collectLabel(input: CollectKey): { label: string; title: string } {
+  return pdfSourceOf(input) === null
+    ? { label: COLLECT_BIBLIO_LABEL, title: COLLECT_BIBLIO_TITLE }
+    : { label: "+ 수집", title: "서재로 들인다 — PDF를 받아 서지를 채운 뒤 지도에 들어온다" };
 }
 
 /** 응답 → 다음 상태. queued·exists 밖(not_collectable·비-200·깨진 본문)은 **idle로 되돌리고 사유 한 줄**을 준다 —
@@ -38,7 +31,7 @@ export function collectOutcome(data: unknown): { state: CollectState; paperId: s
   if (d.result === "queued" || d.result === "exists") {
     return { state: d.result, paperId: typeof d.paperId === "string" ? d.paperId : null, note: null };
   }
-  if (d.result === "not_collectable") return { state: "idle", paperId: null, note: "수집할 PDF 경로가 없다(arXiv·OA PDF 없음)" };
+  if (d.result === "not_collectable") return { state: "idle", paperId: null, note: "들일 신원이 없다(arXiv·Semantic Scholar·DOI 없음)" };
   return { state: "idle", paperId: null, note: typeof d.error === "string" && d.error ? `수집 실패 — ${d.error}` : "수집 실패 — 다시 시도" };
 }
 
@@ -113,9 +106,11 @@ export function CollectButton({ input, recommendationId, onStart, onDone }: {
     );
   }
 
+  const { label, title } = collectLabel(input);
   const button = (
     <button
       onClick={handleClick}
+      title={title}
       style={{
         fontSize: FS[0],
         padding: "4px 10px",
@@ -127,7 +122,7 @@ export function CollectButton({ input, recommendationId, onStart, onDone }: {
         whiteSpace: "nowrap",
       }}
     >
-      + 수집
+      {label}
     </button>
   );
   if (!note) return button;

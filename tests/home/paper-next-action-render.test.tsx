@@ -30,6 +30,7 @@ const base: Omit<PaperNextActionInput, "readingProgress"> = {
   paperId: "paper-1",
   paperStatus: "ready",
   pdfPath: "/papers/paper-1.pdf",
+  noPdfReason: null,
   // 여정 단계 입력(스펙 §3.1) — 분류 단계 폐지(2026-09-20). 기본은 "도착이 끝난 논문".
   metaSource: "arxiv_id",
   metaConfirmedAt: null,

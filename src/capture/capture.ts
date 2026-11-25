@@ -2,14 +2,15 @@
  * 대화 포착 본체(2026-10-19 "대화에서 서재로 — MCP 커넥터 포착" 스펙 §4) — MCP 도구 `capture_paper`가 부르는 **결정론** 경로.
  * "다뤘는가"의 판단은 호출 측(Claude)이 끝냈다(§1 "LLM은 회색지대만") — 여기는 식별·중복·생성·이유·원장만 한다.
  * 순서는 **로컬 먼저, S2는 마지막**이다(2026-10-23 2묶음 — 4일 220회 실측: 평균 2.7초·5초 넘는 호출 44회·최대 28초, 대부분 DOI·제목 갈래의
- * S2 조회였고 비arXiv는 어차피 못 들어온다(§8 이월) — 대화를 멈추는 시간만 썼다).
+ * S2 조회였다 — 대화를 멈추는 시간만 썼다).
  *
  *   1 파싱   resolveRef(ref) — arXiv ID/URL(parseArxivInput) → DOI(10.…) → 제목, 순서대로 첫 갈래. 빈 ref는 곧 unresolved.
  *   2 로컬   findLocal — 갈래 값으로 서재부터 본다(S2 없음): arXiv = papers.arxiv_id · DOI = papers.doi(대소문자 무시) ·
  *            제목 = 정규화 제목(소문자·구두점·연속 공백 제거) 완전 일치 — ref 끝의 출처 꼬리("(저자, 연도)")는 뗀 것도 본다. 있으면 5로.
  *   3 기억   DOI·제목 갈래가 로컬에 없고, 같은 ref_raw(trim 후 완전 일치)가 최근 UNRESOLVED_MEMORY_DAYS(14일) 안에 미해결(paper_id null·
- *            되돌림 아님)로 원장에 있으면 **S2 없이** unresolved + knownUnresolved(원장 행은 남긴다 — linkUnresolvedCaptures가 나중에
- *            제목으로 잇는다). 단 S2가 **답하지 못해** 다시 묻기를 기다리는 ref(아래 "다시 묻기")는 못 찾은 것이 아니라 막지 않는다.
+ *            되돌림 아님)로 원장에 있으면 **S2 없이** 그 ref의 지난 답(refS2Answer)을 쓴다: S2가 알아본 논문이었으면(s2_record — 0079 전의 옛 행)
+ *            그 서지로 들이고(6), 몰랐으면 unresolved + knownUnresolved(원장 행은 남긴다 — linkUnresolvedCaptures가 나중에 제목으로 잇는다).
+ *            단 S2가 **답하지 못해** 다시 묻기를 기다리는 ref(아래 "다시 묻기")는 못 찾은 것이 아니라 막지 않는다.
  *   4 식별   identify — 제목·DOI는 S2 레코드를 얻어 externalIds.ArXiv가 있으면 arXiv ID로 환원한다(arXiv 갈래는 운영 deps에 S2 조회가
  *            없다 — 테스트 deps만 s2_id 중복 재료를 준다). 그 결과로 findExisting(arxiv_id → s2_id → 정규화 제목)을 한 번 더 본다.
  *            제목 갈래의 S2 응답은 "가장 가까운 것"일 뿐이라 ref 제목과 대조한다(refMatchesTitle) — 못 넘으면 매칭이 없었던 것으로 친다:
@@ -19,13 +20,14 @@
  *            이후인 원장 행이 그 논문에 있으면 새 행도 이유도 쓰지 않고 그 행을 돌려준다(duplicateOf — 같은 대화의 반복 호출이
  *            원장·why 문단을 불리지 않게). 되돌린 논문(원장에 undone_at)은 exists + previouslyUndone — 다시 살리지 않는다: 이유도
  *            보태지 않고, 새 원장 행은 **태어날 때부터 되돌려진** 행(undone_at = now) — 수집기(captured_from_chat)가 카드를 다시 띄우지 않게.
- *   6 생성   arXiv ID가 있을 때만 createExternalPaper(업로드 독의 arXiv 경로와 같은 입구 — 인입 체인·여정·정리 노트가 그대로 돈다).
- *            arXiv ID가 없으면 unresolved(paper_id null 원장 행, 비arXiv 인입은 §8 이월). 그 행에 **S2의 답**을 남긴다(2026-11-24 — 0078):
- *            s2_checked_at(S2가 답한 시각 — 알아봤든 모르든) + s2_record(S2가 알아봤는데 arXiv 판이 없던 논문의 서지). s2_record가 있는 ref는
- *            **서재 밖 논문** — 할 일이 아니라 기록이다(인박스 카드·대기 수에서 빠지고 수집 복구의 회색 목록·관측 일지에 남는다, 응답 notOnArxiv).
- *            S2가 모르는 ref(답은 했는데 레코드 없음·제목 대조 기각)는 그대로 카드다(사람이 arXiv ID를 찾을 수 있다). 답은 같은 ref(trim)의
+ *   6 생성   arXiv ID가 있으면 createExternalPaper(업로드 독의 arXiv 경로와 같은 입구 — 인입 체인·여정·정리 노트가 그대로 돈다).
+ *            arXiv ID가 없는데 S2가 그 논문을 알아봤으면(대조를 넘은 레코드) **수집 입구** collectPaper(src/ingest/collect.ts — [+ 수집]과 같은 한 벌,
+ *            입장 chat_capture/agent)로 들인다(2026-11-25 — 포착 스펙 §9 "arXiv에 없는 논문도 서재로"): 공개 PDF가 있으면 받아 보고, 없거나 받지 못하면
+ *            **서지만 있는 논문**(src/papers/no-pdf.ts — 할 일이 아니다: 카드·대기 수 없음, 지도에 속이 빈 옅은 별). 응답 notOnArxiv(+ 공개 PDF가 아예
+ *            없으면 bibliographyOnly — 그 자리에서 서지만 있는 논문). 원장 행에는 S2의 답도 남긴다(s2_checked_at·s2_record — 0078, 답의 기록).
+ *            S2가 모르는 ref(답은 했는데 레코드 없음·제목 대조 기각)는 unresolved 카드다(사람이 arXiv ID를 찾을 수 있다). 그 답은 같은 ref(trim)의
  *            미해결 행 전부에 같은 값으로 쓴다(noteS2Answer) — 새 미해결 행은 그 ref의 지난 답을 물려받는다(refS2Answer: 기억 3이 S2를
- *            막았을 때·S2가 이번엔 답하지 못했을 때 — 그때도 다시 묻기는 그대로 남는다).
+ *            막았을 때·S2가 이번엔 답하지 못했을 때 — 지난 답이 알아본 논문이면 그 서지로 들인다).
  *   이유     why_note가 비면 채우고, 차 있으면 `\n\n[YYYY-MM-DD 대화] <why>`로 **이어 쓴다**(사용자 소유 칸 — 덮지 않는다).
  *   원장     중복 창(5)만 빼고 status와 무관하게 **항상 한 행**(다른 대화의 재포착 — 관심의 반복이 신호다, §7).
  *   ref 단위 ref가 서재 논문에 닿으면(5·6, 다시 묻기, 인박스 [포착 재시도]) 같은 ref(trim)의 미해결 행도 전부 그 논문에 잇는다(settleRef) —
@@ -35,17 +37,19 @@
  * 도구가 실패하는 것보다 원장에 남는 편이 낫다. 그런데 던짐은 S2가 **답하지 못한** 것이지 "없다"는 답이 아니다(2026-11-08 — 운영 원장에서 429를
  * 맞은 포착 17건이 전부 미해결로 남아 있었다: 3의 기억이 14일 동안 다시 묻지 않았고 뒤에서 다시 묻는 곳도 없었다). 그래서
  *   다시 묻기  그 ref를 단위 실패 기억(job_unit_failures)의 s2 칸 `capture:<ref>`에 남기고(retryLater — 응답 문장이 알린다) s2 회차가 다시
- *            묻는다(recaptureTransient — 같은 S2 429 회로·간격·이력 줄 · 억제·포기는 다른 잡과 같은 cooldown.ts 규칙). 다시 물어 arXiv ID가 오면
- *            잇거나 만들고, arXiv ID 없이 답하면 그 답을 원장에 남기고(noteS2Answer — 알아본 논문이면 서재 밖 논문) 기억을 지운다. S2가 답하면
- *            어디서 물었든(포착·다시 묻기·백필 src/capture/s2-backfill.ts) 기억을 지운다 — 같은 한 벌(settleS2Answer). 카드는 그대로 선다(사람이
- *            먼저 풀어도 된다).
+ *            묻는다(recaptureTransient — 같은 S2 429 회로·간격·이력 줄 · 억제·포기는 다른 잡과 같은 cooldown.ts 규칙). 다시 물어 S2가 그 논문을
+ *            알아보면 잇거나 들이고(arXiv ID → createExternalPaper · 없으면 collectPaper), 모른다고 답하면 그 답을 원장에 남기고(noteS2Answer) 기억을
+ *            지운다. S2가 답하면 어디서 물었든(포착·다시 묻기·백필 src/capture/s2-backfill.ts) 기억을 지운다 — 같은 한 벌(settleS2Answer). 카드는 그대로
+ *            선다(사람이 먼저 풀어도 된다).
  */
 import { and, asc, desc, eq, gte, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { paperCaptures, papers } from "@/db/schema";
 import { parseArxivInput } from "@/ingest/arxiv-input";
-import { s2ByDoi, s2MatchByTitle, type PaperMeta } from "@/ingest/semantic-scholar";
+import { s2ArxivIdOf, s2ByDoi, s2MatchByTitle, type PaperMeta } from "@/ingest/semantic-scholar";
 import { createExternalPaper } from "@/corpus/external-paper";
+import { collectPaper } from "@/ingest/collect";
+import type { NoPdfReason } from "@/papers/no-pdf";
 import { normalizeWhyNote } from "@/corpus/why-note";
 import { localDayKey } from "@/spotlight/kinds";
 import {
@@ -170,11 +174,11 @@ export type Identity = {
   arxivId: string | null; s2Id: string | null; title: string | null; resolvedBy: CaptureResolvedBy;
   /** S2가 답하지 못했다(던짐 — 429·5xx·망·회로 열림) — 그 사유. null이면 S2가 답했다(레코드든 "없음"이든). "없다"와 "모른다"를 가르는 칸(머리 주석 다시 묻기). */
   s2Error: string | null;
-  /** S2가 이 ref로 알아본 논문(제목 갈래는 대조를 넘은 것만) — 없으면 null. arXiv ID가 없을 때 원장에 남는 서지(서재 밖 논문, 머리 주석 6). */
+  /** S2가 이 ref로 알아본 논문(제목 갈래는 대조를 넘은 것만) — 없으면 null. arXiv ID가 없을 때 수집 입구로 들이는 서지이자 원장에 남는 S2의 답(머리 주석 6). */
   s2Record: CaptureS2Record | null;
 };
 
-/** S2 레코드 → 원장의 서재 밖 논문 서지(순수). 연도는 S2 year, 없으면 publicationDate 앞 넷. */
+/** S2 레코드 → 원장의 S2 서지(순수 — paper_captures.s2_record 꼴). 연도는 S2 year, 없으면 publicationDate 앞 넷. */
 export function captureS2Record(meta: PaperMeta): CaptureS2Record {
   const fromDate = meta.publicationDate ? Number(meta.publicationDate.slice(0, 4)) : NaN;
   return {
@@ -217,6 +221,11 @@ export async function identify(parsed: ParsedRef, deps: CaptureDeps): Promise<Id
     console.warn(`[capture] S2 제목 매칭 기각 — ref "${parsed.value}" ↔ S2 "${meta.title}"`);
     meta = null;
   }
+  return identityFromMeta(parsed, meta, s2Error);
+}
+
+/** S2 레코드(또는 없음) → 식별 결과(순수) — identify와 백필의 묶음 답(s2-backfill.ts)이 같은 한 벌을 쓴다. */
+export function identityFromMeta(parsed: ParsedRef, meta: PaperMeta | null, s2Error: string | null = null): Identity {
   const arxivId = meta?.arxivId ? parseArxivInput(meta.arxivId) : null; // S2의 ArXiv 값도 같은 규칙으로 접는다(판본 접미 등)
   return {
     arxivId,
@@ -226,6 +235,15 @@ export async function identify(parsed: ParsedRef, deps: CaptureDeps): Promise<Id
     resolvedBy: arxivId === null ? "none" : parsed.kind,
     s2Error,
     s2Record: meta ? captureS2Record(meta) : null,
+  };
+}
+
+/** 원장에 남은 S2 서지(지난 답 — s2_record) → 식별 결과(순수). S2를 다시 부르지 않고 그 답으로 들인다(머리 주석 3·다시 묻기). arXiv ID는 S2 매퍼와 같은
+ *  규칙(s2ArxivIdOf — 공개 PDF가 arXiv 주소면 arXiv 논문)으로 서지에서 다시 읽는다(레코드에는 externalIds가 없다 — 남은 것은 공개 PDF 주소뿐). */
+export function identityFromRecord(parsed: ParsedRef, record: CaptureS2Record): Identity {
+  const arxivId = s2ArxivIdOf(null, record.openPdfUrl);
+  return {
+    arxivId, s2Id: record.s2Id || null, title: record.title, resolvedBy: arxivId === null ? "none" : parsed.kind, s2Error: null, s2Record: record,
   };
 }
 
@@ -385,11 +403,14 @@ export type CaptureResult = {
   knownUnresolved?: true;
   /** unresolved인데 S2가 답하지 못했다(429·5xx·망) — s2 회차가 다시 묻는다(머리 주석 다시 묻기 · 응답 문장이 알린다). */
   retryLater?: true;
-  /** unresolved인데 S2가 그 논문을 알아봤고 arXiv 판이 없다 — 서재 밖 논문(머리 주석 6 · 인박스 카드가 아니라 기록 · 응답 문장이 알린다). */
+  /** created인데 arXiv에 없는 논문이다 — S2가 알아본 서지로 수집 입구(collectPaper)가 들였다(머리 주석 6 · 응답 문장이 알린다). */
   notOnArxiv?: true;
+  /** notOnArxiv인데 공개 PDF도 없어 처음부터 서지만 있는 논문이다(본문·정리 노트 없음 — PDF를 올리면 생긴다, src/papers/no-pdf.ts). 공개 PDF가 있으면
+   *  없다 — 받아 보기 전에는 모른다(응답 문장이 "받아 본다"고 알린다). */
+  bibliographyOnly?: true;
 };
 
-/** 원장 한 행 — 모든 갈래가 여기로 끝난다(스펙 §4-5). s2 = 이 ref의 S2 답(미해결 행만 — 머리 주석 6). */
+/** 원장 한 행 — 모든 갈래가 여기로 끝난다(스펙 §4-5). s2 = 이 ref의 S2 답(머리 주석 6 — 미해결 행과 S2 서지로 들인 행). */
 async function record(
   db: Db, input: CaptureInput, paperId: string | null, resolvedBy: CaptureResolvedBy, now: Date, undone: boolean, s2: S2Answer | null = null,
 ): Promise<string> {
@@ -402,11 +423,9 @@ async function record(
   return row.id;
 }
 
-/** 미해결로 끝난 포착의 응답(머리 주석 6) — 서재 밖 논문이면 notOnArxiv와 S2 제목. */
-function unresolvedResult(captureId: string, title: string | null, s2: S2Answer | null, flags: Partial<CaptureResult> = {}): CaptureResult {
-  return s2?.record
-    ? { status: "unresolved", captureId, title: s2.record.title, ...flags, notOnArxiv: true }
-    : { status: "unresolved", captureId, title, ...flags };
+/** 미해결로 끝난 포착의 응답(머리 주석 6 — S2가 모르는 ref · S2가 답하지 못한 ref). */
+function unresolvedResult(captureId: string, title: string | null, flags: Partial<CaptureResult> = {}): CaptureResult {
+  return { status: "unresolved", captureId, title, ...flags };
 }
 
 /**
@@ -451,85 +470,114 @@ export async function capturePaper(
   // 2 로컬 — 찾았으면 무엇으로 찾았는지가 resolved_by다(갈래 그대로).
   const local = await findLocal(db, parsed);
   if (local) return captureExisting(db, input, local, parsed.kind, null, now);
-  // 3 기억 — 최근에 못 찾은 ref면 S2에 다시 묻지 않는다(arXiv 갈래는 S2 없이도 생성되므로 해당 없음). 새 행은 그 ref의 지난 답을 물려받는다.
+  let ident: Identity;
+  let answer: S2Answer | null;
   if (parsed.kind !== "arxiv" && await knownUnresolved(db, input.ref, now)) {
-    const past = await refS2Answer(db, input.ref);
-    const captureId = await record(db, input, null, "none", now, false, past);
-    return unresolvedResult(captureId, parsed.kind === "title" ? parsed.value : null, past, { knownUnresolved: true });
-  }
-  // 4 식별 — S2 레코드로 arXiv ID·s2_id·제목을 얻어 한 번 더 본다.
-  const ident = await identify(parsed, deps);
-  const existing = await findExisting(db, ident);
-  if (existing) {
-    // S2 없이 로컬 제목으로 찾았으면(arXiv ID 없이) resolved_by는 갈래 그대로(title·doi).
-    const by: CaptureResolvedBy = ident.resolvedBy === "none" ? parsed.kind : ident.resolvedBy;
-    return captureExisting(db, input, existing, by, ident.title, now);
-  }
-  if (ident.arxivId === null) {
-    if (ident.s2Error === null) {
-      // S2가 답했다(알아봤는데 arXiv 판이 없음 · 모르는 논문) — 그 답을 이 ref의 미해결 행 전부에(새 행 포함) 남긴다.
-      const answer: S2Answer = { checkedAt: now, record: ident.s2Record };
-      const captureId = await record(db, input, null, "none", now, false);
-      await noteS2Answer(db, input.ref, answer);
-      return unresolvedResult(captureId, ident.title, answer);
+    // 3 기억 — 최근에 못 찾은 ref면 S2에 다시 묻지 않는다(arXiv 갈래는 S2 없이도 생성되므로 해당 없음). 그 ref의 지난 답을 쓴다: 알아본 논문이면
+    //   그 서지로 들이고(옛 행 — 0079 전에는 서재 밖 논문으로 남았다), 몰랐으면 새 행이 그 답을 물려받는 unresolved.
+    answer = await refS2Answer(db, input.ref);
+    if (!answer?.record) {
+      const captureId = await record(db, input, null, "none", now, false, answer);
+      return unresolvedResult(captureId, parsed.kind === "title" ? parsed.value : null, { knownUnresolved: true });
     }
-    // S2가 답하지 못했다 — "없다"와 다르다. s2 회차가 다시 묻도록 단위 실패 기억에 남긴다(머리 주석 다시 묻기). 새 행은 이 ref의 지난 답을
-    // 물려받는다 — 지난번에 서재 밖 논문으로 확인된 ref가 이번 429로 카드가 되지 않게(다시 물어 답이 오면 noteS2Answer가 고쳐 쓴다).
-    const past = await refS2Answer(db, input.ref);
-    const captureId = await record(db, input, null, "none", now, false, past);
-    await bumpUnitFailure(db, RECAPTURE_JOB, recaptureUnitId(input.ref), ident.s2Error, now, warn);
-    return unresolvedResult(captureId, ident.title, past, { retryLater: true });
+    ident = identityFromRecord(parsed, answer.record);
+  } else {
+    // 4 식별 — S2 레코드로 arXiv ID·s2_id·제목을 얻어 한 번 더 본다.
+    ident = await identify(parsed, deps);
+    answer = ident.s2Error === null ? { checkedAt: now, record: ident.s2Record } : await refS2Answer(db, input.ref);
+    // S2가 답하지 못했어도 그 ref의 지난 답이 알아본 논문이면 그 서지로 들인다(다시 물을 것이 없다 — settleRef가 다시 묻기 기억을 지운다).
+    if (ident.s2Error !== null && answer?.record) ident = identityFromRecord(parsed, answer.record);
   }
-  const created = await createExternalPaper(db, { arxivId: ident.arxivId, entry: { via: "chat_capture", by: "agent" } });
-  await appendWhyNote(db, created.id, input.why, now);
-  const captureId = await record(db, input, created.id, ident.resolvedBy, now, false);
-  await settleRef(db, input.ref, created.id, ident.resolvedBy, now);
+  const existing = (await findExisting(db, ident)) ?? (ident.s2Record?.doi ? await findByDoi(db, ident.s2Record.doi) : null);
+  // S2 없이 로컬 제목으로 찾았으면(arXiv ID 없이) resolved_by는 갈래 그대로(title·doi).
+  const by: CaptureResolvedBy = ident.resolvedBy === "none" ? parsed.kind : ident.resolvedBy;
+  if (existing) return captureExisting(db, input, existing, by, ident.title, now);
+  if (ident.arxivId === null && ident.s2Record === null) {
+    if (ident.s2Error === null) {
+      // S2가 답했는데 모르는 논문(레코드 없음·제목 대조 기각) — 그 답을 이 ref의 미해결 행 전부에(새 행 포함) 남긴다. 카드다(사람이 arXiv ID를 넣는다).
+      const captureId = await record(db, input, null, "none", now, false);
+      await noteS2Answer(db, input.ref, { checkedAt: now, record: null });
+      return unresolvedResult(captureId, ident.title);
+    }
+    // S2가 답하지 못했다 — "없다"와 다르다. s2 회차가 다시 묻도록 단위 실패 기억에 남긴다(머리 주석 다시 묻기). 새 행은 이 ref의 지난 답을 물려받는다.
+    const captureId = await record(db, input, null, "none", now, false, answer);
+    await bumpUnitFailure(db, RECAPTURE_JOB, recaptureUnitId(input.ref), ident.s2Error, now, warn);
+    return unresolvedResult(captureId, ident.title, { retryLater: true });
+  }
+  // 6 생성 — arXiv ID면 arXiv 입구, 아니면 S2 서지로 수집 입구(enterLibrary — 다시 묻기·백필과 한 벌).
+  const entered = await enterLibrary(db, ident, now);
+  if (entered.existing) return captureExisting(db, input, { id: entered.paperId, title: entered.title }, by, ident.title, now);
+  await appendWhyNote(db, entered.paperId, input.why, now);
+  const captureId = await record(db, input, entered.paperId, by, now, false, answer?.record ? answer : null);
+  await settleRef(db, input.ref, entered.paperId, by, now);
   return {
-    // findExisting과 생성 사이에 같은 arxiv_id가 들어왔으면(동시 호출) createExternalPaper가 기존 행을 돌려준다 — 생성이 아니다.
-    status: created.existing ? "exists" : "created", captureId, paperId: created.id,
-    title: created.row.title ?? ident.title, url: paperUrl(created.id),
+    status: "created", captureId, paperId: entered.paperId, title: entered.title ?? ident.title, url: paperUrl(entered.paperId),
+    ...(entered.notOnArxiv ? { notOnArxiv: true as const } : {}),
+    ...(entered.noPdf ? { bibliographyOnly: true as const } : {}),
   };
 }
 
-/** S2가 답한 ref의 갈래(settleS2Answer · answerKind) — resolved 서재 논문에 닿음(있던 논문·새로 만듦) · outside 서재 밖 논문(알아봤는데 arXiv 판 없음)
- *  · unknown S2가 모르는 논문(레코드 없음·제목 대조 기각 — 카드로 남는다). */
-export type S2AnswerKind = "resolved" | "outside" | "unknown";
+/** 서재에 들인 결과 — existing = 같은 논문이 이미 있었다(동시 호출·DOI로만 같은 논문) · notOnArxiv = 수집 입구로 들였다 · noPdf = 처음부터 서지만 있는 논문. */
+type Entered = { paperId: string; title: string | null; existing: boolean; notOnArxiv: boolean; noPdf: NoPdfReason | null };
+
+/**
+ * S2가 알아본 ref를 서재에 들인다(머리 주석 6) — 포착·다시 묻기·백필의 한 벌. arXiv ID가 있으면 createExternalPaper(arXiv 입구), 없으면 S2 서지로
+ * collectPaper(수집 입구 — [+ 수집]과 같은 한 벌: S2 id·DOI 중복 · 공개 PDF가 없으면 서지만 있는 논문). 입장 경로는 둘 다 chat_capture/agent.
+ * 호출부는 findExisting을 이미 봤다 — 그 사이 같은 논문이 들어왔으면(동시 호출 · 같은 DOI 다른 S2 id) existing.
+ */
+async function enterLibrary(db: Db, ident: Identity, now: Date): Promise<Entered> {
+  if (ident.arxivId !== null) {
+    const created = await createExternalPaper(db, { arxivId: ident.arxivId, entry: { via: "chat_capture", by: "agent" } });
+    return { paperId: created.id, title: created.row.title, existing: created.existing, notOnArxiv: false, noPdf: null };
+  }
+  const r = ident.s2Record!;
+  const c = await collectPaper(db, {
+    s2Id: r.s2Id || null, doi: r.doi, title: r.title, openAccessPdfUrl: r.openPdfUrl, entry: { via: "chat_capture", by: "agent" },
+  }, now);
+  if (!c.paperId) throw new Error(`수집 입구가 S2 서지를 받지 않았다 — ${r.s2Id}`); // 신원(S2 id)이 있으니 not_collectable일 수 없다
+  return { paperId: c.paperId, title: r.title, existing: c.result === "exists", notOnArxiv: true, noPdf: c.noPdf ?? null };
+}
+
+/** S2가 답한 ref의 갈래(settleS2Answer · answerKind) — linked 서재에 있던 논문에 이음 · arxiv arXiv 논문으로 새로 들임 · library arXiv에 없는 논문을
+ *  수집 입구로 새로 들임(공개 PDF가 없으면 서지만 있는 논문) · unknown S2가 모르는 논문(레코드 없음·제목 대조 기각 — 카드로 남는다). */
+export type S2AnswerKind = "linked" | "arxiv" | "library" | "unknown";
 
 /** 읽기만으로 정하는 갈래(백필 셈 — settleS2Answer와 같은 순서: 서재에 있음 → arXiv ID → 알아봄). */
 export async function answerKind(db: Db, ident: Identity): Promise<S2AnswerKind> {
-  if (ident.arxivId !== null || (await findExisting(db, ident)) != null) return "resolved";
-  return ident.s2Record ? "outside" : "unknown";
+  if ((await findExisting(db, ident)) != null || (ident.s2Record?.doi && (await findByDoi(db, ident.s2Record.doi)) != null)) return "linked";
+  if (ident.arxivId !== null) return "arxiv";
+  return ident.s2Record ? "library" : "unknown";
 }
 
 /**
  * S2가 답한 ref를 원장에 맞춘다 — 다시 묻기(recaptureTransient)·백필(s2-backfill.ts)이 같은 한 벌을 쓴다(포착 본체는 새 행과 함께 같은 갈래를 탄다).
- * 서재에 있으면 잇고(settleRef — 되돌린 논문이면 되돌린 채로) · arXiv ID가 있으면 만들고(포착과 같은 입구 · 입장 chat_capture/agent) · 아니면 그 답을
- * 남긴다(noteS2Answer — 알아본 논문이면 서재 밖 논문). 어느 쪽이든 다시 묻기 기억은 지워진다. ident.s2Error가 있으면 부르지 않는다(답이 아니다).
+ * 서재에 있으면 잇고(settleRef — 되돌린 논문이면 되돌린 채로) · 알아본 논문이면 들이고(enterLibrary — arXiv 입구 또는 수집 입구, 입장 chat_capture/agent)
+ * · 모르는 논문이면 그 답을 남긴다(noteS2Answer). 어느 쪽이든 다시 묻기 기억은 지워진다. ident.s2Error가 있으면 부르지 않는다(답이 아니다).
  */
 export async function settleS2Answer(
   db: Db, ref: string, parsed: ParsedRef, ident: Identity, now: Date, log: (m: string) => void = warn,
 ): Promise<S2AnswerKind> {
-  const existing = await findExisting(db, ident);
+  const by: CaptureResolvedBy = ident.resolvedBy === "none" ? parsed.kind : ident.resolvedBy;
+  const existing = (await findExisting(db, ident)) ?? (ident.s2Record?.doi ? await findByDoi(db, ident.s2Record.doi) : null);
   if (existing) {
-    const by: CaptureResolvedBy = ident.resolvedBy === "none" ? parsed.kind : ident.resolvedBy;
     await settleRef(db, ref, existing.id, by, now, await wasUndone(db, existing.id));
-    return "resolved";
+    return "linked";
   }
-  if (ident.arxivId !== null) {
-    const created = await createExternalPaper(db, { arxivId: ident.arxivId, entry: { via: "chat_capture", by: "agent" } });
-    await settleRef(db, ref, created.id, ident.resolvedBy, now);
-    return "resolved";
+  if (ident.arxivId !== null || ident.s2Record !== null) {
+    const entered = await enterLibrary(db, ident, now);
+    await settleRef(db, ref, entered.paperId, by, now, entered.existing && (await wasUndone(db, entered.paperId)));
+    return entered.existing ? "linked" : entered.notOnArxiv ? "library" : "arxiv";
   }
-  await noteS2Answer(db, ref, { checkedAt: now, record: ident.s2Record }, log);
-  return ident.s2Record ? "outside" : "unknown";
+  await noteS2Answer(db, ref, { checkedAt: now, record: null }, log);
+  return "unknown";
 }
 
 export type RecaptureReport = {
   /** S2에 다시 물은 ref 수(상한 RECAPTURE_PER_ROUND). */
   tried: number;
-  /** 서재 논문에 이은 ref 수 — S2 없이 로컬에서 찾은 것(그 사이 서재에 생겼다)도 센다. */
+  /** 서재 논문에 이은 ref 수 — 있던 논문에 이음 · 새로 들임(arXiv 입구·수집 입구) · S2 없이 로컬에서 찾은 것(그 사이 서재에 생겼다)도 센다. */
   resolved: number;
-  /** S2가 답했는데 arXiv 판이 없는 ref 수(모르는 논문 + 서재 밖 논문) — 답을 원장에 남기고 기억을 지웠다(그때부터 3의 14일 기억이 막는다). */
+  /** S2가 모르는 논문이라고 답한 ref 수 — 답을 원장에 남기고 기억을 지웠다(그때부터 3의 14일 기억이 막는다 · 카드는 그대로). */
   notFound: number;
   /** 그 ref의 미해결 행이 남지 않아(인박스 [무시]·사람이 풀었다·인입이 제목으로 이었다) 기억만 지운 수 — S2 없음. */
   cleared: number;
@@ -543,7 +591,7 @@ export type RecaptureReport = {
  * 다시 묻기(머리 주석) — s2 회차가 부른다. 대상 = 단위 실패 기억 s2 칸의 `capture:` 열쇠, 오래 기다린 순. 열쇠마다:
  *   그 ref의 미해결 행이 없으면 기억만 지운다(S2 없음 — 포기한 열쇠도) → 억제·포기면 건너뛴다(unitSkipIds — 다른 잡과 같은 규칙, 수동 회차는 무시)
  *   → 서재에 생겼으면(findLocal) S2 없이 잇는다 → 상한 안이면 S2에 묻는다: 또 답하지 못하면 기억 +1(noteUnitFailure — 대기 곡선·포기가 이어진다),
- *   답이 오면 settleS2Answer(백필과 같은 한 벌 — arXiv ID면 잇거나 만들고, 아니면 답을 원장에 남긴다 · 기억을 지운다).
+ *   답이 오면 settleS2Answer(백필과 같은 한 벌 — 알아본 논문이면 잇거나 들이고(arXiv 입구·수집 입구), 모르는 논문이면 답을 원장에 남긴다 · 기억을 지운다).
  * shouldStop(러너의 S2 429 회로·종료 신호)은 열쇠 사이마다 묻는다. 기억 쓰기·읽기 실패는 로그만 남기고 이어 간다(cooldown.ts 관례).
  */
 export async function recaptureTransient(
@@ -583,9 +631,9 @@ export async function recaptureTransient(
       await noteUnitFailure(db, RECAPTURE_JOB, u.unitId, ident.s2Error, now, log);
       continue;
     }
-    // S2가 답했다 — 잇거나 만들거나, 그 답(서재 밖 논문 · 모르는 논문)을 원장에 남긴다. 기억은 지워진다.
-    if ((await settleS2Answer(db, ref, parsed, ident, now, log)) === "resolved") report.resolved++;
-    else report.notFound++;
+    // S2가 답했다 — 잇거나 들이거나(arXiv 입구·수집 입구), 모르는 논문이면 그 답을 원장에 남긴다. 기억은 지워진다.
+    if ((await settleS2Answer(db, ref, parsed, ident, now, log)) === "unknown") report.notFound++;
+    else report.resolved++;
   }
   return report;
 }

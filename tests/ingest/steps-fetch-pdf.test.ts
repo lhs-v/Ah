@@ -53,10 +53,14 @@ describe("fetch_pdf 스텝", () => {
     expect(job.step).toBe("extract");
   });
 
-  it("arxivId 없고 openAccessPdfUrl도 없으면 throw", async () => {
+  it("arxivId 없고 openAccessPdfUrl도 없으면 서지만 있는 논문(no_open_pdf)으로 적고 metadata로 잇는다 — 던지지 않는다(2026-11-25)", async () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ kind: "external" }).returning();
-    await expect(makeSteps(makeDeps()).fetch_pdf(db, p.id)).rejects.toThrow();
+    await makeSteps(makeDeps()).fetch_pdf(db, p.id);
+    const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(after.noPdfReason).toBe("no_open_pdf");
+    const [job] = await db.select().from(ingestJobs).where(eq(ingestJobs.paperId, p.id));
+    expect(job.step).toBe("metadata");
   });
 
   it("arxivId null·openAccessPdfUrl 보유 → fetchPdfUrl 경로로 저장·extract 큐잉", async () => {

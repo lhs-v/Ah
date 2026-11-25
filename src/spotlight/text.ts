@@ -16,6 +16,7 @@
 import { fmtYmd } from "@/app/format-time";
 import { NOTE_SECTIONS, type NoteSectionKey } from "@/notes/types";
 import { CAPTURE_SURFACE_LABEL, isCaptureSurface } from "@/capture/vocab";
+import { BIBLIO_ONLY } from "@/papers/no-pdf";
 import { RECOMMEND_TRIGGERS, TRIGGER_LABEL, type RecommendTrigger } from "@/recommend/vocab";
 import type { KindId } from "./kinds";
 import type { Card, PayloadOf } from "./types";
@@ -214,7 +215,8 @@ const BUILD: { [K in KindId]: Builder<K> } = {
   captured_from_chat: (p) => {
     const at = ymd(p.capturedAt);
     const where = isCaptureSurface(p.surface) ? `${CAPTURE_SURFACE_LABEL[p.surface]} 대화` : "대화";
-    const note = p.noteReady === true ? "노트 준비됨" : p.noteReady === false ? "노트 처리 중" : "";
+    // 서지만 있는 논문(2026-11-25)은 노트를 기다리지 않는다 — "노트 처리 중"이라 하면 사실이 아니다. 그 이름을 그대로 쓴다.
+    const note = p.noteReady === true ? "노트 준비됨" : p.bibliographyOnly === true ? BIBLIO_ONLY : p.noteReady === false ? "노트 처리 중" : "";
     return plain(p.title, quote(p.why), [at == null ? where : `${where} · ${at}`, p.captures > 1 ? `${num(p.captures)}번 다룸` : "", note]
       .filter((s) => s !== "").join(" · "));
   },

@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { papers, paperReferences, citations } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { yearOf } from "@/lib/year";
+import { canCollect } from "@/ingest/collect-rule";
 
 // local_only(§1.9): citingId=이 논문인 citations 중 paperReferences에 대응이 없는 행 — 본문에서
 // 발견됐으나 S2 참고문헌 목록 밖. 목록 말미 "본문 발견(S2 목록 밖)" 그룹으로 표시.
@@ -49,7 +50,10 @@ export async function paperReferencesView(db: Db, paperId: string): Promise<Refe
     const matched = (r.citedS2Id && byS2.get(r.citedS2Id)) || (r.citedArxivId && byArxiv.get(r.citedArxivId)) || null;
     if (matched) refMatchedCorpusIds.add(matched);
     const c = matched ? citeOf.get(matched) : undefined;
-    const state: RefState = matched ? "in_corpus" : (r.citedArxivId || r.citedOpenAccessPdfUrl) ? "collectable" : "info_only";
+    // 수집 가능 = 수집 입구와 같은 규칙(collect-rule canCollect — 2026-11-25: arXiv·공개 PDF가 없어도 S2 신원이 있으면 서지만 있는 논문으로 들인다 ·
+    // 버튼 글자가 "+ 수집"·"+ 서지만 수집"으로 갈래를 말한다). 표시만 = 신원이 하나도 없는 줄(PDF 서지 파싱 참고문헌 등).
+    const state: RefState = matched ? "in_corpus"
+      : canCollect({ arxivId: r.citedArxivId, openAccessPdfUrl: r.citedOpenAccessPdfUrl, s2Id: r.citedS2Id, doi: r.citedDoi }) ? "collectable" : "info_only";
     return {
       citedS2Id: r.citedS2Id, citedArxivId: r.citedArxivId, citedTitle: r.citedTitle, citedYear: r.citedYear,
       citedAuthors: r.citedAuthors ?? [], citedCitationCount: r.citedCitationCount,

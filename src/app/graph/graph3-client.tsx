@@ -83,6 +83,7 @@ import { bakeNebula, type NebulaBake, type NebulaStar } from "@/graph/nebula";
 import { nebulaTint, mixHex, coldestHue, anchorInks } from "@/graph/light-color";
 import { AnchorStar, anchorStarStyle, isResidualHue } from "@/app/anchor-star";
 import { ANCHOR_RESIDUAL_RING_PX, ANCHOR_LABEL_GLOW_PX } from "@/graph/fx-scale";
+import { BIBLIO_ONLY_LEGEND } from "@/papers/no-pdf";
 import { createStarSprites, drawLight, drawStar, scintillation } from "./star-render";
 import { drawSatellites, satInkOf } from "./satellite-render";
 import { drawCometTail, createCometSprites, createCometDustTrails } from "./comet-render";
@@ -262,14 +263,14 @@ const LEGEND = {
  *  색을 안 쓰는 줄이 무의미한 색 키를 차용하지 않도록 color를 타입에서 배제한다. */
 type LegendRowProps = { label: string } & (
   | { kind: "none"; color?: never }
-  | { kind?: "dot" | "line" | "ring" | "square" | "anchor"; color: string }
+  | { kind?: "dot" | "line" | "ring" | "square" | "anchor" | "hollow"; color: string }
 );
 function LegendRow(props: LegendRowProps) {
-  // 앵커 줄 = 지도 별과 같은 작은 별 점(anchorInks 정본 · 잔여는 빈 고리 — 11-14 "계보 왼쪽 앵커가 그대로")
-  if (props.kind === "anchor") {
+  // 앵커 줄 = 지도 별과 같은 작은 별 점(anchorInks 정본 · 잔여는 빈 고리 — 11-14 "계보 왼쪽 앵커가 그대로") · hollow = 서지만 있는 별(속이 빈 옅은 별)
+  if (props.kind === "anchor" || props.kind === "hollow") {
     return (
       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-        <span style={{ flex: "0 0 14px", display: "flex", justifyContent: "center" }}><AnchorStar hue={props.color} size={9} /></span>
+        <span style={{ flex: "0 0 14px", display: "flex", justifyContent: "center" }}><AnchorStar hue={props.color} size={9} hollow={props.kind === "hollow"} /></span>
         <span>{props.label}</span>
       </div>
     );
@@ -299,10 +300,12 @@ function LegendRow(props: LegendRowProps) {
  *  출처=물줄기·별·앵커색 + 점화색 / 계보=점화·엣지·노드·위성·스텁·혜성(지도 UX §4.2). 겹쳐 보기 `혜성과 빛살`을 끄면 그 줄도 뺀다.
  *  G-1: 마지막 절 = 앵커색 키(출처에서만 — 계보는 왼쪽 창 `앵커만` 칩이 이미 키다, showsAreaKey). 줄 순서 = 하늘의 앵커 순서(지도 보기 구조 2026-11-18 —
  *  areas는 layout.areaOrder 순으로 온다) · 앵커는 6개 상한이라 모두 적는다(옛 편수 상위 3 + 그 외 접기는 도넛 아래 라벨만 쓴다). */
-function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false, cometRule = "rise", cometsOn = true, gasSplit = null }: {
+function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false, cometRule = "rise", cometsOn = true, gasSplit = null, bibliographyOnly = 0 }: {
   mode: string; areas: AreaCount[]; venueFieldColor: boolean; cometsDemo?: boolean; cometRule?: CometRule; cometsOn?: boolean;
   /** 출처 은하수 가스 안 별의 확인 결과 수(v8.8 — 출처 없음 · 출처 못 정함 · 아직 찾아보지 않음). 가스가 없으면 null. */
   gasSplit?: { none: number; unsure: number; unchecked: number } | null;
+  /** 지도 위 서지만 있는 별 수(2026-11-25) — 있을 때만 범례 줄(계보·출처 모두). */
+  bibliographyOnly?: number;
 }) {
   const venue = mode === "venue";
   // 칩 행과 달리 읽기 전용(클릭 없음) — 앵커만 거르기는 왼쪽 창 칩이 한다.
@@ -349,6 +352,9 @@ function LegendPanel({ mode, areas, venueFieldColor, cometsDemo = false, cometRu
             {cometsOn && <LegendRow kind="line" color={LEGEND.sat} label="위성 꼬리 = 레포 스타 급증" />}
           </>
         )}
+        {/* 서지만 있는 별(2026-11-25 — 본문 PDF가 없는 논문): 속이 빈 옅은 별. 지도에 있을 때만(계보·출처 같은 줄 — 같은 그리기). 견본은 별 색이 앵커마다라
+            대표 밝은 회청(LEGEND.lane — 앵커 색이 아니다) 빈 고리 + 옅음(AnchorStar hollow). */}
+        {bibliographyOnly > 0 && <LegendRow kind="hollow" color={LEGEND.lane} label={`${BIBLIO_ONLY_LEGEND} · ${bibliographyOnly}편`} />}
         {/* 앵커색 키(G-1 → 2026-11-18): 하늘의 앵커 순서로 모두(앵커는 ANCHOR_MAX 6 상한이라 범례가 자라지 않는다 — 옛 "편수 상위 3 + 그 외"는
             Area가 계속 늘던 시절의 접기였다). 줄마다 편수. */}
         {areaKey && areaKey.length > 0 && (
@@ -817,6 +823,10 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
   const legendAreas: AreaCount[] = layout.areaOrder.map((key) => ({
     key, name: areaNameOf(key), hue: areaHueOf(key), count: layout.areaCounts.get(key) ?? 0,
   }));
+  // 범례 서지만 있는 별 줄의 수(2026-11-25) — 지도에 그리는 별(active 논문) 중 본문 PDF가 없는 것. 0이면 줄이 없다.
+  const bibliographyOnlyCount = useMemo(
+    () => graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active" && n.noPdf != null).length, [graph],
+  );
 
   // 결정적 진동 파라미터 캐시(§1): 노드별 위상·주기. graph 불변이면 고정.
   const jitters = useMemo(() => {
@@ -4160,6 +4170,8 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
   const cardVenueLine = mode === "venue" && selected && selected.kind === "paper" && selected.venueGas
     ? VENUE_COPY.gasStar(selected.venueGas.state, selected.venueGas.checkedAt ? fmtYmd(new Date(selected.venueGas.checkedAt)) : null, selected.venueGas.note)
     : null;
+  // 서지만 있는 별의 한 줄(2026-11-25 — 계보·출처 모두): 본문이 없다는 것과 까닭 · `PDF 올리기 →`는 카드가 논문 페이지로 잇는다.
+  const cardNoPdf = selected && selected.kind === "paper" ? selected.noPdf : null;
 
   // 리플레이 시작·중지(일지 2묶음 — 버튼 둘이 한 기계): 같은 순서로 도는 중이면 중지, 아니면 그 순서로(도는 중이면 갈아탄다).
   const toggleReplay = (by: "year" | "mine") => {
@@ -4484,7 +4496,10 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
         )}
         {/* 앵커 범례(앵커 묶음 A6) — 작은 조종 칸: 색 순서 ▲▼ · 내리기 · 거의 같은 앵커 · 승격 제안 · "앵커 관리 →"(점검 목록은 그 페이지에만). */}
         <AnchorLegend />
-        <LegendPanel mode={mode} areas={legendAreas} venueFieldColor={venueFieldColor} cometsDemo={cometsDemo} cometRule={cometRule} cometsOn={cometsOn} gasSplit={venueSkyGeo.gasCount > 0 ? venueGasSplit : null} />
+        <LegendPanel
+          mode={mode} areas={legendAreas} venueFieldColor={venueFieldColor} cometsDemo={cometsDemo} cometRule={cometRule} cometsOn={cometsOn}
+          gasSplit={venueSkyGeo.gasCount > 0 ? venueGasSplit : null} bibliographyOnly={bibliographyOnlyCount}
+        />
         {/* 하단 힌트(§6): muted 11px, 패널 폭에서 **2줄 이내**. */}
         <div style={{ marginTop: 6, fontSize: FS_BADGE, color: "var(--muted)", lineHeight: 1.4 }}>
           {touchLayout ? (
@@ -5122,6 +5137,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
             tw: scintillation(nowMs, n.id, inside, reducedMotion),
             ring: ringColor && !role ? { color: cssRef.current.text, alpha: ringAlpha } : null,
             sizeRef: guided || mode === "venue" ? LIGHT_SIZE_REF_ZOOM : null, // 구도 카메라(§9)와 출처(§13)는 확대해도 별이 커지지 않는다 — 별 사이만 벌어진다
+            bodiless: n.noPdf != null, // 서지만 있는 별(2026-11-25 — 본문 PDF 없음): 속이 빈 옅은 별(계보·출처 같은 한 벌)
           });
           if (guided || mode === "venue") r *= lightSizeMul(globalScale, LIGHT_SIZE_REF_ZOOM); // 구도 카메라(§9 · 출처 §13): 위성·링·라벨도 화면에 묶인 별 크기를 따른다
           // 내 시간(일지 2묶음): 짚은 세션의 별 = 실선 링 · 그 세션이 다시 본 별 = 점선 링(일지 두루마리와 같은 규약). 색은 그 별의 색
@@ -5579,6 +5595,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
         // 앵커 맞춤 한 줄(군집 탭에서 옮겨 옴 — §4.4): 두 앵커 사이 · 잔여의 가장 가까운 앵커.
         fitLine={cardFitLine}
         venueLine={cardVenueLine}
+        noPdf={cardNoPdf}
         onPickSession={(sid) => { markPointer(); pinSession(sid); }}
         // (구 onCompare·onLineageOnly는 07-17d 기능 폐지와 함께 제거.)
         // 지도에서 내리기(F-1 §6.6): active 실물 논문만. shelved 전환 → 재배분 전이 + 선택 해제(카드 닫힘).
