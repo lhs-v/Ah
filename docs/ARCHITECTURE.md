@@ -39,7 +39,7 @@
   authors·venues·conference_syncs·repo_stats·repo_star_history·paper_rank_history·ingest_jobs·paper_events·embeddings·edges(그래프 재료)
 - **수출 경계**(다른 도메인이 소비하는 것): papers 계열 테이블(읽기), buildPaperContext(R·K의 프롬프트
   재료), BenchEval(type — papers.benchEvals 컬럼 형상·화면은 type-only import), venueSlug(O의
-  venue-confirm이 소비), paper_events(O 피드), **저자 결정론 층**(s2AuthorPapers·toAuthorPaperSnap·harvestAuthorProfiles·authorHarvestDeps — K 저자 검증기 select의 스냅샷 전제)·s2AuthorDetails(K 러너가 VerifierDeps.s2AuthorExists 기본값으로 수입). *(표시 헬퍼 venueLabel·parseLeaderboard는 S 사이클에서
+  venue-confirm이 소비), paper_events(O 피드), **저자 결정론 층**(s2AuthorsBatch·s2AuthorHarvest·toAuthorPaperSnap·harvestAuthorProfiles·authorHarvestDeps — K 저자 검증기 select의 스냅샷 전제)·s2AuthorDetails(K 러너가 VerifierDeps.s2AuthorExists 기본값으로 수입). *(표시 헬퍼 venueLabel·parseLeaderboard는 S 사이클에서
   src/app/display-helpers.ts로 이사 — 더는 C 소속 아님)*
 - **수입**: 없음(최상류). 커널만.
 - **세션 독립성**: **높음** — E·K·M을 몰라도 작업 가능. 계약: 멱등 전량 교체·fetchedAt 완주 후·
@@ -242,7 +242,7 @@ E 사이클이 확장 비용을 "grep 규율"에서 "tsc 강제"로 바꿨다. �
   외부 API는 게이트+백오프/순수 매핑/API 함수 3층 동형 / 새 색·상수 발명 금지(SSOT 파생) / **LLM 호출은 공급자 모듈 경유** — claude 인자·프롬프트 바이트 불변 · codex는 allowedTools→`--search` 번역 · 폴백 사유는 가용성(throw·빈 응답)만, 파싱 실패 비대상 · 실행 파일 탐색(PATH `where` → win32는 Codex 데스크톱 번들 glob) · 러너 인자는 `--once`·`--job <id>`뿐(구 `--provider`·`--no-fallback`·`--verify-limit` 등은 L 사이클에서 은퇴 — 모르는 인자는 거부, 공급자·폴백·예산은 정책 2표(`llm_policy`·`job_policy` 덮어쓰기)만 정한다) / **별칭 규칙은 한 벌만**(기관 사이클 — 표기→정본 매핑의 단일 원천은 `institution_aliases` 원장이다: 규칙·LLM·사용자 결정이 같은 표에 행으로 산다. 코드에 박힌 둘째 벌은 금지 — `map-stats.ts normalizeOrg`(부분 문자열 포함 사슬)를 **삭제**하고 M의 query2 extractOrgs가 원장 조회(`aliasDisplayName`)를 쓰도록 흡수했다. 새 규칙이 필요하면 씨앗표(`SEED_ALIASES`, 순수·테스트 핀)에 넣지 함수를 또 만들지 않는다).
 - **R-a 거대 클라 파일**(graph3-client·리더 묶음): 선제 분할하지 않는다 —
   손댈 때 모드/레이어 단위 분할+순수부 탈출(src/graph·src/viewer 관례).
-- **R-d 프로세스 경계**: S2 게이트는 프로세스 내 싱글턴이다 — 실행 구조 리뉴얼(L) 사이클부터 harvest 잡(s2·authors 등)도 note·enrich·verify와 같은 단일 실행기 프로세스(`scripts/note-run.ts`) 안에서 돌아 "주간 러너"라는 별도 프로세스는 없다. 웹의 수동 수확(`api/harvest` — deps는 같은 `runners/harvest.ts`에서 받는다)은 dev 서버 프로세스라 데몬과 게이트를 공유하지 않는다(겹치면 S2 요율이 합산된다 — 구 "주간 러너는 dev 서버 정지 상태에서" 규칙의 후신). 동시 기동은 advisory lock 7101이 막는다(구 note-run-guard는 J 사이클에서 폐지). 공급자 호출의 좌초 창은 **fallback이면 호출당 ×2**(주·보조 각 timeout) 규칙 유지.
+- **R-d 프로세스 경계**: S2 관문(`semantic-scholar.ts` `s2Serial`)은 프로세스 안 줄 + **프로세스 사이 잠금**(advisory lock 7103 — `src/ingest/s2-gate.ts`, 2026-11-25)이다 — 웹(인입 워커·수동 수확 `api/harvest`)·단일 실행기(`scripts/note-run.ts` — harvest 잡도 여기서 돈다)·스크립트 어느 쪽이 보내든 S2 요청은 한 번에 하나, 앞 요청이 끝난 뒤 간격(429를 따라 1초→16초, 성공을 따라 돌아온다)을 두고 나간다(전엔 프로세스마다 따로 1초라 겹치면 요율이 합산됐다 — 11-25 인입 날 웹 쪽 429 153건). DB가 없거나 잠금을 2분 안에 못 쥐면 프로세스 안 줄만으로 간다. 동시 기동은 advisory lock 7101이 막는다(구 note-run-guard는 J 사이클에서 폐지). 공급자 호출의 좌초 창은 **fallback이면 호출당 ×2**(주·보조 각 timeout) 규칙 유지.
 
 ## 4. 설계 점검 — 위험 대장 (49건 실측 요약)
 
@@ -268,7 +268,7 @@ R12 /status의 fullText 전량+해시 2회·revisions payload 전량(처방 DIST
 R14 V 명부 전 행 스캔·프롬프트 어휘 전량(수백 종부터) · R15 createTestDb 마이그레이션 선형(90본이면
 스위트 2배 — 스쿼시 의식적 결정 필요) · R16 papers 허브 비대(관심사 7~8개 50컬럼 — ALTER 관성) ·
 R17 이력 단조 증가 무카운터 · R18 홈 papers 이중 로드·수집 후보 corpus 전량 · R19 S2 게이트 프로세스
-경계(§3 R-d로 수용)
+경계(§3 R-d — 2026-11-25 프로세스 사이 잠금 7103으로 해소)
 
 ### ⚪ 표류·잔재 (16 → 잔여 2) — **대부분 S 사이클에서 해소**
 해소: 죽은·중복 API 4 삭제 · backfill 로그·register-task 간격·"35분" UI 사본 5곳 정정 ·
@@ -422,6 +422,8 @@ movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관
 **혜성 2묶음(10-23 · 브랜치 comet-2 · 스펙 §7.1 R15~R18 · 0072)**: 속도 기준 둘 — 인용 속도(`paper_citation_history` 0072, 인용 수 갱신 3곳의 `recordCitationCount` · `src/graph/citation-velocity.ts` — 실측만: 두 점·6일 이상·최근 28일 창, 폴백 없음 → 백필 직후 0개) 상위 20% = **별 혜성**(코마 중심점·후광 ×2.5·숨 · 이온 꼬리 곧게 · 먼지 꼬리 12° 벌어져 휨, fx-scale `COMET_COMA_*`·`COMET_ION_*`·`COMET_DUST_TAIL_*`·`COMET_BREATH_*`) · 공식 레포 스타 속도(`repo_star_history` 같은 규칙) 상위 20% = **위성 꼬리**(무채, satellite-encoding `SAT_TAIL_*`) · 구 `trendingScore`·`trendingSource`(CWC 폴백) 은퇴 · 카드 "인용 +n/주"·"★ +n/주" · 성운 가시성(알파 상한 0.25·σ 0.06·단계 [1, 0.4, 0]·채도 ×0.6·명도 +0.1 `nebulaTint`).
 **별 빛 정식(10-23 · 브랜치 stars-light · 스펙 §4.2·§7.1 R24, 마이그레이션 없음)**: 시안 `?stars=light` 11차 → 기본(사용자 진단 "별이 도형이라 모든 연출이 어색했다") — 별 = 점광원 3겹(코어 r × 0.45·5px 흰 쪽 · 중간 r × 1.2 · 바깥 r × 3.0, `lighter`, 색별 아틀라스) · 떨림(사인 셋 비주기, 코어 0.85~1.0)·글린트(별의 20%) · 위성 종류별 궤도 띠·주기(모델 반대 방향) · 혜성 꼬리 = ③ 번짐 흐름 · 별자리 1px 직선 + 별 밝힘 · 남색 하늘 · 성운 0.40·0.08·[1, 0.5, 0]. 렌더 순수 캔버스 모듈 `src/app/graph/{star,satellite,comet}-render.ts`(client는 호출만) · 계산 `src/graph/scintillation.ts` · 색 변주 정본 `src/graph/light-color.ts` · `?stars=`·`?lines=`·도형 별 분기 폐기(은퇴 이름 retired-names), `?comets=demo` 유지 · 이월: 혜성 재작업(스펙 §6).
 **잡 후속 5 — S2 되먹임 고리 끊기 + 데몬 정지 사유(10-25 · 브랜치 jobs-s2-loop · 잡 스펙 §9 구현 기록, 마이그레이션 0073)**: 실측 — 주기 1일 s2·authors가 10-22부터 **매시간** 돌았다(429 한 건이면 partial → `lastOkAt`이 안 움직여 매 틱 도래, 회차는 신선도 무관 22편 → 하루 24배 요청 → 429, retries 19~49). ① 주기 판정 = `lastDoneAt`(성공 ∪ 처리 1건 이상 partial — `isDoneRun`, 처리 0건 partial은 곧바로 도래·대기는 백오프) — 화면 "다음 도래"도 같은 칸 ② 회차 대상 = 목표 나이를 넘긴(또는 미수확) 대상만(`dueCutoff`·`s2DueWhere`·`authorDue` — hasWork도 `countDueTargets` 한 벌, 수동 `/api/harvest`는 `force`면 신선도 무관) ③ S2 429 회로(`s2Circuit` — 성공 없이 재시도·429 실패 5건이면 그 자리에서 중단, partial + summary.circuit → 회차 끝 + 1h 백오프) ④ 데몬 16:29 0xC0000409 급정지에 로그도 화면도 말이 없던 것 — `note-run.ts` exit·예외 처리기의 동기 종료 줄 + `daemon_heartbeat.stopped_at·stop_reason`(0073, best-effort) · `/status/jobs` 띠 정지 줄(종료 사유 | "기록 없음(급정지)" · 로그 마지막 줄 `src/ops/daemon-log.ts`) · 홈 경보·내비 점에 사유. 0073 적용·데몬 재시작은 코디네이터.
+
+**잡 후속 6 — S2 429: 프로세스 사이 관문 + 묶음 수확(11-25 · master, 마이그레이션 없음)**: 실측 — 11-19부터 s2·authors 회차가 매번 연속 429 회로로 멈췄다(키는 정상 — 틀린 키는 403, 공식 한도 "키당 초당 1회, 모든 엔드포인트 합산 · 부하가 크면 더 조인다", 3초에 한 번 보내도 절반이 429). ① 관문(R-d) — 프로세스 사이 잠금 7103 + 간격이 S2를 따라간다(`nextS2Interval`: 429면 두 배 ≤16초, 성공·404면 0.8배 ≥1초 · 두 프로세스 실측 겹침 0·최소 간격 1,002ms) ② authors — 저자마다 상세·논문 목록 2요청 → `POST /author/batch` 한 번(`s2AuthorsBatch` — id ≤100·아는 논문 수 합 ≤15,000편으로 나눔, 실측 75명 1.5MB) · 묶음이 답하지 않는 id(합쳐진 옛 저자 id — 묶음은 null, 한 명 조회는 합친 저자로 답한다, 실측 75명 중 2명)만 `s2AuthorHarvest`로 한 명씩 · 잘림 = 받은 목록 < S2 논문 수(묶음·한 명 한 벌, 실측 옛 판정과 같음) ③ s2 — 회차의 계량을 `s2PaperMetaBatch` 선조회 한 번(실측 하루 회차 63편 → 1요청, 63편 모두 답함) · 답이 없거나 던진 묶음의 논문만 한 편씩(venue-year-fill 관례) · 참고문헌·인용 맥락은 그대로 바뀔 때만.
 
 ### G — 성장 관측 (카운터만 지금·전환은 임계 도달 시)
 G1 /status에 이력·인박스 행수 노출(임계 감시를 화면으로 — S에 편입 가능) · G2 payload paperId 승격은

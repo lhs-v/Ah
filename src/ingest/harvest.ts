@@ -6,8 +6,8 @@ import { applyS2Venue } from "./venues";
 import {
   emitPaperEvent, crossedMilestone, citationMilestoneHighWater,
 } from "@/events/paper-events";
-import type { PaperMeta, ReferenceItem, ReceptionItem, AuthorDetails } from "./semantic-scholar";
-import type { AuthorPaperSnap } from "@/db/schema";
+import type { PaperMeta, ReferenceItem, ReceptionItem, AuthorHarvest } from "./semantic-scholar";
+import { chunkAuthorsForBatch, S2_BATCH_MAX } from "./semantic-scholar";
 import { pickAuthorSnapshot } from "./author-snapshot";
 import { topAuthors } from "@/graph/top-authors";
 import { arxivMonthDate } from "./arxiv-date";
@@ -15,6 +15,9 @@ import { lastObservedWithCount, recordCitationCount } from "./citation-history";
 
 export type HarvestDeps = {
   paper: (s2Id: string) => Promise<PaperMeta | null>; // /paper/{s2Id}?fields=FIELDS
+  /** 계량 묶음 선조회(2026-11-25 S2 429 — s2PaperMetaBatch, 같은 칸·같은 해석). 있으면 harvestBatch가 고른 논문을 S2_BATCH_MAX편씩 먼저 받고, 받은
+   *  논문은 paper를 부르지 않는다. 묶음이 답하지 않은 논문(null — 합쳐진 옛 id일 수 있다)·던진 묶음의 논문은 한 편씩(paper)으로 간다. */
+  batch?: (s2Ids: readonly string[]) => Promise<Map<string, PaperMeta | null>>;
   references: (s2Id: string) => Promise<ReferenceItem[]>;
   reception: (s2Id: string, limit: number) => Promise<ReceptionItem[]>;
   paceMs: number; // 1100 운영 / 0 테스트
@@ -61,18 +64,22 @@ export function authorDue(at: number | null, staleBefore: Date | null): boolean 
 /** 한 논문의 S2 재수확(§2.5) — 멱등(전량 교체·덮어쓰기).
  * 피인용 연도 히스토그램은 07-14 제외(사용자) — 대형 논문에서 요청의 3/4를 차지하던
  * 페이지네이션 제거로 편당 최대 3요청(계량 → 참고문헌 전량 → 인용 맥락 30건). (citationYears 컬럼·스파크라인은 07-17 완전 철거.)
+ * 11-25부터 harvestBatch(s2 잡·수동 수확)는 계량을 묶음으로 먼저 받아 넘긴다(prefetched — 편당 계량 요청 0, deps.batch).
  * 10-04부터 뒤 두 요청은 **답이 바뀔 수 있을 때만** 보낸다 — 첫 응답(계량)이 변경 감지의 재료다:
  *  · 참고문헌: S2의 referenceCount가 지난번 값과 같고 이 논문에 S2분(source "s2") 참고문헌 행이 이미 있으면 건너뛴다(게재된 논문의
  *    참고문헌 목록은 사실상 안 바뀐다). 지난 값이 없거나 S2분 행이 없으면(PDF 폴백분만 있는 논문 포함) 요청한다 — S2가 나중에 색인했을 수 있다.
  *  · 인용 맥락: citationCount가 지난번 값과 같고 맥락 행이 이미 있으면 건너뛴다(새 인용이 없으면 맥락도 그대로다).
  * 두 수(referenceCount·citationCount)는 변경 감지의 표지라 **그 데이터를 실제로 받은(또는 건너뛴) 뒤에만** 쓴다 — 앞에서 쓰면
  * 뒤 요청이 실패한 회차 다음에 "지난번과 같다"로 읽혀 낡은 목록이 그대로 남는다. */
-export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): Promise<HarvestPaperResult> {
+export async function harvestPaper(
+  db: Db, deps: HarvestDeps, paperId: string, prefetched?: { s2Id: string; meta: PaperMeta },
+): Promise<HarvestPaperResult> {
   // S2 1rps — 논문 사이(paceMs)만으로는 내부 연쇄가 순간 3rps(리뷰 Important)
   const pace = () => deps.paceMs ? new Promise<void>((r) => setTimeout(r, deps.paceMs)) : Promise.resolve();
   const [p] = await db.select().from(papers).where(eq(papers.id, paperId));
   if (!p?.s2Id) throw new Error("no s2Id");
-  const meta = await deps.paper(p.s2Id);
+  // 묶음 선조회(harvestBatch)가 이 논문의 계량을 이미 받았으면 그것을 쓴다 — 같은 칸·같은 해석. 그 사이 s2Id가 바뀌었으면 한 편 조회로.
+  const meta = prefetched && prefetched.s2Id === p.s2Id ? prefetched.meta : await deps.paper(p.s2Id);
   if (!meta) {
     // 결정적 실패 — s2ById의 null은 404(S2에서 사라진 논문)이거나 본문 형식 불량(paperId·title 없음)이라 다시 두드려도
     // 같다. 시도 시각만 찍어 `nulls first` 머리에서 뺀다(cwc 미발견 분기와 같은 모양) — 안 찍으면 매 회차 머리 자리를 먹고
@@ -178,8 +185,10 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
 /** 저자 프로필 수확 deps — 두 진입점(수확 잡 authors·/api/harvest {authors:true})이 같은 조립
  * (src/jobs/runners/harvest.ts authorHarvestDeps)을 넘긴다(동일성 핀: tests/api/harvest-route.test.ts). */
 export type AuthorHarvestDeps = {
-  details: (authorId: string) => Promise<AuthorDetails | null>;          // /author/{id}?fields=…
-  papers: (authorId: string) => Promise<{ items: AuthorPaperSnap[]; truncated: boolean }>; // /author/{id}/papers
+  /** POST /author/batch — 프로필 칸 + 논문 목록을 묶음 한 번에(s2AuthorsBatch, 2026-11-25). 답이 없는 id는 지도에 없다. 429·5xx·망은 던진다. */
+  batch: (s2AuthorIds: readonly string[]) => Promise<Map<string, AuthorHarvest>>;
+  /** 묶음이 답하지 못한 id만 한 명씩(s2AuthorHarvest — 합쳐진 옛 id는 한 명 조회만 따라간다). null = S2가 모른다(404). 429·5xx·망은 던진다. */
+  one: (s2AuthorId: string) => Promise<AuthorHarvest | null>;
 };
 
 /** 저자 프로필 수확 대상 — Top(전역+앵커별) ∪ 서재 3편+(s2 보유), authors.id → s2AuthorId(삽입 순서 = Top 먼저).
@@ -209,9 +218,12 @@ export async function authorProfileTargets(db: Db): Promise<Map<string, string>>
  * 수동 수확 /api/harvest). 일시 실패한 저자는 시각을 안 찍으므로 다음 회차 머리에 다시 온다 — 10-04까지는 7일마다 대상
  * 전원(123명 × 2호출 ≈ 20~25분)을 한 회차에 돌아 그동안 데몬을 독점했고, 1건만 실패해도 전원을 처음부터 다시 받았다. 스펙의 셋째 버킷
  * "author_fetched_at IS NULL ∧ s2 ∧ 3편+"(교정 직후 재수확)는 둘째의 부분집합이라 — 교정은 s2 id를
- * 바꿀 뿐 편수는 불변 — 별도 술어 없이 자동 포함된다(테스트가 그 사실을 핀). 저자마다 details+papers
- * 2호출(s2Gate 1rps 자동 상속·개별 실패 무시·paceMs), 둘 다 성공해야 한 UPDATE로 지표 3·s2 소속·
- * 홈페이지·author_fetched_at·profile_snapshot을 쓴다(부분 기록 없음). 3편 도달 자동 편입 = 매 실행의
+ * 바꿀 뿐 편수는 불변 — 별도 술어 없이 자동 포함된다(테스트가 그 사실을 핀). **묶음 수확**(2026-11-25 — S2 429: 저자마다 프로필·논문 목록
+ * 2호출이던 것을 `/author/batch` 한 번에 — chunkAuthorsForBatch가 id 100명·아는 논문 수 합 15,000편으로 나눈다. S2 관문(간격·프로세스 사이 잠금)은
+ * 자동 상속 · 묶음 사이 paceMs). 받은 저자마다 한 UPDATE로 지표 3·s2 소속·홈페이지·author_fetched_at·profile_snapshot을 쓴다(부분 기록 없음).
+ * 묶음이 답하지 못한 id(합쳐진 옛 id — S2가 묶음에서는 null, 한 명 조회에서는 합친 저자로 답한다)만 deps.one으로 한 명씩 다시 묻고, 거기서도 404면
+ * 시도 시각만 찍는다. 묶음 요청이 던지면(일시 — 429·5xx·망) 그 묶음의 저자는 시각을 안 찍어 다음 회차 머리에 다시 온다(한 명씩으로 돌리지
+ * 않는다 — S2가 조이는 중이다). 3편 도달 자동 편입 = 매 실행의
  * count 계산(플래그 없음). **반환은 number(갱신 저자 수)** — 수확 잡 authors 회차(src/jobs/runners/harvest.ts)의 단위 수·
  * job-runs toSummary `{value}`·summarizeRun pick('value')가 이 형상에 묶여 있다.
  * opts(2026-10-25 후속 5 — HarvestPickOpts): staleBefore가 있으면 그보다 먼저 수확한(또는 미수확) 저자만 줄에 세운다(신선한 저자는
@@ -223,49 +235,76 @@ export async function harvestAuthorProfiles(
   if (targets.size === 0) return 0;
   // 오래된 순(null 먼저) → id. 대상 집합이 SQL 술어 하나가 아니라(Top ∪ 3편+) 시각만 따로 읽어 여기서 정렬한다.
   const stamps = await db
-    .select({ id: authors.id, at: authors.authorFetchedAt })
+    .select({ id: authors.id, at: authors.authorFetchedAt, paperCount: authors.paperCount })
     .from(authors)
     .where(inArray(authors.id, [...targets.keys()]));
   const atOf = new Map(stamps.map((r) => [r.id, r.at?.getTime() ?? null]));
+  const paperCountOf = new Map(stamps.map((r) => [r.id, r.paperCount]));
   const staleBefore = opts.staleBefore ?? null;
   const queue = [...targets]
-    .map(([id, s2AuthorId]) => ({ id, s2AuthorId, at: atOf.get(id) ?? null }))
+    .map(([id, s2AuthorId]) => ({ id, s2AuthorId, at: atOf.get(id) ?? null, paperCount: paperCountOf.get(id) ?? null }))
     .filter((t) => authorDue(t.at, staleBefore))
     .sort((a, b) =>
       a.at === b.at ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
         : a.at == null ? -1 : b.at == null ? 1 : a.at - b.at)
     .slice(0, limit ?? targets.size);
 
+  const pace = () => (paceMs ? new Promise<void>((r) => setTimeout(r, paceMs)) : Promise.resolve());
+  const write = async (id: string, h: AuthorHarvest) => {
+    const now = new Date();
+    const d = h.details;
+    await db
+      .update(authors)
+      .set({
+        hIndex: d.hIndex,
+        paperCount: d.paperCount,
+        citationCount: d.citationCount,
+        s2Affiliations: d.affiliations,
+        s2Homepage: d.homepage,
+        authorFetchedAt: now,
+        profileSnapshot: pickAuthorSnapshot(h.items, h.truncated, d, now),
+      })
+      .where(eq(authors.id, id));
+  };
   let updated = 0;
-  for (const { id, s2AuthorId } of queue) {
+  for (const chunk of chunkAuthorsForBatch(queue)) {
     if (opts.shouldStop?.()) break; // 남은 저자는 다음 회차(러너의 S2 429 회로·종료 신호)
+    let got: Map<string, AuthorHarvest>;
     try {
-      const d = await deps.details(s2AuthorId);
-      if (!d) {
-        // 결정적 실패 — s2AuthorDetails는 404(S2에서 사라진 저자)에만 null이다(429·5xx·네트워크는 던진다). 시도 시각만 찍는다
-        // (지표·스냅숏은 지난 값 그대로) — 안 찍으면 커버리지의 "가장 오래된 수확"을 영영 붙잡는다. 갱신 수에는 넣지 않는다.
-        await db.update(authors).set({ authorFetchedAt: new Date() }).where(eq(authors.id, id));
-      } else {
-        const { items, truncated } = await deps.papers(s2AuthorId);
-        const now = new Date();
-        await db
-          .update(authors)
-          .set({
-            hIndex: d.hIndex,
-            paperCount: d.paperCount,
-            citationCount: d.citationCount,
-            s2Affiliations: d.affiliations,
-            s2Homepage: d.homepage,
-            authorFetchedAt: now,
-            profileSnapshot: pickAuthorSnapshot(items, truncated, d, now),
-          })
-          .where(eq(authors.id, id));
-        updated++;
-      }
+      got = await deps.batch(chunk.map((t) => t.s2AuthorId));
     } catch {
-      // 실패 개별 무시 — 다음 진행(다음 회차가 다시 집는다)
+      // 일시 실패(429·5xx·망) — 이 묶음의 저자는 시각을 안 찍어 다음 회차 머리에 다시 온다. 다음 묶음으로.
+      await pace();
+      continue;
     }
-    if (paceMs) await new Promise<void>((r) => setTimeout(r, paceMs));
+    const unanswered: typeof chunk = [];
+    for (const t of chunk) {
+      const h = got.get(t.s2AuthorId);
+      if (h) {
+        await write(t.id, h);
+        updated++;
+      } else unanswered.push(t);
+    }
+    // 묶음이 답하지 못한 id만 한 명씩 — 받은 저자는 위에서 이미 썼다(여기서 멈춰도 잃지 않는다).
+    for (const t of unanswered) {
+      if (opts.shouldStop?.()) break;
+      await pace();
+      let h: AuthorHarvest | null;
+      try {
+        h = await deps.one(t.s2AuthorId);
+      } catch {
+        continue; // 일시 실패 — 시각을 안 찍는다(다음 회차 머리)
+      }
+      if (h) {
+        await write(t.id, h);
+        updated++;
+      } else {
+        // 결정적 — S2가 이 id를 모른다(한 명 조회도 404 — S2에서 사라진 저자). 시도 시각만 찍는다(지표·스냅숏은 지난 값 그대로) — 안 찍으면
+        // 커버리지의 "가장 오래된 수확"을 영영 붙잡는다. 갱신 수에는 넣지 않는다.
+        await db.update(authors).set({ authorFetchedAt: new Date() }).where(eq(authors.id, t.id));
+      }
+    }
+    await pace();
   }
   return updated;
 }
@@ -381,6 +420,19 @@ export async function harvestBatch(db: Db, deps: HarvestDeps, limit: number, opt
     .orderBy(dsql`${papers.s2FetchedAt} asc nulls first`)
     .limit(limit);
   const report: HarvestReport = { done: 0, skipped: 0, missing: 0, failed: [], remaining: 0, refsSkipped: 0, receptionSkipped: 0 };
+  // 계량 묶음 선조회(2026-11-25 S2 429 — 편마다 계량 1요청이던 것을 S2_BATCH_MAX편에 1요청). 받은 논문만 담는다 — 답이 없는 논문(null)·던진 묶음의
+  // 논문은 아래에서 한 편씩(deps.paper — 404면 missing, 합쳐진 옛 id는 한 편 조회만 따라간다). venue-year-fill·s2-backfill과 같은 관례.
+  const prefetched = new Map<string, PaperMeta>();
+  if (deps.batch) {
+    const ids = targets.map((t) => t.s2Id).filter((id): id is string => !!id);
+    for (let i = 0; i < ids.length && !opts.shouldStop?.(); i += S2_BATCH_MAX) {
+      try {
+        for (const [id, meta] of await deps.batch(ids.slice(i, i + S2_BATCH_MAX))) if (meta) prefetched.set(id, meta);
+      } catch {
+        // 이 묶음의 논문은 아래에서 한 편씩(같은 칸·같은 해석).
+      }
+    }
+  }
   for (const t of targets) {
     if (opts.shouldStop?.()) break; // 남은 대상은 다음 회차(러너의 S2 429 회로·종료 신호)
     // where가 걸러 평시 0 — where 회귀(무력화) 대비 이중 방어 + 빈 문자열 등 falsy 식별자
@@ -389,9 +441,10 @@ export async function harvestBatch(db: Db, deps: HarvestDeps, limit: number, opt
       report.skipped++;
       continue;
     }
+    const meta = prefetched.get(t.s2Id);
     try {
       // S2가 모른다고 확정한 논문은 건너뜀(missing)으로 센다 — 수확한 것도, 다시 할 실패도 아니다.
-      const r = await harvestPaper(db, deps, t.id);
+      const r = await harvestPaper(db, deps, t.id, meta ? { s2Id: t.s2Id, meta } : undefined);
       if (r.outcome === "missing") report.missing++;
       else report.done++;
       if (r.refsSkipped) report.refsSkipped++;
@@ -399,7 +452,8 @@ export async function harvestBatch(db: Db, deps: HarvestDeps, limit: number, opt
     } catch (e) {
       report.failed.push({ id: t.id, error: String(e).slice(0, 200) });
     }
-    if (deps.paceMs) await new Promise((r) => setTimeout(r, deps.paceMs));
+    // 논문 사이 간격은 계량을 한 편씩 부른 논문만 — 묶음으로 받은 논문의 뒤 요청(참고문헌·인용 맥락)은 harvestPaper 안에서 제 간격을 둔다.
+    if (deps.paceMs && !meta) await new Promise((r) => setTimeout(r, deps.paceMs));
   }
   const [{ n }] = await db
     .select({ n: dsql<number>`count(*)::int` })

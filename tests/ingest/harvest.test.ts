@@ -9,7 +9,7 @@ import {
   type HarvestDeps, type AuthorHarvestDeps,
 } from "@/ingest/harvest";
 import type {
-  PaperMeta, ReferenceItem, ReceptionItem, AuthorDetails,
+  PaperMeta, ReferenceItem, ReceptionItem, AuthorDetails, AuthorHarvest,
 } from "@/ingest/semantic-scholar";
 import type { AuthorPaperSnap } from "@/db/schema";
 import { citationMilestoneHighWater } from "@/events/paper-events";
@@ -307,6 +307,48 @@ describe("harvestBatch — 순서·잔여 (§2.5)", () => {
   });
 });
 
+// 2026-11-25 S2 429 — 편마다 계량 1요청이던 것을 묶음 한 번으로(s2PaperMetaBatch — 같은 칸·같은 해석). venue-year-fill·s2-backfill과 같은 관례.
+describe("harvestBatch — 계량 묶음 선조회(deps.batch)", () => {
+  it("고른 논문의 계량을 묶음 한 번으로 — 받은 논문은 paper를 안 부르고 그 값을 쓴다 · 답이 없는 논문(null — 합쳐진 옛 id)만 한 편씩", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(papers).values({ title: "A", s2Id: "s2-a" }).returning();
+    await db.insert(papers).values({ title: "B", s2Id: "s2-b" });
+    const [old] = await db.insert(papers).values({ title: "merged", s2Id: "s2-old" }).returning();
+    await db.insert(papers).values({ title: "fresh", s2Id: "s2-fresh", s2FetchedAt: new Date("2020-01-01") }); // limit 3 밖
+    const batch = vi.fn(async (ids: readonly string[]) =>
+      new Map(ids.map((id) => [id, id === "s2-old" ? null : { ...META, s2Id: id, influentialCitationCount: 111 }] as const)));
+    const paperFn = vi.fn(async (s2Id: string) => ({ ...META, s2Id, influentialCitationCount: 222 }));
+    const report = await harvestBatch(db, mockDeps({ paper: paperFn, batch }), 3);
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect([...batch.mock.calls[0][0]].sort()).toEqual(["s2-a", "s2-b", "s2-old"]); // 고른 논문만
+    expect(paperFn.mock.calls.map((c) => c[0])).toEqual(["s2-old"]);
+    expect([report.done, report.missing, report.failed.length]).toEqual([3, 0, 0]);
+    const [ga] = await db.select().from(papers).where(eq(papers.id, a.id));
+    const [go] = await db.select().from(papers).where(eq(papers.id, old.id));
+    expect([ga.influentialCitationCount, go.influentialCitationCount]).toEqual([111, 222]);
+    expect([ga.citationCount, ga.s2FetchedAt instanceof Date]).toEqual([META.citationCount, true]); // 뒤 단계까지 그대로 완주
+  });
+
+  it("묶음이 던지면 그 묶음의 논문은 한 편씩 — 결과는 같다 · 한 편 조회도 404면 missing(시도 시각만)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([{ title: "A", s2Id: "s2-a" }, { title: "gone", s2Id: "s2-gone" }]);
+    const batch = vi.fn(async () => { throw new Error("Semantic Scholar 429: slow"); });
+    const paperFn = vi.fn(async (s2Id: string) => (s2Id === "s2-gone" ? null : { ...META, s2Id }));
+    const report = await harvestBatch(db, mockDeps({ paper: paperFn, batch }), 10);
+    expect(paperFn.mock.calls.map((c) => c[0]).sort()).toEqual(["s2-a", "s2-gone"]);
+    expect([report.done, report.missing, report.failed.length]).toEqual([1, 1, 0]);
+  });
+
+  it("shouldStop이 먼저 서면 묶음도 부르지 않는다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ title: "A", s2Id: "s2-a" });
+    const batch = vi.fn(async () => new Map());
+    const report = await harvestBatch(db, mockDeps({ batch }), 10, { shouldStop: () => true });
+    expect(batch).not.toHaveBeenCalled();
+    expect(report.done).toBe(0);
+  });
+});
+
 describe("harvestBatch — 결정적 실패에도 시도 시각(10-04 이월 정리)", () => {
   it("S2가 모른다(paper null — 404·본문 불량)면 s2FetchedAt만 찍고 missing으로 센다 → 다음 회차 머리에서 빠진다", async () => {
     const db = await createTestDb();
@@ -419,11 +461,30 @@ describe("harvestPaper — 교정은 재수확을 이긴다(저자 스펙 §8.3 
   });
 });
 
-describe("harvestAuthorProfiles — Top ∪ 서재 3편+ · 2호출/저자 · 개별 실패 무시 · number 반환(저자 스펙 §8.2)", () => {
+describe("harvestAuthorProfiles — Top ∪ 서재 3편+ · 묶음 수확(2026-11-25) · 일시 실패는 다음 회차 · number 반환(저자 스펙 §8.2)", () => {
   const DETAILS: AuthorDetails = { hIndex: 7, paperCount: 30, citationCount: 900, affiliations: ["OpenAI"], homepage: "https://h" };
-  const PAPERS = { items: [{ s2Id: "x1", arxivId: null, title: "X1", year: 2026, venue: null, citationCount: 5 }] as AuthorPaperSnap[], truncated: false };
-  function authorDeps(over: Partial<AuthorHarvestDeps> = {}): AuthorHarvestDeps {
-    return { details: vi.fn(async () => DETAILS), papers: vi.fn(async () => PAPERS), ...over };
+  const ITEMS = [{ s2Id: "x1", arxivId: null, title: "X1", year: 2026, venue: null, citationCount: 5 }] as AuthorPaperSnap[];
+  const H: AuthorHarvest = { details: DETAILS, items: ITEMS, truncated: false };
+  /** 묶음 가짜 — 받은 묶음(ids)을 적고, id마다 per(id)의 수확(null = 묶음이 답하지 않는 id), fail(ids)이면 묶음째 던진다(429).
+   *  one = 한 명 조회(기본: S2가 모른다 — null). */
+  function authorDeps(o: {
+    per?: (id: string) => AuthorHarvest | null; fail?: (ids: readonly string[]) => boolean; one?: (id: string) => Promise<AuthorHarvest | null>;
+  } = {}) {
+    const calls: string[][] = [];
+    const deps: AuthorHarvestDeps = {
+      batch: vi.fn(async (ids: readonly string[]) => {
+        calls.push([...ids]);
+        if (o.fail?.(ids)) throw new Error("Semantic Scholar 429: slow");
+        const m = new Map<string, AuthorHarvest>();
+        for (const id of ids) {
+          const h = o.per ? o.per(id) : H;
+          if (h) m.set(id, h);
+        }
+        return m;
+      }),
+      one: vi.fn(o.one ?? (async () => null)),
+    };
+    return { deps, calls, ids: () => calls.flat() };
   }
   /** 논문 n편에 저자 전원을 붙인다 — 저자마다 n편. */
   async function seedShelf(db: Awaited<ReturnType<typeof createTestDb>>, names: string[], nPapers: number) {
@@ -444,24 +505,21 @@ describe("harvestAuthorProfiles — Top ∪ 서재 3편+ · 2호출/저자 · �
     const [noS2] = await db.insert(authors).values({ name: "no-s2", slug: "no-s2" }).returning();      // s2 없음·3편
     for (const p of await db.select().from(papers)) await db.insert(paperAuthors).values({ paperId: p.id, authorId: noS2.id, position: 99 });
 
-    const deps = authorDeps();
-    const n = await harvestAuthorProfiles(db, deps, 0);
-    expect(n).toBe(11);
-    const called = vi.mocked(deps.details).mock.calls.map((c) => c[0]).sort();
-    expect(called).toEqual(names.map((x) => `s2-${x}`).sort());
-    expect(called).not.toContain("s2-none");
+    const f = authorDeps();
+    expect(await harvestAuthorProfiles(db, f.deps, 0)).toBe(11);
+    expect(f.ids().sort()).toEqual(names.map((x) => `s2-${x}`).sort());
+    expect(f.ids()).not.toContain("s2-none");
+    expect(f.calls).toHaveLength(1); // 11명 = 묶음 한 번(옛: 저자마다 2호출 = 22번)
     const [zz] = await db.select().from(authors).where(eq(authors.name, "zz-last"));
     expect(zz.authorFetchedAt).toBeInstanceOf(Date); // Top 밖 3편+가 실제로 갱신됐다
   });
 
-  it("저자마다 details+papers 2호출, 컬럼 6+스냅샷 기록(fetchedAt ISO·truncated 전달)", async () => {
+  it("묶음 한 번에 프로필·논문 목록 — 컬럼 6+스냅샷 기록(fetchedAt ISO·truncated 전달)", async () => {
     const db = await createTestDb();
     const [a] = await seedShelf(db, ["one"], 3);
-    const deps = authorDeps({ papers: vi.fn(async () => ({ ...PAPERS, truncated: true })) });
-    expect(await harvestAuthorProfiles(db, deps, 0)).toBe(1);
-    expect(vi.mocked(deps.details)).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(deps.papers)).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(deps.papers).mock.calls[0][0]).toBe("s2-one");
+    const f = authorDeps({ per: () => ({ ...H, truncated: true }) });
+    expect(await harvestAuthorProfiles(db, f.deps, 0)).toBe(1);
+    expect(f.calls).toEqual([["s2-one"]]);
     const [got] = await db.select().from(authors).where(eq(authors.id, a.id));
     expect([got.hIndex, got.paperCount, got.citationCount]).toEqual([7, 30, 900]);
     expect(got.s2Affiliations).toEqual(["OpenAI"]);
@@ -473,18 +531,41 @@ describe("harvestAuthorProfiles — Top ∪ 서재 3편+ · 2호출/저자 · �
     expect(got.profileSnapshot?.fetchedAt).toBe(got.authorFetchedAt!.toISOString());
   });
 
-  it("개별 실패(details throw·papers throw)는 무시하고 다음으로 — 반환은 실제 갱신 수", async () => {
+  it("아는 논문 수 합이 15,000을 넘으면 묶음을 나눈다 · 한 묶음이 던지면(일시) 그 묶음만 시각을 안 찍고 다른 묶음은 그대로 — 반환은 실제 갱신 수", async () => {
     const db = await createTestDb();
-    await seedShelf(db, ["ok", "bad-details", "bad-papers"], 3);
-    const deps = authorDeps({
-      details: vi.fn(async (id: string) => { if (id === "s2-bad-details") throw new Error("S2 500"); return DETAILS; }),
-      papers: vi.fn(async (id: string) => { if (id === "s2-bad-papers") throw new Error("S2 500"); return PAPERS; }),
+    const as = await seedShelf(db, ["big-a", "big-b", "big-c"], 3);
+    for (const a of as) await db.update(authors).set({ paperCount: 8000 }).where(eq(authors.id, a.id)); // 8,000 + 8,000 > 15,000 → 한 명씩
+    const f = authorDeps({ fail: (ids) => ids.includes("s2-big-b") });
+    expect(await harvestAuthorProfiles(db, f.deps, 0)).toBe(2);
+    expect(f.calls.map((c) => c.length)).toEqual([1, 1, 1]);
+    const [b] = await db.select().from(authors).where(eq(authors.name, "big-b"));
+    expect(b.authorFetchedAt).toBeNull(); // 던진 묶음의 저자 — 다음 회차 머리에 다시 온다
+    const [c] = await db.select().from(authors).where(eq(authors.name, "big-c"));
+    expect(c.authorFetchedAt).toBeInstanceOf(Date);
+  });
+
+  it("묶음이 답하지 못한 id(합쳐진 옛 id)만 한 명씩 — 받으면 기록, 던지면(일시) 시각 없음 · 묶음이 답한 저자는 한 명 조회를 안 탄다", async () => {
+    const db = await createTestDb();
+    await seedShelf(db, ["fine", "merged", "flaky"], 3);
+    const MERGED: AuthorHarvest = { ...H, details: { ...DETAILS, hIndex: 46 } };
+    const f = authorDeps({
+      per: (id) => (id === "s2-fine" ? H : null),
+      one: async (id) => { if (id === "s2-flaky") throw new Error("Semantic Scholar 429: slow"); return MERGED; },
     });
-    expect(await harvestAuthorProfiles(db, deps, 0)).toBe(1);
-    const [ok] = await db.select().from(authors).where(eq(authors.name, "ok"));
-    expect(ok.authorFetchedAt).toBeInstanceOf(Date);
-    const [bad] = await db.select().from(authors).where(eq(authors.name, "bad-papers"));
-    expect(bad.authorFetchedAt).toBeNull(); // 2호출 중 하나라도 실패하면 미갱신(부분 기록 없음)
+    expect(await harvestAuthorProfiles(db, f.deps, 0)).toBe(2);
+    expect(vi.mocked(f.deps.one).mock.calls.map((c) => c[0]).sort()).toEqual(["s2-flaky", "s2-merged"]);
+    const [merged] = await db.select().from(authors).where(eq(authors.name, "merged"));
+    expect([merged.hIndex, merged.authorFetchedAt instanceof Date]).toEqual([46, true]);
+    const [flaky] = await db.select().from(authors).where(eq(authors.name, "flaky"));
+    expect(flaky.authorFetchedAt).toBeNull();
+  });
+
+  it("묶음이 던지면 그 묶음 저자에게 한 명 조회를 돌리지 않는다(S2가 조이는 중)", async () => {
+    const db = await createTestDb();
+    await seedShelf(db, ["a", "b"], 3);
+    const f = authorDeps({ fail: () => true });
+    expect(await harvestAuthorProfiles(db, f.deps, 0)).toBe(0);
+    expect(f.deps.one).not.toHaveBeenCalled();
   });
 
   it("Top 합집합 분기: 서재 1편(3편 미만)이라도 Top 목록에 오른 s2 보유 저자는 대상 — shelf 버킷이 못 잡는 자리", async () => {
@@ -494,22 +575,21 @@ describe("harvestAuthorProfiles — Top ∪ 서재 3편+ · 2호출/저자 · �
     const [one] = await db.insert(authors).values({ name: "one-paper", slug: "one-paper", s2AuthorId: "s2-one-paper" }).returning();
     await db.insert(paperAuthors).values({ paperId: p0.id, authorId: one.id, position: 50 }); // 1편뿐
 
-    const deps = authorDeps();
-    expect(await harvestAuthorProfiles(db, deps, 0)).toBe(2);
-    const called = vi.mocked(deps.details).mock.calls.map((c) => c[0]).sort();
+    const f = authorDeps();
+    expect(await harvestAuthorProfiles(db, f.deps, 0)).toBe(2);
     // 저자가 10명 미만이라 1편 저자도 전역 Top 10에 오른다 — 이 저자는 Top 루프로만 들어온다.
-    expect(called).toEqual(["s2-one-paper", "s2-three"]);
+    expect(f.ids().sort()).toEqual(["s2-one-paper", "s2-three"]);
     const [got] = await db.select().from(authors).where(eq(authors.id, one.id));
     expect(got.authorFetchedAt).toBeInstanceOf(Date);
   });
 
-  it("details가 null(404 — 결정적)이면 papers를 부르지 않고 author_fetched_at만 찍는다(지표·스냅숏 그대로·갱신 수 0)", async () => {
+  it("묶음이 답하지 않고 한 명 조회도 404(S2가 모르는 저자)면 author_fetched_at만 찍는다(지표·스냅숏 그대로·갱신 수 0)", async () => {
     const db = await createTestDb();
     const [a] = await seedShelf(db, ["gone"], 3);
     await db.update(authors).set({ hIndex: 3 }).where(eq(authors.id, a.id));
-    const deps = authorDeps({ details: vi.fn(async () => null) });
-    expect(await harvestAuthorProfiles(db, deps, 0)).toBe(0);
-    expect(vi.mocked(deps.papers)).not.toHaveBeenCalled();
+    const f = authorDeps({ per: () => null });
+    expect(await harvestAuthorProfiles(db, f.deps, 0)).toBe(0);
+    expect(vi.mocked(f.deps.one).mock.calls.map((c) => c[0])).toEqual(["s2-gone"]);
     const [got] = await db.select().from(authors).where(eq(authors.id, a.id));
     expect(got.authorFetchedAt).toBeInstanceOf(Date);
     expect(got.hIndex).toBe(3);
@@ -524,21 +604,21 @@ describe("harvestAuthorProfiles — Top ∪ 서재 3편+ · 2호출/저자 · �
     for (const [name, days] of [["old", 9], ["mid", 5], ["fresh", 1]] as const) {
       await db.update(authors).set({ authorFetchedAt: new Date(Date.now() - days * DAY) }).where(eq(authors.id, idOf(name)));
     }
-    const deps = authorDeps();
-    expect(await harvestAuthorProfiles(db, deps, 0, 3)).toBe(3);
+    const f = authorDeps();
+    expect(await harvestAuthorProfiles(db, f.deps, 0, 3)).toBe(3);
     // 미수확 둘(동률 — id 오름차순) → 가장 오래된 old. mid·fresh는 이번 회차 밖.
     const nevers = [idOf("never-a"), idOf("never-b")].sort().map((id) => `s2-${as.find((a) => a.id === id)!.name}`);
-    expect(vi.mocked(deps.details).mock.calls.map((c) => c[0])).toEqual([...nevers, "s2-old"]);
+    expect(f.ids()).toEqual([...nevers, "s2-old"]);
     // 다음 회차 — 방금 받은 셋은 꼬리로 가고 mid → fresh가 머리.
     const next = authorDeps();
-    expect(await harvestAuthorProfiles(db, next, 0, 2)).toBe(2);
-    expect(vi.mocked(next.details).mock.calls.map((c) => c[0])).toEqual(["s2-mid", "s2-fresh"]);
+    expect(await harvestAuthorProfiles(db, next.deps, 0, 2)).toBe(2);
+    expect(next.ids()).toEqual(["s2-mid", "s2-fresh"]);
     // limit 없음 = 전부(수동 수확 /api/harvest).
     const all = authorDeps();
-    expect(await harvestAuthorProfiles(db, all, 0)).toBe(5);
+    expect(await harvestAuthorProfiles(db, all.deps, 0)).toBe(5);
   });
 
-  it("일시 실패한 저자는 시각을 안 찍어 다음 회차 머리에 다시 온다 — 전원을 다시 받지 않는다", async () => {
+  it("일시 실패한 묶음의 저자는 시각을 안 찍어 다음 회차 머리에 다시 온다 — 다음 회차에 받는다", async () => {
     const db = await createTestDb();
     const as = await seedShelf(db, ["flaky", "b", "c", "d"], 3);
     const DAY = 86_400_000;
@@ -546,28 +626,15 @@ describe("harvestAuthorProfiles — Top ∪ 서재 3편+ · 2호출/저자 · �
     for (const [i, a] of as.entries()) {
       await db.update(authors).set({ authorFetchedAt: new Date(Date.now() - (a.name === "flaky" ? 30 : 10 - i) * DAY) }).where(eq(authors.id, a.id));
     }
-    const failing = authorDeps({
-      details: vi.fn(async (id: string) => { if (id === "s2-flaky") throw new Error("Semantic Scholar 429: slow"); return DETAILS; }),
-    });
-    expect(await harvestAuthorProfiles(db, failing, 0, 2)).toBe(1);
-    const first = vi.mocked(failing.details).mock.calls.map((c) => c[0]);
-    expect(first[0]).toBe("s2-flaky");
-    expect(first).toHaveLength(2);
-    // 다음 회차: 실패한 flaky가 다시 맨 앞, 그 뒤는 아직 안 돈 저자(첫 회차에 받은 저자는 꼬리).
+    const failing = authorDeps({ fail: () => true });
+    expect(await harvestAuthorProfiles(db, failing.deps, 0, 2)).toBe(0);
+    expect(failing.ids()[0]).toBe("s2-flaky");
+    // 다음 회차: 실패한 flaky가 다시 맨 앞에서 받힌다.
     const ok = authorDeps();
-    expect(await harvestAuthorProfiles(db, ok, 0, 2)).toBe(2);
-    const second = vi.mocked(ok.details).mock.calls.map((c) => c[0]);
-    expect(second[0]).toBe("s2-flaky");
-    expect(second[1]).not.toBe(first[1]);
-  });
-
-  it("details가 던지면(일시적 — 429·5xx·네트워크) author_fetched_at을 안 찍는다", async () => {
-    const db = await createTestDb();
-    const [a] = await seedShelf(db, ["flaky"], 3);
-    const deps = authorDeps({ details: vi.fn(async () => { throw new Error("Semantic Scholar 429: slow"); }) });
-    expect(await harvestAuthorProfiles(db, deps, 0)).toBe(0);
-    const [got] = await db.select().from(authors).where(eq(authors.id, a.id));
-    expect(got.authorFetchedAt).toBeNull();
+    expect(await harvestAuthorProfiles(db, ok.deps, 0, 2)).toBe(2);
+    expect(ok.ids()[0]).toBe("s2-flaky");
+    const [flaky] = await db.select().from(authors).where(eq(authors.name, "flaky"));
+    expect(flaky.authorFetchedAt!.getTime()).toBeGreaterThan(Date.now() - DAY);
   });
 });
 

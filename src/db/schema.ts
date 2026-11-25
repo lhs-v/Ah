@@ -273,7 +273,8 @@ export type AuthorPaperSnap = {
 };
 
 /** profile_snapshot의 형상 — authors 잡 수확이 **전량 교체**하는 파생 캐시(repo_stats 2점 창 선례 — 위).
- *  truncated = 응답 길이 == limit(1000): 목록이 잘렸을 수 있다는 표시(겹침 판정 "판정 불가"의 근거, §4.3).
+ *  truncated = 받은 목록 < S2가 말한 논문 수(2026-11-25 묶음 수확 — semantic-scholar.ts toAuthorHarvest, 전엔 "응답 길이 == limit 1000"):
+ *  목록이 잘렸을 수 있다는 표시(겹침 판정 "판정 불가"의 근거, §4.3).
  *  topCited ≤ 10 · recent ≤ 30, 겹치는 논문은 양쪽에 그대로(결정 4). fetchedAt은 ISO 문자열(jsonb 안). */
 export type AuthorProfileSnapshot = {
   fetchedAt: string; hIndex: number | null; paperCount: number | null; citationCount: number | null;

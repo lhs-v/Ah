@@ -8,11 +8,20 @@ import {
   makeRateGate,
   retryDelayMs,
   s2AuthorDetails,
-  s2AuthorPapers,
+  s2AuthorsBatch,
+  s2AuthorHarvest,
+  chunkAuthorsForBatch,
+  S2_AUTHOR_BATCH_MAX,
+  S2_AUTHOR_BATCH_PAPER_BUDGET,
   toAuthorPaperSnap,
   s2RetryCount,
   resetS2RetryCount,
   S2_MIN_INTERVAL_MS,
+  S2_MAX_INTERVAL_MS,
+  nextS2Interval,
+  s2Interval,
+  resetS2Interval,
+  setS2GateForTest,
   s2RecommendForPaper,
   s2PaperForRecommend,
   s2SearchRecent,
@@ -77,6 +86,67 @@ const S2_PAPER = {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  resetS2Interval(); // 한 테스트의 429가 늘린 간격이 다음 테스트의 대기로 새지 않게
+  setS2GateForTest(null);
+});
+
+// 2026-11-25 — S2가 키 사용자도 부하로 조인다(실측: 3초에 한 번씩 보내도 200·429가 번갈아). 간격이 S2를 따라간다(nextS2Interval).
+describe("S2 간격이 S2를 따라간다 — 429면 두 배, 성공이면 1초로 돌아간다", () => {
+  it("nextS2Interval — 429 두 배(상한 16초) · 성공·404 0.8배(하한 1초) · 5xx·망은 그대로", () => {
+    expect(S2_MAX_INTERVAL_MS).toBe(16_000);
+    expect([1000, 2000, 8000, 16_000].map((c) => nextS2Interval(c, 429))).toEqual([2000, 4000, 16_000, 16_000]);
+    expect([8000, 1200, 1000].map((c) => nextS2Interval(c, 200))).toEqual([6400, 1000, 1000]);
+    expect(nextS2Interval(4000, 404)).toBe(3200);
+    expect([nextS2Interval(4000, 503), nextS2Interval(4000, null), nextS2Interval(4000, 400)]).toEqual([4000, 4000, 4000]);
+  });
+
+  it("연속 429(첫 요청 + 재시도 2) 뒤 간격 8초 · 다음 성공 뒤 6.4초 — 다음 요청은 그만큼 뒤에 나간다", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let n = 0;
+      vi.stubGlobal("fetch", vi.fn(async () => (n++ < 3 ? new Response("slow down", { status: 429 }) : new Response(JSON.stringify(S2_PAPER)))));
+      const first = s2ByArxivId("2401.00001").catch((e: unknown) => String(e));
+      await vi.runAllTimersAsync();
+      expect(await first).toContain("Semantic Scholar 429");
+      expect(s2Interval()).toBe(8000);
+      const second = s2ByArxivId("1706.03762");
+      await vi.runAllTimersAsync();
+      expect((await second)?.title).toBe("Attention Is All You Need");
+      expect(s2Interval()).toBe(6400);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("프로세스 사이 관문(s2-gate) — 쥐고 보내고, 값은 바로 넘기고, 간격 뒤에 놓는다", () => {
+  it("순서: 잠금 → 요청 → (부른 쪽은 값을 받는다) → 간격 → 놓기 · 다음 요청은 놓은 뒤에", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const events: string[] = [];
+      setS2GateForTest(async () => {
+        events.push("잠금");
+        return { release: async () => { events.push("놓기"); } };
+      });
+      vi.stubGlobal("fetch", vi.fn(async () => { events.push("요청"); return new Response(JSON.stringify(S2_PAPER)); }));
+      const a = s2ByArxivId("1706.03762");
+      const b = s2ByArxivId("1706.03762");
+      await vi.advanceTimersByTimeAsync(0);
+      expect((await a)?.title).toBe("Attention Is All You Need");
+      expect(events).toEqual(["잠금", "요청"]); // 값은 이미 넘겼다 — 잠금은 간격 동안 더 쥔다
+      await vi.runAllTimersAsync();
+      await b;
+      expect(events).toEqual(["잠금", "요청", "놓기", "잠금", "요청", "놓기"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("잠금을 못 쥐면(null — 테스트·DB 없음) 프로세스 안 줄만으로 간다", async () => {
+    setS2GateForTest(async () => null);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(S2_PAPER))));
+    expect((await s2ByArxivId("1706.03762"))?.title).toBe("Attention Is All You Need");
+  });
 });
 
 describe("s2ByArxivId", () => {
@@ -372,31 +442,80 @@ describe("toAuthorPaperSnap — 저자 논문 1건 순수 매핑(§8.1 — toRef
   });
 });
 
-describe("s2AuthorPapers — 단일 페이지 limit=1000(§8.1 — s2References 관례)", () => {
-  it("fields·limit을 싣고 항목을 매핑하며 매핑 실패 항목은 버린다 · truncated=false", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
-      data: [
-        { paperId: "p1", title: "T1", year: 2024, venue: "ICLR", citationCount: 3, externalIds: {} },
-        { title: "no id" },
-      ],
-    })));
+// 2026-11-25 — 저자마다 프로필·논문 목록 두 번이던 것을 묶음 한 번으로(S2 429). 실측: 논문 634편 저자도 634편 그대로 · 쪽 한도 없음.
+describe("s2AuthorsBatch — POST /author/batch 한 번에 프로필 + 논문 목록", () => {
+  it("fields(프로필 칸 + papers.하위 칸)와 ids를 싣고 · 요청 순서로 지도 · S2가 모르는 id(null)는 빠진다 · 매핑 실패 논문은 버린다", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify([
+      { authorId: "A1", hIndex: 7, paperCount: 2, citationCount: 90, affiliations: ["OpenAI", 3], homepage: "",
+        papers: [{ paperId: "p1", title: "T1", year: 2024, venue: "ICLR", citationCount: 3, externalIds: {} }, { title: "no id" }] },
+      null,
+    ])));
     vi.stubGlobal("fetch", fetchMock);
-    const got = await s2AuthorPapers("A1");
-    const [url] = fetchMock.mock.calls[0] as unknown as [string];
-    expect(url).toContain("/author/A1/papers?fields=paperId,title,year,venue,citationCount,externalIds&limit=1000");
-    expect(got.items).toEqual([{ s2Id: "p1", arxivId: null, title: "T1", year: 2024, venue: "ICLR", citationCount: 3 }]);
-    expect(got.truncated).toBe(false);
+    const got = await s2AuthorsBatch(["A1", "GONE"]);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain("/author/batch?fields=hIndex,paperCount,citationCount,affiliations,homepage,papers.paperId,papers.title,papers.year,papers.venue,papers.citationCount,papers.externalIds");
+    expect([init.method, JSON.parse(String(init.body))]).toEqual(["POST", { ids: ["A1", "GONE"] }]);
+    expect([...got.keys()]).toEqual(["A1"]);
+    expect(got.get("A1")).toEqual({
+      details: { hIndex: 7, paperCount: 2, citationCount: 90, affiliations: ["OpenAI"], homepage: null },
+      items: [{ s2Id: "p1", arxivId: null, title: "T1", year: 2024, venue: "ICLR", citationCount: 3 }],
+      truncated: false, // 응답 목록 2건 = paperCount 2(매핑 실패로 버린 건은 잘림이 아니다)
+    });
   });
-  it("응답 길이가 정확히 1000이면 truncated=true(꼬리가 잘렸을 수 있다 — 겹침 판정 불가의 근거)", async () => {
-    const data = Array.from({ length: 1000 }, (_, i) => ({ paperId: `p${i}`, title: `T${i}` }));
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ data }))));
-    const got = await s2AuthorPapers("A1");
-    expect(got.items).toHaveLength(1000);
-    expect(got.truncated).toBe(true);
+
+  it("truncated = 받은 목록이 S2가 말한 논문 수보다 짧다(꼬리가 빠졌을 수 있다) · 같거나 많으면 false · 논문 수를 모르면 false", async () => {
+    const papers = (n: number) => Array.from({ length: n }, (_, i) => ({ paperId: `p${i}`, title: `T${i}` }));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify([
+      { authorId: "A", paperCount: 634, papers: papers(634) },
+      { authorId: "B", paperCount: 700, papers: papers(634) },
+      { authorId: "C", papers: papers(3) },
+    ]))));
+    const got = await s2AuthorsBatch(["A", "B", "C"]);
+    expect(["A", "B", "C"].map((id) => [got.get(id)?.items.length, got.get(id)?.truncated])).toEqual([[634, false], [634, true], [3, false]]);
   });
-  it("404면 빈 목록·truncated=false", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("nf", { status: 404 })));
-    expect(await s2AuthorPapers("A1")).toEqual({ items: [], truncated: false });
+
+  it("빈 ids는 부르지 않는다 · 응답이 배열이 아니면 던진다(전부 '답 없음'으로 읽지 않는다)", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: "x" })));
+    vi.stubGlobal("fetch", fetchMock);
+    expect((await s2AuthorsBatch([])).size).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await expect(s2AuthorsBatch(["A"])).rejects.toThrow("배열이 아니다");
+  });
+
+  it("chunkAuthorsForBatch — 묶음마다 id ≤ 100 · 아는 논문 수 합 ≤ 15,000(모르면 1,000으로 센다) · 혼자 넘는 저자는 혼자 · 순서 그대로", () => {
+    expect([S2_AUTHOR_BATCH_MAX, S2_AUTHOR_BATCH_PAPER_BUDGET]).toEqual([100, 15_000]);
+    const ids = (cs: { id: string }[][]) => cs.map((c) => c.map((x) => x.id));
+    expect(ids(chunkAuthorsForBatch([{ id: "a", paperCount: 8000 }, { id: "b", paperCount: 8000 }, { id: "c", paperCount: 7000 }]))).toEqual([["a"], ["b", "c"]]);
+    expect(ids(chunkAuthorsForBatch([{ id: "huge", paperCount: 40_000 }, { id: "s", paperCount: 10 }]))).toEqual([["huge"], ["s"]]);
+    const many = Array.from({ length: 230 }, (_, i) => ({ id: `x${i}`, paperCount: 10 }));
+    expect(chunkAuthorsForBatch(many).map((c) => c.length)).toEqual([100, 100, 30]);
+    expect(chunkAuthorsForBatch(Array.from({ length: 16 }, (_, i) => ({ id: `u${i}`, paperCount: null }))).map((c) => c.length)).toEqual([15, 1]);
+    expect(chunkAuthorsForBatch([])).toEqual([]);
+  });
+});
+
+// 묶음이 답하지 못한 id(합쳐진 옛 저자 id — 11-25 실측 75명 중 2명)만 한 명씩. 논문 목록은 /papers limit=1000(한 명 조회에 끼워 받으면 500편에서 자른다).
+describe("s2AuthorHarvest — 상세 → 논문 목록(limit=1000) · 404면 목록을 안 부른다 · 묶음과 같은 매핑·잘림 규칙", () => {
+  it("두 요청(상세 fields · /papers fields·limit=1000)으로 묶음 원소와 같은 모양 · 잘림 = 받은 목록 < 논문 수", async () => {
+    const fetchMock = vi.fn(async (url: string) => new Response(JSON.stringify(url.includes("/papers?")
+      ? { data: [{ paperId: "p1", title: "T1", year: 2024, venue: "ICLR", citationCount: 3, externalIds: {} }, { title: "no id" }] }
+      : { authorId: "MERGED", hIndex: 46, paperCount: 3, citationCount: 6617, affiliations: [], homepage: null })));
+    vi.stubGlobal("fetch", fetchMock);
+    const got = await s2AuthorHarvest("OLD");
+    const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(urls[0]).toContain("/author/OLD?fields=hIndex,paperCount,citationCount,affiliations,homepage");
+    expect(urls[1]).toContain("/author/OLD/papers?fields=paperId,title,year,venue,citationCount,externalIds&limit=1000");
+    expect(got).toEqual({
+      details: { hIndex: 46, paperCount: 3, citationCount: 6617, affiliations: [], homepage: null },
+      items: [{ s2Id: "p1", arxivId: null, title: "T1", year: 2024, venue: "ICLR", citationCount: 3 }],
+      truncated: true, // 받은 목록 2건 < 논문 수 3
+    });
+  });
+  it("상세가 404면 null — 논문 목록은 부르지 않는다(S2가 정말 모른다)", async () => {
+    const fetchMock = vi.fn(async () => new Response("nf", { status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await s2AuthorHarvest("GONE")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

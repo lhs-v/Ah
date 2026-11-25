@@ -62,7 +62,7 @@ import { JOB_REGISTRY, type JobCtx } from "@/jobs/registry";
 import { authorHarvestDeps, REAL_HARVEST_FNS } from "@/jobs/runners/harvest";
 import { TARGET_MAX_AGE_DAYS, countTargets, roundSizeFor } from "@/jobs/coverage";
 import { harvestBatch, harvestAuthorProfiles } from "@/ingest/harvest";
-import { s2AuthorDetails, s2AuthorPapers } from "@/ingest/semantic-scholar";
+import { s2AuthorsBatch, s2AuthorHarvest } from "@/ingest/semantic-scholar";
 import { harvestCwcBatch } from "@/ingest/harvest-cwc";
 import { harvestGithubStats } from "@/ingest/github";
 import { harvestConferences } from "@/ingest/conferences";
@@ -157,9 +157,10 @@ describe("POST /api/harvest — 조립 단일 원천(수확 잡 회차와 deps �
     // paceMs는 운영 노브라 객체 동일성 대신 fetch 3종의 동일성으로 조립을 핀한다. 잡 회차는 fetch를 S2 429 회로(s2Circuit — 2026-10-25)로
     // 감싸 넘기므로 authors와 같이 **원천** 동일성이다: 라우트의 fetch = 잡 러너 실전 조립의 s2Deps fetch.
     expect(routeDeps.paper).toBe(REAL_HARVEST_FNS.s2Deps.paper);
+    expect(routeDeps.batch).toBe(REAL_HARVEST_FNS.s2Deps.batch); // 계량 묶음 선조회(2026-11-25)도 두 진입점 같은 원천
     expect(routeDeps.references).toBe(REAL_HARVEST_FNS.s2Deps.references);
     expect(routeDeps.reception).toBe(REAL_HARVEST_FNS.s2Deps.reception);
-    expect(Object.keys(jobDeps).sort()).toEqual(["paceMs", "paper", "reception", "references"]);
+    expect(Object.keys(jobDeps).sort()).toEqual(["batch", "paceMs", "paper", "reception", "references"]);
     expect(routeDeps.paceMs).toBe(3000); // 수동 노브(1100~10000 클램프)
     expect(jobDeps.paceMs).toBe(1100); // 잡 회차 고정
     expect(calls[0][2]).toBe(3);
@@ -217,7 +218,7 @@ describe("POST /api/harvest — 조립 단일 원천(수확 잡 회차와 deps �
     });
   });
 
-  it("authors: 동일 deps(details+papers) + paceMs 기본 1100 — 저자 스펙 §8.2 두 진입점 같은 harvestAuthorProfiles", async () => {
+  it("authors: 동일 deps(묶음 batch + 한 명 one) + paceMs 기본 1100 — 저자 스펙 §8.2 두 진입점 같은 harvestAuthorProfiles", async () => {
     await post({ authors: true });
     await jobRound("authors");
     const calls = vi.mocked(harvestAuthorProfiles).mock.calls;
@@ -227,11 +228,11 @@ describe("POST /api/harvest — 조립 단일 원천(수확 잡 회차와 deps �
     // 넘긴 객체 = 잡 러너 실전 조립의 authorDeps = authorHarvestDeps(한 곳).
     expect(calls[0][1]).toBe(authorHarvestDeps);
     expect(REAL_HARVEST_FNS.authorDeps).toBe(authorHarvestDeps);
-    expect(Object.keys(calls[1][1]).sort()).toEqual(["details", "papers"]);
+    expect(Object.keys(calls[1][1]).sort()).toEqual(["batch", "one"]);
     expect(calls[1][2]).toBe(1100);
-    // 표류 실사고의 핀(conferences filter 동형): papers fetch가 어느 진입점에서도 빠지지 않는다.
-    expect(calls[0][1].details).toBe(s2AuthorDetails);
-    expect(calls[0][1].papers).toBe(s2AuthorPapers);
+    // 표류 실사고의 핀(conferences filter 동형): 프로필 + 논문 목록 묶음 fetch가 어느 진입점에서도 빠지지 않는다.
+    expect(calls[0][1].batch).toBe(s2AuthorsBatch);
+    expect(calls[0][1].one).toBe(s2AuthorHarvest);
     expect(calls[0][2]).toBe(1100);
     // 회차 크기(10-04): 수동은 limit 없이 전부, 잡 회차는 ⌈대상 × 주기 ÷ 목표 최대 나이⌉(coverage.ts — 고정 숫자가 아니다).
     expect(calls[0][3]).toBeUndefined();

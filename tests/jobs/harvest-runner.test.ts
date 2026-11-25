@@ -51,7 +51,7 @@ function fns(over: Partial<HarvestFns> = {}): HarvestFns {
     s2Batch: vi.fn(async () => ({ done: 8, skipped: 0, missing: 1, failed: [], remaining: 0, refsSkipped: 5, receptionSkipped: 3 })),
     seedAliases: vi.fn(async () => ({})),
     authorDuplicates: vi.fn(async () => ({ merged: 0, cards: 0 })),
-    authorDeps: { details: vi.fn(async () => null), papers: vi.fn(async () => ({ items: [], truncated: false })) },
+    authorDeps: { batch: vi.fn(async () => new Map()), one: vi.fn(async () => null) },
     authors: vi.fn(async () => 4),
     rebuild: vi.fn(async () => ({
       auto: 10, pending: 2, skippedSameMonth: 0, s2Only: 1, removedStale: 0,
@@ -168,9 +168,9 @@ describe("harvest runRound — 부분 실패는 partial(일시적인 것만)", (
   });
   it("authors — deps 예외를 가로채 센다: 429는 partial, 그 밖은 ok(failed 카운트만)", async () => {
     const throwing = (msg: string) => fns({
-      authorDeps: { details: vi.fn(async () => { throw new Error(msg); }), papers: vi.fn(async () => ({ items: [], truncated: false })) },
-      // 실물 harvestAuthorProfiles처럼 개별 실패를 삼키는 목 — 러너가 deps 감싸기로 실패를 봐야 한다.
-      authors: vi.fn(async (_db: Db, deps: AuthorHarvestDeps) => { await deps.details("s2-a").catch(() => null); return 0; }),
+      authorDeps: { batch: vi.fn(async () => { throw new Error(msg); }), one: vi.fn(async () => null) },
+      // 실물 harvestAuthorProfiles처럼 묶음 실패를 삼키는 목 — 러너가 deps 감싸기로 실패를 봐야 한다.
+      authors: vi.fn(async (_db: Db, deps: AuthorHarvestDeps) => { await deps.batch(["s2-a"]).catch(() => null); return 0; }),
     });
     const a = await createHarvestRunners(throwing("Semantic Scholar 429: x")).authors.runRound(ctxOf(NODB));
     expect([a.status, a.counters]).toEqual(["partial", { updated: 0, failed: 1, retries: 0 }]);
@@ -305,10 +305,12 @@ describe("S2 회차 — 목표 나이를 넘긴 대상만 · 429 회로", () => 
     ]).returning();
     for (const a of as) for (const [i, p] of ps.entries()) await db.insert(paperAuthors).values({ paperId: p.id, authorId: a.id, position: i });
     expect(await HARVEST_RUNNERS.authors.hasWork(ctxOf(db))).toBe(1);
-    const details = vi.fn(async (_authorId: string) => null); // 404 — 시도 시각만 찍는다
-    const f = fns({ authors: REAL_HARVEST_FNS.authors, authorDeps: { details, papers: vi.fn(async () => ({ items: [], truncated: false })) } });
+    const batch = vi.fn(async (_ids: readonly string[]) => new Map()); // 묶음이 답하지 않고
+    const one = vi.fn(async (_id: string) => null); // 한 명 조회도 404 — 시도 시각만 찍는다
+    const f = fns({ authors: REAL_HARVEST_FNS.authors, authorDeps: { batch, one } });
     await createHarvestRunners(f).authors.runRound(ctxOf(db, { intervalDays: 7 })); // 회차 크기 ⌈2 × 7 ÷ 7⌉ = 2
-    expect(details.mock.calls.map((c) => c[0])).toEqual(["s2-stale"]);
+    expect(batch.mock.calls.map((c) => c[0])).toEqual([["s2-stale"]]);
+    expect(one.mock.calls.map((c) => c[0])).toEqual(["s2-stale"]);
     expect(await countDueTargets(db, "authors")).toBe(0);
   });
 

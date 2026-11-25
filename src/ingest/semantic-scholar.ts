@@ -1,5 +1,6 @@
 import type { AuthorPaperSnap } from "@/db/schema"; // 이 파일의 유일한 schema 의존(타입만)
 import { parseArxivInput } from "./arxiv-input";
+import { acquireS2Gate, type S2GateLease } from "./s2-gate";
 
 const S2_BASE = "https://api.semanticscholar.org/graph/v1";
 const FIELDS =
@@ -134,25 +135,75 @@ export function makeRateGate(minIntervalMs: number): () => Promise<void> {
  * 내보내고 마지막 호출이 끝난 시각을 기억해, 모자라면 기다린다 — 재시도도 같은 큐를 탄다.
  */
 export const S2_MIN_INTERVAL_MS = 1000;
+/** 간격 상한 — 429가 이어질 때 두 배씩 늘리는 끝(nextS2Interval). */
+export const S2_MAX_INTERVAL_MS = 16_000;
+
+/**
+ * 다음 간격(2026-11-25) — S2는 키 사용자도 부하가 크면 더 조인다(공식 문서 "further throttled during periods of heavy use"). 11-25 실측: 이 키로
+ * 3초에 한 번(한도의 1/3)씩 보내도 200·429가 번갈아 났고, 11월 내내 s2·authors 회차가 거의 매번 연속 거절로 회로가 열렸다 — 1초를 고집하면
+ * 거절·재시도·회로만 는다. 그래서 간격이 S2를 따라간다: 429면 두 배(상한 S2_MAX_INTERVAL_MS) · 성공·404(S2가 답했다)면 0.8배씩 1초로 돌아간다 ·
+ * 그 밖(5xx·망·시간 초과 — status null)은 그대로(속도 신호가 아니다).
+ */
+export function nextS2Interval(cur: number, status: number | null): number {
+  if (status === 429) return Math.min(cur * 2, S2_MAX_INTERVAL_MS);
+  if (status != null && (status < 400 || status === 404)) return Math.max(S2_MIN_INTERVAL_MS, Math.round(cur * 0.8));
+  return cur;
+}
+
 let s2Queue: Promise<void> = Promise.resolve();
 let s2LastEndAt = 0;
+let s2IntervalMs = S2_MIN_INTERVAL_MS;
+let acquireGate: () => Promise<S2GateLease | null> = acquireS2Gate;
+
+/** 지금 간격(ms) — 429를 따라 늘고 성공을 따라 1초로 돌아간다(nextS2Interval). */
+export function s2Interval(): number {
+  return s2IntervalMs;
+}
+/** 테스트 주입점 — 프로세스 사이 관문(s2-gate.ts)을 가짜로 바꾼다(null이면 실물). */
+export function setS2GateForTest(acquire: (() => Promise<S2GateLease | null>) | null): void {
+  acquireGate = acquire ?? acquireS2Gate;
+}
+/** 테스트용 — 간격·마지막 끝 시각을 처음으로(한 테스트의 429가 다음 테스트의 대기로 새지 않게). */
+export function resetS2Interval(): void {
+  s2IntervalMs = S2_MIN_INTERVAL_MS;
+  s2LastEndAt = 0;
+}
+
+/**
+ * 모든 S2 요청의 한 관문 — 한 번에 한 요청(프로세스 안 줄 + 프로세스 사이 잠금 s2-gate.ts) · 앞 요청이 끝난 뒤 간격(s2IntervalMs) · 간격은 응답을 따라
+ * 움직인다(nextS2Interval). 잠금을 쥐면 응답 뒤 간격만큼 더 쥐었다가 놓는다 — 웹 서버·잡 데몬·스크립트 어느 쪽이 보내든 다음 요청은 그 뒤다.
+ * 부른 쪽은 그 간격을 기다리지 않는다(값은 응답이 오자마자 넘긴다 — 간격은 다음 요청이 진다).
+ */
 function s2Serial<T>(send: () => Promise<T>): Promise<T> {
-  const run = s2Queue.then(async () => {
+  let done!: { ok: (v: T) => void; fail: (e: unknown) => void };
+  const out = new Promise<T>((ok, fail) => { done = { ok, fail }; });
+  s2Queue = s2Queue.then(async () => {
+    // 같은 프로세스: 앞 호출이 끝난 뒤 간격이 모자라면 기다린다(잠금을 못 쥔 실행 — 테스트·DB 없음 — 은 이것만으로 간격을 지킨다).
     // 다시 확인하는 이유: Node 타이머는 libuv 루프 시각(그 틱 시작에 캐시)에서 재므로 Date.now 기준으로는 일찍 깰 수 있다(간격은 "최소"다).
     // 자고 나도 시계가 그대로면(가짜 setTimeout만 돌린 테스트) 한 번으로 그친다 — 안 그러면 같은 대기를 끝없이 다시 건다.
-    for (let wait = s2LastEndAt + S2_MIN_INTERVAL_MS - Date.now(); wait > 0; wait = s2LastEndAt + S2_MIN_INTERVAL_MS - Date.now()) {
+    for (let wait = s2LastEndAt + s2IntervalMs - Date.now(); wait > 0; wait = s2LastEndAt + s2IntervalMs - Date.now()) {
       const before = Date.now();
       await new Promise((r) => setTimeout(r, wait));
       if (Date.now() === before) break;
     }
+    const lease = await acquireGate(); // 프로세스 사이 — 쥔 동안 다른 프로세스는 S2를 부르지 않는다
+    let status: number | null = null;
     try {
-      return await send();
+      const res = await send();
+      if (res instanceof Response) status = res.status;
+      done.ok(res);
+    } catch (e) {
+      done.fail(e);
     } finally {
       s2LastEndAt = Date.now();
+      s2IntervalMs = nextS2Interval(s2IntervalMs, status);
     }
-  });
-  s2Queue = run.then(() => undefined, () => undefined); // 한 호출의 실패가 큐를 끊지 않게
-  return run;
+    if (lease) {
+      await new Promise((r) => setTimeout(r, s2IntervalMs)); // 응답 뒤 간격만큼 잠금을 더 쥔다 — 그동안 다른 프로세스도 기다린다
+      await lease.release();
+    }
+  }).then(() => undefined, () => undefined); // 한 호출의 실패가 큐를 끊지 않게
+  return out;
 }
 
 /** 429·5xx 백오프 간격 — 0회차 5s에서 배증, 상한 60s(공식 파이썬 클라이언트와 동일 곡선). */
@@ -311,20 +362,27 @@ export type AuthorDetails = {
   homepage: string | null;
 };
 
-export async function s2AuthorDetails(authorId: string): Promise<AuthorDetails | null> {
-  const raw = await s2Get(`/author/${authorId}?fields=hIndex,paperCount,citationCount,affiliations,homepage`);
-  return raw
-    ? {
-        hIndex: raw.hIndex ?? null,
-        paperCount: raw.paperCount ?? null,
-        citationCount: raw.citationCount ?? null,
-        affiliations: Array.isArray(raw.affiliations) ? raw.affiliations.filter((x: unknown): x is string => typeof x === "string") : [],
-        homepage: typeof raw.homepage === "string" && raw.homepage ? raw.homepage : null,
-      }
-    : null;
+/** 저자 프로필 칸 — s2AuthorDetails·s2AuthorsBatch 한 벌(fields와 toAuthorDetails의 키가 함께 바뀐다). */
+const AUTHOR_DETAIL_FIELDS = "hIndex,paperCount,citationCount,affiliations,homepage";
+/** 저자 논문 칸 — 스냅숏 재료(toAuthorPaperSnap의 키와 함께 바뀐다). */
+const AUTHOR_PAPER_FIELDS = "paperId,title,year,venue,citationCount,externalIds";
+
+function toAuthorDetails(raw: any): AuthorDetails {
+  return {
+    hIndex: raw.hIndex ?? null,
+    paperCount: raw.paperCount ?? null,
+    citationCount: raw.citationCount ?? null,
+    affiliations: Array.isArray(raw.affiliations) ? raw.affiliations.filter((x: unknown): x is string => typeof x === "string") : [],
+    homepage: typeof raw.homepage === "string" && raw.homepage ? raw.homepage : null,
+  };
 }
 
-/** 저자 논문 1건 매핑 — s2AuthorPapers가 사용, 테스트는 이 순수 함수를 직접 찌른다(toReferenceItem 관례).
+export async function s2AuthorDetails(authorId: string): Promise<AuthorDetails | null> {
+  const raw = await s2Get(`/author/${authorId}?fields=${AUTHOR_DETAIL_FIELDS}`);
+  return raw ? toAuthorDetails(raw) : null;
+}
+
+/** 저자 논문 1건 매핑 — toAuthorHarvest(묶음·한 명 한 벌)가 사용, 테스트는 이 순수 함수를 직접 찌른다(toReferenceItem 관례).
  * paperId·title 없으면 null(스냅샷 표에 제목 없는 행을 두지 않는다). */
 export function toAuthorPaperSnap(raw: unknown): AuthorPaperSnap | null {
   const r = raw as any;
@@ -339,16 +397,75 @@ export function toAuthorPaperSnap(raw: unknown): AuthorPaperSnap | null {
   };
 }
 
-/** 저자의 전체 논문 목록 — 저자 스펙 §8.1. limit=1000 단일 페이지(s2References 관례·페이지네이션 없음).
- * truncated = 응답 길이 == 1000: 꼬리가 잘렸을 수 있다는 신호 — 검증기의 겹침 판정(local-evidence)이
- * "판정 불가"로 읽고, 교정 사전 확인 (iii)이 이 값을 본다. 1000을 바꾸면 두 자리(경로·비교)를 함께. */
-export async function s2AuthorPapers(authorId: string): Promise<{ items: AuthorPaperSnap[]; truncated: boolean }> {
-  const raw = await s2Get(
-    `/author/${authorId}/papers?fields=paperId,title,year,venue,citationCount,externalIds&limit=1000`,
-  );
-  const data: unknown[] = raw?.data ?? [];
-  const items = data.map(toAuthorPaperSnap).filter((p): p is AuthorPaperSnap => p !== null);
-  return { items, truncated: data.length === 1000 };
+/** `/author/batch` 한 번에 보내는 id 상한 — S2 한도(1,000) 안에서 우리가 쓰는 값. */
+export const S2_AUTHOR_BATCH_MAX = 100;
+/** 한 번에 받는 저자 논문 수의 합 상한 — S2 응답 상한 10MB를 넘지 않게(11-25 실측: 논문 1편 ≈ 320바이트 → 15,000편 ≈ 5MB). */
+export const S2_AUTHOR_BATCH_PAPER_BUDGET = 15_000;
+/** 논문 수를 아직 모르는 저자(처음 수확)를 묶음에 셀 때의 값. */
+const AUTHOR_PAPERS_UNKNOWN = 1000;
+
+/** 저자 한 명의 수확 — 프로필 칸 + 논문 목록. truncated = 받은 목록이 S2가 말한 논문 수보다 짧다(꼬리가 빠졌을 수 있다 — 검증기의 겹침 판정이
+ *  "판정 불가"로 읽고 교정 사전 확인 (iii)이 본다). 11-25 실측: 대상 첫 묶음 73명 모두 목록 길이 = 논문 수(옛 규칙 "목록 = 1000"과 같은 판정). */
+export type AuthorHarvest = { details: AuthorDetails; items: AuthorPaperSnap[]; truncated: boolean };
+
+/** 프로필 칸 + 논문 목록(가공 전) → AuthorHarvest — 묶음(s2AuthorsBatch)·한 명(s2AuthorHarvest) 한 벌: 같은 매핑·같은 잘림 규칙. */
+function toAuthorHarvest(details: AuthorDetails, rawPapers: readonly unknown[]): AuthorHarvest {
+  return {
+    details,
+    items: rawPapers.map(toAuthorPaperSnap).filter((p): p is AuthorPaperSnap => p !== null),
+    truncated: details.paperCount != null && rawPapers.length < details.paperCount,
+  };
+}
+
+/** 저자들을 묶음으로 나눈다 — 묶음마다 id 수 ≤ S2_AUTHOR_BATCH_MAX · 아는 논문 수의 합 ≤ S2_AUTHOR_BATCH_PAPER_BUDGET(혼자 넘는 저자는 혼자). 순서는 그대로. */
+export function chunkAuthorsForBatch<T extends { paperCount: number | null }>(items: readonly T[]): T[][] {
+  const out: T[][] = [];
+  let cur: T[] = [];
+  let sum = 0;
+  for (const it of items) {
+    const n = it.paperCount ?? AUTHOR_PAPERS_UNKNOWN;
+    if (cur.length > 0 && (cur.length >= S2_AUTHOR_BATCH_MAX || sum + n > S2_AUTHOR_BATCH_PAPER_BUDGET)) {
+      out.push(cur);
+      cur = [];
+      sum = 0;
+    }
+    cur.push(it);
+    sum += n;
+  }
+  if (cur.length > 0) out.push(cur);
+  return out;
+}
+
+/**
+ * 저자 묶음 수확(2026-11-25 — S2 429: 저자마다 프로필 · 논문 목록 두 번이던 것을 묶음 한 번으로). `POST /author/batch?fields=…,papers.…` {ids} — 프로필 칸과
+ * 논문 목록을 함께 준다(11-25 실측: 논문 634편 저자도 634편 그대로 · 75명 한 묶음 1.5MB — 응답 상한 10MB는 chunkAuthorsForBatch가 지킨다). 응답은 요청
+ * 순서의 배열이고 답이 없는 id는 null — 지도에서 빠진다. null은 "S2가 모른다"가 아니다: S2는 합쳐진 옛 저자 id를 묶음에서는 null로 주고 한 명
+ * 조회에서는 합친 저자로 답한다(11-25 실측 75명 중 2명) — 호출자가 그 id만 s2AuthorHarvest로 다시 묻는다. 배열이 아니면 던진다(전부 "답 없음"으로
+ * 읽으면 안 된다 — s2PaperMetaBatch와 같은 이유).
+ */
+export async function s2AuthorsBatch(ids: readonly string[]): Promise<Map<string, AuthorHarvest>> {
+  const out = new Map<string, AuthorHarvest>();
+  if (ids.length === 0) return out;
+  const fields = `${AUTHOR_DETAIL_FIELDS},${AUTHOR_PAPER_FIELDS.split(",").map((f) => `papers.${f}`).join(",")}`;
+  const raw = await s2Post(`/author/batch?fields=${fields}`, { ids });
+  if (!Array.isArray(raw)) throw new Error("S2 author batch 응답이 배열이 아니다");
+  raw.forEach((a: any, i: number) => {
+    if (!a || i >= ids.length) return;
+    out.set(ids[i], toAuthorHarvest(toAuthorDetails(a), Array.isArray(a.papers) ? a.papers : []));
+  });
+  return out;
+}
+
+/**
+ * 저자 한 명 수확 — 묶음이 답하지 못한 id만(harvestAuthorProfiles). 상세(s2AuthorDetails — 합쳐진 옛 id도 따라간다) → 논문 목록
+ * `/author/{id}/papers` limit=1000 단일 페이지(s2References 관례 — `/author/{id}?fields=papers.…`는 500편에서 자른다, 11-25 실측 797 → 500).
+ * 상세가 404면 null(목록은 부르지 않는다 — S2가 정말 모른다). 매핑·잘림 규칙은 묶음과 한 벌(toAuthorHarvest).
+ */
+export async function s2AuthorHarvest(authorId: string): Promise<AuthorHarvest | null> {
+  const details = await s2AuthorDetails(authorId);
+  if (!details) return null;
+  const raw = await s2Get(`/author/${authorId}/papers?fields=${AUTHOR_PAPER_FIELDS}&limit=1000`);
+  return toAuthorHarvest(details, raw?.data ?? []);
 }
 
 /** s2ByArxivId와 동형 — Task 6 harvest가 /paper/{s2Id}?fields=FIELDS 소비 예정. */

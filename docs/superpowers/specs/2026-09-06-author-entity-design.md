@@ -200,6 +200,8 @@ F-2 플래그 관례(`status/page.tsx:109-110` 채택 사유 그대로): 클라 
 
 `s2AuthorPapers(authorId): Promise<{ items: AuthorPaperSnap[]; truncated: boolean }>` = `s2Get('/author/{id}/papers?fields=paperId,title,year,venue,citationCount,externalIds&limit=1000')` 단일 페이지(`s2References :176-180` 관례) → export `toAuthorPaperSnap(raw)` 순수 매핑(3층 동형: 게이트/순수 매핑/API 함수) → `truncated = data.length === 1000`. `s2AuthorDetails` fields를 `hIndex,paperCount,citationCount,affiliations,homepage`로 확장(AuthorDetails +2).
 
+> **2026-11-25 갱신(S2 429)**: 저자마다 `s2AuthorDetails`+`s2AuthorPapers` 2요청 → `s2AuthorsBatch`(`POST /author/batch` — 프로필 칸 + `papers.…` 한 번, 묶음은 chunkAuthorsForBatch가 나눈다) · 묶음이 답하지 않는 id(합쳐진 옛 저자 id)만 `s2AuthorHarvest`(상세 → `/papers` limit=1000)로 한 명씩. `truncated` = 받은 목록 < S2 논문 수(두 길 한 벌 — 옛 "목록 = 1000"과 실측 같은 판정). deps = `{ batch, one }`. 정본은 `semantic-scholar.ts`·`harvest.ts` 머리 주석, 기록은 ARCHITECTURE "잡 후속 6".
+
 ### 8.2 수확(`harvest.ts`)
 
 `harvestAuthorProfiles(db, deps: { details, papers }, paceMs): Promise<number>` — 대상 = Top 목록(harvestTopAuthors 집합) ∪ (paper_authors ≥ 3 ∧ s2 보유) ∪ (`author_fetched_at IS NULL` ∧ s2 보유 ∧ 3편+ — 교정 직후 재수확); 저자마다 details+papers 2호출(s2Gate 자동 상속·개별 실패 무시·pace) → `UPDATE authors SET hIndex, paperCount, citationCount, s2Affiliations, s2Homepage, authorFetchedAt = now, profileSnapshot = pickAuthorSnapshot(items, truncated, now)`(순수: topCited = citationCount desc → year desc → title 상위 10; recent = `year ≥ now.year − 1` year desc → citationCount desc 상한 30; 겹침은 양쪽 그대로 — 결정 4). **반환은 number(갱신 저자 수) 유지** — `weekly-handler.ts:57` `{ updated: … }` 감싸기·job-runs toSummary `{value}`·summarizeRun `pick('value')` 전부 무변. `harvest.ts:95` "전 저자 크롤 금지(§2.2)" 도크를 "Top ∪ 서재 3편+ 한정(110×2 ≈ 4분/주)"으로 정정.

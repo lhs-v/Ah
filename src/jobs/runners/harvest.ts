@@ -34,7 +34,7 @@ import {
 } from "@/ingest/harvest";
 import { applySeedAliases } from "@/institutions/seed";
 import {
-  s2ById, s2ByArxivId, s2References, s2CitationContexts, s2AuthorDetails, s2AuthorPapers, s2RetryCount, resetS2RetryCount,
+  s2ById, s2PaperMetaBatch, s2ByArxivId, s2References, s2CitationContexts, s2AuthorsBatch, s2AuthorHarvest, s2RetryCount, resetS2RetryCount,
   s2CitationCountsBatch, type S2BatchFacts,
 } from "@/ingest/semantic-scholar";
 import { snapshotCitationCounts } from "@/ingest/citation-history";
@@ -60,16 +60,18 @@ import type { HarvestJobId, JobCtx, JobRunners, RoundResult } from "@/jobs/runne
 // ─── 수확 deps 조립(구 주간 스텝 조립의 복사본 — 진입점에서 다시 조립하지 말 것, S-Task B1 규율) ───
 /** S2 호출 간격(ms) — s2Gate 1rps 위에 얹는 예의 간격(구 주간 값 그대로). */
 export const S2_PACE_MS = 1100; // 실린 해 백필(scripts/fill-venue-years.ts)도 같은 간격을 쓴다
-/** S2 수확 fetch 조립(편당 최대 3요청 — 참고문헌·인용 맥락은 바뀔 수 있을 때만: harvestPaper 머리 주석). paceMs는 운영 노브라 진입점이 정한다(잡 1100 고정 · 수동 body.paceMs). */
+/** S2 수확 fetch 조립 — 계량은 묶음 선조회(s2PaperMetaBatch · S2_BATCH_MAX편에 1요청, 2026-11-25) + 답이 없는 논문만 한 편씩(s2ById) · 편당 최대
+ *  2요청 더(참고문헌·인용 맥락 — 바뀔 수 있을 때만: harvestPaper 머리 주석). paceMs는 운영 노브라 진입점이 정한다(잡 1100 고정 · 수동 body.paceMs). */
 export function s2HarvestDeps(paceMs: number): HarvestDeps {
-  return { paper: s2ById, references: s2References, reception: s2CitationContexts, paceMs };
+  return { paper: s2ById, batch: s2PaperMetaBatch, references: s2References, reception: s2CitationContexts, paceMs };
 }
 /** 폴백 논문(메타 사슬 2·3단으로 들어온 s2Id null 논문) S2 채움 조립 — S2 호출 1종. */
 export function s2FillDeps(paceMs: number): S2FillDeps {
   return { byArxivId: s2ByArxivId, paceMs };
 }
-/** 저자 프로필 수확 2연쇄(details·papers) 조립 — harvestAuthorProfiles의 deps 인자. */
-export const authorHarvestDeps: AuthorHarvestDeps = { details: s2AuthorDetails, papers: s2AuthorPapers };
+/** 저자 프로필 수확 조립 — 묶음 한 번(프로필 + 논문 목록, s2AuthorsBatch · 2026-11-25 저자마다 2호출에서) + 묶음이 답하지 못한 id만 한 명씩
+ *  (s2AuthorHarvest). harvestAuthorProfiles의 deps 인자. */
+export const authorHarvestDeps: AuthorHarvestDeps = { batch: s2AuthorsBatch, one: s2AuthorHarvest };
 export const cwcHarvestDeps: CwcHarvestDeps = { paper: cwcPaperByArxiv, evalsByPaper: cwcEvalsByPaper, leaderboardCount: cwcLeaderboardCount };
 export const confHarvestDeps: ConfDeps = { list: cwcConferenceList, sha: hfDatasetSha, rowsPage: hfRowsPage };
 export const githubHarvestDeps: GithubDeps = { fetchRepo: ghFetchRepo };
@@ -333,7 +335,8 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
         const filled = await fns.s2Fill(db, { ...fns.s2FillDeps, byArxivId: fill.watch(circuit.guard(fns.s2FillDeps.byArxivId)) }, stop);
         const d = fns.s2Deps;
         const r = await fns.s2Batch(db, {
-          ...d, paper: circuit.guard(d.paper), references: circuit.guard(d.references), reception: circuit.guard(d.reception),
+          ...d, paper: circuit.guard(d.paper), batch: d.batch && circuit.guard(d.batch),
+          references: circuit.guard(d.references), reception: circuit.guard(d.reception),
         }, intervalOf("s2", policy), stop);
         // 포착 다시 묻기(2026-11-08) — 대화 포착 중 S2가 답하지 못한 ref를 같은 회로로 다시 묻는다. 재수확 뒤에 둔다: 회차의 본업이 먼저고,
         // 앞에서 회로가 열렸으면 묻지 않는다(stop). 새 논문은 인입이 s2_id를 채운 뒤 다음 회차의 재수확에 합류한다. 던지면 격리된 실패 하나.
@@ -375,7 +378,7 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
         const circuit = s2Circuit(fns.s2Retries.count);
         const { errors, watch } = failureWatcher();
         const updated = await fns.authors(
-          db, { details: watch(circuit.guard(fns.authorDeps.details)), papers: watch(circuit.guard(fns.authorDeps.papers)) },
+          db, { batch: watch(circuit.guard(fns.authorDeps.batch)), one: watch(circuit.guard(fns.authorDeps.one)) },
           intervalOf("authors", policy), () => shouldStop() || circuit.tripped(),
         );
         return settle(updated, {

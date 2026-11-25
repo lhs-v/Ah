@@ -131,7 +131,7 @@ async function targetFacts(db: Db, job: CoverageJob, now: Date): Promise<Facts> 
     }
     case "authors": {
       // 출처: src/ingest/harvest.ts harvestAuthorProfiles(대상 = authorProfileTargets · author_fetched_at 오래된 순(null 먼저) ·
-      // 성공·404 시 author_fetched_at 기록).
+      // 받은 저자·S2가 모르는 저자(한 명 조회도 404) 시 author_fetched_at 기록 — 묶음 수확 2026-11-25).
       const ids = [...(await authorProfileTargets(db)).keys()];
       if (ids.length === 0) return { targets: 0, oldestAt: null, never: 0, stale: 0 };
       const [r] = await db
