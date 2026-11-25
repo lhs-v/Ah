@@ -13,9 +13,8 @@ type CollectInput = CollectKey & { title?: string | null };
 
 type CollectState = "idle" | "queued" | "exists";
 
-/** 들일 수 있나 — 수집 입구(collectPaper)와 같은 규칙 한 벌(src/ingest/collect-rule.ts canCollect — 신원 또는 공개 PDF 주소). 2026-11-25부터 PDF가 없다는
- *  것은 거절 사유가 아니다(서지만 있는 논문으로 들인다) — 옛 "PDF 없음" 표지(NoPdfMark)는 그래서 걷었다. */
-export { canCollect } from "@/ingest/collect-rule";
+// 들일 수 있나(canCollect — 수집 입구와 같은 규칙 한 벌)는 여기서 다시 내보내지 않는다: 'use client' 모듈의 함수는 서버 화면이 부르면 던진다
+// (2026-11-25 운영 /recommend·/tasks 오류 — 11-14부터 간헐). 서버도 클라도 순수 모듈 src/ingest/collect-rule.ts에서 직접 읽는다(tests/lib/client-boundary.test.ts).
 
 /** 버튼 글자 — 받을 PDF가 있으면 "+ 수집", 없으면 "+ 서지만 수집"(collect-rule pdfSourceOf — 입구가 서지만 있는 논문으로 만드는 같은 갈래). title = 그 뜻. */
 export function collectLabel(input: CollectKey): { label: string; title: string } {

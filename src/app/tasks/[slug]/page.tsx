@@ -3,7 +3,8 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { taskDetail } from "@/classify/lens-queries";
 import { TaskMarkdown } from "@/app/lens-markdown";
-import { CollectButton, canCollect } from "@/app/collect-button";
+import { CollectButton } from "@/app/collect-button";
+import { canCollect } from "@/ingest/collect-rule";
 import { backLabel, backTarget, withFrom } from "@/app/nav-back";
 import { clampInline } from "@/app/ui";
 import {
