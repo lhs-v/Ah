@@ -42,6 +42,19 @@ describe("backfillMissingReferences (일회성·idempotent — 잡 큐 밖: 위�
     expect(fetchRefs).not.toHaveBeenCalled();
   });
 
+  it("references 단계를 마친(done) 논문은 다시 묻지 않는다 · 실패한 단계의 논문은 대상으로 남는다(2026-11-25 S2 429)", async () => {
+    const db = await createTestDb();
+    const [done] = await db.insert(papers).values({ title: "단계 마침(S2 0건)", s2Id: "s2-done" }).returning();
+    const [failed] = await db.insert(papers).values({ title: "단계 실패", s2Id: "s2-failed" }).returning();
+    await db.insert(ingestJobs).values([
+      { paperId: done.id, step: "references", status: "done" },
+      { paperId: failed.id, step: "references", status: "failed" },
+    ]);
+    const fetchRefs = vi.fn(async (_s2Id: string) => []);
+    expect(await backfillMissingReferences(db, fetchRefs)).toBe(1);
+    expect(fetchRefs.mock.calls.map((c) => c[0])).toEqual(["s2-failed"]);
+  });
+
   it("개별 논문 실패는 건너뛰고 나머지를 계속한다", async () => {
     const db = await createTestDb();
     await db.insert(papers).values({ title: "Bad", s2Id: "s2-bad" });

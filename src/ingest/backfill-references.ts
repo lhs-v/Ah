@@ -11,7 +11,11 @@ const THROTTLE_MS = 1_100; // S2 1 rps 준수 (키 보유 기준)
  * 재생성했다(수 시간 낭비 + 덮어쓰기). wiki 스텝은 08-22 제거(S-Task B2)됐지만 "수집만 한다"는
  * 결정은 유지 — 지금도 체인을 타면 전 논문 semantic 엣지 재계산이 무익하게 돈다.
  * (07-18 단일 원천화: 새 참조의 지도 반영은 rebuild 잡 buildCitationsForCorpus 몫 — 엣지 재계산 제거.)
- * idempotent: 이미 references가 있거나 관련 잡이 걸린 논문은 스킵. 개별 실패는 로그 후 계속.
+ * idempotent: 이미 references가 있거나 관련 잡이 걸린(또는 마친) 논문은 스킵. 개별 실패는 로그 후 계속.
+ * references 단계를 **마친**(done) 논문도 스킵한다(2026-11-25 S2 429): 그 단계가 이 함수와 같은 규약(S2 1건 이상 → 교체, 0건 → PDF 서지)을
+ * 이미 적용했고, 그 뒤 S2를 다시 묻는 것은 s2 잡 재수확의 몫이다(S2분 행이 없으면 회차마다 참고문헌을 다시 묻는다 — harvestPaper). 전엔 S2가
+ * 참고문헌을 주지 않는 논문(출판사가 막은 학회·저널 논문 — 11-25 서지만 있는 논문 136편)이 웹 서버를 띄울 때마다 대상에 남아 144편을 S2에
+ * 다시 물었다(11-25 하루 배포 7번 — 웹 쪽 429 154건). 남는 대상 = references 단계를 거치지 않았거나 그 단계가 실패한 논문.
  * 워커와 동시 rebuild가 겹쳐 Postgres 데드락이 나면 한쪽 tx만 중단 — 데이터 손상은 없고
  * 그 논문의 엣지만 다음 재계산 트리거까지 낡은 상태로 남는다(1.1s/2s 타이밍상 창은 극히 좁음). */
 export async function backfillMissingReferences(
@@ -25,7 +29,7 @@ export async function backfillMissingReferences(
       await db
         .select({ id: ingestJobs.paperId })
         .from(ingestJobs)
-        .where(and(eq(ingestJobs.step, "references"), inArray(ingestJobs.status, ["pending", "running"])))
+        .where(and(eq(ingestJobs.step, "references"), inArray(ingestJobs.status, ["pending", "running", "done"])))
     ).map((r) => r.id),
   );
   const all = await db.select({ id: papers.id, s2Id: papers.s2Id, fullText: papers.fullText }).from(papers);
