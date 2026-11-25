@@ -189,7 +189,10 @@ const CHIP_ROW_H = TABLE_ROW_H + GAP.inner;
 /** 칩 줄·검색 줄 배경 — `--bg` 알파 0.85, 블러 없음(§3.2). 지도가 비쳐 보인다. */
 const CHIP_ROW_BG = "color-mix(in srgb, var(--bg) 85%, transparent)";
 /** 폴드 지도 틀 — 데스크톱 틀 + 길게 누름이 글자 선택·콜아웃을 띄우지 않게. */
-const TOUCH_WRAP: CSSProperties = { flex: 1, position: "relative", userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none" };
+// 지도 틀은 넘침을 자른다(2026-11-25 — 모바일 칩 줄이 사라진 사고): 안쪽 요소가 틀 밖으로 나가 문서를 늘리면 칩·시트를 밀 때 문서가 스크롤되어
+//   칩 줄이 sticky 전역 바 밑으로 사라진다. 캔버스 크기는 이 틀을 잰 값이다(mapBox — tests/graph/map-canvas-size.test.ts).
+const TOUCH_WRAP: CSSProperties = { flex: 1, position: "relative", overflow: "hidden", userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none" };
+const DESK_WRAP: CSSProperties = { flex: 1, position: "relative", overflow: "hidden" };
 /** 터치 칩(§3.2): 누르는 영역 TOUCH_TARGET(44) 투명 버튼 + 안의 보이는 칩(seg 스타일, 높이 TABLE_ROW_H). */
 function TouchChip({ on, onClick, label, children }: { on: boolean; onClick: () => void; label?: string; children: React.ReactNode }) {
   return (
@@ -521,6 +524,25 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
   }, [layoutTouch]);
   const touchLayout = layoutW !== "desktop";
   const coverLayout = layoutW === "cover";
+  // 지도 틀 크기 = 캔버스 크기의 한 원천(2026-11-25 — 모바일 칩 줄이 사라진 사고). ForceGraph2D에 크기를 안 넘기면 force-graph가 모듈이 처음
+  //   실행될 때의 window.innerWidth·innerHeight로 한 번만 잡고 따라가지 않는다 — 창 높이 캔버스가 전역 바 아래에 놓여 문서가 늘 화면보다 길었고,
+  //   주소창이 다시 나타나거나 화면을 돌리거나 폴드를 펴고 접으면 더 길어져 칩 줄이 스크롤로 밀려났다(캔버스는 옛 크기에 묶여 화면 일부만 채웠다).
+  //   틀을 ResizeObserver로 재어 넘긴다 — 회전·폴드·주소창·창 크기 변화를 그대로 따른다. 틀이 다시 붙으면(콜백 ref) 관찰도 다시 건다.
+  const [mapBox, setMapBox] = useState<{ w: number; h: number } | null>(null);
+  const mapWrapObsRef = useRef<ResizeObserver | null>(null);
+  const mapWrapRef = useCallback((el: HTMLDivElement | null) => {
+    mapWrapObsRef.current?.disconnect();
+    mapWrapObsRef.current = null;
+    if (!el) return;
+    const read = () => {
+      const w = el.clientWidth, h = el.clientHeight;
+      setMapBox((b) => (b && b.w === w && b.h === h ? b : { w, h }));
+    };
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    mapWrapObsRef.current = ro;
+  }, []);
   const touchLayoutRef = useRef(touchLayout); // 캔버스 콜백(위성 히트 버퍼)용 최신값
   touchLayoutRef.current = touchLayout;
   const [searchOpen, setSearchOpen] = useState(false);  // 칩 줄 검색 아이콘 → 입력칸이 줄 아래로
@@ -4209,7 +4231,8 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
 
   return (
     <div
-      style={touchLayout ? TOUCH_WRAP : { flex: 1, position: "relative" }}
+      ref={mapWrapRef}
+      style={touchLayout ? TOUCH_WRAP : DESK_WRAP}
       // 장면 회전 정지 조건(§1): 포인터가 지도 위에 있으면 회전 감속(600ms ease). 진입/이동/이탈 추적.
       onPointerEnter={() => { pointerInsideRef.current = true; markPointer(); }}
       // 폴드 터치(§3.4): 길게 누름·탭 판정 — 데스크톱·마우스는 즉시 반환.
@@ -4610,6 +4633,8 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
         //   key로 못 박아 앞 형제 구성이 바뀌어도 이 캔버스(와 d3-zoom 카메라·연출 캐시)는 같은 인스턴스로 남게 한다.
         key="map-canvas"
         ref={(el: any) => { fgRef.current = el; if (el) setFgReady(true); }}
+        // 캔버스 = 지도 틀(mapBox — 위 주석). 재기 전 첫 그림만 라이브러리 기본값(창 크기)이고 곧바로 틀 크기로 맞춘다.
+        {...(mapBox ? { width: mapBox.w, height: mapBox.h } : {})}
         graphData={renderData}
         backgroundColor={skyBg /* 남색 하늘 */}
         // I-1: 라이브러리 기본 오토포즈 복원. 상호작용(줌·팬·호버·드래그) 리페인트는 라이브러리에 위임하고,

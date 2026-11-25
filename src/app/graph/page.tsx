@@ -68,9 +68,10 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
   const showBack = !backLinkRedundant(back, NAV_TAB_HREFS);
   return (
     // G-3 3라운드(사용자 "왜 그래프에서 nav 포맷이 바뀌나"): 지도도 전역 nav 바로 통일 —
-    //   구 헤더 행 안 SlimNavTabs 제거. 높이는 100vh에서 전역 바(NAV_BAR_H 고정)를 뺀 값 —
-    //   전역 바가 일반 흐름을 차지하므로 100vh 그대로면 그만큼 페이지가 넘쳐 스크롤이 생긴다.
-    <main style={{ height: `calc(100vh - ${NAV_BAR_H}px)`, display: "flex", flexDirection: "column", background: "var(--bg)" }}>
+    //   구 헤더 행 안 SlimNavTabs 제거. 높이는 보이는 화면(100dvh)에서 전역 바(NAV_BAR_H 고정)를 뺀 값 —
+    //   전역 바가 일반 흐름을 차지하므로 그대로면 그만큼 페이지가 넘쳐 스크롤이 생긴다. dvh인 이유(2026-11-25 — 모바일 칩 줄이 사라진 사고):
+    //   모바일 100vh는 주소창이 숨은 높이라 주소창이 보이는 동안 문서가 화면보다 길어 스크롤되고, 칩 줄이 sticky 전역 바 밑으로 밀려났다.
+    <main style={{ height: `calc(100dvh - ${NAV_BAR_H}px)`, display: "flex", flexDirection: "column", background: "var(--bg)" }}>
       {/* 헤더 행은 컨텍스트 복귀(showBack)일 때만 — 백링크 단독. 아니면 행 자체 미렌더(공간 회수).
           캔버스 wrapper(graph3-client 최상위)가 flex:1이라 헤더 유무와 무관하게 남은 높이를 정확히 채운다. */}
       {showBack && (
