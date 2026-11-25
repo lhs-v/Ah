@@ -9,7 +9,7 @@
 #
 # 담는 것(이 넷뿐이다):
 #   ah.bundle        git bundle --all — 모든 브랜치와 이력. 받는 쪽: git clone ah.bundle Ah && cd Ah && git checkout master
-#                    (코드만은 공개 원격 저장소 github.com/lhs-v/Ah에서도 받는다 — 2026-11-25. DB·PDF·비밀은 저장소에 없다)
+#                    (코드만은 비공개 원격 저장소 github.com/lhs-v/Ah에서도 받는다 — 2026-11-25. DB·PDF·비밀은 저장소에 없다)
 #   paperwiki.dump   pg_dump -Fc --no-owner --no-privileges — DB 전체(public + drizzle 마이그레이션 원장). pg_dump는 읽기만 한다
 #                    (한 스냅숏 · 이 연결은 default_transaction_read_only=on). 웹·데몬을 내리지 않아도 된다.
 #   README.md        안내서(docs/2026-11-18-ah-handoff/README.md — master에 커밋된 판)
