@@ -58,6 +58,20 @@ describe("ingest-note", () => {
     expect(summary.anchors[0].verified).toBe(true);
   });
 
+  it("ingestNote: 한국어가 아닌 절이 있으면 저장하지 않고 실패한다(잡이 실패로 세어 나중에 다시 묻는다 — 기존 노트는 그대로)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "we study scaling laws." }).returning();
+    await ingestNote(db, p.id, RAW_A, { model: "opus", effort: "cli-default", contextSnapshot: {} });
+    const zh = JSON.stringify({
+      summary: { md: "本文提出一种新的 scaling law 分析方法，并在多个 benchmark 上验证其有效性，结果表明模型规模与性能之间存在稳定关系。", anchors: [] },
+      sections: { background: { md: "**scaling law** 연구.", anchors: [], status: "ok" } },
+      signals: {},
+    });
+    await expect(ingestNote(db, p.id, zh, { model: "codex", effort: "cli-default", contextSnapshot: {} })).rejects.toThrow(/한국어가 아니다.*_summary/);
+    const [row] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
+    expect(((row.sections as Record<string, { md: string }>)._summary).md).toBe("scaling law를 실증한 논문."); // 앞 노트 그대로
+    expect(row.model).toBe("opus");
+  });
+
   it("ingestNote: summary 없는 출력도 sections._summary 빈값으로 안전 저장(구 노트 하위호환)", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "x" }).returning();
     const rawNoSummary = JSON.stringify({ sections: { background: { md: "본문.", anchors: [], status: "ok" } }, signals: {} });

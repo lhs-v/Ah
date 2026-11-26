@@ -7,6 +7,7 @@ import { papers, paperNotes, classifyInbox } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { parseNoteOutput, parseSuggestOutput, SUMMARY_KEY, type NoteProposal, type NoteSections } from "./types";
 import { verifyAnchors } from "./verify-anchors";
+import { nonKoreanSections } from "./language";
 import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION } from "./prompts";
 import { NOTE_CHANNELS, NOTE_INBOX_KINDS, type NoteLinkInboxKind, linkTargetIdBySlug, linkedEntitySlugs } from "./note-channels";
 import { autoApproveConcept, loadActiveConcepts } from "./auto-approve";
@@ -28,6 +29,9 @@ export async function ingestNote(
   const [paper] = await db.select({ pages: papers.pages, fullText: papers.fullText }).from(papers).where(eq(papers.id, paperId));
   if (!paper) throw new Error(`paper ${paperId} not found`);
   const out = parseNoteOutput(raw);
+  // 한국어가 아닌 절(일본어·중국어 — language.ts)이 있으면 저장하지 않는다 — 기존 노트는 그대로 두고 잡이 실패로 세어 다시 묻는다.
+  const foreign = nonKoreanSections({ [SUMMARY_KEY]: out.summary, ...out.sections });
+  if (foreign.length > 0) throw new Error(`노트가 한국어가 아니다(일본어·중국어 절: ${foreign.join(", ")}) — 저장하지 않고 다시 묻는다`);
   const sections = {} as NoteSections;
   for (const [key, s] of Object.entries(out.sections))
     (sections as Record<string, unknown>)[key] = { ...s, anchors: verifyAnchors(s.anchors, paper.pages as string[] | null, paper.fullText) };

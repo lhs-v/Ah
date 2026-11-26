@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   buildNotePrompt, buildSuggestPrompt, buildEnrichPrompt, buildSectionsDigest,
   NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION, ENRICH_PROMPT_VERSION,
-  AUTHOR_SECTION_LABEL, INSTITUTION_SECTION_LABEL, ENRICH_NOUN, ENRICH_SECTION_LABELS,
+  AUTHOR_SECTION_LABEL, INSTITUTION_SECTION_LABEL, ENRICH_NOUN, ENRICH_SECTION_LABELS, LANGUAGE_RULE,
 } from "@/notes/prompts";
 import type { NoteSections } from "@/notes/types";
 import { SUGGEST_NEW_CAP } from "@/notes/types";
@@ -51,6 +51,9 @@ describe("prompts", () => {
     for (const s of ["연구 용어", "JSON", "background", "limitations", "본문본문", "GPT-3", "cited_by"])
       expect(p).toContain(s);
     expect(p).toContain("본문에 없으면"); // 날조 금지 지시(§2)
+    // 언어(2026-11-26 — codex 노트 69편에 일본어·2편이 중국어): 제목·표 머리까지 한국어, 일본어·중국어 금지(저장 전 검사는 notes/language.ts)
+    expect(p).toContain(LANGUAGE_RULE);
+    expect(LANGUAGE_RULE).toMatch(/일본어.*중국어/);
   });
   it("Pass A(h1-4): 리드 요약·표 원본번호·화자 구분·데이터셋 정형화 지시가 들어간다", () => {
     const p = buildNotePrompt({ title: "T", context: "c", fact: { neighbors: [] } });

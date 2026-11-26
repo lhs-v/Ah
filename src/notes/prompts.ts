@@ -80,6 +80,11 @@ export const ENRICH_PROMPT_VERSION = "d2-0";
 // AUTHOR_SECTION_LABEL의 export 이유와 같은 판단). 값은 한 바이트도 바뀌지 않는다.
 export const TERM_RULE =
   "연구 용어(모델명·기법·지표 — 예: transformer, attention, ablation, BLEU)는 영어 원형을 보존하고 번역하지 마라. 설명 문장은 한국어로 쓴다.";
+// 언어(2026-11-26): codex(gpt-6-astra) 노트 359편 중 69편에 일본어가 섞이고(제목·낱말 — "### 既存研究との比較") 2편은 통째로 중국어였다.
+// TERM_RULE("설명 문장은 한국어")만으론 제목·표 머리가 새었다 — Pass A에만 더한다(TERM_RULE은 큐레이터·보강과 같은 문장이라 그대로).
+// 버전(NOTE_PROMPT_VERSION)은 올리지 않는다 — 올리면 노트 전량이 다시 만들어진다. 저장 전 검사(notes/language.ts)가 새는 것을 막는다.
+export const LANGUAGE_RULE =
+  "제목·표 머리·목록을 포함한 모든 설명은 한국어로만 쓴다 — 일본어(히라가나·가타카나)나 중국어 문장·낱말을 쓰지 마라(연구 용어는 위 규칙대로 영어 원형).";
 // h1-4 G(화자 구분): NO_FABRICATION 강화 — 저자 주장·수치는 반드시 앵커로 뒷받침, 정리자 해석은 명시 마커.
 const NO_FABRICATION =
   "각 섹션의 anchors에는 본문에서 그대로 옮긴 원문 인용(영어)을 담아라. 본문에 없으면 만들지 말고 해당 섹션 status를 \"insufficient\" 또는 \"na\"로 표기하라 — 본문에 없으면 없다고 하는 것이 정답이다. " +
@@ -124,6 +129,7 @@ export function buildNotePrompt(input: { title: string; context: string; fact: F
   return [
     `너는 AI 논문 정리 전문가다. 아래 논문을 깊게 읽고 구조화 정리 노트를 JSON으로만 출력하라(설명·서문 금지).`,
     TERM_RULE,
+    LANGUAGE_RULE,
     SUMMARY_RULE,
     NO_FABRICATION,
     MD_STRUCTURE,
