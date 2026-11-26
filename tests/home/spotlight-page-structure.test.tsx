@@ -97,6 +97,7 @@ describe("spotlight-table 클라 번들 규율", () => {
       "@/spotlight/factor-text", // 요인 문장 한 벌(순수 — 홈 카드 도움말과 같은 글자)
       "@/graph/light-color", // 앵커 색 정본 anchorInks(순수 — palette·fx-scale만, 11-14 지도 별빛 통일)
       "@/app/anchor-star", // 작은 별 점(순수 렌더 — light-color·fx-scale만)
+      "@/app/row-link", // 목록 줄 링크(next/link + prefetch 끔 — 2026-11-26, tests/home/row-link.test.ts)
     ]);
     expect(valueImports(t).filter((s) => !allowed.has(s))).toEqual([]);
     expect(t).not.toMatch(/\bfetch\(/);

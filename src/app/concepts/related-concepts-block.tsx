@@ -1,4 +1,4 @@
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import { withFrom } from "@/app/nav-back";
 import type { EmbeddingNeighbor } from "@/curate/embed";
 import { FS } from "@/app/home/home-scale";
@@ -14,10 +14,10 @@ export function RelatedConceptsBlock(props: { slug: string; related: EmbeddingNe
       <h2 style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>관련 개념</h2>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         {props.related.map((r) => (
-          <Link key={r.id} href={withFrom(`/concepts/${r.slug}`, backPath)}
+          <RowLink key={r.id} href={withFrom(`/concepts/${r.slug}`, backPath)}
             style={{ fontSize: FS[0], color: "var(--link)", textDecoration: "none", border: "1px solid var(--border)", borderRadius: 999, padding: "3px 10px" }}>
             {r.name} <span style={{ color: "var(--muted)" }}>{Math.round(r.sim * 100)}%</span>
-          </Link>
+          </RowLink>
         ))}
       </div>
     </section>

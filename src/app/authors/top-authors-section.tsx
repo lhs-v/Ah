@@ -5,7 +5,7 @@
 // 앵커 목록 밖 키(삭제 직후 딥링크 등)는 절을 세우지 않는다 — 같은 술어라 모집단이 늘 0명이고, 위 목록(AnchorDistList)이 이미
 // "해당 앵커가 주 앵커인 항목이 없습니다"라고 말한다(같은 말을 두 번 하지 않는다).
 
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import type { TopAuthorRow } from "@/graph/top-authors";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
@@ -36,9 +36,9 @@ function AuthorTable({ rows, selfPath }: { rows: TopAuthorRow[]; selfPath: strin
             <td style={{ padding: "4px 8px" }}>
               {/* 저자 사이클 T7: 구 W1-A5 서재 검색(/library?q=) 탈출을 저자 상세(/authors/[slug])로 — 서재 검색
                   링크는 상세 헤더가 가진다. ?from=지금 보기(필터 포함)로 백링크가 여기로 복귀(W2-1 규약). */}
-              <Link href={withFrom(ENTITY_PAGE_HREF.author(row.slug), selfPath)} style={{ color: "var(--text)" }}>
+              <RowLink href={withFrom(ENTITY_PAGE_HREF.author(row.slug), selfPath)} style={{ color: "var(--text)" }}>
                 {row.name}
-              </Link>
+              </RowLink>
               {!row.s2AuthorId && (
                 <span style={{ marginLeft: 6, fontSize: FS_BADGE, color: "var(--muted)" }}>미정규화</span>
               )}

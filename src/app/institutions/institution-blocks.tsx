@@ -13,7 +13,7 @@
  * 고르기는 이 화면 안의 상태다(주소를 바꾸지 않는다 — 범위 고르기만 주소 ?scope=).
  */
 import { useState } from "react";
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import { withFrom } from "@/app/nav-back";
 import { ChoiceList, PositionLines } from "@/app/position-line";
 import { MergeNote, Segs } from "@/app/position-parts";
@@ -49,9 +49,9 @@ export function PaperRow(props: { row: InstitutionPaperRowView & { external?: bo
           {`${row.title} ↗`}
         </a>
       ) : (
-        <Link href={withFrom(row.href, from)} className="pl-paper-title" style={{ color: "var(--text)", textDecoration: "none", lineHeight: 1.45 }}>
+        <RowLink href={withFrom(row.href, from)} className="pl-paper-title" style={{ color: "var(--text)", textDecoration: "none", lineHeight: 1.45 }}>
           {row.title}
-        </Link>
+        </RowLink>
       )}
       <span className="pl-paper-second" style={{ color: "var(--muted)", marginTop: 2 }}>
         <Segs segs={row.second} base="muted" from={from} />

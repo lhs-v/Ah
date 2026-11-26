@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import type { ReferenceRow } from "@/citations/references-view";
 import { CollectButton } from "@/app/collect-button";
 import { TierBadge } from "@/app/ui";
@@ -69,13 +69,13 @@ export function ReferencesTab({ rows, fromPath }: { rows: ReferenceRow[]; fromPa
           >
             {r.state === "in_corpus" || r.state === "local_only" ? (
               <>
-                <Link
+                <RowLink
                   href={fromPath ? withFrom(`/papers/${r.corpusPaperId}`, fromPath) : `/papers/${r.corpusPaperId}`}
                   // 로컬만(본문 발견·S2 목록 밖)은 회색 표기 — 보유(in_corpus)는 일반 링크색.
                   style={{ color: r.state === "local_only" ? "var(--muted)" : "var(--link)" }}
                 >
                   {r.citedTitle ?? "(제목 없음)"}
-                </Link>
+                </RowLink>
                 {r.citedYear != null && (
                   <span style={{ color: "var(--muted)", marginLeft: 4 }}>
                     ({r.citedYear})

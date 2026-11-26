@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import { db } from "@/db/client";
 import { taskDetail } from "@/classify/lens-queries";
 import { TaskMarkdown } from "@/app/lens-markdown";
@@ -63,7 +63,7 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
       <VisitBeacon kind="task" id={detail.taskId} />
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", fontSize: FS[0], marginBottom: 12 }}>
         {/* 백링크 라벨은 nav-back(backLabel → terms 단일 원천) */}
-        <Link href={back} style={linkStyle}>{backLabel(back)}</Link>
+        <RowLink href={back} style={linkStyle}>{backLabel(back)}</RowLink>
         <AnchorToggle {...anchorToggleProps(anchorRows, "task", detail.taskId, `/tasks/${detail.slug}`)} />
       </div>
 
@@ -76,9 +76,9 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
         {/* 절이 비면(트리에 그 절이 없다) 링크 대신 문구만 — 빈 필터 화면으로 보내지 않는다.
             ?all=1을 싣는다(anchorSectionLink) — 그 절에서 1편뿐인 태스크도 접힘 줄이 아니라 행으로 보이게. */}
         {detail.area && detail.area.sectionCount > 0 && (
-          <Link href={anchorSectionLink("/tasks", detail.area.anchorId)} style={{ fontSize: FS[0], color: "var(--muted)", textDecoration: "none" }}>
+          <RowLink href={anchorSectionLink("/tasks", detail.area.anchorId)} style={{ fontSize: FS[0], color: "var(--muted)", textDecoration: "none" }}>
             앵커 절 →
-          </Link>
+          </RowLink>
         )}
         {detail.area && detail.area.sectionCount === 0 && (
           <span style={{ fontSize: FS[0], color: "var(--muted)" }} title="이 앵커에 든 논문이 아직 없습니다">앵커 절 0편</span>
@@ -155,7 +155,7 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
           <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>아직 이 태스크의 논문이 없습니다.</p>
         ) : (
           detail.papers.map((p) => (
-            <Link key={p.id} href={withFrom(`/papers/${p.id}`, `/tasks/${detail.slug}`)} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
+            <RowLink key={p.id} href={withFrom(`/papers/${p.id}`, `/tasks/${detail.slug}`)} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
               <article style={{ borderBottom: "1px solid var(--border)", padding: "0.5rem 0.4rem", minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
                   <div style={{ fontSize: FS[0], fontWeight: 600, ...clampInline, lineHeight: 1.35, flex: 1, minWidth: 0 }} title={p.title ?? undefined}>
@@ -167,7 +167,7 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
                   )}
                 </div>
               </article>
-            </Link>
+            </RowLink>
           ))
         )}
       </section>

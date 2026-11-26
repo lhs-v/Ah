@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import { db } from "@/db/client";
 import { benchmarkDetail } from "@/classify/lens-queries";
 import { ConceptMarkdown } from "@/app/lens-markdown";
@@ -40,7 +40,7 @@ export default async function BenchmarkDetailPage(props: { params: Promise<{ slu
     <main style={{ maxWidth: READ_FRAME_W, margin: "0 auto", padding: PAGE_PAD }}>
       <VisitBeacon kind="benchmark" id={detail.benchmarkId} />
       <p style={{ fontSize: FS[0], marginTop: 0 }}>
-        <Link href={back} style={linkStyle}>{backLabel(back)}</Link>
+        <RowLink href={back} style={linkStyle}>{backLabel(back)}</RowLink>
       </p>
 
       {/* 제목 + 별칭 + 편수 — 개념 헤더의 fullName 자리에 aliases(표기 변형·병합 흡수분)가 앉는다 */}
@@ -85,14 +85,14 @@ export default async function BenchmarkDetailPage(props: { params: Promise<{ slu
           <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>아직 서재에 사용 논문이 없습니다.</p>
         ) : (
           detail.usage.map((u) => (
-            <Link key={u.id} href={withFrom(`/papers/${u.id}`, `/benchmarks/${detail.slug}`)} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
+            <RowLink key={u.id} href={withFrom(`/papers/${u.id}`, `/benchmarks/${detail.slug}`)} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
               <div style={{ display: "flex", alignItems: "baseline", gap: 10, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
                 <span style={{ fontSize: FS[0], color: "var(--muted)", flex: "0 0 auto", width: 40 }}>{u.year ?? "—"}</span>
                 <span style={{ fontSize: FS[0], color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flex: 1, minWidth: 0 }}>
                   {u.title ?? "(제목 인식 중)"}
                 </span>
               </div>
-            </Link>
+            </RowLink>
           ))
         )}
       </section>

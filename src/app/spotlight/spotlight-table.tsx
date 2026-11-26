@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import { apiCall, type EntityApiResult } from "@/app/api-call";
 import { withFrom } from "@/app/nav-back";
 import { BAR_W, CHIP_MIN_H, DOT_D, FS, FS_BADGE, GAP, LIST_ROW_H, LIST_TIME_W, RADIUS, ROW_BAR_ALPHA } from "@/app/home/home-scale";
@@ -143,7 +143,7 @@ function CardRow(props: {
       <div style={{ display: "flex", alignItems: "stretch", height: LIST_ROW_H, boxSizing: "border-box", minWidth: 0 }}>
         {/* 앵커 막대(스펙 §5 요소 4·11) — 기본 ROW_BAR_ALPHA, #로 가리킨 행은 1.0(홈 목록의 "떠 있는 행"과 같은 문법). */}
         <span aria-hidden style={{ width: BAR_W, flex: "0 0 auto", ...anchorBarStyle(v.anchor?.hue ?? RESIDUAL_HUE), opacity: target ? 1 : ROW_BAR_ALPHA }} />
-        <Link
+        <RowLink
           href={withFrom(v.href, "/spotlight")}
           style={{
             flex: 1, minWidth: 0, display: "flex", flexDirection: "column", justifyContent: "center",
@@ -169,7 +169,7 @@ function CardRow(props: {
             {`${v.kindLabel} ${v.payload}`}
             {v.delta && <span style={{ color: toneColor(v.delta.tone) }}>{` ${v.delta.text}`}</span>}
           </span>
-        </Link>
+        </RowLink>
         <button
           type="button"
           aria-expanded={open}
@@ -276,7 +276,7 @@ export function SpotlightTable(props: { rows: SpotlightRow[]; prefs: PrefRow[]; 
         {rows.length === 0 ? (
           <p style={note}>
             아직 카드가 없습니다 — 스포트라이트 잡이 서재의 변화와 발견을 모으면 여기에 점수순으로 쌓입니다(
-            <Link href={withFrom("/status/jobs", "/spotlight")} style={{ color: "var(--link)" }}>잡 관리</Link>).
+            <RowLink href={withFrom("/status/jobs", "/spotlight")} style={{ color: "var(--link)" }}>잡 관리</RowLink>).
           </p>
         ) : (
           <ul style={{ ...listReset, borderTop: "1px solid var(--border)" }}>

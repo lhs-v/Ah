@@ -1,5 +1,5 @@
 import { Fragment, type CSSProperties, type ReactNode } from "react";
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import { ANCHOR_MAX, SECTION_ROW_LIMIT } from "@/anchors/vocab";
 import { CONTENT_MAX_W, FS, FS_BADGE, GAP, PAGE_PAD, RAIL_W, TWO_COL_MIN_W } from "@/app/home/home-scale";
 import { cmpStr } from "@/lib/cmp";
@@ -139,17 +139,17 @@ export function AnchorChipBar(props: { basePath: string; view: SectionView; tota
   const count = (n: number) => <span style={{ marginLeft: 5, fontVariantNumeric: "tabular-nums" }}>{n}</span>;
   return (
     <nav aria-label="앵커 절" style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: flush ? 0 : "0 0 12px", ...(flush ? { flex: "1 1 auto", minWidth: 0 } : {}) }}>
-      <Link href={sectionHref(basePath, view, { anchor: null })} aria-current={view.anchor == null ? "page" : undefined} style={chipStyle(view.anchor == null, null, false)}>
+      <RowLink href={sectionHref(basePath, view, { anchor: null })} aria-current={view.anchor == null ? "page" : undefined} style={chipStyle(view.anchor == null, null, false)}>
         {/* 칩 글자색을 따른다(활성 칩의 어두운 글자 위에서도 보이게) · 글자 가운데에 맞춘다. */}
         <HollowDot ink="currentColor" style={{ marginRight: 5, verticalAlign: "middle", position: "relative", top: -1 }} />
         전체{count(total)}
-      </Link>
+      </RowLink>
       {chips.map((c) => {
         const active = view.anchor === c.key;
         return (
-          <Link key={c.key} href={sectionHref(basePath, view, { anchor: c.key })} aria-current={active ? "page" : undefined} style={chipStyle(active, c.hue, c.count === 0)}>
+          <RowLink key={c.key} href={sectionHref(basePath, view, { anchor: c.key })} aria-current={active ? "page" : undefined} style={chipStyle(active, c.hue, c.count === 0)}>
             {c.name}{count(c.count)}
-          </Link>
+          </RowLink>
         );
       })}
     </nav>
@@ -183,9 +183,9 @@ export function SectionRows<T>({ rows, render, more }: { rows: readonly T[]; ren
     <>
       {head.map((r, i) => <Fragment key={i}>{render(r)}</Fragment>)}
       {capped && (
-        <Link href={more.href} style={{ display: "block", fontSize: FS[0], color: "var(--link)", textDecoration: "none", padding: "0.4rem 0.4rem 0.4rem 17px" }}>
+        <RowLink href={more.href} style={{ display: "block", fontSize: FS[0], color: "var(--link)", textDecoration: "none", padding: "0.4rem 0.4rem 0.4rem 17px" }}>
           {`${more.label} →`}
-        </Link>
+        </RowLink>
       )}
     </>
   );
@@ -231,7 +231,7 @@ export function ShareBar({ share, anchors }: { share: readonly number[]; anchors
 function RailRow(props: { href: string; active: boolean; hue: string | null; name: string; count: number; share: number | null; empty: boolean }) {
   const { href, active, hue, name, count, share, empty } = props;
   return (
-    <Link
+    <RowLink
       href={href}
       aria-current={active ? "page" : undefined}
       style={{
@@ -253,7 +253,7 @@ function RailRow(props: { href: string; active: boolean; hue: string | null; nam
           <span style={{ display: "block", height: "100%", width: pct(share), borderRadius: 2, ...(hue ? anchorBarStyle(hue) : { background: "var(--text)" }) }} />
         </span>
       )}
-    </Link>
+    </RowLink>
   );
 }
 
@@ -263,7 +263,7 @@ function RailRow(props: { href: string; active: boolean; hue: string | null; nam
  */
 function ManageButton({ selfPath, emphasize }: { selfPath: string; emphasize: boolean }) {
   return (
-    <Link
+    <RowLink
       href={withFrom("/anchors", selfPath)}
       aria-label="앵커 관리"
       style={{
@@ -273,7 +273,7 @@ function ManageButton({ selfPath, emphasize }: { selfPath: string; emphasize: bo
       }}
     >
       관리
-    </Link>
+    </RowLink>
   );
 }
 
@@ -284,10 +284,10 @@ const tileBox: CSSProperties = { background: "var(--surface)", border: "1px soli
 function StatTile({ label, value, href }: RailStat) {
   if (href) {
     return (
-      <Link href={href} style={{ ...tileBox, display: "block", textDecoration: "none" }}>
+      <RowLink href={href} style={{ ...tileBox, display: "block", textDecoration: "none" }}>
         <div style={{ fontSize: FS[1], fontWeight: 600, color: "var(--accent-gold)" }}>{value}</div>
         <div style={{ fontSize: FS_BADGE, color: "var(--link)" }}>{`${label} →`}</div>
-      </Link>
+      </RowLink>
     );
   }
   return (
@@ -351,13 +351,13 @@ export function ListHead(props: {
   const current: SectionSort = cells.some((c) => c.sort === view.sort) ? view.sort : "papers";
   const last = cells.length - 1;
   const toggle = allToggle && (
-    <Link
+    <RowLink
       href={sectionHref(basePath, view, { all: !view.all })}
       aria-current={view.all ? "true" : undefined}
       style={{ ...headLink(view.all), whiteSpace: "nowrap" }}
     >
       {`${view.all ? "☑" : "☐"} 1편 포함`}
-    </Link>
+    </RowLink>
   );
   return (
     <div
@@ -371,9 +371,9 @@ export function ListHead(props: {
         const on = c.sort != null && c.sort === current;
         const right = c.align === "right";
         const label = c.sort ? (
-          <Link href={sectionHref(basePath, view, { sort: c.sort })} aria-current={on ? "true" : undefined} style={headLink(on)}>
+          <RowLink href={sectionHref(basePath, view, { sort: c.sort })} aria-current={on ? "true" : undefined} style={headLink(on)}>
             {`${on ? "▼ " : ""}${c.label}`}
-          </Link>
+          </RowLink>
         ) : (
           c.label
         );
@@ -464,7 +464,7 @@ export function AnchorRail(props: {
             {stats.map((s, i) => (
               <Fragment key={s.label}>
                 {i > 0 && " · "}
-                {s.href ? <Link href={s.href} style={{ color: "var(--link)", textDecoration: "none" }}>{`${s.label} ${s.value} →`}</Link> : `${s.label} ${s.value}`}
+                {s.href ? <RowLink href={s.href} style={{ color: "var(--link)", textDecoration: "none" }}>{`${s.label} ${s.value} →`}</RowLink> : `${s.label} ${s.value}`}
               </Fragment>
             ))}
           </p>

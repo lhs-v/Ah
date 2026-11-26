@@ -1,4 +1,4 @@
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import type { VenueLensRow } from "@/insights/venue-lens";
 import { NONE_SLUG } from "@/insights/venue-constants";
 import { withFrom } from "@/app/nav-back";
@@ -69,9 +69,9 @@ function Row({ r, anchors, selfPath }: { r: VenueLensRow; anchors: readonly Dist
       <span style={{ fontSize: FS[0], color: "var(--muted)" }}>{r.kind ? KIND_LABEL[r.kind] : "—"}</span>
       <span style={{ ...num, color: r.loadPct > 0 ? "var(--text)" : "var(--muted)" }}>{r.loadPct}%</span>
       <span style={{ fontSize: FS[0], textAlign: "right", whiteSpace: "nowrap" }}>
-        <Link href={`/library?venue=${encodeURIComponent(r.slug)}`} style={{ color: "var(--link)" }}>서재</Link>
+        <RowLink href={`/library?venue=${encodeURIComponent(r.slug)}`} style={{ color: "var(--link)" }}>서재</RowLink>
         {" · "}
-        <Link href={withFrom(`/graph?venue=${encodeURIComponent(r.slug)}`, selfPath)} style={{ color: "var(--link)" }}>지도</Link>
+        <RowLink href={withFrom(`/graph?venue=${encodeURIComponent(r.slug)}`, selfPath)} style={{ color: "var(--link)" }}>지도</RowLink>
       </span>
     </div>
   );

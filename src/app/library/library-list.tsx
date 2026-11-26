@@ -10,7 +10,7 @@
  * 행마다 같은 인라인 스타일을 되풀이하면 HTML이 행당 1KB 넘게 커진다. 화면 밖 행은 content-visibility로 그리지 않는다(보일 때 그린다).
  */
 import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from "react";
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import RetryButton from "../retry-button";
 import { PaperMetaLine } from "../ui";
 import LibraryFilters, { type AreaChip, type LibraryFilterPatch, type VenueOption } from "../library-filters";
@@ -91,7 +91,7 @@ export default function LibraryList({
     <>
       {/* G-3 F(규약 2 — 목적지당 정면 진입로는 nav 1곳): "지도 →"는 출처 필터가 걸렸을 때만 — 같은 ?venue=를 지도에 그대로 운반하는 컨텍스트 링크. */}
       <p style={{ fontSize: FS[0], marginTop: 0, display: "flex", alignItems: "center", gap: 0, flexWrap: "wrap" }}>
-        {shownVenue && <Link href={withFrom(`/graph?venue=${encodeURIComponent(shownVenue)}`, selfPath)}>이 출처를 지도에서 →</Link>}
+        {shownVenue && <RowLink href={withFrom(`/graph?venue=${encodeURIComponent(shownVenue)}`, selfPath)}>이 출처를 지도에서 →</RowLink>}
         <span style={{ marginLeft: "auto", color: "var(--muted)" }}>논문 {rows.length}편</span>
       </p>
       {intro}
@@ -101,7 +101,7 @@ export default function LibraryList({
       {emptyHint && (
         <p style={{ fontSize: FS[0], color: "var(--muted)", margin: "6px 0 10px" }}>
           {emptyHint}{" "}
-          <Link href={withFrom("/graph", selfPath)} style={{ color: "var(--link)" }}>지도 범례 →</Link>
+          <RowLink href={withFrom("/graph", selfPath)} style={{ color: "var(--link)" }}>지도 범례 →</RowLink>
         </p>
       )}
       {rows.length === 0 && <p style={{ color: "var(--muted)" }}>아직 논문이 없습니다. 홈에서 PDF나 arXiv 번호를 올려 보세요.</p>}
@@ -117,7 +117,7 @@ export default function LibraryList({
 function Row({ r, chip, href }: { r: LibraryRow; chip: AreaChip; href: string }) {
   const badge = STATUS_BADGE[r.status];
   return (
-    <Link href={href} className="lib-row">
+    <RowLink href={href} className="lib-row">
       {/* 왼쪽 강조선 = 앵커 빛줄기 */}
       <article style={anchorEdgeStyle(chip.hue, 2)}>
         {/* ① 제목 1줄 ellipsis + 우측 인용수 */}
@@ -148,7 +148,7 @@ function Row({ r, chip, href }: { r: LibraryRow; chip: AreaChip; href: string })
           {r.comet && <span className="lib-badge" style={{ color: "var(--accent-teal)" }} title="급상승(트렌딩)">☄</span>}
           {/* 읽기 큐 액션(G-2c §4): 홈 큐와 같은 PATCH API — 주력/나중에 토글. */}
           <QueueStateButtons paperId={r.id} state={r.queueState} />
-          {/* 지도 상태 컨트롤(F-1 §6.6): active↔shelved 토글·pending_entry 입장(딥링크). Link 내부라 클릭 전파 차단. */}
+          {/* 지도 상태 컨트롤(F-1 §6.6): active↔shelved 토글·pending_entry 입장(딥링크). RowLink 내부라 클릭 전파 차단. */}
           <LibraryMapStatus paperId={r.id} status={r.mapStatus} />
         </div>
         {/* ③ 요약(tldr ?? abstract) 1줄 ellipsis + 우측 ✎N·읽기 % */}
@@ -165,6 +165,6 @@ function Row({ r, chip, href }: { r: LibraryRow; chip: AreaChip; href: string })
           </div>
         )}
       </article>
-    </Link>
+    </RowLink>
   );
 }

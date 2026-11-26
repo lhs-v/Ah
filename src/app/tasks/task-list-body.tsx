@@ -1,4 +1,4 @@
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import type { TaskTreeArea, TaskTreeItem } from "@/classify/lens-queries";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import {
@@ -28,7 +28,7 @@ const HEAD_PAD = "0 0.4rem 0 17px";
 
 function TaskRow({ t }: { t: TaskTreeItem }) {
   return (
-    <Link href={`/tasks/${t.slug}`} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
+    <RowLink href={`/tasks/${t.slug}`} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
       <div
         style={{
           display: "grid", gridTemplateColumns: ROW_COLUMNS, alignItems: "baseline", columnGap: 10,
@@ -40,7 +40,7 @@ function TaskRow({ t }: { t: TaskTreeItem }) {
         <span style={{ ...muted, fontVariantNumeric: "tabular-nums" }}>{t.lastYear ?? "—"}</span>
         <span style={{ ...ellipsis, ...muted, textAlign: "right" }} title={t.topTitle ?? undefined}>{t.topTitle ?? ""}</span>
       </div>
-    </Link>
+    </RowLink>
   );
 }
 
@@ -115,7 +115,7 @@ export function TaskListBody(props: { tree: TaskTreeArea[]; anchors: { id: strin
                       {singles.map((t, i) => (
                         <span key={t.taskId}>
                           {i > 0 && ", "}
-                          <Link href={`/tasks/${t.slug}`} style={{ color: "var(--link)", textDecoration: "none" }}>{t.name}</Link>
+                          <RowLink href={`/tasks/${t.slug}`} style={{ color: "var(--link)", textDecoration: "none" }}>{t.name}</RowLink>
                         </span>
                       ))}
                     </div>

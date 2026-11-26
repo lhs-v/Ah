@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import { TierBadge } from "@/app/ui";
 import type { RelationRow, Relations } from "@/citations/relations-view";
 import { withFrom } from "@/app/nav-back";
@@ -27,9 +27,9 @@ function RelationList({ title, emptyText, rows, from }: { title: string; emptyTe
           {rows.map((r) => (
             <li key={r.paperId} style={{ borderBottom: "1px solid var(--border)", padding: "8px 0" }}>
               <div style={{ fontSize: FS[0] }}>
-                <Link href={withFrom(`/papers/${r.paperId}`, from)} style={{ color: "var(--link)", textDecoration: "none" }}>
+                <RowLink href={withFrom(`/papers/${r.paperId}`, from)} style={{ color: "var(--link)", textDecoration: "none" }}>
                   {r.title}
-                </Link>
+                </RowLink>
                 {r.year != null && <span style={{ color: "var(--muted)", marginLeft: 4 }}>({r.year})</span>}
                 <TierBadge
                   tier={r.tier}

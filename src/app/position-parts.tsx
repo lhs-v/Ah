@@ -9,7 +9,7 @@
  * 글자는 FS[0](13) · 색은 --text · --muted · --link · --border · --surface뿐(새 색 없음).
  */
 import type { CSSProperties, ReactNode } from "react";
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import { withFrom } from "@/app/nav-back";
 import { FS, RADIUS } from "@/app/home/home-scale";
 import type { Seg, SourceItem, SourcePanel } from "@/institutions/position-view";
@@ -38,7 +38,7 @@ export function Segs(props: { segs: readonly Seg[]; base: "text" | "muted"; from
     const style = panel ? PANEL_LINK : NAME_LINK;
     return s.external
       ? <a key={i} href={s.href} target="_blank" rel="noopener noreferrer" style={style}>{s.text}</a>
-      : <Link key={i} href={withFrom(s.href, from)} style={style}>{s.text}</Link>;
+      : <RowLink key={i} href={withFrom(s.href, from)} style={style}>{s.text}</RowLink>;
   };
   const out: ReactNode[] = [];
   for (let i = 0; i < segs.length; i++) {
@@ -62,7 +62,7 @@ export function SourceItemLine(props: { item: SourceItem; from: string }) {
           {"  "}
           {l.external
             ? <a href={l.href} target="_blank" rel="noopener noreferrer" aria-label={l.aria} style={{ ...PANEL_LINK, whiteSpace: "nowrap" }}>{l.label}</a>
-            : <Link href={withFrom(l.href, from)} aria-label={l.aria} style={{ ...PANEL_LINK, whiteSpace: "nowrap" }}>{l.label}</Link>}
+            : <RowLink href={withFrom(l.href, from)} aria-label={l.aria} style={{ ...PANEL_LINK, whiteSpace: "nowrap" }}>{l.label}</RowLink>}
         </span>
       ))}
       {item.tail && <span>{` · ${item.tail}`}</span>}

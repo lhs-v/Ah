@@ -6,7 +6,7 @@
 // 칸 = 주 앵커 색점 · 이름 · 편수 · 앵커 비율 막대 · 연도(링크 논문 최근 게재 연도) · h · 정체성 · 마지막 갱신(목록 UX 2026-10-01).
 // 구 앵커별 Top 저자 블록(top-authors byAnchor)은 이 목록의 레일(?anchor=)·앵커 열 정렬(?sort=anchor)이 대신한다.
 
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import type { AuthorListItem } from "@/classify/lens-queries";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { withFrom } from "@/app/nav-back";
@@ -50,7 +50,7 @@ function Row({ r, anchors, selfPath }: { r: AuthorListItem; anchors: readonly Di
         <AnchorDot dominantKey={r.dominantKey} anchors={anchors} labelled />
       </span>
       <span role="cell" style={{ ...cell, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-        <Link href={withFrom(ENTITY_PAGE_HREF.author(r.slug), selfPath)} style={{ color: "var(--text)" }}>{r.name}</Link>
+        <RowLink href={withFrom(ENTITY_PAGE_HREF.author(r.slug), selfPath)} style={{ color: "var(--text)" }}>{r.name}</RowLink>
       </span>
       <span role="cell" style={{ ...cell, textAlign: "right" }}>{r.libraryPaperCount}</span>
       <span role="cell" style={{ display: "flex", alignSelf: "center" }}>

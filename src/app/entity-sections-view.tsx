@@ -7,7 +7,7 @@
 //   ③ CWC 원문 접이식 ④ 전체 이력 접이식.
 // 조회 없는 순수 렌더 — 절 스냅샷·이력은 페이지가 읽어 내려준다(테스트·재사용이 쉬운 쪽).
 
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import {
   hasContent, type DescriptionSource, type EntityKind, type EntitySectionEntry, type SectionKey,
 } from "@/classify/entity-description";
@@ -48,7 +48,7 @@ function InlineSource(props: { p: SectionProvenance; backPath: string; locked: b
       {fmtDayKo(p.at)}{" "}
       {p.sourcePaperId != null && p.sourcePaperTitle != null ? (
         <>
-          <Link
+          <RowLink
             href={withFrom(`/papers/${p.sourcePaperId}`, backPath)}
             // 긴 제목은 이력 행과 같은 관례로 말줄임+툴팁. maxWidth는 메타 줄(본문과 같은 글 열 640) 안에서
             // 날짜·"때문에 갱신"·✎와 한 줄에 앉는 값이다.
@@ -59,7 +59,7 @@ function InlineSource(props: { p: SectionProvenance; backPath: string; locked: b
             }}
           >
             {p.sourcePaperTitle}
-          </Link>
+          </RowLink>
           {" 때문에 갱신"}
         </>
       ) : (
@@ -120,9 +120,9 @@ function UpdateBanner(props: { candidates: UpdateCandidate[] | undefined; backPa
       {shown.map((c, i) => (
         <span key={c.paperId}>
           {i > 0 && ", "}
-          <Link href={withFrom(`/papers/${c.paperId}`, backPath)} title={c.title} style={bannerLinkStyle}>
+          <RowLink href={withFrom(`/papers/${c.paperId}`, backPath)} title={c.title} style={bannerLinkStyle}>
             {c.title}
-          </Link>
+          </RowLink>
         </span>
       ))}
       {rest > 0 && ` 외 ${rest}편`}

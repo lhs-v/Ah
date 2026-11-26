@@ -1,4 +1,4 @@
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import { COMMON_CONCEPTS_KEY, type ConceptAnchorRow, type ConceptsByAnchor } from "@/classify/lens-queries";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { GENERIC_SHARE } from "@/anchors/vocab";
@@ -56,16 +56,16 @@ function ConceptRow({ c, anchors, selfPath }: { c: ConceptAnchorRow; anchors: Co
         padding: ROW_PAD, borderBottom: "1px solid var(--border)",
       }}
     >
-      <Link href={`/concepts/${c.slug}`} title={c.name} style={{ ...ellipsis, fontSize: FS[0], fontWeight: 500, color: "var(--text)", textDecoration: "none" }}>
+      <RowLink href={`/concepts/${c.slug}`} title={c.name} style={{ ...ellipsis, fontSize: FS[0], fontWeight: 500, color: "var(--text)", textDecoration: "none" }}>
         {c.name}
-      </Link>
+      </RowLink>
       <span style={{ ...muted, textAlign: "right" }}>{c.paperCount}편</span>
       <ShareBar share={c.anchorShare} anchors={anchors} />
       <YearsCell years={c.years} />
       {c.topPaper ? (
-        <Link href={withFrom(`/papers/${c.topPaper.id}`, selfPath)} title={title ?? undefined} style={{ ...ellipsis, ...muted, textDecoration: "none" }}>
+        <RowLink href={withFrom(`/papers/${c.topPaper.id}`, selfPath)} title={title ?? undefined} style={{ ...ellipsis, ...muted, textDecoration: "none" }}>
           {title ?? "(제목 없음)"}
-        </Link>
+        </RowLink>
       ) : (
         <span />
       )}
@@ -160,7 +160,7 @@ export function ConceptListBody(props: { data: ConceptsByAnchor; view: SectionVi
                       {singles.map((c, i) => (
                         <span key={c.methodId}>
                           {i > 0 && ", "}
-                          <Link href={`/concepts/${c.slug}`} style={linkStyle}>{c.name}</Link>
+                          <RowLink href={`/concepts/${c.slug}`} style={linkStyle}>{c.name}</RowLink>
                         </span>
                       ))}
                     </div>

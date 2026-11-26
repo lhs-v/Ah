@@ -4,7 +4,7 @@
 // 범위(산하 포함 | X 자체 — ?scope=direct)는 URL 한 칸이다(링크 전환 — 클라 상태 없음). 머리 수·막대·목록·사람 표가 같은 범위를 센다.
 // 링크는 withFrom(backPath)로 복귀 좌표를 싣는다("/institutions"는 nav-back 허용 목록에 있다 — audit A24).
 
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import type { InstitutionFamilyDetail } from "@/classify/lens-queries";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { withFrom } from "@/app/nav-back";
@@ -50,7 +50,7 @@ export function InstitutionChildren(props: { name: string; family: InstitutionFa
           {family.children.map((c) => (
             <tr key={c.slug} style={{ borderBottom: "1px solid var(--border)" }}>
               <td style={TD}>
-                <Link href={withFrom(ENTITY_PAGE_HREF.institution(c.slug), backPath)} style={{ color: "var(--text)", textDecoration: "underline", textDecorationColor: "var(--border)", textUnderlineOffset: 3 }}>{c.name}</Link>
+                <RowLink href={withFrom(ENTITY_PAGE_HREF.institution(c.slug), backPath)} style={{ color: "var(--text)", textDecoration: "underline", textDecorationColor: "var(--border)", textUnderlineOffset: 3 }}>{c.name}</RowLink>
               </td>
               <td style={{ ...TD, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{c.papers}편</td>
             </tr>

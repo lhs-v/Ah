@@ -1,4 +1,4 @@
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import type { ReactNode } from "react";
 import { INSTITUTION_VERIFY_MAX_ATTEMPTS } from "@/db/schema";
 import type { InstitutionListItem } from "@/classify/lens-queries";
@@ -35,13 +35,13 @@ function Card({ r, anchors, selfPath, people }: { r: InstitutionListItem; anchor
     <div style={{ display: "grid", gridTemplateColumns: COLUMNS, columnGap: 10, alignItems: "baseline", padding: `0.5rem ${PAD_X}`, borderBottom: "1px solid var(--border)" }}>
       <span style={{ display: "flex", alignSelf: "center" }}>{anchors && <AnchorDot dominantKey={r.dominantKey} anchors={anchors} />}</span>
       <span style={{ minWidth: 0, display: "flex", alignItems: "baseline", columnGap: 8, flexWrap: "wrap" }}>
-        <Link
+        <RowLink
           href={withFrom(ENTITY_PAGE_HREF.institution(r.slug), selfPath)}
           title={r.name}
           style={{ fontSize: FS[0], color: "var(--text)", textDecoration: "none", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0, maxWidth: "100%" }}
         >
           {r.name}
-        </Link>
+        </RowLink>
         {r.parentName && <span style={{ ...muted, fontSize: FS_BADGE, whiteSpace: "nowrap" }}>{`${r.parentName}${PARENT_SUFFIX}`}</span>}
         {r.childCount > 0 && <span style={{ ...muted, fontSize: FS_BADGE, whiteSpace: "nowrap" }}>{childrenShortText(r.childCount)}</span>}
       </span>
@@ -117,7 +117,7 @@ export function InstitutionListManage(props: { list: InstitutionListItem[]; view
   const names = (rows: InstitutionListItem[]) => rows.map((r, i) => (
     <span key={r.institutionId}>
       {i > 0 && " · "}
-      <Link href={withFrom(ENTITY_PAGE_HREF.institution(r.slug), selfPath)} style={{ color: "var(--link)", textDecoration: "none" }}>{r.name}</Link>
+      <RowLink href={withFrom(ENTITY_PAGE_HREF.institution(r.slug), selfPath)} style={{ color: "var(--link)", textDecoration: "none" }}>{r.name}</RowLink>
     </span>
   ));
   return (

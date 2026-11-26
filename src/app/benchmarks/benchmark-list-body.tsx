@@ -1,4 +1,4 @@
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import type { BenchmarkListItem } from "@/classify/lens-queries";
 import { ListHead, ShareBar, sortColumns, type SectionView } from "@/app/anchor-sections";
 import { AnchorDistList, AnchorDot, listShare, type DistAnchor, type DistKey } from "@/app/anchor-dist";
@@ -40,7 +40,7 @@ export function BenchmarkListBody({ list, anchors, view }: { list: BenchmarkList
         />
       }
       render={(b) => (
-        <Link href={`/benchmarks/${b.slug}`} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
+        <RowLink href={`/benchmarks/${b.slug}`} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
           <div
             style={{
               display: "grid", gridTemplateColumns: ROW_COLUMNS, alignItems: "baseline", columnGap: 10,
@@ -56,7 +56,7 @@ export function BenchmarkListBody({ list, anchors, view }: { list: BenchmarkList
               {b.topTitle ?? ""}
             </span>
           </div>
-        </Link>
+        </RowLink>
       )}
     />
   );

@@ -16,7 +16,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import Link from "next/link";
+import RowLink from "@/app/row-link";
 import { withFrom } from "@/app/nav-back";
 import { MergeNote, NAME_LINK, Segs, SourceItemLine } from "@/app/position-parts";
 import { FS, FS_BADGE, GAP, GRAPH_COVER_MAX_W, RADIUS, SHEET_FULL_PCT, TOUCH_TARGET } from "@/app/home/home-scale";
@@ -201,7 +201,7 @@ export function PersonCardBody(props: { card: PersonCard; from: string; onClose:
       <MergeNote facts={card.merged} style={{ marginTop: 4 }} />
       <div style={{ color: "var(--muted)", fontSize: FS_BADGE, marginTop: GAP.inner }}>{historyHelp(card.name)}</div>
       <div style={{ display: "flex", justifyContent: "flex-end" }}>
-        <Link href={withFrom(card.authorHref, from)} style={{ ...NAME_LINK, display: "inline-flex", alignItems: "center", minHeight: TOUCH_TARGET }}>{AUTHOR_PAGE}</Link>
+        <RowLink href={withFrom(card.authorHref, from)} style={{ ...NAME_LINK, display: "inline-flex", alignItems: "center", minHeight: TOUCH_TARGET }}>{AUTHOR_PAGE}</RowLink>
       </div>
     </div>
   );
