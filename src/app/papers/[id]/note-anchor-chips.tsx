@@ -1,13 +1,14 @@
 "use client";
 
-// 노트 앵커 칩(H-1b·H-1d) — verified 칩은 클릭 시 리더를 그 페이지로 점프(ReaderBridgeContext.jumpTo 재사용,
-// 하이라이트 점프 목록과 동일 배선). yRatio는 검증기가 근사 저장(verify-anchors) — 없으면 페이지 상단(0).
+// 노트 앵커 칩(H-1b·H-1d) — verified 칩은 클릭 시 리더를 그 인용의 자리로 점프(ReaderBridgeContext.revealAnchor).
+// yRatio는 검증기가 근사 저장(verify-anchors) — 리더가 인용을 못 찾을 때만 쓰는 폴백(없으면 페이지 상단 0).
 // 미배치 칩(verified=false)은 클릭 불가 — 원문 대조 실패라 갈 곳이 없다(§4 정직 표기). H-1 서버 렌더에서 분리.
 //
 // ── H-1d(요구 2·3) ───────────────────────────────────────────────────────────
 // 요구 3(섹션색 연동): 칩 테두리·글자색 = 그 섹션의 앵커색(anchor-color) → "칩 색 = PDF 밑줄 색"이
 //   일치해 "이 밑줄은 프레임워크 섹션 근거"가 읽힌다. sectionKey를 note-view가 넘긴다.
-// 요구 2(클릭 강조): 클릭 시 jumpTo(점프)에 더해 highlightAnchor(page, quote)로 그 앵커 밑줄을 펄스.
+// 요구 2(클릭 강조) → 2026-11-26: 클릭 시 revealAnchor — 그 인용의 실제 자리(리더 탐색 — 저장된 쪽 → 앞뒤 쪽)로 스크롤하고 그 밑줄을 펄스.
+//   전엔 검증기 어림 높이로 점프한 뒤 따로 펄스했다 — 어림 높이가 실제 밑줄과 쪽의 14%(중앙값) 어긋났다.
 import { useContext } from "react";
 import { ReaderBridgeContext } from "./reader-shell";
 import type { NoteAnchor, NoteSectionKey, SUMMARY_KEY } from "@/notes/types";
@@ -62,9 +63,9 @@ export default function NoteAnchorChips({ anchors, sectionKey }: { anchors: Note
             onClick={
               hasPage
                 ? () => {
-                    // 요구 2: 점프 + 그 앵커 위치 펄스(둘 다 브리지 — 셸이 채운다). page는 hasPage 가드로 non-null.
-                    bridge?.jumpTo?.(a.page!, a.yRatio ?? 0);
-                    bridge?.highlightAnchor?.(a.page!, a.quote);
+                    // 요구 2 → 2026-11-26: 그 인용의 실제 자리로 스크롤 + 펄스(셸이 리더 탐색으로 찾는다 — 못 찾으면 저장된 쪽·어림 높이).
+                    // page는 hasPage 가드로 non-null.
+                    bridge?.revealAnchor?.(a.page!, a.quote, isNear, a.yRatio ?? 0);
                   }
                 : undefined
             }

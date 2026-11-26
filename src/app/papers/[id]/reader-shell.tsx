@@ -24,7 +24,7 @@ import { FS, FS_BADGE, READ_FRAME_W, TWO_COL_MIN_W } from "@/app/home/home-scale
 import type { ReferenceRow } from "@/citations/references-view";
 import Reader, { type ReaderApi, type PageRenderInfo } from "./reader";
 import { LinkLayer } from "./link-layer";
-import { AnchorLayer, pulseAnchorMarks } from "./anchor-layer";
+import { AnchorLayer, jumpRatioOf, locateAnchorInReader, pulseAnchorMarks } from "./anchor-layer";
 import type { ReaderAnchor } from "@/notes/anchor-color";
 import AnnotationLayer, {
   type ReaderLike,
@@ -56,16 +56,17 @@ const SAVE_DEBOUNCE_MS = 1000; // 이어읽기 저장 디바운스(§3.6 Task 6)
 // ── 점프 브리지 ──────────────────────────────────────────────────────────────
 // 하이라이트 탭(paper-tabs 내부)과 리더 셸은 page.tsx에서 형제 트리다. "펼침 + 스크롤"은 셸이
 // 소유하므로, 공용 조상 프로바이더가 셸이 채우는 가변 핸들을 탭에 노출한다(ref 유사 · 리렌더 무관).
-// H-1d(요구 2): highlightAnchor — 노트 앵커 칩 클릭 시 점프(jumpTo)에 더해 그 앵커 위치를 잠깐 강조.
-//   (page, quote)를 흘리면 anchor-layer가 해당 밑줄 span에 700ms 펄스를 준다. 셸이 채우고 칩이 호출.
+// H-1d(요구 2) → 2026-11-26: revealAnchor — 노트 앵커 칩 클릭 시 그 인용의 **실제 자리**로 스크롤하고 그 밑줄에 펄스. 자리는 밑줄 도색과 같은
+//   탐색(anchor-layer locateAnchorInReader — 저장된 쪽 → 앞뒤 쪽)으로 찾는다. 전엔 검증기의 어림 높이(글자 위치 ÷ 쪽 글자 수)로 점프해 실제
+//   밑줄과 쪽 높이의 14%(중앙값) 어긋났다(사용자 "눌러도 보여 주는 위치가 애매"). 못 찾으면 저장된 쪽·어림 높이(옛 동작). 셸이 채우고 칩이 호출.
 // H-1e 2차(PDF→개요 역방향): revealNoteSection — PDF 앵커 밑줄 클릭 시 개요 탭의 해당 섹션으로 스크롤+펄스.
 //   PaperTabs가 채운다(개요 탭 활성화 + note-sec-{key}로 scrollIntoView). 개요 탭 밖이면 탭을 전환하고 이동.
-//   방향이 반대다: jumpTo/highlightAnchor는 개요→PDF, revealNoteSection은 PDF→개요.
+//   방향이 반대다: jumpTo/revealAnchor는 개요→PDF, revealNoteSection은 PDF→개요.
 // revealHighlights(2026-10-20 /review 은퇴): 헤더 "다음 행동"의 회수 단계(정리·재검토)가 같은 논문의 하이라이트 탭을 연다.
 //   PaperTabs가 채운다(탭 소유자). 전엔 /review?paper=로 나갔다.
 type JumpBridge = {
   jumpTo: ((page: number, yRatio: number) => void) | null;
-  highlightAnchor: ((page: number, quote: string) => void) | null;
+  revealAnchor: ((page: number, quote: string, near: boolean, yRatio: number) => void) | null;
   revealNoteSection: ((sectionKey: string) => void) | null;
   revealHighlights: (() => void) | null;
 };
@@ -73,9 +74,9 @@ export const ReaderBridgeContext = createContext<JumpBridge | null>(null);
 
 /** page.tsx가 접이식 원문 + 정보 탭 영역을 감싸는 프로바이더. 셸이 jumpTo를 채우고 탭이 소비. */
 export function ReaderBridgeProvider({ children }: { children: ReactNode }) {
-  // 안정 참조 1개 — 셸이 .jumpTo·.highlightAnchor를 세팅, 탭·칩이 호출. 값 변경이 리렌더를 유발하지 않도록 ref 유사.
+  // 안정 참조 1개 — 셸이 .jumpTo·.revealAnchor를 세팅, 탭·칩이 호출. 값 변경이 리렌더를 유발하지 않도록 ref 유사.
   // revealNoteSection은 PaperTabs가 세팅(개요 탭 소유), anchor-layer 밑줄 클릭이 호출(PDF→개요 역방향).
-  const bridge = useRef<JumpBridge>({ jumpTo: null, highlightAnchor: null, revealNoteSection: null, revealHighlights: null });
+  const bridge = useRef<JumpBridge>({ jumpTo: null, revealAnchor: null, revealNoteSection: null, revealHighlights: null });
   return <ReaderBridgeContext.Provider value={bridge.current}>{children}</ReaderBridgeContext.Provider>;
 }
 
@@ -432,7 +433,7 @@ function ReaderShell({
 
   // 점프 브리지 등록: 하이라이트 탭 클릭 → 펼침 + 해당 페이지/y로 스크롤. 브리지 클로저는 apiRef로
   // 최신 api를 보므로(스테일 캡처 무관) 마운트 1회 등록으로 충분(bridge·setCollapsed만 의존).
-  // H-1d(요구 2): highlightAnchor도 함께 등록 — 칩 클릭 시 점프 + 그 앵커 밑줄에 펄스(pulseAnchorMarks).
+  // revealAnchor(2026-11-26)도 함께 등록 — 칩 클릭 시 그 인용의 실제 자리로 스크롤 + 그 밑줄에 펄스(pulseAnchorMarks).
   useEffect(() => {
     if (!bridge) return;
     bridge.jumpTo = (page: number, yRatio: number) => {
@@ -442,19 +443,33 @@ function ReaderShell({
         requestAnimationFrame(() => apiRef.current?.scrollToPage(page, yRatio));
       });
     };
-    bridge.highlightAnchor = (page: number, quote: string) => {
+    bridge.revealAnchor = (page: number, quote: string, near: boolean, yRatio: number) => {
       setCollapsed(false);
-      // pulseAnchorMarks가 자체 폴링(setInterval)으로 "마크가 나타날 때까지" 재시도하므로 rAF 없이 즉시
-      // 호출한다(스크롤·지연 렌더·async build 완료를 폴링이 흡수 — rAF 의존 제거로 견고성↑). 이전 폴링 취소(연타).
-      anchorPulseCancelRef.current();
+      anchorPulseCancelRef.current(); // 이전 탐색·폴링 취소(연타)
       const a = apiRef.current;
       if (!a) return;
-      anchorPulseCancelRef.current = pulseAnchorMarks((p) => a.getOverlay(p), page, quote);
+      let cancelled = false;
+      anchorPulseCancelRef.current = () => {
+        cancelled = true;
+      };
+      void (async () => {
+        // 실제 자리 — 밑줄 도색과 같은 탐색. 못 찾으면(또는 읽기 실패) 저장된 쪽·어림 높이(옛 동작).
+        const spot = await locateAnchorInReader(a, page, quote, near).catch(() => null);
+        const size = spot ? await a.pageSizeAt1(spot.page).catch(() => null) : null;
+        if (cancelled) return;
+        const target = spot && size ? { page: spot.page, y: jumpRatioOf(spot.rects, size.height) } : { page, y: yRatio };
+        // 펼침(display 전환) 직후 레이아웃이 잡히도록 다음 프레임에 스크롤(jumpTo와 같은 이유).
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => apiRef.current?.scrollToPage(target.page, target.y));
+        });
+        // pulseAnchorMarks가 자체 폴링으로 "마크가 나타날 때까지" 재시도한다(스크롤·지연 렌더·async build 완료를 폴링이 흡수). 마크는 찾은 쪽에 있다.
+        anchorPulseCancelRef.current = pulseAnchorMarks((p) => a.getOverlay(p), target.page, quote);
+      })();
     };
     return () => {
       if (bridge) {
         bridge.jumpTo = null;
-        bridge.highlightAnchor = null;
+        bridge.revealAnchor = null;
       }
       anchorPulseCancelRef.current();
     };
