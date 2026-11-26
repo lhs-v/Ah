@@ -138,7 +138,7 @@ describe("notes/types", () => {
   });
 });
 
-import { sanitizeJsonEscapes } from "@/notes/types";
+import { extractJson, repairLlmJson, sanitizeJsonEscapes } from "@/notes/types";
 describe("LLM JSON 관용 파싱(H-1e 실사고)", () => {
   it("유효하지 않은 이스케이프(\에·\_)가 든 md도 파싱된다", () => {
     const raw = '{"sections":{"background":{"md":"Appendix B\에 제공","anchors":[],"status":"ok"}},"signals":{}}';
@@ -152,5 +152,24 @@ describe("LLM JSON 관용 파싱(H-1e 실사고)", () => {
   });
   it("정상 JSON은 정리 없이 그대로 파싱(회귀 없음)", () => {
     expect(parseNoteOutput('{"sections":{},"signals":{}}').sections.background.status).toBe("na");
+  });
+  // 2026-11-26 실사고(정리 노트 94c8f9c9 — 5회 연속 "Bad control character in string literal"): PDF 글꼴 인코딩 잔재가 본문에 날 제어 문자로 남아 있다
+  //   (\u0012 = 악센트 ` · \u0013 = 악센트 ´ · \u0002 = 빼기 − — Elsevier 글꼴, 본문 있는 논문 163편). LLM이 그 대목을 인용(anchors.quote)에 그대로 옮기면
+  //   JSON 문자열 안에 날 제어 문자가 생긴다. 글자는 지우지 않고 이스케이프로 보존한다 — 인용 검증이 같은 글자를 가진 본문과 맞추고, 빼기를 잃지 않는다.
+  it("문자열 안의 날 제어 문자(PDF 글꼴 잔재)가 든 출력도 파싱되고 글자는 그대로 남는다", () => {
+    const quote = "significant direct (effect \u00bc \u00020.030, SE \u00bc 0.145)";
+    const raw = `{"sections":{"_summary":{"md":"Larivi\u0012ere et al. 결과","anchors":[{"quote":"${quote}"}],"status":"ok"}},"signals":{}}`
+      .replace(/\\u00(02|12)/g, (_, h: string) => String.fromCharCode(parseInt(h, 16))); // 이스케이프가 아니라 날 글자로
+    expect(raw).toContain("\u0002");
+    expect(() => JSON.parse(raw)).toThrow(/control character/i);
+    const out = extractJson(raw) as { sections: { _summary: { md: string; anchors: { quote: string }[] } } };
+    expect(out.sections._summary.md).toBe("Larivi\u0012ere et al. 결과");
+    expect(out.sections._summary.anchors[0].quote).toBe("significant direct (effect \u00bc \u00020.030, SE \u00bc 0.145)");
+  });
+  it("repairLlmJson — 문자열 안 날 줄바꿈·탭도 이스케이프 · 문자열 밖 공백(줄바꿈)은 그대로 · 이스케이프된 따옴표 뒤도 문자열로 본다 · 비허용 이스케이프 정리와 함께", () => {
+    const raw = '{\n  "a": "one\ntwo\tthree",\n  "b": "say \\"hi\\"\u0013 ok",\n  "c": "B\\에"\n}';
+    expect(() => JSON.parse(raw)).toThrow();
+    expect(JSON.parse(repairLlmJson(raw))).toEqual({ a: "one\ntwo\tthree", b: 'say "hi"\u0013 ok', c: "B에" });
+    expect(repairLlmJson('{"a": 1}')).toBe('{"a": 1}'); // 고칠 것 없으면 그대로
   });
 });

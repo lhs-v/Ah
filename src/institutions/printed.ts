@@ -34,7 +34,7 @@ import {
   PAPER_TIME_KINDS, PRINTED_KINDS, paperAuthors, papers, type PrintedAffiliations, type PrintedInstitution, type PrintedKind,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { sanitizeJsonEscapes } from "@/notes/types";
+import { repairLlmJson } from "@/notes/types";
 import { laterOnlyByPosition, nowAtByPosition, paperTimeNamesByPosition, type ArxivStamp, versionLabel } from "./printed-shape";
 import { SAME_PAGE_KEY, replacePaperObservations, type AuthorObservationInput } from "./relations";
 
@@ -208,7 +208,7 @@ export function parsePrintedAnswer(text: string, listed: readonly number[]): { o
     j = JSON.parse(slice);
   } catch {
     try {
-      j = JSON.parse(sanitizeJsonEscapes(slice)); // LLM의 비허용 이스케이프(`\_` 등) 관용 — notes/types extractJson과 같은 재시도
+      j = JSON.parse(repairLlmJson(slice)); // LLM의 비허용 이스케이프(`\_` 등) · 날 제어 문자(PDF 글꼴 잔재) 관용 — notes/types extractJson과 같은 복구 한 벌
     } catch {
       return fail("JSON 파싱 실패");
     }

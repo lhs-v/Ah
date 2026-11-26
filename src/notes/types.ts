@@ -103,8 +103,43 @@ export function sanitizeJsonEscapes(s: string): string {
   return s.replace(/\\(.)/g, (m, c: string) => ("\"\\/bfnrtu".includes(c) ? m : c));
 }
 
+/** JSON 문자열 안의 날 제어 문자(U+0000~U+001F)를 이스케이프로(2026-11-26 실사고: 정리 노트 94c8f9c9가 5회 연속 "Bad control character in
+ *  string literal"로 실패 — PDF 글꼴 인코딩 잔재(악센트 \u0012·\u0013 · 빼기 \u0002, Elsevier 글꼴)가 본문에 날 글자로 남아 있고(본문 있는 논문
+ *  163편), LLM이 그 대목을 인용에 그대로 옮겼다). 글자는 지우지 않는다 — 인용 검증(verify-anchors)이 같은 글자를 가진 본문과 맞추고, 빼기를 잃지
+ *  않는다. 문자열 밖(토큰 사이 공백의 줄바꿈)은 그대로. 백슬래시 바로 뒤의 날 제어 문자는 백슬래시를 버리고 그 글자를 이스케이프한다. */
+function escapeControlCharsInStrings(s: string): string {
+  let out = "";
+  let inStr = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (!inStr) {
+      if (ch === '"') inStr = true;
+      out += ch;
+      continue;
+    }
+    if (ch === "\\") {
+      const next = s[i + 1];
+      if (next !== undefined && next.charCodeAt(0) >= 0x20) {
+        out += ch + next;
+        i++;
+      }
+      continue;
+    }
+    if (ch === '"') inStr = false;
+    const code = ch.charCodeAt(0);
+    out += code < 0x20 ? `\\u${code.toString(16).padStart(4, "0")}` : ch;
+  }
+  return out;
+}
+
+/** LLM이 낸 JSON의 복구 한 벌 — 비허용 이스케이프 정리(sanitizeJsonEscapes) + 문자열 안 날 제어 문자 이스케이프. 1차 JSON.parse가 실패했을 때만
+ *  부른다(정상 JSON은 손대지 않는다). extractJson과 첫 쪽 소속 답(institutions/printed.ts)이 같이 쓴다 — 재시도 규칙이 갈라지지 않게. */
+export function repairLlmJson(s: string): string {
+  return escapeControlCharsInStrings(sanitizeJsonEscapes(s));
+}
+
 /** 코드펜스·전후 잡담 허용 — 첫 { 부터 마지막 } 까지를 JSON으로 시도(기존 stripJsonFences 계열 관례).
- *  1차 실패 시 유효하지 않은 이스케이프를 정리하고 재시도(LLM 출력 관용 — 실사고 이력).
+ *  1차 실패 시 repairLlmJson(비허용 이스케이프 · 날 제어 문자)으로 고쳐 재시도(LLM 출력 관용 — 실사고 이력).
  *  export인 이유(검증 라인 V-Task 3): 벤치마크 검증 verdict 파서(src/verify/benchmark/parse.ts)가
  *  같은 관용 규칙으로 JSON을 꺼낸다 — 지역 복제는 펜스·이스케이프 규칙의 드리프트를 만든다. */
 export function extractJson(raw: string): unknown {
@@ -115,7 +150,7 @@ export function extractJson(raw: string): unknown {
   try {
     return JSON.parse(slice);
   } catch {
-    return JSON.parse(sanitizeJsonEscapes(slice)); // 재시도도 실패하면 throw(진짜 깨진 JSON)
+    return JSON.parse(repairLlmJson(slice)); // 재시도도 실패하면 throw(진짜 깨진 JSON)
   }
 }
 

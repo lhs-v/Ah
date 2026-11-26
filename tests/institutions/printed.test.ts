@@ -50,6 +50,12 @@ describe("parsePrintedAnswer — 답 하나를 읽는다(던지지 않는다)", 
     });
   });
 
+  it("첫 쪽의 PDF 글꼴 잔재(날 제어 문자 — 악센트 \\u0013)를 원문(printed)에 그대로 옮긴 답도 읽는다(노트와 같은 복구 한 벌 repairLlmJson)", () => {
+    const r = parsePrintedAnswer(`{"hasInfo": true, "authorListMatches": null, "institutions": [{"name": "Universite de Montreal", "printed": "Universit\u0013e de Montr\u0013eal", "kind": "affiliation", "authorPositions": [0]}], "unassigned": []}`, [0]);
+    expect(r).toMatchObject({ ok: true }); // 실패면 사유가 드러난다(JSON 파싱 실패)
+    expect(r.ok && r.value.institutions[0].printed).toBe("Universit\u0013e de Montr\u0013eal");
+  });
+
   it("종류 어휘 밖은 답 전체를 버린다", () => {
     const r = parsePrintedAnswer(answer({ institutions: [inst(), inst({ kind: "employer" })] }), L5);
     expect(r.ok).toBe(false);
