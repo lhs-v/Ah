@@ -147,3 +147,17 @@ describe("배선(소스 구조) — 칩 클릭은 실제 자리로", () => {
     expect(layer).toContain("locateAnchorInReader(");
   });
 });
+
+describe("좁은 폭(세로 스택 — 960 미만)의 리더(2026-11-26 실측: 원문 칸이 166px · 스크롤 칸 130px로 쪼그라들어 칩을 눌러도 안 보였다)", () => {
+  const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), "utf8");
+  const shell = read("src/app/papers/[id]/reader-shell.tsx");
+  it("펼친 원문 칸은 70vh로 고정한다 — 안쪽 섹션의 height:100%가 기댈 높이(최소 높이만으론 내용 높이로 접혔다) · 접힌 칸은 빼고", () => {
+    expect(shell).toContain('.reader-split-left:not([data-collapsed="1"])');
+    expect(shell).toMatch(/height: 70vh !important;\s*min-height: 70vh !important;/);
+    expect(shell).toContain('data-collapsed={collapsed ? "1" : "0"}');
+  });
+  it("칩·하이라이트 점프는 리더가 화면 밖이면 먼저 리더를 화면에 들인다(두 단에선 리더가 늘 화면에 있어 그대로)", () => {
+    expect(shell).toContain("function bringReaderIntoView(");
+    expect(shell.match(/bringReaderIntoView\(\)/g)?.length ?? 0).toBeGreaterThanOrEqual(2); // jumpTo · revealAnchor
+  });
+});

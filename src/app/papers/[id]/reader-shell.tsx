@@ -109,6 +109,15 @@ const SPLIT_CLASS = "reader-split";
 // 슬림 상단 바 높이(수정 3). 분할의 sticky 높이 계산이 이 값을 뺀다.
 const SLIM_BAR_H = 40;
 
+/** 좁은 폭(세로 스택 — TWO_COL_MIN_W 미만)에선 원문 칸이 페이지 위쪽 한 칸이라, 아래 정보 탭에서 칩·하이라이트를 누르면 원문이 화면 밖이다 —
+ *  원문 칸을 화면에 들인다(슬림 바 아래로 · 2026-11-26). 두 단(sticky 전체 높이)에선 원문이 늘 화면에 있어 아무것도 하지 않는다. */
+function bringReaderIntoView() {
+  const col = document.querySelector<HTMLElement>(".reader-split-left");
+  if (!col) return;
+  const top = col.getBoundingClientRect().top;
+  if (top < 0 || top > window.innerHeight * 0.5) window.scrollTo({ top: window.scrollY + top - SLIM_BAR_H, behavior: "smooth" });
+}
+
 export default function ReaderSplit({
   tabs,
   noteAnchors,
@@ -260,12 +269,19 @@ export default function ReaderSplit({
               min-height: 70vh;
               border-right: none !important;
             }
+            /* 2026-11-26 실측: 위 min-height는 인라인 minHeight 0에 져서 원문 칸이 166px(스크롤 칸 130px)로 접혀 있었다 — 칩을 눌러도 안 보였다.
+               펼친 원문 칸은 높이를 고정한다(안쪽 섹션의 height:100%가 기댈 높이 — 최소 높이만으론 내용 높이로 접힌다). 접힌 칸은 그대로. */
+            .${SPLIT_CLASS} > .reader-split-left:not([data-collapsed="1"]) {
+              height: 70vh !important;
+              min-height: 70vh !important;
+            }
           }
         `}</style>
 
         {/* 좌: 원문(리더 셸). 접힘 시 얇은 스트립(width auto)만 남고, 펼침 시 50% 차지. 서지만 있는 논문은 칸이 없다(reader false). */}
         {reader && <div
           className="reader-split-left"
+          data-collapsed={collapsed ? "1" : "0"}
           style={{
             flex: collapsed ? "0 0 auto" : "1 1 50%",
             minWidth: 0,
@@ -438,8 +454,9 @@ function ReaderShell({
     if (!bridge) return;
     bridge.jumpTo = (page: number, yRatio: number) => {
       setCollapsed(false); // 접혀 있으면 펼친다(좌 패널 복원)
-      // 펼침(display 전환) 직후 레이아웃이 잡히도록 다음 프레임에 스크롤.
+      // 펼침(display 전환) 직후 레이아웃이 잡히도록 다음 프레임에 스크롤. 좁은 폭이면 원문 칸부터 화면에(bringReaderIntoView).
       requestAnimationFrame(() => {
+        bringReaderIntoView();
         requestAnimationFrame(() => apiRef.current?.scrollToPage(page, yRatio));
       });
     };
@@ -458,8 +475,9 @@ function ReaderShell({
         const size = spot ? await a.pageSizeAt1(spot.page).catch(() => null) : null;
         if (cancelled) return;
         const target = spot && size ? { page: spot.page, y: jumpRatioOf(spot.rects, size.height) } : { page, y: yRatio };
-        // 펼침(display 전환) 직후 레이아웃이 잡히도록 다음 프레임에 스크롤(jumpTo와 같은 이유).
+        // 펼침(display 전환) 직후 레이아웃이 잡히도록 다음 프레임에 스크롤(jumpTo와 같은 이유) — 좁은 폭이면 원문 칸부터 화면에.
         requestAnimationFrame(() => {
+          bringReaderIntoView();
           requestAnimationFrame(() => apiRef.current?.scrollToPage(target.page, target.y));
         });
         // pulseAnchorMarks가 자체 폴링으로 "마크가 나타날 때까지" 재시도한다(스크롤·지연 렌더·async build 완료를 폴링이 흡수). 마크는 찾은 쪽에 있다.

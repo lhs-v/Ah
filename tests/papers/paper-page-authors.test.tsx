@@ -110,7 +110,7 @@ describe("논문 페이지 — 저자 블록(Adam)", () => {
     try {
       const folded = await page();
       expect([folded.includes("접기 ◂"), folded.includes("원문 ▸")]).toEqual([false, true]);
-      expect(folded).toContain('class="reader-split-left" style="flex:0 0 auto');
+      expect(folded).toContain('class="reader-split-left" data-collapsed="1" style="flex:0 0 auto'); // data-collapsed — 좁은 폭 70vh 고정에서 접힌 칸을 뺀다(11-26)
     } finally {
       cookieJar.clear();
     }
