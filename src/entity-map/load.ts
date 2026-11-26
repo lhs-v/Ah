@@ -33,7 +33,7 @@ import type { Db } from "@/db/client";
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
 import { movesOf } from "@/institutions/movement";
 import { loadPositionsBook } from "@/institutions/positions";
-import type { SourcePaper } from "@/institutions/position-view";
+import { affiliationGlance, type SourcePaper } from "@/institutions/position-view";
 import { institutionFamily } from "@/institutions/family";
 import { aliasKey, loadAliasMap, loadInstitutionsById, type InstitutionRow } from "@/institutions/rebuild";
 import { buildEntityMap, type BuildInput } from "./build";
@@ -157,6 +157,19 @@ async function authorMaterial(db: Db, insts: Map<string, InstitutionRow>, ready:
   return { entities, memberships, authorCountOf, hullNames };
 }
 
+/** 저자 렌즈 노드에 소속 한 마디(affiliationGlance — 저자 페이지 머리·이력과 같은 함수)를 붙인다 · 노드 저자만 자리 책을 읽는다(503명 60ms대). */
+async function withAffiliations(db: Db, map: EntityMap, insts: Map<string, InstitutionRow>): Promise<EntityMap> {
+  if (map.nodes.length === 0) return map;
+  const book = await loadPositionsBook(db, { checks: true, authorIds: map.nodes.map((n) => n.id) }, { insts });
+  return {
+    ...map,
+    nodes: map.nodes.map((n) => {
+      const a = affiliationGlance({ positions: book.byId.get(n.id) ?? null, insts: book.insts, ctx: book.ctx });
+      return a ? { ...n, affiliation: a } : n;
+    }),
+  };
+}
+
 export async function loadEntityMap(db: Db, lens: Lens, opts: { collapseParents: boolean; minPapers?: number }): Promise<EntityMap> {
   const [paperRows, view, insts, citeRows] = await Promise.all([
     db.select({ id: papers.id, title: papers.title, publicationDate: papers.publicationDate, arxivId: papers.arxivId }).from(papers).where(eq(papers.status, "ready")),
@@ -184,6 +197,6 @@ export async function loadEntityMap(db: Db, lens: Lens, opts: { collapseParents:
   });
   const withLeads = leads
     ? { ...map, nodes: map.nodes.map((n) => { const l = leadsOf(leads, opts.collapseParents, n.id, n.paperIds); return l ? { ...n, leads: l } : n; }) }
-    : map;
+    : lens === "author" ? await withAffiliations(db, map, insts) : map;
   return moveLog ? { ...withLeads, moveLog } : withLeads;
 }

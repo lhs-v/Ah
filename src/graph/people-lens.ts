@@ -31,6 +31,8 @@ export type PeopleRow = {
   /** 그 엔티티 전체 논문 중 올해 논문 수 · 떠오름(risingOf — 카드와 같은 수) */
   thisYear: number;
   rising: boolean;
+  /** 저자 렌즈만 — 소속 한 마디(EntityNode.affiliation · 지도 UX 스펙 §12) */
+  affiliation?: EntityNode["affiliation"];
 };
 export type PeopleSection = { anchorIdx: number | null; name: string; hue: string; rows: PeopleRow[]; more: number };
 
@@ -52,7 +54,7 @@ export function peopleByAnchor(map: EntityMap, nowYear: number, topN = PEOPLE_TO
     for (const n of map.nodes) {
       const inAnchor = n.paperIds.filter((p) => (map.papers[p]?.anchorIdx ?? null) === h.anchorIdx).length;
       if (inAnchor === 0) continue;
-      rows.push({ id: n.id, name: n.name, slug: n.slug, inAnchor, papers: n.papers, citedBy: n.citedBy, ...risingOf(n.years, nowYear) });
+      rows.push({ id: n.id, name: n.name, slug: n.slug, inAnchor, papers: n.papers, citedBy: n.citedBy, ...risingOf(n.years, nowYear), ...(n.affiliation ? { affiliation: n.affiliation } : {}) });
     }
     if (rows.length === 0) continue;
     rows.sort((a, b) => b.inAnchor - a.inAnchor || b.citedBy - a.citedBy || cmpStr(a.name, b.name));

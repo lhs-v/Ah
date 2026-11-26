@@ -9,7 +9,7 @@ import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitution
 import { loadPaperAnchors } from "@/anchors/load";
 import { loadInstitutionContext } from "@/institutions/rebuild";
 import { trajectoryOfPapers } from "@/institutions/trajectory";
-import { loadInstitutionPositions, type InstitutionPositionsView } from "@/institutions/position-view";
+import { loadInstitutionPositions, ownPaperInputs, type InstitutionPositionsView } from "@/institutions/position-view";
 import {
   AUTO_UPDATED, BACK_TO_LIST, EMPTY_CELL, MANAGE, MANAGE_ALIASES, MANAGE_FULL_INTRO, MANAGE_REFRESH, MAP_MOVES_TEXT, PEOPLE_EMPTY, PEOPLE_VIEWS,
   beforePapersNote, beforePapersText, mapInstitutionText, ownPapersEmpty, ownPapersText, peopleColumns, peopleViewText, scopeName, teamPeopleNote,
@@ -71,7 +71,7 @@ export default async function InstitutionDetailPage(props: {
   // 자리 한 벌(사람·기관·때) — 논문 목록 둘 · 사람 표 · 머리 수. 읽기 실패는 조용히 빈 블록(머리는 링크 수로).
   const view: InstitutionPositionsView = await loadInstitutionPositions(db, {
     institutionId: detail.institutionId, name: detail.name, scope,
-    ownPapers: ownRows.map((p) => ({ id: p.id, title: p.title, year: p.year, via: p.via, fallbackAuthors: p.authors.map((a) => ({ slug: a.slug, name: a.name })) })),
+    ownPapers: ownPaperInputs(ownRows),
   }, institutionCtx).catch(() => ({
     name: detail.name, level: "family", ownPapers: [], beforePapers: [], teamOnlyPapers: 0, people: [],
     counts: { printed: 0, arrived: 0, departed: 0, confirmed: 0 }, flows: { departed: null, arrived: null },

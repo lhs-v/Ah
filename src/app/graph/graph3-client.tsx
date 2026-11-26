@@ -101,6 +101,7 @@ import { parseEntityUrl } from "./entity-map-ui";
 import type { EntityMap, Lens as PeopleLens } from "@/entity-map/types";
 import { entityStars, pickEntity } from "@/graph/people-lens";
 import { PeopleList, PeopleCard, MovesList, MovesCard, type PeopleLensKey } from "./people-view";
+import type { LeadMode } from "@/graph/lead-mode";
 import {
   MOVES_VIEW_DEFAULT, MOVE_ARROW_ALPHA, MOVE_ARROW_HEAD_L, MOVE_ARROW_HEAD_W, MOVE_ARROW_LINE_W, MOVE_MARK_LEN,
   bowedCurve, groupKeyFor, parseMovesView, pickOf, skyOf, writeMovesView, type MovesView,
@@ -479,7 +480,7 @@ function paintSpiralEdge(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph, skyOrder, initialConcept, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, cometRuleDefault = "rise", cometSwitch = false, spreadDefault = true, guidedDefault = true, stripDefault = true, peopleDefault = true }: {
+export default function Graph3Client({ graph, skyOrder, initialConcept, initialFocusId, arrive, journal, initialSessionId, layoutTouch = false, cometsDemo = false, cometRuleDefault = "rise", cometSwitch = false, spreadDefault = true, guidedDefault = true, stripDefault = true, peopleDefault = true, leadMode = "first" }: {
   graph: Graph2; initialFocusId?: string; arrive?: boolean;
   /** 하늘의 앵커 순서(src/anchors/sky-order-store.ts — 서버가 정해 싣는다). 하늘 칸·앵커 칩·범례·사람 목록 절이 이 한 순서를 쓴다. 없으면 같은 함수로 여기서 센다. */
   skyOrder?: SkyOrderView;
@@ -506,6 +507,8 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
   stripDefault?: boolean;
   /** 사람 보기(엔티티 지도 스펙 §9 · 11-15 기관·저자 리뉴얼 시안) — false(?people=0)면 `기관·저자`가 옛 엔티티 지도를 연다(비교용). */
   peopleDefault?: boolean;
+  /** 시안 비교(지도 UX §12): 카드 요약·소개를 어떻게 보이나 — `?card=first|full|fold`(기본 first = 첫 문장 + 더 보기). 고르면 지운다. */
+  leadMode?: LeadMode;
 }) {
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
@@ -5600,6 +5603,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
           폴드(§3.3): 같은 카드를 아래 시트에 variant="sheet"로 — peek·half·full 단계는 카드가 고른다. 필터 시트가 열리면 내려간다. */}
       {(() => { const card = (
       <LineageCard
+        leadMode={leadMode}
         variant={touchLayout ? "sheet" : "side"}
         sheetStage={sheetStage}
         sheetFocus={sheetFocus}
@@ -5712,6 +5716,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
           )
         ) : peopleNode && peopleMap ? (
           <PeopleCard
+            leadMode={leadMode}
             variant={variant} map={peopleMap} node={peopleNode} nowYear={nowYear} onsky={peopleStars.length}
             onBack={() => setPeopleSel(null)} onClose={closePeople}
             onSelect={(id) => { markPointer(); setPeopleSel(id); }}

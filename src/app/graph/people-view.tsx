@@ -14,6 +14,7 @@
  *   데스크톱 = 오른쪽 카드 자리(CardShell side), 폴드 = 아래 시트(variant sheet) — 같은 내용. 시트에서는 누르는 것을 TOUCH_TARGET 높이로.
  */
 import type React from "react";
+import { useEffect, useRef, useState } from "react";
 import type { EntityMap, EntityNode, Lens, MoveEntry, MoveGroup, MoveLog } from "@/entity-map/types";
 import { peopleByAnchor, anchorCountsOf, citeRowsOf, relatedOf, risingOf, PEOPLE_TOP_N, RISING_MIN } from "@/graph/people-lens";
 import { FIND_COPY } from "@/graph/mode-copy";
@@ -29,10 +30,13 @@ import {
 } from "./moves-lens";
 import { MoveGroupRow } from "@/app/move-group-row";
 import { PositionLines } from "@/app/position-line";
-import { MergeNote, NAME_LINK } from "@/app/position-parts";
+import { MergeNote, NAME_LINK, Segs } from "@/app/position-parts";
+import { apiCall } from "@/app/api-call";
+import type { EntityCardIdentity } from "@/graph/entity-card";
+import { LeadText, type LeadMode } from "./lead-text";
 import type { PositionLineView, Seg } from "@/institutions/position-view";
 import {
-  ALL_PEOPLE, AUTHOR_PAGE, CO_LISTED_SECTION, CO_LISTED_SECTION_NOTE, EMPTY_CELL, IDENTITY_UNCHECKED, MOVES_BY_PAIR, MOVES_BY_YEAR, MOVES_EMPTY,
+  ALL_PEOPLE, AUTHOR_PAGE, CO_LISTED_SECTION, CO_LISTED_SECTION_NOTE, EMPTY_CELL, HISTORY_TITLE, IDENTITY_UNCHECKED, MOVES_BY_PAIR, MOVES_BY_YEAR, MOVES_EMPTY,
   MOVES_FILTER_EMPTY, MOVES_LIST_META, MOVE_YEAR_HELP, SHOW_ALL_MOVES, UNKNOWN_YEAR_SECTION, UNKNOWN_YEAR_SHORT, asideParts, checkParen, checkText,
   moveCardHelp, moveSkyLegend, movesFilterText, onlyPersonText, unionMergeFacts, unknownYearPeople, yearSectionText, yearSpan,
 } from "@/institutions/position-words";
@@ -60,6 +64,9 @@ function LensSeg({ lens, onLens, variant }: { lens: PeopleLensKey; onLens: (l: P
 }
 const spanText = (span: [number, number] | null) => (span == null ? "연도 없음" : span[0] === span[1] ? `${span[0]}` : `${span[0]}–${span[1]}`);
 const entityHref = (n: EntityNode) => `/${n.kind === "institution" ? "institutions" : "authors"}/${n.slug}`;
+/** 저자 줄 소속 한 마디의 도움말 — 확인된 지금 소속 · 논문에 적힌 마지막 소속(저자 페이지 머리·소속 이력과 같은 말). */
+const AFFILIATION_NOW_TIP = "지금 소속 — 확인된 기록(저자 페이지 머리와 같은 말)";
+const AFFILIATION_PRINTED_TIP = "논문에 적힌 마지막 소속과 해(저자 페이지 소속 이력의 마지막 줄)";
 /** 떠오름 도움말 — 목록 줄과 카드가 같은 셈(그 엔티티 전체 논문 — people-lens risingOf). */
 const RISING_TIP = `떠오름 — 올해 논문이 ${RISING_MIN}편 이상이고 전체 논문의 절반 이상`;
 
@@ -101,6 +108,12 @@ export function PeopleList({ map, lens, onLens, onSelect, nowYear, loading, vari
               key={r.id}
               dir={`${i + 1}`}
               title={r.name}
+              // 저자 줄 둘째 줄 = 소속 한 마디(지도 UX 스펙 §12 — 같은 이름의 사람을 가르는 첫 단서): 확인된 지금 소속이면 기관만, 아니면 논문에 적힌 마지막 소속과 해
+              note={r.affiliation ? (
+                <span title={r.affiliation.checked ? AFFILIATION_NOW_TIP : AFFILIATION_PRINTED_TIP}>
+                  {r.affiliation.years ? `${r.affiliation.name} ${r.affiliation.years}` : r.affiliation.name}
+                </span>
+              ) : undefined}
               signals={
                 <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }}>
                   {/* 앞 = 이 앵커 편수(순위) · 뒤 = 그 사람·곳 전체: 편수(더 많을 때만) · 떠오름(전체 편수 곁 — "전체 3편 · 올해 2편") · 서재 인용 */}
@@ -121,8 +134,10 @@ export function PeopleList({ map, lens, onLens, onSelect, nowYear, loading, vari
 
 /** 사람 보기 카드 — 고른 기관·사람이 내 하늘에 남긴 빛. 논문 행 = 지도에서 그 별 고르기(onPickPaper).
  *  onMoves(기관 카드) = `오간 사람` 렌즈를 이 기관으로 걸러 연다. */
-export function PeopleCard({ map, node, nowYear, onsky, onBack, onClose, onSelect, onPickPaper, onMoves, variant }: {
+export function PeopleCard({ map, node, nowYear, onsky, onBack, onClose, onSelect, onPickPaper, onMoves, variant, leadMode = "first" }: {
   map: EntityMap; node: EntityNode; nowYear: number;
+  /** 소개 칸 시안(지도 UX 스펙 §12 — 논문 카드 요약과 같은 `?card=`) */
+  leadMode?: LeadMode;
   /** 지도에 보이는 이 엔티티의 별 수(별자리로 이어진 수) */
   onsky: number;
   onBack: () => void; onClose: () => void; onSelect: (id: string) => void; onPickPaper: (paperId: string) => void;
@@ -130,6 +145,25 @@ export function PeopleCard({ map, node, nowYear, onsky, onBack, onClose, onSelec
   variant: "side" | "sheet";
 }) {
   const from = currentPathWithQuery("/graph?mode=entity");
+  // 정체(지도 UX 스펙 §12) — 소개 · (저자) 지금 소속·소속 이력 · (기관) 사람. 고를 때 한 번 받는다(저자·기관 페이지와 같은 재료 — graph/entity-card.ts).
+  //   받기 전·실패면 그 칸들이 없을 뿐 카드는 그대로 선다.
+  const [card, setCard] = useState<EntityCardIdentity | null>(null);
+  useEffect(() => {
+    setCard(null);
+    let cancelled = false;
+    apiCall<EntityCardIdentity>(`/api/graph/entity/card?kind=${node.kind}&slug=${encodeURIComponent(node.slug)}`, "GET").then((r) => {
+      if (!cancelled && r.ok) setCard(r.data);
+    });
+    return () => { cancelled = true; };
+  }, [node.kind, node.slug]);
+  const touch = variant === "sheet";
+  // 카드가 바뀌면 맨 위부터 — 폴드 시트는 목록과 같은 스크롤 칸을 써서, 목록을 내린 자리에서 카드가 열려 이름·소속·소개가 화면 위로 밀려 있었다(2026-11-26 실측 460).
+  const topRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    let el = topRef.current?.parentElement ?? null;
+    while (el && !/(auto|scroll)/.test(getComputedStyle(el).overflowY)) el = el.parentElement;
+    if (el) el.scrollTop = 0;
+  }, [node.id]);
   const anchors = anchorCountsOf(map, node);
   const top = anchors[0]?.count ?? 1;
   const r = risingOf(node.years, nowYear);
@@ -142,12 +176,17 @@ export function PeopleCard({ map, node, nowYear, onsky, onBack, onClose, onSelec
   );
   return (
     <CardShell stripHue={anchorInks(dominantHue).mid} onClose={onClose} variant={variant}>
+      <div ref={topRef} />
       <CardHead
         kindLabel={LENS_NAME[node.kind]}
         title={node.name}
         titleHref={withFrom(entityHref(node), from)}
         meta={back}
       />
+      {/* 저자 — 이름 바로 아래 소속(학술 프로필의 관습: 이름 → 소속 — 같은 이름을 가르는 첫 단서). 말은 저자 페이지 머리·소속 이력 그대로. */}
+      {card?.kind === "author" && <AuthorAffiliation card={card} pageHref={withFrom(entityHref(node), from)} from={from} />}
+      {/* 소개 — 무엇을 하는 사람·곳인가(정의 절 첫 문단 · 논문 카드 요약과 같은 칸·같은 시안). */}
+      {card?.intro && <LeadText head="소개" text={card.intro} mode={leadMode} touch={touch} />}
       <CardSection label="내 하늘에 남긴 빛">
         <div style={{ display: "flex", gap: 4, flexWrap: "wrap", alignItems: "center" }}>
           {/* 산하를 접어 받은 기관(family.ts 계열 맨 위)은 계열 전체 distinct 편수와 자기 링크 수 — 기관 목록·페이지·팔레트와 같은 두 수 */}
@@ -177,6 +216,9 @@ export function PeopleCard({ map, node, nowYear, onsky, onBack, onClose, onSelec
           </div>
         ))}
       </CardSection>
+      {/* 기관 — 사람(기관 페이지 사람 표가 처음 여는 보기의 앞 CARD_PEOPLE_SHOWN명 · 같은 순서·같은 머리 글). 이름 = 저자 페이지.
+          자리 = 숫자 → 앵커(주제) 다음(기관 프로필의 관습: 문서·저자 수 → 주제 분야 → 사람 · 지도 UX 스펙 §12 근거 R17·R19). */}
+      {card?.kind === "institution" && card.people.length > 0 && <InstitutionPeople card={card} pageHref={withFrom(entityHref(node), from)} from={from} touch={touch} />}
       <CardSection label={`논문 ${papers.length}편`} aside="연도순 · 누르면 지도에서 그 별">
         {papers.map((pid) => {
           const p = map.papers[pid];
@@ -237,6 +279,49 @@ export function PeopleCard({ map, node, nowYear, onsky, onBack, onClose, onSelec
         ))}
       </CardSection>
     </CardShell>
+  );
+}
+
+/** 저자 카드의 소속(지도 UX 스펙 §12) — 저자 페이지 머리의 `지금 소속` 한 줄 + 소속 이력 최근 줄(→로 잇는다) · 앞 줄이 더 있으면 저자 페이지로. */
+export function AuthorAffiliation({ card, pageHref, from }: { card: Extract<EntityCardIdentity, { kind: "author" }>; pageHref: string; from: string }) {
+  return (
+    <div data-card-affiliation="" style={{ marginTop: 6, fontSize: FS_BADGE, color: CARD.muted, lineHeight: 1.5, wordBreak: "keep-all" }}>
+      <div><Segs segs={card.now.segs} base="text" from={from} /></div>
+      {card.history.length > 0 && (
+        <div>
+          {`${HISTORY_TITLE} `}
+          {card.history.map((l, i) => (
+            <span key={l.key}>
+              {i > 0 ? " → " : ""}
+              <Segs segs={l.cells[0] ?? []} base="text" from={from} />
+              {(l.cells[1]?.length ?? 0) > 0 && <> <Segs segs={l.cells[1]} base="muted" from={from} /></>}
+            </span>
+          ))}
+          {card.historyMore > 0 && <a href={pageHref} style={{ color: "var(--link)", textDecoration: "none" }}>{` · 앞 ${card.historyMore}줄은 저자 페이지 →`}</a>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 기관 카드의 사람(지도 UX 스펙 §12) — 기관 페이지 사람 표가 처음 여는 보기의 앞 몇 명(같은 순서·같은 머리 글) · 이름 = 저자 페이지 · 나머지는 기관 페이지. */
+export function InstitutionPeople({ card, pageHref, from, touch }: { card: Extract<EntityCardIdentity, { kind: "institution" }>; pageHref: string; from: string; touch: boolean }) {
+  return (
+    // 칸 머리는 대문자로 바뀌는 짧은 라벨(`사람`) — 기관 이름이 든 머리 글(페이지 사람 표와 같은 말)은 칸 안 첫 줄에(이름이 OPENAI로 바뀌지 않게).
+    <CardSection label="사람" aside="적힌 논문 많은 순">
+      <div style={{ fontSize: FS_BADGE, color: CARD.muted, marginBottom: 2, lineHeight: 1.45 }}>{card.peopleHead}</div>
+      {card.people.map((l) => (
+        <div key={l.key} style={{ display: "flex", alignItems: "baseline", gap: GAP.inner / 2, padding: "3px 0", fontSize: FS[0], minHeight: touch ? TOUCH_TARGET : undefined }}>
+          <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}><Segs segs={l.cells[0] ?? []} base="text" from={from} /></span>
+          <span style={{ flex: "0 0 auto", fontSize: FS_BADGE }}><Segs segs={l.cells[1] ?? []} base="muted" from={from} /></span>
+        </div>
+      ))}
+      {card.peopleTotal > card.people.length && (
+        <a href={pageHref} style={{ display: "inline-block", marginTop: 4, color: "var(--link)", fontSize: FS_BADGE, textDecoration: "none", minHeight: touch ? TOUCH_TARGET : undefined }}>
+          {`${card.peopleTotal}명 모두 — 기관 페이지 →`}
+        </a>
+      )}
+    </CardSection>
   );
 }
 

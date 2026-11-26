@@ -4,6 +4,7 @@
  * ② 이름은 계열 접기(family.ts nameOf — 상위가 있으면 상위 이름)·접은 이름이 겹치면 첫 자리만 — actual은 접기 전 이름(검색 재료)
  * ③ 링크가 없는 논문만 papers.org 폴백(원장으로 접고, 없으면 원문 trim · 빈 값은 없음) ④ 한 줄 = 첫 이름(orgLine) · 검색 한 줄 = actual을 ", "로
  * ⑤ 로더는 논문 id로 좁힐 수 있다 ⑥ 한 줄 화면 넷이 이 모듈을 읽고 옛 사슬("papers.org → 1저자 소속" · CWC organizations)이 돌아오지 않는다.
+ * ⑦ slugs = names와 같은 순서의 기관 페이지 열쇠(접은 기관 — 지도 논문 카드의 기관 링크 · 2026-11-26) · 원장에 없는 papers.org 원문은 null(링크 없음).
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -38,6 +39,7 @@ describe("paperOrgsOf — 순수 규칙", () => {
     expect(got.get("p")).toEqual({
       names: ["Google", "MIT", "Stanford University"], // Google DeepMind(4) → Google Research(2)는 같은 Google → MIT(2) → Stanford(1)
       actual: ["Google DeepMind", "Google Research", "MIT", "Stanford University"],
+      slugs: ["google", "mit", "stanford"], // 접은 기관(상위)의 열쇠
     });
   });
 
@@ -47,7 +49,7 @@ describe("paperOrgsOf — 순수 규칙", () => {
       link("p", "qwen", "paper_byline", 5),
       link("p", "stanford", "author_affiliation", 1),
     ], { insts, aliasMap: new Map() });
-    expect(got.get("p")).toEqual({ names: ["Stanford University", "Alibaba", "MIT"], actual: ["Stanford University", "Qwen Team", "MIT"] });
+    expect(got.get("p")).toEqual({ names: ["Stanford University", "Alibaba", "MIT"], actual: ["Stanford University", "Qwen Team", "MIT"], slugs: ["stanford", "alibaba", "mit"] });
   });
 
   it("링크가 있으면 papers.org는 읽지 않는다 · 없으면 원장으로 접은 papers.org · 원장에 없으면 원문 trim · 빈 값·null은 기관 없음", () => {
@@ -61,12 +63,12 @@ describe("paperOrgsOf — 순수 규칙", () => {
       { id: "none", org: null },
     ], [link("linked", "qwen", "author_affiliation", 2)], { insts, aliasMap });
     expect(Object.fromEntries(got)).toEqual({
-      linked: { names: ["Alibaba"], actual: ["Qwen Team"] },
-      folded: { names: ["Google"], actual: ["Google DeepMind"] },
-      own: { names: ["Stanford University"], actual: ["Stanford University"] },
-      raw: { names: ["Mistral"], actual: ["Mistral"] },
-      blank: { names: [], actual: [] },
-      none: { names: [], actual: [] },
+      linked: { names: ["Alibaba"], actual: ["Qwen Team"], slugs: ["alibaba"] },
+      folded: { names: ["Google"], actual: ["Google DeepMind"], slugs: ["google"] },
+      own: { names: ["Stanford University"], actual: ["Stanford University"], slugs: ["stanford"] },
+      raw: { names: ["Mistral"], actual: ["Mistral"], slugs: [null] }, // 원장에 없는 원문 — 링크 없음
+      blank: { names: [], actual: [], slugs: [] },
+      none: { names: [], actual: [], slugs: [] },
     });
   });
 
@@ -77,7 +79,7 @@ describe("paperOrgsOf — 순수 규칙", () => {
       link("other", "mit", "author_affiliation", 1),
     ], { insts, aliasMap: new Map() });
     expect([...got.keys()]).toEqual(["p"]);
-    expect(got.get("p")).toEqual({ names: ["MIT"], actual: ["MIT"] });
+    expect(got.get("p")).toEqual({ names: ["MIT"], actual: ["MIT"], slugs: ["mit"] });
   });
 
   // 계열 한 규칙(family.ts — 11-16): 접기는 흡수처 해소 뒤 상위. 옛 접기(parent_id 한 칸)는 흡수된 상위의 이름("Old Parent")을 냈다.
@@ -95,16 +97,16 @@ describe("paperOrgsOf — 순수 규칙", () => {
       [link("linked", "xlab", "author_affiliation", 1)],
       { insts: withMerged, aliasMap: new Map([["X", "xlab"]]) },
     );
-    expect(got.get("linked")).toEqual({ names: ["Alphabet"], actual: ["X Lab"] });
-    expect(got.get("fallback")).toEqual({ names: ["Alphabet"], actual: ["X Lab"] });
+    expect(got.get("linked")).toEqual({ names: ["Alphabet"], actual: ["X Lab"], slugs: ["alphabet"] });
+    expect(got.get("fallback")).toEqual({ names: ["Alphabet"], actual: ["X Lab"], slugs: ["alphabet"] });
   });
 
   it("orgLine = 첫 이름(지도 카드 orgs[0]과 같은 값) · orgSearchLine = 접기 전 이름을 \", \"로 · 없으면 null", () => {
-    expect(orgLine({ names: ["Google", "MIT"], actual: ["Google DeepMind", "MIT"] })).toBe("Google");
-    expect(orgLine({ names: [], actual: [] })).toBeNull();
+    expect(orgLine({ names: ["Google", "MIT"], actual: ["Google DeepMind", "MIT"], slugs: ["google", "mit"] })).toBe("Google");
+    expect(orgLine({ names: [], actual: [], slugs: [] })).toBeNull();
     expect(orgLine(undefined)).toBeNull();
-    expect(orgSearchLine({ names: ["Google", "MIT"], actual: ["Google DeepMind", "MIT"] })).toBe("Google DeepMind, MIT");
-    expect(orgSearchLine({ names: [], actual: [] })).toBeNull();
+    expect(orgSearchLine({ names: ["Google", "MIT"], actual: ["Google DeepMind", "MIT"], slugs: ["google", "mit"] })).toBe("Google DeepMind, MIT");
+    expect(orgSearchLine({ names: [], actual: [], slugs: [] })).toBeNull();
     expect(orgSearchLine(undefined)).toBeNull();
   });
 });
@@ -123,9 +125,9 @@ describe("loadPaperOrgs — DB", () => {
     await db.insert(paperInstitutions).values({ paperId: linked, institutionId: gdm, via: "author_affiliation", authorCount: 2 });
     const all = await loadPaperOrgs(db);
     expect([all.get(linked), all.get(fallback), all.get(bare)]).toEqual([
-      { names: ["Google"], actual: ["Google DeepMind"] },
-      { names: ["Google"], actual: ["Google DeepMind"] },
-      { names: [], actual: [] },
+      { names: ["Google"], actual: ["Google DeepMind"], slugs: ["google"] },
+      { names: ["Google"], actual: ["Google DeepMind"], slugs: ["google"] },
+      { names: [], actual: [], slugs: [] },
     ]);
     const one = await loadPaperOrgs(db, [fallback]);
     expect([...one.keys()]).toEqual([fallback]);

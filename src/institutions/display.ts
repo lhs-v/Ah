@@ -28,6 +28,8 @@ export type PaperOrgs = {
   names: string[];
   /** 접기 전 이름(Google DeepMind·Qwen Team) — 같은 순서·중복 제거. 검색 재료. */
   actual: string[];
+  /** names와 같은 순서의 기관 페이지 열쇠(접은 기관 — 지도 논문 카드의 기관 링크 · 2026-11-26) · 원장에 없는 papers.org 원문은 null. */
+  slugs: (string | null)[];
 };
 
 /** 링크 근거의 앞뒤 — 저자 소속 → 첫 쪽 바이라인 → 논문 단위 기관. 기관 페이지 "계열 전체" 목록이 한 논문의 여러 링크 중 앞선 근거를 고를 때도 쓴다. */
@@ -35,6 +37,10 @@ export const VIA_RANK: Record<PaperInstitutionVia, number> = { author_affiliatio
 
 const pushOnce = (list: string[], name: string): void => {
   if (name !== "" && !list.includes(name)) list.push(name);
+};
+/** 한 줄 이름과 그 열쇠를 같은 자리에 — 이름이 이미 있으면 둘 다 건너뛴다(앞선 근거가 자리를 갖는다). */
+const pushNamed = (names: string[], slugs: (string | null)[], name: string, slug: string | null): void => {
+  if (name !== "" && !names.includes(name)) { names.push(name); slugs.push(slug); }
 };
 
 /** 논문마다 기관 이름(넘긴 논문 전부에 항목이 선다 — 기관이 없으면 빈 배열 둘). papers.org는 링크가 없는 논문의 폴백으로만 읽는다. */
@@ -58,6 +64,8 @@ export function paperOrgsOf(
   for (const p of paperRows) {
     const names: string[] = [];
     const actual: string[] = [];
+    const slugs: (string | null)[] = [];
+    const topSlug = (id: string): string | null => insts.get(family.topOf(id))?.slug ?? insts.get(id)?.slug ?? null;
     const own = linksByPaper.get(p.id) ?? [];
     if (own.length > 0) {
       own.sort((a, b) =>
@@ -66,15 +74,15 @@ export function paperOrgsOf(
         || cmpStr(a.inst.name, b.inst.name)
         || cmpStr(a.inst.id, b.inst.id));
       for (const { inst } of own) {
-        pushOnce(names, family.nameOf(inst.id) ?? inst.name);
+        pushNamed(names, slugs, family.nameOf(inst.id) ?? inst.name, topSlug(inst.id));
         pushOnce(actual, inst.name);
       }
     } else if (p.org != null && aliasKey(p.org) !== "") {
       const instId = aliasMap.get(aliasKey(p.org));
-      pushOnce(names, (instId ? family.nameOf(instId) : null) ?? aliasKey(p.org));
+      pushNamed(names, slugs, (instId ? family.nameOf(instId) : null) ?? aliasKey(p.org), instId ? topSlug(instId) : null);
       pushOnce(actual, (instId ? insts.get(instId)?.name : undefined) ?? aliasKey(p.org));
     }
-    out.set(p.id, { names, actual });
+    out.set(p.id, { names, actual, slugs });
   }
   return out;
 }

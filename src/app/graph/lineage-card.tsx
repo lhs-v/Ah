@@ -21,6 +21,12 @@ import { FS, FS_BADGE, GAP, RADIUS, TOUCH_TARGET } from "@/app/home/home-scale";
 import { KIND_GLYPH, KIND_NAME } from "@/journal/glyphs";
 import { journalHref, type LensSession } from "@/graph/journal-lens";
 import { BIBLIO_ONLY, CARD_UPLOAD_LINK, NO_PDF_REASON_TEXT, PDF_UPLOAD_HINT, type NoPdfReason } from "@/papers/no-pdf";
+import type { PaperCardIdentity, PaperTeaser } from "@/papers/card-identity";
+import { NAME_LINK } from "@/app/position-parts";
+import { LeadText, type LeadMode } from "./lead-text";
+
+/** 요약 칸 머리 — 출처를 낱말로(노트 요약 · S2 TL;DR · 초록). 지도 UX 스펙 §12. */
+const TEASER_HEAD: Record<PaperTeaser["source"], string> = { note: "요약 · 정리 노트", tldr: "요약 · Semantic Scholar TL;DR", abstract: "요약 · 초록" };
 
 /** 시트 half의 관계 목록 상한(지도 UX §3.3 "half: 관계 목록 상위 5") — 더보기 없음. */
 export const SHEET_HALF_RELATIONS = 5;
@@ -151,6 +157,35 @@ function signalsOf(it: Item) {
   );
 }
 
+/** 정체 두 줄(지도 UX 스펙 §12) — 저자(셋 이하면 모두 · 넘으면 앞 2명 … 끝 저자 · 저자 N명) · 기관(display.ts 한 줄 전부). 이름 = 저자·기관 페이지 링크
+ *  (같은 링크 모양 NAME_LINK). */
+export function PaperIdentityLines({ identity, from }: { identity: PaperCardIdentity; from: string }) {
+  return (
+    <>
+      {identity.authors.length > 0 && (
+        <div data-card-authors="">
+          {identity.authors.map((a, i) => (
+            <span key={a.slug}>{i > 0 ? " · " : ""}<a href={withFrom(`/authors/${a.slug}`, from)} style={NAME_LINK}>{a.name}</a></span>
+          ))}
+          {identity.lastAuthor && (
+            <span>
+              {" … "}<a href={withFrom(`/authors/${identity.lastAuthor.slug}`, from)} style={NAME_LINK}>{identity.lastAuthor.name}</a>
+              <span style={{ whiteSpace: "nowrap" }}>{` · 저자 ${identity.authorCount}명`}</span>
+            </span>
+          )}
+        </div>
+      )}
+      {identity.institutions.length > 0 && (
+        <div data-card-institutions="">
+          {identity.institutions.map((o, i) => (
+            <span key={`${o.slug ?? ""}${o.name}`}>{i > 0 ? " · " : ""}{o.slug ? <a href={withFrom(`/institutions/${o.slug}`, from)} style={NAME_LINK}>{o.name}</a> : o.name}</span>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function LineageCard({
   node,
   extra,
@@ -172,6 +207,7 @@ export function LineageCard({
   fitLine = null,
   venueLine = null,
   noPdf = null,
+  leadMode = "first",
 }: {
   // E-3 §1.10: lane 철거 — 카드는 id·title·hue·kind만 소비.
   node: { id: string; title: string; hue?: string | null; isStub?: boolean } | null;
@@ -211,6 +247,8 @@ export function LineageCard({
   venueLine?: string | null;
   /** 서지만 있는 별(2026-11-25 — 본문 PDF가 없는 논문, G2Node.noPdf)이면 그 까닭 — 한 줄 `서지만 있는 논문 · 까닭 · PDF 올리기 →`(계보·출처 모두). 없으면 줄 없음. */
   noPdf?: NoPdfReason | null;
+  /** 요약 칸 시안(지도 UX 스펙 §12 — `?card=first|full|fold`, 기본 first = 첫 문장 + 더 보기). */
+  leadMode?: LeadMode;
 }) {
   const sheet = variant === "sheet";
   const stage = sheet ? sheetStage : "full";
@@ -222,6 +260,8 @@ export function LineageCard({
   const [nominalOpen, setNominalOpen] = useState(false); // 명목 섹션 — 기본 접힘(사용자 07-17 분리)
   const [shownCount, setShownCount] = useState(5);        // 통합 관계 목록 표시 개수(더보기 A — 점진 확장)
   const [reloadKey, setReloadKey] = useState(0);          // [다시 불러오기] — 같은 노드 재조회(audit A30)
+  // 정체(지도 UX 스펙 §12) — 요약 · 저자 · 기관. 계보와 같은 때 한 번 받는다(지도 전체 응답은 늘리지 않는다). 받기 전·실패면 옛 한 줄(1저자 외 N명 · 대표 기관).
+  const [identity, setIdentity] = useState<PaperCardIdentity | null>(null);
 
   useEffect(() => {
     if (!node) return;
@@ -229,12 +269,17 @@ export function LineageCard({
     setLineage(null);
     setNominalOpen(false);
     setShownCount(5);
+    setIdentity(null);
     let cancelled = false;
     // 비-200(404 {error} 등)은 "빈 계보"가 아니라 오류다(audit A30).
     apiCall<Lineage>(`/api/papers/${node.id}/lineage`, "GET").then((r) => {
       if (cancelled) return;
       if (r.ok) setLineage(r.data);
       else setError(true);
+    });
+    // 정체는 덧붙이는 칸 — 실패해도 카드는 옛 한 줄로 선다(오류 표시 없음).
+    apiCall<PaperCardIdentity>(`/api/papers/${node.id}/identity`, "GET").then((r) => {
+      if (!cancelled && r.ok) setIdentity(r.data);
     });
     return () => { cancelled = true; };
   }, [node?.id, reloadKey]);
@@ -282,6 +327,13 @@ export function LineageCard({
   //   + 인용 속도(혜성 2묶음 — 지도 별 혜성과 같은 원천)가 양수면 "인용 +n/주".
   const citeRate = extra?.citationVelocity != null && extra.citationVelocity > 0 ? `인용 +${perWeek(extra.citationVelocity)}/주` : null;
   const metaText = [extra?.authorsLabel, extra?.year, extra?.venueDisplay, extra?.org, citeRate].filter(Boolean).join(" · ");
+  // 정체 세 줄(지도 UX 스펙 §12 — 논문 첫 쪽·학술 검색 결과의 관습: 제목 → 저자 → 소속 → 출처·해, 그다음 요약). 정체를 받으면 저자·기관이 제 줄로
+  //   나서고(이름 = 저자·기관 페이지 링크) 메타 줄에는 해·출처·인용 속도만 남는다(같은 사실을 두 줄에 쓰지 않는다). 받기 전엔 옛 한 줄 그대로.
+  //   폴드 peek(세 줄 고정 — §3.3)은 늘 옛 한 줄.
+  const fromHere = currentPathWithQuery("/graph");
+  const named = !peek && identity != null;
+  const shortMeta = [extra?.year, extra?.venueDisplay, citeRate].filter(Boolean).join(" · ");
+  const identityLines = named ? <PaperIdentityLines identity={identity} from={fromHere} /> : null;
 
   // 자원 줄(07-17e "위성에 의미 있는 정보를") = 지도 위성 점의 범례를 겸한다(모양 1:1 — G-1).
   //   A안 통일(07-20): 항목당 한 줄 [아이콘][이름 flex·말줄임][값 오른쪽 고정]. 개수·id 길이가
@@ -396,13 +448,25 @@ export function LineageCard({
       {/* ── ① 정체 ─────────────────────────────────────────────────────────── */}
       <CardHead
         title={node.title}
-        meta={(metaText || extra?.taskLabel) ? (
+        meta={named ? (
+          <>
+            {identityLines}
+            {(shortMeta || extra?.taskLabel) && (
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                {shortMeta && <span>{shortMeta}</span>}
+                {extra?.taskLabel && <MetaChip>{extra.taskLabel}</MetaChip>}
+              </span>
+            )}
+          </>
+        ) : (metaText || extra?.taskLabel) ? (
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
             {metaText && <span>{metaText}</span>}
             {extra?.taskLabel && <MetaChip>{extra.taskLabel}</MetaChip>}
           </span>
         ) : undefined}
       />
+      {/* 요약(지도 UX 스펙 §12) — 정체 바로 아래: 누가·어디서·언제 다음에 무엇을(학술 검색 결과의 TLDR 자리). 폴드 peek에는 없다(세 줄 고정). */}
+      {!peek && identity?.teaser && <LeadText head={TEASER_HEAD[identity.teaser.source]} text={identity.teaser.text} mode={leadMode} touch={sheet} />}
       {/* 앵커 맞춤 한 줄(§4.4 — 군집 탭에서 옮겨 옴): 두 앵커 사이에 걸친 별 · 어느 앵커에도 들지 않은 별의 가장 가까운 앵커. 말로 쓴다(수 대신).
           폴드 peek(세 줄 고정)에서는 half부터. */}
       {fitLine && !peek && (

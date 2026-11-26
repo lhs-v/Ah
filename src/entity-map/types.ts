@@ -35,6 +35,9 @@ export type EntityNode = {
   /** 서재 안에서 오간 인용 — 상대 노드마다 인용한 논문 수(같은 셈 — citations/library-cited-by.ts libraryCitesBetween) · 많은 순 → 이름 →
    *  나가는 쪽 먼저, 상위 CITE_RELATIONS_PER_NODE. 지도 카드 `서재 안에서 오간 인용`의 줄(2026-11-26 — 전엔 하중 선의 논문 쌍 수를 "N편"이라 적었다). */
   citeRelations: CiteRelation[];
+  /** 저자 렌즈만 — 목록 줄의 소속 한 마디(institutions/position-view.ts affiliationGlance: 확인된 지금 소속이면 기관만 · 아니면 소속 이력 마지막 줄의
+   *  그때 이름과 해). 자리가 없는 저자는 없다(줄에 아무것도 붙이지 않는다). */
+  affiliation?: { name: string; years: string | null; checked: boolean };
   /** 기관 렌즈만 — 논문마다 이 기관(접기 켜짐이면 계열) 소속으로 적힌 저자: 저자 순서가 가장 앞인 이름 + 나머지 수.
    *  지도 찾기의 별 카드 맥락 줄 "이 별의 OpenAI 저자 · Alec Radford 외 2명"의 재료(지도 보기 구조 2026-11-18 §4.3). 적힌 저자가 없는 논문은 빠진다. */
   leads?: Record<string, { first: string; more: number }>;

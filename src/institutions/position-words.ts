@@ -204,6 +204,10 @@ export function beforeRowText(kind: "run" | "coListed", evidence: EvidenceWord, 
 /** 사람 표 고르기 넷(§17.1). */
 export type PeopleView = "printed" | "arrived" | "departed" | "confirmed";
 export const PEOPLE_VIEWS: readonly PeopleView[] = ["printed", "arrived", "departed", "confirmed"];
+/** 사람 표가 처음 여는 보기 — 사람이 있는 첫 보기(넷 다 비면 printed). 기관 페이지 사람 표와 지도 기관 카드(graph/entity-card.ts)가 같은 셈. */
+export function firstPeopleView(rows: readonly { views: readonly PeopleView[] }[]): PeopleView {
+  return PEOPLE_VIEWS.find((v) => rows.some((r) => r.views.includes(v))) ?? "printed";
+}
 export function peopleViewText(view: PeopleView, x: string, n: number): string {
   switch (view) {
     case "printed": return `논문에 ${x} 소속으로 적힌 사람 ${n}명`;

@@ -19,7 +19,7 @@ import { ChoiceList, PositionLines } from "@/app/position-line";
 import { MergeNote, Segs } from "@/app/position-parts";
 import { FS, GAP, TOUCH_TARGET } from "@/app/home/home-scale";
 import type { InstitutionPaperRowView, PeopleRowView, Seg } from "@/institutions/position-view";
-import { showAllText, unionMergeFacts, type PeopleView } from "@/institutions/position-words";
+import { firstPeopleView, showAllText, unionMergeFacts, type PeopleView } from "@/institutions/position-words";
 
 /** 접힌 목록의 앞 몇 줄(사용자 11-18). */
 export const PAPERS_SHOWN = 20;
@@ -111,7 +111,7 @@ export function InstitutionPeople(props: {
   from: string;
 }) {
   // 처음 고른 것 = 사람이 있는 첫 고르기(팀 이름으로만 적힌 기관은 "논문에 적힌 사람"이 0이라 빈 표로 열리지 않게)
-  const [view, setView] = useState<PeopleView>(() => props.options.find((o) => props.rows.some((r) => r.views.includes(o.key)))?.key ?? "printed");
+  const [view, setView] = useState<PeopleView>(() => firstPeopleView(props.rows)); // 지도 기관 카드와 같은 첫 보기(position-words)
   const [all, setAll] = useState(false);
   const rows = props.rows.filter((r) => r.views.includes(view));
   const shown = all ? rows : rows.slice(0, PEOPLE_SHOWN);

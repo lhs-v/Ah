@@ -741,6 +741,42 @@ export type AuthorLibraryInput = {
   coauthors: readonly { slug: string; name: string }[];
 };
 
+/** 목록 줄의 소속 한 마디(지도 `기관·저자로 찾기` 저자 줄 · 2026-11-26) — 저자 페이지 머리·이력과 같은 함수에서: 지금 소속이 확인되면 그 기관(해 없이),
+ *  아니면 소속 이력(authorHistory)의 마지막 줄의 그때 이름과 해. 자리가 없으면 null(줄에 아무것도 붙이지 않는다). */
+export function affiliationGlance(input: Pick<AuthorViewInput, "positions" | "insts" | "ctx">): { name: string; years: string | null; checked: boolean } | null {
+  const now = authorNow({ ...input, papersById: new Map(), s2Profile: [] });
+  if (now.checked) {
+    const name = now.segs.find((x) => x.href != null)?.text ?? null;
+    if (name) return { name, years: null, checked: true };
+  }
+  const history = authorHistory({ ...input, papersById: new Map() }, 0);
+  const last = history[history.length - 1];
+  if (!last) return null;
+  const text = (segs: readonly Seg[] | undefined) => (segs ?? []).map((x) => x.text).join("").trim();
+  const years = text(last.cells[1]);
+  return { name: text(last.cells[0]), years: years === "" || years === EMPTY_CELL ? null : years, checked: false };
+}
+
+/** 저자 상세(authorDetail) → 자리 한 벌 재료 — 저자 페이지와 지도 저자 카드(graph/entity-card.ts)가 같은 사상을 쓴다(2026-11-26 페이지에서 꺼냈다:
+ *  카드가 페이지와 같은 지금 소속·소속 이력을 말하게). */
+export function authorPositionsArgs(d: {
+  authorId: string; name: string; s2Affiliations: readonly string[];
+  libraryPapers: readonly (Omit<AuthorLibraryInput, "coauthors"> & { coauthors: readonly { slug: string; name: string }[] })[];
+}): { authorId: string; name: string; s2Profile: readonly string[]; library: AuthorLibraryInput[] } {
+  return {
+    authorId: d.authorId, name: d.name, s2Profile: d.s2Affiliations,
+    library: d.libraryPapers.map((p) => ({
+      id: p.id, title: p.title, year: p.year, position: p.position, authorCount: p.authorCount, affiliation: p.affiliation,
+      coauthors: p.coauthors.map((c) => ({ slug: c.slug, name: c.name })),
+    })),
+  };
+}
+
+/** 기관 상세의 논문 행 → 자리 한 벌의 그 기관 논문 — 기관 페이지와 지도 기관 카드가 같은 사상(2026-11-26 페이지에서 꺼냈다). */
+export function ownPaperInputs(rows: readonly { id: string; title: string | null; year: string | null; via: OwnPaperInput["via"]; authors: readonly { slug: string; name: string }[] }[]): OwnPaperInput[] {
+  return rows.map((p) => ({ id: p.id, title: p.title, year: p.year, via: p.via, fallbackAuthors: p.authors.map((a) => ({ slug: a.slug, name: a.name })) }));
+}
+
 export type AuthorViewInput = {
   name: string;
   /** 자리 한 벌(칸이 하나도 없는 저자는 null) */

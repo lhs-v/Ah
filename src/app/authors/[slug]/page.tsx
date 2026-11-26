@@ -7,7 +7,7 @@ import { loadAbsorbedAuthors, mergedAuthorRedirectSlug } from "@/authors/merge";
 import { loadEntityHistory, latestLlmReview } from "@/classify/entity-history";
 import { providerPausedFor } from "@/jobs/manual-request";
 import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
-import { loadAuthorPositions, type AuthorPositionsView } from "@/institutions/position-view";
+import { authorPositionsArgs, loadAuthorPositions, type AuthorPositionsView } from "@/institutions/position-view";
 import {
   AUTO_UPDATED, BACK_TO_AUTHORS, HISTORY_TITLE, MANAGE, MANAGE_FULL_INTRO, MANAGE_MERGED, MANAGE_REFRESH, METRICS_REFETCHING, NOW_AFFILIATION_NONE,
   REPRESENTATIVE_NONE, REPRESENTATIVE_TITLE, REPRESENTATIVE_TRUNCATED, historyEmpty, historyHelp, libraryEmpty, libraryPapersText, mapPersonText,
@@ -60,13 +60,7 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
   const label = back === "/authors" ? BACK_TO_AUTHORS : backLabel(back);
 
   // 자리 한 벌(사람·기관·때) — 머리의 지금 소속 · 소속 이력 · 서재 논문 행. 읽기 실패는 조용히 빈 블록(머리는 "확인된 기록 없음").
-  const view: AuthorPositionsView = await loadAuthorPositions(db, {
-    authorId: detail.authorId, name: detail.name, s2Profile: detail.s2Affiliations,
-    library: detail.libraryPapers.map((p) => ({
-      id: p.id, title: p.title, year: p.year, position: p.position, authorCount: p.authorCount, affiliation: p.affiliation,
-      coauthors: p.coauthors.map((c) => ({ slug: c.slug, name: c.name })),
-    })),
-  }).catch(() => ({ now: { segs: [{ text: NOW_AFFILIATION_NONE }], checked: false, sources: null }, history: [], merged: [], papers: [] }));
+  const view: AuthorPositionsView = await loadAuthorPositions(db, authorPositionsArgs(detail)).catch(() => ({ now: { segs: [{ text: NOW_AFFILIATION_NONE }], checked: false, sources: null }, history: [], merged: [], papers: [] }));
 
   // 대표 논문(Semantic Scholar 기준) — 스냅샷 두 목록 · 머리 곁말(받은 날 · 지표). 교정 뒤 아직 다시 받지 못한 저자는 지표 대신 "다시 받는 중".
   const snap = detail.profileSnapshot;
