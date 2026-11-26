@@ -63,6 +63,7 @@ describe("loadJobPolicies — 행 없음 → 메타 기본값", () => {
         model: null,
         effort: null,
         fallbackProvider: m.usesProvider ? "codex" : null, // 기본 전역 = claude + 폴백 켬
+        escalation: null, // 잡 덮어쓰기가 없으면 다시 물을 큰 모델도 없다(2026-11-26)
         fallbackModel: null,
         fallbackEffort: null,
         manualRequestedAt: null,

@@ -137,3 +137,67 @@ describe("suggest 잡 · 종료 요청(⑤)", () => {
     expect(await suggestRunners.hasWork(ctx)).toBe(1);
   });
 });
+
+// 어려우면 큰 모델로 다시(2026-11-26 — reports/llm-policy: 빠른 모델로 돌리는 잡은 못 읽은 답·언어 섞임을 그 자리에서 큰 모델로).
+describe("note·suggest 잡 — 어려우면 큰 모델로 다시", () => {
+  const escPolicy = (job: "note" | "suggest") => ({ ...mkCtx(db, job).policy, provider: "codex" as const, model: "gpt-6.2-sol", escalation: { model: null, effort: null } });
+  const fast = (text: string) => reply(text, { provider: "codex", model: "gpt-6.2-sol" });
+  const strong = (text: string) => reply(text, { provider: "codex", model: "gpt-6.2-astra" });
+  const JAPANESE_NOTE = JSON.stringify({
+    summary: { md: "この論文はスケーリング則を実証したものであり、モデルの規模とデータの量の関係を調べている。", anchors: [] },
+    sections: { background: { md: "これはスケーリング則についての研究であり、大規模な言語モデルの性能を予測するためのものである。", anchors: [], status: "ok" } },
+    signals: { concepts: [], methods: [], problems: [] },
+  });
+
+  it("노트 답을 못 읽으면 같은 프롬프트를 큰 모델로 · 큰 모델의 답을 저장하고 그 모델로 적는다 · llmEscalated 1", async () => {
+    const p = await mkPaper("P");
+    const llm = scriptedLlm(fast("노트를 쓰지 못했습니다."), strong(RAW_NOTE), fast(RAW_SUGGEST));
+    const ctx = mkCtx(db, "note", { callLlm: llm.fn, policy: escPolicy("note") });
+    const r = await noteRunners.runOne!(ctx);
+    expect(llm.calls.map((c) => c.strong ?? false)).toEqual([false, true, false]);
+    expect(llm.calls[1].prompt).toBe(llm.calls[0].prompt);
+    expect(r).toMatchObject({ status: "ok", counters: { doneA: 1, llmCodex: 3, llmEscalated: 1 } });
+    expect((await noteOf(p.id)).model).toBe("codex:gpt-6.2-astra");
+    expect(ctx.logs.some((l) => l.startsWith("큰 모델로 다시 정리 노트: P"))).toBe(true);
+  });
+
+  it("노트 답이 한국어가 아니면(언어 검사) 큰 모델로 · 큰 모델도 못 쓰면 종전처럼 실패(저장 안 함)", async () => {
+    const p = await mkPaper("P");
+    const ok = await noteRunners.runOne!(mkCtx(db, "note", { callLlm: scriptedLlm(fast(JAPANESE_NOTE), strong(RAW_NOTE), fast(RAW_SUGGEST)).fn, policy: escPolicy("note") }));
+    expect(ok).toMatchObject({ status: "ok", counters: { llmEscalated: 1 } });
+    expect((await noteOf(p.id)).model).toBe("codex:gpt-6.2-astra");
+
+    const q = await mkPaper("Q");
+    const twice = scriptedLlm(fast(JAPANESE_NOTE), strong(JAPANESE_NOTE));
+    const bad = await noteRunners.runOne!(mkCtx(db, "note", { callLlm: twice.fn, policy: escPolicy("note") }));
+    expect(twice.calls).toHaveLength(2);
+    expect(bad).toMatchObject({ status: "failed", counters: { failed: 1, llmEscalated: 1 } });
+    expect(bad.error).toContain("한국어가 아니다");
+    expect(await noteOf(q.id)).toBeUndefined();
+  });
+
+  it("연결 제안 답을 못 읽으면 큰 모델로 — suggest 잡과 note 잡의 이어 붙인 제안 둘 다", async () => {
+    const p = await mkPaper("P");
+    const llm = scriptedLlm(fast(RAW_NOTE), fast("제안 없음"), strong(RAW_SUGGEST));
+    const r = await noteRunners.runOne!(mkCtx(db, "note", { callLlm: llm.fn, policy: escPolicy("note") }));
+    expect(llm.calls.map((c) => c.strong ?? false)).toEqual([false, false, true]);
+    expect(r).toMatchObject({ status: "ok", counters: { doneA: 1, llmEscalated: 1 } });
+    expect((await noteOf(p.id)).suggestVersion).toBe(SUGGEST_PROMPT_VERSION);
+
+    const q = await mkPaper("Q");
+    await ingestNote(db, q.id, RAW_NOTE, { model: "codex:gpt-6.2-sol", effort: "cli-default", contextSnapshot: {} }); // suggestVersion null
+    const s = scriptedLlm(fast("제안 없음"), strong(RAW_SUGGEST));
+    const rs = await suggestRunners.runOne!(mkCtx(db, "suggest", { callLlm: s.fn, policy: escPolicy("suggest") }));
+    expect(s.calls.map((c) => c.strong ?? false)).toEqual([false, true]);
+    expect(rs).toMatchObject({ status: "ok", counters: { doneB: 1, llmEscalated: 1 } });
+  });
+
+  it("다시 물을 칸이 없으면 못 읽은 답은 종전처럼 실패 — 한 번만 묻는다", async () => {
+    await mkPaper("P");
+    const llm = scriptedLlm(reply("노트를 쓰지 못했습니다."));
+    const r = await noteRunners.runOne!(mkCtx(db, "note", { callLlm: llm.fn }));
+    expect(llm.calls).toHaveLength(1);
+    expect(r).toMatchObject({ status: "failed" });
+    expect(r.counters).not.toHaveProperty("llmEscalated");
+  });
+});

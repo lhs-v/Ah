@@ -72,6 +72,7 @@ npm run notes:run                   # 잡 데몬(DB 하나에 하나)
 ## 5. LLM
 
 - 공급자(claude·codex CLI)·모델·effort는 env가 아니라 DB 정책(`llm_policy`·`job_policy`)이 정한다. 화면은 `/status/jobs`, 해석은 `src/jobs/policy.ts`, 허용 어휘는 `src/jobs/llm-vocab.ts`(codex 모델 목록의 근거는 `~/.codex/models_cache.json`)다.
+- **잡별 모델**: 빠른 모델로 돌리는 잡(`job_policy.model`)은 답이 애매·없음·못 읽음이면 그 공급자의 전역 칸(큰 모델)으로 한 번 더 묻는다. 장치는 `trackLlm.callStrong` 한 자리, 조건은 잡마다 파서 옆이다(실행 구조 스펙 §4). 새 LLM 잡을 빠른 모델로 둘 때도 이 조건을 먼저 정한다.
 - **프롬프트 버전 상수**(`NOTE_PROMPT_VERSION`·`SUGGEST_PROMPT_VERSION`·`ENRICH_PROMPT_VERSION`)를 올리면 그 산출물이 **전량** 다시 만들어진다(비싸다). 트립와이어 테스트 `tests/notes/prompts.test.ts`의 체크리스트를 먼저 읽는다. 문구만 고칠 때는 버전을 올리지 않는다.
 - **출력 언어**: 설명은 한국어다(연구 용어는 영어 원형). codex 출력이 일본어·중국어로 새는 일이 실측됐다(2026-11-26: 노트 359편 중 69편). 노트 저장(`ingestNote`)과 페이지 절 저장(`applySectionProposals`)이 `src/notes/language.ts` 검사로 막는다.
 - **LLM 산출물을 다시 만들 때**: 버전 칸만 낡게 표시하고 잡에 맡긴다(예: `paper_notes.prompt_version`). 기존 산출물은 새것이 저장될 때까지 그대로 둔다.

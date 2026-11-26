@@ -333,8 +333,8 @@ describe("routedPolicy — 주 공급자 정지 시 반대편 전역 칸(판정 
     expect(routedPolicy(policy, llm, "claude", NOW)).toBe(policy);
     expect(routedPolicy(policy, llm, null, NOW)).toBe(policy);
   });
-  it("반대편으로 바꿔 타면 그 공급자의 **전역** 칸 + 폴백 끔", () => {
-    expect(routedPolicy(policy, llm, "codex", NOW)).toEqual({ ...policy, provider: "codex", fallback: false, model: "gpt-6.2-sol", effort: "low" });
+  it("반대편으로 바꿔 타면 그 공급자의 **전역** 칸 + 폴백 끔 + 다시 물을 칸 없음(이미 전역 칸 — 2026-11-26)", () => {
+    expect(routedPolicy(policy, llm, "codex", NOW)).toEqual({ ...policy, provider: "codex", fallback: false, model: "gpt-6.2-sol", effort: "low", escalation: null });
     const codexFirst = { ...policy, provider: "codex" } as EffectiveJobPolicy;
     expect(routedPolicy(codexFirst, llm, "claude", NOW)).toMatchObject({ provider: "claude", fallback: false, model: "sonnet", effort: "high" });
   });

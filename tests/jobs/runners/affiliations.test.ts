@@ -444,3 +444,69 @@ describe("affiliations 잡 — 실전 씨앗 적용(applySeedAliases)", () => {
     expect(links).toEqual([{ slug: "stanford-university", via: "author_affiliation", authorCount: 2 }]);
   });
 });
+
+// 어려우면 큰 모델로 다시(2026-11-26 — reports/llm-policy 시험: 빠른 모델이 첫 쪽의 연구소 표기 "AI Frontiers"를 "소속 없음"으로 읽은 자리).
+describe("affiliations 잡 — 어려우면 큰 모델로 다시", () => {
+  const ESC = jobPolicy("affiliations", { provider: "codex", model: "gpt-6.2-sol", escalation: { model: null, effort: null } });
+  const fast = (text: string) => reply(text, { provider: "codex", model: "gpt-6.2-sol" });
+  const strong = (text: string) => reply(text, { provider: "codex", model: "gpt-6.2-astra" });
+  const NO_INFO = answer({ hasInfo: false, institutions: [] });
+
+  it("빠른 모델이 '첫 쪽에 소속 없음' → 같은 프롬프트를 큰 모델로 · 큰 모델이 읽은 소속을 적용하고 그 모델로 적는다 · llmEscalated 1", async () => {
+    const id = await seedPaper();
+    const { r } = runners();
+    const llm = scriptedLlm(fast(NO_INFO), strong(answer()));
+    const ctx = mkCtx(db, "affiliations", { callLlm: llm.fn, policy: ESC });
+    const res = await r.runRound!(ctx);
+    expect(llm.calls.map((c) => c.strong ?? false)).toEqual([false, true]);
+    expect(llm.calls[1].prompt).toBe(llm.calls[0].prompt);
+    expect(res).toMatchObject({ status: "ok", unitCount: 1, model: "gpt-6.2-astra", counters: { read: 1, noInfo: 0, llmCodex: 2, llmEscalated: 1 } });
+    expect(await printedOf(id)).toMatchObject({ status: "read", model: "codex:gpt-6.2-astra", hasInfo: true });
+    expect((await rowsOf(id)).map((x) => x.affiliation)).toEqual(["Princeton University", "Stanford University"]);
+    expect(ctx.logs.some((l) => l.startsWith("큰 모델로 다시") && l.includes("첫 쪽에 소속 없음"))).toBe(true);
+  });
+
+  it("못 읽은 답 → 큰 모델로 · 읽히면 실패로 남기지 않는다", async () => {
+    const id = await seedPaper();
+    const { r } = runners();
+    const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: scriptedLlm(fast("I could not find the affiliations."), strong(answer())).fn, policy: ESC }));
+    expect(res).toMatchObject({ status: "ok", counters: { read: 1, failed: 0, llmEscalated: 1 } });
+    expect(await printedOf(id)).toMatchObject({ status: "read", model: "codex:gpt-6.2-astra" });
+  });
+
+  it("큰 모델도 못 읽으면 실패 기록은 한 번(attempts 1)", async () => {
+    const id = await seedPaper();
+    const { r } = runners();
+    const llm = scriptedLlm(fast("nope"), strong("still nope"));
+    const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: llm.fn, policy: ESC }));
+    expect(llm.calls).toHaveLength(2);
+    expect(res).toMatchObject({ status: "ok", counters: { read: 0, failed: 1, llmEscalated: 1 } });
+    expect(await printedOf(id)).toMatchObject({ status: "failed", attempts: 1 });
+  });
+
+  it("큰 모델이 못 읽으면 빠른 모델의 '소속 없음' 답을 적용한다 — 빠른 모델로 적는다", async () => {
+    const id = await seedPaper();
+    const { r } = runners();
+    const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: scriptedLlm(fast(NO_INFO), strong("garbled")).fn, policy: ESC }));
+    expect(res).toMatchObject({ status: "ok", counters: { read: 1, noInfo: 1, failed: 0, llmEscalated: 1 } });
+    expect(await printedOf(id)).toMatchObject({ status: "read", model: "codex:gpt-6.2-sol", hasInfo: false });
+  });
+
+  it("큰 모델 호출이 실패하면 호출 실패와 같다 — 시도로 세지 않고(실패 기록 없음) 앞 답도 쓰지 않는다 · 회차는 partial", async () => {
+    const id = await seedPaper();
+    const { r } = runners();
+    const llm = scriptedLlm(fast(NO_INFO), () => { throw new Error("CLI 고장"); });
+    const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: llm.fn, policy: ESC }));
+    expect(res).toMatchObject({ status: "partial", counters: { read: 0, failed: 0, callFailed: 1 } });
+    expect(await printedOf(id)).toBeNull();
+  });
+
+  it("다시 물을 칸이 없으면(잡이 전역 칸으로 돈다) '소속 없음'도 한 번만 묻는다", async () => {
+    await seedPaper();
+    const { r } = runners();
+    const llm = scriptedLlm(reply(NO_INFO));
+    const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: llm.fn }));
+    expect(llm.calls).toHaveLength(1);
+    expect(res.counters).not.toHaveProperty("llmEscalated");
+  });
+});

@@ -52,7 +52,8 @@ import { ENRICH_ALLOWED_TOOLS, ENRICH_SECTION_KEYS } from "@/classify/entity-kin
 import { collectEnrichExcerpts } from "@/classify/enrich-excerpts";
 import { collectRelatedConcepts } from "@/classify/enrich-neighbors";
 import { buildEnrichPrompt } from "./prompts";
-import { ingestEnrich, type IngestEnrichResult } from "./ingest-enrich";
+import { enrichAnswerProblem, enrichOutputReadable, ingestEnrich, type IngestEnrichResult } from "./ingest-enrich";
+import { parseEnrichOutput } from "./types";
 
 /**
  * 한 회차에 한 엔티티가 보여줄 논문 수의 상한. 80편 ≈ 발췌 32K자 + 절·CWC·지시문 ≈ 35K자(≈9k 토큰).
@@ -164,6 +165,9 @@ export type EnrichDeps = {
    *  없음(기존 호출과 동일). 러너 람다는 이 값을 callProvider(공급자 모듈 경유) 셋째 인자로 통과시키기만 한다. */
   // 잡 러너(src/jobs/runners/enrich.ts)의 CallLlm은 비동기다(LlmReply) — 동기 stub(기존 테스트)도 await로 그대로 산다.
   callLlm: (prompt: string, allowedTools?: readonly string[]) => string | Promise<string>;
+  /** 어려우면 큰 모델로 다시(2026-11-26) — 잡 정책에 다시 물을 칸이 있을 때만 러너가 넘긴다(trackLlm callStrong). 못 읽은 답·한국어가 아닌
+   *  절(enrichAnswerProblem)이면 같은 프롬프트·도구로 한 번 더 묻는다. 없으면 종전처럼 한 번. */
+  callStrong?: (prompt: string, allowedTools?: readonly string[]) => Promise<string>;
   /** 진행 로그. LLM 호출 **전에** 찍는다 — 회차가 길어 어느 종에서 멈췄는지 보여야 한다. */
   log?: (msg: string) => void;
   /** 프롬프트 크기 상한(논문 수). 테스트가 작은 값으로 상한 경로를 태운다. */
@@ -194,10 +198,16 @@ export async function runEnrich(db: Db, target: EnrichTarget, deps: EnrichDeps):
       .from(benchmarks).where(eq(benchmarks.id, capped.target.id)).limit(1))[0],
     now,
   );
-  const raw = await deps.callLlm(
-    buildEnrichPrompt({ target: capped.target, excerpts, related, benchmarkLinkSearch: linkSearch }),
-    isBenchmark && !linkSearch ? undefined : enrichAllowedTools(capped.target.kind),
-  );
+  const prompt = buildEnrichPrompt({ target: capped.target, excerpts, related, benchmarkLinkSearch: linkSearch });
+  const tools = isBenchmark && !linkSearch ? undefined : enrichAllowedTools(capped.target.kind);
+  let raw = await deps.callLlm(prompt, tools);
+  // 어려우면 큰 모델로 다시(2026-11-26) — 못 읽은 답·한국어가 아닌 절이면 큰 모델로 한 번 더. 큰 모델의 답도 못 읽으면 앞 답(인입이 절마다 가른다).
+  const problem = deps.callStrong ? enrichAnswerProblem(raw, capped.target.kind) : null;
+  if (problem != null && deps.callStrong) {
+    deps.log?.(`큰 모델로 다시 ${target.kind}/${target.slug} — ${problem}`);
+    const again = await deps.callStrong(prompt, tools);
+    if (enrichOutputReadable(parseEnrichOutput(again, capped.target.kind), capped.target.kind)) raw = again;
+  }
   // 검색을 시킨 회차만 "hfId를 찾아봤다"를 찍는다(ingestEnrich opts.linkSearched) — 다음 보강이 같은 검색을 되풀이하지 않게.
   const result = await ingestEnrich(db, capped.target, raw, { linkSearched: linkSearch, now });
   // 묻지 않은 회차는 links·hfId 결과 칸을 비운다 — 완료 로그(enrichDoneLine)가 "안 채움"(찾아봤는데 못 채움)으로 읽히지 않게.

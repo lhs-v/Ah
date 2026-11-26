@@ -26,7 +26,7 @@ import type { Db } from "@/db/client";
 import { buildPaperContext } from "@/papers/context";
 import { buildFactPackage, buildSystemPackage } from "@/notes/context-package";
 import { buildNotePrompt, buildSuggestPrompt, buildSectionsDigest } from "@/notes/prompts";
-import { ingestNote, ingestSuggestions, type IngestSuggestionsResult } from "@/notes/ingest-note";
+import { ingestNote, ingestSuggestions, readNoteAnswer, suggestAnswerProblem, type IngestSuggestionsResult } from "@/notes/ingest-note";
 import { parseNoteOutput } from "@/notes/types";
 import { loadSuggestInput, type SuggestInput } from "@/notes/suggest-input";
 import { countPaperQueue, nextPaperTarget, type PaperQueue } from "@/notes/select-targets";
@@ -46,7 +46,15 @@ async function writeNote(db: Db, p: PaperRow, llm: LlmTracker, log: (m: string) 
   const fact = await buildFactPackage(db, p.id);
   const context = buildPaperContext({ pages: p.pages, fullText: p.fullText });
   log(`정리 노트: ${p.title}`);
-  const r = await llm.call(buildNotePrompt({ title: p.title ?? "(무제)", context, fact }));
+  const prompt = buildNotePrompt({ title: p.title ?? "(무제)", context, fact });
+  let r = await llm.call(prompt);
+  // 어려우면 큰 모델로 다시(2026-11-26) — 저장 못 할 답(형식·언어 — readNoteAnswer, ingestNote와 같은 규칙)이면 큰 모델로 한 번 더.
+  // 큰 모델의 답도 못 쓰면 ingestNote가 종전처럼 던진다(단위 실패 · 다시 묻기는 억제 뒤).
+  const first = llm.canEscalate() ? readNoteAnswer(r.text) : null;
+  if (first != null && !first.ok) {
+    log(`큰 모델로 다시 정리 노트: ${p.title} — ${first.error}`);
+    r = await llm.callStrong(prompt);
+  }
   const system = await buildSystemPackage(db, p.id);
   await ingestNote(db, p.id, r.text, {
     model: replyLabel(r),
@@ -63,9 +71,16 @@ async function writeSuggest(
 ): Promise<IngestSuggestionsResult> {
   const system = await buildSystemPackage(db, p.id);
   log(`연결 제안: ${p.title}`);
-  const raw = await llm.text(buildSuggestPrompt({
+  const prompt = buildSuggestPrompt({
     title: p.title ?? "(무제)", signals: input.signals, sectionsDigest: input.sectionsDigest, system,
-  }));
+  });
+  let raw = await llm.text(prompt);
+  // 어려우면 큰 모델로 다시(2026-11-26) — 못 읽은 답(ingestSuggestions와 같은 파서)이면 큰 모델로 한 번 더. 그래도 못 읽으면 종전처럼 던진다.
+  const problem = llm.canEscalate() ? suggestAnswerProblem(raw) : null;
+  if (problem != null) {
+    log(`큰 모델로 다시 연결 제안: ${p.title} — ${problem}`);
+    raw = (await llm.callStrong(prompt)).text;
+  }
   return ingestSuggestions(db, p.id, raw); // 성공 시 suggestVersion 기록도 여기서(ingest-note.ts)
 }
 

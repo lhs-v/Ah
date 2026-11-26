@@ -25,6 +25,7 @@ export type AuthorVerifier = {
   resultLogParts(result: AuthorApplyResult): string[];
   targetNote(target: AuthorTarget): string;
   noteAttempt(db: Db, target: AuthorTarget, cause: "unparsed" | "failed"): Promise<void>;
+  escalate(verdict: AuthorVerdict): boolean;
 };
 
 export function createAuthorVerifier(deps: VerifierDeps): AuthorVerifier {
@@ -56,6 +57,8 @@ export function createAuthorVerifier(deps: VerifierDeps): AuthorVerifier {
     cardCount: (target) => target.libraryPaperCount, // 도크 "대상의 단위 수(카드/논문)" — 저자는 서재 논문 수
     targetNote: (target) => `${target.mode} · 서재 ${target.libraryPaperCount}편 · 스냅샷 ${target.snapshotPresent ? "있음" : "없음"}`,
     noteAttempt: (db, target, cause) => noteAuthorAttempt(db, target, cause),
+    // 큰 모델로 다시(2026-11-26 — reports/llm-policy 시험에서 두 모델이 갈린 곳): 첫 검증에서 신원이 "같은 사람"이 아닌 답(다른 사람·애매).
+    escalate: (v) => v.mode === "initial" && v.identity.verdict !== "confirmed",
     resultLogParts(r) {
       const parts: string[] = [r.mode];
       if (r.identity != null) parts.push(`정체성 ${r.identity}`);

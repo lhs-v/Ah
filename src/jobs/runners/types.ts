@@ -35,7 +35,8 @@ export type LlmReply = {
 /** 정책 공급자·모델·effort·폴백을 이미 닫은 호출. allowedTools는 검증기·enrich의 도구 선언이 그대로 흐른다
  *  (undefined = 도구 플래그 없음). readonly인 이유: 선언처(Verifier.allowedTools·ENRICH_ALLOWED_TOOLS)가
  *  readonly 배열이고, 공급자 조립(ProviderOpts.allowedTools)도 readonly를 받는다. */
-export type CallLlm = (prompt: string, opts: { allowedTools?: readonly string[] }) => Promise<LlmReply>;
+/** strong = 어려우면 큰 모델로 다시(2026-11-26) — 정책의 다시 물을 칸(escalation)으로 부른다(없으면 잡의 칸 그대로 — llm-call forPolicy). */
+export type CallLlm = (prompt: string, opts: { allowedTools?: readonly string[]; strong?: boolean }) => Promise<LlmReply>;
 
 export type JobCtx = {
   db: Db;

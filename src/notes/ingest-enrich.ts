@@ -31,8 +31,29 @@ import type { Db } from "@/db/client";
 import type { EnrichTarget } from "@/classify/enrich-targets";
 import { applySectionProposals, type SectionProposals, type SectionWriteTally } from "@/classify/section-write";
 import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
-import { parseEnrichOutput } from "./types";
+import type { EntityKind } from "@/classify/entity-description";
+import { parseEnrichOutput, type EnrichOutput } from "./types";
 import { ENRICH_PROMPT_VERSION } from "./prompts";
+import { nonKoreanSections } from "./language";
+
+/** 읽을 수 있는 답인가 — 칸 하나라도 읽혔다(links·hfId·물어본 절). 못 읽은 답(JSON 고장 — 파서가 전 칸 null로 착지)은 false.
+ *  hfId 확인 표지(ingestEnrich)와 큰 모델로 다시(enrichAnswerProblem)가 같은 정의를 쓴다. */
+export function enrichOutputReadable(out: EnrichOutput, kind: EntityKind): boolean {
+  return out.links != null || out.hfId != null || PROMPT_SECTION_KEYS[kind].some((k) => out[k] != null);
+}
+
+/** 큰 모델로 다시 물을 답의 사유(2026-11-26 — run-enrich.ts) — 못 읽은 답 · 한국어가 아닌 절(절 쓰기의 언어 문턱과 같은 검사 notes/language.ts).
+ *  없으면 null. 인입은 이 답도 빈손·unparsed로 착지시키므로(단일 출구), 다시 묻지 않으면 새 논문이 들기 전엔 그 절을 다시 보지 않는다. */
+export function enrichAnswerProblem(raw: string, kind: EntityKind): string | null {
+  const out = parseEnrichOutput(raw, kind);
+  if (!enrichOutputReadable(out, kind)) return "못 읽은 답";
+  const texts = PROMPT_SECTION_KEYS[kind].flatMap((k) => {
+    const s = out[k];
+    return s != null && s !== "no_change" ? [[k, { md: s.text }] as const] : [];
+  });
+  const foreign = nonKoreanSections(Object.fromEntries(texts));
+  return foreign.length > 0 ? `한국어가 아닌 절: ${foreign.join(", ")}` : null;
+}
 
 /**
  * 인입 결과 = 절 여섯 칸(`SectionWriteTally` — classify/section-write.ts. 여섯 칸의 뜻·"합치지 말 것"
@@ -148,8 +169,7 @@ export async function ingestEnrich(
       }
       // "hfId를 찾아봤다" 표지 — 검색을 시킨 회차가 **읽을 수 있는 답**을 냈을 때만 찍는다. 못 읽은 답(JSON 고장 — 파서가 전 칸
       // null로 착지시킨다)은 찾아봤는지 알 수 없어 찍지 않는다: 찍으면 고장 한 번이 재확인 간격만큼 검색을 막는다.
-      const readable = out.links != null || out.hfId != null || PROMPT_SECTION_KEYS[target.kind].some((k) => out[k] != null);
-      if (opts.linkSearched && readable) {
+      if (opts.linkSearched && enrichOutputReadable(out, target.kind)) {
         await tx.update(benchmarks).set({ hfCheckedAt: opts.now ?? new Date() }).where(eq(benchmarks.id, target.id));
       }
       result.benchmark = bm;

@@ -31,7 +31,7 @@ const NULL_LLM: GlobalSlots = { claudeModel: null, claudeEffort: null, codexMode
 function pol(over: Partial<EffectiveJobPolicy> = {}, llm: GlobalSlots = LLM): EffectiveJobPolicy {
   const base: Omit<EffectiveJobPolicy, "fallbackProvider" | "fallbackModel" | "fallbackEffort"> = {
     jobId: "note", enabled: true, perHour: 20, intervalDays: null,
-    provider: "claude", fallback: true, model: "sonnet", effort: "high", manualRequestedAt: null, ...over,
+    provider: "claude", fallback: true, model: "sonnet", effort: "high", escalation: null, manualRequestedAt: null, ...over,
   };
   const fb = base.fallback ? (base.provider === "claude" ? "codex" : "claude") : null;
   return {

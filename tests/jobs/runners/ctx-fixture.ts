@@ -21,7 +21,7 @@ export function jobPolicy(jobId: JobId, over: Partial<EffectiveJobPolicy> = {}):
   return {
     jobId, enabled: true, perHour: null, intervalDays: null,
     provider: "claude", fallback: true, model: null, effort: null,
-    fallbackProvider: "codex", fallbackModel: null, fallbackEffort: null, manualRequestedAt: null,
+    fallbackProvider: "codex", fallbackModel: null, fallbackEffort: null, escalation: null, manualRequestedAt: null,
     ...over,
   };
 }
@@ -35,9 +35,9 @@ type Step = LlmReply | (() => LlmReply | Promise<LlmReply>);
 /** 답을 차례로 내주는 callLlm 목(마지막 답은 반복). 함수 스텝은 던질 수 있다(LimitError·고장 주입).
  *  프롬프트와 도구 인자를 기록한다 — "무엇이 몇 번 나갔나"가 러너 테스트의 관측 창이다. */
 export function scriptedLlm(...steps: Step[]) {
-  const calls: { prompt: string; allowedTools?: readonly string[] }[] = [];
+  const calls: { prompt: string; allowedTools?: readonly string[]; strong?: boolean }[] = [];
   const fn: CallLlm = async (prompt, opts) => {
-    calls.push({ prompt, allowedTools: opts.allowedTools });
+    calls.push({ prompt, allowedTools: opts.allowedTools, ...(opts.strong ? { strong: true } : {}) });
     const step = steps[Math.min(calls.length - 1, steps.length - 1)];
     return typeof step === "function" ? step() : step;
   };

@@ -41,6 +41,7 @@ import type { ConfReport } from "@/ingest/conferences";
 import type { SpotlightRunSummary } from "@/spotlight/run";
 import type { CitationSnapshotReport } from "@/ingest/citation-history";
 import type { AffiliationsCounters } from "./runners/affiliations";
+import type { LlmCounters } from "./runners/common";
 
 /** 라벨 표 한 줄 = [생산자 키, 화면 라벨]. 키를 생산자 타입의 keyof로 묶는다(개명하면 여기가 tsc 빨강). */
 type Vocab<T> = readonly (readonly [key: keyof T & string, label: string])[];
@@ -63,6 +64,10 @@ export type SummaryRule = {
   /** 표로 못 적는 칸(입구 여부 등) — counters 앞에 선다. */
   head?: (s: Record<string, unknown>) => string[];
 };
+
+// 큰 모델로 다시(2026-11-26 — runners/common.ts trackLlm callStrong): 빠른 모델로 도는 잡이 답이 애매·없음·못 읽음이라 큰 모델에 한 번 더 물은 수.
+// 다시 묻는 잡(note·suggest·enrich·verify.*·affiliations)의 줄 끝에 둔다. 다른 LLM 칸(llm*)은 여전히 싣지 않는다(호출 수는 run-record llmCallsOf).
+const ESCALATED: Vocab<LlmCounters> = [["llmEscalated", "큰 모델로 다시"]];
 
 // note 단위는 doneA만, suggest 단위는 doneB만 싣는다(Task 4 — note→suggest를 이어 붙여도 제안 적립은 deposited 칸).
 const NOTE: Vocab<NoteRunSummary> = [["doneA", "정리 노트"], ["failed", "실패"]];
@@ -228,15 +233,15 @@ function curateHead(s: Record<string, unknown>): string[] {
 
 /** job_runs.job 어휘 전부의 요약 규칙(현행 `JOB_IDS` 전부 + 구 `LEGACY_JOB_NAMES` — Record라 하나라도 빠지면 tsc 빨강). */
 export const SUMMARY_RULES: Record<JobRunName, SummaryRule> = {
-  note: { counters: NOTE },
-  suggest: { counters: SUGGEST },
-  enrich: { counters: ENRICH },
-  "verify.benchmark": { counters: VERIFY_BENCHMARK },
-  "verify.author": { counters: VERIFY_AUTHOR },
-  affiliations: { counters: AFFILIATIONS },
-  "verify.institution": { counters: VERIFY_INSTITUTION },
-  "verify.citation": { counters: VERIFY_CITATION },
-  "verify.venue": { counters: VERIFY_VENUE },
+  note: { counters: [...NOTE, ...ESCALATED] },
+  suggest: { counters: [...SUGGEST, ...ESCALATED] },
+  enrich: { counters: [...ENRICH, ...ESCALATED] },
+  "verify.benchmark": { counters: [...VERIFY_BENCHMARK, ...ESCALATED] },
+  "verify.author": { counters: [...VERIFY_AUTHOR, ...ESCALATED] },
+  affiliations: { counters: [...AFFILIATIONS, ...ESCALATED] },
+  "verify.institution": { counters: [...VERIFY_INSTITUTION, ...ESCALATED] },
+  "verify.citation": { counters: [...VERIFY_CITATION, ...ESCALATED] },
+  "verify.venue": { counters: [...VERIFY_VENUE, ...ESCALATED] },
   curate: { counters: CURATE, head: curateHead },
   cwc: { counters: CWC },
   github: { counters: GITHUB },

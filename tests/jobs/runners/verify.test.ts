@@ -33,6 +33,12 @@ type Stub = {
   targetNote?: (target: string) => string;
   /** 팩토리가 받은 deps 기록 — 러너가 닫은 기본값(s2AuthorExists)의 관측 창. */
   depsSeen?: VerifierDeps[];
+  /** 이 답이면 못 읽음(null) — 첫 답만 못 읽게 할 때(어려우면 큰 모델로 다시 — 2026-11-26). */
+  unparsedIf?: (raw: string) => boolean;
+  /** 검증기의 다시 묻기 조건(escalate) — 애매한 답 표시. */
+  escalateIf?: (raw: string) => boolean;
+  /** apply가 받은 판정 기록. */
+  applied?: string[];
 };
 
 /** 실물 select 계약 동형: verify 버킷만 limit으로 자른다(auto는 무제한). noteAttempt는 기록만. */
@@ -48,8 +54,9 @@ function stub(spec: Stub): VerifierFactory {
       return { ...spec.sel, verify: spec.sel.verify.slice(0, Math.max(0, limit)) };
     },
     buildPrompt: async (_db, target) => `p-${String(target)}`,
-    parse: (raw) => (spec.parseNull ? null : raw),
-    apply: async (_db, target) => (spec.applyFailed
+    parse: (raw) => (spec.parseNull || spec.unparsedIf?.(raw) ? null : raw),
+    ...(spec.escalateIf ? { escalate: (v: unknown) => spec.escalateIf!(String(v)) } : {}),
+    apply: async (_db, target, verdict) => (spec.applied?.push(String(verdict)), spec.applyFailed
       ? { outcome: "failed" as const, slug: String(target), cards: 0, failReason: "사람 우선(되돌리기·재검증과 경쟁)" }
       : { outcome: "created" as const, slug: String(target), cards: 1 }),
     applyAutoApprove: async (_db, target) => {
@@ -225,5 +232,45 @@ describe("verify.<kind> — 옵셔널 훅·의존 닫기(구 V 큐 루프 테스
     expect(typeof seen[1].s2AuthorExists).toBe("function"); // 기본값(s2AuthorDetails 기반) — **호출하지 않는다**(실 네트워크 0)
     await runners.hasWork(mkCtx(dummyDb, "verify.author"));
     expect(typeof seen[2].s2AuthorExists).toBe("function"); // 대기 셈과 본 실행이 같은 deps를 닫는다
+  });
+});
+
+// 어려우면 큰 모델로 다시(2026-11-26 — 사용자 "어려운 저자 검증이나 어려운 task가 있을 거고 … 줄일 수 있으면 줄이는 것이 좋지" → "추천대로 해주고").
+describe("verify.<kind> — 어려우면 큰 모델로 다시", () => {
+  const strongPolicy = (job: "verify.author" | "verify.venue") => mkCtx(dummyDb, job).policy;
+  it("애매한 답(검증기 escalate) + 다시 물을 칸 → 같은 프롬프트를 큰 모델로 한 번 더 · 그 답을 적용 · llmEscalated 1", async () => {
+    const applied: string[] = [];
+    const factories = [stub({ name: "author", sel: { autoApprove: [], autoReject: [], verify: ["a1"] }, escalateIf: (r) => r === "애매", applied })];
+    const llm = scriptedLlm(reply("애매", { provider: "codex", model: "gpt-6.2-sol" }), reply("같은 사람", { provider: "codex", model: "gpt-6.2-astra" }));
+    const ctx = mkCtx(dummyDb, "verify.author", { callLlm: llm.fn, policy: { ...strongPolicy("verify.author"), escalation: { model: null, effort: null } } });
+    const r = await createVerifyRunners("author", { factories }).runOne!(ctx);
+    expect(llm.calls).toEqual([{ prompt: "p-a1", allowedTools: ["WebSearch"] }, { prompt: "p-a1", allowedTools: ["WebSearch"], strong: true }]);
+    expect(applied).toEqual(["같은 사람"]);
+    expect(r).toMatchObject({ status: "ok", counters: { llmCodex: 2, llmEscalated: 1 }, model: "gpt-6.2-astra" });
+    expect(ctx.logs.some((l) => l.startsWith("큰 모델로 다시 author/a1"))).toBe(true);
+  });
+  it("못 읽은 답 + 다시 물을 칸 → 큰 모델로 · 읽히면 적용하고 파싱 실패로 세지 않는다 · 큰 모델도 못 읽으면 종전처럼 파싱 실패", async () => {
+    const esc = { ...strongPolicy("verify.venue"), escalation: { model: null, effort: null } };
+    const applied: string[] = [];
+    const okRunners = createVerifyRunners("venue", { factories: [stub({ name: "venue", sel: { autoApprove: [], autoReject: [], verify: ["v1"] }, unparsedIf: (r) => r === "??", applied })] });
+    const ok = await okRunners.runOne!(mkCtx(dummyDb, "verify.venue", { callLlm: scriptedLlm(reply("??"), reply("확정")).fn, policy: esc }));
+    expect(applied).toEqual(["확정"]);
+    expect(ok.counters).toMatchObject({ vUnparsed: 0, llmEscalated: 1 });
+    const attempts: string[] = [];
+    const badRunners = createVerifyRunners("venue", { factories: [stub({ name: "venue", sel: { autoApprove: [], autoReject: [], verify: ["v2"] }, unparsedIf: (r) => r === "??", attempts })] });
+    const twice = scriptedLlm(reply("??"));
+    const bad = await badRunners.runOne!(mkCtx(dummyDb, "verify.venue", { callLlm: twice.fn, policy: esc }));
+    expect(twice.calls.map((c) => c.strong ?? false)).toEqual([false, true]);
+    expect(bad).toMatchObject({ status: "ok", counters: { vUnparsed: 1, llmEscalated: 1 } });
+    expect(attempts).toEqual(["v2:unparsed"]);
+  });
+  it("다시 물을 칸이 없으면(잡이 이미 전역 칸) 한 번만 — 애매한 답 그대로 적용", async () => {
+    const applied: string[] = [];
+    const factories = [stub({ name: "author", sel: { autoApprove: [], autoReject: [], verify: ["a1"] }, escalateIf: () => true, applied })];
+    const llm = scriptedLlm(reply("애매"));
+    const r = await createVerifyRunners("author", { factories }).runOne!(mkCtx(dummyDb, "verify.author", { callLlm: llm.fn }));
+    expect(llm.calls).toHaveLength(1);
+    expect(applied).toEqual(["애매"]);
+    expect(r.counters).not.toHaveProperty("llmEscalated");
   });
 });

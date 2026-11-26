@@ -14,9 +14,12 @@ import { CODEX_DEFAULT_MODEL } from "@/db/schema";
 import { CLI_DEFAULT } from "@/notes/claude-args";
 import { providerLabel } from "@/notes/llm-provider";
 import type { LimitError } from "@/notes/llm-limit";
+import type { EffectiveJobPolicy } from "@/jobs/policy";
 import type { JobCtx, LlmReply, UnitResult } from "./types";
 
-export type LlmCounters = { llmClaude: number; llmCodex: number; llmFallbacks: number };
+/** llmEscalated = 큰 모델로 다시 물은 수(callStrong — 2026-11-26). llmClaude+llmCodex의 부분집합(폴백처럼)이고, 0이면 싣지 않는다(요약 칸은 0을 안 싣는다 —
+ *  다시 묻지 않은 잡의 counters 모양은 그대로). */
+export type LlmCounters = { llmClaude: number; llmCodex: number; llmFallbacks: number; llmEscalated?: number };
 
 /** 모델 칸(job_runs.model·UnitResult.model) — null은 각 CLI 기본 센티널(providerLabel과 같은 규칙). */
 export function replyModel(r: LlmReply): string {
@@ -37,26 +40,35 @@ export function replyEffort(r: LlmReply): string {
 
 export type LlmTracker = {
   call(prompt: string, allowedTools?: readonly string[]): Promise<LlmReply>;
+  /** 어려우면 큰 모델로 다시(2026-11-26) — 같은 프롬프트를 정책의 다시 물을 칸(escalation — 주 공급자의 전역 칸)으로. 조건(애매·없음·못 읽음)은
+   *  잡마다 파서 옆에 두고, canEscalate가 false면 부르지 않는다. 센 수는 counters의 llmEscalated. */
+  callStrong(prompt: string, allowedTools?: readonly string[]): Promise<LlmReply>;
+  /** 다시 물을 큰 모델이 따로 있나(정책 escalation). 정책을 모르는 호출부(옛 테스트 등)는 false. */
+  canEscalate(): boolean;
   text(prompt: string, allowedTools?: readonly string[]): Promise<string>;
   counters(): LlmCounters;
   /** 마지막으로 답한 공급자·모델 — 호출 전이면 빈 객체(지어내지 않는다). */
   stamp(): { provider?: string; model?: string };
 };
 
-export function trackLlm(ctx: Pick<JobCtx, "callLlm">): LlmTracker {
-  const counts: LlmCounters = { llmClaude: 0, llmCodex: 0, llmFallbacks: 0 };
+export function trackLlm(ctx: Pick<JobCtx, "callLlm"> & { policy?: Pick<EffectiveJobPolicy, "escalation"> }): LlmTracker {
+  const counts = { llmClaude: 0, llmCodex: 0, llmFallbacks: 0 };
+  let escalated = 0;
   let last: LlmReply | null = null;
-  const call = async (prompt: string, allowedTools?: readonly string[]): Promise<LlmReply> => {
-    const r = await ctx.callLlm(prompt, { allowedTools });
+  const call = async (prompt: string, allowedTools?: readonly string[], strong = false): Promise<LlmReply> => {
+    const r = await ctx.callLlm(prompt, strong ? { allowedTools, strong: true } : { allowedTools });
     last = r;
     if (r.provider === "claude") counts.llmClaude++; else counts.llmCodex++;
     if (r.fellBack) counts.llmFallbacks++;
+    if (strong) escalated++;
     return r;
   };
   return {
-    call,
+    call: (prompt, allowedTools) => call(prompt, allowedTools),
+    callStrong: (prompt, allowedTools) => call(prompt, allowedTools, true),
+    canEscalate: () => ctx.policy?.escalation != null,
     text: async (prompt, allowedTools) => (await call(prompt, allowedTools)).text,
-    counters: () => ({ ...counts }),
+    counters: () => ({ ...counts, ...(escalated > 0 ? { llmEscalated: escalated } : {}) }),
     stamp: () => {
       const l = last;
       return l == null ? {} : { provider: l.provider, model: replyModel(l) };

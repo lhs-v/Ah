@@ -45,6 +45,17 @@ describe("summarizeRun — 잡별 라벨 표", () => {
       .toBe(`${lead("suggest", 3)} · 연결 제안 3`);
   });
 
+  // 어려우면 큰 모델로 다시(2026-11-26 — runners/common.ts trackLlm callStrong): 빠른 모델로 돌리는 잡이 몇 번 큰 모델에 다시 물었나.
+  it("큰 모델로 다시(llmEscalated)는 다시 묻는 잡 아홉의 줄 끝에 선다 · 0이면 싣지 않는다 · 다른 LLM 칸(llm*)은 여전히 표 밖", () => {
+    const DOING = ["note", "suggest", "enrich", "verify.benchmark", "verify.author", "verify.institution", "verify.citation", "verify.venue", "affiliations"] as const;
+    for (const job of DOING) {
+      expect(summarizeRun(job, { llmCodex: 3, llmEscalated: 2 }, 1), job).toMatch(/큰 모델로 다시 2$/);
+      expect(summarizeRun(job, { llmCodex: 3, llmEscalated: 0 }, 1), job).not.toContain("큰 모델로 다시");
+    }
+    expect(summarizeRun("note", { doneA: 2, llmCodex: 5, llmEscalated: 1 } satisfies Partial<NoteRunSummary>, 2))
+      .toBe(`${lead("note", 2)} · 정리 노트 2 · 큰 모델로 다시 1`);
+  });
+
   it("enrich: 절 보강·실패·절 집계 불일치(도달 불가여야 정상이지만 뜨면 반드시 보인다)", () => {
     expect(summarizeRun("enrich", { doneD: 1, failedD: 1, dSectionSumMismatch: 1, dCreated: 4 } satisfies Partial<EnrichTally>, 2))
       .toBe(`${lead("enrich", 2)} · 절 보강 1 · 절 보강 실패 1 · ⚠ 절 집계 불일치 1`);

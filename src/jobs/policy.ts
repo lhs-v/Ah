@@ -18,7 +18,7 @@
  */
 import { eq } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { jobPolicy, llmPolicy, LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
+import { CODEX_DEFAULT_MODEL, jobPolicy, llmPolicy, LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
 import { JOB_IDS, isJobId, type JobId } from "./ids";
 import { PROVIDER_VOCAB, isLlmProvider, otherProvider } from "./llm-vocab";
 import { POLICY_BOUNDS } from "./policy-bounds";
@@ -48,6 +48,11 @@ export type EffectiveJobPolicy = {
   /** 보조 공급자의 **전역** 모델·effort 칸(llm_policy.<p>Model·<p>Effort) — 잡 덮어쓰기는 주 공급자에만 걸린다. */
   fallbackModel: string | null;
   fallbackEffort: string | null;
+  /** 어려우면 큰 모델로 다시(2026-11-26 — 사용자 "어려운 저자 검증이나 어려운 task가 있을 거고 … 줄일 수 있으면 줄이는 것이 좋지").
+   *  잡이 주 공급자의 모델을 덮어썼고(빠른 모델) 그 모델이 전역 모델과 다를 때만 = 주 공급자의 **전역** 칸(비면 CLI 기본 — codex는
+   *  CODEX_DEFAULT_MODEL). 러너는 답이 애매·없음·못 읽음일 때 이 칸으로 한 번 더 묻는다(runners/common.ts trackLlm callStrong — 조건은 잡마다
+   *  파서 옆). null = 따로 물을 큰 모델이 없다(잡이 이미 전역 칸으로 돈다 · 공급자를 안 쓰는 잡). 다른 공급자로 바꿔 타면(loop routedPolicy) null. */
+  escalation: { model: string | null; effort: string | null } | null;
   manualRequestedAt: Date | null;
 };
 
@@ -112,6 +117,10 @@ export function resolveJobPolicy(meta: JobMeta, row: JobPolicyRow | undefined, l
   const fallback = meta.usesProvider ? llm.fallback : false;
   const fallbackProvider = fallback ? otherProvider(provider) : null;
   const fallbackSlots = fallbackProvider ? globalSlots(llm, fallbackProvider) : { model: null, effort: null };
+  // 다시 물을 칸 — 잡이 덮어쓴 모델(어휘 안)이 전역 모델의 실제 이름과 다를 때만(codex 전역 null = CODEX_DEFAULT_MODEL, claude 전역 null = CLI 기본).
+  const jobModel = meta.usesProvider ? inVocabOr(override?.model ?? null, vocab.models, null) : null;
+  const globalName = global.model ?? (provider === "codex" ? CODEX_DEFAULT_MODEL : null);
+  const escalation = jobModel != null && jobModel !== globalName ? { model: global.model, effort: global.effort } : null;
   return {
     jobId: meta.id,
     enabled: effectiveEnabled(meta, row),
@@ -124,6 +133,7 @@ export function resolveJobPolicy(meta: JobMeta, row: JobPolicyRow | undefined, l
     fallbackProvider,
     fallbackModel: fallbackSlots.model,
     fallbackEffort: fallbackSlots.effort,
+    escalation,
     manualRequestedAt: row?.manualRequestedAt ?? null,
   };
 }

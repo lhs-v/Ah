@@ -255,14 +255,13 @@ export function createAffiliationsRunners(deps: AffiliationsRunnerDeps = REAL_DE
       const perHour = ctx.policy.perHour ?? JOB_META.affiliations.defaults.perHour ?? 1;
       const size = ctx.manual ? perHour : Math.max(0, Math.min(perHour, ctx.rateRemaining));
 
-      /** 쪽 하나를 LLM에 읽힌다 — 호출·실패 규율(호출 실패 연속은 stop을 세운다)·단위 억제/해제까지. 실패 기록은 부른 쪽이 갈래에 맞게 남긴다. */
-      const readPage = async (t: Target, page: string, listed: ListedAuthor[], authorCount: number): Promise<ReadOutcome> => {
+      /** 호출 하나 — 호출·실패 규율(호출 실패 연속은 stop을 세운다)·단위 억제/해제. strong = 큰 모델로 다시(trackLlm callStrong). */
+      const ask = async (t: Target, prompt: string, strong: boolean): Promise<{ kind: "reply"; reply: LlmReply } | Extract<ReadOutcome, { kind: "callFailed" | "limit" }>> => {
         const ref = refOf(t);
-        // 첫 쪽 자르기(PRINTED_FIRST_PAGE_MAX)는 buildPrintedPrompt가 한다 — 잘렸다는 표시도 그쪽이 붙인다.
-        const prompt = buildPrintedPrompt({ title: t.title, firstPage: page, authors: listed, authorCount });
         let reply: LlmReply;
         try {
-          reply = await llm.call(prompt); // 도구 없음(allowedTools undefined — 플래그 자체가 안 붙는다)
+          // 도구 없음(allowedTools undefined — 플래그 자체가 안 붙는다)
+          reply = strong ? await llm.callStrong(prompt) : await llm.call(prompt);
         } catch (e) {
           const limit = asLimitError(e);
           if (limit) return { kind: "limit", limit };
@@ -282,7 +281,27 @@ export function createAffiliationsRunners(deps: AffiliationsRunnerDeps = REAL_DE
         callStreak = 0;
         // 공급자가 답했다 — 이 논문의 호출 실패 연속은 끊긴다(답을 못 읽었어도: 그쪽 몫은 실패 기록의 attempts가 센다).
         await noteUnitSuccess(ctx.db, JOB, t.id, ctx.log);
-        const parsed = parsePrintedAnswer(reply.text, printedPositions(listed));
+        return { kind: "reply", reply };
+      };
+
+      /** 쪽 하나를 LLM에 읽힌다(호출 규율은 ask). 실패 기록은 부른 쪽이 갈래에 맞게 남긴다. */
+      const readPage = async (t: Target, page: string, listed: ListedAuthor[], authorCount: number): Promise<ReadOutcome> => {
+        // 첫 쪽 자르기(PRINTED_FIRST_PAGE_MAX)는 buildPrintedPrompt가 한다 — 잘렸다는 표시도 그쪽이 붙인다.
+        const prompt = buildPrintedPrompt({ title: t.title, firstPage: page, authors: listed, authorCount });
+        const first = await ask(t, prompt, false);
+        if (first.kind !== "reply") return first;
+        let reply = first.reply;
+        let parsed = parsePrintedAnswer(reply.text, printedPositions(listed));
+        // 어려우면 큰 모델로 다시(2026-11-26 — reports/llm-policy 시험: 빠른 모델이 첫 쪽의 연구소 표기를 "소속 없음"으로 읽었다) — 못 읽은 답·
+        // "첫 쪽에 소속 없음"이면 같은 프롬프트를 큰 모델로 한 번 더. 큰 모델의 답을 못 읽으면 앞 답을 쓴다. 큰 모델 호출이 실패하면 호출 실패와
+        // 같다(앞 답도 쓰지 않는다 — "소속 없음" 읽기는 다시 묻지 않으니, 쓰면 큰 모델이 볼 기회가 사라진다).
+        if (llm.canEscalate() && (!parsed.ok || !parsed.value.hasInfo)) {
+          ctx.log(`큰 모델로 다시 ${refOf(t)} — ${parsed.ok ? "첫 쪽에 소속 없음" : "못 읽은 답"}`);
+          const second = await ask(t, prompt, true);
+          if (second.kind !== "reply") return second;
+          const again = parsePrintedAnswer(second.reply.text, printedPositions(listed));
+          if (again.ok) { reply = second.reply; parsed = again; }
+        }
         return parsed.ok ? { kind: "ok", value: parsed.value, model: replyLabel(reply) } : { kind: "unparsed", error: parsed.error };
       };
 

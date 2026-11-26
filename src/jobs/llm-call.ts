@@ -38,11 +38,11 @@ import type { CallLlm, LlmReply } from "@/jobs/runners/types";
 export type ProviderSlot = { provider: LlmProvider; model: string | null; effort: string | null };
 export type LlmCallSpec = { primary: ProviderSlot; secondary: ProviderSlot | null };
 
-/** 호출 조립이 읽는 유효 정책의 칸 — 주 칸 넷 + 폴백 칸 셋. */
+/** 호출 조립이 읽는 유효 정책의 칸 — 주 칸 넷 + 폴백 칸 셋 + (있으면) 다시 물을 칸(escalation — 잡 밖 호출·옛 호출부는 없다). */
 export type LlmCallPolicy = Pick<
   EffectiveJobPolicy,
   "provider" | "fallback" | "model" | "effort" | "fallbackProvider" | "fallbackModel" | "fallbackEffort"
->;
+> & Partial<Pick<EffectiveJobPolicy, "escalation">>;
 
 /** 어휘 밖 값을 떨굴 때 알림 받는 자리(선택) — 값이 조용히 사라지지 않게 호출기가 로그 1회를 남긴다. */
 export type SlotDropHandler = (provider: LlmProvider, field: "model" | "effort", value: string) => void;
@@ -215,7 +215,10 @@ export function createLlmCaller(deps: LlmCallDeps): LlmCaller {
     call,
     forPolicy(p) {
       const spec = llmCallSpec(p, onDrop);
-      return async (prompt, opts) => call(spec, prompt, opts.allowedTools);
+      // 어려우면 큰 모델로 다시(2026-11-26) — strong 호출은 다시 물을 칸(정책 escalation = 주 공급자의 전역 칸)으로. 폴백 칸은 그대로.
+      // 칸이 없으면 strong도 잡의 칸 — 러너는 canEscalate(trackLlm)로 미리 거른다.
+      const strong = p.escalation ? llmCallSpec({ ...p, model: p.escalation.model, effort: p.escalation.effort }, onDrop) : null;
+      return async (prompt, opts) => call(opts.strong && strong ? strong : spec, prompt, opts.allowedTools);
     },
   };
 }

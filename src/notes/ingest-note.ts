@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { papers, paperNotes, classifyInbox } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { parseNoteOutput, parseSuggestOutput, SUMMARY_KEY, type NoteProposal, type NoteSections } from "./types";
+import { parseNoteOutput, parseSuggestOutput, SUMMARY_KEY, type NoteOutput, type NoteProposal, type NoteSections } from "./types";
 import { verifyAnchors } from "./verify-anchors";
 import { nonKoreanSections } from "./language";
 import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION } from "./prompts";
@@ -18,6 +18,31 @@ export function sourceHashOf(fullText: string | null): string {
   return createHash("sha256").update(fullText ?? "").digest("hex").slice(0, 32);
 }
 
+/** 노트 답을 저장할 수 있나 — 답 탓의 실패(형식 · 한국어가 아닌 절)는 사유로 돌려준다. ingestNote가 이 사유로 던지고(기존 노트는 그대로 ·
+ *  잡이 실패로 세어 다시 묻는다), 잡 러너는 사유가 있으면 큰 모델로 한 번 더 묻는다(2026-11-26 — runners/note.ts). 한 규칙 한 자리. */
+export function readNoteAnswer(raw: string): { ok: true; out: NoteOutput } | { ok: false; error: string } {
+  let out: NoteOutput;
+  try {
+    out = parseNoteOutput(raw);
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+  // 한국어가 아닌 절(일본어·중국어 — language.ts)이 있으면 저장하지 않는다.
+  const foreign = nonKoreanSections({ [SUMMARY_KEY]: out.summary, ...out.sections });
+  if (foreign.length > 0) return { ok: false, error: `노트가 한국어가 아니다(일본어·중국어 절: ${foreign.join(", ")}) — 저장하지 않고 다시 묻는다` };
+  return { ok: true, out };
+}
+
+/** 연결 제안 답을 읽을 수 있나(형식) — ingestSuggestions가 던지는 자리와 같은 파서. 못 읽으면 사유, 읽히면 null(큰 모델로 다시 — 2026-11-26). */
+export function suggestAnswerProblem(raw: string): string | null {
+  try {
+    parseSuggestOutput(raw);
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
 export async function ingestNote(
   db: Db,
   paperId: string,
@@ -28,10 +53,9 @@ export async function ingestNote(
 ): Promise<void> {
   const [paper] = await db.select({ pages: papers.pages, fullText: papers.fullText }).from(papers).where(eq(papers.id, paperId));
   if (!paper) throw new Error(`paper ${paperId} not found`);
-  const out = parseNoteOutput(raw);
-  // 한국어가 아닌 절(일본어·중국어 — language.ts)이 있으면 저장하지 않는다 — 기존 노트는 그대로 두고 잡이 실패로 세어 다시 묻는다.
-  const foreign = nonKoreanSections({ [SUMMARY_KEY]: out.summary, ...out.sections });
-  if (foreign.length > 0) throw new Error(`노트가 한국어가 아니다(일본어·중국어 절: ${foreign.join(", ")}) — 저장하지 않고 다시 묻는다`);
+  const read = readNoteAnswer(raw);
+  if (!read.ok) throw new Error(read.error);
+  const out = read.out;
   const sections = {} as NoteSections;
   for (const [key, s] of Object.entries(out.sections))
     (sections as Record<string, unknown>)[key] = { ...s, anchors: verifyAnchors(s.anchors, paper.pages as string[] | null, paper.fullText) };

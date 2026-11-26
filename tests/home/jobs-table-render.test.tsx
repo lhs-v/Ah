@@ -32,7 +32,7 @@ function rowOf(id: JobId, over: Partial<JobRowView> = {}): JobRowView {
     next: {},
     policy: {
       jobId: id, enabled: true, perHour: m.defaults.perHour ?? null, intervalDays: m.defaults.intervalDays ?? null,
-      provider: "claude", fallback: true, model: null, effort: null, manualRequestedAt: null,
+      provider: "claude", fallback: true, model: null, effort: null, escalation: null, manualRequestedAt: null,
       fallbackProvider: "codex", fallbackModel: null, fallbackEffort: null,
     },
     overrides: false,

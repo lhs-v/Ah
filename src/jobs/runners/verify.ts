@@ -123,8 +123,13 @@ async function runVerifyUnit(
     const note = verifier.targetNote ? verifier.targetNote(target) : `카드 ${verifier.cardCount(target)}장`;
     ctx.log(`Pass V: ${ref} — ${note}`);
     const prompt = await verifier.buildPrompt(ctx.db, target);
-    const reply = await llm.call(prompt, verifier.allowedTools);
-    const verdict = verifier.parse(reply.text);
+    let verdict = verifier.parse((await llm.call(prompt, verifier.allowedTools)).text);
+    // 어려우면 큰 모델로 다시(2026-11-26) — 못 읽은 답·검증기가 애매하다고 본 답(escalate)이면 같은 프롬프트를 정책의 다시 물을 칸으로 한 번 더.
+    // 큰 모델의 답도 못 읽으면 앞 답(있으면)을 쓴다 — 없으면 종전처럼 파싱 실패.
+    if (llm.canEscalate() && (verdict == null || verifier.escalate?.(verdict) === true)) {
+      ctx.log(`큰 모델로 다시 ${ref} — ${verdict == null ? "못 읽은 답" : "애매한 답"}`);
+      verdict = verifier.parse((await llm.callStrong(prompt, verifier.allowedTools)).text) ?? verdict;
+    }
     if (verdict == null) {
       tally = addPassVUnparsed(tally);
       ctx.log(`파싱 실패 ${ref} — 대상 유지 · 잠시 건너뛴다`);

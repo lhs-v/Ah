@@ -45,6 +45,7 @@ export const enrichRunners: JobRunners = {
     try {
       const r = await runEnrich(ctx.db, target, {
         callLlm: (prompt, allowedTools) => llm.text(prompt, allowedTools),
+        ...(llm.canEscalate() ? { callStrong: async (prompt: string, allowedTools?: readonly string[]) => (await llm.callStrong(prompt, allowedTools)).text } : {}),
         log: ctx.log,
       });
       const tally = addEnrichResult(emptyEnrichTally(1), r);

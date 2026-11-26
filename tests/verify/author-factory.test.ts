@@ -25,6 +25,20 @@ const confirmedJson = JSON.stringify({
 });
 
 describe("createAuthorVerifier", () => {
+  // 어려우면 큰 모델로 다시(2026-11-26 — reports/llm-policy 시험: 빠른 모델과 큰 모델이 갈린 곳 = 신원이 "같은 사람"이 아닌 답 2/11).
+  it("escalate = 첫 검증(initial)에서 신원이 '같은 사람'이 아닌 답(다른 사람·애매) — 같은 사람·갱신·지금 소속 회차는 아니다", () => {
+    const v = createAuthorVerifier(deps);
+    const initial = (verdict: "confirmed" | "mismatch" | "ambiguous") => ({
+      mode: "initial" as const, identity: { verdict, s2AuthorId: null, reason: "r", evidence: [] },
+      canonicalName: null, aliases: [], currentAffiliation: null, sections: {}, links: null,
+    });
+    expect(v.escalate(initial("mismatch"))).toBe(true);
+    expect(v.escalate(initial("ambiguous"))).toBe(true);
+    expect(v.escalate(initial("confirmed"))).toBe(false);
+    expect(v.escalate({ mode: "refresh", sections: {}, changes: [], currentAffiliation: null, links: null })).toBe(false);
+    expect(v.escalate({ mode: "affiliation", currentAffiliation: null })).toBe(false);
+  });
+
   it("등록: VERIFIER_FACTORIES = [benchmark, author, institution, citation, venue] · name/allowedTools/targetLabel/cardCount/targetNote", async () => {
     expect(VERIFIER_FACTORIES.map((f) => f(deps).name)).toEqual(["benchmark", "author", "institution", "citation", "venue"]);
     const v = createAuthorVerifier(deps);

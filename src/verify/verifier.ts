@@ -142,6 +142,9 @@ export type Verifier<T, V> = {
    *  않는다 — 사람이 이긴 것은 실패가 아니다. 훅 자체의 예외는 러너가 삼키고 로그만 남긴다(훅이
    *  회차를 죽이거나 실패를 두 번 세면 안 된다). 미구현 = 무동작. */
   noteAttempt?(db: Db, target: T, cause: "unparsed" | "failed"): Promise<void>;
+  /** (옵셔널 — 어려우면 큰 모델로 다시, 2026-11-26) 읽힌 답이 애매해 큰 모델에 한 번 더 물을 답인가. 러너가 잡 정책에 다시 물을 칸이
+   *  있을 때만 부르고(못 읽은 답은 이 훅 없이도 다시 묻는다), 큰 모델의 답이 읽히면 그 답을 적용한다. 미구현 = 못 읽은 답만 다시 묻는다. */
+  escalate?(verdict: V): boolean;
 };
 
 /** 검증기 조립에 주입되는 외부 의존 묶음 — 러너가 실전 기본값(defaultHttpCheck·s2AuthorExists)을 닫아
