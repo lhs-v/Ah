@@ -40,16 +40,12 @@ export type EventGroup = {
   older: EventItem[];
 };
 
-/** 묶기 선택 — 시안 ?group=0(하나씩 보기)은 merge false. 기본은 묶는다. */
-export type GroupOpts = { merge?: boolean };
-
 /** 소식 → 줄(논문·종류로 묶음). 입력은 최신 순(loadRecentEvents) — 줄 순서도 각 줄의 최신 소식 순이다. */
-export function groupEvents(events: RecentEvent[], now: number, from: string, opts: GroupOpts = {}): EventGroup[] {
-  const merge = opts.merge ?? true;
+export function groupEvents(events: RecentEvent[], now: number, from: string): EventGroup[] {
   const byKey = new Map<string, EventGroup>();
   const sorted = [...events].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   for (const e of sorted) {
-    const key = merge ? `${e.paperId}|${e.kind}` : e.id;
+    const key = `${e.paperId}|${e.kind}`;
     const item: EventItem = { id: e.id, what: eventWhat(e), ...whenOf(e.createdAt, now) };
     const g = byKey.get(key);
     if (g) { g.older.push(item); continue; }
@@ -91,8 +87,7 @@ function feedSummary(items: FeedItem[]): string {
 }
 
 /** 절 이력 → 줄. 입력은 최신 순(recentEntityRevisions). 바로 앞 줄과 같은 엔티티·주체이고 그 줄의 첫 행과 틈 안이면 그 줄에 붙인다. */
-export function groupFeedRows(rows: FeedRow[], now: number, from: string, opts: GroupOpts = {}): FeedGroup[] {
-  const merge = opts.merge ?? true;
+export function groupFeedRows(rows: FeedRow[], now: number, from: string): FeedGroup[] {
   const out: FeedGroup[] = [];
   let open: { g: FeedGroup; kindSlug: string; head: number } | null = null;
   for (const r of rows) {
@@ -104,7 +99,7 @@ export function groupFeedRows(rows: FeedRow[], now: number, from: string, opts: 
       reason: r.actor === "llm" ? r.reason : null,
       source: r.actor === "llm" ? r.sourcePaperTitle : null,
     };
-    if (merge && open && open.kindSlug === kindSlug && Math.abs(open.head - t) <= FEED_GROUP_GAP_MS) {
+    if (open && open.kindSlug === kindSlug && Math.abs(open.head - t) <= FEED_GROUP_GAP_MS) {
       open.g.items.push(item);
     } else {
       const g: FeedGroup = {

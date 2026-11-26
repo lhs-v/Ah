@@ -89,15 +89,22 @@ describe("줄 부품의 꼴(소스) — 이동이 끝나지 않던 원인과 미
 
 describe("드릴다운 페이지 구조(소스)", () => {
   it.each([
-    ["events", "loadRecentEvents(db, EVENTS_DAYS, DRILL_LIMIT)", "countEventsInWindow(db, EVENTS_DAYS)", 'tFull("events")', 'groupEvents(events, now, "/status/events", { merge })', "<EventRows "],
-    ["feed", "recentEntityRevisions(db, DRILL_LIMIT)", "countEntityRevisions(db)", 'tFull("pageUpdates")', 'groupFeedRows(rows, now, "/status/feed", { merge })', "<FeedRows "],
-  ])("/status/%s — force-dynamic · 견주기(표) main · 백링크 backTarget(from, \"/status\") · 상한 읽기 + 전체 셈 · 재료 → 클라 줄 · 시안 ?group=0", (dir, load, count, h1, group, rows) => {
+    ["events", "loadRecentEvents(db, EVENTS_DAYS, DRILL_LIMIT)", "countEventsInWindow(db, EVENTS_DAYS)", 'tFull("events")', 'groupEvents(events, now, "/status/events")', "<EventRows "],
+    ["feed", "recentEntityRevisions(db, DRILL_LIMIT)", "countEntityRevisions(db)", 'tFull("pageUpdates")', 'groupFeedRows(rows, now, "/status/feed")', "<FeedRows "],
+  ])("/status/%s — force-dynamic · 견주기(표) main · 백링크 backTarget(from, \"/status\") · 상한 읽기 + 전체 셈 · 재료 → 클라 줄 · 묶어 보기 한 벌", (dir, load, count, h1, group, rows) => {
     const src = read(dir, "page.tsx");
     expect(src).toContain('export const dynamic = "force-dynamic";');
     expect(src).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD, display: "flex", flexDirection: "column", gap: GAP.block }}>');
     expect(src).toContain('backTarget(from, "/status")');
     expect(src).toContain("{backLabel(back)}");
-    for (const s of [load, count, h1, group, rows, "drillCountText(total, ", 'const merge = group !== "0";', "<GroupToggle "]) expect(src).toContain(s);
+    for (const s of [load, count, h1, group, rows, "drillCountText(total, "]) expect(src).toContain(s);
+    // 시안 ?group=0(하나씩 보기)은 2026-11-26 사용자 "추천대로 해주고"로 걷었다 — 주소 값도 토글도 남기지 않는다.
+    for (const s of ["group?: string", "GroupToggle", "merge"]) expect(src).not.toContain(s);
+  });
+  it("시안 부품·묶기 갈래가 없다 — group-toggle.tsx 없음 · change-groups.ts에 merge 갈래 없음", () => {
+    expect(fs.existsSync(path.join(process.cwd(), "src", "app", "status", "group-toggle.tsx"))).toBe(false);
+    const groups = fs.readFileSync(path.join(process.cwd(), "src", "app", "status", "change-groups.ts"), "utf8");
+    for (const s of ["GroupOpts", "merge", "group=0"]) expect(groups).not.toContain(s);
   });
   it("상한·창·건수 문구", () => {
     expect(DRILL_LIMIT).toBe(500);

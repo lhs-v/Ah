@@ -54,19 +54,6 @@ describe("변경 소식 — 같은 논문·같은 종류는 한 줄(최신 + 지
   });
 });
 
-describe("시안 ?group=0 — 묶지 않고 하나씩(같은 재료 꼴)", () => {
-  it("소식·절 이력 하나가 한 줄 · 지난 소식 없음", () => {
-    const evs = [ev("a1", "A", "citation_surge", "x", 1), ev("a2", "A", "citation_surge", "y", 2)];
-    const flat = groupEvents(evs, NOW, "/status/events", { merge: false });
-    expect(flat.map((g) => g.latest.what)).toEqual(["x", "y"]);
-    expect(flat.every((g) => g.older.length === 0)).toBe(true);
-    expect(new Set(flat.map((g) => g.key)).size).toBe(2);
-    const rows = groupFeedRows([fr("k", "definition", 5), fr("k", "usage", 5)], NOW, "/status/feed", { merge: false });
-    expect(rows.map((g) => g.sections)).toEqual([["정의·핵심 아이디어"], ["서재에서의 쓰임"]]);
-    expect(new Set(rows.map((g) => g.key)).size).toBe(2);
-  });
-});
-
 describe("페이지 갱신 — 한 페이지를 한 번에 고친 절들은 한 줄", () => {
   it("같은 엔티티·같은 주체가 묶음 틈(FEED_GROUP_GAP_MS) 안이면 한 줄 · 절 이름은 쓴 순서 · 요약은 행위별 수", () => {
     const groups = groupFeedRows([
