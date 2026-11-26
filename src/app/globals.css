@@ -475,3 +475,70 @@ details[open] > summary.pl-manage::before { content: "▾"; }
   .pa-name { flex-basis: 100%; padding-top: 4px; }
   .pa-name > .pa-dot { display: none; }
 }
+
+/* /status 변경 소식·페이지 갱신 줄(2026-11-26 — app/status/change-log.tsx · 사용자 "논문 보다 무엇이 중요하지 않을까?"). 첫 자리 = 무엇이 바뀌었나 —
+   자르지 않고 낱말 단위로 접는다(keep-all). 논문·근거·때는 덧말이라 먼저 줄어든다(한 줄 말줄임). 폭은 칸으로 가른다(컨테이너 질의 — /status 오른쪽
+   열은 1440에서도 좁다): 760 이상 = 한 줄 표(무엇 | 논문·근거 | 때 — 줄 높이 32 = TABLE_ROW_H), 아래 = 두 줄(무엇 / 덧말 · 때 — 누르는 높이 44 =
+   TOUCH_TARGET). 글자 13 = FS[0] · 머리 낱말 11 = FS_BADGE · 간격 8 = GAP.inner · 12 = 칸 사이(home-scale.ts 정본). */
+.cl-list { container-type: inline-size; word-break: keep-all; font-size: 13px; }
+.cl-row {
+  display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 2px; align-content: center;
+  min-height: 44px; padding: 6px 8px; box-sizing: border-box; border-bottom: 1px solid var(--border);
+}
+.cl-what { min-width: 0; color: var(--text); line-height: 1.5; }
+.cl-kind { font-size: 11px; color: var(--muted); margin-right: 8px; white-space: nowrap; }
+.cl-name { color: var(--link); text-decoration: none; margin-right: 8px; }
+.cl-sum { margin-right: 8px; }
+.cl-secs { color: var(--muted); }
+.cl-more {
+  margin-left: 8px; padding: 0 4px; border: 0; background: transparent; font: inherit; font-size: 11px; color: var(--link); cursor: pointer; white-space: nowrap;
+}
+.cl-meta { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--muted); }
+.cl-link, .cl-src { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cl-link { color: var(--link); text-decoration: none; }
+.cl-when { flex: 0 0 auto; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cl-older { grid-column: 1 / -1; list-style: none; margin: 4px 0 2px; padding: 0 0 0 12px; border-left: 2px solid var(--border); color: var(--muted); line-height: 1.6; }
+.cl-sec { color: var(--text); }
+.cl-empty { display: flex; align-items: center; min-height: 32px; padding: 0 8px; color: var(--muted); }
+.cl-filter { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
+.cl-filter > button {
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; background: transparent;
+  font: inherit; color: var(--muted); cursor: pointer;
+}
+.cl-filter > button[aria-pressed="true"] { color: var(--text); border-color: var(--text); background: var(--surface); }
+@container (min-width: 760px) {
+  .cl-row { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) auto; column-gap: 12px; align-items: center; min-height: 32px; padding: 4px 8px; }
+  .cl-row > .cl-meta { display: contents; }
+}
+@container (max-width: 599px) {
+  .cl-filter > button { min-height: 44px; }
+}
+
+/* /status 대기열·지표 격자(2026-11-26) — 넓은 칸은 열 수 = 인박스 흐름 수(--st-cols — status-view가 STREAM_KEYS 길이를 넣는다)로 한 줄. 좁은 칸에서
+   여섯 열이면 칸이 60px라 흐름·지표 이름("수집 복구·메타 확인"·"노트 생성 대기")이 잘렸다 — 600 이상 3열 · 아래 2열로 접는다. 간격 8 = GAP.inner. */
+.st-queue { container-type: inline-size; }
+.st-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@container (min-width: 600px) { .st-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container (min-width: 1000px) { .st-tiles { grid-template-columns: repeat(var(--st-cols), minmax(0, 1fr)); } }
+
+/* /status 실행 이력 줄(2026-11-26) — 넓은 칸은 한 줄 표(언제 152 · 무엇 80 · 결과 --st-status-w(STATUS_COL_W) · 소요 60 · 요약 — 열 순서 = 중요도),
+   600 아래는 두 줄(무엇 · 결과 · 소요 / 요약 · 언제). 고정 칸 합 452px가 460 화면의 칸(428)을 넘어 페이지가 478px로 넓어졌다(폰 브라우저가 화면을
+   줄여 보여 누른 자리가 어긋났다). 줄 높이 32 = TABLE_ROW_H · 좁으면 44 = TOUCH_TARGET · 글자 13 = FS[0] · 머리 11 = FS_BADGE · 간격 8 = GAP.inner. */
+.st-runs { container-type: inline-size; font-size: 13px; }
+.st-run { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 0 8px; border-bottom: 1px solid var(--border); }
+.st-run.st-head { font-size: 11px; color: var(--muted); }
+.st-run > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-when { flex: 0 0 152px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.st-label { flex: 0 0 80px; }
+.st-status { flex: 0 0 var(--st-status-w); }
+.st-dur { flex: 0 0 60px; text-align: right; font-variant-numeric: tabular-nums; }
+.st-sum { flex: 1 1 auto; color: var(--muted); }
+@container (max-width: 599px) {
+  .st-run.st-head { display: none; }
+  .st-run { display: grid; grid-template-columns: auto auto minmax(0, 1fr); grid-template-areas: "label status dur" "sum sum when"; column-gap: 8px; row-gap: 2px; min-height: 44px; padding: 6px 8px; }
+  .st-label { grid-area: label; }
+  .st-status { grid-area: status; }
+  .st-dur { grid-area: dur; justify-self: end; }
+  .st-sum { grid-area: sum; }
+  .st-when { grid-area: when; justify-self: end; }
+}

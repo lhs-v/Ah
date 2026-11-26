@@ -1,7 +1,7 @@
 /**
  * /status 한 화면(2026-10-19 — 목적 "상태 살피기") 정적 렌더. 페이지는 async 서버 컴포넌트라 본문(StatusBody)을 떼어 여기서 렌더한다.
  * 계약: ① 절 여덟이 격자 자리에 선다(전폭 셋 → 2열 둘: 실행 이력 | 변경 소식 + 페이지 갱신 · 처리 실패 | DB 관리)
- *       ② 실행 이력은 최근 5건 고정 — 접힘(details) 없음 ③ 변경 소식·페이지 갱신은 2건 + "모두 보기 N →"(드릴다운)
+ *       ② 실행 이력은 최근 5건 고정 — 접힘(details) 없음 ③ 변경 소식·페이지 갱신은 2줄(페이지가 묶은 재료 — change-groups.ts) + "모두 보기 N →"(드릴다운)
  *       ④ 0건이어도 제목 + "없음"(자리가 사라지면 격자가 흔들린다) ⑤ aborted 행의 소요는 "—", 결과는 "중단(프로세스 종료)"
  *       ⑥ 대기열 타일은 흐름 수(여섯)만큼의 열 한 줄.
  */
@@ -16,6 +16,7 @@ import type { RunView } from "@/jobs/view";
 import type { RecentEvent } from "@/events/paper-events";
 import type { FeedRow } from "@/classify/entity-history";
 import { notAskedLine } from "@/authors/worth-asking";
+import { groupEvents, groupFeedRows } from "@/app/status/change-groups";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 const NOW = Date.parse("2026-10-19T03:00:00Z");
@@ -43,9 +44,10 @@ function props(over: Partial<StatusBodyProps> = {}): StatusBodyProps {
     freshness: [{ source: "s2", label: "S2", intervalDays: 7, lastOk: new Date(NOW), lastPartial: false, daysAgo: 1, dueInDays: 6, status: "fresh" }],
     runs: Array.from({ length: 8 }, (_, i) => run(i + 1)),
     runsMore: 50,
-    events: Array.from({ length: 5 }, (_, i) => event(i + 1)),
+    // 페이지(status/page.tsx)와 같은 길 — 묶고 앞 PREVIEW_ROWS줄.
+    eventGroups: groupEvents(Array.from({ length: 5 }, (_, i) => event(i + 1)), NOW, "/status").slice(0, PREVIEW_ROWS),
     eventsTotal: 118,
-    feed: Array.from({ length: 5 }, (_, i) => feedRow(i + 1)),
+    feedGroups: groupFeedRows(Array.from({ length: 5 }, (_, i) => feedRow(i + 1)), NOW, "/status").slice(0, PREVIEW_ROWS),
     feedTotal: 1387,
     failedPapers: [],
     ...over,
@@ -68,10 +70,9 @@ describe("StatusBody — 한 화면 배치", () => {
     expect(colGroups(html)).toEqual([["runs", "events", "feed"], ["failed", "db"]]);
   });
 
-  it("대기열 — 흐름 타일은 흐름 수만큼의 열 한 줄, 그 아래 지표 칸이 같은 열(한 줄 칸 — 행 높이 32)", () => {
+  it("대기열 — 흐름 타일은 (넓은 칸에서) 흐름 수만큼의 열 한 줄, 그 아래 지표 칸이 같은 열(한 줄 칸 — 행 높이 32) · 열 수는 --st-cols로(globals.css .st-tiles가 좁은 칸에서 접는다)", () => {
     const html = render(props());
-    const grid = `grid-template-columns:repeat(${STREAM_KEYS.length}, minmax(0, 1fr))`;
-    expect(html.split(grid).length - 1).toBe(2);
+    expect(html.split(`class="st-tiles" style="--st-cols:${STREAM_KEYS.length}`).length - 1).toBe(2);
     expect(STREAM_KEYS.length).toBe(6);
     const queue = html.split('data-status-sec="freshness"')[0];
     expect(queue).toContain("data-status-metrics");
@@ -103,7 +104,7 @@ describe("StatusBody — 한 화면 배치", () => {
   });
 
   it("0건이어도 제목 + '없음' — 변경 소식·페이지 갱신·처리 실패", () => {
-    const html = render(props({ events: [], eventsTotal: 0, feed: [], feedTotal: 0 }));
+    const html = render(props({ eventGroups: [], eventsTotal: 0, feedGroups: [], feedTotal: 0 }));
     expect(html).toContain("변경 소식 (Events)");
     expect(html).toContain("페이지 갱신");
     expect(html.match(/>없음</g) ?? []).toHaveLength(2);
@@ -116,7 +117,7 @@ describe("StatusBody — 한 화면 배치", () => {
     const html = render(props({ runs: [aborted] }));
     expect(html).toContain(">중단(프로세스 종료)<");
     expect(html).not.toContain("1200분");
-    expect(html).toMatch(/text-align:right;font-variant-numeric:tabular-nums;color:var\(--muted\)">—</);
+    expect(html).toContain('<span class="st-dur" style="color:var(--muted)">—</span>');
   });
 
   it("🔴 사람에게 묻지 않고 둔 저자 일 한 줄(2026-11-24) — 대기열 절 안 지표 칸 아래 · 보조 글 · 링크 없음 · 없으면 줄도 없다", () => {

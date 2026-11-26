@@ -71,14 +71,29 @@ describe("/status — 폭 CONTENT_MAX_W(옛 900) · 3묶음: 여백·간격·글
     expect(body).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD, display: "flex", flexDirection: "column", gap: GAP.block }}>');
     expect(text).toMatch(/import \{ CONTENT_MAX_W, FS, GAP, PAGE_PAD \} from "@\/app\/home\/home-scale"/);
   });
-  it("타일 격자 = 흐름 수의 열(repeat(STREAM_KEYS.length)) · gap GAP.inner · 수치 FS[2] · 카드 RADIUS · 절 제목 SECTION_H2 넷(+ SectionHead 셋) · 이력 행 LINE_ROW(entity-feed 정본)", () => {
-    expect(viewBody).toContain('gridTemplateColumns: `repeat(${STREAM_KEYS.length}, minmax(0, 1fr))`, gap: GAP.inner');
+  it("타일 격자 = 넓은 칸에서 흐름 수의 열(--st-cols = STREAM_KEYS.length) · 좁은 칸은 3열·2열로 접힘(2026-11-26 — 460에서 칸 60px라 흐름 이름이 잘렸다) · 수치 FS[2] · 카드 RADIUS · 절 제목 SECTION_H2 넷(+ SectionHead 셋)", () => {
+    expect(viewBody).toContain('const TILE_COLS = { "--st-cols": STREAM_KEYS.length } as React.CSSProperties;');
+    expect(viewBody).toContain('<div className="st-tiles" style={TILE_COLS}>');
+    expect(viewBody).toContain('className="st-tiles" style={{ ...TILE_COLS, marginTop: GAP.inner }}');
     expect(viewBody).toContain("fontSize: FS[2], fontWeight: 600, fontVariantNumeric: \"tabular-nums\"");
     expect(viewBody).toContain("borderRadius: RADIUS");
     expect(viewBody.match(/<h2 style=\{SECTION_H2\}/g)).toHaveLength(4);
-    expect(viewBody).toContain("<div style={LINE_ROW}>");
-    expect(view).toMatch(/import \{ EntityFeedSection, LINE_ROW, RUN_PREVIEW_ROWS, SECTION_H2, SectionHead, clip, timeCell \} from "\.\/entity-feed"/);
-    expect(view).toMatch(/import \{ FS, FS_BADGE, GAP, RADIUS, TABLE_ROW_H \} from "@\/app\/home\/home-scale"/);
+    expect(view).toMatch(/import \{ EntityFeedSection, RUN_PREVIEW_ROWS, SECTION_H2, SectionHead, clip \} from "\.\/entity-feed"/);
+    const css = src("app", "globals.css");
+    expect(css).toContain(".st-queue { container-type: inline-size; }");
+    expect(css).toMatch(/\.st-tiles \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); gap: 8px; \}/);
+    expect(css).toContain("@container (min-width: 600px) { .st-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }");
+    expect(css).toContain("@container (min-width: 1000px) { .st-tiles { grid-template-columns: repeat(var(--st-cols), minmax(0, 1fr)); } }");
+  });
+  it("실행 이력 줄 = CSS 한 벌(.st-run) — 넓은 칸은 한 줄 표(언제 152 · 무엇 80 · 결과 STATUS_COL_W · 소요 60 · 요약), 600 아래는 두 줄(2026-11-26 — 고정 칸 합 452 > 460 화면 칸 428, 페이지가 478로 넓어졌다)", () => {
+    expect(viewBody).toContain('<div className="st-run st-head">');
+    expect(viewBody).toContain('<div className="st-run">');
+    expect(viewBody).toContain('const RUN_VARS = { "--st-status-w": `${STATUS_COL_W}px` } as React.CSSProperties;');
+    expect(viewBody).toContain('<div className="st-runs" style={RUN_VARS}>');
+    expect(viewBody).not.toContain("LINE_ROW");
+    const css = src("app", "globals.css");
+    for (const rule of [".st-when { flex: 0 0 152px;", ".st-label { flex: 0 0 80px;", ".st-status { flex: 0 0 var(--st-status-w);", ".st-dur { flex: 0 0 60px;"]) expect(css).toContain(rule);
+    expect(css).toMatch(/@container \(max-width: 599px\) \{\n  \.st-run\.st-head \{ display: none; \}\n  \.st-run \{ display: grid;/);
   });
   it("옛 리터럴이 없다 — '1rem'·gap 20·gap 10·22·12.5·fontSize 15/12/10/14·radius 8·두 줄 시각 84px · 접힘(details·VISIBLE_RUNS)", () => {
     for (const b of [body, viewBody]) {
@@ -87,15 +102,12 @@ describe("/status — 폭 CONTENT_MAX_W(옛 900) · 3묶음: 여백·간격·글
       }
     }
   });
-  it("entity-feed.tsx — SECTION_H2는 FS_BADGE·자간 0.8·대문자, LINE_ROW는 TABLE_ROW_H·GAP.inner, 시각 칸 152 한 줄 병기 · 옛 15·12·10·84px 없음", () => {
+  it("entity-feed.tsx — SECTION_H2는 FS_BADGE·자간 0.8·대문자 · 옛 줄 상수(LINE_ROW·TIME_COL_W·timeCell·compactTimeCell)는 걷었다(2026-11-26 — 줄 꼴은 globals.css .cl-*·.st-run)", () => {
     const feed = src("app", "status", "entity-feed.tsx");
     const fb = code(feed);
     expect(fb).toContain("fontSize: FS_BADGE, fontWeight: 600, letterSpacing: 0.8, textTransform: \"uppercase\"");
-    expect(fb).toContain("minHeight: TABLE_ROW_H, padding: `0 ${GAP.inner}px`");
-    expect(fb).toContain("export const TIME_COL_W = 152;");
-    // 좁은 열(/status 오른쪽 38%)의 시각 칸은 홈 목록 행과 같은 LIST_TIME_W(2026-10-19 한 화면).
-    expect(fb).toContain("flex: `0 0 ${LIST_TIME_W}px`");
-    expect(feed).toMatch(/import \{ FS, FS_BADGE, GAP, LIST_TIME_W, TABLE_ROW_H \} from "@\/app\/home\/home-scale"/);
+    for (const gone of ["LINE_ROW", "TIME_COL_W", "timeCell", "compactTimeCell"]) expect({ gone, has: fb.includes(gone) }).toEqual({ gone, has: false });
+    expect(feed).toMatch(/import \{ FS, FS_BADGE, GAP \} from "@\/app\/home\/home-scale"/);
     for (const bad of ["fontSize: 15", "fontSize: 12", "fontSize: 10", "84px", "0.45rem"]) expect({ bad, has: fb.includes(bad) }).toEqual({ bad, has: false });
   });
   it("db-admin.tsx — 글자 FS[0]/FS_BADGE·모서리 RADIUS·간격 GAP.inner(옛 12·11·radius 8·6·gap 6·10 없음; 입력·버튼의 rem 안쪽 여백은 컨트롤 치수라 그대로)", () => {

@@ -16,8 +16,7 @@
 import Link from "next/link";
 import type { FreshnessCard, Freshness } from "@/ops/schedule";
 import type { FailedPaper } from "@/ops/status-data";
-import type { RecentEvent } from "@/events/paper-events";
-import type { FeedRow } from "@/classify/entity-history";
+import type { EventGroup, FeedGroup } from "./change-groups";
 import type { RunView } from "@/jobs/view";
 import { STREAM_KEYS } from "@/inbox/streams";
 import { withFrom } from "@/app/nav-back";
@@ -27,7 +26,7 @@ import { FS, FS_BADGE, GAP, RADIUS, TABLE_ROW_H } from "@/app/home/home-scale";
 import RetryButton from "../retry-button";
 import DbAdmin from "./db-admin";
 import { STATUS_COL_W, fmtRunDuration, runStatusView } from "./jobs/labels";
-import { EntityFeedSection, LINE_ROW, RUN_PREVIEW_ROWS, SECTION_H2, SectionHead, clip, timeCell } from "./entity-feed";
+import { EntityFeedSection, RUN_PREVIEW_ROWS, SECTION_H2, SectionHead, clip } from "./entity-feed";
 import { EventsSection } from "./events-feed";
 
 const COLOR: Record<Freshness, string> = {
@@ -39,9 +38,9 @@ const STATUS_LABEL: Record<Freshness, string> = { fresh: "신선", warn: "주의
 
 export type QueueItem = { label: string; n: number; href: string | null; hint?: string };
 
-/** 대기열·지표 격자 — 열 수 = 인박스 흐름 수(STREAM_KEYS — 여섯). 흐름 타일이 한 줄에 서고, 아래 지표 칸이 같은 열에 맞춰 선다.
- *  본문 1120 − 여백 32 − 간격 GAP.inner×5 = 1048 → 칸 ≈ 175(옛 auto-fill 150 — 19장이 4줄이던 자리). */
-const TILE_GRID: React.CSSProperties = { display: "grid", gridTemplateColumns: `repeat(${STREAM_KEYS.length}, minmax(0, 1fr))`, gap: GAP.inner };
+/** 대기열·지표 격자(globals.css .st-tiles) — 넓은 칸은 열 수 = 인박스 흐름 수(STREAM_KEYS — 여섯 · --st-cols로 넣는다)라 흐름 타일이 한 줄에 서고,
+ *  아래 지표 칸이 같은 열에 맞춰 선다(본문 1120 − 여백 32 − 간격 GAP.inner×5 = 1048 → 칸 ≈ 175). 좁은 칸은 3열·2열로 접는다(2026-11-26). */
+const TILE_COLS = { "--st-cols": STREAM_KEYS.length } as React.CSSProperties;
 /** 타일·카드 공통 — 모서리 RADIUS, 안쪽 여백 위아래 한 칸·좌우 두 칸(글자가 가로로 읽히니 좌우가 넉넉 — 버튼 BUTTON_PAD_X 16과 같은 값). */
 const card: React.CSSProperties = { background: "var(--surface)", border: "1px solid var(--border)", borderRadius: RADIUS, padding: `${GAP.inner}px ${GAP.inner * 2}px` };
 
@@ -74,27 +73,22 @@ function MetricCell({ q }: { q: QueueItem }) {
     : <div title={title} style={style}>{body}</div>;
 }
 
-/** 실행 이력 열(시각 칸은 timeCell) — 열 순서 = 중요도(언제 → 무엇이 → 결과 → 소요 → 요약). 무엇 80·소요 60("12분 34초")은 그 칸의 가장 긴
- *  글자가 한 줄에 드는 폭, 결과는 STATUS_COL_W(5어휘 중 가장 긴 "중단(프로세스 종료)" — labels.ts 산식). 머리와 행이 같은 값을 쓴다. */
-const RUN_COL = {
-  label: { flex: "0 0 80px" },
-  status: { flex: `0 0 ${STATUS_COL_W}px` },
-  duration: { flex: "0 0 60px", textAlign: "right", fontVariantNumeric: "tabular-nums" },
-} as const satisfies Record<string, React.CSSProperties>;
+/** 실행 이력 줄(globals.css .st-run) — 열 순서 = 중요도(언제 → 무엇이 → 결과 → 소요 → 요약). 무엇 80·소요 60("12분 34초")은 그 칸의 가장 긴
+ *  글자가 한 줄에 드는 폭, 결과는 STATUS_COL_W(5어휘 중 가장 긴 "중단(프로세스 종료)" — labels.ts 산식 · --st-status-w로 넣는다). 머리와 줄이 같은 칸을
+ *  쓴다. 600 아래 칸은 두 줄(무엇 · 결과 · 소요 / 요약 · 언제 — 2026-11-26: 고정 칸 합이 460 화면 칸을 넘어 페이지가 넓어졌다). */
+const RUN_VARS = { "--st-status-w": `${STATUS_COL_W}px` } as React.CSSProperties;
 
 function RunLine({ r, now }: { r: RunView; now: number }) {
   // 상태는 5어휘(labels.runStatusView) — 잡 관리 이력 표와 같은 말. 행은 T8 RunView 한 벌(R18) — 라벨·요약·소요는 toRunView가 채워 온다.
   const st = runStatusView(r.status, r.finishedAt);
   const started = new Date(r.startedAt);
   return (
-    <div style={LINE_ROW}>
-      <span style={timeCell}>{fmtWhen(started, now)} · {fmtAbs(started)}</span>
-      <span style={{ ...RUN_COL.label, color: "var(--text)", ...clip }}>{r.label}</span>
-      <span style={{ ...RUN_COL.status, color: st.color, ...clip }}>{st.label}</span>
-      <span style={{ ...RUN_COL.duration, color: "var(--muted)" }}>{fmtRunDuration(r.durationMs, r.finishedAt, r.status)}</span>
-      <span style={{ flex: "1 1 auto", minWidth: 0, color: "var(--muted)", ...clip }} title={r.summary}>
-        {r.summary}
-      </span>
+    <div className="st-run">
+      <span className="st-when">{fmtWhen(started, now)} · {fmtAbs(started)}</span>
+      <span className="st-label" style={{ color: "var(--text)" }}>{r.label}</span>
+      <span className="st-status" style={{ color: st.color }}>{st.label}</span>
+      <span className="st-dur" style={{ color: "var(--muted)" }}>{fmtRunDuration(r.durationMs, r.finishedAt, r.status)}</span>
+      <span className="st-sum" title={r.summary}>{r.summary}</span>
     </div>
   );
 }
@@ -111,9 +105,9 @@ export type StatusBodyProps = {
   runs: RunView[];
   /** "모두 보기 N →"의 N — /status/jobs 이력 표가 보이는 행 수(min(전체, 상한)). */
   runsMore: number;
-  events: RecentEvent[];
+  eventGroups: EventGroup[];
   eventsTotal: number;
-  feed: FeedRow[];
+  feedGroups: FeedGroup[];
   feedTotal: number;
   failedPapers: FailedPaper[];
 };
@@ -128,11 +122,13 @@ export function StatusBody(p: StatusBodyProps) {
           같은 묶음 — 제목 하나·절 간격 하나를 아껴 한 화면 예산 안에 든다). */}
       <section data-status-sec="queue">
         <h2 style={SECTION_H2}>대기열</h2>
-        <div style={TILE_GRID}>
-          {p.streams.map((q) => <QueueCard key={q.label} q={q} />)}
-        </div>
-        <div data-status-metrics="" style={{ ...TILE_GRID, marginTop: GAP.inner }}>
-          {p.metrics.map((q) => <MetricCell key={q.label} q={q} />)}
+        <div className="st-queue">
+          <div className="st-tiles" style={TILE_COLS}>
+            {p.streams.map((q) => <QueueCard key={q.label} q={q} />)}
+          </div>
+          <div data-status-metrics="" className="st-tiles" style={{ ...TILE_COLS, marginTop: GAP.inner }}>
+            {p.metrics.map((q) => <MetricCell key={q.label} q={q} />)}
+          </div>
         </div>
         {/* 묻지 않고 둔 저자 일(2026-11-24) — 인박스 저자 흐름 수 밖의 판단 대기가 지워지지 않았다는 한 줄. 보조 글(FS_BADGE·muted) — 처리할 곳이 아니라
             있는 줄 아는 자리라 링크 없이(저자 페이지가 그 상태를 그대로 보인다). */}
@@ -168,22 +164,22 @@ export function StatusBody(p: StatusBodyProps) {
           {p.runs.length === 0 ? (
             <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>아직 실행 이력이 없습니다 — 잡 관리에서 [지금 실행]으로 돌려볼 수 있습니다.</p>
           ) : (
-            <div>
-              {/* 열 머리 — 행과 같은 LINE_ROW·열 폭(RUN_COL·timeCell). 숫자 열(소요)은 머리도 우측. */}
-              <div style={{ ...LINE_ROW, fontSize: FS_BADGE, color: "var(--muted)" }}>
-                <span style={timeCell}>언제</span>
-                <span style={RUN_COL.label}>무엇</span>
-                <span style={RUN_COL.status}>결과</span>
-                <span style={RUN_COL.duration}>소요</span>
-                <span style={{ flex: "1 1 auto", minWidth: 0 }}>요약</span>
+            <div className="st-runs" style={RUN_VARS}>
+              {/* 열 머리 — 줄과 같은 칸(.st-*). 숫자 열(소요)은 머리도 우측. 600 아래 칸(두 줄 꼴)에서는 머리를 숨긴다. */}
+              <div className="st-run st-head">
+                <span className="st-when">언제</span>
+                <span className="st-label">무엇</span>
+                <span className="st-status">결과</span>
+                <span className="st-dur">소요</span>
+                <span className="st-sum">요약</span>
               </div>
               {p.runs.slice(0, RUN_PREVIEW_ROWS).map((r) => <RunLine key={r.id} r={r} now={now} />)}
             </div>
           )}
         </section>
         <div style={{ display: "flex", flexDirection: "column", gap: GAP.block, minWidth: 0 }}>
-          <div data-status-sec="events"><EventsSection events={p.events} total={p.eventsTotal} now={now} /></div>
-          <div data-status-sec="feed"><EntityFeedSection rows={p.feed} total={p.feedTotal} now={now} /></div>
+          <div data-status-sec="events"><EventsSection groups={p.eventGroups} total={p.eventsTotal} /></div>
+          <div data-status-sec="feed"><EntityFeedSection groups={p.feedGroups} total={p.feedTotal} /></div>
         </div>
       </div>
 

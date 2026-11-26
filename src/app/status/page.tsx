@@ -4,7 +4,8 @@ import { loadStatusData } from "@/ops/status-data";
 import { countRuns } from "@/ops/job-runs";
 import { countEventsInWindow, loadRecentEvents } from "@/events/paper-events";
 import { countEntityRevisions, recentEntityRevisions } from "@/classify/entity-history";
-import { EVENTS_DAYS, PREVIEW_ROWS, RUN_PREVIEW_ROWS } from "./entity-feed";
+import { EVENTS_DAYS, PREVIEW_LOAD, PREVIEW_ROWS, RUN_PREVIEW_ROWS } from "./entity-feed";
+import { groupEvents, groupFeedRows } from "./change-groups";
 import { StatusBody, type QueueItem } from "./status-view";
 import { JOB_META } from "@/jobs/registry-meta";
 import { HISTORY_LIMIT } from "./jobs/labels";
@@ -38,10 +39,11 @@ export default async function StatusPage() {
   //   스포트라이트가 같은 표를 카드로 읽는다 — 여기는 홈 상태 줄 "운영 상태 →"로 들어와 보는 원장이다(전체는 /status/events).
   //   중복 흡수 알림(absorbed_duplicate)은 loadRecentEvents가 뺀다(인박스 수집 복구 흐름의 흡수 알림 줄 몫).
   //   창은 드릴다운과 같은 EVENTS_DAYS — "모두 보기 N"이 미리보기와 같은 집합을 센다(옛 14일).
-  const events = await loadRecentEvents(db, EVENTS_DAYS, PREVIEW_ROWS);
+  //   줄은 드릴다운과 같은 묶음(change-groups.ts — 같은 논문의 같은 소식은 한 줄)이라 몇 줄을 채우려고 PREVIEW_LOAD행을 읽어 묶는다(2026-11-26).
+  const eventGroups = groupEvents(await loadRecentEvents(db, EVENTS_DAYS, PREVIEW_LOAD), now, "/status").slice(0, PREVIEW_ROWS);
   const eventsTotal = await countEventsInWindow(db, EVENTS_DAYS);
   // 페이지 갱신(§7-6): 내부 피드 — 위 events(외부發)와 축이 다른 별도 창(entity-feed.tsx 도크). 전체는 /status/feed.
-  const feed = await recentEntityRevisions(db, PREVIEW_ROWS);
+  const feedGroups = groupFeedRows(await recentEntityRevisions(db, PREVIEW_LOAD), now, "/status").slice(0, PREVIEW_ROWS);
   const feedTotal = await countEntityRevisions(db);
 
   // 딥링크(href)는 그 화면에서 실제로 처리 가능한 것만 — 나머지는 지표(hint로 해소 경로 안내).
@@ -137,9 +139,9 @@ export default async function StatusPage() {
         freshness={freshness}
         runs={runs}
         runsMore={runsMore}
-        events={events}
+        eventGroups={eventGroups}
         eventsTotal={eventsTotal}
-        feed={feed}
+        feedGroups={feedGroups}
         feedTotal={feedTotal}
         failedPapers={failedPapers}
       />

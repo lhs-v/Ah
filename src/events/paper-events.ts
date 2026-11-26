@@ -7,6 +7,13 @@ import { newlyRisingOf, VELOCITY_WINDOW_DAYS, type CitationObservation } from "@
 
 export type PaperEventKind = "venue_change" | "citation_surge" | "rank_change" | "citation_milestone";
 
+/** 종류의 화면 말 — /status 변경 소식 거르기·줄 머리가 읽는 한 벌(2026-11-26). 같은 일을 홈 스포트라이트는 "인용 급증"·"기록 갱신"이라 부른다
+ *  (spotlight/kinds.ts — 같은 말을 쓴다). 순서 = 거르기 칩 순서(드문 큰 소식 먼저: 기록 갱신 → 인용 급증 → 게재 → 순위). */
+export const PAPER_EVENT_KIND_LABEL: Record<PaperEventKind, string> = {
+  citation_milestone: "기록 갱신", citation_surge: "인용 급증", venue_change: "게재", rank_change: "순위",
+};
+export const PAPER_EVENT_KIND_ORDER = Object.keys(PAPER_EVENT_KIND_LABEL) as PaperEventKind[];
+
 /** 백필 소음 게이트 — 신규 업로드의 첫 라벨은 뉴스가 아니다. 오래된 논문의 전환이 뉴스다. */
 export const NEWS_MIN_PAPER_AGE_DAYS = 7;
 
