@@ -171,3 +171,23 @@ describe("applySectionProposals — 호출자 재료 셋", () => {
     expect(revs[1].reason).toBeNull();
   });
 });
+
+describe("applySectionProposals — 언어 문턱(2026-11-26 — 노트와 같은 검사 notes/language.ts)", () => {
+  it("한국어가 아닌 제안(일본어·중국어)은 판정 없음(null)과 같은 갈래 — 저장하지 않고 unparsed로 세며 이력은 no_change로 남는다(기준선은 나아간다) · 옛 본문 그대로", async () => {
+    const db = await createTestDb();
+    const a = await seedAuthor(db, "Wei Li", "wei-li");
+    await seedSection(db, a.id, "definition", { text: "옛 한국어 소개." });
+    const tally = await db.transaction((tx) => applySectionProposals(
+      tx, { kind: "author", id: a.id },
+      {
+        definition: { text: "Wei Li 是一位研究 speaker diarization 的研究人员，主要关注会议场景中的说话人分离与识别问题。", reason: "r" },
+        usage: { text: "서재에서 Wei Li는 speaker diarization 논문 3편에 저자로 적혔다.", reason: "r" },
+      },
+      AUTHOR_OPTS,
+    ));
+    expect(tally).toEqual(counts({ created: 1, unparsed: 1 }));
+    expect((await sectionOf(db, a.id, "definition")).text).toBe("옛 한국어 소개.");
+    const revs = await revisionsOf(db);
+    expect(revs.map((x) => [x.sectionKey, x.action])).toEqual([["definition", "no_change"], ["usage", "create"]]);
+  });
+});

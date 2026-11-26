@@ -208,6 +208,8 @@ describe("ingest-note", () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "we study scaling laws." }).returning();
     await ingestNote(db, p.id, RAW_A, { model: "opus", effort: "cli-default", contextSnapshot: {} });
     const [n1] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
+    // 두 저장이 같은 밀리초에 찍히면 아래 "뒤 시각 > 앞 시각"이 우연히 깨졌다(가끔 실패 — 2026-11-26 전체 회차) · 시계가 넘어가게 둔다
+    await new Promise((r) => setTimeout(r, 2));
     await ingestNote(db, p.id, RAW_A, { model: "opus2", effort: "cli-default", contextSnapshot: {} }); // 재생성
     const [n2] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
     expect(n2.updatedAt.getTime()).toBeGreaterThanOrEqual(n1.createdAt.getTime());

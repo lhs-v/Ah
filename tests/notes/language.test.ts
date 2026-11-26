@@ -25,7 +25,12 @@ describe("nonKoreanSections — 한국어가 아닌 절의 열쇠", () => {
     expect(nonKoreanSections({ experiments: { md: JA_MIXED } })).toEqual(["experiments"]);
   });
 
-  it("일본어는 한 글자만 섞여도 걸린다(실측 — 제목·낱말 단위로 섞인 노트가 대부분이었다) · 가운뎃점(・)만으로는 걸리지 않는다", () => {
+  it("가타카나만 있는 이름·음역 예시는 걸리지 않는다(Claude 노트 BPE 논문의 `Barack Obama → Барак Обама → バラク・オバマ`) · 따옴표·코드 안 인용도", () => {
+    expect(nonKoreanSections({ background: { md: "| transliteration | Barack Obama → Барак Обама → バラク・オバマ |\n| cognates | 규칙적 차이 |" } })).toEqual([]);
+    expect(nonKoreanSections({ experiments: { md: "일본어 예문 `こんにちは、世界`와 “ありがとう”를 입력으로 썼다." } })).toEqual([]);
+  });
+
+  it("일본어(히라가나)는 한 글자만 섞여도 걸린다(실측 — 제목·낱말 단위로 섞인 노트가 대부분이었다) · 가운뎃점(・)만으로는 걸리지 않는다", () => {
     expect(nonKoreanSections({ comparison: { md: "### Experienceとinstruction의 trade-off — Mistral Large에서는 instruction이 더 낫다." } })).toEqual(["comparison"]);
     expect(nonKoreanSections({ comparison: { md: "### 既存研究との比較 **Table 1 (원문)**: 비교 요약." } })).toEqual(["comparison"]);
     expect(nonKoreanSections({ use_cases: { md: "TV news・talk show에서 speaker identification을 한다." } })).toEqual([]);

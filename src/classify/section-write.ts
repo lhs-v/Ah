@@ -42,6 +42,7 @@ import { entityRevisions, entitySections, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { EnrichSectionOutput } from "@/notes/types";
 import { loadEntitySections, type EntityKind, type SectionKey } from "./entity-description";
+import { nonKoreanSections } from "@/notes/language";
 
 /**
  * 절별 제안. 원소 어휘는 Pass D 파서의 것(notes/types.ts `toEnrichSection` — 제안 {text, reason} ·
@@ -102,9 +103,12 @@ export async function applySectionProposals(
       continue;
     }
 
-    const proposal = proposals[key];
+    // 언어 문턱(2026-11-26): 한국어가 아닌 제안(일본어·중국어 — 노트와 같은 검사 notes/language.ts)은 판정 없음(null)과 같은 갈래로 —
+    //   저장하지 않고 unparsed로 세며 이력은 남는다(단일 출구). codex 보강·저자 프로필에서 실측(벤치마크 소개 5 · 저자 소개 2).
+    const raw = proposals[key];
+    const proposal = raw != null && raw !== "no_change" && nonKoreanSections({ [key]: { md: raw.text } }).length > 0 ? null : raw;
     // 세 갈래가 **쓰기는 같고(이력에 no_change 1행) 뜻이 다르다**. 집계에서 가르는 이유는 타입 도크에.
-    //   null      → 판정 자체가 없다(무응답·형식 위반·근거 없는 제안·PII 게이트). 조기 return 금지(헤더).
+    //   null      → 판정 자체가 없다(무응답·형식 위반·근거 없는 제안·PII 게이트·언어 문턱). 조기 return 금지(헤더).
     //   no_change → LLM이 보고 거절했다.
     //   본문 동일 → 제안은 왔는데 현재 본문과 글자 그대로 같다. **정규화 없이 비교한다**(공백까지 같아야
     //               같다) — 여기서 정규화하면 "무엇이 같은가"가 이 파일에만 있는 숨은 규칙이 된다.
