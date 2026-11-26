@@ -7,28 +7,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { LeadText } from "@/app/graph/lead-text";
 import { PaperIdentityLines } from "@/app/graph/lineage-card";
 import { AuthorAffiliation, InstitutionPeople, PeopleList } from "@/app/graph/people-view";
-import { parseLeadMode } from "@/graph/lead-mode";
 import type { EntityMap, EntityNode } from "@/entity-map/types";
 
 const visible = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 const LEAD = "Transformer는 attention만으로 구성한 모델이다. RNN의 순차 계산 한계를 풀었다.";
 
-describe("LeadText — 시안 셋(?card=first|full|fold, 기본 first)", () => {
-  it("주소 값 읽기 — 모르는 값·없음은 first", () => {
-    expect([parseLeadMode("full"), parseLeadMode("fold"), parseLeadMode("first"), parseLeadMode("x"), parseLeadMode(undefined)]).toEqual(["full", "fold", "first", "first", "first"]);
-  });
-  it("first = 첫 문장 + `더 보기`(나머지는 아직 없다) · 한 문장뿐이면 단추 없음", () => {
-    const t = visible(renderToStaticMarkup(<LeadText head="요약 · 정리 노트" text={LEAD} mode="first" />));
+describe("LeadText — 첫 문장 + 더 보기(사용자 2026-11-26 확정 — 시안 `?card=` 셋 중 기본)", () => {
+  it("첫 문장 + `더 보기`(나머지는 아직 없다) · 한 문장뿐이면 단추 없음", () => {
+    const t = visible(renderToStaticMarkup(<LeadText head="요약 · 정리 노트" text={LEAD} />));
     expect(t).toBe("요약 · 정리 노트 Transformer는 attention만으로 구성한 모델이다. 더 보기");
-    expect(visible(renderToStaticMarkup(<LeadText head="소개" text="한 문장뿐이다." mode="first" />))).toBe("소개 한 문장뿐이다.");
-  });
-  it("full = 전부 · 단추 없음", () => {
-    expect(visible(renderToStaticMarkup(<LeadText head="요약" text={LEAD} mode="full" />))).toBe(`요약 ${LEAD}`);
-  });
-  it("fold = 머리 한 줄(▸)만 — 본문은 펼 때", () => {
-    const html = renderToStaticMarkup(<LeadText head="요약" text={LEAD} mode="fold" />);
-    expect(visible(html)).toBe("요약 ▸");
-    expect(html).toContain('aria-expanded="false"');
+    expect(visible(renderToStaticMarkup(<LeadText head="소개" text="한 문장뿐이다." />))).toBe("소개 한 문장뿐이다.");
   });
 });
 

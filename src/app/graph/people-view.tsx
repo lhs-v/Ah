@@ -33,7 +33,7 @@ import { PositionLines } from "@/app/position-line";
 import { MergeNote, NAME_LINK, Segs } from "@/app/position-parts";
 import { apiCall } from "@/app/api-call";
 import type { EntityCardIdentity } from "@/graph/entity-card";
-import { LeadText, type LeadMode } from "./lead-text";
+import { LeadText } from "./lead-text";
 import type { PositionLineView, Seg } from "@/institutions/position-view";
 import {
   ALL_PEOPLE, AUTHOR_PAGE, CO_LISTED_SECTION, CO_LISTED_SECTION_NOTE, EMPTY_CELL, HISTORY_TITLE, IDENTITY_UNCHECKED, MOVES_BY_PAIR, MOVES_BY_YEAR, MOVES_EMPTY,
@@ -134,10 +134,8 @@ export function PeopleList({ map, lens, onLens, onSelect, nowYear, loading, vari
 
 /** 사람 보기 카드 — 고른 기관·사람이 내 하늘에 남긴 빛. 논문 행 = 지도에서 그 별 고르기(onPickPaper).
  *  onMoves(기관 카드) = `오간 사람` 렌즈를 이 기관으로 걸러 연다. */
-export function PeopleCard({ map, node, nowYear, onsky, onBack, onClose, onSelect, onPickPaper, onMoves, variant, leadMode = "first" }: {
+export function PeopleCard({ map, node, nowYear, onsky, onBack, onClose, onSelect, onPickPaper, onMoves, variant }: {
   map: EntityMap; node: EntityNode; nowYear: number;
-  /** 소개 칸 시안(지도 UX 스펙 §12 — 논문 카드 요약과 같은 `?card=`) */
-  leadMode?: LeadMode;
   /** 지도에 보이는 이 엔티티의 별 수(별자리로 이어진 수) */
   onsky: number;
   onBack: () => void; onClose: () => void; onSelect: (id: string) => void; onPickPaper: (paperId: string) => void;
@@ -185,8 +183,8 @@ export function PeopleCard({ map, node, nowYear, onsky, onBack, onClose, onSelec
       />
       {/* 저자 — 이름 바로 아래 소속(학술 프로필의 관습: 이름 → 소속 — 같은 이름을 가르는 첫 단서). 말은 저자 페이지 머리·소속 이력 그대로. */}
       {card?.kind === "author" && <AuthorAffiliation card={card} pageHref={withFrom(entityHref(node), from)} from={from} />}
-      {/* 소개 — 무엇을 하는 사람·곳인가(정의 절 첫 문단 · 논문 카드 요약과 같은 칸·같은 시안). */}
-      {card?.intro && <LeadText head="소개" text={card.intro} mode={leadMode} touch={touch} />}
+      {/* 소개 — 무엇을 하는 사람·곳인가(정의 절 첫 문단 · 논문 카드 요약과 같은 칸). */}
+      {card?.intro && <LeadText head="소개" text={card.intro} touch={touch} />}
       <CardSection label="내 하늘에 남긴 빛">
         <div style={{ display: "flex", gap: 4, flexWrap: "wrap", alignItems: "center" }}>
           {/* 산하를 접어 받은 기관(family.ts 계열 맨 위)은 계열 전체 distinct 편수와 자기 링크 수 — 기관 목록·페이지·팔레트와 같은 두 수 */}
