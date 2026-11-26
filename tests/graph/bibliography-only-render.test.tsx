@@ -135,11 +135,14 @@ describe("자리 — 서재 목록 표지 · 논문 페이지 · 인박스(소�
   const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), "utf8");
 
   it("서재 목록 — 한 술어(isBibliographyOnly)로 앵커 점을 속이 빈 옅은 별로 · 표지 `서지만 있는 논문`(title = 본문 없음 + 까닭·날)", () => {
-    const src = read("src/app/library/page.tsx");
-    expect(src).toContain("const biblioOnly = isBibliographyOnly(p)");
-    expect(src).toContain("<AnchorStar hue={rowArea.hue} size={7} hollow={biblioOnly} />");
-    expect(src).toContain("{BIBLIO_ONLY}");
-    expect(src).toContain("title={`본문(PDF) 없음 — ${noPdfReasonLine(");
+    // 2026-11-26: 서버 재료(library-data — 술어·까닭 문구)와 클라 목록(library-list — 별·표지)으로 나뉘었다
+    const data = read("src/app/library/library-data.ts");
+    expect(data).toContain("isBibliographyOnly(p) && p.noPdfReason != null");
+    expect(data).toContain("`본문(PDF) 없음 — ${noPdfReasonLine(");
+    const list = read("src/app/library/library-list.tsx");
+    expect(list).toContain("<AnchorStar hue={chip.hue} size={7} hollow={r.noPdf != null} />");
+    expect(list).toContain("{BIBLIO_ONLY}");
+    expect(list).toContain("title={r.noPdf}");
   });
 
   it("논문 페이지 — 원문 칸 없음(reader={!biblioOnly}) · 머리 알림 NoPdfNotice · 노트 빈 상태 · 옛 AttachPdf 칸은 까닭 없는 PDF 없음에만", () => {

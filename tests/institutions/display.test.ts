@@ -138,7 +138,7 @@ describe("한 줄 화면 배선 — 같은 사실은 칸 하나(기관 스펙 §
   it("지도·서재·팔레트가 display.ts를 읽고 옛 사슬(papers.org → 1저자 소속 · CWC organizations)이 없다 · 논문 머리는 기관 꼬리 자체가 없다(§17.4 — 저자 블록이 맡는다)", () => {
     const surfaces = {
       graph: src("graph", "query2.ts"),
-      library: src("app", "library", "page.tsx"),
+      library: src("app", "library", "library-data.ts"), // 서재 재료(11-26 — 페이지는 이 로더를 한 번 부른다)
       palette: src("app", "api", "palette", "route.ts"),
     };
     for (const [name, text] of Object.entries(surfaces)) {
@@ -149,7 +149,7 @@ describe("한 줄 화면 배선 — 같은 사실은 칸 하나(기관 스펙 §
     expect(surfaces.graph).toContain("paperOrgsOf(paperRows, institutionLinkRows");
     expect(surfaces.graph).not.toMatch(/organizations:\s*papers\.organizations/);
     expect(surfaces.graph).not.toContain("extractOrgs");
-    expect(surfaces.library).toContain("const org = orgLine(orgsOf.get(p.id));");
+    expect(surfaces.library).toContain("org: orgLine(orgsOf.get(p.id)),");
     expect(surfaces.palette).toContain("const org = orgLine(orgs);");
     // 논문 머리(2026-11-16 기관 스펙 §17.4): 메타 줄은 `날짜 · 학회 · 저자 N명` — 기관 한 줄 꼬리도, 옛 사슬도 없다(사람과 그때 소속은 저자 블록 — 자리 줄)
     const paper = src("app", "papers", "[id]", "page.tsx");

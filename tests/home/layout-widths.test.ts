@@ -56,7 +56,7 @@ describe("서재 /library — 폭 CONTENT_MAX_W · 여백 PAGE_PAD(옛 900·'1re
   it("main이 home-scale 이름으로 적혀 있다", () => {
     const text = src("app", "library", "page.tsx");
     expect(code(text)).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD }}>');
-    expect(text).toMatch(/import \{ CONTENT_MAX_W, FS, FS_BADGE, PAGE_PAD \} from "\.\.\/home\/home-scale"/);
+    expect(text).toMatch(/import \{ CONTENT_MAX_W, PAGE_PAD \} from "\.\.\/home\/home-scale"/); // 행 글자(FS·FS_BADGE)는 클라 목록(library-list)이 쓴다(11-26)
     expect(code(text)).not.toContain("maxWidth: 900");
   });
 });

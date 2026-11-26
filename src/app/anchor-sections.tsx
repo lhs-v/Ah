@@ -47,7 +47,7 @@ export function readSectionView(sp: Params, sorts: readonly SectionSort[] = SECT
   return { anchor: readAnchorParam(sp), sort, all: first(sp.all) === "1" };
 }
 
-/** 현재 보기에서 patch만 바꾼 주소 — 파라미터 순서 고정(anchor·sort·all), 기본값은 싣지 않는다(anchorPatch의 "빈 값 = 삭제" 규약). */
+/** 현재 보기에서 patch만 바꾼 주소 — 파라미터 순서 고정(anchor·sort·all), 기본값은 싣지 않는다("빈 값 = 삭제" 규약). */
 export function sectionHref(basePath: string, view: SectionView, patch: Partial<SectionView>): string {
   const next = { ...view, ...patch };
   const qs = new URLSearchParams();

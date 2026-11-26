@@ -22,9 +22,3 @@ export function readAnchorParam(sp: Params): string | null {
   return null;
 }
 
-/** 필터 바가 URL을 고칠 때 쓰는 patch — anchor를 정하고 옛 이름은 지운다(빈 값 = 삭제 규약). */
-export function anchorPatch(value: string | null): Record<string, string> {
-  const patch: Record<string, string> = { [ANCHOR_PARAM]: value ?? "" };
-  for (const k of LEGACY_ANCHOR_PARAMS) patch[k] = "";
-  return patch;
-}
