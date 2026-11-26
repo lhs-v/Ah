@@ -1,6 +1,6 @@
 # Ah — Paper Observatory
 
-한 사람이 쓰는 머신러닝 논문 서재다. 논문을 넣으면 PDF에서 본문을 뽑고, Semantic Scholar·arXiv·GitHub에서 메타데이터·인용·저자를 모으고,
+한 사람이 쓰는 논문 서재다(분야를 가리지 않는다 — 2026-11-26 기준 622편 중 CHI 41 · NeurIPS 38 · ICML 27 · IMWUT 26 …, arXiv에 없는 논문 199편). 논문을 넣으면 PDF에서 본문을 뽑고, Semantic Scholar·arXiv·GitHub에서 메타데이터·인용·저자를 모으고,
 LLM(claude·codex CLI)으로 정리 노트·개념·논문 사이 연결을 만든다. 화면은 홈 · 논문 페이지 · 지도(`/graph`) · 기관·저자 · 인박스 · 상태(`/status`).
 Next.js 웹 서버 하나와 잡 데몬 하나가 PostgreSQL 17 DB 하나를 같이 쓴다.
 
