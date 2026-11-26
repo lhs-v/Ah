@@ -330,6 +330,21 @@ export function sortColumns(view: Pick<SectionView, "anchor">, anchors: readonly
 
 const headEllipsis: CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
 
+/** 렌즈 목록의 좁은 칸 꼴 — cols = 600 아래 칸의 격자(이름 칸을 넓힌다), hide = 접을 칸(1부터 센 순서 — 열 머리와 줄이 같은 순서). */
+export type LensNarrow = { cols: string; hide: readonly number[] };
+
+/**
+ * 렌즈 목록 줄 꼴의 한 자리(2026-11-26 — globals.css .lens-*): 넓은 칸은 표(cols), .lens-rows로 감싼 칸이 600 아래면 narrow.cols로 바꾸고
+ * narrow.hide 칸을 접는다. 열 머리(ListHead narrow)와 줄이 같은 값을 쓴다. 460에서 개념 이름이 79px만 받아 "Large lang…"·기관 이름이 116px로
+ * 잘렸다(막대·연도가 자리를 먹었다) — 좁은 표는 중요한 칸만, 나머지는 상세 화면(NN/g mobile tables).
+ */
+export function lensRow(cols: string, narrow?: LensNarrow): { className: string; style: CSSProperties } {
+  return {
+    className: ["lens-row", ...(narrow?.hide ?? []).map((n) => `lens-h${n}`)].join(" "),
+    style: { "--lens-cols": cols, ...(narrow ? { "--lens-cols-n": narrow.cols } : {}) } as CSSProperties,
+  };
+}
+
 /**
  * 목록 열 머리 한 줄(목록 맨 위 1회 — sticky 아님: 절 머리가 sticky라 겹치지 않게). 칸 격자(columns·padding·gap)는 행과 같은 값을 넘긴다.
  * 정렬 칸은 링크 — 현재 정렬에 "▼ "(앞에 — 말줄임돼도 남는다)·aria-current. 모두 내림차순.
@@ -340,13 +355,16 @@ export function ListHead(props: {
   basePath: string;
   view: SectionView;
   columns: string;
+  /** 좁은 칸 꼴(lensRow) — 줄과 같은 값을 넘긴다. 없으면 표 그대로. */
+  narrow?: LensNarrow;
   padding: string;
   gap?: number;
   cells: readonly ListColumn[];
   allToggle?: boolean;
   semantic?: boolean;
 }) {
-  const { basePath, view, columns, padding, gap = 10, cells, allToggle, semantic } = props;
+  const { basePath, view, columns, narrow, padding, gap = 10, cells, allToggle, semantic } = props;
+  const lens = lensRow(columns, narrow);
   // 이 목록에 없는 정렬(?sort=anchor인데 앵커 열 없음)은 편수순으로 물러선다 — 행 정렬과 같은 규칙.
   const current: SectionSort = cells.some((c) => c.sort === view.sort) ? view.sort : "papers";
   const last = cells.length - 1;
@@ -362,8 +380,9 @@ export function ListHead(props: {
   return (
     <div
       role={semantic ? "row" : undefined}
+      className={lens.className}
       style={{
-        display: "grid", gridTemplateColumns: columns, columnGap: gap, alignItems: "end",
+        ...lens.style, columnGap: gap, alignItems: "end",
         padding, borderBottom: "1px solid var(--border)", fontSize: FS[0], color: "var(--muted)",
       }}
     >

@@ -1,6 +1,6 @@
 import RowLink from "@/app/row-link";
 import type { BenchmarkListItem } from "@/classify/lens-queries";
-import { ListHead, ShareBar, sortColumns, type SectionView } from "@/app/anchor-sections";
+import { ListHead, ShareBar, lensRow, sortColumns, type LensNarrow, type SectionView } from "@/app/anchor-sections";
 import { AnchorDistList, AnchorDot, listShare, type DistAnchor, type DistKey } from "@/app/anchor-dist";
 import { FS } from "@/app/home/home-scale";
 
@@ -12,6 +12,9 @@ const BASE = "/benchmarks";
 const muted: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)" };
 const ellipsis: React.CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 };
 const ROW_COLUMNS = "9px minmax(0, 1.3fr) 40px 72px 44px minmax(0, 2fr)";
+/** 좁은 칸(600 아래 — 460 폴드 커버) — 앵커 막대·연도를 접고 이름 칸을 넓힌다(대표작 칸은 남긴다). 감싸는 칸은 anchor-dist.tsx .lens-rows. */
+const NARROW: LensNarrow = { cols: "9px minmax(0, 1.6fr) 40px minmax(0, 1fr)", hide: [4, 5] };
+const ROW_LENS = lensRow(ROW_COLUMNS, NARROW);
 const ROW_PAD_X = "0.4rem";
 
 const keyOf = (b: BenchmarkListItem): DistKey => ({
@@ -35,6 +38,7 @@ export function BenchmarkListBody({ list, anchors, view }: { list: BenchmarkList
           basePath={BASE}
           view={view}
           columns={ROW_COLUMNS}
+          narrow={NARROW}
           padding={`0 ${ROW_PAD_X}`}
           cells={[{ label: "", ariaLabel: "주 앵커" }, { label: "이름" }, c.papers, c.anchor, c.year, { label: "대표작", align: "right" }]}
         />
@@ -42,8 +46,9 @@ export function BenchmarkListBody({ list, anchors, view }: { list: BenchmarkList
       render={(b) => (
         <RowLink href={`/benchmarks/${b.slug}`} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
           <div
+            className={ROW_LENS.className}
             style={{
-              display: "grid", gridTemplateColumns: ROW_COLUMNS, alignItems: "baseline", columnGap: 10,
+              ...ROW_LENS.style, alignItems: "baseline", columnGap: 10,
               padding: `0.45rem ${ROW_PAD_X}`, borderBottom: "1px solid var(--border)",
             }}
           >

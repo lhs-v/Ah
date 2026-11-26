@@ -542,3 +542,15 @@ details[open] > summary.pl-manage::before { content: "▾"; }
   .st-sum { grid-area: sum; }
   .st-when { grid-area: when; justify-self: end; }
 }
+
+/* 렌즈 목록 줄(2026-11-26 — app/anchor-sections.tsx lensRow): 넓은 칸은 표(--lens-cols), .lens-rows 칸이 600 아래면 --lens-cols-n(이름 칸을 넓힌다)으로
+   바꾸고 .lens-hN 칸(N번째)을 접는다 — 열 머리와 줄이 같은 순서라 같이 접힌다. 460에서 개념 이름이 79px만 받아 "Large lang…"·기관 이름이 116px로
+   잘렸다(막대·연도가 자리를 먹었다). 좁은 표는 중요한 칸만 — 나머지는 상세 화면(NN/g mobile tables). 600 = 칸 분기(.pl-·.st-와 같은 값). */
+.lens-rows { container-type: inline-size; }
+.lens-row { display: grid; grid-template-columns: var(--lens-cols); }
+@container (max-width: 599px) {
+  .lens-row { grid-template-columns: var(--lens-cols-n, var(--lens-cols)); }
+  .lens-row.lens-h2 > :nth-child(2), .lens-row.lens-h3 > :nth-child(3), .lens-row.lens-h4 > :nth-child(4),
+  /* !important — 칸 부품이 인라인으로 display를 지닌다(ShareBar·점 칸의 display: flex — 인라인이 이겨 막대가 접히지 않고 마지막 칸이 다음 줄로 밀렸다). */
+  .lens-row.lens-h5 > :nth-child(5), .lens-row.lens-h6 > :nth-child(6), .lens-row.lens-h7 > :nth-child(7) { display: none !important; }
+}

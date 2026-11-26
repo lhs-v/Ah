@@ -130,7 +130,8 @@ export function AnchorDistList<T>(props: {
       {rows.length === 0 ? (
         <p style={{ color: "var(--muted)" }}>해당 앵커가 주 앵커인 항목이 없습니다.</p>
       ) : (
-        <div role={tableLabel ? "table" : undefined} aria-label={tableLabel}>
+        // .lens-rows — 열 머리와 줄만 칸 폭 질의의 기준(레일은 빼고 — globals.css .lens-*, 좁은 칸 꼴은 목록이 lensRow로 넘긴다).
+        <div role={tableLabel ? "table" : undefined} aria-label={tableLabel} className="lens-rows">
           {head}
           <SectionRows rows={rows} render={render} />
         </div>

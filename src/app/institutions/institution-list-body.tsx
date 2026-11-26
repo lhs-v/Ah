@@ -4,7 +4,7 @@ import { INSTITUTION_VERIFY_MAX_ATTEMPTS } from "@/db/schema";
 import type { InstitutionListItem } from "@/classify/lens-queries";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { withFrom } from "@/app/nav-back";
-import { ListHead, ShareBar, sectionHref, sortColumns, type SectionView } from "@/app/anchor-sections";
+import { ListHead, ShareBar, lensRow, sectionHref, sortColumns, type LensNarrow, type SectionView } from "@/app/anchor-sections";
 import { AnchorDistList, AnchorDot, listShare, type DistAnchor, type DistKey } from "@/app/anchor-dist";
 import {
   FAILED_INSTITUTIONS, LIST_PAPERS_COLUMN, LIST_PEOPLE_COLUMN, PARENT_SUFFIX, REFRESH_WAITING_INSTITUTIONS, childrenShortText, noPapersInstitutions,
@@ -27,12 +27,15 @@ const keyOf = (r: InstitutionListItem): DistKey => ({
 });
 
 const COLUMNS = "9px minmax(0, 1.6fr) 72px 72px 44px 52px";
+/** 좁은 칸(600 아래 — 460 폴드 커버) — 앵커 막대·연도를 접고 이름 칸을 넓힌다(논문·사람 수는 남긴다). 감싸는 칸은 anchor-dist.tsx .lens-rows. */
+const NARROW: LensNarrow = { cols: "9px minmax(0, 1fr) 72px 52px", hide: [4, 5] };
+const ROW_LENS = lensRow(COLUMNS, NARROW);
 const PAD_X = "0.4rem";
 
 /** 기관 행 — anchors null이면 관리 안 "서재 논문이 없는 기관" 줄(점·막대 칸은 비운다 — 분포 없음). people = 논문에 적힌 사람 수(없으면 —). */
 function Card({ r, anchors, selfPath, people }: { r: InstitutionListItem; anchors: readonly DistAnchor[] | null; selfPath: string; people: number | null }) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: COLUMNS, columnGap: 10, alignItems: "baseline", padding: `0.5rem ${PAD_X}`, borderBottom: "1px solid var(--border)" }}>
+    <div className={ROW_LENS.className} style={{ ...ROW_LENS.style, columnGap: 10, alignItems: "baseline", padding: `0.5rem ${PAD_X}`, borderBottom: "1px solid var(--border)" }}>
       <span style={{ display: "flex", alignSelf: "center" }}>{anchors && <AnchorDot dominantKey={r.dominantKey} anchors={anchors} />}</span>
       <span style={{ minWidth: 0, display: "flex", alignItems: "baseline", columnGap: 8, flexWrap: "wrap" }}>
         <RowLink
@@ -92,6 +95,7 @@ export function InstitutionListBody(props: {
           basePath={BASE}
           view={view}
           columns={COLUMNS}
+          narrow={NARROW}
           padding={`0 ${PAD_X}`}
           cells={[{ label: "", ariaLabel: "주 앵커" }, { label: "이름" }, { ...c.papers, label: LIST_PAPERS_COLUMN }, c.anchor, c.year, { label: LIST_PEOPLE_COLUMN, align: "right" }]}
         />

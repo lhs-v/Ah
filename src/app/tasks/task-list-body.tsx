@@ -9,7 +9,9 @@ import {
   sectionHref,
   sortColumns,
   sortSectionRows,
+  lensRow,
   type AnchorChip,
+  type LensNarrow,
   type SectionView,
 } from "@/app/anchor-sections";
 import { FS } from "@/app/home/home-scale";
@@ -24,14 +26,18 @@ const muted: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)" };
 const ellipsis: React.CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 };
 // 칸: 이름 · 편수 · 연도(링크 논문 최근 게재 연도) · 대표작 — 열 머리와 같은 격자.
 const ROW_COLUMNS = "minmax(0, 1.3fr) 40px 44px minmax(0, 2fr)";
+/** 좁은 칸(600 아래 — 460 폴드 커버) — 연도를 접고 이름 칸을 넓힌다(대표작 칸은 남긴다 — 열 머리의 "1편 포함"이 그 칸에 선다). */
+const NARROW: LensNarrow = { cols: "minmax(0, 1.6fr) 40px minmax(0, 1fr)", hide: [3] };
+const ROW_LENS = lensRow(ROW_COLUMNS, NARROW);
 const HEAD_PAD = "0 0.4rem 0 17px";
 
 function TaskRow({ t }: { t: TaskTreeItem }) {
   return (
     <RowLink href={`/tasks/${t.slug}`} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
       <div
+        className={ROW_LENS.className}
         style={{
-          display: "grid", gridTemplateColumns: ROW_COLUMNS, alignItems: "baseline", columnGap: 10,
+          ...ROW_LENS.style, alignItems: "baseline", columnGap: 10,
           padding: "0.45rem 0.4rem 0.45rem 17px", borderBottom: "1px solid var(--border)",
         }}
       >
@@ -82,11 +88,13 @@ export function TaskListBody(props: { tree: TaskTreeArea[]; anchors: { id: strin
           stats={[{ label: "태스크", value: totalTasks }, { label: "2편 이상", value: multi }, { label: "논문", value: totalPapers }]}
         >
           {shown.length === 0 && <p style={{ color: "var(--muted)" }}>해당 앵커에 태스크가 없습니다.</p>}
+          <div className="lens-rows">
           {shown.length > 0 && (
             <ListHead
               basePath={BASE}
               view={view}
               columns={ROW_COLUMNS}
+              narrow={NARROW}
               padding={HEAD_PAD}
               cells={[{ label: "이름" }, col.papers, col.year, { label: "대표작", align: "right" }]}
               allToggle
@@ -124,6 +132,7 @@ export function TaskListBody(props: { tree: TaskTreeArea[]; anchors: { id: strin
               </section>
             );
           })}
+          </div>
         </AnchorRail>
       )}
     </>

@@ -14,7 +14,9 @@ import {
   sectionHref,
   sortColumns,
   sortSectionRows,
+  lensRow,
   type AnchorChip,
+  type LensNarrow,
   type SectionView,
 } from "@/app/anchor-sections";
 import { FS, FS_BADGE } from "@/app/home/home-scale";
@@ -33,6 +35,9 @@ const muted: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)" };
 const ellipsis: React.CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 };
 // 행 칸: 이름 · 편수 · 앵커 바 · 연도(범위 — 정렬 키는 최근 연도) · 대표 논문. 칸 폭을 고정해 행끼리·열 머리와 세로로 맞춘다.
 const ROW_COLUMNS = "minmax(0, 1.3fr) 40px 72px 76px minmax(0, 2fr)";
+/** 좁은 칸(600 아래 — 460 폴드 커버) — 앵커 막대·연도를 접고 이름 칸을 넓힌다(대표 논문 칸은 남긴다 — 열 머리의 "1편 포함"이 그 칸에 선다). */
+const NARROW: LensNarrow = { cols: "minmax(0, 1.6fr) 40px minmax(0, 1fr)", hide: [3, 4] };
+const ROW_LENS = lensRow(ROW_COLUMNS, NARROW);
 const ROW_PAD = "0.4rem 0.4rem 0.4rem 17px";
 const HEAD_PAD = "0 0.4rem 0 17px";
 
@@ -51,8 +56,9 @@ function ConceptRow({ c, anchors, selfPath }: { c: ConceptAnchorRow; anchors: Co
   const title = c.topPaper?.title ?? null;
   return (
     <div
+      className={ROW_LENS.className}
       style={{
-        display: "grid", gridTemplateColumns: ROW_COLUMNS, alignItems: "baseline", columnGap: 10,
+        ...ROW_LENS.style, alignItems: "baseline", columnGap: 10,
         padding: ROW_PAD, borderBottom: "1px solid var(--border)",
       }}
     >
@@ -120,11 +126,13 @@ export function ConceptListBody(props: { data: ConceptsByAnchor; view: SectionVi
         >
           {data.anchors.length === 0 && <p style={{ ...muted, marginTop: 0 }}>앵커를 지정하면 절이 생깁니다.</p>}
           {shown.length === 0 && <p style={{ color: "var(--muted)" }}>해당 앵커에 개념이 없습니다.</p>}
+          <div className="lens-rows">
           {shown.length > 0 && (
             <ListHead
               basePath={BASE}
               view={view}
               columns={ROW_COLUMNS}
+              narrow={NARROW}
               padding={HEAD_PAD}
               cells={[{ label: "이름" }, col.papers, col.anchor, col.year, { label: "대표 논문" }]}
               allToggle
@@ -169,6 +177,7 @@ export function ConceptListBody(props: { data: ConceptsByAnchor; view: SectionVi
               </section>
             );
           })}
+          </div>
         </AnchorRail>
       )}
     </>
