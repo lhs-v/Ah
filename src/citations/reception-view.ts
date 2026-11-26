@@ -63,8 +63,11 @@ export function groupReception(
   );
 }
 
+/** 피인용 탭 한 벌 — 그룹 + 받은 시각(이 논문 문장들의 가장 늦은 created_at — 다시 받으면 통째로 갈아 끼우므로(harvest.ts) 마지막으로 받은 때). */
+export type CitedByView = { groups: CitedByGroup[]; fetchedAt: Date | null };
+
 /** 서버 로더 — 허브 피인용 탭이 소비. 문장 순서는 저장 순(대개 S2 영향력 우선 수집 순). */
-export async function loadCitedBy(db: Db, paperId: string): Promise<CitedByGroup[]> {
+export async function loadCitedBy(db: Db, paperId: string): Promise<CitedByView> {
   const rows = await db
     .select({
       text: paperReception.text,
@@ -74,10 +77,12 @@ export async function loadCitedBy(db: Db, paperId: string): Promise<CitedByGroup
       citingS2Id: paperReception.citingS2Id,
       citingArxivId: paperReception.citingArxivId,
       url: paperReception.url,
+      createdAt: paperReception.createdAt,
     })
     .from(paperReception)
     .where(eq(paperReception.paperId, paperId));
-  if (rows.length === 0) return [];
+  if (rows.length === 0) return { groups: [], fetchedAt: null };
+  const fetchedAt = new Date(Math.max(...rows.map((r) => r.createdAt.getTime())));
   const corpus = await db.select({ id: papers.id, s2Id: papers.s2Id, arxivId: papers.arxivId }).from(papers);
-  return groupReception(rows as ReceptionRow[], corpus);
+  return { groups: groupReception(rows as ReceptionRow[], corpus), fetchedAt };
 }

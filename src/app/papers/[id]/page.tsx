@@ -23,7 +23,9 @@ import WhyNoteEdit from "./why-note-edit";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { withFrom } from "@/app/nav-back";
 import { ensureCrossFor, crossHitsByHighlight, type CrossHit } from "@/insights/cross-attention";
-import { loadCitedBy } from "@/citations/reception-view";
+import { loadCitedBy, type CitedByView } from "@/citations/reception-view";
+import { S2_CITATIONS_PAGE } from "@/ingest/semantic-scholar";
+import { parsePaperTab } from "@/papers/tabs";
 import { CitedByTab } from "./cited-by-tab";
 import { HubThumbnail } from "./hub-thumbnail";
 import { OverviewResources } from "./overview-resources";
@@ -113,8 +115,9 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   } catch {
     // 인사이트 실패는 무시(본문·탭은 계속)
   }
-  // 피인용 탭(07-17 — 구 "세상의 밑줄" PDF 오버레이 대체): 인용 논문 단위 그룹 + 인용 문장.
-  const citedByGroups = await loadCitedBy(db, id).catch(() => []);
+  // 피인용 탭(07-17 — 구 "세상의 밑줄" PDF 오버레이 대체): 인용 논문 단위 그룹 + 인용 문장 + 받은 시각(머리말 — 2026-11-26).
+  const citedBy = await loadCitedBy(db, id).catch((): CitedByView => ({ groups: [], fetchedAt: null }));
+  const citedByGroups = citedBy.groups;
 
   // §9 venue 정본 우선 표시("NeurIPS 2017 · oral") — 정본 없으면 원문 문자열 폴백.
   const [venueRow] = paper.venueId
@@ -245,6 +248,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
           noteAnchors={note ? flattenNoteAnchors(note.sections as NoteSections) : []}
           tabs={
             <PaperTabs
+              initialTab={parsePaperTab(searchParams.tab)}
               referenceCount={refs.length}
               // 라벨 수치 = 문맥 "문장" 수(07-17 사용자 — 그룹 수 21은 46.5k 피인용과 혼동됐다. 묶음은 화면 구조가 전달).
               citedByCount={citedByGroups.reduce((s, g) => s + g.sentences.length, 0)}
@@ -472,7 +476,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
               references={refs.length > 0 ? <ReferencesTab rows={refs} fromPath={`/papers/${id}`} /> : (
                 <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>참고문헌이 아직 없습니다.</p>
               )}
-              citedBy={<CitedByTab groups={citedByGroups} citationCount={paper.citationCount} />}
+              citedBy={<CitedByTab groups={citedByGroups} citationCount={paper.citationCount} fetchedAt={citedBy.fetchedAt} citingWindow={S2_CITATIONS_PAGE} />}
               highlights={
                 // 신 모델(색점·문장·메모·페이지) 목록. 항목 클릭 → 리더 셸이 펼침 + scrollToPage
                 // (상태를 셸이 소유). 목록은 서버 초기 스냅샷(카드/도색은 셸 내부 소유).

@@ -3,11 +3,20 @@
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { exportMarkdown } from "@/viewer/export-md";
 import { noteSectionElementId } from "@/notes/types";
+import { withPaperTab, type PaperTab } from "@/papers/tabs";
+import { VisitBeacon } from "@/app/visit-beacon";
 import type { HighlightRow, AnswerRow } from "./annotation-layer";
 import { HighlightsLiveContext, ReaderBridgeContext } from "./reader-shell";
 import { FS, PAGE_PAD } from "@/app/home/home-scale";
 
-type TabKey = "overview" | "relations" | "references" | "citedBy" | "highlights";
+/** 보이는 탭을 주소에 적는다(2026-11-26) — `?tab=` 바로 가기·새로 고침·주소 복사가 같은 탭을 연다. replaceState라 뒤로 가기 기록을 쌓지 않고
+ *  (탭은 화면 안의 전환이다) 서버를 다시 부르지 않는다(Next가 받아 주는 정식 경로). 다른 매개변수(from·resume)는 그대로, 해시(#note-sec-…)는
+ *  버린다 — 개요 절의 자리라 탭을 바꾸면 뜻이 없다. */
+function syncTabToUrl(tab: PaperTab) {
+  const { pathname, search, hash } = window.location;
+  const next = withPaperTab(search, tab);
+  if (next !== search || hash !== "") window.history.replaceState(null, "", `${pathname}${next}`);
+}
 
 // PDF→개요 역점프(H-1e 2차) 섹션 펄스 — note-view 섹션에 잠깐 좌측 accent 글로우. 셸 안 anchor-layer의
 //   펄스와 별개(그건 PDF 밑줄, 이건 개요 섹션). 자족 CSS 1회 주입. reduced-motion이면 정적 강조로 폴백.
@@ -61,6 +70,9 @@ function revealNoteSectionInDom(sectionKey: string): () => void {
  * 내용은 서버(page.tsx)에서 조립해 prop 으로 주입한다 — 이 컴포넌트는 선택 상태만 소유.
  * 활성 탭은 하단 2px teal 보더로 표시.
  *
+ * 탭 바로 가기(2026-11-26 — 인용 맥락 쓰임 점검 ③): 첫 탭은 주소의 `?tab=`(page.tsx가 parsePaperTab으로 읽어 initialTab으로 — 서버 그림부터 그 탭)이고,
+ * 탭을 바꾸면 주소의 tab도 바뀐다(syncTabToUrl). 보이는 탭은 2초 비콘으로 센다(VisitBeacon tab → paper_tab_visits — 피인용 탭을 실제로 여는지).
+ *
  * D-2r 후속(재구성):
  *  - header: 탭 바 "위" 고정 영역으로 승격된 문서 헤더(제목·저자·연도·venue·org·계량). 어느 탭에서도
  *    보인다. 기존엔 개요 탭 안에 있었으나(스크롤·탭 전환 시 사라짐), 문서 정체성 앵커라 상시 노출한다.
@@ -69,6 +81,7 @@ function revealNoteSectionInDom(sectionKey: string): () => void {
  * 개요 탭은 D-2c 위키 뷰의 예약석이다. 위키 뷰가 붙으면 overview prop 을 위키 렌더로 교체한다.
  */
 export default function PaperTabs({
+  initialTab,
   referenceCount,
   citedByCount,
   highlightCount,
@@ -80,6 +93,8 @@ export default function PaperTabs({
   highlights,
   exportData,
 }: {
+  // 첫 탭 — 주소의 ?tab=(page.tsx parsePaperTab · 없거나 모르는 값이면 개요).
+  initialTab: PaperTab;
   referenceCount: number;
   // 피인용 탭(07-17 — 구 세상의 밑줄 대체): 수집된 문맥 "문장" 수(그룹 수 아님 — 총 피인용과 혼동 방지).
   citedByCount: number;
@@ -100,7 +115,14 @@ export default function PaperTabs({
     initialAnswers: AnswerRow[];
   };
 }) {
-  const [active, setActive] = useState<TabKey>("overview");
+  const [active, setActive] = useState<PaperTab>(initialTab);
+  // 같은 논문 안에서 ?tab=이 다른 주소로 클라 이동하면 서버가 새 initialTab을 준다 — 마운트는 그대로라 useState 초기값이 다시 돌지 않는다.
+  useEffect(() => setActive(initialTab), [initialTab]);
+  // 탭 전환의 한 입구 — 탭 버튼·브리지(PDF 역점프·헤더 다음 행동)가 같이 쓴다(주소가 보이는 탭과 늘 같게).
+  const select = useCallback((tab: PaperTab) => {
+    setActive(tab);
+    syncTabToUrl(tab);
+  }, []);
   // 수정 1: 하이라이트 카운트도 라이브 미러 반영(생성·삭제 즉시). 컨텍스트 부재(SSR) 시 서버 prop 폴백.
   const live = useContext(HighlightsLiveContext);
   const liveHighlightCount = live ? live.items.length : highlightCount;
@@ -114,12 +136,12 @@ export default function PaperTabs({
   useEffect(() => {
     if (!bridge) return;
     bridge.revealNoteSection = (sectionKey: string) => {
-      setActive("overview"); // 개요 탭이 아니면 전환(요소가 개요 패널 안에만 있으므로)
+      select("overview"); // 개요 탭이 아니면 전환(요소가 개요 패널 안에만 있으므로)
       revealCancelRef.current(); // 이전 폴링 취소(연타)
       revealCancelRef.current = revealNoteSectionInDom(sectionKey);
     };
     // 헤더 "다음 행동"의 회수 단계(정리·재검토) — 하이라이트 탭으로 전환(2026-10-20 /review 은퇴: 전엔 다른 화면으로 나갔다).
-    bridge.revealHighlights = () => setActive("highlights");
+    bridge.revealHighlights = () => select("highlights");
     return () => {
       if (bridge) {
         bridge.revealNoteSection = null;
@@ -127,9 +149,9 @@ export default function PaperTabs({
       }
       revealCancelRef.current();
     };
-  }, [bridge]);
+  }, [bridge, select]);
 
-  const tabs: { key: TabKey; label: string }[] = [
+  const tabs: { key: PaperTab; label: string }[] = [
     { key: "overview", label: "개요" },
     { key: "relations", label: "관계" },
     { key: "references", label: `참고문헌 ${referenceCount}` },
@@ -142,6 +164,8 @@ export default function PaperTabs({
     <section style={{ padding: PAGE_PAD }}>
       {/* PDF→개요 역점프 섹션 펄스 CSS(자족 1회 주입) */}
       <style>{NOTE_SECTION_PULSE_CSS}</style>
+      {/* 탭 열람 계수 — 보이는 탭이 2초 이상 보이면 1회(탭을 바꾸면 새 탭을 처음부터) */}
+      <VisitBeacon kind="paper" id={exportData.paperId} tab={active} />
       {/* 탭 바 위 고정 헤더(문서 정체성 앵커 — 어느 탭에서도 보임) */}
       {header}
 
@@ -161,7 +185,7 @@ export default function PaperTabs({
               key={t.key}
               role="tab"
               aria-selected={on}
-              onClick={() => setActive(t.key)}
+              onClick={() => select(t.key)}
               style={{
                 fontSize: FS[0],
                 padding: "6px 14px",

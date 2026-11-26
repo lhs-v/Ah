@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { groupReception } from "@/citations/reception-view";
+import { groupReception, loadCitedBy } from "@/citations/reception-view";
+import { createTestDb } from "../helpers/db";
+import { paperReception, papers } from "@/db/schema";
 
 // 피인용 탭(07-17): paper_reception 문장(문장 단위 행)을 "인용 논문" 단위로 묶는다.
 const R = (over: Partial<Parameters<typeof groupReception>[0][number]>) => ({
@@ -56,5 +58,20 @@ describe("groupReception — 피인용 문장을 인용 논문 단위로 (07-17)
     const g = groupReception(rows, []);
     expect(g).toHaveLength(1);
     expect(g[0].sentences).toHaveLength(2);
+  });
+});
+
+describe("loadCitedBy — 그룹 + 받은 시각(2026-11-26 — 피인용 탭 머리말의 날짜)", () => {
+  it("받은 시각 = 이 논문 문장들의 가장 늦은 created_at(다시 받으면 통째로 갈아 끼운다 — harvest.ts) · 문장이 없으면 그룹 0 · 시각 null", async () => {
+    const db = await createTestDb();
+    const [p, empty] = await db.insert(papers).values([{ title: "P" }, { title: "Empty" }]).returning();
+    await db.insert(paperReception).values([
+      { paperId: p.id, source: "s2_context", text: "We build on X.", citingTitle: "A", citingS2Id: "a", createdAt: new Date("2026-11-25T03:00:00Z") },
+      { paperId: p.id, source: "s2_context", text: "See X.", citingTitle: "B", citingS2Id: "b", createdAt: new Date("2026-11-25T03:00:01Z") },
+    ]);
+    const got = await loadCitedBy(db, p.id);
+    expect(got.groups.map((g) => g.title).sort()).toEqual(["A", "B"]);
+    expect(got.fetchedAt).toEqual(new Date("2026-11-25T03:00:01Z"));
+    expect(await loadCitedBy(db, empty.id)).toEqual({ groups: [], fetchedAt: null });
   });
 });

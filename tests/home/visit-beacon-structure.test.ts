@@ -160,7 +160,7 @@ describe("구조", () => {
     expect(src).toContain('document.visibilityState === "visible"');
     expect(src).toContain("SEEN_MIN_MS");
     expect(src).not.toMatch(/\b2000\b/); // 각자 상수를 만들지 않는다(R6)
-    expect(src).toContain("[kind, id]"); // 같은 부품이 다른 대상으로 다시 그려지면 그 대상도 1회 센다
+    expect(src).toContain("[kind, id, tab]"); // 같은 부품이 다른 대상(·논문 탭)으로 다시 그려지면 그 대상도 1회 센다
     expect(valueImports(read("src/app/no-log.ts"))).toEqual([]);
   });
 

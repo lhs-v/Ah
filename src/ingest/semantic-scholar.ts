@@ -595,11 +595,15 @@ export async function s2SearchRecent(label: string, yearFrom: number): Promise<S
   return list.map(toCandidatePaper).filter((p): p is S2CandidatePaper => p !== null);
 }
 
-/** 인용 논문들이 본문에서 이 논문을 언급한 문장(컨텍스트)을 수집한다. 영향력 있는 인용 우선. */
+/** 인용 목록 첫 쪽의 크기 — S2 `/paper/{id}/citations`는 **최신순**(인용한 논문의 날짜 내림차순 — 2026-11-25 실측)이라 이 쪽은 "최근에 나온 인용 논문
+ *  N편"이다. 출력 문장 수(limit — harvest.ts RECEPTION_LIMIT)와 별개. 피인용 탭 머리말이 이 값으로 표본을 말한다(page.tsx → cited-by-tab). */
+export const S2_CITATIONS_PAGE = 100;
+
+/** 인용 논문들이 본문에서 이 논문을 언급한 문장(컨텍스트)을 수집한다 — 첫 쪽(S2_CITATIONS_PAGE편, 최신순) 안에서 영향력 있는 인용 먼저.
+ *  피인용이 아주 많은 논문은 첫 쪽이 막 나온 논문뿐이라 S2가 문장을 아직 못 뽑아 비어 올 수 있다(11-25 실측: Attention 0/100). */
 export async function s2CitationContexts(s2Id: string, limit: number): Promise<ReceptionItem[]> {
   const raw = await s2Get(
-    // S2가 관련도순으로 주는 인용 페이지 크기(100) — 출력 개수 limit 파라미터와는 별개
-    `/paper/${s2Id}/citations?fields=contexts,intents,isInfluential,citingPaper.paperId,citingPaper.title,citingPaper.externalIds&limit=100`,
+    `/paper/${s2Id}/citations?fields=contexts,intents,isInfluential,citingPaper.paperId,citingPaper.title,citingPaper.externalIds&limit=${S2_CITATIONS_PAGE}`,
   );
   const data: any[] = raw?.data ?? [];
   data.sort((a, b) => Number(b.isInfluential) - Number(a.isInfluential));

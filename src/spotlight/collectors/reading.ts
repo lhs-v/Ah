@@ -9,7 +9,10 @@
  *                      키 = <kind>:<paperId>:<md 해시>. 목적지 = /papers/<id>#note-sec-<절>(노트 절 id — notes/types noteSectionElementId).
  *   paper_reception    이 논문을 인용한 문장(paper_reception) 중 논문당 **한 건**: citing_title 있음 ∧ 본문 60~300자 ∧ 코드·표 조각 아님
  *                      (`//`·`{`·`;`·`|`·`http` 없음, 영문자+공백 비율 ≥ 0.8) 중 영향력 인용(is_influential) → 의도(intent) 있음 → 길이가 150자에
- *                      가까운 순(동률은 id). 맞는 행이 없으면 그 논문은 카드 없음. 키 = paper_reception:<paperId>:<receptionId>(1차 그대로).
+ *                      가까운 순(동률은 문장 → 인용 논문 제목). 맞는 행이 없으면 그 논문은 카드 없음. 키 = paper_reception:<paperId>:<문장 해시>
+ *                      (2026-11-26 — 1차의 행 id 키는 인용 맥락을 다시 받을 때마다(harvest.ts — 지우고 새로 넣기) 같은 문장을 새 카드로 만들어
+ *                      본 기록이 0으로 돌아갔다. 동률을 행 id로 가르던 것도 같은 이유로 문장으로 — 옛 키는 0080이 옮겼다).
+ *                      목적지 = 그 논문의 피인용 탭(`?tab=citedBy` — src/papers/tabs.ts paperTabHref) — 카드의 문장이 거기 있다.
  *                      보조 문맥(10-07): payload.summary = 그 논문 리드 요약(getNoteSummary, insufficient 제외)의 **첫 문단** 평문(summaryLead) —
  *                      인용이 주(主)이고 요약은 카드 아래 빈 자리의 보조라 키에 넣지 않는다(요약이 바뀌어도 인용 카드가 새로 뜨지 않게). 없으면 null.
  *   author_intro       저자 definition 절(entity_sections author — 저자 검증기가 쓴 "누구인가") + usage 절("서재에서의 궤적")이 있으면 빈 줄 하나 뒤에
@@ -30,6 +33,7 @@ import type { Db } from "@/db/client";
 import { authors, entitySections, methods, paperNotes, paperReception, papers } from "@/db/schema";
 import { getNoteSummary, noteSectionElementId, type NoteSectionKey, type NoteSections } from "@/notes/types";
 import { cmpStr } from "@/lib/cmp";
+import { paperTabHref } from "@/papers/tabs";
 import type { KindId } from "@/spotlight/kinds";
 import type { CardDraft } from "@/spotlight/types";
 import { anchorKeyOf, hrefOf, linkedPaperIds, str, type Collector } from "./ctx";
@@ -67,7 +71,8 @@ function bodyMagnitude(kind: keyof typeof READING_MEDIAN_CHARS, md: string): num
   return Math.min(1, [...md].length / READING_MEDIAN_CHARS[kind]);
 }
 
-/** md 본문의 지문 — 카드 키의 판별자(본문이 다시 생성되면 새 카드). 1차 이름 그대로(요약뿐 아니라 모든 md 본문에 쓴다). */
+/** 본문의 지문 — 카드 키의 판별자(본문이 다시 생성되면 새 카드). 1차 이름 그대로(요약뿐 아니라 모든 md 본문과 인용 문장에 쓴다).
+ *  drizzle/0080이 인용 카드의 옛 키를 SQL로 같은 값(sha256 hex 앞 8자)으로 옮겼다 — 셈을 바꾸면 그 이관과 갈린다. */
 export function summaryHash(md: string): string {
   return createHash("sha256").update(md, "utf8").digest("hex").slice(0, 8);
 }
@@ -170,14 +175,15 @@ export async function summaryLeadsOf(db: Db, paperIds: string[]): Promise<Map<st
   return out;
 }
 
-type ReceptionRow = { id: string; paperId: string; title: string; text: string; intent: string | null; citingTitle: string; influential: boolean; createdAt: Date };
+type ReceptionRow = { paperId: string; title: string; text: string; intent: string | null; citingTitle: string; influential: boolean; createdAt: Date };
 
-/** 논문당 한 건의 순서 — 영향력 인용 → 의도 있음 → 150자에 가까운 순 → id(결정론). */
+/** 논문당 한 건의 순서 — 영향력 인용 → 의도 있음 → 150자에 가까운 순 → 문장 → 인용 논문 제목(결정론 — 다시 받아 행 id가 바뀌어도 같은 문장을 고른다). */
 function byReceptionPick(a: ReceptionRow, b: ReceptionRow): number {
   return Number(b.influential) - Number(a.influential)
     || Number(b.intent != null) - Number(a.intent != null)
     || Math.abs([...a.text].length - RECEPTION_IDEAL_CHARS) - Math.abs([...b.text].length - RECEPTION_IDEAL_CHARS)
-    || cmpStr(a.id, b.id);
+    || cmpStr(a.text, b.text)
+    || cmpStr(a.citingTitle, b.citingTitle);
 }
 
 const paperReceptionCollector: Collector = {
@@ -186,7 +192,7 @@ const paperReceptionCollector: Collector = {
   async collect({ db, anchors }) {
     const rows = await db
       .select({
-        id: paperReception.id, paperId: paperReception.paperId, title: papers.title, text: paperReception.text, intent: paperReception.intent,
+        paperId: paperReception.paperId, title: papers.title, text: paperReception.text, intent: paperReception.intent,
         citingTitle: paperReception.citingTitle, influential: paperReception.isInfluential, createdAt: paperReception.createdAt,
       })
       .from(paperReception)
@@ -199,7 +205,7 @@ const paperReceptionCollector: Collector = {
       const text = r.text.trim();
       if (title == null || citingTitle == null || !isReadableReception(text)) continue;
       const list = byPaper.get(r.paperId) ?? [];
-      list.push({ id: r.id, paperId: r.paperId, title, text, intent: str(r.intent), citingTitle, influential: r.influential, createdAt: r.createdAt });
+      list.push({ paperId: r.paperId, title, text, intent: str(r.intent), citingTitle, influential: r.influential, createdAt: r.createdAt });
       byPaper.set(r.paperId, list);
     }
     const leads = await summaryLeadsOf(db, [...byPaper.keys()]);
@@ -207,9 +213,9 @@ const paperReceptionCollector: Collector = {
     for (const list of byPaper.values()) {
       const r = [...list].sort(byReceptionPick)[0];
       out.push({
-        key: `paper_reception:${r.paperId}:${r.id}`, kind: "paper_reception", subjectKind: "paper", subjectId: r.paperId,
+        key: `paper_reception:${r.paperId}:${summaryHash(r.text)}`, kind: "paper_reception", subjectKind: "paper", subjectId: r.paperId,
         payload: { title: r.title, citingTitle: r.citingTitle, intent: r.intent, text: r.text, influential: r.influential, summary: leads.get(r.paperId) ?? null },
-        href: hrefOf.paper(r.paperId), anchorKey: anchorKeyOf(anchors, [r.paperId]), occurredAt: r.createdAt,
+        href: paperTabHref(r.paperId, "citedBy"), anchorKey: anchorKeyOf(anchors, [r.paperId]), occurredAt: r.createdAt,
         magnitudeRaw: r.influential ? RECEPTION_MAGNITUDE_INFLUENTIAL : RECEPTION_MAGNITUDE_PLAIN, verify: READING_VERIFY,
         paperIds: [r.paperId], actor: "system", subjectAlive: true,
       });

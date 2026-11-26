@@ -1,6 +1,7 @@
 /**
- * 스포트라이트 세 표(spotlight_cards · spotlight_prefs · entity_visits)의 **유일한 읽기·쓰기 입구**(스펙 §2) — 서버 전용(DB).
- * "use client" 파일은 import하지 않는다. 다른 파일이 이 세 표를 직접 select/update하면 아래 불변식을 우회한다.
+ * 스포트라이트 세 표(spotlight_cards · spotlight_prefs · entity_visits)와 논문 탭 열람 계수기(paper_tab_visits — 0080, 방문 기록의 탭 단위 짝)의
+ * **유일한 읽기·쓰기 입구**(스펙 §2) — 서버 전용(DB). "use client" 파일은 import하지 않는다. 다른 파일이 이 표들을 직접 select/update하면 아래
+ * 불변식을 우회한다.
  *
  * 불변식:
  * ① 잡의 upsert(upsertCards)는 **노출 칸(seen_count·last_seen_at·clicked_at)을 건드리지 않는다**. 회차마다 카드를 다시 계산해
@@ -14,9 +15,10 @@
  * 형식이 틀린 id(uuid 아님)는 DB에 묻지 않는다 — uuid 캐스트가 던져 500이 된다(@/lib/uuid 도크). 라우트도 따로 거른다(400/404).
  */
 import { and, asc, desc, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
-import { entityVisits, spotlightCards, spotlightPrefs } from "@/db/schema";
+import { entityVisits, paperTabVisits, spotlightCards, spotlightPrefs } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { isUuid } from "@/lib/uuid";
+import type { PaperTab } from "@/papers/tabs";
 import { KIND_IDS, isKindId, visitKey, type CardStatus, type KindId, type SubjectKind } from "./kinds";
 import { nextPref, PREF_LESS, PREF_MORE, PREF_RANGE } from "./score";
 import type { Card, ScoredDraft } from "./types";
@@ -235,6 +237,26 @@ export async function bumpVisit(db: Db, kind: SubjectKind, id: string, now: Date
     });
 }
 
+/** 논문 탭 열람 1회(2026-11-26 — 논문 탭 바의 VisitBeacon tab, 그 탭이 2초 이상 보였을 때). bumpVisit과 같은 규칙 — 첫 시각은 그대로, 마지막 시각은
+ *  앞으로만. 상세 방문(entity_visits)은 건드리지 않는다(페이지 방문은 페이지의 비콘이 따로 센다). */
+export async function bumpPaperTabVisit(db: Db, paperId: string, tab: PaperTab, now: Date): Promise<void> {
+  if (!isUuid(paperId)) return;
+  await db.insert(paperTabVisits)
+    .values({ paperId, tab, count: 1, firstVisitedAt: now, lastVisitedAt: now })
+    .onConflictDoUpdate({
+      target: [paperTabVisits.paperId, paperTabVisits.tab],
+      set: {
+        count: sql`${paperTabVisits.count} + 1`,
+        lastVisitedAt: sql`greatest(${paperTabVisits.lastVisitedAt}, excluded.last_visited_at)`,
+      },
+    });
+}
+
+/** 논문 탭 열람 전량(논문×탭 한 행 — 행 수는 논문 수 × 탭 다섯을 넘지 않는다). 아직 화면이 읽지 않는다 — 쓰임을 잴 때의 입구. */
+export async function loadPaperTabVisits(db: Db) {
+  return db.select().from(paperTabVisits);
+}
+
 /** 방문 수 — 키 = visitKey(kind, id). 행 수는 대상 수를 넘지 않는다(1인 사용 — 표 주석). */
 export async function loadVisits(db: Db): Promise<Map<string, number>> {
   const rows = await db.select().from(entityVisits);
@@ -243,7 +265,7 @@ export async function loadVisits(db: Db): Promise<Map<string, number>> {
 
 /**
  * 기록 초기화(/spotlight [기록 초기화] — 스펙 §7 "노출·방문·조절"): 노출 칸 0·null, 숨긴 카드 복구(dismissed → active),
- * 조절·방문 비움. expired는 "사실이 지났다"라 기록이 아니므로 그대로 둔다. 한 트랜잭션 — 반쯤 지워진 상태를 남기지 않는다.
+ * 조절·방문(상세 방문 · 논문 탭 열람) 비움. expired는 "사실이 지났다"라 기록이 아니므로 그대로 둔다. 한 트랜잭션 — 반쯤 지워진 상태를 남기지 않는다.
  */
 export async function resetRecords(db: Db): Promise<void> {
   await db.transaction(async (tx) => {
@@ -251,5 +273,6 @@ export async function resetRecords(db: Db): Promise<void> {
     await tx.update(spotlightCards).set({ status: "active" }).where(eq(spotlightCards.status, "dismissed"));
     await tx.delete(spotlightPrefs);
     await tx.delete(entityVisits);
+    await tx.delete(paperTabVisits);
   });
 }

@@ -14,11 +14,14 @@
  *
  * 타이머 판정은 startVisitBeacon(환경 주입)으로 뺐다 — 테스트 환경(node)이 effect를 돌리지 않아 가짜 시계로 이 함수를 본다.
  * 부품은 그 함수를 실제 document·localStorage·apiCall에 묶기만 한다(auto-refresh.tsx와 같은 보임 판정).
+ * tab(2026-11-26 — 논문 탭 열람): 논문 탭 바가 보이는 탭을 넘기면 같은 규칙(2초)으로 그 탭을 1회 센다 — 탭을 바꾸면 effect가 다시 돌아 새 탭을
+ * 처음부터 센다(2초 전에 바꾼 탭은 세지 않는다). 본문에 tab이 실려 /api/visits가 상세 방문 대신 탭 계수기를 올린다.
  */
 import { useEffect } from "react";
 import { apiCall } from "@/app/api-call";
 import { noLogSet } from "@/app/no-log";
 import { SEEN_MIN_MS, type SubjectKind } from "@/spotlight/kinds";
+import type { PaperTab } from "@/papers/tabs";
 
 export type BeaconEnv = {
   isVisible: () => boolean;
@@ -57,9 +60,9 @@ export function startVisitBeacon(env: BeaconEnv, ms: number = SEEN_MIN_MS): () =
   };
 }
 
-/** external은 서재 밖 논문이라 상세 페이지가 없다(/api/visits도 받지 않는다). */
-export function VisitBeacon(props: { kind: Exclude<SubjectKind, "external">; id: string }): null {
-  const { kind, id } = props;
+/** external은 서재 밖 논문이라 상세 페이지가 없다(/api/visits도 받지 않는다). tab은 논문(kind paper)의 탭 바만 넘긴다. */
+export function VisitBeacon(props: { kind: Exclude<SubjectKind, "external">; id: string; tab?: PaperTab }): null {
+  const { kind, id, tab } = props;
   useEffect(
     () =>
       startVisitBeacon({
@@ -70,10 +73,10 @@ export function VisitBeacon(props: { kind: Exclude<SubjectKind, "external">; id:
         },
         noLog: noLogSet,
         send: () => {
-          void apiCall("/api/visits", "POST", { kind, id });
+          void apiCall("/api/visits", "POST", tab == null ? { kind, id } : { kind, id, tab });
         },
       }),
-    [kind, id],
+    [kind, id, tab],
   );
   return null;
 }

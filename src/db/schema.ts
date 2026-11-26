@@ -13,6 +13,7 @@ import type { CardFactors, CardPayload } from "../spotlight/types";
 import { CAPTURE_RESOLVED_BY, CAPTURE_SURFACES, type CaptureS2Record } from "../capture/vocab";
 // 서지만 있는 논문 어휘(2026-11-25 — 공개 PDF를 얻지 못한 까닭). 상대 경로인 이유는 위 ../jobs/ids와 같다.
 import { NO_PDF_REASONS } from "../papers/no-pdf";
+import { PAPER_TABS } from "../papers/tabs";
 // 추천 어휘·형(2026-10-21 추천 스펙 §2·§3). 상대 경로인 이유는 위 ../jobs/ids와 같다. types는 타입만 — 번들에서 지워진다.
 import { RECOMMEND_ACTIONS, RECOMMEND_EXCLUDED, RECOMMEND_SLOTS, RECOMMEND_TRIGGERS } from "../recommend/vocab";
 import type { CandidateSources, InterestProfile, LlmHint, PickComponents, ProfileSnapshot } from "../recommend/types";
@@ -1682,6 +1683,18 @@ export const entityVisits = pgTable("entity_visits", {
   firstVisitedAt: timestamp("first_visited_at").notNull(),
   lastVisitedAt: timestamp("last_visited_at").notNull(),
 }, (t) => [primaryKey({ columns: [t.entityKind, t.entityId] })]);
+
+// 논문 페이지 탭 열람 계수기(0080 — 2026-11-26 인용 맥락 쓰임 점검: 피인용 탭을 실제로 여는지 재려고). entity_visits와 같은 꼴 — 로그가 아니라
+// 논문×탭 한 행(1인 사용). 쓰는 곳은 /api/visits(논문 탭 바의 VisitBeacon tab — 그 탭이 2초 이상 보이면 1회) 하나, 지우는 곳은 기록 초기화
+// (store.resetRecords) 하나다. 아직 읽어 쓰는 화면은 없다(쓰임을 잴 때 SQL로 본다). 탭 어휘 정본은 src/papers/tabs.ts.
+// FK 없음 — entity_visits와 같은 이유(계수기일 뿐이라 없는 논문 id의 행도 무해하다 · /api/visits는 대상 존재를 묻지 않는다).
+export const paperTabVisits = pgTable("paper_tab_visits", {
+  paperId: uuid("paper_id").notNull(),
+  tab: text("tab", { enum: PAPER_TABS }).notNull(),
+  count: integer("count").notNull().default(0),
+  firstVisitedAt: timestamp("first_visited_at").notNull(),
+  lastVisitedAt: timestamp("last_visited_at").notNull(),
+}, (t) => [primaryKey({ columns: [t.paperId, t.tab] })]);
 
 // 저자 프로필 변화(author_profile)의 비교 기준(0060) — 스포트라이트 소유. authors.profile_snapshot_at_refresh(LLM 갱신 프롬프트의
 // 기준 — 사람이 갱신을 눌러야 생긴다)와 별개다: 그 열에 기대면 "이미 들여다본 저자"에게만 카드가 생긴다(실측 113명 중 0명).

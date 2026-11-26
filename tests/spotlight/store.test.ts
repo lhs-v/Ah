@@ -5,18 +5,19 @@
  * - expireMissing: 넘긴 kinds 안의 active만 닫는다(실패한 수집기의 종류는 빠져 온다) · dismissed 유지(includeDismissed면 같이 닫는다)
  * - purgeExpired: before보다 오래 닫혀 있던 expired 행만 지운다
  * - markSeen·markClicked·setCardStatus·getCard: 형식이 틀린 id는 DB에 묻지 않는다(uuid 캐스트 500 방지)
- * - bumpPref: ×0.5·×1.5 누적, 0.25~2.0 clamp · bumpVisit 누적 · resetRecords
+ * - bumpPref: ×0.5·×1.5 누적, 0.25~2.0 clamp · bumpVisit 누적 · bumpPaperTabVisit(논문 탭 열람) 누적 · resetRecords
  */
 import { describe, it, expect } from "vitest";
 import { randomUUID } from "node:crypto";
-import { entityVisits, spotlightCards, spotlightPrefs } from "@/db/schema";
+import { entityVisits, paperTabVisits, spotlightCards, spotlightPrefs } from "@/db/schema";
+import { PAPER_TABS } from "@/papers/tabs";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { CARD_STATUSES, FAMILIES, KIND_IDS, KIND_META, SUBJECT_KINDS, type KindId } from "@/spotlight/kinds";
 import type { ScoredDraft } from "@/spotlight/types";
 import { nextPref } from "@/spotlight/score";
 import {
-  bumpPref, bumpVisit, clearPref, expireByKeys, expireCards, expireMissing, getCard, listCards, loadPrefs, loadVisits,
-  markClicked, markSeen, purgeExpired, resetRecords, setCardStatus, upsertCards, visitKey,
+  bumpPaperTabVisit, bumpPref, bumpVisit, clearPref, expireByKeys, expireCards, expireMissing, getCard, listCards, loadPrefs, loadVisits,
+  loadPaperTabVisits, markClicked, markSeen, purgeExpired, resetRecords, setCardStatus, upsertCards, visitKey,
 } from "@/spotlight/store";
 
 const T1 = new Date("2026-10-01T00:00:00Z");
@@ -44,6 +45,7 @@ describe("표 3개(0059)", () => {
     expect([...spotlightCards.status.enumValues]).toEqual([...CARD_STATUSES]);
     expect([...spotlightPrefs.kind.enumValues]).toEqual([...KIND_IDS]);
     expect([...entityVisits.entityKind.enumValues]).toEqual([...SUBJECT_KINDS]);
+    expect([...paperTabVisits.tab.enumValues]).toEqual([...PAPER_TABS]); // 논문 탭 열람(0080) — 탭 어휘 정본 @/papers/tabs
   });
 
   it("기본값(active·노출 0) · key 유일 · prefs 기본 배수 1", async () => {
@@ -270,6 +272,22 @@ describe("조절·방문·초기화", () => {
     expect(await loadVisits(db)).toEqual(new Map([[visitKey("paper", p), 3], [visitKey("method", p), 1]]));
   });
 
+  it("bumpPaperTabVisit — 논문×탭 누적 · 첫 시각 유지 · 마지막 시각은 앞으로만 · 형식 오류 id는 무시 · 상세 방문(entity_visits)은 그대로", async () => {
+    const db = await createTestDb();
+    const p = randomUUID();
+    await bumpPaperTabVisit(db, p, "citedBy", T1);
+    await bumpPaperTabVisit(db, p, "citedBy", T2);
+    await bumpPaperTabVisit(db, p, "citedBy", T1); // 늦게 도착한 옛 시각
+    await bumpPaperTabVisit(db, p, "references", T2);
+    await bumpPaperTabVisit(db, "bad", "citedBy", T2);
+    const rows = (await loadPaperTabVisits(db)).sort((a, b) => (a.tab < b.tab ? -1 : 1));
+    expect(rows).toEqual([
+      { paperId: p, tab: "citedBy", count: 3, firstVisitedAt: T1, lastVisitedAt: T2 },
+      { paperId: p, tab: "references", count: 1, firstVisitedAt: T2, lastVisitedAt: T2 },
+    ]);
+    expect((await loadVisits(db)).size).toBe(0);
+  });
+
   it("resetRecords — 노출 칸 0·null · dismissed → active · expired 유지 · 조절·방문 비움", async () => {
     const db = await createTestDb();
     await upsertCards(db, [draft("unopened_hub:a:1", "unopened_hub"), draft("unopened_hub:b:1", "unopened_hub"), draft("unopened_hub:c:1", "unopened_hub")], T1);
@@ -280,11 +298,13 @@ describe("조절·방문·초기화", () => {
     await expireMissing(db, ["unopened_hub:a:1", "unopened_hub:b:1"], ["unopened_hub"], T2);
     await bumpPref(db, "unopened_hub", "less");
     await bumpVisit(db, "paper", randomUUID(), T2);
+    await bumpPaperTabVisit(db, randomUUID(), "citedBy", T2);
     await resetRecords(db);
     expect(await byKey(db, "unopened_hub:a:1")).toMatchObject({ seenCount: 0, lastSeenAt: null, clickedAt: null, status: "active" });
     expect((await byKey(db, "unopened_hub:b:1")).status).toBe("active");
     expect((await byKey(db, "unopened_hub:c:1")).status).toBe("expired");
     expect((await loadPrefs(db)).size).toBe(0);
     expect((await loadVisits(db)).size).toBe(0);
+    expect(await loadPaperTabVisits(db)).toEqual([]);
   });
 });

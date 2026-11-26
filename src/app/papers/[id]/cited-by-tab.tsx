@@ -5,6 +5,7 @@
 
 import type { CitedByGroup } from "@/citations/reception-view";
 import { FS, FS_BADGE } from "@/app/home/home-scale";
+import { fmtYmd } from "@/app/format-time";
 
 // S2 공식 intent 분류명 그대로(07-17d — 우리말 의역 대신 원용어).
 const INTENT_LABEL: Record<string, string> = { methodology: "Methods", background: "Background", result: "Results" };
@@ -17,17 +18,29 @@ function groupHref(g: CitedByGroup): string | null {
   return null;
 }
 
-export function CitedByTab({ groups, citationCount }: { groups: CitedByGroup[]; citationCount: number | null }) {
+export function CitedByTab({ groups, citationCount, fetchedAt, citingWindow }: {
+  groups: CitedByGroup[];
+  citationCount: number | null;
+  // 이 문장들을 받은 때(loadCitedBy — 가장 늦은 created_at) · S2 인용 목록 첫 쪽 크기(semantic-scholar.ts S2_CITATIONS_PAGE).
+  fetchedAt: Date | null;
+  citingWindow: number;
+}) {
   if (groups.length === 0) {
     return <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>아직 수집된 피인용 문맥이 없습니다.</p>;
   }
+  // 표본 고지(2026-11-26 — 사실대로): S2 인용 목록은 최신순이고 우리는 첫 쪽(citingWindow편)만 본다 — 그 안에서 Highly Influential 먼저 문장을
+  //   고른다(s2CitationContexts). 옛 "Highly Influential 우선 상위 N문장"은 전체 피인용에서 영향력 순으로 고른 것처럼 읽혔다. 피인용이 첫 쪽 이하면
+  //   그 쪽이 곧 전부다. 받은 날은 절대 날짜 — 꽉 찬 논문은 30일에 한 번만 다시 받는다(harvest.ts receptionWanted).
+  const sentences = groups.reduce((s, g) => s + g.sentences.length, 0);
+  const notice =
+    `전체 피인용 ${citationCount != null ? `${citationCount.toLocaleString()}편` : "?"}(S2 — 인용한 논문 수)` +
+    (citationCount != null && citationCount <= citingWindow ? " 전부에서" : ` 중 최근에 나온 인용 논문 ${citingWindow}편에서`) +
+    ` 고른 ${sentences}문장(Highly Influential 먼저) · 출처 ${groups.length}편(같은 논문끼리 묶음)` +
+    (fetchedAt ? ` · ${fmtYmd(fetchedAt)}에 받음` : "") +
+    ".";
   return (
     <div>
-      {/* 표본 고지: S2 전체 피인용(논문 수) 중 영향력 인용 우선 상위 30문장 표본(수확 §2.4). */}
-      <p style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 14px", lineHeight: 1.6 }}>
-        전체 피인용 {citationCount != null ? `${citationCount.toLocaleString()}편` : "?"}(S2 — 인용한 논문 수) 중
-        표본: Highly Influential 우선 상위 {groups.reduce((s, g) => s + g.sentences.length, 0)}문장 · 출처 {groups.length}편(같은 논문끼리 묶음).
-      </p>
+      <p style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 14px", lineHeight: 1.6 }}>{notice}</p>
       {groups.map((g, i) => {
         const href = groupHref(g);
         return (

@@ -2,8 +2,9 @@
  * 수집기 — 읽을 거리 8종(2026-10-07 시안 C → 2차 · 스펙 §3 reading 행). 지도 위(map_status=active) 논문·저자·개념의 내용이 카드다 — md는 원문 그대로(clip 없음).
  *   paper_claim        리드 요약 **전체**(insufficient 제외) · 키 = md 해시(요약이 바뀌면 새 카드) · 앵커 인용은 더 필요 없다(사용자 결정 1)
  *   note_*             네 절(background·problems·limitations·use_cases) — status ok ∧ md 있음 · 한 수집기(note_sections)가 네 종류 · 키 = 절 md 해시
- *   paper_reception    논문당 한 건 — citing_title ∧ 60~300자 ∧ 코드·표 조각 아님, 영향력 → 의도 → 150자 근접 · 맞는 행 없으면 카드 없음(1차 그대로)
+ *   paper_reception    논문당 한 건 — citing_title ∧ 60~300자 ∧ 코드·표 조각 아님, 영향력 → 의도 → 150자 근접 → 문장 · 맞는 행 없으면 카드 없음
  *                      + 보조 문맥 summary = 리드 요약 첫 문단 평문(summaryLead, insufficient 제외) · 키에는 없다
+ *                      · 키 = 문장 해시(2026-11-26 — 다시 받아 행 id가 바뀌어도 같은 문장은 같은 카드) · 목적지 = 피인용 탭(?tab=citedBy)
  *   author_intro       definition 절(+usage, 빈 줄 하나) · 서재 논문 1편 이상 · /authors/<slug> · 대상 author
  *   concept_definition definition 절(+usage) · status active 개념만 · /concepts/<slug> · 대상 method · 0편도 카드
  * 여덟 종류 모두 actor system · verify 1 · 반감기 없음 · 크기 = 본문 글자 ÷ 종류 중앙값(상한 1, 남들은 어떻게 쓰나만 1.0/0.6).
@@ -147,7 +148,7 @@ describe("note_sections — 노트 절 네 종류(한 수집기)", () => {
   });
 });
 
-describe("paper_reception — 논문당 한 건의 인용 문장(1차 규칙 그대로)", () => {
+describe("paper_reception — 논문당 한 건의 인용 문장", () => {
   const OK = "They used traditional machine learning models along with a transfer learning approach called ULMFiT to classify incident reports.";
   it("isReadableReception — 길이 창(60~300) · 코드·표·URL 조각 · 영문자+공백 비율 0.8", () => {
     expect(isReadableReception(OK)).toBe(true);
@@ -160,7 +161,7 @@ describe("paper_reception — 논문당 한 건의 인용 문장(1차 규칙 그
     expect(isReadableReception(`${"x = 1 + 2 * (3 - 4) / 5 ^ 6 % 7 & 8 # 9 @ 0 ".repeat(2)}words`)).toBe(false); // 기호 밀도
   });
 
-  it("citing_title ∧ 읽을 만한 본문 중 영향력 → 의도 → 150자 근접 → id · 맞는 행 없으면 카드 없음 · 지도 밖 논문 제외", async () => {
+  it("citing_title ∧ 읽을 만한 본문 중 영향력 → 의도 → 150자 근접 → 문장 · 맞는 행 없으면 카드 없음 · 지도 밖 논문 제외 · 키 = 문장 해시 · 목적지 = 피인용 탭", async () => {
     const db = await createTestDb();
     const p = await paper(db, "ULMFiT");
     const bare = await paper(db, "Only Fragments");
@@ -180,7 +181,7 @@ describe("paper_reception — 논문당 한 건의 인용 문장(1차 규칙 그
     expect(ds).toHaveLength(1);
     const pick = rows.find((r) => r.citingTitle === " Influential near ")!; // 영향력 ∧ 의도 있음 ∧ |len−150| 최소
     expect(ds[0]).toMatchObject({
-      key: `paper_reception:${p.id}:${pick.id}`, subjectKind: "paper", subjectId: p.id, href: `/papers/${p.id}`, occurredAt: pick.createdAt,
+      key: `paper_reception:${p.id}:${summaryHash(OK)}`, subjectKind: "paper", subjectId: p.id, href: `/papers/${p.id}?tab=citedBy`, occurredAt: pick.createdAt,
       payload: { title: "ULMFiT", citingTitle: "Influential near", intent: "background", text: OK, influential: true, summary: null }, // 정리 노트 없음 → 보조 문맥 없음
       magnitudeRaw: 1, verify: 1, actor: "system", subjectAlive: true, paperIds: [p.id],
     });
@@ -201,10 +202,10 @@ describe("paper_reception — 논문당 한 건의 인용 문장(1차 규칙 그
     const db = await createTestDb();
     const p = await paper(db, "With Summary");
     const weak = await paper(db, "Weak Summary");
-    const [row, weakRow] = await db.insert(paperReception).values([
+    await db.insert(paperReception).values([
       { paperId: p.id, source: "s2_context", text: OK, citingTitle: "Citer A", intent: "background", isInfluential: true },
       { paperId: weak.id, source: "s2_context", text: OK, citingTitle: "Citer B", intent: "background", isInfluential: true },
-    ]).returning();
+    ]);
     await db.insert(paperNotes).values([
       note(p.id, { summary: { md: SUMMARY_MD } }),
       note(weak.id, { summary: { md: "근거 부족 요약.", status: "insufficient" } }),
@@ -212,29 +213,51 @@ describe("paper_reception — 논문당 한 건의 인용 문장(1차 규칙 그
     const ds = only(await collect(db), "paper_reception");
     const by = Object.fromEntries(ds.map((d) => [d.subjectId, d]));
     expect(by[p.id]).toMatchObject({
-      key: `paper_reception:${p.id}:${row.id}`,
+      key: `paper_reception:${p.id}:${summaryHash(OK)}`,
       payload: { citingTitle: "Citer A", text: OK, summary: summaryLead(SUMMARY_MD) },
     });
-    expect(by[weak.id]).toMatchObject({ key: `paper_reception:${weak.id}:${weakRow.id}`, payload: { citingTitle: "Citer B", summary: null } });
+    expect(by[weak.id]).toMatchObject({ key: `paper_reception:${weak.id}:${summaryHash(OK)}`, payload: { citingTitle: "Citer B", summary: null } });
     // 요약이 바뀌어도 키는 그대로(인용 카드가 새로 뜨지 않는다) — 재료만 바뀐다
     await db.update(paperNotes).set(note(p.id, { summary: { md: "다시 쓴 **요약**.\n\n둘째." } })).where(eq(paperNotes.paperId, p.id));
     const again = only(await collect(db), "paper_reception").find((d) => d.subjectId === p.id)!;
-    expect(again.key).toBe(`paper_reception:${p.id}:${row.id}`);
+    expect(again.key).toBe(`paper_reception:${p.id}:${summaryHash(OK)}`);
     expect((again.payload as PayloadOf["paper_reception"]).summary).toBe("다시 쓴 요약.");
   });
 
   it("영향력 인용이 없으면 의도 있는 행, 그것도 없으면 150자에 가장 가까운 행 — 크기는 0.6", async () => {
     const db = await createTestDb();
     const p = await paper(db, "P");
-    const rows = await db.insert(paperReception).values([
+    const near = `${OK} ${"word ".repeat(5)}`.slice(0, 152);
+    await db.insert(paperReception).values([
       { paperId: p.id, source: "s2_context", text: `${OK} ${"word ".repeat(20)}`.slice(0, 220), citingTitle: "far", intent: null, isInfluential: false },
-      { paperId: p.id, source: "s2_context", text: `${OK} ${"word ".repeat(5)}`.slice(0, 152), citingTitle: "near", intent: null, isInfluential: false },
-    ]).returning();
+      { paperId: p.id, source: "s2_context", text: near, citingTitle: "near", intent: null, isInfluential: false },
+    ]);
     const [d] = only(await collect(db), "paper_reception");
-    expect(d.key).toBe(`paper_reception:${p.id}:${rows.find((r) => r.citingTitle === "near")!.id}`);
+    expect(d.key).toBe(`paper_reception:${p.id}:${summaryHash(near.trim())}`);
     expect(d.magnitudeRaw).toBe(0.6);
     await db.insert(paperReception).values({ paperId: p.id, source: "s2_context", text: `${OK} ${"word ".repeat(20)}`.slice(0, 240), citingTitle: "intent", intent: "result", isInfluential: false });
     expect((only(await collect(db), "paper_reception")[0].payload as PayloadOf["paper_reception"]).citingTitle).toBe("intent");
+  });
+
+  it("다시 받아 행 id가 바뀌어도 같은 문장이면 같은 키(같은 카드 — 본 기록이 이어진다) · 동률은 행 id가 아니라 문장으로 가른다", async () => {
+    const db = await createTestDb();
+    const p = await paper(db, "Refetched");
+    const A = `Alpha ${OK}`;
+    const B = `Bravo ${OK}`; // A와 같은 길이 · 둘 다 영향력 ∧ 의도 — 앞 세 기준이 같다
+    const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    const rowsOf = (idA: string, idB: string) => [
+      { id: idA, paperId: p.id, source: "s2_context" as const, text: A, citingTitle: "Citer A", intent: "background", isInfluential: true },
+      { id: idB, paperId: p.id, source: "s2_context" as const, text: B, citingTitle: "Citer B", intent: "background", isInfluential: true },
+    ];
+    await db.insert(paperReception).values(rowsOf(id(2), id(1))); // 첫 수확: B의 id가 앞선다
+    const [first] = only(await collect(db), "paper_reception");
+    // 다시 받기(harvest.ts — 지우고 새로 넣는다): 같은 문장, 새 id — 이번엔 A의 id가 앞선다
+    await db.delete(paperReception).where(eq(paperReception.paperId, p.id));
+    await db.insert(paperReception).values(rowsOf(id(3), id(4)));
+    const [second] = only(await collect(db), "paper_reception");
+    expect(first.key).toBe(`paper_reception:${p.id}:${summaryHash(A)}`);
+    expect(second.key).toBe(first.key);
+    expect((second.payload as PayloadOf["paper_reception"]).citingTitle).toBe("Citer A");
   });
 });
 
