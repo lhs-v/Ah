@@ -23,7 +23,7 @@ export function replyModel(r: LlmReply): string {
   return r.model ?? (r.provider === "claude" ? CLI_DEFAULT : CODEX_DEFAULT_MODEL);
 }
 
-/** 노트 provenance 라벨("claude:sonnet"·"codex:gpt-6-astra") — 형식의 정본은 providerLabel 한 벌. */
+/** 노트 provenance 라벨("claude:sonnet"·"codex:gpt-6.2-astra") — 형식의 정본은 providerLabel 한 벌. */
 export function replyLabel(r: LlmReply): string {
   return r.provider === "claude"
     ? providerLabel("claude", { model: r.model, codexModel: null })

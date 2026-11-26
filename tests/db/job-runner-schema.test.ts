@@ -97,10 +97,10 @@ describe("job_runs 확장(0051)", () => {
     const db = await createTestDb();
     const [run] = await db.insert(jobRuns).values({
       job: "verify.author", status: "partial", unitCount: 3,
-      provider: "codex", model: "gpt-6-astra", summary: { verified: 2, failed: 1 },
+      provider: "codex", model: "gpt-6.2-astra", summary: { verified: 2, failed: 1 },
     }).returning();
     expect(run).toMatchObject({
-      job: "verify.author", status: "partial", unitCount: 3, provider: "codex", model: "gpt-6-astra",
+      job: "verify.author", status: "partial", unitCount: 3, provider: "codex", model: "gpt-6.2-astra",
     });
     const [judge] = await db.insert(jobRuns).values({ job: "judge", status: "ok", provider: "ollama", model: "qwen3:14b" }).returning();
     expect(judge.provider).toBe("ollama");
@@ -197,14 +197,14 @@ describe("0051 백필 — note_run_policy 1행 → llm_policy 1행 + job_policy 
         ("id", "enabled", "limit_per_run", "enrich_limit_per_run", "verify_limit_per_run",
          "window_start_hour", "window_end_hour", "model", "effort", "provider", "fallback", "codex_model",
          "paused_reason", "paused_at", "reset_at")
-      VALUES ('default', false, 7, 0, 0, 1, 7, 'sonnet', 'high', 'codex', false, 'gpt-6.1-sol',
+      VALUES ('default', false, 7, 0, 0, 1, 7, 'sonnet', 'high', 'codex', false, 'gpt-6.2-sol',
               'limit:claude', '2026-09-23 10:00:00', '2026-09-24 03:00:00')`);
     await applyFile(pg, THIS_MIGRATION);
     const rows = await db.select().from(llmPolicy);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       id: "default", provider: "codex", fallback: false,
-      claudeModel: "sonnet", claudeEffort: "high", codexModel: "gpt-6.1-sol",
+      claudeModel: "sonnet", claudeEffort: "high", codexModel: "gpt-6.2-sol",
       codexEffort: null,  // 구 effort는 claude 어휘였다 — codex 칸으로 복제하지 않는다(스펙 §1 누수의 교정)
       windowStartHour: 1, windowEndHour: 7,  // 사람이 고른 창은 그대로(새 기본 0·0으로 덮지 않는다)
       dailyCap: null, pausedCodexUntil: null,

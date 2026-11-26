@@ -88,7 +88,7 @@ export type NoteRunSummary = {
    *  부분집합**이다 — 주 공급자가 죽어 보조가 답한 횟수(그 호출도 보조 쪽 칸에 이미 세어져 있다).
    *  0이 아닌 회차는 주 공급자 가용성을 의심하라는 신호(로그 '폴백:' 줄에 사유가 함께 남는다). */
   llmClaude: number; llmCodex: number; llmFallbacks: number;
-  /** 그 회차의 선택. model은 공급자 라벨("claude:sonnet"·"codex:gpt-6-astra" — providerLabel) */
+  /** 그 회차의 선택. model은 공급자 라벨("claude:sonnet"·"codex:gpt-6.2-astra" — providerLabel) */
   pass: string; model: string; effort: string;
 };
 

@@ -4,7 +4,7 @@ import { LimitError } from "@/notes/llm-limit";
 
 // 공급자 이중화 설계 §5 — 폴백은 "가용성" 사유(throw·빈 응답)만 본다. 응답 문자열의 내용(파싱
 // 성공 여부)은 출력 품질이지 가용성이 아니므로 폴백 사유가 아니다.
-const P = { label: "claude:cli-default" }, S = { label: "codex:gpt-6-astra" };
+const P = { label: "claude:cli-default" }, S = { label: "codex:gpt-6.2-astra" };
 
 describe("llm-fallback/runWithFallback", () => {
   it("주 성공이면 보조를 부르지 않는다", () => {

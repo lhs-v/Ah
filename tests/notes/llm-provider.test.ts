@@ -4,7 +4,7 @@ import {
   buildProviderCommand, providerLabel, resolveCodexExecutable, codexExecutableStale, codexPathLost, CODEX_PROMPT_PREFIX,
   CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_MODELS, CODEX_EFFORTS, PROVIDER_VOCAB,
 } from "@/notes/llm-provider";
-import { CODEX_MODELS as SCHEMA_CODEX_MODELS, LLM_PROVIDERS } from "@/db/schema";
+import { CODEX_DEFAULT_MODEL, CODEX_MODELS as SCHEMA_CODEX_MODELS, LLM_PROVIDERS } from "@/db/schema";
 import { LLM_PROVIDERS as VOCAB_PROVIDERS, isLlmProvider, otherProvider } from "@/jobs/llm-vocab";
 
 const base = { model: null, codexModel: null, effort: null, cwd: "C:\\Claude\\Ah", outputFile: "C:\\tmp\\out.md", isWin: true, codexExecutable: "C:\\x\\codex.exe", env: { USERPROFILE: "C:\\Users\\u" } as unknown as NodeJS.ProcessEnv };
@@ -25,15 +25,15 @@ describe("llm-provider/buildProviderCommand — claude", () => {
   });
 });
 describe("llm-provider/buildProviderCommand — codex", () => {
-  it("전역 플래그는 exec 앞, 도구 비활성·sandbox read-only·-m 기본 gpt-6-astra·-o 파일·프롬프트 접두", () => {
+  it("전역 플래그는 exec 앞, 도구 비활성·sandbox read-only·-m 기본 gpt-6.2-astra·-o 파일·프롬프트 접두", () => {
     const c = buildProviderCommand("codex", "P", base);
     expect(c.file).toBe("C:\\x\\codex.exe");
     expect(c.args).toEqual(["--ask-for-approval", "never", "exec", "-", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
       "--sandbox", "read-only", "--disable", "browser_use", "--disable", "apps", "--disable", "computer_use", "--disable", "image_generation",
-      "-C", "C:\\Claude\\Ah", "-m", "gpt-6-astra", "-o", "C:\\tmp\\out.md"]);
+      "-C", "C:\\Claude\\Ah", "-m", "gpt-6.2-astra", "-o", "C:\\tmp\\out.md"]);
     expect(c.prompt).toBe(`${CODEX_PROMPT_PREFIX}\n\nP`);
     expect(c.output).toEqual({ via: "stdout-or-file", path: "C:\\tmp\\out.md" });
-    expect(c.label).toBe("codex:gpt-6-astra");
+    expect(c.label).toBe("codex:gpt-6.2-astra");
     expect(c.env?.CODEX_HOME).toBe("C:\\Users\\u\\.codex");
   });
   it("--search는 allowedTools에 WebSearch가 있을 때만·exec 앞", () => {
@@ -42,8 +42,8 @@ describe("llm-provider/buildProviderCommand — codex", () => {
     expect(buildProviderCommand("codex", "P", { ...base, allowedTools: [] }).args).not.toContain("--search");
   });
   it("effort는 -c model_reasoning_effort=\"e\" 한 토큰·codexModel 지정 반영·CODEX_HOME 기존값 존중", () => {
-    const c = buildProviderCommand("codex", "P", { ...base, effort: "high", codexModel: "gpt-6.1-sol", env: { CODEX_HOME: "D:\\ch" } as unknown as NodeJS.ProcessEnv });
-    expect(c.args).toContain('model_reasoning_effort="high"'); expect(c.args[c.args.indexOf("-m") + 1]).toBe("gpt-6.1-sol");
+    const c = buildProviderCommand("codex", "P", { ...base, effort: "high", codexModel: "gpt-6.2-sol", env: { CODEX_HOME: "D:\\ch" } as unknown as NodeJS.ProcessEnv });
+    expect(c.args).toContain('model_reasoning_effort="high"'); expect(c.args[c.args.indexOf("-m") + 1]).toBe("gpt-6.2-sol");
     expect(c.args.every((a) => !/\s/.test(a) || a.startsWith("C:\\"))).toBe(true); // 공백 토큰 금지(경로 제외)
     expect(c.env?.CODEX_HOME).toBe("D:\\ch");
   });
@@ -64,7 +64,7 @@ describe("llm-provider/buildProviderCommand — codex", () => {
     const c = buildProviderCommand("codex", "P", posix);
     expect(c.env?.CODEX_HOME).toBe("/Users/u/.codex");
     expect(c.file).toBe("/opt/homebrew/bin/codex");
-    expect(c.args.slice(c.args.indexOf("-C"))).toEqual(["-C", "/Users/u/Claude/Ah", "-m", "gpt-6-astra", "-o", "/tmp/out.md"]);
+    expect(c.args.slice(c.args.indexOf("-C"))).toEqual(["-C", "/Users/u/Claude/Ah", "-m", "gpt-6.2-astra", "-o", "/tmp/out.md"]);
     expect(buildProviderCommand("codex", "P", { ...posix, env: { HOME: "/Users/u", CODEX_HOME: "/opt/ch" } as unknown as NodeJS.ProcessEnv }).env?.CODEX_HOME).toBe("/opt/ch");
     // 두 변수가 다 있으면 그 OS의 것이 이긴다(POSIX에 USERPROFILE이 새어 들어와도 HOME).
     expect(buildProviderCommand("codex", "P", { ...posix, env: { HOME: "/Users/u", USERPROFILE: "C:\\Users\\w" } as unknown as NodeJS.ProcessEnv }).env?.CODEX_HOME).toBe("/Users/u/.codex");
@@ -96,7 +96,7 @@ describe("llm-provider/resolveCodexExecutable", () => {
 describe("llm-provider/otherProvider·providerLabel", () => {
   it("otherProvider·providerLabel", () => {
     expect(otherProvider("claude")).toBe("codex"); expect(otherProvider("codex")).toBe("claude");
-    expect(providerLabel("codex", { model: null, codexModel: null })).toBe("codex:gpt-6-astra");
+    expect(providerLabel("codex", { model: null, codexModel: null })).toBe("codex:gpt-6.2-astra");
   });
 });
 
@@ -109,14 +109,19 @@ describe("llm-provider/허용 어휘 표", () => {
   it("codex 모델은 스키마 화이트리스트 그 자체(재선언 아님)", () => {
     expect(CODEX_MODELS).toBe(SCHEMA_CODEX_MODELS);
   });
-  it("codex effort는 허용 모델 넷이 모두 받는 값(11-15 codex 0.166 모델 캐시) — minimal은 사라졌고 ultra는 6-luna가 안 받는다", () => {
+  it("codex effort는 허용 모델 넷이 모두 받는 값(11-26 codex 0.166 모델 캐시) — minimal은 사라졌고 ultra는 6-luna가 안 받는다", () => {
     expect([...CODEX_EFFORTS]).toEqual(["low", "medium", "high", "xhigh", "max"]);
     expect(CODEX_EFFORTS as readonly string[]).not.toContain("minimal");
     expect(CODEX_EFFORTS as readonly string[]).not.toContain("ultra");
   });
-  it("codex 모델은 현 세대 넷 — 옛 세대·목록에서 사라진 이름은 다시 들어오지 않는다(11-15 사용자 \"5.6은 옛날 버전\")", () => {
-    expect([...CODEX_MODELS]).toEqual(["gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna"]);
-    for (const old of ["gpt-5.5", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-sol"]) expect(CODEX_MODELS as readonly string[]).not.toContain(old);
+  it("codex 모델은 현 세대 넷 — 옛 세대·목록에서 사라진 이름은 다시 들어오지 않는다(11-15 사용자 \"5.6은 옛날 버전\" · 11-26 \"6.2로 올려주고\")", () => {
+    expect([...CODEX_MODELS]).toEqual(["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"]);
+    // 11-26 캐시가 "Previous generation"으로 적은 6-astra·6.1-sol, "Legacy"인 6-sol·5.6 세대, 목록에서 사라진 5.5
+    for (const old of ["gpt-5.5", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-sol", "gpt-6-astra", "gpt-6.1-sol"]) expect(CODEX_MODELS as readonly string[]).not.toContain(old);
+  });
+  it("codex 기본은 현 세대 최상위 gpt-6.2-astra이고 허용 목록 안에 있다(11-26)", () => {
+    expect(CODEX_DEFAULT_MODEL).toBe("gpt-6.2-astra");
+    expect(CODEX_MODELS as readonly string[]).toContain(CODEX_DEFAULT_MODEL);
   });
   it("공급자 어휘·가드 한 벌(최종 리뷰 m7) — schema LLM_PROVIDERS는 llm-vocab 재수출(참조 동일) · isLlmProvider", () => {
     expect(LLM_PROVIDERS).toBe(VOCAB_PROVIDERS);

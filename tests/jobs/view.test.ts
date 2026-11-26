@@ -414,7 +414,7 @@ describe("loadJobsState — 표 데이터", () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values([
       { job: "notes", status: "ok", startedAt: min(-300), finishedAt: min(-290), summary: { doneA: 1 } },
-      { job: "note", status: "ok", startedAt: min(-60), finishedAt: min(-58), summary: { doneA: 2, ...bucket(2) }, unitCount: 2, provider: "codex", model: "gpt-6-astra" },
+      { job: "note", status: "ok", startedAt: min(-60), finishedAt: min(-58), summary: { doneA: 2, ...bucket(2) }, unitCount: 2, provider: "codex", model: "gpt-6.2-astra" },
       { job: "curate", status: "ok", startedAt: min(-3) },
       // 가장 이르게 시작했지만 가장 늦게 활동한 버킷 행 — lastWork는 이 행의 finished_at이다
       { job: "enrich", status: "ok", startedAt: min(-400), finishedAt: min(-1), summary: { doneD: 1, ...bucket(1) }, unitCount: 1 },
@@ -423,7 +423,7 @@ describe("loadJobsState — 표 데이터", () => {
     expect(s.recent.map((r) => r.job)).toEqual(["curate", "note", "notes", "enrich"]);
     expect(s.recent[0]).toMatchObject({ summary: "진행 중", finishedAt: null, durationMs: null });
     expect(s.recent[1]).toMatchObject({
-      status: "ok", provider: "codex", model: "gpt-6-astra",
+      status: "ok", provider: "codex", model: "gpt-6.2-astra",
       durationMs: 2 * 60_000, summary: summarizeRun("note", { doneA: 2 }, 2),
     });
     expect(s.recent[1]).not.toHaveProperty("unitCount"); // R18 형상 — 단위 수는 요약 머리에
@@ -498,7 +498,7 @@ describe("cadenceOf · toRunView", () => {
     const db = await createTestDb();
     const rows = await db.insert(jobRuns).values([
       { job: "cwc", startedAt: min(-10), finishedAt: min(-9), status: "failed", provider: "claude", summary: { error: "공급자 없는 잡의 blocked" } },
-      { job: "note", status: "ok", startedAt: min(-8), finishedAt: min(-7), provider: "codex", model: "gpt-6-astra" },
+      { job: "note", status: "ok", startedAt: min(-8), finishedAt: min(-7), provider: "codex", model: "gpt-6.2-astra" },
       { job: "notes", status: "ok", startedAt: min(-6), finishedAt: min(-5), provider: "claude" }, // 구 잡 — 실제 공급자
     ]).returning();
     expect(rows.map((r) => toRunView(r).provider)).toEqual([null, "codex", "claude"]);

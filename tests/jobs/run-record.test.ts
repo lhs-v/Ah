@@ -76,13 +76,13 @@ describe("recordUnitStart · recordUnitEnd — 단위가 도는 동안 버킷 �
     expect(open).toEqual({ runId: a!.runId, created: false, prevFinishedAt: T("03:10") });
     expect((await rowsOf(db, "note"))[0].finishedAt).toBeNull(); // 다시 열림 = 진행 중
     const b = await recordUnitEnd(db, open,
-      unit({ unitId: "p2", counters: { deposited: 1, autoApplied: 1, llmCodex: 1, llmFallbacks: 1 }, provider: "codex", model: "gpt-6-astra" }),
+      unit({ unitId: "p2", counters: { deposited: 1, autoApplied: 1, llmCodex: 1, llmFallbacks: 1 }, provider: "codex", model: "gpt-6.2-astra" }),
       { limit: null }, T("03:41"));
     expect(b).toMatchObject({ runId: a!.runId, unitCount: 2 });
     const rows = await rowsOf(db, "note");
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
-      startedAt: T("03:10"), finishedAt: T("03:41"), unitCount: 2, provider: "codex", model: "gpt-6-astra",
+      startedAt: T("03:10"), finishedAt: T("03:41"), unitCount: 2, provider: "codex", model: "gpt-6.2-astra",
     });
     expect(rows[0].summary).toMatchObject({
       deposited: 3, autoApplied: 1, llmClaude: 2, llmCodex: 1, llmFallbacks: 1, unitsOk: 2, lastUnitId: "p2",

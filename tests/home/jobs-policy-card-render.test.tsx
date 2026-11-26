@@ -82,9 +82,9 @@ describe("LlmPolicyCard — 공급자별 칸 접힘", () => {
 describe("ProviderFields", () => {
   it("폴백 역할이면 legend에 '폴백용'", () => {
     const html = renderToStaticMarkup(
-      <ProviderFields provider="codex" role="fallback" model="gpt-6.1-sol" effort={null} onChange={() => {}} />,
+      <ProviderFields provider="codex" role="fallback" model="gpt-6.2-sol" effort={null} onChange={() => {}} />,
     );
     expect(html).toContain("codex — 폴백용");
-    expect(html).toContain('<option value="gpt-6.1-sol" selected="">gpt-6.1-sol</option>');
+    expect(html).toContain('<option value="gpt-6.2-sol" selected="">gpt-6.2-sol</option>');
   });
 });

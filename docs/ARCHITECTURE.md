@@ -453,7 +453,16 @@ movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관
   - 검사가 실제로 막았다: 01cf1869는 첫 시도에서 또 섞여 막혔고, 두 번째에 통과했다.
   - 저자 Yi-Bo Liu의 소개 2개는 [갱신] 입구로 다시 묻는다.
   - 벤치마크 5개는 다음 보강 회차(새 논문이 붙을 때)에 고쳐진다.
-- 모델 정책(전 잡이 gpt-6-astra — 지금 "이전 세대")은 사용자 결정 대기다. 기억 `note-language-drift`.
+- 모델: 같은 날 사용자 "6.2로 올려주고"로 codex 기본을 gpt-6.2-astra로 올렸다(아래 단락). 잡마다 빠른 모델로 충분한지는 시험으로 가른다(reports/llm-policy/).
+
+**codex 기본 모델 6.2 세대로(11-26)**: 사용자 "6.2로 올려주고 — 다만 전부 Astra로 하는 것이 무조건 좋은 거야? … 줄일 수 있으면 줄이는 것이 좋지".
+- 근거: codex 모델 목록(`~/.codex/models_cache.json`, CLI 0.166.0, 11-26 09:34Z)이 쓰던 gpt-6-astra와 gpt-6.1-sol을 "Previous generation"으로 적었다. 현 세대는 gpt-6.2-astra("most capable")와 gpt-6.2-sol("Fast, go-to", 목록 1순위)이다.
+- 바꾼 것:
+  - `jobs/llm-vocab.ts CODEX_MODELS` = 6.2-astra · 6.2-sol · 6.1-terra · 6-luna(현 세대 넷).
+  - `schema.ts CODEX_DEFAULT_MODEL` = gpt-6.2-astra.
+  - effort는 그대로 비워 둔다. 앱의 codex 호출은 `--ignore-user-config`라 모델 기본값(low)으로 돈다.
+- 정책 표(llm_policy·job_policy)의 모델 칸은 모두 비어 있었다. 옛 값이 남아 떨어질 행은 없다.
+- 잡별 모델은 `/status/jobs`의 모델 칸(job_policy.model)이 정한다. 어느 잡이 빠른 모델로 충분한지는 실제 단위로 두 모델을 비교해 가른다 — 첫 쪽 소속 15편 시험 등, 근거 `reports/llm-policy/2026-11-26-model-per-job/`.
 
 **지도 카드 정체 — 논문 요약·저자·기관 · 기관·저자 소개·소속·사람(11-26)**: 사용자 "논문 요약·어떤 기관·어떤 저자인지를 UX 해치지 않고 파편화하지 않으면서 · 각 위치에 근거 · 기관·저자 탭도". 자리와 근거는 지도 UX 스펙 §12(근거 24건 — `reports/graph-ux/2026-11-26-card-identity/`).
 - 논문 카드: 제목 → 저자(셋 이하면 모두, 넘으면 `앞 2명 … 끝 저자 · 저자 N명`) → 기관(display.ts 한 줄 전부 · 링크) → 출처·해·인용 속도 → 요약(노트 리드 요약 → TL;DR → 초록, 첫 문장 + 더 보기).

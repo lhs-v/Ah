@@ -91,7 +91,7 @@ describe("시간·텍스트 헬퍼", () => {
     expect(STATUS_VOCAB.aborted.label).toBe("중단(프로세스 종료)");
   });
   it("providerModelText — 실제 답한 공급자·모델", () => {
-    expect(providerModelText({ provider: "codex", model: "gpt-6.1-sol" })).toBe("codex · gpt-6.1-sol");
+    expect(providerModelText({ provider: "codex", model: "gpt-6.2-sol" })).toBe("codex · gpt-6.2-sol");
     expect(providerModelText({ provider: "ollama", model: null })).toBe("ollama");
     expect(providerModelText({ provider: null, model: null })).toBe("—");
   });
@@ -156,8 +156,8 @@ describe("정책 폼 패치", () => {
   it("providerField·withProviderField — 공급자별 칸을 가른다", () => {
     expect(providerField(form, "claude", "model")).toBe("opus");
     expect(providerField(form, "codex", "effort")).toBeNull();
-    const next = withProviderField(form, "codex", "model", "gpt-6.1-sol");
-    expect(next.codexModel).toBe("gpt-6.1-sol");
+    const next = withProviderField(form, "codex", "model", "gpt-6.2-sol");
+    expect(next.codexModel).toBe("gpt-6.2-sol");
     expect(next.claudeModel).toBe("opus");
     expect(PROVIDERS).toBe(LLM_PROVIDERS); // 화면 어휘는 llm-vocab 한 벌의 별칭(폴백 상대 otherProvider는 tests/notes/llm-provider.test.ts)
   });
@@ -170,16 +170,16 @@ describe("정책 폼 패치", () => {
     expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, start(30), start(30))).toEqual({});
   });
   it("jobPolicyPatchOf — 덮어쓰기는 묶음: 셋 중 하나만 바뀌어도 셋을 함께 · 끄면 셋 다 null(전역 상속) · 숫자 칸은 안 건드린다", () => {
-    const on = { on: true, provider: "codex" as const, model: "gpt-6.1-sol", effort: "low" };
+    const on = { on: true, provider: "codex" as const, model: "gpt-6.2-sol", effort: "low" };
     expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, start(5, on), start(5, off)))
       .toEqual({ provider: null, model: null, effort: null });
     expect(jobPolicyPatchOf({ mode: "immediate", usesProvider: true }, start(null), start(null, on)))
-      .toEqual({ provider: "codex", model: "gpt-6.1-sol", effort: "low" });
+      .toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: "low" });
     expect(jobPolicyPatchOf({ mode: "immediate", usesProvider: true }, start(null, on), start(null, { ...on, effort: null })))
-      .toEqual({ provider: "codex", model: "gpt-6.1-sol", effort: null });
+      .toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: null });
   });
   it("jobPolicyPatchOf — '다르게'가 꺼진 채 속 칸만 달라도(끈 상태의 잔값) 저장 칸은 같다 → 보내지 않는다", () => {
-    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, start(5), start(5, { ...off, provider: "codex", model: "gpt-6.1-sol" })))
+    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, start(5), start(5, { ...off, provider: "codex", model: "gpt-6.2-sol" })))
       .toEqual({});
   });
   it("jobPolicyPatchOf — 공급자를 안 쓰는 잡은 덮어쓰기 칸을 보내지 않는다", () => {

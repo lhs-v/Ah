@@ -180,3 +180,9 @@ export function buildProviderCommand(
    effort는 네 모델이 모두 받는 `low|medium|high|xhigh|max`다. `minimal`은 어느 모델도 받지 않아 뺐고, `ultra`는
    `gpt-6-luna`가 받지 않아 넣지 않았다. 갱신 시점의 정책 표는 전역·잡 덮어쓰기 모두 모델 칸이 비어 있었다(전부 기본값).
    최근 14일 실행 274회도 전부 `gpt-6-astra`라 옮길 행은 없었다.
+7. **2026-11-26 6.2 세대로(사용자 "6.2로 올려주고").** 같은 캐시(11-26 09:34Z)가 `gpt-6-astra`·`gpt-6.1-sol`을
+   "Previous generation"으로 적었다.
+   - 허용 모델은 현 세대 넷이다: `gpt-6.2-astra`(기본·최상위) · `gpt-6.2-sol`(주력, 목록 1순위) · `gpt-6.1-terra` · `gpt-6-luna`.
+   - effort 표는 그대로다(네 모델 공통 low~max).
+   - 정책 표의 모델 칸은 이번에도 모두 비어 있었다.
+   - 사용자는 같은 말에서 "전부 Astra로 하는 것이 무조건 좋은 거야? … 줄일 수 있으면 줄이는 것이 좋지"라고 했다. 그래서 잡마다 빠른 모델로 충분한지는 실제 단위로 두 모델을 비교해 `job_policy.model`로 정한다(근거 `reports/llm-policy/`).

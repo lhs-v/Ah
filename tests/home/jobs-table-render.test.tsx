@@ -131,12 +131,12 @@ describe("JobRow", () => {
     expect(off).not.toContain('name="override-provider"');
     const on = renderRow(rowOf("note", {
       overrides: true,
-      policy: { ...rowOf("note").policy, provider: "codex", model: "gpt-6.1-sol", effort: "medium" },
-      raw: { ...rowOf("note").raw, provider: "codex", model: "gpt-6.1-sol", effort: "medium", updatedAt: "2026-09-22T00:00:00.000Z" },
+      policy: { ...rowOf("note").policy, provider: "codex", model: "gpt-6.2-sol", effort: "medium" },
+      raw: { ...rowOf("note").raw, provider: "codex", model: "gpt-6.2-sol", effort: "medium", updatedAt: "2026-09-22T00:00:00.000Z" },
     }));
     expect(on).toContain('name="override-provider"');
     expect(on).toContain('<option value="codex" selected="">codex</option>');
-    expect(on).toContain('<option value="gpt-6.1-sol" selected="">gpt-6.1-sol</option>');
+    expect(on).toContain('<option value="gpt-6.2-sol" selected="">gpt-6.2-sol</option>');
     expect(on).not.toContain('<option value="opus"'); // codex를 골랐으니 claude 모델은 선택지에 없다
   });
 

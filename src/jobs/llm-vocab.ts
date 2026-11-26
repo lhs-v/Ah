@@ -36,11 +36,14 @@ export function otherProvider(p: LlmProvider): LlmProvider {
 export const CLAUDE_MODELS = ["sonnet", "opus"] as const;
 /** `claude -p --effort <e>` 허용값(claude --help 확인 — 구 정책 API EFFORT_LEVELS와 같은 값). null = 플래그 미전달. */
 export const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
-/** codex `-m <model>` 허용값(공급자 이중화 설계 §3) — 기본은 최상위 gpt-6-astra(schema.ts CODEX_DEFAULT_MODEL,
- *  사용자 결정: Opus 5급, 비용 무관). null = CODEX_DEFAULT_MODEL. schema.ts·llm-provider.ts는 이 배열을 재수출한다.
- *  11-15 갱신(사용자 "5.6은 옛날 버전"): codex CLI 0.166이 받아 둔 모델 목록(~/.codex/models_cache.json)의 현 세대만 —
- *  최상위 astra · 주력 6.1-sol · 균형 6.1-terra · 빠르고 싼 6-luna. 옛 세대(gpt-6-sol·gpt-5.6-*)와 목록에서 사라진 gpt-5.5는 뺐다. */
-export const CODEX_MODELS = ["gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna"] as const;
+/** codex `-m <model>` 허용값(공급자 이중화 설계 §3) — 기본은 현 세대 최상위(schema.ts CODEX_DEFAULT_MODEL).
+ *  null = CODEX_DEFAULT_MODEL. schema.ts·llm-provider.ts는 이 배열을 재수출한다.
+ *  근거는 codex CLI가 받아 둔 모델 목록(~/.codex/models_cache.json)의 현 세대만이다.
+ *  - 11-15(사용자 "5.6은 옛날 버전"): 6-astra · 6.1-sol · 6.1-terra · 6-luna.
+ *  - 11-26(사용자 "6.2로 올려주고"): 목록이 6-astra·6.1-sol을 "Previous generation"으로 적어 6.2 세대로 바꿨다 —
+ *    최상위 6.2-astra · 주력 6.2-sol("Fast, go-to") · 6.1-terra · 빠르고 싼 6-luna. 옛 세대(6-sol·5.6-*)와 사라진 5.5는 그대로 뺀다.
+ *  잡마다 어느 모델이 충분한지는 정책(job_policy.model — /status/jobs)이 정한다. 근거는 reports/llm-policy/. */
+export const CODEX_MODELS = ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"] as const;
 /**
  * codex `-c model_reasoning_effort="<e>"` 허용값 — 실행 구조 리뉴얼 코디네이터 판정 R7(codex CLI 문서 어휘,
  * 실측 확정은 스펙 §7 운영 절차). ⚠ 공급자 이중화 설계(2026-09-17) §1·§3은 low|medium|high|xhigh|max(ultra 제외)를
