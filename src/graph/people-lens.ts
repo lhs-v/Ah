@@ -6,8 +6,9 @@
  *   ① 내 앵커마다 어느 기관·누가 이끄나 — 앵커별 순위(이 모듈 peopleByAnchor).
  *   ③ 그 기관·사람이 내 하늘 어디에 빛을 남겼나 — 고르면 그 논문 별이 메인 하늘에서 별자리로 이어진다(entityStars).
  * ② 요즘 떠오르나는 순위 줄의 표시(risingOf), ④ 협업·이동은 카드 목록으로 내린다.
- * 줄의 숫자 범위(2026-11-26 사용자 "1편이라고 하고 올해 2편" — 편수는 앵커, 올해는 전체, 서재 인용은 옛 지도 선 합계로 셋이 갈렸다):
- *   그 앵커 = 편수(inAnchor) · 올해·떠오름 / 그 엔티티 전체 = papers · 서재 인용(citedBy — 카드와 같은 수). 카드는 전부 전체 기준.
+ * 줄의 숫자 범위(2026-11-26 사용자 "1편이라고 하고 올해 2편" — 편수는 앵커, 올해는 전체인데 이름이 없었고 서재 인용은 옛 지도 선 합계였다):
+ *   그 앵커 = 편수(inAnchor — 순위) / 그 엔티티 전체 = papers · 올해·떠오름 · 서재 인용(citedBy) — 카드와 같은 수. 올해를 앵커로 좁혔다가
+ *   사용자 "전체 논문으로 올해 논문이 더 가치" — 앵커 한 줄은 대개 1~3편이라 떠오름이 거의 서지 않는다. 화면은 `전체 M편` 곁에 둔다.
  */
 import type { EntityMap, EntityNode } from "@/entity-map/types";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
@@ -27,7 +28,7 @@ export type PeopleRow = {
   papers: number;
   /** 서재 인용 — 그 엔티티 전체 논문을 인용한 서재 논문 수(EntityNode.citedBy — 자기 논문 제외) */
   citedBy: number;
-  /** 이 앵커 논문 중 올해 논문 수 · 떠오름도 이 앵커 논문으로 가른다(risingOf) */
+  /** 그 엔티티 전체 논문 중 올해 논문 수 · 떠오름(risingOf — 카드와 같은 수) */
   thisYear: number;
   rising: boolean;
 };
@@ -49,10 +50,9 @@ export function peopleByAnchor(map: EntityMap, nowYear: number, topN = PEOPLE_TO
   for (const h of heads) {
     const rows: PeopleRow[] = [];
     for (const n of map.nodes) {
-      const here = n.paperIds.filter((p) => (map.papers[p]?.anchorIdx ?? null) === h.anchorIdx);
-      if (here.length === 0) continue;
-      const years = here.flatMap((p) => { const y = map.papers[p]?.year; return y == null ? [] : [y]; });
-      rows.push({ id: n.id, name: n.name, slug: n.slug, inAnchor: here.length, papers: n.papers, citedBy: n.citedBy, ...risingOf(years, nowYear) });
+      const inAnchor = n.paperIds.filter((p) => (map.papers[p]?.anchorIdx ?? null) === h.anchorIdx).length;
+      if (inAnchor === 0) continue;
+      rows.push({ id: n.id, name: n.name, slug: n.slug, inAnchor, papers: n.papers, citedBy: n.citedBy, ...risingOf(n.years, nowYear) });
     }
     if (rows.length === 0) continue;
     rows.sort((a, b) => b.inAnchor - a.inAnchor || b.citedBy - a.citedBy || cmpStr(a.name, b.name));
@@ -89,9 +89,10 @@ export function anchorCountsOf(map: EntityMap, node: Pick<EntityNode, "paperIds"
 }
 
 export type RelatedRow = { id: string; name: string; count: number; out: boolean };
-/** 카드의 관계 줄 — 이 엔티티에 닿는 선(인용 흐름 · 기관 이동 · 공저) 중 편수 많은 순 topN. out = 이 엔티티에서 나가는 쪽.
- *  지도에 선을 긋지 않고 목록으로 내린다(옛 지도의 선·점선 대신). 상대가 지도 노드가 아니면(문턱 미달 묶음) 뺀다. */
-export function relatedOf(map: EntityMap, nodeId: string, kind: "cite" | "move" | "coauthor", topN = PEOPLE_TOP_N): RelatedRow[] {
+/** 카드의 관계 줄 — 이 엔티티에 닿는 선(기관 이동 · 공저) 중 많은 순 topN. out = 이 엔티티에서 나가는 쪽.
+ *  지도에 선을 긋지 않고 목록으로 내린다(옛 지도의 선·점선 대신). 상대가 지도 노드가 아니면(문턱 미달 묶음) 뺀다.
+ *  인용은 선(하중 · 논문 쌍 수 · 응답에서 잘림)이 아니라 citeRowsOf(인용한 논문 수 — 2026-11-26). */
+export function relatedOf(map: EntityMap, nodeId: string, kind: "move" | "coauthor", topN = PEOPLE_TOP_N): RelatedRow[] {
   const nameOf = new Map(map.nodes.map((n) => [n.id, n.name] as const));
   const rows: RelatedRow[] = [];
   for (const e of map.edges) {
@@ -103,4 +104,13 @@ export function relatedOf(map: EntityMap, nodeId: string, kind: "cite" | "move" 
     rows.push({ id: other, name, count: e.count, out });
   }
   return rows.sort((a, b) => b.count - a.count || cmpStr(a.name, b.name)).slice(0, topN);
+}
+
+/** 카드 `서재 안에서 오간 인용` 줄 — 노드의 citeRelations(상대마다 인용한 논문 수 · 서버가 센 순서 그대로)에 이름을 붙인다. 지도 노드가 아닌 상대는 뺀다. */
+export function citeRowsOf(map: Pick<EntityMap, "nodes">, node: Pick<EntityNode, "citeRelations">): RelatedRow[] {
+  const nameOf = new Map(map.nodes.map((n) => [n.id, n.name] as const));
+  return node.citeRelations.flatMap((r) => {
+    const name = nameOf.get(r.id);
+    return name == null ? [] : [{ id: r.id, name, count: r.papers, out: r.out }];
+  });
 }

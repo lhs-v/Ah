@@ -36,7 +36,7 @@ function mapWith(nodeCount: number, anchorCount: number): EntityMap {
     id: `n${i}`, kind: "institution", slug: `inst-${i}`, name: `Inst ${i}`,
     papers: 2, fractional: 1, paperIds: [`p${i}`], years: [2021], medianYear: 2021, span: [2021, 2021],
     anchorShare: anchorCount > 0 ? [1, ...Array<number>(anchorCount - 1).fill(0)] : [],
-    dominant: anchorCount > 0 ? 0 : null, parentId: null, hullGroup: null, selfCites: 0, inLoad: 0, outLoad: 0, citedBy: 0,
+    dominant: anchorCount > 0 ? 0 : null, parentId: null, hullGroup: null, selfCites: 0, inLoad: 0, outLoad: 0, citedBy: 0, citeRelations: [],
   }));
   const papers: EntityMap["papers"] = {};
   for (let i = 0; i < nodeCount; i++) papers[`p${i}`] = { title: `Paper ${i}`, year: 2021, slug: `paper-${i}`, anchorIdx: anchorCount > 0 ? 0 : null };

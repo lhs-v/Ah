@@ -5,7 +5,8 @@
  */
 import { describe, it, expect } from "vitest";
 import { buildEntityMap, type BuildInput } from "@/entity-map/build";
-import { AUTHOR_MIN_PAPERS, HULL_MIN_MEMBERS, INST_MIN_PAPERS, MAP_H, MAP_W } from "@/entity-map/vocab";
+import { AUTHOR_MIN_PAPERS, CITE_RELATIONS_PER_NODE, HULL_MIN_MEMBERS, INST_MIN_PAPERS, MAP_H, MAP_W } from "@/entity-map/vocab";
+import { PEOPLE_TOP_N } from "@/graph/people-lens";
 import { ANCHOR_HUES } from "@/anchors/palette";
 import { AUTHOR_ENTITY_MIN_PAPERS } from "@/db/schema";
 import type { EntityMap } from "@/entity-map/types";
@@ -107,6 +108,31 @@ describe("buildEntityMap", () => {
     expect(pairs(on, "cite")).toEqual(pairs(buildEntityMap(collapseWorld(true)), "cite"));                          // citers는 선이 아니다
     const off = buildEntityMap({ ...collapseWorld(false), citers });
     expect([node(off, "gd").citedBy, node(off, "o").citedBy]).toEqual([1, 1]); // gd(p2·p5) ← p4 · o ← p1
+  });
+
+  // 카드 `서재 안에서 오간 인용` = 상대마다 인용한 논문 수(11-26 — 전엔 하중 선의 논문 쌍 수를 "N편"이라 적었다: Meta → Google 59편, 인용한 Meta 논문 17편).
+  it("오간 인용(citeRelations) — 상대마다 인용한 논문 수 · citers(명목 포함)에서 · 자기 논문 제외 · 많은 순 → 이름 → 나가는 쪽 먼저 · 상위 CITE_RELATIONS_PER_NODE", () => {
+    const citers = [
+      { citing: "p3", cited: "p1" }, { citing: "p4", cited: "p1" }, { citing: "p4", cited: "p2" }, // o의 p3·p4가 g 계열을 인용 — 2편(쌍은 3)
+      { citing: "p2", cited: "p1" },                                                               // gd → g — 접으면 자기 논문
+      { citing: "p1", cited: "p3" },                                                               // g의 p1이 o를 인용
+      { citing: "p4", cited: "p3" },                                                               // o → o
+    ];
+    const on = buildEntityMap({ ...collapseWorld(true), citers });
+    expect(node(on, "g").citeRelations).toEqual([{ id: "o", out: false, papers: 2 }, { id: "o", out: true, papers: 1 }]);
+    expect(node(on, "o").citeRelations).toEqual([{ id: "g", out: true, papers: 2 }, { id: "g", out: false, papers: 1 }]);
+
+    // 상대 일곱(각 1편이 x를 인용) + x가 e1을 인용 — 같은 편수면 이름 순, 같은 상대면 나가는 쪽 먼저, 상위만
+    const seven = ["e1", "e2", "e3", "e4", "e5", "e6", "e7"];
+    const many = buildEntityMap(input({
+      minPapers: 1,
+      papers: ["px", ...seven.map((e) => `q-${e}`)].map((id) => paper(id)),
+      entities: [ent("x"), ...seven.map((e) => ent(e))],
+      memberships: [...mem("px", "x"), ...seven.flatMap((e) => mem(`q-${e}`, e))],
+      citers: [...seven.map((e) => ({ citing: `q-${e}`, cited: "px" })), { citing: "px", cited: "q-e1" }],
+    }));
+    expect(node(many, "x").citeRelations.map((r) => `${r.out ? "→" : "←"}${r.id}`)).toEqual(["→e1", "←e1", "←e2", "←e3", "←e4"]);
+    expect(CITE_RELATIONS_PER_NODE).toBe(PEOPLE_TOP_N); // 카드가 보이는 상위 수와 같다(사본 — 순수 모듈끼리 import 0 규율)
   });
 
   // 사람 보기 = 계열 distinct(11-16: Google 50 — /institutions 접기의 59와 갈렸던 수가 같은 규칙으로 섰다).

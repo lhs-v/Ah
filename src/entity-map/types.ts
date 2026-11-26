@@ -32,10 +32,16 @@ export type EntityNode = {
   /** 서재 인용 — 이 엔티티 논문(접으면 계열)을 인용한 서재 논문 수. 확정 인용이면 하중·명목 모두 · 자기 논문 제외(citations/library-cited-by.ts 한 셈 —
    *  홈의 논문 "서재 인용"과 같은 뜻). 지도 `기관·저자로 찾기` 줄·카드의 `서재 인용`이 이 수다(2026-11-26 — 전엔 inLoad를 적었다). */
   citedBy: number;
+  /** 서재 안에서 오간 인용 — 상대 노드마다 인용한 논문 수(같은 셈 — citations/library-cited-by.ts libraryCitesBetween) · 많은 순 → 이름 →
+   *  나가는 쪽 먼저, 상위 CITE_RELATIONS_PER_NODE. 지도 카드 `서재 안에서 오간 인용`의 줄(2026-11-26 — 전엔 하중 선의 논문 쌍 수를 "N편"이라 적었다). */
+  citeRelations: CiteRelation[];
   /** 기관 렌즈만 — 논문마다 이 기관(접기 켜짐이면 계열) 소속으로 적힌 저자: 저자 순서가 가장 앞인 이름 + 나머지 수.
    *  지도 찾기의 별 카드 맥락 줄 "이 별의 OpenAI 저자 · Alec Radford 외 2명"의 재료(지도 보기 구조 2026-11-18 §4.3). 적힌 저자가 없는 논문은 빠진다. */
   leads?: Record<string, { first: string; more: number }>;
 };
+
+/** 카드 `서재 안에서 오간 인용` 한 줄 — id = 상대 노드 · out = 이 엔티티의 논문이 상대를 인용(아니면 상대의 논문이 이 엔티티를) · papers = 인용한 논문 수. */
+export type CiteRelation = { id: string; out: boolean; papers: number };
 
 export type CiteEvidence = { citing: string; cited: string };
 export type PaperEvidence = { paper: string };

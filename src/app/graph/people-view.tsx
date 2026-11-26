@@ -2,7 +2,8 @@
 /**
  * 사람 보기 화면 조각(엔티티 지도 스펙 §9 · 2026-11-15 기관·저자 리뉴얼 시안) — 목록과 카드. 지도 쪽(별자리·흐림·구도)은 graph3-client.
  *   목록 = ① "내 앵커마다 어느 기관·누가 이끄나" — 앵커 줄마다 상위 PEOPLE_TOP_N(그 앵커에 든 논문 수 → 서재 인용) · 올해 몰린 곳 표시(②).
- *          줄 글 = `이 앵커 N편` · 떠오름 `올해 K편`(이 앵커 논문) · `전체 M편`(더 많을 때만) · `서재 인용 C`(전체 — 카드와 같은 수) — 2026-11-26.
+ *          줄 글 = `이 앵커 N편`(순위) · `전체 M편`(더 많을 때만) · 떠오름 `올해 K편` · `서재 인용 C` — 뒤 셋은 그 사람·곳 전체(카드와 같은 수) — 2026-11-26.
+ *          카드 `서재 안에서 오간 인용`의 편수 = 인용한 논문 수(citeRowsOf — 선의 논문 쌍 수가 아니다).
  *   카드 = ③ "그 기관·사람이 내 하늘 어디에 빛을 남겼나" — 고르면 지도에서 그 별들이 별자리로 이어지고, 카드는 앵커별 편수·논문(연도순)·
  *          함께한 곳(④ 공저·이동)·서재 안 인용을 목록으로 둔다(옛 지도의 선·점선·껍질 대신).
  *   셋째 렌즈 `오간 사람`(§9.6 · 기관 스펙 §17.4 지도 오간 사람 — 2단계): 논문에 적힌 소속이 다른 기관으로 바뀐 사람을 묶음 행으로 — 보기 둘
@@ -14,7 +15,7 @@
  */
 import type React from "react";
 import type { EntityMap, EntityNode, Lens, MoveEntry, MoveGroup, MoveLog } from "@/entity-map/types";
-import { peopleByAnchor, anchorCountsOf, relatedOf, risingOf, PEOPLE_TOP_N, RISING_MIN } from "@/graph/people-lens";
+import { peopleByAnchor, anchorCountsOf, citeRowsOf, relatedOf, risingOf, PEOPLE_TOP_N, RISING_MIN } from "@/graph/people-lens";
 import { FIND_COPY } from "@/graph/mode-copy";
 import { anchorInks } from "@/graph/light-color";
 import { AnchorStar, anchorBarStyle } from "@/app/anchor-star";
@@ -59,13 +60,12 @@ function LensSeg({ lens, onLens, variant }: { lens: PeopleLensKey; onLens: (l: P
 }
 const spanText = (span: [number, number] | null) => (span == null ? "연도 없음" : span[0] === span[1] ? `${span[0]}` : `${span[0]}–${span[1]}`);
 const entityHref = (n: EntityNode) => `/${n.kind === "institution" ? "institutions" : "authors"}/${n.slug}`;
-/** 떠오름 도움말 — 카드는 그 엔티티 전체 논문, 목록 줄은 그 앵커 논문으로 가른다(people-lens peopleByAnchor). */
+/** 떠오름 도움말 — 목록 줄과 카드가 같은 셈(그 엔티티 전체 논문 — people-lens risingOf). */
 const RISING_TIP = `떠오름 — 올해 논문이 ${RISING_MIN}편 이상이고 전체 논문의 절반 이상`;
-const RISING_TIP_ANCHOR = `떠오름 — 이 앵커 논문 중 올해 논문이 ${RISING_MIN}편 이상이고 절반 이상`;
 
-function RisingChip({ n, tip }: { n: number; tip: string }) {
+function RisingChip({ n }: { n: number }) {
   return (
-    <span title={tip} style={{ fontSize: FS_BADGE, borderRadius: 5, padding: "0 5px", lineHeight: "16px", whiteSpace: "nowrap", border: `1px solid ${CARD.gold}`, color: CARD.gold }}>
+    <span title={RISING_TIP} style={{ fontSize: FS_BADGE, borderRadius: 5, padding: "0 5px", lineHeight: "16px", whiteSpace: "nowrap", border: `1px solid ${CARD.gold}`, color: CARD.gold }}>
       {`올해 ${n}편`}
     </span>
   );
@@ -103,10 +103,10 @@ export function PeopleList({ map, lens, onLens, onSelect, nowYear, loading, vari
               title={r.name}
               signals={
                 <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }}>
-                  {/* 앞 = 이 앵커(편수 · 떠오름) · 뒤 = 그 사람·곳 전체(편수는 더 많을 때만 · 서재 인용) */}
+                  {/* 앞 = 이 앵커 편수(순위) · 뒤 = 그 사람·곳 전체: 편수(더 많을 때만) · 떠오름(전체 편수 곁 — "전체 3편 · 올해 2편") · 서재 인용 */}
                   <SigChip on>{`이 앵커 ${r.inAnchor}편`}</SigChip>
-                  {r.rising && <RisingChip n={r.thisYear} tip={RISING_TIP_ANCHOR} />}
                   {r.papers > r.inAnchor && <SigChip on>{`전체 ${r.papers}편`}</SigChip>}
+                  {r.rising && <RisingChip n={r.thisYear} />}
                   <SigChip on={r.citedBy > 0}>{`서재 인용 ${r.citedBy}`}</SigChip>
                 </span>
               }
@@ -135,7 +135,7 @@ export function PeopleCard({ map, node, nowYear, onsky, onBack, onClose, onSelec
   const r = risingOf(node.years, nowYear);
   const dominantHue = anchors[0]?.hue ?? "var(--border)";
   const near = relatedOf(map, node.id, node.kind === "institution" ? "move" : "coauthor");
-  const cites = relatedOf(map, node.id, "cite");
+  const cites = citeRowsOf(map, node);
   const papers = [...node.paperIds].sort((a, b) => (map.papers[a]?.year ?? 9999) - (map.papers[b]?.year ?? 9999));
   const back = (
     <button onClick={onBack} style={{ background: "none", border: "none", color: CARD.teal, fontSize: FS_BADGE, cursor: "pointer", padding: 0 }}>← 목록</button>
@@ -162,7 +162,7 @@ export function PeopleCard({ map, node, nowYear, onsky, onBack, onClose, onSelec
           <SigChip on>{`지도의 별 ${onsky}`}</SigChip>
           <SigChip on={node.citedBy > 0}>{`서재 인용 ${node.citedBy}`}</SigChip>
           <SigChip on>{`활동 ${spanText(node.span)}`}</SigChip>
-          {r.rising && <RisingChip n={r.thisYear} tip={RISING_TIP} />}
+          {r.rising && <RisingChip n={r.thisYear} />}
         </div>
       </CardSection>
       <CardSection label="앵커">
@@ -223,7 +223,7 @@ export function PeopleCard({ map, node, nowYear, onsky, onBack, onClose, onSelec
           </button>
         )}
       </CardSection>
-      <CardSection label="서재 안에서 오간 인용" aside={cites.length === 0 ? undefined : `상위 ${cites.length}`}>
+      <CardSection label="서재 안에서 오간 인용" aside={cites.length === 0 ? undefined : `상위 ${cites.length} · 인용한 논문 수`}>
         {cites.length === 0 ? <Empty /> : cites.map((x) => (
           <CardRow
             key={`${x.id}${x.out ? ">" : "<"}`}

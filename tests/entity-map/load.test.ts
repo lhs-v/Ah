@@ -188,6 +188,12 @@ describe("loadEntityMap", () => {
     const m = await loadEntityMap(w.db, "author", { collapseParents: true, minPapers: 2 });
     expect(Object.fromEntries(m.nodes.map((n) => [n.slug, n.citedBy]))).toEqual({ carol: 0, alice: 1, bob: 1, dan: 1, eve: 0 });
     // alice·bob ← p4(p4→p2) 하나 — 처리 중 PX→P1이 세였다면 2 · dan ← p3(명목) — 거절 p1→p4까지 세였다면 2 · carol은 모두 자기 논문
+    // 카드 `서재 안에서 오간 인용`도 같은 재료 — dan ← alice·bob·carol·eve(p3 명목) · dan → alice·bob(p4가 P2를 인용 · carol은 P4 저자라 자기 인용)
+    expect(bySlug(m, "dan").citeRelations).toEqual([
+      { id: w.alice, out: true, papers: 1 }, { id: w.alice, out: false, papers: 1 },
+      { id: w.bob, out: true, papers: 1 }, { id: w.bob, out: false, papers: 1 },
+      { id: w.carol, out: false, papers: 1 },
+    ]);
     const inst = await loadEntityMap(w.db, "institution", { collapseParents: true });
     expect([bySlug(inst, "google").citedBy, bySlug(inst, "openai").citedBy]).toEqual([0, 0]);
     expect(edgeSlugs(inst, "cite")).toEqual(["google>openai", "openai>google"]); // 명목 p3→p2는 선이 되지 않는다

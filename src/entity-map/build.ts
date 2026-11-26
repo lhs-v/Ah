@@ -6,7 +6,8 @@
  * 접기 → 엔티티별 논문 집합 → 문턱 → "그 외" → 노드 통계 → memberOf → 엣지(인용 + 공저|이동) → 정규화 → 표시 선택
  * → 두 배치·껍질 → 응답 선 자르기(pruneForPayload) → 연도 → 논문 사전.
  * 노드 통계 중 selfCites·inLoad·outLoad만 인용 엣지 계산 뒤에 채운다(값의 원천이 citationEdges다).
- * 서재 인용 citedBy는 선과 따로 citers(확정 인용 전부 — 하중·명목)에서 센다(citations/library-cited-by.ts 한 셈 — 2026-11-26).
+ * 서재 인용 citedBy와 카드 `서재 안에서 오간 인용` citeRelations는 선과 따로 citers(확정 인용 전부 — 하중·명목)에서 센다
+ * (citations/library-cited-by.ts 한 셈 — 2026-11-26).
  *
  * 규칙:
  * - 접기는 문턱보다 먼저다. parentId(= 계열 맨 위 — load가 family.ts topOf로 채운다, 접는 규칙은 family.ts 한 벌)가 entities에 있으면
@@ -32,13 +33,13 @@
 import { nodeRadius } from "@/graph/force-config";
 import { anchorShareBy } from "@/anchors/distribution";
 import { citationEdges, coauthorEdges, moveEdges, normalize, pruneForPayload, selectShown, type PaperMembers } from "./edges";
-import { citersByCited, libraryCitedBy } from "@/citations/library-cited-by";
+import { citersByCited, libraryCitedBy, libraryCitesBetween } from "@/citations/library-cited-by";
 import { cmpStr } from "@/lib/cmp";
 import { forceLayout } from "./force-layout";
 import { hullPath } from "./hull";
 import { timeLayout } from "./time-layout";
 import type { EntityEdge, EntityMap, EntityNode, Lens, XY } from "./types";
-import { AUTHOR_MIN_PAPERS, HULL_MIN_MEMBERS, INST_MIN_PAPERS } from "./vocab";
+import { AUTHOR_MIN_PAPERS, CITE_RELATIONS_PER_NODE, HULL_MIN_MEMBERS, INST_MIN_PAPERS } from "./vocab";
 
 export type BuildInput = {
   lens: Lens; collapseParents: boolean; minPapers?: number;                    // minPapers 없으면 렌즈 기본(INST/AUTHOR_MIN_PAPERS)
@@ -134,7 +135,8 @@ export function buildEntityMap(input: BuildInput): EntityMap {
   const anchorIdx = new Map(input.anchors.map((a, i) => [a.id, i] as const));
   const anchorIds = input.anchors.map((a) => a.id);
   // 서재 인용 재료 — 서재 논문끼리의 확정 인용(하중·명목). 서재 밖 논문은 세지 않는다.
-  const citersOf = citersByCited(input.citers.filter((c) => paperById.has(c.citing) && paperById.has(c.cited)));
+  const libraryCites = input.citers.filter((c) => paperById.has(c.citing) && paperById.has(c.cited));
+  const citersOf = citersByCited(libraryCites);
   const baseNodes = kept.map(({ id }) => {
     const e = entityById.get(id)!;
     const paperIds = [...papersOf.get(id)!].sort(byYearThenId);
@@ -163,6 +165,16 @@ export function buildEntityMap(input: BuildInput): EntityMap {
     const nodes = [...entitiesOf.get(pid)!].sort(cmpStr).filter((id) => nodeSet.has(id));
     memberOf.set(pid, { allCount: denomOf(pid), nodes });
   }
+  // ⑥′ 카드 `서재 안에서 오간 인용` — 노드끼리, citedBy와 같은 재료(확정 인용 전부)에서 상대마다 인용한 논문 수 · 많은 순 → 이름 → 나가는 쪽 먼저(→ id)
+  const relations = libraryCitesBetween(
+    libraryCites,
+    new Map([...memberOf].map(([pid, m]) => [pid, m.nodes] as const)),
+    new Map(baseNodes.map((n) => [n.id, new Set(n.paperIds)] as const)),
+  );
+  const nameOf = (id: string) => entityById.get(id)?.name ?? "";
+  const citeRelationsOf = (id: string) => (relations.get(id) ?? [])
+    .sort((a, b) => b.papers - a.papers || cmpStr(nameOf(a.id), nameOf(b.id)) || Number(b.out) - Number(a.out) || cmpStr(a.id, b.id))
+    .slice(0, CITE_RELATIONS_PER_NODE);
 
   // ⑦ 엣지 — 인용(양쪽 논문이 재료일 때만, 중복 제거·정렬) + 공저(저자) | 이동(기관)
   const citeByKey = new Map<string, { citing: string; cited: string }>();
@@ -195,6 +207,7 @@ export function buildEntityMap(input: BuildInput): EntityMap {
     selfCites: cite.selfCites.get(n.id) ?? 0,
     inLoad: cite.inLoad.get(n.id) ?? 0,
     outLoad: cite.outLoad.get(n.id) ?? 0,
+    citeRelations: citeRelationsOf(n.id),
   }));
   const nodeById = new Map(nodes.map((n) => [n.id, n] as const));
 

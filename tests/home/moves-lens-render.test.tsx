@@ -201,7 +201,7 @@ describe("사람 카드의 오간 사람 줄", () => {
   it("PeopleCard(기관) — 오간 사람이 있는 기관 줄은 색 없이 화살과 낱말 · 오간 사람 렌즈로 가는 단추 · PeopleList 렌즈 셋", () => {
     const node = (id: string, name: string): EntityNode => ({
       id, kind: "institution", slug: id, name, papers: 2, fractional: 2, paperIds: ["p1"], years: [2021], medianYear: 2021, span: [2021, 2021],
-      anchorShare: [], dominant: null, parentId: null, hullGroup: null, selfCites: 0, inLoad: 0, outLoad: 0, citedBy: 0,
+      anchorShare: [], dominant: null, parentId: null, hullGroup: null, selfCites: 0, inLoad: 0, outLoad: 0, citedBy: 0, citeRelations: [],
     });
     const map: EntityMap = {
       lens: "institution", collapsed: true, others: { count: 0, list: [] }, years: { min: 2021, max: 2021, histogram: {} }, anchors: [],

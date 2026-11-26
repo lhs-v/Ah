@@ -23,6 +23,9 @@ export const EDGE_GLOBAL_FACTOR = 2;
 /** 응답에 싣는 숨은 선 = 노드당 weight 상위 이만큼(유출·유입 각각 — 공저는 맞닿은 선) · shown·이동은 항상 싣는다.
  *  호버 강조·카드 상위 목록(CARD_TOP)의 재료다. 저자 렌즈 후보 전부(1만여 개·근거째)는 5MB라 자른다. */
 export const HOVER_EDGES_PER_NODE = 6;
+/** 노드마다 싣는 `서재 안에서 오간 인용` 줄 수(EntityNode.citeRelations) — 사람 보기 카드 상위 PEOPLE_TOP_N(graph/people-lens.ts)과 **같은 뜻의 사본**
+ *  (import 0 규율 — 같은 값은 tests/entity-map/build.test.ts가 지킨다). 선(하중 · 잘림)과 따로 확정 인용 전부에서 센다(2026-11-26). */
+export const CITE_RELATIONS_PER_NODE = 5;
 /** 엣지 굵기 상한·하한(px, 굵기 = 1 + √count). */
 export const EDGE_W_MAX = 8;
 export const EDGE_W_MIN = 1;
