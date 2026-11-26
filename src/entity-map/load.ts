@@ -5,7 +5,7 @@
  * 읽는 것:
  * - papers(status ready)
  * - paper_institutions 또는 paper_authors
- * - citations(tier load · status auto/approved)
+ * - citations(status auto/approved — 선은 tier load만 · 서재 인용 citedBy는 하중·명목 모두: 홈의 논문 "서재 인용"과 같은 술어)
  * - institutions(흡수 제외)
  * - authors(current_affiliation)
  * - 별칭 원장(loadAliasMap)
@@ -162,10 +162,11 @@ export async function loadEntityMap(db: Db, lens: Lens, opts: { collapseParents:
     db.select({ id: papers.id, title: papers.title, publicationDate: papers.publicationDate, arxivId: papers.arxivId }).from(papers).where(eq(papers.status, "ready")),
     loadPaperAnchors(db),
     loadInstitutionsById(db),
-    db.select({ citing: citations.citingId, cited: citations.citedId }).from(citations)
-      .where(and(eq(citations.tier, "load"), inArray(citations.status, CONFIRMED_CITATION_STATUSES))),
+    db.select({ citing: citations.citingId, cited: citations.citedId, tier: citations.tier }).from(citations)
+      .where(inArray(citations.status, CONFIRMED_CITATION_STATUSES)),
   ]);
   const ready = new Set(paperRows.map((p) => p.id));
+  const citers = citeRows.filter((c) => ready.has(c.citing) && ready.has(c.cited));
   const paperList: BuildInput["papers"] = paperRows
     .map((p) => ({ id: p.id, slug: p.id, title: p.title ?? "", year: yearOf(p.publicationDate), anchorId: paperAnchorOf(view, p.id).anchorId }))
     .sort((a, b) => cmpStr(a.id, b.id));
@@ -177,7 +178,8 @@ export async function loadEntityMap(db: Db, lens: Lens, opts: { collapseParents:
     minPapers: opts.minPapers,
     papers: paperList,
     anchors: view.anchors.map((a) => ({ id: a.id, name: a.name, hue: a.hue })), // assignAnchors가 position 순으로 준다
-    cites: citeRows.filter((c) => ready.has(c.citing) && ready.has(c.cited)),
+    cites: citers.filter((c) => c.tier === "load"),
+    citers,
     ...material,
   });
   const withLeads = leads

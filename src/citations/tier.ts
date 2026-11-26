@@ -13,7 +13,8 @@ export type TierResult = { tier: "load" | "nominal"; grade: number; needsLlm: bo
 
 /** "확정된 인용"의 상태 — 자동 확정(auto)과 사람이 승인한 것(approved). 사람이 거절한 것(rejected)·판정 대기(pending)는
  *  세지 않는다. status 술어는 이 한 벌이다(두 벌이면 같은 논문의 "서재 N편이 인용"이 화면마다 갈린다): 계보·서재 내 피인용 수·
- *  그래프·노트 문맥은 이것만, 지도(entity-map/load)·학회 렌즈(venue-lens)는 status는 같고 여기에 tier='load'를 더 건다. */
+ *  그래프·노트 문맥은 이것만, 지도(entity-map/load)의 선·학회 렌즈(venue-lens)는 status는 같고 여기에 tier='load'를 더 건다.
+ *  서재 인용 수(논문·사람·기관 — citations/library-cited-by.ts 한 셈)는 tier를 가리지 않는다. */
 export const CONFIRMED_CITATION_STATUSES = ["auto", "approved"] as const;
 
 /** 명목 확정의 "맥락 절" — 언급이 이 절들에만 있으면 배경 인용의 긍정 증거(2026-09-24 사용자 결정). `other`는 미지라 제외. */

@@ -62,7 +62,8 @@ export type NextReadItem = {
 
 /** 서재 내부 피인용 수(citations.citedId 빈도 — 서재 안에서 이 논문을 인용한 논문 수). 다음 읽기 점수와 홈 스포트라이트
  *  (인용 급증·출처/순위 변동의 "서재 N편이 인용"·안 연 허브)가 같은 정의를 쓴다 — 두 벌이면 같은 논문의 "서재 내 피인용"이
- *  화면마다 갈린다. 확정된 인용(CONFIRMED_CITATION_STATUSES — 지도·계보와 같은 술어)만 센다: 사람이 거절한 것·판정 대기는 빠진다. */
+ *  화면마다 갈린다. 확정된 인용(CONFIRMED_CITATION_STATUSES — 지도·계보와 같은 술어)만 센다: 사람이 거절한 것·판정 대기는 빠진다.
+ *  사람·기관의 "서재 인용"(지도 `기관·저자로 찾기`)은 같은 셈을 논문 묶음에 쓴 것이다(citations/library-cited-by.ts — 자기 논문끼리는 뺀다). */
 export async function internalCitationCounts(db: Db): Promise<Map<string, number>> {
   const rows = await db
     .select({ citedId: citations.citedId })

@@ -16,7 +16,7 @@ const paper = (id: string, year: number | null = 2020, anchorId: string | null =
 const ent = (id: string, over: Partial<E> = {}): E => ({ id, slug: id, name: `N-${id}`, parentId: null, hullGroup: null, ...over });
 const mem = (paperId: string, ...entityIds: string[]) => entityIds.map((entityId) => ({ paperId, entityId }));
 const input = (over: Partial<BuildInput>): BuildInput => ({
-  lens: "institution", collapseParents: true, papers: [], anchors: [], entities: [], memberships: [], cites: [], ...over,
+  lens: "institution", collapseParents: true, papers: [], anchors: [], entities: [], memberships: [], cites: [], citers: [], ...over,
 });
 const node = (m: EntityMap, id: string) => {
   const n = m.nodes.find((x) => x.id === id);
@@ -89,6 +89,24 @@ describe("buildEntityMap", () => {
     expect(node(off, "gd").parentId).toBe("g");
     expect(pairs(off, "cite")).toEqual([["o", "gd"]]); // p2→p1은 g가 노드가 아니라 선이 없다
     expect(pairs(off, "move")).toEqual([["o", "gd"]]); // gd→g는 끝점이 노드가 아니라 버린다
+  });
+
+  // 서재 인용 = 그 논문들을 인용한 서재 논문 수(citations/library-cited-by.ts 한 정의 — 2026-11-26: 사람 보기만 옛 저자 쌍 합계 inLoad였다).
+  it("서재 인용(citedBy) — citers(확정 인용 전부)에서 · 인용한 논문 하나는 한 번 · 자기 논문(접으면 계열)끼리는 빼고 · 서재 밖 논문은 세지 않는다 · 선은 만들지 않는다", () => {
+    const citers = [
+      { citing: "p3", cited: "p1" },                                   // o → g
+      { citing: "p4", cited: "p1" }, { citing: "p4", cited: "p2" },    // o의 p4가 g 계열 둘을 인용 — 한 번
+      { citing: "p2", cited: "p1" },                                   // gd → g — 접으면 자기 논문
+      { citing: "p1", cited: "p3" },                                   // g → o
+      { citing: "p4", cited: "p3" },                                   // o → o — 자기 논문
+      { citing: "ext", cited: "p3" },                                  // 서재 밖 논문
+    ];
+    const on = buildEntityMap({ ...collapseWorld(true), citers });
+    expect([node(on, "g").citedBy, node(on, "o").citedBy]).toEqual([2, 1]); // g ← p3·p4 · o ← p1
+    expect(node(on, "g").inLoad).toBe(buildEntityMap(collapseWorld(true)).nodes.find((n) => n.id === "g")!.inLoad); // 옛 선 합계는 그대로
+    expect(pairs(on, "cite")).toEqual(pairs(buildEntityMap(collapseWorld(true)), "cite"));                          // citers는 선이 아니다
+    const off = buildEntityMap({ ...collapseWorld(false), citers });
+    expect([node(off, "gd").citedBy, node(off, "o").citedBy]).toEqual([1, 1]); // gd(p2·p5) ← p4 · o ← p1
   });
 
   // 사람 보기 = 계열 distinct(11-16: Google 50 — /institutions 접기의 59와 갈렸던 수가 같은 규칙으로 섰다).

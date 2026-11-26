@@ -177,4 +177,19 @@ describe("loadEntityMap", () => {
     expect(bySlug(low, "dan").hullGroup).toBeNull();
     expect(bySlug(low, "eve").hullGroup).toBe(w.g);
   });
+
+  // 서재 인용(지도 `기관·저자로 찾기` 줄·카드) = 그 논문들을 인용한 서재 논문 수 — 홈 다음 읽기의 논문 "서재 인용"과 같은 술어(확정 인용 · 하중·명목 모두).
+  it("서재 인용(citedBy) — 확정 인용이면 하중·명목 모두 · 판정 전·거절·처리 중 논문은 빼고 · 자기 논문끼리는 세지 않는다 · 선은 하중만", async () => {
+    const w = await world();
+    await w.db.insert(citations).values([
+      { citingId: w.p3, citedId: w.p2, tier: "nominal", origin: "local", status: "auto" },   // 명목도 센다 — dan ← p3
+      { citingId: w.p1, citedId: w.p4, tier: "load", origin: "local", status: "rejected" },  // 거절 — 제외
+    ]);
+    const m = await loadEntityMap(w.db, "author", { collapseParents: true, minPapers: 2 });
+    expect(Object.fromEntries(m.nodes.map((n) => [n.slug, n.citedBy]))).toEqual({ carol: 0, alice: 1, bob: 1, dan: 1, eve: 0 });
+    // alice·bob ← p4(p4→p2) 하나 — 처리 중 PX→P1이 세였다면 2 · dan ← p3(명목) — 거절 p1→p4까지 세였다면 2 · carol은 모두 자기 논문
+    const inst = await loadEntityMap(w.db, "institution", { collapseParents: true });
+    expect([bySlug(inst, "google").citedBy, bySlug(inst, "openai").citedBy]).toEqual([0, 0]);
+    expect(edgeSlugs(inst, "cite")).toEqual(["google>openai", "openai>google"]); // 명목 p3→p2는 선이 되지 않는다
+  });
 });

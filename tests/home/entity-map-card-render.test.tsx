@@ -30,7 +30,7 @@ const years = { min: 2019, max: 2024, histogram: { 2019: 1, 2020: 1, 2021: 1, 20
 function node(over: Partial<EntityNode> & Pick<EntityNode, "id" | "slug" | "name">): EntityNode {
   return {
     kind: "institution", papers: 1, fractional: 1, paperIds: [], years: [], medianYear: null, span: null,
-    anchorShare: [], dominant: null, parentId: null, hullGroup: null, selfCites: 0, inLoad: 0, outLoad: 0, ...over,
+    anchorShare: [], dominant: null, parentId: null, hullGroup: null, selfCites: 0, inLoad: 0, outLoad: 0, citedBy: 0, ...over,
   };
 }
 

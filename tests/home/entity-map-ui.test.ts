@@ -20,7 +20,7 @@ const sn = (id: string, x: number, y: number, r: number, papers: number): Screen
 const node = (id: string, paperIds: string[] = []): EntityNode => ({
   id, kind: "institution", slug: id, name: id, papers: paperIds.length, fractional: paperIds.length, paperIds,
   years: [], medianYear: null, span: null, anchorShare: [], dominant: null, parentId: null, hullGroup: null,
-  selfCites: 0, inLoad: 0, outLoad: 0,
+  selfCites: 0, inLoad: 0, outLoad: 0, citedBy: 0,
 });
 const edge = (kind: EntityEdge["kind"], source: string, target: string, evidence: EntityEdge["evidence"]): EntityEdge => ({
   source, target, kind, count: evidence.length, weight: 1, norm: 1, shown: true, evidence,

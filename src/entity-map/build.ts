@@ -6,6 +6,7 @@
  * 접기 → 엔티티별 논문 집합 → 문턱 → "그 외" → 노드 통계 → memberOf → 엣지(인용 + 공저|이동) → 정규화 → 표시 선택
  * → 두 배치·껍질 → 응답 선 자르기(pruneForPayload) → 연도 → 논문 사전.
  * 노드 통계 중 selfCites·inLoad·outLoad만 인용 엣지 계산 뒤에 채운다(값의 원천이 citationEdges다).
+ * 서재 인용 citedBy는 선과 따로 citers(확정 인용 전부 — 하중·명목)에서 센다(citations/library-cited-by.ts 한 셈 — 2026-11-26).
  *
  * 규칙:
  * - 접기는 문턱보다 먼저다. parentId(= 계열 맨 위 — load가 family.ts topOf로 채운다, 접는 규칙은 family.ts 한 벌)가 entities에 있으면
@@ -31,6 +32,7 @@
 import { nodeRadius } from "@/graph/force-config";
 import { anchorShareBy } from "@/anchors/distribution";
 import { citationEdges, coauthorEdges, moveEdges, normalize, pruneForPayload, selectShown, type PaperMembers } from "./edges";
+import { citersByCited, libraryCitedBy } from "@/citations/library-cited-by";
 import { cmpStr } from "@/lib/cmp";
 import { forceLayout } from "./force-layout";
 import { hullPath } from "./hull";
@@ -46,6 +48,7 @@ export type BuildInput = {
   memberships: { paperId: string; entityId: string }[];                            // paper_institutions 또는 paper_authors
   authorCountOf?: Map<string, number>;                                            // 저자 렌즈: 논문별 전체 저자 수
   cites: { citing: string; cited: string }[];                                     // load·auto/approved
+  citers: { citing: string; cited: string }[];                                    // 확정 인용 전부(하중·명목) — 서재 인용(citedBy) 재료 · 선은 만들지 않는다
   moves?: { authorSlug: string; authorName: string; fromId: string; toId: string; year: string | null; papers: (string | null)[] }[]; // 기관 렌즈
   hullNames?: Map<string, string>;                                                // 저자 렌즈: 기관 id → 이름
 };
@@ -130,6 +133,8 @@ export function buildEntityMap(input: BuildInput): EntityMap {
   };
   const anchorIdx = new Map(input.anchors.map((a, i) => [a.id, i] as const));
   const anchorIds = input.anchors.map((a) => a.id);
+  // 서재 인용 재료 — 서재 논문끼리의 확정 인용(하중·명목). 서재 밖 논문은 세지 않는다.
+  const citersOf = citersByCited(input.citers.filter((c) => paperById.has(c.citing) && paperById.has(c.cited)));
   const baseNodes = kept.map(({ id }) => {
     const e = entityById.get(id)!;
     const paperIds = [...papersOf.get(id)!].sort(byYearThenId);
@@ -144,6 +149,7 @@ export function buildEntityMap(input: BuildInput): EntityMap {
     return {
       id, kind: lens, slug: e.slug, name: e.name,
       papers: paperIds.length, ...(foldedInto.has(id) ? { directPapers: directOf.get(id)?.size ?? 0 } : {}), fractional, paperIds, years,
+      citedBy: libraryCitedBy(paperIds, citersOf),
       medianYear: median(years),
       span: years.length === 0 ? null : ([years[0], years[years.length - 1]] as [number, number]),
       anchorShare, dominant,

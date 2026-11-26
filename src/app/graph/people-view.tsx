@@ -1,7 +1,8 @@
 "use client";
 /**
  * 사람 보기 화면 조각(엔티티 지도 스펙 §9 · 2026-11-15 기관·저자 리뉴얼 시안) — 목록과 카드. 지도 쪽(별자리·흐림·구도)은 graph3-client.
- *   목록 = ① "내 앵커마다 어느 기관·누가 이끄나" — 앵커 줄마다 상위 PEOPLE_TOP_N(그 앵커에 든 논문 수 → 서재가 인용한 수) · 올해 몰린 곳 표시(②).
+ *   목록 = ① "내 앵커마다 어느 기관·누가 이끄나" — 앵커 줄마다 상위 PEOPLE_TOP_N(그 앵커에 든 논문 수 → 서재 인용) · 올해 몰린 곳 표시(②).
+ *          줄 글 = `이 앵커 N편` · 떠오름 `올해 K편`(이 앵커 논문) · `전체 M편`(더 많을 때만) · `서재 인용 C`(전체 — 카드와 같은 수) — 2026-11-26.
  *   카드 = ③ "그 기관·사람이 내 하늘 어디에 빛을 남겼나" — 고르면 지도에서 그 별들이 별자리로 이어지고, 카드는 앵커별 편수·논문(연도순)·
  *          함께한 곳(④ 공저·이동)·서재 안 인용을 목록으로 둔다(옛 지도의 선·점선·껍질 대신).
  *   셋째 렌즈 `오간 사람`(§9.6 · 기관 스펙 §17.4 지도 오간 사람 — 2단계): 논문에 적힌 소속이 다른 기관으로 바뀐 사람을 묶음 행으로 — 보기 둘
@@ -58,11 +59,13 @@ function LensSeg({ lens, onLens, variant }: { lens: PeopleLensKey; onLens: (l: P
 }
 const spanText = (span: [number, number] | null) => (span == null ? "연도 없음" : span[0] === span[1] ? `${span[0]}` : `${span[0]}–${span[1]}`);
 const entityHref = (n: EntityNode) => `/${n.kind === "institution" ? "institutions" : "authors"}/${n.slug}`;
+/** 떠오름 도움말 — 카드는 그 엔티티 전체 논문, 목록 줄은 그 앵커 논문으로 가른다(people-lens peopleByAnchor). */
 const RISING_TIP = `떠오름 — 올해 논문이 ${RISING_MIN}편 이상이고 전체 논문의 절반 이상`;
+const RISING_TIP_ANCHOR = `떠오름 — 이 앵커 논문 중 올해 논문이 ${RISING_MIN}편 이상이고 절반 이상`;
 
-function RisingChip({ n }: { n: number }) {
+function RisingChip({ n, tip }: { n: number; tip: string }) {
   return (
-    <span title={RISING_TIP} style={{ fontSize: FS_BADGE, borderRadius: 5, padding: "0 5px", lineHeight: "16px", whiteSpace: "nowrap", border: `1px solid ${CARD.gold}`, color: CARD.gold }}>
+    <span title={tip} style={{ fontSize: FS_BADGE, borderRadius: 5, padding: "0 5px", lineHeight: "16px", whiteSpace: "nowrap", border: `1px solid ${CARD.gold}`, color: CARD.gold }}>
       {`올해 ${n}편`}
     </span>
   );
@@ -80,7 +83,7 @@ export function PeopleList({ map, lens, onLens, onSelect, nowYear, loading, vari
       <CardHead
         kindLabel={FIND_COPY.people}
         title="앵커마다 누가 이끄나"
-        meta="순위 = 그 앵커에 든 논문 수, 같으면 서재 논문이 인용한 수 · 고르면 그 별들이 지도에서 켜집니다(계보에서는 별자리로 잇습니다)"
+        meta="순위 = 그 앵커에 든 논문 수, 같으면 서재 인용(그 논문들을 인용한 서재 논문 수 · 자기 논문 제외) · 고르면 그 별들이 지도에서 켜집니다(계보에서는 별자리로 잇습니다)"
       />
       <LensSeg lens={lens} onLens={onLens} variant={variant} />
       {loading && <div style={{ fontSize: FS_BADGE, color: CARD.muted, marginTop: GAP.inner }}>불러오는 중</div>}
@@ -100,9 +103,11 @@ export function PeopleList({ map, lens, onLens, onSelect, nowYear, loading, vari
               title={r.name}
               signals={
                 <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }}>
-                  <SigChip on>{`${r.inAnchor}편`}</SigChip>
-                  <SigChip on={r.inLoad > 0}>{`서재 인용 ${r.inLoad}`}</SigChip>
-                  {r.rising && <RisingChip n={r.thisYear} />}
+                  {/* 앞 = 이 앵커(편수 · 떠오름) · 뒤 = 그 사람·곳 전체(편수는 더 많을 때만 · 서재 인용) */}
+                  <SigChip on>{`이 앵커 ${r.inAnchor}편`}</SigChip>
+                  {r.rising && <RisingChip n={r.thisYear} tip={RISING_TIP_ANCHOR} />}
+                  {r.papers > r.inAnchor && <SigChip on>{`전체 ${r.papers}편`}</SigChip>}
+                  <SigChip on={r.citedBy > 0}>{`서재 인용 ${r.citedBy}`}</SigChip>
                 </span>
               }
               onClick={() => onSelect(r.id)}
@@ -155,9 +160,9 @@ export function PeopleCard({ map, node, nowYear, onsky, onBack, onClose, onSelec
             <SigChip on>{`논문 ${node.papers}편`}</SigChip>
           )}
           <SigChip on>{`지도의 별 ${onsky}`}</SigChip>
-          <SigChip on={node.inLoad > 0}>{`서재 인용 ${node.inLoad}`}</SigChip>
+          <SigChip on={node.citedBy > 0}>{`서재 인용 ${node.citedBy}`}</SigChip>
           <SigChip on>{`활동 ${spanText(node.span)}`}</SigChip>
-          {r.rising && <RisingChip n={r.thisYear} />}
+          {r.rising && <RisingChip n={r.thisYear} tip={RISING_TIP} />}
         </div>
       </CardSection>
       <CardSection label="앵커">

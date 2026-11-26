@@ -27,7 +27,11 @@ export type EntityNode = {
   parentId: string | null;
   /** 저자 렌즈: 현재 소속 기관 id(별칭 원장으로 해소) · 없으면 null */
   hullGroup: string | null;
+  /** 옛 지도 선 합계(edges.ts — 하중 인용 한 건마다 노드 쌍 하나씩) — 옛 지도 카드 `load 유입`·`유출`. 사람 수가 아니고 인용 수도 아니다. */
   selfCites: number; inLoad: number; outLoad: number;
+  /** 서재 인용 — 이 엔티티 논문(접으면 계열)을 인용한 서재 논문 수. 확정 인용이면 하중·명목 모두 · 자기 논문 제외(citations/library-cited-by.ts 한 셈 —
+   *  홈의 논문 "서재 인용"과 같은 뜻). 지도 `기관·저자로 찾기` 줄·카드의 `서재 인용`이 이 수다(2026-11-26 — 전엔 inLoad를 적었다). */
+  citedBy: number;
   /** 기관 렌즈만 — 논문마다 이 기관(접기 켜짐이면 계열) 소속으로 적힌 저자: 저자 순서가 가장 앞인 이름 + 나머지 수.
    *  지도 찾기의 별 카드 맥락 줄 "이 별의 OpenAI 저자 · Alec Radford 외 2명"의 재료(지도 보기 구조 2026-11-18 §4.3). 적힌 저자가 없는 논문은 빠진다. */
   leads?: Record<string, { first: string; more: number }>;

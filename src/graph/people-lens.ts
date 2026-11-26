@@ -6,6 +6,8 @@
  *   ① 내 앵커마다 어느 기관·누가 이끄나 — 앵커별 순위(이 모듈 peopleByAnchor).
  *   ③ 그 기관·사람이 내 하늘 어디에 빛을 남겼나 — 고르면 그 논문 별이 메인 하늘에서 별자리로 이어진다(entityStars).
  * ② 요즘 떠오르나는 순위 줄의 표시(risingOf), ④ 협업·이동은 카드 목록으로 내린다.
+ * 줄의 숫자 범위(2026-11-26 사용자 "1편이라고 하고 올해 2편" — 편수는 앵커, 올해는 전체, 서재 인용은 옛 지도 선 합계로 셋이 갈렸다):
+ *   그 앵커 = 편수(inAnchor) · 올해·떠오름 / 그 엔티티 전체 = papers · 서재 인용(citedBy — 카드와 같은 수). 카드는 전부 전체 기준.
  */
 import type { EntityMap, EntityNode } from "@/entity-map/types";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
@@ -21,9 +23,11 @@ export type PeopleRow = {
   id: string; name: string; slug: string;
   /** 이 앵커가 1순위인 논문 수 */
   inAnchor: number;
+  /** 그 엔티티 전체 논문 수 */
   papers: number;
-  /** 서재 안 하중 인용으로 받은 수(옛 지도 inLoad — 서재 논문이 이 엔티티 논문을 실질 인용한 횟수) */
-  inLoad: number;
+  /** 서재 인용 — 그 엔티티 전체 논문을 인용한 서재 논문 수(EntityNode.citedBy — 자기 논문 제외) */
+  citedBy: number;
+  /** 이 앵커 논문 중 올해 논문 수 · 떠오름도 이 앵커 논문으로 가른다(risingOf) */
   thisYear: number;
   rising: boolean;
 };
@@ -34,7 +38,7 @@ export function risingOf(years: readonly number[], nowYear: number): { thisYear:
   return { thisYear, rising: thisYear >= RISING_MIN && thisYear * 2 >= years.length };
 }
 
-/** 앵커별 순위 — 그 앵커가 1순위인 논문 수 내림 → 서재 안 하중 인용 내림 → 이름(코드유닛). 절 순서 = 하늘의 앵커 순서(order — src/graph/anchor-order.ts
+/** 앵커별 순위 — 그 앵커가 1순위인 논문 수 내림 → 서재 인용 내림 → 이름(코드유닛). 절 순서 = 하늘의 앵커 순서(order — src/graph/anchor-order.ts
  *  한 순서, 지도 보기 구조 2026-11-18) 뒤에 잔여 · order가 없으면 앵커 목록 순서(position). 그 앵커 논문이 0인 엔티티는 그 줄에 서지 않고, 줄이 빈 앵커는 빠진다. */
 export function peopleByAnchor(map: EntityMap, nowYear: number, topN = PEOPLE_TOP_N, order?: readonly string[]): PeopleSection[] {
   const heads = [
@@ -45,12 +49,13 @@ export function peopleByAnchor(map: EntityMap, nowYear: number, topN = PEOPLE_TO
   for (const h of heads) {
     const rows: PeopleRow[] = [];
     for (const n of map.nodes) {
-      const inAnchor = n.paperIds.filter((p) => (map.papers[p]?.anchorIdx ?? null) === h.anchorIdx).length;
-      if (inAnchor === 0) continue;
-      rows.push({ id: n.id, name: n.name, slug: n.slug, inAnchor, papers: n.papers, inLoad: n.inLoad, ...risingOf(n.years, nowYear) });
+      const here = n.paperIds.filter((p) => (map.papers[p]?.anchorIdx ?? null) === h.anchorIdx);
+      if (here.length === 0) continue;
+      const years = here.flatMap((p) => { const y = map.papers[p]?.year; return y == null ? [] : [y]; });
+      rows.push({ id: n.id, name: n.name, slug: n.slug, inAnchor: here.length, papers: n.papers, citedBy: n.citedBy, ...risingOf(years, nowYear) });
     }
     if (rows.length === 0) continue;
-    rows.sort((a, b) => b.inAnchor - a.inAnchor || b.inLoad - a.inLoad || cmpStr(a.name, b.name));
+    rows.sort((a, b) => b.inAnchor - a.inAnchor || b.citedBy - a.citedBy || cmpStr(a.name, b.name));
     out.push({ ...h, rows: rows.slice(0, topN), more: Math.max(0, rows.length - topN) });
   }
   return order ? bySkyOrder(out, (s) => (s.anchorIdx == null ? RESIDUAL_ANCHOR.key : map.anchors[s.anchorIdx]?.id ?? ""), order) : out;
