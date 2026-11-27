@@ -1,4 +1,5 @@
 // 저자 검증 프롬프트(스펙 §4.3) — 호출 직전 DB 재독·네트워크 0. 재료 표·규율 문장·출력 스키마·잠긴 절 문법.
+import { LIBRARY_PROSE_RULE_LINES } from "@/notes/prompts";
 import { describe, it, expect, beforeEach } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
@@ -55,6 +56,7 @@ describe("buildAuthorPrompt", () => {
     expect(p).toContain("누구인가(소속·직위·연구 분야·경력");
     // 규율·스키마.
     for (const s of ["공개 학술 프로필 범위", "연락처·가족·건강·주소·나이·사생활", "추측 URL 금지", "출처 유형", "한국어", "영어 고유명사"]) expect(p).toContain(s);
+    for (const l of LIBRARY_PROSE_RULE_LINES) expect(p).toContain(l); // 내 서재에서 글 규율 한 자리(2026-11-27)
     expect(p).toContain('"identity": {"verdict": "confirmed|mismatch|ambiguous"');
     expect(p).toContain('"kind": "homepage|scholar|github|affiliation"');
     expect(p).not.toContain('"changes"');

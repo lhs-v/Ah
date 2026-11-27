@@ -9,7 +9,7 @@ import { providerPausedFor } from "@/jobs/manual-request";
 import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
 import { authorPositionsArgs, loadAuthorPositions, type AuthorPositionsView } from "@/institutions/position-view";
 import {
-  AUTO_UPDATED, BACK_TO_AUTHORS, HISTORY_TITLE, MANAGE, MANAGE_FULL_INTRO, MANAGE_MERGED, MANAGE_REFRESH, METRICS_REFETCHING, NOW_AFFILIATION_NONE,
+  AUTO_UPDATED, BACK_TO_AUTHORS, HISTORY_TITLE, MANAGE, MANAGE_INTRO_EDIT, MANAGE_MERGED, MANAGE_REFRESH, METRICS_REFETCHING, NOW_AFFILIATION_NONE,
   REPRESENTATIVE_NONE, REPRESENTATIVE_TITLE, REPRESENTATIVE_TRUNCATED, historyEmpty, historyHelp, libraryEmpty, libraryPapersText, mapPersonText,
   mergedAuthorText, recentPapersText, representativeCaption, topCitedText,
 } from "@/institutions/position-words";
@@ -17,10 +17,10 @@ import { EntitySectionsView } from "@/app/entity-sections-view";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { backLabel, backTarget, withFrom } from "@/app/nav-back";
 import { fmtDayTimeKo, fmtYmd } from "@/app/format-time";
-import { AuthorHeader, IntroVariantBar } from "@/app/authors/author-header";
-import { introLeadOf } from "@/graph/entity-card";
-import { introVariantOf } from "@/authors/intro";
-import { AuthorProfileSection } from "@/app/authors/author-profile-section";
+import { AuthorHeader } from "@/app/authors/author-header";
+import { introAbsentText } from "@/app/authors/author-profile-section";
+import { EntityLeads } from "@/app/entity-leads";
+import { libraryReviewOf } from "@/classify/review-baseline";
 import { AuthorRefreshButton } from "@/app/authors/author-refresh-button";
 import { authorRefreshState } from "@/app/authors/author-refresh-state";
 import { AUTO_FAILED_BADGE } from "@/app/authors/author-labels";
@@ -36,20 +36,21 @@ import { FS, GAP, PAGE_PAD, READ_FRAME_W, READ_MEASURE_W, TOUCH_TARGET } from "@
 
 // 저자 상세 /authors/[slug] — 기관 스펙 §17.4 저자(방향 A "자리 줄" · 2단계)의 블록 순서:
 //   `← 저자 목록` · `지도에서 P 보기 →` → 머리(이름 · `확인 전` · 다른 표기 · `지금 소속: …`(괄호 확인 달을 누르면 그 자리에서 출처) · 밖 링크 ↗) →
-//   소속 이력(자리 줄 — 회사마다 묶음 · 기관 이름 뒤를 누르면 그 줄 바로 아래 출처 · 블록 끝 합쳐진 기관 덧말 한 번)
+//   소개 · 내 서재에서 두 칸(§17.9 — 기관 페이지와 같은 부품) → 소속 이력(자리 줄 — 회사마다 묶음 · 기관 이름 뒤를 누르면 그 줄 바로 아래 출처 · 블록 끝 합쳐진 기관 덧말 한 번)
 //   → 서재 논문(행 두 줄: 해 · 제목 / 그때 소속 · 저자 자리 · 함께 쓴 사람) → 대표 논문(Semantic Scholar 기준 · `서재에 있음`) → `▸ 관리`(프로필 갱신 ·
-//   신원 확인 기록 · 합친 저자 · 자동으로 쓴 소개 전문).
+//   신원 확인 기록 · 합친 저자 · 소개 고치기 · 이력).
 // 사람·기관·때의 재료는 자리 한 벌(positions.ts §16.6) 하나다 — institutions/position-view.ts loadAuthorPositions가 고르고 말은 position-words.ts(§17.1).
-// 옛 세 출처 소속 줄 · "정리됨" 산문 · "서재 논문 궤적" 공저자 칩 · "서재 밖 논문" 두 표 · 러너·잡 문구는 읽는 흐름에서 걷었다(산문·운영은 관리 안으로).
+// 옛 세 출처 소속 줄 · "정리됨" 배지 · "서재 논문 궤적" 공저자 칩 · "서재 밖 논문" 두 표 · 러너·잡 문구는 읽는 흐름에서 걷었다(운영은 관리 안으로 —
+// 소개·서재 산문은 11-18에 관리 안으로 뺐다가 11-27에 머리 끝 두 칸으로 돌아왔다).
 // force-dynamic: 갱신 버튼·되돌리기·재검증·합친 것 되돌리기가 router.refresh()로 이 페이지를 재조회한다.
 export const dynamic = "force-dynamic";
 
 const H2: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 };
 const H3: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3, fontWeight: 600 };
 
-export default async function AuthorDetailPage(props: { params: Promise<{ slug: string }>; searchParams: Promise<{ from?: string; intro?: string }> }) {
+export default async function AuthorDetailPage(props: { params: Promise<{ slug: string }>; searchParams: Promise<{ from?: string }> }) {
   const { slug } = await props.params;
-  const { from, intro: introParam } = await props.searchParams;
+  const { from } = await props.searchParams;
   // 합쳐진 행(저자 스펙 §17 — 같은 사람의 다른 행)은 정본 페이지로(기관 상세의 흡수처 redirect와 같은 모양 · ?from= 유지).
   const mergedTo = await mergedAuthorRedirectSlug(db, decodeURIComponent(slug));
   if (mergedTo != null) redirect(from ? withFrom(ENTITY_PAGE_HREF.author(mergedTo), from) : ENTITY_PAGE_HREF.author(mergedTo));
@@ -92,7 +93,8 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
   const autoFailed = detail.verifyAttempts >= 3 && detail.profileRefreshRequestedAt == null;
   const absorbed = await loadAbsorbedAuthors(db, detail.authorId);
   // 지도 링크(§17.5) — 사람 보기 저자 렌즈를 열고 이 사람을 골라 둔다(ent = 저자 id — 지도에 없는 사람이면 렌즈까지). 지도는 캔버스 페이지라 <a>.
-  const introVariant = introVariantOf(introParam);
+  // 내 서재에서 칸의 때 — 마지막 검토와 그 뒤 붙은 서재 논문 수(검증기 다시 쓰기 선별과 같은 차집합 — review-baseline).
+  const libraryReview = await libraryReviewOf(db, "author", detail.authorId);
   const mapHref = withFrom(`/graph?${new URLSearchParams({ mode: "entity", lens: "author", ent: detail.authorId }).toString()}`, backPath);
 
   return (
@@ -103,10 +105,15 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
         <a href={mapHref} style={{ color: "var(--link)", textDecoration: "none" }}>{mapPersonText(detail.name)}</a>
       </p>
 
-      {/* 소개 자리 시안(2026-11-27 · src/authors/intro.ts — 고른 뒤 걷는다): 소개 글은 지도 카드와 같은 함수(introLeadOf) */}
-      <IntroVariantBar slug={detail.slug} current={introVariant} from={from ?? ""} />
-      <AuthorHeader detail={detail} now={view.now} from={backPath}
-        intro={{ variant: introVariant, text: introLeadOf(detail.sections), usage: introLeadOf(detail.sections, "usage") }} />
+      <AuthorHeader detail={detail} now={view.now} from={backPath} />
+      {/* 머리 끝 두 칸 — 소개 · 내 서재에서(2026-11-27 사용자 시안 C → "추천대로 1번으로 해줘" · app/entity-leads.tsx — 기관 페이지와 같은 부품) */}
+      <EntityLeads
+        kind="author"
+        definition={detail.description.text}
+        usage={detail.sections.usage?.text ?? null}
+        asOf={libraryReview && { ...libraryReview, locked: detail.sections.usage?.lockedAt != null }}
+        absent={introAbsentText(detail)}
+      />
 
       {/* 소속 이력 — 자리 줄(저자 페이지는 기관 이름으로 시작 · 회사마다 묶음) · 해의 뜻은 도움말 한 번 · 줄마다 그 자리에서 펴는 출처(사람 카드는 이
           페이지와 겹쳐 쓰지 않는다 — 출처 보이기 B 2026-11-18) · 블록 끝 합쳐진 기관 덧말 한 번(§17.1 규칙 6) */}
@@ -134,7 +141,7 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
         from={backPath}
       />
 
-      {/* ▸ 관리 — 읽는 흐름 밖(감사 §4-9 · 기관 페이지와 같은 자리): 프로필 갱신 · 신원 확인 기록 · 합친 저자 · 자동으로 쓴 소개 전문(과 그 수정 이력). */}
+      {/* ▸ 관리 — 읽는 흐름 밖(감사 §4-9 · 기관 페이지와 같은 자리): 프로필 갱신 · 신원 확인 기록 · 합친 저자 · 소개 고치기 · 이력(본문은 머리 끝 칸). */}
       <details id="manage" style={{ marginTop: GAP.block, borderTop: "1px solid var(--border)", paddingTop: GAP.inner }}>
         <summary className="pl-manage" style={{ fontSize: FS[0], color: "var(--muted)", cursor: "pointer", minHeight: TOUCH_TARGET, display: "flex", alignItems: "center" }}>{MANAGE}</summary>
         <section style={{ marginTop: GAP.inner }}>
@@ -168,8 +175,7 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
           </section>
         )}
         <section style={{ marginTop: GAP.block }}>
-          <h3 style={H3}>{MANAGE_FULL_INTRO}</h3>
-          <AuthorProfileSection detail={detail} />
+          <h3 style={H3}>{MANAGE_INTRO_EDIT}</h3>
           {/* 절 블록 — ✎·잠금·인라인 출처·갱신 후보 배너·이력 접이식(개념·분야·벤치마크·기관과 공유). 저자엔 CWC 원천 층이 없다. */}
           <EntitySectionsView
             kind="author"
@@ -180,6 +186,7 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
             sections={detail.sections}
             view={historyView}
             autoLabel={AUTO_UPDATED}
+            textShownAbove={["usage"]}
           />
         </section>
       </details>

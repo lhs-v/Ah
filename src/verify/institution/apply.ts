@@ -27,9 +27,10 @@
  *   라이브로 불러 snapshot_at_refresh와 diff한다(D19). 저장값끼리 비교하면 영구 공백.**
  */
 import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
-import { institutionAliasRevisions, institutionAliases, institutions, paperInstitutions, type InstitutionLink } from "@/db/schema";
+import { institutionAliasRevisions, institutionAliases, institutions, type InstitutionLink } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { applySectionProposals, type SectionProposals } from "@/classify/section-write";
+import { loadLibraryPaperIds } from "@/classify/review-baseline";
 import { demotionLabel, resolveHierarchy, type HierarchyNode } from "@/institutions/hierarchy-guards";
 import { rebuildPaperInstitutions, resolveMerged } from "@/institutions/rebuild";
 import { createInstitution } from "@/institutions/relations";
@@ -38,10 +39,9 @@ import { pickInstitutionSlug } from "@/institutions/slug";
 import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
 import type { VerifyOutcome } from "@/verify/verifier";
 import { countsAsAttempt, type AttemptCause } from "@/verify/attempt";
-import type { InstitutionVerdict, ProfileVerdict, PromoteVerdict } from "./parse";
+import type { InstitutionVerdict, LibraryVerdict, ProfileVerdict, PromoteVerdict } from "./parse";
 import { INSTITUTION_PROFILE_VERSION } from "./prompt";
 import type { InstitutionTarget, ProfileTarget, PromoteTarget } from "./select";
-import { cmpStr } from "@/lib/cmp";
 
 export type InstitutionApplyDeps = {
   /** URL 생사 실측 — 던지지 않는 계약(VerifierDeps.httpCheck). */
@@ -92,7 +92,28 @@ export async function applyInstitutionVerdict(db: Db, target: InstitutionTarget,
     return applyPromote(db, target, verdict);
   }
   if (verdict.mode === "promote") return { ...ZERO, outcome: "failed", slug: target.slug, cards: 0, mode: "promote", failReason: "판정 mode 불일치(profile 대상에 promote 판정)" };
+  if ((target.mode === "library") !== (verdict.mode === "library")) {
+    return { ...ZERO, outcome: "failed", slug: target.slug, cards: 0, mode: verdict.mode, failReason: "판정 mode 불일치(내 서재에서 대상·판정 어긋남)" };
+  }
+  if (verdict.mode === "library") return applyLibrary(db, target, verdict);
   return applyProfile(db, target, verdict, deps);
+}
+
+/**
+ * 내 서재에서만(select 버킷 4 — 2026-11-27 · 저자 apply library 갈래 동형): usage 한 절 · 이력 reviewedPaperIds = 지금 서재(다음 선별의 기준선 —
+ * no_change도 남는다). 소개·링크·스냅샷·갱신 요청은 건드리지 않는다. 선별 뒤 흡수됐으면 0행 → failed 무쓰기(사람 우선).
+ */
+async function applyLibrary(db: Db, target: ProfileTarget, verdict: LibraryVerdict): Promise<InstitutionApplyResult> {
+  const base = { ...ZERO, slug: target.slug, mode: verdict.mode };
+  const paperIds = (await loadLibraryPaperIds(db, "institution", [target.institutionId])).get(target.institutionId) ?? [];
+  return db.transaction(async (tx): Promise<InstitutionApplyResult> => {
+    const guarded = await tx.update(institutions).set({ verifyAttempts: 0 })
+      .where(and(eq(institutions.id, target.institutionId), isNotNull(institutions.profileCheckedAt), isNull(institutions.mergedIntoId))).returning({ id: institutions.id });
+    if (guarded.length === 0) return { ...base, outcome: "failed", cards: 0, failReason: "사람 우선(흡수 설정과 경쟁) — 전이 가드 0행" };
+    const tally = await applySectionProposals(tx, { kind: "institution", id: target.institutionId }, { usage: verdict.sections.usage },
+      { reviewedPaperIds: paperIds, version: INSTITUTION_PROFILE_VERSION, sourcePaperId: null });
+    return { ...base, outcome: "profiled", cards: target.libraryPaperCount, skippedLocked: tally.skippedLocked };
+  });
 }
 
 async function applyPromote(db: Db, target: PromoteTarget, verdict: PromoteVerdict): Promise<InstitutionApplyResult> {
@@ -211,7 +232,8 @@ async function applyProfile(db: Db, target: ProfileTarget, verdict: ProfileVerdi
   let alive: InstitutionLink[] = [];
   let dropped = 0;
   if (verdict.links != null && verdict.links.length > 0) ({ alive, dropped } = await measureLinks(verdict.links, deps.httpCheck));
-  const paperIds = (await db.select({ id: paperInstitutions.paperId }).from(paperInstitutions).where(eq(paperInstitutions.institutionId, pre.id))).map((r) => r.id).sort(cmpStr);
+  // 기준선 = 지금 서재(기관 링크) — library 선별·페이지 "언제 기준" 줄과 같은 재료(review-baseline).
+  const paperIds = (await loadLibraryPaperIds(db, "institution", [pre.id])).get(pre.id) ?? [];
 
   return db.transaction(async (tx): Promise<InstitutionApplyResult> => {
     // ── 첫 문장: 전이 가드 UPDATE — 마커·attempts·스냅샷 2열을 한 문장으로.

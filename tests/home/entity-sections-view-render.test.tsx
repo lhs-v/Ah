@@ -137,7 +137,7 @@ describe("EntitySectionsView kind=benchmark", () => {
 // ── kind=author(저자 사이클 §9 ④) — 절 라벨이 kind로 갈린다. historyRow의 kind 인자를 지우고
 // SECTION_LABEL_BY_KIND.method로 고정하는 뮤턴트는 여기서만 빨갛다.
 describe("EntitySectionsView kind=author — SECTION_LABEL_BY_KIND", () => {
-  it("usage h2가 '서재 논문 요약', 이력 행 절 라벨이 '누구인가' — '정의'/'내 서재에서'는 나오지 않는다", () => {
+  it("usage h2가 '내 서재에서'(2026-11-27), 이력 행 절 라벨이 '누구인가' — 개념 쪽 '정의'·'서재에서의 쓰임'은 나오지 않는다", () => {
     const html = renderToStaticMarkup(
       <AppRouterContext.Provider value={routerStub}>
         <EntitySectionsView
@@ -160,16 +160,16 @@ describe("EntitySectionsView kind=author — SECTION_LABEL_BY_KIND", () => {
         />
       </AppRouterContext.Provider>,
     );
-    expect(html).toContain("서재 논문 요약");
+    expect(html).toContain("내 서재에서");
     expect(html).toContain("누구인가");
-    expect(html).not.toContain("내 서재에서");
+    expect(html).not.toContain("서재에서의 쓰임");
     expect(html).not.toContain(">정의<");
   });
 });
 
 // ── kind=author(저자 사이클 T7) — backPath·라벨 표 디스패치 핀 ─────────────────────────────
 describe("EntitySectionsView kind=author", () => {
-  it("backPath가 /authors/<slug>이고 usage h2가 '서재 논문 요약'(SECTION_LABEL_BY_KIND.author)", () => {
+  it("backPath가 /authors/<slug>이고 usage h2가 '내 서재에서'(SECTION_LABEL_BY_KIND.author)", () => {
     const html = renderToStaticMarkup(
       <AppRouterContext.Provider value={routerStub}>
         <EntitySectionsView
@@ -188,8 +188,27 @@ describe("EntitySectionsView kind=author", () => {
     );
     expect(html).toContain(`from=${encodeURIComponent("/authors/ilya-sutskever")}`);
     expect(html).not.toContain(`from=${encodeURIComponent("/benchmarks/ilya-sutskever")}`);
-    expect(html).toContain("서재 논문 요약");
-    expect(html).not.toContain("내 서재에서");
+    expect(html).toContain("내 서재에서");
+  });
+
+  // 머리에 보인 글은 관리에서 되풀이하지 않는다(2026-11-27 — 사용자 "파편화하지 않게"): textShownAbove의 절은 이름·출처·✎·갱신 후보만 남기고 본문을 그리지 않는다.
+  it("textShownAbove — 그 절의 본문만 빠지고 이름표·✎ 자리는 남는다", () => {
+    const html = renderToStaticMarkup(
+      <AppRouterContext.Provider value={routerStub}>
+        <EntitySectionsView
+          kind="author"
+          id="00000000-0000-4000-8000-000000000005"
+          slug="ilya-sutskever"
+          descriptionSource="curated"
+          cwcDescription={null}
+          sections={{ usage: { text: "서재 궤적 본문", actor: "llm", lockedAt: null, updatedAt: at } }}
+          view={{ provenance: {}, updateCandidates: {}, history: [] }}
+          textShownAbove={["usage"]}
+        />
+      </AppRouterContext.Provider>,
+    );
+    expect(html).toContain("내 서재에서");
+    expect(html).not.toContain("서재 궤적 본문");
   });
 });
 

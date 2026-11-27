@@ -14,7 +14,8 @@ import { AUTHOR_LINK_KINDS, authors, entityRevisions, paperAuthors, papers, type
 import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { Db } from "@/db/client";
 import { loadEntitySections } from "@/classify/entity-description";
-import { ENRICH_SECTION_LABELS } from "@/notes/prompts";
+import { loadLlmReviewBaselines, newSinceReview } from "@/classify/review-baseline";
+import { ENRICH_SECTION_LABELS, LIBRARY_PROSE_RULE_LINES } from "@/notes/prompts";
 import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
 import { CURRENT_AFFILIATION_SOURCES, loadAuthorObservations, observationAffiliationSource } from "@/institutions/relations";
 import { computeOverlap } from "./local-evidence";
@@ -33,6 +34,9 @@ export const AFFILIATION_RULE_LINES: readonly string[] = [
   "- currentAffiliation.quote에는 name이 글자 그대로 들어 있어야 한다 — 그 문장이 약칭만 쓰면(예: SSI) 정식 이름이 함께 적힌 문장을 고르거나, name을 그 문장의 표기대로 적어라.",
   "- currentAffiliation.asOf는 그 페이지가 그 소속에 대해 밝힌 날짜(예: \"since 2023\" → 2023)나 페이지 자체의 날짜(게시·갱신일)가 보이면 YYYY-MM-DD·YYYY-MM·YYYY로, 보이지 않으면 null(추측 금지).",
 ];
+
+/** 절 글의 언어 규율 — 프로필 프롬프트와 내 서재에서 짧은 회차가 같은 줄을 쓴다. */
+export const KOREAN_RULE_LINE = "- 한국어 문장으로 쓰되 영어 고유명사(이름·기관·논문 제목)는 보존하라.";
 
 /** 저자 프로필 프롬프트 버전 — entity_revisions.passDVersion에 실린다("그 절을 만든 프롬프트 버전" — §3.3).
  *  상향은 자동 재큐잉을 만들지 않는다(결정 5 — 다음 refresh 프롬프트에만 반영).
@@ -67,12 +71,10 @@ function snapRow(p: AuthorPaperSnap): string {
   return `- ${p.title} (${p.year ?? "연도 미상"}${p.venue ? ` · ${p.venue}` : ""}) · 인용 ${p.citationCount ?? "?"} · S2 ${p.s2Id}${p.arxivId ? ` · arXiv ${p.arxivId}` : ""}`;
 }
 
-export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<string> {
-  const [row] = await db.select().from(authors).where(eq(authors.id, target.authorId)).limit(1);
-  if (!row) throw new Error(`저자 없음: ${target.slug}`); // 선별~호출 창의 삭제 — 러너 종 단위 try가 failedV로 착지
+/** 서재 논문 표(연도 asc → 제목 · 저자 순번 · 그 논문 첫 쪽 소속)와 서재 공저자 상위 — 프로필 프롬프트와 내 서재에서 짧은 회차가 같은 재료를 쓴다. */
+async function libraryMaterial(db: Db, target: AuthorTarget) {
   const ids = target.libraryPaperIds;
-
-  // ① 서재 논문 표(연도 asc → 제목) + position·affiliation(그 논문 첫 쪽에 이 저자로 적힌 첫 소속 — 기관 스펙 §15.1).
+  // 서재 논문 표(연도 asc → 제목) + position·affiliation(그 논문 첫 쪽에 이 저자로 적힌 첫 소속 — 기관 스펙 §15.1).
   const lib = ids.length === 0 ? [] : await db
     .select({ id: papers.id, title: papers.title, date: papers.publicationDate, venue: papers.venue, arxivId: papers.arxivId, s2Id: papers.s2Id,
       position: paperAuthors.position, affiliation: paperAuthors.affiliation })
@@ -90,6 +92,16 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
     .where(and(inArray(paperAuthors.paperId, ids), ne(paperAuthors.authorId, target.authorId)))
     .groupBy(authors.id, authors.name).orderBy(desc(sql`count(*)`), asc(authors.name)).limit(MAX_COAUTHORS);
   const coBlock = co.length === 0 ? "(없음)" : co.map((c) => `- ${c.name} (${c.n}편)`).join(", ");
+
+  return { lib, libBlock, coBlock };
+}
+
+export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<string> {
+  const [row] = await db.select().from(authors).where(eq(authors.id, target.authorId)).limit(1);
+  if (!row) throw new Error(`저자 없음: ${target.slug}`); // 선별~호출 창의 삭제 — 러너 종 단위 try가 failedV로 착지
+
+  // ① 서재 논문 표 + 서재 공저자 — 짧은 회차(buildLibraryPrompt)와 같은 재료 한 벌.
+  const { lib, libBlock, coBlock } = await libraryMaterial(db, target);
 
   // ② authors 행. S2 소속은 저자가 S2 프로필에 적은 값이라 날짜가 없다(§14) — 모델이 논문 당시·현재 소속의 근거로 읽지 않게 줄에 적는다.
   const snap = row.profileSnapshot;
@@ -168,7 +180,8 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
       "- 문장마다 출처 유형을 괄호로 표기하라(홈페이지/소속 페이지/S2/서재 논문). 근거 없는 서술은 쓰지 마라.",
       `- links 규율: kind는 ${AUTHOR_LINK_KINDS.map((k) => `${k}(${LINK_KIND_LABEL[k]})`).join("·")} 중에서만. 실제로 확인한 URL만 담고 기억·관례로 URL을 만들지 마라(추측 URL 금지). 각 항목의 reason에 "서재 논문 제목/소속과 어떻게 대응하는가"를 한국어 한 줄로 필수 기재 — reason 없는 항목은 버려진다. S2 프로필 링크는 넣지 마라(id에서 조립한다).`,
       ...AFFILIATION_RULE_LINES,
-      "- 한국어 문장으로 쓰되 영어 고유명사(이름·기관·논문 제목)는 보존하라.",
+      ...LIBRARY_PROSE_RULE_LINES,
+      KOREAN_RULE_LINE,
       ...(target.mode === "initial" ? [
         "- identity: 서재 논문·S2 프로필 논문 목록·겹침 k/N·소속을 대조하라. 같은 사람이면 confirmed. 다른 사람이면 mismatch이고 진짜 인물의 S2 author id를 웹에서 확인해 s2AuthorId에 적어라(못 찾으면 null). 확신이 없으면 ambiguous — 오판보다 보류가 낫다.",
         "- canonicalName은 정식 전체 표기(이니셜 축약·인코딩 잔재 정정). 성(姓)이 현 표시명과 다르면 채택되지 않는다.",
@@ -187,6 +200,40 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
     `## 이상 신호\n${anomalyBlock}`,
     `# 현재 절\n${sectionBlock}`,
     ...(refreshBlock ? [refreshBlock] : []),
+    "이제 위 출력 형식의 JSON만 출력하라.",
+  ].join("\n\n");
+}
+
+/**
+ * 내 서재에서(usage)만 다시 쓰는 짧은 프롬프트(2026-11-27 — select 버킷 5 · 사용자 "추천대로 1번으로 해줘"). 호출 직전 재독·네트워크 0.
+ * 재료는 서재 논문 표·서재 공저자(프로필 프롬프트와 같은 libraryMaterial)·마지막 LLM 검토 뒤 서재에 들어온 논문(review-baseline — 선별과 같은 차집합)·
+ * 지금 usage 글뿐이다. 출력은 sections.usage 하나 — 신원·소개·링크·지금 소속은 묻지 않는다(그 절들은 버튼 갱신의 일 — 결정 5).
+ */
+export async function buildLibraryPrompt(db: Db, target: AuthorTarget): Promise<string> {
+  const [row] = await db.select({ name: authors.name }).from(authors).where(eq(authors.id, target.authorId)).limit(1);
+  if (!row) throw new Error(`저자 없음: ${target.slug}`);
+  const { lib, libBlock, coBlock } = await libraryMaterial(db, target);
+  const baseline = (await loadLlmReviewBaselines(db, "author", [target.authorId])).get(target.authorId);
+  const fresh = new Set(newSinceReview(target.libraryPaperIds, baseline?.reviewedPaperIds));
+  const freshTitles = lib.filter((p) => fresh.has(p.id)).map((p) => p.title?.trim() || "(제목 없음)");
+  const cur = (await loadEntitySections(db, "author", [target.authorId])).get(target.authorId)?.usage;
+  const label = ENRICH_SECTION_LABELS.author.usage;
+  return [
+    `너는 개인 논문 서재의 저자 페이지를 관리한다. 아래 저자의 "${label}" 절 하나만 지금 서재에 맞게 다시 써라 — 마지막 검토 뒤 서재에 이 저자의 논문이 더 들어왔다. JSON으로만 출력(설명·서문 금지).`,
+    [
+      "## 규율",
+      "- 이 절은 이 저자가 내 서재에 어떻게 들어와 있는가다 — 아래 서재 논문 표(제목·해·저자 순번·그 논문에 적힌 소속)와 서재 공저자만 근거로 써라.",
+      "- 웹 검색을 쓰지 마라. 소속·직위·경력은 이 절의 일이 아니다(다른 절이 맡는다).",
+      "- 문장마다 출처 유형을 괄호로 표기하라(서재 논문). 근거 없는 서술은 쓰지 마라.",
+      ...LIBRARY_PROSE_RULE_LINES,
+      KOREAN_RULE_LINE,
+      "- 지금 글이 새 논문까지 맞게 말하고 위 규율도 지키면 \"no_change\"다 — 규율을 어긴 글(수·해마다 목록·화면에 쓰지 않는 말)은 새로 써라.",
+    ].join("\n"),
+    `출력 형식(JSON): {"sections": {"usage": {"text": string, "reason": string} | "no_change"}}`,
+    `# 저자: ${row.name} (slug: ${target.slug}) — 서재 ${target.libraryPaperCount}편`,
+    `## 서재 논문 ${lib.length}편(로컬 — 결정론)\n${libBlock}\n서재 공저자 상위 ${MAX_COAUTHORS}: ${coBlock}`,
+    `## 마지막 검토 뒤 서재에 들어온 논문: ${freshTitles.length > 0 ? freshTitles.join(" · ") : "(없음)"}`,
+    `# 지금 글\n## usage — ${label}${cur ? ` (작성일 ${fmtYmd(cur.updatedAt)})\n${cur.text}` : "\n(아직 없음)"}`,
     "이제 위 출력 형식의 JSON만 출력하라.",
   ].join("\n\n");
 }

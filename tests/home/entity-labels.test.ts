@@ -18,15 +18,17 @@ describe("SECTION_LABEL_BY_KIND", () => {
     expect(SECTION_LABEL_BY_KIND.method).toBe(SECTION_LABEL_BY_KIND.benchmark); // 같은 객체 — 두 벌이 아니다
   });
 
-  it("author만 갈린다 — '누구인가' / '서재 논문 요약'(2026-11-18 2단계 — \"궤적\"은 §17.1 금지어 · history·related는 프롬프트가 묻지 않아 빈 절로 남는다)", () => {
+  // usage "내 서재에서"(2026-11-27 — 사용자 "해당 저자에서는 내 서재에서가 어울리는 거 아닌가?" · 저자·기관 페이지 머리에 소개와 나란히 선다.
+  //  옛 "서재 논문 요약"(11-18)은 "궤적" 금지어를 피한 이름이었다 — "내 서재에서"는 개념 페이지가 09-20까지 쓰던 이름(지금 "서재에서의 쓰임")이고 저자·기관엔 처음이다).
+  it("author만 갈린다 — '누구인가' / '내 서재에서'(history·related는 프롬프트가 묻지 않아 빈 절로 남는다)", () => {
     expect(SECTION_LABEL_BY_KIND.author).toEqual({
-      definition: "누구인가", history: "이력의 변화", usage: "서재 논문 요약", related: "가까운 연구자·그룹",
+      definition: "누구인가", history: "이력의 변화", usage: "내 서재에서", related: "가까운 연구자·그룹",
     });
   });
 
-  it("institution도 갈린다 — '어떤 곳인가' / '서재 논문 요약'(2026-11-16 — \"궤적\"이 세 뜻이었다 · 화면용 짧은 형. 프롬프트용 긴 형과 별개 객체 — D15)", () => {
+  it("institution도 갈린다 — '어떤 곳인가' / '내 서재에서'(2026-11-27 저자와 같은 말 · 화면용 짧은 형. 프롬프트용 긴 형과 별개 객체 — D15)", () => {
     expect(SECTION_LABEL_BY_KIND.institution).toEqual({
-      definition: "어떤 곳인가", history: "연혁", usage: "서재 논문 요약", related: "가까운 기관",
+      definition: "어떤 곳인가", history: "연혁", usage: "내 서재에서", related: "가까운 기관",
     });
     expect(SECTION_LABEL_BY_KIND.institution).not.toBe(SECTION_LABEL_BY_KIND.author);
   });

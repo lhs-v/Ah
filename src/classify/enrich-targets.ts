@@ -23,8 +23,8 @@
  * 예산 규칙을 두 파일이 각자 갖고 있으니(단위가 논문 vs 개념·분야라 합칠 수 없다) 한쪽을 바꿀 땐
  * 다른 쪽도 같이 볼 것 — 조용히 갈리면 회당 `claude -p` 호출 수 예측이 깨진다.
  */
-import { and, desc, eq } from "drizzle-orm";
-import { entityRevisions, paperNotes, SECTION_KEYS } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import { paperNotes, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { ENRICH_PROMPT_VERSION } from "@/notes/prompts";
 import {
@@ -34,6 +34,7 @@ import {
   ENRICH_SECTION_KEYS, ENTITY_KINDS, ENTITY_KIND_TABLES, isPeriodicKind, type PeriodicKind,
 } from "./entity-kind-tables";
 import { cmpStr } from "@/lib/cmp";
+import { loadLlmReviewBaselines, newSinceReview } from "./review-baseline";
 
 export type EnrichTarget = {
   /**
@@ -288,52 +289,6 @@ async function linkedEntities(db: Db, kind: EntityKind): Promise<LinkedOfKind> {
   return { entities: [...out.values()], noteCreatedAt };
 }
 
-type Baseline = { reviewedPaperIds: string[]; passDVersion: string | null; createdAt: Date };
-
-/**
- * 엔티티별 **마지막 LLM 검토** — 절 무관, createdAt 최신 1건.
- *
- * 절이 둘이라 한 회차가 이력 2행을 남기지만 둘 다 같은 회차의 같은 논문 집합·같은 버전이라 최신 1건이면
- * 족하다. `actor='llm'`을 거는 것이 이 함수의 핵심이다: 사용자 편집(actor='user')은 "LLM이 그 논문들을
- * 봤다"는 뜻이 아니므로 기준선이 될 수 없다. 사용자 편집이 LLM 검토보다 **최신일 때** 이 필터가 없으면
- * 그 행(reviewedPaperIds=[])이 기준선이 되어 링크 전량이 새 논문으로 보이고, 그 개념은 사용자가 손댄
- * 뒤부터 영원히 매 회차 후보가 된다.
- *
- * 쿼리 1회 + JS 축약이다(엔티티당 조회 = N+1 금지). 대신 **버리는 payload로 값을 치른다**: 엔티티별
- * 최신 1건만 쓰면서 과거 행 전부의 `reviewedPaperIds`를 끌어온다(논문 47편짜리 개념이면 jsonb 한 행이
- * ≈1.7KB다). 부담의 축은 행 수가 아니라 이 payload이고, 그것이 회차마다 단조 증가한다 — no_change까지
- * 남기는 설계라 행이 줄지 않기 때문이다.
- *
- * ⚠ `entity_revisions_entity_created_idx`(entityKind, entityId, createdAt)는 이 쿼리를 **못 받는다**.
- * 여기는 entityId로 좁히지 않아 쓸 수 있는 선행열이 `entityKind` 하나뿐이다(그 인덱스가 실제로 받는
- * 것은 화면의 절별 이력 조회다). 지금 규모(개념 255 + 분야 86, 엔티티마다 회차당 최대 2행)에서는
- * kind 한 쪽 전량 스캔이 더 싸고 단순해 그대로 둔다.
- *
- * 바꿔야 하는 조건: 이 쿼리가 끌어오는 총 payload가 눈에 띄게 무거워질 때(회차 수 × 엔티티 × 링크 수).
- * 그때는 `DISTINCT ON (entity_id) … ORDER BY entity_id, created_at DESC`로 바꾸고, 그 형태에 맞는
- * (entityKind, actor, entityId, createdAt) 인덱스를 함께 얹어야 한다 — 지금 인덱스로는 부족하다.
- */
-async function llmBaselines(db: Db, kind: EntityKind): Promise<Map<string, Baseline>> {
-  const rows = await db
-    .select({
-      entityId: entityRevisions.entityId,
-      reviewedPaperIds: entityRevisions.reviewedPaperIds,
-      passDVersion: entityRevisions.passDVersion,
-      createdAt: entityRevisions.createdAt, // 기준선 "기록 시각" — 오염 판정(노트가 이보다 늦은가)의 축
-    })
-    .from(entityRevisions)
-    .where(and(eq(entityRevisions.entityKind, kind), eq(entityRevisions.actor, "llm")))
-    // desc = "마지막 검토"의 실체 — 계약: tests "기준선은 최신 LLM 검토다"(오염 치유·게이트 닫힘을
-    // 명시 시각으로 핀한다. run-enrich의 수렴 테스트는 트랜잭션 시각 동률 탓에 이 정렬을 비결정적으로만 잡는다).
-    .orderBy(desc(entityRevisions.createdAt));
-
-  const out = new Map<string, Baseline>();
-  for (const r of rows) {
-    if (!out.has(r.entityId)) out.set(r.entityId, r); // 최신순이므로 처음 만난 행이 마지막 검토다.
-  }
-  return out;
-}
-
 /**
  * 전 절 잠금 = Pass D가 손댈 곳이 없다 → 후보에서 뺀다.
  *
@@ -356,7 +311,7 @@ type KindCandidates = { targets: EnrichTarget[]; polluted: Set<string> };
 
 async function candidatesOfKind(db: Db, kind: PeriodicKind): Promise<KindCandidates> {
   const [{ entities, noteCreatedAt }, baselines] = await Promise.all([
-    linkedEntities(db, kind), llmBaselines(db, kind),
+    linkedEntities(db, kind), loadLlmReviewBaselines(db, kind),
   ]);
 
   const gated: GatedEntity[] = [];
@@ -370,7 +325,7 @@ async function candidatesOfKind(db: Db, kind: PeriodicKind): Promise<KindCandida
   const polluted = new Set<string>();
   for (const e of entities) {
     const baseline = baselines.get(e.id);
-    const seen = new Set(baseline?.reviewedPaperIds ?? []);
+    const seen = new Set(baseline?.reviewedPaperIds ?? []); // 오염 판정용(아래) — 새 논문은 newSinceReview 한 자리
     if (baseline !== undefined) {
       for (const p of e.paperIds) {
         // e.paperIds는 링크∧노트라 noteCreatedAt이 반드시 있다 — get이 비면 그건 위 조인이 깨진 것.
@@ -380,7 +335,7 @@ async function candidatesOfKind(db: Db, kind: PeriodicKind): Promise<KindCandida
         }
       }
     }
-    const newPaperIds = e.paperIds.filter((p) => !seen.has(p));
+    const newPaperIds = newSinceReview(e.paperIds, baseline?.reviewedPaperIds);
     // 검토 이력이 없으면(첫 보강) 현행 버전이 이 엔티티를 본 적이 없다 — 버전 조건 쪽에서도 참이다.
     // (링크가 1편 이상이라 집합 조건으로도 걸리지만, 그 불변식에 기대지 않고 여기서 명시한다.)
     const staleVersion = baseline === undefined || baseline.passDVersion !== ENRICH_PROMPT_VERSION;
@@ -413,7 +368,7 @@ export type EnrichTargetStats = {
 
 /**
  * 보강 대상 + 기준선 오염 실측을 **한 스캔**으로. /status(status-data.ts)가 이걸 쓴다 — 대기 수와
- * 오염 수를 따로 부르면 llmBaselines의 전량 스캔(도크의 payload 경고)이 조회마다 두 번 돈다.
+ * 오염 수를 따로 부르면 기준선 전량 스캔(review-baseline.ts loadLlmReviewBaselines 도크의 payload 경고)이 조회마다 두 번 돈다.
  */
 export async function selectEnrichTargetsWithStats(db: Db, limit: number): Promise<EnrichTargetStats> {
   // kind 하드코딩이 아니라 ENTITY_KINDS 순회다(E-Task 1 — 하드코딩 시절에는 새 kind를 여기 빠뜨리면

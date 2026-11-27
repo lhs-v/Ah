@@ -3,7 +3,7 @@
 //   ① 정의 메타 줄(인라인 출처 + 편집 ✎ — **항상 렌더**: CWC-only 페이지가 첫 사용자 편집의
 //      주 사용처라, 출처 줄이 없어도 ✎만은 선다) + 갱신 후보 배너(잠긴 절 · 목업 ④)
 //   ② "서재에서의 쓰임"(usage 절 + 절이 있으면 ✎ + 같은 배너 — 절별 독립 판정. 라벨 문구의 단일
-//      원천은 app/entity-labels.ts SECTION_LABEL_BY_KIND이고 kind별로 갈린다 — 저자·기관은 "서재 논문 요약")
+//      원천은 app/entity-labels.ts SECTION_LABEL_BY_KIND이고 kind별로 갈린다 — 저자·기관은 "내 서재에서")
 //   ③ CWC 원문 접이식 ④ 전체 이력 접이식.
 // 조회 없는 순수 렌더 — 절 스냅샷·이력은 페이지가 읽어 내려준다(테스트·재사용이 쉬운 쪽).
 
@@ -174,8 +174,11 @@ export function EntitySectionsView(props: {
   renderText?: (key: SectionKey, text: string) => string;
   /** 촉발 논문 없는 자동 변경의 출처 말 — 기본 "LLM 갱신". 기관 페이지 `▸ 관리`는 "자동 갱신"(기관 스펙 §17.1 규칙 3 — LLM을 화면에 쓰지 않는다). */
   autoLabel?: string;
+  /** 머리에 이미 본문을 보인 절(2026-11-27 — 저자·기관 페이지 머리 끝 두 칸) — 여기서는 이름표·출처·✎·갱신 후보만 남기고 본문을 그리지 않는다. */
+  textShownAbove?: readonly SectionKey[];
 }) {
   const { kind, id, slug, descriptionSource, cwcDescription, sections, view, hideHistory, renderText } = props;
+  const shownAbove = new Set(props.textShownAbove ?? []);
   const autoLabel = props.autoLabel ?? "LLM 갱신";
   // href·렌더러 선택은 kind 화면 테이블에서(entity-kind-ui.ts — E-Task 1: 삼항·이분이던 자리.
   // "분야만 TaskMarkdown"의 근거는 ENTITY_MARKDOWN 항목 주석에 이사).
@@ -215,7 +218,8 @@ export function EntitySectionsView(props: {
             <h2 style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>
               {SECTION_LABEL_BY_KIND[kind][key]}
             </h2>
-            <Markdown content={renderText ? renderText(key, text) : text} />
+            {/* 머리에 이미 보인 절(저자·기관 페이지의 내 서재에서 — app/entity-leads.tsx)은 본문을 되풀이하지 않는다 — 이름표·출처·✎·갱신 후보만. */}
+            {!shownAbove.has(key) && <Markdown content={renderText ? renderText(key, text) : text} />}
             <div style={metaRowStyle}>
               {view.provenance[key] && (
                 <InlineSource p={view.provenance[key]!} backPath={backPath} locked={sections[key]?.lockedAt != null} autoLabel={autoLabel} />

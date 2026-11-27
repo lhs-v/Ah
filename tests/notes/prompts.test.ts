@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   buildNotePrompt, buildSuggestPrompt, buildEnrichPrompt, buildSectionsDigest,
   NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION, ENRICH_PROMPT_VERSION,
-  AUTHOR_SECTION_LABEL, INSTITUTION_SECTION_LABEL, ENRICH_NOUN, ENRICH_SECTION_LABELS, LANGUAGE_RULE,
+  AUTHOR_SECTION_LABEL, INSTITUTION_SECTION_LABEL, ENRICH_NOUN, ENRICH_SECTION_LABELS, LANGUAGE_RULE, LIBRARY_PROSE_RULE_LINES, LIBRARY_PROSE_AVOID_WORDS,
 } from "@/notes/prompts";
 import type { NoteSections } from "@/notes/types";
 import { SUGGEST_NEW_CAP } from "@/notes/types";
@@ -490,7 +490,8 @@ describe("ENRICH_SECTION_LABELS.author — 단일 원천·기존 3종 바이트 
   it("author 표는 AUTHOR_SECTION_LABEL 그 객체이고, method·task는 여전히 한 벌·문구 그대로", () => {
     expect(ENRICH_SECTION_LABELS.author).toBe(AUTHOR_SECTION_LABEL);
     expect(AUTHOR_SECTION_LABEL.definition).toBe("누구인가(소속·직위·연구 분야·경력 — 공개 학술 프로필 범위, 사생활 배제)");
-    expect(AUTHOR_SECTION_LABEL.usage).toBe("내 서재에서의 궤적(어느 논문에 어떤 위치로, 시기·주제 흐름)");
+    // usage 질문(2026-11-27 — 머리 끝 칸에 그대로 선다): 옛 "내 서재에서의 궤적(어느 논문에 어떤 위치로, 시기·주제 흐름)"은 논문을 해마다 늘어놓게 했다.
+    expect(AUTHOR_SECTION_LABEL.usage).toBe("내 서재에서 — 서재 논문으로 본 이 사람의 연구 줄기와 대표 논문, 그 안에서 맡은 자리");
     expect(ENRICH_SECTION_LABELS.method).toBe(ENRICH_SECTION_LABELS.task);
     expect(ENRICH_SECTION_LABELS.method.definition).toBe("무엇인가(화면에서 CWC 원문을 대체하는 자리)");
     expect(ENRICH_NOUN.author).toBe("저자");
@@ -504,9 +505,22 @@ describe("ENRICH_SECTION_LABELS.institution — 단일 원천·기존 4종 무�
   it("institution 표는 INSTITUTION_SECTION_LABEL 그 객체 · 명사 '기관' · author·method 칸은 그대로", () => {
     expect(ENRICH_SECTION_LABELS.institution).toBe(INSTITUTION_SECTION_LABEL);
     expect(INSTITUTION_SECTION_LABEL.definition).toBe("어떤 곳인가(설립·상위 조직·연구 분야·대표 그룹 — 공개 정보 범위)");
-    expect(INSTITUTION_SECTION_LABEL.usage).toBe("내 서재에서의 궤적(어느 논문을 언제, 어느 영역으로)");
+    // 옛 "내 서재에서의 궤적(어느 논문을 언제, 어느 영역으로)" — 해마다 편수·영역 분류명(잔여)을 늘어놓게 했다(2026-11-27 실측 기관 글 92편 중 88편에 내부 말).
+    expect(INSTITUTION_SECTION_LABEL.usage).toBe("내 서재에서 — 서재 논문으로 본 이 기관의 연구 줄기와 대표 논문·사람");
     expect(ENRICH_NOUN.institution).toBe("기관");
     expect(ENRICH_SECTION_LABELS.author).toBe(AUTHOR_SECTION_LABEL);
     expect(ENRICH_SECTION_LABELS.method).toBe(ENRICH_SECTION_LABELS.task);
+  });
+});
+
+// 내 서재에서 글의 규율 한 자리(2026-11-27 — 사용자 "업데이트 되어도 파편화되지 않게" · 저자·기관 페이지 머리 끝 칸에 그대로 선다).
+// 실측: 기관 글 92편 중 88편에 내부 말(유입 71 · 유출 73 · 잔여 64 · 로컬 53 …) · 보통 650자 · 머리와 다른 범위의 수(Harvard 글 "논문 6편" ↔ 머리 "8편").
+describe("LIBRARY_PROSE_RULE_LINES — 내 서재에서 글 규율(저자·기관 검증기 프롬프트 넷이 같은 줄)", () => {
+  it("짧게(3~5문장) · 수와 해마다 목록을 늘어놓지 않는다(블록이 보인다) · 화면에 쓰지 않는 말 목록", () => {
+    const all = LIBRARY_PROSE_RULE_LINES.join("\n");
+    expect(all).toContain("3~5문장");
+    expect(all).toContain("페이지의 막대·목록·표가 보인다");
+    for (const w of ["로컬", "궤적", "유입", "유출", "잔여", "영역 분류", "첫 쪽", "바이라인"]) expect(LIBRARY_PROSE_AVOID_WORDS).toContain(w);
+    for (const w of LIBRARY_PROSE_AVOID_WORDS) expect(all).toContain(w);
   });
 });

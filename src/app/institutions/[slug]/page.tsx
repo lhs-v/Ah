@@ -11,9 +11,10 @@ import { loadInstitutionContext } from "@/institutions/rebuild";
 import { trajectoryOfPapers } from "@/institutions/trajectory";
 import { loadInstitutionPositions, ownPaperInputs, type InstitutionPositionsView } from "@/institutions/position-view";
 import {
-  AUTO_UPDATED, BACK_TO_LIST, EMPTY_CELL, MANAGE, MANAGE_ALIASES, MANAGE_FULL_INTRO, MANAGE_REFRESH, MAP_MOVES_TEXT, PEOPLE_EMPTY, PEOPLE_VIEWS,
+  AUTO_UPDATED, BACK_TO_LIST, EMPTY_CELL, MANAGE, MANAGE_ALIASES, MANAGE_INTRO_EDIT, MANAGE_REFRESH, MAP_MOVES_TEXT, PEOPLE_EMPTY, PEOPLE_VIEWS,
   beforePapersNote, beforePapersText, mapInstitutionText, ownPapersEmpty, ownPapersText, peopleColumns, peopleViewText, scopeName, teamPeopleNote,
   yearsHelp,
+  introNoneText,
 } from "@/institutions/position-words";
 import { EntitySectionsView } from "@/app/entity-sections-view";
 import { EntityRefreshButton } from "@/app/entity-refresh-button";
@@ -24,7 +25,9 @@ import { entityUrl } from "@/app/graph/entity-map-ui";
 import { movesLensHref } from "@/app/graph/moves-lens";
 import { fmtDayTimeKo } from "@/app/format-time";
 import { InstitutionHeader } from "@/app/institutions/institution-header";
-import { InstitutionProfileFull, InstitutionProfileSection } from "@/app/institutions/institution-profile-section";
+import { EntityLeads } from "@/app/entity-leads";
+import { libraryReviewOf } from "@/classify/review-baseline";
+import { INSTITUTION_ENTITY_MIN_PAPERS } from "@/db/schema";
 import { InstitutionChildren, paperScopeHref, parsePaperScope } from "@/app/institutions/institution-tables";
 import { InstitutionPaperLists, InstitutionPeople } from "@/app/institutions/institution-blocks";
 import { TrajectoryBars } from "@/app/institutions/trajectory-bars";
@@ -35,10 +38,11 @@ import { FS, GAP, PAGE_PAD, READ_FRAME_W, READ_MEASURE_W, TOUCH_TARGET } from "@
 
 // 기관 상세 /institutions/[slug] — 기관 스펙 §17.4 기관(방향 A "자리 줄" · 2026-11-16 사용자 승인)의 블록 순서:
 //   `← 기관 목록` · `지도에서 X 보기 →` → 머리(이름 · 상위 · 산하 수 · 서재 논문 · 논문에 적힌 사람 · 해 · 밖 링크 — 수는 아래 블록과 같은 셈)
-//   → (산하를 둔 기관) 범위 고르기 → 소개 두 줄 + 더 보기 → 해마다 막대(범례 글) → 논문(고르기 둘) → 사람(고르기 넷 + 표 한 벌 + 흐름 요약 +
-//   `지도에서 오간 사람 보기 →`) → 산하 기관 → `▸ 관리`(프로필 갱신 · 표기 · 자동으로 쓴 소개 전문과 수정 이력).
+//   → (산하를 둔 기관) 범위 고르기 → 소개 · 내 서재에서 두 칸(§17.9 — 원문 전문 · 때 줄) → 해마다 막대(범례 글) → 논문(고르기 둘) → 사람(고르기 넷 +
+//   표 한 벌 + 흐름 요약 + `지도에서 오간 사람 보기 →`) → 산하 기관 → `▸ 관리`(프로필 갱신 · 표기 · 소개 고치기 · 이력).
 // 사람·기관·때의 재료는 자리 한 벌(positions.ts §16.6) 하나다 — institutions/position-view.ts가 고르고 말은 position-words.ts(§17.1 용어집).
-// 옛 "서재에서의 궤적" 산문(수가 구조 블록과 달랐다)은 관리 안 전문으로만 · 서재 저자 표·유입·유출 표·'오기 전' 절과 ?later=·&refs= 시안은 지웠다.
+// 서재 산문은 11-18에 관리 안으로 뺐다가("서재에서의 궤적" — 수가 구조 블록과 달랐다) 11-27에 내 서재에서로 머리 끝에 돌아왔다(새 서재 논문이 붙으면 다시 쓴다).
+// 서재 저자 표·유입·유출 표·'오기 전' 절과 ?later=·&refs= 시안은 지웠다.
 // force-dynamic: 재지정·되돌리기·갱신 요청이 router.refresh()로 이 페이지를 재조회한다(상태기가 그 재조회로 전이).
 export const dynamic = "force-dynamic";
 
@@ -85,6 +89,8 @@ export default async function InstitutionDetailPage(props: {
 
   // ── 관리 재료(프로필 갱신 상태기 · 마지막 갱신 뒤 달라진 것 · 표기 · 소개 전문 이력) ──
   const historyView = await loadEntityHistory(db, "institution", detail.institutionId, detail.sections);
+  // 내 서재에서 칸의 때 — 마지막 검토와 그 뒤 붙은 서재 논문 수(검증기 다시 쓰기 선별과 같은 차집합 — review-baseline).
+  const libraryReview = await libraryReviewOf(db, "institution", detail.institutionId);
   const latestReview = await latestLlmReview(db, "institution", detail.institutionId);
   const providerPaused = (await providerPausedFor(db, "verify.institution")) != null; // 받을 공급자 없음 — 데몬과 같은 판정(R22·R33)
   const refresh = entityRefreshState({
@@ -124,7 +130,15 @@ export default async function InstitutionDetailPage(props: {
         detail={detail} counts={view.header} childCount={fam?.children.length ?? 0}
         scope={fam ? { value: scope, familyHref: paperScopeHref(detail.slug, "family", from), directHref: paperScopeHref(detail.slug, "direct", from) } : undefined}
       />
-      <InstitutionProfileSection detail={detail} />
+      {/* 머리 끝 두 칸 — 소개 · 내 서재에서(2026-11-27 사용자 "기관 관련해서도 동일하게 개선해줘" · app/entity-leads.tsx — 저자 페이지와 같은 부품).
+          옛 "소개 두 줄 + 더 보기"는 걷었다 — 페이지는 전문(카드는 미리보기). */}
+      <EntityLeads
+        kind="institution"
+        definition={detail.description.text}
+        usage={detail.sections.usage?.text ?? null}
+        asOf={libraryReview && { ...libraryReview, locked: detail.sections.usage?.lockedAt != null }}
+        absent={detail.description.text ? null : introNoneText(detail.paperCount, INSTITUTION_ENTITY_MIN_PAPERS)}
+      />
 
       <TrajectoryBars name={xs} trajectory={trajectory} areaMeta={detail.areaMeta} />
 
@@ -154,7 +168,7 @@ export default async function InstitutionDetailPage(props: {
 
       {fam && <InstitutionChildren name={x} family={fam} directCount={detail.paperCount} backPath={backPath} />}
 
-      {/* ▸ 관리 — 읽는 흐름 밖(감사 §4-9): 프로필 갱신 · 표기 · 자동으로 쓴 소개 전문(과 그 수정 이력). 접힌 채로 선다. */}
+      {/* ▸ 관리 — 읽는 흐름 밖(감사 §4-9): 프로필 갱신 · 표기 · 소개 고치기 · 이력(본문은 머리 끝 칸 — 되풀이하지 않는다). 접힌 채로 선다. */}
       <details id="manage" style={{ marginTop: GAP.block, borderTop: "1px solid var(--border)", paddingTop: GAP.inner }}>
         <summary className="pl-manage" style={{ fontSize: FS[0], color: "var(--muted)", cursor: "pointer", minHeight: TOUCH_TARGET, display: "flex", alignItems: "center" }}>{MANAGE}</summary>
         <section style={{ marginTop: GAP.inner }}>
@@ -172,8 +186,7 @@ export default async function InstitutionDetailPage(props: {
           <AliasSections rows={detail.aliases} institutions={institutionOptions} />
         </section>
         <section style={{ marginTop: GAP.block }}>
-          <h3 style={H3}>{MANAGE_FULL_INTRO}</h3>
-          <InstitutionProfileFull detail={detail} />
+          <h3 style={H3}>{MANAGE_INTRO_EDIT}</h3>
           <EntitySectionsView
             kind="institution"
             id={detail.institutionId}
@@ -183,6 +196,7 @@ export default async function InstitutionDetailPage(props: {
             sections={detail.sections}
             view={historyView}
             autoLabel={AUTO_UPDATED}
+            textShownAbove={["usage"]}
           />
           {!detail.description.text && <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>{EMPTY_CELL}</p>}
         </section>

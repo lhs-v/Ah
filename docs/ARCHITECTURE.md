@@ -511,11 +511,15 @@ movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관
 - 원인: 홈 배경(`src/graph/sky.ts` skyLayout)만 시간을 직선 눈금으로 따로 쟀다(지도는 `makeRadialScale` 로그 나이 한 함수). 최근 논문이 오른쪽 6% 안쪽에 벽처럼 몰리고(최근 2년 = 폭의 14%), 띠의 양옆·아래가 직선으로 끊겼다.
 - 고침: 가로 = 지도의 반지름 비율(같은 함수 — 최근 2년 34%) · 같은 달 논문은 그 달 폭 안에서 id로 흩기 · `edgeFade`(양옆 12% · 아래 35% smoothstep). 규칙은 지도 UX 스펙 §14.2.
 
-**저자 페이지 소개 자리 — 시안 셋(11-27, `?intro=a|b|c`, 고른 뒤 걷는다)**: 사용자 "사람에 대한 cv 같은 페이지 인데 보통 그사람에 대한 내용이 위에 보이잖아" · "당연하지만 파편화하지는 않게" · "저자 페이지에서도 [더보기]로 보여줄 필요가 있어?".
-- 소개 글 한 자리: `introLeadOf`(`src/graph/entity-card.ts`) — 지도 저자·기관 카드와 저자 페이지가 같이 부른다(카드에 있던 두 벌을 이것으로).
-- 모양 한 부품: `LeadText`에 `bare`(칸 없는 꼴)·`full`(전문 — 카드는 미리보기라 첫 문장 + 더 보기, 페이지는 전문).
-- 시안: a 이름 바로 아래(주어를 뗀 전문) · b 소개 칸 · c 소개와 서재 논문 요약.
-- 칸 머리는 정본에서 읽는다: 소개 = `INTRO_HEAD`(`src/app/entity-labels.ts` — 지도 카드와 같은 말), usage = 저자 절 이름표 `SECTION_LABEL_BY_KIND.author.usage`("서재 논문 요약"). 시안에서 지어 붙인 "내 서재에서"는 2026-09-20에 걷은 옛 이름이라 정본으로 바꿨다. 근거·실화면 `reports/authors/2026-11-27-author-intro-variants/`.
+**저자·기관 머리 끝 두 칸 — 소개 · 내 서재에서(11-27, 시안 `?intro=` C로 정하고 걷음)**: 사용자 "사람에 대한 cv 같은 페이지 인데 보통 그사람에 대한 내용이 위에 보이잖아" · "당연하지만 파편화하지는 않게" · "해당 저자에서는 내 서재에서가 어울리는 거 아닌가? 일단 현재 구조로는 C가 좋아보이는데" → "추천대로 1번으로 해줘 … 기관 관련해서도 동일하게 개선해줘". 화면 규칙은 기관 스펙 §17.9.
+- 화면 한 부품: `src/app/entity-leads.tsx`(저자·기관 페이지) — 원문 마크다운 전문(출처 링크) · 칸 폭 600 이상 나란히 · 한 칸이면 글 열 640. 칸 모양 `LeadText`(본문을 `children`으로 받으면 접지 않는다 — 시안용 `bare`·`full`은 지움). 칸 머리 `INTRO_HEAD` · usage 이름표 "내 서재에서"(`SECTION_LABEL_BY_KIND` 저자·기관 — 옛 "서재 논문 요약").
+- 관리는 같은 글을 되풀이하지 않는다: `EntitySectionsView textShownAbove`(그 절은 이름표·출처·✎·갱신 후보만) · 머리 `MANAGE_INTRO_EDIT`("소개 고치기 · 이력"). 지운 것: `InstitutionProfileSection`(두 줄 + 더 보기)·`InstitutionProfileFull`·`AuthorProfileSection`(관리 안 전문)·`src/authors/intro.ts`(시안). 소개 글 평문은 그대로 `introLeadOf` 한 자리(지도 카드).
+- 새 논문 반영 = 한 규칙 한 자리 `src/classify/review-baseline.ts`: `newSinceReview`(지금 재료 − 마지막 LLM 검토가 본 집합) · `loadLlmReviewBaselines` · `loadLibraryPaperIds`(저자 = paper_authors · 기관 = paper_institutions 직접) · `libraryReviewOf`(페이지 때 줄). 읽는 곳: 개념 절 보강 대상(enrich-targets — 거기서 옮겨 옴) · 검증기 library 선별과 저장의 기준선 · 페이지 때 줄.
+- 다시 쓰기: verify.author 버킷 5 · verify.institution library 버킷 — 확인을 마친(저자 신원 검토 · 기관 첫 프로필) 서재 3편+ 중 마지막 검토 뒤 새 서재 논문이 있고 usage가 잠기지 않은 곳, 새 논문 많은 순. 짧은 프롬프트(웹 검색 없음 · 출력 `sections.usage` 하나 · "no_change" 허용) → `applySectionProposals`(no_change도 검토 행 — 기준선이 앞으로 간다). 저자 결정 5(프로필 갱신은 버튼만)를 이 절에 한해 바꿨다 — 소개·링크·신원·소속은 그대로.
+- 비었을 때 말: `introNoneText`(position-words — 문턱 미만이면 문턱 · 넘었으면 "아직 자동으로 쓴 소개가 없습니다.", 저자·기관 공용). 기관 페이지가 문턱을 넘은 곳에도 "N편 이상이면 씁니다"라고 하던 것.
+- 글 규율 한 자리 `LIBRARY_PROSE_RULE_LINES`·`LIBRARY_PROSE_AVOID_WORDS`(`src/notes/prompts.ts`) — 저자·기관 프로필·짧은 회차 프롬프트 넷이 싣는다: 3~5문장 · 500자 안쪽 · 수와 해마다 목록 금지 · 화면에 쓰지 않는 말. 절 질문(`AUTHOR_SECTION_LABEL.usage`·`INSTITUTION_SECTION_LABEL.usage`)도 "궤적(어느 논문을 언제 …)"에서 "연구 줄기와 대표 논문"으로. 짧은 회차의 no_change는 "새 논문까지 맞고 규율도 지킬 때"만. 머리에 올리고 실측하니 기관 글 92편 중 88편에 내부 말(유입 71 · 유출 73 · 잔여 64 · 로컬 53) · 보통 650자 · 머리와 범위가 다른 수였고, 옛 프롬프트로 돈 첫 짧은 회차 6편(11-27 09:06Z)은 1,091~1,861자로 오히려 길어졌다. 이미 쓴 글 중 규율을 어기는 것: 저자 121 · 기관 88편(다시 쓸지는 사용자 결정).
+- 실측(11-27): 저자 — 두 칸 328명 · 내 서재에서만 104명 · 그 뒤 새 논문 48명(최대 19편). 기관 — 두 칸 79곳 · 내 서재에서만 12곳 · 새 논문 34곳(최대 7편). 기관 12곳은 첫 프로필 회차가 소개에 "no_change"로 답해 비었다(프롬프트 "재료가 없으면 만들지 않아도 된다" — Harvard 서재 7편 등, 다시 쓸지는 사용자 결정).
+- 근거·실화면 `reports/authors/2026-11-27-author-intro-variants/`.
 
 **스포트라이트 회차 실패 — 한 문장의 값 한도(11-27)**: 사용자 "왜 65534고 왜 그게 카드 최대가 4681이 되는 건데 … 우리가 잃는 것은 없는거지? 관련 서비스도 그런식으로 하는 거야?" → "개선해줘".
 - 증상: 2026-11-27 12:49(KST)부터 잡 스포트라이트가 매 회차 실패했다(홈 "실패 중 — 스포트라이트", 카드는 12:48 상태로 멈춤). 기록된 사유는 "Failed query: insert into spotlight_cards …"뿐이었다.

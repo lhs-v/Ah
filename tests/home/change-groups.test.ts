@@ -83,9 +83,9 @@ describe("페이지 갱신 — 한 페이지를 한 번에 고친 절들은 한 
     expect(g.sources).toEqual([]);
     expect(g.items[0].reason).toBeNull();
   });
-  it("저자·기관 절 이름은 그 kind의 말(누구인가 · 서재 논문 요약)", () => {
+  it("저자·기관 절 이름은 그 kind의 말(누구인가 · 내 서재에서 — 2026-11-27)", () => {
     const [g] = groupFeedRows([fr("qihao-zhu", "definition", 5, { kind: "author", name: "Qihao Zhu" }), fr("qihao-zhu", "usage", 5, { kind: "author", name: "Qihao Zhu" })], NOW, "/status/feed");
-    expect(g.sections).toEqual(["누구인가", "서재 논문 요약"]);
+    expect(g.sections).toEqual(["누구인가", "내 서재에서"]);
     expect(g.href).toBe("/authors/qihao-zhu?from=%2Fstatus%2Ffeed");
   });
 });

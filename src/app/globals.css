@@ -62,6 +62,13 @@ input, textarea, select, button { box-sizing: border-box; }
   .gnav-status-label { display: none; }
 }
 
+/* 엔티티 상세 머리 끝 두 칸(소개 · 내 서재에서 — app/entity-leads.tsx, 2026-11-27) — 칸 폭 600 이상이면 나란히, 좁으면 위아래
+   (Reflow — 기기 폭이 아니라 칸 폭으로 접는다). */
+.entity-leads { container-type: inline-size; margin-top: 8px; }
+/* align-items: start — 칸마다 제 글 높이(기관 내 서재에서는 1,100~1,800자라 소개 칸의 금색 줄이 빈자리까지 늘어나지 않게). */
+.entity-leads-grid { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 24px; align-items: start; }
+@container (min-width: 600px) { .entity-leads-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
 /* 리더 슬림 바(reader-shell.tsx)·탭 묶음(slim-nav.tsx) — 전역 메뉴와 같은 방식(2026-11-27 Reflow: 320에서 뒤로·탭·⌘K·제목·"지도에서 점화 →"가
    6px 넘쳤다). 제목은 이미 남는 폭만 쓰고(ellipsis), 탭 묶음도 줄어들 수 있게 — 모자라면 그 안에서 밀린다. 600 아래는 간격·여백을 줄인다. */
 .reader-slim-bar { gap: 12px; padding: 0 12px; }

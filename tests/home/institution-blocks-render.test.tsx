@@ -11,7 +11,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import type { ReactElement } from "react";
 import { InstitutionHeader, externalLinkLabels } from "@/app/institutions/institution-header";
-import { InstitutionProfileFull, InstitutionProfileSection } from "@/app/institutions/institution-profile-section";
 import { InstitutionChildren, paperScopeHref, parsePaperScope } from "@/app/institutions/institution-tables";
 import { TrajectoryBars } from "@/app/institutions/trajectory-bars";
 import { AliasSections, AliasTable } from "@/app/institutions/alias-table";
@@ -159,23 +158,19 @@ describe("범위 고르기(§17.1) · 산하 기관", () => {
   });
 });
 
-describe("소개 두 줄 + 더 보기 · 관리 안 전문", () => {
-  it("소개는 두 줄 높이로 잘라 두고 `더 보기`(누르는 높이 44) — 출처 배지(정리됨)는 여기 없다 · 전문은 관리 안", () => {
-    const d = { ...detail, description: { text: "Google의 **연구 조직**.", source: "curated" as const } };
-    const html = render(<InstitutionProfileSection detail={d} />);
-    expect(html).toContain("<strong>연구 조직</strong>");
-    expect(html).toContain("더 보기");
-    expect(html).toContain("max-height:");
-    expect(html).toContain('aria-expanded="false"');
-    expect(html).not.toContain("정리됨");
-    expect(render(<InstitutionProfileFull detail={d} />)).toContain("<strong>연구 조직</strong>");
-    expect(render(<InstitutionProfileFull detail={detail} />)).toBe("");
-  });
-  it("없으면 까닭 한 줄 — 서재 논문이 문턱 미만이면 자동 소개가 오지 않는다", () => {
-    expect(render(<InstitutionProfileSection detail={detail} />)).toContain("아직 소개가 없습니다 — 서재 논문이 3편 이상이면 자동으로 씁니다.");
+// 소개 칸은 저자와 같은 부품(app/entity-leads.tsx — tests/home/entity-leads-render.test.tsx). 두 줄 + 더 보기 · 관리 안 전문은 걷었다(2026-11-27).
+// 소개가 없을 때의 말은 저자·기관 공용(introNoneText) — 문턱을 넘었는데 "N편 이상이면 씁니다"라고 하면 거짓이다
+// (실측 2026-11-27: 프로필을 마친 기관 91곳 중 12곳이 첫 회차에서 소개를 건너뛰었다 — Harvard 서재 7편 등).
+describe("소개가 없을 때 — 저자·기관 공용 말", () => {
+  it("서재 논문이 문턱 미만이면 문턱 · 넘었으면 아직 없음 · 기관 페이지는 직접 링크 수(paperCount — 프로필 문턱과 같은 잣대)로 고른다", async () => {
+    const { introNoneText, introEmptyText, INTRO_NONE_TEXT } = await import("@/institutions/position-words");
+    expect(introNoneText(2, 3)).toBe(introEmptyText(3));
+    expect(introNoneText(7, 3)).toBe(INTRO_NONE_TEXT);
+    const { readFileSync } = await import("node:fs");
+    const page = readFileSync("src/app/institutions/[slug]/page.tsx", "utf8");
+    expect(page).toContain("introNoneText(detail.paperCount, INSTITUTION_ENTITY_MIN_PAPERS)");
   });
 });
-
 describe("해마다 막대(§17.4) — 범례 글(호버 전용 없음) · 줄마다 그 해의 수와 영역별 수를 글로", () => {
   it("해 오름 · 영역 hue · 범례 `이름 N편` · 어느 영역에도 들지 않은 조각은 `그 밖의 영역` · title 없음 · 0건이면 블록 생략", () => {
     const html = render(<TrajectoryBars name="Google DeepMind" trajectory={detail.trajectory} areaMeta={detail.areaMeta} />);

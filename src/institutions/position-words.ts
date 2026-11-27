@@ -169,6 +169,14 @@ export const scopeName = (x: string, family: boolean): string => (family ? `${x}
 
 /** 소개. */
 export const introEmptyText = (min: number): string => `아직 소개가 없습니다 — 서재 논문이 ${min}편 이상이면 자동으로 씁니다.`;
+/** 문턱을 넘었는데 소개가 없을 때(자동 처리가 근거를 못 찾아 건너뛴 것 등 — 약속하지 않는다). */
+export const INTRO_NONE_TEXT = "아직 자동으로 쓴 소개가 없습니다.";
+/**
+ * 소개 칸이 비었을 때의 기본 말(저자·기관 공용 — 2026-11-27): 서재 논문이 문턱 미만이면 문턱, 넘었으면 아직 없음.
+ * 문턱을 넘었는데 "N편 이상이면 씁니다"라고 하면 거짓이다 — 실측 2026-11-27: 프로필을 마친 기관 91곳 중 12곳이 첫 회차에서 소개를 건너뛰었다.
+ * 저자는 신원 판정(모호·바로잡음)을 먼저 본다(app/authors/author-profile-section.tsx introAbsentText).
+ */
+export const introNoneText = (libraryCount: number, min: number): string => (libraryCount < min ? introEmptyText(min) : INTRO_NONE_TEXT);
 export const moreText = (open: boolean): string => (open ? "접기" : "더 보기");
 
 /** 해마다 막대. */
@@ -250,7 +258,18 @@ export const TASK_MANAGE = "태스크 고치기";
 export const MANAGE = "관리";
 export const MANAGE_REFRESH = "프로필 갱신";
 export const MANAGE_ALIASES = "표기";
-export const MANAGE_FULL_INTRO = "자동으로 쓴 소개 전문";
+/** 관리 안 소개 칸의 머리(2026-11-27) — 소개·내 서재에서 본문은 머리 끝 두 칸(app/entity-leads.tsx)이 원문으로 보이고, 관리에는 출처·고치기(✎)·고친 이력만 남는다
+ *  (같은 글을 한 페이지에 두 번 보이지 않는다 — 사용자 "파편화하지 않게"). 옛 "자동으로 쓴 소개 전문". */
+export const MANAGE_INTRO_EDIT = "소개 고치기 · 이력";
+/**
+ * 내 서재에서 칸의 때(2026-11-27 — 사용자 "업데이트 되어도 파편화되지 않게") — 이 글이 어느 날의 서재를 보고 쓴 것인지(마지막 검토 날짜)와
+ * 그 뒤 붙은 서재 논문 수(review-baseline — 잡의 다시 쓰기 선별과 같은 차집합). 붙은 것이 있으면 다음 자동 처리가 다시 쓴다.
+ * 사람이 고친 글(잠김)은 잡이 다시 쓰지 않는다 — 그 사실만 말한다.
+ */
+export function libraryAsOfText(s: { reviewedOn: string; fresh: number; locked: boolean }): string {
+  if (s.locked) return "사람이 고친 글 — 자동으로 다시 쓰지 않습니다";
+  return s.fresh > 0 ? `${s.reviewedOn} 서재 기준 · 그 뒤 서재 논문 ${s.fresh}편 더 — 다음 자동 처리에서 다시 씁니다` : `${s.reviewedOn} 서재 기준`;
+}
 /** 관리 안 절 출처 — 촉발 논문 없는 자동 변경. */
 export const AUTO_UPDATED = "자동 갱신";
 

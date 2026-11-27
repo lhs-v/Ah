@@ -10,8 +10,9 @@ import type { ReactElement } from "react";
 import { ProfileAuthorTable } from "@/app/authors/profile-author-table";
 import type { AuthorListItem } from "@/classify/lens-queries";
 import type { SectionView } from "@/app/anchor-sections";
-import { AuthorHeader, IntroVariantBar, isVerifiedIdentity } from "@/app/authors/author-header";
-import { AuthorProfileSection, PROFILE_AMBIGUOUS_TEXT, PROFILE_CORRECTED_TEXT, PROFILE_NONE_TEXT } from "@/app/authors/author-profile-section";
+import { AuthorHeader, isVerifiedIdentity } from "@/app/authors/author-header";
+import { introAbsentText, PROFILE_AMBIGUOUS_TEXT, PROFILE_CORRECTED_TEXT } from "@/app/authors/author-profile-section";
+import { INTRO_NONE_TEXT as PROFILE_NONE_TEXT, introEmptyText } from "@/institutions/position-words";
 import { AuthorLibraryPapers, AuthorRepresentativePapers } from "@/app/authors/author-blocks";
 import { recentYears, representativeRows } from "@/app/authors/author-view";
 import { AuthorIdentityBlock } from "@/app/authors/author-identity-block";
@@ -135,76 +136,20 @@ describe("AuthorHeader — 머리(기관 스펙 §17.4 저자 · 2단계)", () =
   });
 });
 
-// 소개 자리 시안(2026-11-27 · ?intro=) — A 이름 바로 아래 · B 소개 칸(지도 카드와 같은 꼴) · C 소개와 서재 논문 요약 · 없으면 지금 그대로.
-describe("AuthorHeader — 소개 자리 시안", () => {
-  const text = "Ilya Sutskever는 안전한 초지능을 연구한다(홈페이지). 그전에는 OpenAI를 함께 세웠다.";
-  const usage = "2017년에는 Attention Is All You Need에 참여했다(서재 논문). 2020년에도 이어졌다.";
-  const plain = (html: string) => html.replace(/<[^>]+>/g, "");
-  it("none(지금) — 머리에 소개가 없다", () => {
-    const html = render(<AuthorHeader detail={detail} now={nowChecked} from={backPath} intro={{ variant: "none", text, usage }} />);
-    expect(html).not.toContain("data-lead-text");
-    expect(plain(html)).not.toContain("안전한 초지능");
-  });
-  // 2026-11-27 사용자 "저자 페이지에서도 [더보기]로 보여줄 필요가 있어?" — 카드는 미리보기라 첫 문장 + 더 보기, 페이지는 그 사람을 알려고 온 곳이라 전문.
-  it("A — 이름 바로 아래(주어를 뗀 소개 전문 — 더 보기 없음) · 칸·머리 낱말 없이 · 지금 소속보다 앞", () => {
-    const html = render(<AuthorHeader detail={detail} now={nowChecked} from={backPath} intro={{ variant: "a", text, usage }} />);
-    expect(html).toContain('data-lead-text="bare"');
-    expect(plain(html)).toContain("안전한 초지능을 연구한다(홈페이지). 그전에는 OpenAI를 함께 세웠다.");
-    expect(plain(html)).not.toContain("더 보기");
-    expect(plain(html)).not.toContain("Ilya Sutskever는");
-    expect(html.indexOf("안전한 초지능")).toBeLessThan(html.indexOf("지금 소속: "));
-  });
-  it("B — 머리 끝 소개 칸(지도 카드와 같은 부품 · 머리 낱말 '소개') · 링크 뒤", () => {
-    const html = render(<AuthorHeader detail={detail} now={nowChecked} from={backPath} intro={{ variant: "b", text, usage }} />);
-    expect(html).toContain('data-lead-text=""');
-    expect(plain(html)).toContain("소개Ilya Sutskever는 안전한 초지능을 연구한다(홈페이지). 그전에는 OpenAI를 함께 세웠다.");
-    expect(plain(html)).not.toContain("더 보기");
-    expect(plain(html)).not.toContain("서재 논문 요약");
-    expect(html.indexOf("Semantic Scholar 프로필")).toBeLessThan(html.indexOf("data-lead-text"));
-  });
-  // 칸 이름은 정본(SECTION_LABEL_BY_KIND.author.usage "서재 논문 요약")을 읽는다 — 시안에서 지어 붙인 "내 서재에서"는 2026-09-20에 걷은 옛 이름이었다(파편화).
-  it("C — 소개와 서재 논문 요약 두 칸 · 소개가 없는 저자(신원 모호)는 서재 논문 요약만", () => {
-    const html = render(<AuthorHeader detail={detail} now={nowChecked} from={backPath} intro={{ variant: "c", text, usage }} />);
-    expect(html).toContain('class="author-leads"');
-    expect(plain(html)).toContain("소개Ilya Sutskever는 안전한 초지능을 연구한다(홈페이지). 그전에는 OpenAI를 함께 세웠다.");
-    expect(plain(html)).toContain("서재 논문 요약2017년에는 Attention Is All You Need에 참여했다(서재 논문). 2020년에도 이어졌다.");
-    expect(plain(html)).not.toContain("더 보기");
-    const none = render(<AuthorHeader detail={detail} now={nowNone} from={backPath} intro={{ variant: "c", text: null, usage }} />);
-    expect(plain(none)).not.toContain("소개");
-    expect(plain(none)).toContain("서재 논문 요약");
-  });
-  it("시안 고르기 줄 — 넷(지금·A·B·C) · 지금 고른 것은 링크가 아니다 · from을 잇는다", () => {
-    const html = render(<IntroVariantBar slug="ilya-sutskever" current="a" from="/graph" />);
-    expect(plain(html)).toContain("소개 자리 시안");
-    expect(html).toContain(`href="/authors/ilya-sutskever?from=${encodeURIComponent("/graph")}"`);
-    expect(html).not.toContain('href="/authors/ilya-sutskever?intro=a');
-    expect(html).toContain(`href="/authors/ilya-sutskever?intro=b&amp;from=${encodeURIComponent("/graph")}"`);
-    expect(html).toContain(`href="/authors/ilya-sutskever?intro=c&amp;from=${encodeURIComponent("/graph")}"`);
-    expect(html).toMatch(/aria-current="true"[^>]*>A 이름 바로 아래</);
-  });
-  it("A·B는 소개가 없으면 아무것도 더하지 않는다", () => {
-    for (const variant of ["a", "b"] as const) {
-      expect(render(<AuthorHeader detail={detail} now={nowNone} from={backPath} intro={{ variant, text: null, usage }} />)).not.toContain("data-lead-text");
-    }
-  });
-});
-
-describe("AuthorProfileSection — 관리 안 자동으로 쓴 소개 전문", () => {
-  it("definition 있으면 마크다운(출처 배지 '정리됨' 없음 — 출처는 절 블록이)", () => {
-    const html = render(<AuthorProfileSection detail={{ ...detail, description: { text: "OpenAI **공동창업자**.", source: "curated" } }} />);
-    expect(html).toContain("<strong>공동창업자</strong>");
-    expect(html).not.toContain("정리됨");
-  });
-  it("없으면 왜 없는지 쉬운 말 — 모호 · 바로잡은 뒤 다음 자동 처리 · 그 밖(잡·러너 없음)", () => {
-    expect(render(<AuthorProfileSection detail={{ ...detail, identityVerdict: "ambiguous" }} />)).toContain(PROFILE_AMBIGUOUS_TEXT);
-    expect(render(<AuthorProfileSection detail={{ ...detail, identityVerdict: "corrected" }} />)).toContain(PROFILE_CORRECTED_TEXT);
-    expect(render(<AuthorProfileSection detail={detail} />)).toContain(PROFILE_NONE_TEXT);
+// 소개는 머리 끝 칸(app/entity-leads.tsx — 2026-11-27 사용자 "C가 좋아보이는데")이 원문으로 보인다 — 관리는 고치기·이력만.
+// 소개가 없을 때 그 칸에 서는 "왜 없는지" 한 줄의 판정은 여기 한 자리다(쉬운 말 — 잡·러너 없음).
+describe("introAbsentText — 소개 칸이 비었을 때 왜 없는지", () => {
+  const lib = (n: number) => Array.from({ length: n }, (_, i) => ({ ...detail.libraryPapers[0], id: `00000000-0000-4000-8000-00000000010${i}` }));
+  it("소개가 있으면 null · 모호 · 바로잡은 뒤 다음 자동 처리 · 서재 3편 미만이면 문턱 · 그 밖은 아직 없음", () => {
+    expect(introAbsentText({ ...detail, description: { text: "OpenAI 공동창업자.", source: "curated" } })).toBeNull();
+    expect(introAbsentText({ ...detail, identityVerdict: "ambiguous", libraryPapers: lib(3) })).toBe(PROFILE_AMBIGUOUS_TEXT);
+    expect(introAbsentText({ ...detail, identityVerdict: "corrected", libraryPapers: lib(3) })).toBe(PROFILE_CORRECTED_TEXT);
+    expect(introAbsentText({ ...detail, libraryPapers: lib(3) })).toBe(PROFILE_NONE_TEXT);
+    expect(introAbsentText({ ...detail, libraryPapers: lib(2) })).toBe(introEmptyText(3));
     for (const t of [PROFILE_AMBIGUOUS_TEXT, PROFILE_CORRECTED_TEXT, PROFILE_NONE_TEXT]) expect(t).not.toMatch(/(^|\s)잡(\s|$)|프로필 잡|러너|LLM|S2/);
   });
   it("🔴 corrected라도 profile_snapshot_at_refresh가 섰으면 '다음 자동 처리' 약속을 하지 않는다 — 갱신 회차가 이미 돌았다", () => {
-    const html = render(<AuthorProfileSection detail={{ ...detail, identityVerdict: "corrected", profileSnapshotAtRefresh: detail.profileSnapshot }} />);
-    expect(html).toContain(PROFILE_NONE_TEXT);
-    expect(html).not.toContain(PROFILE_CORRECTED_TEXT);
+    expect(introAbsentText({ ...detail, identityVerdict: "corrected", profileSnapshotAtRefresh: detail.profileSnapshot, libraryPapers: lib(3) })).toBe(PROFILE_NONE_TEXT);
   });
 });
 

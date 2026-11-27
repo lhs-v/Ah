@@ -46,7 +46,9 @@ export type AuthorVerdict =
   | { mode: "initial"; identity: AuthorIdentityVerdict; canonicalName: string | null; aliases: string[];
       currentAffiliation: AffiliationProposal | null; sections: AuthorSectionProposals; links: AuthorLink[] | null }
   | { mode: "refresh"; sections: AuthorSectionProposals; changes: string[]; currentAffiliation: AffiliationProposal | null; links: AuthorLink[] | null }
-  | { mode: "affiliation"; currentAffiliation: AffiliationProposal | null };
+  | { mode: "affiliation"; currentAffiliation: AffiliationProposal | null }
+  /** 내 서재에서만(2026-11-27 — select 버킷 5): sections.usage 하나. 다른 절은 읽지 않는다. */
+  | { mode: "library"; sections: Pick<AuthorSectionProposals, "usage"> };
 
 export type ParseAuthorVerdictCtx = { mode: AuthorVerdict["mode"]; currentS2AuthorId: string | null };
 
@@ -111,6 +113,11 @@ export function parseAuthorVerdict(raw: string, ctx: ParseAuthorVerdictCtx): Aut
   // 지금 소속만 묻는 회차 — 답의 칸은 하나다. 칸이 없으면 무엇을 답했는지 모른다(빈손 — 시도 1회).
   if (ctx.mode === "affiliation") return "currentAffiliation" in j ? { mode: "affiliation", currentAffiliation } : null;
   const sections = sectionsOf(j.sections);
+  // 내 서재에서만 묻는 회차 — 답의 칸은 sections.usage 하나다. 칸이 없으면 무엇을 답했는지 모른다(빈손 — 시도 1회). 다른 절은 버린다.
+  if (ctx.mode === "library") {
+    const src = j.sections != null && typeof j.sections === "object" ? (j.sections as Record<string, unknown>) : null;
+    return src != null && "usage" in src ? { mode: "library", sections: { usage: sections.usage } } : null;
+  }
   const links = parseLinks(j.links, AUTHOR_LINK_KINDS);
 
   if (ctx.mode === "refresh") {

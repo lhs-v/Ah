@@ -210,7 +210,6 @@ describe("엔티티 상세 5면 — 틀 READ_FRAME_W·PAGE_PAD(옛 860·'1rem') 
   it("정의 본문 컨테이너(benchmarks·tasks page·concept-wiki)와 '달라진 것' 문단(authors·institutions)은 READ_MEASURE_W", () => {
     for (const f of [
       ["benchmarks", "[slug]", "page.tsx"], ["tasks", "[slug]", "page.tsx"], ["concepts", "concept-wiki.tsx"],
-      ["authors", "author-profile-section.tsx"], ["institutions", "institution-profile-section.tsx"],
     ]) {
       // 저자 소개 전문은 2단계(기관 스펙 §17.4 저자)부터 `▸ 관리` 안 절 제목 아래라 위 여백이 없다 — 글 열 폭만 본다
       expect({ f, has: /<div style=\{\{ (marginTop: 16, )?maxWidth: READ_MEASURE_W \}\}>/.test(code(src("app", ...f))) }).toEqual({ f, has: true });
@@ -219,6 +218,8 @@ describe("엔티티 상세 5면 — 틀 READ_FRAME_W·PAGE_PAD(옛 860·'1rem') 
       expect({ dir, has: code(src("app", dir, "[slug]", "page.tsx")).includes('margin: "8px 0 0", maxWidth: READ_MEASURE_W }}>마지막 갱신에서 달라진 것') }).toEqual({ dir, has: true });
     }
     expect(code(src("app", "concepts", "concept-wiki.tsx"))).not.toContain("760");
+    // 저자·기관 소개는 머리 끝 두 칸(app/entity-leads.tsx — 2026-11-27)으로 옮겼다: 두 칸이면 칸마다 틀의 반(640 안), 한 칸이면 글 열 READ_MEASURE_W로 묶는다.
+    expect(code(src("app", "entity-leads.tsx"))).toContain("maxWidth: READ_MEASURE_W");
   });
   it("글 열에 앉는 부품(section-editor 편집 칸·entity-refresh-button 블록)도 READ_MEASURE_W — 옛 760 없음", () => {
     for (const f of ["section-editor.tsx", "entity-refresh-button.tsx"]) {

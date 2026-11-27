@@ -25,10 +25,13 @@ export type InstitutionDecision = {
 };
 export type InstitutionVerdict =
   | { mode: "promote"; decisions: InstitutionDecision[]; dropped: number }
-  | { mode: "initial" | "refresh"; sections: SectionProposals; links: InstitutionLink[] | null; changes: string[] };
+  | { mode: "initial" | "refresh"; sections: SectionProposals; links: InstitutionLink[] | null; changes: string[] }
+  /** 내 서재에서만(2026-11-27 — select 버킷 4): sections.usage 하나. 다른 절은 읽지 않는다(저자 parse.ts 동형). */
+  | { mode: "library"; sections: Pick<SectionProposals, "usage"> };
 export type PromoteVerdict = Extract<InstitutionVerdict, { mode: "promote" }>;
 export type ProfileVerdict = Extract<InstitutionVerdict, { mode: "initial" | "refresh" }>;
-export type ParseInstitutionVerdictCtx = { mode: "promote"; raws: readonly string[] } | { mode: "initial" | "refresh" };
+export type LibraryVerdict = Extract<InstitutionVerdict, { mode: "library" }>;
+export type ParseInstitutionVerdictCtx = { mode: "promote"; raws: readonly string[] } | { mode: "initial" | "refresh" | "library" };
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
 const strArr = (v: unknown): string[] =>
@@ -76,6 +79,11 @@ export function parseInstitutionVerdict(raw: string, ctx: ParseInstitutionVerdic
       });
     }
     return decisions.length === 0 ? null : { mode: "promote", decisions, dropped };
+  }
+  // 내 서재에서만 묻는 회차 — 답의 칸은 sections.usage 하나다. 칸이 없으면 무엇을 답했는지 모른다(빈손 — 시도 1회). 다른 절은 버린다.
+  if (ctx.mode === "library") {
+    const src = j.sections != null && typeof j.sections === "object" ? (j.sections as Record<string, unknown>) : null;
+    return src != null && "usage" in src ? { mode: "library", sections: { usage: sectionsOf(j.sections).usage } } : null;
   }
   return { mode: ctx.mode, sections: sectionsOf(j.sections), links: parseLinks(j.links, INSTITUTION_LINK_KINDS), changes: ctx.mode === "refresh" ? strArr(j.changes) : [] };
 }

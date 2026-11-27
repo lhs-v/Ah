@@ -1,4 +1,5 @@
 // 기관 검증 프롬프트(기관 스펙 §5.3) — 호출 직전 DB 재독·네트워크 0. promote: raw 목록(층·편수)+기존 기관 목록(≤200). profile: 로컬 증거 표.
+import { LIBRARY_PROSE_RULE_LINES } from "@/notes/prompts";
 import { describe, it, expect, beforeEach } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
@@ -157,6 +158,9 @@ describe("buildInstitutionPrompt — initial/refresh", () => {
     expect(p).toContain('"kind": "homepage|research|github"');
     for (const s of ["공개 정보 범위", "추측 URL 금지", "출처 유형", "한국어", "영어 고유명사"]) expect(p).toContain(s);
     expect(p).not.toContain('"changes"');
+    // 내 서재에서 글 규율 한 자리(2026-11-27) — 옛 규율 줄 "로컬 증거(서재 논문·궤적·저자·이동)"는 모델이 그 말을 글에 옮기게 했다.
+    for (const l of LIBRARY_PROSE_RULE_LINES) expect(p).toContain(l);
+    expect(p).not.toContain("로컬 증거(서재 논문·궤적·저자·이동)");
   });
   // 11-16 행위 변경 둘: ① 사람 수 = 상대 기관별 서로 다른 저자(전엔 이동 건수 — 같은 사람이 같은 쌍을 두 번 옮기면 2명)
   // ② 산하를 둔 기관은 기관 페이지 ⑧과 같은 계열 단위 행(movement.ts flowsOf — 같은 계열 안의 이동은 유입·유출이 아니다).
