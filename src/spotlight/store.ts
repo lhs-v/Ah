@@ -27,50 +27,69 @@ import type { Card, ScoredDraft } from "./types";
 export { visitKey };
 
 /**
+ * upsert 한 문장에 싣는 카드 수. 카드 한 장에 값 14개 + 문장에 1개(갱신 시각)라 1,000장 = 값 14,001개다.
+ * 드라이버(postgres.js)는 한 문장의 값이 65,534개 이상이면 막는다(Postgres 통신 규약의 값 개수 칸이 16비트) — 2026-11-27 카드가
+ * 4,681장을 넘자 회차가 통째로 실패했다(마지막 성공 4,678장). 한도에 맞춘 4,680장이 아니라 넉넉히 둔다: 칸이 늘어도 깨지지 않게
+ * (Knex batchInsert·SQLAlchemy insertmanyvalues의 기본 1,000행과 같다).
+ */
+export const UPSERT_CHUNK = 1000;
+
+/**
  * 잡 회차의 카드 upsert(키 기준). 반환은 이번에 새로 생긴 행 수와 이미 있던 행 수다(잡 요약 counters).
  * 갱신하는 칸 = 재료·요인·시각(kind·family·subject·payload·href·anchor_key·occurred_at·factors·base_score·updated_at).
  * occurred_at은 재료(payload)가 같고 expired가 아니면 기존 값을 둔다(같은 일의 시각은 처음 것 — 아래 set 주석).
  * status는 dismissed면 그대로, 그 밖(active·expired)은 active(불변식 ②·③).
+ * UPSERT_CHUNK장씩 나눠 넣되 한 트랜잭션이다 — 읽는 쪽(홈·/spotlight)은 다 끝난 상태만 보고, 한 문장이라도 실패하면 전부 되돌린다.
  */
 export async function upsertCards(db: Db, drafts: ScoredDraft[], now: Date): Promise<{ inserted: number; updated: number }> {
   // 같은 키가 한 INSERT 안에 두 번 있으면 PG가 "ON CONFLICT DO UPDATE command cannot affect row a second time"으로 던진다.
-  // filters.ts가 이미 거르지만 입구에서 한 번 더 — 뒤의 것이 이긴다.
+  // filters.ts가 이미 거르지만 입구에서 한 번 더 — 뒤의 것이 이긴다. 키가 하나씩이라 나눈 문장끼리도 같은 행에 닿지 않는다.
   const byKey = new Map<string, ScoredDraft>();
   for (const d of drafts) byKey.set(d.key, d);
   const rows = [...byKey.values()];
   if (rows.length === 0) return { inserted: 0, updated: 0 };
   return db.transaction(async (tx): Promise<{ inserted: number; updated: number }> => {
-    const existing = await tx.select({ key: spotlightCards.key }).from(spotlightCards)
-      .where(inArray(spotlightCards.key, rows.map((r) => r.key)));
-    await tx.insert(spotlightCards).values(rows.map((d) => ({
-      key: d.key, kind: d.kind, family: d.family, subjectKind: d.subjectKind, subjectId: d.subjectId,
-      payload: d.payload, href: d.href, anchorKey: d.anchorKey, occurredAt: d.occurredAt,
-      factors: d.factors, baseScore: d.baseScore, status: "active" as const, createdAt: now, updatedAt: now,
-    }))).onConflictDoUpdate({
-      target: spotlightCards.key,
-      // seen_count·last_seen_at·clicked_at·created_at은 여기 없다(불변식 ①). 빠뜨린 게 아니다.
-      set: {
-        kind: sql`excluded.kind`,
-        family: sql`excluded.family`,
-        subjectKind: sql`excluded.subject_kind`,
-        subjectId: sql`excluded.subject_id`,
-        payload: sql`excluded.payload`,
-        href: sql`excluded.href`,
-        anchorKey: sql`excluded.anchor_key`,
-        // 재료가 같으면 일어난 시각은 **처음 것**이다(리뷰 I1). author_profile은 키가 비교 기준 시각으로 고정인데 수집기가 내는
-        // occurredAt(최신 스냅숏 수집 시각)은 매주 앞으로 온다 — 그대로 덮으면 한 번의 변화가 신선도 1로 영영 새 소식이 된다.
-        // 재료가 바뀌면 새 일이라 새 시각. expired였던 키가 다시 나오는 것도 "다시 일어난 일"이라 새 시각(아래 status와 같은 판단).
-        // 발견 갈래(occurredAt = 회차 시각)도 이 규칙으로 "처음 계산된 시각"에 머문다 — 반감기가 없어 점수에는 영향이 없고,
-        // 화면의 시각이 "이 사실이 처음 보인 때"가 되니 오히려 맞다. payload는 jsonb라 = 는 키 순서와 무관한 값 동등이다.
-        occurredAt: sql`case when ${spotlightCards.status} <> 'expired' and ${spotlightCards.payload} = excluded.payload then ${spotlightCards.occurredAt} else excluded.occurred_at end`,
-        factors: sql`excluded.factors`,
-        baseScore: sql`excluded.base_score`,
-        status: sql`case when ${spotlightCards.status} = 'dismissed' then 'dismissed' else 'active' end`,
-        updatedAt: now,
-      },
-    });
-    return { inserted: rows.length - existing.length, updated: existing.length };
+    let updated = 0;
+    for (let i = 0; i < rows.length; i += UPSERT_CHUNK) {
+      const part = rows.slice(i, i + UPSERT_CHUNK);
+      updated += await upsertChunk(tx, part, now);
+    }
+    return { inserted: rows.length - updated, updated };
   });
+}
+
+/** upsertCards의 한 문장(UPSERT_CHUNK장 이하) — 이미 있던 행 수를 돌려준다. */
+async function upsertChunk(tx: Pick<Db, "select" | "insert">, rows: ScoredDraft[], now: Date): Promise<number> {
+  const existing = await tx.select({ key: spotlightCards.key }).from(spotlightCards)
+    .where(inArray(spotlightCards.key, rows.map((r) => r.key)));
+  await tx.insert(spotlightCards).values(rows.map((d) => ({
+    key: d.key, kind: d.kind, family: d.family, subjectKind: d.subjectKind, subjectId: d.subjectId,
+    payload: d.payload, href: d.href, anchorKey: d.anchorKey, occurredAt: d.occurredAt,
+    factors: d.factors, baseScore: d.baseScore, status: "active" as const, createdAt: now, updatedAt: now,
+  }))).onConflictDoUpdate({
+    target: spotlightCards.key,
+    // seen_count·last_seen_at·clicked_at·created_at은 여기 없다(불변식 ①). 빠뜨린 게 아니다.
+    set: {
+      kind: sql`excluded.kind`,
+      family: sql`excluded.family`,
+      subjectKind: sql`excluded.subject_kind`,
+      subjectId: sql`excluded.subject_id`,
+      payload: sql`excluded.payload`,
+      href: sql`excluded.href`,
+      anchorKey: sql`excluded.anchor_key`,
+      // 재료가 같으면 일어난 시각은 **처음 것**이다(리뷰 I1). author_profile은 키가 비교 기준 시각으로 고정인데 수집기가 내는
+      // occurredAt(최신 스냅숏 수집 시각)은 매주 앞으로 온다 — 그대로 덮으면 한 번의 변화가 신선도 1로 영영 새 소식이 된다.
+      // 재료가 바뀌면 새 일이라 새 시각. expired였던 키가 다시 나오는 것도 "다시 일어난 일"이라 새 시각(아래 status와 같은 판단).
+      // 발견 갈래(occurredAt = 회차 시각)도 이 규칙으로 "처음 계산된 시각"에 머문다 — 반감기가 없어 점수에는 영향이 없고,
+      // 화면의 시각이 "이 사실이 처음 보인 때"가 되니 오히려 맞다. payload는 jsonb라 = 는 키 순서와 무관한 값 동등이다.
+      occurredAt: sql`case when ${spotlightCards.status} <> 'expired' and ${spotlightCards.payload} = excluded.payload then ${spotlightCards.occurredAt} else excluded.occurred_at end`,
+      factors: sql`excluded.factors`,
+      baseScore: sql`excluded.base_score`,
+      status: sql`case when ${spotlightCards.status} = 'dismissed' then 'dismissed' else 'active' end`,
+      updatedAt: now,
+    },
+  });
+  return existing.length;
 }
 
 /**

@@ -121,6 +121,17 @@ describe("upsertCards", () => {
     expect(await byKey(db, "unopened_hub:a:1")).toMatchObject({ status: "active", occurredAt: T3 });
   });
 
+  // 2026-11-27 회차 실패: 카드 4,816장을 INSERT 한 문장에 실었다. 카드 한 장에 값 14개 + 문장에 1개(갱신 시각)라 4,681장부터 값이 65,534개를
+  // 넘고, 드라이버(postgres.js)가 "Max number of parameters (65534) exceeded"로 막았다(12:48 마지막 성공 4,678장). 문장마다 나눠 넣는다 —
+  // 한 묶음(트랜잭션)이라 홈은 다 끝난 상태만 본다. PGlite도 값 개수 칸이 16비트라 같은 문장에서 실패한다.
+  it("카드가 한 문장의 값 한도(4,680장)를 넘어도 저장한다 — 나눠 넣기 · 두 번째 회차는 전부 updated", async () => {
+    const db = await createTestDb();
+    const many = Array.from({ length: 5000 }, (_, i) => draft(`unopened_hub:${i}:1`, "unopened_hub"));
+    expect(await upsertCards(db, many, T1)).toEqual({ inserted: 5000, updated: 0 });
+    expect(await upsertCards(db, many, T2)).toEqual({ inserted: 0, updated: 5000 });
+    expect(await all(db)).toHaveLength(5000);
+  }, 120_000);
+
   it("빈 입력은 0 · 같은 키가 두 번 오면 뒤의 것", async () => {
     const db = await createTestDb();
     expect(await upsertCards(db, [], T1)).toEqual({ inserted: 0, updated: 0 });

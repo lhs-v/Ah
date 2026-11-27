@@ -117,6 +117,21 @@ describe("formatRunError", () => {
     expect(formatRunError("문자열 오류")).toBe("문자열 오류");
   });
 
+  // 2026-11-27 스포트라이트 회차 실패: DB 오류(drizzle)의 message는 "Failed query: <SQL 전문>\nparams: …"라 300자가 SQL로 차고,
+  // 진짜 사유(드라이버 "Max number of parameters (65534) exceeded")는 cause에만 있어 기록에서 잘렸다 — 원인을 앞에 싣는다.
+  it("DB 오류는 cause의 사유를 앞에 싣는다 — SQL 전문이 300자를 다 차지해도 왜 실패했는지 남는다", () => {
+    const sqlText = `Failed query: insert into "spotlight_cards" (${'"c", '.repeat(80)}"updated_at") values (default, $1, $2)\nparams: a,b`;
+    const e = new Error(sqlText, { cause: new Error("Max number of parameters (65534) exceeded") });
+    const out = formatRunError(e);
+    expect(out.startsWith("Max number of parameters (65534) exceeded — Failed query: insert into")).toBe(true);
+    expect(out).toHaveLength(300);
+  });
+
+  it("cause의 사유가 이미 message에 있으면 두 번 싣지 않는다 · 빈 cause는 무시", () => {
+    expect(formatRunError(new Error("timeout: connect", { cause: new Error("timeout") }))).toBe("timeout: connect");
+    expect(formatRunError(new Error("boom", { cause: new Error("") }))).toBe("boom");
+  });
+
   it("300자에서 자른다 — 로그 한 줄이 stderr 전문으로 밀리지 않게", () => {
     const e = Object.assign(new Error("x"), { stderr: "y".repeat(500) });
     expect(formatRunError(e)).toHaveLength(300);

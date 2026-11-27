@@ -122,9 +122,20 @@ export function formatRunError(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
   const exec = execFailureOf(e);
   if (exec != null) return formatExecFailure(msg, exec);
+  // DB 오류(drizzle)의 message는 "Failed query: <SQL 전문>\nparams: …"라 300자가 SQL로 차고, 진짜 사유(드라이버·Postgres 오류)는
+  // cause에만 있다 — 앞에 싣는다. 2026-11-27 스포트라이트 회차 실패의 사유 "Max number of parameters (65534) exceeded"가 이렇게 잘렸다.
+  const cause = causeMessageOf(e);
+  const head = cause !== "" && !msg.includes(cause) ? `${cause} — ${msg}` : msg;
   const stderr = (e as { stderr?: unknown } | null)?.stderr;
   const detail = stderr == null ? "" : String(stderr).trim();
-  return (detail ? `${msg} — ${detail}` : msg).slice(0, RUN_ERROR_MAX);
+  return (detail ? `${head} — ${detail}` : head).slice(0, RUN_ERROR_MAX);
+}
+
+/** 오류가 감싼 원인(Error cause — drizzle DrizzleQueryError가 드라이버 오류를 여기 둔다)의 사유 한 줄. 없으면 "". */
+function causeMessageOf(e: unknown): string {
+  const cause = (e as { cause?: unknown } | null)?.cause;
+  if (cause == null) return "";
+  return (cause instanceof Error ? cause.message : String(cause)).trim();
 }
 
 /** 실패 사유 한 줄의 상한 — 로그 한 줄·job_runs.summary.error(300)·단위 실패 사유가 같은 길이. */

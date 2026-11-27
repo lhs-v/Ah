@@ -106,7 +106,8 @@ describe("curate 잡", () => {
     const ctx = mkCtx(dummyDb, "curate", { embed: async () => { throw refused; } });
     const r = await curateRunners.runRound!(ctx);
     expect(r).toMatchObject({ status: "blocked", unitCount: 0, blocker: "embed", counters: { called: 0, calls: 0 } });
-    expect(r.error).toBe(`${EMBED_DOWN_REASON} — fetch failed`);
+    // 2026-11-27부터 실패 사유가 감싼 원인(cause)을 앞에 싣는다(formatRunError) — "fetch failed"만이 아니라 어느 주소가 거절했는지까지.
+    expect(r.error).toBe(`${EMBED_DOWN_REASON} — connect ECONNREFUSED 127.0.0.1:11434 — fetch failed`);
     expect(r).not.toHaveProperty("provider"); // 한도가 아니다 — 데몬이 LLM 공급자를 정지할 재료가 없다
     expect(ctx.logs.some((l) => l.startsWith(`막힘 큐레이션: ${EMBED_DOWN_REASON}`))).toBe(true);
 
