@@ -520,6 +520,9 @@ describe("LIBRARY_PROSE_RULE_LINES — 내 서재에서 글 규율(저자·기�
     const all = LIBRARY_PROSE_RULE_LINES.join("\n");
     expect(all).toContain("3~5문장");
     expect(all).toContain("페이지의 막대·목록·표가 보인다");
+    // 서재 재료만(2026-11-27 — 저자 첫 프로필 회차엔 이 줄이 없어 437편 중 18편이 홈페이지·S2·소속 페이지를 함께 달았다. 기관은 92편 전부 서재 논문만).
+    expect(all).toContain("출처 괄호는 (서재 논문)뿐이다");
+    expect(all).toContain("소개(definition)의 몫이다");
     for (const w of ["로컬", "궤적", "유입", "유출", "잔여", "영역 분류", "첫 쪽", "바이라인"]) expect(LIBRARY_PROSE_AVOID_WORDS).toContain(w);
     for (const w of LIBRARY_PROSE_AVOID_WORDS) expect(all).toContain(w);
   });

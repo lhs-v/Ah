@@ -339,6 +339,8 @@ export const INSTITUTION_SECTION_LABEL: Record<SectionKey, string> = {
 export const LIBRARY_PROSE_AVOID_WORDS = ["로컬", "궤적", "유입", "유출", "잔여", "영역 분류", "첫 쪽", "바이라인", "결정론"] as const;
 export const LIBRARY_PROSE_RULE_LINES: readonly string[] = [
   "- usage(내 서재에서)는 페이지 머리에 그대로 서는 읽는 글이다 — 3~5문장, 500자 안쪽으로 써라.",
+  // 서재 재료만(2026-11-27): 저자 첫 프로필 회차엔 이 줄이 없어 437편 중 18편이 홈페이지·S2·소속 페이지를 함께 달았다(기관은 92편 전부 서재 논문만).
+  "- usage는 아래 서재 재료만을 근거로 쓴다 — 출처 괄호는 (서재 논문)뿐이다. 홈페이지·소속 페이지·S2의 사실(소속·직위·경력)은 소개(definition)의 몫이다.",
   "- 편수·사람 수·해마다 몇 편 같은 수와, 논문을 해마다 늘어놓는 목록은 쓰지 마라(페이지의 막대·목록·표가 보인다). 연구 줄기와 대표 논문 몇 편, 그 안에서 맡은 자리를 말하라.",
   `- 다음 말은 화면에 쓰지 않는다: ${LIBRARY_PROSE_AVOID_WORDS.join(" · ")} — 아래 재료 표의 머리 이름을 글에 옮기지 마라.`,
 ];

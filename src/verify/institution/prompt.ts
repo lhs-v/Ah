@@ -236,7 +236,7 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
     [
       "## 규율",
       "- definition은 **공개 정보 범위**(설립·상위 조직·연구 분야·대표 그룹·공개 프로젝트)만. 개인의 연락처·사생활은 쓰지 마라.",
-      "- usage는 아래 서재 재료(서재 논문·해마다 영역·상위 저자·오간 사람)만으로 쓴다 — 서재 밖 사실을 섞지 마라.",
+      "- usage의 재료는 아래 서재 논문·해마다 영역·상위 저자·오간 사람이다.",
       ...LIBRARY_PROSE_RULE_LINES,
       "- 문장마다 출처 유형을 괄호로 표기하라(홈페이지/위키/서재 논문). 근거 없는 서술은 쓰지 마라.",
       `- links 규율: kind는 ${INSTITUTION_LINK_KINDS.map((k) => `${k}(${LINK_KIND_LABEL[k]})`).join("·")} 중에서만. 실제로 확인한 URL만 담고 기억·관례로 URL을 만들지 마라(추측 URL 금지). 각 항목의 reason 필수 — reason 없는 항목은 버려진다.`,
@@ -276,7 +276,7 @@ async function buildLibraryPrompt(db: Db, target: ProfileTarget): Promise<string
     `너는 개인 논문 서재의 기관 페이지를 관리한다. 아래 기관의 "${label}" 절 하나만 지금 서재에 맞게 다시 써라 — 마지막 검토 뒤 서재에 이 기관의 논문이 더 들어왔다. JSON으로만 출력(설명·서문 금지).`,
     [
       "## 규율",
-      "- usage는 아래 서재 재료(서재 논문·해마다 영역·상위 저자·오간 사람)만으로 쓴다 — 서재 밖 사실을 섞지 마라.",
+      "- usage의 재료는 아래 서재 논문·해마다 영역·상위 저자·오간 사람이다.",
       ...LIBRARY_PROSE_RULE_LINES,
       "- 웹 검색을 쓰지 마라. 설립·상위 조직·연구 분야는 이 절의 일이 아니다(다른 절이 맡는다).",
       "- 문장마다 출처 유형을 괄호로 표기하라(서재 논문). 근거 없는 서술은 쓰지 마라.",
