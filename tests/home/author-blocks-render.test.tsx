@@ -135,7 +135,7 @@ describe("AuthorHeader — 머리(기관 스펙 §17.4 저자 · 2단계)", () =
   });
 });
 
-// 소개 자리 시안(2026-11-27 · ?intro=) — A 이름 아래 한 줄 · B 소개 칸(지도 카드와 같은 꼴) · C 소개와 내 서재에서 · 없으면 지금 그대로.
+// 소개 자리 시안(2026-11-27 · ?intro=) — A 이름 바로 아래 · B 소개 칸(지도 카드와 같은 꼴) · C 소개와 서재 논문 요약 · 없으면 지금 그대로.
 describe("AuthorHeader — 소개 자리 시안", () => {
   const text = "Ilya Sutskever는 안전한 초지능을 연구한다(홈페이지). 그전에는 OpenAI를 함께 세웠다.";
   const usage = "2017년에는 Attention Is All You Need에 참여했다(서재 논문). 2020년에도 이어졌다.";
@@ -159,18 +159,19 @@ describe("AuthorHeader — 소개 자리 시안", () => {
     expect(html).toContain('data-lead-text=""');
     expect(plain(html)).toContain("소개Ilya Sutskever는 안전한 초지능을 연구한다(홈페이지). 그전에는 OpenAI를 함께 세웠다.");
     expect(plain(html)).not.toContain("더 보기");
-    expect(plain(html)).not.toContain("내 서재에서");
+    expect(plain(html)).not.toContain("서재 논문 요약");
     expect(html.indexOf("Semantic Scholar 프로필")).toBeLessThan(html.indexOf("data-lead-text"));
   });
-  it("C — 소개와 내 서재에서 두 칸 · 소개가 없는 저자(신원 모호)는 내 서재에서만", () => {
+  // 칸 이름은 정본(SECTION_LABEL_BY_KIND.author.usage "서재 논문 요약")을 읽는다 — 시안에서 지어 붙인 "내 서재에서"는 2026-09-20에 걷은 옛 이름이었다(파편화).
+  it("C — 소개와 서재 논문 요약 두 칸 · 소개가 없는 저자(신원 모호)는 서재 논문 요약만", () => {
     const html = render(<AuthorHeader detail={detail} now={nowChecked} from={backPath} intro={{ variant: "c", text, usage }} />);
     expect(html).toContain('class="author-leads"');
     expect(plain(html)).toContain("소개Ilya Sutskever는 안전한 초지능을 연구한다(홈페이지). 그전에는 OpenAI를 함께 세웠다.");
-    expect(plain(html)).toContain("내 서재에서2017년에는 Attention Is All You Need에 참여했다(서재 논문). 2020년에도 이어졌다.");
+    expect(plain(html)).toContain("서재 논문 요약2017년에는 Attention Is All You Need에 참여했다(서재 논문). 2020년에도 이어졌다.");
     expect(plain(html)).not.toContain("더 보기");
     const none = render(<AuthorHeader detail={detail} now={nowNone} from={backPath} intro={{ variant: "c", text: null, usage }} />);
     expect(plain(none)).not.toContain("소개");
-    expect(plain(none)).toContain("내 서재에서");
+    expect(plain(none)).toContain("서재 논문 요약");
   });
   it("시안 고르기 줄 — 넷(지금·A·B·C) · 지금 고른 것은 링크가 아니다 · from을 잇는다", () => {
     const html = render(<IntroVariantBar slug="ilya-sutskever" current="a" from="/graph" />);

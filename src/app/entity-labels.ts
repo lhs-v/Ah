@@ -22,6 +22,10 @@ const COMMON_SECTION_LABEL: Record<SectionKey, string> = {
  *  "누구인가/서재에서의 궤적"이라 라벨이 kind로 갈린다. Record<EntityKind>라 새 kind가 오면 여기가 tsc에서 빨개진다
  *  — E 사이클 체크리스트에 없던 **수동 자리였던 것을 tsc 강제 자리로 전환**(ARCH §2 체크리스트의 "정의 10자리" 참조). 소비처:
  *  entity-sections-view(historyRow·usage h2 — kind 인자)·status/entity-feed(FeedRow.kind). */
+/** 정의 절 첫 문단의 머리 낱말 — 지도 기관·저자 카드와 저자 페이지 머리(소개 자리 시안)가 같은 말을 읽는다(2026-11-27 — 글자를 따로 적던 것을 한 자리로).
+ *  관리 안 절 목록의 이름표(SECTION_LABEL_BY_KIND — 저자 "누구인가")와는 자리가 다르다: 이것은 읽는 화면의 칸 머리다. */
+export const INTRO_HEAD = "소개";
+
 export const SECTION_LABEL_BY_KIND: Record<EntityKind, Record<SectionKey, string>> = {
   method: COMMON_SECTION_LABEL,
   task: COMMON_SECTION_LABEL,

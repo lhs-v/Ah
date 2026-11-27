@@ -12,6 +12,7 @@ import type { AuthorPositionsView } from "@/institutions/position-view";
 import { IDENTITY_UNCHECKED, NOW_AFFILIATION_HEAD, S2_PROFILE_LINK } from "@/institutions/position-words";
 import { variantsLine } from "@/authors/aliases";
 import { AUTHOR_LINK_KIND_LABEL } from "@/app/authors/author-link-cards";
+import { INTRO_HEAD, SECTION_LABEL_BY_KIND } from "@/app/entity-labels";
 import { s2AuthorUrl } from "@/app/authors/author-labels";
 import { NowLine } from "@/app/position-line";
 import { LeadText } from "@/app/graph/lead-text";
@@ -22,7 +23,7 @@ import { FS, FS_BADGE, GAP } from "@/app/home/home-scale";
 /** 신원 검증을 지난 판정 — 아니면 머리에 `확인 전`(지도 오간 사람 카드와 같은 규칙 · 기관 스펙 §17.1 "미검증 · 확인 전"을 하나로). */
 export const isVerifiedIdentity = (verdict: AuthorDetail["identityVerdict"]): boolean => verdict === "confirmed" || verdict === "corrected";
 
-/** 소개 자리 시안 재료(src/authors/intro.ts) — 소개·내 서재에서는 정의·usage 절 첫 문단 평문(지도 카드와 같은 summaryLead). */
+/** 소개 자리 시안 재료(src/authors/intro.ts) — 소개·서재 논문 요약은 정의·usage 절 첫 문단 평문(지도 카드와 같은 introLeadOf). */
 export type AuthorIntro = { variant: IntroVariant; text: string | null; usage: string | null };
 
 // 시안 c의 두 칸 — 칸 폭 600 이상이면 나란히, 좁으면 위아래(Reflow 2026-11-27 — 기기 폭이 아니라 칸 폭으로 접는다).
@@ -45,9 +46,9 @@ function IntroLeads({ intro }: { intro: AuthorIntro }) {
   );
 }
 
-const INTRO_HEAD = "소개";
-const USAGE_HEAD = "내 서재에서";
-const INTRO_VARIANT_LABEL: Record<IntroVariant, string> = { none: "지금", a: "A 이름 바로 아래", b: "B 소개 칸", c: "C 소개 · 내 서재에서" };
+// 칸 머리는 정본에서 읽는다 — 소개는 지도 카드와 같은 INTRO_HEAD, usage는 저자 절 이름표(SECTION_LABEL_BY_KIND — "서재 논문 요약").
+const USAGE_HEAD = SECTION_LABEL_BY_KIND.author.usage;
+const INTRO_VARIANT_LABEL: Record<IntroVariant, string> = { none: "지금", a: "A 이름 바로 아래", b: "B 소개 칸", c: `C 소개 · ${USAGE_HEAD}` };
 
 /** 소개 자리 시안 고르기 줄(고른 뒤 걷는다) — 지금 고른 것은 링크가 아니다 · from을 잇는다. */
 export function IntroVariantBar({ slug, current, from }: { slug: string; current: IntroVariant; from: string }) {
