@@ -1,5 +1,5 @@
 import RowLink from "@/app/row-link";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { INSTITUTION_VERIFY_MAX_ATTEMPTS } from "@/db/schema";
 import type { InstitutionListItem } from "@/classify/lens-queries";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
@@ -21,6 +21,8 @@ import { FS, FS_BADGE, GAP } from "@/app/home/home-scale";
 
 const BASE = "/institutions";
 const muted: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)" };
+/** 이름 옆 덧말("…산하"·"산하 N곳") — 이름 링크와 같은 말줄임(2026-11-27 Reflow: nowrap만이라 320·360에서 칸 밖으로 나갔다). */
+const subNote: CSSProperties = { ...muted, fontSize: FS_BADGE, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0, maxWidth: "100%" };
 
 const keyOf = (r: InstitutionListItem): DistKey => ({
   name: r.name, papers: r.paperCount, year: r.lastYear, anchorShare: listShare(r), dominantKey: r.dominantKey,
@@ -45,8 +47,8 @@ function Card({ r, anchors, selfPath, people }: { r: InstitutionListItem; anchor
         >
           {r.name}
         </RowLink>
-        {r.parentName && <span style={{ ...muted, fontSize: FS_BADGE, whiteSpace: "nowrap" }}>{`${r.parentName}${PARENT_SUFFIX}`}</span>}
-        {r.childCount > 0 && <span style={{ ...muted, fontSize: FS_BADGE, whiteSpace: "nowrap" }}>{childrenShortText(r.childCount)}</span>}
+        {r.parentName && <span style={subNote} title={`${r.parentName}${PARENT_SUFFIX}`}>{`${r.parentName}${PARENT_SUFFIX}`}</span>}
+        {r.childCount > 0 && <span style={subNote}>{childrenShortText(r.childCount)}</span>}
       </span>
       <span style={{ ...muted, textAlign: "right" }}>{r.paperCount}편</span>
       <span style={{ display: "flex", alignSelf: "center" }}>{anchors && <ShareBar share={listShare(r)} anchors={anchors} />}</span>

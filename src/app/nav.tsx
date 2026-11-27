@@ -8,6 +8,8 @@
 // 상태 점 = 홈 경보 줄과 같은 판단(nav-status.ts navStatusOf ← loadHomeAlert) — layout이 값만 props로 준다(이 파일은 클라라
 //   로더를 import하지 않는다). 옛 "검색 ⌘K" 버튼은 뺐다(2026-10-20) — ⌘K/Ctrl+K 단축키와 "palette:open" 이벤트(리더 슬림 바의
 //   ⌘K 버튼)는 command-palette.tsx에 그대로다.
+// 좁은 폭(2026-11-27 — WCAG 1.4.10 Reflow): 바는 페이지를 넓히지 않는다. 탭 다섯은 .gnav-tabs 한 줄에 두어 남는 폭만 쓰고(모자라면 바 안에서
+//   가로로 밀린다), 600 아래에서는 간격을 줄이고 운영 상태는 점만 보인다(낱말은 aria-label·title에 그대로). 여백·간격은 globals.css .gnav-* 한 자리.
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -38,6 +40,7 @@ export default function Nav({
 
   return (
     <nav
+      className="gnav"
       style={{
         position: "sticky",
         top: 0,
@@ -45,14 +48,14 @@ export default function Nav({
         display: "flex",
         alignItems: "center",
         gap: 4,
-        // 높이 고정(NAV_BAR_H) — 지도가 같은 상수로 캔버스 높이를 계산한다(자연 높이 드리프트 방지).
+        // 높이 고정(NAV_BAR_H) — 지도가 같은 상수로 캔버스 높이를 계산한다(자연 높이 드리프트 방지). 여백은 .gnav(좁은 폭에서 줄어든다).
         height: NAV_BAR_H,
         boxSizing: "border-box",
-        padding: "6px 12px",
         background: "var(--surface)",
         borderBottom: "1px solid var(--border)",
       }}
     >
+      <div className="gnav-tabs">
       {NAV_TABS.map((l) => {
         const active = isNavTabActive(pathname, l);
         const showBadge = l.term === "inbox" && inboxCount > 0;
@@ -60,9 +63,9 @@ export default function Nav({
           <Link
             key={l.term}
             href={l.href}
+            className="gnav-tab"
             style={{
               fontSize: FS[0],
-              padding: "4px 10px",
               borderRadius: 6,
               textDecoration: "none",
               color: active ? "var(--text)" : "var(--muted)",
@@ -98,10 +101,12 @@ export default function Nav({
           </Link>
         );
       })}
+      </div>
       {/* 유틸리티 자리 — 운영 상태 점(색) + 낱말(색만으로 말하지 않는다). 경보 문구는 title(호버)과 접근 이름에.
           접근 이름은 보이는 낱말로 시작한다(WCAG 2.5.3 label in name — 음성 명령 "운영 상태 클릭"이 닿게). */}
       <Link
         href="/status"
+        className="gnav-status"
         data-status-tone={statusTone}
         title={statusText}
         aria-label={`${tKo("status")} — ${statusText}`}
@@ -123,7 +128,7 @@ export default function Nav({
           aria-hidden
           style={{ width: DOT_D, height: DOT_D, borderRadius: DOT_D / 2, background: TONE_COLOR[statusTone], flex: "0 0 auto" }}
         />
-        {tKo("status")}
+        <span className="gnav-status-label">{tKo("status")}</span>
       </Link>
     </nav>
   );

@@ -24,7 +24,8 @@ export default function SlimNavTabs() {
   // 리더 슬림바는 좁다(백링크·제목·점화 버튼과 동거) — COMPACT_TERMS 3칸만 + ⌘K.
   const tabs = NAV_TABS.filter((tab) => (COMPACT_TERMS as readonly string[]).includes(tab.term));
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 2, flex: "0 0 auto" }}>
+    // 탭 묶음은 줄어들 수 있고 모자라면 그 안에서 밀린다(.slim-tabs — 2026-11-27 Reflow, 전역 메뉴 .gnav-tabs와 같은 방식).
+    <span className="slim-tabs">
       {tabs.map((tab) => {
         const active = isNavTabActive(pathname, tab);
         return (

@@ -40,7 +40,8 @@ describe("Nav 상태 점", () => {
     expect(link).not.toBe("");
     expect(link).toContain(`data-status-tone="${tone}"`);
     expect(link).toContain(`background:${color}`);
-    expect(link).toContain(`>${tKo("status")}</a>`);
+    // 낱말은 넓은 폭에서 보이고 600 아래에서는 점만 남는다(2026-11-27 Reflow — 이름은 aria-label·title에 그대로).
+    expect(link).toContain(`<span class="gnav-status-label">${tKo("status")}</span></a>`);
     expect(link).toContain('title="문구"');
     expect(link).toContain(`aria-label="${tKo("status")} — 문구"`);
   });

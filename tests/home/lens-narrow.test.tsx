@@ -37,12 +37,14 @@ describe("lensRow — 넓은 칸 표 / 좁은 칸 접기의 한 자리", () => {
   });
 });
 
-describe("네 목록이 쓴다 — 이름이 잘리던 곳(개념·분야·벤치마크·기관)", () => {
+describe("다섯 목록이 쓴다 — 이름이 잘리던 곳(개념·분야·벤치마크·기관·출처)", () => {
   it.each([
     ["concepts/concept-list-body.tsx", "[3, 4]"],
     ["tasks/task-list-body.tsx", "[3]"],
     ["benchmarks/benchmark-list-body.tsx", "[4, 5]"],
     ["institutions/institution-list-body.tsx", "[4, 5]"],
+    // 출처(2026-11-27 Reflow 훑기): 412 이하에서 줄이 437px로 고정돼 페이지가 넘쳤다 — 앵커 막대·연도·유형·하중 공급을 접고 이름·편수·보기.
+    ["venues/venue-list-body.tsx", "[4, 5, 6, 7]"],
   ])("%s — .lens-rows로 감싸고(개념·분야는 그 파일, 벤치마크·기관은 anchor-dist.tsx의 표 칸) 줄·열 머리가 같은 NARROW(접는 칸 %s)", (file, hide) => {
     const src = read("app", file);
     const wrapper = file.startsWith("concepts") || file.startsWith("tasks") ? src : read("app", "anchor-dist.tsx");

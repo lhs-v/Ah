@@ -7,7 +7,7 @@
  * 서버 렌더만(클라 JS 없음) — 호버는 title·CSS.
  */
 import Link from "next/link";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type CSSProperties, type ReactNode } from "react";
 import type { Journal, Session } from "@/journal/sessions";
 import { fmtAbs, fmtDate } from "@/app/format-time";
 import { withFrom } from "@/app/nav-back";
@@ -50,7 +50,7 @@ function StarLine({ s, ctx }: { s: Session; ctx: Ctx }) {
   // 별은 앵커 순(범례 순)으로 모으고 같은 앵커 안에서는 들어온 순 — 들어온 순 그대로면 색이 섞여 "한쪽으로 몰림"이 안 읽힌다.
   const stars = [...s.papers].sort((x, y) => (ctx.lane.get(anchorKey(x.anchorId)) ?? ctx.lane.size) - (ctx.lane.get(anchorKey(y.anchorId)) ?? ctx.lane.size));
   return (
-    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", alignContent: "center", gap: STAR_GAP, minHeight: STAR_LINE_H, minWidth: 0 }}>
+    <div className="jr-stars" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", alignContent: "center", gap: STAR_GAP, minHeight: STAR_LINE_H, minWidth: 0 }}>
       {stars.map((p) => (
         <a key={p.id} href={starHref(p.id)} title={`${p.title}\n${ctx.anchorName.get(anchorKey(p.anchorId)) ?? "잔여"}${noteTail(p)}${p.visited ? " · 열어 봄" : ""}`}>
           <Cell><StarMark className="jr-star" cx={0} cy={0} hue={p.hue} noteReady={p.noteReady} visited={p.visited} /></Cell>
@@ -75,7 +75,7 @@ function LineageLine({ s, journal, ctx }: { s: Session; journal: Journal; ctx: C
   const { shown, more } = lineageOf(journal.threads, s.id);
   if (shown.length === 0) return null;
   return (
-    <span className="jr-lineage" style={{ gridColumn: "3 / 5", fontSize: FS_BADGE, ...MUTED, paddingBottom: GAP.inner / 2 }}>
+    <span className="jr-lineage" style={{ gridColumn: "3 / -1", fontSize: FS_BADGE, ...MUTED, paddingBottom: GAP.inner / 2 }}>
       ↑{" "}
       {shown.map((l, i) => (
         <Fragment key={l.from}>
@@ -137,10 +137,13 @@ function SessionRow({ s, slot, isOpen, journal, ctx }: { s: Session; slot: strin
   return (
     <details id={slot} className="jr-row" open={isOpen} style={{ borderTop: "1px solid var(--border)" }}>
       <summary
+        className="jr-sum"
         style={{
-          display: "grid", gridTemplateColumns: `${DATE_W}px ${GLYPH_W}px ${LABEL_W}px minmax(0, 1fr)`, columnGap: GAP.inner,
-          alignItems: "center", minHeight: LIST_ROW_H,
-        }}
+          // 칸 열은 두 변수 — 목록 칸이 좁으면(JOURNAL_CSS 칸 질의) 질문 칸을 빼고 별 줄을 아래로 접는다.
+          "--jr-cols": `${DATE_W}px ${GLYPH_W}px ${LABEL_W}px minmax(0, 1fr)`,
+          "--jr-cols-n": `${DATE_W}px ${GLYPH_W}px minmax(0, 1fr)`,
+          columnGap: GAP.inner, alignItems: "center", minHeight: LIST_ROW_H,
+        } as CSSProperties}
       >
         <span title={fmtAbs(s.at)} style={{ fontSize: FS_BADGE, ...MUTED, fontVariantNumeric: "tabular-nums" }}>{fmtDate(s.at)}</span>
         <span title={KIND_NAME[s.kind]} style={{ fontSize: FS[1], fontWeight: 700, textAlign: "center" }}>{KIND_GLYPH[s.kind]}</span>
@@ -186,7 +189,7 @@ export default function JournalScroll({ journal, open }: { journal: Journal; ope
   // 최신이 위 — 자리(slot)는 오름차순 인덱스를 그대로 쓴다(주소가 새 세션에 밀려 바뀌지 않게).
   const rows = journal.sessions.map((s, i) => ({ s, slot: slotOf(i) })).reverse();
   return (
-    <div style={{ borderBottom: "1px solid var(--border)" }}>
+    <div className="jr-list" style={{ borderBottom: "1px solid var(--border)" }}>
       {rows.map(({ s, slot }, ri) => {
         const gap = ri > 0 ? dayDiff(s.day, rows[ri - 1].s.day) : 0;
         return (

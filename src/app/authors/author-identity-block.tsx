@@ -46,11 +46,12 @@ export function AuthorIdentityBlock({ detail: d, headingStyle }: { detail: Autho
         const revertible = r.id === newestRevertibleId;
         const detailText = [r.verdict, summarizeIdentityChange(r.before, r.after), r.reason].filter((x) => x != null).join(" · ");
         return (
-          <div key={r.id} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
+          // 모자라면 접는다(2026-11-27 Reflow — 320에서 고정 칸 뒤 "되돌리기"가 화면 밖으로 밀렸다): 내용 칸 최소 120 → 넓으면 한 줄, 좁으면 내용·단추가 다음 줄.
+          <div key={r.id} style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", columnGap: 8, rowGap: 2, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
             <span style={{ ...muted, flex: "0 0 140px" }}>{`${fmtDayKo(r.createdAt)} ${fmtAbs(r.createdAt).slice(6)}`}</span>
             <span style={{ flex: "0 0 72px", fontSize: FS[0], color: "var(--text)" }}>{identityRowLabel(r)}</span>
             <span style={{ ...muted, flex: "0 0 56px" }}>{ACTOR_TEXT[r.actor]}</span>
-            <span style={{ ...muted, flex: "1 1 auto", minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={detailText}>{detailText}</span>
+            <span style={{ ...muted, flex: "1 1 120px", minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={detailText}>{detailText}</span>
             {r.revertedById != null && <span style={{ ...muted, flex: "0 0 auto" }}>되돌림</span>}
             {revertible && <AuthorRevertButton authorId={d.authorId} revisionId={r.id} />}
           </div>

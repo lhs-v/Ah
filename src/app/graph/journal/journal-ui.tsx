@@ -123,7 +123,9 @@ export function Icon({ children }: { children: ReactNode }) {
 /** Icon의 가운데(viewBox가 원점 중심). */
 const C = 0;
 
-/** 페이지 스타일 — 호버는 CSS로만(클라 JS 없이). <details> 기본 삼각형은 글리프 칸이 대신한다. */
+/** 페이지 스타일 — 호버는 CSS로만(클라 JS 없이). <details> 기본 삼각형은 글리프 칸이 대신한다.
+ *  줄 칸(.jr-sum)은 넓은 칸 열(--jr-cols)과 좁은 칸 열(--jr-cols-n) 두 변수 — 목록 칸(.jr-list)이 600 아래면 질문 칸(240 고정)을 빼고
+ *  별 줄(.jr-stars)을 질문 아래로 접는다(2026-11-27 Reflow: 320·360에서 별 칸이 0이 돼 "다시 본 N"이 62px 밖으로 밀렸다). */
 export const JOURNAL_CSS = `
 .jr-row > summary { list-style: none; cursor: pointer; }
 .jr-row > summary::-webkit-details-marker { display: none; }
@@ -131,6 +133,12 @@ export const JOURNAL_CSS = `
 .jr-star:hover { stroke: var(--text); stroke-width: ${STROKE}px; opacity: 1; }
 .jr-label { color: var(--text); text-decoration: none; }
 .jr-label:hover { text-decoration: underline; }
+.jr-list { container-type: inline-size; }
+.jr-sum { display: grid; grid-template-columns: var(--jr-cols); }
+@container (max-width: 599px) {
+  .jr-sum { grid-template-columns: var(--jr-cols-n); }
+  .jr-sum > .jr-stars { grid-column: 3 / -1; }
+}
 `;
 
 export function Legend({ journal }: { journal: Journal }) {

@@ -51,10 +51,10 @@ function InlineSource(props: { p: SectionProvenance; backPath: string; locked: b
           <RowLink
             href={withFrom(`/papers/${p.sourcePaperId}`, backPath)}
             // 긴 제목은 이력 행과 같은 관례로 말줄임+툴팁. maxWidth는 메타 줄(본문과 같은 글 열 640) 안에서
-            // 날짜·"때문에 갱신"·✎와 한 줄에 앉는 값이다.
+            // 날짜·"때문에 갱신"·✎와 한 줄에 앉는 값이고, 부모 폭을 넘지 않는다(2026-11-27 Reflow — 420 고정이 412 이하 화면을 넘쳤다).
             title={p.sourcePaperTitle}
             style={{
-              color: "var(--link)", textDecoration: "none", display: "inline-block", maxWidth: 420,
+              color: "var(--link)", textDecoration: "none", display: "inline-block", maxWidth: "min(420px, 100%)",
               overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom",
             }}
           >
@@ -97,7 +97,7 @@ const bannerStyle: React.CSSProperties = {
 };
 /** 배너 속 논문 링크 — 인라인 출처 링크와 같은 말줄임 문법, 여러 편이 한 블록에 앉으므로 더 짧게. */
 const bannerLinkStyle: React.CSSProperties = {
-  color: "var(--link)", textDecoration: "none", display: "inline-block", maxWidth: 260,
+  color: "var(--link)", textDecoration: "none", display: "inline-block", maxWidth: "min(260px, 100%)",
   overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom",
 };
 

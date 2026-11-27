@@ -35,6 +35,8 @@ const STATUS_BADGE: Record<string, { label: string; color: string }> = {
 const ROW_EST_H = 80;
 
 // 행 스타일 — 옛 인라인 값 그대로 클래스로 옮겼다(값을 바꾸지 않는다). 앵커 빛줄기(anchorEdgeStyle)만 행마다 색이 달라 인라인이다.
+//   둘째·셋째 줄(.lib-l2)은 칸이 모자라면 접는다(2026-11-27 Reflow — 320~460에서 읽기 큐·지도 상태 단추가 줄 밖 536px에 놓여 잘렸다).
+//   메타·요약 칸은 flex:1(남는 폭만)이라 넓은 화면에서는 한 줄 그대로다.
 //   content-visibility는 글(article)에 — 자기 box-shadow(앵커 빛)는 잘리지 않는다(자기 그림은 담기 밖).
 const ROW_CSS = `
 .lib-row{display:block;text-decoration:none;color:inherit}
@@ -42,7 +44,7 @@ const ROW_CSS = `
 .lib-l1{display:flex;align-items:baseline;gap:8px;min-width:0}
 .lib-title{font-size:${FS[1]}px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.35;flex:1;min-width:0}
 .lib-cites{font-size:${FS[0]}px;color:var(--muted);flex:0 0 auto}
-.lib-l2{display:flex;align-items:center;gap:6px;margin-top:3px;min-width:0}
+.lib-l2{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;margin-top:3px;min-width:0}
 .lib-anchor{font-size:${FS[0]}px;color:var(--muted);flex:0 0 auto}
 .lib-meta{flex:1;min-width:0;overflow:hidden}
 .lib-badge{font-size:${FS_BADGE}px;color:var(--muted);flex:0 0 auto}

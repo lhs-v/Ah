@@ -186,14 +186,13 @@ export default function ReaderSplit({
       <div
         className="reader-slim-bar"
         style={{
+          // 간격·여백은 globals.css .reader-slim-bar(600 아래는 좁게 — 2026-11-27 Reflow: 320에서 6px 넘쳤다).
           position: "sticky",
           top: 0,
           zIndex: 20,
           height: SLIM_BAR_H,
           display: "flex",
           alignItems: "center",
-          gap: 12,
-          padding: "0 12px",
           background: "var(--surface)",
           borderBottom: "1px solid var(--border)",
         }}

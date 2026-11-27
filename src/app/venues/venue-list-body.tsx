@@ -2,7 +2,7 @@ import RowLink from "@/app/row-link";
 import type { VenueLensRow } from "@/insights/venue-lens";
 import { NONE_SLUG } from "@/insights/venue-constants";
 import { withFrom } from "@/app/nav-back";
-import { ListHead, ShareBar, sectionHref, sortColumns, type SectionView } from "@/app/anchor-sections";
+import { ListHead, ShareBar, lensRow, sectionHref, sortColumns, type LensNarrow, type SectionView } from "@/app/anchor-sections";
 import { AnchorDistList, AnchorDot, listShare, type DistAnchor, type DistKey } from "@/app/anchor-dist";
 import { FS, FS_BADGE } from "@/app/home/home-scale";
 
@@ -19,6 +19,10 @@ const keyOf = (r: VenueLensRow): DistKey => ({
 });
 
 const COLUMNS = "9px minmax(0, 1fr) 48px 72px 44px 44px 56px 72px";
+// 좁은 칸(600 아래 — 2026-11-27 Reflow 훑기: 412 이하에서 줄이 437px로 고정돼 페이지가 넘쳤다): 앵커 막대·연도·유형·하중 공급을 접고
+// 이름·편수·보기(서재·지도)만 — 다른 렌즈 목록과 같은 lensRow 한 자리.
+const NARROW: LensNarrow = { cols: "9px minmax(0, 1fr) 48px 72px", hide: [4, 5, 6, 7] };
+const ROW_LENS = lensRow(COLUMNS, NARROW);
 const PAD_X = "0.4rem";
 const num: React.CSSProperties = { fontSize: FS[0], textAlign: "right" };
 
@@ -29,6 +33,7 @@ function Head({ view, anchors }: { view: SectionView; anchors: readonly DistAnch
       basePath={BASE}
       view={view}
       columns={COLUMNS}
+      narrow={NARROW}
       padding={`0 ${PAD_X}`}
       cells={[
         { label: "", ariaLabel: "주 앵커" }, { label: "약칭 · 비고" }, c.papers, c.anchor, c.year, { label: "유형" },
@@ -42,7 +47,7 @@ function Head({ view, anchors }: { view: SectionView; anchors: readonly DistAnch
 
 function Row({ r, anchors, selfPath }: { r: VenueLensRow; anchors: readonly DistAnchor[]; selfPath: string }) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: COLUMNS, columnGap: 10, alignItems: "baseline", padding: `0.5rem ${PAD_X}`, borderBottom: "1px solid var(--border)" }}>
+    <div className={ROW_LENS.className} style={{ ...ROW_LENS.style, columnGap: 10, alignItems: "baseline", padding: `0.5rem ${PAD_X}`, borderBottom: "1px solid var(--border)" }}>
       <span style={{ display: "flex", alignSelf: "center" }}>
         <AnchorDot dominantKey={r.dominantKey} anchors={anchors} />
       </span>

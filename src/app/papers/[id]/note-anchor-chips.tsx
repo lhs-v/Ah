@@ -35,7 +35,7 @@ export default function NoteAnchorChips({ anchors, sectionKey }: { anchors: Note
               style={{
                 fontSize: FS_BADGE, padding: "2px 9px", borderRadius: 999,
                 border: "1px dashed var(--err)", color: "var(--err)", opacity: 0.85,
-                maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                maxWidth: "min(320px, 100%)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
               }}
             >
               ⚠ 미배치
