@@ -17,6 +17,7 @@ import {
   authorPositionsArgs, loadAuthorPositions, loadInstitutionPositions, ownPaperInputs, type PositionLineView, type Seg,
 } from "@/institutions/position-view";
 import { summaryLead } from "@/spotlight/collectors/reading";
+import type { EntitySectionEntry } from "@/classify/entity-description";
 import { firstPeopleView, peopleViewText } from "@/institutions/position-words";
 
 /** 저자 카드에 싣는 소속 이력 줄 수(최근 것부터 셈). */
@@ -39,13 +40,21 @@ function lastLines(lines: readonly PositionLineView[], n: number): { shown: Card
   return { shown: lines.slice(start).map(lineOf), more: start };
 }
 
+/**
+ * 소개 글의 한 자리 — 정의(또는 usage) 절 첫 문단 평문(spotlight summaryLead — 홈 스포트라이트·논문 카드와 같은 평문 규칙). 지도 저자·기관 카드와
+ * 저자 페이지 머리(소개 자리 — src/authors/intro.ts)가 이것만 부른다(사용자 2026-11-27 "파편화하지는 않게"). 절이 없거나 비면 null.
+ */
+export function introLeadOf(sections: EntitySectionEntry, key: "definition" | "usage" = "definition"): string | null {
+  return summaryLead(sections[key]?.text ?? "");
+}
+
 export async function loadEntityCardIdentity(db: Db, kind: "author" | "institution", slug: string): Promise<EntityCardIdentity | null> {
   if (kind === "author") {
     const d = await authorDetail(db, slug);
     if (!d) return null;
     const view = await loadAuthorPositions(db, authorPositionsArgs(d));
     const { shown, more } = lastLines(view.history, CARD_HISTORY_SHOWN);
-    return { kind, intro: summaryLead(d.sections.definition?.text ?? ""), now: { segs: view.now.segs, checked: view.now.checked }, history: shown, historyMore: more };
+    return { kind, intro: introLeadOf(d.sections), now: { segs: view.now.segs, checked: view.now.checked }, history: shown, historyMore: more };
   }
   const ctx = await loadInstitutionContext(db);
   const d = await institutionDetail(db, slug, await loadPaperAnchors(db), ctx);
@@ -56,7 +65,7 @@ export async function loadEntityCardIdentity(db: Db, kind: "author" | "instituti
   const first = firstPeopleView(view.people);
   const rows = view.people.filter((r) => r.views.includes(first));
   return {
-    kind, intro: summaryLead(d.sections.definition?.text ?? ""),
+    kind, intro: introLeadOf(d.sections),
     peopleHead: peopleViewText(first, d.name, view.counts[first]), people: rows.slice(0, CARD_PEOPLE_SHOWN).map(lineOf), peopleTotal: view.counts[first],
   };
 }

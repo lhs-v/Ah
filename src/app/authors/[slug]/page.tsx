@@ -17,7 +17,9 @@ import { EntitySectionsView } from "@/app/entity-sections-view";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { backLabel, backTarget, withFrom } from "@/app/nav-back";
 import { fmtDayTimeKo, fmtYmd } from "@/app/format-time";
-import { AuthorHeader } from "@/app/authors/author-header";
+import { AuthorHeader, IntroVariantBar } from "@/app/authors/author-header";
+import { introLeadOf } from "@/graph/entity-card";
+import { introVariantOf } from "@/authors/intro";
 import { AuthorProfileSection } from "@/app/authors/author-profile-section";
 import { AuthorRefreshButton } from "@/app/authors/author-refresh-button";
 import { authorRefreshState } from "@/app/authors/author-refresh-state";
@@ -45,9 +47,9 @@ export const dynamic = "force-dynamic";
 const H2: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 };
 const H3: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3, fontWeight: 600 };
 
-export default async function AuthorDetailPage(props: { params: Promise<{ slug: string }>; searchParams: Promise<{ from?: string }> }) {
+export default async function AuthorDetailPage(props: { params: Promise<{ slug: string }>; searchParams: Promise<{ from?: string; intro?: string }> }) {
   const { slug } = await props.params;
-  const { from } = await props.searchParams;
+  const { from, intro: introParam } = await props.searchParams;
   // 합쳐진 행(저자 스펙 §17 — 같은 사람의 다른 행)은 정본 페이지로(기관 상세의 흡수처 redirect와 같은 모양 · ?from= 유지).
   const mergedTo = await mergedAuthorRedirectSlug(db, decodeURIComponent(slug));
   if (mergedTo != null) redirect(from ? withFrom(ENTITY_PAGE_HREF.author(mergedTo), from) : ENTITY_PAGE_HREF.author(mergedTo));
@@ -90,6 +92,7 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
   const autoFailed = detail.verifyAttempts >= 3 && detail.profileRefreshRequestedAt == null;
   const absorbed = await loadAbsorbedAuthors(db, detail.authorId);
   // 지도 링크(§17.5) — 사람 보기 저자 렌즈를 열고 이 사람을 골라 둔다(ent = 저자 id — 지도에 없는 사람이면 렌즈까지). 지도는 캔버스 페이지라 <a>.
+  const introVariant = introVariantOf(introParam);
   const mapHref = withFrom(`/graph?${new URLSearchParams({ mode: "entity", lens: "author", ent: detail.authorId }).toString()}`, backPath);
 
   return (
@@ -100,7 +103,10 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
         <a href={mapHref} style={{ color: "var(--link)", textDecoration: "none" }}>{mapPersonText(detail.name)}</a>
       </p>
 
-      <AuthorHeader detail={detail} now={view.now} from={backPath} />
+      {/* 소개 자리 시안(2026-11-27 · src/authors/intro.ts — 고른 뒤 걷는다): 소개 글은 지도 카드와 같은 함수(introLeadOf) */}
+      <IntroVariantBar slug={detail.slug} current={introVariant} from={from ?? ""} />
+      <AuthorHeader detail={detail} now={view.now} from={backPath}
+        intro={{ variant: introVariant, text: introLeadOf(detail.sections), usage: introLeadOf(detail.sections, "usage") }} />
 
       {/* 소속 이력 — 자리 줄(저자 페이지는 기관 이름으로 시작 · 회사마다 묶음) · 해의 뜻은 도움말 한 번 · 줄마다 그 자리에서 펴는 출처(사람 카드는 이
           페이지와 겹쳐 쓰지 않는다 — 출처 보이기 B 2026-11-18) · 블록 끝 합쳐진 기관 덧말 한 번(§17.1 규칙 6) */}
