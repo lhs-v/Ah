@@ -57,25 +57,26 @@ export default function SkyField({ compact = false, band = false }: { compact?: 
       ctx.clearRect(0, 0, w, h);
       const stars = skyLayout(rows, { width: w, height: h, now: Date.now() });
       for (const s of stars) {
+        if (s.fade <= 0) continue; // 가장자리 녹이기(graph/sky edgeFade) — 띠 끝은 그리지 않는다
         // 신규 후광(위젯 시절 문법 유지 — 단 배경 질감이라 더 옅게).
         if (s.isNew) {
           ctx.beginPath();
           ctx.arc(s.x, s.y, 6, 0, Math.PI * 2);
           ctx.fillStyle = s.hue;
-          ctx.globalAlpha = 0.1;
+          ctx.globalAlpha = 0.1 * s.fade;
           ctx.fill();
         }
         ctx.beginPath();
         ctx.arc(s.x, s.y, s.isNew ? 2.1 : 1.6, 0, Math.PI * 2);
         ctx.fillStyle = anchorInks(s.hue).core; // 지도 별 코어와 같은 색(앵커 색 정본) — 후광은 위의 hue 그대로
-        ctx.globalAlpha = 0.42; // 저채도 — 다크 배경과 섞여 본문 대비를 해치지 않는다
+        ctx.globalAlpha = 0.42 * s.fade; // 저채도 — 다크 배경과 섞여 본문 대비를 해치지 않는다
         ctx.fill();
         if (s.milestone) {
           ctx.beginPath();
           ctx.arc(s.x, s.y, 3.2, 0, Math.PI * 2);
           ctx.strokeStyle = GOLD;
           ctx.lineWidth = 1;
-          ctx.globalAlpha = 0.3;
+          ctx.globalAlpha = 0.3 * s.fade;
           ctx.stroke();
         }
         ctx.globalAlpha = 1;
