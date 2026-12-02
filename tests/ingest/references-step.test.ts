@@ -72,6 +72,14 @@ describe("references 스텝", () => {
     expect(r.citedDoi).toBe("10.2/y");
   });
 
+  it("S2에 물으면 물은 시각(s2_references_asked_at)을 찍는다 — 0건(PDF 폴백)이어도 · 재수확의 30일 간격 기준(2026-12-02)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "학회 논문", s2Id: "s2-conf" }).returning();
+    await stepsWith(async () => []).references(db, p.id);
+    const [row] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(row.s2ReferencesAskedAt).toBeInstanceOf(Date);
+  });
+
   it("s2Id가 없으면 수집 없이 graph만 큐잉한다 (needs_review 논문 통과)", async () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ title: "NoS2" }).returning();

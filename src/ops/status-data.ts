@@ -17,6 +17,7 @@ import { loadInboxCounts, type InboxCounts } from "@/inbox/counts";
 import { buildFreshnessCards, freshnessIntervalDays, FRESHNESS_SOURCES, type FreshnessCard, type FreshnessSource } from "./schedule";
 import { recentRuns, lastFreshBySource, type JobRunRow, type RebuildRunSummary } from "./job-runs";
 import { loadJobPolicies } from "@/jobs/policy";
+import { JOB_META } from "@/jobs/registry-meta";
 import { citationGaps } from "@/citations/gaps";
 import { selectNoteTargets, selectSuggestTargets } from "@/notes/select-targets";
 import { selectEnrichTargetsWithStats } from "@/classify/enrich-targets";
@@ -101,7 +102,8 @@ export type StatusData = {
 export async function loadStatusData(db: Db, now: number = Date.now()): Promise<StatusData> {
   // 신선도 카드 = /status/jobs와 같은 원천(audit A35): 간격은 유효 정책(loadJobPolicies — 덮어쓰기 ∪ 메타 기본값,
   // /status/jobs cadence·데몬 periodicDue와 같은 resolveJobPolicy), 마지막 수확은 종결된 ok ∪ partial, "예정"은
-  // /status/jobs 잡 행 next.at과 같은 함수(view.ts runTimingOf·periodicNextAt — 기준은 돈 회차 = ok ∪ 처리 1건 이상 partial · partial 백오프 포함).
+  // /status/jobs 잡 행 next.at과 같은 함수(view.ts runTimingOf·periodicNextAt — 기준은 돈 회차 = ok ∪ 처리 1건 이상 partial · partial 백오프 포함.
+  // S2 수확(JOB_META.retryPartial)은 ok만 — 부분 회차는 그날 다시 돈다, 2026-12-02).
   // view.ts·레지스트리는 동적 import — 잡 러너 그래프를 이 모듈의 정적 그래프에 싣지 않는다(구 layout 소비 시절의 규율 유지).
   const [{ runTimingOf, periodicNextAt, daemonLockHeld }, { JOB_REGISTRY }, { isRoundJob, RUN_FACT_ROWS }] = await Promise.all([
     import("@/jobs/view"), import("@/jobs/registry"), import("@/jobs/state"),
@@ -120,7 +122,7 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
       lastAt[s] = fresh.at;
       if (fresh.status === "partial") partial.add(s);
     }
-    const { facts, boMs } = runTimingOf(await recentRuns(db, RUN_FACT_ROWS, s), isRoundJob(JOB_REGISTRY[s]), lockHeld, nowDate);
+    const { facts, boMs } = runTimingOf(await recentRuns(db, RUN_FACT_ROWS, s), isRoundJob(JOB_REGISTRY[s]), lockHeld, nowDate, JOB_META[s].retryPartial === true);
     nextAt[s] = periodicNextAt(facts.lastDoneAt ?? facts.lastOkAt, intervalOf(s), boMs, nowDate);
   }
   const freshness = buildFreshnessCards(lastAt, now, intervalOf, { partial, nextAt });

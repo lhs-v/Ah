@@ -12,6 +12,7 @@ import { pickAuthorSnapshot } from "./author-snapshot";
 import { topAuthors } from "@/graph/top-authors";
 import { arxivMonthDate } from "./arxiv-date";
 import { lastObservedWithCount, recordCitationCount } from "./citation-history";
+import { isTransientHarvestError } from "./transient-error";
 
 export type HarvestDeps = {
   paper: (s2Id: string) => Promise<PaperMeta | null>; // /paper/{s2Id}?fields=FIELDS
@@ -29,7 +30,8 @@ export type HarvestReport = {
   missing: number;
   failed: { id: string; error: string }[];
   remaining: number;
-  /** 수확을 마친 논문 중 참고문헌 요청을 건너뛴 수(10-04 — S2의 참고문헌 수가 지난번과 같고 S2분 행이 이미 있다). */
+  /** 수확을 마친 논문 중 참고문헌 요청을 건너뛴 수(referencesWanted가 아니라고 한 논문 — S2가 0편 · 수가 지난번과 같고 S2분 행이 있음 ·
+   *  S2가 목록을 비워 준 논문의 30일 안). */
   refsSkipped: number;
   /** 수확을 마친 논문 중 인용 맥락 요청을 건너뛴 수(receptionWanted가 아니라고 한 논문 — 피인용 0편·새 인용 없음·꽉 찬 논문의 30일 안). */
   receptionSkipped: number;
@@ -67,6 +69,28 @@ export function receptionWanted(
   return !(o.prevCitations != null && o.citations === o.prevCitations);
 }
 
+/** S2가 목록을 비워 준 논문의 참고문헌을 다시 묻는 간격(2026-12-02 사용자 "같은 규칙 적용해도 될 거 같고") — 꽉 찬 인용 맥락의 30일과 같은 값·같은 자리. */
+export const REFERENCES_EMPTY_REFRESH_DAYS = RECEPTION_FULL_REFRESH_DAYS;
+
+/**
+ * 참고문헌을 S2에 물을 때인가 — 재수확(harvestPaper)의 한 규칙(2026-12-02 — 인용 맥락 receptionWanted와 같은 꼴).
+ *  ① S2가 참고문헌 0편이라 하면 묻지 않는다(줄 것이 없다 — 피인용 0편과 같은 자리). 수가 생기면 그때 묻는다.
+ *  ② S2분 목록이 있으면 수가 지난번과 같을 때 묻지 않는다(10-04 — 새 참고문헌이 없으면 목록도 그대로다).
+ *  ③ S2분 목록이 없으면(S2가 수는 알리면서 목록은 비워 준다 — 출판사가 막은 학회·저널 논문: 12-02 비arXiv 208편 중 168편, 그중 149편은 본문도 없어
+ *     PDF 서지 파싱으로도 못 채운다) 마지막으로 물은 지 REFERENCES_EMPTY_REFRESH_DAYS가 지났을 때만 — 꽉 찬 인용 맥락의 30일과 같은 꼴. 물은 적이
+ *     없으면 묻는다. 종전에는 수확마다(10일) 물었다 — 11-25에 넣은 비arXiv 162편이 12-05부터 한꺼번에 돌아온다.
+ * count = 이번에 읽은 S2 참고문헌 수 · prevCount = 지난번 저장값 · hasS2List = S2분 행이 있나 · askedAt = papers.s2_references_asked_at.
+ */
+export function referencesWanted(
+  o: { count: number | null; prevCount: number | null; hasS2List: boolean; askedAt: Date | null },
+  now: Date = new Date(),
+): boolean {
+  if (o.count === 0) return false;
+  if (o.hasS2List) return !(o.prevCount != null && o.count === o.prevCount);
+  if (o.askedAt == null) return true;
+  return now.getTime() - o.askedAt.getTime() >= REFERENCES_EMPTY_REFRESH_DAYS * DAY_MS;
+}
+
 /**
  * 수확 회차의 선택 손잡이(2026-10-25 후속 5) — 세 수확 함수(harvestBatch·harvestAuthorProfiles·fillS2ForFallbackPapers) 공통.
  *   staleBefore = 이 시각보다 먼저 수확한(또는 한 번도 안 한) 대상만 집는다. null·생략 = 신선도 무관(종전 동작 — 수동 force).
@@ -95,7 +119,8 @@ export function authorDue(at: number | null, staleBefore: Date | null): boolean 
  * 11-25부터 harvestBatch(s2 잡·수동 수확)는 계량을 묶음으로 먼저 받아 넘긴다(prefetched — 편당 계량 요청 0, deps.batch).
  * 10-04부터 뒤 두 요청은 **답이 바뀔 수 있을 때만** 보낸다 — 첫 응답(계량)이 변경 감지의 재료다:
  *  · 참고문헌: S2의 referenceCount가 지난번 값과 같고 이 논문에 S2분(source "s2") 참고문헌 행이 이미 있으면 건너뛴다(게재된 논문의
- *    참고문헌 목록은 사실상 안 바뀐다). 지난 값이 없거나 S2분 행이 없으면(PDF 폴백분만 있는 논문 포함) 요청한다 — S2가 나중에 색인했을 수 있다.
+ *    참고문헌 목록은 사실상 안 바뀐다). 12-02부터 S2가 0편이라 하면 묻지 않고, S2분 행이 없는(S2가 목록을 비워 준) 논문은 마지막으로 물은 지
+ *    30일이 지났을 때만 묻는다 — S2가 나중에 색인했을 수 있어서다(referencesWanted — 인용 맥락과 같은 꼴).
  *  · 인용 맥락: citationCount가 지난번 값과 같고 맥락 행이 이미 있으면 건너뛴다(새 인용이 없으면 맥락도 그대로다). 11-25부터
  *    피인용 0편은 묻지 않고, 꽉 찬 논문은 30일에 한 번만 받는다(receptionWanted — 인입과 한 규칙).
  * 두 수(referenceCount·citationCount)는 변경 감지의 표지라 **그 데이터를 실제로 받은(또는 건너뛴) 뒤에만** 쓴다 — 앞에서 쓰면
@@ -172,13 +197,16 @@ export async function harvestPaper(
   // 쓰지 않고 같은 저자의 첫 쪽 소속을 옮긴다(기관 스펙 §15.1). s2AuthorId = 이 항목의 S2 저자 id — 교정된 저자(옛 id로 와서 s2_id_aliases로
   // 이어진 행)에 남의 프로필 문자열을 채우지 않는 대조 키(paper-authors.ts ③).
   await writeS2Authors(db, paperId, meta.authors);
-  // 참고문헌 — 수가 지난번과 같고 S2분 행이 이미 있으면 요청하지 않는다(머리 주석).
-  const refsSkipped = p.referenceCount != null && meta.referenceCount === p.referenceCount
-    && (await db.select({ id: paperReferences.id }).from(paperReferences)
-      .where(and(eq(paperReferences.paperId, paperId), eq(paperReferences.source, "s2"))).limit(1)).length > 0;
+  // 참고문헌 — 물을 때인지는 referencesWanted 한 규칙(머리 주석).
+  const hasS2List = (await db.select({ id: paperReferences.id }).from(paperReferences)
+    .where(and(eq(paperReferences.paperId, paperId), eq(paperReferences.source, "s2"))).limit(1)).length > 0;
+  const refsSkipped = !referencesWanted({
+    count: meta.referenceCount, prevCount: p.referenceCount, hasS2List, askedAt: p.s2ReferencesAskedAt,
+  });
   if (!refsSkipped) {
     await pace();
     const refs = await deps.references(p.s2Id);
+    await db.update(papers).set({ s2ReferencesAskedAt: new Date() }).where(eq(papers.id, paperId)); // 0건이어도 — 30일 간격의 기준
     // S2가 1건 이상 줄 때만 갈아 끼운다(인입 references 단계 — steps.ts — 와 같은 규약). S2가 참고문헌을 모르는 논문(기술 보고서·
     // 모델 카드류)은 PDF 서지 파싱분(source "pdf")으로 채워져 있다 — 0건 응답에 지우면 그 논문의 참고문헌과 서재 내 인용이 통째로
     // 사라진다(10-04 실측: 그런 논문 10편, 1편은 재수확에 지워졌다가 웹 서버 부팅 백필이 되살렸다).
@@ -258,7 +286,7 @@ export async function authorProfileTargets(db: Db): Promise<Map<string, string>>
  * 자동 상속 · 묶음 사이 paceMs). 받은 저자마다 한 UPDATE로 지표 3·s2 소속·홈페이지·author_fetched_at·profile_snapshot을 쓴다(부분 기록 없음).
  * 묶음이 답하지 못한 id(합쳐진 옛 id — S2가 묶음에서는 null, 한 명 조회에서는 합친 저자로 답한다)만 deps.one으로 한 명씩 다시 묻고, 거기서도 404면
  * 시도 시각만 찍는다. 묶음 요청이 던지면(일시 — 429·5xx·망) 그 묶음은 뒤 묶음을 다 보낸 뒤 회차 끝에 한 번 더 보낸다(2026-12-02 —
- * 회차의 마지막 요청이 통과했을 때만). 그래도 던지면 그 묶음의 저자는 시각을 안 찍어 다음 회차 머리에 다시 온다(한 명씩으로 돌리지
+ * 계량 회차와 한 규칙 s2RoundRetry). 그래도 던지면 그 묶음의 저자는 시각을 안 찍어 다음 회차 머리에 다시 온다(한 명씩으로 돌리지
  * 않는다 — S2가 조이는 중이다). 3편 도달 자동 편입 = 매 실행의
  * count 계산(플래그 없음). **반환은 number(갱신 저자 수)** — 수확 잡 authors 회차(src/jobs/runners/harvest.ts)의 단위 수·
  * job-runs toSummary `{value}`·summarizeRun pick('value')가 이 형상에 묶여 있다.
@@ -303,15 +331,17 @@ export async function harvestAuthorProfiles(
       .where(eq(authors.id, id));
   };
   let updated = 0;
-  let lastOk = false; // 이 회차의 마지막 S2 요청이 통과했나 — 회차 끝 다시 보내기의 조건(S2가 지금 받아 주고 있을 때만)
+  // 회차 끝 다시 보내기 — 계량 회차와 한 규칙(s2RoundRetry). 거절된 묶음(늘 한 번도 못 받은 저자 — 줄 맨 앞)이 다음 회차에도 첫 요청이 되어
+  // 같은 거절을 되풀이하며 회차 자리를 차지했다(11-30·12-01 회차 — 38명 회차면 15자리).
+  const retry = s2RoundRetry();
+  const batch = retry.track(deps.batch);
+  const one = retry.track(deps.one);
   /** 한 묶음 — 받은 저자를 쓰고, 묶음이 답하지 못한 id만 한 명씩. 묶음 요청이 던지면(일시 — 429·5xx·망) 아무것도 안 찍고 false. */
   const harvestChunk = async (chunk: typeof queue): Promise<boolean> => {
     let got: Map<string, AuthorHarvest>;
     try {
-      got = await deps.batch(chunk.map((t) => t.s2AuthorId));
-      lastOk = true;
+      got = await batch(chunk.map((t) => t.s2AuthorId));
     } catch {
-      lastOk = false;
       await pace();
       return false;
     }
@@ -329,10 +359,8 @@ export async function harvestAuthorProfiles(
       await pace();
       let h: AuthorHarvest | null;
       try {
-        h = await deps.one(t.s2AuthorId);
-        lastOk = true;
+        h = await one(t.s2AuthorId);
       } catch {
-        lastOk = false;
         continue; // 일시 실패 — 시각을 안 찍는다(다음 회차 머리)
       }
       if (h) {
@@ -347,21 +375,11 @@ export async function harvestAuthorProfiles(
     await pace();
     return true;
   };
-  const rejected: (typeof queue)[] = [];
   for (const chunk of chunkAuthorsForBatch(queue)) {
     if (opts.shouldStop?.()) break; // 남은 저자는 다음 회차(러너의 S2 429 회로·종료 신호)
-    if (!(await harvestChunk(chunk))) rejected.push(chunk);
+    if (!(await harvestChunk(chunk))) retry.defer(() => harvestChunk(chunk));
   }
-  // 회차 끝 다시 보내기(2026-12-02) — 거절된 묶음은 뒤 묶음을 다 보낸 뒤 한 번 더. 회차의 첫 요청이 거절되고 뒤 요청은 통과하는 일이
-  // 잦았는데(11-30·12-01 회차 · 12-02 실험), 거절된 묶음(늘 한 번도 못 받은 저자 — 줄 맨 앞)이 다음 회차에도 첫 요청이 되어 같은 거절을
-  // 되풀이하며 회차 자리를 차지했다(38명 회차에 15자리). 마지막 요청이 통과했을 때(S2가 지금 받아 주고 있을 때)만, 묶음마다 한 번만 —
-  // 또 거절되면 거기서 그치고 남은 묶음은 지금처럼 다음 회차 머리.
-  if (lastOk) {
-    for (const chunk of rejected) {
-      if (opts.shouldStop?.()) break;
-      if (!(await harvestChunk(chunk))) break;
-    }
-  }
+  await retry.flush(opts.shouldStop);
   return updated;
 }
 
@@ -468,6 +486,40 @@ export async function fillS2ForFallbackPapers(
  * 영구 잔류해 "remaining 0까지 반복 호출" 운영 지침(route.ts)이 거짓이 됐다.
  * opts(2026-10-25 후속 5 — HarvestPickOpts): staleBefore가 있으면 대상 = s2DueWhere(목표 나이를 넘긴 논문·미수확)만, 오래된 순 limit편 —
  * 신선한 논문은 회차 크기가 남아도 집지 않는다 · shouldStop이 true면 남은 대상은 다음 회차. remaining(미수확 수)은 그대로. */
+/**
+ * 회차 끝 다시 보내기(2026-12-02 사용자 "1회차에 fall back 일 때 한번 더 실행해서 최대한 주기를 맞추겠다는 거지" · "동일한 것은 같은 구조를") —
+ * S2 수확 두 벌(논문 계량 harvestBatch · 저자 harvestAuthorProfiles)의 한 규칙. S2가 거절한 단위(논문·저자 묶음)는 뒤 단위를 다 본 뒤 회차 끝에
+ * 한 번 더 보낸다. 회차의 마지막 S2 요청이 통과했을 때만(S2가 지금 받아 주고 있을 때) · 단위마다 한 번 · 또 거절되면 거기서 그친다(남은 것은 다음
+ * 회차 머리) · shouldStop(429 회로·종료 신호)이면 안 보낸다. 몇십 초짜리 거절의 몫이다 — 몇 분~몇 시간짜리(회로로 끊긴 회차)는 잡 상태가 부분 회차를
+ * "그날 돈 것"으로 치지 않고 다시 돌린다(src/jobs/state.ts runFactsOf · JOB_META.retryPartial).
+ *   track(f) — S2 요청 함수를 감싸 마지막 요청의 성패를 본다 · defer(again) — 거절된 단위를 끝으로 미룬다(again: 다시 보내고 S2가 받아 줬으면 true)
+ *   · flush(shouldStop) — 회차 끝.
+ */
+export function s2RoundRetry() {
+  let lastOk = false;
+  const deferred: (() => Promise<boolean>)[] = [];
+  return {
+    track: <A extends unknown[], R>(f: (...a: A) => Promise<R>) => async (...a: A): Promise<R> => {
+      try {
+        const out = await f(...a);
+        lastOk = true;
+        return out;
+      } catch (e) {
+        lastOk = false;
+        throw e;
+      }
+    },
+    defer: (again: () => Promise<boolean>) => { deferred.push(again); },
+    flush: async (shouldStop?: () => boolean) => {
+      if (!lastOk) return;
+      for (const again of deferred) {
+        if (shouldStop?.()) break;
+        if (!(await again())) break;
+      }
+    },
+  };
+}
+
 export async function harvestBatch(db: Db, deps: HarvestDeps, limit: number, opts: HarvestPickOpts = {}): Promise<HarvestReport> {
   const targets = await db
     .select({ id: papers.id, s2Id: papers.s2Id })
@@ -476,14 +528,19 @@ export async function harvestBatch(db: Db, deps: HarvestDeps, limit: number, opt
     .orderBy(dsql`${papers.s2FetchedAt} asc nulls first`)
     .limit(limit);
   const report: HarvestReport = { done: 0, skipped: 0, missing: 0, failed: [], remaining: 0, refsSkipped: 0, receptionSkipped: 0 };
+  const retry = s2RoundRetry();
+  const d: HarvestDeps = {
+    ...deps, paper: retry.track(deps.paper), references: retry.track(deps.references), reception: retry.track(deps.reception),
+    batch: deps.batch && retry.track(deps.batch),
+  };
   // 계량 묶음 선조회(2026-11-25 S2 429 — 편마다 계량 1요청이던 것을 S2_BATCH_MAX편에 1요청). 받은 논문만 담는다 — 답이 없는 논문(null)·던진 묶음의
   // 논문은 아래에서 한 편씩(deps.paper — 404면 missing, 합쳐진 옛 id는 한 편 조회만 따라간다). venue-year-fill·s2-backfill과 같은 관례.
   const prefetched = new Map<string, PaperMeta>();
-  if (deps.batch) {
+  if (d.batch) {
     const ids = targets.map((t) => t.s2Id).filter((id): id is string => !!id);
     for (let i = 0; i < ids.length && !opts.shouldStop?.(); i += S2_BATCH_MAX) {
       try {
-        for (const [id, meta] of await deps.batch(ids.slice(i, i + S2_BATCH_MAX))) if (meta) prefetched.set(id, meta);
+        for (const [id, meta] of await d.batch(ids.slice(i, i + S2_BATCH_MAX))) if (meta) prefetched.set(id, meta);
       } catch {
         // 이 묶음의 논문은 아래에서 한 편씩(같은 칸·같은 해석).
       }
@@ -498,19 +555,34 @@ export async function harvestBatch(db: Db, deps: HarvestDeps, limit: number, opt
       continue;
     }
     const meta = prefetched.get(t.s2Id);
-    try {
-      // S2가 모른다고 확정한 논문은 건너뜀(missing)으로 센다 — 수확한 것도, 다시 할 실패도 아니다.
-      const r = await harvestPaper(db, deps, t.id, meta ? { s2Id: t.s2Id, meta } : undefined);
-      if (r.outcome === "missing") report.missing++;
-      else report.done++;
-      if (r.refsSkipped) report.refsSkipped++;
-      if (r.receptionSkipped) report.receptionSkipped++;
-    } catch (e) {
-      report.failed.push({ id: t.id, error: String(e).slice(0, 200) });
+    const s2Id = t.s2Id;
+    /** 한 편 — 실패면 report.failed에 싣고, S2가 거절한 실패(일시 — 429·5xx·망)면 "rejected". */
+    const harvestOne = async (): Promise<"ok" | "failed" | "rejected"> => {
+      try {
+        // S2가 모른다고 확정한 논문은 건너뜀(missing)으로 센다 — 수확한 것도, 다시 할 실패도 아니다.
+        const r = await harvestPaper(db, d, t.id, meta ? { s2Id, meta } : undefined);
+        if (r.outcome === "missing") report.missing++;
+        else report.done++;
+        if (r.refsSkipped) report.refsSkipped++;
+        if (r.receptionSkipped) report.receptionSkipped++;
+        return "ok";
+      } catch (e) {
+        const error = String(e).slice(0, 200);
+        report.failed.push({ id: t.id, error });
+        return isTransientHarvestError(error) ? "rejected" : "failed";
+      }
+    };
+    if ((await harvestOne()) === "rejected") {
+      // 회차 끝에 한 번 더(s2RoundRetry) — 다시 보내기 전에 이 논문의 실패 줄을 내리고, 또 실패하면 harvestOne이 다시 싣는다.
+      retry.defer(async () => {
+        report.failed = report.failed.filter((f) => f.id !== t.id);
+        return (await harvestOne()) !== "rejected";
+      });
     }
     // 논문 사이 간격은 계량을 한 편씩 부른 논문만 — 묶음으로 받은 논문의 뒤 요청(참고문헌·인용 맥락)은 harvestPaper 안에서 제 간격을 둔다.
     if (deps.paceMs && !meta) await new Promise((r) => setTimeout(r, deps.paceMs));
   }
+  await retry.flush(opts.shouldStop);
   const [{ n }] = await db
     .select({ n: dsql<number>`count(*)::int` })
     .from(papers)

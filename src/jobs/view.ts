@@ -368,10 +368,10 @@ function webCtx(db: Db, policy: EffectiveJobPolicy, llm: LlmPolicy): JobCtx {
  *   boMs    = 살아 있는 백오프 끝 — 도는 회차의 열린 행은 판정 입력에서 실패로 세어지므로(좌초 대비 규율) 도는 동안에는
  *             백오프를 싣지 않는다.
  */
-export function runTimingOf(rows: JobRunRow[], roundJob: boolean, lockHeld: boolean, now: Date) {
+export function runTimingOf(rows: JobRunRow[], roundJob: boolean, lockHeld: boolean, now: Date, retryPartial = false) {
   const runs = rows.slice(0, ROW_RUNS);
   const running = lockHeld && runs.some((r) => r.finishedAt == null);
-  const facts = runFactsOf(rows, roundJob);
+  const facts = runFactsOf(rows, roundJob, retryPartial);
   const boMs = !running && facts.backoffUntil != null && facts.backoffUntil.getTime() > now.getTime()
     ? facts.backoffUntil.getTime()
     : null;
@@ -394,7 +394,7 @@ async function jobRow(
   const meta = JOB_META[id];
   // 한 질의(수정 라운드 1 m1): 판정 입력 RUN_FACT_ROWS행을 읽어 잡 행의 최근 ROW_RUNS행과 facts를 둘 다 파생한다.
   const rows = await recentRuns(db, RUN_FACT_ROWS, id);
-  const { runs, running, facts, boMs } = runTimingOf(rows, isRoundJob(JOB_REGISTRY[id]), lockHeld, now);
+  const { runs, running, facts, boMs } = runTimingOf(rows, isRoundJob(JOB_REGISTRY[id]), lockHeld, now, JOB_META[id].retryPartial === true);
   // 미완 행은 "도는 중"이지 회차 결과가 아니다 — 마지막 회차는 종결 행만으로 고른다.
   const lastRow = runs.find((r) => r.finishedAt != null) ?? null;
   // 막힘 = 호출을 받을 공급자가 없다(R11) — 주 공급자가 정지여도 폴백 ∧ 반대편이 살아 있으면 잡은 돈다.

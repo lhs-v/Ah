@@ -250,6 +250,8 @@ export function makeSteps(
       // 파싱(parseBibliography, Task 2 재사용)으로 폴백해 source:"pdf"로 채운다. fullText도 없어
       // 폴백분마저 없으면 no-op — 기존 행을 지우지 않는다(데이터 손실 방지, 재시도 안전).
       const items = paper.s2Id ? await deps.references(paper.s2Id) : [];
+      // 물은 시각 — 0건이어도 찍는다(재수확이 S2가 목록을 비워 준 논문을 30일에 한 번만 다시 묻는 기준 — harvest.ts referencesWanted).
+      if (paper.s2Id) await db.update(papers).set({ s2ReferencesAskedAt: new Date() }).where(eq(papers.id, paperId));
       if (items.length > 0) {
         await db.delete(paperReferences).where(eq(paperReferences.paperId, paperId));
         await db.insert(paperReferences).values(items.map((i) => ({ ...i, paperId, source: "s2" as const })));

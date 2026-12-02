@@ -18,6 +18,8 @@
  * partial은 연속 실패를 끊는다 — 한 걸음은 나아갔다.
  * (2026-10-25 후속 5) 처리 1건 이상 partial은 주기 판정에서 "돌았다"라(job-runs isDoneRun) 이 대기가 실제로 막는 것은 처리 0건 partial이다.
  * S2 429 회로로 멈춘 partial(summary.circuit)은 같은 1단계를 회차 **끝** 시각부터 센다(s2CircuitTripped).
+ * (2026-12-02) S2 수확(JOB_META.retryPartial — s2·authors)은 부분 회차를 "돌았다"로 치지 않아(state.ts runFactsOf) 이 대기가 그날 다시 도는 간격이 된다 —
+ * 그래서 하루(24시간) 안 부분 회차 수 n만큼 1h×2ⁿ⁻¹로 늘린다(1·2·4·8·16시간 — 나쁜 날에도 하루 몇 번). ok 회차가 이음을 끊는다.
  */
 import { NOTE_RUNNER_FAIL_COOLDOWN_MS, NOTE_RUNNER_FAIL_COOLDOWN_MAX_MS } from "@/db/schema";
 import { failureWaitMs } from "@/notes/failure-cooldown";
@@ -37,6 +39,8 @@ function nonLimitBlocked(r: RunRowLite): boolean {
   return (r.summary as { blockedReason?: unknown } | null | undefined)?.blockedReason === EMBED_BLOCKED_REASON;
 }
 
+const DAY_MS = 86_400_000;
+
 /** 마지막 실패 + failureWaitMs(n). 실패가 없으면 null. */
 export function backoffUntil(lastFailures: RunFailure | null): Date | null {
   if (lastFailures == null) return null;
@@ -49,17 +53,25 @@ export function backoffUntil(lastFailures: RunFailure | null): Date | null {
  * 가장 최근 partial 앞(더 최근)만 연속 실패로 센다 — partial이 연속을 끊는다. 그 구간에 실패가 없고
  * (blocked만 있거나 비었고) partial이 있으면 partial 시각 + 1단계.
  */
-export function jobBackoffUntil(rows: readonly RunRowLite[]): Date | null {
+export function jobBackoffUntil(rows: readonly RunRowLite[], opts: { retryPartial?: boolean } = {}): Date | null {
   const cut = rows.findIndex((r) => r.status === "partial" || nonLimitBlocked(r));
   const head = cut < 0 ? rows : rows.slice(0, cut);
   const streak = failureStreakOf(head);
   if (streak != null) return backoffUntil(streak);
   if (cut >= 0 && head.every((r) => r.status === "blocked")) {
     const r = rows[cut];
-    // S2 429 회로로 멈춘 회차는 **멈춘 시각**(= 회차 끝)부터 1단계 — 회차가 거절 속에 길게 돌았어도 1시간을 온전히 쉰다.
-    return backoffUntil({ at: s2CircuitTripped(r) ? (r.finishedAt ?? r.startedAt) : r.startedAt, n: 1 });
+    // S2 429 회로로 멈춘 회차는 **멈춘 시각**(= 회차 끝)부터 — 회차가 거절 속에 길게 돌았어도 대기를 온전히 쉰다.
+    return backoffUntil({ at: s2CircuitTripped(r) ? (r.finishedAt ?? r.startedAt) : r.startedAt, n: opts.retryPartial ? partialsWithinDay(rows, cut) : 1 });
   }
   return null;
+}
+
+/** rows[from]부터 이어진 partial 회차 수 — 그 회차 시작에서 하루(24시간) 안만(retryPartial의 대기 단계). partial이 아닌 행에서 멈춘다. */
+function partialsWithinDay(rows: readonly RunRowLite[], from: number): number {
+  const since = rows[from].startedAt.getTime() - DAY_MS;
+  let n = 0;
+  for (let i = from; i < rows.length && rows[i].status === "partial" && rows[i].startedAt.getTime() > since; i++) n++;
+  return Math.max(1, n);
 }
 
 /** S2 429 회로로 멈춘 partial인가(2026-10-25 후속 5) — 수확 러너(runners/harvest.ts s2Circuit)가 counters.circuit 1을 싣고, run-record가

@@ -358,16 +358,15 @@ describe("S2 회차 — 목표 나이를 넘긴 대상만 · 429 회로", () => 
     expect(facts.lastDoneAt).toBeNull(); // 처리 0건 partial은 "돌았다"가 아니다(주기 도래 — 물러남이 막는다)
   });
 
-  it("429 4건 뒤 성공이면 회로가 안 걸린다(성공이 이음을 끊는다) · 요청 층 재시도도 이음에 센다", async () => {
+  it("429 4건 뒤 성공이면 회로가 안 걸린다(성공이 이음을 끊는다) · 거절된 4편은 회차 끝에 한 번 더 보내 받는다(2026-12-02) · 요청 층 재시도도 이음에 센다", async () => {
     const db = await createTestDb();
     await db.insert(papers).values(Array.from({ length: 8 }, (_, i) => ({ title: `P${i}`, s2Id: `s2-${i}` })));
     let calls = 0;
     const flaky = vi.fn(async () => { if (calls++ < 4) throw new Error(S2_429); return null; });
     const out = await createHarvestRunners(s2Fns(flaky)).s2.runRound(ctxOf(db, { intervalDays: 10 }));
-    expect(flaky).toHaveBeenCalledTimes(8);
-    expect(out.status).toBe("partial"); // 일시 실패 4건 — 회로가 아니라 격리된 실패
-    expect(out.error).toMatch(/^일시 실패 4건/);
-    expect(out.counters).toMatchObject({ failed: 4, missing: 4 });
+    expect(flaky).toHaveBeenCalledTimes(12); // 8편 + 끝에 다시 보낸 4편(s2RoundRetry)
+    expect(out.status).toBe("ok"); // 다시 보내 받았다 — 남은 일시 실패가 없다
+    expect(out.counters).toMatchObject({ failed: 0, missing: 8 });
     expect(out.counters.circuit).toBeUndefined();
     // 한 호출이 재시도 2번 끝에 429면 3건 — 두 호출이 연달아 그러면 6 ≥ 5로 걸린다.
     const db2 = await createTestDb();

@@ -128,13 +128,15 @@ export type RunFacts = { lastRunAt: Date | null; lastOkAt: Date | null; lastDone
  *                  periodicDue, 2026-10-25 후속 5). lastOkAt만 보던 동안 429 한 건으로 partial이 된 하루 주기 잡이 매시간 돌았다.
  *   backoffUntil = 회차 잡만 Task 3 jobBackoffUntil(partial·blocked 규칙 한 벌). 한 단위 잡은 null —
  *                  단위 실패는 러너의 단위 억제 몫이고(§3), 버킷 행의 failed가 잡 전체를 멈추면 안 된다.
+ *   retryPartial = JOB_META.retryPartial(S2 수확 — 2026-12-02): 부분 회차를 "돌았다"로 치지 않는다 — lastDoneAt = 마지막 ok, 그 사이 대기는
+ *                  하루 안 부분 회차 수만큼 두 배(jobBackoffUntil). 그날 못 받은 것을 그날 다시 받는다.
  */
-export function runFactsOf(rows: readonly RunFactRow[], roundRows: boolean): RunFacts {
+export function runFactsOf(rows: readonly RunFactRow[], roundRows: boolean, retryPartial = false): RunFacts {
   const newest = rows[0];
   const lastRunAt = newest ? (newest.finishedAt ?? newest.startedAt) : null;
   const lastOkAt = rows.find(isOkRun)?.startedAt ?? null;
-  const lastDoneAt = rows.find(isDoneRun)?.startedAt ?? null;
-  return { lastRunAt, lastOkAt, lastDoneAt, backoffUntil: roundRows ? jobBackoffUntil(rows) : null };
+  const lastDoneAt = rows.find(retryPartial ? isOkRun : isDoneRun)?.startedAt ?? null;
+  return { lastRunAt, lastOkAt, lastDoneAt, backoffUntil: roundRows ? jobBackoffUntil(rows, { retryPartial }) : null };
 }
 
 async function loadRunRows(db: Db, jobId: JobId): Promise<RunFactRow[]> {
@@ -154,7 +156,7 @@ async function loadRunRows(db: Db, jobId: JobId): Promise<RunFactRow[]> {
 /** 그 잡의 판정 입력 세 칸을 DB에서(판정 R39 — 화면도 이것을 부른다: `loadRunFacts(db, id, isRoundJob(JOB_REGISTRY[id]))`).
  *  버킷 잡은 backoffUntil이 늘 null이다 — 화면의 백오프 칸은 "—"(단위 억제는 데몬 메모리라 화면이 모른다). */
 export async function loadRunFacts(db: Db, jobId: JobId, roundJob: boolean): Promise<RunFacts> {
-  return runFactsOf(await loadRunRows(db, jobId), roundJob);
+  return runFactsOf(await loadRunRows(db, jobId), roundJob, JOB_META[jobId].retryPartial === true);
 }
 
 /** hasWork 전용 ctx의 손잡이 — 셈은 DB만 본다. 부르면 크게 죽어 배선 고장이 드러나게 한다. */

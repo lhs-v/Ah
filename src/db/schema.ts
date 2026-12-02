@@ -118,6 +118,11 @@ export const papers = pgTable("papers", {
   noPdfAt: timestamp("no_pdf_at"),
   // (구 citationYears 수용 곡선은 07-17 철거 — 연도 수집이 S2 부하로 07-14 제외된 뒤 레거시 잔재였다. 0019에서 컬럼 drop.)
   s2FetchedAt: timestamp("s2_fetched_at"),
+  // S2에 참고문헌 목록을 마지막으로 물은 시각(2026-12-02 · 0081 — 추가만, nullable). S2가 목록을 비워 준 논문(S2분 행 없음 — 출판사가 막은 학회·저널
+  // 논문: 12-02 비arXiv 208편 중 168편)은 여기서 30일이 지나야 다시 묻는다(src/ingest/harvest.ts referencesWanted — 인용 맥락 꽉 찬 논문 30일과 같은 꼴).
+  // 쓰기 = S2에 참고문헌을 묻는 세 곳(재수확 harvestPaper · 인입 steps.ts references · 부팅 백필 backfill-references) — 답이 0건이어도 찍는다.
+  // 0081 이전 값은 S2분 행이 없는 논문만 마지막 수확 시각으로 채웠다(그 수확이 참고문헌을 물었다). S2분 행이 있는 논문은 모름(null).
+  s2ReferencesAskedAt: timestamp("s2_references_asked_at"),
   // ── 지도 멤버십(F-1 §6.6) — 온보딩·셸빙 ──
   //   pending_entry=수집됐으나 미입장(지도 미표시·도착 라운지 체크리스트 대상) / active=지도 표시 실물
   //   / shelved=지도 렌더만 제외(DB·서재·허브·렌즈 무영향 — 통계도 무영향, 단 지도 도넛 areaCounts는

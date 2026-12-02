@@ -69,3 +69,26 @@ describe("jobBackoffUntil — job_runs 최근 행(내림차순) → 백오프 �
     expect(jobBackoffUntil([run(9, "failed"), run(8, "partial"), run(7, "failed")])).toEqual(plus(at(9), 1));
   });
 });
+
+// 2026-12-02 — S2 수확(s2·authors · JOB_META.retryPartial)은 부분 회차를 "그날 돈 것"으로 치지 않고 다시 돈다. 그 사이 대기는 하루(24시간) 안의
+// 부분 회차 수만큼 두 배(1·2·4·8·16시간) — 나쁜 날에도 하루 몇 번으로 그친다. ok 회차가 이음을 끊고, 하루보다 오래된 부분 회차는 세지 않는다.
+describe("jobBackoffUntil — retryPartial(S2 수확): 하루 안 부분 회차 수만큼 두 배", () => {
+  const day = (d: number, h: number) => new Date(Date.UTC(2026, 8, 20 + d, h));
+  const partialAt = (d: number, h: number): RunRowLite => ({ startedAt: day(d, h), finishedAt: day(d, h), status: "partial" });
+  const okAt = (d: number, h: number): RunRowLite => ({ startedAt: day(d, h), finishedAt: day(d, h), status: "ok" });
+  const opts = { retryPartial: true };
+  it("부분 1번 → +1h · 2번 → +2h · 3번 → +4h(가장 최근 부분 회차부터)", () => {
+    expect(jobBackoffUntil([partialAt(1, 9)], opts)).toEqual(plus(day(1, 9), 1));
+    expect(jobBackoffUntil([partialAt(1, 9), partialAt(1, 8)], opts)).toEqual(plus(day(1, 9), 2));
+    expect(jobBackoffUntil([partialAt(1, 9), partialAt(1, 8), partialAt(1, 6)], opts)).toEqual(plus(day(1, 9), 4));
+  });
+  it("ok 회차가 이음을 끊는다 · 하루(24시간)보다 오래된 부분 회차는 세지 않는다", () => {
+    expect(jobBackoffUntil([partialAt(1, 9), okAt(1, 8), partialAt(1, 6)], opts)).toEqual(plus(day(1, 9), 1));
+    expect(jobBackoffUntil([partialAt(1, 9), partialAt(0, 10), partialAt(0, 9)], opts)).toEqual(plus(day(1, 9), 2));
+  });
+  it("429 회로로 멈춘 부분 회차는 끝 시각부터 센다 · retryPartial이 아니면 종전대로 늘지 않는다", () => {
+    const tripped: RunRowLite = { startedAt: day(1, 9), finishedAt: plus(day(1, 9), 0.5), status: "partial", summary: { circuit: 1 } };
+    expect(jobBackoffUntil([tripped, partialAt(1, 8)], opts)).toEqual(plus(day(1, 9), 2.5));
+    expect(jobBackoffUntil([partialAt(1, 9), partialAt(1, 8), partialAt(1, 6)])).toEqual(plus(day(1, 9), 1));
+  });
+});

@@ -182,6 +182,55 @@ describe("harvestPaper — 답이 바뀔 수 없으면 참고문헌·인용 맥�
   });
 });
 
+describe("harvestPaper — 참고문헌: S2가 0편이면 묻지 않는다 · 목록을 비워 준 논문은 30일에 한 번(2026-12-02 — 인용 맥락과 같은 꼴)", () => {
+  const DAY = 86_400_000;
+  const askedAtOf = async (db: Awaited<ReturnType<typeof createTestDb>>, id: string) =>
+    (await db.select().from(papers).where(eq(papers.id, id)))[0].s2ReferencesAskedAt;
+
+  it("S2가 참고문헌 0편이라 하면 S2분 행이 없어도 묻지 않는다 — 수는 쓴다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "참고문헌 없는 보고서", s2Id: "s2-no-refs" }).returning();
+    const deps = mockDeps({ paper: vi.fn(async () => ({ ...META, referenceCount: 0 })) });
+    expect((await harvestPaper(db, deps, p.id)).refsSkipped).toBe(true);
+    expect(deps.references).not.toHaveBeenCalled();
+    const [row] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(row.referenceCount).toBe(0);
+  });
+
+  it("S2가 목록을 비워 준 논문(S2분 행 없음)은 마지막으로 물은 지 30일 안이면 묻지 않는다 — 수가 바뀌어도", async () => {
+    const db = await createTestDb();
+    const asked = new Date(Date.now() - 29 * DAY);
+    const [p] = await db.insert(papers)
+      .values({ title: "학회 논문", s2Id: "s2-elided", referenceCount: 40, s2ReferencesAskedAt: asked }).returning();
+    await db.insert(paperReferences).values({ paperId: p.id, citedTitle: "Ref from PDF", source: "pdf" as const });
+    const deps = mockDeps({ paper: vi.fn(async () => ({ ...META, referenceCount: 41 })) });
+    expect((await harvestPaper(db, deps, p.id)).refsSkipped).toBe(true);
+    expect(deps.references).not.toHaveBeenCalled();
+    expect((await askedAtOf(db, p.id))!.getTime()).toBe(asked.getTime());
+  });
+
+  it("마지막으로 물은 지 30일이 지나면 다시 묻고 그 시각을 찍는다 — S2가 또 비워 주면 PDF분은 그대로", async () => {
+    const db = await createTestDb();
+    const asked = new Date(Date.now() - 30 * DAY - 60_000);
+    const [p] = await db.insert(papers)
+      .values({ title: "학회 논문", s2Id: "s2-elided", referenceCount: 40, s2ReferencesAskedAt: asked }).returning();
+    await db.insert(paperReferences).values({ paperId: p.id, citedTitle: "Ref from PDF", source: "pdf" as const });
+    const deps = mockDeps({ references: vi.fn(async () => []) });
+    expect((await harvestPaper(db, deps, p.id)).refsSkipped).toBe(false);
+    expect(deps.references).toHaveBeenCalledTimes(1);
+    expect((await askedAtOf(db, p.id))!.getTime()).toBeGreaterThan(asked.getTime());
+    expect((await db.select().from(paperReferences).where(eq(paperReferences.paperId, p.id))).map((r) => r.source)).toEqual(["pdf"]);
+  });
+
+  it("물을 때마다 시각을 찍는다 — 물은 적 없는 논문은 수와 무관하게 묻는다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", s2Id: "s2-seed", referenceCount: 40 }).returning();
+    const deps = mockDeps();
+    expect((await harvestPaper(db, deps, p.id)).refsSkipped).toBe(false);
+    expect(await askedAtOf(db, p.id)).toBeInstanceOf(Date);
+  });
+});
+
 describe("harvestPaper — 인용 맥락: 피인용 0편은 묻지 않는다 · 꽉 찬 논문은 30일에 한 번(2026-11-25 S2 429)", () => {
   const DAY = 86_400_000;
   /** 꽉 찬(RECEPTION_LIMIT) 맥락 행 — at = 그 행을 받은 시각(created_at). */
@@ -406,6 +455,57 @@ describe("harvestBatch — 계량 묶음 선조회(deps.batch)", () => {
     const report = await harvestBatch(db, mockDeps({ batch }), 10, { shouldStop: () => true });
     expect(batch).not.toHaveBeenCalled();
     expect(report.done).toBe(0);
+  });
+});
+
+describe("harvestBatch — 회차 끝 다시 보내기(2026-12-02 — 저자 수확과 한 규칙 s2RoundRetry)", () => {
+  /** 오래된 순 a → b → c로 줄 서는 논문 셋(수확 시각 2020-01-01·02·03). */
+  async function threePapers() {
+    const db = await createTestDb();
+    const ps = await db.insert(papers).values(["a", "b", "c"].map((k, i) => (
+      { title: k.toUpperCase(), s2Id: `s2-${k}`, s2FetchedAt: new Date(Date.UTC(2020, 0, 1 + i)) }
+    ))).returning();
+    const idOf = (k: string) => ps.find((p) => p.s2Id === `s2-${k}`)!.id;
+    return { db, idOf };
+  }
+  const rejected = () => new Error("Semantic Scholar 429: slow");
+
+  it("S2가 거절한 논문은 뒤 논문을 다 본 뒤 끝에 한 번 더 — 통과하면 그날 받는다(실패로 남지 않는다)", async () => {
+    const { db, idOf } = await threePapers();
+    let n = 0;
+    const paperFn = vi.fn(async (s2Id: string) => { if (s2Id === "s2-a" && n++ === 0) throw rejected(); return { ...META, s2Id }; });
+    const report = await harvestBatch(db, mockDeps({ paper: paperFn }), 10);
+    expect(paperFn.mock.calls.map((c) => c[0])).toEqual(["s2-a", "s2-b", "s2-c", "s2-a"]);
+    expect([report.done, report.failed.length]).toEqual([3, 0]);
+    const [a] = await db.select().from(papers).where(eq(papers.id, idOf("a")));
+    expect(a.s2FetchedAt!.getUTCFullYear()).toBeGreaterThan(2020);
+  });
+
+  it("회차의 마지막 S2 요청이 거절이면 다시 보내지 않는다 — S2가 아직 조이는 중", async () => {
+    const { db, idOf } = await threePapers();
+    const paperFn = vi.fn(async (s2Id: string) => { if (s2Id !== "s2-a") throw rejected(); return { ...META, s2Id }; });
+    const report = await harvestBatch(db, mockDeps({ paper: paperFn }), 10);
+    expect(paperFn.mock.calls.map((c) => c[0])).toEqual(["s2-a", "s2-b", "s2-c"]);
+    expect(report.failed.map((f) => f.id)).toEqual([idOf("b"), idOf("c")]);
+  });
+
+  it("S2 거절이 아닌 실패(결정적 — 400 등)는 다시 보내지 않는다", async () => {
+    const { db, idOf } = await threePapers();
+    const paperFn = vi.fn(async (s2Id: string) => {
+      if (s2Id === "s2-a") throw new Error("Semantic Scholar 400: bad request"); return { ...META, s2Id };
+    });
+    const report = await harvestBatch(db, mockDeps({ paper: paperFn }), 10);
+    expect(paperFn.mock.calls.map((c) => c[0])).toEqual(["s2-a", "s2-b", "s2-c"]);
+    expect(report.failed.map((f) => f.id)).toEqual([idOf("a")]);
+  });
+
+  it("끝에 다시 보낸 논문이 또 거절되면 거기서 그친다 — 남은 것은 실패로 남아 다음 회차 머리", async () => {
+    const { db, idOf } = await threePapers();
+    const paperFn = vi.fn(async (s2Id: string) => { if (s2Id !== "s2-c") throw rejected(); return { ...META, s2Id }; });
+    const report = await harvestBatch(db, mockDeps({ paper: paperFn }), 10);
+    expect(paperFn.mock.calls.map((c) => c[0])).toEqual(["s2-a", "s2-b", "s2-c", "s2-a"]);
+    expect(report.failed.map((f) => f.id).sort()).toEqual([idOf("a"), idOf("b")].sort());
+    expect(report.done).toBe(1);
   });
 });
 

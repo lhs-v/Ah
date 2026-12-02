@@ -27,7 +27,8 @@ export function isOkRun(r: Pick<JobRunRow, "status" | "finishedAt">): boolean {
 
 /** 주기 판정이 "돌았다"고 치는 회차(2026-10-25 후속 5) = 성공(isOkRun) ∪ 종결된 partial 중 **처리 1건 이상**(unit_count ≥ 1 —
  *  회차 잡의 처리 수: s2 = 채움+재수확 · authors = 갱신 저자 · github = 측정 저장소). 처리 0건 partial(전부 실패)은 세지 않는다 —
- *  다음 회차를 하루 미룰 이유가 없고, 그 사이 대기는 백오프(partial 1단계·S2 429 회로)가 건다. 소비자는 state.ts runFactsOf(lastDoneAt). */
+ *  다음 회차를 하루 미룰 이유가 없고, 그 사이 대기는 백오프(partial 1단계·S2 429 회로)가 건다. 소비자는 state.ts runFactsOf(lastDoneAt).
+ *  (2026-12-02) S2 수확(JOB_META.retryPartial — s2·authors)에는 쓰지 않는다 — runFactsOf가 ok만 세어 부분 회차를 그날 다시 돌린다. */
 export function isDoneRun(r: Pick<JobRunRow, "status" | "finishedAt"> & { unitCount?: number }): boolean {
   return isOkRun(r) || (r.status === "partial" && r.finishedAt != null && (r.unitCount ?? 0) >= 1);
 }

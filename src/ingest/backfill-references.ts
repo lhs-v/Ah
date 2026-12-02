@@ -44,6 +44,8 @@ export async function backfillMissingReferences(
   for (const t of targets) {
     try {
       const items = await fetchRefs(t.s2Id!);
+      // 물은 시각 — 0건이어도(재수확의 30일 간격 기준 — harvest.ts referencesWanted).
+      await db.update(papers).set({ s2ReferencesAskedAt: new Date() }).where(eq(papers.id, t.id));
       if (items.length > 0) {
         await db.delete(paperReferences).where(eq(paperReferences.paperId, t.id));
         await db.insert(paperReferences).values(items.map((i) => ({ ...i, paperId: t.id, source: "s2" as const })));

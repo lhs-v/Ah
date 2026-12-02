@@ -336,6 +336,23 @@ describe("runFactsOf · pausedProviders (순수)", () => {
     expect(runFactsOf([], true)).toEqual({ lastRunAt: null, lastOkAt: null, lastDoneAt: null, backoffUntil: null });
   });
   // 2026-10-25 후속 5 — s2·authors(주기 1일)가 429 한 건으로 partial이 되면 lastOkAt이 안 움직여 매시간 "도래"였다.
+  // 2026-12-02 사용자 "2번은 개선해주고" — S2 수확(s2·authors)은 S2 거절로 못 받은 것이 남은 부분 회차를 "그날 돈 것"으로 치지 않는다.
+  it("retryPartial(S2 수확): 처리 1건 이상 partial도 '돌았다'가 아니다 — lastDoneAt = 마지막 ok · 물러남이 끝나면 그날 다시 돈다", () => {
+    expect([JOB_META.s2.retryPartial, JOB_META.authors.retryPartial]).toEqual([true, true]);
+    const s2 = { meta: JOB_META.s2, policy: { intervalDays: null } as EffectiveJobPolicy };
+    const done = (n: number, status: JobRunStatus, h: number): RunFactRow => ({ ...row(h, status), unitCount: n });
+    const p5 = [done(5, "partial", 2), done(3, "ok", 30)];
+    const facts = runFactsOf(p5, true, true);
+    expect(facts).toMatchObject({ lastOkAt: ago(30), lastDoneAt: ago(30) });
+    expect(facts.backoffUntil).toEqual(new Date(ago(2).getTime() + H)); // 하루 안 부분 1번 → 1시간
+    expect(periodicDue({ ...s2, ...facts }, NOW)).toBe(true); // 주기는 도래 — 대기는 물러남 몫
+    // 끝까지 받은 ok 회차가 하루를 다시 센다
+    const ok = runFactsOf([done(4, "ok", 1), ...p5], true, true);
+    expect([ok.lastDoneAt, ok.backoffUntil]).toEqual([ago(1), null]);
+    expect(periodicDue({ ...s2, ...ok }, NOW)).toBe(false);
+    // 다른 잡(retryPartial 아님)은 종전대로 — 처리 1건 이상 partial이 "돌았다"
+    expect(runFactsOf(p5, true).lastDoneAt).toEqual(ago(2));
+  });
   it("주기 판정은 lastDoneAt(ok ∪ 처리 1건 이상 partial) — partial(5건) → 1일 뒤 · partial(0건) → 곧바로 · ok → 1일", () => {
     const s2 = { meta: JOB_META.s2, policy: { intervalDays: null } as EffectiveJobPolicy };
     const done = (n: number, status: JobRunStatus, h: number): RunFactRow => ({ ...row(h, status), unitCount: n });

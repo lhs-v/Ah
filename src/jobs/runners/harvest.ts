@@ -53,6 +53,7 @@ import {
   DEFAULT_CAPTURE_DEPS, RECAPTURE_PER_ROUND, countRecaptureBacklog, recaptureTransient, type CaptureDeps, type RecaptureReport,
 } from "@/capture/capture";
 import { formatRunError } from "@/ops/job-runs";
+import { isTransientHarvestError } from "@/ingest/transient-error";
 import { TARGET_MAX_AGE_DAYS, countDueTargets, countTargets, dueCutoff, roundSizeFor } from "@/jobs/coverage";
 import { JOB_META } from "@/jobs/registry-meta";
 import type { HarvestJobId, JobCtx, JobRunners, RoundResult } from "@/jobs/runners/types";
@@ -167,20 +168,8 @@ export const REAL_HARVEST_FNS: HarvestFns = {
 };
 
 // ─── 판정 ──────────────────────────────────────────────────────────────────
-/** HTTP 상태 토큰 — 실 클라이언트가 던지는 형식에 고정한다: s2Get `Semantic Scholar <status>: <body>`,
- *  cwcGet `CWC <status>: <body>`, conferences getJson `HTTP <status> <url>`. 응답 본문(body)에 섞인 숫자·
- *  "rate limit" 같은 말로 판정이 흔들리지 않게, 상태 토큰이 있으면 **그 상태만** 본다(429·5xx — 520~529 포함). */
-const STATUS_TOKEN = /(?:Semantic Scholar|CWC|HTTP) (\d{3})\b/;
-/** 상태 토큰이 없는 실패(연결 자체가 안 됨)의 네트워크 어휘 — undici `fetch failed`·Node 소켓 오류 코드·타임아웃. */
-const NETWORK = /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|UND_ERR_[A-Z_]+|socket hang up|TimeoutError|timed out/;
-export function isTransientHarvestError(msg: string): boolean {
-  const status = STATUS_TOKEN.exec(msg);
-  if (status) {
-    const code = Number(status[1]);
-    return code === 429 || (code >= 500 && code <= 599);
-  }
-  return NETWORK.test(msg);
-}
+// 일시 실패 판정은 수확 반복문(회차 끝 다시 보내기)과 한 벌이라 ingest로 옮겼다(2026-12-02) — 이름은 여기서도 그대로 낸다.
+export { isTransientHarvestError };
 /** 격리된 실패 목록 → partial 사유(일시적인 것이 없으면 null). */
 export function partialReason(errors: readonly string[]): string | null {
   const t = errors.filter(isTransientHarvestError);
