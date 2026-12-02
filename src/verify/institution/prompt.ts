@@ -26,7 +26,8 @@ import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitution
 import { institutionTrajectory } from "@/institutions/trajectory";
 import { loadInstitutionContext, resolveMerged } from "@/institutions/rebuild";
 import { nameCandidateMatcher } from "@/institutions/same-name";
-import { institutionFamily } from "@/institutions/family";
+import { institutionFamily, libraryMembersOf } from "@/institutions/family";
+import { VIA_RANK } from "@/institutions/display";
 import { aliasOccurrences, isUnused } from "@/institutions/occurrences";
 import { loadPaperAnchors } from "@/anchors/load";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
@@ -149,17 +150,29 @@ async function libraryMaterial(db: Db, id: string) {
   const trajBlock = byYear.size === 0 ? "(없음)" : [...byYear.entries()].sort(([a], [b]) => cmpStr(a, b))
     .map(([year, cells]) => `- ${year}: ${cells.sort((x, y) => y.count - x.count || cmpStr(x.label, y.label)).map((c) => `${c.label} ${c.count}`).join(" · ")}`).join("\n");
   const topBlock = snap.topAuthors.length === 0 ? "(없음)" : snap.topAuthors.map((a) => `- ${a.name} (${a.papers}편)`).join("\n");
-  const lib = await db.select({ id: papers.id, title: papers.title, date: papers.publicationDate, venue: papers.venue, via: paperInstitutions.via, authorCount: paperInstitutions.authorCount })
+  // 서재 논문 = 기관의 서재 논문 한 벌(family.ts libraryMembersOf — 산하를 둔 기관은 산하 기관 논문까지 · 2026-12-02 전엔 직접 링크만 실어
+  //   Google 글이 페이지 53편 중 16편으로 쓰였다). 한 논문이 구성원 둘에 걸리면 한 줄 — 근거는 가장 앞선 것(VIA_RANK · 기관 상세와 같은 규칙),
+  //   산하 기관으로 이어진 줄은 그 기관 이름을 붙인다.
+  const family = institutionFamily(institutionCtx.insts);
+  const members = libraryMembersOf(family, id);
+  const linkRows = await db.select({ id: papers.id, title: papers.title, date: papers.publicationDate, venue: papers.venue, via: paperInstitutions.via, authorCount: paperInstitutions.authorCount, member: paperInstitutions.institutionId })
     .from(paperInstitutions).innerJoin(papers, eq(papers.id, paperInstitutions.paperId))
-    .where(eq(paperInstitutions.institutionId, id))
-    .orderBy(sql`${papers.publicationDate} asc nulls last`, asc(papers.title));
+    .where(inArray(paperInstitutions.institutionId, members))
+    .orderBy(sql`${papers.publicationDate} asc nulls last`, asc(papers.title), asc(papers.id));
+  const byPaper = new Map<string, (typeof linkRows)[number]>();
+  for (const r of linkRows) {
+    const cur = byPaper.get(r.id);
+    if (cur == null || VIA_RANK[r.via] < VIA_RANK[cur.via]) byPaper.set(r.id, r);
+  }
+  const lib = [...byPaper.values()];
+  const memberNote = (m: string) => (m === id ? "" : ` · ${institutionCtx.insts.get(m)?.name ?? m}`);
   const libBlock = lib.length === 0 ? "(없음)" : lib.map((p, i) =>
-    `[${i + 1}] ${p.title?.trim() || "(제목 없음)"} (${yearStr(p.date) ?? "연도 미상"}${p.venue ? ` · ${p.venue}` : ""}) · ${viaNote(p.via, p.authorCount)}`).join("\n");
+    `[${i + 1}] ${p.title?.trim() || "(제목 없음)"} (${yearStr(p.date) ?? "연도 미상"}${p.venue ? ` · ${p.venue}` : ""}) · ${viaNote(p.via, p.authorCount)}${memberNote(p.member)}`).join("\n");
 
   // ③ 유입·유출 요약 — 기관 페이지 ⑧과 같은 행(movement.ts flowsOf: 접기 none·꼬리 포함, 산하를 둔 기관은 계열 단위).
   //    상대 기관별 수는 **서로 다른 저자**(moversByPair — 같은 사람이 같은 쌍을 두 번 옮겨도 1명. 전엔 이동 건수였다).
   const moves = await institutionMovements(db, { fold: "none", tail: true }, institutionCtx);
-  const { inbound, outbound } = flowsOf(moves, id, institutionFamily(institutionCtx.insts));
+  const { inbound, outbound } = flowsOf(moves, id, family);
   const nameOf = (id: string) => institutionCtx.insts.get(id)?.name ?? id;
   // 이 기관 쪽 끝을 이 기관 하나로 놓고(계열이면 구성원 여럿이 한 줄) 상대 기관별 쌍으로 센다 — 이름은 이동 순(저자 slug 순) 첫 등장.
   const summarize = (list: InstitutionMove[], side: "fromId" | "toId"): string => {

@@ -7,7 +7,8 @@
  *      정렬을 SQL이 아니라 JS에서 하는 이유: raw는 임의 문자열(공백·대소문자·비라틴)이라 DB collation과 코드유닛이 갈릴 수 있다 — 결정론이 우선.
  *      등장이 다시 생기면(재수확·소속 읽기) 다음 select가 그대로 집는다 — 행은 pending으로 남아 있다.
  *   2. 갱신 — checked ∧ requested ∧ merged null ∧ attempts<3, requested asc → slug asc → refresh
- *   3. 최초 — 서재 편수(paper_institutions) ≥ INSTITUTION_ENTITY_MIN_PAPERS ∧ checked null ∧ merged null ∧ attempts<3, 편수 desc → slug asc → initial
+ *   3. 최초 — 서재 편수 ≥ INSTITUTION_ENTITY_MIN_PAPERS ∧ checked null ∧ merged null ∧ attempts<3, 편수 desc → slug asc → initial.
+ *      서재 편수 = 기관의 서재 논문 한 벌(family.ts libraryMembersOf — 산하를 둔 기관은 계열 distinct · 2026-12-02 전엔 직접 링크)
  *   4. 내 서재에서 다시 쓰기(2026-11-27 — 사용자 "기관 관련해서도 동일하게 개선해줘" · 저자 select 버킷 5 동형) — checked ∧ merged null ∧ attempts<3 ∧
  *      서재 편수 ≥ 3 ∧ 마지막 LLM 검토 뒤 서재 논문이 붙음(review-baseline newSinceReview) ∧ usage가 잠기지 않음, 새 논문이 많은 순 → slug asc → library
  *      (usage 절만 다시 쓰는 짧은 회차 — 소개·링크는 버튼 갱신의 일). 검토가 한 번도 없으면 아니다(첫 절은 최초 버킷).
@@ -16,8 +17,8 @@
  * 상수는 schema.ts 한 원천(D21: T6 별칭 표 배지 "자동 처리 3회 실패"·institutionAliasSummary가 같은 값을 import. 여기 재선언 금지).
  */
 import { createHash } from "node:crypto";
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, sql, type SQL } from "drizzle-orm";
-import { INSTITUTION_ENTITY_MIN_PAPERS, INSTITUTION_PROMOTE_BATCH, INSTITUTION_VERIFY_MAX_ATTEMPTS, institutionAliases, institutions, paperInstitutions } from "@/db/schema";
+import { and, eq, gte, isNull, lt } from "drizzle-orm";
+import { INSTITUTION_ENTITY_MIN_PAPERS, INSTITUTION_PROMOTE_BATCH, INSTITUTION_VERIFY_MAX_ATTEMPTS, institutionAliases, institutions } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { VerifierSelection } from "@/verify/verifier";
 import { aliasOccurrences, isUnused } from "@/institutions/occurrences";
@@ -60,17 +61,11 @@ export async function aliasesAwaitingUser(db: Db): Promise<(typeof institutionAl
   return rows.filter((r) => !isUnused(occ.get(r.raw)));
 }
 
-/** 서재 편수 — 상관 서브쿼리(paper_institutions 카운트). 최초 버킷 술어·정렬·반환 셋 다 이 식. */
-const libraryCount = sql<number>`(select count(*) from ${paperInstitutions} where ${paperInstitutions.institutionId} = ${institutions.id})`;
-
-/** 버킷 4 후보(머리주석 4) — 마지막 LLM 검토 뒤 이 기관 소속 서재 논문이 붙은 기관, 새 논문이 많은 순 → slug asc(review-baseline 한 자리 — 저자 select 동형). */
-async function libraryDue(db: Db, cols: { id: typeof institutions.id; slug: typeof institutions.slug; libraryPaperCount: SQL<number> }, notMerged: SQL, attemptsOk: SQL) {
-  const rows = await db.select(cols).from(institutions)
-    .where(and(isNotNull(institutions.profileCheckedAt), notMerged, attemptsOk, sql`${libraryCount} >= ${INSTITUTION_ENTITY_MIN_PAPERS}`));
+/** 버킷 4 후보(머리주석 4) — 마지막 LLM 검토 뒤 이 기관 서재 논문이 붙은 기관, 새 논문이 많은 순 → slug asc(review-baseline 한 자리 — 저자 select 동형). */
+async function libraryDue(db: Db, rows: ProfileRow[], papersOf: Map<string, string[]>): Promise<ProfileRow[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
-  const [papersOf, baselines, sections] = await Promise.all([
-    loadLibraryPaperIds(db, "institution", ids),
+  const [baselines, sections] = await Promise.all([
     loadLlmReviewBaselines(db, "institution", ids),
     loadEntitySections(db, "institution", ids),
   ]);
@@ -85,6 +80,8 @@ async function libraryDue(db: Db, cols: { id: typeof institutions.id; slug: type
     .map((x) => x.row);
 }
 
+type ProfileRow = { id: string; slug: string; libraryPaperCount: number };
+
 export async function selectInstitutionTargets(db: Db, limit: number): Promise<VerifierSelection<InstitutionTarget>> {
   // ① 승격 묶음
   const pending = await db.select({ raw: institutionAliases.raw }).from(institutionAliases)
@@ -97,25 +94,29 @@ export async function selectInstitutionTargets(db: Db, limit: number): Promise<V
     batches.push({ mode: "promote", batchId: promoteBatchId(chunk), raws: chunk });
   }
 
-  // ②③ 프로필
-  const cols = { id: institutions.id, slug: institutions.slug, libraryPaperCount: sql<number>`(${libraryCount})::int` };
-  const attemptsOk = lt(institutions.verifyAttempts, INSTITUTION_VERIFY_MAX_ATTEMPTS);
-  const notMerged = isNull(institutions.mergedIntoId);
-  const refreshRows = await db.select(cols).from(institutions)
-    .where(and(isNotNull(institutions.profileCheckedAt), isNotNull(institutions.profileRefreshRequestedAt), notMerged, attemptsOk))
-    .orderBy(asc(institutions.profileRefreshRequestedAt), asc(institutions.slug));
-  const initialRows = await db.select(cols).from(institutions)
-    .where(and(sql`${libraryCount} >= ${INSTITUTION_ENTITY_MIN_PAPERS}`, isNull(institutions.profileCheckedAt), notMerged, attemptsOk))
-    .orderBy(desc(libraryCount), asc(institutions.slug));
+  // ②③④ 프로필 — 서재 편수는 기관의 서재 논문 한 벌(review-baseline loadLibraryPaperIds → family.ts libraryMembersOf: 산하를 둔 기관은
+  //   계열 distinct)로 센다(2026-12-02 — 전엔 직접 링크 상관 서브쿼리라 직접 1편·계열 5편인 Adobe가 첫 프로필 대상이 아니었다). 계열 셈은
+  //   흡수·상위 사슬을 JS로 푸는 일이라(family.ts topOf) SQL 술어로 못 쓴다 — 흡수되지 않은 기관 전량을 읽어 JS에서 거른다.
+  const rows = await db.select({
+    id: institutions.id, slug: institutions.slug, checkedAt: institutions.profileCheckedAt,
+    requestedAt: institutions.profileRefreshRequestedAt, attempts: institutions.verifyAttempts,
+  }).from(institutions).where(isNull(institutions.mergedIntoId));
+  const papersOf = await loadLibraryPaperIds(db, "institution", rows.map((r) => r.id));
+  const live = rows.filter((r) => r.attempts < INSTITUTION_VERIFY_MAX_ATTEMPTS)
+    .map((r) => ({ ...r, libraryPaperCount: papersOf.get(r.id)?.length ?? 0 }));
+  const refreshRows = live.filter((r) => r.checkedAt != null && r.requestedAt != null)
+    .sort((a, b) => a.requestedAt!.getTime() - b.requestedAt!.getTime() || cmpStr(a.slug, b.slug));
+  const initialRows = live.filter((r) => r.checkedAt == null && r.libraryPaperCount >= INSTITUTION_ENTITY_MIN_PAPERS)
+    .sort((a, b) => b.libraryPaperCount - a.libraryPaperCount || cmpStr(a.slug, b.slug));
+  const libraryRows = await libraryDue(db, live.filter((r) => r.checkedAt != null && r.libraryPaperCount >= INSTITUTION_ENTITY_MIN_PAPERS), papersOf);
 
   const seen = new Set<string>();
   const profiles: InstitutionTarget[] = [];
-  const libraryRows = await libraryDue(db, cols, notMerged, attemptsOk);
-  for (const [rows, mode] of [[refreshRows, "refresh"], [initialRows, "initial"], [libraryRows, "library"]] as const) {
-    for (const r of rows) {
+  for (const [list, mode] of [[refreshRows, "refresh"], [initialRows, "initial"], [libraryRows, "library"]] as const) {
+    for (const r of list) {
       if (seen.has(r.id)) continue;
       seen.add(r.id);
-      profiles.push({ mode, institutionId: r.id, slug: r.slug, libraryPaperCount: Number(r.libraryPaperCount) });
+      profiles.push({ mode, institutionId: r.id, slug: r.slug, libraryPaperCount: r.libraryPaperCount });
     }
   }
   return { autoApprove: [], autoReject: [], verify: [...batches, ...profiles].slice(0, Math.max(0, limit)) };

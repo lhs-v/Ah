@@ -137,7 +137,7 @@ export default async function InstitutionDetailPage(props: {
         definition={detail.description.text}
         usage={detail.sections.usage?.text ?? null}
         asOf={libraryReview && { ...libraryReview, locked: detail.sections.usage?.lockedAt != null }}
-        absent={detail.description.text ? null : introNoneText(detail.paperCount, INSTITUTION_ENTITY_MIN_PAPERS)}
+        absent={detail.description.text ? null : introNoneText(detail.libraryPaperCount, INSTITUTION_ENTITY_MIN_PAPERS)}
       />
 
       <TrajectoryBars name={xs} trajectory={trajectory} areaMeta={detail.areaMeta} />

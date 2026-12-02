@@ -15,6 +15,8 @@
  * 순수(DB 0) — 기관 전량 맵(rebuild.ts loadInstitutionsById)을 받는다. 같은 맵이면 한 번만 계산한다(WeakMap — 한 요청 안에서 여러 자리가
  * 같은 맵을 넘긴다. 맵은 읽은 뒤 고치지 않는다는 것이 InstitutionPreload의 약속이다).
  */
+import { inArray } from "drizzle-orm";
+import { paperInstitutions } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { cmpStr } from "@/lib/cmp";
 import { loadInstitutionsById, resolveMerged, type InstitutionRow } from "./rebuild";
@@ -81,6 +83,35 @@ export function institutionFamily(insts: ReadonlyMap<string, InstitutionRow>): I
 /** 기관 전량을 읽어 계열을 세운다 — 같은 요청에서 이미 읽은 맵(InstitutionPreload.insts)이 있으면 넘긴다. */
 export async function loadInstitutionFamily(db: Db, insts?: Map<string, InstitutionRow>): Promise<InstitutionFamily> {
   return institutionFamily(insts ?? (await loadInstitutionsById(db)));
+}
+
+/**
+ * 기관의 서재 논문을 이루는 구성원 — 산하를 둔 계열 맨 위면 계열 구성원 전부, 그 밖(잎·산하 기관)은 자기 하나. 페이지 머리 기본 범위(계열)와
+ * 같은 묶음이다. "기관의 서재 논문"은 이 하나로 센다(2026-12-02 — 사용자 "파편화는 어떻게 할 건데"): 기관 상세·검증기 선별(첫 프로필 문턱)·
+ * "내 서재에서" 글 재료·다시 쓰기 판단·"언제 기준" 줄·스냅샷(관리 칸 "달라진 것")·해마다 영역·홈 소식 카드. 전엔 이 중 페이지만 계열이고
+ * 나머지는 직접 링크라, 글이 있는 91곳 중 11곳에서 글과 페이지가 다른 묶음을 봤다(Google 글 재료 16편 / 페이지 53편).
+ * 직접 편수는 이름을 붙여 보이는 자리(산하 기관 블록·팔레트 "계열 전체 N편 · 직접 M편")에만 남는다.
+ */
+export function libraryMembersOf(family: InstitutionFamily, id: string): string[] {
+  return family.isParent(id) ? family.membersOf(id) : [id];
+}
+
+/** 기관마다 서재 논문 id(distinct · 코드유닛 순) — libraryMembersOf의 링크 합. 링크가 없는 기관은 맵에 없다(호출자가 []로 읽는다). */
+export async function loadInstitutionLibraryPaperIds(db: Db, ids: readonly string[], insts?: Map<string, InstitutionRow>): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  if (ids.length === 0) return out;
+  const family = await loadInstitutionFamily(db, insts);
+  const membersOf = new Map(ids.map((id) => [id, libraryMembersOf(family, id)] as const));
+  const all = [...new Set([...membersOf.values()].flat())];
+  const rows = await db.select({ institutionId: paperInstitutions.institutionId, paperId: paperInstitutions.paperId })
+    .from(paperInstitutions).where(inArray(paperInstitutions.institutionId, all));
+  const byInst = new Map<string, string[]>();
+  for (const r of rows) byInst.set(r.institutionId, [...(byInst.get(r.institutionId) ?? []), r.paperId]);
+  for (const [id, members] of membersOf) {
+    const set = new Set(members.flatMap((m) => byInst.get(m) ?? []));
+    if (set.size > 0) out.set(id, [...set].sort(cmpStr));
+  }
+  return out;
 }
 
 export type PaperLink = { paperId: string; institutionId: string };

@@ -10,7 +10,8 @@
  */
 import { inArray } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { paperAuthors, paperInstitutions, paperMethods, paperTasks } from "@/db/schema";
+import { paperAuthors, paperMethods, paperTasks } from "@/db/schema";
+import { loadLibraryPaperIds } from "@/classify/review-baseline";
 import { loadPaperAnchors, type AnchorsView } from "@/anchors/load";
 import { dominantAnchorKey, entityAnchorShare } from "@/anchors/distribution";
 import { cmpStr } from "@/lib/cmp";
@@ -124,9 +125,9 @@ export async function linkedPaperIds(db: Db, kind: LinkKind, ids: readonly strin
         .where(inArray(paperAuthors.authorId, unique));
       break;
     case "institution":
-      rows = await db.select({ id: paperInstitutions.institutionId, paperId: paperInstitutions.paperId }).from(paperInstitutions)
-        .where(inArray(paperInstitutions.institutionId, unique));
-      break;
+      // 기관의 서재 논문 한 벌(review-baseline → family.ts libraryMembersOf — 산하를 둔 기관은 계열 distinct · 2026-12-02 전엔 직접 링크라
+      //   카드의 "논문 N편"이 카드가 여는 기관 페이지의 머리 수와 달랐다). 이미 정렬된 목록이라 아래 정렬과 같은 순서다.
+      return loadLibraryPaperIds(db, "institution", unique);
   }
   for (const r of rows) {
     const arr = out.get(r.id) ?? [];

@@ -32,12 +32,13 @@ export function foldsIntoAny(raws: readonly string[], aliasMap: ReadonlyMap<stri
   });
 }
 
+/** institution: 기관 하나(foldsInto) 또는 구성원 묶음(foldsIntoAny — 산하를 둔 기관의 서재 논문 한 벌, family.ts libraryMembersOf · 스냅샷). */
 export function institutionAuthorCounts<R extends InstitutionAuthorInputRow>(
-  rows: readonly R[], aliasMap: ReadonlyMap<string, string>, institutionId: string,
+  rows: readonly R[], aliasMap: ReadonlyMap<string, string>, institution: string | ReadonlySet<string>,
 ): { row: R; papers: number }[] {
   const per = new Map<string, { row: R; papers: number }>();
   for (const r of rows) {
-    if (!foldsInto(r.affiliations, aliasMap, institutionId)) continue;
+    if (typeof institution === "string" ? !foldsInto(r.affiliations, aliasMap, institution) : !foldsIntoAny(r.affiliations, aliasMap, institution)) continue;
     const cur = per.get(r.authorId);
     if (cur) cur.papers += 1;
     else per.set(r.authorId, { row: r, papers: 1 });

@@ -9,7 +9,8 @@
  * 순수 함수(newSinceReview) + 기준선 로더(loadLlmReviewBaselines) + 저자·기관 서재 재료(loadLibraryPaperIds) + 둘을 묶은 페이지용 한 건(libraryReviewOf).
  */
 import { and, desc, eq, inArray } from "drizzle-orm";
-import { entityRevisions, paperAuthors, paperInstitutions } from "@/db/schema";
+import { entityRevisions, paperAuthors } from "@/db/schema";
+import { loadInstitutionLibraryPaperIds } from "@/institutions/family";
 import { cmpStr } from "@/lib/cmp";
 import type { Db } from "@/db/client";
 import type { EntityKind } from "./entity-description";
@@ -69,15 +70,15 @@ export async function loadLlmReviewBaselines(db: Db, kind: EntityKind, ids?: rea
 }
 
 /**
- * 서재 재료 — 저자는 저자 링크(paper_authors), 기관은 기관 링크(paper_institutions 직접 — 산하 접기 없음). "내 서재에서" 다시 쓰기의 선별(검증기 library 버킷)과
- * 페이지의 "언제 기준" 줄이 같은 집합을 센다(검증기 apply가 이력에 남기는 reviewedPaperIds와도 같은 표). id 순으로 정렬해 돌려준다.
+ * 서재 재료 — 저자는 저자 링크(paper_authors), 기관은 기관의 서재 논문 한 벌(institutions/family.ts libraryMembersOf — 산하를 둔 기관은 산하 기관
+ * 논문까지 합친 계열, 그 밖은 자기 링크 · 2026-12-02 전엔 직접 링크만 셌다). "내 서재에서" 다시 쓰기의 선별(검증기 library 버킷)과 페이지의
+ * "언제 기준" 줄이 같은 집합을 센다(검증기 apply가 이력에 남기는 reviewedPaperIds와도 같은 표). id 순으로 정렬해 돌려준다.
  */
 export async function loadLibraryPaperIds(db: Db, kind: "author" | "institution", ids: readonly string[]): Promise<Map<string, string[]>> {
+  if (kind === "institution") return loadInstitutionLibraryPaperIds(db, ids);
   const out = new Map<string, string[]>();
   if (ids.length === 0) return out;
-  const rows = kind === "author"
-    ? await db.select({ id: paperAuthors.authorId, paperId: paperAuthors.paperId }).from(paperAuthors).where(inArray(paperAuthors.authorId, [...ids]))
-    : await db.select({ id: paperInstitutions.institutionId, paperId: paperInstitutions.paperId }).from(paperInstitutions).where(inArray(paperInstitutions.institutionId, [...ids]));
+  const rows = await db.select({ id: paperAuthors.authorId, paperId: paperAuthors.paperId }).from(paperAuthors).where(inArray(paperAuthors.authorId, [...ids]));
   for (const r of rows) out.set(r.id, [...(out.get(r.id) ?? []), r.paperId]);
   for (const list of out.values()) list.sort(cmpStr);
   return out;

@@ -47,7 +47,7 @@ import {
 import { computeOverlap } from "@/verify/author/local-evidence";
 import { aliasKey, loadAliasMap, loadInstitutionsById, type InstitutionPreload, type InstitutionRow } from "@/institutions/rebuild";
 import { flowsOf, institutionMovements, type InstitutionMove } from "@/institutions/movement";
-import { familyPaperSets, institutionFamily } from "@/institutions/family";
+import { familyPaperSets, institutionFamily, libraryMembersOf } from "@/institutions/family";
 import { VIA_RANK } from "@/institutions/display";
 import { aliasOccurrences, isUnused } from "@/institutions/occurrences";
 import { institutionTrajectory } from "@/institutions/trajectory";
@@ -1248,8 +1248,10 @@ export type InstitutionDetail = {
   profileSnapshotAtRefresh: InstitutionProfileSnapshot | null; // D19 diff의 base(저장값끼리 비교는 금지 — page가 라이브와 뺀다)
   description: ResolvedDescription;
   sections: EntitySectionEntry; // 페이지가 loadEntityHistory에 그대로 넘긴다(이중 로드 회피 — 저자 동형)
-  /** 그 기관 자신의 링크 수(직접) — 산하를 둔 기관의 계열 전체는 family.paperCount */
+  /** 그 기관 자신의 링크 수(직접) — 산하를 둔 기관의 계열 전체는 family.paperCount. 이름을 붙여 보이는 자리(산하 기관 블록 "직접 M편")에만 쓴다. */
   paperCount: number; authorCount: number; latestYear: string | null;
+  /** 기관의 서재 논문 수 — 한 벌(family.ts libraryMembersOf: 산하를 둔 기관은 계열 distinct, 그 밖은 직접). 첫 프로필 문턱·소개 없음 문구가 이 수다. */
+  libraryPaperCount: number;
   libraryPapers: InstitutionPaperRow[];
   /** 산하를 둔 계열 맨 위면 계열 재료, 아니면 null(잎은 그대로) */
   family: InstitutionFamilyDetail | null;
@@ -1325,7 +1327,7 @@ export async function institutionDetail(db: Db, slug: string, view?: AnchorsView
   // 계열 한 규칙(family.ts) — 산하를 둔 계열 맨 위면 헤더·논문 목록·유입·유출이 계열 단위 재료를 함께 받는다(잎은 전과 같다).
   const family = institutionFamily(insts);
   const isParent = inst.mergedIntoId == null && family.isParent(inst.id);
-  const memberIds = isParent ? family.membersOf(inst.id) : [inst.id];
+  const memberIds = inst.mergedIntoId == null ? libraryMembersOf(family, inst.id) : [inst.id]; // 기관의 서재 논문 한 벌(family.ts)
 
   // ⑥ 서재 논문 — 연도 오름 nulls last → 제목 오름(conceptDetail.usage·authorDetail과 같은 정렬) → 논문 id(동률 결정론).
   //    산하를 둔 기관은 구성원 링크까지 한 번에 읽는다(직접 = 이 기관 링크 · 계열 전체 = 구성원 링크의 distinct 논문).
@@ -1452,7 +1454,7 @@ export async function institutionDetail(db: Db, slug: string, view?: AnchorsView
     profileRefreshRequestedAt: inst.profileRefreshRequestedAt,
     profileSnapshot: inst.profileSnapshot, profileSnapshotAtRefresh: inst.profileSnapshotAtRefresh,
     description: descriptionFromSections({ description: null }, sections), sections,
-    paperCount: directLinks.length, authorCount: authorRows.length,
+    paperCount: directLinks.length, authorCount: authorRows.length, libraryPaperCount: paperIds.length,
     latestYear: libraryPapers.reduce<string | null>((m, p) => (p.year != null && (m == null || p.year > m) ? p.year : m), null),
     libraryPapers, family: familyDetail, authorRows, movesIn, movesOut, trajectory, areaMeta, aliases, runnerActiveSinceRequest,
   };

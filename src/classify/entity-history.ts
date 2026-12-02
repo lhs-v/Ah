@@ -18,6 +18,7 @@ import {
   loadEntitySections, type EntityKind, type EntitySectionEntry, type SectionKey,
 } from "./entity-description";
 import { ENTITY_KINDS, ENTITY_KIND_TABLES } from "./entity-kind-tables";
+import { loadLibraryPaperIds } from "./review-baseline";
 import { cmpStr } from "@/lib/cmp";
 
 /**
@@ -95,6 +96,16 @@ async function paperTitles(db: Db, ids: string[]): Promise<Map<string, string>> 
  * 없는(발췌 0건) 논문을 "새 논문 N편"으로 조르는데, 게이트는 그 논문으로 회차를 돌리지 않는다.
  */
 async function linkedPapers(db: Db, kind: EntityKind, id: string): Promise<UpdateCandidate[]> {
+  // 저자·기관의 게이트는 "내 서재에서" 다시 쓰기(검증기 library 버킷)고, 그 게이트는 서재 논문 한 벌(review-baseline loadLibraryPaperIds —
+  //   기관은 산하를 둔 기관이면 계열)을 노트 조건 없이 센다(재료가 발췌가 아니라 제목이다). 배너도 같은 묶음을 센다(2026-12-02 — 전엔 직접 링크 ∧ 노트).
+  if (kind === "author" || kind === "institution") {
+    const ids = (await loadLibraryPaperIds(db, kind, [id])).get(id) ?? [];
+    if (ids.length === 0) return [];
+    const rows = await db.select({ paperId: papers.id, title: papers.title }).from(papers).where(inArray(papers.id, ids));
+    return rows
+      .map((r) => ({ paperId: r.paperId, title: r.title ?? "(제목 없음)" }))
+      .sort((a, b) => cmpStr(a.title, b.title) || cmpStr(a.paperId, b.paperId));
+  }
   // 어느 링크 테이블인가는 kind 디스패치 테이블이 답한다(entity-kind-tables.ts — E-Task 1).
   const d = ENTITY_KIND_TABLES[kind];
   const rows = await db.select({ paperId: d.link.paperId, title: papers.title })

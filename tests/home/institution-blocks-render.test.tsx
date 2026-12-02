@@ -40,7 +40,7 @@ const detail: InstitutionDetail = {
   profileSnapshotAtRefresh: null,
   description: { text: null, source: null },
   sections: {},
-  paperCount: 3, authorCount: 2, latestYear: "2023",
+  paperCount: 3, authorCount: 2, latestYear: "2023", libraryPaperCount: 3,
   libraryPapers: [
     {
       id: P17, title: "Attention Is All You Need", year: "2017", via: "author_affiliation",
@@ -75,7 +75,7 @@ const P30 = "00000000-0000-4000-8000-000000000030";
 const parentDetail: InstitutionDetail = {
   ...detail,
   institutionId: "00000000-0000-4000-8000-0000000000g1", slug: "google", name: "Google", parent: null,
-  paperCount: 1, authorCount: 1, latestYear: "2024",
+  paperCount: 1, authorCount: 1, latestYear: "2024", libraryPaperCount: 3,
   libraryPapers: [{ id: P30, title: "Direct Paper", year: "2024", via: "author_affiliation", authors: [], authorCount: 1 }],
   family: {
     paperCount: 3,
@@ -162,13 +162,13 @@ describe("범위 고르기(§17.1) · 산하 기관", () => {
 // 소개가 없을 때의 말은 저자·기관 공용(introNoneText) — 문턱을 넘었는데 "N편 이상이면 씁니다"라고 하면 거짓이다
 // (실측 2026-11-27: 프로필을 마친 기관 91곳 중 12곳이 첫 회차에서 소개를 건너뛰었다 — Harvard 서재 7편 등).
 describe("소개가 없을 때 — 저자·기관 공용 말", () => {
-  it("서재 논문이 문턱 미만이면 문턱 · 넘었으면 아직 없음 · 기관 페이지는 직접 링크 수(paperCount — 프로필 문턱과 같은 잣대)로 고른다", async () => {
+  it("서재 논문이 문턱 미만이면 문턱 · 넘었으면 아직 없음 · 기관 페이지는 기관의 서재 논문 수(libraryPaperCount — 산하를 둔 기관은 계열 · 첫 프로필 문턱과 같은 잣대)로 고른다", async () => {
     const { introNoneText, introEmptyText, INTRO_NONE_TEXT } = await import("@/institutions/position-words");
     expect(introNoneText(2, 3)).toBe(introEmptyText(3));
     expect(introNoneText(7, 3)).toBe(INTRO_NONE_TEXT);
     const { readFileSync } = await import("node:fs");
     const page = readFileSync("src/app/institutions/[slug]/page.tsx", "utf8");
-    expect(page).toContain("introNoneText(detail.paperCount, INSTITUTION_ENTITY_MIN_PAPERS)");
+    expect(page).toContain("introNoneText(detail.libraryPaperCount, INSTITUTION_ENTITY_MIN_PAPERS)");
   });
 });
 describe("해마다 막대(§17.4) — 범례 글(호버 전용 없음) · 줄마다 그 해의 수와 영역별 수를 글로", () => {
