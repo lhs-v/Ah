@@ -22,8 +22,8 @@ import type { Db } from "@/db/client";
 import { loadEntitySections } from "@/classify/entity-description";
 import { loadLlmReviewBaselines, newSinceReview } from "@/classify/review-baseline";
 import {
-  EMPTY_PROFILE_SECTION_NOTE, ENRICH_SECTION_LABELS, LIBRARY_PROSE_RULE_LINES, PROFILE_REFRESH_CHANGES_LINE,
-  libraryRoundNoChangeLine, libraryRoundSchema, libraryRoundWhy, profileSectionSchema,
+  EMPTY_SECTION_NOTE, ENRICH_SECTION_LABELS, LIBRARY_PROSE_RULE_LINES, PROFILE_REFRESH_CHANGES_LINE,
+  libraryRoundNoChangeLine, libraryRoundSchema, libraryRoundWhy, sectionAnswerSchema,
 } from "@/notes/prompts";
 import { OTHER_AREA } from "@/institutions/position-words";
 import { emptyOpenSectionKeys } from "@/classify/section-write";
@@ -227,7 +227,7 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
     const cur = sections[key];
     const head = `## ${key} — ${label[key]}`;
     if (cur?.lockedAt != null) return `${head} [잠김]\n(사용자가 직접 쓴 절이다. 맥락으로만 읽고 **출력에 포함하지 마라** — 이 절은 고칠 수 없다.)\n${cur.text}`;
-    if (cur == null || empty.has(key)) return `${head}\n${EMPTY_PROFILE_SECTION_NOTE}`;
+    if (cur == null || empty.has(key)) return `${head}\n${EMPTY_SECTION_NOTE}`;
     return `${head} (작성일 ${fmtYmd(cur.updatedAt)})\n${cur.text}`;
   }).join("\n\n");
 
@@ -246,7 +246,7 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
   }
 
   const kindVocab = INSTITUTION_LINK_KINDS.join("|");
-  const sectionSchema = openKeys.map((k) => profileSectionSchema(k, empty.has(k))).join(", ");
+  const sectionSchema = openKeys.map((k) => sectionAnswerSchema(k, empty.has(k))).join(", ");
   const linkSchema = `"links": [{"kind": "${kindVocab}", "url": "https://…", "reason": "이 기관과 어떻게 대응하는가"}]`;
   const schema = target.mode === "initial"
     ? `{"sections": {${sectionSchema}}, ${linkSchema}}`

@@ -4,10 +4,11 @@
  * 한 단위 계약·EnrichTally 칸 카운터·한도 blocked·실패 억제뿐이다.
  */
 import { describe, it, expect, beforeEach } from "vitest";
+import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../../helpers/db";
-import { papers, paperNotes, methods, paperMethods } from "@/db/schema";
+import { papers, paperNotes, methods, paperMethods, entitySections, entityRevisions } from "@/db/schema";
 import { ENRICH_SECTION_KEYS } from "@/classify/entity-kind-tables";
-import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION } from "@/notes/prompts";
+import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION, ENRICH_PROMPT_VERSION } from "@/notes/prompts";
 import { sourceHashOf } from "@/notes/ingest-note";
 import { LimitError } from "@/notes/llm-limit";
 import { enrichRunners } from "@/jobs/runners/enrich";
@@ -17,8 +18,9 @@ import { jobPolicy, mkCtx, reply, scriptedLlm } from "./ctx-fixture";
 let db: TestDb;
 beforeEach(async () => { db = await createTestDb(); clearUnitCooldowns(); });
 
-/** 개념 1종 + 노트 있는 논문 1편(재료 = 링크 ∧ 노트 — enrich-targets linkedEntities 도크). */
-async function seedConcept(slug: string) {
+/** 개념 1종 + 노트 있는 논문 1편(재료 = 링크 ∧ 노트 — enrich-targets linkedEntities 도크). filled = 네 절을 다 채운 개념(빈 칸 없음 —
+ *  못 읽은 답이 종전처럼 빈손 착지하는 경우 · 2026-12-02부터 빈 칸이 있으면 못 읽은 답은 기록하지 않는다). */
+async function seedConcept(slug: string, opts: { filled?: boolean } = {}) {
   const [m] = await db.insert(methods).values({ name: slug, slug }).returning();
   const [p] = await db.insert(papers).values({ title: `${slug} 논문`, status: "ready", mapStatus: "active", fullText: "x" }).returning();
   await db.insert(paperNotes).values({
@@ -27,6 +29,9 @@ async function seedConcept(slug: string) {
     sections: { background: { md: `이 논문은 ${slug}를 배경으로 쓴다.`, anchors: [], status: "ok" } },
   });
   await db.insert(paperMethods).values({ paperId: p.id, methodId: m.id });
+  if (opts.filled)
+    for (const k of ENRICH_SECTION_KEYS)
+      await db.insert(entitySections).values({ entityKind: "method", entityId: m.id, sectionKey: k, text: `${k} 옛 본문`, actor: "llm", passDVersion: ENRICH_PROMPT_VERSION });
   return m;
 }
 
@@ -95,18 +100,18 @@ describe("enrich 잡 — 어려우면 큰 모델로 다시", () => {
     expect(ctx.logs.some((l) => l.startsWith("큰 모델로 다시 method/softmax — 못 읽은 답"))).toBe(true);
   });
 
-  it("한국어가 아닌 절이 있으면 큰 모델로 · 큰 모델도 못 읽으면 앞 답을 쓴다(그 절은 언어 문턱이 unparsed로 센다)", async () => {
-    await seedConcept("softmax");
+  it("한국어가 아닌 절이 있으면 큰 모델로 · 큰 모델도 못 읽으면 앞 답을 쓴다(그 절은 언어 문턱이 unparsed로 센다 · 글이 있는 개념)", async () => {
+    await seedConcept("softmax", { filled: true });
     const llm = scriptedLlm(fast(JAPANESE), strong("garbled"));
     const ctx = mkCtx(db, "enrich", { callLlm: llm.fn, policy: ESC });
     const r = await enrichRunners.runOne!(ctx);
     expect(llm.calls).toHaveLength(2);
-    expect(r).toMatchObject({ status: "ok", model: "gpt-6.2-astra", counters: { dCreated: N - 1, dUnparsed: 1, llmEscalated: 1 } });
+    expect(r).toMatchObject({ status: "ok", model: "gpt-6.2-astra", counters: { dUpdated: N - 1, dUnparsed: 1, llmEscalated: 1 } });
     expect(ctx.logs.some((l) => l.includes("한국어가 아닌 절: definition"))).toBe(true);
   });
 
-  it("다시 물을 칸이 없으면 한 번만 — 못 읽은 답은 종전처럼 빈손 착지(전 절 unparsed)", async () => {
-    await seedConcept("softmax");
+  it("다시 물을 칸이 없으면 한 번만 — 못 읽은 답은 종전처럼 빈손 착지(전 절 unparsed · 글이 있는 개념)", async () => {
+    await seedConcept("softmax", { filled: true });
     const llm = scriptedLlm(reply("보강할 내용을 찾지 못했습니다."));
     const r = await enrichRunners.runOne!(mkCtx(db, "enrich", { callLlm: llm.fn }));
     expect(llm.calls).toHaveLength(1);
@@ -114,3 +119,32 @@ describe("enrich 잡 — 어려우면 큰 모델로 다시", () => {
     expect(r.counters).not.toHaveProperty("llmEscalated");
   });
 });
+
+// 2026-12-02 사용자 "1, 2번 개선해주고" — 빈 칸(처음 쓰는 절)에 no_change를 받지 않는다(run-enrich.ts RunEnrichResult). 빈 칸을 비운 답은 기록하지
+// 않는다: 회차는 ok(판정 없음 ≠ 실패 — 검증 잡의 vUnparsed와 같은 꼴), dUnanswered 칸에 세고, 그 종은 잠시 건너뛴다(단위 억제 — 연속 5회면 포기).
+describe("enrich 잡 — 빈 칸을 비운 답", () => {
+  const ESC = jobPolicy("enrich", { provider: "codex", model: "gpt-6.2-sol", escalation: { model: null, effort: null } });
+  const ALL_NO_CHANGE = JSON.stringify(Object.fromEntries(ENRICH_SECTION_KEYS.map((k) => [k, "no_change"])));
+  const NOT_FOUND = JSON.stringify(Object.fromEntries(ENRICH_SECTION_KEYS.map((k) => [k, { not_found: "발췌에 이 개념을 다룬 대목이 없다" }])));
+
+  it("큰 모델도 비우면 기록하지 않는다 — 회차 ok · dUnanswered 1 · 로그 · 그 종은 잠시 건너뛴다(hasWork 0)", async () => {
+    const m = await seedConcept("softmax");
+    const llm = scriptedLlm(reply(ALL_NO_CHANGE, { provider: "codex", model: "gpt-6.2-sol" }), reply(ALL_NO_CHANGE, { provider: "codex", model: "gpt-6.2-astra" }));
+    const ctx = mkCtx(db, "enrich", { callLlm: llm.fn, policy: ESC });
+    const r = await enrichRunners.runOne!(ctx);
+    expect(llm.calls).toHaveLength(2);
+    expect(r).toMatchObject({ status: "ok", unitId: "method/softmax", counters: { targetsD: 1, doneD: 0, failedD: 0, dUnanswered: 1, llmEscalated: 1 } });
+    expect(ctx.logs.some((l) => l.startsWith(`큰 모델로 다시 method/softmax — 빈 칸을 비운 답: ${ENRICH_SECTION_KEYS.join(", ")}`))).toBe(true);
+    expect(ctx.logs.some((l) => l.startsWith("빈 칸을 비운 답 method/softmax — 기록하지 않고 잠시 건너뛴다"))).toBe(true);
+    expect(await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, m.id))).toEqual([]);
+    expect(await enrichRunners.hasWork(mkCtx(db, "enrich"))).toBe(0); // 억제 — 다음 판정에 다시 뽑히지 않는다
+  });
+
+  it("빈 칸을 not_found로 답하면 기록한다 — dNotFound 칸 · 기준선 전진(hasWork 0)", async () => {
+    await seedConcept("softmax");
+    const r = await enrichRunners.runOne!(mkCtx(db, "enrich", { callLlm: scriptedLlm(reply(NOT_FOUND)).fn }));
+    expect(r).toMatchObject({ status: "ok", counters: { doneD: 1, dNotFound: ENRICH_SECTION_KEYS.length, dUnanswered: 0, dSectionSumMismatch: 0 } });
+    expect(await enrichRunners.hasWork(mkCtx(db, "enrich"))).toBe(0);
+  });
+});
+

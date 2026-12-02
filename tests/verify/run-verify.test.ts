@@ -228,8 +228,8 @@ describe("요약 키 계약(NoteRunSummary — 의식적 확장)", () => {
     const summary = {
       targets: 0, done: 0, failed: 0, targetsA: 0, targetsB: 0, doneA: 0, doneB: 0,
       deposited: 0, autoApplied: 0, skippedRejected: 0, skippedUnknown: 0,
-      targetsD: 0, doneD: 0, failedD: 0, dCreated: 0, dUpdated: 0, dNoChange: 0,
-      dUnparsed: 0, dIdentical: 0, dSkippedLocked: 0, dSectionSumMismatch: 0,
+      targetsD: 0, doneD: 0, failedD: 0, dCreated: 0, dUpdated: 0, dNoChange: 0, dNotFound: 0,
+      dUnparsed: 0, dIdentical: 0, dSkippedLocked: 0, dUnanswered: 0, dSectionSumMismatch: 0,
       pass: "v", model: "m", effort: "e",
       // 공급자 이중화(§6) — 러너의 `...llm.counters()` 전개와 같은 자리.
       llmClaude: 0, llmCodex: 0, llmFallbacks: 0,

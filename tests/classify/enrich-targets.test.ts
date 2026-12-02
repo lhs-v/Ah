@@ -122,10 +122,10 @@ async function llmReview(
   kind: EntityKind,
   entityId: string,
   reviewedPaperIds: string[],
-  opts: { version?: string | null; action?: "create" | "update" | "no_change"; at?: Date } = {},
+  opts: { version?: string | null; action?: "create" | "update" | "no_change" | "not_found"; at?: Date; key?: SectionKey } = {},
 ) {
   await db.insert(entityRevisions).values({
-    entityKind: kind, entityId, sectionKey: "definition",
+    entityKind: kind, entityId, sectionKey: opts.key ?? "definition",
     action: opts.action ?? "update", actor: "llm",
     reviewedPaperIds, passDVersion: opts.version === undefined ? ENRICH_PROMPT_VERSION : opts.version,
     ...(opts.at ? { createdAt: opts.at } : {}),
@@ -188,9 +188,10 @@ describe("selectEnrichTargetsWithStats — 집합 조건", () => {
     expect(t[0].baselinePaperIds).toEqual([...m.paperIds].sort());
   });
 
-  it("no_change 이력도 기준선을 갱신한다 — 같은 논문으로 다시 묻지 않는다", async () => {
+  it("no_change 이력도 기준선을 갱신한다 — 같은 논문으로 다시 묻지 않는다(글이 있는 정의 · 빈 정의의 옛 no_change는 아래 묶음)", async () => {
     const db = await createTestDb();
     const m = await seedMethod(db, "m-1", 1);
+    await seedSection(db, "method", m.id, "definition", false);
     await llmReview(db, "method", m.id, m.paperIds, { action: "no_change" });
 
     expect((await selectEnrichTargetsWithStats(db, 10)).targets).toEqual([]);
@@ -214,6 +215,54 @@ describe("selectEnrichTargetsWithStats — 집합 조건", () => {
 //
 // ⚠ 이 블록을 지우거나 아래 시드에 노트를 채워 넣지 말 것. 다른 시드는 전부 노트를 갖게 되어
 // 두 술어의 차이를 아무도 못 보므로, **노트 없는 링크를 일부러 심는 여기가 유일한 감시자**다.
+// 2026-12-02 사용자 "1, 2번 개선해주고" — 검토했는데 정의가 빈 388개(모두 모델이 정의 칸에 직접 no_change)를 한 번 다시 묻는다. 그 no_change는
+// 빈 칸에 no_change를 받던 옛 프롬프트의 것이다(빈 칸은 이제 본문 | not_found · 빈 칸을 비운 답은 기록하지 않는다 — run-enrich.ts). 그래서
+// "정의 칸이 지금 비어 있고 그 칸의 마지막 LLM 검토가 no_change"는 옛 검토에서만 생기고, 다시 물으면 create · not_found로 바뀌어 저절로 빠진다(한 번).
+// 범위는 정의뿐 — 역사·관련은 근거(출처·후보)가 없으면 비는 것이 설계라 빈 칸 1,626·962개를 다 다시 묻지 않는다(다음 검토 때 새 규칙을 탄다).
+describe("selectEnrichTargetsWithStats — 빈 정의를 no_change로 넘긴 옛 검토는 한 번 다시", () => {
+  const T1 = new Date("2026-11-20T00:00:00Z");
+  const T2 = new Date("2026-12-02T03:00:00Z");
+
+  it("정의가 비었고 정의 칸의 마지막 LLM 검토가 no_change면 후보다 — 새 논문 0 · 버전이 같아도(재료 전량을 다시 본다)", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "m-1", 2);
+    await llmReview(db, "method", m.id, m.paperIds, { action: "no_change" });
+    const t = (await selectEnrichTargetsWithStats(db, 10)).targets;
+    expect(t.map((x) => [x.slug, x.newPaperIds])).toEqual([["m-1", []]]);
+    expect(t[0].baselinePaperIds).toEqual([...m.paperIds].sort());
+  });
+
+  it("다시 물은 뒤(not_found · create)·지금 정의가 있으면·정의가 빈 채 잠겼으면 후보가 아니다", async () => {
+    const db = await createTestDb();
+    const nf = await seedMethod(db, "a-not-found", 1);
+    await llmReview(db, "method", nf.id, nf.paperIds, { action: "no_change", at: T1 });
+    await llmReview(db, "method", nf.id, nf.paperIds, { action: "not_found", at: T2 });
+    const made = await seedMethod(db, "b-created", 1);
+    await llmReview(db, "method", made.id, made.paperIds, { action: "no_change", at: T1 });
+    await seedSection(db, "method", made.id, "definition", false);
+    await llmReview(db, "method", made.id, made.paperIds, { action: "create", at: T2 });
+    const written = await seedMethod(db, "c-user-wrote", 1);
+    await llmReview(db, "method", written.id, written.paperIds, { action: "no_change" });
+    await seedSection(db, "method", written.id, "definition", false);
+    const locked = await seedMethod(db, "d-locked-empty", 1);
+    await llmReview(db, "method", locked.id, locked.paperIds, { action: "no_change" });
+    await db.insert(entitySections).values({ entityKind: "method", entityId: locked.id, sectionKey: "definition", text: "", actor: "user", lockedAt: T1 });
+    expect((await selectEnrichTargetsWithStats(db, 10)).targets).toEqual([]);
+  });
+
+  it("범위는 정의뿐 — 역사 칸의 빈 no_change만으로는 다시 묻지 않는다 · 분야·벤치마크도 같은 규칙", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "m-history", 1);
+    await seedSection(db, "method", m.id, "definition", false);
+    await llmReview(db, "method", m.id, m.paperIds, { action: "no_change", key: "history" });
+    const t = await seedTask(db, "t-empty", 1);
+    await llmReview(db, "task", t.id, t.paperIds, { action: "no_change" });
+    const b = await seedBenchmark(db, "b-empty", 1);
+    await llmReview(db, "benchmark", b.id, b.paperIds, { action: "no_change" });
+    expect((await selectEnrichTargetsWithStats(db, 10)).targets.map((x) => `${x.kind}/${x.slug}`).sort()).toEqual(["benchmark/b-empty", "task/t-empty"]);
+  });
+});
+
 describe("selectEnrichTargetsWithStats — 재료의 실체는 링크가 아니라 노트다", () => {
   it("링크된 논문 중 노트 있는 것만 baselinePaperIds·newPaperIds에 들어간다", async () => {
     const db = await createTestDb();

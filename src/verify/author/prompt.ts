@@ -16,8 +16,8 @@ import type { Db } from "@/db/client";
 import { loadEntitySections } from "@/classify/entity-description";
 import { loadLlmReviewBaselines, newSinceReview } from "@/classify/review-baseline";
 import {
-  EMPTY_PROFILE_SECTION_NOTE, ENRICH_SECTION_LABELS, LIBRARY_PROSE_RULE_LINES, PROFILE_REFRESH_CHANGES_LINE,
-  libraryRoundNoChangeLine, libraryRoundSchema, libraryRoundWhy, profileSectionSchema,
+  EMPTY_SECTION_NOTE, ENRICH_SECTION_LABELS, LIBRARY_PROSE_RULE_LINES, PROFILE_REFRESH_CHANGES_LINE,
+  libraryRoundNoChangeLine, libraryRoundSchema, libraryRoundWhy, sectionAnswerSchema,
 } from "@/notes/prompts";
 import { emptyOpenSectionKeys } from "@/classify/section-write";
 import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
@@ -152,7 +152,7 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
     const cur = sections[key];
     const head = `## ${key} — ${label[key]}`;
     if (cur?.lockedAt != null) return `${head} [잠김]\n(사용자가 직접 쓴 절이다. 맥락으로만 읽고 **출력에 포함하지 마라** — 이 절은 고칠 수 없다.)\n${cur.text}`;
-    if (cur == null || empty.has(key)) return `${head}\n${EMPTY_PROFILE_SECTION_NOTE}`;
+    if (cur == null || empty.has(key)) return `${head}\n${EMPTY_SECTION_NOTE}`;
     return `${head} (작성일 ${fmtYmd(cur.updatedAt)})\n${cur.text}`;
   }).join("\n\n");
 
@@ -175,7 +175,7 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
   }
 
   const kindVocab = AUTHOR_LINK_KINDS.join("|");
-  const sectionSchema = openKeys.map((k) => profileSectionSchema(k, empty.has(k))).join(", ");
+  const sectionSchema = openKeys.map((k) => sectionAnswerSchema(k, empty.has(k))).join(", ");
   const schema = target.mode === "initial"
     ? `{"identity": {"verdict": "confirmed|mismatch|ambiguous", "s2AuthorId": "mismatch일 때 진짜 인물의 S2 author id 또는 null", "reason": "판정 근거 한 문장", "evidence": ["근거 항목"]}, "canonicalName": "정식 표기 또는 null", "aliases": ["표기 변형"], ${AFFILIATION_SCHEMA}, "sections": {${sectionSchema}}, "links": [{"kind": "${kindVocab}", "url": "https://…", "reason": "서재 논문 제목/소속과 어떻게 대응하는가"}]}`
     : `{"sections": {${sectionSchema}}, "changes": [string], ${AFFILIATION_SCHEMA}, "links": [{"kind": "${kindVocab}", "url": "https://…", "reason": "서재 논문 제목/소속과 어떻게 대응하는가"}]}`;

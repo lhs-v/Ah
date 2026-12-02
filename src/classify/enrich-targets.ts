@@ -7,6 +7,7 @@
  *
  *   후보 = (현재 재료 − 마지막 LLM 검토의 reviewedPaperIds ≠ ∅)      ← 새 논문이 붙었다
  *          또는 (마지막 LLM 검토의 passDVersion !== ENRICH_PROMPT_VERSION)   ← 프롬프트가 바뀌었다
+ *          또는 (정의가 빈 열린 칸 ∧ 정의 칸의 마지막 LLM 검토가 no_change)    ← 빈 정의를 넘긴 옛 검토(2026-12-02 · 한 번 — definitionSkippedWhileEmpty)
  *
  * 여기서 **재료 = 링크 ∧ 노트**다(링크만이 아니다). 발췌가 노트에서만 나오므로 노트 없는 논문을 세면
  * 게이트가 세는 논문과 LLM이 보는 논문이 갈리고, 그 차이가 기준선으로 굳는다 — 근거는 `linkedEntities` 도크.
@@ -23,8 +24,8 @@
  * 예산 규칙을 두 파일이 각자 갖고 있으니(단위가 논문 vs 개념·분야라 합칠 수 없다) 한쪽을 바꿀 땐
  * 다른 쪽도 같이 볼 것 — 조용히 갈리면 회당 `claude -p` 호출 수 예측이 깨진다.
  */
-import { eq } from "drizzle-orm";
-import { paperNotes, SECTION_KEYS } from "@/db/schema";
+import { and, desc, eq } from "drizzle-orm";
+import { entityRevisions, paperNotes, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { ENRICH_PROMPT_VERSION } from "@/notes/prompts";
 import {
@@ -35,6 +36,7 @@ import {
 } from "./entity-kind-tables";
 import { cmpStr } from "@/lib/cmp";
 import { loadLlmReviewBaselines, newSinceReview } from "./review-baseline";
+import { emptyOpenSectionKeys } from "./section-write";
 
 export type EnrichTarget = {
   /**
@@ -305,16 +307,38 @@ function allSectionsLocked(entry: EntitySectionEntry | undefined): boolean {
   return ENRICH_SECTION_KEYS.every((key) => entry[key]?.lockedAt != null);
 }
 
+/**
+ * 빈 정의를 no_change로 넘긴 옛 검토(2026-12-02 사용자 "1, 2번 개선해주고") — 정의 칸의 마지막 LLM 검토가 no_change인 엔티티 id.
+ * 옛 프롬프트는 빈 칸을 "재료가 없으면 만들지 않아도 된다"로 보이고 no_change를 허락했다 — 검토했는데 정의가 빈 388개(개념 222 · 분야 35 ·
+ * 벤치마크 131)가 모두 모델이 정의 칸에 직접 no_change로 답한 것이었다(파싱실패 0). 이제 빈 칸은 본문 | not_found이고 빈 칸을 비운 답은 기록하지
+ * 않으므로(run-enrich.ts) "빈 정의 + 마지막 검토 no_change"는 옛 검토에서만 생긴다 — 다시 물으면 create · not_found로 바뀌어 저절로 빠진다(한 번).
+ * 정의가 **지금** 빈 열린 칸인지는 절을 읽은 뒤 본다(candidatesOfKind — 그 뒤 사람이 썼거나 잠갔으면 다시 묻지 않는다).
+ * 범위는 정의뿐이다 — 페이지의 첫 글이고, 역사·관련은 근거(출처 · 후보)가 없으면 비는 것이 설계라 다음 검토 때 새 규칙을 탄다
+ * (빈 칸을 no_change로 넘긴 개념은 칸 무관 1,679개 — 사실상 전량 재검토라 ENRICH_PROMPT_VERSION 상향과 같은 값이 든다).
+ */
+async function definitionSkippedWhileEmpty(db: Db, kind: PeriodicKind): Promise<Set<string>> {
+  const rows = await db
+    .select({ entityId: entityRevisions.entityId, action: entityRevisions.action })
+    .from(entityRevisions)
+    .where(and(eq(entityRevisions.entityKind, kind), eq(entityRevisions.actor, "llm"), eq(entityRevisions.sectionKey, "definition")))
+    .orderBy(desc(entityRevisions.createdAt)); // 최신순 — 처음 만난 행이 그 칸의 마지막 검토(loadLlmReviewBaselines와 같은 꼴)
+  const last = new Map<string, string>();
+  for (const r of rows) if (!last.has(r.entityId)) last.set(r.entityId, r.action);
+  return new Set([...last].filter(([, action]) => action === "no_change").map(([id]) => id));
+}
+
 type GatedEntity = Omit<EnrichTarget, "sections">;
 
 type KindCandidates = { targets: EnrichTarget[]; polluted: Set<string> };
 
 async function candidatesOfKind(db: Db, kind: PeriodicKind): Promise<KindCandidates> {
-  const [{ entities, noteCreatedAt }, baselines] = await Promise.all([
-    linkedEntities(db, kind), loadLlmReviewBaselines(db, kind),
+  const [{ entities, noteCreatedAt }, baselines, skippedEmpty] = await Promise.all([
+    linkedEntities(db, kind), loadLlmReviewBaselines(db, kind), definitionSkippedWhileEmpty(db, kind),
   ]);
 
   const gated: GatedEntity[] = [];
+  // 새 논문도 버전도 아닌, 빈 정의를 no_change로 넘긴 옛 검토로만 오른 후보(위 definitionSkippedWhileEmpty) — 절을 읽은 뒤 정의가 지금도 빈지 본다.
+  const recheckOnly = new Set<string>();
   // 기준선 오염(S-Task A2② — linkedEntities 도크의 "링크 선행·노트 후행" 경로의 유일한 신호):
   // 기준선(reviewedPaperIds) 안에 "검토됨"으로 굳어 있는데 노트 생성(paper_notes.createdAt)이 그
   // 기준선 기록(revision.createdAt)보다 **늦은** 논문 — 그 검토는 노트를 본 적이 없고, 차집합
@@ -339,7 +363,10 @@ async function candidatesOfKind(db: Db, kind: PeriodicKind): Promise<KindCandida
     // 검토 이력이 없으면(첫 보강) 현행 버전이 이 엔티티를 본 적이 없다 — 버전 조건 쪽에서도 참이다.
     // (링크가 1편 이상이라 집합 조건으로도 걸리지만, 그 불변식에 기대지 않고 여기서 명시한다.)
     const staleVersion = baseline === undefined || baseline.passDVersion !== ENRICH_PROMPT_VERSION;
-    if (newPaperIds.length === 0 && !staleVersion) continue;
+    if (newPaperIds.length === 0 && !staleVersion) {
+      if (!skippedEmpty.has(e.id)) continue;
+      recheckOnly.add(e.id);
+    }
     gated.push({
       kind, id: e.id, slug: e.slug, name: e.name,
       cwcDescription: e.cwcDescription, aliases: e.aliases,
@@ -352,6 +379,7 @@ async function candidatesOfKind(db: Db, kind: PeriodicKind): Promise<KindCandida
   const sections = await loadEntitySections(db, kind, gated.map((g) => g.id));
   const targets = gated
     .filter((g) => !allSectionsLocked(sections.get(g.id)))
+    .filter((g) => !recheckOnly.has(g.id) || emptyOpenSectionKeys(sections.get(g.id), ["definition"]).length > 0)
     .map((g) => ({ ...g, sections: sections.get(g.id) ?? {} }));
   return { targets, polluted };
 }

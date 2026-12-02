@@ -8,6 +8,9 @@
  * 그래서 여기엔 **조기 return이 없다**(형제 선례: `ingestSuggestions`가 정확히 같은 이유로 "제안 0건 조기 return"을
  * 없앴다 — 2ac637f). 파서가 던지지 않는 것도 같은 계약의 반대편이다(`types.ts`의 `parseEnrichOutput` 도크).
  *
+ * 이 출구 **앞**에서 돌려보내는 답이 하나 있다(2026-12-02): 처음 쓰는 칸(빈 열린 절)에 본문도 not_found도 없는 답은 run-enrich.ts가 인입을 부르지
+ * 않는다(RunEnrichResult — 빈 칸을 비운 답은 못 읽은 답이라 검토 끝으로 남기지 않는다 · 러너가 그 종을 잠시 건너뛰고 다시 묻는다).
+ *
  * 예외는 **잠긴 절 하나뿐**이다. 잠긴 절은 절도 이력도 건드리지 않는다 — 검토하지 않았으므로 `no_change`가
  * 아니다(`no_change`는 "봤고 바꿀 게 없었다"는 뜻이라 의미가 다르고, 그 거짓 기록이 이력 화면에 남는다).
  * 그러면 그 절은 기준선을 갱신하지 않는데, 절이 하나라도 열려 있으면 그쪽 이력이 기준선을 갱신하므로 수렴한다.
@@ -29,9 +32,9 @@ import { and, eq, isNull, ne } from "drizzle-orm";
 import { benchmarks } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { EnrichTarget } from "@/classify/enrich-targets";
-import { applySectionProposals, type SectionProposals, type SectionWriteTally } from "@/classify/section-write";
+import { applySectionProposals, unansweredEmptyKeys, type SectionProposals, type SectionWriteTally } from "@/classify/section-write";
 import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
-import type { EntityKind } from "@/classify/entity-description";
+import type { EntityKind, SectionKey } from "@/classify/entity-description";
 import { isSectionText, parseEnrichOutput, type EnrichOutput } from "./types";
 import { ENRICH_PROMPT_VERSION } from "./prompts";
 import { nonKoreanSections } from "./language";
@@ -42,9 +45,20 @@ export function enrichOutputReadable(out: EnrichOutput, kind: EntityKind): boole
   return out.links != null || out.hfId != null || PROMPT_SECTION_KEYS[kind].some((k) => out[k] != null);
 }
 
-/** 큰 모델로 다시 물을 답의 사유(2026-11-26 — run-enrich.ts) — 못 읽은 답 · 한국어가 아닌 절(절 쓰기의 언어 문턱과 같은 검사 notes/language.ts).
- *  없으면 null. 인입은 이 답도 빈손·unparsed로 착지시키므로(단일 출구), 다시 묻지 않으면 새 논문이 들기 전엔 그 절을 다시 보지 않는다. */
-export function enrichAnswerProblem(raw: string, kind: EntityKind): string | null {
+/** 인입이 넘기는 절 제안 — 그 kind에게 **실제로 물어본 절**만(아래 ingestEnrich 도크 · 빈 칸 판정 enrichUnanswered도 같은 표). */
+export function enrichProposals(out: EnrichOutput, kind: EntityKind): SectionProposals {
+  return Object.fromEntries(PROMPT_SECTION_KEYS[kind].map((k) => [k, out[k]]));
+}
+
+/** 빈 칸 중 답하지 않은 칸(2026-12-02 — section-write.ts unansweredEmptyKeys 한 자리). emptyKeys = 프롬프트를 만들 때 비어 있던 열린 칸. */
+export function enrichUnanswered(raw: string, kind: EntityKind, emptyKeys: readonly SectionKey[]): SectionKey[] {
+  return emptyKeys.length === 0 ? [] : unansweredEmptyKeys(enrichProposals(parseEnrichOutput(raw, kind), kind), emptyKeys);
+}
+
+/** 큰 모델로 다시 물을 답의 사유(2026-11-26 — run-enrich.ts) — 못 읽은 답 · 한국어가 아닌 절(절 쓰기의 언어 문턱과 같은 검사 notes/language.ts) ·
+ *  빈 칸을 비운 답(2026-12-02 — 처음 쓰는 칸에 본문도 not_found도 없다). 없으면 null. 글이 다 찬 개념의 못 읽은 답은 인입이 빈손·unparsed로
+ *  착지시키므로(단일 출구), 다시 묻지 않으면 새 논문이 들기 전엔 그 절을 다시 보지 않는다. */
+export function enrichAnswerProblem(raw: string, kind: EntityKind, emptyKeys: readonly SectionKey[] = []): string | null {
   const out = parseEnrichOutput(raw, kind);
   if (!enrichOutputReadable(out, kind)) return "못 읽은 답";
   const texts = PROMPT_SECTION_KEYS[kind].flatMap((k) => {
@@ -52,7 +66,9 @@ export function enrichAnswerProblem(raw: string, kind: EntityKind): string | nul
     return isSectionText(s) ? [[k, { md: s.text }] as const] : [];
   });
   const foreign = nonKoreanSections(Object.fromEntries(texts));
-  return foreign.length > 0 ? `한국어가 아닌 절: ${foreign.join(", ")}` : null;
+  if (foreign.length > 0) return `한국어가 아닌 절: ${foreign.join(", ")}`;
+  const left = enrichUnanswered(raw, kind, emptyKeys);
+  return left.length > 0 ? `빈 칸을 비운 답: ${left.join(", ")}` : null;
 }
 
 /**
@@ -117,9 +133,7 @@ export async function ingestEnrich(
     // **그 kind에게 실제로 물어본 절**뿐이다. SectionProposals가 Partial인 것이 이 자리를 위해 있다 —
     // 키가 없는 절은 행도 이력도 남기지 않는다(section-write.ts의 Partial 계약). 묻지 않은 절을 넘기면
     // 매 회차 no_change 이력이 쌓이고 일곱 칸의 합이 깨진다.
-    const proposals: SectionProposals = Object.fromEntries(
-      PROMPT_SECTION_KEYS[target.kind].map((k) => [k, out[k]]),
-    );
+    const proposals = enrichProposals(out, target.kind);
     Object.assign(result, await applySectionProposals(tx, { kind: target.kind, id: target.id }, proposals, {
       reviewedPaperIds: target.baselinePaperIds,
       version: ENRICH_PROMPT_VERSION,

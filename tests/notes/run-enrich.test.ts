@@ -57,6 +57,12 @@ function recorder(reply: string = PROPOSE) {
   return { prompts, call: (p: string) => { prompts.push(p); return reply; } };
 }
 
+/** 네 절을 다 채운다(글이 있는 개념 — no_change가 정상 답인 경우). */
+async function fillSections(db: TestDb, methodId: string) {
+  for (const k of ENRICH_SECTION_KEYS)
+    await db.insert(entitySections).values({ entityKind: "method", entityId: methodId, sectionKey: k, text: `${k} 옛 본문`, actor: "llm", passDVersion: ENRICH_PROMPT_VERSION });
+}
+
 async function onlyTarget(db: TestDb): Promise<EnrichTarget> {
   const [t] = (await selectEnrichTargetsWithStats(db, 10)).targets;
   expect(t).toBeDefined();
@@ -273,17 +279,19 @@ describe("runEnrich — 상한→발췌→프롬프트→인입 배선", () => {
     for (const n of [1, 2, 3, 4, 5]) expect(seen).toContain(titleOf(n)); // 잘린 논문도 결국 보였다
   });
 
-  it("파싱 실패 응답이어도 기준선을 남긴다(무한 재검토 방지 — 인입의 단일 출구를 배선이 지킨다)", async () => {
+  it("파싱 실패 응답이어도 기준선을 남긴다(무한 재검토 방지 — 인입의 단일 출구를 배선이 지킨다 · 글이 다 찬 개념)", async () => {
     const db = await createTestDb();
     const c = await seedConcept(db, "softmax", 2);
+    await fillSections(db, c.id); // 빈 칸이 있으면 못 읽은 답은 기록하지 않는다(아래 '빈 칸을 비운 답' 묶음 — 2026-12-02)
 
     const r = await runEnrich(db, await onlyTarget(db), { callLlm: () => "JSON이 아님" });
 
     expect(r.unparsed).toBe(ENRICH_SECTION_KEYS.length);
+    expect(r.unanswered).toEqual([]);
     const revs = await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, c.id));
     expect(revs).toHaveLength(ENRICH_SECTION_KEYS.length);
     expect((await selectEnrichTargetsWithStats(db, 10)).targets).toEqual([]); // 기준선이 전진해 다음 회차에 안 뽑힌다
-    expect(await db.select().from(entitySections)).toEqual([]); // 절은 안 건드린다
+    expect((await db.select().from(entitySections)).map((x) => x.text).sort()).toEqual(ENRICH_SECTION_KEYS.map((k) => `${k} 옛 본문`).sort()); // 절은 안 건드린다
   });
 
   /**
@@ -337,6 +345,60 @@ describe("runEnrich — 상한→발췌→프롬프트→인입 배선", () => {
  * "어느 종에 어떤 도구를 허용하는가"의 판단은 여기 run-enrich에 산다 — callLlm 주입을 목킹해
  * **두 번째 인자로 실제 무엇이 넘어갔는지**를 실측한다(claude-args의 조립 계약과 맞물리는 반쪽).
  */
+// 2026-12-02 사용자 "1, 2번 개선해주고" — 빈 칸(처음 쓰는 절)에 no_change를 받지 않는다(프로필 회차와 한 벌 — section-write.ts unansweredEmptyKeys).
+// 빈 칸을 비운 답은 못 읽은 답이다: 큰 모델로 다시 묻고, 그래도 비우면 **기록하지 않는다**(절·이력·기준선 0 — 러너가 그 종을 잠시 건너뛰고 다시 묻는다).
+// 옛 동작은 그 답을 이력 no_change로 남겨 "검토 끝"이 됐다 — 검토했는데 정의가 빈 388개(모두 모델이 정의 칸에 직접 no_change).
+describe("runEnrich — 빈 칸을 비운 답(2026-12-02)", () => {
+  const answer = (pick: (k: string) => unknown) => JSON.stringify(Object.fromEntries(ENRICH_SECTION_KEYS.map((k) => [k, pick(k)])));
+  const ALL_NO_CHANGE = answer(() => "no_change");
+  const DEF_AND_NOT_FOUND = answer((k) => (k === "definition" ? { text: "softmax는 점수를 확률로 바꾼다(언급 발췌).", reason: "언급 발췌 2건" } : { not_found: "발췌에 이 항목의 역사·쓰임·관련 개념이 없다" }));
+
+  it("빈 칸에 no_change → 큰 모델로 다시 · 큰 모델의 답(본문 · not_found)을 쓴다 — not_found는 이유와 함께 이력에", async () => {
+    const db = await createTestDb();
+    const c = await seedConcept(db, "softmax", 2);
+    const strong: string[] = [];
+    const r = await runEnrich(db, await onlyTarget(db), {
+      callLlm: () => ALL_NO_CHANGE, callStrong: async (p) => { strong.push(p); return DEF_AND_NOT_FOUND; },
+    });
+    expect(strong).toHaveLength(1);
+    expect(r).toMatchObject({ created: 1, notFound: ENRICH_SECTION_KEYS.length - 1, noChange: 0, unanswered: [] });
+    const revs = await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, c.id));
+    expect(revs.map((x) => x.action).sort()).toEqual(["create", ...Array(ENRICH_SECTION_KEYS.length - 1).fill("not_found")].sort());
+    expect(revs.filter((x) => x.action === "not_found").every((x) => x.reason === "발췌에 이 항목의 역사·쓰임·관련 개념이 없다")).toBe(true);
+    expect((await selectEnrichTargetsWithStats(db, 10)).targets).toEqual([]); // 기준선이 전진했다(not_found도 검토다)
+  });
+
+  it("큰 모델도 비우면 기록하지 않는다 — 절·이력 0행 · 비운 칸을 돌려준다 · 다음 선별에 그대로 남는다", async () => {
+    const db = await createTestDb();
+    await seedConcept(db, "softmax", 2);
+    const r = await runEnrich(db, await onlyTarget(db), { callLlm: () => ALL_NO_CHANGE, callStrong: async () => ALL_NO_CHANGE });
+    expect(r.unanswered).toEqual([...ENRICH_SECTION_KEYS]);
+    expect(r).toMatchObject({ created: 0, noChange: 0, unparsed: 0, notFound: 0 });
+    expect(await db.select().from(entityRevisions)).toEqual([]);
+    expect(await db.select().from(entitySections)).toEqual([]);
+    expect((await selectEnrichTargetsWithStats(db, 10)).targets.map((t) => t.slug)).toEqual(["softmax"]);
+  });
+
+  it("다시 물을 칸이 없어도(큰 모델 없음) 빈 칸을 비운 답 · 못 읽은 답은 기록하지 않는다", async () => {
+    const db = await createTestDb();
+    await seedConcept(db, "softmax", 2);
+    expect((await runEnrich(db, await onlyTarget(db), { callLlm: () => ALL_NO_CHANGE })).unanswered).toEqual([...ENRICH_SECTION_KEYS]);
+    expect((await runEnrich(db, await onlyTarget(db), { callLlm: () => "JSON이 아님" })).unanswered).toEqual([...ENRICH_SECTION_KEYS]);
+    expect(await db.select().from(entityRevisions)).toEqual([]);
+  });
+
+  it("빈 칸만 본다 — 글이 있는 칸의 no_change는 정상 답 · 빈 칸이 답했으면 그대로 기록", async () => {
+    const db = await createTestDb();
+    const c = await seedConcept(db, "softmax", 2);
+    await db.insert(entitySections).values({ entityKind: "method", entityId: c.id, sectionKey: "definition", text: "옛 정의", actor: "llm", passDVersion: ENRICH_PROMPT_VERSION });
+    const r = await runEnrich(db, await onlyTarget(db), {
+      callLlm: () => answer((k) => (k === "definition" ? "no_change" : { not_found: "발췌에 없다" })),
+      callStrong: async () => { throw new Error("부르면 안 된다"); },
+    });
+    expect(r).toMatchObject({ noChange: 1, notFound: ENRICH_SECTION_KEYS.length - 1, unanswered: [] });
+  });
+});
+
 describe("runEnrich — benchmark 종의 도구 의사(WebSearch)", () => {
   /** 벤치마크 1종 + 논문 1편(노트에 벤치마크명이 나오는 절 — seedConcept와 동형). */
   async function seedBenchmark(db: TestDb, slug: string) {
@@ -352,8 +414,9 @@ describe("runEnrich — benchmark 종의 도구 의사(WebSearch)", () => {
     return b;
   }
 
+  // 새 벤치마크라 네 절이 다 빈 칸이다 — 빈 칸의 답은 본문 | not_found(2026-12-02 · 위 '빈 칸을 비운 답' 묶음). links·hfId는 절 판정과 독립이다.
   const PROPOSE_BENCH = JSON.stringify({
-    ...Object.fromEntries(ENRICH_SECTION_KEYS.map((k) => [k, "no_change"])),
+    ...Object.fromEntries(ENRICH_SECTION_KEYS.map((k) => [k, { not_found: "발췌에 이 벤치마크를 설명한 대목이 없다" }])),
     links: [{ kind: "hf", url: "https://huggingface.co/datasets/openai/humaneval", reason: "HF 공식 dataset" }],
     hfId: "openai/humaneval",
   });
@@ -416,7 +479,8 @@ describe("runEnrich — benchmark 종의 도구 의사(WebSearch)", () => {
    */
   describe("hf_checked_at — 못 채운 검색을 되풀이하지 않는다", () => {
     const kept = [{ kind: "official" as const, url: "https://example.org/humaneval", reason: "사람이 확인한 공식 페이지" }];
-    const NO_HF = JSON.stringify(Object.fromEntries(ENRICH_SECTION_KEYS.map((k) => [k, "no_change"]))); // hfId·links 없는 답
+    // hfId·links 없는 답 — 새 벤치마크라 네 절이 다 빈 칸이다(빈 칸의 답은 본문 | not_found — 2026-12-02).
+    const NO_HF = JSON.stringify(Object.fromEntries(ENRICH_SECTION_KEYS.map((k) => [k, { not_found: "발췌에 이 벤치마크를 설명한 대목이 없다" }])));
     const T0 = new Date("2026-10-05T00:00:00Z");
     const after = (days: number) => () => new Date(T0.getTime() + days * 86_400_000);
     const hfCheckedAt = async (db: TestDb, id: string) =>
@@ -578,7 +642,7 @@ describe("enrichDoneLine — benchmark 갈래", () => {
 
   it("비benchmark(개념·분야)는 기존 문구 그대로 — links·hfId 문구가 없다", () => {
     const line = enrichDoneLine({ kind: "method", slug: "softmax" }, { ...sections, benchmark: null });
-    expect(line).toBe("완료(Pass D) method/softmax — 생성 0·갱신 0·no_change 2·동일 0·파싱실패 0·잠김 0");
+    expect(line).toBe("완료(Pass D) method/softmax — 생성 0·갱신 0·no_change 2·찾을 수 없음 0·동일 0·파싱실패 0·잠김 0");
   });
 
   it("채움 문구 — links·hfId가 채워졌으면 그렇게 말한다", () => {
@@ -612,7 +676,7 @@ describe("EnrichTally", () => {
     unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null,
   };
 
-  it("여섯 칸을 각각 누적한다(합치지 않는다)", () => {
+  it("칸을 각각 누적한다(합치지 않는다 — 찾을 수 없음·빈 칸을 비운 답도 제 칸)", () => {
     let t = emptyEnrichTally(3);
     t = addEnrichResult(t, ok);
     t = addEnrichResult(t, {
@@ -622,8 +686,8 @@ describe("EnrichTally", () => {
     expect(t).toEqual({
       targetsD: 3, doneD: 2, failedD: 0,
       dCreated: 1, dUpdated: 1,
-      dNoChange: ENRICH_SECTION_KEYS.length - 1, dUnparsed: ENRICH_SECTION_KEYS.length - 1,
-      dIdentical: 0, dSkippedLocked: 0,
+      dNoChange: ENRICH_SECTION_KEYS.length - 1, dNotFound: 0, dUnparsed: ENRICH_SECTION_KEYS.length - 1,
+      dIdentical: 0, dSkippedLocked: 0, dUnanswered: 0,
       dSectionSumMismatch: 0,
     });
   });

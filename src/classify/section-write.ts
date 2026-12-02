@@ -86,23 +86,29 @@ export type SectionWriteTally = {
 /** 칸 하나의 갈래 — 검증기 회차 로그 줄의 재료(찾지 못함·버림을 칸 이름과 함께 남긴다 · opts.outcomes로 받는다). */
 export type SectionOutcome = "created" | "updated" | "no_change" | "not_found" | "unparsed" | "identical" | "skipped_locked";
 
-/** 비어 있는 열린 칸 — 잠기지 않았고 글이 없다(공백뿐 포함). 저자·기관 프로필 프롬프트의 빈 칸 안내와 파서의 "빈 칸에 답했나"가 같은 판정을 쓴다. */
+/** 비어 있는 열린 칸 — 잠기지 않았고 글이 없다(공백뿐 포함). 프롬프트의 빈 칸 안내(저자·기관 프로필 · 절 보강)와 "빈 칸에 답했나"가 같은 판정을 쓴다. */
 export function emptyOpenSectionKeys(entry: EntitySectionEntry | undefined, keys: readonly SectionKey[]): SectionKey[] {
   return keys.filter((k) => entry?.[k]?.lockedAt == null && (entry?.[k]?.text ?? "").trim() === "");
 }
 
 /**
- * 빈 칸에 답하지 않은 답인가(2026-12-02 — 사용자 "처음 쓰는 건데 바꿀 것 없음이 이상한데?"): 빈 열린 칸 중 하나라도 한국어 본문도
- * not_found도 아니면(no_change · 칸 없음 · 이유 없는 본문 · 한국어가 아닌 글) 참이다. 저자·기관 파서가 이때 못 읽은 답(null)으로 돌린다 —
- * 러너가 큰 모델로 다시 묻고 시도 수를 올린다(검토 끝으로 남기지 않는다). 아래 저장의 언어 문턱과 같은 검사(notes/language.ts)를 쓴다.
+ * 빈 칸 중 답하지 않은 칸(2026-12-02 — 사용자 "처음 쓰는 건데 바꿀 것 없음이 이상한데?"): 빈 열린 칸 중 한국어 본문도 not_found도 아닌 칸
+ * (no_change · 칸 없음 · 이유 없는 본문 · 한국어가 아닌 글). 판정 한 자리 — 저자·기관 파서(leavesEmptySectionUnanswered → 못 읽은 답 null · 큰 모델로
+ * 다시 · 시도 +1)와 절 보강(run-enrich.ts — 큰 모델로 다시 · 그래도 비우면 기록하지 않는다)이 같이 쓴다. 검토 끝으로 남기지 않는다.
+ * 아래 저장의 언어 문턱과 같은 검사(notes/language.ts)를 쓴다.
  */
-export function leavesEmptySectionUnanswered(sections: SectionProposals, emptyKeys: readonly SectionKey[]): boolean {
-  return emptyKeys.some((k) => {
+export function unansweredEmptyKeys(sections: SectionProposals, emptyKeys: readonly SectionKey[]): SectionKey[] {
+  return emptyKeys.filter((k) => {
     const p = sections[k];
     if (p == null || p === "no_change") return true;
     if (!isSectionText(p)) return false; // not_found — 찾아봤고 없다는 답
     return nonKoreanSections({ [k]: { md: p.text } }).length > 0;
   });
+}
+
+/** 빈 칸에 답하지 않은 답인가 — unansweredEmptyKeys가 하나라도 있으면 참(저자·기관 파서가 이때 못 읽은 답으로 돌린다). */
+export function leavesEmptySectionUnanswered(sections: SectionProposals, emptyKeys: readonly SectionKey[]): boolean {
+  return unansweredEmptyKeys(sections, emptyKeys).length > 0;
 }
 
 export async function applySectionProposals(

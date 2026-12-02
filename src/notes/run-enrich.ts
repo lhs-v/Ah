@@ -47,12 +47,13 @@ import { eq } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { benchmarks } from "@/db/schema";
 import type { EnrichTarget } from "@/classify/enrich-targets";
-import type { EntityKind } from "@/classify/entity-description";
-import { ENRICH_ALLOWED_TOOLS, ENRICH_SECTION_KEYS } from "@/classify/entity-kind-tables";
+import type { EntityKind, SectionKey } from "@/classify/entity-description";
+import { ENRICH_ALLOWED_TOOLS, ENRICH_SECTION_KEYS, PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
+import { emptyOpenSectionKeys } from "@/classify/section-write";
 import { collectEnrichExcerpts } from "@/classify/enrich-excerpts";
 import { collectRelatedConcepts } from "@/classify/enrich-neighbors";
 import { buildEnrichPrompt } from "./prompts";
-import { enrichAnswerProblem, enrichOutputReadable, ingestEnrich, type IngestEnrichResult } from "./ingest-enrich";
+import { enrichAnswerProblem, enrichOutputReadable, enrichUnanswered, ingestEnrich, type IngestEnrichResult } from "./ingest-enrich";
 import { parseEnrichOutput } from "./types";
 
 /**
@@ -177,12 +178,19 @@ export type EnrichDeps = {
 };
 
 /**
+ * runEnrich의 결과 — 인입 결과 + 빈 칸을 비운 채 끝난 칸(2026-12-02). `unanswered`가 비어 있지 않으면 **아무것도 기록하지 않았다**
+ * (절·이력·기준선 0 — 일곱 칸은 0, benchmark null): 처음 쓰는 칸에 본문도 not_found도 없는 답은 못 읽은 답이라 검토 끝으로 남기지 않는다
+ * (프로필 회차와 한 규칙 — section-write.ts unansweredEmptyKeys). 러너가 그 종을 잠시 건너뛰고(단위 억제) 다음에 다시 묻는다.
+ */
+export type RunEnrichResult = IngestEnrichResult & { unanswered: SectionKey[] };
+
+/**
  * ⚠ `capEnrichTarget`이 돌려준 `target`·`shownPaperIds`를 **그대로** 넷 다에 넘겨야 한다(발췌·
  * 후보(collectRelatedConcepts)·프롬프트·인입). 하나라도 원본으로 되돌리면 그 회차는 조용히 틀린다:
  * 발췌·후보·프롬프트는 안 보여주기로 한 논문을 싣고(상한이 무의미), 인입은 기준선에 전량을 적어
  * LLM이 본 적 없는 논문을 "검토됨"으로 굳힌다.
  */
-export async function runEnrich(db: Db, target: EnrichTarget, deps: EnrichDeps): Promise<IngestEnrichResult> {
+export async function runEnrich(db: Db, target: EnrichTarget, deps: EnrichDeps): Promise<RunEnrichResult> {
   const capped = capEnrichTarget(target, deps.maxPapers ?? ENRICH_MAX_PAPERS);
   const excerpts = await collectEnrichExcerpts(db, capped.target, capped.shownPaperIds);
   // related 후보도 **보여준 논문 집합**에서만 모은다(발췌와 같은 집합) — 상한에 걸려 LLM이 못 본
@@ -200,18 +208,26 @@ export async function runEnrich(db: Db, target: EnrichTarget, deps: EnrichDeps):
   );
   const prompt = buildEnrichPrompt({ target: capped.target, excerpts, related, benchmarkLinkSearch: linkSearch });
   const tools = isBenchmark && !linkSearch ? undefined : enrichAllowedTools(capped.target.kind);
+  // 처음 쓰는 칸(빈 열린 절) — 프롬프트가 본문 | not_found로 물은 칸이다(buildEnrichPrompt와 같은 판정 section-write.ts emptyOpenSectionKeys).
+  const emptyKeys = emptyOpenSectionKeys(capped.target.sections, PROMPT_SECTION_KEYS[capped.target.kind]);
   let raw = await deps.callLlm(prompt, tools);
-  // 어려우면 큰 모델로 다시(2026-11-26) — 못 읽은 답·한국어가 아닌 절이면 큰 모델로 한 번 더. 큰 모델의 답도 못 읽으면 앞 답(인입이 절마다 가른다).
-  const problem = deps.callStrong ? enrichAnswerProblem(raw, capped.target.kind) : null;
+  // 어려우면 큰 모델로 다시(2026-11-26) — 못 읽은 답·한국어가 아닌 절·빈 칸을 비운 답(2026-12-02)이면 큰 모델로 한 번 더.
+  // 큰 모델의 답도 못 읽으면 앞 답(인입이 절마다 가른다).
+  const problem = deps.callStrong ? enrichAnswerProblem(raw, capped.target.kind, emptyKeys) : null;
   if (problem != null && deps.callStrong) {
     deps.log?.(`큰 모델로 다시 ${target.kind}/${target.slug} — ${problem}`);
     const again = await deps.callStrong(prompt, tools);
     if (enrichOutputReadable(parseEnrichOutput(again, capped.target.kind), capped.target.kind)) raw = again;
   }
+  // 빈 칸을 비운 답은 기록하지 않는다(2026-12-02 — RunEnrichResult 도크). 기준선이 전진하지 않아 다음 선별에 그대로 남는다.
+  const unanswered = enrichUnanswered(raw, capped.target.kind, emptyKeys);
+  if (unanswered.length > 0) {
+    return { created: 0, updated: 0, noChange: 0, notFound: 0, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null, unanswered };
+  }
   // 검색을 시킨 회차만 "hfId를 찾아봤다"를 찍는다(ingestEnrich opts.linkSearched) — 다음 보강이 같은 검색을 되풀이하지 않게.
   const result = await ingestEnrich(db, capped.target, raw, { linkSearched: linkSearch, now });
   // 묻지 않은 회차는 links·hfId 결과 칸을 비운다 — 완료 로그(enrichDoneLine)가 "안 채움"(찾아봤는데 못 채움)으로 읽히지 않게.
-  return isBenchmark && !linkSearch ? { ...result, benchmark: null } : result;
+  return { ...(isBenchmark && !linkSearch ? { ...result, benchmark: null } : result), unanswered: [] };
 }
 
 /**
@@ -228,9 +244,14 @@ export type EnrichTally = {
   dCreated: number;
   dUpdated: number;
   dNoChange: number;
+  /** 찾을 수 없음(2026-12-02) — 빈 칸에 쓸 자료를 찾지 못했다는 답(절 단위 · 이력 not_found). */
+  dNotFound: number;
   dUnparsed: number;
   dIdentical: number;
   dSkippedLocked: number;
+  /** 빈 칸을 비운 답(2026-12-02 — 종 단위 · RunEnrichResult): 큰 모델로 다시 물어도 처음 쓰는 칸에 본문도 not_found도 없어 **기록하지 않은** 종.
+   *  검증 잡의 vUnparsed와 같은 자리다 — 판정 없음 ≠ 실패라 회차는 ok, 러너가 그 종을 잠시 건너뛴다(단위 억제). doneD에 들지 않는다. */
+  dUnanswered: number;
   /**
    * 여섯 칸의 합이 절 개수와 어긋난 종수 = 인입이 절을 조용히 흘렸다는 뜻. 지금은 도달 불가지만
    * (인입이 절마다 정확히 한 칸을 올린다) 크로스모듈 계약의 값싼 감시로 둔다.
@@ -241,7 +262,7 @@ export type EnrichTally = {
 export function emptyEnrichTally(targetsD: number): EnrichTally {
   return {
     targetsD, doneD: 0, failedD: 0,
-    dCreated: 0, dUpdated: 0, dNoChange: 0, dUnparsed: 0, dIdentical: 0, dSkippedLocked: 0,
+    dCreated: 0, dUpdated: 0, dNoChange: 0, dNotFound: 0, dUnparsed: 0, dIdentical: 0, dSkippedLocked: 0, dUnanswered: 0,
     dSectionSumMismatch: 0,
   };
 }
@@ -258,13 +279,19 @@ export function addEnrichResult(t: EnrichTally, r: IngestEnrichResult): EnrichTa
     dCreated: t.dCreated + r.created,
     dUpdated: t.dUpdated + r.updated,
     dNoChange: t.dNoChange + r.noChange,
+    dNotFound: t.dNotFound + r.notFound,
     dUnparsed: t.dUnparsed + r.unparsed,
     dIdentical: t.dIdentical + r.identical,
     dSkippedLocked: t.dSkippedLocked + r.skippedLocked,
-    // 일곱 칸의 합 = **넘긴 절의 개수**(절 보강은 ENRICH_SECTION_KEYS 전량을 넘긴다 — ingest-enrich.ts). notFound(12-02)는 절 보강이
-    // 묻지 않는 답이라 보통 0이지만, 모델이 스스로 보내면 이력엔 not_found로 남으므로 합에 든다.
+    // 일곱 칸의 합 = **넘긴 절의 개수**(절 보강은 ENRICH_SECTION_KEYS 전량을 넘긴다 — ingest-enrich.ts). notFound는 빈 칸의 답(2026-12-02 —
+    // 처음 쓰는 칸은 본문 | not_found)이라 이력에 not_found로 남고 합에 든다.
     dSectionSumMismatch: t.dSectionSumMismatch + (sum === ENRICH_SECTION_KEYS.length ? 0 : 1),
   };
+}
+
+/** 한 종이 빈 칸을 비운 답으로 끝났다(기록하지 않음 — RunEnrichResult). doneD가 아니다(검토가 끝나지 않았다). */
+export function addEnrichUnanswered(t: EnrichTally): EnrichTally {
+  return { ...t, dUnanswered: t.dUnanswered + 1 };
 }
 
 /** 한 종이 예외로 끝났다(개념 단위 격리 — 다음 종으로). */
@@ -272,12 +299,12 @@ export function addEnrichFailure(t: EnrichTally): EnrichTally {
   return { ...t, failedD: t.failedD + 1 };
 }
 
-/** 한 종의 결과 로그 — 여섯 칸을 그대로 노출한다(합치면 인입이 칸을 가른 일이 무효가 된다).
+/** 한 종의 결과 로그 — 일곱 칸을 그대로 노출한다(합치면 인입이 칸을 가른 일이 무효가 된다 · 찾을 수 없음은 2026-12-02).
  *  benchmark면 links·hfId 결과도 잇는다 — 이 필드는 EnrichTally(= job_runs.summary 계약)에 안 올라가므로
  *  (IngestEnrichResult 도크) 이 한 줄이 운영자가 채움·충돌을 보는 유일한 창이다. */
 export function enrichDoneLine(target: { kind: string; slug: string }, r: IngestEnrichResult): string {
   const base = `완료(Pass D) ${target.kind}/${target.slug} — 생성 ${r.created}·갱신 ${r.updated}`
-    + `·no_change ${r.noChange}·동일 ${r.identical}·파싱실패 ${r.unparsed}·잠김 ${r.skippedLocked}`;
+    + `·no_change ${r.noChange}·찾을 수 없음 ${r.notFound}·동일 ${r.identical}·파싱실패 ${r.unparsed}·잠김 ${r.skippedLocked}`;
   if (r.benchmark == null) return base;
   const hf = r.benchmark.hfIdConflict
     ? "hfId 충돌로 포기" // 다른 벤치마크가 선점 — 인입은 살았고 이 필드만 비었다(ingest-enrich.ts)

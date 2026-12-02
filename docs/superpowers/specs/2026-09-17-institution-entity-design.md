@@ -829,14 +829,14 @@ A 말 속 출처 · B 사람 미리보기 · C 각주)을 세웠고 사용자가
    링크 0 — 소개를 쓴 59곳은 29초), 소개는 버튼으로만 다시 쓰여 12곳이 계속 비었다. 이력의 `no_change`는 "모델이 바꿀 것 없다고 답함 · 칸을 빠뜨림 ·
    이유 없는 본문이라 버림"을 가르지 못했다(원문 답은 남지 않는다).
 2. **답 꼴**: 빈 열린 칸은 `{"text", "reason"} | {"not_found": "무엇을 찾아봤는지"}` · 글이 있는 칸은 `{"text", "reason"} | "no_change"`
-   (`src/notes/prompts.ts` `EMPTY_PROFILE_SECTION_NOTE` · `profileSectionSchema` · 갱신 줄 `PROFILE_REFRESH_CHANGES_LINE` — 저자·기관 프롬프트가 같은 글).
+   (`src/notes/prompts.ts` `EMPTY_SECTION_NOTE` · `sectionAnswerSchema` · 갱신 줄 `PROFILE_REFRESH_CHANGES_LINE` — 저자·기관 프롬프트가 같은 글).
 3. **읽기**: 빈 칸을 비워 둔 답(no_change · 칸 없음 · 이유 없는 본문 · 한국어가 아닌 글)은 못 읽은 답이다 — 러너가 큰 모델로 다시 묻고 시도 수를 올린다
    (3회면 멈추고 관리 칸이 그렇게 말한다). 저자는 신원이 같은 사람인 첫 회차와 갱신 회차에서만(애매·다른 사람은 소개를 쓰지 않는 갈래).
    판정 한 자리 `src/classify/section-write.ts` `emptyOpenSectionKeys` · `leavesEmptySectionUnanswered`(프롬프트와 파서가 같은 판정).
 4. **기록**: `not_found`는 글을 쓰지 않고 이력에 `not_found`(이유 = 찾아본 것)로 남는다 — `no_change`와 다른 말. 둘 다 변경이 아니라 이력·피드에서
    빠지고(`REVIEW_ONLY_ACTIONS`), 새 논문 판정의 기준선으로는 검토다. 관리 칸 상태는 "쓸 자료를 찾지 못함 · 날짜". 회차 로그 줄은 칸마다 "소개 찾지 못함"·
    "내 서재에서 버림"을 남긴다(`src/verify/section-log.ts`).
-5. **그대로인 것**: 개념·분야·벤치마크 절 보강의 빈 칸 안내("재료가 없으면 만들지 않아도 된다")는 그 절이 발췌가 없으면 비워 두는 것이 맞아 그대로다.
+5. **절 보강도 같은 규칙(2026-12-02 오후)**: 처음엔 개념·분야·벤치마크 절 보강의 빈 칸 안내를 그대로 뒀다가, 검토했는데 정의가 빈 388개가 같은 결함(모델이 빈 정의 칸에 직접 no_change)으로 확인돼 같은 안내·같은 출력 꼴 한 벌을 쓴다 — 발췌가 없을 때의 정직한 답은 비워 두기가 아니라 not_found다(절 보강 스펙 §5 "빈 절").
 
 ### 17.12 규율을 어긴 옛 글 — 한 번 다시 쓴다(2026-12-02 · 저자 · 기관)
 

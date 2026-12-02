@@ -246,7 +246,7 @@ export type EnrichSectionProposal = { text: string; reason: string };
 /** 절 하나에 대한 판정. `null` = **LLM이 그 절을 답하지 않았다**(무응답·형식 위반·근거 없음). */
 /**
  * 처음 쓰는 칸에 쓸 자료를 찾지 못했다는 답(2026-12-02) — 무엇을 찾아봤는지가 그 이유다. 저자·기관 프로필 프롬프트가 빈 칸에만 허락한다
- * (notes/prompts.ts EMPTY_PROFILE_SECTION_NOTE). 저장은 글 없이 이력 not_found 한 줄(section-write.ts).
+ * (notes/prompts.ts EMPTY_SECTION_NOTE). 저장은 글 없이 이력 not_found 한 줄(section-write.ts).
  */
 export type EnrichSectionNotFound = { notFound: string };
 export type EnrichSectionOutput = EnrichSectionProposal | "no_change" | EnrichSectionNotFound | null;

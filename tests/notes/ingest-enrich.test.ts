@@ -305,7 +305,8 @@ describe("ingestEnrich — no_change와 수렴", () => {
 
   it("🔴 no_change 이후 같은 개념이 다시 후보가 되지 않는다(수렴)", async () => {
     const db = await createTestDb();
-    await seedMethod(db, "layer-normalization", 2);
+    const m = await seedMethod(db, "layer-normalization", 2);
+    await seedSection(db, "method", m.id, "definition"); // 글이 있는 정의 — 빈 정의 + no_change는 게이트가 한 번 다시 고른다(2026-12-02 · 운영 경로 runEnrich는 빈 칸을 비운 답을 인입에 보내지 않는다)
     const target = await targetOf(db, "layer-normalization");
 
     await ingestEnrich(db, target, ALL_NO_CHANGE);
@@ -328,7 +329,8 @@ describe("ingestEnrich — no_change와 수렴", () => {
     ["reason 없는 제안", '{"definition":{"text":"이유 없음"}}'],
   ])("🔴 %s도 기준선을 갱신한다(다시 후보가 되지 않는다)", async (_label, raw) => {
     const db = await createTestDb();
-    await seedMethod(db, "gelu", 1);
+    const m = await seedMethod(db, "gelu", 1);
+    await seedSection(db, "method", m.id, "definition"); // 글이 있는 정의 — 빈 정의 + no_change는 게이트가 한 번 다시 고른다(2026-12-02 · 운영 경로 runEnrich는 빈 칸을 비운 답을 인입에 보내지 않는다)
     const target = await targetOf(db, "gelu");
 
     const r = await ingestEnrich(db, target, raw);
@@ -340,7 +342,8 @@ describe("ingestEnrich — no_change와 수렴", () => {
 
   it("파싱 실패는 정상 no_change와 집계에서 갈린다 — 고장을 알아챌 계기", async () => {
     const db = await createTestDb();
-    await seedMethod(db, "silu", 1);
+    const m = await seedMethod(db, "silu", 1);
+    await seedSection(db, "method", m.id, "definition"); // 글이 있는 정의 — 빈 정의 + no_change는 게이트가 한 번 다시 고른다(2026-12-02 · 운영 경로 runEnrich는 빈 칸을 비운 답을 인입에 보내지 않는다)
     // 한 절은 LLM이 판단해 거절했고, 다른 절은 판정 자체가 없다(형식 위반).
     const r = await ingestEnrich(db, await targetOf(db, "silu"), rawD({ definition: "no_change", usage: { text: "이유 없음" } }));
 
@@ -376,6 +379,7 @@ describe("ingestEnrich — no_change와 수렴", () => {
   it("보강한 뒤 새 논문이 붙으면 다시 후보다(수렴이 영구 침묵이 아니다)", async () => {
     const db = await createTestDb();
     const m = await seedMethod(db, "adam", 1);
+    await seedSection(db, "method", m.id, "definition"); // 글이 있는 정의 — 빈 정의 + no_change는 게이트가 한 번 다시 고른다(2026-12-02 · 운영 경로 runEnrich는 빈 칸을 비운 답을 인입에 보내지 않는다)
     await ingestEnrich(db, await targetOf(db, "adam"), ALL_NO_CHANGE);
     expect((await selectEnrichTargetsWithStats(db, 10)).targets).toEqual([]);
 
@@ -598,6 +602,7 @@ describe("ingestEnrich — benchmark links·hfId", () => {
   it("비어 있던 links·hfId를 채운다 — 절 전부 no_change여도(독립) 기준선도 전진한다", async () => {
     const db = await createTestDb();
     const b = await seedBenchmark(db, "humaneval", 1);
+    await seedSection(db, "benchmark", b.id, "definition"); // 글이 있는 정의 — 빈 정의 + no_change는 게이트가 한 번 다시 고른다(2026-12-02 · 운영 경로 runEnrich는 빈 칸을 비운 답을 인입에 보내지 않는다)
     const r = await ingestEnrich(db, await targetOf(db, "humaneval"), LINKS_RAW);
 
     expect(r).toEqual(counts({ noChange: ENRICH_SECTION_KEYS.length, benchmark: { linksFilled: true, hfIdFilled: true, hfIdConflict: false } }));
@@ -641,6 +646,7 @@ describe("ingestEnrich — benchmark links·hfId", () => {
     // 충돌 상대 — 게이트에 안 걸리게 논문 없이 행만 만든다.
     await db.insert(benchmarks).values({ name: "선점", slug: "taken", origin: "cwc", hfId: "openai/humaneval" });
     const b = await seedBenchmark(db, "humaneval", 1);
+    await seedSection(db, "benchmark", b.id, "definition"); // 글이 있는 정의 — 빈 정의 + no_change는 게이트가 한 번 다시 고른다(2026-12-02 · 운영 경로 runEnrich는 빈 칸을 비운 답을 인입에 보내지 않는다)
 
     const r = await ingestEnrich(db, await targetOf(db, "humaneval"), LINKS_RAW);
 
@@ -711,6 +717,7 @@ describe("ingestEnrich — benchmark links·hfId", () => {
   it("파싱 전면 실패도 벤치마크에서 같은 계약 — unparsed 착지·links·hfId 무기록·기준선 전진", async () => {
     const db = await createTestDb();
     const b = await seedBenchmark(db, "humaneval", 1);
+    await seedSection(db, "benchmark", b.id, "definition"); // 글이 있는 정의 — 빈 정의 + no_change는 게이트가 한 번 다시 고른다(2026-12-02 · 운영 경로 runEnrich는 빈 칸을 비운 답을 인입에 보내지 않는다)
 
     const r = await ingestEnrich(db, await targetOf(db, "humaneval"), "{ 이건 JSON이 아니다 ");
 

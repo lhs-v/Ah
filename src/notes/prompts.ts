@@ -5,6 +5,7 @@ import type { FactPackage, SystemPackage } from "./context-package";
 import { BENCHMARK_LINK_KINDS } from "@/db/schema";
 import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { EntityKind, EntitySectionEntry, SectionKey } from "@/classify/entity-description";
+import { emptyOpenSectionKeys } from "@/classify/section-write";
 // EXCERPT_CHARS는 값으로 가져온다 — 아래 ENRICH_EXCERPT_RULE이 그 숫자를 LLM에게 말해 주기 때문에
 // 문자열로 복제하면 수집 쪽 상수를 고치는 순간 프롬프트가 조용히 거짓말을 한다(같은 사실을 두 곳이
 // 각자 선언하는 패턴). 순환은 없다: enrich-excerpts는 이 파일을 import하지 않는다.
@@ -217,11 +218,15 @@ export function buildSuggestPrompt(input: {
 // 규칙을 kind별 함수로 만들면 문구가 두 벌이 되고 한쪽만 고쳐지는 드리프트가 생긴다 — 받침이 고정된
 // 낱말 하나를 쓰면 상수 한 벌로 끝난다. 어느 항목인지는 바로 아래 `# 개념:`/`# 분야:` 헤더가 밝힌다.
 
+// 빈 절의 예외(2026-12-02 — EMPTY_SECTION_NOTE 도크): "바꿀 것 없음"은 글이 있는 절의 답이다. 아직 비어 있는 절에는 바꿀 글이 없으니
+// 본문이나 not_found(무엇을 찾아봤는지)로 답한다 — 아래 규칙 문장들의 "쓸 것이 없으면"은 이 한 구(NOTHING_TO_WRITE)로 말한다.
+const NOTHING_TO_WRITE = 'no_change(빈 절이면 not_found)';
 const ENRICH_NO_CHANGE_RULE =
   "절마다 **먼저 판단하라 — 바꿀 것이 있는가.** 없으면 그 절의 답을 \"no_change\"로 하라. 이것은 정상적이고 흔한 답이다. " +
   "발췌가 현재 본문에 이미 담긴 내용만 되풀이하거나 이 항목에 대해 새로 알려 주는 것이 없으면 no_change다. " +
   "표현을 다듬거나 문장을 매끄럽게 하려고 고쳐 쓰지 마라 — 내용이 실제로 늘거나 틀린 것이 바로잡힐 때만 새 본문을 써라. " +
-  "요청된 절이 전부 no_change여도 된다. 나는 절이 흔들리지 않는 쪽을 더 원한다.";
+  "글이 있는 절은 전부 no_change여도 된다. 나는 절이 흔들리지 않는 쪽을 더 원한다. " +
+  '단 아직 비어 있는 절은 바꿀 글이 없으니 no_change가 아니다 — 본문을 쓰거나, 쓸 근거가 정말 없으면 {"not_found": "무엇을 찾아봤는지"}로 답하라.';
 
 // NO_FABRICATION의 취지(발췌에 없는 것을 지어내지 마라)를 Pass D의 재료 구성에 맞춰 옮긴 것.
 // "근거는 셋뿐"이라고 못박는 이유: 개념 이름만 보면 LLM은 일반 지식으로 그럴듯한 정의를 얼마든지
@@ -229,7 +234,7 @@ const ENRICH_NO_CHANGE_RULE =
 const ENRICH_GROUNDING_RULE =
   "근거는 셋뿐이다 — 아래 CWC 원문 · 발췌 · 현재 절 본문. 이 셋에 없는 사실을 지어내지 마라. " +
   "네가 이 항목에 대해 따로 아는 지식을 끌어와 채우지 마라: 이 페이지는 일반 백과사전이 아니라 **내 서재가 실제로 담고 있는 것**을 적는 자리다. " +
-  "재료가 얇으면 얇은 대로 짧게 쓰고, 쓸 것이 없으면 no_change다. 확실하지 않은 것을 단정하지 마라.";
+  `재료가 얇으면 얇은 대로 짧게 쓰고, 쓸 것이 없으면 ${NOTHING_TO_WRITE}다. 확실하지 않은 것을 단정하지 마라.`;
 
 // 발췌 두 층의 무게 차이(설계 §5 "결과의 성격을 정직하게 적어둔다"). 이 문단이 없으면 LLM은 `요약`
 // 발췌를 `언급` 발췌처럼 읽어 "이 개념은 …이다"를 논문 요약에서 길어 온다 — 매칭률이 20~40%라
@@ -245,7 +250,7 @@ const ENRICH_EXCERPT_RULE =
   "발췌는 두 층이고 무게가 다르다. `언급` 발췌는 그 논문 노트가 이 항목을 실제로 다룬 대목이라, 이 항목이 무엇인지에 대한 근거로 쓸 수 있다. " +
   "`요약` 발췌는 그 논문이 무엇인지에 대한 요약일 뿐 이 항목을 설명한 것이 아니다 — 요약 발췌만 보고 \"이 항목은 …이다\"를 쓰지 마라. " +
   "요약 발췌가 뒷받침하는 것은 \"이 항목이 어떤 논문들에서 쓰이는가\"까지다. " +
-  "요약 발췌가 이 항목을 전혀 다루지 않는 경우도 흔하다(링크는 노트 본문의 언급이 아니라 다른 신호로 붙는다) — 그런 발췌는 근거로 쓰지 말고 빼라. 남는 재료가 없으면 no_change다. " +
+  `요약 발췌가 이 항목을 전혀 다루지 않는 경우도 흔하다(링크는 노트 본문의 언급이 아니라 다른 신호로 붙는다) — 그런 발췌는 근거로 쓰지 말고 빼라. 남는 재료가 없으면 ${NOTHING_TO_WRITE}다. ` +
   `발췌는 ${EXCERPT_CHARS}자에서 잘리고 잘린 자리에 …가 붙어 있다 — 잘린 문장 너머를 추측하지 마라.`;
 
 // history 절은 이 프롬프트에서 **유일하게** "근거는 셋뿐"을 깨는 자리다(스펙 §4 ②). 깨야 하는 이유:
@@ -256,7 +261,7 @@ const ENRICH_EXCERPT_RULE =
 const ENRICH_HISTORY_RULE =
   "history 절만은 위 \"근거는 셋뿐\" 규칙의 **예외**다 — 이 항목이 처음 나온 때부터 최근 변형까지의 흐름은 서재 밖 지식으로 써도 된다. " +
   "대신 그 문장에는 어디서 온 말인지를(논문 제목·연도·만든 곳) 본문에 함께 적어라 — 출처를 못 적겠으면 그 문장은 쓰지 마라. " +
-  "확실하지 않은 연도·순서를 단정하지 말고, 쓸 것이 없으면 no_change다. 나머지 절은 예외 없이 셋뿐이다.";
+  `확실하지 않은 연도·순서를 단정하지 말고, 쓸 것이 없으면 ${NOTHING_TO_WRITE}다. 나머지 절은 예외 없이 셋뿐이다.`;
 
 // related 절의 위험은 history와 정반대다 — 여기서 LLM이 지어내는 것은 사실이 아니라 **slug**다.
 // 그럴듯한 slug(`rotary-embedding`)는 화면에서 눌리는 순간까지 아무도 검증하지 않고, 누르면 없는
@@ -264,7 +269,7 @@ const ENRICH_HISTORY_RULE =
 const ENRICH_RELATED_RULE =
   "related 절에서 다른 개념을 가리킬 때는 아래 \"관련 개념 후보\" 목록에 있는 slug만 쓴다 — 목록에 없는 개념을 새로 만들어 붙이지 마라(내 서재에 없는 곳을 가리키는 링크가 된다). " +
   "각 항목은 무엇이 비슷하고 무엇이 다른지를 한 줄로 밝혀라 — 이름만 늘어놓은 절은 쓸모가 없다. " +
-  "후보가 없거나 차이를 말할 근거가 없으면 no_change다.";
+  `후보가 없거나 차이를 말할 근거가 없으면 ${NOTHING_TO_WRITE}다.`;
 
 /** kind → 프롬프트 명사(화면 라벨이 아니라 **프롬프트용 문구** — ENRICH_SECTION_LABEL과 같은 층
  *  구분. 화면의 kind 명명은 terms.ts가 G-3 사용자 확정 단일 원천으로 소유한다 — 거기와 값이 같아
@@ -382,18 +387,20 @@ export function libraryRoundSchema(problems: readonly string[]): string {
 }
 
 /**
- * 저자·기관 프로필 회차의 빈 칸(2026-12-02 — 사용자 "바꿀 것 없음이야 찾을 수 없음이야. 처음 쓰는 건데 바꿀 것 없음이 이상한데?"):
+ * 빈 칸 안내 한 벌 — 저자·기관 프로필 회차와 개념·분야·벤치마크 절 보강(buildEnrichPrompt)이 같이 쓴다.
  * 처음 쓰는 칸에 "바꿀 것 없음(no_change)"은 말이 안 된다 — 본문을 쓰거나, 쓸 자료를 정말 찾지 못했으면 {"not_found": "무엇을 찾아봤는지"}로
- * 답한다(이력에 not_found로 남는다 · 파서는 빈 칸을 비워 둔 답을 못 읽은 답으로 돌린다 — section-write.ts leavesEmptySectionUnanswered).
- * 옛 안내 "재료가 없으면 만들지 않아도 된다"가 2026-11-12~16 기관 첫 프로필 73곳 중 14곳에서 소개를 비운 채 검토 끝으로 남겼다
- * (모두 gpt-6-astra · 호출 중앙 18초 · 확인된 링크 0 — 소개를 쓴 59곳은 29초). 개념·분야·벤치마크 절 보강의 빈 칸 안내는 그대로다
- * (그쪽 절은 발췌가 없으면 비워 두는 것이 맞다 — ENRICH 쪽 안내).
+ * 답한다(이력에 not_found로 남는다 · 빈 칸을 비워 둔 답은 못 읽은 답 — section-write.ts leavesEmptySectionUnanswered).
+ * - 2026-12-02 프로필(사용자 "바꿀 것 없음이야 찾을 수 없음이야. 처음 쓰는 건데 바꿀 것 없음이 이상한데?"): 옛 안내 "재료가 없으면 만들지 않아도
+ *   된다"가 2026-11-12~16 기관 첫 프로필 73곳 중 14곳에서 소개를 비운 채 검토 끝으로 남겼다(모두 gpt-6-astra · 호출 중앙 18초 · 확인된 링크 0).
+ * - 2026-12-02 절 보강(사용자 "1, 2번 개선해주고"): 같은 안내가 검토한 1,793개 중 388개의 정의를 비운 채 남겼다(개념 222 · 분야 35 · 벤치마크 131 —
+ *   모두 모델이 정의 칸에 직접 no_change · 파싱실패 0). 154개는 요약 발췌뿐이라 규칙상 쓸 근거가 없었고(그건 not_found가 정직한 답이다),
+ *   234개는 그 개념을 다룬 노트 대목이 있었다(gpt-6-astra 20% · gpt-6.2-sol 5%가 비웠다).
  */
-export const EMPTY_PROFILE_SECTION_NOTE =
+export const EMPTY_SECTION_NOTE =
   '(아직 없음 — 이번에 처음 쓰는 칸이다. 이 칸의 재료로 써라. 쓸 자료를 정말 찾지 못했으면 {"not_found": "무엇을 찾아봤는지"}로 답하라 — 빈 칸에 "no_change"는 받지 않는다.)';
 
-/** 프로필 회차 출력 꼴의 칸 하나 — 빈 칸은 본문 | not_found, 글이 있는 칸은 본문 | no_change(위 안내와 한 벌). */
-export function profileSectionSchema(key: string, empty: boolean): string {
+/** 출력 꼴의 칸 하나 — 빈 칸은 본문 | not_found, 글이 있는 칸은 본문 | no_change(위 안내와 한 벌 · 프로필 회차와 절 보강이 같이 쓴다). */
+export function sectionAnswerSchema(key: string, empty: boolean): string {
   return `"${key}": {"text": string, "reason": string} | ${empty ? '{"not_found": string}' : '"no_change"'}`;
 }
 
@@ -516,20 +523,23 @@ export function buildEnrichPrompt(input: {
   const askKeys = PROMPT_SECTION_KEYS[target.kind];
   const openKeys = askKeys.filter((k) => target.sections[k]?.lockedAt == null);
   const lockedKeys = askKeys.filter((k) => target.sections[k]?.lockedAt != null);
+  // 빈 열린 절 — 처음 쓰는 칸이라 no_change를 받지 않는다(2026-12-02 · section-write.ts emptyOpenSectionKeys — 러너가 같은 판정으로 답을 읽는다).
+  const empty = new Set(emptyOpenSectionKeys(target.sections, askKeys));
+  /** 그 절에 쓸 것이 없을 때의 답 — 글이 있으면 no_change, 빈 절이면 not_found. */
+  const noneAnswer = (key: SectionKey) => (empty.has(key) ? "not_found" : "no_change");
 
   const sectionBlock = askKeys.map((key) => {
     const cur = target.sections[key];
     const head = `## ${key} — ${sectionLabel[key]}`;
     if (cur?.lockedAt != null)
       return `${head} [잠김]\n(사용자가 직접 쓴 절이다. 맥락으로만 읽고 **출력에 포함하지 마라** — 이 절은 고칠 수 없다.)\n${cur.text}`;
-    if (cur == null || cur.text.trim() === "")
-      return `${head}\n(아직 없음 — 이번에 새로 만들 수 있는 자리다. 재료가 없으면 만들지 않아도 된다.)`;
+    if (cur == null || empty.has(key)) return `${head}\n${EMPTY_SECTION_NOTE}`;
     return `${head}\n${cur.text}`;
   }).join("\n\n");
 
   const excerptBlock =
     excerpts.length === 0
-      ? "(없음 — 이번에 보여줄 발췌가 없다. 새 근거가 없으므로 no_change가 맞는 답이다.)"
+      ? `(없음 — 이번에 보여줄 발췌가 없다. 새 근거가 없으므로 ${NOTHING_TO_WRITE}가 맞는 답이다.)`
       : excerpts
           .map((ex, i) => {
             const title = ex.paperTitle.trim() === "" ? UNTITLED_PAPER : ex.paperTitle;
@@ -548,14 +558,14 @@ export function buildEnrichPrompt(input: {
   const wantsRelated = openKeys.includes("related");
   const relatedBlock =
     related.length === 0
-      ? "(없음 — 같은 논문을 공유하는 개념이 없다. related 절은 no_change가 맞는 답이다.)"
+      ? `(없음 — 같은 논문을 공유하는 개념이 없다. related 절은 ${noneAnswer("related")}가 맞는 답이다.)`
       : related.map((r) => `- ${r.slug} (${r.name}) — 논문 ${r.sharedPapers}편 공유`).join("\n");
 
   // benchmark만 절 스키마 뒤에 links·hfId가 붙는다 — kind 어휘는 지시문의 라벨 나열과 같은
   // SSOT(BENCHMARK_LINK_KINDS)에서 파생돼 둘이 갈릴 수 없다. 배열로 모아 join하는 것은 전 절 잠김의
   // 퇴화 입력(정상 경로에 없음 — 함수 도크)에서 `{, "links"…}` 같은 깨진 스키마를 안 만들기 위함이다.
   const format = [
-    ...openKeys.map((k) => `"${k}": {"text": string, "reason": string} | "no_change"`),
+    ...openKeys.map((k) => sectionAnswerSchema(k, empty.has(k))),
     ...(wantsBenchmarkLinks
       ? [
           `"links": [{"kind": ${BENCHMARK_LINK_KINDS.map((k) => `"${k}"`).join("|")}, "url": string, "reason": string}]`,
@@ -603,6 +613,6 @@ export function buildEnrichPrompt(input: {
       : []),
     // 마지막 한 줄. 발췌가 최대 47편 × 400자라 위 지시가 멀어지는데, 여기서 압박이 아니라 **허가**를
     // 되풀이하는 것이 요점이다 — 프롬프트의 마지막 문장이 "써라"로 끝나면 no_change가 어려워진다.
-    `이제 위 출력 형식의 JSON만 출력하라. 바꿀 것이 없는 절은 "no_change"다.`,
+    `이제 위 출력 형식의 JSON만 출력하라. 바꿀 것이 없는 절은 "no_change"다 — 빈 절은 본문 또는 not_found.`,
   ].join("\n\n");
 }

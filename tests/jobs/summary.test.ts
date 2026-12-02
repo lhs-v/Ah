@@ -61,6 +61,12 @@ describe("summarizeRun — 잡별 라벨 표", () => {
       .toBe(`${lead("enrich", 2)} · 절 보강 1 · 절 보강 실패 1 · ⚠ 절 집계 불일치 1`);
   });
 
+  // 2026-12-02 — 빈 칸을 비운 답(기록하지 않음 · 그 종을 잠시 건너뜀)은 회차가 ok여도 이력에 떠야 한다(검증 파싱실패와 같은 자리) · 성공/실패 쌍에서는 실패 쪽.
+  it("enrich: 빈 칸을 비운 답 — 이력 줄에 뜨고 성공/실패 쌍의 실패 쪽에 든다", () => {
+    expect(summarizeRun("enrich", { doneD: 0, dUnanswered: 1 } satisfies Partial<EnrichTally>, 1)).toBe(`${lead("enrich", 1)} · 빈 칸을 비운 답 1`);
+    expect(OUTCOME_RULES.enrich).toEqual({ ok: ["doneD"], failed: ["failedD", "dUnanswered"] });
+  });
+
   it("verify 3종은 잡이 갈려 표도 갈린다 — 저자 칸·기관 칸이 서로의 줄에 안 섞인다", () => {
     expect(summarizeRun("verify.benchmark", { doneV: 2, failedV: 1, vUnparsed: 1, vCreated: 1 } satisfies Partial<PassVTally>, 4))
       .toBe(`${lead("verify.benchmark", 4)} · 검증 2 · 검증 실패 1 · 검증 파싱실패 1`);

@@ -63,8 +63,8 @@ export type NoteRunSummary = {
   deposited: number; autoApplied: number; skippedRejected: number; skippedUnknown: number;
   /** 개념·분야 큐(D) — `EnrichTally`를 그대로 펼친 것(notes/run-enrich.ts) */
   targetsD: number; doneD: number; failedD: number;
-  dCreated: number; dUpdated: number; dNoChange: number;
-  dUnparsed: number; dIdentical: number; dSkippedLocked: number;
+  dCreated: number; dUpdated: number; dNoChange: number; dNotFound: number;
+  dUnparsed: number; dIdentical: number; dSkippedLocked: number; dUnanswered: number;
   dSectionSumMismatch: number;
   /** 검증 큐(V — 신규 벤치마크 제안 자동 검증 + 저자 정체성·프로필) — `PassVTally`를 그대로 펼친 것
    *  (verify/run-verify.ts). outcome→키 매핑의 원천은 verify/verifier.ts VerifyOutcomeKind 도크

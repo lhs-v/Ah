@@ -11,7 +11,7 @@
  */
 import { selectEnrichTargetsWithStats, type EnrichTarget } from "@/classify/enrich-targets";
 import {
-  runEnrich, emptyEnrichTally, addEnrichResult, addEnrichFailure, enrichDoneLine,
+  runEnrich, emptyEnrichTally, addEnrichResult, addEnrichFailure, addEnrichUnanswered, enrichDoneLine,
 } from "@/notes/run-enrich";
 import { asLimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
@@ -48,6 +48,13 @@ export const enrichRunners: JobRunners = {
         ...(llm.canEscalate() ? { callStrong: async (prompt: string, allowedTools?: readonly string[]) => (await llm.callStrong(prompt, allowedTools)).text } : {}),
         log: ctx.log,
       });
+      if (r.unanswered.length > 0) {
+        // 빈 칸을 비운 답(2026-12-02 — run-enrich.ts RunEnrichResult): 기록하지 않았다. 판정 없음 ≠ 실패라 회차는 ok(검증 잡의 파싱 실패와 같은 꼴),
+        // 그 종은 잠시 건너뛴다(단위 억제 1·2·4·8·16시간 — 연속 5회면 포기, cooldown.ts).
+        ctx.log(`빈 칸을 비운 답 ${unitId} — 기록하지 않고 잠시 건너뛴다(${r.unanswered.join(", ")})`);
+        await noteUnitFailure(ctx.db, JOB, keyOf(target), `빈 칸을 비운 답: ${r.unanswered.join(", ")}`, new Date(), ctx.log);
+        return { status: "ok", unitId, counters: { ...addEnrichUnanswered(emptyEnrichTally(1)), ...llm.counters() }, ...llm.stamp() };
+      }
       const tally = addEnrichResult(emptyEnrichTally(1), r);
       ctx.log(enrichDoneLine(target, r));
       if (tally.dSectionSumMismatch > 0) ctx.log(`⚠ 절 집계 불일치 ${unitId}`);

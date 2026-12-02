@@ -1565,6 +1565,7 @@ export const entitySections = pgTable(
 // 게이트 규칙(구현은 Task 4의 몫 — 여기는 계약만 못박는다):
 //   후보 = (현재 링크 집합 − 마지막 LLM 검토의 reviewedPaperIds ≠ ∅)
 //          또는 (마지막 LLM 검토의 passDVersion !== ENRICH_PROMPT_VERSION)
+//          또는 (정의가 빈 열린 칸 ∧ 정의 칸의 마지막 LLM 검토가 no_change — 2026-12-02 빈 칸 규칙 전의 옛 검토를 한 번 다시, enrich-targets.ts)
 // 앞 조건만 있으면 새 논문이 안 붙는 한 프롬프트를 개선해 ENRICH_PROMPT_VERSION을 올려도 재검토가
 // 안 걸린다 — NOTE_PROMPT_VERSION·SUGGEST_PROMPT_VERSION은 올리면 재큐잉되는데 D만 안 되던 구멍이었다
 // (08-05 리뷰 Important 2, 이게 이 테이블에서 제일 중요한 계약이다).

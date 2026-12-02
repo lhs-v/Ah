@@ -12,7 +12,7 @@ import { createTestDb, type TestDb } from "../helpers/db";
 import { entityRevisions, entitySections, institutions, paperInstitutions } from "@/db/schema";
 import { toEnrichSection } from "@/notes/types";
 import { applySectionProposals } from "@/classify/section-write";
-import { EMPTY_PROFILE_SECTION_NOTE } from "@/notes/prompts";
+import { EMPTY_SECTION_NOTE } from "@/notes/prompts";
 import { selectInstitutionTargets } from "@/verify/institution/select";
 import { createInstitutionVerifier } from "@/verify/institution/factory";
 import { parseAuthorVerdict } from "@/verify/author/parse";
@@ -68,7 +68,7 @@ describe("기관 프로필 회차 — 빈 칸에 no_change를 받지 않는다",
     await db.insert(entitySections).values({ entityKind: "institution", entityId: id, sectionKey: "usage", text: "옛 서재 글(서재 논문).", actor: "llm" });
     const { prompt } = await verifierFor("lab");
     expect(prompt).toContain(`## definition — `);
-    expect(prompt).toContain(EMPTY_PROFILE_SECTION_NOTE);
+    expect(prompt).toContain(EMPTY_SECTION_NOTE);
     expect(prompt).not.toContain("재료가 없으면 만들지 않아도 된다");
     expect(prompt).toContain('"definition": {"text": string, "reason": string} | {"not_found": string}');
     expect(prompt).toContain('"usage": {"text": string, "reason": string} | "no_change"');
@@ -95,7 +95,7 @@ describe("기관 프로필 회차 — 빈 칸에 no_change를 받지 않는다",
     }
     const { v, target, prompt } = await verifierFor("lab");
     expect(target.mode).toBe("refresh");
-    expect(prompt).not.toContain(EMPTY_PROFILE_SECTION_NOTE);
+    expect(prompt).not.toContain(EMPTY_SECTION_NOTE);
     expect(v.parse(JSON.stringify({ sections: { definition: "no_change", usage: "no_change" }, changes: [], links: [] }))).toMatchObject({ mode: "refresh" });
   });
 });

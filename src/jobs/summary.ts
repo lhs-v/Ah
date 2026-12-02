@@ -72,8 +72,9 @@ const ESCALATED: Vocab<LlmCounters> = [["llmEscalated", "큰 모델로 다시"]]
 // note 단위는 doneA만, suggest 단위는 doneB만 싣는다(Task 4 — note→suggest를 이어 붙여도 제안 적립은 deposited 칸).
 const NOTE: Vocab<NoteRunSummary> = [["doneA", "정리 노트"], ["failed", "실패"]];
 const SUGGEST: Vocab<NoteRunSummary> = [["doneB", "연결 제안"], ["failed", "실패"]];
+// 빈 칸을 비운 답(dUnanswered — 2026-12-02)은 실패(failedD)와 뜻이 다르지만(기록 없음 · 그 종을 잠시 건너뜀) 이력에는 떠야 한다 — 검증 파싱실패와 같은 자리.
 const ENRICH: Vocab<EnrichTally> = [
-  ["doneD", "절 보강"], ["failedD", "절 보강 실패"],
+  ["doneD", "절 보강"], ["failedD", "절 보강 실패"], ["dUnanswered", "빈 칸을 비운 답"],
   ["dSectionSumMismatch", "⚠ 절 집계 불일치"], // 도달 불가여야 정상 — 보이면 인입이 절을 흘린 것
 ];
 // 파싱 실패(vUnparsed)는 실패(failedV)와 뜻이 다르지만(카드 pending 유지·재선정) 이력에는 떠야 한다 —
@@ -285,7 +286,7 @@ const LEGACY_OUTCOMES = Object.fromEntries(LEGACY_JOB_NAMES.map((name) => [name,
 export const OUTCOME_RULES: Record<JobRunName, OutcomeRule | null> = {
   note: outcome<NoteRunSummary>(["doneA"], ["failed"]),
   suggest: outcome<NoteRunSummary>(["doneB"], ["failed"]),
-  enrich: outcome<EnrichTally>(["doneD"], ["failedD"]),
+  enrich: outcome<EnrichTally>(["doneD"], ["failedD", "dUnanswered"]),
   "verify.benchmark": VERIFY_OUTCOME,
   "verify.author": VERIFY_OUTCOME,
   "verify.institution": VERIFY_OUTCOME,

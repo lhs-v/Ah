@@ -3,6 +3,7 @@ import {
   buildNotePrompt, buildSuggestPrompt, buildEnrichPrompt, buildSectionsDigest,
   NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION, ENRICH_PROMPT_VERSION,
   AUTHOR_SECTION_LABEL, INSTITUTION_SECTION_LABEL, ENRICH_NOUN, ENRICH_SECTION_LABELS, LANGUAGE_RULE, LIBRARY_PROSE_RULE_LINES, LIBRARY_PROSE_AVOID_WORDS,
+  EMPTY_SECTION_NOTE, sectionAnswerSchema,
 } from "@/notes/prompts";
 import type { NoteSections } from "@/notes/types";
 import { SUGGEST_NEW_CAP } from "@/notes/types";
@@ -260,8 +261,9 @@ describe("buildEnrichPrompt", () => {
     expect(p).not.toContain("null");
   });
 
-  it("no_change를 명시적으로 허용하고 억지 수정을 금지한다", () => {
-    const p = buildEnrichPrompt({ target: target(), excerpts: [sectionEx] });
+  it("no_change를 명시적으로 허용하고 억지 수정을 금지한다(글이 있는 절 — 빈 절은 아래 '빈 절' 묶음)", () => {
+    const filledAll = { definition: row("정의"), history: row("역사"), usage: row("쓰임"), related: row("관련") };
+    const p = buildEnrichPrompt({ target: target({ sections: filledAll }), excerpts: [sectionEx] });
     // ⚠ 허가는 **두 벌**이라 둘 다 단언한다. 산문(아래 셋)만 잠그면 출력 스키마에서 `| "no_change"`를
     // 떼어내도 초록으로 남는다 — 이 산문 자체가 문자열 `"no_change"`를 담고 있어 전문 단언을
     // 만족시키기 때문이다(스펙 리뷰가 뮤테이션으로 실증). 그 상태의 프롬프트는 산문은 허용하고
@@ -305,7 +307,7 @@ describe("buildEnrichPrompt", () => {
       const p = buildEnrichPrompt({ target: target(), excerpts: [] });
       for (const k of ENRICH_SECTION_KEYS) {
         expect(p).toContain(`## ${k} — ${ENRICH_SECTION_LABELS.method[k]}`);
-        expect(formatLine(p)).toContain(`"${k}": {"text": string, "reason": string} | "no_change"`);
+        expect(formatLine(p)).toContain(sectionAnswerSchema(k, true)); // 처음 쓰는 절 — 본문 | not_found(아래 '빈 절' 묶음)
       }
     });
 
@@ -341,10 +343,10 @@ describe("buildEnrichPrompt", () => {
       expect(p).toContain("새로 만들어 붙이지 마라");
     });
 
-    it("후보가 없으면 그 사실을 말하고 no_change가 답이라고 알려 준다(빈손을 감추지 않는다)", () => {
+    it("후보가 없으면 그 사실을 말하고 답을 알려 준다(빈손을 감추지 않는다 — 빈 related면 not_found)", () => {
       const p = buildEnrichPrompt({ target: target(), excerpts: [] });
       expect(p).toContain("(없음 — 같은 논문을 공유하는 개념이 없다");
-      expect(p).toContain("related 절은 no_change가 맞는 답이다");
+      expect(p).toContain("related 절은 not_found가 맞는 답이다");
     });
 
     it("후보 목록은 프롬프트 재료일 뿐 — 발췌 규칙·no_change 허가는 그대로다", () => {
@@ -375,6 +377,37 @@ describe("buildEnrichPrompt", () => {
       expect(p).toContain("근거는 셋뿐이다");
       expect(formatLine(p)).toContain('"definition"');
       expect(formatLine(p)).toContain('"usage"');
+    });
+  });
+
+  // 2026-12-02 사용자 "1, 2번 개선해주고" — 검토했는데 정의가 빈 388개(개념 222 · 분야 35 · 벤치마크 131): 388개 모두 마지막 회차에 모델이
+  // 정의 칸에 직접 no_change로 답했다(파싱실패 0). 빈 칸을 "재료가 없으면 만들지 않아도 된다"로 보이고 모든 칸에 no_change를 허락한 탓 —
+  // 저자·기관 프로필에서 고친 것과 같은 결함이라 같은 안내·같은 출력 꼴 한 벌(EMPTY_SECTION_NOTE · sectionAnswerSchema)을 쓴다.
+  describe("빈 절 — 본문 또는 not_found(프로필 회차와 한 벌)", () => {
+    const filled = { definition: row("정의 본문"), usage: row("쓰임 본문") };
+
+    it("빈 절은 공용 빈 칸 안내 · 출력 꼴 `본문 | not_found` — 글이 있는 절만 `본문 | no_change`", () => {
+      const p = buildEnrichPrompt({ target: target({ sections: filled }), excerpts: [sectionEx] });
+      expect(p).toContain(`## history — ${ENRICH_SECTION_LABELS.method.history}\n${EMPTY_SECTION_NOTE}`);
+      expect(p).toContain(`## related — ${ENRICH_SECTION_LABELS.method.related}\n${EMPTY_SECTION_NOTE}`);
+      expect(p).not.toContain("만들지 않아도 된다");
+      for (const k of ["definition", "usage"]) expect(formatLine(p)).toContain(sectionAnswerSchema(k, false));
+      for (const k of ["history", "related"]) expect(formatLine(p)).toContain(sectionAnswerSchema(k, true));
+      expect(sectionAnswerSchema("history", true)).toBe('"history": {"text": string, "reason": string} | {"not_found": string}');
+      expect(sectionAnswerSchema("usage", false)).toBe('"usage": {"text": string, "reason": string} | "no_change"');
+    });
+
+    it("규칙 문장이 빈 절의 예외를 말한다 — 빈 절에 no_change를 받지 않는다 · 마지막 줄도", () => {
+      const p = buildEnrichPrompt({ target: target(), excerpts: [sectionEx] });
+      expect(p).toContain("아직 비어 있는 절은 바꿀 글이 없으니 no_change가 아니다");
+      expect(p).toContain("글이 있는 절은 전부 no_change여도 된다");
+      expect(p.trim().split("\n").at(-1)).toBe('이제 위 출력 형식의 JSON만 출력하라. 바꿀 것이 없는 절은 "no_change"다 — 빈 절은 본문 또는 not_found.');
+    });
+
+    it("관련 개념 후보가 없을 때 related의 답 — 빈 칸이면 not_found · 글이 있으면 no_change", () => {
+      expect(buildEnrichPrompt({ target: target(), excerpts: [] })).toContain("related 절은 not_found가 맞는 답이다");
+      const p = buildEnrichPrompt({ target: target({ sections: { related: row("관련 본문") } }), excerpts: [] });
+      expect(p).toContain("related 절은 no_change가 맞는 답이다");
     });
   });
 
