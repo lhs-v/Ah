@@ -13,6 +13,7 @@ import { topAuthors } from "@/graph/top-authors";
 import { arxivMonthDate } from "./arxiv-date";
 import { lastObservedWithCount, recordCitationCount } from "./citation-history";
 import { isTransientHarvestError } from "./transient-error";
+import { parseBibliography } from "@/citations/parse-references";
 
 export type HarvestDeps = {
   paper: (s2Id: string) => Promise<PaperMeta | null>; // /paper/{s2Id}?fields=FIELDS
@@ -77,8 +78,10 @@ export const REFERENCES_EMPTY_REFRESH_DAYS = RECEPTION_FULL_REFRESH_DAYS;
  *  ① S2가 참고문헌 0편이라 하면 묻지 않는다(줄 것이 없다 — 피인용 0편과 같은 자리). 수가 생기면 그때 묻는다.
  *  ② S2분 목록이 있으면 수가 지난번과 같을 때 묻지 않는다(10-04 — 새 참고문헌이 없으면 목록도 그대로다).
  *  ③ S2분 목록이 없으면(S2가 수는 알리면서 목록은 비워 준다 — 출판사가 막은 학회·저널 논문: 12-02 비arXiv 208편 중 168편, 그중 149편은 본문도 없어
- *     PDF 서지 파싱으로도 못 채운다) 마지막으로 물은 지 REFERENCES_EMPTY_REFRESH_DAYS가 지났을 때만 — 꽉 찬 인용 맥락의 30일과 같은 꼴. 물은 적이
- *     없으면 묻는다. 종전에는 수확마다(10일) 물었다 — 11-25에 넣은 비arXiv 162편이 12-05부터 한꺼번에 돌아온다.
+ *     PDF 서지 파싱으로도 못 채운다) 수가 지난번과 달라졌을 때(0편이던 논문에 수가 생긴 때 포함 — 12-02 사용자 "관련해서 개선해주고": 수는 계량 묶음에
+ *     딸려 와 회차마다 보이므로 그 변화를 바로 쓴다) 또는 마지막으로 물은 지 REFERENCES_EMPTY_REFRESH_DAYS가 지났을 때 — 꽉 찬 인용 맥락의 30일과
+ *     같은 꼴(목록을 풀어 줘도 수는 그대로일 수 있어 간격으로도 본다). 물은 적이 없으면 묻는다. 종전에는 수확마다(10일) 물었다 — 11-25에 넣은
+ *     비arXiv 162편이 12-05부터 한꺼번에 돌아온다.
  * count = 이번에 읽은 S2 참고문헌 수 · prevCount = 지난번 저장값 · hasS2List = S2분 행이 있나 · askedAt = papers.s2_references_asked_at.
  */
 export function referencesWanted(
@@ -86,9 +89,45 @@ export function referencesWanted(
   now: Date = new Date(),
 ): boolean {
   if (o.count === 0) return false;
-  if (o.hasS2List) return !(o.prevCount != null && o.count === o.prevCount);
-  if (o.askedAt == null) return true;
+  const changed = o.prevCount != null && o.count !== o.prevCount;
+  if (o.hasS2List) return o.prevCount == null || changed;
+  if (changed || o.askedAt == null) return true;
   return now.getTime() - o.askedAt.getTime() >= REFERENCES_EMPTY_REFRESH_DAYS * DAY_MS;
+}
+
+/**
+ * 참고문헌 저장 한 벌(2026-12-02 사용자 "s2와 파싱 파편화 없이 구성 되어 있지") — S2 참고문헌 목록과 PDF 서지 파싱분을 같은 표(paper_references ·
+ * source s2|pdf)에 쓰는 규약. 쓰는 곳 셋(인입 steps.ts references 단계 · 부팅 백필 backfill-references.ts · 재수확 harvestPaper)이 이것만 부른다 —
+ * 종전에는 셋이 같은 규약을 따로 적었고 재수확은 PDF 폴백이 빠진 변형이었다(핀 tests/ingest/references-store.test.ts). 읽는 쪽(참고문헌 탭·인용
+ * 재구축)은 처음부터 이 표 하나를 출처 칸과 함께 읽는다(PDF 서지 파싱 플랜 Task 3·4).
+ *  ① s2Id가 있으면 S2에 묻고 물은 시각을 찍는다(0건이어도 — referencesWanted의 30일 기준). 던지면(429 등) 아무것도 쓰지 않고 그대로 던진다.
+ *  ② S2가 1건 이상 주면 전량 교체(source s2) — PDF 파싱분도 갈아 끼운다: S2분에는 S2 id·인용 의도·영향력이 붙어 서재 논문과 정확히 잇는다.
+ *  ③ 아니면(0건 · s2Id 없음) 이 논문에 참고문헌 행이 하나도 없을 때만 PDF 서지 파싱(source pdf). 행이 있으면 그대로 — 0건 응답에 지우면 PDF 파싱분과
+ *     서재 내 인용이 통째로 사라진다(10-04 실측: 그런 논문 10편 · 1편은 재수확에 지워졌다가 부팅 백필이 되살렸다).
+ * 반환 = 무엇으로 채웠나("none" = 그대로).
+ */
+export async function storeReferences(
+  db: Db, paper: { id: string; s2Id: string | null; fullText: string | null },
+  fetchRefs: (s2Id: string) => Promise<ReferenceItem[]>,
+): Promise<"s2" | "pdf" | "none"> {
+  if (paper.s2Id) {
+    const items = await fetchRefs(paper.s2Id);
+    await db.update(papers).set({ s2ReferencesAskedAt: new Date() }).where(eq(papers.id, paper.id));
+    if (items.length > 0) {
+      await db.transaction(async (tx) => {
+        await tx.delete(paperReferences).where(eq(paperReferences.paperId, paper.id));
+        await tx.insert(paperReferences).values(items.map((i) => ({ ...i, paperId: paper.id, source: "s2" as const })));
+      });
+      return "s2";
+    }
+  }
+  const [kept] = await db.select({ id: paperReferences.id }).from(paperReferences)
+    .where(eq(paperReferences.paperId, paper.id)).limit(1);
+  if (kept) return "none";
+  const parsed = parseBibliography(paper.fullText ?? "");
+  if (parsed.length === 0) return "none";
+  await db.insert(paperReferences).values(parsed.map((i) => ({ ...i, paperId: paper.id, source: "pdf" as const })));
+  return "pdf";
 }
 
 /**
@@ -205,17 +244,7 @@ export async function harvestPaper(
   });
   if (!refsSkipped) {
     await pace();
-    const refs = await deps.references(p.s2Id);
-    await db.update(papers).set({ s2ReferencesAskedAt: new Date() }).where(eq(papers.id, paperId)); // 0건이어도 — 30일 간격의 기준
-    // S2가 1건 이상 줄 때만 갈아 끼운다(인입 references 단계 — steps.ts — 와 같은 규약). S2가 참고문헌을 모르는 논문(기술 보고서·
-    // 모델 카드류)은 PDF 서지 파싱분(source "pdf")으로 채워져 있다 — 0건 응답에 지우면 그 논문의 참고문헌과 서재 내 인용이 통째로
-    // 사라진다(10-04 실측: 그런 논문 10편, 1편은 재수확에 지워졌다가 웹 서버 부팅 백필이 되살렸다).
-    if (refs.length > 0) {
-      await db.transaction(async (tx) => {
-        await tx.delete(paperReferences).where(eq(paperReferences.paperId, paperId));
-        await tx.insert(paperReferences).values(refs.map((r) => ({ ...r, paperId })));
-      });
-    }
+    await storeReferences(db, p, deps.references); // 저장 규약 한 벌 — 인입·부팅 백필과 같다(S2 1건 이상 → 교체 · 아니면 행이 없을 때만 PDF 서지)
   }
   await db.update(papers).set({ referenceCount: meta.referenceCount }).where(eq(papers.id, paperId));
   // 인용 맥락 — 물을 때인지는 receptionWanted 한 규칙(머리 주석).

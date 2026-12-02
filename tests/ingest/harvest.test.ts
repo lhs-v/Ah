@@ -197,16 +197,41 @@ describe("harvestPaper — 참고문헌: S2가 0편이면 묻지 않는다 · �
     expect(row.referenceCount).toBe(0);
   });
 
-  it("S2가 목록을 비워 준 논문(S2분 행 없음)은 마지막으로 물은 지 30일 안이면 묻지 않는다 — 수가 바뀌어도", async () => {
+  it("S2가 목록을 비워 준 논문(S2분 행 없음)은 수가 그대로면 마지막으로 물은 지 30일 안에는 묻지 않는다", async () => {
     const db = await createTestDb();
     const asked = new Date(Date.now() - 29 * DAY);
     const [p] = await db.insert(papers)
       .values({ title: "학회 논문", s2Id: "s2-elided", referenceCount: 40, s2ReferencesAskedAt: asked }).returning();
     await db.insert(paperReferences).values({ paperId: p.id, citedTitle: "Ref from PDF", source: "pdf" as const });
-    const deps = mockDeps({ paper: vi.fn(async () => ({ ...META, referenceCount: 41 })) });
+    const deps = mockDeps({ paper: vi.fn(async () => ({ ...META, referenceCount: 40 })) });
     expect((await harvestPaper(db, deps, p.id)).refsSkipped).toBe(true);
     expect(deps.references).not.toHaveBeenCalled();
     expect((await askedAtOf(db, p.id))!.getTime()).toBe(asked.getTime());
+  });
+
+  it("S2분 목록이 없어도 수가 지난번과 달라지면 30일 안이어도 바로 묻는다 — 0편이던 논문에 수가 생겨도(12-02 사용자 \"관련해서 개선해주고\")", async () => {
+    const db = await createTestDb();
+    const asked = new Date(Date.now() - 5 * DAY);
+    for (const [prev, now] of [[0, 40], [40, 41]] as const) {
+      const [p] = await db.insert(papers)
+        .values({ title: `수 ${prev}→${now}`, s2Id: `s2-${prev}`, referenceCount: prev, s2ReferencesAskedAt: asked }).returning();
+      await db.insert(paperReferences).values({ paperId: p.id, citedTitle: "Ref from PDF", source: "pdf" as const });
+      const deps = mockDeps({ paper: vi.fn(async () => ({ ...META, s2Id: `s2-${prev}`, referenceCount: now })) });
+      expect((await harvestPaper(db, deps, p.id)).refsSkipped).toBe(false);
+      expect(deps.references).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("재수확도 S2가 0건이고 행이 하나도 없으면 PDF 서지를 파싱해 채운다 — 인입과 한 벌(storeReferences)", async () => {
+    const db = await createTestDb();
+    const bib = "Some Paper\nIntro text.\nReferences\n" +
+      "[1] A. One and B. Two. First Cited Paper. arXiv preprint arXiv:2312.00752, 2023.\n" +
+      "[2] C. Three, D. Four, and E. Five. Second Cited Paper. NeurIPS, 2020.\n" +
+      "[3] F. Six. Third Cited Paper. arXiv preprint arXiv:1706.03762, 2017.\n";
+    const [p] = await db.insert(papers).values({ title: "본문만", s2Id: "s2-text", fullText: bib }).returning();
+    await harvestPaper(db, mockDeps({ references: vi.fn(async () => []) }), p.id);
+    const rows = await db.select().from(paperReferences).where(eq(paperReferences.paperId, p.id));
+    expect(rows.map((r) => r.source)).toEqual(["pdf", "pdf", "pdf"]);
   });
 
   it("마지막으로 물은 지 30일이 지나면 다시 묻고 그 시각을 찍는다 — S2가 또 비워 주면 PDF분은 그대로", async () => {

@@ -2,7 +2,7 @@ import { eq, and, inArray } from "drizzle-orm";
 import { papers, paperReferences, ingestJobs } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { s2References, type ReferenceItem } from "./semantic-scholar";
-import { parseBibliography } from "@/citations/parse-references";
+import { storeReferences } from "./harvest";
 
 const THROTTLE_MS = 1_100; // S2 1 rps 준수 (키 보유 기준)
 
@@ -35,31 +35,17 @@ export async function backfillMissingReferences(
   const all = await db.select({ id: papers.id, s2Id: papers.s2Id, fullText: papers.fullText }).from(papers);
   const targets = all.filter((p) => p.s2Id && !haveRefs.has(p.id) && !haveJobs.has(p.id));
 
-  // steps.ts references 스텝과 동일 규약(Task 3): S2 1건 이상이면 전량 교체(source:"s2"), S2 0건이면
-  // PDF 서지 파싱(parseBibliography, Task 2 재사용) 폴백으로 source:"pdf" 채움. 폴백분마저 없으면
-  // no-op(기존 행 보존) — 그래도 예외 없이 처리됐으므로 done엔 집계한다(기존 반환 계약 유지).
+  // 인입 references 단계·재수확과 같은 저장 규약 한 벌(harvest.ts storeReferences — 2026-12-02): S2 1건 이상이면 전량 교체(source s2),
+  // 아니면 행이 없을 때만 PDF 서지 파싱(source pdf). 폴백분마저 없으면 그대로 — 그래도 예외 없이 처리됐으므로 done엔 집계한다(기존 반환 계약 유지).
   let s2Done = 0;
   let pdfDone = 0;
   let emptyDone = 0;
   for (const t of targets) {
     try {
-      const items = await fetchRefs(t.s2Id!);
-      // 물은 시각 — 0건이어도(재수확의 30일 간격 기준 — harvest.ts referencesWanted).
-      await db.update(papers).set({ s2ReferencesAskedAt: new Date() }).where(eq(papers.id, t.id));
-      if (items.length > 0) {
-        await db.delete(paperReferences).where(eq(paperReferences.paperId, t.id));
-        await db.insert(paperReferences).values(items.map((i) => ({ ...i, paperId: t.id, source: "s2" as const })));
-        s2Done++;
-      } else {
-        const parsed = parseBibliography(t.fullText ?? "");
-        if (parsed.length > 0) {
-          await db.delete(paperReferences).where(eq(paperReferences.paperId, t.id));
-          await db.insert(paperReferences).values(parsed.map((i) => ({ ...i, paperId: t.id, source: "pdf" as const })));
-          pdfDone++;
-        } else {
-          emptyDone++;
-        }
-      }
+      const r = await storeReferences(db, t, fetchRefs); // 저장 규약 한 벌(harvest.ts — 인입·재수확과 같다)
+      if (r === "s2") s2Done++;
+      else if (r === "pdf") pdfDone++;
+      else emptyDone++;
     } catch (e) {
       console.error(`[backfill-references] ${t.id} 실패:`, e instanceof Error ? e.message : e);
     }

@@ -1,11 +1,10 @@
 import fs from "node:fs/promises";
 import { eq, and, ne, or } from "drizzle-orm";
-import { papers, ingestJobs, paperReception, paperReferences } from "@/db/schema";
+import { papers, ingestJobs, paperReception } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { extractPdfText, stripNul } from "./extract";
 import { resolveMetadataWithSource, type KnownIdentity, type ResolvedMeta } from "./resolve";
 import { s2CitationContexts, s2References, type ReceptionItem, type ReferenceItem } from "./semantic-scholar";
-import { parseBibliography } from "@/citations/parse-references";
 import { writeS2Authors } from "./paper-authors";
 import { mergePaperPair, recordAbsorbedDuplicate } from "@/corpus/dedupe";
 import { embed as embedText, embedModelName } from "@/embeddings/model";
@@ -14,7 +13,7 @@ import { rebuildEdgesForPaper } from "@/graph/edges";
 import { buildCitationsForPaper } from "@/citations/build";
 import { arxivMonthDate } from "./arxiv-date";
 import { recordCitationCount } from "./citation-history";
-import { receptionWanted, RECEPTION_LIMIT } from "./harvest";
+import { receptionWanted, RECEPTION_LIMIT, storeReferences } from "./harvest";
 import { fetchArxivPdf, fetchPdfFromUrl, NoPdfError } from "./fetch-pdf";
 import { pdfSourceOf } from "./collect-rule";
 import { isBibliographyOnly, type NoPdfReason } from "@/papers/no-pdf";
@@ -245,23 +244,10 @@ export function makeSteps(
     async references(db: Db, paperId: string) {
       const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
       if (!paper) throw new Error(`paper ${paperId} not found`);
-      // 규약(Task 3): S2 성공(1건 이상) 시 전량 교체(source:"s2") — 재수확으로 S2가 나중에 채우면
-      // 이 분기가 다시 타 PDF 폴백분을 s2로 갈아치운다. S2가 0건이면(또는 s2Id 미확정) PDF 서지
-      // 파싱(parseBibliography, Task 2 재사용)으로 폴백해 source:"pdf"로 채운다. fullText도 없어
-      // 폴백분마저 없으면 no-op — 기존 행을 지우지 않는다(데이터 손실 방지, 재시도 안전).
-      const items = paper.s2Id ? await deps.references(paper.s2Id) : [];
-      // 물은 시각 — 0건이어도 찍는다(재수확이 S2가 목록을 비워 준 논문을 30일에 한 번만 다시 묻는 기준 — harvest.ts referencesWanted).
-      if (paper.s2Id) await db.update(papers).set({ s2ReferencesAskedAt: new Date() }).where(eq(papers.id, paperId));
-      if (items.length > 0) {
-        await db.delete(paperReferences).where(eq(paperReferences.paperId, paperId));
-        await db.insert(paperReferences).values(items.map((i) => ({ ...i, paperId, source: "s2" as const })));
-      } else {
-        const parsed = parseBibliography(paper.fullText ?? "");
-        if (parsed.length > 0) {
-          await db.delete(paperReferences).where(eq(paperReferences.paperId, paperId));
-          await db.insert(paperReferences).values(parsed.map((i) => ({ ...i, paperId, source: "pdf" as const })));
-        }
-      }
+      // 저장 규약은 storeReferences 한 벌(harvest.ts — 인입·부팅 백필·재수확 공용, 2026-12-02): S2 1건 이상이면 전량 교체(source s2 — 재수확으로
+      // S2가 나중에 채우면 PDF 폴백분을 갈아치운다), 아니면(0건 · s2Id 미확정) 행이 하나도 없을 때만 PDF 서지 파싱(source pdf). 그것도 없으면
+      // 그대로 — 기존 행을 지우지 않는다(데이터 손실 방지, 재시도 안전). S2에 물으면 물은 시각을 찍는다(재수확의 30일 기준).
+      await storeReferences(db, paper, deps.references);
       // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 graph 잡 중복 생성 방지
       // (여기서 크래시하면 재시도가 graph 잡을 하나 더 만들 수 있다 — graph는 idempotent라 무해)
       await db.insert(ingestJobs).values({ paperId, step: "graph" });
