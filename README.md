@@ -1,7 +1,7 @@
 # Ah — Paper Observatory
 
 한 사람이 쓰는 논문 서재다. 분야를 가리지 않는다(arXiv에 없는 학회·저널 논문도 Semantic Scholar가 알면 들어온다). 화면 이름은 Paper Wiki다.
-처음 설치하면 기본 코퍼스(2013~2025 AI·ML 임팩트 논문 — `src/corpus/entries.ts`)로 시작하거나 빈 서재로 시작한다(설치 때 고른다 — `SEED_CORPUS=off`).
+처음 설치하면 기본 코퍼스(AI·ML 대표 논문 — `src/corpus/entries.ts`)로 시작하거나 빈 서재로 시작한다(설치 때 고른다 — `SEED_CORPUS=off`).
 
 - **모은다** — 논문을 넣는 길은 여러 가지다.
   - 홈 업로드 독: arXiv ID·링크 · PDF 올리기

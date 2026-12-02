@@ -39,8 +39,9 @@ describe("CORPUS 데이터 무결성", () => {
     }
   });
 
-  it("코퍼스는 90~120편이다 (스펙 §2: ~100±15)", () => {
-    expect(CORPUS.length).toBeGreaterThanOrEqual(90);
-    expect(CORPUS.length).toBeLessThanOrEqual(120);
+  // 2026-12-03 사용자 "50편으로 하자" — 96편(옛 큐레이션 스펙 §2 "~100±15")을 갈래마다 대표 몇 편 + 2026년 7편 + A3C로 줄였다.
+  // 새 설치본이 처음 받는 서재라 작게 둔다(정리 노트 시간당 20편 — 약 2시간 반). 편수를 바꾸려면 이 줄과 docs/INSTALL.md 2.2의 날짜 문구를 같이 고친다.
+  it("기본 코퍼스는 50편이다", () => {
+    expect(CORPUS.length).toBe(50);
   });
 });
