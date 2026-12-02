@@ -1,11 +1,11 @@
 /**
- * 지도 논문 카드의 정체 — 요약 · 저자 · 기관(지도 UX 스펙 §12 · 2026-11-26 사용자 "논문 요약·어떤 기관·어떤 저자인지를 UX 해치지 않고 파편화하지
+ * 지도 논문 카드의 정체 — 요약 · 저자 · 기관(지도 UX 스펙 §15 · 2026-11-26 사용자 "논문 요약·어떤 기관·어떤 저자인지를 UX 해치지 않고 파편화하지
  * 않으면서 — 지금은 수치만 보인다"). 별을 고를 때 한 번 읽는다(GET /api/papers/[id]/identity — 지도 전체 응답은 늘리지 않는다).
  * 재료는 모두 이미 있는 한 규칙이다:
  *   요약 = paperTeaserOf — 정리 노트 리드 요약 첫 문단(spotlight summaryLeadsOf: 홈 스포트라이트·추천과 같은 셈 — 근거 부족 요약 제외) → S2 TL;DR →
  *          초록. 노트 요약이 우선인 것은 논문 페이지 머리와 같다(TL;DR 상자는 노트 요약이 없을 때만).
  *   저자 = 저자 순서(paper_authors.position) — CARD_AUTHORS_ALL명 이하면 모두, 넘으면 앞 CARD_AUTHORS_HEAD명 + 끝 저자 + 전체 수(문헌 지도 도구·
- *          Semantic Scholar 관례 "첫 … 끝" — 끝 저자는 분야에 따라 책임 저자다 · 지도 UX 스펙 §12 근거 R1·R2·R5). 이름이 저자 페이지 링크.
+ *          Semantic Scholar 관례 "첫 … 끝" — 끝 저자는 분야에 따라 책임 저자다 · 지도 UX 스펙 §15 근거 R1·R2·R5). 이름이 저자 페이지 링크.
  *   기관 = institutions/display.ts 한 줄(names·slugs — 지도 메타·서재·팔레트와 같은 순서와 접기).
  */
 import { asc, eq } from "drizzle-orm";

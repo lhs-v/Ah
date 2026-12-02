@@ -6,7 +6,7 @@
 2026-08-21 작성(같은 날 v2 — 직렬 레이어 단일 축을 도메인 축 중심으로 재정립). 8개 서브시스템 병렬
 실코드 판독(모듈 130여·계약 103건·위험 49건) + 도메인 간 import 간선 실측 기반.
 **이 문서가 구조의 정본이다** — 사이클이 경계·소유권을 바꾸면 그 사이클의 마지막 태스크가 여기를 갱신한다.
-(구 `SESSION_HANDOFF.md`(2026-07-22)·`plans/ROADMAP.md`(2026-07-15)는 이 문서가 대체해 2026-09-24 삭제 — 옛 내용은 git 이력. specs/·plans/의 사이클 문서는 역사 기록. 다음 사이클 후보는 §5 "추천 순서" 한 줄이 정본.)
+(구 `SESSION_HANDOFF.md`(2026-07-22)·`plans/ROADMAP.md`(2026-07-15)는 이 문서가 대체해 2026-09-24 삭제 — 옛 내용은 git 이력. 화면 규칙은 `specs/`의 해당 절이 정본이다. 사이클마다의 구현 플랜(`plans/`)은 모두 구현돼 2026-12-02 저장소에서 내렸다 — git 이력.)
 
 ## 0. 두 축
 
@@ -18,12 +18,12 @@
 ```
           C 코퍼스      R 리더        K 지식 파이프라인   E 엔티티·렌즈    M 지도       O 운영
           (논문 실물)   (논문 안 경험)  (LLM 패스·검증)    (개념·페이지)    (관계 시각화)  (제어·관측)
-화면      library·gaps  papers/[id]   (없음 — 헤드리스)  tasks·concepts  graph·sky    status
-          reconcile·venues 리더·하이라이트                benchmarks·authors·institutions·inbox
+화면      library·venues papers/[id]  (없음 — 헤드리스)  tasks·concepts  graph·sky    status
+                           리더·하이라이트                benchmarks·authors·institutions·inbox·anchors
 로더/경계  venueLabel†   (자체 소비)    loadEntitySections lens-queries   query2·      status-data
           buildPaperContext             승인 API          entity-history  singularity   job_runs
-파이프라인 ingest 9스텝  highlights    Pass A·B·V·D      (쓰기 없음 —    (쓰기 없음 —  단일 실행기·잡 14
-          수확 잡 6      service·qa    러너·승인·dedup     K가 씀)         읽기 전용)    정책·스케줄
+파이프라인 ingest 단계   highlights    Pass A·B·V·D      (쓰기 없음 —    (쓰기 없음 —  단일 실행기·잡 레지스트리
+          수확 잡        service·qa    러너·승인·dedup     K가 씀)         읽기 전용)    정책·스케줄
 상태 소유  papers 계열   highlights·   paper_notes·inbox· (엔티티 테이블 — ―(무상태)    llm_policy·job_policy
           citations·venue answers      entity_sections    쓰기는 C시드·K)               job_runs
                  └──────────────┴─────────── 공유 커널: src/db(schema)·terms·nav-back·events ───────────┘
@@ -36,7 +36,7 @@
 ### C — 코퍼스 (논문 실물이 서재에 존재하게 하는 모든 것)
 
 - **소유 코드**: src/ingest·citations·corpus·events·embeddings·papers·
-  instrumentation.ts | 화면: app/library·gaps·reconcile·venues(+confirm) | API: papers(업로드·수집·
+  instrumentation.ts | 화면: app/library·venues | API: papers(업로드·수집·
   삭제·retry)·harvest·reconcile·citations·venues
 - **소유 상태**: papers(+50컬럼 허브)·paper_authors/references/reception·citations·citation_mentions·
   authors·venues·conference_syncs·repo_stats·repo_star_history·paper_rank_history·ingest_jobs·paper_events·embeddings·edges(그래프 재료)
@@ -49,7 +49,7 @@
   source/manual 불가침·applyVenue 단일 관문·스텝 말단 인큐 · 인입 체인(metadata → embed/cwc → reception → references → graph)의
   말단 graph 단계가 그 논문의 인용 쌍을 증분 계산(`buildCitationsForPaper` — 그 논문이 낀 쌍만, 전체 재구축 `rebuild`는 매일 한 회차 — 외부 호출 없는 몇 초짜리 계산: s2 재수확·규칙 변경 반영).
 - **주의**: harvest-cwc가 엔티티 테이블(tasks·methods·benchmarks)에 **시드 쓰기**를 함 — E 상태에 대한
-  명시적 예외 경로(§2 소유권 표). entity_sections은 절대 불가침(계약 실재). authors는 C 정본이되 K 저자 검증기가 정체성·프로필 층을 쓴다(§2 표 명시 예외) — C의 resolveAuthor가 s2_id_aliases 조회로 K 교정을 존중한다(테스트 "교정은 재수확을 이긴다"). harvest 6종(cwc·github·conferences·s2·authors·rebuild)의 스텝 본문은 실행 구조 리뉴얼(L) 사이클에서 `src/jobs/runners/harvest.ts`로 물리 이사했다(§2 규약 4 "경계 위반 파일만 점진" 적용 사례 — 수동 수확 라우트 `api/harvest`도 deps를 이 러너에서 받는다) — 무엇을·어떻게 수확하는지는 여전히 C가 정본이고, O(잡 레지스트리)는 언제 돌릴지만 정한다.
+  명시적 예외 경로(§2 소유권 표). entity_sections은 절대 불가침(계약 실재). authors는 C 정본이되 K 저자 검증기가 정체성·프로필 층을 쓴다(§2 표 명시 예외) — C의 resolveAuthor가 s2_id_aliases 조회로 K 교정을 존중한다(테스트 "교정은 재수확을 이긴다"). 수확 잡(cwc·github·conferences·s2·authors·rebuild·citations.snapshot)의 스텝 본문은 실행 구조 리뉴얼(L) 사이클에서 `src/jobs/runners/harvest.ts`로 물리 이사했다(§2 규약 4 "경계 위반 파일만 점진" 적용 사례 — 수동 수확 라우트 `api/harvest`도 deps를 이 러너에서 받는다) — 무엇을·어떻게 수확하는지는 여전히 C가 정본이고, O(잡 레지스트리)는 언제 돌릴지만 정한다.
 
 ### R — 리더 (한 논문 페이지 안에서 일어나는 모든 경험)
 
@@ -62,7 +62,7 @@
   표시 헬퍼†(C).
 - **세션 독립성**: **최고** — 이미 리더 2.0 개편이 독립 사이클로 실증됨. K의 앵커 형식(paper_notes.
   sections jsonb)만 계약으로 고정되면 나머지는 자유.
-- **주의**: 렌더 테스트 0(순수부만 테스트) — 개편 시 육안 검증 비용이 큰 도메인.
+- **주의**: PDF 리더 껍질(reader-shell·annotation-layer)은 렌더 테스트가 없다(탭 부품은 있다 — `tests/papers/*-render.test.tsx`) — 리더를 개편할 때 육안 검증 비용이 큰 도메인.
 
 ### K — 지식 파이프라인 (LLM이 서재를 읽고 쓰는 모든 경로 · 헤드리스)
 
@@ -83,7 +83,7 @@
 ### E — 엔티티·렌즈 (개념·태스크·벤치마크·저자·기관이 페이지로 서는 곳)
 
 - **소유 코드**: src/classify 중 lens-queries·entity-description·entity-history·section-edit |
-  화면: app/tasks·concepts·benchmarks·authors(목록+[slug]·AuthorLinkCards)·institutions(목록+[slug]·movement-graph 정적 SVG·trajectory-bars·alias-table)·inbox(**사람 판단 한곳** — 2026-10-04: 레일 + 카드 무대 `src/app/inbox`, 흐름 여섯 `src/inbox/streams.ts`·수 `loadInboxCounts`(`src/inbox/counts.ts` — 내비 뱃지·홈 판단 대기·/status 대기열 공용)·흐름별 로더 `src/inbox/load-*.ts`·무대 계약 `src/app/inbox/stage-contract.ts` · 옛 처리 화면 `/reconcile`·`/venues/confirm`·`/concepts/proposals`는 redirect만 남는다 · 저자 정체성 블록·기관 표기 표는 같은 API를 쓰는 기록 화면)·review(목록 — 하이라이트·메모·AI 답변 회수 피드, R 상태 **읽기 전용** · nav 탭 없이 보조 진입 3곳, §5 P2)·entity-sections-view 묶음·entity-link-cards(EntityLinkCards — 벤치마크·저자 카드는 래퍼)·**EntityRefreshButton/entity-refresh-state/entity-refresh-client**(저자 전용이던 것을 kind 매개변수화 — AuthorRefreshButton·author-client는 래퍼로 존속, 저자 페이지 동작 바이트 동일)·lens-markdown | 다음 행동 규칙 insights/paper-next-action(순수 — R 허브가 소비하고 `/inbox?paper=`·`/review?paper=`를 목적지로 부른다)
+  화면: app/tasks·concepts·benchmarks·authors(목록+[slug]·AuthorLinkCards)·institutions(목록+[slug]·movement-graph 정적 SVG·trajectory-bars·alias-table)·inbox(**사람 판단 한곳** — 2026-10-04: 레일 + 카드 무대 `src/app/inbox`, 흐름 여섯 `src/inbox/streams.ts`·수 `loadInboxCounts`(`src/inbox/counts.ts` — 내비 뱃지·홈 판단 대기·/status 대기열 공용)·흐름별 로더 `src/inbox/load-*.ts`·무대 계약 `src/app/inbox/stage-contract.ts` · 옛 처리 화면 `/reconcile`·`/venues/confirm`·`/concepts/proposals`는 화면째 지웠다(2026-10-05 — 처리 API `api/reconcile`은 인박스가 쓴다) · 저자 정체성 블록·기관 표기 표는 같은 API를 쓰는 기록 화면)·~~review(하이라이트·메모·AI 답변 회수 피드)~~(2026-10-20 은퇴 — 회수는 스포트라이트 수집기 `src/spotlight/collectors/mine.ts`)·entity-sections-view 묶음·entity-link-cards(EntityLinkCards — 벤치마크·저자 카드는 래퍼)·**EntityRefreshButton/entity-refresh-state/entity-refresh-client**(저자 전용이던 것을 kind 매개변수화 — AuthorRefreshButton·author-client는 래퍼로 존속, 저자 페이지 동작 바이트 동일)·lens-markdown | 다음 행동 규칙 insights/paper-next-action(순수 — R 허브가 소비하고 `/inbox?paper=`·같은 페이지 하이라이트 탭을 목적지로 부른다)
 - **소유 상태**: areas·tasks·methods·benchmarks·paper_* 링크·**anchors**(앵커 ≤6 — 2026-09 N 사이클이 my_areas·task_area_map을 대체 · 코드 `src/anchors` · 쓰기 경로는 §2 소유권 표) — 단 **쓰기는
   3경로가 전부 타 도메인**(C 시드·K 승인/절·사용자 편집 API) → E는 "상태의 주인이되 읽기 전용 화면".
 - **수출 경계**: lens-queries(M·O가 일부 소비)·엔티티 어휘(slug·aliases — K dedup이 소비)
@@ -95,12 +95,12 @@
 
 ### M — 지도 (관계성의 시각화 · 읽기 전용)
 
-- **소유 코드**: src/graph(16파일·2,200줄 — query2·singularity·배치·인코딩 순수 모듈 — actor 배치는 09-25 삭제)·**src/entity-map**(8파일·1,032줄 — 엔티티 지도 순수 조립: vocab·types·edges·time-layout·force-layout·hull·build + load)·app/graph(graph3-client 3,309 + entity-map-client/legend/card/ui)·api/graph(cluster·stats·**entity**)·api/sky
-- **소유 상태**: 없음(무상태 — edges·papers·venues·anchors·embeddings·citations·paper_institutions·paper_authors를 읽기만. 엔티티 지도는 `GET /api/graph/entity`가 요청당 조립(두 배치 동봉). 앵커 소속·색은 저장이 아니라 `loadPaperAnchors`가 요청당 1회 계산한다 — query2 노드 `anchor*` 칸·cluster 극점 배치 `src/anchors/layout.ts`).
+- **소유 코드**: src/graph(query2·singularity·배치·인코딩 순수 모듈 — actor 배치는 09-25 삭제)·**src/entity-map**(엔티티 지도 순수 조립: vocab·types·edges·time-layout·force-layout·hull·build + load)·app/graph(graph3-client · 사람 보기 people-view · 옛 엔티티 지도 entity-map-client/legend/card/ui — `?people=0`)·api/graph(stats·**entity**)·api/sky
+- **소유 상태**: 없음(무상태 — edges·papers·venues·anchors·embeddings·citations·paper_institutions·paper_authors를 읽기만. 엔티티 지도는 `GET /api/graph/entity`가 요청당 조립(두 배치 동봉). 앵커 소속·색은 저장이 아니라 `loadPaperAnchors`가 요청당 1회 계산한다 — query2 노드 `anchor*` 칸 · 하늘 위 앵커 순서는 `src/anchors/sky-order-store.ts`(0077 anchor_sky_order)를 `src/graph/anchor-order.ts`가 읽는다 — cluster 극점 배치 `src/anchors/layout.ts`는 2026-11-18 군집 탭과 함께 지웠다).
 - **수출 경계**: 없음. **수입**: C·E 상태 읽기, insights(venue-constants·주목 교차).
 - **세션 독립성**: **최고** — E-2·G-2 지도 사이클들로 실증. 데이터 계약(edges·papers 컬럼)만 고정되면
   내부는 완전 자유.
-- **주의**: graph3-client 단일 3,309줄(09-25 실측) — "손댈 때 모드 단위 분할" 원칙(§3 R-a).
+- **주의**: graph3-client가 단일 파일로 크다(2026-12-02 5,999줄) — "손댈 때 모드 단위 분할" 원칙(§3 R-a).
 
 ### O — 운영·제어 (잡 레지스트리·단일 실행기·정책·이력·콘솔)
 
@@ -124,7 +124,7 @@
   | 실행 환경 | 로그온 세션 그대로 | `scripts/mac/env.sh` — Node 24 PATH · `LANG=ko_KR.UTF-8` · `~/.claude-token`(launchd·허브 아래에서는 키체인 로그인이 안 읽힌다) |
   | DB 옮겨 싣기 | — | `scripts/mac/restore-db.sh <pg_dump -Fc 파일>`(역할·DB 생성 · ICU ko-KR · DB 단위 `timezone=UTC`) → 끝에 `scripts/mac/tune-db.sh`(DB 단위 `work_mem=16MB` — 재서 확인된 것만 · `--show` · `--reset`) |
 
-  기기를 옮겨도 깨지지 않게 코드가 지는 것 둘: ① `papers.pdf_path`는 쓴 기기의 절대 경로라 디스크를 건드리는 자리(PDF 응답·extract·삭제·PDF 다시 받기)는 `src/papers/pdf-file.ts` `localPdfPath`를 거친다 — 어느 OS에서든 저장된 자리에 파일이 있으면 그대로, 없거나 POSIX에서 `C:\…` 꼴이면 이 기기 보관 폴더(`pdfStorageDir`) + 같은 파일 이름(`<논문 id>.pdf`, `paperPdfFile` — 쓰는 자리도 이 둘을 쓴다)으로(2026-11-18 넘겨주기에서 다른 Mac·리눅스·Windows 경로까지 넓힘). PDF가 없는 기기(덤프만 옮긴 곳)는 `npm run pdfs:refetch`(`scripts/refetch-missing-pdfs.ts` — 받을 곳은 수집 입구와 같은 규칙 `pdfSourceOf`: 첫 쪽 스탬프의 arXiv 판 → arXiv 밖 논문은 공개 PDF 주소(2026-11-25) · 3초 간격)로 채우고, 넘겨주기 꾸러미(번들·덤프·안내서)는 `scripts/make-handoff.sh`가 만든다(안내서 `docs/2026-11-18-ah-handoff/README.md`). 코드는 원격 저장소 `github.com/lhs-v/Ah`(기준 브랜치 `master` — 2026-11-25 `graph-spread`를 합침 · 평소 비공개, 사내망에서 받을 때만 잠시 공개한다 — 11-25·11-26)에도 있다 — DB·PDF·`.env.local`은 저장소에 없다. 비밀 값은 추적 파일에 넣지 않는다(다시 공개할 수 있다 — 올리기 전 `make-handoff.sh`의 비밀 검사가 이력 전체를 훑는다). ② codex `CODEX_HOME`은 그 OS의 구분자로 잇는다(`src/notes/llm-provider.ts`). **알려진 차이**: 전역 정책의 주 공급자가 codex인데 그 기기에 codex CLI가 없으면 호출이 폴백 없이 "codex CLI 없음"으로 던진다(`llm-call.ts` — 보조 조립 실패만 삼키고 주 조립 실패는 던진다) — codex를 설치·로그인하거나 `/status/jobs`에서 주 공급자를 claude로 바꾼다.
+  기기를 옮겨도 깨지지 않게 코드가 지는 것 둘: ① `papers.pdf_path`는 쓴 기기의 절대 경로라 디스크를 건드리는 자리(PDF 응답·extract·삭제·PDF 다시 받기)는 `src/papers/pdf-file.ts` `localPdfPath`를 거친다 — 어느 OS에서든 저장된 자리에 파일이 있으면 그대로, 없거나 POSIX에서 `C:\…` 꼴이면 이 기기 보관 폴더(`pdfStorageDir`) + 같은 파일 이름(`<논문 id>.pdf`, `paperPdfFile` — 쓰는 자리도 이 둘을 쓴다)으로(2026-11-18 넘겨주기에서 다른 Mac·리눅스·Windows 경로까지 넓힘). PDF가 없는 기기(덤프만 옮긴 곳)는 `npm run pdfs:refetch`(`scripts/refetch-missing-pdfs.ts` — 받을 곳은 수집 입구와 같은 규칙 `pdfSourceOf`: 첫 쪽 스탬프의 arXiv 판 → arXiv 밖 논문은 공개 PDF 주소(2026-11-25) · 3초 간격)로 채우고, 넘겨주기 꾸러미(번들·덤프·안내서)는 `scripts/make-handoff.sh`가 만든다(안내서 `docs/INSTALL.md` — 2026-12-02 옛 `docs/2026-11-18-ah-handoff/README.md`를 합쳤다). 코드는 원격 저장소 `github.com/lhs-v/Ah`(기준 브랜치 `master` — 2026-11-25 `graph-spread`를 합침 · 평소 비공개, 사내망에서 받을 때만 잠시 공개한다 — 11-25·11-26)에도 있다 — DB·PDF·`.env.local`은 저장소에 없다. 비밀 값은 추적 파일에 넣지 않는다(다시 공개할 수 있다 — 올리기 전 `make-handoff.sh`의 비밀 검사가 이력 전체를 훑는다). ② codex `CODEX_HOME`은 그 OS의 구분자로 잇는다(`src/notes/llm-provider.ts`). **알려진 차이**: 전역 정책의 주 공급자가 codex인데 그 기기에 codex CLI가 없으면 호출이 폴백 없이 "codex CLI 없음"으로 던진다(`llm-call.ts` — 보조 조립 실패만 삼키고 주 조립 실패는 던진다) — codex를 설치·로그인하거나 `/status/jobs`에서 주 공급자를 claude로 바꾼다.
 
 ### 공유 커널 (모든 도메인이 기대는 것 — 변경은 특별 취급)
 
@@ -147,7 +147,7 @@ label-from-slug·src/events·src/insights(venue-constants가 사실상 커널
 | highlights·answers | **R** | R · O(insights/cross-attention) · ~~E(app/review — loadReviewFeed 1경로)~~(2026-10-20 /review 은퇴 — 하이라이트 회수는 스포트라이트 수집기 `src/spotlight/collectors/mine.ts`) | **쓰기만 R 봉인** · 읽기 경로 계약(새 읽기 경로는 여기 등재가 곧 승인 — 로더 1개씩) |
 | paper_notes | **K**(note 잡) | R(앵커·노트 뷰)·E·O | 앵커 형식이 R과의 계약 |
 | classify_inbox | **K**(적립·전이)·사용자(API) | E(인박스 화면)·O(잔량) | kind 어휘 **3종**(note 링크 채널 — 정본 `NOTE_INBOX_KINDS`, enum과 동일성 핀) · 구 5종(unmapped_task·unclassified_paper·split/merge_proposal·note_area_suggest)은 N 사이클에서 은퇴 — 0053이 행째 지우고 0054 커밋(T9)이 TS enum을 좁혔다 |
-| anchors | **E**(사용자 — `POST /api/anchors`·`DELETE /api/anchors/[id]`·`PATCH /api/anchors/order`, 화면은 엔티티 페이지 토글·/graph 범례(읽기 `GET /api/anchors`))·**K**(명시 예외 2: 큐레이터 병합·폐기 적용이 병합 성공 직후 같은 트랜잭션에서 `moveAnchorEntity`/`dropAnchorEntity`로 따라간다 — 되돌리기 복원 포함 · 큐레이션 회차 ①이 task 앵커 `def_vector`·`def_model`을 채운다) | E(토글·/tasks·서재·허브·저자·기관)·M(범례·cluster 배치·노드 색)·K(큐레이터) | ≤6행 — 상한은 **API 검증**(DB 제약 아님) · **소속·색·유사도는 저장하지 않는다**(가드레일 ① — 순수 `assignAnchors` + 로더 `loadPaperAnchors` 한 벌, 요청당 1회) · `entity_id`에 FK 없음(병합 이전이 먼저 도는 순서 — A10·R1, 없는 엔티티는 로더가 `noMaterial`로 표시) · 색 = `position` 순 팔레트(`src/anchors/palette.ts` — 새 색 발명 금지) · paper_notes의 "앵커"(노트 인용 좌표)와 **이름만 같은 별개 개념** |
+| anchors | **E**(사용자 — `POST /api/anchors`·`DELETE /api/anchors/[id]`·`PATCH /api/anchors/order`, 화면은 /anchors·엔티티 페이지 토글·/graph 범례(읽기 `GET /api/anchors`))·**K**(명시 예외 2: 큐레이터 병합·폐기 적용이 병합 성공 직후 같은 트랜잭션에서 `moveAnchorEntity`/`dropAnchorEntity`로 따라간다 — 되돌리기 복원 포함 · 큐레이션 회차 ①이 task 앵커 `def_vector`·`def_model`을 채운다) | E(토글·/tasks·서재·허브·저자·기관)·M(범례·cluster 배치·노드 색)·K(큐레이터) | ≤6행 — 상한은 **API 검증**(DB 제약 아님) · **소속·색·유사도는 저장하지 않는다**(가드레일 ① — 순수 `assignAnchors` + 로더 `loadPaperAnchors` 한 벌, 요청당 1회) · `entity_id`에 FK 없음(병합 이전이 먼저 도는 순서 — A10·R1, 없는 엔티티는 로더가 `noMaterial`로 표시) · 색 = `position` 순 팔레트(`src/anchors/palette.ts` — 새 색 발명 금지) · paper_notes의 "앵커"(노트 인용 좌표)와 **이름만 같은 별개 개념** |
 | entity_sections/revisions | **K**(D·V)·사용자(절 편집 API) | E(로더 경유만)·O | 읽기 1경로 계약 · author kind는 V 저자 검증기가 쓴다(D 아님 — ENRICH_SCHEDULE on_demand) · passDVersion = 그 절을 만든 프롬프트 버전(PASS_D_VERSION 또는 AUTHOR_PROFILE_VERSION) |
 | 엔티티 6종(+authors 프로필 층 · institutions 전체)·paper_* 링크 | **C**(시드 · 서지 정체성 s2_author_id/slug 생성(resolveAuthor — 0076부터 합쳐진 행으로 풀지 않는다) · 논문 행 이름 listed_name·listed_s2_author_id(replacePaperAuthors) · aliases는 파생 캐시(src/authors/aliases.ts 하나 — 저자 스펙 §17.3) · 지표·s2_affiliations·s2_homepage·author_fetched_at·profile_snapshot 수확 — authors 잡, 매일 한 회차 · s2_affiliations는 논문 수확(replacePaperAuthors)도 빈 칸이고 S2 저자 id가 그 저자의 것일 때만 채운다 — 날짜 없는 S2 프로필 값, 표시만 · 기관 스펙 §15.1)·**K**(승인·V·D links · **V 저자 검증기의 authors 예외 쓰기**: s2_author_id 재지정·s2_id_aliases·name 정규화·identity_aliases(0076 — 정체성 층 이름, aliases 캐시의 원천)·current_affiliation(§16부터 entity_relations 관찰의 캐시 — 칸이 아니라 관찰을 적고 relations.ts가 맞춘다)·links·identity_verdict/checked_at·verify_attempts·profile_refresh_requested_at 소비·profile_snapshot_at_refresh 복사 — 교정은 author_identity_revisions before/after 동반 필수 · 교정·되돌리기는 C 컬럼(지표·스냅샷·s2 프로필 층)을 **null로만** 만든다)·사용자(되돌리기·재검증·setS2·갱신 요청 API = K 경로 actor user) | E·M·O | 쓰기 3경로가 명시 예외 · s2_author_id는 C 정본이되 K 교정을 C(resolveAuthor)가 s2_id_aliases 조회로 존중한다 — C·K 두 도메인 계약(테스트 "교정은 재수확을 이긴다") |
 | author_identity_revisions | **K**(V apply)·사용자(revert/setS2 API) | E(페이지 이력 블록) | 행 단위 되돌리기 원장 |
@@ -156,7 +156,7 @@ label-from-slug·src/events·src/insights(venue-constants가 사실상 커널
 | institution_aliases / institution_alias_revisions | **K**(규칙 INSERT·V 승격 apply)·사용자(재지정·되돌리기·재승격 API) | E(별칭 표 — 지금 어디에도 없는 표기는 "쓰이지 않는 옛 표기" 접힘, occurrences.ts · 기관 스펙 §15.6)·K(재구축)·M(query2 — display.ts 한 줄 표시, K 수출 loadAliasMap 경유) | 표기→기관 결정의 **단일 원장**(재구축은 읽기만 — 사용자 결정을 덮는 경로가 구조적으로 없다) · 행 삭제 금지(UPDATE + revisions 행) · 되돌리기는 최신 행만(author_identity_revisions 규칙 동형) · source=manual은 규칙·LLM이 덮지 않는다 |
 | llm_policy | **O**(정책 API `/api/jobs/policy`·재개 API `/api/jobs/resume`)·단일 실행기(한도 감지 시 `pausedClaudeUntil`/`pausedCodexUntil`, 명시 예외) | O(단일 실행기·`/status/jobs`)·K(저자·기관 페이지의 공급자 정지 안내 — `providerPausedFor`) | 전역 1행(0051 신설) — provider·fallback·공급자별 model/effort 4칸·조용한 시간(start==end = 하루 종일)·일일 총량·정지 2컬럼(null = 정지 아님, 시각이 지나면 판정이 스스로 통과). 구 `note_run_policy`를 대체(백필 → 0052에서 DROP) |
 | job_policy | **O**(정책 API `/api/jobs/[id]/policy`·수동 실행 `/api/jobs/[id]/run`)·K(저자·기관 갱신/재검증 API — `manualRequestedAt`만, 명시 예외) | O(단일 실행기) | 잡별 1행(0051 신설, pk = JobId) — enabled·perHour/intervalDays·provider/model/effort 덮어쓰기(null = 전역 상속)·수동 실행 표지(데몬이 소비하며 지운다 — NOTIFY 유실은 30초 안전망이 표지로 회수). 행 없으면 레지스트리 기본값 |
-| job_runs | **O**(단일 실행기 — `src/jobs/run-record.ts`, 구 recordRun 은퇴) | O | 요약 키 satisfies · 요약 키 +3(llmClaude·llmCodex·llmFallbacks)·model=공급자 라벨 · +status(0048 — ok/failed/blocked/aborted · **진실 한 칸**: 성공 = status ok ∧ finished_at(`isOkRun`), 0056 기본값 제거 — 09-25 감사 A33 · 구 ok boolean은 읽는 소비자 0·쓰기만 동기, DROP은 다음 사이클) · +status partial(0051 — 일부 단위 실패·한도 전 중단, 1단계 백오프 1h = 틱 리듬)·unit_count·provider/model(잡이 실제로 응답받은 값 — 구 judge 행은 ollama) · job 어휘 = JobId 13종 ∪ 과거 값(weekly·evolution·notes·judge — 과거 행 보호, 신규 기록은 JobId만) · 즉시·배치 잡은 60분 버킷 1행에 누적(`run-record.ts` — 행 폭증 방지), 주기 잡은 회차 1행 · 요약 문장은 `src/jobs/summary.ts` 한 벌 · 주기 판정 기준 = 성공 ∪ 처리 1건 이상 partial(`isDoneRun` → `lastDoneAt`, 10-25 후속 5) · S2 429 회로 partial은 summary.circuit 1(백오프 = 회차 끝 + 1h) |
+| job_runs | **O**(단일 실행기 — `src/jobs/run-record.ts`, 구 recordRun 은퇴) | O | 요약 키 satisfies · 요약 키 +3(llmClaude·llmCodex·llmFallbacks)·model=공급자 라벨 · +status(0048 — ok/failed/blocked/aborted · **진실 한 칸**: 성공 = status ok ∧ finished_at(`isOkRun`), 0056 기본값 제거 — 09-25 감사 A33 · 구 ok boolean은 0057에서 DROP) · +status partial(0051 — 일부 단위 실패·한도 전 중단, 1단계 백오프 1h = 틱 리듬)·unit_count·provider/model(잡이 실제로 응답받은 값 — 구 judge 행은 ollama) · job 어휘 = `JOB_IDS` ∪ 과거 값(weekly·evolution·notes·judge — 과거 행 보호, 신규 기록은 JobId만) · 즉시·배치 잡은 60분 버킷 1행에 누적(`run-record.ts` — 행 폭증 방지), 주기 잡은 회차 1행 · 요약 문장은 `src/jobs/summary.ts` 한 벌 · 주기 판정 기준 = 성공 ∪ 처리 1건 이상 partial(`isDoneRun` → `lastDoneAt`, 10-25 후속 5) · S2 429 회로 partial은 summary.circuit 1(백오프 = 회차 끝 + 1h) |
 | daemon_heartbeat(0058 · 0073 stopped_at·stop_reason) | **O**(데몬 `scripts/note-run.ts` → `src/jobs/heartbeat.ts` 한 곳: 기동 markDaemonStart(정지 두 칸 비움)·30초 틱·정지 markDaemonStop(정상 종료·신호·잡히지 않은 예외 — best-effort 3초, 잠금 상실은 안 씀)) | O(`/status/jobs` 띠 loadDaemonView — 정지면 사유·`logs/notes-run.log` 꼬리 `src/ops/daemon-log.ts`)·홈 경보·내비 점(alerts.ts) | 1행(pk `default`) · 정지인데 사유 null = 급정지("기록 없음(급정지)" — 네이티브 크래시, 10-25 0xC0000409) |
 | `src/journey/*`(stage·card-data·queue) | **상태 없음** — 쓰기 0 | E(/inbox 수집 복구 흐름·Home 정리 블록)·R(/papers/[id] 카드)·O(뱃지 — `loadInboxCounts` repair 수) | **파생 경계 모듈**(2026-09-19 J 사이클 신설): 여정 단계는 새 표가 아니라 **papers 컬럼 4**(status·pdf_path·meta_source·meta_confirmed_at)의 **투영**이다 — `classify_inbox` pending은 09-20 개념 층 K 사이클 이후 단계 재료가 아니다(자동 승인 뒤 사람이 기다리는 카드가 없어 입력에서 `pendingSuggestionCount`가 빠졌다 · 그 행들은 이제 **계보 원장**이다) · 단계 규칙 단일 원천(`getJourneyStage` — `paper-next-action.ts`가 호출해 repair/confirm_meta를 얻는다, 규칙 이중 기술 금지) · **도메인 R/E 경계**: 소유는 E(엔티티·렌즈 화면)이되 R(논문 페이지)이 같은 카드를 소비하므로 새 소비자는 로더 1개씩 여기 등재 |
 | `src/app/journey/*`(JourneyCard 2종(repair·meta)·journey-keys) | **E**(화면) | E(/inbox)·R(/papers/[id] collapsed)·Home(inline) | 카드 컴포넌트 **한 벌**(variant inline/focus/collapsed로만 갈린다 — 화면별 사본 금지) · 쓰기는 전부 API 경유(§3 화면 규율) · 처리 API는 논문 단위 한 트랜잭션·재처리 409 |
@@ -168,6 +168,14 @@ label-from-slug·src/events·src/insights(venue-constants가 사실상 커널
 | recommendation_batches(0069) | **추천**(recommend 잡 `src/recommend/store.ts` `saveBatch` — 처리 안 된 묶음이 있으면 주기 회차는 만들지 않는다, 수동 회차는 만든다) | E(홈 읽기 블록 `loadHomePicks`·/recommend) | 추가 전용 · profile = 중심·가중 스냅숏(벡터 없음) |
 | recommendations(0069 · 0071 open_access_pdf_url) | **추천**(recommend 잡 — 행 생성) · 사용자(행동: [+ 수집] `/api/papers/collect`(recommendationId — 논문 생성과 한 트랜잭션에 action collected·paper_id) · [관심 없음] `/api/recommend/[id]/dismiss`) | E(홈·/recommend)·recommend 잡(지난 무시 → 후보 제외) | 행동은 미처리(action null) 행에만 한 번 — 되돌리기 없음(2묶음 후보) · shown_at은 아직 쓰는 곳 없음 · open_access_pdf_url은 뽑을 때 후보 행에서 복사(`saveBatch` — 화면은 원장만 읽는다), arXiv도 이것도 없으면 버튼 자리에 "PDF 없음" |
 | paper_citation_history(2026-10-23 혜성 2묶음 — 0072) | **C**(`papers.citation_count`를 쓰는 3곳이 갱신 직후 `src/ingest/citation-history.ts` `recordCitationCount` 한 벌로: 인입 metadata `steps.ts` · S2 재수확 `harvest.ts` harvestOne · 폴백 S2 채움 `fillS2ForFallbackPapers` · **넷째(2026-10-23 혜성 3묶음)**: 잡 `citations.snapshot`(수확·주기 3일 — `snapshotCitationCounts`, 대상 = shelved 아님 ∧ s2_id 전부를 `/paper/batch` 500편/요청으로 회차당 ⌈N/500⌉번) — 점과 `papers.influential_citation_count`만 쓰고 `papers.citation_count`는 안 쓴다: 재수확의 변경 감지 표지(이정표 소식·인용 맥락 재요청)라서 · 2026-11-25부터 스냅숏 회차 끝에서 인용 급증 소식 = 방금 혜성이 된 논문 `emitCitationRiseNews`(지도 혜성과 한 규칙 — 지도 UX §11.7)) | M(query2 `citationVelocity` — `src/graph/citation-velocity.ts`, 실측만·최근 28일 창·6일 문턱) | pk(논문, 관측 날 UTC 자정) — 같은 날 두 번이면 덮어씀 · FK cascade · 추가 전용(삭제 경로 없음) · 0072가 지금 citation_count를 s2_fetched_at(없으면 created_at) 날로 백필 |
+| spotlight_cards·spotlight_prefs(0059 — 2026-12-02 등재, 이미 있던 경로) | **스포트라이트**(`src/spotlight/store.ts` 한 곳 — spotlight 잡 회차의 카드 upsert(1,000장씩 한 트랜잭션)·홈 카드의 본 기록·누름·숨김) | E(홈 카드·/spotlight — 같은 모듈의 로더) | 카드 키 = 종류:대상:재료(0080부터 인용 맥락은 문장 해시) |
+| spotlight_author_baselines(0060 — 2026-12-02 등재) | **스포트라이트**(수집기 `src/spotlight/collectors/world.ts`) | 같은 수집기 | 저자 지표의 기준선 — 변화 카드의 재료 |
+| entity_visits(0059)·paper_tab_visits(0080 — 2026-12-02 등재) | **스포트라이트**(`src/spotlight/store.ts` — 방문 비콘 `/api/visits`·논문 탭 열람) | 추천 관심 모델 `src/recommend/profile.ts`·관측 일지 `src/journal/sessions.ts`·스포트라이트 | **개인 기록** — 실측 때는 `po:nolog`로 남기지 않는다(AGENTS §3) |
+| anchor_sky_order(0077 — 2026-12-02 등재) | **E**(`src/anchors/sky-order-store.ts`) | M(하늘 위 앵커 순서 `src/graph/anchor-order.ts`가 이 모듈로 읽는다) | |
+| author_merge_candidates(0076 — 2026-12-02 등재) | **K**(`src/authors/duplicate-run.ts` — s2 회차 말단의 같은 사람 확인) | E(인박스 저자 흐름 `src/inbox/load-author.ts`·수 `counts.ts`)·합치기 API(`/api/authors/merge`)·O(/status) | 후보만 — 결정은 entity_relations(merged_into·distinct_from) |
+| method_revisions·method_embeddings(0049)·curate_pair_verdicts(0050 — 2026-12-02 등재) | **K**(curate 잡 `src/curate/*` — 제안·적용·되돌리기 · 개념 임베딩 `embed.ts` · 쌍 판정 `run.ts`) | K(큐레이션 후보·이력)·E(앵커 로드 `src/anchors/load.ts`가 임베딩을)·스포트라이트(개념 변화 카드) | 개념 큐레이션의 이력·벡터·판정 캐시 |
+| attention_cross(2026-12-02 등재) | **insights**(`src/insights/cross-attention.ts` — 요청 때 계산해 담는 캐시 · 논문 삭제가 무효화) | insights | 지우면 다시 만든다 |
+| activity_log(2026-12-02 등재) | **C**(정리·삭제·중복 병합·CWC 설명 변경 기록 — `src/corpus/cleanup.ts`·`delete-paper.ts`·`dedupe.ts`·`src/ingest/harvest-cwc.ts`) | 없음(2026-12-02 — 화면·로더가 읽지 않는다) | 추가 전용 기록 |
 
 ### 세션 운영 규약
 
@@ -241,7 +249,7 @@ E 사이클이 확장 비용을 "grep 규율"에서 "tsc 강제"로 바꿨다. �
 - **로더(읽기)**: 다형·민감 상태는 단일 관문 로더만(loadEntitySections·status-data·lens-queries).
 - **화면**: 조인 전용(파생 사본 금지 — src/app DB 쓰기 0건 실측)·쓰기는 API 경유·API는 route 얇게+
   logic.ts 분리 **또는** 도메인 모듈(src/*) 위임+tests/api(신규 필수·기존 인라인 6종은 손댈 때 전환).
-- **횡단 관례**: 주석=계약+트립와이어+무력화 실측 / 버전 상수 게이트 / 결정론 우선(LLM은 회색지대만 — 회색지대 = 하중 신호 3종도, 명목 증거 3종(빗변·S2 `background`·intro/related 한정 언급 — 2026-09-24 후자 둘 추가, `tier.ts decideTier`)도 없는 진공. **진공은 LLM에 묻지 않는다** — 2026-09-24 judge 잡(Ollama qwen3:14b) 은퇴: 판정 50건 중 기본값 nominal과 다른 결과가 1건뿐이라 nominal·auto로 두고 `needsLlm` 표지(뜻은 이제 "규칙 미판정")를 /reconcile 인용 중요도 덱이 골라 사람이 load로 올린다. 구 판정 이력(`signals.llmJudged`)은 rebuild 보존 분기가 존중) /
+- **횡단 관례**: 주석=계약+트립와이어+무력화 실측 / 버전 상수 게이트 / 결정론 우선(LLM은 회색지대만 — 회색지대 = 하중 신호 3종도, 명목 증거 3종(빗변·S2 `background`·intro/related 한정 언급 — 2026-09-24 후자 둘 추가, `tier.ts decideTier`)도 없는 진공. **진공은 LLM에 묻지 않는다** — 2026-09-24 judge 잡(Ollama qwen3:14b) 은퇴: 판정 50건 중 기본값 nominal과 다른 결과가 1건뿐이라 nominal·auto로 두고 `needsLlm` 표지(뜻은 이제 "규칙 미판정")를 인박스 인용 확인 흐름의 중요도 카드가 골라 사람이 load로 올린다. 구 판정 이력(`signals.llmJudged`)은 rebuild 보존 분기가 존중) /
   외부 API는 게이트+백오프/순수 매핑/API 함수 3층 동형 / 새 색·상수 발명 금지(SSOT 파생) / **LLM 호출은 공급자 모듈 경유** — claude 인자·프롬프트 바이트 불변 · codex는 allowedTools→`--search` 번역 · 폴백 사유는 가용성(throw·빈 응답)만, 파싱 실패 비대상 · 실행 파일 탐색(PATH `where` → win32는 Codex 데스크톱 번들 glob) · 러너 인자는 `--once`·`--job <id>`뿐(구 `--provider`·`--no-fallback`·`--verify-limit` 등은 L 사이클에서 은퇴 — 모르는 인자는 거부, 공급자·폴백·예산은 정책 2표(`llm_policy`·`job_policy` 덮어쓰기)만 정한다) / **별칭 규칙은 한 벌만**(기관 사이클 — 표기→정본 매핑의 단일 원천은 `institution_aliases` 원장이다: 규칙·LLM·사용자 결정이 같은 표에 행으로 산다. 코드에 박힌 둘째 벌은 금지 — `map-stats.ts normalizeOrg`(부분 문자열 포함 사슬)를 **삭제**하고 M의 query2 extractOrgs가 원장 조회(`aliasDisplayName`)를 쓰도록 흡수했다. 새 규칙이 필요하면 씨앗표(`SEED_ALIASES`, 순수·테스트 핀)에 넣지 함수를 또 만들지 않는다).
 - **R-a 거대 클라 파일**(graph3-client·리더 묶음): 선제 분할하지 않는다 —
   손댈 때 모드/레이어 단위 분할+순수부 탈출(src/graph·src/viewer 관례).
@@ -282,8 +290,8 @@ venue 좌표 export·요약 키 satisfies 전 잡 확장 — 소비면 2문법) 
 동결 테이블 잔재 3종(의도된 잔존) · ~~graph3-client·view3의 MISC 클라 의도 사본~~(09-25 감사 — 사본 없음: graph3 `MISC_TASK`는 태스크 키, view3 `LANE_HUE`는 palette 파생 뒤 B1 삭제).
 
 ### 🔵 비대·무테스트 (6)
-graph3-client · 리더 클라(렌더 테스트 0) · 인라인 무테스트 API 6종
-(palette는 삭제 콘솔 검색 소스 겸직) · 렌더 테스트 기법 4파일 미확산 · types.ts 클라 번들 규율
+graph3-client · ~~리더 클라(렌더 테스트 0)~~ · 인라인 무테스트 API 6종
+(palette는 삭제 콘솔 검색 소스 겸직) · ~~렌더 테스트 기법 4파일 미확산~~(2026-12-02 — `.test.tsx` 80개, PDF 리더 껍질만 없음) · types.ts 클라 번들 규율
 주석뿐 · win32 shell:true 전제 의존
 
 **총평**: 계층·계약·테스트는 기준 이상으로 건강(계층 위반 실측 2건). 부채의 중심은 ① 동형 코드 복제
@@ -292,7 +300,7 @@ graph3-client · 리더 클라(렌더 테스트 0) · 인라인 무테스트 API
 
 ## 5. 실행 제안
 
-> **단계 이름 대응표**: 구 Pass A/B/D/V = `note`·`suggest`·`enrich`·`verify`(2026-09-19 이름 정리 — 본문의 옛 표기는 이 표로 읽는다). 코드 심볼·컬럼·CLI(`--job <jobId>`·`--once` — 실행 구조 리뉴얼(L) 사이클에서 구 `--stage`를 대체, 값은 잡 id 13종 — 09-24 judge 은퇴)·화면 문구는 신 이름만 쓰고, 아래 배너·§2 실측표의 옛 표기는 그 사이클의 역사 기록이라 존치한다. **Pass C → 앵커 묶음(N)**: 구 Pass C는 잡·단계로 구현된 적이 없고 N 사이클의 **읽기 시 계산**(`src/anchors/assign.ts` 소속 · `layout.ts` cluster 극점 배치)으로 흡수됐다 — 잡 레지스트리에 cluster 잡은 없다. 옛 "내 Area"(my_areas)는 "앵커"로 읽는다.
+> **단계 이름 대응표**: 구 Pass A/B/D/V = `note`·`suggest`·`enrich`·`verify`(2026-09-19 이름 정리 — 본문의 옛 표기는 이 표로 읽는다). 코드 심볼·컬럼·CLI(`--job <jobId>`·`--once` — 실행 구조 리뉴얼(L) 사이클에서 구 `--stage`를 대체, 값은 잡 id — `JOB_IDS`)·화면 문구는 신 이름만 쓰고, 아래 배너·§2 실측표의 옛 표기는 그 사이클의 역사 기록이라 존치한다. **Pass C → 앵커 묶음(N)**: 구 Pass C는 잡·단계로 구현된 적이 없고 N 사이클의 **읽기 시 계산**(`src/anchors/assign.ts` 소속 · cluster 극점 배치 `layout.ts`는 2026-11-18 삭제)으로 흡수됐다 — 잡 레지스트리에 cluster 잡은 없다. 옛 "내 Area"(my_areas)는 "앵커"로 읽는다.
 
 ### ~~S — 수리 사이클~~ **완료(2026-08-22 · repair-s 병합)** — S1~S9 전부 이행
 커밋 6개(태스크 3 × 본체+리뷰 라운드): 19cfedf·530819b(K·O) / f81da49·07cae91(C) / 40bebd8·25fc673
@@ -496,7 +504,7 @@ movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관
   - 남은 LLM 잡(verify.institution · verify.benchmark · verify.citation · curate · recommend)은 전역(gpt-6.2-astra)이다. 시험할 대기 대상이 없었거나 드물다.
   - 되돌리기: `/status/jobs`에서 그 잡의 "다르게"를 끈다.
 
-**지도 카드 정체 — 논문 요약·저자·기관 · 기관·저자 소개·소속·사람(11-26)**: 사용자 "논문 요약·어떤 기관·어떤 저자인지를 UX 해치지 않고 파편화하지 않으면서 · 각 위치에 근거 · 기관·저자 탭도". 자리와 근거는 지도 UX 스펙 §12(근거 24건 — `reports/graph-ux/2026-11-26-card-identity/`).
+**지도 카드 정체 — 논문 요약·저자·기관 · 기관·저자 소개·소속·사람(11-26)**: 사용자 "논문 요약·어떤 기관·어떤 저자인지를 UX 해치지 않고 파편화하지 않으면서 · 각 위치에 근거 · 기관·저자 탭도". 자리와 근거는 지도 UX 스펙 §15(근거 24건 — `reports/graph-ux/2026-11-26-card-identity/`).
 - 논문 카드: 제목 → 저자(셋 이하면 모두, 넘으면 `앞 2명 … 끝 저자 · 저자 N명`) → 기관(display.ts 한 줄 전부 · 링크) → 출처·해·인용 속도 → 요약(노트 리드 요약 → TL;DR → 초록, 첫 문장 + 더 보기).
 - 기관·저자 카드: (저자) 지금 소속 + 소속 이력 최근 3줄 · 소개 · (기관) 페이지 사람 표 첫 보기 앞 5명.
 - 저자 목록 줄: 이름 아래 소속 한 마디.
@@ -520,6 +528,28 @@ movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관
 - 글 규율 한 자리 `LIBRARY_PROSE_RULE_LINES`·`LIBRARY_PROSE_AVOID_WORDS`(`src/notes/prompts.ts`) — 저자·기관 프로필·짧은 회차 프롬프트 넷이 싣는다: 3~5문장 · 500자 안쪽 · 서재 재료만(출처 괄호는 (서재 논문)뿐 — 저자 첫 프로필 회차엔 이 줄이 없어 437편 중 18편이 홈페이지·S2·소속 페이지를 함께 달았다) · 수와 해마다 목록 금지 · 화면에 쓰지 않는 말. 절 질문(`AUTHOR_SECTION_LABEL.usage`·`INSTITUTION_SECTION_LABEL.usage`)도 "궤적(어느 논문을 언제 …)"에서 "연구 줄기와 대표 논문"으로. 짧은 회차의 no_change는 "새 논문까지 맞고 규율도 지킬 때"만. 머리에 올리고 실측하니 기관 글 92편 중 88편에 내부 말(유입 71 · 유출 73 · 잔여 64 · 로컬 53) · 보통 650자 · 머리와 범위가 다른 수였고, 옛 프롬프트로 돈 첫 짧은 회차 6편(11-27 09:06Z)은 1,091~1,861자로 오히려 길어졌다. 이미 쓴 글 중 규율을 어기는 것: 저자 121 · 기관 88편(12-02 결정 — 아래 12-02 기록).
 - 실측(11-27): 저자 — 두 칸 328명 · 내 서재에서만 104명 · 그 뒤 새 논문 48명(최대 19편). 기관 — 두 칸 79곳 · 내 서재에서만 12곳 · 새 논문 34곳(최대 7편). 기관 12곳은 첫 프로필 회차가 소개를 비운 채 이력 "no_change"로 남았다(프롬프트 "재료가 없으면 만들지 않아도 된다" — Harvard 서재 7편 등 · 12-02 고침 — 아래 "처음 쓰는 칸" 기록).
 - 근거·실화면 `reports/authors/2026-11-27-author-intro-variants/`.
+
+**스포트라이트 회차 실패 — 한 문장의 값 한도(11-27)**: 사용자 "왜 65534고 왜 그게 카드 최대가 4681이 되는 건데 … 우리가 잃는 것은 없는거지? 관련 서비스도 그런식으로 하는 거야?" → "개선해줘".
+- 증상: 2026-11-27 12:49(KST)부터 잡 스포트라이트가 매 회차 실패했다(홈 "실패 중 — 스포트라이트", 카드는 12:48 상태로 멈춤). 기록된 사유는 "Failed query: insert into spotlight_cards …"뿐이었다.
+- 원인: `upsertCards`가 카드 전부를 INSERT 한 문장에 실었다. 카드 한 장에 값 14개 + 문장에 1개(갱신 시각)이고, 드라이버(postgres.js 3.4.9)는 한 문장의 값이 65,534개 이상이면 막는다(Postgres 통신 규약의 값 개수 칸이 16비트). 한 문장에 4,680장까지인데 마지막 성공 회차가 4,678장, 그 뒤 4,681장을 넘었다(실패 당시 재계산 4,816장 — 값은 전부 칸 규칙 통과).
+- 고침:
+  - `src/spotlight/store.ts` `UPSERT_CHUNK`(1,000장 = 값 14,001개)씩 나눠 넣되 한 트랜잭션 — 읽는 쪽은 다 끝난 상태만 보고, 실패하면 전부 되돌린다. 저장 내용·점수·보이는 카드는 같다.
+  - `src/ops/job-runs.ts` `formatRunError`가 오류가 감싼 원인(cause — drizzle가 드라이버·Postgres 오류를 여기 둔다)을 앞에 싣는다. SQL 전문이 300자를 다 차지해 사유가 잘리던 것 — 모든 잡에 적용.
+- 같은 종류 점검: 큰 표의 저장 경로 중 한도 근처는 없었다(저자 500명씩·추천 후보 나눠 넣음 · 인용은 한 줄씩 · 참고문헌은 논문당 최대 252줄 × 14칸). 함정은 AGENTS §7.
+- 확인: 데몬을 다시 띄우고(15:36 KST) [지금 실행] 한 회차가 성공했다 — 카드 4,818장(새로 162 · 갱신 4,656 · 닫힘 22) · 홈 "실패 중" 사라짐.
+- 함께 바뀐 것: 원인이 붙는 다른 실패 사유도 길어졌다. 예: 큐레이션 막힘 "임베딩 서버(Ollama) 연결 안 됨 — connect ECONNREFUSED 127.0.0.1:11434 — fetch failed". 일시 실패 판정(수확 러너의 어휘·큐레이션의 연결 거부)은 오류 객체나 같은 어휘로 가려 그대로다.
+
+**가로 넘침 없음 — 기기 폭이 아니라 320 이상 모든 폭(11-27)**: 사용자 "pixel 폭은 개선해주고 다만 아예 특정 부분으로 맞추는 방식이 맞는지는 모르겠어 UX 지식에 관련 개선 법이 있지 않나?".
+- 기준: WCAG 2.1 SC 1.4.10 Reflow — 320 CSS px 이상 어느 폭에서도 페이지가 가로로 넘치지 않는다(넓은 표는 예외라 자기 칸에서 스크롤). 확인 폭 460은 폴드 커버 가정값(지도 UX 스펙 D3 "가정 — 미실측")이고 821만 실측이다.
+- 실측(헤드리스 Chrome · 화면 20곳 × 폭 320~1440 훑기 · 스크롤·잘림 칸 안의 요소는 빼고 잰다): 412 이하에서 모든 화면이 9~102px 넘쳤다(메뉴 줄 433px). 홈은 모든 폭에서 2px(폭 100% 폼 칸이 안쪽 여백·테두리만큼 +18px).
+- 고친 자리(부류마다 한 자리):
+  - 폼 칸: `globals.css` `input, textarea, select, button { box-sizing: border-box }` — 폭 100% 글 칸이 모두 같은 부류다(한 줄로 전부).
+  - 메뉴: `nav.tsx` 탭 다섯을 `.gnav-tabs`(남는 폭만 · 모자라면 줄 안에서 밀림)에 · 600 아래는 간격을 줄이고 운영 상태는 점만. 리더 슬림 바도 같은 방식(`.reader-slim-bar`·`.slim-tabs`).
+  - 고정 칸 줄: 출처 목록에 `lensRow` 좁은 꼴(다른 렌즈 넷과 한 자리) · 관측 일지 줄은 `--jr-cols`/`--jr-cols-n`과 칸 질의로 별 줄을 질문 아래로 · 서재 줄 둘째·셋째 줄과 저자 신원 이력 줄은 flex-wrap(남는 폭 칸은 basis 0·최소 폭이라 넓은 화면은 한 줄 그대로).
+    - 서재 줄은 `content-visibility`라 넘친 단추가 페이지를 넓히지 않고 잘려 안 보였다(읽기 큐·지도 상태 — 넘침보다 나쁜 경우).
+  - 말줄임 글: 고정 최대 폭(420·260·320)을 `min(Npx, 100%)`로 · 기관 목록 덧말("…산하"·"산하 N곳")도 이름과 같은 말줄임.
+- 결과: 20곳 × 320·393·460·821·1440에서 넘침 0(`/recommend` 빼고). 남은 것: `/recommend` 후보 표 1,195px가 스크롤 칸 없이 놓여 1024 이하 모든 폭에서 넘친다 — 사용자가 추천을 한꺼번에 손보기로 해 그때 함께.
+- 화면 규칙은 홈 비율 스펙 §2 "가로 넘침 없음" 행 · 테스트 `tests/home/reflow.test.tsx`.
 
 **기관의 서재 논문 한 벌 — 산하를 둔 기관은 계열(12-02)**: 사용자 "파편화는 어떻게 할 건데 4번도 파편화 관련아니야?" → "해당 부분은 진행해줘". 화면 규칙은 기관 스펙 §17.10.
 - 조사: 기관의 서재 논문을 세는 곳 27곳 중 페이지 머리·목록·팔레트·지도는 계열(산하 기관까지), 검증기 선별·글 재료·다시 쓰기 판단·때 줄·스냅샷·소개 없음 문턱·홈 소식 카드는 직접 링크 — 같은 것을 다른 범위로 보이는 짝 8. 글이 있는 91곳 중 11곳에서 글 재료와 페이지가 달랐다(Google 16 / 53편).
@@ -578,31 +608,6 @@ movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관
 - 수가 바뀌면 바로(위 기록의 고침 3 ③을 고침): S2분 목록이 없는 논문도 S2 참고문헌 수가 지난번과 달라지면(0편이던 논문에 수가 생긴 때 포함) 30일과 상관없이 묻는다. 수는 계량 묶음에 딸려 회차마다 받으므로 그 변화를 쓴다 — 종전 구현은 "0편이면 안 묻고, 수가 생기면 그때 묻는다"고 설명해 놓고 30일 조건에 먼저 걸려 첫 30일(물은 시각을 백필한 12-02부터)에는 최대 30일 늦게 물을 수 있었다(사용자가 짚음). 수가 그대로면 목록을 비워 준 논문은 30일에 한 번 — 목록을 풀어 줘도 수는 그대로일 수 있어서다.
 - 실측(12-02): S2 0편 39편 = arXiv 30 · PDF 파싱분 있음 32 · 행 없음 7(예: GPT-4 Technical Report — S2 0편, 서재의 105행은 모두 arXiv PDF 서지 파싱: 제목 105·연도 103·arXiv id 2·S2 id 0) / 목록을 비워 준 160편 = 비arXiv 159(ACM 89·IEEE 30·Elsevier 6 등 출판사 DOI — 출판사 제한으로 보인다, S2가 이유를 주지는 않는다) · S2가 말한 수 중앙값 41 · PDF 있음 18. arXiv는 참고문헌을 메타정보로 주지 않는다 — 참고문헌 원천은 S2 목록과 PDF 서지 파싱 둘뿐이다.
 
-**스포트라이트 회차 실패 — 한 문장의 값 한도(11-27)**: 사용자 "왜 65534고 왜 그게 카드 최대가 4681이 되는 건데 … 우리가 잃는 것은 없는거지? 관련 서비스도 그런식으로 하는 거야?" → "개선해줘".
-- 증상: 2026-11-27 12:49(KST)부터 잡 스포트라이트가 매 회차 실패했다(홈 "실패 중 — 스포트라이트", 카드는 12:48 상태로 멈춤). 기록된 사유는 "Failed query: insert into spotlight_cards …"뿐이었다.
-- 원인: `upsertCards`가 카드 전부를 INSERT 한 문장에 실었다. 카드 한 장에 값 14개 + 문장에 1개(갱신 시각)이고, 드라이버(postgres.js 3.4.9)는 한 문장의 값이 65,534개 이상이면 막는다(Postgres 통신 규약의 값 개수 칸이 16비트). 한 문장에 4,680장까지인데 마지막 성공 회차가 4,678장, 그 뒤 4,681장을 넘었다(실패 당시 재계산 4,816장 — 값은 전부 칸 규칙 통과).
-- 고침:
-  - `src/spotlight/store.ts` `UPSERT_CHUNK`(1,000장 = 값 14,001개)씩 나눠 넣되 한 트랜잭션 — 읽는 쪽은 다 끝난 상태만 보고, 실패하면 전부 되돌린다. 저장 내용·점수·보이는 카드는 같다.
-  - `src/ops/job-runs.ts` `formatRunError`가 오류가 감싼 원인(cause — drizzle가 드라이버·Postgres 오류를 여기 둔다)을 앞에 싣는다. SQL 전문이 300자를 다 차지해 사유가 잘리던 것 — 모든 잡에 적용.
-- 같은 종류 점검: 큰 표의 저장 경로 중 한도 근처는 없었다(저자 500명씩·추천 후보 나눠 넣음 · 인용은 한 줄씩 · 참고문헌은 논문당 최대 252줄 × 14칸). 함정은 AGENTS §7.
-- 확인: 데몬을 다시 띄우고(15:36 KST) [지금 실행] 한 회차가 성공했다 — 카드 4,818장(새로 162 · 갱신 4,656 · 닫힘 22) · 홈 "실패 중" 사라짐.
-- 함께 바뀐 것: 원인이 붙는 다른 실패 사유도 길어졌다. 예: 큐레이션 막힘 "임베딩 서버(Ollama) 연결 안 됨 — connect ECONNREFUSED 127.0.0.1:11434 — fetch failed". 일시 실패 판정(수확 러너의 어휘·큐레이션의 연결 거부)은 오류 객체나 같은 어휘로 가려 그대로다.
-
-**가로 넘침 없음 — 기기 폭이 아니라 320 이상 모든 폭(11-27)**: 사용자 "pixel 폭은 개선해주고 다만 아예 특정 부분으로 맞추는 방식이 맞는지는 모르겠어 UX 지식에 관련 개선 법이 있지 않나?".
-- 기준: WCAG 2.1 SC 1.4.10 Reflow — 320 CSS px 이상 어느 폭에서도 페이지가 가로로 넘치지 않는다(넓은 표는 예외라 자기 칸에서 스크롤). 확인 폭 460은 폴드 커버 가정값(지도 UX 스펙 D3 "가정 — 미실측")이고 821만 실측이다.
-- 실측(헤드리스 Chrome · 화면 20곳 × 폭 320~1440 훑기 · 스크롤·잘림 칸 안의 요소는 빼고 잰다): 412 이하에서 모든 화면이 9~102px 넘쳤다(메뉴 줄 433px). 홈은 모든 폭에서 2px(폭 100% 폼 칸이 안쪽 여백·테두리만큼 +18px).
-- 고친 자리(부류마다 한 자리):
-  - 폼 칸: `globals.css` `input, textarea, select, button { box-sizing: border-box }` — 폭 100% 글 칸이 모두 같은 부류다(한 줄로 전부).
-  - 메뉴: `nav.tsx` 탭 다섯을 `.gnav-tabs`(남는 폭만 · 모자라면 줄 안에서 밀림)에 · 600 아래는 간격을 줄이고 운영 상태는 점만. 리더 슬림 바도 같은 방식(`.reader-slim-bar`·`.slim-tabs`).
-  - 고정 칸 줄: 출처 목록에 `lensRow` 좁은 꼴(다른 렌즈 넷과 한 자리) · 관측 일지 줄은 `--jr-cols`/`--jr-cols-n`과 칸 질의로 별 줄을 질문 아래로 · 서재 줄 둘째·셋째 줄과 저자 신원 이력 줄은 flex-wrap(남는 폭 칸은 basis 0·최소 폭이라 넓은 화면은 한 줄 그대로).
-    - 서재 줄은 `content-visibility`라 넘친 단추가 페이지를 넓히지 않고 잘려 안 보였다(읽기 큐·지도 상태 — 넘침보다 나쁜 경우).
-  - 말줄임 글: 고정 최대 폭(420·260·320)을 `min(Npx, 100%)`로 · 기관 목록 덧말("…산하"·"산하 N곳")도 이름과 같은 말줄임.
-- 결과: 20곳 × 320·393·460·821·1440에서 넘침 0(`/recommend` 빼고). 남은 것: `/recommend` 후보 표 1,195px가 스크롤 칸 없이 놓여 1024 이하 모든 폭에서 넘친다 — 사용자가 추천을 한꺼번에 손보기로 해 그때 함께.
-- 화면 규칙은 홈 비율 스펙 §2 "가로 넘침 없음" 행 · 테스트 `tests/home/reflow.test.tsx`.
-
 ### G — 성장 관측 (카운터만 지금·전환은 임계 도달 시)
 G1 /status에 이력·인박스 행수 노출(임계 감시를 화면으로 — S에 편입 가능) · G2 payload paperId 승격은
 스캔 비용 가시화 시 · G3 테스트 마이그레이션 스쿼시는 90본 도달 시 결정
-
-**추천 순서**: S(수리+경계 위반) → E(확장 준비) → 저자(**완료 2026-09** — 기관 씨앗 3층 확보: authors.current_affiliation 'llm' / s2_affiliations / paper_authors.affiliation) → 기관(**완료 2026-09** — K+E 공동 사이클
-규약 둘째 적용 — 저자 사이클의 체크리스트 실측을 브리프 재료로) → **실행 구조 리뉴얼(완료 2026-09-23 — L, 잡 레지스트리 14개→13(09-24 judge 은퇴)·단일 실행기·정책 2표·`/status/jobs`)** → **앵커 묶음(cluster) 사이클(완료 2026-09-24 — N, 앵커 ≤6·읽기 시 소속 계산·/graph 범례·my_areas/task_area_map 폐지, 구 Pass C 흡수 — 위 단계 이름 대응표)** → **이월 묶음 7건(완료 2026-09-24, 브랜치 carryover-batch — a 범용 제외·b 범례 재조회·c 상한 재개 시각·d DEP0190·e/f/g 소소)** → **엔티티 지도(EM) 사이클(완료 2026-09-25 — 행위자 모드 대체, 기관|저자 렌즈·시간축|관계 배치)** → **전반 감사·최신화(Q, 완료 2026-09-25)** → 다음 사이클 <미정>. 이후 모든 사이클은 §2 세션 운영 규약을 따른다.

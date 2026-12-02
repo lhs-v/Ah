@@ -8,16 +8,16 @@
 |---|---|
 | `note-run.ts` | **잡 데몬** — 상주 프로세스 하나(`npm run notes:run`). 인입 큐·LLM 잡·수확 잡을 라운드로빈으로 돌린다. DB 하나에 하나(advisory lock 7101) |
 | `refetch-missing-pdfs.ts` | 이 기기에 없는 논문 PDF를 다시 받는다(`npm run pdfs:refetch` — 덤프만 옮긴 새 기기용) |
-| `institutions-seed.ts` | 기관 씨앗 적용(`npm run institutions:seed` — 빈 서재에서 시작할 때) |
-| `make-handoff.sh` | 넘겨주기 꾸러미 — 코드 번들·DB 덤프·안내서·체크섬을 한 폴더에 담고 비밀 검사를 한다 |
+| `institutions-seed.ts` | 기관 씨앗 적용(`npm run institutions:seed`) — 설치 단계가 아니다. s2·affiliations 잡이 회차마다 같은 적용(`applySeedAliases`)을 부르므로, 지금 바로 입히고 싶을 때만 쓴다 |
+| `make-handoff.sh` | 넘겨주기 꾸러미 — 코드 번들·DB 덤프·안내서(`docs/INSTALL.md`)·체크섬을 한 폴더에 담고 비밀 검사를 한다 |
 
-## macOS(`mac/`) — 이전 주인의 운영 기기
+## macOS(`mac/`) — 설치·운영 스크립트(설치 순서는 `docs/INSTALL.md`)
 
 | 파일 | 무엇 |
 |---|---|
-| `mac/run.sh` | 명령을 운영 환경(Node 24 경로·로케일·`.env.local`)으로 실행한다 — ProjectHub의 실행 단계와 손 실행이 같이 쓴다 |
-| `mac/env.sh` | 위 환경 정의(직접 실행하지 않는다) |
-| `mac/install-daemon.sh` | 잡 데몬을 launchd에 등록·제거(`--remove`) — 다시 띄우기 = 제거 후 등록 |
+| `mac/run.sh` | 명령을 `env.sh` 환경으로 프로젝트 루트에서 실행한다 — ProjectHub의 실행 단계와 손 실행이 같이 쓴다 |
+| `mac/env.sh` | 위 환경 — Node 24 PATH·`LANG`·claude 장기 토큰(`~/.claude-token`)만 얹는다(직접 실행하지 않는다). `.env.local`은 읽지 않는다 — 웹·데몬·tsx 스크립트·`npm run db:migrate`가 스스로 읽는다 |
+| `mac/install-daemon.sh` | 잡 데몬을 launchd에 등록·제거(`--remove`) — 다시 띄우기 = 제거 후 등록. 라벨은 `AH_DAEMON_LABEL`(기본값은 이전 주인 것) |
 | `mac/run-daemon.sh` | launchd가 부르는 데몬 셰임 |
 | `mac/restore-db.sh` | `pg_dump -Fc` 파일을 이 기기의 PostgreSQL 17에 복원 |
 | `mac/tune-db.sh` | 효과를 재서 확인한 DB 성능 설정만 건다 |
@@ -26,7 +26,7 @@
 
 | 파일 | 무엇 |
 |---|---|
-| `register-task.ps1` · `add-daemon-watchdog.ps1` · `run-hidden.vbs` | 작업 스케줄러로 데몬 등록·감시 · 창 없이 실행 |
+| `register-task.ps1` · `add-daemon-watchdog.ps1` · `run-hidden.vbs` | 작업 스케줄러로 데몬 등록·감시 · 창 없이 실행. 2026-11-12 macOS로 옮긴 뒤로 확인하지 않았다(설명의 "수확 6종"은 옛 말) |
 
 ## 한 번 돌린 백필·정리(역사 — 다시 돌릴 일은 거의 없다)
 

@@ -25,7 +25,7 @@ import type { PaperCardIdentity, PaperTeaser } from "@/papers/card-identity";
 import { NAME_LINK } from "@/app/position-parts";
 import { LeadText } from "./lead-text";
 
-/** 요약 칸 머리 — 출처를 낱말로(노트 요약 · S2 TL;DR · 초록). 지도 UX 스펙 §12. */
+/** 요약 칸 머리 — 출처를 낱말로(노트 요약 · S2 TL;DR · 초록). 지도 UX 스펙 §15. */
 const TEASER_HEAD: Record<PaperTeaser["source"], string> = { note: "요약 · 정리 노트", tldr: "요약 · Semantic Scholar TL;DR", abstract: "요약 · 초록" };
 
 /** 시트 half의 관계 목록 상한(지도 UX §3.3 "half: 관계 목록 상위 5") — 더보기 없음. */
@@ -157,7 +157,7 @@ function signalsOf(it: Item) {
   );
 }
 
-/** 정체 두 줄(지도 UX 스펙 §12) — 저자(셋 이하면 모두 · 넘으면 앞 2명 … 끝 저자 · 저자 N명) · 기관(display.ts 한 줄 전부). 이름 = 저자·기관 페이지 링크
+/** 정체 두 줄(지도 UX 스펙 §15) — 저자(셋 이하면 모두 · 넘으면 앞 2명 … 끝 저자 · 저자 N명) · 기관(display.ts 한 줄 전부). 이름 = 저자·기관 페이지 링크
  *  (같은 링크 모양 NAME_LINK). */
 export function PaperIdentityLines({ identity, from }: { identity: PaperCardIdentity; from: string }) {
   return (
@@ -257,7 +257,7 @@ export function LineageCard({
   const [nominalOpen, setNominalOpen] = useState(false); // 명목 섹션 — 기본 접힘(사용자 07-17 분리)
   const [shownCount, setShownCount] = useState(5);        // 통합 관계 목록 표시 개수(더보기 A — 점진 확장)
   const [reloadKey, setReloadKey] = useState(0);          // [다시 불러오기] — 같은 노드 재조회(audit A30)
-  // 정체(지도 UX 스펙 §12) — 요약 · 저자 · 기관. 계보와 같은 때 한 번 받는다(지도 전체 응답은 늘리지 않는다). 받기 전·실패면 옛 한 줄(1저자 외 N명 · 대표 기관).
+  // 정체(지도 UX 스펙 §15) — 요약 · 저자 · 기관. 계보와 같은 때 한 번 받는다(지도 전체 응답은 늘리지 않는다). 받기 전·실패면 옛 한 줄(1저자 외 N명 · 대표 기관).
   const [identity, setIdentity] = useState<PaperCardIdentity | null>(null);
 
   useEffect(() => {
@@ -320,7 +320,7 @@ export function LineageCard({
   //   + 인용 속도(혜성 2묶음 — 지도 별 혜성과 같은 원천)가 양수면 "인용 +n/주".
   const citeRate = extra?.citationVelocity != null && extra.citationVelocity > 0 ? `인용 +${perWeek(extra.citationVelocity)}/주` : null;
   const metaText = [extra?.authorsLabel, extra?.year, extra?.venueDisplay, extra?.org, citeRate].filter(Boolean).join(" · ");
-  // 정체 세 줄(지도 UX 스펙 §12 — 논문 첫 쪽·학술 검색 결과의 관습: 제목 → 저자 → 소속 → 출처·해, 그다음 요약). 정체를 받으면 저자·기관이 제 줄로
+  // 정체 세 줄(지도 UX 스펙 §15 — 논문 첫 쪽·학술 검색 결과의 관습: 제목 → 저자 → 소속 → 출처·해, 그다음 요약). 정체를 받으면 저자·기관이 제 줄로
   //   나서고(이름 = 저자·기관 페이지 링크) 메타 줄에는 해·출처·인용 속도만 남는다(같은 사실을 두 줄에 쓰지 않는다). 받기 전엔 옛 한 줄 그대로.
   //   폴드 peek(세 줄 고정 — §3.3)은 늘 옛 한 줄.
   const fromHere = currentPathWithQuery("/graph");
@@ -458,7 +458,7 @@ export function LineageCard({
           </span>
         ) : undefined}
       />
-      {/* 요약(지도 UX 스펙 §12) — 정체 바로 아래: 누가·어디서·언제 다음에 무엇을(학술 검색 결과의 TLDR 자리). 폴드 peek에는 없다(세 줄 고정). */}
+      {/* 요약(지도 UX 스펙 §15) — 정체 바로 아래: 누가·어디서·언제 다음에 무엇을(학술 검색 결과의 TLDR 자리). 폴드 peek에는 없다(세 줄 고정). */}
       {!peek && identity?.teaser && <LeadText head={TEASER_HEAD[identity.teaser.source]} text={identity.teaser.text} touch={sheet} />}
       {/* 앵커 맞춤 한 줄(§4.4 — 군집 탭에서 옮겨 옴): 두 앵커 사이에 걸친 별 · 어느 앵커에도 들지 않은 별의 가장 가까운 앵커. 말로 쓴다(수 대신).
           폴드 peek(세 줄 고정)에서는 half부터. */}

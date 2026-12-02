@@ -5,7 +5,7 @@ import { loadEntityCardIdentity } from "@/graph/entity-card";
 export const dynamic = "force-dynamic";
 
 /**
- * 지도 `기관·저자로 찾기` 카드의 정체(지도 UX 스펙 §12 · src/graph/entity-card.ts) — GET ?kind=author|institution&slug=…
+ * 지도 `기관·저자로 찾기` 카드의 정체(지도 UX 스펙 §15 · src/graph/entity-card.ts) — GET ?kind=author|institution&slug=…
  * 소개 · (저자) 지금 소속·소속 이력 · (기관) 사람. 저자·기관 페이지와 같은 재료라 카드와 페이지가 같은 말을 한다. kind 오타 400 · 없는 slug 404.
  */
 export async function GET(req: Request) {

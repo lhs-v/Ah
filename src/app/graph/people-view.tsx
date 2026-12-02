@@ -114,7 +114,7 @@ export function PeopleList({ map, lens, onLens, onSelect, nowYear, load, onRetry
               key={r.id}
               dir={`${i + 1}`}
               title={r.name}
-              // 저자 줄 둘째 줄 = 소속 한 마디(지도 UX 스펙 §12 — 같은 이름의 사람을 가르는 첫 단서): 확인된 지금 소속이면 기관만, 아니면 논문에 적힌 마지막 소속과 해
+              // 저자 줄 둘째 줄 = 소속 한 마디(지도 UX 스펙 §15 — 같은 이름의 사람을 가르는 첫 단서): 확인된 지금 소속이면 기관만, 아니면 논문에 적힌 마지막 소속과 해
               note={r.affiliation ? (
                 <span title={r.affiliation.checked ? AFFILIATION_NOW_TIP : AFFILIATION_PRINTED_TIP}>
                   {r.affiliation.years ? `${r.affiliation.name} ${r.affiliation.years}` : r.affiliation.name}
@@ -149,7 +149,7 @@ export function PeopleCard({ map, node, nowYear, onsky, onBack, onClose, onSelec
   variant: "side" | "sheet";
 }) {
   const from = currentPathWithQuery("/graph?mode=entity");
-  // 정체(지도 UX 스펙 §12) — 소개 · (저자) 지금 소속·소속 이력 · (기관) 사람. 고를 때 한 번 받는다(저자·기관 페이지와 같은 재료 — graph/entity-card.ts).
+  // 정체(지도 UX 스펙 §15) — 소개 · (저자) 지금 소속·소속 이력 · (기관) 사람. 고를 때 한 번 받는다(저자·기관 페이지와 같은 재료 — graph/entity-card.ts).
   //   받기 전·실패면 그 칸들이 없을 뿐 카드는 그대로 선다.
   const [card, setCard] = useState<EntityCardIdentity | null>(null);
   useEffect(() => {
@@ -221,7 +221,7 @@ export function PeopleCard({ map, node, nowYear, onsky, onBack, onClose, onSelec
         ))}
       </CardSection>
       {/* 기관 — 사람(기관 페이지 사람 표가 처음 여는 보기의 앞 CARD_PEOPLE_SHOWN명 · 같은 순서·같은 머리 글). 이름 = 저자 페이지.
-          자리 = 숫자 → 앵커(주제) 다음(기관 프로필의 관습: 문서·저자 수 → 주제 분야 → 사람 · 지도 UX 스펙 §12 근거 R17·R19). */}
+          자리 = 숫자 → 앵커(주제) 다음(기관 프로필의 관습: 문서·저자 수 → 주제 분야 → 사람 · 지도 UX 스펙 §15 근거 R17·R19). */}
       {card?.kind === "institution" && card.people.length > 0 && <InstitutionPeople card={card} pageHref={withFrom(entityHref(node), from)} from={from} touch={touch} />}
       <CardSection label={`논문 ${papers.length}편`} aside="연도순 · 누르면 지도에서 그 별">
         {papers.map((pid) => {
@@ -286,7 +286,7 @@ export function PeopleCard({ map, node, nowYear, onsky, onBack, onClose, onSelec
   );
 }
 
-/** 저자 카드의 소속(지도 UX 스펙 §12) — 저자 페이지 머리의 `지금 소속` 한 줄 + 소속 이력 최근 줄(→로 잇는다) · 앞 줄이 더 있으면 저자 페이지로. */
+/** 저자 카드의 소속(지도 UX 스펙 §15) — 저자 페이지 머리의 `지금 소속` 한 줄 + 소속 이력 최근 줄(→로 잇는다) · 앞 줄이 더 있으면 저자 페이지로. */
 export function AuthorAffiliation({ card, pageHref, from }: { card: Extract<EntityCardIdentity, { kind: "author" }>; pageHref: string; from: string }) {
   return (
     <div data-card-affiliation="" style={{ marginTop: 6, fontSize: FS_BADGE, color: CARD.muted, lineHeight: 1.5, wordBreak: "keep-all" }}>
@@ -308,7 +308,7 @@ export function AuthorAffiliation({ card, pageHref, from }: { card: Extract<Enti
   );
 }
 
-/** 기관 카드의 사람(지도 UX 스펙 §12) — 기관 페이지 사람 표가 처음 여는 보기의 앞 몇 명(같은 순서·같은 머리 글) · 이름 = 저자 페이지 · 나머지는 기관 페이지. */
+/** 기관 카드의 사람(지도 UX 스펙 §15) — 기관 페이지 사람 표가 처음 여는 보기의 앞 몇 명(같은 순서·같은 머리 글) · 이름 = 저자 페이지 · 나머지는 기관 페이지. */
 export function InstitutionPeople({ card, pageHref, from, touch }: { card: Extract<EntityCardIdentity, { kind: "institution" }>; pageHref: string; from: string; touch: boolean }) {
   return (
     // 칸 머리는 대문자로 바뀌는 짧은 라벨(`사람`) — 기관 이름이 든 머리 글(페이지 사람 표와 같은 말)은 칸 안 첫 줄에(이름이 OPENAI로 바뀌지 않게).

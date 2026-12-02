@@ -31,7 +31,7 @@ export type PeopleRow = {
   /** 그 엔티티 전체 논문 중 올해 논문 수 · 떠오름(risingOf — 카드와 같은 수) */
   thisYear: number;
   rising: boolean;
-  /** 저자 렌즈만 — 소속 한 마디(EntityNode.affiliation · 지도 UX 스펙 §12) */
+  /** 저자 렌즈만 — 소속 한 마디(EntityNode.affiliation · 지도 UX 스펙 §15) */
   affiliation?: EntityNode["affiliation"];
 };
 export type PeopleSection = { anchorIdx: number | null; name: string; hue: string; rows: PeopleRow[]; more: number };

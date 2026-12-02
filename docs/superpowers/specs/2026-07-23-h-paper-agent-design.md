@@ -134,7 +134,7 @@ Karpathy 3층의 재림 — 구 위키 1세대 실패의 처방 내장:
 
 6. **구 룰기반 분류 은퇴(H-3 편입)**: 인박스 구 3섹션(unmapped_task 25·unclassified_paper 15·evolution 3 — 전부 룰기반 Area 잔재·superseded) dismiss + **생성기 콜드스타트 격하**(proposeForPaper `ingest/steps.ts:235`·mapAllTasks misc 폴백·evolutionProposals). 데이터 dismiss만 하면 생성기가 재생성하므로 둘은 한 몸. 미분류 15편은 진짜 미분류라 H-2 노트 경로로 재분류.
 
-## §6. H-4 추천 루프 (별도 플랜 — 같은 스펙)
+## §6. H-4 추천 루프 (별도 플랜 — 같은 스펙) — 만들지 않았다. 2026-10-21 추천 스펙(`2026-10-21-recommendation-design.md`)이 대신한다
 
 - S2 Recommendations: Area별 저장=양성·인박스 기각=음성(확정 방향). 정리 노트의 핵심 문제·방법·개념이 질의 정밀화(특히 CWC 부재 논문의 분류·추천 공백을 본문 근거로 보완).
 - 후보는 collect_candidate로 인박스 — 기존 CollectButton 흐름 재사용.

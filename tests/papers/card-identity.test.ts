@@ -1,5 +1,5 @@
 /**
- * 지도 논문 카드의 정체(src/papers/card-identity.ts · 지도 UX 스펙 §12 — 2026-11-26 사용자 "논문 요약·어떤 기관·어떤 저자인지를 UX 해치지 않고
+ * 지도 논문 카드의 정체(src/papers/card-identity.ts · 지도 UX 스펙 §15 — 2026-11-26 사용자 "논문 요약·어떤 기관·어떤 저자인지를 UX 해치지 않고
  * 파편화하지 않으면서"). 재료는 이미 있는 한 규칙뿐: 요약 = 노트 리드 요약 첫 문단(홈 스포트라이트 summaryLeadsOf와 같은 셈) → S2 TL;DR → 초록 ·
  * 저자 = 저자 순서 앞 CARD_AUTHORS_SHOWN명 + 전체 수 · 기관 = institutions/display.ts 한 줄(names·slugs).
  */

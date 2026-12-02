@@ -11,7 +11,7 @@
     "start": "next start",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate",
+    "db:migrate": "node --env-file-if-exists=.env.local node_modules/drizzle-kit/bin.cjs migrate",
     "notes:run": "tsx --env-file=.env.local scripts/note-run.ts",
     "institutions:seed": "tsx --env-file=.env.local scripts/institutions-seed.ts",
     "pdfs:refetch": "tsx --env-file=.env.local scripts/refetch-missing-pdfs.ts"

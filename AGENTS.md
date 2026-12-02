@@ -8,6 +8,8 @@ Claude Code는 `CLAUDE.md`가 이 파일을 불러온다. 다른 에이전트(Co
 3. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — 도메인 경계·통합 계약·최근 변경 기록
 4. 고칠 화면의 스펙(`docs/superpowers/specs/` — 목록 [`docs/README.md`](docs/README.md))
 
+설치·운영(새로 설치하기·서재 옮기기·최신으로 올리기)은 [`docs/INSTALL.md`](docs/INSTALL.md)에 있다.
+
 ## 1. 소유자가 정한 원칙
 
 - **한 규칙은 한 자리.** 같은 사실(예: "서재 인용", 논문 기관 이름, 저자의 지금 소속)을 두 곳에서 따로 계산하지 않는다.
@@ -31,14 +33,14 @@ Claude Code는 `CLAUDE.md`가 이 파일을 불러온다. 다른 에이전트(Co
 ```sh
 npm run dev                         # 개발 서버 :3000
 npx tsc --noEmit                    # 타입 검사
-npx vitest run --maxWorkers=2       # 전체 테스트(약 540파일 · 10분대 · DB 테스트는 PGlite라 실 Postgres 불필요)
+npx vitest run --maxWorkers=2       # 전체 테스트(tests/ 아래만 — vitest.config.ts include · 15~20분 · DB 테스트는 PGlite라 실 Postgres 불필요)
 npx vitest run tests/<경로>          # 일부
 npm run db:generate -- --name <이름> # 마이그레이션 생성(schema.ts를 고친 뒤)
-npm run db:migrate                  # 적용 — DATABASE_URL을 환경으로 넘긴다(.env.local을 읽지 않는다)
+npm run db:migrate                  # 적용 — .env.local의 DATABASE_URL을 읽는다(2026-12-02부터 · 환경 변수가 있으면 그것이 먼저)
 npm run notes:run                   # 잡 데몬(DB 하나에 하나)
 ```
 
-- **macOS 운영 기기**: 명령 앞에 `sh scripts/mac/run.sh`를 붙인다(Node 24 경로·로케일·환경을 맞춘다).
+- **macOS**: 명령 앞에 `sh scripts/mac/run.sh`를 붙인다(Node 24 PATH·`LANG`·claude 장기 토큰을 얹는다 — `.env.local`은 각 명령이 스스로 읽는다).
 - **실DB 읽기 전용 확인**: `tsx --tsconfig tsconfig.json --env-file=.env.local <스크립트>`로 로더를 그대로 불러 잰다.
   - 쓰기는 마이그레이션·API·잡을 거친다.
   - 손으로 고친 운영 데이터는 커밋 메시지·ARCHITECTURE에 무엇을 왜 고쳤는지 남긴다.
@@ -67,7 +69,7 @@ npm run notes:run                   # 잡 데몬(DB 하나에 하나)
 4. 테스트로 확인한다. PGlite가 전량을 처음부터 적용하므로 `tests/spotlight/migration-0080.test.ts`처럼 백필을 핀하는 테스트를 둔다.
 5. `npm run db:migrate`로 적용하고, 웹과 데몬을 다시 띄운다.
 
-다른 설치본은 `git pull` 뒤 `npm run db:migrate`만 하면 같아진다(넘겨주기 안내서 13절). DB를 손으로 고치는 단계는 만들지 않는다.
+다른 설치본은 `git pull` 뒤 `npm run db:migrate`만 하면 같아진다(`docs/INSTALL.md` §4). DB를 손으로 고치는 단계는 만들지 않는다.
 
 ## 5. LLM
 
@@ -96,12 +98,12 @@ npm run notes:run                   # 잡 데몬(DB 하나에 하나)
 - **같은 밀리초 시각**: 저장을 두 번 하고 "뒤 시각 > 앞 시각"을 단언하는 테스트는 사이에 2ms를 둔다.
 - **정의 칸의 범위를 섞지 않는다.** 한 줄에 서는 숫자들은 같은 범위(그 앵커 / 그 엔티티 전체)로 세거나, 범위를 낱말로 밝힌다(`이 앵커 2편 · 전체 5편`).
 - **한 문장에 실을 수 있는 값은 65,533개다**(postgres.js — Postgres 통신 규약의 값 개수 칸이 16비트). 서재와 함께 자라는 여러 행 저장은 나눠 넣는다 — 스포트라이트 카드 1,000장(`src/spotlight/store.ts` `UPSERT_CHUNK`) · 저자 500명(`src/ingest/paper-authors.ts`). 2026-11-27 카드 4,681장에서 스포트라이트 회차가 통째로 실패했다.
-- **긴 목록을 서버가 줄마다 요소로 그리지 않는다.** React 서버 렌더가 3,200자마다 요소를 떼어 보내, 같은 구획 안 이동(예: `/status` → `/status/events`)이 끝나지 않은 일이 있었다(2026-11-26). 재료(문자열·수)를 넘기고 클라 부품이 그린다 — 서재·지도·`app/status/change-log.tsx`.
-- **목록 줄 링크는 `RowLink`(`app/row-link.tsx` — 미리 받기 끔).** next/link 기본은 화면에 드는 링크마다 미리 받아, 목록을 넘기면 수천 건이 나갔다. 새 목록 부품은 `tests/home/row-link.test.ts` 목록에 더한다.
+- **긴 목록을 서버가 줄마다 요소로 그리지 않는다.** React 서버 렌더가 3,200자마다 요소를 떼어 보내, 같은 구획 안 이동(예: `/status` → `/status/events`)이 끝나지 않은 일이 있었다(2026-11-26). 재료(문자열·수)를 넘기고 클라 부품이 그린다 — 서재·지도·`src/app/status/change-log.tsx`.
+- **목록 줄 링크는 `RowLink`(`src/app/row-link.tsx` — 미리 받기 끔).** next/link 기본은 화면에 드는 링크마다 미리 받아, 목록을 넘기면 수천 건이 나갔다. 새 목록 부품은 `tests/home/row-link.test.ts` 목록에 더한다.
 - **좁은 폭은 칸 폭으로 접는다.** 넓은 화면용 고정 칸을 좁은 칸에 그대로 세우면 주인공 칸이 잘리고 페이지가 넘친다(460에서 문서 폭이 넘치면 폰이 화면을 줄여 누른 자리가 어긋난다). 컨테이너 질의로 두 줄로 접거나 덜 중요한 칸을 숨긴다.
 
 ## 8. 커밋·저장소
 
 - 기준 브랜치는 `master`다. 커밋 메시지는 한국어로, 무엇을·왜(사용자 말 인용·실측 수)를 적는다.
 - push와 저장소 공개 여부 변경은 요청이 있을 때만 한다. 저장소 `lhs-v/Ah`는 평소 비공개다.
-- `reports/`·`storage/`·`.claude/`·`logs/`는 git 밖이다.
+- `reports/`·`storage/`·`.claude/`·`logs/`는 git 밖이다(`.gitignore`).

@@ -3,16 +3,16 @@
 무엇을 어디서 찾나. 정본은 세 가지다.
 - **구조**: [`ARCHITECTURE.md`](ARCHITECTURE.md)
 - **화면별 규칙**: 아래 스펙의 해당 절
-- **설치·운영**: [`2026-11-18-ah-handoff/README.md`](2026-11-18-ah-handoff/README.md)
+- **설치·운영**: [`INSTALL.md`](INSTALL.md) — 새로 설치하기 · 서재 옮기기 · 최신으로 올리기 · 에이전트에게 맡기기
 
-플랜과 검토 기록은 그때의 역사다. 지금과 다르면 정본이 이긴다. 일하는 규칙은 저장소 맨 위 [`../AGENTS.md`](../AGENTS.md)에 있다.
+검토 기록은 그때의 역사다. 지금과 다르면 정본이 이긴다. 사이클마다의 구현 플랜은 모두 구현돼 2026-12-02 저장소에서 내렸다(git 이력에 있다). 일하는 규칙은 저장소 맨 위 [`../AGENTS.md`](../AGENTS.md)에 있다.
 
 ## 정본
 
 | 문서 | 무엇 |
 |---|---|
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | 도메인 지도(코퍼스·리더·지식 파이프라인·엔티티·지도·운영)·통합 계약·위험 대장·최근 변경 기록. 코드를 고치기 전에 읽는다 |
-| [`2026-11-18-ah-handoff/README.md`](2026-11-18-ah-handoff/README.md) | 다른 컴퓨터에 설치하기 · 환경 변수 · 웹·데몬 띄우기 · LLM 공급자 · PDF 다시 받기 · MCP 커넥터 · 함정 · 최신으로 올리기 |
+| [`INSTALL.md`](INSTALL.md) | 에이전트에게 맡기기 · 준비물 · 새로 설치하기(빈 DB — 기본 코퍼스 96편) · 서재 옮기기(꾸러미) · 최신으로 올리기 · 운영 · 환경 변수 · 함정 |
 
 ## 화면·기능별 스펙(`superpowers/specs/` — 날짜순)
 
@@ -24,7 +24,7 @@
 | `2026-07-19-venue-galaxy-map-design.md` | 출처 지도(은하수 배치) |
 | `2026-07-20-card-spotlight-ignite-design.md` · `2026-07-20-card-system-redesign-design.md` | 지도 카드 체계와 호버·클릭 점화 |
 | `2026-07-22-g-series-design.md` | 기반 감사·통일·확장 구조(G 시리즈) |
-| `2026-07-23-h-paper-agent-design.md` | 논문 에이전트 — 정리 노트·연결 제안·추천 루프 |
+| `2026-07-23-h-paper-agent-design.md` | 논문 에이전트 — 정리 노트·연결 제안(그 스펙의 추천 루프는 만들지 않았다 — 2026-10-21 추천 스펙이 대신한다) |
 | `2026-08-04-concept-enrichment-design.md` | 개념·태스크 페이지 보강(Pass D, `enrich` 잡) |
 | `2026-08-12-benchmark-entity-design.md` | 벤치마크·데이터셋 엔티티 |
 | `2026-08-15-verification-line-design.md` | 검증 라인(V 큐) — 벤치마크 검증기 |
@@ -43,15 +43,12 @@
 | `2026-10-19-chat-capture-mcp-design.md` | Claude 대화에서 서재로 — MCP 포착·관심 모델 |
 | `2026-10-21-journal-design.md` | 관측 일지 — 서재가 언제 어떤 질문으로 자랐나 |
 | `2026-10-21-recommendation-design.md` | 이번 주 추천 |
-| `2026-10-23-graph-ux-design.md` | 지도 UX — 폴드 시트·연출·별 겹침·구도·별빛 띠·혜성 기준·**§12 카드 정체(요약·저자·기관·소개·소속·사람)** |
+| `2026-10-23-graph-ux-design.md` | 지도 UX — 폴드 시트·연출·별 겹침·구도·별빛 띠·혜성 기준·**§15 카드 정체(요약·저자·기관·소개·소속·사람)** |
 
 ## 그 밖
 
 | 자리 | 무엇 |
 |---|---|
-| `superpowers/plans/` | 사이클마다의 구현 플랜(42개 — 역사 기록, 태스크 단위) |
-| [`2026-11-18-map-views-review/README.md`](2026-11-18-map-views-review/README.md) | 지도 보기 탭 구조 검토(목적과 레퍼런스) |
-| [`audit-findings.md`](audit-findings.md) | 2026-07-22 감사 46건(역사 — 현행 대장은 ARCHITECTURE §4) |
-| `archive/` | 걷어낸 옛 스펙·플랜 |
+| [`2026-11-18-map-views-review/README.md`](2026-11-18-map-views-review/README.md) | 지도 보기 탭 구조 검토(목적과 레퍼런스 — 결정은 지도 UX 스펙 §12에 반영, 224eb562) |
 | `diagrams/` | 구조 그림 |
 | `../reports/` | 결과물(실측 화면·조사 근거·보고) — git 밖, 운영 기기에만 있다 |

@@ -1,11 +1,12 @@
 # Ah — Paper Observatory
 
-한 사람이 쓰는 논문 서재다. 분야를 가리지 않는다(2026-11-26 기준 622편 — CHI 41 · NeurIPS 38 · ICML 27 · IMWUT 26 …, arXiv에 없는 논문 199편).
-화면 이름은 Paper Wiki다.
+한 사람이 쓰는 논문 서재다. 분야를 가리지 않는다(arXiv에 없는 학회·저널 논문도 Semantic Scholar가 알면 들어온다). 화면 이름은 Paper Wiki다.
+처음 설치하면 기본 코퍼스 96편(2013~2025 AI·ML 임팩트 논문 — `src/corpus/entries.ts`)으로 시작한다.
 
 - **모은다** — 논문을 넣는 길은 여러 가지다.
-  - arXiv ID · DOI · 제목 · PDF 올리기
-  - Claude 대화에서 MCP로 포착
+  - 홈 업로드 독: arXiv ID·링크 · PDF 올리기
+  - Claude 대화에서 MCP로 포착(DOI·제목으로도 찾는다)
+  - 참고문헌·지도·추천의 [+ 수집](S2 id·DOI·제목)
   - 들어오면 PDF에서 본문을 뽑고, Semantic Scholar · arXiv · GitHub · CWC에서 서지·인용·저자·코드를 모은다.
 - **정리한다** — LLM(claude·codex CLI)이 맡는 일이다.
   - 논문마다 정리 노트(요약·절·원문 앵커)를 쓴다.
@@ -13,7 +14,9 @@
   - 사람이 판단할 것은 인박스로 보낸다.
 - **보여 준다** — 홈(서재 소식), 논문 페이지(PDF 리더 + 노트), 지도(인용 계보를 별자리로), 기관·저자, 인박스, 운영 상태.
 
-처음 보는 사람·에이전트를 위한 읽는 순서는 다음과 같다.
+**설치하려면** [`docs/INSTALL.md`](docs/INSTALL.md)를 따른다. 에이전트에게 맡기는 부탁 문장이 그 §0에 있다.
+
+처음 보는 사람·에이전트가 코드를 읽을 때의 순서는 다음과 같다.
 1. 이 문서
 2. 일하는 규칙 [`AGENTS.md`](AGENTS.md)
 3. 구조 정본 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
@@ -103,50 +106,32 @@
 | `src/lib/` | 순수 도구(날짜·비교·첫 문장 등) · `src/wiki/`는 동결된 옛 위키의 잔존 모듈 |
 | `tests/` | Vitest — DB 테스트는 PGlite(실 Postgres 없이 메모리 DB) |
 | `scripts/` | 데몬 진입점·한 번 돌리는 백필·운영 스크립트 — [`scripts/README.md`](scripts/README.md) |
-| `docs/` | 설계 정본·화면 스펙·넘겨주기 안내서 — [`docs/README.md`](docs/README.md) |
+| `docs/` | 설계 정본·화면 스펙·설치 안내서 — [`docs/README.md`](docs/README.md) |
 | `storage/` · `reports/` · `logs/` | git 밖 — PDF 보관 · 결과물(실측 화면·조사) · 로그 |
 
 도메인(코퍼스·리더·지식 파이프라인·엔티티·지도·운영)의 경계와 계약은 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §0–§2가 정본이다.
 
 ## 개발
 
-```sh
-npm ci                                   # Node 24
-cp .env.example .env.local               # DATABASE_URL 등 — 변수 설명은 .env.example 주석과 안내서 5절
-npm run db:migrate                       # drizzle-kit — .env.local을 읽지 않으니 DATABASE_URL을 환경으로 넘긴다
-npm run dev                              # 개발 서버 :3000 (운영은 npm run build && npm run start)
-npm run notes:run                        # 잡 데몬(DB 하나에 하나)
-npx tsc --noEmit                         # 타입 검사
-npx vitest run --maxWorkers=2            # 전체 테스트(약 540개 파일 · 10분대) — 파일 하나: npx vitest run tests/<경로>
-npm run db:generate -- --name <이름>      # schema.ts를 고친 뒤 마이그레이션 생성(데이터 백필은 그 SQL 뒤에 손으로 붙인다)
+명령·검증·함정은 [`AGENTS.md`](AGENTS.md) §2·§6·§7 한 곳에 있다(테스트·타입 검사·마이그레이션 만들기). macOS에서는 명령 앞에 `sh scripts/mac/run.sh`를 붙인다 — Node 24 PATH·`LANG`·claude 장기 토큰을 얹는다(`.env.local`은 각 명령이 스스로 읽는다).
+
+## 설치 · 서재 옮기기 · 최신으로 올리기
+
+[`docs/INSTALL.md`](docs/INSTALL.md)가 정본이다.
+
+- **새로 설치**(2절): 준비물 → 코드 → `.env.local` → DB 만들기 → `npm run db:migrate` → 웹(첫 기동에 기본 코퍼스 96편이 들어온다) → 잡 데몬. 단계마다 확인 명령이 있다.
+- **서재 옮기기**(3절): 이전 주인이 `sh scripts/make-handoff.sh`로 만든 꾸러미(코드 번들 · DB 덤프 · 안내서 · 체크섬)로 복원한다. DB와 PDF·비밀(`.env.local`)은 저장소에 없다.
+- **최신으로 올리기**(4절): `git pull` → `npm ci`(바뀌었을 때) → `npm run db:migrate` → 빌드 → 웹·데몬 다시 띄우기. DB를 손으로 고칠 일은 없다 — 표 바꿈과 데이터 보정은 모두 `drizzle/` 마이그레이션에 있다.
+
+에이전트에게 맡길 때:
+
+```
+이 저장소(Ah)를 docs/INSTALL.md 1~2절대로 이 컴퓨터에 설치해 줘.
+단계마다 '확인'이 맞는지 보고 다음으로 가고, 막히면 그 단계와 출력 끝 20줄을 보여 줘.
+.env.local·토큰 같은 비밀 값은 화면에 찍지 마.
 ```
 
-macOS 운영 기기에서는 명령 앞에 `sh scripts/mac/run.sh`를 붙인다. Node 24 경로·로케일·`.env.local`을 같은 환경으로 맞춰 준다(예: `sh scripts/mac/run.sh npx tsc --noEmit`).
-
-## 설치 · 최신으로 올리기
-
-- **새로 설치**: [`docs/2026-11-18-ah-handoff/README.md`](docs/2026-11-18-ah-handoff/README.md)가 정본이다. 준비물, 설치 순서, 환경 변수, 웹·데몬 띄우기, OS별 자동 실행, LLM 공급자, PDF 다시 받기, MCP 커넥터, 함정이 거기 있다.
-- **이전 서재를 통째로 옮기기**: 꾸러미 `sh scripts/make-handoff.sh`를 쓴다. 코드 번들 · DB 덤프 · 안내서 · 체크섬 · 비밀 검사가 들어 있다. DB와 PDF·비밀(`.env.local`)은 저장소에 없다.
-- **이미 설치된 곳을 최신으로**(안내서 13절):
-
-```sh
-git pull
-npm ci                                   # package-lock이 바뀌었을 때
-npm run db:migrate                       # 새 마이그레이션(표·칸·데이터 백필)을 적용 — 이미 최신이면 아무것도 안 한다
-# 웹 서버와 잡 데몬을 다시 띄운다(데몬은 돌던 잡이 없을 때)
-```
-
-DB를 손으로 고칠 일은 없다. 표 바꿈과 데이터 보정은 모두 `drizzle/` 마이그레이션에 들어 있다. 노트·페이지처럼 LLM이 만든 것은 잡이 규칙(프롬프트 버전·원문 해시)을 보고 다시 만든다.
-
-## 이 Mac에서 운영(이전 주인의 기기)
-
-- **웹 서버**는 ProjectHub(`~/Claude/ProjectHub`)가 운영 모드로 관리한다. 직접 죽이거나 따로 띄우지 않는다.
-  - 다시 띄우기: `node bin/hubctl.mjs stop ah` → `start ah`
-  - 로그: `ProjectHub/logs/ah.log`
-  - 터널: `ah.lhs-v.com`(Cloudflare Access) · `mcp.lhs-v.com`(MCP)
-- **잡 데몬**은 launchd가 관리한다. 다시 띄우기는 `sh scripts/mac/install-daemon.sh --remove` 뒤 `sh scripts/mac/install-daemon.sh`이고, 로그는 `logs/notes-run.log`다. 띄운 뒤 "데몬 시작" 줄이 보이면 된다.
-- **DB**는 Homebrew `postgresql@17`, DB 이름 `paperwiki`다. 시각 칸은 UTC다(KST = +9시간).
-- **GitHub 저장소** `lhs-v/Ah`는 평소 비공개다. 사내망에서 받을 때만 잠시 공개한다. 비밀 값은 추적 파일에 넣지 않는다.
+이 저장소 주인의 기기에서 웹·데몬을 다시 띄우는 법(ProjectHub·launchd)은 [`AGENTS.md`](AGENTS.md) §3에 있다.
 
 ## 문서
 
@@ -154,6 +139,6 @@ DB를 손으로 고칠 일은 없다. 표 바꿈과 데이터 보정은 모두 `
 |---|---|
 | [`AGENTS.md`](AGENTS.md) | 이 저장소에서 일하는 규칙·명령·검증·함정(사람·에이전트 공용 — `CLAUDE.md`가 이것을 불러온다) |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 구조 정본 — 도메인 지도·통합 계약·최근 변경 기록(코드를 고치기 전에 읽는다) |
-| [`docs/README.md`](docs/README.md) | 문서 목록 — 화면·기능별 스펙, 플랜, 검토 기록 |
-| [`docs/2026-11-18-ah-handoff/README.md`](docs/2026-11-18-ah-handoff/README.md) | 설치·운영 안내서(정본) |
+| [`docs/README.md`](docs/README.md) | 문서 목록 — 화면·기능별 스펙, 검토 기록 |
+| [`docs/INSTALL.md`](docs/INSTALL.md) | 설치·운영 안내서(정본) — 새로 설치하기 · 서재 옮기기 · 최신으로 올리기 · 에이전트에게 맡기기 |
 | [`scripts/README.md`](scripts/README.md) | 스크립트 목록 |
