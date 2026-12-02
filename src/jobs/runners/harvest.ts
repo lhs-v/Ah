@@ -371,7 +371,7 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
       }),
     },
     authors: {
-      // 할 일 = 목표 나이(7일)를 넘긴 대상 저자(countDueTargets — harvestAuthorProfiles 선택과 같은 술어). 종전 대상 전수는 늘 참이었다.
+      // 할 일 = 목표 나이(coverage.ts TARGET_MAX_AGE_DAYS.authors)를 넘긴 대상 저자(countDueTargets — harvestAuthorProfiles 선택과 같은 술어). 종전 대상 전수는 늘 참이었다.
       hasWork: ({ db }) => countDueTargets(db, "authors"),
       runRound: guarded(async ({ db, policy, shouldStop }) => {
         fns.s2Retries.reset();

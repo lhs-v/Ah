@@ -295,20 +295,21 @@ describe("S2 회차 — 목표 나이를 넘긴 대상만 · 429 회로", () => 
     expect(await countDueTargets(db, "s2")).toBe(0);
   });
 
-  it("authors: 신선한 저자는 안 집는다 — 목표 7일을 넘긴 저자만", async () => {
+  it("authors: 신선한 저자는 안 집는다 — 목표 21일을 넘긴 저자만(8일 전은 목표 7일이던 12-02까지 대상이었다)", async () => {
     const db = await createTestDb();
     const ps = await db.insert(papers).values([{ title: "P0" }, { title: "P1" }, { title: "P2" }]).returning();
     const now = Date.now();
     const as = await db.insert(authors).values([
       { name: "fresh", slug: "fresh", s2AuthorId: "s2-fresh", authorFetchedAt: new Date(now - DAY) },
-      { name: "stale", slug: "stale", s2AuthorId: "s2-stale", authorFetchedAt: new Date(now - 8 * DAY) },
+      { name: "week", slug: "week", s2AuthorId: "s2-week", authorFetchedAt: new Date(now - 8 * DAY) },
+      { name: "stale", slug: "stale", s2AuthorId: "s2-stale", authorFetchedAt: new Date(now - 22 * DAY) },
     ]).returning();
     for (const a of as) for (const [i, p] of ps.entries()) await db.insert(paperAuthors).values({ paperId: p.id, authorId: a.id, position: i });
     expect(await HARVEST_RUNNERS.authors.hasWork(ctxOf(db))).toBe(1);
     const batch = vi.fn(async (_ids: readonly string[]) => new Map()); // 묶음이 답하지 않고
     const one = vi.fn(async (_id: string) => null); // 한 명 조회도 404 — 시도 시각만 찍는다
     const f = fns({ authors: REAL_HARVEST_FNS.authors, authorDeps: { batch, one } });
-    await createHarvestRunners(f).authors.runRound(ctxOf(db, { intervalDays: 7 })); // 회차 크기 ⌈2 × 7 ÷ 7⌉ = 2
+    await createHarvestRunners(f).authors.runRound(ctxOf(db, { intervalDays: 21 })); // 회차 크기 ⌈3 × 21 ÷ 21⌉ = 3 — 자리가 남아도 신선한 둘은 안 집는다
     expect(batch.mock.calls.map((c) => c[0])).toEqual([["s2-stale"]]);
     expect(one.mock.calls.map((c) => c[0])).toEqual(["s2-stale"]);
     expect(await countDueTargets(db, "authors")).toBe(0);

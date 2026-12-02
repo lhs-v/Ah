@@ -20,9 +20,10 @@ const cov = (over: Partial<Coverage>): Coverage => ({
 });
 
 describe("목표 표", () => {
-  it("s2 10 · cwc 14 · github 4 · authors 7일", () => {
-    expect(TARGET_MAX_AGE_DAYS).toEqual({ s2: 10, cwc: 14, github: 4, authors: 7 });
+  it("s2 10 · cwc 14 · github 4 · authors 21일", () => {
+    expect(TARGET_MAX_AGE_DAYS).toEqual({ s2: 10, cwc: 14, github: 4, authors: 21 });
     expect(roundSizeFor(96, TARGET_MAX_AGE_DAYS.cwc, 1)).toBe(7); // cwc 14(10-05): 96편이면 매일 7편
+    expect(roundSizeFor(785, TARGET_MAX_AGE_DAYS.authors, 1)).toBe(38); // authors 21(12-02): 대상 785명이면 매일 38명(7일이던 동안 113명)
   });
 });
 
@@ -55,11 +56,11 @@ describe("coverageCycle — 지킬 수 있는 나이와 원인(예산이 회차�
     expect(coverageCycle(40, 4, 50, 3)).toEqual({ achievableDays: 6, budgetBound: false }); // 회차 30 ≤ 50
     expect(coverageCycle(70, 7, null, 7)).toEqual({ achievableDays: 7, budgetBound: false }); // 한 회차에 전부
   });
-  it("authors도 같은 식이다(10-04 — 잡 예외 없음): 대상 123·목표 7 → 매일 18명, 한 바퀴 7일 · 주기 14면 한 회차에 전부라 14일", () => {
-    expect(roundSizeFor(123, TARGET_MAX_AGE_DAYS.authors, 1)).toBe(18);
-    expect(roundSizeFor(246, TARGET_MAX_AGE_DAYS.authors, 1)).toBe(36); // 대상이 늘면 회차도 같이 커진다
-    expect(coverageCycle(123, 7, null, 1)).toEqual({ achievableDays: 7, budgetBound: false });
-    expect(coverageCycle(50, 7, null, 14)).toEqual({ achievableDays: 14, budgetBound: false });
+  it("authors도 같은 식이다(10-04 — 잡 예외 없음): 대상 123·목표 21 → 매일 6명, 한 바퀴 21일 · 주기 30이면 한 회차에 전부라 30일", () => {
+    expect(roundSizeFor(123, TARGET_MAX_AGE_DAYS.authors, 1)).toBe(6);
+    expect(roundSizeFor(246, TARGET_MAX_AGE_DAYS.authors, 1)).toBe(12); // 대상이 늘면 회차도 같이 커진다
+    expect(coverageCycle(123, TARGET_MAX_AGE_DAYS.authors, null, 1)).toEqual({ achievableDays: 21, budgetBound: false });
+    expect(coverageCycle(50, TARGET_MAX_AGE_DAYS.authors, null, 30)).toEqual({ achievableDays: 30, budgetBound: false });
   });
 });
 
@@ -167,7 +168,7 @@ describe("loadCoverage — 수확기 선택 술어와 같은 모양", () => {
     const db = await createTestDb();
     const ps = await db.insert(papers).values([{ title: "P0" }, { title: "P1" }, { title: "P2" }]).returning();
     const [a, b] = await db.insert(authors).values([
-      { name: "three", slug: "three", s2AuthorId: "s2-three", authorFetchedAt: ago(20) }, // 20일 > 2 × 7일
+      { name: "three", slug: "three", s2AuthorId: "s2-three", authorFetchedAt: ago(45) }, // 45일 > 2 × 21일
       { name: "one", slug: "one", s2AuthorId: "s2-one" },          // Top 저자(작은 서재라 상위 10 안) — 미수확
       { name: "nos2", slug: "nos2", authorFetchedAt: ago(50) },    // s2 없음 — 대상 아님
     ]).returning();
@@ -175,7 +176,7 @@ describe("loadCoverage — 수확기 선택 술어와 같은 모양", () => {
     await db.insert(paperAuthors).values({ paperId: ps[0].id, authorId: b.id, position: 9 });
     const targets = await authorProfileTargets(db);
     const c = await loadCoverage(db, { now: NOW });
-    expect(c.authors).toMatchObject({ targets: targets.size, never: 1, stale: 1, oldestAt: ago(20), roundSize: 1, achievableDays: 7 }); // ⌈2 ÷ 7⌉ — 다른 잡과 같은 식
+    expect(c.authors).toMatchObject({ targets: targets.size, never: 1, stale: 1, oldestAt: ago(45), roundSize: 1, achievableDays: 21 }); // ⌈2 ÷ 21⌉ — 다른 잡과 같은 식
     expect(targets.size).toBe(2);
     expect(await countTargets(db, "authors")).toBe(targets.size);
   });

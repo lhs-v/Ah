@@ -22,8 +22,11 @@ import { authorProfileTargets, s2DueWhere } from "@/ingest/harvest";
  *  신선도에서 비례 정책을 이긴다)이라 대상마다 같은 목표. 예산이 수요에 못 미칠 때(√배분, arXiv 2001.11500)는 아직 멀다 —
  *  그때는 achievableDays가 알려 준다.
  *  cwc가 14인 이유(사용자 결정 10-05, 종전 7): 리더보드 순위는 며칠 단위로 바뀌지 않는다 — 목표를 두 배로 늘려 요청이 절반이다
- *  (회차 크기는 roundSizeFor가 따라 준다: 96편이면 매일 7편). */
-export const TARGET_MAX_AGE_DAYS = { s2: 10, cwc: 14, github: 4, authors: 7 } as const;
+ *  (회차 크기는 roundSizeFor가 따라 준다: 96편이면 매일 7편).
+ *  authors가 21인 이유(사용자 결정 2026-12-02, 종전 7): 저자 지표(h-index·인용 수)와 논문 목록은 몇 주 단위로 바뀐다. 대상이 785명으로
+ *  늘어 매일 113명을 받던 회차가 11-26부터 S2 429로 일부씩 실패했다 — 대상을 줄이는 안(서재 3편을 셀 때 팀 보고서 빼기)은 Demis
+ *  Hassabis(서재 5편 중 4편이 팀 보고서)처럼 중요한 저자까지 빼서, 대상은 그대로 두고 목표를 세 배로 했다(매일 38명). */
+export const TARGET_MAX_AGE_DAYS = { s2: 10, cwc: 14, github: 4, authors: 21 } as const;
 export type CoverageJob = keyof typeof TARGET_MAX_AGE_DAYS;
 export const COVERAGE_JOBS = Object.keys(TARGET_MAX_AGE_DAYS) as CoverageJob[];
 

@@ -202,6 +202,8 @@ F-2 플래그 관례(`status/page.tsx:109-110` 채택 사유 그대로): 클라 
 
 > **2026-11-25 갱신(S2 429)**: 저자마다 `s2AuthorDetails`+`s2AuthorPapers` 2요청 → `s2AuthorsBatch`(`POST /author/batch` — 프로필 칸 + `papers.…` 한 번, 묶음은 chunkAuthorsForBatch가 나눈다) · 묶음이 답하지 않는 id(합쳐진 옛 저자 id)만 `s2AuthorHarvest`(상세 → `/papers` limit=1000)로 한 명씩. `truncated` = 받은 목록 < S2 논문 수(두 길 한 벌 — 옛 "목록 = 1000"과 실측 같은 판정). deps = `{ batch, one }`. 정본은 `semantic-scholar.ts`·`harvest.ts` 머리 주석, 기록은 ARCHITECTURE "잡 후속 6".
 
+> **2026-12-02 갱신(수확 목표 21일)**: 대상(Top ∪ 서재 3편+)은 그대로, 저자마다 다시 받는 목표만 7일 → 21일(785명 — 매일 113명 → 38명). 대상을 줄이는 안(서재 3편을 셀 때 팀 보고서 빼기)은 Demis Hassabis처럼 중요한 저자까지 빼서 버렸다. 정본은 `coverage.ts` `TARGET_MAX_AGE_DAYS` 머리 주석, 기록은 ARCHITECTURE "저자 프로필 수확 — 목표 7일 → 21일".
+
 ### 8.2 수확(`harvest.ts`)
 
 `harvestAuthorProfiles(db, deps: { details, papers }, paceMs): Promise<number>` — 대상 = Top 목록(harvestTopAuthors 집합) ∪ (paper_authors ≥ 3 ∧ s2 보유) ∪ (`author_fetched_at IS NULL` ∧ s2 보유 ∧ 3편+ — 교정 직후 재수확); 저자마다 details+papers 2호출(s2Gate 자동 상속·개별 실패 무시·pace) → `UPDATE authors SET hIndex, paperCount, citationCount, s2Affiliations, s2Homepage, authorFetchedAt = now, profileSnapshot = pickAuthorSnapshot(items, truncated, now)`(순수: topCited = citationCount desc → year desc → title 상위 10; recent = `year ≥ now.year − 1` year desc → citationCount desc 상한 30; 겹침은 양쪽 그대로 — 결정 4). **반환은 number(갱신 저자 수) 유지** — `weekly-handler.ts:57` `{ updated: … }` 감싸기·job-runs toSummary `{value}`·summarizeRun `pick('value')` 전부 무변. `harvest.ts:95` "전 저자 크롤 금지(§2.2)" 도크를 "Top ∪ 서재 3편+ 한정(110×2 ≈ 4분/주)"으로 정정.
