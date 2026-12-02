@@ -40,8 +40,8 @@
  */
 import { entityRevisions, entitySections, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
-import type { EnrichSectionOutput } from "@/notes/types";
-import { loadEntitySections, type EntityKind, type SectionKey } from "./entity-description";
+import { isSectionText, type EnrichSectionOutput } from "@/notes/types";
+import { loadEntitySections, type EntityKind, type EntitySectionEntry, type SectionKey } from "./entity-description";
 import { nonKoreanSections } from "@/notes/language";
 
 /**
@@ -77,20 +77,48 @@ export type SectionWriteTally = {
   created: number;
   updated: number;
   noChange: number;
+  /** 처음 쓰는 칸에 쓸 자료를 찾지 못했다는 답(not_found — 2026-12-02). 글은 쓰지 않고 이력에 not_found 한 줄. */
+  notFound: number;
   unparsed: number;
   identical: number;
   skippedLocked: number;
 };
+/** 칸 하나의 갈래 — 검증기 회차 로그 줄의 재료(찾지 못함·버림을 칸 이름과 함께 남긴다 · opts.outcomes로 받는다). */
+export type SectionOutcome = "created" | "updated" | "no_change" | "not_found" | "unparsed" | "identical" | "skipped_locked";
+
+/** 비어 있는 열린 칸 — 잠기지 않았고 글이 없다(공백뿐 포함). 저자·기관 프로필 프롬프트의 빈 칸 안내와 파서의 "빈 칸에 답했나"가 같은 판정을 쓴다. */
+export function emptyOpenSectionKeys(entry: EntitySectionEntry | undefined, keys: readonly SectionKey[]): SectionKey[] {
+  return keys.filter((k) => entry?.[k]?.lockedAt == null && (entry?.[k]?.text ?? "").trim() === "");
+}
+
+/**
+ * 빈 칸에 답하지 않은 답인가(2026-12-02 — 사용자 "처음 쓰는 건데 바꿀 것 없음이 이상한데?"): 빈 열린 칸 중 하나라도 한국어 본문도
+ * not_found도 아니면(no_change · 칸 없음 · 이유 없는 본문 · 한국어가 아닌 글) 참이다. 저자·기관 파서가 이때 못 읽은 답(null)으로 돌린다 —
+ * 러너가 큰 모델로 다시 묻고 시도 수를 올린다(검토 끝으로 남기지 않는다). 아래 저장의 언어 문턱과 같은 검사(notes/language.ts)를 쓴다.
+ */
+export function leavesEmptySectionUnanswered(sections: SectionProposals, emptyKeys: readonly SectionKey[]): boolean {
+  return emptyKeys.some((k) => {
+    const p = sections[k];
+    if (p == null || p === "no_change") return true;
+    if (!isSectionText(p)) return false; // not_found — 찾아봤고 없다는 답
+    return nonKoreanSections({ [k]: { md: p.text } }).length > 0;
+  });
+}
 
 export async function applySectionProposals(
   tx: Db,
   entity: { kind: EntityKind; id: string },
   proposals: SectionProposals,
-  opts: { reviewedPaperIds: string[]; version: string; sourcePaperId: string | null },
+  opts: {
+    reviewedPaperIds: string[]; version: string; sourcePaperId: string | null;
+    /** 넘기면 칸마다 갈래를 채운다(검증기 로그 줄 — 저자·기관 apply). 집계(tally)는 칸 이름을 모른다. */
+    outcomes?: Partial<Record<SectionKey, SectionOutcome>>;
+  },
 ): Promise<SectionWriteTally> {
   const tally: SectionWriteTally = {
-    created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0,
+    created: 0, updated: 0, noChange: 0, notFound: 0, unparsed: 0, identical: 0, skippedLocked: 0,
   };
+  const mark = (key: SectionKey, o: SectionOutcome) => { if (opts.outcomes) opts.outcomes[key] = o; };
 
   // 재독(헤더의 "마지막 방어선"). 판정 기준은 `lockedAt` 하나(근거는 schema.ts 컬럼 주석 — actor가
   // 'user'여도 해제된 절은 열려 있다). 읽기는 로더 하나만 거친다(schema.ts entity_sections 헤더).
@@ -100,21 +128,24 @@ export async function applySectionProposals(
     const cur = fresh[key];
     if (cur?.lockedAt != null) {
       tally.skippedLocked++;
+      mark(key, "skipped_locked");
       continue;
     }
 
     // 언어 문턱(2026-11-26): 한국어가 아닌 제안(일본어·중국어 — 노트와 같은 검사 notes/language.ts)은 판정 없음(null)과 같은 갈래로 —
     //   저장하지 않고 unparsed로 세며 이력은 남는다(단일 출구). codex 보강·저자 프로필에서 실측(벤치마크 소개 5 · 저자 소개 2).
     const raw = proposals[key];
-    const proposal = raw != null && raw !== "no_change" && nonKoreanSections({ [key]: { md: raw.text } }).length > 0 ? null : raw;
+    const proposal = isSectionText(raw) && nonKoreanSections({ [key]: { md: raw.text } }).length > 0 ? null : raw;
     // 세 갈래가 **쓰기는 같고(이력에 no_change 1행) 뜻이 다르다**. 집계에서 가르는 이유는 타입 도크에.
     //   null      → 판정 자체가 없다(무응답·형식 위반·근거 없는 제안·PII 게이트·언어 문턱). 조기 return 금지(헤더).
     //   no_change → LLM이 보고 거절했다.
     //   본문 동일 → 제안은 왔는데 현재 본문과 글자 그대로 같다. **정규화 없이 비교한다**(공백까지 같아야
     //               같다) — 여기서 정규화하면 "무엇이 같은가"가 이 파일에만 있는 숨은 규칙이 된다.
+    //   not_found → 처음 쓰는 칸에 쓸 자료를 찾지 못했다(2026-12-02) — 쓰지 않고 이력 not_found(이유와 함께).
     const unparsed = proposal == null;
-    const identical = proposal != null && proposal !== "no_change" && proposal.text === cur?.text;
-    const changed = proposal != null && proposal !== "no_change" && !identical;
+    const notFound = proposal != null && proposal !== "no_change" && !isSectionText(proposal) ? proposal : null;
+    const identical = isSectionText(proposal) && proposal.text === cur?.text;
+    const changed = isSectionText(proposal) && !identical;
 
     if (changed) {
       const values = {
@@ -137,6 +168,10 @@ export async function applySectionProposals(
       });
       if (cur === undefined) tally.created++;
       else tally.updated++;
+      mark(key, cur === undefined ? "created" : "updated");
+    } else if (notFound != null) {
+      tally.notFound++;
+      mark(key, "not_found");
     } else {
       // 셋 다 절을 다시 쓰지 않으므로 절의 passDVersion·updatedAt도 갱신되지 않는다 — 그 컬럼은
       // "이 텍스트를 만든 버전"이지 "마지막으로 검토한 버전"이 아니다(schema.ts 컬럼 주석).
@@ -147,17 +182,18 @@ export async function applySectionProposals(
       if (unparsed) tally.unparsed++;
       else if (identical) tally.identical++;
       else tally.noChange++;
+      mark(key, unparsed ? "unparsed" : identical ? "identical" : "no_change");
     }
 
     await tx.insert(entityRevisions).values({
       entityKind: entity.kind,
       entityId: entity.id,
       sectionKey: key,
-      action: changed ? (cur === undefined ? "create" : "update") : "no_change",
+      action: changed ? (cur === undefined ? "create" : "update") : notFound != null ? "not_found" : "no_change",
       // before는 어느 갈래든 남긴다 — no_change 행도 "그때 본문이 무엇이었는지"를 알아야 이력이 읽힌다.
       before: cur?.text ?? null,
       after: changed ? proposal.text : null,
-      reason: changed ? proposal.reason : null,
+      reason: changed ? proposal.reason : notFound != null ? notFound.notFound : null,
       sourcePaperId: opts.sourcePaperId,
       // 다음 회차의 기준선 — 값의 규칙(무엇을 넘기는가)은 호출자의 것이다(헤더 opts 도크).
       reviewedPaperIds: opts.reviewedPaperIds,

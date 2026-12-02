@@ -30,7 +30,7 @@ const AUTHOR_OPTS = { reviewedPaperIds: [] as string[], version: "ap1", sourcePa
 
 /** 기대 집계(ingest-enrich.test.ts의 counts 헬퍼와 같은 이유 — 0인 칸을 일일이 적지 않되 검사는 전 칸). */
 function counts(over: Partial<SectionWriteTally>): SectionWriteTally {
-  return { created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0, ...over };
+  return { created: 0, updated: 0, noChange: 0, notFound: 0, unparsed: 0, identical: 0, skippedLocked: 0, ...over };
 }
 
 /** 저자 행 하나 — T1의 slug NOT NULL을 채운다. 논문 링크는 필요 없다(이 함수는 게이트를 거치지 않는다). */

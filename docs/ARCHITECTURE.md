@@ -527,6 +527,11 @@ movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관
 - 직접 편수는 이름을 붙여 보이는 자리에만: 산하 기관 블록 "직접 M편"(`detail.paperCount`) · 팔레트 · `?scope=direct`.
 - 효과: 글 재료가 바뀐 11곳은 "새 논문이 붙음"으로 잡혀 짧은 회차가 다시 쓴다. 직접 1편·계열 3편 이상인 4곳(Adobe · Amazon · CSIRO · Moonshot AI)이 첫 프로필 대상이 된다.
 
+**처음 쓰는 칸 — "바꿀 것 없음"은 없다(12-02)**: 사용자 "바꿀 것 없음이야 찾을 수 없음이야. 처음 쓰는 건데 바꿀 것 없음이 이상한데?" → "해당 부분은 진행해줘". 화면 규칙은 기관 스펙 §17.11.
+- 원인: 저자·기관 프로필 회차의 답 꼴이 "본문 | no_change"뿐이고 빈 칸 안내가 "재료가 없으면 만들지 않아도 된다" — 처음 쓰는 칸을 비운 답이 이력 `no_change` 한 줄로 "검토 끝"이 됐다(기관 첫 프로필 14곳 · 그중 12곳이 남음). 이력의 no_change는 거절·칸 빠뜨림·이유 없어 버림을 가르지 못했다(집계 `tally`는 갈랐지만 검증기가 버렸다).
+- 고침: 빈 열린 칸은 본문 | `{"not_found": 찾아본 것}`(notes/prompts.ts `EMPTY_PROFILE_SECTION_NOTE`·`profileSectionSchema`·`PROFILE_REFRESH_CHANGES_LINE`) · 빈 칸을 비워 둔 답은 파서가 못 읽은 답(null — 러너가 큰 모델로 다시 · 시도 +1)으로(`section-write.ts` `emptyOpenSectionKeys`·`leavesEmptySectionUnanswered` · 팩토리가 buildPrompt에서 `verify/empty-keys.ts`로 빈 칸을 읽어 ctx에) · 저장은 이력 action `not_found`(schema enum — text라 마이그레이션 없음, reason = 찾아본 것) · `REVIEW_ONLY_ACTIONS`(entity-history — 이력·피드 제외, 최신 검토 정렬) · 관리 칸 "쓸 자료를 찾지 못함" · 칸마다 갈래(`applySectionProposals` opts.outcomes → `verify/section-log.ts` 로그 줄 "소개 찾지 못함"·"내 서재에서 버림"). 집계 `SectionWriteTally`에 `notFound` 칸(절 보강 합계 검사도 일곱 칸).
+- 개념·분야·벤치마크 절 보강의 빈 칸 안내는 그대로(발췌가 없으면 비워 두는 것이 맞다).
+
 **스포트라이트 회차 실패 — 한 문장의 값 한도(11-27)**: 사용자 "왜 65534고 왜 그게 카드 최대가 4681이 되는 건데 … 우리가 잃는 것은 없는거지? 관련 서비스도 그런식으로 하는 거야?" → "개선해줘".
 - 증상: 2026-11-27 12:49(KST)부터 잡 스포트라이트가 매 회차 실패했다(홈 "실패 중 — 스포트라이트", 카드는 12:48 상태로 멈춤). 기록된 사유는 "Failed query: insert into spotlight_cards …"뿐이었다.
 - 원인: `upsertCards`가 카드 전부를 INSERT 한 문장에 실었다. 카드 한 장에 값 14개 + 문장에 1개(갱신 시각)이고, 드라이버(postgres.js 3.4.9)는 한 문장의 값이 65,534개 이상이면 막는다(Postgres 통신 규약의 값 개수 칸이 16비트). 한 문장에 4,680장까지인데 마지막 성공 회차가 4,678장, 그 뒤 4,681장을 넘었다(실패 당시 재계산 4,816장 — 값은 전부 칸 규칙 통과).

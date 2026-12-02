@@ -345,6 +345,26 @@ export const LIBRARY_PROSE_RULE_LINES: readonly string[] = [
   `- 다음 말은 화면에 쓰지 않는다: ${LIBRARY_PROSE_AVOID_WORDS.join(" · ")} — 아래 재료 표의 머리 이름을 글에 옮기지 마라.`,
 ];
 
+/**
+ * 저자·기관 프로필 회차의 빈 칸(2026-12-02 — 사용자 "바꿀 것 없음이야 찾을 수 없음이야. 처음 쓰는 건데 바꿀 것 없음이 이상한데?"):
+ * 처음 쓰는 칸에 "바꿀 것 없음(no_change)"은 말이 안 된다 — 본문을 쓰거나, 쓸 자료를 정말 찾지 못했으면 {"not_found": "무엇을 찾아봤는지"}로
+ * 답한다(이력에 not_found로 남는다 · 파서는 빈 칸을 비워 둔 답을 못 읽은 답으로 돌린다 — section-write.ts leavesEmptySectionUnanswered).
+ * 옛 안내 "재료가 없으면 만들지 않아도 된다"가 2026-11-12~16 기관 첫 프로필 73곳 중 14곳에서 소개를 비운 채 검토 끝으로 남겼다
+ * (모두 gpt-6-astra · 호출 중앙 18초 · 확인된 링크 0 — 소개를 쓴 59곳은 29초). 개념·분야·벤치마크 절 보강의 빈 칸 안내는 그대로다
+ * (그쪽 절은 발췌가 없으면 비워 두는 것이 맞다 — ENRICH 쪽 안내).
+ */
+export const EMPTY_PROFILE_SECTION_NOTE =
+  '(아직 없음 — 이번에 처음 쓰는 칸이다. 이 칸의 재료로 써라. 쓸 자료를 정말 찾지 못했으면 {"not_found": "무엇을 찾아봤는지"}로 답하라 — 빈 칸에 "no_change"는 받지 않는다.)';
+
+/** 프로필 회차 출력 꼴의 칸 하나 — 빈 칸은 본문 | not_found, 글이 있는 칸은 본문 | no_change(위 안내와 한 벌). */
+export function profileSectionSchema(key: string, empty: boolean): string {
+  return `"${key}": {"text": string, "reason": string} | ${empty ? '{"not_found": string}' : '"no_change"'}`;
+}
+
+/** 프로필 갱신 회차의 changes·절 규칙 한 줄(저자·기관 같은 글) — 빈 칸은 위 안내대로(no_change를 받지 않는다). */
+export const PROFILE_REFRESH_CHANGES_LINE =
+  '- changes에는 마지막 갱신 이후 달라진 사실을 한국어 한 줄씩 담아라(없으면 빈 배열). 절은 바꿀 것이 있는 절만 새 본문을 쓰고 나머지는 "no_change"다 — 비어 있는 칸은 빼고(본문 또는 not_found).';
+
 /** kind → 절 질문 표(E-Task 1 — isBenchmark 이분 선택을 Record로). method·task가 **같은 표를 공유**
  *  하는 것이 kind별 차이의 정직한 표면화다: 절 질문 문구는 "이 항목"으로 조사 중립이라(위 문단 도크)
  *  두 kind가 실제로 한 벌을 쓴다 — 여기서 갈리는 것은 벤치마크뿐이고, 새 kind는 어느 표를 쓸지(또는

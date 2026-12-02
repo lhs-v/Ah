@@ -21,7 +21,8 @@ const authorRunner = (over: { s2AuthorExists?: (id: string) => Promise<boolean> 
   createVerifyRunners("author", { httpCheck: deps.httpCheck, s2AuthorExists: deps.s2AuthorExists, ...over });
 const confirmedJson = JSON.stringify({
   identity: { verdict: "confirmed", s2AuthorId: null, reason: "겹침 3/3", evidence: [] }, canonicalName: null, aliases: [], currentAffiliation: null,
-  sections: { definition: { text: "정의(출처: S2)", reason: "첫 프로필" }, usage: "no_change" }, links: [],
+  // 첫 프로필의 빈 칸에는 no_change를 받지 않는다(2026-12-02 — tests/verify/empty-section.test.ts) — 두 칸 다 본문.
+  sections: { definition: { text: "정의(출처: S2)", reason: "첫 프로필" }, usage: { text: "서재 논문으로 본 연구 줄기(서재 논문).", reason: "첫 프로필" } }, links: [],
 });
 
 describe("createAuthorVerifier", () => {

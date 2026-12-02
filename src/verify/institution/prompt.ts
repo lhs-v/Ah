@@ -21,7 +21,8 @@ import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { Db } from "@/db/client";
 import { loadEntitySections } from "@/classify/entity-description";
 import { loadLlmReviewBaselines, newSinceReview } from "@/classify/review-baseline";
-import { ENRICH_SECTION_LABELS, LIBRARY_PROSE_RULE_LINES } from "@/notes/prompts";
+import { EMPTY_PROFILE_SECTION_NOTE, ENRICH_SECTION_LABELS, LIBRARY_PROSE_RULE_LINES, PROFILE_REFRESH_CHANGES_LINE, profileSectionSchema } from "@/notes/prompts";
+import { emptyOpenSectionKeys } from "@/classify/section-write";
 import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
 import { institutionTrajectory } from "@/institutions/trajectory";
 import { loadInstitutionContext, resolveMerged } from "@/institutions/rebuild";
@@ -215,11 +216,13 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
   const askKeys = PROMPT_SECTION_KEYS.institution;
   const openKeys = askKeys.filter((k) => sections[k]?.lockedAt == null);
   const lockedKeys = askKeys.filter((k) => sections[k]?.lockedAt != null);
+  // 빈 열린 칸 — 처음 쓰는 칸이라 no_change를 받지 않는다(2026-12-02 · section-write.ts emptyOpenSectionKeys — 파서가 같은 판정으로 답을 읽는다).
+  const empty = new Set(emptyOpenSectionKeys(sections, askKeys));
   const sectionBlock = askKeys.map((key) => {
     const cur = sections[key];
     const head = `## ${key} — ${label[key]}`;
     if (cur?.lockedAt != null) return `${head} [잠김]\n(사용자가 직접 쓴 절이다. 맥락으로만 읽고 **출력에 포함하지 마라** — 이 절은 고칠 수 없다.)\n${cur.text}`;
-    if (cur == null || cur.text.trim() === "") return `${head}\n(아직 없음 — 이번에 새로 만들 수 있는 자리다. 재료가 없으면 만들지 않아도 된다.)`;
+    if (cur == null || empty.has(key)) return `${head}\n${EMPTY_PROFILE_SECTION_NOTE}`;
     return `${head} (작성일 ${fmtYmd(cur.updatedAt)})\n${cur.text}`;
   }).join("\n\n");
 
@@ -238,7 +241,7 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
   }
 
   const kindVocab = INSTITUTION_LINK_KINDS.join("|");
-  const sectionSchema = openKeys.map((k) => `"${k}": {"text": string, "reason": string} | "no_change"`).join(", ");
+  const sectionSchema = openKeys.map((k) => profileSectionSchema(k, empty.has(k))).join(", ");
   const linkSchema = `"links": [{"kind": "${kindVocab}", "url": "https://…", "reason": "이 기관과 어떻게 대응하는가"}]`;
   const schema = target.mode === "initial"
     ? `{"sections": {${sectionSchema}}, ${linkSchema}}`
@@ -254,7 +257,7 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
       "- 문장마다 출처 유형을 괄호로 표기하라(홈페이지/위키/서재 논문). 근거 없는 서술은 쓰지 마라.",
       `- links 규율: kind는 ${INSTITUTION_LINK_KINDS.map((k) => `${k}(${LINK_KIND_LABEL[k]})`).join("·")} 중에서만. 실제로 확인한 URL만 담고 기억·관례로 URL을 만들지 마라(추측 URL 금지). 각 항목의 reason 필수 — reason 없는 항목은 버려진다.`,
       KOREAN_RULE_LINE,
-      ...(target.mode === "refresh" ? ["- changes에는 마지막 갱신 이후 달라진 사실을 한국어 한 줄씩 담아라(없으면 빈 배열). 절은 바꿀 것이 있는 절만 새 본문을 쓰고 나머지는 \"no_change\"다."] : []),
+      ...(target.mode === "refresh" ? [PROFILE_REFRESH_CHANGES_LINE] : []),
       ...(lockedKeys.length > 0 ? [`- 잠긴 절(${lockedKeys.join(", ")})은 출력에 넣지 마라 — 넣어도 버려진다.`] : []),
     ].join("\n"),
     `출력 형식(JSON): ${schema}`,

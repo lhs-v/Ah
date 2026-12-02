@@ -1582,7 +1582,10 @@ export const entityRevisions = pgTable(
       // enum 참고)인데 여기서 값 자리를 미리 두는 건 예외다: revert를 나중에 넣을 때 "no_change와
       // 뭘로 구분해 남길지"를 다시 설계하지 않도록, 이력 액션의 전체 어휘를 처음부터 확정해 둔다
       // (08-05 리뷰 Minor 4).
-      enum: ["create", "update", "no_change", "user_edit", "revert"],
+      // not_found(2026-12-02 — 사용자 "바꿀 것 없음이야 찾을 수 없음이야. 처음 쓰는 건데 바꿀 것 없음이 이상한데?"): 저자·기관 프로필 회차가
+      // 빈 칸(처음 쓰는 칸)에 쓸 자료를 찾지 못했다고 답한 검토 — reason이 무엇을 찾아봤는지다. no_change("봤고 바꿀 게 없다")와 뜻이 달라
+      // 따로 둔다. 둘 다 변경이 아니라 이력·피드에서 빠지고(entity-history REVIEW_ONLY_ACTIONS) 기준선으로는 검토다.
+      enum: ["create", "update", "no_change", "not_found", "user_edit", "revert"],
     }).notNull(),
     before: text("before"),
     after: text("after"),

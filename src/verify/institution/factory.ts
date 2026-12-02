@@ -11,6 +11,8 @@ import { selectInstitutionTargets, type InstitutionTarget } from "./select";
 import { buildInstitutionPrompt } from "./prompt";
 import { parseInstitutionVerdict, type InstitutionVerdict, type ParseInstitutionVerdictCtx } from "./parse";
 import { applyInstitutionVerdict, noteInstitutionAttempt, type InstitutionApplyResult } from "./apply";
+import { emptyProfileKeys } from "@/verify/empty-keys";
+import { sectionOutcomeParts } from "@/verify/section-log";
 
 export type InstitutionVerifier = {
   name: string;
@@ -37,7 +39,9 @@ export function createInstitutionVerifier(deps: VerifierDeps): InstitutionVerifi
     allowedTools: ["WebSearch"], // 프로필·승격 둘 다(승격은 기관 실재·상위 관계 확인용 — §5.1)
     select: (db, limit) => selectInstitutionTargets(db, limit),
     async buildPrompt(db, target) {
-      ctx = target.mode === "promote" ? { mode: "promote", raws: target.raws } : { mode: target.mode };
+      ctx = target.mode === "promote" ? { mode: "promote", raws: target.raws }
+        : target.mode === "library" ? { mode: "library" }
+        : { mode: target.mode, emptyKeys: await emptyProfileKeys(db, "institution", target.institutionId) }; // 빈 칸 — 파서가 답을 읽는 기준(프롬프트와 같은 판정)
       return buildInstitutionPrompt(db, target);
     },
     parse(raw) {
@@ -68,7 +72,7 @@ export function createInstitutionVerifier(deps: VerifierDeps): InstitutionVerifi
       if (r.droppedLinks > 0) parts.push(`죽은 링크 ${r.droppedLinks} 버림`);
       if (r.skippedLocked > 0) parts.push(`잠김 ${r.skippedLocked}`);
       if (r.changes > 0) parts.push(`changes ${r.changes}`);
-      return parts;
+      return [...parts, ...sectionOutcomeParts("institution", r.sections)];
     },
   };
 }

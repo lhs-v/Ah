@@ -19,7 +19,8 @@ beforeEach(async () => { db = await createTestDb(); clearUnitCooldowns(); });
 const deps: VerifierDeps = { httpCheck: async () => true };
 const instRunner = (httpCheck: (url: string) => Promise<boolean> = deps.httpCheck) => createVerifyRunners("institution", { httpCheck });
 const promoteJson = (raw: string) => JSON.stringify({ decisions: [{ raw, action: "existing", slug: "google", reason: "구글" }] });
-const profileJson = JSON.stringify({ sections: { definition: { text: "소개(출처: 홈페이지)", reason: "첫 프로필" }, usage: "no_change" }, links: [] });
+// 첫 프로필의 빈 칸에는 no_change를 받지 않는다(2026-12-02 — tests/verify/empty-section.test.ts) — 두 칸 다 본문.
+const profileJson = JSON.stringify({ sections: { definition: { text: "소개(출처: 홈페이지)", reason: "첫 프로필" }, usage: { text: "서재 논문으로 본 연구 줄기(서재 논문).", reason: "첫 프로필" } }, links: [] });
 
 describe("createInstitutionVerifier", () => {
   it("등록: VERIFIER_FACTORIES = [benchmark, author, institution, citation, venue] · name/allowedTools/targetLabel/cardCount/targetNote", async () => {
@@ -57,7 +58,8 @@ describe("createInstitutionVerifier", () => {
   });
   it("noteAttempt 경로 2: apply 예외(프로필 — httpCheck 스텁이 던짐)도 기관 행 시도를 안 태운다 · failedV 집계 · 마커 안 섬", async () => {
     const i = await seedLibraryInstitution(db, "google", { papers: 3 });
-    const raw = JSON.stringify({ sections: {}, links: [{ kind: "homepage", url: "https://x.org", reason: "r" }] });
+    // 빈 칸을 채운 답이어야 apply까지 간다(빈 칸을 비운 답은 못 읽은 답 — 2026-12-02 · tests/verify/empty-section.test.ts).
+    const raw = JSON.stringify({ sections: JSON.parse(profileJson).sections, links: [{ kind: "homepage", url: "https://x.org", reason: "r" }] });
     const ctx = mkCtx(db, "verify.institution", { callLlm: scriptedLlm(reply(raw)).fn });
     const u = await instRunner(async () => { throw new Error("boom"); }).runOne!(ctx);
     expect(u).toMatchObject({ status: "failed", unitId: "institution/google", counters: { failedV: 1 } });

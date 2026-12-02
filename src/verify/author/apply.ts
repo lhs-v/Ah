@@ -34,6 +34,8 @@ import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { authorIdentityRevisions, authors, papers, type AuthorLink, type IdentitySnapshot } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { applySectionProposals, type SectionWriteTally } from "@/classify/section-write";
+import { isSectionText } from "@/notes/types";
+import type { SectionOutcomes } from "@/verify/section-log";
 import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
 import {
   CURRENT_AFFILIATION_SOURCES, dateOf, loadAuthorObservations, observationAffiliationSource, settleCurrentAffiliation,
@@ -81,6 +83,8 @@ export type AuthorApplyResult = VerifyOutcome & {
   affiliationReason: string | null;
   /** 이번 회차가 거둔 출처 없는 옛 소속 수. */
   retractedAffiliations: number;
+  /** 칸마다 저장 갈래(절을 쓴 갈래만 — 로그 줄 "소개 찾지 못함"·"버림" 재료 · verify/section-log.ts). */
+  sections?: SectionOutcomes;
 };
 
 /** 같은 이름인가 — 글자·숫자 낱말을 이은 것이 같다(대소문자·공백·구두점 무시 — affiliation-source matchTokens). */
@@ -169,9 +173,10 @@ export async function noteAuthorAttempt(db: Db, target: AuthorTarget, cause: Att
 }
 
 export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: AuthorVerdict, deps: AuthorApplyDeps): Promise<AuthorApplyResult> {
+  const outcomes: SectionOutcomes = {}; // 절 저장이 칸마다 채운다(아래 sections) — 절을 쓰지 않은 갈래는 빈 채로
   const base = {
     slug: target.slug, cards: target.libraryPaperCount, mode: verdict.mode, identity: null as string | null, links: 0, droppedLinks: 0, skippedLocked: 0, changes: 0,
-    affiliation: null as AffiliationCheck["state"] | null, affiliationReason: null as string | null, retractedAffiliations: 0,
+    affiliation: null as AffiliationCheck["state"] | null, affiliationReason: null as string | null, retractedAffiliations: 0, sections: outcomes,
   };
   const failed = (failReason: string): AuthorApplyResult => ({ ...base, outcome: "failed", cards: 0, failReason });
 
@@ -247,7 +252,7 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
     const verifiedOn = dateOf(verdict.mode === "initial" && row.identityCheckedAt != null ? row.identityCheckedAt : new Date());
     const sections = async (proposals: AuthorSectionProposals): Promise<SectionWriteTally> =>
       applySectionProposals(tx, { kind: "author", id: target.authorId }, proposals,
-        { reviewedPaperIds: target.libraryPaperIds, version: AUTHOR_PROFILE_VERSION, sourcePaperId: null });
+        { reviewedPaperIds: target.libraryPaperIds, version: AUTHOR_PROFILE_VERSION, sourcePaperId: null, outcomes });
     const ledger = async (v: { id?: string; action: "verify" | "correct" | "profile_set"; verdict: "confirmed" | "corrected" | "ambiguous" | null; after: IdentitySnapshot; reason: string | null; evidence: Record<string, unknown> }) =>
       tx.insert(authorIdentityRevisions).values({ ...(v.id ? { id: v.id } : {}), authorId: target.authorId, action: v.action, verdict: v.verdict, before, after: v.after, reason: v.reason, evidence: v.evidence, actor: "llm" });
     /** 현 소속 맞추기(머리주석 ②③) — 결과를 원장 근거 칸에 실을 꼴로 돌려준다(null = 실을 것 없음). 원장 행 id를 관찰 근거에 싣는다. */
@@ -314,7 +319,7 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
     if (verdict.mode === "refresh") {
       const prefix = [diffPrefix, ...verdict.changes].filter((s) => s !== "").join(" · ");
       const proposals = Object.fromEntries(Object.entries(verdict.sections).map(([k, p]) =>
-        [k, p != null && p !== "no_change" && prefix !== "" ? { ...p, reason: `${prefix} · ${p.reason}` } : p])) as AuthorSectionProposals;
+        [k, isSectionText(p) && prefix !== "" ? { ...p, reason: `${prefix} · ${p.reason}` } : p])) as AuthorSectionProposals;
       const tally = await sections(proposals);
       const revisionId = randomUUID();
       if (alive.length > 0) await tx.update(authors).set({ links: alive }).where(eq(authors.id, target.authorId));

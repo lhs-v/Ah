@@ -11,7 +11,7 @@
  * 셋을 한 필터로 뭉치면 어느 한쪽이 반드시 틀리므로, 필터마다 테스트가 따로 못박혀 있다
  * (tests/classify/entity-history.test.ts).
  */
-import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { entityRevisions, paperNotes, papers, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
 import {
@@ -44,6 +44,12 @@ export type SectionProvenance = {
   sourcePaperTitle: string | null;
 };
 export type UpdateCandidate = { paperId: string; title: string };
+
+/**
+ * 변경이 아닌 검토 — 봤고 바꿀 게 없다(no_change) · 처음 쓰는 칸에 쓸 자료를 찾지 못했다(not_found — 2026-12-02). 이력·출처·내부 피드에서
+ * 빠지고(커밋 로그처럼 실제 변경만), 최신 검토를 고를 땐 실제 변경 행 뒤로 간다. 기준선(새 논문 판정)에는 둘 다 검토로 든다.
+ */
+export const REVIEW_ONLY_ACTIONS = ["no_change", "not_found"] as const;
 export type HistoryRow = {
   sectionKey: SectionKey;
   /**
@@ -162,7 +168,7 @@ export async function loadEntityHistory(
   // updateCandidates의 절별 기준선에서 그 from발 행이 이긴다(출처 오귀속·후보 가림 가능). 여기서
   // 걸러내지 않는 것이 의도다 — 실제 있었던 검토·편집이고, 다음 실제 변경 회차가 자연 청산한다.
   for (const r of rows) {
-    if (r.action === "no_change") continue; // §11 — 출처·이력에는 마지막 "실제 변경"만
+    if (r.action === "no_change" || r.action === "not_found") continue; // §11 — 출처·이력에는 마지막 "실제 변경"만(REVIEW_ONLY_ACTIONS)
     provenance[r.sectionKey] ??= {
       action: r.action, actor: r.actor, at: r.createdAt,
       sourcePaperId: r.sourcePaperId,
@@ -197,7 +203,7 @@ export async function recentEntityRevisions(db: Db, limit: number): Promise<Feed
   // 2차 키는 loadEntityHistory와 같은 이유(같은 회차 절 행들의 트랜잭션 동률) — 여기서는 limit
   // 경계가 같은 회차 쌍을 임의로 가르는 것까지 막는다(잘리면 definition이 남는다).
   const rows = await db.select().from(entityRevisions)
-    .where(ne(entityRevisions.action, "no_change"))
+    .where(notInArray(entityRevisions.action, [...REVIEW_ONLY_ACTIONS]))
     .orderBy(desc(entityRevisions.createdAt), SECTION_KEY_ORDER)
     .limit(limit);
 
@@ -242,7 +248,7 @@ export async function recentEntityRevisions(db: Db, limit: number): Promise<Feed
  *  엔티티가 안 풀려 피드에서 빠지는 행(위 continue — 생산 경로엔 오지 않는다)까지 센다: 셈 하나에 조인 다섯을 붙이지 않는다. */
 export async function countEntityRevisions(db: Db): Promise<number> {
   const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(entityRevisions)
-    .where(ne(entityRevisions.action, "no_change"));
+    .where(notInArray(entityRevisions.action, [...REVIEW_ONLY_ACTIONS]));
   return row?.n ?? 0;
 }
 
@@ -271,7 +277,7 @@ export async function latestLlmReview(db: Db, kind: EntityKind, id: string): Pro
     ))
     .orderBy(
       desc(entityRevisions.createdAt),
-      sql`case when ${entityRevisions.action} = 'no_change' then 1 else 0 end`,
+      sql`case when ${entityRevisions.action} in ('no_change', 'not_found') then 1 else 0 end`, // REVIEW_ONLY_ACTIONS
       SECTION_KEY_ORDER,
     )
     .limit(1);

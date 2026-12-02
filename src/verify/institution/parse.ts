@@ -10,7 +10,8 @@
  */
 import { INSTITUTION_LINK_KINDS, type InstitutionLink } from "@/db/schema";
 import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
-import type { SectionProposals } from "@/classify/section-write";
+import { leavesEmptySectionUnanswered, type SectionProposals } from "@/classify/section-write";
+import type { SectionKey } from "@/classify/entity-description";
 import { extractJson, parseLinks, toEnrichSection } from "@/notes/types";
 
 export const INSTITUTION_DECISION_ACTIONS = ["existing", "new", "skip"] as const;
@@ -31,7 +32,8 @@ export type InstitutionVerdict =
 export type PromoteVerdict = Extract<InstitutionVerdict, { mode: "promote" }>;
 export type ProfileVerdict = Extract<InstitutionVerdict, { mode: "initial" | "refresh" }>;
 export type LibraryVerdict = Extract<InstitutionVerdict, { mode: "library" }>;
-export type ParseInstitutionVerdictCtx = { mode: "promote"; raws: readonly string[] } | { mode: "initial" | "refresh" | "library" };
+/** emptyKeys = 프롬프트를 만들 때 비어 있던 열린 칸(팩토리가 buildPrompt에서 채운다 — 2026-12-02): 처음 쓰는 칸이라 본문이나 not_found만 받는다. */
+export type ParseInstitutionVerdictCtx = { mode: "promote"; raws: readonly string[] } | { mode: "initial" | "refresh" | "library"; emptyKeys?: readonly SectionKey[] };
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
 const strArr = (v: unknown): string[] =>
@@ -85,5 +87,8 @@ export function parseInstitutionVerdict(raw: string, ctx: ParseInstitutionVerdic
     const src = j.sections != null && typeof j.sections === "object" ? (j.sections as Record<string, unknown>) : null;
     return src != null && "usage" in src ? { mode: "library", sections: { usage: sectionsOf(j.sections).usage } } : null;
   }
-  return { mode: ctx.mode, sections: sectionsOf(j.sections), links: parseLinks(j.links, INSTITUTION_LINK_KINDS), changes: ctx.mode === "refresh" ? strArr(j.changes) : [] };
+  const sections = sectionsOf(j.sections);
+  // 빈 칸을 비워 둔 답(no_change·칸 없음·이유 없는 본문·한국어가 아닌 글)은 빈손 — 검토 끝으로 남기지 않는다(러너: 큰 모델로 다시 · 시도 +1).
+  if (leavesEmptySectionUnanswered(sections, ctx.emptyKeys ?? [])) return null;
+  return { mode: ctx.mode, sections, links: parseLinks(j.links, INSTITUTION_LINK_KINDS), changes: ctx.mode === "refresh" ? strArr(j.changes) : [] };
 }

@@ -10,6 +10,8 @@ import { selectAuthorTargets, type AuthorTarget } from "./select";
 import { buildAffiliationPrompt, buildAuthorPrompt, buildLibraryPrompt } from "./prompt";
 import { parseAuthorVerdict, type AuthorVerdict, type ParseAuthorVerdictCtx } from "./parse";
 import { applyAuthorVerdict, noteAuthorAttempt, type AuthorApplyResult } from "./apply";
+import { emptyProfileKeys } from "@/verify/empty-keys";
+import { sectionOutcomeParts } from "@/verify/section-log";
 
 export type AuthorVerifier = {
   name: string;
@@ -40,7 +42,11 @@ export function createAuthorVerifier(deps: VerifierDeps): AuthorVerifier {
     allowedTools: ["WebSearch"],
     select: (db, limit) => selectAuthorTargets(db, limit),
     async buildPrompt(db, target) {
-      ctx = { mode: target.mode, currentS2AuthorId: target.s2AuthorId };
+      ctx = {
+        mode: target.mode, currentS2AuthorId: target.s2AuthorId,
+        // 빈 칸 — 파서가 답을 읽는 기준(프롬프트와 같은 판정 · 2026-12-02). 프로필을 쓰는 두 회차만.
+        ...(target.mode === "initial" || target.mode === "refresh" ? { emptyKeys: await emptyProfileKeys(db, "author", target.authorId) } : {}),
+      };
       // affiliation = 지금 소속만 묻는 짧은 회차(저자 스펙 §16.6) · library = 내 서재에서만(select 버킷 5 — 2026-11-27). 같은 잡·같은 시간당 상한 · 같은 apply 길.
       return target.mode === "affiliation" ? buildAffiliationPrompt(db, target)
         : target.mode === "library" ? buildLibraryPrompt(db, target)
@@ -73,7 +79,7 @@ export function createAuthorVerifier(deps: VerifierDeps): AuthorVerifier {
       else if (r.affiliation === "kept") parts.push(`소속 그대로(${r.affiliationReason ?? ""})`);
       else if (r.affiliation === "awaiting") parts.push(`소속 사람 확인 대기(${r.affiliationReason ?? ""})`);
       if (r.retractedAffiliations > 0) parts.push(`출처 없는 소속 ${r.retractedAffiliations} 거둠`);
-      return parts;
+      return [...parts, ...sectionOutcomeParts("author", r.sections)];
     },
   };
 }

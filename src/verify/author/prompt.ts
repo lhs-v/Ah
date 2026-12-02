@@ -15,7 +15,8 @@ import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { Db } from "@/db/client";
 import { loadEntitySections } from "@/classify/entity-description";
 import { loadLlmReviewBaselines, newSinceReview } from "@/classify/review-baseline";
-import { ENRICH_SECTION_LABELS, LIBRARY_PROSE_RULE_LINES } from "@/notes/prompts";
+import { EMPTY_PROFILE_SECTION_NOTE, ENRICH_SECTION_LABELS, LIBRARY_PROSE_RULE_LINES, PROFILE_REFRESH_CHANGES_LINE, profileSectionSchema } from "@/notes/prompts";
+import { emptyOpenSectionKeys } from "@/classify/section-write";
 import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
 import { CURRENT_AFFILIATION_SOURCES, loadAuthorObservations, observationAffiliationSource } from "@/institutions/relations";
 import { computeOverlap } from "./local-evidence";
@@ -140,11 +141,13 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
   const askKeys = PROMPT_SECTION_KEYS.author;
   const openKeys = askKeys.filter((k) => sections[k]?.lockedAt == null);
   const lockedKeys = askKeys.filter((k) => sections[k]?.lockedAt != null);
+  // 빈 열린 칸 — 처음 쓰는 칸이라 no_change를 받지 않는다(2026-12-02 · section-write.ts emptyOpenSectionKeys — 파서가 같은 판정으로 답을 읽는다).
+  const empty = new Set(emptyOpenSectionKeys(sections, askKeys));
   const sectionBlock = askKeys.map((key) => {
     const cur = sections[key];
     const head = `## ${key} — ${label[key]}`;
     if (cur?.lockedAt != null) return `${head} [잠김]\n(사용자가 직접 쓴 절이다. 맥락으로만 읽고 **출력에 포함하지 마라** — 이 절은 고칠 수 없다.)\n${cur.text}`;
-    if (cur == null || cur.text.trim() === "") return `${head}\n(아직 없음 — 이번에 새로 만들 수 있는 자리다. 재료가 없으면 만들지 않아도 된다.)`;
+    if (cur == null || empty.has(key)) return `${head}\n${EMPTY_PROFILE_SECTION_NOTE}`;
     return `${head} (작성일 ${fmtYmd(cur.updatedAt)})\n${cur.text}`;
   }).join("\n\n");
 
@@ -167,7 +170,7 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
   }
 
   const kindVocab = AUTHOR_LINK_KINDS.join("|");
-  const sectionSchema = openKeys.map((k) => `"${k}": {"text": string, "reason": string} | "no_change"`).join(", ");
+  const sectionSchema = openKeys.map((k) => profileSectionSchema(k, empty.has(k))).join(", ");
   const schema = target.mode === "initial"
     ? `{"identity": {"verdict": "confirmed|mismatch|ambiguous", "s2AuthorId": "mismatch일 때 진짜 인물의 S2 author id 또는 null", "reason": "판정 근거 한 문장", "evidence": ["근거 항목"]}, "canonicalName": "정식 표기 또는 null", "aliases": ["표기 변형"], ${AFFILIATION_SCHEMA}, "sections": {${sectionSchema}}, "links": [{"kind": "${kindVocab}", "url": "https://…", "reason": "서재 논문 제목/소속과 어떻게 대응하는가"}]}`
     : `{"sections": {${sectionSchema}}, "changes": [string], ${AFFILIATION_SCHEMA}, "links": [{"kind": "${kindVocab}", "url": "https://…", "reason": "서재 논문 제목/소속과 어떻게 대응하는가"}]}`;
@@ -186,7 +189,7 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
         "- identity: 서재 논문·S2 프로필 논문 목록·겹침 k/N·소속을 대조하라. 같은 사람이면 confirmed. 다른 사람이면 mismatch이고 진짜 인물의 S2 author id를 웹에서 확인해 s2AuthorId에 적어라(못 찾으면 null). 확신이 없으면 ambiguous — 오판보다 보류가 낫다.",
         "- canonicalName은 정식 전체 표기(이니셜 축약·인코딩 잔재 정정). 성(姓)이 현 표시명과 다르면 채택되지 않는다.",
       ] : [
-        "- changes에는 마지막 갱신 이후 달라진 사실을 한국어 한 줄씩 담아라(없으면 빈 배열). 절은 바꿀 것이 있는 절만 새 본문을 쓰고 나머지는 \"no_change\"다.",
+        PROFILE_REFRESH_CHANGES_LINE,
         "- currentAffiliation은 바뀌지 않았어도 출처와 함께 다시 적어라. null은 \"출처 있는 지금 소속을 찾지 못했다\"로 읽힌다(출처 없이 적혀 있던 값은 거두어진다).",
       ]),
       ...(lockedKeys.length > 0 ? [`- 잠긴 절(${lockedKeys.join(", ")})은 출력에 넣지 마라 — 넣어도 버려진다.`] : []),

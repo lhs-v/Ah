@@ -70,6 +70,8 @@ export function entityRefreshState(i: EntityRefreshInput, fmt: (d: Date) => stri
   if (i.latestReview != null) {
     const r = i.latestReview;
     if (r.action === "no_change") return { state: "done", text: `변화 없음 · ${fmt(r.createdAt)}`, reason: null, canRequest: true };
+    // 처음 쓰는 칸에 쓸 자료를 찾지 못했다는 답(2026-12-02 — "바꿀 것 없음"과 다른 말). 찾아본 것은 이력 reason에 남는다.
+    if (r.action === "not_found") return { state: "done", text: `쓸 자료를 찾지 못함 · ${fmt(r.createdAt)}`, reason: r.reason, canRequest: true };
     return { state: "done", text: `마지막 프로필 갱신 ${fmt(r.createdAt)}`, reason: r.reason, canRequest: true };
   }
   // 기관 좌초 탈출구(§5.6) — 최초 프로필 대기 문구보다 **앞**이다: 3회 실패면 기다려도 initial 버킷이

@@ -32,7 +32,7 @@ import type { EnrichTarget } from "@/classify/enrich-targets";
 import { applySectionProposals, type SectionProposals, type SectionWriteTally } from "@/classify/section-write";
 import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { EntityKind } from "@/classify/entity-description";
-import { parseEnrichOutput, type EnrichOutput } from "./types";
+import { isSectionText, parseEnrichOutput, type EnrichOutput } from "./types";
 import { ENRICH_PROMPT_VERSION } from "./prompts";
 import { nonKoreanSections } from "./language";
 
@@ -49,7 +49,7 @@ export function enrichAnswerProblem(raw: string, kind: EntityKind): string | nul
   if (!enrichOutputReadable(out, kind)) return "못 읽은 답";
   const texts = PROMPT_SECTION_KEYS[kind].flatMap((k) => {
     const s = out[k];
-    return s != null && s !== "no_change" ? [[k, { md: s.text }] as const] : [];
+    return isSectionText(s) ? [[k, { md: s.text }] as const] : [];
   });
   const foreign = nonKoreanSections(Object.fromEntries(texts));
   return foreign.length > 0 ? `한국어가 아닌 절: ${foreign.join(", ")}` : null;
@@ -89,7 +89,7 @@ export async function ingestEnrich(
    */
   const sourcePaperId = target.newPaperIds.length === 1 ? target.newPaperIds[0] : null;
   const result: IngestEnrichResult = {
-    created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null,
+    created: 0, updated: 0, noChange: 0, notFound: 0, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null,
   };
 
   /**
@@ -112,11 +112,11 @@ export async function ingestEnrich(
     //                      전량이 아니라 capEnrichTarget이 줄인 값이다(CappedEnrichTarget 도크).
     //   version          = ENRICH_PROMPT_VERSION(이 절을 만든 프롬프트 버전 — 게이트의 버전 조건이 이 값으로 수렴).
     //   sourcePaperId    = 위 규칙(정확히 한 편일 때만).
-    // 여섯 칸은 그대로 result에 싣는다 — IngestEnrichResult = SectionWriteTally & {benchmark}라 키가 같다.
+    // 일곱 칸은 그대로 result에 싣는다 — IngestEnrichResult = SectionWriteTally & {benchmark}라 키가 같다.
     // 파서는 절 어휘 전량을 읽지만(types.ts는 클라 번들 규율로 kind 표를 못 든다), 인입이 넘기는 것은
     // **그 kind에게 실제로 물어본 절**뿐이다. SectionProposals가 Partial인 것이 이 자리를 위해 있다 —
     // 키가 없는 절은 행도 이력도 남기지 않는다(section-write.ts의 Partial 계약). 묻지 않은 절을 넘기면
-    // 매 회차 no_change 이력이 쌓이고 여섯 칸의 합이 깨진다.
+    // 매 회차 no_change 이력이 쌓이고 일곱 칸의 합이 깨진다.
     const proposals: SectionProposals = Object.fromEntries(
       PROMPT_SECTION_KEYS[target.kind].map((k) => [k, out[k]]),
     );

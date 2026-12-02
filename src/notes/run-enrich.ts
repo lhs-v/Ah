@@ -251,7 +251,7 @@ export function emptyEnrichTally(targetsD: number): EnrichTally {
  * 유일한 자리**이고, 러너에 두면(테스트가 못 닿는 파일이다) 검사를 지워도 아무도 모른다.
  */
 export function addEnrichResult(t: EnrichTally, r: IngestEnrichResult): EnrichTally {
-  const sum = r.created + r.updated + r.noChange + r.unparsed + r.identical + r.skippedLocked;
+  const sum = r.created + r.updated + r.noChange + r.notFound + r.unparsed + r.identical + r.skippedLocked;
   return {
     ...t,
     doneD: t.doneD + 1,
@@ -261,7 +261,8 @@ export function addEnrichResult(t: EnrichTally, r: IngestEnrichResult): EnrichTa
     dUnparsed: t.dUnparsed + r.unparsed,
     dIdentical: t.dIdentical + r.identical,
     dSkippedLocked: t.dSkippedLocked + r.skippedLocked,
-    // 여섯 칸의 합 = **넘긴 절의 개수**(절 보강은 ENRICH_SECTION_KEYS 전량을 넘긴다 — ingest-enrich.ts).
+    // 일곱 칸의 합 = **넘긴 절의 개수**(절 보강은 ENRICH_SECTION_KEYS 전량을 넘긴다 — ingest-enrich.ts). notFound(12-02)는 절 보강이
+    // 묻지 않는 답이라 보통 0이지만, 모델이 스스로 보내면 이력엔 not_found로 남으므로 합에 든다.
     dSectionSumMismatch: t.dSectionSumMismatch + (sum === ENRICH_SECTION_KEYS.length ? 0 : 1),
   };
 }

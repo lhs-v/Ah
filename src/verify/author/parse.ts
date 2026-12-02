@@ -24,8 +24,9 @@
  */
 import { AUTHOR_LINK_KINDS, type AuthorLink } from "@/db/schema";
 import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
-import type { SectionProposals } from "@/classify/section-write";
-import { extractJson, parseLinks, toEnrichSection } from "@/notes/types";
+import { leavesEmptySectionUnanswered, type SectionProposals } from "@/classify/section-write";
+import type { SectionKey } from "@/classify/entity-description";
+import { extractJson, isSectionText, parseLinks, toEnrichSection } from "@/notes/types";
 import { readAffiliationProposal, type AffiliationProposal } from "./affiliation-source";
 
 export const AUTHOR_IDENTITY_VERDICTS = ["confirmed", "mismatch", "ambiguous"] as const;
@@ -50,7 +51,9 @@ export type AuthorVerdict =
   /** 내 서재에서만(2026-11-27 — select 버킷 5): sections.usage 하나. 다른 절은 읽지 않는다. */
   | { mode: "library"; sections: Pick<AuthorSectionProposals, "usage"> };
 
-export type ParseAuthorVerdictCtx = { mode: AuthorVerdict["mode"]; currentS2AuthorId: string | null };
+/** emptyKeys = 프롬프트를 만들 때 비어 있던 열린 칸(section-write.ts emptyOpenSectionKeys — 팩토리가 buildPrompt에서 채운다). 처음 쓰는 칸이라
+ *  본문이나 not_found만 받는다(2026-12-02) — 신원이 같은 사람인 첫 회차와 갱신 회차에서, 빈 칸을 비워 둔 답은 못 읽은 답(빈손)이다. */
+export type ParseAuthorVerdictCtx = { mode: AuthorVerdict["mode"]; currentS2AuthorId: string | null; emptyKeys?: readonly SectionKey[] };
 
 /**
  * PII 패턴(스펙 §4.4·§13) — 이메일·전화. 연도 범위(2023-2024·"2010-2015 2016-2020")·인용수(12,345)·
@@ -90,8 +93,9 @@ function sectionsOf(v: unknown): AuthorSectionProposals {
   const out = {} as AuthorSectionProposals;
   for (const key of PROMPT_SECTION_KEYS.author) {
     const p = toEnrichSection(src[key]);
-    // PII 게이트 — 그 절만 null 착지(정체성·다른 절은 산다).
-    out[key] = p != null && p !== "no_change" && containsPii(p.text) ? null : p;
+    // PII 게이트 — 그 절만 null 착지(정체성·다른 절은 산다). not_found의 "찾아본 것"도 이력 reason으로 나가므로 같은 게이트.
+    const free = isSectionText(p) ? p.text : p != null && p !== "no_change" ? p.notFound : null;
+    out[key] = free != null && containsPii(free) ? null : p;
   }
   return out;
 }
@@ -121,6 +125,7 @@ export function parseAuthorVerdict(raw: string, ctx: ParseAuthorVerdictCtx): Aut
   const links = parseLinks(j.links, AUTHOR_LINK_KINDS);
 
   if (ctx.mode === "refresh") {
+    if (leavesEmptySectionUnanswered(sections, ctx.emptyKeys ?? [])) return null; // 빈 칸을 비워 둔 답(머리 ParseAuthorVerdictCtx)
     // changes[]는 원장 reason 접두·러너 로그로 그대로 나간다 — 걸린 원소만 뺀다(나머지 변경 요약은 산다).
     return { mode: "refresh", sections, changes: strArr(j.changes).filter((c) => !containsPii(c)), currentAffiliation, links };
   }
@@ -134,6 +139,8 @@ export function parseAuthorVerdict(raw: string, ctx: ParseAuthorVerdictCtx): Aut
   const s2AuthorId = str(id.s2AuthorId);
   // mismatch인데 후보가 현 id — "다른 사람"이라면서 같은 id를 지목한 모순 → 판정 전체 빈손.
   if (verdict === "mismatch" && s2AuthorId != null && s2AuthorId === ctx.currentS2AuthorId) return null;
+  // 같은 사람이면 소개·내 서재에서를 쓰는 갈래다 — 빈 칸을 비워 둔 답은 빈손(애매·다른 사람은 소개를 쓰지 않는 갈래라 그대로 받는다).
+  if (verdict === "confirmed" && leavesEmptySectionUnanswered(sections, ctx.emptyKeys ?? [])) return null;
 
   return {
     mode: "initial",

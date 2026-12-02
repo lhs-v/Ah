@@ -31,7 +31,7 @@ import { ingestEnrich, type IngestEnrichResult } from "@/notes/ingest-enrich";
  * 모든 단언을 손대야 하면 그 압력이 "칸을 나누지 말자"로 작용한다. toEqual이므로 검사는 여전히 전 칸이다.
  */
 function counts(over: Partial<IngestEnrichResult>): IngestEnrichResult {
-  return { created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null, ...over };
+  return { created: 0, updated: 0, noChange: 0, notFound: 0, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null, ...over };
 }
 
 /**

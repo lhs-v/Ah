@@ -244,7 +244,17 @@ export function parseSuggestOutput(raw: string): SuggestOutput {
 /** 절 하나를 이 본문으로 바꾸자는 제안. `reason`은 화면 이력에 그대로 실린다(한국어 한 줄). */
 export type EnrichSectionProposal = { text: string; reason: string };
 /** 절 하나에 대한 판정. `null` = **LLM이 그 절을 답하지 않았다**(무응답·형식 위반·근거 없음). */
-export type EnrichSectionOutput = EnrichSectionProposal | "no_change" | null;
+/**
+ * 처음 쓰는 칸에 쓸 자료를 찾지 못했다는 답(2026-12-02) — 무엇을 찾아봤는지가 그 이유다. 저자·기관 프로필 프롬프트가 빈 칸에만 허락한다
+ * (notes/prompts.ts EMPTY_PROFILE_SECTION_NOTE). 저장은 글 없이 이력 not_found 한 줄(section-write.ts).
+ */
+export type EnrichSectionNotFound = { notFound: string };
+export type EnrichSectionOutput = EnrichSectionProposal | "no_change" | EnrichSectionNotFound | null;
+
+/** 본문 제안인가(no_change·not_found·판정 없음이 아니다). */
+export function isSectionText(p: EnrichSectionOutput | undefined): p is EnrichSectionProposal {
+  return p != null && p !== "no_change" && "text" in p;
+}
 /** 벤치마크 원본 링크 한 장 — `benchmarks.links`(jsonb `$type`)의 원소에서 **파생**한다(리터럴 재선언
  *  금지 — 두 벌이 되면 한쪽만 고쳐지는 드리프트가 생긴다. 플랜 Self-Review "타입 일관성"). */
 export type EnrichBenchmarkLink = NonNullable<typeof benchmarks.$inferSelect["links"]>[number];
@@ -291,6 +301,11 @@ export function toEnrichSection(v: unknown): EnrichSectionOutput {
   // 없어 아래 검사에서 어차피 null이 된다. 그래도 남기는 이유는 의도 표기다: 절 제안은 객체 하나이지
   // 목록이 아니라는 것을, 다음 사람이 배열 케이스를 만났을 때 여기서 바로 읽게 한다.
   if (v == null || typeof v !== "object" || Array.isArray(v)) return null;
+  // 찾을 수 없음(2026-12-02) — 무엇을 찾아봤는지가 비면 판정이 없는 것과 같다.
+  if ("not_found" in v) {
+    const why = (v as { not_found?: unknown }).not_found;
+    return typeof why === "string" && why.trim() !== "" ? { notFound: why.trim() } : null;
+  }
   const p = v as { text?: unknown; reason?: unknown };
   if (typeof p.text !== "string" || typeof p.reason !== "string") return null;
   const text = p.text.trim();

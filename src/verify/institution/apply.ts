@@ -30,6 +30,8 @@ import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { institutionAliasRevisions, institutionAliases, institutions, type InstitutionLink } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { applySectionProposals, type SectionProposals } from "@/classify/section-write";
+import { isSectionText } from "@/notes/types";
+import type { SectionOutcomes } from "@/verify/section-log";
 import { loadLibraryPaperIds } from "@/classify/review-baseline";
 import { demotionLabel, resolveHierarchy, type HierarchyNode } from "@/institutions/hierarchy-guards";
 import { rebuildPaperInstitutions, resolveMerged } from "@/institutions/rebuild";
@@ -55,6 +57,8 @@ export type InstitutionApplyResult = VerifyOutcome & {
   existing: number; created: number; skipped: number; demoted: number; requeued: number; omitted: number; dropped: number; mergedResolved: number; sameName: number;
   /** profile 집계(저자 동형). */
   links: number; droppedLinks: number; skippedLocked: number; changes: number;
+  /** 칸마다 저장 갈래(profile·library — 로그 줄 "소개 찾지 못함"·"버림" 재료 · verify/section-log.ts). */
+  sections?: SectionOutcomes;
 };
 
 const ZERO = { existing: 0, created: 0, skipped: 0, demoted: 0, requeued: 0, omitted: 0, dropped: 0, mergedResolved: 0, sameName: 0, links: 0, droppedLinks: 0, skippedLocked: 0, changes: 0 };
@@ -104,14 +108,15 @@ export async function applyInstitutionVerdict(db: Db, target: InstitutionTarget,
  * no_change도 남는다). 소개·링크·스냅샷·갱신 요청은 건드리지 않는다. 선별 뒤 흡수됐으면 0행 → failed 무쓰기(사람 우선).
  */
 async function applyLibrary(db: Db, target: ProfileTarget, verdict: LibraryVerdict): Promise<InstitutionApplyResult> {
-  const base = { ...ZERO, slug: target.slug, mode: verdict.mode };
+  const outcomes: SectionOutcomes = {};
+  const base = { ...ZERO, slug: target.slug, mode: verdict.mode, sections: outcomes };
   const paperIds = (await loadLibraryPaperIds(db, "institution", [target.institutionId])).get(target.institutionId) ?? [];
   return db.transaction(async (tx): Promise<InstitutionApplyResult> => {
     const guarded = await tx.update(institutions).set({ verifyAttempts: 0 })
       .where(and(eq(institutions.id, target.institutionId), isNotNull(institutions.profileCheckedAt), isNull(institutions.mergedIntoId))).returning({ id: institutions.id });
     if (guarded.length === 0) return { ...base, outcome: "failed", cards: 0, failReason: "사람 우선(흡수 설정과 경쟁) — 전이 가드 0행" };
     const tally = await applySectionProposals(tx, { kind: "institution", id: target.institutionId }, { usage: verdict.sections.usage },
-      { reviewedPaperIds: paperIds, version: INSTITUTION_PROFILE_VERSION, sourcePaperId: null });
+      { reviewedPaperIds: paperIds, version: INSTITUTION_PROFILE_VERSION, sourcePaperId: null, outcomes });
     return { ...base, outcome: "profiled", cards: target.libraryPaperCount, skippedLocked: tally.skippedLocked };
   });
 }
@@ -221,7 +226,8 @@ async function applyPromote(db: Db, target: PromoteTarget, verdict: PromoteVerdi
 }
 
 async function applyProfile(db: Db, target: ProfileTarget, verdict: ProfileVerdict, deps: InstitutionApplyDeps): Promise<InstitutionApplyResult> {
-  const base = { ...ZERO, slug: target.slug, mode: verdict.mode };
+  const outcomes: SectionOutcomes = {};
+  const base = { ...ZERO, slug: target.slug, mode: verdict.mode, sections: outcomes };
   const failed = (failReason: string): InstitutionApplyResult => ({ ...base, outcome: "failed", cards: 0, failReason });
 
   // ── 트랜잭션 앞: 읽기(가드 앞 상태 — diff 기준)·결정론 스냅샷·네트워크(실측).
@@ -246,9 +252,9 @@ async function applyProfile(db: Db, target: ProfileTarget, verdict: ProfileVerdi
 
     const prefix = [diffPrefix, ...verdict.changes].filter((s) => s !== "").join(" · ");
     const proposals = prefix === "" ? verdict.sections : Object.fromEntries(Object.entries(verdict.sections).map(([k, p]) =>
-      [k, p != null && p !== "no_change" ? { ...p, reason: `${prefix} · ${p.reason}` } : p])) as SectionProposals;
+      [k, isSectionText(p) ? { ...p, reason: `${prefix} · ${p.reason}` } : p])) as SectionProposals;
     const tally = await applySectionProposals(tx, { kind: "institution", id: pre.id }, proposals,
-      { reviewedPaperIds: paperIds, version: INSTITUTION_PROFILE_VERSION, sourcePaperId: null });
+      { reviewedPaperIds: paperIds, version: INSTITUTION_PROFILE_VERSION, sourcePaperId: null, outcomes });
     if (alive.length > 0) await tx.update(institutions).set({ links: alive }).where(eq(institutions.id, pre.id)); // 생존 0건이면 기존값 유지([] 저장 금지)
     return { ...base, outcome: "profiled", cards: target.libraryPaperCount, links: alive.length, droppedLinks: dropped, skippedLocked: tally.skippedLocked, changes: verdict.changes.length };
   });

@@ -574,7 +574,7 @@ describe("enrichStartLine", () => {
  */
 describe("enrichDoneLine — benchmark 갈래", () => {
   const bench = { kind: "benchmark" as const, slug: "humaneval" };
-  const sections = { created: 0, updated: 0, noChange: 2, unparsed: 0, identical: 0, skippedLocked: 0 };
+  const sections = { created: 0, updated: 0, noChange: 2, notFound: 0, unparsed: 0, identical: 0, skippedLocked: 0 };
 
   it("비benchmark(개념·분야)는 기존 문구 그대로 — links·hfId 문구가 없다", () => {
     const line = enrichDoneLine({ kind: "method", slug: "softmax" }, { ...sections, benchmark: null });
@@ -608,7 +608,7 @@ describe("enrichDoneLine — benchmark 갈래", () => {
  */
 describe("EnrichTally", () => {
   const ok = {
-    created: 1, updated: 0, noChange: ENRICH_SECTION_KEYS.length - 1,
+    created: 1, updated: 0, noChange: ENRICH_SECTION_KEYS.length - 1, notFound: 0,
     unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null,
   };
 
@@ -616,7 +616,7 @@ describe("EnrichTally", () => {
     let t = emptyEnrichTally(3);
     t = addEnrichResult(t, ok);
     t = addEnrichResult(t, {
-      created: 0, updated: 1, noChange: 0, unparsed: ENRICH_SECTION_KEYS.length - 1,
+      created: 0, updated: 1, noChange: 0, notFound: 0, unparsed: ENRICH_SECTION_KEYS.length - 1,
       identical: 0, skippedLocked: 0, benchmark: null,
     });
     expect(t).toEqual({
@@ -636,7 +636,7 @@ describe("EnrichTally", () => {
 
   // 무료 정합 검사: 여섯 칸의 합은 언제나 절 개수다(잠긴 절도 skippedLocked로 센다).
   it("여섯 칸의 합이 절 개수와 다르면 불일치로 센다 — 인입이 절을 흘렸다는 신호", () => {
-    const short = { created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null };
+    const short = { created: 0, updated: 0, noChange: 0, notFound: 0, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null };
     expect(addEnrichResult(emptyEnrichTally(1), short).dSectionSumMismatch).toBe(1);
     expect(addEnrichResult(emptyEnrichTally(1), ok).dSectionSumMismatch).toBe(0);
     expect(ok.created + ok.noChange).toBe(ENRICH_SECTION_KEYS.length); // 시드가 계약을 실제로 만족하는지
