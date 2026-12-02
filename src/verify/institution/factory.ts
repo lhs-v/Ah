@@ -40,7 +40,7 @@ export function createInstitutionVerifier(deps: VerifierDeps): InstitutionVerifi
     select: (db, limit) => selectInstitutionTargets(db, limit),
     async buildPrompt(db, target) {
       ctx = target.mode === "promote" ? { mode: "promote", raws: target.raws }
-        : target.mode === "library" ? { mode: "library" }
+        : target.mode === "library" ? { mode: "library", mustRewrite: (target.ruleProblems?.length ?? 0) > 0 } // 규율을 어긴 글은 본문만 받는다
         : { mode: target.mode, emptyKeys: await emptyProfileKeys(db, "institution", target.institutionId) }; // 빈 칸 — 파서가 답을 읽는 기준(프롬프트와 같은 판정)
       return buildInstitutionPrompt(db, target);
     },

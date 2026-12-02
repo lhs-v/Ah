@@ -46,6 +46,7 @@ export function createAuthorVerifier(deps: VerifierDeps): AuthorVerifier {
         mode: target.mode, currentS2AuthorId: target.s2AuthorId,
         // 빈 칸 — 파서가 답을 읽는 기준(프롬프트와 같은 판정 · 2026-12-02). 프로필을 쓰는 두 회차만.
         ...(target.mode === "initial" || target.mode === "refresh" ? { emptyKeys: await emptyProfileKeys(db, "author", target.authorId) } : {}),
+        ...(target.mode === "library" ? { mustRewrite: (target.ruleProblems?.length ?? 0) > 0 } : {}), // 규율을 어긴 글은 본문만 받는다
       };
       // affiliation = 지금 소속만 묻는 짧은 회차(저자 스펙 §16.6) · library = 내 서재에서만(select 버킷 5 — 2026-11-27). 같은 잡·같은 시간당 상한 · 같은 apply 길.
       return target.mode === "affiliation" ? buildAffiliationPrompt(db, target)

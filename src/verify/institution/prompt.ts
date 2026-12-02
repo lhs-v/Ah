@@ -21,7 +21,11 @@ import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { Db } from "@/db/client";
 import { loadEntitySections } from "@/classify/entity-description";
 import { loadLlmReviewBaselines, newSinceReview } from "@/classify/review-baseline";
-import { EMPTY_PROFILE_SECTION_NOTE, ENRICH_SECTION_LABELS, LIBRARY_PROSE_RULE_LINES, PROFILE_REFRESH_CHANGES_LINE, profileSectionSchema } from "@/notes/prompts";
+import {
+  EMPTY_PROFILE_SECTION_NOTE, ENRICH_SECTION_LABELS, LIBRARY_PROSE_RULE_LINES, PROFILE_REFRESH_CHANGES_LINE,
+  libraryRoundNoChangeLine, libraryRoundSchema, libraryRoundWhy, profileSectionSchema,
+} from "@/notes/prompts";
+import { OTHER_AREA } from "@/institutions/position-words";
 import { emptyOpenSectionKeys } from "@/classify/section-write";
 import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
 import { institutionTrajectory } from "@/institutions/trajectory";
@@ -31,15 +35,16 @@ import { institutionFamily, libraryMembersOf } from "@/institutions/family";
 import { VIA_RANK } from "@/institutions/display";
 import { aliasOccurrences, isUnused } from "@/institutions/occurrences";
 import { loadPaperAnchors } from "@/anchors/load";
-import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { flowsOf, institutionMovements, moversByPair, type InstitutionMove } from "@/institutions/movement";
 import type { InstitutionTarget, ProfileTarget, PromoteTarget } from "./select";
 import { cmpStr } from "@/lib/cmp";
 import { yearStr } from "@/lib/year";
 import { fmtYmd } from "@/app/format-time";
 
-/** 기관 프로필 프롬프트 버전 — entity_revisions.passDVersion에 실린다(저자 AUTHOR_PROFILE_VERSION 'ap1' 동형). */
-export const INSTITUTION_PROFILE_VERSION = "ip1";
+/** 기관 프로필 프롬프트 버전 — entity_revisions.passDVersion에 실린다(저자 AUTHOR_PROFILE_VERSION 동형).
+ *  ip2(2026-12-02): 글 규율(2026-11-27 LIBRARY_PROSE_RULE_LINES) · 재료 표 머리 이름을 화면 말로 · 기관의 서재 논문 한 벌(계열). 상향은 프로필을
+ *  다시 묻지 않는다 — 다시 쓰는 것은 옛 버전으로 쓴 "내 서재에서" 중 규율 판정(libraryProseProblems)에 걸리는 글 하나뿐이다(select.ts library 버킷). */
+export const INSTITUTION_PROFILE_VERSION = "ip2";
 /** 기존 기관 목록 상한(§5.3) — 이 수 이하면 기존 기관 전부를 싣는다(11-16 실DB 499곳 · 한 줄 평균 약 52자 — 전부 약 26KB). 넘으면 표기마다 이름이 닮은
  *  기존 기관과 상위가 될 기관(산하를 둔 기관)만 싣고 나머지는 수만 적는다. 옛 상한 200은 slug 순 앞 200곳만 실어 목록 밖 기관과 같은 이름의 새 기관을
  *  33번 만들게 했다(same-name.ts 머리주석). */
@@ -138,14 +143,14 @@ async function buildPromotePrompt(db: Db, target: PromoteTarget): Promise<string
 /** 서재 논문·연도×영역 궤적·상위 저자·유입·유출(로컬 증거 — usage의 근거) — 프로필 프롬프트와 내 서재에서 짧은 회차가 같은 재료를 쓴다. */
 async function libraryMaterial(db: Db, id: string) {
   // ② 결정론 스냅샷·궤적·서재 논문(T3). 앵커 로더는 1회 — 스냅샷(byYearArea)과 궤적이 같은 view를 본다(앵커 묶음).
-  //    궤적 키는 anchorId(R17)라 프롬프트엔 **이름**으로 싣는다(uuid는 모델에게 뜻이 없다) — 잔여는 RESIDUAL_ANCHOR.name.
+  //    궤적 키는 anchorId(R17)라 프롬프트엔 **이름**으로 싣는다(uuid는 모델에게 뜻이 없다) — 앵커 밖 논문은 OTHER_AREA("그 밖의 영역" — 화면 말).
   //    기관 전량·별칭 원장도 1회(감사 A76) — 궤적·스냅샷·이동이 나눠 쓰고, 스냅샷은 궤적을 다시 계산하지 않는다.
   const anchorView = await loadPaperAnchors(db);
   const institutionCtx = await loadInstitutionContext(db);
   const traj = await institutionTrajectory(db, id, anchorView, institutionCtx);
   const snap = await computeInstitutionSnapshot(db, id, anchorView, { ...institutionCtx, trajectory: traj });
   const anchorNameOf = new Map(anchorView.anchors.map((a) => [a.id, a.name] as const));
-  const areaLabel = (key: string) => anchorNameOf.get(key) ?? RESIDUAL_ANCHOR.name;
+  const areaLabel = (key: string) => anchorNameOf.get(key) ?? OTHER_AREA; // 앵커 밖 논문 — 화면 말(해마다 막대 범례와 같은 이름 · "잔여"는 글로 샜다)
   const byYear = new Map<string, { label: string; count: number }[]>();
   for (const c of traj) byYear.set(c.year, [...(byYear.get(c.year) ?? []), { label: areaLabel(c.area), count: c.count }]);
   const trajBlock = byYear.size === 0 ? "(없음)" : [...byYear.entries()].sort(([a], [b]) => cmpStr(a, b))
@@ -236,7 +241,7 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
       .orderBy(desc(entityRevisions.createdAt)).limit(1);
     const seen = new Set(last?.reviewed ?? []);
     const newLib = lib.filter((p) => !seen.has(p.id)).map((p) => p.title?.trim() || "(제목 없음)");
-    refreshBlock = ["## 마지막 프로필 갱신 이후 달라진 것(결정론)", diffLine,
+    refreshBlock = ["## 마지막 프로필 갱신 뒤 달라진 것", diffLine,
       newLib.length > 0 ? `서재 신규 논문: ${newLib.join(" · ")}` : "서재 신규 논문: (없음)"].join("\n");
   }
 
@@ -261,13 +266,13 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
       ...(lockedKeys.length > 0 ? [`- 잠긴 절(${lockedKeys.join(", ")})은 출력에 넣지 마라 — 넣어도 버려진다.`] : []),
     ].join("\n"),
     `출력 형식(JSON): ${schema}`,
-    `# 기관: ${row.name} (slug: ${row.slug}) — 서재 ${snap.paperCount}편 · 저자 ${snap.authorCount}명 · 최근 연도 ${snap.latestYear ?? "미상"}`,
-    `## institutions 행(로컬)\n${headBlock}`,
-    `## 서재 논문 ${lib.length}편(로컬 — 결정론)\n${libBlock}`,
-    `## 연도×영역 궤적\n${trajBlock}`,
+    `# 기관: ${row.name} (slug: ${row.slug}) — 서재 논문 ${snap.paperCount}편 · 최근 연도 ${snap.latestYear ?? "미상"}`,
+    `## 기관 정보\n${headBlock}`,
+    `## 서재 논문 ${lib.length}편\n${libBlock}`,
+    `## 해마다 영역\n${trajBlock}`,
     `## 상위 저자\n${topBlock}`,
-    `## 유입(다른 기관 → 이 기관)\n${inboundBlock}`,
-    `## 유출(이 기관 → 다른 기관)\n${outboundBlock}`,
+    `## 오간 사람 — 다른 기관에서 옮겨 온 사람\n${inboundBlock}`,
+    `## 오간 사람 — 다른 기관으로 옮겨 간 사람\n${outboundBlock}`,
     `# 현재 절\n${sectionBlock}`,
     ...(refreshBlock ? [refreshBlock] : []),
     "이제 위 출력 형식의 JSON만 출력하라.",
@@ -288,8 +293,9 @@ async function buildLibraryPrompt(db: Db, target: ProfileTarget): Promise<string
   const freshTitles = lib.filter((p) => fresh.has(p.id)).map((p) => p.title?.trim() || "(제목 없음)");
   const cur = (await loadEntitySections(db, "institution", [row.id])).get(row.id)?.usage;
   const label = ENRICH_SECTION_LABELS.institution.usage;
+  const problems = target.ruleProblems ?? []; // 지금 글이 어긴 규율(select — 옛 프롬프트 버전 글만)
   return [
-    `너는 개인 논문 서재의 기관 페이지를 관리한다. 아래 기관의 "${label}" 절 하나만 지금 서재에 맞게 다시 써라 — 마지막 검토 뒤 서재에 이 기관의 논문이 더 들어왔다. JSON으로만 출력(설명·서문 금지).`,
+    `너는 개인 논문 서재의 기관 페이지를 관리한다. 아래 기관의 "${label}" 절 하나만 지금 서재에 맞게 다시 써라 — ${libraryRoundWhy(freshTitles.length, problems, "기관")}. JSON으로만 출력(설명·서문 금지).`,
     [
       "## 규율",
       "- usage의 재료는 아래 서재 논문·해마다 영역·상위 저자·오간 사람이다.",
@@ -297,16 +303,16 @@ async function buildLibraryPrompt(db: Db, target: ProfileTarget): Promise<string
       "- 웹 검색을 쓰지 마라. 설립·상위 조직·연구 분야는 이 절의 일이 아니다(다른 절이 맡는다).",
       "- 문장마다 출처 유형을 괄호로 표기하라(서재 논문). 근거 없는 서술은 쓰지 마라.",
       KOREAN_RULE_LINE,
-      "- 지금 글이 새 논문까지 맞게 말하고 위 규율도 지키면 \"no_change\"다 — 규율을 어긴 글(수·해마다 목록·화면에 쓰지 않는 말)은 새로 써라.",
+      libraryRoundNoChangeLine(problems),
     ].join("\n"),
-    `출력 형식(JSON): {"sections": {"usage": {"text": string, "reason": string} | "no_change"}}`,
-    `# 기관: ${row.name} (slug: ${row.slug}) — 서재 ${snap.paperCount}편 · 저자 ${snap.authorCount}명 · 최근 연도 ${snap.latestYear ?? "미상"}`,
-    `## 서재 논문 ${lib.length}편(로컬 — 결정론)\n${libBlock}`,
+    libraryRoundSchema(problems),
+    `# 기관: ${row.name} (slug: ${row.slug}) — 서재 논문 ${snap.paperCount}편 · 최근 연도 ${snap.latestYear ?? "미상"}`,
+    `## 서재 논문 ${lib.length}편\n${libBlock}`,
     `## 마지막 검토 뒤 서재에 들어온 논문: ${freshTitles.length > 0 ? freshTitles.join(" · ") : "(없음)"}`,
-    `## 연도×영역 궤적\n${trajBlock}`,
+    `## 해마다 영역\n${trajBlock}`,
     `## 상위 저자\n${topBlock}`,
-    `## 유입(다른 기관 → 이 기관)\n${inboundBlock}`,
-    `## 유출(이 기관 → 다른 기관)\n${outboundBlock}`,
+    `## 오간 사람 — 다른 기관에서 옮겨 온 사람\n${inboundBlock}`,
+    `## 오간 사람 — 다른 기관으로 옮겨 간 사람\n${outboundBlock}`,
     `# 지금 글\n## usage — ${label}${cur ? ` (작성일 ${fmtYmd(cur.updatedAt)})\n${cur.text}` : "\n(아직 없음)"}`,
     "이제 위 출력 형식의 JSON만 출력하라.",
   ].join("\n\n");

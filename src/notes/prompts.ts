@@ -337,13 +337,49 @@ export const INSTITUTION_SECTION_LABEL: Record<SectionKey, string> = {
  * 화면에 쓰지 않는 말은 §17.1 용어집이 걷은 말과 프롬프트 재료 표의 머리 이름이다(모델이 머리 이름을 글에 옮겼다).
  */
 export const LIBRARY_PROSE_AVOID_WORDS = ["로컬", "궤적", "유입", "유출", "잔여", "영역 분류", "첫 쪽", "바이라인", "결정론"] as const;
+/** "내 서재에서" 글의 길이 상한(자 — JS 문자열 길이, 한글 한 자 = 1). 규율 줄과 규율 판정(libraryProseProblems)이 같은 수를 쓴다. */
+export const LIBRARY_PROSE_MAX_CHARS = 500;
 export const LIBRARY_PROSE_RULE_LINES: readonly string[] = [
-  "- usage(내 서재에서)는 페이지 머리에 그대로 서는 읽는 글이다 — 3~5문장, 500자 안쪽으로 써라.",
+  `- usage(내 서재에서)는 페이지 머리에 그대로 서는 읽는 글이다 — 3~5문장, ${LIBRARY_PROSE_MAX_CHARS}자 안쪽으로 써라.`,
   // 서재 재료만(2026-11-27): 저자 첫 프로필 회차엔 이 줄이 없어 437편 중 18편이 홈페이지·S2·소속 페이지를 함께 달았다(기관은 92편 전부 서재 논문만).
   "- usage는 아래 서재 재료만을 근거로 쓴다 — 출처 괄호는 (서재 논문)뿐이다. 홈페이지·소속 페이지·S2의 사실(소속·직위·경력)은 소개(definition)의 몫이다.",
   "- 편수·사람 수·해마다 몇 편 같은 수와, 논문을 해마다 늘어놓는 목록은 쓰지 마라(페이지의 막대·목록·표가 보인다). 연구 줄기와 대표 논문 몇 편, 그 안에서 맡은 자리를 말하라.",
   `- 다음 말은 화면에 쓰지 않는다: ${LIBRARY_PROSE_AVOID_WORDS.join(" · ")} — 아래 재료 표의 머리 이름을 글에 옮기지 마라.`,
 ];
+
+/**
+ * 지금 글이 글 규율을 어기는 곳(2026-12-02 — 사용자 "1번 다시 쓰는 건 진행하면 되는데"): 결정론으로 잴 수 있는 둘 — 길이 상한 · 화면에 쓰지 않는 말.
+ * 저자·기관 검증기의 다시 쓰기 선별(규율이 생기기 전 프롬프트 버전으로 쓴 글 중 여기 걸리는 것 — select.ts)과 짧은 회차 프롬프트(어긴 곳을 적어
+ * 준다)가 이 판정 하나를 읽는다. 빈 배열이면 지킨 글. 실측(2026-12-02): 규율 전 글 중 저자 81 · 기관 58편이 걸렸고, 새 논문이 붙지 않아 남아 있었다.
+ */
+export function libraryProseProblems(text: string): string[] {
+  const problems: string[] = [];
+  const n = text.trim().length;
+  if (n > LIBRARY_PROSE_MAX_CHARS) problems.push(`${n.toLocaleString("en-US")}자 — ${LIBRARY_PROSE_MAX_CHARS}자를 넘는다`);
+  const words = LIBRARY_PROSE_AVOID_WORDS.filter((w) => text.includes(w));
+  if (words.length > 0) problems.push(`화면에 쓰지 않는 말 — ${words.join(" · ")}`);
+  return problems;
+}
+
+/** 짧은 회차(내 서재에서만)가 이번에 다시 쓰는 까닭 — 프롬프트 첫 줄 꼬리. 새 논문 · 규율을 어긴 글(둘 다일 수 있다). */
+export function libraryRoundWhy(freshCount: number, problems: readonly string[], who: "저자" | "기관"): string {
+  return [
+    ...(freshCount > 0 ? [`마지막 검토 뒤 서재에 이 ${who}의 논문이 더 들어왔다`] : []),
+    ...(problems.length > 0 ? ["지금 글이 글 규율을 어긴다"] : []),
+  ].join(" · ");
+}
+
+/** 짧은 회차의 no_change 규칙 줄 — 규율을 어긴 글이면 어긴 곳을 적고 no_change를 받지 않는다(파서도 같은 조건으로 빈손 — 팩토리 ctx.mustRewrite). */
+export function libraryRoundNoChangeLine(problems: readonly string[]): string {
+  return problems.length > 0
+    ? `- 지금 글은 글 규율을 어긴다: ${problems.join(" · ")} — 이번에는 "no_change"를 받지 않는다. 규율대로 새로 써라.`
+    : '- 지금 글이 새 논문까지 맞게 말하고 위 규율도 지키면 "no_change"다 — 규율을 어긴 글(수·해마다 목록·화면에 쓰지 않는 말)은 새로 써라.';
+}
+
+/** 짧은 회차의 출력 꼴 — 규율을 어긴 글이면 본문만. */
+export function libraryRoundSchema(problems: readonly string[]): string {
+  return `출력 형식(JSON): {"sections": {"usage": {"text": string, "reason": string}${problems.length > 0 ? "" : ' | "no_change"'}}}`;
+}
 
 /**
  * 저자·기관 프로필 회차의 빈 칸(2026-12-02 — 사용자 "바꿀 것 없음이야 찾을 수 없음이야. 처음 쓰는 건데 바꿀 것 없음이 이상한데?"):

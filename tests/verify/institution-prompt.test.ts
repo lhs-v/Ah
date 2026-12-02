@@ -150,7 +150,7 @@ describe("buildInstitutionPrompt — initial/refresh", () => {
       { entityKind: "institution", entityId: a.id, sectionKey: "usage", text: "옛 궤적", actor: "llm" },
     ]);
     const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "initial"));
-    for (const s of ["Google DeepMind", "상위: Google", "DeepMind, Google DeepMind (지금 쓰이지 않는 옛 표기 1개 제외)", "deepmind-p0", "NeurIPS", "## 연도×영역 궤적", "## 상위 저자", "## 유입", "## 유출", "[잠김]", "사용자가 쓴 소개", "잠긴 절(definition)은 출력에 넣지 마라", "옛 궤적"]) expect(p).toContain(s);
+    for (const s of ["Google DeepMind", "상위: Google", "DeepMind, Google DeepMind (지금 쓰이지 않는 옛 표기 1개 제외)", "deepmind-p0", "NeurIPS", "## 해마다 영역", "## 상위 저자", "## 오간 사람 — 다른 기관에서 옮겨 온 사람", "## 오간 사람 — 다른 기관으로 옮겨 간 사람", "[잠김]", "사용자가 쓴 소개", "잠긴 절(definition)은 출력에 넣지 마라", "옛 궤적"]) expect(p).toContain(s);
     expect(p).not.toContain("DeepMind Technologies (S2)");
     expect(p).toContain("어떤 곳인가"); // ENRICH_SECTION_LABELS.institution = INSTITUTION_SECTION_LABEL(T1) 단일 원천
     expect(p).toContain('"usage": {"text": string, "reason": string} | "no_change"');
@@ -181,8 +181,9 @@ describe("buildInstitutionPrompt — initial/refresh", () => {
     // lee: Research → Google(계열 안 — 유입 아님) → 현재 OpenAI(꼬리 — 유출)
     await column("lee", [["2019-01-01", "Google Research"], ["2020-01-01", "Google"]], "OpenAI");
     const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "initial" && x.slug === "google"));
-    expect(p).toContain("## 유입(다른 기관 → 이 기관)\n- OpenAI: 1명(kim)\n\n");
-    expect(p).toContain("## 유출(이 기관 → 다른 기관)\n- OpenAI: 2명(kim, lee)\n\n");
+    // 머리 이름은 화면 말(2026-12-02 — "유입·유출"이 글로 샜다 · tests/verify/rule-rewrite.test.ts).
+    expect(p).toContain("## 오간 사람 — 다른 기관에서 옮겨 온 사람\n- OpenAI: 1명(kim)\n\n");
+    expect(p).toContain("## 오간 사람 — 다른 기관으로 옮겨 간 사람\n- OpenAI: 2명(kim, lee)\n\n");
     expect(p).not.toContain("- Google Research: "); // 옛 규칙은 lee의 Research → Google을 Google의 유입으로 셌다
   });
   it("서재 논문 줄 — via paper_byline·paper_org 링크는 저자 수(0명) 대신 원천을 적는다(§15.2 — 첫 쪽 바이라인 · 논문 단위 기관)", async () => {
@@ -206,12 +207,12 @@ describe("buildInstitutionPrompt — initial/refresh", () => {
     await db.insert(entityRevisions).values({ entityKind: "institution", entityId: a.id, sectionKey: "definition", action: "create", after: "이전 소개 본문", reviewedPaperIds: a.paperIds.slice(0, 2), passDVersion: INSTITUTION_PROFILE_VERSION, actor: "llm" });
     const [third] = await db.select({ title: papers.title }).from(papers).where(eq(papers.id, a.paperIds[2]));
     const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "refresh"));
-    expect(p).toContain("## 마지막 프로필 갱신 이후 달라진 것(결정론)");
+    expect(p).toContain("## 마지막 프로필 갱신 뒤 달라진 것");
     expect(p).toContain(formatInstitutionDiff(diffInstitutionSnapshots(base, now)) || "지표 변화 없음");
     expect(p).toContain(`서재 신규 논문: ${third.title}`);
     expect(p).toContain("이전 소개 본문"); expect(p).toContain("2026-08-01");
     expect(p).toContain('"changes": [string]');
-    expect(INSTITUTION_PROFILE_VERSION).toBe("ip1");
+    expect(INSTITUTION_PROFILE_VERSION).toBe("ip2"); // ip2(2026-12-02): 글 규율·재료 머리 화면 말·서재 논문 한 벌 — 규율을 어긴 옛 내 서재에서만 한 번 다시 쓴다
   });
   it("궤적 줄은 앵커 **이름**으로 싣는다 — anchorId(uuid)·'residual' 키는 프롬프트에 없다(앵커 묶음)", async () => {
     const g = await seedLibraryInstitution(db, "google", { name: "Google", papers: 0 });

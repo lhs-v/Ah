@@ -15,7 +15,10 @@ import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { Db } from "@/db/client";
 import { loadEntitySections } from "@/classify/entity-description";
 import { loadLlmReviewBaselines, newSinceReview } from "@/classify/review-baseline";
-import { EMPTY_PROFILE_SECTION_NOTE, ENRICH_SECTION_LABELS, LIBRARY_PROSE_RULE_LINES, PROFILE_REFRESH_CHANGES_LINE, profileSectionSchema } from "@/notes/prompts";
+import {
+  EMPTY_PROFILE_SECTION_NOTE, ENRICH_SECTION_LABELS, LIBRARY_PROSE_RULE_LINES, PROFILE_REFRESH_CHANGES_LINE,
+  libraryRoundNoChangeLine, libraryRoundSchema, libraryRoundWhy, profileSectionSchema,
+} from "@/notes/prompts";
 import { emptyOpenSectionKeys } from "@/classify/section-write";
 import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
 import { CURRENT_AFFILIATION_SOURCES, loadAuthorObservations, observationAffiliationSource } from "@/institutions/relations";
@@ -43,8 +46,10 @@ export const KOREAN_RULE_LINE = "- 한국어 문장으로 쓰되 영어 고유�
  *  상향은 자동 재큐잉을 만들지 않는다(결정 5 — 다음 refresh 프롬프트에만 반영).
  *  ap2(2026-11-16): currentAffiliation이 이름 한 줄에서 { name, url, quote, asOf } | null로 — 그 소속을 적은 페이지·문장·날짜를 받고
  *  적기 전에 그 페이지에서 문장을 확인한다(저자 스펙 §16). 출처 없이 적힌 옛 값(ap1 회차) 94건은 scripts/request-affiliation-reverify.ts가
- *  갱신 요청으로 다시 묻는다(재큐잉은 버전 상향이 아니라 그 스크립트의 일). */
-export const AUTHOR_PROFILE_VERSION = "ap2";
+ *  갱신 요청으로 다시 묻는다(재큐잉은 버전 상향이 아니라 그 스크립트의 일).
+ *  ap3(2026-12-02): 글 규율(2026-11-27 LIBRARY_PROSE_RULE_LINES) · 재료 표 머리 이름을 화면 말로 · 빈 칸은 본문 또는 not_found. 상향은 프로필을 다시
+ *  묻지 않는다 — 다시 쓰는 것은 옛 버전으로 쓴 "내 서재에서" 중 규율 판정(libraryProseProblems)에 걸리는 글 하나뿐이다(select.ts 버킷 5). */
+export const AUTHOR_PROFILE_VERSION = "ap3";
 
 /** 재료 "현 소속" 줄 — 캐시 값과 그 값을 세운 관찰의 출처(현 소속 출처 관찰 중 최신 = 캐시가 고른 것 · 같은 정렬). */
 async function currentAffiliationLine(db: Db, authorId: string, cached: string | null): Promise<string> {
@@ -165,7 +170,7 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
       .orderBy(desc(entityRevisions.createdAt)).limit(1);
     const seen = new Set(last?.reviewed ?? []);
     const newLib = lib.filter((p) => !seen.has(p.id)).map((p) => p.title?.trim() || "(제목 없음)");
-    refreshBlock = ["## 마지막 프로필 갱신 이후 달라진 것(결정론)", diffLine,
+    refreshBlock = ["## 마지막 프로필 갱신 뒤 달라진 것", diffLine,
       newLib.length > 0 ? `서재 신규 논문: ${newLib.join(" · ")}` : "서재 신규 논문: (없음)"].join("\n");
   }
 
@@ -196,10 +201,10 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
     ].join("\n"),
     `출력 형식(JSON): ${schema}`,
     `# 저자: ${row.name} (slug: ${target.slug}) — 서재 ${target.libraryPaperCount}편`,
-    `## authors 행(로컬)\n${authorBlock}`,
-    `## 서재 논문 ${lib.length}편(로컬 — 결정론)\n${libBlock}\n서재 공저자 상위 ${MAX_COAUTHORS}: ${coBlock}`,
-    `## S2 프로필 스냅샷(로컬 — 주간 수확)\n${snapBlock}`,
-    `## 결정론 겹침\n${overlapLine}`,
+    `## 저자 정보\n${authorBlock}`,
+    `## 서재 논문 ${lib.length}편\n${libBlock}\n서재 공저자 상위 ${MAX_COAUTHORS}: ${coBlock}`,
+    `## S2 프로필(받아 온 것)\n${snapBlock}`,
+    `## 서재 논문과 S2 논문 목록의 겹침\n${overlapLine}`,
     `## 이상 신호\n${anomalyBlock}`,
     `# 현재 절\n${sectionBlock}`,
     ...(refreshBlock ? [refreshBlock] : []),
@@ -221,8 +226,9 @@ export async function buildLibraryPrompt(db: Db, target: AuthorTarget): Promise<
   const freshTitles = lib.filter((p) => fresh.has(p.id)).map((p) => p.title?.trim() || "(제목 없음)");
   const cur = (await loadEntitySections(db, "author", [target.authorId])).get(target.authorId)?.usage;
   const label = ENRICH_SECTION_LABELS.author.usage;
+  const problems = target.ruleProblems ?? []; // 지금 글이 어긴 규율(select — 옛 프롬프트 버전 글만)
   return [
-    `너는 개인 논문 서재의 저자 페이지를 관리한다. 아래 저자의 "${label}" 절 하나만 지금 서재에 맞게 다시 써라 — 마지막 검토 뒤 서재에 이 저자의 논문이 더 들어왔다. JSON으로만 출력(설명·서문 금지).`,
+    `너는 개인 논문 서재의 저자 페이지를 관리한다. 아래 저자의 "${label}" 절 하나만 지금 서재에 맞게 다시 써라 — ${libraryRoundWhy(freshTitles.length, problems, "저자")}. JSON으로만 출력(설명·서문 금지).`,
     [
       "## 규율",
       "- 이 절은 이 저자가 내 서재에 어떻게 들어와 있는가다 — 재료는 아래 서재 논문 표(제목·해·저자 순번·그 논문에 적힌 소속)와 서재 공저자다.",
@@ -230,11 +236,11 @@ export async function buildLibraryPrompt(db: Db, target: AuthorTarget): Promise<
       "- 문장마다 출처 유형을 괄호로 표기하라(서재 논문). 근거 없는 서술은 쓰지 마라.",
       ...LIBRARY_PROSE_RULE_LINES,
       KOREAN_RULE_LINE,
-      "- 지금 글이 새 논문까지 맞게 말하고 위 규율도 지키면 \"no_change\"다 — 규율을 어긴 글(수·해마다 목록·화면에 쓰지 않는 말)은 새로 써라.",
+      libraryRoundNoChangeLine(problems),
     ].join("\n"),
-    `출력 형식(JSON): {"sections": {"usage": {"text": string, "reason": string} | "no_change"}}`,
+    libraryRoundSchema(problems),
     `# 저자: ${row.name} (slug: ${target.slug}) — 서재 ${target.libraryPaperCount}편`,
-    `## 서재 논문 ${lib.length}편(로컬 — 결정론)\n${libBlock}\n서재 공저자 상위 ${MAX_COAUTHORS}: ${coBlock}`,
+    `## 서재 논문 ${lib.length}편\n${libBlock}\n서재 공저자 상위 ${MAX_COAUTHORS}: ${coBlock}`,
     `## 마지막 검토 뒤 서재에 들어온 논문: ${freshTitles.length > 0 ? freshTitles.join(" · ") : "(없음)"}`,
     `# 지금 글\n## usage — ${label}${cur ? ` (작성일 ${fmtYmd(cur.updatedAt)})\n${cur.text}` : "\n(아직 없음)"}`,
     "이제 위 출력 형식의 JSON만 출력하라.",
@@ -290,7 +296,7 @@ export async function buildAffiliationPrompt(db: Db, target: AuthorTarget): Prom
     ].join("\n"),
     `출력 형식(JSON): {${AFFILIATION_SCHEMA}}`,
     `# 저자: ${row.name} (slug: ${target.slug}) — 서재 ${target.libraryPaperCount}편`,
-    `## 알려진 것(로컬)\n${knownBlock}`,
+    `## 알려진 것\n${knownBlock}`,
     `## 서재 논문의 최근 첫 쪽 소속(그 논문 당시 소속 — 지금 소속의 출처가 아니다)\n${hintBlock}`,
     `## 지난 확인\n${lastBlock}`,
     "이제 위 출력 형식의 JSON만 출력하라.",
