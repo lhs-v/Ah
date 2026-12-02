@@ -591,17 +591,81 @@ describe("harvestAuthorProfiles — Top ∪ 서재 3편+ · 묶음 수확(2026-1
     expect(got.profileSnapshot?.fetchedAt).toBe(got.authorFetchedAt!.toISOString());
   });
 
-  it("아는 논문 수 합이 15,000을 넘으면 묶음을 나눈다 · 한 묶음이 던지면(일시) 그 묶음만 시각을 안 찍고 다른 묶음은 그대로 — 반환은 실제 갱신 수", async () => {
+  /** 한 명씩 묶음이 되는 저자들(아는 논문 8,000편 — 둘이면 15,000을 넘는다), 회차 순서를 이름 순으로 고정(a가 가장 오래됨). */
+  async function seedBigOrdered(db: Awaited<ReturnType<typeof createTestDb>>, names: string[]) {
+    const as = await seedShelf(db, names, 3);
+    const stamps = new Map<string, number>();
+    for (const [i, a] of as.entries()) {
+      const at = new Date(Date.now() - (30 - i) * 86_400_000);
+      stamps.set(a.name, at.getTime());
+      await db.update(authors).set({ paperCount: 8000, authorFetchedAt: at }).where(eq(authors.id, a.id));
+    }
+    const fetchedAt = async (name: string) =>
+      (await db.select().from(authors).where(eq(authors.name, name)))[0].authorFetchedAt!.getTime();
+    return { stamps, fetchedAt };
+  }
+
+  it("아는 논문 수 합이 15,000을 넘으면 묶음을 나눈다 · 한 묶음이 던지면 그 묶음만 시각을 안 찍고 다른 묶음은 그대로 — 회차 끝에 한 번 더 보내도 던지면 그대로(다음 회차 머리) · 다시 보내기는 한 번뿐 · 반환은 실제 갱신 수", async () => {
     const db = await createTestDb();
-    const as = await seedShelf(db, ["big-a", "big-b", "big-c"], 3);
-    for (const a of as) await db.update(authors).set({ paperCount: 8000 }).where(eq(authors.id, a.id)); // 8,000 + 8,000 > 15,000 → 한 명씩
+    const { stamps, fetchedAt } = await seedBigOrdered(db, ["big-a", "big-b", "big-c"]);
     const f = authorDeps({ fail: (ids) => ids.includes("s2-big-b") });
     expect(await harvestAuthorProfiles(db, f.deps, 0)).toBe(2);
-    expect(f.calls.map((c) => c.length)).toEqual([1, 1, 1]);
-    const [b] = await db.select().from(authors).where(eq(authors.name, "big-b"));
-    expect(b.authorFetchedAt).toBeNull(); // 던진 묶음의 저자 — 다음 회차 머리에 다시 온다
-    const [c] = await db.select().from(authors).where(eq(authors.name, "big-c"));
-    expect(c.authorFetchedAt).toBeInstanceOf(Date);
+    expect(f.calls).toEqual([["s2-big-a"], ["s2-big-b"], ["s2-big-c"], ["s2-big-b"]]);
+    expect(await fetchedAt("big-b")).toBe(stamps.get("big-b")); // 던진 묶음의 저자 — 시각 그대로, 다음 회차 머리에 다시 온다
+    expect(await fetchedAt("big-c")).toBeGreaterThan(stamps.get("big-c")!);
+  });
+
+  it("회차 끝 다시 보내기(2026-12-02): 회차 첫 요청이 거절되면 그 묶음을 뒤 묶음을 다 보낸 뒤 한 번 더 — 통과하면 그 저자도 그날 받는다", async () => {
+    const db = await createTestDb();
+    const { stamps, fetchedAt } = await seedBigOrdered(db, ["big-a", "big-b", "big-c"]);
+    let n = 0;
+    const f = authorDeps({ fail: () => n++ === 0 }); // 회차의 첫 요청만 거절(11-30·12-01 회차·12-02 실험의 모양)
+    expect(await harvestAuthorProfiles(db, f.deps, 0)).toBe(3);
+    expect(f.calls).toEqual([["s2-big-a"], ["s2-big-b"], ["s2-big-c"], ["s2-big-a"]]);
+    for (const name of ["big-a", "big-b", "big-c"]) expect(await fetchedAt(name)).toBeGreaterThan(stamps.get(name)!);
+  });
+
+  it("회차 끝 다시 보내기는 회차의 마지막 요청이 통과했을 때만 — 마지막이 거절이면 S2가 아직 조이는 중이라 보내지 않는다", async () => {
+    const db = await createTestDb();
+    const { stamps, fetchedAt } = await seedBigOrdered(db, ["big-a", "big-b", "big-c"]);
+    const f = authorDeps({ fail: (ids) => !ids.includes("s2-big-a") }); // 첫 묶음만 통과, 뒤 둘은 거절
+    expect(await harvestAuthorProfiles(db, f.deps, 0)).toBe(1);
+    expect(f.calls).toEqual([["s2-big-a"], ["s2-big-b"], ["s2-big-c"]]);
+    expect(await fetchedAt("big-b")).toBe(stamps.get("big-b"));
+    expect(await fetchedAt("big-c")).toBe(stamps.get("big-c"));
+  });
+
+  it("회차 끝에 다시 보낸 묶음이 또 거절되면 거기서 그친다 — 남은 거절 묶음은 다음 회차 머리", async () => {
+    const db = await createTestDb();
+    const { stamps, fetchedAt } = await seedBigOrdered(db, ["big-a", "big-b", "big-c"]);
+    const f = authorDeps({ fail: (ids) => !ids.includes("s2-big-c") }); // a·b는 늘 거절, c만 통과
+    expect(await harvestAuthorProfiles(db, f.deps, 0)).toBe(1);
+    expect(f.calls).toEqual([["s2-big-a"], ["s2-big-b"], ["s2-big-c"], ["s2-big-a"]]);
+    expect(await fetchedAt("big-b")).toBe(stamps.get("big-b"));
+  });
+
+  it("마지막 S2 요청이 한 명 조회의 거절이어도 다시 보내지 않는다 — 한 명 조회도 S2가 지금 받아 주는지의 신호", async () => {
+    const db = await createTestDb();
+    const { stamps, fetchedAt } = await seedBigOrdered(db, ["big-a", "big-b"]);
+    let n = 0;
+    const f = authorDeps({
+      fail: () => n++ === 0,                                   // 첫 묶음(a) 거절
+      per: (id) => (id === "s2-big-b" ? null : H),             // b는 묶음이 답하지 않아 한 명 조회로
+      one: async () => { throw new Error("Semantic Scholar 429: slow"); },
+    });
+    expect(await harvestAuthorProfiles(db, f.deps, 0)).toBe(0);
+    expect(f.calls).toEqual([["s2-big-a"], ["s2-big-b"]]);
+    expect(await fetchedAt("big-a")).toBe(stamps.get("big-a"));
+  });
+
+  it("회차 끝 다시 보내기 전에 shouldStop(429 회로·종료 신호)이 서면 보내지 않는다", async () => {
+    const db = await createTestDb();
+    const { stamps, fetchedAt } = await seedBigOrdered(db, ["big-a", "big-b", "big-c"]);
+    let n = 0;
+    const f = authorDeps({ fail: () => n++ === 0 });
+    expect(await harvestAuthorProfiles(db, f.deps, 0, undefined, { shouldStop: () => f.calls.length >= 3 })).toBe(2);
+    expect(f.calls).toHaveLength(3);
+    expect(await fetchedAt("big-a")).toBe(stamps.get("big-a"));
   });
 
   it("묶음이 답하지 못한 id(합쳐진 옛 id)만 한 명씩 — 받으면 기록, 던지면(일시) 시각 없음 · 묶음이 답한 저자는 한 명 조회를 안 탄다", async () => {

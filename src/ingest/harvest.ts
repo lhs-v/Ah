@@ -257,7 +257,8 @@ export async function authorProfileTargets(db: Db): Promise<Map<string, string>>
  * 2호출이던 것을 `/author/batch` 한 번에 — chunkAuthorsForBatch가 id 100명·아는 논문 수 합 15,000편으로 나눈다. S2 관문(간격·프로세스 사이 잠금)은
  * 자동 상속 · 묶음 사이 paceMs). 받은 저자마다 한 UPDATE로 지표 3·s2 소속·홈페이지·author_fetched_at·profile_snapshot을 쓴다(부분 기록 없음).
  * 묶음이 답하지 못한 id(합쳐진 옛 id — S2가 묶음에서는 null, 한 명 조회에서는 합친 저자로 답한다)만 deps.one으로 한 명씩 다시 묻고, 거기서도 404면
- * 시도 시각만 찍는다. 묶음 요청이 던지면(일시 — 429·5xx·망) 그 묶음의 저자는 시각을 안 찍어 다음 회차 머리에 다시 온다(한 명씩으로 돌리지
+ * 시도 시각만 찍는다. 묶음 요청이 던지면(일시 — 429·5xx·망) 그 묶음은 뒤 묶음을 다 보낸 뒤 회차 끝에 한 번 더 보낸다(2026-12-02 —
+ * 회차의 마지막 요청이 통과했을 때만). 그래도 던지면 그 묶음의 저자는 시각을 안 찍어 다음 회차 머리에 다시 온다(한 명씩으로 돌리지
  * 않는다 — S2가 조이는 중이다). 3편 도달 자동 편입 = 매 실행의
  * count 계산(플래그 없음). **반환은 number(갱신 저자 수)** — 수확 잡 authors 회차(src/jobs/runners/harvest.ts)의 단위 수·
  * job-runs toSummary `{value}`·summarizeRun pick('value')가 이 형상에 묶여 있다.
@@ -302,15 +303,17 @@ export async function harvestAuthorProfiles(
       .where(eq(authors.id, id));
   };
   let updated = 0;
-  for (const chunk of chunkAuthorsForBatch(queue)) {
-    if (opts.shouldStop?.()) break; // 남은 저자는 다음 회차(러너의 S2 429 회로·종료 신호)
+  let lastOk = false; // 이 회차의 마지막 S2 요청이 통과했나 — 회차 끝 다시 보내기의 조건(S2가 지금 받아 주고 있을 때만)
+  /** 한 묶음 — 받은 저자를 쓰고, 묶음이 답하지 못한 id만 한 명씩. 묶음 요청이 던지면(일시 — 429·5xx·망) 아무것도 안 찍고 false. */
+  const harvestChunk = async (chunk: typeof queue): Promise<boolean> => {
     let got: Map<string, AuthorHarvest>;
     try {
       got = await deps.batch(chunk.map((t) => t.s2AuthorId));
+      lastOk = true;
     } catch {
-      // 일시 실패(429·5xx·망) — 이 묶음의 저자는 시각을 안 찍어 다음 회차 머리에 다시 온다. 다음 묶음으로.
+      lastOk = false;
       await pace();
-      continue;
+      return false;
     }
     const unanswered: typeof chunk = [];
     for (const t of chunk) {
@@ -327,7 +330,9 @@ export async function harvestAuthorProfiles(
       let h: AuthorHarvest | null;
       try {
         h = await deps.one(t.s2AuthorId);
+        lastOk = true;
       } catch {
+        lastOk = false;
         continue; // 일시 실패 — 시각을 안 찍는다(다음 회차 머리)
       }
       if (h) {
@@ -340,6 +345,22 @@ export async function harvestAuthorProfiles(
       }
     }
     await pace();
+    return true;
+  };
+  const rejected: (typeof queue)[] = [];
+  for (const chunk of chunkAuthorsForBatch(queue)) {
+    if (opts.shouldStop?.()) break; // 남은 저자는 다음 회차(러너의 S2 429 회로·종료 신호)
+    if (!(await harvestChunk(chunk))) rejected.push(chunk);
+  }
+  // 회차 끝 다시 보내기(2026-12-02) — 거절된 묶음은 뒤 묶음을 다 보낸 뒤 한 번 더. 회차의 첫 요청이 거절되고 뒤 요청은 통과하는 일이
+  // 잦았는데(11-30·12-01 회차 · 12-02 실험), 거절된 묶음(늘 한 번도 못 받은 저자 — 줄 맨 앞)이 다음 회차에도 첫 요청이 되어 같은 거절을
+  // 되풀이하며 회차 자리를 차지했다(38명 회차에 15자리). 마지막 요청이 통과했을 때(S2가 지금 받아 주고 있을 때)만, 묶음마다 한 번만 —
+  // 또 거절되면 거기서 그치고 남은 묶음은 지금처럼 다음 회차 머리.
+  if (lastOk) {
+    for (const chunk of rejected) {
+      if (opts.shouldStop?.()) break;
+      if (!(await harvestChunk(chunk))) break;
+    }
   }
   return updated;
 }

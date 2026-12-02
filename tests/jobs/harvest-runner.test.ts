@@ -177,6 +177,29 @@ describe("harvest runRound — 부분 실패는 partial(일시적인 것만)", (
     const b = await createHarvestRunners(throwing("bad json")).authors.runRound(ctxOf(NODB));
     expect([b.status, b.counters]).toEqual(["ok", { updated: 0, failed: 1, retries: 0 }]);
   });
+  it("authors — 회차 끝에 다시 보내 받은 묶음(같은 인자 호출이 뒤에 통과)은 일시 실패로 세지 않는다 · 다시 보낸 것도 던지면 그대로 센다(2026-12-02)", async () => {
+    const run = (failAlways: boolean) => {
+      let n = 0;
+      return fns({
+        authorDeps: {
+          batch: vi.fn(async (ids: readonly string[]) => {
+            if (ids[0] === "s2-a" && (failAlways || n++ === 0)) throw new Error("Semantic Scholar 429: x");
+            return new Map();
+          }),
+          one: vi.fn(async () => null),
+        },
+        // 실물처럼 묶음 실패를 삼키고, 회차 끝에 거절된 묶음을 한 번 더 보내는 목.
+        authors: vi.fn(async (_db: Db, deps: AuthorHarvestDeps) => {
+          for (const ids of [["s2-a"], ["s2-b"], ["s2-a"]]) await deps.batch(ids).catch(() => null);
+          return 0;
+        }),
+      });
+    };
+    const recovered = await createHarvestRunners(run(false)).authors.runRound(ctxOf(NODB));
+    expect([recovered.status, recovered.counters]).toEqual(["ok", { updated: 0, failed: 0, retries: 0 }]);
+    const still = await createHarvestRunners(run(true)).authors.runRound(ctxOf(NODB));
+    expect([still.status, still.counters.failed]).toEqual(["partial", 2]);
+  });
   it("스텝 전체가 던지면 failed — runRound는 던지지 않는다", async () => {
     const r = createHarvestRunners(fns({ cwcBatch: vi.fn(async () => { throw new Error("CWC 403: UA"); }) }));
     await expect(r.cwc.runRound(ctxOf(NODB))).resolves.toEqual({ status: "failed", unitCount: 0, counters: {}, error: "CWC 403: UA" });

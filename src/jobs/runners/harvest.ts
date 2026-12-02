@@ -237,12 +237,29 @@ export function s2Circuit(retries: () => number, limit: number = S2_429_CIRCUIT)
   return { guard, tripped: () => trippedAt != null, trippedAt: () => trippedAt };
 }
 /** deps 함수를 감싸 던져진 실패를 모은다 — 수확 함수가 개별 실패를 삼키는 자리(s2 fill·authors)에서
- *  러너가 일시 실패를 볼 유일한 창이다. 예외는 그대로 다시 던진다(수확 함수의 격리 동작 무변). */
+ *  러너가 일시 실패를 볼 유일한 창이다. 예외는 그대로 다시 던진다(수확 함수의 격리 동작 무변).
+ *  같은 인자의 호출이 뒤에 통과하면 그 실패는 뺀다(2026-12-02 — 저자 수확의 회차 끝 다시 보내기: 받은 저자를 일시 실패로 세면
+ *  다 받은 회차가 partial로 보인다). S2 조임은 counters.retries에 그대로 남는다. */
 function failureWatcher() {
   const errors: string[] = [];
+  const failedBy = new Map<string, string>(); // 호출 인자(JSON) → 그 실패
   const watch = <A extends unknown[], R>(f: (...a: A) => Promise<R>) =>
     async (...a: A): Promise<R> => {
-      try { return await f(...a); } catch (e) { errors.push(String(e).slice(0, 200)); throw e; }
+      const key = JSON.stringify(a);
+      try {
+        const out = await f(...a);
+        const recovered = failedBy.get(key);
+        if (recovered !== undefined) {
+          errors.splice(errors.indexOf(recovered), 1);
+          failedBy.delete(key);
+        }
+        return out;
+      } catch (e) {
+        const msg = String(e).slice(0, 200);
+        errors.push(msg);
+        failedBy.set(key, msg);
+        throw e;
+      }
     };
   return { errors, watch };
 }
