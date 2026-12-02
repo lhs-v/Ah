@@ -3,7 +3,9 @@ import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { papers, ingestJobs } from "@/db/schema";
 import { CORPUS } from "@/corpus/entries";
-import { seedCorpus } from "@/corpus/seed";
+import { seedCorpus, seedCorpusOnBoot } from "@/corpus/seed";
+import fs from "node:fs";
+import path from "node:path";
 
 describe("seedCorpus", () => {
   it("코퍼스를 external 논문으로 만들고 fetch_pdf를 큐잉한다", async () => {
@@ -68,5 +70,49 @@ describe("seedCorpus", () => {
     await seedCorpus(db); // 재실행
     const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "fetch_pdf"));
     expect(jobs.length).toBe(CORPUS.length);
+  });
+});
+
+// 2026-12-02 사용자 "1번 2번 진행해주고 2번은 관련해서 설치할 때 물어볼 수 있게" — 부팅 시드는 서재가 비었을 때 한 번만(지운 시드 논문이
+// 다음 기동에 되살아나지 않는다) · `.env.local`의 SEED_CORPUS=off면 넣지 않는다(설치 때 묻는다 — docs/INSTALL.md 2.2).
+describe("seedCorpusOnBoot — 빈 서재에 한 번만 · 끄기", () => {
+  it("빈 서재면 코퍼스를 넣는다", async () => {
+    const db = await createTestDb();
+    expect(await seedCorpusOnBoot(db, {})).toBe("seeded");
+    expect(await db.select().from(papers)).toHaveLength(CORPUS.length);
+  });
+
+  it("논문이 하나라도 있으면 넣지 않는다 — 지운 시드 논문은 다음 기동에 되살아나지 않는다", async () => {
+    const db = await createTestDb();
+    await seedCorpusOnBoot(db, {});
+    await db.delete(papers).where(eq(papers.arxivId, CORPUS[0].arxivId));
+    expect(await seedCorpusOnBoot(db, {})).toBe("not_empty");
+    expect(await db.select().from(papers).where(eq(papers.arxivId, CORPUS[0].arxivId))).toHaveLength(0);
+    expect(await db.select().from(papers)).toHaveLength(CORPUS.length - 1);
+  });
+
+  it("사람이 넣은 논문만 있어도(덤프로 옮긴 서재 등) 넣지 않는다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ title: "내 논문", arxivId: "2501.00001" });
+    expect(await seedCorpusOnBoot(db, {})).toBe("not_empty");
+    expect(await db.select().from(papers)).toHaveLength(1);
+  });
+
+  it("SEED_CORPUS=off(0·false·no — 대소문자 무관)면 빈 서재여도 넣지 않는다 · 그 밖의 값과 빈 값은 넣는다", async () => {
+    for (const v of ["off", "OFF", "0", "false", "no"]) {
+      const db = await createTestDb();
+      expect(await seedCorpusOnBoot(db, { SEED_CORPUS: v })).toBe("off");
+      expect(await db.select().from(papers)).toHaveLength(0);
+    }
+    for (const v of ["on", "1", "", undefined]) {
+      const db = await createTestDb();
+      expect(await seedCorpusOnBoot(db, { SEED_CORPUS: v })).toBe("seeded");
+    }
+  });
+
+  it("웹 부팅(src/instrumentation.ts)은 seedCorpusOnBoot만 부른다 — 기동마다 코퍼스를 보장하던 seedCorpus 직접 호출로 돌아가지 않게", () => {
+    const src = fs.readFileSync(path.join(process.cwd(), "src/instrumentation.ts"), "utf8");
+    expect(src).toMatch(/seedCorpusOnBoot\(db\)/);
+    expect(src).not.toMatch(/\bseedCorpus\(db\)/);
   });
 });

@@ -14,6 +14,7 @@
     "db:migrate": "node --env-file-if-exists=.env.local node_modules/drizzle-kit/bin.cjs migrate",
     "notes:run": "tsx --env-file=.env.local scripts/note-run.ts",
     "institutions:seed": "tsx --env-file=.env.local scripts/institutions-seed.ts",
+    "corpus:seed": "tsx --env-file=.env.local scripts/seed-corpus.ts",
     "pdfs:refetch": "tsx --env-file=.env.local scripts/refetch-missing-pdfs.ts"
   },
   "engines": {

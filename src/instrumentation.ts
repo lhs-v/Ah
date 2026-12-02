@@ -3,12 +3,12 @@ export async function register() {
     const { db } = await import("@/db/client");
     const { runNextJob, resetStaleJobs } = await import("@/ingest/queue");
     const { cleanupLegacyMilestones } = await import("@/corpus/cleanup");
-    const { seedCorpus } = await import("@/corpus/seed");
+    const { seedCorpusOnBoot } = await import("@/corpus/seed");
     // 부팅 시드 실패 시 fail-fast(앱 기동 중단)가 의도 — try/catch로 삼키면 정리/시드 없이 뜬다.
     await cleanupLegacyMilestones(db); // 구 이정표 시드 정리 (일회성·idempotent — 코퍼스 안착 후 제거 가능)
     const { dedupeByArxivId } = await import("@/corpus/dedupe");
-    await dedupeByArxivId(db); // 중복 병합 — seedCorpus 백필 전에 실행해야 승자에게 메타가 붙는다
-    await seedCorpus(db); // idempotent — 코퍼스 논문 보장 + fetch_pdf 실물화
+    await dedupeByArxivId(db); // 중복 병합 — 시드 백필 전에 실행해야 승자에게 메타가 붙는다
+    await seedCorpusOnBoot(db); // 서재가 비었을 때 한 번만(SEED_CORPUS=off면 안 넣는다) — 코퍼스 논문 + fetch_pdf 실물화
     await resetStaleJobs(db);
     const { backfillMissingReferences } = await import("@/ingest/backfill-references");
     // 일회성 백필: 부팅을 막지 않도록 대기하지 않는다(fail-fast 예외 — 실패해도 앱은 뜬다).

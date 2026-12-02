@@ -8,6 +8,7 @@
 |---|---|
 | `note-run.ts` | **잡 데몬** — 상주 프로세스 하나(`npm run notes:run`). 인입 큐·LLM 잡·수확 잡을 라운드로빈으로 돌린다. DB 하나에 하나(advisory lock 7101) |
 | `refetch-missing-pdfs.ts` | 이 기기에 없는 논문 PDF를 다시 받는다(`npm run pdfs:refetch` — 덤프만 옮긴 새 기기용) |
+| `seed-corpus.ts` | 기본 코퍼스(`src/corpus/entries.ts`)를 지금 넣는다(`npm run corpus:seed`) — 웹 부팅은 서재가 비었을 때 한 번만 넣으므로, 빈 서재로 시작했다가 나중에 원할 때·지운 시드 논문을 되살릴 때. arXiv ID로 멱등 |
 | `institutions-seed.ts` | 기관 씨앗 적용(`npm run institutions:seed`) — 설치 단계가 아니다. s2·affiliations 잡이 회차마다 같은 적용(`applySeedAliases`)을 부르므로, 지금 바로 입히고 싶을 때만 쓴다 |
 | `make-handoff.sh` | 넘겨주기 꾸러미 — 코드 번들·DB 덤프·안내서(`docs/INSTALL.md`)·체크섬을 한 폴더에 담고 비밀 검사를 한다 |
 

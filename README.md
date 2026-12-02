@@ -1,7 +1,7 @@
 # Ah — Paper Observatory
 
 한 사람이 쓰는 논문 서재다. 분야를 가리지 않는다(arXiv에 없는 학회·저널 논문도 Semantic Scholar가 알면 들어온다). 화면 이름은 Paper Wiki다.
-처음 설치하면 기본 코퍼스 96편(2013~2025 AI·ML 임팩트 논문 — `src/corpus/entries.ts`)으로 시작한다.
+처음 설치하면 기본 코퍼스(2013~2025 AI·ML 임팩트 논문 — `src/corpus/entries.ts`)로 시작하거나 빈 서재로 시작한다(설치 때 고른다 — `SEED_CORPUS=off`).
 
 - **모은다** — 논문을 넣는 길은 여러 가지다.
   - 홈 업로드 독: arXiv ID·링크 · PDF 올리기
@@ -119,7 +119,7 @@
 
 [`docs/INSTALL.md`](docs/INSTALL.md)가 정본이다.
 
-- **새로 설치**(2절): 준비물 → 코드 → `.env.local` → DB 만들기 → `npm run db:migrate` → 웹(첫 기동에 기본 코퍼스 96편이 들어온다) → 잡 데몬. 단계마다 확인 명령이 있다.
+- **새로 설치**(2절): 준비물 → 코드 → `.env.local`(기본 코퍼스로 시작할지 묻는다) → DB 만들기 → `npm run db:migrate` → 웹(빈 서재면 첫 기동에 기본 코퍼스가 들어온다) → 잡 데몬. 단계마다 확인 명령이 있고, 에이전트가 사용자에게 물어볼 것(시드·LLM 공급자·데몬 자동 시작·MCP)이 0절에 있다.
 - **서재 옮기기**(3절): 이전 주인이 `sh scripts/make-handoff.sh`로 만든 꾸러미(코드 번들 · DB 덤프 · 안내서 · 체크섬)로 복원한다. DB와 PDF·비밀(`.env.local`)은 저장소에 없다.
 - **최신으로 올리기**(4절): `git pull` → `npm ci`(바뀌었을 때) → `npm run db:migrate` → 빌드 → 웹·데몬 다시 띄우기. DB를 손으로 고칠 일은 없다 — 표 바꿈과 데이터 보정은 모두 `drizzle/` 마이그레이션에 있다.
 

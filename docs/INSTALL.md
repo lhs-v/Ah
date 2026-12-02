@@ -16,6 +16,15 @@
 .env.local·토큰 같은 비밀 값은 화면에 찍지 마.
 ```
 
+설치 중에 에이전트가 사용자에게 **물어보고 정할 것**은 넷이다. 에이전트는 이것을 묻지 않고 넘어가지 않는다.
+
+| 물을 것 | 언제 | 고르면 |
+|---|---|---|
+| 기본 코퍼스로 시작할까, 빈 서재로 시작할까 | 2.2(웹을 처음 띄우기 전) | 빈 서재면 `.env.local`에 `SEED_CORPUS=off` — 나중에 넣고 싶으면 `npm run corpus:seed` |
+| LLM은 claude와 codex 중 무엇을 쓰나 | 2.5 | 주 공급자를 그것으로(없는 CLI를 주 공급자로 두면 실패한다) |
+| 잡 데몬을 로그인 때 자동으로 띄울까 | 2.7 | 자동이면 LaunchAgent 등록 · 아니면 손으로 `npm run notes:run` |
+| Claude 대화에서 다룬 논문을 서재로 보내는 MCP 커넥터를 쓸까 | 2.9 뒤 | 쓰면 5.5 — 같은 컴퓨터의 Claude Code면 명령 한 줄, claude.ai·Claude 앱이면 바깥에서 닿는 HTTPS 주소가 필요하다 |
+
 - 이전 주인의 서재를 옮길 때: "docs/INSTALL.md 3절대로 꾸러미 폴더 `<경로>`를 복원해 줘."
 - 이미 설치된 곳을 최신으로: "docs/INSTALL.md 4절대로 올려 줘."
 - 코드를 고치는 일을 맡길 때는 에이전트가 먼저 [`AGENTS.md`](../AGENTS.md)(일하는 규칙)와 [`ARCHITECTURE.md`](ARCHITECTURE.md)(구조)를 읽는다.
@@ -78,9 +87,12 @@ cp .env.example .env.local
 
 - `# PUBLIC_BASE_URL=http://localhost:3000` 줄의 `#`을 지운다. 비워 두면 MCP가 돌려주는 논문 링크가 이전 주인의 주소로 나간다.
 - `DATABASE_URL`은 그대로 두면 2.3의 이름(`paperwiki`/`paperwiki`/`paperwiki` · localhost:5432)과 맞는다. 다른 이름을 쓰면 여기만 고친다.
-- 나머지 변수는 6절에 있다. 처음에는 위 둘이면 된다.
+- **사용자에게 묻는다 — 기본 코퍼스로 시작할까, 빈 서재로 시작할까.** 기본 코퍼스는 `src/corpus/entries.ts`에 적힌 AI·ML 임팩트 논문이다(2026-12-02 기준 96편 — arXiv ID·서지·선정 사유뿐, 개인 기록 없음). 웹을 처음 띄울 때(2.6) 서재가 비어 있으면 들어온다.
+  - 빈 서재로 시작하면 `.env.local`에 `SEED_CORPUS=off` 한 줄을 넣는다.
+  - 마음이 바뀌면 나중에 `sh scripts/mac/run.sh npm run corpus:seed`로 넣는다(이미 있는 논문은 그대로 둔다).
+- 나머지 변수는 6절에 있다. 처음에는 위 셋이면 된다.
 
-확인: `grep -c '^DATABASE_URL=' .env.local`이 `1`.
+확인: `grep -c '^DATABASE_URL=' .env.local`이 `1` · 빈 서재를 골랐으면 `grep -c '^SEED_CORPUS=off' .env.local`이 `1`.
 
 ### 2.3 DB 만들기
 
@@ -125,16 +137,15 @@ sh scripts/mac/run.sh npm run start        # http://localhost:3000
 
 처음 뜰 때 일어나는 일(`src/instrumentation.ts`):
 
-- **기본 코퍼스 96편**이 들어온다. `src/corpus/entries.ts`에 적힌 2013~2025년 AI·ML 임팩트 논문이다. 담긴 것은 arXiv ID·서지·선정 사유뿐이고 개인 기록은 없다. 그래서 빈 서재로 시작하지 않는다.
-- 인입 워커가 2초마다 다음 일을 집어 차례로 처리한다: arXiv에서 PDF 받기(3초 간격) → 본문 추출 → 서지(S2·arXiv) → 임베딩·CWC → 피인용 맥락 → 참고문헌 → 서재 안 인용. 96편이 다 들어오기까지 수십 분 걸린다.
-- 이 시드는 웹이 뜰 때마다 논문이 있는지 본다. 시드 논문을 지워도 다음 기동에 다시 들어온다(2026-12-02 현재).
+- **기본 코퍼스**(2.2)가 들어온다 — 서재가 비어 있을 때 한 번만, `SEED_CORPUS=off`면 넣지 않는다. 한 번 들어온 뒤에는 지운 시드 논문이 다시 들어오지 않는다(2026-12-02부터 — 그 전에는 기동마다 다시 넣었다).
+- 인입 워커가 2초마다 다음 일을 집어 차례로 처리한다: arXiv에서 PDF 받기(3초 간격) → 본문 추출 → 서지(S2·arXiv) → 임베딩·CWC → 피인용 맥락 → 참고문헌 → 서재 안 인용. 시드가 다 들어오기까지 수십 분 걸린다.
 
 순서를 지킨다.
 
 - 마이그레이션(2.4)보다 먼저 띄우면 기동이 멈춘다.
 - Ollama(1절)보다 먼저 띄우면 96편의 임베딩이 실패로 남고, 다시 시도는 논문마다 해야 한다.
 
-확인: 1분쯤 뒤 아래 결과에 `processing`·`ready`가 보이고 합이 96이다. 브라우저 `http://localhost:3000/library`에 논문이 보인다.
+확인(기본 코퍼스로 시작했을 때): 1분쯤 뒤 아래 결과에 `processing`·`ready`가 보이고 합이 시드 편수다. 브라우저 `http://localhost:3000/library`에 논문이 보인다. 빈 서재를 골랐으면 결과가 비어 있는 것이 맞다 — 홈의 업로드 독에 arXiv ID나 PDF를 넣어 첫 논문을 넣는다.
 
 ```sh
 $P/psql postgres://paperwiki:paperwiki@localhost:5432/paperwiki -Atc "select status, count(*) from papers group by status"
@@ -163,14 +174,14 @@ launchd 아래에서는 claude가 키체인의 로그인을 못 읽을 수 있�
   - 주 공급자 claude · 폴백 codex
   - 하루 종일 돌고, **하루 총량 상한이 없다**
   - 잡 19개가 모두 켜져 있다
-- 정리 노트는 시간당 20편이라 96편에 약 5시간 걸린다. 그 뒤 연결 제안·절 보강·저자와 기관 검증 같은 잡이 이어서 사용자의 claude·codex 사용량을 쓴다.
+- 정리 노트는 시간당 20편이다(기본 코퍼스 96편이면 약 5시간). 그 뒤 연결 제안·절 보강·저자와 기관 검증 같은 잡이 이어서 사용자의 claude·codex 사용량을 쓴다.
 - 줄이려면 `/status/jobs`에서 고친다. LLM 정책 카드에서는 하루 총량과 조용한 시간을, 잡 표에서는 잡마다 켜기와 시간당 상한을 정한다.
 - 개념·태스크·벤치마크·저자·기관 페이지는 노트와 수확이 돌면서 저절로 채워진다. 따로 받는 단계는 없다.
 
 ### 2.9 확인 목록(새 설치)
 
 1. `http://localhost:3000/` — 상태 줄에 논문 수가 보인다.
-2. `/library` — 시드 논문이 보인다.
+2. `/library` — 시드 논문이 보인다(빈 서재를 골랐으면 업로드 독으로 넣은 논문).
 3. `/status/jobs` — 데몬이 가동이다.
 4. ready가 된 논문 하나의 페이지(`/papers/<id>`)에서 PDF가 열린다.
 5. `/status/jobs`의 "스포트라이트" 줄에서 [지금 실행]을 누르면 실행 이력에 성공으로 남는다. 터미널로는 `sh scripts/mac/run.sh npm run notes:run -- --once --job spotlight`.
@@ -331,7 +342,7 @@ sh scripts/mac/run.sh npm run start      # http://localhost:3000 (다른 포트:
 
 웹 서버는 화면만 내주는 것이 아니다. 뜰 때 `src/instrumentation.ts`가 DB에 쓰는 일을 한다.
 
-- 기동 정리: 옛 이정표 정리, arXiv ID가 같은 중복 논문 병합, 기본 코퍼스 시드(2.6 — 지운 시드 논문도 다시 넣는다).
+- 기동 정리: 옛 이정표 정리, arXiv ID가 같은 중복 논문 병합, 기본 코퍼스 시드(서재가 비었을 때 한 번만 · `SEED_CORPUS=off`면 안 넣는다 — 2.2·2.6).
 - 멈춰 있던 인입 작업 되살리기, 참고문헌이 빠진 논문 채우기(S2에 묻는다 · 기동을 막지 않는다).
 - **인입 워커**: 2초마다 `ingest_jobs`를 집어 새 논문을 처리한다.
 
@@ -400,6 +411,7 @@ LLM 공급자를 다룰 때 알아 둘 것:
    - 바깥에 열 때는 MCP 경로만 연다. 앱은 `MCP_HOST`(없으면 `mcp.`로 시작하는 호스트)로 들어온 요청에 `/api/mcp/…` 말고는 404를 준다.
    - 그러니 `mcp.<자기 도메인>` 같은 전용 호스트로 열고, 서재 화면은 인증 뒤에 두거나 열지 않는다.
 5. 확인: 틀린 토큰으로 부르면 본문 없는 404, 맞는 토큰이면 Claude의 도구 목록에 세 도구가 보인다.
+6. 언제 부를지는 도구 설명에 들어 있다(`src/capture/mcp.ts` — 대화에서 논문 한 편을 실질적으로 다뤘을 때마다 확인 없이 `capture_paper`, 이유 `why`는 한국어 1~2문장, 같은 대화에서는 한 번). 그래서 Claude에게 따로 지침을 둘 필요는 없다. 더 확실히 하고 싶으면 `~/.claude/CLAUDE.md`에 "논문을 다루면 paper-observatory의 capture_paper를 호출한다" 한 줄을 둔다.
 
 ## 6. `.env.local` 변수
 
@@ -416,6 +428,7 @@ LLM 공급자를 다룰 때 알아 둘 것:
 | `GITHUB_TOKEN` | 선택 | GitHub API 토큰(권한 없는 토큰이면 된다) | 없으면 github 잡의 요율이 낮다 |
 | `OLLAMA_EMBED_MODEL` | 선택 | 임베딩 모델 이름 | `mxbai-embed-large`. DB에 든 벡터가 이 모델 것이라 바꾸지 않는다 |
 | `OLLAMA_BASE_URL` | 선택 | Ollama 주소 | `http://localhost:11434` |
+| `SEED_CORPUS` | 선택 | `off`(또는 `0`·`false`·`no`)면 첫 웹 기동에 기본 코퍼스를 넣지 않는다 — 빈 서재로 시작 | 비우면 넣는다(서재가 비었을 때 한 번만). 설치 때 묻는다(2.2) · 나중에 넣기는 `npm run corpus:seed` |
 
 `.env.local`에 적지 않지만 프로세스 환경에서 읽히는 것:
 

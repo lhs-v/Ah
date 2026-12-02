@@ -608,6 +608,10 @@ movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관
 - 수가 바뀌면 바로(위 기록의 고침 3 ③을 고침): S2분 목록이 없는 논문도 S2 참고문헌 수가 지난번과 달라지면(0편이던 논문에 수가 생긴 때 포함) 30일과 상관없이 묻는다. 수는 계량 묶음에 딸려 회차마다 받으므로 그 변화를 쓴다 — 종전 구현은 "0편이면 안 묻고, 수가 생기면 그때 묻는다"고 설명해 놓고 30일 조건에 먼저 걸려 첫 30일(물은 시각을 백필한 12-02부터)에는 최대 30일 늦게 물을 수 있었다(사용자가 짚음). 수가 그대로면 목록을 비워 준 논문은 30일에 한 번 — 목록을 풀어 줘도 수는 그대로일 수 있어서다.
 - 실측(12-02): S2 0편 39편 = arXiv 30 · PDF 파싱분 있음 32 · 행 없음 7(예: GPT-4 Technical Report — S2 0편, 서재의 105행은 모두 arXiv PDF 서지 파싱: 제목 105·연도 103·arXiv id 2·S2 id 0) / 목록을 비워 준 160편 = 비arXiv 159(ACM 89·IEEE 30·Elsevier 6 등 출판사 DOI — 출판사 제한으로 보인다, S2가 이유를 주지는 않는다) · S2가 말한 수 중앙값 41 · PDF 있음 18. arXiv는 참고문헌을 메타정보로 주지 않는다 — 참고문헌 원천은 S2 목록과 PDF 서지 파싱 둘뿐이다.
 
+**설치 안내서 한 벌 · 부팅 시드는 빈 서재에 한 번만(12-02 밤)**: 사용자 "처음 쓰는 사람도 Agent한테 요청해서 바로 사용 가능하도록 가이드도 구체화하고" → "1번 2번 진행해주고 2번은 관련해서 설치할 때 물어볼 수 있게". 설치·운영의 정본은 `docs/INSTALL.md`(옛 `docs/2026-11-18-ah-handoff/README.md`를 합침 — 새로 설치하기·에이전트에게 맡기기·설치 중 물을 것 넷).
+- 부팅 시드: `src/instrumentation.ts`는 `seedCorpusOnBoot`(`src/corpus/seed.ts`)만 부른다 — 서재가 비었을 때 한 번만 `seedCorpus`, `.env.local`의 `SEED_CORPUS=off`(0·false·no)면 넣지 않는다. 종전에는 기동마다 `seedCorpus`로 코퍼스를 보장해, 지운 시드 논문이 다음 기동에 되살아났다(삭제는 흔적을 남기지 않는다). 나중에 넣기·되살리기는 `npm run corpus:seed`(`scripts/seed-corpus.ts` — 같은 `seedCorpus`, arXiv ID로 멱등). 이미 논문이 있는 서재(이 서재·덤프로 옮긴 서재)는 달라지는 것이 없다. 핀 `tests/corpus/seed.test.ts`(부팅이 `seedCorpus`를 직접 부르면 빨강).
+- 설정 셋(같은 날): `vitest.config.ts` include `tests/**` · `npm run db:migrate`가 `.env.local`을 읽는다 · `.gitignore`에 `reports/`·`.claude/`.
+
 ### G — 성장 관측 (카운터만 지금·전환은 임계 도달 시)
 G1 /status에 이력·인박스 행수 노출(임계 감시를 화면으로 — S에 편입 가능) · G2 payload paperId 승격은
 스캔 비용 가시화 시 · G3 테스트 마이그레이션 스쿼시는 90본 도달 시 결정

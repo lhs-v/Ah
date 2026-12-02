@@ -29,3 +29,24 @@ export async function seedCorpus(db: Db): Promise<void> {
     }
   }
 }
+
+/** SEED_CORPUS 값이 "끔"인가 — off·0·false·no(대소문자 무관). 비었거나 그 밖의 값이면 켬. */
+function seedSwitchedOff(v: string | undefined): boolean {
+  return ["off", "0", "false", "no"].includes((v ?? "").trim().toLowerCase());
+}
+
+/**
+ * 웹 부팅의 코퍼스 시드(2026-12-02 사용자 "1번 2번 진행해주고 2번은 관련해서 설치할 때 물어볼 수 있게") — **서재가 비었을 때 한 번만** 넣는다.
+ * 종전에는 기동마다 seedCorpus로 코퍼스를 보장해, 사용자가 지운 시드 논문이 다음 기동에 되살아났다(삭제는 흔적을 남기지 않는다 — delete-paper.ts).
+ * `.env.local`의 SEED_CORPUS=off면 빈 서재여도 넣지 않는다 — 설치할 때 묻는다(docs/INSTALL.md 2.2). 나중에 넣고 싶으면
+ * `npm run corpus:seed`(scripts/seed-corpus.ts — seedCorpus를 그대로 부른다, arXiv ID로 멱등). 반환 = 무엇을 했나.
+ */
+export async function seedCorpusOnBoot(
+  db: Db, env: Record<string, string | undefined> = process.env,
+): Promise<"seeded" | "off" | "not_empty"> {
+  if (seedSwitchedOff(env.SEED_CORPUS)) return "off";
+  const [any] = await db.select({ id: papers.id }).from(papers).limit(1);
+  if (any) return "not_empty";
+  await seedCorpus(db);
+  return "seeded";
+}
