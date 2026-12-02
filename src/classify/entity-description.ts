@@ -74,12 +74,17 @@ export type SectionKey = (typeof SECTION_KEYS)[number];
  * 절 한 행의 읽기 형태.
  *
  * 컬럼 선택 기준: **읽는 쪽이 화면에 쓰는 값 + Pass D 게이트 판정에 필요한 값**만 노출한다.
- * `passDVersion`이 빠진 건 그것이 Pass D 내부 판정(재검토 큐잉)에만 쓰이고 그 판정은 절이 아니라
- * `entity_revisions`의 "마지막 LLM 검토"를 보기 때문이다(schema.ts entityRevisions 헤더의 게이트 규칙).
+ * `passDVersion`은 2026-12-02부터 싣는다 — 첫 독자는 저자·기관 검증기의 규율 다시 쓰기 선별이다(아래 필드 주석). Pass D 재검토 큐잉은
+ * 여전히 절이 아니라 `entity_revisions`의 "마지막 LLM 검토"를 본다(schema.ts entityRevisions 헤더의 게이트 규칙).
  * 로더는 `db.select()`로 어차피 전 컬럼을 가져오므로 **필드를 늘려도 쿼리 비용은 그대로다** — 이 타입은
  * 성능이 아니라 노출 범위의 선택이니, 실제 독자가 생기면 늘려도 된다(추측으로 미리 늘리지는 말 것).
  */
-export type SectionRow = { text: string; actor: "llm" | "user"; lockedAt: Date | null; updatedAt: Date };
+export type SectionRow = {
+  text: string; actor: "llm" | "user"; lockedAt: Date | null; updatedAt: Date;
+  /** 이 글을 만든 프롬프트 버전(no_change·검토는 바꾸지 않는다 — section-write.ts). 독자: 저자·기관 검증기의 규율 다시 쓰기 선별(2026-12-02 —
+   *  옛 버전으로 만든 글이 규율을 어기면 한 번 다시 쓴다. 검토 행의 버전이 아니라 글의 버전이라야 갱신 회차가 no_change로 넘긴 옛 글도 잡힌다). */
+  passDVersion?: string | null;
+};
 
 /** 엔티티 하나 몫의 절들. 없는 절은 키 자체가 없다(빈 문자열이 아니다). */
 export type EntitySectionEntry = Partial<Record<SectionKey, SectionRow>>;
@@ -108,7 +113,7 @@ export async function loadEntitySections(db: Db, kind: EntityKind, ids: string[]
     .where(and(eq(entitySections.entityKind, kind), inArray(entitySections.entityId, ids)));
   for (const r of rows) {
     const e = out.get(r.entityId) ?? {};
-    e[r.sectionKey] = { text: r.text, actor: r.actor, lockedAt: r.lockedAt, updatedAt: r.updatedAt };
+    e[r.sectionKey] = { text: r.text, actor: r.actor, lockedAt: r.lockedAt, updatedAt: r.updatedAt, passDVersion: r.passDVersion };
     out.set(r.entityId, e);
   }
   return out;

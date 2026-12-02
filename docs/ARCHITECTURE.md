@@ -535,7 +535,7 @@ movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관
 **규율을 어긴 옛 "내 서재에서" — 한 번 다시 쓴다(12-02)**: 사용자 "1번 다시 쓰는 건 진행하면 되는데" → "해당 부분은 진행해줘". 화면 규칙은 기관 스펙 §17.12.
 - 대상: 규율 전 프롬프트 버전으로 쓴 글 중 규율 판정에 걸리는 것 — 실측 저자 81 · 기관 58편(새 논문이 붙지 않아 남아 있었다 · 서재에 11-28 01:01 KST 뒤 새 논문 0).
 - 판정 한 자리 `src/notes/prompts.ts` `libraryProseProblems`(길이 `LIBRARY_PROSE_MAX_CHARS` 500 · `LIBRARY_PROSE_AVOID_WORDS`) — 선별과 짧은 회차 프롬프트가 같은 판정. 짧은 회차 공용 줄 `libraryRoundWhy`·`libraryRoundNoChangeLine`·`libraryRoundSchema`(저자·기관 프롬프트가 같은 글).
-- 고르기: library 버킷이 "새 논문 ∨ (옛 버전 ∧ 판정에 걸림)" — 버전 `AUTHOR_PROFILE_VERSION` ap3 · `INSTITUTION_PROFILE_VERSION` ip2(상향은 프로필을 다시 묻지 않는다 — 다시 쓰는 것은 이 글뿐). 대상에 `ruleProblems`(어긴 곳)를 싣고, 팩토리가 `mustRewrite`로 파서에 넘겨 no_change를 받지 않는다. 다시 쓴 글은 지금 버전이 붙어 다시 뽑히지 않는다.
+- 고르기: library 버킷이 "새 논문 ∨ (글을 만든 버전이 옛 버전 ∧ 판정에 걸림)" — 버전 `AUTHOR_PROFILE_VERSION` ap3 · `INSTITUTION_PROFILE_VERSION` ip2(상향은 프로필을 다시 묻지 않는다 — 다시 쓰는 것은 이 글뿐). 버전은 검토 행이 아니라 절 행(`SectionRow.passDVersion` — `loadEntitySections`가 12-02부터 싣는다)의 것: 갱신 회차가 규율을 어긴 글에 no_change로 답해도 다시 잡힌다. 대상에 `ruleProblems`(어긴 곳)를 싣고, 팩토리가 `mustRewrite`로 파서에 넘겨 no_change를 받지 않는다. 다시 쓴 글은 지금 버전이 붙어 다시 뽑히지 않는다.
 - 재료 표 머리를 화면 말로: 로컬·결정론·궤적·유입·유출·잔여가 머리 이름에서 글로 샜다(기관 92편 중 88편) — `기관 정보`·`서재 논문 N편`·`해마다 영역`(앵커 밖 `OTHER_AREA` "그 밖의 영역")·`오간 사람 — …`·`마지막 프로필 갱신 뒤 달라진 것` · 저자 `저자 정보`·`S2 프로필(받아 온 것)`·`서재 논문과 S2 논문 목록의 겹침`. 기관 머리 줄 "저자 M명" 뺌. `/status/jobs` 잡 설명도 같은 말로(registry-meta — "궤적·이동" 걷음).
 
 **스포트라이트 회차 실패 — 한 문장의 값 한도(11-27)**: 사용자 "왜 65534고 왜 그게 카드 최대가 4681이 되는 건데 … 우리가 잃는 것은 없는거지? 관련 서비스도 그런식으로 하는 거야?" → "개선해줘".

@@ -35,7 +35,7 @@ describe("규율 판정 한 자리 — libraryProseProblems", () => {
   });
 });
 
-async function seedInst(slug: string, usage: string | null, version: string, over: { locked?: boolean } = {}) {
+async function seedInst(slug: string, usage: string | null, version: string, over: { locked?: boolean; reviewVersion?: string } = {}) {
   const id = await seedInstitution(db, slug, { name: slug });
   await db.update(institutions).set({ profileCheckedAt: t("2026-11-01T00:00:00Z") }).where(eq(institutions.id, id));
   const ids: string[] = [];
@@ -44,8 +44,9 @@ async function seedInst(slug: string, usage: string | null, version: string, ove
     await db.insert(paperInstitutions).values({ paperId: pid, institutionId: id, via: "author_affiliation", authorCount: 1 });
     ids.push(pid);
   }
-  if (usage != null) await db.insert(entitySections).values({ entityKind: "institution", entityId: id, sectionKey: "usage", text: usage, actor: over.locked ? "user" : "llm", lockedAt: over.locked ? t("2026-11-02T00:00:00Z") : null });
-  await db.insert(entityRevisions).values({ entityKind: "institution", entityId: id, sectionKey: "usage", action: "update", actor: "llm", reviewedPaperIds: ids.sort(), passDVersion: version, createdAt: t("2026-11-16T00:00:00Z") });
+  // version = 그 글을 만든 버전(절 행) — 선별은 검토 행이 아니라 글의 버전을 본다.
+  if (usage != null) await db.insert(entitySections).values({ entityKind: "institution", entityId: id, sectionKey: "usage", text: usage, actor: over.locked ? "user" : "llm", lockedAt: over.locked ? t("2026-11-02T00:00:00Z") : null, passDVersion: version });
+  await db.insert(entityRevisions).values({ entityKind: "institution", entityId: id, sectionKey: "usage", action: "update", actor: "llm", reviewedPaperIds: ids.sort(), passDVersion: over.reviewVersion ?? version, createdAt: t("2026-11-16T00:00:00Z") });
   return id;
 }
 
@@ -66,6 +67,12 @@ describe("기관 — 규율을 어긴 옛 글은 한 번 다시 쓴다", () => {
       ["old-local", ["화면에 쓰지 않는 말 — 로컬 · 유입"]],
       ["old-long", [`${LONG.length.toLocaleString("en-US")}자 — 500자를 넘는다`]],
     ]);
+  });
+
+  it("갱신 회차가 no_change로 넘긴 옛 글(검토는 지금 버전 · 글은 옛 버전)도 잡는다 — 글을 만든 버전으로 고른다", async () => {
+    await seedInst("refreshed", LOCAL, "ip1", { reviewVersion: INSTITUTION_PROFILE_VERSION });
+    const lib = (await selectInstitutionTargets(db, 10)).verify.filter((x) => x.mode === "library");
+    expect(lib.map((x) => (x.mode !== "promote" ? [x.slug, x.ruleProblems] : null))).toEqual([["refreshed", ["화면에 쓰지 않는 말 — 로컬 · 유입"]]]);
   });
 
   it("짧은 회차: 어긴 곳을 적고 no_change를 받지 않는다 · 다시 쓰면 지금 버전이 붙어 다시 뽑히지 않는다", async () => {
@@ -98,7 +105,7 @@ describe("저자 — 같은 규칙", () => {
   const checked = { identityCheckedAt: t("2026-10-01T00:00:00Z"), identityVerdict: "confirmed" as const };
   async function seedA(slug: string, usage: string, version: string) {
     const a = await seedAuthor(db, slug, { papers: 3, over: checked });
-    await db.insert(entitySections).values({ entityKind: "author", entityId: a.id, sectionKey: "usage", text: usage, actor: "llm" });
+    await db.insert(entitySections).values({ entityKind: "author", entityId: a.id, sectionKey: "usage", text: usage, actor: "llm", passDVersion: version });
     await db.insert(entityRevisions).values({ entityKind: "author", entityId: a.id, sectionKey: "usage", action: "update", actor: "llm", reviewedPaperIds: a.paperIds, passDVersion: version, createdAt: t("2026-11-16T00:00:00Z") });
     return a;
   }

@@ -85,7 +85,8 @@ async function libraryDue(db: Db, live: SQL, attemptsOk: SQL, ruleProblemsOf: Ma
       const fresh = baseline === undefined ? [] : newSinceReview(papersOf.get(row.id) ?? [], baseline.reviewedPaperIds);
       // 옛 프롬프트 버전으로 쓴 글이 글 규율을 어기면 새 논문이 없어도 한 번 다시 쓴다(2026-12-02 — 머리주석 5 · 실측 저자 81편).
       const usage = sections.get(row.id)?.usage;
-      const ruleProblems = baseline !== undefined && baseline.passDVersion !== AUTHOR_PROFILE_VERSION && usage != null ? libraryProseProblems(usage.text) : [];
+      // 글을 만든 버전(절 행 — 검토 행이 아니다: 갱신 회차가 no_change로 넘긴 옛 글도 옛 버전으로 남아 잡힌다)이 지금 버전이 아니고 규율을 어기면.
+      const ruleProblems = baseline !== undefined && usage != null && usage.passDVersion !== AUTHOR_PROFILE_VERSION ? libraryProseProblems(usage.text) : [];
       return { row, fresh: fresh.length, ruleProblems, locked: usage?.lockedAt != null };
     })
     .filter((x) => (x.fresh > 0 || x.ruleProblems.length > 0) && !x.locked)
