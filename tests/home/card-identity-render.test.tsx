@@ -89,7 +89,7 @@ describe("저자 목록 줄 — 이름 아래 소속 한 마디", () => {
       ],
       edges: [], layouts: { time: {}, force: {} }, hulls: [],
     };
-    const html = renderToStaticMarkup(<PeopleList map={map} lens="author" onLens={() => {}} onSelect={() => {}} nowYear={2026} loading={false} variant="side" onClose={() => {}} />);
+    const html = renderToStaticMarkup(<PeopleList map={map} lens="author" onLens={() => {}} onSelect={() => {}} nowYear={2026} load="ready" onRetry={() => {}} variant="side" onClose={() => {}} />);
     const t = visible(html);
     expect(t).toMatch(/Ann OpenAI 이 앵커 3편/);
     expect(t).toMatch(/Ben Google 2017–2022 이 앵커 3편/);

@@ -146,6 +146,19 @@ describe("normalize · selectShown(E5)", () => {
     expect(normalize([...mv, cite("A", "B", 1)]).map((e) => e.norm)).toEqual([1, 1]); // 종류별 · move는 그대로
   });
 
+  // 2026-12-02 사용자 "그래프에서 저자 목록 열면 불러오는 중으로 계속 로딩" — GET /api/graph/entity?lens=author가 500이었다: 저자 인용 선
+  // 283,497개의 최댓값을 Math.max에 인자로 펼쳐 V8 인자 한도(약 12만)를 넘었다(RangeError: Maximum call stack size exceeded). 팀 보고서끼리의
+  // 인용 한 건이 노드 저자 쌍을 곱으로 만든다(Gemini 2.5 → Gemini 1.5 = 426 × 315 = 134,190) — 선 수는 서재와 함께 곱으로 자란다.
+  it("선이 30만 개여도 정규화한다 — 최댓값을 인자로 펼치지 않는다(2026-12-02 저자 렌즈 500)", () => {
+    const edges: EntityEdge[] = [];
+    for (let i = 0; i < 600; i++) for (let j = 0; j < 500; j++) edges.push(cite(`s${i}`, `t${j}`, 1 + ((i * j) % 7)));
+    const out = normalize(edges);
+    expect(out).toHaveLength(300_000);
+    let max = 0;
+    for (const e of out) if (e.norm > max) max = e.norm;
+    expect(max).toBeCloseTo(1, 12);
+  });
+
   it("selectShown 노드당 2 ∪ 전체 2N·동률 규칙", () => {
     // x→y는 x의 유출 3위이자 y의 유입 3위 — 어느 노드의 상위 2에도 못 든다
     const edges = [cite("x", "p", 5), cite("x", "q", 4), cite("x", "y", 1), cite("r", "y", 3), cite("s", "y", 2)];

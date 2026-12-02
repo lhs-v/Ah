@@ -100,7 +100,7 @@ import { EntityMapClient } from "./entity-map-client"; // 엔티티 지도(T9) �
 import { parseEntityUrl } from "./entity-map-ui";
 import type { EntityMap, Lens as PeopleLens } from "@/entity-map/types";
 import { entityStars, pickEntity } from "@/graph/people-lens";
-import { PeopleList, PeopleCard, MovesList, MovesCard, type PeopleLensKey } from "./people-view";
+import { PeopleList, PeopleCard, MovesList, MovesCard, type PeopleLensKey, type PeopleLoad } from "./people-view";
 import {
   MOVES_VIEW_DEFAULT, MOVE_ARROW_ALPHA, MOVE_ARROW_HEAD_L, MOVE_ARROW_HEAD_W, MOVE_ARROW_LINE_W, MOVE_MARK_LEN,
   bowedCurve, groupKeyFor, parseMovesView, pickOf, skyOf, writeMovesView, type MovesView,
@@ -1209,6 +1209,9 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
   const movesSelRef = useRef(false);
   movesSelRef.current = people?.lens === "moves" && movesView.grp != null;
   const [peopleMaps, setPeopleMaps] = useState<Partial<Record<PeopleLens, EntityMap>>>({});
+  // 목록 응답을 못 받은 렌즈(2026-12-02 — 저자 렌즈 500 동안 목록이 "불러오는 중"에 멈춰 있었다) · [다시 불러오기]가 올리는 회차 번호.
+  const [peopleFailed, setPeopleFailed] = useState<PeopleLens | null>(null);
+  const [peopleReload, setPeopleReload] = useState(0);
   const [peopleSheetStage, setPeopleSheetStage] = useState<SheetStage>("half");
   const closePeople = () => { setPeople(null); setPeopleSel(null); setMovesView(MOVES_VIEW_DEFAULT); };
   /** 렌즈 바꾸기 — 고른 것을 풀고 연다(오간 사람은 기관 거르기만 받을 수 있다 — ent). */
@@ -1345,12 +1348,16 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
     if (!dataLens || peopleMaps[dataLens]) return;
     let cancelled = false;
     apiCall<EntityMap>(`/api/graph/entity?lens=${dataLens}`, "GET").then((r) => {
-      if (!cancelled && r.ok && r.data) setPeopleMaps((m) => ({ ...m, [dataLens]: r.data as EntityMap }));
+      if (cancelled) return;
+      if (r.ok && r.data) setPeopleMaps((m) => ({ ...m, [dataLens]: r.data as EntityMap }));
+      else setPeopleFailed(dataLens); // 못 받음 — 목록이 실패 줄과 [다시 불러오기]를 보인다(people-view PeopleLoad)
     });
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dataLens]);
+  }, [dataLens, peopleReload]);
   const peopleMap = dataLens ? peopleMaps[dataLens] ?? null : null;
+  const peopleLoad: PeopleLoad = peopleMap ? "ready" : dataLens != null && peopleFailed === dataLens ? "failed" : "loading";
+  const retryPeople = () => { setPeopleFailed(null); setPeopleReload((k) => k + 1); };
   // 고른 기관·사람 — 주소의 ent=는 id든 slug든 받는다(지도 보기 구조 §2.3: `ent=openai`가 조용히 무시되던 것).
   const peopleNode = peopleLens !== "moves" ? pickEntity(peopleMap, peopleSel) : null;
   // 주소 동기화(W2-3 — ?venue=·?h= 문법과 동형): 배치·찾기를 replaceState로 URL에 반영 — 북마크·새로고침·from 복귀가 실제 상태를 복원.
@@ -5706,7 +5713,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
             <MovesCard variant={variant} log={movesLog} pick={movesPick} view={movesView} onView={patchMovesView} onClose={closePeople} />
           ) : (
             <MovesList
-              variant={variant} log={movesLog} view={movesView} onView={patchMovesView} onLens={onLens} loading={!peopleMap}
+              variant={variant} log={movesLog} view={movesView} onView={patchMovesView} onLens={onLens} load={peopleLoad} onRetry={retryPeople}
               onPickPaper={(pid) => { markPointer(); igniteById(pid); }} onClose={closePeople}
             />
           )
@@ -5720,7 +5727,7 @@ export default function Graph3Client({ graph, skyOrder, initialConcept, initialF
           />
         ) : (
           <PeopleList
-            variant={variant} map={peopleMap} lens={people.lens} nowYear={nowYear} loading={!peopleMap} order={anglePlan.skyIds}
+            variant={variant} map={peopleMap} lens={people.lens} nowYear={nowYear} load={peopleLoad} onRetry={retryPeople} order={anglePlan.skyIds}
             onLens={onLens}
             onSelect={(id) => { markPointer(); setPeopleSel(id); }}
             onClose={closePeople}

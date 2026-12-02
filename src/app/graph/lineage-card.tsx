@@ -10,7 +10,7 @@
 //   행 클릭 = 그 논문으로 점화(onSelectItem) · 호버 = 지도 스포트라이트(onHoverItem).
 
 import { useEffect, useState } from "react";
-import { CardShell, CardHead, CardSection, CardRow, SigChip, MetaChip, CARD, clamp2 } from "./card-shell";
+import { CardShell, CardHead, CardSection, CardRow, SigChip, MetaChip, CARD, CARD_ACTION_BTN, LoadFailedLine, clamp2 } from "./card-shell";
 import { SAT_COLOR, SAT_SHAPE, type SatShape } from "./satellite-encoding";
 import { currentPathWithQuery, withFrom } from "@/app/nav-back";
 import { apiCall } from "@/app/api-call";
@@ -313,10 +313,6 @@ export function LineageCard({
     return <><span style={{ color: "var(--text)" }}>{EVIDENCE_SECTION_LABEL[it.evidence.section] ?? "본문"}</span> “{it.evidence.sentence}”</>;
   };
 
-  const actionBtn: React.CSSProperties = {
-    background: "none", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)",
-    fontSize: FS[0], padding: "3px 8px", cursor: "pointer", whiteSpace: "nowrap",
-  };
   const metricCol: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 1 };
   const metricLabel: React.CSSProperties = { fontSize: FS_BADGE, color: "var(--muted)" };
 
@@ -569,10 +565,7 @@ export function LineageCard({
       {/* ── ③ 관계 — Cites(→금)·Cited by(←청록) 통합 한 섹션. 신호 3칩·2줄 클램프·점진 확장. ── (시트 peek엔 없음) */}
       {stage === "peek" ? null : error ? (
         <CardSection label="관계">
-          <p style={{ opacity: 0.6, color: "var(--err)", fontSize: FS[0], margin: 0 }}>
-            관계를 불러오지 못했습니다.{" "}
-            <button onClick={() => setReloadKey((k) => k + 1)} style={actionBtn}>다시 불러오기</button>
-          </p>
+          <LoadFailedLine text="관계를 불러오지 못했습니다." onRetry={() => setReloadKey((k) => k + 1)} />
         </CardSection>
       ) : !lineage ? (
         <CardSection label="관계"><p style={{ opacity: 0.5, fontSize: FS[0], margin: 0 }}>불러오는 중…</p></CardSection>
@@ -694,18 +687,18 @@ export function LineageCard({
       {stage === "full" && <CardSection>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {/* 허브 열기: 의도적 하드 네비게이션(<a>) — 그래프를 떠나 논문 허브로. Next <Link> 아님 */}
-          <a href={withFrom(`/papers/${node.id}`, currentPathWithQuery("/graph"))} style={{ ...actionBtn, textDecoration: "none", color: "var(--link)" }}>{ACTION.openPaper}</a>
+          <a href={withFrom(`/papers/${node.id}`, currentPathWithQuery("/graph"))} style={{ ...CARD_ACTION_BTN, textDecoration: "none", color: "var(--link)" }}>{ACTION.openPaper}</a>
           {/* W1-A3: "위키 →" 제거 — /wiki 라우트 봉인(위키 동결). 08-04 후속으로 계보 응답의 wikiSlug 필드도 제거. */}
           {/* (구 계보만(G)·비교에 추가 버튼은 07-17d 기능 폐지와 함께 제거.) */}
           {node.isStub && onCollect && (
-            <button onClick={onCollect} style={{ ...actionBtn, color: GOLD, borderColor: "#6a5a2a" }}>+수집</button>
+            <button onClick={onCollect} style={{ ...CARD_ACTION_BTN, color: GOLD, borderColor: "#6a5a2a" }}>+수집</button>
           )}
           {/* 지도에서 내리기(F-1 §6.6) — active 실물만(부모가 onShelve 주입 여부로 게이트). 렌더만 제외·데이터 무영향. */}
           {!node.isStub && onShelve && (
             <button
               onClick={onShelve}
               title="지도에서 내리기 — 렌더만 제외(서재·허브·렌즈·DB 무영향. 통계는 지도 도넛 앵커 비율에서만 빠진다). 복원은 좌하단 '지도 밖' 도크·서재 행에서."
-              style={{ ...actionBtn, color: "var(--muted)" }}
+              style={{ ...CARD_ACTION_BTN, color: "var(--muted)" }}
             >
               지도에서 내리기
             </button>

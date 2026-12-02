@@ -128,7 +128,10 @@ export function normalize(edges: EntityEdge[]): EntityEdge[] {
       const denom = (strength.get(e.source) ?? 0) * (strength.get(e.target) ?? 0);
       return denom > 0 ? (e.weight * W) / denom : 0;
     });
-    const max = Math.max(...raw);
+    // 최댓값은 한 바퀴로 — Math.max(...raw)는 선 수만큼 인자를 펼쳐 V8 인자 한도(약 12만)에서 RangeError다. 선은 노드 저자 쌍이라
+    // 서재와 함께 곱으로 자란다(2026-12-02 저자 렌즈 인용 선 283,497개 → GET /api/graph/entity?lens=author 500).
+    let max = 0;
+    for (const r of raw) if (r > max) max = r;
     group.forEach((e, i) => normOf.set(e, max > 0 ? raw[i] / max : 0));
   }
   return edges.map((e) => (normOf.has(e) ? { ...e, norm: normOf.get(e)! } : { ...e }));

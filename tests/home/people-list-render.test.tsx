@@ -38,7 +38,7 @@ function section(text: string, name: string, next?: string): string {
 
 describe("목록 줄 — 순위는 이 앵커 편수, 나머지는 그 사람·곳 전체", () => {
   const html = renderToStaticMarkup(
-    <PeopleList map={map} lens="author" onLens={noop} onSelect={noop} nowYear={2026} loading={false} variant="side" onClose={noop} />,
+    <PeopleList map={map} lens="author" onLens={noop} onSelect={noop} nowYear={2026} load="ready" onRetry={noop} variant="side" onClose={noop} />,
   );
   const text = visible(html);
   const agents = section(text, "Agents", "Agent Memory");

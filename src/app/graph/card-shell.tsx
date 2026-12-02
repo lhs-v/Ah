@@ -63,6 +63,23 @@ export function CardHead({ kindLabel, title, titleHref, meta }: { kindLabel?: st
   );
 }
 
+/** 카드 안 작은 행동 단추(테두리만) — 계보 카드의 논문 보기·수집·다시 불러오기가 같은 모양. */
+export const CARD_ACTION_BTN: React.CSSProperties = {
+  background: "none", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)",
+  fontSize: FS[0], padding: "3px 8px", cursor: "pointer", whiteSpace: "nowrap",
+};
+
+/** 카드 재료를 못 받았을 때 한 줄 — 무엇을 못 받았는지 + [다시 불러오기]. 계보 카드 `관계`와 기관·저자 찾기 목록이 같은 줄이다
+ *  (2026-12-02 — 목록 응답이 500이던 동안 "불러오는 중"에 멈춰 있었다: 실패를 말하고 다시 부를 손잡이를 준다). */
+export function LoadFailedLine({ text, onRetry }: { text: string; onRetry: () => void }) {
+  return (
+    <p style={{ opacity: 0.6, color: "var(--err)", fontSize: FS[0], margin: 0 }}>
+      {text}{" "}
+      <button onClick={onRetry} style={CARD_ACTION_BTN}>다시 불러오기</button>
+    </p>
+  );
+}
+
 /** 섹션 — 상단 단일 구분선 + 라벨(11px·600·대문자) + 우측 aside. */
 export function CardSection({ label, aside, children }: { label?: string; aside?: React.ReactNode; children: React.ReactNode }) {
   return (

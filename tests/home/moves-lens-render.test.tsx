@@ -78,7 +78,7 @@ function log(): MoveLog {
   };
 }
 const list = (over: Partial<typeof MOVES_VIEW_DEFAULT> = {}, variant: "side" | "sheet" = "side") => renderToStaticMarkup(
-  <MovesList log={log()} view={{ ...MOVES_VIEW_DEFAULT, ...over }} onView={noop} onLens={noop} onPickPaper={noop} loading={false} variant={variant} onClose={noop} />,
+  <MovesList log={log()} view={{ ...MOVES_VIEW_DEFAULT, ...over }} onView={noop} onLens={noop} onPickPaper={noop} load="ready" onRetry={noop} variant={variant} onClose={noop} />,
 );
 
 describe("MovesList — 보기 전환 `옮긴 해별로 | 어디서 어디로` · 같은 묶음 행", () => {
@@ -218,7 +218,7 @@ describe("사람 카드의 오간 사람 줄", () => {
     expect(section).toContain("7명");
     expect(section).not.toMatch(DIRECTION_COLOR);
     expect(section).toContain("오간 사람에서 OpenAI 보기 →");
-    const listHtml = renderToStaticMarkup(<PeopleList map={map} lens="institution" onLens={noop} onSelect={noop} nowYear={2026} loading={false} variant="side" onClose={noop} />);
+    const listHtml = renderToStaticMarkup(<PeopleList map={map} lens="institution" onLens={noop} onSelect={noop} nowYear={2026} load="ready" onRetry={noop} variant="side" onClose={noop} />);
     expect(listHtml).toContain(">오간 사람<");
   });
 });

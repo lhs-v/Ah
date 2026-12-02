@@ -22,7 +22,7 @@ import { anchorInks } from "@/graph/light-color";
 import { AnchorStar, anchorBarStyle } from "@/app/anchor-star";
 import { currentPathWithQuery, withFrom } from "@/app/nav-back";
 import { FS, FS_BADGE, GAP, TOUCH_TARGET } from "@/app/home/home-scale";
-import { CARD, CardHead, CardRow, CardSection, CardShell, SigChip, clamp2 } from "./card-shell";
+import { CARD, CardHead, CardRow, CardSection, CardShell, LoadFailedLine, SigChip, clamp2 } from "./card-shell";
 import { seg } from "./panel-style";
 import { fromToText, roParticle } from "./moves-words";
 import {
@@ -47,6 +47,10 @@ export type PeopleLensKey = Lens | "moves";
 const LENS_NAME: Record<PeopleLensKey, string> = { institution: "기관", author: "저자", moves: "오간 사람" };
 const COUNTER: Record<Lens, string> = { institution: "곳", author: "명" };
 const LENSES: readonly PeopleLensKey[] = ["institution", "author", "moves"];
+/** 목록 응답(GET /api/graph/entity — 렌즈마다 한 벌) 받기 상태. 못 받으면 "불러오는 중"에 멈춰 두지 않는다 — 2026-12-02 저자 렌즈 응답이
+ *  500이던 동안 목록이 영영 "불러오는 중"이었다(실패 갈래가 없었다). 실패 줄은 계보 카드 `관계`와 한 부품(LoadFailedLine). */
+export type PeopleLoad = "loading" | "failed" | "ready";
+const LIST_LOAD_FAILED = "목록을 불러오지 못했습니다.";
 
 /** 렌즈 세그먼트 — 기관 | 저자 | 오간 사람. 시트(폴드)에서는 누르는 높이 TOUCH_TARGET. */
 function LensSeg({ lens, onLens, variant }: { lens: PeopleLensKey; onLens: (l: PeopleLensKey) => void; variant: "side" | "sheet" }) {
@@ -81,9 +85,9 @@ function RisingChip({ n }: { n: number }) {
 
 /** 기관·저자 찾기 목록(지도 왼쪽 창 `기관·저자로 찾기` — 옛 "사람 보기" 탭) — 렌즈(기관·저자) · 앵커 줄마다 이끄는 곳. 렌즈 `오간 사람`은 MovesList.
  *  절 순서 = 하늘의 앵커 순서(order — src/graph/anchor-order.ts, 지도 보기 구조 2026-11-18) 뒤에 잔여. */
-export function PeopleList({ map, lens, onLens, onSelect, nowYear, loading, variant, onClose, order }: {
+export function PeopleList({ map, lens, onLens, onSelect, nowYear, load, onRetry, variant, onClose, order }: {
   map: EntityMap | null; lens: Lens; onLens: (l: PeopleLensKey) => void; onSelect: (id: string) => void; nowYear: number;
-  loading: boolean; variant: "side" | "sheet"; onClose: () => void; order?: readonly string[];
+  load: PeopleLoad; onRetry: () => void; variant: "side" | "sheet"; onClose: () => void; order?: readonly string[];
 }) {
   const sections = map ? peopleByAnchor(map, nowYear, PEOPLE_TOP_N, order) : [];
   return (
@@ -94,8 +98,9 @@ export function PeopleList({ map, lens, onLens, onSelect, nowYear, loading, vari
         meta="순위 = 그 앵커에 든 논문 수, 같으면 서재 인용(그 논문들을 인용한 서재 논문 수 · 자기 논문 제외) · 고르면 그 별들이 지도에서 켜집니다(계보에서는 별자리로 잇습니다)"
       />
       <LensSeg lens={lens} onLens={onLens} variant={variant} />
-      {loading && <div style={{ fontSize: FS_BADGE, color: CARD.muted, marginTop: GAP.inner }}>불러오는 중</div>}
-      {!loading && map && sections.length === 0 && (
+      {load === "loading" && <div style={{ fontSize: FS_BADGE, color: CARD.muted, marginTop: GAP.inner }}>불러오는 중</div>}
+      {load === "failed" && <div style={{ marginTop: GAP.inner }}><LoadFailedLine text={LIST_LOAD_FAILED} onRetry={onRetry} /></div>}
+      {load === "ready" && map && sections.length === 0 && (
         <div style={{ fontSize: FS_BADGE, color: CARD.muted, marginTop: GAP.inner }}>문턱을 넘는 {LENS_NAME[lens]}이 아직 없다</div>
       )}
       {sections.map((s) => (
@@ -369,9 +374,9 @@ const distinctPeople = (log: MoveLog, groups: readonly MoveGroup[]): number =>
 
 /** 오간 사람 목록 — 보기 둘(옮긴 해별로 · 어디서 어디로)이 같은 묶음 행(MoveGroupRow) · 기관 거르기(ent) · 두 기관이 함께 적힌 사람(옮긴 것으로 세지 않음).
  *  묶음을 누르면 카드(MovesCard)와 지도. 해별 보기는 옮긴 해(새 기관 소속으로 논문에 처음 적힌 해)로만 나누고 끝 칸은 `옮긴 해를 모름 — 지금 소속 확인만 있음`. */
-export function MovesList({ log, view, onView, onLens, onPickPaper, loading, variant, onClose }: {
+export function MovesList({ log, view, onView, onLens, onPickPaper, load, onRetry, variant, onClose }: {
   log: MoveLog | null; view: MovesView; onView: (patch: Partial<MovesView>) => void; onLens: (l: PeopleLensKey) => void;
-  onPickPaper: (paperId: string) => void; loading: boolean; variant: "side" | "sheet"; onClose: () => void;
+  onPickPaper: (paperId: string) => void; load: PeopleLoad; onRetry: () => void; variant: "side" | "sheet"; onClose: () => void;
 }) {
   const groups = log ? visibleGroups(log, view) : [];
   const coListings = log ? visibleCoListings(log, view.ent) : [];
@@ -400,8 +405,9 @@ export function MovesList({ log, view, onView, onLens, onPickPaper, loading, var
           <TextButton variant={variant} onClick={() => onView({ ent: null, grp: null, who: null })}>{SHOW_ALL_MOVES}</TextButton>
         </div>
       )}
-      {loading && <div style={{ ...MUTED_LINE, marginTop: GAP.inner }}>불러오는 중</div>}
-      {!loading && log && groups.length === 0 && !view.ent && <div style={{ ...MUTED_LINE, marginTop: GAP.inner }}>{MOVES_EMPTY}</div>}
+      {load === "loading" && <div style={{ ...MUTED_LINE, marginTop: GAP.inner }}>불러오는 중</div>}
+      {load === "failed" && <div style={{ marginTop: GAP.inner }}><LoadFailedLine text={LIST_LOAD_FAILED} onRetry={onRetry} /></div>}
+      {load === "ready" && log && groups.length === 0 && !view.ent && <div style={{ ...MUTED_LINE, marginTop: GAP.inner }}>{MOVES_EMPTY}</div>}
       {log && sections.map((s) => (
         <CardSection key={s.key} label={s.label}>
           {s.groups.map((g) => (
