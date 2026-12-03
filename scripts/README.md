@@ -19,7 +19,7 @@
 | `mac/run.sh` | 명령을 `env.sh` 환경으로 프로젝트 루트에서 실행한다 — ProjectHub의 실행 단계와 손 실행이 같이 쓴다 |
 | `mac/env.sh` | 위 환경 — Node 24 PATH·`LANG`·claude 장기 토큰(`~/.claude-token`)만 얹는다(직접 실행하지 않는다). `.env.local`은 읽지 않는다 — 웹·데몬·tsx 스크립트·`npm run db:migrate`가 스스로 읽는다 |
 | `mac/install-daemon.sh` | 잡 데몬을 launchd에 등록·제거(`--remove`)·미리 보기(`--print`) — 다시 띄우기 = 다시 등록. 라벨은 `AH_DAEMON_LABEL`(기본 `com.lhs.ah.notes-runner` — 저장소 관리자 운영 환경과 같은 값) |
-| `mac/install-web.sh` | 웹 서버를 launchd에 등록·제거·미리 보기 — 빌드한 뒤에 한다. 라벨 `AH_WEB_LABEL`(기본 `local.ah.web`) · 포트 `AH_WEB_PORT`(기본 3000) |
+| `mac/install-web.sh` | 웹 서버를 launchd에 등록·제거·미리 보기 — 빌드한 뒤에 한다. 라벨 `AH_WEB_LABEL`(기본 `local.ah.web`) · 포트 `AH_WEB_PORT`(기본 3000) · 듣는 주소 `AH_WEB_HOST`(기본 없음 = 모든 인터페이스 · `127.0.0.1`이면 이 컴퓨터만) |
 | `mac/launch-agent.sh` | 위 둘이 같이 쓰는 LaunchAgent 등록 한 벌(직접 실행하지 않는다) |
 | `mac/run-daemon.sh` · `mac/run-web.sh` | launchd가 부르는 데몬·웹 셰임 — 출력을 `logs/notes-run.log`·`logs/web.log`로 잇는다(5MB 회전) |
 | `mac/restore-db.sh` | `pg_dump -Fc` 파일을 이 기기의 PostgreSQL 17에 복원 |

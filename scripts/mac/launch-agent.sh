@@ -3,7 +3,7 @@
 # 부르는 쪽이 먼저 정하는 변수:
 #   LABEL       LaunchAgent 라벨
 #   SHIM        launchd가 실행할 셰임(프로젝트 기준 경로) — 출력은 셰임이 logs/로 직접 잇는다(5MB 회전 — launchd는 회전하지 않는다)
-#   SHIM_ARG    셰임에 줄 인자 하나(선택 — 웹 포트)
+#   SHIM_ARGS   셰임에 줄 인자들(선택 — 빈칸으로 나눈다 · 웹은 포트와 듣는 주소). 값 안에 빈칸·<·>·&가 없게 부르는 쪽이 거른다
 #   EARLY_LOG   셰임이 로그를 잇기 전에 죽을 때만 차는 로그(프로젝트 기준 경로)
 #   PLIST_NOTE  plist 안 주석 한 줄
 #   DONE_NOTE   등록 뒤 알릴 한 줄(로그·화면 위치) — PROJECT_DIR을 쓰려면 이 파일을 불러온 뒤에 정한다
@@ -41,9 +41,11 @@ agent_unload() {
 }
 
 agent_plist() {
-  arg_line=""
-  if [ -n "${SHIM_ARG:-}" ]; then arg_line="
-    <string>$SHIM_ARG</string>"; fi
+  arg_lines=""
+  for a in ${SHIM_ARGS:-}; do
+    arg_lines="$arg_lines
+    <string>$a</string>"
+  done
   cat <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -53,7 +55,7 @@ agent_plist() {
   <key>ProgramArguments</key>
   <array>
     <string>/bin/sh</string>
-    <string>$PROJECT_DIR/$SHIM</string>$arg_line
+    <string>$PROJECT_DIR/$SHIM</string>$arg_lines
   </array>
   <key>WorkingDirectory</key><string>$PROJECT_DIR</string>
   <key>RunAtLoad</key><true/>

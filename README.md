@@ -142,3 +142,11 @@
 | [`docs/README.md`](docs/README.md) | 문서 목록 — 화면·기능별 스펙, 검토 기록 |
 | [`docs/INSTALL.md`](docs/INSTALL.md) | 설치·운영 안내서(정본) — 새로 설치하기 · 서재 옮기기 · 최신으로 올리기 · 에이전트에게 맡기기 |
 | [`scripts/README.md`](scripts/README.md) | 스크립트 목록 |
+
+## 라이선스
+
+MIT — [`LICENSE`](LICENSE). 저장소의 코드와 문서에 적용된다.
+
+- `docs/diagrams/architecture-2026-09-25.html`에 들어 있는 JetBrains Mono 글꼴은 SIL Open Font License 1.1을 따른다(전문은 그 파일 안에 있다).
+- 의존 패키지는 각자의 라이선스를 따른다(`npm ci`로 받는다 — 저장소에는 없다).
+- 서재가 받는 논문 PDF와 서지는 각 논문·출처의 조건을 따르고, 저장소에 들어 있지 않다. 기본 코퍼스(`src/corpus/entries.ts`)는 논문의 서지 정보와 선정 사유뿐이다.

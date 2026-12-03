@@ -22,7 +22,7 @@
 |---|---|---|
 | 기본 코퍼스로 시작할까, 빈 서재로 시작할까 | 2.2(웹을 처음 띄우기 전) | 빈 서재면 `.env.local`에 `SEED_CORPUS=off` — 나중에 넣고 싶으면 `npm run corpus:seed` |
 | LLM은 claude와 codex 중 무엇을 쓰나 | 2.5 | 주 공급자를 그것으로(없는 CLI를 주 공급자로 두면 실패한다) |
-| 웹 서버와 잡 데몬을 로그인 때 자동으로 띄울까 | 2.6·2.7 | 자동이면 `install-web.sh`·`install-daemon.sh`로 LaunchAgent 등록 · 아니면 손으로 `npm run start`·`npm run notes:run`. MCP 커넥터(아래 질문)를 쓰면 웹이 늘 떠 있어야 한다 |
+| 웹 서버와 잡 데몬을 로그인 때 자동으로 띄울까 | 2.6·2.7 | 자동이면 `install-web.sh`·`install-daemon.sh`로 LaunchAgent 등록 · 아니면 손으로 `npm run start`·`npm run notes:run`. MCP 커넥터(아래 질문)를 쓰면 웹이 늘 떠 있어야 한다. 웹은 기본으로 같은 망에도 열린다 — 이 컴퓨터에만 열려면 `AH_WEB_HOST=127.0.0.1`(2.6) |
 | Claude 대화에서 다룬 논문을 서재로 보내는 MCP 커넥터를 쓸까 | 2.2(나중에 정해도 된다 — 그때는 5.5) | 쓰면 2.2에서 `MCP_TOKEN`을 넣고 5.5 — 같은 컴퓨터의 Claude Code면 명령 한 줄, claude.ai·Claude 앱이면 바깥에서 닿는 HTTPS 주소가 필요하다 |
 
 - 다른 설치본의 서재를 옮겨 올 때: "docs/INSTALL.md 3절대로 꾸러미 폴더 `<경로>`를 복원해 줘."
@@ -148,7 +148,7 @@ sh scripts/mac/install-web.sh            # 등록하고 바로 띄운다(로그�
 sh scripts/mac/install-web.sh --status   # 상태 · --remove로 내린다
 ```
 
-다른 포트는 `AH_WEB_PORT=3001 sh scripts/mac/install-web.sh`처럼 주고, `.env.local`의 `PUBLIC_BASE_URL`도 그 주소로 둔다. 라벨을 바꿨으면(`AH_WEB_LABEL` — 기본 `local.ah.web`) `--status`·`--remove`도 같은 라벨로 부른다.
+다른 포트는 `AH_WEB_PORT=3001 sh scripts/mac/install-web.sh`처럼 주고, `.env.local`의 `PUBLIC_BASE_URL`도 그 주소로 둔다. 웹은 기본으로 모든 네트워크 인터페이스에 열린다(같은 Wi-Fi의 다른 기기에서도 보인다 — 7절). 이 컴퓨터에만 열려면 `AH_WEB_HOST=127.0.0.1 sh scripts/mac/install-web.sh` — `http://localhost` 주소는 그대로 닿는다. 라벨을 바꿨으면(`AH_WEB_LABEL` — 기본 `local.ah.web`) `--status`·`--remove`도 같은 라벨로 부른다.
 
 처음 뜰 때 일어나는 일(`src/instrumentation.ts`):
 
@@ -400,7 +400,7 @@ sh scripts/mac/run.sh npm run notes:run -- --once --job spotlight # 그 잡을 �
 - **macOS(launchd)** — `scripts/mac/`
   - `env.sh`(1절)·`run.sh`(어떤 명령이든 그 환경으로 프로젝트 루트에서).
   - `run-daemon.sh`·`run-web.sh`: 데몬·웹을 `logs/notes-run.log`·`logs/web.log`로 이어 쓰며 띄운다(5MB를 넘으면 한 세대만 남기고 새로). `run-web.sh`는 빌드하지 않는다 — 코드를 받은 뒤에는 빌드하고 `install-web.sh`를 다시 부른다(4절).
-  - `install-daemon.sh`·`install-web.sh`: 데몬·웹 서버를 LaunchAgent로 등록한다(로그인 때 시작, 죽으면 60초 뒤 다시, `--status`·`--remove`·`--print`). 등록 절차는 `launch-agent.sh` 한 벌을 같이 쓴다. 라벨은 `AH_DAEMON_LABEL`(기본 `com.lhs.ah.notes-runner`)·`AH_WEB_LABEL`(기본 `local.ah.web`), 웹 포트는 `AH_WEB_PORT`(기본 3000).
+  - `install-daemon.sh`·`install-web.sh`: 데몬·웹 서버를 LaunchAgent로 등록한다(로그인 때 시작, 죽으면 60초 뒤 다시, `--status`·`--remove`·`--print`). 등록 절차는 `launch-agent.sh` 한 벌을 같이 쓴다. 라벨은 `AH_DAEMON_LABEL`(기본 `com.lhs.ah.notes-runner`)·`AH_WEB_LABEL`(기본 `local.ah.web`), 웹 포트는 `AH_WEB_PORT`(기본 3000), 웹이 듣는 주소는 `AH_WEB_HOST`(기본 없음 — 모든 인터페이스 · `127.0.0.1`이면 이 컴퓨터만).
   - `restore-db.sh`(3.5) · `tune-db.sh`(2.3).
 - **Windows(작업 스케줄러)** — `scripts/register-task.ps1`(데몬 등록) · `scripts/add-daemon-watchdog.ps1`(5분 감시 트리거) · `scripts/run-hidden.vbs`(창 없이 실행하며 로그를 남긴다). 2026-11-12 macOS로 옮기기 전의 것이고 그 뒤로 확인하지 않았다(설명의 "수확 6종"은 옛 말 — 지금 잡 목록은 `src/jobs/registry-meta.ts`).
 - **리눅스(systemd)** — 저장소에 없다. 에이전트가 사용자 유닛 두 개(웹·데몬)를 위 규칙대로 만든다. 예: `WorkingDirectory=<프로젝트>`, `Restart=always`, `RestartSec=60`, 데몬은 `StandardOutput=append:<프로젝트>/logs/notes-run.log`.
@@ -468,7 +468,7 @@ LLM 공급자를 다룰 때 알아 둘 것:
 | `PATH` | `node`(24)·`claude`·`codex`가 여기서 찾아져야 한다. 서비스로 띄우면 PATH가 짧아지니 꼭 확인한다 |
 | `CLAUDE_CODE_OAUTH_TOKEN` | 앱은 읽지 않고 claude CLI에 그대로 넘어간다(5.4) |
 | `LANG` | 서버가 그리는 날짜·숫자 모양. `scripts/mac/env.sh`는 비어 있으면 `ko_KR.UTF-8`로 둔다 |
-| `AH_DAEMON_LABEL` · `AH_WEB_LABEL` · `AH_WEB_PORT` · `AH_NODE_BIN` · `PGBIN` | macOS 스크립트의 LaunchAgent 라벨(데몬·웹) · 웹 포트 · Node 24 위치 · PostgreSQL 위치 |
+| `AH_DAEMON_LABEL` · `AH_WEB_LABEL` · `AH_WEB_PORT` · `AH_WEB_HOST` · `AH_NODE_BIN` · `PGBIN` | macOS 스크립트의 LaunchAgent 라벨(데몬·웹) · 웹 포트 · 웹이 듣는 주소(`127.0.0.1`이면 이 컴퓨터만) · Node 24 위치 · PostgreSQL 위치 |
 
 `MCP_TOKEN` 만들기 — 값을 화면에 찍지 않고 `.env.local`에 바로 넣는다(macOS. 다른 OS는 `sh scripts/mac/run.sh` 없이 Node 24로):
 
@@ -482,7 +482,7 @@ echo "MCP_TOKEN=$(sh scripts/mac/run.sh node -e "console.log(require('node:crypt
 
 - **DB 시각은 UTC 벽시계다.** 시각 칸이 `timestamp`(시간대 없음)라 값의 뜻이 그 세션의 시간대에 달려 있다. 앱은 연결마다 UTC로 고정한다(`src/db/pg-options.ts`). 새 스크립트에서 `postgres(...)`를 부르면 반드시 `PG_CONNECTION`을 펼쳐 넣는다(`tests/db/pg-options.test.ts`가 지킨다).
 - **`npm ci` 끝의 경고는 무시해도 된다.** npm 11은 패키지 설치 스크립트를 기본으로 막는다(`npm warn install-scripts` — esbuild·fsevents·sharp는 플랫폼 패키지로 그대로 돈다). deprecated 줄과 `N vulnerabilities`도 나온다. **`npm audit fix`는 하지 않는다** — `package-lock.json`이 바뀌어 저장소와 달라진다.
-- **웹은 모든 네트워크 인터페이스에 열린다**(`next start` 기본 — 기동 출력의 `Network: http://<이 컴퓨터 IP>:3000`). 같은 Wi-Fi의 다른 기기에서도 로그인 없이 서재가 보인다. 이 컴퓨터에서만 쓰려면 macOS 방화벽을 켜거나(시스템 설정 → 네트워크 → 방화벽), 손으로 띄울 때 `npm run start -- -H 127.0.0.1`로 띄운다.
+- **웹은 모든 네트워크 인터페이스에 열린다**(`next start` 기본 — 기동 출력의 `Network: http://<이 컴퓨터 IP>:3000`). 같은 Wi-Fi의 다른 기기에서도 로그인 없이 서재가 보인다. 이 컴퓨터에서만 쓰려면 LaunchAgent는 `AH_WEB_HOST=127.0.0.1 sh scripts/mac/install-web.sh`, 손으로 띄울 때는 `npm run start -- -H 127.0.0.1`로 띄운다(`http://localhost` 주소는 그대로 닿는다 — 2026-12-03 실측). macOS 방화벽(시스템 설정 → 네트워크 → 방화벽)을 켜도 된다.
 - **웹·데몬이 도는 중에 `npm install`/`npm ci`를 하지 않는다.** 돌던 프로세스 밑에서 `node_modules`가 바뀌어 죽는다. 둘을 내리고 설치하고, 다시 빌드하고 띄운다.
 - **데몬은 하나만 등록한다.** 잠금 덕에 일이 두 번 돌지는 않지만, 감시자 둘이 서로 다시 띄우는 소음이 생긴다.
 - **웹 서버를 하나 더 띄우면 인입 워커도 하나 더 돈다.** 둘째에는 `NEXT_PHASE=phase-production-build`(5.1).
