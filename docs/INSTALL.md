@@ -1,6 +1,6 @@
 # Ah 설치·운영 안내서
 
-이 문서 하나로 **새로 설치하기**(2절), **서재 옮기기**(3절 — 이전 주인의 꾸러미), **최신으로 올리기**(4절)를 한다. 사람과 그 사람의 AI 에이전트(Claude Code·Codex 등)가 같이 읽도록 썼다. 단계마다 `확인`이 있다 — 에이전트는 확인이 맞을 때만 다음 단계로 간다.
+이 문서 하나로 **새로 설치하기**(2절), **서재 옮기기**(3절 — 다른 설치본에서 만든 꾸러미로), **최신으로 올리기**(4절)를 한다. 사람과 그 사람의 AI 에이전트(Claude Code·Codex 등)가 같이 읽도록 썼다. 단계마다 `확인`이 있다 — 에이전트는 확인이 맞을 때만 다음 단계로 간다.
 
 - 명령은 macOS(Apple Silicon · Homebrew) 기준이다. 다른 OS도 순서는 같고, 명령을 OS에 맞게 바꾸는 일은 에이전트가 한다.
 - 기준 브랜치 `master` · 저장소 `github.com/lhs-v/Ah`(평소 비공개 — 초대받은 계정으로 받는다). DB·PDF·비밀 값은 저장소에 없다.
@@ -22,10 +22,10 @@
 |---|---|---|
 | 기본 코퍼스로 시작할까, 빈 서재로 시작할까 | 2.2(웹을 처음 띄우기 전) | 빈 서재면 `.env.local`에 `SEED_CORPUS=off` — 나중에 넣고 싶으면 `npm run corpus:seed` |
 | LLM은 claude와 codex 중 무엇을 쓰나 | 2.5 | 주 공급자를 그것으로(없는 CLI를 주 공급자로 두면 실패한다) |
-| 잡 데몬을 로그인 때 자동으로 띄울까 | 2.7 | 자동이면 LaunchAgent 등록 · 아니면 손으로 `npm run notes:run` |
+| 웹 서버와 잡 데몬을 로그인 때 자동으로 띄울까 | 2.6·2.7 | 자동이면 `install-web.sh`·`install-daemon.sh`로 LaunchAgent 등록 · 아니면 손으로 `npm run start`·`npm run notes:run`. MCP 커넥터(아래 질문)를 쓰면 웹이 늘 떠 있어야 한다 |
 | Claude 대화에서 다룬 논문을 서재로 보내는 MCP 커넥터를 쓸까 | 2.9 뒤 | 쓰면 5.5 — 같은 컴퓨터의 Claude Code면 명령 한 줄, claude.ai·Claude 앱이면 바깥에서 닿는 HTTPS 주소가 필요하다 |
 
-- 이전 주인의 서재를 옮길 때: "docs/INSTALL.md 3절대로 꾸러미 폴더 `<경로>`를 복원해 줘."
+- 다른 설치본의 서재를 옮겨 올 때: "docs/INSTALL.md 3절대로 꾸러미 폴더 `<경로>`를 복원해 줘."
 - 이미 설치된 곳을 최신으로: "docs/INSTALL.md 4절대로 올려 줘."
 - 코드를 고치는 일을 맡길 때는 에이전트가 먼저 [`AGENTS.md`](../AGENTS.md)(일하는 규칙)와 [`ARCHITECTURE.md`](ARCHITECTURE.md)(구조)를 읽는다.
 
@@ -85,7 +85,7 @@ npm 11이 `install-scripts esbuild…` 경고를 낼 수 있다 — 무시해도
 cp .env.example .env.local
 ```
 
-- `# PUBLIC_BASE_URL=http://localhost:3000` 줄의 `#`을 지운다. 비워 두면 MCP가 돌려주는 논문 링크가 이전 주인의 주소로 나간다.
+- `PUBLIC_BASE_URL`은 이 컴퓨터에서 `http://localhost:3000`으로 쓰면 비워 둔다(기본값). 다른 포트나 바깥 주소로 열 때만 그 주소를 넣는다 — MCP가 돌려주는 논문 링크의 앞부분이다.
 - `DATABASE_URL`은 그대로 두면 2.3의 이름(`paperwiki`/`paperwiki`/`paperwiki` · localhost:5432)과 맞는다. 다른 이름을 쓰면 여기만 고친다.
 - **사용자에게 묻는다 — 기본 코퍼스로 시작할까, 빈 서재로 시작할까.** 기본 코퍼스는 `src/corpus/entries.ts`에 적힌 AI·ML 대표 논문이다(2026-12-03 기준 50편 — 갈래마다 대표 몇 편과 2026년 논문 7편 · arXiv ID·서지·선정 사유뿐, 개인 기록 없음). 웹을 처음 띄울 때(2.6) 서재가 비어 있으면 들어온다.
   - 빈 서재로 시작하면 `.env.local`에 `SEED_CORPUS=off` 한 줄을 넣는다.
@@ -117,6 +117,8 @@ sh scripts/mac/run.sh npm run db:migrate
 
 `drizzle/`의 마이그레이션이 빈 DB에 표를 처음부터 만든다. `.env.local`의 `DATABASE_URL`을 읽는다(2026-12-02부터 — 그 전에는 환경 변수로 넘겨야 했다).
 
+출력 중간에 `truncate_identifier` 알림(NOTICE)이 보여도 오류가 아니다. 이름이 63자를 넘는 외래키 두 개를 PostgreSQL이 잘라 쓴다는 알림이다. 끝 줄이 `migrations applied successfully!`면 된다.
+
 확인: 적용된 마이그레이션 수가 파일 수와 같다.
 
 ```sh
@@ -134,6 +136,15 @@ ls drizzle/*.sql | wc -l
 sh scripts/mac/run.sh npm run build
 sh scripts/mac/run.sh npm run start        # http://localhost:3000
 ```
+
+로그인 때 자동으로 띄우기로 했으면(0절) `npm run start` 대신 LaunchAgent로 등록한다. 빌드한 뒤에 한다.
+
+```sh
+sh scripts/mac/install-web.sh            # 등록하고 바로 띄운다(로그인 때마다 · 죽으면 60초 뒤 다시) — 출력은 logs/web.log
+sh scripts/mac/install-web.sh --status   # 상태 · --remove로 내린다
+```
+
+다른 포트는 `AH_WEB_PORT=3001 sh scripts/mac/install-web.sh`처럼 주고, `.env.local`의 `PUBLIC_BASE_URL`도 그 주소로 둔다. 라벨을 바꿨으면(`AH_WEB_LABEL` — 기본 `local.ah.web`) `--status`·`--remove`도 같은 라벨로 부른다.
 
 처음 뜰 때 일어나는 일(`src/instrumentation.ts`):
 
@@ -157,12 +168,14 @@ $P/psql postgres://paperwiki:paperwiki@localhost:5432/paperwiki -Atc "select sta
 sh scripts/mac/run.sh npm run notes:run      # 앞에서 띄워 보기(Ctrl-C로 끝난다)
 ```
 
-로그인 때 자동으로 띄우려면 LaunchAgent로 등록한다. 라벨 기본값이 이전 주인 것이라 자기 라벨을 준다.
+로그인 때 자동으로 띄우기로 했으면(0절) LaunchAgent로 등록한다. 웹(2.6)과 같은 등록 절차다.
 
 ```sh
-AH_DAEMON_LABEL=com.$USER.ah.notes-runner sh scripts/mac/install-daemon.sh
-AH_DAEMON_LABEL=com.$USER.ah.notes-runner sh scripts/mac/install-daemon.sh --status   # --remove도 같은 라벨로
+sh scripts/mac/install-daemon.sh            # 등록하고 바로 띄운다(로그인 때마다 · 죽으면 60초 뒤 다시)
+sh scripts/mac/install-daemon.sh --status   # 상태 · --remove로 내린다
 ```
+
+라벨 기본값 `com.lhs.ah.notes-runner`는 저장소 관리자 운영 환경과 같은 값이다. 다른 기기에서는 겹칠 일이 없어 그대로 써도 된다. 바꾸려면 `AH_DAEMON_LABEL`을 주고 `--status`·`--remove`도 같은 라벨로 부른다.
 
 launchd 아래에서는 claude가 키체인의 로그인을 못 읽을 수 있다. 그러면 `claude setup-token`으로 장기 토큰을 만들어 `~/.claude-token`에 `export CLAUDE_CODE_OAUTH_TOKEN="sk-ant-…"` 한 줄을 둔다. `env.sh`는 `sk-ant-`로 시작하는 값만 싣는다.
 
@@ -187,10 +200,11 @@ launchd 아래에서는 claude가 키체인의 로그인을 못 읽을 수 있�
 5. `/status/jobs`의 "스포트라이트" 줄에서 [지금 실행]을 누르면 실행 이력에 성공으로 남는다. 터미널로는 `sh scripts/mac/run.sh npm run notes:run -- --once --job spotlight`.
 6. "정리 노트"를 [지금 실행]으로 돌려 성공하는지 본다. 실패하면 이력의 사유를 보고 2.5·5.4로 돌아간다.
 7. 몇 시간 뒤 `/concepts`·`/authors`·`/graph`에 항목이 생긴다.
+8. 자동 시작을 골랐으면 `sh scripts/mac/install-web.sh --status`와 `sh scripts/mac/install-daemon.sh --status`가 둘 다 `state = running`이다.
 
 ## 3. 서재 옮기기 — 꾸러미(덤프)로
 
-이전 주인의 서재(논문·노트·인용·저자·기관·잡 설정·이력)를 그대로 옮긴다. 꾸러미는 이전 주인이 `sh scripts/make-handoff.sh`로 만든다. 준비물은 1절과 같고, PostgreSQL은 덤프를 뜬 판(17) 이상이어야 한다.
+다른 설치본의 서재(논문·노트·인용·저자·기관·잡 설정·이력)를 그대로 옮긴다. 꾸러미는 그 서재를 쓰던 사용자(아래 '기존 사용자')가 `sh scripts/make-handoff.sh`로 만든다. 준비물은 1절과 같고, PostgreSQL은 덤프를 뜬 판(17) 이상이어야 한다.
 
 ### 3.1 꾸러미에 든 것
 
@@ -207,7 +221,7 @@ launchd 아래에서는 claude가 키체인의 로그인을 못 읽을 수 있�
 - **비밀 값** — `.env.local`(DB 암호·API 키·MCP 토큰)과 claude·codex 로그인. 받는 사람이 자기 것을 만든다.
 - `node_modules`·`.next`·`logs` — 설치하면서 다시 생긴다.
 
-**덤프에 이전 주인의 개인 기록이 들어 있다(3.9).** 덤프를 공개하거나 남에게 다시 넘기지 않는다.
+**덤프에 기존 사용자의 개인 기록이 들어 있다(3.9).** 덤프를 공개하거나 남에게 다시 넘기지 않는다.
 
 ### 3.2 받은 파일 확인
 
@@ -266,7 +280,7 @@ sh scripts/mac/run.sh npm run db:migrate
 
 ### 3.7 PDF 다시 받기
 
-DB의 `pdf_path`는 이전 주인 컴퓨터의 경로다. 앱은 이 경로를 그대로 쓰지 않고 **이 컴퓨터의 보관 폴더 + 파일 이름(논문 id)** 으로 풀어서 찾는다. 그러니 PDF만 받아 놓으면 된다.
+DB의 `pdf_path`는 기존 사용자 컴퓨터의 경로다. 앱은 이 경로를 그대로 쓰지 않고 **이 컴퓨터의 보관 폴더 + 파일 이름(논문 id)** 으로 풀어서 찾는다. 그러니 PDF만 받아 놓으면 된다.
 
 ```sh
 sh scripts/mac/run.sh npm run pdfs:refetch                          # 셈만: 몇 편이 없고 어디서 받을지(아무것도 받거나 쓰지 않는다)
@@ -275,7 +289,7 @@ sh scripts/mac/run.sh npm run pdfs:refetch -- --apply               # 전부 받
 ```
 
 - 요청 사이 3초씩 쉬므로 수백 편이면 30분~1시간쯤 걸린다. 웹·데몬이 떠 있어도 된다.
-- 받을 곳은 수집 입구와 같은 규칙이다. arXiv 논문은 arXiv에서, arXiv 밖 논문은 그 논문의 공개 PDF 주소에서 받는다. 둘 다 없으면 "받을 곳이 없다"로 남는다(사람이 올린 PDF는 이전 주인 컴퓨터의 파일을 손으로 옮긴다).
+- 받을 곳은 수집 입구와 같은 규칙이다. arXiv 논문은 arXiv에서, arXiv 밖 논문은 그 논문의 공개 PDF 주소에서 받는다. 둘 다 없으면 "받을 곳이 없다"로 남는다(사람이 올린 PDF는 기존 사용자 컴퓨터의 파일을 손으로 옮긴다).
 - 공개 PDF 주소가 막혔거나(403) 없어졌으면 다시 두드리지 않고 실패로 남긴다. 브라우저로 받아 그 논문 페이지에 올리면 된다.
 - PDF가 원래 없는 "서지만 있는 논문"(공개 PDF를 얻지 못한 arXiv 밖 논문)은 대상이 아니다. 고장이 아니다.
 - arXiv 논문은 PDF 첫 쪽에 찍혀 있던 판(예: `arXiv:1706.03762v7`)을 그대로 받는다. 그래야 DB의 쪽별 본문과 PDF가 맞는다.
@@ -283,11 +297,11 @@ sh scripts/mac/run.sh npm run pdfs:refetch -- --apply               # 전부 받
 
 ### 3.8 LLM 정책
 
-덤프에는 이전 주인의 정책이 그대로 들어 있다(2026-12-02 기준 주 공급자 codex · 폴백 켜짐). 자기에게 있는 CLI에 맞게 `/status/jobs`에서 바꾼다(2.5·5.4).
+덤프에는 기존 사용자의 정책이 그대로 들어 있다(2026-12-02 기준 주 공급자 codex · 폴백 켜짐). 자기에게 있는 CLI에 맞게 `/status/jobs`에서 바꾼다(2.5·5.4).
 
-### 3.9 이전 주인의 개인 기록
+### 3.9 기존 사용자의 개인 기록
 
-덤프에는 서재 내용 말고도 이전 주인이 서재를 쓰며 남긴 기록이 있다.
+덤프에는 서재 내용 말고도 기존 사용자가 서재를 쓰며 남긴 기록이 있다.
 
 | 표·칸 | 내용 |
 |---|---|
@@ -297,10 +311,10 @@ sh scripts/mac/run.sh npm run pdfs:refetch -- --apply               # 전부 받
 | `classify_inbox` | 인박스에서 승인·거절한 판단 |
 | `recommendations` · `interest_profile` | 추천에 보인 반응과 그것으로 만든 관심 모델 |
 | `highlights` | PDF 하이라이트 |
-| `job_runs` · `activity_log` · `llm_policy` · `job_policy` | 잡 실행 이력과 이전 주인의 설정 |
+| `job_runs` · `activity_log` · `llm_policy` · `job_policy` | 잡 실행 이력과 기존 사용자의 설정 |
 
-- git 이력의 커밋에는 이전 주인의 이름과 이메일이 들어 있다.
-- 홈 스포트라이트와 주간 추천은 처음에 **이전 주인의 관심**을 따른다. 관심 모델이 대화 포착과 방문으로 만들어지기 때문이다. 새 주인의 기록이 쌓이면서 바뀐다.
+- git 이력의 커밋에는 커밋 작성자의 이름과 이메일이 들어 있다.
+- 홈 스포트라이트와 주간 추천은 처음에 **기존 사용자의 관심**을 따른다. 관심 모델이 대화 포착과 방문으로 만들어지기 때문이다. 새 사용자의 기록이 쌓이면서 바뀐다.
 - 이 기록을 지우고 싶으면 무턱대고 표를 비우지 말고, 에이전트가 `src/db/schema.ts`의 관계를 보고 범위를 정하게 한다. 정리 노트(`paper_notes`)·개념·인용·저자·기관은 서재 자체이니 지우지 않는다.
 - 덤프와 이 DB를 돌리는 서버를 공개하거나 남에게 넘기지 않는다.
 
@@ -323,6 +337,7 @@ sh scripts/mac/run.sh npm ci                  # package-lock.json이 바뀌었�
 sh scripts/mac/run.sh npm run db:migrate      # 새 마이그레이션 — 표·칸 추가와 데이터 보정이 함께 들어 있다. 이미 최신이면 아무것도 안 한다
 sh scripts/mac/run.sh npm run build           # 운영 모드(npm run start)로 띄우는 곳만
 # 웹 서버와 잡 데몬을 다시 띄운다(5.1·5.2) — 데몬은 돌던 잡이 없을 때(돌던 잡은 끊긴다)
+# LaunchAgent로 등록했으면 sh scripts/mac/install-web.sh · sh scripts/mac/install-daemon.sh를 다시 부르면 내렸다가 새로 띄운다
 ```
 
 - **DB를 손으로 고칠 일은 없다.** 표 바꿈과 옛 데이터 보정은 모두 `drizzle/`의 마이그레이션 SQL에 들어 있고, 번호순으로 한 번씩만 적용된다(기록은 `drizzle.__drizzle_migrations`).
@@ -339,6 +354,8 @@ sh scripts/mac/run.sh npm run build           # 운영 모드(npm run start)로 
 sh scripts/mac/run.sh npm run build      # 코드를 바꾸거나 받은 뒤마다 다시
 sh scripts/mac/run.sh npm run start      # http://localhost:3000 (다른 포트: npm run start -- -p 3001)
 ```
+
+로그인 때 자동으로 띄우려면 `sh scripts/mac/install-web.sh`(2.6). 이때는 `npm run start`를 따로 하지 않는다.
 
 웹 서버는 화면만 내주는 것이 아니다. 뜰 때 `src/instrumentation.ts`가 DB에 쓰는 일을 한다.
 
@@ -374,14 +391,13 @@ sh scripts/mac/run.sh npm run notes:run -- --once --job spotlight # 그 잡을 �
 
 - **macOS(launchd)** — `scripts/mac/`
   - `env.sh`(1절)·`run.sh`(어떤 명령이든 그 환경으로 프로젝트 루트에서).
-  - `run-daemon.sh`: 데몬을 `logs/notes-run.log`로 이어 쓰며 띄운다(5MB를 넘으면 한 세대만 남기고 새로).
-  - `install-daemon.sh`: 데몬을 LaunchAgent로 등록한다(로그인 때 시작, 죽으면 60초 뒤 다시, `--status`·`--remove`). 라벨은 `AH_DAEMON_LABEL`로 자기 것을 준다(2.7).
+  - `run-daemon.sh`·`run-web.sh`: 데몬·웹을 `logs/notes-run.log`·`logs/web.log`로 이어 쓰며 띄운다(5MB를 넘으면 한 세대만 남기고 새로). `run-web.sh`는 빌드하지 않는다 — 코드를 받은 뒤에는 빌드하고 `install-web.sh`를 다시 부른다(4절).
+  - `install-daemon.sh`·`install-web.sh`: 데몬·웹 서버를 LaunchAgent로 등록한다(로그인 때 시작, 죽으면 60초 뒤 다시, `--status`·`--remove`·`--print`). 등록 절차는 `launch-agent.sh` 한 벌을 같이 쓴다. 라벨은 `AH_DAEMON_LABEL`(기본 `com.lhs.ah.notes-runner`)·`AH_WEB_LABEL`(기본 `local.ah.web`), 웹 포트는 `AH_WEB_PORT`(기본 3000).
   - `restore-db.sh`(3.5) · `tune-db.sh`(2.3).
-  - 웹 서버용 LaunchAgent는 저장소에 없다. 이전 주인은 웹을 별도 도구(ProjectHub)로 띄웠다. 같은 모양으로 하나 만들면 된다.
 - **Windows(작업 스케줄러)** — `scripts/register-task.ps1`(데몬 등록) · `scripts/add-daemon-watchdog.ps1`(5분 감시 트리거) · `scripts/run-hidden.vbs`(창 없이 실행하며 로그를 남긴다). 2026-11-12 macOS로 옮기기 전의 것이고 그 뒤로 확인하지 않았다(설명의 "수확 6종"은 옛 말 — 지금 잡 목록은 `src/jobs/registry-meta.ts`).
 - **리눅스(systemd)** — 저장소에 없다. 에이전트가 사용자 유닛 두 개(웹·데몬)를 위 규칙대로 만든다. 예: `WorkingDirectory=<프로젝트>`, `Restart=always`, `RestartSec=60`, 데몬은 `StandardOutput=append:<프로젝트>/logs/notes-run.log`.
 
-이전 주인은 Cloudflare 터널로 바깥에서 접속했다(웹은 Cloudflare Access 뒤, MCP 전용 호스트만 공개). 필수가 아니다. 이 컴퓨터에서만 쓰면 `http://localhost:3000`으로 충분하다.
+저장소 관리자 운영 환경은 Cloudflare 터널로 바깥에서 접속한다(웹은 Cloudflare Access 뒤, MCP 전용 호스트만 공개). 필수가 아니다. 이 컴퓨터에서만 쓰면 `http://localhost:3000`으로 충분하다.
 
 ### 5.4 LLM 공급자
 
@@ -401,7 +417,7 @@ LLM 공급자를 다룰 때 알아 둘 것:
 
 서재는 MCP 서버(`paper-observatory`)를 내장하고 있다. 도구는 셋이다: `capture_paper`(대화에서 다룬 논문을 서재에 넣는다), `search_library`, `paper_brief`.
 
-1. `.env.local`에 `MCP_TOKEN`(6절)과 `PUBLIC_BASE_URL`을 넣고 웹 서버를 다시 띄운다.
+1. `.env.local`에 `MCP_TOKEN`(6절)을 넣고(바깥 주소로 열면 `PUBLIC_BASE_URL`도) 웹 서버를 다시 띄운다.
 2. 주소는 `<서재 주소>/api/mcp/<MCP_TOKEN>`이다.
 3. **같은 컴퓨터의 Claude Code**:
    ```sh
@@ -423,7 +439,7 @@ LLM 공급자를 다룰 때 알아 둘 것:
 | `STORAGE_DIR` | 선택 | PDF 보관 폴더 | `<프로젝트>/storage/pdfs`. 파일 이름은 `<논문 id>.pdf` |
 | `MCP_TOKEN` | 선택 | MCP 입구 `/api/mcp/<토큰>`의 비밀 경로 | 비어 있으면 MCP 입구가 404다. 만드는 법은 표 아래 |
 | `MCP_HOST` | 선택 | MCP 전용 호스트 이름. 이 호스트로 들어온 요청은 `/api/mcp/…`만 통과한다 | 없으면 `mcp.`로 시작하는 호스트를 MCP 전용으로 본다. 로컬에서만 쓰면 비워 둔다 |
-| `PUBLIC_BASE_URL` | 권장 | 서재 주소. MCP `capture_paper` 답에 실리는 논문 링크의 앞부분 | 비우면 이전 주인의 주소(`https://ah.lhs-v.com`)가 나간다. 로컬이면 `http://localhost:3000` |
+| `PUBLIC_BASE_URL` | 선택 | 서재 주소. MCP `capture_paper` 답에 실리는 논문 링크의 앞부분 | 비우면 `http://localhost:3000`. 다른 포트나 바깥 주소로 열 때 그 주소 |
 | `S2_API_KEY` | 선택 | Semantic Scholar API 키 | 없으면 S2 거절(429)이 잦다 — s2·authors 잡이 "부분"으로 끝나는 일이 는다 |
 | `GITHUB_TOKEN` | 선택 | GitHub API 토큰(권한 없는 토큰이면 된다) | 없으면 github 잡의 요율이 낮다 |
 | `OLLAMA_EMBED_MODEL` | 선택 | 임베딩 모델 이름 | `mxbai-embed-large`. DB에 든 벡터가 이 모델 것이라 바꾸지 않는다 |
@@ -438,8 +454,8 @@ LLM 공급자를 다룰 때 알아 둘 것:
 | `HOME` / `USERPROFILE`, `CODEX_HOME`, `LOCALAPPDATA` | codex CLI의 설정 폴더 찾기. `CODEX_HOME`이 있으면 그것, 없으면 `~/.codex`. Windows는 `LOCALAPPDATA` 밑의 Codex 데스크톱 앱 실행 파일도 찾는다 |
 | `PATH` | `node`(24)·`claude`·`codex`가 여기서 찾아져야 한다. 서비스로 띄우면 PATH가 짧아지니 꼭 확인한다 |
 | `CLAUDE_CODE_OAUTH_TOKEN` | 앱은 읽지 않고 claude CLI에 그대로 넘어간다(5.4) |
-| `LANG` | 서버가 그리는 날짜·숫자 모양. 이전 주인은 `ko_KR.UTF-8`로 돌렸다(선택) |
-| `AH_DAEMON_LABEL` · `AH_NODE_BIN` · `PGBIN` | macOS 스크립트의 LaunchAgent 라벨 · Node 24 위치 · PostgreSQL 위치 |
+| `LANG` | 서버가 그리는 날짜·숫자 모양. `scripts/mac/env.sh`는 비어 있으면 `ko_KR.UTF-8`로 둔다 |
+| `AH_DAEMON_LABEL` · `AH_WEB_LABEL` · `AH_WEB_PORT` · `AH_NODE_BIN` · `PGBIN` | macOS 스크립트의 LaunchAgent 라벨(데몬·웹) · 웹 포트 · Node 24 위치 · PostgreSQL 위치 |
 
 `MCP_TOKEN` 만들기(어느 OS든 Node만 있으면 된다):
 
@@ -457,7 +473,7 @@ node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'
 - **데몬은 하나만 등록한다.** 잠금 덕에 일이 두 번 돌지는 않지만, 감시자 둘이 서로 다시 띄우는 소음이 생긴다.
 - **웹 서버를 하나 더 띄우면 인입 워커도 하나 더 돈다.** 둘째에는 `NEXT_PHASE=phase-production-build`(5.1).
 - **코드를 바꾸면 `npm run build`를 다시 한다.** `npm run start`는 마지막 빌드를 내준다.
-- **이전 주인 주소가 코드에 기본값으로 남아 있다**: `PUBLIC_BASE_URL` 기본값(`src/capture/urls.ts`), `next.config.ts`의 `allowedDevOrigins`(개발 서버용). `PUBLIC_BASE_URL`만 자기 값으로 주면 된다.
+- **`next.config.ts`의 `allowedDevOrigins`에는 저장소 관리자 운영 환경의 도메인이 들어 있다.** 개발 서버(`npm run dev`)를 그 도메인으로 볼 때만 쓰는 값이라 다른 설치본에는 영향이 없다.
 - **S2 키가 없으면** s2·authors 잡이 자주 "부분"으로 끝난다. 부분 회차는 그날 안에 1·2·4·8·16시간 간격으로 다시 돌며 따라잡으니 고장이 아니다.
-- **ProjectHub·Cloudflare** 이야기가 문서나 커밋에 나오면 이전 주인의 운영 환경이다. 따라 할 필요 없다.
+- **ProjectHub·Cloudflare** 이야기가 문서나 커밋에 나오면 저장소 관리자의 운영 환경이다. 따라 할 필요 없다(AGENTS.md §3의 ProjectHub 절차도 그 기기에만 해당한다).
 - 설계 정본은 [`ARCHITECTURE.md`](ARCHITECTURE.md)다. 에이전트가 코드를 고치기 전에 먼저 읽는다.

@@ -50,8 +50,9 @@ npm run notes:run                   # 잡 데몬(DB 하나에 하나)
 - **비밀**: `.env.local`, `~/.claude-token`의 값은 출력하지도 커밋하지도 않는다.
   - push나 저장소 공개 전에는 비밀 검사를 한다. 방법은 `scripts/make-handoff.sh`의 검사와 같다: master에서 닿는 객체 전부 × `.env.local` 비밀 값·토큰 · 키 모양.
   - DB 덤프에는 개인 기록이 들어 있다. 공개 자리에 두지 않는다.
-- **웹 서버**(운영 기기)는 ProjectHub가 관리한다. 직접 죽이거나 따로 띄우지 않는다.
+- **웹 서버**: 저장소 관리자의 운영 기기(`~/Claude/ProjectHub`가 있는 기기)에서는 ProjectHub가 관리한다. 그 기기에서는 직접 죽이거나 따로 띄우지 않는다.
   - 다시 띄우기: `node ~/Claude/ProjectHub/bin/hubctl.mjs stop ah` → `start ah`
+  - 그 밖의 설치본은 `docs/INSTALL.md` 5.1대로 띄운다(로그인 때 자동 시작은 `scripts/mac/install-web.sh` — 코드를 받은 뒤에는 빌드하고 다시 부른다).
   - 새 API 경로·화면은 다시 띄워야 반영된다.
 - **잡 데몬**: 다시 띄우면 돌던 잡이 끊긴다.
   - 먼저 `select job from job_runs where finished_at is null`로 돌던 잡을 확인한다.
@@ -100,7 +101,7 @@ npm run notes:run                   # 잡 데몬(DB 하나에 하나)
 - **한 문장에 실을 수 있는 값은 65,533개다**(postgres.js — Postgres 통신 규약의 값 개수 칸이 16비트). 서재와 함께 자라는 여러 행 저장은 나눠 넣는다 — 스포트라이트 카드 1,000장(`src/spotlight/store.ts` `UPSERT_CHUNK`) · 저자 500명(`src/ingest/paper-authors.ts`). 2026-11-27 카드 4,681장에서 스포트라이트 회차가 통째로 실패했다.
 - **긴 목록을 서버가 줄마다 요소로 그리지 않는다.** React 서버 렌더가 3,200자마다 요소를 떼어 보내, 같은 구획 안 이동(예: `/status` → `/status/events`)이 끝나지 않은 일이 있었다(2026-11-26). 재료(문자열·수)를 넘기고 클라 부품이 그린다 — 서재·지도·`src/app/status/change-log.tsx`.
 - **목록 줄 링크는 `RowLink`(`src/app/row-link.tsx` — 미리 받기 끔).** next/link 기본은 화면에 드는 링크마다 미리 받아, 목록을 넘기면 수천 건이 나갔다. 새 목록 부품은 `tests/home/row-link.test.ts` 목록에 더한다.
-- **좁은 폭은 칸 폭으로 접는다.** 넓은 화면용 고정 칸을 좁은 칸에 그대로 세우면 주인공 칸이 잘리고 페이지가 넘친다(460에서 문서 폭이 넘치면 폰이 화면을 줄여 누른 자리가 어긋난다). 컨테이너 질의로 두 줄로 접거나 덜 중요한 칸을 숨긴다.
+- **좁은 폭은 칸 폭으로 접는다.** 넓은 화면용 고정 칸을 좁은 칸에 그대로 세우면 핵심 칸이 잘리고 페이지가 넘친다(460에서 문서 폭이 넘치면 폰이 화면을 줄여 누른 자리가 어긋난다). 컨테이너 질의로 두 줄로 접거나 덜 중요한 칸을 숨긴다.
 
 ## 8. 커밋·저장소
 

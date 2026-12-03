@@ -139,8 +139,8 @@ describe("tools/call", () => {
     const db = await dbPromise;
     const [p] = await db.select().from(papers).where(eq(papers.arxivId, "2312.11805"));
     expect(result.isError).toBeFalsy();
-    expect(result.structuredContent).toEqual({ status: "created", paperId: p.id, title: null, url: `https://ah.lhs-v.com/papers/${p.id}` });
-    expect(result.content).toEqual([{ type: "text", text: `서재에 추가했습니다 — 처리 중(메타·본문·노트 순). https://ah.lhs-v.com/papers/${p.id}` }]);
+    expect(result.structuredContent).toEqual({ status: "created", paperId: p.id, title: null, url: `http://localhost:3000/papers/${p.id}` });
+    expect(result.content).toEqual([{ type: "text", text: `서재에 추가했습니다 — 처리 중(메타·본문·노트 순). http://localhost:3000/papers/${p.id}` }]);
     expect(calls).toEqual(["arxiv:2312.11805"]);
     expect(await db.select().from(paperCaptures)).toEqual([expect.objectContaining({
       paperId: p.id, refRaw: "https://arxiv.org/abs/2312.11805v2", resolvedBy: "arxiv", why: "MoE 비교를 묻다가", surface: "code", topic: "MoE",
@@ -154,9 +154,9 @@ describe("tools/call", () => {
     }));
     const [row] = await db.select().from(paperCaptures);
     expect(dup.structuredContent).toEqual({
-      status: "exists", paperId: p.id, title: null, url: `https://ah.lhs-v.com/papers/${p.id}`, duplicateOf: row.id,
+      status: "exists", paperId: p.id, title: null, url: `http://localhost:3000/papers/${p.id}`, duplicateOf: row.id,
     });
-    expect(dup.content).toEqual([{ type: "text", text: `이미 이 대화에서 포착한 논문입니다 — 다시 적지 않았습니다. https://ah.lhs-v.com/papers/${p.id}` }]);
+    expect(dup.content).toEqual([{ type: "text", text: `이미 이 대화에서 포착한 논문입니다 — 다시 적지 않았습니다. http://localhost:3000/papers/${p.id}` }]);
     expect(await db.select().from(paperCaptures)).toHaveLength(1);
 
     // search_library — 방금 들어온 논문을 arXiv ID로 찾는다(정리 노트 없음)
@@ -164,7 +164,7 @@ describe("tools/call", () => {
       jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "search_library", arguments: { query: "2312.11805" } },
     }));
     expect(found.structuredContent.papers).toEqual([
-      { paperId: p.id, title: null, year: null, arxivId: "2312.11805", url: `https://ah.lhs-v.com/papers/${p.id}`, hasNote: false },
+      { paperId: p.id, title: null, year: null, arxivId: "2312.11805", url: `http://localhost:3000/papers/${p.id}`, hasNote: false },
     ]);
     // paper_brief — 노트가 없으면 "정리 노트 아직 없음"
     const brief = await rpcResult(await call({
@@ -216,7 +216,7 @@ describe("tools/call", () => {
     const db = await dbPromise;
     const [paper] = await db.select().from(papers).where(eq(papers.s2Id, "S-CHI"));
     expect(paper).toMatchObject({ doi, arxivId: null, noPdfReason: "no_open_pdf", entryVia: "chat_capture", entryBy: "agent" });
-    const url = `https://ah.lhs-v.com/papers/${paper.id}`;
+    const url = `http://localhost:3000/papers/${paper.id}`;
     expect(result.structuredContent).toEqual({
       status: "created", paperId: paper.id, title: "Guidelines for Human-AI Interaction", url, notOnArxiv: true, bibliographyOnly: true,
     });
@@ -251,7 +251,7 @@ describe("tools/call", () => {
     expect((result.structuredContent as Record<string, unknown>).bibliographyOnly).toBeUndefined();
     expect(result.content).toEqual([{
       type: "text",
-      text: `서재에 추가했습니다 — arXiv에 없는 논문이라 공개 PDF를 받아 봅니다(받지 못하면 서지만 있는 논문으로 남습니다). https://ah.lhs-v.com/papers/${paper.id}`,
+      text: `서재에 추가했습니다 — arXiv에 없는 논문이라 공개 PDF를 받아 봅니다(받지 못하면 서지만 있는 논문으로 남습니다). http://localhost:3000/papers/${paper.id}`,
     }]);
   });
 

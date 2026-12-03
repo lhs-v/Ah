@@ -119,8 +119,8 @@
 
 [`docs/INSTALL.md`](docs/INSTALL.md)가 정본이다.
 
-- **새로 설치**(2절): 준비물 → 코드 → `.env.local`(기본 코퍼스로 시작할지 묻는다) → DB 만들기 → `npm run db:migrate` → 웹(빈 서재면 첫 기동에 기본 코퍼스가 들어온다) → 잡 데몬. 단계마다 확인 명령이 있고, 에이전트가 사용자에게 물어볼 것(시드·LLM 공급자·데몬 자동 시작·MCP)이 0절에 있다.
-- **서재 옮기기**(3절): 이전 주인이 `sh scripts/make-handoff.sh`로 만든 꾸러미(코드 번들 · DB 덤프 · 안내서 · 체크섬)로 복원한다. DB와 PDF·비밀(`.env.local`)은 저장소에 없다.
+- **새로 설치**(2절): 준비물 → 코드 → `.env.local`(기본 코퍼스로 시작할지 묻는다) → DB 만들기 → `npm run db:migrate` → 웹(빈 서재면 첫 기동에 기본 코퍼스가 들어온다) → 잡 데몬. 단계마다 확인 명령이 있고, 에이전트가 사용자에게 물어볼 것(시드·LLM 공급자·웹과 데몬 자동 시작·MCP)이 0절에 있다.
+- **서재 옮기기**(3절): 다른 설치본에서 `sh scripts/make-handoff.sh`로 만든 꾸러미(코드 번들 · DB 덤프 · 안내서 · 체크섬)로 복원한다. DB와 PDF·비밀(`.env.local`)은 저장소에 없다.
 - **최신으로 올리기**(4절): `git pull` → `npm ci`(바뀌었을 때) → `npm run db:migrate` → 빌드 → 웹·데몬 다시 띄우기. DB를 손으로 고칠 일은 없다 — 표 바꿈과 데이터 보정은 모두 `drizzle/` 마이그레이션에 있다.
 
 에이전트에게 맡길 때:
@@ -131,7 +131,7 @@
 .env.local·토큰 같은 비밀 값은 화면에 찍지 마.
 ```
 
-이 저장소 주인의 기기에서 웹·데몬을 다시 띄우는 법(ProjectHub·launchd)은 [`AGENTS.md`](AGENTS.md) §3에 있다.
+웹·데몬을 띄우고 다시 띄우는 법은 [`docs/INSTALL.md`](docs/INSTALL.md) 5절에 있다(저장소 관리자 운영 기기의 ProjectHub 절차는 [`AGENTS.md`](AGENTS.md) §3).
 
 ## 문서
 

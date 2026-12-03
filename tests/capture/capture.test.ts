@@ -78,7 +78,7 @@ describe("capturePaper — 생성", () => {
     const { deps } = fakeDeps();
     const r = await capturePaper(db, { ref: "arXiv:2312.11805", why: "  MoE 라우팅을 묻다가 나왔다  ", surface: "app", topic: "MoE" }, deps, NOW);
     expect(r.status).toBe("created");
-    expect(r.url).toBe(`https://ah.lhs-v.com/papers/${r.paperId}`);
+    expect(r.url).toBe(`http://localhost:3000/papers/${r.paperId}`);
     const [p] = await db.select().from(papers).where(eq(papers.id, r.paperId!));
     expect(p).toMatchObject({
       kind: "external", status: "processing", arxivId: "2312.11805", whyNote: "MoE 라우팅을 묻다가 나왔다",
@@ -211,7 +211,7 @@ describe("capturePaper — 같은 대화 중복 창(2묶음)", () => {
     const first = await capturePaper(db, { ref: "2312.11805", why: "첫 이유", surface: "code", topic: "A" }, deps, NOW);
     const again = await capturePaper(db, { ref: "arXiv:2312.11805", why: "같은 대화 둘째 이유", surface: "code", topic: "B" }, deps, at(29 * MIN));
     expect(again).toEqual({
-      status: "exists", duplicateOf: first.captureId, captureId: first.captureId, paperId: p.id, title: "WatchHand", url: `https://ah.lhs-v.com/papers/${p.id}`,
+      status: "exists", duplicateOf: first.captureId, captureId: first.captureId, paperId: p.id, title: "WatchHand", url: `http://localhost:3000/papers/${p.id}`,
     });
     expect(await ledger(db)).toHaveLength(1);
     const [mid] = await db.select({ whyNote: papers.whyNote }).from(papers).where(eq(papers.id, p.id));

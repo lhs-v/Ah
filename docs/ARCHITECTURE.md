@@ -85,7 +85,7 @@
 - **소유 코드**: src/classify 중 lens-queries·entity-description·entity-history·section-edit |
   화면: app/tasks·concepts·benchmarks·authors(목록+[slug]·AuthorLinkCards)·institutions(목록+[slug]·movement-graph 정적 SVG·trajectory-bars·alias-table)·inbox(**사람 판단 한곳** — 2026-10-04: 레일 + 카드 무대 `src/app/inbox`, 흐름 여섯 `src/inbox/streams.ts`·수 `loadInboxCounts`(`src/inbox/counts.ts` — 내비 뱃지·홈 판단 대기·/status 대기열 공용)·흐름별 로더 `src/inbox/load-*.ts`·무대 계약 `src/app/inbox/stage-contract.ts` · 옛 처리 화면 `/reconcile`·`/venues/confirm`·`/concepts/proposals`는 화면째 지웠다(2026-10-05 — 처리 API `api/reconcile`은 인박스가 쓴다) · 저자 정체성 블록·기관 표기 표는 같은 API를 쓰는 기록 화면)·~~review(하이라이트·메모·AI 답변 회수 피드)~~(2026-10-20 은퇴 — 회수는 스포트라이트 수집기 `src/spotlight/collectors/mine.ts`)·entity-sections-view 묶음·entity-link-cards(EntityLinkCards — 벤치마크·저자 카드는 래퍼)·**EntityRefreshButton/entity-refresh-state/entity-refresh-client**(저자 전용이던 것을 kind 매개변수화 — AuthorRefreshButton·author-client는 래퍼로 존속, 저자 페이지 동작 바이트 동일)·lens-markdown | 다음 행동 규칙 insights/paper-next-action(순수 — R 허브가 소비하고 `/inbox?paper=`·같은 페이지 하이라이트 탭을 목적지로 부른다)
 - **소유 상태**: areas·tasks·methods·benchmarks·paper_* 링크·**anchors**(앵커 ≤6 — 2026-09 N 사이클이 my_areas·task_area_map을 대체 · 코드 `src/anchors` · 쓰기 경로는 §2 소유권 표) — 단 **쓰기는
-  3경로가 전부 타 도메인**(C 시드·K 승인/절·사용자 편집 API) → E는 "상태의 주인이되 읽기 전용 화면".
+  3경로가 전부 타 도메인**(C 시드·K 승인/절·사용자 편집 API) → E는 "상태의 소유자이되 읽기 전용 화면".
 - **수출 경계**: lens-queries(M·O가 일부 소비)·엔티티 어휘(slug·aliases — K dedup이 소비)
 - **수입**: loadEntitySections·entity-history(K 경계)·terms·nav-back(커널)
 - **세션 독립성**: **중간** — 화면만 다듬는 사이클은 독립(B-Task 6 실증). **kind 확장 사이클은 K와
@@ -139,7 +139,7 @@ label-from-slug·src/events·src/insights(venue-constants가 사실상 커널
 **원칙: 도메인 간 결합 채널은 ① DB 테이블(소유권 표) ② 명시된 경계 모듈 ③ 커널, 셋뿐이다.**
 (실측 위반 2건 — 화면→ingest 표시 헬퍼·ops→app/api/cron 역수입 — 은 **S 사이클에서 수리 완료, 현 위반 0**.)
 
-### 상태 소유권 표 (쓰기 도메인은 표의 주인 — 새 쓰기 경로는 여기 등재가 곧 승인)
+### 상태 소유권 표 (쓰기 도메인이 표의 소유자 — 새 쓰기 경로는 여기 등재가 곧 승인)
 
 | 상태 | 쓰기 | 읽기 | 비고 |
 |---|---|---|---|
@@ -612,6 +612,7 @@ movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관
 - 부팅 시드: `src/instrumentation.ts`는 `seedCorpusOnBoot`(`src/corpus/seed.ts`)만 부른다 — 서재가 비었을 때 한 번만 `seedCorpus`, `.env.local`의 `SEED_CORPUS=off`(0·false·no)면 넣지 않는다. 종전에는 기동마다 `seedCorpus`로 코퍼스를 보장해, 지운 시드 논문이 다음 기동에 되살아났다(삭제는 흔적을 남기지 않는다). 나중에 넣기·되살리기는 `npm run corpus:seed`(`scripts/seed-corpus.ts` — 같은 `seedCorpus`, arXiv ID로 멱등). 이미 논문이 있는 서재(이 서재·덤프로 옮긴 서재)는 달라지는 것이 없다. 핀 `tests/corpus/seed.test.ts`(부팅이 `seedCorpus`를 직접 부르면 빨강).
 - 설정 셋(같은 날): `vitest.config.ts` include `tests/**` · `npm run db:migrate`가 `.env.local`을 읽는다 · `.gitignore`에 `reports/`·`.claude/`.
 - 기본 코퍼스 50편(12-03): 사용자 "96편 말고 50편이나 30편 정도로 새로 넣을 거 넣고 뺄 거 뺄 수 있나?" → "26년 거의 끝나가니깐 몇 개 추려봐" → "50편으로 하자". `src/corpus/entries.ts` 96편 → 50편 = 갈래마다 대표(기초 9 · 정렬·미세조정 6 · 추론 5 · 대표 모델 6 · 구조·효율 3 · 검색·도구·에이전트 4 · 비전 4 · 생성 3 · 그 밖 3) + 2026년 7편(S2 피인용 상위 4 — 2026-12-02 기준 2026년 컴퓨터과학 논문, 모델 보고서는 한 편만 · 2026 학회 최고상 3 — ICLR·ICML·CVPR). 남긴 40편 중 39편은 글자 그대로, A3C만 venue·사유에 ICML 2026 test of time을 더했다. 달라지는 것은 빈 서재로 시작하는 새 설치본뿐이다 — 논문이 있는 서재(이 서재 포함)에는 부팅 시드가 넣지 않고, `npm run corpus:seed`는 없는 논문만 더한다(뺀 56편을 지우지 않는다). 핀 `tests/corpus/entries.test.ts`(옛 조건 90~120편은 큐레이션 스펙 §2였다 — 그 스펙은 12-02에 저장소에서 내렸다).
+- 온보딩 점검(12-03): 사용자 "그럼 repo로 온보딩이나 다른 사용자가 사용하기에 필요한 요소는 다 갖춘거야?" → "진행해주고 문서에 주인이라는 표현은 빼 공식적인 표현으로". ① 포착 답의 서재 주소 기본값 `src/capture/urls.ts` = `http://localhost:3000`(종전 운영 도메인 — `PUBLIC_BASE_URL`을 넣지 않은 새 설치본의 링크가 다른 서재로 나갔다 · 운영 기기는 `.env.local`에 `PUBLIC_BASE_URL`) · 핀 `tests/capture/urls.test.ts`. ② 웹 서버 LaunchAgent `scripts/mac/install-web.sh`·`run-web.sh` — 등록 절차는 데몬과 한 벌(`scripts/mac/launch-agent.sh`, `--print` 미리 보기 추가 · 데몬 plist는 리팩터링 전후와 설치된 것이 바이트까지 같다). ③ AGENTS §3의 ProjectHub 규칙을 저장소 관리자 운영 기기로 한정 — 다른 설치본의 에이전트가 웹을 못 띄우거나 없는 hubctl을 찾지 않게. ④ INSTALL 2.4 `truncate_identifier` 알림(외래키 이름 둘이 63자 초과 — 오류 아님). ⑤ 문서의 "주인" → 저장소 관리자·기존/새 사용자·소유자. 실측(빈 PostgreSQL 17 시험 DB): 마이그레이션 82개 처음부터 적용(표 64) · `llm_policy`는 첫 읽기에 기본 행 · 부팅 시드 50/50 · 두 번째 기동 not_empty.
 
 ### G — 성장 관측 (카운터만 지금·전환은 임계 도달 시)
 G1 /status에 이력·인박스 행수 노출(임계 감시를 화면으로 — S에 편입 가능) · G2 payload paperId 승격은

@@ -1,6 +1,6 @@
 # 홈 재설계 — 스포트라이트 모듈 설계 스펙
 
-작성 2026-10-02 · 전제: Home 비율 설계(2026-09-20, `src/app/home/home-scale.ts` 정본 · §5 이월 "피드 순위 = 종류 가중 × 감쇠", "배너 주인공 지표") · 실행 구조 리뉴얼(2026-09-23, 잡 레지스트리·단일 데몬) · 앵커 묶음(2026-09-24, `loadPaperAnchors`) · 데몬 heartbeat(2026-10-02, `daemon_heartbeat`·`failingJobsView`) · 프로토타입 브랜치 `prototype/home-spotlight`(시안 A~D — 사용자 선택 D, main에 병합하지 않는 1차 자료).
+작성 2026-10-02 · 전제: Home 비율 설계(2026-09-20, `src/app/home/home-scale.ts` 정본 · §5 이월 "피드 순위 = 종류 가중 × 감쇠", "배너 핵심 지표") · 실행 구조 리뉴얼(2026-09-23, 잡 레지스트리·단일 데몬) · 앵커 묶음(2026-09-24, `loadPaperAnchors`) · 데몬 heartbeat(2026-10-02, `daemon_heartbeat`·`failingJobsView`) · 프로토타입 브랜치 `prototype/home-spotlight`(시안 A~D — 사용자 선택 D, main에 병합하지 않는 1차 자료).
 
 ## §0 결정(사용자, 2026-10-02)
 
