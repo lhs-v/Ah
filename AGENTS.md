@@ -48,7 +48,8 @@ npm run notes:run                   # 잡 데몬(DB 하나에 하나)
 ## 3. 데이터·운영 안전
 
 - **비밀**: `.env.local`, `~/.claude-token`의 값은 출력하지도 커밋하지도 않는다.
-  - push나 저장소 공개 전에는 비밀 검사를 한다. 방법은 `scripts/make-handoff.sh`의 검사와 같다: master에서 닿는 객체 전부 × `.env.local` 비밀 값·토큰 · 키 모양.
+  - push 전에는 비밀 검사를 한다 — 저장소가 공개라 push가 곧 공개다. 방법은 `scripts/make-handoff.sh`의 검사와 같다: master에서 닿는 객체 전부 × `.env.local` 비밀 값·토큰 · 키 모양.
+  - 개인 기록(대화에서 남긴 이유·질문·방문 등)이 보이는 화면 캡처나 결과물을 커밋하지 않는다 — 결과물은 `reports/`(git 밖)에 둔다.
   - DB 덤프에는 개인 기록이 들어 있다. 공개 자리에 두지 않는다.
 - **웹 서버**: 저장소 관리자의 운영 기기(`~/Claude/ProjectHub`가 있는 기기)에서는 ProjectHub가 관리한다. 그 기기에서는 직접 죽이거나 따로 띄우지 않는다.
   - 다시 띄우기: `node ~/Claude/ProjectHub/bin/hubctl.mjs stop ah` → `start ah`
@@ -106,5 +107,5 @@ npm run notes:run                   # 잡 데몬(DB 하나에 하나)
 ## 8. 커밋·저장소
 
 - 기준 브랜치는 `master`다. 커밋 메시지는 한국어로, 무엇을·왜(사용자 말 인용·실측 수)를 적는다.
-- push와 저장소 공개 여부 변경은 요청이 있을 때만 한다. 저장소 `lhs-v/Ah`는 평소 비공개다.
+- push와 저장소 공개 여부 변경은 요청이 있을 때만 한다. 저장소 `lhs-v/Ah`는 2026-12-03부터 공개다(MIT — `LICENSE`).
 - `reports/`·`storage/`·`.claude/`·`logs/`는 git 밖이다(`.gitignore`).
