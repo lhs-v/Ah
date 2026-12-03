@@ -12,12 +12,13 @@ export function arxivPdfUrl(arxivId: string, version: number | null = null): str
   return `https://arxiv.org/pdf/${arxivId}${version == null ? "" : `v${version}`}.pdf`;
 }
 
-/** arXiv PDF를 다운로드해 바이트로 반환한다. 네트워크 I/O만 담당(스텝에서 주입 가능하도록 분리). */
-export async function fetchArxivPdf(arxivId: string): Promise<Uint8Array> {
-  const url = arxivPdfUrl(arxivId);
-  const res = await fetch(url, { headers: { "user-agent": USER_AGENT } });
-  if (!res.ok) throw new Error(`arXiv PDF 다운로드 실패 ${arxivId}: HTTP ${res.status}`);
-  return new Uint8Array(await res.arrayBuffer());
+/** arXiv PDF를 다운로드해 바이트로 반환한다 — 인입 fetch_pdf 단계(스텝에서 주입 가능하도록 분리). 판·정본 받기와 같은 한 벌
+ *  (fetchArxivPdfChecked — arXiv 관문 호출 간 3초 · 시간 상한 · PDF가 아닌 응답은 실패)을 타고, 실패면 던진다(인입이 다시 해 본다).
+ *  2026-12-03 새 설치 리허설 전에는 이 경로만 관문·시간 상한 없이 돌아 기본 코퍼스 50편을 17초에 받았다. */
+export async function fetchArxivPdf(arxivId: string, deps: ArxivVersionDeps = {}): Promise<Uint8Array> {
+  const r = await fetchArxivPdfChecked(arxivPdfUrl(arxivId), deps);
+  if (r.ok) return r.bytes;
+  throw new Error(`arXiv PDF 다운로드 실패 ${arxivId}: ${r.error}`);
 }
 
 /**

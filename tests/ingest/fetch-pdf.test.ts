@@ -25,6 +25,25 @@ describe("fetchArxivPdf", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("nope", { status: 404 })));
     await expect(fetchArxivPdf("9999.99999")).rejects.toThrow(/404/);
   });
+
+  // 2026-12-03 새 설치 리허설: 기본 코퍼스 50편의 PDF를 17초에 받았다(1초에 2~4편) — 인입 fetch_pdf만 arXiv 관문(호출 간 3초 — 안내서
+  // 2.6 "3초 간격")과 시간 상한 없이 돌았다. 응답이 멈추면 한 번에 하나만 도는 인입 큐 전체가 선다. 판·정본 받기와 같은 한 벌을 탄다.
+  it("arXiv 관문을 먼저 지나고 시간 상한(signal)을 붙인다 — 판·정본 받기와 같은 한 벌", async () => {
+    const order: string[] = [];
+    const gate = async () => { order.push("gate"); };
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      order.push("fetch");
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      return new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]).buffer, { status: 200, headers: { "content-type": "application/pdf" } });
+    });
+    await fetchArxivPdf("2005.14165", { gate, fetch: fetchMock as unknown as typeof fetch });
+    expect(order).toEqual(["gate", "fetch"]);
+  });
+
+  it("PDF가 아닌 응답(200 text/html — 사람 확인 쪽)이면 던진다 — 인입이 다시 해 본다", async () => {
+    const html = (async () => new Response("<html>verify</html>", { status: 200, headers: { "content-type": "text/html" } })) as unknown as typeof fetch;
+    await expect(fetchArxivPdf("2005.14165", { gate: async () => {}, fetch: html })).rejects.toThrow(/PDF가 아닌 응답/);
+  });
 });
 
 describe("fetchArxivVersionPdf — 판 PDF(기관 스펙 §16 v1 첫 쪽) · 던지지 않고 실패 갈래를 돌려준다", () => {

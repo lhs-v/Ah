@@ -7,11 +7,13 @@
  * 시계는 로컬 시각으로 고정한다 — "오늘 호출"의 자정이 로컬 기준(Task 7 todayLlmCalls)이라 같은 시계로 심어야 한다.
  */
 import { describe, it, expect, vi } from "vitest";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
+import type { Db } from "@/db/client";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { jobPolicy, jobRuns, llmPolicy, methods, NOTE_RUNNER_LOCK_KEY, papers } from "@/db/schema";
 import {
-  loadJobsState, loadRecentRunsByJob, loadDaemonView, cadenceOf, toRunView, RECENT_RUNS_LIMIT,
+  loadJobsState, loadRecentRunsByJob, loadDaemonView, cadenceOf, toRunView, RECENT_RUNS_LIMIT, daemonLockHeld,
   type JobsStateView, type LoadJobsStateDeps,
 } from "@/jobs/view";
 import { markDaemonStart, markDaemonStop, markDaemonTick, TICK_STALE_MS } from "@/jobs/heartbeat";
@@ -67,6 +69,17 @@ describe("loadJobsState — 표 데이터", () => {
     expect((await load(db)).daemon).toMatchObject({ alive: true, lockHeld: true });
     await unlock(db);
     expect((await load(db)).daemon).toMatchObject({ alive: false, lockHeld: false });
+  });
+
+  // 2026-12-03 새 설치 리허설: 같은 PostgreSQL에 Ah DB가 둘이면(시험 설치본 · 옮겨 온 서재) 데몬을 띄우지 않은 DB의 /status/jobs가
+  // "데몬 가동 · 잠금 보유"라고 했다 — pg_locks는 서버 전체 표라 다른 DB의 잠금 7101까지 셌다. advisory lock은 DB마다 따로다.
+  // PGlite에는 DB가 하나뿐이라 다른 DB의 잠금을 심을 수 없다 — 질의가 지금 DB로 좁히는지를 SQL로 본다(위 it이 실제 잠금 동작을 본다).
+  it("다른 DB의 잠금은 세지 않는다 — pg_locks를 지금 DB(current_database)로 좁힌다", async () => {
+    const seen: string[] = [];
+    const fake = { execute: async (q: SQL) => { seen.push(new PgDialect().sqlToQuery(q).sql); return [{ n: 0 }]; } } as unknown as Db;
+    await daemonLockHeld(fake);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatch(/\bdatabase\s*=\s*\(\s*select oid from pg_database where datname\s*=\s*current_database\(\)\s*\)/);
   });
 
   it("off · blocked · 덮어쓰기 — 정지는 그 잡의 **유효** 공급자만 막고, 공급자를 안 쓰는 잡은 안 막는다(폴백 끔)", async () => {

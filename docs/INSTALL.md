@@ -23,7 +23,7 @@
 | 기본 코퍼스로 시작할까, 빈 서재로 시작할까 | 2.2(웹을 처음 띄우기 전) | 빈 서재면 `.env.local`에 `SEED_CORPUS=off` — 나중에 넣고 싶으면 `npm run corpus:seed` |
 | LLM은 claude와 codex 중 무엇을 쓰나 | 2.5 | 주 공급자를 그것으로(없는 CLI를 주 공급자로 두면 실패한다) |
 | 웹 서버와 잡 데몬을 로그인 때 자동으로 띄울까 | 2.6·2.7 | 자동이면 `install-web.sh`·`install-daemon.sh`로 LaunchAgent 등록 · 아니면 손으로 `npm run start`·`npm run notes:run`. MCP 커넥터(아래 질문)를 쓰면 웹이 늘 떠 있어야 한다 |
-| Claude 대화에서 다룬 논문을 서재로 보내는 MCP 커넥터를 쓸까 | 2.9 뒤 | 쓰면 5.5 — 같은 컴퓨터의 Claude Code면 명령 한 줄, claude.ai·Claude 앱이면 바깥에서 닿는 HTTPS 주소가 필요하다 |
+| Claude 대화에서 다룬 논문을 서재로 보내는 MCP 커넥터를 쓸까 | 2.2(나중에 정해도 된다 — 그때는 5.5) | 쓰면 2.2에서 `MCP_TOKEN`을 넣고 5.5 — 같은 컴퓨터의 Claude Code면 명령 한 줄, claude.ai·Claude 앱이면 바깥에서 닿는 HTTPS 주소가 필요하다 |
 
 - 다른 설치본의 서재를 옮겨 올 때: "docs/INSTALL.md 3절대로 꾸러미 폴더 `<경로>`를 복원해 줘."
 - 이미 설치된 곳을 최신으로: "docs/INSTALL.md 4절대로 올려 줘."
@@ -36,7 +36,7 @@
 | 필수 | Node.js 24 · PostgreSQL 17 · git · 인터넷(arXiv · Semantic Scholar · paperswithcode.co · Hugging Face) | 돌지 않는다 |
 | 사실상 필수 | Ollama와 `mxbai-embed-large` 모델(임베딩) | 논문은 들어오지만 임베딩이 빠진다 — 비슷한 논문·앵커 배치·추천·개념 정리가 빈다. 웹을 처음 띄우기 **전에** 켠다(2.6) |
 | 사실상 필수 | claude CLI(Claude Code) 또는 codex CLI, 로그인한 상태 | 정리 노트·개념·검증 같은 LLM 잡과 논문 페이지의 질문이 멈춘다. 나머지는 돈다 |
-| 선택 | `S2_API_KEY`(Semantic Scholar 무료 키) | S2가 요청을 더 자주 거절한다(429) |
+| 선택 | `S2_API_KEY`(Semantic Scholar 무료 키) | S2가 요청을 자주 거절한다(429) — 기본 코퍼스 인입이 몇 시간으로 늘어난다(2.6). 기본 코퍼스로 시작하면 넣기를 권한다 |
 | 선택 | `GITHUB_TOKEN`(권한 없는 토큰이면 된다) | 저장소 스타 수확이 느리다(시간당 60회) |
 | 선택 | `MCP_TOKEN` | Claude 대화에서 다룬 논문을 서재로 보내는 커넥터를 못 쓴다(5.5) |
 
@@ -59,7 +59,7 @@ claude CLI는 설치한 뒤 `claude`를 한 번 실행해 로그인한다. codex
 /opt/homebrew/opt/node@24/bin/node --version                          # v24.…
 /opt/homebrew/opt/postgresql@17/bin/psql --version                    # 17.…
 curl -s http://localhost:11434/api/tags | grep -c mxbai-embed-large   # 1
-claude --version || codex --version
+claude --version; codex --version                                    # 하나 이상 나오면 된다(서비스가 쓸 CLI는 2.5 확인)
 ```
 
 - Homebrew의 `node@24`는 기본 PATH에 붙지 않는다. 그래서 이 저장소의 명령은 `sh scripts/mac/run.sh <명령>`으로 돌린다.
@@ -77,7 +77,7 @@ sh scripts/mac/run.sh npm ci
 
 확인: `sh scripts/mac/run.sh node --version`이 `v24.…` · `ls node_modules/.bin/next`가 있다.
 
-npm 11이 `install-scripts esbuild…` 경고를 낼 수 있다 — 무시해도 된다(7절).
+`npm ci` 끝의 경고(deprecated · `N vulnerabilities` · `install-scripts` — esbuild·fsevents·sharp)는 무시해도 된다. `npm audit fix`는 하지 않는다 — `package-lock.json`이 바뀐다(7절).
 
 ### 2.2 `.env.local`
 
@@ -89,8 +89,9 @@ cp .env.example .env.local
 - `DATABASE_URL`은 그대로 두면 2.3의 이름(`paperwiki`/`paperwiki`/`paperwiki` · localhost:5432)과 맞는다. 다른 이름을 쓰면 여기만 고친다.
 - **사용자에게 묻는다 — 기본 코퍼스로 시작할까, 빈 서재로 시작할까.** 기본 코퍼스는 `src/corpus/entries.ts`에 적힌 AI·ML 대표 논문이다(2026-12-03 기준 50편 — 갈래마다 대표 몇 편과 2026년 논문 7편 · arXiv ID·서지·선정 사유뿐, 개인 기록 없음). 웹을 처음 띄울 때(2.6) 서재가 비어 있으면 들어온다.
   - 빈 서재로 시작하면 `.env.local`에 `SEED_CORPUS=off` 한 줄을 넣는다.
-  - 마음이 바뀌면 나중에 `sh scripts/mac/run.sh npm run corpus:seed`로 넣는다(이미 있는 논문은 그대로 둔다).
-- 나머지 변수는 6절에 있다. 처음에는 위 셋이면 된다.
+  - 마음이 바뀌면 나중에 `sh scripts/mac/run.sh npm run corpus:seed`로 넣는다(이미 있는 논문은 그대로 둔다). 논문 행만 만들고 바로 끝나며, PDF 받기·추출·서지는 떠 있는 웹 서버(2.6)가 한다. `SEED_CORPUS=off` 줄은 그대로 둬도 된다(웹 기동 때 저절로 넣는 것만 끈다). 확인은 2.6의 psql과 같다.
+- MCP 커넥터를 쓰기로 했으면(0절) `MCP_TOKEN`도 지금 넣는다 — 6절 끝의 한 줄(값을 화면에 찍지 않는다). 나중에 넣으면 웹을 다시 띄워야 한다.
+- 나머지 변수는 6절에 있다. 처음에는 위 넷(`PUBLIC_BASE_URL` · `DATABASE_URL` · `SEED_CORPUS` · `MCP_TOKEN`)만 보면 된다.
 
 확인: `grep -c '^DATABASE_URL=' .env.local`이 `1` · 빈 서재를 골랐으면 `grep -c '^SEED_CORPUS=off' .env.local`이 `1`.
 
@@ -122,6 +123,7 @@ sh scripts/mac/run.sh npm run db:migrate
 확인: 적용된 마이그레이션 수가 파일 수와 같다.
 
 ```sh
+P=/opt/homebrew/opt/postgresql@17/bin
 $P/psql postgres://paperwiki:paperwiki@localhost:5432/paperwiki -Atc "select count(*) from drizzle.__drizzle_migrations"
 ls drizzle/*.sql | wc -l
 ```
@@ -129,6 +131,8 @@ ls drizzle/*.sql | wc -l
 ### 2.5 LLM 공급자 맞추기
 
 새 DB의 기본 정책은 **주 공급자 claude · 폴백 codex**다. 주 공급자의 CLI가 아예 없으면 폴백으로 넘어가지 않고 실패한다. codex만 있으면 웹을 띄운 뒤(2.6) `/status/jobs`의 LLM 정책 카드에서 주 공급자를 codex로 바꾼다. 둘 다 없으면 잡 표에서 LLM 잡을 꺼 둔다(수확 잡은 LLM 없이 돈다).
+
+확인(2.6에서 웹을 띄운 뒤): `/status/jobs`의 LLM 정책 카드에서 주 공급자가 고른 것이고, 위 띠에 `● claude 정상`(codex면 `● codex 정상`)이 보인다. 서비스가 쓰는 CLI는 로그인 셸의 것과 다를 수 있으니 `sh scripts/mac/run.sh claude --version`(codex면 `codex --version`)으로 본다.
 
 ### 2.6 웹 서버 — 처음 띄우기
 
@@ -149,16 +153,18 @@ sh scripts/mac/install-web.sh --status   # 상태 · --remove로 내린다
 처음 뜰 때 일어나는 일(`src/instrumentation.ts`):
 
 - **기본 코퍼스**(2.2)가 들어온다 — 서재가 비어 있을 때 한 번만, `SEED_CORPUS=off`면 넣지 않는다. 한 번 들어온 뒤에는 지운 시드 논문이 다시 들어오지 않는다(2026-12-02부터 — 그 전에는 기동마다 다시 넣었다).
-- 인입 워커가 2초마다 다음 일을 집어 차례로 처리한다: arXiv에서 PDF 받기(3초 간격) → 본문 추출 → 서지(S2·arXiv) → 임베딩·CWC → 피인용 맥락 → 참고문헌 → 서재 안 인용. 시드가 다 들어오기까지 수십 분 걸린다.
+- 인입 워커가 2초마다 다음 일을 하나씩 집어 차례로 처리한다: arXiv에서 PDF 받기(3초 간격) → 본문 추출 → 서지(S2·arXiv) → 임베딩·CWC → 피인용 맥락 → 참고문헌 → 서재 안 인용. 일은 들어온 순서대로 하나씩이라, 서지(S2) 단계가 느리면 임베딩·참고문헌도 그 뒤에서 기다린다.
+- 시드가 다 들어오기까지 `S2_API_KEY`가 있으면 수십 분, 없으면 몇 시간 걸린다. 키가 없으면 S2가 요청을 자주 거절(429)해 서지 단계가 몇 분에 한 편씩 나아간다(2026-12-03 새 설치 리허설: 키 없이 30분에 50편 중 15편 ready).
 
 순서를 지킨다.
 
 - 마이그레이션(2.4)보다 먼저 띄우면 기동이 멈춘다.
 - Ollama(1절)보다 먼저 띄우면 기본 코퍼스의 임베딩이 실패로 남고, 다시 시도는 논문마다 해야 한다.
 
-확인(기본 코퍼스로 시작했을 때): 1분쯤 뒤 아래 결과에 `processing`·`ready`가 보이고 합이 시드 편수다. 브라우저 `http://localhost:3000/library`에 논문이 보인다. 빈 서재를 골랐으면 결과가 비어 있는 것이 맞다 — 홈의 업로드 독에 arXiv ID나 PDF를 넣어 첫 논문을 넣는다.
+확인: `curl -s -o /dev/null -w '%{http_code}\n' http://localhost:3000/status`가 `200`이다(LaunchAgent로 띄웠으면 `tail -3 logs/web.log`에 `✓ Ready in …`과 `[worker] ingest worker started`가 있다). 기본 코퍼스로 시작했으면 1분쯤 뒤 아래 결과의 합이 시드 편수다 — 처음에는 모두 `processing`이고, `ready`는 몇 분 뒤부터 서지를 받은 논문마다 하나씩 는다. 브라우저 `http://localhost:3000/library`에 논문이 보인다. 빈 서재를 골랐으면 결과가 비어 있는 것이 맞다 — 홈의 업로드 독에 arXiv ID나 PDF를 넣어 첫 논문을 넣는다.
 
 ```sh
+P=/opt/homebrew/opt/postgresql@17/bin
 $P/psql postgres://paperwiki:paperwiki@localhost:5432/paperwiki -Atc "select status, count(*) from papers group by status"
 ```
 
@@ -177,9 +183,11 @@ sh scripts/mac/install-daemon.sh --status   # 상태 · --remove로 내린다
 
 라벨 기본값 `com.lhs.ah.notes-runner`는 저장소 관리자 운영 환경과 같은 값이다. 다른 기기에서는 겹칠 일이 없어 그대로 써도 된다. 바꾸려면 `AH_DAEMON_LABEL`을 주고 `--status`·`--remove`도 같은 라벨로 부른다.
 
+같은 Mac에 Ah를 하나 더 둘 때(시험용 등)는 DB 이름·웹 포트·두 라벨(`AH_WEB_LABEL`·`AH_DAEMON_LABEL`)을 모두 바꾸고 `--status`·`--remove`에도 같은 라벨을 준다. 데몬 기본 라벨 그대로 등록하면 이미 돌던 데몬을 덮는다.
+
 launchd 아래에서는 claude가 키체인의 로그인을 못 읽을 수 있다. 그러면 `claude setup-token`으로 장기 토큰을 만들어 `~/.claude-token`에 `export CLAUDE_CODE_OAUTH_TOKEN="sk-ant-…"` 한 줄을 둔다. `env.sh`는 `sk-ant-`로 시작하는 값만 싣는다.
 
-확인: `/status/jobs` 맨 위 "데몬" 칸이 가동이고 틱이 30초 안쪽이다. `tail -3 logs/notes-run.log`에 `데몬 시작` 줄이 있다.
+확인: `/status/jobs` 맨 위 "데몬" 칸이 가동이고 틱이 30초 안쪽이다. `데몬 시작` 줄이 LaunchAgent로 띄웠으면 `tail -3 logs/notes-run.log`에, 앞에서 띄웠으면 터미널에 있다.
 
 ### 2.8 첫날 무슨 일이 일어나나 — LLM 사용량
 
@@ -195,12 +203,12 @@ launchd 아래에서는 claude가 키체인의 로그인을 못 읽을 수 있�
 
 1. `http://localhost:3000/` — 상태 줄에 논문 수가 보인다.
 2. `/library` — 시드 논문이 보인다(빈 서재를 골랐으면 업로드 독으로 넣은 논문).
-3. `/status/jobs` — 데몬이 가동이다.
-4. ready가 된 논문 하나의 페이지(`/papers/<id>`)에서 PDF가 열린다.
+3. `/status/jobs` — 데몬 칸이 가동이고 틱이 30초 안쪽이다(2.7 확인과 같다).
+4. ready가 된 논문 하나의 페이지(`/papers/<id>`)에서 PDF가 열린다. 터미널로 보려면 3.10의 2번을 `status='ready'`인 논문으로 한다.
 5. `/status/jobs`의 "스포트라이트" 줄에서 [지금 실행]을 누르면 실행 이력에 성공으로 남는다. 터미널로는 `sh scripts/mac/run.sh npm run notes:run -- --once --job spotlight`.
 6. "정리 노트"를 [지금 실행]으로 돌려 성공하는지 본다. 실패하면 이력의 사유를 보고 2.5·5.4로 돌아간다.
 7. 몇 시간 뒤 `/concepts`·`/authors`·`/graph`에 항목이 생긴다.
-8. 자동 시작을 골랐으면 `sh scripts/mac/install-web.sh --status`와 `sh scripts/mac/install-daemon.sh --status`가 둘 다 `state = running`이다.
+8. 자동 시작을 골랐으면 `sh scripts/mac/install-web.sh --status`와 `sh scripts/mac/install-daemon.sh --status`가 둘 다 맨 위 줄이 `state = running`이다(들여 쓴 `state = active` 줄은 하위 항목이다).
 
 ## 3. 서재 옮기기 — 꾸러미(덤프)로
 
@@ -324,7 +332,7 @@ sh scripts/mac/run.sh npm run pdfs:refetch -- --apply               # 전부 받
 2. 논문 페이지에서 PDF가 열린다. 빠른 확인: `psql -d paperwiki -Atc "select id from papers limit 1"`로 id를 얻고 `curl -s -o /dev/null -w '%{http_code} %{content_type}\n' http://localhost:3000/api/papers/<id>/pdf`가 `200 application/pdf`. `404`면 그 논문의 PDF가 아직 없다(3.7).
 3. `/institutions` — 기관 목록이 뜬다.
 4. `/graph` — 지도에 별이 그려진다.
-5. `/status/jobs` — 데몬이 가동이다.
+5. `/status/jobs` — 데몬 칸이 가동이고 틱이 30초 안쪽이다(2.7 확인과 같다).
 6. 스포트라이트·정리 노트 [지금 실행]이 성공한다(2.9의 5·6과 같다).
 
 ## 4. 최신으로 올리기
@@ -376,7 +384,7 @@ sh scripts/mac/run.sh npm run notes:run -- --once --job spotlight # 그 잡을 �
 - 잡(LLM 잡과 수확 잡)을 DB의 정책대로 돌린다. 무엇을 언제 얼마나 돌릴지는 인자가 아니라 `/status/jobs` 화면에서 정한다. 잡 목록의 정본은 `src/jobs/registry-meta.ts`(화면 ⓘ와 같은 글)다.
 - **DB 하나에 데몬 하나.** PostgreSQL advisory lock 7101을 쥐고 돈다. 둘째로 띄운 것은 살아 있는 데몬을 깨우기만 하고 바로 끝난다.
 - 30초마다 맥박을 DB에 찍는다. `/status/jobs` 맨 위 "데몬" 칸이 그것을 보여 준다.
-- 출력은 `logs/notes-run.log`에 이어 붙인다. 데몬이 죽어 있으면 `/status/jobs`가 이 파일의 마지막 줄을 보여 준다.
+- `npm run notes:run`의 출력은 터미널로 나온다. LaunchAgent(`install-daemon.sh`)로 띄우면 `run-daemon.sh`가 `logs/notes-run.log`에 이어 붙이고, 데몬이 죽어 있으면 `/status/jobs`가 이 파일의 마지막 줄을 보여 준다.
 - SIGINT·SIGTERM을 받으면 하던 단위를 마치고 끝난다. 다시 띄우면 미완 회차를 정리하고 이어 간다. 그래도 다시 띄우기 전에 돌던 잡이 있는지 본다: `select job from job_runs where finished_at is null`.
 
 ### 5.3 자동으로 띄우기(OS별)
@@ -397,7 +405,7 @@ sh scripts/mac/run.sh npm run notes:run -- --once --job spotlight # 그 잡을 �
 - **Windows(작업 스케줄러)** — `scripts/register-task.ps1`(데몬 등록) · `scripts/add-daemon-watchdog.ps1`(5분 감시 트리거) · `scripts/run-hidden.vbs`(창 없이 실행하며 로그를 남긴다). 2026-11-12 macOS로 옮기기 전의 것이고 그 뒤로 확인하지 않았다(설명의 "수확 6종"은 옛 말 — 지금 잡 목록은 `src/jobs/registry-meta.ts`).
 - **리눅스(systemd)** — 저장소에 없다. 에이전트가 사용자 유닛 두 개(웹·데몬)를 위 규칙대로 만든다. 예: `WorkingDirectory=<프로젝트>`, `Restart=always`, `RestartSec=60`, 데몬은 `StandardOutput=append:<프로젝트>/logs/notes-run.log`.
 
-저장소 관리자 운영 환경은 Cloudflare 터널로 바깥에서 접속한다(웹은 Cloudflare Access 뒤, MCP 전용 호스트만 공개). 필수가 아니다. 이 컴퓨터에서만 쓰면 `http://localhost:3000`으로 충분하다.
+저장소 관리자 운영 환경은 Cloudflare 터널로 바깥에서 접속한다(웹은 Cloudflare Access 뒤, MCP 전용 호스트만 공개). 필수가 아니다. 이 컴퓨터에서만 쓰면 `http://localhost:3000`으로 충분하다(단 웹은 같은 망에도 열린다 — 7절).
 
 ### 5.4 LLM 공급자
 
@@ -421,12 +429,17 @@ LLM 공급자를 다룰 때 알아 둘 것:
 2. 주소는 `<서재 주소>/api/mcp/<MCP_TOKEN>`이다.
 3. **같은 컴퓨터의 Claude Code**:
    ```sh
-   claude mcp add --transport http --scope user paper-observatory http://localhost:3000/api/mcp/<토큰>
+   claude mcp add --transport http --scope user paper-observatory <서재 주소>/api/mcp/<토큰>
    ```
+   서재 주소는 `PUBLIC_BASE_URL`과 같다(기본 `http://localhost:3000`).
 4. **Claude 앱·claude.ai의 커넥터**는 Anthropic 클라우드에서 붙으므로 인터넷에서 HTTPS로 닿는 주소가 필요하다(Cloudflare Tunnel, Tailscale Funnel, ngrok 등).
    - 바깥에 열 때는 MCP 경로만 연다. 앱은 `MCP_HOST`(없으면 `mcp.`로 시작하는 호스트)로 들어온 요청에 `/api/mcp/…` 말고는 404를 준다.
    - 그러니 `mcp.<자기 도메인>` 같은 전용 호스트로 열고, 서재 화면은 인증 뒤에 두거나 열지 않는다.
-5. 확인: 틀린 토큰으로 부르면 본문 없는 404, 맞는 토큰이면 Claude의 도구 목록에 세 도구가 보인다.
+5. 확인: 틀린 토큰으로 부르면 본문 없는 404, 맞는 토큰이면 Claude의 도구 목록에 세 도구가 보인다. Claude 설정을 바꾸지 않고 터미널로 보려면 아래 요청이 `event: message` 줄에 세 도구(`capture_paper`·`search_library`·`paper_brief`)를 돌려준다. `Accept` 머리가 빠지면 406이다.
+   ```sh
+   curl -s -X POST <서재 주소>/api/mcp/<토큰> -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+   ```
 6. 언제 부를지는 도구 설명에 들어 있다(`src/capture/mcp.ts` — 대화에서 논문 한 편을 실질적으로 다뤘을 때마다 확인 없이 `capture_paper`, 이유 `why`는 한국어 1~2문장, 같은 대화에서는 한 번). 그래서 Claude에게 따로 지침을 둘 필요는 없다. 더 확실히 하고 싶으면 `~/.claude/CLAUDE.md`에 "논문을 다루면 paper-observatory의 capture_paper를 호출한다" 한 줄을 둔다.
 
 ## 6. `.env.local` 변수
@@ -439,7 +452,7 @@ LLM 공급자를 다룰 때 알아 둘 것:
 | `STORAGE_DIR` | 선택 | PDF 보관 폴더 | `<프로젝트>/storage/pdfs`. 파일 이름은 `<논문 id>.pdf` |
 | `MCP_TOKEN` | 선택 | MCP 입구 `/api/mcp/<토큰>`의 비밀 경로 | 비어 있으면 MCP 입구가 404다. 만드는 법은 표 아래 |
 | `MCP_HOST` | 선택 | MCP 전용 호스트 이름. 이 호스트로 들어온 요청은 `/api/mcp/…`만 통과한다 | 없으면 `mcp.`로 시작하는 호스트를 MCP 전용으로 본다. 로컬에서만 쓰면 비워 둔다 |
-| `PUBLIC_BASE_URL` | 선택 | 서재 주소. MCP `capture_paper` 답에 실리는 논문 링크의 앞부분 | 비우면 `http://localhost:3000`. 다른 포트나 바깥 주소로 열 때 그 주소 |
+| `PUBLIC_BASE_URL` | 선택 | 서재 주소. MCP 답(`capture_paper`·`search_library`·`paper_brief`)에 실리는 논문 링크의 앞부분 | 비우면 `http://localhost:3000`. 다른 포트나 바깥 주소로 열 때 그 주소 |
 | `S2_API_KEY` | 선택 | Semantic Scholar API 키 | 없으면 S2 거절(429)이 잦다 — s2·authors 잡이 "부분"으로 끝나는 일이 는다 |
 | `GITHUB_TOKEN` | 선택 | GitHub API 토큰(권한 없는 토큰이면 된다) | 없으면 github 잡의 요율이 낮다 |
 | `OLLAMA_EMBED_MODEL` | 선택 | 임베딩 모델 이름 | `mxbai-embed-large`. DB에 든 벡터가 이 모델 것이라 바꾸지 않는다 |
@@ -457,10 +470,10 @@ LLM 공급자를 다룰 때 알아 둘 것:
 | `LANG` | 서버가 그리는 날짜·숫자 모양. `scripts/mac/env.sh`는 비어 있으면 `ko_KR.UTF-8`로 둔다 |
 | `AH_DAEMON_LABEL` · `AH_WEB_LABEL` · `AH_WEB_PORT` · `AH_NODE_BIN` · `PGBIN` | macOS 스크립트의 LaunchAgent 라벨(데몬·웹) · 웹 포트 · Node 24 위치 · PostgreSQL 위치 |
 
-`MCP_TOKEN` 만들기(어느 OS든 Node만 있으면 된다):
+`MCP_TOKEN` 만들기 — 값을 화면에 찍지 않고 `.env.local`에 바로 넣는다(macOS. 다른 OS는 `sh scripts/mac/run.sh` 없이 Node 24로):
 
 ```sh
-node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))"
+echo "MCP_TOKEN=$(sh scripts/mac/run.sh node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))")" >> .env.local
 ```
 
 토큰은 각자 새로 만든다. 새면 값을 바꾸고 웹 서버를 다시 띄우면 된다.
@@ -468,7 +481,8 @@ node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'
 ## 7. 함정
 
 - **DB 시각은 UTC 벽시계다.** 시각 칸이 `timestamp`(시간대 없음)라 값의 뜻이 그 세션의 시간대에 달려 있다. 앱은 연결마다 UTC로 고정한다(`src/db/pg-options.ts`). 새 스크립트에서 `postgres(...)`를 부르면 반드시 `PG_CONNECTION`을 펼쳐 넣는다(`tests/db/pg-options.test.ts`가 지킨다).
-- **npm 11은 패키지 설치 스크립트를 기본으로 막는다**(`npm warn install-scripts esbuild@…`). esbuild는 플랫폼 패키지로 그대로 돌므로 무시해도 된다.
+- **`npm ci` 끝의 경고는 무시해도 된다.** npm 11은 패키지 설치 스크립트를 기본으로 막는다(`npm warn install-scripts` — esbuild·fsevents·sharp는 플랫폼 패키지로 그대로 돈다). deprecated 줄과 `N vulnerabilities`도 나온다. **`npm audit fix`는 하지 않는다** — `package-lock.json`이 바뀌어 저장소와 달라진다.
+- **웹은 모든 네트워크 인터페이스에 열린다**(`next start` 기본 — 기동 출력의 `Network: http://<이 컴퓨터 IP>:3000`). 같은 Wi-Fi의 다른 기기에서도 로그인 없이 서재가 보인다. 이 컴퓨터에서만 쓰려면 macOS 방화벽을 켜거나(시스템 설정 → 네트워크 → 방화벽), 손으로 띄울 때 `npm run start -- -H 127.0.0.1`로 띄운다.
 - **웹·데몬이 도는 중에 `npm install`/`npm ci`를 하지 않는다.** 돌던 프로세스 밑에서 `node_modules`가 바뀌어 죽는다. 둘을 내리고 설치하고, 다시 빌드하고 띄운다.
 - **데몬은 하나만 등록한다.** 잠금 덕에 일이 두 번 돌지는 않지만, 감시자 둘이 서로 다시 띄우는 소음이 생긴다.
 - **웹 서버를 하나 더 띄우면 인입 워커도 하나 더 돈다.** 둘째에는 `NEXT_PHASE=phase-production-build`(5.1).

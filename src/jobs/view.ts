@@ -268,10 +268,12 @@ function rowsOf<T>(res: unknown): T[] {
 }
 
 /** 결정 ① — 키는 코드 상수라 raw로 박는다(oid 비교의 파라미터 타입 추론에 맡기지 않는다). 술어는 데몬의
- *  잠금 건강 질의(Task 3 daemon-guards lockHealth)와 같고, pid를 거르지 않는 것만 다르다(웹은 잠금 주인이 아니다). */
+ *  잠금 건강 질의(Task 3 daemon-guards lockHealth)와 같고, pid를 거르지 않는 것만 다르다(웹은 잠금 주인이 아니다).
+ *  pid로 거르지 않으니 **지금 DB로 좁힌다** — pg_locks는 서버 전체 표이고 advisory lock은 DB마다 따로다. 2026-12-03 새 설치 리허설에서
+ *  같은 PostgreSQL의 다른 Ah DB(운영 서재)의 잠금을 세어, 데몬을 띄우지 않은 DB가 "데몬 가동 · 잠금 보유"라고 했다. */
 export async function daemonLockHeld(db: Db): Promise<boolean> {
   const res = await db.execute(
-    sql`select count(*)::int as n from pg_locks where locktype = 'advisory' and objid = ${sql.raw(String(NOTE_RUNNER_LOCK_KEY))} and granted`,
+    sql`select count(*)::int as n from pg_locks where locktype = 'advisory' and objid = ${sql.raw(String(NOTE_RUNNER_LOCK_KEY))} and granted and database = (select oid from pg_database where datname = current_database())`,
   );
   return Number(rowsOf<{ n: number }>(res)[0]?.n ?? 0) > 0;
 }
