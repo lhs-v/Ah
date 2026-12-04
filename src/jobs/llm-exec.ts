@@ -135,14 +135,15 @@ export function execCommand(cmd: ProviderCommand): string {
  * 부를 때마다 없으면 만든다(macOS는 오래 안 쓴 임시 폴더를 지운다 — 데몬은 몇 주씩 돈다). 내용이 다르면 고쳐 쓴다.
  */
 export function llmWorkspace(): { work: string; claudeSettings: string } {
-  // turbopackIgnore: 빌드의 파일 추적(NFT)이 이 실행 시점 임시 경로를 따라가 프로젝트 전체를 싣지 않게(2026-12-04 빌드 경고 — 임시 폴더라 실을 파일이 없다)
-  const dir = path.join(/*turbopackIgnore: true*/ os.tmpdir(), "ah-llm");
+  const dir = path.join(os.tmpdir(), "ah-llm");
   const w = { work: path.join(dir, "work"), claudeSettings: path.join(dir, "claude-settings.json") };
-  fs.mkdirSync(w.work, { recursive: true });
+  // turbopackIgnore(아래 셋): 빌드의 파일 추적(NFT)이 실행 시점 임시 경로를 따라가 프로젝트 전체를 싣지 않게(2026-12-04 빌드 경고
+  // "whole project was traced unintentionally" — 경로 계산이 아니라 fs 호출의 인자에 붙여야 사라진다: 임시 작업 트리 빌드로 확인)
+  fs.mkdirSync(/*turbopackIgnore: true*/ w.work, { recursive: true });
   const want = JSON.stringify(CLAUDE_JOB_SETTINGS);
   let have: string | null = null;
-  try { have = fs.readFileSync(w.claudeSettings, "utf8"); } catch { /* 없으면 아래에서 쓴다 */ }
-  if (have !== want) fs.writeFileSync(w.claudeSettings, want);
+  try { have = fs.readFileSync(/*turbopackIgnore: true*/ w.claudeSettings, "utf8"); } catch { /* 없으면 아래에서 쓴다 */ }
+  if (have !== want) fs.writeFileSync(/*turbopackIgnore: true*/ w.claudeSettings, want);
   return w;
 }
 
