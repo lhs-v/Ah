@@ -23,6 +23,22 @@ describe("llm-provider/buildProviderCommand — claude", () => {
     expect(buildProviderCommand("claude", "P", { ...base, isWin: false }).file).toBe("claude");
     expect(buildProviderCommand("claude", "P", base).label).toBe(`claude:${CLI_DEFAULT}`);
   });
+  // 2026-12-04: 훅 끄기 설정 파일은 실행 환경이 준다(llm-exec가 만든 파일 경로) — 조립은 그 경로를 buildClaudeArgs에 넘기기만 한다.
+  it("claudeSettingsFile이 있으면 buildClaudeArgs의 settingsFile로 넘긴다", () => {
+    const c = buildProviderCommand("claude", "P", { ...base, model: "opus", claudeSettingsFile: "/tmp/ah-llm/claude-settings.json" });
+    expect(c.args).toEqual(buildClaudeArgs("opus", null, { settingsFile: "/tmp/ah-llm/claude-settings.json" }));
+  });
+});
+// 2026-12-04: 잡 호출은 저장소 밖 빈 작업 폴더에서 돈다 — 저장소 폴더에서 부르면 codex는 AGENTS.md를, claude는 CLAUDE.md·저장소
+// 설정을 매번 싣는다(한 줄 질문 입력 실측: codex 20,366 → 17,087 · claude 36,975 → 25,054 토큰). 명령이 작업 폴더를 싣고
+// 실행(llm-exec execFileSync cwd)이 그 자리에서 띄운다 — codex는 -C로도 같은 폴더를 받는다.
+describe("llm-provider/buildProviderCommand — 작업 폴더", () => {
+  it("claude·codex 명령 모두 cwd를 싣는다(실행 자리) · codex는 -C도 같은 폴더", () => {
+    expect(buildProviderCommand("claude", "P", posix).cwd).toBe("/Users/u/Claude/Ah");
+    const c = buildProviderCommand("codex", "P", posix);
+    expect(c.cwd).toBe("/Users/u/Claude/Ah");
+    expect(c.args[c.args.indexOf("-C") + 1]).toBe("/Users/u/Claude/Ah");
+  });
 });
 describe("llm-provider/buildProviderCommand — codex", () => {
   it("전역 플래그는 exec 앞, 도구 비활성·sandbox read-only·-m 기본 gpt-6.2-astra·-o 파일·프롬프트 접두", () => {
@@ -30,11 +46,22 @@ describe("llm-provider/buildProviderCommand — codex", () => {
     expect(c.file).toBe("C:\\x\\codex.exe");
     expect(c.args).toEqual(["--ask-for-approval", "never", "exec", "-", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
       "--sandbox", "read-only", "--disable", "browser_use", "--disable", "apps", "--disable", "computer_use", "--disable", "image_generation",
+      "--disable", "shell_tool", "--disable", "view_image", "--disable", "goals", "--disable", "plugins", "--disable", "sleep_tool",
       "-C", "C:\\Claude\\Ah", "-m", "gpt-6.2-astra", "-o", "C:\\tmp\\out.md"]);
     expect(c.prompt).toBe(`${CODEX_PROMPT_PREFIX}\n\nP`);
     expect(c.output).toEqual({ via: "stdout-or-file", path: "C:\\tmp\\out.md" });
     expect(c.label).toBe("codex:gpt-6.2-astra");
     expect(c.env?.CODEX_HOME).toBe("C:\\Users\\u\\.codex");
+  });
+  // 2026-12-04 실측(빈 폴더 한 줄 질문 17,087 → 14,560 토큰): 잡이 쓰지 않는 기능이 도구·지시문을 싣는다 — 셸 −640 · 이미지 보기 −146 ·
+  // goals −616 · 플러그인 −1,038 · sleep −87. 설치된 codex가 모르는 이름을 넘기면 "Unknown feature flag"로 호출이 통째로 실패한다(실측) —
+  // 그래서 설치본이 아는 기능만 넘긴다. 목록을 못 읽었으면(null) 전부 넘긴다(종전 네 기능과 같은 규칙).
+  it("끌 기능은 설치된 codex가 아는 것만 · 목록을 모르면 전부", () => {
+    const known = buildProviderCommand("codex", "P", { ...posix, codexFeatures: new Set(["apps", "shell_tool", "plugins", "unified_exec"]) });
+    expect(known.args.filter((_, i, a) => a[i - 1] === "--disable")).toEqual(["apps", "shell_tool", "plugins"]);
+    const unknown = buildProviderCommand("codex", "P", { ...posix, codexFeatures: null });
+    expect(unknown.args.filter((_, i, a) => a[i - 1] === "--disable"))
+      .toEqual(["browser_use", "apps", "computer_use", "image_generation", "shell_tool", "view_image", "goals", "plugins", "sleep_tool"]);
   });
   it("--search는 allowedTools에 WebSearch가 있을 때만·exec 앞", () => {
     const c = buildProviderCommand("codex", "P", { ...base, allowedTools: ["WebSearch"] });

@@ -85,12 +85,22 @@ describe("llm-call/llmCallSpec — 주 칸은 유효 정책, 폴백 칸은 보�
 });
 
 describe("llm-call/buildSlotCommand — 공급자 × 모델 × effort 인자", () => {
+  // 잡 호출 고정 플래그(2026-12-04 — claude-args JOB_LEAN_FLAGS): MCP 없음 · 스킬 없음 · 세션 기록 없음.
+  const LEAN = ["--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"];
   it.each<[ProviderSlot, string[] | undefined, string[]]>([
-    [{ provider: "claude", model: "sonnet", effort: "high" }, undefined, ["-p", "--output-format", "json", "--model", "sonnet", "--effort", "high"]],
-    [{ provider: "claude", model: null, effort: null }, undefined, ["-p", "--output-format", "json"]],
-    [{ provider: "claude", model: "opus", effort: null }, ["WebSearch"], ["-p", "--output-format", "json", "--model", "opus", "--allowedTools", "WebSearch"]],
+    [{ provider: "claude", model: "sonnet", effort: "high" }, undefined, ["-p", "--output-format", "json", ...LEAN, "--model", "sonnet", "--effort", "high", "--tools", ""]],
+    [{ provider: "claude", model: null, effort: null }, undefined, ["-p", "--output-format", "json", ...LEAN, "--tools", ""]],
+    [{ provider: "claude", model: "opus", effort: null }, ["WebSearch"], ["-p", "--output-format", "json", ...LEAN, "--model", "opus", "--tools", "WebSearch", "--allowedTools", "WebSearch"]],
   ])("claude %j tools=%j", (slot, tools, args) => {
     expect(buildSlotCommand(slot, "P", tools, RUN).args).toEqual(args);
+  });
+  // 2026-12-04: 실행 환경이 아는 것(설치된 codex의 기능 목록 · claude 훅 끔 설정 파일)이 명령에 그대로 실린다.
+  it("실행 환경의 codex 기능 목록·claude 설정 파일이 명령에 실린다", () => {
+    const run2: LlmRunEnv = { ...RUN, codexFeatures: new Set(["apps", "plugins"]), claudeSettingsFile: "/tmp/ah-llm/claude-settings.json" };
+    const codex = buildSlotCommand({ provider: "codex", model: "gpt-6.2-sol", effort: null }, "P", undefined, run2).args;
+    expect(codex.filter((_, i, a) => a[i - 1] === "--disable")).toEqual(["apps", "plugins"]);
+    const claude = buildSlotCommand({ provider: "claude", model: "sonnet", effort: null }, "P", undefined, run2).args;
+    expect(claude.slice(claude.indexOf("--settings"), claude.indexOf("--settings") + 2)).toEqual(["--settings", "/tmp/ah-llm/claude-settings.json"]);
   });
   /** codex 인자 전체 — 전역 플래그(--search)는 exec 앞, -m <모델>, effort 있을 때만 -c model_reasoning_effort="<e>". */
   const codexArgs = (model: string, effort: string | null, search: boolean): string[] => [
@@ -98,6 +108,7 @@ describe("llm-call/buildSlotCommand — 공급자 × 모델 × effort 인자", (
     "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
     "--sandbox", "read-only",
     "--disable", "browser_use", "--disable", "apps", "--disable", "computer_use", "--disable", "image_generation",
+    "--disable", "shell_tool", "--disable", "view_image", "--disable", "goals", "--disable", "plugins", "--disable", "sleep_tool",
     "-C", RUN.cwd,
     "-m", model,
     ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []),

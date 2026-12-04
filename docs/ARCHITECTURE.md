@@ -504,6 +504,15 @@ movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관
   - 남은 LLM 잡(verify.institution · verify.benchmark · verify.citation · curate · recommend)은 전역(gpt-6.2-astra)이다. 시험할 대기 대상이 없었거나 드물다.
   - 되돌리기: `/status/jobs`에서 그 잡의 "다르게"를 끈다.
 
+**LLM 호출의 덧붙는 토큰 줄이기(12-04)**: 사용자 "추가로 현재 llm잡들 codex나 agy나 claude cli로 불러오면서 불필요한 툴 설명이나 지시문이나 들어갈 필요 없는 토큰들 있는지도 확인해주고" → 계획 승인 "진행해주고".
+- 원인: 잡의 LLM 호출이 저장소 폴더(데몬·웹의 `process.cwd()`)에서 CLI를 띄웠다. codex는 `AGENTS.md`(저장소 작업 규칙)를, claude는 `CLAUDE.md`→`AGENTS.md`·저장소 설정·MCP 도구·스킬 목록·플러그인 훅 글을 호출마다 실었다. codex는 잡이 쓰지 않는 도구(셸·이미지 보기·goals·플러그인·sleep) 설명도 실었다.
+- 바꾼 것(조립 한 자리 — `notes/llm-provider.ts`·`notes/claude-args.ts`, 실행 `jobs/llm-exec.ts`):
+  - 작업 폴더 = 저장소 밖 빈 폴더 `os.tmpdir()/ah-llm/work`(`llmWorkspace` — 띄우기 직전마다 없으면 만든다). 명령이 `cwd`를 싣고 codex는 `-C`도 같은 폴더.
+  - codex 끌 기능 = 종전 넷 + `shell_tool`·`view_image`·`goals`·`plugins`·`sleep_tool`(`CODEX_DISABLED_FEATURES`). 설치된 codex가 모르는 이름은 호출을 통째로 실패시키므로(실측 "Unknown feature flag") `codex features list`로 아는 이름만 넘긴다.
+  - claude = `--strict-mcp-config` · `--disable-slash-commands` · `--no-session-persistence` · `--tools`(허용한 것만, 없으면 "") · `--settings <파일>`(훅 끔). 개인 설정의 모델·effort·언어(지금 opus[1m] · high · 생각 켬)는 그대로 따른다.
+- 실측(한 줄 질문에 모델이 받은 입력 토큰): codex 20,366 → 14,560 · claude 36,975 → 4,652 · agy(시험용 — 잡은 아직 안 씀) 빈 폴더 11,602, 플래그로 더 줄지 않음. 같은 잡 프롬프트로 전·뒤 비교(sol·sonnet 9건): 답이 같았고 입력은 codex 18~32%(절 보강 21,976 → 16,138 · 저자 검증 205,319 → 139,142) · claude 82% 줄었다. 근거 `reports/llm-policy/2026-12-04-model-per-job-2/`.
+- 우리 프롬프트의 codex 앞머리 한 줄("파일을 읽거나 명령을 실행하지 마세요")은 도구를 꺼도 남겼다 — 약 40토큰이고, 끌 기능 목록을 못 읽은 설치본에서 마지막 울타리다.
+
 **지도 카드 정체 — 논문 요약·저자·기관 · 기관·저자 소개·소속·사람(11-26)**: 사용자 "논문 요약·어떤 기관·어떤 저자인지를 UX 해치지 않고 파편화하지 않으면서 · 각 위치에 근거 · 기관·저자 탭도". 자리와 근거는 지도 UX 스펙 §15(근거 24건 — `reports/graph-ux/2026-11-26-card-identity/`).
 - 논문 카드: 제목 → 저자(셋 이하면 모두, 넘으면 `앞 2명 … 끝 저자 · 저자 N명`) → 기관(display.ts 한 줄 전부 · 링크) → 출처·해·인용 속도 → 요약(노트 리드 요약 → TL;DR → 초록, 첫 문장 + 더 보기).
 - 기관·저자 카드: (저자) 지금 소속 + 소속 이력 최근 3줄 · 소개 · (기관) 페이지 사람 표 첫 보기 앞 5명.

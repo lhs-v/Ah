@@ -89,6 +89,10 @@ export function llmCallSpec(p: LlmCallPolicy, onDrop?: SlotDropHandler): LlmCall
 /** 실행 환경(데몬이 채운다). outputFile은 명령마다 새 경로(codex -o 임시 파일). */
 export type LlmRunEnv = {
   cwd: string; isWin: boolean; codexExecutable: string | null; env: NodeJS.ProcessEnv; outputFile: () => string;
+  /** 설치된 codex가 아는 기능 이름(없음·null = 모름 → 끌 기능을 전부 넘긴다 — llm-provider CODEX_DISABLED_FEATURES). */
+  codexFeatures?: ReadonlySet<string> | null;
+  /** claude 잡 호출 설정 파일(훅 끔). 없음·null = --settings 없이. */
+  claudeSettingsFile?: string | null;
 };
 
 /** 칸 하나 → 명령. buildProviderCommand의 model(claude 전용)·codexModel(codex 전용) 두 칸에 공급자별로
@@ -101,6 +105,7 @@ export function buildSlotCommand(
     codexModel: slot.provider === "codex" ? slot.model : null,
     effort: slot.effort, allowedTools, cwd: run.cwd, outputFile: run.outputFile(),
     isWin: run.isWin, codexExecutable: run.codexExecutable, env: run.env,
+    codexFeatures: run.codexFeatures ?? null, claudeSettingsFile: run.claudeSettingsFile ?? null,
   });
 }
 
@@ -108,7 +113,8 @@ export type LlmCallDeps = {
   /**
    * 명령 1회 실행 — **응답 본문 텍스트**를 돌려주고, 실패는 throw한다. 이 모듈은 조립·폴백·기록만 하고
    * 아래 책임은 전부 exec 쪽이다(실전 = scripts/note-run.ts `execCommand` — 계약을 바꾸면 거기도 같이):
-   *  - **실행:** `execFileSync(cmd.file, cmd.args)`, stdin = `cmd.prompt`, env = `process.env` + `cmd.env`(codex CODEX_HOME),
+   *  - **실행:** `execFileSync(cmd.file, cmd.args)`, cwd = `cmd.cwd`(저장소 밖 빈 작업 폴더 — 2026-12-04), stdin = `cmd.prompt`,
+   *    env = `process.env` + `cmd.env`(codex CODEX_HOME),
    *    timeout = `CLAUDE_CALL_TIMEOUT_MS`(데몬 종료 대기 상한과 한 원천), maxBuffer 32MB.
    *  - **stdio는 전부 pipe:** codex exec는 프롬프트 전문을 stderr에 되뿌린다 — 상속하면 로그가 덮인다.
    *    pipe여도 실패 예외의 `.stderr`는 채워진다(여기 폴백 로그의 사유 원천).

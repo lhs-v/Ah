@@ -8,51 +8,75 @@
 // 것은 unwrapClaudeJson의 몫이다. 이 옵션은 조건부가 아니다: 조건부면 어떤 회차는 봉투가 오고
 // 어떤 회차는 안 와서 파서가 두 형식을 늘 견뎌야 한다.
 import { describe, it, expect } from "vitest";
-import { buildClaudeArgs, unwrapClaudeJson } from "@/notes/claude-args";
+import { buildClaudeArgs, unwrapClaudeJson, CLAUDE_JOB_SETTINGS } from "@/notes/claude-args";
+
+// ⚠ 2026-12-04(사용자 "불필요한 툴 설명이나 지시문이나 들어갈 필요 없는 토큰들 있는지도 확인해주고"): 잡 호출은 덧붙는 맥락을
+// 싣지 않는다 — MCP 서버(--strict-mcp-config에 --mcp-config 없음 = 하나도 안 띄움) · 스킬 · 세션 기록 · 허용하지 않은 기본 도구.
+// 한 줄 질문에 모델이 받은 입력(실측): 빈 폴더 25,054 → 이 플래그 5,957 → 훅 끔 설정 파일까지 4,652 토큰. 바이트 핀이 통째로
+// 바뀐 것은 의도된 변경이다.
+const LEAN = ["--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"];
+const NO_TOOLS = ["--tools", ""];
 
 describe("buildClaudeArgs", () => {
-  it("model·effort가 모두 null이면 -p만 — effort 도입 전과 완전히 동일한 호출", () => {
-    expect(buildClaudeArgs(null, null)).toEqual(["-p", "--output-format", "json"]);
+  it("model·effort가 모두 null이면 봉투 · 잡 호출 고정 플래그 · 도구 없음뿐(모델·effort는 CLI 기본)", () => {
+    expect(buildClaudeArgs(null, null)).toEqual(["-p", "--output-format", "json", ...LEAN, ...NO_TOOLS]);
   });
 
-  it("model만 있으면 -p --model X", () => {
-    expect(buildClaudeArgs("sonnet", null)).toEqual(["-p", "--output-format", "json", "--model", "sonnet"]);
+  it("model만 있으면 --model X", () => {
+    expect(buildClaudeArgs("sonnet", null)).toEqual(["-p", "--output-format", "json", ...LEAN, "--model", "sonnet", ...NO_TOOLS]);
   });
 
-  it("effort만 있으면 -p --effort Y", () => {
-    expect(buildClaudeArgs(null, "high")).toEqual(["-p", "--output-format", "json", "--effort", "high"]);
+  it("effort만 있으면 --effort Y", () => {
+    expect(buildClaudeArgs(null, "high")).toEqual(["-p", "--output-format", "json", ...LEAN, "--effort", "high", ...NO_TOOLS]);
   });
 
-  it("둘 다 있으면 -p 뒤에 model·effort 순으로 붙는다", () => {
-    expect(buildClaudeArgs("opus", "max")).toEqual(["-p", "--output-format", "json", "--model", "opus", "--effort", "max"]);
+  it("둘 다 있으면 model·effort 순으로 붙는다", () => {
+    expect(buildClaudeArgs("opus", "max")).toEqual(["-p", "--output-format", "json", ...LEAN, "--model", "opus", "--effort", "max", ...NO_TOOLS]);
   });
 
   it("빈 문자열은 값 없음으로 취급 — 빈 플래그를 흘리지 않는다", () => {
-    expect(buildClaudeArgs("", "")).toEqual(["-p", "--output-format", "json"]);
+    expect(buildClaudeArgs("", "")).toEqual(buildClaudeArgs(null, null));
   });
 
   it("-p는 항상 첫 인자", () => {
     expect(buildClaudeArgs("sonnet", "low")[0]).toBe("-p");
   });
 
-  // allowedTools(벤치마크 엔티티 Task 5) — Pass D benchmark 종만 WebSearch를 허용한다. 계약의 핵심은
-  // **미지정 시 기존과 바이트 동일**이다: 이 옵션 도입이 개념·분야·Pass A/B의 기존 호출을 한 글자도
-  // 바꾸지 않아야 한다(바뀌면 그 호출들의 CLI 동작이 조용히 달라진다).
+  // allowedTools(벤치마크 엔티티 Task 5 — 검증기·벤치마크 절 보강의 WebSearch). 2026-12-04부터 기본 도구는 **허용한 것만** 싣는다
+  // (--tools) — 종전엔 기본 도구 설명이 전부 실리고 --allowedTools는 "묻지 않고 쓸 것"만 정했다.
   describe("allowedTools", () => {
-    it("allowedTools가 있으면 --allowedTools를 붙인다", () => {
+    it("allowedTools가 있으면 그 도구만 싣고(--tools) 묻지 않고 쓰게 한다(--allowedTools)", () => {
       expect(buildClaudeArgs("opus", "high", { allowedTools: ["WebSearch"] }))
-        .toEqual(["-p", "--output-format", "json", "--model", "opus", "--effort", "high", "--allowedTools", "WebSearch"]);
+        .toEqual(["-p", "--output-format", "json", ...LEAN, "--model", "opus", "--effort", "high", "--tools", "WebSearch", "--allowedTools", "WebSearch"]);
     });
 
     it("여러 도구는 쉼표로 잇는다 — win32 execCommand가 shell 경유라 공백 인자를 만들지 않는다", () => {
       expect(buildClaudeArgs(null, null, { allowedTools: ["WebSearch", "WebFetch"] }))
-        .toEqual(["-p", "--output-format", "json", "--allowedTools", "WebSearch,WebFetch"]);
+        .toEqual(["-p", "--output-format", "json", ...LEAN, "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch"]);
     });
 
-    it("🔴 미지정·빈 옵션·빈 배열은 기존 조립과 바이트 동일(기존 호출 불변 계약)", () => {
+    it("미지정·빈 옵션·빈 배열은 모두 도구 없음(--tools \"\")", () => {
       expect(buildClaudeArgs("sonnet", "low", undefined)).toEqual(buildClaudeArgs("sonnet", "low"));
-      expect(buildClaudeArgs("sonnet", "low", {})).toEqual(["-p", "--output-format", "json", "--model", "sonnet", "--effort", "low"]);
-      expect(buildClaudeArgs(null, null, { allowedTools: [] })).toEqual(["-p", "--output-format", "json"]);
+      expect(buildClaudeArgs("sonnet", "low", {})).toEqual(buildClaudeArgs("sonnet", "low"));
+      expect(buildClaudeArgs(null, null, { allowedTools: [] })).toEqual(["-p", "--output-format", "json", ...LEAN, ...NO_TOOLS]);
+    });
+  });
+
+  // 훅(플러그인이 세션 시작에 싣는 글) 끄기는 명령줄 JSON이 아니라 **설정 파일 경로**로 넘긴다 — win32 셸 경유는 인자 속 큰따옴표를
+  // 벗겨 JSON을 깨뜨린다. 파일은 실행 쪽(llm-exec)이 CLAUDE_JOB_SETTINGS로 만든다.
+  describe("settingsFile", () => {
+    it("설정 파일이 있으면 고정 플래그 뒤에 --settings <경로>", () => {
+      expect(buildClaudeArgs("sonnet", null, { settingsFile: "/tmp/ah-llm/claude-settings.json" }))
+        .toEqual(["-p", "--output-format", "json", ...LEAN, "--settings", "/tmp/ah-llm/claude-settings.json", "--model", "sonnet", ...NO_TOOLS]);
+    });
+
+    it("없거나 null·빈 문자열이면 --settings를 붙이지 않는다", () => {
+      expect(buildClaudeArgs(null, null, { settingsFile: null })).toEqual(buildClaudeArgs(null, null));
+      expect(buildClaudeArgs(null, null, { settingsFile: "" })).toEqual(buildClaudeArgs(null, null));
+    });
+
+    it("잡 호출 설정은 훅 끄기 하나다(개인 설정의 모델·effort·언어는 그대로 따른다)", () => {
+      expect(CLAUDE_JOB_SETTINGS).toEqual({ disableAllHooks: true });
     });
   });
 });

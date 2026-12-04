@@ -33,6 +33,9 @@ export type ProviderCommand = {
   output: { via: "stdout" } | { via: "stdout-or-file"; path: string };
   label: string;
   env?: Record<string, string>;
+  /** 어디서 띄우는가(실행 llm-exec execFileSync cwd · codex는 -C로도 받는다). 2026-12-04부터 저장소 밖 빈 작업 폴더 —
+   *  저장소 폴더에서 띄우면 codex는 AGENTS.md를, claude는 CLAUDE.md·저장소 설정을 매번 싣는다. */
+  cwd: string;
 };
 export type ProviderOpts = {
   model: string | null;
@@ -44,7 +47,23 @@ export type ProviderOpts = {
   isWin: boolean;
   codexExecutable: string | null;
   env: NodeJS.ProcessEnv;
+  /** 설치된 codex가 아는 기능 이름(`codex features list`). null·없음 = 모름 → CODEX_DISABLED_FEATURES를 전부 넘긴다. */
+  codexFeatures?: ReadonlySet<string> | null;
+  /** claude 잡 호출 설정 파일(훅 끔 — CLAUDE_JOB_SETTINGS). null·없음 = --settings를 넘기지 않는다. */
+  claudeSettingsFile?: string | null;
 };
+
+/**
+ * codex에서 잡이 쓰지 않는 기능 — 켜 두면 그 도구 설명·지시문이 호출마다 실린다. 앞의 넷은 종전부터, 뒤의 다섯은 2026-12-04
+ * 실측으로 더했다(빈 작업 폴더 한 줄 질문 17,087 → 14,560 토큰: shell_tool −640 · view_image −146 · goals −616 · plugins −1,038 ·
+ * sleep_tool −87). 꺼도 그대로인 것(unified_exec·multi_agent·skill_search·tool_suggest·hooks 등)은 넣지 않는다. code_mode_host는
+ * 끄면 응답에 오류 항목이 생겨 넣지 않는다. 웹 검색(--search)은 이 목록과 무관하게 그대로 된다(실측).
+ * ⚠ 설치된 codex가 모르는 이름을 넘기면 "Unknown feature flag"로 호출이 통째로 실패한다(실측) — 그래서 아는 이름만 넘긴다(codexFeatures).
+ */
+export const CODEX_DISABLED_FEATURES = [
+  "browser_use", "apps", "computer_use", "image_generation",
+  "shell_tool", "view_image", "goals", "plugins", "sleep_tool",
+] as const;
 
 /** 이력 기록용 라벨 — "어느 공급자의 어느 모델이 이 응답을 만들었나". null 모델은 각 CLI의 기본 센티널. */
 export function providerLabel(
@@ -66,10 +85,11 @@ export function buildProviderCommand(
     return {
       provider,
       file: o.isWin ? "claude.cmd" : "claude",
-      args: buildClaudeArgs(o.model, o.effort, { allowedTools: o.allowedTools }),
+      args: buildClaudeArgs(o.model, o.effort, { allowedTools: o.allowedTools, settingsFile: o.claudeSettingsFile ?? null }),
       prompt,
       output: { via: "stdout" },
       label,
+      cwd: o.cwd,
     };
   }
   if (!o.codexExecutable)
@@ -84,7 +104,7 @@ export function buildProviderCommand(
     "--ask-for-approval", "never", ...search, "exec", "-",
     "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
     "--sandbox", "read-only",
-    "--disable", "browser_use", "--disable", "apps", "--disable", "computer_use", "--disable", "image_generation",
+    ...CODEX_DISABLED_FEATURES.filter((f) => o.codexFeatures == null || o.codexFeatures.has(f)).flatMap((f) => ["--disable", f]),
     "-C", o.cwd,
     "-m", o.codexModel ?? CODEX_DEFAULT_MODEL,
     ...effort,
@@ -104,6 +124,7 @@ export function buildProviderCommand(
     output: { via: "stdout-or-file", path: o.outputFile },
     label,
     env: home ? { CODEX_HOME: home } : undefined,
+    cwd: o.cwd,
   };
 }
 

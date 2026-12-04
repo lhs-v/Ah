@@ -190,3 +190,8 @@ export function buildProviderCommand(
    `job_policy`를 codex · `gpt-6.2-sol`로 바꿨다. 나머지 LLM 잡은 전역(`gpt-6.2-astra`)이다.
    - 빠른 모델로 도는 잡은 답이 애매·없음·못 읽음이면 그 공급자의 전역 칸으로 한 번 더 묻는다(실행 구조 스펙 §4 "어려우면 큰 모델로 다시").
    - 비용·토큰 실측은 ARCHITECTURE 11-26 기록에 있다. codex의 `tokens used`는 캐시된 입력을 뺀 값이라 모델 비교에 그대로 쓰지 않는다(`--json`의 `turn.completed` usage로 나눠 센다).
+9. **2026-12-04 덧붙는 토큰 줄이기(사용자 "불필요한 툴 설명이나 지시문이나 들어갈 필요 없는 토큰들 있는지도 확인해주고").** §4의 조립에서 세 가지가 바뀌었다.
+   - **작업 폴더**: 두 CLI 모두 저장소 밖 빈 폴더(`os.tmpdir()/ah-llm/work` — llm-exec `llmWorkspace`)에서 띄운다(`ProviderCommand.cwd` · codex는 `-C`도 같은 폴더). 저장소 폴더에서 띄우면 codex는 `AGENTS.md`를, claude는 `CLAUDE.md`·저장소 설정을 호출마다 실었다.
+   - **codex 끌 기능**: 종전 넷에 `shell_tool`·`view_image`·`goals`·`plugins`·`sleep_tool`을 더했다(`CODEX_DISABLED_FEATURES`). 설치된 codex가 모르는 이름을 넘기면 "Unknown feature flag"로 호출이 통째로 실패하므로(실측), `codex features list`로 아는 이름만 넘긴다(못 읽으면 전부).
+   - **claude 고정 플래그**: `--strict-mcp-config`(MCP 서버 없음) · `--disable-slash-commands` · `--no-session-persistence` · `--tools <허용한 것만, 없으면 "">` · `--settings <파일>`(훅 끔 — `CLAUDE_JOB_SETTINGS`, 명령줄 JSON은 win32 셸이 깨뜨려 파일로). 개인 설정의 모델·effort·언어는 그대로 따른다.
+   - 실측(한 줄 질문에 모델이 받은 입력): codex 20,366 → 14,560 토큰 · claude 36,975 → 4,652 토큰. 같은 잡 프롬프트로 줄이기 전·뒤 비교(sol·sonnet, 9건)에서 답은 같았고(출처 검증 판정·저자 신원·지금 소속·절 보강 읽힘) 입력은 codex 18~32%·claude 82% 줄었다(`reports/llm-policy/2026-12-04-model-per-job-2/`).

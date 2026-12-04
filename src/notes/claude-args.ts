@@ -3,7 +3,10 @@
  * 실제 CLI 호출은 구독을 소모해 테스트할 수 없으므로, 조립만 여기로 분리해 단위 테스트한다
  * (src/jobs/scheduler.ts와 같은 방식 — 러너의 판단 조각을 src로 빼서 tests에서 import).
  *
- * model·effort 모두 null이면 `-p`만 넘어간다 = 두 옵션 도입 전과 완전히 동일한 호출.
+ * model·effort가 null이면 그 플래그를 넘기지 않는다 = CLI 기본(개인 설정의 모델·effort)을 쓴다.
+ * 2026-12-04부터 잡 호출은 덧붙는 맥락을 싣지 않는다(JOB_LEAN_FLAGS · 허용한 도구만 · 훅 끔 설정 파일) — 사용자 "불필요한 툴
+ * 설명이나 지시문이나 들어갈 필요 없는 토큰들 있는지도 확인해주고". 한 줄 질문에 모델이 받은 입력(실측, sonnet): 저장소 폴더
+ * 36,975 → 빈 작업 폴더 25,054 → 고정 플래그·도구 없음 5,957 → 훅 끔 4,652 토큰. 작업 폴더는 실행 쪽(llm-exec llmWorkspace)이 준다.
  */
 
 /** 기록용 센티널 — "플래그를 안 넘겨 CLI 기본을 썼다"는 **사실의 기록**이다(≠ 기록 자체가 없음).
@@ -12,24 +15,35 @@
  *  bare 문자열로 흩어 두면 한 군데 오타가 그럴듯한 가짜 provenance가 되는데 tsc도 테스트도 못 잡는다
  *  (러너는 scripts/라 테스트가 없다) — 그래서 상수 하나로 묶는다. */
 export const CLI_DEFAULT = "cli-default";
+/** 잡 호출에 늘 붙는 플래그 — MCP 서버(--strict-mcp-config에 --mcp-config가 없으면 하나도 띄우지 않는다) · 스킬과 슬래시 명령 ·
+ *  세션 기록(잡 호출이 ~/.claude/projects에 쌓이지 않게). 기본 도구는 buildClaudeArgs가 허용한 것만 싣는다(--tools). */
+const JOB_LEAN_FLAGS = ["--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"] as const;
+
+/** 잡 호출 설정 파일의 내용 — 훅(플러그인이 세션 시작에 싣는 글 — 실측 1,305토큰) 끄기 하나. 개인 설정의 모델·effort·언어는 그대로
+ *  따른다(정책의 model·effort 칸이 비면 개인 설정의 값이 곧 운영값이다 — 2026-12-04 그 값은 opus[1m] · high · 생각 켬).
+ *  파일로 넘기는 이유: 명령줄 JSON은 win32 셸 경유가 큰따옴표를 벗겨 깨뜨린다. 파일은 실행 쪽(llm-exec llmWorkspace)이 만든다. */
+export const CLAUDE_JOB_SETTINGS = { disableAllHooks: true } as const;
+
 export function buildClaudeArgs(
   model: string | null,
   effort: string | null,
-  opts?: { allowedTools?: readonly string[] },
+  opts?: { allowedTools?: readonly string[]; settingsFile?: string | null },
 ): string[] {
   // `--output-format json`은 **조건부가 아니다**(§8.1): 붙였다 뗐다 하면 어떤 회차는 봉투가 오고
   // 어떤 회차는 안 와서 파서가 두 형식을 영원히 견뎌야 한다. 봉투를 늘 받고 unwrapClaudeJson이
   // 한 겹 벗긴다 — 그 대가로 `is_error`·`api_error_status`를 읽을 수 있고, 한도(429)가 "Command
   // failed: claude.cmd -p" 한 줄로 뭉개지지 않는다(08-06 실패 18건이 정확히 그 상태였다).
-  const args = ["-p", "--output-format", "json"];
+  const args: string[] = ["-p", "--output-format", "json", ...JOB_LEAN_FLAGS];
+  if (opts?.settingsFile) args.push("--settings", opts.settingsFile);
   if (model) args.push("--model", model);
   if (effort) args.push("--effort", effort);
-  // allowedTools(벤치마크 엔티티 Task 5 — Pass D benchmark 종의 WebSearch). 미지정·빈 배열이면 플래그
-  // 자체를 안 붙인다 = 기존 호출(Pass A/B·개념·분야 D)과 **바이트 동일**(계약 테스트가 못박음).
+  // allowedTools(벤치마크 엔티티 Task 5 — 검증기·벤치마크 절 보강의 WebSearch). 기본 도구는 허용한 것만 싣고(--tools — 빈 목록이면
+  // "" = 도구 없음) 그 도구는 묻지 않고 쓰게 한다(--allowedTools — -p에는 물을 사람이 없다).
   // 쉼표 결합인 이유: 러너의 win32 경로가 shell 경유(execFileSync shell:true — note-run.ts callProvider,
   // 공급자 모듈 경유)라 공백 포함 인자는 셸에서 쪼개진다. claude CLI는 쉼표 구분 목록을 받는다.
-  if (opts?.allowedTools != null && opts.allowedTools.length > 0)
-    args.push("--allowedTools", opts.allowedTools.join(","));
+  const tools = (opts?.allowedTools ?? []).join(",");
+  args.push("--tools", tools);
+  if (tools !== "") args.push("--allowedTools", tools);
   return args;
 }
 

@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { limitFromExecError, readProviderOutput, LimitError } from "@/notes/llm-limit";
 import { resolveCodexExecutable, codexExecutableStale, codexPathLost, CLAUDE_CALL_TIMEOUT_MS, type ProviderCommand } from "@/notes/llm-provider";
+import { CLAUDE_JOB_SETTINGS } from "@/notes/claude-args";
 import type { LlmRunEnv } from "@/jobs/llm-call";
 
 let codexExecutableMemo: string | null | undefined;
@@ -53,11 +54,12 @@ export function codexExecutableOnce(): string | null {
   return codexExecutableMemo;
 }
 
-/** win32 셸 경유 전용 인용 — 공백이 든 토큰만 감싼다(이미 `"`로 시작하면 그대로 둔다).
+/** win32 셸 경유 전용 인용 — 공백이 든 토큰만 감싼다(이미 `"`로 시작하면 그대로 둔다). 빈 토큰은 `""`로 남긴다.
  *  Node의 `shell: true`는 file·args를 그대로 공백으로 이어 `cmd.exe /d /s /c "…"`에 넘기므로
  *  공백이 든 경로가 두 토큰으로 쪼개진다. 공급자 조립이 값에 공백을 두지 않는 계약이라
  *  (`-c model_reasoning_effort="high"`) 실제로 감싸지는 것은 실행 파일 경로 정도다. */
 export function quoteForShell(token: string): string {
+  if (token === "") return '""'; // 빈 인자(claude `--tools ""`)는 그냥 이으면 명령줄에서 사라진다
   return /\s/.test(token) && !token.startsWith('"') ? `"${token}"` : token;
 }
 
@@ -83,7 +85,9 @@ export function execPlan(file: string, args: readonly string[], isWin: boolean):
  *  codex는 버전에 따라 stdout이 비고 `-o` 파일만 차는 일이 있어 그때만 파일을 본다(조립이 via로 말해준다). */
 export function execCommand(cmd: ProviderCommand): string {
   const plan = execPlan(cmd.file, cmd.args, process.platform === "win32");
+  llmWorkspace(); // 띄우기 직전에 작업 자리를 확인한다 — 임시 폴더가 지워졌으면 다시 만든다(없는 cwd면 spawn이 ENOENT로 죽는다)
   const run = (): string => execFileSync(plan.file, plan.args, {
+    cwd: cmd.cwd,
     // timeout은 llm-provider의 상수 한 원천 — 데몬의 "진행 중 호출을 마치고 종료" 대기 상한이
     // 이 값이다(§7.6). 여기만 바꾸면 종료 안내가 조용히 거짓말한다.
     input: cmd.prompt, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: CLAUDE_CALL_TIMEOUT_MS, shell: plan.shell,
@@ -122,10 +126,58 @@ export function execCommand(cmd: ProviderCommand): string {
   }
 }
 
+/**
+ * LLM CLI 작업 자리(2026-12-04 — 사용자 "불필요한 툴 설명이나 지시문이나 들어갈 필요 없는 토큰들 있는지도 확인해주고"). 저장소 밖
+ * `os.tmpdir()/ah-llm`이다 — 저장소 폴더에서 띄우면 codex는 AGENTS.md를, claude는 CLAUDE.md·저장소 설정을 호출마다 싣는다(한 줄
+ * 질문 입력 실측: codex 20,366 → 17,087 · claude 36,975 → 25,054 토큰). 잡 프롬프트는 스스로 완결이라 저장소 파일이 필요 없다.
+ *   - work: 빈 작업 폴더(CLI를 여기서 띄운다 — codex `-C`도 같은 폴더). 아무것도 쓰지 않는다(codex `-o` 파일은 tmpdir 바로 밑).
+ *   - claudeSettings: claude 잡 호출 설정 파일(CLAUDE_JOB_SETTINGS — 훅 끔). 작업 폴더 밖에 둔다.
+ * 부를 때마다 없으면 만든다(macOS는 오래 안 쓴 임시 폴더를 지운다 — 데몬은 몇 주씩 돈다). 내용이 다르면 고쳐 쓴다.
+ */
+export function llmWorkspace(): { work: string; claudeSettings: string } {
+  const dir = path.join(os.tmpdir(), "ah-llm");
+  const w = { work: path.join(dir, "work"), claudeSettings: path.join(dir, "claude-settings.json") };
+  fs.mkdirSync(w.work, { recursive: true });
+  const want = JSON.stringify(CLAUDE_JOB_SETTINGS);
+  let have: string | null = null;
+  try { have = fs.readFileSync(w.claudeSettings, "utf8"); } catch { /* 없으면 아래에서 쓴다 */ }
+  if (have !== want) fs.writeFileSync(w.claudeSettings, want);
+  return w;
+}
+
+/** `codex features list` 출력 → 설치본이 아는 기능 이름(켜짐·꺼짐 무관). 줄마다 첫 칸이 이름이고, 이름 꼴이 아닌 줄은 버린다. */
+export function parseCodexFeatureNames(stdout: string): Set<string> {
+  const names = new Set<string>();
+  for (const line of stdout.split(/\r?\n/)) {
+    const m = /^\s*([a-z][a-z0-9_]*)\s+\S/.exec(line);
+    if (m) names.add(m[1]);
+  }
+  return names;
+}
+
+const codexFeaturesMemo = new Map<string, ReadonlySet<string> | null>();
+/** 설치된 codex가 아는 기능 이름 — 실행 파일 경로마다 한 번만 묻는다(앱 갱신으로 경로가 바뀌면 다시). 못 읽으면 null(= 끌 기능 전부 넘김 —
+ *  모르는 이름 하나가 호출을 통째로 실패시키므로 읽힐 때는 아는 이름만 넘긴다: llm-provider CODEX_DISABLED_FEATURES). */
+export function codexFeaturesOnce(executable: string): ReadonlySet<string> | null {
+  if (codexFeaturesMemo.has(executable)) return codexFeaturesMemo.get(executable) ?? null;
+  let names: ReadonlySet<string> | null = null;
+  try {
+    const plan = execPlan(executable, ["features", "list"], process.platform === "win32");
+    const out = execFileSync(plan.file, plan.args, { encoding: "utf8", timeout: 30_000, shell: plan.shell, stdio: ["ignore", "pipe", "ignore"] });
+    const parsed = parseCodexFeatureNames(out);
+    names = parsed.size > 0 ? parsed : null;
+  } catch { names = null; }
+  codexFeaturesMemo.set(executable, names);
+  return names;
+}
+
 /** 이 프로세스의 실행 환경(llm-call LlmRunEnv). outputFile은 명령마다 새 경로 — 웹은 요청이 겹칠 수 있어 난수 접미. */
 export function processRunEnv(): LlmRunEnv {
+  const ws = llmWorkspace();
+  const codexExecutable = codexExecutableOnce();
   return {
-    cwd: process.cwd(), isWin: process.platform === "win32", codexExecutable: codexExecutableOnce(), env: process.env,
+    cwd: ws.work, isWin: process.platform === "win32", codexExecutable, env: process.env,
+    codexFeatures: codexExecutable ? codexFeaturesOnce(codexExecutable) : null, claudeSettingsFile: ws.claudeSettings,
     outputFile: () => path.join(os.tmpdir(), `ah-llm-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.md`),
   };
 }
