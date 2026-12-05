@@ -13,11 +13,7 @@ import { selectInstitutionTargets } from "@/verify/institution/select";
 import { createInstitutionVerifier } from "@/verify/institution/factory";
 import { applyInstitutionVerdict } from "@/verify/institution/apply";
 import { INSTITUTION_PROFILE_VERSION, buildInstitutionPrompt } from "@/verify/institution/prompt";
-import { selectAuthorTargets } from "@/verify/author/select";
-import { createAuthorVerifier } from "@/verify/author/factory";
-import { AUTHOR_PROFILE_VERSION, buildAuthorPrompt, buildLibraryPrompt } from "@/verify/author/prompt";
 import { seedInstitution, seedPaper } from "../institutions/fixture";
-import { seedAuthor } from "./author-fixture";
 
 let db: TestDb;
 beforeEach(async () => { db = await createTestDb(); });
@@ -98,31 +94,5 @@ describe("기관 — 규율을 어긴 옛 글은 한 번 다시 쓴다", () => {
     for (const h of ["## 해마다 영역", "## 오간 사람 — 다른 기관에서 옮겨 온 사람", "## 오간 사람 — 다른 기관으로 옮겨 간 사람"]) expect(heads).toContain(h);
     expect(heads.join("\n")).not.toContain("저자 ");
     expect(await buildInstitutionPrompt(db, lib)).toContain("그 밖의 영역 1");
-  });
-});
-
-describe("저자 — 같은 규칙", () => {
-  const checked = { identityCheckedAt: t("2026-10-01T00:00:00Z"), identityVerdict: "confirmed" as const };
-  async function seedA(slug: string, usage: string, version: string) {
-    const a = await seedAuthor(db, slug, { papers: 3, over: checked });
-    await db.insert(entitySections).values({ entityKind: "author", entityId: a.id, sectionKey: "usage", text: usage, actor: "llm", passDVersion: version });
-    await db.insert(entityRevisions).values({ entityKind: "author", entityId: a.id, sectionKey: "usage", action: "update", actor: "llm", reviewedPaperIds: a.paperIds, passDVersion: version, createdAt: t("2026-11-16T00:00:00Z") });
-    return a;
-  }
-  it("옛 버전 ∧ 어김 → library(어긴 곳) · no_change는 못 읽은 답 · 지금 버전·지킨 글은 아니다 · 재료 머리에 내부 말 없음", async () => {
-    expect(AUTHOR_PROFILE_VERSION).not.toBe("ap2");
-    await seedA("old", LOCAL, "ap2");
-    await seedA("fresh-version", LOCAL, AUTHOR_PROFILE_VERSION);
-    await seedA("clean", CLEAN, "ap2");
-    const targets = (await selectAuthorTargets(db, 20)).verify;
-    expect(targets.map((x) => [x.slug, x.mode, x.ruleProblems])).toEqual([["old", "library", ["화면에 쓰지 않는 말 — 로컬 · 유입"]]]);
-    const v = createAuthorVerifier({} as never);
-    const p = await v.buildPrompt(db, targets[0]);
-    expect(p).toContain("지금 글은 글 규율을 어긴다: 화면에 쓰지 않는 말 — 로컬 · 유입");
-    expect(v.parse(JSON.stringify({ sections: { usage: "no_change" } }))).toBeNull();
-    expect(v.parse(JSON.stringify({ sections: { usage: { text: CLEAN, reason: "규율" } } }))).toMatchObject({ mode: "library" });
-    for (const prompt of [await buildLibraryPrompt(db, targets[0]), await buildAuthorPrompt(db, { ...targets[0], mode: "initial" })]) {
-      for (const h of prompt.split("\n").filter((l) => l.startsWith("#"))) for (const w of LIBRARY_PROSE_AVOID_WORDS) expect(h).not.toContain(w);
-    }
   });
 });

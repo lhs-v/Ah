@@ -185,13 +185,12 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
   if (!pre) return failed("저자 행 없음");
 
   // 판정 갈래 확정 — 절·links를 쓰는 갈래에서만 HTTP 실측(안 실을 URL에 실 GET 없음).
-  let kind: "confirmed" | "corrected" | "ambiguous" | "refresh" | "affiliation" | "library";
+  let kind: "confirmed" | "corrected" | "ambiguous" | "refresh" | "affiliation";
   let failedCheck: "exists" | "taken" | "overlap" | null = null;
   let overlap: OverlapResult | null = null;
   const candidate = verdict.mode === "initial" && verdict.identity.verdict === "mismatch" ? verdict.identity.s2AuthorId : null;
   if (verdict.mode === "refresh") kind = "refresh";
   else if (verdict.mode === "affiliation") kind = "affiliation";
-  else if (verdict.mode === "library") kind = "library";
   else if (verdict.identity.verdict === "confirmed") kind = "confirmed";
   else if (candidate == null) kind = "ambiguous";
   else {
@@ -213,7 +212,7 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
     ? formatSnapshotDiff(diffAuthorSnapshots(pre.profileSnapshotAtRefresh, pre.profileSnapshot)) : "";
   // 현 소속(머리주석 ①) — 소속을 다루는 갈래(confirmed·refresh·affiliation)에서만, 트랜잭션 앞(행 잠금을 쥔 채 페이지를 기다리지 않는다):
   // 그 기관의 다른 이름 → 규칙 → (규칙을 지나면) 페이지 확인. 규칙에 걸린 제안은 받지 않는다(남기기만 — ③).
-  const proposal = verdict.mode !== "library" && (kind === "confirmed" || kind === "refresh" || kind === "affiliation") ? verdict.currentAffiliation : null;
+  const proposal = kind === "confirmed" || kind === "refresh" || kind === "affiliation" ? verdict.currentAffiliation : null;
   const otherNames = proposal != null && proposal.name !== "" ? await loadInstitutionOtherNames(db, proposal.name) : [];
   const problem = proposal == null ? null : affiliationRuleProblem(proposal, otherNames);
   const sourceCheck: AffiliationSourceCheck | null = proposal == null || problem != null
@@ -226,10 +225,6 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
     const guarded = verdict.mode === "initial"
       ? await tx.update(authors).set({ identityCheckedAt: new Date(), verifyAttempts: 0 })
           .where(and(eq(authors.id, target.authorId), sql`${authors.identityCheckedAt} is null`)).returning()
-      : verdict.mode === "library"
-        // 내 서재에서만(select 버킷 5) — 선별 뒤 합쳐졌거나 재검증으로 checked_at이 내려갔으면 0행(사람 우선). 신원 판정과 무관(usage는 서재 재료뿐).
-        ? await tx.update(authors).set({ verifyAttempts: 0 })
-            .where(and(eq(authors.id, target.authorId), sql`${authors.identityCheckedAt} is not null`, isNull(authors.mergedIntoId))).returning()
       : verdict.mode === "affiliation"
         // 선별(select 버킷 1·4)과 같은 술어 — 그 사이 사람이 출처를 넣었거나 모름으로 뒀으면(지금 상태가 awaiting이 아니거나 닫힘) 0행.
         // 갱신 요청은 내리지 않는다 — 요청 하나 = 소속 먼저, 그다음 전체 갱신(select 버킷 1: 이 회차의 원장 행이 요청보다 새로우면 refresh).
@@ -294,13 +289,6 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
       retractedAffiliations: c?.retracted.length ?? 0,
     });
     const reread = async () => (await tx.select().from(authors).where(eq(authors.id, target.authorId)).limit(1))[0];
-
-    // ── library: 내 서재에서만(select 버킷 5) — usage 한 절 · 이력 reviewedPaperIds = 지금 서재(다음 선별의 기준선 — no_change도 남는다).
-    //    신원·소개·links·소속·원장 무쓰기. 결과는 프로필 착지(profiled — vProfiled 공용)로 센다.
-    if (verdict.mode === "library") {
-      const tally = await sections({ usage: verdict.sections.usage });
-      return { ...base, outcome: "profiled", skippedLocked: tally.skippedLocked };
-    }
 
     // ── affiliation: 지금 소속만(머리주석) — 신원·절·links 무쓰기 · 소속 맞추기 · profile_set 행(결과가 있을 때 — 선별이 열린 awaiting을 골랐으니 늘 있다).
     if (verdict.mode === "affiliation") {

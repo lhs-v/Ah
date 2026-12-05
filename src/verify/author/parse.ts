@@ -47,14 +47,11 @@ export type AuthorVerdict =
   | { mode: "initial"; identity: AuthorIdentityVerdict; canonicalName: string | null; aliases: string[];
       currentAffiliation: AffiliationProposal | null; sections: AuthorSectionProposals; links: AuthorLink[] | null }
   | { mode: "refresh"; sections: AuthorSectionProposals; changes: string[]; currentAffiliation: AffiliationProposal | null; links: AuthorLink[] | null }
-  | { mode: "affiliation"; currentAffiliation: AffiliationProposal | null }
-  /** 내 서재에서만(2026-11-27 — select 버킷 5): sections.usage 하나. 다른 절은 읽지 않는다. */
-  | { mode: "library"; sections: Pick<AuthorSectionProposals, "usage"> };
+  | { mode: "affiliation"; currentAffiliation: AffiliationProposal | null };
 
 /** emptyKeys = 프롬프트를 만들 때 비어 있던 열린 칸(section-write.ts emptyOpenSectionKeys — 팩토리가 buildPrompt에서 채운다). 처음 쓰는 칸이라
  *  본문이나 not_found만 받는다(2026-12-02) — 신원이 같은 사람인 첫 회차와 갱신 회차에서, 빈 칸을 비워 둔 답은 못 읽은 답(빈손)이다. */
-/** mustRewrite = library 회차의 지금 글이 글 규율을 어긴다(2026-12-02 — select ruleProblems): 이번에는 본문만 받는다(no_change·판정 없음은 빈손). */
-export type ParseAuthorVerdictCtx = { mode: AuthorVerdict["mode"]; currentS2AuthorId: string | null; emptyKeys?: readonly SectionKey[]; mustRewrite?: boolean };
+export type ParseAuthorVerdictCtx = { mode: AuthorVerdict["mode"]; currentS2AuthorId: string | null; emptyKeys?: readonly SectionKey[] };
 
 /**
  * PII 패턴(스펙 §4.4·§13) — 이메일·전화. 연도 범위(2023-2024·"2010-2015 2016-2020")·인용수(12,345)·
@@ -118,13 +115,6 @@ export function parseAuthorVerdict(raw: string, ctx: ParseAuthorVerdictCtx): Aut
   // 지금 소속만 묻는 회차 — 답의 칸은 하나다. 칸이 없으면 무엇을 답했는지 모른다(빈손 — 시도 1회).
   if (ctx.mode === "affiliation") return "currentAffiliation" in j ? { mode: "affiliation", currentAffiliation } : null;
   const sections = sectionsOf(j.sections);
-  // 내 서재에서만 묻는 회차 — 답의 칸은 sections.usage 하나다. 칸이 없으면 무엇을 답했는지 모른다(빈손 — 시도 1회). 다른 절은 버린다.
-  if (ctx.mode === "library") {
-    const src = j.sections != null && typeof j.sections === "object" ? (j.sections as Record<string, unknown>) : null;
-    if (src == null || !("usage" in src)) return null;
-    if (ctx.mustRewrite === true && (!isSectionText(sections.usage) || leavesEmptySectionUnanswered({ usage: sections.usage }, ["usage"]))) return null; // 규율을 어긴 글 — 본문(한국어)만
-    return { mode: "library", sections: { usage: sections.usage } };
-  }
   const links = parseLinks(j.links, AUTHOR_LINK_KINDS);
 
   if (ctx.mode === "refresh") {

@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { authorIdentityRevisions, authors } from "@/db/schema";
+import { authorIdentityRevisions, authors, entityRevisions } from "@/db/schema";
 import { AFFILIATION_RECHECK_DAYS, selectAuthorTargets, countAuthorVerifyTargets } from "@/verify/author/select";
 import { seedAuthor, snapshotOf } from "./author-fixture";
 
@@ -100,6 +100,20 @@ describe("selectAuthorTargets — 3버킷·결정론", () => {
     expect(sel.verify).toHaveLength(1);
     await db.update(authors).set({ profileRefreshRequestedAt: null, profileSnapshotAtRefresh: snapshotOf() }).where(eq(authors.id, a.id));
     expect((await selectAuthorTargets(db, 10)).verify).toEqual([]);
+  });
+});
+
+describe("'내 서재에서' 짧은 회차는 없다 — 2026-12-06 멈춤(호출 종류 설계 §4)", () => {
+  it("마지막 검토 뒤 서재 논문이 붙은 저자도 '내 서재에서' 대상으로 뽑지 않는다", async () => {
+    // 고정값: 확인된 저자 · 서재 3편 · 마지막 LLM 검토가 본 것은 2편(검토 뒤 새 논문 1편) · 다른 묶음 조건(갱신 요청·교정·최초·소속 대기) 없음
+    const a = await seedAuthor(db, "grown", { papers: 3, over: { identityCheckedAt: t("2026-10-01T00:00:00Z"), identityVerdict: "confirmed" } });
+    await db.insert(entityRevisions).values({
+      entityKind: "author", entityId: a.id, sectionKey: "usage", action: "update", actor: "llm",
+      reviewedPaperIds: a.paperIds.slice(0, 2), passDVersion: "ap3", createdAt: t("2026-11-01T00:00:00Z"),
+    });
+    const sel = await selectAuthorTargets(db, 10);
+    expect(sel.verify.map((x) => x.slug)).not.toContain("grown");
+    expect(sel.verify.every((x) => x.mode !== ("library" as string))).toBe(true);
   });
 });
 
