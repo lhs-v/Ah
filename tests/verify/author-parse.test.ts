@@ -2,7 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { containsPii, parseAuthorVerdict, type AuthorVerdict, PII_REASON_DISCARDED } from "@/verify/author/parse";
 
-/** 지금 소속 칸 — 그 칸이 있는 판정(initial·refresh·affiliation)만. library 판정(내 서재에서만 — 2026-11-27)에는 칸이 없다. */
+/** 지금 소속 칸 — 그 칸이 있는 판정(initial·refresh·affiliation)만. */
 const affOf = (v: AuthorVerdict | null | undefined) => (v != null && "currentAffiliation" in v ? v.currentAffiliation : undefined);
 
 const initCtx = { mode: "initial" as const, currentS2AuthorId: "s2-cur" };

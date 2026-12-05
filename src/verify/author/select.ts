@@ -101,7 +101,7 @@ export async function selectAuthorTargets(db: Db, limit: number, now: Date = new
 
   // 버킷 순서 그대로 잇고 id로 dedup(첫 등장 = 앞 버킷 우선). 버킷 1~3 안 정렬은 SQL orderBy에 맡긴다(1차 열쇠
   // requested asc·편수 desc, 2차 slug — slug는 kebab 소문자·숫자·'-'뿐이라 collation과 코드유닛이 갈리지 않는다).
-  // byCodeUnit은 아래 libraryPaperIds(uuid) 정렬에만 쓴다(reviewedPaperIds 기준선의 결정론 — enrich-targets 관례).
+  // libraryPaperIds(uuid)의 코드유닛 정렬(cmpStr)은 아래 loadLibraryPaperIds가 맡는다(reviewedPaperIds 기준선의 결정론 — enrich-targets 관례).
   const seen = new Set<string>();
   const ordered: { row: (typeof refreshRows)[number]; mode: AuthorTarget["mode"] }[] = [];
   // 버킷 1의 갈래: 요청 하나 = 소속 먼저, 그다음 전체 갱신(2026-11-24 — 저자 페이지 [갱신]이 소속 확인만 하고 끝나지 않게). 열린 awaiting이
