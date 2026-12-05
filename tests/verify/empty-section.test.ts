@@ -32,7 +32,6 @@ async function seedLab(slug = "lab") {
   return id;
 }
 const answer = (sections: Record<string, unknown>) => JSON.stringify({ sections, links: [] });
-const usage = { text: "Lab의 서재 논문은 에이전트를 다룬다(서재 논문).", reason: "서재 논문 3편" };
 
 describe("답 꼴 — not_found", () => {
   it("{not_found: 이유} → notFound · 이유가 비면 판정 없음(null) · 본문 꼴·no_change는 그대로", () => {
@@ -46,11 +45,10 @@ describe("답 꼴 — not_found", () => {
 describe("저장 — not_found는 글을 쓰지 않고 이력에 not_found(이유와 함께)", () => {
   it("절은 그대로 비고 · 이력 action not_found · reason = 찾아본 것 · 집계 notFound", async () => {
     const id = await seedLab();
-    const tally = await applySectionProposals(db, { kind: "institution", id }, { definition: { notFound: "공식 홈페이지를 찾지 못했다" }, usage },
+    const tally = await applySectionProposals(db, { kind: "institution", id }, { definition: { notFound: "공식 홈페이지를 찾지 못했다" } },
       { reviewedPaperIds: [], version: "ip1", sourcePaperId: null });
-    expect(tally).toMatchObject({ created: 1, notFound: 1, noChange: 0, unparsed: 0 });
-    const secs = await db.select().from(entitySections).where(eq(entitySections.entityId, id));
-    expect(secs.map((s) => s.sectionKey)).toEqual(["usage"]);
+    expect(tally).toMatchObject({ created: 0, notFound: 1, noChange: 0, unparsed: 0 });
+    expect(await db.select().from(entitySections).where(eq(entitySections.entityId, id))).toEqual([]); // 글을 쓰지 않았다
     const [rev] = await db.select().from(entityRevisions).where(and(eq(entityRevisions.entityId, id), eq(entityRevisions.sectionKey, "definition")));
     expect(rev).toMatchObject({ action: "not_found", reason: "공식 홈페이지를 찾지 못했다", after: null });
   });
@@ -135,20 +133,23 @@ describe("화면·기록 — not_found는 변경이 아니고, 바꿀 것 없음
 });
 
 describe("회차 로그 줄 — 칸마다 찾지 못함·버림을 칸 이름과 함께", () => {
-  it("기관 첫 프로필: 소개 not_found → 결과 sections.definition = not_found · 로그 '소개 찾지 못함' · 평소 갈래(씀)는 로그를 늘리지 않는다", async () => {
+  // 사례마다 자기 서재에서 따로 돈다 — 실패하면 어느 사례인지 제목이 말한다.
+  it.each([
+    // 소개 not_found → 결과 sections.definition = not_found · 로그 "소개 찾지 못함"
+    { name: "소개 not_found → 로그 '소개 찾지 못함'", slug: "lab",
+      definition: { not_found: "홈페이지·위키 — 공개 자료 없음" }, sections: { definition: "not_found" }, log: ["initial", "소개 찾지 못함"] },
+    // 평소 갈래(씀)는 로그를 늘리지 않는다
+    { name: "소개를 쓰면 로그가 늘지 않는다", slug: "lab-b",
+      definition: { text: "Lab B는 서울의 연구소다(홈페이지).", reason: "홈페이지" }, sections: { definition: "created" }, log: ["initial"] },
+  ])("기관 첫 프로필: $name", async ({ slug, definition, sections, log }) => {
     const { applyInstitutionVerdict } = await import("@/verify/institution/apply");
-    for (const [slug, definition, sections, log] of [
-      ["lab", { not_found: "홈페이지·위키 — 공개 자료 없음" }, { definition: "not_found" }, ["initial", "소개 찾지 못함"]],
-      ["lab-b", { text: "Lab B는 서울의 연구소다(홈페이지).", reason: "홈페이지" }, { definition: "created" }, ["initial"]],
-    ] as const) {
-      await seedLab(slug);
-      const v = createInstitutionVerifier({} as never);
-      const target = (await selectInstitutionTargets(db, 10)).verify.find((t) => t.mode !== "promote" && t.slug === slug)!;
-      await v.buildPrompt(db, target);
-      const verdict = v.parse(answer({ definition }))!;
-      const r = await applyInstitutionVerdict(db, target, verdict, { httpCheck: async () => ({ ok: true }) as never });
-      expect(r.sections).toEqual(sections);
-      expect(v.resultLogParts(r)).toEqual(log);
-    }
+    await seedLab(slug);
+    const v = createInstitutionVerifier({} as never);
+    const target = (await selectInstitutionTargets(db, 10)).verify.find((t) => t.mode !== "promote" && t.slug === slug)!;
+    await v.buildPrompt(db, target);
+    const verdict = v.parse(answer({ definition }))!;
+    const r = await applyInstitutionVerdict(db, target, verdict, { httpCheck: async () => ({ ok: true }) as never });
+    expect(r.sections).toEqual(sections);
+    expect(v.resultLogParts(r)).toEqual(log);
   });
 });

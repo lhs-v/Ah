@@ -65,7 +65,7 @@ input, textarea, select, button { box-sizing: border-box; }
 /* 엔티티 상세 머리 끝 소개 칸(app/entity-leads.tsx, 2026-11-27) — 2026-12-06 멈춤(호출 종류 설계 §4)부터 한 칸만 선다.
    칸 폭 600 이상에서 소개와 내 서재에서가 나란히 서던 규칙(.entity-leads-grid.two)은 걷었다. */
 .entity-leads { container-type: inline-size; margin-top: 8px; }
-.entity-leads-grid { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 24px; align-items: start; }
+.entity-leads-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
 
 /* 리더 슬림 바(reader-shell.tsx)·탭 묶음(slim-nav.tsx) — 전역 메뉴와 같은 방식(2026-11-27 Reflow: 320에서 뒤로·탭·⌘K·제목·"지도에서 점화 →"가
    6px 넘쳤다). 제목은 이미 남는 폭만 쓰고(ellipsis), 탭 묶음도 줄어들 수 있게 — 모자라면 그 안에서 밀린다. 600 아래는 간격·여백을 줄인다. */

@@ -31,8 +31,8 @@ export const SECTION_LABEL_BY_KIND: Record<EntityKind, Record<SectionKey, string
   task: COMMON_SECTION_LABEL,
   benchmark: COMMON_SECTION_LABEL,
   // author·institution의 history·related는 **라벨만 둔다**(Record 전수성이 답을 요구한다). 그 kind의
-  // 프롬프트는 소개(definition) 한 절만 요구하므로(PROMPT_SECTION_KEYS → PROFILE_SECTION_KEYS) 나머지 절이 비고, 빈 절은 렌더되지 않는다 —
-  // 사용자가 ✎로 직접 쓰면 그때 이 라벨이 화면에 선다.
+  // 프롬프트는 소개(definition) 한 절만 요구하므로(PROMPT_SECTION_KEYS → PROFILE_SECTION_KEYS) 나머지 절은 새로 쓰이지 않고, 빈 절은 렌더되지 않는다 —
+  // 사용자가 ✎로 직접 쓰면 그때 이 라벨이 화면에 선다(이미 저장된 usage 글도 같은 자리에 남는다 — 설계 §4.4).
   // usage "내 서재에서"(2026-11-27 — 사용자 "해당 저자에서는 내 서재에서가 어울리는 거 아닌가?" → "추천대로 1번으로 해줘"). 옛 "서재 논문 요약"(11-18)은
   // "궤적" 금지어(§17.1 규칙 3)를 피한 이름이었고, 그때 산문을 관리 안으로 뺀 까닭은 "구조 블록과 겹치고 수가 다르다"였다.
   // 2026-12-06 멈춤 — 호출 종류 설계 §4: 이 절은 더 쓰지 않아 머리에 서지 않는다 — 관리 안 절 이름으로만 쓴다(호출 종류 설계 §4.4).

@@ -8,7 +8,7 @@ import type { Db } from "@/db/client";
 import { NOT_WORTH_ASKING_AUTHOR, WORTH_ASKING_AUTHOR } from "@/authors/worth-asking";
 
 /**
- * "ambiguous가 아니다" — 갱신 경로의 **단일 술어**(§5.1 usage 전용 계약). select 버킷 1(갱신 요청)과
+ * "ambiguous가 아니다" — 갱신 경로의 **단일 술어**(§5.1 신원 미확정은 갱신하지 않는다). select 버킷 1(갱신 요청)과
  * apply의 refresh 전이 가드가 이 상수를 함께 쓴다(머리주석과 같은 이유 — K 안 2벌 금지). 계약: 정체성이
  * 미확정인 저자는 refresh 회차에 definition·links·소속을 쓰면 안 된다. 웹 버튼·API 409·상태기가 이미 닫지만,
  * 이미 세워진 플래그(요청 → 재검증 → 최초 회차가 ambiguous 판정 — 재검증은 플래그를 안 건드리던 창)가

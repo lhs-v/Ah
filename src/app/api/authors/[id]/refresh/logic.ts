@@ -5,7 +5,7 @@
  *
  * 검증 순서: uuid(400) → 존재(404) → identity_checked_at NOT NULL(409 "최초 검증 대기" — refresh 가드
  * UPDATE 술어가 `identity_checked_at IS NOT NULL`이라 세워 봐야 러너가 못 집는다) → identity_verdict ≠
- * 'ambiguous'(409 — §5.1/§5.2: 정체성 미확정 저자는 usage 전용이라 definition·links·소속을 의심스러운
+ * 'ambiguous'(409 — §5.1/§5.2: 정체성 미확정 저자는 갱신하지 않는다 — definition·links·소속을 의심스러운
  * 정체성으로 쓰면 안 된다. 탈출구는 갱신이 아니라 확정(identity confirm)·setS2·재검증이다. 화면 상태기도 같은 술어로 버튼을
  * 닫는다 — author-refresh-state.ts AMBIGUOUS_BLOCKED_TEXT). 트랜잭션:
  * profile_refresh_requested_at = now · verify_attempts = 0(3회 실패 뒤 버튼이 리셋 — §4.7) ·

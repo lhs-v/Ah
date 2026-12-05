@@ -46,8 +46,8 @@ export type StatusQueue = {
   // 로그는 침묵하므로(enrich-targets.ts linkedEntities 도크) 이 지표가 유일한 신호다.
   baselinePolluted: number;
   // 저자 검증 대기(저자 사이클 §9 — V 큐 둘째 검증기 author의 백로그). 단위는 저자(사람)다 — 논문·
-  // 개념·벤치마크 카드와 합칠 수 없다. 계산은 K 수출 countAuthorVerifyTargets 한 곳(select 3버킷:
-  // 갱신 요청·교정 후속·최초 — 순수 읽기 재사용, 술어 중복 금지). 정책 verifyLimitPerRun이 0이어도
+  // 개념·벤치마크 카드와 합칠 수 없다. 계산은 K 수출 countAuthorVerifyTargets 한 곳(select 묶음:
+  // 갱신 요청·교정 후속·최초·지금 소속 다시 찾기 — 순수 읽기 재사용, 술어 중복 금지). 정책 verifyLimitPerRun이 0이어도
   // 그대로 보인다(notesPendingD 관례). 이 검증기는 VERIFIER_FACTORIES에서 벤치마크 **뒤**라 회당
   // 예산이 벤치마크 선별에 다 먹히면 굶는다(E3 이월 기아) — 그 굶김을 사람이 보는 유일한 화면 자리.
   authorVerifyPending: number;
@@ -59,7 +59,7 @@ export type StatusQueue = {
   // promote는 아직 어느 기관으로도 못 접은 **원문 표기 수**(INSTITUTION_PROMOTE_BATCH건 묶음 = LLM 호출
   // 1회)이고 profile은 **기관 수**(1곳 = 호출 1회)라, 합쳐 저장하면 남은 호출 수를 속인다(승격 200표기는
   // 호출 10회지 200회가 아니다). 화면이 합을 보여줄지 갈라 보여줄지는 화면 판단 — 로더는 원자료를 준다.
-  // 계산은 K 수출 countInstitutionVerifyTargets 한 곳(select 3버킷의 순수 읽기 재사용 — 술어 중복 금지).
+  // 계산은 K 수출 countInstitutionVerifyTargets 한 곳(select 묶음 — 승격·갱신·최초 — 의 순수 읽기 재사용 — 술어 중복 금지).
   // 이 검증기는 VERIFIER_FACTORIES에서 벤치마크·저자 **뒤**(셋째)라 회당 검증 예산이 앞 둘에 다 먹히면
   // 가장 먼저 굶는다(스펙 §12 "pending 폭주로 예산 점유") — 그 굶김을 사람이 보는 유일한 화면 자리.
   institutionVerifyPending: { promote: number; profile: number };
@@ -162,7 +162,7 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   const enrichStats = await selectEnrichTargetsWithStats(db, 9999);
   const notesPendingD = enrichStats.targets.length;
 
-  // 저자 검증 대기 — K의 select 순수 읽기(3버킷 술어 = 러너 선별과 같은 셈). 저자 수(4천)에 선형인
+  // 저자 검증 대기 — K의 select 순수 읽기(묶음 술어 = 러너 선별과 같은 셈). 저자 수(4천)에 선형인
   // 집계 1회라 D 스캔(위 도크)과 달리 payload를 끌어오지 않는다.
   const authorVerifyPending = await countAuthorVerifyTargets(db);
 
@@ -176,7 +176,7 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
     identity: Number(notAskedIdentity?.n ?? 0), affiliation: Number(notAskedAffiliation?.n ?? 0), pair: Number(notAskedPair?.n ?? 0),
   };
 
-  // 기관 검증 대기 — K의 select 순수 읽기(3버킷 술어 = 러너 선별과 같은 셈). aliases 집계 1회 +
+  // 기관 검증 대기 — K의 select 순수 읽기(묶음 술어 = 러너 선별과 같은 셈). aliases 집계 1회 +
   // paper_institutions 상관 count 1회라 D 스캔(위 도크)과 달리 jsonb payload를 끌어오지 않는다.
   const institutionVerifyPending = await countInstitutionVerifyTargets(db);
 

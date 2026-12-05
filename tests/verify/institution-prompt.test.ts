@@ -215,7 +215,9 @@ describe("buildInstitutionPrompt — initial/refresh", () => {
     expect(p).toContain("이전 소개 본문"); expect(p).toContain("2026-08-01");
     expect(p).toContain('"changes": [string]');
     expect(p).toContain('"definition": {"text": string, "reason": string} | "no_change"'); // 글이 있는 소개는 본문 | no_change
-    expect(INSTITUTION_PROFILE_VERSION).toBe("ip2"); // ip2(2026-12-02): 글 규율·재료 머리 화면 말·서재 논문 한 벌 — 상향은 프로필을 다시 묻지 않는다
+    // ip2(2026-12-02): 글 규율·재료 머리 화면 말·서재 논문 한 벌 — 상향은 프로필을 다시 묻지 않는다. 2026-12-06 멈춤 — 호출 종류 설계 §4: 프로필이
+    // '내 서재에서'를 묻지 않아 글 규율 줄은 걷었다(src 주석과 같다) — 값은 "ip2" 그대로다.
+    expect(INSTITUTION_PROFILE_VERSION).toBe("ip2");
   });
   it("궤적 줄은 앵커 **이름**으로 싣는다 — anchorId(uuid)·'residual' 키는 프롬프트에 없다(앵커 묶음)", async () => {
     const g = await seedLibraryInstitution(db, "google", { name: "Google", papers: 0 });

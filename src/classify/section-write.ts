@@ -33,10 +33,11 @@
  * 이력 + benchmark 카드 · 저자 apply = 전이 가드 + 정체성 + 절 + links가 한 tx — 스펙 §4.5). 여기서
  * 트랜잭션을 열면 중첩 세이브포인트가 되어 호출자의 나머지 쓰기와 절이 따로 되돌아갈 수 있다.
  * ⚠ 조기 return 없음 — 잠기지 않은 모든 절이 이력 1행을 남긴다(기준선 갱신 = 수렴). **넘겨진 키에 한해
- *   — 키 부재 절은 무접촉**(Partial 계약: 행도 이력도 없다 — 저자 ambiguous 갈래 §5.1). ingestEnrich는
+ *   — 키 부재 절은 무접촉**(Partial 계약: 행도 이력도 없다). ingestEnrich는
  *   언제나 그 kind에게 **실제로 물어본 절**만 넘기므로(`PROMPT_SECTION_KEYS[kind]` — ingest-enrich.ts),
  *   그 경로에서는 "모든 절 = `PROMPT_SECTION_KEYS[kind]` 전부"가 그대로 성립한다. 절 어휘 전량
- *   (`SECTION_KEYS`)이 아니다 — 저자·기관은 어휘가 넷이어도 2절만 묻는다(개념 층 §4).
+ *   (`SECTION_KEYS`)이 아니다 — 저자·기관은 어휘가 넷이어도 소개 한 절만 묻는다(개념 층 §4 · 2026-12-06 멈춤 — 호출 종류 설계 §4:
+ *   '내 서재에서'(usage)는 더 묻지 않는다).
  */
 import { entityRevisions, entitySections, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
@@ -49,8 +50,9 @@ import { nonKoreanSections } from "@/notes/language";
  * "no_change" · null = 판정 없음). 저자 검증기 파서(verify/author/parse.ts)도 같은 어휘로 돌려준다 —
  * `EnrichOutput`은 이 타입에 links·hfId를 얹은 교차 타입이라 그대로 넘길 수 있다.
  */
-// Partial인 이유(코디네이터 결정 — 저자 ambiguous 갈래 §5.1): 키가 **없는** 절은 아예 건드리지 않는다(행 없음·집계
-// 없음). null(판정 없음 → no_change 행)과 다르다. ingestEnrich는 언제나 두 키를 다 넘기므로 바이트 불변.
+// Partial인 이유(코디네이터 결정): 키가 **없는** 절은 아예 건드리지 않는다(행 없음·집계 없음). null(판정 없음 → no_change 행)과
+// 다르다. 지금 이 길을 타는 것은 소개 한 절만 넘기는 저자·기관 프로필이다(처음엔 저자 ambiguous 갈래 §5.1이 usage만 넘기려고 두었다 —
+// 2026-12-06 멈춤, 호출 종류 설계 §4). ingestEnrich는 언제나 그 kind가 물은 절을 다 넘기므로 바이트 불변.
 export type SectionProposals = Partial<Record<SectionKey, EnrichSectionOutput>>;
 
 /**
@@ -65,10 +67,10 @@ export type SectionProposals = Partial<Record<SectionKey, EnrichSectionOutput>>;
  * `identical`은 LLM이 제안을 보냈는데 본문이 현재와 글자 그대로 같은 경우다(거절한 것이 아니라 같은 것을
  * 다시 쓴 것이라 "매번 뭐라도 쓴다"의 증거). 쓰기는 `no_change`로 착지한다(아래 판정부).
  *
- * `skippedLocked`는 잠김이 아닌 나머지 다섯 칸과 달리 **이력조차 없다**. 여섯 칸의 합은 **넘겨진 키의
+ * `skippedLocked`는 잠김이 아닌 나머지 여섯 칸과 달리 **이력조차 없다**. 일곱 칸의 합은 **넘겨진 키의
  * 개수**다 — 키 부재 절은 무접촉이라 어느 칸에도 안 센다(Partial 계약). ingestEnrich는 절 보강 세 kind에
  * 대해 `ENRICH_SECTION_KEYS` 전량을 넘기므로 그 경로에서는 합 = `ENRICH_SECTION_KEYS.length`이고, run-enrich.ts `addEnrichResult`의
- * dSectionSumMismatch가 감시하는 정합도 그 경로의 것이다(저자 apply의 usage 전용 호출은 그 집계 밖).
+ * dSectionSumMismatch가 감시하는 정합도 그 경로의 것이다(저자·기관 프로필은 소개 한 절만 넘기므로 그 집계 밖).
  *
  * ⚠ **재시도할지 기준선을 전진시킬지는 여기서 정하지 않는다** — 호출자·러너의 몫이다. 이 함수는 어떤
  * 경로로 끝나든 기준선을 남기고, 그 사실을 이 숫자로 **보이게만** 만든다.

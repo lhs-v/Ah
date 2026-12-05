@@ -74,7 +74,7 @@ describe("selectAuthorTargets — 3버킷·결정론", () => {
     expect((await selectAuthorTargets(db, 10)).verify.map((x) => [x.slug, x.mode])).toEqual([["revalidate", "initial"]]);
   });
 
-  it("갱신 버킷은 ambiguous 저자를 집지 않는다(§5.1 usage 전용) — 남은 플래그도 무효 · 판정 null·confirmed는 통과", async () => {
+  it("갱신 버킷은 ambiguous 저자를 집지 않는다(§5.1 신원 미확정은 갱신하지 않는다) — 남은 플래그도 무효 · 판정 null·confirmed는 통과", async () => {
     // 도달 경로: 갱신 요청 → 재검증 → 최초 회차가 ambiguous 판정. 플래그가 살아 있으면 이 버킷(판정 무관)이
     // refresh로 끌어와 definition·links·소속을 의심스러운 정체성으로 쓴다. NOT_AMBIGUOUS를 빼면 이 단언이 깨진다.
     await seedAuthor(db, "amb", { over: {

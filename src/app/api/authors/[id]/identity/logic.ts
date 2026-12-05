@@ -109,7 +109,7 @@ export const USER_CONFIRM_REASON = "사용자 확인 — 지금 S2 프로필이 
  * 가드: ambiguous가 아니면 409(확정할 모호함이 없다 — 경쟁 창도 UPDATE WHERE가 다시 막는다) · S2 id가 없으면 400(확정할 프로필이 없다 —
  * 지정이 탈출구). 통과 시 한 트랜잭션:
  *   identity_verdict 'confirmed' · identity_checked_at 없으면 세움(setS2와 같은 이유 — 러너 initial이 사람 판정을 덮지 못하게) ·
- *   verify_attempts 0 · profile_refresh_requested_at = now(모호한 동안 usage 전용으로 생략된 정의·링크·소속을 검증기 refresh 버킷이
+ *   verify_attempts 0 · profile_refresh_requested_at = now(모호한 동안 신원 미확정이라 쓰지 않은 정의·링크·소속을 검증기 refresh 버킷이
  *   쓰게 — select 버킷 1 술어 checked ∧ requested ∧ ¬ambiguous) · 원장 verify 행(actor user · verdict confirmed · before = after) ·
  *   requestJobRun(tx, "verify.author") — 갱신 버튼(refresh/logic.ts)과 같은 "플래그 + 잡 수동 요청" 한 쌍(플래그만 세우면 다음 정기
  *   단위까지 기다린다 — 확정 직후 검증기가 풀린 프로필을 바로 쓰게).

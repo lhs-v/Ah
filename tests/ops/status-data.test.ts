@@ -296,7 +296,7 @@ describe("loadStatusData 대기열 카운트", () => {
   });
 
   // 저자 사이클 §9 — V 큐 둘째 검증기(author)의 백로그. 계산은 K의 countAuthorVerifyTargets 한 곳
-  // (verify/author/select.ts — select 3버킷의 순수 읽기 재사용)이고 여기는 노출만 한다(술어 중복 금지 —
+  // (verify/author/select.ts — select 묶음의 순수 읽기 재사용)이고 여기는 노출만 한다(술어 중복 금지 —
   // notesPendingD가 selectEnrichTargetsWithStats를 재사용하는 것과 같은 관례). 정책 verifyLimitPerRun이
   // 0이어도 이 숫자는 보여야 한다 — 벤치마크 뒤 목록 순서라 예산이 작으면 굶는 검증기의 유일한 화면 신호.
   it("저자 검증 대기(countAuthorVerifyTargets 재사용) — 서재 3편+·S2 id·스냅샷 있는 미검증 저자만 센다", async () => {
@@ -331,7 +331,7 @@ describe("loadStatusData 대기열 카운트", () => {
   // 기관 사이클 §9 — V 큐 **셋째** 검증기(institution)의 백로그. 저자 카드와 달리 한 숫자로 저장하지
   // 않는 이유: 두 버킷의 **단위가 다르다**(승격은 원문 표기 수 — INSTITUTION_PROMOTE_BATCH건 묶음이
   // 호출 1회 / 프로필은 기관 수 — 1곳이 호출 1회). 합쳐 저장하면 "표기 200"이 "기관 200곳"으로 읽혀
-  // 남은 호출 수를 속인다. 계산은 K 수출 countInstitutionVerifyTargets 한 곳(select 3버킷의 순수 읽기
+  // 남은 호출 수를 속인다. 계산은 K 수출 countInstitutionVerifyTargets 한 곳(select 묶음의 순수 읽기
   // 재사용 — 술어 중복 금지, notesPendingD·authorVerifyPending와 같은 관례).
   it("기관 검증 대기(countInstitutionVerifyTargets 재사용) — 승격(pending 표기)·프로필(3편+ 미검증 기관)을 갈라 센다", async () => {
     const db = await createTestDb();

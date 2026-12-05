@@ -102,8 +102,9 @@ async function paperTitles(db: Db, ids: string[]): Promise<Map<string, string>> 
  * 없는(발췌 0건) 논문을 "새 논문 N편"으로 조르는데, 게이트는 그 논문으로 회차를 돌리지 않는다.
  */
 async function linkedPapers(db: Db, kind: EntityKind, id: string): Promise<UpdateCandidate[]> {
-  // 저자·기관의 게이트는 "내 서재에서" 다시 쓰기(검증기 library 버킷)고, 그 게이트는 서재 논문 한 벌(review-baseline loadLibraryPaperIds —
-  //   기관은 산하를 둔 기관이면 계열)을 노트 조건 없이 센다(재료가 발췌가 아니라 제목이다). 배너도 같은 묶음을 센다(2026-12-02 — 전엔 직접 링크 ∧ 노트).
+  // 저자·기관의 후보는 개념의 게이트(링크 ∧ 노트)가 아니라 서재 논문 한 벌(review-baseline loadLibraryPaperIds — 기관은 산하를 둔 기관이면 계열)이다.
+  //   프로필 검토가 기준선(reviewedPaperIds)으로 남기는 묶음과 같고, 노트 조건 없이 센다(재료가 발췌가 아니라 제목이다). 배너도 같은 묶음을 센다
+  //   (2026-12-02 — 전엔 직접 링크 ∧ 노트). 2026-12-06 멈춤 — 호출 종류 설계 §4: 이 묶음으로 고르던 '내 서재에서' 다시 쓰기(검증기 library 회차)는 걷었다.
   if (kind === "author" || kind === "institution") {
     const ids = (await loadLibraryPaperIds(db, kind, [id])).get(id) ?? [];
     if (ids.length === 0) return [];

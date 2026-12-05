@@ -120,7 +120,7 @@ describe("applySectionProposals — 저장 경쟁 창(저자 kind — 호출자 
     expect((await revisionsOf(db)).map((x) => x.sectionKey)).toEqual(["usage"]);
   });
 
-  it("키가 없는 절은 행도 집계도 남기지 않는다(Partial — 저자 ambiguous 갈래가 usage만 넘긴다)", async () => {
+  it("키가 없는 절은 행도 집계도 남기지 않는다(Partial 계약 — 넘긴 키만 쓴다)", async () => {
     const db = await createTestDb();
     const [a] = await db.insert(authors).values({ name: "A", slug: "a" }).returning();
     const tally = await db.transaction((tx) => applySectionProposals(

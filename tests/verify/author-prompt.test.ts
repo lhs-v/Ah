@@ -104,7 +104,8 @@ describe("buildAuthorPrompt", () => {
     expect(p).toContain('"currentAffiliation": {"name"'); // refresh도 같은 꼴
     expect(p).toContain("null은 \"출처 있는 지금 소속을 찾지 못했다\"로 읽힌다");
     // ap2(2026-11-16): 현 소속 꼴이 { name, url, quote, asOf }로 바뀐 버전 · ap3(2026-12-02): 글 규율·재료 머리 화면 말·빈 칸 not_found —
-    // passDVersion에 실린다(상향은 프로필을 다시 묻지 않는다).
+    // passDVersion에 실린다(상향은 프로필을 다시 묻지 않는다). 2026-12-06 멈춤 — 호출 종류 설계 §4: 프로필이 '내 서재에서'를 묻지 않아
+    // 글 규율 줄은 걷었다(src 주석과 같다) — 값은 "ap3" 그대로다.
     expect(AUTHOR_PROFILE_VERSION).toBe("ap3");
   });
 });

@@ -255,9 +255,9 @@ async function sectionsOf(db: Db, kind: "author" | "method", ids: string[]) {
 /**
  * 저자 소개 카드 — 소개(definition 절)만 싣는다. 2026-12-06 멈춤 — 호출 종류 설계 §4: '내 서재에서'(usage 절)는 LLM이 더 쓰지 않고 저자·기관 페이지
  * 머리에서도 내려, 홈 카드에도 싣지 않는다(저장된 글은 지우지 않았다 — 관리 안 절 보기에 남는다, 설계 §4.4). 그래서 joinSections에 usage를 넘기지 않는다
- * (개념 카드 conceptDefinition은 usage를 계속 싣는다 — joinSections는 그대로).
- * 키 = 소개 본문의 해시라 usage가 없던 저자의 키는 그대로이고, usage가 있던 저자는 소개만의 새 키가 된다. 옛 키의 카드는 이번 회차에 나오지 않아
- * expireMissing이 닫고, 새 카드의 본 횟수는 새로 시작한다(숨긴 카드는 키에 걸려 있어 새 키의 카드는 다시 뜬다).
+ * (개념 카드 conceptDefinition은 usage를 계속 싣는다 — joinSections는 그대로). sectionsOf는 저자의 usage도 일부러 계속 읽는다 — 임시 멈춤을 풀 때
+ * `joinSections(s.definition, undefined)`의 인자 하나만 `s.usage`로 되돌리면 되게 한다.
+ * 키 = 소개 본문의 해시 · occurredAt = 소개 절의 갱신 시각(updatedAt).
  */
 const authorIntro: Collector = {
   name: "author_intro",

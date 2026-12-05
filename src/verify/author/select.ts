@@ -66,7 +66,7 @@ export async function selectAuthorTargets(db: Db, limit: number, now: Date = new
     .orderBy(asc(authors.profileRefreshRequestedAt), asc(authors.slug));
   // NOT_AMBIGUOUS(identity-guards 한 벌)는 apply의 refresh 가드와 **같은 술어**다: 이 버킷은 판정 무관이라
   // 이미 세워진 갱신 플래그가 ambiguous 저자를 refresh로 끌어와 definition·links·소속을 의심스러운 정체성으로
-  // 쓰게 된다(§5.1 usage 전용 계약 위반). 여기서 떨구고, 판정 자체가 플래그를 내린다(apply ambiguous 갈래).
+  // 쓰게 된다(§5.1 신원 미확정은 갱신하지 않는다는 계약 위반). 여기서 떨구고, 판정 자체가 플래그를 내린다(apply ambiguous 갈래).
   // `identityCheckedAt is not null`은 apply의 refresh 가드와의 **정합**이다(리뷰 라운드 1 — 수렴 구멍):
   // 재검증 API가 checked_at을 null로 내린 corrected 저자를 여기서 잡으면 refresh 가드가 0행 → failed →
   // attempts 3회 → 영구 탈락한다. checked_at이 null인 corrected 저자는 버킷 3(initial)이 잡는다(initial 가드와 정합).

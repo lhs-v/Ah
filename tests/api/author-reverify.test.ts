@@ -40,7 +40,7 @@ describe("requestReverify — 마커 내리기 + 잡 수동 요청", () => {
     expect(row.verifyAttempts).toBe(0);
     expect(row.identityVerdict).toBe("reverted"); // 판정은 러너 initial 회차가 다시 쓴다
     // 재검증은 대기 중인 갱신 요청을 **대체**한다: 남겨 두면 최초 회차가 ambiguous로 판정한 뒤에도 플래그가
-    // 살아남아 갱신 버킷으로 샌다(§5.1 usage 전용). 필요하면 판정 뒤 다시 누른다.
+    // 살아남아 갱신 버킷으로 샌다(§5.1 신원 미확정은 갱신하지 않는다). 필요하면 판정 뒤 다시 누른다.
     expect(row.profileRefreshRequestedAt).toBeNull();
     const [job] = await db.select().from(jobPolicy).where(eq(jobPolicy.jobId, "verify.author"));
     expect(job.manualRequestedAt).toBeInstanceOf(Date);

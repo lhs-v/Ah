@@ -523,7 +523,7 @@ describe("ENRICH_SECTION_LABELS.author — 단일 원천·기존 3종 바이트 
   it("author 표는 AUTHOR_SECTION_LABEL 그 객체이고, method·task는 여전히 한 벌·문구 그대로", () => {
     expect(ENRICH_SECTION_LABELS.author).toBe(AUTHOR_SECTION_LABEL);
     expect(AUTHOR_SECTION_LABEL.definition).toBe("누구인가(소속·직위·연구 분야·경력 — 공개 학술 프로필 범위, 사생활 배제)");
-    // usage 질문(2026-11-27 — 머리 끝 칸에 그대로 선다): 옛 "내 서재에서의 궤적(어느 논문에 어떤 위치로, 시기·주제 흐름)"은 논문을 해마다 늘어놓게 했다.
+    // usage 질문(2026-11-27 — 그때는 머리 끝 칸에 그대로 섰다 · 2026-12-06 멈춤: 프로필이 더 묻지 않아 표 전수성으로만 남는다): 옛 "내 서재에서의 궤적(어느 논문에 어떤 위치로, 시기·주제 흐름)"은 논문을 해마다 늘어놓게 했다.
     expect(AUTHOR_SECTION_LABEL.usage).toBe("내 서재에서 — 서재 논문으로 본 이 사람의 연구 줄기와 대표 논문, 그 안에서 맡은 자리");
     expect(ENRICH_SECTION_LABELS.method).toBe(ENRICH_SECTION_LABELS.task);
     expect(ENRICH_SECTION_LABELS.method.definition).toBe("무엇인가(화면에서 CWC 원문을 대체하는 자리)");
