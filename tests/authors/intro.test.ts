@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from "vitest";
 
-// 파편화 금지(사용자 2026-11-27 "당연하지만 파편화하지는 않게") — 소개 글은 지도 카드와 저자 페이지가 같은 함수로 만든다(정의·usage 절 첫 문단 평문).
+// 파편화 금지(사용자 2026-11-27 "당연하지만 파편화하지는 않게") — 지도 저자·기관 카드의 소개는 한 함수가 정의 절 첫 문단 평문으로 만든다(usage '내 서재에서'는 읽지 않는다 — 2026-12-06 멈춤).
 describe("introLeadOf — 소개 글의 한 자리", () => {
   it("절 첫 문단을 평문으로(링크 대괄호를 뗀다) · 절이 없으면 null", async () => {
     const { introLeadOf } = await import("@/graph/entity-card");
@@ -14,7 +14,7 @@ describe("introLeadOf — 소개 글의 한 자리", () => {
       usage: { text: "2024년에는 서재 논문에 참여했다.", actor: "llm" as const, lockedAt: null, updatedAt: at },
     };
     expect(introLeadOf(sections)).toBe("Ion Stoica는 EECS 교수다. (소속 페이지)");
-    expect(introLeadOf(sections, "usage")).toBe("2024년에는 서재 논문에 참여했다.");
+    expect(introLeadOf({ usage: sections.usage })).toBeNull(); // 멈춘 '내 서재에서' 글은 카드에 싣지 않는다(호출 종류 설계 §4.3) — 소개가 없으면 usage로 메우지 않는다
     expect(introLeadOf({})).toBeNull();
   });
 });

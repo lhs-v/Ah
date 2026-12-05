@@ -134,7 +134,7 @@ refresh는 절 제안 reason 앞에 러너가 **결정론 diff 요약을 접두*
 
 벤치마크의 카드 status 전이 자리를 **authors 행 전이**가 맡는다: 어느 판정이든 가드 UPDATE가 `identity_checked_at`을 세우고(최초 버킷 탈락), refresh는 requested를 내리고 AtRefresh를 채운다(갱신·후속 버킷 탈락). 절 전부 잠김·links 0·no_change여도 마커는 선다(무한 재선정형 원천 차단).
 
-Verifier 계약에 **옵셔널 훅** `noteAttempt?(db, target, cause: 'unparsed'|'failed')` 추가 — 러너가 `run-verify.ts:234-238`(parse null 갈래)·`:242-245`(catch) 둘 다에서 try로 감싸 호출(벤치마크 미구현 = 무동작·바이트 불변). 저자 구현 = `UPDATE authors SET verify_attempts = verify_attempts + 1`(롤백된 트랜잭션 밖 단일 문장). 세 버킷 술어가 `verify_attempts < 3`이라(2026-11-24 §16.6의 버킷 4가 더해져 지금은 네 버킷 공통) 3회차에서 기아가 끝난다; 페이지 배지 "자동 처리 3회 실패 — 갱신/재검증 버튼으로 재시도"(버튼이 0으로 리셋). 예외도 세는 이유: 영구 실패(데이터 결함) 저자 1명이 매 틱 예산 1을 영원히 먹는 것을 막는다.
+Verifier 계약에 **옵셔널 훅** `noteAttempt?(db, target, cause: 'unparsed'|'failed')` 추가 — 러너가 `run-verify.ts:234-238`(parse null 갈래)·`:242-245`(catch) 둘 다에서 try로 감싸 호출(벤치마크 미구현 = 무동작·바이트 불변). 저자 구현 = `UPDATE authors SET verify_attempts = verify_attempts + 1`(롤백된 트랜잭션 밖 단일 문장). 세 버킷 술어가 `verify_attempts < 3`이라(2026-11-24 §16.6의 버킷 4가 더해져 지금은 네 버킷 공통) 3회차에서 기아가 끝난다; 페이지 배지 "자동 처리 3회 실패 — 갱신/재검증 버튼으로 재시도"(버튼이 0으로 리셋). 호출 실패·apply 예외는 세지 않는다(2026-10-04 `d35bb247` — `src/verify/attempt.ts` `countsAsAttempt`: 못 읽은 답 `unparsed`만 센다. 공급자 고장 3번에 저자가 영구 탈락하지 않게 — 처음 설계는 예외도 세어 영구 실패 저자 1명이 매 틱 예산 1을 먹는 것을 막으려 했다). 실패한 저자의 재시도 빈도는 러너의 단위 억제(`unitCooldown`)가 묶는다.
 
 `AUTHOR_PROFILE_VERSION` 상향은 자동 재큐잉을 만들지 않는다(결정 5) — 다음 refresh 프롬프트에만 반영.
 

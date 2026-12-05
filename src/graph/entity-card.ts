@@ -41,11 +41,12 @@ function lastLines(lines: readonly PositionLineView[], n: number): { shown: Card
 }
 
 /**
- * 소개 글의 한 자리 — 정의(또는 usage) 절 첫 문단 평문(spotlight summaryLead — 홈 스포트라이트·논문 카드와 같은 평문 규칙). 지도 저자·기관 카드와
- * 저자 페이지 머리(소개 자리 — src/authors/intro.ts)가 이것만 부른다(사용자 2026-11-27 "파편화하지는 않게"). 절이 없거나 비면 null.
+ * 소개 글의 한 자리 — 정의(definition) 절 첫 문단 평문(spotlight summaryLead — 홈 스포트라이트·논문 카드와 같은 평문 규칙). 지도 저자·기관 카드가 이것만 부른다
+ * (사용자 2026-11-27 "파편화하지는 않게" — 저자·기관 페이지 머리는 평문이 아니라 원문을 그대로 싣는다: app/entity-leads.tsx). 절이 없거나 비면 null.
+ * '내 서재에서'(usage) 글은 읽지 않는다 — 2026-12-06 멈춤, 지도 카드는 이 글을 싣지 않는다(호출 종류 설계 §4.3).
  */
-export function introLeadOf(sections: EntitySectionEntry, key: "definition" | "usage" = "definition"): string | null {
-  return summaryLead(sections[key]?.text ?? "");
+export function introLeadOf(sections: EntitySectionEntry): string | null {
+  return summaryLead(sections.definition?.text ?? "");
 }
 
 export async function loadEntityCardIdentity(db: Db, kind: "author" | "institution", slug: string): Promise<EntityCardIdentity | null> {

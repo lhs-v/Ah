@@ -324,7 +324,7 @@ export const AUTHOR_SECTION_LABEL: Record<SectionKey, string> = {
 /** 기관 변형(기관 사이클 §5.3·§9)의 절 질문 — V 기관 검증기 프로필 프롬프트(verify/institution/prompt.ts — T4)가 쓴다.
  *  export인 이유는 AUTHOR_SECTION_LABEL과 같다(단일 원천 ENRICH_SECTION_LABELS를 검증기 프롬프트가 참조). definition의
  *  범위 문구("공개 정보 범위")가 승격·프로필 프롬프트의 규칙 반쪽이다. 화면 라벨은 entity-labels.ts SECTION_LABEL_BY_KIND
- *  .institution("어떤 곳인가"/"서재에서의 궤적")이 **별개 객체로** 따로 든다 — 프롬프트 문구와 화면 라벨은 층이 다르다
+ *  .institution("어떤 곳인가"/"내 서재에서")이 **별개 객체로** 따로 든다 — 프롬프트 문구와 화면 라벨은 층이 다르다
  *  (저자 AUTHOR_SECTION_LABEL 관례 — 이 파일 :235 도크 "화면 라벨이 아니라 프롬프트용 문구". 기관 사이클 결정 D15). */
 export const INSTITUTION_SECTION_LABEL: Record<SectionKey, string> = {
   definition: "어떤 곳인가(설립·상위 조직·연구 분야·대표 그룹 — 공개 정보 범위)",

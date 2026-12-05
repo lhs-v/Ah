@@ -14,6 +14,7 @@ import {
 // 절 키 **값** 배열 — 이 파일은 서버 컴포넌트(자식 SectionEditor만 클라)라 schema 값 import가 허용된다
 // (같은 파일이 이미 @/classify/entity-description의 값을 쓴다).
 import { SECTION_KEYS } from "@/db/schema";
+import { ENRICH_SCHEDULE, PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type {
   EntityHistoryView, HistoryRow, SectionProvenance, UpdateCandidate,
 } from "@/classify/entity-history";
@@ -68,6 +69,20 @@ function InlineSource(props: { p: SectionProvenance; backPath: string; locked: b
       )}
     </span>
   );
+}
+
+/**
+ * 잠금 해제 확인창의 뒷말(section-editor.tsx unlock) — 해제하면 그 절을 언제 다시 쓰는가. 가르는 것은 서버 표다(사람이 손으로 맞출 문구가 없다 — 표를 고치면 말이 따라온다):
+ *   - 프롬프트가 묻는 절(PROMPT_SECTION_KEYS) + 주기 보강(ENRICH_SCHEDULE periodic — 개념·분야·벤치마크): 새 논문이 붙거나 프롬프트가 개정될 때 다시 다듬는다.
+ *   - 묻는 절 + on_demand(저자·기관의 소개): 프로필 갱신을 요청할 때만 — 새 논문이 붙어도 저절로 다시 쓰지 않는다.
+ *   - 묻지 않는 절(저자·기관의 '내 서재에서' 등 — 2026-12-06 멈춤, 호출 종류 설계 §4): 어떤 일로도 다시 쓰이지 않는다 — 해제해도 글은 그대로다.
+ * 옛 한 문장("새 논문이 붙거나 프롬프트가 개정될 때")은 첫째에만 맞다 — 개념 쪽 문장은 그대로 두고, 저자·기관 문장은 사람·기관 화면이라 "LLM"을 쓰지 않는다(기관 스펙 §17.1 규칙 3).
+ * 에디터는 클라 번들이라 서버 표를 값으로 못 읽어, 완성된 말을 prop(unlockNote)으로 받는다.
+ */
+export function unlockNoteOf(kind: EntityKind, key: SectionKey): string {
+  if (!PROMPT_SECTION_KEYS[kind].includes(key)) return "이 절은 자동으로 쓰이지 않아 해제해도 글은 그대로입니다.";
+  if (ENRICH_SCHEDULE[kind] === "on_demand") return "해제하면 프로필 갱신을 요청할 때 이 절도 다시 쓰일 수 있습니다.";
+  return "해제하면 새 논문이 붙거나 프롬프트가 개정될 때 LLM이 이 절을 다시 다듬을 수 있습니다.";
 }
 
 /** 갱신 후보 배너의 제목 표시 상한(목업 ④) — 3편까지 이름을 부르고 나머지는 "외 N편" 숫자로. */
@@ -198,6 +213,7 @@ export function EntitySectionsView(props: {
           currentText={sections.definition?.text ?? null}
           locked={sections.definition?.lockedAt != null}
           cwcText={cwcDescription}
+          unlockNote={unlockNoteOf(kind, "definition")}
         />
       </div>
       <UpdateBanner candidates={view.updateCandidates.definition} backPath={backPath} />
@@ -228,6 +244,7 @@ export function EntitySectionsView(props: {
                 currentText={sections[key]?.text ?? null}
                 locked={sections[key]?.lockedAt != null}
                 cwcText={null}
+                unlockNote={unlockNoteOf(kind, key)}
               />
             </div>
             {/* 절마다 독립 판정 — definition만 잠갔으면 다른 절엔 후보 키 자체가 없다. */}

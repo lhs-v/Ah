@@ -21,8 +21,10 @@ export function SectionEditor(props: {
   locked: boolean;
   /** 편집 중 대조할 CWC 원문(§6 목업 ② — 없으면 접이식 자체를 안 그린다). */
   cwcText: string | null;
+  /** 잠금 해제 확인창의 뒷말 — 해제하면 그 절을 언제 다시 쓰는가(kind·절마다 다르다). 서버 표로 가른 완성된 말을 서버 컴포넌트가 싣는다(entity-sections-view unlockNoteOf). */
+  unlockNote: string;
 }) {
-  const { kind, id, sectionKey, currentText, locked, cwcText } = props;
+  const { kind, id, sectionKey, currentText, locked, cwcText, unlockNote } = props;
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
@@ -47,11 +49,12 @@ export function SectionEditor(props: {
 
   async function unlock() {
     if (busy) return;
-    // 확인 한 번 — 잠금은 사용자가 세운 것이라 해제의 뜻(LLM 재개)을 알리고 지운다.
+    // 확인 한 번 — 잠금은 사용자가 세운 것이라 해제가 무슨 뜻인지(그 절을 언제 다시 쓰는가 — unlockNote)를 알리고 지운다. 뜻은 kind·절마다 달라(개념은 새 논문·프롬프트
+    // 개정, 저자·기관 소개는 프로필 갱신 요청, 그 밖의 절은 다시 쓰이지 않는다 — 2026-12-06 멈춤) 서버가 표로 가른 말을 받는다.
     // "다음 회차부터"라고 적지 않는 이유: 게이트 기준선이 엔티티 단위라, 잠긴 동안 다른 절
     // 검토가 전 링크를 기준선에 남겼으면 해제해도 새 논문·프롬프트 개정 전까지 재선정되지
     // 않는다 — 조건을 그대로 적는 것이 정직하다(절별 기준선은 설계 공백으로 별도 기록).
-    if (!window.confirm("잠금을 해제할까요? 해제하면 새 논문이 붙거나 프롬프트가 개정될 때 LLM이 이 절을 다시 다듬을 수 있습니다.")) return;
+    if (!window.confirm(`잠금을 해제할까요? ${unlockNote}`)) return;
     setBusy(true);
     setError(null);
     const r = await unlockSection({ kind, id, sectionKey });

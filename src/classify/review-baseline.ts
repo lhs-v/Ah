@@ -27,8 +27,8 @@ export type ReviewBaseline = { reviewedPaperIds: string[]; passDVersion: string 
 /**
  * 엔티티별 **마지막 LLM 검토** — 절 무관, createdAt 최신 1건. ids를 주면 그 엔티티만.
  *
- * 절이 둘이라 한 회차가 이력 2행을 남기지만 둘 다 같은 회차의 같은 논문 집합·같은 버전이라 최신 1건이면
- * 족하다. `actor='llm'`을 거는 것이 이 함수의 핵심이다: 사용자 편집(actor='user')은 "LLM이 그 논문들을
+ * 절이 여럿이면(개념 4 · 저자·기관은 소개 1 — PROMPT_SECTION_KEYS) 한 회차가 이력 여러 행을 남기지만 모두 같은 회차의 같은 논문 집합·같은 버전이라
+ * 최신 1건이면 족하다. `actor='llm'`을 거는 것이 이 함수의 핵심이다: 사용자 편집(actor='user')은 "LLM이 그 논문들을
  * 봤다"는 뜻이 아니므로 기준선이 될 수 없다. 사용자 편집이 LLM 검토보다 **최신일 때** 이 필터가 없으면
  * 그 행(reviewedPaperIds=[])이 기준선이 되어 링크 전량이 새 논문으로 보이고, 그 개념은 사용자가 손댄
  * 뒤부터 영원히 매 회차 후보가 된다.
@@ -40,7 +40,7 @@ export type ReviewBaseline = { reviewedPaperIds: string[]; passDVersion: string 
  *
  * ⚠ `entity_revisions_entity_created_idx`(entityKind, entityId, createdAt)는 이 쿼리를 **못 받는다**.
  * 여기는 entityId로 좁히지 않아 쓸 수 있는 선행열이 `entityKind` 하나뿐이다(그 인덱스가 실제로 받는
- * 것은 화면의 절별 이력 조회다). 지금 규모(개념 255 + 분야 86, 엔티티마다 회차당 최대 2행)에서는
+ * 것은 화면의 절별 이력 조회다). 지금 규모(개념 255 + 분야 86, 엔티티마다 회차당 절 수만큼의 행)에서는
  * kind 한 쪽 전량 스캔이 더 싸고 단순해 그대로 둔다.
  *
  * 바꿔야 하는 조건: 이 쿼리가 끌어오는 총 payload가 눈에 띄게 무거워질 때(회차 수 × 엔티티 × 링크 수).
