@@ -39,12 +39,12 @@ const initial = (over: Partial<Extract<AuthorVerdict, { mode: "initial" }>> = {}
   mode: "initial",
   identity: { verdict: "confirmed", s2AuthorId: null, reason: "겹침 3/3", evidence: ["e1"] },
   canonicalName: null, aliases: [], currentAffiliation: UNI_X,
-  sections: { definition: { text: "누구인가 본문", reason: "첫 프로필" }, usage: { text: "궤적 본문", reason: "첫 궤적" } },
+  sections: { definition: { text: "누구인가 본문", reason: "첫 프로필" } },
   links: [{ kind: "homepage", url: "https://alive.org", reason: "서재 논문 소속과 대응" }],
   ...over,
 });
 const refresh = (over: Partial<Extract<AuthorVerdict, { mode: "refresh" }>> = {}): AuthorVerdict => ({
-  mode: "refresh", sections: { definition: "no_change", usage: "no_change" }, changes: [], currentAffiliation: null, links: null, ...over,
+  mode: "refresh", sections: { definition: "no_change" }, changes: [], currentAffiliation: null, links: null, ...over,
 });
 const row = async (id: string) => (await db.select().from(authors).where(eq(authors.id, id)))[0];
 const ledger = async (id: string) => db.select().from(authorIdentityRevisions).where(eq(authorIdentityRevisions.authorId, id)).orderBy(asc(authorIdentityRevisions.createdAt));
@@ -69,19 +69,19 @@ describe("전이 가드(§4.5·§11 (4)) — 사람 우선", () => {
     const a = await seedAuthor(db, "r0", { over: { identityCheckedAt: t("2026-09-01T00:00:00Z"), profileRefreshRequestedAt: t("2026-09-05T00:00:00Z"), profileSnapshot: snapshotOf() } });
     const target = await targetOf("r0");
     await db.update(authors).set({ profileRefreshRequestedAt: null }).where(eq(authors.id, a.id)); // 사용자 "요청 취소"
-    const r = await applyAuthorVerdict(db, target, refresh({ sections: { definition: { text: "새", reason: "r" }, usage: "no_change" } }), deps());
+    const r = await applyAuthorVerdict(db, target, refresh({ sections: { definition: { text: "새", reason: "r" } } }), deps());
     expect(r.outcome).toBe("failed");
     expect(await revisions(a.id)).toEqual([]);
     expect((await row(a.id)).profileSnapshotAtRefresh).toBeNull();
   });
-  it("refresh: 선별 뒤 ambiguous로 바뀌면 플래그가 살아 있어도 0행 → failed 무쓰기(§5.1 usage 전용 — select 버킷 1과 같은 술어)", async () => {
+  it("refresh: 선별 뒤 ambiguous로 바뀌면 플래그가 살아 있어도 0행 → failed 무쓰기(§5.1 신원 미확정은 갱신하지 않는다 — select 버킷 1과 같은 술어)", async () => {
     const a = await seedAuthor(db, "amb-race", { over: {
       identityCheckedAt: t("2026-09-01T00:00:00Z"), identityVerdict: "confirmed",
       profileRefreshRequestedAt: t("2026-09-05T00:00:00Z"), profileSnapshot: snapshotOf(),
     } });
     const target = await targetOf("amb-race");
     await db.update(authors).set({ identityVerdict: "ambiguous" }).where(eq(authors.id, a.id)); // 되돌리기·경쟁 회차
-    const r = await applyAuthorVerdict(db, target, refresh({ sections: { definition: { text: "새 누구인가", reason: "r" }, usage: "no_change" } }), deps());
+    const r = await applyAuthorVerdict(db, target, refresh({ sections: { definition: { text: "새 누구인가", reason: "r" } } }), deps());
     expect(r.outcome).toBe("failed");
     expect(r.failReason).toContain("사람 우선");
     const x = await row(a.id);
@@ -93,7 +93,7 @@ describe("전이 가드(§4.5·§11 (4)) — 사람 우선", () => {
 });
 
 describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
-  it("confirmed: 마커·verdict·절 2(create)·links·소속·원장 verify 행(before/after) · reviewedPaperIds=서재·passDVersion=ap1", async () => {
+  it("confirmed: 마커·verdict·절 1(소개 create)·links·소속·원장 verify 행(before/after) · reviewedPaperIds=서재·passDVersion=ap1", async () => {
     const a = await seedAuthor(db, "ok", { over: { profileSnapshot: snapshotHitting("ok", 3) } });
     const target = await targetOf("ok");
     const r = await applyAuthorVerdict(db, target, initial(), deps());
@@ -103,9 +103,9 @@ describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
     expect(x.identityVerdict).toBe("confirmed"); expect(x.currentAffiliation).toBe("Uni X");
     expect(x.links).toEqual([{ kind: "homepage", url: "https://alive.org", reason: "서재 논문 소속과 대응" }]);
     const secs = await db.select().from(entitySections).where(eq(entitySections.entityId, a.id));
-    expect(secs.map((s) => [s.sectionKey, s.text, s.passDVersion]).sort()).toEqual([["definition", "누구인가 본문", AUTHOR_PROFILE_VERSION], ["usage", "궤적 본문", AUTHOR_PROFILE_VERSION]]);
+    expect(secs.map((s) => [s.sectionKey, s.text, s.passDVersion])).toEqual([["definition", "누구인가 본문", AUTHOR_PROFILE_VERSION]]);
     const revs = await revisions(a.id);
-    expect(revs.map((v) => v.action)).toEqual(["create", "create"]);
+    expect(revs.map((v) => v.action)).toEqual(["create"]);
     expect(revs[0].reviewedPaperIds).toEqual(target.libraryPaperIds); expect(revs[0].sourcePaperId).toBeNull();
     const L = await ledger(a.id);
     expect(L).toHaveLength(1);
@@ -172,7 +172,7 @@ describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
   it("🔴 mismatch 사전 확인 3종 각각 실패 → ambiguous 강등(변경 0·후보·사유 evidence 보존)", async () => {
     // (i) 실재하지 않음
     const a = await seedAuthor(db, "a", { over: { profileSnapshot: snapshotHitting("a", 1) } });
-    const mm = (cand: string) => initial({ identity: { verdict: "mismatch", s2AuthorId: cand, reason: "다른 사람", evidence: [] }, sections: { definition: { text: "정의", reason: "r" }, usage: { text: "궤적", reason: "r" } } });
+    const mm = (cand: string) => initial({ identity: { verdict: "mismatch", s2AuthorId: cand, reason: "다른 사람", evidence: [] }, sections: { definition: { text: "정의", reason: "r" } } });
     let r = await applyAuthorVerdict(db, await targetOf("a"), mm("ghost"), deps({ s2AuthorExists: async () => false }));
     expect(r).toMatchObject({ outcome: "ambiguous", identity: "ambiguous" });
     expect((await row(a.id)).s2AuthorId).toBe("s2-a");
@@ -194,28 +194,36 @@ describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
     r = await applyAuthorVerdict(db, await targetOf("c"), mm("s2-fine"), deps());
     expect(r.outcome).toBe("ambiguous");
     expect((await ledger(c.id))[0].evidence).toMatchObject({ failedCheck: "overlap" });
-    // 강등도 ambiguous 갈래 규칙: usage만 저장·definition·links 미저장·마커는 선다.
+    // 강등도 ambiguous 갈래 규칙: 절·links 미저장(답에 소개가 있어도) · 절 이력 행도 없다 · 마커는 선다.
     const secs = await db.select().from(entitySections).where(eq(entitySections.entityId, c.id));
-    expect(secs.map((s) => s.sectionKey)).toEqual(["usage"]);
+    expect(secs).toEqual([]);
+    expect(await revisions(c.id)).toEqual([]);
     expect((await row(c.id)).identityCheckedAt).not.toBeNull();
     expect((await row(c.id)).identityVerdict).toBe("ambiguous");
   });
 
-  it("mismatch 무후보 · ambiguous: verdict ambiguous·원장 verify(ambiguous)·usage만 저장·definition·links·소속 미저장·실측 0", async () => {
+  it("mismatch 무후보 · ambiguous: verdict ambiguous·원장 verify(ambiguous)·절 이력 행 없이 저장된 글 그대로·links·소속 미저장·실측 0", async () => {
     // 대기 중인 갱신 요청을 얹어 둔다 — ambiguous 판정은 그 플래그도 함께 내린다(§5.1: 갱신이 금지되는데
     // 플래그만 남으면 화면은 닫혀 있고("요청 취소" 버튼조차 없다) 러너만 그것을 본다).
     const a = await seedAuthor(db, "amb", { over: { profileSnapshot: snapshotHitting("amb", 0), profileRefreshRequestedAt: t("2026-09-05T00:00:00Z") } });
+    // 2026-12-06 '내 서재에서' 멈춤 — 예전엔 이 갈래가 usage 한 칸만 저장했다. 이제 어떤 절도 쓰지 않는다: 이미 저장된 글(전 글)은 그대로이고,
+    // 판정에 usage 제안이 실려 와도(손으로 만든 판정 — 파서는 usage를 읽지 않는다) 이력 행도 "버림" 갈래도 생기지 않는다.
+    await db.insert(entitySections).values({ entityKind: "author", entityId: a.id, sectionKey: "usage", text: "전 글", actor: "llm" });
     const measured: string[] = [];
-    const r = await applyAuthorVerdict(db, await targetOf("amb"), initial({ identity: { verdict: "ambiguous", s2AuthorId: null, reason: "겹침 0/3", evidence: [] } }), deps({ httpCheck: async (u) => (measured.push(u), true) }));
-    expect(r).toMatchObject({ outcome: "ambiguous", links: 0 });
+    const r = await applyAuthorVerdict(db, await targetOf("amb"), initial({
+      identity: { verdict: "ambiguous", s2AuthorId: null, reason: "겹침 0/3", evidence: [] },
+      sections: { definition: { text: "정의", reason: "r" }, usage: { text: "새 글", reason: "r" } },
+    }), deps({ httpCheck: async (u) => (measured.push(u), true) }));
+    expect(r).toMatchObject({ outcome: "ambiguous", links: 0, skippedLocked: 0 });
+    expect(r.sections).toEqual({}); // 칸 갈래가 없다 — 회차 로그에 "내 서재에서 버림" 같은 줄이 서지 않는다
     expect(measured).toEqual([]);
     const x = await row(a.id);
     expect(x.identityVerdict).toBe("ambiguous"); expect(x.links).toBeNull(); expect(x.currentAffiliation).toBeNull();
     expect(x.profileRefreshRequestedAt).toBeNull(); // 판정이 대기 중인 갱신 요청을 해제 — 갱신 버킷으로 샐 길이 없다
     expect((await selectAuthorTargets(db, 10)).verify.map((v) => v.slug)).not.toContain("amb");
-    expect((await db.select().from(entitySections).where(eq(entitySections.entityId, a.id))).map((s) => s.sectionKey)).toEqual(["usage"]);
-    // D5(Partial): definition 키를 아예 넘기지 않으므로 이력에 no_change 행조차 없다 — "검토하지 않았다"가 정직하게 남는다.
-    expect((await revisions(a.id)).map((v) => v.sectionKey)).toEqual(["usage"]);
+    expect((await db.select().from(entitySections).where(eq(entitySections.entityId, a.id))).map((s) => [s.sectionKey, s.text])).toEqual([["usage", "전 글"]]);
+    // 절 저장을 아예 부르지 않으므로 이력에 no_change 행조차 없다 — "검토하지 않았다"가 정직하게 남는다.
+    expect(await revisions(a.id)).toEqual([]);
     expect((await ledger(a.id))[0]).toMatchObject({ action: "verify", verdict: "ambiguous" });
     const b = await seedAuthor(db, "nocand", { over: { profileSnapshot: snapshotHitting("nocand", 0) } });
     const r2 = await applyAuthorVerdict(db, await targetOf("nocand"), initial({ identity: { verdict: "mismatch", s2AuthorId: null, reason: "다른 사람 같으나 후보 없음", evidence: [] } }), deps());
@@ -230,14 +238,15 @@ describe("refresh(§4.5·§11 (8))", () => {
     profileSnapshot: snapshotOf({ citationCount: 1412, topCited: [{ s2Id: "n1", arxivId: null, title: "New One", year: 2026, venue: null, citationCount: 5 }] }),
     profileSnapshotAtRefresh: snapshotOf({ citationCount: 1000 }), links: [{ kind: "homepage", url: "https://old.org", reason: "옛" }],
   } });
-  it("전 절 잠김 + links 0: 플래그 소비·AtRefresh 복사·attempts 0·skippedLocked 2·links 유지·원장 행 없음 — 마커는 선다", async () => {
+  it("전 절 잠김 + links 0: 플래그 소비·AtRefresh 복사·attempts 0·skippedLocked 1·links 유지·원장 행 없음 — 마커는 선다 · 잠긴 usage 글은 이 회차가 건드리지 않는다", async () => {
     const a = await seedRefresh("locked");
     await db.insert(entitySections).values([
       { entityKind: "author", entityId: a.id, sectionKey: "definition", text: "u1", actor: "user", lockedAt: t("2026-09-01T00:00:00Z") },
       { entityKind: "author", entityId: a.id, sectionKey: "usage", text: "u2", actor: "user", lockedAt: t("2026-09-01T00:00:00Z") },
     ]);
-    const r = await applyAuthorVerdict(db, await targetOf("locked"), refresh({ sections: { definition: { text: "x", reason: "r" }, usage: { text: "y", reason: "r" } } }), deps());
-    expect(r).toMatchObject({ outcome: "profiled", mode: "refresh", identity: null, skippedLocked: 2, links: 0 });
+    const r = await applyAuthorVerdict(db, await targetOf("locked"), refresh({ sections: { definition: { text: "x", reason: "r" } } }), deps());
+    expect(r).toMatchObject({ outcome: "profiled", mode: "refresh", identity: null, skippedLocked: 1, links: 0 });
+    expect((await db.select().from(entitySections).where(eq(entitySections.entityId, a.id))).map((s) => [s.sectionKey, s.text]).sort()).toEqual([["definition", "u1"], ["usage", "u2"]]);
     const x = await row(a.id);
     expect(x.profileRefreshRequestedAt).toBeNull(); expect(x.verifyAttempts).toBe(0);
     expect(x.profileSnapshotAtRefresh).toEqual(x.profileSnapshot);
@@ -254,20 +263,29 @@ describe("refresh(§4.5·§11 (8))", () => {
     } });
     const target = await targetOf("follow");
     expect(target.mode).toBe("refresh");
-    const r = await applyAuthorVerdict(db, target, refresh({ sections: { definition: { text: "교정 후 첫 프로필", reason: "첫 작성" }, usage: "no_change" } }), deps());
+    const r = await applyAuthorVerdict(db, target, refresh({ sections: { definition: { text: "교정 후 첫 프로필", reason: "첫 작성" } } }), deps());
     expect(r).toMatchObject({ outcome: "profiled", mode: "refresh", identity: null });
     const x = await row(a.id);
     expect(x.profileSnapshotAtRefresh).toEqual(x.profileSnapshot);
     expect(x.verifyAttempts).toBe(0);
-    expect((await revisions(a.id)).map((v) => [v.sectionKey, v.action])).toEqual([["definition", "create"], ["usage", "no_change"]]);
+    expect((await revisions(a.id)).map((v) => [v.sectionKey, v.action])).toEqual([["definition", "create"]]);
     expect((await selectAuthorTargets(db, 10)).verify.map((v) => v.slug)).not.toContain("follow"); // AtRefresh가 찼다 — 버킷 2 탈락
   });
 
-  it("no_change → reason null인 no_change 행 / 제안 → reason 앞에 결정론 diff 접두('신규 1편·인용 +412 · ' + changes) · links 교체·소속 갱신 → 원장 profile_set 행", async () => {
+  it("바꿀 것 없음 → reason null인 no_change 행(글이 있는 소개에 한해)", async () => {
+    const a = await seedRefresh("same");
+    await db.insert(entitySections).values({ entityKind: "author", entityId: a.id, sectionKey: "definition", text: "그대로", actor: "llm" });
+    const r = await applyAuthorVerdict(db, await targetOf("same"), refresh(), deps());
+    expect(r).toMatchObject({ outcome: "profiled", mode: "refresh" });
+    expect((await revisions(a.id)).map((v) => [v.sectionKey, v.action, v.reason])).toEqual([["definition", "no_change", null]]);
+    expect((await db.select().from(entitySections).where(eq(entitySections.entityId, a.id))).map((s) => s.text)).toEqual(["그대로"]);
+  });
+
+  it("제안 → reason 앞에 결정론 diff 접두('신규 1편·인용 +412 · ' + changes) · links 교체·소속 갱신 → 원장 profile_set 행", async () => {
     const a = await seedRefresh("chg");
     await db.insert(entitySections).values({ entityKind: "author", entityId: a.id, sectionKey: "definition", text: "old", actor: "llm" });
     const r = await applyAuthorVerdict(db, await targetOf("chg"), refresh({
-      sections: { definition: { text: "new", reason: "소속 변경" }, usage: "no_change" }, changes: ["소속이 A에서 B로", "h +2"],
+      sections: { definition: { text: "new", reason: "소속 변경" } }, changes: ["소속이 A에서 B로", "h +2"],
       currentAffiliation: { name: "B", url: "https://b.example.org/", quote: "Now a research scientist at B (since 2024).", asOf: "2024" },
       links: [{ kind: "scholar", url: "https://scholar.google.com/x", reason: "서재 논문과 대응" }],
     }), deps());
@@ -275,7 +293,6 @@ describe("refresh(§4.5·§11 (8))", () => {
     const revs = await revisions(a.id);
     expect(revs.map((v) => [v.sectionKey, v.action, v.reason])).toEqual([
       ["definition", "update", "신규 1편·인용 +412·상위 10 진입 1편 · 소속이 A에서 B로 · h +2 · 소속 변경"], // 접두 어휘는 T2 formatSnapshotDiff 정본(신규·인용·h·논문 수·상위 10 진입)
-      ["usage", "no_change", null],
     ]);
     expect(revs[0].passDVersion).toBe(AUTHOR_PROFILE_VERSION);
     const x = await row(a.id);

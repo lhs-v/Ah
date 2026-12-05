@@ -1,6 +1,6 @@
 // 기관 verdict 파서(기관 스펙 §5.4) — 던지지 않는 빈손. promote: 항목 폐기 규칙 · 전체 빈손 null. profile: 저자 파서 조각 재사용.
 import { describe, it, expect } from "vitest";
-import { parseInstitutionVerdict } from "@/verify/institution/parse";
+import { parseInstitutionVerdict, type ProfileVerdict } from "@/verify/institution/parse";
 
 const raws = ["Google Brain", "DeepMind Ltd", "Independent Researcher"];
 const ctx = { mode: "promote" as const, raws };
@@ -42,7 +42,7 @@ describe("parseInstitutionVerdict — promote", () => {
 
 describe("parseInstitutionVerdict — initial/refresh(저자 파서 조각 재사용: toEnrichSection·parseLinks(INSTITUTION_LINK_KINDS))", () => {
   const valid = {
-    sections: { definition: { text: "2010년 설립(출처: 홈페이지)", reason: "첫 프로필" }, usage: "no_change" },
+    sections: { definition: { text: "2010년 설립(출처: 홈페이지)", reason: "첫 프로필" } },
     links: [
       { kind: "homepage", url: "https://deepmind.google", reason: "공식" },
       { kind: "scholar", url: "https://x.org", reason: "저자 어휘 — 기관 어휘 밖" },
@@ -52,14 +52,22 @@ describe("parseInstitutionVerdict — initial/refresh(저자 파서 조각 재�
   };
   it("initial: sections·links(kind 어휘 homepage|research|github, reason 필수) · changes는 항상 []", () => {
     expect(parseInstitutionVerdict(JSON.stringify(valid), { mode: "initial" })).toEqual({
-      mode: "initial", sections: { definition: { text: "2010년 설립(출처: 홈페이지)", reason: "첫 프로필" }, usage: "no_change" },
+      mode: "initial", sections: { definition: { text: "2010년 설립(출처: 홈페이지)", reason: "첫 프로필" } },
       links: [{ kind: "homepage", url: "https://deepmind.google", reason: "공식" }], changes: [],
     });
   });
   it("refresh: changes[] 문자열만 · sections 없어도 성립(null 절) · links 부재는 null", () => {
     expect(parseInstitutionVerdict(JSON.stringify({ changes: valid.changes }), { mode: "refresh" })).toEqual({
-      mode: "refresh", sections: { definition: null, usage: null }, links: null, changes: ["신규 2편"],
+      mode: "refresh", sections: { definition: null }, links: null, changes: ["신규 2편"],
     });
     expect(parseInstitutionVerdict("", { mode: "refresh" })).toBeNull();
+  });
+  it("묻지 않은 usage는 답에 있어도 읽지 않는다(2026-12-06 '내 서재에서' 멈춤 — 프로필 회차는 소개 한 절만 묻는다)", () => {
+    const answer = { ...valid, sections: { ...valid.sections, usage: { text: "서재에서는 …(서재 논문)", reason: "r" } } };
+    for (const mode of ["initial", "refresh"] as const) {
+      const v = parseInstitutionVerdict(JSON.stringify(answer), { mode });
+      expect(v).toMatchObject({ mode });
+      expect(Object.keys((v as ProfileVerdict).sections)).toEqual(["definition"]);
+    }
   });
 });

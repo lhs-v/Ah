@@ -29,7 +29,7 @@ const dec = (raw: string, action: InstitutionDecision["action"], over: Partial<I
   ({ raw, action, slug: null, name: null, parent: null, mergedInto: null, reason: `r:${raw}`, ...over });
 const promote = (decisions: InstitutionDecision[], dropped = 0): InstitutionVerdict => ({ mode: "promote", decisions, dropped });
 const profile = (mode: "initial" | "refresh", over: Partial<Extract<InstitutionVerdict, { mode: "initial" | "refresh" }>> = {}): InstitutionVerdict => ({
-  mode, sections: { definition: { text: "어떤 곳 본문", reason: "첫 프로필" }, usage: { text: "궤적 본문", reason: "첫 궤적" } },
+  mode, sections: { definition: { text: "어떤 곳 본문", reason: "첫 프로필" } },
   links: [{ kind: "homepage", url: "https://alive.org", reason: "공식" }, { kind: "github", url: "https://dead.org", reason: "죽음" }], changes: [], ...over,
 });
 const alias = async (raw: string) => (await db.select().from(institutionAliases).where(eq(institutionAliases.raw, raw)))[0];
@@ -234,7 +234,7 @@ describe("promote — 가드·판정별 인입·재구축(§5.5)", () => {
 });
 
 describe("initial/refresh — 프로필 마커 전이·절·links(§5.5 저자 apply 동형)", () => {
-  it("initial: 가드가 checked_at·attempts 0·snapshot 2열을 세우고 · 절 2 create(version ip1·reviewedPaperIds=서재) · links는 httpCheck 생존분만 · outcome profiled", async () => {
+  it("initial: 가드가 checked_at·attempts 0·snapshot 2열을 세우고 · 절 1(소개) create(version ip1·reviewedPaperIds=서재) · links는 httpCheck 생존분만 · outcome profiled", async () => {
     const i = await seedLibraryInstitution(db, "google", { papers: 3 });
     const target = await profileTarget("google");
     const measured: string[] = [];
@@ -246,9 +246,9 @@ describe("initial/refresh — 프로필 마커 전이·절·links(§5.5 저자 a
     expect(x.profileSnapshot).toMatchObject({ paperCount: 3 }); expect(x.profileSnapshotAtRefresh).toEqual(x.profileSnapshot);
     expect(x.links).toEqual([{ kind: "homepage", url: "https://alive.org", reason: "공식" }]);
     const secs = await db.select().from(entitySections).where(eq(entitySections.entityId, i.id));
-    expect(secs.map((s) => [s.sectionKey, s.text, s.passDVersion]).sort()).toEqual([["definition", "어떤 곳 본문", INSTITUTION_PROFILE_VERSION], ["usage", "궤적 본문", INSTITUTION_PROFILE_VERSION]]);
+    expect(secs.map((s) => [s.sectionKey, s.text, s.passDVersion])).toEqual([["definition", "어떤 곳 본문", INSTITUTION_PROFILE_VERSION]]);
     const revs = await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, i.id)).orderBy(asc(entityRevisions.sectionKey));
-    expect(revs.map((v) => v.action)).toEqual(["create", "create"]);
+    expect(revs.map((v) => v.action)).toEqual(["create"]);
     expect(revs[0].reviewedPaperIds).toEqual(i.paperIds); expect(revs[0].sourcePaperId).toBeNull();
     expect((await selectInstitutionTargets(db, 50)).verify).toEqual([]); // 수렴
   });
@@ -267,21 +267,21 @@ describe("initial/refresh — 프로필 마커 전이·절·links(§5.5 저자 a
   it("refresh: requested null·snapshot_at_refresh ← 현재 스냅샷·attempts 0 · 절 reason에 diff+changes 접두 · links 교체 · 생존 0건이면 기존 links 유지", async () => {
     const i = await seedLibraryInstitution(db, "meta", { papers: 3, over: { profileCheckedAt: t("2026-09-01T00:00:00Z"), profileRefreshRequestedAt: t("2026-09-05T00:00:00Z"), verifyAttempts: 2, links: [{ kind: "homepage", url: "https://old.org", reason: "옛" }] } });
     const target = await profileTarget("meta");
-    const r = await applyInstitutionVerdict(db, target, profile("refresh", { sections: { definition: { text: "새 소개", reason: "r" }, usage: "no_change" }, changes: ["연구소 개편"], links: [{ kind: "research", url: "https://dead.org", reason: "죽음" }] }), { httpCheck: async () => false });
+    const r = await applyInstitutionVerdict(db, target, profile("refresh", { sections: { definition: { text: "새 소개", reason: "r" } }, changes: ["연구소 개편"], links: [{ kind: "research", url: "https://dead.org", reason: "죽음" }] }), { httpCheck: async () => false });
     expect(r).toMatchObject({ outcome: "profiled", mode: "refresh", links: 0, droppedLinks: 1, changes: 1 });
     const x = await inst("meta");
     expect(x.profileRefreshRequestedAt).toBeNull(); expect(x.verifyAttempts).toBe(0);
     expect(x.profileSnapshotAtRefresh).toMatchObject({ paperCount: 3 });
     expect(x.links).toEqual([{ kind: "homepage", url: "https://old.org", reason: "옛" }]); // [] 저장 금지 — 기존값 유지
     const revs = await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, i.id)).orderBy(asc(entityRevisions.sectionKey));
-    expect(revs.map((v) => v.action)).toEqual(["create", "no_change"]);
+    expect(revs.map((v) => v.action)).toEqual(["create"]);
     expect(revs[0].reason).toContain("연구소 개편 · r");
   });
   it("refresh 가드 0행: requested null(사용자 요청 취소)이면 failed 무쓰기", async () => {
     const i = await seedLibraryInstitution(db, "meta", { papers: 3, over: { profileCheckedAt: t("2026-09-01T00:00:00Z"), profileRefreshRequestedAt: t("2026-09-05T00:00:00Z") } });
     const target = await profileTarget("meta");
     await db.update(institutions).set({ profileRefreshRequestedAt: null }).where(eq(institutions.id, i.id));
-    const r = await applyInstitutionVerdict(db, target, profile("refresh", { sections: { definition: { text: "새", reason: "r" }, usage: "no_change" } }), { httpCheck: httpOk });
+    const r = await applyInstitutionVerdict(db, target, profile("refresh", { sections: { definition: { text: "새", reason: "r" } } }), { httpCheck: httpOk });
     expect(r.outcome).toBe("failed");
     expect(await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, i.id))).toEqual([]);
     expect((await inst("meta")).profileSnapshotAtRefresh).toBeNull();

@@ -132,7 +132,7 @@ export function parseAuthorVerdict(raw: string, ctx: ParseAuthorVerdictCtx): Aut
   const s2AuthorId = str(id.s2AuthorId);
   // mismatch인데 후보가 현 id — "다른 사람"이라면서 같은 id를 지목한 모순 → 판정 전체 빈손.
   if (verdict === "mismatch" && s2AuthorId != null && s2AuthorId === ctx.currentS2AuthorId) return null;
-  // 같은 사람이면 소개·내 서재에서를 쓰는 갈래다 — 빈 칸을 비워 둔 답은 빈손(애매·다른 사람은 소개를 쓰지 않는 갈래라 그대로 받는다).
+  // 같은 사람이면 소개를 쓰는 갈래다 — 빈 칸을 비워 둔 답은 빈손(애매·다른 사람은 소개를 쓰지 않는 갈래라 그대로 받는다).
   if (verdict === "confirmed" && leavesEmptySectionUnanswered(sections, ctx.emptyKeys ?? [])) return null;
 
   return {

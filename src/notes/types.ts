@@ -402,7 +402,7 @@ export function parseEnrichOutput(raw: string, kind: EntityKind): EnrichOutput {
     definition: toEnrichSection(j.definition),
     // 절 어휘 **전량**을 kind와 무관하게 읽는다 — 이 관용이 T8에서 키 표 한 줄(ENRICH_SECTION_KEYS =
     // SECTION_KEYS)만으로 4절 보강을 가능하게 한 이유이고, 앞으로 절이 더 늘어도 같다. 좁히는 일은
-    // 인입의 몫이다: 넘기는 절은 PROMPT_SECTION_KEYS로 잘린다(ingest-enrich.ts — 저자·기관은 2절).
+    // 인입의 몫이다: 넘기는 절은 PROMPT_SECTION_KEYS로 잘린다(ingest-enrich.ts — 저자·기관은 소개 한 절).
     history: toEnrichSection(j.history),
     usage: toEnrichSection(j.usage),
     related: toEnrichSection(j.related),

@@ -1,6 +1,6 @@
 /**
  * 저자 검증 프롬프트(스펙 §4.3) — **호출 직전 재독·네트워크 0**(verifier.ts buildPrompt 계약). 재료는 로컬 우선:
- * 서재 논문 표 · authors 행 · 스냅샷 표 2 · 결정론 겹침(local-evidence) · 이상 신호 · 현재 절 2종(잠긴 절은
+ * 서재 논문 표 · authors 행 · 스냅샷 표 2 · 결정론 겹침(local-evidence) · 이상 신호 · 현재 절(소개 한 절 — 잠겼으면
  * 맥락만·출력 제외 — prompts.ts 잠금 문법 재사용) · refresh면 diffAuthorSnapshots 문단 + 서재 신규 논문.
  * 절 질문 표는 ENRICH_SECTION_LABELS.author(단일 원천). 출력 스키마는 mode별(refresh에 identity 없음 — §4.3).
  * 현 소속(2026-11-16 — 저자 스펙 §16): 답의 currentAffiliation은 { name, url, quote, asOf } | null이고(그 소속을 직접 적은 페이지 · 그 페이지의
@@ -15,7 +15,7 @@ import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { Db } from "@/db/client";
 import { loadEntitySections } from "@/classify/entity-description";
 import {
-  EMPTY_SECTION_NOTE, ENRICH_SECTION_LABELS, LIBRARY_PROSE_RULE_LINES, PROFILE_REFRESH_CHANGES_LINE, sectionAnswerSchema,
+  EMPTY_SECTION_NOTE, ENRICH_SECTION_LABELS, PROFILE_REFRESH_CHANGES_LINE, sectionAnswerSchema,
 } from "@/notes/prompts";
 import { emptyOpenSectionKeys } from "@/classify/section-write";
 import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
@@ -45,8 +45,8 @@ export const KOREAN_RULE_LINE = "- 한국어 문장으로 쓰되 영어 고유�
  *  ap2(2026-11-16): currentAffiliation이 이름 한 줄에서 { name, url, quote, asOf } | null로 — 그 소속을 적은 페이지·문장·날짜를 받고
  *  적기 전에 그 페이지에서 문장을 확인한다(저자 스펙 §16). 출처 없이 적힌 옛 값(ap1 회차) 94건은 scripts/request-affiliation-reverify.ts가
  *  갱신 요청으로 다시 묻는다(재큐잉은 버전 상향이 아니라 그 스크립트의 일).
- *  ap3(2026-12-02): 글 규율(2026-11-27 LIBRARY_PROSE_RULE_LINES) · 재료 표 머리 이름을 화면 말로 · 빈 칸은 본문 또는 not_found. 상향은 프로필을 다시
- *  묻지 않는다. */
+ *  ap3(2026-12-02): '내 서재에서' 글 규율 줄 · 재료 표 머리 이름을 화면 말로 · 빈 칸은 본문 또는 not_found. 상향은 프로필을 다시
+ *  묻지 않는다. 2026-12-06 멈춤(호출 종류 설계 §4): 프로필이 '내 서재에서'를 묻지 않아 그 규율 줄을 걷었다 — 값은 "ap3" 그대로다(올려도 다시 묻지 않는다). */
 export const AUTHOR_PROFILE_VERSION = "ap3";
 
 /** 재료 "현 소속" 줄 — 캐시 값과 그 값을 세운 관찰의 출처(현 소속 출처 관찰 중 최신 = 캐시가 고른 것 · 같은 정렬). */
@@ -137,10 +137,10 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
   if (isInitialForm(row.name)) anomalies.push(`이니셜형 표시명("${row.name}") — 정식 표기(canonicalName) 확인 대상`);
   const anomalyBlock = anomalies.length === 0 ? "(없음)" : anomalies.map((a) => `- ${a}`).join("\n");
 
-  // ⑥ 현재 절 2종 — prompts.ts 잠금 문법 재사용(맥락만·출력 제외).
+  // ⑥ 현재 절(소개 한 절) — prompts.ts 잠금 문법 재사용(맥락만·출력 제외).
   const sections = (await loadEntitySections(db, "author", [target.authorId])).get(target.authorId) ?? {};
   const label = ENRICH_SECTION_LABELS.author;
-  // 저자 프로필은 **영구 2절**이다(개념 층 §4) — 절 어휘가 4개가 되어도 여기는 안 넓어진다.
+  // 저자 프로필은 소개 한 절만 묻는다(개념 층 §4 · 2026-12-06 '내 서재에서' 멈춤) — 절 어휘가 4개가 되어도 여기는 안 넓어진다.
   const askKeys = PROMPT_SECTION_KEYS.author;
   const openKeys = askKeys.filter((k) => sections[k]?.lockedAt == null);
   const lockedKeys = askKeys.filter((k) => sections[k]?.lockedAt != null);
@@ -186,7 +186,6 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
       "- 문장마다 출처 유형을 괄호로 표기하라(홈페이지/소속 페이지/S2/서재 논문). 근거 없는 서술은 쓰지 마라.",
       `- links 규율: kind는 ${AUTHOR_LINK_KINDS.map((k) => `${k}(${LINK_KIND_LABEL[k]})`).join("·")} 중에서만. 실제로 확인한 URL만 담고 기억·관례로 URL을 만들지 마라(추측 URL 금지). 각 항목의 reason에 "서재 논문 제목/소속과 어떻게 대응하는가"를 한국어 한 줄로 필수 기재 — reason 없는 항목은 버려진다. S2 프로필 링크는 넣지 마라(id에서 조립한다).`,
       ...AFFILIATION_RULE_LINES,
-      ...LIBRARY_PROSE_RULE_LINES,
       KOREAN_RULE_LINE,
       ...(target.mode === "initial" ? [
         "- identity: 서재 논문·S2 프로필 논문 목록·겹침 k/N·소속을 대조하라. 같은 사람이면 confirmed. 다른 사람이면 mismatch이고 진짜 인물의 S2 author id를 웹에서 확인해 s2AuthorId에 적어라(못 찾으면 null). 확신이 없으면 ambiguous — 오판보다 보류가 낫다.",

@@ -19,8 +19,8 @@ beforeEach(async () => { db = await createTestDb(); clearUnitCooldowns(); });
 const deps: VerifierDeps = { httpCheck: async () => true };
 const instRunner = (httpCheck: (url: string) => Promise<boolean> = deps.httpCheck) => createVerifyRunners("institution", { httpCheck });
 const promoteJson = (raw: string) => JSON.stringify({ decisions: [{ raw, action: "existing", slug: "google", reason: "구글" }] });
-// 첫 프로필의 빈 칸에는 no_change를 받지 않는다(2026-12-02 — tests/verify/empty-section.test.ts) — 두 칸 다 본문.
-const profileJson = JSON.stringify({ sections: { definition: { text: "소개(출처: 홈페이지)", reason: "첫 프로필" }, usage: { text: "서재 논문으로 본 연구 줄기(서재 논문).", reason: "첫 프로필" } }, links: [] });
+// 첫 프로필의 빈 칸에는 no_change를 받지 않는다(2026-12-02 — tests/verify/empty-section.test.ts) — 소개는 본문.
+const profileJson = JSON.stringify({ sections: { definition: { text: "소개(출처: 홈페이지)", reason: "첫 프로필" } }, links: [] });
 
 describe("createInstitutionVerifier", () => {
   it("등록: VERIFIER_FACTORIES = [benchmark, author, institution, citation, venue] · name/allowedTools/targetLabel/cardCount/targetNote", async () => {

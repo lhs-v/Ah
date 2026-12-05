@@ -8,7 +8,7 @@
  *   same-name.ts 머리주석). 그래도 같은 이름을 새로 제안하면 apply의 같은 이름 가드가 접는다.
  * initial/refresh: 로컬 증거 표 — institutions 행(상위·별칭 — **지금 쓰이는 표기만**, 어디에도 없는 S2 시절 옛 표기는 빼고 수만 적는다 §15.6 ·
  *   links) · 결정론 스냅샷(computeInstitutionSnapshot — 편수·저자 수·상위 저자) · 연도×영역 궤적(institutionTrajectory) · 유입/유출 요약
- *   (movement.ts flowsOf — 기관 페이지 ⑧과 같은 행, 상대 기관별 **서로 다른 저자** 수) · 연도별 서재 논문 · 현재 절 2종(잠긴 절은 맥락만·출력
+ *   (movement.ts flowsOf — 기관 페이지 ⑧과 같은 행, 상대 기관별 **서로 다른 저자** 수) · 연도별 서재 논문 · 현재 절(소개 한 절 — 잠겼으면 맥락만·출력
  *   제외 — prompts.ts 잠금 문법) · refresh면 formatInstitutionDiff 문단 + 최신 llm 행 대비 서재 신규 논문.
  * 절 질문 표는 ENRICH_SECTION_LABELS.institution(= INSTITUTION_SECTION_LABEL — 단일 원천). 출력 스키마는 mode별(initial엔 changes 없음).
  */
@@ -21,7 +21,7 @@ import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { Db } from "@/db/client";
 import { loadEntitySections } from "@/classify/entity-description";
 import {
-  EMPTY_SECTION_NOTE, ENRICH_SECTION_LABELS, LIBRARY_PROSE_RULE_LINES, PROFILE_REFRESH_CHANGES_LINE, sectionAnswerSchema,
+  EMPTY_SECTION_NOTE, ENRICH_SECTION_LABELS, PROFILE_REFRESH_CHANGES_LINE, sectionAnswerSchema,
 } from "@/notes/prompts";
 import { OTHER_AREA } from "@/institutions/position-words";
 import { emptyOpenSectionKeys } from "@/classify/section-write";
@@ -40,8 +40,8 @@ import { yearStr } from "@/lib/year";
 import { fmtYmd } from "@/app/format-time";
 
 /** 기관 프로필 프롬프트 버전 — entity_revisions.passDVersion에 실린다(저자 AUTHOR_PROFILE_VERSION 동형).
- *  ip2(2026-12-02): 글 규율(2026-11-27 LIBRARY_PROSE_RULE_LINES) · 재료 표 머리 이름을 화면 말로 · 기관의 서재 논문 한 벌(계열). 상향은 프로필을
- *  다시 묻지 않는다. */
+ *  ip2(2026-12-02): '내 서재에서' 글 규율 줄 · 재료 표 머리 이름을 화면 말로 · 기관의 서재 논문 한 벌(계열). 상향은 프로필을
+ *  다시 묻지 않는다. 2026-12-06 멈춤(호출 종류 설계 §4): 프로필이 '내 서재에서'를 묻지 않아 그 규율 줄을 걷었다 — 값은 "ip2" 그대로다(올려도 다시 묻지 않는다). */
 export const INSTITUTION_PROFILE_VERSION = "ip2";
 /** 기존 기관 목록 상한(§5.3) — 이 수 이하면 기존 기관 전부를 싣는다(11-16 실DB 499곳 · 한 줄 평균 약 52자 — 전부 약 26KB). 넘으면 표기마다 이름이 닮은
  *  기존 기관과 상위가 될 기관(산하를 둔 기관)만 싣고 나머지는 수만 적는다. 옛 상한 200은 slug 순 앞 200곳만 실어 목록 밖 기관과 같은 이름의 새 기관을
@@ -138,7 +138,7 @@ async function buildPromotePrompt(db: Db, target: PromoteTarget): Promise<string
   ].join("\n\n");
 }
 
-/** 서재 논문·연도×영역 궤적·상위 저자·유입·유출(로컬 증거 — usage의 근거) — 프로필 프롬프트의 재료. */
+/** 서재 논문·연도×영역 궤적·상위 저자·유입·유출(로컬 증거 — 소개의 맥락) — 프로필 프롬프트의 재료. */
 async function libraryMaterial(db: Db, id: string) {
   // ② 결정론 스냅샷·궤적·서재 논문(T3). 앵커 로더는 1회 — 스냅샷(byYearArea)과 궤적이 같은 view를 본다(앵커 묶음).
   //    궤적 키는 anchorId(R17)라 프롬프트엔 **이름**으로 싣는다(uuid는 모델에게 뜻이 없다) — 앵커 밖 논문은 OTHER_AREA("그 밖의 영역" — 화면 말).
@@ -212,10 +212,10 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
   // ②③ 서재 논문·궤적·상위 저자·유입·유출.
   const { snap, lib, libBlock, trajBlock, topBlock, inboundBlock, outboundBlock } = await libraryMaterial(db, row.id);
 
-  // ④ 현재 절 2종 — prompts.ts 잠금 문법(저자 prompt.ts:89-100 동형).
+  // ④ 현재 절(소개 한 절) — prompts.ts 잠금 문법(저자 prompt.ts:89-100 동형).
   const sections = (await loadEntitySections(db, "institution", [row.id])).get(row.id) ?? {};
   const label = ENRICH_SECTION_LABELS.institution;
-  // 기관 프로필도 **영구 2절**이다(개념 층 §4 — 저자 prompt.ts 동형).
+  // 기관 프로필도 소개 한 절만 묻는다(개념 층 §4 · 2026-12-06 '내 서재에서' 멈춤 — 저자 prompt.ts 동형).
   const askKeys = PROMPT_SECTION_KEYS.institution;
   const openKeys = askKeys.filter((k) => sections[k]?.lockedAt == null);
   const lockedKeys = askKeys.filter((k) => sections[k]?.lockedAt != null);
@@ -255,8 +255,6 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
     [
       "## 규율",
       "- definition은 **공개 정보 범위**(설립·상위 조직·연구 분야·대표 그룹·공개 프로젝트)만. 개인의 연락처·사생활은 쓰지 마라.",
-      "- usage의 재료는 아래 서재 논문·해마다 영역·상위 저자·오간 사람이다.",
-      ...LIBRARY_PROSE_RULE_LINES,
       "- 문장마다 출처 유형을 괄호로 표기하라(홈페이지/위키/서재 논문). 근거 없는 서술은 쓰지 마라.",
       `- links 규율: kind는 ${INSTITUTION_LINK_KINDS.map((k) => `${k}(${LINK_KIND_LABEL[k]})`).join("·")} 중에서만. 실제로 확인한 URL만 담고 기억·관례로 URL을 만들지 마라(추측 URL 금지). 각 항목의 reason 필수 — reason 없는 항목은 버려진다.`,
       KOREAN_RULE_LINE,

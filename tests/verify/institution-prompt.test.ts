@@ -1,5 +1,4 @@
 // 기관 검증 프롬프트(기관 스펙 §5.3) — 호출 직전 DB 재독·네트워크 0. promote: raw 목록(층·편수)+기존 기관 목록(≤200). profile: 로컬 증거 표.
-import { LIBRARY_PROSE_RULE_LINES } from "@/notes/prompts";
 import { describe, it, expect, beforeEach } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
@@ -134,7 +133,7 @@ describe("buildInstitutionPrompt — promote", () => {
 });
 
 describe("buildInstitutionPrompt — initial/refresh", () => {
-  it("initial: 헤더(이름·상위·별칭)·서재 논문 연도별·궤적 표·상위 저자·유입/유출·절 2종(잠금 문법)·규율·스키마(changes 없음)", async () => {
+  it("initial: 헤더(이름·상위·별칭)·서재 논문 연도별·궤적 표·상위 저자·유입/유출·절 1종(소개 — 잠금 문법)·규율·스키마(changes 없음)", async () => {
     const g = await seedLibraryInstitution(db, "google", { name: "Google", papers: 0 });
     const a = await seedLibraryInstitution(db, "deepmind", { name: "Google DeepMind", papers: 3, over: { parentId: g.id } });
     await db.insert(institutionAliases).values([
@@ -145,21 +144,24 @@ describe("buildInstitutionPrompt — initial/refresh", () => {
     // 별칭 목록은 지금 쓰이는 표기만(§15.6) — 두 표기가 논문 소속·현재 소속으로 나온다.
     await seedAffiliatedPaper(db, "dm-aff", "DeepMind");
     await db.insert(authors).values({ name: "Cur", slug: "cur-gdm", currentAffiliation: "Google DeepMind" });
+    // 잠긴 소개 1 + 저장된 '내 서재에서' 1(묻지 않는 절 — 프롬프트에 오르지 않는다)
     await db.insert(entitySections).values([
       { entityKind: "institution", entityId: a.id, sectionKey: "definition", text: "사용자가 쓴 소개", actor: "user", lockedAt: t("2026-09-01T00:00:00Z") },
       { entityKind: "institution", entityId: a.id, sectionKey: "usage", text: "옛 궤적", actor: "llm" },
     ]);
     const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "initial"));
-    for (const s of ["Google DeepMind", "상위: Google", "DeepMind, Google DeepMind (지금 쓰이지 않는 옛 표기 1개 제외)", "deepmind-p0", "NeurIPS", "## 해마다 영역", "## 상위 저자", "## 오간 사람 — 다른 기관에서 옮겨 온 사람", "## 오간 사람 — 다른 기관으로 옮겨 간 사람", "[잠김]", "사용자가 쓴 소개", "잠긴 절(definition)은 출력에 넣지 마라", "옛 궤적"]) expect(p).toContain(s);
+    for (const s of ["Google DeepMind", "상위: Google", "DeepMind, Google DeepMind (지금 쓰이지 않는 옛 표기 1개 제외)", "deepmind-p0", "NeurIPS", "## 해마다 영역", "## 상위 저자", "## 오간 사람 — 다른 기관에서 옮겨 온 사람", "## 오간 사람 — 다른 기관으로 옮겨 간 사람", "[잠김]", "사용자가 쓴 소개", "잠긴 절(definition)은 출력에 넣지 마라"]) expect(p).toContain(s);
     expect(p).not.toContain("DeepMind Technologies (S2)");
     expect(p).toContain("어떤 곳인가"); // ENRICH_SECTION_LABELS.institution = INSTITUTION_SECTION_LABEL(T1) 단일 원천
-    expect(p).toContain('"usage": {"text": string, "reason": string} | "no_change"');
+    expect(p).toContain('"sections": {}'); // 묻는 절이 소개 하나뿐이고 잠겼으니 쓸 칸이 없다
     expect(p).not.toContain('"definition": {"text"');
     expect(p).toContain('"kind": "homepage|research|github"');
     for (const s of ["공개 정보 범위", "추측 URL 금지", "출처 유형", "한국어", "영어 고유명사"]) expect(p).toContain(s);
     expect(p).not.toContain('"changes"');
-    // 내 서재에서 글 규율 한 자리(2026-11-27) — 옛 규율 줄 "로컬 증거(서재 논문·궤적·저자·이동)"는 모델이 그 말을 글에 옮기게 했다.
-    for (const l of LIBRARY_PROSE_RULE_LINES) expect(p).toContain(l);
+    // 2026-12-06 멈춤 — '내 서재에서'(usage)는 묻지 않는다: 출력 칸 · 현재 절 표 · 글 규율 줄이 없고, 저장된 글도 재료로 싣지 않는다
+    // (서재 논문·해마다 영역·상위 저자·오간 사람 표는 소개의 맥락으로 남는다 — 위).
+    for (const gone of ['"usage"', "## usage", "3~5문장", "usage의 재료는", "옛 궤적"]) expect(p, gone).not.toContain(gone);
+    // 옛 규율 줄 "로컬 증거(서재 논문·궤적·저자·이동)"(2026-11-27에 걷었다)는 모델이 그 말을 글에 옮기게 했다.
     expect(p).not.toContain("로컬 증거(서재 논문·궤적·저자·이동)");
   });
   // 11-16 행위 변경 둘: ① 사람 수 = 상대 기관별 서로 다른 저자(전엔 이동 건수 — 같은 사람이 같은 쌍을 두 번 옮기면 2명)
@@ -212,6 +214,7 @@ describe("buildInstitutionPrompt — initial/refresh", () => {
     expect(p).toContain(`서재 신규 논문: ${third.title}`);
     expect(p).toContain("이전 소개 본문"); expect(p).toContain("2026-08-01");
     expect(p).toContain('"changes": [string]');
+    expect(p).toContain('"definition": {"text": string, "reason": string} | "no_change"'); // 글이 있는 소개는 본문 | no_change
     expect(INSTITUTION_PROFILE_VERSION).toBe("ip2"); // ip2(2026-12-02): 글 규율·재료 머리 화면 말·서재 논문 한 벌 — 상향은 프로필을 다시 묻지 않는다
   });
   it("궤적 줄은 앵커 **이름**으로 싣는다 — anchorId(uuid)·'residual' 키는 프롬프트에 없다(앵커 묶음)", async () => {

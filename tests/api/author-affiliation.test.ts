@@ -44,7 +44,7 @@ async function awaitingAuthor(db: TestDb) {
   await observeAuthorAffiliation(db, { authorId: a.id, raw: "OpenAI", validFrom: "2026-10-05", source: "author_verify", evidence: { revisionId: "old", reason: "겹침 3/3" } });
   const target = (await selectAuthorTargets(db, 50)).verify.find((t) => t.slug === slug)!;
   const r = await applyAuthorVerdict(db, target, {
-    mode: "refresh", sections: { definition: "no_change", usage: "no_change" }, changes: [], links: null,
+    mode: "refresh", sections: { definition: "no_change" }, changes: [], links: null,
     currentAffiliation: { name: "Google", url: PAGE_URL, quote: "I rejoined Google in 2024 as co-lead of Gemini", asOf: "2024" },
   }, { httpCheck: async () => true, s2AuthorExists: async () => true, fetchPage: fake({ [PAGE_URL]: PAGE }) });
   expect(r.affiliation).toBe("awaiting"); // 전제 — 인용이 페이지와 다르다(창 안 낱말도 모자라다)
@@ -174,7 +174,7 @@ describe("다시 찾기 — 갱신 요청 → 검증기 차례 → 그 회차가
 
     const target = (await selectAuthorTargets(db, 50)).verify.find((t) => t.authorId === a.id)!;
     const r = await applyAuthorVerdict(db, target, {
-      mode: "refresh", sections: { definition: "no_change", usage: "no_change" }, changes: [], links: null,
+      mode: "refresh", sections: { definition: "no_change" }, changes: [], links: null,
       currentAffiliation: { name: "Google", url: PAGE_URL, quote: "In 2024 I returned to Google", asOf: "2024" },
     }, { httpCheck: async () => true, s2AuthorExists: async () => true, fetchPage: fake({ [PAGE_URL]: PAGE }) });
     expect(r.affiliation).toBe("sourced");

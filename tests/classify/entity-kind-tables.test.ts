@@ -90,7 +90,7 @@ describe("ENTITY_KIND_TABLES.institution", () => {
 
 /**
  * 절 어휘(SECTION_KEYS)와 **묻는 절**(PROMPT_SECTION_KEYS)의 분리(개념 층 §4). 저자·기관 페이지는
- * 절이 4개가 되어도 프롬프트가 2절만 요구한다 — 분리가 없으면 SECTION_KEYS를 늘리는 순간 저자·기관
+ * 절이 4개가 되어도 프롬프트가 소개(definition) 한 절만 요구한다 — 분리가 없으면 SECTION_KEYS를 늘리는 순간 저자·기관
  * 검증기가 묻지도 않은 절을 매 회차 no_change로 적립한다(이력 오염 + 집계 붕괴).
  */
 describe("PROMPT_SECTION_KEYS", () => {
@@ -101,8 +101,8 @@ describe("PROMPT_SECTION_KEYS", () => {
     }
   });
 
-  it("저자·기관은 영구 2절(definition·usage) — 절 어휘가 늘어도 따라가지 않는다", () => {
-    expect([...PROFILE_SECTION_KEYS]).toEqual(["definition", "usage"]);
+  it("저자·기관 프로필은 소개 한 절만 묻는다(2026-12-06 '내 서재에서' 멈춤) — 절 어휘가 늘어도 따라가지 않는다", () => {
+    expect([...PROFILE_SECTION_KEYS]).toEqual(["definition"]);
     expect(PROMPT_SECTION_KEYS.author).toBe(PROFILE_SECTION_KEYS);
     expect(PROMPT_SECTION_KEYS.institution).toBe(PROFILE_SECTION_KEYS);
   });
@@ -120,10 +120,10 @@ describe("PROMPT_SECTION_KEYS", () => {
   });
 
   it("🔴 저자·기관은 그 확장을 따라가지 않는다 — 두 배열이 서로 다른 객체다", () => {
-    expect([...PROFILE_SECTION_KEYS]).toEqual(["definition", "usage"]);
+    expect([...PROFILE_SECTION_KEYS]).toEqual(["definition"]);
     expect(PROMPT_SECTION_KEYS.author).not.toBe(ENRICH_SECTION_KEYS);
     expect(PROMPT_SECTION_KEYS.institution).not.toBe(ENRICH_SECTION_KEYS);
     // 같은 배열을 두 자리에서 재사용하는 "단순화"가 들어오면 여기서 빨개진다 — 그 변경은 저자·기관
-    // 프롬프트에 역사·관련을 묻게 만들고, 그 절들은 매 회차 no_change 이력으로만 쌓인다.
+    // 프롬프트에 역사·쓰임·관련을 묻게 만들고, 그 절들은 매 회차 no_change 이력으로만 쌓인다.
   });
 });
