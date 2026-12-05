@@ -15,7 +15,7 @@ import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { Db } from "@/db/client";
 import { loadEntitySections } from "@/classify/entity-description";
 import {
-  EMPTY_SECTION_NOTE, ENRICH_SECTION_LABELS, PROFILE_REFRESH_CHANGES_LINE, sectionAnswerSchema,
+  EMPTY_SECTION_NOTE, ENRICH_SECTION_LABELS, PROFILE_REFRESH_CHANGES_LINE, SCREEN_WORDS_RULE_LINE, sectionAnswerSchema,
 } from "@/notes/prompts";
 import { emptyOpenSectionKeys } from "@/classify/section-write";
 import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
@@ -75,7 +75,8 @@ function snapRow(p: AuthorPaperSnap): string {
   return `- ${p.title} (${p.year ?? "연도 미상"}${p.venue ? ` · ${p.venue}` : ""}) · 인용 ${p.citationCount ?? "?"} · S2 ${p.s2Id}${p.arxivId ? ` · arXiv ${p.arxivId}` : ""}`;
 }
 
-/** 서재 논문 표(연도 asc → 제목 · 저자 순번 · 그 논문 첫 쪽 소속)와 서재 공저자 상위 — 프로필 프롬프트의 재료. */
+/** 서재 논문 표(연도 asc → 제목 · 저자 순번 · 논문에 적힌 소속)와 서재 공저자 상위 — 프로필 프롬프트의 재료. 줄의 이름표는 화면 말이다("논문에 적힌 소속" —
+ *  position-words.ts · 기관 스펙 §17.1): 모델이 재료의 이름표를 글에 옮기므로 내부 말("첫 쪽")을 이름표로 쓰지 않는다(SCREEN_WORDS_RULE_LINE). */
 async function libraryMaterial(db: Db, target: AuthorTarget) {
   const ids = target.libraryPaperIds;
   // 서재 논문 표(연도 asc → 제목) + position·affiliation(그 논문 첫 쪽에 이 저자로 적힌 첫 소속 — 기관 스펙 §15.1).
@@ -86,7 +87,7 @@ async function libraryMaterial(db: Db, target: AuthorTarget) {
     .where(inArray(papers.id, ids))
     .orderBy(sql`${papers.publicationDate} asc nulls last`, asc(papers.title));
   const libBlock = lib.length === 0 ? "(없음)" : lib.map((p, i) =>
-    `[${i + 1}] ${p.title?.trim() || "(제목 없음)"} (${yearStr(p.date) ?? "연도 미상"}${p.venue ? ` · ${p.venue}` : ""}) · 저자 순번 ${p.position + 1}${p.affiliation ? ` · 논문 첫 쪽 소속: ${p.affiliation}` : ""}${p.arxivId ? ` · arXiv ${p.arxivId}` : ""}`,
+    `[${i + 1}] ${p.title?.trim() || "(제목 없음)"} (${yearStr(p.date) ?? "연도 미상"}${p.venue ? ` · ${p.venue}` : ""}) · 저자 순번 ${p.position + 1}${p.affiliation ? ` · 논문에 적힌 소속: ${p.affiliation}` : ""}${p.arxivId ? ` · arXiv ${p.arxivId}` : ""}`,
   ).join("\n");
 
   // 서재 공저자 상위 5(공저 편수 desc → 이름 asc).
@@ -187,6 +188,7 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
       `- links 규율: kind는 ${AUTHOR_LINK_KINDS.map((k) => `${k}(${LINK_KIND_LABEL[k]})`).join("·")} 중에서만. 실제로 확인한 URL만 담고 기억·관례로 URL을 만들지 마라(추측 URL 금지). 각 항목의 reason에 "서재 논문 제목/소속과 어떻게 대응하는가"를 한국어 한 줄로 필수 기재 — reason 없는 항목은 버려진다. S2 프로필 링크는 넣지 마라(id에서 조립한다).`,
       ...AFFILIATION_RULE_LINES,
       KOREAN_RULE_LINE,
+      SCREEN_WORDS_RULE_LINE,
       ...(target.mode === "initial" ? [
         "- identity: 서재 논문·S2 프로필 논문 목록·겹침 k/N·소속을 대조하라. 같은 사람이면 confirmed. 다른 사람이면 mismatch이고 진짜 인물의 S2 author id를 웹에서 확인해 s2AuthorId에 적어라(못 찾으면 null). 확신이 없으면 ambiguous — 오판보다 보류가 낫다.",
         "- canonicalName은 정식 전체 표기(이니셜 축약·인코딩 잔재 정정). 성(姓)이 현 표시명과 다르면 채택되지 않는다.",

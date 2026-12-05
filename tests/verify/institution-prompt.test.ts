@@ -10,6 +10,7 @@ import { selectInstitutionTargets } from "@/verify/institution/select";
 import { linkAuthor, seedAffiliatedPaper, seedAuthorRow, seedInstitution, seedLibraryInstitution, seedPaper, seedPendingRaw } from "./institution-fixture";
 import { printed, seedPrintedFailed, seedPrintedRead } from "../institutions/printed-fixture";
 import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
+import { SCREEN_AVOID, SCREEN_WORDS_RULE, outsideRules, rulesOf } from "./screen-words";
 
 let db: TestDb;
 beforeEach(async () => { db = await createTestDb(); });
@@ -188,14 +189,14 @@ describe("buildInstitutionPrompt — initial/refresh", () => {
     expect(p).toContain("## 오간 사람 — 다른 기관으로 옮겨 간 사람\n- OpenAI: 2명(kim, lee)\n\n");
     expect(p).not.toContain("- Google Research: "); // 옛 규칙은 lee의 Research → Google을 Google의 유입으로 셌다
   });
-  it("서재 논문 줄 — via paper_byline·paper_org 링크는 저자 수(0명) 대신 원천을 적는다(§15.2 — 첫 쪽 바이라인 · 논문 단위 기관)", async () => {
+  it("서재 논문 줄 — via paper_byline·paper_org 링크는 저자 수(0명) 대신 원천을 적는다(§15.2 — 저자 표시 없이 적힌 기관 · 논문 단위 기관)", async () => {
     const a = await seedLibraryInstitution(db, "qwen-team", { name: "Qwen Team", papers: 3 });
     await db.update(paperInstitutions).set({ via: "paper_byline", authorCount: 0 }).where(eq(paperInstitutions.paperId, a.paperIds[0]));
     await db.update(paperInstitutions).set({ via: "paper_org", authorCount: 0 }).where(eq(paperInstitutions.paperId, a.paperIds[1]));
     const [byline] = await db.select({ title: papers.title }).from(papers).where(eq(papers.id, a.paperIds[0]));
     const [org] = await db.select({ title: papers.title }).from(papers).where(eq(papers.id, a.paperIds[1]));
     const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "initial"));
-    expect(p).toMatch(new RegExp(`${byline.title}[^\\n]* · 첫 쪽 바이라인\\(저자 표시 없음\\)`));
+    expect(p).toMatch(new RegExp(`${byline.title}[^\\n]* · 논문에 저자 표시 없이 적힌 기관`)); // 화면 말(기관 스펙 §17.1 — 옛 "첫 쪽 바이라인(저자 표시 없음)"은 내부 말)
     expect(p).toMatch(new RegExp(`${org.title}[^\\n]* · 논문 단위 기관\\(서재 기록\\)`));
     expect(p).not.toContain("소속 저자 0명");
     expect(p).toContain("소속 저자 1명"); // 나머지 한 편(author_affiliation)은 그대로
@@ -235,5 +236,35 @@ describe("buildInstitutionPrompt — initial/refresh", () => {
     await seedLibraryInstitution(db, "lab", { papers: 3 }); // 앵커가 없다 — 논문마다 앵커 밖
     const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "initial"));
     expect(p).toContain("- 2020: 그 밖의 영역 1");
+  });
+});
+
+// ── 소개 글의 화면 말(기관 스펙 §17.1 규칙 3 — 아홉 말·규율 줄은 ./screen-words.ts에 글자 그대로 · 저자 프롬프트의 같은 핀은 author-prompt.test.ts) ───
+// 2026-12-06 멈춤이 '내 서재에서' 글 규율 줄을 지우며 잃은 "화면에 쓰지 않는 말" 줄을 되살린 것과, 프롬프트 스스로 재료의 머리·이름표에 그 말을 쓰지 않는 것을 핀한다.
+describe("buildInstitutionPrompt — 소개 글의 화면 말(기관 스펙 §17.1 규칙 3)", () => {
+  async function bothModes() {
+    // 서재 논문 줄 셋 — 저자 소속 · 저자 표시 없이 적힌 기관(paper_byline) · 논문 단위 기관(paper_org): 줄마다 근거 말이 붙는다.
+    const a = await seedLibraryInstitution(db, "qwen-team", { name: "Qwen Team", papers: 3 });
+    await db.update(paperInstitutions).set({ via: "paper_byline", authorCount: 0 }).where(eq(paperInstitutions.paperId, a.paperIds[0]));
+    await db.update(paperInstitutions).set({ via: "paper_org", authorCount: 0 }).where(eq(paperInstitutions.paperId, a.paperIds[1]));
+    const b = await seedLibraryInstitution(db, "meta", { name: "Meta AI", papers: 3, over: { profileCheckedAt: t("2026-09-01T00:00:00Z"), profileRefreshRequestedAt: t("2026-09-05T00:00:00Z") } });
+    const initial = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "initial" && x.slug === "qwen-team"));
+    const refresh = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "refresh" && x.slug === b.slug));
+    expect(initial).not.toContain('"changes"'); // 두 모드가 정말 갈렸는지
+    expect(refresh).toContain('"changes"');
+    return { initial, refresh };
+  }
+
+  it("initial · refresh 모두 규율에 '화면에 쓰지 않는 말' 줄이 선다 — 아홉 말 그대로", async () => {
+    const { initial, refresh } = await bothModes();
+    for (const p of [initial, refresh]) expect(rulesOf(p)).toContain(SCREEN_WORDS_RULE);
+  });
+
+  it("규율 밖(머리 · 재료 이름표 · 재료 줄 · 현재 절)에는 아홉 말이 하나도 없다 — 저자 표시 없이 적힌 기관의 줄 근거도(옛 '첫 쪽 바이라인')", async () => {
+    const { initial, refresh } = await bothModes();
+    for (const p of [initial, refresh]) {
+      for (const w of SCREEN_AVOID) expect(outsideRules(p), w).not.toContain(w);
+    }
+    expect(initial).toContain("· 논문에 저자 표시 없이 적힌 기관"); // 그 줄이 정말 실렸다(위 검사가 빈손으로 지나지 않게)
   });
 });

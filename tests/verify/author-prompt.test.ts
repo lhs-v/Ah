@@ -7,6 +7,7 @@ import { AFFILIATION_RULE_LINES, AFFILIATION_SCHEMA, buildAffiliationPrompt, bui
 import { selectAuthorTargets } from "@/verify/author/select";
 import { observeAuthorAffiliation } from "@/institutions/relations";
 import { seedAuthor, snapshotHitting, snapshotOf, snapPaper } from "./author-fixture";
+import { SCREEN_AVOID, SCREEN_WORDS_RULE, outsideRules, rulesOf } from "./screen-words";
 
 let db: TestDb;
 beforeEach(async () => { db = await createTestDb(); });
@@ -35,11 +36,11 @@ describe("buildAuthorPrompt", () => {
     const p = await buildAuthorPrompt(db, await targetOf("i-sutskever"));
     for (const s of ["i-sutskever-p0", "NeurIPS", "Uni X", "Co Author", "I. Sutskever", "Sutskever, I.", "OpenAI", "https://example.org/ilya", "Top Cited One", "Outside Paper"]) expect(p).toContain(s);
     // 소속 세 출처(기관 스펙 §15.1) — 논문 첫 쪽(그 논문 당시) · S2 프로필(날짜 없음 — 근거가 아님) · LLM 확인 현 소속. 옛 층 번호는 없다.
-    expect(p).toContain("· 논문 첫 쪽 소속: Uni X");
+    expect(p).toContain("· 논문에 적힌 소속: Uni X");
     expect(p).toContain("- S2 프로필 소속(저자가 S2에 적은 값 · 날짜 없음 — 논문 당시·현재 소속의 근거가 아님): OpenAI · S2 홈페이지: https://example.org/ilya");
     // 현 소속 줄 = 지금 값 + 출처(관찰 근거) — 출처 없는 값은 "다시 확인할 값"으로(저자 스펙 §16).
     expect(p).toContain("- 현 소속: SSI — **출처 없음**");
-    for (const old of ["2층", "1층", "논문 표기 소속", "현 소속(LLM 확인)"]) expect(p).not.toContain(old);
+    for (const old of ["2층", "1층", "논문 표기 소속", "현 소속(LLM 확인)", "논문 첫 쪽 소속"]) expect(p).not.toContain(old);
     expect(p).toContain("겹침 0/3");
     expect(p).toContain("**오해소 의심**");
     expect(p).toContain("이니셜형 표시명");
@@ -107,6 +108,37 @@ describe("buildAuthorPrompt", () => {
     // passDVersion에 실린다(상향은 프로필을 다시 묻지 않는다). 2026-12-06 멈춤 — 호출 종류 설계 §4: 프로필이 '내 서재에서'를 묻지 않아
     // 글 규율 줄은 걷었다(src 주석과 같다) — 값은 "ap3" 그대로다.
     expect(AUTHOR_PROFILE_VERSION).toBe("ap3");
+  });
+});
+
+// ── 소개 글의 화면 말(기관 스펙 §17.1 규칙 3 — 아홉 말·규율 줄은 ./screen-words.ts에 글자 그대로) ───────────────────────────────
+// 2026-12-06 멈춤이 '내 서재에서' 글 규율 줄을 지우며 잃은 "화면에 쓰지 않는 말" 줄을 되살린 것과, 프롬프트 스스로 재료의 머리·이름표에 그 말을 쓰지 않는 것을 핀한다.
+describe("buildAuthorPrompt — 소개 글의 화면 말(기관 스펙 §17.1 규칙 3)", () => {
+  async function bothModes() {
+    await seedAuthor(db, "fresh", { papers: 3, over: { profileSnapshot: snapshotHitting("fresh", 1) } }); // 소개가 비어 있다 — 열린 칸
+    const refreshSnap = snapshotOf({ citationCount: 1412, topCited: [snapPaper({ s2Id: "new-1", title: "Brand New Paper" })] });
+    await seedAuthor(db, "again", { papers: 3, over: {
+      identityCheckedAt: t("2026-09-01T00:00:00Z"), profileRefreshRequestedAt: t("2026-09-05T00:00:00Z"),
+      profileSnapshot: refreshSnap, profileSnapshotAtRefresh: snapshotOf({ citationCount: 1000 }),
+    } });
+    const initial = await buildAuthorPrompt(db, await targetOf("fresh"));
+    const refresh = await buildAuthorPrompt(db, await targetOf("again"));
+    expect(initial).toContain('"identity"'); // 두 모드가 정말 갈렸는지
+    expect(refresh).toContain('"changes"');
+    return { initial, refresh };
+  }
+
+  it("initial · refresh 모두 규율에 '화면에 쓰지 않는 말' 줄이 선다 — 아홉 말 그대로", async () => {
+    const { initial, refresh } = await bothModes();
+    for (const p of [initial, refresh]) expect(rulesOf(p)).toContain(SCREEN_WORDS_RULE);
+  });
+
+  it("규율 밖(머리 · 재료 이름표 · 재료 줄 · 현재 절)에는 아홉 말이 하나도 없다 — 모델이 재료 표의 머리 이름을 글에 옮겼다(2026-11-27 실측)", async () => {
+    const { initial, refresh } = await bothModes();
+    for (const p of [initial, refresh]) {
+      for (const w of SCREEN_AVOID) expect(outsideRules(p), w).not.toContain(w);
+      expect(p).toContain("· 논문에 적힌 소속: Uni X"); // 첫 논문의 소속 줄이 정말 실렸다(위 검사가 빈손으로 지나지 않게) — 이 줄의 이름표가 옛 "논문 첫 쪽 소속"이었다
+    }
   });
 });
 

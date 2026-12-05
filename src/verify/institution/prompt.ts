@@ -21,7 +21,7 @@ import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { Db } from "@/db/client";
 import { loadEntitySections } from "@/classify/entity-description";
 import {
-  EMPTY_SECTION_NOTE, ENRICH_SECTION_LABELS, PROFILE_REFRESH_CHANGES_LINE, sectionAnswerSchema,
+  EMPTY_SECTION_NOTE, ENRICH_SECTION_LABELS, PROFILE_REFRESH_CHANGES_LINE, SCREEN_WORDS_RULE_LINE, sectionAnswerSchema,
 } from "@/notes/prompts";
 import { OTHER_AREA } from "@/institutions/position-words";
 import { emptyOpenSectionKeys } from "@/classify/section-write";
@@ -64,9 +64,10 @@ const LAYER_NOTE: Record<InstitutionAliasLayer, string> = {
   current_affiliation: "저자 검증(LLM)이 확인한 그 저자의 현 소속",
 };
 
-/** 서재 논문 줄의 링크 근거 — paper_org·paper_byline 링크는 author_count가 0이라 저자 수 대신 원천을 적는다(§15.2). */
+/** 서재 논문 줄의 링크 근거 — paper_org·paper_byline 링크는 author_count가 0이라 저자 수 대신 원천을 적는다(§15.2). 말은 화면 말이다(position-words.ts bylineText ·
+ *  기관 스펙 §17.1 — "첫 쪽 바이라인"은 내부 말): 모델이 재료의 근거 말을 글에 옮기므로 프롬프트가 먼저 쓰지 않는다(SCREEN_WORDS_RULE_LINE). */
 const viaNote = (via: PaperInstitutionVia, authorCount: number): string =>
-  via === "paper_org" ? "논문 단위 기관(서재 기록)" : via === "paper_byline" ? "첫 쪽 바이라인(저자 표시 없음)" : `소속 저자 ${authorCount}명`;
+  via === "paper_org" ? "논문 단위 기관(서재 기록)" : via === "paper_byline" ? "논문에 저자 표시 없이 적힌 기관" : `소속 저자 ${authorCount}명`;
 
 /** 절 글의 언어 규율 — 프로필 프롬프트가 쓰는 줄. */
 const KOREAN_RULE_LINE = "- 한국어 문장으로 쓰되 영어 고유명사(기관·논문 제목·인명)는 보존하라.";
@@ -258,6 +259,7 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
       "- 문장마다 출처 유형을 괄호로 표기하라(홈페이지/위키/서재 논문). 근거 없는 서술은 쓰지 마라.",
       `- links 규율: kind는 ${INSTITUTION_LINK_KINDS.map((k) => `${k}(${LINK_KIND_LABEL[k]})`).join("·")} 중에서만. 실제로 확인한 URL만 담고 기억·관례로 URL을 만들지 마라(추측 URL 금지). 각 항목의 reason 필수 — reason 없는 항목은 버려진다.`,
       KOREAN_RULE_LINE,
+      SCREEN_WORDS_RULE_LINE,
       ...(target.mode === "refresh" ? [PROFILE_REFRESH_CHANGES_LINE] : []),
       ...(lockedKeys.length > 0 ? [`- 잠긴 절(${lockedKeys.join(", ")})은 출력에 넣지 마라 — 넣어도 버려진다.`] : []),
     ].join("\n"),
