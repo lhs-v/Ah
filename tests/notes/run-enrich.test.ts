@@ -698,8 +698,8 @@ describe("EnrichTally", () => {
     expect(t.failedD).toBe(1);
   });
 
-  // 무료 정합 검사: 여섯 칸의 합은 언제나 절 개수다(잠긴 절도 skippedLocked로 센다).
-  it("여섯 칸의 합이 절 개수와 다르면 불일치로 센다 — 인입이 절을 흘렸다는 신호", () => {
+  // 무료 정합 검사: 일곱 칸의 합은 언제나 절 개수다(잠긴 절도 skippedLocked로 센다).
+  it("일곱 칸의 합이 절 개수와 다르면 불일치로 센다 — 인입이 절을 흘렸다는 신호", () => {
     const short = { created: 0, updated: 0, noChange: 0, notFound: 0, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null };
     expect(addEnrichResult(emptyEnrichTally(1), short).dSectionSumMismatch).toBe(1);
     expect(addEnrichResult(emptyEnrichTally(1), ok).dSectionSumMismatch).toBe(0);

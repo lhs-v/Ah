@@ -202,7 +202,7 @@ export function isPeriodicKind(k: EntityKind): k is PeriodicKind {
  * kind별 **묻는 절**. `SECTION_KEYS`(절 어휘 전량 — schema.ts)와 갈라진 이유는 하나다: 개념 페이지가
  * 4절 위키가 되어도(개념 층 §4) 저자·기관 프롬프트는 소개 한 절만 요구한다. 그 차이를 표로 세우지 않으면
  * 어휘를 늘리는 순간 **모든** 프롬프트·게이트가 따라 넓어진다 — 저자 검증기가 묻지도 않은 history·usage·
- * related를 매 회차 no_change로 적립하고(이력 오염), applySectionProposals의 여섯 칸 합이 깨진다.
+ * related를 매 회차 no_change로 적립하고(이력 오염), applySectionProposals의 일곱 칸 합이 깨진다.
  *
  * 소비처(전부 "묻는 절"의 뜻이다): buildEnrichPrompt(notes/prompts.ts) · ingestEnrich의 제안 부분집합 ·
  * allSectionsLocked(enrich-targets.ts) · addEnrichResult(run-enrich.ts) · V 저자·기관 프롬프트·파서 4곳.

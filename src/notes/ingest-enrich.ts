@@ -72,15 +72,15 @@ export function enrichAnswerProblem(raw: string, kind: EntityKind, emptyKeys: re
 }
 
 /**
- * 인입 결과 = 절 여섯 칸(`SectionWriteTally` — classify/section-write.ts. 여섯 칸의 뜻·"합치지 말 것"
+ * 인입 결과 = 절 일곱 칸(`SectionWriteTally` — classify/section-write.ts. 일곱 칸의 뜻·"합치지 말 것"
  * 규율은 그 타입 도크) + benchmark 카드 결과. 교차 타입인 이유: 러너 집계(run-enrich.ts `addEnrichResult`)와
- * job_runs.summary 키가 여섯 칸 이름에 묶여 있어, 절 쓰기가 공용 함수로 나가도 이 형상은 바이트 불변이어야
+ * job_runs.summary 키가 일곱 칸 이름에 묶여 있어, 절 쓰기가 공용 함수로 나가도 이 형상은 바이트 불변이어야
  * 한다 — 이름을 두 벌로 두면 한쪽만 바뀐다.
  */
 export type IngestEnrichResult = SectionWriteTally & {
   /**
    * benchmark 전용 links·hfId 인입 결과(Task 5) — benchmark가 아니면 null(runEnrich는 links·hfId를 **묻지 않은** 벤치마크
-   * 회차도 null로 돌려준다 — run-enrich.ts benchmarkNeedsLinkSearch). 절 여섯 칸(단위: 절)과
+   * 회차도 null로 돌려준다 — run-enrich.ts benchmarkNeedsLinkSearch). 절 일곱 칸(단위: 절)과
    * 합산되지 않고 `EnrichTally`에도 안 올라간다(job_runs.summary의 키 집합은 계약이라 가볍게 못 늘린다
    * — NoteRunSummary satisfies) — 소비처는 러너 로그 한 줄(`enrichDoneLine`)이다.
    * `hfIdConflict` = 다른 벤치마크가 이미 그 hfId를 갖고 있어 **그 필드만 포기**했다(아래 판정부의

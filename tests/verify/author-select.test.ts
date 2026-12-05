@@ -1,4 +1,4 @@
-// 저자 검증기 선별(스펙 §4.2) — 순수 읽기 3버킷. auto 2버킷은 항상 []. verify 버킷 = 갱신 → 교정 후속 → 최초.
+// 저자 검증기 선별(스펙 §4.2 · §16.6) — 순수 읽기. auto 2버킷은 항상 []. verify 버킷 = 갱신 → 교정 후속 → 최초 → 지금 소속 다시 찾기(넷째는 아래 "지금 소속 다시 찾기" describe).
 import { describe, it, expect, beforeEach } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
@@ -10,7 +10,7 @@ let db: TestDb;
 beforeEach(async () => { db = await createTestDb(); });
 const t = (iso: string) => new Date(iso);
 
-describe("selectAuthorTargets — 3버킷·결정론", () => {
+describe("selectAuthorTargets — 갱신·교정 후속·최초 버킷·결정론", () => {
   it("버킷 순서: 갱신(requested asc) → 교정 후속(slug asc) → 최초(편수 desc→slug asc) · mode · auto []", async () => {
     // 최초: 편수 desc → slug asc(코드유닛). b-first(4편)가 a-second(3편)보다 앞, 동률은 slug.
     await seedAuthor(db, "b-first", { papers: 4, over: { profileSnapshot: snapshotOf() } });

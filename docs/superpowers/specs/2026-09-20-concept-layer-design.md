@@ -57,7 +57,7 @@ isNew 개념 제안 p(파서·dedup 강등 뒤)에 대해 순서대로:
 - 개념 페이지 "변경 이력"은 `loadEntityHistory`(절 이력)와 `method_revisions`를 **한 타임라인으로 병합**(`src/curate/history.ts` `loadConceptTimeline`) — 행 형태 `{at, kind: "section"|"curate", label, actor, reason, revertable}`; 병합된 `from`의 페이지(`status=merged`)는 `merged_into_id`의 slug로 `redirect`(현행은 notFound).
 
 ## §4 개념 페이지 = 위키(`src/app/concepts/[slug]/page.tsx`)
-순서: ① 헤더(이름·별칭·계보 한 줄·"이 논문에서만" 배지) ② 절 4개(`SECTION_KEYS`에 `"history"`, `"related"` 추가 — 다섯 kind 공용이라 `SECTION_LABEL_BY_KIND`·프롬프트 표에 저자·기관 라벨도 추가하되 그 kind의 프롬프트는 2절만 요구(비어 있으면 렌더 안 함)) — method·task·benchmark 프롬프트(`ENRICH_SECTION_LABELS` · 화면 `SECTION_LABEL_BY_KIND`)를 4절로: `definition`(정의·핵심 아이디어) · `history`(역사와 변형 — 처음 논문에서 최근까지, 서재 밖 맥락 허용·인용 표기) · `usage`(서재에서의 쓰임) · `related`(관련 개념과 차이 — 서재 개념 slug만 링크) ③ 계보 블록 ④ 사용 타임라인(현행) ⑤ 관련 개념(임베딩 이웃 상위 5, 유사도 표기) ⑥ 변경 이력(병합 타임라인, [되돌리기]). 도입 논문(CWC) 블록은 계보에 흡수.
+순서: ① 헤더(이름·별칭·계보 한 줄·"이 논문에서만" 배지) ② 절 4개(`SECTION_KEYS`에 `"history"`, `"related"` 추가 — 다섯 kind 공용이라 `SECTION_LABEL_BY_KIND`·프롬프트 표에 저자·기관 라벨도 추가하되 그 kind의 프롬프트는 2절만 요구(비어 있으면 렌더 안 함 — 2026-12-06 멈춤 — 호출 종류 설계 §4부터는 소개 1절만)) — method·task·benchmark 프롬프트(`ENRICH_SECTION_LABELS` · 화면 `SECTION_LABEL_BY_KIND`)를 4절로: `definition`(정의·핵심 아이디어) · `history`(역사와 변형 — 처음 논문에서 최근까지, 서재 밖 맥락 허용·인용 표기) · `usage`(서재에서의 쓰임) · `related`(관련 개념과 차이 — 서재 개념 slug만 링크) ③ 계보 블록 ④ 사용 타임라인(현행) ⑤ 관련 개념(임베딩 이웃 상위 5, 유사도 표기) ⑥ 변경 이력(병합 타임라인, [되돌리기]). 도입 논문(CWC) 블록은 계보에 흡수.
 - enrich 트리거 보강: 개념이 **새로 생기거나 링크가 3편에 도달**하면 다음 배치 틱 대상 우선(`enrich` 대상 정렬에 `pending_first` — 절 없는 개념 우선). 주기 재보강(1주)은 그대로.
 - `/concepts` 목록: 단일 논문 개념 필터 토글·큐레이터 제안 수 배지.
 

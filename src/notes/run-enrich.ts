@@ -233,7 +233,7 @@ export async function runEnrich(db: Db, target: EnrichTarget, deps: EnrichDeps):
 /**
  * 회차 합계 — `job_runs.summary`에 그대로 실린다(키 이름이 계약이라 `NoteRunSummary`가 잡는다).
  *
- * `ingestEnrich`의 여섯 칸을 **합치지 않는 것**이 여기의 규율이다. 특히 `dUnparsed`(형식 고장)와
+ * `ingestEnrich`의 일곱 칸을 **합치지 않는 것**이 여기의 규율이다. 특히 `dUnparsed`(형식 고장)와
  * `dIdentical`(설계 §9 경보 — "매번 뭐라도 쓴다")은 뜻이 정반대라 한 숫자로 뭉개면 전면 고장이
  * "거절 100%"라는 건강한 숫자로 읽힌다. 실패도 논문(`failed`)과 단위가 달라 따로 센다.
  */
@@ -253,7 +253,7 @@ export type EnrichTally = {
    *  검증 잡의 vUnparsed와 같은 자리다 — 판정 없음 ≠ 실패라 회차는 ok, 러너가 그 종을 잠시 건너뛴다(단위 억제). doneD에 들지 않는다. */
   dUnanswered: number;
   /**
-   * 여섯 칸의 합이 절 개수와 어긋난 종수 = 인입이 절을 조용히 흘렸다는 뜻. 지금은 도달 불가지만
+   * 일곱 칸의 합이 절 개수와 어긋난 종수 = 인입이 절을 조용히 흘렸다는 뜻. 지금은 도달 불가지만
    * (인입이 절마다 정확히 한 칸을 올린다) 크로스모듈 계약의 값싼 감시로 둔다.
    */
   dSectionSumMismatch: number;

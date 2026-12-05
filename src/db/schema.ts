@@ -342,7 +342,7 @@ export const authors = pgTable("authors", {
   // **최초 회차 수렴 마커** — 어느 판정이든 apply의 첫 문장(가드 UPDATE)이 세운다(무한 재선정 차단, §4.7).
   // 되돌리기도 이 값을 **유지**한다(자동 재교정 루프 차단) — 다시 null로 만드는 것은 재검증 API뿐.
   identityCheckedAt: timestamp("identity_checked_at"),
-  // 재시도 상한 카운터 — 못 읽은 답(parse 실패)마다 +1(Verifier.noteAttempt 훅 · 규칙은 verify/attempt.ts), select 세 버킷 술어가 < 3.
+  // 재시도 상한 카운터 — 못 읽은 답(parse 실패)마다 +1(Verifier.noteAttempt 훅 · 규칙은 verify/attempt.ts), select의 모든 버킷 술어가 < 3.
   // 버튼(갱신·재검증)이 0으로 리셋한다. 호출 실패·apply 예외는 세지 않는다(저자 탓이 아니다 — 재시도 빈도는 러너의 단위 억제가 묶는다).
   verifyAttempts: integer("verify_attempts").notNull().default(0),
   // 버튼 플래그(F-2 관례 — 웹은 DB만 세운다 + 잡 수동 요청 verify.author): refresh API가 now()로 세우고
@@ -360,7 +360,7 @@ export const authors = pgTable("authors", {
   // 기준. 결정 5: 기준은 "직전 주간"이 아니라 "마지막 갱신 이후"다. refresh 가드 UPDATE가 profile_snapshot을 복사.
   profileSnapshotAtRefresh: jsonb("profile_snapshot_at_refresh").$type<AuthorProfileSnapshot>(),
 }, (t) => [
-  // V 저자 select의 세 버킷 술어(§4.2)가 두 마커로 갈린다 — 갱신(requested NOT NULL)·최초(checked NULL).
+  // V 저자 select의 버킷 술어(§4.2)가 두 마커로 갈린다 — 갱신(requested NOT NULL)·최초(checked NULL).
   index("authors_verify_queue_idx").on(t.identityCheckedAt, t.profileRefreshRequestedAt),
   // 정본으로 합쳐진 행 찾기(다른 표기 캐시의 원천 · 되돌리기).
   index("authors_merged_into_idx").on(t.mergedIntoId),

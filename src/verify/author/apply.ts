@@ -168,7 +168,7 @@ function normalizeName(row: AuthorRow, canonicalName: string | null, llmAliases:
 export async function noteAuthorAttempt(db: Db, target: AuthorTarget, cause: AttemptCause): Promise<void> {
   // 호출 실패(공급자 오류·로그인 만료·apply 예외)는 저자 탓이 아니라 시도를 태우지 않는다 — 못 읽은 답만 센다(규칙 한 벌 — verify/attempt.ts).
   if (!countsAsAttempt(cause)) return;
-  // 롤백된 트랜잭션 밖 단일 문장(§4.7) — 세 버킷 술어 verify_attempts < 3이 기아를 끝낸다.
+  // 롤백된 트랜잭션 밖 단일 문장(§4.7) — 모든 select 버킷 술어의 verify_attempts < 3이 기아를 끝낸다.
   await db.update(authors).set({ verifyAttempts: sql`${authors.verifyAttempts} + 1` }).where(eq(authors.id, target.authorId));
 }
 

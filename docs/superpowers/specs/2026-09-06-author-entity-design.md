@@ -134,7 +134,7 @@ refresh는 절 제안 reason 앞에 러너가 **결정론 diff 요약을 접두*
 
 벤치마크의 카드 status 전이 자리를 **authors 행 전이**가 맡는다: 어느 판정이든 가드 UPDATE가 `identity_checked_at`을 세우고(최초 버킷 탈락), refresh는 requested를 내리고 AtRefresh를 채운다(갱신·후속 버킷 탈락). 절 전부 잠김·links 0·no_change여도 마커는 선다(무한 재선정형 원천 차단).
 
-Verifier 계약에 **옵셔널 훅** `noteAttempt?(db, target, cause: 'unparsed'|'failed')` 추가 — 러너가 `run-verify.ts:234-238`(parse null 갈래)·`:242-245`(catch) 둘 다에서 try로 감싸 호출(벤치마크 미구현 = 무동작·바이트 불변). 저자 구현 = `UPDATE authors SET verify_attempts = verify_attempts + 1`(롤백된 트랜잭션 밖 단일 문장). 세 버킷 술어가 `verify_attempts < 3`이라 3회차에서 기아가 끝난다; 페이지 배지 "자동 처리 3회 실패 — 갱신/재검증 버튼으로 재시도"(버튼이 0으로 리셋). 예외도 세는 이유: 영구 실패(데이터 결함) 저자 1명이 매 틱 예산 1을 영원히 먹는 것을 막는다.
+Verifier 계약에 **옵셔널 훅** `noteAttempt?(db, target, cause: 'unparsed'|'failed')` 추가 — 러너가 `run-verify.ts:234-238`(parse null 갈래)·`:242-245`(catch) 둘 다에서 try로 감싸 호출(벤치마크 미구현 = 무동작·바이트 불변). 저자 구현 = `UPDATE authors SET verify_attempts = verify_attempts + 1`(롤백된 트랜잭션 밖 단일 문장). 세 버킷 술어가 `verify_attempts < 3`이라(2026-11-24 §16.6의 버킷 4가 더해져 지금은 네 버킷 공통) 3회차에서 기아가 끝난다; 페이지 배지 "자동 처리 3회 실패 — 갱신/재검증 버튼으로 재시도"(버튼이 0으로 리셋). 예외도 세는 이유: 영구 실패(데이터 결함) 저자 1명이 매 틱 예산 1을 영원히 먹는 것을 막는다.
 
 `AUTHOR_PROFILE_VERSION` 상향은 자동 재큐잉을 만들지 않는다(결정 5) — 다음 refresh 프롬프트에만 반영.
 
@@ -318,7 +318,7 @@ F-2 플래그 관례(`status/page.tsx:109-110` 채택 사유 그대로): 클라 
 | §9 ⑥ 저자 순번 | "1저자/교신/공저" | **1저자/말미/공저** — paper_authors에 교신 표지가 없어 없는 사실을 라벨로 만들지 않는다. (D13) |
 | §10 K 수출 목록 | (computeOverlap 없음) | + `computeOverlap`(E lens-queries authorDetail 수입 — 화면 k/N과 검증기 evidence 단일 원천). (D15) |
 | §12 운영 순서 | "사이클 종료: migrate" | 0045 적용 = **T1 커밋 직후, dev 정지 상태**(T1이 slug 부여를 선취). (D8) |
-| §4.5 공용 절 쓰기 시그니처 | proposals 전체 Record | `SectionProposals = Partial<…>` — 키 부재 = 그 절 무접촉(ambiguous 갈래는 usage만 넘겼다 · 2026-12-06 멈춤 — 호출 종류 설계 §4: 지금은 그 갈래가 절 저장을 부르지 않고, Partial은 소개 한 절만 넘기는 프로필 회차가 쓴다). `SectionWriteTally` 6칸(unparsed 포함). (D5·D17) |
+| §4.5 공용 절 쓰기 시그니처 | proposals 전체 Record | `SectionProposals = Partial<…>` — 키 부재 = 그 절 무접촉(ambiguous 갈래는 usage만 넘겼다 · 2026-12-06 멈춤 — 호출 종류 설계 §4: 지금은 그 갈래가 절 저장을 부르지 않고, Partial은 소개 한 절만 넘기는 프로필 회차가 쓴다). `SectionWriteTally` 6칸(unparsed 포함 — 2026-12-02 `notFound`가 더해 7칸). (D5·D17) |
 | §4.2 버킷 2(교정 후속) 술어 | `identity_verdict='corrected' ∧ profile_snapshot IS NOT NULL ∧ profile_snapshot_at_refresh IS NULL ∧ verify_attempts<3` | + **`identity_checked_at IS NOT NULL`** — apply의 refresh 가드와 정합. 재검증 API가 checked_at을 내린 corrected 저자는 버킷 3(initial)이 잡는다(T5 리뷰 실측: 없으면 select→refresh→가드 0행→failed 3회→영구 탈락). |
 | §5.1 mismatch+후보 통과 시 저장 | "name/aliases 정규화 … identity_verdict='corrected' … 이 회차엔 절·links를 쓰지 않는다" | **current_affiliation도 쓰지 않는다** — 정체성이 틀린 재료로 뽑은 LLM 소속은 다음 refresh 회차의 몫(절·links 무쓰기 원칙과 일관). |
 
@@ -521,7 +521,7 @@ awaiting ∧ 닫힘 없음 — 2026-11-24, 인박스 소속 카드 27건) 중 �
 ### 17.6 소비처 — 합쳐진 행
 - 논문 행으로 읽는 곳은 그대로 맞다(행이 옮겨졌다): 자리 한 벌의 칸·기관 저자 표(author-counts)·지도·허브·목록·Top·수확 대상·인용 재구축. 관찰은 옮겨져 현 소속
   캐시가 정본에 선다.
-- 합쳐진 행을 직접 빼는 곳: 자리 한 벌의 저자 목록과 "같은 이름 행" 셈(positions.ts) · 검증기 버킷 셋(select.ts) · 인박스 신원·소속 술어 · 스포트라이트 저자
+- 합쳐진 행을 직접 빼는 곳: 자리 한 벌의 저자 목록과 "같은 이름 행" 셈(positions.ts) · 검증기 버킷 전부(select.ts) · 인박스 신원·소속 술어 · 스포트라이트 저자
   소개·교정 · 저자 API(404)·재검증. 흡수된 행에 남는 것(되돌리기가 그대로 돌려받는다): 정체성 원장·절과 이력·지표·스냅샷·스포트라이트 기준선·방문 수.
 - 위험: 합친 뒤 S2가 두 id를 한 논문에 함께 적으면(같은 사람이 아니었다는 뜻) 저자 행 교체가 첫 자리만 남기고 경고를 찍는다 — 되돌리기는 인박스·API로.
   정본의 S2 스냅샷에는 흡수된 S2 id의 논문이 없어 겹침 k/N이 낮아진다(검증기 프롬프트에 보인다).

@@ -136,7 +136,7 @@ describe("회차 로그 줄 — 칸마다 찾지 못함·버림을 칸 이름과
   // 사례마다 자기 서재에서 따로 돈다 — 실패하면 어느 사례인지 제목이 말한다.
   it.each([
     // 소개 not_found → 결과 sections.definition = not_found · 로그 "소개 찾지 못함"
-    { name: "소개 not_found → 로그 '소개 찾지 못함'", slug: "lab",
+    { name: "소개 not_found → 로그에 소개 찾지 못함", slug: "lab",
       definition: { not_found: "홈페이지·위키 — 공개 자료 없음" }, sections: { definition: "not_found" }, log: ["initial", "소개 찾지 못함"] },
     // 평소 갈래(씀)는 로그를 늘리지 않는다
     { name: "소개를 쓰면 로그가 늘지 않는다", slug: "lab-b",
