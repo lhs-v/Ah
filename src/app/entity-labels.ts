@@ -22,7 +22,7 @@ const COMMON_SECTION_LABEL: Record<SectionKey, string> = {
  *  "누구인가/내 서재에서"라 라벨이 kind로 갈린다. Record<EntityKind>라 새 kind가 오면 여기가 tsc에서 빨개진다
  *  — E 사이클 체크리스트에 없던 **수동 자리였던 것을 tsc 강제 자리로 전환**(ARCH §2 체크리스트의 "정의 10자리" 참조). 소비처:
  *  entity-sections-view(historyRow·usage h2 — kind 인자)·status/entity-feed(FeedRow.kind). */
-/** 소개 칸의 머리 낱말 — 지도 기관·저자 카드와 저자·기관 페이지 머리 끝 두 칸(app/entity-leads.tsx)이 같은 말을 읽는다(2026-11-27 — 글자를 따로 적던 것을 한 자리로).
+/** 소개 칸의 머리 낱말 — 지도 기관·저자 카드와 저자·기관 페이지 머리 끝 소개 칸(app/entity-leads.tsx)이 같은 말을 읽는다(2026-11-27 — 글자를 따로 적던 것을 한 자리로).
  *  관리 안 절 목록의 이름표(SECTION_LABEL_BY_KIND — 저자 "누구인가")와는 자리가 다르다: 이것은 읽는 화면의 칸 머리다. */
 export const INTRO_HEAD = "소개";
 
@@ -31,16 +31,17 @@ export const SECTION_LABEL_BY_KIND: Record<EntityKind, Record<SectionKey, string
   task: COMMON_SECTION_LABEL,
   benchmark: COMMON_SECTION_LABEL,
   // author·institution의 history·related는 **라벨만 둔다**(Record 전수성이 답을 요구한다). 그 kind의
-  // 프롬프트는 2절만 요구하므로(PROMPT_SECTION_KEYS) 절이 비고, 빈 절은 렌더되지 않는다 — 사용자가
-  // ✎로 직접 쓰면 그때 이 라벨이 화면에 선다.
-  // usage "내 서재에서"(2026-11-27 — 사용자 "해당 저자에서는 내 서재에서가 어울리는 거 아닌가?" → "추천대로 1번으로 해줘"). 저자·기관 페이지 머리 끝에
-  // 소개와 나란히 선다(app/entity-leads.tsx). 옛 "서재 논문 요약"(11-18)은 "궤적" 금지어(§17.1 규칙 3)를 피한 이름이었고, 그때 산문을 관리 안으로 뺀
-  // 까닭("구조 블록과 겹치고 수가 다르다")은 새 논문이 붙으면 이 절을 다시 쓰는 회차(검증기 library — review-baseline)로 풀었다.
+  // 프롬프트는 소개(definition) 한 절만 요구하므로(PROMPT_SECTION_KEYS → PROFILE_SECTION_KEYS) 나머지 절이 비고, 빈 절은 렌더되지 않는다 —
+  // 사용자가 ✎로 직접 쓰면 그때 이 라벨이 화면에 선다.
+  // usage "내 서재에서"(2026-11-27 — 사용자 "해당 저자에서는 내 서재에서가 어울리는 거 아닌가?" → "추천대로 1번으로 해줘"). 옛 "서재 논문 요약"(11-18)은
+  // "궤적" 금지어(§17.1 규칙 3)를 피한 이름이었고, 그때 산문을 관리 안으로 뺀 까닭은 "구조 블록과 겹치고 수가 다르다"였다.
+  // 2026-12-06 멈춤 — 호출 종류 설계 §4: 이 절은 더 쓰지 않아 머리에 서지 않는다 — 관리 안 절 이름으로만 쓴다(호출 종류 설계 §4.4).
   author: { definition: "누구인가", history: "이력의 변화", usage: "내 서재에서", related: "가까운 연구자·그룹" },
   // 기관(기관 사이클 §9) — 화면용 짧은 형. 프롬프트용 긴 형은 prompts.ts INSTITUTION_SECTION_LABEL이 따로 든다
   // (층 분리 = 저자 AUTHOR_SECTION_LABEL 관례, prompts.ts:235 도크 · 결정 D15). usage 문구는 저자와 글자가 같지만
   // 객체는 별개다 — 저자 문구를 바꿔도 기관이 따라가지 않게(Step 17 ③의 not.toBe가 그걸 핀한다).
   // usage "내 서재에서"(2026-11-27 — 저자와 같은 때 같은 까닭. 옛 "서재 논문 요약"(11-16)은 "궤적"이 막대·산문·목록 세 뜻이던 것을 푼 이름 — §17.1 규칙 3).
+  // 2026-12-06 멈춤 — 호출 종류 설계 §4: 저자와 같이 더 쓰지 않아 머리에 서지 않는다 — 관리 안 절 이름으로만 쓴다(호출 종류 설계 §4.4).
   institution: { definition: "어떤 곳인가", history: "연혁", usage: "내 서재에서", related: "가까운 기관" },
 };
 

@@ -3,10 +3,11 @@
  * 엔티티별 마지막 LLM 검토가 본 논문 집합(entity_revisions.reviewedPaperIds)과 지금 재료의 차집합이 곧 "그 뒤 새로 붙은 논문"이다.
  * 읽는 곳:
  *   - 개념·분야·벤치마크 절 보강 대상(enrich-targets.ts — 재료 = 링크 ∧ 노트)
- *   - 저자·기관 "내 서재에서" 다시 쓰기(검증기 library 회차 — 재료 = 서재 논문)
- *   - 저자·기관 페이지 머리의 "언제 기준" 줄(같은 차집합의 수)
+ *   - 저자·기관 서재 재료(loadLibraryPaperIds — 재료 = 서재 논문): 검증기의 서재 재료·편수·이력에 남기는 기준선(verify/author · verify/institution) ·
+ *     잠긴 절의 갱신 후보(entity-history.ts) · 스포트라이트 수집
  * 시각(timestamp)이 아니라 집합인 이유는 enrich-targets.ts 머리주석(링크 표에 시각 칸이 없다).
- * 순수 함수(newSinceReview) + 기준선 로더(loadLlmReviewBaselines) + 저자·기관 서재 재료(loadLibraryPaperIds) + 둘을 묶은 페이지용 한 건(libraryReviewOf).
+ * 순수 함수(newSinceReview) + 기준선 로더(loadLlmReviewBaselines) + 저자·기관 서재 재료(loadLibraryPaperIds).
+ * 2026-12-06 멈춤 — 호출 종류 설계 §4: 저자·기관 "내 서재에서" 다시 쓰기(검증기 library 회차)와 두 페이지의 "언제 기준" 줄(libraryReviewOf)은 걷었다.
  */
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { entityRevisions, paperAuthors } from "@/db/schema";
@@ -24,7 +25,7 @@ export function newSinceReview(current: readonly string[], reviewed: readonly st
 export type ReviewBaseline = { reviewedPaperIds: string[]; passDVersion: string | null; createdAt: Date };
 
 /**
- * 엔티티별 **마지막 LLM 검토** — 절 무관, createdAt 최신 1건. ids를 주면 그 엔티티만(페이지의 "언제 기준" 줄 · 검증기 대상 좁히기).
+ * 엔티티별 **마지막 LLM 검토** — 절 무관, createdAt 최신 1건. ids를 주면 그 엔티티만.
  *
  * 절이 둘이라 한 회차가 이력 2행을 남기지만 둘 다 같은 회차의 같은 논문 집합·같은 버전이라 최신 1건이면
  * 족하다. `actor='llm'`을 거는 것이 이 함수의 핵심이다: 사용자 편집(actor='user')은 "LLM이 그 논문들을
@@ -71,8 +72,8 @@ export async function loadLlmReviewBaselines(db: Db, kind: EntityKind, ids?: rea
 
 /**
  * 서재 재료 — 저자는 저자 링크(paper_authors), 기관은 기관의 서재 논문 한 벌(institutions/family.ts libraryMembersOf — 산하를 둔 기관은 산하 기관
- * 논문까지 합친 계열, 그 밖은 자기 링크 · 2026-12-02 전엔 직접 링크만 셌다). "내 서재에서" 다시 쓰기의 선별(검증기 library 버킷)과 페이지의
- * "언제 기준" 줄이 같은 집합을 센다(검증기 apply가 이력에 남기는 reviewedPaperIds와도 같은 표). id 순으로 정렬해 돌려준다.
+ * 논문까지 합친 계열, 그 밖은 자기 링크 · 2026-12-02 전엔 직접 링크만 셌다). 검증기의 서재 재료·편수와 apply가 이력에 남기는 reviewedPaperIds,
+ * 잠긴 절의 갱신 후보가 같은 집합을 센다. id 순으로 정렬해 돌려준다.
  */
 export async function loadLibraryPaperIds(db: Db, kind: "author" | "institution", ids: readonly string[]): Promise<Map<string, string[]>> {
   if (kind === "institution") return loadInstitutionLibraryPaperIds(db, ids);
@@ -82,12 +83,4 @@ export async function loadLibraryPaperIds(db: Db, kind: "author" | "institution"
   for (const r of rows) out.set(r.id, [...(out.get(r.id) ?? []), r.paperId]);
   for (const list of out.values()) list.sort(cmpStr);
   return out;
-}
-
-/** 한 저자·기관의 "내 서재에서" 검토 상태 — 마지막 LLM 검토 시각과 그 뒤 붙은 서재 논문 수. 검토가 한 번도 없으면 null(첫 글은 검증기의 최초 회차가 쓴다). */
-export async function libraryReviewOf(db: Db, kind: "author" | "institution", id: string): Promise<{ reviewedAt: Date; fresh: number } | null> {
-  const [baselines, papers] = await Promise.all([loadLlmReviewBaselines(db, kind, [id]), loadLibraryPaperIds(db, kind, [id])]);
-  const baseline = baselines.get(id);
-  if (baseline === undefined) return null;
-  return { reviewedAt: baseline.createdAt, fresh: newSinceReview(papers.get(id) ?? [], baseline.reviewedPaperIds).length };
 }

@@ -191,8 +191,9 @@ describe("EntitySectionsView kind=author", () => {
     expect(html).toContain("내 서재에서");
   });
 
-  // 머리에 보인 글은 관리에서 되풀이하지 않는다(2026-11-27 — 사용자 "파편화하지 않게"): textShownAbove의 절은 이름·출처·✎·갱신 후보만 남기고 본문을 그리지 않는다.
-  it("textShownAbove — 그 절의 본문만 빠지고 이름표·✎ 자리는 남는다", () => {
+  // 2026-12-06 멈춤 — 호출 종류 설계 §4.4: '내 서재에서'는 페이지 머리에서 내렸고 LLM도 더 쓰지 않는다. 저장된 글(저자 846 · 기관 108 —
+  // 사람이 고쳐 잠근 글도)은 지우지 않고 여기 관리(▸) 안 절 보기에서 본문 · 출처 · ✎ · 잠금이 그대로 보인다(머리에는 없으니 되풀이도 아니다).
+  it("관리 안 절 보기에서 '내 서재에서' 본문과 ✎가 보인다 — 저장된 글(LLM이 쓴 글)", () => {
     const html = renderToStaticMarkup(
       <AppRouterContext.Provider value={routerStub}>
         <EntitySectionsView
@@ -201,14 +202,47 @@ describe("EntitySectionsView kind=author", () => {
           slug="ilya-sutskever"
           descriptionSource="curated"
           cwcDescription={null}
-          sections={{ usage: { text: "서재 궤적 본문", actor: "llm", lockedAt: null, updatedAt: at } }}
+          sections={{
+            definition: { text: "정의 본문", actor: "llm", lockedAt: null, updatedAt: at },
+            usage: { text: "서재에서는 GPT 계열의 첫 저자다.", actor: "llm", lockedAt: null, updatedAt: at },
+          }}
           view={{ provenance: {}, updateCandidates: {}, history: [] }}
-          textShownAbove={["usage"]}
         />
       </AppRouterContext.Provider>,
     );
-    expect(html).toContain("내 서재에서");
-    expect(html).not.toContain("서재 궤적 본문");
+    const usage = html.slice(html.indexOf(">내 서재에서<")); // 이 절의 블록 — 정의 메타 줄의 ✎(그 앞)와 섞이지 않게 자른다
+    expect(html).toContain(">내 서재에서<");
+    expect(usage).toContain("서재에서는 GPT 계열의 첫 저자다.");
+    expect(usage).toContain("✎");
+    expect(usage).not.toContain("잠금 해제");
+  });
+
+  it("사람이 고쳐 잠근 '내 서재에서'도 본문 · ✎ · 잠금 · 출처가 그대로 보인다", () => {
+    const html = renderToStaticMarkup(
+      <AppRouterContext.Provider value={routerStub}>
+        <EntitySectionsView
+          kind="author"
+          id="00000000-0000-4000-8000-000000000006"
+          slug="ilya-sutskever"
+          descriptionSource="curated"
+          cwcDescription={null}
+          sections={{
+            definition: { text: "정의 본문", actor: "llm", lockedAt: null, updatedAt: at },
+            usage: { text: "서재에서는 GPT 계열의 첫 저자다.", actor: "user", lockedAt: at, updatedAt: at },
+          }}
+          view={{
+            provenance: { usage: { action: "user_edit", actor: "user", at, sourcePaperId: null, sourcePaperTitle: null } },
+            updateCandidates: {}, history: [],
+          }}
+        />
+      </AppRouterContext.Provider>,
+    );
+    const usage = html.slice(html.indexOf(">내 서재에서<"));
+    expect(html).toContain(">내 서재에서<");
+    expect(usage).toContain("서재에서는 GPT 계열의 첫 저자다.");
+    expect(usage).toContain("✎");
+    expect(usage).toContain("잠금 해제");
+    expect(usage).toContain(`${fmtDayKo(at)} 내가 수정 · 잠김`);
   });
 });
 

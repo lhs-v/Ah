@@ -4,7 +4,7 @@
  *   - 블록 순서: `← 기관 목록` · `지도에서 OpenAI 보기 →` → 머리 → 소개 → 해마다 막대 → 논문(고르기 둘) → 사람(고르기 넷 + 표) → `▸ 관리`.
  *   - 머리 수 = 아래 블록과 같은 셈(서재 논문 = 첫째 목록 · 논문에 적힌 사람 = 사람 표 기본 고르기).
  *   - 옛 블록·시안은 없다: 서재 저자 표 · 유입·유출 표 · 따로 선 '오기 전' 절과 점프 곁말(#later-papers) · 시안 막대(?later=·&refs=).
- *   - 머리 끝 두 칸(소개 · 내 서재에서 — 2026-11-27 · 기관 스펙 §17.9): 원문 그대로 · 내 서재에서 아래 때 줄 · 관리에서 본문을 되풀이하지 않는다.
+ *   - 머리 끝 소개 한 칸(2026-11-27 · 기관 스펙 §17.9): 원문 그대로. 2026-12-06 멈춤 — 호출 종류 설계 §4: '내 서재에서' 칸과 때 줄은 내렸고, 저장된 글은 관리(▸) 안 절 보기에서 본다.
  *   - 관리 접힘 안: 프로필 갱신(쉬운 말 — 러너·잡 없음) · 표기 · 소개 고치기 · 이력(옛 "자동으로 쓴 소개 전문").
  * 무대: Kingma — Adam(2014 · University of Amsterdam · v9에 OpenAI 함께) · Glow(2018 · OpenAI).
  */
@@ -13,7 +13,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import type { ReactElement } from "react";
 import { eq } from "drizzle-orm";
-import { entityRevisions, entitySections, institutions, papers, type PrintedAffiliations } from "@/db/schema";
+import { entityRevisions, entitySections, INSTITUTION_ENTITY_MIN_PAPERS, institutions, papers, type PrintedAffiliations } from "@/db/schema";
+import { introNoneText } from "@/institutions/position-words";
 import { addAuthorObservations } from "@/institutions/relations";
 import { rebuildPaperInstitutions } from "@/institutions/rebuild";
 import { linkAuthor, seedAlias, seedAuthorRow, seedInstitution, seedPaper } from "./fixture";
@@ -122,29 +123,56 @@ describe("기관 상세 — 자리 줄 화면(§17.4 기관)", () => {
     expect(text.indexOf("떠난 사람이 간 곳")).toBeLessThan(text.indexOf("University of Amsterdam 소속으로 적힌 해 University")); // 흐름 요약은 표 위
   });
 
-  // 마지막에 둔다 — 아래에서 OpenAI에 절을 넣으므로 앞 시험들은 절 없는 무대를 본다(파일 안 시험은 차례로 돈다).
-  it("머리 끝 두 칸 — 소개 · 내 서재에서(원문 링크) · 때 줄(그 뒤 서재 논문 1편 더) · 관리에서 본문을 되풀이하지 않는다 · 막대보다 위", async () => {
+  // 마지막에 둔다 — 아래에서 OpenAI·Amsterdam에 절을 넣으므로 앞 시험들은 절 없는 무대를 본다(파일 안 시험은 차례로 돈다).
+  it("머리 끝은 소개 한 칸 — 저장된 내 서재에서(사람이 고쳐 잠근 글)는 머리에 없고 관리 안에서 본문 · ✎ · 잠금이 보인다 · 막대보다 위", async () => {
     await seed();
     const db = await dbPromise;
     const [oai] = await db.select({ id: institutions.id }).from(institutions).where(eq(institutions.slug, "openai"));
+    const editedAt = new Date("2026-11-21T00:00:00Z");
     await db.insert(entitySections).values([
       { entityKind: "institution", entityId: oai.id, sectionKey: "definition", text: "OpenAI는 연구소다([홈페이지](https://openai.com)).", actor: "llm" },
-      { entityKind: "institution", entityId: oai.id, sectionKey: "usage", text: "2018년 Glow가 서재에 있다(서재 논문).", actor: "llm" },
+      { entityKind: "institution", entityId: oai.id, sectionKey: "usage", text: "2018년 Glow가 서재에 있다(서재 논문).", actor: "user", lockedAt: editedAt },
     ]);
     await db.insert(entityRevisions).values({
-      entityKind: "institution", entityId: oai.id, sectionKey: "usage", action: "create", actor: "llm",
-      reviewedPaperIds: [], passDVersion: "ip1", createdAt: new Date("2026-11-20T03:00:00Z"),
+      entityKind: "institution", entityId: oai.id, sectionKey: "usage", action: "user_edit", actor: "user",
+      before: null, after: "2018년 Glow가 서재에 있다(서재 논문).", createdAt: editedAt,
     });
     const html = await page("openai");
-    const text = textOf(html);
-    const flat = html.replace(/<[^>]+>/g, ""); // 링크가 글 가운데 있어 태그 자리를 빈칸 없이 지운다
-    expect(flat).toContain("소개OpenAI는 연구소다(홈페이지).");
-    expect(html).toContain('href="https://openai.com"');
-    expect(text).toContain("내 서재에서 2018년 Glow가 서재에 있다(서재 논문).");
-    expect(text).toContain("2026년 11월 20일 서재 기준 · 그 뒤 서재 논문 1편 더 — 다음 자동 처리에서 다시 씁니다");
-    expect((text.match(/Glow가 서재에 있다/g) ?? []).length).toBe(1);
     const at = (m: string) => html.indexOf(m);
+    const head = html.slice(0, at('id="manage"')); // 읽는 흐름 — 관리(▸) 앞
+    const manage = html.slice(at('id="manage"'));
+    // 머리: 소개 한 칸 — 원문 링크가 산다 · '내 서재에서' 글도 때 줄도 두 칸 틀도 없다
+    expect(head.replace(/<[^>]+>/g, "")).toContain("소개OpenAI는 연구소다(홈페이지).");
+    expect(head).toContain('href="https://openai.com"');
+    expect(head.match(/data-lead-text/g)).toHaveLength(1);
+    for (const gone of ["entity-leads-grid two", "내 서재에서", "Glow가 서재에 있다", "서재 기준", "다시 씁니다"]) {
+      expect({ gone, has: head.includes(gone) }).toEqual({ gone, has: false });
+    }
+    // 관리 안 절 보기: 저장된 글이 본문 · ✎ · 잠금 · 출처와 함께 그대로 보인다(한 번만)
+    const usage = manage.slice(manage.indexOf(">내 서재에서<"));
+    expect(manage).toContain(">내 서재에서<");
+    expect(usage).toContain("2018년 Glow가 서재에 있다(서재 논문).");
+    expect(usage).toContain("✎");
+    expect(usage).toContain("잠금 해제");
+    expect(usage).toContain("내가 수정 · 잠김");
+    expect((textOf(html).match(/Glow가 서재에 있다/g) ?? []).length).toBe(1);
     expect(at("<h1")).toBeLessThan(at('class="entity-leads"'));
     expect(at('class="entity-leads"')).toBeLessThan(at("해마다 OpenAI가"));
+  });
+  it("소개가 없는 기관 — 저장된 내 서재에서가 있어도 머리에는 왜 없는지 한 줄만 한 칸으로 선다(빈 두 칸 틀 없음)", async () => {
+    await seed();
+    const db = await dbPromise;
+    const [uva] = await db.select({ id: institutions.id }).from(institutions).where(eq(institutions.slug, "university-of-amsterdam"));
+    await db.insert(entitySections).values({
+      entityKind: "institution", entityId: uva.id, sectionKey: "usage", text: "2014년 Adam이 서재에 있다(서재 논문).", actor: "llm",
+    });
+    const html = await page("university-of-amsterdam");
+    const head = html.slice(0, html.indexOf('id="manage"'));
+    const manage = html.slice(html.indexOf('id="manage"'));
+    expect(head.replace(/<[^>]+>/g, "")).toContain(`소개${introNoneText(1, INSTITUTION_ENTITY_MIN_PAPERS)}`);
+    expect(head.match(/data-lead-text/g)).toHaveLength(1);
+    expect(head).not.toContain("entity-leads-grid two");
+    expect(head).not.toContain("Adam이 서재에 있다");
+    expect(manage).toContain("2014년 Adam이 서재에 있다(서재 논문).");
   });
 });

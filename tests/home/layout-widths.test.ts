@@ -218,7 +218,7 @@ describe("엔티티 상세 5면 — 틀 READ_FRAME_W·PAGE_PAD(옛 860·'1rem') 
       expect({ dir, has: code(src("app", dir, "[slug]", "page.tsx")).includes('margin: "8px 0 0", maxWidth: READ_MEASURE_W }}>마지막 갱신에서 달라진 것') }).toEqual({ dir, has: true });
     }
     expect(code(src("app", "concepts", "concept-wiki.tsx"))).not.toContain("760");
-    // 저자·기관 소개는 머리 끝 두 칸(app/entity-leads.tsx — 2026-11-27)으로 옮겼다: 두 칸이면 칸마다 틀의 반(640 안), 한 칸이면 글 열 READ_MEASURE_W로 묶는다.
+    // 저자·기관 소개는 머리 끝 소개 칸(app/entity-leads.tsx — 2026-11-27)으로 옮겼다: 한 칸이라 글 열 READ_MEASURE_W로 묶는다(2026-12-06 멈춤 — 내 서재에서 칸이 걷혀 두 칸 분기는 없다).
     expect(code(src("app", "entity-leads.tsx"))).toContain("maxWidth: READ_MEASURE_W");
   });
   it("글 열에 앉는 부품(section-editor 편집 칸·entity-refresh-button 블록)도 READ_MEASURE_W — 옛 760 없음", () => {

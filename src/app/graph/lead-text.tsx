@@ -35,7 +35,7 @@ export function LeadText({ head, text = "", touch = false, children }: {
   text?: string;
   /** 폴드 시트 — 단추 누르는 높이 */
   touch?: boolean;
-  /** 본문을 그린 채로 받으면 그대로 싣는다(첫 문장 자르기·더 보기 없음) — 상세 페이지 머리 끝 두 칸(app/entity-leads.tsx — 2026-11-27):
+  /** 본문을 그린 채로 받으면 그대로 싣는다(첫 문장 자르기·더 보기 없음) — 상세 페이지 머리 끝 소개 칸(app/entity-leads.tsx — 2026-11-27):
    *  카드는 미리보기라 첫 문장 + 더 보기, 페이지는 그 사람·곳을 알려고 온 곳이라 원문 전문(출처 링크가 산다). */
   children?: React.ReactNode;
 }) {

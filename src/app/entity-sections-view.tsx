@@ -174,11 +174,8 @@ export function EntitySectionsView(props: {
   renderText?: (key: SectionKey, text: string) => string;
   /** 촉발 논문 없는 자동 변경의 출처 말 — 기본 "LLM 갱신". 기관 페이지 `▸ 관리`는 "자동 갱신"(기관 스펙 §17.1 규칙 3 — LLM을 화면에 쓰지 않는다). */
   autoLabel?: string;
-  /** 머리에 이미 본문을 보인 절(2026-11-27 — 저자·기관 페이지 머리 끝 두 칸) — 여기서는 이름표·출처·✎·갱신 후보만 남기고 본문을 그리지 않는다. */
-  textShownAbove?: readonly SectionKey[];
 }) {
   const { kind, id, slug, descriptionSource, cwcDescription, sections, view, hideHistory, renderText } = props;
-  const shownAbove = new Set(props.textShownAbove ?? []);
   const autoLabel = props.autoLabel ?? "LLM 갱신";
   // href·렌더러 선택은 kind 화면 테이블에서(entity-kind-ui.ts — E-Task 1: 삼항·이분이던 자리.
   // "분야만 TaskMarkdown"의 근거는 ENTITY_MARKDOWN 항목 주석에 이사).
@@ -208,7 +205,8 @@ export function EntitySectionsView(props: {
       {/* ② definition 외 절들 — **SECTION_KEYS 순서**(= 화면 순서, 개념 층 §4 ②)로 돌고 빈 절은
           블록째 생략한다. 하드코딩 usage 한 절이던 자리: 절이 4개로 늘면서(definition·history·
           usage·related) 같은 JSX를 세 벌 복붙할 이유가 없어졌고, 절이 또 늘어도 여기는 무변이다.
-          author·institution은 그 kind 프롬프트가 2절만 만들어 출력이 그대로다(빈 절 스킵).
+          author·institution은 그 kind 프롬프트가 소개(definition) 한 절만 묻는다(빈 절은 스킵). usage("내 서재에서")는 2026-12-06 멈춤 —
+          호출 종류 설계 §4로 더 쓰지 않지만, 저장된 글은 사람이 고쳐 잠근 글까지 지우지 않아 여기서 본문 · 출처 · ✎와 함께 그대로 보인다(설계 §4.4).
           cwcText가 null인 이유: CWC 원천이 대응하는 절은 definition뿐이다(§4 층 계약). */}
       {SECTION_KEYS.filter((key) => key !== "definition").map((key) => {
         const text = sections[key]?.text;
@@ -218,8 +216,7 @@ export function EntitySectionsView(props: {
             <h2 style={{ fontSize: FS[0], color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>
               {SECTION_LABEL_BY_KIND[kind][key]}
             </h2>
-            {/* 머리에 이미 보인 절(저자·기관 페이지의 내 서재에서 — app/entity-leads.tsx)은 본문을 되풀이하지 않는다 — 이름표·출처·✎·갱신 후보만. */}
-            {!shownAbove.has(key) && <Markdown content={renderText ? renderText(key, text) : text} />}
+            <Markdown content={renderText ? renderText(key, text) : text} />
             <div style={metaRowStyle}>
               {view.provenance[key] && (
                 <InlineSource p={view.provenance[key]!} backPath={backPath} locked={sections[key]?.lockedAt != null} autoLabel={autoLabel} />

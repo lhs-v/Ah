@@ -1,13 +1,14 @@
 /**
  * "새 논문이 붙었나"의 한 자리(2026-11-27 — 사용자 "추천대로 1번으로 해줘 … 기관 관련해서도 동일하게 개선해줘").
- * 엔티티별 마지막 LLM 검토가 본 논문 집합(entity_revisions.reviewedPaperIds)과 지금 재료의 차. 개념·분야·벤치마크 절 보강(enrich-targets)과
- * 저자·기관 "내 서재에서" 다시 쓰기(검증기 library 회차)와 두 페이지의 "언제 기준" 줄이 같은 두 함수를 읽는다.
+ * 엔티티별 마지막 LLM 검토가 본 논문 집합(entity_revisions.reviewedPaperIds)과 지금 재료의 차. 개념·분야·벤치마크 절 보강(enrich-targets)이
+ * 두 함수(newSinceReview · loadLlmReviewBaselines)를 읽고, 저자·기관 서재 재료(loadLibraryPaperIds)는 검증기와 잠긴 절의 갱신 후보가 읽는다.
+ * 2026-12-06 멈춤 — 호출 종류 설계 §4: 저자·기관 "내 서재에서" 다시 쓰기와 두 페이지의 "언제 기준" 줄(libraryReviewOf)은 걷었다.
  */
 import { describe, it, expect } from "vitest";
 import { randomUUID } from "node:crypto";
 import { entityRevisions } from "@/db/schema";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { libraryReviewOf, loadLibraryPaperIds, loadLlmReviewBaselines, newSinceReview } from "@/classify/review-baseline";
+import { loadLibraryPaperIds, loadLlmReviewBaselines, newSinceReview } from "@/classify/review-baseline";
 import { seedAuthor } from "../verify/author-fixture";
 import { seedInstitution, seedPaper } from "../institutions/fixture";
 import { paperInstitutions } from "@/db/schema";
@@ -45,15 +46,11 @@ describe("loadLlmReviewBaselines — 엔티티별 마지막 LLM 검토", () => {
   });
 });
 
-// 페이지 "언제 기준" 줄과 검증기 library 선별이 같은 재료를 센다(2026-11-27 — 사용자 "업데이트 되어도 파편화되지 않게").
-describe("libraryReviewOf — 내 서재에서 칸의 때", () => {
-  it("저자: 마지막 LLM 검토 시각 · 그 뒤 붙은 저자 링크 논문 수 · 검토가 없으면 null", async () => {
+// 저자·기관 서재 재료 — 검증기(서재 재료 · 편수 · 이력에 남기는 기준선)와 잠긴 절의 갱신 후보가 같은 집합을 센다.
+describe("loadLibraryPaperIds — 저자·기관 서재 재료", () => {
+  it("저자: 저자 링크(paper_authors) 논문", async () => {
     const db = await createTestDb();
     const a = await seedAuthor(db, "grow", { papers: 4 });
-    const none = await seedAuthor(db, "never", { papers: 2 });
-    await review(db, "author", a.id, a.paperIds.slice(0, 3), new Date("2026-11-10T00:00:00Z"));
-    expect(await libraryReviewOf(db, "author", a.id)).toEqual({ reviewedAt: new Date("2026-11-10T00:00:00Z"), fresh: 1 });
-    expect(await libraryReviewOf(db, "author", none.id)).toBeNull();
     expect((await loadLibraryPaperIds(db, "author", [a.id])).get(a.id)).toEqual(a.paperIds);
   });
   it("기관: 기관 링크(paper_institutions) 논문으로 센다 — 저자 링크가 아니다", async () => {
@@ -65,11 +62,13 @@ describe("libraryReviewOf — 내 서재에서 칸의 때", () => {
       await db.insert(paperInstitutions).values({ paperId: pid, institutionId: id, via: "author_affiliation", authorCount: 1 });
       pids.push(pid);
     }
-    await db.insert(entityRevisions).values({
-      entityKind: "institution", entityId: id, sectionKey: "usage", action: "update", actor: "llm",
-      reviewedPaperIds: [pids[0]], passDVersion: "ip1", createdAt: new Date("2026-11-12T00:00:00Z"),
-    });
-    expect(await libraryReviewOf(db, "institution", id)).toEqual({ reviewedAt: new Date("2026-11-12T00:00:00Z"), fresh: 2 });
     expect((await loadLibraryPaperIds(db, "institution", [id])).get(id)).toEqual([...pids].sort());
+  });
+});
+
+describe("내 서재에서 때 줄 기호 — 더 내보내지 않는다", () => {
+  it("libraryReviewOf가 없다(2026-12-06 멈춤 — 페이지에 '언제 기준' 줄이 없다)", async () => {
+    const m = await import("@/classify/review-baseline");
+    expect(m).not.toHaveProperty("libraryReviewOf");
   });
 });
