@@ -5,7 +5,7 @@
  *   paper_reception    논문당 한 건 — citing_title ∧ 60~300자 ∧ 코드·표 조각 아님, 영향력 → 의도 → 150자 근접 → 문장 · 맞는 행 없으면 카드 없음
  *                      + 보조 문맥 summary = 리드 요약 첫 문단 평문(summaryLead, insufficient 제외) · 키에는 없다
  *                      · 키 = 문장 해시(2026-11-26 — 다시 받아 행 id가 바뀌어도 같은 문장은 같은 카드) · 목적지 = 피인용 탭(?tab=citedBy)
- *   author_intro       definition 절(+usage, 빈 줄 하나) · 서재 논문 1편 이상 · /authors/<slug> · 대상 author
+ *   author_intro       definition 절만(usage '내 서재에서'는 싣지 않는다 — 2026-12-06 멈춤) · 서재 논문 1편 이상 · /authors/<slug> · 대상 author
  *   concept_definition definition 절(+usage) · status active 개념만 · /concepts/<slug> · 대상 method · 0편도 카드
  * 여덟 종류 모두 actor system · verify 1 · 반감기 없음 · 크기 = 본문 글자 ÷ 종류 중앙값(상한 1, 남들은 어떻게 쓰나만 1.0/0.6).
  * 벤치마크 대결(bench_contrast)은 없다 — 은퇴 이름은 tests/jobs/retired-names.test.ts가 막는다.
@@ -279,7 +279,7 @@ async function section(db: TestDb, kind: "author" | "method", entityId: string, 
 }
 
 describe("author_intro — 저자는 누구인가", () => {
-  it("definition 절(+usage) ∧ 서재 논문 1편 이상인 저자만 · 대상 author · /authors/<slug> · papers = 서재 편수 · 키 = md 해시 · 다른 kind의 절은 섞이지 않는다", async () => {
+  it("definition 절 ∧ 서재 논문 1편 이상인 저자만 · usage가 있어도 소개 절만(2026-12-06 멈춤) · 대상 author · /authors/<slug> · papers = 서재 편수 · 키 = 소개 해시 · 시각 = 소개 갱신 · 다른 kind의 절은 섞이지 않는다", async () => {
     const db = await createTestDb();
     const p1 = await paper(db, "P1");
     const p2 = await paper(db, "P2");
@@ -301,14 +301,34 @@ describe("author_intro — 저자는 누구인가", () => {
     ]);
     const ds = only(await collect(db), "author_intro");
     expect(ds).toHaveLength(1);
-    const md = "OpenAI의 연구자.\n\n서재에서는 GPT 계열의 첫 저자다.";
+    // 소개 절(t0)만 — 더 늦게 갱신된 usage(t1)의 글도 시각도 카드에 들지 않는다
+    const md = "OpenAI의 연구자.";
     expect(ds[0]).toMatchObject({
-      key: `author_intro:${a.id}:${summaryHash(md)}`, subjectKind: "author", subjectId: a.id, href: "/authors/alec-radford", occurredAt: t1,
+      key: `author_intro:${a.id}:${summaryHash(md)}`, subjectKind: "author", subjectId: a.id, href: "/authors/alec-radford", occurredAt: t0,
       payload: { name: "Alec Radford", md, papers: 2 }, verify: 1, actor: "system", subjectAlive: true,
     });
     expect([...ds[0].paperIds].sort()).toEqual([p1.id, p2.id].sort());
     expect(ds[0].magnitudeRaw).toBeCloseTo([...md].length / READING_MEDIAN_CHARS.author_intro, 6);
     expect(filterDrafts(ds).kept).toHaveLength(1);
+  });
+
+  it("usage가 없던 저자의 카드 키는 바뀌지 않는다 — 키는 소개 본문의 해시이고, 뒤늦게 usage가 생겨도 같다", async () => {
+    const db = await createTestDb();
+    const p1 = await paper(db, "P1");
+    const [a] = await db.insert(authors).values({ name: "Alec Radford", slug: "alec-radford" }).returning();
+    await db.insert(paperAuthors).values({ paperId: p1.id, authorId: a.id, position: 0 });
+    const t0 = new Date("2026-09-01T00:00:00Z");
+    await section(db, "author", a.id, "definition", " OpenAI의 연구자.\n", t0);
+    const [before] = only(await collect(db), "author_intro");
+    // 바꾸기 전(definition + usage를 잇던 때)에도 usage 없는 저자의 키는 다듬은 소개 본문의 해시였다 — 그 키가 그대로다
+    expect(before.key).toBe(`author_intro:${a.id}:${summaryHash("OpenAI의 연구자.")}`);
+    expect(before.payload).toMatchObject({ md: "OpenAI의 연구자." });
+    expect(before.occurredAt).toEqual(t0);
+    await section(db, "author", a.id, "usage", "서재에서는 GPT 계열의 첫 저자다.", new Date("2026-09-20T00:00:00Z"));
+    const [after] = only(await collect(db), "author_intro");
+    expect(after.key).toBe(before.key);
+    expect(after.payload).toEqual(before.payload);
+    expect(after.occurredAt).toEqual(t0);
   });
 });
 

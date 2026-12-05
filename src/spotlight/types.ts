@@ -66,7 +66,7 @@ export type PayloadOf = {
   // · summary(10-07 보조 문맥) = 우리 논문 리드 요약의 **첫 문단** 평문(md 기호 제거 — reading.summaryLead), 없으면 null. 키(재료 해시)에는 들어가지
   //   않는다(요약이 바뀌어도 인용 카드가 새로 뜨지 않는다). 이 필드가 생기기 전 재료에는 키가 없다(text.ts가 빈 문자열로 견딘다).
   paper_reception:    { title: string; citingTitle: string; intent: string | null; text: string; influential: boolean; summary: string | null };
-  // 저자는 누구인가: md = author definition 절(+ usage 절이 있으면 빈 줄 하나 뒤에 이어서) · papers = 서재 논문 수(근거 조각 "서재 N편")
+  // 저자는 누구인가: md = author definition 절만(usage 절은 싣지 않는다 — 2026-12-06 멈춤, 호출 종류 설계 §4) · papers = 서재 논문 수(근거 조각 "서재 N편")
   author_intro:       { name: string; md: string; papers: number };
   // 개념 정의: md = method definition 절(+ usage) — status active 개념만 · papers = 연결 논문 수(근거 조각 "논문 N편")
   concept_definition: { name: string; md: string; papers: number };

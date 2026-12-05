@@ -79,6 +79,8 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
     expect(KIND_META.citation_surge.describe).toMatch(/\+100.*\+30.*10%/);
     expect(KIND_META.anchor_bridge.describe).toContain("0.15");
     expect(KIND_META.paper_reception.describe).toContain("60~300자");
+    // collectors/reading.ts authorIntro — 소개 절만 싣는다(2026-12-06 멈춤): 카드에 없는 '내 서재에서'(옛 "서재에서의 궤적")를 말하지 않는다
+    expect(KIND_META.author_intro.describe).not.toContain("서재에서");
     // collectors/capture.ts — 방문이 있으면 초안을 내지 않는다 · 노트 준비 여부가 키에 들어 준비되면 새 카드
     expect(KIND_META.captured_from_chat.describe).toBe("대화에서 다룬 논문 — 열어 보면 닫히고, 정리 노트가 준비되면 다시 한 번 알린다");
     // collectors/recommend.ts — 최신 묶음에 미처리 편이 있을 때 한 장 · 다 처리하면 내지 않는다

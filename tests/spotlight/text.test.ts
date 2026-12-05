@@ -104,8 +104,8 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
       attribution: "— Deep neural network models to automate incident triage · 방법 · 영향력 있는 인용",
       context: "LSTM 언어 모델을 범용 사전학습·미세조정으로 텍스트 분류에 옮긴 논문이다.", // 보조 문맥 = 재료의 요약 첫 문단 그대로(수집기가 평문으로 만들었다)
     } },
-  { kind: "author_intro", payload: { name: "Alec Radford", md: "OpenAI의 연구자.\n\n서재에서는 GPT 계열의 첫 저자다.", papers: 5 },
-    want: S("Alec Radford", "OpenAI의 연구자.\n\n서재에서는 GPT 계열의 첫 저자다.", "저자 소개 · 서재 5편") },
+  { kind: "author_intro", payload: { name: "Alec Radford", md: "OpenAI의 연구자.", papers: 5 },
+    want: S("Alec Radford", "OpenAI의 연구자.", "저자 소개 · 서재 5편") },
   { kind: "concept_definition", payload: { name: "Mixture of Experts", md: MOE_MD, papers: 12 },
     want: S("Mixture of Experts", MOE_MD, "개념 페이지 · 논문 12편") },
 ];

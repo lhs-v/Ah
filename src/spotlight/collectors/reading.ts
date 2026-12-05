@@ -15,9 +15,9 @@
  *                      목적지 = 그 논문의 피인용 탭(`?tab=citedBy` — src/papers/tabs.ts paperTabHref) — 카드의 문장이 거기 있다.
  *                      보조 문맥(10-07): payload.summary = 그 논문 리드 요약(getNoteSummary, insufficient 제외)의 **첫 문단** 평문(summaryLead) —
  *                      인용이 주(主)이고 요약은 카드 아래 빈 자리의 보조라 키에 넣지 않는다(요약이 바뀌어도 인용 카드가 새로 뜨지 않게). 없으면 null.
- *   author_intro       저자 definition 절(entity_sections author — 저자 검증기가 쓴 "누구인가") + usage 절("서재에서의 궤적")이 있으면 빈 줄 하나 뒤에
- *                      이어서. 서재 논문(paper_authors) 1편 이상인 저자만 — "서재 0편" 저자 소개는 서재의 읽을 거리가 아니다. 목적지 /authors/<slug>,
- *                      대상 author. 키 = author_intro:<authorId>:<md 해시>.
+ *   author_intro       저자 definition 절(entity_sections author — 저자 검증기가 쓴 "누구인가")**만** — usage 절("내 서재에서")은 싣지 않는다(2026-12-06 멈춤 —
+ *                      호출 종류 설계 §4). 서재 논문(paper_authors) 1편 이상인 저자만 — "서재 0편" 저자 소개는 서재의 읽을 거리가 아니다.
+ *                      목적지 /authors/<slug>, 대상 author. 키 = author_intro:<authorId>:<소개 본문 해시>, 시각 = 소개 절의 갱신.
  *   concept_definition 활성(status active) 개념의 definition 절(+usage) — 우리 층 정의가 있는 개념만(CWC 원문은 아니다). papers = 연결 논문 수
  *                      (0편도 카드 — 정의 자체가 읽을 거리). 목적지 /concepts/<slug>, 대상 method. 키 = concept_definition:<methodId>:<md 해시>.
  * 여덟 종류 모두 반감기 null(kinds.ts — 내용은 늙지 않는다)이라 되돌아볼 창이 없고, actor "system"(사람의 변경이 아니다 — mine.ts와 같은 이유),
@@ -60,6 +60,7 @@ type NoteSectionKind = keyof typeof NOTE_SECTION_KINDS;
 /**
  * 종류별 본문 글자 수 중앙값(코드 포인트) — magnitudeRaw의 분모. 2026-10-07 실DB SELECT(percentile_cont 0.5, status ok 절 · active 개념 ·
  * 저자·개념은 definition + 빈 줄 + usage 합산): 요약 589 · 배경 646 · 문제 504 · 한계 793 · use case 646 · 저자 653 · 개념 468 → 십 단위 반올림.
+ * 저자 카드는 2026-12-06부터 소개(definition)만 싣는다(authorIntro) — 저자 650은 소개와 서재 글을 합쳐 잰 값이라 지금 본문은 그보다 짧다(다시 재지 않았다).
  * 중앙값이 바뀌어도 점수는 score.ts가 회차의 중앙값으로 다시 재므로 이 표는 척도일 뿐이다(정확할 필요보다 근거가 있을 필요).
  */
 export const READING_MEDIAN_CHARS = {
@@ -251,6 +252,13 @@ async function sectionsOf(db: Db, kind: "author" | "method", ids: string[]) {
   return out;
 }
 
+/**
+ * 저자 소개 카드 — 소개(definition 절)만 싣는다. 2026-12-06 멈춤 — 호출 종류 설계 §4: '내 서재에서'(usage 절)는 LLM이 더 쓰지 않고 저자·기관 페이지
+ * 머리에서도 내려, 홈 카드에도 싣지 않는다(저장된 글은 지우지 않았다 — 관리 안 절 보기에 남는다, 설계 §4.4). 그래서 joinSections에 usage를 넘기지 않는다
+ * (개념 카드 conceptDefinition은 usage를 계속 싣는다 — joinSections는 그대로).
+ * 키 = 소개 본문의 해시라 usage가 없던 저자의 키는 그대로이고, usage가 있던 저자는 소개만의 새 키가 된다. 옛 키의 카드는 이번 회차에 나오지 않아
+ * expireMissing이 닫고, 새 카드의 본 횟수는 새로 시작한다(숨긴 카드는 키에 걸려 있어 새 키의 카드는 다시 뜬다).
+ */
 const authorIntro: Collector = {
   name: "author_intro",
   kinds: ["author_intro"],
@@ -262,7 +270,7 @@ const authorIntro: Collector = {
     const out: CardDraft[] = [];
     for (const r of rows) {
       const s = sections.get(r.id);
-      const body = s ? joinSections(s.definition, s.usage) : null;
+      const body = s ? joinSections(s.definition, undefined) : null; // usage는 싣지 않는다 — 위 2026-12-06 멈춤
       const name = str(r.name);
       const paperIds = linked.get(r.id) ?? [];
       if (body == null || name == null || paperIds.length === 0) continue; // 서재 논문이 없는 저자의 소개는 서재의 읽을 거리가 아니다

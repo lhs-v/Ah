@@ -123,7 +123,8 @@ export const KIND_META: Record<KindId, KindMeta> = {
   // 기본값: 핵심 주장 0.6(내 기록 0.7보다 아래 — 내 말이 남의 요약보다 먼저) · 나머지 일곱 0.5(발견 갈래의 중심 논문 0.45와 같은 급 — 1차 값 계열).
   // describe의 출처: paper_claim = 정리 노트 리드 요약(getNoteSummary — insufficient 제외) · note_* = 그 절의 status ok ∧ md 있음 ·
   // paper_reception = 인용 맥락 선정 규칙(citing_title ∧ 60~300자 ∧ 코드·표 조각 아님, 영향력 → 의도 → 150자 근접) ·
-  // author_intro = 저자 definition 절(+usage) ∧ 서재 논문 1편 이상 · concept_definition = 활성 개념의 definition 절(+usage).
+  // author_intro = 저자 definition 절만(usage '내 서재에서'는 싣지 않는다 — 2026-12-06 멈춤, 호출 종류 설계 §4) ∧ 서재 논문 1편 이상 ·
+  // concept_definition = 활성 개념의 definition 절(+usage).
   paper_claim:        { id: "paper_claim",        family: "reading",   base: 0.6,  label: "핵심 주장",         auto: false, halfLifeDays: null, seenRecoverDays: 30,
                         describe: "정리 노트 리드 요약 전체 — 요약이 있는 지도 위 논문(근거 부족 요약은 아님)" },
   note_background:    { id: "note_background",    family: "reading",   base: 0.5,  label: "연구 배경·동기",    auto: false, halfLifeDays: null, seenRecoverDays: 30,
@@ -137,7 +138,7 @@ export const KIND_META: Record<KindId, KindMeta> = {
   paper_reception:    { id: "paper_reception",    family: "reading",   base: 0.5,  label: "남들은 어떻게 쓰나", auto: false, halfLifeDays: null, seenRecoverDays: 30,
                         describe: "이 논문을 인용한 문장 하나 — 제목 있는 60~300자, 영향력 있는 인용 우선, 논문당 한 장" },
   author_intro:       { id: "author_intro",       family: "reading",   base: 0.5,  label: "저자는 누구인가",   auto: false, halfLifeDays: null, seenRecoverDays: 30,
-                        describe: "저자 검증기가 쓴 '누구인가' 절(+서재에서의 궤적) — 서재 논문이 있는 저자" },
+                        describe: "저자 검증기가 쓴 '누구인가' 절 — 서재 논문이 있는 저자" },
   concept_definition: { id: "concept_definition", family: "reading",   base: 0.5,  label: "개념 정의",         auto: false, halfLifeDays: null, seenRecoverDays: 30,
                         describe: "개념의 정의 절(+서재에서의 쓰임) — 우리 층 정의가 있는 활성 개념" },
 };

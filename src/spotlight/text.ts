@@ -239,7 +239,7 @@ const BUILD: { [K in KindId]: Builder<K> } = {
       .filter((s) => s !== "").join(" · ")}`,
     context: p.summary ?? "",
   }),
-  // 저자는 누구인가: 대상 = 이름(목적지 /authors/<slug>) · 본문 = definition(+usage) md · 근거 = "저자 소개 · 서재 N편"(수집기가 1편 이상만 낸다).
+  // 저자는 누구인가: 대상 = 이름(목적지 /authors/<slug>) · 본문 = definition md(usage는 싣지 않는다 — 2026-12-06 멈춤) · 근거 = "저자 소개 · 서재 N편"(수집기가 1편 이상만 낸다).
   author_intro: (p) => plain(p.name, p.md, `저자 소개 · 서재 ${num(p.papers)}편`),
   // 개념 정의: 대상 = 개념 이름(목적지 /concepts/<slug>) · 본문 = definition(+usage) md · 근거 = "개념 페이지 · 논문 N편"(출처 = 개념 페이지의 절 —
   // 종류 낱말 "개념 정의"를 되풀이하지 않는다, R40. 0편이면 수를 말하지 않는다).
