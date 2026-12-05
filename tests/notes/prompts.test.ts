@@ -548,7 +548,7 @@ describe("ENRICH_SECTION_LABELS.institution — 단일 원천·기존 4종 무�
 
 // 내 서재에서 글의 규율 한 자리(2026-11-27 — 사용자 "업데이트 되어도 파편화되지 않게" · 저자·기관 페이지 머리 끝 칸에 그대로 선다).
 // 실측: 기관 글 92편 중 88편에 내부 말(유입 71 · 유출 73 · 잔여 64 · 로컬 53 …) · 보통 650자 · 머리와 다른 범위의 수(Harvard 글 "논문 6편" ↔ 머리 "8편").
-describe("LIBRARY_PROSE_RULE_LINES — 내 서재에서 글 규율(저자·기관 검증기 프롬프트 넷이 같은 줄)", () => {
+describe("LIBRARY_PROSE_RULE_LINES — 내 서재에서 글 규율(저자·기관 검증기 프로필 프롬프트 둘이 같은 줄)", () => {
   it("짧게(3~5문장) · 수와 해마다 목록을 늘어놓지 않는다(블록이 보인다) · 화면에 쓰지 않는 말 목록", () => {
     const all = LIBRARY_PROSE_RULE_LINES.join("\n");
     expect(all).toContain("3~5문장");
@@ -558,5 +558,13 @@ describe("LIBRARY_PROSE_RULE_LINES — 내 서재에서 글 규율(저자·기�
     expect(all).toContain("소개(definition)의 몫이다");
     for (const w of ["로컬", "궤적", "유입", "유출", "잔여", "영역 분류", "첫 쪽", "바이라인"]) expect(LIBRARY_PROSE_AVOID_WORDS).toContain(w);
     for (const w of LIBRARY_PROSE_AVOID_WORDS) expect(all).toContain(w);
+  });
+});
+
+// 짧은 회차(내 서재에서만 다시 쓰기)가 쓰던 판정·문구 기호는 걷었다(2026-12-06 멈춤 — 호출 종류 설계 §4). 규율 줄(LIBRARY_PROSE_RULE_LINES)은 프로필 프롬프트가 쓴다.
+describe("내 서재에서 짧은 회차 기호 — 더 내보내지 않는다", () => {
+  it("libraryProseProblems · libraryRoundWhy · libraryRoundNoChangeLine · libraryRoundSchema가 없다", async () => {
+    const m = await import("@/notes/prompts");
+    for (const k of ["libraryProseProblems", "libraryRoundWhy", "libraryRoundNoChangeLine", "libraryRoundSchema"]) expect(m).not.toHaveProperty(k);
   });
 });

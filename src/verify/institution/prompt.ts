@@ -20,10 +20,8 @@ import {
 import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { Db } from "@/db/client";
 import { loadEntitySections } from "@/classify/entity-description";
-import { loadLlmReviewBaselines, newSinceReview } from "@/classify/review-baseline";
 import {
-  EMPTY_SECTION_NOTE, ENRICH_SECTION_LABELS, LIBRARY_PROSE_RULE_LINES, PROFILE_REFRESH_CHANGES_LINE,
-  libraryRoundNoChangeLine, libraryRoundSchema, libraryRoundWhy, sectionAnswerSchema,
+  EMPTY_SECTION_NOTE, ENRICH_SECTION_LABELS, LIBRARY_PROSE_RULE_LINES, PROFILE_REFRESH_CHANGES_LINE, sectionAnswerSchema,
 } from "@/notes/prompts";
 import { OTHER_AREA } from "@/institutions/position-words";
 import { emptyOpenSectionKeys } from "@/classify/section-write";
@@ -43,7 +41,7 @@ import { fmtYmd } from "@/app/format-time";
 
 /** 기관 프로필 프롬프트 버전 — entity_revisions.passDVersion에 실린다(저자 AUTHOR_PROFILE_VERSION 동형).
  *  ip2(2026-12-02): 글 규율(2026-11-27 LIBRARY_PROSE_RULE_LINES) · 재료 표 머리 이름을 화면 말로 · 기관의 서재 논문 한 벌(계열). 상향은 프로필을
- *  다시 묻지 않는다 — 다시 쓰는 것은 옛 버전으로 쓴 "내 서재에서" 중 규율 판정(libraryProseProblems)에 걸리는 글 하나뿐이다(select.ts library 버킷). */
+ *  다시 묻지 않는다. */
 export const INSTITUTION_PROFILE_VERSION = "ip2";
 /** 기존 기관 목록 상한(§5.3) — 이 수 이하면 기존 기관 전부를 싣는다(11-16 실DB 499곳 · 한 줄 평균 약 52자 — 전부 약 26KB). 넘으면 표기마다 이름이 닮은
  *  기존 기관과 상위가 될 기관(산하를 둔 기관)만 싣고 나머지는 수만 적는다. 옛 상한 200은 slug 순 앞 200곳만 실어 목록 밖 기관과 같은 이름의 새 기관을
@@ -70,7 +68,7 @@ const LAYER_NOTE: Record<InstitutionAliasLayer, string> = {
 const viaNote = (via: PaperInstitutionVia, authorCount: number): string =>
   via === "paper_org" ? "논문 단위 기관(서재 기록)" : via === "paper_byline" ? "첫 쪽 바이라인(저자 표시 없음)" : `소속 저자 ${authorCount}명`;
 
-/** 절 글의 언어 규율 — 프로필 프롬프트와 내 서재에서 짧은 회차가 같은 줄을 쓴다. */
+/** 절 글의 언어 규율 — 프로필 프롬프트가 쓰는 줄. */
 const KOREAN_RULE_LINE = "- 한국어 문장으로 쓰되 영어 고유명사(기관·논문 제목·인명)는 보존하라.";
 
 async function buildPromotePrompt(db: Db, target: PromoteTarget): Promise<string> {
@@ -140,7 +138,7 @@ async function buildPromotePrompt(db: Db, target: PromoteTarget): Promise<string
   ].join("\n\n");
 }
 
-/** 서재 논문·연도×영역 궤적·상위 저자·유입·유출(로컬 증거 — usage의 근거) — 프로필 프롬프트와 내 서재에서 짧은 회차가 같은 재료를 쓴다. */
+/** 서재 논문·연도×영역 궤적·상위 저자·유입·유출(로컬 증거 — usage의 근거) — 프로필 프롬프트의 재료. */
 async function libraryMaterial(db: Db, id: string) {
   // ② 결정론 스냅샷·궤적·서재 논문(T3). 앵커 로더는 1회 — 스냅샷(byYearArea)과 궤적이 같은 view를 본다(앵커 묶음).
   //    궤적 키는 anchorId(R17)라 프롬프트엔 **이름**으로 싣는다(uuid는 모델에게 뜻이 없다) — 앵커 밖 논문은 OTHER_AREA("그 밖의 영역" — 화면 말).
@@ -211,7 +209,7 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
     `- 저장된 links: ${row.links && row.links.length > 0 ? row.links.map((l) => `${l.kind} ${l.url}`).join(", ") : "(없음)"}`,
   ].join("\n");
 
-  // ②③ 서재 논문·궤적·상위 저자·유입·유출 — 짧은 회차(buildLibraryPrompt)와 같은 재료 한 벌.
+  // ②③ 서재 논문·궤적·상위 저자·유입·유출.
   const { snap, lib, libBlock, trajBlock, topBlock, inboundBlock, outboundBlock } = await libraryMaterial(db, row.id);
 
   // ④ 현재 절 2종 — prompts.ts 잠금 문법(저자 prompt.ts:89-100 동형).
@@ -279,47 +277,6 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
   ].join("\n\n");
 }
 
-/**
- * 내 서재에서(usage)만 다시 쓰는 짧은 프롬프트(2026-11-27 — select 내 서재에서 버킷 · 사용자 "기관 관련해서도 동일하게 개선해줘" · 저자 prompt.ts
- * buildLibraryPrompt 동형). 호출 직전 재독·네트워크 0. 재료는 프로필 프롬프트와 같은 로컬 증거(libraryMaterial)·마지막 LLM 검토 뒤 서재에 들어온 논문
- * (review-baseline — 선별과 같은 차집합)·지금 usage 글뿐이다. 출력은 sections.usage 하나 — 소개·링크는 묻지 않는다(버튼 갱신의 일).
- */
-async function buildLibraryPrompt(db: Db, target: ProfileTarget): Promise<string> {
-  const [row] = await db.select({ id: institutions.id, name: institutions.name, slug: institutions.slug }).from(institutions).where(eq(institutions.id, target.institutionId)).limit(1);
-  if (!row) throw new Error(`기관 없음: ${target.slug}`);
-  const { snap, lib, libBlock, trajBlock, topBlock, inboundBlock, outboundBlock } = await libraryMaterial(db, row.id);
-  const baseline = (await loadLlmReviewBaselines(db, "institution", [row.id])).get(row.id);
-  const fresh = new Set(newSinceReview(lib.map((p) => p.id), baseline?.reviewedPaperIds));
-  const freshTitles = lib.filter((p) => fresh.has(p.id)).map((p) => p.title?.trim() || "(제목 없음)");
-  const cur = (await loadEntitySections(db, "institution", [row.id])).get(row.id)?.usage;
-  const label = ENRICH_SECTION_LABELS.institution.usage;
-  const problems = target.ruleProblems ?? []; // 지금 글이 어긴 규율(select — 옛 프롬프트 버전 글만)
-  return [
-    `너는 개인 논문 서재의 기관 페이지를 관리한다. 아래 기관의 "${label}" 절 하나만 지금 서재에 맞게 다시 써라 — ${libraryRoundWhy(freshTitles.length, problems, "기관")}. JSON으로만 출력(설명·서문 금지).`,
-    [
-      "## 규율",
-      "- usage의 재료는 아래 서재 논문·해마다 영역·상위 저자·오간 사람이다.",
-      ...LIBRARY_PROSE_RULE_LINES,
-      "- 웹 검색을 쓰지 마라. 설립·상위 조직·연구 분야는 이 절의 일이 아니다(다른 절이 맡는다).",
-      "- 문장마다 출처 유형을 괄호로 표기하라(서재 논문). 근거 없는 서술은 쓰지 마라.",
-      KOREAN_RULE_LINE,
-      libraryRoundNoChangeLine(problems),
-    ].join("\n"),
-    libraryRoundSchema(problems),
-    `# 기관: ${row.name} (slug: ${row.slug}) — 서재 논문 ${snap.paperCount}편 · 최근 연도 ${snap.latestYear ?? "미상"}`,
-    `## 서재 논문 ${lib.length}편\n${libBlock}`,
-    `## 마지막 검토 뒤 서재에 들어온 논문: ${freshTitles.length > 0 ? freshTitles.join(" · ") : "(없음)"}`,
-    `## 해마다 영역\n${trajBlock}`,
-    `## 상위 저자\n${topBlock}`,
-    `## 오간 사람 — 다른 기관에서 옮겨 온 사람\n${inboundBlock}`,
-    `## 오간 사람 — 다른 기관으로 옮겨 간 사람\n${outboundBlock}`,
-    `# 지금 글\n## usage — ${label}${cur ? ` (작성일 ${fmtYmd(cur.updatedAt)})\n${cur.text}` : "\n(아직 없음)"}`,
-    "이제 위 출력 형식의 JSON만 출력하라.",
-  ].join("\n\n");
-}
-
 export async function buildInstitutionPrompt(db: Db, target: InstitutionTarget): Promise<string> {
-  return target.mode === "promote" ? buildPromotePrompt(db, target)
-    : target.mode === "library" ? buildLibraryPrompt(db, target)
-    : buildProfilePrompt(db, target);
+  return target.mode === "promote" ? buildPromotePrompt(db, target) : buildProfilePrompt(db, target);
 }

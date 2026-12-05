@@ -12,7 +12,7 @@ import { INSTITUTION_LINK_KINDS, type InstitutionLink } from "@/db/schema";
 import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import { leavesEmptySectionUnanswered, type SectionProposals } from "@/classify/section-write";
 import type { SectionKey } from "@/classify/entity-description";
-import { extractJson, isSectionText, parseLinks, toEnrichSection } from "@/notes/types";
+import { extractJson, parseLinks, toEnrichSection } from "@/notes/types";
 
 export const INSTITUTION_DECISION_ACTIONS = ["existing", "new", "skip"] as const;
 export type InstitutionDecisionAction = (typeof INSTITUTION_DECISION_ACTIONS)[number];
@@ -26,15 +26,11 @@ export type InstitutionDecision = {
 };
 export type InstitutionVerdict =
   | { mode: "promote"; decisions: InstitutionDecision[]; dropped: number }
-  | { mode: "initial" | "refresh"; sections: SectionProposals; links: InstitutionLink[] | null; changes: string[] }
-  /** 내 서재에서만(2026-11-27 — select 버킷 4): sections.usage 하나. 다른 절은 읽지 않는다(저자 parse.ts 동형). */
-  | { mode: "library"; sections: Pick<SectionProposals, "usage"> };
+  | { mode: "initial" | "refresh"; sections: SectionProposals; links: InstitutionLink[] | null; changes: string[] };
 export type PromoteVerdict = Extract<InstitutionVerdict, { mode: "promote" }>;
 export type ProfileVerdict = Extract<InstitutionVerdict, { mode: "initial" | "refresh" }>;
-export type LibraryVerdict = Extract<InstitutionVerdict, { mode: "library" }>;
 /** emptyKeys = 프롬프트를 만들 때 비어 있던 열린 칸(팩토리가 buildPrompt에서 채운다 — 2026-12-02): 처음 쓰는 칸이라 본문이나 not_found만 받는다. */
-/** mustRewrite = library 회차의 지금 글이 글 규율을 어긴다(2026-12-02 — select ruleProblems): 이번에는 본문만 받는다(no_change·판정 없음은 빈손). */
-export type ParseInstitutionVerdictCtx = { mode: "promote"; raws: readonly string[] } | { mode: "initial" | "refresh" | "library"; emptyKeys?: readonly SectionKey[]; mustRewrite?: boolean };
+export type ParseInstitutionVerdictCtx = { mode: "promote"; raws: readonly string[] } | { mode: "initial" | "refresh"; emptyKeys?: readonly SectionKey[] };
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
 const strArr = (v: unknown): string[] =>
@@ -82,14 +78,6 @@ export function parseInstitutionVerdict(raw: string, ctx: ParseInstitutionVerdic
       });
     }
     return decisions.length === 0 ? null : { mode: "promote", decisions, dropped };
-  }
-  // 내 서재에서만 묻는 회차 — 답의 칸은 sections.usage 하나다. 칸이 없으면 무엇을 답했는지 모른다(빈손 — 시도 1회). 다른 절은 버린다.
-  if (ctx.mode === "library") {
-    const src = j.sections != null && typeof j.sections === "object" ? (j.sections as Record<string, unknown>) : null;
-    if (src == null || !("usage" in src)) return null;
-    const usage = sectionsOf(j.sections).usage;
-    if (ctx.mustRewrite === true && (!isSectionText(usage) || leavesEmptySectionUnanswered({ usage }, ["usage"]))) return null; // 규율을 어긴 글 — 본문(한국어)만
-    return { mode: "library", sections: { usage } };
   }
   const sections = sectionsOf(j.sections);
   // 빈 칸을 비워 둔 답(no_change·칸 없음·이유 없는 본문·한국어가 아닌 글)은 빈손 — 검토 끝으로 남기지 않는다(러너: 큰 모델로 다시 · 시도 +1).

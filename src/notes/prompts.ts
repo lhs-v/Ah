@@ -312,11 +312,11 @@ const ENRICH_BENCHMARK_SECTION_LABEL: Record<SectionKey, string> = {
  *  문구(공개 학술 프로필·사생활 배제)가 PII 게이트(parse)의 프롬프트 쪽 반쪽이다. */
 export const AUTHOR_SECTION_LABEL: Record<SectionKey, string> = {
   definition: "누구인가(소속·직위·연구 분야·경력 — 공개 학술 프로필 범위, 사생활 배제)",
-  // 저자 프롬프트는 이 두 키를 **묻지 않는다**(PROMPT_SECTION_KEYS.author = 2절). Record 전수성이
+  // 저자 프롬프트는 이 세 키를 **묻지 않는다**(PROMPT_SECTION_KEYS.author = 1절). Record 전수성이
   // 요구하는 답이라 범위 문구(공개 학술 프로필)만 같은 규율로 적어 둔다.
   history: "연구 이력이 어떻게 바뀌어 왔는가(소속·주제의 이동 — 공개 학술 프로필 범위)",
-  // 2026-11-27: 옛 "내 서재에서의 궤적(어느 논문에 어떤 위치로, 시기·주제 흐름)"은 논문을 해마다 늘어놓게 했다 — 이 글은 이제 페이지 머리 끝 칸에 그대로
-  // 선다(기관 스펙 §17.9). 규율은 아래 LIBRARY_PROSE_RULE_LINES 한 자리.
+  // 2026-12-06부터 묻지 않는다 — 호출 종류 설계 §4(docs/superpowers/specs/2026-12-05-llm-call-kinds-design.md). 문구는 Record 전수성이 요구해 남긴다.
+  // (2026-11-27: 옛 "내 서재에서의 궤적(어느 논문에 어떤 위치로, 시기·주제 흐름)"은 논문을 해마다 늘어놓게 해 지금 문구로 바꿨다.)
   usage: "내 서재에서 — 서재 논문으로 본 이 사람의 연구 줄기와 대표 논문, 그 안에서 맡은 자리",
   related: "가까운 연구자·그룹(공개 학술 프로필 범위)",
 };
@@ -328,21 +328,22 @@ export const AUTHOR_SECTION_LABEL: Record<SectionKey, string> = {
  *  (저자 AUTHOR_SECTION_LABEL 관례 — 이 파일 :235 도크 "화면 라벨이 아니라 프롬프트용 문구". 기관 사이클 결정 D15). */
 export const INSTITUTION_SECTION_LABEL: Record<SectionKey, string> = {
   definition: "어떤 곳인가(설립·상위 조직·연구 분야·대표 그룹 — 공개 정보 범위)",
-  // 저자와 같은 사정 — 기관 프롬프트도 이 두 키를 묻지 않는다(PROMPT_SECTION_KEYS.institution = 2절).
+  // 저자와 같은 사정 — 기관 프롬프트도 이 세 키를 묻지 않는다(PROMPT_SECTION_KEYS.institution = 1절).
   history: "언제 세워졌고 조직·연구 방향이 어떻게 바뀌었는가(공개 정보 범위)",
-  // 2026-11-27: 옛 "내 서재에서의 궤적(어느 논문을 언제, 어느 영역으로)"은 해마다 편수·영역 분류명을 늘어놓게 했다(실측 기관 글 92편 중 88편에 내부 말).
+  // 2026-12-06부터 묻지 않는다 — 호출 종류 설계 §4(docs/superpowers/specs/2026-12-05-llm-call-kinds-design.md). 문구는 Record 전수성이 요구해 남긴다.
+  // (2026-11-27: 옛 "내 서재에서의 궤적(어느 논문을 언제, 어느 영역으로)"은 해마다 편수·영역 분류명을 늘어놓게 해 지금 문구로 바꿨다 — 실측 기관 글 92편 중 88편에 내부 말.)
   usage: "내 서재에서 — 서재 논문으로 본 이 기관의 연구 줄기와 대표 논문·사람",
   related: "가까운 기관·상위 조직과의 관계(공개 정보 범위)",
 };
 
 /**
- * 내 서재에서(usage) 글의 규율 한 자리(2026-11-27 — 저자·기관 페이지 머리 끝 칸에 그대로 선다 · 기관 스펙 §17.9). 저자·기관 검증기의 프로필 프롬프트와
- * 짧은 회차(library) 프롬프트 넷이 같은 줄을 싣는다. 실측(2026-11-27): 기관 글 92편 중 88편에 내부 말(유입 71 · 유출 73 · 잔여 64 · 로컬 53 …)·
+ * 내 서재에서(usage) 글의 규율 한 자리(2026-11-27 — 저자·기관 페이지 머리 끝 칸에 그대로 선다 · 기관 스펙 §17.9). 저자·기관 검증기의 프로필 프롬프트 둘이
+ * 같은 줄을 싣는다. 실측(2026-11-27): 기관 글 92편 중 88편에 내부 말(유입 71 · 유출 73 · 잔여 64 · 로컬 53 …)·
  * 보통 650자(상위 10% 1,605자) · 머리와 범위가 다른 수(Harvard 글 "논문 6편" ↔ 머리 "서재 논문 8편" — 머리는 산하를 합친다). 저자 글은 "로컬" 55편 · "궤적" 53편.
  * 화면에 쓰지 않는 말은 §17.1 용어집이 걷은 말과 프롬프트 재료 표의 머리 이름이다(모델이 머리 이름을 글에 옮겼다).
  */
 export const LIBRARY_PROSE_AVOID_WORDS = ["로컬", "궤적", "유입", "유출", "잔여", "영역 분류", "첫 쪽", "바이라인", "결정론"] as const;
-/** "내 서재에서" 글의 길이 상한(자 — JS 문자열 길이, 한글 한 자 = 1). 규율 줄과 규율 판정(libraryProseProblems)이 같은 수를 쓴다. */
+/** "내 서재에서" 글의 길이 상한(자 — JS 문자열 길이, 한글 한 자 = 1). 규율 줄이 이 수를 싣는다. */
 export const LIBRARY_PROSE_MAX_CHARS = 500;
 export const LIBRARY_PROSE_RULE_LINES: readonly string[] = [
   `- usage(내 서재에서)는 페이지 머리에 그대로 서는 읽는 글이다 — 3~5문장, ${LIBRARY_PROSE_MAX_CHARS}자 안쪽으로 써라.`,
@@ -351,40 +352,6 @@ export const LIBRARY_PROSE_RULE_LINES: readonly string[] = [
   "- 편수·사람 수·해마다 몇 편 같은 수와, 논문을 해마다 늘어놓는 목록은 쓰지 마라(페이지의 막대·목록·표가 보인다). 연구 줄기와 대표 논문 몇 편, 그 안에서 맡은 자리를 말하라.",
   `- 다음 말은 화면에 쓰지 않는다: ${LIBRARY_PROSE_AVOID_WORDS.join(" · ")} — 아래 재료 표의 머리 이름을 글에 옮기지 마라.`,
 ];
-
-/**
- * 지금 글이 글 규율을 어기는 곳(2026-12-02 — 사용자 "1번 다시 쓰는 건 진행하면 되는데"): 결정론으로 잴 수 있는 둘 — 길이 상한 · 화면에 쓰지 않는 말.
- * 저자·기관 검증기의 다시 쓰기 선별(규율이 생기기 전 프롬프트 버전으로 쓴 글 중 여기 걸리는 것 — select.ts)과 짧은 회차 프롬프트(어긴 곳을 적어
- * 준다)가 이 판정 하나를 읽는다. 빈 배열이면 지킨 글. 실측(2026-12-02): 규율 전 글 중 저자 81 · 기관 58편이 걸렸고, 새 논문이 붙지 않아 남아 있었다.
- */
-export function libraryProseProblems(text: string): string[] {
-  const problems: string[] = [];
-  const n = text.trim().length;
-  if (n > LIBRARY_PROSE_MAX_CHARS) problems.push(`${n.toLocaleString("en-US")}자 — ${LIBRARY_PROSE_MAX_CHARS}자를 넘는다`);
-  const words = LIBRARY_PROSE_AVOID_WORDS.filter((w) => text.includes(w));
-  if (words.length > 0) problems.push(`화면에 쓰지 않는 말 — ${words.join(" · ")}`);
-  return problems;
-}
-
-/** 짧은 회차(내 서재에서만)가 이번에 다시 쓰는 까닭 — 프롬프트 첫 줄 꼬리. 새 논문 · 규율을 어긴 글(둘 다일 수 있다). */
-export function libraryRoundWhy(freshCount: number, problems: readonly string[], who: "저자" | "기관"): string {
-  return [
-    ...(freshCount > 0 ? [`마지막 검토 뒤 서재에 이 ${who}의 논문이 더 들어왔다`] : []),
-    ...(problems.length > 0 ? ["지금 글이 글 규율을 어긴다"] : []),
-  ].join(" · ");
-}
-
-/** 짧은 회차의 no_change 규칙 줄 — 규율을 어긴 글이면 어긴 곳을 적고 no_change를 받지 않는다(파서도 같은 조건으로 빈손 — 팩토리 ctx.mustRewrite). */
-export function libraryRoundNoChangeLine(problems: readonly string[]): string {
-  return problems.length > 0
-    ? `- 지금 글은 글 규율을 어긴다: ${problems.join(" · ")} — 이번에는 "no_change"를 받지 않는다. 규율대로 새로 써라.`
-    : '- 지금 글이 새 논문까지 맞게 말하고 위 규율도 지키면 "no_change"다 — 규율을 어긴 글(수·해마다 목록·화면에 쓰지 않는 말)은 새로 써라.';
-}
-
-/** 짧은 회차의 출력 꼴 — 규율을 어긴 글이면 본문만. */
-export function libraryRoundSchema(problems: readonly string[]): string {
-  return `출력 형식(JSON): {"sections": {"usage": {"text": string, "reason": string}${problems.length > 0 ? "" : ' | "no_change"'}}}`;
-}
 
 /**
  * 빈 칸 안내 한 벌 — 저자·기관 프로필 회차와 개념·분야·벤치마크 절 보강(buildEnrichPrompt)이 같이 쓴다.

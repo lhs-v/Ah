@@ -181,7 +181,7 @@ describe("buildInstitutionPrompt — initial/refresh", () => {
     // lee: Research → Google(계열 안 — 유입 아님) → 현재 OpenAI(꼬리 — 유출)
     await column("lee", [["2019-01-01", "Google Research"], ["2020-01-01", "Google"]], "OpenAI");
     const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "initial" && x.slug === "google"));
-    // 머리 이름은 화면 말(2026-12-02 — "유입·유출"이 글로 샜다 · tests/verify/rule-rewrite.test.ts).
+    // 머리 이름은 화면 말(2026-12-02 — "유입·유출"이 글로 샜다).
     expect(p).toContain("## 오간 사람 — 다른 기관에서 옮겨 온 사람\n- OpenAI: 1명(kim)\n\n");
     expect(p).toContain("## 오간 사람 — 다른 기관으로 옮겨 간 사람\n- OpenAI: 2명(kim, lee)\n\n");
     expect(p).not.toContain("- Google Research: "); // 옛 규칙은 lee의 Research → Google을 Google의 유입으로 셌다
@@ -212,7 +212,7 @@ describe("buildInstitutionPrompt — initial/refresh", () => {
     expect(p).toContain(`서재 신규 논문: ${third.title}`);
     expect(p).toContain("이전 소개 본문"); expect(p).toContain("2026-08-01");
     expect(p).toContain('"changes": [string]');
-    expect(INSTITUTION_PROFILE_VERSION).toBe("ip2"); // ip2(2026-12-02): 글 규율·재료 머리 화면 말·서재 논문 한 벌 — 규율을 어긴 옛 내 서재에서만 한 번 다시 쓴다
+    expect(INSTITUTION_PROFILE_VERSION).toBe("ip2"); // ip2(2026-12-02): 글 규율·재료 머리 화면 말·서재 논문 한 벌 — 상향은 프로필을 다시 묻지 않는다
   });
   it("궤적 줄은 앵커 **이름**으로 싣는다 — anchorId(uuid)·'residual' 키는 프롬프트에 없다(앵커 묶음)", async () => {
     const g = await seedLibraryInstitution(db, "google", { name: "Google", papers: 0 });
@@ -225,5 +225,10 @@ describe("buildInstitutionPrompt — initial/refresh", () => {
     expect(p).toContain("- 2020: Language Modeling 1");
     expect(p).not.toContain(lm.anchorId);
     expect(p).not.toContain("residual");
+  });
+  it("궤적 줄의 앵커 밖 논문은 '그 밖의 영역'으로 싣는다 — 내부 말 '잔여'가 글로 샜다(2026-12-02 화면 말)", async () => {
+    await seedLibraryInstitution(db, "lab", { papers: 3 }); // 앵커가 없다 — 논문마다 앵커 밖
+    const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "initial"));
+    expect(p).toContain("- 2020: 그 밖의 영역 1");
   });
 });

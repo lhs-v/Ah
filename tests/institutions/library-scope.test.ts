@@ -1,15 +1,14 @@
 /**
  * 기관의 서재 논문 한 벌(2026-12-02 — 사용자 "파편화는 어떻게 할 건데 4번도 파편화 관련 아니야?" · "해당 부분은 진행해줘").
  * 산하를 둔 기관(계열 맨 위)은 산하 기관 논문까지 합친 distinct 묶음, 그 밖(잎·산하 기관)은 자기 링크 — 페이지 머리 기본 범위(계열)와 같은 묶음이다.
- * 전엔 검증기 선별·첫 프로필 문턱·"내 서재에서" 글 재료·다시 쓰기 판단·"언제 기준" 줄·관리 칸 달라진 것·홈 소식 카드가 직접 링크만 셌다
+ * 전엔 검증기 선별·첫 프로필 문턱·"내 서재에서" 글 재료·관리 칸 달라진 것·홈 소식 카드가 직접 링크만 셌다
  * (실측 2026-12-02: 글이 있는 91곳 중 11곳이 갈렸다 — Google 글 재료 16편 / 페이지 53편).
  */
 import { describe, it, expect, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { entityRevisions, institutions, paperInstitutions } from "@/db/schema";
-import { eq } from "drizzle-orm";
-import { libraryReviewOf, loadLibraryPaperIds } from "@/classify/review-baseline";
+import { entityRevisions, paperInstitutions } from "@/db/schema";
+import { loadLibraryPaperIds } from "@/classify/review-baseline";
 import { countInstitutionVerifyTargets, selectInstitutionTargets } from "@/verify/institution/select";
 import { buildInstitutionPrompt } from "@/verify/institution/prompt";
 import { computeInstitutionSnapshot } from "@/institutions/snapshot";
@@ -62,17 +61,6 @@ describe("서재 논문 한 벌 — 산하를 둔 기관은 계열, 그 밖은 �
     expect((await countInstitutionVerifyTargets(db)).profile).toBe(1);
   });
 
-  it("다시 쓰기 판단 · 언제 기준 줄: 산하 기관에만 붙은 새 논문도 센다", async () => {
-    await db.update(institutions).set({ profileCheckedAt: new Date("2026-11-01T00:00:00Z") }).where(eq(institutions.id, google));
-    await db.insert(entityRevisions).values({
-      entityKind: "institution", entityId: google, sectionKey: "usage", action: "update", actor: "llm",
-      reviewedPaperIds: sorted(p1, p2), passDVersion: "ip1", createdAt: new Date("2026-11-20T00:00:00Z"),
-    });
-    expect(await libraryReviewOf(db, "institution", google)).toEqual({ reviewedAt: new Date("2026-11-20T00:00:00Z"), fresh: 1 });
-    const sel = await selectInstitutionTargets(db, 10);
-    expect(sel.verify.find((t) => t.mode !== "promote" && t.slug === "google")).toMatchObject({ mode: "library", libraryPaperCount: 3 });
-  });
-
   it("스냅샷(관리 칸 '달라진 것'·프롬프트) · 해마다 영역: 계열 3편 · 산하 기관 저자도 상위 저자", async () => {
     const s = await computeInstitutionSnapshot(db, google);
     expect(s.paperCount).toBe(3);
@@ -102,7 +90,7 @@ describe("서재 논문 한 벌 — 산하를 둔 기관은 계열, 그 밖은 �
 });
 
 describe("잠긴 절 배너도 같은 묶음", () => {
-  it("사람이 고쳐 잠근 내 서재에서 — 그 뒤 새 서재 논문 후보에 산하 기관 논문이 든다(노트 조건 없음 — 다시 쓰기 게이트와 같은 셈)", async () => {
+  it("사람이 고쳐 잠근 내 서재에서 — 그 뒤 새 서재 논문 후보에 산하 기관 논문이 든다(노트 조건 없음)", async () => {
     const { entitySections } = await import("@/db/schema");
     const { loadEntityHistory } = await import("@/classify/entity-history");
     await db.insert(entitySections).values({ entityKind: "institution", entityId: google, sectionKey: "usage", text: "사람 글", actor: "user", lockedAt: new Date("2026-11-21T00:00:00Z") });

@@ -3,7 +3,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { INSTITUTION_PROMOTE_BATCH, INSTITUTION_VERIFY_MAX_ATTEMPTS, authors, institutionAliases, institutions, paperInstitutions, papers } from "@/db/schema";
+import { INSTITUTION_PROMOTE_BATCH, INSTITUTION_VERIFY_MAX_ATTEMPTS, authors, entityRevisions, entitySections, institutionAliases, institutions, paperInstitutions, papers } from "@/db/schema";
 import { countInstitutionVerifyTargets, promoteBatchId, selectInstitutionTargets, type PromoteTarget } from "@/verify/institution/select";
 import { seedLibraryInstitution, seedPendingRaw } from "./institution-fixture";
 
@@ -80,5 +80,31 @@ describe("selectInstitutionTargets — 프로필 버킷", () => {
     expect((await selectInstitutionTargets(db, 3)).verify.map((x) => x.mode)).toEqual(["promote", "promote", "refresh"]);
     expect((await selectInstitutionTargets(db, 0)).verify).toEqual([]);
     expect(await countInstitutionVerifyTargets(db)).toEqual({ promote: 21, profile: 2 });
+  });
+});
+
+describe("'내 서재에서' 짧은 회차는 없다 — 2026-12-06 멈춤(호출 종류 설계 §4)", () => {
+  it("마지막 검토 뒤 서재 논문이 붙은 기관도 '내 서재에서' 대상으로 뽑지 않는다", async () => {
+    // 고정값: 첫 프로필을 마친 기관 · 서재 3편 · 마지막 LLM 검토가 본 것은 2편(검토 뒤 새 논문 1편) · 갱신 요청 없음
+    const g = await seedLibraryInstitution(db, "grown", { papers: 3, over: { profileCheckedAt: t("2026-10-01T00:00:00Z") } });
+    await db.insert(entityRevisions).values({
+      entityKind: "institution", entityId: g.id, sectionKey: "usage", action: "update", actor: "llm",
+      reviewedPaperIds: g.paperIds.slice(0, 2), passDVersion: "ip2", createdAt: t("2026-11-01T00:00:00Z"),
+    });
+    const sel = await selectInstitutionTargets(db, 10);
+    expect(sel.verify.map((x) => (x.mode === "promote" ? x.batchId : x.slug))).not.toContain("grown");
+    expect(sel.verify.every((x) => x.mode !== ("library" as string))).toBe(true);
+  });
+  it("옛 프롬프트 버전으로 쓴 글이 글 규율을 어겨도 뽑지 않는다", async () => {
+    // 고정값: 첫 프로필을 마친 기관 · 서재 3편을 마지막 검토가 모두 봄(새 논문 없음) · usage 글은 옛 버전(ip1)이고 '로컬 · 유입'을 쓴다
+    const o = await seedLibraryInstitution(db, "old-rules", { papers: 3, over: { profileCheckedAt: t("2026-10-01T00:00:00Z") } });
+    await db.insert(entitySections).values({
+      entityKind: "institution", entityId: o.id, sectionKey: "usage", text: "로컬 이동 기록에는 OpenAI에서 옮겨 온 1명의 유입이 있다(서재 논문).", actor: "llm", passDVersion: "ip1",
+    });
+    await db.insert(entityRevisions).values({
+      entityKind: "institution", entityId: o.id, sectionKey: "usage", action: "update", actor: "llm",
+      reviewedPaperIds: o.paperIds, passDVersion: "ip1", createdAt: t("2026-11-01T00:00:00Z"),
+    });
+    expect((await selectInstitutionTargets(db, 10)).verify).toEqual([]);
   });
 });
