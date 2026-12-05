@@ -14,7 +14,7 @@ O 접촉 2). 목적: 서재 논문 3편+ 저자(실측 110명)에게 **정체성
 | 2 | 대상 = **서재 논문 3편+ 저자**(110명, 전원 S2 id 보유). 이후 3편 도달 시 자동 편입. |
 | 3 | S2 정체성 오해소(동명이인) 판정 시 **자동 교정하되 사용자가 되돌릴 수 있게**(이력 + 되돌리기). |
 | 4 | 페이지 = "누구인가" **LLM 프로필 요약**(공개 학술 프로필 범위) + 서재 논문 궤적 + **서재 밖 논문**: 인용 상위 10편 표·최근 2년 논문 표 **두 표 분리**(겹침은 양쪽 표시). 결정론 부분은 LLM 없이 주기 갱신 가능. |
-| 5 | LLM 프로필 갱신은 **주기 없음 — 사용자 버튼만**. 갱신은 덮어쓰기가 아니라 이전 요약 보존 + "그 사이 무엇이 달라졌나" 이력. **2026-11-27 예외 하나**: 내 서재에서(usage) 절만은 마지막 자동 검토 뒤 서재 논문이 붙으면 검증기 짧은 회차(library — 웹 검색 없음)가 다시 쓴다. 소개·링크·신원·소속은 그대로 버튼만(사용자 "업데이트 되어도 파편화되지 않게" → "추천대로 1번으로 해줘" · 실측 430명 중 48명이 새 논문을 못 담고 있었다 — 기관 스펙 §17.9). |
+| 5 | LLM 프로필 갱신은 **주기 없음 — 사용자 버튼만**. 갱신은 덮어쓰기가 아니라 이전 요약 보존 + "그 사이 무엇이 달라졌나" 이력. **2026-11-27 예외 하나**: 내 서재에서(usage) 절만은 마지막 자동 검토 뒤 서재 논문이 붙으면 검증기 짧은 회차(library — 웹 검색 없음)가 다시 쓴다. 소개·링크·신원·소속은 그대로 버튼만(사용자 "업데이트 되어도 파편화되지 않게" → "추천대로 1번으로 해줘" · 실측 430명 중 48명이 새 논문을 못 담고 있었다 — 기관 스펙 §17.9). **2026-12-06 멈춤 — 호출 종류 설계 §4**: 위 예외의 짧은 회차는 걷었다 — 프로필(소개) 갱신은 다시 예외 없이 버튼만이다. |
 | 6 | 최초 1회는 **자동**(110명을 손으로 누르지 않음) — 정체성 검증 + 첫 프로필 + 링크를 V 큐 한 호출로. |
 | 7 | 링크(홈페이지·Scholar·GitHub·소속)는 LLM 발견 후 **HTTP 실측 후 저장**. S2 프로필 링크는 id에서 결정론 조립. |
 | 8 | 사용자 잠금(절 직접 편집) 존중 — 잠긴 절은 버튼 갱신도 스킵(Pass D 규칙 동일). |
@@ -148,7 +148,7 @@ Verifier 계약에 **옵셔널 훅** `noteAttempt?(db, target, cause: 'unparsed'
 
 - **confirmed** → `identity_verdict = 'confirmed'`. `canonicalName`이 현 name과 다르면 **결정론 성(姓) 일치 검사**(canonicalName 마지막 토큰이 현 name·서재 논문 저자 표기·S2 name 중 하나의 성과 일치할 때만) 통과 시 name 교체 + 옛 name을 aliases에 축적("I. Sutskever"→"Ilya Sutskever"; 유니코드 정규화로 인코딩 잔재 정정 포함), 아니면 **그 필드만 포기**(evidence 기록 — hfId 충돌 "그 필드만 포기" 정신). LLM aliases 합류(중복 제거·자기 제외) · current_affiliation · 원장 `verify` 행(변경 없어도 남긴다: "검증됨" 사실).
 - **mismatch + 후보 id** → 사전 확인 3종: (i) `deps.s2AuthorExists(후보)` 참 (ii) 후보가 다른 authors 행의 `s2_author_id`·`s2_id_aliases` 어디에도 없음(unique 사전 확인 — 점유 = 행 병합 상황) (iii) `snapshot.truncated = false` 또는 겹침이 0이 아님. 전부 통과 시: `s2_author_id ← 후보`, 옛 id → `s2_id_aliases` append, **지표 4컬럼·s2_affiliations·s2_homepage·profile_snapshot·profile_snapshot_at_refresh를 null**(남의 수치·논문 목록을 남기지 않는다 — 다음 주간 수확이 `author_fetched_at IS NULL` 술어로 채운다), name/aliases 정규화(같은 성 검사), `identity_verdict = 'corrected'`, 원장 `correct` 행(before/after 튜플 전량, evidence: 후보·겹침 k/N·LLM reason). **이 회차엔 절·links를 쓰지 않는다**(잘못된 사람의 재료로 쓴 프로필이므로) → select 버킷 2가 다음에 refresh로 첫 프로필 작성. 사전 확인 하나라도 실패 → **ambiguous로 강등**(변경 0, 후보·사유 evidence 보존).
-- **mismatch 무후보 · ambiguous** → `identity_verdict = 'ambiguous'`, 원장 `verify` 행(verdict ambiguous), definition·links 미저장, **usage(서재 궤적)만 저장**(서재 재료뿐이라 오인 위험 없음).
+- **mismatch 무후보 · ambiguous** → `identity_verdict = 'ambiguous'`, 원장 `verify` 행(verdict ambiguous), **절·links·소속 미저장**. 2026-12-06 멈춤 — 호출 종류 설계 §4: 예전엔 서재 재료뿐이라 오인 위험이 없는 usage(서재 궤적) 한 칸만 저장했다 — 그 칸을 더 쓰지 않아 이 갈래는 절 저장을 부르지 않는다.
 
 ### 5.2 자동도 카드도 아닌 것 — 이번 사이클 밖
 
@@ -318,7 +318,7 @@ F-2 플래그 관례(`status/page.tsx:109-110` 채택 사유 그대로): 클라 
 | §9 ⑥ 저자 순번 | "1저자/교신/공저" | **1저자/말미/공저** — paper_authors에 교신 표지가 없어 없는 사실을 라벨로 만들지 않는다. (D13) |
 | §10 K 수출 목록 | (computeOverlap 없음) | + `computeOverlap`(E lens-queries authorDetail 수입 — 화면 k/N과 검증기 evidence 단일 원천). (D15) |
 | §12 운영 순서 | "사이클 종료: migrate" | 0045 적용 = **T1 커밋 직후, dev 정지 상태**(T1이 slug 부여를 선취). (D8) |
-| §4.5 공용 절 쓰기 시그니처 | proposals 전체 Record | `SectionProposals = Partial<…>` — 키 부재 = 그 절 무접촉(ambiguous 갈래는 usage만). `SectionWriteTally` 6칸(unparsed 포함). (D5·D17) |
+| §4.5 공용 절 쓰기 시그니처 | proposals 전체 Record | `SectionProposals = Partial<…>` — 키 부재 = 그 절 무접촉(ambiguous 갈래는 usage만 넘겼다 · 2026-12-06 멈춤 — 호출 종류 설계 §4: 지금은 그 갈래가 절 저장을 부르지 않고, Partial은 소개 한 절만 넘기는 프로필 회차가 쓴다). `SectionWriteTally` 6칸(unparsed 포함). (D5·D17) |
 | §4.2 버킷 2(교정 후속) 술어 | `identity_verdict='corrected' ∧ profile_snapshot IS NOT NULL ∧ profile_snapshot_at_refresh IS NULL ∧ verify_attempts<3` | + **`identity_checked_at IS NOT NULL`** — apply의 refresh 가드와 정합. 재검증 API가 checked_at을 내린 corrected 저자는 버킷 3(initial)이 잡는다(T5 리뷰 실측: 없으면 select→refresh→가드 0행→failed 3회→영구 탈락). |
 | §5.1 mismatch+후보 통과 시 저장 | "name/aliases 정규화 … identity_verdict='corrected' … 이 회차엔 절·links를 쓰지 않는다" | **current_affiliation도 쓰지 않는다** — 정체성이 틀린 재료로 뽑은 LLM 소속은 다음 refresh 회차의 몫(절·links 무쓰기 원칙과 일관). |
 

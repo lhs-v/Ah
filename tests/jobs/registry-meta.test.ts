@@ -241,6 +241,13 @@ describe("verify.author ⓘ — 지금 소속 다시 찾기(2026-11-24 — 저�
   });
 });
 
+describe("verify.author·verify.institution ⓘ — '내 서재에서' 글 멈춤(2026-12-06 — 호출 종류 설계 §4)", () => {
+  it("검증 잡 설명에 멈춘 일('내 서재에서' 다시 쓰기)이 없다", () => {
+    for (const id of ["verify.author", "verify.institution"] as const)
+      for (const [k, line] of Object.entries(JOB_META[id].describe)) expect(line, `${id}.${k}`).not.toContain("내 서재에서");
+  });
+});
+
 describe("JOB_ORDER", () => {
   it("JOB_IDS의 순열이고 LLM 그룹이 수확 그룹보다 앞에 모여 있다", () => {
     expect([...JOB_ORDER].sort()).toEqual([...JOB_IDS].sort());
