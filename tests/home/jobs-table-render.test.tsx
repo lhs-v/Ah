@@ -26,7 +26,7 @@ import type { KindsVariant } from "@/app/status/jobs/labels";
 import fs from "node:fs";
 import path from "node:path";
 import Link from "next/link";
-import { TOUCH_TARGET, VARIANT_BAR_RESERVE } from "@/app/home/home-scale";
+import { KIND_NAME_MIN_W, TOUCH_TARGET, VARIANT_BAR_RESERVE } from "@/app/home/home-scale";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 const NOW = Date.parse("2026-09-23T12:00:00Z");
@@ -314,6 +314,20 @@ describe("호출 종류 시안 — detail(기본)", () => {
   });
   it("슬롯 없이 그린 잡 줄에는 안내 문구가 없다", () => {
     expect(renderRow(rowOf("verify.author", { kinds: [kindView("author-identity"), kindView("author-affiliation")] }))).not.toContain("이 잡이 하는 일");
+  });
+});
+
+describe("종류 이름 칸 — 한 글자씩 꺾이지 않는다(실화면 확인 2026-12-06)", () => {
+  it("표: 종류 칸은 이름 폭(KIND_NAME_MIN_W) 아래로 줄지 않고 낱말 단위로만 꺾인다", () => {
+    const html = kindTableOf(allJobs());
+    const cellOf = kindRowOf(html, CALL_KINDS["author-identity"].label).match(/<td[^>]*>/)![0];
+    expect(cellOf).toContain(`min-width:${KIND_NAME_MIN_W}px`);
+    expect(cellOf).toContain("word-break:keep-all");
+  });
+  it("들여 쓴 줄: 이름 칸도 낱말 단위로만 꺾인다", () => {
+    const html = wrap(<KindIndentRows rows={[kindView("author-identity")]} modelVariant="chip" since={null} now={0} />);
+    const nameSpan = html.slice(html.indexOf('data-kind-row="')).match(/<span[^>]*>/)![0];
+    expect(nameSpan).toContain("word-break:keep-all");
   });
 });
 
