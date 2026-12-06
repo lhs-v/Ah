@@ -306,6 +306,7 @@ export function createAffiliationsRunners(deps: AffiliationsRunnerDeps = REAL_DE
           const again = parsePrintedAnswer(second.reply.text, printedPositions(listed));
           if (again.ok) { reply = second.reply; parsed = again; }
         }
+        if (!parsed.ok) llm.markUnreadable(CALL_KIND); // 큰 모델로 다시 물을 수 있었으면 그 뒤에도 못 읽은 답 — 종류별 기록의 못 읽은 답(논문마다 한 번 · 회차는 ok라 unitsFailed는 아니다)
         return parsed.ok ? { kind: "ok", value: parsed.value, model: replyLabel(reply) } : { kind: "unparsed", error: parsed.error };
       };
 

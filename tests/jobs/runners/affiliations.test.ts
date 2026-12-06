@@ -172,7 +172,7 @@ describe("affiliations 잡 — 답 적용·실패 기록", () => {
         llmClaude: 1, llmCodex: 0, llmFallbacks: 0,
       },
       // 종류별 기록(호출 종류 설계 §6) — 한 회차가 한 단위다: 첫 쪽 소속 읽기 종류에 호출 1 · 단위 1
-      kinds: { "first-page": { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0 } },
+      kinds: { "first-page": { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0 } },
     });
     expect(Object.values(res.counters).every((v) => typeof v === "number")).toBe(true);
     expect(llm.calls).toHaveLength(1);
@@ -218,6 +218,8 @@ describe("affiliations 잡 — 답 적용·실패 기록", () => {
       });
       expect(res.lastError).toContain("JSON 객체 없음");
       expect(res.error).toBeUndefined();
+      // 못 읽은 답은 회차를 실패로 만들지 않는다(회차 ok → unitsFailed 0) — 종류별 기록에는 못 읽은 답 하나(논문의 최종 답)로 선다. 값은 counters.failed(읽기 실패)와 같은 논문 수다
+      expect(res.kinds).toEqual({ "first-page": { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 1 } });
       expect(await printedOf(id)).toMatchObject({ status: "failed", attempts: i, error: "JSON 객체 없음" });
     }
     expect((await rowsOf(id)).map((x) => x.affiliation)).toEqual(["University of Washington", "University of Washington"]);
@@ -373,7 +375,7 @@ describe("affiliations 잡 — 한도·호출 실패", () => {
     const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: llm.fn }));
     expect(res).toMatchObject({ status: "blocked", unitCount: 1, provider: "codex", resetAt, counters: { read: 1, callFailed: 0 } });
     // 한도로 막힌 회차는 실패가 아니다 — 앞서 답이 온 호출 하나만 센다(막힌 호출은 답이 없었다)
-    expect(res.kinds).toEqual({ "first-page": { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0 } });
+    expect(res.kinds).toEqual({ "first-page": { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0 } });
     expect(res.error).toContain("한도(codex");
     expect(seeded()).toBe(1);
     expect(await printedOf(first)).toMatchObject({ status: "read" });
@@ -388,7 +390,7 @@ describe("affiliations 잡 — 한도·호출 실패", () => {
     const llm = scriptedLlm(() => { throw new ProviderPausedError("codex", new Date("2026-11-15T15:00:00Z"), "첫 쪽 소속 읽기 — 쓸 공급자가 정지 중이다(codex ~… · 폴백 없음)"); });
     const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: llm.fn }));
     expect(res).toMatchObject({ status: "blocked", blocker: "paused", error: expect.stringContaining("쓸 공급자가 정지 중이다") });
-    expect(res.kinds).toEqual({ "first-page": { calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0 } }); // 안 부른 막힘 — 물은 종류는 센다
+    expect(res.kinds).toEqual({ "first-page": { calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0 } }); // 안 부른 막힘 — 물은 종류는 센다
     expect(res).not.toHaveProperty("provider");
     expect(res).not.toHaveProperty("resetAt");
     expect(await printedOf(id)).toBeNull();
@@ -402,7 +404,7 @@ describe("affiliations 잡 — 한도·호출 실패", () => {
     const bad = scriptedLlm(() => { throw new Error("CLI 고장"); });
     const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: bad.fn }));
     expect(res).toMatchObject({ status: "failed", unitCount: 1, counters: { read: 0, failed: 0, callFailed: 1 } });
-    expect(res.kinds).toEqual({ "first-page": { calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 1 } }); // 답이 하나도 없던 회차 — 단위 실패 1 · 호출 0
+    expect(res.kinds).toEqual({ "first-page": { calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 1, unreadable: 0 } }); // 답이 하나도 없던 회차 — 단위 실패 1 · 호출 0
     expect(res.error).toContain("CLI 고장");
     expect(await printedOf(id)).toBeNull();
     expect(await db.select({ unitId: jobUnitFailures.unitId, failures: jobUnitFailures.failures }).from(jobUnitFailures))
@@ -481,7 +483,7 @@ describe("affiliations 잡 — 어려우면 큰 모델로 다시", () => {
     expect(llm.calls.map((c) => c.strong ?? false)).toEqual([false, true]);
     expect(llm.calls[1].prompt).toBe(llm.calls[0].prompt);
     expect(res).toMatchObject({ status: "ok", unitCount: 1, model: "gpt-6.2-astra", counters: { read: 1, noInfo: 0, llmCodex: 2, llmEscalated: 1 } });
-    expect(res.kinds).toEqual({ "first-page": { calls: 2, byModel: { "codex:gpt-6.2-sol": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, fallbacks: 0, units: 1, unitsFailed: 0 } });
+    expect(res.kinds).toEqual({ "first-page": { calls: 2, byModel: { "codex:gpt-6.2-sol": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0 } });
     expect(await printedOf(id)).toMatchObject({ status: "read", model: "codex:gpt-6.2-astra", hasInfo: true });
     expect((await rowsOf(id)).map((x) => x.affiliation)).toEqual(["Princeton University", "Stanford University"]);
     expect(ctx.logs.some((l) => l.startsWith("큰 모델로 다시") && l.includes("첫 쪽에 소속 없음"))).toBe(true);
@@ -492,6 +494,7 @@ describe("affiliations 잡 — 어려우면 큰 모델로 다시", () => {
     const { r } = runners();
     const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: scriptedLlm(fast("I could not find the affiliations."), strong(answer())).fn, callPolicies: ESC }));
     expect(res).toMatchObject({ status: "ok", counters: { read: 1, failed: 0, llmEscalated: 1 } });
+    expect(res.kinds).toEqual({ "first-page": { calls: 2, byModel: { "codex:gpt-6.2-sol": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0 } }); // 큰 모델의 답이 읽혔다
     expect(await printedOf(id)).toMatchObject({ status: "read", model: "codex:gpt-6.2-astra" });
   });
 
@@ -502,6 +505,8 @@ describe("affiliations 잡 — 어려우면 큰 모델로 다시", () => {
     const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: llm.fn, callPolicies: ESC }));
     expect(llm.calls).toHaveLength(2);
     expect(res).toMatchObject({ status: "ok", counters: { read: 0, failed: 1, llmEscalated: 1 } });
+    // 큰 모델로 다시 물은 뒤에도 못 읽었다 — 질문 하나의 최종 답이라 못 읽은 답은 한 번이다(호출 둘 · 큰 모델로 다시 하나)
+    expect(res.kinds).toEqual({ "first-page": { calls: 2, byModel: { "codex:gpt-6.2-sol": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 1 } });
     expect(await printedOf(id)).toMatchObject({ status: "failed", attempts: 1 });
   });
 
@@ -510,6 +515,7 @@ describe("affiliations 잡 — 어려우면 큰 모델로 다시", () => {
     const { r } = runners();
     const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: scriptedLlm(fast(NO_INFO), strong("garbled")).fn, callPolicies: ESC }));
     expect(res).toMatchObject({ status: "ok", counters: { read: 1, noInfo: 1, failed: 0, llmEscalated: 1 } });
+    expect(res.kinds!["first-page"]!.unreadable).toBe(0); // 큰 모델의 답을 못 읽어도 앞 답(읽힌 "소속 없음")을 쓴다 — 최종 답이 읽혔다
     expect(await printedOf(id)).toMatchObject({ status: "read", model: "codex:gpt-6.2-sol", hasInfo: false });
   });
 

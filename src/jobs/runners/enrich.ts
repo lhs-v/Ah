@@ -50,6 +50,9 @@ export const enrichRunners: JobRunners = {
         ...(llm.canEscalate(CALL_KIND) ? { callStrong: async (prompt: string, allowedTools?: readonly string[]) => (await llm.callStrong(CALL_KIND, prompt, allowedTools)).text } : {}),
         log: ctx.log,
       });
+      // 마지막으로 쓴 답을 파서가 못 읽었다 — 종류별 기록의 못 읽은 답이다. 글이 다 찬 개념은 전 절 unparsed로, 처음 쓰는 칸이 있는 개념은 아래 빈 칸을 비운 답으로도 나온다(두 칸이 같이 선다).
+      // 읽힌 채 칸을 비운 답(no_change)이나 일부 절만 틀린 답은 아니다. 단위 상태는 둘 다 ok라 unitsFailed는 서지 않는다.
+      if (r.unreadable) llm.markUnreadable(CALL_KIND);
       if (r.unanswered.length > 0) {
         // 빈 칸을 비운 답(2026-12-02 — run-enrich.ts RunEnrichResult): 기록하지 않았다. 판정 없음 ≠ 실패라 회차는 ok(검증 잡의 파싱 실패와 같은 꼴),
         // 그 종은 잠시 건너뛴다(단위 억제 1·2·4·8·16시간 — 연속 5회면 포기, cooldown.ts).

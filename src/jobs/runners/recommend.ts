@@ -152,6 +152,7 @@ export function createRecommendRunners(deps: RecommendRunnerDeps = REAL_DEPS): J
       counters.hintCalls = hints.calls;
       counters.hinted = hints.other;
       counters.hintFailed = hints.unparsed + hints.failed;
+      llm.markUnreadable("recommend-approach", hints.unparsed); // 파서가 못 읽은 가점 답 — 다시 물을 칸이 없는 종류라 첫 답이 최종 답이다(호출 실패는 답이 없으니 아니다)
       lastError = hints.lastError ?? lastError;
     } catch (e) {
       const limit = asLimitError(e);

@@ -21,8 +21,8 @@ let db: TestDb;
 beforeEach(async () => { db = await createTestDb(); clearUnitCooldowns(); });
 
 /** 종류별 기록(호출 종류 설계 §6)의 한 칸 — 한 단위가 절 보강 종류를 물었으니 units 1. */
-const tally = (over: Partial<Record<"calls" | "escalated" | "fallbacks" | "units" | "unitsFailed", number>> & { byModel?: Record<string, number> } = {}) =>
-  ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, ...over });
+const tally = (over: Partial<Record<"calls" | "escalated" | "fallbacks" | "units" | "unitsFailed" | "unreadable", number>> & { byModel?: Record<string, number> } = {}) =>
+  ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0, ...over });
 
 /** 개념 1종 + 노트 있는 논문 1편(재료 = 링크 ∧ 노트 — enrich-targets linkedEntities 도크). filled = 네 절을 다 채운 개념(빈 칸 없음 —
  *  못 읽은 답이 종전처럼 빈손 착지하는 경우 · 2026-12-02부터 빈 칸이 있으면 못 읽은 답은 기록하지 않는다). */
@@ -131,6 +131,8 @@ describe("enrich 잡 — 어려우면 큰 모델로 다시", () => {
     const r = await enrichRunners.runOne!(ctx);
     expect(llm.calls).toHaveLength(2);
     expect(r).toMatchObject({ status: "ok", model: "gpt-6.2-astra", counters: { dUpdated: N - 1, dUnparsed: 1, llmEscalated: 1 } });
+    // 최종 답(앞 답)은 파서가 읽었다 — 한 절이 언어 문턱에 걸려 dUnparsed로 셌어도 못 읽은 답(unreadable)이 아니다
+    expect(r.kinds).toEqual({ "concept-sections": tally({ calls: 2, byModel: { "codex:gpt-6.2-sol": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1 }) });
     expect(ctx.logs.some((l) => l.includes("한국어가 아닌 절: definition"))).toBe(true);
   });
 
@@ -141,6 +143,17 @@ describe("enrich 잡 — 어려우면 큰 모델로 다시", () => {
     expect(llm.calls).toHaveLength(1);
     expect(r).toMatchObject({ status: "ok", counters: { dUnparsed: N } });
     expect(r.counters).not.toHaveProperty("llmEscalated");
+    // 못 읽은 답(전 절 unparsed — 파서가 알아본 칸이 하나도 없다)은 종류별 기록에 unreadable로 선다. 단위 상태는 ok라 unitsFailed는 0이다(판정 없음 ≠ 실패)
+    expect(r.kinds).toEqual({ "concept-sections": tally({ calls: 1, byModel: { "claude:sonnet": 1 }, unreadable: 1 }) });
+  });
+
+  it("못 읽은 답을 큰 모델로 다시 물어도 못 읽으면 unreadable은 한 번(질문 하나의 최종 답) — 호출은 둘 다 센다", async () => {
+    await seedConcept("softmax", { filled: true });
+    const llm = scriptedLlm(fast("보강할 내용을 찾지 못했습니다."), strong("그래도 못 찾았습니다."));
+    const r = await enrichRunners.runOne!(mkCtx(db, "enrich", { callLlm: llm.fn, callPolicies: ESC }));
+    expect(llm.calls).toHaveLength(2);
+    expect(r).toMatchObject({ status: "ok", counters: { dUnparsed: N, llmEscalated: 1 } });
+    expect(r.kinds).toEqual({ "concept-sections": tally({ calls: 2, byModel: { "codex:gpt-6.2-sol": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, unreadable: 1 }) });
   });
 });
 
@@ -158,12 +171,26 @@ describe("enrich 잡 — 빈 칸을 비운 답", () => {
     const r = await enrichRunners.runOne!(ctx);
     expect(llm.calls).toHaveLength(2);
     expect(r).toMatchObject({ status: "ok", unitId: "method/softmax", counters: { targetsD: 1, doneD: 0, failedD: 0, dUnanswered: 1, llmEscalated: 1 } });
-    // 판정 없음 ≠ 실패(회차 ok) — 종류별 실패도 단위의 상태를 따른다: 큰 모델로 다시 물은 호출만 센다
-    expect(r.kinds).toEqual({ "concept-sections": tally({ calls: 2, byModel: { "codex:gpt-6.2-sol": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1 }) });
+    // 칸을 비운 답은 파서가 읽은 답이다(전 칸 no_change) — 못 읽은 답(unreadable)이 아니라 dUnanswered가 센다. 단위 상태는 ok라 unitsFailed도 0이다.
+    expect(r.kinds).toEqual({ "concept-sections": tally({ calls: 2, byModel: { "codex:gpt-6.2-sol": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, unreadable: 0 }) });
     expect(ctx.logs.some((l) => l.startsWith(`큰 모델로 다시 method/softmax — 빈 칸을 비운 답: ${ENRICH_SECTION_KEYS.join(", ")}`))).toBe(true);
     expect(ctx.logs.some((l) => l.startsWith("빈 칸을 비운 답 method/softmax — 기록하지 않고 잠시 건너뛴다"))).toBe(true);
     expect(await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, m.id))).toEqual([]);
     expect(await enrichRunners.hasWork(mkCtx(db, "enrich"))).toBe(0); // 억제 — 다음 판정에 다시 뽑히지 않는다
+  });
+
+  // 처음 쓰는 칸이 있는 개념에 못 읽은 답이 오면 전 칸이 비어 이 길로도 나온다(dUnanswered) — 파서가 못 읽은 것이므로 못 읽은 답(unreadable)도 선다.
+  // 읽힌 답이 칸을 비운 위 경우와 갈리는 지점이 이 판정이다(파서가 알아본 칸이 하나라도 있나 — ingest-enrich.ts enrichOutputReadable).
+  it("못 읽은 답은 빈 칸을 비운 답으로도 나온다 — 두 칸이 같이 선다(dUnanswered · unreadable) · 읽힌 채 칸을 비운 답은 unreadable이 아니다", async () => {
+    await seedConcept("softmax");
+    const r = await enrichRunners.runOne!(mkCtx(db, "enrich", { callLlm: scriptedLlm(reply("JSON이 아님")).fn }));
+    expect(r).toMatchObject({ status: "ok", counters: { doneD: 0, dUnanswered: 1 } });
+    expect(r.kinds).toEqual({ "concept-sections": { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 1 } });
+
+    clearUnitCooldowns();
+    const read = await enrichRunners.runOne!(mkCtx(db, "enrich", { callLlm: scriptedLlm(reply(ALL_NO_CHANGE)).fn, manual: true }));
+    expect(read).toMatchObject({ status: "ok", counters: { dUnanswered: 1 } });
+    expect(read.kinds!["concept-sections"]!.unreadable).toBe(0); // 파서가 읽었다(no_change) — 비운 답일 뿐이다
   });
 
   it("빈 칸을 not_found로 답하면 기록한다 — dNotFound 칸 · 기준선 전진(hasWork 0)", async () => {

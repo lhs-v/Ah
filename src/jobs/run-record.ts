@@ -24,7 +24,7 @@
  *
  * 종류별 기록(`summary.kinds` — 호출 종류 설계 §6, 2026-12-06): 러너가 단위(회차) 결과에 싣고(runners/common.ts trackLlm.kinds) 버킷 행은 단위마다 mergeKindTallies로 더하며
  * 회차 행은 그대로 싣는다. 같은 호출을 counters와 같은 자리에서 세므로 종류별 calls의 합 = llmClaude + llmCodex다(여기서 따로 더하지 않는다 — 두 원천이면 어긋난다).
- * 칸의 뜻은 kind-tally.ts 한 곳이고, 그 전 행에는 칸이 없다.
+ * 칸의 뜻은 kind-tally.ts 한 곳이고, 그 전 행에는 칸이 없다. 이 기록이 들어가는 시간의 버킷처럼 호출이 이미 쌓였는데 칸이 없는 행에는 칸을 시작하지 않는다 — 칸이 있는 행은 늘 합이 같다.
  *
  * blocked 요약(판정 R37): `{ blockedReason: "limit:<provider>", resetAt: ISO | null }` 고정 형상. 화면의
  * "재개 예정(추정)"은 resetAt null로 판정한다. 사람이 읽는 한도 문장(Task 4 limitReason)은 공급자·시각에서
@@ -201,8 +201,13 @@ export async function recordUnitEnd(
   if (u.status === "partial" && u.error) summary.lastError = u.error.slice(0, 300);
   if (u.status === "blocked" && extra.limit) Object.assign(summary, blockedFields(extra.limit));
   // 종류별 기록은 앞 단위들의 것(옛 행에는 없다 — 방어적으로 읽는다)에 이 단위의 것을 더한다. 어느 단위도 종류를 안 물었으면 칸을 만들지 않는다.
-  const kinds = mergeKindTallies(readKindTallies(prev.kinds), u.kinds);
+  // 단 호출이 이미 쌓였는데 종류 칸이 없는 행(이 기록이 들어가는 시간의 버킷 — 그 시간 앞 단위들은 칸 없이 호출 수만 쌓았다)에는 칸을 시작하지 않는다: 시작하면 종류별 calls의 합이
+  // llmClaude + llmCodex보다 모자라 "칸이 있는 행은 늘 합이 같다"가 깨진다. 그 행의 회차 줄은 종전 단위 수 그대로다.
+  const prevKinds = readKindTallies(prev.kinds);
+  const startsLate = Object.keys(prevKinds).length === 0 && llmCallsOf(prev) > 0;
+  const kinds = startsLate ? {} : mergeKindTallies(prevKinds, u.kinds);
   if (Object.keys(kinds).length > 0) summary.kinds = kinds;
+  else delete summary.kinds; // 시작하지 않은 행에 앞서 남은 모양 틀린 칸도 치운다(읽는 쪽은 어차피 빈 칸으로 읽는다)
   // 공급자 칸은 "마지막으로 답한 값" — 공급자를 싣지 않은 단위는 앞 값을 지우지 않는다.
   const provider = u.provider ?? row.provider ?? null;
   const model = u.provider != null ? (u.model ?? null) : (row.model ?? null);

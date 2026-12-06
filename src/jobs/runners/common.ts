@@ -62,10 +62,16 @@ export type LlmTracker = {
   /** 마지막으로 답한 공급자·모델 — 호출 전이면 빈 객체(지어내지 않는다). */
   stamp(): { provider?: string; model?: string };
   /**
+   * 이 종류의 답을 끝내 못 읽었다고 알린다(n개) — 러너가 **파서 자리**에서 부른다: 큰 모델로 다시 물을 수 있는 종류는 다시 물은 뒤에도 파서가 못 읽었을 때(질문 하나의 최종 답이라 질문마다 한 번).
+   * 파서가 못 읽은 답만이다 — 읽혔지만 칸을 비운 답 · 언어 문턱에 걸린 답은 아니다. 그 종류의 unreadable 칸이 올라갈 뿐 단위의 결과(unitsFailed)는 따로다(kinds). n ≤ 0은 아무것도 안 한다.
+   */
+  markUnreadable(kind: CallKindId, n?: number): void;
+  /**
    * 이 추적기(= 단위 하나 · 또는 회차 하나)의 종류별 기록(호출 종류 설계 §6) — 단위 결과의 `kinds` 칸. **물은** 종류마다 한 칸: 그 종류로 답이 온 호출 수(calls) · 답한 공급자:모델별 수(byModel) ·
-   * 큰 모델로 다시(escalated) · 폴백이 답한 수(fallbacks)에, 이 단위가 그 종류의 단위 1이라는 것(units 1)과 outcome이 failed면 실패 1(unitsFailed)을 더해 돌려준다. 호출 하나를 이 칸들과
-   * counters가 같은 자리에서 세므로 종류별 calls의 합 = llmClaude + llmCodex다. 답 없이 끝난 호출(한도 · 이미 정지 중이라 안 부른 막힘 · 실행 오류)은 calls에 안 들지만 그 종류를 물은 단위는 센다.
-   * 종류를 하나도 안 물었으면 빈 객체. 부를 때마다 새 사본이다.
+   * 큰 모델로 다시(escalated) · 폴백이 답한 수(fallbacks) · 못 읽은 답(unreadable — markUnreadable)에, 이 단위가 그 종류의 단위 1이라는 것(units 1)을 더하고, outcome이 failed면 실패 1(unitsFailed)을
+   * **마지막으로 물은 종류**에만 더해 돌려준다(그 단위가 실패했을 때 돌던 종류 — 앞서 끝난 종류는 단위 1 · 실패 0). 호출 하나를 이 칸들과 counters가 같은 자리에서 세므로 종류별 calls의
+   * 합 = llmClaude + llmCodex다. 답 없이 끝난 호출(한도 · 이미 정지 중이라 안 부른 막힘 · 실행 오류)은 calls에 안 들지만 그 종류를 물은 단위는 센다. 종류를 하나도 안 물었으면 빈 객체.
+   * 부를 때마다 새 사본이다.
    */
   kinds(outcome: KindOutcome): KindTallies;
 };
@@ -74,15 +80,22 @@ export function trackLlm(ctx: Pick<JobCtx, "callLlm" | "callPolicies">): LlmTrac
   const counts = { llmClaude: 0, llmCodex: 0, llmFallbacks: 0 };
   let escalated = 0;
   let last: LlmReply | null = null;
-  /** 이 추적기가 물은 종류 → 그 종류로 답이 온 호출의 칸(단위 수는 kinds()가 채운다). */
+  /** 이 추적기가 물은 종류 → 그 종류로 답이 온 호출의 칸(단위 수 · 단위 실패는 kinds()가 채운다). */
   const asked = new Map<CallKindId, KindTally>();
-  const call = async (kind: CallKindId, prompt: string, allowedTools?: readonly string[], strong = false): Promise<LlmReply> => {
-    // 답이 오기 전에 종류를 적는다 — 던진 호출도 이 단위가 그 종류를 물었다는 사실이다. 호출 수는 답이 온 뒤에만 센다.
+  /** 마지막으로 물은 종류 — 단위가 실패했다면 그때 돌던 종류라 실패(unitsFailed)가 거기 선다. */
+  let lastAsked: CallKindId | null = null;
+  const tallyOf = (kind: CallKindId): KindTally => {
     let tally = asked.get(kind);
     if (tally == null) {
-      tally = { calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 0, unitsFailed: 0 };
+      tally = { calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 0, unitsFailed: 0, unreadable: 0 };
       asked.set(kind, tally);
     }
+    return tally;
+  };
+  const call = async (kind: CallKindId, prompt: string, allowedTools?: readonly string[], strong = false): Promise<LlmReply> => {
+    // 답이 오기 전에 종류를 적는다 — 던진 호출도 이 단위가 그 종류를 물었다는 사실이다. 호출 수는 답이 온 뒤에만 센다.
+    const tally = tallyOf(kind);
+    lastAsked = kind;
     const r = await ctx.callLlm(kind, prompt, strong ? { allowedTools, strong: true } : { allowedTools });
     last = r;
     if (r.provider === "claude") counts.llmClaude++; else counts.llmCodex++;
@@ -103,11 +116,12 @@ export function trackLlm(ctx: Pick<JobCtx, "callLlm" | "callPolicies">): LlmTrac
       const l = last;
       return l == null ? {} : { provider: l.provider, model: replyModel(l) };
     },
+    markUnreadable: (kind, n = 1) => { if (n > 0) tallyOf(kind).unreadable += n; },
     kinds: (outcome) => {
       const out: KindTallies = {};
       for (const kind of CALL_KIND_IDS) {
         const t = asked.get(kind);
-        if (t != null) out[kind] = { ...t, byModel: { ...t.byModel }, units: 1, unitsFailed: outcome === "failed" ? 1 : 0 };
+        if (t != null) out[kind] = { ...t, byModel: { ...t.byModel }, units: 1, unitsFailed: outcome === "failed" && kind === lastAsked ? 1 : 0 };
       }
       return out;
     },

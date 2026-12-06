@@ -57,6 +57,10 @@ async function writeNote(db: Db, p: PaperRow, llm: LlmTracker, log: (m: string) 
     log(`큰 모델로 다시 정리 노트: ${p.title} — ${first.error}`);
     r = await llm.callStrong("note", prompt);
   }
+  // 마지막으로 쓰는 답을 파서가 못 읽었으면 종류별 기록의 못 읽은 답이다 — ingestNote가 곧 같은 규칙으로 던져 단위도 실패한다(둘 다 선다).
+  // 읽혔지만 언어 문턱에 걸린 답은 파서가 읽은 답이라 아니다(실패만 선다).
+  const final = readNoteAnswer(r.text);
+  if (!final.ok && final.unparsed) llm.markUnreadable("note");
   const system = await buildSystemPackage(db, p.id);
   await ingestNote(db, p.id, r.text, {
     model: replyLabel(r),
@@ -83,6 +87,8 @@ async function writeSuggest(
     log(`큰 모델로 다시 연결 제안: ${p.title} — ${problem}`);
     raw = (await llm.callStrong("suggest", prompt)).text;
   }
+  // 마지막으로 쓰는 답을 파서가 못 읽었으면 종류별 기록의 못 읽은 답이다 — ingestSuggestions가 곧 같은 파서로 던져 단위도 실패한다(둘 다 선다).
+  if (suggestAnswerProblem(raw) != null) llm.markUnreadable("suggest");
   return ingestSuggestions(db, p.id, raw); // 성공 시 suggestVersion 기록도 여기서(ingest-note.ts)
 }
 

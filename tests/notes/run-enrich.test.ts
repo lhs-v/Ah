@@ -361,7 +361,7 @@ describe("runEnrich — 빈 칸을 비운 답(2026-12-02)", () => {
       callLlm: () => ALL_NO_CHANGE, callStrong: async (p) => { strong.push(p); return DEF_AND_NOT_FOUND; },
     });
     expect(strong).toHaveLength(1);
-    expect(r).toMatchObject({ created: 1, notFound: ENRICH_SECTION_KEYS.length - 1, noChange: 0, unanswered: [] });
+    expect(r).toMatchObject({ created: 1, notFound: ENRICH_SECTION_KEYS.length - 1, noChange: 0, unanswered: [], unreadable: false });
     const revs = await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, c.id));
     expect(revs.map((x) => x.action).sort()).toEqual(["create", ...Array(ENRICH_SECTION_KEYS.length - 1).fill("not_found")].sort());
     expect(revs.filter((x) => x.action === "not_found").every((x) => x.reason === "발췌에 이 항목의 역사·쓰임·관련 개념이 없다")).toBe(true);
@@ -373,7 +373,7 @@ describe("runEnrich — 빈 칸을 비운 답(2026-12-02)", () => {
     await seedConcept(db, "softmax", 2);
     const r = await runEnrich(db, await onlyTarget(db), { callLlm: () => ALL_NO_CHANGE, callStrong: async () => ALL_NO_CHANGE });
     expect(r.unanswered).toEqual([...ENRICH_SECTION_KEYS]);
-    expect(r).toMatchObject({ created: 0, noChange: 0, unparsed: 0, notFound: 0 });
+    expect(r).toMatchObject({ created: 0, noChange: 0, unparsed: 0, notFound: 0, unreadable: false }); // 파서가 읽었다(no_change) — 칸을 비운 답일 뿐 못 읽은 답이 아니다
     expect(await db.select().from(entityRevisions)).toEqual([]);
     expect(await db.select().from(entitySections)).toEqual([]);
     expect((await selectEnrichTargetsWithStats(db, 10)).targets.map((t) => t.slug)).toEqual(["softmax"]);
@@ -382,9 +382,33 @@ describe("runEnrich — 빈 칸을 비운 답(2026-12-02)", () => {
   it("다시 물을 칸이 없어도(큰 모델 없음) 빈 칸을 비운 답 · 못 읽은 답은 기록하지 않는다", async () => {
     const db = await createTestDb();
     await seedConcept(db, "softmax", 2);
-    expect((await runEnrich(db, await onlyTarget(db), { callLlm: () => ALL_NO_CHANGE })).unanswered).toEqual([...ENRICH_SECTION_KEYS]);
-    expect((await runEnrich(db, await onlyTarget(db), { callLlm: () => "JSON이 아님" })).unanswered).toEqual([...ENRICH_SECTION_KEYS]);
+    const empty = await runEnrich(db, await onlyTarget(db), { callLlm: () => ALL_NO_CHANGE });
+    expect(empty.unanswered).toEqual([...ENRICH_SECTION_KEYS]);
+    expect(empty.unreadable).toBe(false); // 읽힌 채 칸을 비운 답
+    const garbled = await runEnrich(db, await onlyTarget(db), { callLlm: () => "JSON이 아님" });
+    expect(garbled.unanswered).toEqual([...ENRICH_SECTION_KEYS]);
+    expect(garbled.unreadable).toBe(true); // 못 읽은 답 — 파서가 알아본 칸이 하나도 없어 전 칸이 비어 이 길로도 나온다
     expect(await db.select().from(entityRevisions)).toEqual([]);
+  });
+
+  // unreadable = **마지막으로 쓰는 답**을 파서가 못 읽었다(enrichOutputReadable false). 큰 모델로 다시 물어 읽혔으면 그 답이 마지막이다 · 읽힌 답이 일부 절만 틀렸으면 못 읽은 답이 아니다.
+  it("못 읽은 답(unreadable) — 글이 다 찬 개념은 전 절 unparsed로 착지한다 · 큰 모델로 다시 물어 읽히면 아니다 · 읽힌 답의 일부 절 문제는 아니다", async () => {
+    /** 글이 다 찬 개념(빈 칸 없음) — 못 읽은 답이 칸을 비운 답이 아니라 전 절 unparsed로 착지하는 경우. 판마다 새 DB(착지하면 기준선이 전진해 다시 안 뽑힌다). */
+    const filled = async () => {
+      const db = await createTestDb();
+      const c = await seedConcept(db, "softmax", 2);
+      for (const k of ENRICH_SECTION_KEYS) await db.insert(entitySections).values({ entityKind: "method", entityId: c.id, sectionKey: k, text: `${k} 옛 본문`, actor: "llm", passDVersion: ENRICH_PROMPT_VERSION });
+      return { db, target: await onlyTarget(db) };
+    };
+    const a = await filled();
+    expect(await runEnrich(a.db, a.target, { callLlm: () => "보강할 내용을 찾지 못했습니다." }))
+      .toMatchObject({ unanswered: [], unparsed: ENRICH_SECTION_KEYS.length, unreadable: true });
+
+    const b = await filled();
+    expect((await runEnrich(b.db, b.target, { callLlm: () => "garbled", callStrong: async () => answer(() => "no_change") })).unreadable).toBe(false); // 큰 모델의 답이 읽혔다
+
+    const c = await filled();
+    expect((await runEnrich(c.db, c.target, { callLlm: () => answer((k) => (k === "definition" ? { text: 7 } : "no_change")) })).unreadable).toBe(false); // 한 절이 틀려도 나머지가 읽혔다
   });
 
   it("빈 칸만 본다 — 글이 있는 칸의 no_change는 정상 답 · 빈 칸이 답했으면 그대로 기록", async () => {

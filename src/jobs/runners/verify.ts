@@ -137,6 +137,7 @@ async function runVerifyUnit(
       verdict = verifier.parse((await llm.callStrong(kind, prompt, tools)).text) ?? verdict;
     }
     if (verdict == null) {
+      llm.markUnreadable(kind); // 큰 모델로 다시 물을 수 있었으면 그 뒤에도 못 읽은 답 — 종류별 기록의 못 읽은 답(vUnparsed와 같은 뜻 · 단위 상태는 ok라 unitsFailed는 아니다)
       tally = addPassVUnparsed(tally);
       ctx.log(`파싱 실패 ${ref} — 대상 유지 · 잠시 건너뛴다`);
       await noteAttemptSafe(ctx, verifier, target, "unparsed", ref);

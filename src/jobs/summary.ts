@@ -18,8 +18,8 @@
  *
  * 버킷 행(Task 7 — 즉시·배치 잡의 60분 묶음)의 고정 칸(units*·lastUnitId)은 싣지 않는다(실패 수는 잡
  * counters가 센다). 실패 사유 lastError는 끝에 "마지막 실패: …"로 — error("오류: …")는 행 전체 예외 전용이다.
- * 단위 수 자리(`저자 6`)는 종류가 둘 이상인 잡이면 종류별 수(`신원 4 · 지금 소속 2`)로 바뀐다 — 수는 summary.kinds(kind-tally.ts)가 낸다(호출 종류 설계 §7.1 ·
- * 사용자 2026-12-06 "하위 기록에 전부 페이지 기록이 아니라 좀 더 구체적으로"). 종류가 하나인 잡 · 종류 칸이 없는 옛 행 · 단위가 있는 종류가 없는 행은 그대로다(지어낸 수가 없다).
+ * 단위 수 자리(`저자 6`)는 종류가 둘 이상인 잡이면 종류별 수(`신원 4 · 지금 소속 2`)로 바뀐다 — 수는 summary.kinds(kind-tally.ts)가 내고, 합이 묶음의 단위 수와 같을 때만 쓴다(호출 종류 설계 §7.1 ·
+ * 사용자 2026-12-06 "하위 기록에 전부 페이지 기록이 아니라 좀 더 구체적으로"). 종류가 하나인 잡 · 종류 칸이 없는 옛 행 · 합이 단위 수와 안 맞는 행(정리 노트 · 호출 없이 끝난 단위가 낀 묶음)은 그대로다(지어낸 수가 없다).
  *
  * 구 잡 셋(ids.ts LEGACY_JOB_NAMES)은 과거 행 판독용 요약 표를 둔다(새 행은 안 생긴다). 은퇴 이름 중
  * 트립와이어 금지어는 이 파일에 적지 않는다 — 구 표는 LEGACY_JOB_NAMES로 펼친다. 잡 **이름 라벨**은 여기 두지
@@ -339,24 +339,25 @@ const circuitWords = (err: string): string => err.replace(/^S2 429 회로 — (\
 /**
  * 종류별 단위 수 한 줄(호출 종류 설계 §7.1) — 종류가 둘 이상인 잡만, 단위가 있는 종류만, 잡이 선언한 순서(JOB_META[잡].kinds)대로 `줄임말 수`를 " · "로 잇는다
  * (예: 저자 검증 "신원 4 · 지금 소속 2"). 줄임말은 종류 선언(CALL_KINDS[k].short) 한 곳이다. 이 줄이 단위 수 자리(`저자 6`)를 대신한다 — 합만 쓰면 어느 종류를 몇 번 했는지 안 보인다.
- * null = 이 행은 종류별로 못 센다(종류가 하나인 잡 · 종류 칸이 없는 옛 행 · 모양이 틀린 칸 · 단위가 있는 종류가 없다) → 부른 쪽이 종전의 단위 수를 쓴다(지어낸 수가 없다).
+ * **종류별 수의 합이 묶음의 단위 수(unit_count)와 같을 때만** 쓴다 — 단위마다 종류를 하나씩 물었다는 뜻이다(저자 · 기관 · 출처 검증의 보통 모습). 단위마다 종류를 여럿 묻는 잡(정리 노트 —
+ * 노트와 이어 붙인 연결 제안)은 합이 단위 수보다 커 종전 줄이고(종류별 수는 화면이 보인다 §7.2), 호출 없이 끝난 단위 · 종류를 알기 전에 던진 단위가 낀 묶음은 합이 모자라 종전 줄이다
+ * (모자란 채 쓰면 "신원 2"로 읽혀 한 단위가 줄에서 사라진다).
+ * null = 이 행은 종류별로 못 센다(종류가 하나인 잡 · 종류 칸이 없는 옛 행 · 모양이 틀린 칸 · 합이 단위 수와 안 맞는다) → 부른 쪽이 종전의 단위 수를 쓴다(지어낸 수가 없다).
  */
-function kindLead(job: JobId, summary: Record<string, unknown>): string | null {
+function kindLead(job: JobId, summary: Record<string, unknown>, unitCount: number): string | null {
   const declared = JOB_META[job].kinds ?? [];
   if (declared.length < 2) return null;
   const tallies = readKindTallies((summary as Loose<BucketRunSummary>).kinds);
-  const parts = declared.flatMap((kind) => {
-    const units = tallies[kind]?.units ?? 0;
-    return units > 0 ? [`${CALL_KINDS[kind].short} ${units}`] : [];
-  });
-  return parts.length > 0 ? parts.join(" · ") : null;
+  const counts = declared.map((kind) => ({ kind, units: tallies[kind]?.units ?? 0 }));
+  if (counts.reduce((n, c) => n + c.units, 0) !== unitCount) return null;
+  return counts.filter((c) => c.units > 0).map((c) => `${CALL_KINDS[c.kind].short} ${c.units}`).join(" · ");
 }
 
 /**
  * 한 행의 요약 한 줄. 조각 순서: (부분·성공 있는 실패만) 성공 · 실패 → 중단 → ⏸ 한도 → 단위 머리 → 잡 입구(head) → 라벨 표(쌍에 쓴 칸은 뺀다) →
  * 마지막 실패 → 오류 사유. status = 행의 상태(job_runs.status — view.ts가 넘긴다 · 생략하면 ok: 쌍 없이 종전 그대로).
  * summary는 DB jsonb(과거 행 포함)라 모든 칸을 런타임에 다시 확인한다(typeof·isArray) — 타입 캐스트는
- * 참조를 생산자 타입에 묶는 용도일 뿐이다. 단위 머리는 종류가 둘 이상인 잡이면 종류별 수(kindLead)다.
+ * 참조를 생산자 타입에 묶는 용도일 뿐이다. 단위 머리는 단위마다 종류를 하나 물은 여러 종류 잡이면 종류별 수(kindLead)다.
  */
 export function summarizeRun(job: JobRunName, summary: Record<string, unknown>, unitCount: number, status: JobRunStatus = "ok"): string {
   const parts: string[] = [];
@@ -373,10 +374,10 @@ export function summarizeRun(job: JobRunName, summary: Record<string, unknown>, 
     const reset = typeof blocked.resetAt === "string" ? ` · 재설정 ${blocked.resetAt}` : "";
     parts.push(`⏸ 한도 일시정지(${blocked.blockedReason}${reset})`);
   }
-  // 단위 머리 — 즉시·배치 잡은 60분 묶음 행에 단위를 누적하므로 "논문 3"이 그 행의 크기다(스펙 §5). 종류가 둘 이상인 잡은 그 자리에 종류별 수("신원 4 · 지금 소속 2")를 쓴다.
+  // 단위 머리 — 즉시·배치 잡은 60분 묶음 행에 단위를 누적하므로 "논문 3"이 그 행의 크기다(스펙 §5). 단위마다 종류를 하나 물은 여러 종류 잡(검증 셋)은 그 자리에 종류별 수("신원 4 · 지금 소속 2")를 쓴다 — 합이 단위 수와 맞을 때만(kindLead).
   // 주기 잡은 단위가 "회차"라 머리가 뜻이 없고, 구 잡은 메타가 없다.
   if (isJobId(job) && JOB_META[job].mode !== "periodic" && unitCount > 0) {
-    parts.push(kindLead(job, summary) ?? `${JOB_META[job].unit} ${unitCount}`);
+    parts.push(kindLead(job, summary, unitCount) ?? `${JOB_META[job].unit} ${unitCount}`);
   }
   // job은 DB text라 표 밖 값이 올 수 있다(enum은 TS만 좁힌다) — 그때는 머리·사유만 남는다.
   const rule: SummaryRule = SUMMARY_RULES[job] ?? { counters: [] };

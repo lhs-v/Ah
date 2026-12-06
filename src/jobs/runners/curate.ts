@@ -89,6 +89,7 @@ export const curateRunners: JobRunners = {
         : "큐레이션 — 후보 0건(호출 없음)");
       // 건수는 counters.embedFailed("임베딩 건너뜀 N")가 이미 싣는다 — 여기는 이름·사유만(80자 절단 안에 들게).
       const last = embedFailures[embedFailures.length - 1];
+      llm.markUnreadable("curate", s.unreadable); // 못 읽은 묶음 출력(파서 unreadable) — 다시 물을 칸이 없는 종류라 첫 답이 최종 답이다. 회차는 ok(그 묶음은 다음 회차가 다시 본다)
       return {
         status: "ok", unitCount: s.calls, counters: { ...curateCounters(s), ...llm.counters() }, ...llm.stamp(), kinds: llm.kinds("ok"), // 회차 하나가 한 단위(종류별 기록 — 설계 §6)
         ...(last ? { lastError: describeEmbedFailure(last) } : {}),

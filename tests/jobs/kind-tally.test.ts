@@ -7,6 +7,8 @@
  *   ② byModel = **실제로 답한** "공급자:모델"(폴백이면 폴백 쪽 모델) · escalated = 큰 모델로 다시 · fallbacks = 폴백이 답한 호출
  *   ③ 단위는 그 종류를 **물은** 단위다 — 답이 오지 않은 호출(막힘·실행 오류)만 낸 단위도 그 종류의 단위 1이다(calls는 0)
  *   ④ 한도·이미 정지 중이라 안 부른 막힘(blocked)은 실패로 세지 않는다
+ *   ⑤ unitsFailed = 단위 상태가 failed인 단위(잡의 unitsFailed와 같은 뜻) — 단위가 여러 종류를 물었으면 **실패했을 때 돌던 종류**(마지막으로 물은 종류)에만 센다
+ *   ⑥ unreadable = 끝내 못 읽은 답의 수(파서가 못 통과) — 단위의 결과와 따로 센다(잡 요약의 파싱 실패와 같은 뜻)
  */
 import { describe, it, expect } from "vitest";
 import { CALL_KIND_IDS } from "@/jobs/call-kind-ids";
@@ -18,19 +20,19 @@ import type { LlmReply } from "@/jobs/runners/types";
 import { callPolicies, escalating, reply, scriptedLlm } from "./runners/ctx-fixture";
 
 const tally = (over: Partial<KindTally> = {}): KindTally =>
-  ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 0, unitsFailed: 0, ...over });
+  ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 0, unitsFailed: 0, unreadable: 0, ...over });
 
 describe("mergeKindTallies · kindCallsTotal — 순수", () => {
   const a: KindTallies = {
-    "author-identity": tally({ calls: 2, byModel: { "codex:gpt-6.1-terra": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, units: 1 }),
+    "author-identity": tally({ calls: 2, byModel: { "codex:gpt-6.1-terra": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, units: 1, unreadable: 1 }),
     curate: tally({ calls: 1, byModel: { "claude:sonnet": 1 }, units: 1 }),
   };
   const b: KindTallies = {
-    "author-identity": tally({ calls: 1, byModel: { "codex:gpt-6.1-terra": 1 }, fallbacks: 1, units: 1, unitsFailed: 1 }),
+    "author-identity": tally({ calls: 1, byModel: { "codex:gpt-6.1-terra": 1 }, fallbacks: 1, units: 1, unitsFailed: 1, unreadable: 2 }),
     "author-affiliation": tally({ calls: 1, byModel: { "claude:opus": 1 }, units: 1 }),
   };
   const merged: KindTallies = {
-    "author-identity": { calls: 3, byModel: { "codex:gpt-6.1-terra": 2, "codex:gpt-6.2-astra": 1 }, escalated: 1, fallbacks: 1, units: 2, unitsFailed: 1 },
+    "author-identity": { calls: 3, byModel: { "codex:gpt-6.1-terra": 2, "codex:gpt-6.2-astra": 1 }, escalated: 1, fallbacks: 1, units: 2, unitsFailed: 1, unreadable: 3 },
     "author-affiliation": tally({ calls: 1, byModel: { "claude:opus": 1 }, units: 1 }),
     curate: tally({ calls: 1, byModel: { "claude:sonnet": 1 }, units: 1 }),
   };
@@ -42,7 +44,7 @@ describe("mergeKindTallies · kindCallsTotal — 순수", () => {
   });
 
   it("더하는 순서와 묶는 방식은 결과를 바꾸지 않는다(60분 묶음에 단위가 어떤 순서로 쌓여도 같다)", () => {
-    const c: KindTallies = { curate: tally({ calls: 4, byModel: { "claude:sonnet": 3, "codex:gpt-6.2-astra": 1 }, escalated: 1, units: 2, unitsFailed: 1 }) };
+    const c: KindTallies = { curate: tally({ calls: 4, byModel: { "claude:sonnet": 3, "codex:gpt-6.2-astra": 1 }, escalated: 1, units: 2, unitsFailed: 1, unreadable: 1 }) };
     expect(mergeKindTallies(b, a)).toEqual(mergeKindTallies(a, b));
     expect(mergeKindTallies(mergeKindTallies(a, b), c)).toEqual(mergeKindTallies(a, mergeKindTallies(b, c)));
   });
@@ -69,7 +71,7 @@ describe("mergeKindTallies · kindCallsTotal — 순수", () => {
 
 describe("readKindTallies — DB jsonb를 방어적으로 읽는다(옛 행에는 칸이 없고, 모양이 틀린 값이 와도 기록이 죽지 않는다)", () => {
   it("올바른 칸은 그대로 · 칸이 없거나 객체가 아니면 빈 칸", () => {
-    const ok: KindTallies = { note: tally({ calls: 2, byModel: { "claude:sonnet": 2 }, units: 1 }) };
+    const ok: KindTallies = { note: tally({ calls: 2, byModel: { "claude:sonnet": 2 }, units: 1, unreadable: 1 }) };
     expect(readKindTallies(JSON.parse(JSON.stringify(ok)))).toEqual(ok);
     for (const bad of [undefined, null, "kinds", 7, true, [], [tally()]]) expect(readKindTallies(bad), String(bad)).toEqual({});
   });
@@ -77,12 +79,17 @@ describe("readKindTallies — DB jsonb를 방어적으로 읽는다(옛 행에�
   it("모르는 종류 id는 버리고 · 숫자가 아닌 칸은 0 · byModel은 숫자 칸만 · 객체가 아닌 종류 칸은 건너뛴다", () => {
     expect(readKindTallies({
       "no-such-kind": tally({ calls: 5, units: 5 }),
-      curate: { calls: "3", byModel: { "claude:sonnet": 2, "codex:x": "1", "bad": null }, escalated: Number.NaN, fallbacks: 1, units: 1 },
+      curate: { calls: "3", byModel: { "claude:sonnet": 2, "codex:x": "1", "bad": null }, escalated: Number.NaN, fallbacks: 1, units: 1, unreadable: "2" },
       note: "x", suggest: null, "first-page": [],
     })).toEqual({
-      curate: { calls: 0, byModel: { "claude:sonnet": 2 }, escalated: 0, fallbacks: 1, units: 1, unitsFailed: 0 },
+      curate: { calls: 0, byModel: { "claude:sonnet": 2 }, escalated: 0, fallbacks: 1, units: 1, unitsFailed: 0, unreadable: 0 },
     });
     expect(readKindTallies({ curate: { byModel: "x" } })).toEqual({ curate: tally() });
+  });
+
+  it("못 읽은 답 칸(unreadable)이 없던 칸도 읽힌다 — 0으로(칸이 늘기 전에 쓴 행)", () => {
+    expect(readKindTallies({ curate: { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0 } }))
+      .toEqual({ curate: tally({ calls: 1, byModel: { "claude:sonnet": 1 }, units: 1 }) });
   });
 
   it("읽은 결과는 종류 선언 순서로 선다 — 저장된 키 순서와 무관", () => {
@@ -100,7 +107,7 @@ describe("trackLlm.kinds — 호출마다 그 종류의 칸을 센다", () => {
     await t.call("author-identity", "p");
     await t.callStrong("author-identity", "p");
     expect(t.kinds("ok")).toEqual({
-      "author-identity": { calls: 2, byModel: { "codex:gpt-6.1-terra": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, fallbacks: 0, units: 1, unitsFailed: 0 },
+      "author-identity": { calls: 2, byModel: { "codex:gpt-6.1-terra": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0 },
     });
     expect(t.counters()).toEqual({ llmClaude: 0, llmCodex: 2, llmFallbacks: 0, llmEscalated: 1 });
   });
@@ -110,7 +117,7 @@ describe("trackLlm.kinds — 호출마다 그 종류의 칸을 센다", () => {
     const t = trackLlm({ callLlm: s.fn, callPolicies: callPolicies() });
     for (let i = 0; i < 3; i++) await t.call("venue-place", "p");
     expect(t.kinds("ok")["venue-place"]).toEqual({
-      calls: 3, byModel: { "codex:gpt-6.2-sol": 1, "claude:cli-default": 1, "claude:sonnet": 1 }, escalated: 0, fallbacks: 2, units: 1, unitsFailed: 0,
+      calls: 3, byModel: { "codex:gpt-6.2-sol": 1, "claude:cli-default": 1, "claude:sonnet": 1 }, escalated: 0, fallbacks: 2, units: 1, unitsFailed: 0, unreadable: 0,
     });
     expect(t.counters()).toMatchObject({ llmClaude: 2, llmCodex: 1, llmFallbacks: 2 });
   });
@@ -167,7 +174,7 @@ describe("trackLlm.kinds — 호출마다 그 종류의 칸을 센다", () => {
     const t = trackLlm({ callLlm: s.fn, callPolicies: callPolicies() });
     await t.call("author-identity", "p");
     await t.call("author-identity", "p").catch(() => {});
-    expect(t.kinds("blocked")["author-identity"]).toEqual({ calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0 });
+    expect(t.kinds("blocked")["author-identity"]).toEqual({ calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0 });
   });
 
   // 선택(설계 §6 "units = 그 종류 단위 수"): 단위는 그 종류를 **물은** 단위다. 이미 정지 중이라 호출기가 부르지 않은 막힘(ProviderPausedError)만 낸 단위도 그 종류의 단위 1이다 —
@@ -181,16 +188,49 @@ describe("trackLlm.kinds — 호출마다 그 종류의 칸을 센다", () => {
     expect(t.counters()).toEqual({ llmClaude: 0, llmCodex: 0, llmFallbacks: 0 });
   });
 
-  it("실패한 단위 — 부른 종류마다 unitsFailed 1 · 호출이 답 없이 죽었으면 calls 0인 채로 단위·실패는 센다", async () => {
+  // 실패한 단위의 실패는 그 단위가 **실패했을 때 돌던 종류**(마지막으로 물은 종류)에만 센다 — 정리 노트 단위가 노트를 저장하고 이어 붙인 연결 제안에서 실패하면
+  // 노트는 단위 1 · 실패 0, 연결 제안이 단위 1 · 실패 1이다(노트 종류의 실패율이 연결 제안 실패로 부풀지 않는다 — 단위 억제 책도 같은 말을 한다: note.ts noteDone).
+  it("실패한 단위 — 실패했을 때 돌던 종류(마지막으로 물은 종류)에만 unitsFailed 1 · 앞서 끝난 종류는 단위 1 · 실패 0 · 호출이 답 없이 죽었으면 calls 0인 채로 센다", async () => {
     const s = scriptedLlm(reply("a"), () => { throw new Error("CLI 고장"); });
     const t = trackLlm({ callLlm: s.fn, callPolicies: callPolicies() });
     await t.call("note", "p");
     await t.call("suggest", "p").catch(() => {});
     expect(t.kinds("failed")).toEqual({
-      note: tally({ calls: 1, byModel: { "claude:sonnet": 1 }, units: 1, unitsFailed: 1 }),
+      note: tally({ calls: 1, byModel: { "claude:sonnet": 1 }, units: 1, unitsFailed: 0 }),
       suggest: tally({ units: 1, unitsFailed: 1 }),
     });
     expect(kindCallsTotal(t.kinds("failed"))).toBe(llmCallsOf(t.counters()));
+  });
+
+  it("실패한 단위 — 앞 종류의 단계에서 실패했으면 그 종류만(뒤 종류는 아직 안 물었다) · 한 종류를 다시 물어도(큰 모델로 다시) 마지막 종류는 그 종류", async () => {
+    const early = trackLlm({ callLlm: scriptedLlm(reply("a")).fn, callPolicies: callPolicies() });
+    await early.call("note", "p");
+    expect(early.kinds("failed")).toEqual({ note: tally({ calls: 1, byModel: { "claude:sonnet": 1 }, units: 1, unitsFailed: 1 }) });
+
+    const retried = trackLlm({ callLlm: scriptedLlm(reply("a"), reply("b"), reply("c")).fn, callPolicies: escalating("note", "suggest") });
+    await retried.call("note", "p");
+    await retried.call("suggest", "p");
+    await retried.callStrong("suggest", "p"); // 마지막으로 물은 것은 큰 모델로 다시 물은 연결 제안
+    const kinds = retried.kinds("failed");
+    expect(kinds.note?.unitsFailed).toBe(0);
+    expect(kinds.suggest).toMatchObject({ calls: 2, escalated: 1, units: 1, unitsFailed: 1 });
+
+    // 순서가 뒤섞여도 "마지막으로 물은" 종류다(같은 종류를 앞뒤로 물으면 그 종류)
+    const back = trackLlm({ callLlm: scriptedLlm(reply("a")).fn, callPolicies: callPolicies() });
+    await back.call("suggest", "p");
+    await back.call("note", "p");
+    await back.call("suggest", "p");
+    expect(Object.fromEntries(Object.entries(back.kinds("failed")).map(([k, v]) => [k, v.unitsFailed]))).toEqual({ note: 0, suggest: 1 });
+  });
+
+  it("실패한 단위인데 아무 종류도 안 물었으면 셀 곳이 없다 · 실패 아닌 단위(ok · blocked)는 어느 종류도 실패로 안 센다", async () => {
+    expect(trackLlm({ callLlm: scriptedLlm(reply("a")).fn, callPolicies: callPolicies() }).kinds("failed")).toEqual({});
+    const t = trackLlm({ callLlm: scriptedLlm(reply("a")).fn, callPolicies: callPolicies() });
+    await t.call("note", "p");
+    await t.call("suggest", "p");
+    for (const outcome of ["ok", "blocked"] as const) {
+      for (const k of Object.values(t.kinds(outcome))) expect(k.unitsFailed, outcome).toBe(0);
+    }
   });
 
   it("kinds()는 부를 때마다 새 사본이다 — 고쳐도 추적기가 안 변하고, 이어서 더 불러도 앞 사본은 안 변한다", async () => {
@@ -202,6 +242,53 @@ describe("trackLlm.kinds — 호출마다 그 종류의 칸을 센다", () => {
     await t.call("curate", "p");
     expect(first.curate!.calls).toBe(99);
     expect(t.kinds("ok").curate).toEqual(tally({ calls: 2, byModel: { "claude:sonnet": 2 }, units: 1 }));
+  });
+});
+
+// 못 읽은 답(unreadable) — 러너가 파서 자리에서 "끝내 못 읽었다"고 알리면 그 종류의 칸에 센다(markUnreadable). 단위의 결과(unitsFailed)와는 따로다:
+// 검증 · 절 보강은 못 읽은 답이 단위를 실패로 만들지 않고(판정 없음 — 단위 상태 ok), 정리 노트 · 연결 제안은 실패로도 만든다(둘 다 오른다).
+describe("trackLlm.markUnreadable — 끝내 못 읽은 답은 단위의 결과와 따로 센다", () => {
+  it("그 종류의 unreadable을 올린다 — 호출 수 · 단위 결과는 그대로(ok 단위도 못 읽은 답을 센다)", async () => {
+    const t = trackLlm({ callLlm: scriptedLlm(reply("??"), reply("??", { model: "opus" })).fn, callPolicies: escalating("author-identity") });
+    await t.call("author-identity", "p");
+    await t.callStrong("author-identity", "p");
+    t.markUnreadable("author-identity"); // 큰 모델로 다시 물은 뒤에도 못 읽었다 — 질문 하나의 최종 답이 못 읽힘
+    expect(t.kinds("ok")).toEqual({
+      "author-identity": tally({ calls: 2, byModel: { "claude:sonnet": 1, "claude:opus": 1 }, escalated: 1, units: 1, unreadable: 1 }),
+    });
+    expect(t.counters()).toMatchObject({ llmClaude: 2, llmEscalated: 1 }); // 호출 집계는 못 읽은 답과 무관하다
+  });
+
+  it("실패한 단위에서는 둘 다 오른다(unitsFailed는 마지막 종류에만 · unreadable은 못 읽은 종류에)", async () => {
+    const t = trackLlm({ callLlm: scriptedLlm(reply("note"), reply("???")).fn, callPolicies: callPolicies() });
+    await t.call("note", "p");
+    await t.call("suggest", "p");
+    t.markUnreadable("suggest");
+    expect(t.kinds("failed")).toEqual({
+      note: tally({ calls: 1, byModel: { "claude:sonnet": 1 }, units: 1 }),
+      suggest: tally({ calls: 1, byModel: { "claude:sonnet": 1 }, units: 1, unitsFailed: 1, unreadable: 1 }),
+    });
+  });
+
+  it("개수를 줘서 올릴 수 있다(회차가 여러 묶음 · 논문을 물었을 때) · 0 이하는 아무것도 안 한다 — 안 물은 종류의 칸을 만들지 않는다", async () => {
+    const t = trackLlm({ callLlm: scriptedLlm(reply("a")).fn, callPolicies: callPolicies() });
+    t.markUnreadable("curate", 0);
+    t.markUnreadable("curate", -1);
+    expect(t.kinds("ok")).toEqual({}); // 묻지 않았으니 칸이 없다
+    await t.call("curate", "p");
+    t.markUnreadable("curate", 2);
+    t.markUnreadable("curate");
+    expect(t.kinds("ok").curate).toEqual(tally({ calls: 1, byModel: { "claude:sonnet": 1 }, units: 1, unreadable: 3 }));
+  });
+
+  it("못 읽은 답은 마지막으로 물은 종류를 바꾸지 않는다 — 앞 종류에 알려도 실패는 마지막으로 물은 종류에", async () => {
+    const t = trackLlm({ callLlm: scriptedLlm(reply("a")).fn, callPolicies: callPolicies() });
+    await t.call("note", "p");
+    await t.call("suggest", "p");
+    t.markUnreadable("note");
+    const kinds = t.kinds("failed");
+    expect(kinds.note).toMatchObject({ unreadable: 1, unitsFailed: 0 });
+    expect(kinds.suggest).toMatchObject({ unreadable: 0, unitsFailed: 1 });
   });
 });
 

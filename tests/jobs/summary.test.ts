@@ -403,9 +403,10 @@ describe("표 전수", () => {
 });
 
 // 종류별 회차 줄(호출 종류 설계 §7.1) — 사용자 2026-12-06 "하위 기록에 전부 페이지 기록이 아니라 좀 더 구체적으로 알 수 있어야지".
-// 종류가 둘 이상인 잡은 단위 수 자리(`저자 6`)에 종류별 수를 쓴다(`신원 4 · 지금 소속 2`). 수는 summary.kinds(run-record.ts)가 낸다.
-describe("종류별 회차 줄 — 종류가 여럿인 잡은 단위 수 자리에 종류별로 센다", () => {
-  const kindTally = (units: number): KindTally => ({ calls: units, byModel: {}, escalated: 0, fallbacks: 0, units, unitsFailed: 0 });
+// 단위마다 종류를 하나씩 묻는 잡(저자 · 기관 · 출처 검증)은 단위 수 자리(`저자 6`)에 종류별 수를 쓴다(`신원 4 · 지금 소속 2`). 수는 summary.kinds(run-record.ts)가 낸다.
+// 그 수가 묶음의 단위 수와 맞을 때만 쓴다 — 단위마다 종류를 여럿 묻는 정리 노트 · 호출 없이 끝난 단위가 낀 검증 묶음은 종전 줄(`논문 3`)이다.
+describe("종류별 회차 줄 — 단위마다 종류를 하나 묻는 잡은 단위 수 자리에 종류별로 센다", () => {
+  const kindTally = (units: number): KindTally => ({ calls: units, byModel: {}, escalated: 0, fallbacks: 0, units, unitsFailed: 0, unreadable: 0 });
   /** 버킷 행 — 종류별 단위 수(kinds) + 버킷 고정 칸. rest = 그 잡의 러너 counters. */
   const bucketWith = (units: Partial<Record<CallKindId, number>>, rest: Record<string, unknown> = {}) => ({
     ...rest, unitsOk: Object.values(units).reduce((n, v) => n + v, 0), unitsFailed: 0, unitsBlocked: 0, lastUnitId: "x",
@@ -422,14 +423,31 @@ describe("종류별 회차 줄 — 종류가 여럿인 잡은 단위 수 자리�
     expect(line).not.toContain(lead("verify.author", 6));
   });
 
-  it("종류가 여럿인 네 잡 모두 같은 규칙 — 정리 노트 · 기관 검증 · 출처 검증 · 저자 검증", () => {
-    expect(summarizeRun("note", bucketWith({ note: 3, suggest: 3 }, { doneA: 3 }), 3)).toBe("노트 3 · 연결 제안 3 · 정리 노트 3");
+  it("단위마다 종류를 하나 묻는 세 검증 잡(기관 · 출처 · 저자)은 종류별로 센다", () => {
     expect(summarizeRun("verify.institution", bucketWith({ "institution-promote": 5, "institution-profile": 1 }, { doneV: 6, vPromoted: 5, vProfiled: 1 }), 6))
       .toBe("표기 묶기 5 · 프로필 1 · 검증 6 · 기관 승격 5 · 기관 프로필 1");
     expect(summarizeRun("verify.venue", bucketWith({ "venue-place": 2, "venue-year": 1 }, { doneV: 3, vVenueAssigned: 2 }), 3))
       .toBe("실린 곳 2 · 실린 해 1 · 검증 3 · 확정 2");
-    // 선언 표(JOB_META[잡].kinds)가 정한 네 잡 — 새 잡이 종류를 둘 이상 부르게 되면 이 목록이 먼저 알린다
+    // 선언 표(JOB_META[잡].kinds)가 정한 종류 여럿인 잡 넷 — 새 잡이 종류를 둘 이상 부르게 되면 이 목록이 먼저 알린다(정리 노트는 단위마다 둘을 물어 아래에서 따로 본다)
     expect(JOB_IDS.filter((id) => (JOB_META[id].kinds?.length ?? 0) > 1).sort()).toEqual(["note", "verify.author", "verify.institution", "verify.venue"]);
+  });
+
+  // 정리 노트는 단위마다 노트와 이어 붙인 연결 제안 둘을 묻는다 — 종류별 수의 합(6)이 단위 수(3)와 맞지 않으니 종전 줄 그대로다(종류별 수는 화면 §7.2가 보인다).
+  // 겹쳐 서면 "연결 제안 3"이 같은 이력 표의 연결 제안 잡 줄("연결 제안 3" = 저장한 제안 수)과 다른 뜻이 된다.
+  it("정리 노트는 종전 줄 그대로다 — 단위마다 종류를 둘 묻는 잡이라 종류별 수의 합이 단위 수와 안 맞는다", () => {
+    expect(summarizeRun("note", bucketWith({ note: 3, suggest: 3 }, { doneA: 3 }), 3)).toBe(`${lead("note", 3)} · 정리 노트 3`);
+    expect(summarizeRun("note", bucketWith({ note: 3, suggest: 3 }, { doneA: 3 }), 3)).toBe("논문 3 · 정리 노트 3");
+    // 노트 단계에서 실패한 단위는 노트만 물었다 — 단위 4 = 노트 4 · 연결 제안 3(셋은 이어 붙였다): 합 7 ≠ 4
+    expect(summarizeRun("note", bucketWith({ note: 4, suggest: 3 }, { doneA: 3, failed: 1 }), 4)).toBe("논문 4 · 정리 노트 3 · 실패 1");
+  });
+
+  // 종류별 수의 합이 묶음의 단위 수와 같을 때만 쓴다(각 단위가 종류를 하나씩 물었다) — 호출 없이 끝난 단위 · 종류를 알기 전에 던진 단위가 낀 묶음은 합이 모자라 종전 줄이다.
+  it("종류별 수의 합이 묶음의 단위 수와 같을 때만 종류별로 센다 — 모자라거나(호출 없이 끝난 단위가 낌) 넘치면 종전 줄(저자 N)", () => {
+    const rest = { doneV: 6, vProfiled: 3 };
+    expect(summarizeRun("verify.author", bucketWith({ "author-identity": 4, "author-affiliation": 2 }, rest), 6)).toBe("신원 4 · 지금 소속 2 · 검증 6 · 저자 프로필 3");
+    expect(summarizeRun("verify.author", bucketWith({ "author-identity": 4, "author-affiliation": 1 }, rest), 6)).toBe("저자 6 · 검증 6 · 저자 프로필 3"); // 합 5 < 6
+    expect(summarizeRun("verify.author", bucketWith({ "author-identity": 2 }, { doneV: 2 }), 3)).toBe("저자 3 · 검증 2"); // 신원 2뿐인데 단위 3 — "신원 2"로 읽히면 한 단위가 사라진다
+    expect(summarizeRun("verify.author", bucketWith({ "author-identity": 4, "author-affiliation": 3 }, rest), 6)).toBe("저자 6 · 검증 6 · 저자 프로필 3"); // 합 7 > 6
   });
 
   it("단위가 0인 종류는 줄에 안 나온다 · 순서는 선언 순서(JOB_META[잡].kinds)이지 저장된 키 순서가 아니다", () => {
@@ -439,9 +457,9 @@ describe("종류별 회차 줄 — 종류가 여럿인 잡은 단위 수 자리�
   });
 
   it("종류 이름은 종류 선언의 줄임말이다(CALL_KINDS[k].short) — 한 곳", () => {
-    for (const job of JOB_IDS.filter((id) => (JOB_META[id].kinds?.length ?? 0) > 1)) {
+    for (const job of JOB_IDS.filter((id) => id.startsWith("verify.") && (JOB_META[id].kinds?.length ?? 0) > 1)) {
       const kinds = JOB_META[job].kinds!;
-      const line = summarizeRun(job, bucketWith(Object.fromEntries(kinds.map((k, i) => [k, i + 1]))), kinds.length);
+      const line = summarizeRun(job, bucketWith(Object.fromEntries(kinds.map((k, i) => [k, i + 1]))), kinds.reduce((n, _k, i) => n + i + 1, 0));
       expect(line, job).toBe(kinds.map((k, i) => `${CALL_KINDS[k].short} ${i + 1}`).join(" · "));
     }
   });

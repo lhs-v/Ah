@@ -19,17 +19,18 @@ export function sourceHashOf(fullText: string | null): string {
 }
 
 /** 노트 답을 저장할 수 있나 — 답 탓의 실패(형식 · 한국어가 아닌 절)는 사유로 돌려준다. ingestNote가 이 사유로 던지고(기존 노트는 그대로 ·
- *  잡이 실패로 세어 다시 묻는다), 잡 러너는 사유가 있으면 큰 모델로 한 번 더 묻는다(2026-11-26 — runners/note.ts). 한 규칙 한 자리. */
-export function readNoteAnswer(raw: string): { ok: true; out: NoteOutput } | { ok: false; error: string } {
+ *  잡이 실패로 세어 다시 묻는다), 잡 러너는 사유가 있으면 큰 모델로 한 번 더 묻는다(2026-11-26 — runners/note.ts). 한 규칙 한 자리.
+ *  unparsed = 파서가 못 읽은 답(형식)이다 — 읽혔지만 언어 문턱에 걸린 답과 가른다(종류별 기록의 못 읽은 답은 파서가 못 읽은 것만 센다 — kind-tally.ts unreadable). */
+export function readNoteAnswer(raw: string): { ok: true; out: NoteOutput } | { ok: false; error: string; unparsed: boolean } {
   let out: NoteOutput;
   try {
     out = parseNoteOutput(raw);
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    return { ok: false, error: e instanceof Error ? e.message : String(e), unparsed: true };
   }
   // 한국어가 아닌 절(일본어·중국어 — language.ts)이 있으면 저장하지 않는다.
   const foreign = nonKoreanSections({ [SUMMARY_KEY]: out.summary, ...out.sections });
-  if (foreign.length > 0) return { ok: false, error: `노트가 한국어가 아니다(일본어·중국어 절: ${foreign.join(", ")}) — 저장하지 않고 다시 묻는다` };
+  if (foreign.length > 0) return { ok: false, error: `노트가 한국어가 아니다(일본어·중국어 절: ${foreign.join(", ")}) — 저장하지 않고 다시 묻는다`, unparsed: false };
   return { ok: true, out };
 }
 

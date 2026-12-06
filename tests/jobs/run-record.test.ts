@@ -356,7 +356,7 @@ describe("종류별 기록 — summary.kinds(호출 종류 설계 §6)", () => {
     expect(row).toMatchObject({ unitCount: 2, status: "partial" });
     const kinds = kindsOf(row);
     expect(kinds["author-identity"]).toEqual({
-      calls: 2, byModel: { "codex:gpt-6.1-terra": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, fallbacks: 0, units: 1, unitsFailed: 0,
+      calls: 2, byModel: { "codex:gpt-6.1-terra": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0,
     });
     expect(kinds["author-affiliation"]).toMatchObject({ calls: 1, byModel: { "claude:opus": 1 }, units: 1, unitsFailed: 1 });
     expect(Object.keys(kinds)).toEqual(["author-identity", "author-affiliation"]);
@@ -381,9 +381,9 @@ describe("종류별 기록 — summary.kinds(호출 종류 설계 §6)", () => {
     expect(kindCallsTotal(kindsOf(row))).toBe(llmCallsOf(row.summary));
     expect(kindsOf(row)).toEqual({
       "venue-place": {
-        calls: 3, byModel: { "codex:gpt-6.1-terra": 1, "codex:gpt-6.2-astra": 1, "claude:sonnet": 1 }, escalated: 1, fallbacks: 0, units: 2, unitsFailed: 0,
+        calls: 3, byModel: { "codex:gpt-6.1-terra": 1, "codex:gpt-6.2-astra": 1, "claude:sonnet": 1 }, escalated: 1, fallbacks: 0, units: 2, unitsFailed: 0, unreadable: 0,
       },
-      "venue-year": { calls: 1, byModel: { "codex:gpt-6.2-sol": 1 }, escalated: 0, fallbacks: 1, units: 2, unitsFailed: 1 }, // 호출이 답 없이 죽은 실패 단위도 그 종류의 단위·실패로 센다
+      "venue-year": { calls: 1, byModel: { "codex:gpt-6.2-sol": 1 }, escalated: 0, fallbacks: 1, units: 2, unitsFailed: 1, unreadable: 0 }, // 호출이 답 없이 죽은 실패 단위도 그 종류의 단위·실패로 센다
     });
   });
 
@@ -400,7 +400,9 @@ describe("종류별 기록 — summary.kinds(호출 종류 설계 §6)", () => {
     expect(kindsOf(row)).toEqual(one.kinds);
   });
 
-  it("옛 버킷 행(종류 칸이 없던 때 — 2026-12-06 이전)에도 얹힌다 · 모양이 깨진 칸이 앞에 있어도 단위 기록이 죽지 않는다", async () => {
+  // 이 기록이 들어가는 시간의 버킷(반영하는 시간) — 그 시간 앞 단위들은 종류 칸 없이 호출 수만 쌓았다. 거기에 뒤 단위의 칸을 시작하면 종류별 calls의 합이 llmClaude + llmCodex보다
+  // 작아져 "칸이 있는 행은 늘 합이 같다"가 깨진다 — 그래서 호출이 이미 쌓였는데 칸이 없는 행에는 칸을 시작하지 않는다(호출 수는 그대로 더한다 · 줄은 종전 단위 수 그대로).
+  it("호출이 이미 쌓였는데 종류 칸이 없는 행(이 기록이 들어가는 시간의 버킷)에는 칸을 시작하지 않는다 — 호출 수는 그대로 더한다 · 모양이 깨진 칸은 치운다", async () => {
     const db = await createTestDb();
     const old = { unitsOk: 1, unitsFailed: 0, unitsBlocked: 0, lastUnitId: "p0", doneA: 1, llmClaude: 2 };
     await db.insert(jobRuns).values([
@@ -408,13 +410,50 @@ describe("종류별 기록 — summary.kinds(호출 종류 설계 §6)", () => {
       { job: "suggest", startedAt: T("03:00"), finishedAt: T("03:05"), status: "ok" as const, unitCount: 1, summary: { ...old, kinds: "깨진 칸" } },
     ]);
     const one = await tracked([reply("x"), reply("y")], async (t) => { await t.call("note", "p"); await t.call("suggest", "p"); });
-    await recordOne(db, "note", unit({ unitId: "p1", ...one }), T("03:30"));
-    await recordOne(db, "suggest", unit({ unitId: "p1", ...one }), T("03:30"));
+    for (const at of ["03:30", "03:40"]) { // 두 번째 단위도 칸을 시작하지 않는다 — 시작하지 않은 채로 남는다
+      await recordOne(db, "note", unit({ unitId: "p1", ...one }), T(at));
+      await recordOne(db, "suggest", unit({ unitId: "p1", ...one }), T(at));
+    }
     for (const job of ["note", "suggest"] as const) {
       const [row] = await rowsOf(db, job);
-      expect(row, job).toMatchObject({ unitCount: 2, summary: { doneA: 1, llmClaude: 4, unitsOk: 2 } }); // 옛 집계는 그대로 + 새 단위
-      expect(kindsOf(row), job).toEqual(one.kinds);
+      expect(row, job).toMatchObject({ unitCount: 3, summary: { doneA: 1, llmClaude: 6, unitsOk: 3 } }); // 옛 집계는 그대로 + 새 단위들의 호출 수
+      expect(row.summary, job).not.toHaveProperty("kinds"); // 칸이 있다면 합이 모자랐을 행 — 칸을 시작하지 않았다(깨진 칸도 남기지 않는다)
     }
+  });
+
+  it("호출이 없던 행(칸도 호출도 없다 — 호출 없는 단위뿐이었거나 새 행)에는 칸을 시작한다 · 시작한 뒤로는 이어서 더한다 · 칸이 있는 행은 늘 종류별 calls의 합 = llmClaude + llmCodex", async () => {
+    const db = await createTestDb();
+    const old = { unitsOk: 1, unitsFailed: 0, unitsBlocked: 0, lastUnitId: "p0", doneV: 1, llmClaude: 0, llmCodex: 0 }; // 호출 수가 0이면 호출이 쌓인 행이 아니다
+    await db.insert(jobRuns).values([
+      { job: "verify.author", startedAt: T("03:00"), finishedAt: T("03:05"), status: "ok" as const, unitCount: 1, summary: old },
+      { job: "verify.venue", startedAt: T("03:00"), finishedAt: T("03:05"), status: "ok" as const, unitCount: 1, summary: { unitsOk: 1, unitsFailed: 0, unitsBlocked: 0, lastUnitId: "v0" } },
+    ]);
+    const identity = await tracked([reply("x")], async (t) => { await t.call("author-identity", "p"); });
+    const venue = await tracked([reply("y")], async (t) => { await t.call("venue-place", "p"); });
+    for (const at of ["03:30", "03:40"]) {
+      await recordOne(db, "verify.author", unit({ unitId: "a1", ...identity }), T(at));
+      await recordOne(db, "verify.venue", unit({ unitId: "v1", ...venue }), T(at));
+    }
+    for (const [job, kind] of [["verify.author", "author-identity"], ["verify.venue", "venue-place"]] as const) {
+      const [row] = await rowsOf(db, job);
+      expect(row.unitCount, job).toBe(3);
+      expect(kindsOf(row)[kind], job).toMatchObject({ calls: 2, units: 2 }); // 칸은 호출이 있는 단위부터 시작했다
+      expect(kindCallsTotal(kindsOf(row)), job).toBe(llmCallsOf(row.summary));
+    }
+  });
+
+  it("못 읽은 답(unreadable)은 단위의 결과와 따로 묶음에 쌓인다 — ok인 단위의 못 읽은 답도 센다(판정 없음은 실패가 아니다)", async () => {
+    const db = await createTestDb();
+    const unread = () => tracked([reply("??")], async (t) => { await t.call("author-identity", "p"); t.markUnreadable("author-identity"); });
+    const fine = await tracked([reply("ok")], async (t) => { await t.call("author-identity", "p"); });
+    await recordOne(db, "verify.author", unit({ unitId: "a1", ...(await unread()) }), T("03:00"));
+    await recordOne(db, "verify.author", unit({ unitId: "a2", ...fine }), T("03:10"));
+    await recordOne(db, "verify.author", unit({ unitId: "a3", ...(await unread()) }), T("03:20"));
+    const [row] = await rowsOf(db, "verify.author");
+    expect(row).toMatchObject({ status: "ok", unitCount: 3, summary: { unitsOk: 3, unitsFailed: 0 } });
+    expect(kindsOf(row)["author-identity"]).toEqual({
+      calls: 3, byModel: { "claude:sonnet": 3 }, escalated: 0, fallbacks: 0, units: 3, unitsFailed: 0, unreadable: 2,
+    });
   });
 
   it("counters가 우연히 kinds라는 이름을 내도 합산이 칸을 오염시키지 않는다(예약어)", async () => {
@@ -437,15 +476,15 @@ describe("종류별 기록 — summary.kinds(호출 종류 설계 §6)", () => {
     };
     const curate = await run("curate", { status: "ok", unitCount: 2, counters: { calls: 2, ...ok.counters }, kinds: ok.kinds });
     expect(curate.summary).toMatchObject({ calls: 2, llmClaude: 2 });
-    expect(kindsOf(curate)).toEqual({ curate: { calls: 2, byModel: { "claude:sonnet": 1, "claude:opus": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0 } });
+    expect(kindsOf(curate)).toEqual({ curate: { calls: 2, byModel: { "claude:sonnet": 1, "claude:opus": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0 } });
     expect(kindCallsTotal(kindsOf(curate))).toBe(llmCallsOf(curate.summary));
 
     const aff = await run("affiliations", { status: "blocked", unitCount: 1, counters: limited.counters, provider: "claude", kinds: limited.kinds }, { provider: "claude", resetAt: null });
     expect(aff.summary).toMatchObject({ blockedReason: "limit:claude", llmClaude: 1 });
-    expect(kindsOf(aff)).toEqual({ "first-page": { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0 } });
+    expect(kindsOf(aff)).toEqual({ "first-page": { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0 } });
 
     const rec = await run("recommend", { status: "failed", unitCount: 0, counters: failed.counters, error: "고장", kinds: failed.kinds });
-    expect(kindsOf(rec)).toEqual({ "recommend-approach": { calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 1 } });
+    expect(kindsOf(rec)).toEqual({ "recommend-approach": { calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 1, unreadable: 0 } });
 
     const none = await run("spotlight", { status: "ok", unitCount: 1, counters: { collected: 3 } });
     const empty = await run("cwc", { status: "ok", unitCount: 1, counters: { done: 1 }, kinds: {} });

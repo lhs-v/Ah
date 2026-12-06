@@ -348,8 +348,8 @@ describe("verify.<kind> — 종류별 기록(kinds)", () => {
   /** 대상 하나짜리 검증기 — 그 대상의 종류(kindOf)는 인자로. */
   const runnerFor = (name: "author" | "benchmark", kind: CallKindId, extra: Partial<Stub> = {}) =>
     createVerifyRunners(name, { factories: [stub({ name, sel: { autoApprove: [], autoReject: [], verify: ["t1"] }, kindOf: () => kind, ...extra })] });
-  const tally = (over: Partial<Record<"calls" | "escalated" | "fallbacks" | "units" | "unitsFailed", number>> & { byModel?: Record<string, number> } = {}) =>
-    ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, ...over });
+  const tally = (over: Partial<Record<"calls" | "escalated" | "fallbacks" | "units" | "unitsFailed" | "unreadable", number>> & { byModel?: Record<string, number> } = {}) =>
+    ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0, ...over });
   const sumHolds = (r: UnitResult) => expect(kindCallsTotal(r.kinds)).toBe(llmCallsOf(r.counters));
 
   it("한 단위 = 그 대상의 종류 하나 — 호출 1 · 답한 공급자:모델 · 단위 1 · 실패 0(종류는 대상마다: 같은 저자 잡도 지금 소속 단위는 지금 소속 칸)", async () => {
@@ -419,15 +419,35 @@ describe("verify.<kind> — 종류별 기록(kinds)", () => {
     sumHolds(r);
   });
 
-  // 못 읽은 답은 이 잡들에서 "판정 없음 ≠ 실패"다(vUnparsed 칸이 센다 — 단위 상태 ok·partial). 종류별 실패도 단위의 상태를 따른다: 실패(failed)한 단위만 unitsFailed로 센다
-  // (잡의 unitsFailed와 한 낱말 한 뜻 — 설계 §6 "실패로 끝난 단위"). 큰 모델로 다시 물었으면 그 호출은 escalated로 이미 센다.
-  it("못 읽은 답(파싱 실패)은 판정 없음이지 실패한 단위가 아니다 — 단위 상태 그대로 실패 0 · 큰 모델로 다시 물은 호출은 센다", async () => {
+  // 못 읽은 답은 이 잡들에서 "판정 없음"이다(단위 상태 ok·partial — 잡 요약은 vUnparsed로 따로 센다). 종류별 기록도 같은 말이다: unitsFailed는 단위 상태가 failed인 단위(잡의 unitsFailed와 같은 뜻)이고,
+  // 끝내 못 읽은 답은 unreadable로 따로 센다(큰 모델로 다시 물을 수 있는 종류는 다시 물은 뒤에도) — 값은 잡 요약의 vUnparsed와 같다.
+  it("못 읽은 답(파싱 실패) — 큰 모델로 다시 물은 뒤에도 못 읽으면 unreadable 1 · 단위 상태는 그대로라 unitsFailed 0 · 값이 잡 요약의 vUnparsed와 같다", async () => {
     const llm = scriptedLlm(reply("??", { provider: "codex", model: "gpt-6.2-sol" }), reply("??", { provider: "codex", model: "gpt-6.2-astra" }));
     const r = await runnerFor("author", "author-identity", { unparsedIf: (v) => v === "??" })
       .runOne!(mkCtx(dummyDb, "verify.author", { callLlm: llm.fn, callPolicies: escalating("author-identity") }));
     expect(r).toMatchObject({ status: "ok", counters: { vUnparsed: 1, llmEscalated: 1 } });
-    expect(r.kinds).toEqual({ "author-identity": tally({ calls: 2, byModel: { "codex:gpt-6.2-sol": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1 }) });
+    expect(r.kinds).toEqual({ "author-identity": tally({ calls: 2, byModel: { "codex:gpt-6.2-sol": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, unreadable: 1 }) });
+    expect(r.kinds!["author-identity"]!.unreadable).toBe(r.counters.vUnparsed);
     sumHolds(r);
+  });
+
+  it("다시 물을 칸이 없는 종류는 첫 답이 못 읽히면 그대로 unreadable 1(호출 1) · 큰 모델로 다시 물어 읽히면 0 · 애매한 답을 다시 물었다가 못 읽혀도 앞 답을 쓰니 0(최종 답이 읽혔다)", async () => {
+    const plain = await runnerFor("author", "author-identity", { unparsedIf: (v) => v === "??" })
+      .runOne!(mkCtx(dummyDb, "verify.author", { callLlm: scriptedLlm(reply("??")).fn }));
+    expect(plain.kinds).toEqual({ "author-identity": tally({ calls: 1, byModel: { "claude:sonnet": 1 }, unreadable: 1 }) });
+    expect(plain.counters).toMatchObject({ vUnparsed: 1 });
+    clearUnitCooldowns();
+
+    const rescued = await runnerFor("author", "author-identity", { unparsedIf: (v) => v === "??" })
+      .runOne!(mkCtx(dummyDb, "verify.author", { callLlm: scriptedLlm(reply("??"), reply("같은 사람", { model: "opus" })).fn, callPolicies: escalating("author-identity") }));
+    expect(rescued.kinds).toEqual({ "author-identity": tally({ calls: 2, byModel: { "claude:sonnet": 1, "claude:opus": 1 }, escalated: 1 }) });
+    expect(rescued.counters).toMatchObject({ vUnparsed: 0 });
+    clearUnitCooldowns();
+
+    const kept = await runnerFor("author", "author-identity", { unparsedIf: (v) => v === "??", escalateIf: (v) => v === "애매" })
+      .runOne!(mkCtx(dummyDb, "verify.author", { callLlm: scriptedLlm(reply("애매"), reply("??", { model: "opus" })).fn, callPolicies: escalating("author-identity") }));
+    expect(kept.kinds).toEqual({ "author-identity": tally({ calls: 2, byModel: { "claude:sonnet": 1, "claude:opus": 1 }, escalated: 1 }) });
+    expect(kept.counters).toMatchObject({ vUnparsed: 0 });
   });
 
   it("호출을 안 한 단위(auto 버킷만 · 호출 전에 던진 단위)는 종류를 하나도 안 물었다 — 칸이 비어 있다(지어내지 않는다)", async () => {

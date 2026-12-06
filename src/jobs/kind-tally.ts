@@ -8,8 +8,14 @@
  *   · byModel = **실제로 답한** "공급자:모델"별 호출 수(replyLabel — 폴백이면 폴백 쪽 모델, 모델을 안 정한 CLI는 센티널). 값의 합 = calls. job_runs.model은 묶음마다 마지막 답 하나뿐이라 따로 센다.
  *   · escalated = 그중 큰 모델로 다시 물은 호출 · fallbacks = 폴백 공급자가 답한 호출.
  *   · units = 그 종류를 **물은** 단위(회차) 수 — 답이 오지 않은 호출(한도 · 이미 정지 중이라 안 부른 막힘 · 실행 오류)만 낸 단위도 그 종류의 단위 1이다.
- *     unitsFailed = 그중 실패(failed)로 끝난 단위. 한도 · 정지로 멈춘 단위(blocked)는 실패가 아니다. 단위 하나가 여러 종류를 물었으면 종류마다 같은 결과로 센다.
+ *     unitsFailed = 그중 상태가 실패(failed)로 끝난 단위 — 잡의 unitsFailed와 같은 뜻이다(한 낱말 한 뜻). 한도 · 정지로 멈춘 단위(blocked)는 실패가 아니다.
+ *     단위 하나가 여러 종류를 물었으면 실패는 **그 단위가 실패했을 때 돌던 종류**(마지막으로 물은 종류)에만 센다 — 앞서 끝난 종류는 단위 1 · 실패 0이다
+ *     (정리 노트 단위가 노트를 저장하고 이어 붙인 연결 제안에서 실패하면 연결 제안만 실패다).
  *     회차 잡(첫 쪽 소속 읽기 · 큐레이션 · 추천)은 회차 하나가 한 단위다.
+ *   · unreadable = 끝내 **못 읽은 답**의 수 — 큰 모델로 다시 물을 수 있는 종류는 다시 물은 뒤에도 파서가 못 읽은 답이다(질문 하나의 최종 답이라 한 번 — 단위 수가 아니라 질문 수).
+ *     파서가 못 읽은 것만 센다: 읽혔지만 칸을 비운 답 · 언어 문턱에 걸린 답은 아니다. 잡 요약의 파싱 실패(vUnparsed · 읽기 실패 · 출력 못 읽음)와 같은 뜻이고
+ *     unitsFailed와 따로 센다 — 검증 · 절 보강 · 첫 쪽 읽기 · 큐레이션 · 추천은 못 읽은 답이 단위를 실패로 만들지 않아(판정 없음) unreadable만 서고,
+ *     정리 노트 · 연결 제안은 못 읽은 답이 단위를 실패로 만들어 둘 다 선다.
  *
  * ⚠ "use client" 화면과 서버 로더가 함께 읽는다 — drizzle · @/db 값 import 금지(tests/jobs/registry-meta.test.ts "클라 번들 규율"). 값 import는 import가 0개인 call-kind-ids.ts뿐이다.
  */
@@ -22,6 +28,7 @@ export type KindTally = {
   fallbacks: number;
   units: number;
   unitsFailed: number;
+  unreadable: number;
 };
 
 /** 종류별 기록 — 물은 종류만 칸이 있다(Partial). 키 순서는 종류 선언 순서(CALL_KIND_IDS)다. */
@@ -41,6 +48,7 @@ function addTally(a: KindTally | undefined, b: KindTally | undefined): KindTally
     fallbacks: (a?.fallbacks ?? 0) + (b?.fallbacks ?? 0),
     units: (a?.units ?? 0) + (b?.units ?? 0),
     unitsFailed: (a?.unitsFailed ?? 0) + (b?.unitsFailed ?? 0),
+    unreadable: (a?.unreadable ?? 0) + (b?.unreadable ?? 0),
   };
 }
 
@@ -72,7 +80,9 @@ export function readKindTallies(v: unknown): KindTallies {
     if (!isObject(t)) continue;
     const byModel: Record<string, number> = {};
     if (isObject(t.byModel)) for (const [label, n] of Object.entries(t.byModel)) if (typeof n === "number" && Number.isFinite(n)) byModel[label] = n;
-    out[kind] = { calls: num(t.calls), byModel, escalated: num(t.escalated), fallbacks: num(t.fallbacks), units: num(t.units), unitsFailed: num(t.unitsFailed) };
+    out[kind] = {
+      calls: num(t.calls), byModel, escalated: num(t.escalated), fallbacks: num(t.fallbacks), units: num(t.units), unitsFailed: num(t.unitsFailed), unreadable: num(t.unreadable),
+    };
   }
   return out;
 }

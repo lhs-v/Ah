@@ -182,7 +182,15 @@ export type EnrichDeps = {
  * (절·이력·기준선 0 — 일곱 칸은 0, benchmark null): 처음 쓰는 칸에 본문도 not_found도 없는 답은 못 읽은 답이라 검토 끝으로 남기지 않는다
  * (프로필 회차와 한 규칙 — section-write.ts unansweredEmptyKeys). 러너가 그 종을 잠시 건너뛰고(단위 억제) 다음에 다시 묻는다.
  */
-export type RunEnrichResult = IngestEnrichResult & { unanswered: SectionKey[] };
+export type RunEnrichResult = IngestEnrichResult & {
+  unanswered: SectionKey[];
+  /**
+   * 마지막으로 쓴 답을 파서가 못 읽었다(JSON 고장 등 — 알아본 칸이 하나도 없다: enrichOutputReadable false). 큰 모델로 다시 물었으면 그 뒤에도 못 읽은 것이다 — 읽힌 답이 하나라도 있으면 그 답이 마지막이다.
+   * 종류별 기록의 못 읽은 답(kind-tally.ts unreadable)이 이 값을 센다. 못 읽은 답은 처음 쓰는 칸이 있는 개념에서는 칸을 비운 답(unanswered)으로도, 글이 다 찬 개념에서는 전 절 unparsed로도
+   * 나온다 — 읽힌 채 칸을 비운 답(no_change)이나 일부 절만 틀린 답(언어 문턱 포함)은 아니다.
+   */
+  unreadable: boolean;
+};
 
 /**
  * ⚠ `capEnrichTarget`이 돌려준 `target`·`shownPaperIds`를 **그대로** 넷 다에 넘겨야 한다(발췌·
@@ -219,15 +227,17 @@ export async function runEnrich(db: Db, target: EnrichTarget, deps: EnrichDeps):
     const again = await deps.callStrong(prompt, tools);
     if (enrichOutputReadable(parseEnrichOutput(again, capped.target.kind), capped.target.kind)) raw = again;
   }
+  // 마지막으로 쓰는 답을 파서가 못 읽었나(RunEnrichResult.unreadable) — 아래 두 갈래(빈 칸을 비운 답 · 인입) 어느 쪽으로 나가도 같은 사실이다.
+  const unreadable = !enrichOutputReadable(parseEnrichOutput(raw, capped.target.kind), capped.target.kind);
   // 빈 칸을 비운 답은 기록하지 않는다(2026-12-02 — RunEnrichResult 도크). 기준선이 전진하지 않아 다음 선별에 그대로 남는다.
   const unanswered = enrichUnanswered(raw, capped.target.kind, emptyKeys);
   if (unanswered.length > 0) {
-    return { created: 0, updated: 0, noChange: 0, notFound: 0, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null, unanswered };
+    return { created: 0, updated: 0, noChange: 0, notFound: 0, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null, unanswered, unreadable };
   }
   // 검색을 시킨 회차만 "hfId를 찾아봤다"를 찍는다(ingestEnrich opts.linkSearched) — 다음 보강이 같은 검색을 되풀이하지 않게.
   const result = await ingestEnrich(db, capped.target, raw, { linkSearched: linkSearch, now });
   // 묻지 않은 회차는 links·hfId 결과 칸을 비운다 — 완료 로그(enrichDoneLine)가 "안 채움"(찾아봤는데 못 채움)으로 읽히지 않게.
-  return { ...(isBenchmark && !linkSearch ? { ...result, benchmark: null } : result), unanswered: [] };
+  return { ...(isBenchmark && !linkSearch ? { ...result, benchmark: null } : result), unanswered: [], unreadable };
 }
 
 /**

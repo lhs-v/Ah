@@ -35,8 +35,8 @@ const mkPaper = async (title: string) =>
 const noteOf = async (paperId: string) =>
   (await db.select().from(paperNotes).where(eq(paperNotes.paperId, paperId)))[0];
 /** 종류별 기록(호출 종류 설계 §6)의 한 칸 — 단위 하나가 그 종류를 물었으니 units 1. */
-const tally = (over: Partial<Record<"calls" | "escalated" | "fallbacks" | "units" | "unitsFailed", number>> & { byModel?: Record<string, number> } = {}) =>
-  ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, ...over });
+const tally = (over: Partial<Record<"calls" | "escalated" | "fallbacks" | "units" | "unitsFailed" | "unreadable", number>> & { byModel?: Record<string, number> } = {}) =>
+  ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0, ...over });
 
 describe("note 잡 — 정상 경로(①②)", () => {
   it("hasWork = note 대기 수 · runOne은 note→suggest를 이어 붙이고 실제 답한 모델을 노트에 남긴다", async () => {
@@ -115,7 +115,8 @@ describe("note 잡 — 일반 실패(④)", () => {
     const bad = scriptedLlm(reply("JSON 아님"));
     const r1 = await noteRunners.runOne!(mkCtx(db, "note", { callLlm: bad.fn }));
     expect(r1).toMatchObject({ status: "failed", unitId: p.id, counters: { failed: 1, llmClaude: 1 } });
-    expect(r1.kinds).toEqual({ note: tally({ calls: 1, byModel: { "claude:sonnet": 1 }, unitsFailed: 1 }) }); // 답은 왔고 못 읽어 실패 — 제안은 묻지 않았다
+    // 답은 왔고 못 읽어 실패 — 단위의 실패와 못 읽은 답이 둘 다 선다(제안은 묻지 않았다)
+    expect(r1.kinds).toEqual({ note: tally({ calls: 1, byModel: { "claude:sonnet": 1 }, unitsFailed: 1, unreadable: 1 }) });
     expect(r1.error).toContain("JSON");
 
     expect(await noteRunners.hasWork(mkCtx(db, "note"))).toBe(0);
@@ -134,9 +135,10 @@ describe("note 잡 — 이어 붙인 suggest 실패(수정 라운드 1 m1)", () 
     const llm = scriptedLlm(reply(RAW_NOTE), reply("JSON 아님"));
     const r = await noteRunners.runOne!(mkCtx(db, "note", { callLlm: llm.fn }));
     expect(r).toMatchObject({ status: "failed", unitId: p.id, counters: { doneA: 1, failed: 1, llmClaude: 2 } });
-    // 종류별 실패는 단위의 결과를 그 단위가 부른 종류마다 센다 — 노트 단계는 저장됐지만 이 단위는 실패로 끝났다(노트 · 연결 제안 둘 다 실패 단위 1)
+    // 실패는 단위가 실패했을 때 돌던 종류에만 센다 — 노트는 저장됐으니 노트 종류는 단위 1 · 실패 0이고, 이어 붙인 연결 제안만 실패 1 · 못 읽은 답 1이다(단위 억제 책이 말하는 것과 같다)
     expect(r.kinds).toEqual({
-      note: tally({ calls: 1, byModel: { "claude:sonnet": 1 }, unitsFailed: 1 }), suggest: tally({ calls: 1, byModel: { "claude:sonnet": 1 }, unitsFailed: 1 }),
+      note: tally({ calls: 1, byModel: { "claude:sonnet": 1 } }),
+      suggest: tally({ calls: 1, byModel: { "claude:sonnet": 1 }, unitsFailed: 1, unreadable: 1 }),
     });
     expect(await noteOf(p.id)).toBeDefined(); // 노트는 저장됐다
     const now = new Date();
@@ -217,6 +219,8 @@ describe("note·suggest 잡 — 어려우면 큰 모델로 다시", () => {
     expect(twice.calls).toHaveLength(2);
     expect(bad).toMatchObject({ status: "failed", counters: { failed: 1, llmEscalated: 1 } });
     expect(bad.error).toContain("한국어가 아니다");
+    // 실패한 단위지만 못 읽은 답은 아니다 — 파서는 읽었고 언어 문턱이 저장을 막았다(unreadable은 파서가 못 읽은 답만)
+    expect(bad.kinds).toEqual({ note: tally({ calls: 2, byModel: { "codex:gpt-6.2-sol": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, unitsFailed: 1 }) });
     expect(await noteOf(q.id)).toBeUndefined();
   });
 
@@ -226,6 +230,11 @@ describe("note·suggest 잡 — 어려우면 큰 모델로 다시", () => {
     const r = await noteRunners.runOne!(mkCtx(db, "note", { callLlm: llm.fn, callPolicies: escalating("note", "suggest") }));
     expect(llm.calls.map((c) => c.strong ?? false)).toEqual([false, false, true]);
     expect(r).toMatchObject({ status: "ok", counters: { doneA: 1, llmEscalated: 1 } });
+    // 큰 모델로 다시 물어 읽혔다 — 최종 답이 읽혔으니 못 읽은 답이 아니다
+    expect(r.kinds).toEqual({
+      note: tally({ calls: 1, byModel: { "codex:gpt-6.2-sol": 1 } }),
+      suggest: tally({ calls: 2, byModel: { "codex:gpt-6.2-sol": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1 }),
+    });
     expect((await noteOf(p.id)).suggestVersion).toBe(SUGGEST_PROMPT_VERSION);
 
     const q = await mkPaper("Q");
@@ -243,6 +252,18 @@ describe("note·suggest 잡 — 어려우면 큰 모델로 다시", () => {
     expect(llm.calls).toHaveLength(1);
     expect(r).toMatchObject({ status: "failed" });
     expect(r.counters).not.toHaveProperty("llmEscalated");
+    expect(r.kinds).toEqual({ note: tally({ calls: 1, byModel: { "claude:sonnet": 1 }, unitsFailed: 1, unreadable: 1 }) }); // 다시 물을 칸이 없으니 첫 답이 최종 답이다
+  });
+
+  it("큰 모델로 다시 물어도 못 읽으면 못 읽은 답은 한 번이다(질문 하나의 최종 답) · 단위도 실패 — 호출은 둘 다 센다", async () => {
+    await mkPaper("P");
+    const llm = scriptedLlm(fast("노트를 쓰지 못했습니다."), strong("그래도 못 씁니다."));
+    const r = await noteRunners.runOne!(mkCtx(db, "note", { callLlm: llm.fn, callPolicies: escalating("note", "suggest") }));
+    expect(llm.calls.map((c) => c.strong ?? false)).toEqual([false, true]);
+    expect(r).toMatchObject({ status: "failed", counters: { failed: 1, llmEscalated: 1 } });
+    expect(r.kinds).toEqual({
+      note: tally({ calls: 2, byModel: { "codex:gpt-6.2-sol": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, unitsFailed: 1, unreadable: 1 }),
+    });
   });
 
   it("다시 묻기는 그 호출의 종류가 정한다 — 이어 붙인 연결 제안은 정리 노트 칸이 아니라 연결 제안 칸의 다시 물을 칸을 본다", async () => {
@@ -253,6 +274,11 @@ describe("note·suggest 잡 — 어려우면 큰 모델로 다시", () => {
     expect(llm.calls.map((c) => c.strong ?? false)).toEqual([false, false]);
     expect(r).toMatchObject({ status: "failed", counters: { doneA: 1, failed: 1 } });
     expect(r.counters).not.toHaveProperty("llmEscalated");
+    // 연결 제안 종류는 다시 물을 칸이 없어 첫 답이 최종 답이다 — 실패 · 못 읽은 답은 연결 제안에만(노트 단계는 끝났다)
+    expect(r.kinds).toEqual({
+      note: tally({ calls: 1, byModel: { "codex:gpt-6.2-sol": 1 } }),
+      suggest: tally({ calls: 1, byModel: { "codex:gpt-6.2-sol": 1 }, unitsFailed: 1, unreadable: 1 }),
+    });
   });
 
   it("반대로 연결 제안 종류에만 켜져 있으면 노트 답이 안 읽혀도 다시 묻지 않는다", async () => {
