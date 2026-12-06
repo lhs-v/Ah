@@ -129,7 +129,7 @@ describe("JobRow", () => {
     const off = renderRow(rowOf("note"));
     expect(off).toContain("다르게");
     // 그 잡이 공급자를 따로 정한다는 말이고, 모델·effort를 비우면 추천값이다(최종 검토 2026-12-06 I-1 — 예전 "전역 LLM 정책 대신"은 호출 종류가 추천값을 먼저 따르기 전의 뜻)
-    expect(off).toContain("다르게 — 이 잡만 공급자를 정한다(모델·effort를 비우면 추천값, 없으면 전역 칸)");
+    expect(off).toContain("다르게 — 이 잡이 부르는 종류의 공급자를 정한다(모델·effort를 둘 다 비우면 추천값)");
     expect(off).not.toContain("전역 LLM 정책 대신");
     expect(off).not.toContain('name="override-provider"');
     const on = renderRow(rowOf("note", {
@@ -143,10 +143,10 @@ describe("JobRow", () => {
     expect(on).not.toContain('<option value="opus"'); // codex를 골랐으니 claude 모델은 선택지에 없다
   });
 
-  it("M1 회귀 — 덮어쓰기 켬 + 행의 model null이면 '추천값 따름(없으면 전역 칸)'(value=\"\")이 선택된다(유효값 opus로 박지 않는다)", () => {
+  it("M1 회귀 — 덮어쓰기 켬 + 행의 model null이면 '전역 칸(둘 다 비우면 추천값)'(value=\"\")이 선택된다(유효값 opus로 박지 않는다)", () => {
     const html = renderRow(rowOf("note", {
       overrides: true,
-      // 유효 정책은 opus·high로 풀려 있지만, 행은 provider만 덮어썼다(model·effort null = 추천값 따름 — 추천이 없으면 그 공급자의 전역 칸).
+      // 유효 정책은 opus·high로 풀려 있지만, 행은 provider만 덮어썼다(model·effort null = 빈 칸 — 둘 다 비어 묶음을 두지 않은 것이라 추천값을 따르고, 한 칸만 채우면 빈 칸은 그 공급자의 전역 칸).
       policy: { ...rowOf("note").policy, provider: "claude", model: "opus", effort: "high" },
       raw: { ...rowOf("note").raw, provider: "claude", model: null, effort: null, updatedAt: "2026-09-22T00:00:00.000Z" },
     }));
@@ -154,9 +154,9 @@ describe("JobRow", () => {
       const i = html.indexOf(`name="${name}"`);
       return html.slice(i, html.indexOf("</select>", i));
     };
-    expect(select("override-model")).toContain('<option value="" selected="">추천값 따름(없으면 전역 칸)</option>');
+    expect(select("override-model")).toContain('<option value="" selected="">전역 칸(둘 다 비우면 추천값)</option>');
     expect(select("override-model")).not.toContain('<option value="opus" selected=""');
-    expect(select("override-effort")).toContain('<option value="" selected="">추천값 따름(없으면 전역 칸)</option>');
+    expect(select("override-effort")).toContain('<option value="" selected="">전역 칸(둘 다 비우면 추천값)</option>');
     expect(html).not.toContain("전역 칸 따름"); // 예전 낱말(호출 종류가 추천값을 먼저 따르기 전의 뜻)
   });
 

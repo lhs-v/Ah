@@ -50,8 +50,8 @@ const ellipsis: React.CSSProperties = { minWidth: 0, whiteSpace: "nowrap", overf
  *  표 행 높이 TABLE_ROW_H 32와 같아 조작이 행을 키우지 않는다. */
 const HIT = CHIP_MIN_H;
 
-/** 모델·effort를 비운 칸의 이름 — 그 종류 × 공급자의 저장소 추천값을 따르고, 추천이 없으면 그 공급자의 전역 칸을 따른다(상태와 무관하게 맞는 말). */
-const FOLLOW_RECOMMENDED = "추천값 따름(없으면 전역 칸)";
+/** 모델·effort를 비운 칸의 이름 — 비운 칸은 그 공급자의 전역 칸의 같은 칸이다. 둘 다 비우면 묶음을 두지 않은 것이라 종류마다 저장소 추천값을 따른다(src/jobs/policy.ts resolveSlot · 상태와 무관하게 맞는 말). */
+const EMPTY_OPTION = "전역 칸(둘 다 비우면 추천값)";
 
 /** "다르게" 칸 — props만 받는다(상태는 PolicyEditor가 든다). 켜져 있을 때만 세 칸이 DOM에 선다. */
 export function OverrideFields(props: {
@@ -71,7 +71,7 @@ export function OverrideFields(props: {
           disabled={props.disabled}
           onChange={(e) => props.onChange({ ...draft, on: e.target.checked })}
         />
-        다르게 — 이 잡만 공급자를 정한다(모델·effort를 비우면 추천값, 없으면 전역 칸)
+        다르게 — 이 잡이 부르는 종류의 공급자를 정한다(모델·effort를 둘 다 비우면 추천값)
       </label>
       {draft.on && (
         <>
@@ -95,7 +95,7 @@ export function OverrideFields(props: {
               onChange={(e) => props.onChange({ ...draft, model: e.target.value === "" ? null : e.target.value })}
               style={inputStyle}
             >
-              <option value="">{FOLLOW_RECOMMENDED}</option>
+              <option value="">{EMPTY_OPTION}</option>
               {vocab.models.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
           </label>
@@ -107,7 +107,7 @@ export function OverrideFields(props: {
               onChange={(e) => props.onChange({ ...draft, effort: e.target.value === "" ? null : e.target.value })}
               style={inputStyle}
             >
-              <option value="">{FOLLOW_RECOMMENDED}</option>
+              <option value="">{EMPTY_OPTION}</option>
               {vocab.efforts.map((x) => <option key={x} value={x}>{x}</option>)}
             </select>
           </label>
