@@ -17,7 +17,7 @@ import type { RunFailure } from "./schedule";
 // 파생)은 verify.author 같은 새 잡 id를 몰라 실행 구조 Task 8에서 갈아탔다.
 import type { JobRunName } from "@/jobs/ids";
 // 실패 사유 한 줄(formatRunError)이 codex `--json` 사건 줄의 오류 글을 읽는다 — 읽는 규칙은 순수 모듈(jobs/call-usage.ts) 한 곳.
-import { parseCodexEvents } from "@/jobs/call-usage";
+import { codexEventReason, reasonLine } from "@/jobs/call-usage";
 
 export type JobRunRow = typeof jobRuns.$inferSelect;
 
@@ -187,10 +187,9 @@ function formatExecFailure(msg: string, x: ExecFailure): string {
   const first = shortenCommandLine(msg.split(/\r?\n/)[0] ?? "");
   const how = x.signal ?? (x.status != null ? String(x.status) : x.code ?? "?");
   const head = `${first} · exit ${how}${x.killed ? "(killed)" : ""}`;
-  const oneLine = (s: string) => s.trim().replace(/\s*\r?\n\s*/g, " | ");
-  const events = oneLine(parseCodexEvents(x.stdout).errors.join("\n"));
-  const stderr = oneLine(x.stderr);
-  const stdout = oneLine(x.stdout);
+  const events = codexEventReason(x.stdout);
+  const stderr = reasonLine(x.stderr);
+  const stdout = reasonLine(x.stdout);
   const [sep, body, cap] = events !== "" ? [" — ", events, RUN_ERROR_MAX] : stderr !== "" ? [" — ", stderr, RUN_ERROR_MAX] : stdout !== "" ? [" · stdout: ", stdout, STDOUT_TAIL_MAX] : ["", "", 0];
   if (body === "") return head.slice(0, RUN_ERROR_MAX);
   const room = Math.min(cap, RUN_ERROR_MAX - head.length - sep.length);

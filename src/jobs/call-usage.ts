@@ -65,7 +65,7 @@ function readCodexTurnUsage(u: unknown): CallUsage | null {
  *     null(웹 검색 수만 있어도 토큰을 0으로 채우지 않는다).
  *   · agentMessage: 마지막 `agent_message` 항목의 글 — `-o` 파일이 비었을 때만 쓰는 답(llm-exec.ts). 없으면 null.
  *   · errors: `error` 사건의 message와 `turn.failed` 사건의 error.message(앞뒤 공백을 떼고 · 빈 글은 버리고 · 같은 글은 한 번만 — codex는 error 사건을 알린 뒤 turn.failed 사건에 같은 글을 되풀이한다)
- *     — 한도 판정 재료(llm-limit.ts limitFromExecError)이자 실패 사유 한 줄의 재료(llm-call.ts primaryFailureReason · ops/job-runs.ts formatExecFailure). **답 글(agent_message)은 안 든다** — 모델의 답에
+ *     — 한도 판정 재료(llm-limit.ts limitFromExecError)이자 실패 사유 한 줄의 재료(codexEventReason — llm-call.ts primaryFailureReason · ops/job-runs.ts formatExecFailure가 부른다). **답 글(agent_message)은 안 든다** — 모델의 답에
  *     "rate limit"이 들어 있다고 한도로 읽으면 안 된다.
  */
 export function parseCodexEvents(stdout: string): { usage: CallUsage | null; agentMessage: string | null; errors: string[] } {
@@ -95,6 +95,23 @@ export function parseCodexEvents(stdout: string): { usage: CallUsage | null; age
     }
   }
   return { usage: usage == null ? null : { ...usage, webSearch }, agentMessage, errors };
+}
+
+/**
+ * 실패 사유 글 한 줄 — 앞뒤 공백을 떼고 줄바꿈(곁의 공백 · CRLF 포함)을 " | "로 잇는다. 폴백 로그의 사유(llm-call.ts primaryFailureReason)와 실행 이력의 사유(ops/job-runs.ts formatExecFailure)가
+ * 사건의 글 · stderr · stdout 꼬리를 모두 이 한 함수로 한 줄로 만든다(두 곳이 각자 되풀이하지 않는다 — 최종 검토 2026-12-06 M-5).
+ */
+export function reasonLine(text: string): string {
+  return text.trim().replace(/\s*\r?\n\s*/g, " | ");
+}
+
+/**
+ * `codex exec --json` stdout의 오류 사건 글(parseCodexEvents의 errors)을 한 줄로 — 실패 사유의 **첫째** 재료다. 오류 사건이 없으면 ""(답 글 · 깨진 줄 · 사건 줄이 아닌 글은 사유가 아니다).
+ * 우선순위는 부르는 쪽이 같은 차례로 읽는다: 오류 사건의 글 → stderr → 그 밖의 꼬리(primaryFailureReason은 실행 실패 사유 formatRunError, formatExecFailure는 stdout 꼬리).
+ * stderr 배너나 stdout의 JSON 꼬리가 사유 자리에 서면 안 된다 — codex는 `--json`이라 실패 사유가 stdout의 사건으로 온다(호출 종류 설계 §8).
+ */
+export function codexEventReason(stdout: string): string {
+  return reasonLine(parseCodexEvents(stdout).errors.join("\n"));
 }
 
 /**

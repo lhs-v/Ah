@@ -25,7 +25,7 @@
  * llm-provider.ts가 재수출).
  */
 import { CODEX_DEFAULT_MODEL, type LlmProvider } from "@/db/schema";
-import { parseCodexEvents, type ExecResult } from "@/jobs/call-usage";
+import { codexEventReason, reasonLine, type ExecResult } from "@/jobs/call-usage";
 import {
   buildProviderCommand, CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_MODELS, CODEX_EFFORTS,
   type ProviderCommand,
@@ -161,9 +161,8 @@ export type LlmCallDeps = {
  *  사유 자리에 서면 안 된다 ② stderr ③ 실행 실패 사유(formatRunError — stdout 꼬리 포함). */
 function primaryFailureReason(e: unknown): string {
   const o = e as { stdout?: unknown; stderr?: unknown } | null;
-  const oneLine = (v: string): string => v.trim().replace(/\s*\r?\n\s*/g, " | ");
-  const events = o?.stdout == null ? "" : oneLine(parseCodexEvents(String(o.stdout)).errors.join("\n"));
-  const detail = events !== "" ? events : o?.stderr == null ? "" : oneLine(String(o.stderr));
+  const events = o?.stdout == null ? "" : codexEventReason(String(o.stdout));
+  const detail = events !== "" ? events : o?.stderr == null ? "" : reasonLine(String(o.stderr));
   return detail !== "" ? detail.slice(-300) : formatRunError(e);
 }
 

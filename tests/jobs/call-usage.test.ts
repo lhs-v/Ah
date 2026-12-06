@@ -12,7 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it, expect } from "vitest";
-import { parseClaudeUsage, parseCodexEvents } from "@/jobs/call-usage";
+import { codexEventReason, parseClaudeUsage, parseCodexEvents, reasonLine } from "@/jobs/call-usage";
 
 /** 2026-12-06 실측 봉투 — 운영 인자 그대로(--model sonnet --effort low --tools WebSearch --allowedTools WebSearch) 한 번 부른 claude의 봉투 칸(tests/fixtures/claude/websearch-envelope-2026-12-06.json).
  *  맨 위 usage = 주 모델(sonnet)만(입력 4 · 캐시 읽기 7040 · 캐시 쓰기 5423 · 출력 131 · 웹 검색 0). 웹 검색은 하위 호출 모델(haiku: 입력 11646 · 출력 470 · 생각 177 · 웹 검색 1)이 해서 modelUsage에만 있다. */
@@ -100,6 +100,31 @@ describe("parseCodexEvents — 답 글 · 오류 글", () => {
       ev("turn.failed", { error: { message: "stream disconnected" } }), ev("turn.failed", { error: { message: "  quota  " } }),
     ].join("\n");
     expect(parseCodexEvents(out).errors).toEqual(["stream disconnected", "quota"]);
+  });
+});
+
+// 실패 사유 한 줄(최종 검토 2026-12-06 M-5) — llm-call.ts primaryFailureReason(폴백 로그)과 ops/job-runs.ts formatExecFailure(실행 이력)가 오류 사건의 글을 같은 한 줄로 읽는다.
+// 예전엔 둘이 각자 oneLine과 parseCodexEvents(…).errors.join을 되풀이했다 — 한 줄 만드는 규칙은 여기 한 곳이고, 우선순위(사건 → stderr → 꼬리)는 부르는 쪽이 같은 차례로 읽는다.
+describe("실패 사유 한 줄 — reasonLine · codexEventReason", () => {
+  it("reasonLine — 앞뒤 공백을 떼고 줄바꿈(곁의 공백 · CRLF 포함)을 ' | '로 잇는다 · 한 줄이면 그대로 · 빈 글은 빈 글", () => {
+    expect(reasonLine("  auth expired\nline2\r\n  line3 \n")).toBe("auth expired | line2 | line3");
+    expect(reasonLine("한 줄")).toBe("한 줄");
+    expect(reasonLine(" \n ")).toBe("");
+    expect(reasonLine("")).toBe("");
+  });
+
+  it("codexEventReason — 오류 사건의 글을 한 줄로: 같은 글은 한 번만 · 서로 다르면 차례대로 ' | '", () => {
+    const same = [ev("error", { message: "stream disconnected" }), ev("turn.failed", { error: { message: "stream disconnected" } })].join("\n");
+    expect(codexEventReason(same)).toBe("stream disconnected");
+    const two = [ev("error", { message: "Reconnecting... 1/5" }), ev("turn.failed", { error: { message: "quota exceeded" } })].join("\n");
+    expect(codexEventReason(two)).toBe("Reconnecting... 1/5 | quota exceeded");
+  });
+
+  it("codexEventReason — 오류 사건이 없으면 빈 글: 답 글 · 깨진 줄 · 사건 줄이 아닌 글(stderr 배너 · claude 봉투)은 사유가 아니다", () => {
+    expect(codexEventReason("")).toBe("");
+    expect(codexEventReason([message("rate limit 문서를 요약"), turn(TURN)].join("\n"))).toBe("");
+    expect(codexEventReason("Reading prompt from stdin...\nWARNING: banner\n{깨진")).toBe("");
+    expect(codexEventReason(JSON.stringify({ type: "result", is_error: true, result: "You've hit your limit" }))).toBe("");
   });
 });
 
