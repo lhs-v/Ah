@@ -39,7 +39,8 @@ describe("① 호출기 — strong 호출은 다시 물을 칸으로", () => {
   });
   it("잡 밖 호출(웹 질문)처럼 칸 자체가 없는 정책도 strong이 주 칸으로 간다", async () => {
     const h = harness();
-    const { escalation: _none, ...noSlot } = pol();
+    const noSlot = pol();
+    delete noSlot.escalation; // 웹 질문의 전역 정책(globalCallPolicy)은 이 칸을 싣지 않는다
     await h.caller.forPolicy(noSlot)("P", { strong: true });
     expect(h.calls).toEqual(["codex:gpt-6.2-sol"]);
   });
