@@ -1,6 +1,8 @@
 /**
  * 0082 호출 종류(2026-12-06 · 호출 종류 설계 §5 · §5.1): ① 종류 칸 표 llm_kind_policy ② job_policy의 폴백 묶음 칸 셋 ③ 수기 백필.
- * 백필은 **추천표(src/jobs/model-recommendations.json)와 같은 덮어쓰기만** model · effort를 비운다 — 그 칸은 이 마이그레이션 뒤 추천표를 읽는다.
+ * 백필은 **추천표(src/jobs/model-recommendations.json)와 같은 덮어쓰기만** model · effort를 비운다 — 그 칸은 이 마이그레이션 뒤 추천표를 읽는다. 그렇게 비운 행의 공급자가
+ * 전역(llm_policy)과 같으면 공급자도 함께 비운다(남겨도 실효값이 같다). 그 밖의 행은 공급자 한 칸도 건드리지 않는다 — 공급자만 둔 행은 사람이 그 잡을 그 공급자에 묶어 둔 것일 수 있다
+ * (전역을 바꾸면 달라진다 — 최종 검토 2026-12-06 M-2).
  * 사람이 다르게 둔 값(다른 모델 · 다른 effort · 목록 밖의 잡)은 그대로 남는다. 운영의 2026-12-05 덮어쓰기 일곱 행(사용자 "잡 추천대로 바꿔주고")은
  * 모두 추천표와 같아 묶음이 통째로 빈다 — 비운 칸이 같은 값을 추천표에서 읽으므로 이것만으로 실효 모델은 바뀌지 않는다.
  */
@@ -94,15 +96,31 @@ describe("0082 수기 백필 — 추천표와 같은 덮어쓰기만 지운다",
       suggest: ["claude", "opus", "high"], // 추천과 같고 전역과 같은 공급자 — 통째로 빈다
       curate: ["claude", "sonnet", "medium"],
       "verify.author": ["claude", "opus", "medium"], // 추천은 opus high — effort가 다르다
-      affiliations: ["claude", null, null], // 공급자만 둔 행 — 전역과 같아 공급자도 비운다(남겨도 실효값이 같다)
+      affiliations: ["claude", null, null], // 공급자만 둔 행 — 전역과 같아도 그대로 둔다(사람이 그 잡을 claude에 묶어 둔 것일 수 있다)
       enrich: ["codex", null, null], // 공급자만 둔 행 — 전역과 달라 남는다
     }));
     expect(await bundle(pg, "note")).toEqual({ provider: "codex", model: null, effort: null });
     expect(await bundle(pg, "suggest")).toEqual(EMPTY);
     expect(await bundle(pg, "curate")).toEqual(EMPTY);
     expect(await bundle(pg, "verify.author")).toEqual({ provider: "claude", model: "opus", effort: "medium" });
-    expect(await bundle(pg, "affiliations")).toEqual(EMPTY);
+    expect(await bundle(pg, "affiliations")).toEqual({ provider: "claude", model: null, effort: null });
     expect(await bundle(pg, "enrich")).toEqual({ provider: "codex", model: null, effort: null });
+  });
+
+  // 최종 검토 2026-12-06 M-2 — 예전엔 백필의 둘째 문장이 model · effort가 빈 행의 공급자가 전역과 같으면 모두 비웠다. 거기에는 이 마이그레이션이 비우지 않은 행(사람이 "이 잡은 codex로"만 정해 둔 행)도 들어,
+  // 다른 설치본의 그 고정이 사라지고 전역 공급자를 바꾸면 따라 바뀌었다. 지금은 추천표와 같아 비운 행의 공급자만 전역과 같을 때 비운다.
+  it("공급자만 둔 행은 전역과 같아도 통째로 남는다 — 추천표와 같아 비운 행만 공급자까지 비운다", async () => {
+    const { pg, before } = await migrateWith(globalPolicy("codex") + jobRows({
+      curate: ["codex", null, null], // 공급자만 — 전역과 같다
+      "verify.author": ["claude", null, null], // 공급자만 — 전역과 다르다
+      "verify.venue": ["codex", null, "high"], // effort만 더한 묶음 — 추천표와 같은 행이 아니다
+      note: ["codex", "gpt-6.2-sol", "low"], // 추천표와 같다 — 통째로 빈다
+    }));
+    expect(await bundle(pg, "curate")).toEqual({ provider: "codex", model: null, effort: null });
+    expect(await bundle(pg, "verify.author")).toEqual({ provider: "claude", model: null, effort: null });
+    expect(await bundle(pg, "verify.venue")).toEqual({ provider: "codex", model: null, effort: "high" });
+    expect(await bundle(pg, "note")).toEqual(EMPTY);
+    expect(await untouched(pg)).toEqual(before);
   });
 
   // 목록의 모든 줄이 UPDATE에서 실제로 듣는지 본다 — 줄 하나가 주석 안에 있거나 비교에서 빠지면 그 잡의 덮어쓰기만 남는다. 줄의 내용이 추천표와 맞는지는
