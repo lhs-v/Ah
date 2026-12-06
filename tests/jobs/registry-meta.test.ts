@@ -288,8 +288,8 @@ describe("jobLabelOf — 이력 표 라벨(구 값 포함, 판정 R27 — 리포
 });
 
 describe("클라 번들 규율", () => {
-  it("registry-meta·status-vocab·ids·llm-vocab·call-kind-ids·call-kinds·model-recommendations는 drizzle·@/db를 값으로 import하지 않는다(\"use client\"가 이 파일들만 본다)", () => {
-    for (const rel of ["src/jobs/registry-meta.ts", "src/jobs/status-vocab.ts", "src/jobs/ids.ts", "src/jobs/llm-vocab.ts", "src/jobs/call-kind-ids.ts", "src/jobs/call-kinds.ts", "src/jobs/model-recommendations.ts"]) {
+  it("registry-meta·status-vocab·ids·llm-vocab·call-kind-ids·call-kinds·kind-tally·model-recommendations는 drizzle·@/db를 값으로 import하지 않는다(\"use client\"가 이 파일들만 본다)", () => {
+    for (const rel of ["src/jobs/registry-meta.ts", "src/jobs/status-vocab.ts", "src/jobs/ids.ts", "src/jobs/llm-vocab.ts", "src/jobs/call-kind-ids.ts", "src/jobs/call-kinds.ts", "src/jobs/kind-tally.ts", "src/jobs/model-recommendations.ts"]) {
       const src = fs.readFileSync(path.join(process.cwd(), rel), "utf8");
       const valueImports = [...src.matchAll(/^\s*import\s+(?!type\s)[^;]*?from\s+"([^"]+)"/gm)].map((m) => m[1]);
       expect(valueImports.filter((m) => m.includes("drizzle") || m.startsWith("@/db")), rel).toEqual([]);

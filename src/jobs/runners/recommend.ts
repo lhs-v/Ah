@@ -158,7 +158,7 @@ export function createRecommendRunners(deps: RecommendRunnerDeps = REAL_DEPS): J
       if (!limit) throw e;
       ctx.log(`추천 — LLM 한도로 멈춤(풀 보충은 끝남: 새 후보 ${pool.added}·임베딩 ${pool.embedded}·S2 ${pool.s2Calls})`);
       return {
-        status: "blocked", unitCount: 0, counters: { ...counters, poolRefreshed: 0, ...llm.counters() },
+        status: "blocked", unitCount: 0, counters: { ...counters, poolRefreshed: 0, ...llm.counters() }, kinds: llm.kinds("blocked"),
         ...blockedFields(limit),
       };
     }
@@ -166,12 +166,12 @@ export function createRecommendRunners(deps: RecommendRunnerDeps = REAL_DEPS): J
     if (trigger !== "manual" && (await hasUnconsumedBatch(ctx.db))) {
       counters.skippedUnconsumed = 1;
       ctx.log(`추천 — 처리 안 된 묶음이 있어 새로 뽑지 않음(풀만 보충: 새 후보 ${pool.added}·임베딩 ${pool.embedded}·S2 ${pool.s2Calls})`);
-      return { status: "ok", unitCount: 1, counters: { ...counters, ...llm.counters() }, ...tail };
+      return { status: "ok", unitCount: 1, counters: { ...counters, ...llm.counters() }, kinds: llm.kinds("ok"), ...tail };
     }
     const picked = await rankAndSave(ctx.db, profile, now, trigger, counters);
     ctx.log(`추천 완료 — 후보 ${counters.candidates}·묶음 ${picked}편(대체 ${counters.slotFallbacks})·새 후보 ${pool.added}·임베딩 ${pool.embedded}`
       + `·S2 ${pool.s2Calls}(검색 ${pool.searchCalls})·LLM ${counters.hintCalls}` + (pool.budgetHit ? "·예산 소진" : ""));
-    return { status: "ok", unitCount: 1, counters: { ...counters, ...llm.counters() }, ...tail };
+    return { status: "ok", unitCount: 1, counters: { ...counters, ...llm.counters() }, kinds: llm.kinds("ok"), ...tail };
   }
 
   /** 소비 회차 — 풀 재사용(S2·검색·LLM 0). */
@@ -222,7 +222,7 @@ export function createRecommendRunners(deps: RecommendRunnerDeps = REAL_DEPS): J
       } catch (e) {
         const error = formatRunError(e);
         ctx.log(`실패 추천: ${error}`);
-        return { status: "failed", unitCount: 0, counters: llm.counters(), ...llm.stamp(), error };
+        return { status: "failed", unitCount: 0, counters: llm.counters(), ...llm.stamp(), kinds: llm.kinds("failed"), error };
       }
     },
   };

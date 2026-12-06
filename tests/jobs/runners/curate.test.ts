@@ -5,6 +5,8 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { runCurate } from "@/curate/run";
+import { kindCallsTotal } from "@/jobs/kind-tally";
+import { llmCallsOf } from "@/jobs/run-record";
 import { LimitError, ProviderPausedError } from "@/notes/llm-limit";
 import { EMBED_DOWN_REASON, curateRunners, isConnectionRefused } from "@/jobs/runners/curate";
 import { mkCtx, reply, scriptedLlm } from "./ctx-fixture";
@@ -39,6 +41,8 @@ describe("curate 잡", () => {
         llmClaude: 0, llmCodex: 1, llmFallbacks: 0,
       },
       provider: "codex", model: "gpt-x",
+      // 종류별 기록(호출 종류 설계 §6) — 한 회차가 한 단위다: 개념 목록 정리 종류에 호출 1 · 단위 1
+      kinds: { curate: { calls: 1, byModel: { "codex:gpt-x": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0 } },
     });
     expect(llm.calls).toEqual([{ kind: "curate", prompt: "P1", allowedTools: undefined }]); // 호출 종류 = 개념 목록 정리
     const deps = vi.mocked(runCurate).mock.calls[0][1];
@@ -132,5 +136,23 @@ describe("curate 잡", () => {
     const r = await curateRunners.runRound!(mkCtx(dummyDb, "curate"));
     expect(r).toMatchObject({ status: "failed", unitCount: 0 });
     expect(r.error).toContain("임베딩 고장");
+  });
+
+  // 종류별 기록(호출 종류 설계 §6) — 회차가 어떻게 끝나든 그 전에 답이 온 호출은 종류의 칸에 세고(합 = llmClaude + llmCodex), 한도로 막힌 회차는 실패로 세지 않는다.
+  it("종류별 기록 — 한도로 막힌 회차는 답이 온 호출만 세고 실패 0 · 예외로 끝난 회차는 단위 실패 1 · 호출을 안 한 회차는 칸이 비어 있다", async () => {
+    const summary = { candidates: 3, called: true, calls: 2, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0, embedFailed: 0, freshRemaining: 0 };
+    vi.mocked(runCurate).mockImplementation(async (_db, deps) => { await deps.callLlm("P1"); await deps.callLlm("P2"); return summary; });
+    const blocked = await curateRunners.runRound!(mkCtx(dummyDb, "curate", { callLlm: scriptedLlm(reply("{}"), () => { throw new LimitError("claude", null, "usage limit"); }).fn }));
+    expect(blocked).toMatchObject({ status: "blocked", counters: { llmClaude: 1 } });
+    expect(blocked.kinds).toEqual({ curate: { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0 } });
+
+    vi.mocked(runCurate).mockImplementation(async (_db, deps) => { await deps.callLlm("P1"); throw new Error("적용 중 고장"); });
+    const failed = await curateRunners.runRound!(mkCtx(dummyDb, "curate", { callLlm: scriptedLlm(reply("{}")).fn }));
+    expect(failed).toMatchObject({ status: "failed", counters: { llmClaude: 1 } });
+    expect(failed.kinds).toEqual({ curate: { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 1 } });
+    expect(kindCallsTotal(failed.kinds)).toBe(llmCallsOf(failed.counters));
+
+    vi.mocked(runCurate).mockResolvedValue({ ...summary, candidates: 0, called: false, calls: 0 });
+    expect((await curateRunners.runRound!(mkCtx(dummyDb, "curate"))).kinds ?? {}).toEqual({});
   });
 });

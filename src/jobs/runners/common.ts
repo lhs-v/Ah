@@ -5,6 +5,7 @@
  * 되돌렸다. 한 단위씩 도는 라운드로빈엔 회차가 없으니 단위마다 지역 집계를 만든다 — 키 이름
  * (llmClaude·llmCodex·llmFallbacks)은 기존 요약 칸 그대로라 이력 요약(summarizeRun)이 어휘를 새로 배울 필요가 없다.
  * 도장(stamp)은 **마지막으로 답한** 공급자·모델이다(설계 §1 — 폴백이 답해도 주 공급자 라벨이 남던 오류).
+ * 종류별 기록(kinds — 설계 §6)도 같은 자리에서 센다: 호출이 답한 자리 하나에서 공급자별 호출 수와 종류별 칸을 같이 올리므로 종류별 calls의 합이 llmClaude + llmCodex와 어긋나지 않는다.
  *
  * provenance(replyLabel·replyModel·replyEffort)와 호출 집계(trackLlm·LlmCounters)는 **리포 한 벌**이다 —
  * 공급자 호출 모듈(jobs/llm-call.ts)·수확 러너·데몬은 이것을 import하고 같은 일을 하는 함수를 따로 두지
@@ -14,8 +15,9 @@ import { CODEX_DEFAULT_MODEL } from "@/db/schema";
 import { CLI_DEFAULT } from "@/notes/claude-args";
 import { providerLabel } from "@/notes/llm-provider";
 import { ProviderPausedError, type LimitError } from "@/notes/llm-limit";
-import type { CallKindId } from "@/jobs/call-kind-ids";
-import type { JobCtx, LlmReply, UnitResult } from "./types";
+import { CALL_KIND_IDS, type CallKindId } from "@/jobs/call-kind-ids";
+import type { KindTallies, KindTally } from "@/jobs/kind-tally";
+import type { JobCtx, LlmReply, RoundResult, UnitResult } from "./types";
 
 /** llmEscalated = 큰 모델로 다시 물은 수(callStrong — 2026-11-26). llmClaude+llmCodex의 부분집합(폴백처럼)이고, 0이면 싣지 않는다(요약 칸은 0을 안 싣는다 —
  *  다시 묻지 않은 잡의 counters 모양은 그대로). */
@@ -38,8 +40,16 @@ export function replyEffort(r: LlmReply): string {
   return r.effort ?? CLI_DEFAULT;
 }
 
+/** 단위(회차) 하나가 어떻게 끝났나 — 종류별 기록의 unitsFailed가 읽는다. failed만 실패다: blocked(한도 · 이미 정지 중이라 안 부른 막힘)는 대상 탓이 아니라 실패가 아니다(설계 §6). */
+export type KindOutcome = "ok" | "failed" | "blocked";
+
+/** 결과의 상태(UnitResult.status · RoundResult.status) → 종류별 기록의 결과. 러너가 결과를 낼 때 `kinds: llm.kinds(kindOutcomeOf(status))`로 쓴다 — 착지한 partial은 실패가 아니다. */
+export function kindOutcomeOf(status: UnitResult["status"] | RoundResult["status"]): KindOutcome {
+  return status === "failed" ? "failed" : status === "blocked" ? "blocked" : "ok";
+}
+
 /** 호출 추적 — 호출마다 **무엇을 묻나(호출 종류)**를 첫 인자로 받는다. 어느 공급자·모델·폴백으로 갈지는 종류의 정책이 정하고(callLlm = kind-caller.ts createKindCallLlm),
- *  호출 수는 종류를 가리지 않고 한 집계(공급자별 llmClaude·llmCodex·llmFallbacks)에 합한다. */
+ *  호출 수는 종류를 가리지 않고 한 집계(공급자별 llmClaude·llmCodex·llmFallbacks)에 합하고, 같은 호출을 종류별로도 센다(kinds). */
 export type LlmTracker = {
   call(kind: CallKindId, prompt: string, allowedTools?: readonly string[]): Promise<LlmReply>;
   /** 어려우면 큰 모델로 다시(2026-11-26) — 같은 프롬프트를 그 종류의 정책의 다시 물을 칸(escalation — 주 공급자의 전역 칸)으로. 조건(애매·없음·못 읽음)은
@@ -51,18 +61,36 @@ export type LlmTracker = {
   counters(): LlmCounters;
   /** 마지막으로 답한 공급자·모델 — 호출 전이면 빈 객체(지어내지 않는다). */
   stamp(): { provider?: string; model?: string };
+  /**
+   * 이 추적기(= 단위 하나 · 또는 회차 하나)의 종류별 기록(호출 종류 설계 §6) — 단위 결과의 `kinds` 칸. **물은** 종류마다 한 칸: 그 종류로 답이 온 호출 수(calls) · 답한 공급자:모델별 수(byModel) ·
+   * 큰 모델로 다시(escalated) · 폴백이 답한 수(fallbacks)에, 이 단위가 그 종류의 단위 1이라는 것(units 1)과 outcome이 failed면 실패 1(unitsFailed)을 더해 돌려준다. 호출 하나를 이 칸들과
+   * counters가 같은 자리에서 세므로 종류별 calls의 합 = llmClaude + llmCodex다. 답 없이 끝난 호출(한도 · 이미 정지 중이라 안 부른 막힘 · 실행 오류)은 calls에 안 들지만 그 종류를 물은 단위는 센다.
+   * 종류를 하나도 안 물었으면 빈 객체. 부를 때마다 새 사본이다.
+   */
+  kinds(outcome: KindOutcome): KindTallies;
 };
 
 export function trackLlm(ctx: Pick<JobCtx, "callLlm" | "callPolicies">): LlmTracker {
   const counts = { llmClaude: 0, llmCodex: 0, llmFallbacks: 0 };
   let escalated = 0;
   let last: LlmReply | null = null;
+  /** 이 추적기가 물은 종류 → 그 종류로 답이 온 호출의 칸(단위 수는 kinds()가 채운다). */
+  const asked = new Map<CallKindId, KindTally>();
   const call = async (kind: CallKindId, prompt: string, allowedTools?: readonly string[], strong = false): Promise<LlmReply> => {
+    // 답이 오기 전에 종류를 적는다 — 던진 호출도 이 단위가 그 종류를 물었다는 사실이다. 호출 수는 답이 온 뒤에만 센다.
+    let tally = asked.get(kind);
+    if (tally == null) {
+      tally = { calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 0, unitsFailed: 0 };
+      asked.set(kind, tally);
+    }
     const r = await ctx.callLlm(kind, prompt, strong ? { allowedTools, strong: true } : { allowedTools });
     last = r;
     if (r.provider === "claude") counts.llmClaude++; else counts.llmCodex++;
-    if (r.fellBack) counts.llmFallbacks++;
-    if (strong) escalated++;
+    tally.calls++;
+    const label = replyLabel(r);
+    tally.byModel[label] = (tally.byModel[label] ?? 0) + 1;
+    if (r.fellBack) { counts.llmFallbacks++; tally.fallbacks++; }
+    if (strong) { escalated++; tally.escalated++; }
     return r;
   };
   return {
@@ -74,6 +102,14 @@ export function trackLlm(ctx: Pick<JobCtx, "callLlm" | "callPolicies">): LlmTrac
     stamp: () => {
       const l = last;
       return l == null ? {} : { provider: l.provider, model: replyModel(l) };
+    },
+    kinds: (outcome) => {
+      const out: KindTallies = {};
+      for (const kind of CALL_KIND_IDS) {
+        const t = asked.get(kind);
+        if (t != null) out[kind] = { ...t, byModel: { ...t.byModel }, units: 1, unitsFailed: outcome === "failed" ? 1 : 0 };
+      }
+      return out;
     },
   };
 }
@@ -93,10 +129,10 @@ export function blockedFields(limit: LimitError): { provider?: string; resetAt?:
   return { provider: limit.provider, resetAt: limit.resetAt, error: limitReason(limit) };
 }
 
-/** 한도 단위 — 실패가 아니라 blocked(대상 억제 없음 · 공급자 정지는 데몬). 그 시점 집계를 싣는다.
+/** 한도 단위 — 실패가 아니라 blocked(대상 억제 없음 · 공급자 정지는 데몬). 그 시점 집계를 싣는다 — kinds는 그 시점까지 이 단위가 부른 종류별 기록(`llm.kinds("blocked")` — 막힌 호출은 calls에 안 들고 실패도 아니다).
  *  공급자 칸·사유는 blockedFields 한 벌(한도면 provider·resetAt·한도 문장, 이미 정지 중이라 안 부른 막힘이면 blocker). */
-export function blockedUnit(unitId: string, limit: LimitError, counters: Record<string, number>): UnitResult {
-  return { status: "blocked", unitId, counters, ...blockedFields(limit) };
+export function blockedUnit(unitId: string, limit: LimitError, counters: Record<string, number>, kinds?: KindTallies): UnitResult {
+  return { status: "blocked", unitId, counters, ...(kinds ? { kinds } : {}), ...blockedFields(limit) };
 }
 
 /** 빈손 — 대상이 없었다(억제·경합). unitId ""가 표지다(types.ts UnitResult 도크). */

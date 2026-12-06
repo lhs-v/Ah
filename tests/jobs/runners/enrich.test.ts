@@ -11,12 +11,18 @@ import { ENRICH_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION, ENRICH_PROMPT_VERSION } from "@/notes/prompts";
 import { sourceHashOf } from "@/notes/ingest-note";
 import { LimitError, ProviderPausedError } from "@/notes/llm-limit";
+import { kindCallsTotal } from "@/jobs/kind-tally";
+import { llmCallsOf } from "@/jobs/run-record";
 import { enrichRunners } from "@/jobs/runners/enrich";
 import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import { escalating, mkCtx, reply, scriptedLlm } from "./ctx-fixture";
 
 let db: TestDb;
 beforeEach(async () => { db = await createTestDb(); clearUnitCooldowns(); });
+
+/** 종류별 기록(호출 종류 설계 §6)의 한 칸 — 한 단위가 절 보강 종류를 물었으니 units 1. */
+const tally = (over: Partial<Record<"calls" | "escalated" | "fallbacks" | "units" | "unitsFailed", number>> & { byModel?: Record<string, number> } = {}) =>
+  ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, ...over });
 
 /** 개념 1종 + 노트 있는 논문 1편(재료 = 링크 ∧ 노트 — enrich-targets linkedEntities 도크). filled = 네 절을 다 채운 개념(빈 칸 없음 —
  *  못 읽은 답이 종전처럼 빈손 착지하는 경우 · 2026-12-02부터 빈 칸이 있으면 못 읽은 답은 기록하지 않는다). */
@@ -52,6 +58,8 @@ describe("enrich 잡", () => {
     });
     expect(llm.calls).toHaveLength(1);
     expect(llm.kindsCalled).toEqual(["concept-sections"]); // 개념·태스크·벤치마크 어느 종이든 한 종류
+    expect(r.kinds).toEqual({ "concept-sections": tally({ calls: 1, byModel: { "claude:sonnet": 1 } }) });
+    expect(kindCallsTotal(r.kinds)).toBe(llmCallsOf(r.counters));
     expect(await enrichRunners.hasWork(ctx)).toBe(0); // 기준선이 전진했다
   });
 
@@ -61,6 +69,7 @@ describe("enrich 잡", () => {
     const ctx = mkCtx(db, "enrich", { callLlm: llm.fn });
     const r = await enrichRunners.runOne!(ctx);
     expect(r).toMatchObject({ status: "blocked", unitId: "method/softmax", provider: "codex", resetAt: null });
+    expect(r.kinds).toEqual({ "concept-sections": tally() }); // 한도는 실패가 아니다 · 막힌 호출은 안 센다
     expect(await enrichRunners.hasWork(ctx)).toBe(1);
   });
 
@@ -70,6 +79,7 @@ describe("enrich 잡", () => {
     const ctx = mkCtx(db, "enrich", { callLlm: llm.fn });
     const r = await enrichRunners.runOne!(ctx);
     expect(r).toMatchObject({ status: "blocked", unitId: "method/softmax", blocker: "paused" });
+    expect(r.kinds).toEqual({ "concept-sections": tally() });
     expect(r).not.toHaveProperty("provider");
     expect(r).not.toHaveProperty("resetAt");
     expect(await enrichRunners.hasWork(ctx)).toBe(1);
@@ -80,6 +90,7 @@ describe("enrich 잡", () => {
     const bad = scriptedLlm(() => { throw new Error("CLI 고장"); });
     const r = await enrichRunners.runOne!(mkCtx(db, "enrich", { callLlm: bad.fn }));
     expect(r).toMatchObject({ status: "failed", unitId: "method/softmax", counters: { failedD: 1, doneD: 0 } });
+    expect(r.kinds).toEqual({ "concept-sections": tally({ unitsFailed: 1 }) }); // 호출이 답 없이 죽었다 — 단위·실패는 세고 호출은 안 센다
     expect(r.error).toContain("CLI 고장");
     expect(await enrichRunners.hasWork(mkCtx(db, "enrich"))).toBe(0);
     // callLlm 기본값은 던지는 목 — 빈손(unitId "")이 나왔다 = 호출 0
@@ -109,6 +120,7 @@ describe("enrich 잡 — 어려우면 큰 모델로 다시", () => {
     const r = await enrichRunners.runOne!(ctx);
     expect(llm.calls[1]).toEqual({ ...llm.calls[0], strong: true });
     expect(r).toMatchObject({ status: "ok", model: "gpt-6.2-astra", counters: { doneD: 1, dCreated: N, dUnparsed: 0, llmCodex: 2, llmEscalated: 1 } });
+    expect(r.kinds).toEqual({ "concept-sections": tally({ calls: 2, byModel: { "codex:gpt-6.2-sol": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1 }) });
     expect(ctx.logs.some((l) => l.startsWith("큰 모델로 다시 method/softmax — 못 읽은 답"))).toBe(true);
   });
 
@@ -146,6 +158,8 @@ describe("enrich 잡 — 빈 칸을 비운 답", () => {
     const r = await enrichRunners.runOne!(ctx);
     expect(llm.calls).toHaveLength(2);
     expect(r).toMatchObject({ status: "ok", unitId: "method/softmax", counters: { targetsD: 1, doneD: 0, failedD: 0, dUnanswered: 1, llmEscalated: 1 } });
+    // 판정 없음 ≠ 실패(회차 ok) — 종류별 실패도 단위의 상태를 따른다: 큰 모델로 다시 물은 호출만 센다
+    expect(r.kinds).toEqual({ "concept-sections": tally({ calls: 2, byModel: { "codex:gpt-6.2-sol": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1 }) });
     expect(ctx.logs.some((l) => l.startsWith(`큰 모델로 다시 method/softmax — 빈 칸을 비운 답: ${ENRICH_SECTION_KEYS.join(", ")}`))).toBe(true);
     expect(ctx.logs.some((l) => l.startsWith("빈 칸을 비운 답 method/softmax — 기록하지 않고 잠시 건너뛴다"))).toBe(true);
     expect(await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, m.id))).toEqual([]);

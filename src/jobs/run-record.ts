@@ -22,6 +22,10 @@
  * 여기는 counters를 합산할 뿐 따로 더하지 않는다(두 원천을 더하면 요약과 일일 시드가 2배가 된다). "오늘 호출"
  * = todayLlmCalls 한 정의 — 데몬 기동 시드(state.ts seedDailyCounter)와 화면(Task 8 view.ts)이 같이 쓴다.
  *
+ * 종류별 기록(`summary.kinds` — 호출 종류 설계 §6, 2026-12-06): 러너가 단위(회차) 결과에 싣고(runners/common.ts trackLlm.kinds) 버킷 행은 단위마다 mergeKindTallies로 더하며
+ * 회차 행은 그대로 싣는다. 같은 호출을 counters와 같은 자리에서 세므로 종류별 calls의 합 = llmClaude + llmCodex다(여기서 따로 더하지 않는다 — 두 원천이면 어긋난다).
+ * 칸의 뜻은 kind-tally.ts 한 곳이고, 그 전 행에는 칸이 없다.
+ *
  * blocked 요약(판정 R37): `{ blockedReason: "limit:<provider>", resetAt: ISO | null }` 고정 형상. 화면의
  * "재개 예정(추정)"은 resetAt null로 판정한다. 사람이 읽는 한도 문장(Task 4 limitReason)은 공급자·시각에서
  * 다시 만들어지므로 싣지 않는다. 한도가 아닌 막힘(blocker — 회차 "embed"·"paused", 단위 "paused")은 이 형상을 쓰지 않는다:
@@ -36,6 +40,7 @@ import { and, desc, eq, gte, inArray, lt, ne, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { jobRuns, type LlmProvider } from "@/db/schema";
 import { JOB_IDS, type JobId, type JobRunStatus } from "@/jobs/ids";
+import { mergeKindTallies, readKindTallies, type KindTallies } from "@/jobs/kind-tally";
 import { JOB_META } from "@/jobs/registry-meta";
 import type { RoundResult, UnitResult } from "@/jobs/runners/types";
 
@@ -64,11 +69,13 @@ export type BucketRunSummary = UnitTally & {
   /** blocked 단위가 있었으면 — 고정 형상(R37). */
   blockedReason?: BlockedReason;
   resetAt?: string | null;
+  /** 종류별 기록(kind-tally.ts) — 종류를 하나라도 물은 단위가 있었을 때만 있다. 그 전 행에는 없다. 소비자는 summary.ts의 회차 줄(종류가 여럿인 잡). */
+  kinds?: KindTallies;
 };
 
-/** 카운터 합산이 건드리지 않는 고정 칸 — 러너 카운터가 우연히 같은 이름을 내도 집계가 오염되지 않게. */
+/** 카운터 합산이 건드리지 않는 고정 칸 — 러너 카운터가 우연히 같은 이름을 내도 집계가 오염되지 않게. kinds는 종류별 기록(kind-tally.ts)이라 숫자 합산이 아니라 mergeKindTallies가 더한다. */
 const RESERVED = new Set<string>([
-  "unitsOk", "unitsFailed", "unitsBlocked", "unitsPartial", "lastUnitId", "lastError", "blockedReason", "resetAt", "error",
+  "unitsOk", "unitsFailed", "unitsBlocked", "unitsPartial", "lastUnitId", "lastError", "blockedReason", "resetAt", "error", "kinds",
 ]);
 
 export function bucketStatus(t: UnitTally): JobRunStatus {
@@ -193,6 +200,9 @@ export async function recordUnitEnd(
   if (u.status === "failed") summary.lastError = (u.error ?? "사유 미상").slice(0, 300);
   if (u.status === "partial" && u.error) summary.lastError = u.error.slice(0, 300);
   if (u.status === "blocked" && extra.limit) Object.assign(summary, blockedFields(extra.limit));
+  // 종류별 기록은 앞 단위들의 것(옛 행에는 없다 — 방어적으로 읽는다)에 이 단위의 것을 더한다. 어느 단위도 종류를 안 물었으면 칸을 만들지 않는다.
+  const kinds = mergeKindTallies(readKindTallies(prev.kinds), u.kinds);
+  if (Object.keys(kinds).length > 0) summary.kinds = kinds;
   // 공급자 칸은 "마지막으로 답한 값" — 공급자를 싣지 않은 단위는 앞 값을 지우지 않는다.
   const provider = u.provider ?? row.provider ?? null;
   const model = u.provider != null ? (u.model ?? null) : (row.model ?? null);
@@ -221,6 +231,8 @@ export async function closeRound(
     throw new Error(MISSING_LIMIT);
   }
   const summary: Record<string, unknown> = addCounters({}, r.counters);
+  // 종류별 기록 — 회차 하나가 한 단위라 더할 앞이 없다(한도로 막힌 회차 · 실패한 회차도 그 전에 답이 온 호출을 싣는다). 종류를 안 물었으면 칸이 없다.
+  if (r.kinds != null && Object.keys(r.kinds).length > 0) summary.kinds = r.kinds;
   if (r.status === "blocked" && extra.limit) Object.assign(summary, blockedFields(extra.limit));
   else {
     // 공급자 아닌 막힘(B4) — 고정 어휘 + 사람이 읽는 사유(error). 한도 형상(resetAt)은 싣지 않는다(재개 시각을 모른다 — 지어내지 않는다).

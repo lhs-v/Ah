@@ -9,9 +9,12 @@ import type { Db } from "@/db/client";
 import { createTestDb } from "../../helpers/db";
 import type { Verifier, VerifierDeps, VerifierFactory, VerifierSelection } from "@/verify/verifier";
 import type { CallKindId } from "@/jobs/call-kind-ids";
+import { kindCallsTotal, mergeKindTallies } from "@/jobs/kind-tally";
+import { llmCallsOf } from "@/jobs/run-record";
 import { LimitError, ProviderPausedError } from "@/notes/llm-limit";
 import { createVerifyRunners } from "@/jobs/runners/verify";
 import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
+import type { UnitResult } from "@/jobs/runners/types";
 import { escalating, mkCtx, reply, scriptedLlm } from "./ctx-fixture";
 
 beforeEach(() => { clearUnitCooldowns(); });
@@ -336,6 +339,107 @@ describe("verify.<kind> — 호출 종류와 도구는 대상의 종류에서", 
     const r = await createVerifyRunners("author", { factories: [stub({ name: "author", sel: { autoApprove: [], autoReject: [], verify: ["a1"] }, kindOf: () => { throw new Error("종류 훅 폭발"); } })] }).runOne!(ctx);
     expect(r).toMatchObject({ status: "failed", unitId: "author/a1" });
     expect(r.error).toContain("종류 훅 폭발");
+    expect(llm.calls).toHaveLength(0);
+  });
+});
+
+// 종류별 기록(호출 종류 설계 §6) — 한 단위는 그 대상의 종류를 물었다. 센 값은 단위 결과의 kinds에 실리고(common.ts trackLlm.kinds), 종류별 calls의 합은 counters의 호출 수(llmClaude + llmCodex)와 같다.
+describe("verify.<kind> — 종류별 기록(kinds)", () => {
+  /** 대상 하나짜리 검증기 — 그 대상의 종류(kindOf)는 인자로. */
+  const runnerFor = (name: "author" | "benchmark", kind: CallKindId, extra: Partial<Stub> = {}) =>
+    createVerifyRunners(name, { factories: [stub({ name, sel: { autoApprove: [], autoReject: [], verify: ["t1"] }, kindOf: () => kind, ...extra })] });
+  const tally = (over: Partial<Record<"calls" | "escalated" | "fallbacks" | "units" | "unitsFailed", number>> & { byModel?: Record<string, number> } = {}) =>
+    ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, ...over });
+  const sumHolds = (r: UnitResult) => expect(kindCallsTotal(r.kinds)).toBe(llmCallsOf(r.counters));
+
+  it("한 단위 = 그 대상의 종류 하나 — 호출 1 · 답한 공급자:모델 · 단위 1 · 실패 0(종류는 대상마다: 같은 저자 잡도 지금 소속 단위는 지금 소속 칸)", async () => {
+    const llm = scriptedLlm(reply("ok", { provider: "codex", model: "gpt-6.1-terra" }));
+    const r = await runnerFor("author", "author-affiliation").runOne!(mkCtx(dummyDb, "verify.author", { callLlm: llm.fn }));
+    expect(r.kinds).toEqual({ "author-affiliation": tally({ calls: 1, byModel: { "codex:gpt-6.1-terra": 1 } }) });
+    sumHolds(r);
+  });
+
+  it("한 잡의 두 종류는 단위마다 따로 센다 — 두 단위를 묶음 행처럼 더하면 종류별 단위 수가 된다(저자 신원 4 · 지금 소속 2의 재료)", async () => {
+    const identity = await runnerFor("author", "author-identity").runOne!(mkCtx(dummyDb, "verify.author", { callLlm: scriptedLlm(reply("ok")).fn }));
+    const affiliation = await runnerFor("author", "author-affiliation").runOne!(mkCtx(dummyDb, "verify.author", { callLlm: scriptedLlm(reply("ok", { model: "opus" })).fn }));
+    expect(Object.keys(identity.kinds ?? {})).toEqual(["author-identity"]);
+    expect(Object.keys(affiliation.kinds ?? {})).toEqual(["author-affiliation"]);
+    expect(mergeKindTallies(identity.kinds, affiliation.kinds)).toEqual({
+      "author-identity": tally({ calls: 1, byModel: { "claude:sonnet": 1 } }),
+      "author-affiliation": tally({ calls: 1, byModel: { "claude:opus": 1 } }),
+    });
+  });
+
+  it("큰 모델로 다시 — 같은 종류가 호출 2 · 답한 모델이 둘 · escalated 1(counters llmEscalated와 같은 호출) · 단위는 여전히 1", async () => {
+    const applied: string[] = [];
+    const llm = scriptedLlm(reply("애매", { provider: "codex", model: "gpt-6.2-sol" }), reply("같은 사람", { provider: "codex", model: "gpt-6.2-astra" }));
+    const r = await runnerFor("author", "author-identity", { escalateIf: (v) => v === "애매", applied })
+      .runOne!(mkCtx(dummyDb, "verify.author", { callLlm: llm.fn, callPolicies: escalating("author-identity") }));
+    expect(r.kinds).toEqual({ "author-identity": tally({ calls: 2, byModel: { "codex:gpt-6.2-sol": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1 }) });
+    expect(r.counters).toMatchObject({ llmCodex: 2, llmEscalated: 1 });
+    sumHolds(r);
+  });
+
+  it("폴백이 답한 호출은 fallbacks로 세고 답한 쪽(폴백) 모델로 센다", async () => {
+    const llm = scriptedLlm(reply("ok", { provider: "codex", model: "gpt-6.2-sol", fellBack: true }));
+    const r = await runnerFor("benchmark", "benchmark-verify").runOne!(mkCtx(dummyDb, "verify.benchmark", { callLlm: llm.fn }));
+    expect(r.kinds).toEqual({ "benchmark-verify": tally({ calls: 1, byModel: { "codex:gpt-6.2-sol": 1 }, fallbacks: 1 }) });
+    expect(r.counters).toMatchObject({ llmCodex: 1, llmFallbacks: 1 });
+    sumHolds(r);
+  });
+
+  it("한도로 멈춘 단위(blocked)는 실패로 세지 않는다 — 앞서 답이 온 호출은 센다 · 막힌 호출은 안 센다", async () => {
+    const llm = scriptedLlm(reply("애매", { provider: "codex", model: "gpt-6.2-sol" }), () => { throw new LimitError("codex", null, "rate limit"); });
+    const r = await runnerFor("author", "author-identity", { escalateIf: () => true })
+      .runOne!(mkCtx(dummyDb, "verify.author", { callLlm: llm.fn, callPolicies: escalating("author-identity") }));
+    expect(r).toMatchObject({ status: "blocked", unitId: "author/t1" });
+    expect(r.kinds).toEqual({ "author-identity": tally({ calls: 1, byModel: { "codex:gpt-6.2-sol": 1 } }) });
+    sumHolds(r);
+  });
+
+  it("이미 정지 중이라 부르지 않은 막힘(ProviderPausedError)만 낸 단위도 그 종류의 단위 1이다 — 호출 0 · 모델 칸 비고 · 실패 0", async () => {
+    const llm = scriptedLlm(() => { throw new ProviderPausedError("codex", null, "저자 신원 확인·프로필 — 쓸 공급자가 정지 중이다(codex ~… · 폴백 없음)"); });
+    const r = await runnerFor("author", "author-identity").runOne!(mkCtx(dummyDb, "verify.author", { callLlm: llm.fn }));
+    expect(r).toMatchObject({ status: "blocked", blocker: "paused" });
+    expect(r.kinds).toEqual({ "author-identity": tally() });
+    sumHolds(r);
+  });
+
+  it("호출이 답 없이 죽어 실패한 단위 — 그 종류의 단위 1 · 실패 1 · 호출 0(답이 없었다)", async () => {
+    const r = await runnerFor("author", "author-affiliation").runOne!(mkCtx(dummyDb, "verify.author", { callLlm: scriptedLlm(() => { throw new Error("CLI 고장"); }).fn }));
+    expect(r.status).toBe("failed");
+    expect(r.kinds).toEqual({ "author-affiliation": tally({ unitsFailed: 1 }) });
+    sumHolds(r);
+  });
+
+  it("던지지 않는 failed 착지(사람 우선)도 실패한 단위 — 호출은 있었으므로 calls 1", async () => {
+    const r = await runnerFor("benchmark", "benchmark-verify", { applyFailed: true }).runOne!(mkCtx(dummyDb, "verify.benchmark", { callLlm: scriptedLlm(reply("ok")).fn }));
+    expect(r.status).toBe("failed");
+    expect(r.kinds).toEqual({ "benchmark-verify": tally({ calls: 1, byModel: { "claude:sonnet": 1 }, unitsFailed: 1 }) });
+    sumHolds(r);
+  });
+
+  // 못 읽은 답은 이 잡들에서 "판정 없음 ≠ 실패"다(vUnparsed 칸이 센다 — 단위 상태 ok·partial). 종류별 실패도 단위의 상태를 따른다: 실패(failed)한 단위만 unitsFailed로 센다
+  // (잡의 unitsFailed와 한 낱말 한 뜻 — 설계 §6 "실패로 끝난 단위"). 큰 모델로 다시 물었으면 그 호출은 escalated로 이미 센다.
+  it("못 읽은 답(파싱 실패)은 판정 없음이지 실패한 단위가 아니다 — 단위 상태 그대로 실패 0 · 큰 모델로 다시 물은 호출은 센다", async () => {
+    const llm = scriptedLlm(reply("??", { provider: "codex", model: "gpt-6.2-sol" }), reply("??", { provider: "codex", model: "gpt-6.2-astra" }));
+    const r = await runnerFor("author", "author-identity", { unparsedIf: (v) => v === "??" })
+      .runOne!(mkCtx(dummyDb, "verify.author", { callLlm: llm.fn, callPolicies: escalating("author-identity") }));
+    expect(r).toMatchObject({ status: "ok", counters: { vUnparsed: 1, llmEscalated: 1 } });
+    expect(r.kinds).toEqual({ "author-identity": tally({ calls: 2, byModel: { "codex:gpt-6.2-sol": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1 }) });
+    sumHolds(r);
+  });
+
+  it("호출을 안 한 단위(auto 버킷만 · 호출 전에 던진 단위)는 종류를 하나도 안 물었다 — 칸이 비어 있다(지어내지 않는다)", async () => {
+    const auto = await createVerifyRunners("benchmark", { factories: [stub({ name: "benchmark", sel: { autoApprove: ["b-auto"], autoReject: [], verify: [] } })] })
+      .runOne!(mkCtx(dummyDb, "verify.benchmark"));
+    expect(auto).toMatchObject({ status: "ok", unitId: "benchmark/auto" });
+    expect(auto.kinds ?? {}).toEqual({});
+
+    const llm = scriptedLlm(reply("ok"));
+    const boom = await runnerFor("author", "author-identity", { kindOf: () => { throw new Error("종류 훅 폭발"); } }).runOne!(mkCtx(dummyDb, "verify.author", { callLlm: llm.fn }));
+    expect(boom.status).toBe("failed");
+    expect(boom.kinds ?? {}).toEqual({});
     expect(llm.calls).toHaveLength(0);
   });
 });

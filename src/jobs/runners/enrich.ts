@@ -55,23 +55,23 @@ export const enrichRunners: JobRunners = {
         // 그 종은 잠시 건너뛴다(단위 억제 1·2·4·8·16시간 — 연속 5회면 포기, cooldown.ts).
         ctx.log(`빈 칸을 비운 답 ${unitId} — 기록하지 않고 잠시 건너뛴다(${r.unanswered.join(", ")})`);
         await noteUnitFailure(ctx.db, JOB, keyOf(target), `빈 칸을 비운 답: ${r.unanswered.join(", ")}`, new Date(), ctx.log);
-        return { status: "ok", unitId, counters: { ...addEnrichUnanswered(emptyEnrichTally(1)), ...llm.counters() }, ...llm.stamp() };
+        return { status: "ok", unitId, counters: { ...addEnrichUnanswered(emptyEnrichTally(1)), ...llm.counters() }, ...llm.stamp(), kinds: llm.kinds("ok") };
       }
       const tally = addEnrichResult(emptyEnrichTally(1), r);
       ctx.log(enrichDoneLine(target, r));
       if (tally.dSectionSumMismatch > 0) ctx.log(`⚠ 절 집계 불일치 ${unitId}`);
       await noteUnitSuccess(ctx.db, JOB, keyOf(target), ctx.log);
-      return { status: "ok", unitId, counters: { ...tally, ...llm.counters() }, ...llm.stamp() };
+      return { status: "ok", unitId, counters: { ...tally, ...llm.counters() }, ...llm.stamp(), kinds: llm.kinds("ok") };
     } catch (e) {
       const limit = asLimitError(e); // 개념 단위 격리 대상이 아니다 — 다음 종도 같은 벽을 맞는다
-      if (limit) return blockedUnit(unitId, limit, { ...emptyEnrichTally(1), ...llm.counters() });
+      if (limit) return blockedUnit(unitId, limit, { ...emptyEnrichTally(1), ...llm.counters() }, llm.kinds("blocked"));
       const error = formatRunError(e);
       await noteUnitFailure(ctx.db, JOB, keyOf(target), error, new Date(), ctx.log);
       ctx.log(`실패 ${unitId}: ${error} · 이 종은 잠시 건너뛴다`);
       return {
         status: "failed", unitId,
         counters: { ...addEnrichFailure(emptyEnrichTally(1)), ...llm.counters() },
-        ...llm.stamp(), error,
+        ...llm.stamp(), kinds: llm.kinds("failed"), error,
       };
     }
   },

@@ -12,6 +12,9 @@
 import { describe, it, expect } from "vitest";
 import { OUTCOME_RULES, summarizeRun, SUMMARY_RULES } from "@/jobs/summary";
 import { JOB_META } from "@/jobs/registry-meta";
+import { CALL_KINDS } from "@/jobs/call-kinds";
+import type { CallKindId } from "@/jobs/call-kind-ids";
+import type { KindTally } from "@/jobs/kind-tally";
 import { JOB_IDS, JOB_RUN_NAMES, LEGACY_JOB_NAMES, type JobId } from "@/jobs/ids";
 import {
   ABORTED_RUN_SUMMARY,
@@ -396,5 +399,82 @@ describe("표 전수", () => {
     expect(Object.keys(SUMMARY_RULES).sort()).toEqual([...JOB_RUN_NAMES].sort());
     for (const name of LEGACY_JOB_NAMES) expect(SUMMARY_RULES[name].counters.length).toBeGreaterThan(0);
     expect(JOB_RUN_NAMES.length).toBe(JOB_IDS.length + LEGACY_JOB_NAMES.length);
+  });
+});
+
+// 종류별 회차 줄(호출 종류 설계 §7.1) — 사용자 2026-12-06 "하위 기록에 전부 페이지 기록이 아니라 좀 더 구체적으로 알 수 있어야지".
+// 종류가 둘 이상인 잡은 단위 수 자리(`저자 6`)에 종류별 수를 쓴다(`신원 4 · 지금 소속 2`). 수는 summary.kinds(run-record.ts)가 낸다.
+describe("종류별 회차 줄 — 종류가 여럿인 잡은 단위 수 자리에 종류별로 센다", () => {
+  const kindTally = (units: number): KindTally => ({ calls: units, byModel: {}, escalated: 0, fallbacks: 0, units, unitsFailed: 0 });
+  /** 버킷 행 — 종류별 단위 수(kinds) + 버킷 고정 칸. rest = 그 잡의 러너 counters. */
+  const bucketWith = (units: Partial<Record<CallKindId, number>>, rest: Record<string, unknown> = {}) => ({
+    ...rest, unitsOk: Object.values(units).reduce((n, v) => n + v, 0), unitsFailed: 0, unitsBlocked: 0, lastUnitId: "x",
+    kinds: Object.fromEntries(Object.entries(units).map(([k, n]) => [k, kindTally(n)])),
+  });
+
+  it("저자 검증 — 신원 4 · 지금 소속 2", () => {
+    expect(summarizeRun("verify.author", bucketWith({ "author-identity": 4, "author-affiliation": 2 }), 6, "ok")).toContain("신원 4 · 지금 소속 2");
+  });
+
+  it("단위 수 자리를 대신한다 — 합(저자 6)은 쓰지 않고, 그 뒤 칸은 그대로 이어 선다", () => {
+    const line = summarizeRun("verify.author", bucketWith({ "author-identity": 4, "author-affiliation": 2 }, { doneV: 6, vProfiled: 3 }), 6);
+    expect(line).toBe("신원 4 · 지금 소속 2 · 검증 6 · 저자 프로필 3");
+    expect(line).not.toContain(lead("verify.author", 6));
+  });
+
+  it("종류가 여럿인 네 잡 모두 같은 규칙 — 정리 노트 · 기관 검증 · 출처 검증 · 저자 검증", () => {
+    expect(summarizeRun("note", bucketWith({ note: 3, suggest: 3 }, { doneA: 3 }), 3)).toBe("노트 3 · 연결 제안 3 · 정리 노트 3");
+    expect(summarizeRun("verify.institution", bucketWith({ "institution-promote": 5, "institution-profile": 1 }, { doneV: 6, vPromoted: 5, vProfiled: 1 }), 6))
+      .toBe("표기 묶기 5 · 프로필 1 · 검증 6 · 기관 승격 5 · 기관 프로필 1");
+    expect(summarizeRun("verify.venue", bucketWith({ "venue-place": 2, "venue-year": 1 }, { doneV: 3, vVenueAssigned: 2 }), 3))
+      .toBe("실린 곳 2 · 실린 해 1 · 검증 3 · 확정 2");
+    // 선언 표(JOB_META[잡].kinds)가 정한 네 잡 — 새 잡이 종류를 둘 이상 부르게 되면 이 목록이 먼저 알린다
+    expect(JOB_IDS.filter((id) => (JOB_META[id].kinds?.length ?? 0) > 1).sort()).toEqual(["note", "verify.author", "verify.institution", "verify.venue"]);
+  });
+
+  it("단위가 0인 종류는 줄에 안 나온다 · 순서는 선언 순서(JOB_META[잡].kinds)이지 저장된 키 순서가 아니다", () => {
+    expect(summarizeRun("verify.author", bucketWith({ "author-affiliation": 2, "author-identity": 0 }), 2)).toBe("지금 소속 2");
+    expect(summarizeRun("verify.author", bucketWith({ "author-affiliation": 2, "author-identity": 4 }), 6)).toBe("신원 4 · 지금 소속 2");
+    expect(summarizeRun("verify.venue", bucketWith({ "venue-year": 1, "venue-place": 2 }), 3)).toBe("실린 곳 2 · 실린 해 1");
+  });
+
+  it("종류 이름은 종류 선언의 줄임말이다(CALL_KINDS[k].short) — 한 곳", () => {
+    for (const job of JOB_IDS.filter((id) => (JOB_META[id].kinds?.length ?? 0) > 1)) {
+      const kinds = JOB_META[job].kinds!;
+      const line = summarizeRun(job, bucketWith(Object.fromEntries(kinds.map((k, i) => [k, i + 1]))), kinds.length);
+      expect(line, job).toBe(kinds.map((k, i) => `${CALL_KINDS[k].short} ${i + 1}`).join(" · "));
+    }
+  });
+
+  it("종류가 하나인 잡은 지금 그대로 — kinds 칸이 있어도 줄이 한 글자도 안 바뀐다", () => {
+    for (const job of JOB_IDS.filter((id) => JOB_META[id].kinds?.length === 1)) {
+      const kind = JOB_META[job].kinds![0];
+      const plain = { unitsOk: 3, unitsFailed: 0, unitsBlocked: 0, lastUnitId: "x", doneA: 3, doneB: 3, doneD: 3, doneV: 3, read: 3, calls: 3, candidates: 3, called: 1 };
+      expect(summarizeRun(job, { ...plain, kinds: { [kind]: kindTally(3) } }, 3), job).toBe(summarizeRun(job, plain, 3));
+    }
+    expect(summarizeRun("suggest", bucketWith({ suggest: 3 }, { doneB: 3 }), 3)).toBe(`${lead("suggest", 3)} · 연결 제안 3`);
+  });
+
+  it("kinds 칸이 없는 옛 행은 지금 그대로 — 지어낸 수가 없다(종류가 여럿인 잡도)", () => {
+    expect(summarizeRun("verify.author", { doneV: 3, vProfiled: 2, unitsOk: 3, unitsFailed: 0, unitsBlocked: 0, lastUnitId: "a3" }, 3))
+      .toBe(`${lead("verify.author", 3)} · 검증 3 · 저자 프로필 2`);
+    expect(summarizeRun("note", { doneA: 2, unitsOk: 2, unitsFailed: 0, unitsBlocked: 0, lastUnitId: "p2" }, 2)).toBe(`${lead("note", 2)} · 정리 노트 2`);
+  });
+
+  it("kinds는 있는데 단위가 있는 종류가 하나도 없으면(호출이 없던 단위뿐) 단위 수 자리가 그대로다 · 모양이 틀린 kinds도 옛 줄로", () => {
+    expect(summarizeRun("verify.author", { ...bucketWith({ "author-identity": 0 }), doneV: 1 }, 1)).toBe(`${lead("verify.author", 1)} · 검증 1`);
+    for (const bad of ["x", 7, [], { "author-identity": "x" }, { "author-identity": { units: "4" } }, { "no-such-kind": kindTally(4) }]) {
+      expect(summarizeRun("verify.author", { doneV: 4, unitsOk: 4, kinds: bad }, 4), JSON.stringify(bad)).toBe(`${lead("verify.author", 4)} · 검증 4`);
+    }
+  });
+
+  it("부분 회차의 성공 · 실패 쌍 · 한도 머리 · 마지막 실패와 함께 서도 종류별 수가 단위 머리 자리에 선다", () => {
+    const bucket = {
+      ...bucketWith({ "author-identity": 3, "author-affiliation": 1 }, { doneV: 3, vProfiled: 2, failedV: 1 }),
+      unitsOk: 2, unitsPartial: 1, unitsFailed: 1, lastUnitId: "a4", lastError: "JSON 객체 없음",
+    };
+    expect(summarizeRun("verify.author", bucket, 4, "partial")).toBe("성공 3 · 실패 1 · 신원 3 · 지금 소속 1 · 저자 프로필 2 · 마지막 실패: JSON 객체 없음");
+    const blocked = { ...bucketWith({ "venue-place": 2, "venue-year": 1 }, { doneV: 2 }), unitsBlocked: 1, blockedReason: "limit:codex", resetAt: "2026-12-06T03:00:00.000Z" };
+    expect(summarizeRun("verify.venue", blocked, 3, "blocked")).toBe("⏸ 한도 일시정지(limit:codex · 재설정 2026-12-06T03:00:00.000Z) · 실린 곳 2 · 실린 해 1 · 검증 2");
   });
 });

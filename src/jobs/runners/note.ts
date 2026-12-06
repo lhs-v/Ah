@@ -36,7 +36,7 @@ import { asLimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
 import { noteUnitFailure, noteUnitSuccess, unitSkipIds } from "./cooldown";
 import {
-  trackLlm, replyLabel, replyEffort, blockedUnit, emptyUnit, type LlmTracker,
+  trackLlm, replyLabel, replyEffort, blockedUnit, emptyUnit, kindOutcomeOf, type LlmTracker,
 } from "./common";
 import type { JobCtx, JobRunners, UnitResult } from "./types";
 
@@ -103,6 +103,7 @@ async function runPaperUnit(ctx: JobCtx, queue: PaperQueue): Promise<UnitResult>
   const counters: Record<string, number> = {};
   const finish = (status: UnitResult["status"], error?: string): UnitResult => ({
     status, unitId: t.id, counters: { ...counters, ...llm.counters() }, ...llm.stamp(),
+    kinds: llm.kinds(kindOutcomeOf(status)), // 단위가 부른 종류마다 — note 단위는 노트와 이어 붙인 연결 제안 둘, suggest 단위는 연결 제안 하나
     ...(error === undefined ? {} : { error }),
   });
   try {
@@ -140,7 +141,7 @@ async function runPaperUnit(ctx: JobCtx, queue: PaperQueue): Promise<UnitResult>
   } catch (e) {
     // 한도는 논문 단위 격리 대상이 아니다 — 억제에 넣으면 재개 뒤 그 논문만 더 굶는다.
     const limit = asLimitError(e);
-    if (limit) return blockedUnit(t.id, limit, { ...counters, ...llm.counters() });
+    if (limit) return blockedUnit(t.id, limit, { ...counters, ...llm.counters() }, llm.kinds("blocked"));
     counters.failed = 1;
     // note 단계가 끝난 뒤(doneA=1) 이어 붙인 suggest에서 났으면 suggest 책 — 논문은 이미 suggest 큐에 있다(파일 머리).
     const noteDone = queue === "note" && counters.doneA === 1;

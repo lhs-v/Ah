@@ -136,6 +136,8 @@ describe("recommend 잡", () => {
     expect(llm.calls).toHaveLength(1);
     expect(llm.calls[0].allowedTools).toBeUndefined(); // 웹 검색 없음
     expect(llm.kindsCalled).toEqual(["recommend-approach"]);
+    // 종류별 기록(호출 종류 설계 §6) — 회차 하나가 한 단위: 다른 접근 후보 고르기 종류에 호출 1 · 단위 1
+    expect(out.kinds).toEqual({ "recommend-approach": { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0 } });
     const [q1] = await db.select().from(recommendationCandidates).where(eq(recommendationCandidates.s2Id, "Q1"));
     expect(q1.llmHint).toMatchObject({ otherApproach: true, approach: "서재는 A — 이 논문은 B", centroidId: expect.stringMatching(/^anchor:/) });
   });
@@ -145,6 +147,8 @@ describe("recommend 잡", () => {
     const broken = await runners(SEARCH).r.runRound!(mkCtx(db, "recommend", { embed, callLlm: scriptedLlm(() => { throw new Error("CLI 고장"); }).fn }));
     expect(broken).toMatchObject({ status: "ok", lastError: expect.stringContaining("CLI 고장") });
     expect(broken.counters).toMatchObject({ hintCalls: 1, hintFailed: 1, picks: 2 });
+    // 가점 없이 묶음까지 간 회차는 ok다 — 답이 없던 호출은 안 세고, 회차는 실패로 끝나지 않았다
+    expect(broken.kinds).toEqual({ "recommend-approach": { calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0 } });
 
     const { db: db2 } = await world();
     const resetAt = new Date("2026-10-21T15:00:00Z");
@@ -152,6 +156,7 @@ describe("recommend 잡", () => {
       embed, callLlm: scriptedLlm(() => { throw new LimitError("claude", resetAt, "usage limit"); }).fn,
     }));
     expect(blocked).toMatchObject({ status: "blocked", unitCount: 0, provider: "claude", resetAt });
+    expect(blocked.kinds).toEqual({ "recommend-approach": { calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0 } }); // 한도는 실패가 아니다
     expect(blocked.counters).toMatchObject({ poolRefreshed: 0, added: 5 });
     expect(await batches(db2)).toHaveLength(0);
   });
@@ -173,6 +178,7 @@ describe("recommend 잡", () => {
     const out = await r.runRound!(ctx);
     expect(out.status).toBe("failed");
     expect(out.unitCount).toBe(0);
+    expect(out.kinds ?? {}).toEqual({}); // LLM을 부르기 전에 던졌다 — 물은 종류가 없다
     expect(typeof out.error).toBe("string");
     expect(ctx.logs.some((l) => l.startsWith("실패 추천"))).toBe(true);
   });

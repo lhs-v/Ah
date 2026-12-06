@@ -14,6 +14,8 @@ import { papers, paperNotes } from "@/db/schema";
 import { SUGGEST_PROMPT_VERSION } from "@/notes/prompts";
 import { ingestNote } from "@/notes/ingest-note";
 import { LimitError, ProviderPausedError } from "@/notes/llm-limit";
+import { kindCallsTotal } from "@/jobs/kind-tally";
+import { llmCallsOf } from "@/jobs/run-record";
 import { noteRunners, suggestRunners } from "@/jobs/runners/note";
 import { clearUnitCooldowns, unitCooldown } from "@/jobs/runners/cooldown";
 import { escalating, mkCtx, reply, scriptedLlm } from "./ctx-fixture";
@@ -32,6 +34,9 @@ const mkPaper = async (title: string) =>
   (await db.insert(papers).values({ title, status: "ready", mapStatus: "active", fullText: "we study scaling laws." }).returning())[0];
 const noteOf = async (paperId: string) =>
   (await db.select().from(paperNotes).where(eq(paperNotes.paperId, paperId)))[0];
+/** 종류별 기록(호출 종류 설계 §6)의 한 칸 — 단위 하나가 그 종류를 물었으니 units 1. */
+const tally = (over: Partial<Record<"calls" | "escalated" | "fallbacks" | "units" | "unitsFailed", number>> & { byModel?: Record<string, number> } = {}) =>
+  ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, ...over });
 
 describe("note 잡 — 정상 경로(①②)", () => {
   it("hasWork = note 대기 수 · runOne은 note→suggest를 이어 붙이고 실제 답한 모델을 노트에 남긴다", async () => {
@@ -48,6 +53,9 @@ describe("note 잡 — 정상 경로(①②)", () => {
     });
     expect(llm.calls).toHaveLength(2);
     expect(llm.kindsCalled).toEqual(["note", "suggest"]); // 한 단위가 부른 종류 — 이어 붙인 제안은 연결 제안 종류다
+    // 종류별 기록 — 한 단위가 두 종류를 물었다: 종류마다 호출 1 · 단위 1(설계 §6)
+    expect(r.kinds).toEqual({ note: tally({ calls: 1, byModel: { "claude:sonnet": 1 } }), suggest: tally({ calls: 1, byModel: { "claude:sonnet": 1 } }) });
+    expect(kindCallsTotal(r.kinds)).toBe(llmCallsOf(r.counters));
     const note = await noteOf(p.id);
     expect(note.model).toBe("claude:sonnet");
     expect(note.effort).toBe("high");
@@ -62,6 +70,9 @@ describe("note 잡 — 정상 경로(①②)", () => {
     const llm = scriptedLlm(reply(RAW_NOTE, codex), reply(RAW_SUGGEST, codex));
     const r = await noteRunners.runOne!(mkCtx(db, "note", { callLlm: llm.fn }));
     expect(r).toMatchObject({ status: "ok", provider: "codex", model: "gpt-x", counters: { llmCodex: 2, llmFallbacks: 2 } });
+    expect(r.kinds).toEqual({
+      note: tally({ calls: 1, byModel: { "codex:gpt-x": 1 }, fallbacks: 1 }), suggest: tally({ calls: 1, byModel: { "codex:gpt-x": 1 }, fallbacks: 1 }),
+    });
     expect((await noteOf(p.id)).model).toBe("codex:gpt-x");
   });
 });
@@ -74,6 +85,7 @@ describe("note 잡 — 한도(③)", () => {
     const ctx = mkCtx(db, "note", { callLlm: llm.fn });
     const r = await noteRunners.runOne!(ctx);
     expect(r).toMatchObject({ status: "blocked", unitId: p.id, provider: "claude", resetAt: at });
+    expect(r.kinds).toEqual({ note: tally() }); // 막힌 호출은 안 세고(답이 없었다) 그 종류를 물은 단위는 센다 · 한도는 실패가 아니다
     expect(await noteOf(p.id)).toBeUndefined();
     expect(await noteRunners.hasWork(ctx)).toBe(1); // 한도는 논문 탓이 아니다
   });
@@ -88,6 +100,7 @@ describe("note 잡 — 이미 정지 중이라 부르지 않은 막힘", () => {
     const ctx = mkCtx(db, "note", { callLlm: llm.fn });
     const r = await noteRunners.runOne!(ctx);
     expect(r).toMatchObject({ status: "blocked", unitId: p.id, blocker: "paused", error: expect.stringContaining("쓸 공급자가 정지 중이다") });
+    expect(r.kinds).toEqual({ note: tally() }); // 안 부른 막힘 — 호출 0 · 단위 1 · 실패 0
     expect(r).not.toHaveProperty("provider");
     expect(r).not.toHaveProperty("resetAt");
     expect(await noteOf(p.id)).toBeUndefined();
@@ -102,6 +115,7 @@ describe("note 잡 — 일반 실패(④)", () => {
     const bad = scriptedLlm(reply("JSON 아님"));
     const r1 = await noteRunners.runOne!(mkCtx(db, "note", { callLlm: bad.fn }));
     expect(r1).toMatchObject({ status: "failed", unitId: p.id, counters: { failed: 1, llmClaude: 1 } });
+    expect(r1.kinds).toEqual({ note: tally({ calls: 1, byModel: { "claude:sonnet": 1 }, unitsFailed: 1 }) }); // 답은 왔고 못 읽어 실패 — 제안은 묻지 않았다
     expect(r1.error).toContain("JSON");
 
     expect(await noteRunners.hasWork(mkCtx(db, "note"))).toBe(0);
@@ -120,6 +134,10 @@ describe("note 잡 — 이어 붙인 suggest 실패(수정 라운드 1 m1)", () 
     const llm = scriptedLlm(reply(RAW_NOTE), reply("JSON 아님"));
     const r = await noteRunners.runOne!(mkCtx(db, "note", { callLlm: llm.fn }));
     expect(r).toMatchObject({ status: "failed", unitId: p.id, counters: { doneA: 1, failed: 1, llmClaude: 2 } });
+    // 종류별 실패는 단위의 결과를 그 단위가 부른 종류마다 센다 — 노트 단계는 저장됐지만 이 단위는 실패로 끝났다(노트 · 연결 제안 둘 다 실패 단위 1)
+    expect(r.kinds).toEqual({
+      note: tally({ calls: 1, byModel: { "claude:sonnet": 1 }, unitsFailed: 1 }), suggest: tally({ calls: 1, byModel: { "claude:sonnet": 1 }, unitsFailed: 1 }),
+    });
     expect(await noteOf(p.id)).toBeDefined(); // 노트는 저장됐다
     const now = new Date();
     expect(unitCooldown("note").activeIds(now)).toEqual([]);
@@ -143,6 +161,7 @@ describe("suggest 잡 · 종료 요청(⑤)", () => {
     expect(r).toMatchObject({ status: "ok", unitId: p.id, counters: { doneB: 1, llmClaude: 1 } });
     expect(llm.calls).toHaveLength(1);
     expect(llm.kindsCalled).toEqual(["suggest"]);
+    expect(r.kinds).toEqual({ suggest: tally({ calls: 1, byModel: { "claude:sonnet": 1 } }) }); // suggest 잡 단위는 연결 제안 하나
     expect((await noteOf(p.id)).model).toBe("claude:opus"); // suggest는 노트를 다시 쓰지 않는다
     expect(await suggestRunners.hasWork(ctx)).toBe(0);
   });
@@ -176,6 +195,12 @@ describe("note·suggest 잡 — 어려우면 큰 모델로 다시", () => {
     expect(llm.calls.map((c) => c.strong ?? false)).toEqual([false, true, false]);
     expect(llm.calls[1].prompt).toBe(llm.calls[0].prompt);
     expect(r).toMatchObject({ status: "ok", counters: { doneA: 1, llmCodex: 3, llmEscalated: 1 } });
+    // 큰 모델로 다시 물은 호출은 그 종류(노트)의 칸에 센다 — 연결 제안 종류는 그대로 한 번
+    expect(r.kinds).toEqual({
+      note: tally({ calls: 2, byModel: { "codex:gpt-6.2-sol": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1 }),
+      suggest: tally({ calls: 1, byModel: { "codex:gpt-6.2-sol": 1 } }),
+    });
+    expect(kindCallsTotal(r.kinds)).toBe(llmCallsOf(r.counters));
     expect((await noteOf(p.id)).model).toBe("codex:gpt-6.2-astra");
     expect(ctx.logs.some((l) => l.startsWith("큰 모델로 다시 정리 노트: P"))).toBe(true);
   });

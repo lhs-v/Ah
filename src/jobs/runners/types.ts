@@ -18,6 +18,7 @@ import type { Db } from "@/db/client";
 import type { JobRunStatus, LlmProvider } from "@/db/schema";
 import type { CallKindId } from "@/jobs/call-kind-ids";
 import type { JobId } from "@/jobs/ids";
+import type { KindTallies } from "@/jobs/kind-tally";
 import type { JobMeta } from "@/jobs/registry-meta";
 import type { EffectiveCallPolicy, EffectiveJobPolicy, LlmPolicy } from "@/jobs/policy";
 
@@ -89,6 +90,9 @@ export type UnitResult = {
   /** 공급자 한도가 **아닌** 막힘(blocked)의 원인 — 단위 잡은 "paused"뿐(RoundResult.blocker와 같은 뜻): 쓸 공급자가 이미 정지 중이라 호출하지 않았다(ProviderPausedError — 판정 뒤 정지가 바뀐 경합).
    *  있으면 데몬은 이 blocked로 정지를 쓰지 않고(limit 없음 — 걸음 처음의 낡은 정지 시각이 그 사이의 [재개]를 덮지 않게) 기록도 한도 요약 칸(blockedReason·resetAt)을 건드리지 않는다. provider·resetAt은 비운다. */
   blocker?: "paused";
+  /** 이 단위가 부른 종류별 기록(호출 종류 설계 §6) — 러너가 호출 추적기(common.ts trackLlm.kinds)로 낸다. 호출 수는 counters의 llmClaude·llmCodex와 **같은 호출**이라
+   *  종류별 calls의 합이 그 합과 같고(kind-tally.ts), 묶음 행이 단위마다 더한다(run-record.ts recordUnitEnd). 종류를 하나도 안 물은 단위(auto 버킷만 · 호출 전에 던짐)는 싣지 않거나 빈 칸이다. */
+  kinds?: KindTallies;
 };
 
 export type RoundResult = {
@@ -111,6 +115,8 @@ export type RoundResult = {
    * 끝날 때까지 이 잡을 고르지 않는다. 둘 다 실패가 아니다(연속 실패를 늘리지 않는다).
    */
   blocker?: "embed" | "paused";
+  /** 이 회차가 부른 종류별 기록 — UnitResult.kinds와 같은 뜻이고, 회차 하나가 한 단위다(회차 행 summary.kinds에 그대로 실린다 — run-record.ts closeRound). */
+  kinds?: KindTallies;
 };
 
 /** 러너 쪽 절반 — 레지스트리가 JobMeta와 합쳐 JobDef가 된다. 수확 러너(runners/harvest.ts)도

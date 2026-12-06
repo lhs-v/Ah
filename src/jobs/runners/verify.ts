@@ -31,7 +31,7 @@ import { allowedToolsFor } from "@/jobs/call-kinds";
 import { asLimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
 import { noteUnitFailure, noteUnitSuccess, unitCooldown, unitSkipIds } from "./cooldown";
-import { trackLlm, blockedUnit, emptyUnit } from "./common";
+import { trackLlm, blockedUnit, emptyUnit, kindOutcomeOf } from "./common";
 import type { JobCtx, JobRunners, UnitResult } from "./types";
 
 export type VerifyKind = "benchmark" | "author" | "institution" | "citation" | "venue";
@@ -118,6 +118,7 @@ async function runVerifyUnit(
   const llm = trackLlm(ctx);
   const finish = (status: UnitResult["status"], error?: string): UnitResult => ({
     status, unitId: ref, counters: { ...tally, ...llm.counters() }, ...llm.stamp(),
+    kinds: llm.kinds(kindOutcomeOf(status)), // 이 단위가 물은 종류 — 대상이 정한 종류 하나(호출 전에 던졌으면 비어 있다)
     ...(error === undefined ? {} : { error }),
   });
   try {
@@ -156,7 +157,7 @@ async function runVerifyUnit(
     return finish(okOrPartial());
   } catch (e) {
     const limit = asLimitError(e);
-    if (limit) return blockedUnit(ref, limit, { ...tally, ...llm.counters() });
+    if (limit) return blockedUnit(ref, limit, { ...tally, ...llm.counters() }, llm.kinds("blocked"));
     tally = addPassVFailure(tally);
     const error = formatRunError(e);
     ctx.log(`실패 ${ref}: ${error}`);

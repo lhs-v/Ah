@@ -90,7 +90,7 @@ export const curateRunners: JobRunners = {
       // 건수는 counters.embedFailed("임베딩 건너뜀 N")가 이미 싣는다 — 여기는 이름·사유만(80자 절단 안에 들게).
       const last = embedFailures[embedFailures.length - 1];
       return {
-        status: "ok", unitCount: s.calls, counters: { ...curateCounters(s), ...llm.counters() }, ...llm.stamp(),
+        status: "ok", unitCount: s.calls, counters: { ...curateCounters(s), ...llm.counters() }, ...llm.stamp(), kinds: llm.kinds("ok"), // 회차 하나가 한 단위(종류별 기록 — 설계 §6)
         ...(last ? { lastError: describeEmbedFailure(last) } : {}),
       };
     } catch (e) {
@@ -102,7 +102,7 @@ export const curateRunners: JobRunners = {
         return {
           status: "blocked", unitCount: 0,
           counters: { ...blocked, ...(freshRemaining == null ? {} : { freshRemaining }), ...llm.counters() },
-          ...blockedFields(limit),
+          kinds: llm.kinds("blocked"), ...blockedFields(limit),
         };
       }
       const error = formatRunError(e);
@@ -112,12 +112,12 @@ export const curateRunners: JobRunners = {
         const { freshRemaining: _unknown, ...counters } = curateCounters({ ...BLOCKED_SUMMARY, called: false, embedFailed: embedFailures.length });
         ctx.log(`막힘 큐레이션: ${EMBED_DOWN_REASON} — ${error}`);
         return {
-          status: "blocked", unitCount: 0, counters: { ...counters, ...llm.counters() }, ...llm.stamp(),
+          status: "blocked", unitCount: 0, counters: { ...counters, ...llm.counters() }, ...llm.stamp(), kinds: llm.kinds("blocked"),
           blocker: "embed", error: `${EMBED_DOWN_REASON} — ${error}`,
         };
       }
       ctx.log(`실패 큐레이션: ${error}`);
-      return { status: "failed", unitCount: 0, counters: llm.counters(), ...llm.stamp(), error };
+      return { status: "failed", unitCount: 0, counters: llm.counters(), ...llm.stamp(), kinds: llm.kinds("failed"), error };
     }
   },
 };

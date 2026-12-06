@@ -67,6 +67,8 @@
  * laterReused(다시 쓴 최신판 읽기 — 호출 없음) · laterObs(새로 적은 이후 소속 관찰 — paper_version) · nowAtObs(새로 적은 now_at 관찰) ·
  * llmClaude·llmCodex·llmFallbacks(trackLlm). unitCount = 호출한 논문 수(답이 왔거나 호출이 실패한 호출이 하나라도 있는 논문 — 한도로 막힌
  * 호출은 뺀다. stale도 답이 왔으므로 든다 · 호출 없이 v1 실패만 센 논문은 빠진다). runRound는 던지지 않는다.
+ * kinds(종류별 기록 — 호출 종류 설계 §6)는 회차 하나가 한 단위다: 호출 수 · 답한 모델 · 큰 모델로 다시 · 폴백은 호출마다 세지만 units는 회차마다 1이고,
+ * 회차가 failed로 끝났을 때만 unitsFailed가 선다(논문 하나의 못 읽은 답 · 호출 실패는 counters가 센다).
  */
 import { and, asc, desc, eq, inArray, isNotNull, isNull, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/db/client";
@@ -83,7 +85,7 @@ import { JOB_META } from "@/jobs/registry-meta";
 import { asLimitError, type LimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
 import { noteUnitFailure, noteUnitSuccess, unitSkipIds } from "./cooldown";
-import { blockedFields, replyLabel, trackLlm } from "./common";
+import { blockedFields, kindOutcomeOf, replyLabel, trackLlm } from "./common";
 import type { JobRunners, LlmReply, RoundResult } from "./types";
 
 const JOB = "affiliations" as const;
@@ -510,7 +512,7 @@ export function createAffiliationsRunners(deps: AffiliationsRunnerDeps = REAL_DE
       const halt = stop as typeof stop;
       if (halt?.kind === "limit") {
         return {
-          status: "blocked", unitCount: calledPapers.size, counters,
+          status: "blocked", unitCount: calledPapers.size, counters, kinds: llm.kinds("blocked"),
           ...blockedFields(halt.limit),
         };
       }
@@ -530,7 +532,7 @@ export function createAffiliationsRunners(deps: AffiliationsRunnerDeps = REAL_DE
         error = error ? `${error} · 씨앗 적용 실패: ${seedError}` : `씨앗 적용 실패: ${seedError}`;
       }
       return {
-        status, unitCount: calledPapers.size, counters, ...llm.stamp(),
+        status, unitCount: calledPapers.size, counters, ...llm.stamp(), kinds: llm.kinds(kindOutcomeOf(status)), // 회차 하나가 한 단위 — 종류별 기록은 회차 단위로 센다
         ...(error === undefined ? {} : { error }),
         ...(lastError === undefined || lastError === error ? {} : { lastError }),
       };
