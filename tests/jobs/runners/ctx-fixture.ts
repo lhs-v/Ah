@@ -8,9 +8,11 @@
  */
 import type { Db } from "@/db/client";
 import type { KindPolicyRow } from "@/db/schema";
+import type { CallUsage } from "@/jobs/call-usage";
 import { CALL_KIND_IDS, type CallKindId } from "@/jobs/call-kind-ids";
 import { CALL_KINDS } from "@/jobs/call-kinds";
 import type { JobId } from "@/jobs/ids";
+import type { KindTally } from "@/jobs/kind-tally";
 import type { EffectiveCallPolicy, EffectiveJobPolicy, JobPolicyRow, LlmPolicy } from "@/jobs/policy";
 import type { CallLlm, JobCtx, LlmReply } from "@/jobs/runners/types";
 
@@ -62,9 +64,16 @@ export function escalating(...kinds: CallKindId[]): Record<CallKindId, Effective
   return p;
 }
 
-/** 실제 답한 값 — 기본은 claude:sonnet·high(폴백 아님). */
+/** 수를 낸 호출의 사용량 — 전부 0이다: 종류별 기록의 tokens · toolUses가 0으로 남고 untracked도 안 선다(사용량을 보는 테스트가 아니면 기대값을 흔들지 않는다). 수를 못 낸 호출은 `usage: null`을 직접 준다. */
+export const zeroUsage = (): CallUsage => ({ input: 0, cached: 0, cacheWrite: 0, output: 0, reasoning: 0, webSearch: 0 });
+
+/** 종류별 기록(KindTally)의 사용량 칸이 빈 채인 모양 — 호출 수 · 모델을 보는 기대값에 펼쳐 쓴다: `{ calls: 1, …, unreadable: 0, ...noUsage() }`. 부를 때마다 새 객체다. */
+export const noUsage = (): Pick<KindTally, "tokens" | "toolUses" | "untracked" | "answeredIds"> =>
+  ({ tokens: { input: 0, cached: 0, cacheWrite: 0, output: 0, reasoning: 0 }, toolUses: { webSearch: 0 }, untracked: 0, answeredIds: {} });
+
+/** 실제 답한 값 — 기본은 claude:sonnet·high(폴백 아님) · 사용량 0 · 답한 모델 id 없음. */
 export const reply = (text: string, over: Partial<LlmReply> = {}): LlmReply =>
-  ({ text, provider: "claude", model: "sonnet", effort: "high", fellBack: false, ...over });
+  ({ text, provider: "claude", model: "sonnet", effort: "high", fellBack: false, usage: zeroUsage(), answeredId: null, ...over });
 
 type Step = LlmReply | (() => LlmReply | Promise<LlmReply>);
 

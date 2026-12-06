@@ -16,9 +16,21 @@
  *     파서가 못 읽은 것만 센다: 읽혔지만 칸을 비운 답 · 언어 문턱에 걸린 답은 아니다. 잡 요약의 파싱 실패(vUnparsed · 읽기 실패 · 출력 못 읽음)와 같은 뜻이고
  *     unitsFailed와 따로 센다 — 검증 · 절 보강 · 첫 쪽 읽기 · 큐레이션 · 추천은 못 읽은 답이 단위를 실패로 만들지 않아(판정 없음) unreadable만 서고,
  *     정리 노트 · 연결 제안은 못 읽은 답이 단위를 실패로 만들어 둘 다 선다.
+ *   · 사용량(호출 종류 설계 §8 — 토큰과 도구 사용 수만 센다. **값(달러)은 계산하지 않는다**: 사용자 2026-12-06 "상대적 사용 차이만 알면 필요할 때 따로 계산 가능하니"). 낱말 하나는 뜻 하나다 —
+ *     두 CLI가 세는 법이 달라도(codex의 input_tokens는 캐시 읽기를 품고 claude의 input_tokens는 품지 않는다) 아래 뜻으로 옮겨(jobs/call-usage.ts) 같은 칸에 더한다:
+ *       tokens.input = 모델이 읽은 입력 토큰 **전부** — 캐시에서 읽은 것 · 캐시에 쓴 것을 포함한다(codex input_tokens · claude input_tokens + cache_read_input_tokens + cache_creation_input_tokens).
+ *       tokens.cached = input 가운데 캐시에서 읽은 것(codex cached_input_tokens · claude cache_read_input_tokens) · tokens.cacheWrite = input 가운데 캐시에 쓴 것(claude cache_creation_input_tokens · codex는 안 내서 0).
+ *       tokens.output = 모델이 낸 출력 토큰 — 추론 · 생각을 품는다(codex output_tokens · claude output_tokens) · tokens.reasoning = output 가운데 추론 토큰(codex reasoning_output_tokens · claude는 따로 안 내서 0).
+ *       toolUses.webSearch = 웹 검색 수(codex의 끝난 web_search 항목 · claude server_tool_use.web_search_requests).
+ *     untracked = 답은 왔지만 CLI가 사용량을 내지 않은 호출 수(옛 CLI · 사건 줄이 깨짐) — 그 호출의 사용량은 0으로 지어내 더하지 않는다(tokens · toolUses는 그대로). 그래서 tokens · toolUses는 calls − untracked번의 합이다
+ *     (한 호출당 평균은 그 수로 나눈다). 기록이 없다는 것이 "토큰 0"으로 읽히면 안 된다.
+ *     answeredIds = CLI가 알려 준 **실제로 답한 모델 id**별 호출 수(claude 봉투 modelUsage에서 출력이 가장 큰 키 — 별칭 sonnet · opus가 가리키는 모델이 옮겨 갔는지 보는 재료). byModel(요청한 칸)과 따로 센다.
+ *     id를 안 준 호출(codex 전부 · 옛 claude)은 세지 않아 합 ≤ calls다.
+ *     사용량 칸은 이 기록이 들어간 뒤에 생겼다 — 그 전에 쓴 행에는 칸이 없고 0으로 읽힌다(untracked도 0: 못 센 호출이라고 지어내지 않는다).
  *
  * ⚠ "use client" 화면과 서버 로더가 함께 읽는다 — drizzle · @/db 값 import 금지(tests/jobs/registry-meta.test.ts "클라 번들 규율"). 값 import는 import가 0개인 call-kind-ids.ts뿐이다.
  */
+import type { CallUsage } from "./call-usage";
 import { CALL_KIND_IDS, type CallKindId } from "./call-kind-ids";
 
 export type KindTally = {
@@ -29,6 +41,10 @@ export type KindTally = {
   units: number;
   unitsFailed: number;
   unreadable: number;
+  tokens: { input: number; cached: number; cacheWrite: number; output: number; reasoning: number };
+  toolUses: { webSearch: number };
+  untracked: number;
+  answeredIds: Record<string, number>;
 };
 
 /** 종류별 기록 — 물은 종류만 칸이 있다(Partial). 키 순서는 종류 선언 순서(CALL_KIND_IDS)다. */
@@ -37,22 +53,63 @@ export type KindTallies = Partial<Record<CallKindId, KindTally>>;
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 const isObject = (v: unknown): v is Record<string, unknown> => v != null && typeof v === "object" && !Array.isArray(v);
 
-/** 두 칸을 더한다 — 입력은 안 바꾸고 새 칸을 낸다(byModel 객체도 사본). 칸이 늘면 여기와 readKindTallies 두 곳을 같이 고친다. */
-function addTally(a: KindTally | undefined, b: KindTally | undefined): KindTally {
-  const byModel: Record<string, number> = { ...a?.byModel };
-  for (const [label, n] of Object.entries(b?.byModel ?? {})) byModel[label] = (byModel[label] ?? 0) + n;
+/** 모든 칸이 0 · 빈 맵인 칸 — 부를 때마다 새 객체다(추적기가 종류를 처음 물을 때 · 합칠 때 없는 쪽의 자리). 칸이 늘면 여기와 addTally · readKindTallies를 같이 고친다. */
+export function emptyKindTally(): KindTally {
   return {
-    calls: (a?.calls ?? 0) + (b?.calls ?? 0),
-    byModel,
-    escalated: (a?.escalated ?? 0) + (b?.escalated ?? 0),
-    fallbacks: (a?.fallbacks ?? 0) + (b?.fallbacks ?? 0),
-    units: (a?.units ?? 0) + (b?.units ?? 0),
-    unitsFailed: (a?.unitsFailed ?? 0) + (b?.unitsFailed ?? 0),
-    unreadable: (a?.unreadable ?? 0) + (b?.unreadable ?? 0),
+    calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 0, unitsFailed: 0, unreadable: 0,
+    tokens: { input: 0, cached: 0, cacheWrite: 0, output: 0, reasoning: 0 }, toolUses: { webSearch: 0 }, untracked: 0, answeredIds: {},
   };
 }
 
-/** 종류별 기록 둘을 더한다 — 같은 종류는 칸마다(byModel은 모델 이름별로), 한쪽에만 있는 종류는 그대로. 입력을 바꾸지 않고 항상 새 객체를 낸다. 더하는 순서와 묶는 방식은 결과를 바꾸지 않는다. */
+/**
+ * **답이 온** 호출 하나의 사용량을 칸에 더한다(호출 추적기가 호출이 답한 자리에서 부른다 — calls · byModel과 같은 자리라 어긋나지 않는다). 칸을 직접 고친다.
+ * usage null(CLI가 수를 안 냈다)이면 untracked 1이고 tokens · toolUses는 그대로다 — 0을 지어내 더하지 않는다. answeredId가 있으면 그 id의 수를 올린다(사용량 유무와 따로다).
+ * 답 없이 던진 호출은 부르지 않는다(calls에도 안 든다).
+ */
+export function countCallUsage(t: KindTally, usage: CallUsage | null, answeredId: string | null): void {
+  if (usage == null) {
+    t.untracked++;
+  } else {
+    t.tokens.input += usage.input;
+    t.tokens.cached += usage.cached;
+    t.tokens.cacheWrite += usage.cacheWrite;
+    t.tokens.output += usage.output;
+    t.tokens.reasoning += usage.reasoning;
+    t.toolUses.webSearch += usage.webSearch;
+  }
+  if (answeredId != null) t.answeredIds[answeredId] = (t.answeredIds[answeredId] ?? 0) + 1;
+}
+
+/** 이름별 수 두 맵의 합 — 새 객체(입력은 안 바뀐다). */
+function addCounts(a: Record<string, number>, b: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = { ...a };
+  for (const [k, n] of Object.entries(b)) out[k] = (out[k] ?? 0) + n;
+  return out;
+}
+
+/** 두 칸을 더한다 — 입력은 안 바꾸고 새 칸을 낸다(맵 · 중첩 칸도 사본). 한쪽이 없으면 빈 칸으로 본다. 칸이 늘면 emptyKindTally와 readKindTallies도 같이 고친다. */
+function addTally(a: KindTally | undefined, b: KindTally | undefined): KindTally {
+  const x = a ?? emptyKindTally();
+  const y = b ?? emptyKindTally();
+  return {
+    calls: x.calls + y.calls,
+    byModel: addCounts(x.byModel, y.byModel),
+    escalated: x.escalated + y.escalated,
+    fallbacks: x.fallbacks + y.fallbacks,
+    units: x.units + y.units,
+    unitsFailed: x.unitsFailed + y.unitsFailed,
+    unreadable: x.unreadable + y.unreadable,
+    tokens: {
+      input: x.tokens.input + y.tokens.input, cached: x.tokens.cached + y.tokens.cached, cacheWrite: x.tokens.cacheWrite + y.tokens.cacheWrite,
+      output: x.tokens.output + y.tokens.output, reasoning: x.tokens.reasoning + y.tokens.reasoning,
+    },
+    toolUses: { webSearch: x.toolUses.webSearch + y.toolUses.webSearch },
+    untracked: x.untracked + y.untracked,
+    answeredIds: addCounts(x.answeredIds, y.answeredIds),
+  };
+}
+
+/** 종류별 기록 둘을 더한다 — 같은 종류는 칸마다(byModel · answeredIds는 이름별로), 한쪽에만 있는 종류는 그대로. 입력을 바꾸지 않고 항상 새 객체를 낸다. 더하는 순서와 묶는 방식은 결과를 바꾸지 않는다. */
 export function mergeKindTallies(a?: KindTallies, b?: KindTallies): KindTallies {
   const out: KindTallies = {};
   for (const kind of CALL_KIND_IDS) {
@@ -68,9 +125,16 @@ export function kindCallsTotal(t?: KindTallies): number {
   return n;
 }
 
+/** 이름별 수 맵 읽기 — 숫자 칸만 남긴다. */
+function readCounts(v: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (isObject(v)) for (const [name, n] of Object.entries(v)) if (typeof n === "number" && Number.isFinite(n)) out[name] = n;
+  return out;
+}
+
 /**
- * DB jsonb(`job_runs.summary.kinds`)를 읽는다 — 종류 칸이 생기기 전 행에는 칸이 없고, 모양이 틀린 값(문자열 · 숫자가 아닌 칸)이 와도 기록이 죽지 않게 방어적으로 읽는다.
- * 모르는 종류 id는 버리고(id는 한 번 정하면 옮기지 않는다 — call-kind-ids.ts), 숫자가 아닌 칸은 0, byModel은 숫자 칸만 남긴다. 결과의 키는 종류 선언 순서다.
+ * DB jsonb(`job_runs.summary.kinds`)를 읽는다 — 종류 칸이 생기기 전 행에는 칸이 없고(사용량 칸도 그 뒤에 생겼다), 모양이 틀린 값(문자열 · 숫자가 아닌 칸)이 와도 기록이 죽지 않게 방어적으로 읽는다.
+ * 모르는 종류 id는 버리고(id는 한 번 정하면 옮기지 않는다 — call-kind-ids.ts), 숫자가 아닌 칸은 0, 이름별 수 맵(byModel · answeredIds)은 숫자 칸만 남긴다. 결과의 키는 종류 선언 순서다.
  */
 export function readKindTallies(v: unknown): KindTallies {
   const out: KindTallies = {};
@@ -78,10 +142,13 @@ export function readKindTallies(v: unknown): KindTallies {
   for (const kind of CALL_KIND_IDS) {
     const t = v[kind];
     if (!isObject(t)) continue;
-    const byModel: Record<string, number> = {};
-    if (isObject(t.byModel)) for (const [label, n] of Object.entries(t.byModel)) if (typeof n === "number" && Number.isFinite(n)) byModel[label] = n;
+    const tokens = isObject(t.tokens) ? t.tokens : {};
+    const toolUses = isObject(t.toolUses) ? t.toolUses : {};
     out[kind] = {
-      calls: num(t.calls), byModel, escalated: num(t.escalated), fallbacks: num(t.fallbacks), units: num(t.units), unitsFailed: num(t.unitsFailed), unreadable: num(t.unreadable),
+      calls: num(t.calls), byModel: readCounts(t.byModel), escalated: num(t.escalated), fallbacks: num(t.fallbacks), units: num(t.units), unitsFailed: num(t.unitsFailed), unreadable: num(t.unreadable),
+      tokens: { input: num(tokens.input), cached: num(tokens.cached), cacheWrite: num(tokens.cacheWrite), output: num(tokens.output), reasoning: num(tokens.reasoning) },
+      toolUses: { webSearch: num(toolUses.webSearch) },
+      untracked: num(t.untracked), answeredIds: readCounts(t.answeredIds),
     };
   }
   return out;

@@ -1,23 +1,27 @@
 import { describe, it, expect } from "vitest";
+import type { CallUsage, ExecResult } from "@/jobs/call-usage";
 import { runWithFallback } from "@/notes/llm-fallback";
 import { LimitError } from "@/notes/llm-limit";
 
 // 공급자 이중화 설계 §5 — 폴백은 "가용성" 사유(throw·빈 응답)만 본다. 응답 문자열의 내용(파싱
 // 성공 여부)은 출력 품질이지 가용성이 아니므로 폴백 사유가 아니다.
+// 호출 종류 설계 §8 — 실행이 돌려주는 것은 답 본문 + 사용량(ExecResult)이다. 빈 응답 판정은 본문(.text)으로 하고, 사용량 · 답한 모델 id는 **답한 쪽**의 것이 그대로 따라온다.
 const P = { label: "claude:cli-default" }, S = { label: "codex:gpt-6.2-astra" };
+const done = (text: string, usage: CallUsage | null = null, answeredId: string | null = null): ExecResult => ({ text, usage, answeredId });
+const USE: CallUsage = { input: 10, cached: 4, cacheWrite: 0, output: 3, reasoning: 1, webSearch: 0 };
 
 describe("llm-fallback/runWithFallback", () => {
   it("주 성공이면 보조를 부르지 않는다", () => {
     const calls: string[] = [];
-    const r = runWithFallback(P, S, (c) => { calls.push(c.label); return '{"ok":1}'; });
-    expect(r).toEqual({ text: '{"ok":1}', fellBack: false, used: P }); expect(calls).toEqual([P.label]);
+    const r = runWithFallback(P, S, (c) => { calls.push(c.label); return done('{"ok":1}'); });
+    expect(r).toEqual({ text: '{"ok":1}', usage: null, answeredId: null, fellBack: false, used: P }); expect(calls).toEqual([P.label]);
   });
   it("주 throw → 보조 1회 성공 → fellBack", () => {
-    const r = runWithFallback(P, S, (c) => { if (c === P) throw new Error("boom"); return "X"; });
-    expect(r).toEqual({ text: "X", fellBack: true, used: S });
+    const r = runWithFallback(P, S, (c) => { if (c === P) throw new Error("boom"); return done("X"); });
+    expect(r).toEqual({ text: "X", usage: null, answeredId: null, fellBack: true, used: S });
   });
   it("주 빈 응답(공백만)도 폴백 사유", () => {
-    expect(runWithFallback(P, S, (c) => (c === P ? "  \n" : "Y")).fellBack).toBe(true);
+    expect(runWithFallback(P, S, (c) => done(c === P ? "  \n" : "Y")).fellBack).toBe(true);
   });
   it("둘 다 throw → 주의 원 예외", () => {
     // Error 인스턴스 매처(문자열 매처는 던져진 값이 Error가 아니면 공허 통과 — 아래 '빈 응답' 케이스 주석과 같은 구멍).
@@ -29,15 +33,28 @@ describe("llm-fallback/runWithFallback", () => {
   // (예: 구현이 primaryError=null 그대로 던지면) 문자열 매처를 **공허하게 통과**시킨다. Error
   // 인스턴스 매처는 Error임과 message를 함께 보므로 그 구멍을 막는다.
   it("주 빈 응답 + 보조 throw → 주의 '빈 응답' 예외(보조 예외는 새지 않는다)", () => {
-    const run = () => runWithFallback(P, S, (c) => { if (c === P) return " "; throw new Error("secondary-err"); });
+    const run = () => runWithFallback(P, S, (c) => { if (c === P) return done(" "); throw new Error("secondary-err"); });
     expect(run).toThrow(new Error("빈 응답"));
   });
   it("보조 없음(폴백 off) → 주 예외 그대로·빈 응답은 그대로 반환", () => {
     expect(() => runWithFallback(P, null, () => { throw new Error("only"); })).toThrow("only");
-    expect(runWithFallback(P, null, () => "").text).toBe("");
+    expect(runWithFallback(P, null, () => done("")).text).toBe("");
   });
   it("문자열이 돌아오면 내용을 해석하지 않는다(파싱 실패는 폴백 사유가 아니다)", () => {
-    expect(runWithFallback(P, S, (c) => (c === P ? "not json" : "json")).used).toBe(P);
+    expect(runWithFallback(P, S, (c) => done(c === P ? "not json" : "json")).used).toBe(P);
+  });
+
+  // 사용량 · 답한 모델 id는 본문과 한 덩어리다 — 폴백이 답했으면 보조의 것이고, 답하지 못한 주의 것은 어디에도 남지 않는다(센 값은 답이 온 호출만 — kind-tally.ts).
+  it("사용량 · 답한 모델 id는 답한 쪽의 것이다 — 주가 답하면 주 · 폴백이 답하면 보조", () => {
+    const first = runWithFallback(P, S, (c) => (c === P ? done("A", USE, "claude-sonnet-5-5") : done("B", { ...USE, input: 99 })));
+    expect(first).toEqual({ text: "A", usage: USE, answeredId: "claude-sonnet-5-5", fellBack: false, used: P });
+    const empty = runWithFallback(P, S, (c) => (c === P ? done("  ", USE, "claude-sonnet-5-5") : done("B", { ...USE, input: 99 })));
+    expect(empty).toEqual({ text: "B", usage: { ...USE, input: 99 }, answeredId: null, fellBack: true, used: S });
+    const threw = runWithFallback(P, S, (c) => { if (c === P) throw new Error("boom"); return done("B", null); });
+    expect(threw).toMatchObject({ usage: null, fellBack: true });
+  });
+  it("폴백 off + 빈 응답은 사용량까지 그대로 돌려준다(주의 동작 그대로)", () => {
+    expect(runWithFallback(P, null, () => done("", USE))).toEqual({ text: "", usage: USE, answeredId: null, fellBack: false, used: P });
   });
 
   /**
@@ -50,8 +67,8 @@ describe("llm-fallback/runWithFallback", () => {
   const limit = (p: "claude" | "codex") => new LimitError(p, null, "usage limit");
 
   it("주 한도 → 보조 성공이면 그냥 폴백(일시정지 아님 — 보조가 답했다)", () => {
-    const r = runWithFallback(P, S, (c) => { if (c === P) throw limit("claude"); return "X"; });
-    expect(r).toEqual({ text: "X", fellBack: true, used: S });
+    const r = runWithFallback(P, S, (c) => { if (c === P) throw limit("claude"); return done("X"); });
+    expect(r).toEqual({ text: "X", usage: null, answeredId: null, fellBack: true, used: S });
   });
 
   it("주 한도 → 보조도 한도면 **보조의 LimitError**가 올라간다(둘 다 한도 → 일시정지)", () => {

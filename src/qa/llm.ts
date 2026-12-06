@@ -8,7 +8,8 @@
  * 종류를 모르는 PolicyCall(runners/types.ts)로 그 정책 하나를 직접 부른다 · 공급자 정지는 데몬과 같은 routeProvider/routedPolicy
  * (둘 다 정지면 즉시 오류 — 사용자가 /status/jobs [재개]) · 한도 관찰은 pauseProvider로 정책 표에 적어 데몬도 그 공급자를
  * 피한다 · system 지시는 프롬프트 앞에 붙인다(codex exec는 system 칸이 없다 — 두 CLI를 한 모양으로) · 웹 호출은 데몬 메모리의
- * 시간당 링·일일 총량에 잡히지 않는다(의식적 — 사람이 누르는 단발 호출이라 예산 노브 밖).
+ * 시간당 링·일일 총량에 잡히지 않는다(의식적 — 사람이 누르는 단발 호출이라 예산 노브 밖) · 답은 `.text`만 쓴다 — 호출이 실어 온 사용량(usage · answeredId)은
+ * 읽지 않는다(종류별 기록의 토큰 · 웹 검색 수는 잡의 호출만 센다 — 웹 질문은 종류 열네 개에 들지 않는다 · 호출 종류 설계 §8).
  */
 import type { Db } from "@/db/client";
 import { loadLlmPolicy, pauseProvider, globalCallPolicy, type EffectiveJobPolicy } from "@/jobs/policy";

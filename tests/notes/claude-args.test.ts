@@ -8,7 +8,7 @@
 // 것은 unwrapClaudeJson의 몫이다. 이 옵션은 조건부가 아니다: 조건부면 어떤 회차는 봉투가 오고
 // 어떤 회차는 안 와서 파서가 두 형식을 늘 견뎌야 한다.
 import { describe, it, expect } from "vitest";
-import { buildClaudeArgs, unwrapClaudeJson, CLAUDE_JOB_SETTINGS } from "@/notes/claude-args";
+import { buildClaudeArgs, parseClaudeEnvelope, unwrapClaudeJson, CLAUDE_JOB_SETTINGS } from "@/notes/claude-args";
 
 // ⚠ 2026-12-04(사용자 "불필요한 툴 설명이나 지시문이나 들어갈 필요 없는 토큰들 있는지도 확인해주고"): 잡 호출은 덧붙는 맥락을
 // 싣지 않는다 — MCP 서버(--strict-mcp-config에 --mcp-config 없음 = 하나도 안 띄움) · 스킬 · 세션 기록 · 허용하지 않은 기본 도구.
@@ -135,5 +135,23 @@ describe("unwrapClaudeJson", () => {
       .toEqual({ text: "본문", isError: false, apiErrorStatus: null });
     expect(unwrapClaudeJson(JSON.stringify({ is_error: true })))
       .toEqual({ text: "", isError: true, apiErrorStatus: null });
+  });
+});
+
+/**
+ * 봉투 판정은 한 자리다(2026-12-06 · 호출 종류 설계 §8) — 본문 · 오류 신호를 푸는 unwrapClaudeJson과 사용량 · 답한 모델을 읽는 parseClaudeUsage(jobs/call-usage.ts)가 같은 판정을 쓴다.
+ * 두 곳이 따로 "이 JSON이 봉투인가"를 정하면 한쪽만 답 JSON을 봉투로 읽는다 — 이 리포의 LLM 답은 전부 JSON 객체이고 일부는 `usage` 키를 가진다(저자 · 기관 절 usage).
+ */
+describe("parseClaudeEnvelope", () => {
+  it("봉투 키(result · is_error · api_error_status) 중 하나라도 있는 JSON 객체만 봉투다 — 그 객체를 그대로 준다", () => {
+    expect(parseClaudeEnvelope(JSON.stringify({ result: "본문", usage: { input_tokens: 1 } }))).toEqual({ result: "본문", usage: { input_tokens: 1 } });
+    expect(parseClaudeEnvelope(JSON.stringify({ is_error: true }))).toEqual({ is_error: true });
+    expect(parseClaudeEnvelope(JSON.stringify({ api_error_status: 429 }))).toEqual({ api_error_status: 429 });
+  });
+
+  it("JSON이 아니거나 · 객체가 아니거나 · 봉투 키가 없으면 null — 노트 JSON 같은 답을 봉투로 착각하지 않는다", () => {
+    for (const raw of ["## 노트\n본문", "", "[1,2]", '"그냥 문자열"', "7", "null", '{"summary":"한 줄","usage":{"input_tokens":5,"output_tokens":5}}']) {
+      expect(parseClaudeEnvelope(raw), raw).toBeNull();
+    }
   });
 });

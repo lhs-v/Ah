@@ -14,6 +14,7 @@
  * 시각은 `usage limit reached|<epoch>` 꼴에서만. **보수적 판정**이 그쪽의 규율이고 여기도 같다.
  */
 import type { LlmProvider } from "@/db/schema";
+import { parseCodexEvents } from "@/jobs/call-usage";
 import { unwrapClaudeJson } from "./claude-args";
 
 /** 한도 사유로 읽을 본문 어휘(실측 표기 — claude·codex 양쪽). 소문자 비교라 표기 흔들림에 견딘다.
@@ -95,15 +96,16 @@ export function execErrorParts(e: unknown): { stdout: string; stderr: string; ex
 }
 
 /**
- * **성공 경로**의 입구(§8.1). 호출이 예외 없이 끝났을 때의 원시 stdout을 다음 파서용 텍스트로 바꾼다.
+ * **성공 경로**의 입구(§8.1). 호출이 예외 없이 끝났을 때의 응답을 다음 파서용 텍스트로 바꾼다.
  *
- * claude: 봉투를 풀고, 봉투가 스스로 "오류"라고 말할 때만(`is_error` ∨ `api_error_status`) 사유를
+ * claude: 원시 stdout의 봉투를 풀고, 봉투가 스스로 "오류"라고 말할 때만(`is_error` ∨ `api_error_status`) 사유를
  * 가른다 — 이것이 §8.5를 지키는 게이트다. 봉투가 조용하면 본문을 **읽지 않고** 통과시킨다.
- * codex: 봉투가 없으니 그대로 통과(codex의 실패는 종료 코드로 오고 그건 예외 경로다).
+ * codex: 봉투가 없으니 그대로 통과(codex의 실패는 종료 코드로 오고 그건 예외 경로다). 넘기는 것은 stdout이 아니라 **답 글**이다 — stdout은 `--json` 사건 줄이라
+ * 답은 `-o` 파일에서 읽는다(llm-exec.ts execCommand).
  */
-export function readProviderOutput(provider: LlmProvider, stdout: string): string {
-  if (provider !== "claude") return stdout;
-  const env = unwrapClaudeJson(stdout);
+export function readProviderOutput(provider: LlmProvider, raw: string): string {
+  if (provider !== "claude") return raw;
+  const env = unwrapClaudeJson(raw);
   if (!env.isError && env.apiErrorStatus == null) return env.text;
   const message = (env.text || "claude 봉투가 is_error를 표시했다(본문 없음)").trim().slice(-300);
   const verdict = classifyProviderFailure({
@@ -119,15 +121,19 @@ export function readProviderOutput(provider: LlmProvider, stdout: string): strin
  * claude면 stdout에 봉투가 실려 오는 일이 있어 먼저 풀어 `api_error_status`를 건진다.
  * 한도가 아니면 null — 호출자가 **원 예외를 그대로** 다시 던진다(사유를 갈아치우면 stack이 사라진다).
  * 메시지는 **뒤** 300자: codex는 결정적 `Error:` 줄 앞에 배너를 먼저 찍는다(primaryFailureReason 실측).
+ *
+ * ⚠ codex의 stdout은 `--json` 사건 줄이다(호출 종류 설계 §8) — 모델의 답(agent_message)이 그대로 실려 있다. 답에 "rate limit"이 들어 있다고 한도로 읽으면 시간 초과 같은 다른 실패가
+ * 한도로 둔갑해 러너가 멀쩡한 백로그를 세운다(위 §8.5와 같은 규율). 그래서 codex는 stderr와 **오류 사건(`error` · `turn.failed`)의 글만** 판정 재료로 삼는다.
  */
 export function limitFromExecError(provider: LlmProvider, e: unknown): LimitError | null {
   const parts = execErrorParts(e);
   const env = provider === "claude" ? unwrapClaudeJson(parts.stdout) : null;
+  const stdout = provider === "codex" ? parseCodexEvents(parts.stdout).errors.join("\n") : parts.stdout;
   const verdict = classifyProviderFailure({
-    stdout: parts.stdout, stderr: parts.stderr, exitCode: parts.exitCode,
+    stdout, stderr: parts.stderr, exitCode: parts.exitCode,
     apiErrorStatus: env?.apiErrorStatus ?? null, isError: env?.isError ?? false,
   });
   if (verdict.kind !== "limit") return null;
-  const raw = env?.text || parts.stderr || parts.stdout || (e instanceof Error ? e.message : String(e));
+  const raw = env?.text || parts.stderr || stdout || (e instanceof Error ? e.message : String(e));
   return new LimitError(provider, verdict.resetAt, raw.trim().slice(-300));
 }

@@ -42,7 +42,7 @@ const RUN: LlmRunEnv = { cwd: "/x", isWin: false, codexExecutable: "/bin/codex",
 /** 실제 createLlmCaller + exec 목 — 명령 라벨("codex:gpt-6.1-terra")로 실제로 부른 칸을 본다. */
 function realCaller() {
   const labels: string[] = [];
-  const caller = createLlmCaller({ exec: (cmd) => { labels.push(cmd.label); return "A"; }, run: RUN, log: () => {}, onLimit: () => {} });
+  const caller = createLlmCaller({ exec: (cmd) => { labels.push(cmd.label); return { text: "A", usage: null, answeredId: null }; }, run: RUN, log: () => {}, onLimit: () => {} });
   return { caller, labels };
 }
 

@@ -8,6 +8,7 @@ import { describe, it, expect } from "vitest";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { jobRuns } from "@/db/schema";
+import type { CallUsage } from "@/jobs/call-usage";
 import type { CallKindId } from "@/jobs/call-kind-ids";
 import { JOB_IDS, type JobId } from "@/jobs/ids";
 import { kindCallsTotal, readKindTallies } from "@/jobs/kind-tally";
@@ -20,7 +21,7 @@ import {
   recordUnitStart, recordUnitEnd, openRound, closeRound, bucketStart, bucketStatus, llmCallsOf, todayLlmCalls,
   BUCKET_MS, type LimitHit,
 } from "@/jobs/run-record";
-import { escalating, reply, scriptedLlm } from "./runners/ctx-fixture";
+import { escalating, noUsage, reply, scriptedLlm } from "./runners/ctx-fixture";
 
 const T = (hhmm: string) => new Date(`2026-09-23T${hhmm}:00Z`);
 const unit = (over: Partial<UnitResult> = {}): UnitResult => ({ status: "ok", unitId: "p1", counters: {}, ...over });
@@ -356,7 +357,7 @@ describe("종류별 기록 — summary.kinds(호출 종류 설계 §6)", () => {
     expect(row).toMatchObject({ unitCount: 2, status: "partial" });
     const kinds = kindsOf(row);
     expect(kinds["author-identity"]).toEqual({
-      calls: 2, byModel: { "codex:gpt-6.1-terra": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0,
+      calls: 2, byModel: { "codex:gpt-6.1-terra": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0, ...noUsage(),
     });
     expect(kinds["author-affiliation"]).toMatchObject({ calls: 1, byModel: { "claude:opus": 1 }, units: 1, unitsFailed: 1 });
     expect(Object.keys(kinds)).toEqual(["author-identity", "author-affiliation"]);
@@ -381,10 +382,30 @@ describe("종류별 기록 — summary.kinds(호출 종류 설계 §6)", () => {
     expect(kindCallsTotal(kindsOf(row))).toBe(llmCallsOf(row.summary));
     expect(kindsOf(row)).toEqual({
       "venue-place": {
-        calls: 3, byModel: { "codex:gpt-6.1-terra": 1, "codex:gpt-6.2-astra": 1, "claude:sonnet": 1 }, escalated: 1, fallbacks: 0, units: 2, unitsFailed: 0, unreadable: 0,
+        calls: 3, byModel: { "codex:gpt-6.1-terra": 1, "codex:gpt-6.2-astra": 1, "claude:sonnet": 1 }, escalated: 1, fallbacks: 0, units: 2, unitsFailed: 0, unreadable: 0, ...noUsage(),
       },
-      "venue-year": { calls: 1, byModel: { "codex:gpt-6.2-sol": 1 }, escalated: 0, fallbacks: 1, units: 2, unitsFailed: 1, unreadable: 0 }, // 호출이 답 없이 죽은 실패 단위도 그 종류의 단위·실패로 센다
+      "venue-year": { calls: 1, byModel: { "codex:gpt-6.2-sol": 1 }, escalated: 0, fallbacks: 1, units: 2, unitsFailed: 1, unreadable: 0, ...noUsage() }, // 호출이 답 없이 죽은 실패 단위도 그 종류의 단위·실패로 센다
     });
+  });
+
+  // 사용량(호출 종류 설계 §8)은 60분 묶음 행의 종류별 칸에 합만 더한다 — 단위마다 낸 수가 JSON 왕복을 거쳐도 칸마다 더해지고, 못 센 호출(untracked)은 지어낸 0이 아니다.
+  it("사용량도 묶음에 쌓인다 — 토큰 · 웹 검색 · 못 센 호출 · 답한 모델 id가 단위마다 더해지고 저장된 모양이 읽은 모양 그대로다", async () => {
+    const db = await createTestDb();
+    const usage = (over: Partial<CallUsage> = {}): CallUsage => ({ input: 1000, cached: 700, cacheWrite: 30, output: 50, reasoning: 20, webSearch: 2, ...over });
+    const a = await tracked([reply("a", { usage: usage(), answeredId: "claude-sonnet-5-5" })], async (t) => { await t.call("author-identity", "p"); });
+    const b = await tracked([reply("b", { usage: null, answeredId: "claude-sonnet-5-5" }), reply("c", { usage: usage({ input: 5, cached: 1, cacheWrite: 0, output: 2, reasoning: 0, webSearch: 0 }) })],
+      async (t) => { await t.call("author-identity", "p"); await t.call("author-identity", "p"); });
+    await recordOne(db, "verify.author", unit({ unitId: "author/a1", ...a }), T("03:00"));
+    await recordOne(db, "verify.author", unit({ unitId: "author/a2", ...b }), T("03:10"));
+
+    const [row] = await rowsOf(db, "verify.author");
+    const k = kindsOf(row)["author-identity"]!;
+    expect(k).toMatchObject({ calls: 3, units: 2, untracked: 1 });
+    expect(k.tokens).toEqual({ input: 1005, cached: 701, cacheWrite: 30, output: 52, reasoning: 20 });
+    expect(k.toolUses).toEqual({ webSearch: 2 });
+    expect(k.answeredIds).toEqual({ "claude-sonnet-5-5": 2 });
+    expect(row.summary.kinds).toEqual(kindsOf(row)); // 저장된 모양이 읽은 모양 그대로(JSON 왕복)
+    expect(kindCallsTotal(kindsOf(row))).toBe(llmCallsOf(row.summary));
   });
 
   it("kinds를 싣지 않은 단위(호출이 없었던 단위)는 앞 칸을 지우지 않고 · 어느 단위도 안 실었으면 칸을 만들지 않는다 · 빈 kinds도 칸을 만들지 않는다", async () => {
@@ -452,7 +473,7 @@ describe("종류별 기록 — summary.kinds(호출 종류 설계 §6)", () => {
     const [row] = await rowsOf(db, "verify.author");
     expect(row).toMatchObject({ status: "ok", unitCount: 3, summary: { unitsOk: 3, unitsFailed: 0 } });
     expect(kindsOf(row)["author-identity"]).toEqual({
-      calls: 3, byModel: { "claude:sonnet": 3 }, escalated: 0, fallbacks: 0, units: 3, unitsFailed: 0, unreadable: 2,
+      calls: 3, byModel: { "claude:sonnet": 3 }, escalated: 0, fallbacks: 0, units: 3, unitsFailed: 0, unreadable: 2, ...noUsage(),
     });
   });
 
@@ -476,15 +497,15 @@ describe("종류별 기록 — summary.kinds(호출 종류 설계 §6)", () => {
     };
     const curate = await run("curate", { status: "ok", unitCount: 2, counters: { calls: 2, ...ok.counters }, kinds: ok.kinds });
     expect(curate.summary).toMatchObject({ calls: 2, llmClaude: 2 });
-    expect(kindsOf(curate)).toEqual({ curate: { calls: 2, byModel: { "claude:sonnet": 1, "claude:opus": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0 } });
+    expect(kindsOf(curate)).toEqual({ curate: { calls: 2, byModel: { "claude:sonnet": 1, "claude:opus": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0, ...noUsage() } });
     expect(kindCallsTotal(kindsOf(curate))).toBe(llmCallsOf(curate.summary));
 
     const aff = await run("affiliations", { status: "blocked", unitCount: 1, counters: limited.counters, provider: "claude", kinds: limited.kinds }, { provider: "claude", resetAt: null });
     expect(aff.summary).toMatchObject({ blockedReason: "limit:claude", llmClaude: 1 });
-    expect(kindsOf(aff)).toEqual({ "first-page": { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0 } });
+    expect(kindsOf(aff)).toEqual({ "first-page": { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0, ...noUsage() } });
 
     const rec = await run("recommend", { status: "failed", unitCount: 0, counters: failed.counters, error: "고장", kinds: failed.kinds });
-    expect(kindsOf(rec)).toEqual({ "recommend-approach": { calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 1, unreadable: 0 } });
+    expect(kindsOf(rec)).toEqual({ "recommend-approach": { calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 1, unreadable: 0, ...noUsage() } });
 
     const none = await run("spotlight", { status: "ok", unitCount: 1, counters: { collected: 3 } });
     const empty = await run("cwc", { status: "ok", unitCount: 1, counters: { done: 1 }, kinds: {} });

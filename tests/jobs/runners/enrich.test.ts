@@ -15,14 +15,14 @@ import { kindCallsTotal } from "@/jobs/kind-tally";
 import { llmCallsOf } from "@/jobs/run-record";
 import { enrichRunners } from "@/jobs/runners/enrich";
 import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
-import { escalating, mkCtx, reply, scriptedLlm } from "./ctx-fixture";
+import { escalating, mkCtx, noUsage, reply, scriptedLlm } from "./ctx-fixture";
 
 let db: TestDb;
 beforeEach(async () => { db = await createTestDb(); clearUnitCooldowns(); });
 
 /** 종류별 기록(호출 종류 설계 §6)의 한 칸 — 한 단위가 절 보강 종류를 물었으니 units 1. */
 const tally = (over: Partial<Record<"calls" | "escalated" | "fallbacks" | "units" | "unitsFailed" | "unreadable", number>> & { byModel?: Record<string, number> } = {}) =>
-  ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0, ...over });
+  ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0, ...noUsage(), ...over });
 
 /** 개념 1종 + 노트 있는 논문 1편(재료 = 링크 ∧ 노트 — enrich-targets linkedEntities 도크). filled = 네 절을 다 채운 개념(빈 칸 없음 —
  *  못 읽은 답이 종전처럼 빈손 착지하는 경우 · 2026-12-02부터 빈 칸이 있으면 못 읽은 답은 기록하지 않는다). */
@@ -185,7 +185,7 @@ describe("enrich 잡 — 빈 칸을 비운 답", () => {
     await seedConcept("softmax");
     const r = await enrichRunners.runOne!(mkCtx(db, "enrich", { callLlm: scriptedLlm(reply("JSON이 아님")).fn }));
     expect(r).toMatchObject({ status: "ok", counters: { doneD: 0, dUnanswered: 1 } });
-    expect(r.kinds).toEqual({ "concept-sections": { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 1 } });
+    expect(r.kinds).toEqual({ "concept-sections": { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 1, ...noUsage() } });
 
     clearUnitCooldowns();
     const read = await enrichRunners.runOne!(mkCtx(db, "enrich", { callLlm: scriptedLlm(reply(ALL_NO_CHANGE)).fn, manual: true }));

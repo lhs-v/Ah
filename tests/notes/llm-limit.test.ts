@@ -180,6 +180,40 @@ describe("llm-limit/execErrorParts · limitFromExecError", () => {
     expect(limitFromExecError("codex", new Error("timeout"))).toBeNull();
   });
 
+  // codex는 `--json`으로 불러 stdout이 사건 줄이다(설계 §8) — 거기에는 모델의 답이 그대로 실린다. 판정 재료는 stderr와 오류 사건(error · turn.failed)의 글뿐이다.
+  describe("codex 예외의 stdout은 사건 줄이다 — 답 글은 판정 재료가 아니다", () => {
+    const ev = (type: string, rest: Record<string, unknown> = {}) => JSON.stringify({ type, ...rest });
+    const answer = (text: string) => ev("item.completed", { item: { id: "m", type: "agent_message", text } });
+
+    it("답 글에 한도 낱말이 있어도 한도가 아니다(시간 초과 같은 다른 실패가 한도로 둔갑하지 않는다)", () => {
+      for (const kw of LIMIT_KEYWORDS) {
+        expect(limitFromExecError("codex", execError({ stdout: answer(`이 문서는 ${kw}를 요약한다`), stderr: "timed out", status: 1 })), kw).toBeNull();
+      }
+    });
+
+    it("error · turn.failed 사건의 글은 한도로 읽는다 — 사유는 그 글이다", () => {
+      const viaError = limitFromExecError("codex", execError({ stdout: [answer("답"), ev("error", { message: "You've hit your usage limit. Try again later." })].join("\n"), status: 1 }));
+      expect(viaError).toBeInstanceOf(LimitError);
+      expect(viaError?.provider).toBe("codex");
+      expect(viaError?.message).toContain("usage limit");
+      const viaFailed = limitFromExecError("codex", execError({ stdout: ev("turn.failed", { error: { message: "Too many requests" } }), status: 1 }));
+      expect(viaFailed).toBeInstanceOf(LimitError);
+      expect(viaFailed?.message).toContain("Too many requests");
+    });
+
+    it("재설정 시각은 오류 글에서만 읽는다 · stderr는 그대로 본다", () => {
+      const limit = limitFromExecError("codex", execError({ stdout: ev("error", { message: "usage limit reached|1788310000" }), status: 1 }));
+      expect(limit?.resetAt).toEqual(new Date(1788310000 * 1000));
+      expect(limitFromExecError("codex", execError({ stdout: answer("답"), stderr: "Error: usage limit reached|1788310000", status: 1 }))?.resetAt).toEqual(new Date(1788310000 * 1000));
+      expect(limitFromExecError("codex", execError({ stdout: answer("usage limit reached|1788310000"), stderr: "timed out", status: 1 }))).toBeNull();
+    });
+
+    it("사건 줄이 아닌 stdout(깨진 줄 · 배너)은 판정 재료가 아니다 — claude의 stdout 판정은 그대로", () => {
+      expect(limitFromExecError("codex", execError({ stdout: "usage limit\n{깨진", status: 1 }))).toBeNull();
+      expect(limitFromExecError("claude", execError({ stdout: "usage limit", status: 1 }))).toBeInstanceOf(LimitError);
+    });
+  });
+
   it("사유 문자열은 뒤 300자 — codex는 결정적 줄 앞에 배너를 먼저 찍는다(primaryFailureReason과 같은 규율)", () => {
     const limit = limitFromExecError("codex", execError({ stderr: `${"배너 ".repeat(200)}Error: usage limit`, status: 1 }));
     expect(limit?.message.length).toBeLessThanOrEqual(300);

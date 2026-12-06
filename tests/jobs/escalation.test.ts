@@ -41,7 +41,7 @@ describe("① 정책 — 다시 물을 칸(escalation)", () => {
 const RUN: LlmRunEnv = { cwd: "/x", isWin: false, codexExecutable: "/bin/codex", env: { HOME: "/u" } as unknown as NodeJS.ProcessEnv, outputFile: () => "/tmp/o.md" };
 function harness() {
   const calls: string[] = [];
-  const caller = createLlmCaller({ exec: (cmd) => { calls.push(cmd.label); return "A"; }, run: RUN, log: () => {}, onLimit: () => {} });
+  const caller = createLlmCaller({ exec: (cmd) => { calls.push(cmd.label); return { text: "A", usage: null, answeredId: null }; }, run: RUN, log: () => {}, onLimit: () => {} });
   return { caller, calls };
 }
 const pol = (over: Partial<EffectiveJobPolicy> = {}): EffectiveJobPolicy =>

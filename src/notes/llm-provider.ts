@@ -1,7 +1,7 @@
 /**
  * LLM 공급자 명령 조립(공급자 이중화 설계 §4) — DB·프로세스 접근 없는 순수 함수. 러너(scripts/note-run.ts)가
  * 이 조립을 받아 execFileSync 한다. claude 쪽은 buildClaudeArgs 그대로(바이트 동일 — 기존 claude-args 테스트가 핀),
- * codex 쪽은 실측한 플래그 순서(전역 플래그 → exec) 그대로다. allowedTools의 "WebSearch"는 공급자 중립 어휘로 두고
+ * codex 쪽은 실측한 플래그 순서(전역 플래그 → exec → `--json`) 그대로다. allowedTools의 "WebSearch"는 공급자 중립 어휘로 두고
  * 여기서 codex `--search`로 번역한다(검증기·ENRICH_ALLOWED_TOOLS 무변).
  */
 import { CODEX_DEFAULT_MODEL, type LlmProvider } from "@/db/schema";
@@ -29,8 +29,9 @@ export type ProviderCommand = {
   /** 어느 공급자의 명령인가 — 러너가 응답을 **어떻게 읽을지**(claude 봉투 풀기) 정하는 값(§8.1).
    *  label 문자열을 파싱해 알아내지 않는다(라벨 형식이 바뀌면 조용히 틀린다). */
   provider: LlmProvider;
-  /** 응답을 어디서 읽는가. codex는 stdout이 비면 `-o` 파일을 본다(실측 — 버전에 따라 한쪽만 찬다). */
-  output: { via: "stdout" } | { via: "stdout-or-file"; path: string };
+  /** 응답을 어디서 읽는가(llm-exec execCommand가 이 값으로 정한다). claude = stdout의 봉투(`--output-format json` — 본문 · 사용량 · 답한 모델이 한 봉투에 있다).
+   *  codex = **답은 늘 `-o` 파일**이고 stdout은 `--json` 사건 줄(사용량 · 웹 검색 · 오류)이다 — 파일이 비었을 때만 사건 줄의 마지막 agent_message를 답으로 쓴다(호출 종류 설계 §8). */
+  output: { via: "stdout" } | { via: "file-with-events"; path: string };
   label: string;
   env?: Record<string, string>;
   /** 어디서 띄우는가(실행 llm-exec execFileSync cwd · codex는 -C로도 받는다). 2026-12-04부터 저장소 밖 빈 작업 폴더 —
@@ -100,8 +101,10 @@ export function buildProviderCommand(
   const search = o.allowedTools?.includes("WebSearch") ? ["--search"] : [];
   // `-c key="value"`는 한 토큰이 아니라 `-c` + `key="value"` 두 토큰이다(값 안에 공백이 없어야 셸 경유에도 안전).
   const effort = o.effort ? ["-c", `model_reasoning_effort="${o.effort}"`] : [];
+  // `--json`은 stdout을 사건 줄로 바꾼다 — 토큰 · 웹 검색 수를 거기서 센다(jobs/call-usage.ts parseCodexEvents · 호출 종류 설계 §8). 답은 그대로 `-o` 파일에서 받는다.
+  // `exec`의 하위 플래그라 전역 플래그와 달리 `exec` 바로 뒤에 둔다(시험 실행기 tools/run.cjs가 같은 자리로 쟀다).
   const args = [
-    "--ask-for-approval", "never", ...search, "exec", "-",
+    "--ask-for-approval", "never", ...search, "exec", "--json", "-",
     "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
     "--sandbox", "read-only",
     ...CODEX_DISABLED_FEATURES.filter((f) => o.codexFeatures == null || o.codexFeatures.has(f)).flatMap((f) => ["--disable", f]),
@@ -121,7 +124,7 @@ export function buildProviderCommand(
     file: o.codexExecutable,
     args,
     prompt: `${CODEX_PROMPT_PREFIX}\n\n${prompt}`,
-    output: { via: "stdout-or-file", path: o.outputFile },
+    output: { via: "file-with-events", path: o.outputFile },
     label,
     env: home ? { CODEX_HOME: home } : undefined,
     cwd: o.cwd,

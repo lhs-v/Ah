@@ -6,6 +6,7 @@
  * (llmClaude·llmCodex·llmFallbacks)은 기존 요약 칸 그대로라 이력 요약(summarizeRun)이 어휘를 새로 배울 필요가 없다.
  * 도장(stamp)은 **마지막으로 답한** 공급자·모델이다(설계 §1 — 폴백이 답해도 주 공급자 라벨이 남던 오류).
  * 종류별 기록(kinds — 설계 §6)도 같은 자리에서 센다: 호출이 답한 자리 하나에서 공급자별 호출 수와 종류별 칸을 같이 올리므로 종류별 calls의 합이 llmClaude + llmCodex와 어긋나지 않는다.
+ * 호출이 실어 온 사용량(토큰 · 웹 검색 수 · 답한 모델 id — 설계 §8)도 그 자리에서 더한다(kind-tally.ts countCallUsage) — 값(달러)은 계산하지 않는다.
  *
  * provenance(replyLabel·replyModel·replyEffort)와 호출 집계(trackLlm·LlmCounters)는 **리포 한 벌**이다 —
  * 공급자 호출 모듈(jobs/llm-call.ts)·수확 러너·데몬은 이것을 import하고 같은 일을 하는 함수를 따로 두지
@@ -16,7 +17,7 @@ import { CLI_DEFAULT } from "@/notes/claude-args";
 import { providerLabel } from "@/notes/llm-provider";
 import { ProviderPausedError, type LimitError } from "@/notes/llm-limit";
 import { CALL_KIND_IDS, type CallKindId } from "@/jobs/call-kind-ids";
-import type { KindTallies, KindTally } from "@/jobs/kind-tally";
+import { countCallUsage, emptyKindTally, type KindTallies, type KindTally } from "@/jobs/kind-tally";
 import type { JobCtx, LlmReply, RoundResult, UnitResult } from "./types";
 
 /** llmEscalated = 큰 모델로 다시 물은 수(callStrong — 2026-11-26). llmClaude+llmCodex의 부분집합(폴백처럼)이고, 0이면 싣지 않는다(요약 칸은 0을 안 싣는다 —
@@ -68,7 +69,8 @@ export type LlmTracker = {
   markUnreadable(kind: CallKindId, n?: number): void;
   /**
    * 이 추적기(= 단위 하나 · 또는 회차 하나)의 종류별 기록(호출 종류 설계 §6) — 단위 결과의 `kinds` 칸. **물은** 종류마다 한 칸: 그 종류로 답이 온 호출 수(calls) · 답한 공급자:모델별 수(byModel) ·
-   * 큰 모델로 다시(escalated) · 폴백이 답한 수(fallbacks) · 못 읽은 답(unreadable — markUnreadable)에, 이 단위가 그 종류의 단위 1이라는 것(units 1)을 더하고, outcome이 failed면 실패 1(unitsFailed)을
+   * 큰 모델로 다시(escalated) · 폴백이 답한 수(fallbacks) · 못 읽은 답(unreadable — markUnreadable) · 답이 실어 온 사용량(tokens · toolUses — 못 낸 호출은 untracked · 실제로 답한 모델 id별 수 answeredIds)에,
+   * 이 단위가 그 종류의 단위 1이라는 것(units 1)을 더하고, outcome이 failed면 실패 1(unitsFailed)을
    * **마지막으로 물은 종류**에만 더해 돌려준다(그 단위가 실패했을 때 돌던 종류 — 앞서 끝난 종류는 단위 1 · 실패 0). 호출 하나를 이 칸들과 counters가 같은 자리에서 세므로 종류별 calls의
    * 합 = llmClaude + llmCodex다. 답 없이 끝난 호출(한도 · 이미 정지 중이라 안 부른 막힘 · 실행 오류)은 calls에 안 들지만 그 종류를 물은 단위는 센다. 종류를 하나도 안 물었으면 빈 객체.
    * 부를 때마다 새 사본이다.
@@ -87,7 +89,7 @@ export function trackLlm(ctx: Pick<JobCtx, "callLlm" | "callPolicies">): LlmTrac
   const tallyOf = (kind: CallKindId): KindTally => {
     let tally = asked.get(kind);
     if (tally == null) {
-      tally = { calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 0, unitsFailed: 0, unreadable: 0 };
+      tally = emptyKindTally();
       asked.set(kind, tally);
     }
     return tally;
@@ -102,6 +104,7 @@ export function trackLlm(ctx: Pick<JobCtx, "callLlm" | "callPolicies">): LlmTrac
     tally.calls++;
     const label = replyLabel(r);
     tally.byModel[label] = (tally.byModel[label] ?? 0) + 1;
+    countCallUsage(tally, r.usage, r.answeredId); // 사용량도 같은 자리 — 답이 온 호출만 더한다(못 낸 호출은 untracked · 지어내지 않는다)
     if (r.fellBack) { counts.llmFallbacks++; tally.fallbacks++; }
     if (strong) { escalated++; tally.escalated++; }
     return r;
@@ -121,7 +124,10 @@ export function trackLlm(ctx: Pick<JobCtx, "callLlm" | "callPolicies">): LlmTrac
       const out: KindTallies = {};
       for (const kind of CALL_KIND_IDS) {
         const t = asked.get(kind);
-        if (t != null) out[kind] = { ...t, byModel: { ...t.byModel }, units: 1, unitsFailed: outcome === "failed" && kind === lastAsked ? 1 : 0 };
+        if (t != null) out[kind] = {
+          ...t, byModel: { ...t.byModel }, tokens: { ...t.tokens }, toolUses: { ...t.toolUses }, answeredIds: { ...t.answeredIds },
+          units: 1, unitsFailed: outcome === "failed" && kind === lastAsked ? 1 : 0,
+        };
       }
       return out;
     },

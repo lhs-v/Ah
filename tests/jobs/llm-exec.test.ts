@@ -7,9 +7,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, it, expect } from "vitest";
+import { afterAll, describe, it, expect } from "vitest";
 import { buildShellCommandLine, execCommand, execPlan, llmWorkspace, parseCodexFeatureNames } from "@/jobs/llm-exec";
 import { CLAUDE_JOB_SETTINGS } from "@/notes/claude-args";
+import { LimitError } from "@/notes/llm-limit";
+import type { ProviderCommand } from "@/notes/llm-provider";
 
 describe("buildShellCommandLine", () => {
   it("공백 든 토큰만 감싸 공백으로 잇는다 · 이미 감싼 토큰은 그대로 · 공백 없는 값 인용(-c k=\"v\")도 그대로", () => {
@@ -43,7 +45,131 @@ describe.skipIf(process.platform === "win32")("execCommand — 명령의 작업 
   it("cmd.cwd가 자식 프로세스의 작업 폴더다", () => {
     const work = llmWorkspace().work;
     const out = execCommand({ provider: "claude", file: "/bin/sh", args: ["-c", "pwd -P"], prompt: "", output: { via: "stdout" }, label: "t", cwd: work });
-    expect(out.trim()).toBe(fs.realpathSync(work));
+    expect(out.text.trim()).toBe(fs.realpathSync(work));
+  });
+});
+
+// 설계 §8 — 실행 계약이 "답 본문"에서 "답 본문 + 사용량"이 됐다. 공급자 CLI 대신 /bin/sh가 실측한 사건 줄 · 봉투를 그대로 찍는다(POSIX 전용 · 공급자 호출 없음).
+const ev = (type: string, rest: Record<string, unknown> = {}) => JSON.stringify({ type, ...rest });
+const TURN = ev("turn.completed", { usage: { input_tokens: 120, cached_input_tokens: 100, output_tokens: 30, reasoning_output_tokens: 10 } });
+const SEARCH = ev("item.completed", { item: { id: "s", type: "web_search", query: "q" } });
+const events = [ev("thread.started", { thread_id: "t" }), ev("turn.started"), SEARCH, TURN].join("\n");
+const eventsWithAgentMessage = (text: string) =>
+  [ev("thread.started", { thread_id: "t" }), ev("item.completed", { item: { id: "m", type: "agent_message", text } }), TURN].join("\n");
+const CODEX_USE = { input: 120, cached: 100, cacheWrite: 0, output: 30, reasoning: 10, webSearch: 1 };
+
+/** 가짜 공급자 — 표준출력(`$1`)을 찍고, 쓸 글이 있으면 -o 경로(`$3`)에 `$2`를 쓰고, 표준오류(`$4`)를 찍고, `$5`로 끝난다. 글은 인자로 넘겨 셸 인용을 피한다. */
+const FAKE_CLI = '[ "$6" = 1 ] && printf %s "$2" > "$3"; printf %s "$1"; printf %s "$4" >&2; exit "$5"';
+const fakeArgs = (stdout: string, outText: string | null, outPath: string, stderr: string, exit: number) =>
+  ["-c", FAKE_CLI, "sh", stdout, outText ?? "", outPath, stderr, String(exit), outText == null ? "0" : "1"];
+
+const madeDirs: string[] = [];
+afterAll(() => { for (const d of madeDirs) fs.rmSync(d, { recursive: true, force: true }); });
+
+/** codex 흉내 — stdout은 `--json` 사건 줄 · 답은 -o 파일(`outFile` 없음·null = 파일을 안 쓴다 · "" = 빈 파일). */
+function codexCmd(o: { stdout: string; outFile?: string | null; stderr?: string; exit?: number }): ProviderCommand {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ah-exec-test-"));
+  madeDirs.push(dir);
+  const outPath = path.join(dir, "out.md");
+  return {
+    provider: "codex", file: "/bin/sh", args: fakeArgs(o.stdout, o.outFile === undefined ? null : o.outFile, outPath, o.stderr ?? "", o.exit ?? 0),
+    prompt: "", output: { via: "file-with-events", path: outPath }, label: "codex:t", cwd: llmWorkspace().work,
+  };
+}
+/** claude 흉내 — stdout이 봉투다. */
+function claudeCmd(o: { stdout: string; stderr?: string; exit?: number }): ProviderCommand {
+  return {
+    provider: "claude", file: "/bin/sh", args: fakeArgs(o.stdout, null, "", o.stderr ?? "", o.exit ?? 0),
+    prompt: "", output: { via: "stdout" }, label: "claude:t", cwd: llmWorkspace().work,
+  };
+}
+const outPathOf = (cmd: ProviderCommand) => (cmd.output as { path: string }).path;
+function catchErr(fn: () => unknown): unknown {
+  try { fn(); } catch (e) { return e; }
+  return undefined;
+}
+
+describe.skipIf(process.platform === "win32")("execCommand(codex) — 답은 -o 파일 · 사용량은 사건 줄", () => {
+  it("codex 답은 표준출력에 사건 줄이 있어도 -o 파일에서 읽는다", () => {
+    expect(execCommand(codexCmd({ stdout: events, outFile: "답" })).text).toBe("답");
+    expect(execCommand(codexCmd({ stdout: eventsWithAgentMessage("대신 답"), outFile: "" })).text).toBe("대신 답");
+  });
+
+  it("파일이 비었거나 안 써졌을 때만 사건 줄의 마지막 agent_message — 그것도 없으면 빈 답(폴백 규칙이 빈 응답으로 읽는다)", () => {
+    expect(execCommand(codexCmd({ stdout: eventsWithAgentMessage("사건 줄의 답"), outFile: null })).text).toBe("사건 줄의 답");
+    expect(execCommand(codexCmd({ stdout: eventsWithAgentMessage("사건 줄의 답"), outFile: "  \n" })).text).toBe("사건 줄의 답");
+    expect(execCommand(codexCmd({ stdout: eventsWithAgentMessage("사건 줄의 답"), outFile: "파일의 답" })).text).toBe("파일의 답"); // 파일이 이긴다
+    expect(execCommand(codexCmd({ stdout: events, outFile: "" })).text).toBe("");
+    expect(execCommand(codexCmd({ stdout: "", outFile: null })).text).toBe("");
+  });
+
+  it("답과 함께 사용량을 돌려준다 — 토큰 · 웹 검색 수는 사건 줄에서(codex는 답한 모델 id를 안 준다)", () => {
+    expect(execCommand(codexCmd({ stdout: events, outFile: "답" }))).toEqual({ text: "답", usage: CODEX_USE, answeredId: null });
+  });
+
+  it("사건 줄에 사용량이 없으면 usage null — 답은 그대로 받는다(옛 CLI · 깨진 줄: 0을 지어내지 않는다)", () => {
+    expect(execCommand(codexCmd({ stdout: "WARNING: 배너\n{깨짐", outFile: "답" }))).toEqual({ text: "답", usage: null, answeredId: null });
+    expect(execCommand(codexCmd({ stdout: "", outFile: "답" }))).toEqual({ text: "답", usage: null, answeredId: null });
+  });
+
+  it("답 파일은 성공해도 실패해도 지운다", () => {
+    const ok = codexCmd({ stdout: events, outFile: "답" });
+    execCommand(ok);
+    expect(fs.existsSync(outPathOf(ok))).toBe(false);
+    const failed = codexCmd({ stdout: events, outFile: "반쯤 쓴 답", stderr: "boom", exit: 1 });
+    expect(catchErr(() => execCommand(failed))).toBeInstanceOf(Error);
+    expect(fs.existsSync(outPathOf(failed))).toBe(false);
+  });
+
+  // 사건 줄에는 모델의 답이 그대로 실린다 — 답에 한도 낱말이 들어 있다고 한도로 읽으면 멀쩡한 논문 하나가 백로그 전체를 세운다(llm-limit §8.5와 같은 규율).
+  it("답 글에 'rate limit'이 있어도 시간 초과 오류를 한도로 잘못 보지 않는다", () => {
+    const err = catchErr(() => execCommand(codexCmd({ stdout: eventsWithAgentMessage("rate limit 문서를 요약"), stderr: "timed out", exit: 1 })));
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(LimitError);
+  });
+
+  it("한도는 stderr 또는 error · turn.failed 사건의 글로만 판정한다", () => {
+    const viaEvent = catchErr(() => execCommand(codexCmd({
+      stdout: [ev("error", { message: "You've hit your usage limit. Try again later." }), ev("turn.failed", { error: { message: "usage limit" } })].join("\n"), exit: 1,
+    })));
+    expect(viaEvent).toBeInstanceOf(LimitError);
+    expect((viaEvent as LimitError).provider).toBe("codex");
+    expect((viaEvent as LimitError).message).toContain("usage limit");
+
+    const viaFailed = catchErr(() => execCommand(codexCmd({ stdout: ev("turn.failed", { error: { message: "Too many requests" } }), exit: 1 })));
+    expect(viaFailed).toBeInstanceOf(LimitError);
+
+    const viaStderr = catchErr(() => execCommand(codexCmd({ stdout: events, stderr: "WARNING …\nError: too many requests", exit: 1 })));
+    expect(viaStderr).toBeInstanceOf(LimitError);
+
+    // 같은 사건 줄에 한도 글이 답으로만 있으면(오류 사건 없음) 한도가 아니다
+    const answerOnly = catchErr(() => execCommand(codexCmd({ stdout: eventsWithAgentMessage("You've hit your usage limit"), stderr: "Error: boom", exit: 1 })));
+    expect(answerOnly).not.toBeInstanceOf(LimitError);
+  });
+
+  it("실패한 호출은 사용량을 돌려주지 않는다 — 던진다(센 값은 답이 온 호출만)", () => {
+    expect(catchErr(() => execCommand(codexCmd({ stdout: events, outFile: "답", stderr: "boom", exit: 2 })))).toBeInstanceOf(Error);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("execCommand(claude) — 본문 · 사용량 · 답한 모델은 봉투 하나에서", () => {
+  const usage = { input_tokens: 9, cache_read_input_tokens: 1, cache_creation_input_tokens: 2, output_tokens: 3, server_tool_use: { web_search_requests: 2 } };
+  const modelUsage = { "claude-sonnet-5-5": { outputTokens: 900 }, "claude-haiku-5-5": { outputTokens: 20 } };
+
+  it("봉투를 풀어 본문 · 사용량 · 답한 모델 id를 돌려준다", () => {
+    const out = execCommand(claudeCmd({ stdout: JSON.stringify({ type: "result", is_error: false, result: "## 노트\n본문", usage, modelUsage }) }));
+    expect(out).toEqual({ text: "## 노트\n본문", usage: { input: 12, cached: 1, cacheWrite: 2, output: 3, reasoning: 0, webSearch: 2 }, answeredId: "claude-sonnet-5-5" });
+  });
+
+  it("봉투에 사용량이 없거나 봉투가 아니면 usage null — 본문은 그대로(옛 CLI · 수동 산출물)", () => {
+    expect(execCommand(claudeCmd({ stdout: JSON.stringify({ result: "x" }) }))).toEqual({ text: "x", usage: null, answeredId: null });
+    expect(execCommand(claudeCmd({ stdout: "그냥 글" }))).toEqual({ text: "그냥 글", usage: null, answeredId: null });
+  });
+
+  it("오류 봉투는 던진다 — 한도면 LimitError · 사용량은 아무 데도 안 간다", () => {
+    const limit = catchErr(() => execCommand(claudeCmd({ stdout: JSON.stringify({ is_error: true, api_error_status: 429, result: "usage limit reached|1788310000", usage, modelUsage }) })));
+    expect(limit).toBeInstanceOf(LimitError);
+    expect(catchErr(() => execCommand(claudeCmd({ stdout: JSON.stringify({ is_error: true, api_error_status: 500, result: "internal", usage }) })))).not.toBeInstanceOf(LimitError);
   });
 });
 

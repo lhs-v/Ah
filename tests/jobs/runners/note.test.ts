@@ -18,7 +18,7 @@ import { kindCallsTotal } from "@/jobs/kind-tally";
 import { llmCallsOf } from "@/jobs/run-record";
 import { noteRunners, suggestRunners } from "@/jobs/runners/note";
 import { clearUnitCooldowns, unitCooldown } from "@/jobs/runners/cooldown";
-import { escalating, mkCtx, reply, scriptedLlm } from "./ctx-fixture";
+import { escalating, mkCtx, noUsage, reply, scriptedLlm } from "./ctx-fixture";
 
 let db: TestDb;
 beforeEach(async () => { db = await createTestDb(); clearUnitCooldowns(); });
@@ -36,7 +36,7 @@ const noteOf = async (paperId: string) =>
   (await db.select().from(paperNotes).where(eq(paperNotes.paperId, paperId)))[0];
 /** 종류별 기록(호출 종류 설계 §6)의 한 칸 — 단위 하나가 그 종류를 물었으니 units 1. */
 const tally = (over: Partial<Record<"calls" | "escalated" | "fallbacks" | "units" | "unitsFailed" | "unreadable", number>> & { byModel?: Record<string, number> } = {}) =>
-  ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0, ...over });
+  ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0, ...noUsage(), ...over });
 
 describe("note 잡 — 정상 경로(①②)", () => {
   it("hasWork = note 대기 수 · runOne은 note→suggest를 이어 붙이고 실제 답한 모델을 노트에 남긴다", async () => {

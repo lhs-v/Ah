@@ -41,15 +41,16 @@ describe("llm-provider/buildProviderCommand — 작업 폴더", () => {
   });
 });
 describe("llm-provider/buildProviderCommand — codex", () => {
-  it("전역 플래그는 exec 앞, 도구 비활성·sandbox read-only·-m 기본 gpt-6.2-astra·-o 파일·프롬프트 접두", () => {
+  it("전역 플래그는 exec 앞, --json은 exec 바로 뒤, 도구 비활성·sandbox read-only·-m 기본 gpt-6.2-astra·-o 파일·프롬프트 접두", () => {
     const c = buildProviderCommand("codex", "P", base);
     expect(c.file).toBe("C:\\x\\codex.exe");
-    expect(c.args).toEqual(["--ask-for-approval", "never", "exec", "-", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
+    expect(c.args).toEqual(["--ask-for-approval", "never", "exec", "--json", "-", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
       "--sandbox", "read-only", "--disable", "browser_use", "--disable", "apps", "--disable", "computer_use", "--disable", "image_generation",
       "--disable", "shell_tool", "--disable", "view_image", "--disable", "goals", "--disable", "plugins", "--disable", "sleep_tool",
       "-C", "C:\\Claude\\Ah", "-m", "gpt-6.2-astra", "-o", "C:\\tmp\\out.md"]);
     expect(c.prompt).toBe(`${CODEX_PROMPT_PREFIX}\n\nP`);
-    expect(c.output).toEqual({ via: "stdout-or-file", path: "C:\\tmp\\out.md" });
+    // 답은 늘 -o 파일, stdout은 --json 사건 줄(토큰 · 웹 검색 수) — 설계 §8
+    expect(c.output).toEqual({ via: "file-with-events", path: "C:\\tmp\\out.md" });
     expect(c.label).toBe("codex:gpt-6.2-astra");
     expect(c.env?.CODEX_HOME).toBe("C:\\Users\\u\\.codex");
   });
@@ -65,8 +66,17 @@ describe("llm-provider/buildProviderCommand — codex", () => {
   });
   it("--search는 allowedTools에 WebSearch가 있을 때만·exec 앞", () => {
     const c = buildProviderCommand("codex", "P", { ...base, allowedTools: ["WebSearch"] });
-    expect(c.args.slice(0, 4)).toEqual(["--ask-for-approval", "never", "--search", "exec"]);
+    expect(c.args.slice(0, 5)).toEqual(["--ask-for-approval", "never", "--search", "exec", "--json"]);
     expect(buildProviderCommand("codex", "P", { ...base, allowedTools: [] }).args).not.toContain("--search");
+  });
+  // 설계 §8: 운영 호출도 사건 줄로 토큰 · 웹 검색 수를 센다 — 도구 · effort · 모델이 달라도 늘 붙고, exec의 하위 플래그라 exec 바로 뒤다(앞에 두면 codex가 거부한다).
+  it("--json은 조건 없이 늘 exec 바로 뒤 · 한 번만(claude 명령에는 없다)", () => {
+    for (const o of [base, { ...base, allowedTools: ["WebSearch"], effort: "high", codexModel: "gpt-6.2-sol" }, posix]) {
+      const args = buildProviderCommand("codex", "P", o).args;
+      expect(args[args.indexOf("exec") + 1], JSON.stringify(o)).toBe("--json");
+      expect(args.filter((a) => a === "--json")).toHaveLength(1);
+    }
+    expect(buildProviderCommand("claude", "P", base).args).not.toContain("--json");
   });
   it("effort는 -c model_reasoning_effort=\"e\" 한 토큰·codexModel 지정 반영·CODEX_HOME 기존값 존중", () => {
     const c = buildProviderCommand("codex", "P", { ...base, effort: "high", codexModel: "gpt-6.2-sol", env: { CODEX_HOME: "D:\\ch" } as unknown as NodeJS.ProcessEnv });

@@ -5,7 +5,7 @@
  * 왜 옮기나: 스크립트 안의 호출은 테스트가 못 닿는다. 그 사이에 결함 둘이 숨어 있었다(§1 실측) —
  * ① 폴백이 답해도 노트·요약의 model이 **주 공급자 라벨**로 기록됐다(누가 썼는지 거짓말).
  * ② effort 칸이 공용이라 claude 어휘("max")가 codex `model_reasoning_effort`로 그대로 갔다.
- * 그래서 호출 결과를 문자열이 아니라 LlmReply {text, provider, model, effort, fellBack}로 돌려주고,
+ * 그래서 호출 결과를 문자열이 아니라 LlmReply {text, provider, model, effort, fellBack, usage, answeredId}로 돌려주고(usage · answeredId = 답한 명령이 낸 토큰 · 웹 검색 수 · 실제로 답한 모델 id — 호출 종류 설계 §8),
  * 칸은 공급자별(ProviderSlot)로 조립한다: 주 칸 = 정책의 주 칸, 폴백 칸 = 정책이 푼 보조 공급자 칸.
  *
  * 폴백 칸의 원천은 유효 정책의 fallbackProvider·fallbackModel·fallbackEffort다 — 정책 해석이 이미 풀어 싣는다: 잡 정책(policy.ts
@@ -25,6 +25,7 @@
  * llm-provider.ts가 재수출).
  */
 import { CODEX_DEFAULT_MODEL, type LlmProvider } from "@/db/schema";
+import type { ExecResult } from "@/jobs/call-usage";
 import {
   buildProviderCommand, CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_MODELS, CODEX_EFFORTS,
   type ProviderCommand,
@@ -123,8 +124,8 @@ export function buildSlotCommand(
 
 export type LlmCallDeps = {
   /**
-   * 명령 1회 실행 — **응답 본문 텍스트**를 돌려주고, 실패는 throw한다. 이 모듈은 조립·폴백·기록만 하고
-   * 아래 책임은 전부 exec 쪽이다(실전 = scripts/note-run.ts `execCommand` — 계약을 바꾸면 거기도 같이):
+   * 명령 1회 실행 — **답 본문 + 그 호출의 사용량**(ExecResult — call-usage.ts: text · usage · answeredId)을 돌려주고, 실패는 throw한다(호출 종류 설계 §8). 이 모듈은 조립·폴백·기록만 하고
+   * 아래 책임은 전부 exec 쪽이다(실전 = llm-exec.ts `execCommand` — 계약을 바꾸면 거기도 같이):
    *  - **실행:** `execFileSync(cmd.file, cmd.args)`, cwd = `cmd.cwd`(저장소 밖 빈 작업 폴더 — 2026-12-04), stdin = `cmd.prompt`,
    *    env = `process.env` + `cmd.env`(codex CODEX_HOME),
    *    timeout = `CLAUDE_CALL_TIMEOUT_MS`(데몬 종료 대기 상한과 한 원천), maxBuffer 32MB.
@@ -132,14 +133,16 @@ export type LlmCallDeps = {
    *    pipe여도 실패 예외의 `.stderr`는 채워진다(여기 폴백 로그의 사유 원천).
    *  - **Windows 인용:** win32는 `shell: true`(claude.cmd)라 file·args를 공백으로 잇는다 — 공백 든 토큰
    *    (codex 실행 파일 경로)을 `"…"`로 감싼다(quoteForShell).
-   *  - **응답 읽기:** `cmd.output.via === "stdout"`(claude)이면 stdout, `"stdout-or-file"`(codex)이면 stdout이
-   *    비었을 때 `cmd.output.path`(-o 파일)를 읽는다. 그 파일은 성공·실패 모두 **finally로 지운다**.
-   *  - **claude 봉투 언랩:** `--output-format json` 봉투를 풀어 본문만 돌려준다(`readProviderOutput`) —
+   *  - **응답 읽기:** `cmd.output.via === "stdout"`(claude)이면 stdout의 봉투에서 본문을, `"file-with-events"`(codex)이면 **답을 늘 `cmd.output.path`(-o 파일)에서** 읽고
+   *    (비었으면 stdout 사건 줄의 마지막 agent_message) stdout은 `--json` 사건 줄이다. 그 파일은 성공·실패 모두 **finally로 지운다**.
+   *  - **사용량:** claude는 같은 봉투의 usage · modelUsage에서(토큰 · 웹 검색 수 · 실제로 답한 모델 id), codex는 사건 줄의 turn.completed · web_search 항목에서 읽는다.
+   *    CLI가 수를 내지 않았으면 usage null — 0을 지어내지 않는다. 던진 호출은 사용량을 돌려주지 않는다.
+   *  - **claude 봉투 언랩:** `--output-format json` 봉투를 풀어 본문을 돌려준다(`readProviderOutput`) —
    *    봉투의 is_error·api_error_status도 여기서 본다.
-   *  - **한도 판정:** 성공 경로는 봉투에서, 예외 경로는 stdout+stderr에서(`limitFromExecError`) 가려
+   *  - **한도 판정:** 성공 경로는 봉투에서, 예외 경로는 stdout+stderr에서(`limitFromExecError` — codex는 stderr와 오류 사건의 글뿐이고 답 글은 안 본다) 가려
    *    한도면 `LimitError(provider = cmd.provider, resetAt)`를 던진다. 그 밖은 **원 예외 그대로**(stderr 보존).
    */
-  exec: (cmd: ProviderCommand) => string;
+  exec: (cmd: ProviderCommand) => ExecResult;
   run: LlmRunEnv;
   log: (msg: string) => void;
   /** 관찰한 한도 전부(판정 R25 — 시그니처 정본). **폴백이 답해 호출이 성공해도** 주 공급자의 한도는
@@ -200,11 +203,11 @@ export function createLlmCaller(deps: LlmCallDeps): LlmCaller {
     }
     // 폴백 로그에 "주가 왜 죽었나"를 싣기 위한 관찰. 판정은 runWithFallback·llm-limit에 두고 여기는 적기만 한다.
     let primaryFailure: string | null = null;
-    const exec = (cmd: ProviderCommand): string => {
+    const exec = (cmd: ProviderCommand): ExecResult => {
       try {
         const out = deps.exec(cmd);
-        if (cmd === primary && out.trim() === "") primaryFailure = "빈 응답";
-        if (out.trim() !== "") observeResult(cmd.provider, true);
+        if (cmd === primary && out.text.trim() === "") primaryFailure = "빈 응답";
+        if (out.text.trim() !== "") observeResult(cmd.provider, true);
         return out;
       } catch (e) {
         const limit = asLimitError(e);
@@ -227,7 +230,8 @@ export function createLlmCaller(deps: LlmCallDeps): LlmCaller {
       // "성공"이 아니라 "응답" — 보조의 빈 문자열도 그대로 반환하는 계약(llm-fallback §5).
       deps.log(`폴백: ${primary.label} 실패(${primaryFailure ?? "사유 미상"}) → ${r.used.label} 응답`);
     }
-    return { text: r.text, provider: slot.provider, model: slot.model, effort: slot.effort, fellBack: r.fellBack };
+    // 사용량 · 답한 모델 id는 답한 명령의 것이 그대로 온다(r — runWithFallback이 답한 쪽의 ExecResult를 펼친다). 여기서 만들지도 합치지도 않는다 — 종류별로 더하는 것은 추적기(runners/common.ts trackLlm).
+    return { text: r.text, provider: slot.provider, model: slot.model, effort: slot.effort, fellBack: r.fellBack, usage: r.usage, answeredId: r.answeredId };
   }
 
   return {

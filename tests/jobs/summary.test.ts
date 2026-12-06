@@ -14,7 +14,7 @@ import { OUTCOME_RULES, summarizeRun, SUMMARY_RULES } from "@/jobs/summary";
 import { JOB_META } from "@/jobs/registry-meta";
 import { CALL_KINDS } from "@/jobs/call-kinds";
 import type { CallKindId } from "@/jobs/call-kind-ids";
-import type { KindTally } from "@/jobs/kind-tally";
+import { emptyKindTally, type KindTally } from "@/jobs/kind-tally";
 import { JOB_IDS, JOB_RUN_NAMES, LEGACY_JOB_NAMES, type JobId } from "@/jobs/ids";
 import {
   ABORTED_RUN_SUMMARY,
@@ -406,7 +406,7 @@ describe("표 전수", () => {
 // 단위마다 종류를 하나씩 묻는 잡(저자 · 기관 · 출처 검증)은 단위 수 자리(`저자 6`)에 종류별 수를 쓴다(`신원 4 · 지금 소속 2`). 수는 summary.kinds(run-record.ts)가 낸다.
 // 그 수가 묶음의 단위 수와 맞을 때만 쓴다 — 단위마다 종류를 여럿 묻는 정리 노트 · 호출 없이 끝난 단위가 낀 검증 묶음은 종전 줄(`논문 3`)이다.
 describe("종류별 회차 줄 — 단위마다 종류를 하나 묻는 잡은 단위 수 자리에 종류별로 센다", () => {
-  const kindTally = (units: number): KindTally => ({ calls: units, byModel: {}, escalated: 0, fallbacks: 0, units, unitsFailed: 0, unreadable: 0 });
+  const kindTally = (units: number): KindTally => ({ ...emptyKindTally(), calls: units, units });
   /** 버킷 행 — 종류별 단위 수(kinds) + 버킷 고정 칸. rest = 그 잡의 러너 counters. */
   const bucketWith = (units: Partial<Record<CallKindId, number>>, rest: Record<string, unknown> = {}) => ({
     ...rest, unitsOk: Object.values(units).reduce((n, v) => n + v, 0), unitsFailed: 0, unitsBlocked: 0, lastUnitId: "x",

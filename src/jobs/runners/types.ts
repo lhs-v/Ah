@@ -17,6 +17,7 @@
 import type { Db } from "@/db/client";
 import type { JobRunStatus, LlmProvider } from "@/db/schema";
 import type { CallKindId } from "@/jobs/call-kind-ids";
+import type { CallUsage } from "@/jobs/call-usage";
 import type { JobId } from "@/jobs/ids";
 import type { KindTallies } from "@/jobs/kind-tally";
 import type { JobMeta } from "@/jobs/registry-meta";
@@ -25,13 +26,17 @@ import type { EffectiveCallPolicy, EffectiveJobPolicy, LlmPolicy } from "@/jobs/
 /** LLM 호출 1회의 결과 — **실제로 답한** 공급자·모델·effort(폴백이면 보조 쪽 값).
  *  실전 생산자는 jobs/llm-call.ts의 `createLlmCaller(deps).forPolicy(policy)`가 돌려주는 PolicyCall이다(폴백 칸은
  *  유효 정책이 이미 싣고 있어 인자는 정책 하나 — 데몬이 정지 라우팅·폴백 닫기(loop.ts routedCallPolicy)까지 마친 것).
- *  model·effort null = 각 CLI 기본(플래그 미전달) — 라벨은 common.ts replyLabel이 센티널로 채운다. */
+ *  model·effort null = 각 CLI 기본(플래그 미전달) — 라벨은 common.ts replyLabel이 센티널로 채운다.
+ *  usage = 그 호출이 쓴 토큰 · 웹 검색 수(CLI가 낸 값 그대로 — 호출 종류 설계 §8) · 못 냈으면 null(0을 지어내지 않는다 — 집계의 untracked).
+ *  answeredId = CLI가 알려 준 **실제로 답한 모델 id**(claude 봉투 — 안 주면 null · codex는 늘 null). model은 요청한 칸(별칭 sonnet 따위)이고 answeredId는 그 별칭이 지금 가리키는 모델이다. */
 export type LlmReply = {
   text: string;
   provider: LlmProvider;
   model: string | null;
   effort: string | null;
   fellBack: boolean;
+  usage: CallUsage | null;
+  answeredId: string | null;
 };
 
 /** 호출 한 번의 옵션. allowedTools는 호출하는 쪽의 도구 선언이 그대로 흐른다(undefined = 도구 플래그 없음 — 검증 호출은 종류 선언 call-kinds.ts allowedToolsFor ·

@@ -15,7 +15,7 @@ import { LimitError, ProviderPausedError } from "@/notes/llm-limit";
 import { createVerifyRunners } from "@/jobs/runners/verify";
 import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import type { UnitResult } from "@/jobs/runners/types";
-import { escalating, mkCtx, reply, scriptedLlm } from "./ctx-fixture";
+import { escalating, mkCtx, noUsage, reply, scriptedLlm } from "./ctx-fixture";
 
 beforeEach(() => { clearUnitCooldowns(); });
 
@@ -349,7 +349,7 @@ describe("verify.<kind> — 종류별 기록(kinds)", () => {
   const runnerFor = (name: "author" | "benchmark", kind: CallKindId, extra: Partial<Stub> = {}) =>
     createVerifyRunners(name, { factories: [stub({ name, sel: { autoApprove: [], autoReject: [], verify: ["t1"] }, kindOf: () => kind, ...extra })] });
   const tally = (over: Partial<Record<"calls" | "escalated" | "fallbacks" | "units" | "unitsFailed" | "unreadable", number>> & { byModel?: Record<string, number> } = {}) =>
-    ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0, ...over });
+    ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0, ...noUsage(), ...over });
   const sumHolds = (r: UnitResult) => expect(kindCallsTotal(r.kinds)).toBe(llmCallsOf(r.counters));
 
   it("한 단위 = 그 대상의 종류 하나 — 호출 1 · 답한 공급자:모델 · 단위 1 · 실패 0(종류는 대상마다: 같은 저자 잡도 지금 소속 단위는 지금 소속 칸)", async () => {

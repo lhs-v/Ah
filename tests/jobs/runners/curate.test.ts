@@ -9,7 +9,7 @@ import { kindCallsTotal } from "@/jobs/kind-tally";
 import { llmCallsOf } from "@/jobs/run-record";
 import { LimitError, ProviderPausedError } from "@/notes/llm-limit";
 import { EMBED_DOWN_REASON, curateRunners, isConnectionRefused } from "@/jobs/runners/curate";
-import { mkCtx, reply, scriptedLlm } from "./ctx-fixture";
+import { mkCtx, noUsage, reply, scriptedLlm } from "./ctx-fixture";
 
 vi.mock("@/curate/run", async (orig) => ({
   ...(await orig<typeof import("@/curate/run")>()),
@@ -42,7 +42,7 @@ describe("curate 잡", () => {
       },
       provider: "codex", model: "gpt-x",
       // 종류별 기록(호출 종류 설계 §6) — 한 회차가 한 단위다: 개념 목록 정리 종류에 호출 1 · 단위 1
-      kinds: { curate: { calls: 1, byModel: { "codex:gpt-x": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0 } },
+      kinds: { curate: { calls: 1, byModel: { "codex:gpt-x": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0, ...noUsage() } },
     });
     expect(llm.calls).toEqual([{ kind: "curate", prompt: "P1", allowedTools: undefined }]); // 호출 종류 = 개념 목록 정리
     const deps = vi.mocked(runCurate).mock.calls[0][1];
@@ -144,12 +144,12 @@ describe("curate 잡", () => {
     vi.mocked(runCurate).mockImplementation(async (_db, deps) => { await deps.callLlm("P1"); await deps.callLlm("P2"); return summary; });
     const blocked = await curateRunners.runRound!(mkCtx(dummyDb, "curate", { callLlm: scriptedLlm(reply("{}"), () => { throw new LimitError("claude", null, "usage limit"); }).fn }));
     expect(blocked).toMatchObject({ status: "blocked", counters: { llmClaude: 1 } });
-    expect(blocked.kinds).toEqual({ curate: { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0 } });
+    expect(blocked.kinds).toEqual({ curate: { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0, ...noUsage() } });
 
     vi.mocked(runCurate).mockImplementation(async (_db, deps) => { await deps.callLlm("P1"); throw new Error("적용 중 고장"); });
     const failed = await curateRunners.runRound!(mkCtx(dummyDb, "curate", { callLlm: scriptedLlm(reply("{}")).fn }));
     expect(failed).toMatchObject({ status: "failed", counters: { llmClaude: 1 } });
-    expect(failed.kinds).toEqual({ curate: { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 1, unreadable: 0 } });
+    expect(failed.kinds).toEqual({ curate: { calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 1, unreadable: 0, ...noUsage() } });
     expect(kindCallsTotal(failed.kinds)).toBe(llmCallsOf(failed.counters));
 
     vi.mocked(runCurate).mockResolvedValue({ ...summary, candidates: 0, called: false, calls: 0 });
@@ -165,7 +165,7 @@ describe("curate 잡", () => {
     });
     const r = await curateRunners.runRound!(mkCtx(dummyDb, "curate", { callLlm: scriptedLlm(reply("{}")).fn }));
     expect(r).toMatchObject({ status: "ok", counters: { calls: 3, unreadable: 2 } });
-    expect(r.kinds).toEqual({ curate: { calls: 3, byModel: { "claude:sonnet": 3 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 2 } });
+    expect(r.kinds).toEqual({ curate: { calls: 3, byModel: { "claude:sonnet": 3 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 2, ...noUsage() } });
     expect(r.kinds!.curate!.unreadable).toBe(r.counters.unreadable); // 잡 요약의 "출력 못 읽음"과 같은 수
 
     vi.mocked(runCurate).mockImplementation(async (_db, deps) => {

@@ -33,6 +33,8 @@ export function buildClaudeArgs(
   // 어떤 회차는 안 와서 파서가 두 형식을 영원히 견뎌야 한다. 봉투를 늘 받고 unwrapClaudeJson이
   // 한 겹 벗긴다 — 그 대가로 `is_error`·`api_error_status`를 읽을 수 있고, 한도(429)가 "Command
   // failed: claude.cmd -p" 한 줄로 뭉개지지 않는다(08-06 실패 18건이 정확히 그 상태였다).
+  // 같은 봉투가 호출의 사용량(`usage` — 토큰 · 웹 검색 수)과 실제로 답한 모델 id(`modelUsage`)도 싣는다 — 별도 플래그 없이
+  // parseClaudeUsage(jobs/call-usage.ts — 호출 종류 설계 §8)가 읽는다.
   const args: string[] = ["-p", "--output-format", "json", ...JOB_LEAN_FLAGS];
   if (opts?.settingsFile) args.push("--settings", opts.settingsFile);
   if (model) args.push("--model", model);
@@ -47,7 +49,26 @@ export function buildClaudeArgs(
   return args;
 }
 
-/** claude 봉투 한 겹. `--output-format json`의 뒷면이라 조립 옆에 둔다(한쪽만 바꾸면 곧바로 어긋난다). */
+/**
+ * stdout이 claude 봉투(`--output-format json`)면 그 JSON 객체를, 아니면 null — **"이 JSON이 봉투인가"의 한 자리**다. 본문 · 오류 신호를 푸는 unwrapClaudeJson과 사용량 · 답한 모델 id를 읽는
+ * parseClaudeUsage(jobs/call-usage.ts — 호출 종류 설계 §8)가 같은 판정을 쓴다. 따로 정하면 한쪽만 답 JSON을 봉투로 읽는다 — 이 리포의 LLM 응답은 전부 JSON 객체이고 일부는 `usage` 키를 가진다.
+ *
+ * ⚠ **"JSON 객체다"만으로는 봉투가 아니다**. 봉투 키(`result`·`is_error`·`api_error_status`) 중 **하나라도 있을 때만** 봉투다(아래 unwrapClaudeJson 도크).
+ * JSON이 아니거나 · 객체가 아니거나 · 봉투 키가 없으면 모두 "봉투가 아니다" — 오류가 아니다.
+ */
+export function parseClaudeEnvelope(stdout: string): Record<string, unknown> | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (parsed == null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const o = parsed as Record<string, unknown>;
+  return "result" in o || "is_error" in o || "api_error_status" in o ? o : null;
+}
+
+/** claude 봉투 한 겹. `--output-format json`의 뒷면이라 조립 옆에 둔다(한쪽만 바꾸면 곧바로 어긋난다). 본문 · 오류 신호만 담는다 — 사용량 · 답한 모델은 같은 봉투를 parseClaudeUsage(jobs/call-usage.ts)가 읽는다. */
 export type ClaudeEnvelope = { text: string; isError: boolean; apiErrorStatus: number | null };
 
 /**
@@ -57,7 +78,7 @@ export type ClaudeEnvelope = { text: string; isError: boolean; apiErrorStatus: n
  * 봉투 없는 것들이 섞여 있다(옵션을 모르는 CLI 버전·수동으로 만든 산출물·codex 응답이 같은
  * 배선을 탈 때). 봉투로 착각해 본문을 지우면 멀쩡한 회차가 빈손이 된다.
  *
- * ⚠ 그래서 **"JSON 객체다"만으로는 봉투가 아니다**. 이 리포의 LLM 응답은 전부 JSON 객체라
+ * ⚠ 그래서 **"JSON 객체다"만으로는 봉투가 아니다**(parseClaudeEnvelope). 이 리포의 LLM 응답은 전부 JSON 객체라
  * (노트·연결 제안·절 보강·검증) 객체를 곧 봉투로 보면 `result`가 없어 text가 ""가 되고, 멀쩡한
  * 노트 한 편이 빈손으로 지워진 채 "빈 응답" 폴백까지 낭비된다. 봉투 키(`result`·`is_error`·
  * `api_error_status`) 중 **하나라도 있을 때만** 봉투로 읽는다.
@@ -65,18 +86,8 @@ export type ClaudeEnvelope = { text: string; isError: boolean; apiErrorStatus: n
  * 사이드 프로젝트 judge.py도 `st == 429 or str(st) == "429"` 둘 다 본다).
  */
 export function unwrapClaudeJson(stdout: string): ClaudeEnvelope {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout);
-  } catch {
-    return { text: stdout, isError: false, apiErrorStatus: null };
-  }
-  if (parsed == null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { text: stdout, isError: false, apiErrorStatus: null };
-  }
-  const o = parsed as { result?: unknown; is_error?: unknown; api_error_status?: unknown };
-  const isEnvelope = "result" in o || "is_error" in o || "api_error_status" in o;
-  if (!isEnvelope) return { text: stdout, isError: false, apiErrorStatus: null };
+  const o = parseClaudeEnvelope(stdout);
+  if (o == null) return { text: stdout, isError: false, apiErrorStatus: null };
   const status = Number(o.api_error_status);
   return {
     text: o.result == null ? "" : typeof o.result === "string" ? o.result : String(o.result),

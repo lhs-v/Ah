@@ -312,7 +312,7 @@ describe("한도 관찰 승격(최종 리뷰 m1) — onLimit 관찰이 StepOutco
     // 호출기 흉내(llm-call): 주 claude가 한도 → onLimit 관찰 → 폴백 codex가 답한다(호출은 성공).
     const callLlm: JobCtx["callLlm"] = async () => {
       seen.note({ provider: "claude", resetAt: RESET });
-      return { text: "ok", provider: "codex", model: "gpt-6.2-sol", effort: null, fellBack: true };
+      return { text: "ok", provider: "codex", model: "gpt-6.2-sol", effort: null, fellBack: true, usage: null, answeredId: null };
     };
     const ctx = { policy: { provider: "claude" }, callLlm } as unknown as JobCtx;
     const def: Pick<JobDef, "runOne"> = {

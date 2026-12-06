@@ -13,6 +13,7 @@ import {
   llmCallSpec, slotFor, buildSlotCommand, createLlmCaller,
   type LlmCallSpec, type LlmRunEnv, type ProviderSlot,
 } from "@/jobs/llm-call";
+import type { CallUsage, ExecResult } from "@/jobs/call-usage";
 import type { LlmReply, PolicyCall } from "@/jobs/runners/types";
 import { LimitError } from "@/notes/llm-limit";
 import type { ProviderCommand } from "@/notes/llm-provider";
@@ -104,7 +105,7 @@ describe("llm-call/buildSlotCommand — 공급자 × 모델 × effort 인자", (
   });
   /** codex 인자 전체 — 전역 플래그(--search)는 exec 앞, -m <모델>, effort 있을 때만 -c model_reasoning_effort="<e>". */
   const codexArgs = (model: string, effort: string | null, search: boolean): string[] => [
-    "--ask-for-approval", "never", ...(search ? ["--search"] : []), "exec", "-",
+    "--ask-for-approval", "never", ...(search ? ["--search"] : []), "exec", "--json", "-",
     "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
     "--sandbox", "read-only",
     "--disable", "browser_use", "--disable", "apps", "--disable", "computer_use", "--disable", "image_generation",
@@ -127,12 +128,17 @@ describe("llm-call/buildSlotCommand — 공급자 × 모델 × effort 인자", (
   });
 });
 
-function harness(execImpl: (cmd: ProviderCommand) => string, run: LlmRunEnv = RUN) {
+/** 실행 목의 답 — 글만 주면 사용량을 못 낸 호출(usage null)이다. */
+const done = (text: string, usage: CallUsage | null = null, answeredId: string | null = null): ExecResult => ({ text, usage, answeredId });
+type ExecStub = (cmd: ProviderCommand) => string | ExecResult;
+const asResult = (r: string | ExecResult): ExecResult => (typeof r === "string" ? done(r) : r);
+
+function harness(execImpl: ExecStub, run: LlmRunEnv = RUN) {
   const logs: string[] = [];
   const limits: LimitError[] = [];
   const calls: string[] = [];
   const caller = createLlmCaller({
-    exec: (cmd) => { calls.push(cmd.label); return execImpl(cmd); },
+    exec: (cmd) => { calls.push(cmd.label); return asResult(execImpl(cmd)); },
     run, log: (m) => logs.push(m), onLimit: (e) => limits.push(e),
   });
   return { caller, logs, limits, calls };
@@ -142,7 +148,7 @@ const SPEC = llmCallSpec(pol()); // claude:sonnet/high → 폴백 codex:gpt-6.2-
 describe("llm-call/createLlmCaller.call — 답의 provider·model·effort는 실제로 답한 명령의 값", () => {
   it("주 성공 → 주 칸 그대로, 보조는 부르지 않는다", () => {
     const h = harness(() => "A");
-    expect(h.caller.call(SPEC, "P")).toEqual({ text: "A", provider: "claude", model: "sonnet", effort: "high", fellBack: false });
+    expect(h.caller.call(SPEC, "P")).toEqual({ text: "A", provider: "claude", model: "sonnet", effort: "high", fellBack: false, usage: null, answeredId: null });
     expect(h.calls).toEqual(["claude:sonnet"]);
     expect(h.logs).toEqual([]);
   });
@@ -151,7 +157,7 @@ describe("llm-call/createLlmCaller.call — 답의 provider·model·effort는 �
       if (cmd.provider === "claude") throw Object.assign(new Error("Command failed"), { stderr: "auth expired\nline2" });
       return "B";
     });
-    expect(h.caller.call(SPEC, "P")).toEqual({ text: "B", provider: "codex", model: "gpt-6.2-sol", effort: "medium", fellBack: true });
+    expect(h.caller.call(SPEC, "P")).toEqual({ text: "B", provider: "codex", model: "gpt-6.2-sol", effort: "medium", fellBack: true, usage: null, answeredId: null });
     expect(h.calls).toEqual(["claude:sonnet", "codex:gpt-6.2-sol"]);
     expect(h.logs[0]).toContain("폴백: claude:sonnet 실패(auth expired | line2) → codex:gpt-6.2-sol 응답");
   });
@@ -191,8 +197,33 @@ describe("llm-call/createLlmCaller.call — 답의 provider·model·effort는 �
     const h = harness(() => "A", { ...RUN, codexExecutable: null });
     h.caller.call(SPEC, "P");
     const r = h.caller.call(SPEC, "Q");
-    expect(r).toEqual({ text: "A", provider: "claude", model: "sonnet", effort: "high", fellBack: false });
+    expect(r).toEqual({ text: "A", provider: "claude", model: "sonnet", effort: "high", fellBack: false, usage: null, answeredId: null });
     expect(h.logs.filter((l) => l.includes("폴백 공급자 조립 불가(codex)"))).toHaveLength(1);
+  });
+});
+
+// 설계 §8 — 실행 계약이 "답 본문"에서 "답 본문 + 사용량"이 됐다. 호출기는 사용량을 만들지도 합치지도 않고, **실제로 답한 명령**의 것을 그대로 답에 싣는다
+// (센 값을 종류별 칸에 더하는 것은 러너의 추적기 — runners/common.ts trackLlm).
+describe("llm-call/createLlmCaller.call — 답에 실리는 사용량 · 답한 모델 id", () => {
+  const CLAUDE_USE: CallUsage = { input: 30, cached: 20, cacheWrite: 5, output: 7, reasoning: 0, webSearch: 1 };
+  const CODEX_USE: CallUsage = { input: 900, cached: 800, cacheWrite: 0, output: 50, reasoning: 20, webSearch: 0 };
+
+  it("주가 답하면 주의 사용량 · 답한 모델 id가 그대로 실린다(model은 요청한 칸이고 answeredId는 CLI가 알려 준 id다)", () => {
+    const h = harness(() => done("A", CLAUDE_USE, "claude-sonnet-5-5"));
+    expect(h.caller.call(SPEC, "P")).toEqual({ text: "A", provider: "claude", model: "sonnet", effort: "high", fellBack: false, usage: CLAUDE_USE, answeredId: "claude-sonnet-5-5" });
+  });
+  it("폴백이 답하면 보조의 사용량이다 — 주의 것이 섞이지 않는다(codex는 답한 id를 안 준다)", () => {
+    const h = harness((cmd) => (cmd.provider === "claude" ? done("  ", CLAUDE_USE, "claude-sonnet-5-5") : done("B", CODEX_USE)));
+    expect(h.caller.call(SPEC, "P")).toEqual({ text: "B", provider: "codex", model: "gpt-6.2-sol", effort: "medium", fellBack: true, usage: CODEX_USE, answeredId: null });
+  });
+  it("사용량을 못 낸 호출은 usage null이다 — 0을 지어내지 않는다", () => {
+    const h = harness(() => done("A", null, null));
+    expect(h.caller.call(SPEC, "P")).toMatchObject({ usage: null, answeredId: null });
+  });
+  it("forPolicy 호출(PolicyCall)도 같은 값을 싣는다 — 큰 모델로 다시 부른 호출도", async () => {
+    const h = harness(() => done("C", CODEX_USE));
+    const r = await h.caller.forPolicy(pol({ provider: "codex", model: "gpt-6.2-sol", fallback: false, escalation: { model: null, effort: null } }))("P", { strong: true });
+    expect(r).toMatchObject({ text: "C", usage: CODEX_USE, answeredId: null });
   });
 });
 
@@ -200,7 +231,7 @@ describe("llm-call/createLlmCaller — 관찰 통로의 고장은 호출 판정�
   it("onLimit이 던져도 폴백은 진행되고 사유·고장은 로그에 남는다", () => {
     const logs: string[] = [];
     const caller = createLlmCaller({
-      exec: (cmd) => { if (cmd.provider === "claude") throw new LimitError("claude", null, "usage limit"); return "B"; },
+      exec: (cmd) => { if (cmd.provider === "claude") throw new LimitError("claude", null, "usage limit"); return done("B"); },
       run: RUN, log: (m) => logs.push(m), onLimit: () => { throw new Error("db down"); },
     });
     expect(caller.call(SPEC, "P")).toMatchObject({ text: "B", provider: "codex", fellBack: true });
@@ -218,11 +249,11 @@ describe("llm-call/createLlmCaller — 관찰 통로의 고장은 호출 판정�
 
 /** 한도가 아닌 공급자 고장의 회로 차단 재료(10-05 — loop.ts advanceProviderStreaks). */
 describe("llm-call/createLlmCaller — onResult: 명령 1회의 성공·한도 아닌 실패를 공급자별로 알린다", () => {
-  function observed(execImpl: (cmd: ProviderCommand) => string, onResult?: (p: string, ok: boolean) => void) {
+  function observed(execImpl: ExecStub, onResult?: (p: string, ok: boolean) => void) {
     const seen: [string, boolean][] = [];
     const logs: string[] = [];
     const caller = createLlmCaller({
-      exec: execImpl, run: RUN, log: (m) => logs.push(m), onLimit: () => {},
+      exec: (cmd) => asResult(execImpl(cmd)), run: RUN, log: (m) => logs.push(m), onLimit: () => {},
       onResult: onResult ?? ((p, ok) => { seen.push([p, ok]); }),
     });
     return { caller, seen, logs };
@@ -274,12 +305,12 @@ describe("llm-call/forPolicy — 정책 하나를 닫은 PolicyCall(종류를 �
     const callLlm: PolicyCall = h.caller.forPolicy(pol({ provider: "codex", model: null, effort: "low", fallback: false }));
     const tools: readonly string[] = ["WebSearch"];
     const r: LlmReply = await callLlm("P", { allowedTools: tools });
-    expect(r).toEqual({ text: "C", provider: "codex", model: "gpt-6.2-astra", effort: "low", fellBack: false });
+    expect(r).toEqual({ text: "C", provider: "codex", model: "gpt-6.2-astra", effort: "low", fellBack: false, usage: null, answeredId: null });
     expect(seen[0]).toContain("--search");
   });
   it("정책의 폴백 칸으로 보조를 조립한다 — 주 실패 시 답은 보조(전역 claude) 칸 값", async () => {
     const h = harness((cmd) => { if (cmd.provider === "codex") throw new Error("boom"); return "D"; });
     const r = await h.caller.forPolicy(pol({ provider: "codex", model: "gpt-6.2-sol", effort: "low" }))("P", {});
-    expect(r).toEqual({ text: "D", provider: "claude", model: "opus", effort: "max", fellBack: true });
+    expect(r).toEqual({ text: "D", provider: "claude", model: "opus", effort: "max", fellBack: true, usage: null, answeredId: null });
   });
 });

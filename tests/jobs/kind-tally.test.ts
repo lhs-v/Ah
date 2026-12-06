@@ -9,18 +9,25 @@
  *   ④ 한도·이미 정지 중이라 안 부른 막힘(blocked)은 실패로 세지 않는다
  *   ⑤ unitsFailed = 단위 상태가 failed인 단위(잡의 unitsFailed와 같은 뜻) — 단위가 여러 종류를 물었으면 **실패했을 때 돌던 종류**(마지막으로 물은 종류)에만 센다
  *   ⑥ unreadable = 끝내 못 읽은 답의 수(파서가 못 통과) — 단위의 결과와 따로 센다(잡 요약의 파싱 실패와 같은 뜻)
+ *   ⑦ tokens · toolUses = **답이 온 호출**이 낸 사용량의 합(설계 §8 — 값은 계산하지 않는다) · untracked = 답은 왔지만 사용량을 못 낸 호출 수 — 0을 지어내 더하지 않는다(tokens는 calls − untracked번의 합)
+ *   ⑧ answeredIds = CLI가 알려 준 실제로 답한 모델 id별 호출 수(id를 안 준 호출은 안 센다) — 합치기 · 읽기 · 사본 규칙은 다른 칸과 같다(옛 행에는 칸이 없다)
  */
 import { describe, it, expect } from "vitest";
+import type { CallUsage } from "@/jobs/call-usage";
 import { CALL_KIND_IDS } from "@/jobs/call-kind-ids";
-import { kindCallsTotal, mergeKindTallies, readKindTallies, type KindTallies, type KindTally } from "@/jobs/kind-tally";
+import { emptyKindTally, kindCallsTotal, mergeKindTallies, readKindTallies, type KindTallies, type KindTally } from "@/jobs/kind-tally";
 import { llmCallsOf } from "@/jobs/run-record";
 import { kindOutcomeOf, trackLlm } from "@/jobs/runners/common";
 import { LimitError, ProviderPausedError } from "@/notes/llm-limit";
 import type { LlmReply } from "@/jobs/runners/types";
-import { callPolicies, escalating, reply, scriptedLlm } from "./runners/ctx-fixture";
+import { callPolicies, escalating, noUsage, reply, scriptedLlm } from "./runners/ctx-fixture";
 
 const tally = (over: Partial<KindTally> = {}): KindTally =>
-  ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 0, unitsFailed: 0, unreadable: 0, ...over });
+  ({ calls: 0, byModel: {}, escalated: 0, fallbacks: 0, units: 0, unitsFailed: 0, unreadable: 0, ...noUsage(), ...over });
+/** 사용량이 실린 한 호출의 사용량 — 칸마다 다른 수라 어느 칸이 어느 칸에 더해졌는지 바뀌면 드러난다. */
+const use = (over: Partial<CallUsage> = {}): CallUsage => ({ input: 1000, cached: 700, cacheWrite: 30, output: 50, reasoning: 20, webSearch: 2, ...over });
+/** 답이 over인 호출 하나만 하는 추적기 재료 — 기본 정책(큰 모델로 다시 없음). */
+const ctxReplying = (over: Partial<LlmReply>) => ({ callLlm: scriptedLlm(reply("x", over)).fn, callPolicies: callPolicies() });
 
 describe("mergeKindTallies · kindCallsTotal — 순수", () => {
   const a: KindTallies = {
@@ -32,7 +39,7 @@ describe("mergeKindTallies · kindCallsTotal — 순수", () => {
     "author-affiliation": tally({ calls: 1, byModel: { "claude:opus": 1 }, units: 1 }),
   };
   const merged: KindTallies = {
-    "author-identity": { calls: 3, byModel: { "codex:gpt-6.1-terra": 2, "codex:gpt-6.2-astra": 1 }, escalated: 1, fallbacks: 1, units: 2, unitsFailed: 1, unreadable: 3 },
+    "author-identity": tally({ calls: 3, byModel: { "codex:gpt-6.1-terra": 2, "codex:gpt-6.2-astra": 1 }, escalated: 1, fallbacks: 1, units: 2, unitsFailed: 1, unreadable: 3 }),
     "author-affiliation": tally({ calls: 1, byModel: { "claude:opus": 1 }, units: 1 }),
     curate: tally({ calls: 1, byModel: { "claude:sonnet": 1 }, units: 1 }),
   };
@@ -67,6 +74,40 @@ describe("mergeKindTallies · kindCallsTotal — 순수", () => {
     expect(kindCallsTotal(undefined)).toBe(0);
     expect(kindCallsTotal()).toBe(0);
   });
+
+  describe("사용량 칸(tokens · toolUses · untracked · answeredIds)", () => {
+    const x: KindTallies = {
+      curate: tally({ calls: 2, units: 1, tokens: { input: 100, cached: 40, cacheWrite: 5, output: 10, reasoning: 2 }, toolUses: { webSearch: 1 }, untracked: 1, answeredIds: { "claude-sonnet-5-5": 1 } }),
+      note: tally({ calls: 1, units: 1, tokens: { input: 9, cached: 0, cacheWrite: 0, output: 1, reasoning: 0 }, answeredIds: { "claude-opus-5-5": 1 } }),
+    };
+    const y: KindTallies = {
+      curate: tally({ calls: 1, units: 1, tokens: { input: 7, cached: 3, cacheWrite: 1, output: 4, reasoning: 1 }, toolUses: { webSearch: 4 }, answeredIds: { "claude-sonnet-5-5": 1, "claude-haiku-5-5": 2 } }),
+    };
+
+    it("칸마다 더한다 — 토큰 다섯 칸 · 웹 검색 · 못 센 호출 · 답한 모델 id는 id별로", () => {
+      expect(mergeKindTallies(x, y).curate).toEqual(tally({
+        calls: 3, units: 2, tokens: { input: 107, cached: 43, cacheWrite: 6, output: 14, reasoning: 3 }, toolUses: { webSearch: 5 }, untracked: 1,
+        answeredIds: { "claude-sonnet-5-5": 2, "claude-haiku-5-5": 2 },
+      }));
+      expect(mergeKindTallies(y, x)).toEqual(mergeKindTallies(x, y)); // 순서와 무관(60분 묶음에 단위가 어떤 순서로 쌓여도 같다)
+    });
+
+    it("한쪽에만 있는 종류의 사용량 칸도 사본이다 — 합친 결과를 고쳐도 원본은 그대로", () => {
+      const before = structuredClone({ x, y });
+      const out = mergeKindTallies(x, y);
+      expect(out.note).toEqual(x.note);
+      out.note!.tokens.input = 99; out.note!.toolUses.webSearch = 99; out.note!.answeredIds["claude-opus-5-5"] = 99; out.note!.untracked = 99;
+      out.curate!.tokens.output = 99; out.curate!.answeredIds["claude-sonnet-5-5"] = 99;
+      expect({ x, y }).toEqual(before);
+    });
+
+    it("emptyKindTally는 모든 칸이 0 · 빈 맵이다 — 부를 때마다 새 객체", () => {
+      expect(emptyKindTally()).toEqual(tally());
+      const a = emptyKindTally();
+      a.tokens.input = 5; a.byModel.x = 1; a.answeredIds.y = 1;
+      expect(emptyKindTally()).toEqual(tally());
+    });
+  });
 });
 
 describe("readKindTallies — DB jsonb를 방어적으로 읽는다(옛 행에는 칸이 없고, 모양이 틀린 값이 와도 기록이 죽지 않는다)", () => {
@@ -82,7 +123,7 @@ describe("readKindTallies — DB jsonb를 방어적으로 읽는다(옛 행에�
       curate: { calls: "3", byModel: { "claude:sonnet": 2, "codex:x": "1", "bad": null }, escalated: Number.NaN, fallbacks: 1, units: 1, unreadable: "2" },
       note: "x", suggest: null, "first-page": [],
     })).toEqual({
-      curate: { calls: 0, byModel: { "claude:sonnet": 2 }, escalated: 0, fallbacks: 1, units: 1, unitsFailed: 0, unreadable: 0 },
+      curate: tally({ byModel: { "claude:sonnet": 2 }, fallbacks: 1, units: 1 }),
     });
     expect(readKindTallies({ curate: { byModel: "x" } })).toEqual({ curate: tally() });
   });
@@ -96,6 +137,35 @@ describe("readKindTallies — DB jsonb를 방어적으로 읽는다(옛 행에�
     const out = readKindTallies({ curate: tally({ units: 1 }), note: tally({ units: 1 }), "author-identity": tally({ units: 1 }) });
     expect(Object.keys(out)).toEqual(CALL_KIND_IDS.filter((k) => ["note", "author-identity", "curate"].includes(k)));
   });
+
+  // 사용량 칸(설계 §8)은 이 기록 뒤에 생겼다 — 그 전에 쓴 행에는 칸이 없다. 없는 수는 0으로 읽을 뿐 어떤 호출도 "못 셌다(untracked)"고 지어내지 않는다.
+  describe("사용량 칸", () => {
+    const stored = {
+      calls: 2, byModel: { "claude:sonnet": 2 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0,
+      tokens: { input: 5, cached: 2, cacheWrite: 1, output: 3, reasoning: 1 }, toolUses: { webSearch: 2 }, untracked: 1, answeredIds: { "claude-sonnet-5-5": 1 },
+    };
+
+    it("저장된 칸은 그대로 읽는다 · 사본이다", () => {
+      const out = readKindTallies({ curate: stored });
+      expect(out).toEqual({ curate: stored });
+      out.curate!.tokens.input = 99; out.curate!.answeredIds["claude-sonnet-5-5"] = 99;
+      expect(stored.tokens.input).toBe(5);
+      expect(stored.answeredIds["claude-sonnet-5-5"]).toBe(1);
+    });
+
+    it("칸이 없던 행(사용량 칸이 생기기 전)은 0 · 빈 맵으로 읽힌다 — untracked도 0이다", () => {
+      const old = Object.fromEntries(Object.entries(stored).filter(([k]) => !["tokens", "toolUses", "untracked", "answeredIds"].includes(k)));
+      expect(readKindTallies({ curate: old })).toEqual({ curate: tally({ calls: 2, byModel: { "claude:sonnet": 2 }, units: 1 }) });
+    });
+
+    it("모양이 틀린 칸은 0 — 객체가 아닌 tokens · toolUses, 숫자가 아닌 칸 · 숫자가 아닌 모델 id 칸은 버린다", () => {
+      const bad = readKindTallies({ curate: { ...stored, tokens: "x", toolUses: [], untracked: "1", answeredIds: { a: "1", b: 2, c: null, d: Number.NaN } } });
+      expect(bad).toEqual({ curate: tally({ calls: 2, byModel: { "claude:sonnet": 2 }, units: 1, answeredIds: { b: 2 } }) });
+      expect(readKindTallies({ curate: { ...stored, tokens: { input: "5", cached: Number.NaN, output: 3 } } }).curate?.tokens)
+        .toEqual({ input: 0, cached: 0, cacheWrite: 0, output: 3, reasoning: 0 });
+      expect(readKindTallies({ curate: { ...stored, answeredIds: "x" } }).curate?.answeredIds).toEqual({});
+    });
+  });
 });
 
 describe("trackLlm.kinds — 호출마다 그 종류의 칸을 센다", () => {
@@ -107,7 +177,7 @@ describe("trackLlm.kinds — 호출마다 그 종류의 칸을 센다", () => {
     await t.call("author-identity", "p");
     await t.callStrong("author-identity", "p");
     expect(t.kinds("ok")).toEqual({
-      "author-identity": { calls: 2, byModel: { "codex:gpt-6.1-terra": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0 },
+      "author-identity": tally({ calls: 2, byModel: { "codex:gpt-6.1-terra": 1, "codex:gpt-6.2-astra": 1 }, escalated: 1, units: 1 }),
     });
     expect(t.counters()).toEqual({ llmClaude: 0, llmCodex: 2, llmFallbacks: 0, llmEscalated: 1 });
   });
@@ -116,9 +186,9 @@ describe("trackLlm.kinds — 호출마다 그 종류의 칸을 센다", () => {
     const s = scriptedLlm(reply("a", { provider: "codex", model: "gpt-6.2-sol", fellBack: true }), reply("b", { provider: "claude", model: null, fellBack: true }), reply("c"));
     const t = trackLlm({ callLlm: s.fn, callPolicies: callPolicies() });
     for (let i = 0; i < 3; i++) await t.call("venue-place", "p");
-    expect(t.kinds("ok")["venue-place"]).toEqual({
-      calls: 3, byModel: { "codex:gpt-6.2-sol": 1, "claude:cli-default": 1, "claude:sonnet": 1 }, escalated: 0, fallbacks: 2, units: 1, unitsFailed: 0, unreadable: 0,
-    });
+    expect(t.kinds("ok")["venue-place"]).toEqual(tally({
+      calls: 3, byModel: { "codex:gpt-6.2-sol": 1, "claude:cli-default": 1, "claude:sonnet": 1 }, fallbacks: 2, units: 1,
+    }));
     expect(t.counters()).toMatchObject({ llmClaude: 2, llmCodex: 1, llmFallbacks: 2 });
   });
 
@@ -174,7 +244,7 @@ describe("trackLlm.kinds — 호출마다 그 종류의 칸을 센다", () => {
     const t = trackLlm({ callLlm: s.fn, callPolicies: callPolicies() });
     await t.call("author-identity", "p");
     await t.call("author-identity", "p").catch(() => {});
-    expect(t.kinds("blocked")["author-identity"]).toEqual({ calls: 1, byModel: { "claude:sonnet": 1 }, escalated: 0, fallbacks: 0, units: 1, unitsFailed: 0, unreadable: 0 });
+    expect(t.kinds("blocked")["author-identity"]).toEqual(tally({ calls: 1, byModel: { "claude:sonnet": 1 }, units: 1 }));
   });
 
   // 선택(설계 §6 "units = 그 종류 단위 수"): 단위는 그 종류를 **물은** 단위다. 이미 정지 중이라 호출기가 부르지 않은 막힘(ProviderPausedError)만 낸 단위도 그 종류의 단위 1이다 —
@@ -242,6 +312,115 @@ describe("trackLlm.kinds — 호출마다 그 종류의 칸을 센다", () => {
     await t.call("curate", "p");
     expect(first.curate!.calls).toBe(99);
     expect(t.kinds("ok").curate).toEqual(tally({ calls: 2, byModel: { "claude:sonnet": 2 }, units: 1 }));
+  });
+});
+
+// 사용량(설계 §8) — 답이 온 호출이 실어 온 토큰 · 웹 검색 수를 같은 자리에서 그 종류의 칸에 더한다. 값(달러)은 계산하지 않는다 — 수만 센다.
+// 사용량을 못 낸 호출(옛 CLI · 사건 줄이 깨짐)은 untracked로 세고 토큰은 더하지 않는다: 0을 지어내 더하면 "그 호출은 토큰을 안 썼다"가 된다.
+describe("trackLlm.kinds — 사용량(tokens · toolUses · untracked · answeredIds)", () => {
+  it("사용량이 없는 호출은 untracked로 센다", async () => {
+    const t = trackLlm(ctxReplying({ usage: null, answeredId: null }));
+    await t.call("note", "p");
+    expect(t.kinds("ok").note).toMatchObject({ calls: 1, untracked: 1, tokens: { input: 0, cached: 0, cacheWrite: 0, output: 0, reasoning: 0 } });
+  });
+
+  it("호출마다 그 종류의 칸에 더한다 — 토큰 다섯 칸 · 웹 검색 수 · 처음 호출 · 큰 모델로 다시 · 폴백이 답한 호출 모두", async () => {
+    const s = scriptedLlm(
+      reply("a", { usage: use() }),
+      reply("b", { usage: use({ input: 200, cached: 0, cacheWrite: 0, output: 5, reasoning: 0, webSearch: 0 }), provider: "codex", model: "gpt-6.2-astra" }),
+      reply("c", { usage: use({ input: 10, cached: 1, cacheWrite: 2, output: 3, reasoning: 4, webSearch: 5 }), provider: "codex", model: "gpt-6.2-sol", fellBack: true }),
+    );
+    const t = trackLlm({ callLlm: s.fn, callPolicies: escalating("author-identity") });
+    await t.call("author-identity", "p");
+    await t.callStrong("author-identity", "p");
+    await t.call("author-identity", "p");
+    expect(t.kinds("ok")["author-identity"]).toEqual(tally({
+      calls: 3, byModel: { "claude:sonnet": 1, "codex:gpt-6.2-astra": 1, "codex:gpt-6.2-sol": 1 }, escalated: 1, fallbacks: 1, units: 1,
+      tokens: { input: 1210, cached: 701, cacheWrite: 32, output: 58, reasoning: 24 }, toolUses: { webSearch: 7 },
+    }));
+  });
+
+  it("tokens는 calls − untracked번의 합이다 — 사용량을 못 낸 호출이 섞여도 그 호출만 untracked로 서고 나머지는 그대로 더한다", async () => {
+    const s = scriptedLlm(reply("a", { usage: use() }), reply("b", { usage: null }), reply("c", { usage: use() }), reply("d", { usage: null }));
+    const t = trackLlm({ callLlm: s.fn, callPolicies: callPolicies() });
+    for (let i = 0; i < 4; i++) await t.call("curate", "p");
+    expect(t.kinds("ok").curate).toEqual(tally({
+      calls: 4, byModel: { "claude:sonnet": 4 }, units: 1, untracked: 2, tokens: { input: 2000, cached: 1400, cacheWrite: 60, output: 100, reasoning: 40 }, toolUses: { webSearch: 4 },
+    }));
+  });
+
+  it("종류마다 따로 센다 — 한 단위가 여러 종류를 부르면(정리 노트가 이어 붙인 연결 제안) 사용량도 그 종류의 것이다", async () => {
+    const s = scriptedLlm(reply("n", { usage: use({ input: 500, webSearch: 0 }) }), reply("s", { usage: use({ input: 80, webSearch: 3 }) }));
+    const t = trackLlm({ callLlm: s.fn, callPolicies: callPolicies() });
+    await t.call("note", "p");
+    await t.call("suggest", "p");
+    const k = t.kinds("ok");
+    expect(k.note?.tokens.input).toBe(500);
+    expect(k.note?.toolUses.webSearch).toBe(0);
+    expect(k.suggest?.tokens.input).toBe(80);
+    expect(k.suggest?.toolUses.webSearch).toBe(3);
+  });
+
+  it("답 없이 던진 호출은 아무것도 더하지 않는다 — 한도 · 이미 정지 중이라 안 부른 막힘 · 실행 오류(untracked도 아니다)", async () => {
+    const paused = new ProviderPausedError("codex", new Date("2026-12-06T05:00:00Z"), "정지 중");
+    const s = scriptedLlm(
+      reply("ok", { usage: use(), answeredId: "claude-sonnet-5-5" }),
+      () => { throw new LimitError("claude", null, "limit"); },
+      () => { throw paused; },
+      () => { throw new Error("CLI 고장"); },
+    );
+    const t = trackLlm({ callLlm: s.fn, callPolicies: callPolicies() });
+    await t.call("suggest", "p");
+    for (let i = 0; i < 3; i++) await t.call("suggest", "p").catch(() => {});
+    expect(t.kinds("blocked").suggest).toEqual(tally({
+      calls: 1, byModel: { "claude:sonnet": 1 }, units: 1, tokens: { input: 1000, cached: 700, cacheWrite: 30, output: 50, reasoning: 20 }, toolUses: { webSearch: 2 }, answeredIds: { "claude-sonnet-5-5": 1 },
+    }));
+  });
+
+  it("답한 모델 id는 id를 준 호출만 id별로 센다 — 사용량 유무와 따로다 · 합 ≤ calls", async () => {
+    const s = scriptedLlm(
+      reply("a", { usage: use(), answeredId: "claude-sonnet-5-5" }),
+      reply("b", { usage: null, answeredId: "claude-sonnet-5-5" }),
+      reply("c", { usage: use(), answeredId: "claude-opus-5-5" }),
+      reply("d", { usage: use(), provider: "codex", model: "gpt-6.2-sol", answeredId: null }),
+    );
+    const t = trackLlm({ callLlm: s.fn, callPolicies: callPolicies() });
+    for (let i = 0; i < 4; i++) await t.call("recommend-approach", "p");
+    const k = t.kinds("ok")["recommend-approach"]!;
+    expect(k.answeredIds).toEqual({ "claude-sonnet-5-5": 2, "claude-opus-5-5": 1 });
+    expect(Object.values(k.answeredIds).reduce((n, v) => n + v, 0)).toBeLessThanOrEqual(k.calls);
+    expect(k.untracked).toBe(1);
+  });
+
+  it("호출 수 불변식은 사용량이 실려도 그대로다 — 종류별 calls의 합 = llmClaude + llmCodex · byModel 값의 합 = calls", async () => {
+    const s = scriptedLlm(reply("1", { usage: use() }), reply("2", { usage: null, provider: "codex", model: null, fellBack: true }), reply("3", { usage: use(), model: "opus" }));
+    const t = trackLlm({ callLlm: s.fn, callPolicies: callPolicies() });
+    await t.call("note", "p");
+    await t.call("curate", "p");
+    await t.call("curate", "p");
+    const kinds = t.kinds("ok");
+    expect(kindCallsTotal(kinds)).toBe(llmCallsOf(t.counters()));
+    for (const [kind, k] of Object.entries(kinds)) expect(Object.values(k.byModel).reduce((n, v) => n + v, 0), kind).toBe(k.calls);
+  });
+
+  it("kinds()는 사용량 칸도 새 사본이다 — 고쳐도 추적기가 안 변하고, 이어서 더 불러도 앞 사본은 안 변한다", async () => {
+    const t = trackLlm({ callLlm: scriptedLlm(reply("x", { usage: use(), answeredId: "claude-sonnet-5-5" })).fn, callPolicies: callPolicies() });
+    await t.call("curate", "p");
+    const first = t.kinds("ok");
+    first.curate!.tokens.input = 99; first.curate!.toolUses.webSearch = 99; first.curate!.answeredIds["claude-sonnet-5-5"] = 99; first.curate!.untracked = 99;
+    await t.call("curate", "p");
+    expect(first.curate!.tokens.input).toBe(99);
+    expect(t.kinds("ok").curate).toEqual(tally({
+      calls: 2, byModel: { "claude:sonnet": 2 }, units: 1, tokens: { input: 2000, cached: 1400, cacheWrite: 60, output: 100, reasoning: 40 }, toolUses: { webSearch: 4 }, answeredIds: { "claude-sonnet-5-5": 2 },
+    }));
+  });
+
+  it("호출이 준 사용량 객체를 추적기가 쥐고 있지 않는다 — 호출 뒤에 그 객체를 고쳐도 센 값은 그대로", async () => {
+    const u = use();
+    const t = trackLlm({ callLlm: scriptedLlm(reply("x", { usage: u })).fn, callPolicies: callPolicies() });
+    await t.call("curate", "p");
+    u.input = 1; u.webSearch = 1;
+    expect(t.kinds("ok").curate).toMatchObject({ tokens: { input: 1000 }, toolUses: { webSearch: 2 } });
   });
 });
 

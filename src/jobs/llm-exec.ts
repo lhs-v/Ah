@@ -3,8 +3,8 @@
  * 한 벌**을 쓴다(2026-09-24 LLM 스택 통합: 옛 src/llm/* — API 키 claude·Ollama 텍스트 생성 — 은 은퇴. 텍스트를 만드는
  * 경로는 정책 표(llm_policy)의 claude/codex CLI뿐이고 Ollama는 mxbai 임베딩만 남는다).
  *
- * 계약의 정본은 llm-call.ts `LlmCallDeps.exec` 도크다 — 실행·stdio·Windows 인용·응답 읽기·봉투 언랩·한도 판정 입구.
- * 여기는 그 계약의 유일한 구현이고, 규칙(한도 판정·봉투)은 llm-limit(순수)에 있다 — 이 파일에 규칙을 적으면 테스트가 못 본다.
+ * 계약의 정본은 llm-call.ts `LlmCallDeps.exec` 도크다 — 실행·stdio·Windows 인용·응답 읽기·봉투 언랩·사용량·한도 판정 입구. 돌려주는 것은 답 본문 + 사용량(ExecResult)이다.
+ * 여기는 그 계약의 유일한 구현이고, 규칙(한도 판정·봉투·사용량 읽기)은 llm-limit · call-usage(순수)에 있다 — 이 파일에 규칙을 적으면 테스트가 못 본다.
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -13,6 +13,7 @@ import path from "node:path";
 import { limitFromExecError, readProviderOutput, LimitError } from "@/notes/llm-limit";
 import { resolveCodexExecutable, codexExecutableStale, codexPathLost, CLAUDE_CALL_TIMEOUT_MS, type ProviderCommand } from "@/notes/llm-provider";
 import { CLAUDE_JOB_SETTINGS } from "@/notes/claude-args";
+import { parseClaudeUsage, parseCodexEvents, type ExecResult } from "@/jobs/call-usage";
 import type { LlmRunEnv } from "@/jobs/llm-call";
 
 let codexExecutableMemo: string | null | undefined;
@@ -76,14 +77,20 @@ export function execPlan(file: string, args: readonly string[], isWin: boolean):
   return isWin ? { file: buildShellCommandLine(file, args), args: [], shell: true } : { file, args: [...args], shell: false };
 }
 
-/** 조립된 명령 1회 실행 — stdin 프롬프트·텍스트 반환. 실패는 throw(호출부가 논문/개념 단위로 격리).
+/** 조립된 명령 1회 실행 — stdin 프롬프트 → 답 본문 + 사용량(ExecResult). 실패는 throw(호출부가 논문/개념 단위로 격리) — 던진 호출은 사용량을 돌려주지 않는다(센 값은 답이 온 호출만).
  *  Windows: claude는 npm 심(claude.cmd)이라 확장자 없는 execFile은 ENOENT, .cmd 직접 spawn은
  *  Node의 EINVAL 가드에 걸린다 — win32는 shell 경유. 셸 경유에서 Node는 file·args를 **인용 없이
  *  공백으로 잇는다**(quoteForShell 참조 — codex 실행 파일이 `C:\Program Files\…`면 그대로 깨진다). 그 이음을 우리가
  *  먼저 해 한 문자열로 넘긴다(execPlan — args를 넘기면 DEP0190 경고).
  *  env: 공급자 모듈이 CODEX_HOME만 돌려준다 — **머지**다(치환하면 PATH·인증 환경이 통째로 날아간다).
- *  codex는 버전에 따라 stdout이 비고 `-o` 파일만 차는 일이 있어 그때만 파일을 본다(조립이 via로 말해준다). */
-export function execCommand(cmd: ProviderCommand): string {
+ *  응답 읽기(조립이 via로 말해준다 — 호출 종류 설계 §8):
+ *   · claude(`stdout`) = stdout의 봉투 하나에서 본문 · 사용량 · 답한 모델 id를 읽는다(parseClaudeUsage).
+ *   · codex(`file-with-events`) = **답은 늘 `-o` 파일**이다 — stdout은 `--json` 사건 줄이라 답이 아니다. 파일이 비었을 때만(버전에 따라 한쪽만 찬다) 사건 줄의 마지막 agent_message를 답으로 쓴다.
+ *     사용량 · 웹 검색 수는 사건 줄에서 센다(parseCodexEvents · codex는 답한 모델 id를 안 준다).
+ *  사용량을 못 읽으면 usage null이다(0을 지어내지 않는다) — 답은 그대로 받는다.
+ *  stdout 상한(maxBuffer 32MB)은 사건 줄을 받아도 넉넉하다(추정 — 사건 줄 크기는 재지 않았다): 사건 줄은 항목마다 한 줄이고 호출 하나의 상한이 15분(CLAUDE_CALL_TIMEOUT_MS)이다.
+ *  2026-12-04 비교의 codex 969호출 가운데 가장 큰 호출이 웹 검색 11번 · 213초 · 답 31,000자(한글이면 약 93KB)였다 — 그 백 배를 넘어야 상한에 닿는다. */
+export function execCommand(cmd: ProviderCommand): ExecResult {
   const plan = execPlan(cmd.file, cmd.args, process.platform === "win32");
   llmWorkspace(); // 띄우기 직전에 작업 자리를 확인한다 — 임시 폴더가 지워졌으면 다시 만든다(없는 cwd면 spawn이 ENOENT로 죽는다)
   const run = (): string => execFileSync(plan.file, plan.args, {
@@ -98,21 +105,23 @@ export function execCommand(cmd: ProviderCommand): string {
     stdio: ["pipe", "pipe", "pipe"],
   });
   // 한도 판정은 raw 텍스트가 나오는 **이 한 자리**에 건다(§8.1): 성공 경로는 봉투를 풀고(claude),
-  // 예외 경로는 stdout+stderr로 사유를 가른다.
+  // 예외 경로는 stderr(+ codex 오류 사건의 글 — 답 글은 보지 않는다)로 사유를 가른다.
   try {
-    if (cmd.output.via === "stdout-or-file") {
+    if (cmd.output.via === "file-with-events") {
       const outPath = cmd.output.path;
       // finally인 이유: codex가 던져도(timeout·비정상 종료) 임시 파일은 지운다 — 안 그러면 실패가
       // 잦은 회차마다 %TEMP%에 ah-llm-*.md가 쌓인다. 삭제 실패는 회차를 죽일 일이 아니다.
       try {
-        const out = run();
+        const events = parseCodexEvents(run());
         const fromFile = fs.existsSync(outPath) ? fs.readFileSync(outPath, "utf8") : "";
-        return readProviderOutput(cmd.provider, out.trim() !== "" ? out : fromFile);
+        const answer = fromFile.trim() !== "" ? fromFile : events.agentMessage ?? "";
+        return { text: readProviderOutput(cmd.provider, answer), usage: events.usage, answeredId: null };
       } finally {
         try { fs.rmSync(outPath, { force: true }); } catch { /* 정리 실패는 삼킨다 */ }
       }
     }
-    return readProviderOutput(cmd.provider, run());
+    const out = run();
+    return { text: readProviderOutput(cmd.provider, out), ...parseClaudeUsage(out) };
   } catch (e) {
     if (e instanceof LimitError) throw e; // 성공 경로가 이미 판정한 것 — 두 번 판정하지 않는다
     const limit = limitFromExecError(cmd.provider, e);

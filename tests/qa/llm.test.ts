@@ -15,7 +15,7 @@ const later = (ms: number) => new Date(NOW.getTime() + ms);
 function fakeForPolicy(seen: { policy: LlmCallPolicy; prompt: string }[], reply: Partial<LlmReply> = {}) {
   return (policy: LlmCallPolicy) => async (prompt: string): Promise<LlmReply> => {
     seen.push({ policy, prompt });
-    return { text: "답", provider: policy.provider, model: policy.model, effort: policy.effort, fellBack: false, ...reply };
+    return { text: "답", provider: policy.provider, model: policy.model, effort: policy.effort, fellBack: false, usage: null, answeredId: null, ...reply };
   };
 }
 
@@ -49,6 +49,17 @@ describe("createQaCall", () => {
     expect(seen[0].prompt).toBe(composeQaPrompt({ system: "한국어로 답한다.", prompt: "질문" }));
     expect(seen[0].prompt.startsWith("한국어로 답한다.\n\n질문")).toBe(true);
     expect(seen[0].policy).toMatchObject({ provider: "codex", model: "gpt-6.2-astra", effort: "low" });
+  });
+
+  // 호출 종류 설계 §8 — 호출은 이제 사용량(usage · answeredId)을 싣고 오지만 웹 질문은 `.text`만 쓴다: 답에 그 칸이 실려 나가지 않고, 종류별 기록에도 안 든다(웹 질문은 종류 열네 개에 들지 않는다).
+  it("호출이 사용량을 싣고 와도 답은 {text, provider, model}뿐이다 — 웹은 .text만 쓴다", async () => {
+    const db = await createTestDb();
+    await saveLlmPolicy(db, { provider: "claude", claudeModel: "sonnet" });
+    const usage = { input: 900, cached: 800, cacheWrite: 0, output: 40, reasoning: 0, webSearch: 1 };
+    const call = createQaCall(db, { forPolicy: fakeForPolicy([], { usage, answeredId: "claude-sonnet-5-5" }), now: () => NOW });
+    const out = await call({ system: "s", prompt: "p" });
+    expect(out).toEqual({ text: "답", provider: "claude", model: "sonnet" });
+    expect(Object.keys(out).sort()).toEqual(["model", "provider", "text"]);
   });
 
   it("주 공급자가 정지면 폴백 공급자를 주로(전역 칸) 쓰고 폴백은 끈다 — 데몬 routedPolicy와 한 벌", async () => {
