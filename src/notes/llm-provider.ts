@@ -6,6 +6,7 @@
  */
 import { CODEX_DEFAULT_MODEL, type LlmProvider } from "@/db/schema";
 import { buildClaudeArgs, CLI_DEFAULT } from "./claude-args";
+import { codexHome } from "./codex-home";
 
 /** LLM 호출 1회의 상한(15분) — 러너 callProvider의 execFileSync timeout. 종전엔 폐지된 러너 가드
  *  모듈에 있었지만(좌초 창 산식의 재료였다) 그 가드가 advisory lock으로 대체되면서 남은 소비자는
@@ -113,12 +114,9 @@ export function buildProviderCommand(
     ...effort,
     "-o", o.outputFile,
   ];
-  // CODEX_HOME: 호출자 환경에 이미 있으면 그대로 존중하고(사용자 설정 위치), 없으면 홈 밑 기본값을 명시한다
-  // — `--ephemeral`·`--ignore-user-config`와 달리 인증 파일은 여기서 읽히므로 비워 두면 로그인을 못 찾는다.
-  // 구분자는 그 OS의 것으로 잇는다 — 역슬래시로 고정하면 POSIX에서 `/Users/x\.codex`라는 **한 이름**이 되어
-  // codex가 엉뚱한 새 폴더를 홈으로 삼고 로그인을 못 찾는다(2026-11-11 Mac 이관). win32 결과는 종전과 같다.
-  const homeBase = o.isWin ? (o.env.USERPROFILE ?? o.env.HOME) : (o.env.HOME ?? o.env.USERPROFILE);
-  const home = o.env.CODEX_HOME ?? (homeBase ? `${homeBase}${o.isWin ? "\\" : "/"}.codex` : undefined);
+  // CODEX_HOME: 호출자 환경에 이미 있으면 그대로 존중하고, 없으면 홈 밑 기본값을 명시한다 — 계산은 codex-home.ts 한 자리(모델 목록 읽기와 같다).
+  // `--ephemeral`·`--ignore-user-config`와 달리 인증 파일은 여기서 읽히므로 비워 두면 로그인을 못 찾는다.
+  const home = codexHome(o.env, o.isWin ? "win32" : "posix");
   return {
     provider,
     file: o.codexExecutable,
