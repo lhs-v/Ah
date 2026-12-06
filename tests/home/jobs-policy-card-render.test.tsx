@@ -21,10 +21,12 @@ const FORM: LlmPolicyForm = {
   provider: "claude", fallback: false, claudeModel: "opus", claudeEffort: null, codexModel: null, codexEffort: null,
   windowStartHour: 1, windowEndHour: 7, dailyCap: null,
 };
+/** 칸을 비우면 도는 실제 기본값 한 줄(JobsStateView.defaults — 서버가 CLI 설정에서 읽어 내린다). */
+const DEFAULTS = { codex: "gpt-6.2-astra · low", claude: "opus[1m] · high" };
 const render = (over: Partial<LlmPolicyForm> = {}) =>
   renderToStaticMarkup(
     <AppRouterContext.Provider value={routerStub}>
-      <LlmPolicyCard initial={{ ...FORM, ...over }} />
+      <LlmPolicyCard initial={{ ...FORM, ...over }} defaults={DEFAULTS} />
     </AppRouterContext.Provider>,
   );
 
@@ -57,11 +59,12 @@ describe("LlmPolicyCard — 공급자별 칸 접힘", () => {
     expect(render({ provider: "codex" })).not.toContain('data-provider="claude"');
   });
 
-  it("저장된 값이 선택돼 있고, 선택지는 PROVIDER_VOCAB 그대로 + '기본(CLI)'", () => {
+  it("저장된 값이 선택돼 있고, 선택지는 PROVIDER_VOCAB 그대로 + 빈 칸은 '모델 기본값(실제 값)'", () => {
     const html = render();
     expect(html).toContain('<option value="opus" selected="">opus</option>');
     for (const e of PROVIDER_VOCAB.claude.efforts) expect(html).toContain(`<option value="${e}">${e}</option>`);
-    expect(html).toContain('<option value="" selected="">기본(CLI)</option>'); // claudeEffort null
+    expect(html).toContain('<option value="" selected="">모델 기본값(opus[1m] · high)</option>'); // claudeEffort null
+    expect(html).not.toContain("기본(CLI)");
     expect(html).not.toContain(`<option value="${PROVIDER_VOCAB.codex.models[0]}"`); // 고르지 않은 공급자 어휘는 없다
   });
 
@@ -86,15 +89,47 @@ describe("LlmPolicyCard — 공급자별 칸 접힘", () => {
   });
 });
 
+describe("빈 칸의 이름 — 비우면 도는 실제 기본값", () => {
+  it("공급자마다 자기 기본값이다(codex 칸은 codex 기본값 · 모델과 effort 칸 모두)", () => {
+    const html = render({ provider: "codex", fallback: true });
+    const slot = (provider: string, field: string) => {
+      const i = html.indexOf(`name="${provider}-${field}"`);
+      return html.slice(i, html.indexOf("</select>", i));
+    };
+    for (const field of ["model", "effort"]) {
+      expect(slot("codex", field)).toMatch(/<option value=""[^>]*>모델 기본값\(gpt-6\.2-astra · low\)<\/option>/);
+      expect(slot("claude", field)).toMatch(/<option value=""[^>]*>모델 기본값\(opus\[1m\] · high\)<\/option>/);
+    }
+    expect(html).not.toContain("기본(CLI)");
+  });
+  it("모르면 '알 수 없음'을 그대로 보인다", () => {
+    const html = renderToStaticMarkup(
+      <AppRouterContext.Provider value={routerStub}>
+        <LlmPolicyCard initial={FORM} defaults={{ codex: "알 수 없음", claude: "알 수 없음" }} />
+      </AppRouterContext.Provider>,
+    );
+    expect(html).toContain("모델 기본값(알 수 없음)");
+  });
+});
+
 describe("ProviderFields", () => {
   it("legend는 역할과 무관하게 칸의 쓰임을 말한다 — 주든 폴백이든 '추천값이 없을 때 · 큰 모델로 다시 · 덮어쓰기의 빈 칸'(더는 '폴백용'이 아니다)", () => {
     for (const role of ["primary", "fallback"] as const) {
       const html = renderToStaticMarkup(
-        <ProviderFields provider="codex" role={role} model="gpt-6.2-sol" effort={null} onChange={() => {}} />,
+        <ProviderFields provider="codex" role={role} model="gpt-6.2-sol" effort={null} emptyLabel="모델 기본값(gpt-6.2-astra · low)" onChange={() => {}} />,
       );
       expect(html, role).toContain(`codex — ${SLOT_USE}`);
       expect(html, role).not.toContain("폴백용");
       expect(html, role).toContain('<option value="gpt-6.2-sol" selected="">gpt-6.2-sol</option>');
     }
+  });
+
+  it("빈 칸 이름과 legend는 쓰는 자리가 정한다 — 덮어쓰기 안의 폴백 칸은 전역 칸을 따른다고 말한다", () => {
+    const html = renderToStaticMarkup(
+      <ProviderFields provider="claude" role="fallback" model={null} effort={null} legend="claude — 폴백으로 부를 때의 값" emptyLabel="전역 칸(둘 다 비우면 추천값)" onChange={() => {}} />,
+    );
+    expect(html).toContain("claude — 폴백으로 부를 때의 값");
+    expect(html).not.toContain(SLOT_USE);
+    expect(html.match(/전역 칸\(둘 다 비우면 추천값\)/g)).toHaveLength(2);
   });
 });

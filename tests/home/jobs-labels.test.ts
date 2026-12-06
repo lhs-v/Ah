@@ -9,11 +9,12 @@ import { describe, it, expect } from "vitest";
 import {
   JOBS_REFRESH_MS, HISTORY_LIMIT, RECENT_PER_JOB, ROW_STATUS_VIEW, GROUP_ORDER, GROUP_LABEL,
   describeLines, runStatusView, fmtRunDuration, providerModelText, groupRows, filterRuns,
-  historyJobOptions, nextText, providerState, llmPatchOf, providerField, withProviderField, jobPolicyPatchOf,
+  historyJobOptions, nextText, providerState, llmPatchOf, providerField, withProviderField, jobPolicyPatchOf, kindPolicyPatchOf,
+  initialDraft, initialFallbackDraft, initialKindDraft, kindEditable, withPrimaryProvider,
   PROVIDERS, daemonStripView, DAEMON_TERMS, failingJobsView, FAILING_NAMES_SHOWN, coverageLine, paceLine,
   KINDS_VARIANTS, MODEL_VARIANTS, kindsVariantOf, modelVariantOf, protoHref, uniqueKindRows, kindsHeadNote, kindCallsText,
   kindTokensText, modelShareText, webSearchText,
-  type LlmPolicyForm, type JobPolicyDraft, type OverrideDraft, type FailingInput,
+  type LlmPolicyForm, type JobPolicyDraft, type KindPolicyDraft, type OverrideDraft, type FailingInput,
 } from "@/app/status/jobs/labels";
 import type { KindRowView } from "@/jobs/view";
 import type { KindTally } from "@/jobs/kind-tally";
@@ -167,29 +168,104 @@ describe("정책 폼 패치", () => {
     expect(PROVIDERS).toBe(LLM_PROVIDERS); // 화면 어휘는 llm-vocab 한 벌의 별칭(폴백 상대 otherProvider는 tests/notes/llm-provider.test.ts)
   });
   const off = { on: false, provider: "claude" as const, model: null, effort: null };
-  const start = (rate: number | null, override: OverrideDraft = off): JobPolicyDraft => ({ rate, override });
+  const fbOff = { on: false, provider: "codex" as const, model: null, effort: null };
+  const start = (rate: number | null, override: OverrideDraft = off, fallback: OverrideDraft = fbOff): JobPolicyDraft => ({ rate, override, fallback });
+  /** 초안 시작값이 읽는 칸만 갖춘 잡 줄. */
+  const jobRow = (id: string, over: Partial<JobRowView> = {}): JobRowView => ({
+    id, overrides: false, inheritedProvider: "claude", policy: { provider: "claude" },
+    raw: { perHour: null, intervalDays: null, provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: null },
+    ...over,
+  } as unknown as JobRowView);
+  /** 폴백 여섯 칸을 모두 비우는 본문 한 벌. */
+  const noFallback = { fallbackProvider: null, fallbackModel: null, fallbackEffort: null };
   it("jobPolicyPatchOf — 바뀐 칸만(수정 라운드 1 M1): 주기 잡은 intervalDays, 나머지는 perHour · 안 바뀌면 빈 객체", () => {
-    expect(jobPolicyPatchOf({ mode: "periodic", usesProvider: false }, start(null), start(14))).toEqual({ intervalDays: 14 });
-    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: false }, start(30), start(60))).toEqual({ perHour: 60 });
-    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: false }, start(30), start(null))).toEqual({ perHour: null });
-    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, start(30), start(30))).toEqual({});
+    expect(jobPolicyPatchOf({ mode: "periodic", usesProvider: false }, start(null), start(14), "claude")).toEqual({ intervalDays: 14 });
+    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: false }, start(30), start(60), "claude")).toEqual({ perHour: 60 });
+    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: false }, start(30), start(null), "claude")).toEqual({ perHour: null });
+    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, start(30), start(30), "claude")).toEqual({});
   });
-  it("jobPolicyPatchOf — 덮어쓰기는 묶음: 셋 중 하나만 바뀌어도 셋을 함께 · 끄면 셋 다 null(이 잡은 공급자를 따로 정하지 않는다) · 숫자 칸은 안 건드린다", () => {
+  it("jobPolicyPatchOf — 덮어쓰기는 묶음: 한 칸만 바뀌어도 주 묶음 셋 + 폴백 묶음 셋을 함께 · 끄면 셋 다 null · 숫자 칸은 안 건드린다", () => {
     const on = { on: true, provider: "codex" as const, model: "gpt-6.2-sol", effort: "low" };
-    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, start(5, on), start(5, off)))
-      .toEqual({ provider: null, model: null, effort: null });
-    expect(jobPolicyPatchOf({ mode: "immediate", usesProvider: true }, start(null), start(null, on)))
-      .toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: "low" });
-    expect(jobPolicyPatchOf({ mode: "immediate", usesProvider: true }, start(null, on), start(null, { ...on, effort: null })))
-      .toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: null });
+    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, start(5, on), start(5, off), "claude"))
+      .toEqual({ provider: null, model: null, effort: null, ...noFallback });
+    expect(jobPolicyPatchOf({ mode: "immediate", usesProvider: true }, start(null), start(null, on), "claude"))
+      .toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: "low", ...noFallback });
+    expect(jobPolicyPatchOf({ mode: "immediate", usesProvider: true }, start(null, on), start(null, { ...on, effort: null }), "claude"))
+      .toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: null, ...noFallback });
+  });
+  it("jobPolicyPatchOf — 폴백 묶음만 바뀌어도 주 묶음과 함께 보낸다 · 숫자 칸은 같이 가지 않는다", () => {
+    const fb = { on: true, provider: "claude" as const, model: "sonnet", effort: "medium" };
+    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, start(5), start(5, off, fb), "codex"))
+      .toEqual({ provider: null, model: null, effort: null, fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: "medium" });
   });
   it("jobPolicyPatchOf — '다르게'가 꺼진 채 속 칸만 달라도(끈 상태의 잔값) 저장 칸은 같다 → 보내지 않는다", () => {
-    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, start(5), start(5, { ...off, provider: "codex", model: "gpt-6.2-sol" })))
+    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, start(5), start(5, { ...off, provider: "codex", model: "gpt-6.2-sol" }), "claude"))
+      .toEqual({});
+    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, start(5), start(5, off, { ...fbOff, model: "gpt-6.2-sol" }), "claude"))
       .toEqual({});
   });
   it("jobPolicyPatchOf — 공급자를 안 쓰는 잡은 덮어쓰기 칸을 보내지 않는다", () => {
     const on = { on: true, provider: "codex" as const, model: null, effort: null };
-    expect(jobPolicyPatchOf({ mode: "periodic", usesProvider: false }, start(7), start(7, on))).toEqual({});
+    expect(jobPolicyPatchOf({ mode: "periodic", usesProvider: false }, start(7), start(7, on, on), "claude")).toEqual({});
+  });
+  it("묵은 폴백 — 주 덮어쓰기를 끄면 물려받는 공급자가 주가 되는데, 건드리지 않은 폴백이 그 공급자와 같으면 폴백 묶음도 비워 보낸다(저장이 거부되지 않게)", () => {
+    const meta = { mode: "batch", usesProvider: true } as const;
+    const primaryCodex = { on: true, provider: "codex" as const, model: null, effort: null };
+    const storedFallback = { on: true, provider: "claude" as const, model: "sonnet", effort: null };
+    // 전역 주 공급자 claude · 이 잡은 codex로 덮어쓰고 폴백은 claude — 덮어쓰기를 끄면 주가 claude로 돌아가 폴백과 겹친다.
+    expect(jobPolicyPatchOf(meta, start(5, primaryCodex, storedFallback), start(5, off, storedFallback), "claude"))
+      .toEqual({ provider: null, model: null, effort: null, ...noFallback });
+    // 폴백을 사람이 손댔으면 그대로 보낸다 — 서버가 겹침을 말한다.
+    const edited = { ...storedFallback, model: "opus" };
+    expect(jobPolicyPatchOf(meta, start(5, primaryCodex, storedFallback), start(5, off, edited), "claude"))
+      .toEqual({ provider: null, model: null, effort: null, fallbackProvider: "claude", fallbackModel: "opus", fallbackEffort: null });
+    // 덮어쓰기를 끈 뒤에도 공급자가 다르면(전역이 codex) 폴백은 그대로 간다.
+    expect(jobPolicyPatchOf(meta, start(5, primaryCodex, storedFallback), start(5, off, storedFallback), "codex"))
+      .toEqual({ provider: null, model: null, effort: null, fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: null });
+  });
+  it("kindPolicyPatchOf — 주·폴백 여섯 칸을 함께 · 안 바뀌면 빈 객체 · 같은 묵은 폴백 규칙", () => {
+    const k = (override: OverrideDraft, fallback: OverrideDraft = fbOff): KindPolicyDraft => ({ override, fallback });
+    const codex = { on: true, provider: "codex" as const, model: "gpt-6.2-sol", effort: "low" };
+    expect(kindPolicyPatchOf(k(off), k(off), "claude")).toEqual({});
+    expect(kindPolicyPatchOf(k(off), k(codex), "claude"))
+      .toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: "low", ...noFallback });
+    const stored = { on: true, provider: "claude" as const, model: null, effort: "high" };
+    expect(kindPolicyPatchOf(k(codex, stored), k(off, stored), "claude"))
+      .toEqual({ provider: null, model: null, effort: null, ...noFallback });
+    expect(kindPolicyPatchOf(k(codex, stored), k(off, stored), "codex"))
+      .toEqual({ provider: null, model: null, effort: null, fallbackProvider: "claude", fallbackModel: null, fallbackEffort: "high" });
+  });
+  it("초안 시작값 — 저장된 칸 그대로(묶음이 없으면 꺼짐 · 폴백 공급자는 주의 반대편에서 출발)", () => {
+    const kind = kindRow("note", {
+      raw: { provider: "codex", model: "gpt-6.2-sol", effort: null, fallbackProvider: "claude", fallbackModel: null, fallbackEffort: "high", updatedAt: "2026-12-06T01:00:00.000Z" },
+      inheritedProvider: "claude",
+    });
+    expect(initialKindDraft(kind)).toEqual({
+      override: { on: true, provider: "codex", model: "gpt-6.2-sol", effort: null },
+      fallback: { on: true, provider: "claude", model: null, effort: "high" },
+    });
+    expect(initialKindDraft(kindRow("note"))).toEqual({
+      override: { on: false, provider: "claude", model: null, effort: null },
+      fallback: { on: false, provider: "codex", model: null, effort: null },
+    });
+    const job = jobRow("note", { inheritedProvider: "codex", policy: { ...jobRow("note").policy, provider: "codex" } });
+    expect(initialDraft(job)).toEqual({ on: false, provider: "codex", model: null, effort: null });
+    expect(initialFallbackDraft(job)).toEqual({ on: false, provider: "claude", model: null, effort: null });
+    const withFb = jobRow("note", { raw: { ...jobRow("note").raw, fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: null } });
+    expect(initialFallbackDraft(withFb)).toEqual({ on: true, provider: "claude", model: "sonnet", effort: null });
+  });
+  it("withPrimaryProvider — 주 공급자를 바꾸면 꺼진 폴백의 공급자를 반대편으로 맞춘다 · 켜진 폴백은 그대로 둔다", () => {
+    const fbOffClaude = { on: false, provider: "claude" as const, model: null, effort: null };
+    expect(withPrimaryProvider({ override: { ...off, on: true, provider: "claude" }, fallback: fbOffClaude }, "claude").fallback.provider).toBe("codex");
+    const fbOn = { on: true, provider: "claude" as const, model: "sonnet", effort: null };
+    expect(withPrimaryProvider({ override: { ...off, on: true, provider: "claude" }, fallback: fbOn }, "claude").fallback).toEqual(fbOn);
+  });
+  it("kindEditable — 종류가 둘 이상인 잡이 부르는 종류에만 종류 칸 고치기가 선다", () => {
+    expect(kindEditable("author-identity")).toBe(true);
+    expect(kindEditable("note")).toBe(true);
+    expect(kindEditable("suggest")).toBe(true); // 정리 노트 잡(종류 둘)도 부른다
+    expect(kindEditable("first-page")).toBe(false);
+    expect(kindEditable("curate")).toBe(false);
   });
 });
 
@@ -353,7 +429,9 @@ describe("paceLine — 펼침의 소요 줄(한 바퀴에 얼마나 걸리나)",
 const tally = (over: Partial<KindTally> = {}): KindTally => ({ ...emptyKindTally(), ...over });
 const kindRow = (id: string, over: Partial<KindRowView> = {}): KindRowView => ({
   id: id as KindRowView["id"], label: `종류-${id}`, does: `하는 일-${id}`, webSearch: "never", week: null, byModelShare: [],
-  primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", primaryChip: "terra · low", fallbackText: null, source: "recommended", why: null, alerts: [], ...over,
+  primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", primaryChip: "terra · low", fallbackText: null, source: "recommended", why: null, alerts: [],
+  raw: { provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: null },
+  inheritedProvider: "claude", ...over,
 });
 
 describe("시안 토글 어휘", () => {

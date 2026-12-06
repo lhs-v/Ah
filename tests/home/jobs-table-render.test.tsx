@@ -45,8 +45,11 @@ function rowOf(id: JobId, over: Partial<JobRowView> = {}): JobRowView {
       provider: "claude", fallback: true, model: null, effort: null, manualRequestedAt: null,
       fallbackProvider: "codex", fallbackModel: null, fallbackEffort: null,
     },
-    overrides: false, kinds: [],
-    raw: { perHour: null, intervalDays: null, provider: null, model: null, effort: null, updatedAt: null },
+    overrides: false, kinds: [], inheritedProvider: "claude",
+    raw: {
+      perHour: null, intervalDays: null, provider: null, model: null, effort: null,
+      fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: null,
+    },
     ...over,
   };
 }
@@ -170,6 +173,25 @@ describe("JobRow", () => {
     expect(html).not.toContain("전역 칸 따름"); // 예전 낱말(호출 종류가 추천값을 먼저 따르기 전의 뜻)
   });
 
+  it("폴백 묶음 — 꺼져 있으면 칸 없음, 저장된 폴백이 있으면 그 공급자·모델·effort가 그대로 선다(주 묶음과 따로 읽는다)", () => {
+    const off = renderRow(rowOf("note"));
+    expect(off).toContain("폴백도 따로 — 주 호출이 실패·한도일 때 한 번 더 부를 공급자(모델·effort를 둘 다 비우면 추천값)");
+    expect(off).toContain('data-fallback="off"');
+    expect(off).not.toContain('name="fallback-provider"');
+    const on = renderRow(rowOf("note", {
+      raw: { ...rowOf("note").raw, fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: null, updatedAt: "2026-12-06T00:00:00.000Z" },
+    }));
+    expect(on).toContain('data-fallback="on"');
+    expect(on).toContain('<option value="claude" selected="">claude</option>');
+    expect(on).toContain('data-provider="claude" data-role="fallback"');
+    expect(on).toContain('<option value="sonnet" selected="">sonnet</option>');
+    expect(on).toContain("claude — 폴백으로 부를 때의 값");
+    expect(on).toContain('<option value="" selected="">전역 칸(둘 다 비우면 추천값)</option>'); // effort 빈 칸
+    expect(on).toContain('data-override="off"'); // 주 묶음은 꺼진 채
+    // 공급자를 안 쓰는 잡에는 폴백 칸도 없다
+    expect(renderRow(rowOf("cwc"))).not.toContain("폴백도 따로");
+  });
+
   it("M1 — 숫자 칸은 행 값 그대로(null이면 비고 placeholder가 기본값) · 경계는 POLICY_BOUNDS", () => {
     const rate = (html: string) => html.match(/<input[^>]*name="rate"[^>]*>/)?.[0] ?? "";
     const blank = rate(renderRow(rowOf("note")));
@@ -234,7 +256,9 @@ const kindView = (id: CallKindId, over: Partial<KindRowView> = {}): KindRowView 
   week: { ...emptyKindTally(), calls: 10, escalated: 2, unitsFailed: 1, unreadable: 3, untracked: 2,
     tokens: { input: 80_000, cached: 0, cacheWrite: 0, output: 4_000, reasoning: 0 }, toolUses: { webSearch: 6 } },
   byModelShare: [{ label: "codex:gpt-6.1-terra", share: 0.7 }],
-  primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", primaryChip: "terra · low", fallbackText: null, source: "recommended", why: null, alerts: [], ...over,
+  primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", primaryChip: "terra · low", fallbackText: null, source: "recommended", why: null, alerts: [],
+  raw: { provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: null },
+  inheritedProvider: "claude", ...over,
 });
 /** 잡 줄 전부(수확 포함) + 호출 종류 줄 — 종류 선언(JOB_META[*].kinds)대로 채운다. weekNullFor 종류는 지난 7일 기록이 없다. */
 function allJobs(weekNullFor?: CallKindId): JobRowView[] {

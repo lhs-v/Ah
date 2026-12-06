@@ -14,6 +14,8 @@
  * 경고를 덧붙인다(R42 — 응답을 완전히 무시하지 않는다).
  * "다르게"(J3)는 공급자·모델·effort 세 칸을 한 묶음으로 켜고 끈다 — 끄면 셋 다 null(이 잡은 공급자를 따로 정하지 않는다)로 저장.
  * 켜서 모델·effort를 비우면 그 호출 종류 × 공급자의 저장소 추천값을 따르고, 추천이 없으면 그 공급자의 전역 칸을 따른다(src/jobs/policy.ts — 호출 종류 설계 §5).
+ * 폴백 "따로"도 같은 묶음이다(공급자·모델·effort — 주 호출이 실패·한도일 때 한 번 더 부를 값). 저장은 둘을 함께 보낸다(labels.jobPolicyPatchOf — 묵은 폴백이 주를 끄는 저장을 막지 않게).
+ * 종류가 하나뿐인 잡은 여기서 주·폴백을 함께 고치고, 종류가 둘 이상인 잡은 여기에 한 번 두고 필요한 종류만 종류 줄(kind-policy-editor.tsx)에서 덮어쓴다(설계 §5).
  * usesProvider가 아닌 잡(수확)에는 칸이 없다(공급자 정책의 영향을 안 받는다 — 레지스트리).
  *
  * 수정 라운드 1:
@@ -32,10 +34,11 @@ import { TONE_COLOR } from "@/jobs/status-vocab";
 import { fmtAbs, fmtWhen } from "@/app/format-time";
 import type { JobRowView, RunView } from "@/jobs/view";
 import {
-  JOB_GRID, NUM_CELL, PROVIDERS, RECENT_PER_JOB, ROW_STATUS_VIEW, coverageLine, paceLine, describeLines, doneStatusView, initialDraft,
-  jobPolicyPatchOf, nextText, providerModelText, rateOf, runStatusView,
+  EMPTY_SLOT_JOB, JOB_GRID, NUM_CELL, PROVIDERS, RECENT_PER_JOB, ROW_STATUS_VIEW, coverageLine, paceLine, describeLines, doneStatusView, initialDraft, initialFallbackDraft,
+  jobPolicyPatchOf, nextText, providerModelText, rateOf, runStatusView, withPrimaryProvider,
   type JobPolicyDraft, type OverrideDraft, type Provider,
 } from "./labels";
+import { ProviderFields } from "./llm-policy-card";
 import { apiCall, serverError } from "@/app/api-call";
 import { RunJobButton } from "@/app/run-job-button";
 import { CHIP_MIN_H, FS, FS_BADGE, GAP, TABLE_ROW_H } from "@/app/home/home-scale";
@@ -50,16 +53,21 @@ const ellipsis: React.CSSProperties = { minWidth: 0, whiteSpace: "nowrap", overf
  *  표 행 높이 TABLE_ROW_H 32와 같아 조작이 행을 키우지 않는다. */
 const HIT = CHIP_MIN_H;
 
-/** 모델·effort를 비운 칸의 이름 — 비운 칸은 그 공급자의 전역 칸의 같은 칸이다. 둘 다 비우면 묶음을 두지 않은 것이라 종류마다 저장소 추천값을 따른다(src/jobs/policy.ts resolveSlot · 상태와 무관하게 맞는 말). */
-const EMPTY_OPTION = "전역 칸(둘 다 비우면 추천값)";
+/** "다르게" 칸의 제목 — 잡 칸의 말이다(종류 칸은 kind-policy-editor가 제 말을 넘긴다). */
+const OVERRIDE_LABEL = "다르게 — 이 잡이 부르는 종류의 공급자를 정한다(모델·effort를 둘 다 비우면 추천값)";
+const FALLBACK_LABEL = "폴백도 따로 — 주 호출이 실패·한도일 때 한 번 더 부를 공급자(모델·effort를 둘 다 비우면 추천값)";
 
-/** "다르게" 칸 — props만 받는다(상태는 PolicyEditor가 든다). 켜져 있을 때만 세 칸이 DOM에 선다. */
+/** "다르게" 칸 — props만 받는다(상태는 편집기가 든다). 켜져 있을 때만 세 칸이 DOM에 선다. 잡 칸과 종류 칸이 같은 부품을 쓴다 — 제목(label)과 빈 칸 이름(emptyLabel)은 쓰는 자리가 정한다
+ *  (비운 칸은 그 공급자의 전역 칸의 같은 칸이고, 둘 다 비웠을 때 어디를 따르는지가 층마다 다르다 — labels EMPTY_SLOT_*). */
 export function OverrideFields(props: {
   draft: OverrideDraft;
   disabled: boolean;
   onChange: (d: OverrideDraft) => void;
+  label?: string;
+  emptyLabel?: string;
 }) {
   const { draft } = props;
+  const emptyLabel = props.emptyLabel ?? EMPTY_SLOT_JOB;
   const vocab = PROVIDER_VOCAB[draft.provider];
   return (
     <div data-override={draft.on ? "on" : "off"} style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-end" }}>
@@ -71,7 +79,7 @@ export function OverrideFields(props: {
           disabled={props.disabled}
           onChange={(e) => props.onChange({ ...draft, on: e.target.checked })}
         />
-        다르게 — 이 잡이 부르는 종류의 공급자를 정한다(모델·effort를 둘 다 비우면 추천값)
+        {props.label ?? OVERRIDE_LABEL}
       </label>
       {draft.on && (
         <>
@@ -95,7 +103,7 @@ export function OverrideFields(props: {
               onChange={(e) => props.onChange({ ...draft, model: e.target.value === "" ? null : e.target.value })}
               style={inputStyle}
             >
-              <option value="">{EMPTY_OPTION}</option>
+              <option value="">{emptyLabel}</option>
               {vocab.models.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
           </label>
@@ -107,10 +115,60 @@ export function OverrideFields(props: {
               onChange={(e) => props.onChange({ ...draft, effort: e.target.value === "" ? null : e.target.value })}
               style={inputStyle}
             >
-              <option value="">{EMPTY_OPTION}</option>
+              <option value="">{emptyLabel}</option>
               {vocab.efforts.map((x) => <option key={x} value={x}>{x}</option>)}
             </select>
           </label>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** 폴백 "따로" 칸 — 주 호출이 실패·한도일 때 한 번 더 부를 (공급자 · 모델 · effort) 묶음. 켜져 있을 때만 공급자 칸과 그 공급자의 모델·effort 칸(ProviderFields role fallback)이 선다.
+ *  공급자를 바꾸면 모델·effort를 비운다(어휘가 달라진다 — 주 묶음과 같은 규칙). 주와 같은 공급자는 저장이 거부한다(서버가 말한다). */
+export function FallbackFields(props: {
+  draft: OverrideDraft;
+  disabled: boolean;
+  onChange: (d: OverrideDraft) => void;
+  label?: string;
+  emptyLabel?: string;
+}) {
+  const { draft } = props;
+  return (
+    <div data-fallback={draft.on ? "on" : "off"} style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-end" }}>
+      <label style={{ ...labelStyle, flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <input
+          type="checkbox"
+          name="fallback-on"
+          checked={draft.on}
+          disabled={props.disabled}
+          onChange={(e) => props.onChange({ ...draft, on: e.target.checked })}
+        />
+        {props.label ?? FALLBACK_LABEL}
+      </label>
+      {draft.on && (
+        <>
+          <label style={labelStyle}>
+            공급자
+            <select
+              name="fallback-provider"
+              value={draft.provider}
+              onChange={(e) => props.onChange({ on: true, provider: e.target.value as Provider, model: null, effort: null })}
+              style={inputStyle}
+            >
+              {PROVIDERS.map((p) => <option key={p} value={p}>{p}</option>)}
+            </select>
+          </label>
+          <ProviderFields
+            provider={draft.provider}
+            role="fallback"
+            model={draft.model}
+            effort={draft.effort}
+            emptyLabel={props.emptyLabel ?? EMPTY_SLOT_JOB}
+            legend={`${draft.provider} — 폴백으로 부를 때의 값`}
+            onChange={(field, v) => props.onChange({ ...draft, [field]: v })}
+          />
         </>
       )}
     </div>
@@ -126,9 +184,10 @@ function PolicyEditor(props: {
 }) {
   const { row } = props;
   const meta = JOB_META[row.id];
-  const [initial] = useState<JobPolicyDraft>(() => ({ rate: rateOf(row), override: initialDraft(row) }));
+  const [initial] = useState<JobPolicyDraft>(() => ({ rate: rateOf(row), override: initialDraft(row), fallback: initialFallbackDraft(row) }));
   const [rate, setRate] = useState<number | null>(initial.rate);
   const [draft, setDraft] = useState<OverrideDraft>(initial.override);
+  const [fbDraft, setFbDraft] = useState<OverrideDraft>(initial.fallback);
   const periodic = row.mode === "periodic";
   const bounds = periodic ? POLICY_BOUNDS.intervalDays : POLICY_BOUNDS.perHour;
   const fallback = periodic ? meta.defaults.intervalDays : meta.defaults.perHour;
@@ -148,10 +207,22 @@ function PolicyEditor(props: {
           style={{ ...inputStyle, width: 80 }}
         />
       </label>
-      {meta.usesProvider && <OverrideFields draft={draft} disabled={props.busy} onChange={setDraft} />}
+      {meta.usesProvider && (
+        <>
+          <OverrideFields
+            draft={draft}
+            disabled={props.busy}
+            onChange={(d) => {
+              setDraft(d);
+              setFbDraft(withPrimaryProvider({ override: d, fallback: fbDraft }, row.inheritedProvider).fallback);
+            }}
+          />
+          <FallbackFields draft={fbDraft} disabled={props.busy} onChange={setFbDraft} />
+        </>
+      )}
       <button
         type="button"
-        onClick={() => props.onSave(jobPolicyPatchOf(meta, initial, { rate, override: draft }))}
+        onClick={() => props.onSave(jobPolicyPatchOf(meta, initial, { rate, override: draft, fallback: fbDraft }, row.inheritedProvider))}
         disabled={props.busy}
         style={{
           fontSize: FS[0], padding: "0.25rem 0.6rem", minHeight: HIT, borderRadius: 6, background: "var(--surface)",

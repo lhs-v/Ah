@@ -71,7 +71,7 @@ export default async function JobsPage(props: { searchParams: Promise<{ kinds?: 
 
       <section>
         <h2 style={heading}>LLM 정책(전역)</h2>
-        <LlmPolicyCard initial={llmPatchOf(llm)} />
+        <LlmPolicyCard initial={llmPatchOf(llm)} defaults={state.defaults} />
       </section>
 
       {modelVariant === "panel" && <ModelPanel rows={uniqueKindRows(state.jobs)} />}

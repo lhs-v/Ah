@@ -19,7 +19,9 @@ const kindView = (id: CallKindId, over: Partial<KindRowView> = {}): KindRowView 
   id, label: CALL_KINDS[id].label, does: CALL_KINDS[id].does, webSearch: CALL_KINDS[id].webSearch,
   week: { ...emptyKindTally(), calls: 10 }, byModelShare: [{ label: "codex:gpt-6.1-terra", share: 1 }],
   primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", primaryChip: "terra · low", fallbackText: "opus · high(추천 2026-12-05)",
-  source: "recommended", why: WHY_114, alerts: [], ...over,
+  source: "recommended", why: WHY_114, alerts: [],
+  raw: { provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: null },
+  inheritedProvider: "codex", ...over,
 });
 const alert = (kind: CallKindId, type: ModelAlert["type"], text: string): ModelAlert => ({ kind, role: "primary", type, text });
 const promoteRow = kindView("author-identity");

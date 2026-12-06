@@ -20,8 +20,9 @@
 import { JOB_META, JOB_ORDER, type JobGroup, type JobMode } from "@/jobs/registry-meta";
 import { FAILING_STATUSES, IN_PROGRESS_VOCAB, STATUS_VOCAB, TONE_COLOR, stopReasonText } from "@/jobs/status-vocab";
 import { isJobId, type JobId, type JobRunStatus } from "@/jobs/ids";
-import { LLM_PROVIDERS, type LlmProvider } from "@/jobs/llm-vocab";
+import { LLM_PROVIDERS, otherProvider, type LlmProvider } from "@/jobs/llm-vocab";
 import { fmtAbs, fmtSpan, fmtWhen, fmtYmd } from "@/app/format-time";
+import type { CallKindId } from "@/jobs/call-kind-ids";
 import type { DaemonView, JobRowView, KindRowView } from "@/jobs/view";
 import type { KindTally } from "@/jobs/kind-tally";
 
@@ -337,18 +338,56 @@ export function withProviderField(
   return field === "model" ? { ...f, codexModel: v } : { ...f, codexEffort: v };
 }
 
-/** 잡별 "다르게"(J3 덮어쓰기) 초안 — 공급자·모델·effort 세 칸을 한 묶음으로 켜고 끈다. 켜져 있으면 공급자는
- *  구체 값이다(검증기: provider 없이 model·effort 불가). model·effort가 둘 다 null이면 묶음을 두지 않은 것이라 호출 종류마다 저장소 추천값을 따르고(없으면 그 공급자의 전역 칸), 한 칸만 채우면 빈 칸은 그 공급자의 전역 칸의 같은 칸이다. */
+/** 잡·종류의 "다르게"(J3 덮어쓰기) 초안 — 공급자·모델·effort 세 칸을 한 묶음으로 켜고 끈다. 주 묶음과 폴백 묶음이 같은 모양이다. 켜져 있으면 공급자는
+ *  구체 값이다(검증기: provider 없이 model·effort 불가). model·effort가 둘 다 null이면 칸을 두지 않은 것이라 다음 층(잡 칸 · 추천값)을 따르고,
+ *  한 칸만 채우면 빈 칸은 그 공급자의 전역 칸의 같은 칸이다(src/jobs/policy.ts resolveSlot). */
 export type OverrideDraft = { on: boolean; provider: Provider; model: string | null; effort: string | null };
 
-/** 잡 행 펼침 편집 초안 — 숫자 칸(rate: 주기 잡은 intervalDays, 나머지는 perHour; null = 레지스트리 기본값) + "다르게". */
-export type JobPolicyDraft = { rate: number | null; override: OverrideDraft };
+/** 잡 행 펼침 편집 초안 — 숫자 칸(rate: 주기 잡은 intervalDays, 나머지는 perHour; null = 레지스트리 기본값) + 주 "다르게" + 폴백 "따로". */
+export type JobPolicyDraft = { rate: number | null; override: OverrideDraft; fallback: OverrideDraft };
 
-/** 초안 시작값 = job_policy 행 **그대로**(JobRowView.raw — 수정 라운드 1 M1). 유효 정책(row.policy)으로 시작하면
+/** 종류 칸 편집 초안 — 주 "다르게" + 폴백 "따로"(숫자 칸은 잡 것이라 없다). */
+export type KindPolicyDraft = { override: OverrideDraft; fallback: OverrideDraft };
+
+/** 빈 칸 이름 — 비운 칸은 그 공급자의 전역 칸의 같은 칸이다. 잡 칸: 둘 다 비우면 묶음을 두지 않은 것이라 추천값을 따른다. 종류 칸: 둘 다 비우면 그 종류의 집 잡 칸, 그것도 없으면 추천값.
+ *  (src/jobs/policy.ts resolveSlot — 주 칸도 폴백 칸도 같은 순서 · 상태와 무관하게 맞는 말) */
+export const EMPTY_SLOT_JOB = "전역 칸(둘 다 비우면 추천값)";
+export const EMPTY_SLOT_KIND = "전역 칸(둘 다 비우면 잡 설정 · 추천값)";
+
+/** 저장 칸 한 묶음 → 초안. 공급자·모델·effort 중 하나라도 차 있으면 켜진 것이고, 공급자가 비었으면 `fallbackProvider`에서 출발한다("다르게"를 켜는 순간 고를 값이 있어야 한다). */
+function draftOf(b: { provider: Provider | null; model: string | null; effort: string | null }, fallbackProvider: Provider): OverrideDraft {
+  return { on: b.provider != null || b.model != null || b.effort != null, provider: b.provider ?? fallbackProvider, model: b.model, effort: b.effort };
+}
+
+/** 주 묶음 초안 시작값 = job_policy 행 **그대로**(JobRowView.raw — 수정 라운드 1 M1). 유효 정책(row.policy)으로 시작하면
  *  빈(null) 칸이 폼에 지금 풀린 값으로 서고, 저장 한 번에 그 값이 덮어쓰기로 박힌다(추천표나 전역 칸을 바꿔도 안
  *  따라간다). 공급자 칸만은 "다르게"를 켜는 순간 고를 값이 있어야 하므로 행에 없으면 유효 공급자에서 출발한다. */
 export function initialDraft(row: JobRowView): OverrideDraft {
-  return { on: row.overrides, provider: row.raw.provider ?? row.policy.provider, model: row.raw.model, effort: row.raw.effort };
+  return draftOf(row.raw, row.policy.provider);
+}
+
+/** 폴백 묶음 초안 시작값 = job_policy 행의 폴백 칸 그대로. 공급자가 비었으면 이 잡의 주 공급자의 반대편에서 출발한다(폴백은 주와 다른 공급자다). */
+export function initialFallbackDraft(row: JobRowView): OverrideDraft {
+  return draftOf(
+    { provider: row.raw.fallbackProvider, model: row.raw.fallbackModel, effort: row.raw.fallbackEffort },
+    otherProvider(row.raw.provider ?? row.inheritedProvider),
+  );
+}
+
+/** 종류 칸 초안 시작값 = llm_kind_policy 행 그대로(KindRowView.raw). 공급자 칸의 출발은 잡과 같은 규칙이다(주는 물려받는 공급자 · 폴백은 주의 반대편). */
+export function initialKindDraft(row: KindRowView): KindPolicyDraft {
+  const primary = row.raw.provider ?? row.inheritedProvider;
+  return {
+    override: draftOf(row.raw, row.inheritedProvider),
+    fallback: draftOf({ provider: row.raw.fallbackProvider, model: row.raw.fallbackModel, effort: row.raw.fallbackEffort }, otherProvider(primary)),
+  };
+}
+
+/** 주 공급자를 바꾸면 꺼진 폴백 칸의 공급자를 새 주의 반대편으로 맞춘다 — 폴백을 켤 때 처음부터 주와 겹치지 않게. 켜진 폴백은 사람이 고른 값이라 그대로 둔다(겹치면 저장이 말한다). */
+export function withPrimaryProvider<D extends KindPolicyDraft>(d: D, inheritedProvider: Provider): D {
+  if (d.fallback.on) return d;
+  const primary = d.override.on ? d.override.provider : inheritedProvider;
+  return { ...d, fallback: { on: false, provider: otherProvider(primary), model: null, effort: null } };
 }
 
 /** 숫자 칸 시작값 = 행 그대로(null = 기본값 — 입력칸은 비고 placeholder가 기본값을 말한다). */
@@ -356,30 +395,62 @@ export function rateOf(row: JobRowView): number | null {
   return row.mode === "periodic" ? row.raw.intervalDays : row.raw.perHour;
 }
 
-/** "다르게" 초안 → 저장 칸 셋. 끄면 셋 다 null(= 이 잡은 공급자를 따로 정하지 않는다). */
-function overrideCells(d: OverrideDraft): { provider: Provider | null; model: string | null; effort: string | null } {
-  return d.on ? { provider: d.provider, model: d.model, effort: d.effort } : { provider: null, model: null, effort: null };
+type Cells = { provider: Provider | null; model: string | null; effort: string | null };
+const NO_CELLS: Cells = { provider: null, model: null, effort: null };
+/** 묶음 초안 → 저장 칸 셋. 끄면 셋 다 null(= 이 층은 공급자를 따로 정하지 않는다). */
+function overrideCells(d: OverrideDraft): Cells {
+  return d.on ? { provider: d.provider, model: d.model, effort: d.effort } : NO_CELLS;
+}
+const sameCells = (a: Cells, b: Cells) => a.provider === b.provider && a.model === b.model && a.effort === b.effort;
+
+/**
+ * 주 묶음 · 폴백 묶음 저장 본문 — 둘 중 하나라도 바뀌면 **여섯 칸을 함께** 보낸다(바뀐 것이 없으면 빈 객체). 함께 보내는 까닭: 저장 검사는 저장한 뒤의 행에서 폴백 공급자가
+ * 그 순간의 실효 주 공급자와 같은지 보므로(src/jobs/policy.ts kindFallbackProviderError · jobFallbackProviderError), 주 묶음만 바꾸는 저장이 옛 폴백 때문에 거부될 수 있다.
+ *
+ * 묵은 폴백: 주 "다르게"를 끄면 실효 주 공급자는 물려받는 공급자(`inheritedProvider`)가 된다. 사람이 건드리지 않은 폴백 묶음이 그 공급자와 같으면(주를 다른 공급자로 덮어쓰고 있어서만
+ * 가능했던 짝) 이 저장에서 폴백 묶음도 비운다 — 안 비우면 "덮어쓰기를 끄는" 저장이 거부된다. 비워도 읽는 값은 달라지지 않는다: 주와 같은 폴백 층은 해석이 건너뛰기 때문이다(resolveCallPolicy).
+ * 사람이 폴백을 직접 고쳤으면 그대로 보낸다 — 겹침은 서버가 말한다.
+ */
+function bundlePatchOf(initial: KindPolicyDraft, current: KindPolicyDraft, inheritedProvider: Provider): Record<string, unknown> {
+  const a = overrideCells(initial.override);
+  const b = overrideCells(current.override);
+  const fa = overrideCells(initial.fallback);
+  const fb = overrideCells(current.fallback);
+  if (sameCells(a, b) && sameCells(fa, fb)) return {};
+  const stale = !current.override.on && current.fallback.on && sameCells(fa, fb) && fb.provider === inheritedProvider;
+  const f = stale ? NO_CELLS : fb;
+  return { ...b, fallbackProvider: f.provider, fallbackModel: f.model, fallbackEffort: f.effort };
 }
 
 /** POST /api/jobs/[id]/policy 본문 — **사용자가 바꾼 칸만** 보낸다(초기 vs 현재). 숫자 칸은 모드별 한 칸
- *  (rate null = 레지스트리 기본값으로). 덮어쓰기는 규약대로 묶음이다: 셋 중 하나라도 바뀌면 provider·model·effort를
- *  함께 보낸다(검증기 — model·effort는 provider와 함께). usesProvider가 아닌 잡(판정·수확)은 덮어쓰기 칸을 아예
- *  보내지 않는다. 바뀐 것이 없으면 빈 객체(화면이 요청을 보내지 않는다 — 검증기는 빈 패치를 거부한다). */
+ *  (rate null = 레지스트리 기본값으로). 덮어쓰기는 규약대로 묶음이다: 주·폴백 묶음 가운데 하나라도 바뀌면 여섯 칸을 함께 보낸다(bundlePatchOf — 검증기: model·effort는 provider와 함께).
+ *  usesProvider가 아닌 잡(판정·수확)은 덮어쓰기 칸을 아예 보내지 않는다. 바뀐 것이 없으면 빈 객체(화면이 요청을 보내지 않는다 — 검증기는 빈 패치를 거부한다).
+ *  inheritedProvider = JobRowView.inheritedProvider(전역 주 공급자). */
 export function jobPolicyPatchOf(
   meta: { mode: JobMode; usesProvider: boolean },
   initial: JobPolicyDraft,
   current: JobPolicyDraft,
+  inheritedProvider: Provider,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (current.rate !== initial.rate) {
     out[meta.mode === "periodic" ? "intervalDays" : "perHour"] = current.rate;
   }
-  if (meta.usesProvider) {
-    const a = overrideCells(initial.override);
-    const b = overrideCells(current.override);
-    if (a.provider !== b.provider || a.model !== b.model || a.effort !== b.effort) Object.assign(out, b);
-  }
+  if (meta.usesProvider) Object.assign(out, bundlePatchOf(initial, current, inheritedProvider));
   return out;
+}
+
+/** POST /api/jobs/kinds/[kind]/policy 본문 — 주·폴백 여섯 칸(바뀐 것이 없으면 빈 객체). inheritedProvider = KindRowView.inheritedProvider(집 잡 칸 → 전역). */
+export function kindPolicyPatchOf(initial: KindPolicyDraft, current: KindPolicyDraft, inheritedProvider: Provider): Record<string, unknown> {
+  return bundlePatchOf(initial, current, inheritedProvider);
+}
+
+/** 종류 칸 고치기를 세울 종류인가 — 종류가 둘 이상인 잡이 부르는 종류다(종류가 하나뿐인 잡은 잡 줄에서 주·폴백을 함께 고친다 — 설계 §5). */
+export function kindEditable(kind: CallKindId): boolean {
+  return JOB_ORDER.some((id) => {
+    const kinds = JOB_META[id].kinds ?? [];
+    return kinds.length >= 2 && kinds.includes(kind);
+  });
 }
 
 // ── 호출 종류 보이기 시안(?kinds= · ?model= — 호출 종류 설계 §7.2 · §7.3) ──────────────────────────────────────────────

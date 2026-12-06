@@ -16,7 +16,8 @@
  * 폼·fetch·오류 표시는 구 노트 정책 카드 관례 그대로(저장 중 비활성 · "저장 실패: {error}" · 성공 시
  * router.refresh()). 선택지는 @/jobs/llm-vocab PROVIDER_VOCAB(검증기와 한 벌, import 0 순수 모듈 — 클라 번들에
  * drizzle이 실리지 않는다), 시각·총량 칸 경계는 @/jobs/policy-bounds POLICY_BOUNDS(수정 라운드 1).
- * ProviderFields를 export하는 이유는 테스트다(PausedNotice와 같은 props-only 하위 컴포넌트 관례).
+ * 빈 칸의 이름은 `모델 기본값(<실제 값>)`이다 — 칸을 비우면 CLI가 정하는 기본값이 돈다(codex는 모델 목록의 기본 모델·effort, claude는 개인 설정). 값은 서버가 읽어 props로 내린다.
+ * ProviderFields를 export하는 이유는 잡·종류의 폴백 묶음 편집이 같은 부품을 쓰고(job-row.tsx FallbackFields) 테스트가 props만으로 그리기 때문이다(PausedNotice와 같은 props-only 하위 컴포넌트 관례).
  */
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -41,11 +42,15 @@ const labelStyle: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)"
 /** 공급자 칸의 쓰임 — 주 공급자 칸이든 폴백 공급자 칸이든 같다(호출 종류가 추천값을 먼저 따르므로 이 칸은 추천값이 없을 때 · "큰 모델로 다시" · 한 칸만 채운 "다르게"의 빈 칸의 값). 문구는 상태와 무관하게 맞는 말이다. */
 const SLOT_USE = "추천값이 없을 때 · 큰 모델로 다시 · 덮어쓰기의 빈 칸";
 
+/** 공급자 하나의 모델·effort 칸. 전역 카드 · 잡 · 종류의 폴백 칸이 같은 부품을 쓴다 — 빈 칸 이름(emptyLabel)과 legend는 쓰는 자리가 정한다: 전역 카드의 빈 칸은 CLI가 정하는 실제 기본값이고,
+ *  잡·종류 안의 폴백 칸의 빈 칸은 전역 칸(labels EMPTY_SLOT_*)이다. legend를 안 주면 전역 칸의 쓰임(SLOT_USE)을 말한다. */
 export function ProviderFields(props: {
   provider: Provider;
   role: "primary" | "fallback";
   model: string | null;
   effort: string | null;
+  emptyLabel: string;
+  legend?: string;
   onChange: (field: "model" | "effort", value: string | null) => void;
 }) {
   const o = PROVIDER_VOCAB[props.provider];
@@ -61,19 +66,19 @@ export function ProviderFields(props: {
       }}
     >
       <legend style={{ fontSize: FS[0], padding: "0 4px", color: props.role === "fallback" ? "var(--muted)" : "var(--text)" }}>
-        {`${props.provider} — ${SLOT_USE}`}
+        {props.legend ?? `${props.provider} — ${SLOT_USE}`}
       </legend>
       <label style={labelStyle}>
         모델
         <select name={`${props.provider}-model`} value={props.model ?? ""} onChange={pick("model")} style={inputStyle}>
-          <option value="">기본(CLI)</option>
+          <option value="">{props.emptyLabel}</option>
           {o.models.map((m) => <option key={m} value={m}>{m}</option>)}
         </select>
       </label>
       <label style={labelStyle}>
         effort
         <select name={`${props.provider}-effort`} value={props.effort ?? ""} onChange={pick("effort")} style={inputStyle}>
-          <option value="">기본(CLI)</option>
+          <option value="">{props.emptyLabel}</option>
           {o.efforts.map((x) => <option key={x} value={x}>{x}</option>)}
         </select>
       </label>
@@ -81,7 +86,11 @@ export function ProviderFields(props: {
   );
 }
 
-export default function LlmPolicyCard(props: { initial: LlmPolicyForm }) {
+export default function LlmPolicyCard(props: {
+  initial: LlmPolicyForm;
+  /** 칸을 비우면 도는 실제 기본값 한 줄(JobsStateView.defaults — 예: codex "gpt-6.2-astra · low"). 모르면 서버가 "알 수 없음"을 내린다. */
+  defaults: Record<Provider, string>;
+}) {
   const router = useRouter();
   const [form, setForm] = useState<LlmPolicyForm>(props.initial);
   const [saving, setSaving] = useState(false);
@@ -113,6 +122,7 @@ export default function LlmPolicyCard(props: { initial: LlmPolicyForm }) {
       role={role}
       model={providerField(form, p, "model")}
       effort={providerField(form, p, "effort")}
+      emptyLabel={`모델 기본값(${props.defaults[p]})`}
       onChange={(field, v) => setForm((f) => withProviderField(f, p, field, v))}
     />
   );

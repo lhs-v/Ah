@@ -34,7 +34,7 @@
  */
 import { and, asc, desc, gte, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { CODEX_DEFAULT_MODEL, jobPolicy, jobRuns, NOTE_RUNNER_LOCK_KEY, type LlmProvider } from "@/db/schema";
+import { CODEX_DEFAULT_MODEL, jobPolicy, jobRuns, NOTE_RUNNER_LOCK_KEY, type KindPolicyRow, type LlmProvider } from "@/db/schema";
 import { recentRuns, type BlockedRunSummary, type JobRunRow } from "@/ops/job-runs";
 import { cmpStr } from "@/lib/cmp";
 import type { CallKindId } from "./call-kind-ids";
@@ -45,7 +45,7 @@ import { RECOMMENDATIONS, recommendationFor } from "./model-recommendations";
 import { isJobId, type JobId, type JobRunName, type JobRunStatus } from "./ids";
 import { isLlmProvider } from "./llm-vocab";
 import { JOB_META, JOB_ORDER, jobLabelOf, type JobGroup, type JobMeta, type JobMode } from "./registry-meta";
-import { loadCallPolicies, loadJobPolicies, loadLlmPolicy, resolveCallPolicies, type EffectiveCallPolicy, type EffectiveJobPolicy, type LlmPolicy, type PolicySource } from "./policy";
+import { loadCallPolicies, loadJobPolicies, loadKindPolicyRows, loadLlmPolicy, resolveCallPolicies, type EffectiveCallPolicy, type EffectiveJobPolicy, type LlmPolicy, type PolicySource } from "./policy";
 import { blockingProvider, isPaused } from "./scheduler";
 import { JOB_REGISTRY } from "./registry";
 import type { JobCtx } from "./runners/types";
@@ -105,6 +105,8 @@ export type JobRowView = {
    *  이미 풀어 넣은 유효값이라 폼이 그것으로 시작하면 저장 한 번에 "전역 따름"(null)이 그 순간의 전역 값으로 박힌다.
    *  updatedAt은 사람이 저장할 때만 바뀐다 — 화면이 편집 초안을 서버 값으로 되돌리는 key로 쓴다. */
   raw: JobPolicyRaw;
+  /** "다르게"(주 묶음)를 끄면 이 잡이 따르는 공급자 = 전역 주 공급자. 편집 화면이 폴백이 주와 겹치는지 가리는 재료다(labels.jobPolicyPatchOf) — 풀린 글이 아니라 값 그대로. */
+  inheritedProvider: LlmProvider;
   /** 이 잡이 부르는 호출 종류 줄(JOB_META[id].kinds 순서) — 종류가 없는 잡(수확 잡)은 빈 목록. loadJobsState가 채운다(loadJobTurn의 행에는 없다). */
   kinds: KindRowView[];
 };
@@ -130,6 +132,22 @@ export type KindRowView = {
   source: PolicySource;
   why: string | null;
   alerts: ModelAlert[];
+  /** llm_kind_policy 행 **그대로**(행이 없으면 전부 null) — 종류 칸 편집 초안의 출발값(잡 줄의 raw와 같은 까닭: 풀린 글에서 초안을 짓지 않는다).
+   *  updatedAt은 사람이 저장할 때만 바뀐다 — 화면이 초안을 서버 값으로 되돌리는 key로 쓴다. */
+  raw: KindPolicyRaw;
+  /** 이 종류의 주 칸(공급자 묶음)을 비우면 따르는 공급자 = 집 잡 칸 → 전역 순으로 푼 값. 폴백이 주와 겹치는지 가리는 재료(labels.kindPolicyPatchOf). */
+  inheritedProvider: LlmProvider;
+};
+
+/** 종류 칸의 저장값 그대로 — 주 묶음 셋 · 폴백 묶음 셋(null = 덮어쓰지 않음). */
+export type KindPolicyRaw = {
+  provider: LlmProvider | null;
+  model: string | null;
+  effort: string | null;
+  fallbackProvider: LlmProvider | null;
+  fallbackModel: string | null;
+  fallbackEffort: string | null;
+  updatedAt: string | null;
 };
 
 /** 잡 행의 커버리지 칸 — 시각이 아니라 **일수**로 내린다(화면은 계산하지 않는다 — 판정·나이는 여기서 한 번).
@@ -211,10 +229,20 @@ export type JobPolicyRaw = {
   provider: LlmProvider | null;
   model: string | null;
   effort: string | null;
+  /** 폴백 묶음 — 주 묶음과 같은 공급자 단위 규칙(model·effort는 fallbackProvider가 있을 때만 뜻이 있다). */
+  fallbackProvider: LlmProvider | null;
+  fallbackModel: string | null;
+  fallbackEffort: string | null;
   updatedAt: string | null;
 };
 
-const NO_ROW: JobPolicyRaw = { perHour: null, intervalDays: null, provider: null, model: null, effort: null, updatedAt: null };
+const NO_ROW: JobPolicyRaw = {
+  perHour: null, intervalDays: null, provider: null, model: null, effort: null,
+  fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: null,
+};
+const NO_KIND_ROW: KindPolicyRaw = {
+  provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: null,
+};
 
 /** 마지막 작업의 상태 — 회차 5어휘 + 지금 도는 중(running = 데몬 가동 중의 열린 행 — 그 행의 status 칸은 자리값이라
  *  싣지 않는다). 좌초 행(데몬 없음 + 열린 행)은 다음 기동이 aborted로 닫는 행이라 미리 aborted로 부른다(결정 ③). */
@@ -486,6 +514,7 @@ async function jobRow(
     overrides: raw.provider != null || raw.model != null || raw.effort != null,
     ...(coverage === undefined ? {} : { coverage }),
     raw,
+    inheritedProvider: llm.provider,
   };
 }
 
@@ -585,6 +614,15 @@ function defaultsOf(cache: CodexModelsCache | null, claude: { model: string | nu
 }
 
 /** 지난 7일 실제로 답한 모델의 호출 비율 — 많은 순 · 같으면 이름순(cmpStr). 호출이 없으면 빈 목록. */
+/** 종류 칸 행 → 화면의 저장값(행이 없으면 전부 null). */
+function kindRawOf(row: KindPolicyRow | undefined): KindPolicyRaw {
+  return row == null ? NO_KIND_ROW : {
+    provider: row.provider ?? null, model: row.model, effort: row.effort,
+    fallbackProvider: row.fallbackProvider ?? null, fallbackModel: row.fallbackModel, fallbackEffort: row.fallbackEffort,
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
 function byModelShareOf(week: KindTally | null): KindRowView["byModelShare"] {
   if (week == null || week.calls <= 0) return [];
   return Object.entries(week.byModel)
@@ -604,12 +642,15 @@ export async function loadJobsState(
     .select({
       jobId: jobPolicy.jobId, perHour: jobPolicy.perHour, intervalDays: jobPolicy.intervalDays,
       provider: jobPolicy.provider, model: jobPolicy.model, effort: jobPolicy.effort, updatedAt: jobPolicy.updatedAt,
+      fallbackProvider: jobPolicy.fallbackProvider, fallbackModel: jobPolicy.fallbackModel, fallbackEffort: jobPolicy.fallbackEffort,
     })
     .from(jobPolicy);
   const rawById = new Map<string, JobPolicyRaw>(policyRows.map((r) => [r.jobId, {
     perHour: r.perHour, intervalDays: r.intervalDays, provider: r.provider ?? null, model: r.model, effort: r.effort,
+    fallbackProvider: r.fallbackProvider ?? null, fallbackModel: r.fallbackModel, fallbackEffort: r.fallbackEffort,
     updatedAt: r.updatedAt.toISOString(),
   }]));
+  const kindRaw = await loadKindPolicyRows(db);
   // 호출 종류 줄 재료 — 7일 기록 · 모델 목록 · claude 개인 설정을 한 번씩 읽고(차례로) 종류마다 한 줄로 푼다. 알림은 모델을 부르지 않고 센다(model-watch.ts).
   const cache = (deps.readCodexModelsCache ?? readCodexModelsCacheFile)();
   const claude = (deps.readClaudeDefaults ?? readClaudeDefaultsFile)();
@@ -631,6 +672,8 @@ export async function loadJobsState(
       source: policy.primary.source,
       why: policy.primary.source === "recommended" ? recommendationFor(kind, policy.primary.provider)?.why ?? null : null,
       alerts: alerts.filter((a) => a.kind === kind),
+      raw: kindRawOf(kindRaw[kind]),
+      inheritedProvider: policies[meta.home].provider,
     };
   };
   const hasWork = deps.hasWork ?? ((id, policy, l) => JOB_REGISTRY[id].hasWork(webCtx(db, policy, l)));

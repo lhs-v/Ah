@@ -11,7 +11,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import type { Db } from "@/db/client";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { jobPolicy, jobRuns, llmPolicy, methods, NOTE_RUNNER_LOCK_KEY, papers } from "@/db/schema";
+import { jobPolicy, jobRuns, llmKindPolicy, llmPolicy, methods, NOTE_RUNNER_LOCK_KEY, papers } from "@/db/schema";
 import {
   loadJobsState, loadKindWeek, loadJobTurn, loadRecentRunsByJob, loadDaemonView, cadenceOf, toRunView, RECENT_RUNS_LIMIT, daemonLockHeld,
   type JobsStateView, type LoadJobsStateDeps,
@@ -113,17 +113,22 @@ describe("loadJobsState — 표 데이터", () => {
     await db.update(llmPolicy).set({ claudeModel: "opus", claudeEffort: "high" });
     const at = new Date("2026-09-22T01:02:03Z");
     await db.insert(jobPolicy).values([
-      { jobId: "enrich", provider: "claude", model: null, effort: "low", perHour: 7, updatedAt: at },
+      {
+        jobId: "enrich", provider: "claude", model: null, effort: "low", perHour: 7, updatedAt: at,
+        fallbackProvider: "codex", fallbackModel: "gpt-6.2-sol", fallbackEffort: null,
+      },
     ]);
     const s = await load(db);
     const enrich = job(s, "enrich");
     expect(enrich.raw).toEqual({
       perHour: 7, intervalDays: null, provider: "claude", model: null, effort: "low", updatedAt: at.toISOString(),
+      fallbackProvider: "codex", fallbackModel: "gpt-6.2-sol", fallbackEffort: null,
     });
     expect(enrich.policy.model).toBe("opus"); // 유효값은 전역 칸을 상속 — raw는 "전역 따름"(null) 그대로
     expect(enrich.overrides).toBe(true);
     expect(job(s, "note").raw).toEqual({
-      perHour: null, intervalDays: null, provider: null, model: null, effort: null, updatedAt: null,
+      perHour: null, intervalDays: null, provider: null, model: null, effort: null,
+      fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: null,
     });
     expect(job(s, "note").policy.perHour).toBe(JOB_META.note.defaults.perHour ?? null); // 유효값은 메타 기본값
   });
@@ -679,6 +684,29 @@ describe("호출 종류 줄 재료 — 지난 7일 기록", () => {
     expect(k.source).toBe("kind");
     expect(k.primaryText).toBe("gpt-6.2-sol · medium(이 종류에 따로 둠)");
     expect(k.why).toBeNull();
+  });
+
+  it("종류 줄은 저장 칸을 그대로 싣는다(raw — 행이 없으면 전부 null) · 물려받는 공급자는 이 칸을 비웠을 때의 주 공급자(집 잡 칸 → 전역)", async () => {
+    const db = await createTestDb();
+    await saveLlmPolicy(db, { provider: "codex" });
+    await saveJobPolicy(db, "verify.author", { provider: "claude", model: null, effort: null });
+    const at = new Date("2026-12-06T01:02:03Z");
+    await db.insert(llmKindPolicy).values({
+      kindId: "author-identity", provider: "codex", model: "gpt-6.2-sol", effort: null,
+      fallbackProvider: "claude", fallbackModel: null, fallbackEffort: "high", updatedAt: at,
+    });
+    const s = await load(db, kindDeps);
+    const [identity, affiliation] = job(s, "verify.author").kinds;
+    expect(identity.raw).toEqual({
+      provider: "codex", model: "gpt-6.2-sol", effort: null,
+      fallbackProvider: "claude", fallbackModel: null, fallbackEffort: "high", updatedAt: at.toISOString(),
+    });
+    expect(affiliation.raw).toEqual({
+      provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: null,
+    });
+    expect(identity.inheritedProvider).toBe("claude"); // 이 종류 칸을 비우면 집 잡(저자 검증) 칸의 claude
+    expect(job(s, "verify.author").inheritedProvider).toBe("codex"); // 잡 칸을 비우면 전역
+    expect(job(s, "note").kinds[0].inheritedProvider).toBe("codex");
   });
 
   it("7일 동안 부르지 않은 종류는 week null — 0을 지어내지 않는다 · 부른 종류는 칸 그대로 + 답한 모델 비율(많은 순 · 동률은 이름순)", async () => {
