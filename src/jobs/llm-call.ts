@@ -242,7 +242,7 @@ export function createLlmCaller(deps: LlmCallDeps): LlmCaller {
     forPolicy(p) {
       const spec = llmCallSpec(p, onDrop);
       // 어려우면 큰 모델로 다시(2026-11-26) — strong 호출은 다시 물을 칸(정책 escalation = 주 공급자의 전역 칸)으로. 폴백 칸은 그대로.
-      // 칸이 없으면 strong도 잡의 칸 — 러너는 canEscalate(trackLlm)로 미리 거른다.
+      // 칸이 없으면 strong도 정책의 주 칸 그대로(종류의 정책이거나 웹 질문의 전역 정책) — 러너는 canEscalate(trackLlm)로 미리 거른다.
       const strong = p.escalation ? llmCallSpec({ ...p, model: p.escalation.model, effort: p.escalation.effort }, onDrop) : null;
       return async (prompt, opts) => call(opts.strong && strong ? strong : spec, prompt, opts.allowedTools);
     },

@@ -40,10 +40,10 @@ export const CALL_KINDS: Record<CallKindId, CallKindMeta> = {
     id: "concept-sections", label: "개념 페이지 글 보강", short: "개념 글", webSearch: "benchmark-only", home: "enrich",
     does: "개념 · 태스크 · 벤치마크 페이지의 절을 연결 논문의 노트 발췌로 채웁니다.",
   },
-  // 출처: src/verify/author/prompt.ts buildAuthorPrompt(신원 판정 + 프로필 소개 한 절 + 링크) · factory.ts(웹 검색)
+  // 출처: src/verify/author/prompt.ts buildAuthorPrompt(신원 판정 + 프로필 소개 한 절 + 링크 + 지금 소속 제안 — AFFILIATION_SCHEMA, 적히는 것은 apply.ts가 그 문장이 페이지에 있을 때뿐) · factory.ts(웹 검색)
   "author-identity": {
     id: "author-identity", label: "저자 신원 확인·프로필", short: "신원", webSearch: "always", home: "verify.author",
-    does: "이름이 같은 다른 사람이 한 페이지에 섞이지 않았는지 Semantic Scholar와 웹 검색으로 확인하고, 소개와 링크를 씁니다.",
+    does: "이름이 같은 다른 사람이 한 페이지에 섞이지 않았는지 Semantic Scholar와 웹 검색으로 확인하고, 소개와 링크를 쓰고, 지금 소속도 함께 찾습니다.",
   },
   // 출처: src/verify/author/prompt.ts buildAffiliationPrompt(지금 소속만 묻는 짧은 호출) · apply.ts(문장이 페이지에 있을 때만 적고 아니면 인박스)
   "author-affiliation": {
@@ -58,7 +58,7 @@ export const CALL_KINDS: Record<CallKindId, CallKindMeta> = {
   // 출처: src/verify/institution/prompt.ts(initial·refresh 모드 — 프로필 소개 한 절 + 링크) · factory.ts(웹 검색)
   "institution-profile": {
     id: "institution-profile", label: "기관 프로필 쓰기", short: "프로필", webSearch: "always", home: "verify.institution",
-    does: "기관이 어떤 곳인지 소개를 씁니다.",
+    does: "기관이 어떤 곳인지 소개와 링크를 씁니다.",
   },
   // 출처: src/verify/benchmark/prompt.ts · factory.ts(links·hfId의 웹 확인)
   "benchmark-verify": {

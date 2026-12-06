@@ -22,7 +22,7 @@ export type EntityRefreshInput = {
   verifyAttempts: number;
   runnerActiveSinceRequest: boolean;
   latestReview: { createdAt: Date; action: string; reason: string | null } | null;
-  /** 이 kind 검증 잡(verify.<kind>)을 받을 공급자가 없는가(한도 정지 — 폴백까지) — 수동 요청을 못 돌게 하는 유일한 사정. 페이지가 Task 8 providerPausedFor(db, "verify.<kind>") != null로 채운다(데몬과 같은 routeProvider — R22·R33). */
+  /** 이 kind 검증 잡(verify.<kind>)을 받을 공급자가 없는가(한도 정지 — 폴백까지) — 수동 요청을 못 돌게 하는 유일한 사정. 페이지가 Task 8 providerPausedFor(db, "verify.<kind>") != null로 채운다(데몬 판정과 같은 scheduler blockingProvider — 잡의 공급자와 그 잡이 부르는 종류의 공급자를 함께 본다 · R22·R33). */
   providerPaused: boolean;
 };
 

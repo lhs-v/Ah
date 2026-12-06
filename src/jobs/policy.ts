@@ -168,7 +168,8 @@ export type EffectiveCallPolicy = {
   /** 집 잡 — 이 종류가 모델 설정을 물려받는 잡(CALL_KINDS[kind].home). */
   home: JobId;
   primary: CallSlotView;
-  /** 주 호출이 죽거나 한도면 한 번 더 부를 칸. null = 폴백 없음 — 전역 폴백 스위치가 꺼져 있을 때뿐이다("폴백 없음" 값은 두지 않는다 — 설계 §5). 있으면 공급자가 주와 다르다. */
+  /** 주 호출이 죽거나 한도면 한 번 더 부를 칸. null = 폴백 없음 — resolveCallPolicy가 돌려준 값에서는 전역 폴백 스위치가 꺼져 있을 때뿐이다("폴백 없음" 값은 두지 않는다 — 설계 §5).
+   *  공급자 정지를 건 정책(loop.ts routedCallPolicy)에서는 폴백 공급자가 정지이거나 폴백이 주로 올라가도 null이다. 있으면 공급자가 주와 다르다. */
   fallback: CallSlotView | null;
   /** 어려우면 큰 모델로 다시 — 주 공급자의 전역 모델이 주 칸의 모델보다 클 때만 그 공급자의 전역 칸(규칙은 escalationFor 한 벌 — 크기 순서는 llm-vocab). null = 따로 물을 큰 모델이 없다. */
   escalation: { model: string | null; effort: string | null } | null;
