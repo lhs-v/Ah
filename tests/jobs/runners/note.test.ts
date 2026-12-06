@@ -13,7 +13,7 @@ import { createTestDb, type TestDb } from "../../helpers/db";
 import { papers, paperNotes } from "@/db/schema";
 import { SUGGEST_PROMPT_VERSION } from "@/notes/prompts";
 import { ingestNote } from "@/notes/ingest-note";
-import { LimitError } from "@/notes/llm-limit";
+import { LimitError, ProviderPausedError } from "@/notes/llm-limit";
 import { noteRunners, suggestRunners } from "@/jobs/runners/note";
 import { clearUnitCooldowns, unitCooldown } from "@/jobs/runners/cooldown";
 import { escalating, mkCtx, reply, scriptedLlm } from "./ctx-fixture";
@@ -76,6 +76,23 @@ describe("note 잡 — 한도(③)", () => {
     expect(r).toMatchObject({ status: "blocked", unitId: p.id, provider: "claude", resetAt: at });
     expect(await noteOf(p.id)).toBeUndefined();
     expect(await noteRunners.hasWork(ctx)).toBe(1); // 한도는 논문 탓이 아니다
+  });
+});
+
+// 판정 뒤 정지가 바뀐 경합 — 종류의 공급자가 이미 정지 중이라 호출기가 부르지 않고 막았다(kind-caller.ts ProviderPausedError). 한도가 아니라서 blocked로 받되 공급자·재설정 시각 칸 없이
+// blocker로 말한다(데몬이 정지를 다시 쓰지 않는다) — 단위 억제는 한도와 같이 없다.
+describe("note 잡 — 이미 정지 중이라 부르지 않은 막힘", () => {
+  it("blocked · blocker paused · 공급자·재설정 시각 없음 · 노트 없음 · 억제하지 않는다", async () => {
+    const p = await mkPaper("P");
+    const llm = scriptedLlm(() => { throw new ProviderPausedError("claude", new Date("2026-09-23T05:00:00Z"), "정리 노트 쓰기 — 쓸 공급자가 정지 중이다(claude ~… · 폴백 없음)"); });
+    const ctx = mkCtx(db, "note", { callLlm: llm.fn });
+    const r = await noteRunners.runOne!(ctx);
+    expect(r).toMatchObject({ status: "blocked", unitId: p.id, blocker: "paused", error: expect.stringContaining("쓸 공급자가 정지 중이다") });
+    expect(r).not.toHaveProperty("provider");
+    expect(r).not.toHaveProperty("resetAt");
+    expect(await noteOf(p.id)).toBeUndefined();
+    expect(await noteRunners.hasWork(ctx)).toBe(1);
+    expect(unitCooldown("note").activeIds(new Date())).toEqual([]);
   });
 });
 

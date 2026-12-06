@@ -10,7 +10,7 @@ import { papers, paperNotes, methods, paperMethods, entitySections, entityRevisi
 import { ENRICH_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION, ENRICH_PROMPT_VERSION } from "@/notes/prompts";
 import { sourceHashOf } from "@/notes/ingest-note";
-import { LimitError } from "@/notes/llm-limit";
+import { LimitError, ProviderPausedError } from "@/notes/llm-limit";
 import { enrichRunners } from "@/jobs/runners/enrich";
 import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import { escalating, mkCtx, reply, scriptedLlm } from "./ctx-fixture";
@@ -61,6 +61,17 @@ describe("enrich 잡", () => {
     const ctx = mkCtx(db, "enrich", { callLlm: llm.fn });
     const r = await enrichRunners.runOne!(ctx);
     expect(r).toMatchObject({ status: "blocked", unitId: "method/softmax", provider: "codex", resetAt: null });
+    expect(await enrichRunners.hasWork(ctx)).toBe(1);
+  });
+
+  it("이미 정지 중이라 부르지 않은 막힘(ProviderPausedError) → blocked지만 한도가 아니다 — blocker paused · 공급자 칸 없음 · 억제하지 않는다", async () => {
+    await seedConcept("softmax");
+    const llm = scriptedLlm(() => { throw new ProviderPausedError("codex", null, "개념 페이지 글 보강 — 쓸 공급자가 정지 중이다(codex ~… · 폴백 없음)"); });
+    const ctx = mkCtx(db, "enrich", { callLlm: llm.fn });
+    const r = await enrichRunners.runOne!(ctx);
+    expect(r).toMatchObject({ status: "blocked", unitId: "method/softmax", blocker: "paused" });
+    expect(r).not.toHaveProperty("provider");
+    expect(r).not.toHaveProperty("resetAt");
     expect(await enrichRunners.hasWork(ctx)).toBe(1);
   });
 

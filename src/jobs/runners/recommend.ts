@@ -37,7 +37,7 @@ import { refreshLlmHints } from "@/recommend/llm-hint";
 import { rankCandidates } from "@/recommend/rank";
 import { countBatchesSince, hasUnconsumedBatch, latestBatchState, loadRankCandidates, saveBatch } from "@/recommend/store";
 import type { InterestProfile } from "@/recommend/types";
-import { limitReason, trackLlm } from "./common";
+import { blockedFields, trackLlm } from "./common";
 import type { JobCtx, JobRunners, RoundResult } from "./types";
 
 /** 캐시 신선도 — 스포트라이트 회차가 매일 쓰므로 하루를 넘기면 그 회차가 멈춰 있는 것이다(잡이 직접 다시 계산한다). */
@@ -159,7 +159,7 @@ export function createRecommendRunners(deps: RecommendRunnerDeps = REAL_DEPS): J
       ctx.log(`추천 — LLM 한도로 멈춤(풀 보충은 끝남: 새 후보 ${pool.added}·임베딩 ${pool.embedded}·S2 ${pool.s2Calls})`);
       return {
         status: "blocked", unitCount: 0, counters: { ...counters, poolRefreshed: 0, ...llm.counters() },
-        provider: limit.provider, resetAt: limit.resetAt, error: limitReason(limit),
+        ...blockedFields(limit),
       };
     }
     const tail = { ...(lastError ? { lastError } : {}), ...llm.stamp() };

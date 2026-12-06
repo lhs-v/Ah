@@ -46,6 +46,19 @@ export function extractResetEpoch(text: string): Date | null {
   return new Date(v > 10_000_000_000 ? v : v * 1000);
 }
 
+/**
+ * 쓸 공급자가 이미 정지 중이라 **부르지 않은** 호출(jobs/kind-caller.ts) — 한도를 새로 만난 것이 아니다. LimitError의 하위형이라 러너는 같은 자리(asLimitError)에서 blocked로 받는다(대상 억제 없음).
+ * 다만 provider·resetAt은 정지 표에 이미 있는 값의 사본일 뿐이다 — 이것을 새 한도로 적으면 데몬이 정지를 그 시각으로 다시 쓰고(걸음 처음에 읽은 시각이라 그 사이에 누른 [재개]나 더 늦게 걸린 정지가
+ * 낡은 값으로 덮인다) 이력에 가짜 `limit:<공급자>` 기록이 남아 화면의 정지 추정(view.ts pauseEstimated)을 어지럽힌다. 그래서 결과를 만드는 자리(runners/common.ts blockedFields)가 이 하위형은
+ * 공급자 칸 없이 blocker "paused"로 말하고 데몬은 한도로 읽지 않는다(loop.ts limitOf · dispatchJob). 잡 판정(scheduler blockingProvider)이 먼저 걸러 이 갈래는 판정 뒤 정지가 바뀐 경합뿐이다.
+ */
+export class ProviderPausedError extends LimitError {
+  constructor(provider: LlmProvider, resetAt: Date | null, message: string) {
+    super(provider, resetAt, message);
+    this.name = "ProviderPausedError";
+  }
+}
+
 export type ProviderFailure = { kind: "limit"; resetAt: Date | null } | { kind: "other" };
 
 /**

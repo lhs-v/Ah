@@ -10,7 +10,7 @@ import { createTestDb } from "../helpers/db";
 import { jobPolicy, llmPolicy } from "@/db/schema";
 import { requestJobRun, providerPausedFor } from "@/jobs/manual-request";
 import { parseSignal } from "@/jobs/signals";
-import { loadJobPolicies, loadLlmPolicy, pauseProvider } from "@/jobs/policy";
+import { loadJobPolicies, loadLlmPolicy, pauseProvider, saveJobPolicy, saveLlmPolicy } from "@/jobs/policy";
 
 const NOW = new Date("2026-09-23T06:00:00Z");
 
@@ -41,5 +41,19 @@ describe("requestJobRun", () => {
     expect(await requestJobRun(db, "cwc", { notify: failing, now: NOW })).toEqual({ queued: true });
     expect((await loadJobPolicies(db)).note.manualRequestedAt).toBeInstanceOf(Date); // 경고는 막지 않는다
     errSpy.mockRestore();
+  });
+
+  // 데몬의 수동 허용(scheduler manualAllowed)과 같은 규칙 — 잡이 부르는 종류 하나라도 쓸 공급자가 없으면 요청은 서 있기만 한다. 경고도 그 공급자를 말해야 한다.
+  it("providerPausedFor — 종류 하나가 막힌 잡은 그 종류의 정지 공급자를 말한다(폴백 끔 · 연결 제안 잡이 codex · codex 정지 → 정리 노트 잡 요청에 codex) · 폴백이 켜지면 null", async () => {
+    const db = await createTestDb();
+    await saveLlmPolicy(db, { provider: "claude", fallback: false });
+    await saveJobPolicy(db, "suggest", { provider: "codex", model: "gpt-6.2-sol", effort: "low" });
+    await pauseProvider(db, "codex", new Date(NOW.getTime() + 3_600_000));
+    expect(await providerPausedFor(db, "note", NOW)).toBe("codex");    // 잡 단위 공급자(claude)는 살아 있다
+    expect(await providerPausedFor(db, "suggest", NOW)).toBe("codex"); // 잡 단위로 막힌 쪽은 그대로
+    expect(await providerPausedFor(db, "enrich", NOW)).toBeNull();
+    expect(await requestJobRun(db, "note", { notify: async () => {}, now: NOW })).toEqual({ queued: true, providerPaused: "codex" });
+    await saveLlmPolicy(db, { fallback: true });
+    expect(await providerPausedFor(db, "note", NOW)).toBeNull();
   });
 });

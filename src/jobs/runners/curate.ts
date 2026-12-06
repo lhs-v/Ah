@@ -13,7 +13,7 @@ import { countFreshBacklog } from "@/curate/candidates";
 import type { EmbedFailure } from "@/curate/embed";
 import { asLimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
-import { trackLlm, limitReason } from "./common";
+import { trackLlm, blockedFields } from "./common";
 import type { JobRunners } from "./types";
 
 /** 요약 → 카운터(Record<string, number>) — called는 **숫자 0/1**(counters는 전부 숫자 — 이력 요약이 boolean을
@@ -102,7 +102,7 @@ export const curateRunners: JobRunners = {
         return {
           status: "blocked", unitCount: 0,
           counters: { ...blocked, ...(freshRemaining == null ? {} : { freshRemaining }), ...llm.counters() },
-          provider: limit.provider, resetAt: limit.resetAt, error: limitReason(limit),
+          ...blockedFields(limit),
         };
       }
       const error = formatRunError(e);

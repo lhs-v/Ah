@@ -9,7 +9,7 @@ import type { Db } from "@/db/client";
 import { createTestDb } from "../../helpers/db";
 import type { Verifier, VerifierDeps, VerifierFactory, VerifierSelection } from "@/verify/verifier";
 import type { CallKindId } from "@/jobs/call-kind-ids";
-import { LimitError } from "@/notes/llm-limit";
+import { LimitError, ProviderPausedError } from "@/notes/llm-limit";
 import { createVerifyRunners } from "@/jobs/runners/verify";
 import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import { escalating, mkCtx, reply, scriptedLlm } from "./ctx-fixture";
@@ -152,6 +152,20 @@ describe("verify.<kind> — 실패 갈래", () => {
     const llm = scriptedLlm(() => { throw new LimitError("claude", null, "rate limit"); });
     const ctx = mkCtx(dummyDb, "verify.author", { callLlm: llm.fn });
     expect(await runners.runOne!(ctx)).toMatchObject({ status: "blocked", unitId: "author/a1", provider: "claude", resetAt: null });
+    expect(attempts).toEqual([]);
+    expect(await runners.hasWork(ctx)).toBe(1);
+  });
+
+  it("이미 정지 중이라 부르지 않은 막힘(ProviderPausedError) → blocked · blocker paused · 공급자 칸 없음 · noteAttempt·억제 없음", async () => {
+    const attempts: string[] = [];
+    const factories = [stub({ name: "author", sel: { autoApprove: [], autoReject: [], verify: ["a1"] }, attempts })];
+    const runners = createVerifyRunners("author", { factories });
+    const llm = scriptedLlm(() => { throw new ProviderPausedError("codex", null, "저자 신원 확인·프로필 — 쓸 공급자가 정지 중이다(codex ~… · 폴백 없음)"); });
+    const ctx = mkCtx(dummyDb, "verify.author", { callLlm: llm.fn });
+    const r = await runners.runOne!(ctx);
+    expect(r).toMatchObject({ status: "blocked", unitId: "author/a1", blocker: "paused" });
+    expect(r).not.toHaveProperty("provider");
+    expect(r).not.toHaveProperty("resetAt");
     expect(attempts).toEqual([]);
     expect(await runners.hasWork(ctx)).toBe(1);
   });

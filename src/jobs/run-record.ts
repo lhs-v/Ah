@@ -24,7 +24,8 @@
  *
  * blocked 요약(판정 R37): `{ blockedReason: "limit:<provider>", resetAt: ISO | null }` 고정 형상. 화면의
  * "재개 예정(추정)"은 resetAt null로 판정한다. 사람이 읽는 한도 문장(Task 4 limitReason)은 공급자·시각에서
- * 다시 만들어지므로 싣지 않는다.
+ * 다시 만들어지므로 싣지 않는다. 한도가 아닌 막힘(blocker — 회차 "embed"·"paused", 단위 "paused")은 이 형상을 쓰지 않는다:
+ * 단위는 blocked 집계만 +1(앞선 한도 기록을 지우지 않는다), 회차는 사유 error만(embed는 고정 어휘 blockedReason도).
  *
  * 버킷 status(§5 어휘): 하나라도 blocked → blocked(그 시간의 가장 중요한 사실은 "공급자가 막혔다") ·
  * ok 0 ∧ partial 0 ∧ 실패 → failed · 일부 실패 또는 partial 단위 → partial · 그 밖 ok. 단위 partial(착지했지만
@@ -101,7 +102,7 @@ export type LimitHit = { provider: LlmProvider; resetAt: Date | null };
 /** 기록 부가 정보 — 이 단위/회차가 한도로 막혔으면 그 사실(blocked면 필수). 호출 수 칸은 없다(R35). */
 export type RecordExtra = { limit: LimitHit | null };
 
-/** 한도 사실 없는 blocked — 배선 고장 사유. 열린 행은 이 사유의 failed로 닫고 같은 말로 던진다. */
+/** 한도 사실 없는 blocked — 배선 고장 사유(공급자 한도가 아닌 막힘은 blocker로 밝힌다 — 그것은 고장이 아니다). 열린 행은 이 사유의 failed로 닫고 같은 말로 던진다. */
 const MISSING_LIMIT = "blocked 기록에는 limit(공급자·재설정 시각)이 필요하다 — 걸음 배선 고장";
 
 /** blocked 고정 형상(R37). 호출부가 limit 존재를 먼저 확인한다(없으면 행을 failed로 닫고 던진다 — 추정
@@ -171,8 +172,9 @@ export async function recordUnitEnd(
     else await db.update(jobRuns).set({ finishedAt: open.prevFinishedAt }).where(eq(jobRuns.id, open.runId));
     return null;
   }
-  if (u.status === "blocked" && !extra.limit) {
+  if (u.status === "blocked" && !extra.limit && u.blocker == null) {
     // 배선 고장 — 열린 버킷 행을 failed 단위로 닫은 뒤 던진다(열린 채 두면 "진행 중"이 거짓으로 남는다).
+    // blocker가 있으면(쓸 공급자가 이미 정지 중이라 부르지 않은 막힘) 한도가 아니라서 limit 없이 blocked 단위로 센다 — 아래 한도 요약 칸(blockedReason·resetAt)은 쓰지 않아 앞서 남은 진짜 한도 기록을 지우지 않는다.
     await recordUnitEnd(db, open, { ...u, status: "failed", error: MISSING_LIMIT }, { limit: null }, now);
     throw new Error(MISSING_LIMIT);
   }

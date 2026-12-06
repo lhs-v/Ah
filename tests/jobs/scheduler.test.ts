@@ -6,12 +6,13 @@
 import { describe, it, expect } from "vitest";
 import { JOB_IDS, type JobId } from "@/jobs/ids";
 import { JOB_META, JOB_ORDER } from "@/jobs/registry-meta";
-import type { EffectiveJobPolicy } from "@/jobs/policy";
+import { resolveCallPolicies, type EffectiveJobPolicy } from "@/jobs/policy";
 import type { Signal } from "@/jobs/signals";
 import {
-  pickNextJob, jobVerdict, routeProvider, isPaused, inWindow,
-  type JobState, type SchedulerInput, type JobVerdict,
+  pickNextJob, jobVerdict, routeProvider, routeKindProvider, blockingProvider, isPaused, inWindow,
+  type JobState, type SchedulerInput, type JobVerdict, type ProviderPause,
 } from "@/jobs/scheduler";
+import { LLM_POLICY, callPolicies, jobRow, kindRow } from "./runners/ctx-fixture";
 
 const NOW = new Date("2026-09-23T12:00:00Z");
 const MIN = 60_000;
@@ -47,10 +48,11 @@ function job(id: JobId, p: JobPatch = {}): JobState {
 
 type InputPatch = Partial<Omit<SchedulerInput, "jobs">>;
 
-/** 기본 = 지금·창 안·정지 없음·총량 없음·신호 없음. */
+/** 기본 = 지금·창 안·정지 없음·총량 없음·신호 없음 · 호출 종류는 전부 claude 주 + codex 폴백(잡 단위 판정이 먼저 거르는 모양과 어긋나지 않는 기본값 — 종류 단위 막힘은 아래 전용 묶음이 본다). */
 function input(jobs: JobState[], p: InputPatch = {}): SchedulerInput {
   return {
     jobs, now: NOW, inWindow: true, paused: { claude: null, codex: null }, dailyRemaining: null, signals: [],
+    callPolicies: callPolicies(),
     ...p,
   };
 }
@@ -355,5 +357,102 @@ describe("isPaused · routeProvider — 정지와 폴백 경로", () => {
     expect(routeProvider({ provider: "claude", fallbackProvider: "codex" }, bothOut, NOW)).toBeNull();
     expect(routeProvider({ provider: "codex", fallbackProvider: null }, claudeOut, NOW)).toBe("codex");
     expect(routeProvider({ provider: "codex", fallbackProvider: "claude" }, codexOut, NOW)).toBe("claude");
+  });
+});
+
+// 호출 종류 단위 정지(호출 종류 설계 §5 "멈춤 경로") — 잡 단위 공급자는 살아 있어도 그 잡이 부르는 종류 하나가 쓸 공급자를 못 얻으면 잡이 선다.
+// 안 서면 데몬이 이 잡을 되풀이해 고르고(막힌 단위는 시간당 상한도 안 태운다) 단위마다 행·로그를 쓰며 정지를 다시 쓴다 — 30초 안전망마다 한 판 50걸음이 정지가 끝날 때까지.
+// 폴백이 켜져 있으면 공급자가 둘이라 종류가 막히면 잡도 막히므로 이 갈래는 폴백이 꺼진 설치에서만 갈린다(운영 모양은 그대로).
+describe("호출 종류 단위 정지 — 종류 하나라도 쓸 공급자가 없으면 그 잡도 선다", () => {
+  const codexOut = (until: Date): ProviderPause => ({ claude: null, codex: until });
+  const llm = (fallback: boolean) => ({ ...LLM_POLICY, provider: "claude" as const, fallback });
+  // 정리 노트 잡이 이어 붙이는 연결 제안(집 잡 = 연결 제안 잡)이 codex로 가는 설치 — 정리 노트 잡 자체의 공급자는 claude다.
+  const splitByJob = (fallback: boolean) =>
+    resolveCallPolicies(llm(fallback), { suggest: jobRow("suggest", { provider: "codex", model: "gpt-6.2-sol", effort: "low" }) });
+  const note = (fallback: boolean) => job("note", { policy: { provider: "claude", fallback } });
+
+  it("routeKindProvider — routeProvider와 같은 판정에 종류의 주·폴백 공급자를 넣는다(null = 쓸 공급자 없음)", () => {
+    const off = splitByJob(false).suggest;
+    expect(off.primary.provider).toBe("codex");
+    expect(off.fallback).toBeNull();
+    expect(routeKindProvider(off, codexOut(later(HOUR)), NOW)).toBeNull();
+    expect(routeKindProvider(off, codexOut(NOW), NOW)).toBe("codex"); // 정확히 그 시각이면 재개
+    expect(routeKindProvider(off, { claude: later(HOUR), codex: null }, NOW)).toBe("codex");
+    const on = splitByJob(true).suggest;
+    expect(on.fallback?.provider).toBe("claude");
+    expect(routeKindProvider(on, codexOut(later(HOUR)), NOW)).toBe("claude"); // 폴백이 받는다
+    expect(routeKindProvider(on, { claude: later(HOUR), codex: later(HOUR) }, NOW)).toBeNull();
+  });
+
+  it("폴백이 꺼져 있고 연결 제안이 codex면 codex 정지 중에 정리 노트 잡도 선다 — 이어 붙인 연결 제안이 막히므로(판정 paused · 막는 공급자 codex)", () => {
+    const j = note(false);
+    const s = input([j], { paused: codexOut(later(HOUR)), callPolicies: splitByJob(false) });
+    expect(routeProvider(j.policy, s.paused, s.now)).toBe("claude"); // 잡 단위 공급자만 보면 돌 수 있다 — 이전 판정이 놓치던 자리
+    expect(jobVerdict(j, s)).toBe("paused");
+    expect(blockingProvider(j, s.callPolicies, s.paused, s.now)).toBe("codex");
+    expect(pickNextJob(s)).toBeNull();
+  });
+
+  it("정지가 끝나는 시각에 선다 — 그 시각 직전까지 paused, 정확히 그 시각이면 ready(isPaused와 같은 경계)", () => {
+    const until = later(HOUR);
+    const j = note(false);
+    const at = (now: Date) => input([j], { now, paused: codexOut(until), callPolicies: splitByJob(false) });
+    expect(jobVerdict(j, at(new Date(until.getTime() - 1)))).toBe("paused");
+    expect(jobVerdict(j, at(until))).toBe("ready");
+    expect(pickNextJob(at(until))).toEqual({ jobId: "note", manual: false });
+  });
+
+  it("같은 설치에서 폴백이 켜져 있으면 그대로 돈다 — 연결 제안은 claude가 폴백으로 받는다(운영 모양은 바뀌지 않는다)", () => {
+    const j = note(true);
+    const s = input([j], { paused: codexOut(later(HOUR)), callPolicies: splitByJob(true) });
+    expect(jobVerdict(j, s)).toBe("ready");
+    expect(blockingProvider(j, s.callPolicies, s.paused, s.now)).toBeNull();
+    // 둘 다 멈추면 잡 단위도 종류 단위도 막힌다 — 폴백이 켜진 설치는 종류가 막히면 잡도 막힌다
+    const both = input([j], { paused: { claude: later(HOUR), codex: later(HOUR) }, callPolicies: splitByJob(true) });
+    expect(jobVerdict(j, both)).toBe("paused");
+    expect(blockingProvider(j, both.callPolicies, both.paused, both.now)).toBe("claude");
+  });
+
+  it("종류 칸(llm_kind_policy)이 주 공급자를 옮긴 경우도 같다 — 큐레이션 종류가 codex면 codex 정지 중에 큐레이션 잡이 선다", () => {
+    const policies = resolveCallPolicies(llm(false), {}, { curate: kindRow("curate", { provider: "codex", model: "gpt-6.2-astra", effort: "low" }) });
+    const j = job("curate", { policy: { provider: "claude", fallback: false } });
+    expect(jobVerdict(j, input([j], { paused: codexOut(later(HOUR)), callPolicies: policies }))).toBe("paused");
+    expect(jobVerdict(j, input([j], { callPolicies: policies }))).toBe("ready"); // 정지가 없으면 돈다
+    expect(jobVerdict(j, input([j], { paused: codexOut(later(HOUR)), callPolicies: callPolicies() }))).toBe("ready"); // 종류 칸이 없으면 영향 없음
+  });
+
+  it("한 잡의 종류가 둘 이상이면 하나만 막혀도 선다 — 저자 검증의 지금 소속만 codex여도 신원 단위까지 같이 쉰다", () => {
+    const policies = resolveCallPolicies(llm(false), {}, { "author-affiliation": kindRow("author-affiliation", { provider: "codex", model: "gpt-6.1-terra", effort: "low" }) });
+    const j = job("verify.author", { policy: { provider: "claude", fallback: false } });
+    expect(JOB_META["verify.author"].kinds).toEqual(["author-identity", "author-affiliation"]);
+    const until = later(2 * HOUR);
+    expect(jobVerdict(j, input([j], { paused: codexOut(until), callPolicies: policies }))).toBe("paused");
+    expect(jobVerdict(j, input([j], { now: until, paused: codexOut(until), callPolicies: policies }))).toBe("ready");
+  });
+
+  it("수동 요청도 못 넘는다 — 공급자 정지와 같다(요청 표지는 남고 풀리는 첫 판정에 돈다)", () => {
+    const blocked = note(false);
+    const other = job("cwc");
+    const s = input([{ ...blocked, manual: true }, other], { paused: codexOut(later(HOUR)), callPolicies: splitByJob(false) });
+    expect(pickNextJob(s)).toEqual({ jobId: "cwc", manual: false });
+    const free = input([{ ...blocked, manual: true }, other], { paused: codexOut(NOW), callPolicies: splitByJob(false) });
+    expect(pickNextJob(free)).toEqual({ jobId: "note", manual: true });
+  });
+
+  it("라운드로빈 — 막힌 잡은 한 번도 뽑히지 않고 나머지 잡이 그 자리를 쓴다(되풀이해 고르던 것)", () => {
+    const picks = simulate(
+      [note(false), job("enrich", { hasWork: 4, rateRemaining: 10 })],
+      12,
+      { paused: codexOut(later(DAY)), callPolicies: splitByJob(false) },
+    );
+    expect(picks).toEqual(Array<JobId>(4).fill("enrich"));
+  });
+
+  it("종류가 없는 잡(수확)과 공급자를 안 쓰는 잡은 그대로다 — 두 공급자가 다 정지여도 돈다", () => {
+    const j = job("cwc", { hasWork: 1 });
+    expect(JOB_META.cwc.kinds).toBeUndefined();
+    const s = input([j], { paused: { claude: later(HOUR), codex: later(HOUR) }, callPolicies: splitByJob(false) });
+    expect(jobVerdict(j, s)).toBe("ready");
+    expect(blockingProvider(j, s.callPolicies, s.paused, s.now)).toBeNull();
   });
 });

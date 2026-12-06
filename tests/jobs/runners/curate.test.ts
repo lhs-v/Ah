@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { runCurate } from "@/curate/run";
-import { LimitError } from "@/notes/llm-limit";
+import { LimitError, ProviderPausedError } from "@/notes/llm-limit";
 import { EMBED_DOWN_REASON, curateRunners, isConnectionRefused } from "@/jobs/runners/curate";
 import { mkCtx, reply, scriptedLlm } from "./ctx-fixture";
 
@@ -90,6 +90,14 @@ describe("curate 잡", () => {
     expect(r).toMatchObject({ status: "blocked", unitCount: 0, provider: "claude", resetAt: at, counters: { called: 1, calls: 0, candidates: 0 } });
     // 안 본 개념 남은 수는 DB를 다시 세어 싣는다 — 못 세면(여기 dummyDb) 칸을 싣지 않는다(0으로 지어내지 않는다).
     expect(r.counters).not.toHaveProperty("freshRemaining");
+  });
+
+  it("이미 정지 중이라 부르지 않은 막힘(ProviderPausedError) → blocked · blocker paused · 공급자·재설정 시각 칸 없음(데몬이 정지를 다시 쓰지 않는다)", async () => {
+    vi.mocked(runCurate).mockRejectedValue(new ProviderPausedError("claude", new Date("2026-09-23T05:00:00Z"), "개념 목록 정리 — 쓸 공급자가 정지 중이다(claude ~… · 폴백 없음)"));
+    const r = await curateRunners.runRound!(mkCtx(dummyDb, "curate"));
+    expect(r).toMatchObject({ status: "blocked", unitCount: 0, blocker: "paused", counters: { called: 1, calls: 0, candidates: 0 }, error: expect.stringContaining("쓸 공급자가 정지 중이다") });
+    expect(r).not.toHaveProperty("provider");
+    expect(r).not.toHaveProperty("resetAt");
   });
 
   it("LimitError → blocked여도 안 본 개념 남은 수는 DB에서 세어 싣는다", async () => {

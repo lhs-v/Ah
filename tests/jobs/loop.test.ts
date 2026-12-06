@@ -13,7 +13,8 @@ import { PROVIDER_PAUSE_UNKNOWN_RESET_MS, type EffectiveJobPolicy, type LlmPolic
 import type { JobCtx, JobDef, RoundResult, UnitResult } from "@/jobs/runners/types";
 import type { OpenUnit } from "@/jobs/run-record";
 import { llmCallSpec } from "@/jobs/llm-call";
-import { LimitError } from "@/notes/llm-limit";
+import { callPolicies } from "./runners/ctx-fixture";
+import { LimitError, ProviderPausedError } from "@/notes/llm-limit";
 import {
   runLoopStep, drainSteps, executeJob, formatStepLine, parseRunnerArgs, routedPolicy, createLimitObserver, NO_PROVIDER_BLOCKED,
   advanceProviderStreaks, createProviderBreaker, PROVIDER_FAIL_STREAK,
@@ -22,7 +23,7 @@ import {
 
 const NOW = new Date("2026-09-23T03:00:00Z");
 const INPUT = {
-  jobs: [], now: NOW, inWindow: true, paused: { claude: null, codex: null }, dailyRemaining: null, signals: [],
+  jobs: [], now: NOW, inWindow: true, paused: { claude: null, codex: null }, callPolicies: callPolicies(), dailyRemaining: null, signals: [],
 } as SchedulerInput;
 const unit = (over: Partial<UnitResult> = {}): UnitResult => ({ status: "ok", unitId: "p1", counters: { deposited: 2 }, ...over });
 const round = (over: Partial<RoundResult> = {}): RoundResult => ({ status: "ok", unitCount: 3, counters: { merged: 1 }, ...over });
@@ -154,6 +155,17 @@ describe("runLoopStep — 한 걸음의 순서", () => {
     expect(d.pause).not.toHaveBeenCalled();
   });
 
+  it("blocker paused의 blocked는 한도가 아니다 — 정지를 쓰지 않고 limit 없이 기록한다(이미 정지 중이라 부르지 않은 막힘 — 정지를 다시 쓰면 그 사이 [재개]가 낡은 시각으로 덮인다)", async () => {
+    const { d } = mkDeps({
+      pick: { jobId: "note", manual: false },
+      run: async () => ({ kind: "unit", result: unit({ status: "blocked", blocker: "paused", error: "쓸 공급자가 정지 중이다" }), limit: null }),
+    });
+    await expect(runLoopStep(d)).resolves.toMatchObject({ kind: "ran", status: "blocked" });
+    expect(d.pause).not.toHaveBeenCalled();
+    expect(d.recordUnitEnd).toHaveBeenCalledWith(OPEN, expect.objectContaining({ status: "blocked", blocker: "paused" }), { limit: null });
+    expect(d.afterStep).toHaveBeenCalledWith("note", { units: 0, calls: 0 }, NOW); // blocked는 시간당 링을 태우지 않는다
+  });
+
   it("공급자를 안 쓰는 잡의 blocked는 한도를 합성하지 않고 failed로 정규화한다(화면이 공급자 정지로 오독하지 않게)", async () => {
     const { d, logs } = mkDeps({
       pick: { jobId: NO_PROVIDER_JOB, manual: false },
@@ -251,6 +263,25 @@ describe("executeJob — 레지스트리 호출과 한도·실패 정규화(디�
       result: { status: "blocked", unitId: "-", counters: {}, provider: "codex", error: "usage limit reached", resetAt: reset },
       limit: { provider: "codex", resetAt: reset },
     });
+  });
+  // 이미 정지 중이라 부르지 않은 막힘(ProviderPausedError)은 blocked지만 한도가 아니다 — limit을 만들면 데몬이 걸음 처음에 읽은 낡은 시각으로 정지를 다시 쓴다.
+  it("runOne이 ProviderPausedError를 던지면 blocked지만 한도가 아니다 — limit 없음 · blocker paused · 공급자·재설정 시각 칸 없음", async () => {
+    const o = await executeJob(def({ runOne: async () => { throw new ProviderPausedError("codex", reset, "쓸 공급자가 정지 중이다"); } }), ctx);
+    expect(o).toEqual({
+      kind: "unit",
+      result: { status: "blocked", unitId: "-", counters: {}, error: "쓸 공급자가 정지 중이다", blocker: "paused" },
+      limit: null,
+    });
+  });
+  it("runRound가 ProviderPausedError를 던져도 같다 · 러너가 blocker paused 결과를 돌려줘도 한도를 합성하지 않는다(잡의 유효 공급자로 정지를 만들지 않는다)", async () => {
+    const o = await executeJob(def({ runRound: async () => { throw new ProviderPausedError("codex", reset, "쓸 공급자가 정지 중이다"); } }), ctx);
+    expect(o).toEqual({
+      kind: "round",
+      result: { status: "blocked", unitCount: 0, counters: {}, error: "쓸 공급자가 정지 중이다", blocker: "paused" },
+      limit: null,
+    });
+    const r = await executeJob(def({ runOne: async () => unit({ status: "blocked", blocker: "paused", error: "쓸 공급자가 정지 중이다" }) }), ctx);
+    expect(r.limit).toBeNull();
   });
   it("그 밖의 예외는 failed(사유 보존) — 데몬을 죽이지 않는다", async () => {
     const o = await executeJob(def({ runOne: async () => { throw new Error("db down"); } }), ctx);

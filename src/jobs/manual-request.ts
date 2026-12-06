@@ -17,8 +17,8 @@ import type { Db } from "@/db/client";
 import type { LlmProvider } from "@/db/schema";
 import type { JobId } from "./ids";
 import { JOB_META } from "./registry-meta";
-import { loadJobPolicies, loadLlmPolicy, requestManual } from "./policy";
-import { routeProvider } from "./scheduler";
+import { loadCallPolicies, loadJobPolicies, loadLlmPolicy, requestManual } from "./policy";
+import { blockingProvider } from "./scheduler";
 import { formatSignal } from "./signals";
 import { notifyNoteRunner } from "@/notes/notify";
 
@@ -29,16 +29,16 @@ export type RequestJobRunDeps = {
 };
 
 /**
- * 이 잡이 지금 공급자 정지로 못 도나(R22) — 받을 공급자가 없으면(Task 3 routeProvider null: 주 공급자 정지 ∧
- * (폴백 끔 ∨ 반대편도 정지)) **그 잡의 주 공급자**를, 그 밖(살아 있음·폴백이 받음·공급자 안 쓰는 잡)은 null.
- * 판정은 데몬과 같은 routeProvider 한 벌이다(두 벌이면 경고는 뜨는데 데몬은 도는 날이 온다).
+ * 이 잡이 지금 공급자 정지로 못 도나(R22) — 받을 공급자가 없으면(주 공급자 정지 ∧ (폴백 끔 ∨ 반대편도 정지), 또는 이 잡이 부르는 호출 종류 하나라도 같은 사정) **막는 공급자**를
+ * (잡 단위면 그 잡의 주 공급자, 종류 단위면 그 종류의 주 공급자), 그 밖(살아 있음·폴백이 받음·공급자 안 쓰는 잡)은 null.
+ * 판정은 데몬과 같은 scheduler blockingProvider 한 벌이다(두 벌이면 경고는 뜨는데 데몬은 도는 — 또는 그 반대인 — 날이 온다).
  */
 export async function providerPausedFor(db: Db, jobId: JobId, now: Date = new Date()): Promise<LlmProvider | null> {
   if (!JOB_META[jobId].usesProvider) return null;
   const llm = await loadLlmPolicy(db);
   const policy = (await loadJobPolicies(db, llm))[jobId]; // 같은 전역 스냅샷으로 해석(최종 리뷰 m4)
-  const route = routeProvider(policy, { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }, now);
-  return route == null ? policy.provider : null;
+  const callPolicies = await loadCallPolicies(db, llm);
+  return blockingProvider({ policy, meta: JOB_META[jobId] }, callPolicies, { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }, now);
 }
 
 export async function requestJobRun(

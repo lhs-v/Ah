@@ -18,7 +18,7 @@ import { noteRunners } from "@/jobs/runners/note";
 import { createProviderBreaker, executeJob, runLoopStep, type LoopDeps } from "@/jobs/loop";
 import type { SchedulerInput } from "@/jobs/scheduler";
 import type { JobCtx, UnitResult } from "@/jobs/runners/types";
-import { mkCtx, reply, scriptedLlm } from "./ctx-fixture";
+import { callPolicies, mkCtx, reply, scriptedLlm } from "./ctx-fixture";
 
 let db: TestDb;
 beforeEach(async () => { db = await createTestDb(); clearUnitCooldowns(); });
@@ -144,7 +144,7 @@ describe("note 러너 배선", () => {
 // 10-16 고장 동안 enrich 단위(cyclegan)가 연속 5회로 포기된 실사고의 핀. 걸음은 실제 runLoopStep·executeJob·breaker, 표는 PGlite.
 describe("공급자 고장 구간의 단위 실패 되돌리기(B2)", () => {
   const NOW = new Date("2026-10-16T00:34:00Z");
-  const INPUT = { jobs: [], now: NOW, inWindow: true, paused: { claude: null, codex: null }, dailyRemaining: null, signals: [] } as SchedulerInput;
+  const INPUT = { jobs: [], now: NOW, inWindow: true, paused: { claude: null, codex: null }, callPolicies: callPolicies(), dailyRemaining: null, signals: [] } as SchedulerInput;
   const ctx = { policy: { provider: "claude" } } as JobCtx;
 
   /** enrich 한 걸음 = 그 단위의 실패(표 +1) + 공급자 호출 실패 관찰 — 실전 배선(note-run.ts)과 같은 take 순서. */

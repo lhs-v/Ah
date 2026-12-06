@@ -83,7 +83,7 @@ import { JOB_META } from "@/jobs/registry-meta";
 import { asLimitError, type LimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
 import { noteUnitFailure, noteUnitSuccess, unitSkipIds } from "./cooldown";
-import { limitReason, replyLabel, trackLlm } from "./common";
+import { blockedFields, replyLabel, trackLlm } from "./common";
 import type { JobRunners, LlmReply, RoundResult } from "./types";
 
 const JOB = "affiliations" as const;
@@ -511,7 +511,7 @@ export function createAffiliationsRunners(deps: AffiliationsRunnerDeps = REAL_DE
       if (halt?.kind === "limit") {
         return {
           status: "blocked", unitCount: calledPapers.size, counters,
-          provider: halt.limit.provider, resetAt: halt.limit.resetAt, error: limitReason(halt.limit),
+          ...blockedFields(halt.limit),
         };
       }
       const answered = attempted - tally.callFailed;

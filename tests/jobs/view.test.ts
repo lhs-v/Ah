@@ -13,7 +13,7 @@ import type { Db } from "@/db/client";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { jobPolicy, jobRuns, llmPolicy, methods, NOTE_RUNNER_LOCK_KEY, papers } from "@/db/schema";
 import {
-  loadJobsState, loadRecentRunsByJob, loadDaemonView, cadenceOf, toRunView, RECENT_RUNS_LIMIT, daemonLockHeld,
+  loadJobsState, loadJobTurn, loadRecentRunsByJob, loadDaemonView, cadenceOf, toRunView, RECENT_RUNS_LIMIT, daemonLockHeld,
   type JobsStateView, type LoadJobsStateDeps,
 } from "@/jobs/view";
 import { markDaemonStart, markDaemonStop, markDaemonTick, TICK_STALE_MS } from "@/jobs/heartbeat";
@@ -22,7 +22,7 @@ import { JOB_META, JOB_ORDER, jobLabelOf } from "@/jobs/registry-meta";
 import type { JobId } from "@/jobs/ids";
 import { CALL_KIND_IDS } from "@/jobs/call-kind-ids";
 import type { JobCtx } from "@/jobs/runners/types";
-import { loadJobPolicies, loadLlmPolicy, pauseProvider } from "@/jobs/policy";
+import { loadJobPolicies, loadLlmPolicy, pauseProvider, saveJobPolicy, saveLlmPolicy } from "@/jobs/policy";
 import { jobBackoffUntil } from "@/jobs/backoff";
 import { todayLlmCalls } from "@/jobs/run-record";
 import { JOB_REGISTRY } from "@/jobs/registry";
@@ -136,6 +136,24 @@ describe("loadJobsState — 표 데이터", () => {
     expect(job(f, "note").status).toBe("idle");
     await pauseProvider(db, "codex", min(60)); // 둘 다 정지 → 막힘
     expect(job(await load(db), "note").status).toBe("blocked");
+  });
+
+  // 데몬 판정(scheduler blockingProvider)과 같은 규칙 — 잡이 부르는 종류 하나라도 쓸 공급자가 없으면 그 잡은 데몬이 안 고르므로 화면도 막힘이다("화면은 대기인데 데몬은 선다"가 없게).
+  it("종류 하나가 막힌 잡도 막힘이다 — 폴백 끔 · 연결 제안 잡이 codex · codex 정지 → 정리 노트 잡은 claude가 살아 있어도 blocked · 폴백이 켜져 있으면 idle · 인박스의 잡 줄도 같다", async () => {
+    const db = await createTestDb();
+    await saveLlmPolicy(db, { provider: "claude", fallback: false });
+    await saveJobPolicy(db, "suggest", { provider: "codex", model: "gpt-6.2-sol", effort: "low" });
+    await pauseProvider(db, "codex", min(60));
+    const s = await load(db);
+    expect(job(s, "note").status).toBe("blocked");     // 이어 붙이는 연결 제안(집 잡 = 연결 제안 잡)이 codex다
+    expect(job(s, "note").policy.provider).toBe("claude"); // 잡 단위 공급자만 보면 살아 있다 — 이전 화면은 여기서 idle이었다
+    expect(job(s, "suggest").status).toBe("blocked");
+    expect(job(s, "enrich").status).toBe("idle");
+    expect(job(s, "cwc").status).toBe("idle");         // 수확 — 종류 없음
+    expect((await loadJobTurn(db, "note", NOW)).row.status).toBe("blocked");
+    await saveLlmPolicy(db, { fallback: true });       // 폴백이 켜지면 claude가 연결 제안을 받는다
+    expect(job(await load(db), "note").status).toBe("idle");
+    expect((await loadJobTurn(db, "note", NOW)).row.status).toBe("idle");
   });
 
   it("estimated(R2·R37): 그 공급자의 **최신 활동** 한도 기록의 resetAt이 정지 시각과 같으면 확정 — resetAt null(+1h 경로)·기록 없음이면 추정", async () => {

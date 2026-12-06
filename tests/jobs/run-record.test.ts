@@ -155,6 +155,24 @@ describe("recordUnitStart · recordUnitEnd — 단위가 도는 동안 버킷 �
     expect(after.summary).toMatchObject({ unitsFailed: 1, unitsBlocked: 1, lastError: expect.stringMatching(/limit/) });
   });
 
+  // 이미 정지 중이라 부르지 않은 막힘(종류의 공급자가 판정 뒤 멈춘 경합 — kind-caller.ts ProviderPausedError)은 한도가 아니다: limit 없이 blocked로 세되 한도 요약 칸(blockedReason·resetAt)은
+  // 쓰지 않는다 — 쓰면 앞서 남은 진짜 한도 기록(화면의 정지 추정 재료 view.ts pauseEstimated)이 가짜 값으로 덮인다.
+  it("blocker paused의 blocked 단위는 limit 없이 센다 — blocked 집계만 +1 · 한도 요약 칸·공급자 칸은 건드리지 않는다(앞선 한도 기록을 지우지 않는다)", async () => {
+    const db = await createTestDb();
+    await recordOne(db, "note", unit({ status: "blocked", provider: "codex", error: "한도(codex · …)" }), T("03:00"), { provider: "codex", resetAt: T("05:00") });
+    await recordOne(db, "note", unit({ unitId: "p2", status: "blocked", blocker: "paused", error: "쓸 공급자가 정지 중이다" }), T("03:10"));
+    const [row] = await rowsOf(db, "note");
+    expect(row).toMatchObject({ status: "blocked", unitCount: 2, provider: "codex" });
+    expect(row.summary).toMatchObject({ unitsBlocked: 2, lastUnitId: "p2", blockedReason: "limit:codex", resetAt: T("05:00").toISOString() });
+    const fresh = await createTestDb();
+    await recordOne(fresh, "note", unit({ status: "blocked", blocker: "paused", error: "쓸 공급자가 정지 중이다" }), T("03:00"));
+    const [only] = await rowsOf(fresh, "note");
+    expect(only).toMatchObject({ status: "blocked", unitCount: 1, provider: null });
+    expect(only.summary).toMatchObject({ unitsBlocked: 1 });
+    expect(only.summary).not.toHaveProperty("blockedReason");
+    expect(only.summary).not.toHaveProperty("resetAt");
+  });
+
   it("회차도 같다 — 한도 사실 없는 blocked는 회차 행을 failed로 닫은 뒤 던진다", async () => {
     const db = await createTestDb();
     const id = await openRound(db, "curate", T("03:00"));
@@ -252,6 +270,17 @@ describe("openRound · closeRound — 회차 잡(주기 + judge)은 1회차 = 1�
     const [c] = await rowsOf(db, "curate");
     expect(c).toMatchObject({ status: "blocked" });
     expect(c.summary).toEqual({ called: 0, blockedReason: "embed:ollama", error: "임베딩 서버(Ollama) 연결 안 됨 — fetch failed" });
+  });
+
+  it("blocker paused의 blocked 회차도 limit 없이 닫힌다 — 사유 error만 · 한도 요약 칸(blockedReason·resetAt) 없음", async () => {
+    const db = await createTestDb();
+    const cur = await openRound(db, "curate", T("08:20"));
+    await closeRound(db, cur,
+      { status: "blocked", unitCount: 0, counters: { called: 0 }, blocker: "paused", error: "개념 목록 정리 — 쓸 공급자가 정지 중이다(codex ~…)" },
+      { limit: null }, T("08:20"));
+    const [c] = await rowsOf(db, "curate");
+    expect(c).toMatchObject({ status: "blocked", provider: null });
+    expect(c.summary).toEqual({ called: 0, error: "개념 목록 정리 — 쓸 공급자가 정지 중이다(codex ~…)" });
   });
 
   // embed-fix — ok 회차가 격리해 넘긴 실패(큐레이션 임베딩 건너뜀)는 error가 아니라 lastError다: error는 "행 전체가

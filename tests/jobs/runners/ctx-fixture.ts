@@ -7,10 +7,11 @@
  * 종류별 정책(ctx.callPolicies)에서는 다시 물을 칸 하나만 읽는다 — callPolicies() 기본은 모든 종류가 꺼짐, escalating(...종류)로 켠다).
  */
 import type { Db } from "@/db/client";
+import type { KindPolicyRow } from "@/db/schema";
 import { CALL_KIND_IDS, type CallKindId } from "@/jobs/call-kind-ids";
 import { CALL_KINDS } from "@/jobs/call-kinds";
 import type { JobId } from "@/jobs/ids";
-import type { EffectiveCallPolicy, EffectiveJobPolicy, LlmPolicy } from "@/jobs/policy";
+import type { EffectiveCallPolicy, EffectiveJobPolicy, JobPolicyRow, LlmPolicy } from "@/jobs/policy";
 import type { CallLlm, JobCtx, LlmReply } from "@/jobs/runners/types";
 
 export const LLM_POLICY: LlmPolicy = {
@@ -27,6 +28,19 @@ export function jobPolicy(jobId: JobId, over: Partial<EffectiveJobPolicy> = {}):
     fallbackProvider: "codex", fallbackModel: null, fallbackEffort: null, escalation: null, manualRequestedAt: null,
     ...over,
   };
+}
+
+const SAVED = new Date("2026-12-05T07:03:00Z");
+/** job_policy 행 한 줄 — 칸을 다 비운 기본(행이 없는 것과 같이 풀린다). over로 덮는다(resolveCallPolicies · resolveJobPolicies에 넘기는 재료). */
+export function jobRow(jobId: JobId, over: Partial<JobPolicyRow> = {}): JobPolicyRow {
+  return {
+    jobId, enabled: true, perHour: null, intervalDays: null, provider: null, model: null, effort: null,
+    fallbackProvider: null, fallbackModel: null, fallbackEffort: null, manualRequestedAt: null, updatedAt: SAVED, ...over,
+  };
+}
+/** llm_kind_policy 행 한 줄 — 칸을 다 비운 기본. over로 덮는다. */
+export function kindRow(kindId: CallKindId, over: Partial<KindPolicyRow> = {}): KindPolicyRow {
+  return { kindId, provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: SAVED, ...over };
 }
 
 /** 호출 종류 전부의 유효 정책 — 기본은 모든 종류가 claude 주 · codex 폴백 · "다시 물을 큰 모델 없음"(escalation null)이라 러너 테스트는 한 번만 묻는다.

@@ -9,8 +9,8 @@ import { jobRuns } from "@/db/schema";
 import { JOB_IDS, type JobId, type JobRunStatus } from "@/jobs/ids";
 import { CALL_KIND_IDS } from "@/jobs/call-kind-ids";
 import { JOB_META } from "@/jobs/registry-meta";
-import { requestManual, saveJobPolicy, saveLlmPolicy, pauseProvider, loadJobPolicies, type EffectiveJobPolicy } from "@/jobs/policy";
-import { periodicDue } from "@/jobs/scheduler";
+import { requestManual, saveJobPolicy, saveKindPolicy, saveLlmPolicy, pauseProvider, loadJobPolicies, type EffectiveJobPolicy } from "@/jobs/policy";
+import { jobVerdict, periodicDue, pickNextJob } from "@/jobs/scheduler";
 import { jobBackoffUntil } from "@/jobs/backoff";
 import { unitCooldown, clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import type { JobCtx } from "@/jobs/runners/types";
@@ -106,7 +106,7 @@ describe("buildSchedulerInput", () => {
     expect(seen).not.toContain("enrich");
   });
 
-  it("hasWork에 넘기는 컨텍스트 — LLM은 못 부르고, 종류 정책(callPolicies)은 열네 종류가 모두 실린다(필수 칸 — 전역 행만으로 푼 값이고 읽지 않는다)", async () => {
+  it("hasWork에 넘기는 컨텍스트 — LLM은 못 부르고, 종류 정책(callPolicies)은 열네 종류가 모두 실린다(필수 칸 — 판정이 읽는 것과 같은 값이고 hasWork는 읽지 않는다)", async () => {
     const db = await createTestDb();
     await saveLlmPolicy(db, { provider: "codex" });
     const ctxs: JobCtx[] = [];
@@ -115,7 +115,7 @@ describe("buildSchedulerInput", () => {
     await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: reg });
     expect(ctxs).toHaveLength(1);
     expect(Object.keys(ctxs[0].callPolicies)).toEqual([...CALL_KIND_IDS]);
-    expect(ctxs[0].callPolicies.note.primary.provider).toBe("codex"); // 지금의 전역 행으로 푼 값
+    expect(ctxs[0].callPolicies.note.primary.provider).toBe("codex"); // 지금의 정책 행으로 푼 값 — 판정이 읽는 종류 정책(아래 묶음)과 같은 값이다
     await expect(ctxs[0].callLlm("note", "p", {})).rejects.toThrow("hasWork는 LLM을 부르지 않는다");
   });
 
@@ -408,5 +408,62 @@ describe("runFactsOf · pausedProviders (순수)", () => {
     expect(pausedProviders({ pausedClaudeUntil: new Date(NOW.getTime() + H), pausedCodexUntil: null }, NOW)).toEqual(["claude"]);
     expect(pausedProviders({ pausedClaudeUntil: ago(1), pausedCodexUntil: new Date(NOW.getTime() + H) }, NOW)).toEqual(["codex"]);
     expect(pausedProviders({ pausedClaudeUntil: null, pausedCodexUntil: null }, NOW)).toEqual([]);
+  });
+});
+
+// 호출 종류 정책이 판정에 닿는다(호출 종류 설계 §5 "멈춤 경로") — 입력 조립이 잡 행 · 종류 행 · 전역 행을 **한 번** 읽어 잡 정책과 종류 정책을 같은 행에서 풀고,
+// 스케줄러 판정(jobVerdict)이 잡이 부르는 종류 하나라도 쓸 공급자가 없으면 그 잡을 세운다. 안 서면 데몬이 그 잡을 되풀이해 고르고 막힌 단위만 쌓는다.
+describe("buildSchedulerInput — 종류 하나가 막히면 그 잡도 선다", () => {
+  const later = (hours: number) => new Date(NOW.getTime() + hours * H);
+
+  it("폴백 끔 · 연결 제안 잡이 codex(잡 행) · codex 정지 → 정리 노트 잡도 선다(잡 단위 공급자는 claude로 살아 있다) · 일감 있는 다른 잡이 돈다 · 정지 시각에 풀린다", async () => {
+    const db = await createTestDb();
+    await saveLlmPolicy(db, { provider: "claude", fallback: false });
+    await saveJobPolicy(db, "suggest", { provider: "codex", model: "gpt-6.2-sol", effort: "low" });
+    await pauseProvider(db, "codex", later(1));
+    const s = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: fakeRegistry({ note: 3, suggest: 3, enrich: 3 }) });
+    const verdict = (id: JobId, at = s) => jobVerdict(byId(at.jobs, id), at);
+    expect(byId(s.jobs, "note").policy).toMatchObject({ provider: "claude", fallbackProvider: null }); // 이전 판정이 본 것 — 살아 있다
+    expect(verdict("note")).toBe("paused");    // 이어 붙인 연결 제안(집 잡 = 연결 제안 잡 = codex)이 막힌다
+    expect(verdict("suggest")).toBe("paused"); // 연결 제안 잡 자체(잡 단위 공급자가 codex)
+    expect(verdict("enrich")).toBe("ready");
+    expect(pickNextJob(s)).toEqual({ jobId: "enrich", manual: false });
+    expect(s.callPolicies.suggest.primary).toMatchObject({ provider: "codex", model: "gpt-6.2-sol", source: "job" });
+    expect(s.callPolicies.suggest.fallback).toBeNull();
+    expect(verdict("note", { ...s, now: later(1) })).toBe("ready"); // 정지가 끝나는 그 시각 — 재개(isPaused 경계)
+  });
+
+  it("같은 행에서 폴백이 켜져 있으면 판정이 그대로다 — 연결 제안은 claude가 폴백으로 받는다(운영 모양)", async () => {
+    const db = await createTestDb();
+    await saveLlmPolicy(db, { provider: "claude", fallback: true });
+    await saveJobPolicy(db, "suggest", { provider: "codex", model: "gpt-6.2-sol", effort: "low" });
+    await pauseProvider(db, "codex", later(1));
+    const s = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: fakeRegistry({ note: 3, suggest: 3 }) });
+    expect(jobVerdict(byId(s.jobs, "note"), s)).toBe("ready");
+    expect(jobVerdict(byId(s.jobs, "suggest"), s)).toBe("ready"); // 잡 단위도 claude가 폴백으로 받는다
+    expect(s.callPolicies.suggest.fallback).toMatchObject({ provider: "claude" });
+  });
+
+  it("종류 칸(llm_kind_policy)도 읽는다 — 큐레이션 종류가 codex인 행 · 폴백 끔 · codex 정지 → 큐레이션 잡이 선다", async () => {
+    const db = await createTestDb();
+    await saveLlmPolicy(db, { provider: "claude", fallback: false });
+    await saveKindPolicy(db, "curate", { provider: "codex", model: "gpt-6.2-astra", effort: "low" });
+    const open = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: fakeRegistry({ curate: 1 }) });
+    expect(jobVerdict(byId(open.jobs, "curate"), open)).toBe("ready"); // 정지가 없으면 돈다
+    await pauseProvider(db, "codex", later(2));
+    const s = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: fakeRegistry({ curate: 1 }) });
+    expect(s.callPolicies.curate.primary).toMatchObject({ provider: "codex", source: "kind" });
+    expect(jobVerdict(byId(s.jobs, "curate"), s)).toBe("paused");
+    expect(byId(s.jobs, "curate").policy.provider).toBe("claude"); // 잡 단위 공급자는 그대로 claude
+  });
+
+  it("종류가 없는 잡(수확)은 종류 정책이 어떻든 그대로다 · 입력이 종류 열네 개를 모두 싣는다", async () => {
+    const db = await createTestDb();
+    await saveLlmPolicy(db, { provider: "claude", fallback: false });
+    await pauseProvider(db, "claude", later(1));
+    await pauseProvider(db, "codex", later(1));
+    const s = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: fakeRegistry({ [NO_PROVIDER_JOB]: 2 }) });
+    expect(jobVerdict(byId(s.jobs, NO_PROVIDER_JOB), s)).toBe("ready");
+    expect(Object.keys(s.callPolicies)).toEqual([...CALL_KIND_IDS]);
   });
 });

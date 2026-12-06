@@ -14,7 +14,7 @@ import {
 import { PRINTED_AUTHOR_LIST_MAX, PRINTED_MAX_ATTEMPTS, PRINTED_PROMPT_VERSION } from "@/institutions/printed";
 import { PRINTED_MIN_FIRST_PAGE } from "@/institutions/printed-shape";
 import { replacePaperAuthors } from "@/ingest/paper-authors";
-import { LimitError } from "@/notes/llm-limit";
+import { LimitError, ProviderPausedError } from "@/notes/llm-limit";
 import { CALL_FAIL_STOP, countAffiliationTargets, createAffiliationsRunners } from "@/jobs/runners/affiliations";
 import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import { escalating, jobPolicy, mkCtx, reply, scriptedLlm } from "./ctx-fixture";
@@ -374,6 +374,19 @@ describe("affiliations 잡 — 한도·호출 실패", () => {
     expect(seeded()).toBe(1);
     expect(await printedOf(first)).toMatchObject({ status: "read" });
     expect(await printedOf(second)).toBeNull();
+    expect(await db.select().from(jobUnitFailures)).toEqual([]);
+    expect(await r.hasWork(mkCtx(db, "affiliations"))).toBe(1);
+  });
+
+  it("이미 정지 중이라 부르지 않은 막힘(ProviderPausedError)도 그 자리에서 멈추고 blocked — 한도가 아니라 blocker paused · 공급자·재설정 시각 칸 없음 · 시도·억제 없음", async () => {
+    const id = await seedPaper();
+    const { r } = runners();
+    const llm = scriptedLlm(() => { throw new ProviderPausedError("codex", new Date("2026-11-15T15:00:00Z"), "첫 쪽 소속 읽기 — 쓸 공급자가 정지 중이다(codex ~… · 폴백 없음)"); });
+    const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: llm.fn }));
+    expect(res).toMatchObject({ status: "blocked", blocker: "paused", error: expect.stringContaining("쓸 공급자가 정지 중이다") });
+    expect(res).not.toHaveProperty("provider");
+    expect(res).not.toHaveProperty("resetAt");
+    expect(await printedOf(id)).toBeNull();
     expect(await db.select().from(jobUnitFailures)).toEqual([]);
     expect(await r.hasWork(mkCtx(db, "affiliations"))).toBe(1);
   });

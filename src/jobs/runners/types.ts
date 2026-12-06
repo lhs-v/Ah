@@ -86,6 +86,9 @@ export type UnitResult = {
   error?: string;
   /** blocked 전용 — LimitError.resetAt(못 읽었으면 null). 데몬 pauseProvider의 until 재료. */
   resetAt?: Date | null;
+  /** 공급자 한도가 **아닌** 막힘(blocked)의 원인 — 단위 잡은 "paused"뿐(RoundResult.blocker와 같은 뜻): 쓸 공급자가 이미 정지 중이라 호출하지 않았다(ProviderPausedError — 판정 뒤 정지가 바뀐 경합).
+   *  있으면 데몬은 이 blocked로 정지를 쓰지 않고(limit 없음 — 걸음 처음의 낡은 정지 시각이 그 사이의 [재개]를 덮지 않게) 기록도 한도 요약 칸(blockedReason·resetAt)을 건드리지 않는다. provider·resetAt은 비운다. */
+  blocker?: "paused";
 };
 
 export type RoundResult = {
@@ -102,11 +105,12 @@ export type RoundResult = {
   lastError?: string;
   resetAt?: Date | null;
   /**
-   * 공급자 한도가 **아닌** 막힘(blocked)의 원인 — 지금은 "embed"(임베딩 서버 Ollama 연결 안 됨 — curate, 2026-10-19 B4) 하나.
-   * 있으면 데몬은 이 blocked로 LLM 공급자를 정지하지 않고(limit 없음), 기록은 summary.blockedReason `embed:ollama` + error(사유),
-   * 백오프는 partial과 같은 1단계 대기(backoff.ts — 서버가 뜰 때까지 30초마다 회차를 다시 열지 않게). 실패가 아니다(연속 실패를 늘리지 않는다).
+   * 공급자 한도가 **아닌** 막힘(blocked)의 원인 — "embed"(임베딩 서버 Ollama 연결 안 됨 — curate, 2026-10-19 B4) · "paused"(쓸 공급자가 이미 정지 중이라 호출하지 않았다 — UnitResult.blocker와 같은 뜻).
+   * 있으면 데몬은 이 blocked로 LLM 공급자를 정지하지 않고(limit 없음), 기록은 "embed"면 summary.blockedReason `embed:ollama` + error(사유) · "paused"면 error(사유)뿐이고,
+   * "embed"의 백오프는 partial과 같은 1단계 대기(backoff.ts — 서버가 뜰 때까지 30초마다 회차를 다시 열지 않게)다. "paused"는 대기를 따로 두지 않는다 — 잡 판정(scheduler blockingProvider)이 정지가
+   * 끝날 때까지 이 잡을 고르지 않는다. 둘 다 실패가 아니다(연속 실패를 늘리지 않는다).
    */
-  blocker?: "embed";
+  blocker?: "embed" | "paused";
 };
 
 /** 러너 쪽 절반 — 레지스트리가 JobMeta와 합쳐 JobDef가 된다. 수확 러너(runners/harvest.ts)도

@@ -13,7 +13,7 @@
 import { CODEX_DEFAULT_MODEL } from "@/db/schema";
 import { CLI_DEFAULT } from "@/notes/claude-args";
 import { providerLabel } from "@/notes/llm-provider";
-import type { LimitError } from "@/notes/llm-limit";
+import { ProviderPausedError, type LimitError } from "@/notes/llm-limit";
 import type { CallKindId } from "@/jobs/call-kind-ids";
 import type { JobCtx, LlmReply, UnitResult } from "./types";
 
@@ -83,13 +83,20 @@ export function limitReason(limit: LimitError): string {
   return `한도(${limit.provider}${limit.resetAt ? ` · 재설정 ${limit.resetAt.toISOString()}` : " · 재설정 미상"})`;
 }
 
+/**
+ * 한도로 막힌 결과의 공급자 칸(단위·회차 결과가 같은 모양으로 쓴다) — 데몬이 provider·resetAt에서 `limit:<provider>`와 정지를 만든다(loop.ts limitOf). error는 사람이 읽는 문장이다.
+ * 이미 정지 중이라 부르지 않은 막힘(ProviderPausedError — kind-caller.ts)은 한도가 아니라서 공급자 칸 없이 blocker "paused"로 말한다: 데몬이 정지를 다시 쓰지 않고(걸음 처음에 읽은 시각이라
+ * 그 사이 [재개]나 더 늦은 정지를 낡은 값으로 덮는다) 이력에 가짜 한도 기록이 남지 않는다. 사유는 그 막힘이 이미 사람의 말로 지닌 문장(message)이다.
+ */
+export function blockedFields(limit: LimitError): { provider?: string; resetAt?: Date | null; error: string; blocker?: "paused" } {
+  if (limit instanceof ProviderPausedError) return { error: limit.message, blocker: "paused" };
+  return { provider: limit.provider, resetAt: limit.resetAt, error: limitReason(limit) };
+}
+
 /** 한도 단위 — 실패가 아니라 blocked(대상 억제 없음 · 공급자 정지는 데몬). 그 시점 집계를 싣는다.
- *  error는 사람이 읽는 문장(limitReason)이다 — 데몬은 기계용 `limit:<provider>`를 provider 칸으로 만든다. */
+ *  공급자 칸·사유는 blockedFields 한 벌(한도면 provider·resetAt·한도 문장, 이미 정지 중이라 안 부른 막힘이면 blocker). */
 export function blockedUnit(unitId: string, limit: LimitError, counters: Record<string, number>): UnitResult {
-  return {
-    status: "blocked", unitId, counters,
-    provider: limit.provider, resetAt: limit.resetAt, error: limitReason(limit),
-  };
+  return { status: "blocked", unitId, counters, ...blockedFields(limit) };
 }
 
 /** 빈손 — 대상이 없었다(억제·경합). unitId ""가 표지다(types.ts UnitResult 도크). */

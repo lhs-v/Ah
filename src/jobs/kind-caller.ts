@@ -15,14 +15,15 @@ import { routedCallPolicy } from "@/jobs/loop";
 import type { EffectiveCallPolicy } from "@/jobs/policy";
 import type { CallLlm } from "@/jobs/runners/types";
 import type { ProviderPause } from "@/jobs/scheduler";
-import { LimitError } from "@/notes/llm-limit";
+import { ProviderPausedError } from "@/notes/llm-limit";
 
 /**
  * 종류마다 그 종류의 정책으로 호출기를 잇는다. `policies` = 종류 전부의 유효 정책(loadCallPolicies — 정지를 걸기 전 값), `paused` = 데몬이 routeProvider에 넘기는 그 값
  * (`{ claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }`), `now` = 그 걸음의 시각(생략하면 만든 시각).
  *
- * 쓸 공급자가 없는 종류(routedCallPolicy가 null — 주 공급자가 정지인데 폴백이 없거나 폴백 공급자도 정지)는 부르지 않고 막힘으로 끝낸다: 한도와 같은 LimitError라 러너가 blocked로 받고
- * (단위 억제 없음 — 대상 탓이 아니다) 데몬이 그 공급자의 정지를 다시 건다. 잡 단위로는 돌 수 있어도 그 종류만 막히는 경우(종류 칸이 주 공급자를 옮겼고 전역 폴백이 꺼져 있다)가 이 갈래다.
+ * 쓸 공급자가 없는 종류(routedCallPolicy가 null — 주 공급자가 정지인데 폴백이 없거나 폴백 공급자도 정지)는 부르지 않고 막힘으로 끝낸다: LimitError의 하위형(ProviderPausedError)이라 러너가 blocked로
+ * 받지만(단위 억제 없음 — 대상 탓이 아니다) **새 한도가 아니다** — 이미 걸려 있는 정지의 사본이라 데몬이 정지를 다시 쓰지도 이력에 한도로 적지도 않는다(runners/common.ts blockedFields).
+ * 잡 판정(scheduler blockingProvider)이 같은 판정으로 그런 종류를 가진 잡을 먼저 세우므로 이 갈래는 판정 뒤 정지가 바뀐 경합(사이에 다른 곳이 공급자를 멈췄다)뿐이다.
  */
 export function createKindCallLlm(
   policies: Record<CallKindId, EffectiveCallPolicy>,
@@ -48,12 +49,12 @@ export function routedCallPolicies(
 }
 
 /**
- * 쓸 공급자가 없다는 막힘 — 주 공급자와 그 공급자의 지금 정지 시각을 싣는다. 재설정 시각이 이미 걸려 있는 정지 시각 그대로라 데몬이 같은 시각으로 정지를 다시 걸 뿐 늘리거나 줄이지 않는다
- * (모르는 시각이면 지금+1시간으로 덮어써 남은 정지를 줄일 수 있다). 주 공급자는 정지여서 이 갈래에 왔으니 그 시각은 늘 있다.
+ * 쓸 공급자가 없다는 막힘 — 주 공급자와 그 공급자의 지금 정지 시각은 알림용 사본이다(걸려 있는 정지 그대로 — 새 한도가 아니라서 ProviderPausedError). 사유 문장은 어느 종류가 어느 공급자의
+ * 정지 때문에 못 불렀는지 말한다. 주 공급자는 정지여서 이 갈래에 왔으니 그 시각은 늘 있다.
  */
-function noProviderError(p: EffectiveCallPolicy, paused: ProviderPause): LimitError {
+function noProviderError(p: EffectiveCallPolicy, paused: ProviderPause): ProviderPausedError {
   const slots = p.fallback == null ? [p.primary] : [p.primary, p.fallback];
   const state = slots.map((s) => `${s.provider} ~${paused[s.provider]?.toISOString() ?? "?"}`).join(" · ");
   const why = p.fallback == null ? `${state} · 폴백 없음` : state;
-  return new LimitError(p.primary.provider, paused[p.primary.provider], `${CALL_KINDS[p.kind].label} — 쓸 공급자가 정지 중이다(${why})`);
+  return new ProviderPausedError(p.primary.provider, paused[p.primary.provider], `${CALL_KINDS[p.kind].label} — 쓸 공급자가 정지 중이다(${why})`);
 }

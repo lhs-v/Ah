@@ -1,6 +1,6 @@
 /**
  * 스케줄러 입력 조립(실행 구조 리뉴얼 §3 · Task 7) — 판정(pickNextJob)은 순수라 DB·메모리를 모른다. 그 입력
- * SchedulerInput을 **한 자리에서** 긁어 오는 것이 이 모듈이다: 정책 두 표(llm_policy·job_policy) ·
+ * SchedulerInput을 **한 자리에서** 긁어 오는 것이 이 모듈이다: 정책 표(llm_policy·job_policy · 호출 종류 정책 llm_kind_policy) ·
  * job_runs 최근(마지막 실행·마지막 성공·백오프) · 잡별 hasWork · 메모리(시간당 링·일일 카운터·받은 신호·
  * 수동 요청·비싼 셈 잡의 hasWork 캐시 — workCacheFresh).
  *
@@ -20,7 +20,9 @@ import type { Db } from "@/db/client";
 import { jobRuns, type LlmProvider } from "@/db/schema";
 import { JOB_IDS, type JobId } from "@/jobs/ids";
 import { JOB_META } from "@/jobs/registry-meta";
-import { loadLlmPolicy, loadJobPolicies, clearManual, resolveCallPolicies, type LlmPolicy } from "@/jobs/policy";
+import {
+  loadLlmPolicy, loadJobPolicyRows, loadKindPolicyRows, clearManual, resolveCallPolicies, resolveJobPolicies, type LlmPolicy,
+} from "@/jobs/policy";
 import { RateWindow, dailyCounter, type DailyCounter } from "@/jobs/rate-window";
 import { jobBackoffUntil, type RunRowLite } from "@/jobs/backoff";
 import { inWindow, isPaused, periodicDue, type JobState, type SchedulerInput } from "@/jobs/scheduler";
@@ -205,10 +207,12 @@ export async function buildSchedulerInput(
   }
   // 전역 행은 한 번만 읽어 잡 정책 해석에 넘긴다(최종 리뷰 m4) — 병렬 두 호출이면 loadJobPolicies가 같은 행을 또 읽고,
   // 그 사이 저장이 끼면 판정의 llm과 잡 정책이 서로 다른 전역 스냅샷에서 풀린다.
+  // 잡 행도 한 번만 읽어 잡 정책과 호출 종류 정책을 **같은 행**에서 푼다 — 판정(jobVerdict)이 잡 단위 공급자와 그 잡이 부르는 종류의 공급자를 같은 스냅샷으로 본다. 종류 행은 작은 질의 하나가 더 든다.
+  // 종류 정책이 판정에 닿는다: 잡이 부르는 종류 하나라도 쓸 공급자가 없으면 그 잡을 세운다(scheduler blockingProvider). 같은 값을 hasWork 컨텍스트의 필수 칸(JobCtx.callPolicies)에도 싣는다 — hasWork는 읽지 않는다.
   const llm = await loadLlmPolicy(db);
-  const policies = await loadJobPolicies(db, llm);
-  // hasWork 전용 컨텍스트의 호출 종류 정책(JobCtx.callPolicies — 필수 칸) — 이미 읽은 전역 행만으로 푼다(행을 또 읽지 않는다 — 걸음마다 부르는 입력 조립에 질의를 더하지 않는다). hasWork는 호출하지 않아 값을 읽지 않는다.
-  const callPolicies = resolveCallPolicies(llm);
+  const jobRows = await loadJobPolicyRows(db);
+  const policies = resolveJobPolicies(llm, jobRows);
+  const callPolicies = resolveCallPolicies(llm, jobRows, await loadKindPolicyRows(db));
   const inWin = inWindow(llm.windowStartHour, llm.windowEndHour, now.getHours());
   const ids: readonly JobId[] = opts.only ? [opts.only] : JOB_IDS;
   const jobs = await Promise.all(ids.map(async (id): Promise<JobState> => {
@@ -242,6 +246,7 @@ export async function buildSchedulerInput(
   return {
     jobs, now, inWindow: inWin,
     paused: { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil },
+    callPolicies,
     dailyRemaining: mem.daily.remaining(now, llm.dailyCap),
     signals,
   };

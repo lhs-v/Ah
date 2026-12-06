@@ -27,13 +27,13 @@ import { isLlmProvider, type LlmProvider } from "@/jobs/llm-vocab";
 import { isJobId, JOB_IDS, type JobId, type JobRunStatus } from "@/jobs/ids";
 import { JOB_META } from "@/jobs/registry-meta";
 import { STATUS_VOCAB } from "@/jobs/status-vocab";
-import { isPaused, routeProvider, type ProviderPause, type SchedulerInput } from "@/jobs/scheduler";
+import { isPaused, routeKindProvider, type ProviderPause, type SchedulerInput } from "@/jobs/scheduler";
 import {
   PROVIDER_PAUSE_UNKNOWN_RESET_MS, type CallSlotView, type EffectiveCallPolicy, type EffectiveJobPolicy, type LlmPolicy,
 } from "@/jobs/policy";
 import type { JobCtx, JobDef, RoundResult, UnitResult } from "@/jobs/runners/types";
 import { llmCallsOf, type LimitHit, type OpenUnit, type RecordExtra } from "@/jobs/run-record";
-import { asLimitError } from "@/notes/llm-limit";
+import { asLimitError, ProviderPausedError, type LimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
 import type { NotedUnitFailure } from "@/jobs/runners/cooldown";
 
@@ -82,7 +82,7 @@ function unusableOn(u: EffectiveCallPolicy["unusableRecommendation"], ...slots: 
 
 /**
  * 호출 종류 하나의 정책에 공급자 정지를 건다(호출 종류 설계 §5 "멈춤 경로") — 위 routedPolicy의 종류판이다. 누가 답하나는 같은 판정 한 벌이 정한다
- * (scheduler routeProvider · isPaused) — `paused`는 그 판정이 읽는 값 그대로다(`{ claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }`), now를 안 주면 지금.
+ * (scheduler routeKindProvider(= routeProvider에 그 종류의 주·폴백 공급자) · isPaused) — `paused`는 그 판정이 읽는 값 그대로다(`{ claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }`), now를 안 주면 지금.
  * routedPolicy와 다른 점 하나: 주 공급자가 정지면 **그 종류가 가진 폴백 칸**이 주가 된다(폴백 묶음은 사람이 골랐거나 추천표가 그 공급자 칸으로 정한 값이라,
  * 잡 단위처럼 반대편의 전역 칸으로 바꾸지 않는다).
  *  · 주 정지 · 폴백 공급자 생존 → 폴백 칸이 주, 폴백 없음, 큰 모델로 다시 없음(다시 물을 칸은 정지한 원래 공급자의 전역 칸이었다).
@@ -91,7 +91,7 @@ function unusableOn(u: EffectiveCallPolicy["unusableRecommendation"], ...slots: 
  * 아무것도 정지가 아니면 받은 정책 그대로(같은 객체)를 돌려준다.
  */
 export function routedCallPolicy(p: EffectiveCallPolicy, paused: ProviderPause, now: Date = new Date()): EffectiveCallPolicy | null {
-  const routed = routeProvider({ provider: p.primary.provider, fallbackProvider: p.fallback?.provider ?? null }, paused, now);
+  const routed = routeKindProvider(p, paused, now);
   if (routed == null) return null;
   const fb = p.fallback;
   if (fb != null && routed === fb.provider) {
@@ -234,6 +234,14 @@ function failedOutcome(round: boolean, e: unknown): StepOutcome {
     : { kind: "unit", result: { status: "failed", unitId: UNKNOWN_UNIT, counters: {}, error }, limit: null };
 }
 
+/** 러너가 잡지 못하고 올라온, 쓸 공급자가 이미 정지 중이라 부르지 않은 막힘(ProviderPausedError — kind-caller.ts) → blocked지만 **한도가 아니다**: limit을 만들지 않아 정지를 다시 쓰지 않는다
+ *  (걸음 처음에 읽은 시각이라 그 사이의 [재개]·더 늦은 정지를 낡은 값으로 덮는다). 결과는 blocker "paused" + 사유 문장뿐이다(runners/common.ts blockedFields와 같은 모양). */
+function pausedOutcome(round: boolean, e: LimitError): StepOutcome {
+  return round
+    ? { kind: "round", result: { status: "blocked", unitCount: 0, counters: {}, error: e.message, blocker: "paused" }, limit: null }
+    : { kind: "unit", result: { status: "blocked", unitId: UNKNOWN_UNIT, counters: {}, error: e.message, blocker: "paused" }, limit: null };
+}
+
 /** 공급자 없는 잡의 blocked 사유(정규화 표지 — 로그·이력 grep용). */
 export const NO_PROVIDER_BLOCKED = "공급자 없는 잡의 blocked";
 
@@ -272,7 +280,7 @@ export async function executeJob(
 
 async function dispatchJob(def: Pick<JobDef, "runOne" | "runRound">, ctx: JobCtx): Promise<StepOutcome> {
   const primary = ctx.policy.provider;
-  // blocker(공급자 아닌 막힘 — 임베딩 서버 등, B4)는 한도가 아니다: limit을 만들면 LLM 공급자를 정지해 버린다.
+  // blocker(한도 아닌 막힘 — 임베딩 서버 등 B4 · 쓸 공급자가 이미 정지 중이라 부르지 않음)는 한도가 아니다: limit을 만들면 LLM 공급자를 (다시) 정지해 버린다.
   const limitOf = (r: { status: string; provider?: string; resetAt?: Date | null; blocker?: string }): LimitHit | null =>
     r.status === "blocked" && r.blocker == null ? { provider: asProvider(r.provider, primary), resetAt: r.resetAt ?? null } : null;
   if (def.runRound) {
@@ -282,6 +290,7 @@ async function dispatchJob(def: Pick<JobDef, "runOne" | "runRound">, ctx: JobCtx
     } catch (e) {
       const lim = asLimitError(e);
       if (lim) {
+        if (lim instanceof ProviderPausedError) return pausedOutcome(true, lim);
         return {
           kind: "round",
           result: { status: "blocked", unitCount: 0, counters: {}, provider: lim.provider, error: lim.message, resetAt: lim.resetAt },
@@ -298,6 +307,7 @@ async function dispatchJob(def: Pick<JobDef, "runOne" | "runRound">, ctx: JobCtx
     } catch (e) {
       const lim = asLimitError(e);
       if (lim) {
+        if (lim instanceof ProviderPausedError) return pausedOutcome(false, lim);
         return {
           kind: "unit",
           result: { status: "blocked", unitId: UNKNOWN_UNIT, counters: {}, provider: lim.provider, error: lim.message, resetAt: lim.resetAt },

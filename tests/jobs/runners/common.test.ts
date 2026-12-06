@@ -5,9 +5,9 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { CODEX_DEFAULT_MODEL } from "@/db/schema";
 import { CLI_DEFAULT } from "@/notes/claude-args";
-import { LimitError } from "@/notes/llm-limit";
+import { LimitError, ProviderPausedError } from "@/notes/llm-limit";
 import {
-  trackLlm, replyLabel, replyModel, replyEffort, blockedUnit, limitReason, emptyUnit,
+  trackLlm, replyLabel, replyModel, replyEffort, blockedUnit, blockedFields, limitReason, emptyUnit,
 } from "@/jobs/runners/common";
 import { unitCooldown, clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import { callPolicies, escalating, reply, scriptedLlm } from "./ctx-fixture";
@@ -56,6 +56,17 @@ describe("단위 결과 조각", () => {
       provider: "codex", resetAt: at, error: "한도(codex · 재설정 2026-09-23T05:00:00.000Z)",
     });
     expect(limitReason(new LimitError("claude", null, "x"))).toBe("한도(claude · 재설정 미상)");
+  });
+
+  // 이미 정지 중이라 부르지 않은 막힘(ProviderPausedError)은 LimitError의 하위형이라 러너는 같은 자리에서 blocked로 받지만 한도가 아니다 — 공급자·재설정 시각 칸 없이 blocker로
+  // 말해야 데몬이 정지를 다시 쓰지 않고(걸음 처음의 낡은 시각이 그 사이 [재개]를 덮는다) 이력에 가짜 한도 기록이 남지 않는다.
+  it("blockedUnit·blockedFields — 진짜 한도는 공급자·재설정 시각 · 이미 정지 중이라 안 부른 막힘은 blocker paused(공급자 칸 없음 · 사유는 그 문장)", () => {
+    const at = new Date("2026-09-23T05:00:00Z");
+    const paused = new ProviderPausedError("codex", at, "개념 목록 정리 — 쓸 공급자가 정지 중이다(codex ~2026-09-23T05:00:00.000Z · 폴백 없음)");
+    expect(blockedUnit("p1", paused, { doneA: 1 })).toEqual({ status: "blocked", unitId: "p1", counters: { doneA: 1 }, error: paused.message, blocker: "paused" });
+    expect(blockedFields(paused)).toEqual({ error: paused.message, blocker: "paused" });
+    expect(blockedFields(new LimitError("claude", null, "x"))).toEqual({ provider: "claude", resetAt: null, error: "한도(claude · 재설정 미상)" });
+    expect(blockedFields(new LimitError("codex", at, "usage limit"))).toEqual({ provider: "codex", resetAt: at, error: "한도(codex · 재설정 2026-09-23T05:00:00.000Z)" });
   });
 
   it("빈손 단위는 unitId가 빈 문자열이다", () => {

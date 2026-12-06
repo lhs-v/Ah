@@ -2,40 +2,29 @@
  * 호출을 종류로 부른다(호출 종류 설계 §3·§5 · 플랜 ② Task 6) — createKindCallLlm이 종류마다 그 종류의 유효 정책으로 호출기를 잇는다.
  *
  * 핀하는 것: ① 한 잡이 부르는 종류가 자기 칸으로 간다(정리 노트 잡이 이어 붙인 연결 제안은 연결 제안 잡의 칸) ② 정지는 종류마다 폴백 묶음으로 돈다
- * ③ 쓸 공급자가 없으면 부르지 않고 막힘(LimitError — 러너가 blocked로 받는다) ④ 큰 모델로 다시(strong)는 그 종류의 칸 ⑤ JobCtx.callPolicies
- * (routedCallPolicies)는 같은 정지를 건 값이다. 실 CLI는 안 부른다 — 호출기는 정책을 기록하는 목이거나 exec 목을 꽂은 실제 createLlmCaller다.
+ * ③ 쓸 공급자가 없으면 부르지 않고 막힘(ProviderPausedError — LimitError의 하위형이라 러너는 blocked로 받되 새 한도로 기록되지 않는다 — 잡 판정이 먼저 거르므로
+ * 이 갈래는 판정 뒤 정지가 바뀐 경합뿐이다) ④ 큰 모델로 다시(strong)는 그 종류의 칸 ⑤ JobCtx.callPolicies(routedCallPolicies)는 같은 정지를 건 값이다. 실 CLI는 안 부른다 — 호출기는 정책을 기록하는 목이거나 exec 목을 꽂은 실제 createLlmCaller다.
  */
 import { describe, it, expect } from "vitest";
-import { CODEX_DEFAULT_MODEL, type KindPolicyRow } from "@/db/schema";
+import { CODEX_DEFAULT_MODEL } from "@/db/schema";
 import { CALL_KIND_IDS } from "@/jobs/call-kind-ids";
 import { CALL_KINDS } from "@/jobs/call-kinds";
-import type { JobId } from "@/jobs/ids";
 import { createKindCallLlm, routedCallPolicies } from "@/jobs/kind-caller";
 import { createLlmCaller, llmCallSpec, toLlmCallPolicy, type LlmCallPolicy, type LlmCaller, type LlmRunEnv } from "@/jobs/llm-call";
-import {
-  resolveCallPolicies, resolveJobPolicy, type JobPolicyRow, type LlmPolicy,
-} from "@/jobs/policy";
+import { resolveCallPolicies, resolveJobPolicy, type LlmPolicy } from "@/jobs/policy";
 import { JOB_META } from "@/jobs/registry-meta";
 import type { PolicyCall } from "@/jobs/runners/types";
 import { routeProvider, type ProviderPause } from "@/jobs/scheduler";
-import { asLimitError, LimitError } from "@/notes/llm-limit";
-import { LLM_POLICY, reply } from "./runners/ctx-fixture";
+import { asLimitError, LimitError, ProviderPausedError } from "@/notes/llm-limit";
+import { LLM_POLICY, jobRow, kindRow, reply } from "./runners/ctx-fixture";
 
 const NOW = new Date("2026-12-06T00:00:00Z");
 const LATER = new Date(NOW.getTime() + 3_600_000);
-const SAVED = new Date("2026-12-05T07:03:00Z");
 const noPause: ProviderPause = { claude: null, codex: null };
 const pausedCodex: ProviderPause = { claude: null, codex: LATER };
 const pausedBoth: ProviderPause = { claude: LATER, codex: LATER };
 
 const llmRow = (over: Partial<LlmPolicy> = {}): LlmPolicy => ({ ...LLM_POLICY, ...over });
-const jobRow = (jobId: JobId, over: Partial<JobPolicyRow> = {}): JobPolicyRow => ({
-  jobId, enabled: true, perHour: null, intervalDays: null, provider: null, model: null, effort: null,
-  fallbackProvider: null, fallbackModel: null, fallbackEffort: null, manualRequestedAt: null, updatedAt: SAVED, ...over,
-});
-const kindRow = (kindId: KindPolicyRow["kindId"], over: Partial<KindPolicyRow> = {}): KindPolicyRow => ({
-  kindId, provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: SAVED, ...over,
-});
 
 // 운영 모양 — 전역 codex · 폴백 켜짐 · 칸 비움 · 잡 행도 종류 행도 없다(추천표가 종류마다 주·폴백을 정한다).
 const prod = resolveCallPolicies(llmRow({ provider: "codex", fallback: true }));
@@ -127,25 +116,27 @@ describe("정지 — 종류마다 폴백 묶음으로 돈다", () => {
     expect(h.lastSlot).toMatchObject({ provider: "codex", model: "gpt-6.2-sol", effort: "low" });
   });
 
-  it("둘 다 멈추면 부르지 않고 막힘(LimitError)으로 끝난다 — 주 공급자와 그 정지 시각을 싣는다(러너가 blocked로 받고 데몬이 같은 시각으로 정지를 다시 건다)", async () => {
+  it("둘 다 멈추면 부르지 않고 막힘으로 끝난다 — LimitError의 하위형(러너는 blocked로 받는다)이되 ProviderPausedError라 새 한도가 아니다(주 공급자와 그 정지 시각은 알림용)", async () => {
     const h = fakeCaller();
     const callLlm = createKindCallLlm(prod, h.caller, pausedBoth, NOW);
     const e = await callLlm("note", "p", {}).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(LimitError);
+    expect(e).toBeInstanceOf(ProviderPausedError);
     expect(asLimitError(e)).toMatchObject({ provider: "codex", resetAt: LATER });
     expect((e as Error).message).toContain(CALL_KINDS.note.label);
     expect((e as Error).message).toContain("codex");
     expect(h.seen).toHaveLength(0);
   });
 
-  it("잡은 돌 수 있어도 그 종류의 공급자가 멈췄으면 그 종류만 막힌다 — 종류 칸이 주 공급자를 옮기고 전역 폴백이 꺼진 경우", async () => {
+  it("잡 단위로는 돌 수 있어도 그 종류의 공급자가 멈췄으면 그 종류만 막힌다 — 종류 칸이 주 공급자를 옮기고 전역 폴백이 꺼진 경우(잡 판정은 scheduler blockingProvider가 이 종류를 보고 먼저 거른다)", async () => {
     const llm = llmRow({ provider: "claude", fallback: false });
     const policies = resolveCallPolicies(llm, {}, { curate: kindRow("curate", { provider: "codex", model: "gpt-6.2-astra", effort: "low" }) });
-    // 잡 단위 판정은 claude가 살아 있어 이 잡을 돌릴 수 있다고 본다 — 종류 단위가 더 좁다
+    // 잡 단위 공급자 판정(routeProvider)만 보면 claude가 살아 있어 이 잡을 돌릴 수 있다 — 종류 단위가 더 좁다
     expect(routeProvider(resolveJobPolicy(JOB_META.curate, undefined, llm), pausedCodex, NOW)).toBe("claude");
     const h = fakeCaller();
     const callLlm = createKindCallLlm(policies, h.caller, pausedCodex, NOW);
     const e = await callLlm("curate", "p", {}).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ProviderPausedError);
     expect(asLimitError(e)).toMatchObject({ provider: "codex", resetAt: LATER });
     expect((e as Error).message).toContain("폴백 없음");
     await callLlm("note", "p", {}); // 다른 종류는 그대로 간다

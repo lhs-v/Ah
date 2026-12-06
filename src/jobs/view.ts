@@ -5,7 +5,7 @@
  * 데몬의 판정 입력(state.ts buildSchedulerInput)과 따로 사는 이유: 그쪽은 **데몬 메모리**(시간당 링버퍼·일일
  * 카운터·신호·단위 억제)를 먹는데 웹 서버에는 그 메모리가 없다. 여기서는 DB로 재구성 가능한 사실만 보이고,
  * DB로 되는 판정은 **데몬과 같은 함수**를 부른다(두 벌이면 화면은 "백오프"인데 데몬은 도는 날이 온다):
- *   · 막힘 = Task 3 routeProvider == null(R11 — 폴백이 받으면 막힘 아님)
+ *   · 막힘 = scheduler blockingProvider != null — 데몬 판정과 같은 한 벌(R11 — 잡 단위 공급자는 폴백이 받으면 막힘 아님 · 잡이 부르는 호출 종류 하나라도 쓸 공급자가 없으면 막힘)
  *   · 백오프·마지막 성공 = Task 7 runFactsOf(최근 RUN_FACT_ROWS행, isRoundJob(def))(R39 — 회차 잡만 jobBackoffUntil;
  *     loadRunFacts와 같은 순수 함수·같은 행 수 — 잡 행의 "최근 5"와 한 질의에서 파생, 수정 라운드 1 m1)
  *   · 오늘 호출 = Task 7 todayLlmCalls(R35 — 데몬 기동 시드와 같은 정의)
@@ -36,11 +36,12 @@ import { desc, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { jobPolicy, jobRuns, NOTE_RUNNER_LOCK_KEY, type LlmProvider } from "@/db/schema";
 import { recentRuns, type BlockedRunSummary, type JobRunRow } from "@/ops/job-runs";
+import type { CallKindId } from "./call-kind-ids";
 import { isJobId, type JobId, type JobRunName, type JobRunStatus } from "./ids";
 import { isLlmProvider } from "./llm-vocab";
 import { JOB_META, JOB_ORDER, jobLabelOf, type JobGroup, type JobMeta, type JobMode } from "./registry-meta";
-import { loadJobPolicies, loadLlmPolicy, resolveCallPolicies, type EffectiveJobPolicy, type LlmPolicy } from "./policy";
-import { isPaused, routeProvider } from "./scheduler";
+import { loadCallPolicies, loadJobPolicies, loadLlmPolicy, resolveCallPolicies, type EffectiveCallPolicy, type EffectiveJobPolicy, type LlmPolicy } from "./policy";
+import { blockingProvider, isPaused } from "./scheduler";
 import { JOB_REGISTRY } from "./registry";
 import type { JobCtx } from "./runners/types";
 import { isRoundJob, runFactsOf, RUN_FACT_ROWS } from "./state";
@@ -356,7 +357,7 @@ function webCtx(db: Db, policy: EffectiveJobPolicy, llm: LlmPolicy): JobCtx {
     throw new Error("웹 서버는 LLM·임베딩을 부르지 않는다(hasWork 전용 컨텍스트)");
   };
   return {
-    // callPolicies(필수 칸)는 이미 읽은 전역 행만으로 푼 값이다 — 호출하지 않는 컨텍스트라 읽히지 않는다(잡·종류 행을 또 읽지 않는다).
+    // callPolicies(필수 칸)는 전역 행만으로 푼 값이다 — 호출하지 않는 컨텍스트라 읽히지 않고, 판정에도 쓰지 않는다(막힘 판정은 jobRow가 잡·종류 행으로 푼 정책을 따로 읽는다).
     db, policy, llm, callLlm: refuse, callPolicies: resolveCallPolicies(llm), embed: refuse, log: () => {}, shouldStop: () => true, manual: false,
     rateRemaining: Number.POSITIVE_INFINITY, // hasWork만 부른다 — 링은 데몬 메모리라 웹은 모른다
   };
@@ -389,7 +390,7 @@ export function periodicNextAt(lastAt: Date | null, intervalDays: number, boMs: 
 }
 
 async function jobRow(
-  db: Db, id: JobId, now: Date, llm: LlmPolicy, policy: EffectiveJobPolicy,
+  db: Db, id: JobId, now: Date, llm: LlmPolicy, policy: EffectiveJobPolicy, callPolicies: Record<CallKindId, EffectiveCallPolicy>,
   lockHeld: boolean, raw: JobPolicyRaw,
   hasWork: NonNullable<LoadJobsStateDeps["hasWork"]>,
   coverage: CoverageView | undefined,
@@ -400,9 +401,8 @@ async function jobRow(
   const { runs, running, facts, boMs } = runTimingOf(rows, isRoundJob(JOB_REGISTRY[id]), lockHeld, now, JOB_META[id].retryPartial === true);
   // 미완 행은 "도는 중"이지 회차 결과가 아니다 — 마지막 회차는 종결 행만으로 고른다.
   const lastRow = runs.find((r) => r.finishedAt != null) ?? null;
-  // 막힘 = 호출을 받을 공급자가 없다(R11) — 주 공급자가 정지여도 폴백 ∧ 반대편이 살아 있으면 잡은 돈다.
-  const blocked = meta.usesProvider
-    && routeProvider(policy, { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }, now) == null;
+  // 막힘 = 호출을 받을 공급자가 없다(R11) — 주 공급자가 정지여도 폴백 ∧ 반대편이 살아 있으면 잡은 돈다. 잡이 부르는 종류 하나라도 쓸 공급자가 없으면 데몬이 그 잡을 안 고르므로 막힘이다(blockingProvider 한 벌).
+  const blocked = blockingProvider({ policy, meta }, callPolicies, { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }, now) != null;
   const status: JobRowStatus =
     running ? "running" : !policy.enabled ? "off" : blocked ? "blocked" : boMs != null ? "backoff" : "idle";
 
@@ -503,8 +503,9 @@ export async function daemonLogTail(): Promise<string | null> {
 export async function loadJobTurn(db: Db, id: JobId, now: Date = new Date()): Promise<{ row: JobRowView; daemon: DaemonView }> {
   const llm = await loadLlmPolicy(db);
   const policies = await loadJobPolicies(db, llm);
+  const callPolicies = await loadCallPolicies(db, llm); // 막힘 판정이 잡이 부르는 종류도 본다(데몬과 같은 규칙)
   const lockHeld = await daemonLockHeld(db);
-  const row = await jobRow(db, id, now, llm, policies[id], lockHeld, NO_ROW, async () => 0, undefined);
+  const row = await jobRow(db, id, now, llm, policies[id], callPolicies, lockHeld, NO_ROW, async () => 0, undefined);
   return { row, daemon: await loadDaemonView(db, now, lockHeld) };
 }
 
@@ -514,6 +515,7 @@ export async function loadJobsState(
   // 순서대로 — loadLlmPolicy는 행이 없으면 만든다(동시에 두 번 만들면 pk가 부딪힌다).
   const llm = await loadLlmPolicy(db);
   const policies = await loadJobPolicies(db, llm); // 같은 전역 스냅샷으로 해석(최종 리뷰 m4)
+  const callPolicies = await loadCallPolicies(db, llm); // 막힘 판정이 잡이 부르는 종류도 본다(데몬과 같은 규칙)
   const lockHeld = await daemonLockHeld(db);
   const policyRows = await db
     .select({
@@ -543,7 +545,7 @@ export async function loadJobsState(
   // 표 하나가 다 먹지 않게 하려는 것이다(30초 새로고침이라 지연보다 풀 점유가 비싸다).
   const jobs: JobRowView[] = [];
   for (const id of JOB_ORDER) {
-    const row = await jobRow(db, id, now, llm, policies[id], lockHeld, rawById.get(id) ?? NO_ROW, hasWork, coverageOf(id));
+    const row = await jobRow(db, id, now, llm, policies[id], callPolicies, lockHeld, rawById.get(id) ?? NO_ROW, hasWork, coverageOf(id));
     // "소요" 줄 — curate는 안 본 개념의 생성 시각 한 칸짜리 읽기 1개 + 다시 볼 개념 count 1개, 나머지는 이미 센 백로그의 산수. 던지면 그 줄만 비운다.
     let pace: PaceView | null = null;
     try {

@@ -288,13 +288,18 @@ export async function loadJobEnabled(db: Db, jobId: JobId): Promise<boolean> {
   return effectiveEnabled(JOB_META[jobId], row);
 }
 
-/** 잡 전부(`JOB_IDS` — judge 은퇴 · spotlight·verify.citation·verify.venue 추가)의 유효 정책. llm을 이미 읽었으면 넘겨 한 번 덜 읽는다(데몬 틱마다 부른다). */
+/** 잡 전부(`JOB_IDS` — judge 은퇴 · spotlight·verify.citation·verify.venue 추가)의 유효 정책(순수) — 행을 읽어 둔 만큼 푼다. loadJobPolicies가 읽은 행으로 부르는 같은 입구다 —
+ *  데몬의 입력 조립(state.ts)은 같은 행으로 호출 종류 정책(resolveCallPolicies)도 풀어, 판정이 잡 단위와 종류 단위 정지를 같은 스냅샷에서 본다. */
+export function resolveJobPolicies(llm: LlmPolicy, rows: Partial<Record<JobId, JobPolicyRow>> = {}): Record<JobId, EffectiveJobPolicy> {
+  return Object.fromEntries(
+    JOB_IDS.map((id) => [id, resolveJobPolicy(JOB_META[id], rows[id], llm)]),
+  ) as Record<JobId, EffectiveJobPolicy>;
+}
+
+/** 잡 전부의 유효 정책을 읽어 푼다(resolveJobPolicies). llm을 이미 읽었으면 넘겨 한 번 덜 읽는다(데몬 틱마다 부른다). */
 export async function loadJobPolicies(db: Db, llm?: LlmPolicy): Promise<Record<JobId, EffectiveJobPolicy>> {
   const global = llm ?? (await loadLlmPolicy(db));
-  const rows = await loadJobPolicyRows(db);
-  return Object.fromEntries(
-    JOB_IDS.map((id) => [id, resolveJobPolicy(JOB_META[id], rows[id], global)]),
-  ) as Record<JobId, EffectiveJobPolicy>;
+  return resolveJobPolicies(global, await loadJobPolicyRows(db));
 }
 
 /** 종류 행 원본(`llm_kind_policy` — 행이 없는 것이 정상). 현행 CALL_KIND_IDS 밖의 행은 버린다(종류 id는 한 번 정하면 옮기지 않지만, 없어진 종류의 행이 해석을 깨지 않게). */

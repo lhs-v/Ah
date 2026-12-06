@@ -12,7 +12,7 @@ import {
 } from "@/db/schema";
 import { createTestDb, type TestDb } from "../../helpers/db";
 import { embedModelName } from "@/embeddings/model";
-import { LimitError } from "@/notes/llm-limit";
+import { LimitError, ProviderPausedError } from "@/notes/llm-limit";
 import { refreshInterestProfile } from "@/recommend/profile";
 import { createRecommendRunners } from "@/jobs/runners/recommend";
 import type { S2CandidatePaper } from "@/ingest/semantic-scholar";
@@ -154,6 +154,17 @@ describe("recommend 잡", () => {
     expect(blocked).toMatchObject({ status: "blocked", unitCount: 0, provider: "claude", resetAt });
     expect(blocked.counters).toMatchObject({ poolRefreshed: 0, added: 5 });
     expect(await batches(db2)).toHaveLength(0);
+  });
+
+  it("이미 정지 중이라 부르지 않은 막힘(ProviderPausedError)도 blocked(묶음 없음) — 한도가 아니라 blocker paused · 공급자·재설정 시각 칸 없음", async () => {
+    const { db } = await world();
+    const blocked = await runners(SEARCH).r.runRound!(mkCtx(db, "recommend", {
+      embed, callLlm: scriptedLlm(() => { throw new ProviderPausedError("claude", new Date("2026-10-21T15:00:00Z"), "다른 접근 후보 고르기 — 쓸 공급자가 정지 중이다(claude ~… · 폴백 없음)"); }).fn,
+    }));
+    expect(blocked).toMatchObject({ status: "blocked", unitCount: 0, blocker: "paused", counters: { poolRefreshed: 0, added: 5 } });
+    expect(blocked).not.toHaveProperty("provider");
+    expect(blocked).not.toHaveProperty("resetAt");
+    expect(await batches(db)).toHaveLength(0);
   });
 
   it("회차가 던지면 failed + 사유(러너는 던지지 않는다)", async () => {
