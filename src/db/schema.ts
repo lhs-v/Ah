@@ -1378,7 +1378,7 @@ export type LlmProvider = (typeof LLM_PROVIDERS)[number];
  *  drizzle 없이 읽도록 순수 모듈로 이동). 기존 소비자를 위해 같은 배열을 재수출한다(값 한 벌 — 참조 동일). */
 export { CODEX_MODELS };
 export type CodexModel = (typeof CODEX_MODELS)[number];
-/** 기본은 현 세대 최상위(사용자 결정 — 09-17 "Opus 5급", 11-26 "6.2로 올려주고"). 가벼운 잡은 job_policy.model로 내린다. */
+/** 기본은 현 세대 최상위(사용자 결정 — 09-17 "Opus 5급", 11-26 "6.2로 올려주고"). 가벼운 호출 종류는 종류 칸 → 집 잡 칸 → 추천표(src/jobs/policy.ts)가 더 작은 모델로 내린다. */
 export const CODEX_DEFAULT_MODEL: CodexModel = "gpt-6.2-astra";
 
 /** 노트 러너 데몬(§7) — pg_try_advisory_lock 키 · LISTEN/NOTIFY 채널 이름 · NOTIFY 유실 대비 안전망
