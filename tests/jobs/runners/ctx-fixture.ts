@@ -27,7 +27,7 @@ export function jobPolicy(jobId: JobId, over: Partial<EffectiveJobPolicy> = {}):
   return {
     jobId, enabled: true, perHour: null, intervalDays: null,
     provider: "claude", fallback: true, model: null, effort: null,
-    fallbackProvider: "codex", fallbackModel: null, fallbackEffort: null, escalation: null, manualRequestedAt: null,
+    fallbackProvider: "codex", fallbackModel: null, fallbackEffort: null, manualRequestedAt: null,
     ...over,
   };
 }

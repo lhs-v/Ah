@@ -30,7 +30,7 @@ import {
 import { CALL_KIND_IDS, isCallKindId, type CallKindId } from "./call-kind-ids";
 import { CALL_KINDS } from "./call-kinds";
 import { JOB_IDS, isJobId, type JobId } from "./ids";
-import { PROVIDER_VOCAB, isLlmProvider, otherProvider } from "./llm-vocab";
+import { MODELS_LARGEST_FIRST, PROVIDER_VOCAB, isLargerModel, isLlmProvider, otherProvider } from "./llm-vocab";
 import { recommendationFor, type ModelRecommendations } from "./model-recommendations";
 import { POLICY_BOUNDS } from "./policy-bounds";
 import { JOB_META, type JobMeta } from "./registry-meta";
@@ -59,11 +59,6 @@ export type EffectiveJobPolicy = {
   /** 보조 공급자의 **전역** 모델·effort 칸(llm_policy.<p>Model·<p>Effort) — 잡 덮어쓰기는 주 공급자에만 걸린다. */
   fallbackModel: string | null;
   fallbackEffort: string | null;
-  /** 어려우면 큰 모델로 다시(2026-11-26 — 사용자 "어려운 저자 검증이나 어려운 task가 있을 거고 … 줄일 수 있으면 줄이는 것이 좋지").
-   *  잡이 주 공급자의 모델을 덮어썼고(빠른 모델) 그 모델이 전역 모델과 다를 때만 = 주 공급자의 **전역** 칸(비면 CLI 기본 — codex는
-   *  CODEX_DEFAULT_MODEL). 러너는 답이 애매·없음·못 읽음일 때 이 칸으로 한 번 더 묻는다(runners/common.ts trackLlm callStrong — 조건은 잡마다
-   *  파서 옆). null = 따로 물을 큰 모델이 없다(잡이 이미 전역 칸으로 돈다 · 공급자를 안 쓰는 잡). 다른 공급자로 바꿔 타면(loop routedPolicy) null. */
-  escalation: { model: string | null; effort: string | null } | null;
   manualRequestedAt: Date | null;
 };
 
@@ -113,14 +108,15 @@ function inVocabOr(v: string | null, vocab: readonly string[], fallbackValue: st
   return v != null && vocab.includes(v) ? v : fallbackValue;
 }
 
-/** 어려우면 큰 모델로 다시(2026-11-26)의 칸 — 주 칸의 모델 이름이 그 공급자의 **전역 모델 이름**과 다를 때만 = 그 공급자의 전역 칸(모델·effort).
- *  전역 모델이 비면 이름은 CLI 기본이다: codex는 CODEX_DEFAULT_MODEL, claude는 이름이 없어(null) 어떤 모델이든 다르다. 주 칸의 모델이 비면(CLI 기본으로
- *  돈다) 다시 물을 큰 모델이 없다. 잡 단위(resolveJobPolicy — 잡이 덮어쓴 모델)와 종류 단위(resolveCallPolicy — 주 칸의 모델)가 이 한 규칙을 쓴다. */
+/** 어려우면 큰 모델로 다시(2026-11-26)의 칸 — 그 공급자의 **전역 모델이 주 칸의 모델보다 엄밀히 클 때만** = 그 공급자의 전역 칸(모델·effort). 크기 순서는 llm-vocab MODELS_LARGEST_FIRST 한 곳이다.
+ *  전역 모델이 비면 이름은 그 CLI의 기본이다: codex는 CODEX_DEFAULT_MODEL, claude는 가장 큰 모델(opus — 칸이 비면 CLI 기본이 Opus다). 같거나 작으면 없다 — 추천표가 주 모델을 정하는 지금은
+ *  주 모델이 전역 모델보다 클 수 있어(전역을 sol로 낮춘 codex의 인용 쌍 판정 astra) "다르면"으로는 작은 모델에 다시 묻게 된다(2026-12-06 최종 검토). 크기를 모르는 이름(어휘 밖)도 없다.
+ *  주 칸의 모델이 비면(CLI 기본으로 돈다) 다시 물을 큰 모델이 없다. 호출 종류 단위(resolveCallPolicy)만 이 규칙을 쓴다. */
 function escalationFor(
   provider: LlmProvider, model: string | null, global: { model: string | null; effort: string | null },
 ): { model: string | null; effort: string | null } | null {
-  const globalName = global.model ?? (provider === "codex" ? CODEX_DEFAULT_MODEL : null);
-  return model != null && model !== globalName ? { model: global.model, effort: global.effort } : null;
+  const globalName = global.model ?? (provider === "codex" ? CODEX_DEFAULT_MODEL : MODELS_LARGEST_FIRST.claude[0]);
+  return model != null && isLargerModel(provider, globalName, model) ? { model: global.model, effort: global.effort } : null;
 }
 
 /**
@@ -141,9 +137,6 @@ export function resolveJobPolicy(meta: JobMeta, row: JobPolicyRow | undefined, l
   const fallback = meta.usesProvider ? llm.fallback : false;
   const fallbackProvider = fallback ? otherProvider(provider) : null;
   const fallbackSlots = fallbackProvider ? globalSlots(llm, fallbackProvider) : { model: null, effort: null };
-  // 다시 물을 칸 — 잡이 덮어쓴 모델(어휘 안)이 전역 모델의 실제 이름과 다를 때만(escalationFor 한 벌).
-  const jobModel = meta.usesProvider ? inVocabOr(override?.model ?? null, vocab.models, null) : null;
-  const escalation = escalationFor(provider, jobModel, global);
   return {
     jobId: meta.id,
     enabled: effectiveEnabled(meta, row),
@@ -156,7 +149,6 @@ export function resolveJobPolicy(meta: JobMeta, row: JobPolicyRow | undefined, l
     fallbackProvider,
     fallbackModel: fallbackSlots.model,
     fallbackEffort: fallbackSlots.effort,
-    escalation,
     manualRequestedAt: row?.manualRequestedAt ?? null,
   };
 }
@@ -178,7 +170,7 @@ export type EffectiveCallPolicy = {
   primary: CallSlotView;
   /** 주 호출이 죽거나 한도면 한 번 더 부를 칸. null = 폴백 없음 — 전역 폴백 스위치가 꺼져 있을 때뿐이다("폴백 없음" 값은 두지 않는다 — 설계 §5). 있으면 공급자가 주와 다르다. */
   fallback: CallSlotView | null;
-  /** 어려우면 큰 모델로 다시 — 주 칸의 모델이 주 공급자의 전역 모델과 다를 때만 그 공급자의 전역 칸(규칙은 escalationFor 한 벌). null = 따로 물을 큰 모델이 없다. */
+  /** 어려우면 큰 모델로 다시 — 주 공급자의 전역 모델이 주 칸의 모델보다 클 때만 그 공급자의 전역 칸(규칙은 escalationFor 한 벌 — 크기 순서는 llm-vocab). null = 따로 물을 큰 모델이 없다. */
   escalation: { model: string | null; effort: string | null } | null;
   /** 추천표의 그 칸이 지금 어휘 밖(또는 effort가 어휘 밖)이라 건너뛴 추천(§5.1 "쓸 수 없는 추천") — 그 층을 건너뛰고 전역 칸으로 돈다. 칸이 하나라
    *  주 칸의 것이 먼저 오고, 주 칸이 멀쩡할 때만 폴백 칸의 것이 온다. provider가 어느 칸의 추천인지 말한다. */

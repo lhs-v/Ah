@@ -62,3 +62,28 @@ export const PROVIDER_VOCAB: Record<LlmProvider, { models: readonly string[]; ef
   claude: { models: CLAUDE_MODELS, efforts: CLAUDE_EFFORTS },
   codex: { models: CODEX_MODELS, efforts: CODEX_EFFORTS },
 };
+
+/**
+ * claude 모델의 크기 순서 — **큰 것부터**. CLAUDE_MODELS는 화면 선택지 순서(sonnet이 먼저)라 크기 순서가 아니어서 따로 둔다 — 그 배열을 뒤집지 않는다.
+ */
+export const CLAUDE_MODELS_LARGEST_FIRST = ["opus", "sonnet"] as const;
+/**
+ * 공급자 → 모델 크기 순서(**큰 것부터**) — "큰 모델로 다시"가 작은 모델에게 묻지 않게 하는 비교의 근거다(src/jobs/policy.ts escalationFor · 2026-12-06 최종 검토).
+ * codex는 CODEX_MODELS 자체가 큰 것부터다(6.2-astra · 6.2-sol · 6.1-terra · 6-luna — 위 근거 주석). 어휘에 모델을 더할 때는 여기에도 자리를 정한다
+ * (tests/notes/llm-provider.test.ts가 어휘와 이 순서가 같은 모델 집합인지 핀한다). 배열의 첫 값이 그 공급자의 가장 큰 모델이다.
+ */
+export const MODELS_LARGEST_FIRST: Record<LlmProvider, readonly string[]> = {
+  claude: CLAUDE_MODELS_LARGEST_FIRST,
+  codex: CODEX_MODELS,
+};
+
+/**
+ * 같은 공급자의 모델 `a`가 `b`보다 **엄밀히** 큰가. 같은 모델이거나 크기 순서에 없는 이름이 하나라도 있으면 false —
+ * 크기를 모르면 더 크다고 말하지 않는다(어휘 밖 값이 "큰 모델"이 되어 호출로 나가지 않게).
+ */
+export function isLargerModel(provider: LlmProvider, a: string, b: string): boolean {
+  const order = MODELS_LARGEST_FIRST[provider];
+  const ia = order.indexOf(a);
+  const ib = order.indexOf(b);
+  return ia >= 0 && ib >= 0 && ia < ib;
+}

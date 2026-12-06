@@ -45,7 +45,7 @@ export type LlmCallSpec = { primary: ProviderSlot; secondary: ProviderSlot | nul
 export type LlmCallPolicy = Pick<
   EffectiveJobPolicy,
   "provider" | "fallback" | "model" | "effort" | "fallbackProvider" | "fallbackModel" | "fallbackEffort"
-> & Partial<Pick<EffectiveJobPolicy, "escalation">>;
+> & { escalation?: EffectiveCallPolicy["escalation"] };
 
 /** 호출 종류의 유효 정책(policy.ts resolveCallPolicy) → 호출 조립이 읽는 칸. 종류가 푼 주 칸 · 폴백 칸 · 다시 물을 칸을 그대로 옮긴다 —
  *  폴백 칸이 없으면(전역 폴백 꺼짐 · 폴백 공급자 정지로 닫음) fallback false · 폴백 칸 셋 null이라 호출 조립의 보조도 없다. */

@@ -11,13 +11,13 @@
 import { describe, it, expect } from "vitest";
 import {
   llmCallSpec, slotFor, buildSlotCommand, createLlmCaller,
-  type LlmCallSpec, type LlmRunEnv, type ProviderSlot,
+  type LlmCallPolicy, type LlmCallSpec, type LlmRunEnv, type ProviderSlot,
 } from "@/jobs/llm-call";
 import type { CallUsage, ExecResult } from "@/jobs/call-usage";
 import type { LlmReply, PolicyCall } from "@/jobs/runners/types";
 import { LimitError } from "@/notes/llm-limit";
 import type { ProviderCommand } from "@/notes/llm-provider";
-import type { EffectiveJobPolicy, LlmPolicy } from "@/jobs/policy";
+import type { LlmPolicy } from "@/jobs/policy";
 
 const RUN: LlmRunEnv = {
   cwd: "C:\\Claude\\Ah", isWin: true, codexExecutable: "C:\\x\\codex.exe",
@@ -27,13 +27,10 @@ type GlobalSlots = Pick<LlmPolicy, "claudeModel" | "claudeEffort" | "codexModel"
 const LLM: GlobalSlots = { claudeModel: "opus", claudeEffort: "max", codexModel: "gpt-6.2-sol", codexEffort: "medium" };
 const NULL_LLM: GlobalSlots = { claudeModel: null, claudeEffort: null, codexModel: null, codexEffort: null };
 
-/** 유효 정책 — 폴백 칸은 resolveJobPolicy 규칙(폴백 켬이면 반대편 공급자의 전역 칸, 끔이면 셋 다 null)으로 파생.
+/** 호출 조립이 읽는 정책(LlmCallPolicy) — 폴백 칸은 잡 정책 규칙(resolveJobPolicy: 폴백 켬이면 반대편 공급자의 전역 칸, 끔이면 셋 다 null)으로 파생.
  *  over에 폴백 칸을 직접 주면 그 값이 이긴다(검증 우회·라우팅된 정책 재현용). */
-function pol(over: Partial<EffectiveJobPolicy> = {}, llm: GlobalSlots = LLM): EffectiveJobPolicy {
-  const base: Omit<EffectiveJobPolicy, "fallbackProvider" | "fallbackModel" | "fallbackEffort"> = {
-    jobId: "note", enabled: true, perHour: 20, intervalDays: null,
-    provider: "claude", fallback: true, model: "sonnet", effort: "high", escalation: null, manualRequestedAt: null, ...over,
-  };
+function pol(over: Partial<LlmCallPolicy> = {}, llm: GlobalSlots = LLM): LlmCallPolicy {
+  const base: Pick<LlmCallPolicy, "provider" | "fallback" | "model" | "effort"> = { provider: "claude", fallback: true, model: "sonnet", effort: "high", ...over };
   const fb = base.fallback ? (base.provider === "claude" ? "codex" : "claude") : null;
   return {
     ...base,
@@ -45,7 +42,7 @@ function pol(over: Partial<EffectiveJobPolicy> = {}, llm: GlobalSlots = LLM): Ef
 }
 
 describe("llm-call/llmCallSpec — 주 칸은 유효 정책, 폴백 칸은 보조 공급자의 전역 칸", () => {
-  const cases: [string, Partial<EffectiveJobPolicy>, LlmCallSpec][] = [
+  const cases: [string, Partial<LlmCallPolicy>, LlmCallSpec][] = [
     ["claude 주 + 폴백 codex(전역 codex 칸)", {},
       { primary: { provider: "claude", model: "sonnet", effort: "high" }, secondary: { provider: "codex", model: "gpt-6.2-sol", effort: "medium" } }],
     ["codex 주 + 폴백 claude(전역 claude 칸 — 잡 덮어쓰기는 주 칸에만)", { provider: "codex", model: "gpt-6.1-terra", effort: "low" },

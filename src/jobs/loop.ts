@@ -71,7 +71,6 @@ export function routedPolicy<P extends Pick<EffectiveJobPolicy, "provider" | "fa
     ...policy, provider: routed, fallback: false,
     model: routed === "claude" ? llm.claudeModel : llm.codexModel,
     effort: routed === "claude" ? llm.claudeEffort : llm.codexEffort,
-    escalation: null, // 바꿔 탄 공급자의 전역 칸으로 이미 돈다 — 다시 물을 큰 모델이 따로 없다(2026-11-26)
   };
 }
 

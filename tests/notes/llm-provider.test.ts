@@ -5,7 +5,7 @@ import {
   CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_MODELS, CODEX_EFFORTS, PROVIDER_VOCAB,
 } from "@/notes/llm-provider";
 import { CODEX_DEFAULT_MODEL, CODEX_MODELS as SCHEMA_CODEX_MODELS, LLM_PROVIDERS } from "@/db/schema";
-import { LLM_PROVIDERS as VOCAB_PROVIDERS, isLlmProvider, otherProvider } from "@/jobs/llm-vocab";
+import { LLM_PROVIDERS as VOCAB_PROVIDERS, MODELS_LARGEST_FIRST, isLargerModel, isLlmProvider, otherProvider } from "@/jobs/llm-vocab";
 
 const base = { model: null, codexModel: null, effort: null, cwd: "C:\\Claude\\Ah", outputFile: "C:\\tmp\\out.md", isWin: true, codexExecutable: "C:\\x\\codex.exe", env: { USERPROFILE: "C:\\Users\\u" } as unknown as NodeJS.ProcessEnv };
 const posix = { ...base, cwd: "/Users/u/Claude/Ah", outputFile: "/tmp/out.md", isWin: false, codexExecutable: "/opt/homebrew/bin/codex", env: { HOME: "/Users/u" } as unknown as NodeJS.ProcessEnv };
@@ -165,6 +165,30 @@ describe("llm-provider/허용 어휘 표", () => {
     expect([...LLM_PROVIDERS]).toEqual(["claude", "codex"]);
     for (const p of LLM_PROVIDERS) expect(isLlmProvider(p)).toBe(true);
     for (const v of ["ollama", "Claude", "", " claude", null, undefined, 1, {}]) expect(isLlmProvider(v)).toBe(false);
+  });
+  // 큰 모델로 다시가 작은 모델에게 묻지 않게 하는 비교의 근거(2026-12-06 최종 검토 — src/jobs/policy.ts escalationFor). 어휘에 모델을 더하고 크기 자리를 안 정하면 여기서 걸린다.
+  it("모델 크기 순서(큰 것부터) — 어휘와 같은 모델 집합 · claude는 opus > sonnet(화면 순서 CLAUDE_MODELS는 그대로) · codex는 CODEX_MODELS 순서", () => {
+    expect(Object.keys(MODELS_LARGEST_FIRST).sort()).toEqual([...LLM_PROVIDERS].sort());
+    for (const p of LLM_PROVIDERS) {
+      expect([...MODELS_LARGEST_FIRST[p]].sort(), p).toEqual([...PROVIDER_VOCAB[p].models].sort());
+      expect(new Set(MODELS_LARGEST_FIRST[p]).size, p).toBe(MODELS_LARGEST_FIRST[p].length);
+    }
+    expect([...MODELS_LARGEST_FIRST.claude]).toEqual(["opus", "sonnet"]);
+    expect([...CLAUDE_MODELS]).toEqual(["sonnet", "opus"]);
+    expect(MODELS_LARGEST_FIRST.codex).toBe(CODEX_MODELS);
+    expect(MODELS_LARGEST_FIRST.codex[0]).toBe(CODEX_DEFAULT_MODEL); // codex 기본은 가장 큰 모델이다 — 전역 칸이 비면 그 이름으로 견준다
+  });
+  it("isLargerModel — 엄밀히 큰 것만 참 · 같은 모델 · 어휘 밖 이름 · 다른 공급자 이름은 거짓", () => {
+    expect(isLargerModel("codex", "gpt-6.2-astra", "gpt-6.2-sol")).toBe(true);
+    expect(isLargerModel("codex", "gpt-6.1-terra", "gpt-6-luna")).toBe(true);
+    expect(isLargerModel("codex", "gpt-6.2-sol", "gpt-6.2-astra")).toBe(false);
+    expect(isLargerModel("codex", "gpt-6.2-sol", "gpt-6.2-sol")).toBe(false);
+    expect(isLargerModel("claude", "opus", "sonnet")).toBe(true);
+    expect(isLargerModel("claude", "sonnet", "opus")).toBe(false);
+    expect(isLargerModel("claude", "opus", "opus")).toBe(false);
+    expect(isLargerModel("codex", "gpt-9", "gpt-6-luna")).toBe(false);
+    expect(isLargerModel("codex", "gpt-6.2-astra", "gpt-9")).toBe(false);
+    expect(isLargerModel("claude", "gpt-6.2-astra", "sonnet")).toBe(false);
   });
   it("PROVIDER_VOCAB는 공급자마다 위 상수를 가리킨다(키 = LLM_PROVIDERS)", () => {
     expect(Object.keys(PROVIDER_VOCAB).sort()).toEqual([...LLM_PROVIDERS].sort());

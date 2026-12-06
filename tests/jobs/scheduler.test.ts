@@ -36,7 +36,7 @@ function job(id: JobId, p: JobPatch = {}): JobState {
     meta: JOB_META[id],
     policy: {
       jobId: id, enabled: true, perHour: d.perHour ?? null, intervalDays: d.intervalDays ?? null,
-      provider, fallback, model: null, effort: null, escalation: null, manualRequestedAt: null,
+      provider, fallback, model: null, effort: null, manualRequestedAt: null,
       fallbackProvider: fallback ? (provider === "claude" ? "codex" : "claude") : null,
       fallbackModel: null, fallbackEffort: null,
       ...policy,

@@ -71,7 +71,7 @@ export type JobDef = {
 - `llm_policy`(한 행 `default`): `provider` claude|codex · `fallback` bool · `claude_model` null|sonnet|opus · `claude_effort` null|low|medium|high|xhigh|max · `codex_model` null|(허용 목록) · `codex_effort` null|(codex 허용 어휘 — 구현 시 codex CLI 문서로 확정, 표는 `src/notes/llm-provider.ts` 한 벌) · `window_start_hour`·`window_end_hour`(기본 0·0=하루 종일) · `daily_cap` int null · `paused_claude_until`·`paused_codex_until` timestamp null · `updated_at`.
 - `job_policy`(잡별 행, pk `job_id`): `enabled` · `per_hour` int null · `interval_days` int null · 덮어쓰기 `provider`·`model`·`effort`(null=전역) · `manual_requested_at`(수동 실행 대기 표지 — NOTIFY 유실 대비) · `updated_at`. 행이 없으면 레지스트리 기본값으로 읽고 저장 시 생성(upsert).
 - **어려우면 큰 모델로 다시**(2026-11-26 — 사용자 "어려운 저자 검증이나 어려운 task가 있을 거고 굳이 astra로 돌릴 필요 없을 LLM 잡도 있을 거 같은데 줄일 수 있으면 줄이는 것이 좋지" → "추천대로 해주고").
-  - 잡이 주 공급자의 모델을 덮어썼고 그 모델이 전역 모델과 다르면, 유효 정책에 **다시 물을 칸** `escalation`이 선다(`resolveJobPolicy`). 값은 주 공급자의 전역 칸이다(비면 CLI 기본 — codex `gpt-6.2-astra`). 공급자를 바꿔 타면(`routedPolicy`) 없다.
+  - 잡이 주 공급자의 모델을 덮어썼고 그 모델이 전역 모델과 다르면, 유효 정책에 **다시 물을 칸** `escalation`이 선다(`resolveJobPolicy`). 값은 주 공급자의 전역 칸이다(비면 CLI 기본 — codex `gpt-6.2-astra`). 공급자를 바꿔 타면(`routedPolicy`) 없다. **2026-12-06부터** 이 칸은 잡 단위 정책이 아니라 호출 종류의 정책(`resolveCallPolicy`)이 풀고, 전역 모델이 주 모델보다 클 때만 선다(크기 순서 `llm-vocab.ts` — 호출 종류 설계 §5).
   - 러너는 답이 애매·없음·못 읽음일 때만 같은 프롬프트를 그 칸으로 한 번 더 묻는다(`trackLlm.callStrong` · `canEscalate`). 조건은 잡마다 파서 옆에 둔다:
     - 정리 노트·연결 제안: 저장 못 할 답(형식·언어 — `readNoteAnswer`·`suggestAnswerProblem`). 큰 모델 답도 못 쓰면 종전처럼 실패.
     - 절 보강: 못 읽은 답·한국어가 아닌 절(`enrichAnswerProblem` — 읽을 수 있는 답의 정의는 hfId 확인 표지와 같은 `enrichOutputReadable`). 큰 모델 답을 못 읽으면 앞 답.

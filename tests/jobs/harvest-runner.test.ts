@@ -31,7 +31,7 @@ import { JOB_META } from "@/jobs/registry-meta";
 const POLICY: EffectiveJobPolicy = {
   jobId: "s2", enabled: true, perHour: null, intervalDays: 7,
   provider: "claude", fallback: false, model: null, effort: null,
-  fallbackProvider: null, fallbackModel: null, fallbackEffort: null, escalation: null, manualRequestedAt: null,
+  fallbackProvider: null, fallbackModel: null, fallbackEffort: null, manualRequestedAt: null,
 };
 function ctxOf(db: unknown, over: Partial<EffectiveJobPolicy> = {}): JobCtx {
   return { db, policy: { ...POLICY, ...over }, log: () => {}, shouldStop: () => false, manual: false } as unknown as JobCtx;

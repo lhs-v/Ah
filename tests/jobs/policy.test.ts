@@ -10,6 +10,7 @@ import { jobPolicy, llmKindPolicy, llmPolicy } from "@/db/schema";
 import { CALL_KIND_IDS } from "@/jobs/call-kind-ids";
 import { JOB_IDS } from "@/jobs/ids";
 import { JOB_META } from "@/jobs/registry-meta";
+import { LLM_POLICY } from "./runners/ctx-fixture";
 import {
   loadLlmPolicy, loadJobPolicies, loadJobPolicyRows, loadKindPolicyRows, loadCallPolicies, resolveCallPolicy, resolveJobPolicy,
   saveLlmPolicy, saveJobPolicy, saveKindPolicy, pauseProvider, resumeProvider, requestManual, clearManual,
@@ -65,7 +66,6 @@ describe("loadJobPolicies — 행 없음 → 메타 기본값", () => {
         model: null,
         effort: null,
         fallbackProvider: m.usesProvider ? "codex" : null, // 기본 전역 = claude + 폴백 켬
-        escalation: null, // 잡 덮어쓰기가 없으면 다시 물을 큰 모델도 없다(2026-11-26)
         fallbackModel: null,
         fallbackEffort: null,
         manualRequestedAt: null,
@@ -106,6 +106,17 @@ describe("loadJobPolicies — 덮어쓰기 상속", () => {
     expect(all.curate).toMatchObject({ intervalDays: 14, perHour: null, provider: "claude", model: "opus" });
     // 공급자를 쓰지 않는 잡(수확)은 모델·effort·폴백을 싣지 않는다(호출하지 않는 값)
     expect(all.cwc).toMatchObject({ model: null, effort: null, fallback: false, intervalDays: 1, perHour: null });
+  });
+
+  // 큰 모델로 다시의 칸은 호출 종류 정책(resolveCallPolicy — tests/jobs/call-policy.test.ts)만 푼다. 잡 단위 정책은 싣지 않는다(최종 검토 2026-12-06 — 읽는 곳이 없던 칸):
+  // 잡이 빠른 모델로 덮어써도(예전엔 다시 물을 칸이 섰다) 유효 정책에 그 칸이 없다.
+  it("잡 단위 유효 정책은 큰 모델로 다시 칸을 싣지 않는다 — 잡이 모델을 덮어써도", () => {
+    const llm = { ...LLM_POLICY, provider: "codex" as const };
+    const row = { jobId: "note" as const, enabled: true, perHour: null, intervalDays: null, manualRequestedAt: null, updatedAt: new Date("2026-12-06T00:00:00Z"),
+      provider: "codex" as const, model: "gpt-6.2-sol", effort: "low", fallbackProvider: null, fallbackModel: null, fallbackEffort: null };
+    const p = resolveJobPolicy(JOB_META.note, row, llm);
+    expect(p).toMatchObject({ provider: "codex", model: "gpt-6.2-sol", effort: "low" });
+    expect(p).not.toHaveProperty("escalation");
   });
 
   it("전역 공급자를 바꾸면 덮어쓰기 없는 잡만 따라간다", async () => {
