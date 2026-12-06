@@ -11,12 +11,18 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import JobsTable from "@/app/status/jobs/jobs-table";
 import JobRow from "@/app/status/jobs/job-row";
+import { KindIndentRows, KindTable } from "@/app/status/jobs/kind-rows";
+import VariantBar from "@/app/status/jobs/variant-bar";
 import { GROUP_ORDER, ROW_STATUS_VIEW } from "@/app/status/jobs/labels";
 import { POLICY_BOUNDS } from "@/jobs/policy-bounds";
 import { JOB_META, JOB_ORDER } from "@/jobs/registry-meta";
 import { STATUS_VOCAB, TONE_COLOR } from "@/jobs/status-vocab";
 import type { JobId, LegacyJobName } from "@/jobs/ids";
-import type { JobRowView, RunView } from "@/jobs/view";
+import type { JobRowView, KindRowView, RunView } from "@/jobs/view";
+import { CALL_KINDS } from "@/jobs/call-kinds";
+import { CALL_KIND_IDS, type CallKindId } from "@/jobs/call-kind-ids";
+import { emptyKindTally } from "@/jobs/kind-tally";
+import type { KindsVariant } from "@/app/status/jobs/labels";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 const NOW = Date.parse("2026-09-23T12:00:00Z");
@@ -49,8 +55,8 @@ const wrap = (el: React.ReactElement) =>
   renderToStaticMarkup(<AppRouterContext.Provider value={routerStub}>{el}</AppRouterContext.Provider>);
 const renderRow = (row: JobRowView, recent: RunView[] = []) =>
   wrap(<JobRow row={row} recent={recent} now={NOW} />);
-const renderTable = (rows: JobRowView[]) =>
-  wrap(<JobsTable jobs={rows} recentByJob={{}} now={NOW} />);
+const renderTable = (rows: JobRowView[], kinds: KindsVariant = "detail") =>
+  wrap(<JobsTable jobs={rows} recentByJob={{}} now={NOW} kinds={kinds} modelVariant="chip" since={null} />);
 
 describe("JobsTable", () => {
   it("열 머리 5 — 잡·상태·주기/상한·마지막·다음 순", () => {
@@ -214,5 +220,142 @@ describe("JobRow", () => {
     const html = renderRow(rowOf("note"), Array.from({ length: 7 }, (_, i) => run(i + 1, "note")));
     expect(html.match(/data-run="/g) ?? []).toHaveLength(5);
     expect(renderRow(rowOf("note"))).toContain("최근 회차 없음");
+  });
+});
+
+
+// ── 호출 종류 시안 셋(?kinds=detail|rows|table) — 설계 §6 · §7.2 ──
+const kindView = (id: CallKindId, over: Partial<KindRowView> = {}): KindRowView => ({
+  id, label: CALL_KINDS[id].label, does: CALL_KINDS[id].does, webSearch: CALL_KINDS[id].webSearch,
+  week: { ...emptyKindTally(), calls: 10, escalated: 2, unitsFailed: 1, unreadable: 3, untracked: 2,
+    tokens: { input: 80_000, cached: 0, cacheWrite: 0, output: 4_000, reasoning: 0 }, toolUses: { webSearch: 6 } },
+  byModelShare: [{ label: "codex:gpt-6.1-terra", share: 0.7 }],
+  primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", fallbackText: null, source: "recommended", why: null, alerts: [], ...over,
+});
+/** 잡 줄 전부(수확 포함) + 호출 종류 줄 — 종류 선언(JOB_META[*].kinds)대로 채운다. weekNullFor 종류는 지난 7일 기록이 없다. */
+function allJobs(weekNullFor?: CallKindId): JobRowView[] {
+  return JOB_ORDER.map((id) =>
+    rowOf(id, { kinds: (JOB_META[id].kinds ?? []).map((k) => kindView(k, k === weekNullFor ? { week: null, byModelShare: [] } : {})) }));
+}
+const sectionOf = (html: string, id: string) => {
+  const start = html.indexOf(`data-job="${id}"`);
+  const next = html.indexOf('data-job="', start + 1);
+  return html.slice(start, next < 0 ? undefined : next);
+};
+const outsideDetails = (html: string, id: string) => sectionOf(html, id).replace(/<details[\s\S]*?<\/details>/, "");
+const kindTableOf = (jobs: JobRowView[], over: { since?: string | null; now?: number } = {}) => {
+  const seen = new Set<CallKindId>();
+  const rows = jobs.flatMap((j) => j.kinds).filter((k) => !seen.has(k.id) && !!seen.add(k.id));
+  return wrap(<KindTable rows={rows} modelVariant="chip" since={over.since ?? null} now={over.now ?? NOW} />);
+};
+const kindRowOf = (html: string, label: string) => {
+  const i = html.indexOf(`>${label}<`);
+  const start = html.lastIndexOf("<tr", i);
+  return html.slice(start, html.indexOf("</tr>", i));
+};
+
+describe("호출 종류 시안 — detail(기본)", () => {
+  it("종류가 둘 이상인 잡만 펼침 안에 '이 잡이 하는 일' 표 · 하나인 잡·수확 잡은 없다", () => {
+    const html = renderTable(allJobs(), "detail");
+    const author = sectionOf(html, "verify.author");
+    expect(author).toContain("이 잡이 하는 일");
+    expect(author).toContain("저자 지금 소속 찾기");
+    expect(author).toContain("저자 신원 확인·프로필");
+    expect(author.indexOf("이 잡이 하는 일")).toBeGreaterThan(author.indexOf("<details"));
+    for (const one of ["enrich", "verify.benchmark", "verify.citation", "affiliations", "curate", "cwc"]) expect(sectionOf(html, one)).not.toContain("이 잡이 하는 일");
+    expect(html.match(/이 잡이 하는 일/g) ?? []).toHaveLength(4); // note · verify.author · verify.institution · verify.venue
+  });
+  it("슬롯 없이 그린 잡 줄에는 안내 문구가 없다", () => {
+    expect(renderRow(rowOf("verify.author", { kinds: [kindView("author-identity"), kindView("author-affiliation")] }))).not.toContain("이 잡이 하는 일");
+  });
+});
+
+describe("호출 종류 시안 — rows", () => {
+  it("들여 쓴 종류 줄이 펼침 밖에 늘 보인다(종류 둘 이상만)", () => {
+    const html = renderTable(allJobs(), "rows");
+    expect(outsideDetails(html, "verify.author")).toContain("저자 신원 확인·프로필");
+    expect(outsideDetails(html, "verify.author")).toContain("저자 지금 소속 찾기");
+    expect(sectionOf(html, "verify.author")).not.toContain("이 잡이 하는 일");
+    expect(outsideDetails(html, "enrich")).not.toContain(CALL_KINDS["concept-sections"].label);
+    expect(html.match(/data-kind-row="/g) ?? []).toHaveLength(2 + 2 + 2 + 2);
+  });
+  it("줄 = 종류 이름 · 지난 7일 호출 · 모델 — 호출이 없으면 '호출 없음'", () => {
+    const html = wrap(<KindIndentRows rows={[kindView("venue-place"), kindView("venue-year", { week: null, byModelShare: [] })]} modelVariant="chip" />);
+    expect(html).toContain("실린 곳 찾기");
+    expect(html).toContain("gpt-6.1-terra · low(추천 2026-12-05)");
+    expect(html).toContain("호출 없음");
+  });
+});
+
+describe("호출 종류 시안 — table", () => {
+  it("잡 표 안에는 종류를 놓지 않는다(표 하나는 page가 아래에 둔다) · 종류 14줄", () => {
+    const jobs = allJobs();
+    const html = renderTable(jobs, "table");
+    expect(html).not.toContain("이 잡이 하는 일");
+    expect(html).not.toContain("data-kind-row");
+    const table = kindTableOf(jobs);
+    expect(table.match(/data-kind="/g) ?? []).toHaveLength(CALL_KIND_IDS.length);
+    expect(CALL_KIND_IDS).toHaveLength(14);
+  });
+  it("열 머리 9 — 종류 · 하는 일 · 지난 7일 호출 · 모델 · 큰 모델로 다시 · 실패 · 못 읽은 답 · 토큰 · 웹 검색", () => {
+    const html = kindTableOf(allJobs());
+    const head = html.slice(html.indexOf("<thead"), html.indexOf("</thead>"));
+    const names = ["종류", "하는 일", "지난 7일 호출", "모델", "큰 모델로 다시", "실패", "못 읽은 답", "토큰", "웹 검색"];
+    const pos = names.map((h) => head.indexOf(`>${h}<`));
+    expect(pos.every((p) => p >= 0)).toBe(true);
+    expect([...pos].sort((a, b) => a - b)).toEqual(pos);
+  });
+  it("칸 — 호출 · 큰 모델로 다시 · 실패 · 못 읽은 답은 개수 그대로, 토큰은 답이 온 호출 평균 + 사용량 모름, 달러는 없다", () => {
+    const html = kindTableOf(allJobs());
+    const r = kindRowOf(html, "저자 신원 확인·프로필");
+    expect(r).toContain(">10<");
+    expect(r).toContain(">2<"); // 큰 모델로 다시
+    expect(r).toContain(">1<"); // 실패
+    expect(r).toContain(">3<"); // 못 읽은 답
+    expect(r).toContain("입력 10,000 · 출력 500");
+    expect(r).toContain("사용량 모름 2");
+    expect(r).toContain("6회 · 늘 씀");
+    expect(r).toContain("codex:gpt-6.1-terra 70%"); // 실제로 답한 모델 비율 — 합이 1이 아니어도 맞추지 않는다
+    expect(r).toContain("gpt-6.1-terra · low(추천 2026-12-05)"); // 지금 설정
+    expect(html).not.toMatch(/\$|달러/);
+  });
+  it("기록이 짧으면 시작 날짜를 밝히고, 부르지 않은 종류는 '호출 없음' · 나머지 칸은 비어 있다(0이 아니다)", () => {
+    const html = kindTableOf(allJobs("venue-year"), { since: "2026-12-07T00:00:00.000Z", now: Date.parse("2026-12-09T00:00:00Z") });
+    expect(html).toContain("지난 7일 · 기록 시작 2026-12-07");
+    const r = kindRowOf(html, "실린 해 찾기");
+    expect(r).toContain("호출 없음");
+    expect(r).not.toMatch(/>0</);
+    expect(r.match(/<td[^>]*><\/td>/g) ?? []).toHaveLength(5); // 큰 모델로 다시 · 실패 · 못 읽은 답 · 토큰 · 웹 검색
+  });
+  it("기록이 7일을 넘으면 곁말은 '지난 7일'뿐", () => {
+    const html = kindTableOf(allJobs(), { since: "2026-09-01T00:00:00.000Z" });
+    expect(html).toContain("지난 7일");
+    expect(html).not.toContain("기록 시작");
+  });
+  it("460 — 표는 가로로 넘치면 틀 안에서 밀리고, 토큰·웹 검색 칸은 좁은 칸 폭에서 숨는다(페이지는 안 넘친다)", () => {
+    const html = kindTableOf(allJobs());
+    expect(html).toMatch(/overflow-x:\s*auto/);
+    expect(html).toContain("kt-frame");
+    expect(html.match(/class="kt-wide"/g) ?? []).toHaveLength(2 + 2 * 14); // 머리 둘 + 칸 둘 × 14줄
+  });
+});
+
+describe("시안 막대", () => {
+  const bar = (current: { kinds: KindsVariant; model: "chip" | "column" | "panel" }, params: Record<string, string | undefined> = {}) =>
+    wrap(<VariantBar path="/status/jobs" params={params} kinds={current.kinds} model={current.model} />);
+  it("nav 하나 · 묶음 둘('종류 보이기' · '모델 근거') · 지금 시안에만 aria-current · 누르는 높이 44", () => {
+    const html = bar({ kinds: "rows", model: "chip" });
+    expect(html).toContain('<nav aria-label="시안 고르기"');
+    expect(html).toContain("종류 보이기");
+    expect(html).toContain("모델 근거");
+    expect(html.match(/aria-current="page"/g) ?? []).toHaveLength(2);
+    expect(html).toMatch(/aria-current="page"[^>]*>줄 아래|>줄 아래</);
+    expect(html).toContain("min-height:44px");
+    expect(html).toContain("position:fixed");
+  });
+  it("링크는 다른 쪽 시안과 다른 검색 칸을 지킨다", () => {
+    const html = bar({ kinds: "table", model: "panel" }, { kinds: "table", model: "panel", tab: "x" });
+    expect(html).toContain('href="/status/jobs?kinds=detail&amp;model=panel&amp;tab=x"');
+    expect(html).toContain('href="/status/jobs?kinds=table&amp;model=column&amp;tab=x"');
   });
 });

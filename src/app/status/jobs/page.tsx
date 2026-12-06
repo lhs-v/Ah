@@ -12,17 +12,24 @@ import StatusStrip from "./status-strip";
 import LlmPolicyCard from "./llm-policy-card";
 import JobsTable from "./jobs-table";
 import HistoryTable from "./history-table";
+import VariantBar from "./variant-bar";
+import { KindTable } from "./kind-rows";
 import AutoRefresh from "@/app/auto-refresh";
-import { JOBS_REFRESH_MS, RECENT_PER_JOB, llmPatchOf } from "./labels";
+import { JOBS_REFRESH_MS, RECENT_PER_JOB, kindsVariantOf, llmPatchOf, modelVariantOf, uniqueKindRows } from "./labels";
 import { CONTENT_MAX_W, FS, GAP, PAGE_PAD } from "@/app/home/home-scale";
 
 // 잡 관리(실행 구조 리뉴얼 §6) — 데몬이 돌리는 잡 전부(`JOB_IDS` — LLM 그룹 + 수확 그룹 · spotlight 포함 · judge 은퇴)를 한 페이지에서 본다·켠다·당긴다.
 // 구 /status가 한 화면에 겹쳐 두던 정책 카드·수동 실행 버튼이 여기로 모였다(/status는 "잘 돌고 있나"만).
 // 큐레이터 제안 카드는 인박스 개념 제안 흐름(2026-10-04 — 구 전용 화면 /concepts/proposals는 10-05에 지웠다)에 있다 — 여기는 건수 한 줄과 링크만.
+// 호출 종류(설계 §7.2)는 시안 셋을 실제 주소에서 고른다 — `?kinds=detail|rows|table`(기본 detail)과 모델 근거 `?model=chip|column|panel`(기본 chip). 막대 링크는 다른 검색 칸을 지키고,
+// 30초 새로고침(router.refresh)은 지금 주소를 그대로 다시 읽어 선택이 유지된다. 사용자가 고르면 고르지 않은 시안과 막대를 걷는다.
 // 데이터는 서버 로더를 **직접** 부른다(GET /api/jobs/state와 같은 로더 — HTTP를 한 번 더 타지 않는다). 30초마다 auto-refresh가 이 서버 컴포넌트를 다시 읽는다.
 export const dynamic = "force-dynamic";
 
-export default async function JobsPage() {
+export default async function JobsPage(props: { searchParams: Promise<{ kinds?: string; model?: string }> }) {
+  const params = await props.searchParams;
+  const kinds = kindsVariantOf(params.kinds);
+  const modelVariant = modelVariantOf(params.model);
   const nowDate = new Date();
   const now = nowDate.getTime();
   // 순서대로 — loadJobsState가 llm_policy 행을 없으면 만든다(loadLlmPolicy와 동시에 돌면 pk가 부딪힌다), 그리고
@@ -63,8 +70,15 @@ export default async function JobsPage() {
 
       <section>
         <h2 style={heading}>잡</h2>
-        <JobsTable jobs={state.jobs} recentByJob={recentByJob} now={now} />
+        <JobsTable jobs={state.jobs} recentByJob={recentByJob} now={now} kinds={kinds} modelVariant={modelVariant} since={state.kindsSince} />
       </section>
+
+      {kinds === "table" && (
+        <section>
+          <h2 style={heading}>호출 종류</h2>
+          <KindTable rows={uniqueKindRows(state.jobs)} modelVariant={modelVariant} since={state.kindsSince} now={now} showJob />
+        </section>
+      )}
 
       {/* 큐레이터 제안(개념 층 §3.2·§5) — curate 잡의 결과물이라 잡 표 바로 아래에 건수 한 줄. 카드는 인박스 개념 제안 흐름
           (2026-10-04 — 구 /concepts/proposals는 10-05에 지웠다). id="curate": 옛 딥링크(#curate — audit A97)가 죽지 않게 앵커를 남긴다. */}
@@ -81,6 +95,8 @@ export default async function JobsPage() {
         <h2 style={heading}>실행 이력</h2>
         <HistoryTable runs={state.recent} now={now} />
       </section>
+
+      <VariantBar path="/status/jobs" params={params} kinds={kinds} model={modelVariant} />
     </main>
   );
 }

@@ -21,8 +21,9 @@ import { JOB_META, JOB_ORDER, type JobGroup, type JobMode } from "@/jobs/registr
 import { FAILING_STATUSES, IN_PROGRESS_VOCAB, STATUS_VOCAB, TONE_COLOR, stopReasonText } from "@/jobs/status-vocab";
 import { isJobId, type JobId, type JobRunStatus } from "@/jobs/ids";
 import { LLM_PROVIDERS, type LlmProvider } from "@/jobs/llm-vocab";
-import { fmtAbs, fmtSpan, fmtWhen } from "@/app/format-time";
-import type { DaemonView, JobRowView } from "@/jobs/view";
+import { fmtAbs, fmtSpan, fmtWhen, fmtYmd } from "@/app/format-time";
+import type { DaemonView, JobRowView, KindRowView } from "@/jobs/view";
+import type { KindTally } from "@/jobs/kind-tally";
 
 /** 화면 새로 고침 주기 — 현행 /status처럼 서버 컴포넌트를 router.refresh()로 다시 읽는다(auto-refresh.tsx). */
 export const JOBS_REFRESH_MS = 30_000;
@@ -379,4 +380,95 @@ export function jobPolicyPatchOf(
     if (a.provider !== b.provider || a.model !== b.model || a.effort !== b.effort) Object.assign(out, b);
   }
   return out;
+}
+
+// ── 호출 종류 보이기 시안(?kinds= · ?model= — 호출 종류 설계 §7.2 · §7.3) ──────────────────────────────────────────────
+// 사용자가 실제 주소에서 시안을 골라 보고 정하면 고르지 않은 시안과 이 어휘를 걷는다(지도 시안 ?spread=·?cam=과 같은 관례).
+
+/** 종류 보이기 시안 — detail 잡 펼침 안 표(기본) · rows 잡 줄 아래 들여 쓴 줄 · table 잡 표 아래 "호출 종류" 표 한 장. */
+export const KINDS_VARIANTS = ["detail", "rows", "table"] as const;
+export type KindsVariant = (typeof KINDS_VARIANTS)[number];
+/** 모델 근거 시안 — chip 칩 + 상태 낱말(기본) · column 근거 칸 · panel 잡 표 위 점검 카드. */
+export const MODEL_VARIANTS = ["chip", "column", "panel"] as const;
+export type ModelVariant = (typeof MODEL_VARIANTS)[number];
+
+/** ?kinds= 값 → 시안. 모르는 값·없음은 기본(detail). */
+export function kindsVariantOf(raw?: string): KindsVariant {
+  return (KINDS_VARIANTS as readonly string[]).includes(raw ?? "") ? (raw as KindsVariant) : "detail";
+}
+/** ?model= 값 → 시안. 모르는 값·없음은 기본(chip). */
+export function modelVariantOf(raw?: string): ModelVariant {
+  return (MODEL_VARIANTS as readonly string[]).includes(raw ?? "") ? (raw as ModelVariant) : "chip";
+}
+
+/** 시안 막대 낱말 — 묶음 이름 · 시안 이름. */
+export const KINDS_BAR_TITLE = "종류 보이기";
+export const MODEL_BAR_TITLE = "모델 근거";
+export const KINDS_VARIANT_LABEL: Record<KindsVariant, string> = { detail: "펼침 안", rows: "줄 아래", table: "표 한 장" };
+export const MODEL_VARIANT_LABEL: Record<ModelVariant, string> = { chip: "칩", column: "근거 칸", panel: "점검 카드" };
+
+/** 지금 주소의 검색 칸을 그대로 두고 set만 바꾼 주소 — set의 값이 null이면 그 칸을 지운다. 칸 순서는 지금 주소대로, set에만 있는 칸은 끝에 붙는다. */
+export function protoHref(path: string, params: Record<string, string | string[] | undefined>, set: Record<string, string | null>): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (k in set) {
+      const s = set[k];
+      if (s != null) q.append(k, s);
+    } else if (v != null) {
+      for (const x of Array.isArray(v) ? v : [v]) q.append(k, x);
+    }
+  }
+  for (const [k, v] of Object.entries(set)) if (v != null && !(k in params)) q.append(k, v);
+  const s = q.toString();
+  return s ? `${path}?${s}` : path;
+}
+
+/** 종류 표 열 머리(9칸) · 좁은 칸 폭에서 숨는 둘(토큰 · 웹 검색)은 KIND_WIDE_HEADERS · 숫자 열은 KIND_NUM_HEADERS(머리와 칸이 같이 우측). */
+export const KIND_HEADERS = ["종류", "하는 일", "지난 7일 호출", "모델", "큰 모델로 다시", "실패", "못 읽은 답", "토큰", "웹 검색"] as const;
+export const KIND_WIDE_HEADERS: ReadonlySet<string> = new Set(["토큰", "웹 검색"]);
+export const KIND_NUM_HEADERS: ReadonlySet<string> = new Set(["지난 7일 호출", "큰 모델로 다시", "실패", "못 읽은 답"]);
+/** 표 아래 한 줄 — 칸의 뜻(개수 그대로 · 평균의 범위). */
+export const KIND_NOTE = "실패 = 실패로 끝난 단위 수(회차 잡은 회차 수) · 못 읽은 답 = 큰 모델로 다시 물은 뒤에도 못 읽은 답 수 · 모두 개수 그대로이고 비율로 바꾸지 않습니다. 토큰은 사용량을 알려 준 호출 한 번의 평균입니다.";
+
+/** 잡 줄들의 종류 줄을 한 장으로 — 같은 종류가 여러 잡 줄에 있어도(정리 노트 잡이 연결 제안도 부른다) 처음 자리에 한 번. */
+export function uniqueKindRows<T extends { id: string }>(jobs: readonly { kinds: readonly T[] }[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const j of jobs) for (const k of j.kinds) if (!seen.has(k.id)) { seen.add(k.id); out.push(k); }
+  return out;
+}
+
+/** 표 머리 곁말 — 종류별 기록이 7일보다 짧으면 시작 날짜를 절대 날짜로 밝힌다(지어내지 않는다). since = JobsStateView.kindsSince(ISO). */
+export function kindsHeadNote(since: string | null, now: number): string {
+  if (since == null) return "지난 7일 · 종류별 기록이 아직 없음";
+  const from = new Date(since);
+  return now - from.getTime() < 7 * 86_400_000 ? `지난 7일 · 기록 시작 ${fmtYmd(from)}` : "지난 7일";
+}
+
+/** 호출 칸 — 지난 7일에 부른 기록이 없으면 "호출 없음"(0을 지어내지 않는다). */
+export function kindCallsText(week: KindTally | null): string {
+  return week == null ? "호출 없음" : String(week.calls);
+}
+
+const comma = (n: number): string => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+/** 토큰 칸 — 사용량을 알려 준 호출(호출 − 사용량 모름) 한 번의 평균. 사용량 모름이 있으면 그 수를 덧붙이고, 전부 모르면 평균을 지어내지 않는다. 값(달러)은 없다(설계 §8). */
+export function kindTokensText(week: KindTally | null): string {
+  if (week == null) return "";
+  const known = week.calls - week.untracked;
+  const parts: string[] = [];
+  if (known > 0) parts.push(`입력 ${comma(week.tokens.input / known)}`, `출력 ${comma(week.tokens.output / known)}`);
+  if (week.untracked > 0) parts.push(`사용량 모름 ${week.untracked}`);
+  return parts.join(" · ");
+}
+
+const WEB_SEARCH_WORD: Record<KindRowView["webSearch"], string> = { always: "늘 씀", never: "안 씀", "benchmark-only": "벤치마크만" };
+/** 웹 검색 칸 — 지난 7일 합계 + 이 종류의 설정. 기록이 없으면 빈 칸. */
+export function webSearchText(setting: KindRowView["webSearch"], week: KindTally | null): string {
+  return week == null ? "" : `${week.toolUses.webSearch}회 · ${WEB_SEARCH_WORD[setting]}`;
+}
+
+/** 지난 7일 실제로 답한 모델 비율 한 줄 — 받은 비율 그대로(합이 1보다 작아도 맞추지 않는다). */
+export function modelShareText(shares: readonly { label: string; share: number }[]): string {
+  return shares.map((s) => `${s.label} ${Math.round(s.share * 100)}%`).join(" · ");
 }

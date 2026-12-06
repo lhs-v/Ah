@@ -11,8 +11,13 @@ import {
   describeLines, runStatusView, fmtRunDuration, providerModelText, groupRows, filterRuns,
   historyJobOptions, nextText, providerState, llmPatchOf, providerField, withProviderField, jobPolicyPatchOf,
   PROVIDERS, daemonStripView, DAEMON_TERMS, failingJobsView, FAILING_NAMES_SHOWN, coverageLine, paceLine,
+  KINDS_VARIANTS, MODEL_VARIANTS, kindsVariantOf, modelVariantOf, protoHref, uniqueKindRows, kindsHeadNote, kindCallsText,
+  kindTokensText, modelShareText, webSearchText,
   type LlmPolicyForm, type JobPolicyDraft, type OverrideDraft, type FailingInput,
 } from "@/app/status/jobs/labels";
+import type { KindRowView } from "@/jobs/view";
+import type { KindTally } from "@/jobs/kind-tally";
+import { emptyKindTally } from "@/jobs/kind-tally";
 import { LLM_PROVIDERS } from "@/jobs/llm-vocab";
 import { JOB_META, JOB_ORDER } from "@/jobs/registry-meta";
 import { IN_PROGRESS_VOCAB, STATUS_VOCAB, TONE_COLOR } from "@/jobs/status-vocab";
@@ -341,5 +346,66 @@ describe("paceLine — 펼침의 소요 줄(한 바퀴에 얼마나 걸리나)",
       .toBe("백로그 논문 60 · 시간당 최대 5 → 약 12시간 · 창 안에서(하루 6시간 — 약 2일)");
     expect(paceLine(rate({ unit: "저자", backlog: 500, hours: 100, atLeast: true })))
       .toBe("백로그 저자 500 이상 · 시간당 최대 5 → 약 100시간 이상");
+  });
+});
+
+// ── 호출 종류 시안(?kinds= · ?model=) — 시안 이름·링크·표 칸 글 ──
+const tally = (over: Partial<KindTally> = {}): KindTally => ({ ...emptyKindTally(), ...over });
+const kindRow = (id: string, over: Partial<KindRowView> = {}): KindRowView => ({
+  id: id as KindRowView["id"], label: `종류-${id}`, does: `하는 일-${id}`, webSearch: "never", week: null, byModelShare: [],
+  primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", fallbackText: null, source: "recommended", why: null, alerts: [], ...over,
+});
+
+describe("시안 토글 어휘", () => {
+  it("종류 보이기 셋 · 모델 근거 셋 — 기본은 각각 첫 값, 모르는 값 · 없음 · 배열은 기본", () => {
+    expect(KINDS_VARIANTS).toEqual(["detail", "rows", "table"]);
+    expect(MODEL_VARIANTS).toEqual(["chip", "column", "panel"]);
+    expect(kindsVariantOf("table")).toBe("table");
+    expect(kindsVariantOf("nope")).toBe("detail");
+    expect(kindsVariantOf(undefined)).toBe("detail");
+    expect(modelVariantOf("panel")).toBe("panel");
+    expect(modelVariantOf("")).toBe("chip");
+    expect(modelVariantOf(undefined)).toBe("chip");
+  });
+  it("protoHref — 다른 검색 칸을 지키고, set이 덮고, null이면 지운다 · 칸이 없으면 물음표도 없다", () => {
+    expect(protoHref("/status/jobs", { kinds: "rows", model: "panel" }, { kinds: "table" })).toBe("/status/jobs?kinds=table&model=panel");
+    expect(protoHref("/status/jobs", { kinds: "rows", model: "panel" }, { kinds: null })).toBe("/status/jobs?model=panel");
+    expect(protoHref("/status/jobs", { kinds: "rows" }, { kinds: null })).toBe("/status/jobs");
+    expect(protoHref("/status/jobs", { x: undefined }, { model: "chip" })).toBe("/status/jobs?model=chip");
+    expect(protoHref("/status/jobs", { tab: ["a", "b"] }, {})).toBe("/status/jobs?tab=a&tab=b");
+  });
+});
+
+describe("종류 표 칸 글", () => {
+  it("uniqueKindRows — 같은 종류가 두 잡 줄에 있어도 한 번(처음 자리), 잡 순서를 지킨다", () => {
+    const jobs = [{ kinds: [kindRow("note"), kindRow("suggest")] }, { kinds: [kindRow("suggest")] }, { kinds: [] }, { kinds: [kindRow("curate")] }];
+    expect(uniqueKindRows(jobs).map((k) => k.id)).toEqual(["note", "suggest", "curate"]);
+  });
+  it("표 머리 곁말 — 기록이 7일보다 짧으면 시작 날짜 · 7일 넘게 있으면 '지난 7일'뿐 · 기록이 없으면 그 말", () => {
+    const now = Date.parse("2026-12-10T00:00:00Z");
+    expect(kindsHeadNote("2026-12-08T00:00:00.000Z", now)).toBe("지난 7일 · 기록 시작 2026-12-08");
+    expect(kindsHeadNote("2026-12-01T00:00:00.000Z", now)).toBe("지난 7일");
+    expect(kindsHeadNote(null, now)).toBe("지난 7일 · 종류별 기록이 아직 없음");
+  });
+  it("호출 칸 — week가 없으면 '호출 없음'(0을 지어내지 않는다) · 있으면 수", () => {
+    expect(kindCallsText(null)).toBe("호출 없음");
+    expect(kindCallsText(tally({ calls: 12 }))).toBe("12");
+  });
+  it("토큰 — 답이 온 호출(호출 − 사용량 모름) 평균 · 사용량 모름이 있으면 그 수 · 전부 모르면 평균을 지어내지 않는다", () => {
+    const t = tally({ calls: 10, untracked: 2, tokens: { input: 80_000, cached: 0, cacheWrite: 0, output: 4_000, reasoning: 0 } });
+    expect(kindTokensText(t)).toBe("입력 10,000 · 출력 500 · 사용량 모름 2");
+    expect(kindTokensText(tally({ calls: 4, tokens: { input: 1_000, cached: 0, cacheWrite: 0, output: 10, reasoning: 0 } }))).toBe("입력 250 · 출력 3");
+    expect(kindTokensText(tally({ calls: 3, untracked: 3 }))).toBe("사용량 모름 3");
+    expect(kindTokensText(null)).toBe("");
+  });
+  it("웹 검색 — 합계 · 종류의 설정(늘 · 안 씀 · 벤치마크만) · week가 없으면 설정만", () => {
+    expect(webSearchText("always", tally({ calls: 3, toolUses: { webSearch: 7 } }))).toBe("7회 · 늘 씀");
+    expect(webSearchText("never", tally({ calls: 3 }))).toBe("0회 · 안 씀");
+    expect(webSearchText("benchmark-only", tally({ calls: 3, toolUses: { webSearch: 2 } }))).toBe("2회 · 벤치마크만");
+    expect(webSearchText("always", null)).toBe("");
+  });
+  it("답한 모델 비율 — 주어진 비율 그대로(합이 1보다 작아도 맞추지 않는다) · 없으면 빈 글", () => {
+    expect(modelShareText([{ label: "codex:gpt-6.1-terra", share: 0.62 }, { label: "claude:sonnet", share: 0.2 }])).toBe("codex:gpt-6.1-terra 62% · claude:sonnet 20%");
+    expect(modelShareText([])).toBe("");
   });
 });

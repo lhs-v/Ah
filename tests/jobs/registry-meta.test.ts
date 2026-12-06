@@ -239,6 +239,12 @@ describe("verify.author ⓘ — 지금 소속 다시 찾기(2026-11-24 — 저�
     expect(d.when).toContain("요청이면 곧바로");
     expect(d.what).toContain("지금 소속만 묻는 짧은 호출");
   });
+  it("what은 내부 낱말(S2)을 쓰지 않고, 종류 선언('소개와 링크')과 같은 말로 프로필을 부른다", () => {
+    const d = JOB_META["verify.author"].describe;
+    expect(d.what).toContain("Semantic Scholar와 웹 검색으로 확인해 소개와 링크를 쓰고");
+    expect(d.what).not.toMatch(/\bS2\b/);
+    expect(d.what).not.toContain("프로필(누구인가)");
+  });
 });
 
 describe("verify.author·verify.institution ⓘ — '내 서재에서' 글 멈춤(2026-12-06 — 호출 종류 설계 §4)", () => {

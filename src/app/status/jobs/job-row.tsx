@@ -184,7 +184,15 @@ function RecentRuns({ runs }: { runs: readonly RunView[] }) {
   );
 }
 
-export default function JobRow(props: { row: JobRowView; recent: readonly RunView[]; now: number }) {
+export default function JobRow(props: {
+  row: JobRowView;
+  recent: readonly RunView[];
+  now: number;
+  /** 호출 종류 시안 detail — 펼침 안 "이 잡이 하는 일" 자리에 들어갈, 서버가 만든 종류 표(종류가 둘 이상인 잡만 넘어온다). 클라 부품은 서버 부품을 import하지 않는다. */
+  kindsSlot?: React.ReactNode;
+  /** 호출 종류 시안 rows — 잡 줄 바로 아래 늘 보이는 들여 쓴 종류 줄(종류가 둘 이상인 잡만). */
+  kindsBelow?: React.ReactNode;
+}) {
   const { row, now } = props;
   const router = useRouter();
   const descId = useId();
@@ -294,6 +302,7 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
         </span>
       </div>
 
+      {props.kindsBelow}
       <details style={{ padding: `0 ${GAP.inner}px ${GAP.inner}px` }}>
         <summary style={{ fontSize: FS_BADGE, color: "var(--muted)", cursor: "pointer", minHeight: HIT, display: "flex", alignItems: "center" }}>
           펼치기 — 설명 · 설정 · 최근 {RECENT_PER_JOB}회
@@ -323,6 +332,12 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
               </>
             )}
           </dl>
+          {props.kindsSlot != null && (
+            <div data-part="kinds">
+              <div style={{ fontSize: FS[0], fontWeight: 600, marginBottom: 4 }}>이 잡이 하는 일</div>
+              {props.kindsSlot}
+            </div>
+          )}
           <PolicyEditor key={row.raw.updatedAt ?? "no-row"} row={row} busy={busy != null} onSave={save} />
           <RecentRuns runs={props.recent.slice(0, RECENT_PER_JOB)} />
         </div>

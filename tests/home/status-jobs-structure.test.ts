@@ -128,3 +128,45 @@ describe("잡 관리 page.tsx", () => {
     expect(fs.existsSync(path.join(DIR, "auto-refresh.tsx"))).toBe(false);
   });
 });
+
+describe("호출 종류 시안(?kinds= · ?model=) — 새 부품이 규칙을 지킨다", () => {
+  const SERVER_PARTS = ["variant-bar.tsx", "kind-rows.tsx"];
+  it("variant-bar · kind-rows는 서버 부품이다 — 지시어 · 훅 없음(클라 번들 검사 대상이 아니다)", () => {
+    for (const f of SERVER_PARTS) {
+      const src = read(`src/app/status/jobs/${f}`);
+      expect({ f, client: src.trimStart().startsWith('"use client"') }).toEqual({ f, client: false });
+      expect({ f, hook: /\buse(State|Effect|Ref|Id|Router|Memo|Callback)\b/.test(src) }).toEqual({ f, hook: false });
+      expect(CHECKED.has(f)).toBe(false);
+    }
+  });
+  it("클라 job-row는 서버 부품을 import하지 않는다 — 종류 표는 슬롯(props)으로 받는다", () => {
+    const src = read("src/app/status/jobs/job-row.tsx");
+    for (const spec of ["./kind-rows", "./variant-bar", "@/jobs/call-kinds"]) expect({ spec, hit: src.includes(`"${spec}"`) }).toEqual({ spec, hit: false });
+    expect(src).toContain("kindsSlot");
+  });
+  it("새 부품은 색을 CSS 변수로, 치수를 home-scale에서 가져온다(16진 색 · 소수 rem 없음)", () => {
+    for (const f of SERVER_PARTS) {
+      const src = read(`src/app/status/jobs/${f}`);
+      expect({ f, hex: /#[0-9a-fA-F]{3,8}\b/.test(src) }).toEqual({ f, hex: false });
+      expect({ f, rem: /\d\.\d+rem/.test(src) }).toEqual({ f, rem: false });
+      expect(src).toContain("@/app/home/home-scale");
+      expect({ f, localeCompare: src.includes("localeCompare") }).toEqual({ f, localeCompare: false });
+    }
+  });
+  it("page.tsx — searchParams의 kinds · model을 읽고 시안 막대를 그리며, table 변형일 때만 '호출 종류' 절을 둔다", () => {
+    const src = read("src/app/status/jobs/page.tsx");
+    expect(src).toMatch(/searchParams: Promise<\{ kinds\?: string; model\?: string \}>/);
+    expect(src).toContain("kindsVariantOf(");
+    expect(src).toContain("modelVariantOf(");
+    expect(src).toContain("<VariantBar");
+    expect(src).toMatch(/kinds === "table"/);
+    expect(src).toContain("호출 종류");
+    expect(src).toContain("<AutoRefresh everyMs={JOBS_REFRESH_MS} />"); // router.refresh()는 지금 주소(검색 칸 포함)를 그대로 다시 읽는다
+  });
+  it("labels.ts — 시안 어휘(KINDS_VARIANTS · MODEL_VARIANTS)와 protoHref가 한 자리", () => {
+    const src = read("src/app/status/jobs/labels.ts");
+    for (const decl of ["export const KINDS_VARIANTS", "export const MODEL_VARIANTS", "export function kindsVariantOf", "export function modelVariantOf", "export function protoHref"]) {
+      expect(src).toContain(decl);
+    }
+  });
+});

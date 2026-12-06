@@ -591,3 +591,10 @@ details[open] > summary.pl-manage::before { content: "▾"; }
   /* !important — 칸 부품이 인라인으로 display를 지닌다(ShareBar·점 칸의 display: flex — 인라인이 이겨 막대가 접히지 않고 마지막 칸이 다음 줄로 밀렸다). */
   .lens-row.lens-h5 > :nth-child(5), .lens-row.lens-h6 > :nth-child(6), .lens-row.lens-h7 > :nth-child(7) { display: none !important; }
 }
+
+/* /status/jobs 호출 종류 표(kind-rows.tsx KindTable, 2026-12-06 호출 종류 설계 §7.2) — 표는 틀(.kt-frame, 인라인 overflow-x: auto)에 들어 가로로 넘치면 틀 안에서 밀린다.
+   틀 폭(칸 폭 — 뷰포트가 아니다)이 720 아래면 덜 중요한 토큰·웹 검색 칸을 숨겨 핵심(종류 · 호출 · 모델 · 실패)이 먼저 보이게 한다(460에서 페이지가 넘치지 않는다). */
+.kt-frame { container-type: inline-size; }
+@container (max-width: 719px) {
+  .kt-wide { display: none; }
+}
