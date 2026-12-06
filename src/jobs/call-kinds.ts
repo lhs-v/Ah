@@ -43,7 +43,7 @@ export const CALL_KINDS: Record<CallKindId, CallKindMeta> = {
   // 출처: src/verify/author/prompt.ts buildAuthorPrompt(신원 판정 + 프로필 소개 한 절 + 링크) · factory.ts(웹 검색)
   "author-identity": {
     id: "author-identity", label: "저자 신원 확인·프로필", short: "신원", webSearch: "always", home: "verify.author",
-    does: "이름이 같은 다른 사람이 한 페이지에 섞이지 않았는지 S2와 웹 검색으로 확인하고, 누구인가 · 소개 · 링크를 씁니다.",
+    does: "이름이 같은 다른 사람이 한 페이지에 섞이지 않았는지 Semantic Scholar와 웹 검색으로 확인하고, 소개와 링크를 씁니다.",
   },
   // 출처: src/verify/author/prompt.ts buildAffiliationPrompt(지금 소속만 묻는 짧은 호출) · apply.ts(문장이 페이지에 있을 때만 적고 아니면 인박스)
   "author-affiliation": {
