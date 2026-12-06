@@ -171,7 +171,7 @@ export type EffectiveCallPolicy = {
   /** 집 잡 — 이 종류가 모델 설정을 물려받는 잡(CALL_KINDS[kind].home). */
   home: JobId;
   primary: CallSlotView;
-  /** 주 호출이 죽거나 한도면 한 번 더 부를 칸. null = 폴백 없음(전역 폴백 꺼짐 · 폴백 공급자가 주 공급자와 같음). 있으면 공급자가 주와 다르다. */
+  /** 주 호출이 죽거나 한도면 한 번 더 부를 칸. null = 폴백 없음 — 전역 폴백 스위치가 꺼져 있을 때뿐이다("폴백 없음" 값은 두지 않는다 — 설계 §5). 있으면 공급자가 주와 다르다. */
   fallback: CallSlotView | null;
   /** 어려우면 큰 모델로 다시 — 주 칸의 모델이 주 공급자의 전역 모델과 다를 때만 그 공급자의 전역 칸(규칙은 escalationFor 한 벌). null = 따로 물을 큰 모델이 없다. */
   escalation: { model: string | null; effort: string | null } | null;
@@ -224,8 +224,12 @@ function resolveSlot(
 /**
  * 호출 종류 하나의 유효 호출 정책(호출 종류 설계 §5) — 종류 행 · 그 종류의 집 잡 행(없으면 undefined) · 전역 → 주 · 폴백 · 큰 모델로 다시. `recs`는 시험이 고정 추천표를 끼우는 자리다(운영은 저장소 추천표).
  *
- * 주 공급자 = 종류 행 provider ?? 집 잡 행 provider ?? 전역 provider. 폴백은 전역 폴백이 켜져 있을 때만 있고, 폴백 공급자 = 종류 행 fallback_provider ?? 집 잡 행
- * fallback_provider ?? 주 공급자의 반대편이다 — 주 공급자와 같으면 폴백은 없다(저장은 한 행 안에서 이를 거부하지만 층이 다른 둘은 여기서 만난다).
+ * 주 공급자 = 종류 행 provider ?? 집 잡 행 provider ?? 전역 provider. 폴백은 전역 폴백 스위치가 켜져 있으면 늘 있다 — 폴백을 없애는 것은 그 스위치 하나다.
+ * 폴백 공급자 = 종류 행 → 집 잡 행의 fallback_provider 가운데 **처음으로 주 공급자와 다른 것**, 없으면 주 공급자의 반대편이다. 주와 같아진 층은 오류도 "폴백 없음"도
+ * 아니고 건너뛴다 — 저장 검증은 한 행 안의 같은 공급자만 거부하므로(설계 §5) 층이 다른 둘, 또는 저장 뒤에 바뀐 전역 주 공급자(전역 codex일 때 잡 행에 둔 claude 폴백
+ * 묶음 → 전역을 claude로 바꿈)가 여기서 만난다. 건너뛴 층의 묶음은 다른 공급자 칸이라 폴백 칸에 새지 않고(resolveSlot이 공급자 일치로 가른다), 주 공급자를 되돌리면
+ * 저장된 값 그대로 다시 쓰인다. 공급자가 둘이라 폴백 공급자는 늘 주의 반대편이다(종류가 주 공급자를 따로 두지 않으면 잡 단위 resolveJobPolicy의 fallbackProvider와
+ * 같다) — 층의 값이 공급자를 고르는 것은 셋째 공급자부터다(설계 §5).
  * 칸을 푸는 순서는 resolveSlot 한 곳이다. 공급자 정지는 여기서 걸지 않는다 — 호출 직전에 loop.ts routedCallPolicy가 건다.
  */
 export function resolveCallPolicy(
@@ -237,8 +241,9 @@ export function resolveCallPolicy(
   const provider = bundleProvider(rows.kind) ?? bundleProvider(rows.job) ?? llm.provider;
   const primary = resolveSlot(kind, provider, { kind: rows.kind, job: rows.job }, llm, recs);
   const fallbackLayers = { kind: fallbackBundleOf(rows.kind), job: fallbackBundleOf(rows.job) };
-  const fallbackProvider = bundleProvider(fallbackLayers.kind) ?? bundleProvider(fallbackLayers.job) ?? otherProvider(provider);
-  const fallback = llm.fallback && fallbackProvider !== provider ? resolveSlot(kind, fallbackProvider, fallbackLayers, llm, recs) : null;
+  const fallbackProvider = [bundleProvider(fallbackLayers.kind), bundleProvider(fallbackLayers.job)]
+    .find((p): p is LlmProvider => p != null && p !== provider) ?? otherProvider(provider);
+  const fallback = llm.fallback ? resolveSlot(kind, fallbackProvider, fallbackLayers, llm, recs) : null;
   return {
     kind,
     home: CALL_KINDS[kind].home,

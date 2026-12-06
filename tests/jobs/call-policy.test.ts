@@ -19,7 +19,7 @@ import {
   type EffectiveCallPolicy, type JobPolicyRow, type LlmPolicy,
 } from "@/jobs/policy";
 import { JOB_META } from "@/jobs/registry-meta";
-import type { ProviderPause } from "@/jobs/scheduler";
+import { routeProvider, type ProviderPause } from "@/jobs/scheduler";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { LLM_POLICY } from "./runners/ctx-fixture";
 
@@ -213,15 +213,49 @@ describe("층 — 종류 칸 → 집 잡 칸 → 추천표 → 전역 칸", () =
 });
 
 describe("폴백 — 종류마다 (공급자 · 모델 · effort) 묶음", () => {
-  it("주와 같은 폴백 공급자 · 전역 폴백 꺼짐이면 폴백이 없다", () => {
-    expect(resolveCallPolicy("note", { kind: kindRow({ fallbackProvider: "codex" }) }, llmRow({ provider: "codex" })).fallback).toBeNull();
+  it("폴백을 없애는 것은 전역 폴백 스위치 하나다 — 꺼져 있으면 폴백이 없다", () => {
     expect(resolveCallPolicy("note", {}, llmRow({ provider: "codex", fallback: false })).fallback).toBeNull();
+    // 행에 폴백 묶음이 있어도 스위치가 꺼져 있으면 쓰이지 않는다
+    const kind = kindRow({ fallbackProvider: "claude", fallbackModel: "opus", fallbackEffort: "high" });
+    expect(resolveCallPolicy("note", { kind }, llmRow({ provider: "codex", fallback: false })).fallback).toBeNull();
   });
 
-  it("층이 달라도 같다 — 잡 행의 폴백 공급자가 종류 행이 바꾼 주 공급자와 같으면 폴백이 없다(주의 반대편으로 되돌리지 않는다)", () => {
+  it("폴백 공급자가 주와 같게 적혀 있어도 폴백은 사라지지 않는다 — 그 층을 건너뛰고 주의 반대편(추천표 칸)으로 간다", () => {
+    const r = resolveCallPolicy("note", { kind: kindRow({ fallbackProvider: "codex" }) }, llmRow({ provider: "codex" }));
+    expect(r.fallback).toEqual({ provider: "claude", model: "sonnet", effort: "medium", source: "recommended" });
+  });
+
+  it("층이 달라도 같다 — 종류 행이 주를 claude로 옮겨 잡 행의 폴백(claude)과 겹치면 그 층을 건너뛴다: 폴백은 반대편 codex의 추천 칸이고 claude 묶음은 새지 않는다", () => {
     const job = jobRow({ fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: "low" });
-    expect(resolveCallPolicy("note", { job, kind: kindRow({ provider: "claude" }) }, llmRow({ provider: "codex" })).fallback).toBeNull();
-    expect(resolveCallPolicy("note", { job }, llmRow({ provider: "codex" })).fallback).toMatchObject({ provider: "claude", source: "job" });
+    expect(resolveCallPolicy("note", { job, kind: kindRow({ provider: "claude" }) }, llmRow({ provider: "codex" })).fallback)
+      .toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: "low", source: "recommended" });
+    // 겹치지 않으면 그 묶음이 그대로 쓰인다
+    expect(resolveCallPolicy("note", { job }, llmRow({ provider: "codex" })).fallback)
+      .toEqual({ provider: "claude", model: "sonnet", effort: "low", source: "job" });
+  });
+
+  it("전역 주 공급자를 바꿔도 폴백이 사라지지 않는다 — 잡 행에 claude 폴백 묶음을 두고(전역 codex일 때 유효한 저장) 전역을 claude로 바꾼 경우", () => {
+    const job = jobRow({ fallbackProvider: "claude", fallbackModel: "opus", fallbackEffort: "high" }); // 주 칸은 비어 있다
+    const before = resolveCallPolicy("note", { job }, llmRow({ provider: "codex" }));
+    expect(before.primary).toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: "low", source: "recommended" });
+    expect(before.fallback).toEqual({ provider: "claude", model: "opus", effort: "high", source: "job" });
+    // 전역을 claude로 바꾸면 그 층(claude)은 주와 겹쳐 건너뛴다 — 폴백은 반대편 codex의 추천 칸이고 claude 묶음(opus · high)은 새지 않는다
+    const after = resolveCallPolicy("note", { job }, llmRow({ provider: "claude" }));
+    expect(after.primary).toEqual({ provider: "claude", model: "sonnet", effort: "medium", source: "recommended" });
+    expect(after.fallback).toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: "low", source: "recommended" });
+    // 전역을 되돌리면 저장된 묶음이 그대로 다시 쓰인다
+    expect(resolveCallPolicy("note", { job }, llmRow({ provider: "codex" })).fallback).toEqual(before.fallback);
+  });
+
+  it("폴백 공급자는 종류 행 → 잡 행 가운데 처음으로 주와 다른 층이 정한다 — 종류 행이 주와 같으면 건너뛰고 잡 행의 묶음을 쓴다(종류 행의 묶음은 새지 않는다)", () => {
+    const job = jobRow({ fallbackProvider: "claude", fallbackModel: "opus", fallbackEffort: "high" });
+    const kind = kindRow({ fallbackProvider: "codex", fallbackModel: "gpt-6.1-terra", fallbackEffort: "medium" }); // 주(codex)와 같다
+    expect(resolveCallPolicy("note", { job, kind }, llmRow({ provider: "codex" })).fallback)
+      .toEqual({ provider: "claude", model: "opus", effort: "high", source: "job" });
+    // 두 층이 모두 주와 같으면 둘 다 건너뛰고 반대편의 추천 칸
+    const sameJob = jobRow({ fallbackProvider: "codex", fallbackModel: "gpt-6.2-sol", fallbackEffort: "low" });
+    expect(resolveCallPolicy("note", { job: sameJob, kind }, llmRow({ provider: "codex" })).fallback)
+      .toEqual({ provider: "claude", model: "sonnet", effort: "medium", source: "recommended" });
   });
 
   it("폴백도 같은 순서 — 종류 칸 → 잡 칸 → 추천표 → 전역 칸, 폴백 공급자는 종류 행 → 잡 행 → 주의 반대편", () => {
@@ -264,6 +298,34 @@ describe("폴백 — 종류마다 (공급자 · 모델 · effort) 묶음", () =>
     expect(r.primary.source).toBe("default");
     expect(r.fallback?.source).toBe("default");
     expect(r.unusableRecommendation).toEqual({ provider: "codex", model: "gpt-9" });
+  });
+});
+
+describe("스케줄러가 보는 폴백 공급자(resolveJobPolicy)와 종류의 폴백이 같다", () => {
+  const pauses: [string, ProviderPause][] = [["정지 없음", noPause], ["claude 정지", pausedClaude], ["codex 정지", pausedCodex], ["둘 다 정지", pausedBoth]];
+
+  it("운영 모양 — 열네 종류 모두 집 잡이 보는 fallbackProvider = 종류의 폴백 공급자 · 정지 판정이 고르는 공급자도 같다", () => {
+    const llm = llmRow({ provider: "codex", fallback: true });
+    for (const k of CALL_KIND_IDS) {
+      const job = resolveJobPolicy(JOB_META[CALL_KINDS[k].home], undefined, llm);
+      expect(prod[k].fallback?.provider, k).toBe(job.fallbackProvider);
+      for (const [name, paused] of pauses) {
+        expect(routedCallPolicy(prod[k], paused, NOW)?.primary.provider ?? null, `${k} · ${name}`).toBe(routeProvider(job, paused, NOW));
+      }
+    }
+  });
+
+  it("전역 주 공급자를 바꾸는 경우 — 잡 행에 폴백 묶음이 있어도 둘이 같고, 어느 쪽이 멈춰도 스케줄러가 고른 공급자로 호출이 간다", () => {
+    const row = jobRow({ fallbackProvider: "claude", fallbackModel: "opus", fallbackEffort: "high" });
+    for (const provider of ["codex", "claude"] as const) {
+      const llm = llmRow({ provider });
+      const job = resolveJobPolicy(JOB_META.note, row, llm);
+      const call = resolveCallPolicy("note", { job: row }, llm);
+      expect(call.fallback?.provider, provider).toBe(job.fallbackProvider);
+      for (const [name, paused] of pauses) {
+        expect(routedCallPolicy(call, paused, NOW)?.primary.provider ?? null, `${provider} · ${name}`).toBe(routeProvider(job, paused, NOW));
+      }
+    }
   });
 });
 
