@@ -12,9 +12,11 @@
  * (무엇을 묻나 — 호출이 실제로 쓰는 주·폴백 칸과 큰 모델로 다시). 종류 해석의 순서는 종류 칸 → 그 종류의 집 잡 칸 → 추천표
  * (model-recommendations.json) → 전역 칸이고, 주 호출과 폴백 호출이 같은 순서를 따른다.
  *
- * 덮어쓰기는 **공급자 단위 묶음**이다: job_policy.model·effort는 같은 행의 provider가 있을 때만 뜻이 있다.
+ * 덮어쓰기는 **공급자 단위 묶음**이다: job_policy·llm_kind_policy의 model·effort는 같은 행의 provider가 있을 때만 뜻이 있다.
  * provider 없이 model만 두면 전역 공급자가 바뀌는 순간 "codex에 sonnet" 같은 조합이 조용히 생긴다 — 검증이
  * 그 조합을 거부하고(provider 동반 필수), provider가 오면 model·effort를 늘 함께 쓴다(null = 그 공급자의 전역값).
+ * 폴백 칸(fallback_provider·fallback_model·fallback_effort)도 같은 묶음이고 같은 검사 한 벌(readBundle)을 지난다 — 잡 칸과 종류 칸도 한 벌이다.
+ * 한 가지를 더 거부한다: 저장한 뒤 그 행의 폴백 공급자가 그 순간의 실효 주 공급자와 같은 저장(kindFallbackProviderError · jobFallbackProviderError — 설계 §5).
  *
  * 공급자 정지(paused_<p>_until)와 수동 표지(manual_requested_at)는 저장 폼 필드가 아니다 — 값 편집이 정지를 조용히
  * 풀거나 실행을 걸면 안 된다(구 노트 정책 저장소의 PolicyPause와 같은 규율). 전용 함수로만 바뀐다. `updatedAt`은 사람의
@@ -69,7 +71,10 @@ export type LlmPolicyPatch = Partial<Pick<LlmPolicy,
   "provider" | "fallback" | "claudeModel" | "claudeEffort" | "codexModel" | "codexEffort"
   | "windowStartHour" | "windowEndHour" | "dailyCap">>;
 export type JobPolicyPatch = Partial<Pick<JobPolicyRow,
-  "enabled" | "perHour" | "intervalDays" | "provider" | "model" | "effort">>;
+  "enabled" | "perHour" | "intervalDays" | "provider" | "model" | "effort" | "fallbackProvider" | "fallbackModel" | "fallbackEffort">>;
+/** 종류 칸의 부분 갱신 — 주 묶음(provider·model·effort)과 폴백 묶음(fallback*)뿐이다. 켜짐·상한·주기는 잡의 것이라 종류 칸에 없다. */
+export type KindPolicyPatch = Partial<Pick<KindPolicyRow,
+  "provider" | "model" | "effort" | "fallbackProvider" | "fallbackModel" | "fallbackEffort">>;
 
 /** reset_at을 모르는 한도 정지의 길이(판정 R2). `paused_<p>_until` null은 "정지 아님"이라 무기한을 표현할 칸이
  *  없다 — 1시간 뒤 판정이 탐침처럼 다시 시도하고, 또 막히면 다시 1시간(비용은 막힌 호출 1회). 0051 백필과 같은 값. */
@@ -226,8 +231,9 @@ function resolveSlot(
  *
  * 주 공급자 = 종류 행 provider ?? 집 잡 행 provider ?? 전역 provider. 폴백은 전역 폴백 스위치가 켜져 있으면 늘 있다 — 폴백을 없애는 것은 그 스위치 하나다.
  * 폴백 공급자 = 종류 행 → 집 잡 행의 fallback_provider 가운데 **처음으로 주 공급자와 다른 것**, 없으면 주 공급자의 반대편이다. 주와 같아진 층은 오류도 "폴백 없음"도
- * 아니고 건너뛴다 — 저장 검증은 한 행 안의 같은 공급자만 거부하므로(설계 §5) 층이 다른 둘, 또는 저장 뒤에 바뀐 전역 주 공급자(전역 codex일 때 잡 행에 둔 claude 폴백
- * 묶음 → 전역을 claude로 바꿈)가 여기서 만난다. 건너뛴 층의 묶음은 다른 공급자 칸이라 폴백 칸에 새지 않고(resolveSlot이 공급자 일치로 가른다), 주 공급자를 되돌리면
+ * 아니고 건너뛴다 — 저장 검증은 저장하는 그 행의 폴백 공급자가 그 순간의 실효 주 공급자와 같은 저장만 거부하므로(kindFallbackProviderError · jobFallbackProviderError — 설계 §5)
+ * 다른 행의 둘(종류 행의 주 공급자 · 잡 행의 폴백 공급자), 또는 저장 뒤에 바뀐 전역 주 공급자(전역 codex일 때 잡 행에 둔 claude 폴백 묶음 → 전역을 claude로 바꿈)가
+ * 여기서 만난다. 건너뛴 층의 묶음은 다른 공급자 칸이라 폴백 칸에 새지 않고(resolveSlot이 공급자 일치로 가른다), 주 공급자를 되돌리면
  * 저장된 값 그대로 다시 쓰인다. 공급자가 둘이라 폴백 공급자는 늘 주의 반대편이다(종류가 주 공급자를 따로 두지 않으면 잡 단위 resolveJobPolicy의 fallbackProvider와
  * 같다) — 층의 값이 공급자를 고르는 것은 셋째 공급자부터다(설계 §5).
  * 칸을 푸는 순서는 resolveSlot 한 곳이다. 공급자 정지는 여기서 걸지 않는다 — 호출 직전에 loop.ts routedCallPolicy가 건다.
@@ -337,6 +343,18 @@ export async function saveJobPolicy(db: Db, jobId: JobId, patch: JobPolicyPatch)
   return row;
 }
 
+/** 종류 부분 갱신(upsert) — 행이 없으면 만들고 있으면 준 칸만 바꾼다(검증이 묶음마다 세 칸을 함께 싣는다). 칸을 다 비워도 행은 지우지 않는다:
+ *  모든 칸이 null인 행은 행이 없는 것과 똑같이 풀린다(resolveCallPolicy가 null 묶음을 칸으로 보지 않는다). `updatedAt`은 사람의 저장만 갱신한다. */
+export async function saveKindPolicy(db: Db, kind: CallKindId, patch: KindPolicyPatch): Promise<KindPolicyRow> {
+  const now = new Date();
+  const [row] = await db
+    .insert(llmKindPolicy)
+    .values({ kindId: kind, ...patch, updatedAt: now })
+    .onConflictDoUpdate({ target: llmKindPolicy.kindId, set: { ...patch, updatedAt: now } })
+    .returning();
+  return row;
+}
+
 /** 한도 감지 시 그 공급자를 정지한다(스펙 §3). until = CLI가 알려준 reset_at, 모르면 now + 1시간(R2).
  *  덮어쓴다 — 가장 최근 한도 응답이 가장 정확한 재설정 시각이다. */
 export async function pauseProvider(
@@ -396,7 +414,15 @@ const LLM_PATCH_KEYS: readonly string[] = [
   "provider", "fallback", "claudeModel", "claudeEffort", "codexModel", "codexEffort",
   "windowStartHour", "windowEndHour", "dailyCap",
 ];
-const JOB_PATCH_KEYS: readonly string[] = ["enabled", "perHour", "intervalDays", "provider", "model", "effort"];
+
+/** 덮어쓰기 묶음 하나의 키 이름 — 주 칸(provider·model·effort)과 폴백 칸(fallbackProvider·fallbackModel·fallbackEffort)이 같은 검사(readBundle)를 지난다. */
+type BundleKeys = { provider: "provider" | "fallbackProvider"; model: "model" | "fallbackModel"; effort: "effort" | "fallbackEffort" };
+const PRIMARY_BUNDLE: BundleKeys = { provider: "provider", model: "model", effort: "effort" };
+const FALLBACK_BUNDLE: BundleKeys = { provider: "fallbackProvider", model: "fallbackModel", effort: "fallbackEffort" };
+/** 종류 칸이 받는 키 전부 = 잡 칸의 덮어쓰기 키 전부(잡 칸은 여기에 켜짐·상한·주기가 더 있다). */
+const BUNDLE_PATCH_KEYS: readonly string[] = [...Object.values(PRIMARY_BUNDLE), ...Object.values(FALLBACK_BUNDLE)];
+const JOB_PATCH_KEYS: readonly string[] = ["enabled", "perHour", "intervalDays", ...BUNDLE_PATCH_KEYS];
+const KIND_PATCH_KEYS: readonly string[] = BUNDLE_PATCH_KEYS;
 
 /** 모르는 키는 거부한다 — 정지·수동 표지·구 정책 필드가 저장 폼에 섞여 들어오면 조용히 버리지 않고 알린다. */
 function unknownKeyError(b: Record<string, unknown>, allowed: readonly string[]): string | null {
@@ -405,6 +431,40 @@ function unknownKeyError(b: Record<string, unknown>, allowed: readonly string[])
   if (extra.some((k) => k.startsWith("paused"))) return "공급자 정지는 저장 폼으로 바꾸지 않습니다(재개 버튼 한 길)";
   if (extra.includes("manualRequestedAt")) return "수동 실행은 [지금 실행] 경로로만 요청합니다";
   return `알 수 없는 필드: ${extra.join(", ")}`;
+}
+
+/**
+ * 덮어쓰기 묶음 하나(주 칸 또는 폴백 칸)를 body에서 읽어 patch에 쓴다(J3 — 머리주석). 잡 칸과 종류 칸, 주 칸과 폴백 칸이 이 한 검사를 지난다.
+ * body에 그 묶음의 키가 하나도 없으면 아무것도 하지 않는다. provider가 오면 model·effort를 늘 함께 쓴다(빈 칸 = null — 그 공급자의 전역값) · provider를 비우면(null) 셋 다 비운다.
+ * 사유는 그 묶음의 키 이름으로 말한다 — 폴백 칸이 틀렸는데 주 칸이 틀린 줄로 읽히지 않게.
+ */
+function readBundle(body: Record<string, unknown>, patch: KindPolicyPatch, keys: BundleKeys): Rejected | null {
+  const { provider: kp, model: km, effort: ke } = keys;
+  if (!(kp in body) && !(km in body) && !(ke in body)) return null;
+  if (!(kp in body)) return reject(`${km}·${ke}는 ${kp}와 함께 보냅니다(덮어쓰기는 공급자 단위)`);
+  const p = body[kp];
+  const m = body[km] ?? null;
+  const e = body[ke] ?? null;
+  if (p === null) {
+    if (m !== null || e !== null) return reject(`${kp}를 비우면 ${km}·${ke}도 비워야 합니다`);
+    patch[kp] = null;
+    patch[km] = null;
+    patch[ke] = null;
+    return null;
+  }
+  if (!isLlmProvider(p)) return reject(`${kp}는 null|${LLM_PROVIDERS.join("|")}만 허용됩니다`);
+  const vocab = PROVIDER_VOCAB[p];
+  if (m !== null && !inVocab(m, vocab.models)) return reject(`${p} ${km}은 null|${vocab.models.join("|")}만 허용됩니다`);
+  if (e !== null && !inVocab(e, vocab.efforts)) return reject(`${p} ${ke}는 null|${vocab.efforts.join("|")}만 허용됩니다`);
+  patch[kp] = p;
+  patch[km] = m;
+  patch[ke] = e;
+  return null;
+}
+
+/** 주 묶음 → 폴백 묶음 순으로 읽는다. 두 묶음은 서로 독립이다(한쪽만 보내면 다른 쪽 칸은 patch에 없다). */
+function readBundles(body: Record<string, unknown>, patch: KindPolicyPatch): Rejected | null {
+  return readBundle(body, patch, PRIMARY_BUNDLE) ?? readBundle(body, patch, FALLBACK_BUNDLE);
 }
 
 export function validateLlmPolicyPatch(body: unknown): { ok: true; patch: LlmPolicyPatch } | Rejected {
@@ -485,29 +545,72 @@ export function validateJobPolicyPatch(
     patch.intervalDays = n as number | null;
   }
 
-  // 공급자 덮어쓰기 묶음(머리주석) — provider가 오면 model·effort를 늘 함께 쓴다.
-  if ("provider" in body || "model" in body || "effort" in body) {
+  // 공급자 덮어쓰기 묶음 둘(머리주석) — 주 칸과 폴백 칸이 같은 검사 한 벌을 지난다.
+  if (BUNDLE_PATCH_KEYS.some((k) => k in body)) {
     if (!meta.usesProvider) return reject(`${meta.label}은(는) claude/codex 공급자를 쓰지 않습니다`);
-    if (!("provider" in body)) return reject("model·effort는 provider와 함께 보냅니다(덮어쓰기는 공급자 단위)");
-    const p = body.provider;
-    const m = body.model ?? null;
-    const e = body.effort ?? null;
-    if (p === null) {
-      if (m !== null || e !== null) return reject("provider를 비우면(전역 상속) model·effort도 비워야 합니다");
-      patch.provider = null;
-      patch.model = null;
-      patch.effort = null;
-    } else {
-      if (!isLlmProvider(p)) return reject(`provider는 null|${LLM_PROVIDERS.join("|")}만 허용됩니다`);
-      const vocab = PROVIDER_VOCAB[p];
-      if (m !== null && !inVocab(m, vocab.models)) return reject(`${p} model은 null|${vocab.models.join("|")}만 허용됩니다`);
-      if (e !== null && !inVocab(e, vocab.efforts)) return reject(`${p} effort는 null|${vocab.efforts.join("|")}만 허용됩니다`);
-      patch.provider = p;
-      patch.model = m as string | null;
-      patch.effort = e as string | null;
-    }
+    const bad = readBundles(body, patch);
+    if (bad) return bad;
   }
 
   if (Object.keys(patch).length === 0) return reject("갱신할 필드가 없습니다");
   return { ok: true, jobId: meta.id, patch };
+}
+
+/** 종류 칸 부분 갱신의 입력 검증 — 종류 id(모르면 거부)와 주·폴백 묶음. 켜짐·상한·주기는 잡 칸의 것이라 모르는 키로 거부한다.
+ *  주와 같은 폴백 공급자는 저장된 행을 알아야 가려져 여기서 보지 않는다(아래 kindFallbackProviderError). */
+export function validateKindPolicyPatch(
+  kind: string,
+  body: unknown,
+): { ok: true; kind: CallKindId; patch: KindPolicyPatch } | Rejected {
+  if (!isCallKindId(kind)) return reject(`알 수 없는 호출 종류: ${kind}`);
+  if (!plainObject(body)) return reject("잘못된 요청 본문");
+  const keyErr = unknownKeyError(body, KIND_PATCH_KEYS);
+  if (keyErr) return reject(keyErr);
+  const patch: KindPolicyPatch = {};
+  const bad = readBundles(body, patch);
+  if (bad) return bad;
+  if (Object.keys(patch).length === 0) return reject("갱신할 필드가 없습니다");
+  return { ok: true, kind, patch };
+}
+
+// ─── 저장 전 교차 검사 — 주와 같은 폴백 공급자는 저장하지 않는다(호출 종류 설계 §5 "검증 한 곳") ───────────────
+// 저장한 값끼리 견준다: 풀린 폴백 공급자는 해석(resolveCallPolicy)이 늘 주와 다른 쪽으로 고르므로 풀린 값끼리는 같아질 수 없다.
+// 견주는 것은 저장한 뒤의 행(patch를 얹은 모양)의 fallback_provider와, 그 행으로 푼 실효 주 공급자다.
+// 이 저장이 만든 겹침만 거부한다 — 저장 뒤에 다른 저장(전역 주 공급자를 바꿈 · 다른 행의 주)이 만든 겹침은 막지 않고 해석이 그 층을 건너뛴다.
+
+/** 폴백 공급자가 주와 같으면 거부 문장, 아니면 null(검사 결과 한 벌 — 종류와 잡이 같은 말을 한다). */
+function sameProviderError(primary: LlmProvider, fallbackProvider: string | null): string | null {
+  return fallbackProvider === primary ? `폴백 공급자가 주 공급자(${primary})와 같습니다 — 폴백은 주와 다른 공급자로 둡니다` : null;
+}
+
+/** patch가 주 공급자나 폴백 공급자를 건드리나. 건드리지 않는 저장(잡의 켜짐·상한·주기)은 겹침을 만들 수 없어 묻지 않는다 —
+ *  남아 있는 옛 겹침이 상관없는 칸의 저장을 막지 않게. 종류 칸의 유효한 patch는 늘 둘 중 하나를 건드린다(model·effort는 provider와 함께만 온다). */
+function touchesProvider(patch: KindPolicyPatch): boolean {
+  return patch.provider !== undefined || patch.fallbackProvider !== undefined;
+}
+
+/** 종류 칸 저장 전 검사 — 주 공급자는 (저장한 뒤의) 종류 행 → 그 종류의 집 잡 행 → 전역 순으로 푼다(resolveCallPolicy 한 벌). */
+export async function kindFallbackProviderError(db: Db, kind: CallKindId, patch: KindPolicyPatch): Promise<string | null> {
+  if (!touchesProvider(patch)) return null;
+  const llm = await loadLlmPolicy(db);
+  const job = (await loadJobPolicyRows(db))[CALL_KINDS[kind].home];
+  const existing = (await loadKindPolicyRows(db))[kind];
+  const after: KindPolicyRow = {
+    kindId: kind, provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null,
+    updatedAt: new Date(), ...existing, ...patch,
+  };
+  return sameProviderError(resolveCallPolicy(kind, { job, kind: after }, llm).primary.provider, after.fallbackProvider);
+}
+
+/** 잡 칸 저장 전 검사 — 주 공급자는 (저장한 뒤의) 잡 행 → 전역 순으로 푼다(resolveJobPolicy 한 벌). */
+export async function jobFallbackProviderError(db: Db, jobId: JobId, patch: JobPolicyPatch): Promise<string | null> {
+  if (!touchesProvider(patch)) return null;
+  const llm = await loadLlmPolicy(db);
+  const existing = (await loadJobPolicyRows(db))[jobId];
+  const after: JobPolicyRow = {
+    jobId, enabled: JOB_META[jobId].defaults.enabled, perHour: null, intervalDays: null,
+    provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null,
+    manualRequestedAt: null, updatedAt: new Date(), ...existing, ...patch,
+  };
+  return sameProviderError(resolveJobPolicy(JOB_META[jobId], after, llm).provider, after.fallbackProvider);
 }

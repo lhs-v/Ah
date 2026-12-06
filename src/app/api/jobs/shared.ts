@@ -17,3 +17,8 @@ export function isJobRunName(x: unknown): x is JobRunName {
 export function unknownJob(id: string): ApiFail {
   return { ok: false, status: 404, error: "not_found", message: `알 수 없는 잡: ${id}` };
 }
+
+/** 호출 종류 id 가드는 src/jobs/call-kind-ids.ts `isCallKindId` 한 벌이다(잡의 isJobId와 같은 역할). */
+export function unknownCallKind(kind: string): ApiFail {
+  return { ok: false, status: 404, error: "not_found", message: `알 수 없는 호출 종류: ${kind}` };
+}

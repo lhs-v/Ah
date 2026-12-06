@@ -1,18 +1,20 @@
 /**
- * 실행 구조 리뉴얼 T2 — 정책 두 표(llm_policy·job_policy)의 로더·저장·공급자 정지·수동 표지(PGlite)와
+ * 실행 구조 리뉴얼 T2 — 정책 세 표(llm_policy·job_policy·llm_kind_policy)의 로더·저장·공급자 정지·수동 표지(PGlite)와
  * 입력 검증 표(순수). 한 파일인 이유: 검증이 거르는 조합(provider 없는 model 등)과 로더의 상속 규칙이 같은
- * "덮어쓰기는 공급자 단위 묶음" 규약의 앞뒤다.
+ * "덮어쓰기는 공급자 단위 묶음" 규약의 앞뒤다(주 칸과 폴백 칸 · 잡과 종류가 한 검사를 지난다).
  */
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { jobPolicy, llmPolicy } from "@/db/schema";
+import { jobPolicy, llmKindPolicy, llmPolicy } from "@/db/schema";
+import { CALL_KIND_IDS } from "@/jobs/call-kind-ids";
 import { JOB_IDS } from "@/jobs/ids";
 import { JOB_META } from "@/jobs/registry-meta";
 import {
-  loadLlmPolicy, loadJobPolicies, loadJobPolicyRows, resolveJobPolicy, saveLlmPolicy, saveJobPolicy,
-  pauseProvider, resumeProvider, requestManual, clearManual,
-  validateLlmPolicyPatch, validateJobPolicyPatch, PROVIDER_PAUSE_UNKNOWN_RESET_MS,
+  loadLlmPolicy, loadJobPolicies, loadJobPolicyRows, loadKindPolicyRows, loadCallPolicies, resolveCallPolicy, resolveJobPolicy,
+  saveLlmPolicy, saveJobPolicy, saveKindPolicy, pauseProvider, resumeProvider, requestManual, clearManual,
+  validateLlmPolicyPatch, validateJobPolicyPatch, validateKindPolicyPatch, kindFallbackProviderError, jobFallbackProviderError,
+  PROVIDER_PAUSE_UNKNOWN_RESET_MS,
 } from "@/jobs/policy";
 
 /** 0051 백필은 note_run_policy 행이 있을 때만 두 표를 채운다(빈 DB는 0행) — 그래도 그 가정에 기대지 않는다. */
@@ -299,6 +301,31 @@ describe("validateJobPolicyPatch", () => {
       .toEqual({ ok: true, jobId: "curate", patch: { intervalDays: 3, provider: "claude", model: "sonnet", effort: null } });
   });
 
+  it("폴백 묶음 — 주 묶음과 같은 규칙(공급자 단위 · provider만 보내면 model·effort는 null로 함께 · null이면 셋 다 비운다)", () => {
+    expect(validateJobPolicyPatch("note", { fallbackProvider: "claude", fallbackModel: "opus", fallbackEffort: "high" }))
+      .toEqual({ ok: true, jobId: "note", patch: { fallbackProvider: "claude", fallbackModel: "opus", fallbackEffort: "high" } });
+    expect(validateJobPolicyPatch("note", { fallbackProvider: "codex" }))
+      .toEqual({ ok: true, jobId: "note", patch: { fallbackProvider: "codex", fallbackModel: null, fallbackEffort: null } });
+    expect(validateJobPolicyPatch("note", { fallbackProvider: null }))
+      .toEqual({ ok: true, jobId: "note", patch: { fallbackProvider: null, fallbackModel: null, fallbackEffort: null } });
+  });
+
+  it("주 묶음과 폴백 묶음은 따로 선다 — 한 본문에 같이 와도 섞이지 않고, 한쪽만 보내면 다른 쪽 칸은 patch에 없다", () => {
+    const both = { provider: "codex", model: "gpt-6.2-sol", effort: "low", fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: "medium" };
+    expect(validateJobPolicyPatch("note", both)).toEqual({ ok: true, jobId: "note", patch: both });
+    const onlyPrimary = validateJobPolicyPatch("note", { provider: "codex" });
+    expect(onlyPrimary.ok && Object.keys(onlyPrimary.patch).sort()).toEqual(["effort", "model", "provider"]);
+    const onlyFallback = validateJobPolicyPatch("note", { fallbackProvider: "claude", perHour: 3 });
+    expect(onlyFallback.ok && Object.keys(onlyFallback.patch).sort()).toEqual(["fallbackEffort", "fallbackModel", "fallbackProvider", "perHour"]);
+  });
+
+  it("폴백 묶음을 거부할 때는 폴백 칸 이름으로 말한다 — 주 칸이 틀린 줄로 읽히지 않게", () => {
+    const noProvider = validateJobPolicyPatch("note", { fallbackModel: "opus" });
+    expect(!noProvider.ok && noProvider.error).toContain("fallbackProvider");
+    const wrongVocab = validateJobPolicyPatch("note", { fallbackProvider: "codex", fallbackModel: "sonnet" });
+    expect(!wrongVocab.ok && wrongVocab.error).toContain("fallbackModel");
+  });
+
   const rejects: [string, string, unknown][] = [
     ["모르는 잡", "weekly", { enabled: true }],
     ["본문 null", "note", null],
@@ -320,6 +347,14 @@ describe("validateJobPolicyPatch", () => {
     ["공급자와 안 맞는 effort(claude에 minimal)", "note", { provider: "claude", effort: "minimal" }],
     ["어휘 밖 effort(codex에 minimal — 11-15 사라짐)", "note", { provider: "codex", effort: "minimal" }],
     ["provider 어휘 밖", "note", { provider: "ollama" }],
+    ["fallbackProvider 없이 fallbackModel", "note", { fallbackModel: "opus" }],
+    ["fallbackProvider 없이 fallbackEffort", "note", { fallbackEffort: "high" }],
+    ["주 provider가 있어도 fallbackModel은 fallbackProvider와 함께", "note", { provider: "codex", fallbackModel: "gpt-6.2-sol" }],
+    ["fallbackProvider null인데 fallbackModel", "note", { fallbackProvider: null, fallbackModel: "opus" }],
+    ["폴백 공급자와 안 맞는 model(codex에 sonnet)", "note", { fallbackProvider: "codex", fallbackModel: "sonnet" }],
+    ["폴백 공급자와 안 맞는 effort(codex에 minimal)", "note", { fallbackProvider: "codex", fallbackEffort: "minimal" }],
+    ["fallbackProvider 어휘 밖", "note", { fallbackProvider: "ollama" }],
+    ["공급자 안 쓰는 잡(수확)에 fallbackProvider", "cwc", { fallbackProvider: "claude" }],
     ["수동 표지는 실행 요청 경로로만", "note", { manualRequestedAt: "2026-09-23T00:00:00Z" }],
     ["구 정책 필드", "note", { limitPerRun: 3 }],
   ];
@@ -327,5 +362,185 @@ describe("validateJobPolicyPatch", () => {
     const r = validateJobPolicyPatch(jobId, body);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error.length).toBeGreaterThan(0);
+  });
+});
+
+describe("validateKindPolicyPatch", () => {
+  it("종류 칸 — 묶음 규칙", () => {
+    expect(validateKindPolicyPatch("note", { model: "gpt-6.2-sol" }).ok).toBe(false); // provider 없이 model
+    expect(validateKindPolicyPatch("note", { provider: "codex", model: "sonnet" }).ok).toBe(false); // 다른 공급자 어휘
+    expect(validateKindPolicyPatch("note", { fallbackProvider: "claude", fallbackModel: "opus", fallbackEffort: "high" }).ok).toBe(true);
+    expect(validateKindPolicyPatch("nope", {}).ok).toBe(false);
+  });
+
+  it("주 묶음 · 폴백 묶음 · 둘 다 — 잡 칸과 같은 모양의 patch(provider만 보내면 model·effort는 null로 함께, null이면 셋 다 비운다)", () => {
+    expect(validateKindPolicyPatch("suggest", { provider: "claude", model: "opus", effort: "high" }))
+      .toEqual({ ok: true, kind: "suggest", patch: { provider: "claude", model: "opus", effort: "high" } });
+    expect(validateKindPolicyPatch("suggest", { provider: "codex" }))
+      .toEqual({ ok: true, kind: "suggest", patch: { provider: "codex", model: null, effort: null } });
+    expect(validateKindPolicyPatch("suggest", { provider: null }))
+      .toEqual({ ok: true, kind: "suggest", patch: { provider: null, model: null, effort: null } });
+    expect(validateKindPolicyPatch("suggest", { fallbackProvider: "codex", fallbackModel: "gpt-6.2-sol" }))
+      .toEqual({ ok: true, kind: "suggest", patch: { fallbackProvider: "codex", fallbackModel: "gpt-6.2-sol", fallbackEffort: null } });
+    expect(validateKindPolicyPatch("suggest", { fallbackProvider: null }))
+      .toEqual({ ok: true, kind: "suggest", patch: { fallbackProvider: null, fallbackModel: null, fallbackEffort: null } });
+    const both = { provider: "codex", model: "gpt-6.2-sol", effort: "low", fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: "medium" };
+    expect(validateKindPolicyPatch("suggest", both)).toEqual({ ok: true, kind: "suggest", patch: both });
+  });
+
+  it("종류 열네 개를 모두 받는다 — 돌려주는 kind는 받은 id 그대로", () => {
+    for (const k of CALL_KIND_IDS) {
+      expect(validateKindPolicyPatch(k, { provider: "codex" }), k).toMatchObject({ ok: true, kind: k });
+    }
+  });
+
+  it("묶음 검사는 잡 칸과 한 벌이다 — 같은 본문이면 잡과 종류가 같은 판정 · 같은 patch · 같은 사유", () => {
+    const bodies: unknown[] = [
+      { provider: "codex", model: "sonnet" }, { model: "opus" }, { provider: null, effort: "high" }, { provider: "ollama" },
+      { fallbackProvider: "codex", fallbackEffort: "minimal" }, { fallbackModel: "opus" }, { fallbackProvider: "claude", fallbackModel: "opus" },
+      { provider: "claude", model: "opus", effort: "max", fallbackProvider: "codex" },
+    ];
+    for (const body of bodies) {
+      const job = validateJobPolicyPatch("note", body);
+      const kind = validateKindPolicyPatch("note", body);
+      expect(kind.ok, JSON.stringify(body)).toBe(job.ok);
+      if (job.ok && kind.ok) expect(kind.patch).toEqual(job.patch);
+      if (!job.ok && !kind.ok) expect(kind.error).toBe(job.error);
+    }
+  });
+
+  const rejects: [string, string, unknown][] = [
+    ["모르는 종류", "nope", { provider: "codex" }],
+    ["잡 id를 종류 자리에", "enrich", { provider: "codex" }],
+    ["본문 null", "note", null],
+    ["배열", "note", []],
+    ["빈 본문", "note", {}],
+    ["provider 없이 model", "note", { model: "gpt-6.2-sol" }],
+    ["provider 없이 effort", "note", { effort: "high" }],
+    ["provider null인데 model", "note", { provider: null, model: "sonnet" }],
+    ["공급자와 안 맞는 model(codex에 sonnet)", "note", { provider: "codex", model: "sonnet" }],
+    ["공급자와 안 맞는 effort(claude에 minimal)", "note", { provider: "claude", effort: "minimal" }],
+    ["provider 어휘 밖", "note", { provider: "ollama" }],
+    ["fallbackProvider 없이 fallbackModel", "note", { fallbackModel: "opus" }],
+    ["fallbackProvider 없이 fallbackEffort", "note", { fallbackEffort: "high" }],
+    ["fallbackProvider null인데 fallbackEffort", "note", { fallbackProvider: null, fallbackEffort: "high" }],
+    ["폴백 공급자와 안 맞는 model(codex에 sonnet)", "note", { fallbackProvider: "codex", fallbackModel: "sonnet" }],
+    ["폴백 공급자와 안 맞는 effort(claude에 minimal)", "note", { fallbackProvider: "claude", fallbackEffort: "minimal" }],
+    ["fallbackProvider 어휘 밖", "note", { fallbackProvider: "ollama" }],
+    ["잡 칸 enabled는 종류 칸이 아니다", "note", { enabled: false }],
+    ["잡 칸 perHour는 종류 칸이 아니다", "note", { perHour: 3 }],
+    ["수동 표지", "note", { manualRequestedAt: "2026-12-06T00:00:00Z" }],
+    ["정지 칸", "note", { pausedCodexUntil: null }],
+  ];
+  it.each(rejects)("거부: %s", (_, kind, body) => {
+    const r = validateKindPolicyPatch(kind, body);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.length).toBeGreaterThan(0);
+  });
+});
+
+describe("saveKindPolicy", () => {
+  it("행이 없으면 만들고, 있으면 준 묶음만 바꾼다 — 다른 묶음 · 다른 종류는 그대로", async () => {
+    const db = await createTestDb();
+    const a = await saveKindPolicy(db, "suggest", { provider: "claude", model: "opus", effort: "high" });
+    expect(a).toEqual({
+      kindId: "suggest", provider: "claude", model: "opus", effort: "high",
+      fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: a.updatedAt,
+    });
+    const b = await saveKindPolicy(db, "suggest", { fallbackProvider: "codex", fallbackModel: "gpt-6.2-sol", fallbackEffort: "low" });
+    expect(b).toMatchObject({
+      kindId: "suggest", provider: "claude", model: "opus", effort: "high",
+      fallbackProvider: "codex", fallbackModel: "gpt-6.2-sol", fallbackEffort: "low",
+    });
+    await saveKindPolicy(db, "note", { provider: "codex", model: null, effort: null });
+    expect(await db.select().from(llmKindPolicy)).toHaveLength(2);
+    const rows = await loadKindPolicyRows(db);
+    expect(rows.suggest).toEqual(b);
+    expect(rows.note).toMatchObject({ provider: "codex", model: null, fallbackProvider: null });
+  });
+
+  it("묶음을 비우면 칸만 비고 행은 남는다 — 행이 없는 것과 똑같이 풀린다(null = 칸 없음)", async () => {
+    const db = await createTestDb();
+    await saveKindPolicy(db, "note", { provider: "claude", model: "opus", effort: "high" });
+    await saveKindPolicy(db, "note", { provider: null, model: null, effort: null });
+    expect((await loadKindPolicyRows(db)).note).toMatchObject({ provider: null, model: null, effort: null });
+    const llm = await loadLlmPolicy(db);
+    expect((await loadCallPolicies(db, llm)).note).toEqual(resolveCallPolicy("note", {}, llm));
+  });
+
+  it("저장은 updatedAt을 옮긴다 — 같은 밀리초를 피해 2ms를 둔다", async () => {
+    const db = await createTestDb();
+    const a = await saveKindPolicy(db, "curate", { provider: "codex", model: null, effort: null });
+    await new Promise((r) => setTimeout(r, 2));
+    const b = await saveKindPolicy(db, "curate", { fallbackProvider: "claude", fallbackModel: null, fallbackEffort: null });
+    expect(b.updatedAt.getTime()).toBeGreaterThan(a.updatedAt.getTime());
+  });
+});
+
+describe("kindFallbackProviderError · jobFallbackProviderError — 저장한 폴백 공급자가 실효 주 공급자와 같으면 거부(설계 §5)", () => {
+  it("종류 — 주는 종류 칸 → 집 잡 칸 → 전역 순으로 푼다(운영 모양: 전역 codex)", async () => {
+    const db = await freshDb();
+    await saveLlmPolicy(db, { provider: "codex" });
+    expect(await kindFallbackProviderError(db, "note", { fallbackProvider: "codex" })).toEqual(expect.any(String));
+    expect(await kindFallbackProviderError(db, "note", { fallbackProvider: "claude" })).toBeNull();
+    // 집 잡 칸이 주를 정한다 — 연결 제안의 집은 연결 제안 잡이라 정리 노트 잡 칸은 닿지 않는다
+    await saveJobPolicy(db, "note", { provider: "claude", model: null, effort: null });
+    expect(await kindFallbackProviderError(db, "note", { fallbackProvider: "claude" })).toEqual(expect.any(String));
+    expect(await kindFallbackProviderError(db, "suggest", { fallbackProvider: "claude" })).toBeNull();
+    await saveJobPolicy(db, "suggest", { provider: "claude", model: null, effort: null });
+    expect(await kindFallbackProviderError(db, "suggest", { fallbackProvider: "claude" })).toEqual(expect.any(String));
+    expect(await kindFallbackProviderError(db, "suggest", { fallbackProvider: "codex" })).toBeNull();
+    // 종류 칸이 잡 칸보다 먼저다
+    await saveKindPolicy(db, "suggest", { provider: "codex", model: null, effort: null });
+    expect(await kindFallbackProviderError(db, "suggest", { fallbackProvider: "claude" })).toBeNull();
+    expect(await kindFallbackProviderError(db, "suggest", { fallbackProvider: "codex" })).toEqual(expect.any(String));
+  });
+
+  it("종류 — 같은 저장 안의 주 칸이 바뀐 주다 · 이미 저장된 폴백과도 견준다", async () => {
+    const db = await freshDb();
+    await saveLlmPolicy(db, { provider: "codex" });
+    await saveKindPolicy(db, "note", { fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: "medium" });
+    // 주를 claude로 바꾸면 저장돼 있던 claude 폴백과 같아진다
+    expect(await kindFallbackProviderError(db, "note", { provider: "claude", model: null, effort: null })).toEqual(expect.any(String));
+    // 폴백을 같이 바꾸면 괜찮다
+    expect(await kindFallbackProviderError(db, "note", {
+      provider: "claude", model: null, effort: null, fallbackProvider: "codex", fallbackModel: null, fallbackEffort: null,
+    })).toBeNull();
+    // 주를 지워 전역 codex로 돌아가면 claude 폴백과 다르다
+    expect(await kindFallbackProviderError(db, "note", { provider: null, model: null, effort: null })).toBeNull();
+  });
+
+  it("잡 — 주는 잡 칸 → 전역 순이고 '저장한 뒤' 모양으로 푼다", async () => {
+    const db = await freshDb();
+    await saveLlmPolicy(db, { provider: "codex" });
+    expect(await jobFallbackProviderError(db, "note", { fallbackProvider: "codex" })).toEqual(expect.any(String));
+    expect(await jobFallbackProviderError(db, "note", { fallbackProvider: "claude" })).toBeNull();
+    // 같은 저장에서 주를 잡 칸에 두면 그 주로 견준다
+    expect(await jobFallbackProviderError(db, "note", { provider: "claude", model: null, effort: null, fallbackProvider: "claude" })).toEqual(expect.any(String));
+    expect(await jobFallbackProviderError(db, "note", { provider: "claude", model: null, effort: null, fallbackProvider: "codex" })).toBeNull();
+    // 저장된 폴백과 새 주
+    await saveJobPolicy(db, "note", { fallbackProvider: "claude", fallbackModel: "opus", fallbackEffort: "high" });
+    expect(await jobFallbackProviderError(db, "note", { provider: "claude", model: null, effort: null })).toEqual(expect.any(String));
+    expect(await jobFallbackProviderError(db, "note", { provider: "codex", model: null, effort: null })).toBeNull();
+  });
+
+  it("공급자 칸을 건드리지 않는 저장은 묻지 않는다 — 저장 뒤 전역 주 공급자가 바뀌어 생긴 겹침이 다른 칸 저장을 막지 않는다", async () => {
+    const db = await freshDb();
+    await saveLlmPolicy(db, { provider: "codex" });
+    await saveJobPolicy(db, "note", { fallbackProvider: "claude", fallbackModel: null, fallbackEffort: null });
+    await saveLlmPolicy(db, { provider: "claude" }); // 이제 폴백 공급자 = 주 공급자(해석이 그 층을 건너뛴다)
+    expect(await jobFallbackProviderError(db, "note", { enabled: false })).toBeNull();
+    expect(await jobFallbackProviderError(db, "note", { perHour: 3 })).toBeNull();
+    expect(await jobFallbackProviderError(db, "note", { fallbackProvider: "claude", fallbackModel: null, fallbackEffort: null })).toEqual(expect.any(String));
+    expect(await jobFallbackProviderError(db, "note", { fallbackProvider: null, fallbackModel: null, fallbackEffort: null })).toBeNull();
+  });
+
+  it("폴백 공급자가 비어 있으면 늘 통과한다 · 거절 문장은 같은 공급자의 이름을 말한다", async () => {
+    const db = await freshDb();
+    await saveLlmPolicy(db, { provider: "codex" });
+    expect(await kindFallbackProviderError(db, "note", { provider: "codex", model: null, effort: null })).toBeNull();
+    expect(await jobFallbackProviderError(db, "note", { provider: "codex", model: null, effort: null })).toBeNull();
+    expect(await kindFallbackProviderError(db, "note", { fallbackProvider: "codex" })).toContain("codex");
+    expect(await jobFallbackProviderError(db, "note", { fallbackProvider: "codex" })).toContain("codex");
   });
 });
