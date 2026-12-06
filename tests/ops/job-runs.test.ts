@@ -153,10 +153,54 @@ describe("formatRunError — 실행 실패의 종료 정보(B1)", () => {
   });
 
   it("stderr 없음 + exit 1 — stdout 꼬리를 싣는다(무엇이 찍혔는지가 유일한 단서)", () => {
-    const s = formatRunError(execError({ status: 1, stdout: `${"배너 ".repeat(200)}\n{"type":"error","message":"auth expired"}\n` }));
+    const s = formatRunError(execError({ status: 1, stdout: `${"배너 ".repeat(200)}\nauth expired\n` }));
     expect(s.startsWith("Command failed: codex.exe · exit 1 · stdout: …")).toBe(true);
-    expect(s.endsWith('{"type":"error","message":"auth expired"}')).toBe(true);
+    expect(s.endsWith("auth expired")).toBe(true);
     expect(s.length).toBeLessThanOrEqual(300);
+  });
+
+  // 호출 종류 설계 §8 — codex는 `--json`으로 불러 실패를 stdout 사건 줄로 말한다. 사유는 error · turn.failed 사건의 글이다: stderr 배너나 JSON 꼬리가 사유 자리에 서면
+  // 단위 오류 · 실행 이력에 `{"type":"turn.failed",…}` 조각이 실리거나 진짜 사유가 잘려 나간다.
+  describe("stdout이 codex 사건 줄일 때 — 오류 사건의 글이 사유다", () => {
+    const ev = (type: string, rest: Record<string, unknown> = {}) => JSON.stringify({ type, ...rest });
+    const failed = (message: string) => [
+      ev("thread.started", { thread_id: "t" }), ev("turn.started"), ev("item.completed", { item: { id: "m", type: "agent_message", text: "답 일부" } }),
+      ev("error", { message }), ev("turn.failed", { error: { message } }),
+    ].join("\n");
+
+    it("stderr 없음 — turn.failed 사건의 글을 싣는다(JSON 꼬리가 아니라) · error와 turn.failed가 되풀이한 같은 글은 한 번만", () => {
+      const s = formatRunError(execError({ status: 1, stdout: failed("stream disconnected before completion") }));
+      expect(s).toBe("Command failed: codex.exe · exit 1 — stream disconnected before completion");
+      expect(s).not.toContain('{"type"');
+    });
+
+    it("사건의 글이 stderr보다 먼저다 — stderr에 배너만 있어도 사유는 사건의 글(배너는 사유가 아니다)", () => {
+      const s = formatRunError(execError({ status: 1, stdout: ev("turn.failed", { error: { message: "You've hit your usage limit" } }) }, "Reading prompt from stdin...\nWARNING: banner"));
+      expect(s).toBe("Command failed: codex.exe · exit 1 — You've hit your usage limit");
+      expect(s).not.toContain("banner");
+    });
+
+    it("오류 사건이 서로 다르면 차례대로 · 한 줄로 잇는다 · 300자 상한 안에서 뒤쪽(마지막 사유)이 남는다", () => {
+      const two = formatRunError(execError({ status: 1, stdout: [ev("error", { message: "Reconnecting... 1/5" }), ev("turn.failed", { error: { message: "quota exceeded" } })].join("\n") }));
+      expect(two).toBe("Command failed: codex.exe · exit 1 — Reconnecting... 1/5 | quota exceeded");
+      const long = formatRunError(execError({ status: 1, stdout: ev("error", { message: `${"앞 사유 ".repeat(100)}마지막 사유` }) }));
+      expect(long.length).toBeLessThanOrEqual(300);
+      expect(long.endsWith("마지막 사유")).toBe(true);
+    });
+
+    it("오류 사건이 없으면 종전대로 — stderr가 있으면 stderr · 없으면 stdout 꼬리(답만 있는 사건 줄도 꼬리)", () => {
+      const noError = [ev("thread.started", { thread_id: "t" }), ev("item.completed", { item: { id: "m", type: "agent_message", text: "답 일부" } })].join("\n");
+      expect(formatRunError(execError({ status: 1, stdout: noError }, "Error: unexpected argument '--foo'\n"))).toBe("Command failed: codex.exe · exit 1 — Error: unexpected argument '--foo'");
+      const tail = formatRunError(execError({ status: 1, stdout: noError }));
+      expect(tail.startsWith("Command failed: codex.exe · exit 1 · stdout: ")).toBe(true);
+      expect(tail).toContain("agent_message");
+    });
+
+    it("사건 줄이 아닌 JSON(claude 오류 봉투)은 오류 글로 읽지 않는다 — 종전 그대로 stdout 꼬리", () => {
+      const envelope = JSON.stringify({ type: "result", is_error: true, result: "boom" });
+      const s = formatRunError(execError({ status: 1, stdout: envelope }));
+      expect(s).toBe(`Command failed: codex.exe · exit 1 · stdout: ${envelope}`);
+    });
   });
 
   it("killed + signal — 시간 초과·강제 종료는 신호로 말한다 · 출력이 없으면 머리만", () => {

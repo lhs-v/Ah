@@ -84,7 +84,7 @@ export function execPlan(file: string, args: readonly string[], isWin: boolean):
  *  먼저 해 한 문자열로 넘긴다(execPlan — args를 넘기면 DEP0190 경고).
  *  env: 공급자 모듈이 CODEX_HOME만 돌려준다 — **머지**다(치환하면 PATH·인증 환경이 통째로 날아간다).
  *  응답 읽기(조립이 via로 말해준다 — 호출 종류 설계 §8):
- *   · claude(`stdout`) = stdout의 봉투 하나에서 본문 · 사용량 · 답한 모델 id를 읽는다(parseClaudeUsage).
+ *   · claude(`stdout`) = stdout의 봉투 하나에서 본문 · 사용량(modelUsage 전체의 합) · 답한 모델 id를 읽는다(parseClaudeUsage).
  *   · codex(`file-with-events`) = **답은 늘 `-o` 파일**이다 — stdout은 `--json` 사건 줄이라 답이 아니다. 파일이 비었을 때만(버전에 따라 한쪽만 찬다) 사건 줄의 마지막 agent_message를 답으로 쓴다.
  *     사용량 · 웹 검색 수는 사건 줄에서 센다(parseCodexEvents · codex는 답한 모델 id를 안 준다).
  *  사용량을 못 읽으면 usage null이다(0을 지어내지 않는다) — 답은 그대로 받는다.

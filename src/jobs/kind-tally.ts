@@ -17,15 +17,16 @@
  *     unitsFailed와 따로 센다 — 검증 · 절 보강 · 첫 쪽 읽기 · 큐레이션 · 추천은 못 읽은 답이 단위를 실패로 만들지 않아(판정 없음) unreadable만 서고,
  *     정리 노트 · 연결 제안은 못 읽은 답이 단위를 실패로 만들어 둘 다 선다.
  *   · 사용량(호출 종류 설계 §8 — 토큰과 도구 사용 수만 센다. **값(달러)은 계산하지 않는다**: 사용자 2026-12-06 "상대적 사용 차이만 알면 필요할 때 따로 계산 가능하니"). 낱말 하나는 뜻 하나다 —
- *     두 CLI가 세는 법이 달라도(codex의 input_tokens는 캐시 읽기를 품고 claude의 input_tokens는 품지 않는다) 아래 뜻으로 옮겨(jobs/call-usage.ts) 같은 칸에 더한다:
- *       tokens.input = 모델이 읽은 입력 토큰 **전부** — 캐시에서 읽은 것 · 캐시에 쓴 것을 포함한다(codex input_tokens · claude input_tokens + cache_read_input_tokens + cache_creation_input_tokens).
- *       tokens.cached = input 가운데 캐시에서 읽은 것(codex cached_input_tokens · claude cache_read_input_tokens) · tokens.cacheWrite = input 가운데 캐시에 쓴 것(claude cache_creation_input_tokens · codex는 안 내서 0).
- *       tokens.output = 모델이 낸 출력 토큰 — 추론 · 생각을 품는다(codex output_tokens · claude output_tokens) · tokens.reasoning = output 가운데 추론 토큰(codex reasoning_output_tokens · claude는 따로 안 내서 0).
- *       toolUses.webSearch = 웹 검색 수(codex의 끝난 web_search 항목 · claude server_tool_use.web_search_requests).
+ *     두 CLI가 세는 법이 달라도(codex의 input_tokens는 캐시 읽기를 품고 claude의 inputTokens는 품지 않는다) 아래 뜻으로 옮겨(jobs/call-usage.ts) 같은 칸에 더한다.
+ *     claude는 봉투의 modelUsage **모델마다의 칸을 전부 더한다** — 맨 위 usage는 주 모델만 싣고 웹 검색은 다른 모델(haiku)의 하위 호출이라 modelUsage에만 잡힌다(2026-12-06 실측):
+ *       tokens.input = 모델이 읽은 입력 토큰 **전부** — 캐시에서 읽은 것 · 캐시에 쓴 것을 포함한다(codex input_tokens · claude 모델마다 inputTokens + cacheReadInputTokens + cacheCreationInputTokens).
+ *       tokens.cached = input 가운데 캐시에서 읽은 것(codex cached_input_tokens · claude cacheReadInputTokens) · tokens.cacheWrite = input 가운데 캐시에 쓴 것(claude cacheCreationInputTokens · codex는 안 내서 0).
+ *       tokens.output = 모델이 낸 출력 토큰 — 추론 · 생각을 품는다(codex output_tokens · claude outputTokens) · tokens.reasoning = output 가운데 추론 토큰(codex reasoning_output_tokens · claude thinkingTokens).
+ *       toolUses.webSearch = 웹 검색 수(codex의 끝난 web_search 항목 · claude webSearchRequests).
  *     untracked = 답은 왔지만 CLI가 사용량을 내지 않은 호출 수(옛 CLI · 사건 줄이 깨짐) — 그 호출의 사용량은 0으로 지어내 더하지 않는다(tokens · toolUses는 그대로). 그래서 tokens · toolUses는 calls − untracked번의 합이다
  *     (한 호출당 평균은 그 수로 나눈다). 기록이 없다는 것이 "토큰 0"으로 읽히면 안 된다.
- *     answeredIds = CLI가 알려 준 **실제로 답한 모델 id**별 호출 수(claude 봉투 modelUsage에서 출력이 가장 큰 키 — 별칭 sonnet · opus가 가리키는 모델이 옮겨 갔는지 보는 재료). byModel(요청한 칸)과 따로 센다.
- *     id를 안 준 호출(codex 전부 · 옛 claude)은 세지 않아 합 ≤ calls다.
+ *     answeredIds = CLI가 알려 준 **실제로 답한 모델 id**별 호출 수(claude 봉투 modelUsage에서 입력 · 출력 토큰 수가 맨 위 usage와 같은 키 = 주 모델 — 하위 호출 모델(haiku)이 아니라 별칭 sonnet · opus가
+ *     가리키는 모델이 옮겨 갔는지 보는 재료). byModel(요청한 칸)과 따로 센다. id를 안 준 호출(codex 전부 · 주 모델을 못 가린 claude)은 세지 않아 합 ≤ calls다.
  *     사용량 칸은 이 기록이 들어간 뒤에 생겼다 — 그 전에 쓴 행에는 칸이 없고 0으로 읽힌다(untracked도 0: 못 센 호출이라고 지어내지 않는다).
  *
  * ⚠ "use client" 화면과 서버 로더가 함께 읽는다 — drizzle · @/db 값 import 금지(tests/jobs/registry-meta.test.ts "클라 번들 규율"). 값 import는 import가 0개인 call-kind-ids.ts뿐이다.

@@ -3,13 +3,24 @@
  * 실측한 사건 줄 · 봉투 모양을 문자열로 만들어 넘긴다(구독 한도를 쓰지 않는다).
  *
  * 핀하는 것:
- *   ① 낱말 하나는 뜻 하나 — 공급자가 달라도 input = 모델이 읽은 입력 전부(캐시 읽기 · 쓰기 포함), cached · cacheWrite는 그 부분, output은 추론 · 생각을 품고 reasoning은 그 부분이다
+ *   ① 낱말 하나는 뜻 하나 — 칸의 뜻은 공급자가 달라도 같다(정본은 kind-tally.ts 머리 — 여기는 두 CLI의 칸이 그 뜻으로 옮겨졌는지를 수로 핀한다)
  *   ② 못 읽은 것은 null — 0을 지어내지 않는다(사용량 칸이 없거나 이름이 바뀐 CLI · 끝나지 않은 턴)
- *   ③ codex 사건 줄: 턴이 여럿이면 합하고 · 웹 검색은 끝난 항목만 세고 · 깨진 줄은 건너뛰고 · 마지막 agent_message와 오류 글(error · turn.failed)을 따로 낸다
- *   ④ claude 봉투: 봉투일 때만 읽고 · 답한 모델은 출력이 가장 큰 키(곁에서 도는 작은 모델이 이기지 않는다)
+ *   ③ codex 사건 줄: 턴이 여럿이면 합하고 · 웹 검색은 끝난 항목만 세고 · 깨진 줄은 건너뛰고 · 마지막 agent_message와 오류 글(error · turn.failed — 같은 글은 한 번만)을 따로 낸다
+ *   ④ claude 봉투: 봉투일 때만 읽고 · 토큰 · 웹 검색은 modelUsage의 모든 모델 칸을 더한다(맨 위 usage는 주 모델만 싣고 웹 검색은 다른 모델의 하위 호출이라 modelUsage에만 잡힌다 — 2026-12-06 실측)
+ *      · 답한 모델은 modelUsage에서 입력 · 출력 수가 맨 위 usage와 같은 유일한 키(주 모델 — 하위 호출 모델의 출력이 더 커도 그가 이기지 않는다)
  */
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it, expect } from "vitest";
 import { parseClaudeUsage, parseCodexEvents } from "@/jobs/call-usage";
+
+/** 2026-12-06 실측 봉투 — 운영 인자 그대로(--model sonnet --effort low --tools WebSearch --allowedTools WebSearch) 한 번 부른 claude의 봉투 칸(tests/fixtures/claude/websearch-envelope-2026-12-06.json).
+ *  맨 위 usage = 주 모델(sonnet)만(입력 4 · 캐시 읽기 7040 · 캐시 쓰기 5423 · 출력 131 · 웹 검색 0). 웹 검색은 하위 호출 모델(haiku: 입력 11646 · 출력 470 · 생각 177 · 웹 검색 1)이 해서 modelUsage에만 있다. */
+const PROBE = JSON.parse(fs.readFileSync(path.join(process.cwd(), "tests/fixtures/claude/websearch-envelope-2026-12-06.json"), "utf8")) as Record<string, any>;
+/** 봉투의 modelUsage만 바꾼 봉투 — 맨 위 usage는 실측 그대로(주 모델 입력 4 · 출력 131). */
+const withModels = (modelUsage: unknown, over: Record<string, unknown> = {}) => JSON.stringify({ ...PROBE, modelUsage, ...over });
+const SONNET = PROBE.modelUsage["claude-sonnet-5-5"];
+const HAIKU = PROBE.modelUsage["claude-haiku-5-5"];
 
 const ev = (type: string, rest: Record<string, unknown> = {}) => JSON.stringify({ type, ...rest });
 const turn = (u: Record<string, number>) => ev("turn.completed", { usage: u });
@@ -81,51 +92,107 @@ describe("parseCodexEvents — 답 글 · 오류 글", () => {
     expect(parseCodexEvents(out).errors).toEqual(["You've hit your usage limit", "usage limit reached"]);
     expect(parseCodexEvents(message("답")).errors).toEqual([]);
   });
+
+  // codex는 치명적 오류를 error 사건으로 알리고 이어서 turn.failed 사건에 같은 글을 되풀이한다 — 실패 사유 한 줄(llm-call · ops/job-runs)이 같은 글을 두 번 싣지 않게 한 번만 낸다(처음 나온 차례 그대로).
+  it("같은 오류 글은 한 번만 — error와 turn.failed가 되풀이해도 · 차례는 처음 나온 대로", () => {
+    const out = [
+      ev("error", { message: "stream disconnected" }), ev("error", { message: "quota" }),
+      ev("turn.failed", { error: { message: "stream disconnected" } }), ev("turn.failed", { error: { message: "  quota  " } }),
+    ].join("\n");
+    expect(parseCodexEvents(out).errors).toEqual(["stream disconnected", "quota"]);
+  });
 });
 
+// claude 봉투(호출 종류 설계 §8) — 토큰 · 웹 검색의 출처는 맨 위 usage가 아니라 modelUsage의 **모든 모델 칸의 합**이다(2026-12-06 실측 봉투 PROBE가 근거):
+// 맨 위 usage는 주 모델만 싣고 웹 검색 수가 0이다. 웹 검색은 다른 모델(haiku)의 하위 호출이라 modelUsage에만 잡힌다.
 describe("parseClaudeUsage", () => {
-  it("봉투 — 입력은 캐시 읽기 · 쓰기까지 더한 전부, cached · cacheWrite는 그 부분이다 · 답한 모델 id는 출력이 가장 큰 키", () => {
-    const r = parseClaudeUsage(JSON.stringify({ result: "x", usage: { input_tokens: 9, cache_read_input_tokens: 1, cache_creation_input_tokens: 2, output_tokens: 3, server_tool_use: { web_search_requests: 2 } },
-      modelUsage: { "claude-sonnet-5-5": { outputTokens: 900 }, "claude-haiku-5-5": { outputTokens: 20 } } }));
-    expect(r).toEqual({ usage: { input: 12, cached: 1, cacheWrite: 2, output: 3, reasoning: 0, webSearch: 2 }, answeredId: "claude-sonnet-5-5" });
+  it("2026-12-06 실측 봉투(웹 검색 한 번) — modelUsage 전체를 더한다: 웹 검색 1 · 입력 4+7040+5423+11646 · 출력 131+470 · 생각 177", () => {
+    const r = parseClaudeUsage(JSON.stringify(PROBE));
+    expect(r.usage).toEqual({
+      input: 4 + 7040 + 5423 + 11646, // 주 모델(sonnet: 입력 4 · 캐시 읽기 7040 · 캐시 쓰기 5423) + 하위 호출 모델(haiku: 입력 11646)
+      cached: 7040, cacheWrite: 5423,
+      output: 131 + 470, reasoning: 177, // 생각 토큰은 haiku의 것(출력의 일부)
+      webSearch: 1, // 맨 위 server_tool_use.web_search_requests는 0 — haiku 하위 호출의 1이 modelUsage에만 있다
+    });
+    expect(r.answeredId).toBe("claude-sonnet-5-5"); // haiku의 출력(470)이 sonnet(131)보다 커도 답한 모델은 주 모델이다
   });
 
-  it("답한 모델 — 키가 하나면 그것 · 출력 수로 못 가르면 null(어느 쪽인지 지어내지 않는다) · modelUsage가 없어도 사용량은 읽는다", () => {
-    const usage = { input_tokens: 1, output_tokens: 1 };
-    expect(parseClaudeUsage(JSON.stringify({ result: "x", usage, modelUsage: { "claude-opus-5-5": {} } })).answeredId).toBe("claude-opus-5-5");
-    expect(parseClaudeUsage(JSON.stringify({ result: "x", usage, modelUsage: { a: {}, b: { outputTokens: "7" } } })).answeredId).toBeNull();
-    expect(parseClaudeUsage(JSON.stringify({ result: "x", usage, modelUsage: { a: { outputTokens: 5 }, b: {} } })).answeredId).toBe("a");
-    expect(parseClaudeUsage(JSON.stringify({ result: "x", usage, modelUsage: {} })).answeredId).toBeNull();
-    for (const modelUsage of [undefined, null, "x", [], 7]) {
-      const r = parseClaudeUsage(JSON.stringify({ result: "x", usage, modelUsage }));
-      expect(r.answeredId, String(modelUsage)).toBeNull();
-      expect(r.usage, String(modelUsage)).toMatchObject({ input: 1, output: 1 });
+  it("맨 위 usage는 토큰의 출처가 아니다 — 실측 봉투에서 맨 위 usage의 웹 검색 수는 0이고 그 값을 읽지 않는다", () => {
+    expect(PROBE.usage.server_tool_use.web_search_requests).toBe(0);
+    expect(parseClaudeUsage(JSON.stringify(PROBE)).usage?.webSearch).toBe(1);
+    // 맨 위 usage의 수를 바꿔도 사용량은 그대로(주 모델 식별에만 쓴다)
+    const noise = { ...PROBE.usage, cache_read_input_tokens: 1, cache_creation_input_tokens: 2, server_tool_use: { web_search_requests: 9 } };
+    expect(parseClaudeUsage(withModels(PROBE.modelUsage, { usage: noise })).usage).toEqual(parseClaudeUsage(JSON.stringify(PROBE)).usage);
+  });
+
+  it("modelUsage가 없으면 사용량 null — 맨 위 usage가 있어도 지어내지 않는다(기록 없음 · 답한 모델도 null)", () => {
+    const none = { usage: null, answeredId: null };
+    const { modelUsage: _models, ...noModels } = PROBE;
+    expect(parseClaudeUsage(JSON.stringify(noModels))).toEqual(none);
+    for (const modelUsage of [null, "x", [], 7, {}]) expect(parseClaudeUsage(withModels(modelUsage)), JSON.stringify(modelUsage)).toEqual(none);
+    expect(parseClaudeUsage(JSON.stringify({ result: "x" }))).toEqual(none);
+    expect(parseClaudeUsage(JSON.stringify({ result: "x", usage: { input_tokens: 9, output_tokens: 3 } }))).toEqual(none);
+  });
+
+  it("웹 검색이 없는 호출(주 모델 하나) — 맨 위 usage와 같은 수가 나오고 웹 검색은 0 · 생각은 0이다", () => {
+    expect(parseClaudeUsage(withModels({ "claude-sonnet-5-5": SONNET }))).toEqual({
+      usage: { input: 4 + 7040 + 5423, cached: 7040, cacheWrite: 5423, output: 131, reasoning: 0, webSearch: 0 },
+      answeredId: "claude-sonnet-5-5",
+    });
+  });
+
+  it("모델 칸이 입력 · 출력 토큰을 못 읽으면 건너뛴다 — 읽은 칸만 더하고 읽은 칸이 하나도 없으면 null", () => {
+    const top = { input_tokens: 1, output_tokens: 1 };
+    const mu = (m: unknown) => JSON.stringify({ result: "x", usage: top, modelUsage: m });
+    expect(parseClaudeUsage(mu({ a: { inputTokens: 1, outputTokens: 1 }, b: { inputTokens: "7", outputTokens: 2 }, c: null, d: [], e: { outputTokens: 4 } })).usage)
+      .toEqual({ input: 1, cached: 0, cacheWrite: 0, output: 1, reasoning: 0, webSearch: 0 });
+    for (const bad of [{ a: {} }, { a: { inputTokens: 5 } }, { a: { outputTokens: 5 } }, { a: { inputTokens: -1, outputTokens: 2 } }, { a: "x", b: null }]) {
+      expect(parseClaudeUsage(mu(bad)).usage, JSON.stringify(bad)).toBeNull();
     }
   });
 
-  it("사용량이 없으면 null — 0을 지어내지 않는다(봉투에 usage가 없거나 · 입력 · 출력 칸이 없거나 수가 아니다)", () => {
-    expect(parseClaudeUsage(JSON.stringify({ result: "x" })).usage).toBeNull();
-    expect(parseClaudeUsage(JSON.stringify({ result: "x", usage: {} })).usage).toBeNull();
-    expect(parseClaudeUsage(JSON.stringify({ result: "x", usage: { input_tokens: 5 } })).usage).toBeNull();
-    expect(parseClaudeUsage(JSON.stringify({ result: "x", usage: { input_tokens: "5", output_tokens: 1 } })).usage).toBeNull();
-    expect(parseClaudeUsage(JSON.stringify({ result: "x", usage: [1, 2] })).usage).toBeNull();
-    expect(parseClaudeUsage(JSON.stringify({ result: "x", usage: null })).usage).toBeNull();
-  });
-
-  it("캐시 칸 · 도구 칸이 없으면 0이다 — 그 칸을 안 쓴 호출이다(입력 · 출력은 있다)", () => {
-    expect(parseClaudeUsage(JSON.stringify({ result: "x", usage: { input_tokens: 7, output_tokens: 2 } })).usage)
+  it("캐시 · 생각 · 웹 검색 칸이 없으면 0이다 — 그 칸을 안 쓴 모델이다(입력 · 출력은 있다)", () => {
+    expect(parseClaudeUsage(JSON.stringify({ result: "x", modelUsage: { a: { inputTokens: 7, outputTokens: 2 } } })).usage)
       .toEqual({ input: 7, cached: 0, cacheWrite: 0, output: 2, reasoning: 0, webSearch: 0 });
-    expect(parseClaudeUsage(JSON.stringify({ result: "x", usage: { input_tokens: 7, output_tokens: 2, server_tool_use: { web_fetch_requests: 3 } } })).usage)
-      .toMatchObject({ webSearch: 0 });
+    expect(parseClaudeUsage(JSON.stringify({ result: "x", modelUsage: { a: { inputTokens: 7, outputTokens: 2, thinkingTokens: "3", webSearchRequests: null, cacheReadInputTokens: -4 } } })).usage)
+      .toEqual({ input: 7, cached: 0, cacheWrite: 0, output: 2, reasoning: 0, webSearch: 0 });
   });
 
-  it("봉투가 아니면 읽지 않는다 — JSON이 아니거나 · 객체가 아니거나 · 봉투 키가 없는 객체(답 JSON에 usage 키가 있어도)", () => {
+  it("답한 모델 — 입력 · 출력 수가 맨 위 usage와 같은 유일한 키(주 모델)다 · 키 순서와 무관", () => {
+    expect(parseClaudeUsage(withModels({ "claude-haiku-5-5": HAIKU, "claude-sonnet-5-5": SONNET })).answeredId).toBe("claude-sonnet-5-5");
+    expect(parseClaudeUsage(withModels({ "claude-sonnet-5-5": SONNET, "claude-haiku-5-5": HAIKU })).answeredId).toBe("claude-sonnet-5-5");
+    // 별칭이 다른 모델로 옮겨 가도 키만 바뀐다 — 수가 맞는 키가 답한 모델이다
+    expect(parseClaudeUsage(withModels({ "claude-sonnet-5-6": SONNET, "claude-haiku-5-5": HAIKU })).answeredId).toBe("claude-sonnet-5-6");
+  });
+
+  it("답한 모델 — 수가 맞는 키가 없거나 둘 이상이면 null(어느 쪽인지 지어내지 않는다) · 맨 위 usage의 수를 못 읽어도 null · 사용량은 그대로 읽는다", () => {
+    const both = parseClaudeUsage(withModels({ a: SONNET, b: SONNET }));
+    expect(both.answeredId).toBeNull();
+    expect(both.usage).toMatchObject({ output: 262 });
+    expect(parseClaudeUsage(withModels({ "claude-haiku-5-5": HAIKU })).answeredId).toBeNull(); // 하위 호출 모델뿐 — 주 모델 칸이 없다
+    expect(parseClaudeUsage(withModels(PROBE.modelUsage, { usage: { ...PROBE.usage, input_tokens: 5 } })).answeredId).toBeNull(); // 입력만 달라도 같은 모델이 아니다
+    expect(parseClaudeUsage(withModels(PROBE.modelUsage, { usage: { ...PROBE.usage, output_tokens: 130 } })).answeredId).toBeNull();
+    for (const usage of [undefined, null, {}, { input_tokens: 4 }, { input_tokens: "4", output_tokens: "131" }, [4, 131]]) {
+      const r = parseClaudeUsage(withModels(PROBE.modelUsage, { usage }));
+      expect(r.answeredId, JSON.stringify(usage)).toBeNull();
+      expect(r.usage, JSON.stringify(usage)).toMatchObject({ webSearch: 1, output: 601 });
+    }
+  });
+
+  it("값(달러)은 읽지 않는다 — 봉투에 costUSD가 있어도 사용량은 정해진 여섯 칸뿐이다", () => {
+    expect(SONNET.costUSD).toBeGreaterThan(0); // 실측 봉투에는 모델마다 비용 칸이 실려 온다
+    const r = parseClaudeUsage(JSON.stringify(PROBE));
+    expect(Object.keys(r.usage!).sort()).toEqual(["cacheWrite", "cached", "input", "output", "reasoning", "webSearch"]);
+    expect(JSON.stringify(r)).not.toMatch(/cost/i);
+  });
+
+  it("봉투가 아니면 읽지 않는다 — JSON이 아니거나 · 객체가 아니거나 · 봉투 키가 없는 객체(답 JSON에 usage · modelUsage 키가 있어도)", () => {
     const none = { usage: null, answeredId: null };
     expect(parseClaudeUsage("## 노트\n본문")).toEqual(none);
     expect(parseClaudeUsage("")).toEqual(none);
     expect(parseClaudeUsage("[1,2]")).toEqual(none);
-    expect(parseClaudeUsage(JSON.stringify({ sections: { usage: "서재 요약" }, usage: { input_tokens: 5, output_tokens: 5 } }))).toEqual(none);
+    expect(parseClaudeUsage(JSON.stringify({ sections: { usage: "서재 요약" }, usage: { input_tokens: 5, output_tokens: 5 }, modelUsage: { a: { inputTokens: 5, outputTokens: 5 } } }))).toEqual(none);
     // 봉투 키가 하나라도 있으면 봉투다(is_error만 온 회차도 — 사용량은 있을 수 있다)
-    expect(parseClaudeUsage(JSON.stringify({ is_error: false, usage: { input_tokens: 5, output_tokens: 5 } })).usage).toMatchObject({ input: 5, output: 5 });
+    expect(parseClaudeUsage(JSON.stringify({ is_error: false, modelUsage: { a: { inputTokens: 5, outputTokens: 5 } } })).usage).toMatchObject({ input: 5, output: 5 });
   });
 });

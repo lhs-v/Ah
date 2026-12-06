@@ -33,8 +33,8 @@ export function buildClaudeArgs(
   // 어떤 회차는 안 와서 파서가 두 형식을 영원히 견뎌야 한다. 봉투를 늘 받고 unwrapClaudeJson이
   // 한 겹 벗긴다 — 그 대가로 `is_error`·`api_error_status`를 읽을 수 있고, 한도(429)가 "Command
   // failed: claude.cmd -p" 한 줄로 뭉개지지 않는다(08-06 실패 18건이 정확히 그 상태였다).
-  // 같은 봉투가 호출의 사용량(`usage` — 토큰 · 웹 검색 수)과 실제로 답한 모델 id(`modelUsage`)도 싣는다 — 별도 플래그 없이
-  // parseClaudeUsage(jobs/call-usage.ts — 호출 종류 설계 §8)가 읽는다.
+  // 같은 봉투의 `modelUsage`(모델마다의 토큰 · 웹 검색 수)가 호출의 사용량과 실제로 답한 모델 id를 싣는다 — 별도 플래그 없이
+  // parseClaudeUsage(jobs/call-usage.ts — 호출 종류 설계 §8)가 읽는다. 맨 위 `usage`는 주 모델만 싣는다(웹 검색은 다른 모델의 하위 호출이라 modelUsage에만 잡힌다 — 2026-12-06 실측).
   const args: string[] = ["-p", "--output-format", "json", ...JOB_LEAN_FLAGS];
   if (opts?.settingsFile) args.push("--settings", opts.settingsFile);
   if (model) args.push("--model", model);

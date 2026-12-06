@@ -153,23 +153,27 @@ describe.skipIf(process.platform === "win32")("execCommand(codex) — 답은 -o 
 });
 
 describe.skipIf(process.platform === "win32")("execCommand(claude) — 본문 · 사용량 · 답한 모델은 봉투 하나에서", () => {
-  const usage = { input_tokens: 9, cache_read_input_tokens: 1, cache_creation_input_tokens: 2, output_tokens: 3, server_tool_use: { web_search_requests: 2 } };
-  const modelUsage = { "claude-sonnet-5-5": { outputTokens: 900 }, "claude-haiku-5-5": { outputTokens: 20 } };
+  // 2026-12-06 실측 봉투(tests/fixtures/claude/websearch-envelope-2026-12-06.json — 운영 인자 그대로 한 번 부른 claude): 맨 위 usage는 주 모델(sonnet)만 싣고 웹 검색 수가 0이다.
+  // 웹 검색은 하위 호출 모델(haiku)이 해서 modelUsage에만 잡힌다 — 그래서 사용량은 modelUsage 전체의 합이다(call-usage.ts).
+  const PROBE = JSON.parse(fs.readFileSync(path.join(process.cwd(), "tests/fixtures/claude/websearch-envelope-2026-12-06.json"), "utf8")) as Record<string, unknown>;
+  const { modelUsage } = PROBE;
+  const PROBE_USAGE = { input: 4 + 7040 + 5423 + 11646, cached: 7040, cacheWrite: 5423, output: 131 + 470, reasoning: 177, webSearch: 1 };
 
-  it("봉투를 풀어 본문 · 사용량 · 답한 모델 id를 돌려준다", () => {
-    const out = execCommand(claudeCmd({ stdout: JSON.stringify({ type: "result", is_error: false, result: "## 노트\n본문", usage, modelUsage }) }));
-    expect(out).toEqual({ text: "## 노트\n본문", usage: { input: 12, cached: 1, cacheWrite: 2, output: 3, reasoning: 0, webSearch: 2 }, answeredId: "claude-sonnet-5-5" });
+  it("실측 봉투를 풀어 본문 · 사용량(modelUsage 전체) · 답한 모델 id를 돌려준다 — 웹 검색 1은 맨 위 usage가 아니라 haiku 칸에서 온다", () => {
+    const out = execCommand(claudeCmd({ stdout: JSON.stringify(PROBE) }));
+    expect(out).toEqual({ text: PROBE.result, usage: PROBE_USAGE, answeredId: "claude-sonnet-5-5" });
   });
 
-  it("봉투에 사용량이 없거나 봉투가 아니면 usage null — 본문은 그대로(옛 CLI · 수동 산출물)", () => {
+  it("봉투에 modelUsage가 없거나 봉투가 아니면 usage null — 본문은 그대로(옛 CLI · 수동 산출물 · 맨 위 usage만 있어도 지어내지 않는다)", () => {
     expect(execCommand(claudeCmd({ stdout: JSON.stringify({ result: "x" }) }))).toEqual({ text: "x", usage: null, answeredId: null });
+    expect(execCommand(claudeCmd({ stdout: JSON.stringify({ result: "x", usage: PROBE.usage }) }))).toEqual({ text: "x", usage: null, answeredId: null });
     expect(execCommand(claudeCmd({ stdout: "그냥 글" }))).toEqual({ text: "그냥 글", usage: null, answeredId: null });
   });
 
   it("오류 봉투는 던진다 — 한도면 LimitError · 사용량은 아무 데도 안 간다", () => {
-    const limit = catchErr(() => execCommand(claudeCmd({ stdout: JSON.stringify({ is_error: true, api_error_status: 429, result: "usage limit reached|1788310000", usage, modelUsage }) })));
+    const limit = catchErr(() => execCommand(claudeCmd({ stdout: JSON.stringify({ is_error: true, api_error_status: 429, result: "usage limit reached|1788310000", usage: PROBE.usage, modelUsage }) })));
     expect(limit).toBeInstanceOf(LimitError);
-    expect(catchErr(() => execCommand(claudeCmd({ stdout: JSON.stringify({ is_error: true, api_error_status: 500, result: "internal", usage }) })))).not.toBeInstanceOf(LimitError);
+    expect(catchErr(() => execCommand(claudeCmd({ stdout: JSON.stringify({ is_error: true, api_error_status: 500, result: "internal", usage: PROBE.usage, modelUsage }) })))).not.toBeInstanceOf(LimitError);
   });
 });
 

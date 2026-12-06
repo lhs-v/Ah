@@ -166,6 +166,46 @@ describe("llm-call/createLlmCaller.call — 답의 provider·model·effort는 �
     expect(h.caller.call(SPEC, "P").provider).toBe("codex");
     expect(h.logs[0]).toContain("실패(빈 응답)");
   });
+  // 호출 종류 설계 §8 — codex는 `--json`으로 불러 실패를 stdout 사건 줄로 말한다: 폴백 로그의 사유는 error · turn.failed 사건의 글이고 stderr 배너 · JSON 꼬리가 아니다.
+  describe("주 codex의 실패 사유 — --json 사건 줄", () => {
+    const ev = (type: string, rest: Record<string, unknown> = {}) => JSON.stringify({ type, ...rest });
+    const CODEX_SPEC = llmCallSpec(pol({ provider: "codex", model: "gpt-6.2-sol", effort: "low" })); // 폴백은 전역 claude 칸(opus)
+    const codexFails = (over: { stdout?: string; stderr?: string }) => harness((cmd) => {
+      if (cmd.provider === "codex") throw Object.assign(new Error("Command failed: codex exec"), { status: 1, stdout: "", stderr: "", ...over });
+      return "B";
+    });
+
+    it("오류 사건의 글이 사유다 — stderr에 배너가 있어도 · error와 turn.failed가 되풀이한 글은 한 번만", () => {
+      const message = "stream disconnected before completion";
+      const h = codexFails({
+        stdout: [ev("thread.started", { thread_id: "t" }), ev("error", { message }), ev("turn.failed", { error: { message } })].join("\n"),
+        stderr: "Reading prompt from stdin...\nWARNING: banner",
+      });
+      expect(h.caller.call(CODEX_SPEC, "P")).toMatchObject({ provider: "claude", fellBack: true });
+      expect(h.logs[0]).toBe(`폴백: codex:gpt-6.2-sol 실패(${message}) → claude:opus 응답`);
+    });
+
+    it("오류 사건이 없으면 종전대로 stderr가 사유다(사건 줄에 답만 있어도)", () => {
+      const h = codexFails({ stdout: ev("item.completed", { item: { type: "agent_message", text: "답 일부" } }), stderr: "auth expired\nline2" });
+      h.caller.call(CODEX_SPEC, "P");
+      expect(h.logs[0]).toContain("폴백: codex:gpt-6.2-sol 실패(auth expired | line2) → claude:opus 응답");
+    });
+
+    it("stderr도 오류 사건도 없으면 실행 실패 사유(formatRunError — stdout 꼬리)로 간다", () => {
+      const h = codexFails({ stdout: "WARNING: 배너만" });
+      h.caller.call(CODEX_SPEC, "P");
+      expect(h.logs[0]).toContain("stdout: WARNING: 배너만");
+    });
+
+    it("사유는 뒤 300자 · 한 줄이다", () => {
+      const h = codexFails({ stdout: ev("error", { message: `${"앞 ".repeat(300)}\n진짜 사유` }) });
+      h.caller.call(CODEX_SPEC, "P");
+      const reason = /실패\((.*)\) → /.exec(h.logs[0])?.[1] ?? "";
+      expect(reason.length).toBeLessThanOrEqual(300);
+      expect(reason.endsWith("| 진짜 사유")).toBe(true);
+      expect(reason).not.toContain("\n");
+    });
+  });
   it("주 한도 → 보조 응답: 호출은 성공하지만 onLimit이 주 공급자 한도를 알린다(정지 기록용 — R25)", () => {
     const h = harness((cmd) => {
       if (cmd.provider === "claude") throw new LimitError("claude", null, "usage limit");

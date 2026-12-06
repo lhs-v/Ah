@@ -16,6 +16,8 @@ import type { RunFailure } from "./schedule";
 // 질의 인자 = job_runs.job 어휘(현행 JobId ∪ 구 이름 — 실행 구조 Task 1). 구 JobName(schedule.ts의 구 간격 표에서
 // 파생)은 verify.author 같은 새 잡 id를 몰라 실행 구조 Task 8에서 갈아탔다.
 import type { JobRunName } from "@/jobs/ids";
+// 실패 사유 한 줄(formatRunError)이 codex `--json` 사건 줄의 오류 글을 읽는다 — 읽는 규칙은 순수 모듈(jobs/call-usage.ts) 한 곳.
+import { parseCodexEvents } from "@/jobs/call-usage";
 
 export type JobRunRow = typeof jobRuns.$inferSelect;
 
@@ -175,18 +177,21 @@ export function shortenCommandLine(line: string): string {
 /**
  * 실행 실패 사유 — `"<원 메시지 첫 줄(명령줄은 실행 파일 이름만)> · exit <코드|신호> · stdout: …"`(2026-10-19 잡 실패 조사 B1).
  * 10-16 09:34~10-17 09:37 KST에 codex·claude가 2~3초 만에 **stderr 없이** 비정상 종료했는데 사유가 "Command failed: <명령줄>"뿐이라
- * 아무것도 알 수 없었다 — 종료 코드·신호·강제 종료 여부와, stderr가 비었으면 stdout 꼬리를 싣는다(stderr가 있으면 그것이 사유다).
+ * 아무것도 알 수 없었다 — 종료 코드·신호·강제 종료 여부와, stderr가 비었으면 stdout 꼬리를 싣는다(stderr가 있으면 그것이 사유다 — codex 오류 사건의 글이 있으면 그것이 먼저, 아래).
  * 원 메시지는 **첫 줄만**: Node가 message 뒤에 stderr를 이미 붙여 오므로(checkExecSyncError) 통째로 쓰면 stderr가 두 번 실린다.
  * 꼬리를 쓰는 이유: codex는 결정적 `Error:` 줄 앞에 배너를 찍는다(llm-call primaryFailureReason과 같은 판단).
+ * 사유의 우선순위(llm-call primaryFailureReason과 같다): ① codex 오류 사건의 글 — codex는 `--json`이라(호출 종류 설계 §8) 실패 사유가 stdout의 `error` · `turn.failed` 사건으로 온다(parseCodexEvents).
+ * stderr 배너나 stdout의 JSON 꼬리가 사유 자리에 서면 단위 오류 · 실행 이력에 `{"type":"turn.failed",…}` 조각이 실리거나 진짜 사유가 잘려 나간다 ② stderr ③ stdout 꼬리.
  */
 function formatExecFailure(msg: string, x: ExecFailure): string {
   const first = shortenCommandLine(msg.split(/\r?\n/)[0] ?? "");
   const how = x.signal ?? (x.status != null ? String(x.status) : x.code ?? "?");
   const head = `${first} · exit ${how}${x.killed ? "(killed)" : ""}`;
   const oneLine = (s: string) => s.trim().replace(/\s*\r?\n\s*/g, " | ");
+  const events = oneLine(parseCodexEvents(x.stdout).errors.join("\n"));
   const stderr = oneLine(x.stderr);
   const stdout = oneLine(x.stdout);
-  const [sep, body, cap] = stderr !== "" ? [" — ", stderr, RUN_ERROR_MAX] : stdout !== "" ? [" · stdout: ", stdout, STDOUT_TAIL_MAX] : ["", "", 0];
+  const [sep, body, cap] = events !== "" ? [" — ", events, RUN_ERROR_MAX] : stderr !== "" ? [" — ", stderr, RUN_ERROR_MAX] : stdout !== "" ? [" · stdout: ", stdout, STDOUT_TAIL_MAX] : ["", "", 0];
   if (body === "") return head.slice(0, RUN_ERROR_MAX);
   const room = Math.min(cap, RUN_ERROR_MAX - head.length - sep.length);
   if (room <= 1) return head.slice(0, RUN_ERROR_MAX); // 말줄임표 한 칸도 못 남으면 머리만

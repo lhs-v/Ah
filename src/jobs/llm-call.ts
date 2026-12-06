@@ -25,7 +25,7 @@
  * llm-provider.ts가 재수출).
  */
 import { CODEX_DEFAULT_MODEL, type LlmProvider } from "@/db/schema";
-import type { ExecResult } from "@/jobs/call-usage";
+import { parseCodexEvents, type ExecResult } from "@/jobs/call-usage";
 import {
   buildProviderCommand, CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_MODELS, CODEX_EFFORTS,
   type ProviderCommand,
@@ -135,7 +135,8 @@ export type LlmCallDeps = {
    *    (codex 실행 파일 경로)을 `"…"`로 감싼다(quoteForShell).
    *  - **응답 읽기:** `cmd.output.via === "stdout"`(claude)이면 stdout의 봉투에서 본문을, `"file-with-events"`(codex)이면 **답을 늘 `cmd.output.path`(-o 파일)에서** 읽고
    *    (비었으면 stdout 사건 줄의 마지막 agent_message) stdout은 `--json` 사건 줄이다. 그 파일은 성공·실패 모두 **finally로 지운다**.
-   *  - **사용량:** claude는 같은 봉투의 usage · modelUsage에서(토큰 · 웹 검색 수 · 실제로 답한 모델 id), codex는 사건 줄의 turn.completed · web_search 항목에서 읽는다.
+   *  - **사용량:** claude는 같은 봉투의 modelUsage 전체에서(토큰 · 웹 검색 수의 합 — 맨 위 usage는 주 모델만 싣는다 · 실제로 답한 모델 id는 맨 위 usage와 수가 같은 modelUsage 키), codex는 사건 줄의
+   *    turn.completed · web_search 항목에서 읽는다.
    *    CLI가 수를 내지 않았으면 usage null — 0을 지어내지 않는다. 던진 호출은 사용량을 돌려주지 않는다.
    *  - **claude 봉투 언랩:** `--output-format json` 봉투를 풀어 본문을 돌려준다(`readProviderOutput`) —
    *    봉투의 is_error·api_error_status도 여기서 본다.
@@ -155,11 +156,14 @@ export type LlmCallDeps = {
   onResult?: (provider: LlmProvider, ok: boolean) => void;
 };
 
-/** 폴백 로그에 실을 주 공급자 실패 사유 — stderr 우선, **뒤** 300자, 한 줄(구 러너 규칙 그대로:
- *  codex는 결정적 `Error:` 줄 앞에 배너를 찍고, execFileSync message는 긴 명령줄로 300자를 채운다). */
+/** 폴백 로그에 실을 주 공급자 실패 사유 — **뒤** 300자, 한 줄(구 러너 규칙 그대로: codex는 결정적 `Error:` 줄 앞에 배너를 찍고, execFileSync message는 긴 명령줄로 300자를 채운다).
+ *  우선순위: ① codex 오류 사건의 글 — codex는 `--json`이라(호출 종류 설계 §8) 실패 사유가 stdout의 `error` · `turn.failed` 사건으로 온다(parseCodexEvents). stderr의 배너나 stdout의 JSON 꼬리가
+ *  사유 자리에 서면 안 된다 ② stderr ③ 실행 실패 사유(formatRunError — stdout 꼬리 포함). */
 function primaryFailureReason(e: unknown): string {
-  const stderr = (e as { stderr?: unknown } | null)?.stderr;
-  const detail = stderr == null ? "" : String(stderr).trim().replace(/\s*\r?\n\s*/g, " | ");
+  const o = e as { stdout?: unknown; stderr?: unknown } | null;
+  const oneLine = (v: string): string => v.trim().replace(/\s*\r?\n\s*/g, " | ");
+  const events = o?.stdout == null ? "" : oneLine(parseCodexEvents(String(o.stdout)).errors.join("\n"));
+  const detail = events !== "" ? events : o?.stderr == null ? "" : oneLine(String(o.stderr));
   return detail !== "" ? detail.slice(-300) : formatRunError(e);
 }
 
