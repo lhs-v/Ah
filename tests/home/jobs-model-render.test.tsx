@@ -125,6 +125,10 @@ describe("headerLine — 머리 한 줄(세 시안 공통)", () => {
     [3, "다시 볼 종류 3개 — 2026-12-05 비교 · 모델 목록 받은 날 2026-12-05"],
     [0, "다시 볼 모델 없음 — 2026-12-05 비교 기준 · 모델 목록 받은 날 2026-12-05"],
   ])("머리 한 줄 %i", (n, text) => expect(headerLine({ alertsKinds: n, ...base })).toBe(text));
+  it("받은 날은 시간대를 따른다 — 2026-12-05T15:56:33Z는 서울에서 2026-12-06(은퇴일과 한 기준)", () => {
+    expect(headerLine({ alertsKinds: 0, ...base, tz: "Asia/Seoul" })).toBe("다시 볼 모델 없음 — 2026-12-05 비교 기준 · 모델 목록 받은 날 2026-12-06");
+    expect(headerLine({ alertsKinds: 0, ...base, tz: "UTC" })).toBe("다시 볼 모델 없음 — 2026-12-05 비교 기준 · 모델 목록 받은 날 2026-12-05");
+  });
   it("목록을 못 읽으면 그렇다고 적는다", () => {
     expect(headerLine({ alertsKinds: 0, comparedAt: "2026-12-05", fetchedAt: null })).toBe("codex 모델 목록을 읽지 못함 — 새 모델 알림 없음");
   });

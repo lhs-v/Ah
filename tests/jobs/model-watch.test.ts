@@ -183,6 +183,13 @@ describe("modelAlerts — 새 모델 · 세대 · 은퇴 · 별칭 이동(모델
     ]);
     expect(a.find((x) => x.type === "retiring")).toMatchObject({ kind: "note", role: "primary" });
   });
+  it("은퇴일은 시간대를 따른다 — 2026-12-23T20:00:00Z는 서울에서 2026-12-24(날짜 기준은 화면 한 벌 fmtYmd)", () => {
+    const policies = policiesOf();
+    policies.note = { ...policies.note, primary: { provider: "codex", model: "gpt-5.6-sol", effort: "low", source: "kind" } };
+    const text = (tz: string) => modelAlerts({ ...baseInput, policies, tz }).find((x) => x.type === "retiring")!.text;
+    expect(text("Asia/Seoul")).toBe("gpt-5.6-sol — 2026-12-24 은퇴 예정 · 후속 gpt-6.2-sol");
+    expect(text("UTC")).toBe("gpt-5.6-sol — 2026-12-23 은퇴 예정 · 후속 gpt-6.2-sol");
+  });
   it("사람이 둔 모델이 추천과 달라도 알림은 그 모델로 따진다", () => {
     const policies = policiesOf();
     policies.note = { ...policies.note, primary: { provider: "codex", model: "gpt-6.1-sol", effort: "low", source: "kind" } };

@@ -477,17 +477,17 @@ export function modelShareText(shares: readonly { label: string; share: number }
 
 /**
  * 페이지 머리 한 줄 — 알림이 있으면 "다시 볼 종류 N개", 없으면 "다시 볼 모델 없음". comparedAt = 추천을 비교한 날(JobsStateView.comparedAt),
- * fetchedAt = codex 모델 목록을 받은 때(ISO — 날짜로 줄여 적는다. null이면 목록을 못 읽은 것). 목록이 없으면 새 모델은 셀 수 없으니
+ * fetchedAt = codex 모델 목록을 받은 때(ISO — 이 기기의 로컬 날짜로 줄여 적는다(fmtYmd — 은퇴일과 한 기준 · tz는 시험이 시간대를 못 박는 자리). null이면 목록을 못 읽은 것). 목록이 없으면 새 모델은 셀 수 없으니
  * 그렇다고 적는다("새 모델 알림 없음"이 아니라 "목록을 읽지 못함"이 먼저 보이게 — 0을 지어내지 않는다).
  * 목록 없이도 셀 수 있는 알림(별칭 이동 · 쓸 수 없는 추천)이 있으면 센 만큼은 말한다.
  */
-export function headerLine(p: { alertsKinds: number; comparedAt: string; fetchedAt: string | null }): string {
+export function headerLine(p: { alertsKinds: number; comparedAt: string; fetchedAt: string | null; tz?: string }): string {
   if (p.fetchedAt == null) {
     return p.alertsKinds > 0
       ? `다시 볼 종류 ${p.alertsKinds}개 — ${p.comparedAt} 비교 · codex 모델 목록을 읽지 못함`
       : "codex 모델 목록을 읽지 못함 — 새 모델 알림 없음";
   }
-  const listed = `모델 목록 받은 날 ${fmtYmd(new Date(p.fetchedAt))}`;
+  const listed = `모델 목록 받은 날 ${fmtYmd(new Date(p.fetchedAt), p.tz)}`;
   return p.alertsKinds > 0
     ? `다시 볼 종류 ${p.alertsKinds}개 — ${p.comparedAt} 비교 · ${listed}`
     : `다시 볼 모델 없음 — ${p.comparedAt} 비교 기준 · ${listed}`;

@@ -11,6 +11,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CODEX_DEFAULT_MODEL } from "@/db/schema";
+import { fmtYmd } from "@/app/format-time";
 import { codexHome } from "@/notes/codex-home";
 import { CALL_KIND_IDS, type CallKindId } from "./call-kind-ids";
 import { PROVIDER_VOCAB } from "./llm-vocab";
@@ -145,12 +146,12 @@ export type ModelAlert = {
 };
 
 /** 한 칸의 모델 상태 — 목록에 없으면 missing, 있으면 은퇴 예정 > 지난 모델 > 이전 세대 순으로 하나만. 지금 세대면 null. */
-function codexModelAlert(model: string, cache: CodexModelsCache): Pick<ModelAlert, "type" | "text"> | null {
+function codexModelAlert(model: string, cache: CodexModelsCache, tz?: string): Pick<ModelAlert, "type" | "text"> | null {
   const info = cache.models.find((m) => m.slug === model);
   if (info == null) return { type: "missing", text: `${model} — 모델 목록에 없음` };
   if (info.upgrade?.retirementAt != null) {
-    // 은퇴일은 모델 목록의 ISO 시각(UTC) 앞 10자 — UTC 날짜다. 글에 조사를 쓰지 않는다(모델 이름 끝소리에 따라 틀린다).
-    return { type: "retiring", text: `${model} — ${info.upgrade.retirementAt.slice(0, 10)} 은퇴 예정 · 후속 ${info.upgrade.model}` };
+    // 은퇴일은 모델 목록의 ISO 시각을 이 기기의 로컬 날짜로 적는다(fmtYmd — 다른 화면과 한 가지 기준. tz는 시험이 시간대를 못 박는 자리). 글에 조사를 쓰지 않는다(모델 이름 끝소리에 따라 틀린다).
+    return { type: "retiring", text: `${model} — ${fmtYmd(new Date(info.upgrade.retirementAt), tz)} 은퇴 예정 · 후속 ${info.upgrade.model}` };
   }
   if (info.generation === "legacy") return { type: "legacy", text: `${model} — 지난 모델(Legacy)` };
   if (info.generation === "previous") return { type: "previous", text: `${model} — 이전 세대` };
@@ -162,13 +163,15 @@ function codexModelAlert(model: string, cache: CodexModelsCache): Pick<ModelAler
  * 사람이 둔 값이든 추천이든 **지금 실제로 도는 칸**(정책의 주 · 폴백 칸)의 모델로 따진다. 모델 목록이 없으면(cache null) codex 알림은 내지 않는다.
  * 별칭 이동: 별칭(sonnet · opus)을 쓰는 claude 칸에서, 7일 동안 실제로 답한 모델 id가 그 별칭 이름을 담으면서 비교 때의 id와 다를 때다.
  * 쓸 수 없는 추천: 해석기(policy.ts)가 건너뛴 추천 — 모델이 어휘 밖이면 모델을, 모델은 어휘 안인데 effort가 밖이면 effort를 말한다.
- * 알림 글은 조사를 고르지 않는 말로 쓴다(모델 이름 끝소리에 따라 "을/를" · "이/가"가 틀리므로) — 날짜는 YYYY-MM-DD(은퇴일은 UTC).
+ * 알림 글은 조사를 고르지 않는 말로 쓴다(모델 이름 끝소리에 따라 "을/를" · "이/가"가 틀리므로) — 날짜는 YYYY-MM-DD(이 기기의 로컬 날짜 — fmtYmd).
  */
 export function modelAlerts(input: {
   policies: Record<CallKindId, EffectiveCallPolicy>;
   recs: ModelRecommendations;
   cache: CodexModelsCache | null;
   answeredIds: Partial<Record<CallKindId, Record<string, number>>>;
+  /** 날짜를 읽는 시간대(IANA) — 없으면 이 기기의 로컬. 시험이 시간대를 못 박는 자리다. */
+  tz?: string;
 }): ModelAlert[] {
   const { policies, recs, cache } = input;
   const newModels = cache?.models.filter((m) => m.listed && m.generation === "current" && !recs.compared.codex.includes(m.slug)) ?? [];
@@ -191,7 +194,7 @@ export function modelAlerts(input: {
       if (slot == null) continue;
       if (slot.provider === "codex") {
         if (cache == null) continue;
-        const state = codexModelAlert(slot.model ?? CODEX_DEFAULT_MODEL, cache);
+        const state = codexModelAlert(slot.model ?? CODEX_DEFAULT_MODEL, cache, input.tz);
         if (state) out.push({ kind, role, ...state });
         for (const m of newModels) out.push({ kind, role, type: "new-model", text: `새 모델 ${m.slug} — ${recs.comparedAt} 비교에 없음` });
       } else if (slot.model != null) {

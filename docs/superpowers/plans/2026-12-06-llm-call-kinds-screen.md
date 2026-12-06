@@ -145,7 +145,7 @@ it("claude 개인 설정의 모델 · effort", () => {
 - new-model: `새 모델 ${slug} — ${comparedAt} 비교에 없음`. 목록에 보이고 지금 세대인 codex 모델 가운데 `recs.compared.codex`에 없는 것이다. codex를 쓰는 칸마다 붙는다.
 - previous: `${model} — 이전 세대`
 - legacy: `${model} — 지난 모델(Legacy)`
-- retiring: `${model} — ${YYYY-MM-DD} 은퇴 예정 · 후속 ${upgrade.model}`(날짜는 UTC)
+- retiring: `${model} — ${YYYY-MM-DD} 은퇴 예정 · 후속 ${upgrade.model}`(날짜는 fmtYmd — 이 기기의 로컬 날짜)
 - missing: `${model} — 모델 목록에 없음`
 - unusable: `추천 모델 ${model} — 쓸 수 없어 전역 칸으로 돎`(effort가 밖이면 `추천 effort ${effort} — 쓸 수 없어 전역 칸으로 돎`) — 글에 조사를 쓰지 않는다
 - alias-moved: `${alias} 별칭이 옮겨 감(비교 때 ${oldId}, 지금 ${newId})`. 7일 `answeredIds`의 claude id가 `recs.answeredIds.claude[alias]`와 다를 때다.
