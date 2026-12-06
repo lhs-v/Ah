@@ -1,12 +1,11 @@
 /**
- * /status/jobs 모델 근거 시안 셋(?model=chip|column|panel)과 머리 한 줄(호출 종류 설계 §7.3).
- * ModelCell(칸) · ModelPanel("모델 점검" 카드) · headerLine(머리 한 줄) — 서버 부품이라 정적 렌더로 본다.
+ * /status/jobs 모델 근거(칩 — 호출 종류 설계 §7.3)와 머리 한 줄.
+ * ModelCell(칸) · headerLine(머리 한 줄) — 서버 부품이라 정적 렌더로 본다.
  */
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import ModelCell from "@/app/status/jobs/model-cell";
-import ModelPanel from "@/app/status/jobs/model-panel";
-import { headerLine, type ModelVariant } from "@/app/status/jobs/labels";
+import { headerLine } from "@/app/status/jobs/labels";
 import { RECOMMENDATIONS } from "@/jobs/model-recommendations";
 import { CALL_KINDS } from "@/jobs/call-kinds";
 import { JOB_META } from "@/jobs/registry-meta";
@@ -29,10 +28,10 @@ const promoteRow = kindView("author-identity");
 const retiringRow = kindView("note", { alerts: [alert("note", "retiring", "gpt-5.6-sol — 2026-12-23 은퇴 예정 · 후속 gpt-6.2-sol")] });
 const newModelRow = kindView("suggest", { alerts: [alert("suggest", "new-model", "새 모델 gpt-6.3-sol — 2026-12-05 비교에 없음")] });
 
-const renderCell = (p: { variant: ModelVariant; row: KindRowView }) => renderToStaticMarkup(<ModelCell {...p} />);
+const renderCell = (p: { row: KindRowView }) => renderToStaticMarkup(<ModelCell {...p} />);
 
 describe("ModelCell — chip", () => {
-  const html = renderCell({ variant: "chip", row: promoteRow });
+  const html = renderCell({ row: promoteRow });
   it("'terra · low' 칩과 상태 낱말 — 펼치면 근거(한 줄 근거 · 비교한 모델 · 보고서 경로 · 폴백 줄)", () => {
     expect(html).toContain("terra · low");
     expect(html).toContain("비교함 2026-12-05");
@@ -49,80 +48,44 @@ describe("ModelCell — chip", () => {
     expect(html).toContain("min-height:32px");
   });
   it("상태 낱말 — 새 모델 알림이 있으면 '새 모델 있음'(비교함이라 말하지 않는다) · 다른 알림은 '다시 볼 것 있음'", () => {
-    const n = renderCell({ variant: "chip", row: newModelRow });
+    const n = renderCell({ row: newModelRow });
     expect(n).toContain("새 모델 있음");
     expect(n).not.toContain("비교함");
     expect(n).toContain("새 모델 gpt-6.3-sol — 2026-12-05 비교에 없음"); // 펼치면 알림 글
-    const r = renderCell({ variant: "chip", row: retiringRow });
+    const r = renderCell({ row: retiringRow });
     expect(r).toContain("다시 볼 것 있음");
     expect(r).not.toContain("비교함");
   });
   it("사람이 따로 둔 칸은 '따로 둠' · 전역 칸 · 기본값은 비교했다고 말하지 않는다", () => {
     for (const source of ["kind", "job"] as const) {
-      const h = renderCell({ variant: "chip", row: kindView("note", { source, why: null }) });
+      const h = renderCell({ row: kindView("note", { source, why: null }) });
       expect(h).toContain("따로 둠");
       expect(h).not.toContain("비교함");
     }
-    const g = renderCell({ variant: "chip", row: kindView("note", { source: "global", why: null, primaryText: "gpt-6.2-sol · high(전역 칸)", primaryChip: "sol · high" }) });
+    const g = renderCell({ row: kindView("note", { source: "global", why: null, primaryText: "gpt-6.2-sol · high(전역 칸)", primaryChip: "sol · high" }) });
     expect(g).toContain("전역 칸");
     expect(g).not.toContain("비교함");
-    const d = renderCell({ variant: "chip", row: kindView("note", { source: "default", why: null, primaryText: "opus[1m] · high(개인 설정)", primaryChip: "opus[1m] · high" }) });
+    const d = renderCell({ row: kindView("note", { source: "default", why: null, primaryText: "opus[1m] · high(개인 설정)", primaryChip: "opus[1m] · high" }) });
     expect(d).toContain("기본값");
     expect(d).not.toContain("비교함");
   });
   it("why가 없으면(따로 둠 · 전역 · 기본값) 근거 줄과 보고서 경로를 짓지 않는다", () => {
-    const h = renderCell({ variant: "chip", row: kindView("note", { source: "kind", why: null }) });
+    const h = renderCell({ row: kindView("note", { source: "kind", why: null }) });
     expect(h).not.toContain(RECOMMENDATIONS.report);
     expect(h).not.toContain("비교한 모델");
   });
 });
 
-describe("ModelCell — column · panel", () => {
-  it("column — 근거 줄이 펼치지 않아도 보인다", () => {
-    const html = renderCell({ variant: "column", row: promoteRow });
-    expect(html).toContain("116개 중 114개가 운영과 같음");
-    expect(html).toContain("gpt-6.1-terra · low(추천 2026-12-05)");
-    expect(html).not.toContain("<details");
-  });
-  it("column — 알림이 있으면 알림 글도 늘 보인다", () => {
-    expect(renderCell({ variant: "column", row: retiringRow })).toContain("gpt-5.6-sol — 2026-12-23 은퇴 예정 · 후속 gpt-6.2-sol");
-  });
-  it("panel — 모델 글만(근거 줄도 칩도 없다)", () => {
-    const html = renderCell({ variant: "panel", row: promoteRow });
-    expect(html).toContain("gpt-6.1-terra · low(추천 2026-12-05)");
-    expect(html).toContain("codex:gpt-6.1-terra 100%");
-    expect(html).not.toContain("116개 중 114개");
-    expect(html).not.toContain("<details");
-  });
-});
-
-describe("ModelPanel — '모델 점검' 카드", () => {
-  const renderPanel = (rows: KindRowView[]) => renderToStaticMarkup(<ModelPanel rows={rows} />);
-  it("알림이 있는 종류만 모인다 — 알림 글 · 종류 이름 · 지금 도는 값", () => {
-    const html = renderPanel([promoteRow, retiringRow]);
-    expect(html).toContain("모델 점검");
-    expect(html).toContain(retiringRow.alerts[0].text);
-    expect(html).toContain(retiringRow.label);
-    expect(html).toContain("gpt-6.1-terra · low(추천 2026-12-05)");
-    expect(html).not.toContain(promoteRow.label);
-    expect(html.match(/data-kind="/g) ?? []).toHaveLength(1);
-  });
-  it("알림이 여럿인 종류는 한 줄에 글만 여럿", () => {
+describe("ModelCell — 알림", () => {
+  it("알림이 여럿인 종류는 펼침에 글이 여럿 선다", () => {
     const two = kindView("curate", { alerts: [alert("curate", "new-model", "새 모델 A — x"), alert("curate", "previous", "B — 이전 세대")] });
-    const html = renderPanel([two]);
-    expect(html.match(/data-kind="/g) ?? []).toHaveLength(1);
+    const html = renderCell({ row: two });
     expect(html).toContain("새 모델 A — x");
     expect(html).toContain("B — 이전 세대");
   });
-  it("알림이 하나도 없으면 없다고 적는다", () => {
-    const html = renderPanel([promoteRow]);
-    expect(html).toContain("모델 점검");
-    expect(html).toContain("다시 볼 종류가 없습니다");
-    expect(html).not.toContain("data-kind=");
-  });
 });
 
-describe("headerLine — 머리 한 줄(세 시안 공통)", () => {
+describe("headerLine — 머리 한 줄", () => {
   const base = { comparedAt: "2026-12-05", listRead: true, fetchedAt: "2026-12-05T15:56:33Z" as string | null };
   it.each([
     [3, "다시 볼 종류 3개 — 2026-12-05 비교 · 모델 목록 받은 날 2026-12-05"],

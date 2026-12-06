@@ -11,8 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import JobsTable from "@/app/status/jobs/jobs-table";
 import JobRow from "@/app/status/jobs/job-row";
-import { KindIndentRows, KindTable } from "@/app/status/jobs/kind-rows";
-import VariantBar from "@/app/status/jobs/variant-bar";
+import { KindTable } from "@/app/status/jobs/kind-rows";
 import { GROUP_ORDER, ROW_STATUS_VIEW } from "@/app/status/jobs/labels";
 import { POLICY_BOUNDS } from "@/jobs/policy-bounds";
 import { JOB_META, JOB_ORDER } from "@/jobs/registry-meta";
@@ -22,11 +21,7 @@ import type { JobRowView, KindRowView, RunView } from "@/jobs/view";
 import { CALL_KINDS } from "@/jobs/call-kinds";
 import { CALL_KIND_IDS, type CallKindId } from "@/jobs/call-kind-ids";
 import { emptyKindTally } from "@/jobs/kind-tally";
-import type { KindsVariant } from "@/app/status/jobs/labels";
-import fs from "node:fs";
-import path from "node:path";
-import Link from "next/link";
-import { KIND_NAME_MIN_W, TOUCH_TARGET, VARIANT_BAR_RESERVE } from "@/app/home/home-scale";
+import { KIND_NAME_MIN_W } from "@/app/home/home-scale";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 const NOW = Date.parse("2026-09-23T12:00:00Z");
@@ -62,8 +57,8 @@ const wrap = (el: React.ReactElement) =>
   renderToStaticMarkup(<AppRouterContext.Provider value={routerStub}>{el}</AppRouterContext.Provider>);
 const renderRow = (row: JobRowView, recent: RunView[] = []) =>
   wrap(<JobRow row={row} recent={recent} now={NOW} />);
-const renderTable = (rows: JobRowView[], kinds: KindsVariant = "detail") =>
-  wrap(<JobsTable jobs={rows} recentByJob={{}} now={NOW} kinds={kinds} modelVariant="chip" since={null} />);
+const renderTable = (rows: JobRowView[]) =>
+  wrap(<JobsTable jobs={rows} recentByJob={{}} now={NOW} since={null} />);
 
 describe("JobsTable", () => {
   it("열 머리 5 — 잡·상태·주기/상한·마지막·다음 순", () => {
@@ -250,7 +245,7 @@ describe("JobRow", () => {
 });
 
 
-// ── 호출 종류 시안 셋(?kinds=detail|rows|table) — 설계 §6 · §7.2 ──
+// ── 호출 종류 — 종류가 둘 이상인 잡의 펼침 안 표(2026-12-06 사용자가 시안에서 고름) — 설계 §6 · §7.2 ──
 const kindView = (id: CallKindId, over: Partial<KindRowView> = {}): KindRowView => ({
   id, label: CALL_KINDS[id].label, does: CALL_KINDS[id].does, webSearch: CALL_KINDS[id].webSearch,
   week: { ...emptyKindTally(), calls: 10, escalated: 2, unitsFailed: 1, unreadable: 3, untracked: 2,
@@ -274,7 +269,7 @@ const outsideDetails = (html: string, id: string) => sectionOf(html, id).replace
 const kindTableOf = (jobs: JobRowView[], over: { since?: string | null; now?: number } = {}) => {
   const seen = new Set<CallKindId>();
   const rows = jobs.flatMap((j) => j.kinds).filter((k) => !seen.has(k.id) && !!seen.add(k.id));
-  return wrap(<KindTable rows={rows} modelVariant="chip" since={over.since ?? null} now={over.now ?? NOW} />);
+  return wrap(<KindTable rows={rows} since={over.since ?? null} now={over.now ?? NOW} />);
 };
 const kindRowOf = (html: string, label: string) => {
   const i = html.indexOf(`>${label}<`);
@@ -284,7 +279,7 @@ const kindRowOf = (html: string, label: string) => {
 
 describe("모델 근거 — 잡 줄", () => {
   it("종류가 하나인 잡은 펼침에 '모델' 줄이 선다 · 둘 이상인 잡은 없다(종류 표가 보인다)", () => {
-    const html = renderTable(allJobs(), "detail");
+    const html = renderTable(allJobs());
     const one = sectionOf(html, "enrich");
     expect(one).toContain('data-part="model"');
     expect(one.indexOf('data-part="model"')).toBeGreaterThan(one.indexOf("<details"));
@@ -295,15 +290,15 @@ describe("모델 근거 — 잡 줄", () => {
   it("알림이 있는 종류를 가진 잡은 잡 줄에 '모델 점검' 표시가 선다(펼침 밖)", () => {
     const alert = { kind: "note" as const, role: "primary" as const, type: "retiring" as const, text: "gpt-5.6-sol — 2026-12-23 은퇴 예정 · 후속 gpt-6.2-sol" };
     const jobs = allJobs().map((j) => (j.id === "note" ? { ...j, kinds: j.kinds.map((k, i) => (i === 0 ? { ...k, alerts: [alert] } : k)) } : j));
-    const html = renderTable(jobs, "detail");
+    const html = renderTable(jobs);
     expect(outsideDetails(html, "note")).toContain("모델 점검");
     expect(outsideDetails(html, "enrich")).not.toContain("모델 점검");
   });
 });
 
-describe("호출 종류 시안 — detail(기본)", () => {
+describe("호출 종류 — 펼침 안 표", () => {
   it("종류가 둘 이상인 잡만 펼침 안에 '이 잡이 하는 일' 표 · 하나인 잡·수확 잡은 없다", () => {
-    const html = renderTable(allJobs(), "detail");
+    const html = renderTable(allJobs());
     const author = sectionOf(html, "verify.author");
     expect(author).toContain("이 잡이 하는 일");
     expect(author).toContain("저자 지금 소속 찾기");
@@ -324,46 +319,11 @@ describe("종류 이름 칸 — 한 글자씩 꺾이지 않는다(실화면 확�
     expect(cellOf).toContain(`min-width:${KIND_NAME_MIN_W}px`);
     expect(cellOf).toContain("word-break:keep-all");
   });
-  it("들여 쓴 줄: 이름 칸도 낱말 단위로만 꺾인다", () => {
-    const html = wrap(<KindIndentRows rows={[kindView("author-identity")]} modelVariant="chip" since={null} now={0} />);
-    const nameSpan = html.slice(html.indexOf('data-kind-row="')).match(/<span[^>]*>/)![0];
-    expect(nameSpan).toContain("word-break:keep-all");
-  });
 });
 
-describe("호출 종류 시안 — rows", () => {
-  it("들여 쓴 종류 줄이 펼침 밖에 늘 보인다(종류 둘 이상만)", () => {
-    const html = renderTable(allJobs(), "rows");
-    expect(outsideDetails(html, "verify.author")).toContain("저자 신원 확인·프로필");
-    expect(outsideDetails(html, "verify.author")).toContain("저자 지금 소속 찾기");
-    expect(sectionOf(html, "verify.author")).not.toContain("이 잡이 하는 일");
-    expect(outsideDetails(html, "enrich")).not.toContain(CALL_KINDS["concept-sections"].label);
-    expect(html.match(/data-kind-row="/g) ?? []).toHaveLength(2 + 2 + 2 + 2);
-  });
-  it("줄 = 종류 이름 · 지난 7일 호출 · 모델 — 호출이 없으면 '호출 없음'", () => {
-    const html = wrap(<KindIndentRows rows={[kindView("venue-place"), kindView("venue-year", { week: null, byModelShare: [] })]} modelVariant="chip" since={null} now={0} />);
-    expect(html).toContain("실린 곳 찾기");
-    expect(html).toContain("gpt-6.1-terra · low(추천 2026-12-05)");
-    expect(html).toContain("호출 없음");
-  });
-  it("호출 수는 이름을 달고(7일 호출 N) 기록 길이 곁말은 들여 쓴 덩어리 위에 한 번 — 숫자만 덩그러니 서지 않는다", () => {
-    const html = wrap(<KindIndentRows rows={[kindView("venue-place"), kindView("venue-year")]} modelVariant="chip" since="2026-12-07T00:00:00.000Z" now={Date.parse("2026-12-09T00:00:00Z")} />);
-    expect(html.match(/7일 호출 10/g) ?? []).toHaveLength(2);
-    expect(html.match(/지난 7일 · 기록 시작 2026-12-07/g) ?? []).toHaveLength(1);
-    expect(html.indexOf("기록 시작")).toBeLessThan(html.indexOf("data-kind-row="));
-    const none = wrap(<KindIndentRows rows={[kindView("venue-year", { week: null, byModelShare: [] })]} modelVariant="chip" since={null} now={0} />);
-    expect(none).toContain("호출 없음");
-    expect(none).not.toContain("7일 호출");
-  });
-});
-
-describe("호출 종류 시안 — table", () => {
-  it("잡 표 안에는 종류를 놓지 않는다(표 하나는 page가 아래에 둔다) · 종류 14줄", () => {
-    const jobs = allJobs();
-    const html = renderTable(jobs, "table");
-    expect(html).not.toContain("이 잡이 하는 일");
-    expect(html).not.toContain("data-kind-row");
-    const table = kindTableOf(jobs);
+describe("호출 종류 표 — 칸", () => {
+  it("종류 14줄 — 종류 선언 전부", () => {
+    const table = kindTableOf(allJobs());
     expect(table.match(/data-kind="/g) ?? []).toHaveLength(CALL_KIND_IDS.length);
     expect(CALL_KIND_IDS).toHaveLength(14);
   });
@@ -407,44 +367,5 @@ describe("호출 종류 시안 — table", () => {
     expect(html).toMatch(/overflow-x:\s*auto/);
     expect(html).toContain("kt-frame");
     expect(html.match(/class="kt-wide"/g) ?? []).toHaveLength(2 + 2 * 14); // 머리 둘 + 칸 둘 × 14줄
-  });
-});
-
-describe("시안 막대", () => {
-  const bar = (current: { kinds: KindsVariant; model: "chip" | "column" | "panel" }, params: Record<string, string | undefined> = {}) =>
-    wrap(<VariantBar path="/status/jobs" params={params} kinds={current.kinds} model={current.model} />);
-  it("nav 하나 · 묶음 둘('종류 보이기' · '모델 근거') · 지금 시안에만 aria-current · 누르는 높이 44", () => {
-    const html = bar({ kinds: "rows", model: "chip" });
-    expect(html).toContain('<nav aria-label="시안 고르기"');
-    expect(html).toContain("종류 보이기");
-    expect(html).toContain("모델 근거");
-    expect(html.match(/aria-current="page"/g) ?? []).toHaveLength(2);
-    expect(html).toMatch(/aria-current="page"[^>]*>줄 아래|>줄 아래</);
-    expect(html).toContain("min-height:44px");
-    expect(html).toContain("position:fixed");
-  });
-  it("링크는 미리 받지 않는다(AGENTS.md §7 — 페이지가 force-dynamic이고 무겁다)", () => {
-    const links: Array<{ prefetch?: boolean; href: string }> = [];
-    const walk = (n: unknown): void => {
-      if (n == null || typeof n !== "object") return;
-      if (Array.isArray(n)) return n.forEach(walk);
-      const el = n as { type?: unknown; props?: { children?: unknown; prefetch?: boolean; href: string } };
-      if (el.type === Link && el.props) links.push(el.props);
-      if (typeof el.type === "function") return walk((el.type as (p: unknown) => unknown)(el.props));
-      walk(el.props?.children);
-    };
-    walk(VariantBar({ path: "/status/jobs", params: {}, kinds: "detail", model: "chip" }));
-    expect(links).toHaveLength(6);
-    expect(links.every((l) => l.prefetch === false)).toBe(true);
-  });
-  it("고정 막대가 마지막 줄을 가리지 않는다 — page가 막대 높이만큼(줄 바꿈 최대 4줄) 아래를 비워 둔다", () => {
-    expect(VARIANT_BAR_RESERVE).toBeGreaterThanOrEqual(4 * TOUCH_TARGET);
-    const page = fs.readFileSync(path.join(process.cwd(), "src/app/status/jobs/page.tsx"), "utf8");
-    expect(page).toMatch(/paddingBottom:\s*VARIANT_BAR_RESERVE/);
-  });
-  it("링크는 다른 쪽 시안과 다른 검색 칸을 지킨다", () => {
-    const html = bar({ kinds: "table", model: "panel" }, { kinds: "table", model: "panel", tab: "x" });
-    expect(html).toContain('href="/status/jobs?kinds=detail&amp;model=panel&amp;tab=x"');
-    expect(html).toContain('href="/status/jobs?kinds=table&amp;model=column&amp;tab=x"');
   });
 });

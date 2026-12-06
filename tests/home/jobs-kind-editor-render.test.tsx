@@ -9,7 +9,7 @@ import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import KindPolicyEditor from "@/app/status/jobs/kind-policy-editor";
-import { KindIndentRows, KindTable } from "@/app/status/jobs/kind-rows";
+import { KindTable } from "@/app/status/jobs/kind-rows";
 import { CALL_KINDS } from "@/jobs/call-kinds";
 import { emptyKindTally } from "@/jobs/kind-tally";
 import { JOB_META } from "@/jobs/registry-meta";
@@ -80,25 +80,20 @@ describe("KindPolicyEditor — 초안은 저장 칸 그대로", () => {
 
 describe("고치기가 서는 자리 — 종류가 둘 이상인 잡이 부르는 종류 줄", () => {
   const rows = (JOB_META["verify.author"].kinds ?? []).map((k) => kindView(k));
-  it("editable 종류의 표 줄(detail)에 고치기가 선다", () => {
-    const html = wrap(<KindTable rows={rows} modelVariant="chip" since={null} now={0} />);
+  it("editable 종류의 표 줄에 고치기가 선다", () => {
+    const html = wrap(<KindTable rows={rows} since={null} now={0} />);
     for (const r of rows) expect(html).toContain(`data-kind-editor="${r.id}"`);
   });
-  it("들여 쓴 줄(rows)에도 선다", () => {
-    const html = wrap(<KindIndentRows rows={rows} modelVariant="chip" since={null} now={0} />);
-    for (const r of rows) expect(html).toContain(`data-kind-editor="${r.id}"`);
-  });
-  it("표 한 장(table)에서도 종류가 하나뿐인 잡의 종류(첫 쪽 소속)에는 서지 않는다", () => {
-    const html = wrap(<KindTable rows={[kindView("first-page"), kindView("author-identity")]} modelVariant="chip" since={null} now={0} showJob />);
+  it("종류가 하나뿐인 잡의 종류(첫 쪽 소속)에는 서지 않는다", () => {
+    const html = wrap(<KindTable rows={[kindView("first-page"), kindView("author-identity")]} since={null} now={0} />);
     expect(html).not.toContain('data-kind-editor="first-page"');
     expect(html).toContain('data-kind-editor="author-identity"');
   });
   it("한 종류의 설정은 한 자리에서만 — 집 잡의 종류가 하나인 종류(연결 제안)는 정리 노트 줄 밑에서도 서지 않는다(연결 제안 잡 줄의 '다르게'가 고친다)", () => {
     const underNote = [kindView("note"), kindView("suggest")];
     expect(underNote.map((r) => r.editable)).toEqual([true, false]);
-    for (const html of [wrap(<KindTable rows={underNote} modelVariant="chip" since={null} now={0} />), wrap(<KindIndentRows rows={underNote} modelVariant="chip" since={null} now={0} />)]) {
-      expect(html).toContain('data-kind-editor="note"');
-      expect(html).not.toContain('data-kind-editor="suggest"');
-    }
+    const html = wrap(<KindTable rows={underNote} since={null} now={0} />);
+    expect(html).toContain('data-kind-editor="note"');
+    expect(html).not.toContain('data-kind-editor="suggest"');
   });
 });

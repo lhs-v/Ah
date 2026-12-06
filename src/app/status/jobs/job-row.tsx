@@ -259,10 +259,8 @@ export default function JobRow(props: {
   row: JobRowView;
   recent: readonly RunView[];
   now: number;
-  /** 호출 종류 시안 detail — 펼침 안 "이 잡이 하는 일" 자리에 들어갈, 서버가 만든 종류 표(종류가 둘 이상인 잡만 넘어온다). 클라 부품은 서버 부품을 import하지 않는다. */
+  /** 호출 종류 — 펼침 안 "이 잡이 하는 일" 자리에 들어갈, 서버가 만든 종류 표(종류가 둘 이상인 잡만 넘어온다). 클라 부품은 서버 부품을 import하지 않는다. */
   kindsSlot?: React.ReactNode;
-  /** 호출 종류 시안 rows — 잡 줄 바로 아래 늘 보이는 들여 쓴 종류 줄(종류가 둘 이상인 잡만). */
-  kindsBelow?: React.ReactNode;
   /** 종류가 하나뿐인 잡의 펼침 "모델" 줄 — 서버가 만든 모델 칸(ModelCell). 종류가 둘 이상이면 종류 표가 모델 칸을 든다. */
   modelSlot?: React.ReactNode;
 }) {
@@ -382,7 +380,6 @@ export default function JobRow(props: {
         </span>
       </div>
 
-      {props.kindsBelow}
       <details style={{ padding: `0 ${GAP.inner}px ${GAP.inner}px` }}>
         <summary style={{ fontSize: FS_BADGE, color: "var(--muted)", cursor: "pointer", minHeight: HIT, display: "flex", alignItems: "center" }}>
           펼치기 — 설명 · 설정 · 최근 {RECENT_PER_JOB}회

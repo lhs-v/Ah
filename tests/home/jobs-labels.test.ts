@@ -12,7 +12,7 @@ import {
   historyJobOptions, nextText, providerState, llmPatchOf, providerField, withProviderField, jobPolicyPatchOf, kindPolicyPatchOf,
   initialDraft, initialFallbackDraft, initialKindDraft, withPrimaryProvider,
   PROVIDERS, daemonStripView, DAEMON_TERMS, failingJobsView, FAILING_NAMES_SHOWN, coverageLine, paceLine,
-  KINDS_VARIANTS, MODEL_VARIANTS, kindsVariantOf, modelVariantOf, protoHref, uniqueKindRows, kindsHeadNote, kindCallsText,
+  kindsHeadNote, kindCallsText,
   kindTokensText, modelShareText, webSearchText,
   type LlmPolicyForm, type JobPolicyDraft, type KindPolicyDraft, type OverrideDraft, type FailingInput,
 } from "@/app/status/jobs/labels";
@@ -418,7 +418,7 @@ describe("paceLine — 펼침의 소요 줄(한 바퀴에 얼마나 걸리나)",
   });
 });
 
-// ── 호출 종류 시안(?kinds= · ?model=) — 시안 이름·링크·표 칸 글 ──
+// ── 호출 종류 — 표 칸 글 ──
 const tally = (over: Partial<KindTally> = {}): KindTally => ({ ...emptyKindTally(), ...over });
 const kindRow = (id: string, over: Partial<KindRowView> = {}): KindRowView => ({
   id: id as KindRowView["id"], label: `종류-${id}`, does: `하는 일-${id}`, webSearch: "never", week: null, byModelShare: [],
@@ -427,31 +427,7 @@ const kindRow = (id: string, over: Partial<KindRowView> = {}): KindRowView => ({
   inheritedProvider: "claude", editable: false, homeLabel: "집 잡", ...over,
 });
 
-describe("시안 토글 어휘", () => {
-  it("종류 보이기 셋 · 모델 근거 셋 — 기본은 각각 첫 값, 모르는 값 · 없음 · 배열은 기본", () => {
-    expect(KINDS_VARIANTS).toEqual(["detail", "rows", "table"]);
-    expect(MODEL_VARIANTS).toEqual(["chip", "column", "panel"]);
-    expect(kindsVariantOf("table")).toBe("table");
-    expect(kindsVariantOf("nope")).toBe("detail");
-    expect(kindsVariantOf(undefined)).toBe("detail");
-    expect(modelVariantOf("panel")).toBe("panel");
-    expect(modelVariantOf("")).toBe("chip");
-    expect(modelVariantOf(undefined)).toBe("chip");
-  });
-  it("protoHref — 다른 검색 칸을 지키고, set이 덮고, null이면 지운다 · 칸이 없으면 물음표도 없다", () => {
-    expect(protoHref("/status/jobs", { kinds: "rows", model: "panel" }, { kinds: "table" })).toBe("/status/jobs?kinds=table&model=panel");
-    expect(protoHref("/status/jobs", { kinds: "rows", model: "panel" }, { kinds: null })).toBe("/status/jobs?model=panel");
-    expect(protoHref("/status/jobs", { kinds: "rows" }, { kinds: null })).toBe("/status/jobs");
-    expect(protoHref("/status/jobs", { x: undefined }, { model: "chip" })).toBe("/status/jobs?model=chip");
-    expect(protoHref("/status/jobs", { tab: ["a", "b"] }, {})).toBe("/status/jobs?tab=a&tab=b");
-  });
-});
-
 describe("종류 표 칸 글", () => {
-  it("uniqueKindRows — 같은 종류가 두 잡 줄에 있어도 한 번(처음 자리), 잡 순서를 지킨다", () => {
-    const jobs = [{ kinds: [kindRow("note"), kindRow("suggest")] }, { kinds: [kindRow("suggest")] }, { kinds: [] }, { kinds: [kindRow("curate")] }];
-    expect(uniqueKindRows(jobs).map((k) => k.id)).toEqual(["note", "suggest", "curate"]);
-  });
   it("표 머리 곁말 — 기록이 7일보다 짧으면 시작 날짜 · 7일 넘게 있으면 '지난 7일'뿐 · 기록이 없으면 그 말", () => {
     const now = Date.parse("2026-12-10T00:00:00Z");
     expect(kindsHeadNote("2026-12-08T00:00:00.000Z", now)).toBe("지난 7일 · 기록 시작 2026-12-08");
