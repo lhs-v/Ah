@@ -337,14 +337,14 @@ export function withProviderField(
 }
 
 /** 잡별 "다르게"(J3 덮어쓰기) 초안 — 공급자·모델·effort 세 칸을 한 묶음으로 켜고 끈다. 켜져 있으면 공급자는
- *  구체 값이다(검증기: provider 없이 model·effort 불가). model·effort null = "그 공급자의 전역 칸 따름". */
+ *  구체 값이다(검증기: provider 없이 model·effort 불가). model·effort null = 호출 종류 × 그 공급자의 저장소 추천값을 따름(추천이 없으면 그 공급자의 전역 칸). */
 export type OverrideDraft = { on: boolean; provider: Provider; model: string | null; effort: string | null };
 
 /** 잡 행 펼침 편집 초안 — 숫자 칸(rate: 주기 잡은 intervalDays, 나머지는 perHour; null = 레지스트리 기본값) + "다르게". */
 export type JobPolicyDraft = { rate: number | null; override: OverrideDraft };
 
 /** 초안 시작값 = job_policy 행 **그대로**(JobRowView.raw — 수정 라운드 1 M1). 유효 정책(row.policy)으로 시작하면
- *  "전역 따름"(null) 칸이 폼에 전역의 현재 값으로 서고, 저장 한 번에 그 값이 덮어쓰기로 박힌다(전역을 바꿔도 안
+ *  "추천값 따름"(null) 칸이 폼에 지금 풀린 값으로 서고, 저장 한 번에 그 값이 덮어쓰기로 박힌다(추천표나 전역 칸을 바꿔도 안
  *  따라간다). 공급자 칸만은 "다르게"를 켜는 순간 고를 값이 있어야 하므로 행에 없으면 유효 공급자에서 출발한다. */
 export function initialDraft(row: JobRowView): OverrideDraft {
   return { on: row.overrides, provider: row.raw.provider ?? row.policy.provider, model: row.raw.model, effort: row.raw.effort };
@@ -355,7 +355,7 @@ export function rateOf(row: JobRowView): number | null {
   return row.mode === "periodic" ? row.raw.intervalDays : row.raw.perHour;
 }
 
-/** "다르게" 초안 → 저장 칸 셋. 끄면 셋 다 null(= 전역 상속). */
+/** "다르게" 초안 → 저장 칸 셋. 끄면 셋 다 null(= 이 잡은 공급자를 따로 정하지 않는다). */
 function overrideCells(d: OverrideDraft): { provider: Provider | null; model: string | null; effort: string | null } {
   return d.on ? { provider: d.provider, model: d.model, effort: d.effort } : { provider: null, model: null, effort: null };
 }

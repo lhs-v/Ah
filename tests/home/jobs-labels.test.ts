@@ -169,7 +169,7 @@ describe("정책 폼 패치", () => {
     expect(jobPolicyPatchOf({ mode: "batch", usesProvider: false }, start(30), start(null))).toEqual({ perHour: null });
     expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, start(30), start(30))).toEqual({});
   });
-  it("jobPolicyPatchOf — 덮어쓰기는 묶음: 셋 중 하나만 바뀌어도 셋을 함께 · 끄면 셋 다 null(전역 상속) · 숫자 칸은 안 건드린다", () => {
+  it("jobPolicyPatchOf — 덮어쓰기는 묶음: 셋 중 하나만 바뀌어도 셋을 함께 · 끄면 셋 다 null(이 잡은 공급자를 따로 정하지 않는다) · 숫자 칸은 안 건드린다", () => {
     const on = { on: true, provider: "codex" as const, model: "gpt-6.2-sol", effort: "low" };
     expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, start(5, on), start(5, off)))
       .toEqual({ provider: null, model: null, effort: null });

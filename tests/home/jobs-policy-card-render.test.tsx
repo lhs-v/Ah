@@ -1,7 +1,8 @@
 /**
  * /status/jobs 전역 LLM 정책 카드(스펙 §4 llm_policy · §6-2 · J3) 정적 렌더.
- * 계약: ① 고른 공급자의 모델·effort 칸만 펼친다(다른 쪽은 DOM에 없다) ② 폴백을 켜면 보조 공급자 칸이
- * "폴백용"으로 따라 선다 ③ 선택지는 @/jobs/llm-vocab PROVIDER_VOCAB 한 벌(수정 라운드 1 — 검증기와 같은 표)
+ * 계약: ① 고른 공급자의 모델·effort 칸만 펼친다(다른 쪽은 DOM에 없다) ② 폴백을 켜면 보조 공급자 칸도 따라 선다 —
+ * 두 칸의 legend가 칸의 쓰임을 같은 말로 한다(호출 종류마다 추천값을 먼저 따르므로 이 칸은 추천값이 없을 때와 "큰 모델로 다시"의 값이다 — 최종 검토 2026-12-06 I-1,
+ * 더는 "폴백용"이 아니다) ③ 선택지는 @/jobs/llm-vocab PROVIDER_VOCAB 한 벌(수정 라운드 1 — 검증기와 같은 표)
  * ④ 조용한 시간(창)·일일 총량·[저장]이 한 카드에 있다.
  * 폼 상태는 useState(initial)라 정적 렌더가 initial 그대로를 보여 준다(클릭 없이 분기를 본다).
  */
@@ -13,6 +14,8 @@ import type { LlmPolicyForm } from "@/app/status/jobs/labels";
 import { PROVIDER_VOCAB } from "@/jobs/llm-vocab";
 import { POLICY_BOUNDS } from "@/jobs/policy-bounds";
 
+/** 두 공급자 칸의 legend 꼬리 — 이 칸은 호출 종류의 추천값이 없을 때와 "큰 모델로 다시"의 값이다(문구 정본은 llm-policy-card.tsx). */
+const SLOT_USE = "추천값이 없을 때 · 큰 모델로 다시";
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 const FORM: LlmPolicyForm = {
   provider: "claude", fallback: false, claudeModel: "opus", claudeEffort: null, codexModel: null, codexEffort: null,
@@ -26,27 +29,31 @@ const render = (over: Partial<LlmPolicyForm> = {}) =>
   );
 
 describe("LlmPolicyCard — 공급자별 칸 접힘", () => {
-  it("claude·폴백 끔 → claude 칸만(codex 칸·'폴백용' 없음)", () => {
+  it("claude·폴백 끔 → claude 칸만(codex 칸 없음) — legend는 칸의 쓰임을 말한다", () => {
     const html = render();
     expect(html).toContain('data-provider="claude" data-role="primary"');
     expect(html).toContain('name="claude-model"');
     expect(html).not.toContain('data-provider="codex"');
     expect(html).not.toContain('name="codex-model"');
+    expect(html).toContain(`claude — ${SLOT_USE}`);
     expect(html).not.toContain("폴백용");
   });
 
-  it("폴백 켬 → 보조(codex) 칸이 '폴백용'으로 펼친다", () => {
+  it("폴백 켬 → 보조(codex) 칸도 펼친다 — 주와 같은 말의 legend(폴백이 쓸 값이 아니다: 폴백 호출도 종류마다 추천값을 먼저 따른다)", () => {
     const html = render({ fallback: true });
     expect(html).toContain('data-provider="claude" data-role="primary"');
     expect(html).toContain('data-provider="codex" data-role="fallback"');
-    expect(html).toContain("codex — 폴백용");
+    expect(html).toContain(`claude — ${SLOT_USE}`);
+    expect(html).toContain(`codex — ${SLOT_USE}`);
+    expect(html).not.toContain("폴백용");
   });
 
-  it("codex 주 공급자 → codex가 주, 폴백이면 claude가 '폴백용'", () => {
+  it("codex 주 공급자 → codex가 주, 폴백이면 claude 칸도 같은 legend", () => {
     const html = render({ provider: "codex", fallback: true });
     expect(html).toContain('data-provider="codex" data-role="primary"');
     expect(html).toContain('data-provider="claude" data-role="fallback"');
-    expect(html).toContain("claude — 폴백용");
+    expect(html).toContain(`codex — ${SLOT_USE}`);
+    expect(html).toContain(`claude — ${SLOT_USE}`);
     expect(render({ provider: "codex" })).not.toContain('data-provider="claude"');
   });
 
@@ -80,11 +87,14 @@ describe("LlmPolicyCard — 공급자별 칸 접힘", () => {
 });
 
 describe("ProviderFields", () => {
-  it("폴백 역할이면 legend에 '폴백용'", () => {
-    const html = renderToStaticMarkup(
-      <ProviderFields provider="codex" role="fallback" model="gpt-6.2-sol" effort={null} onChange={() => {}} />,
-    );
-    expect(html).toContain("codex — 폴백용");
-    expect(html).toContain('<option value="gpt-6.2-sol" selected="">gpt-6.2-sol</option>');
+  it("legend는 역할과 무관하게 칸의 쓰임을 말한다 — 주든 폴백이든 '추천값이 없을 때 · 큰 모델로 다시'(더는 '폴백용'이 아니다)", () => {
+    for (const role of ["primary", "fallback"] as const) {
+      const html = renderToStaticMarkup(
+        <ProviderFields provider="codex" role={role} model="gpt-6.2-sol" effort={null} onChange={() => {}} />,
+      );
+      expect(html, role).toContain(`codex — ${SLOT_USE}`);
+      expect(html, role).not.toContain("폴백용");
+      expect(html, role).toContain('<option value="gpt-6.2-sol" selected="">gpt-6.2-sol</option>');
+    }
   });
 });

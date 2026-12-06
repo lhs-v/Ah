@@ -128,6 +128,9 @@ describe("JobRow", () => {
     expect(JOB_META.note.usesProvider).toBe(true); // 전제(스펙 §2 표)
     const off = renderRow(rowOf("note"));
     expect(off).toContain("다르게");
+    // 그 잡이 공급자를 따로 정한다는 말이고, 모델·effort를 비우면 추천값이다(최종 검토 2026-12-06 I-1 — 예전 "전역 LLM 정책 대신"은 호출 종류가 추천값을 먼저 따르기 전의 뜻)
+    expect(off).toContain("다르게 — 이 잡만 공급자를 정한다(모델·effort를 비우면 추천값, 없으면 전역 칸)");
+    expect(off).not.toContain("전역 LLM 정책 대신");
     expect(off).not.toContain('name="override-provider"');
     const on = renderRow(rowOf("note", {
       overrides: true,
@@ -140,10 +143,10 @@ describe("JobRow", () => {
     expect(on).not.toContain('<option value="opus"'); // codex를 골랐으니 claude 모델은 선택지에 없다
   });
 
-  it("M1 회귀 — 덮어쓰기 켬 + 행의 model null이면 '전역 칸 따름'(value=\"\")이 선택된다(유효값 opus로 박지 않는다)", () => {
+  it("M1 회귀 — 덮어쓰기 켬 + 행의 model null이면 '추천값 따름(없으면 전역 칸)'(value=\"\")이 선택된다(유효값 opus로 박지 않는다)", () => {
     const html = renderRow(rowOf("note", {
       overrides: true,
-      // 유효 정책은 전역 칸을 상속해 opus·high로 풀려 있지만, 행은 provider만 덮어썼다(model·effort null = 전역 따름).
+      // 유효 정책은 opus·high로 풀려 있지만, 행은 provider만 덮어썼다(model·effort null = 추천값 따름 — 추천이 없으면 그 공급자의 전역 칸).
       policy: { ...rowOf("note").policy, provider: "claude", model: "opus", effort: "high" },
       raw: { ...rowOf("note").raw, provider: "claude", model: null, effort: null, updatedAt: "2026-09-22T00:00:00.000Z" },
     }));
@@ -151,9 +154,10 @@ describe("JobRow", () => {
       const i = html.indexOf(`name="${name}"`);
       return html.slice(i, html.indexOf("</select>", i));
     };
-    expect(select("override-model")).toContain('<option value="" selected="">전역 칸 따름</option>');
+    expect(select("override-model")).toContain('<option value="" selected="">추천값 따름(없으면 전역 칸)</option>');
     expect(select("override-model")).not.toContain('<option value="opus" selected=""');
-    expect(select("override-effort")).toContain('<option value="" selected="">전역 칸 따름</option>');
+    expect(select("override-effort")).toContain('<option value="" selected="">추천값 따름(없으면 전역 칸)</option>');
+    expect(html).not.toContain("전역 칸 따름"); // 예전 낱말(호출 종류가 추천값을 먼저 따르기 전의 뜻)
   });
 
   it("M1 — 숫자 칸은 행 값 그대로(null이면 비고 placeholder가 기본값) · 경계는 POLICY_BOUNDS", () => {

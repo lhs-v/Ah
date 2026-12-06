@@ -6,8 +6,9 @@
  * 왜 이 모양인가: 구 노트 정책 카드는 claude 모델·codex 모델·공용 effort를 한 줄에 다 펼쳐, codex를
  * 골라도 claude 모델 칸이 남았고 claude 어휘의 effort가 codex에 그대로 갔다(§1 실측). 새 표는 공급자별
  * 칸이 따로라(claude_model/effort · codex_model/effort) **고른 공급자의 두 칸만** 펼친다. 폴백을 켜면
- * 보조 공급자 칸이 "폴백용"으로 따라 펼친다 — 폴백 호출이 쓸 값을 숨기지 않는다(실제 답한 공급자·모델은
- * 이력에 남는다 — §3 끝).
+ * 보조 공급자 칸도 따라 펼친다 — 두 칸의 쓰임은 같다: 호출 종류마다 저장소 추천값을 먼저 따르므로(src/jobs/policy.ts — 호출 종류 설계 §5)
+ * 이 칸은 추천값이 없는 종류가 쓰는 값이고, "큰 모델로 다시"가 그 공급자의 큰 모델로 물을 때의 값이다. 폴백 호출만의 값이 아니다
+ * (실제 답한 공급자·모델은 이력에 남는다 — §3 끝). legend가 그 쓰임을 말한다(SLOT_USE).
  *
  * 조용한 시간 = 창(window_start~end) 밖. 창은 usesWindow 잡(배치·주기 LLM)만 지킨다 — 즉시 잡(노트·연결
  * 제안)·수확은 창과 무관하다(레지스트리 usesWindow).
@@ -37,6 +38,8 @@ const inputStyle: React.CSSProperties = {
   border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)",
 };
 const labelStyle: React.CSSProperties = { fontSize: FS[0], color: "var(--muted)", display: "flex", flexDirection: "column", gap: 3 };
+/** 공급자 칸의 쓰임 — 주 공급자 칸이든 폴백 공급자 칸이든 같다(호출 종류가 추천값을 먼저 따르므로 이 칸은 추천값이 없을 때와 "큰 모델로 다시"의 값). 문구는 상태와 무관하게 맞는 말이다. */
+const SLOT_USE = "추천값이 없을 때 · 큰 모델로 다시";
 
 export function ProviderFields(props: {
   provider: Provider;
@@ -58,7 +61,7 @@ export function ProviderFields(props: {
       }}
     >
       <legend style={{ fontSize: FS[0], padding: "0 4px", color: props.role === "fallback" ? "var(--muted)" : "var(--text)" }}>
-        {props.provider}{props.role === "fallback" ? " — 폴백용" : ""}
+        {`${props.provider} — ${SLOT_USE}`}
       </legend>
       <label style={labelStyle}>
         모델

@@ -12,7 +12,8 @@
  * "완료"가 아니다(웹은 LLM을 안 부른다). 데몬이 꺼져 있어도 manual_requested_at 표지가 남아 다음 기동에
  * 돈다(스펙 §4 — NOTIFY 유실 대비). 202 본문의 providerPaused가 있으면(그 공급자가 정지 상태) 행 메시지에
  * 경고를 덧붙인다(R42 — 응답을 완전히 무시하지 않는다).
- * "다르게"(J3)는 공급자·모델·effort 세 칸을 한 묶음으로 켜고 끈다 — 끄면 셋 다 null(전역 상속)로 저장.
+ * "다르게"(J3)는 공급자·모델·effort 세 칸을 한 묶음으로 켜고 끈다 — 끄면 셋 다 null(이 잡은 공급자를 따로 정하지 않는다)로 저장.
+ * 켜서 모델·effort를 비우면 그 호출 종류 × 공급자의 저장소 추천값을 따르고, 추천이 없으면 그 공급자의 전역 칸을 따른다(src/jobs/policy.ts — 호출 종류 설계 §5).
  * usesProvider가 아닌 잡(수확)에는 칸이 없다(공급자 정책의 영향을 안 받는다 — 레지스트리).
  *
  * 수정 라운드 1:
@@ -49,6 +50,9 @@ const ellipsis: React.CSSProperties = { minWidth: 0, whiteSpace: "nowrap", overf
  *  표 행 높이 TABLE_ROW_H 32와 같아 조작이 행을 키우지 않는다. */
 const HIT = CHIP_MIN_H;
 
+/** 모델·effort를 비운 칸의 이름 — 그 종류 × 공급자의 저장소 추천값을 따르고, 추천이 없으면 그 공급자의 전역 칸을 따른다(상태와 무관하게 맞는 말). */
+const FOLLOW_RECOMMENDED = "추천값 따름(없으면 전역 칸)";
+
 /** "다르게" 칸 — props만 받는다(상태는 PolicyEditor가 든다). 켜져 있을 때만 세 칸이 DOM에 선다. */
 export function OverrideFields(props: {
   draft: OverrideDraft;
@@ -67,7 +71,7 @@ export function OverrideFields(props: {
           disabled={props.disabled}
           onChange={(e) => props.onChange({ ...draft, on: e.target.checked })}
         />
-        다르게 — 이 잡만 전역 LLM 정책 대신
+        다르게 — 이 잡만 공급자를 정한다(모델·effort를 비우면 추천값, 없으면 전역 칸)
       </label>
       {draft.on && (
         <>
@@ -91,7 +95,7 @@ export function OverrideFields(props: {
               onChange={(e) => props.onChange({ ...draft, model: e.target.value === "" ? null : e.target.value })}
               style={inputStyle}
             >
-              <option value="">전역 칸 따름</option>
+              <option value="">{FOLLOW_RECOMMENDED}</option>
               {vocab.models.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
           </label>
@@ -103,7 +107,7 @@ export function OverrideFields(props: {
               onChange={(e) => props.onChange({ ...draft, effort: e.target.value === "" ? null : e.target.value })}
               style={inputStyle}
             >
-              <option value="">전역 칸 따름</option>
+              <option value="">{FOLLOW_RECOMMENDED}</option>
               {vocab.efforts.map((x) => <option key={x} value={x}>{x}</option>)}
             </select>
           </label>
