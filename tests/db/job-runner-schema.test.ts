@@ -150,6 +150,12 @@ async function dbBefore0051() {
   return { pg, db: drizzle(pg, { schema }) };
 }
 
+/** 0051 직후의 job_policy 행. 뒤 마이그레이션이 이 표에 더한 칸(0082 폴백 묶음)은 이 DB에 없다 — select()는 모든 칸을 불러 깨지므로 그때 있던 칸만 읽는다. */
+const jobPolicyAt0051 = (db: Awaited<ReturnType<typeof dbBefore0051>>["db"]) => db.select({
+  jobId: jobPolicy.jobId, enabled: jobPolicy.enabled, perHour: jobPolicy.perHour, intervalDays: jobPolicy.intervalDays,
+  provider: jobPolicy.provider, model: jobPolicy.model, effort: jobPolicy.effort, manualRequestedAt: jobPolicy.manualRequestedAt,
+}).from(jobPolicy);
+
 /** R3 백필 job_policy 14행의 고정 목록 — SQL 배열 리터럴과 같은 값을 JOB_IDS와 **독립으로** 적는다(한쪽만 바뀌면 여기서 깨진다). */
 const R3_ALL_14 = [
   "note", "suggest", "enrich", "verify.benchmark", "verify.author", "verify.institution",
@@ -214,7 +220,7 @@ describe("0051 백필 — note_run_policy 1행 → llm_policy 1행 + job_policy 
     // enabled=false(R3 — ⚑ 결정 A8/B9)면 14개 전부 enabled=false. 여기서는 예산 0 두 갈래(enrich·verify 3종)도
     // 동시에 발동하는데, ON CONFLICT DO NOTHING이 흡수해 여전히 14행이다(중복·오류 없음).
     // 나머지 칸(perHour·intervalDays·provider·model·effort·manualRequestedAt)은 null(= 전역 상속).
-    const jobRows = await db.select().from(jobPolicy);
+    const jobRows = await jobPolicyAt0051(db);
     expect(jobRows).toHaveLength(14);
     expect(jobRows.map((r) => r.jobId).sort()).toEqual([...R3_ALL_14].sort());
     for (const r of jobRows) {
@@ -233,7 +239,7 @@ describe("0051 백필 — note_run_policy 1행 → llm_policy 1행 + job_policy 
     const pa = await pausedSecs(a.pg);
     expectAboutOneHour(pa.codex);
     expect(pa.claude).toBeNull();
-    const aRows = await a.db.select().from(jobPolicy);
+    const aRows = await jobPolicyAt0051(a.db);
     expect(aRows.map((r) => [r.jobId, r.enabled])).toEqual([["enrich", false]]);
 
     // (b) limit:claude · reset 없음 · enrich 10 · verify 0 → claude +1h · 검증 3종만 false 행.
@@ -243,7 +249,7 @@ describe("0051 백필 — note_run_policy 1행 → llm_policy 1행 + job_policy 
     const pb = await pausedSecs(b.pg);
     expectAboutOneHour(pb.claude);
     expect(pb.codex).toBeNull();
-    const bRows = await b.db.select().from(jobPolicy);
+    const bRows = await jobPolicyAt0051(b.db);
     expect(bRows.map((r) => r.jobId).sort()).toEqual(VERIFY_3);
     for (const r of bRows) expect(r.enabled).toBe(false);
 
@@ -254,7 +260,7 @@ describe("0051 백필 — note_run_policy 1행 → llm_policy 1행 + job_policy 
     const [cRow] = await c.db.select().from(llmPolicy);
     expect(cRow.pausedCodexUntil?.toISOString()).toBe("2026-09-24T03:00:00.000Z");
     expect(cRow.pausedClaudeUntil).toBeNull();
-    expect(await c.db.select().from(jobPolicy)).toEqual([]);
+    expect(await jobPolicyAt0051(c.db)).toEqual([]);
 
     // (d) limit:ollama(형식은 맞지만 모르는 공급자) → 두 칸 다 null(정지로 읽지 않는다).
     const d = await dbBefore0051();
@@ -262,14 +268,14 @@ describe("0051 백필 — note_run_policy 1행 → llm_policy 1행 + job_policy 
     await applyFile(d.pg, THIS_MIGRATION);
     const [dRow] = await d.db.select().from(llmPolicy);
     expect(dRow).toMatchObject({ pausedClaudeUntil: null, pausedCodexUntil: null });
-    expect(await d.db.select().from(jobPolicy)).toEqual([]);
+    expect(await jobPolicyAt0051(d.db)).toEqual([]);
   });
 
   it("구 표에 행이 없으면 llm_policy·job_policy 둘 다 비어 있다(로더가 기본 행을 만든다 — T2) · 구 기본 행은 정지 아님 + 예산 0 기본값이라 enrich·verify 3종만 끔", async () => {
     const empty = await dbBefore0051();
     await applyFile(empty.pg, THIS_MIGRATION);
     expect(await empty.db.select().from(llmPolicy)).toEqual([]);
-    expect(await empty.db.select().from(jobPolicy)).toEqual([]); // 구 행 자체가 없다 — 끔 이관은 "옮길 값"이 있을 때만
+    expect(await jobPolicyAt0051(empty.db)).toEqual([]); // 구 행 자체가 없다 — 끔 이관은 "옮길 값"이 있을 때만
 
     const plain = await dbBefore0051();
     // 구 기본 행(창 0·8 · enrich/verify 예산 기본 0 = 끔) + 낡은 reset_at 잔재(사유는 null) — 사유가 없으면 정지로 읽지 않는다.
@@ -281,7 +287,7 @@ describe("0051 백필 — note_run_policy 1행 → llm_policy 1행 + job_policy 
       windowStartHour: 0, windowEndHour: 8, pausedClaudeUntil: null, pausedCodexUntil: null,
     });
     // enabled 기본 true → R3 불발동. 예산 두 칸은 구 기본 0(= 한 번도 켠 적 없음) → 그 넷만 끔으로 이관.
-    const plainRows = await plain.db.select().from(jobPolicy);
+    const plainRows = await jobPolicyAt0051(plain.db);
     expect(plainRows.map((r) => r.jobId).sort()).toEqual(["enrich", ...VERIFY_3]);
     for (const r of plainRows) expect(r.enabled).toBe(false);
   });

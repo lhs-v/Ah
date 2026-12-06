@@ -3,6 +3,8 @@ import { pgTable, text, timestamp, date, integer, uuid, jsonb, primaryKey, check
 // 잡 id·상태 어휘 정본(실행 구조 리뉴얼 §2·§5). 상대 경로인 이유: drizzle-kit이 이 파일을 번들할 때 `@/` 별칭을 풀지 못한다.
 import { JOB_IDS, JOB_RUN_NAMES, JOB_STATUSES } from "../jobs/ids";
 import { CODEX_MODELS, LLM_PROVIDERS } from "../jobs/llm-vocab";
+// 호출 종류 id 정본(호출 종류 설계 §3). 상대 경로인 이유는 위 ../jobs/ids와 같다(drizzle-kit이 `@/`를 못 푼다).
+import { CALL_KIND_IDS } from "../jobs/call-kind-ids";
 // 앵커 종류 어휘 정본(앵커 묶음 §2). 상대 경로인 이유는 위 ../jobs/ids와 같다(drizzle-kit이 `@/`를 못 푼다).
 import { ANCHOR_KINDS } from "../anchors/vocab";
 // 스포트라이트 어휘·형 정본(홈 재설계 §2). 상대 경로인 이유는 위 ../jobs/ids와 같다(drizzle-kit이 `@/`를 못 푼다). types는 타입만 —
@@ -1435,16 +1437,46 @@ export const jobPolicy = pgTable("job_policy", {
   enabled: boolean("enabled").notNull().default(true),
   perHour: integer("per_hour"),           // 즉시·배치 잡의 시간당 상한. null = 메타 기본
   intervalDays: integer("interval_days"), // 주기 잡 간격(일). null = 메타 기본
-  // 덮어쓰기(J3 "다르게"). null = 전역(llm_policy) 상속. model·effort는 **유효 provider(이 칸, 없으면 전역)**의
-  // 어휘로 읽는다 — 해석은 T2 loadJobPolicies 한 곳.
+  // 덮어쓰기(J3 "다르게"). 이 잡이 집인 종류(호출 종류 설계 §3)의 종류 칸(llm_kind_policy)이 비면 이 칸을 읽고, 이 칸도 비면(null = 덮어쓰지 않음)
+  // 추천표(src/jobs/model-recommendations.json) → 전역(llm_policy) 순으로 상속한다(설계 §5). 0082가 추천표와 같은 덮어쓰기를 비웠다 — 이 칸은
+  // 추천과 다르게 두려는 사람의 값을 담는 자리다. model·effort는 **유효 provider(이 칸, 없으면 전역)**의 어휘로 읽는다 — 해석은 src/jobs/policy.ts 한 곳.
   provider: text("provider", { enum: LLM_PROVIDERS }),
   model: text("model"),
   effort: text("effort"),
+  // 폴백 덮어쓰기(0082 — 설계 §5 "폴백은 공급자를 적는 묶음"): 주 호출이 죽거나 한도면 한 번 더 부를 (공급자·모델·effort). 위 세 칸과 같은 J3 묶음
+  // 규칙이다 — model·effort는 fallback_provider가 있어야 하고(없으면 저장을 거부) 그 공급자의 어휘(llm-vocab.ts PROVIDER_VOCAB) 안의 값만 둔다.
+  // 주 공급자와 같은 공급자도 거부한다. null = 덮어쓰지 않음 — 폴백 공급자는 주 공급자의 반대편이고 모델·effort는 그 공급자의 추천표 칸 → 전역 칸 순이다.
+  // 전역 폴백 스위치(llm_policy.fallback)가 꺼져 있으면 쓰이지 않는다. 저장 검증·해석은 src/jobs/policy.ts 한 곳(DB는 text만 안다).
+  fallbackProvider: text("fallback_provider", { enum: LLM_PROVIDERS }),
+  fallbackModel: text("fallback_model"),
+  fallbackEffort: text("fallback_effort"),
   // 수동 실행 대기 표지 — [지금 실행]이 찍고 데몬이 소비하며 지운다. NOTIFY `run:<id>`가 유실돼도 30초
   // 안전망이 이 칸을 보고 집어 간다(구 run_now_requested의 잡별 판).
   manualRequestedAt: timestamp("manual_requested_at"),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
+
+/** 종류별 정책(0082 — 호출 종류 설계 §5 · pk = 종류 id). 잡 아래 한 단계: 잡은 언제·얼마나, 종류는 무엇을 묻나. **행이 없는 것이 정상**이다 —
+ *  job_policy와 같은 규율: 읽기는 행을 만들지 않고 사람이 이 종류만 다르게 두는 순간 upsert로 생긴다. 종류 칸을 job_policy에 두지 않은 까닭: 연결 제안처럼
+ *  두 잡이 부르는 종류의 설정이 한 곳이어야 한다. 해석 순서(설계 §5 — src/jobs/policy.ts 한 곳): 이 표 → 그 종류의 집 잡(job_policy) →
+ *  추천표(src/jobs/model-recommendations.json) → 전역(llm_policy). 주 호출과 폴백이 같은 순서를 따른다. */
+export const llmKindPolicy = pgTable("llm_kind_policy", {
+  // 호출 종류 id(CALL_KIND_IDS — src/jobs/call-kind-ids.ts). text enum이라 값 집합은 TS 타입만 좁힌다(DDL 없음).
+  kindId: text("kind_id", { enum: CALL_KIND_IDS }).primaryKey(),
+  // 주 호출 덮어쓰기(J3 "다르게" — job_policy와 같은 공급자 묶음). null = 덮어쓰지 않음(이 종류의 집 잡 칸 → 추천표 → 전역). model·effort는 provider가 있어야
+  // 하고(없으면 저장을 거부 — provider 없이 model만 두면 전역 공급자가 바뀌는 순간 "codex에 sonnet"이 조용히 생긴다) 그 공급자의 어휘(llm-vocab.ts
+  // PROVIDER_VOCAB) 안의 값만 둔다. 저장 검증은 src/jobs/policy.ts 한 곳(DB는 text만 안다).
+  provider: text("provider", { enum: LLM_PROVIDERS }),
+  model: text("model"),
+  effort: text("effort"),
+  // 폴백 덮어쓰기: 주 호출이 죽거나 한도면 한 번 더 부를 (공급자·모델·effort). 위 세 칸과 같은 묶음 규칙이고 주 공급자와 같은 공급자는 저장을 거부한다.
+  // null = 덮어쓰지 않음(이 종류의 집 잡 폴백 칸 → 주 공급자의 반대편 · 모델·effort는 추천표 → 전역). 전역 폴백 스위치(llm_policy.fallback)가 꺼져 있으면 쓰이지 않는다.
+  fallbackProvider: text("fallback_provider", { enum: LLM_PROVIDERS }),
+  fallbackModel: text("fallback_model"),
+  fallbackEffort: text("fallback_effort"),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(), // 사람이 마지막으로 저장한 시각(저장 함수만 갱신한다)
+});
+export type KindPolicyRow = typeof llmKindPolicy.$inferSelect;
 
 /** 데몬 맥박(한 행 'default' — 브리프 B1). 화면이 "틱"(데몬이 살아서 판정하고 있다)과 "마지막 작업"(job_runs —
  *  실제로 잡을 돌렸다)을 따로 말하게 한다: 할 일이 없는 데몬은 job_runs가 몇 시간째 그대로라 활동만 보면 죽은 것처럼

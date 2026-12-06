@@ -17,7 +17,8 @@ import { LLM_POLICY, jobPolicy, reply } from "./runners/ctx-fixture";
 const llm = { ...LLM_POLICY, provider: "codex" as const };
 const row = (over: { provider?: "claude" | "codex" | null; model?: string | null; effort?: string | null } = {}) => ({
   jobId: "enrich" as const, enabled: true, perHour: null, intervalDays: null, manualRequestedAt: null,
-  updatedAt: new Date("2026-11-26T00:00:00Z"), provider: null, model: null, effort: null, ...over,
+  updatedAt: new Date("2026-11-26T00:00:00Z"), provider: null, model: null, effort: null,
+  fallbackProvider: null, fallbackModel: null, fallbackEffort: null, ...over,
 });
 
 describe("① 정책 — 다시 물을 칸(escalation)", () => {
