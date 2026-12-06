@@ -1,0 +1,65 @@
+{
+  "comparedAt": "2026-12-05",
+  "report": "reports/llm-policy/2026-12-04-model-per-job-2/report.md",
+  "compared": {
+    "codex": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
+    "claude": ["opus", "sonnet"]
+  },
+  "answeredIds": {
+    "claude": { "opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5" }
+  },
+  "kinds": {
+    "note": {
+      "codex": { "model": "gpt-6.2-sol", "effort": "low", "why": "근거 인용이 모두 원문에 있음(2차 22/22)" },
+      "claude": { "model": "sonnet", "effort": "medium", "why": "근거 인용 27/27이 원문에 있음 · 인용 수는 opus high의 2/3" }
+    },
+    "suggest": {
+      "codex": { "model": "gpt-6.2-sol", "effort": "low", "why": "지금 값 유지 — 논문 5편씩이라 흔들림이 큼" },
+      "claude": { "model": "opus", "effort": "high", "why": "무리 정밀·재현 0.84·0.59 — sonnet은 어느 단계든 못 미침" }
+    },
+    "concept-sections": {
+      "codex": { "model": "gpt-6.2-sol", "effort": "low", "why": "빈 칸 36개 중 26개 채움(sol medium · astra도 26)" },
+      "claude": { "model": "opus", "effort": "medium", "why": "빈 칸 34/49(opus high 35) — sonnet은 30 이하" }
+    },
+    "author-identity": {
+      "codex": { "model": "gpt-6.1-terra", "effort": "low", "why": "신원 12명 중 11명이 운영과 같음 · 한 번 사용량 전의 약 1/5" },
+      "claude": { "model": "opus", "effort": "high", "why": "신원 11/12 — sonnet은 어느 단계든 2명을 '애매'로 둠" }
+    },
+    "author-affiliation": {
+      "codex": { "model": "gpt-6.1-terra", "effort": "low", "why": "신원 확인과 한 시험(저자 12명)에서 함께 잼" },
+      "claude": { "model": "opus", "effort": "high", "why": "신원 확인과 한 시험에서 함께 잼" }
+    },
+    "institution-promote": {
+      "codex": { "model": "gpt-6.1-terra", "effort": "low", "why": "116개 중 114개가 운영과 같음(다른 2개는 판단이 갈림) · 한 번 사용량 전의 약 1/15" },
+      "claude": { "model": "sonnet", "effort": "high", "why": "116/116(opus high와 같음) · 사용량 opus의 약 85%" }
+    },
+    "benchmark-verify": {
+      "codex": { "model": "gpt-6.2-sol", "effort": "low", "why": "24개 모두 운영과 같음 · 한 번 사용량 전의 약 40%" },
+      "claude": { "model": "sonnet", "effort": "medium", "why": "21/24(opus high 22 — 다른 1건은 정답 미정) · 사용량 opus의 약 60%" }
+    },
+    "citation-verify": {
+      "codex": { "model": "gpt-6.2-astra", "effort": "low", "why": "사람이 고친 정답 79쌍 중 78쌍(sol은 74~75)" },
+      "claude": { "model": "opus", "effort": "high", "why": "사람이 고친 정답 79/79 — sonnet은 많아야 77" }
+    },
+    "venue-place": {
+      "codex": { "model": "gpt-6.1-terra", "effort": "low", "why": "출처 24편 모두 맞힘 · 한 번 사용량 전의 약 40%" },
+      "claude": { "model": "sonnet", "effort": "medium", "why": "24/24(opus high와 같음) · 사용량 opus의 약 57%" }
+    },
+    "venue-year": {
+      "codex": { "model": "gpt-6.1-terra", "effort": "low", "why": "출처 시험(24편)에서 함께 잼" },
+      "claude": { "model": "sonnet", "effort": "medium", "why": "출처 시험에서 함께 잼" }
+    },
+    "first-page": {
+      "codex": { "model": "gpt-6.1-terra", "effort": "low", "why": "F1 0.98(1차) · 0.95(2차) · 한 번 사용량 전의 약 1/4" },
+      "claude": { "model": "sonnet", "effort": "medium", "why": "F1 0.96(opus high 0.89) · 사용량 opus의 약 40%" }
+    },
+    "curate": {
+      "codex": { "model": "gpt-6.2-astra", "effort": "low", "why": "sol medium도 98% 같았으나 큰 모델로 다시 조건이 없어 astra 유지" },
+      "claude": { "model": "sonnet", "effort": "medium", "why": "운영과 겹침 0.96(opus high 0.75) · 사용량 opus의 약 절반" }
+    },
+    "recommend-approach": {
+      "codex": { "model": "gpt-6.2-astra", "effort": "low", "why": "sol medium도 같았으나 큰 모델로 다시 조건이 없어 astra 유지" },
+      "claude": { "model": "sonnet", "effort": "medium", "why": "운영과 겹침 0.90(opus high 0.95 — 1차 5단위는 같음) · 사용량 opus의 약 40%" }
+    }
+  }
+}
