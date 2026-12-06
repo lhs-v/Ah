@@ -10,7 +10,12 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { CODEX_DEFAULT_MODEL } from "@/db/schema";
 import { codexHome } from "@/notes/codex-home";
+import { CALL_KIND_IDS, type CallKindId } from "./call-kind-ids";
+import { PROVIDER_VOCAB } from "./llm-vocab";
+import { recommendationFor, type ModelRecommendations } from "./model-recommendations";
+import type { CallSlotView, EffectiveCallPolicy } from "./policy";
 
 export type CodexModelInfo = {
   slug: string;
@@ -80,4 +85,109 @@ export function readClaudeDefaults(env: Record<string, string | undefined> = pro
   if (dir == null) return null;
   const raw = readJson(join(dir, "settings.json"));
   return isObject(raw) ? { model: str(raw.model), effort: str(raw.effortLevel) } : null;
+}
+
+// ─── 실제로 도는 값과 출처 · 새 모델 알림(호출 종류 설계 §7.3) ──────────────────────────
+
+/** 모델 이름의 짧은 말 — "gpt-6.1-terra" → "terra", "gpt-6-luna" → "luna". 세대 앞머리가 없는 이름(sonnet · opus[1m])은 그대로. */
+export function shortModel(model: string): string {
+  return /^gpt-[\d.]+-(.+)$/.exec(model)?.[1] ?? model;
+}
+
+type SlotContext = { cache: CodexModelsCache | null; claude: { model: string | null; effort: string | null } | null; comparedAt: string };
+
+const UNKNOWN = "기본값(알 수 없음)";
+
+/**
+ * 한 칸이 **실제로 도는** 값 한 줄 — `모델 · effort(출처)`. 칸이 비어 CLI 기본으로 도는 자리는 설치된 CLI가 아는 값으로 채운다
+ * (codex는 기본 모델 CODEX_DEFAULT_MODEL · 모델 목록의 기본 effort, claude는 개인 설정). 출처는 다섯 가지 낱말이다 —
+ * 추천 날짜 · 이 종류에 따로 둠 · 이 잡에 따로 둠 · 전역 칸 · CLI 기본(codex는 모델 기본값 · claude는 개인 설정).
+ * 알 수 없는 값은 지어내지 않고 `기본값(알 수 없음)`이라 쓴다.
+ */
+export function slotText(slot: CallSlotView, ctx: SlotContext): string {
+  const codex = slot.provider === "codex";
+  if (!codex && slot.source === "default" && ctx.claude == null) return "claude 기본값(알 수 없음)";
+  const model = slot.model ?? (codex ? CODEX_DEFAULT_MODEL : ctx.claude?.model ?? null);
+  const modelText = model ?? `claude ${UNKNOWN}`;
+  const effort = slot.effort ?? (codex ? (model ? defaultEffortOf(model, ctx.cache) : null) : ctx.claude?.effort ?? null);
+  const sourceWord = {
+    recommended: `추천 ${ctx.comparedAt}`,
+    kind: "이 종류에 따로 둠",
+    job: "이 잡에 따로 둠",
+    global: "전역 칸",
+    default: codex ? "모델 기본값" : "개인 설정",
+  }[slot.source];
+  if (effort == null) return slot.source === "default" ? `${modelText} · ${UNKNOWN}` : `${modelText} · ${UNKNOWN}(${sourceWord})`;
+  // 출처가 default가 아닌데 effort 칸만 비었으면 그 effort는 CLI가 채운 것이다 — 어디서 왔는지 덧붙인다.
+  const filled = slot.effort == null && slot.source !== "default" ? ` · effort ${codex ? "모델 기본값" : "개인 설정"}` : "";
+  return `${modelText} · ${effort}(${sourceWord}${filled})`;
+}
+
+export type ModelAlert = {
+  kind: CallKindId;
+  role: "primary" | "fallback";
+  type: "new-model" | "previous" | "legacy" | "retiring" | "missing" | "alias-moved" | "unusable";
+  text: string;
+};
+
+/** 한 칸의 모델 상태 — 목록에 없으면 missing, 있으면 은퇴 예정 > 지난 모델 > 이전 세대 순으로 하나만. 지금 세대면 null. */
+function codexModelAlert(model: string, cache: CodexModelsCache): Pick<ModelAlert, "type" | "text"> | null {
+  const info = cache.models.find((m) => m.slug === model);
+  if (info == null) return { type: "missing", text: `${model} — 모델 목록에 없음` };
+  if (info.upgrade?.retirementAt != null) {
+    return { type: "retiring", text: `${model} — ${info.upgrade.retirementAt.slice(0, 10)} 은퇴 예정 · ${info.upgrade.model}로` };
+  }
+  if (info.generation === "legacy") return { type: "legacy", text: `${model} — 지난 모델(Legacy)` };
+  if (info.generation === "previous") return { type: "previous", text: `${model} — 이전 세대` };
+  return null;
+}
+
+/**
+ * 새 모델 · 세대 · 은퇴 · 별칭 이동 · 쓸 수 없는 추천 알림 — **모델을 부르지 않고** 센다(호출 기록 · 모델 목록 · 추천표만 읽는다).
+ * 사람이 둔 값이든 추천이든 **지금 실제로 도는 칸**(정책의 주 · 폴백 칸)의 모델로 따진다. 모델 목록이 없으면(cache null) codex 알림은 내지 않는다.
+ * 별칭 이동: 별칭(sonnet · opus)을 쓰는 claude 칸에서, 7일 동안 실제로 답한 모델 id가 그 별칭 이름을 담으면서 비교 때의 id와 다를 때다.
+ * 쓸 수 없는 추천: 해석기(policy.ts)가 건너뛴 추천 — 모델이 어휘 밖이면 모델을, 모델은 어휘 안인데 effort가 밖이면 effort를 말한다.
+ */
+export function modelAlerts(input: {
+  policies: Record<CallKindId, EffectiveCallPolicy>;
+  recs: ModelRecommendations;
+  cache: CodexModelsCache | null;
+  answeredIds: Partial<Record<CallKindId, Record<string, number>>>;
+}): ModelAlert[] {
+  const { policies, recs, cache } = input;
+  const newModels = cache?.models.filter((m) => m.listed && m.generation === "current" && !recs.compared.codex.includes(m.slug)) ?? [];
+  const out: ModelAlert[] = [];
+  for (const kind of CALL_KIND_IDS) {
+    const policy = policies[kind];
+    const unusable = policy.unusableRecommendation;
+    if (unusable != null) {
+      const role = unusable.provider === policy.primary.provider ? "primary" : "fallback";
+      const effort = recommendationFor(kind, unusable.provider, recs)?.effort;
+      const modelUsable = PROVIDER_VOCAB[unusable.provider].models.includes(unusable.model);
+      out.push({
+        kind, role, type: "unusable",
+        text: modelUsable && effort != null
+          ? `추천 effort(${effort})를 쓸 수 없어 전역 칸으로 돎`
+          : `추천 ${unusable.model}을 쓸 수 없어 전역 칸으로 돎`,
+      });
+    }
+    for (const [role, slot] of [["primary", policy.primary], ["fallback", policy.fallback]] as const) {
+      if (slot == null) continue;
+      if (slot.provider === "codex") {
+        if (cache == null) continue;
+        const state = codexModelAlert(slot.model ?? CODEX_DEFAULT_MODEL, cache);
+        if (state) out.push({ kind, role, ...state });
+        for (const m of newModels) out.push({ kind, role, type: "new-model", text: `새 모델 ${m.slug} — ${recs.comparedAt} 비교에 없음` });
+      } else if (slot.model != null) {
+        const compared = recs.answeredIds.claude[slot.model];
+        if (compared == null) continue;
+        for (const id of Object.keys(input.answeredIds[kind] ?? {})) {
+          if (id.includes(slot.model) && id !== compared) {
+            out.push({ kind, role, type: "alias-moved", text: `${slot.model}${slot.model === "sonnet" ? "이" : "가"} ${id}로 옮겨 감(비교 때 ${compared})` });
+          }
+        }
+      }
+    }
+  }
+  return out;
 }

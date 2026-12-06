@@ -3,7 +3,15 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codexHome } from "@/notes/codex-home";
-import { defaultEffortOf, parseCodexModelsCache, readClaudeDefaults, readCodexModelsCache } from "@/jobs/model-watch";
+import { CALL_KIND_IDS, type CallKindId } from "@/jobs/call-kind-ids";
+import { CALL_KINDS } from "@/jobs/call-kinds";
+import type { LlmProvider } from "@/jobs/llm-vocab";
+import {
+  defaultEffortOf, modelAlerts, parseCodexModelsCache, readClaudeDefaults, readCodexModelsCache, shortModel, slotText,
+  type CodexModelsCache,
+} from "@/jobs/model-watch";
+import { RECOMMENDATIONS, type ModelRecommendations } from "@/jobs/model-recommendations";
+import { resolveCallPolicy, type CallSlotView, type EffectiveCallPolicy, type LlmPolicy } from "@/jobs/policy";
 
 // 실제 ~/.codex · ~/.claude는 읽지 않는다 — 임시 폴더만(시험이 개인 설정에 기대지 않게).
 const made: string[] = [];
@@ -83,5 +91,128 @@ describe("codex-home — 설정 폴더 한 자리", () => {
   });
   it("홈이 하나도 없으면 undefined('undefined/.codex' 금지)", () => {
     expect(codexHome({}, "darwin")).toBeUndefined();
+  });
+});
+
+// ─── 실제로 도는 값과 출처 · 새 모델 알림 ───────────────────────────────────────
+
+const LISTED = (slug: string, effort: string, description = "Fast model.") => ({ slug, visibility: "list", description, default_reasoning_level: effort });
+const CACHE_RAW = { fetched_at: "2026-12-05T15:56:33Z", models: [
+  LISTED("gpt-6.2-astra", "low", "Flagship."), LISTED("gpt-6.2-sol", "low"), LISTED("gpt-6.1-terra", "low"), LISTED("gpt-6-luna", "medium"),
+  LISTED("gpt-6.1-sol", "low", "Previous generation model for coding and everyday work."),
+  { slug: "gpt-5.6-sol", visibility: "hide", description: "Legacy model for coding and everyday work.", default_reasoning_level: "low",
+    upgrade: { model: "gpt-6.2-sol", migration_markdown: "…", retirement_at: "2026-12-23T20:00:00Z" } },
+  { slug: "gpt-5.5", visibility: "hide", description: "Legacy model.", default_reasoning_level: "low", upgrade: { model: "gpt-6.2-sol", migration_markdown: "…" } },
+] };
+const cache = parseCodexModelsCache(CACHE_RAW)!;
+const ctx = { cache, claude: { model: "opus[1m]", effort: "high" }, comparedAt: "2026-12-05" };
+
+describe("slotText — 실제로 도는 값과 출처", () => {
+  it.each([
+    [{ provider: "codex", model: "gpt-6.1-terra", effort: "low", source: "recommended" }, "gpt-6.1-terra · low(추천 2026-12-05)"],
+    [{ provider: "codex", model: null, effort: null, source: "default" }, "gpt-6.2-astra · low(모델 기본값)"],
+    [{ provider: "codex", model: "gpt-6.2-sol", effort: "low", source: "kind" }, "gpt-6.2-sol · low(이 종류에 따로 둠)"],
+    [{ provider: "codex", model: "gpt-6-luna", effort: null, source: "job" }, "gpt-6-luna · medium(이 잡에 따로 둠 · effort 모델 기본값)"],
+    [{ provider: "codex", model: "gpt-6.2-sol", effort: "high", source: "global" }, "gpt-6.2-sol · high(전역 칸)"],
+    [{ provider: "claude", model: null, effort: null, source: "default" }, "opus[1m] · high(개인 설정)"],
+    [{ provider: "claude", model: "sonnet", effort: "medium", source: "recommended" }, "sonnet · medium(추천 2026-12-05)"],
+  ])("실제로 도는 값 %#", (slot, text) => expect(slotText(slot as CallSlotView, ctx)).toBe(text));
+
+  it("목록이 없으면 기본값(알 수 없음) · claude 개인 설정을 못 읽으면 글 전체가 기본값(알 수 없음)", () => {
+    expect(slotText({ provider: "codex", model: null, effort: null, source: "default" }, { ...ctx, cache: null })).toBe("gpt-6.2-astra · 기본값(알 수 없음)");
+    expect(slotText({ provider: "codex", model: "gpt-6-luna", effort: null, source: "job" }, { ...ctx, cache: null })).toBe("gpt-6-luna · 기본값(알 수 없음)(이 잡에 따로 둠)");
+    expect(slotText({ provider: "claude", model: null, effort: null, source: "default" }, { ...ctx, claude: null })).toBe("claude 기본값(알 수 없음)");
+  });
+  it("claude 개인 설정에 칸 하나만 있으면 비는 칸만 알 수 없음", () => {
+    expect(slotText({ provider: "claude", model: null, effort: null, source: "default" }, { ...ctx, claude: { model: "sonnet", effort: null } }))
+      .toBe("sonnet · 기본값(알 수 없음)");
+    expect(slotText({ provider: "claude", model: "opus", effort: null, source: "kind" }, ctx)).toBe("opus · high(이 종류에 따로 둠 · effort 개인 설정)");
+  });
+  it("shortModel — 세대 앞머리를 뗀다", () => {
+    expect(shortModel("gpt-6.1-terra")).toBe("terra");
+    expect(shortModel("gpt-6-luna")).toBe("luna");
+    expect(shortModel("gpt-6.2-astra")).toBe("astra");
+    expect(shortModel("sonnet")).toBe("sonnet");
+    expect(shortModel("opus[1m]")).toBe("opus[1m]");
+  });
+});
+
+// 운영 모양 — 전역 codex · 폴백 켜짐 · 모델 칸 비움: 종류마다 주는 codex 추천 · 폴백은 claude 추천.
+const LLM: LlmPolicy = {
+  id: "default", provider: "codex", fallback: true, claudeModel: null, claudeEffort: null, codexModel: null, codexEffort: null,
+  windowStartHour: 0, windowEndHour: 0, dailyCap: null, pausedClaudeUntil: null, pausedCodexUntil: null, updatedAt: new Date("2026-12-05T00:00:00Z"),
+};
+const policiesOf = (recs: ModelRecommendations = RECOMMENDATIONS, llm: LlmPolicy = LLM): Record<CallKindId, EffectiveCallPolicy> =>
+  Object.fromEntries(CALL_KIND_IDS.map((k) => [k, resolveCallPolicy(k, {}, llm, recs)])) as Record<CallKindId, EffectiveCallPolicy>;
+const withRec = (kind: CallKindId, provider: LlmProvider, model: string, effort: string): ModelRecommendations => ({
+  ...RECOMMENDATIONS, kinds: { ...RECOMMENDATIONS.kinds, [kind]: { ...RECOMMENDATIONS.kinds[kind], [provider]: { model, effort, why: "시험용" } } },
+});
+const withModels = (...extra: object[]): CodexModelsCache => parseCodexModelsCache({ ...CACHE_RAW, models: [...CACHE_RAW.models, ...extra] })!;
+const baseInput = { policies: policiesOf(), recs: RECOMMENDATIONS, cache, answeredIds: {} };
+
+describe("modelAlerts — 새 모델 · 세대 · 은퇴 · 별칭 이동(모델을 부르지 않고 센다)", () => {
+  it("추천표대로 돌고 목록이 추천표 비교와 같으면 알림이 없다", () => {
+    expect(modelAlerts({ ...baseInput, answeredIds: { "author-identity": { "claude-opus-5-5": 3 } } })).toEqual([]);
+  });
+  it("목록이 없으면 codex 알림은 없고 별칭 이동만 남는다", () => {
+    const answered = { "author-identity": { "claude-opus-6": 3 } };
+    expect(modelAlerts({ ...baseInput, cache: null, answeredIds: answered }).filter((a) => a.type !== "alias-moved")).toEqual([]);
+    expect(modelAlerts({ ...baseInput, cache: null, answeredIds: answered }).map((a) => a.type)).toEqual(["alias-moved"]);
+  });
+  it("새 모델 · 은퇴 예정 · 별칭 이동", () => {
+    const policies = policiesOf();
+    policies.note = { ...policies.note, primary: { provider: "codex", model: "gpt-5.6-sol", effort: "low", source: "kind" } };
+    const a = modelAlerts({ ...baseInput, policies, cache: withModels(LISTED("gpt-6.3-sol", "low")), answeredIds: { "author-identity": { "claude-opus-6": 3 } } });
+    expect(a.map((x) => x.text)).toEqual(expect.arrayContaining([
+      "새 모델 gpt-6.3-sol — 2026-12-05 비교에 없음",
+      "gpt-5.6-sol — 2026-12-23 은퇴 예정 · gpt-6.2-sol로",
+      "opus가 claude-opus-6로 옮겨 감(비교 때 claude-opus-5-5)",
+    ]));
+    // 새 모델은 codex를 쓰는 칸마다 붙는다(운영 모양: 종류 열네 개의 주 칸) · 별칭 이동은 그 별칭을 쓰는 칸 하나
+    expect(a.filter((x) => x.type === "new-model")).toHaveLength(CALL_KIND_IDS.length);
+    expect(a.filter((x) => x.type === "alias-moved")).toEqual([
+      expect.objectContaining({ kind: "author-identity", role: "fallback", text: "opus가 claude-opus-6로 옮겨 감(비교 때 claude-opus-5-5)" }),
+    ]);
+    expect(a.find((x) => x.type === "retiring")).toMatchObject({ kind: "note", role: "primary" });
+  });
+  it("사람이 둔 모델이 추천과 달라도 알림은 그 모델로 따진다", () => {
+    const policies = policiesOf();
+    policies.note = { ...policies.note, primary: { provider: "codex", model: "gpt-6.1-sol", effort: "low", source: "kind" } };
+    const a = modelAlerts({ ...baseInput, policies });
+    expect(a.find((x) => x.kind === "note" && x.role === "primary")!.text).toBe("gpt-6.1-sol — 이전 세대");
+    expect(a.find((x) => x.kind === "note" && x.role === "primary")!.type).toBe("previous");
+  });
+  it("지난 모델(은퇴일 없음) · 목록에 없는 모델 · 모델을 안 정한 칸은 codex 기본 모델로 센다", () => {
+    const policies = policiesOf();
+    policies.note = { ...policies.note, primary: { provider: "codex", model: "gpt-5.5", effort: null, source: "kind" } };
+    policies.suggest = { ...policies.suggest, primary: { provider: "codex", model: "gpt-4", effort: null, source: "global" } };
+    policies.curate = { ...policies.curate, primary: { provider: "codex", model: null, effort: null, source: "default" } };
+    const a = modelAlerts({ ...baseInput, policies });
+    expect(a.find((x) => x.kind === "note")).toMatchObject({ type: "legacy", text: "gpt-5.5 — 지난 모델(Legacy)" });
+    expect(a.find((x) => x.kind === "suggest")).toMatchObject({ type: "missing", text: "gpt-4 — 모델 목록에 없음" });
+    // curate의 기본 모델(gpt-6.2-astra)은 목록에 있으니 알림이 없다 — 목록에서 빼면 기본 모델 이름으로 "목록에 없음"이 난다
+    expect(a.find((x) => x.kind === "curate" && x.role === "primary")).toBeUndefined();
+    const noAstra = parseCodexModelsCache({ ...CACHE_RAW, models: CACHE_RAW.models.filter((m) => m.slug !== "gpt-6.2-astra") })!;
+    expect(modelAlerts({ ...baseInput, policies, cache: noAstra }).find((x) => x.kind === "curate" && x.role === "primary")!.text)
+      .toBe("gpt-6.2-astra — 모델 목록에 없음");
+  });
+  it("폴백 칸이 codex면 role fallback으로 센다", () => {
+    const claudeFirst = policiesOf(RECOMMENDATIONS, { ...LLM, provider: "claude" });
+    const a = modelAlerts({ ...baseInput, policies: claudeFirst, cache: withModels(LISTED("gpt-6.3-sol", "low")) });
+    expect(a.filter((x) => x.type === "new-model").map((x) => x.role)).toEqual(Array(CALL_KIND_IDS.length).fill("fallback"));
+  });
+  it("쓸 수 없는 추천 — 모델이 어휘 밖이면 모델을, effort만 어휘 밖이면 effort를 말한다", () => {
+    const badModel = withRec("note", "codex", "gpt-9-x", "low");
+    const m = modelAlerts({ ...baseInput, policies: policiesOf(badModel), recs: badModel }).filter((x) => x.type === "unusable");
+    expect(m).toEqual([{ kind: "note", role: "primary", type: "unusable", text: "추천 gpt-9-x을 쓸 수 없어 전역 칸으로 돎" }]);
+    const badEffort = withRec("note", "codex", "gpt-6.2-sol", "ultra");
+    const e = modelAlerts({ ...baseInput, policies: policiesOf(badEffort), recs: badEffort }).filter((x) => x.type === "unusable");
+    expect(e).toEqual([{ kind: "note", role: "primary", type: "unusable", text: "추천 effort(ultra)를 쓸 수 없어 전역 칸으로 돎" }]);
+    const badFallback = withRec("note", "claude", "haiku", "low");
+    expect(modelAlerts({ ...baseInput, policies: policiesOf(badFallback), recs: badFallback }).filter((x) => x.type === "unusable"))
+      .toEqual([expect.objectContaining({ kind: "note", role: "fallback", text: "추천 haiku을 쓸 수 없어 전역 칸으로 돎" })]);
+  });
+  it("알림의 종류 이름은 호출 종류 선언에 있다", () => {
+    for (const a of modelAlerts({ ...baseInput, cache: withModels(LISTED("gpt-6.3-sol", "low")) })) expect(CALL_KINDS[a.kind]).toBeDefined();
   });
 });
