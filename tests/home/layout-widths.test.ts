@@ -125,8 +125,9 @@ describe("/status/jobs — main 1000·'1rem'·20 → CONTENT_MAX_W·PAGE_PAD·GA
   it("page.tsx main", () => {
     const text = src("app", "status", "jobs", "page.tsx");
     const body = code(text);
-    expect(body).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD, display: "flex", flexDirection: "column", gap: GAP.block }}>');
-    expect(text).toMatch(/import \{ CONTENT_MAX_W, FS, GAP, PAGE_PAD \} from "@\/app\/home\/home-scale"/);
+    // 아래 여백 VARIANT_BAR_RESERVE = 고정 시안 막대(?kinds= · ?model=)가 마지막 줄을 가리지 않게(2026-12-06 — 시안을 고른 뒤 막대와 함께 걷는다)
+    expect(body).toContain('<main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD, paddingBottom: VARIANT_BAR_RESERVE, display: "flex", flexDirection: "column", gap: GAP.block }}>');
+    expect(text).toMatch(/import \{ CONTENT_MAX_W, FS, GAP, PAGE_PAD, VARIANT_BAR_RESERVE \} from "@\/app\/home\/home-scale"/);
     for (const bad of ["maxWidth: 1000", '"1rem"', "gap: 20"]) expect({ bad, has: body.includes(bad) }).toEqual({ bad, has: false });
   });
   it("jobs-table·job-row — 머리·행이 minHeight TABLE_ROW_H·좌우 GAP.inner(옛 '0.3rem 0.4rem'), 주기/상한 칸 NUM_CELL, HIT = CHIP_MIN_H", () => {
