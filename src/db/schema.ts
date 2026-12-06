@@ -1439,7 +1439,9 @@ export const jobPolicy = pgTable("job_policy", {
   intervalDays: integer("interval_days"), // 주기 잡 간격(일). null = 메타 기본
   // 덮어쓰기(J3 "다르게"). 이 잡이 집인 종류(호출 종류 설계 §3)의 종류 칸(llm_kind_policy)이 비면 이 칸을 읽고, 이 칸도 비면(null = 덮어쓰지 않음)
   // 추천표(src/jobs/model-recommendations.json) → 전역(llm_policy) 순으로 상속한다(설계 §5). 0082가 추천표와 같은 덮어쓰기를 비웠다 — 이 칸은
-  // 추천과 다르게 두려는 사람의 값을 담는 자리다. model·effort는 **유효 provider(이 칸, 없으면 전역)**의 어휘로 읽는다 — 해석은 src/jobs/policy.ts 한 곳.
+  // 추천과 다르게 두려는 사람의 값을 담는 자리다. model·effort는 **이 행의 provider가 있을 때만** 뜻이 있고(provider 없이 model만 둔 행은 읽지 않는다 — J3 묶음)
+  // 그 provider의 어휘로 읽는다: 어휘 밖 값과 빈 칸은 그 공급자의 전역 칸의 같은 칸을 따르고, provider만 둔 행은 칸을 두지 않은 것이라 그 공급자의 추천표 칸을 읽는다.
+  // 해석은 src/jobs/policy.ts 한 곳.
   provider: text("provider", { enum: LLM_PROVIDERS }),
   model: text("model"),
   effort: text("effort"),

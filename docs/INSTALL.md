@@ -132,6 +132,8 @@ ls drizzle/*.sql | wc -l
 
 새 DB의 기본 정책은 **주 공급자 claude · 폴백 codex**다. 주 공급자의 CLI가 아예 없으면 폴백으로 넘어가지 않고 실패한다. codex만 있으면 웹을 띄운 뒤(2.6) `/status/jobs`의 LLM 정책 카드에서 주 공급자를 codex로 바꾼다. 둘 다 없으면 잡 표에서 LLM 잡을 꺼 둔다(수확 잡은 LLM 없이 돈다).
 
+**주 공급자만 고르면 된다.** 종류마다(정리 노트 쓰기 · 인용 쌍 판정 · 소속 표기 묶기 …) 어느 모델을 어떤 effort로 부를지는 저장소의 추천표(`src/jobs/model-recommendations.json`)가 정한다 — 주 공급자의 추천이 주 호출에, 반대편 공급자의 추천이 폴백에 붙는다. 모델 칸은 비워 두는 것이 기본이다(5.4).
+
 확인(2.6에서 웹을 띄운 뒤): `/status/jobs`의 LLM 정책 카드에서 주 공급자가 고른 것이고, 위 띠에 `● claude 정상`(codex면 `● codex 정상`)이 보인다. 서비스가 쓰는 CLI는 로그인 셸의 것과 다를 수 있으니 `sh scripts/mac/run.sh claude --version`(codex면 `codex --version`)으로 본다.
 
 ### 2.6 웹 서버 — 처음 띄우기
@@ -319,7 +321,7 @@ sh scripts/mac/run.sh npm run pdfs:refetch -- --apply               # 전부 받
 | `classify_inbox` | 인박스에서 승인·거절한 판단 |
 | `recommendations` · `interest_profile` | 추천에 보인 반응과 그것으로 만든 관심 모델 |
 | `highlights` | PDF 하이라이트 |
-| `job_runs` · `activity_log` · `llm_policy` · `job_policy` | 잡 실행 이력과 기존 사용자의 설정 |
+| `job_runs` · `activity_log` · `llm_policy` · `job_policy` · `llm_kind_policy` | 잡 실행 이력과 기존 사용자의 설정(`llm_kind_policy`는 종류별로 따로 둔 값을 저장한 뒤에야 행이 생긴다) |
 
 - git 이력의 커밋에는 커밋 작성자의 이름과 이메일이 들어 있다.
 - 홈 스포트라이트와 주간 추천은 처음에 **기존 사용자의 관심**을 따른다. 관심 모델이 대화 포착과 방문으로 만들어지기 때문이다. 새 사용자의 기록이 쌓이면서 바뀐다.
@@ -413,6 +415,9 @@ sh scripts/mac/run.sh npm run notes:run -- --once --job spotlight # 그 잡을 �
 
 - 주 공급자(claude 또는 codex)와 폴백(주 공급자가 실패하거나 한도에 걸리면 보조 공급자로 한 번 더)을 고른다.
 - 공급자별 모델·effort, 조용한 시간, 하루 총량을 정한다.
+  - **모델 칸은 비워 두는 것이 기본이다.** 비워 두면 종류마다 저장소 추천표를 따른다 — 주 공급자만 고르면 종류마다 추천 모델이 붙고, 반대편 공급자의 추천이 폴백에 붙는다.
+  - 읽는 순서는 종류 칸 → 그 종류의 집 잡 칸 → 추천표 → 전역 칸이다. 사람이 다르게 둔 종류 칸 · 잡 칸만 DB에 남고, 그 값이 추천표보다 먼저 쓰인다.
+  - 전역 칸의 모델은 추천이 없는 종류(기관 프로필 쓰기)가 쓰고, 어려운 답이면 큰 모델로 다시 물을 때의 모델이 된다.
 - 잡마다 켜고 끄는 스위치와 상한은 아래 잡 표에 있다.
 
 LLM 공급자를 다룰 때 알아 둘 것:

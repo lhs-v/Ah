@@ -1,12 +1,16 @@
 /**
- * 실행 정책 두 표의 읽기·쓰기·검증(실행 구조 리뉴얼 설계 §4 · J3 "전역 한 벌 + 잡별 덮어쓰기(선택)").
+ * 실행 정책 세 표의 읽기·쓰기·검증(실행 구조 리뉴얼 설계 §4 · J3 "전역 한 벌 + 잡별 덮어쓰기(선택)" · 호출 종류 설계 §5).
  *
  * - llm_policy(한 행 'default'): 공급자·폴백·공급자별 모델/effort·조용한 시간·일일 총량·공급자 정지.
- * - job_policy(잡별 행): 켜짐·시간당 상한/주기·공급자 덮어쓰기·수동 실행 표지. **행이 없는 것이 정상**이다 —
+ * - job_policy(잡별 행): 켜짐·시간당 상한/주기·공급자 덮어쓰기(주·폴백)·수동 실행 표지. **행이 없는 것이 정상**이다 —
  *   없으면 레지스트리 메타 기본값으로 읽고, 사람이 무언가 바꾸는 순간 upsert로 생긴다(읽기는 행을 만들지 않는다).
+ * - llm_kind_policy(종류별 행 — 0082): 호출 종류(잡 아래 한 단계 — call-kinds.ts)마다 주·폴백 덮어쓰기. 같은 규율로 행이 없는 것이 정상이다.
  *
  * 유효 정책 해석(resolveJobPolicy)을 순수 함수로 따로 두는 이유: "덮어쓰기 null = 전역" 상속을 데몬 판정(T3·T6)과
  * 화면(T7·T8)이 각자 다시 적으면 갈라진다 — 여기서 한 번 풀고 둘 다 결과만 읽는다.
+ * 해석은 둘이고 역할이 다르다: resolveJobPolicy = **잡**(켜짐·상한·주기·스케줄러의 공급자 판정), resolveCallPolicy = **호출 종류**
+ * (무엇을 묻나 — 호출이 실제로 쓰는 주·폴백 칸과 큰 모델로 다시). 종류 해석의 순서는 종류 칸 → 그 종류의 집 잡 칸 → 추천표
+ * (model-recommendations.json) → 전역 칸이고, 주 호출과 폴백 호출이 같은 순서를 따른다.
  *
  * 덮어쓰기는 **공급자 단위 묶음**이다: job_policy.model·effort는 같은 행의 provider가 있을 때만 뜻이 있다.
  * provider 없이 model만 두면 전역 공급자가 바뀌는 순간 "codex에 sonnet" 같은 조합이 조용히 생긴다 — 검증이
@@ -18,9 +22,14 @@
  */
 import { eq } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { CODEX_DEFAULT_MODEL, jobPolicy, llmPolicy, LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
+import {
+  CODEX_DEFAULT_MODEL, jobPolicy, llmKindPolicy, llmPolicy, LLM_PROVIDERS, type KindPolicyRow, type LlmProvider,
+} from "@/db/schema";
+import { CALL_KIND_IDS, isCallKindId, type CallKindId } from "./call-kind-ids";
+import { CALL_KINDS } from "./call-kinds";
 import { JOB_IDS, isJobId, type JobId } from "./ids";
 import { PROVIDER_VOCAB, isLlmProvider, otherProvider } from "./llm-vocab";
+import { recommendationFor, type ModelRecommendations } from "./model-recommendations";
 import { POLICY_BOUNDS } from "./policy-bounds";
 import { JOB_META, type JobMeta } from "./registry-meta";
 
@@ -99,6 +108,16 @@ function inVocabOr(v: string | null, vocab: readonly string[], fallbackValue: st
   return v != null && vocab.includes(v) ? v : fallbackValue;
 }
 
+/** 어려우면 큰 모델로 다시(2026-11-26)의 칸 — 주 칸의 모델 이름이 그 공급자의 **전역 모델 이름**과 다를 때만 = 그 공급자의 전역 칸(모델·effort).
+ *  전역 모델이 비면 이름은 CLI 기본이다: codex는 CODEX_DEFAULT_MODEL, claude는 이름이 없어(null) 어떤 모델이든 다르다. 주 칸의 모델이 비면(CLI 기본으로
+ *  돈다) 다시 물을 큰 모델이 없다. 잡 단위(resolveJobPolicy — 잡이 덮어쓴 모델)와 종류 단위(resolveCallPolicy — 주 칸의 모델)가 이 한 규칙을 쓴다. */
+function escalationFor(
+  provider: LlmProvider, model: string | null, global: { model: string | null; effort: string | null },
+): { model: string | null; effort: string | null } | null {
+  const globalName = global.model ?? (provider === "codex" ? CODEX_DEFAULT_MODEL : null);
+  return model != null && model !== globalName ? { model: global.model, effort: global.effort } : null;
+}
+
 /**
  * 메타 + 잡 행(없으면 undefined) + 전역 → 유효 정책. 검증을 우회한 행(모드에 안 맞는 칸·어휘 밖 provider·
  * 그 provider 어휘 밖의 model/effort·공급자 안 쓰는 잡의 덮어쓰기)도 여기서 무시돼 판정이 엉뚱한 값을 보지 않는다.
@@ -117,10 +136,9 @@ export function resolveJobPolicy(meta: JobMeta, row: JobPolicyRow | undefined, l
   const fallback = meta.usesProvider ? llm.fallback : false;
   const fallbackProvider = fallback ? otherProvider(provider) : null;
   const fallbackSlots = fallbackProvider ? globalSlots(llm, fallbackProvider) : { model: null, effort: null };
-  // 다시 물을 칸 — 잡이 덮어쓴 모델(어휘 안)이 전역 모델의 실제 이름과 다를 때만(codex 전역 null = CODEX_DEFAULT_MODEL, claude 전역 null = CLI 기본).
+  // 다시 물을 칸 — 잡이 덮어쓴 모델(어휘 안)이 전역 모델의 실제 이름과 다를 때만(escalationFor 한 벌).
   const jobModel = meta.usesProvider ? inVocabOr(override?.model ?? null, vocab.models, null) : null;
-  const globalName = global.model ?? (provider === "codex" ? CODEX_DEFAULT_MODEL : null);
-  const escalation = jobModel != null && jobModel !== globalName ? { model: global.model, effort: global.effort } : null;
+  const escalation = escalationFor(provider, jobModel, global);
   return {
     jobId: meta.id,
     enabled: effectiveEnabled(meta, row),
@@ -135,6 +153,99 @@ export function resolveJobPolicy(meta: JobMeta, row: JobPolicyRow | undefined, l
     fallbackEffort: fallbackSlots.effort,
     escalation,
     manualRequestedAt: row?.manualRequestedAt ?? null,
+  };
+}
+
+// ─── 호출 종류 해석(순수 — 호출 종류 설계 §5 · §5.1) ──────────────────────────────
+
+/** 한 칸이 어느 층에서 왔나 — 화면이 출처 낱말로 보인다(추천 날짜 · 이 종류에 따로 둠 · 이 잡에 따로 둠 · 전역 칸 · CLI 기본). */
+export type PolicySource = "kind" | "job" | "recommended" | "global" | "default";
+
+/** 호출에 실리는 한 칸. model·effort null = 그 CLI 기본(codex 모델 null은 호출 조립이 CODEX_DEFAULT_MODEL로 채운다 — llm-call.ts slotFor). */
+export type CallSlotView = { provider: LlmProvider; model: string | null; effort: string | null; source: PolicySource };
+
+/** 호출 종류 하나가 지금 따라야 할 값 — 종류 행 · 집 잡 행 · 추천표 · 전역 정책을 합친 결과(호출 조립 · 화면이 읽는 형상). 잡 단위(EffectiveJobPolicy)의
+ *  켜짐 · 상한 · 스케줄러 판정은 여기 없다. */
+export type EffectiveCallPolicy = {
+  kind: CallKindId;
+  /** 집 잡 — 이 종류가 모델 설정을 물려받는 잡(CALL_KINDS[kind].home). */
+  home: JobId;
+  primary: CallSlotView;
+  /** 주 호출이 죽거나 한도면 한 번 더 부를 칸. null = 폴백 없음(전역 폴백 꺼짐 · 폴백 공급자가 주 공급자와 같음). 있으면 공급자가 주와 다르다. */
+  fallback: CallSlotView | null;
+  /** 어려우면 큰 모델로 다시 — 주 칸의 모델이 주 공급자의 전역 모델과 다를 때만 그 공급자의 전역 칸(규칙은 escalationFor 한 벌). null = 따로 물을 큰 모델이 없다. */
+  escalation: { model: string | null; effort: string | null } | null;
+  /** 추천표의 그 칸이 지금 어휘 밖(또는 effort가 어휘 밖)이라 건너뛴 추천(§5.1 "쓸 수 없는 추천") — 그 층을 건너뛰고 전역 칸으로 돈다. 칸이 하나라
+   *  주 칸의 것이 먼저 오고, 주 칸이 멀쩡할 때만 폴백 칸의 것이 온다. provider가 어느 칸의 추천인지 말한다. */
+  unusableRecommendation: { provider: LlmProvider; model: string } | null;
+};
+
+/** 한 층(종류 행 · 잡 행)의 공급자 묶음 — 주 칸은 (provider·model·effort), 폴백 칸은 (fallback_provider·fallback_model·fallback_effort). 두 표가 같은 모양이라 한 함수가 읽는다. */
+type SlotBundle = { provider: string | null; model: string | null; effort: string | null };
+
+function fallbackBundleOf(row: Pick<JobPolicyRow, "fallbackProvider" | "fallbackModel" | "fallbackEffort"> | undefined): SlotBundle | undefined {
+  return row && { provider: row.fallbackProvider, model: row.fallbackModel, effort: row.fallbackEffort };
+}
+
+/** 묶음의 공급자 — 비었거나 어휘 밖(검증을 우회한 행)이면 null. */
+function bundleProvider(b: SlotBundle | undefined): LlmProvider | null {
+  return b != null && isLlmProvider(b.provider) ? b.provider : null;
+}
+
+/** 한 공급자 칸 하나를 푼다 — 주 칸이든 폴백 칸이든 같은 순서(종류 칸 → 집 잡 칸 → 추천표 → 전역 칸).
+ *  · 사람이 둔 층은 공급자 단위 묶음이다(J3): 그 칸의 공급자와 같은 provider로 model이나 effort를 두었을 때만 뜻이 있다. provider만 둔 묶음은 칸을 두지 않은 것이고,
+ *    다른 공급자로 둔 묶음은 이 칸에 안 닿는다. 묶음 안의 빈 칸 · 어휘 밖 값은 그 공급자의 전역 칸의 같은 칸을 쓴다(resolveJobPolicy와 같은 뜻 — 추천이 아니다).
+ *  · 추천표(§5.1)는 model과 effort가 모두 그 공급자 어휘 안일 때만 쓴다. 아니면 그 층을 건너뛰고 알린다 — 반쪽 추천을 "추천"이라 부르지 않는다.
+ *  · 전역 칸이 하나라도 차 있으면 global, 둘 다 비면 default(CLI 기본). */
+function resolveSlot(
+  kind: CallKindId, provider: LlmProvider, layers: { kind?: SlotBundle; job?: SlotBundle }, llm: LlmPolicy, recs: ModelRecommendations | undefined,
+): { slot: CallSlotView; unusable: { provider: LlmProvider; model: string } | null } {
+  const g = globalSlots(llm, provider);
+  const vocab = PROVIDER_VOCAB[provider];
+  for (const source of ["kind", "job"] as const) {
+    const b = layers[source];
+    if (b != null && b.provider === provider && (b.model != null || b.effort != null)) {
+      return {
+        slot: { provider, model: inVocabOr(b.model, vocab.models, g.model), effort: inVocabOr(b.effort, vocab.efforts, g.effort), source },
+        unusable: null,
+      };
+    }
+  }
+  const rec = recommendationFor(kind, provider, recs);
+  if (rec != null && vocab.models.includes(rec.model) && vocab.efforts.includes(rec.effort)) {
+    return { slot: { provider, model: rec.model, effort: rec.effort, source: "recommended" }, unusable: null };
+  }
+  return {
+    slot: { provider, model: g.model, effort: g.effort, source: g.model != null || g.effort != null ? "global" : "default" },
+    unusable: rec != null ? { provider, model: rec.model } : null,
+  };
+}
+
+/**
+ * 호출 종류 하나의 유효 호출 정책(호출 종류 설계 §5) — 종류 행 · 그 종류의 집 잡 행(없으면 undefined) · 전역 → 주 · 폴백 · 큰 모델로 다시. `recs`는 시험이 고정 추천표를 끼우는 자리다(운영은 저장소 추천표).
+ *
+ * 주 공급자 = 종류 행 provider ?? 집 잡 행 provider ?? 전역 provider. 폴백은 전역 폴백이 켜져 있을 때만 있고, 폴백 공급자 = 종류 행 fallback_provider ?? 집 잡 행
+ * fallback_provider ?? 주 공급자의 반대편이다 — 주 공급자와 같으면 폴백은 없다(저장은 한 행 안에서 이를 거부하지만 층이 다른 둘은 여기서 만난다).
+ * 칸을 푸는 순서는 resolveSlot 한 곳이다. 공급자 정지는 여기서 걸지 않는다 — 호출 직전에 loop.ts routedCallPolicy가 건다.
+ */
+export function resolveCallPolicy(
+  kind: CallKindId,
+  rows: { job?: JobPolicyRow; kind?: KindPolicyRow },
+  llm: LlmPolicy,
+  recs?: ModelRecommendations,
+): EffectiveCallPolicy {
+  const provider = bundleProvider(rows.kind) ?? bundleProvider(rows.job) ?? llm.provider;
+  const primary = resolveSlot(kind, provider, { kind: rows.kind, job: rows.job }, llm, recs);
+  const fallbackLayers = { kind: fallbackBundleOf(rows.kind), job: fallbackBundleOf(rows.job) };
+  const fallbackProvider = bundleProvider(fallbackLayers.kind) ?? bundleProvider(fallbackLayers.job) ?? otherProvider(provider);
+  const fallback = llm.fallback && fallbackProvider !== provider ? resolveSlot(kind, fallbackProvider, fallbackLayers, llm, recs) : null;
+  return {
+    kind,
+    home: CALL_KINDS[kind].home,
+    primary: primary.slot,
+    fallback: fallback?.slot ?? null,
+    escalation: escalationFor(provider, primary.slot.model, globalSlots(llm, provider)),
+    unusableRecommendation: primary.unusable ?? fallback?.unusable ?? null,
   };
 }
 
@@ -173,6 +284,27 @@ export async function loadJobPolicies(db: Db, llm?: LlmPolicy): Promise<Record<J
   return Object.fromEntries(
     JOB_IDS.map((id) => [id, resolveJobPolicy(JOB_META[id], rows[id], global)]),
   ) as Record<JobId, EffectiveJobPolicy>;
+}
+
+/** 종류 행 원본(`llm_kind_policy` — 행이 없는 것이 정상). 현행 CALL_KIND_IDS 밖의 행은 버린다(종류 id는 한 번 정하면 옮기지 않지만, 없어진 종류의 행이 해석을 깨지 않게). */
+export async function loadKindPolicyRows(db: Db): Promise<Partial<Record<CallKindId, KindPolicyRow>>> {
+  const rows = await db.select().from(llmKindPolicy);
+  const out: Partial<Record<CallKindId, KindPolicyRow>> = {};
+  for (const r of rows) {
+    if (isCallKindId(r.kindId)) out[r.kindId] = r;
+  }
+  return out;
+}
+
+/** 호출 종류 전부(`CALL_KIND_IDS`)의 유효 호출 정책 — 종류마다 자기 종류 행과 **집 잡**(CALL_KINDS[kind].home)의 행을 읽어 푼다(정리 노트 잡이 이어 붙이는 연결 제안도 연결 제안 잡의 행).
+ *  llm을 이미 읽었으면 넘겨 한 번 덜 읽는다(데몬 단계마다 부른다). 읽기는 행을 만들지 않는다 — llm을 안 넘겼을 때 loadLlmPolicy가 없는 전역 행을 만드는 것만 예외다. */
+export async function loadCallPolicies(db: Db, llm?: LlmPolicy): Promise<Record<CallKindId, EffectiveCallPolicy>> {
+  const global = llm ?? (await loadLlmPolicy(db));
+  const jobRows = await loadJobPolicyRows(db);
+  const kindRows = await loadKindPolicyRows(db);
+  return Object.fromEntries(
+    CALL_KIND_IDS.map((k) => [k, resolveCallPolicy(k, { job: jobRows[CALL_KINDS[k].home], kind: kindRows[k] }, global)]),
+  ) as Record<CallKindId, EffectiveCallPolicy>;
 }
 
 // ─── 쓰기 ────────────────────────────────────────────────────────────────────

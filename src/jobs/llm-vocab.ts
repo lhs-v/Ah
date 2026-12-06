@@ -17,7 +17,7 @@
  */
 
 /** LLM 공급자 어휘(2026-09-17 이중화 설계 §3) — 값·타입 한 줄. 러너 명령 조립·정책 API·신호·화면이 이 원천을 쓴다
- *  (schema.ts가 재수출 — job_runs·llm_policy·job_policy의 provider enum). */
+ *  (schema.ts가 재수출 — job_runs·llm_policy·job_policy·llm_kind_policy의 provider enum). */
 export const LLM_PROVIDERS = ["claude", "codex"] as const;
 export type LlmProvider = (typeof LLM_PROVIDERS)[number];
 

@@ -1,0 +1,432 @@
+/**
+ * 호출 종류 설계 §5 — 종류마다 주·폴백 칸을 푸는 해석(종류 칸 → 집 잡 칸 → 추천표 → 전역 칸)과 멈춤 경로.
+ *
+ * 앞쪽은 DB 없이 `resolveCallPolicy`(순수)를 본다: ① 운영 모양(전역 codex · 칸 비움 · 폴백 켜짐 · 0082 뒤 잡 행 빔 · 종류 행 없음)에서 종류 열네 개가
+ * 풀리는 값과, 그 값이 반영 전 운영 실효값과 같은지(바뀌는 것은 설계 §5 목록뿐) ② 층 순서와 공급자 묶음 규칙 ③ 폴백 ④ 큰 모델로 다시 ⑤ 멈춤 경로.
+ * 뒤쪽은 PGlite로 `loadKindPolicyRows` · `loadCallPolicies`(어느 행이 어느 종류에 닿는지)를 본다.
+ */
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { CODEX_DEFAULT_MODEL, jobPolicy, llmKindPolicy, llmPolicy, type KindPolicyRow } from "@/db/schema";
+import { CALL_KIND_IDS, type CallKindId } from "@/jobs/call-kind-ids";
+import { CALL_KINDS } from "@/jobs/call-kinds";
+import type { JobId } from "@/jobs/ids";
+import { llmCallSpec, toLlmCallPolicy } from "@/jobs/llm-call";
+import type { LlmProvider } from "@/jobs/llm-vocab";
+import { routedCallPolicy } from "@/jobs/loop";
+import { RECOMMENDATIONS, type ModelRecommendations } from "@/jobs/model-recommendations";
+import {
+  loadCallPolicies, loadKindPolicyRows, resolveCallPolicy, resolveJobPolicy,
+  type EffectiveCallPolicy, type JobPolicyRow, type LlmPolicy,
+} from "@/jobs/policy";
+import { JOB_META } from "@/jobs/registry-meta";
+import type { ProviderPause } from "@/jobs/scheduler";
+import { createTestDb, type TestDb } from "../helpers/db";
+import { LLM_POLICY } from "./runners/ctx-fixture";
+
+const NOW = new Date("2026-12-06T00:00:00Z");
+const LATER = new Date(NOW.getTime() + 3_600_000);
+const SAVED = new Date("2026-12-05T07:03:00Z");
+
+const llmRow = (over: Partial<LlmPolicy> = {}): LlmPolicy => ({ ...LLM_POLICY, ...over });
+const jobRow = (over: Partial<JobPolicyRow> = {}): JobPolicyRow => ({
+  jobId: "note", enabled: true, perHour: null, intervalDays: null, provider: null, model: null, effort: null,
+  fallbackProvider: null, fallbackModel: null, fallbackEffort: null, manualRequestedAt: null, updatedAt: SAVED, ...over,
+});
+const kindRow = (over: Partial<KindPolicyRow> = {}): KindPolicyRow => ({
+  kindId: "note", provider: null, model: null, effort: null,
+  fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: SAVED, ...over,
+});
+/** 추천표에서 한 칸만 바꾼 고정 표 — 어휘 밖 값을 끼워 "쓸 수 없는 추천"을 만든다. base를 넘기면 그 위에 한 칸 더 바꾼다. */
+const withRec = (kind: CallKindId, provider: LlmProvider, model: string, effort = "low", base: ModelRecommendations = RECOMMENDATIONS): ModelRecommendations => ({
+  ...base, kinds: { ...base.kinds, [kind]: { ...base.kinds[kind], [provider]: { model, effort, why: "시험용" } } },
+});
+
+/** 행을 DB 없이 받아 종류 전부를 푼다 — loadCallPolicies와 같은 짝짓기(종류 칸 = 그 종류 id · 잡 칸 = 그 종류의 집 잡). 읽기 쪽 짝짓기는 아래 PGlite 묶음이 따로 핀한다. */
+function loadFixturePolicies(input: {
+  llm?: Partial<LlmPolicy>; jobs?: Partial<Record<JobId, JobPolicyRow>>; kinds?: Partial<Record<CallKindId, KindPolicyRow>>;
+}): Record<CallKindId, EffectiveCallPolicy> {
+  const llm = llmRow(input.llm);
+  return Object.fromEntries(CALL_KIND_IDS.map((k) => [
+    k, resolveCallPolicy(k, { job: input.jobs?.[CALL_KINDS[k].home], kind: input.kinds?.[k] }, llm),
+  ])) as Record<CallKindId, EffectiveCallPolicy>;
+}
+
+const noPause: ProviderPause = { claude: null, codex: null };
+const pausedCodex: ProviderPause = { claude: null, codex: LATER };
+const pausedClaude: ProviderPause = { claude: LATER, codex: null };
+const pausedBoth: ProviderPause = { claude: LATER, codex: LATER };
+
+// 운영 — 전역 codex · 폴백 켜짐 · 모델 칸 비움. 0082가 추천표와 같은 잡 덮어쓰기 일곱 행을 비운 뒤라 잡 행도 종류 행도 없다.
+const prod = loadFixturePolicies({ llm: { provider: "codex", fallback: true } });
+
+describe("운영 모양에서 종류마다 풀린다", () => {
+  it("종류 열네 개가 모두 풀리고, 집 잡은 선언(CALL_KINDS)과 같다", () => {
+    expect(Object.keys(prod)).toEqual([...CALL_KIND_IDS]);
+    for (const k of CALL_KIND_IDS) expect(prod[k], k).toMatchObject({ kind: k, home: CALL_KINDS[k].home });
+  });
+
+  it.each([
+    ["note", "codex", "gpt-6.2-sol", "low", "recommended", "claude", "sonnet", "medium"],
+    ["institution-promote", "codex", "gpt-6.1-terra", "low", "recommended", "claude", "sonnet", "high"],
+    ["citation-verify", "codex", "gpt-6.2-astra", "low", "recommended", "claude", "opus", "high"],
+    ["concept-sections", "codex", "gpt-6.2-sol", "low", "recommended", "claude", "opus", "medium"],
+  ])("운영 %s", (k, p, m, e, src, fp, fm, fe) => {
+    const r = prod[k as CallKindId];
+    expect(r.primary).toEqual({ provider: p, model: m, effort: e, source: src });
+    expect(r.fallback).toMatchObject({ provider: fp, model: fm, effort: fe, source: "recommended" });
+  });
+
+  it("기관 프로필은 추천이 없어 지금과 같다 — codex 모델 기본값 · 폴백은 claude 개인 설정", () => {
+    expect(prod["institution-profile"].primary).toEqual({ provider: "codex", model: null, effort: null, source: "default" });
+    expect(prod["institution-profile"].fallback).toEqual({ provider: "claude", model: null, effort: null, source: "default" });
+    expect(prod["institution-profile"].escalation).toBeNull();
+  });
+
+  it("큰 모델로 다시 — 전역(astra)과 다른 종류만", () => {
+    expect(prod["institution-promote"].escalation).toEqual({ model: null, effort: null });
+    expect(prod["citation-verify"].escalation).toBeNull();
+  });
+
+  it("새 DB(전역 claude) — claude 추천이 주, codex 추천이 폴백", () => {
+    const r = loadFixturePolicies({ llm: { provider: "claude", fallback: true } })["note"];
+    expect(r.primary).toEqual({ provider: "claude", model: "sonnet", effort: "medium", source: "recommended" });
+    expect(r.fallback).toMatchObject({ provider: "codex", model: "gpt-6.2-sol", effort: "low" });
+  });
+
+  // 반영 전 운영(2026-12-05 07:03Z 적용 — 설계 §5 "지금 실효값")의 잡 덮어쓰기 일곱 행. 0082가 비우기 전의 모양이고, 지금의 잡 단위 해석(resolveJobPolicy)이 낸 값이 "지금"이다.
+  const BEFORE_0082: Partial<Record<JobId, JobPolicyRow>> = Object.fromEntries(([
+    ["verify.venue", "gpt-6.1-terra"], ["verify.author", "gpt-6.1-terra"], ["affiliations", "gpt-6.1-terra"],
+    ["enrich", "gpt-6.2-sol"], ["note", "gpt-6.2-sol"], ["suggest", "gpt-6.2-sol"], ["verify.benchmark", "gpt-6.2-sol"],
+  ] as const).map(([jobId, model]) => [jobId, jobRow({ jobId, provider: "codex", model, effort: "low" })]));
+  /** codex가 실제로 도는 값 — 모델 칸이 비면 CODEX_DEFAULT_MODEL, effort 칸이 비면 모델 기본값 low(설계 §5: ~/.codex/models_cache.json default_reasoning_level · 2026-12-05 실측). */
+  const running = (s: { model: string | null; effort: string | null }) => ({ model: s.model ?? CODEX_DEFAULT_MODEL, effort: s.effort ?? "low" });
+
+  it("반영 전 운영과 비교 — 실효 주 모델 · effort · 큰 모델로 다시 여부는 소속 표기 묶기만 다르다(설계 §5)", () => {
+    const llm = llmRow({ provider: "codex", fallback: true });
+    for (const k of CALL_KIND_IDS) {
+      if (k === "institution-promote") continue; // 아래에서 따로 — 바뀌는 단 하나
+      const home = CALL_KINDS[k].home;
+      const before = resolveJobPolicy(JOB_META[home], BEFORE_0082[home], llm);
+      expect(prod[k].primary.provider, k).toBe(before.provider);
+      expect(running(prod[k].primary), k).toEqual(running(before));
+      expect(prod[k].escalation, k).toEqual(before.escalation);
+    }
+  });
+
+  it("소속 표기 묶기는 astra low → terra low — 전역(astra)과 달라져 큰 모델로 다시가 새로 켜진다", () => {
+    const llm = llmRow({ provider: "codex", fallback: true });
+    const before = resolveJobPolicy(JOB_META["verify.institution"], BEFORE_0082["verify.institution"], llm);
+    expect(running(before)).toEqual({ model: "gpt-6.2-astra", effort: "low" });
+    expect(before.escalation).toBeNull();
+    expect(running(prod["institution-promote"].primary)).toEqual({ model: "gpt-6.1-terra", effort: "low" });
+    expect(prod["institution-promote"].escalation).toEqual({ model: null, effort: null });
+  });
+
+  it("폴백은 추천표의 claude 칸으로 간다 — 기관 프로필 쓰기만 지금 그대로(claude 전역 칸 = 개인 설정)", () => {
+    const llm = llmRow({ provider: "codex", fallback: true });
+    for (const k of CALL_KIND_IDS) {
+      const before = resolveJobPolicy(JOB_META[CALL_KINDS[k].home], BEFORE_0082[CALL_KINDS[k].home], llm);
+      const beforeFallback = { provider: before.fallbackProvider, model: before.fallbackModel, effort: before.fallbackEffort };
+      const now = prod[k].fallback!;
+      if (k === "institution-profile") expect(now, k).toMatchObject(beforeFallback);
+      else expect(now, k).toMatchObject({ provider: "claude", source: "recommended" });
+    }
+  });
+});
+
+describe("층 — 종류 칸 → 집 잡 칸 → 추천표 → 전역 칸", () => {
+  it("provider만 둔 잡 행은 그 provider의 추천을 쓴다", () => {
+    const r = resolveCallPolicy("note", { job: jobRow({ provider: "codex" }) }, llmRow({ provider: "claude" }));
+    expect(r.primary).toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: "low", source: "recommended" });
+  });
+
+  it("사람이 둔 잡 칸이 추천을 이기고, 종류 칸이 잡 칸을 이긴다", () => {
+    const job = jobRow({ provider: "codex", model: "gpt-6.2-sol", effort: "low" });
+    expect(resolveCallPolicy("citation-verify", { job }, llmRow({ provider: "codex" })).primary)
+      .toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: "low", source: "job" });
+    expect(resolveCallPolicy("suggest", { job, kind: kindRow({ provider: "claude", model: "opus", effort: "high" }) }, llmRow({ provider: "codex" })).primary)
+      .toEqual({ provider: "claude", model: "opus", effort: "high", source: "kind" });
+  });
+
+  it("어휘 밖 추천은 건너뛰고 남긴다", () => {
+    const r = resolveCallPolicy("note", {}, llmRow({ provider: "codex" }), withRec("note", "codex", "gpt-9"));
+    expect(r.primary.source).toBe("default");
+    expect(r.unusableRecommendation).toEqual({ provider: "codex", model: "gpt-9" });
+  });
+
+  it("추천의 effort가 어휘 밖이어도 그 추천은 통째로 건너뛴다 — 반쪽 추천을 '추천'이라 부르지 않는다", () => {
+    const r = resolveCallPolicy("note", {}, llmRow({ provider: "codex", codexModel: "gpt-6.2-astra" }), withRec("note", "codex", "gpt-6.2-sol", "ultra"));
+    expect(r.primary).toEqual({ provider: "codex", model: "gpt-6.2-astra", effort: null, source: "global" });
+    expect(r.unusableRecommendation).toEqual({ provider: "codex", model: "gpt-6.2-sol" });
+  });
+
+  it("쓸 수 있는 추천이면 알릴 것이 없다", () => {
+    for (const k of CALL_KIND_IDS) expect(prod[k].unusableRecommendation, k).toBeNull();
+  });
+
+  it("행에서 빈 칸은 추천이 아니라 전역 칸의 같은 칸을 쓴다(지금 inVocabOr와 같은 뜻)", () => {
+    const llm = llmRow({ provider: "codex", codexEffort: "medium" });
+    expect(resolveCallPolicy("note", { job: jobRow({ provider: "codex", model: "gpt-6.1-terra" }) }, llm).primary)
+      .toEqual({ provider: "codex", model: "gpt-6.1-terra", effort: "medium", source: "job" });
+    // effort만 둔 행 — 모델은 전역 칸(비면 CLI 기본)이지 추천(sol)이 아니다
+    expect(resolveCallPolicy("note", { kind: kindRow({ provider: "codex", effort: "high" }) }, llmRow({ provider: "codex" })).primary)
+      .toEqual({ provider: "codex", model: null, effort: "high", source: "kind" });
+  });
+
+  it("행의 어휘 밖 값은 그 칸만 전역 칸을 따른다 — 오류가 아니다(검증을 우회한 행)", () => {
+    const r = resolveCallPolicy("note", { job: jobRow({ provider: "codex", model: "sonnet", effort: "low" }) }, llmRow({ provider: "codex", codexModel: "gpt-6.1-terra" }));
+    expect(r.primary).toEqual({ provider: "codex", model: "gpt-6.1-terra", effort: "low", source: "job" });
+  });
+
+  it("provider 없이 model·effort만 둔 행은 읽지 않는다(J3 묶음) — 어휘 밖 provider도 같다", () => {
+    const llm = llmRow({ provider: "codex" });
+    expect(resolveCallPolicy("note", { job: jobRow({ model: "gpt-6.2-astra", effort: "high" }) }, llm).primary)
+      .toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: "low", source: "recommended" });
+    expect(resolveCallPolicy("note", { kind: kindRow({ model: "opus", effort: "high" }) }, llm).primary.source).toBe("recommended");
+    const bogus = jobRow({ provider: "agy" as never, model: "gpt-6.2-astra", effort: "high" });
+    expect(resolveCallPolicy("note", { job: bogus }, llm).primary).toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: "low", source: "recommended" });
+  });
+
+  it("주 공급자는 종류 행 → 잡 행 → 전역 순이고, 다른 공급자로 둔 칸은 읽지 않는다", () => {
+    const job = jobRow({ provider: "codex", model: "gpt-6.2-sol", effort: "high" });
+    const r = resolveCallPolicy("note", { job, kind: kindRow({ provider: "claude" }) }, llmRow({ provider: "codex" }));
+    expect(r.primary).toEqual({ provider: "claude", model: "sonnet", effort: "medium", source: "recommended" });
+    // 폴백도 주 칸 덮어쓰기(잡 행의 codex sol high)를 물려받지 않는다 — 추천표의 codex 칸
+    expect(r.fallback).toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: "low", source: "recommended" });
+  });
+
+  it("종류 행이 공급자만 두면 칸을 두지 않은 것이라 같은 공급자의 잡 행 칸이 이어진다", () => {
+    const job = jobRow({ provider: "codex", model: "gpt-6.1-terra", effort: "high" });
+    expect(resolveCallPolicy("note", { job, kind: kindRow({ provider: "codex" }) }, llmRow({ provider: "claude" })).primary)
+      .toEqual({ provider: "codex", model: "gpt-6.1-terra", effort: "high", source: "job" });
+  });
+
+  it("추천이 없으면 전역 칸 — 하나라도 차 있으면 global, 둘 다 비면 default", () => {
+    expect(resolveCallPolicy("institution-profile", {}, llmRow({ provider: "codex", codexModel: "gpt-6.2-sol" })).primary)
+      .toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: null, source: "global" });
+    expect(resolveCallPolicy("institution-profile", {}, llmRow({ provider: "codex", codexEffort: "high" })).primary)
+      .toEqual({ provider: "codex", model: null, effort: "high", source: "global" });
+    expect(resolveCallPolicy("institution-profile", {}, llmRow({ provider: "claude", claudeModel: "opus", claudeEffort: "high" })).primary)
+      .toEqual({ provider: "claude", model: "opus", effort: "high", source: "global" });
+    expect(resolveCallPolicy("institution-profile", {}, llmRow({ provider: "claude" })).primary.source).toBe("default");
+  });
+});
+
+describe("폴백 — 종류마다 (공급자 · 모델 · effort) 묶음", () => {
+  it("주와 같은 폴백 공급자 · 전역 폴백 꺼짐이면 폴백이 없다", () => {
+    expect(resolveCallPolicy("note", { kind: kindRow({ fallbackProvider: "codex" }) }, llmRow({ provider: "codex" })).fallback).toBeNull();
+    expect(resolveCallPolicy("note", {}, llmRow({ provider: "codex", fallback: false })).fallback).toBeNull();
+  });
+
+  it("층이 달라도 같다 — 잡 행의 폴백 공급자가 종류 행이 바꾼 주 공급자와 같으면 폴백이 없다(주의 반대편으로 되돌리지 않는다)", () => {
+    const job = jobRow({ fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: "low" });
+    expect(resolveCallPolicy("note", { job, kind: kindRow({ provider: "claude" }) }, llmRow({ provider: "codex" })).fallback).toBeNull();
+    expect(resolveCallPolicy("note", { job }, llmRow({ provider: "codex" })).fallback).toMatchObject({ provider: "claude", source: "job" });
+  });
+
+  it("폴백도 같은 순서 — 종류 칸 → 잡 칸 → 추천표 → 전역 칸, 폴백 공급자는 종류 행 → 잡 행 → 주의 반대편", () => {
+    const llm = llmRow({ provider: "codex", claudeModel: "opus", claudeEffort: "high" });
+    const job = jobRow({ fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: "low" });
+    const kind = kindRow({ fallbackProvider: "claude", fallbackModel: "opus", fallbackEffort: "max" });
+    expect(resolveCallPolicy("note", { job, kind }, llm).fallback).toEqual({ provider: "claude", model: "opus", effort: "max", source: "kind" });
+    expect(resolveCallPolicy("note", { job }, llm).fallback).toEqual({ provider: "claude", model: "sonnet", effort: "low", source: "job" });
+    // provider만 둔 폴백 묶음은 칸을 두지 않은 것 — 추천표의 claude 칸
+    expect(resolveCallPolicy("note", { job: jobRow({ fallbackProvider: "claude" }) }, llm).fallback)
+      .toEqual({ provider: "claude", model: "sonnet", effort: "medium", source: "recommended" });
+    // 추천도 없으면 전역 칸
+    expect(resolveCallPolicy("institution-profile", { job: jobRow({ fallbackProvider: "claude" }) }, llm).fallback)
+      .toEqual({ provider: "claude", model: "opus", effort: "high", source: "global" });
+  });
+
+  it("종류 행이 폴백 공급자만 두면 칸을 두지 않은 것이라 같은 공급자의 잡 행 폴백 칸이 이어진다", () => {
+    const job = jobRow({ fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: "low" });
+    const kind = kindRow({ fallbackProvider: "claude" }); // 공급자만 — 칸을 두지 않은 것
+    expect(resolveCallPolicy("note", { job, kind }, llmRow({ provider: "codex" })).fallback)
+      .toEqual({ provider: "claude", model: "sonnet", effort: "low", source: "job" });
+  });
+
+  it("폴백의 빈 칸도 그 공급자의 전역 칸의 같은 칸을 쓴다", () => {
+    const llm = llmRow({ provider: "codex", claudeEffort: "max" });
+    expect(resolveCallPolicy("note", { kind: kindRow({ fallbackProvider: "claude", fallbackModel: "opus" }) }, llm).fallback)
+      .toEqual({ provider: "claude", model: "opus", effort: "max", source: "kind" });
+  });
+
+  it("폴백 추천이 어휘 밖이면 그 폴백만 전역 칸으로 돌고, 주가 멀쩡하면 그 추천이 알림에 남는다", () => {
+    const r = resolveCallPolicy("note", {}, llmRow({ provider: "claude" }), withRec("note", "codex", "gpt-9"));
+    expect(r.primary).toEqual({ provider: "claude", model: "sonnet", effort: "medium", source: "recommended" });
+    expect(r.fallback).toEqual({ provider: "codex", model: null, effort: null, source: "default" });
+    expect(r.unusableRecommendation).toEqual({ provider: "codex", model: "gpt-9" });
+  });
+
+  it("주와 폴백의 추천이 모두 어휘 밖이면 알림은 주의 것 하나다(칸이 하나뿐 — provider가 어느 칸인지 말한다)", () => {
+    const both = withRec("note", "codex", "gpt-9", "low", withRec("note", "claude", "haiku"));
+    const r = resolveCallPolicy("note", {}, llmRow({ provider: "codex" }), both);
+    expect(r.primary.source).toBe("default");
+    expect(r.fallback?.source).toBe("default");
+    expect(r.unusableRecommendation).toEqual({ provider: "codex", model: "gpt-9" });
+  });
+});
+
+describe("큰 모델로 다시 — 주 칸의 모델이 전역 모델과 다를 때만, 다시 물을 칸은 그 공급자의 전역 칸", () => {
+  it("전역 칸이 차 있으면 그 값 그대로", () => {
+    const llm = llmRow({ provider: "codex", codexModel: "gpt-6.2-astra", codexEffort: "high" });
+    const r = resolveCallPolicy("note", { job: jobRow({ provider: "codex", model: "gpt-6.2-sol", effort: "low" }) }, llm);
+    expect(r.escalation).toEqual({ model: "gpt-6.2-astra", effort: "high" });
+  });
+
+  it("주 모델이 전역 모델과 같으면 없다 — 전역이 비면 codex는 CODEX_DEFAULT_MODEL과 견준다", () => {
+    expect(resolveCallPolicy("note", {}, llmRow({ provider: "codex", codexModel: "gpt-6.2-sol" })).escalation).toBeNull();
+    expect(resolveCallPolicy("curate", {}, llmRow({ provider: "codex" })).primary.model).toBe(CODEX_DEFAULT_MODEL);
+    expect(resolveCallPolicy("curate", {}, llmRow({ provider: "codex" })).escalation).toBeNull();
+    const row = jobRow({ provider: "codex", model: CODEX_DEFAULT_MODEL, effort: "high" });
+    expect(resolveCallPolicy("note", { job: row }, llmRow({ provider: "codex" })).escalation).toBeNull();
+  });
+
+  it("claude는 전역이 비면 CLI 기본이라 어떤 모델이든 다르다 · 전역과 같은 모델이면 없다", () => {
+    expect(resolveCallPolicy("note", {}, llmRow({ provider: "claude" })).escalation).toEqual({ model: null, effort: null });
+    expect(resolveCallPolicy("note", {}, llmRow({ provider: "claude", claudeModel: "sonnet", claudeEffort: "high" })).escalation).toBeNull();
+  });
+
+  it("모델 칸이 비어 CLI 기본으로 도는 주 칸에는 다시 물을 큰 모델이 없다", () => {
+    expect(resolveCallPolicy("institution-profile", {}, llmRow({ provider: "claude" })).escalation).toBeNull();
+  });
+
+  it("effort만 둔 행은 모델이 전역 칸 그대로라 없다(지금 규칙 — 덮어쓴 모델이 있어야 한다)", () => {
+    const llm = llmRow({ provider: "codex", codexModel: "gpt-6.2-sol" });
+    expect(resolveCallPolicy("note", { job: jobRow({ provider: "codex", effort: "high" }) }, llm).escalation).toBeNull();
+  });
+});
+
+describe("멈춤 경로 — routedCallPolicy", () => {
+  it("멈춤 — 주가 멈추면 폴백이 주가 되고, 둘 다 멈추면 null", () => {
+    const routed = routedCallPolicy(prod["note"], pausedCodex, NOW)!;
+    expect(routed.primary).toMatchObject({ provider: "claude", model: "sonnet", effort: "medium" });
+    expect(routed.fallback).toBeNull();
+    expect(routed.escalation).toBeNull();
+    expect(routedCallPolicy(prod["note"], pausedBoth, NOW)).toBeNull();
+  });
+
+  it("승격한 칸은 종류가 가진 폴백 칸 그대로다 — 출처와 종류 · 집 잡도 따라온다", () => {
+    const routed = routedCallPolicy(prod["institution-promote"], pausedCodex, NOW)!;
+    expect(routed).toMatchObject({ kind: "institution-promote", home: "verify.institution" });
+    expect(routed.primary).toEqual({ provider: "claude", model: "sonnet", effort: "high", source: "recommended" });
+  });
+
+  it("아무도 멈추지 않았으면 정책 그대로(같은 객체) — 지난 정지 시각(정확히 지금 포함)은 정지가 아니다", () => {
+    expect(routedCallPolicy(prod["note"], noPause, NOW)).toBe(prod["note"]);
+    expect(routedCallPolicy(prod["note"], { claude: NOW, codex: NOW }, NOW)).toBe(prod["note"]);
+  });
+
+  it("주는 살아 있고 폴백 공급자만 멈췄으면 폴백만 닫는다 — 주 칸과 큰 모델로 다시는 그대로", () => {
+    const p = prod["institution-promote"];
+    const routed = routedCallPolicy(p, pausedClaude, NOW)!;
+    expect(routed).toEqual({ ...p, fallback: null });
+    expect(routed.escalation).toEqual({ model: null, effort: null });
+  });
+
+  it("폴백이 없는 종류에서 주가 멈추면 쓸 공급자가 없다(null)", () => {
+    const noFallback = loadFixturePolicies({ llm: { provider: "codex", fallback: false } })["note"];
+    expect(routedCallPolicy(noFallback, pausedCodex, NOW)).toBeNull();
+    expect(routedCallPolicy(noFallback, pausedClaude, NOW)).toBe(noFallback);
+  });
+
+  it("두 번째 인자만 넘기면 지금 시각으로 본다(운영 호출은 늘 지금)", () => {
+    const forever: ProviderPause = { claude: null, codex: new Date("2999-01-01T00:00:00Z") };
+    expect(routedCallPolicy(prod["note"], forever)!.primary.provider).toBe("claude");
+  });
+
+  it("쓸 수 없는 추천 알림은 남은 칸의 것만 따라온다", () => {
+    const primaryBad = resolveCallPolicy("note", {}, llmRow({ provider: "codex" }), withRec("note", "codex", "gpt-9"));
+    expect(primaryBad.unusableRecommendation).toEqual({ provider: "codex", model: "gpt-9" });
+    expect(routedCallPolicy(primaryBad, pausedCodex, NOW)!.unusableRecommendation).toBeNull(); // 그 칸은 더 안 쓴다
+    expect(routedCallPolicy(primaryBad, pausedClaude, NOW)!.unusableRecommendation).toEqual({ provider: "codex", model: "gpt-9" });
+    const fallbackBad = resolveCallPolicy("note", {}, llmRow({ provider: "claude" }), withRec("note", "codex", "gpt-9"));
+    expect(routedCallPolicy(fallbackBad, pausedClaude, NOW)!.unusableRecommendation).toEqual({ provider: "codex", model: "gpt-9" }); // 폴백이 주가 됐다
+    expect(routedCallPolicy(fallbackBad, pausedCodex, NOW)!.unusableRecommendation).toBeNull(); // 폴백을 닫았다
+  });
+});
+
+describe("toLlmCallPolicy — 호출기가 읽는 형상", () => {
+  it("주 칸 · 폴백 칸 · 다시 물을 칸이 그대로 옮겨 간다", () => {
+    expect(toLlmCallPolicy(prod["note"])).toEqual({
+      provider: "codex", fallback: true, model: "gpt-6.2-sol", effort: "low",
+      fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: "medium", escalation: { model: null, effort: null },
+    });
+    expect(llmCallSpec(toLlmCallPolicy(prod["note"]))).toEqual({
+      primary: { provider: "codex", model: "gpt-6.2-sol", effort: "low" },
+      secondary: { provider: "claude", model: "sonnet", effort: "medium" },
+    });
+  });
+
+  it("폴백이 없는 정책은 fallback false · 칸 셋 null — 호출 조립의 보조도 없다", () => {
+    const closed = toLlmCallPolicy(routedCallPolicy(prod["note"], pausedClaude, NOW)!);
+    expect(closed).toMatchObject({ fallback: false, fallbackProvider: null, fallbackModel: null, fallbackEffort: null });
+    expect(llmCallSpec(closed).secondary).toBeNull();
+    expect(toLlmCallPolicy(routedCallPolicy(prod["note"], pausedCodex, NOW)!)).toMatchObject({ provider: "claude", model: "sonnet", effort: "medium", escalation: null });
+  });
+
+  it("모델 칸이 빈 codex 주 칸은 호출 조립이 CODEX_DEFAULT_MODEL로 채운다 — 폴백 claude 칸은 CLI 기본", () => {
+    expect(llmCallSpec(toLlmCallPolicy(prod["institution-profile"]))).toEqual({
+      primary: { provider: "codex", model: CODEX_DEFAULT_MODEL, effort: null },
+      secondary: { provider: "claude", model: null, effort: null },
+    });
+  });
+});
+
+describe("읽기 — loadKindPolicyRows · loadCallPolicies(PGlite)", () => {
+  let db: TestDb;
+  beforeAll(async () => { db = await createTestDb(); });
+  beforeEach(async () => {
+    await db.delete(llmKindPolicy);
+    await db.delete(jobPolicy);
+    await db.delete(llmPolicy);
+  });
+
+  it("종류 행만 읽는다 — 행이 없는 것이 정상이고 읽기는 행을 만들지 않으며, 지금 종류 밖의 id는 버린다", async () => {
+    expect(await loadKindPolicyRows(db)).toEqual({});
+    await db.insert(llmKindPolicy).values([{ kindId: "suggest", provider: "claude", model: "opus", effort: "high" }, { kindId: "gone" as never }]);
+    const rows = await loadKindPolicyRows(db);
+    expect(Object.keys(rows)).toEqual(["suggest"]);
+    expect(rows.suggest).toMatchObject({ provider: "claude", model: "opus", effort: "high" });
+    expect(await db.select().from(llmKindPolicy)).toHaveLength(2);
+  });
+
+  it("종류마다 자기 종류 행과 집 잡 행을 읽는다 — 정리 노트 잡이 부르는 연결 제안도 연결 제안 잡의 칸을 따른다", async () => {
+    await db.insert(llmPolicy).values({ id: "default", provider: "codex" });
+    await db.insert(jobPolicy).values([
+      { jobId: "note", provider: "codex", model: "gpt-6.1-terra", effort: "low" },
+      { jobId: "suggest", provider: "claude", model: "opus", effort: "high", fallbackProvider: "codex", fallbackModel: "gpt-6.1-terra", fallbackEffort: "medium" },
+    ]);
+    await db.insert(llmKindPolicy).values({
+      kindId: "curate", provider: "claude", model: "sonnet", effort: "low", fallbackProvider: "codex", fallbackModel: "gpt-6.2-sol", fallbackEffort: "low",
+    });
+    const all = await loadCallPolicies(db);
+    expect(all.note.primary).toEqual({ provider: "codex", model: "gpt-6.1-terra", effort: "low", source: "job" });
+    expect(all.suggest.primary).toEqual({ provider: "claude", model: "opus", effort: "high", source: "job" });
+    expect(all.suggest.fallback).toEqual({ provider: "codex", model: "gpt-6.1-terra", effort: "medium", source: "job" });
+    expect(all.curate.primary).toEqual({ provider: "claude", model: "sonnet", effort: "low", source: "kind" });
+    expect(all.curate.fallback).toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: "low", source: "kind" });
+    // 행이 없는 종류는 추천표 — 종류 행은 자기 종류에만 닿는다
+    expect(all["venue-place"].primary).toEqual({ provider: "codex", model: "gpt-6.1-terra", effort: "low", source: "recommended" });
+    expect(all["recommend-approach"].primary.source).toBe("recommended");
+    // 같은 짝짓기로 DB 없이 푼 값과 같다
+    expect(all).toEqual(loadFixturePolicies({
+      llm: { provider: "codex" },
+      jobs: {
+        note: jobRow({ provider: "codex", model: "gpt-6.1-terra", effort: "low" }),
+        suggest: jobRow({ provider: "claude", model: "opus", effort: "high", fallbackProvider: "codex", fallbackModel: "gpt-6.1-terra", fallbackEffort: "medium" }),
+      },
+      kinds: { curate: kindRow({ provider: "claude", model: "sonnet", effort: "low", fallbackProvider: "codex", fallbackModel: "gpt-6.2-sol", fallbackEffort: "low" }) },
+    }));
+  });
+
+  it("전역 행을 넘기면 다시 읽지 않고, 안 넘기면 읽는다(없으면 새 DB의 기본 행 — claude · 폴백 켬)", async () => {
+    const given = await loadCallPolicies(db, llmRow({ provider: "codex" }));
+    expect(given.note.primary.provider).toBe("codex");
+    expect(await db.select().from(llmPolicy)).toHaveLength(0);
+    const fresh = await loadCallPolicies(db);
+    expect(fresh.note.primary).toEqual({ provider: "claude", model: "sonnet", effort: "medium", source: "recommended" });
+    expect(fresh.note.fallback).toMatchObject({ provider: "codex", model: "gpt-6.2-sol", effort: "low" });
+    expect(await db.select().from(llmPolicy)).toHaveLength(1);
+  });
+});

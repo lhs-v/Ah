@@ -6,11 +6,12 @@
  * ① 폴백이 답해도 노트·요약의 model이 **주 공급자 라벨**로 기록됐다(누가 썼는지 거짓말).
  * ② effort 칸이 공용이라 claude 어휘("max")가 codex `model_reasoning_effort`로 그대로 갔다.
  * 그래서 호출 결과를 문자열이 아니라 LlmReply {text, provider, model, effort, fellBack}로 돌려주고,
- * 칸은 공급자별(ProviderSlot)로 조립한다: 주 칸 = 잡의 유효 정책, 폴백 칸 = 보조 공급자의 **전역** 칸.
+ * 칸은 공급자별(ProviderSlot)로 조립한다: 주 칸 = 정책의 주 칸, 폴백 칸 = 정책이 푼 보조 공급자 칸.
  *
- * 폴백 칸의 원천은 유효 정책의 fallbackProvider·fallbackModel·fallbackEffort다 — 정책 해석(policy.ts
- * resolveJobPolicy)이 "폴백이면 반대편 공급자, 그 공급자의 전역 모델·effort"를 이미 풀어 싣는다(T2 수정 라운드).
- * 여기서 전역 정책을 다시 읽어 같은 규칙을 한 번 더 두면 두 벌이 된다 — 라우팅(scheduler.routeProvider)도
+ * 폴백 칸의 원천은 유효 정책의 fallbackProvider·fallbackModel·fallbackEffort다 — 정책 해석이 이미 풀어 싣는다: 잡 정책(policy.ts
+ * resolveJobPolicy)은 "폴백이면 반대편 공급자, 그 공급자의 전역 모델·effort"를(T2 수정 라운드), 종류 정책(resolveCallPolicy — toLlmCallPolicy가
+ * 이 형상으로 옮긴다)은 종류가 가진 폴백 묶음(종류 칸 → 집 잡 칸 → 추천표 → 전역 칸)을 싣는다.
+ * 여기서 정책을 다시 읽어 같은 규칙을 한 번 더 두면 두 벌이 된다 — 라우팅(scheduler.routeProvider)도
  * 같은 fallbackProvider를 원천으로 읽는다.
  *
  * 형상의 정본은 여기가 아니다: LlmReply·CallLlm은 Task 4 (T4a) runners/types.ts 한 벌이고(판정 R28),
@@ -31,7 +32,7 @@ import { runWithFallback } from "@/notes/llm-fallback";
 import { asLimitError, type LimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
 import { limitReason } from "@/jobs/runners/common";
-import type { EffectiveJobPolicy } from "@/jobs/policy";
+import type { EffectiveCallPolicy, EffectiveJobPolicy } from "@/jobs/policy";
 import type { CallLlm, LlmReply } from "@/jobs/runners/types";
 
 /** 한 공급자에게 넘길 칸. 값은 이미 그 공급자의 어휘 안에 있다(slotFor가 보증). */
@@ -43,6 +44,16 @@ export type LlmCallPolicy = Pick<
   EffectiveJobPolicy,
   "provider" | "fallback" | "model" | "effort" | "fallbackProvider" | "fallbackModel" | "fallbackEffort"
 > & Partial<Pick<EffectiveJobPolicy, "escalation">>;
+
+/** 호출 종류의 유효 정책(policy.ts resolveCallPolicy) → 호출 조립이 읽는 칸. 종류가 푼 주 칸 · 폴백 칸 · 다시 물을 칸을 그대로 옮긴다 —
+ *  폴백 칸이 없으면(전역 폴백 꺼짐 · 폴백 공급자 정지로 닫음) fallback false · 폴백 칸 셋 null이라 호출 조립의 보조도 없다. */
+export function toLlmCallPolicy(p: EffectiveCallPolicy): LlmCallPolicy {
+  return {
+    provider: p.primary.provider, fallback: p.fallback != null, model: p.primary.model, effort: p.primary.effort,
+    fallbackProvider: p.fallback?.provider ?? null, fallbackModel: p.fallback?.model ?? null, fallbackEffort: p.fallback?.effort ?? null,
+    escalation: p.escalation,
+  };
+}
 
 /** 어휘 밖 값을 떨굴 때 알림 받는 자리(선택) — 값이 조용히 사라지지 않게 호출기가 로그 1회를 남긴다. */
 export type SlotDropHandler = (provider: LlmProvider, field: "model" | "effort", value: string) => void;
@@ -76,9 +87,9 @@ export function slotFor(
   };
 }
 
-/** 잡의 유효 정책 → 주/폴백 칸. 잡 덮어쓰기(model·effort)는 주 칸에만 먹는다 — 덮어쓰기는 "이 잡의
- *  공급자"에 대한 선택이지 보조 공급자에 대한 선택이 아니다(§4 J3). 폴백 칸은 정책이 푼 보조 공급자의
- *  전역 칸이다. fallback이 꺼져 있으면 폴백 칸이 남아 있어도 보조 없음 — 라우팅된 정책(Task 7 routedPolicy)은
+/** 유효 정책(잡의 것 또는 종류의 toLlmCallPolicy) → 주/폴백 칸. 잡 덮어쓰기(model·effort)는 주 칸에만 먹는다 — 덮어쓰기는 "이 잡의
+ *  공급자"에 대한 선택이지 보조 공급자에 대한 선택이 아니다(§4 J3). 폴백 칸은 정책이 푼 보조 공급자 칸이다(잡 정책은 그 공급자의
+ *  전역 칸). fallback이 꺼져 있으면 폴백 칸이 남아 있어도 보조 없음 — 라우팅된 정책(Task 7 routedPolicy)은
  *  폴백 칸을 그대로 펼친 채 fallback만 끈다. */
 export function llmCallSpec(p: LlmCallPolicy, onDrop?: SlotDropHandler): LlmCallSpec {
   const primary = slotFor(p.provider, p.model, p.effort, onDrop);

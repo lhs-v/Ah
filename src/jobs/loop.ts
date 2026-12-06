@@ -27,8 +27,10 @@ import { isLlmProvider, type LlmProvider } from "@/jobs/llm-vocab";
 import { isJobId, JOB_IDS, type JobId, type JobRunStatus } from "@/jobs/ids";
 import { JOB_META } from "@/jobs/registry-meta";
 import { STATUS_VOCAB } from "@/jobs/status-vocab";
-import { isPaused, type SchedulerInput } from "@/jobs/scheduler";
-import { PROVIDER_PAUSE_UNKNOWN_RESET_MS, type EffectiveJobPolicy, type LlmPolicy } from "@/jobs/policy";
+import { isPaused, routeProvider, type ProviderPause, type SchedulerInput } from "@/jobs/scheduler";
+import {
+  PROVIDER_PAUSE_UNKNOWN_RESET_MS, type CallSlotView, type EffectiveCallPolicy, type EffectiveJobPolicy, type LlmPolicy,
+} from "@/jobs/policy";
 import type { JobCtx, JobDef, RoundResult, UnitResult } from "@/jobs/runners/types";
 import { llmCallsOf, type LimitHit, type OpenUnit, type RecordExtra } from "@/jobs/run-record";
 import { asLimitError } from "@/notes/llm-limit";
@@ -71,6 +73,34 @@ export function routedPolicy<P extends Pick<EffectiveJobPolicy, "provider" | "fa
     effort: routed === "claude" ? llm.claudeEffort : llm.codexEffort,
     escalation: null, // 바꿔 탄 공급자의 전역 칸으로 이미 돈다 — 다시 물을 큰 모델이 따로 없다(2026-11-26)
   };
+}
+
+/** 쓸 수 없는 추천 알림은 정책에 남은 칸의 것만 따라온다 — provider가 어느 칸의 추천인지 말한다(EffectiveCallPolicy.unusableRecommendation). */
+function unusableOn(u: EffectiveCallPolicy["unusableRecommendation"], ...slots: CallSlotView[]): EffectiveCallPolicy["unusableRecommendation"] {
+  return u != null && slots.some((s) => s.provider === u.provider) ? u : null;
+}
+
+/**
+ * 호출 종류 하나의 정책에 공급자 정지를 건다(호출 종류 설계 §5 "멈춤 경로") — 위 routedPolicy의 종류판이다. 누가 답하나는 같은 판정 한 벌이 정한다
+ * (scheduler routeProvider · isPaused) — `paused`는 그 판정이 읽는 값 그대로다(`{ claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }`), now를 안 주면 지금.
+ * routedPolicy와 다른 점 하나: 주 공급자가 정지면 **그 종류가 가진 폴백 칸**이 주가 된다(폴백 묶음은 사람이 골랐거나 추천표가 그 공급자 칸으로 정한 값이라,
+ * 잡 단위처럼 반대편의 전역 칸으로 바꾸지 않는다).
+ *  · 주 정지 · 폴백 공급자 생존 → 폴백 칸이 주, 폴백 없음, 큰 모델로 다시 없음(다시 물을 칸은 정지한 원래 공급자의 전역 칸이었다).
+ *  · 주 생존 · 폴백 공급자 정지 → 폴백만 닫는다(routedPolicy 최종 리뷰 M1과 같은 이유 — 정지는 "그 공급자를 부르지 않는다"라 폴백 경로에도 걸린다).
+ *  · 둘 다 정지(또는 주 정지 · 폴백 없음) → null = 쓸 공급자가 없다 — 잡 판정이 "정지"로 막는 갈래와 같다.
+ * 아무것도 정지가 아니면 받은 정책 그대로(같은 객체)를 돌려준다.
+ */
+export function routedCallPolicy(p: EffectiveCallPolicy, paused: ProviderPause, now: Date = new Date()): EffectiveCallPolicy | null {
+  const routed = routeProvider({ provider: p.primary.provider, fallbackProvider: p.fallback?.provider ?? null }, paused, now);
+  if (routed == null) return null;
+  const fb = p.fallback;
+  if (fb != null && routed === fb.provider) {
+    return { ...p, primary: fb, fallback: null, escalation: null, unusableRecommendation: unusableOn(p.unusableRecommendation, fb) };
+  }
+  if (fb != null && isPaused(paused[fb.provider], now)) {
+    return { ...p, fallback: null, unusableRecommendation: unusableOn(p.unusableRecommendation, p.primary) };
+  }
+  return p;
 }
 
 /**
