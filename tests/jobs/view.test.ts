@@ -13,7 +13,7 @@ import type { Db } from "@/db/client";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { jobPolicy, jobRuns, llmPolicy, methods, NOTE_RUNNER_LOCK_KEY, papers } from "@/db/schema";
 import {
-  loadJobsState, loadJobTurn, loadRecentRunsByJob, loadDaemonView, cadenceOf, toRunView, RECENT_RUNS_LIMIT, daemonLockHeld,
+  loadJobsState, loadKindWeek, loadJobTurn, loadRecentRunsByJob, loadDaemonView, cadenceOf, toRunView, RECENT_RUNS_LIMIT, daemonLockHeld,
   type JobsStateView, type LoadJobsStateDeps,
 } from "@/jobs/view";
 import { markDaemonStart, markDaemonStop, markDaemonTick, TICK_STALE_MS } from "@/jobs/heartbeat";
@@ -22,10 +22,13 @@ import { JOB_META, JOB_ORDER, jobLabelOf } from "@/jobs/registry-meta";
 import type { JobId } from "@/jobs/ids";
 import { CALL_KIND_IDS } from "@/jobs/call-kind-ids";
 import type { JobCtx } from "@/jobs/runners/types";
-import { loadJobPolicies, loadLlmPolicy, pauseProvider, saveJobPolicy, saveLlmPolicy } from "@/jobs/policy";
+import { loadJobPolicies, loadLlmPolicy, pauseProvider, saveJobPolicy, saveKindPolicy, saveLlmPolicy } from "@/jobs/policy";
 import { jobBackoffUntil } from "@/jobs/backoff";
 import { todayLlmCalls } from "@/jobs/run-record";
 import { JOB_REGISTRY } from "@/jobs/registry";
+import { CALL_KINDS } from "@/jobs/call-kinds";
+import { parseCodexModelsCache } from "@/jobs/model-watch";
+import { emptyKindTally, type KindTally } from "@/jobs/kind-tally";
 
 const NOW = new Date(2026, 8, 23, 15, 0, 0); // 로컬 2026-09-23 15:00
 const min = (n: number) => new Date(NOW.getTime() + n * 60_000);
@@ -609,5 +612,109 @@ describe("daemon — 틱(heartbeat)과 마지막 작업(job_runs)을 따로(브�
     await markDaemonStart(db, min(-60));
     await db.insert(jobRuns).values({ job: "cwc", startedAt: min(-20), finishedAt: min(-19), status: "ok" });
     expect(await loadDaemonView(db, NOW)).toEqual((await load(db)).daemon);
+  });
+});
+
+// ─── 호출 종류 줄 재료(호출 종류 설계 §6 · §7.2 · §7.3) ──────────────────────────────
+
+const LISTED = (slug: string, effort: string) => ({ slug, visibility: "list", description: "Fast model.", default_reasoning_level: effort });
+const KIND_CACHE = parseCodexModelsCache({
+  fetched_at: "2026-12-05T15:56:33Z",
+  models: [LISTED("gpt-6.2-astra", "low"), LISTED("gpt-6.2-sol", "low"), LISTED("gpt-6.1-terra", "low"), LISTED("gpt-6-luna", "medium")],
+})!;
+const kindDeps: LoadJobsStateDeps = { readCodexModelsCache: () => KIND_CACHE, readClaudeDefaults: () => ({ model: "opus[1m]", effort: "high" }) };
+const tally = (over: Partial<KindTally>): KindTally => ({ ...emptyKindTally(), ...over });
+const kindRun = (startedAt: Date, kinds: Record<string, KindTally> | undefined) =>
+  ({ job: "verify.author" as const, startedAt, finishedAt: new Date(startedAt.getTime() + 60_000), status: "ok" as const, summary: kinds ? { kinds } : {} });
+
+describe("호출 종류 줄 재료 — 지난 7일 기록", () => {
+  it("지난 7일만 합한다 · 기록 시작 날짜는 kinds가 있는 가장 이른 행(나이 무관) — kinds 없는 행은 어느 쪽에도 안 든다", async () => {
+    const db = await createTestDb();
+    const eightDaysAgo = new Date(NOW.getTime() - 8 * DAY);
+    await db.insert(jobRuns).values([
+      kindRun(new Date(NOW.getTime() - 30 * DAY), undefined), // 칸이 생기기 전 행 — since에 들지 않는다
+      kindRun(eightDaysAgo, { "author-identity": tally({ calls: 5, units: 5 }) }),
+      kindRun(new Date(NOW.getTime() - 2 * DAY), { "author-identity": tally({ calls: 2, units: 2, byModel: { "codex:gpt-6.1-terra": 2 } }) }),
+      kindRun(new Date(NOW.getTime() - 1 * DAY), { "author-identity": tally({ calls: 1, units: 1, byModel: { "claude:opus": 1 }, unreadable: 1, tokens: { input: 10, cached: 0, cacheWrite: 0, output: 3, reasoning: 0 } }) }),
+      kindRun(new Date(NOW.getTime() - 1 * DAY), undefined),
+    ]);
+    const w = await loadKindWeek(db, NOW);
+    expect(w.byKind["author-identity"]!.calls).toBe(3);
+    expect(w.byKind["author-identity"]!.byModel).toEqual({ "codex:gpt-6.1-terra": 2, "claude:opus": 1 });
+    expect(w.byKind["author-identity"]!.unreadable).toBe(1);
+    expect(w.byKind["author-identity"]!.tokens.input).toBe(10);
+    expect(w.byKind["author-affiliation"]).toBeUndefined();
+    expect(w.since).toEqual(eightDaysAgo);
+  });
+
+  it("kinds가 있는 행이 하나도 없으면 since null · 종류 칸 없음", async () => {
+    const db = await createTestDb();
+    await db.insert(jobRuns).values(kindRun(new Date(NOW.getTime() - DAY), undefined));
+    expect(await loadKindWeek(db, NOW)).toEqual({ since: null, byKind: {} });
+  });
+
+  it("저자 검증 줄은 종류 둘 — 운영 추천값과 출처 · 추천일 때만 근거", async () => {
+    const db = await createTestDb();
+    await saveLlmPolicy(db, { provider: "codex" }); // 운영의 주 공급자 — 시험 DB의 기본 전역 칸은 claude
+    const s = await load(db, kindDeps);
+    const row = job(s, "verify.author");
+    expect(row.kinds.map((k) => k.id)).toEqual(["author-identity", "author-affiliation"]);
+    expect(row.kinds[0].primaryText).toBe("gpt-6.1-terra · low(추천 2026-12-05)");
+    expect(row.kinds[0].fallbackText).toBe("opus · high(추천 2026-12-05)");
+    expect(row.kinds[0].source).toBe("recommended");
+    expect(row.kinds[0].why).toBe("신원 12명 중 11명이 운영과 같음 · 한 번 사용량 전의 약 1/5");
+    expect(row.kinds[0]).toMatchObject({ label: CALL_KINDS["author-identity"].label, does: CALL_KINDS["author-identity"].does, webSearch: "always" });
+    expect(job(s, "note").kinds.map((k) => k.id)).toEqual(["note", "suggest"]);
+    expect(s.comparedAt).toBe("2026-12-05");
+    expect(s.modelListFetchedAt).toBe("2026-12-05T15:56:33Z");
+    expect(s.defaults).toEqual({ codex: "gpt-6.2-astra · low", claude: "opus[1m] · high" });
+    expect(s.kindsSince).toBeNull();
+  });
+
+  it("사람이 종류에 따로 둔 칸이면 출처가 바뀌고 why는 null", async () => {
+    const db = await createTestDb();
+    await saveKindPolicy(db, "author-identity", { provider: "codex", model: "gpt-6.2-sol", effort: "medium" });
+    const k = job(await load(db, kindDeps), "verify.author").kinds[0];
+    expect(k.source).toBe("kind");
+    expect(k.primaryText).toBe("gpt-6.2-sol · medium(이 종류에 따로 둠)");
+    expect(k.why).toBeNull();
+  });
+
+  it("7일 동안 부르지 않은 종류는 week null — 0을 지어내지 않는다 · 부른 종류는 칸 그대로 + 답한 모델 비율(많은 순 · 동률은 이름순)", async () => {
+    const db = await createTestDb();
+    await db.insert(jobRuns).values(kindRun(new Date(NOW.getTime() - DAY), {
+      "author-identity": tally({ calls: 4, units: 4, byModel: { "codex:gpt-6.1-terra": 1, "claude:opus": 1, "codex:gpt-6.2-sol": 2 } }),
+    }));
+    const s = await load(db, kindDeps);
+    const kinds = job(s, "verify.author").kinds;
+    expect(kinds.find((k) => k.id === "author-affiliation")!.week).toBeNull();
+    expect(kinds.find((k) => k.id === "author-affiliation")!.byModelShare).toEqual([]);
+    const id = kinds.find((k) => k.id === "author-identity")!;
+    expect(id.week!.calls).toBe(4);
+    expect(id.byModelShare).toEqual([
+      { label: "codex:gpt-6.2-sol", share: 0.5 }, { label: "claude:opus", share: 0.25 }, { label: "codex:gpt-6.1-terra", share: 0.25 },
+    ]);
+    expect(s.kindsSince).toBe(new Date(NOW.getTime() - DAY).toISOString());
+  });
+
+  it("종류가 없는 잡(수확 잡)은 kinds 빈 목록", async () => {
+    const db = await createTestDb();
+    expect(job(await load(db, kindDeps), "s2").kinds).toEqual([]);
+  });
+
+  it("알림: 7일 동안 답한 모델 id가 비교 때와 다르면 그 종류에 붙고, 알림이 있는 종류 수를 센다 · 모델 목록이 없으면 새 모델 알림 없음", async () => {
+    const db = await createTestDb();
+    await db.insert(jobRuns).values(kindRun(new Date(NOW.getTime() - DAY), {
+      "author-identity": tally({ calls: 1, units: 1, answeredIds: { "claude-opus-5-6": 1 } }),
+    }));
+    // 주 공급자를 claude로 — 추천표의 opus(비교 때 claude-opus-5-5)가 주 칸이 된다
+    await saveLlmPolicy(db, { provider: "claude" });
+    const s = await load(db, { readCodexModelsCache: () => null, readClaudeDefaults: () => null });
+    const k = job(s, "verify.author").kinds[0];
+    expect(k.alerts.map((a) => a.type)).toEqual(["alias-moved"]);
+    expect(job(s, "verify.author").kinds[1].alerts).toEqual([]);
+    expect(s.alertsKinds).toBe(1);
+    expect(s.modelListFetchedAt).toBeNull();
+    expect(s.defaults.claude).toBe("알 수 없음");
   });
 });

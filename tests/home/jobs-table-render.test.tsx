@@ -35,7 +35,7 @@ function rowOf(id: JobId, over: Partial<JobRowView> = {}): JobRowView {
       provider: "claude", fallback: true, model: null, effort: null, manualRequestedAt: null,
       fallbackProvider: "codex", fallbackModel: null, fallbackEffort: null,
     },
-    overrides: false,
+    overrides: false, kinds: [],
     raw: { perHour: null, intervalDays: null, provider: null, model: null, effort: null, updatedAt: null },
     ...over,
   };

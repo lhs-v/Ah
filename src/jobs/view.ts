@@ -32,15 +32,20 @@
  * 시각은 전부 ISO 문자열로 내린다 — JSON 응답과 서버 렌더가 같은 형상이어야 클라가 타입을 속이지 않는다(R17).
  * 이름·형상은 skeleton R18 정본(Task 9가 그대로 import한다).
  */
-import { desc, sql } from "drizzle-orm";
+import { and, asc, desc, gte, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { jobPolicy, jobRuns, NOTE_RUNNER_LOCK_KEY, type LlmProvider } from "@/db/schema";
+import { CODEX_DEFAULT_MODEL, jobPolicy, jobRuns, NOTE_RUNNER_LOCK_KEY, type LlmProvider } from "@/db/schema";
 import { recentRuns, type BlockedRunSummary, type JobRunRow } from "@/ops/job-runs";
+import { cmpStr } from "@/lib/cmp";
 import type { CallKindId } from "./call-kind-ids";
+import { CALL_KINDS, type CallKindMeta } from "./call-kinds";
+import { mergeKindTallies, readKindTallies, type KindTally, type KindTallies } from "./kind-tally";
+import { defaultEffortOf, modelAlerts, readClaudeDefaults as readClaudeDefaultsFile, readCodexModelsCache as readCodexModelsCacheFile, slotText, type CodexModelsCache, type ModelAlert } from "./model-watch";
+import { RECOMMENDATIONS, recommendationFor } from "./model-recommendations";
 import { isJobId, type JobId, type JobRunName, type JobRunStatus } from "./ids";
 import { isLlmProvider } from "./llm-vocab";
 import { JOB_META, JOB_ORDER, jobLabelOf, type JobGroup, type JobMeta, type JobMode } from "./registry-meta";
-import { loadCallPolicies, loadJobPolicies, loadLlmPolicy, resolveCallPolicies, type EffectiveCallPolicy, type EffectiveJobPolicy, type LlmPolicy } from "./policy";
+import { loadCallPolicies, loadJobPolicies, loadLlmPolicy, resolveCallPolicies, type EffectiveCallPolicy, type EffectiveJobPolicy, type LlmPolicy, type PolicySource } from "./policy";
 import { blockingProvider, isPaused } from "./scheduler";
 import { JOB_REGISTRY } from "./registry";
 import type { JobCtx } from "./runners/types";
@@ -100,6 +105,29 @@ export type JobRowView = {
    *  이미 풀어 넣은 유효값이라 폼이 그것으로 시작하면 저장 한 번에 "전역 따름"(null)이 그 순간의 전역 값으로 박힌다.
    *  updatedAt은 사람이 저장할 때만 바뀐다 — 화면이 편집 초안을 서버 값으로 되돌리는 key로 쓴다. */
   raw: JobPolicyRaw;
+  /** 이 잡이 부르는 호출 종류 줄(JOB_META[id].kinds 순서) — 종류가 없는 잡(수확 잡)은 빈 목록. loadJobsState가 채운다(loadJobTurn의 행에는 없다). */
+  kinds: KindRowView[];
+};
+
+/** 잡 행에서 종류 줄(kinds)을 뺀 것 — jobRow가 만든다. 종류 줄은 7일 기록 · 모델 목록을 읽어야 해서 잡 표(loadJobsState)만 덧붙인다(loadJobTurn은 읽지 않는다). */
+export type JobRowBase = Omit<JobRowView, "kinds">;
+
+/** 호출 종류 줄(호출 종류 설계 §6 · §7) — 종류의 뜻(label · does · webSearch)은 CALL_KINDS 한 벌, 값은 정책 해석기와 7일 기록에서 온다.
+ *  week = 지난 7일 기록 그대로(못 읽은 답 · 토큰 · 사용량 없음 수까지 — 무엇을 보일지는 화면이 정한다). **그 7일에 그 종류를 부른 기록이 없으면 null**이다 — 0을 지어내지 않는다.
+ *  byModelShare = 지난 7일 **실제로 답한** 모델("공급자:모델" 기록 그대로)별 호출 비율 — 많은 순 · 같으면 이름순. primaryText · fallbackText = 지금 실제로 도는 값 한 줄(`모델 · effort(출처)` — slotText),
+ *  source = 주 칸의 출처 · why = 주 칸이 추천표에서 왔을 때만 그 추천의 한 줄 근거. alerts = 이 종류의 새 모델 · 세대 · 은퇴 · 별칭 이동 알림(model-watch.ts modelAlerts). */
+export type KindRowView = {
+  id: CallKindId;
+  label: string;
+  does: string;
+  webSearch: CallKindMeta["webSearch"];
+  week: KindTally | null;
+  byModelShare: { label: string; share: number }[];
+  primaryText: string;
+  fallbackText: string | null;
+  source: PolicySource;
+  why: string | null;
+  alerts: ModelAlert[];
 };
 
 /** 잡 행의 커버리지 칸 — 시각이 아니라 **일수**로 내린다(화면은 계산하지 않는다 — 판정·나이는 여기서 한 번).
@@ -213,6 +241,16 @@ export type JobsStateView = {
   today: { calls: number; cap: number | null };
   jobs: JobRowView[];
   recent: RunView[];
+  /** 종류별 기록이 시작된 날(ISO — 7일 기록 가운데 summary.kinds가 있는 가장 이른 행, 나이 무관). 기록이 하나도 없으면 null. 7일보다 짧으면 화면이 "기록 시작 <날짜>"로 적는다. */
+  kindsSince: string | null;
+  /** 알림이 하나라도 있는 호출 종류 수(종류 줄 alerts의 합집합 — 한 종류에 알림이 여럿이어도 1). */
+  alertsKinds: number;
+  /** 모델 추천을 비교한 날(model-recommendations.json comparedAt). */
+  comparedAt: string;
+  /** codex 모델 목록을 받은 때(models_cache.json fetched_at, ISO). 목록을 못 읽으면 null. */
+  modelListFetchedAt: string | null;
+  /** 칸을 비워 두면 도는 CLI 기본값 한 줄 — codex "gpt-6.2-astra · low"(모델 목록의 기본 effort) · claude "opus[1m] · high"(개인 설정). 모르는 칸은 "알 수 없음". */
+  defaults: { codex: string; claude: string };
 };
 
 /** loadJobsState 셋째 인자(선택) — 계약 시그니처 (db, now)는 그대로 두고 테스트 주입·이력 필터만 여기로. */
@@ -225,6 +263,10 @@ export type LoadJobsStateDeps = {
   loadFreshCreatedAts?: (db: Db) => Promise<Date[]>;
   /** 다시 볼 개념 수 로더 — 기본은 curate/candidates.ts countRecheckBacklog(count 질의 1개). 테스트가 주입한다. */
   countRecheckBacklog?: (db: Db) => Promise<number>;
+  /** codex 모델 목록 읽기 — 기본은 model-watch.ts readCodexModelsCache(이 기기의 models_cache.json). 테스트가 주입한다. */
+  readCodexModelsCache?: () => CodexModelsCache | null;
+  /** claude 개인 설정 읽기 — 기본은 model-watch.ts readClaudeDefaults(settings.json의 model · effortLevel). 테스트가 주입한다. */
+  readClaudeDefaults?: () => { model: string | null; effort: string | null } | null;
   /** 이력 표 필터(§5 잡 필터) — 구 값도 받는다(과거 행을 거르는 필터라서). */
   job?: JobRunName;
 };
@@ -394,7 +436,7 @@ async function jobRow(
   lockHeld: boolean, raw: JobPolicyRaw,
   hasWork: NonNullable<LoadJobsStateDeps["hasWork"]>,
   coverage: CoverageView | undefined,
-): Promise<JobRowView> {
+): Promise<JobRowBase> {
   const meta = JOB_META[id];
   // 한 질의(수정 라운드 1 m1): 판정 입력 RUN_FACT_ROWS행을 읽어 잡 행의 최근 ROW_RUNS행과 facts를 둘 다 파생한다.
   const rows = await recentRuns(db, RUN_FACT_ROWS, id);
@@ -415,7 +457,7 @@ async function jobRow(
       console.error(`[jobs] hasWork(${id}) 실패 — 이 행의 백로그만 비운다`, e);
     }
   }
-  const next: JobRowView["next"] = backlog === undefined ? {} : { backlog };
+  const next: JobRowBase["next"] = backlog === undefined ? {} : { backlog };
   // 열린 행이 있으면 싣지 않는다(리뷰 m1): 버킷을 잡은 데몬이 다시 도는 뒤에도 최근 60분 합만 보면 최대 한 시간
   // "상한"으로 보인다 — 열려 있다는 사실이 상한이 아님을 말해 준다(좌초 행이면 데몬이 재기동돼 링도 비어 있다).
   const hasOpen = runs.some((r) => r.finishedAt == null);
@@ -500,13 +542,52 @@ export async function daemonLogTail(): Promise<string | null> {
 
 /** 잡 하나의 지금 상태 + 데몬 칸 — 인박스의 기계 차례 줄(인용·출처 흐름)이 읽는다. /status/jobs 잡 표의 그 행과 **같은 조립**(jobRow)이라
  *  두 화면이 같은 회차를 같은 말로 적는다. 백로그는 세지 않는다(부르는 쪽이 자기 술어로 센 수를 이미 쥐고 있다). */
-export async function loadJobTurn(db: Db, id: JobId, now: Date = new Date()): Promise<{ row: JobRowView; daemon: DaemonView }> {
+export async function loadJobTurn(db: Db, id: JobId, now: Date = new Date()): Promise<{ row: JobRowBase; daemon: DaemonView }> {
   const llm = await loadLlmPolicy(db);
   const policies = await loadJobPolicies(db, llm);
   const callPolicies = await loadCallPolicies(db, llm); // 막힘 판정이 잡이 부르는 종류도 본다(데몬과 같은 규칙)
   const lockHeld = await daemonLockHeld(db);
   const row = await jobRow(db, id, now, llm, policies[id], callPolicies, lockHeld, NO_ROW, async () => 0, undefined);
   return { row, daemon: await loadDaemonView(db, now, lockHeld) };
+}
+
+/** 종류 줄이 보이는 기록 길이(일) — 호출 종류 설계 §6 "지난 7일". */
+const KIND_WEEK_DAYS = 7;
+
+/** 지난 7일 종류별 기록 + 기록이 시작된 날. */
+export type KindWeek = { since: Date | null; byKind: KindTallies };
+
+/**
+ * 종류별 7일 기록 — started_at ≥ now − 7일인 job_runs 행의 summary.kinds를 합친다(읽기 · 합치기는 kind-tally.ts 한 벌 — 여기서 따로 읽지 않는다).
+ * since = summary에 kinds가 있는 **가장 이른** 행의 시작(7일보다 오래된 것도 센다 — 기록이 언제부터 있는지가 "7일이 다 찼나"의 답이다).
+ * kinds가 없는 행(종류 칸이 생기기 전 · 잡이 종류를 안 부르는 행)은 어느 쪽에도 들지 않는다 — 0으로 지어내 더하지 않는다.
+ */
+export async function loadKindWeek(db: Db, now: Date): Promise<KindWeek> {
+  const hasKinds = sql`jsonb_typeof(${jobRuns.summary}->'kinds') = 'object'`;
+  const from = new Date(now.getTime() - KIND_WEEK_DAYS * 86_400_000);
+  // summary 칸 그대로 읽는다 — 드라이버가 jsonb를 푸는 자리가 칸 매핑이라 식(->)으로 뽑으면 문자열로 올 수 있다.
+  const rows = await db.select({ summary: jobRuns.summary }).from(jobRuns).where(and(gte(jobRuns.startedAt, from), hasKinds));
+  let byKind: KindTallies = {};
+  for (const r of rows) byKind = mergeKindTallies(byKind, readKindTallies(r.summary.kinds));
+  const [first] = await db.select({ at: jobRuns.startedAt }).from(jobRuns).where(hasKinds).orderBy(asc(jobRuns.startedAt)).limit(1);
+  return { since: first?.at ?? null, byKind };
+}
+
+/** 칸을 비워 두면 도는 CLI 기본값 한 줄(JobsStateView.defaults) — 모르는 칸은 "알 수 없음"(지어내지 않는다). */
+function defaultsOf(cache: CodexModelsCache | null, claude: { model: string | null; effort: string | null } | null): JobsStateView["defaults"] {
+  const unknown = "알 수 없음";
+  return {
+    codex: `${CODEX_DEFAULT_MODEL} · ${defaultEffortOf(CODEX_DEFAULT_MODEL, cache) ?? unknown}`,
+    claude: claude?.model == null && claude?.effort == null ? unknown : `${claude.model ?? unknown} · ${claude.effort ?? unknown}`,
+  };
+}
+
+/** 지난 7일 실제로 답한 모델의 호출 비율 — 많은 순 · 같으면 이름순(cmpStr). 호출이 없으면 빈 목록. */
+function byModelShareOf(week: KindTally | null): KindRowView["byModelShare"] {
+  if (week == null || week.calls <= 0) return [];
+  return Object.entries(week.byModel)
+    .map(([label, n]) => ({ label, share: n / week.calls }))
+    .sort((a, b) => b.share - a.share || cmpStr(a.label, b.label));
 }
 
 export async function loadJobsState(
@@ -527,6 +608,28 @@ export async function loadJobsState(
     perHour: r.perHour, intervalDays: r.intervalDays, provider: r.provider ?? null, model: r.model, effort: r.effort,
     updatedAt: r.updatedAt.toISOString(),
   }]));
+  // 호출 종류 줄 재료 — 7일 기록 · 모델 목록 · claude 개인 설정을 한 번씩 읽고(차례로) 종류마다 한 줄로 푼다. 알림은 모델을 부르지 않고 센다(model-watch.ts).
+  const cache = (deps.readCodexModelsCache ?? readCodexModelsCacheFile)();
+  const claude = (deps.readClaudeDefaults ?? readClaudeDefaultsFile)();
+  const week = await loadKindWeek(db, now);
+  const answeredIds: Partial<Record<CallKindId, Record<string, number>>> = {};
+  for (const [kind, t] of Object.entries(week.byKind) as [CallKindId, KindTally][]) answeredIds[kind] = t.answeredIds;
+  const alerts = modelAlerts({ policies: callPolicies, recs: RECOMMENDATIONS, cache, answeredIds });
+  const slotCtx = { cache, claude, comparedAt: RECOMMENDATIONS.comparedAt };
+  const kindRowOf = (kind: CallKindId): KindRowView => {
+    const meta = CALL_KINDS[kind];
+    const policy = callPolicies[kind];
+    const weekOf = week.byKind[kind] ?? null;
+    return {
+      id: kind, label: meta.label, does: meta.does, webSearch: meta.webSearch,
+      week: weekOf, byModelShare: byModelShareOf(weekOf),
+      primaryText: slotText(policy.primary, slotCtx),
+      fallbackText: policy.fallback == null ? null : slotText(policy.fallback, slotCtx),
+      source: policy.primary.source,
+      why: policy.primary.source === "recommended" ? recommendationFor(kind, policy.primary.provider)?.why ?? null : null,
+      alerts: alerts.filter((a) => a.kind === kind),
+    };
+  };
   const hasWork = deps.hasWork ?? ((id, policy, l) => JOB_REGISTRY[id].hasWork(webCtx(db, policy, l)));
   // 수확 커버리지 — 한 번에 네 잡(잡마다 집계 1~2개). 던지면 범위 줄만 비운다(backlog와 같은 격리 — 표는 산다).
   let coverage: Record<CoverageJob, Coverage> | null = null;
@@ -559,7 +662,8 @@ export async function loadJobsState(
     } catch (e) {
       console.error(`[jobs] 소요 계산(${id}) 실패 — 그 줄만 비운다`, e);
     }
-    jobs.push(pace == null ? row : { ...row, pace });
+    const withKinds: JobRowView = { ...row, kinds: (JOB_META[id].kinds ?? []).map(kindRowOf) };
+    jobs.push(pace == null ? withKinds : { ...withKinds, pace });
   }
 
   const daemon = await loadDaemonView(db, now, lockHeld);
@@ -578,5 +682,10 @@ export async function loadJobsState(
     today: { calls: await todayLlmCalls(db, now), cap: llm.dailyCap ?? null },
     jobs,
     recent,
+    kindsSince: week.since?.toISOString() ?? null,
+    alertsKinds: new Set(alerts.map((a) => a.kind)).size,
+    comparedAt: RECOMMENDATIONS.comparedAt,
+    modelListFetchedAt: cache?.fetchedAt ?? null,
+    defaults: defaultsOf(cache, claude),
   };
 }
