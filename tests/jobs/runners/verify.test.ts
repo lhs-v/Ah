@@ -8,10 +8,11 @@ import { describe, it, expect, beforeEach } from "vitest";
 import type { Db } from "@/db/client";
 import { createTestDb } from "../../helpers/db";
 import type { Verifier, VerifierDeps, VerifierFactory, VerifierSelection } from "@/verify/verifier";
+import type { CallKindId } from "@/jobs/call-kind-ids";
 import { LimitError } from "@/notes/llm-limit";
 import { createVerifyRunners } from "@/jobs/runners/verify";
 import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
-import { mkCtx, reply, scriptedLlm } from "./ctx-fixture";
+import { escalating, mkCtx, reply, scriptedLlm } from "./ctx-fixture";
 
 beforeEach(() => { clearUnitCooldowns(); });
 
@@ -39,6 +40,13 @@ type Stub = {
   escalateIf?: (raw: string) => boolean;
   /** apply가 받은 판정 기록. */
   applied?: string[];
+  /** 대상마다 호출 종류(verifier.kindOf) — 없으면 그 검증기 잡의 첫 종류. */
+  kindOf?: (target: string) => CallKindId;
+};
+
+/** 스텁 검증기 이름 → 기본 호출 종류(실 검증기 다섯의 첫 종류). */
+const DEFAULT_KIND: Record<string, CallKindId> = {
+  benchmark: "benchmark-verify", author: "author-identity", institution: "institution-promote", citation: "citation-verify", venue: "venue-place",
 };
 
 /** 실물 select 계약 동형: verify 버킷만 limit으로 자른다(auto는 무제한). noteAttempt는 기록만. */
@@ -48,7 +56,7 @@ function stub(spec: Stub): VerifierFactory {
     spec.depsSeen?.push(deps);
     return {
     name: spec.name,
-    allowedTools: ["WebSearch"],
+    kindOf: (target) => spec.kindOf?.(String(target)) ?? DEFAULT_KIND[spec.name],
     async select(_db, limit) {
       if (spec.failSelect) throw new Error("선별 폭발");
       return { ...spec.sel, verify: spec.sel.verify.slice(0, Math.max(0, limit)) };
@@ -92,7 +100,7 @@ describe("verify.<kind> — 선택·단위", () => {
     const factories = [stub({ name: "benchmark", sel: { autoApprove: ["b-auto"], autoReject: ["b-list"], verify: ["b1", "b2"] } })];
     const llm = scriptedLlm(reply("ok"));
     const r = await createVerifyRunners("benchmark", { factories }).runOne!(mkCtx(dummyDb, "verify.benchmark", { callLlm: llm.fn }));
-    expect(llm.calls).toEqual([{ prompt: "p-b1", allowedTools: ["WebSearch"] }]);
+    expect(llm.calls).toEqual([{ kind: "benchmark-verify", prompt: "p-b1", allowedTools: ["WebSearch"] }]);
     expect(r).toMatchObject({
       status: "ok", unitId: "benchmark/b1", provider: "claude", model: "sonnet",
       counters: { targetsV: 3, doneV: 3, vAutoApproved: 1, vListRejected: 1, vCreated: 1, failedV: 0, llmClaude: 1 },
@@ -237,29 +245,31 @@ describe("verify.<kind> — 옵셔널 훅·의존 닫기(구 V 큐 루프 테스
 
 // 어려우면 큰 모델로 다시(2026-11-26 — 사용자 "어려운 저자 검증이나 어려운 task가 있을 거고 … 줄일 수 있으면 줄이는 것이 좋지" → "추천대로 해주고").
 describe("verify.<kind> — 어려우면 큰 모델로 다시", () => {
-  const strongPolicy = (job: "verify.author" | "verify.venue") => mkCtx(dummyDb, job).policy;
   it("애매한 답(검증기 escalate) + 다시 물을 칸 → 같은 프롬프트를 큰 모델로 한 번 더 · 그 답을 적용 · llmEscalated 1", async () => {
     const applied: string[] = [];
     const factories = [stub({ name: "author", sel: { autoApprove: [], autoReject: [], verify: ["a1"] }, escalateIf: (r) => r === "애매", applied })];
     const llm = scriptedLlm(reply("애매", { provider: "codex", model: "gpt-6.2-sol" }), reply("같은 사람", { provider: "codex", model: "gpt-6.2-astra" }));
-    const ctx = mkCtx(dummyDb, "verify.author", { callLlm: llm.fn, policy: { ...strongPolicy("verify.author"), escalation: { model: null, effort: null } } });
+    const ctx = mkCtx(dummyDb, "verify.author", { callLlm: llm.fn, callPolicies: escalating("author-identity") });
     const r = await createVerifyRunners("author", { factories }).runOne!(ctx);
-    expect(llm.calls).toEqual([{ prompt: "p-a1", allowedTools: ["WebSearch"] }, { prompt: "p-a1", allowedTools: ["WebSearch"], strong: true }]);
+    expect(llm.calls).toEqual([
+      { kind: "author-identity", prompt: "p-a1", allowedTools: ["WebSearch"] },
+      { kind: "author-identity", prompt: "p-a1", allowedTools: ["WebSearch"], strong: true },
+    ]);
     expect(applied).toEqual(["같은 사람"]);
     expect(r).toMatchObject({ status: "ok", counters: { llmCodex: 2, llmEscalated: 1 }, model: "gpt-6.2-astra" });
     expect(ctx.logs.some((l) => l.startsWith("큰 모델로 다시 author/a1"))).toBe(true);
   });
   it("못 읽은 답 + 다시 물을 칸 → 큰 모델로 · 읽히면 적용하고 파싱 실패로 세지 않는다 · 큰 모델도 못 읽으면 종전처럼 파싱 실패", async () => {
-    const esc = { ...strongPolicy("verify.venue"), escalation: { model: null, effort: null } };
+    const esc = escalating("venue-place");
     const applied: string[] = [];
     const okRunners = createVerifyRunners("venue", { factories: [stub({ name: "venue", sel: { autoApprove: [], autoReject: [], verify: ["v1"] }, unparsedIf: (r) => r === "??", applied })] });
-    const ok = await okRunners.runOne!(mkCtx(dummyDb, "verify.venue", { callLlm: scriptedLlm(reply("??"), reply("확정")).fn, policy: esc }));
+    const ok = await okRunners.runOne!(mkCtx(dummyDb, "verify.venue", { callLlm: scriptedLlm(reply("??"), reply("확정")).fn, callPolicies: esc }));
     expect(applied).toEqual(["확정"]);
     expect(ok.counters).toMatchObject({ vUnparsed: 0, llmEscalated: 1 });
     const attempts: string[] = [];
     const badRunners = createVerifyRunners("venue", { factories: [stub({ name: "venue", sel: { autoApprove: [], autoReject: [], verify: ["v2"] }, unparsedIf: (r) => r === "??", attempts })] });
     const twice = scriptedLlm(reply("??"));
-    const bad = await badRunners.runOne!(mkCtx(dummyDb, "verify.venue", { callLlm: twice.fn, policy: esc }));
+    const bad = await badRunners.runOne!(mkCtx(dummyDb, "verify.venue", { callLlm: twice.fn, callPolicies: esc }));
     expect(twice.calls.map((c) => c.strong ?? false)).toEqual([false, true]);
     expect(bad).toMatchObject({ status: "ok", counters: { vUnparsed: 1, llmEscalated: 1 } });
     expect(attempts).toEqual(["v2:unparsed"]);
@@ -272,5 +282,46 @@ describe("verify.<kind> — 어려우면 큰 모델로 다시", () => {
     expect(llm.calls).toHaveLength(1);
     expect(applied).toEqual(["애매"]);
     expect(r.counters).not.toHaveProperty("llmEscalated");
+  });
+  it("다시 묻기는 그 대상의 호출 종류가 정한다 — 같은 저자 잡이어도 신원 종류에만 켜져 있으면 지금 소속 회차는 한 번만", async () => {
+    const kindOf = (t: string): CallKindId => (t === "a-aff" ? "author-affiliation" : "author-identity");
+    const unparsedIf = (r: string) => r === "??";
+    const sel = (t: string) => ({ autoApprove: [], autoReject: [], verify: [t] });
+    const identity = scriptedLlm(reply("??"), reply("확정"));
+    const ok = await createVerifyRunners("author", { factories: [stub({ name: "author", sel: sel("a-id"), kindOf, unparsedIf })] })
+      .runOne!(mkCtx(dummyDb, "verify.author", { callLlm: identity.fn, callPolicies: escalating("author-identity") }));
+    expect(identity.calls.map((c) => c.strong ?? false)).toEqual([false, true]);
+    expect(ok.counters).toMatchObject({ vUnparsed: 0, llmEscalated: 1 });
+
+    const affiliation = scriptedLlm(reply("??"), reply("확정"));
+    const bad = await createVerifyRunners("author", { factories: [stub({ name: "author", sel: sel("a-aff"), kindOf, unparsedIf })] })
+      .runOne!(mkCtx(dummyDb, "verify.author", { callLlm: affiliation.fn, callPolicies: escalating("author-identity") }));
+    expect(affiliation.calls.map((c) => c.strong ?? false)).toEqual([false]); // 지금 소속 종류는 다시 물을 칸이 꺼져 있다
+    expect(bad.counters).toMatchObject({ vUnparsed: 1 });
+    expect(bad.counters).not.toHaveProperty("llmEscalated");
+  });
+});
+
+// 호출 종류와 도구는 대상이 정한다(R4) — 검증기는 도구를 선언하지 않고 kindOf(대상)만 말한다. 도구는 그 종류 선언(allowedToolsFor)이 가진다.
+describe("verify.<kind> — 호출 종류와 도구는 대상의 종류에서", () => {
+  it("한 잡의 대상마다 종류가 다르면 호출도 그 종류로 간다 — 저자 신원은 웹 검색, 인용 쌍 판정은 도구 없음", async () => {
+    const author = scriptedLlm(reply("ok"));
+    await createVerifyRunners("author", { factories: [stub({ name: "author", sel: { autoApprove: [], autoReject: [], verify: ["a-aff"] }, kindOf: () => "author-affiliation" })] })
+      .runOne!(mkCtx(dummyDb, "verify.author", { callLlm: author.fn }));
+    expect(author.calls).toEqual([{ kind: "author-affiliation", prompt: "p-a-aff", allowedTools: ["WebSearch"] }]);
+
+    const citation = scriptedLlm(reply("ok"));
+    await createVerifyRunners("citation", { factories: [stub({ name: "citation", sel: { autoApprove: [], autoReject: [], verify: ["c1"] } })] })
+      .runOne!(mkCtx(dummyDb, "verify.citation", { callLlm: citation.fn }));
+    expect(citation.calls).toEqual([{ kind: "citation-verify", prompt: "p-c1", allowedTools: undefined }]);
+  });
+
+  it("kindOf가 던지면 그 단위만 실패한다(로그 훅과 같은 무던짐 계약의 격리) — 호출은 나가지 않는다", async () => {
+    const llm = scriptedLlm(reply("ok"));
+    const ctx = mkCtx(dummyDb, "verify.author", { callLlm: llm.fn });
+    const r = await createVerifyRunners("author", { factories: [stub({ name: "author", sel: { autoApprove: [], autoReject: [], verify: ["a1"] }, kindOf: () => { throw new Error("종류 훅 폭발"); } })] }).runOne!(ctx);
+    expect(r).toMatchObject({ status: "failed", unitId: "author/a1" });
+    expect(r.error).toContain("종류 훅 폭발");
+    expect(llm.calls).toHaveLength(0);
   });
 });

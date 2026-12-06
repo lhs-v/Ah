@@ -1,6 +1,6 @@
 /**
  * 인용 검증기 조립(팩토리 — 2026-10-04 인박스 스펙 §7). 기관 factory.ts 관례: 묶음의 쌍 대조 키 목록을 클로저로 닫아 계약 시그니처 parse(raw)로
- * 어댑트한다. 외부 의존 없음(도구 없음 — allowedTools undefined: 재료가 서재에 다 있다). 계약 적합 핀은 verifier.ts VERIFIER_FACTORIES 등록.
+ * 어댑트한다. 외부 의존 없음(도구 없음 — 호출 종류 citation-verify의 도구 선언: 재료가 서재에 다 있다). 계약 적합 핀은 verifier.ts VERIFIER_FACTORIES 등록.
  * resultLogParts: `확인 n·아님 n·못 정함 n·못 읽음 n`을 **항상** 찍고(묶음 결과의 전부), `건너뜀`(사람이 먼저)·`발췌 바뀜`·`폐기`(파서가
  * 버린 항목)는 >0일 때만.
  */
@@ -10,11 +10,11 @@ import { pairCheckKeyOf, selectCitationTargets, type CitationTarget } from "./se
 import { buildCitationPrompt } from "./prompt";
 import { parseCitationVerdict, type CitationVerdict } from "./parse";
 import { applyCitationVerdict, noteCitationAttempt, type CitationApplyResult } from "./apply";
-import { allowedToolsFor } from "@/jobs/call-kinds";
+import type { CallKindId } from "@/jobs/call-kind-ids";
 
 export type CitationVerifier = {
   name: string;
-  allowedTools: readonly string[] | undefined;
+  kindOf(target: CitationTarget): CallKindId;
   select(db: Db, limit: number): Promise<VerifierSelection<CitationTarget>>;
   buildPrompt(db: Db, target: CitationTarget): Promise<string>;
   parse(raw: string): CitationVerdict | null;
@@ -33,7 +33,7 @@ export function createCitationVerifier(_deps: VerifierDeps): CitationVerifier {
   let keys: string[] | null = null;
   return {
     name: "citation",
-    allowedTools: allowedToolsFor("citation-verify"), // undefined = 도구 없음 — 종류 선언이 가진다(call-kinds.ts)
+    kindOf: () => "citation-verify", // 종류 하나 — 도구 없음(재료가 서재에 다 있다)은 종류 선언이 가진다(call-kinds.ts)
     select: (db, limit) => selectCitationTargets(db, limit),
     async buildPrompt(db, target) {
       // 쌍 번호는 묶음 안 자리(P1..Pn) — 프롬프트가 빠뜨린 쌍이 있어도 번호·대조 키는 같다

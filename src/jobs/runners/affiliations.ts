@@ -87,6 +87,8 @@ import { limitReason, replyLabel, trackLlm } from "./common";
 import type { JobRunners, LlmReply, RoundResult } from "./types";
 
 const JOB = "affiliations" as const;
+/** 이 잡의 호출 종류(call-kinds.ts) — 논문마다 첫 쪽 글에서 저자별 소속을 읽는 호출 하나. 웹 검색 없음. */
+const CALL_KIND = "first-page" as const;
 
 /** 회차 안에서 호출 실패가 이만큼 이어지면 남은 논문을 다음 회차로 넘긴다. 2인 이유: 한 번은 그 논문의 문제(시간 초과)일 수 있고, 두 논문이
  *  잇달아 죽으면 공급자 쪽 고장으로 본다. 데몬의 회로 차단(loop.ts PROVIDER_FAIL_STREAK)은 회차 하나를 걸음 하나로 세서 회차 안을 못 본다. */
@@ -261,7 +263,7 @@ export function createAffiliationsRunners(deps: AffiliationsRunnerDeps = REAL_DE
         let reply: LlmReply;
         try {
           // 도구 없음(allowedTools undefined — 플래그 자체가 안 붙는다)
-          reply = strong ? await llm.callStrong(prompt) : await llm.call(prompt);
+          reply = strong ? await llm.callStrong(CALL_KIND, prompt) : await llm.call(CALL_KIND, prompt);
         } catch (e) {
           const limit = asLimitError(e);
           if (limit) return { kind: "limit", limit };
@@ -295,7 +297,7 @@ export function createAffiliationsRunners(deps: AffiliationsRunnerDeps = REAL_DE
         // 어려우면 큰 모델로 다시(2026-11-26 — reports/llm-policy 시험: 빠른 모델이 첫 쪽의 연구소 표기를 "소속 없음"으로 읽었다) — 못 읽은 답·
         // "첫 쪽에 소속 없음"이면 같은 프롬프트를 큰 모델로 한 번 더. 큰 모델의 답을 못 읽으면 앞 답을 쓴다. 큰 모델 호출이 실패하면 호출 실패와
         // 같다(앞 답도 쓰지 않는다 — "소속 없음" 읽기는 다시 묻지 않으니, 쓰면 큰 모델이 볼 기회가 사라진다).
-        if (llm.canEscalate() && (!parsed.ok || !parsed.value.hasInfo)) {
+        if (llm.canEscalate(CALL_KIND) && (!parsed.ok || !parsed.value.hasInfo)) {
           ctx.log(`큰 모델로 다시 ${refOf(t)} — ${parsed.ok ? "첫 쪽에 소속 없음" : "못 읽은 답"}`);
           const second = await ask(t, prompt, true);
           if (second.kind !== "reply") return second;

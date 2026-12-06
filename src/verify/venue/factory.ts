@@ -1,7 +1,7 @@
 /**
  * 출처 검증기 조립(팩토리 — 2026-10-04 인박스 스펙 §7 verify.venue). 벤치마크 factory.ts 관례: buildPrompt가 프롬프트에 실은 기존
  * 출처 id(slug) 목록을 클로저로 기억해 parse가 화이트리스트로 쓰고(어휘 드리프트 방지), 외부 의존(httpCheck — 근거 URL 실측)도
- * 여기서 닫는다. 도구 = 웹 검색(allowedTools ["WebSearch"] — 게재처는 서재 밖의 사실이다). 계약 적합 핀은 verifier.ts VERIFIER_FACTORIES 등록.
+ * 여기서 닫는다. 도구 = 웹 검색(게재처는 서재 밖의 사실이다 — 호출 종류 venue-place·venue-year의 도구 선언이 가진다). 계약 적합 핀은 verifier.ts VERIFIER_FACTORIES 등록.
  * resultLogParts: 붙인 출처(약칭 연도 비고) · "실린 해만"(실린 해 물음에서 해만 채움) · "새 출처" · 강등 사유 · 답을 미룬 까닭(근거 URL 재시도) — 있을 때만.
  */
 import type { Db } from "@/db/client";
@@ -10,11 +10,11 @@ import { selectVenueTargets, type VenueTarget } from "./select";
 import { buildVenuePrompt } from "./prompt";
 import { parseVenueVerdict, type VenueVerdict } from "./parse";
 import { applyVenueVerdict, noteVenueAttempt, type VenueApplyDeps, type VenueApplyResult } from "./apply";
-import { allowedToolsFor } from "@/jobs/call-kinds";
+import type { CallKindId } from "@/jobs/call-kind-ids";
 
 export type VenueVerifier = {
   name: string;
-  allowedTools: readonly string[] | undefined;
+  kindOf(target: VenueTarget): CallKindId;
   select(db: Db, limit: number): Promise<VerifierSelection<VenueTarget>>;
   buildPrompt(db: Db, target: VenueTarget): Promise<string>;
   parse(raw: string): VenueVerdict | null;
@@ -34,7 +34,8 @@ export function createVenueVerifier(deps: VenueApplyDeps): VenueVerifier {
   let venueIds: string[] | null = null;
   return {
     name: "venue",
-    allowedTools: allowedToolsFor("venue-place"), // 게재처 확인은 웹의 사실 — 실린 곳·실린 해 둘 다 같은 정책, 종류 선언이 가진다(call-kinds.ts)
+    // 실린 해만 묻는 논문(출처는 이미 이어졌다)은 따로 — 모델·폴백은 종류마다 정한다. 도구(게재처 확인은 웹의 사실 — 둘 다 웹 검색)는 종류 선언이 가진다(call-kinds.ts).
+    kindOf: (target) => (target.section === "yearless" ? "venue-year" : "venue-place"),
     select: (db, limit) => selectVenueTargets(db, limit),
     async buildPrompt(db, target) {
       const built = await buildVenuePrompt(db, target);

@@ -14,7 +14,7 @@ import { CODEX_DEFAULT_MODEL } from "@/db/schema";
 import { CLI_DEFAULT } from "@/notes/claude-args";
 import { providerLabel } from "@/notes/llm-provider";
 import type { LimitError } from "@/notes/llm-limit";
-import type { EffectiveJobPolicy } from "@/jobs/policy";
+import type { CallKindId } from "@/jobs/call-kind-ids";
 import type { JobCtx, LlmReply, UnitResult } from "./types";
 
 /** llmEscalated = 큰 모델로 다시 물은 수(callStrong — 2026-11-26). llmClaude+llmCodex의 부분집합(폴백처럼)이고, 0이면 싣지 않는다(요약 칸은 0을 안 싣는다 —
@@ -38,25 +38,27 @@ export function replyEffort(r: LlmReply): string {
   return r.effort ?? CLI_DEFAULT;
 }
 
+/** 호출 추적 — 호출마다 **무엇을 묻나(호출 종류)**를 첫 인자로 받는다. 어느 공급자·모델·폴백으로 갈지는 종류의 정책이 정하고(callLlm = kind-caller.ts createKindCallLlm),
+ *  호출 수는 종류를 가리지 않고 한 집계(공급자별 llmClaude·llmCodex·llmFallbacks)에 합한다. */
 export type LlmTracker = {
-  call(prompt: string, allowedTools?: readonly string[]): Promise<LlmReply>;
-  /** 어려우면 큰 모델로 다시(2026-11-26) — 같은 프롬프트를 정책의 다시 물을 칸(escalation — 주 공급자의 전역 칸)으로. 조건(애매·없음·못 읽음)은
-   *  잡마다 파서 옆에 두고, canEscalate가 false면 부르지 않는다. 센 수는 counters의 llmEscalated. */
-  callStrong(prompt: string, allowedTools?: readonly string[]): Promise<LlmReply>;
-  /** 다시 물을 큰 모델이 따로 있나(정책 escalation). 정책을 모르는 호출부(옛 테스트 등)는 false. */
-  canEscalate(): boolean;
-  text(prompt: string, allowedTools?: readonly string[]): Promise<string>;
+  call(kind: CallKindId, prompt: string, allowedTools?: readonly string[]): Promise<LlmReply>;
+  /** 어려우면 큰 모델로 다시(2026-11-26) — 같은 프롬프트를 그 종류의 정책의 다시 물을 칸(escalation — 주 공급자의 전역 칸)으로. 조건(애매·없음·못 읽음)은
+   *  잡마다 파서 옆에 두고, canEscalate(kind)가 false면 부르지 않는다. 센 수는 counters의 llmEscalated. */
+  callStrong(kind: CallKindId, prompt: string, allowedTools?: readonly string[]): Promise<LlmReply>;
+  /** 그 종류에 다시 물을 큰 모델이 따로 있나(JobCtx.callPolicies[kind].escalation). 종류마다 따로다 — 정리 노트 잡이 이어 붙이는 연결 제안은 연결 제안 종류의 칸을 본다. */
+  canEscalate(kind: CallKindId): boolean;
+  text(kind: CallKindId, prompt: string, allowedTools?: readonly string[]): Promise<string>;
   counters(): LlmCounters;
   /** 마지막으로 답한 공급자·모델 — 호출 전이면 빈 객체(지어내지 않는다). */
   stamp(): { provider?: string; model?: string };
 };
 
-export function trackLlm(ctx: Pick<JobCtx, "callLlm"> & { policy?: Pick<EffectiveJobPolicy, "escalation"> }): LlmTracker {
+export function trackLlm(ctx: Pick<JobCtx, "callLlm" | "callPolicies">): LlmTracker {
   const counts = { llmClaude: 0, llmCodex: 0, llmFallbacks: 0 };
   let escalated = 0;
   let last: LlmReply | null = null;
-  const call = async (prompt: string, allowedTools?: readonly string[], strong = false): Promise<LlmReply> => {
-    const r = await ctx.callLlm(prompt, strong ? { allowedTools, strong: true } : { allowedTools });
+  const call = async (kind: CallKindId, prompt: string, allowedTools?: readonly string[], strong = false): Promise<LlmReply> => {
+    const r = await ctx.callLlm(kind, prompt, strong ? { allowedTools, strong: true } : { allowedTools });
     last = r;
     if (r.provider === "claude") counts.llmClaude++; else counts.llmCodex++;
     if (r.fellBack) counts.llmFallbacks++;
@@ -64,10 +66,10 @@ export function trackLlm(ctx: Pick<JobCtx, "callLlm"> & { policy?: Pick<Effectiv
     return r;
   };
   return {
-    call: (prompt, allowedTools) => call(prompt, allowedTools),
-    callStrong: (prompt, allowedTools) => call(prompt, allowedTools, true),
-    canEscalate: () => ctx.policy?.escalation != null,
-    text: async (prompt, allowedTools) => (await call(prompt, allowedTools)).text,
+    call: (kind, prompt, allowedTools) => call(kind, prompt, allowedTools),
+    callStrong: (kind, prompt, allowedTools) => call(kind, prompt, allowedTools, true),
+    canEscalate: (kind) => ctx.callPolicies[kind].escalation != null,
+    text: async (kind, prompt, allowedTools) => (await call(kind, prompt, allowedTools)).text,
     counters: () => ({ ...counts, ...(escalated > 0 ? { llmEscalated: escalated } : {}) }),
     stamp: () => {
       const l = last;

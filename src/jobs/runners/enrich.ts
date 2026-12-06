@@ -20,6 +20,8 @@ import { trackLlm, blockedUnit, emptyUnit } from "./common";
 import type { JobRunners } from "./types";
 
 const JOB = "enrich" as const;
+/** 이 잡의 호출 종류 — 개념·태스크·벤치마크 어느 종(target.kind)이든 하나다(call-kinds.ts). 도구는 종 단위로 run-enrich.ts enrichAllowedTools가 정한다(벤치마크만 웹 검색 — 종류 값으로는 못 가린다). */
+const CALL_KIND = "concept-sections" as const;
 
 /** hasWork가 셀 때 쓰는 "전부" — rankEnrichTargets는 두 큐가 빌 때 멈추므로 상한이 곧 전량이다. */
 const COUNT_ALL = Number.MAX_SAFE_INTEGER;
@@ -44,8 +46,8 @@ export const enrichRunners: JobRunners = {
     const llm = trackLlm(ctx);
     try {
       const r = await runEnrich(ctx.db, target, {
-        callLlm: (prompt, allowedTools) => llm.text(prompt, allowedTools),
-        ...(llm.canEscalate() ? { callStrong: async (prompt: string, allowedTools?: readonly string[]) => (await llm.callStrong(prompt, allowedTools)).text } : {}),
+        callLlm: (prompt, allowedTools) => llm.text(CALL_KIND, prompt, allowedTools),
+        ...(llm.canEscalate(CALL_KIND) ? { callStrong: async (prompt: string, allowedTools?: readonly string[]) => (await llm.callStrong(CALL_KIND, prompt, allowedTools)).text } : {}),
         log: ctx.log,
       });
       if (r.unanswered.length > 0) {

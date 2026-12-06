@@ -161,9 +161,9 @@ export function benchmarkNeedsLinkSearch(
 export const BENCH_HF_RECHECK_DAYS = 180;
 
 export type EnrichDeps = {
-  /** `claude -p` 호출. 러너가 모델·effort를 이미 닫아 넘긴다(여기는 프롬프트만 안다).
+  /** `claude -p` 호출. 러너가 호출 종류(절 보강 — "concept-sections")·모델·effort를 이미 닫아 넘긴다(여기는 프롬프트만 안다).
    *  `allowedTools`(Task 5)는 runEnrich가 `enrichAllowedTools`로 판단해 넘긴다 — undefined면 도구 플래그
-   *  없음(기존 호출과 동일). 러너 람다는 이 값을 callProvider(공급자 모듈 경유) 셋째 인자로 통과시키기만 한다. */
+   *  없음(기존 호출과 동일). 러너 람다는 이 값을 호출기(trackLlm — 종류를 붙여 callLlm으로)에 그대로 통과시키기만 한다. */
   // 잡 러너(src/jobs/runners/enrich.ts)의 CallLlm은 비동기다(LlmReply) — 동기 stub(기존 테스트)도 await로 그대로 산다.
   callLlm: (prompt: string, allowedTools?: readonly string[]) => string | Promise<string>;
   /** 어려우면 큰 모델로 다시(2026-11-26) — 잡 정책에 다시 물을 칸이 있을 때만 러너가 넘긴다(trackLlm callStrong). 못 읽은 답·한국어가 아닌

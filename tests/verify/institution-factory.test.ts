@@ -11,7 +11,8 @@ import type { CallLlm } from "@/jobs/runners/types";
 import { mkCtx, reply, scriptedLlm } from "../jobs/runners/ctx-fixture";
 import { VERIFIER_FACTORIES, type VerifierDeps } from "@/verify/verifier";
 import { createInstitutionVerifier } from "@/verify/institution/factory";
-import { selectInstitutionTargets } from "@/verify/institution/select";
+import { selectInstitutionTargets, type InstitutionTarget } from "@/verify/institution/select";
+import { allowedToolsFor } from "@/jobs/call-kinds";
 import { seedLibraryInstitution, seedPendingRaw } from "./institution-fixture";
 
 let db: TestDb;
@@ -23,16 +24,24 @@ const promoteJson = (raw: string) => JSON.stringify({ decisions: [{ raw, action:
 const profileJson = JSON.stringify({ sections: { definition: { text: "소개(출처: 홈페이지)", reason: "첫 프로필" } }, links: [] });
 
 describe("createInstitutionVerifier", () => {
-  it("등록: VERIFIER_FACTORIES = [benchmark, author, institution, citation, venue] · name/allowedTools/targetLabel/cardCount/targetNote", async () => {
+  it("등록: VERIFIER_FACTORIES = [benchmark, author, institution, citation, venue] · name/kindOf(도구)/targetLabel/cardCount/targetNote", async () => {
     expect(VERIFIER_FACTORIES.map((f) => f(deps).name)).toEqual(["benchmark", "author", "institution", "citation", "venue"]);
     const v = createInstitutionVerifier(deps);
-    expect(v.allowedTools).toEqual(["WebSearch"]);
     await seedPendingRaw(db, "Google Brain"); await seedPendingRaw(db, "Meta");
     await seedLibraryInstitution(db, "google", { papers: 4 });
     const [batch, prof] = (await selectInstitutionTargets(db, 5)).verify;
+    for (const t of [batch, prof]) expect(allowedToolsFor(v.kindOf(t))).toEqual(["WebSearch"]); // 도구 정책은 그 대상의 호출 종류가 가진다
     expect(v.targetLabel(batch)).toMatch(/^promote-[0-9a-f]{8}$/); expect(v.cardCount(batch)).toBe(2); expect(v.targetNote?.(batch)).toBe("promote · 표기 2건");
     expect(v.targetLabel(prof)).toBe("google"); expect(v.cardCount(prof)).toBe(4); expect(v.targetNote?.(prof)).toBe("initial · 서재 4편");
     expect(v.parse(profileJson)).toBeNull(); // buildPrompt 선행 없이는 mode를 몰라 null
+  });
+  it("kindOf — 소속 표기 묶음(promote)은 소속 표기를 기관으로 묶기 · 프로필 회차(첫 검증·갱신)는 기관 프로필 쓰기", () => {
+    const v = createInstitutionVerifier(deps);
+    const promote: InstitutionTarget = { mode: "promote", batchId: "promote-0", raws: ["Google Brain"] };
+    const profile = (mode: "initial" | "refresh"): InstitutionTarget => ({ mode, institutionId: "i", slug: "google", libraryPaperCount: 1 });
+    expect(v.kindOf(promote)).toBe("institution-promote");
+    expect(v.kindOf(profile("initial"))).toBe("institution-profile");
+    expect(v.kindOf(profile("refresh"))).toBe("institution-profile");
   });
   it("🔴 noteAttempt 경로 1: 파싱 실패 ×3 → 묶음 raw 전부 attempts 3 → 4회차 select 제외 · vUnparsed 집계", async () => {
     await seedPendingRaw(db, "A"); await seedPendingRaw(db, "B");
@@ -70,9 +79,11 @@ describe("createInstitutionVerifier", () => {
   it("정상 경로: 승격 묶음이 먼저 → vPromoted 1 · 결과 로그 '승격(promote-…)'·'기존 1'", async () => {
     await seedLibraryInstitution(db, "google", { papers: 3 });
     await seedPendingRaw(db, "Google Brain");
-    const llm: CallLlm = async (p) => reply(p.includes('"decisions"') ? promoteJson("Google Brain") : profileJson);
+    const kinds: string[] = [];
+    const llm: CallLlm = async (kind, p) => { kinds.push(kind); return reply(p.includes('"decisions"') ? promoteJson("Google Brain") : profileJson); };
     const ctx = mkCtx(db, "verify.institution", { callLlm: llm });
     const u = await instRunner().runOne!(ctx);
+    expect(kinds).toEqual(["institution-promote"]); // 승격 묶음 = 소속 표기를 기관으로 묶기(같은 잡의 프로필 회차와 다른 종류)
     expect(u).toMatchObject({ status: "ok", counters: { targetsV: 1, doneV: 1, vPromoted: 1, failedV: 0, vUnparsed: 0 } });
     expect(u.unitId).toMatch(/^institution\/promote-[0-9a-f]{8}$/);
     expect(ctx.logs.some((l) => /완료\(Pass V\) institution\/promote-[0-9a-f]{8} → 승격\(promote-[0-9a-f]{8}\) — 카드 1장·기존 1·신규 0·기관 아님 0$/.test(l))).toBe(true);
@@ -87,8 +98,10 @@ describe("createInstitutionVerifier", () => {
   it("정상 경로: 프로필 → vProfiled 1 · 결과 로그 'initial'", async () => {
     // 승격 apply는 끝에 paper_institutions를 원천 층에서 재구축하므로(fixture 도크) 직접 심은 서재 편수와 같은 판에 두지 않는다.
     await seedLibraryInstitution(db, "google", { papers: 3 });
-    const ctx = mkCtx(db, "verify.institution", { callLlm: scriptedLlm(reply(profileJson)).fn });
+    const llm = scriptedLlm(reply(profileJson));
+    const ctx = mkCtx(db, "verify.institution", { callLlm: llm.fn });
     const u = await instRunner().runOne!(ctx);
+    expect(llm.kindsCalled).toEqual(["institution-profile"]);
     expect(u).toMatchObject({ status: "ok", unitId: "institution/google", counters: { targetsV: 1, doneV: 1, vProfiled: 1, failedV: 0, vUnparsed: 0 } });
     expect(ctx.logs.some((l) => l.includes("완료(Pass V) institution/google → 프로필(google) — 카드 3장·initial"))).toBe(true);
   });

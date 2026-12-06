@@ -16,6 +16,7 @@ import { VERIFIER_FACTORIES } from "@/verify/verifier";
 import type { NoteRunSummary } from "@/ops/job-runs";
 import { createVerifyRunners } from "@/jobs/runners/verify";
 import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
+import { allowedToolsFor } from "@/jobs/call-kinds";
 import { mkCtx, reply, scriptedLlm } from "../jobs/runners/ctx-fixture";
 
 let db: TestDb;
@@ -134,18 +135,20 @@ describe("verify.benchmark 잡 러너 — 실 검증기 배선(순서·순차·�
     expect(await r.hasWork(mkCtx(db, "verify.benchmark"))).toBe(0);
   });
 
-  it("callLlm 도구 인자: 검증 호출은 검증기 선언(WebSearch)이 그대로 흐른다", async () => {
-    // V 갈래의 도구 의사는 검증기 선언(createBenchmarkVerifier의 allowedTools)이 원천이고 러너는
-    // 그 값을 그대로 통과시킨다(enrichAllowedTools 관례 — 람다는 통과뿐).
+  it("callLlm 종류와 도구 인자: 검증 호출은 그 대상의 호출 종류(새 벤치마크 확인)로 가고 도구는 그 종류가 정한다(WebSearch)", async () => {
+    // V 갈래의 도구 의사는 호출 종류 선언(call-kinds.ts allowedToolsFor)이 원천이고, 러너는 verifier.kindOf(대상)의 값을 그대로 통과시킨다.
     const p1 = await seedPaper();
     await seedCard("solo-bench", { paperId: p1 });
 
+    const [target] = (await selectBenchmarkTargets(db, 5)).verify; // 단위가 카드를 승인하기 전에 — 승인되면 선별에서 빠진다
     const llm = scriptedLlm(reply(publicJson({ slug: "solo-bench" })));
     await runners().runOne!(mkCtx(db, "verify.benchmark", { callLlm: llm.fn }));
 
     expect(llm.calls).toHaveLength(1);
     expect(llm.calls[0].allowedTools).toEqual(["WebSearch"]);
-    expect(createBenchmarkVerifier({ httpCheck: httpOk }).allowedTools).toEqual(["WebSearch"]);
+    expect(llm.kindsCalled).toEqual(["benchmark-verify"]);
+    expect(createBenchmarkVerifier({ httpCheck: httpOk }).kindOf(target)).toBe("benchmark-verify");
+    expect(allowedToolsFor("benchmark-verify")).toEqual(["WebSearch"]);
   });
 
   it("파싱 실패는 카드 pending 유지 + vUnparsed 집계 — 억제가 풀리면 재선정", async () => {

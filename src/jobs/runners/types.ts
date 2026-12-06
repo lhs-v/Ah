@@ -16,13 +16,14 @@
  */
 import type { Db } from "@/db/client";
 import type { JobRunStatus, LlmProvider } from "@/db/schema";
+import type { CallKindId } from "@/jobs/call-kind-ids";
 import type { JobId } from "@/jobs/ids";
 import type { JobMeta } from "@/jobs/registry-meta";
-import type { EffectiveJobPolicy, LlmPolicy } from "@/jobs/policy";
+import type { EffectiveCallPolicy, EffectiveJobPolicy, LlmPolicy } from "@/jobs/policy";
 
 /** LLM 호출 1회의 결과 — **실제로 답한** 공급자·모델·effort(폴백이면 보조 쪽 값).
- *  실전 생산자는 jobs/llm-call.ts의 `createLlmCaller(deps).forPolicy(policy)`가 돌려주는 CallLlm이다(폴백 칸은
- *  유효 정책이 이미 싣고 있어 인자는 정책 하나 — 데몬이 라우팅·폴백 닫기(loop.ts routedPolicy)까지 마친 것).
+ *  실전 생산자는 jobs/llm-call.ts의 `createLlmCaller(deps).forPolicy(policy)`가 돌려주는 PolicyCall이다(폴백 칸은
+ *  유효 정책이 이미 싣고 있어 인자는 정책 하나 — 데몬이 정지 라우팅·폴백 닫기(loop.ts routedCallPolicy)까지 마친 것).
  *  model·effort null = 각 CLI 기본(플래그 미전달) — 라벨은 common.ts replyLabel이 센티널로 채운다. */
 export type LlmReply = {
   text: string;
@@ -32,11 +33,18 @@ export type LlmReply = {
   fellBack: boolean;
 };
 
-/** 정책 공급자·모델·effort·폴백을 이미 닫은 호출. allowedTools는 검증기·enrich의 도구 선언이 그대로 흐른다
- *  (undefined = 도구 플래그 없음). readonly인 이유: 선언처(Verifier.allowedTools·ENRICH_ALLOWED_TOOLS)가
- *  readonly 배열이고, 공급자 조립(ProviderOpts.allowedTools)도 readonly를 받는다. */
-/** strong = 어려우면 큰 모델로 다시(2026-11-26) — 정책의 다시 물을 칸(escalation)으로 부른다(없으면 잡의 칸 그대로 — llm-call forPolicy). */
-export type CallLlm = (prompt: string, opts: { allowedTools?: readonly string[]; strong?: boolean }) => Promise<LlmReply>;
+/** 호출 한 번의 옵션. allowedTools는 호출하는 쪽의 도구 선언이 그대로 흐른다(undefined = 도구 플래그 없음 — 검증 호출은 종류 선언 call-kinds.ts allowedToolsFor ·
+ *  절 보강은 run-enrich.ts enrichAllowedTools). readonly인 이유: 선언처가 readonly 배열이고, 공급자 조립(ProviderOpts.allowedTools)도 readonly를 받는다.
+ *  strong = 어려우면 큰 모델로 다시(2026-11-26) — 정책의 다시 물을 칸(escalation)으로 부른다(없으면 정책의 칸 그대로 — llm-call forPolicy). */
+export type CallOpts = { allowedTools?: readonly string[]; strong?: boolean };
+
+/** 정책 하나(공급자·모델·effort·폴백·다시 물을 칸)를 이미 닫은 호출 — **종류를 모른다.** createLlmCaller(...).forPolicy(policy)가 돌려준다. 잡이 아닌 호출
+ *  (웹 논문 질문·구절 해설 — src/qa/llm.ts, 호출 종류 열네 개에 들지 않는다 — 설계 §3)는 전역 정책 하나로 이것을 직접 부르고, 잡은 종류마다 이것으로 잇는다(CallLlm). */
+export type PolicyCall = (prompt: string, opts: CallOpts) => Promise<LlmReply>;
+
+/** 호출 종류(호출 종류 설계 §3 — 잡 아래 한 단계, 무엇을 묻나)를 받아 그 종류의 유효 정책으로 가는 호출 — JobCtx.callLlm 자리. 데몬이 한 걸음마다
+ *  kind-caller.ts createKindCallLlm으로 만든다(종류 칸 → 집 잡 칸 → 추천표 → 전역 칸으로 푼 정책에 정지를 건 값). */
+export type CallLlm = (kind: CallKindId, prompt: string, opts: CallOpts) => Promise<LlmReply>;
 
 export type JobCtx = {
   db: Db;
@@ -45,6 +53,10 @@ export type JobCtx = {
   policy: EffectiveJobPolicy;
   llm: LlmPolicy;
   callLlm: CallLlm;
+  /** 종류마다 정지를 건 유효 호출 정책(kind-caller.ts routedCallPolicies) — 러너가 읽는 칸은 다시 물을 칸(escalation) 하나다(common.ts trackLlm.canEscalate(kind)).
+   *  공급자·모델·폴백은 callLlm이 같은 정책으로 이미 닫혀 있다. 쓸 공급자가 없는 종류는 큰 모델로 다시만 끈 원래 정책이다(그 종류의 호출은 막힘으로 끝난다).
+   *  호출을 안 하는 컨텍스트(데몬 입력 조립·웹 상태 표의 hasWork)도 채워야 하는 필수 칸이다 — 빠지면 큰 모델로 다시가 조용히 꺼진다. */
+  callPolicies: Record<CallKindId, EffectiveCallPolicy>;
   /** mxbai 임베딩(Ollama) — 큐레이션 전용. */
   embed: (text: string) => Promise<number[]>;
   log: (msg: string) => void;

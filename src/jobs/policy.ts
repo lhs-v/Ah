@@ -307,15 +307,26 @@ export async function loadKindPolicyRows(db: Db): Promise<Partial<Record<CallKin
   return out;
 }
 
-/** 호출 종류 전부(`CALL_KIND_IDS`)의 유효 호출 정책 — 종류마다 자기 종류 행과 **집 잡**(CALL_KINDS[kind].home)의 행을 읽어 푼다(정리 노트 잡이 이어 붙이는 연결 제안도 연결 제안 잡의 행).
- *  llm을 이미 읽었으면 넘겨 한 번 덜 읽는다(데몬 단계마다 부른다). 읽기는 행을 만들지 않는다 — llm을 안 넘겼을 때 loadLlmPolicy가 없는 전역 행을 만드는 것만 예외다. */
+/** 호출 종류 전부(`CALL_KIND_IDS`)의 유효 호출 정책(순수) — 종류마다 자기 종류 행과 **집 잡**(CALL_KINDS[kind].home)의 행으로 푼다(정리 노트 잡이 이어 붙이는 연결 제안도 연결 제안 잡의 행).
+ *  행을 읽어 둔 만큼만 푼다: 행을 안 넘기면(기본 `{}`) 종류마다 추천표 → 전역 칸이다 — 호출을 안 하는 컨텍스트(데몬 입력 조립·웹 상태 표의 hasWork)가 JobCtx.callPolicies 필수 칸을
+ *  행을 또 읽지 않고 채우는 값이다(그 컨텍스트는 값을 읽지 않는다). 종류 ↔ 행의 짝짓기는 여기 한 곳이다 — loadCallPolicies가 읽은 행으로 부른다. */
+export function resolveCallPolicies(
+  llm: LlmPolicy,
+  jobRows: Partial<Record<JobId, JobPolicyRow>> = {},
+  kindRows: Partial<Record<CallKindId, KindPolicyRow>> = {},
+): Record<CallKindId, EffectiveCallPolicy> {
+  return Object.fromEntries(
+    CALL_KIND_IDS.map((k) => [k, resolveCallPolicy(k, { job: jobRows[CALL_KINDS[k].home], kind: kindRows[k] }, llm)]),
+  ) as Record<CallKindId, EffectiveCallPolicy>;
+}
+
+/** 호출 종류 전부의 유효 호출 정책을 읽어 푼다(resolveCallPolicies). llm을 이미 읽었으면 넘겨 한 번 덜 읽는다(데몬 단계마다 부른다).
+ *  읽기는 행을 만들지 않는다 — llm을 안 넘겼을 때 loadLlmPolicy가 없는 전역 행을 만드는 것만 예외다. */
 export async function loadCallPolicies(db: Db, llm?: LlmPolicy): Promise<Record<CallKindId, EffectiveCallPolicy>> {
   const global = llm ?? (await loadLlmPolicy(db));
   const jobRows = await loadJobPolicyRows(db);
   const kindRows = await loadKindPolicyRows(db);
-  return Object.fromEntries(
-    CALL_KIND_IDS.map((k) => [k, resolveCallPolicy(k, { job: jobRows[CALL_KINDS[k].home], kind: kindRows[k] }, global)]),
-  ) as Record<CallKindId, EffectiveCallPolicy>;
+  return resolveCallPolicies(global, jobRows, kindRows);
 }
 
 // ─── 쓰기 ────────────────────────────────────────────────────────────────────

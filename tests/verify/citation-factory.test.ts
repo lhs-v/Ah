@@ -10,6 +10,7 @@ import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import type { CallLlm } from "@/jobs/runners/types";
 import { mkCtx, reply, scriptedLlm } from "../jobs/runners/ctx-fixture";
 import { createCitationVerifier } from "@/verify/citation/factory";
+import { allowedToolsFor } from "@/jobs/call-kinds";
 import { pairCheckKeyOf, selectCitationTargets } from "@/verify/citation/select";
 import { citationAwaitingUser } from "@/citations/awaiting";
 import { seedPair } from "./citation-fixture";
@@ -20,12 +21,13 @@ const runner = () => createVerifyRunners("citation", { httpCheck: async () => tr
 const userCount = async () => Number((await db.select({ n: count() }).from(citations).where(citationAwaitingUser(true)))[0].n);
 
 describe("createCitationVerifier", () => {
-  it("name·도구 없음·targetLabel(batchId)·cardCount(쌍 수)·targetNote · buildPrompt 선행 없이는 parse null", async () => {
+  it("name·kindOf(도구 없음)·targetLabel(batchId)·cardCount(쌍 수)·targetNote · buildPrompt 선행 없이는 parse null", async () => {
     const v = createCitationVerifier({ httpCheck: async () => true });
     expect(v.name).toBe("citation");
-    expect(v.allowedTools).toBeUndefined();
     await seedPair(db); await seedPair(db);
     const [batch] = (await selectCitationTargets(db, 5)).verify;
+    expect(v.kindOf(batch)).toBe("citation-verify");
+    expect(allowedToolsFor(v.kindOf(batch))).toBeUndefined(); // 도구 없음 — 재료가 서재에 다 있다
     expect(v.targetLabel(batch)).toMatch(/^cite-[0-9a-f]{8}$/);
     expect(v.cardCount(batch)).toBe(2);
     expect(v.targetNote(batch)).toBe("인용 2쌍");
@@ -51,6 +53,7 @@ describe("verify.citation 잡 러너 — 주입 callLlm 한 회차", () => {
     const u = await runner().runOne!(ctx);
     expect(llm.calls).toHaveLength(1);
     expect(llm.calls[0].allowedTools).toBeUndefined();
+    expect(llm.kindsCalled).toEqual(["citation-verify"]);
     expect(llm.calls[0].prompt).toContain("# 인용 쌍 3건");
     expect(u.status).toBe("ok");
     expect(u.unitId).toMatch(/^citation\/cite-[0-9a-f]{8}$/);

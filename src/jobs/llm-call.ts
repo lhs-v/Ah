@@ -14,9 +14,10 @@
  * 여기서 정책을 다시 읽어 같은 규칙을 한 번 더 두면 두 벌이 된다 — 라우팅(scheduler.routeProvider)도
  * 같은 fallbackProvider를 원천으로 읽는다.
  *
- * 형상의 정본은 여기가 아니다: LlmReply·CallLlm은 Task 4 (T4a) runners/types.ts 한 벌이고(판정 R28),
+ * 형상의 정본은 여기가 아니다: LlmReply·PolicyCall은 Task 4 (T4a) runners/types.ts 한 벌이고(판정 R28),
  * provenance 라벨(replyLabel·replyEffort)·호출 집계(trackLlm)도 runners/common.ts 한 벌이다 — 이 파일은
  * 그 형상을 **구현**만 한다. 두 벌이면 readonly 칸 하나로 타입이 갈라지고 집계가 두 번 더해진다.
+ * 정책 하나를 닫는 것(forPolicy)까지가 이 파일의 일이고, 호출 종류(무엇을 묻나)로 정책을 고르는 것은 kind-caller.ts다(잡은 종류마다 이 forPolicy로 잇는다).
  *
  * 순수 조립 + 실행 주입: 명령 1회 실행(execFileSync·임시 파일·한도 판정 입구)은 데몬이 exec로 넘긴다.
  * 폴백 규칙은 llm-fallback.ts, 인자 조립은 llm-provider.ts/claude-args.ts 그대로다(바이트 동일 계약 유지).
@@ -33,13 +34,13 @@ import { asLimitError, type LimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
 import { limitReason } from "@/jobs/runners/common";
 import type { EffectiveCallPolicy, EffectiveJobPolicy } from "@/jobs/policy";
-import type { CallLlm, LlmReply } from "@/jobs/runners/types";
+import type { LlmReply, PolicyCall } from "@/jobs/runners/types";
 
 /** 한 공급자에게 넘길 칸. 값은 이미 그 공급자의 어휘 안에 있다(slotFor가 보증). */
 export type ProviderSlot = { provider: LlmProvider; model: string | null; effort: string | null };
 export type LlmCallSpec = { primary: ProviderSlot; secondary: ProviderSlot | null };
 
-/** 호출 조립이 읽는 유효 정책의 칸 — 주 칸 넷 + 폴백 칸 셋 + (있으면) 다시 물을 칸(escalation — 잡 밖 호출·옛 호출부는 없다). */
+/** 호출 조립이 읽는 유효 정책의 칸 — 주 칸 넷 + 폴백 칸 셋 + (있으면) 다시 물을 칸(escalation — 종류의 정책은 늘 싣고(toLlmCallPolicy), 잡 밖 호출(웹 질문)은 없다). */
 export type LlmCallPolicy = Pick<
   EffectiveJobPolicy,
   "provider" | "fallback" | "model" | "effort" | "fallbackProvider" | "fallbackModel" | "fallbackEffort"
@@ -161,8 +162,9 @@ function primaryFailureReason(e: unknown): string {
 
 export type LlmCaller = {
   call(spec: LlmCallSpec, prompt: string, allowedTools?: readonly string[]): LlmReply;
-  /** 잡의 유효 정책(데몬이 라우팅까지 마친 것)을 닫은 CallLlm — JobCtx.callLlm 자리. */
-  forPolicy(p: LlmCallPolicy): CallLlm;
+  /** 유효 정책 하나(정지 라우팅까지 마친 것 — 종류의 것은 toLlmCallPolicy(routedCallPolicy(…)), 웹 질문은 전역 정책)를 닫은 호출 — 종류를 모른다.
+   *  잡의 JobCtx.callLlm은 이것을 종류마다 잇는 kind-caller.ts createKindCallLlm이 만든다. */
+  forPolicy(p: LlmCallPolicy): PolicyCall;
 };
 
 /** 프로세스당 1개. 상태는 경고 빗장 둘뿐이다 — "보조 조립 불가 1회"(원인이 환경 사실이라 호출마다 같은 줄),

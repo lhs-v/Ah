@@ -1,6 +1,6 @@
 /**
  * 출처 검증 프롬프트(2026-10-04 인박스 스펙 §7 verify.venue 열) — **호출 직전 재독**(verifier.ts buildPrompt 계약). 도구는 웹 검색
- * (factory allowedTools ["WebSearch"] — 벤치마크 검증기 관례). 두 조각:
+ * (호출 종류 venue-place·venue-year의 도구 선언 — call-kinds.ts allowedToolsFor). 두 조각:
  *   loadVenuePromptInput(db, target)  논문 서지(제목·저자(앞 5명 + 수)·연도(arXiv 기준)·arXiv id·원문 출처 문자열)와 **기존 출처 목록**
  *                                     (id = slug · 약칭 · 정식 이름 · 종류 — LLM이 기존 것을 고르게. slug는 출처의 유일 키라 그대로 id로 쓴다:
  *                                     uuid보다 모델이 옮겨 적기 쉽고, 파서가 이 목록으로 화이트리스트한다). 논문이 사라졌으면 던진다.

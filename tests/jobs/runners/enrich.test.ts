@@ -13,7 +13,7 @@ import { sourceHashOf } from "@/notes/ingest-note";
 import { LimitError } from "@/notes/llm-limit";
 import { enrichRunners } from "@/jobs/runners/enrich";
 import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
-import { jobPolicy, mkCtx, reply, scriptedLlm } from "./ctx-fixture";
+import { escalating, mkCtx, reply, scriptedLlm } from "./ctx-fixture";
 
 let db: TestDb;
 beforeEach(async () => { db = await createTestDb(); clearUnitCooldowns(); });
@@ -51,6 +51,7 @@ describe("enrich 잡", () => {
       counters: { targetsD: 1, doneD: 1, failedD: 0, dSectionSumMismatch: 0, llmClaude: 1 },
     });
     expect(llm.calls).toHaveLength(1);
+    expect(llm.kindsCalled).toEqual(["concept-sections"]); // 개념·태스크·벤치마크 어느 종이든 한 종류
     expect(await enrichRunners.hasWork(ctx)).toBe(0); // 기준선이 전진했다
   });
 
@@ -81,7 +82,7 @@ describe("enrich 잡", () => {
 
 // 어려우면 큰 모델로 다시(2026-11-26) — 절 보강은 못 읽은 답도 기준선을 남겨(빈손 착지) 새 논문이 들기 전엔 다시 묻지 않는다: 그 자리에서 큰 모델로.
 describe("enrich 잡 — 어려우면 큰 모델로 다시", () => {
-  const ESC = jobPolicy("enrich", { provider: "codex", model: "gpt-6.2-sol", escalation: { model: null, effort: null } });
+  const ESC = escalating("concept-sections");
   const fast = (text: string) => reply(text, { provider: "codex", model: "gpt-6.2-sol" });
   const strong = (text: string) => reply(text, { provider: "codex", model: "gpt-6.2-astra" });
   const N = ENRICH_SECTION_KEYS.length;
@@ -93,7 +94,7 @@ describe("enrich 잡 — 어려우면 큰 모델로 다시", () => {
   it("못 읽은 답 → 같은 프롬프트·도구로 큰 모델에 · 큰 모델의 절을 쓴다 · llmEscalated 1", async () => {
     await seedConcept("softmax");
     const llm = scriptedLlm(fast("보강할 내용을 찾지 못했습니다."), strong(PROPOSE));
-    const ctx = mkCtx(db, "enrich", { callLlm: llm.fn, policy: ESC });
+    const ctx = mkCtx(db, "enrich", { callLlm: llm.fn, callPolicies: ESC });
     const r = await enrichRunners.runOne!(ctx);
     expect(llm.calls[1]).toEqual({ ...llm.calls[0], strong: true });
     expect(r).toMatchObject({ status: "ok", model: "gpt-6.2-astra", counters: { doneD: 1, dCreated: N, dUnparsed: 0, llmCodex: 2, llmEscalated: 1 } });
@@ -103,7 +104,7 @@ describe("enrich 잡 — 어려우면 큰 모델로 다시", () => {
   it("한국어가 아닌 절이 있으면 큰 모델로 · 큰 모델도 못 읽으면 앞 답을 쓴다(그 절은 언어 문턱이 unparsed로 센다 · 글이 있는 개념)", async () => {
     await seedConcept("softmax", { filled: true });
     const llm = scriptedLlm(fast(JAPANESE), strong("garbled"));
-    const ctx = mkCtx(db, "enrich", { callLlm: llm.fn, policy: ESC });
+    const ctx = mkCtx(db, "enrich", { callLlm: llm.fn, callPolicies: ESC });
     const r = await enrichRunners.runOne!(ctx);
     expect(llm.calls).toHaveLength(2);
     expect(r).toMatchObject({ status: "ok", model: "gpt-6.2-astra", counters: { dUpdated: N - 1, dUnparsed: 1, llmEscalated: 1 } });
@@ -123,14 +124,14 @@ describe("enrich 잡 — 어려우면 큰 모델로 다시", () => {
 // 2026-12-02 사용자 "1, 2번 개선해주고" — 빈 칸(처음 쓰는 절)에 no_change를 받지 않는다(run-enrich.ts RunEnrichResult). 빈 칸을 비운 답은 기록하지
 // 않는다: 회차는 ok(판정 없음 ≠ 실패 — 검증 잡의 vUnparsed와 같은 꼴), dUnanswered 칸에 세고, 그 종은 잠시 건너뛴다(단위 억제 — 연속 5회면 포기).
 describe("enrich 잡 — 빈 칸을 비운 답", () => {
-  const ESC = jobPolicy("enrich", { provider: "codex", model: "gpt-6.2-sol", escalation: { model: null, effort: null } });
+  const ESC = escalating("concept-sections");
   const ALL_NO_CHANGE = JSON.stringify(Object.fromEntries(ENRICH_SECTION_KEYS.map((k) => [k, "no_change"])));
   const NOT_FOUND = JSON.stringify(Object.fromEntries(ENRICH_SECTION_KEYS.map((k) => [k, { not_found: "발췌에 이 개념을 다룬 대목이 없다" }])));
 
   it("큰 모델도 비우면 기록하지 않는다 — 회차 ok · dUnanswered 1 · 로그 · 그 종은 잠시 건너뛴다(hasWork 0)", async () => {
     const m = await seedConcept("softmax");
     const llm = scriptedLlm(reply(ALL_NO_CHANGE, { provider: "codex", model: "gpt-6.2-sol" }), reply(ALL_NO_CHANGE, { provider: "codex", model: "gpt-6.2-astra" }));
-    const ctx = mkCtx(db, "enrich", { callLlm: llm.fn, policy: ESC });
+    const ctx = mkCtx(db, "enrich", { callLlm: llm.fn, callPolicies: ESC });
     const r = await enrichRunners.runOne!(ctx);
     expect(llm.calls).toHaveLength(2);
     expect(r).toMatchObject({ status: "ok", unitId: "method/softmax", counters: { targetsD: 1, doneD: 0, failedD: 0, dUnanswered: 1, llmEscalated: 1 } });

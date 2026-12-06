@@ -10,6 +10,8 @@
  * note 잡이 suggest를 이어 붙이는 이유(설계 §2): note→suggest는 **유일한 진짜 의존**이다. 노트가 막 생긴
  * 논문을 suggest 큐에 넘기면 라운드로빈이 그 사이에 다른 잡을 끼워 넣어 한 편의 여정이 쪼개진다. 그래서
  * note 단위 = note+suggest(호출 2), suggest 단위 = 저장된 노트로 제안만(호출 1)이다.
+ * 호출은 종류로 부른다(호출 종류 설계 §3): 노트는 "note", 제안은 어느 잡이 부르든 "suggest" — 모델·폴백·큰 모델로 다시가 종류의 칸을 따르므로
+ * 정리 노트 잡이 이어 붙인 제안도 연결 제안 잡의 칸으로 간다(노트 잡의 칸은 노트에만 닿는다).
  *
  * counters 키(단위당): note = doneA(1)·deposited·autoApplied·skippedRejected·skippedUnknown·failed(실패 시 1) + LLM 3키 ·
  * suggest = doneB(1)·같은 넷·failed + LLM 3키. **note 단위는 doneA:1 ∧ failed:1이 함께 나올 수 있다** — 노트는
@@ -47,13 +49,13 @@ async function writeNote(db: Db, p: PaperRow, llm: LlmTracker, log: (m: string) 
   const context = buildPaperContext({ pages: p.pages, fullText: p.fullText });
   log(`정리 노트: ${p.title}`);
   const prompt = buildNotePrompt({ title: p.title ?? "(무제)", context, fact });
-  let r = await llm.call(prompt);
+  let r = await llm.call("note", prompt);
   // 어려우면 큰 모델로 다시(2026-11-26) — 저장 못 할 답(형식·언어 — readNoteAnswer, ingestNote와 같은 규칙)이면 큰 모델로 한 번 더.
   // 큰 모델의 답도 못 쓰면 ingestNote가 종전처럼 던진다(단위 실패 · 다시 묻기는 억제 뒤).
-  const first = llm.canEscalate() ? readNoteAnswer(r.text) : null;
+  const first = llm.canEscalate("note") ? readNoteAnswer(r.text) : null;
   if (first != null && !first.ok) {
     log(`큰 모델로 다시 정리 노트: ${p.title} — ${first.error}`);
-    r = await llm.callStrong(prompt);
+    r = await llm.callStrong("note", prompt);
   }
   const system = await buildSystemPackage(db, p.id);
   await ingestNote(db, p.id, r.text, {
@@ -74,12 +76,12 @@ async function writeSuggest(
   const prompt = buildSuggestPrompt({
     title: p.title ?? "(무제)", signals: input.signals, sectionsDigest: input.sectionsDigest, system,
   });
-  let raw = await llm.text(prompt);
+  let raw = await llm.text("suggest", prompt);
   // 어려우면 큰 모델로 다시(2026-11-26) — 못 읽은 답(ingestSuggestions와 같은 파서)이면 큰 모델로 한 번 더. 그래도 못 읽으면 종전처럼 던진다.
-  const problem = llm.canEscalate() ? suggestAnswerProblem(raw) : null;
+  const problem = llm.canEscalate("suggest") ? suggestAnswerProblem(raw) : null;
   if (problem != null) {
     log(`큰 모델로 다시 연결 제안: ${p.title} — ${problem}`);
-    raw = (await llm.callStrong(prompt)).text;
+    raw = (await llm.callStrong("suggest", prompt)).text;
   }
   return ingestSuggestions(db, p.id, raw); // 성공 시 suggestVersion 기록도 여기서(ingest-note.ts)
 }

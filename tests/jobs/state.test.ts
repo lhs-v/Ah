@@ -7,11 +7,13 @@ import { beforeEach, describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { jobRuns } from "@/db/schema";
 import { JOB_IDS, type JobId, type JobRunStatus } from "@/jobs/ids";
+import { CALL_KIND_IDS } from "@/jobs/call-kind-ids";
 import { JOB_META } from "@/jobs/registry-meta";
 import { requestManual, saveJobPolicy, saveLlmPolicy, pauseProvider, loadJobPolicies, type EffectiveJobPolicy } from "@/jobs/policy";
 import { periodicDue } from "@/jobs/scheduler";
 import { jobBackoffUntil } from "@/jobs/backoff";
 import { unitCooldown, clearUnitCooldowns } from "@/jobs/runners/cooldown";
+import type { JobCtx } from "@/jobs/runners/types";
 import { todayLlmCalls } from "@/jobs/run-record";
 import {
   buildSchedulerInput, createDaemonMemory, consumeManual, noteStep, seedDailyCounter, runFactsOf,
@@ -102,6 +104,19 @@ describe("buildSchedulerInput", () => {
     const s = await buildSchedulerInput(db, mem, { now: NOW, registry: fakeRegistry({ enrich: 3 }, seen) });
     expect(byId(s.jobs, "enrich")).toMatchObject({ rateRemaining: 0, hasWork: 0 });
     expect(seen).not.toContain("enrich");
+  });
+
+  it("hasWork에 넘기는 컨텍스트 — LLM은 못 부르고, 종류 정책(callPolicies)은 열네 종류가 모두 실린다(필수 칸 — 전역 행만으로 푼 값이고 읽지 않는다)", async () => {
+    const db = await createTestDb();
+    await saveLlmPolicy(db, { provider: "codex" });
+    const ctxs: JobCtx[] = [];
+    const reg = fakeRegistry();
+    reg.note = { hasWork: async (ctx) => { ctxs.push(ctx); return 1; } };
+    await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: reg });
+    expect(ctxs).toHaveLength(1);
+    expect(Object.keys(ctxs[0].callPolicies)).toEqual([...CALL_KIND_IDS]);
+    expect(ctxs[0].callPolicies.note.primary.provider).toBe("codex"); // 지금의 전역 행으로 푼 값
+    await expect(ctxs[0].callLlm("note", "p", {})).rejects.toThrow("hasWork는 LLM을 부르지 않는다");
   });
 
   it("hasWork가 던지면 그 잡만 0 + 로그 — 한 잡의 질의 고장이 판정 전체를 멈추지 않는다", async () => {

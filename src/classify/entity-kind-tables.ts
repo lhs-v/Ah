@@ -161,11 +161,11 @@ export const ENRICH_ALLOWED_TOOLS: Record<EntityKind, readonly string[] | undefi
   task: undefined,
   benchmark: ["WebSearch"],
   // on_demand(아래 ENRICH_SCHEDULE) — Pass D가 저자에 **도달하지 않는다**. 저자 LLM 경로의 도구 정책은
-  // V 저자 검증기 팩토리(allowedTools ['WebSearch'])가 자기 자리에서 답한다. 명시 undefined는 "여기서
-  // 답했다"의 기록이다(주석 없는 누락과 구별).
+  // 호출 종류 author-identity·author-affiliation의 선언(call-kinds.ts allowedToolsFor — 웹 검색)이 자기 자리에서 답한다.
+  // 명시 undefined는 "여기서 답했다"의 기록이다(주석 없는 누락과 구별).
   author: undefined,
-  // on_demand — Pass D가 기관에 도달하지 않는다. 도구 정책은 V 기관 검증기 팩토리(allowedTools ['WebSearch'] —
-  // 프로필·승격 둘 다, 기관 사이클 §5.1)가 자기 자리에서 답한다. 명시 undefined = "여기서 답했다"의 기록.
+  // on_demand — Pass D가 기관에 도달하지 않는다. 도구 정책은 호출 종류 institution-promote·institution-profile의 선언
+  // (call-kinds.ts allowedToolsFor — 프로필·승격 둘 다 웹 검색, 기관 사이클 §5.1)이 자기 자리에서 답한다. 명시 undefined = "여기서 답했다"의 기록.
   institution: undefined,
 };
 

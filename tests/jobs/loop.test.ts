@@ -285,7 +285,7 @@ describe("한도 관찰 승격(최종 리뷰 m1) — onLimit 관찰이 StepOutco
     };
     const ctx = { policy: { provider: "claude" }, callLlm } as unknown as JobCtx;
     const def: Pick<JobDef, "runOne"> = {
-      runOne: async (c) => { await c.callLlm("p", {}); return unit({ provider: "codex", counters: { llmCodex: 1, llmFallbacks: 1 } }); },
+      runOne: async (c) => { await c.callLlm("note", "p", {}); return unit({ provider: "codex", counters: { llmCodex: 1, llmFallbacks: 1 } }); },
     };
     const { d, calls } = mkDeps({ pick: { jobId: "note", manual: false }, run: () => executeJob(def, ctx, seen.take) });
     d.pause = vi.fn(async (p: LlmProvider) => {

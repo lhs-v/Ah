@@ -3,7 +3,7 @@
  * 실 CLI는 구독을 소모해 부를 수 없다: exec 목이 명령(label·args)을 받아 문자열을 돌려주거나 던진다.
  * 핵심 계약 셋: ① 주 칸 = 유효 정책, 폴백 칸 = 보조 공급자의 전역 칸 ② 답의 provider·model·effort =
  * **실제로 답한** 명령의 값(§1 provenance 결함) ③ 한도는 공급자를 실어 올라오고, 폴백이 답해도 관찰된다.
- * 결과 형상(LlmReply·CallLlm)은 Task 4 (T4a) runners/types.ts 한 벌이다 — 여기서는 그 형상을 구현하는지만 본다.
+ * 결과 형상(LlmReply·PolicyCall)은 Task 4 (T4a) runners/types.ts 한 벌이다 — 여기서는 그 형상을 구현하는지만 본다.
  *
  * 폴백 칸의 원천은 유효 정책의 fallbackProvider·fallbackModel·fallbackEffort다(T2 수정 라운드 — resolveJobPolicy가
  * "보조 공급자의 전역 칸"을 이미 풀어 싣는다). 그래서 pol()은 그 칸을 resolveJobPolicy 규칙대로 전역(LLM)에서 파생한다.
@@ -13,7 +13,7 @@ import {
   llmCallSpec, slotFor, buildSlotCommand, createLlmCaller,
   type LlmCallSpec, type LlmRunEnv, type ProviderSlot,
 } from "@/jobs/llm-call";
-import type { CallLlm, LlmReply } from "@/jobs/runners/types";
+import type { LlmReply, PolicyCall } from "@/jobs/runners/types";
 import { LimitError } from "@/notes/llm-limit";
 import type { ProviderCommand } from "@/notes/llm-provider";
 import type { EffectiveJobPolicy, LlmPolicy } from "@/jobs/policy";
@@ -252,7 +252,7 @@ describe("llm-call/createLlmCaller — onResult: 명령 1회의 성공·한도 �
   });
 });
 
-describe("llm-call/forPolicy — 잡 정책을 닫은 CallLlm(Task 4 (T4a) runners/types 형상)", () => {
+describe("llm-call/forPolicy — 정책 하나를 닫은 PolicyCall(종류를 모른다 — Task 4 (T4a) runners/types 형상)", () => {
   it("어휘 밖 값을 떨구면 (공급자·칸·값)마다 로그 1회 — 값이 조용히 사라지지 않는다", async () => {
     const h = harness(() => "A");
     const bad = pol({ provider: "codex", model: "sonnet", effort: "minimal", fallback: false });
@@ -270,8 +270,8 @@ describe("llm-call/forPolicy — 잡 정책을 닫은 CallLlm(Task 4 (T4a) runne
   it("allowedTools(readonly)를 통과시키고 LlmReply를 돌려준다", async () => {
     const seen: string[][] = [];
     const h = harness((cmd) => { seen.push(cmd.args); return "C"; });
-    // 타입 핀: forPolicy의 반환은 runners/types의 CallLlm 자리에 그대로 들어간다(readonly allowedTools).
-    const callLlm: CallLlm = h.caller.forPolicy(pol({ provider: "codex", model: null, effort: "low", fallback: false }));
+    // 타입 핀: forPolicy의 반환은 runners/types의 PolicyCall 자리에 그대로 들어간다(readonly allowedTools).
+    const callLlm: PolicyCall = h.caller.forPolicy(pol({ provider: "codex", model: null, effort: "low", fallback: false }));
     const tools: readonly string[] = ["WebSearch"];
     const r: LlmReply = await callLlm("P", { allowedTools: tools });
     expect(r).toEqual({ text: "C", provider: "codex", model: "gpt-6.2-astra", effort: "low", fellBack: false });

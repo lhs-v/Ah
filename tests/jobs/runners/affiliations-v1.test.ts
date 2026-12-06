@@ -47,7 +47,7 @@ const V1_ANSWER_NOW_AT = answer([inst("University of Amsterdam", [0]), inst("Uni
 /** 쪽 글로 답을 고르는 가짜 LLM — v9 쪽(openai 메일)·v1 쪽(uva 메일). 부른 프롬프트를 남긴다. text를 함수로 주면 그때 부른다(경합 주입). */
 function pageLlm(answers: { v9?: string | (() => string | Promise<string>); v1?: string | (() => string | Promise<string>) }) {
   const calls: string[] = [];
-  const fn: CallLlm = async (prompt) => {
+  const fn: CallLlm = async (_kind, prompt) => {
     calls.push(prompt);
     const which = prompt.includes("dpkingma@openai.com") ? answers.v9 : prompt.includes("dpkingma@uva.nl") ? answers.v1 : undefined;
     if (which === undefined) throw new Error("이 쪽을 읽으면 안 된다");

@@ -135,6 +135,7 @@ describe("recommend 잡", () => {
     expect(out.counters).toMatchObject({ hintCalls: 1, hinted: 1, hintFailed: 0, llmClaude: 1, searched: 2 });
     expect(llm.calls).toHaveLength(1);
     expect(llm.calls[0].allowedTools).toBeUndefined(); // 웹 검색 없음
+    expect(llm.kindsCalled).toEqual(["recommend-approach"]);
     const [q1] = await db.select().from(recommendationCandidates).where(eq(recommendationCandidates.s2Id, "Q1"));
     expect(q1.llmHint).toMatchObject({ otherApproach: true, approach: "서재는 A — 이 논문은 B", centroidId: expect.stringMatching(/^anchor:/) });
   });

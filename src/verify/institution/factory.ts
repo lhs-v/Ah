@@ -13,11 +13,11 @@ import { parseInstitutionVerdict, type InstitutionVerdict, type ParseInstitution
 import { applyInstitutionVerdict, noteInstitutionAttempt, type InstitutionApplyResult } from "./apply";
 import { emptyProfileKeys } from "@/verify/empty-keys";
 import { sectionOutcomeParts } from "@/verify/section-log";
-import { allowedToolsFor } from "@/jobs/call-kinds";
+import type { CallKindId } from "@/jobs/call-kind-ids";
 
 export type InstitutionVerifier = {
   name: string;
-  allowedTools: readonly string[] | undefined;
+  kindOf(target: InstitutionTarget): CallKindId;
   select(db: Db, limit: number): Promise<VerifierSelection<InstitutionTarget>>;
   buildPrompt(db: Db, target: InstitutionTarget): Promise<string>;
   parse(raw: string): InstitutionVerdict | null;
@@ -37,7 +37,8 @@ export function createInstitutionVerifier(deps: VerifierDeps): InstitutionVerifi
   let ctx: ParseInstitutionVerdictCtx | null = null;
   return {
     name: "institution",
-    allowedTools: allowedToolsFor("institution-promote"), // 프로필·승격 둘 다 웹 검색(승격은 기관 실재·상위 관계 확인용 — §5.1) — 도구 정책은 종류 선언이 가진다(call-kinds.ts)
+    // 승격 묶음(소속 표기 20개)과 프로필(소개 한 절)은 따로 — 모델·폴백은 종류마다 정한다. 도구(둘 다 웹 검색 — 승격은 기관 실재·상위 관계 확인용 §5.1)는 종류 선언이 가진다(call-kinds.ts).
+    kindOf: (target) => (target.mode === "promote" ? "institution-promote" : "institution-profile"),
     select: (db, limit) => selectInstitutionTargets(db, limit),
     async buildPrompt(db, target) {
       ctx = target.mode === "promote" ? { mode: "promote", raws: target.raws }

@@ -2,7 +2,7 @@
  * 호출 종류 선언(호출 종류 설계 §3) — src/jobs/call-kind-ids.ts · call-kinds.ts의 값·순수성 핀 + 도구 정책 핀.
  *
  * 왜 핀하나: 종류 id는 DB 정책 칸에 저장될 값이다(이름이 바뀌면 저장된 행이 조용히 고아가 된다 — ids.test.ts와 같은 이유).
- * 도구 정책(웹 검색)은 검증기 팩토리가 `allowedToolsFor`로 읽는다 — 값이 바뀌면 검증 호출의 `--allowedTools`가 바뀐다.
+ * 도구 정책(웹 검색)은 검증 러너가 대상의 종류(`verifier.kindOf`)로 `allowedToolsFor`를 읽는다 — 값이 바뀌면 검증 호출의 `--allowedTools`가 바뀐다.
  * 순수성: call-kind-ids.ts는 schema.ts(drizzle-kit이 경로 별칭 없이 읽는다)와 "use client" 화면이 함께 읽을 수 있어야 해서
  * ids.ts처럼 import가 0개여야 한다.
  */

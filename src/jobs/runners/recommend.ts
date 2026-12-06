@@ -148,7 +148,7 @@ export function createRecommendRunners(deps: RecommendRunnerDeps = REAL_DEPS): J
     let lastError = pool.lastError;
     // LLM 가점 — 한도는 blocked(묶음은 공급자가 풀린 뒤 회차가 낸다), 그 밖의 실패는 가점 없이 진행.
     try {
-      const hints = await refreshLlmHints(ctx.db, profile, { call: (p) => llm.text(p), now, log: ctx.log });
+      const hints = await refreshLlmHints(ctx.db, profile, { call: (p) => llm.text("recommend-approach", p), now, log: ctx.log });
       counters.hintCalls = hints.calls;
       counters.hinted = hints.other;
       counters.hintFailed = hints.unparsed + hints.failed;

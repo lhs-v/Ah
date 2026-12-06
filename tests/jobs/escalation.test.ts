@@ -12,7 +12,7 @@ import { createLlmCaller, type LlmRunEnv } from "@/jobs/llm-call";
 import { routedPolicy } from "@/jobs/loop";
 import { trackLlm } from "@/jobs/runners/common";
 import { CODEX_DEFAULT_MODEL } from "@/db/schema";
-import { LLM_POLICY, jobPolicy, reply } from "./runners/ctx-fixture";
+import { LLM_POLICY, callPolicies, escalating, jobPolicy, reply } from "./runners/ctx-fixture";
 
 const llm = { ...LLM_POLICY, provider: "codex" as const };
 const row = (over: { provider?: "claude" | "codex" | null; model?: string | null; effort?: string | null } = {}) => ({
@@ -73,21 +73,23 @@ describe("③ 라우팅 — 다른 공급자로 바꿔 타면 다시 묻기는 �
 });
 
 describe("④ 호출 추적 — canEscalate · callStrong · 큰 모델로 다시 수", () => {
-  it("다시 물을 칸이 있으면 canEscalate · callStrong은 strong 호출이고 llmEscalated와 공급자 칸을 함께 센다 · 도장은 마지막 답", async () => {
-    const seen: { strong?: boolean }[] = [];
+  it("다시 물을 칸이 있는 종류는 canEscalate · callStrong은 strong 호출이고 llmEscalated와 공급자 칸을 함께 센다 · 도장은 마지막 답 · 종류는 호출마다 그대로", async () => {
+    const seen: { kind: string; strong?: boolean }[] = [];
     const t = trackLlm({
-      policy: pol(),
-      callLlm: async (_p, opts) => { seen.push({ strong: opts.strong }); return reply("x", { provider: "codex", model: opts.strong ? "gpt-6.2-astra" : "gpt-6.2-sol" }); },
+      callPolicies: escalating("concept-sections"),
+      callLlm: async (kind, _p, opts) => { seen.push({ kind, strong: opts.strong }); return reply("x", { provider: "codex", model: opts.strong ? "gpt-6.2-astra" : "gpt-6.2-sol" }); },
     });
-    expect(t.canEscalate()).toBe(true);
-    await t.call("P");
-    await t.callStrong("P");
-    expect(seen).toEqual([{ strong: undefined }, { strong: true }]);
+    expect(t.canEscalate("concept-sections")).toBe(true);
+    await t.call("concept-sections", "P");
+    await t.callStrong("concept-sections", "P");
+    expect(seen).toEqual([{ kind: "concept-sections", strong: undefined }, { kind: "concept-sections", strong: true }]);
     expect(t.counters()).toEqual({ llmClaude: 0, llmCodex: 2, llmFallbacks: 0, llmEscalated: 1 });
     expect(t.stamp()).toEqual({ provider: "codex", model: "gpt-6.2-astra" });
   });
-  it("다시 물을 칸이 없거나 정책을 모르면(옛 호출부) canEscalate false", () => {
-    expect(trackLlm({ policy: pol({ escalation: null }), callLlm: async () => reply("x") }).canEscalate()).toBe(false);
-    expect(trackLlm({ callLlm: async () => reply("x") }).canEscalate()).toBe(false);
+  it("다시 물을 칸이 없는 종류는 canEscalate false — 같은 잡이 부르는 다른 종류가 켜져 있어도 종류마다 따로다", () => {
+    const t = trackLlm({ callPolicies: escalating("suggest"), callLlm: async () => reply("x") });
+    expect(t.canEscalate("suggest")).toBe(true);
+    expect(t.canEscalate("note")).toBe(false);
+    expect(trackLlm({ callPolicies: callPolicies(), callLlm: async () => reply("x") }).canEscalate("suggest")).toBe(false);
   });
 });

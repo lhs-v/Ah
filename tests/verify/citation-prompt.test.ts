@@ -7,6 +7,7 @@ import { authors, citations, paperAuthors, papers, venues } from "@/db/schema";
 import { assembleCitationPrompt, buildCitationPrompt, loadCitationPromptRows, type CitationPromptRow } from "@/verify/citation/prompt";
 import { pairCheckKeyOf } from "@/verify/citation/select";
 import { createCitationVerifier } from "@/verify/citation/factory";
+import { allowedToolsFor } from "@/jobs/call-kinds";
 import { seedPair, targetOf } from "./citation-fixture";
 
 const row = (over: Partial<CitationPromptRow> = {}): CitationPromptRow => ({
@@ -95,7 +96,8 @@ describe("loadCitationPromptRows · buildCitationPrompt — DB 재독", () => {
   it("묶음 전부가 빠지면 던진다(빈 프롬프트를 보내지 않는다) · 검증기는 도구 없음", async () => {
     const db = await createTestDb();
     const a = await seedPair(db, { status: "rejected" });
-    await expect(buildCitationPrompt(db, await targetOf(db, "cite-y", [a]))).rejects.toThrow("모두 대기에서 빠졌거나");
-    expect(createCitationVerifier({ httpCheck: async () => true }).allowedTools).toBeUndefined();
+    const target = await targetOf(db, "cite-y", [a]);
+    await expect(buildCitationPrompt(db, target)).rejects.toThrow("모두 대기에서 빠졌거나");
+    expect(allowedToolsFor(createCitationVerifier({ httpCheck: async () => true }).kindOf(target))).toBeUndefined(); // 도구는 그 대상의 호출 종류가 가진다
   });
 });

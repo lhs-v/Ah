@@ -40,7 +40,7 @@ describe("curate 잡", () => {
       },
       provider: "codex", model: "gpt-x",
     });
-    expect(llm.calls).toEqual([{ prompt: "P1", allowedTools: undefined }]);
+    expect(llm.calls).toEqual([{ kind: "curate", prompt: "P1", allowedTools: undefined }]); // 호출 종류 = 개념 목록 정리
     const deps = vi.mocked(runCurate).mock.calls[0][1];
     // embed는 ctx.embed를 감싼다(B4 — 회차를 끝낸 예외가 임베딩 호출의 것인지 알아보려고) — 값은 그대로 통과한다.
     expect(await deps.embed("t")).toEqual([1, 0, 0]);

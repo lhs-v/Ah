@@ -12,11 +12,11 @@ import { parseAuthorVerdict, type AuthorVerdict, type ParseAuthorVerdictCtx } fr
 import { applyAuthorVerdict, noteAuthorAttempt, type AuthorApplyResult } from "./apply";
 import { emptyProfileKeys } from "@/verify/empty-keys";
 import { sectionOutcomeParts } from "@/verify/section-log";
-import { allowedToolsFor } from "@/jobs/call-kinds";
+import type { CallKindId } from "@/jobs/call-kind-ids";
 
 export type AuthorVerifier = {
   name: string;
-  allowedTools: readonly string[] | undefined;
+  kindOf(target: AuthorTarget): CallKindId;
   select(db: Db, limit: number): Promise<VerifierSelection<AuthorTarget>>;
   buildPrompt(db: Db, target: AuthorTarget): Promise<string>;
   parse(raw: string): AuthorVerdict | null;
@@ -40,7 +40,8 @@ export function createAuthorVerifier(deps: VerifierDeps): AuthorVerifier {
   const s2AuthorExists = deps.s2AuthorExists ?? (async () => { throw new Error("VerifierDeps.s2AuthorExists 미주입"); });
   return {
     name: "author",
-    allowedTools: allowedToolsFor("author-identity"), // 신원·지금 소속 둘 다 웹 검색 — 도구 정책은 종류 선언이 가진다(call-kinds.ts)
+    // 지금 소속만 묻는 회차(저자 스펙 §16.6)는 따로 — 같은 잡·같은 시간당 상한이어도 모델·폴백은 종류마다 정한다. 도구(둘 다 웹 검색)는 종류 선언이 가진다(call-kinds.ts).
+    kindOf: (target) => (target.mode === "affiliation" ? "author-affiliation" : "author-identity"),
     select: (db, limit) => selectAuthorTargets(db, limit),
     async buildPrompt(db, target) {
       ctx = {

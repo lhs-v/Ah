@@ -15,7 +15,7 @@ import type { LlmProvider } from "@/jobs/llm-vocab";
 import { routedCallPolicy } from "@/jobs/loop";
 import { RECOMMENDATIONS, type ModelRecommendations } from "@/jobs/model-recommendations";
 import {
-  loadCallPolicies, loadKindPolicyRows, resolveCallPolicy, resolveJobPolicy,
+  loadCallPolicies, loadKindPolicyRows, resolveCallPolicies, resolveCallPolicy, resolveJobPolicy,
   type EffectiveCallPolicy, type JobPolicyRow, type LlmPolicy,
 } from "@/jobs/policy";
 import { JOB_META } from "@/jobs/registry-meta";
@@ -432,6 +432,24 @@ describe("toLlmCallPolicy — 호출기가 읽는 형상", () => {
       primary: { provider: "codex", model: CODEX_DEFAULT_MODEL, effort: null },
       secondary: { provider: "claude", model: null, effort: null },
     });
+  });
+});
+
+describe("resolveCallPolicies — 읽어 둔 행으로 종류 전부를 푸는 순수 입구", () => {
+  it("행 없이 부르면 종류마다 추천표 → 전역 칸이다 — 행을 읽지 않는 hasWork 전용 컨텍스트(JobCtx.callPolicies 필수 칸)가 채우는 값", () => {
+    const llm = llmRow({ provider: "codex", fallback: true });
+    expect(Object.keys(resolveCallPolicies(llm))).toEqual([...CALL_KIND_IDS]);
+    expect(resolveCallPolicies(llm)).toEqual(prod);
+  });
+
+  it("행을 주면 종류마다 자기 종류 행과 집 잡 행으로 푼다 — loadCallPolicies가 읽은 행으로 부르는 같은 입구", () => {
+    const jobs = { suggest: jobRow({ jobId: "suggest", provider: "codex", model: "gpt-6.1-terra", effort: "low" }) };
+    const kinds = { note: kindRow({ provider: "claude", model: "opus", effort: "high" }) };
+    const llm = llmRow({ provider: "codex", fallback: true });
+    const all = resolveCallPolicies(llm, jobs, kinds);
+    expect(all).toEqual(loadFixturePolicies({ llm: { provider: "codex", fallback: true }, jobs, kinds }));
+    expect(all.suggest.primary).toMatchObject({ model: "gpt-6.1-terra", source: "job" });
+    expect(all.note.primary).toMatchObject({ provider: "claude", model: "opus", source: "kind" });
   });
 });
 

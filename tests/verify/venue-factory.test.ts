@@ -9,7 +9,8 @@ import { createVerifyRunners } from "@/jobs/runners/verify";
 import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import { mkCtx, reply, scriptedLlm } from "../jobs/runners/ctx-fixture";
 import { createVenueVerifier } from "@/verify/venue/factory";
-import { selectVenueTargets } from "@/verify/venue/select";
+import { selectVenueTargets, type VenueTarget } from "@/verify/venue/select";
+import { allowedToolsFor } from "@/jobs/call-kinds";
 import { loadInboxCounts } from "@/inbox/counts";
 import { loadVenueDeck } from "@/inbox/load-venue";
 import { unassignVenueByUser } from "@/ingest/venues";
@@ -22,10 +23,18 @@ const runner = (alive = true) => createVerifyRunners("venue", { httpCheck: async
 const assignedJson = JSON.stringify({ verdict: "assigned", venueId: "icml", newVenue: null, year: 2023, note: "oral", url: "https://icml.cc/p", reason: "accepted 목록" });
 
 describe("createVenueVerifier", () => {
-  it("name·웹 검색 도구·targetLabel(논문 id)·cardCount 1·targetNote(갈래별) · buildPrompt 선행 없이는 parse null · resultLogParts", async () => {
+  it("kindOf — 실린 해만 묻는 논문(yearless)은 실린 해 찾기 · 출처 미연결·출처가 없는 논문은 실린 곳 찾기 — 둘 다 웹 검색", () => {
+    const v = createVenueVerifier({ httpCheck: async () => true });
+    const target = (section: VenueTarget["section"]): VenueTarget => ({ paperId: "p", section, title: "T", venueText: "", recheck: false });
+    expect(v.kindOf(target("yearless"))).toBe("venue-year");
+    expect(v.kindOf(target("unlinked"))).toBe("venue-place");
+    expect(v.kindOf(target("unpublished"))).toBe("venue-place");
+    for (const section of ["unlinked", "unpublished", "yearless"] as const) expect(allowedToolsFor(v.kindOf(target(section))), section).toEqual(["WebSearch"]);
+  });
+
+  it("name·targetLabel(논문 id)·cardCount 1·targetNote(갈래별) · buildPrompt 선행 없이는 parse null · resultLogParts", async () => {
     const v = createVenueVerifier({ httpCheck: async () => true });
     expect(v.name).toBe("venue");
-    expect(v.allowedTools).toEqual(["WebSearch"]);
     const id = await seedVenuePaper(db, { title: "Scaling Laws", venue: "Proc. ICML" });
     await seedVenuePaper(db, { title: "Only arXiv", venue: "arXiv" });
     const [t1, t2] = (await selectVenueTargets(db, 5)).verify;
@@ -52,6 +61,7 @@ describe("verify.venue 잡 러너 — 주입 callLlm·httpCheck 한 회차", () 
     const u = await runner().runOne!(ctx);
     expect(llm.calls).toHaveLength(1);
     expect(llm.calls[0].allowedTools).toEqual(["WebSearch"]);
+    expect(llm.kindsCalled).toEqual(["venue-place"]); // 출처 미연결 후보 = 실린 곳 찾기
     expect(llm.calls[0].prompt).toContain('"id": "icml"');
     expect(urls).toEqual(["https://icml.cc/p"]);
     expect(u.status).toBe("ok");

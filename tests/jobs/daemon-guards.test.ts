@@ -111,6 +111,13 @@ describe("scripts/note-run.ts 배선 순서(소스 구조 — import하면 데�
     expect(src.indexOf("await pump(", firstPump + 1)).toBe(-1); // 기동 만회 pump는 하나뿐
     expect(poll).toBeLessThan(firstPump);
   });
+
+  it("한 걸음의 호출은 종류로 부른다 — callLlm은 createKindCallLlm, callPolicies는 routedCallPolicies이고 둘이 같은 정지(paused)·같은 시각(at)을 본다", () => {
+    // 둘이 어긋나면(한쪽만 새 시각) 러너의 canEscalate(kind)와 실제로 가는 칸이 다른 정지를 본다 — 실행으로는 못 닿는 자리라 소스로 못박는다.
+    expect(src).toContain("callLlm: createKindCallLlm(kindPolicies, caller, paused, at),");
+    expect(src).toContain("callPolicies: routedCallPolicies(kindPolicies, paused, at),");
+    expect(src).not.toContain("caller.forPolicy("); // 잡 하나의 정책으로 호출기를 닫는 배선은 없다(종류가 정책을 고른다)
+  });
 });
 
 describe("lockHealth — 잠금이 아직 내 것인가", () => {

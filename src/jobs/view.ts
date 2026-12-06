@@ -39,7 +39,7 @@ import { recentRuns, type BlockedRunSummary, type JobRunRow } from "@/ops/job-ru
 import { isJobId, type JobId, type JobRunName, type JobRunStatus } from "./ids";
 import { isLlmProvider } from "./llm-vocab";
 import { JOB_META, JOB_ORDER, jobLabelOf, type JobGroup, type JobMeta, type JobMode } from "./registry-meta";
-import { loadJobPolicies, loadLlmPolicy, type EffectiveJobPolicy, type LlmPolicy } from "./policy";
+import { loadJobPolicies, loadLlmPolicy, resolveCallPolicies, type EffectiveJobPolicy, type LlmPolicy } from "./policy";
 import { isPaused, routeProvider } from "./scheduler";
 import { JOB_REGISTRY } from "./registry";
 import type { JobCtx } from "./runners/types";
@@ -356,7 +356,8 @@ function webCtx(db: Db, policy: EffectiveJobPolicy, llm: LlmPolicy): JobCtx {
     throw new Error("웹 서버는 LLM·임베딩을 부르지 않는다(hasWork 전용 컨텍스트)");
   };
   return {
-    db, policy, llm, callLlm: refuse, embed: refuse, log: () => {}, shouldStop: () => true, manual: false,
+    // callPolicies(필수 칸)는 이미 읽은 전역 행만으로 푼 값이다 — 호출하지 않는 컨텍스트라 읽히지 않는다(잡·종류 행을 또 읽지 않는다).
+    db, policy, llm, callLlm: refuse, callPolicies: resolveCallPolicies(llm), embed: refuse, log: () => {}, shouldStop: () => true, manual: false,
     rateRemaining: Number.POSITIVE_INFINITY, // hasWork만 부른다 — 링은 데몬 메모리라 웹은 모른다
   };
 }

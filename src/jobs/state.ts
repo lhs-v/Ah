@@ -20,7 +20,7 @@ import type { Db } from "@/db/client";
 import { jobRuns, type LlmProvider } from "@/db/schema";
 import { JOB_IDS, type JobId } from "@/jobs/ids";
 import { JOB_META } from "@/jobs/registry-meta";
-import { loadLlmPolicy, loadJobPolicies, clearManual, type LlmPolicy } from "@/jobs/policy";
+import { loadLlmPolicy, loadJobPolicies, clearManual, resolveCallPolicies, type LlmPolicy } from "@/jobs/policy";
 import { RateWindow, dailyCounter, type DailyCounter } from "@/jobs/rate-window";
 import { jobBackoffUntil, type RunRowLite } from "@/jobs/backoff";
 import { inWindow, isPaused, periodicDue, type JobState, type SchedulerInput } from "@/jobs/scheduler";
@@ -207,6 +207,8 @@ export async function buildSchedulerInput(
   // 그 사이 저장이 끼면 판정의 llm과 잡 정책이 서로 다른 전역 스냅샷에서 풀린다.
   const llm = await loadLlmPolicy(db);
   const policies = await loadJobPolicies(db, llm);
+  // hasWork 전용 컨텍스트의 호출 종류 정책(JobCtx.callPolicies — 필수 칸) — 이미 읽은 전역 행만으로 푼다(행을 또 읽지 않는다 — 걸음마다 부르는 입력 조립에 질의를 더하지 않는다). hasWork는 호출하지 않아 값을 읽지 않는다.
+  const callPolicies = resolveCallPolicies(llm);
   const inWin = inWindow(llm.windowStartHour, llm.windowEndHour, now.getHours());
   const ids: readonly JobId[] = opts.only ? [opts.only] : JOB_IDS;
   const jobs = await Promise.all(ids.map(async (id): Promise<JobState> => {
@@ -225,7 +227,7 @@ export async function buildSchedulerInput(
       } else {
         try {
           const n = await registry[id].hasWork({
-            db, policy, llm, callLlm: NO_LLM, embed: NO_EMBED, log, shouldStop: () => false, manual, rateRemaining,
+            db, policy, llm, callLlm: NO_LLM, callPolicies, embed: NO_EMBED, log, shouldStop: () => false, manual, rateRemaining,
           });
           hasWork = Number.isFinite(n) && n > 0 ? n : 0;
           if (cacheable) mem.work.set(id, { value: hasWork, at: now });

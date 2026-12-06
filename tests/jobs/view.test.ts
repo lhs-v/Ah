@@ -20,6 +20,8 @@ import { markDaemonStart, markDaemonStop, markDaemonTick, TICK_STALE_MS } from "
 import { summarizeRun } from "@/jobs/summary";
 import { JOB_META, JOB_ORDER, jobLabelOf } from "@/jobs/registry-meta";
 import type { JobId } from "@/jobs/ids";
+import { CALL_KIND_IDS } from "@/jobs/call-kind-ids";
+import type { JobCtx } from "@/jobs/runners/types";
 import { loadJobPolicies, loadLlmPolicy, pauseProvider } from "@/jobs/policy";
 import { jobBackoffUntil } from "@/jobs/backoff";
 import { todayLlmCalls } from "@/jobs/run-record";
@@ -316,6 +318,23 @@ describe("loadJobsState — 표 데이터", () => {
     expect(job(s, "verify.author").next.backlog).toBe(0);
     expect(job(s, "enrich").next).not.toHaveProperty("backlog"); // 비싼 잡 — 화면 "—"
     expect(job(s, "authors").next).not.toHaveProperty("backlog");
+  });
+
+  it("기본 hasWork의 웹 컨텍스트 — LLM은 못 부르고, 종류 정책(callPolicies)은 열네 종류가 모두 실린다(필수 칸 · 전역 행으로 푼 값)", async () => {
+    const db = await createTestDb();
+    await db.insert(llmPolicy).values({ id: "default", provider: "codex" });
+    const seen: JobCtx[] = [];
+    const spy = vi.spyOn(JOB_REGISTRY.note, "hasWork").mockImplementation(async (ctx) => { seen.push(ctx); return 4; });
+    try {
+      const s = await loadJobsState(db, NOW); // hasWork를 주입하지 않는다 — 기본 경로(레지스트리 hasWork + webCtx)
+      expect(job(s, "note").next.backlog).toBe(4);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(seen).toHaveLength(1);
+    expect(Object.keys(seen[0].callPolicies)).toEqual([...CALL_KIND_IDS]);
+    expect(seen[0].callPolicies.note.primary.provider).toBe("codex"); // 지금의 전역 행으로 푼 값
+    await expect(seen[0].callLlm("note", "p", {})).rejects.toThrow("웹 서버는 LLM·임베딩을 부르지 않는다");
   });
 
   it("커버리지 — 목표 최대 나이가 있는 수확 잡 넷에만 일수로 · 지연 판정 · 로더가 던지면 범위만 비고 표는 산다", async () => {

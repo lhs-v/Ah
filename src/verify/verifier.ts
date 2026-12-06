@@ -9,7 +9,8 @@
  * | 조각 | 계약 |
  * |---|---|
  * | 선별 `select(db, limit)` | DB에서 검증 대상을 **결정론 순서**로 수집(벤치마크: 카드 최초 created_at asc → slug asc). LLM 없이 끝낼 수 있는 대상(어휘 일치·거절 명부 일치)은 autoApprove·autoReject 버킷으로 **분류만** 한다 — select는 **순수 읽기**다(스펙 §4의 "즉시 처리"의 *실행*은 소비자 run-verify가 apply 층으로 한다 — 선별을 다시 돌려도 DB가 안 변해야 테스트·재선정이 결정론이다). `limit`은 **verify 버킷만** 소비한다(LLM 예산이므로 — auto 버킷은 호출 0이라 무제한). |
- * | 프롬프트 `buildPrompt(db, target)` | 컨텍스트+질문+출력 스키마. 도구 필요 여부는 검증기가 `allowedTools`로 선언(벤치마크는 `["WebSearch"]` — enrichAllowedTools 관례. `undefined`면 `--allowedTools` 플래그 자체가 안 붙는다). db를 받는 이유: 어휘·로컬 증거를 **호출 직전에** 읽어야 같은 회차의 앞선 생성이 뒤 프롬프트에 실린다(순차 처리 계약 — 스펙 §4). |
+ * | 호출 종류 `kindOf(target)` | 그 대상이 부르는 호출 종류(call-kinds.ts — 저자: 신원 \| 지금 소속, 기관: 표기 묶기 \| 프로필, 출처: 실린 곳 \| 실린 해, 벤치마크·인용은 하나). 모델·폴백·큰 모델로 다시도 도구(웹 검색)도 그 종류가 가진다 — 러너가 `allowedToolsFor(kind)`로 읽어 호출에 넘기고(`undefined`면 `--allowedTools` 플래그 자체가 안 붙는다) 검증기는 도구를 따로 선언하지 않는다. 아래 로그 훅과 같이 **던지지 않아야 한다**. |
+ * | 프롬프트 `buildPrompt(db, target)` | 컨텍스트+질문+출력 스키마. db를 받는 이유: 어휘·로컬 증거를 **호출 직전에** 읽어야 같은 회차의 앞선 생성이 뒤 프롬프트에 실린다(순차 처리 계약 — 스펙 §4). |
  * | 파서 `parse(raw)` | **던지지 않고 빈손(null) 착지**(parseEnrichOutput 동형). 형식 위반·근거 없는 판정은 버린다 — null이면 apply를 부르지 않고 대상은 다음 회차에 재선정된다. |
  * | 인입 `apply(db, target, verdict)` | 판정의 적용(모든 쓰기)을 **한 트랜잭션**으로. 실패 시 전체 롤백 → 대상이 다음 회차에 재선정. 외부 의존(HTTP 실측 등)은 검증기 조립 시점에 닫는다(주입 — 계약 시그니처에 안 실린다). 반환은 공통 `VerifyOutcome`(러너 집계 재료). |
  * | auto 인입 `applyAutoApprove`/`applyAutoReject`(db, target) | 선별 auto 2버킷의 *실행*(호출 0) — E-Task 3에서 계약 승격(전에는 run-verify가 applyBenchmarkAuto*를 직수입). 인입과 같은 트랜잭션·반환 규율. |
@@ -24,6 +25,7 @@
  * 있다(무한 루프 없음·조용한 유실 없음).
  */
 import type { Db } from "@/db/client";
+import type { CallKindId } from "@/jobs/call-kind-ids";
 import type { PageText } from "@/verify/http-check";
 // 순환 없음: benchmark/factory는 이 파일에서 **타입만** 가져간다(import type — 런타임에 지워진다).
 import { createBenchmarkVerifier } from "@/verify/benchmark/factory";
@@ -110,8 +112,8 @@ export type VerifyOutcome = {
 export type Verifier<T, V> = {
   /** 로그·요약의 접두(예: "benchmark") — 러너가 `name/targetLabel`로 대상 참조를 조립한다. */
   name: string;
-  /** `claude -p --allowedTools` 선언 — undefined면 플래그 없음(enrichAllowedTools·buildClaudeArgs 계약). */
-  allowedTools: readonly string[] | undefined;
+  /** 그 대상이 부르는 호출 종류(위 표 `kindOf`) — 러너가 호출마다 종류로 부르고, 그 종류의 도구 선언(allowedToolsFor)이 `--allowedTools`가 된다. 로그 훅 3종과 같은 무던짐 계약. */
+  kindOf(target: T): CallKindId;
   select(db: Db, limit: number): Promise<VerifierSelection<T>>;
   buildPrompt(db: Db, target: T): Promise<string>;
   parse(raw: string): V | null;

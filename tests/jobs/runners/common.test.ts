@@ -10,23 +10,32 @@ import {
   trackLlm, replyLabel, replyModel, replyEffort, blockedUnit, limitReason, emptyUnit,
 } from "@/jobs/runners/common";
 import { unitCooldown, clearUnitCooldowns } from "@/jobs/runners/cooldown";
-import { reply, scriptedLlm } from "./ctx-fixture";
+import { callPolicies, escalating, reply, scriptedLlm } from "./ctx-fixture";
 
 beforeEach(() => { clearUnitCooldowns(); });
 
 describe("trackLlm — 실제 답한 공급자를 센다", () => {
   it("공급자별 호출 수·폴백 수 · 도장은 마지막 답의 공급자·모델 · 도구 인자는 그대로 통과", async () => {
     const llm = scriptedLlm(reply("a"), reply("b", { provider: "codex", model: null, fellBack: true }));
-    const t = trackLlm({ callLlm: llm.fn });
+    const t = trackLlm({ callLlm: llm.fn, callPolicies: callPolicies() });
     expect(t.stamp()).toEqual({}); // 호출 전엔 도장이 없다(blocked·빈손 단위가 공급자를 지어내지 않는다)
-    expect(await t.text("p1", ["WebSearch"])).toBe("a");
-    expect((await t.call("p2")).provider).toBe("codex");
+    expect(await t.text("venue-place", "p1", ["WebSearch"])).toBe("a");
+    expect((await t.call("curate", "p2")).provider).toBe("codex");
     expect(t.counters()).toEqual({ llmClaude: 1, llmCodex: 1, llmFallbacks: 1 });
     expect(t.stamp()).toEqual({ provider: "codex", model: CODEX_DEFAULT_MODEL });
+    // 종류는 호출마다 그대로 통과한다 — 한 단위가 여러 종류를 부를 수 있다
     expect(llm.calls).toEqual([
-      { prompt: "p1", allowedTools: ["WebSearch"] },
-      { prompt: "p2", allowedTools: undefined },
+      { kind: "venue-place", prompt: "p1", allowedTools: ["WebSearch"] },
+      { kind: "curate", prompt: "p2", allowedTools: undefined },
     ]);
+    expect(llm.kindsCalled).toEqual(["venue-place", "curate"]);
+  });
+
+  it("canEscalate는 종류마다 — 그 종류의 정책에 다시 물을 칸이 있을 때만(JobCtx.callPolicies)", () => {
+    const t = trackLlm({ callLlm: scriptedLlm(reply("x")).fn, callPolicies: escalating("note") });
+    expect(t.canEscalate("note")).toBe(true);
+    expect(t.canEscalate("suggest")).toBe(false); // 같은 잡이 이어 붙이는 종류여도 따로다
+    expect(trackLlm({ callLlm: scriptedLlm(reply("x")).fn, callPolicies: callPolicies() }).canEscalate("note")).toBe(false);
   });
 
   it("라벨은 providerLabel 형식 — null 모델·effort는 각 CLI 센티널", () => {

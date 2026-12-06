@@ -36,7 +36,8 @@
  * 파일이라 테스트가 못 닿는다).
  *
  * LLM 호출은 프로세스당 하나의 createLlmCaller(src/jobs/llm-call.ts)다 — 명령 1회 실행(execCommand)은
- * src/jobs/llm-exec.ts(웹 질문·해설과 공용 — 2026-09-24 LLM 스택 통합). 기동 만회(꺼져 있던 동안 도래한 주기
+ * src/jobs/llm-exec.ts(웹 질문·해설과 공용 — 2026-09-24 LLM 스택 통합). 한 걸음의 호출은 호출 종류로 부른다(src/jobs/kind-caller.ts —
+ * 종류마다 그 종류의 정책으로 이 호출기를 잇는다). 기동 만회(꺼져 있던 동안 도래한 주기
  * 잡·밀린 배치·백로그)는 별도 코드가 없다: 기동 직후 첫 판정이 자연히 그것들을 고른다.
  */
 import fs from "node:fs";
@@ -58,7 +59,8 @@ import { JOB_META } from "@/jobs/registry-meta";
 import { JOB_REGISTRY } from "@/jobs/registry";
 import type { JobCtx } from "@/jobs/runners/types";
 import { createLlmCaller, type LlmCaller } from "@/jobs/llm-call";
-import { loadLlmPolicy, loadJobPolicies, pauseProvider, requestManual } from "@/jobs/policy";
+import { createKindCallLlm, routedCallPolicies } from "@/jobs/kind-caller";
+import { loadLlmPolicy, loadJobPolicies, loadCallPolicies, pauseProvider, requestManual } from "@/jobs/policy";
 import { pickNextJob, routeProvider } from "@/jobs/scheduler";
 import { parseSignal, formatSignal } from "@/jobs/signals";
 import { lockHealth, makeSafetyTick, startSafetyPoll, type SafetyPoll } from "@/jobs/daemon-guards";
@@ -171,22 +173,27 @@ function loopDeps(db: Db, caller: LlmCaller, only: JobId | null): LoopDeps {
     run: async (jobId, manual) => {
       // 정책은 실행 직전에 다시 읽는다 — 판정과 실행 사이에 사람이 공급자·모델을 바꿨으면 새 값으로 돈다
       // (1단위 = 1스냅샷: 한 논문의 note·suggest가 같은 칸으로 만들어진다 — 종전 §7.7 규율).
-      // 전역 행 1회 → 잡 정책 해석(최종 리뷰 m4 — 라우팅의 정지 칸과 유효 정책이 같은 스냅샷).
+      // 전역 행 1회 → 잡 정책 해석(최종 리뷰 m4 — 라우팅의 정지 칸과 유효 정책이 같은 스냅샷) → 호출 종류 정책(같은 전역 행).
       const llm = await loadLlmPolicy(db);
       const policies = await loadJobPolicies(db, llm);
+      const kindPolicies = await loadCallPolicies(db, llm);
       const base = policies[jobId];
       // 주 공급자가 정지면 폴백 쪽 전역 칸으로 바꿔 탄다(판정 R11) — 정지 공급자를 매 단위 두드리지 않게.
       // 주가 살아 있어도 폴백 공급자가 정지면 폴백을 닫는다(최종 리뷰 M1 — 규칙은 routedPolicy 한 벌).
+      // 이 잡 단위 라우팅은 스케줄러 판정(돌 수 있나)과 ctx.policy의 몫이고, 호출은 아래 종류 단위 라우팅(createKindCallLlm)이 같은 정지(paused)·같은 시각(at)으로 따로 건다.
       const at = new Date();
+      const paused = { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil };
       const policy = JOB_META[jobId].usesProvider
-        ? routedPolicy(base, llm, routeProvider(base, { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }, at), at)
+        ? routedPolicy(base, llm, routeProvider(base, paused, at), at)
         : base;
       // 호출 수는 러너가 결과 counters에 싣는다(Task 4 trackLlm — R35) — 여기서 호출기를 감싸 따로 세지 않는다.
-      // 폴백 칸은 유효 정책(fallbackProvider·fallbackModel·fallbackEffort)이 이미 싣고 있다 — forPolicy는 정책 하나만 받는다.
+      // 호출은 종류로 부른다(호출 종류 설계 §3): 러너가 호출마다 종류를 말하면 그 종류의 유효 정책(종류 칸 → 집 잡 칸 → 추천표 → 전역 칸 · 폴백 묶음 · 큰 모델로 다시)으로 forPolicy가 닫힌다.
+      // callPolicies = 같은 정지를 건 종류별 정책(러너의 canEscalate(kind)가 읽는다).
       const ctx: JobCtx = {
         db, policy, llm, embed, log, manual,
         rateRemaining: rateRemainingOf(mem, jobId, policy.perHour, at), // 배치 회차 크기 상한(최종 리뷰 m2)
-        callLlm: caller.forPolicy(policy),
+        callLlm: createKindCallLlm(kindPolicies, caller, paused, at),
+        callPolicies: routedCallPolicies(kindPolicies, paused, at),
         shouldStop: () => stopping,
       };
       limitSeen.take(); // 걸음 밖에서 쌓인 관찰은 이 걸음의 것이 아니다(호출은 걸음 안에서만 난다 — 방어)

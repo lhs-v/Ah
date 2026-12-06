@@ -27,6 +27,7 @@ import {
   type PassVTally, type VerifierDepsOverrides,
 } from "@/verify/run-verify";
 import type { JobId } from "@/jobs/ids";
+import { allowedToolsFor } from "@/jobs/call-kinds";
 import { asLimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
 import { noteUnitFailure, noteUnitSuccess, unitCooldown, unitSkipIds } from "./cooldown";
@@ -120,15 +121,19 @@ async function runVerifyUnit(
     ...(error === undefined ? {} : { error }),
   });
   try {
+    // 호출 종류 — 대상이 정한다(저자: 신원 | 지금 소속, 기관: 표기 묶기 | 프로필, 출처: 실린 곳 | 실린 해). 모델·폴백·큰 모델로 다시도, 도구(웹 검색)도 그 종류가 가진다(call-kinds.ts) —
+    // 검증기는 도구를 따로 선언하지 않는다.
+    const kind = verifier.kindOf(target);
+    const tools = allowedToolsFor(kind);
     const note = verifier.targetNote ? verifier.targetNote(target) : `카드 ${verifier.cardCount(target)}장`;
     ctx.log(`Pass V: ${ref} — ${note}`);
     const prompt = await verifier.buildPrompt(ctx.db, target);
-    let verdict = verifier.parse((await llm.call(prompt, verifier.allowedTools)).text);
-    // 어려우면 큰 모델로 다시(2026-11-26) — 못 읽은 답·검증기가 애매하다고 본 답(escalate)이면 같은 프롬프트를 정책의 다시 물을 칸으로 한 번 더.
+    let verdict = verifier.parse((await llm.call(kind, prompt, tools)).text);
+    // 어려우면 큰 모델로 다시(2026-11-26) — 못 읽은 답·검증기가 애매하다고 본 답(escalate)이면 같은 프롬프트를 그 종류의 다시 물을 칸으로 한 번 더.
     // 큰 모델의 답도 못 읽으면 앞 답(있으면)을 쓴다 — 없으면 종전처럼 파싱 실패.
-    if (llm.canEscalate() && (verdict == null || verifier.escalate?.(verdict) === true)) {
+    if (llm.canEscalate(kind) && (verdict == null || verifier.escalate?.(verdict) === true)) {
       ctx.log(`큰 모델로 다시 ${ref} — ${verdict == null ? "못 읽은 답" : "애매한 답"}`);
-      verdict = verifier.parse((await llm.callStrong(prompt, verifier.allowedTools)).text) ?? verdict;
+      verdict = verifier.parse((await llm.callStrong(kind, prompt, tools)).text) ?? verdict;
     }
     if (verdict == null) {
       tally = addPassVUnparsed(tally);

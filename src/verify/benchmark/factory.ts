@@ -16,7 +16,7 @@ import {
   applyBenchmarkVerdict, applyBenchmarkAutoApprove, applyBenchmarkAutoReject,
   type BenchmarkApplyDeps, type BenchmarkApplyResult,
 } from "./apply";
-import { allowedToolsFor } from "@/jobs/call-kinds";
+import type { CallKindId } from "@/jobs/call-kind-ids";
 
 // URL 실측은 공용 조각으로 이사(src/verify/http-check.ts — 저자 스펙 §10 E3 이월 해소). 이 재수출은 옛
 // 경로(tests/verify/run-verify.test.ts의 계약 테스트)를 살리는 호환층이다 — 새 소비자는 http-check를 직접
@@ -30,7 +30,7 @@ export { defaultHttpCheck, HTTP_CHECK_TIMEOUT_MS } from "@/verify/http-check";
  */
 export type BenchmarkVerifier = {
   name: string;
-  allowedTools: readonly string[] | undefined;
+  kindOf(target: BenchmarkTarget): CallKindId;
   select(db: Db, limit: number): Promise<VerifierSelection<BenchmarkTarget>>;
   buildPrompt(db: Db, target: BenchmarkTarget): Promise<string>;
   parse(raw: string): BenchmarkVerdict | null;
@@ -53,7 +53,7 @@ export function createBenchmarkVerifier(deps: BenchmarkApplyDeps): BenchmarkVeri
   let ctx: ParseBenchmarkVerdictCtx | null = null;
   return {
     name: "benchmark",
-    allowedTools: allowedToolsFor("benchmark-verify"), // links·hfId의 웹 확인이 이 프롬프트의 요구 — 도구 정책은 종류 선언이 가진다(call-kinds.ts)
+    kindOf: () => "benchmark-verify", // 종류 하나 — links·hfId의 웹 확인이 이 프롬프트의 요구라 도구(웹 검색)는 종류 선언이 가진다(call-kinds.ts)
     select: (db, limit) => selectBenchmarkTargets(db, limit),
     async buildPrompt(db, target) {
       const built = await buildBenchmarkVerifyPrompt(db, target);

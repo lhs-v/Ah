@@ -75,7 +75,7 @@ export const curateRunners: JobRunners = {
         embed: async (t) => {
           try { return await ctx.embed(t); } catch (e) { lastEmbedError = e; throw e; }
         },
-        callLlm: (prompt) => llm.text(prompt),
+        callLlm: (prompt) => llm.text("curate", prompt),
         shouldStop: ctx.shouldStop,
         log: ctx.log,
         onEmbedFailure: (f) => {

@@ -10,7 +10,8 @@ import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import { mkCtx, reply, scriptedLlm } from "../jobs/runners/ctx-fixture";
 import { VERIFIER_FACTORIES, type VerifierDeps } from "@/verify/verifier";
 import { createAuthorVerifier } from "@/verify/author/factory";
-import { selectAuthorTargets } from "@/verify/author/select";
+import { selectAuthorTargets, type AuthorTarget } from "@/verify/author/select";
+import { allowedToolsFor } from "@/jobs/call-kinds";
 import { seedAuthor, snapshotHitting, snapshotOf } from "./author-fixture";
 
 let db: TestDb;
@@ -40,15 +41,26 @@ describe("createAuthorVerifier", () => {
     expect(v.escalate({ mode: "affiliation", currentAffiliation: null })).toBe(false);
   });
 
-  it("등록: VERIFIER_FACTORIES = [benchmark, author, institution, citation, venue] · name/allowedTools/targetLabel/cardCount/targetNote", async () => {
+  it("등록: VERIFIER_FACTORIES = [benchmark, author, institution, citation, venue] · name/kindOf(도구)/targetLabel/cardCount/targetNote", async () => {
     expect(VERIFIER_FACTORIES.map((f) => f(deps).name)).toEqual(["benchmark", "author", "institution", "citation", "venue"]);
     const v = createAuthorVerifier(deps);
-    expect(v.allowedTools).toEqual(["WebSearch"]);
     await seedAuthor(db, "n", { papers: 4, over: { profileSnapshot: snapshotHitting("n", 4) } });
     const [target] = (await selectAuthorTargets(db, 1)).verify;
+    expect(allowedToolsFor(v.kindOf(target))).toEqual(["WebSearch"]); // 도구 정책은 그 대상의 호출 종류가 가진다
     expect(v.targetLabel(target)).toBe("n");
     expect(v.cardCount(target)).toBe(4);
     expect(v.targetNote?.(target)).toBe("initial · 서재 4편 · 스냅샷 있음");
+  });
+
+  it("kindOf — 지금 소속만 묻는 회차는 저자 지금 소속 찾기 · 신원·프로필 회차(첫 검증·갱신)는 저자 신원 확인·프로필 — 둘 다 웹 검색", () => {
+    const v = createAuthorVerifier(deps);
+    const target = (mode: AuthorTarget["mode"]): AuthorTarget => ({
+      authorId: "a", slug: "a", name: "A", aliases: [], s2AuthorId: null, mode, libraryPaperIds: [], libraryPaperCount: 0, snapshotPresent: false,
+    });
+    expect(v.kindOf(target("affiliation"))).toBe("author-affiliation");
+    expect(v.kindOf(target("initial"))).toBe("author-identity");
+    expect(v.kindOf(target("refresh"))).toBe("author-identity");
+    for (const mode of ["initial", "refresh", "affiliation"] as const) expect(allowedToolsFor(v.kindOf(target(mode))), mode).toEqual(["WebSearch"]);
   });
 
   it("🔴 noteAttempt 경로 1: 파싱 실패 ×3 → verify_attempts 3 → 4회차 select 제외(예산 영구 점유 차단) · vUnparsed 집계", async () => {
@@ -118,6 +130,7 @@ describe("createAuthorVerifier", () => {
     expect(llm.calls[0].prompt).toContain("지금 소속 하나만");
     expect(llm.calls[0].prompt).not.toContain('"identity"');
     expect(llm.calls[0].allowedTools).toEqual(["WebSearch"]);
+    expect(llm.kindsCalled).toEqual(["author-affiliation"]); // 같은 잡이어도 지금 소속 회차는 그 종류의 칸으로 간다
     expect(ctx.logs.some((l) => l.includes("Pass V: author/aff-runner — affiliation"))).toBe(true);
     expect(ctx.logs.some((l) => l.includes("완료(Pass V) author/aff-runner") && l.includes("affiliation") && l.includes("소속 사람 확인 대기"))).toBe(true);
     // 요청은 남는다 — 요청 하나 = 소속 먼저, 그다음 전체 갱신(select 버킷 1 · apply affiliation 가드).

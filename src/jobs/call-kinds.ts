@@ -2,7 +2,7 @@
  * 호출 종류 선언(호출 종류 설계 §3) — 잡 아래 한 단계. **잡 = 언제·얼마나, 호출 종류 = 무엇을 묻나.**
  *
  * 한 곳에 두는 것: 화면 이름 · 줄임말 · 하는 일 한 줄 · 도구(웹 검색) · 집 잡. 종류를 가리키는 말과 도구 정책은 여기 한 벌이고,
- * 검증기 팩토리가 `allowedToolsFor`로 읽는다. 잡이 부르는 종류의 목록은 JOB_META[*].kinds(registry-meta.ts — 잡 안 순서)다.
+ * 검증 러너가 `verifier.kindOf(대상)`의 종류로 `allowedToolsFor`를 읽는다(검증기는 도구를 따로 선언하지 않는다). 잡이 부르는 종류의 목록은 JOB_META[*].kinds(registry-meta.ts — 잡 안 순서)다.
  * 종류 추가 = 이 표 1건 + call-kind-ids.ts 1값 + 그 종류를 부르는 잡의 kinds 1칸 + 프롬프트·파서·저장(kind 디스패치 관례).
  *
  * ⚠ "use client" 화면이 읽는다 — 값 import 금지(drizzle·@/db). tests/jobs/registry-meta.test.ts "클라 번들 규율"이 소스를 읽어 핀한다.
@@ -101,7 +101,7 @@ export const CALL_KINDS: Record<CallKindId, CallKindMeta> = {
 const WEB_SEARCH_TOOLS: readonly string[] = ["WebSearch"];
 
 /**
- * 이 종류의 호출이 쓰는 도구 — `--allowedTools`의 원천(검증기 팩토리가 읽는다). 웹 검색을 늘 쓰는 종류만 ["WebSearch"]이고
+ * 이 종류의 호출이 쓰는 도구 — `--allowedTools`의 원천(검증 러너가 대상의 종류로 읽는다). 웹 검색을 늘 쓰는 종류만 ["WebSearch"]이고
  * 나머지는 undefined = 도구 없음이다(`--allowedTools`가 안 붙는다 — buildClaudeArgs 계약).
  * "benchmark-only"(절 보강)도 undefined다: 그 도구는 호출마다 대상 종이 정하므로(벤치마크이고 채울 links·hfId가 남았을 때만 —
  * run-enrich.ts enrichAllowedTools·benchmarkNeedsLinkSearch) 종류 값 하나로 답할 수 없다. 절 보강은 이 함수를 읽지 않는다.

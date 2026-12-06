@@ -17,7 +17,7 @@ import { replacePaperAuthors } from "@/ingest/paper-authors";
 import { LimitError } from "@/notes/llm-limit";
 import { CALL_FAIL_STOP, countAffiliationTargets, createAffiliationsRunners } from "@/jobs/runners/affiliations";
 import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
-import { jobPolicy, mkCtx, reply, scriptedLlm } from "./ctx-fixture";
+import { escalating, jobPolicy, mkCtx, reply, scriptedLlm } from "./ctx-fixture";
 
 let db: TestDb;
 beforeEach(async () => { db = await createTestDb(); clearUnitCooldowns(); });
@@ -175,6 +175,7 @@ describe("affiliations 잡 — 답 적용·실패 기록", () => {
     expect(Object.values(res.counters).every((v) => typeof v === "number")).toBe(true);
     expect(llm.calls).toHaveLength(1);
     expect(llm.calls[0].allowedTools).toBeUndefined();
+    expect(llm.kindsCalled).toEqual(["first-page"]);
     expect(llm.calls[0].prompt.split("\n")).toEqual(expect.arrayContaining(["0:Carlos E. Jimenez", "1:John Yang"]));
     expect(llm.calls[0].prompt).toContain("1Princeton University 2Stanford University");
 
@@ -447,7 +448,7 @@ describe("affiliations 잡 — 실전 씨앗 적용(applySeedAliases)", () => {
 
 // 어려우면 큰 모델로 다시(2026-11-26 — reports/llm-policy 시험: 빠른 모델이 첫 쪽의 연구소 표기 "AI Frontiers"를 "소속 없음"으로 읽은 자리).
 describe("affiliations 잡 — 어려우면 큰 모델로 다시", () => {
-  const ESC = jobPolicy("affiliations", { provider: "codex", model: "gpt-6.2-sol", escalation: { model: null, effort: null } });
+  const ESC = escalating("first-page");
   const fast = (text: string) => reply(text, { provider: "codex", model: "gpt-6.2-sol" });
   const strong = (text: string) => reply(text, { provider: "codex", model: "gpt-6.2-astra" });
   const NO_INFO = answer({ hasInfo: false, institutions: [] });
@@ -456,7 +457,7 @@ describe("affiliations 잡 — 어려우면 큰 모델로 다시", () => {
     const id = await seedPaper();
     const { r } = runners();
     const llm = scriptedLlm(fast(NO_INFO), strong(answer()));
-    const ctx = mkCtx(db, "affiliations", { callLlm: llm.fn, policy: ESC });
+    const ctx = mkCtx(db, "affiliations", { callLlm: llm.fn, callPolicies: ESC });
     const res = await r.runRound!(ctx);
     expect(llm.calls.map((c) => c.strong ?? false)).toEqual([false, true]);
     expect(llm.calls[1].prompt).toBe(llm.calls[0].prompt);
@@ -469,7 +470,7 @@ describe("affiliations 잡 — 어려우면 큰 모델로 다시", () => {
   it("못 읽은 답 → 큰 모델로 · 읽히면 실패로 남기지 않는다", async () => {
     const id = await seedPaper();
     const { r } = runners();
-    const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: scriptedLlm(fast("I could not find the affiliations."), strong(answer())).fn, policy: ESC }));
+    const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: scriptedLlm(fast("I could not find the affiliations."), strong(answer())).fn, callPolicies: ESC }));
     expect(res).toMatchObject({ status: "ok", counters: { read: 1, failed: 0, llmEscalated: 1 } });
     expect(await printedOf(id)).toMatchObject({ status: "read", model: "codex:gpt-6.2-astra" });
   });
@@ -478,7 +479,7 @@ describe("affiliations 잡 — 어려우면 큰 모델로 다시", () => {
     const id = await seedPaper();
     const { r } = runners();
     const llm = scriptedLlm(fast("nope"), strong("still nope"));
-    const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: llm.fn, policy: ESC }));
+    const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: llm.fn, callPolicies: ESC }));
     expect(llm.calls).toHaveLength(2);
     expect(res).toMatchObject({ status: "ok", counters: { read: 0, failed: 1, llmEscalated: 1 } });
     expect(await printedOf(id)).toMatchObject({ status: "failed", attempts: 1 });
@@ -487,7 +488,7 @@ describe("affiliations 잡 — 어려우면 큰 모델로 다시", () => {
   it("큰 모델이 못 읽으면 빠른 모델의 '소속 없음' 답을 적용한다 — 빠른 모델로 적는다", async () => {
     const id = await seedPaper();
     const { r } = runners();
-    const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: scriptedLlm(fast(NO_INFO), strong("garbled")).fn, policy: ESC }));
+    const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: scriptedLlm(fast(NO_INFO), strong("garbled")).fn, callPolicies: ESC }));
     expect(res).toMatchObject({ status: "ok", counters: { read: 1, noInfo: 1, failed: 0, llmEscalated: 1 } });
     expect(await printedOf(id)).toMatchObject({ status: "read", model: "codex:gpt-6.2-sol", hasInfo: false });
   });
@@ -496,7 +497,7 @@ describe("affiliations 잡 — 어려우면 큰 모델로 다시", () => {
     const id = await seedPaper();
     const { r } = runners();
     const llm = scriptedLlm(fast(NO_INFO), () => { throw new Error("CLI 고장"); });
-    const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: llm.fn, policy: ESC }));
+    const res = await r.runRound!(mkCtx(db, "affiliations", { callLlm: llm.fn, callPolicies: ESC }));
     expect(res).toMatchObject({ status: "partial", counters: { read: 0, failed: 0, callFailed: 1 } });
     expect(await printedOf(id)).toBeNull();
   });
