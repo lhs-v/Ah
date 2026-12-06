@@ -98,6 +98,14 @@ type SlotContext = { cache: CodexModelsCache | null; claude: { model: string | n
 
 const UNKNOWN = "기본값(알 수 없음)";
 
+/** 한 칸의 실제 모델 · effort 풀이 — slotText(글 한 줄)와 slotChip(칩)이 같은 풀이를 쓴다. effort가 null이면 알 수 없다. */
+function resolveSlot(slot: CallSlotView, ctx: SlotContext): { model: string | null; effort: string | null } {
+  const codex = slot.provider === "codex";
+  const model = slot.model ?? (codex ? CODEX_DEFAULT_MODEL : ctx.claude?.model ?? null);
+  const effort = slot.effort ?? (codex ? (model ? defaultEffortOf(model, ctx.cache) : null) : ctx.claude?.effort ?? null);
+  return { model, effort };
+}
+
 /**
  * 한 칸이 **실제로 도는** 값 한 줄 — `모델 · effort(출처)`. 칸이 비어 CLI 기본으로 도는 자리는 설치된 CLI가 아는 값으로 채운다
  * (codex는 기본 모델 CODEX_DEFAULT_MODEL · 모델 목록의 기본 effort, claude는 개인 설정). 출처는 다섯 가지 낱말이다 —
@@ -107,9 +115,8 @@ const UNKNOWN = "기본값(알 수 없음)";
 export function slotText(slot: CallSlotView, ctx: SlotContext): string {
   const codex = slot.provider === "codex";
   if (!codex && slot.source === "default" && ctx.claude == null) return "claude 기본값(알 수 없음)";
-  const model = slot.model ?? (codex ? CODEX_DEFAULT_MODEL : ctx.claude?.model ?? null);
+  const { model, effort } = resolveSlot(slot, ctx);
   const modelText = model ?? `claude ${UNKNOWN}`;
-  const effort = slot.effort ?? (codex ? (model ? defaultEffortOf(model, ctx.cache) : null) : ctx.claude?.effort ?? null);
   const sourceWord = {
     recommended: `추천 ${ctx.comparedAt}`,
     kind: "이 종류에 따로 둠",
@@ -121,6 +128,13 @@ export function slotText(slot: CallSlotView, ctx: SlotContext): string {
   // 출처가 default가 아닌데 effort 칸만 비었으면 그 effort는 CLI가 채운 것이다 — 어디서 왔는지 덧붙인다.
   const filled = slot.effort == null && slot.source !== "default" ? ` · effort ${codex ? "모델 기본값" : "개인 설정"}` : "";
   return `${modelText} · ${effort}(${sourceWord}${filled})`;
+}
+
+/** 모델 칸의 칩 글 — `짧은 모델 · effort`(출처 낱말 없음 — 출처는 칩 곁의 상태 낱말이 말한다). slotText와 같은 풀이이고 알 수 없는 값도 같은 말이다. */
+export function slotChip(slot: CallSlotView, ctx: SlotContext): string {
+  if (slot.provider !== "codex" && slot.source === "default" && ctx.claude == null) return "claude 기본값(알 수 없음)";
+  const { model, effort } = resolveSlot(slot, ctx);
+  return `${model == null ? `claude ${UNKNOWN}` : shortModel(model)} · ${effort ?? UNKNOWN}`;
 }
 
 export type ModelAlert = {
@@ -135,7 +149,8 @@ function codexModelAlert(model: string, cache: CodexModelsCache): Pick<ModelAler
   const info = cache.models.find((m) => m.slug === model);
   if (info == null) return { type: "missing", text: `${model} — 모델 목록에 없음` };
   if (info.upgrade?.retirementAt != null) {
-    return { type: "retiring", text: `${model} — ${info.upgrade.retirementAt.slice(0, 10)} 은퇴 예정 · ${info.upgrade.model}로` };
+    // 은퇴일은 모델 목록의 ISO 시각(UTC) 앞 10자 — UTC 날짜다. 글에 조사를 쓰지 않는다(모델 이름 끝소리에 따라 틀린다).
+    return { type: "retiring", text: `${model} — ${info.upgrade.retirementAt.slice(0, 10)} 은퇴 예정 · 후속 ${info.upgrade.model}` };
   }
   if (info.generation === "legacy") return { type: "legacy", text: `${model} — 지난 모델(Legacy)` };
   if (info.generation === "previous") return { type: "previous", text: `${model} — 이전 세대` };
@@ -147,6 +162,7 @@ function codexModelAlert(model: string, cache: CodexModelsCache): Pick<ModelAler
  * 사람이 둔 값이든 추천이든 **지금 실제로 도는 칸**(정책의 주 · 폴백 칸)의 모델로 따진다. 모델 목록이 없으면(cache null) codex 알림은 내지 않는다.
  * 별칭 이동: 별칭(sonnet · opus)을 쓰는 claude 칸에서, 7일 동안 실제로 답한 모델 id가 그 별칭 이름을 담으면서 비교 때의 id와 다를 때다.
  * 쓸 수 없는 추천: 해석기(policy.ts)가 건너뛴 추천 — 모델이 어휘 밖이면 모델을, 모델은 어휘 안인데 effort가 밖이면 effort를 말한다.
+ * 알림 글은 조사를 고르지 않는 말로 쓴다(모델 이름 끝소리에 따라 "을/를" · "이/가"가 틀리므로) — 날짜는 YYYY-MM-DD(은퇴일은 UTC).
  */
 export function modelAlerts(input: {
   policies: Record<CallKindId, EffectiveCallPolicy>;
@@ -167,8 +183,8 @@ export function modelAlerts(input: {
       out.push({
         kind, role, type: "unusable",
         text: modelUsable && effort != null
-          ? `추천 effort(${effort})를 쓸 수 없어 전역 칸으로 돎`
-          : `추천 ${unusable.model}을 쓸 수 없어 전역 칸으로 돎`,
+          ? `추천 effort ${effort} — 쓸 수 없어 전역 칸으로 돎`
+          : `추천 모델 ${unusable.model} — 쓸 수 없어 전역 칸으로 돎`,
       });
     }
     for (const [role, slot] of [["primary", policy.primary], ["fallback", policy.fallback]] as const) {
@@ -183,7 +199,7 @@ export function modelAlerts(input: {
         if (compared == null) continue;
         for (const id of Object.keys(input.answeredIds[kind] ?? {})) {
           if (id.includes(slot.model) && id !== compared) {
-            out.push({ kind, role, type: "alias-moved", text: `${slot.model}${slot.model === "sonnet" ? "이" : "가"} ${id}로 옮겨 감(비교 때 ${compared})` });
+            out.push({ kind, role, type: "alias-moved", text: `${slot.model} 별칭이 옮겨 감(비교 때 ${compared}, 지금 ${id})` });
           }
         }
       }

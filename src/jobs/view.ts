@@ -40,7 +40,7 @@ import { cmpStr } from "@/lib/cmp";
 import type { CallKindId } from "./call-kind-ids";
 import { CALL_KINDS, type CallKindMeta } from "./call-kinds";
 import { mergeKindTallies, readKindTallies, type KindTally, type KindTallies } from "./kind-tally";
-import { defaultEffortOf, modelAlerts, readClaudeDefaults as readClaudeDefaultsFile, readCodexModelsCache as readCodexModelsCacheFile, slotText, type CodexModelsCache, type ModelAlert } from "./model-watch";
+import { defaultEffortOf, modelAlerts, readClaudeDefaults as readClaudeDefaultsFile, readCodexModelsCache as readCodexModelsCacheFile, slotChip, slotText, type CodexModelsCache, type ModelAlert } from "./model-watch";
 import { RECOMMENDATIONS, recommendationFor } from "./model-recommendations";
 import { isJobId, type JobId, type JobRunName, type JobRunStatus } from "./ids";
 import { isLlmProvider } from "./llm-vocab";
@@ -114,7 +114,7 @@ export type JobRowBase = Omit<JobRowView, "kinds">;
 
 /** 호출 종류 줄(호출 종류 설계 §6 · §7) — 종류의 뜻(label · does · webSearch)은 CALL_KINDS 한 벌, 값은 정책 해석기와 7일 기록에서 온다.
  *  week = 지난 7일 기록 그대로(못 읽은 답 · 토큰 · 사용량 없음 수까지 — 무엇을 보일지는 화면이 정한다). **그 7일에 그 종류를 부른 기록이 없으면 null**이다 — 0을 지어내지 않는다.
- *  byModelShare = 지난 7일 **실제로 답한** 모델("공급자:모델" 기록 그대로)별 호출 비율 — 많은 순 · 같으면 이름순. primaryText · fallbackText = 지금 실제로 도는 값 한 줄(`모델 · effort(출처)` — slotText),
+ *  byModelShare = 지난 7일 **실제로 답한** 모델("공급자:모델" 기록 그대로)별 호출 비율 — 많은 순 · 같으면 이름순. primaryText · fallbackText = 지금 실제로 도는 값 한 줄(`모델 · effort(출처)` — slotText) · primaryChip = 같은 풀이의 칩 글(`짧은 모델 · effort` — slotChip),
  *  source = 주 칸의 출처 · why = 주 칸이 추천표에서 왔을 때만 그 추천의 한 줄 근거. alerts = 이 종류의 새 모델 · 세대 · 은퇴 · 별칭 이동 알림(model-watch.ts modelAlerts). */
 export type KindRowView = {
   id: CallKindId;
@@ -124,6 +124,8 @@ export type KindRowView = {
   week: KindTally | null;
   byModelShare: { label: string; share: number }[];
   primaryText: string;
+  /** 주 칸의 칩 글 `짧은 모델 · effort` — primaryText와 같은 풀이(model-watch.ts slotChip). */
+  primaryChip: string;
   fallbackText: string | null;
   source: PolicySource;
   why: string | null;
@@ -624,6 +626,7 @@ export async function loadJobsState(
       id: kind, label: meta.label, does: meta.does, webSearch: meta.webSearch,
       week: weekOf, byModelShare: byModelShareOf(weekOf),
       primaryText: slotText(policy.primary, slotCtx),
+      primaryChip: slotChip(policy.primary, slotCtx),
       fallbackText: policy.fallback == null ? null : slotText(policy.fallback, slotCtx),
       source: policy.primary.source,
       why: policy.primary.source === "recommended" ? recommendationFor(kind, policy.primary.provider)?.why ?? null : null,

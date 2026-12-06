@@ -145,10 +145,10 @@ it("claude 개인 설정의 모델 · effort", () => {
 - new-model: `새 모델 ${slug} — ${comparedAt} 비교에 없음`. 목록에 보이고 지금 세대인 codex 모델 가운데 `recs.compared.codex`에 없는 것이다. codex를 쓰는 칸마다 붙는다.
 - previous: `${model} — 이전 세대`
 - legacy: `${model} — 지난 모델(Legacy)`
-- retiring: `${model} — ${YYYY-MM-DD} 은퇴 예정 · ${upgrade.model}로`
+- retiring: `${model} — ${YYYY-MM-DD} 은퇴 예정 · 후속 ${upgrade.model}`(날짜는 UTC)
 - missing: `${model} — 모델 목록에 없음`
-- unusable: `추천 ${model}을 쓸 수 없어 전역 칸으로 돎`
-- alias-moved: `${alias}가 ${newId}로 옮겨 감(비교 때 ${oldId})`. 7일 `answeredIds`의 claude id가 `recs.answeredIds.claude[alias]`와 다를 때다.
+- unusable: `추천 모델 ${model} — 쓸 수 없어 전역 칸으로 돎`(effort가 밖이면 `추천 effort ${effort} — 쓸 수 없어 전역 칸으로 돎`) — 글에 조사를 쓰지 않는다
+- alias-moved: `${alias} 별칭이 옮겨 감(비교 때 ${oldId}, 지금 ${newId})`. 7일 `answeredIds`의 claude id가 `recs.answeredIds.claude[alias]`와 다를 때다.
 - 목록(cache)이 null이면 codex 알림은 내지 않는다.
 
 - [ ] **Step 1: 실패하는 테스트**
@@ -170,8 +170,8 @@ it("새 모델 · 은퇴 예정 · 별칭 이동", () => {
   const a = modelAlerts(inputWith({ newCodex: "gpt-6.3-sol", chosen: "gpt-5.6-sol", answered: { "author-identity": { "claude-opus-6": 3 } } }));
   expect(a.map((x) => x.text)).toEqual(expect.arrayContaining([
     "새 모델 gpt-6.3-sol — 2026-12-05 비교에 없음",
-    "gpt-5.6-sol — 2026-12-23 은퇴 예정 · gpt-6.2-sol로",
-    "opus가 claude-opus-6로 옮겨 감(비교 때 claude-opus-5-5)"]));
+    "gpt-5.6-sol — 2026-12-23 은퇴 예정 · 후속 gpt-6.2-sol",
+    "opus 별칭이 옮겨 감(비교 때 claude-opus-5-5, 지금 claude-opus-6)"]));
 });
 it("사람이 둔 모델이 추천과 달라도 알림은 그 모델로 따진다", () => {
   const a = modelAlerts(inputWith({ kindSlot: { kind: "note", provider: "codex", model: "gpt-6.1-sol", effort: "low", source: "kind" } }));

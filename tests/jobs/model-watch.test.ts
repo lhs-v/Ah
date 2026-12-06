@@ -7,7 +7,7 @@ import { CALL_KIND_IDS, type CallKindId } from "@/jobs/call-kind-ids";
 import { CALL_KINDS } from "@/jobs/call-kinds";
 import type { LlmProvider } from "@/jobs/llm-vocab";
 import {
-  defaultEffortOf, modelAlerts, parseCodexModelsCache, readClaudeDefaults, readCodexModelsCache, shortModel, slotText,
+  defaultEffortOf, modelAlerts, parseCodexModelsCache, readClaudeDefaults, readCodexModelsCache, shortModel, slotChip, slotText,
   type CodexModelsCache,
 } from "@/jobs/model-watch";
 import { RECOMMENDATIONS, type ModelRecommendations } from "@/jobs/model-recommendations";
@@ -128,6 +128,14 @@ describe("slotText — 실제로 도는 값과 출처", () => {
       .toBe("sonnet · 기본값(알 수 없음)");
     expect(slotText({ provider: "claude", model: "opus", effort: null, source: "kind" }, ctx)).toBe("opus · high(이 종류에 따로 둠 · effort 개인 설정)");
   });
+  it("slotChip — 칩 글 `짧은 모델 · effort`는 slotText와 같은 풀이(출처 낱말 없이)", () => {
+    expect(slotChip({ provider: "codex", model: "gpt-6.1-terra", effort: "low", source: "recommended" }, ctx)).toBe("terra · low");
+    expect(slotChip({ provider: "codex", model: null, effort: null, source: "default" }, ctx)).toBe("astra · low");
+    expect(slotChip({ provider: "codex", model: "gpt-6-luna", effort: null, source: "job" }, ctx)).toBe("luna · medium");
+    expect(slotChip({ provider: "claude", model: null, effort: null, source: "default" }, ctx)).toBe("opus[1m] · high");
+    expect(slotChip({ provider: "codex", model: null, effort: null, source: "default" }, { ...ctx, cache: null })).toBe("astra · 기본값(알 수 없음)");
+    expect(slotChip({ provider: "claude", model: null, effort: null, source: "default" }, { ...ctx, claude: null })).toBe("claude 기본값(알 수 없음)");
+  });
   it("shortModel — 세대 앞머리를 뗀다", () => {
     expect(shortModel("gpt-6.1-terra")).toBe("terra");
     expect(shortModel("gpt-6-luna")).toBe("luna");
@@ -165,13 +173,13 @@ describe("modelAlerts — 새 모델 · 세대 · 은퇴 · 별칭 이동(모델
     const a = modelAlerts({ ...baseInput, policies, cache: withModels(LISTED("gpt-6.3-sol", "low")), answeredIds: { "author-identity": { "claude-opus-6": 3 } } });
     expect(a.map((x) => x.text)).toEqual(expect.arrayContaining([
       "새 모델 gpt-6.3-sol — 2026-12-05 비교에 없음",
-      "gpt-5.6-sol — 2026-12-23 은퇴 예정 · gpt-6.2-sol로",
-      "opus가 claude-opus-6로 옮겨 감(비교 때 claude-opus-5-5)",
+      "gpt-5.6-sol — 2026-12-23 은퇴 예정 · 후속 gpt-6.2-sol",
+      "opus 별칭이 옮겨 감(비교 때 claude-opus-5-5, 지금 claude-opus-6)",
     ]));
     // 새 모델은 codex를 쓰는 칸마다 붙는다(운영 모양: 종류 열네 개의 주 칸) · 별칭 이동은 그 별칭을 쓰는 칸 하나
     expect(a.filter((x) => x.type === "new-model")).toHaveLength(CALL_KIND_IDS.length);
     expect(a.filter((x) => x.type === "alias-moved")).toEqual([
-      expect.objectContaining({ kind: "author-identity", role: "fallback", text: "opus가 claude-opus-6로 옮겨 감(비교 때 claude-opus-5-5)" }),
+      expect.objectContaining({ kind: "author-identity", role: "fallback", text: "opus 별칭이 옮겨 감(비교 때 claude-opus-5-5, 지금 claude-opus-6)" }),
     ]);
     expect(a.find((x) => x.type === "retiring")).toMatchObject({ kind: "note", role: "primary" });
   });
@@ -204,13 +212,13 @@ describe("modelAlerts — 새 모델 · 세대 · 은퇴 · 별칭 이동(모델
   it("쓸 수 없는 추천 — 모델이 어휘 밖이면 모델을, effort만 어휘 밖이면 effort를 말한다", () => {
     const badModel = withRec("note", "codex", "gpt-9-x", "low");
     const m = modelAlerts({ ...baseInput, policies: policiesOf(badModel), recs: badModel }).filter((x) => x.type === "unusable");
-    expect(m).toEqual([{ kind: "note", role: "primary", type: "unusable", text: "추천 gpt-9-x을 쓸 수 없어 전역 칸으로 돎" }]);
+    expect(m).toEqual([{ kind: "note", role: "primary", type: "unusable", text: "추천 모델 gpt-9-x — 쓸 수 없어 전역 칸으로 돎" }]);
     const badEffort = withRec("note", "codex", "gpt-6.2-sol", "ultra");
     const e = modelAlerts({ ...baseInput, policies: policiesOf(badEffort), recs: badEffort }).filter((x) => x.type === "unusable");
-    expect(e).toEqual([{ kind: "note", role: "primary", type: "unusable", text: "추천 effort(ultra)를 쓸 수 없어 전역 칸으로 돎" }]);
+    expect(e).toEqual([{ kind: "note", role: "primary", type: "unusable", text: "추천 effort ultra — 쓸 수 없어 전역 칸으로 돎" }]);
     const badFallback = withRec("note", "claude", "haiku", "low");
     expect(modelAlerts({ ...baseInput, policies: policiesOf(badFallback), recs: badFallback }).filter((x) => x.type === "unusable"))
-      .toEqual([expect.objectContaining({ kind: "note", role: "fallback", text: "추천 haiku을 쓸 수 없어 전역 칸으로 돎" })]);
+      .toEqual([expect.objectContaining({ kind: "note", role: "fallback", text: "추천 모델 haiku — 쓸 수 없어 전역 칸으로 돎" })]);
   });
   it("알림의 종류 이름은 호출 종류 선언에 있다", () => {
     for (const a of modelAlerts({ ...baseInput, cache: withModels(LISTED("gpt-6.3-sol", "low")) })) expect(CALL_KINDS[a.kind]).toBeDefined();

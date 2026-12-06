@@ -353,7 +353,7 @@ describe("paceLine — 펼침의 소요 줄(한 바퀴에 얼마나 걸리나)",
 const tally = (over: Partial<KindTally> = {}): KindTally => ({ ...emptyKindTally(), ...over });
 const kindRow = (id: string, over: Partial<KindRowView> = {}): KindRowView => ({
   id: id as KindRowView["id"], label: `종류-${id}`, does: `하는 일-${id}`, webSearch: "never", week: null, byModelShare: [],
-  primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", fallbackText: null, source: "recommended", why: null, alerts: [], ...over,
+  primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", primaryChip: "terra · low", fallbackText: null, source: "recommended", why: null, alerts: [], ...over,
 });
 
 describe("시안 토글 어휘", () => {

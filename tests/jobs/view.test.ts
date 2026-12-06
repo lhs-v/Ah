@@ -660,6 +660,7 @@ describe("호출 종류 줄 재료 — 지난 7일 기록", () => {
     const row = job(s, "verify.author");
     expect(row.kinds.map((k) => k.id)).toEqual(["author-identity", "author-affiliation"]);
     expect(row.kinds[0].primaryText).toBe("gpt-6.1-terra · low(추천 2026-12-05)");
+    expect(row.kinds[0].primaryChip).toBe("terra · low");
     expect(row.kinds[0].fallbackText).toBe("opus · high(추천 2026-12-05)");
     expect(row.kinds[0].source).toBe("recommended");
     expect(row.kinds[0].why).toBe("신원 12명 중 11명이 운영과 같음 · 한 번 사용량 전의 약 1/5");
