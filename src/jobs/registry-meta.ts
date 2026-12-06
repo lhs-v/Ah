@@ -11,6 +11,7 @@
  * 사람이 바꾸는 숫자(시간당 상한)는 문장에 적지 않고, 주기(N일)는 적되 defaults와 같아야 한다(테스트가 대조).
  */
 import type { JobId, LegacyJobName } from "./ids";
+import type { CallKindId } from "./call-kind-ids";
 
 export type JobMode = "immediate" | "batch" | "periodic";
 export type JobGroup = "llm" | "harvest";
@@ -26,6 +27,9 @@ export type JobMeta = {
   defaults: { enabled: boolean; perHour?: number; intervalDays?: number };
   /** 공급자(claude/codex) 정책·한도 정지·일일 총량의 영향을 받는가(수확은 false). */
   usesProvider: boolean;
+  /** 이 잡이 부르는 호출 종류(호출 종류 설계 §3) — 선언 순서가 잡 안 순서다. 공급자를 쓰는 잡만 갖는다(수확 잡은 없음).
+   *  종류의 뜻(화면 이름·웹 검색·집 잡)은 call-kinds.ts가 갖는다. */
+  kinds?: readonly CallKindId[];
   /** 조용한 시간 창을 지키는가(즉시 잡·수확은 false). */
   usesWindow: boolean;
   /** 웹 표의 backlog 칸이 이 잡의 `hasWork(webCtx)`를 불러도 될 만큼 싼가(판정 R40). 즉시·검증 잡과 affiliations(대상 count 한 문장)·
@@ -56,7 +60,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
       when: "논문이 준비되는 즉시(도착 신호)와 백로그가 남아 있는 동안, 조용한 시간과 무관하게 시간당 상한까지. 노트가 없거나 원문·노트 프롬프트 버전이 바뀐 논문이 대상이고, 인제스트 스텝이 아직 도는 논문은 기다린다.",
       why: "정리 노트가 개념·벤치마크 연결과 절 보강의 재료다. 본문 전량을 넣는 가장 비싼 호출이라 시간당 상한으로 구독 한도를 지킨다.",
     },
-    defaults: { enabled: true, perHour: 20 }, usesProvider: true, usesWindow: false, cheapBacklog: true,
+    defaults: { enabled: true, perHour: 20 }, usesProvider: true, usesWindow: false, cheapBacklog: true, kinds: ["note", "suggest"],
   },
   // 출처: src/notes/select-targets.ts(B 대상 = 노트 있음 ∧ suggestVersion 불일치) · note-run.ts 머리말 "suggest가 필요한 이유"
   suggest: {
@@ -66,7 +70,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
       when: "노트는 있는데 연결 제안 프롬프트 버전이 현행과 다른 논문이 있으면 즉시, 조용한 시간과 무관하게 시간당 상한까지.",
       why: "제안 프롬프트만 고쳤을 때 비싼 정리 노트까지 재생성하면 검증을 통과한 앵커를 버리게 된다. 저장된 노트로 싼 호출만 다시 한다.",
     },
-    defaults: { enabled: true, perHour: 20 }, usesProvider: true, usesWindow: false, cheapBacklog: true,
+    defaults: { enabled: true, perHour: 20 }, usesProvider: true, usesWindow: false, cheapBacklog: true, kinds: ["suggest"],
   },
   // 출처: src/classify/enrich-targets.ts 머리주석(후보 = 새 논문 ∨ 프롬프트 버전) · src/notes/run-enrich.ts(한 종)
   enrich: {
@@ -76,7 +80,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
       when: "마지막 검토 뒤 새 논문이 붙었거나 보강 프롬프트 버전이 바뀐 대상이 있을 때, 조용한 시간 창 안에서 시간당 상한까지.",
       why: "새 논문이 들어와도 페이지가 낡은 채 남지 않게 하되, 논문이 많은 개념이 매번 구독을 태우지 않도록 새 재료가 있을 때만 다시 묻는다.",
     },
-    defaults: { enabled: true, perHour: 10 }, usesProvider: true, usesWindow: true, cheapBacklog: false,
+    defaults: { enabled: true, perHour: 10 }, usesProvider: true, usesWindow: true, cheapBacklog: false, kinds: ["concept-sections"],
   },
   // 출처: src/verify/benchmark/select.ts(카드 최초 created_at asc · auto 2버킷) · src/verify/verifier.ts(목록 순서 = 예산 우선) · 스펙 §1 굶김
   "verify.benchmark": {
@@ -86,7 +90,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
       when: "대기 중인 새 벤치마크 제안이 있을 때, 조용한 시간 창 안에서 시간당 상한까지. 카드가 먼저 온 순서로 처리한다.",
       why: "사람 검수 없이 벤치마크 어휘를 넓히되 같은 벤치마크가 이름만 달리 여러 행으로 갈라지지 않게 한다. 검증기 셋이 예산 하나를 앞에서부터 나눠 쓰던 굶김을 끊으려 잡을 따로 둔다.",
     },
-    defaults: { enabled: true, perHour: 5 }, usesProvider: true, usesWindow: true, cheapBacklog: true,
+    defaults: { enabled: true, perHour: 5 }, usesProvider: true, usesWindow: true, cheapBacklog: true, kinds: ["benchmark-verify"],
   },
   // 출처: src/verify/author/select.ts(서재 ≥ AUTHOR_ENTITY_MIN_PAPERS(3) ∧ s2 ∧ snapshot · 갱신 요청 · attempts<3 · 지금 소속 다시 찾기 버킷 1·4 —
   //       AFFILIATION_RECHECK_DAYS(30)) · apply.ts(소속은 규칙·페이지 확인 뒤에만 · 걸린 제안은 사유와 함께 인박스로) · prompt.ts buildAffiliationPrompt ·
@@ -98,7 +102,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
       when: "최초 검증 전이거나 [갱신]이 요청된 저자(자동 시도 3회 미만)가 있을 때, 조용한 시간 창 안에서 시간당 상한까지. 지금 소속이 사람 확인을 기다리는 저자는 [갱신]·인박스 '다시 찾기' 요청이면 곧바로, 요청이 없어도 마지막 확인에서 30일이 지나면 지금 소속만 다시 묻는다('모름으로 두기'로 닫은 저자는 다시 묻지 않는다).",
       why: "이름이 같은 다른 사람을 한 페이지에 섞지 않게 하는 확인이다. 벤치마크 검증이 예산을 먼저 먹어 저자 검증이 한 건도 돌지 못하던 굶김(113명 중 0)을 끊는다. 지금 소속은 프로필 전체를 다시 쓰는 무거운 호출의 한 칸으로는 제대로 찾지 않아(2026-11-24 소속 카드 27건 중 22건은 소속을 찾은 이야기조차 없었다) 따로 짧게 묻는다. 인박스에는 팀 보고서를 뺀 서재 논문이 3편 이상인 저자만 올린다 — 검증은 그대로 다 한다.",
     },
-    defaults: { enabled: true, perHour: 5 }, usesProvider: true, usesWindow: true, cheapBacklog: true,
+    defaults: { enabled: true, perHour: 5 }, usesProvider: true, usesWindow: true, cheapBacklog: true, kinds: ["author-identity", "author-affiliation"],
   },
   // 출처: src/jobs/runners/affiliations.ts 머리주석(대상 = 첫 쪽 PRINTED_MIN_FIRST_PAGE(200)자 이상 ∧ (안 읽음 ∨ 실패 기록 attempts < PRINTED_MAX_ATTEMPTS(3)) ·
   //       새 논문 먼저 · 호출 실패는 시도로 세지 않고 단위 억제 · 저자 목록 다름 → s2_fetched_at null · 읽기마다 applySeedAliases) ·
@@ -113,7 +117,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
       when: "첫 쪽 글이 200자 이상 있는 논문 중 아직 안 읽었거나 답을 못 읽은(자동 시도 3회 미만) 논문이 있을 때, 새 논문부터, 조용한 시간 창 안에서 시간당 상한까지 한 회차에 여러 편. S2가 저자 목록을 바꿔 준 논문은 읽은 값이 비워져 다시 읽는다. 뒤 판만 읽어 둔 논문은 v1을 읽을 때까지 다시 대상이 된다(v1을 받지 못한 시도 3회면 뒤 판 값을 그대로 둔다). 호출 자체가 실패한 논문은 시도로 세지 않고 잠시 건너뛴다.",
       why: "S2가 주는 저자 소속은 저자가 프로필에 적은 날짜 없는 값이라 그 저자의 모든 논문에 같은 기관이 붙는다(2016년 Google 논문에 Stanford가 섞였다). 논문 당시 소속은 그 논문 첫 쪽에 적힌 것 하나만 원천으로 두어 기관 링크·이동·순위·논문 페이지가 같은 값을 보게 한다. 팀 바이라인(Qwen Team 등)은 적힌 이름 그대로 두고, 모기업으로 접는 일은 기관 승격이 한다.",
     },
-    defaults: { enabled: true, perHour: 20 }, usesProvider: true, usesWindow: true, cheapBacklog: true,
+    defaults: { enabled: true, perHour: 20 }, usesProvider: true, usesWindow: true, cheapBacklog: true, kinds: ["first-page"],
   },
   // 출처: src/verify/institution/select.ts(승격 INSTITUTION_PROMOTE_BATCH(20)씩 · 서재 ≥ INSTITUTION_ENTITY_MIN_PAPERS(3) · attempts<3)
   "verify.institution": {
@@ -123,7 +127,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
       when: "승격 대기 소속 표기나 최초 검증 전·[갱신] 요청 기관(자동 시도 3회 미만)이 있을 때, 조용한 시간 창 안에서 시간당 상한까지.",
       why: "흔들리는 소속 표기를 기관 하나로 모아 서재를 기관 축으로 읽게 한다. 저자·벤치마크 검증과 예산을 나눠 쓰지 않도록 잡을 따로 둔다.",
     },
-    defaults: { enabled: true, perHour: 5 }, usesProvider: true, usesWindow: true, cheapBacklog: true,
+    defaults: { enabled: true, perHour: 5 }, usesProvider: true, usesWindow: true, cheapBacklog: true, kinds: ["institution-promote", "institution-profile"],
   },
   // 출처: src/verify/citation/select.ts(CITATION_AWAITING_LLM · CITATION_VERIFY_BATCH(20)씩) · apply.ts(same→승인·different→거절·unsure→대기 —
   //       사람 판정과 같은 decideCitationIdentity) · src/citations/awaiting.ts(잡이 꺼지면 pending 전부가 사람 대기) · 인박스 스펙 §7
@@ -134,7 +138,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
       when: "LLM이 아직 보지 않은 대기 쌍(자동 시도 3회 미만, 사람이 되돌린 쌍 제외)이 있을 때, 조용한 시간 창 안에서 시간당 상한까지. 끄면 대기 쌍 전부가 인박스 인용 확인으로 간다.",
       why: "인용 확인은 정답이 있는 사실 확인이라 기계가 먼저 판정하고 못 정한 것만 사람이 본다. 판정은 사람 판정과 같은 되돌리기 경로를 타서, 인박스의 LLM 판정 목록에서 되돌린 쌍은 다시 묻지 않고 사람 대기로 간다.",
     },
-    defaults: { enabled: true, perHour: 5 }, usesProvider: true, usesWindow: true, cheapBacklog: true,
+    defaults: { enabled: true, perHour: 5 }, usesProvider: true, usesWindow: true, cheapBacklog: true, kinds: ["citation-verify"],
   },
   // 출처: src/verify/venue/select.ts(loadVenueGap().llmTurn — ① 출처 미연결 후보 중 안 본 논문 ② 출처가 없는 논문 중 안 본 논문(첫 확인은 전부)
   //       ③ 출처는 있는데 실린 해가 없는 논문 중 그 출처에 아직 답이 없는 논문(isYearlessVenueTarget — 2026-11-19) ④ 90일 지난 재확인(발표 3년 이내 ∧
@@ -148,7 +152,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
       why: "출처 확정은 정답이 있는 사실 확인이라 기계가 먼저 정하고 못 정한 것만 사람이 본다. 실린 해는 S2 계량 잡이 DBLP 키로 LLM 없이 먼저 채우고, 그 키가 해를 말하지 않는 논문(arXiv 전용 표기 CoRR 등)만 여기서 묻는다 — 같은 출처는 한 번 답하면 다시 묻지 않는다. 사람의 지정과 학회 수확이 LLM의 지정을 이기고, 인박스의 LLM 지정 목록에서 되돌린 논문은 다시 묻지 않고 사람 대기로 간다.",
     },
     // perHour 2 — 논문 한 편이 웹 검색 여러 턴이라 묶음 1호출인 인용 검증(5)보다 무겁다(2026-10-04 최종 리뷰).
-    defaults: { enabled: true, perHour: 2 }, usesProvider: true, usesWindow: true, cheapBacklog: true,
+    defaults: { enabled: true, perHour: 2 }, usesProvider: true, usesWindow: true, cheapBacklog: true, kinds: ["venue-place", "venue-year"],
   },
   // 출처: src/curate/run.ts 머리주석(묶음 한 장당 호출 1) · src/curate/candidates.ts(fresh·recheck·pairs · freshBatchesFor — 목표 35일·5회차, 안전판 CURATE_FRESH_MAX_BATCHES 40 · CURATE_RECHECK_MAX_BATCHES 10) · schedule.ts 구 간격 표(curate 7일)
   curate: {
@@ -158,7 +162,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
       when: "마지막 성공에서 7일이 지났고 후보가 있을 때, 조용한 시간 창 안에서 한 회차 — 후보는 안 보인 개념, 이미 보였지만 아직 개별로 안 봤거나 개별로 본 뒤 본문이 바뀐 개념, 아직 '다르다'로 답하지 않았거나 그 뒤 본문이 바뀐 가까운 쌍이다. [지금 실행]은 주기를 무시한다.",
       why: "자동 승인이 만든 거친 개념·파편·이름만 다른 같은 개념을 주기적으로 정리해 개념 층을 깨끗하게 유지한다.",
     },
-    defaults: { enabled: true, intervalDays: 7 }, usesProvider: true, usesWindow: true, cheapBacklog: false,
+    defaults: { enabled: true, intervalDays: 7 }, usesProvider: true, usesWindow: true, cheapBacklog: false, kinds: ["curate"],
   },
   // (구 judge 잡 — Ollama qwen3:14b 인용 판정 — 은 2026-09-24 은퇴: LEGACY_JOB_LABELS·ids.ts LEGACY_JOB_NAMES 참조)
   // 출처: 구 주간 cwc 스텝(harvestCwcBatch + seedCwcBenchmarks — 실행 구조 리뉴얼 Task 10에서 은퇴) · src/jobs/coverage.ts(목표 최대 나이 →
@@ -271,7 +275,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
       when: `마지막 전체 회차에서 7일이 지나면 한 회차, 조용한 시간 창 안에서 시간당 상한까지. 지난 묶음에 아직 처리하지 않은 편이 남아 있으면 새 묶음을 만들지 않고 후보 풀만 보충한다 — [새로 뽑기]와 [지금 실행]은 남은 묶음이 있어도 새로 뽑는다. 그 사이 묶음을 다 처리하면 후보 풀을 다시 받지 않고 새 묶음을 하나 더 뽑고(주 2회까지), 대화에서 기존 관심과 먼 새 주제가 72시간 안에 3편 이상 들어오면 그 주제만으로 3편을 뽑는다(주 1회). LLM 공급자가 한도로 멈추면 회차도 기다린다. ${HARVEST_RETRY}`,
       why: "서재 밖에서 지금 관심에 맞는 논문을 찾으러 다니지 않아도 한 주에 한 묶음씩 받고, 두 자리를 탐색에 써서 추천이 지금 관심의 근방만 돌지 않게 한다. 비용은 회차당 S2 호출 최대 100번(추천 20·검색 8·인용 수 묶음 2·초록 나머지)과 로컬 임베딩, LLM 호출 최대 6번(과제마다 한 번)이다.",
     },
-    defaults: { enabled: true, perHour: 2 }, usesProvider: true, usesWindow: true, cheapBacklog: false,
+    defaults: { enabled: true, perHour: 2 }, usesProvider: true, usesWindow: true, cheapBacklog: false, kinds: ["recommend-approach"],
   },
 };
 

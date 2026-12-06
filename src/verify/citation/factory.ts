@@ -10,6 +10,7 @@ import { pairCheckKeyOf, selectCitationTargets, type CitationTarget } from "./se
 import { buildCitationPrompt } from "./prompt";
 import { parseCitationVerdict, type CitationVerdict } from "./parse";
 import { applyCitationVerdict, noteCitationAttempt, type CitationApplyResult } from "./apply";
+import { allowedToolsFor } from "@/jobs/call-kinds";
 
 export type CitationVerifier = {
   name: string;
@@ -32,7 +33,7 @@ export function createCitationVerifier(_deps: VerifierDeps): CitationVerifier {
   let keys: string[] | null = null;
   return {
     name: "citation",
-    allowedTools: undefined,
+    allowedTools: allowedToolsFor("citation-verify"), // undefined = 도구 없음 — 종류 선언이 가진다(call-kinds.ts)
     select: (db, limit) => selectCitationTargets(db, limit),
     async buildPrompt(db, target) {
       // 쌍 번호는 묶음 안 자리(P1..Pn) — 프롬프트가 빠뜨린 쌍이 있어도 번호·대조 키는 같다

@@ -12,6 +12,7 @@ import { parseAuthorVerdict, type AuthorVerdict, type ParseAuthorVerdictCtx } fr
 import { applyAuthorVerdict, noteAuthorAttempt, type AuthorApplyResult } from "./apply";
 import { emptyProfileKeys } from "@/verify/empty-keys";
 import { sectionOutcomeParts } from "@/verify/section-log";
+import { allowedToolsFor } from "@/jobs/call-kinds";
 
 export type AuthorVerifier = {
   name: string;
@@ -39,7 +40,7 @@ export function createAuthorVerifier(deps: VerifierDeps): AuthorVerifier {
   const s2AuthorExists = deps.s2AuthorExists ?? (async () => { throw new Error("VerifierDeps.s2AuthorExists 미주입"); });
   return {
     name: "author",
-    allowedTools: ["WebSearch"],
+    allowedTools: allowedToolsFor("author-identity"), // 신원·지금 소속 둘 다 웹 검색 — 도구 정책은 종류 선언이 가진다(call-kinds.ts)
     select: (db, limit) => selectAuthorTargets(db, limit),
     async buildPrompt(db, target) {
       ctx = {

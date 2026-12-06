@@ -10,6 +10,7 @@ import { selectVenueTargets, type VenueTarget } from "./select";
 import { buildVenuePrompt } from "./prompt";
 import { parseVenueVerdict, type VenueVerdict } from "./parse";
 import { applyVenueVerdict, noteVenueAttempt, type VenueApplyDeps, type VenueApplyResult } from "./apply";
+import { allowedToolsFor } from "@/jobs/call-kinds";
 
 export type VenueVerifier = {
   name: string;
@@ -33,7 +34,7 @@ export function createVenueVerifier(deps: VenueApplyDeps): VenueVerifier {
   let venueIds: string[] | null = null;
   return {
     name: "venue",
-    allowedTools: ["WebSearch"], // 게재처 확인은 웹의 사실(벤치마크 검증기 관례)
+    allowedTools: allowedToolsFor("venue-place"), // 게재처 확인은 웹의 사실 — 실린 곳·실린 해 둘 다 같은 정책, 종류 선언이 가진다(call-kinds.ts)
     select: (db, limit) => selectVenueTargets(db, limit),
     async buildPrompt(db, target) {
       const built = await buildVenuePrompt(db, target);

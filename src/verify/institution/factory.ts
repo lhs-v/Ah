@@ -13,6 +13,7 @@ import { parseInstitutionVerdict, type InstitutionVerdict, type ParseInstitution
 import { applyInstitutionVerdict, noteInstitutionAttempt, type InstitutionApplyResult } from "./apply";
 import { emptyProfileKeys } from "@/verify/empty-keys";
 import { sectionOutcomeParts } from "@/verify/section-log";
+import { allowedToolsFor } from "@/jobs/call-kinds";
 
 export type InstitutionVerifier = {
   name: string;
@@ -36,7 +37,7 @@ export function createInstitutionVerifier(deps: VerifierDeps): InstitutionVerifi
   let ctx: ParseInstitutionVerdictCtx | null = null;
   return {
     name: "institution",
-    allowedTools: ["WebSearch"], // 프로필·승격 둘 다(승격은 기관 실재·상위 관계 확인용 — §5.1)
+    allowedTools: allowedToolsFor("institution-promote"), // 프로필·승격 둘 다 웹 검색(승격은 기관 실재·상위 관계 확인용 — §5.1) — 도구 정책은 종류 선언이 가진다(call-kinds.ts)
     select: (db, limit) => selectInstitutionTargets(db, limit),
     async buildPrompt(db, target) {
       ctx = target.mode === "promote" ? { mode: "promote", raws: target.raws }
