@@ -4,6 +4,7 @@
  * 고르기는 URL 한 칸(링크 전환 — 클라 상태 없음)이고, 다른 묶음의 시안과 그 밖의 검색 칸은 그대로 지킨다(protoHref).
  * 서버 부품(훅 없음). 새 색 없음(CSS 변수만) · 글자 FS[0]·FS_BADGE · 누르는 높이 TOUCH_TARGET 44 · 호버 전용 없음 · 좁으면 줄을 바꾼다.
  * 30초 새로고침(AutoRefresh → router.refresh())은 지금 주소를 그대로 다시 읽으므로 시안 선택이 유지된다.
+ * 막대는 고정(fixed)이라 페이지 맨 아래를 가린다 — page가 VARIANT_BAR_RESERVE만큼 아래를 비워 둔다. 링크는 미리 받지 않는다(prefetch={false} — AGENTS.md §7: 페이지가 force-dynamic이고 무겁다).
  */
 import Link from "next/link";
 import {
@@ -28,7 +29,7 @@ export default function VariantBar(props: {
     <div role="group" aria-label={title} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 2 }}>
       <span style={{ fontSize: FS_BADGE, color: "var(--muted)", letterSpacing: 0.3, padding: "0 4px", whiteSpace: "nowrap" }}>시안 · {title}</span>
       {options.map((o) => (
-        <Link key={o.value} href={protoHref(props.path, props.params, { [key]: o.value })} aria-current={o.value === current ? "page" : undefined} style={item(o.value === current)}>
+        <Link key={o.value} href={protoHref(props.path, props.params, { [key]: o.value })} prefetch={false} aria-current={o.value === current ? "page" : undefined} style={item(o.value === current)}>
           {o.label}
         </Link>
       ))}

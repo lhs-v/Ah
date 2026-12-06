@@ -23,6 +23,10 @@ import { CALL_KINDS } from "@/jobs/call-kinds";
 import { CALL_KIND_IDS, type CallKindId } from "@/jobs/call-kind-ids";
 import { emptyKindTally } from "@/jobs/kind-tally";
 import type { KindsVariant } from "@/app/status/jobs/labels";
+import fs from "node:fs";
+import path from "node:path";
+import Link from "next/link";
+import { TOUCH_TARGET, VARIANT_BAR_RESERVE } from "@/app/home/home-scale";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 const NOW = Date.parse("2026-09-23T12:00:00Z");
@@ -230,7 +234,7 @@ const kindView = (id: CallKindId, over: Partial<KindRowView> = {}): KindRowView 
   week: { ...emptyKindTally(), calls: 10, escalated: 2, unitsFailed: 1, unreadable: 3, untracked: 2,
     tokens: { input: 80_000, cached: 0, cacheWrite: 0, output: 4_000, reasoning: 0 }, toolUses: { webSearch: 6 } },
   byModelShare: [{ label: "codex:gpt-6.1-terra", share: 0.7 }],
-  primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", fallbackText: null, source: "recommended", why: null, alerts: [], ...over,
+  primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", primaryChip: "terra · low", fallbackText: null, source: "recommended", why: null, alerts: [], ...over,
 });
 /** 잡 줄 전부(수확 포함) + 호출 종류 줄 — 종류 선언(JOB_META[*].kinds)대로 채운다. weekNullFor 종류는 지난 7일 기록이 없다. */
 function allJobs(weekNullFor?: CallKindId): JobRowView[] {
@@ -253,6 +257,25 @@ const kindRowOf = (html: string, label: string) => {
   const start = html.lastIndexOf("<tr", i);
   return html.slice(start, html.indexOf("</tr>", i));
 };
+
+describe("모델 근거 — 잡 줄", () => {
+  it("종류가 하나인 잡은 펼침에 '모델' 줄이 선다 · 둘 이상인 잡은 없다(종류 표가 보인다)", () => {
+    const html = renderTable(allJobs(), "detail");
+    const one = sectionOf(html, "enrich");
+    expect(one).toContain('data-part="model"');
+    expect(one.indexOf('data-part="model"')).toBeGreaterThan(one.indexOf("<details"));
+    expect(one).toContain("terra · low");
+    expect(sectionOf(html, "verify.author")).not.toContain('data-part="model"');
+    expect(sectionOf(html, "cwc")).not.toContain('data-part="model"');
+  });
+  it("알림이 있는 종류를 가진 잡은 잡 줄에 '모델 점검' 표시가 선다(펼침 밖)", () => {
+    const alert = { kind: "note" as const, role: "primary" as const, type: "retiring" as const, text: "gpt-5.6-sol — 2026-12-23 은퇴 예정 · 후속 gpt-6.2-sol" };
+    const jobs = allJobs().map((j) => (j.id === "note" ? { ...j, kinds: j.kinds.map((k, i) => (i === 0 ? { ...k, alerts: [alert] } : k)) } : j));
+    const html = renderTable(jobs, "detail");
+    expect(outsideDetails(html, "note")).toContain("모델 점검");
+    expect(outsideDetails(html, "enrich")).not.toContain("모델 점검");
+  });
+});
 
 describe("호출 종류 시안 — detail(기본)", () => {
   it("종류가 둘 이상인 잡만 펼침 안에 '이 잡이 하는 일' 표 · 하나인 잡·수확 잡은 없다", () => {
@@ -352,6 +375,25 @@ describe("시안 막대", () => {
     expect(html).toMatch(/aria-current="page"[^>]*>줄 아래|>줄 아래</);
     expect(html).toContain("min-height:44px");
     expect(html).toContain("position:fixed");
+  });
+  it("링크는 미리 받지 않는다(AGENTS.md §7 — 페이지가 force-dynamic이고 무겁다)", () => {
+    const links: Array<{ prefetch?: boolean; href: string }> = [];
+    const walk = (n: unknown): void => {
+      if (n == null || typeof n !== "object") return;
+      if (Array.isArray(n)) return n.forEach(walk);
+      const el = n as { type?: unknown; props?: { children?: unknown; prefetch?: boolean; href: string } };
+      if (el.type === Link && el.props) links.push(el.props);
+      if (typeof el.type === "function") return walk((el.type as (p: unknown) => unknown)(el.props));
+      walk(el.props?.children);
+    };
+    walk(VariantBar({ path: "/status/jobs", params: {}, kinds: "detail", model: "chip" }));
+    expect(links).toHaveLength(6);
+    expect(links.every((l) => l.prefetch === false)).toBe(true);
+  });
+  it("고정 막대가 마지막 줄을 가리지 않는다 — page가 막대 높이만큼(줄 바꿈 최대 4줄) 아래를 비워 둔다", () => {
+    expect(VARIANT_BAR_RESERVE).toBeGreaterThanOrEqual(4 * TOUCH_TARGET);
+    const page = fs.readFileSync(path.join(process.cwd(), "src/app/status/jobs/page.tsx"), "utf8");
+    expect(page).toMatch(/paddingBottom:\s*VARIANT_BAR_RESERVE/);
   });
   it("링크는 다른 쪽 시안과 다른 검색 칸을 지킨다", () => {
     const html = bar({ kinds: "table", model: "panel" }, { kinds: "table", model: "panel", tab: "x" });

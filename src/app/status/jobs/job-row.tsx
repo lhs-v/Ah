@@ -192,6 +192,8 @@ export default function JobRow(props: {
   kindsSlot?: React.ReactNode;
   /** 호출 종류 시안 rows — 잡 줄 바로 아래 늘 보이는 들여 쓴 종류 줄(종류가 둘 이상인 잡만). */
   kindsBelow?: React.ReactNode;
+  /** 종류가 하나뿐인 잡의 펼침 "모델" 줄 — 서버가 만든 모델 칸(ModelCell). 종류가 둘 이상이면 종류 표가 모델 칸을 든다. */
+  modelSlot?: React.ReactNode;
 }) {
   const { row, now } = props;
   const router = useRouter();
@@ -257,6 +259,7 @@ export default function JobRow(props: {
       : ROW_STATUS_VIEW[row.status === "off" ? "idle" : row.status];
   const last = row.last ? doneStatusView(row.last.status) : null;
   const lines = describeLines(row.describe);
+  const flagged = row.kinds.filter((k) => k.alerts.length > 0).length;
   return (
     <div data-job={row.id} style={{ borderBottom: "1px solid var(--border)" }}>
       {/* 한 줄 행 TABLE_ROW_H(홈 비율 설계 §2 "견주기(표)") — 위아래 여백 없이 높이로 세우고, 좌우는 GAP.inner. 펼침(details)은 예외라 내용만큼 자란다. */}
@@ -278,6 +281,12 @@ export default function JobRow(props: {
             ⓘ
           </button>
           <span id={descId} hidden>{lines.join(" / ")}</span>
+          {/* 모델 점검 표시(설계 §7.3) — 이 잡이 부르는 종류 가운데 다시 볼 모델이 있는 수. 자세한 글은 펼침의 모델 칸 · 종류 표 · 점검 카드. */}
+          {flagged > 0 && (
+            <span title={`다시 볼 모델이 있는 종류 ${flagged}개`} style={{ flex: "0 0 auto", marginLeft: 4, fontSize: FS_BADGE, color: TONE_COLOR.warn, whiteSpace: "nowrap" }}>
+              모델 점검
+            </span>
+          )}
         </span>
         <span style={{ fontSize: FS[0], color: st.color }}>{st.label}</span>
         <span style={{ ...NUM_CELL, fontSize: FS[0], color: "var(--muted)" }}>{row.cadence}</span>
@@ -315,6 +324,12 @@ export default function JobRow(props: {
             <dd style={{ margin: 0 }}>{row.describe.when}</dd>
             <dt style={{ color: "var(--muted)" }}>왜</dt>
             <dd style={{ margin: 0 }}>{row.describe.why}</dd>
+            {props.modelSlot != null && (
+              <>
+                <dt style={{ color: "var(--muted)" }}>모델</dt>
+                <dd data-part="model" style={{ margin: 0 }}>{props.modelSlot}</dd>
+              </>
+            )}
             {/* 수확 커버리지(목표 최대 나이가 있는 잡만) — 지연이면 경고색(TONE_COLOR.warn — 띠의 "틱 지연"과 같은 말). */}
             {row.coverage && (
               <>

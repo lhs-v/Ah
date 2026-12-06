@@ -164,6 +164,8 @@ export const GRAPH_TOUCH_MAX_W = 959;
 export const GRAPH_COVER_MAX_W = 599;
 /** 터치 타깃 한 변 — Apple HIG 44pt(손가락 표적). 칩·시트 손잡이의 누르는 영역(보이는 칩은 TABLE_ROW_H 32, 누르는 영역이 44). */
 export const TOUCH_TARGET = 44;
+/** /status/jobs 시안 막대(position:fixed — 줄이 바뀌면 묶음마다 최대 두 줄 · 둘이면 네 줄)가 가리지 않게 페이지 맨 아래에 비워 둘 높이: 막대 4줄 + 막대 아래·위 여백. 시안을 걷으면 같이 지운다. */
+export const VARIANT_BAR_RESERVE = TOUCH_TARGET * 4 + PAGE_PAD * 2;
 /** 아래 시트 half·full 높이(지도 영역 높이의 %) — §3.3 "half 50% · full 90%"(full도 위 10%는 지도가 보인다). peek은 TABLE_ROW_H×3. */
 export const SHEET_HALF_PCT = 50;
 export const SHEET_FULL_PCT = 90;

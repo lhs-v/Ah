@@ -14,9 +14,10 @@ import JobsTable from "./jobs-table";
 import HistoryTable from "./history-table";
 import VariantBar from "./variant-bar";
 import { KindTable } from "./kind-rows";
+import ModelPanel from "./model-panel";
 import AutoRefresh from "@/app/auto-refresh";
-import { JOBS_REFRESH_MS, RECENT_PER_JOB, kindsVariantOf, llmPatchOf, modelVariantOf, uniqueKindRows } from "./labels";
-import { CONTENT_MAX_W, FS, GAP, PAGE_PAD } from "@/app/home/home-scale";
+import { JOBS_REFRESH_MS, RECENT_PER_JOB, headerLine, kindsVariantOf, llmPatchOf, modelVariantOf, uniqueKindRows } from "./labels";
+import { CONTENT_MAX_W, FS, GAP, PAGE_PAD, VARIANT_BAR_RESERVE } from "@/app/home/home-scale";
 
 // 잡 관리(실행 구조 리뉴얼 §6) — 데몬이 돌리는 잡 전부(`JOB_IDS` — LLM 그룹 + 수확 그룹 · spotlight 포함 · judge 은퇴)를 한 페이지에서 본다·켠다·당긴다.
 // 구 /status가 한 화면에 겹쳐 두던 정책 카드·수동 실행 버튼이 여기로 모였다(/status는 "잘 돌고 있나"만).
@@ -45,7 +46,8 @@ export default async function JobsPage(props: { searchParams: Promise<{ kinds?: 
 
   return (
     // 견주기(표) 화면 — 폭·여백·블록 간격은 home-scale 한 벌(홈 비율 설계 §2 "견주기(표)" 행; 옛 1000·"1rem"·20).
-    <main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD, display: "flex", flexDirection: "column", gap: GAP.block }}>
+    // 아래는 시안 막대(고정)가 마지막 줄을 가리지 않게 비운다 — 시안을 걷으면 PAGE_PAD로 돌린다.
+    <main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: PAGE_PAD, paddingBottom: VARIANT_BAR_RESERVE, display: "flex", flexDirection: "column", gap: GAP.block }}>
       <AutoRefresh everyMs={JOBS_REFRESH_MS} />
       <div>
         <Link href="/status" style={{ fontSize: FS[0], color: "var(--link)", textDecoration: "none" }}>
@@ -57,6 +59,10 @@ export default async function JobsPage(props: { searchParams: Promise<{ kinds?: 
           창을, 주기 잡은 주기를 지키고, [지금 실행]은 그 조건을 무시하고 1단위(주기 잡은 1회차)를 곧바로 돌립니다.
           한도에 걸리면 그 공급자만 멈추고 나머지(다른 공급자의 잡·수확)는 계속 돕니다. 30초마다 새로 고칩니다.
         </p>
+        {/* 모델 점검 머리 한 줄(설계 §7.3 3 — 세 시안 공통): 다시 볼 종류 수 · 추천을 비교한 날 · 모델 목록 받은 날. */}
+        <p data-part="model-line" style={{ fontSize: FS[0], marginTop: 0, color: state.alertsKinds > 0 ? "var(--accent-gold)" : "var(--muted)" }}>
+          {headerLine({ alertsKinds: state.alertsKinds, comparedAt: state.comparedAt, fetchedAt: state.modelListFetchedAt })}
+        </p>
       </div>
 
       <section>
@@ -67,6 +73,8 @@ export default async function JobsPage(props: { searchParams: Promise<{ kinds?: 
         <h2 style={heading}>LLM 정책(전역)</h2>
         <LlmPolicyCard initial={llmPatchOf(llm)} />
       </section>
+
+      {modelVariant === "panel" && <ModelPanel rows={uniqueKindRows(state.jobs)} />}
 
       <section>
         <h2 style={heading}>잡</h2>

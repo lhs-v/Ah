@@ -5,30 +5,20 @@
  *
  * 칸의 뜻(labels.ts 한 벌): 기록이 없으면 "호출 없음"이고 나머지 칸은 비운다 — 0을 지어내지 않는다. 호출·큰 모델로 다시·실패·못 읽은 답은 개수 그대로이고
  * 단위가 다른 잡(회차 잡)이 있어 비율로 바꾸지 않는다. 토큰은 사용량을 알려 준 호출 한 번의 평균이며 값(달러)은 보이지 않는다(설계 §8).
- * "모델" 칸은 지금 설정(primaryText)과 지난 7일 실제로 답한 모델 비율(byModelShare)을 따로 보인다(설계 §6) — 모델 근거 시안(?model=)이 이 칸을 바꾼다.
+ * "모델" 칸은 ModelCell(model-cell.tsx)이 그린다 — 지금 설정(primaryText)과 지난 7일 실제로 답한 모델 비율(byModelShare)을 따로 보이고(설계 §6), 모델 근거 시안(?model=)이 모습을 바꾼다.
  * 좁은 폭: 표는 틀(kt-frame, 가로 스크롤)에 들고, 토큰·웹 검색 칸은 틀 폭 720 아래에서 숨는다(globals.css .kt-wide — 칸 폭 질의).
  */
 import type { KindRowView } from "@/jobs/view";
 import { CALL_KINDS } from "@/jobs/call-kinds";
 import { JOB_META } from "@/jobs/registry-meta";
 import {
-  KIND_HEADERS, KIND_NOTE, KIND_NUM_HEADERS, KIND_WIDE_HEADERS, NUM_CELL, kindCallsText, kindTokensText, kindsHeadNote, modelShareText, webSearchText,
+  KIND_HEADERS, KIND_NOTE, KIND_NUM_HEADERS, KIND_WIDE_HEADERS, NUM_CELL, kindCallsText, kindTokensText, kindsHeadNote, webSearchText,
   type ModelVariant,
 } from "./labels";
+import ModelCell from "./model-cell";
 import { FS, FS_BADGE, GAP, TABLE_ROW_H } from "@/app/home/home-scale";
 
 const muted: React.CSSProperties = { color: "var(--muted)" };
-
-/** 모델 칸 — 지금 설정 한 줄 + 지난 7일 실제로 답한 모델 비율 한 줄. */
-function ModelPlain({ row }: { row: KindRowView }) {
-  const shares = modelShareText(row.byModelShare);
-  return (
-    <>
-      <div>{row.primaryText}</div>
-      {shares !== "" && <div style={{ ...muted, fontSize: FS_BADGE }}>{shares}</div>}
-    </>
-  );
-}
 
 /** 종류 표 — rows는 종류 줄(JobRowView.kinds 그대로 · 표 하나면 uniqueKindRows로 한 번씩). showJob이면 종류 이름 밑에 그 종류가 속한 잡 이름을 적는다. */
 export function KindTable(props: {
@@ -70,7 +60,7 @@ export function KindTable(props: {
                   </td>
                   <td style={{ ...cell, minWidth: 200 }}>{k.does}</td>
                   <td style={{ ...cell, ...NUM_CELL, whiteSpace: "nowrap", ...(w == null ? muted : {}) }}>{kindCallsText(w)}</td>
-                  <td style={{ ...cell, minWidth: 180 }}><ModelPlain row={k} /></td>
+                  <td style={{ ...cell, minWidth: 180 }}><ModelCell row={k} variant={props.modelVariant} /></td>
                   <td style={{ ...cell, ...NUM_CELL }}>{w == null ? null : w.escalated}</td>
                   <td style={{ ...cell, ...NUM_CELL }}>{w == null ? null : w.unitsFailed}</td>
                   <td style={{ ...cell, ...NUM_CELL }}>{w == null ? null : w.unreadable}</td>
@@ -87,7 +77,7 @@ export function KindTable(props: {
   );
 }
 
-/** 들여 쓴 종류 줄(rows 시안) — 종류 이름 · 지난 7일 호출 · 모델(지금 설정 + 답한 비율). 좁으면 칸이 줄을 바꿔 접힌다(flex-wrap). */
+/** 들여 쓴 종류 줄(rows 시안) — 종류 이름 · 지난 7일 호출 · 모델(ModelCell). 좁으면 칸이 줄을 바꿔 접힌다(flex-wrap). */
 export function KindIndentRows(props: { rows: readonly KindRowView[]; modelVariant: ModelVariant }) {
   return (
     <div data-model-variant={props.modelVariant} style={{ margin: `0 0 ${GAP.inner}px ${GAP.column}px`, borderLeft: "2px solid var(--border)" }}>
@@ -99,7 +89,7 @@ export function KindIndentRows(props: { rows: readonly KindRowView[]; modelVaria
         >
           <span style={{ flex: "1 1 160px", minWidth: 0 }}>{k.label}</span>
           <span style={{ flex: "0 0 auto", ...(k.week == null ? muted : { fontVariantNumeric: "tabular-nums" }) }}>{kindCallsText(k.week)}</span>
-          <span style={{ flex: "2 1 220px", minWidth: 0 }}><ModelPlain row={k} /></span>
+          <span style={{ flex: "2 1 220px", minWidth: 0 }}><ModelCell row={k} variant={props.modelVariant} /></span>
         </div>
       ))}
     </div>

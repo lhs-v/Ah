@@ -472,3 +472,31 @@ export function webSearchText(setting: KindRowView["webSearch"], week: KindTally
 export function modelShareText(shares: readonly { label: string; share: number }[]): string {
   return shares.map((s) => `${s.label} ${Math.round(s.share * 100)}%`).join(" · ");
 }
+
+// ── 모델 점검 머리 한 줄 · 칩 상태 낱말(호출 종류 설계 §7.3 — 세 시안 공통) ──────────────────────────────────
+
+/**
+ * 페이지 머리 한 줄 — 알림이 있으면 "다시 볼 종류 N개", 없으면 "다시 볼 모델 없음". comparedAt = 추천을 비교한 날(JobsStateView.comparedAt),
+ * fetchedAt = codex 모델 목록을 받은 때(ISO — 날짜로 줄여 적는다. null이면 목록을 못 읽은 것). 목록이 없으면 새 모델은 셀 수 없으니
+ * 그렇다고 적는다("새 모델 알림 없음"이 아니라 "목록을 읽지 못함"이 먼저 보이게 — 0을 지어내지 않는다).
+ * 목록 없이도 셀 수 있는 알림(별칭 이동 · 쓸 수 없는 추천)이 있으면 센 만큼은 말한다.
+ */
+export function headerLine(p: { alertsKinds: number; comparedAt: string; fetchedAt: string | null }): string {
+  if (p.fetchedAt == null) {
+    return p.alertsKinds > 0
+      ? `다시 볼 종류 ${p.alertsKinds}개 — ${p.comparedAt} 비교 · codex 모델 목록을 읽지 못함`
+      : "codex 모델 목록을 읽지 못함 — 새 모델 알림 없음";
+  }
+  const listed = `모델 목록 받은 날 ${fmtYmd(new Date(p.fetchedAt))}`;
+  return p.alertsKinds > 0
+    ? `다시 볼 종류 ${p.alertsKinds}개 — ${p.comparedAt} 비교 · ${listed}`
+    : `다시 볼 모델 없음 — ${p.comparedAt} 비교 기준 · ${listed}`;
+}
+
+/** 칩 곁 상태 낱말(chip 시안) — 알림이 먼저(새 모델 있음 · 그 밖의 알림은 다시 볼 것 있음), 없으면 칸의 출처: 추천이면 "비교함 <날짜>" · 사람이 따로 둠이면 "따로 둠" ·
+ *  전역 칸 · 기본값은 그 말 그대로(비교했다고 말하지 않는다). */
+export function modelStatusWord(row: Pick<KindRowView, "source" | "alerts">, comparedAt: string): string {
+  if (row.alerts.some((a) => a.type === "new-model")) return "새 모델 있음";
+  if (row.alerts.length > 0) return "다시 볼 것 있음";
+  return { recommended: `비교함 ${comparedAt}`, kind: "따로 둠", job: "따로 둠", global: "전역 칸", default: "기본값" }[row.source];
+}

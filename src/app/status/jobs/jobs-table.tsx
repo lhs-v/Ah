@@ -3,12 +3,13 @@
  * 그룹·순서는 labels.groupRows 한 벌(입력 순서를 믿지 않는다). 행 조작은 JobRow(클라)가 든다.
  * 좁은 화면에서는 표를 가로 스크롤로 감싼다(열 5 + 조작 칸을 접으면 "한 줄에 판단에 필요한 것"이 깨진다).
  * 호출 종류 시안(?kinds=): detail은 종류가 둘 이상인 잡의 펼침 안(kindsSlot), rows는 그 잡 줄 아래 늘 보이는 들여 쓴 줄(kindsBelow)에 놓는다.
- * 종류가 하나뿐인 잡에는 종류 줄을 그리지 않는다(설계 §7.2 — 잡 줄이 곧 그 종류). table은 여기 아무것도 놓지 않는다 — 표 한 장은 page가 잡 표 아래에 둔다.
+ * 종류가 하나뿐인 잡에는 종류 줄을 그리지 않는다(설계 §7.2 — 잡 줄이 곧 그 종류) — 대신 펼침의 "모델" 줄(modelSlot)이 그 종류의 모델 칸(ModelCell)을 보인다. table은 여기 아무것도 놓지 않는다 — 표 한 장은 page가 잡 표 아래에 둔다.
  */
 import type { JobId } from "@/jobs/ids";
 import type { JobRowView, RunView } from "@/jobs/view";
 import JobRow from "./job-row";
 import { KindIndentRows, KindTable } from "./kind-rows";
+import ModelCell from "./model-cell";
 import { JOB_GRID, JOB_HEADERS, JOB_NUM_HEADERS, NUM_CELL, groupRows, type KindsVariant, type ModelVariant } from "./labels";
 import { FS, FS_BADGE, GAP, TABLE_ROW_H } from "@/app/home/home-scale";
 
@@ -48,6 +49,7 @@ export default function JobsTable(props: {
                 kindsSlot={props.kinds === "detail" && r.kinds.length >= 2
                   ? <KindTable rows={r.kinds} modelVariant={props.modelVariant} since={props.since} now={props.now} />
                   : undefined}
+                modelSlot={r.kinds.length === 1 ? <ModelCell row={r.kinds[0]} variant={props.modelVariant} /> : undefined}
                 kindsBelow={props.kinds === "rows" && r.kinds.length >= 2
                   ? <KindIndentRows rows={r.kinds} modelVariant={props.modelVariant} />
                   : undefined}
