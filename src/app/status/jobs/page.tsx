@@ -7,6 +7,7 @@ import { backLabel, withFrom } from "@/app/nav-back";
 import { tFull, tKo } from "@/app/terms";
 import { JOB_IDS, type JobId } from "@/jobs/ids";
 import { inboxHref } from "@/inbox/streams";
+import { TONE_COLOR } from "@/jobs/status-vocab";
 import type { RunView } from "@/jobs/view";
 import StatusStrip from "./status-strip";
 import LlmPolicyCard from "./llm-policy-card";
@@ -60,8 +61,8 @@ export default async function JobsPage(props: { searchParams: Promise<{ kinds?: 
           한도에 걸리면 그 공급자만 멈추고 나머지(다른 공급자의 잡·수확)는 계속 돕니다. 30초마다 새로 고칩니다.
         </p>
         {/* 모델 점검 머리 한 줄(설계 §7.3 3 — 세 시안 공통): 다시 볼 종류 수 · 추천을 비교한 날 · 모델 목록 받은 날. */}
-        <p data-part="model-line" style={{ fontSize: FS[0], marginTop: 0, color: state.alertsKinds > 0 ? "var(--accent-gold)" : "var(--muted)" }}>
-          {headerLine({ alertsKinds: state.alertsKinds, comparedAt: state.comparedAt, fetchedAt: state.modelListFetchedAt })}
+        <p data-part="model-line" style={{ fontSize: FS[0], marginTop: 0, color: state.alertsKinds > 0 ? TONE_COLOR.warn : "var(--muted)" }}>
+          {headerLine({ alertsKinds: state.alertsKinds, comparedAt: state.comparedAt, listRead: state.modelListRead, fetchedAt: state.modelListFetchedAt })}
         </p>
       </div>
 

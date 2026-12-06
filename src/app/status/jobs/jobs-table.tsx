@@ -51,7 +51,7 @@ export default function JobsTable(props: {
                   : undefined}
                 modelSlot={r.kinds.length === 1 ? <ModelCell row={r.kinds[0]} variant={props.modelVariant} /> : undefined}
                 kindsBelow={props.kinds === "rows" && r.kinds.length >= 2
-                  ? <KindIndentRows rows={r.kinds} modelVariant={props.modelVariant} />
+                  ? <KindIndentRows rows={r.kinds} modelVariant={props.modelVariant} since={props.since} now={props.now} />
                   : undefined}
               />
             ))}

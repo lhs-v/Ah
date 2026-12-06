@@ -652,6 +652,16 @@ describe("호출 종류 줄 재료 — 지난 7일 기록", () => {
     expect(w.since).toEqual(eightDaysAgo);
   });
 
+  it("기록 시작 날은 한 번 찾으면 프로세스가 기억한다(그 뒤 새로 읽지 않는다) · 못 찾았으면 기억하지 않는다", async () => {
+    const db = await createTestDb();
+    expect((await loadKindWeek(db, NOW)).since).toBeNull(); // 없음은 기억하지 않는다
+    const at = new Date(NOW.getTime() - 2 * DAY);
+    await db.insert(jobRuns).values(kindRun(at, { "author-identity": tally({ calls: 1, units: 1 }) }));
+    expect((await loadKindWeek(db, NOW)).since).toEqual(at); // 그 사이 생긴 기록을 찾는다
+    await db.delete(jobRuns);
+    expect((await loadKindWeek(db, NOW)).since).toEqual(at); // 찾은 뒤에는 job_runs를 다시 훑지 않는다
+  });
+
   it("kinds가 있는 행이 하나도 없으면 since null · 종류 칸 없음", async () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values(kindRun(new Date(NOW.getTime() - DAY), undefined));
@@ -673,8 +683,31 @@ describe("호출 종류 줄 재료 — 지난 7일 기록", () => {
     expect(job(s, "note").kinds.map((k) => k.id)).toEqual(["note", "suggest"]);
     expect(s.comparedAt).toBe("2026-12-05");
     expect(s.modelListFetchedAt).toBe("2026-12-05T15:56:33Z");
+    expect(s.modelListRead).toBe(true);
     expect(s.defaults).toEqual({ codex: "gpt-6.2-astra · low", claude: "opus[1m] · high" });
     expect(s.kindsSince).toBeNull();
+  });
+
+  it("종류 칸 고치기는 집 잡의 종류가 둘 이상일 때만(editable) — 정리 노트 잡이 부르는 연결 제안은 집이 연결 제안 잡(종류 하나)이라 아니다(설계 §5)", async () => {
+    const db = await createTestDb();
+    const s = await load(db, kindDeps);
+    expect(job(s, "verify.author").kinds.map((k) => k.editable)).toEqual([true, true]);
+    const [note, suggest] = job(s, "note").kinds;
+    expect([note.editable, suggest.editable]).toEqual([true, false]);
+    expect(job(s, "suggest").kinds.map((k) => k.editable)).toEqual([false]);
+    expect(job(s, "curate").kinds.map((k) => k.editable)).toEqual([false]);
+    expect([note.homeLabel, suggest.homeLabel]).toEqual(["정리 노트", "연결 제안"]);
+  });
+
+  it("집 잡 칸에서 온 출처 낱말은 집 잡 이름을 말한다 — 정리 노트 줄 밑의 연결 제안 종류도 '이 잡'이 아니다", async () => {
+    const db = await createTestDb();
+    await saveJobPolicy(db, "suggest", { provider: "codex", model: "gpt-6.2-sol", effort: "low" });
+    const s = await load(db, kindDeps);
+    const underNote = job(s, "note").kinds[1];
+    expect(underNote.id).toBe("suggest");
+    expect(underNote.source).toBe("job");
+    expect(underNote.primaryText).toBe("gpt-6.2-sol · low(연결 제안 잡에 따로 둠)");
+    expect(job(s, "suggest").kinds[0].primaryText).toBe(underNote.primaryText); // 어느 줄 밑에서 그려도 같은 글
   });
 
   it("사람이 종류에 따로 둔 칸이면 출처가 바뀌고 why는 null", async () => {
@@ -744,6 +777,7 @@ describe("호출 종류 줄 재료 — 지난 7일 기록", () => {
     expect(job(s, "verify.author").kinds[1].alerts).toEqual([]);
     expect(s.alertsKinds).toBe(1);
     expect(s.modelListFetchedAt).toBeNull();
+    expect(s.modelListRead).toBe(false); // 목록 파일을 못 읽음 — fetched_at이 없는 목록(읽음 · 날짜 모름)과 다르다
     expect(s.defaults.claude).toBe("알 수 없음");
   });
 });

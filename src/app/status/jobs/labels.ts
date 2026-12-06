@@ -349,10 +349,10 @@ export type JobPolicyDraft = { rate: number | null; override: OverrideDraft; fal
 /** 종류 칸 편집 초안 — 주 "다르게" + 폴백 "따로"(숫자 칸은 잡 것이라 없다). */
 export type KindPolicyDraft = { override: OverrideDraft; fallback: OverrideDraft };
 
-/** 빈 칸 이름 — 비운 칸은 그 공급자의 전역 칸의 같은 칸이다. 잡 칸: 둘 다 비우면 묶음을 두지 않은 것이라 추천값을 따른다. 종류 칸: 둘 다 비우면 그 종류의 집 잡 칸, 그것도 없으면 추천값.
- *  (src/jobs/policy.ts resolveSlot — 주 칸도 폴백 칸도 같은 순서 · 상태와 무관하게 맞는 말) */
+/** 빈 칸 이름 — 비운 칸은 그 공급자의 전역 칸의 같은 칸이다. 잡 칸: 둘 다 비우면 묶음을 두지 않은 것이라 추천값을 따른다. 종류 칸: 둘 다 비우면 그 종류의 집 잡 칸(어느 잡인지 이름을 밝힌다 —
+ *  KindRowView.homeLabel), 그것도 없으면 추천값. (src/jobs/policy.ts resolveSlot — 주 칸도 폴백 칸도 같은 순서 · 상태와 무관하게 맞는 말) */
 export const EMPTY_SLOT_JOB = "전역 칸(둘 다 비우면 추천값)";
-export const EMPTY_SLOT_KIND = "전역 칸(둘 다 비우면 잡 설정 · 추천값)";
+export const emptySlotKind = (homeLabel: string): string => `전역 칸(둘 다 비우면 ${homeLabel} 잡 설정 · 추천값)`;
 
 /** 저장 칸 한 묶음 → 초안. 공급자·모델·effort 중 하나라도 차 있으면 켜진 것이고, 공급자가 비었으면 `fallbackProvider`에서 출발한다("다르게"를 켜는 순간 고를 값이 있어야 한다). */
 function draftOf(b: { provider: Provider | null; model: string | null; effort: string | null }, fallbackProvider: Provider): OverrideDraft {
@@ -445,14 +445,6 @@ export function kindPolicyPatchOf(initial: KindPolicyDraft, current: KindPolicyD
   return bundlePatchOf(initial, current, inheritedProvider);
 }
 
-/** 종류 칸 고치기를 세울 종류인가 — 종류가 둘 이상인 잡이 부르는 종류다(종류가 하나뿐인 잡은 잡 줄에서 주·폴백을 함께 고친다 — 설계 §5). */
-export function kindEditable(kind: CallKindId): boolean {
-  return JOB_ORDER.some((id) => {
-    const kinds = JOB_META[id].kinds ?? [];
-    return kinds.length >= 2 && kinds.includes(kind);
-  });
-}
-
 // ── 호출 종류 보이기 시안(?kinds= · ?model= — 호출 종류 설계 §7.2 · §7.3) ──────────────────────────────────────────────
 // 사용자가 실제 주소에서 시안을 골라 보고 정하면 고르지 않은 시안과 이 어휘를 걷는다(지도 시안 ?spread=·?cam=과 같은 관례).
 
@@ -523,12 +515,21 @@ export function kindCallsText(week: KindTally | null): string {
 
 const comma = (n: number): string => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
-/** 토큰 칸 — 사용량을 알려 준 호출(호출 − 사용량 모름) 한 번의 평균. 사용량 모름이 있으면 그 수를 덧붙이고, 전부 모르면 평균을 지어내지 않는다. 값(달러)은 없다(설계 §8). */
-export function kindTokensText(week: KindTally | null): string {
+/** 지난 7일에 두 공급자가 다 답했나 — byModelShare의 이름은 "공급자:모델"이다(replyLabel). */
+export function providersMixed(shares: KindRowView["byModelShare"]): boolean {
+  return LLM_PROVIDERS.every((p) => shares.some((s) => s.label.startsWith(`${p}:`)));
+}
+
+/** 토큰 칸 — 사용량을 알려 준 호출(호출 − 사용량 모름) 한 번의 평균 `입력 N(캐시 M) · 출력 K`(캐시 읽기는 입력에 든 것을 따로 보인다 — 설계 §8 · 평균의 분모가 같다).
+ *  사용량 모름이 있으면 그 수를 덧붙이고, 전부 모르면 평균을 지어내지 않는다. 지난 7일에 두 공급자가 섞여 답했으면 "공급자 섞임"을 달아 토큰 규모를 공급자끼리 견주지 않게 한다(두 CLI가 세는 법이 다르다). 값(달러)은 없다(설계 §8). */
+export function kindTokensText(week: KindTally | null, shares: KindRowView["byModelShare"]): string {
   if (week == null) return "";
   const known = week.calls - week.untracked;
   const parts: string[] = [];
-  if (known > 0) parts.push(`입력 ${comma(week.tokens.input / known)}`, `출력 ${comma(week.tokens.output / known)}`);
+  if (known > 0) {
+    parts.push(`입력 ${comma(week.tokens.input / known)}(캐시 ${comma(week.tokens.cached / known)})`, `출력 ${comma(week.tokens.output / known)}`);
+    if (providersMixed(shares)) parts.push("공급자 섞임");
+  }
   if (week.untracked > 0) parts.push(`사용량 모름 ${week.untracked}`);
   return parts.join(" · ");
 }
@@ -548,17 +549,18 @@ export function modelShareText(shares: readonly { label: string; share: number }
 
 /**
  * 페이지 머리 한 줄 — 알림이 있으면 "다시 볼 종류 N개", 없으면 "다시 볼 모델 없음". comparedAt = 추천을 비교한 날(JobsStateView.comparedAt),
- * fetchedAt = codex 모델 목록을 받은 때(ISO — 이 기기의 로컬 날짜로 줄여 적는다(fmtYmd — 은퇴일과 한 기준 · tz는 시험이 시간대를 못 박는 자리). null이면 목록을 못 읽은 것). 목록이 없으면 새 모델은 셀 수 없으니
+ * listRead = codex 모델 목록을 읽었나(JobsStateView.modelListRead), fetchedAt = 그 목록을 받은 때(ISO — 이 기기의 로컬 날짜로 줄여 적는다(fmtYmd — 은퇴일과 한 기준 · tz는 시험이 시간대를 못 박는 자리).
+ * 읽은 목록에 받은 때가 없으면 null — 그 경우는 "읽지 못함"이 아니라 날짜를 모른다고 적는다). 목록을 못 읽었으면 새 모델은 셀 수 없으니
  * 그렇다고 적는다("새 모델 알림 없음"이 아니라 "목록을 읽지 못함"이 먼저 보이게 — 0을 지어내지 않는다).
  * 목록 없이도 셀 수 있는 알림(별칭 이동 · 쓸 수 없는 추천)이 있으면 센 만큼은 말한다.
  */
-export function headerLine(p: { alertsKinds: number; comparedAt: string; fetchedAt: string | null; tz?: string }): string {
-  if (p.fetchedAt == null) {
+export function headerLine(p: { alertsKinds: number; comparedAt: string; listRead: boolean; fetchedAt: string | null; tz?: string }): string {
+  if (!p.listRead) {
     return p.alertsKinds > 0
       ? `다시 볼 종류 ${p.alertsKinds}개 — ${p.comparedAt} 비교 · codex 모델 목록을 읽지 못함`
       : "codex 모델 목록을 읽지 못함 — 새 모델 알림 없음";
   }
-  const listed = `모델 목록 받은 날 ${fmtYmd(new Date(p.fetchedAt), p.tz)}`;
+  const listed = `모델 목록 받은 날 ${p.fetchedAt == null ? "알 수 없음" : fmtYmd(new Date(p.fetchedAt), p.tz)}`;
   return p.alertsKinds > 0
     ? `다시 볼 종류 ${p.alertsKinds}개 — ${p.comparedAt} 비교 · ${listed}`
     : `다시 볼 모델 없음 — ${p.comparedAt} 비교 기준 · ${listed}`;

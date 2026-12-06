@@ -110,10 +110,11 @@ function resolveSlot(slot: CallSlotView, ctx: SlotContext): { model: string | nu
 /**
  * 한 칸이 **실제로 도는** 값 한 줄 — `모델 · effort(출처)`. 칸이 비어 CLI 기본으로 도는 자리는 설치된 CLI가 아는 값으로 채운다
  * (codex는 기본 모델 CODEX_DEFAULT_MODEL · 모델 목록의 기본 effort, claude는 개인 설정). 출처는 다섯 가지 낱말이다 —
- * 추천 날짜 · 이 종류에 따로 둠 · 이 잡에 따로 둠 · 전역 칸 · CLI 기본(codex는 모델 기본값 · claude는 개인 설정).
+ * 추천 날짜 · 이 종류에 따로 둠 · `<집 잡 이름> 잡에 따로 둠` · 전역 칸 · CLI 기본(codex는 모델 기본값 · claude는 개인 설정).
+ * 잡 칸은 종류의 집 잡(homeLabel)의 것이다 — 이 글이 다른 잡 줄 밑에 그려져도(연결 제안 종류가 정리 노트 줄 밑에) 참이어야 해서 "이 잡"이라 쓰지 않는다.
  * 알 수 없는 값은 지어내지 않고 `기본값(알 수 없음)`이라 쓴다.
  */
-export function slotText(slot: CallSlotView, ctx: SlotContext): string {
+export function slotText(slot: CallSlotView, ctx: SlotContext, homeLabel: string): string {
   const codex = slot.provider === "codex";
   if (!codex && slot.source === "default" && ctx.claude == null) return "claude 기본값(알 수 없음)";
   const { model, effort } = resolveSlot(slot, ctx);
@@ -121,13 +122,16 @@ export function slotText(slot: CallSlotView, ctx: SlotContext): string {
   const sourceWord = {
     recommended: `추천 ${ctx.comparedAt}`,
     kind: "이 종류에 따로 둠",
-    job: "이 잡에 따로 둠",
+    job: `${homeLabel} 잡에 따로 둠`,
     global: "전역 칸",
     default: codex ? "모델 기본값" : "개인 설정",
   }[slot.source];
   if (effort == null) return slot.source === "default" ? `${modelText} · ${UNKNOWN}` : `${modelText} · ${UNKNOWN}(${sourceWord})`;
-  // 출처가 default가 아닌데 effort 칸만 비었으면 그 effort는 CLI가 채운 것이다 — 어디서 왔는지 덧붙인다.
-  const filled = slot.effort == null && slot.source !== "default" ? ` · effort ${codex ? "모델 기본값" : "개인 설정"}` : "";
+  // 출처가 default가 아닌데 모델 칸이나 effort 칸이 비었으면 그 값은 CLI가 채운 것이다 — 어디서 왔는지 덧붙인다(알아낸 모델만 — 못 알아낸 모델은 위에서 이미 그렇게 적었다).
+  const cliWord = codex ? "모델 기본값" : "개인 설정";
+  const filled =
+    (slot.model == null && model != null && slot.source !== "default" ? ` · ${codex ? "" : "모델 "}${cliWord}` : "") +
+    (slot.effort == null && slot.source !== "default" ? ` · effort ${cliWord}` : "");
   return `${modelText} · ${effort}(${sourceWord}${filled})`;
 }
 

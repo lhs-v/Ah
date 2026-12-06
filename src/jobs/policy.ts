@@ -155,7 +155,7 @@ export function resolveJobPolicy(meta: JobMeta, row: JobPolicyRow | undefined, l
 
 // ─── 호출 종류 해석(순수 — 호출 종류 설계 §5 · §5.1) ──────────────────────────────
 
-/** 한 칸이 어느 층에서 왔나 — 화면이 출처 낱말로 보인다(추천 날짜 · 이 종류에 따로 둠 · 이 잡에 따로 둠 · 전역 칸 · CLI 기본). */
+/** 한 칸이 어느 층에서 왔나 — 화면이 출처 낱말로 보인다(추천 날짜 · 이 종류에 따로 둠 · <집 잡 이름> 잡에 따로 둠 · 전역 칸 · CLI 기본). */
 export type PolicySource = "kind" | "job" | "recommended" | "global" | "default";
 
 /** 호출에 실리는 한 칸. model·effort null = 그 CLI 기본(codex 모델 null은 호출 조립이 CODEX_DEFAULT_MODEL로 채운다 — llm-call.ts slotFor). */

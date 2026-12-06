@@ -9,6 +9,7 @@ import ModelPanel from "@/app/status/jobs/model-panel";
 import { headerLine, type ModelVariant } from "@/app/status/jobs/labels";
 import { RECOMMENDATIONS } from "@/jobs/model-recommendations";
 import { CALL_KINDS } from "@/jobs/call-kinds";
+import { JOB_META } from "@/jobs/registry-meta";
 import { emptyKindTally } from "@/jobs/kind-tally";
 import type { CallKindId } from "@/jobs/call-kind-ids";
 import type { KindRowView } from "@/jobs/view";
@@ -21,7 +22,7 @@ const kindView = (id: CallKindId, over: Partial<KindRowView> = {}): KindRowView 
   primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", primaryChip: "terra · low", fallbackText: "opus · high(추천 2026-12-05)",
   source: "recommended", why: WHY_114, alerts: [],
   raw: { provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: null },
-  inheritedProvider: "codex", ...over,
+  inheritedProvider: "codex", editable: (JOB_META[CALL_KINDS[id].home].kinds ?? []).length >= 2, homeLabel: JOB_META[CALL_KINDS[id].home].label, ...over,
 });
 const alert = (kind: CallKindId, type: ModelAlert["type"], text: string): ModelAlert => ({ kind, role: "primary", type, text });
 const promoteRow = kindView("author-identity");
@@ -122,7 +123,7 @@ describe("ModelPanel — '모델 점검' 카드", () => {
 });
 
 describe("headerLine — 머리 한 줄(세 시안 공통)", () => {
-  const base = { comparedAt: "2026-12-05", fetchedAt: "2026-12-05T15:56:33Z" };
+  const base = { comparedAt: "2026-12-05", listRead: true, fetchedAt: "2026-12-05T15:56:33Z" as string | null };
   it.each([
     [3, "다시 볼 종류 3개 — 2026-12-05 비교 · 모델 목록 받은 날 2026-12-05"],
     [0, "다시 볼 모델 없음 — 2026-12-05 비교 기준 · 모델 목록 받은 날 2026-12-05"],
@@ -132,9 +133,13 @@ describe("headerLine — 머리 한 줄(세 시안 공통)", () => {
     expect(headerLine({ alertsKinds: 0, ...base, tz: "UTC" })).toBe("다시 볼 모델 없음 — 2026-12-05 비교 기준 · 모델 목록 받은 날 2026-12-05");
   });
   it("목록을 못 읽으면 그렇다고 적는다", () => {
-    expect(headerLine({ alertsKinds: 0, comparedAt: "2026-12-05", fetchedAt: null })).toBe("codex 모델 목록을 읽지 못함 — 새 모델 알림 없음");
+    expect(headerLine({ alertsKinds: 0, comparedAt: "2026-12-05", listRead: false, fetchedAt: null })).toBe("codex 모델 목록을 읽지 못함 — 새 모델 알림 없음");
+  });
+  it("목록은 읽었는데 받은 때가 적혀 있지 않으면 '읽지 못함'이 아니라 날짜를 모른다고 적는다", () => {
+    expect(headerLine({ alertsKinds: 0, comparedAt: "2026-12-05", listRead: true, fetchedAt: null })).toBe("다시 볼 모델 없음 — 2026-12-05 비교 기준 · 모델 목록 받은 날 알 수 없음");
+    expect(headerLine({ alertsKinds: 2, comparedAt: "2026-12-05", listRead: true, fetchedAt: null })).toBe("다시 볼 종류 2개 — 2026-12-05 비교 · 모델 목록 받은 날 알 수 없음");
   });
   it("목록을 못 읽어도 다른 알림(별칭 이동 · 쓸 수 없는 추천)이 있으면 센 만큼 말한다", () => {
-    expect(headerLine({ alertsKinds: 2, comparedAt: "2026-12-05", fetchedAt: null })).toBe("다시 볼 종류 2개 — 2026-12-05 비교 · codex 모델 목록을 읽지 못함");
+    expect(headerLine({ alertsKinds: 2, comparedAt: "2026-12-05", listRead: false, fetchedAt: null })).toBe("다시 볼 종류 2개 — 2026-12-05 비교 · codex 모델 목록을 읽지 못함");
   });
 });

@@ -2,7 +2,7 @@
  * /status/jobs 종류 칸 고치기(호출 종류 설계 §5 · §7.2) 정적 렌더.
  * 계약: ① 초안은 서버가 내린 저장 칸(row.raw) 그대로에서 출발한다(풀린 글에서 거꾸로 짓지 않는다) ② 주 묶음은 잡 "다르게"와 같은 부품(OverrideFields),
  * 폴백 묶음은 ProviderFields(role fallback)다 ③ 빈 칸 이름은 종류 칸에서 참이다 — 둘 다 비우면 잡 설정 · 추천값, 한 칸만 채우면 그 공급자의 전역 칸
- * ④ 고치기는 종류가 둘 이상인 잡이 부르는 종류 줄에만 선다(종류가 하나인 잡은 잡 줄에서 주 · 폴백을 함께 고친다).
+ * ④ 고치기는 집 잡이 종류를 둘 이상 부르는 종류 줄에만 선다(row.editable — 집 잡의 종류가 하나면 그 잡 줄에서 주 · 폴백을 함께 고친다).
  * 폼 상태는 useState(initial)라 정적 렌더가 초안 그대로를 보여 준다.
  */
 import { describe, it, expect } from "vitest";
@@ -25,21 +25,21 @@ const kindView = (id: CallKindId, over: Partial<KindRowView> = {}): KindRowView 
   id, label: CALL_KINDS[id].label, does: CALL_KINDS[id].does, webSearch: CALL_KINDS[id].webSearch,
   week: { ...emptyKindTally(), calls: 10 }, byModelShare: [],
   primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", primaryChip: "terra · low", fallbackText: null, source: "recommended", why: null, alerts: [],
-  raw: NO_RAW, inheritedProvider: "codex", ...over,
+  raw: NO_RAW, inheritedProvider: "codex", editable: (JOB_META[CALL_KINDS[id].home].kinds ?? []).length >= 2, homeLabel: JOB_META[CALL_KINDS[id].home].label, ...over,
 });
 /** 슬롯 하나의 select 조각. */
 const select = (html: string, name: string) => {
   const i = html.indexOf(`name="${name}"`);
   return i < 0 ? "" : html.slice(i, html.indexOf("</select>", i));
 };
-const EMPTY = "전역 칸(둘 다 비우면 잡 설정 · 추천값)";
+const EMPTY = "전역 칸(둘 다 비우면 저자 검증 잡 설정 · 추천값)"; // author-identity의 집 잡 이름이 들어간다
 
 describe("KindPolicyEditor — 저장된 칸이 없을 때", () => {
   const html = wrap(<KindPolicyEditor row={kindView("author-identity")} />);
   it("주 · 폴백 모두 꺼진 채 선다 — 켜기 전에는 공급자·모델·effort 칸이 없다", () => {
     expect(html).toContain('data-kind-editor="author-identity"');
-    expect(html).toContain("다르게 — 이 종류만 공급자를 정한다(모델·effort를 둘 다 비우면 잡 설정 · 추천값)");
-    expect(html).toContain("폴백도 따로 — 주 호출이 실패·한도일 때 한 번 더 부를 공급자(모델·effort를 둘 다 비우면 잡 설정 · 추천값)");
+    expect(html).toContain("다르게 — 이 종류만 공급자를 정한다(모델·effort를 둘 다 비우면 저자 검증 잡 설정 · 추천값)");
+    expect(html).toContain("폴백도 따로 — 주 호출이 실패·한도일 때 한 번 더 부를 공급자(모델·effort를 둘 다 비우면 저자 검증 잡 설정 · 추천값)");
     expect(html).toContain('data-override="off"');
     expect(html).toContain('data-fallback="off"');
     expect(html).not.toContain('name="override-provider"');
@@ -80,17 +80,25 @@ describe("KindPolicyEditor — 초안은 저장 칸 그대로", () => {
 
 describe("고치기가 서는 자리 — 종류가 둘 이상인 잡이 부르는 종류 줄", () => {
   const rows = (JOB_META["verify.author"].kinds ?? []).map((k) => kindView(k));
-  it("kindEditable 종류의 표 줄(detail)에 고치기가 선다", () => {
+  it("editable 종류의 표 줄(detail)에 고치기가 선다", () => {
     const html = wrap(<KindTable rows={rows} modelVariant="chip" since={null} now={0} />);
     for (const r of rows) expect(html).toContain(`data-kind-editor="${r.id}"`);
   });
   it("들여 쓴 줄(rows)에도 선다", () => {
-    const html = wrap(<KindIndentRows rows={rows} modelVariant="chip" />);
+    const html = wrap(<KindIndentRows rows={rows} modelVariant="chip" since={null} now={0} />);
     for (const r of rows) expect(html).toContain(`data-kind-editor="${r.id}"`);
   });
   it("표 한 장(table)에서도 종류가 하나뿐인 잡의 종류(첫 쪽 소속)에는 서지 않는다", () => {
     const html = wrap(<KindTable rows={[kindView("first-page"), kindView("author-identity")]} modelVariant="chip" since={null} now={0} showJob />);
     expect(html).not.toContain('data-kind-editor="first-page"');
     expect(html).toContain('data-kind-editor="author-identity"');
+  });
+  it("한 종류의 설정은 한 자리에서만 — 집 잡의 종류가 하나인 종류(연결 제안)는 정리 노트 줄 밑에서도 서지 않는다(연결 제안 잡 줄의 '다르게'가 고친다)", () => {
+    const underNote = [kindView("note"), kindView("suggest")];
+    expect(underNote.map((r) => r.editable)).toEqual([true, false]);
+    for (const html of [wrap(<KindTable rows={underNote} modelVariant="chip" since={null} now={0} />), wrap(<KindIndentRows rows={underNote} modelVariant="chip" since={null} now={0} />)]) {
+      expect(html).toContain('data-kind-editor="note"');
+      expect(html).not.toContain('data-kind-editor="suggest"');
+    }
   });
 });

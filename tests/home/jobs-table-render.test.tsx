@@ -258,7 +258,7 @@ const kindView = (id: CallKindId, over: Partial<KindRowView> = {}): KindRowView 
   byModelShare: [{ label: "codex:gpt-6.1-terra", share: 0.7 }],
   primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", primaryChip: "terra · low", fallbackText: null, source: "recommended", why: null, alerts: [],
   raw: { provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: null },
-  inheritedProvider: "claude", ...over,
+  inheritedProvider: "claude", editable: (JOB_META[CALL_KINDS[id].home].kinds ?? []).length >= 2, homeLabel: JOB_META[CALL_KINDS[id].home].label, ...over,
 });
 /** 잡 줄 전부(수확 포함) + 호출 종류 줄 — 종류 선언(JOB_META[*].kinds)대로 채운다. weekNullFor 종류는 지난 7일 기록이 없다. */
 function allJobs(weekNullFor?: CallKindId): JobRowView[] {
@@ -327,10 +327,19 @@ describe("호출 종류 시안 — rows", () => {
     expect(html.match(/data-kind-row="/g) ?? []).toHaveLength(2 + 2 + 2 + 2);
   });
   it("줄 = 종류 이름 · 지난 7일 호출 · 모델 — 호출이 없으면 '호출 없음'", () => {
-    const html = wrap(<KindIndentRows rows={[kindView("venue-place"), kindView("venue-year", { week: null, byModelShare: [] })]} modelVariant="chip" />);
+    const html = wrap(<KindIndentRows rows={[kindView("venue-place"), kindView("venue-year", { week: null, byModelShare: [] })]} modelVariant="chip" since={null} now={0} />);
     expect(html).toContain("실린 곳 찾기");
     expect(html).toContain("gpt-6.1-terra · low(추천 2026-12-05)");
     expect(html).toContain("호출 없음");
+  });
+  it("호출 수는 이름을 달고(7일 호출 N) 기록 길이 곁말은 들여 쓴 덩어리 위에 한 번 — 숫자만 덩그러니 서지 않는다", () => {
+    const html = wrap(<KindIndentRows rows={[kindView("venue-place"), kindView("venue-year")]} modelVariant="chip" since="2026-12-07T00:00:00.000Z" now={Date.parse("2026-12-09T00:00:00Z")} />);
+    expect(html.match(/7일 호출 10/g) ?? []).toHaveLength(2);
+    expect(html.match(/지난 7일 · 기록 시작 2026-12-07/g) ?? []).toHaveLength(1);
+    expect(html.indexOf("기록 시작")).toBeLessThan(html.indexOf("data-kind-row="));
+    const none = wrap(<KindIndentRows rows={[kindView("venue-year", { week: null, byModelShare: [] })]} modelVariant="chip" since={null} now={0} />);
+    expect(none).toContain("호출 없음");
+    expect(none).not.toContain("7일 호출");
   });
 });
 
@@ -359,7 +368,7 @@ describe("호출 종류 시안 — table", () => {
     expect(r).toContain(">2<"); // 큰 모델로 다시
     expect(r).toContain(">1<"); // 실패
     expect(r).toContain(">3<"); // 못 읽은 답
-    expect(r).toContain("입력 10,000 · 출력 500");
+    expect(r).toContain("입력 10,000(캐시 0) · 출력 500");
     expect(r).toContain("사용량 모름 2");
     expect(r).toContain("6회 · 늘 씀");
     expect(r).toContain("codex:gpt-6.1-terra 70%"); // 실제로 답한 모델 비율 — 합이 1이 아니어도 맞추지 않는다

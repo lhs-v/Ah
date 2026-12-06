@@ -32,7 +32,7 @@
  * 시각은 전부 ISO 문자열로 내린다 — JSON 응답과 서버 렌더가 같은 형상이어야 클라가 타입을 속이지 않는다(R17).
  * 이름·형상은 skeleton R18 정본(Task 9가 그대로 import한다).
  */
-import { and, asc, desc, gte, sql } from "drizzle-orm";
+import { and, asc, desc, gte, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { CODEX_DEFAULT_MODEL, jobPolicy, jobRuns, NOTE_RUNNER_LOCK_KEY, type KindPolicyRow, type LlmProvider } from "@/db/schema";
 import { recentRuns, type BlockedRunSummary, type JobRunRow } from "@/ops/job-runs";
@@ -137,6 +137,10 @@ export type KindRowView = {
   raw: KindPolicyRaw;
   /** 이 종류의 주 칸(공급자 묶음)을 비우면 따르는 공급자 = 집 잡 칸 → 전역 순으로 푼 값. 폴백이 주와 겹치는지 가리는 재료(labels.kindPolicyPatchOf). */
   inheritedProvider: LlmProvider;
+  /** 이 종류의 집 잡(CALL_KINDS[kind].home)의 화면 이름 — 출처 낱말("<이름> 잡에 따로 둠")과 종류 칸 고치기의 빈 칸 이름이 어느 잡 칸을 따르는지 밝히는 재료. 같은 종류가 다른 잡 줄 밑에 그려져도(연결 제안 → 정리 노트 줄) 집 잡은 하나다. */
+  homeLabel: string;
+  /** 종류 칸 고치기를 세울 종류인가 — 집 잡이 부르는 종류가 둘 이상일 때만(설계 §5). 집 잡이 종류 하나뿐이면 그 잡 줄의 "다르게"가 주·폴백을 함께 고친다 — 같은 층이 두 자리에서 고쳐지지 않게. */
+  editable: boolean;
 };
 
 /** 종류 칸의 저장값 그대로 — 주 묶음 셋 · 폴백 묶음 셋(null = 덮어쓰지 않음). */
@@ -277,7 +281,9 @@ export type JobsStateView = {
   alertsKinds: number;
   /** 모델 추천을 비교한 날(model-recommendations.json comparedAt). */
   comparedAt: string;
-  /** codex 모델 목록을 받은 때(models_cache.json fetched_at, ISO). 목록을 못 읽으면 null. */
+  /** codex 모델 목록을 읽었나(models_cache.json 파일이 있고 읽혔다). false면 새 모델은 셀 수 없다. */
+  modelListRead: boolean;
+  /** codex 모델 목록을 받은 때(models_cache.json fetched_at, ISO). 목록을 못 읽었거나 받은 때가 적혀 있지 않으면 null — 둘은 modelListRead가 가른다. */
   modelListFetchedAt: string | null;
   /** 칸을 비워 두면 도는 CLI 기본값 한 줄 — codex "gpt-6.2-astra · low"(모델 목록의 기본 effort) · claude "opus[1m] · high"(개인 설정). 모르는 칸은 "알 수 없음". */
   defaults: { codex: string; claude: string };
@@ -588,6 +594,18 @@ const KIND_WEEK_DAYS = 7;
 /** 지난 7일 종류별 기록 + 기록이 시작된 날. */
 export type KindWeek = { since: Date | null; byKind: KindTallies };
 
+/** 기록이 시작된 날 — 한 번 찾으면 바뀌지 않는다(가장 이른 행은 새 행이 늘 뒤에 쌓이고 옛 행은 지워지지 않는다). 그래서 프로세스가 기억하고 30초 새로고침마다 job_runs를 다시 훑지 않는다.
+ *  못 찾은 것(null)은 기억하지 않는다 — 첫 기록이 생기면 바로 찾는다. 기억은 DB 연결마다다(운영은 연결 하나, 시험은 DB마다 새로). */
+const recordStarts = new WeakMap<Db, Date>();
+async function recordStartOf(db: Db, hasKinds: SQL): Promise<Date | null> {
+  const known = recordStarts.get(db);
+  if (known != null) return known;
+  const [first] = await db.select({ at: jobRuns.startedAt }).from(jobRuns).where(hasKinds).orderBy(asc(jobRuns.startedAt)).limit(1);
+  if (first == null) return null;
+  recordStarts.set(db, first.at);
+  return first.at;
+}
+
 /**
  * 종류별 7일 기록 — started_at ≥ now − 7일인 job_runs 행의 summary.kinds를 합친다(읽기 · 합치기는 kind-tally.ts 한 벌 — 여기서 따로 읽지 않는다).
  * since = summary에 kinds가 있는 **가장 이른** 행의 시작(7일보다 오래된 것도 센다 — 기록이 언제부터 있는지가 "7일이 다 찼나"의 답이다).
@@ -600,8 +618,7 @@ export async function loadKindWeek(db: Db, now: Date): Promise<KindWeek> {
   const rows = await db.select({ summary: jobRuns.summary }).from(jobRuns).where(and(gte(jobRuns.startedAt, from), hasKinds));
   let byKind: KindTallies = {};
   for (const r of rows) byKind = mergeKindTallies(byKind, readKindTallies(r.summary.kinds));
-  const [first] = await db.select({ at: jobRuns.startedAt }).from(jobRuns).where(hasKinds).orderBy(asc(jobRuns.startedAt)).limit(1);
-  return { since: first?.at ?? null, byKind };
+  return { since: await recordStartOf(db, hasKinds), byKind };
 }
 
 /** 칸을 비워 두면 도는 CLI 기본값 한 줄(JobsStateView.defaults) — 모르는 칸은 "알 수 없음"(지어내지 않는다). */
@@ -613,7 +630,6 @@ function defaultsOf(cache: CodexModelsCache | null, claude: { model: string | nu
   };
 }
 
-/** 지난 7일 실제로 답한 모델의 호출 비율 — 많은 순 · 같으면 이름순(cmpStr). 호출이 없으면 빈 목록. */
 /** 종류 칸 행 → 화면의 저장값(행이 없으면 전부 null). */
 function kindRawOf(row: KindPolicyRow | undefined): KindPolicyRaw {
   return row == null ? NO_KIND_ROW : {
@@ -623,6 +639,7 @@ function kindRawOf(row: KindPolicyRow | undefined): KindPolicyRaw {
   };
 }
 
+/** 지난 7일 실제로 답한 모델의 호출 비율 — 많은 순 · 같으면 이름순(cmpStr). 호출이 없으면 빈 목록. */
 function byModelShareOf(week: KindTally | null): KindRowView["byModelShare"] {
   if (week == null || week.calls <= 0) return [];
   return Object.entries(week.byModel)
@@ -663,17 +680,20 @@ export async function loadJobsState(
     const meta = CALL_KINDS[kind];
     const policy = callPolicies[kind];
     const weekOf = week.byKind[kind] ?? null;
+    const homeLabel = JOB_META[meta.home].label;
     return {
       id: kind, label: meta.label, does: meta.does, webSearch: meta.webSearch,
       week: weekOf, byModelShare: byModelShareOf(weekOf),
-      primaryText: slotText(policy.primary, slotCtx),
+      primaryText: slotText(policy.primary, slotCtx, homeLabel),
       primaryChip: slotChip(policy.primary, slotCtx),
-      fallbackText: policy.fallback == null ? null : slotText(policy.fallback, slotCtx),
+      fallbackText: policy.fallback == null ? null : slotText(policy.fallback, slotCtx, homeLabel),
       source: policy.primary.source,
       why: policy.primary.source === "recommended" ? recommendationFor(kind, policy.primary.provider)?.why ?? null : null,
       alerts: alerts.filter((a) => a.kind === kind),
       raw: kindRawOf(kindRaw[kind]),
       inheritedProvider: policies[meta.home].provider,
+      homeLabel,
+      editable: (JOB_META[meta.home].kinds ?? []).length >= 2,
     };
   };
   const hasWork = deps.hasWork ?? ((id, policy, l) => JOB_REGISTRY[id].hasWork(webCtx(db, policy, l)));
@@ -731,6 +751,7 @@ export async function loadJobsState(
     kindsSince: week.since?.toISOString() ?? null,
     alertsKinds: new Set(alerts.map((a) => a.kind)).size,
     comparedAt: RECOMMENDATIONS.comparedAt,
+    modelListRead: cache != null,
     modelListFetchedAt: cache?.fetchedAt ?? null,
     defaults: defaultsOf(cache, claude),
   };

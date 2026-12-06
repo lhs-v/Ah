@@ -10,7 +10,7 @@ import {
   JOBS_REFRESH_MS, HISTORY_LIMIT, RECENT_PER_JOB, ROW_STATUS_VIEW, GROUP_ORDER, GROUP_LABEL,
   describeLines, runStatusView, fmtRunDuration, providerModelText, groupRows, filterRuns,
   historyJobOptions, nextText, providerState, llmPatchOf, providerField, withProviderField, jobPolicyPatchOf, kindPolicyPatchOf,
-  initialDraft, initialFallbackDraft, initialKindDraft, kindEditable, withPrimaryProvider,
+  initialDraft, initialFallbackDraft, initialKindDraft, withPrimaryProvider,
   PROVIDERS, daemonStripView, DAEMON_TERMS, failingJobsView, FAILING_NAMES_SHOWN, coverageLine, paceLine,
   KINDS_VARIANTS, MODEL_VARIANTS, kindsVariantOf, modelVariantOf, protoHref, uniqueKindRows, kindsHeadNote, kindCallsText,
   kindTokensText, modelShareText, webSearchText,
@@ -260,13 +260,6 @@ describe("정책 폼 패치", () => {
     const fbOn = { on: true, provider: "claude" as const, model: "sonnet", effort: null };
     expect(withPrimaryProvider({ override: { ...off, on: true, provider: "claude" }, fallback: fbOn }, "claude").fallback).toEqual(fbOn);
   });
-  it("kindEditable — 종류가 둘 이상인 잡이 부르는 종류에만 종류 칸 고치기가 선다", () => {
-    expect(kindEditable("author-identity")).toBe(true);
-    expect(kindEditable("note")).toBe(true);
-    expect(kindEditable("suggest")).toBe(true); // 정리 노트 잡(종류 둘)도 부른다
-    expect(kindEditable("first-page")).toBe(false);
-    expect(kindEditable("curate")).toBe(false);
-  });
 });
 
 describe("daemonStripView — 띠의 데몬 칸: 틱과 마지막 작업을 따로(브리프 B1)", () => {
@@ -431,7 +424,7 @@ const kindRow = (id: string, over: Partial<KindRowView> = {}): KindRowView => ({
   id: id as KindRowView["id"], label: `종류-${id}`, does: `하는 일-${id}`, webSearch: "never", week: null, byModelShare: [],
   primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", primaryChip: "terra · low", fallbackText: null, source: "recommended", why: null, alerts: [],
   raw: { provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: null },
-  inheritedProvider: "claude", ...over,
+  inheritedProvider: "claude", editable: false, homeLabel: "집 잡", ...over,
 });
 
 describe("시안 토글 어휘", () => {
@@ -471,10 +464,21 @@ describe("종류 표 칸 글", () => {
   });
   it("토큰 — 답이 온 호출(호출 − 사용량 모름) 평균 · 사용량 모름이 있으면 그 수 · 전부 모르면 평균을 지어내지 않는다", () => {
     const t = tally({ calls: 10, untracked: 2, tokens: { input: 80_000, cached: 0, cacheWrite: 0, output: 4_000, reasoning: 0 } });
-    expect(kindTokensText(t)).toBe("입력 10,000 · 출력 500 · 사용량 모름 2");
-    expect(kindTokensText(tally({ calls: 4, tokens: { input: 1_000, cached: 0, cacheWrite: 0, output: 10, reasoning: 0 } }))).toBe("입력 250 · 출력 3");
-    expect(kindTokensText(tally({ calls: 3, untracked: 3 }))).toBe("사용량 모름 3");
-    expect(kindTokensText(null)).toBe("");
+    expect(kindTokensText(t, [])).toBe("입력 10,000(캐시 0) · 출력 500 · 사용량 모름 2");
+    expect(kindTokensText(tally({ calls: 4, tokens: { input: 1_000, cached: 0, cacheWrite: 0, output: 10, reasoning: 0 } }), [])).toBe("입력 250(캐시 0) · 출력 3");
+    expect(kindTokensText(tally({ calls: 3, untracked: 3 }), [])).toBe("사용량 모름 3");
+    expect(kindTokensText(null, [])).toBe("");
+  });
+  it("토큰 — 캐시 읽기는 입력 곁에 따로(설계 §8) · 같은 분모(호출 − 사용량 모름)로 평균", () => {
+    const t = tally({ calls: 10, untracked: 2, tokens: { input: 80_000, cached: 60_000, cacheWrite: 0, output: 4_000, reasoning: 0 } });
+    expect(kindTokensText(t, [])).toBe("입력 10,000(캐시 7,500) · 출력 500 · 사용량 모름 2");
+  });
+  it("토큰 — 지난 7일에 두 공급자가 섞여 답했으면 그렇다고 표시한다(토큰 규모는 공급자끼리 견주지 않는다) · 한쪽뿐이면 표시 없음 · 평균이 없으면 달지 않는다", () => {
+    const t = tally({ calls: 4, tokens: { input: 1_000, cached: 0, cacheWrite: 0, output: 10, reasoning: 0 } });
+    const mixed = [{ label: "codex:gpt-6.1-terra", share: 0.5 }, { label: "claude:opus", share: 0.5 }];
+    expect(kindTokensText(t, mixed)).toBe("입력 250(캐시 0) · 출력 3 · 공급자 섞임");
+    expect(kindTokensText(t, [{ label: "codex:gpt-6.1-terra", share: 0.5 }, { label: "codex:gpt-6.2-sol", share: 0.5 }])).toBe("입력 250(캐시 0) · 출력 3");
+    expect(kindTokensText(tally({ calls: 3, untracked: 3 }), mixed)).toBe("사용량 모름 3");
   });
   it("웹 검색 — 합계 · 종류의 설정(늘 · 안 씀 · 벤치마크만) · week가 없으면 설정만", () => {
     expect(webSearchText("always", tally({ calls: 3, toolUses: { webSearch: 7 } }))).toBe("7회 · 늘 씀");

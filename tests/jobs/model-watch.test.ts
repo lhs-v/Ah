@@ -112,21 +112,28 @@ describe("slotText — 실제로 도는 값과 출처", () => {
     [{ provider: "codex", model: "gpt-6.1-terra", effort: "low", source: "recommended" }, "gpt-6.1-terra · low(추천 2026-12-05)"],
     [{ provider: "codex", model: null, effort: null, source: "default" }, "gpt-6.2-astra · low(모델 기본값)"],
     [{ provider: "codex", model: "gpt-6.2-sol", effort: "low", source: "kind" }, "gpt-6.2-sol · low(이 종류에 따로 둠)"],
-    [{ provider: "codex", model: "gpt-6-luna", effort: null, source: "job" }, "gpt-6-luna · medium(이 잡에 따로 둠 · effort 모델 기본값)"],
+    [{ provider: "codex", model: "gpt-6-luna", effort: null, source: "job" }, "gpt-6-luna · medium(연결 제안 잡에 따로 둠 · effort 모델 기본값)"],
     [{ provider: "codex", model: "gpt-6.2-sol", effort: "high", source: "global" }, "gpt-6.2-sol · high(전역 칸)"],
     [{ provider: "claude", model: null, effort: null, source: "default" }, "opus[1m] · high(개인 설정)"],
     [{ provider: "claude", model: "sonnet", effort: "medium", source: "recommended" }, "sonnet · medium(추천 2026-12-05)"],
-  ])("실제로 도는 값 %#", (slot, text) => expect(slotText(slot as CallSlotView, ctx)).toBe(text));
+  ])("실제로 도는 값 %#", (slot, text) => expect(slotText(slot as CallSlotView, ctx, "연결 제안")).toBe(text));
 
   it("목록이 없으면 기본값(알 수 없음) · claude 개인 설정을 못 읽으면 글 전체가 기본값(알 수 없음)", () => {
-    expect(slotText({ provider: "codex", model: null, effort: null, source: "default" }, { ...ctx, cache: null })).toBe("gpt-6.2-astra · 기본값(알 수 없음)");
-    expect(slotText({ provider: "codex", model: "gpt-6-luna", effort: null, source: "job" }, { ...ctx, cache: null })).toBe("gpt-6-luna · 기본값(알 수 없음)(이 잡에 따로 둠)");
-    expect(slotText({ provider: "claude", model: null, effort: null, source: "default" }, { ...ctx, claude: null })).toBe("claude 기본값(알 수 없음)");
+    expect(slotText({ provider: "codex", model: null, effort: null, source: "default" }, { ...ctx, cache: null }, "연결 제안")).toBe("gpt-6.2-astra · 기본값(알 수 없음)");
+    expect(slotText({ provider: "codex", model: "gpt-6-luna", effort: null, source: "job" }, { ...ctx, cache: null }, "연결 제안")).toBe("gpt-6-luna · 기본값(알 수 없음)(연결 제안 잡에 따로 둠)");
+    expect(slotText({ provider: "claude", model: null, effort: null, source: "default" }, { ...ctx, claude: null }, "연결 제안")).toBe("claude 기본값(알 수 없음)");
   });
   it("claude 개인 설정에 칸 하나만 있으면 비는 칸만 알 수 없음", () => {
-    expect(slotText({ provider: "claude", model: null, effort: null, source: "default" }, { ...ctx, claude: { model: "sonnet", effort: null } }))
+    expect(slotText({ provider: "claude", model: null, effort: null, source: "default" }, { ...ctx, claude: { model: "sonnet", effort: null } }, "연결 제안"))
       .toBe("sonnet · 기본값(알 수 없음)");
-    expect(slotText({ provider: "claude", model: "opus", effort: null, source: "kind" }, ctx)).toBe("opus · high(이 종류에 따로 둠 · effort 개인 설정)");
+    expect(slotText({ provider: "claude", model: "opus", effort: null, source: "kind" }, ctx, "연결 제안")).toBe("opus · high(이 종류에 따로 둠 · effort 개인 설정)");
+  });
+  it("모델 칸이 비어 CLI 기본으로 도는 자리는 출처가 기본값이 아니면 그 말을 덧붙인다(effort 칸과 같은 방식)", () => {
+    expect(slotText({ provider: "codex", model: null, effort: "high", source: "global" }, ctx, "연결 제안")).toBe("gpt-6.2-astra · high(전역 칸 · 모델 기본값)");
+    expect(slotText({ provider: "codex", model: null, effort: null, source: "job" }, ctx, "연결 제안"))
+      .toBe("gpt-6.2-astra · low(연결 제안 잡에 따로 둠 · 모델 기본값 · effort 모델 기본값)");
+    expect(slotText({ provider: "claude", model: null, effort: "high", source: "global" }, ctx, "연결 제안")).toBe("opus[1m] · high(전역 칸 · 모델 개인 설정)");
+    expect(slotText({ provider: "codex", model: null, effort: null, source: "default" }, ctx, "연결 제안")).toBe("gpt-6.2-astra · low(모델 기본값)"); // 출처가 이미 기본값
   });
   it("slotChip — 칩 글 `짧은 모델 · effort`는 slotText와 같은 풀이(출처 낱말 없이)", () => {
     expect(slotChip({ provider: "codex", model: "gpt-6.1-terra", effort: "low", source: "recommended" }, ctx)).toBe("terra · low");
