@@ -247,6 +247,27 @@ describe("llm-call/createLlmCaller.call — 답의 provider·model·effort는 �
 
 // 설계 §8 — 실행 계약이 "답 본문"에서 "답 본문 + 사용량"이 됐다. 호출기는 사용량을 만들지도 합치지도 않고, **실제로 답한 명령**의 것을 그대로 답에 싣는다
 // (센 값을 종류별 칸에 더하는 것은 러너의 추적기 — runners/common.ts trackLlm).
+// 호출 종류 설계 §13.3 · §13.5 — agy를 조립하지 못하면(실행 파일이 없는 설치본 · 프롬프트가 인자 상한을 넘음) 그 호출은 폴백 공급자만 부른다. 주가 답하지 못한 것과 같아 fellBack이다.
+describe("llm-call/createLlmCaller.call — 주 공급자를 조립하지 못하면 폴백만", () => {
+  const AGY_SPEC = llmCallSpec(pol({ provider: "agy", model: "gemini-4-neon", effort: "medium", fallback: true, fallbackProvider: "codex", fallbackModel: "gpt-6.1-terra", fallbackEffort: "low" }));
+  it("agy 실행 파일이 없으면 codex만 부른다 — 기록은 codex 칸 · fellBack · 조립 불가 알림은 사유마다 1회", () => {
+    const h = harness(() => "B"); // RUN에는 agyExecutable이 없다
+    expect(h.caller.call(AGY_SPEC, "P")).toEqual({ text: "B", provider: "codex", model: "gpt-6.1-terra", effort: "low", fellBack: true, usage: null, answeredId: null });
+    expect(h.calls).toEqual(["codex:gpt-6.1-terra"]);
+    h.caller.call(AGY_SPEC, "P2");
+    expect(h.logs.filter((l) => l.includes("주 공급자 조립 불가(agy)"))).toHaveLength(1);
+  });
+  it("agy가 있으면 agy가 주다", () => {
+    const h = harness(() => "A", { ...RUN, isWin: false, agyExecutable: "/Users/u/.local/bin/agy" });
+    expect(h.caller.call(AGY_SPEC, "P")).toMatchObject({ text: "A", provider: "agy", model: "gemini-4-neon", effort: "medium", fellBack: false });
+    expect(h.calls).toEqual(["agy:gemini-4-neon"]);
+  });
+  it("폴백이 없으면 조립 실패를 그대로 던진다(지금 규칙 — 부를 공급자가 없다)", () => {
+    const noFallback = llmCallSpec(pol({ provider: "agy", model: "gemini-4-neon", effort: "medium", fallback: false }));
+    expect(() => harness(() => "B").caller.call(noFallback, "P")).toThrow(/agy CLI 없음/);
+  });
+});
+
 describe("llm-call/createLlmCaller.call — 답에 실리는 사용량 · 답한 모델 id", () => {
   const CLAUDE_USE: CallUsage = { input: 30, cached: 20, cacheWrite: 5, output: 7, reasoning: 0, webSearch: 1 };
   const CODEX_USE: CallUsage = { input: 900, cached: 800, cacheWrite: 0, output: 50, reasoning: 20, webSearch: 0 };

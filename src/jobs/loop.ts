@@ -10,7 +10,7 @@
  * 버킷은 "진행 중" 표시(`finished_at IS NULL ∧ job` — 화면·저자/기관 상세가 같은 술어를 쓴다). 그래서 실행
  * 배선이 던져도 연 행은 failed로 닫는다 — 열린 채 두면 다음 기동까지 "진행 중"이 거짓으로 남는다.
  *
- * 호출 수(판정 R35): 러너 결과 counters의 llmClaude+llmCodex(run-record llmCallsOf)가 유일 원천이다. 여기서
+ * 호출 수(판정 R35): 러너 결과 counters의 llmClaude+llmCodex+llmAgy(run-record llmCallsOf)가 유일 원천이다. 여기서
  * 호출기를 감싸 따로 세지 않는다 — 두 원천을 기록에 더하면 요약·일일 시드가 2배가 된다.
  *
  * 단위 partial(착지했지만 곁일 일부 실패 — verify의 auto 버킷)은 실패도 한도도 아니다: 링 1칸을 쓰고

@@ -3,9 +3,9 @@
  *
  * 왜 호출을 감싸 세나: 구 러너는 공급자별 호출 수를 **모듈 상태**(llmCounters)에 쌓고 회차마다 0으로
  * 되돌렸다. 한 단위씩 도는 라운드로빈엔 회차가 없으니 단위마다 지역 집계를 만든다 — 키 이름
- * (llmClaude·llmCodex·llmFallbacks)은 기존 요약 칸 그대로라 이력 요약(summarizeRun)이 어휘를 새로 배울 필요가 없다.
+ * (llmClaude·llmCodex·llmAgy·llmFallbacks)은 기존 요약 칸 그대로라 이력 요약(summarizeRun)이 어휘를 새로 배울 필요가 없다.
  * 도장(stamp)은 **마지막으로 답한** 공급자·모델이다(설계 §1 — 폴백이 답해도 주 공급자 라벨이 남던 오류).
- * 종류별 기록(kinds — 설계 §6)도 같은 자리에서 센다: 호출이 답한 자리 하나에서 공급자별 호출 수와 종류별 칸을 같이 올리므로 종류별 calls의 합이 llmClaude + llmCodex와 어긋나지 않는다.
+ * 종류별 기록(kinds — 설계 §6)도 같은 자리에서 센다: 호출이 답한 자리 하나에서 공급자별 호출 수와 종류별 칸을 같이 올리므로 종류별 calls의 합이 llmClaude + llmCodex + llmAgy와 어긋나지 않는다.
  * 호출이 실어 온 사용량(토큰 · 웹 검색 수 · 답한 모델 id — 설계 §8)도 그 자리에서 더한다(kind-tally.ts countCallUsage) — 값(달러)은 계산하지 않는다.
  *
  * provenance(replyLabel·replyModel·replyEffort)와 호출 집계(trackLlm·LlmCounters)는 **리포 한 벌**이다 —
@@ -13,6 +13,7 @@
  * 않는다(두 벌이면 codex null 모델의 센티널 같은 작은 규칙이 조용히 갈린다).
  */
 import { CODEX_DEFAULT_MODEL } from "@/db/schema";
+import { AGY_DEFAULT_MODEL } from "@/jobs/llm-vocab";
 import { CLI_DEFAULT } from "@/notes/claude-args";
 import { providerLabel } from "@/notes/llm-provider";
 import { ProviderPausedError, type LimitError } from "@/notes/llm-limit";
@@ -20,20 +21,18 @@ import { CALL_KIND_IDS, type CallKindId } from "@/jobs/call-kind-ids";
 import { countCallUsage, emptyKindTally, type KindTallies, type KindTally } from "@/jobs/kind-tally";
 import type { JobCtx, LlmReply, RoundResult, UnitResult } from "./types";
 
-/** llmEscalated = 큰 모델로 다시 물은 수(callStrong — 2026-11-26). llmClaude+llmCodex의 부분집합(폴백처럼)이고, 0이면 싣지 않는다(요약 칸은 0을 안 싣는다 —
- *  다시 묻지 않은 잡의 counters 모양은 그대로). */
-export type LlmCounters = { llmClaude: number; llmCodex: number; llmFallbacks: number; llmEscalated?: number };
+/** llmEscalated = 큰 모델로 다시 물은 수(callStrong — 2026-11-26). llmClaude+llmCodex+llmAgy의 부분집합(폴백처럼)이고, 0이면 싣지 않는다(요약 칸은 0을 안 싣는다 —
+ *  다시 묻지 않은 잡의 counters 모양은 그대로). llmAgy = agy가 답한 호출 수(호출 종류 설계 §13.6) — 같은 규율로 0이면 싣지 않는다(agy를 안 쓰는 잡의 모양은 그대로). */
+export type LlmCounters = { llmClaude: number; llmCodex: number; llmAgy?: number; llmFallbacks: number; llmEscalated?: number };
 
 /** 모델 칸(job_runs.model·UnitResult.model) — null은 각 CLI 기본 센티널(providerLabel과 같은 규칙). */
 export function replyModel(r: LlmReply): string {
-  return r.model ?? (r.provider === "claude" ? CLI_DEFAULT : CODEX_DEFAULT_MODEL);
+  return r.model ?? (r.provider === "claude" ? CLI_DEFAULT : r.provider === "agy" ? AGY_DEFAULT_MODEL : CODEX_DEFAULT_MODEL);
 }
 
 /** 노트 provenance 라벨("claude:sonnet"·"codex:gpt-6.2-astra") — 형식의 정본은 providerLabel 한 벌. */
 export function replyLabel(r: LlmReply): string {
-  return r.provider === "claude"
-    ? providerLabel("claude", { model: r.model, codexModel: null })
-    : providerLabel("codex", { model: null, codexModel: r.model });
+  return providerLabel(r.provider, { model: r.provider === "claude" ? r.model : null, codexModel: r.provider === "codex" ? r.model : null, agyModel: r.provider === "agy" ? r.model : null });
 }
 
 /** effort 칸 — null(플래그 미전달)도 "그때의 선택"으로 남긴다(ingestNote meta.effort 계약). */
@@ -50,7 +49,7 @@ export function kindOutcomeOf(status: UnitResult["status"] | RoundResult["status
 }
 
 /** 호출 추적 — 호출마다 **무엇을 묻나(호출 종류)**를 첫 인자로 받는다. 어느 공급자·모델·폴백으로 갈지는 종류의 정책이 정하고(callLlm = kind-caller.ts createKindCallLlm),
- *  호출 수는 종류를 가리지 않고 한 집계(공급자별 llmClaude·llmCodex·llmFallbacks)에 합하고, 같은 호출을 종류별로도 센다(kinds). */
+ *  호출 수는 종류를 가리지 않고 한 집계(공급자별 llmClaude·llmCodex·llmAgy·llmFallbacks)에 합하고, 같은 호출을 종류별로도 센다(kinds). */
 export type LlmTracker = {
   call(kind: CallKindId, prompt: string, allowedTools?: readonly string[]): Promise<LlmReply>;
   /** 어려우면 큰 모델로 다시(2026-11-26) — 같은 프롬프트를 그 종류의 정책의 다시 물을 칸(escalation — 주 공급자의 전역 칸)으로. 조건(애매·없음·못 읽음)은
@@ -72,7 +71,7 @@ export type LlmTracker = {
    * 큰 모델로 다시(escalated) · 폴백이 답한 수(fallbacks) · 못 읽은 답(unreadable — markUnreadable) · 답이 실어 온 사용량(tokens · toolUses — 못 낸 호출은 untracked · 실제로 답한 모델 id별 수 answeredIds)에,
    * 이 단위가 그 종류의 단위 1이라는 것(units 1)을 더하고, outcome이 failed면 실패 1(unitsFailed)을
    * **마지막으로 물은 종류**에만 더해 돌려준다(그 단위가 실패했을 때 돌던 종류 — 앞서 끝난 종류는 단위 1 · 실패 0). 호출 하나를 이 칸들과 counters가 같은 자리에서 세므로 종류별 calls의
-   * 합 = llmClaude + llmCodex다. 답 없이 끝난 호출(한도 · 이미 정지 중이라 안 부른 막힘 · 실행 오류)은 calls에 안 들지만 그 종류를 물은 단위는 센다. 종류를 하나도 안 물었으면 빈 객체.
+   * 합 = llmClaude + llmCodex + llmAgy다. 답 없이 끝난 호출(한도 · 이미 정지 중이라 안 부른 막힘 · 실행 오류)은 calls에 안 들지만 그 종류를 물은 단위는 센다. 종류를 하나도 안 물었으면 빈 객체.
    * 부를 때마다 새 사본이다.
    */
   kinds(outcome: KindOutcome): KindTallies;
@@ -80,6 +79,7 @@ export type LlmTracker = {
 
 export function trackLlm(ctx: Pick<JobCtx, "callLlm" | "callPolicies">): LlmTracker {
   const counts = { llmClaude: 0, llmCodex: 0, llmFallbacks: 0 };
+  let agy = 0;
   let escalated = 0;
   let last: LlmReply | null = null;
   /** 이 추적기가 물은 종류 → 그 종류로 답이 온 호출의 칸(단위 수 · 단위 실패는 kinds()가 채운다). */
@@ -100,7 +100,7 @@ export function trackLlm(ctx: Pick<JobCtx, "callLlm" | "callPolicies">): LlmTrac
     lastAsked = kind;
     const r = await ctx.callLlm(kind, prompt, strong ? { allowedTools, strong: true } : { allowedTools });
     last = r;
-    if (r.provider === "claude") counts.llmClaude++; else counts.llmCodex++;
+    if (r.provider === "claude") counts.llmClaude++; else if (r.provider === "agy") agy++; else counts.llmCodex++;
     tally.calls++;
     const label = replyLabel(r);
     tally.byModel[label] = (tally.byModel[label] ?? 0) + 1;
@@ -114,7 +114,7 @@ export function trackLlm(ctx: Pick<JobCtx, "callLlm" | "callPolicies">): LlmTrac
     callStrong: (kind, prompt, allowedTools) => call(kind, prompt, allowedTools, true),
     canEscalate: (kind) => ctx.callPolicies[kind].escalation != null,
     text: async (kind, prompt, allowedTools) => (await call(kind, prompt, allowedTools)).text,
-    counters: () => ({ ...counts, ...(escalated > 0 ? { llmEscalated: escalated } : {}) }),
+    counters: () => ({ llmClaude: counts.llmClaude, llmCodex: counts.llmCodex, ...(agy > 0 ? { llmAgy: agy } : {}), llmFallbacks: counts.llmFallbacks, ...(escalated > 0 ? { llmEscalated: escalated } : {}) }),
     stamp: () => {
       const l = last;
       return l == null ? {} : { provider: l.provider, model: replyModel(l) };

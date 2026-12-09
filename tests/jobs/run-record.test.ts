@@ -310,6 +310,8 @@ describe("openRound · closeRound — 회차 잡(주기 + judge)은 1회차 = 1�
 describe("llmCallsOf · todayLlmCalls — '오늘 호출'의 한 정의(판정 R35 — 데몬 시드·화면 공용)", () => {
   it("llmCallsOf — llmClaude+llmCodex(숫자 칸만 · 폴백 수는 답한 공급자 칸의 부분집합이라 안 더한다)", () => {
     expect(llmCallsOf({ llmClaude: 2, llmCodex: 1, llmFallbacks: 1, deposited: 9 })).toBe(3);
+    // agy 호출도 LLM 호출이다(호출 종류 설계 §13.6 — 일일 총량 · "오늘 호출"이 함께 센다)
+    expect(llmCallsOf({ llmClaude: 0, llmCodex: 1, llmAgy: 4, llmFallbacks: 1 })).toBe(5);
     expect(llmCallsOf({ llmClaude: "2", reason: "runner restarted" })).toBe(0);
     expect(llmCallsOf({})).toBe(0);
   });

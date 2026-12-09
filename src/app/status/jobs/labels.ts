@@ -20,7 +20,7 @@
 import { JOB_META, JOB_ORDER, type JobGroup, type JobMode } from "@/jobs/registry-meta";
 import { FAILING_STATUSES, IN_PROGRESS_VOCAB, STATUS_VOCAB, TONE_COLOR, stopReasonText } from "@/jobs/status-vocab";
 import { isJobId, type JobId, type JobRunStatus } from "@/jobs/ids";
-import { GLOBAL_PROVIDERS, LLM_PROVIDERS, otherProvider, type GlobalProvider, type LlmProvider } from "@/jobs/llm-vocab";
+import { AGY_DEFAULT_EFFORT, AGY_DEFAULT_MODEL, GLOBAL_PROVIDERS, LLM_PROVIDERS, otherProvider, type GlobalProvider, type LlmProvider } from "@/jobs/llm-vocab";
 import { fmtAbs, fmtSpan, fmtWhen, fmtYmd } from "@/app/format-time";
 import type { CallKindId } from "@/jobs/call-kind-ids";
 import type { DaemonView, JobRowView, KindRowView } from "@/jobs/view";
@@ -355,6 +355,10 @@ export type KindPolicyDraft = { override: OverrideDraft; fallback: OverrideDraft
  *  KindRowView.homeLabel), 그것도 없으면 추천값. (src/jobs/policy.ts resolveSlot — 주 칸도 폴백 칸도 같은 순서 · 상태와 무관하게 맞는 말) */
 export const EMPTY_SLOT_JOB = "전역 칸(둘 다 비우면 추천값)";
 export const emptySlotKind = (homeLabel: string): string => `전역 칸(둘 다 비우면 ${homeLabel} 잡 설정 · 추천값)`;
+/** 빈 칸 이름을 공급자에 맞춘다 — agy에는 전역 칸이 없어(호출 종류 설계 §13.2) 한 칸만 비우면 CLI 기본으로 본 값(gemini-4-neon · medium)이다. 둘 다 비웠을 때의 말은 같다. */
+export function emptySlotFor(provider: Provider, label: string): string {
+  return provider === "agy" ? label.replace(/^전역 칸/, `${AGY_DEFAULT_MODEL} · ${AGY_DEFAULT_EFFORT}`) : label;
+}
 
 /** 저장 칸 한 묶음 → 초안. 공급자·모델·effort 중 하나라도 차 있으면 켜진 것이고, 공급자가 비었으면 `fallbackProvider`에서 출발한다("다르게"를 켜는 순간 고를 값이 있어야 한다). */
 function draftOf(b: { provider: Provider | null; model: string | null; effort: string | null }, fallbackProvider: Provider): OverrideDraft {
@@ -490,7 +494,9 @@ export function kindTokensText(week: KindTally | null, shares: KindRowView["byMo
 const WEB_SEARCH_WORD: Record<KindRowView["webSearch"], string> = { always: "늘 씀", never: "안 씀", "benchmark-only": "벤치마크만" };
 /** 웹 검색 칸 — 지난 7일 합계 + 이 종류의 설정. 기록이 없으면 빈 칸. */
 export function webSearchText(setting: KindRowView["webSearch"], week: KindTally | null): string {
-  return week == null ? "" : `${week.toolUses.webSearch}회 · ${WEB_SEARCH_WORD[setting]}`;
+  if (week == null) return "";
+  const unknown = week.toolUses.webSearchUnknown ?? 0; // agy는 검색 수를 내지 않는다(호출 종류 설계 §13.6) — 0으로 지어내지 않고 밝힌다
+  return `${week.toolUses.webSearch}회${unknown > 0 ? `(모름 ${unknown})` : ""} · ${WEB_SEARCH_WORD[setting]}`;
 }
 
 /** 지난 7일 실제로 답한 모델 비율 한 줄 — 받은 비율 그대로(합이 1보다 작아도 맞추지 않는다). */

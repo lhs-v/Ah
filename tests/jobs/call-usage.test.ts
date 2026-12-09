@@ -12,7 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it, expect } from "vitest";
-import { codexEventReason, parseClaudeUsage, parseCodexEvents, reasonLine } from "@/jobs/call-usage";
+import { codexEventReason, parseAgyEnvelope, parseClaudeUsage, parseCodexEvents, reasonLine } from "@/jobs/call-usage";
 
 /** 2026-12-06 실측 봉투 — 운영 인자 그대로(--model sonnet --effort low --tools WebSearch --allowedTools WebSearch) 한 번 부른 claude의 봉투 칸(tests/fixtures/claude/websearch-envelope-2026-12-06.json).
  *  맨 위 usage = 주 모델(sonnet)만(입력 4 · 캐시 읽기 7040 · 캐시 쓰기 5423 · 출력 131 · 웹 검색 0). 웹 검색은 하위 호출 모델(haiku: 입력 11646 · 출력 470 · 생각 177 · 웹 검색 1)이 해서 modelUsage에만 있다. */
@@ -219,5 +219,32 @@ describe("parseClaudeUsage", () => {
     expect(parseClaudeUsage(JSON.stringify({ sections: { usage: "서재 요약" }, usage: { input_tokens: 5, output_tokens: 5 }, modelUsage: { a: { inputTokens: 5, outputTokens: 5 } } }))).toEqual(none);
     // 봉투 키가 하나라도 있으면 봉투다(is_error만 온 회차도 — 사용량은 있을 수 있다)
     expect(parseClaudeUsage(JSON.stringify({ is_error: false, modelUsage: { a: { inputTokens: 5, outputTokens: 5 } } })).usage).toMatchObject({ input: 5, output: 5 });
+  });
+});
+
+// 호출 종류 설계 §13.5 · §13.6 — agy `--output-format json` 봉투(2026-12-09 실측 모양: status · response · usage · conversation_id).
+describe("parseAgyEnvelope", () => {
+  const env = (o: Record<string, unknown>) => JSON.stringify({
+    conversation_id: "c-1", status: "SUCCESS", response: "답", duration_seconds: 2.6, num_turns: 1,
+    usage: { input_tokens: 11492, output_tokens: 34, thinking_tokens: 32, cache_read_tokens: 500, total_tokens: 11526 }, ...o,
+  });
+  it("SUCCESS이고 답이 있으면 답 · 사용량(입력 = input + cache_read · 출력은 생각을 품는다 · 웹 검색 수는 모름 null) · 대화 id", () => {
+    expect(parseAgyEnvelope(env({}))).toEqual({
+      text: "답", status: "SUCCESS", conversationId: "c-1",
+      usage: { input: 11992, cached: 500, cacheWrite: 0, output: 34, reasoning: 32, webSearch: null },
+    });
+  });
+  it("SUCCESS가 아니거나 답이 비면 빈 답 — 상태는 그대로 돌려준다(한도인지는 호출부가 agy usage로 가른다)", () => {
+    expect(parseAgyEnvelope(env({ status: "ERROR", response: "무언가" })).text).toBe("");
+    expect(parseAgyEnvelope(env({ status: "ERROR" })).status).toBe("ERROR");
+    expect(parseAgyEnvelope(env({ response: "" })).text).toBe("");
+    expect(parseAgyEnvelope(env({ response: null })).text).toBe("");
+  });
+  it("봉투가 아니면 빈 답 · 사용량 null · 대화 id null — 사용량 칸이 깨져도 0을 지어내지 않는다", () => {
+    expect(parseAgyEnvelope("")).toEqual({ text: "", status: null, conversationId: null, usage: null });
+    expect(parseAgyEnvelope("Error: not logged in")).toEqual({ text: "", status: null, conversationId: null, usage: null });
+    expect(parseAgyEnvelope(env({ usage: { input_tokens: "x", output_tokens: 3 } })).usage).toBeNull();
+    expect(parseAgyEnvelope(env({ usage: undefined })).usage).toBeNull();
+    expect(parseAgyEnvelope(env({ conversation_id: "" })).conversationId).toBeNull();
   });
 });

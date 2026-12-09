@@ -274,7 +274,7 @@ export function noteStep(
 }
 
 /** 기동 때 오늘의 LLM 호출 수를 일일 카운터에 되살린다. 반환 = 되살린 수. 셈은 run-record todayLlmCalls 한 벌
- *  (usesProvider 잡 행의 llmClaude+llmCodex — 화면의 "오늘 호출"과 같은 정의, 판정 R35). */
+ *  (usesProvider 잡 행의 llmClaude+llmCodex+llmAgy — 화면의 "오늘 호출"과 같은 정의, 판정 R35). */
 export async function seedDailyCounter(db: Db, mem: DaemonMemory, now: Date = new Date()): Promise<number> {
   const n = await todayLlmCalls(db, now);
   if (n > 0) mem.daily.add(now, n);

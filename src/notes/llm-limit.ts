@@ -137,3 +137,26 @@ export function limitFromExecError(provider: LlmProvider, e: unknown): LimitErro
   const raw = env?.text || parts.stderr || stdout || (e instanceof Error ? e.message : String(e));
   return new LimitError(provider, verdict.resetAt, raw.trim().slice(-300));
 }
+
+/**
+ * agy 한도 판정(호출 종류 설계 §13.4) — `agy usage --json`(토큰을 쓰지 않는다)의 "Gemini Models" 묶음에서 주간 · 5시간 창의 남은 몫을 본다.
+ * agy는 한도가 차면 오류 없이 빈 답을 내므로(2026-12-05 실측) 답이 없을 때 호출부(llm-exec.ts)가 이것을 부른다.
+ *  · 주간이 0이면 주간이 다시 차는 시각까지(5시간 창이 먼저 차도 쓸 수 없다). 주간이 남고 5시간 창이 0이면 5시간 창의 시각까지.
+ *  · 쓰지 않는 "Claude and GPT models" 묶음은 보지 않는다.
+ *  · 못 읽으면 null — 한도로 지어내지 않는다(일반 실패로 폴백이 받는다). 시각이 깨져 있으면 resetAt null(데몬이 1시간 뒤 다시 본다 — R2).
+ */
+export function agyLimitFromUsage(raw: string): LimitError | null {
+  let d: unknown = null;
+  try { d = JSON.parse(raw.trim()); } catch { return null; }
+  const groups = (d as { command?: { data?: { groups?: unknown } } } | null)?.command?.data?.groups;
+  if (!Array.isArray(groups)) return null;
+  type Bucket = { window?: unknown; remaining_fraction?: unknown; reset_time?: unknown };
+  const gemini = groups.find((g) => (g as { name?: unknown })?.name === "Gemini Models") as { buckets?: Bucket[] } | undefined;
+  const buckets = Array.isArray(gemini?.buckets) ? gemini.buckets : [];
+  const empty = (w: string) => buckets.find((b) => b?.window === w && typeof b.remaining_fraction === "number" && b.remaining_fraction <= 0);
+  const hit = empty("weekly") ?? empty("5h");
+  if (hit == null) return null;
+  const at = typeof hit.reset_time === "string" ? new Date(hit.reset_time) : null;
+  const resetAt = at != null && Number.isFinite(at.getTime()) ? at : null;
+  return new LimitError("agy", resetAt, `agy Gemini 한도(${hit.window === "weekly" ? "주간" : "5시간 창"}) — 다시 차는 시각 ${resetAt?.toISOString() ?? "미상"}`);
+}

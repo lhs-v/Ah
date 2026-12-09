@@ -13,7 +13,7 @@ import {
   initialDraft, initialFallbackDraft, initialKindDraft, withPrimaryProvider,
   PROVIDERS, daemonStripView, DAEMON_TERMS, failingJobsView, FAILING_NAMES_SHOWN, coverageLine, paceLine,
   kindsHeadNote, kindCallsText,
-  kindTokensText, modelShareText, webSearchText,
+  kindTokensText, modelShareText, webSearchText, emptySlotFor, emptySlotKind, EMPTY_SLOT_JOB,
   type LlmPolicyForm, type JobPolicyDraft, type KindPolicyDraft, type OverrideDraft, type FailingInput,
 } from "@/app/status/jobs/labels";
 import type { KindRowView } from "@/jobs/view";
@@ -458,8 +458,16 @@ describe("종류 표 칸 글", () => {
     expect(kindTokensText(t, [{ label: "agy:gemini-4-neon", share: 0.7 }, { label: "codex:gpt-6.1-terra", share: 0.3 }])).toBe("입력 250(캐시 0) · 출력 3 · 공급자 섞임");
     expect(kindTokensText(tally({ calls: 3, untracked: 3 }), mixed)).toBe("사용량 모름 3");
   });
+  // 호출 종류 설계 §13.2 — agy에는 전역 칸이 없다. 한 칸만 비우면 CLI 기본으로 본 값이다(둘 다 비웠을 때의 말은 같다).
+  it("빈 칸 이름 — agy면 전역 칸 대신 gemini-4-neon · medium · 다른 공급자는 그대로", () => {
+    expect(emptySlotFor("agy", EMPTY_SLOT_JOB)).toBe("gemini-4-neon · medium(둘 다 비우면 추천값)");
+    expect(emptySlotFor("agy", emptySlotKind("출처 검증"))).toBe("gemini-4-neon · medium(둘 다 비우면 출처 검증 잡 설정 · 추천값)");
+    expect(emptySlotFor("codex", EMPTY_SLOT_JOB)).toBe(EMPTY_SLOT_JOB);
+  });
   it("웹 검색 — 합계 · 종류의 설정(늘 · 안 씀 · 벤치마크만) · week가 없으면 설정만", () => {
     expect(webSearchText("always", tally({ calls: 3, toolUses: { webSearch: 7 } }))).toBe("7회 · 늘 씀");
+    // agy는 검색 수를 내지 않는다(설계 §13.6) — 0으로 보이지 않게 모른 호출 수를 밝힌다
+    expect(webSearchText("always", tally({ calls: 5, toolUses: { webSearch: 2, webSearchUnknown: 4 } }))).toBe("2회(모름 4) · 늘 씀");
     expect(webSearchText("never", tally({ calls: 3 }))).toBe("0회 · 안 씀");
     expect(webSearchText("benchmark-only", tally({ calls: 3, toolUses: { webSearch: 2 } }))).toBe("2회 · 벤치마크만");
     expect(webSearchText("always", null)).toBe("");

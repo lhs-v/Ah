@@ -15,7 +15,7 @@
 import { describe, it, expect } from "vitest";
 import type { CallUsage } from "@/jobs/call-usage";
 import { CALL_KIND_IDS } from "@/jobs/call-kind-ids";
-import { emptyKindTally, kindCallsTotal, mergeKindTallies, readKindTallies, type KindTallies, type KindTally } from "@/jobs/kind-tally";
+import { countCallUsage, emptyKindTally, kindCallsTotal, mergeKindTallies, readKindTallies, type KindTallies, type KindTally } from "@/jobs/kind-tally";
 import { llmCallsOf } from "@/jobs/run-record";
 import { kindOutcomeOf, trackLlm } from "@/jobs/runners/common";
 import { LimitError, ProviderPausedError } from "@/notes/llm-limit";
@@ -165,6 +165,28 @@ describe("readKindTallies — DB jsonb를 방어적으로 읽는다(옛 행에�
         .toEqual({ input: 0, cached: 0, cacheWrite: 0, output: 3, reasoning: 0 });
       expect(readKindTallies({ curate: { ...stored, answeredIds: "x" } }).curate?.answeredIds).toEqual({});
     });
+  });
+});
+
+// 호출 종류 설계 §13.6 — agy는 웹 검색 수를 내지 않는다. 그 호출은 검색 0이 아니라 "검색 수 모름"으로 센다(0을 지어내지 않는다). 칸은 0이면 없다(그 전 기록의 모양 그대로).
+describe("웹 검색 수를 모르는 호출(agy) — toolUses.webSearchUnknown", () => {
+  const agyUse: CallUsage = { input: 100, cached: 0, cacheWrite: 0, output: 10, reasoning: 5, webSearch: null };
+  const codexUse: CallUsage = { input: 50, cached: 0, cacheWrite: 0, output: 5, reasoning: 0, webSearch: 2 };
+  it("토큰은 더하고 검색 수는 모름으로 센다 — 아는 호출의 검색 수와 섞지 않는다", () => {
+    const t = emptyKindTally();
+    countCallUsage(t, agyUse, null);
+    countCallUsage(t, codexUse, null);
+    expect(t.tokens).toEqual({ input: 150, cached: 0, cacheWrite: 0, output: 15, reasoning: 5 });
+    expect(t.toolUses).toEqual({ webSearch: 2, webSearchUnknown: 1 });
+    expect(t.untracked).toBe(0);
+  });
+  it("합치기 · DB에서 읽기 — 있으면 더하고 · 0이면 칸이 없다", () => {
+    const a: KindTallies = { "venue-place": { ...emptyKindTally(), calls: 3, toolUses: { webSearch: 0, webSearchUnknown: 3 } } };
+    const b: KindTallies = { "venue-place": { ...emptyKindTally(), calls: 1, toolUses: { webSearch: 4 } } };
+    expect(mergeKindTallies(a, b)["venue-place"]?.toolUses).toEqual({ webSearch: 4, webSearchUnknown: 3 });
+    expect(mergeKindTallies(b, b)["venue-place"]?.toolUses).toEqual({ webSearch: 8 });
+    expect(readKindTallies(JSON.parse(JSON.stringify(a)))["venue-place"]?.toolUses).toEqual({ webSearch: 0, webSearchUnknown: 3 });
+    expect(readKindTallies({ "venue-place": { calls: 1, toolUses: { webSearch: 1, webSearchUnknown: 0 } } })["venue-place"]?.toolUses).toEqual({ webSearch: 1 });
   });
 });
 

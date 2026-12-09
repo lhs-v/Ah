@@ -115,6 +115,8 @@ export type LlmRunEnv = {
   codexFeatures?: ReadonlySet<string> | null;
   /** claude 잡 호출 설정 파일(훅 끔). 없음·null = --settings 없이. */
   claudeSettingsFile?: string | null;
+  /** agy 실행 파일(llm-provider resolveAgyExecutable). 없음·null = 설치되지 않음 → agy 칸은 조립하지 못해 폴백만 부른다(호출 종류 설계 §13.3). */
+  agyExecutable?: string | null;
 };
 
 /** 칸 하나 → 명령. buildProviderCommand의 model(claude 전용)·codexModel(codex 전용) 두 칸에 공급자별로
@@ -125,9 +127,11 @@ export function buildSlotCommand(
   return buildProviderCommand(slot.provider, prompt, {
     model: slot.provider === "claude" ? slot.model : null,
     codexModel: slot.provider === "codex" ? slot.model : null,
+    agyModel: slot.provider === "agy" ? slot.model : null,
     effort: slot.effort, allowedTools, cwd: run.cwd, outputFile: run.outputFile(),
     isWin: run.isWin, codexExecutable: run.codexExecutable, env: run.env,
     codexFeatures: run.codexFeatures ?? null, claudeSettingsFile: run.claudeSettingsFile ?? null,
+    agyExecutable: run.agyExecutable ?? null,
   });
 }
 
@@ -182,10 +186,11 @@ export type LlmCaller = {
   forPolicy(p: LlmCallPolicy): PolicyCall;
 };
 
-/** 프로세스당 1개. 상태는 경고 빗장 둘뿐이다 — "보조 조립 불가 1회"(원인이 환경 사실이라 호출마다 같은 줄),
+/** 프로세스당 1개. 상태는 경고 빗장뿐이다 — "보조 조립 불가 1회"(원인이 환경 사실이라 호출마다 같은 줄), "주 조립 불가는 (공급자·사유)마다 1회",
  *  "어휘 밖 값 떨굼은 (공급자·칸·값)마다 1회"(정책이 바뀌기 전까지 단위마다 같은 줄). */
 export function createLlmCaller(deps: LlmCallDeps): LlmCaller {
   let secondaryBuildWarned = false;
+  const primaryBuildWarned = new Set<string>();
   const dropWarned = new Set<string>();
   const onDrop: SlotDropHandler = (provider, field, value) => {
     const key = `${provider}|${field}|${value}`;
@@ -201,7 +206,21 @@ export function createLlmCaller(deps: LlmCallDeps): LlmCaller {
   };
 
   function call(spec: LlmCallSpec, prompt: string, allowedTools?: readonly string[]): LlmReply {
-    const primary = buildSlotCommand(spec.primary, prompt, allowedTools, deps.run);
+    let primary: ProviderCommand;
+    try { primary = buildSlotCommand(spec.primary, prompt, allowedTools, deps.run); }
+    catch (e) {
+      // 주 공급자를 조립하지 못했다(agy가 없는 설치본 · 인자 상한을 넘는 프롬프트 — 호출 종류 설계 §13.3 · §13.5). 폴백이 있으면 그 공급자만 부른다 —
+      // 주가 답하지 못한 것과 같아 fellBack이다. 폴백이 없으면 부를 공급자가 없으니 그대로 던진다(지금 규칙).
+      if (spec.secondary == null) throw e;
+      const reason = formatRunError(e);
+      const key = `${spec.primary.provider}|${reason.replace(/\d+/g, "N")}`;
+      if (!primaryBuildWarned.has(key)) {
+        primaryBuildWarned.add(key);
+        deps.log(`주 공급자 조립 불가(${spec.primary.provider}): ${reason} — ${spec.secondary.provider}만 부른다(사유마다 1회만 알림)`);
+      }
+      const only = call({ primary: spec.secondary, secondary: null }, prompt, allowedTools);
+      return { ...only, fellBack: true };
+    }
     let secondary: ProviderCommand | null = null;
     if (spec.secondary) {
       // 보조 조립 실패(codex CLI 미설치 등)는 이 호출을 죽일 사유가 아니다 — 주 공급자만으로 간다.

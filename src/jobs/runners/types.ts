@@ -83,7 +83,7 @@ export type UnitResult = {
   /** 처리한 단위의 식별자(논문 id·`kind/slug`·`name/label`). **빈 문자열 = 빈손**(대상 없음) — 상한·이력에 세지 않는다. */
   unitId: string;
   /** 요약 재료 — **전부 숫자**, 키 어휘는 잡마다 현행 요약 칸 그대로(doneA·deposited·targetsD·vCreated…).
-   *  LLM 호출 수(llmClaude·llmCodex·llmFallbacks)도 여기 한 곳에만 싣는다 — 데몬은 따로 세어 더하지 않는다
+   *  LLM 호출 수(llmClaude·llmCodex·llmAgy·llmFallbacks)도 여기 한 곳에만 싣는다 — 데몬은 따로 세어 더하지 않는다
    *  (두 원천이면 요약·일일 총량이 2배가 된다). */
   counters: Record<string, number>;
   /** 실제 답한 공급자(blocked면 한도 난 공급자 — 데몬이 `limit:<provider>`와 정지를 여기서 만든다). */
@@ -95,7 +95,7 @@ export type UnitResult = {
   /** 공급자 한도가 **아닌** 막힘(blocked)의 원인 — 단위 잡은 "paused"뿐(RoundResult.blocker와 같은 뜻): 쓸 공급자가 이미 정지 중이라 호출하지 않았다(ProviderPausedError — 판정 뒤 정지가 바뀐 경합).
    *  있으면 데몬은 이 blocked로 정지를 쓰지 않고(limit 없음 — 걸음 처음의 낡은 정지 시각이 그 사이의 [재개]를 덮지 않게) 기록도 한도 요약 칸(blockedReason·resetAt)을 건드리지 않는다. provider·resetAt은 비운다. */
   blocker?: "paused";
-  /** 이 단위가 부른 종류별 기록(호출 종류 설계 §6) — 러너가 호출 추적기(common.ts trackLlm.kinds)로 낸다. 호출 수는 counters의 llmClaude·llmCodex와 **같은 호출**이라
+  /** 이 단위가 부른 종류별 기록(호출 종류 설계 §6) — 러너가 호출 추적기(common.ts trackLlm.kinds)로 낸다. 호출 수는 counters의 llmClaude·llmCodex·llmAgy와 **같은 호출**이라
    *  종류별 calls의 합이 그 합과 같고(kind-tally.ts), 묶음 행이 단위마다 더한다(run-record.ts recordUnitEnd). 종류를 하나도 안 물은 단위(auto 버킷만 · 호출 전에 던짐)는 싣지 않거나 빈 칸이다. */
   kinds?: KindTallies;
 };

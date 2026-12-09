@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { buildClaudeArgs, CLI_DEFAULT } from "@/notes/claude-args";
 import {
-  buildProviderCommand, providerLabel, resolveCodexExecutable, codexExecutableStale, codexPathLost, CODEX_PROMPT_PREFIX,
+  buildProviderCommand, providerLabel, resolveCodexExecutable, resolveAgyExecutable, codexExecutableStale, codexPathLost, CODEX_PROMPT_PREFIX, AGY_MAX_PROMPT_BYTES,
   CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_MODELS, CODEX_EFFORTS, PROVIDER_VOCAB,
 } from "@/notes/llm-provider";
 import { CODEX_DEFAULT_MODEL, CODEX_MODELS as SCHEMA_CODEX_MODELS, LLM_PROVIDERS } from "@/db/schema";
@@ -111,6 +111,53 @@ describe("llm-provider/buildProviderCommand — codex", () => {
     expect(buildProviderCommand("codex", "P", { ...base, env: { HOME: "/h", USERPROFILE: "C:\\Users\\u" } as unknown as NodeJS.ProcessEnv }).env?.CODEX_HOME).toBe("C:\\Users\\u\\.codex");
   });
 });
+// 호출 종류 설계 §13.5 — agy는 표준 입력을 읽지 않아(2026-12-09 확인) 프롬프트를 인자로 넘긴다. 한도 확인 · 대화 지우기 명령도 함께 싣는다(실행이 같은 실행 파일로 부른다).
+describe("llm-provider/buildProviderCommand — agy", () => {
+  const agy = { ...posix, agyExecutable: "/Users/u/.local/bin/agy" };
+  it("인자: --print <앞머리 + 프롬프트> · --model <모델>-<effort> · json · sandbox · 슬래시 명령 끔 · 15분 · 표준 입력은 비운다", () => {
+    const c = buildProviderCommand("agy", "질문", { ...agy, agyModel: "gemini-4-hydrogen", effort: "low" });
+    expect(c.file).toBe("/Users/u/.local/bin/agy");
+    expect(c.args).toEqual([
+      "--print", `${CODEX_PROMPT_PREFIX}\n\n질문`, "--model", "gemini-4-hydrogen-low",
+      "--output-format", "json", "--sandbox", "--disable-slash-commands", "--print-timeout", "900s",
+    ]);
+    expect(c.prompt).toBe("");
+    expect(c.provider).toBe("agy");
+    expect(c.label).toBe("agy:gemini-4-hydrogen");
+    expect(c.cwd).toBe(posix.cwd);
+    expect(c.output).toEqual({
+      via: "agy-json",
+      quota: { file: "/Users/u/.local/bin/agy", args: ["usage", "--json"] },
+      clean: { file: "/Users/u/.local/bin/agy", args: ["conversations", "clean", "-y"] },
+    });
+  });
+  it("모델 · effort가 비면 gemini-4-neon-medium(agy 칸이 비면 가장 큰 모델 — §13.2) · 웹 검색 허용은 인자에 없다(agy는 도구를 플래그로 못 끈다 — 앞머리가 말한다)", () => {
+    const c = buildProviderCommand("agy", "q", { ...agy, allowedTools: ["WebSearch"] });
+    expect(c.args).toContain("gemini-4-neon-medium");
+    expect(c.args).not.toContain("--search");
+    expect(c.label).toBe("agy:gemini-4-neon");
+  });
+  it("실행 파일이 없으면 throw('agy CLI 없음') — 호출 조립이 폴백 공급자만 부른다", () => {
+    expect(() => buildProviderCommand("agy", "q", { ...posix, agyExecutable: null })).toThrow(/agy CLI 없음/);
+    expect(() => buildProviderCommand("agy", "q", posix)).toThrow(/agy CLI 없음/);
+  });
+  it("프롬프트가 512KB를 넘으면 throw — 인자 상한(macOS ARG_MAX 1MB)에 닿기 전에 폴백이 받는다(바이트로 센다)", () => {
+    expect(AGY_MAX_PROMPT_BYTES).toBe(512 * 1024);
+    const ok = "가".repeat(Math.floor((AGY_MAX_PROMPT_BYTES - 200) / 3)); // 한글 한 자 = UTF-8 3바이트
+    expect(() => buildProviderCommand("agy", ok, agy)).not.toThrow();
+    expect(() => buildProviderCommand("agy", "가".repeat(Math.ceil(AGY_MAX_PROMPT_BYTES / 3) + 1), agy)).toThrow(/프롬프트가 길어/);
+  });
+});
+
+describe("llm-provider/resolveAgyExecutable", () => {
+  it("PATH 우선 → 홈 밑 .local/bin/agy(설치 스크립트 기본 자리 — 데몬 PATH에 없을 수 있다) → null", () => {
+    expect(resolveAgyExecutable({ which: () => "/opt/bin/agy", home: "/Users/u", exists: () => true })).toBe("/opt/bin/agy");
+    expect(resolveAgyExecutable({ which: () => null, home: "/Users/u", exists: (p) => p === "/Users/u/.local/bin/agy" })).toBe("/Users/u/.local/bin/agy");
+    expect(resolveAgyExecutable({ which: () => null, home: "/Users/u", exists: () => false })).toBeNull();
+    expect(resolveAgyExecutable({ which: () => null, home: undefined, exists: () => true })).toBeNull();
+  });
+});
+
 describe("llm-provider/resolveCodexExecutable", () => {
   it("PATH 우선 → LOCALAPPDATA glob mtime 최신 → null", () => {
     expect(resolveCodexExecutable({ which: () => "C:\\p\\codex.cmd", localAppData: "C:\\L", glob: () => [] })).toBe("C:\\p\\codex.cmd");
@@ -139,6 +186,8 @@ describe("llm-provider/otherProvider·providerLabel", () => {
     // agy의 기본 폴백 상대는 codex(설계 §13.2 — 앞 시험에서 견준 짝). 전역이 claude여도 같다.
     expect(otherProvider("agy")).toBe("codex");
     expect(providerLabel("codex", { model: null, codexModel: null })).toBe("codex:gpt-6.2-astra");
+    expect(providerLabel("agy", { model: null, codexModel: null, agyModel: "gemini-4-hydrogen" })).toBe("agy:gemini-4-hydrogen");
+    expect(providerLabel("agy", { model: "opus", codexModel: "gpt-6.1-terra" })).toBe("agy:gemini-4-neon"); // 다른 공급자 칸은 새지 않는다
   });
 });
 

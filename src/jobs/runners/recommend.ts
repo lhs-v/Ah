@@ -22,7 +22,7 @@
  * 실패 규율(수확 러너와 같은 결): S2·임베딩의 건별 실패는 풀 보충이 격리해 ok + lastError(마지막 실패). 회차 전체가 던지면 failed(잡 백오프). runRound는 던지지 않는다.
  * counters: candidates(순위에 든 후보) · added(새 후보) · embedded · s2Calls · searchCalls · searched · recounted(인용 수 묶음으로 새로 적은 후보 — 2묶음 D) · picks · slotFallbacks · skippedUnconsumed · fetched ·
  * s2Failed · embedFailed · budgetHit(0/1) · profileRebuilt(0/1) · poolRefreshed(0/1 — 전체 회차 표지, hasWork의 7일 시계) · consumedRound(0/1) · topicRound(0/1) ·
- * hintCalls · hinted(다른 접근 답) · hintFailed(파싱 실패·호출 실패 중심) · llmClaude·llmCodex·llmFallbacks(trackLlm) — 요약 표(summary.ts RECOMMEND)가 이 이름을 읽는다.
+ * hintCalls · hinted(다른 접근 답) · hintFailed(파싱 실패·호출 실패 중심) · llmClaude·llmCodex·llmAgy·llmFallbacks(trackLlm) — 요약 표(summary.ts RECOMMEND)가 이 이름을 읽는다.
  */
 import { and, desc, eq, gte, isNotNull, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";

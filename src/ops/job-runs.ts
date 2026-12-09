@@ -87,11 +87,13 @@ export type NoteRunSummary = {
    *  답을 미룸) — 넷 다 doneV에 합산. */
   vVenueAssigned: number; vVenueUnpublished: number; vVenueUnsure: number; vVenueRetry: number;
   /** LLM 공급자별 호출 수·폴백 횟수(이중화 설계 §6) — 단위가 "LLM 호출 1회"라 논문·개념·검증
-   *  어느 칸에도 안 합친다. llmClaude+llmCodex = 그 회차의 총 호출 수이고, llmFallbacks는 **그 합계의
+   *  어느 칸에도 안 합친다. llmClaude+llmCodex+llmAgy = 그 회차의 총 호출 수이고, llmFallbacks는 **그 합계의
    *  부분집합**이다 — 주 공급자가 죽어 보조가 답한 횟수(그 호출도 보조 쪽 칸에 이미 세어져 있다).
    *  0이 아닌 회차는 주 공급자 가용성을 의심하라는 신호(로그 '폴백:' 줄에 사유가 함께 남는다). */
   llmClaude: number; llmCodex: number; llmFallbacks: number;
-  /** 큰 모델로 다시 물은 수(2026-11-26 — trackLlm callStrong) — llmClaude+llmCodex의 부분집합(폴백처럼). 다시 묻지 않은 회차엔 칸이 없다. */
+  /** agy가 답한 호출 수(2026-12-09 — 호출 종류 설계 §13.6) — 총 호출 수에 더한다(llmClaude+llmCodex+llmAgy). agy를 안 부른 회차엔 칸이 없다. */
+  llmAgy?: number;
+  /** 큰 모델로 다시 물은 수(2026-11-26 — trackLlm callStrong) — llmClaude+llmCodex+llmAgy의 부분집합(폴백처럼). 다시 묻지 않은 회차엔 칸이 없다. */
   llmEscalated?: number;
   /** 그 회차의 선택. model은 공급자 라벨("claude:sonnet"·"codex:gpt-6.2-astra" — providerLabel) */
   pass: string; model: string; effort: string;
@@ -272,7 +274,7 @@ export const ABORTED_RUN_SUMMARY = { reason: "runner restarted" } as const;
  *
  * 요약은 덮지 않고 **병합**한다(`summary || {"reason":"runner restarted"}` — 실행 구조 Task 8 코디네이터 판정 a).
  * 즉시·배치 잡의 버킷 행(Task 7)은 단위가 도는 동안 열려 있어, 단위 도중 죽으면 그 시간 앞 단위들의 집계와
- * LLM 호출 수(llmClaude·llmCodex — todayLlmCalls의 원천)가 이 행에 이미 있다. 사유 한 칸으로 덮으면 이력과
+ * LLM 호출 수(llmClaude·llmCodex·llmAgy — todayLlmCalls의 원천)가 이 행에 이미 있다. 사유 한 칸으로 덮으면 이력과
  * 일일 총량 시드에서 그 호출들이 사라진다. 회차 행은 열 때 요약이 비어 있어 결과가 사유 한 칸 그대로다.
  */
 export async function abortUnfinishedRuns(db: Db): Promise<number> {

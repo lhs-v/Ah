@@ -15,8 +15,9 @@
  */
 import { parseClaudeEnvelope } from "@/notes/claude-args";
 
-/** 한 호출의 사용량(토큰 · 웹 검색 수). 칸마다의 뜻은 kind-tally.ts 머리가 정본이다 — 여기서 되풀이하지 않는다. */
-export type CallUsage = { input: number; cached: number; cacheWrite: number; output: number; reasoning: number; webSearch: number };
+/** 한 호출의 사용량(토큰 · 웹 검색 수). 칸마다의 뜻은 kind-tally.ts 머리가 정본이다 — 여기서 되풀이하지 않는다.
+ *  webSearch null = CLI가 검색 수를 내지 않는다(agy — 호출 종류 설계 §13.6). 0으로 지어내지 않는다. */
+export type CallUsage = { input: number; cached: number; cacheWrite: number; output: number; reasoning: number; webSearch: number | null };
 
 /**
  * 명령 1회 실행의 결과 — **실행 계약은 "답 본문 + 사용량"이다**(llm-call.ts LlmCallDeps.exec · 실전 구현 llm-exec.ts execCommand). usage null = CLI가 수를 내지 않았다(옛 CLI · 사건 줄이 깨짐).
@@ -32,7 +33,8 @@ const count = (v: unknown): number | undefined => (typeof v === "number" && Numb
 function addUsage(a: CallUsage, b: CallUsage): CallUsage {
   return {
     input: a.input + b.input, cached: a.cached + b.cached, cacheWrite: a.cacheWrite + b.cacheWrite,
-    output: a.output + b.output, reasoning: a.reasoning + b.reasoning, webSearch: a.webSearch + b.webSearch,
+    output: a.output + b.output, reasoning: a.reasoning + b.reasoning,
+    webSearch: a.webSearch == null || b.webSearch == null ? null : a.webSearch + b.webSearch, // 한쪽이라도 모르면 합도 모른다
   };
 }
 
@@ -161,4 +163,32 @@ export function parseClaudeUsage(stdout: string): { usage: CallUsage | null; ans
   const env = parseClaudeEnvelope(stdout);
   if (env == null) return { usage: null, answeredId: null };
   return { usage: sumClaudeModelUsage(env.modelUsage), answeredId: mainModelId(env.usage, env.modelUsage) };
+}
+
+/**
+ * agy `--output-format json` 봉투(stdout 한 덩어리 — 호출 종류 설계 §13.5) → 답 · 상태 · 사용량 · 대화 id. 2026-12-09 실측 모양:
+ * `{ conversation_id, status: "SUCCESS", response, usage: { input_tokens, output_tokens, thinking_tokens, cache_read_tokens, total_tokens } }`.
+ *  · 답은 status가 SUCCESS이고 response가 비어 있지 않을 때만이다 — 그 밖은 빈 답(한도인지는 호출부가 `agy usage`로 가른다: 한도면 오류 없이 빈 답이 온다 — 2026-12-05 실측).
+ *  · 사용량: 출력 = output_tokens(생각을 품는다 — 2026-12-09 실측 output 34 ≥ thinking 32 · total = input + output) · 추론 = thinking_tokens.
+ *    입력 = input_tokens + cache_read_tokens · 캐시 읽기 = cache_read_tokens — 시험 실행기(reports/llm-policy/2026-12-04-model-per-job-2/tools/run.cjs)와 같은 읽기다.
+ *    캐시가 input_tokens에 이미 드는지는 확인하지 못했다(2026-12-09 짧은 호출 둘은 캐시 0). 웹 검색 수는 봉투에 없다 — null(모름).
+ *  · 봉투가 아니면(로그인 오류 글 · 빈 출력) 빈 답 · 사용량 null · 대화 id null.
+ */
+export function parseAgyEnvelope(stdout: string): { text: string; status: string | null; usage: CallUsage | null; conversationId: string | null } {
+  let env: unknown = null;
+  try { env = JSON.parse(stdout.trim()); } catch { /* 봉투가 아니다 */ }
+  if (!isObject(env)) return { text: "", status: null, usage: null, conversationId: null };
+  const status = typeof env.status === "string" ? env.status : null;
+  const text = status === "SUCCESS" && typeof env.response === "string" && env.response.trim() !== "" ? env.response : "";
+  const conversationId = typeof env.conversation_id === "string" && env.conversation_id !== "" ? env.conversation_id : null;
+  let usage: CallUsage | null = null;
+  if (isObject(env.usage)) {
+    const input = count(env.usage.input_tokens);
+    const output = count(env.usage.output_tokens);
+    if (input !== undefined && output !== undefined) {
+      const cached = count(env.usage.cache_read_tokens) ?? 0;
+      usage = { input: input + cached, cached, cacheWrite: 0, output, reasoning: count(env.usage.thinking_tokens) ?? 0, webSearch: null };
+    }
+  }
+  return { text, status, usage, conversationId };
 }

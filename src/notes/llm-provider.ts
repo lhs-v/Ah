@@ -5,6 +5,7 @@
  * 여기서 codex `--search`로 번역한다(검증기·ENRICH_ALLOWED_TOOLS 무변).
  */
 import { CODEX_DEFAULT_MODEL, type LlmProvider } from "@/db/schema";
+import { AGY_DEFAULT_EFFORT, AGY_DEFAULT_MODEL } from "@/jobs/llm-vocab";
 import { buildClaudeArgs, CLI_DEFAULT } from "./claude-args";
 import { codexHome } from "./codex-home";
 
@@ -32,7 +33,12 @@ export type ProviderCommand = {
   provider: LlmProvider;
   /** 응답을 어디서 읽는가(llm-exec execCommand가 이 값으로 정한다). claude = stdout의 봉투(`--output-format json` — 본문 · 사용량 · 답한 모델이 한 봉투에 있다).
    *  codex = **답은 늘 `-o` 파일**이고 stdout은 `--json` 사건 줄(사용량 · 웹 검색 · 오류)이다 — 파일이 비었을 때만 사건 줄의 마지막 agent_message를 답으로 쓴다(호출 종류 설계 §8). */
-  output: { via: "stdout" } | { via: "file-with-events"; path: string };
+  output:
+    | { via: "stdout" }
+    | { via: "file-with-events"; path: string }
+    /** agy(호출 종류 설계 §13.5) — 답은 stdout의 JSON 봉투. 답이 없으면 quota 명령(`agy usage --json`)으로 한도를 가르고, 끝나면 clean 명령 + 대화 id로 그 대화만 지운다.
+     *  두 명령을 여기 싣는 까닭: 실행(llm-exec)이 같은 실행 파일을 쓰고, 시험이 가짜 CLI로 바꿔 끼운다. */
+    | { via: "agy-json"; quota: { file: string; args: string[] }; clean: { file: string; args: string[] } };
   label: string;
   env?: Record<string, string>;
   /** 어디서 띄우는가(실행 llm-exec execFileSync cwd · codex는 -C로도 받는다). 2026-12-04부터 저장소 밖 빈 작업 폴더 —
@@ -51,6 +57,10 @@ export type ProviderOpts = {
   env: NodeJS.ProcessEnv;
   /** 설치된 codex가 아는 기능 이름(`codex features list`). null·없음 = 모름 → CODEX_DISABLED_FEATURES를 전부 넘긴다. */
   codexFeatures?: ReadonlySet<string> | null;
+  /** agy 칸의 모델(agy 전용 — 한 칸 값이 다른 CLI로 새지 않게 따로 둔다). null = AGY_DEFAULT_MODEL. */
+  agyModel?: string | null;
+  /** agy 실행 파일(resolveAgyExecutable). null·없음 = 설치되지 않음 → agy 명령은 조립하지 않는다(throw — 호출 조립이 폴백만 부른다). */
+  agyExecutable?: string | null;
   /** claude 잡 호출 설정 파일(훅 끔 — CLAUDE_JOB_SETTINGS). null·없음 = --settings를 넘기지 않는다. */
   claudeSettingsFile?: string | null;
 };
@@ -70,12 +80,15 @@ export const CODEX_DISABLED_FEATURES = [
 /** 이력 기록용 라벨 — "어느 공급자의 어느 모델이 이 응답을 만들었나". null 모델은 각 CLI의 기본 센티널. */
 export function providerLabel(
   provider: LlmProvider,
-  o: { model: string | null; codexModel: string | null },
+  o: { model: string | null; codexModel: string | null; agyModel?: string | null },
 ): string {
-  return provider === "claude"
-    ? `claude:${o.model ?? CLI_DEFAULT}`
-    : `codex:${o.codexModel ?? CODEX_DEFAULT_MODEL}`;
+  if (provider === "claude") return `claude:${o.model ?? CLI_DEFAULT}`;
+  if (provider === "agy") return `agy:${o.agyModel ?? AGY_DEFAULT_MODEL}`;
+  return `codex:${o.codexModel ?? CODEX_DEFAULT_MODEL}`;
 }
+
+/** agy 프롬프트 상한(바이트) — 인자로 넘기므로(표준 입력을 읽지 않는다) macOS ARG_MAX 1MB(환경 변수 포함)에 닿기 전에 멈춘다(호출 종류 설계 §13.5). 넘으면 폴백이 받는다. */
+export const AGY_MAX_PROMPT_BYTES = 512 * 1024;
 
 export function buildProviderCommand(
   provider: LlmProvider,
@@ -83,6 +96,27 @@ export function buildProviderCommand(
   o: ProviderOpts,
 ): ProviderCommand {
   const label = providerLabel(provider, o);
+  if (provider === "agy") {
+    if (!o.agyExecutable) throw new Error("agy CLI 없음 — PATH 또는 ~/.local/bin/agy(Antigravity CLI 설치 · 로그인 필요)");
+    const body = `${CODEX_PROMPT_PREFIX}\n\n${prompt}`;
+    if (Buffer.byteLength(body, "utf8") > AGY_MAX_PROMPT_BYTES) {
+      throw new Error(`agy 프롬프트가 길어 인자로 넘기지 않는다(${Buffer.byteLength(body, "utf8")}바이트 > ${AGY_MAX_PROMPT_BYTES})`);
+    }
+    const file = o.agyExecutable;
+    return {
+      provider,
+      file,
+      // 도구를 플래그로 끌 수 없다 — 앞머리(CODEX_PROMPT_PREFIX)가 "웹 검색은 허용될 때만"이라고 말한다. --sandbox는 터미널을 제한한다.
+      args: [
+        "--print", body, "--model", `${o.agyModel ?? AGY_DEFAULT_MODEL}-${o.effort ?? AGY_DEFAULT_EFFORT}`,
+        "--output-format", "json", "--sandbox", "--disable-slash-commands", "--print-timeout", `${CLAUDE_CALL_TIMEOUT_MS / 1000}s`,
+      ],
+      prompt: "", // 표준 입력은 읽지 않는다(2026-12-09 확인 — `-`를 글자 그대로 받았다)
+      output: { via: "agy-json", quota: { file, args: ["usage", "--json"] }, clean: { file, args: ["conversations", "clean", "-y"] } },
+      label,
+      cwd: o.cwd,
+    };
+  }
   if (provider === "claude") {
     return {
       provider,
@@ -127,6 +161,15 @@ export function buildProviderCommand(
     env: home ? { CODEX_HOME: home } : undefined,
     cwd: o.cwd,
   };
+}
+
+/** agy 실행 파일 탐색: PATH → 홈 밑 `.local/bin/agy`(설치 스크립트의 기본 자리 — launchd 데몬의 PATH에는 없을 수 있다) → null(설치되지 않음). */
+export function resolveAgyExecutable(d: { which: (n: string) => string | null; home: string | undefined; exists: (p: string) => boolean }): string | null {
+  const onPath = d.which("agy");
+  if (onPath) return onPath;
+  if (!d.home) return null;
+  const local = `${d.home}/.local/bin/agy`;
+  return d.exists(local) ? local : null;
 }
 
 /** 실행 파일 탐색(RealtimeEventWorld llm.py `_executable` 관례): PATH → Codex 데스크톱 번들(mtime 최신) → null. */

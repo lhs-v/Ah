@@ -4,7 +4,7 @@
  * 한 종류의 칸(KindTally)은 **호출 추적기**(runners/common.ts trackLlm.kinds)가 단위(회차) 하나를 센 값이고, 묶음 행이 단위마다 더한다(run-record.ts recordUnitEnd).
  * 칸의 뜻은 여기 한 곳이다 — 화면 로더(7일 합)도 같은 함수로 더한다:
  *   · calls = 그 종류의 LLM 호출 수. **답이 온** 호출만 센다(주 · 폴백 · 큰 모델로 다시 모두) — 막혀서 못 나간 호출 · 답 없이 죽은 호출은 어느 집계에도 안 든다.
- *     그래서 종류별 calls의 합 = llmClaude + llmCodex(같은 호출을 두 곳에서 따로 세지 않는다 — 테스트가 핀).
+ *     그래서 종류별 calls의 합 = llmClaude + llmCodex + llmAgy(같은 호출을 두 곳에서 따로 세지 않는다 — 테스트가 핀).
  *   · byModel = **실제로 답한** "공급자:모델"별 호출 수(replyLabel — 폴백이면 폴백 쪽 모델, 모델을 안 정한 CLI는 센티널). 값의 합 = calls. job_runs.model은 묶음마다 마지막 답 하나뿐이라 따로 센다.
  *   · escalated = 그중 큰 모델로 다시 물은 호출 · fallbacks = 폴백 공급자가 답한 호출.
  *   · units = 그 종류를 **물은** 단위(회차) 수 — 답이 오지 않은 호출(한도 · 이미 정지 중이라 안 부른 막힘 · 실행 오류)만 낸 단위도 그 종류의 단위 1이다.
@@ -22,7 +22,7 @@
  *       tokens.input = 모델이 읽은 입력 토큰 **전부** — 캐시에서 읽은 것 · 캐시에 쓴 것을 포함한다(codex input_tokens · claude 모델마다 inputTokens + cacheReadInputTokens + cacheCreationInputTokens).
  *       tokens.cached = input 가운데 캐시에서 읽은 것(codex cached_input_tokens · claude cacheReadInputTokens) · tokens.cacheWrite = input 가운데 캐시에 쓴 것(claude cacheCreationInputTokens · codex는 안 내서 0).
  *       tokens.output = 모델이 낸 출력 토큰 — 추론 · 생각을 품는다(codex output_tokens · claude outputTokens) · tokens.reasoning = output 가운데 추론 토큰(codex reasoning_output_tokens · claude thinkingTokens).
- *       toolUses.webSearch = 웹 검색 수(codex의 끝난 web_search 항목 · claude webSearchRequests).
+ *       toolUses.webSearch = 웹 검색 수(codex의 끝난 web_search 항목 · claude webSearchRequests). agy는 검색 수를 내지 않는다 — 그 호출은 toolUses.webSearchUnknown에 센다(0을 지어내지 않는다 — §13.6).
  *     untracked = 답은 왔지만 CLI가 사용량을 내지 않은 호출 수(옛 CLI · 사건 줄이 깨짐) — 그 호출의 사용량은 0으로 지어내 더하지 않는다(tokens · toolUses는 그대로). 그래서 tokens · toolUses는 calls − untracked번의 합이다
  *     (한 호출당 평균은 그 수로 나눈다). 기록이 없다는 것이 "토큰 0"으로 읽히면 안 된다.
  *     answeredIds = CLI가 알려 준 **실제로 답한 모델 id**별 호출 수(claude 봉투 modelUsage에서 입력 · 출력 토큰 수가 맨 위 usage와 같은 키 = 주 모델 — 하위 호출 모델(haiku)이 아니라 별칭 sonnet · opus가
@@ -43,7 +43,8 @@ export type KindTally = {
   unitsFailed: number;
   unreadable: number;
   tokens: { input: number; cached: number; cacheWrite: number; output: number; reasoning: number };
-  toolUses: { webSearch: number };
+  /** webSearchUnknown = 답은 왔지만 CLI가 검색 수를 내지 않은 호출 수(agy — 호출 종류 설계 §13.6). 0이면 칸이 없다(그 전 기록 · agy를 안 쓴 종류의 모양은 그대로). */
+  toolUses: { webSearch: number; webSearchUnknown?: number };
   untracked: number;
   answeredIds: Record<string, number>;
 };
@@ -76,9 +77,15 @@ export function countCallUsage(t: KindTally, usage: CallUsage | null, answeredId
     t.tokens.cacheWrite += usage.cacheWrite;
     t.tokens.output += usage.output;
     t.tokens.reasoning += usage.reasoning;
-    t.toolUses.webSearch += usage.webSearch;
+    if (usage.webSearch == null) t.toolUses.webSearchUnknown = (t.toolUses.webSearchUnknown ?? 0) + 1; // 0으로 지어내지 않는다
+    else t.toolUses.webSearch += usage.webSearch;
   }
   if (answeredId != null) t.answeredIds[answeredId] = (t.answeredIds[answeredId] ?? 0) + 1;
+}
+
+/** 도구 칸 — 검색 수를 모른 호출이 있을 때만 그 칸을 싣는다(0이면 없다 — 그 전 기록의 모양 그대로). */
+function withUnknown(webSearch: number, unknown: number): KindTally["toolUses"] {
+  return unknown > 0 ? { webSearch, webSearchUnknown: unknown } : { webSearch };
 }
 
 /** 이름별 수 두 맵의 합 — 새 객체(입력은 안 바뀐다). */
@@ -104,7 +111,7 @@ function addTally(a: KindTally | undefined, b: KindTally | undefined): KindTally
       input: x.tokens.input + y.tokens.input, cached: x.tokens.cached + y.tokens.cached, cacheWrite: x.tokens.cacheWrite + y.tokens.cacheWrite,
       output: x.tokens.output + y.tokens.output, reasoning: x.tokens.reasoning + y.tokens.reasoning,
     },
-    toolUses: { webSearch: x.toolUses.webSearch + y.toolUses.webSearch },
+    toolUses: withUnknown(x.toolUses.webSearch + y.toolUses.webSearch, (x.toolUses.webSearchUnknown ?? 0) + (y.toolUses.webSearchUnknown ?? 0)),
     untracked: x.untracked + y.untracked,
     answeredIds: addCounts(x.answeredIds, y.answeredIds),
   };
@@ -119,7 +126,7 @@ export function mergeKindTallies(a?: KindTallies, b?: KindTallies): KindTallies 
   return out;
 }
 
-/** 종류별 calls의 합 — job_runs.summary의 llmClaude + llmCodex와 같아야 한다(run-record.ts llmCallsOf). */
+/** 종류별 calls의 합 — job_runs.summary의 llmClaude + llmCodex + llmAgy와 같아야 한다(run-record.ts llmCallsOf). */
 export function kindCallsTotal(t?: KindTallies): number {
   let n = 0;
   for (const kind of CALL_KIND_IDS) n += t?.[kind]?.calls ?? 0;
@@ -148,7 +155,7 @@ export function readKindTallies(v: unknown): KindTallies {
     out[kind] = {
       calls: num(t.calls), byModel: readCounts(t.byModel), escalated: num(t.escalated), fallbacks: num(t.fallbacks), units: num(t.units), unitsFailed: num(t.unitsFailed), unreadable: num(t.unreadable),
       tokens: { input: num(tokens.input), cached: num(tokens.cached), cacheWrite: num(tokens.cacheWrite), output: num(tokens.output), reasoning: num(tokens.reasoning) },
-      toolUses: { webSearch: num(toolUses.webSearch) },
+      toolUses: withUnknown(num(toolUses.webSearch), num(toolUses.webSearchUnknown)),
       untracked: num(t.untracked), answeredIds: readCounts(t.answeredIds),
     };
   }

@@ -10,10 +10,10 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { limitFromExecError, readProviderOutput, LimitError } from "@/notes/llm-limit";
-import { resolveCodexExecutable, codexExecutableStale, codexPathLost, CLAUDE_CALL_TIMEOUT_MS, type ProviderCommand } from "@/notes/llm-provider";
+import { agyLimitFromUsage, limitFromExecError, readProviderOutput, LimitError } from "@/notes/llm-limit";
+import { resolveAgyExecutable, resolveCodexExecutable, codexExecutableStale, codexPathLost, CLAUDE_CALL_TIMEOUT_MS, type ProviderCommand } from "@/notes/llm-provider";
 import { CLAUDE_JOB_SETTINGS } from "@/notes/claude-args";
-import { parseClaudeUsage, parseCodexEvents, type ExecResult } from "@/jobs/call-usage";
+import { parseAgyEnvelope, parseClaudeUsage, parseCodexEvents, type ExecResult } from "@/jobs/call-usage";
 import type { LlmRunEnv } from "@/jobs/llm-call";
 
 let codexExecutableMemo: string | null | undefined;
@@ -104,6 +104,7 @@ export function execCommand(cmd: ProviderCommand): ExecResult {
     // llm-call(Task 5) 폴백 로그의 사유(stderr 우선)는 그대로 살아 있다(claude -p는 성공 시 stderr가 비어 차이가 없다).
     stdio: ["pipe", "pipe", "pipe"],
   });
+  if (cmd.output.via === "agy-json") return execAgy(cmd, cmd.output, run);
   // 한도 판정은 raw 텍스트가 나오는 **이 한 자리**에 건다(§8.1): 성공 경로는 봉투를 풀고(claude),
   // 예외 경로는 stderr(+ codex 오류 사건의 글 — 답 글은 보지 않는다)로 사유를 가른다.
   try {
@@ -133,6 +134,59 @@ export function execCommand(cmd: ProviderCommand): ExecResult {
     }
     throw e; // 한도가 아니면 원 예외 그대로(stack·stderr가 살아 있어야 진단이 된다)
   }
+}
+
+/** 보조 명령 하나(agy 한도 확인 · 대화 지우기) — 1분 상한 · stdio pipe · 실패는 null(호출 판정을 바꾸지 않는다 — 부르는 쪽이 정한다). */
+function sideCommand(c: { file: string; args: readonly string[] }, cwd: string): string | null {
+  try {
+    return execFileSync(c.file, [...c.args], { cwd, encoding: "utf8", timeout: 60_000, maxBuffer: 4 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * agy 한 번(호출 종류 설계 §13.4 · §13.5) — 답은 stdout의 JSON 봉투(parseAgyEnvelope). 판정 순서:
+ *  ① 예외 없이 답이 왔으면 답 + 사용량(검색 수는 모름 null).
+ *  ② 답이 없으면(빈 답 · 다른 상태 · 비정상 종료) 한도 확인 명령(`agy usage --json` — 토큰을 쓰지 않는다)으로 Gemini 묶음을 본다 — 한도면 LimitError(agy, 다시 차는 시각).
+ *     agy는 한도가 차면 오류 없이 빈 답을 낸다(2026-12-05 실측)라 답 글의 낱말로는 가르지 않는다. 확인이 실패하면 한도로 지어내지 않는다.
+ *  ③ 한도가 아니면: 비정상 종료는 원 예외(stderr 보존) · SUCCESS가 아닌 상태는 일반 실패 · SUCCESS인 빈 답은 빈 답 그대로(폴백 규칙이 빈 응답으로 읽는다).
+ *  끝나면 그 호출의 대화만 지운다(agy는 부를 때마다 대화를 저장한다 — 2026-12-09 676개 · 412MB). 지우기 실패는 판정을 바꾸지 않는다. 개인 대화는 건드리지 않는다.
+ */
+function execAgy(
+  cmd: ProviderCommand, out: Extract<ProviderCommand["output"], { via: "agy-json" }>, run: () => string,
+): ExecResult {
+  let stdout = "";
+  let failure: unknown = null;
+  try { stdout = run(); } catch (e) { failure = e; stdout = String((e as { stdout?: unknown })?.stdout ?? ""); }
+  const env = parseAgyEnvelope(stdout);
+  try {
+    if (failure == null && env.text.trim() !== "") return { text: env.text, usage: env.usage, answeredId: null };
+    const quota = sideCommand(out.quota, cmd.cwd);
+    const limit = quota == null ? null : agyLimitFromUsage(quota);
+    if (limit) throw limit;
+    if (failure != null) throw failure;
+    if (env.status !== "SUCCESS") throw new Error(`agy 실패(status ${env.status ?? "봉투 없음"}) ${stdout.trim().slice(-200)}`);
+    return { text: "", usage: env.usage, answeredId: null };
+  } finally {
+    if (env.conversationId) sideCommand({ file: out.clean.file, args: [...out.clean.args, env.conversationId] }, cmd.cwd);
+  }
+}
+
+let agyExecutableMemo: string | null | undefined;
+/** agy 실행 파일은 프로세스당 한 번만 찾는다(탐색 규칙은 llm-provider resolveAgyExecutable — PATH → ~/.local/bin/agy). 없으면 null — agy 칸은 폴백만 부른다. */
+export function agyExecutableOnce(): string | null {
+  if (agyExecutableMemo !== undefined) return agyExecutableMemo;
+  agyExecutableMemo = resolveAgyExecutable({
+    which: (n) => {
+      if (process.platform === "win32") return null;
+      try { return execFileSync("which", [n], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null; }
+      catch { return null; }
+    },
+    home: os.homedir(),
+    exists: (p) => fs.existsSync(p),
+  });
+  return agyExecutableMemo;
 }
 
 /**
@@ -189,6 +243,7 @@ export function processRunEnv(): LlmRunEnv {
   return {
     cwd: ws.work, isWin: process.platform === "win32", codexExecutable, env: process.env,
     codexFeatures: codexExecutable ? codexFeaturesOnce(codexExecutable) : null, claudeSettingsFile: ws.claudeSettings,
+    agyExecutable: agyExecutableOnce(),
     outputFile: () => path.join(os.tmpdir(), `ah-llm-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.md`),
   };
 }

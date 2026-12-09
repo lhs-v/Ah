@@ -16,7 +16,7 @@
 import { describe, it, expect } from "vitest";
 import {
   LimitError, LIMIT_KEYWORDS, classifyProviderFailure, extractResetEpoch, asLimitError,
-  execErrorParts, limitFromExecError, readProviderOutput,
+  execErrorParts, limitFromExecError, readProviderOutput, agyLimitFromUsage,
 } from "@/notes/llm-limit";
 
 const base: { stdout: string; stderr: string; exitCode: number | null } = { stdout: "", stderr: "", exitCode: 1 };
@@ -218,5 +218,44 @@ describe("llm-limit/execErrorParts · limitFromExecError", () => {
     const limit = limitFromExecError("codex", execError({ stderr: `${"배너 ".repeat(200)}Error: usage limit`, status: 1 }));
     expect(limit?.message.length).toBeLessThanOrEqual(300);
     expect(limit?.message).toContain("usage limit");
+  });
+});
+
+// 호출 종류 설계 §13.4 — agy는 한도가 차면 오류 없이 빈 답을 낸다(2026-12-05 실측). 그래서 답이 없을 때 `agy usage --json`(토큰을 쓰지 않는다)으로 Gemini 묶음을 본다.
+describe("agyLimitFromUsage — Gemini 묶음의 주간 · 5시간 창", () => {
+  /** 2026-12-09 실측 `agy usage --json` 모양 — 남은 몫만 바꾼다. */
+  const usage = (weekly: number, fiveHour: number, other = 0) => JSON.stringify({
+    conversation_id: "", status: "SUCCESS", response: "…",
+    command: { name: "usage", data: { groups: [
+      { name: "Gemini Models", buckets: [
+        { id: "gemini-weekly", window: "weekly", remaining_fraction: weekly, reset_time: "2026-12-15T14:34:14Z" },
+        { id: "gemini-5h", window: "5h", remaining_fraction: fiveHour, reset_time: "2026-12-09T09:48:58Z" },
+      ] },
+      { name: "Claude and GPT models", buckets: [
+        { id: "3p-weekly", window: "weekly", remaining_fraction: 0.5, reset_time: "2026-12-16T01:39:57Z" },
+        { id: "3p-5h", window: "5h", remaining_fraction: other, reset_time: "2026-12-09T06:39:57Z" },
+      ] },
+    ] } },
+  });
+  it("둘 다 남았으면 한도가 아니다 — Claude · GPT 묶음이 0이어도(쓰지 않는 묶음)", () => {
+    expect(agyLimitFromUsage(usage(0.89, 1, 0))).toBeNull();
+  });
+  it("5시간 창만 0이면 5시간 창이 다시 차는 시각까지", () => {
+    const e = agyLimitFromUsage(usage(0.4, 0));
+    expect(e).toBeInstanceOf(LimitError);
+    expect(e).toMatchObject({ provider: "agy", resetAt: new Date("2026-12-09T09:48:58Z") });
+  });
+  it("주간이 0이면 주간이 다시 차는 시각까지 — 5시간 창이 먼저 차도 쓸 수 없다", () => {
+    expect(agyLimitFromUsage(usage(0, 0))).toMatchObject({ provider: "agy", resetAt: new Date("2026-12-15T14:34:14Z") });
+    expect(agyLimitFromUsage(usage(0, 0.7))).toMatchObject({ provider: "agy", resetAt: new Date("2026-12-15T14:34:14Z") });
+  });
+  it("못 읽으면 한도로 보지 않는다(null) — 일반 실패로 폴백이 받는다", () => {
+    expect(agyLimitFromUsage("")).toBeNull();
+    expect(agyLimitFromUsage("Error: not logged in")).toBeNull();
+    expect(agyLimitFromUsage(JSON.stringify({ command: { data: { groups: [] } } }))).toBeNull();
+  });
+  it("다시 차는 시각이 깨져 있으면 미상(null) — 데몬이 1시간 뒤 다시 본다(R2)", () => {
+    const broken = usage(0, 0.5).replace("2026-12-15T14:34:14Z", "곧");
+    expect(agyLimitFromUsage(broken)).toMatchObject({ provider: "agy", resetAt: null });
   });
 });

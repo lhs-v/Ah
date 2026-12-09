@@ -31,6 +31,20 @@ describe("trackLlm — 실제 답한 공급자를 센다", () => {
     expect(llm.kindsCalled).toEqual(["venue-place", "curate"]);
   });
 
+  // 호출 종류 설계 §13.6 — agy 답은 llmAgy로 센다(codex로 세면 공급자별 수가 거짓말을 한다). 0이면 칸을 싣지 않는다(llmEscalated와 같은 규율 — agy를 안 쓰는 잡의 모양은 그대로).
+  it("agy가 답한 호출은 llmAgy — codex 칸에 섞지 않는다 · 종류별 기록의 이름은 agy:<모델>", async () => {
+    const llm = scriptedLlm(
+      reply("a", { provider: "agy", model: "gemini-4-neon", effort: "medium" }),
+      reply("b", { provider: "codex", model: "gpt-6.1-terra", fellBack: true }),
+    );
+    const t = trackLlm({ callLlm: llm.fn, callPolicies: callPolicies() });
+    await t.call("venue-place", "p1");
+    await t.call("venue-place", "p2");
+    expect(t.counters()).toEqual({ llmClaude: 0, llmCodex: 1, llmAgy: 1, llmFallbacks: 1 });
+    expect(t.kinds("ok")["venue-place"]?.byModel).toEqual({ "agy:gemini-4-neon": 1, "codex:gpt-6.1-terra": 1 });
+    expect(trackLlm({ callLlm: scriptedLlm(reply("x")).fn, callPolicies: callPolicies() }).counters()).not.toHaveProperty("llmAgy");
+  });
+
   it("canEscalate는 종류마다 — 그 종류의 정책에 다시 물을 칸이 있을 때만(JobCtx.callPolicies)", () => {
     const t = trackLlm({ callLlm: scriptedLlm(reply("x")).fn, callPolicies: escalating("note") });
     expect(t.canEscalate("note")).toBe(true);
@@ -43,6 +57,8 @@ describe("trackLlm — 실제 답한 공급자를 센다", () => {
     expect(replyLabel(reply("", { model: null }))).toBe(`claude:${CLI_DEFAULT}`);
     expect(replyLabel(reply("", { provider: "codex", model: "gpt-x" }))).toBe("codex:gpt-x");
     expect(replyModel(reply("", { provider: "codex", model: null }))).toBe(CODEX_DEFAULT_MODEL);
+    expect(replyLabel(reply("", { provider: "agy", model: "gemini-4-hydrogen" }))).toBe("agy:gemini-4-hydrogen");
+    expect(replyModel(reply("", { provider: "agy", model: null }))).toBe("gemini-4-neon");
     expect(replyEffort(reply("", { effort: null }))).toBe(CLI_DEFAULT);
   });
 });

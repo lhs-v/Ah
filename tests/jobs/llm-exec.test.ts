@@ -198,3 +198,75 @@ describe("execPlan — win32만 한 문자열 + 빈 args + shell", () => {
     expect(execPlan("/usr/bin/codex", ["exec", "a b"], false)).toEqual({ file: "/usr/bin/codex", args: ["exec", "a b"], shell: false });
   });
 });
+
+// 호출 종류 설계 §13.4 · §13.5 — agy: 답은 stdout의 JSON 봉투. 답이 없으면 `agy usage --json`으로 한도를 가르고, 끝나면 그 대화만 지운다.
+// 가짜 CLI(/bin/sh)가 봉투를 찍고, 한도 확인 · 대화 지우기도 가짜 명령으로 끼운다(공급자 호출 없음).
+describe.skipIf(process.platform === "win32")("execCommand(agy) — 봉투 · 한도 · 대화 지우기", () => {
+  const envelope = (o: Record<string, unknown> = {}) => JSON.stringify({
+    conversation_id: "conv-1", status: "SUCCESS", response: "답", num_turns: 1,
+    usage: { input_tokens: 1000, output_tokens: 20, thinking_tokens: 15, cache_read_tokens: 0, total_tokens: 1020 }, ...o,
+  });
+  const quota = (weekly: number, fiveHour: number) => JSON.stringify({ command: { data: { groups: [{ name: "Gemini Models", buckets: [
+    { id: "gemini-weekly", window: "weekly", remaining_fraction: weekly, reset_time: "2026-12-15T14:34:14Z" },
+    { id: "gemini-5h", window: "5h", remaining_fraction: fiveHour, reset_time: "2026-12-09T09:48:58Z" },
+  ] }] } } });
+  /** agy 흉내 — stdout이 봉투다. quota = `agy usage --json`의 출력(null = 그 명령이 실패) · 지운 대화 id는 cleanLog 파일에 줄마다 쌓인다(cleanFails = 지우기 명령이 실패). */
+  function agyCmd(o: { stdout: string; stderr?: string; exit?: number; quota?: string | null; cleanFails?: boolean }): { cmd: ProviderCommand; cleaned: () => string[] } {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ah-exec-agy-"));
+    madeDirs.push(dir);
+    const log = path.join(dir, "cleaned.txt");
+    const cmd: ProviderCommand = {
+      provider: "agy", file: "/bin/sh", args: fakeArgs(o.stdout, null, "", o.stderr ?? "", o.exit ?? 0),
+      prompt: "", label: "agy:t", cwd: llmWorkspace().work,
+      output: {
+        via: "agy-json",
+        quota: o.quota === null ? { file: "/bin/sh", args: ["-c", "exit 3"] } : { file: "/bin/sh", args: ["-c", 'printf %s "$0"', o.quota ?? quota(0.9, 1)] },
+        clean: o.cleanFails ? { file: "/bin/sh", args: ["-c", "exit 1", "x"] } : { file: "/bin/sh", args: ["-c", 'printf "%s\\n" "$1" >> "$0"', log] },
+      },
+    };
+    return { cmd, cleaned: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter((l) => l !== "") : []) };
+  }
+
+  it("답 · 사용량(검색 수는 모름 null) · 답한 모델 id 없음 — 그 대화를 지운다", () => {
+    const a = agyCmd({ stdout: envelope() });
+    expect(execCommand(a.cmd)).toEqual({ text: "답", usage: { input: 1000, cached: 0, cacheWrite: 0, output: 20, reasoning: 15, webSearch: null }, answeredId: null });
+    expect(a.cleaned()).toEqual(["conv-1"]);
+  });
+
+  it("빈 답이고 Gemini 주간이 0이면 한도(주간이 다시 차는 시각) — 대화는 지운다", () => {
+    const a = agyCmd({ stdout: envelope({ response: "" }), quota: quota(0, 0.5) });
+    const err = catchErr(() => execCommand(a.cmd));
+    expect(err).toBeInstanceOf(LimitError);
+    expect(err).toMatchObject({ provider: "agy", resetAt: new Date("2026-12-15T14:34:14Z") });
+    expect(a.cleaned()).toEqual(["conv-1"]);
+  });
+
+  it("비정상 종료여도 5시간 창이 0이면 한도(5시간 창의 시각)", () => {
+    const err = catchErr(() => execCommand(agyCmd({ stdout: "", stderr: "quota", exit: 1, quota: quota(0.3, 0) }).cmd));
+    expect(err).toMatchObject({ provider: "agy", resetAt: new Date("2026-12-09T09:48:58Z") });
+  });
+
+  it("한도가 아니면: SUCCESS인 빈 답은 빈 답 그대로(폴백 규칙이 빈 응답으로 읽는다) · 다른 상태는 일반 실패 · 비정상 종료는 원 예외", () => {
+    expect(execCommand(agyCmd({ stdout: envelope({ response: "  " }) }).cmd).text).toBe("");
+    const bad = catchErr(() => execCommand(agyCmd({ stdout: envelope({ status: "ERROR", response: "x" }) }).cmd));
+    expect(bad).toBeInstanceOf(Error);
+    expect(bad).not.toBeInstanceOf(LimitError);
+    expect((bad as Error).message).toContain("ERROR");
+    const died = catchErr(() => execCommand(agyCmd({ stdout: "", stderr: "login expired", exit: 2 }).cmd));
+    expect(died).not.toBeInstanceOf(LimitError);
+    expect(String((died as { stderr?: unknown }).stderr)).toContain("login expired");
+  });
+
+  it("한도 확인이 실패하면 한도로 지어내지 않는다 — 원래 실패 그대로", () => {
+    const err = catchErr(() => execCommand(agyCmd({ stdout: envelope({ response: "" , status: "ERROR" }), quota: null }).cmd));
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(LimitError);
+  });
+
+  it("대화 지우기 실패는 호출 판정을 바꾸지 않는다 · 대화 id가 없으면 지우지 않는다", () => {
+    expect(execCommand(agyCmd({ stdout: envelope(), cleanFails: true }).cmd).text).toBe("답");
+    const noId = agyCmd({ stdout: envelope({ conversation_id: "" }) });
+    expect(execCommand(noId.cmd).text).toBe("답");
+    expect(noId.cleaned()).toEqual([]);
+  });
+});

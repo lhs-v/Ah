@@ -168,7 +168,7 @@ const SPOTLIGHT: Vocab<SpotlightRunSummary> = [
  *  표는 풀 보충의 크기를 잇는다. candidates(순위에 든 후보 수)는 0이어도 머리에 싣는다(빈 풀과 안 돈 회차를 가르려고). profileRebuilt는 싣지 않는다
  *  (관심 모델 캐시가 낡아 잡이 직접 다시 계산했다는 관측값 — counters에만). 마지막 실패(S2·임베딩)의 사유는 lastError("마지막 실패:"). */
 /** 2묶음(A): searched = 검색 원천이 준 후보 수 · hinted = LLM이 "다른 접근"이라 답한 후보 수 · hintFailed = 가점 호출이 실패하거나 못 읽은 과제 수.
- *  searchCalls(S2 호출에 이미 든다)·hintCalls(LLM 호출 수는 llmClaude·llmCodex가 센다)·poolRefreshed(전체 회차 표지 — hasWork의 7일 시계)는 싣지 않는다. */
+ *  searchCalls(S2 호출에 이미 든다)·hintCalls(LLM 호출 수는 llmClaude·llmCodex·llmAgy가 센다)·poolRefreshed(전체 회차 표지 — hasWork의 7일 시계)는 싣지 않는다. */
 type RecommendCounters = {
   candidates: number; added: number; embedded: number; s2Calls: number; picks: number; slotFallbacks: number; skippedUnconsumed: number;
   fetched: number; s2Failed: number; embedFailed: number; budgetHit: number; profileRebuilt: number;

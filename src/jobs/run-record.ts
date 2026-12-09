@@ -18,12 +18,12 @@
  * 통째로 aborted로 닫는다 — 요약은 사유 칸을 **병합**해 그 시간 앞 단위들의 집계·호출 수를 남긴다(실행 구조
  * Task 8 판정 a · job-runs abortUnfinishedRuns). 같은 시간의 다음 단위는 aborted를 건너뛰고 새 행을 연다.
  *
- * LLM 호출 수(판정 R35): 원천은 **러너 counters 한 곳**(llmClaude·llmCodex·llmFallbacks — Task 4 trackLlm).
+ * LLM 호출 수(판정 R35): 원천은 **러너 counters 한 곳**(llmClaude·llmCodex·llmAgy·llmFallbacks — Task 4 trackLlm).
  * 여기는 counters를 합산할 뿐 따로 더하지 않는다(두 원천을 더하면 요약과 일일 시드가 2배가 된다). "오늘 호출"
  * = todayLlmCalls 한 정의 — 데몬 기동 시드(state.ts seedDailyCounter)와 화면(Task 8 view.ts)이 같이 쓴다.
  *
  * 종류별 기록(`summary.kinds` — 호출 종류 설계 §6, 2026-12-06): 러너가 단위(회차) 결과에 싣고(runners/common.ts trackLlm.kinds) 버킷 행은 단위마다 mergeKindTallies로 더하며
- * 회차 행은 그대로 싣는다. 같은 호출을 counters와 같은 자리에서 세므로 종류별 calls의 합 = llmClaude + llmCodex다(여기서 따로 더하지 않는다 — 두 원천이면 어긋난다).
+ * 회차 행은 그대로 싣는다. 같은 호출을 counters와 같은 자리에서 세므로 종류별 calls의 합 = llmClaude + llmCodex + llmAgy다(여기서 따로 더하지 않는다 — 두 원천이면 어긋난다).
  * 칸의 뜻은 kind-tally.ts 한 곳이고, 그 전 행에는 칸이 없다. 이 기록이 들어가는 시간의 버킷처럼 호출이 이미 쌓였는데 칸이 없는 행에는 칸을 시작하지 않는다 — 칸이 있는 행은 늘 합이 같다.
  *
  * blocked 요약(판정 R37): `{ blockedReason: "limit:<provider>", resetAt: ISO | null }` 고정 형상. 화면의
@@ -59,7 +59,7 @@ export type UnitTally = { unitsOk: number; unitsFailed: number; unitsBlocked: nu
 export type BlockedReason = `limit:${LlmProvider}` | typeof EMBED_BLOCKED_REASON;
 export const EMBED_BLOCKED_REASON = "embed:ollama";
 
-/** 버킷 행 summary의 고정 칸 — 여기에 잡마다 다른 러너 counters 합산 칸(llmClaude·llmCodex·llmFallbacks
+/** 버킷 행 summary의 고정 칸 — 여기에 잡마다 다른 러너 counters 합산 칸(llmClaude·llmCodex·llmAgy·llmFallbacks
  *  포함)이 더해진다. 소비자는 Task 8 summarizeRun. */
 export type BucketRunSummary = UnitTally & {
   lastUnitId: string;
@@ -118,10 +118,10 @@ function blockedFields(limit: LimitHit): { blockedReason: BlockedReason; resetAt
   return { blockedReason: `limit:${limit.provider}`, resetAt: limit.resetAt ? limit.resetAt.toISOString() : null };
 }
 
-/** LLM 호출 수 한 정의 — llmClaude+llmCodex(숫자 칸만). llmFallbacks는 더하지 않는다: 폴백 호출은 이미
+/** LLM 호출 수 한 정의 — llmClaude+llmCodex+llmAgy(숫자 칸만 — agy는 2026-12-09부터 · 호출 종류 설계 §13.6). llmFallbacks는 더하지 않는다: 폴백 호출은 이미
  *  답한 공급자 칸에 세어져 있다(부분집합). 러너 결과 counters와 job_runs summary 양쪽에 쓴다. */
 export function llmCallsOf(counters: Record<string, unknown>): number {
-  return num(counters.llmClaude) + num(counters.llmCodex);
+  return num(counters.llmClaude) + num(counters.llmCodex) + num(counters.llmAgy);
 }
 
 /** 오늘(로컬 자정 이후 시작한 행) usesProvider 잡들의 LLM 호출 수 합 — 일일 총량의 "오늘 쓴 양"(R35).
@@ -202,7 +202,7 @@ export async function recordUnitEnd(
   if (u.status === "blocked" && extra.limit) Object.assign(summary, blockedFields(extra.limit));
   // 종류별 기록은 앞 단위들의 것(옛 행에는 없다 — 방어적으로 읽는다)에 이 단위의 것을 더한다. 어느 단위도 종류를 안 물었으면 칸을 만들지 않는다.
   // 단 호출이 이미 쌓였는데 종류 칸이 없는 행(이 기록이 들어가는 시간의 버킷 — 그 시간 앞 단위들은 칸 없이 호출 수만 쌓았다)에는 칸을 시작하지 않는다: 시작하면 종류별 calls의 합이
-  // llmClaude + llmCodex보다 모자라 "칸이 있는 행은 늘 합이 같다"가 깨진다. 그 행의 회차 줄은 종전 단위 수 그대로다.
+  // llmClaude + llmCodex + llmAgy보다 모자라 "칸이 있는 행은 늘 합이 같다"가 깨진다. 그 행의 회차 줄은 종전 단위 수 그대로다.
   const prevKinds = readKindTallies(prev.kinds);
   const startsLate = Object.keys(prevKinds).length === 0 && llmCallsOf(prev) > 0;
   const kinds = startsLate ? {} : mergeKindTallies(prevKinds, u.kinds);

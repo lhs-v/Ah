@@ -65,7 +65,7 @@
  * aliasesPending(이 회차 씨앗 적용들이 새로 들인 승격 대기 표기의 합) · v1Read(그중 v1 쪽에서 읽은 것) · v1Fetched(받아 둔 v1 쪽) ·
  * v1Failed(v1 실패 — 시도로 셈) · v1GaveUp(그래서 최신판을 논문 당시로 둔 논문) · v1Deferred(v1 받기 일시 장애 — 시도로 안 셈) ·
  * laterReused(다시 쓴 최신판 읽기 — 호출 없음) · laterObs(새로 적은 이후 소속 관찰 — paper_version) · nowAtObs(새로 적은 now_at 관찰) ·
- * llmClaude·llmCodex·llmFallbacks(trackLlm). unitCount = 호출한 논문 수(답이 왔거나 호출이 실패한 호출이 하나라도 있는 논문 — 한도로 막힌
+ * llmClaude·llmCodex·llmAgy·llmFallbacks(trackLlm). unitCount = 호출한 논문 수(답이 왔거나 호출이 실패한 호출이 하나라도 있는 논문 — 한도로 막힌
  * 호출은 뺀다. stale도 답이 왔으므로 든다 · 호출 없이 v1 실패만 센 논문은 빠진다). runRound는 던지지 않는다.
  * kinds(종류별 기록 — 호출 종류 설계 §6)는 회차 하나가 한 단위다: 호출 수 · 답한 모델 · 큰 모델로 다시 · 폴백은 호출마다 세지만 units는 회차마다 1이고,
  * 회차가 failed로 끝났을 때만 unitsFailed가 선다(논문 하나의 못 읽은 답 · 호출 실패는 counters가 센다).
