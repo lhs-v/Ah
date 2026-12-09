@@ -365,7 +365,7 @@ describe("isPaused · routeProvider — 정지와 폴백 경로", () => {
 // 폴백이 켜져 있으면 공급자가 둘이라 종류가 막히면 잡도 막히므로 이 갈래는 폴백이 꺼진 설치에서만 갈린다(운영 모양은 그대로).
 describe("호출 종류 단위 정지 — 종류 하나라도 쓸 공급자가 없으면 그 잡도 선다", () => {
   const codexOut = (until: Date): ProviderPause => ({ claude: null, codex: until, agy: null });
-  const llm = (fallback: boolean) => ({ ...LLM_POLICY, provider: "claude" as const, fallback });
+  const llm = (fallback: boolean) => ({ ...LLM_POLICY, provider: "claude" as const, fallbackProvider: fallback ? ("codex" as const) : null });
   // 정리 노트 잡이 이어 붙이는 연결 제안(집 잡 = 연결 제안 잡)이 codex로 가는 설치 — 정리 노트 잡 자체의 공급자는 claude다.
   const splitByJob = (fallback: boolean) =>
     resolveCallPolicies(llm(fallback), { suggest: jobRow("suggest", { provider: "codex", model: "gpt-6.2-sol", effort: "low" }) });

@@ -6,7 +6,7 @@ import { createQaCall, type QaCall, type QaReply } from "@/qa/llm";
 // G-2d 기능 3 — 드래그→인라인 해설(SciSpace식). askAboutPaper와의 차이:
 //  · 질문 입력이 없다(원클릭) — "이 구절을 해설하라"가 고정 과업.
 //  · 문맥이 논문 전체(buildPaperContext)가 아니라 선택 스팬 ±주변(클라가 textmap flat에서
-//    ±600자 슬라이스해 보냄). 공급자는 전역 정책의 claude/codex(2026-09-24 LLM 스택 통합 — 구 Ollama qwen 기본 폐지).
+//    ±600자 슬라이스해 보냄). 공급자는 전역 정책의 주 · 폴백 공급자(2026-09-24 LLM 스택 통합 — 구 Ollama qwen 기본 폐지).
 // 이음매 주석(스펙): "서재 내 유사 논문"(같은 스팬 임베딩 검색)은 이번 범위 제외 — 붙인다면
 // 이 모듈에서 embeddings(jsonb) 코사인 검색을 병렬 수행해 결과에 relatedPaperIds를 동봉한다.
 

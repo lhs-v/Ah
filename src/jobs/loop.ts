@@ -44,7 +44,7 @@ export const ONCE_STEP_CAP = 500;
 const UNKNOWN_UNIT = "-";
 
 /**
- * 공급자 라우팅(판정 R11·R6) — Task 3 routeProvider가 반대편을 답하면(주 공급자 정지 ∧ 폴백 ∧ 반대편 생존)
+ * 공급자 라우팅(판정 R11·R6) — Task 3 routeProvider가 폴백 공급자를 답하면(주 공급자 정지 ∧ 폴백 ∧ 폴백 공급자 생존)
  * 주 칸을 그 공급자의 **전역** 칸(모델·effort)으로 바꾸고 폴백을 끈다. 잡 덮어쓰기는 원래 공급자에 대한
  * 선택이고, 정지 중인 원래 공급자로 되폴백해 매 단위 한 번씩 두드릴 이유가 없다. null(둘 다 정지)이면 그대로.
  * 폴백 칸(fallbackProvider·fallbackModel·fallbackEffort)은 펼친 그대로 두고 fallback만 끈다 — 호출 조립
@@ -80,7 +80,7 @@ function unusableOn(u: EffectiveCallPolicy["unusableRecommendation"], ...slots: 
  * 호출 종류 하나의 정책에 공급자 정지를 건다(호출 종류 설계 §5 "멈춤 경로") — 위 routedPolicy의 종류판이다. 누가 답하나는 같은 판정 한 벌이 정한다
  * (scheduler routeKindProvider(= routeProvider에 그 종류의 주·폴백 공급자) · isPaused) — `paused`는 그 판정이 읽는 값 그대로다(policy.ts providerPauses(llm)), now를 안 주면 지금.
  * routedPolicy와 다른 점 하나: 주 공급자가 정지면 **그 종류가 가진 폴백 칸**이 주가 된다(폴백 묶음은 사람이 골랐거나 추천표가 그 공급자 칸으로 정한 값이라,
- * 잡 단위처럼 반대편의 전역 칸으로 바꾸지 않는다).
+ * 잡 단위처럼 폴백 공급자의 전역 칸으로 바꾸지 않는다).
  *  · 주 정지 · 폴백 공급자 생존 → 폴백 칸이 주, 폴백 없음, 큰 모델로 다시 없음(다시 물을 칸은 정지한 원래 공급자의 전역 칸이었다).
  *  · 주 생존 · 폴백 공급자 정지 → 폴백만 닫는다(routedPolicy 최종 리뷰 M1과 같은 이유 — 정지는 "그 공급자를 부르지 않는다"라 폴백 경로에도 걸린다).
  *  · 둘 다 정지(또는 주 정지 · 폴백 없음) → null = 쓸 공급자가 없다 — 잡 판정이 "정지"로 막는 갈래와 같다.

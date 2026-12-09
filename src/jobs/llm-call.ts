@@ -9,7 +9,7 @@
  * 칸은 공급자별(ProviderSlot)로 조립한다: 주 칸 = 정책의 주 칸, 폴백 칸 = 정책이 푼 보조 공급자 칸.
  *
  * 폴백 칸의 원천은 유효 정책의 fallbackProvider·fallbackModel·fallbackEffort다 — 정책 해석이 이미 풀어 싣는다: 잡 정책(policy.ts
- * resolveJobPolicy)은 "폴백이면 반대편 공급자, 그 공급자의 전역 모델·effort"를(T2 수정 라운드), 종류 정책(resolveCallPolicy — toLlmCallPolicy가
+ * resolveJobPolicy)은 "폴백이면 전역 폴백 공급자(주와 같으면 전역 주), 그 공급자의 전역 모델·effort"를(T2 수정 라운드 · 0084), 종류 정책(resolveCallPolicy — toLlmCallPolicy가
  * 이 형상으로 옮긴다)은 종류가 가진 폴백 묶음(종류 칸 → 집 잡 칸 → 추천표 → 전역 칸)을 싣는다.
  * 여기서 정책을 다시 읽어 같은 규칙을 한 번 더 두면 두 벌이 된다 — 라우팅(scheduler.routeProvider)도
  * 같은 fallbackProvider를 원천으로 읽는다.

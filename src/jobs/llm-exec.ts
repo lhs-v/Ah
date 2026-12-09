@@ -15,44 +15,61 @@ import { resolveAgyExecutable, resolveCodexExecutable, codexExecutableStale, cod
 import { CLAUDE_JOB_SETTINGS } from "@/notes/claude-args";
 import { parseAgyEnvelope, parseClaudeUsage, parseCodexEvents, type ExecResult } from "@/jobs/call-usage";
 import type { LlmRunEnv } from "@/jobs/llm-call";
+import type { LlmProvider } from "@/jobs/llm-vocab";
 
-let codexExecutableMemo: string | null | undefined;
+/** "없음"을 기억하는 시간 — 지나면 다시 찾는다. 찾은 경로는 프로세스 동안 기억한다(사라졌으면 stale로 다시). 설치 확인(installedProviders)이 추천표 건너뛰기를
+ *  정하므로, 설치 · 갱신 중 잠깐 못 찾은 "없음"을 프로세스 끝까지 끌고 가면 그 프로세스(웹 또는 데몬)만 추천을 건너뛰어 둘이 갈린다(2026-12-09 독립 검토). */
+export const MISSING_RECHECK_MS = 5 * 60_000;
+
+/** 실행 파일 탐색 결과 기억 한 벌(claude · codex · agy 공통). `stale`은 기억한 경로가 더는 쓸 수 없는지(codex — 데스크톱 앱 갱신이 경로를 갈아 치운다). */
+export function rememberExecutable(find: () => string | null, stale: (p: string) => boolean = () => false) {
+  let memo: { path: string | null; at: number } | undefined;
+  return {
+    get(now: number = Date.now()): string | null {
+      if (memo?.path != null && stale(memo.path)) memo = undefined;
+      if (memo != null && memo.path == null && now - memo.at >= MISSING_RECHECK_MS) memo = undefined;
+      if (memo == null) memo = { path: find(), at: now };
+      return memo.path;
+    },
+    forget(): void { memo = undefined; },
+  };
+}
+
+/** PATH에서 한 이름을 찾는다(`which` · Windows `where`) — 못 찾으면 null. `where`는 여러 줄을 낸다: 실행 가능한 확장자 줄을 우선한다
+ *  (npm 전역 설치는 확장자 없는 sh 스크립트와 `.cmd`를 나란히 놓고 sh 쪽이 먼저 나오는데, 그걸 집으면 cmd.exe가 실행하지 못한다 — 리눅스 `which`는 한 줄뿐이라 영향 없음). */
+function whichOnPath(n: string): string | null {
+  try {
+    // stdio: 미설치 환경에서 `where`가 stderr로 내는 "INFO: …찾을 수 없습니다"가 로그에 섞이지 않게 버린다.
+    const lines = execFileSync(process.platform === "win32" ? "where" : "which", [n],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+      .split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "");
+    return lines.find((l) => /\.(exe|cmd|bat)$/i.test(l)) ?? lines[0] ?? null;
+  } catch { return null; }
+}
+
+/** codex 실행 파일(호출마다 `where`를 띄우면 회당 수십 회 프로세스 낭비 — rememberExecutable이 기억한다).
+ *  탐색 규칙(PATH → Codex 데스크톱 번들 최신)은 llm-provider.ts에 있고 여기는 OS 접근만 주입한다.
+ *  기억한 경로가 사라졌으면(데스크톱 앱 갱신이 bin\<해시>\를 갈아 치움 — 2026-11-01 사고) 다시 찾는다(existsSync 한 번은 싸다). */
+const codexExecutable = rememberExecutable(() => resolveCodexExecutable({
+  which: whichOnPath,
+  localAppData: process.env.LOCALAPPDATA,
+  glob: (dir) => {
+    try {
+      return fs.readdirSync(dir)
+        .map((d) => path.join(dir, d, "codex.exe"))
+        .filter((p) => fs.existsSync(p))
+        .map((p) => ({ path: p, mtimeMs: fs.statSync(p).mtimeMs }));
+    } catch { return []; }
+  },
+}), (p) => codexExecutableStale(p, fs.existsSync));
 
 /** 기억한 codex 경로를 버린다 — 다음 codexExecutableOnce가 다시 찾는다(실행 실패가 "경로 없음" 꼴일 때 execCommand가 부른다). */
 export function forgetCodexExecutable(): void {
-  codexExecutableMemo = undefined;
+  codexExecutable.forget();
 }
 
-/** codex 실행 파일은 프로세스당 한 번만 찾는다(호출마다 `where`를 띄우면 회당 수십 회 프로세스 낭비).
- *  탐색 규칙(PATH → Codex 데스크톱 번들 최신)은 llm-provider.ts에 있고 여기는 OS 접근만 주입한다.
- *  단 기억한 경로가 사라졌으면(데스크톱 앱 갱신이 bin\<해시>\를 갈아 치움 — 2026-11-01 사고) 다시 찾는다(existsSync 한 번은 싸다). */
 export function codexExecutableOnce(): string | null {
-  if (codexExecutableStale(codexExecutableMemo, fs.existsSync)) codexExecutableMemo = undefined;
-  if (codexExecutableMemo !== undefined) return codexExecutableMemo;
-  codexExecutableMemo = resolveCodexExecutable({
-    which: (n) => {
-      try {
-        // stdio: 미설치 환경에서 `where`가 stderr로 내는 "INFO: …찾을 수 없습니다"가 로그에 섞이지 않게 버린다.
-        const lines = execFileSync(process.platform === "win32" ? "where" : "which", [n],
-          { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
-          .split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "");
-        // `where`는 **여러 줄**을 낸다. npm 전역 설치는 확장자 없는 sh 스크립트(`codex`)와 `codex.cmd`를
-        // 나란히 놓고 sh 쪽이 먼저 나오는데, 그걸 집으면 cmd.exe가 실행하지 못한다 — 실행 가능한
-        // 확장자를 가진 줄을 우선한다(리눅스 `which`는 한 줄뿐이라 영향 없음).
-        return lines.find((l) => /\.(exe|cmd|bat)$/i.test(l)) ?? lines[0] ?? null;
-      } catch { return null; }
-    },
-    localAppData: process.env.LOCALAPPDATA,
-    glob: (dir) => {
-      try {
-        return fs.readdirSync(dir)
-          .map((d) => path.join(dir, d, "codex.exe"))
-          .filter((p) => fs.existsSync(p))
-          .map((p) => ({ path: p, mtimeMs: fs.statSync(p).mtimeMs }));
-      } catch { return []; }
-    },
-  });
-  return codexExecutableMemo;
+  return codexExecutable.get();
 }
 
 /** win32 셸 경유 전용 인용 — 공백이 든 토큰만 감싼다(이미 `"`로 시작하면 그대로 둔다). 빈 토큰은 `""`로 남긴다.
@@ -176,20 +193,23 @@ function execAgy(
   }
 }
 
-let agyExecutableMemo: string | null | undefined;
-/** agy 실행 파일은 프로세스당 한 번만 찾는다(탐색 규칙은 llm-provider resolveAgyExecutable — PATH → ~/.local/bin/agy). 없으면 null — agy 칸은 폴백만 부른다. */
+/** agy 실행 파일(탐색 규칙은 llm-provider resolveAgyExecutable — PATH → ~/.local/bin/agy). 없으면 null — agy 칸은 폴백만 부른다. Windows는 찾지 않는다. */
+const agyExecutable = rememberExecutable(() => resolveAgyExecutable({
+  which: (n) => (process.platform === "win32" ? null : whichOnPath(n)),
+  home: os.homedir(),
+  exists: (p) => fs.existsSync(p),
+}));
 export function agyExecutableOnce(): string | null {
-  if (agyExecutableMemo !== undefined) return agyExecutableMemo;
-  agyExecutableMemo = resolveAgyExecutable({
-    which: (n) => {
-      if (process.platform === "win32") return null;
-      try { return execFileSync("which", [n], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null; }
-      catch { return null; }
-    },
-    home: os.homedir(),
-    exists: (p) => fs.existsSync(p),
-  });
-  return agyExecutableMemo;
+  return agyExecutable.get();
+}
+
+/** claude 실행 파일이 이 기기에 있나(설치 확인용 — 호출은 PATH의 `claude`를 그대로 띄운다: llm-provider). */
+const claudeExecutable = rememberExecutable(() => whichOnPath(process.platform === "win32" ? "claude.cmd" : "claude"));
+
+/** 이 기기에 실행 파일이 있는 공급자(공급자 셋 공통 — 추천표가 고른 공급자가 없으면 그 추천을 건너뛴다: policy.ts installedRecommendations). */
+export function installedProviders(): ReadonlySet<LlmProvider> {
+  const found: [LlmProvider, string | null][] = [["claude", claudeExecutable.get()], ["codex", codexExecutable.get()], ["agy", agyExecutable.get()]];
+  return new Set(found.filter(([, exe]) => exe != null).map(([p]) => p));
 }
 
 /**

@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, it, expect } from "vitest";
-import { buildShellCommandLine, execCommand, execPlan, llmWorkspace, parseCodexFeatureNames } from "@/jobs/llm-exec";
+import { MISSING_RECHECK_MS, buildShellCommandLine, execCommand, execPlan, llmWorkspace, parseCodexFeatureNames, rememberExecutable } from "@/jobs/llm-exec";
 import { CLAUDE_JOB_SETTINGS } from "@/notes/claude-args";
 import { LimitError } from "@/notes/llm-limit";
 import type { ProviderCommand } from "@/notes/llm-provider";
@@ -280,5 +280,35 @@ describe.skipIf(process.platform === "win32")("execCommand(agy) — 봉투 · �
     const noId = agyCmd({ stdout: envelope({ conversation_id: "" }) });
     expect(execCommand(noId.cmd).text).toBe("답");
     expect(noId.cleaned()).toEqual([]);
+  });
+});
+
+// 2026-12-09 독립 검토 — 설치 확인(installedProviders)이 추천표 건너뛰기를 정하게 된 뒤로, 프로세스가 처음 본 "없음"을 끝까지 기억하면
+// 설치 · 갱신 중 잠깐 못 찾은 CLI 하나 때문에 그 프로세스(웹 또는 데몬)만 추천을 건너뛰어 둘이 갈린다.
+describe("rememberExecutable — 실행 파일 탐색 기억", () => {
+  it("찾은 경로는 기억하고, '없음'은 MISSING_RECHECK_MS 동안만 기억한다", () => {
+    let found: string | null = null;
+    let calls = 0;
+    const exe = rememberExecutable(() => { calls++; return found; });
+    expect(exe.get(0)).toBeNull();
+    found = "/opt/homebrew/bin/codex";
+    expect(exe.get(MISSING_RECHECK_MS - 1)).toBeNull();
+    expect(calls).toBe(1);
+    expect(exe.get(MISSING_RECHECK_MS)).toBe("/opt/homebrew/bin/codex");
+    found = null;
+    expect(exe.get(MISSING_RECHECK_MS * 10)).toBe("/opt/homebrew/bin/codex"); // 찾은 경로는 시간이 지나도 다시 찾지 않는다
+    expect(calls).toBe(2);
+  });
+  it("기억한 경로가 사라졌으면(stale) 다시 찾고 · forget 뒤에는 다음 get이 다시 찾는다", () => {
+    let found: string | null = "/a/codex";
+    let gone = false;
+    const exe = rememberExecutable(() => found, (p) => gone && p === "/a/codex");
+    expect(exe.get(0)).toBe("/a/codex");
+    gone = true;
+    found = "/b/codex";
+    expect(exe.get(1)).toBe("/b/codex");
+    found = "/c/codex";
+    exe.forget();
+    expect(exe.get(2)).toBe("/c/codex");
   });
 });

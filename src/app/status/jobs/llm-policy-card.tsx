@@ -5,8 +5,8 @@
  *
  * 왜 이 모양인가: 구 노트 정책 카드는 claude 모델·codex 모델·공용 effort를 한 줄에 다 펼쳐, codex를
  * 골라도 claude 모델 칸이 남았고 claude 어휘의 effort가 codex에 그대로 갔다(§1 실측). 새 표는 공급자별
- * 칸이 따로라(claude_model/effort · codex_model/effort) **고른 공급자의 두 칸만** 펼친다. 폴백을 켜면
- * 보조 공급자 칸도 따라 펼친다 — 두 칸의 쓰임은 같다: 호출 종류마다 저장소 추천값을 먼저 따르므로(src/jobs/policy.ts — 호출 종류 설계 §5)
+ * 칸이 따로라(claude_model/effort · codex_model/effort · agy_model/effort) **고른 공급자의 두 칸만** 펼친다. 폴백 공급자를 고르면
+ * 그 공급자 칸도 따라 펼친다 — 두 칸의 쓰임은 같다: 호출 종류마다 저장소 추천값을 먼저 따르므로(src/jobs/policy.ts — 호출 종류 설계 §5)
  * 이 칸은 추천값이 없는 종류가 쓰는 값이고, "큰 모델로 다시"가 그 공급자의 큰 모델로 물을 때의 값이며, 잡의 "다르게"에서 한 칸만 채운 묶음의 빈 칸도 이 칸을 쓴다. 폴백 호출만의 값이 아니다
  * (실제 답한 공급자·모델은 이력에 남는다 — §3 끝). legend가 그 쓰임을 말한다(SLOT_USE).
  *
@@ -16,15 +16,17 @@
  * 폼·fetch·오류 표시는 구 노트 정책 카드 관례 그대로(저장 중 비활성 · "저장 실패: {error}" · 성공 시
  * router.refresh()). 선택지는 @/jobs/llm-vocab PROVIDER_VOCAB(검증기와 한 벌, import 0 순수 모듈 — 클라 번들에
  * drizzle이 실리지 않는다), 시각·총량 칸 경계는 @/jobs/policy-bounds POLICY_BOUNDS(수정 라운드 1).
- * 빈 칸의 이름은 `모델 기본값(<실제 값>)`이다 — 칸을 비우면 CLI가 정하는 기본값이 돈다(codex는 모델 목록의 기본 모델·effort, claude는 개인 설정). 값은 서버가 읽어 props로 내린다.
+ * 빈 칸의 이름은 `모델 기본값(<실제 값>)`이다 — 칸을 비우면 CLI가 정하는 기본값이 돈다(codex는 모델 목록의 기본 모델·effort, claude는 개인 설정, agy는 호출 조립이 채우는 가장 큰 모델). 값은 서버가 읽어 props로 내린다.
+ * 공급자 셋은 같은 줄이다(0084 — 사용자 2026-12-09 "시스템적으로는 동일 선상에"): 주 공급자 · 폴백 공급자 고르기가 셋 다 보이고, 폴백은 "끔"과 주가 아닌 공급자에서 고른다.
+ * 주를 지금 폴백과 같은 공급자로 바꾸면 폴백이 옛 주로 자리를 바꾼다(labels withGlobalProvider) — 주와 폴백은 늘 다르다.
  * ProviderFields를 export하는 이유는 잡·종류의 폴백 묶음 편집이 같은 부품을 쓰고(job-row.tsx FallbackFields) 테스트가 props만으로 그리기 때문이다(PausedNotice와 같은 props-only 하위 컴포넌트 관례).
  */
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { PROVIDER_VOCAB, otherProvider, type GlobalProvider } from "@/jobs/llm-vocab";
+import { PROVIDER_VOCAB } from "@/jobs/llm-vocab";
 import { POLICY_BOUNDS } from "@/jobs/policy-bounds";
 import {
-  GLOBAL_PROVIDER_CHOICES, llmPatchOf, providerField, withProviderField,
+  PROVIDERS, llmPatchOf, providerField, withGlobalProvider, withProviderField,
   type LlmPolicyForm, type Provider,
 } from "./labels";
 import { apiCall, serverError } from "@/app/api-call";
@@ -89,7 +91,7 @@ export function ProviderFields(props: {
 export default function LlmPolicyCard(props: {
   initial: LlmPolicyForm;
   /** 칸을 비우면 도는 실제 기본값 한 줄(JobsStateView.defaults — 예: codex "gpt-6.2-astra · low"). 모르면 서버가 "알 수 없음"을 내린다. */
-  defaults: Record<GlobalProvider, string>;
+  defaults: Record<Provider, string>;
 }) {
   const router = useRouter();
   const [form, setForm] = useState<LlmPolicyForm>(props.initial);
@@ -101,7 +103,7 @@ export default function LlmPolicyCard(props: {
     setSaving(true);
     setMsg(null);
     try {
-      // 본문은 llmPatchOf 한 곳이 9칸을 이름으로 나열한다 — 여기서 form을 통째로 직렬화하지 않는다.
+      // 본문은 llmPatchOf 한 곳이 11칸을 이름으로 나열한다 — 여기서 form을 통째로 직렬화하지 않는다.
       const r = await apiCall("/api/jobs/policy", "POST", llmPatchOf(form));
       if (!r.ok && r.status === 0) {
         setMsg(`오류: ${r.error}`);
@@ -116,7 +118,7 @@ export default function LlmPolicyCard(props: {
     }
   }
 
-  const fields = (p: GlobalProvider, role: "primary" | "fallback") => (
+  const fields = (p: Provider, role: "primary" | "fallback") => (
     <ProviderFields
       provider={p}
       role={role}
@@ -138,26 +140,29 @@ export default function LlmPolicyCard(props: {
           <select
             name="provider"
             value={form.provider}
-            onChange={(e) => setForm({ ...form, provider: e.target.value as GlobalProvider })}
+            onChange={(e) => setForm(withGlobalProvider(form, e.target.value as Provider))}
             style={inputStyle}
           >
-            {GLOBAL_PROVIDER_CHOICES.map((p) => <option key={p} value={p}>{p}</option>)}
+            {PROVIDERS.map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
         </label>
-        <label style={{ ...labelStyle, flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <input
-            type="checkbox"
-            name="fallback"
-            checked={form.fallback}
-            onChange={(e) => setForm({ ...form, fallback: e.target.checked })}
-          />
-          폴백 — 주 공급자가 실패·한도면 보조 공급자로 1회 재시도
+        <label style={labelStyle}>
+          폴백 — 주 공급자가 실패·한도면 1회 다시
+          <select
+            name="fallback-provider"
+            value={form.fallbackProvider ?? ""}
+            onChange={(e) => setForm({ ...form, fallbackProvider: e.target.value === "" ? null : (e.target.value as Provider) })}
+            style={inputStyle}
+          >
+            <option value="">끔</option>
+            {PROVIDERS.filter((p) => p !== form.provider).map((p) => <option key={p} value={p}>{p}</option>)}
+          </select>
         </label>
       </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
         {fields(form.provider, "primary")}
-        {form.fallback && fields(otherProvider(form.provider), "fallback")}
+        {form.fallbackProvider != null && form.fallbackProvider !== form.provider && fields(form.fallbackProvider, "fallback")}
       </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end" }}>

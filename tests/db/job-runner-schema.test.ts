@@ -20,12 +20,12 @@ import {
   llmPolicy, jobPolicy, jobRuns, LLM_PROVIDERS,
 } from "@/db/schema";
 import { JOB_IDS, JOB_STATUSES, JOB_RUN_NAMES } from "@/jobs/ids";
-import { GLOBAL_PROVIDERS } from "@/jobs/llm-vocab";
 
-/** 0051 시점의 llm_policy 열 — 뒤 마이그레이션이 더한 열(0083 paused_agy_until)은 0051까지만 적용한 DB에 없다. */
+/** 0051 시점의 llm_policy 열 — 뒤 마이그레이션이 더한 열(0083 paused_agy_until · 0084 fallback_provider · agy_model · agy_effort)은 0051까지만 적용한 DB에 없고,
+ *  0085가 지운 옛 폴백 스위치(fallback)는 지금 스키마에 없어 SQL 칸으로 읽는다. */
 const LLM_POLICY_AT_0051 = (() => {
-  const { pausedAgyUntil: _later, ...cols } = getTableColumns(llmPolicy);
-  return cols;
+  const { pausedAgyUntil: _a, fallbackProvider: _b, agyModel: _c, agyEffort: _d, ...cols } = getTableColumns(llmPolicy);
+  return { ...cols, fallback: sql<boolean>`"fallback"` };
 })();
 
 describe("잡 러너 어휘(0051 — 전부 text enum, DDL 불변)", () => {
@@ -34,21 +34,22 @@ describe("잡 러너 어휘(0051 — 전부 text enum, DDL 불변)", () => {
     expect([...jobRuns.status.enumValues]).toEqual([...JOB_STATUSES]);
   });
 
-  it("job_policy.job_id = JOB_IDS(과거 이름은 정책을 못 가진다) · provider 칸은 공급자 어휘(전역 칸은 claude · codex뿐 — 호출 종류 설계 §13.2)", () => {
+  it("job_policy.job_id = JOB_IDS(과거 이름은 정책을 못 가진다) · provider 칸은 공급자 어휘(전역 칸도 같다 — 0084 공급자 셋은 같은 줄)", () => {
     expect([...jobPolicy.jobId.enumValues]).toEqual([...JOB_IDS]);
-    expect([...llmPolicy.provider.enumValues]).toEqual([...GLOBAL_PROVIDERS]);
+    expect([...llmPolicy.provider.enumValues]).toEqual([...LLM_PROVIDERS]);
+    expect([...llmPolicy.fallbackProvider.enumValues]).toEqual([...LLM_PROVIDERS]);
     expect([...jobPolicy.provider.enumValues]).toEqual([...LLM_PROVIDERS]);
   });
 });
 
 describe("llm_policy(0051)", () => {
-  it("빈 insert = 기본 행 — claude·폴백 켜짐·모델/effort 전부 CLI 기본(null)·창 0·0·상한 없음·정지 아님", async () => {
+  it("빈 insert = 기본 행 — claude·폴백 codex(0084 — 옛 '폴백 켜짐')·모델/effort 전부 CLI 기본(null)·창 0·0·상한 없음·정지 아님", async () => {
     const db = await createTestDb();
     expect(await db.select().from(llmPolicy)).toEqual([]); // 빈 DB에는 행이 없다(로더가 만든다 — T2)
     const [row] = await db.insert(llmPolicy).values({}).returning();
     expect(row).toMatchObject({
-      id: "default", provider: "claude", fallback: true,
-      claudeModel: null, claudeEffort: null, codexModel: null, codexEffort: null,
+      id: "default", provider: "claude", fallbackProvider: "codex",
+      claudeModel: null, claudeEffort: null, codexModel: null, codexEffort: null, agyModel: null, agyEffort: null,
       windowStartHour: 0, windowEndHour: 0, dailyCap: null,
       pausedClaudeUntil: null, pausedCodexUntil: null,
     });

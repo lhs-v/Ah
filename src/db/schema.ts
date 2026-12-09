@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { pgTable, text, timestamp, date, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision, real, unique, index, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 // 잡 id·상태 어휘 정본(실행 구조 리뉴얼 §2·§5). 상대 경로인 이유: drizzle-kit이 이 파일을 번들할 때 `@/` 별칭을 풀지 못한다.
 import { JOB_IDS, JOB_RUN_NAMES, JOB_STATUSES } from "../jobs/ids";
-import { CODEX_MODELS, GLOBAL_PROVIDERS, LLM_PROVIDERS } from "../jobs/llm-vocab";
+import { CODEX_MODELS, LLM_PROVIDERS } from "../jobs/llm-vocab";
 // 호출 종류 id 정본(호출 종류 설계 §3). 상대 경로인 이유는 위 ../jobs/ids와 같다(drizzle-kit이 `@/`를 못 푼다).
 import { CALL_KIND_IDS } from "../jobs/call-kind-ids";
 // 앵커 종류 어휘 정본(앵커 묶음 §2). 상대 경로인 이유는 위 ../jobs/ids와 같다(drizzle-kit이 `@/`를 못 푼다).
@@ -1407,8 +1407,12 @@ export const NOTE_RUNNER_FAIL_COOLDOWN_MAX_MS = 24 * 60 * 60_000;
 /** 공급자 정책(한 행 'default'). 읽기·쓰기·검증은 src/jobs/policy.ts(T2) 한 곳 — 행이 없으면 로더가 기본 행을 만든다. */
 export const llmPolicy = pgTable("llm_policy", {
   id: text("id").primaryKey().default("default"),
-  provider: text("provider", { enum: GLOBAL_PROVIDERS }).notNull().default("claude"), // 주 공급자 — claude|codex뿐(agy는 종류 · 잡 칸에서만 — 호출 종류 설계 §13.2)
-  fallback: boolean("fallback").notNull().default(true), // 주 호출이 죽거나 한도면 보조 공급자로 1회
+  // 공급자 셋은 같은 줄이다(0084 — 사용자 2026-12-09 "시스템적으로는 동일 선상에"): 주 · 폴백 모두 claude|codex|agy 어느 것이든 고른다.
+  provider: text("provider", { enum: LLM_PROVIDERS }).notNull().default("claude"), // 주 공급자
+  // 폴백 공급자 — 주 호출이 죽거나 한도면 한 번 더 부를 공급자. **null = 폴백 끔**(어느 종류에도 폴백이 없다). 주와 같은 값은 저장 검증이 거부한다.
+  // 종류마다의 폴백 공급자는 종류 칸 → 집 잡 칸 → 추천표 → 이 칸 → 주 칸 가운데 처음으로 그 종류의 주와 다른 것(policy.ts fallbackProviderOf).
+  // 0084 전에는 켬/끔(fallback)이었고 켜면 늘 주의 반대편(claude ↔ codex)이었다 — 0084가 그 값을 그대로 옮겼다.
+  fallbackProvider: text("fallback_provider", { enum: LLM_PROVIDERS }).default("codex"),
   // 공급자별 모델·effort 칸을 **따로** 둔다 — 구 표는 effort 한 칸을 두 공급자가 공유해 claude 어휘가 codex
   // 호출로 그대로 샜다(스펙 §1). null = 그 CLI 기본. 허용 어휘는 src/jobs/llm-vocab.ts 한 벌(llm-provider.ts는 재수출)
   // — DB는 text만 안다.
@@ -1416,6 +1420,8 @@ export const llmPolicy = pgTable("llm_policy", {
   claudeEffort: text("claude_effort"), // null | low | medium | high | xhigh | max
   codexModel: text("codex_model"),     // null = CODEX_DEFAULT_MODEL
   codexEffort: text("codex_effort"),   // null | codex 허용 어휘(T2가 llm-provider.ts에 확정)
+  agyModel: text("agy_model"),         // null = AGY_DEFAULT_MODEL(0084 — claude · codex 칸과 같은 칸)
+  agyEffort: text("agy_effort"),       // null = AGY_DEFAULT_EFFORT · agy 허용 어휘(low|medium|high|xhigh)
   // 조용한 시간 창(로컬 시, start 포함·end 제외). **start == end = 하루 종일**(새 기본 0·0 — 구 표 기본
   // 0·8은 "밤에만"이었다). start > end면 자정을 넘긴다. usesWindow 잡(배치·주기)만 지킨다.
   windowStartHour: integer("window_start_hour").notNull().default(0),
@@ -1429,7 +1435,11 @@ export const llmPolicy = pgTable("llm_policy", {
   // agy(Gemini 한도 — 호출 종류 설계 §13.4): 한도면 Gemini 묶음의 다시 차는 시각까지. 그동안 agy 종류는 폴백(codex)이 받는다.
   pausedAgyUntil: timestamp("paused_agy_until"),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
-});
+}, (t) => [
+  // 주와 폴백 공급자는 늘 다르다(0086 — 저장 검증 validateLlmPolicyPatch · llmFallbackProviderError가 먼저 막고, 손으로 고친 SQL도 여기서 막힌다).
+  // 같은 행이 생기면 해석은 반쯤 "폴백 없음"이 되고 전역 카드는 그 값을 고르기에 보이지 못한다(2026-12-09 독립 검토).
+  check("llm_policy_fallback_differs", sql`${t.fallbackProvider} is null or ${t.fallbackProvider} <> ${t.provider}`),
+]);
 
 /** 잡별 정책(pk = 잡 id). 행이 없으면 레지스트리 기본값(src/jobs/registry-meta.ts)으로 읽고 저장 시 upsert한다
  *  — 회차 예산 3종(구 표)은 "회당 편수"라 "시간당"으로 옮기면 뜻이 바뀌어 0051이 백필하지 않는다(스펙 §4).
@@ -1450,8 +1460,8 @@ export const jobPolicy = pgTable("job_policy", {
   effort: text("effort"),
   // 폴백 덮어쓰기(0082 — 설계 §5 "폴백은 공급자를 적는 묶음"): 주 호출이 죽거나 한도면 한 번 더 부를 (공급자·모델·effort). 위 세 칸과 같은 J3 묶음
   // 규칙이다 — model·effort는 fallback_provider가 있어야 하고(없으면 저장을 거부) 그 공급자의 어휘(llm-vocab.ts PROVIDER_VOCAB) 안의 값만 둔다.
-  // 주 공급자와 같은 공급자도 거부한다. null = 덮어쓰지 않음 — 폴백 공급자는 주 공급자의 반대편이고 모델·effort는 그 공급자의 추천표 칸 → 전역 칸 순이다.
-  // 전역 폴백 스위치(llm_policy.fallback)가 꺼져 있으면 쓰이지 않는다. 저장 검증·해석은 src/jobs/policy.ts 한 곳(DB는 text만 안다).
+  // 주 공급자와 같은 공급자도 거부한다. null = 덮어쓰지 않음 — 폴백 공급자는 추천표 폴백 → 전역 폴백 → 전역 주 가운데 주와 다른 첫 공급자(policy.ts fallbackProviderOf)이고
+  // 모델·effort는 그 공급자의 추천표 칸 → 전역 칸 순이다. 전역 폴백(llm_policy.fallback_provider)이 꺼져 있으면(null) 쓰이지 않는다. 저장 검증·해석은 src/jobs/policy.ts 한 곳(DB는 text만 안다).
   fallbackProvider: text("fallback_provider", { enum: LLM_PROVIDERS }),
   fallbackModel: text("fallback_model"),
   fallbackEffort: text("fallback_effort"),
@@ -1475,7 +1485,7 @@ export const llmKindPolicy = pgTable("llm_kind_policy", {
   model: text("model"),
   effort: text("effort"),
   // 폴백 덮어쓰기: 주 호출이 죽거나 한도면 한 번 더 부를 (공급자·모델·effort). 위 세 칸과 같은 묶음 규칙이고 주 공급자와 같은 공급자는 저장을 거부한다.
-  // null = 덮어쓰지 않음(이 종류의 집 잡 폴백 칸 → 주 공급자의 반대편 · 모델·effort는 추천표 → 전역). 전역 폴백 스위치(llm_policy.fallback)가 꺼져 있으면 쓰이지 않는다.
+  // null = 덮어쓰지 않음(이 종류의 집 잡 폴백 칸 → 추천표 폴백 → 전역 폴백 → 전역 주 · 모델·effort는 추천표 → 전역). 전역 폴백(llm_policy.fallback_provider)이 꺼져 있으면(null) 쓰이지 않는다.
   fallbackProvider: text("fallback_provider", { enum: LLM_PROVIDERS }),
   fallbackModel: text("fallback_model"),
   fallbackEffort: text("fallback_effort"),

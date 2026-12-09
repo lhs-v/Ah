@@ -1,9 +1,9 @@
 /**
  * /status/jobs 전역 LLM 정책 카드(스펙 §4 llm_policy · §6-2 · J3) 정적 렌더.
- * 계약: ① 고른 공급자의 모델·effort 칸만 펼친다(다른 쪽은 DOM에 없다) ② 폴백을 켜면 보조 공급자 칸도 따라 선다 —
+ * 계약: ① 고른 공급자의 모델·effort 칸만 펼친다(다른 쪽은 DOM에 없다) ② 폴백 공급자를 고르면 그 공급자 칸도 따라 선다 —
  * 두 칸의 legend가 칸의 쓰임을 같은 말로 한다(호출 종류마다 추천값을 먼저 따르므로 이 칸은 추천값이 없을 때 · "큰 모델로 다시" · 한 칸만 채운 "다르게"의 빈 칸의 값이다 — 최종 검토 2026-12-06 I-1,
  * 더는 "폴백용"이 아니다) ③ 선택지는 @/jobs/llm-vocab PROVIDER_VOCAB 한 벌(수정 라운드 1 — 검증기와 같은 표)
- * ④ 조용한 시간(창)·일일 총량·[저장]이 한 카드에 있다.
+ * ④ 조용한 시간(창)·일일 총량·[저장]이 한 카드에 있다 ⑤ 공급자 셋은 같은 줄 — 주 · 폴백 고르기에 claude · codex · agy가 다 있고(폴백은 "끔"과 주가 아닌 공급자), agy 칸도 같은 칸이다(0084).
  * 폼 상태는 useState(initial)라 정적 렌더가 initial 그대로를 보여 준다(클릭 없이 분기를 본다).
  */
 import { describe, it, expect } from "vitest";
@@ -18,11 +18,11 @@ import { POLICY_BOUNDS } from "@/jobs/policy-bounds";
 const SLOT_USE = "추천값이 없을 때 · 큰 모델로 다시 · 덮어쓰기의 빈 칸";
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 const FORM: LlmPolicyForm = {
-  provider: "claude", fallback: false, claudeModel: "opus", claudeEffort: null, codexModel: null, codexEffort: null,
+  provider: "claude", fallbackProvider: null, claudeModel: "opus", claudeEffort: null, codexModel: null, codexEffort: null, agyModel: null, agyEffort: null,
   windowStartHour: 1, windowEndHour: 7, dailyCap: null,
 };
 /** 칸을 비우면 도는 실제 기본값 한 줄(JobsStateView.defaults — 서버가 CLI 설정에서 읽어 내린다). */
-const DEFAULTS = { codex: "gpt-6.2-astra · low", claude: "opus[1m] · high" };
+const DEFAULTS = { codex: "gpt-6.2-astra · low", claude: "opus[1m] · high", agy: "gemini-4-neon · medium" };
 const render = (over: Partial<LlmPolicyForm> = {}) =>
   renderToStaticMarkup(
     <AppRouterContext.Provider value={routerStub}>
@@ -41,8 +41,8 @@ describe("LlmPolicyCard — 공급자별 칸 접힘", () => {
     expect(html).not.toContain("폴백용");
   });
 
-  it("폴백 켬 → 보조(codex) 칸도 펼친다 — 주와 같은 말의 legend(폴백이 쓸 값이 아니다: 폴백 호출도 종류마다 추천값을 먼저 따른다)", () => {
-    const html = render({ fallback: true });
+  it("폴백 codex → codex 칸도 펼친다 — 주와 같은 말의 legend(폴백이 쓸 값이 아니다: 폴백 호출도 종류마다 추천값을 먼저 따른다)", () => {
+    const html = render({ fallbackProvider: "codex" });
     expect(html).toContain('data-provider="claude" data-role="primary"');
     expect(html).toContain('data-provider="codex" data-role="fallback"');
     expect(html).toContain(`claude — ${SLOT_USE}`);
@@ -51,7 +51,7 @@ describe("LlmPolicyCard — 공급자별 칸 접힘", () => {
   });
 
   it("codex 주 공급자 → codex가 주, 폴백이면 claude 칸도 같은 legend", () => {
-    const html = render({ provider: "codex", fallback: true });
+    const html = render({ provider: "codex", fallbackProvider: "claude" });
     expect(html).toContain('data-provider="codex" data-role="primary"');
     expect(html).toContain('data-provider="claude" data-role="fallback"');
     expect(html).toContain(`codex — ${SLOT_USE}`);
@@ -94,9 +94,34 @@ describe("LlmPolicyCard — 공급자별 칸 접힘", () => {
   });
 });
 
+// 사용자 2026-12-09 "관련해서는 내 취향인거고 모든 사람이 그렇게 쓰진 않을 거 아니야 … 시스템적으로는 동일 선상에 두는 것이 좋지 않은가?"
+describe("공급자 셋은 같은 줄 — 전역 카드에서도 셋 다 고른다", () => {
+  const options = (html: string, name: string) => {
+    const i = html.indexOf(`name="${name}"`);
+    return [...html.slice(i, html.indexOf("</select>", i)).matchAll(/<option value="([^"]*)"/g)].map((m) => m[1]);
+  };
+  it("주 공급자 고르기는 claude · codex · agy", () => {
+    expect(options(render(), "provider")).toEqual(["claude", "codex", "agy"]);
+  });
+  it("폴백 고르기는 '끔'과 주가 아닌 공급자 — 주가 agy면 claude · codex", () => {
+    expect(options(render(), "fallback-provider")).toEqual(["", "codex", "agy"]);
+    expect(options(render({ provider: "agy", fallbackProvider: "codex" }), "fallback-provider")).toEqual(["", "claude", "codex"]);
+    expect(render()).toMatch(/<option value="" selected="">끔<\/option>/);
+  });
+  it("전역 agy · 폴백 claude → agy 칸이 주, claude 칸이 폴백 — agy 칸의 선택지는 agy 어휘 · 빈 칸은 agy 기본값", () => {
+    const html = render({ provider: "agy", fallbackProvider: "claude", agyModel: "gemini-4-hydrogen" });
+    expect(html).toContain('data-provider="agy" data-role="primary"');
+    expect(html).toContain('data-provider="claude" data-role="fallback"');
+    expect(html).toContain('<option value="gemini-4-hydrogen" selected="">gemini-4-hydrogen</option>');
+    for (const e of PROVIDER_VOCAB.agy.efforts) expect(html).toContain(`<option value="${e}">${e}</option>`);
+    expect(html).toContain("모델 기본값(gemini-4-neon · medium)");
+    expect(html).not.toContain('data-provider="codex"');
+  });
+});
+
 describe("빈 칸의 이름 — 비우면 도는 실제 기본값", () => {
   it("공급자마다 자기 기본값이다(codex 칸은 codex 기본값 · 모델과 effort 칸 모두)", () => {
-    const html = render({ provider: "codex", fallback: true });
+    const html = render({ provider: "codex", fallbackProvider: "claude" });
     const slot = (provider: string, field: string) => {
       const i = html.indexOf(`name="${provider}-${field}"`);
       return html.slice(i, html.indexOf("</select>", i));
@@ -110,7 +135,7 @@ describe("빈 칸의 이름 — 비우면 도는 실제 기본값", () => {
   it("모르면 '알 수 없음'을 그대로 보인다", () => {
     const html = renderToStaticMarkup(
       <AppRouterContext.Provider value={routerStub}>
-        <LlmPolicyCard initial={FORM} defaults={{ codex: "알 수 없음", claude: "알 수 없음" }} />
+        <LlmPolicyCard initial={FORM} defaults={{ codex: "알 수 없음", claude: "알 수 없음", agy: "알 수 없음" }} />
       </AppRouterContext.Provider>,
     );
     expect(html).toContain("모델 기본값(알 수 없음)");

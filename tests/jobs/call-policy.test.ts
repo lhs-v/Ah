@@ -27,7 +27,11 @@ const NOW = new Date("2026-12-06T00:00:00Z");
 const LATER = new Date(NOW.getTime() + 3_600_000);
 const SAVED = new Date("2026-12-05T07:03:00Z");
 
-const llmRow = (over: Partial<LlmPolicy> = {}): LlmPolicy => ({ ...LLM_POLICY, ...over });
+/** 전역 행 — 폴백 공급자를 따로 주지 않으면 주 공급자가 아닌 claude · codex 하나(옛 체크박스 "폴백 켬"이 가리키던 값 — 0084가 그대로 옮겼다). 끄려면 fallbackProvider: null. */
+const llmRow = (over: Partial<LlmPolicy> = {}): LlmPolicy => {
+  const provider = over.provider ?? LLM_POLICY.provider;
+  return { ...LLM_POLICY, fallbackProvider: provider === "claude" ? "codex" : "claude", ...over };
+};
 const jobRow = (over: Partial<JobPolicyRow> = {}): JobPolicyRow => ({
   jobId: "note", enabled: true, perHour: null, intervalDays: null, provider: null, model: null, effort: null,
   fallbackProvider: null, fallbackModel: null, fallbackEffort: null, manualRequestedAt: null, updatedAt: SAVED, ...over,
@@ -61,7 +65,7 @@ const pausedAgy: ProviderPause = { claude: null, codex: null, agy: LATER };
 const AGY_KINDS: readonly CallKindId[] = ["venue-place", "venue-year", "institution-promote", "benchmark-verify", "first-page", "citation-verify", "recommend-approach"];
 
 // 운영 — 전역 codex · 폴백 켜짐 · 모델 칸 비움. 0082가 추천표와 같은 잡 덮어쓰기 일곱 행을 비운 뒤라 잡 행도 종류 행도 없다.
-const prod = loadFixturePolicies({ llm: { provider: "codex", fallback: true } });
+const prod = loadFixturePolicies({ llm: { provider: "codex", fallbackProvider: "claude" } });
 
 describe("운영 모양에서 종류마다 풀린다", () => {
   it("종류 열네 개가 모두 풀리고, 집 잡은 선언(CALL_KINDS)과 같다", () => {
@@ -116,22 +120,22 @@ describe("운영 모양에서 종류마다 풀린다", () => {
   });
 
   // 저장소가 공개라 agy가 없는 설치본이 있다(설계 §13.3) — 그 설치본은 일곱 종류를 전처럼 전역 주 공급자로 돌린다(claude만 있는 설치본이 codex로 가서 통째로 실패하지 않게).
-  it("agy가 없는 설치본 — 추천 주 공급자 agy를 쓰지 않는다: 일곱 종류는 전역 주 공급자의 추천 칸 · 폴백은 반대편(전과 같다)", () => {
-    const recs = installedRecommendations(false);
+  it("agy가 없는 설치본 — 추천 주 공급자 agy를 쓰지 않는다: 일곱 종류는 전역 주 공급자의 추천 칸 · 폴백은 전역 폴백(전과 같다)", () => {
+    const recs = installedRecommendations(new Set<LlmProvider>(["claude", "codex"]));
     expect(recs.primary).toEqual({});
     expect(recs.kinds).toBe(RECOMMENDATIONS.kinds);
-    expect(installedRecommendations(true)).toBe(RECOMMENDATIONS);
-    const codexInstall = resolveCallPolicies(llmRow({ provider: "codex", fallback: true }), {}, {}, recs);
+    expect(installedRecommendations(new Set<LlmProvider>(["claude", "codex", "agy"]))).toBe(RECOMMENDATIONS);
+    const codexInstall = resolveCallPolicies(llmRow({ provider: "codex", fallbackProvider: "claude" }), {}, {}, recs);
     expect(codexInstall["venue-place"].primary).toEqual({ provider: "codex", model: "gpt-6.1-terra", effort: "low", source: "recommended" });
     expect(codexInstall["venue-place"].fallback).toMatchObject({ provider: "claude", model: "sonnet", effort: "medium" });
-    const claudeOnly = resolveCallPolicies(llmRow({ provider: "claude", fallback: true }), {}, {}, recs);
+    const claudeOnly = resolveCallPolicies(llmRow({ provider: "claude", fallbackProvider: "codex" }), {}, {}, recs);
     for (const k of AGY_KINDS) expect(claudeOnly[k].primary.provider, k).toBe("claude");
     // 추천표를 넘기지 않으면 저장소 표 그대로(순수 — 시험이 고정 표를 끼우는 자리)
     expect(resolveCallPolicies(llmRow({ provider: "codex" }))["venue-place"].primary.provider).toBe("agy");
   });
 
-  it("agy 종류는 전역 주 공급자를 claude로 바꿔도 agy가 주이고 폴백은 codex다(agy의 기본 폴백 상대)", () => {
-    const r = loadFixturePolicies({ llm: { provider: "claude", fallback: true } });
+  it("agy 종류는 전역 주 공급자를 claude로 바꿔도 agy가 주이고 폴백은 codex다(추천표가 적은 폴백 — 코드 안의 짝 표가 아니다)", () => {
+    const r = loadFixturePolicies({ llm: { provider: "claude", fallbackProvider: "codex" } });
     for (const k of AGY_KINDS) {
       expect(r[k].primary.provider, k).toBe("agy");
       expect(r[k].fallback?.provider, k).toBe("codex");
@@ -165,7 +169,7 @@ describe("운영 모양에서 종류마다 풀린다", () => {
   });
 
   it("새 DB(전역 claude) — claude 추천이 주, codex 추천이 폴백", () => {
-    const r = loadFixturePolicies({ llm: { provider: "claude", fallback: true } })["note"];
+    const r = loadFixturePolicies({ llm: { provider: "claude", fallbackProvider: "codex" } })["note"];
     expect(r.primary).toEqual({ provider: "claude", model: "sonnet", effort: "medium", source: "recommended" });
     expect(r.fallback).toMatchObject({ provider: "codex", model: "gpt-6.2-sol", effort: "low" });
   });
@@ -185,7 +189,7 @@ describe("운영 모양에서 종류마다 풀린다", () => {
   };
 
   it("반영 전 운영과 비교 — 실효 주 모델 · effort · 큰 모델로 다시 여부는 소속 표기 묶기만 다르다(설계 §5 — agy로 옮긴 일곱 종류는 §13)", () => {
-    const llm = llmRow({ provider: "codex", fallback: true });
+    const llm = llmRow({ provider: "codex", fallbackProvider: "claude" });
     for (const k of CALL_KIND_IDS) {
       if (k === "institution-promote") continue; // 아래에서 따로 — 바뀌는 단 하나
       if (AGY_KINDS.includes(k)) continue; // 2026-12-09 agy로 옮겼다(위 "agy 일곱 종류")
@@ -198,7 +202,7 @@ describe("운영 모양에서 종류마다 풀린다", () => {
   });
 
   it("소속 표기 묶기는 astra low → terra low — 전역(astra)과 달라져 큰 모델로 다시가 새로 켜진다", () => {
-    const llm = llmRow({ provider: "codex", fallback: true });
+    const llm = llmRow({ provider: "codex", fallbackProvider: "claude" });
     const before = resolveJobPolicy(JOB_META["verify.institution"], BEFORE_0082["verify.institution"], llm);
     expect(running(before)).toEqual({ model: "gpt-6.2-astra", effort: "low" });
     expect(escalationBefore("verify.institution")).toBeNull();
@@ -207,7 +211,7 @@ describe("운영 모양에서 종류마다 풀린다", () => {
   });
 
   it("폴백은 추천표의 claude 칸으로 간다 — 기관 프로필 쓰기만 지금 그대로(claude 전역 칸 = 개인 설정) · agy 일곱 종류는 codex 칸(§13)", () => {
-    const llm = llmRow({ provider: "codex", fallback: true });
+    const llm = llmRow({ provider: "codex", fallbackProvider: "claude" });
     for (const k of CALL_KIND_IDS) {
       const before = resolveJobPolicy(JOB_META[CALL_KINDS[k].home], BEFORE_0082[CALL_KINDS[k].home], llm);
       const beforeFallback = { provider: before.fallbackProvider, model: before.fallbackModel, effort: before.fallbackEffort };
@@ -297,12 +301,75 @@ describe("층 — 종류 칸 → 집 잡 칸 → 추천표 → 전역 칸", () =
   });
 });
 
+// 사용자 2026-12-09 "관련해서는 내 취향인거고 모든 사람이 그렇게 쓰진 않을 거 아니야 … 시스템적으로는 동일 선상에 두는 것이 좋지 않은가?"
+// — 어느 공급자를 어디에 먼저 두나(취향)는 추천표와 사람이 둔 칸이 정하고, 해석기는 세 공급자를 같은 규칙으로 푼다.
+describe("공급자 셋은 같은 줄 — 전역에서도 고르고, 폴백 짝은 코드가 아니라 칸이 정한다", () => {
+  it("전역 주 공급자를 agy로 둘 수 있다 — 추천 주 공급자가 없는 종류는 agy(전역 agy 칸)로 돌고 폴백은 전역 폴백 공급자", () => {
+    const llm = llmRow({ provider: "agy", fallbackProvider: "claude", agyModel: "gemini-4-hydrogen", agyEffort: "low" });
+    expect(resolveCallPolicy("institution-profile", {}, llm).primary).toEqual({ provider: "agy", model: "gemini-4-hydrogen", effort: "low", source: "global" });
+    expect(resolveCallPolicy("institution-profile", {}, llm).fallback).toEqual({ provider: "claude", model: null, effort: null, source: "default" });
+    const note = resolveCallPolicy("note", {}, llm);
+    expect(note.primary).toEqual({ provider: "agy", model: "gemini-4-hydrogen", effort: "low", source: "global" });
+    expect(note.fallback).toEqual({ provider: "claude", model: "sonnet", effort: "medium", source: "recommended" });
+    // 추천표에 agy 칸이 있는 종류는 그 칸 · 추천 폴백(codex)이 전역 폴백(claude)보다 먼저다
+    const fp = resolveCallPolicy("first-page", {}, llm);
+    expect(fp.primary).toEqual({ provider: "agy", model: "gemini-4-hydrogen", effort: "low", source: "recommended" });
+    expect(fp.fallback).toMatchObject({ provider: "codex", model: "gpt-6.1-terra", effort: "low", source: "recommended" });
+  });
+
+  it("agy 전역 칸은 claude · codex와 같은 칸이다 — 비면 CLI 기본(가장 큰 neon)과 견주고, 두면 그 모델과 견준다(큰 모델로 다시)", () => {
+    expect(resolveCallPolicy("first-page", {}, llmRow({ provider: "agy", fallbackProvider: "codex" })).escalation).toEqual({ model: null, effort: null });
+    expect(resolveCallPolicy("first-page", {}, llmRow({ provider: "agy", agyModel: "gemini-4-neon", agyEffort: "high" })).escalation)
+      .toEqual({ model: "gemini-4-neon", effort: "high" });
+    // 전역 주 공급자가 codex여도 agy 칸은 agy로 도는 종류의 전역 칸이다 — hydrogen으로 낮추면 hydrogen 종류는 다시 물을 큰 모델이 없다
+    expect(resolveCallPolicy("first-page", {}, llmRow({ provider: "codex", agyModel: "gemini-4-hydrogen" })).escalation).toBeNull();
+    // 칸이 비지 않은 agy 칸은 추천이 없는 종류의 칸도 채운다
+    expect(resolveCallPolicy("author-identity", { kind: kindRow({ kindId: "author-identity", provider: "agy" }) }, llmRow({ provider: "codex", agyEffort: "high" })).primary)
+      .toEqual({ provider: "agy", model: null, effort: "high", source: "global" });
+  });
+
+  it("폴백 공급자는 코드의 짝 표가 아니다 — 종류 칸에 agy를 두고 폴백을 비우면 전역 폴백 공급자(claude)", () => {
+    const r = resolveCallPolicy("author-identity", { kind: kindRow({ kindId: "author-identity", provider: "agy" }) }, llmRow({ provider: "codex", fallbackProvider: "claude" }));
+    expect(r.primary.provider).toBe("agy");
+    expect(r.fallback).toEqual({ provider: "claude", model: "opus", effort: "high", source: "recommended" });
+  });
+
+  it("주가 전역 폴백과 같으면 전역 주 공급자가 폴백이다", () => {
+    const r = resolveCallPolicy("note", { kind: kindRow({ provider: "claude" }) }, llmRow({ provider: "codex", fallbackProvider: "claude" }));
+    expect(r.fallback).toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: "low", source: "recommended" });
+    // 전역이 agy · 폴백 codex일 때 종류 칸이 codex면 — 폴백은 전역 주(agy)
+    const agy = resolveCallPolicy("note", { kind: kindRow({ provider: "codex" }) }, llmRow({ provider: "agy", fallbackProvider: "codex" }));
+    expect(agy.fallback).toEqual({ provider: "agy", model: null, effort: null, source: "default" });
+  });
+
+  it("전역 폴백을 끄면(null) 어느 종류에도 폴백이 없다 — 추천 폴백 · 사람이 둔 폴백 묶음이 있어도", () => {
+    const off = llmRow({ provider: "codex", fallbackProvider: null });
+    for (const k of CALL_KIND_IDS) expect(resolveCallPolicy(k, {}, off).fallback, k).toBeNull();
+    expect(resolveCallPolicy("note", { kind: kindRow({ fallbackProvider: "agy" }) }, off).fallback).toBeNull();
+  });
+
+  it("설치 확인은 세 공급자 공통 — 추천표가 고른 공급자가 이 기기에 없으면 그 추천(주 · 폴백)을 건너뛴다", () => {
+    const noCodex = installedRecommendations(new Set<LlmProvider>(["claude", "agy"]));
+    expect(noCodex.primary).toEqual(RECOMMENDATIONS.primary);
+    expect(noCodex.fallback).toEqual({});
+    expect(noCodex.kinds).toBe(RECOMMENDATIONS.kinds);
+    expect(installedRecommendations(new Set<LlmProvider>(["claude", "codex"])).fallback).toEqual(RECOMMENDATIONS.fallback);
+    // claude + agy 설치본(전역 claude · 폴백 agy): 일곱 종류는 agy가 주, 폴백은 추천 codex를 건너뛰어 — 전역 폴백(agy)이 주와 같아 — 전역 주 claude
+    const r = resolveCallPolicies(llmRow({ provider: "claude", fallbackProvider: "agy" }), {}, {}, noCodex);
+    for (const k of AGY_KINDS) {
+      expect(r[k].primary.provider, k).toBe("agy");
+      expect(r[k].fallback?.provider, k).toBe("claude");
+    }
+    expect(r.note.fallback).toEqual({ provider: "agy", model: null, effort: null, source: "default" });
+  });
+});
+
 describe("폴백 — 종류마다 (공급자 · 모델 · effort) 묶음", () => {
   it("폴백을 없애는 것은 전역 폴백 스위치 하나다 — 꺼져 있으면 폴백이 없다", () => {
-    expect(resolveCallPolicy("note", {}, llmRow({ provider: "codex", fallback: false })).fallback).toBeNull();
+    expect(resolveCallPolicy("note", {}, llmRow({ provider: "codex", fallbackProvider: null })).fallback).toBeNull();
     // 행에 폴백 묶음이 있어도 스위치가 꺼져 있으면 쓰이지 않는다
     const kind = kindRow({ fallbackProvider: "claude", fallbackModel: "opus", fallbackEffort: "high" });
-    expect(resolveCallPolicy("note", { kind }, llmRow({ provider: "codex", fallback: false })).fallback).toBeNull();
+    expect(resolveCallPolicy("note", { kind }, llmRow({ provider: "codex", fallbackProvider: null })).fallback).toBeNull();
   });
 
   it("폴백 공급자가 주와 같게 적혀 있어도 폴백은 사라지지 않는다 — 그 층을 건너뛰고 주의 반대편(추천표 칸)으로 간다", () => {
@@ -391,7 +458,7 @@ describe("스케줄러가 보는 폴백 공급자(resolveJobPolicy)와 종류의
 
   // agy 일곱 종류는 종류가 잡과 다른 공급자로 돈다 — 잡 판정은 그 종류를 blockingProvider ②(호출 종류 단위)로 본다(scheduler.test.ts).
   it("운영 모양 — agy로 옮기지 않은 일곱 종류는 집 잡이 보는 fallbackProvider = 종류의 폴백 공급자 · 정지 판정이 고르는 공급자도 같다", () => {
-    const llm = llmRow({ provider: "codex", fallback: true });
+    const llm = llmRow({ provider: "codex", fallbackProvider: "claude" });
     for (const k of CALL_KIND_IDS.filter((x) => !AGY_KINDS.includes(x))) {
       const job = resolveJobPolicy(JOB_META[CALL_KINDS[k].home], undefined, llm);
       expect(prod[k].fallback?.provider, k).toBe(job.fallbackProvider);
@@ -542,7 +609,7 @@ describe("멈춤 경로 — routedCallPolicy", () => {
   });
 
   it("폴백이 없는 종류에서 주가 멈추면 쓸 공급자가 없다(null)", () => {
-    const noFallback = loadFixturePolicies({ llm: { provider: "codex", fallback: false } })["note"];
+    const noFallback = loadFixturePolicies({ llm: { provider: "codex", fallbackProvider: null } })["note"];
     expect(routedCallPolicy(noFallback, pausedCodex, NOW)).toBeNull();
     expect(routedCallPolicy(noFallback, pausedClaude, NOW)).toBe(noFallback);
   });
@@ -592,7 +659,7 @@ describe("toLlmCallPolicy — 호출기가 읽는 형상", () => {
 
 describe("resolveCallPolicies — 읽어 둔 행으로 종류 전부를 푸는 순수 입구", () => {
   it("행 없이 부르면 종류마다 추천표 → 전역 칸이다 — 행을 읽지 않는 hasWork 전용 컨텍스트(JobCtx.callPolicies 필수 칸)가 채우는 값", () => {
-    const llm = llmRow({ provider: "codex", fallback: true });
+    const llm = llmRow({ provider: "codex", fallbackProvider: "claude" });
     expect(Object.keys(resolveCallPolicies(llm))).toEqual([...CALL_KIND_IDS]);
     expect(resolveCallPolicies(llm)).toEqual(prod);
   });
@@ -600,9 +667,9 @@ describe("resolveCallPolicies — 읽어 둔 행으로 종류 전부를 푸는 �
   it("행을 주면 종류마다 자기 종류 행과 집 잡 행으로 푼다 — loadCallPolicies가 읽은 행으로 부르는 같은 입구", () => {
     const jobs = { suggest: jobRow({ jobId: "suggest", provider: "codex", model: "gpt-6.1-terra", effort: "low" }) };
     const kinds = { note: kindRow({ provider: "claude", model: "opus", effort: "high" }) };
-    const llm = llmRow({ provider: "codex", fallback: true });
+    const llm = llmRow({ provider: "codex", fallbackProvider: "claude" });
     const all = resolveCallPolicies(llm, jobs, kinds);
-    expect(all).toEqual(loadFixturePolicies({ llm: { provider: "codex", fallback: true }, jobs, kinds }));
+    expect(all).toEqual(loadFixturePolicies({ llm: { provider: "codex", fallbackProvider: "claude" }, jobs, kinds }));
     expect(all.suggest.primary).toMatchObject({ model: "gpt-6.1-terra", source: "job" });
     expect(all.note.primary).toMatchObject({ provider: "claude", model: "opus", source: "kind" });
   });
@@ -627,7 +694,7 @@ describe("읽기 — loadKindPolicyRows · loadCallPolicies(PGlite)", () => {
   });
 
   it("종류마다 자기 종류 행과 집 잡 행을 읽는다 — 정리 노트 잡이 부르는 연결 제안도 연결 제안 잡의 칸을 따른다", async () => {
-    await db.insert(llmPolicy).values({ id: "default", provider: "codex" });
+    await db.insert(llmPolicy).values({ id: "default", provider: "codex", fallbackProvider: "claude" });
     await db.insert(jobPolicy).values([
       { jobId: "note", provider: "codex", model: "gpt-6.1-terra", effort: "low" },
       { jobId: "suggest", provider: "claude", model: "opus", effort: "high", fallbackProvider: "codex", fallbackModel: "gpt-6.1-terra", fallbackEffort: "medium" },

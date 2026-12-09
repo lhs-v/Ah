@@ -34,7 +34,7 @@ import { TONE_COLOR } from "@/jobs/status-vocab";
 import { fmtAbs, fmtWhen } from "@/app/format-time";
 import type { JobRowView, RunView } from "@/jobs/view";
 import {
-  EMPTY_SLOT_JOB, emptySlotFor, JOB_GRID, NUM_CELL, PROVIDERS, RECENT_PER_JOB, ROW_STATUS_VIEW, coverageLine, paceLine, describeLines, doneStatusView, initialDraft, initialFallbackDraft,
+  EMPTY_SLOT_JOB, JOB_GRID, NUM_CELL, PROVIDERS, RECENT_PER_JOB, ROW_STATUS_VIEW, coverageLine, paceLine, describeLines, doneStatusView, initialDraft, initialFallbackDraft,
   jobPolicyPatchOf, nextText, providerModelText, rateOf, runStatusView, withPrimaryProvider,
   type JobPolicyDraft, type OverrideDraft, type Provider,
 } from "./labels";
@@ -67,7 +67,7 @@ export function OverrideFields(props: {
   emptyLabel?: string;
 }) {
   const { draft } = props;
-  const emptyLabel = emptySlotFor(draft.provider, props.emptyLabel ?? EMPTY_SLOT_JOB);
+  const emptyLabel = props.emptyLabel ?? EMPTY_SLOT_JOB;
   const vocab = PROVIDER_VOCAB[draft.provider];
   return (
     <div data-override={draft.on ? "on" : "off"} style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-end" }}>
@@ -165,7 +165,7 @@ export function FallbackFields(props: {
             role="fallback"
             model={draft.model}
             effort={draft.effort}
-            emptyLabel={emptySlotFor(draft.provider, props.emptyLabel ?? EMPTY_SLOT_JOB)}
+            emptyLabel={props.emptyLabel ?? EMPTY_SLOT_JOB}
             legend={`${draft.provider} — 폴백으로 부를 때의 값`}
             onChange={(field, v) => props.onChange({ ...draft, [field]: v })}
           />

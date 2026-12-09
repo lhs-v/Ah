@@ -84,10 +84,21 @@ describe("GET·POST /api/jobs/policy — 전역 정책", () => {
   });
 
   it("200 — 저장 뒤 다시 읽은 행을 돌려준다", async () => {
-    const res = await postLlmPolicy(post("http://localhost/api/jobs/policy", { fallback: false }));
+    const res = await postLlmPolicy(post("http://localhost/api/jobs/policy", { fallbackProvider: null }));
     expect(res.status).toBe(200);
-    expect((await res.json()).fallback).toBe(false);
-    expect((await loadLlmPolicy(await dbPromise)).fallback).toBe(false);
+    expect((await res.json()).fallbackProvider).toBeNull();
+    expect((await loadLlmPolicy(await dbPromise)).fallbackProvider).toBeNull();
+  });
+
+  // 폴백 공급자는 주와 달라야 한다 — 한 칸만 보낸 저장이 저장된 다른 칸과 같아지게 만들면 거부(화면은 두 칸을 함께 보낸다)
+  it("400 — 저장하면 주와 폴백 공급자가 같아지는 부분 저장 · 함께 보내 서로 바꾸면 200", async () => {
+    const db = await createTestDb();
+    await applyLlmPolicyBody(db, { provider: "codex", fallbackProvider: "claude" }, { notify: notifySpy() });
+    expect(await applyLlmPolicyBody(db, { fallbackProvider: "codex" }, { notify: notifySpy() })).toMatchObject({ ok: false, status: 400 });
+    expect(await applyLlmPolicyBody(db, { provider: "claude" }, { notify: notifySpy() })).toMatchObject({ ok: false, status: 400 });
+    expect((await loadLlmPolicy(db))).toMatchObject({ provider: "codex", fallbackProvider: "claude" });
+    expect(await applyLlmPolicyBody(db, { provider: "claude", fallbackProvider: "codex" }, { notify: notifySpy() })).toMatchObject({ ok: true });
+    expect(await applyLlmPolicyBody(db, { provider: "agy" }, { notify: notifySpy() })).toMatchObject({ ok: true, policy: { provider: "agy", fallbackProvider: "codex" } });
   });
 
   it("저장 성공 뒤 NOTIFY 'tick'(재리뷰 N2② — 비싼 셈 캐시를 곧바로 다시 세게) · 400이면 안 보낸다 · 신호 실패는 삼킨다", async () => {
@@ -169,7 +180,7 @@ describe("POST /api/jobs/[id]/policy — 잡별 정책", () => {
 
   it("폴백 공급자 검사는 저장한 값끼리 — 주를 잡 칸에서 바꿔 폴백과 같아지면 거부 · 맞바꾸면 통과 · 폴백 칸을 안 건드리면 묻지 않는다 · 거부는 신호를 안 보낸다", async () => {
     const db = await createTestDb();
-    await saveLlmPolicy(db, { provider: "codex" }); // 운영 모양 — 전역 codex
+    await saveLlmPolicy(db, { provider: "codex", fallbackProvider: "claude" }); // 운영 모양 — 전역 codex
     const notify = notifySpy();
     expect(await applyJobPolicyBody(db, "note", { fallbackProvider: "codex" }, { notify })).toMatchObject({ ok: false, status: 400 });
     expect(notify).not.toHaveBeenCalled();
@@ -188,10 +199,10 @@ describe("POST /api/jobs/kinds/[kind]/policy — 종류별 정책", () => {
   beforeAll(async () => {
     const db = await dbPromise;
     before = await loadLlmPolicy(db);
-    await saveLlmPolicy(db, { provider: "codex", fallback: true });
+    await saveLlmPolicy(db, { provider: "codex", fallbackProvider: "claude" });
   });
   afterAll(async () => {
-    await saveLlmPolicy(await dbPromise, { provider: before.provider, fallback: before.fallback });
+    await saveLlmPolicy(await dbPromise, { provider: before.provider, fallbackProvider: before.fallbackProvider });
   });
 
   it("404 · 400(같은 공급자) · 200", async () => {
@@ -238,7 +249,7 @@ describe("POST /api/jobs/kinds/[kind]/policy — 종류별 정책", () => {
 
   it("저장 성공 뒤 NOTIFY 'tick' · 404·400(검증 · 같은 공급자)이면 안 보낸다 · 신호 실패는 삼킨다", async () => {
     const db = await createTestDb();
-    await saveLlmPolicy(db, { provider: "codex" });
+    await saveLlmPolicy(db, { provider: "codex", fallbackProvider: "claude" });
     const notify = notifySpy();
     expect((await applyKindPolicyBody(db, "nope", { provider: "claude" }, { notify })).ok).toBe(false);
     expect((await applyKindPolicyBody(db, "note", { model: "opus" }, { notify })).ok).toBe(false);
@@ -258,7 +269,7 @@ describe("POST /api/jobs/kinds/[kind]/policy — 종류별 정책", () => {
 
   it("검사는 저장한 값끼리 — 종류 칸에서 주를 바꿔 저장된 폴백과 같아지면 거부 · 맞바꾸면 통과 · 그 종류의 집 잡 칸이 정한 주와도 견준다", async () => {
     const db = await createTestDb();
-    await saveLlmPolicy(db, { provider: "codex" });
+    await saveLlmPolicy(db, { provider: "codex", fallbackProvider: "claude" });
     expect((await applyKindPolicyBody(db, "note", { fallbackProvider: "claude" })).ok).toBe(true);
     expect(await applyKindPolicyBody(db, "note", { provider: "claude" })).toMatchObject({ ok: false, status: 400 }); // 저장된 claude 폴백과 같아진다
     expect((await applyKindPolicyBody(db, "note", { provider: "claude", fallbackProvider: "codex" })).ok).toBe(true);

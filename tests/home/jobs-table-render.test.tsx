@@ -40,7 +40,7 @@ function rowOf(id: JobId, over: Partial<JobRowView> = {}): JobRowView {
       provider: "claude", fallback: true, model: null, effort: null, manualRequestedAt: null,
       fallbackProvider: "codex", fallbackModel: null, fallbackEffort: null,
     },
-    overrides: false, kinds: [], inheritedProvider: "claude",
+    overrides: false, kinds: [], inheritedProvider: "claude", fallbackProvider: "codex",
     raw: {
       perHour: null, intervalDays: null, provider: null, model: null, effort: null,
       fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: null,
@@ -253,7 +253,7 @@ const kindView = (id: CallKindId, over: Partial<KindRowView> = {}): KindRowView 
   byModelShare: [{ label: "codex:gpt-6.1-terra", share: 0.7 }],
   primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", primaryChip: "terra · low", fallbackText: null, source: "recommended", why: null, alerts: [],
   raw: { provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: null },
-  inheritedProvider: "claude", editable: (JOB_META[CALL_KINDS[id].home].kinds ?? []).length >= 2, homeLabel: JOB_META[CALL_KINDS[id].home].label, ...over,
+  fallbackProvider: null, inheritedProvider: "claude", editable: (JOB_META[CALL_KINDS[id].home].kinds ?? []).length >= 2, homeLabel: JOB_META[CALL_KINDS[id].home].label, ...over,
 });
 /** 잡 줄 전부(수확 포함) + 호출 종류 줄 — 종류 선언(JOB_META[*].kinds)대로 채운다. weekNullFor 종류는 지난 7일 기록이 없다. */
 function allJobs(weekNullFor?: CallKindId): JobRowView[] {

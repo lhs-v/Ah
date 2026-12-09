@@ -69,7 +69,7 @@ export { s2IdTakenByOther } from "@/verify/author/identity-guards";
 /** 스펙 §7 응답 warning 문구(§13 위험 "버튼이 죽어 보임") — 정본은 화면 상태기(entity-refresh-state.ts) 한 벌이고
  *  API는 재수출한다(두 벌이면 버튼 옆 문구와 요청 직후 문구가 갈린다). 실행 구조 리뉴얼(Task 10) 전에는 "검증 예산 0"이었다:
  *  수동 요청은 이제 켜짐·창·시간당 상한을 무시하고 1단위를 돌리므로(pickNextJob) 버튼을 죽게 만드는 것은
- *  **그 잡을 받을 공급자가 없는 것**(주 공급자 한도 정지 ∧ 폴백 끔 또는 반대편도 정지)뿐이다. */
+ *  **그 잡을 받을 공급자가 없는 것**(주 공급자 한도 정지 ∧ 폴백 끔 또는 폴백 공급자도 정지)뿐이다. */
 export { PROVIDER_PAUSED_WARNING };
 
 export type RunNowResponse = { ok: true; warning?: string };

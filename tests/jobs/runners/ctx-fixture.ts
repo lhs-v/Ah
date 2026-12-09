@@ -17,8 +17,8 @@ import type { EffectiveCallPolicy, EffectiveJobPolicy, JobPolicyRow, LlmPolicy }
 import type { CallLlm, JobCtx, LlmReply } from "@/jobs/runners/types";
 
 export const LLM_POLICY: LlmPolicy = {
-  id: "default", provider: "claude", fallback: true,
-  claudeModel: null, claudeEffort: null, codexModel: null, codexEffort: null,
+  id: "default", provider: "claude", fallbackProvider: "codex",
+  claudeModel: null, claudeEffort: null, codexModel: null, codexEffort: null, agyModel: null, agyEffort: null,
   windowStartHour: 0, windowEndHour: 0, dailyCap: null,
   pausedClaudeUntil: null, pausedCodexUntil: null, pausedAgyUntil: null, updatedAt: new Date("2026-09-23T00:00:00Z"),
 };

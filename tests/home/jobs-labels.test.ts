@@ -13,7 +13,7 @@ import {
   initialDraft, initialFallbackDraft, initialKindDraft, withPrimaryProvider,
   PROVIDERS, daemonStripView, DAEMON_TERMS, failingJobsView, FAILING_NAMES_SHOWN, coverageLine, paceLine,
   kindsHeadNote, kindCallsText,
-  kindTokensText, modelShareText, webSearchText, emptySlotFor, emptySlotKind, EMPTY_SLOT_JOB,
+  kindTokensText, modelShareText, webSearchText, emptySlotKind, EMPTY_SLOT_JOB, otherThan, withGlobalProvider,
   type LlmPolicyForm, type JobPolicyDraft, type KindPolicyDraft, type OverrideDraft, type FailingInput,
 } from "@/app/status/jobs/labels";
 import type { KindRowView } from "@/jobs/view";
@@ -150,13 +150,13 @@ describe("groupRows · filterRuns · historyJobOptions", () => {
 
 describe("정책 폼 패치", () => {
   const form: LlmPolicyForm = {
-    provider: "claude", fallback: true, claudeModel: "opus", claudeEffort: "high", codexModel: null, codexEffort: null,
-    windowStartHour: 1, windowEndHour: 7, dailyCap: null,
+    provider: "claude", fallbackProvider: "codex", claudeModel: "opus", claudeEffort: "high", codexModel: null, codexEffort: null,
+    agyModel: "gemini-4-hydrogen", agyEffort: null, windowStartHour: 1, windowEndHour: 7, dailyCap: null,
   };
-  it("llmPatchOf — 9필드만(LlmPolicy 행의 id·paused·updatedAt을 흘리지 않는다)", () => {
+  it("llmPatchOf — 11필드만(LlmPolicy 행의 id·paused·updatedAt을 흘리지 않는다)", () => {
     const withExtra = { ...form, id: "default", pausedClaudeUntil: new Date(), updatedAt: new Date() };
     expect(Object.keys(llmPatchOf(withExtra)).sort()).toEqual(
-      ["claudeEffort", "claudeModel", "codexEffort", "codexModel", "dailyCap", "fallback", "provider", "windowEndHour", "windowStartHour"],
+      ["agyEffort", "agyModel", "claudeEffort", "claudeModel", "codexEffort", "codexModel", "dailyCap", "fallbackProvider", "provider", "windowEndHour", "windowStartHour"],
     );
   });
   it("providerField·withProviderField — 공급자별 칸을 가른다", () => {
@@ -165,14 +165,31 @@ describe("정책 폼 패치", () => {
     const next = withProviderField(form, "codex", "model", "gpt-6.2-sol");
     expect(next.codexModel).toBe("gpt-6.2-sol");
     expect(next.claudeModel).toBe("opus");
-    expect(PROVIDERS).toBe(LLM_PROVIDERS); // 화면 어휘는 llm-vocab 한 벌의 별칭(폴백 상대 otherProvider는 tests/notes/llm-provider.test.ts)
+    // agy 칸도 같은 칸(0084)
+    expect(providerField(form, "agy", "model")).toBe("gemini-4-hydrogen");
+    const agy = withProviderField(form, "agy", "effort", "xhigh");
+    expect([agy.agyModel, agy.agyEffort, agy.claudeEffort]).toEqual(["gemini-4-hydrogen", "xhigh", "high"]);
+    expect(PROVIDERS).toBe(LLM_PROVIDERS); // 화면 어휘는 llm-vocab 한 벌의 별칭
+  });
+  // 사용자 2026-12-09 "시스템적으로는 동일 선상에" — 전역 카드는 셋 다 고르고, 주와 폴백은 늘 다르다.
+  it("withGlobalProvider — 새 주가 지금 폴백과 같으면 폴백이 옛 주로 자리를 바꾼다 · 다르면 폴백 그대로 · 폴백 끔은 그대로", () => {
+    expect(withGlobalProvider(form, "codex")).toMatchObject({ provider: "codex", fallbackProvider: "claude" });
+    expect(withGlobalProvider(form, "agy")).toMatchObject({ provider: "agy", fallbackProvider: "codex" });
+    expect(withGlobalProvider({ ...form, fallbackProvider: null }, "codex")).toMatchObject({ provider: "codex", fallbackProvider: null });
+    expect(withGlobalProvider(form, "agy").claudeModel).toBe("opus"); // 공급자 칸 값은 건드리지 않는다
+  });
+  it("otherThan — 주와 다른 공급자: prefer가 주와 다르면 그것, 아니면 공급자 순서로 처음 다른 것", () => {
+    expect(otherThan("codex", "agy")).toBe("agy");
+    expect(otherThan("codex", "codex")).toBe("claude");
+    expect(otherThan("claude", null)).toBe("codex");
+    expect(otherThan("agy")).toBe("claude");
   });
   const off = { on: false, provider: "claude" as const, model: null, effort: null };
   const fbOff = { on: false, provider: "codex" as const, model: null, effort: null };
   const start = (rate: number | null, override: OverrideDraft = off, fallback: OverrideDraft = fbOff): JobPolicyDraft => ({ rate, override, fallback });
   /** 초안 시작값이 읽는 칸만 갖춘 잡 줄. */
   const jobRow = (id: string, over: Partial<JobRowView> = {}): JobRowView => ({
-    id, overrides: false, inheritedProvider: "claude", policy: { provider: "claude" },
+    id, overrides: false, inheritedProvider: "claude", fallbackProvider: "codex", policy: { provider: "claude", fallbackProvider: "codex" },
     raw: { perHour: null, intervalDays: null, provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: null },
     ...over,
   } as unknown as JobRowView);
@@ -235,7 +252,7 @@ describe("정책 폼 패치", () => {
     expect(kindPolicyPatchOf(k(codex, stored), k(off, stored), "codex"))
       .toEqual({ provider: null, model: null, effort: null, fallbackProvider: "claude", fallbackModel: null, fallbackEffort: "high" });
   });
-  it("초안 시작값 — 저장된 칸 그대로(묶음이 없으면 꺼짐 · 폴백 공급자는 주의 반대편에서 출발)", () => {
+  it("초안 시작값 — 저장된 칸 그대로(묶음이 없으면 꺼짐 · 폴백 공급자는 지금 받는 공급자에서 출발)", () => {
     const kind = kindRow("note", {
       raw: { provider: "codex", model: "gpt-6.2-sol", effort: null, fallbackProvider: "claude", fallbackModel: null, fallbackEffort: "high", updatedAt: "2026-12-06T01:00:00.000Z" },
       inheritedProvider: "claude",
@@ -253,10 +270,20 @@ describe("정책 폼 패치", () => {
     expect(initialFallbackDraft(job)).toEqual({ on: false, provider: "claude", model: null, effort: null });
     const withFb = jobRow("note", { raw: { ...jobRow("note").raw, fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: null } });
     expect(initialFallbackDraft(withFb)).toEqual({ on: true, provider: "claude", model: "sonnet", effort: null });
+    // 폴백 칸이 비면 지금 그 잡 · 종류의 폴백을 받는 공급자에서 출발한다 — "따로"를 켜고 그대로 저장해도 지금과 같다(짝 표가 아니다)
+    const agyFb = jobRow("note", { inheritedProvider: "codex", fallbackProvider: "agy" });
+    expect(initialFallbackDraft(agyFb).provider).toBe("agy");
+    // 잡 줄의 주 · 폴백 출발값은 잡 단위 정책(policy)이 아니라 그 잡을 집으로 둔 종류의 값(JobRowView.inheritedProvider · fallbackProvider — 인용 쌍 판정 잡이면 agy · codex)
+    const citation = jobRow("verify.citation", { inheritedProvider: "agy", fallbackProvider: "codex", policy: { provider: "codex", fallbackProvider: "claude" } as never });
+    expect(initialDraft(citation)).toEqual({ on: false, provider: "agy", model: null, effort: null });
+    expect(initialFallbackDraft(citation)).toEqual({ on: false, provider: "codex", model: null, effort: null });
+    expect(initialKindDraft(kindRow("venue-place", { inheritedProvider: "agy", fallbackProvider: "codex" })).fallback.provider).toBe("codex");
+    expect(initialKindDraft(kindRow("venue-place", { inheritedProvider: "agy", fallbackProvider: null })).fallback.provider).toBe("claude");
   });
-  it("withPrimaryProvider — 주 공급자를 바꾸면 꺼진 폴백의 공급자를 반대편으로 맞춘다 · 켜진 폴백은 그대로 둔다", () => {
+  it("withPrimaryProvider — 주 공급자를 바꾸면 꺼진 폴백의 공급자가 주와 겹치지 않게 맞춘다(겹치지 않으면 그대로) · 켜진 폴백은 그대로 둔다", () => {
     const fbOffClaude = { on: false, provider: "claude" as const, model: null, effort: null };
     expect(withPrimaryProvider({ override: { ...off, on: true, provider: "claude" }, fallback: fbOffClaude }, "claude").fallback.provider).toBe("codex");
+    expect(withPrimaryProvider({ override: { ...off, on: true, provider: "agy" }, fallback: fbOffClaude }, "claude").fallback.provider).toBe("claude");
     const fbOn = { on: true, provider: "claude" as const, model: "sonnet", effort: null };
     expect(withPrimaryProvider({ override: { ...off, on: true, provider: "claude" }, fallback: fbOn }, "claude").fallback).toEqual(fbOn);
   });
@@ -424,7 +451,7 @@ const kindRow = (id: string, over: Partial<KindRowView> = {}): KindRowView => ({
   id: id as KindRowView["id"], label: `종류-${id}`, does: `하는 일-${id}`, webSearch: "never", week: null, byModelShare: [],
   primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", primaryChip: "terra · low", fallbackText: null, source: "recommended", why: null, alerts: [],
   raw: { provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: null },
-  inheritedProvider: "claude", editable: false, homeLabel: "집 잡", ...over,
+  fallbackProvider: null, inheritedProvider: "claude", editable: false, homeLabel: "집 잡", ...over,
 });
 
 describe("종류 표 칸 글", () => {
@@ -458,11 +485,10 @@ describe("종류 표 칸 글", () => {
     expect(kindTokensText(t, [{ label: "agy:gemini-4-neon", share: 0.7 }, { label: "codex:gpt-6.1-terra", share: 0.3 }])).toBe("입력 250(캐시 0) · 출력 3 · 공급자 섞임");
     expect(kindTokensText(tally({ calls: 3, untracked: 3 }), mixed)).toBe("사용량 모름 3");
   });
-  // 호출 종류 설계 §13.2 — agy에는 전역 칸이 없다. 한 칸만 비우면 CLI 기본으로 본 값이다(둘 다 비웠을 때의 말은 같다).
-  it("빈 칸 이름 — agy면 전역 칸 대신 gemini-4-neon · medium · 다른 공급자는 그대로", () => {
-    expect(emptySlotFor("agy", EMPTY_SLOT_JOB)).toBe("gemini-4-neon · medium(둘 다 비우면 추천값)");
-    expect(emptySlotFor("agy", emptySlotKind("출처 검증"))).toBe("gemini-4-neon · medium(둘 다 비우면 출처 검증 잡 설정 · 추천값)");
-    expect(emptySlotFor("codex", EMPTY_SLOT_JOB)).toBe(EMPTY_SLOT_JOB);
+  // 0084 — agy에도 전역 칸이 있어 빈 칸 이름은 공급자와 무관하게 같은 말이다(공급자마다 다르게 고쳐 쓰던 emptySlotFor는 없앴다).
+  it("빈 칸 이름 — 공급자 셋 모두 '전역 칸'", () => {
+    expect(EMPTY_SLOT_JOB).toBe("전역 칸(둘 다 비우면 추천값)");
+    expect(emptySlotKind("출처 검증")).toBe("전역 칸(둘 다 비우면 출처 검증 잡 설정 · 추천값)");
   });
   it("웹 검색 — 합계 · 종류의 설정(늘 · 안 씀 · 벤치마크만) · week가 없으면 설정만", () => {
     expect(webSearchText("always", tally({ calls: 3, toolUses: { webSearch: 7 } }))).toBe("7회 · 늘 씀");

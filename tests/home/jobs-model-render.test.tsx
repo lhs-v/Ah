@@ -21,7 +21,7 @@ const kindView = (id: CallKindId, over: Partial<KindRowView> = {}): KindRowView 
   primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", primaryChip: "terra · low", fallbackText: "opus · high(추천 2026-12-05)",
   source: "recommended", why: WHY_114, alerts: [],
   raw: { provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null, updatedAt: null },
-  inheritedProvider: "codex", editable: (JOB_META[CALL_KINDS[id].home].kinds ?? []).length >= 2, homeLabel: JOB_META[CALL_KINDS[id].home].label, ...over,
+  fallbackProvider: null, inheritedProvider: "codex", editable: (JOB_META[CALL_KINDS[id].home].kinds ?? []).length >= 2, homeLabel: JOB_META[CALL_KINDS[id].home].label, ...over,
 });
 const alert = (kind: CallKindId, type: ModelAlert["type"], text: string): ModelAlert => ({ kind, role: "primary", type, text });
 const promoteRow = kindView("author-identity");

@@ -37,13 +37,13 @@ import type { Db } from "@/db/client";
 import { CODEX_DEFAULT_MODEL, jobPolicy, jobRuns, NOTE_RUNNER_LOCK_KEY, type KindPolicyRow, type LlmProvider } from "@/db/schema";
 import { recentRuns, type BlockedRunSummary, type JobRunRow } from "@/ops/job-runs";
 import { cmpStr } from "@/lib/cmp";
-import type { CallKindId } from "./call-kind-ids";
+import { CALL_KIND_IDS, type CallKindId } from "./call-kind-ids";
 import { CALL_KINDS, type CallKindMeta } from "./call-kinds";
 import { mergeKindTallies, readKindTallies, type KindTally, type KindTallies } from "./kind-tally";
 import { defaultEffortOf, modelAlerts, readClaudeDefaults as readClaudeDefaultsFile, readCodexModelsCache as readCodexModelsCacheFile, slotChip, slotText, type CodexModelsCache, type ModelAlert } from "./model-watch";
 import { RECOMMENDATIONS, recommendationFor, type ModelRecommendations } from "./model-recommendations";
 import { isJobId, type JobId, type JobRunName, type JobRunStatus } from "./ids";
-import { isLlmProvider } from "./llm-vocab";
+import { AGY_DEFAULT_EFFORT, AGY_DEFAULT_MODEL, isLlmProvider } from "./llm-vocab";
 import { JOB_META, JOB_ORDER, jobLabelOf, type JobGroup, type JobMeta, type JobMode } from "./registry-meta";
 import { installedRecommendations, loadCallPolicies, loadJobPolicies, loadJobPolicyRows, loadKindPolicyRows, loadLlmPolicy, providerPauses, resolveCallPolicies, resolveCallPolicy, type EffectiveCallPolicy, type EffectiveJobPolicy, type LlmPolicy, type PolicySource } from "./policy";
 import { blockingProvider, isPaused } from "./scheduler";
@@ -105,8 +105,12 @@ export type JobRowView = {
    *  이미 풀어 넣은 유효값이라 폼이 그것으로 시작하면 저장 한 번에 "전역 따름"(null)이 그 순간의 전역 값으로 박힌다.
    *  updatedAt은 사람이 저장할 때만 바뀐다 — 화면이 편집 초안을 서버 값으로 되돌리는 key로 쓴다. */
   raw: JobPolicyRaw;
-  /** "다르게"(주 묶음)를 끄면 이 잡이 따르는 공급자 = 전역 주 공급자. 편집 화면이 폴백이 주와 겹치는지 가리는 재료다(labels.jobPolicyPatchOf) — 풀린 글이 아니라 값 그대로. */
+  /** "다르게"(주 묶음)를 끄면 이 잡의 칸이 따르는 공급자 — 이 잡을 집으로 둔 호출 종류가 모두 같은 공급자로 풀리면 그것(추천 주 공급자 agy 등 — 잡 칸 없이 푼 값),
+   *  갈리거나 종류가 없으면 전역 주 공급자. 편집 화면의 주 초안 출발값이자 폴백이 주와 겹치는지 가리는 재료다(labels.jobPolicyPatchOf) — 풀린 글이 아니라 값 그대로. */
   inheritedProvider: LlmProvider;
+  /** 지금 이 잡 칸의 폴백을 받는 공급자 — 이 잡을 집으로 둔 종류의 폴백이 모두 같으면 그것, 갈리거나 종류가 없으면 잡 단위 정책의 폴백 공급자(null = 폴백 없음).
+   *  폴백 "따로" 초안의 출발값이다(labels.initialFallbackDraft) — 켜고 그대로 저장해도 지금과 같다. */
+  fallbackProvider: LlmProvider | null;
   /** 이 잡이 부르는 호출 종류 줄(JOB_META[id].kinds 순서) — 종류가 없는 잡(수확 잡)은 빈 목록. loadJobsState가 채운다(loadJobTurn의 행에는 없다). */
   kinds: KindRowView[];
 };
@@ -137,6 +141,8 @@ export type KindRowView = {
   raw: KindPolicyRaw;
   /** 이 종류의 주 칸(공급자 묶음)을 비우면 따르는 공급자 = 집 잡 칸 → 전역 순으로 푼 값. 폴백이 주와 겹치는지 가리는 재료(labels.kindPolicyPatchOf). */
   inheritedProvider: LlmProvider;
+  /** 지금 이 종류의 폴백을 받는 공급자(풀린 정책 그대로 — null = 폴백 없음). 폴백 칸 초안의 출발값(labels.initialKindDraft)이다 — "따로"를 켜고 그대로 저장해도 지금과 같다. */
+  fallbackProvider: LlmProvider | null;
   /** 이 종류의 집 잡(CALL_KINDS[kind].home)의 화면 이름 — 출처 낱말("<이름> 잡에 따로 둠")과 종류 칸 고치기의 빈 칸 이름이 어느 잡 칸을 따르는지 밝히는 재료. 같은 종류가 다른 잡 줄 밑에 그려져도(연결 제안 → 정리 노트 줄) 집 잡은 하나다. */
   homeLabel: string;
   /** 종류 칸 고치기를 세울 종류인가 — 집 잡이 부르는 종류가 둘 이상일 때만(설계 §5). 집 잡이 종류 하나뿐이면 그 잡 줄의 "다르게"가 주·폴백을 함께 고친다 — 같은 층이 두 자리에서 고쳐지지 않게. */
@@ -285,8 +291,8 @@ export type JobsStateView = {
   modelListRead: boolean;
   /** codex 모델 목록을 받은 때(models_cache.json fetched_at, ISO). 목록을 못 읽었거나 받은 때가 적혀 있지 않으면 null — 둘은 modelListRead가 가른다. */
   modelListFetchedAt: string | null;
-  /** 칸을 비워 두면 도는 CLI 기본값 한 줄 — codex "gpt-6.2-astra · low"(모델 목록의 기본 effort) · claude "opus[1m] · high"(개인 설정). 모르는 칸은 "알 수 없음". */
-  defaults: { codex: string; claude: string };
+  /** 칸을 비워 두면 도는 CLI 기본값 한 줄 — codex "gpt-6.2-astra · low"(모델 목록의 기본 effort) · claude "opus[1m] · high"(개인 설정) · agy "gemini-4-neon · medium"(호출 조립이 채우는 값). 모르는 칸은 "알 수 없음". */
+  defaults: Record<LlmProvider, string>;
 };
 
 /** loadJobsState 셋째 인자(선택) — 계약 시그니처 (db, now)는 그대로 두고 테스트 주입·이력 필터만 여기로. */
@@ -481,7 +487,7 @@ async function jobRow(
   const { runs, running, facts, boMs } = runTimingOf(rows, isRoundJob(JOB_REGISTRY[id]), lockHeld, now, JOB_META[id].retryPartial === true);
   // 미완 행은 "도는 중"이지 회차 결과가 아니다 — 마지막 회차는 종결 행만으로 고른다.
   const lastRow = runs.find((r) => r.finishedAt != null) ?? null;
-  // 막힘 = 호출을 받을 공급자가 없다(R11) — 주 공급자가 정지여도 폴백 ∧ 반대편이 살아 있으면 잡은 돈다. 잡이 부르는 종류 하나라도 쓸 공급자가 없으면 데몬이 그 잡을 안 고르므로 막힘이다(blockingProvider 한 벌).
+  // 막힘 = 호출을 받을 공급자가 없다(R11) — 주 공급자가 정지여도 폴백 ∧ 폴백 공급자가 살아 있으면 잡은 돈다. 잡이 부르는 종류 하나라도 쓸 공급자가 없으면 데몬이 그 잡을 안 고르므로 막힘이다(blockingProvider 한 벌).
   const blocked = blockingProvider({ policy, meta }, callPolicies, providerPauses(llm), now) != null;
   const status: JobRowStatus =
     running ? "running" : !policy.enabled ? "off" : blocked ? "blocked" : boMs != null ? "backoff" : "idle";
@@ -523,6 +529,7 @@ async function jobRow(
     ...(coverage === undefined ? {} : { coverage }),
     raw,
     inheritedProvider: llm.provider,
+    fallbackProvider: policy.fallbackProvider,
   };
 }
 
@@ -629,7 +636,14 @@ function defaultsOf(cache: CodexModelsCache | null, claude: { model: string | nu
   return {
     codex: `${CODEX_DEFAULT_MODEL} · ${defaultEffortOf(CODEX_DEFAULT_MODEL, cache) ?? unknown}`,
     claude: claude?.model == null && claude?.effort == null ? unknown : `${claude.model ?? unknown} · ${claude.effort ?? unknown}`,
+    agy: `${AGY_DEFAULT_MODEL} · ${AGY_DEFAULT_EFFORT}`,
   };
+}
+
+/** 값이 하나로 모이면 그 값 — 비었거나 갈리거나 null이 섞이면 null(잡 줄 출발 공급자 — 잡을 집으로 둔 종류들이 같은 공급자일 때만 그 공급자를 보인다). */
+function agreed(values: readonly (LlmProvider | null)[]): LlmProvider | null {
+  const first = values[0] ?? null;
+  return first != null && values.every((v) => v === first) ? first : null;
 }
 
 /** 종류 칸 행 → 화면의 저장값(행이 없으면 전부 null). */
@@ -697,6 +711,7 @@ export async function loadJobsState(
       raw: kindRawOf(kindRaw[kind]),
       // 이 종류 칸을 비우면 따르는 공급자 — 집 잡 칸 → 추천 주 공급자(§13.3) → 전역(resolveCallPolicy 한 벌 · 종류 행만 빼고 푼다). 잡 단위 공급자로 두면 agy 종류가 codex에서 출발한다.
       inheritedProvider: resolveCallPolicy(kind, { job: jobRowsFull[meta.home] }, llm, recs).primary.provider,
+      fallbackProvider: policy.fallback?.provider ?? null,
       homeLabel,
       editable: (JOB_META[meta.home].kinds ?? []).length >= 2,
     };
@@ -733,7 +748,15 @@ export async function loadJobsState(
     } catch (e) {
       console.error(`[jobs] 소요 계산(${id}) 실패 — 그 줄만 비운다`, e);
     }
-    const withKinds: JobRowView = { ...row, kinds: (JOB_META[id].kinds ?? []).map(kindRowOf) };
+    // 잡 줄의 출발 공급자 — 이 잡을 집으로 둔 종류가 모두 같은 값이면 그 값(잡 단위 정책은 추천 주 공급자 · 추천 폴백을 모른다 — 인용 쌍 판정 잡이면 agy · codex).
+    const homed = CALL_KIND_IDS.filter((k) => CALL_KINDS[k].home === id);
+    const inherited = agreed(homed.map((k) => resolveCallPolicy(k, { kind: kindRaw[k] }, llm, recs).primary.provider));
+    const fallbackOf = agreed(homed.map((k) => callPolicies[k].fallback?.provider ?? null));
+    const withKinds: JobRowView = {
+      ...row, kinds: (JOB_META[id].kinds ?? []).map(kindRowOf),
+      inheritedProvider: inherited ?? row.inheritedProvider,
+      fallbackProvider: fallbackOf ?? row.fallbackProvider,
+    };
     jobs.push(pace == null ? withKinds : { ...withKinds, pace });
   }
 

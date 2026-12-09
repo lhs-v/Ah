@@ -21,26 +21,13 @@
 export const LLM_PROVIDERS = ["claude", "codex", "agy"] as const;
 export type LlmProvider = (typeof LLM_PROVIDERS)[number];
 
-/** 전역 주 공급자로 고를 수 있는 공급자 — claude · codex뿐이다(호출 종류 설계 §13.2 · 사용자 2026-12-09 "모든 작업을 주작업자를 agy로 두자는 것이 아니라").
- *  agy(Antigravity CLI — 사용자 개인 구글 계정의 Gemini 한도)는 종류 칸 · 잡 칸 · 추천표의 주 공급자로만 온다. 그래서 llm_policy에는 agy 모델 칸이 없다. */
-export const GLOBAL_PROVIDERS = ["claude", "codex"] as const;
-export type GlobalProvider = (typeof GLOBAL_PROVIDERS)[number];
-export function isGlobalProvider(v: unknown): v is GlobalProvider {
-  return typeof v === "string" && (GLOBAL_PROVIDERS as readonly string[]).includes(v);
-}
+// 공급자 셋은 시스템에서 같은 줄이다(2026-12-09 — 사용자 "관련해서는 내 취향인거고 모든 사람이 그렇게 쓰진 않을 거 아니야 … 시스템적으로는 동일 선상에 두는 것이
+// 좋지 않은가?"). 전역 칸 · 종류 칸 · 잡 칸 어디서나 셋 다 고를 수 있고, 어느 공급자를 어디에 먼저 두나(취향)는 추천표(model-recommendations.json)와 사람이 둔 칸이 정한다.
+// 공급자마다 다른 것은 CLI가 다른 사실(인자 · 한도 확인 · 검색 수)뿐이다 — llm-provider.ts · llm-exec.ts.
 
 /** 공급자 가드 한 벌 — 문자열이 아니거나 어휘 밖이면 false(검증·신호 파싱·기록 정규화가 모두 이것을 부른다). */
 export function isLlmProvider(v: unknown): v is LlmProvider {
   return typeof v === "string" && (LLM_PROVIDERS as readonly string[]).includes(v);
-}
-
-/** 기본 폴백 상대 — 사람이 폴백 공급자를 따로 두지 않았을 때 주 공급자를 받는 쪽(최종 리뷰 m8 — 종전엔 notes/llm-provider.ts와 화면 labels.ts
- *  otherOf 두 벌). claude ↔ codex는 서로이고, agy는 codex다(호출 종류 설계 §13.2 — 앞 시험에서 견준 짝 · 전역이 claude여도 같다).
- *  정책 해석(policy.ts resolveJobPolicy · resolveCallPolicy의 폴백 공급자)·화면(/status/jobs 폴백 칸)이 이것을 부른다. */
-export function otherProvider(p: GlobalProvider): GlobalProvider;
-export function otherProvider(p: LlmProvider): LlmProvider;
-export function otherProvider(p: LlmProvider): LlmProvider {
-  return p === "codex" ? "claude" : "codex";
 }
 
 /** `claude -p --model <m>` 허용값. null(미전달) = CLI 기본(Opus). */
@@ -72,7 +59,7 @@ export const CODEX_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
  */
 export const AGY_MODELS = ["gemini-4-neon", "gemini-4-hydrogen"] as const;
 export const AGY_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
-/** agy 칸이 비었을 때 넘기는 값 — agy에는 전역 칸이 없다(GLOBAL_PROVIDERS). 모델 이름에 effort가 붙어야 해서 effort도 늘 채운다. 가장 큰 모델이다. */
+/** agy 칸(전역 칸까지)이 비었을 때 넘기는 값 — codex의 CODEX_DEFAULT_MODEL과 같은 자리다(agy CLI는 `--model <모델>-<effort>` 한 낱말이라 effort도 늘 채운다). 가장 큰 모델이다. */
 export const AGY_DEFAULT_MODEL = "gemini-4-neon";
 export const AGY_DEFAULT_EFFORT = "medium";
 /**

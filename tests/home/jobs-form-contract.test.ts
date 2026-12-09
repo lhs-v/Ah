@@ -8,7 +8,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
-  GLOBAL_PROVIDER_CHOICES, PROVIDERS, jobPolicyPatchOf, kindPolicyPatchOf, llmPatchOf, withProviderField,
+  PROVIDERS, jobPolicyPatchOf, kindPolicyPatchOf, llmPatchOf, otherThan, withGlobalProvider, withProviderField,
   type JobPolicyDraft, type KindPolicyDraft, type LlmPolicyForm, type OverrideDraft,
 } from "@/app/status/jobs/labels";
 import {
@@ -17,7 +17,7 @@ import {
 } from "@/jobs/policy";
 import { CALL_KIND_IDS } from "@/jobs/call-kind-ids";
 import { CALL_KINDS } from "@/jobs/call-kinds";
-import { PROVIDER_VOCAB, otherProvider } from "@/jobs/llm-vocab";
+import { PROVIDER_VOCAB } from "@/jobs/llm-vocab";
 import { POLICY_BOUNDS } from "@/jobs/policy-bounds";
 import { JOB_META, JOB_ORDER } from "@/jobs/registry-meta";
 import { createTestDb } from "../helpers/db";
@@ -74,7 +74,7 @@ describe("종류 칸 폼 → validateKindPolicyPatch", () => {
   for (const kind of CALL_KIND_IDS) {
     it(`${kind} — 주 묶음 · 폴백 묶음의 켬(공급자별 어휘 전부)·끔이 통과한다`, () => {
       for (const d of PROVIDERS.flatMap(draftsOf)) {
-        for (const filled of [{ override: d, fallback: FB_OFF }, { override: OFF, fallback: d }, { override: d, fallback: { ...d, provider: otherProvider(d.provider), model: null, effort: null } }]) {
+        for (const filled of [{ override: d, fallback: FB_OFF }, { override: OFF, fallback: d }, { override: d, fallback: { ...d, provider: otherThan(d.provider), model: null, effort: null } }]) {
           for (const [from, to] of [[blank, filled], [filled, blank]] as const) {
             const patch = kindPolicyPatchOf(from, to, "claude");
             const r = validateKindPolicyPatch(kind, patch);
@@ -128,16 +128,18 @@ describe("묵은 폴백이 '다르게' 끄기를 막지 않는다 — 폼 결과
 
 describe("전역 정책 카드 → validateLlmPolicyPatch", () => {
   const base: LlmPolicyForm = {
-    provider: "claude", fallback: true, claudeModel: null, claudeEffort: null, codexModel: null, codexEffort: null,
-    windowStartHour: POLICY_BOUNDS.hour.min, windowEndHour: POLICY_BOUNDS.hour.max, dailyCap: null,
+    provider: "claude", fallbackProvider: "codex", claudeModel: null, claudeEffort: null, codexModel: null, codexEffort: null,
+    agyModel: null, agyEffort: null, windowStartHour: POLICY_BOUNDS.hour.min, windowEndHour: POLICY_BOUNDS.hour.max, dailyCap: null,
   };
-  it("기본 폼 · 공급자 전환 · 공급자별 칸의 어휘 전부 · 일일 총량 경계 양끝이 통과한다", () => {
+  it("기본 폼 · 공급자 전환(셋 모두 · 폴백 자리 바꿈 · 폴백 끔) · 공급자별 칸의 어휘 전부 · 일일 총량 경계 양끝이 통과한다", () => {
     const forms: LlmPolicyForm[] = [
       base,
-      { ...base, provider: "codex", fallback: false },
+      { ...base, fallbackProvider: null },
+      ...PROVIDERS.flatMap((p) => [withGlobalProvider(base, p), withGlobalProvider({ ...base, fallbackProvider: null }, p)]),
+      ...PROVIDERS.flatMap((p) => PROVIDERS.filter((f) => f !== p).map((f) => ({ ...base, provider: p, fallbackProvider: f }))),
       { ...base, dailyCap: POLICY_BOUNDS.dailyCap.min },
       { ...base, dailyCap: POLICY_BOUNDS.dailyCap.max },
-      ...GLOBAL_PROVIDER_CHOICES.flatMap((p) => [
+      ...PROVIDERS.flatMap((p) => [
         ...PROVIDER_VOCAB[p].models.map((m) => withProviderField(base, p, "model", m)),
         ...PROVIDER_VOCAB[p].efforts.map((e) => withProviderField(base, p, "effort", e)),
       ]),

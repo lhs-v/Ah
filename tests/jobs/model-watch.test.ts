@@ -163,7 +163,7 @@ describe("slotText — 실제로 도는 값과 출처", () => {
 
 // 운영 모양 — 전역 codex · 폴백 켜짐 · 모델 칸 비움: 종류마다 주는 codex 추천 · 폴백은 claude 추천.
 const LLM: LlmPolicy = {
-  id: "default", provider: "codex", fallback: true, claudeModel: null, claudeEffort: null, codexModel: null, codexEffort: null,
+  id: "default", provider: "codex", fallbackProvider: "claude", claudeModel: null, claudeEffort: null, codexModel: null, codexEffort: null, agyModel: null, agyEffort: null,
   windowStartHour: 0, windowEndHour: 0, dailyCap: null, pausedClaudeUntil: null, pausedCodexUntil: null, pausedAgyUntil: null, updatedAt: new Date("2026-12-05T00:00:00Z"),
 };
 const policiesOf = (recs: ModelRecommendations = RECOMMENDATIONS, llm: LlmPolicy = LLM): Record<CallKindId, EffectiveCallPolicy> =>
@@ -228,7 +228,7 @@ describe("modelAlerts — 새 모델 · 세대 · 은퇴 · 별칭 이동(모델
       .toBe("gpt-6.2-astra — 모델 목록에 없음");
   });
   it("폴백 칸이 codex면 role fallback으로 센다", () => {
-    const claudeFirst = policiesOf(RECOMMENDATIONS, { ...LLM, provider: "claude" });
+    const claudeFirst = policiesOf(RECOMMENDATIONS, { ...LLM, provider: "claude", fallbackProvider: "codex" });
     const a = modelAlerts({ ...baseInput, policies: claudeFirst, cache: withModels(LISTED("gpt-6.3-sol", "low")) });
     expect(a.filter((x) => x.type === "new-model").map((x) => x.role)).toEqual(Array(CALL_KIND_IDS.length).fill("fallback"));
   });

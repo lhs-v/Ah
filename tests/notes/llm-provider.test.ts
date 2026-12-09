@@ -6,8 +6,8 @@ import {
 } from "@/notes/llm-provider";
 import { CODEX_DEFAULT_MODEL, CODEX_MODELS as SCHEMA_CODEX_MODELS, LLM_PROVIDERS } from "@/db/schema";
 import {
-  LLM_PROVIDERS as VOCAB_PROVIDERS, GLOBAL_PROVIDERS, AGY_MODELS, AGY_EFFORTS, AGY_DEFAULT_MODEL, AGY_DEFAULT_EFFORT,
-  MODELS_LARGEST_FIRST, isGlobalProvider, isLargerModel, isLlmProvider, otherProvider,
+  LLM_PROVIDERS as VOCAB_PROVIDERS, AGY_MODELS, AGY_EFFORTS, AGY_DEFAULT_MODEL, AGY_DEFAULT_EFFORT,
+  MODELS_LARGEST_FIRST, isLargerModel, isLlmProvider,
 } from "@/jobs/llm-vocab";
 
 const base = { model: null, codexModel: null, effort: null, cwd: "C:\\Claude\\Ah", outputFile: "C:\\tmp\\out.md", isWin: true, codexExecutable: "C:\\x\\codex.exe", env: { USERPROFILE: "C:\\Users\\u" } as unknown as NodeJS.ProcessEnv };
@@ -188,11 +188,8 @@ describe("llm-provider/resolveCodexExecutable", () => {
     expect(codexPathLost("Semantic Scholar 429")).toBe(false);
   });
 });
-describe("llm-provider/otherProvider·providerLabel", () => {
-  it("otherProvider·providerLabel", () => {
-    expect(otherProvider("claude")).toBe("codex"); expect(otherProvider("codex")).toBe("claude");
-    // agy의 기본 폴백 상대는 codex(설계 §13.2 — 앞 시험에서 견준 짝). 전역이 claude여도 같다.
-    expect(otherProvider("agy")).toBe("codex");
+describe("llm-provider/providerLabel", () => {
+  it("providerLabel", () => {
     expect(providerLabel("codex", { model: null, codexModel: null })).toBe("codex:gpt-6.2-astra");
     expect(providerLabel("agy", { model: null, codexModel: null, agyModel: "gemini-4-hydrogen" })).toBe("agy:gemini-4-hydrogen");
     expect(providerLabel("agy", { model: "opus", codexModel: "gpt-6.1-terra" })).toBe("agy:gemini-4-neon"); // 다른 공급자 칸은 새지 않는다
@@ -273,12 +270,13 @@ describe("llm-provider/허용 어휘 표", () => {
     expect(isLargerModel("agy", "gemini-4-neon", "gemini-4-hydrogen")).toBe(true);
     expect(isLargerModel("agy", "gemini-4-hydrogen", "gemini-4-neon")).toBe(false);
   });
-  // "모든 작업을 주작업자를 agy로 두자는 것이 아니라"(사용자 2026-12-09) — 전역 주 공급자 칸은 claude · codex뿐이다.
-  it("전역 주 공급자로 고를 수 있는 것은 claude · codex뿐 — agy는 종류 · 잡 칸에서만", () => {
-    expect([...GLOBAL_PROVIDERS]).toEqual(["claude", "codex"]);
-    expect(isGlobalProvider("codex")).toBe(true);
-    expect(isGlobalProvider("claude")).toBe(true);
-    expect(isGlobalProvider("agy")).toBe(false);
-    expect(isGlobalProvider("ollama")).toBe(false);
+  // 사용자 2026-12-09 "시스템적으로는 동일 선상에 두는 것이 좋지 않은가?" — 공급자 어휘는 한 벌이고, 짝 표(옛 otherProvider) · 전역 전용 목록(옛 GLOBAL_PROVIDERS)은 없다.
+  it("공급자 셋은 같은 줄 — 어휘 한 벌 · 전역 전용 목록이나 폴백 짝 표를 내보내지 않는다", async () => {
+    const vocab = await import("@/jobs/llm-vocab");
+    expect([...VOCAB_PROVIDERS]).toEqual(["claude", "codex", "agy"]);
+    expect(Object.keys(vocab)).not.toContain("GLOBAL_PROVIDERS");
+    expect(Object.keys(vocab)).not.toContain("otherProvider");
+    expect(isLlmProvider("agy")).toBe(true);
+    expect(isLlmProvider("ollama")).toBe(false);
   });
 });

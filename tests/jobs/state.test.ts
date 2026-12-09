@@ -108,7 +108,7 @@ describe("buildSchedulerInput", () => {
 
   it("hasWork에 넘기는 컨텍스트 — LLM은 못 부르고, 종류 정책(callPolicies)은 열네 종류가 모두 실린다(필수 칸 — 판정이 읽는 것과 같은 값이고 hasWork는 읽지 않는다)", async () => {
     const db = await createTestDb();
-    await saveLlmPolicy(db, { provider: "codex" });
+    await saveLlmPolicy(db, { provider: "codex", fallbackProvider: "claude" });
     const ctxs: JobCtx[] = [];
     const reg = fakeRegistry();
     reg.note = { hasWork: async (ctx) => { ctxs.push(ctx); return 1; } };
@@ -419,7 +419,7 @@ describe("buildSchedulerInput — 종류 하나가 막히면 그 잡도 선다",
 
   it("폴백 끔 · 연결 제안 잡이 codex(잡 행) · codex 정지 → 정리 노트 잡도 선다(잡 단위 공급자는 claude로 살아 있다) · 일감 있는 다른 잡이 돈다 · 정지 시각에 풀린다", async () => {
     const db = await createTestDb();
-    await saveLlmPolicy(db, { provider: "claude", fallback: false });
+    await saveLlmPolicy(db, { provider: "claude", fallbackProvider: null });
     await saveJobPolicy(db, "suggest", { provider: "codex", model: "gpt-6.2-sol", effort: "low" });
     await pauseProvider(db, "codex", later(1));
     const s = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: fakeRegistry({ note: 3, suggest: 3, enrich: 3 }) });
@@ -436,7 +436,7 @@ describe("buildSchedulerInput — 종류 하나가 막히면 그 잡도 선다",
 
   it("같은 행에서 폴백이 켜져 있으면 판정이 그대로다 — 연결 제안은 claude가 폴백으로 받는다(운영 모양)", async () => {
     const db = await createTestDb();
-    await saveLlmPolicy(db, { provider: "claude", fallback: true });
+    await saveLlmPolicy(db, { provider: "claude", fallbackProvider: "codex" });
     await saveJobPolicy(db, "suggest", { provider: "codex", model: "gpt-6.2-sol", effort: "low" });
     await pauseProvider(db, "codex", later(1));
     const s = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: fakeRegistry({ note: 3, suggest: 3 }) });
@@ -447,7 +447,7 @@ describe("buildSchedulerInput — 종류 하나가 막히면 그 잡도 선다",
 
   it("종류 칸(llm_kind_policy)도 읽는다 — 큐레이션 종류가 codex인 행 · 폴백 끔 · codex 정지 → 큐레이션 잡이 선다", async () => {
     const db = await createTestDb();
-    await saveLlmPolicy(db, { provider: "claude", fallback: false });
+    await saveLlmPolicy(db, { provider: "claude", fallbackProvider: null });
     await saveKindPolicy(db, "curate", { provider: "codex", model: "gpt-6.2-astra", effort: "low" });
     const open = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: fakeRegistry({ curate: 1 }) });
     expect(jobVerdict(byId(open.jobs, "curate"), open)).toBe("ready"); // 정지가 없으면 돈다
@@ -460,7 +460,7 @@ describe("buildSchedulerInput — 종류 하나가 막히면 그 잡도 선다",
 
   it("종류가 없는 잡(수확)은 종류 정책이 어떻든 그대로다 · 입력이 종류 열네 개를 모두 싣는다", async () => {
     const db = await createTestDb();
-    await saveLlmPolicy(db, { provider: "claude", fallback: false });
+    await saveLlmPolicy(db, { provider: "claude", fallbackProvider: null });
     await pauseProvider(db, "claude", later(1));
     await pauseProvider(db, "codex", later(1));
     const s = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: fakeRegistry({ [NO_PROVIDER_JOB]: 2 }) });

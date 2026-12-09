@@ -1,0 +1,1 @@
+ALTER TABLE "llm_policy" ADD CONSTRAINT "llm_policy_fallback_differs" CHECK ("llm_policy"."fallback_provider" is null or "llm_policy"."fallback_provider" <> "llm_policy"."provider");

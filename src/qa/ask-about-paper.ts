@@ -42,7 +42,7 @@ export async function askAboutPaper(
     page: input.page,
     question: input.question,
   });
-  // system 지시(한국어 강제)는 호출 모듈이 프롬프트 앞에 붙인다 — 공급자는 전역 정책의 claude/codex(2026-09-24 LLM 스택 통합).
+  // system 지시(한국어 강제)는 호출 모듈이 프롬프트 앞에 붙인다 — 공급자는 전역 정책의 주 · 폴백 공급자(2026-09-24 LLM 스택 통합 · 0084부터 claude · codex · agy 어느 것이든).
   const result = await call({
     system: "당신은 논문 읽기를 돕는 조수다. 반드시 한국어로만 답한다.",
     prompt,

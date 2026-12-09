@@ -20,7 +20,7 @@
 import { JOB_META, JOB_ORDER, type JobGroup, type JobMode } from "@/jobs/registry-meta";
 import { FAILING_STATUSES, IN_PROGRESS_VOCAB, STATUS_VOCAB, TONE_COLOR, stopReasonText } from "@/jobs/status-vocab";
 import { isJobId, type JobId, type JobRunStatus } from "@/jobs/ids";
-import { AGY_DEFAULT_EFFORT, AGY_DEFAULT_MODEL, GLOBAL_PROVIDERS, LLM_PROVIDERS, otherProvider, type GlobalProvider, type LlmProvider } from "@/jobs/llm-vocab";
+import { LLM_PROVIDERS, type LlmProvider } from "@/jobs/llm-vocab";
 import { fmtAbs, fmtSpan, fmtWhen, fmtYmd } from "@/app/format-time";
 import type { CallKindId } from "@/jobs/call-kind-ids";
 import type { DaemonView, JobRowView, KindRowView } from "@/jobs/view";
@@ -46,11 +46,15 @@ export const NUM_CELL = { textAlign: "right", fontVariantNumeric: "tabular-nums"
  *  /status 실행 이력(page RUN_COL)과 /status/jobs 이력 표(history-table GRID)가 같은 값을 쓴다. */
 export const STATUS_COL_W = 120;
 
-/** 화면의 공급자 어휘 — @/jobs/llm-vocab 한 벌의 별칭(사본 아님 — 최종 리뷰 m7·m8). 폴백 상대는 llm-vocab otherProvider. */
+/** 화면의 공급자 어휘 — @/jobs/llm-vocab 한 벌의 별칭(사본 아님 — 최종 리뷰 m7·m8). 전역 카드 · 잡 칸 · 종류 칸이 모두 이 셋에서 고른다(0084 — 공급자 셋은 같은 줄). */
 export type Provider = LlmProvider;
 export const PROVIDERS: readonly Provider[] = LLM_PROVIDERS;
-/** 전역 카드의 공급자 고르기 — claude · codex뿐(agy는 종류 · 잡 칸에서 고른다 — 호출 종류 설계 §13.2). llm-vocab 한 벌의 별칭이다. */
-export const GLOBAL_PROVIDER_CHOICES: readonly GlobalProvider[] = GLOBAL_PROVIDERS;
+
+/** 주와 다른 공급자 하나 — `prefer`가 주와 다르면 그것, 아니면 PROVIDERS 순서로 처음 다른 것. 폴백 칸 초안의 출발값 · 폴백 고르기의 자리 바꿈이 쓴다(누가 누구의 폴백인가를
+ *  정하는 짝 표가 아니다 — 출발값은 지금 실제로 받는 폴백 공급자를 prefer로 넘겨 그대로 보인다). */
+export function otherThan(primary: Provider, prefer?: Provider | null): Provider {
+  return prefer != null && prefer !== primary ? prefer : PROVIDERS.find((p) => p !== primary)!;
+}
 
 /** 잡 행의 현재 상태(스펙 §6-3 "대기·진행 중·막힘·꺼짐·백오프"). 회차 결과(STATUS_VOCAB)와 다른 축이다 —
  *  "지금 무엇을 하고 있나". 막힘은 한도(고장 아님)라 오류색을 쓰지 않는다(blocked ≠ failed). */
@@ -299,45 +303,60 @@ export function failingJobsView(jobs: readonly FailingInput[]): { text: string; 
   };
 }
 
-/** 전역 정책 카드 폼 = llm_policy의 편집 가능한 9칸(스펙 §4). paused_*·updated_at은 폼이 아니다. */
+/** 전역 정책 카드 폼 = llm_policy의 편집 가능한 11칸(스펙 §4 · 0084). paused_*·updated_at은 폼이 아니다. */
 export type LlmPolicyForm = {
-  provider: GlobalProvider;
-  fallback: boolean;
+  provider: Provider;
+  /** 폴백 공급자 — null = 폴백 끔. 주와 같은 값은 두지 않는다(withGlobalProvider가 자리를 바꾼다 · 저장 검증이 거부한다). */
+  fallbackProvider: Provider | null;
   claudeModel: string | null;
   claudeEffort: string | null;
   codexModel: string | null;
   codexEffort: string | null;
+  agyModel: string | null;
+  agyEffort: string | null;
   windowStartHour: number;
   windowEndHour: number;
   dailyCap: number | null;
 };
 
-/** 저장 본문 — 9칸을 **이름으로 나열**한다. LlmPolicy 행 전체를 넘겨받아도 id·paused·updatedAt이 새지 않는다. */
+/** 저장 본문 — 11칸을 **이름으로 나열**한다. LlmPolicy 행 전체를 넘겨받아도 id·paused·updatedAt이 새지 않는다. */
 export function llmPatchOf(f: LlmPolicyForm): LlmPolicyForm {
   return {
     provider: f.provider,
-    fallback: f.fallback,
+    fallbackProvider: f.fallbackProvider,
     claudeModel: f.claudeModel,
     claudeEffort: f.claudeEffort,
     codexModel: f.codexModel,
     codexEffort: f.codexEffort,
+    agyModel: f.agyModel,
+    agyEffort: f.agyEffort,
     windowStartHour: f.windowStartHour,
     windowEndHour: f.windowEndHour,
     dailyCap: f.dailyCap,
   };
 }
 
-/** 공급자별 칸 읽기 — claude_model/effort · codex_model/effort가 따로다(구 공용 effort 폐지 — §1). */
-export function providerField(f: LlmPolicyForm, p: GlobalProvider, field: "model" | "effort"): string | null {
-  if (p === "claude") return field === "model" ? f.claudeModel : f.claudeEffort;
-  return field === "model" ? f.codexModel : f.codexEffort;
+/** 공급자 → 그 공급자의 두 칸 이름(claude_model/effort · codex_model/effort · agy_model/effort가 따로다 — 구 공용 effort 폐지 §1). */
+const FORM_FIELDS: Record<Provider, { model: "claudeModel" | "codexModel" | "agyModel"; effort: "claudeEffort" | "codexEffort" | "agyEffort" }> = {
+  claude: { model: "claudeModel", effort: "claudeEffort" },
+  codex: { model: "codexModel", effort: "codexEffort" },
+  agy: { model: "agyModel", effort: "agyEffort" },
+};
+
+/** 공급자별 칸 읽기. */
+export function providerField(f: LlmPolicyForm, p: Provider, field: "model" | "effort"): string | null {
+  return f[FORM_FIELDS[p][field]];
 }
 
 export function withProviderField(
-  f: LlmPolicyForm, p: GlobalProvider, field: "model" | "effort", v: string | null,
+  f: LlmPolicyForm, p: Provider, field: "model" | "effort", v: string | null,
 ): LlmPolicyForm {
-  if (p === "claude") return field === "model" ? { ...f, claudeModel: v } : { ...f, claudeEffort: v };
-  return field === "model" ? { ...f, codexModel: v } : { ...f, codexEffort: v };
+  return { ...f, [FORM_FIELDS[p][field]]: v };
+}
+
+/** 전역 주 공급자를 바꾼다 — 새 주가 지금 폴백 공급자와 같으면 폴백을 옛 주로 바꾼다(자리 바꿈 — 주와 폴백은 늘 다르다). 폴백이 꺼져 있으면(null) 그대로 둔다. */
+export function withGlobalProvider(f: LlmPolicyForm, p: Provider): LlmPolicyForm {
+  return { ...f, provider: p, fallbackProvider: f.fallbackProvider === p ? f.provider : f.fallbackProvider };
 }
 
 /** 잡·종류의 "다르게"(J3 덮어쓰기) 초안 — 공급자·모델·effort 세 칸을 한 묶음으로 켜고 끈다. 주 묶음과 폴백 묶음이 같은 모양이다. 켜져 있으면 공급자는
@@ -351,14 +370,10 @@ export type JobPolicyDraft = { rate: number | null; override: OverrideDraft; fal
 /** 종류 칸 편집 초안 — 주 "다르게" + 폴백 "따로"(숫자 칸은 잡 것이라 없다). */
 export type KindPolicyDraft = { override: OverrideDraft; fallback: OverrideDraft };
 
-/** 빈 칸 이름 — 비운 칸은 그 공급자의 전역 칸의 같은 칸이다. 잡 칸: 둘 다 비우면 묶음을 두지 않은 것이라 추천값을 따른다. 종류 칸: 둘 다 비우면 그 종류의 집 잡 칸(어느 잡인지 이름을 밝힌다 —
+/** 빈 칸 이름 — 비운 칸은 그 공급자의 전역 칸의 같은 칸이다(공급자 셋 모두 — agy 전역 칸은 0084). 잡 칸: 둘 다 비우면 묶음을 두지 않은 것이라 추천값을 따른다. 종류 칸: 둘 다 비우면 그 종류의 집 잡 칸(어느 잡인지 이름을 밝힌다 —
  *  KindRowView.homeLabel), 그것도 없으면 추천값. (src/jobs/policy.ts resolveSlot — 주 칸도 폴백 칸도 같은 순서 · 상태와 무관하게 맞는 말) */
 export const EMPTY_SLOT_JOB = "전역 칸(둘 다 비우면 추천값)";
 export const emptySlotKind = (homeLabel: string): string => `전역 칸(둘 다 비우면 ${homeLabel} 잡 설정 · 추천값)`;
-/** 빈 칸 이름을 공급자에 맞춘다 — agy에는 전역 칸이 없어(호출 종류 설계 §13.2) 한 칸만 비우면 CLI 기본으로 본 값(gemini-4-neon · medium)이다. 둘 다 비웠을 때의 말은 같다. */
-export function emptySlotFor(provider: Provider, label: string): string {
-  return provider === "agy" ? label.replace(/^전역 칸/, `${AGY_DEFAULT_MODEL} · ${AGY_DEFAULT_EFFORT}`) : label;
-}
 
 /** 저장 칸 한 묶음 → 초안. 공급자·모델·effort 중 하나라도 차 있으면 켜진 것이고, 공급자가 비었으면 `fallbackProvider`에서 출발한다("다르게"를 켜는 순간 고를 값이 있어야 한다). */
 function draftOf(b: { provider: Provider | null; model: string | null; effort: string | null }, fallbackProvider: Provider): OverrideDraft {
@@ -367,33 +382,34 @@ function draftOf(b: { provider: Provider | null; model: string | null; effort: s
 
 /** 주 묶음 초안 시작값 = job_policy 행 **그대로**(JobRowView.raw — 수정 라운드 1 M1). 유효 정책(row.policy)으로 시작하면
  *  빈(null) 칸이 폼에 지금 풀린 값으로 서고, 저장 한 번에 그 값이 덮어쓰기로 박힌다(추천표나 전역 칸을 바꿔도 안
- *  따라간다). 공급자 칸만은 "다르게"를 켜는 순간 고를 값이 있어야 하므로 행에 없으면 유효 공급자에서 출발한다. */
+ *  따라간다). 공급자 칸만은 "다르게"를 켜는 순간 고를 값이 있어야 하므로 행에 없으면 물려받는 공급자(JobRowView.inheritedProvider — 이 잡을 집으로 둔 종류가
+ *  같은 공급자면 그것)에서 출발한다 — 잡 단위 정책(row.policy)은 추천 주 공급자를 몰라 agy 종류의 잡이 codex에서 출발했다(2026-12-09 독립 검토). */
 export function initialDraft(row: JobRowView): OverrideDraft {
-  return draftOf(row.raw, row.policy.provider);
+  return draftOf(row.raw, row.inheritedProvider);
 }
 
-/** 폴백 묶음 초안 시작값 = job_policy 행의 폴백 칸 그대로. 공급자가 비었으면 이 잡의 주 공급자의 반대편에서 출발한다(폴백은 주와 다른 공급자다). */
+/** 폴백 묶음 초안 시작값 = job_policy 행의 폴백 칸 그대로. 공급자가 비었으면 지금 이 잡의 폴백을 받는 공급자(주와 같으면 주와 다른 첫 공급자)에서 출발한다. */
 export function initialFallbackDraft(row: JobRowView): OverrideDraft {
   return draftOf(
     { provider: row.raw.fallbackProvider, model: row.raw.fallbackModel, effort: row.raw.fallbackEffort },
-    otherProvider(row.raw.provider ?? row.inheritedProvider),
+    otherThan(row.raw.provider ?? row.inheritedProvider, row.fallbackProvider),
   );
 }
 
-/** 종류 칸 초안 시작값 = llm_kind_policy 행 그대로(KindRowView.raw). 공급자 칸의 출발은 잡과 같은 규칙이다(주는 물려받는 공급자 · 폴백은 주의 반대편). */
+/** 종류 칸 초안 시작값 = llm_kind_policy 행 그대로(KindRowView.raw). 공급자 칸의 출발은 잡과 같은 규칙이다(주는 물려받는 공급자 · 폴백은 지금 그 종류의 폴백을 받는 공급자). */
 export function initialKindDraft(row: KindRowView): KindPolicyDraft {
   const primary = row.raw.provider ?? row.inheritedProvider;
   return {
     override: draftOf(row.raw, row.inheritedProvider),
-    fallback: draftOf({ provider: row.raw.fallbackProvider, model: row.raw.fallbackModel, effort: row.raw.fallbackEffort }, otherProvider(primary)),
+    fallback: draftOf({ provider: row.raw.fallbackProvider, model: row.raw.fallbackModel, effort: row.raw.fallbackEffort }, otherThan(primary, row.fallbackProvider)),
   };
 }
 
-/** 주 공급자를 바꾸면 꺼진 폴백 칸의 공급자를 새 주의 반대편으로 맞춘다 — 폴백을 켤 때 처음부터 주와 겹치지 않게. 켜진 폴백은 사람이 고른 값이라 그대로 둔다(겹치면 저장이 말한다). */
+/** 주 공급자를 바꾸면 꺼진 폴백 칸의 공급자가 새 주와 겹치지 않게 맞춘다(겹치지 않으면 그대로 — otherThan). 켜진 폴백은 사람이 고른 값이라 그대로 둔다(겹치면 저장이 말한다). */
 export function withPrimaryProvider<D extends KindPolicyDraft>(d: D, inheritedProvider: Provider): D {
   if (d.fallback.on) return d;
   const primary = d.override.on ? d.override.provider : inheritedProvider;
-  return { ...d, fallback: { on: false, provider: otherProvider(primary), model: null, effort: null } };
+  return { ...d, fallback: { on: false, provider: otherThan(primary, d.fallback.provider), model: null, effort: null } };
 }
 
 /** 숫자 칸 시작값 = 행 그대로(null = 기본값 — 입력칸은 비고 placeholder가 기본값을 말한다). */

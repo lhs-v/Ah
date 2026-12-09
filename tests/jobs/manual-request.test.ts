@@ -33,7 +33,7 @@ describe("requestJobRun", () => {
     // 기본 fallback=true — claude가 막혀도 codex가 받는다(R11)
     expect(await providerPausedFor(db, "note", NOW)).toBeNull();
     await loadLlmPolicy(db);
-    await db.update(llmPolicy).set({ fallback: false });
+    await db.update(llmPolicy).set({ fallbackProvider: null });
     expect(await providerPausedFor(db, "note", NOW)).toBe("claude");
     expect(await providerPausedFor(db, "enrich", NOW)).toBeNull();
     expect(await providerPausedFor(db, "cwc", NOW)).toBeNull(); // 수확 — usesProvider false
@@ -46,14 +46,14 @@ describe("requestJobRun", () => {
   // 데몬의 수동 허용(scheduler manualAllowed)과 같은 규칙 — 잡이 부르는 종류 하나라도 쓸 공급자가 없으면 요청은 서 있기만 한다. 경고도 그 공급자를 말해야 한다.
   it("providerPausedFor — 종류 하나가 막힌 잡은 그 종류의 정지 공급자를 말한다(폴백 끔 · 연결 제안 잡이 codex · codex 정지 → 정리 노트 잡 요청에 codex) · 폴백이 켜지면 null", async () => {
     const db = await createTestDb();
-    await saveLlmPolicy(db, { provider: "claude", fallback: false });
+    await saveLlmPolicy(db, { provider: "claude", fallbackProvider: null });
     await saveJobPolicy(db, "suggest", { provider: "codex", model: "gpt-6.2-sol", effort: "low" });
     await pauseProvider(db, "codex", new Date(NOW.getTime() + 3_600_000));
     expect(await providerPausedFor(db, "note", NOW)).toBe("codex");    // 잡 단위 공급자(claude)는 살아 있다
     expect(await providerPausedFor(db, "suggest", NOW)).toBe("codex"); // 잡 단위로 막힌 쪽은 그대로
     expect(await providerPausedFor(db, "enrich", NOW)).toBeNull();
     expect(await requestJobRun(db, "note", { notify: async () => {}, now: NOW })).toEqual({ queued: true, providerPaused: "codex" });
-    await saveLlmPolicy(db, { fallback: true });
+    await saveLlmPolicy(db, { fallbackProvider: "codex" });
     expect(await providerPausedFor(db, "note", NOW)).toBeNull();
   });
 });

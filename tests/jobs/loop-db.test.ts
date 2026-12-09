@@ -96,7 +96,7 @@ describe("종류 하나가 막힌 잡 — 되풀이해 고르지 않고, 경합�
 
   async function splitDb() {
     const db = await createTestDb();
-    await saveLlmPolicy(db, { provider: "claude", fallback: false });
+    await saveLlmPolicy(db, { provider: "claude", fallbackProvider: null });
     await saveJobPolicy(db, "suggest", { provider: "codex", model: "gpt-6.2-sol", effort: "low" });
     return db;
   }

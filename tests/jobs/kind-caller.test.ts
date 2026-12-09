@@ -28,7 +28,7 @@ const pausedAll: ProviderPause = { claude: LATER, codex: LATER, agy: LATER };
 const llmRow = (over: Partial<LlmPolicy> = {}): LlmPolicy => ({ ...LLM_POLICY, ...over });
 
 // 운영 모양 — 전역 codex · 폴백 켜짐 · 칸 비움 · 잡 행도 종류 행도 없다(추천표가 종류마다 주·폴백을 정한다).
-const prod = resolveCallPolicies(llmRow({ provider: "codex", fallback: true }));
+const prod = resolveCallPolicies(llmRow({ provider: "codex", fallbackProvider: "claude" }));
 
 /** 호출기 목 — 받은 정책·프롬프트·옵션을 적는다. lastSlot = 그 정책으로 조립한 주 칸(호출기가 실제로 부를 칸). */
 function fakeCaller() {
@@ -50,7 +50,7 @@ function realCaller() {
 describe("종류마다 자기 칸으로 간다", () => {
   it("정리 노트가 이어 붙인 연결 제안은 연결 제안 잡의 칸을 따른다", async () => {
     // note 잡 행 = codex gpt-6.2-sol low · suggest 잡 행 = codex gpt-6.1-terra low(사람이 둔 값)
-    const policies = resolveCallPolicies(llmRow({ provider: "codex", fallback: true }), {
+    const policies = resolveCallPolicies(llmRow({ provider: "codex", fallbackProvider: "claude" }), {
       note: jobRow("note", { provider: "codex", model: "gpt-6.2-sol", effort: "low" }),
       suggest: jobRow("suggest", { provider: "codex", model: "gpt-6.1-terra", effort: "low" }),
     });
@@ -64,7 +64,7 @@ describe("종류마다 자기 칸으로 간다", () => {
 
   it("같은 집 잡의 두 종류도 따로 간다 — 종류 칸이 집 잡 칸보다 먼저다(저자 신원은 집 잡 칸 · 지금 소속은 종류 칸)", async () => {
     const policies = resolveCallPolicies(
-      llmRow({ provider: "codex", fallback: true }),
+      llmRow({ provider: "codex", fallbackProvider: "claude" }),
       { "verify.author": jobRow("verify.author", { provider: "codex", model: "gpt-6.1-terra", effort: "low" }) },
       { "author-affiliation": kindRow("author-affiliation", { provider: "codex", model: "gpt-6.2-sol", effort: "medium" }) },
     );
@@ -130,7 +130,7 @@ describe("정지 — 종류마다 폴백 묶음으로 돈다", () => {
   });
 
   it("잡 단위로는 돌 수 있어도 그 종류의 공급자가 멈췄으면 그 종류만 막힌다 — 종류 칸이 주 공급자를 옮기고 전역 폴백이 꺼진 경우(잡 판정은 scheduler blockingProvider가 이 종류를 보고 먼저 거른다)", async () => {
-    const llm = llmRow({ provider: "claude", fallback: false });
+    const llm = llmRow({ provider: "claude", fallbackProvider: null });
     const policies = resolveCallPolicies(llm, {}, { curate: kindRow("curate", { provider: "codex", model: "gpt-6.2-astra", effort: "low" }) });
     // 잡 단위 공급자 판정(routeProvider)만 보면 claude가 살아 있어 이 잡을 돌릴 수 있다 — 종류 단위가 더 좁다
     expect(routeProvider(resolveJobPolicy(JOB_META.curate, undefined, llm), pausedCodex, NOW)).toBe("claude");

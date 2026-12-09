@@ -1,7 +1,9 @@
 /**
  * 실행 정책 세 표의 읽기·쓰기·검증(실행 구조 리뉴얼 설계 §4 · J3 "전역 한 벌 + 잡별 덮어쓰기(선택)" · 호출 종류 설계 §5).
  *
- * - llm_policy(한 행 'default'): 공급자·폴백·공급자별 모델/effort·조용한 시간·일일 총량·공급자 정지.
+ * - llm_policy(한 행 'default'): 주 공급자·폴백 공급자(null = 끔)·공급자별 모델/effort·조용한 시간·일일 총량·공급자 정지.
+ *   공급자 셋(claude · codex · agy)은 어느 칸에서나 같은 줄이다(0084 — 사용자 2026-12-09 "시스템적으로는 동일 선상에"). 어느 공급자를 어디에 먼저 두나는
+ *   추천표와 사람이 둔 칸이 정하고, 이 모듈에는 공급자 짝 표가 없다(폴백 공급자 = fallbackProviderOf 한 벌).
  * - job_policy(잡별 행): 켜짐·시간당 상한/주기·공급자 덮어쓰기(주·폴백)·수동 실행 표지. **행이 없는 것이 정상**이다 —
  *   없으면 레지스트리 메타 기본값으로 읽고, 사람이 무언가 바꾸는 순간 upsert로 생긴다(읽기는 행을 만들지 않는다).
  * - llm_kind_policy(종류별 행 — 0082): 호출 종류(잡 아래 한 단계 — call-kinds.ts)마다 주·폴백 덮어쓰기. 같은 규율로 행이 없는 것이 정상이다.
@@ -30,9 +32,9 @@ import {
 import { CALL_KIND_IDS, isCallKindId, type CallKindId } from "./call-kind-ids";
 import { CALL_KINDS } from "./call-kinds";
 import { JOB_IDS, isJobId, type JobId } from "./ids";
-import { GLOBAL_PROVIDERS, MODELS_LARGEST_FIRST, PROVIDER_VOCAB, isGlobalProvider, isLargerModel, isLlmProvider, otherProvider } from "./llm-vocab";
-import { RECOMMENDATIONS, recommendationFor, recommendedPrimary, type ModelRecommendations } from "./model-recommendations";
-import { agyExecutableOnce } from "./llm-exec";
+import { MODELS_LARGEST_FIRST, PROVIDER_VOCAB, isLargerModel, isLlmProvider } from "./llm-vocab";
+import { RECOMMENDATIONS, recommendationFor, recommendedFallback, recommendedPrimary, type ModelRecommendations } from "./model-recommendations";
+import { installedProviders } from "./llm-exec";
 import { POLICY_BOUNDS } from "./policy-bounds";
 import { JOB_META, type JobMeta } from "./registry-meta";
 
@@ -54,7 +56,7 @@ export type EffectiveJobPolicy = {
   /** null = 그 공급자의 CLI 기본. usesProvider=false면 null. */
   model: string | null;
   effort: string | null;
-  /** 폴백 호출(주 호출이 죽거나 한도면 1회)의 공급자 = provider의 상대. fallback=false면 null(아래 두 칸도 null).
+  /** 폴백 호출(주 호출이 죽거나 한도면 1회)의 공급자 = 전역 폴백 공급자(provider와 같으면 전역 주 공급자 — fallbackProviderOf). fallback=false면 null(아래 두 칸도 null).
    *  러너(T5)가 폴백 호출을 조립할 때 다시 전역을 읽지 않도록 여기서 함께 푼다. */
   fallbackProvider: LlmProvider | null;
   /** 보조 공급자의 **전역** 모델·effort 칸(llm_policy.<p>Model·<p>Effort) — 잡 덮어쓰기는 주 공급자에만 걸린다. */
@@ -64,7 +66,7 @@ export type EffectiveJobPolicy = {
 };
 
 export type LlmPolicyPatch = Partial<Pick<LlmPolicy,
-  "provider" | "fallback" | "claudeModel" | "claudeEffort" | "codexModel" | "codexEffort"
+  "provider" | "fallbackProvider" | "claudeModel" | "claudeEffort" | "codexModel" | "codexEffort" | "agyModel" | "agyEffort"
   | "windowStartHour" | "windowEndHour" | "dailyCap">>;
 export type JobPolicyPatch = Partial<Pick<JobPolicyRow,
   "enabled" | "perHour" | "intervalDays" | "provider" | "model" | "effort" | "fallbackProvider" | "fallbackModel" | "fallbackEffort">>;
@@ -82,25 +84,37 @@ export { POLICY_BOUNDS };
 
 // ─── 해석(순수) ──────────────────────────────────────────────────────────────
 
-/** 전역 행에서 그 공급자의 모델·effort 칸. agy는 전역 칸이 없어 늘 비어 있다(호출 종류 설계 §13.2 — 전역 주 공급자로 고를 수 없는 공급자).
+/** 전역 행에서 그 공급자의 모델·effort 칸 — 공급자마다 같은 모양의 두 칸이다(agy 칸은 0084).
  *  잡 단위 라우팅(loop.ts routedPolicy — 정지로 폴백 공급자가 주가 될 때)도 이 한 벌을 읽는다. */
 export function globalSlots(llm: LlmPolicy, p: LlmProvider): { model: string | null; effort: string | null } {
   if (p === "claude") return { model: llm.claudeModel, effort: llm.claudeEffort };
   if (p === "codex") return { model: llm.codexModel, effort: llm.codexEffort };
-  return { model: null, effort: null };
+  return { model: llm.agyModel, effort: llm.agyEffort };
+}
+
+/**
+ * 폴백 공급자 한 벌(0084 — 공급자 셋은 같은 줄): 전역 폴백 공급자가 비면(null = 끔) 폴백이 없다. 있으면 위 층의 폴백 공급자(종류 칸 · 집 잡 칸 · 추천표 — 부르는 쪽이
+ * 순서대로 넘긴다) → 전역 폴백 → 전역 주 가운데 **처음으로 주와 다른 공급자**다. 주와 같아진 층은 오류가 아니라 건너뛴다(저장 뒤 다른 칸이 바뀌어 겹칠 수 있다 — 설계 §5).
+ * 코드에는 짝 표(예전 "반대편" — claude ↔ codex · agy → codex)가 없다: 누가 누구의 폴백인가는 칸이 정한다.
+ */
+function fallbackProviderOf(
+  primary: LlmProvider, layers: readonly (string | null | undefined)[], llm: Pick<LlmPolicy, "provider" | "fallbackProvider">,
+): LlmProvider | null {
+  if (!isLlmProvider(llm.fallbackProvider)) return null;
+  return [...layers, llm.fallbackProvider, llm.provider].find((p): p is LlmProvider => isLlmProvider(p) && p !== primary) ?? null;
 }
 
 /** 잡 밖의 호출(웹 논문 질문·구절 해설 — 2026-09-24 LLM 스택 통합)이 쓰는 호출 정책: 잡 덮어쓰기가 없으니 주 칸도 전역 칸이고,
- *  폴백 칸은 resolveJobPolicy와 같은 규칙(반대편 공급자의 전역 칸). 정지·라우팅은 호출부(scheduler routeProvider·loop routedPolicy)가 건다. */
+ *  폴백 칸은 resolveJobPolicy와 같은 규칙(전역 폴백 공급자의 전역 칸 — fallbackProviderOf). 정지·라우팅은 호출부(scheduler routeProvider·loop routedPolicy)가 건다. */
 export function globalCallPolicy(
   llm: LlmPolicy,
 ): Pick<EffectiveJobPolicy, "provider" | "fallback" | "model" | "effort" | "fallbackProvider" | "fallbackModel" | "fallbackEffort"> {
   const provider = llm.provider;
   const g = globalSlots(llm, provider);
-  const fallbackProvider = llm.fallback ? otherProvider(provider) : null;
+  const fallbackProvider = fallbackProviderOf(provider, [], llm);
   const fb = fallbackProvider ? globalSlots(llm, fallbackProvider) : { model: null, effort: null };
   return {
-    provider, fallback: llm.fallback, model: g.model, effort: g.effort,
+    provider, fallback: fallbackProvider != null, model: g.model, effort: g.effort,
     fallbackProvider, fallbackModel: fb.model, fallbackEffort: fb.effort,
   };
 }
@@ -111,7 +125,7 @@ function inVocabOr(v: string | null, vocab: readonly string[], fallbackValue: st
 }
 
 /** 어려우면 큰 모델로 다시(2026-11-26)의 칸 — 그 공급자의 **전역 모델이 주 칸의 모델보다 엄밀히 클 때만** = 그 공급자의 전역 칸(모델·effort). 크기 순서는 llm-vocab MODELS_LARGEST_FIRST 한 곳이다.
- *  전역 모델이 비면 이름은 그 CLI의 기본이다: codex는 CODEX_DEFAULT_MODEL, claude는 가장 큰 모델(opus — 칸이 비면 CLI 기본이 Opus다), agy는 전역 칸이 늘 비어 가장 큰 모델(gemini-4-neon — §13.2). 같거나 작으면 없다 — 추천표가 주 모델을 정하는 지금은
+ *  전역 모델이 비면 이름은 그 CLI의 기본이다: codex는 CODEX_DEFAULT_MODEL, claude는 가장 큰 모델(opus — 칸이 비면 CLI 기본이 Opus다), agy는 가장 큰 모델(AGY_DEFAULT_MODEL = gemini-4-neon). 같거나 작으면 없다 — 추천표가 주 모델을 정하는 지금은
  *  주 모델이 전역 모델보다 클 수 있어(전역을 sol로 낮춘 codex의 인용 쌍 판정 astra) "다르면"으로는 작은 모델에 다시 묻게 된다(2026-12-06 최종 검토). 크기를 모르는 이름(어휘 밖)도 없다.
  *  주 칸의 모델이 비면(CLI 기본으로 돈다) 다시 물을 큰 모델이 없다. 호출 종류 단위(resolveCallPolicy)만 이 규칙을 쓴다. */
 function escalationFor(
@@ -136,8 +150,8 @@ export function resolveJobPolicy(meta: JobMeta, row: JobPolicyRow | undefined, l
   const provider: LlmProvider = override ? (override.provider as LlmProvider) : llm.provider;
   const global = globalSlots(llm, provider);
   const vocab = PROVIDER_VOCAB[provider];
-  const fallback = meta.usesProvider ? llm.fallback : false;
-  const fallbackProvider = fallback ? otherProvider(provider) : null;
+  const fallbackProvider = meta.usesProvider ? fallbackProviderOf(provider, [], llm) : null;
+  const fallback = fallbackProvider != null;
   const fallbackSlots = fallbackProvider ? globalSlots(llm, fallbackProvider) : { model: null, effort: null };
   return {
     jobId: meta.id,
@@ -170,7 +184,7 @@ export type EffectiveCallPolicy = {
   /** 집 잡 — 이 종류가 모델 설정을 물려받는 잡(CALL_KINDS[kind].home). */
   home: JobId;
   primary: CallSlotView;
-  /** 주 호출이 죽거나 한도면 한 번 더 부를 칸. null = 폴백 없음 — resolveCallPolicy가 돌려준 값에서는 전역 폴백 스위치가 꺼져 있을 때뿐이다("폴백 없음" 값은 두지 않는다 — 설계 §5).
+  /** 주 호출이 죽거나 한도면 한 번 더 부를 칸. null = 폴백 없음 — resolveCallPolicy가 돌려준 값에서는 전역 폴백 공급자가 꺼져 있을 때(null)뿐이다("폴백 없음" 값은 두지 않는다 — 설계 §5).
    *  공급자 정지를 건 정책(loop.ts routedCallPolicy)에서는 폴백 공급자가 정지이거나 폴백이 주로 올라가도 null이다. 있으면 공급자가 주와 다르다. */
   fallback: CallSlotView | null;
   /** 어려우면 큰 모델로 다시 — 주 공급자의 전역 모델이 주 칸의 모델보다 클 때만 그 공급자의 전역 칸(규칙은 escalationFor 한 벌 — 크기 순서는 llm-vocab). null = 따로 물을 큰 모델이 없다. */
@@ -224,13 +238,12 @@ function resolveSlot(
 /**
  * 호출 종류 하나의 유효 호출 정책(호출 종류 설계 §5) — 종류 행 · 그 종류의 집 잡 행(없으면 undefined) · 전역 → 주 · 폴백 · 큰 모델로 다시. `recs`는 시험이 고정 추천표를 끼우는 자리다(운영은 저장소 추천표).
  *
- * 주 공급자 = 종류 행 provider ?? 집 잡 행 provider ?? 추천표 주 공급자(§13.3 — 지금은 agy 일곱 종류) ?? 전역 provider. 폴백은 전역 폴백 스위치가 켜져 있으면 늘 있다 — 폴백을 없애는 것은 그 스위치 하나다.
- * 폴백 공급자 = 종류 행 → 집 잡 행의 fallback_provider 가운데 **처음으로 주 공급자와 다른 것**, 없으면 주 공급자의 반대편이다. 주와 같아진 층은 오류도 "폴백 없음"도
+ * 주 공급자 = 종류 행 provider ?? 집 잡 행 provider ?? 추천표 주 공급자(§13.3 — 지금은 agy 일곱 종류) ?? 전역 provider. 폴백은 전역 폴백 공급자가 있으면 늘 있다 — 폴백을 없애는 것은 그 칸(null) 하나다.
+ * 폴백 공급자 = 종류 행 → 집 잡 행의 fallback_provider → 추천표 폴백 → 전역 폴백 → 전역 주 가운데 **처음으로 주 공급자와 다른 것**(fallbackProviderOf)이다. 주와 같아진 층은 오류도 "폴백 없음"도
  * 아니고 건너뛴다 — 저장 검증은 저장하는 그 행의 폴백 공급자가 그 순간의 실효 주 공급자와 같은 저장만 거부하므로(kindFallbackProviderError · jobFallbackProviderError — 설계 §5)
  * 다른 행의 둘(종류 행의 주 공급자 · 잡 행의 폴백 공급자), 또는 저장 뒤에 바뀐 전역 주 공급자(전역 codex일 때 잡 행에 둔 claude 폴백 묶음 → 전역을 claude로 바꿈)가
  * 여기서 만난다. 건너뛴 층의 묶음은 다른 공급자 칸이라 폴백 칸에 새지 않고(resolveSlot이 공급자 일치로 가른다), 주 공급자를 되돌리면
- * 저장된 값 그대로 다시 쓰인다. 공급자가 둘이라 폴백 공급자는 늘 주의 반대편이다(종류가 주 공급자를 따로 두지 않으면 잡 단위 resolveJobPolicy의 fallbackProvider와
- * 같다) — 층의 값이 공급자를 고르는 것은 셋째 공급자부터다(설계 §5).
+ * 저장된 값 그대로 다시 쓰인다. 종류가 주 · 폴백 공급자를 따로 두지 않으면(어느 층에도) 잡 단위 resolveJobPolicy의 fallbackProvider와 같다(설계 §5).
  * 칸을 푸는 순서는 resolveSlot 한 곳이다. 공급자 정지는 여기서 걸지 않는다 — 호출 직전에 loop.ts routedCallPolicy가 건다.
  */
 export function resolveCallPolicy(
@@ -243,9 +256,10 @@ export function resolveCallPolicy(
   const provider = bundleProvider(rows.kind) ?? bundleProvider(rows.job) ?? (isLlmProvider(rec) ? rec : null) ?? llm.provider;
   const primary = resolveSlot(kind, provider, { kind: rows.kind, job: rows.job }, llm, recs);
   const fallbackLayers = { kind: fallbackBundleOf(rows.kind), job: fallbackBundleOf(rows.job) };
-  const fallbackProvider = [bundleProvider(fallbackLayers.kind), bundleProvider(fallbackLayers.job)]
-    .find((p): p is LlmProvider => p != null && p !== provider) ?? otherProvider(provider);
-  const fallback = llm.fallback ? resolveSlot(kind, fallbackProvider, fallbackLayers, llm, recs) : null;
+  const fallbackProvider = fallbackProviderOf(
+    provider, [bundleProvider(fallbackLayers.kind), bundleProvider(fallbackLayers.job), recommendedFallback(kind, recs)], llm,
+  );
+  const fallback = fallbackProvider ? resolveSlot(kind, fallbackProvider, fallbackLayers, llm, recs) : null;
   return {
     kind,
     home: CALL_KINDS[kind].home,
@@ -309,14 +323,20 @@ export async function loadKindPolicyRows(db: Db): Promise<Partial<Record<CallKin
 }
 
 /**
- * 이 설치본에서 쓸 추천표 — agy가 없으면(실행 파일을 못 찾음) 추천 주 공급자 agy를 뺀다(호출 종류 설계 §13.3). 저장소가 공개라 agy가 없는 설치본이 있고,
- * 그 설치본에서 일곱 종류가 agy → codex로만 가면 claude만 있는 설치본은 그 종류가 통째로 실패한다(전에는 전역 주 공급자가 받았다). 그래서 agy가 없으면 그 종류는 전과 같이 전역 주 공급자로 푼다.
+ * 이 설치본에서 쓸 추천표 — 추천 주 공급자 · 추천 폴백 공급자 가운데 이 기기에 실행 파일이 없는 공급자를 뺀다(공급자 셋 공통 — 호출 종류 설계 §13.3).
+ * 저장소가 공개라 설치본마다 가진 CLI가 다르다: 추천이 없는 CLI로 보내면 그 종류가 통째로 실패한다(claude만 있는 설치본에서 agy → codex). 뺀 칸은 그 층을 건너뛰어
+ * 전역 칸(사람이 그 설치본에 맞춰 고른 값)으로 푼다. 모델 칸(kinds)은 그대로다 — 공급자를 고르는 값이 아니다.
  * 정책을 푸는 입구(데몬 state.ts · 읽기 loadCallPolicies · 저장 전 검사)가 이것을 부른다. 순수 해석(resolveCallPolicy)의 기본값은 저장소 표 그대로다(시험이 고정 표를 끼우는 자리).
  */
-export function installedRecommendations(hasAgy: boolean = agyExecutableOnce() != null, recs: ModelRecommendations = RECOMMENDATIONS): ModelRecommendations {
-  if (hasAgy) return recs;
-  const primary = Object.fromEntries(Object.entries(recs.primary ?? {}).filter(([, p]) => p !== "agy")) as ModelRecommendations["primary"];
-  return { ...recs, primary };
+export function installedRecommendations(
+  installed: ReadonlySet<LlmProvider> = installedProviders(), recs: ModelRecommendations = RECOMMENDATIONS,
+): ModelRecommendations {
+  const keep = (m: Partial<Record<CallKindId, LlmProvider>> | undefined) =>
+    Object.fromEntries(Object.entries(m ?? {}).filter(([, p]) => p != null && installed.has(p))) as Partial<Record<CallKindId, LlmProvider>>;
+  const primary = keep(recs.primary);
+  const fallback = keep(recs.fallback);
+  const same = (a: object | undefined, b: object) => Object.keys(a ?? {}).length === Object.keys(b).length;
+  return same(recs.primary, primary) && same(recs.fallback, fallback) ? recs : { ...recs, primary, fallback };
 }
 
 /** 호출 종류 전부(`CALL_KIND_IDS`)의 유효 호출 정책(순수) — 종류마다 자기 종류 행과 **집 잡**(CALL_KINDS[kind].home)의 행으로 푼다(정리 노트 잡이 이어 붙이는 연결 제안도 연결 제안 잡의 행).
@@ -447,7 +467,7 @@ function inVocab(v: unknown, vocab: readonly string[]): v is string {
 }
 
 const LLM_PATCH_KEYS: readonly string[] = [
-  "provider", "fallback", "claudeModel", "claudeEffort", "codexModel", "codexEffort",
+  "provider", "fallbackProvider", "claudeModel", "claudeEffort", "codexModel", "codexEffort", "agyModel", "agyEffort",
   "windowStartHour", "windowEndHour", "dailyCap",
 ];
 
@@ -510,13 +530,15 @@ export function validateLlmPolicyPatch(body: unknown): { ok: true; patch: LlmPol
   const patch: LlmPolicyPatch = {};
 
   if ("provider" in body) {
-    // 전역 주 공급자는 claude · codex뿐(§13.2) — agy는 종류 칸 · 잡 칸에서 고른다.
-    if (!isGlobalProvider(body.provider)) return reject(`provider는 ${GLOBAL_PROVIDERS.join("|")}만 허용됩니다(agy는 종류 · 잡 칸에서 고릅니다)`);
+    if (!isLlmProvider(body.provider)) return reject(`provider는 ${LLM_PROVIDERS.join("|")}만 허용됩니다`);
     patch.provider = body.provider;
   }
-  if ("fallback" in body) {
-    if (typeof body.fallback !== "boolean") return reject("fallback은 boolean이어야 합니다");
-    patch.fallback = body.fallback;
+  if ("fallbackProvider" in body) {
+    // null = 폴백 끔. 값이면 주와 달라야 한다 — 이 본문 안에서 둘을 함께 보냈으면 여기서, 한 칸만 보냈으면 저장된 다른 칸과 llmFallbackProviderError가 견준다.
+    const v = body.fallbackProvider;
+    if (v !== null && !isLlmProvider(v)) return reject(`fallbackProvider는 null|${LLM_PROVIDERS.join("|")}만 허용됩니다`);
+    if (v !== null && v === patch.provider) return reject("폴백 공급자가 주 공급자와 같습니다 — 다른 공급자를 고르거나 폴백을 끄세요");
+    patch.fallbackProvider = v;
   }
   // 공급자별 칸 — 그 공급자의 어휘만(codex 모델을 claude 칸에 넣지 못한다). null = 그 CLI 기본.
   const vocabFields = [
@@ -524,6 +546,8 @@ export function validateLlmPolicyPatch(body: unknown): { ok: true; patch: LlmPol
     ["claudeEffort", PROVIDER_VOCAB.claude.efforts],
     ["codexModel", PROVIDER_VOCAB.codex.models],
     ["codexEffort", PROVIDER_VOCAB.codex.efforts],
+    ["agyModel", PROVIDER_VOCAB.agy.models],
+    ["agyEffort", PROVIDER_VOCAB.agy.efforts],
   ] as const;
   for (const [key, vocab] of vocabFields) {
     if (!(key in body)) continue;
@@ -584,7 +608,7 @@ export function validateJobPolicyPatch(
 
   // 공급자 덮어쓰기 묶음 둘(머리주석) — 주 칸과 폴백 칸이 같은 검사 한 벌을 지난다.
   if (BUNDLE_PATCH_KEYS.some((k) => k in body)) {
-    if (!meta.usesProvider) return reject(`${meta.label}은(는) claude/codex 공급자를 쓰지 않습니다`);
+    if (!meta.usesProvider) return reject(`${meta.label}은(는) LLM 공급자를 쓰지 않습니다`);
     const bad = readBundles(body, patch);
     if (bad) return bad;
   }
@@ -624,6 +648,18 @@ function sameProviderError(primary: LlmProvider, fallbackProvider: string | null
  *  남아 있는 옛 겹침이 상관없는 칸의 저장을 막지 않게. 종류 칸의 유효한 patch는 늘 둘 중 하나를 건드린다(model·effort는 provider와 함께만 온다). */
 function touchesProvider(patch: KindPolicyPatch): boolean {
   return patch.provider !== undefined || patch.fallbackProvider !== undefined;
+}
+
+/** 전역 칸 저장 전 검사 — 저장한 뒤의 주 공급자와 폴백 공급자가 같아지는 저장을 거부한다(한 칸만 보낸 부분 저장이 저장된 다른 칸과 겹치는 경우 — 둘을 함께 보낸 본문은
+ *  validateLlmPolicyPatch가 이미 본다). 화면은 두 칸을 함께 보낸다(주를 폴백과 같은 값으로 바꾸면 폴백을 옛 주로 바꿔 보낸다 — labels.ts withGlobalProvider). DB도 같은 행을 거부한다(0086 CHECK). */
+export async function llmFallbackProviderError(db: Db, patch: LlmPolicyPatch): Promise<string | null> {
+  if (patch.provider === undefined && patch.fallbackProvider === undefined) return null;
+  const current = await loadLlmPolicy(db);
+  const provider = patch.provider ?? current.provider;
+  const fallbackProvider = patch.fallbackProvider !== undefined ? patch.fallbackProvider : current.fallbackProvider;
+  return fallbackProvider != null && fallbackProvider === provider
+    ? `저장하면 폴백 공급자가 주 공급자(${provider})와 같아집니다 — 다른 공급자를 고르거나 폴백을 끄세요`
+    : null;
 }
 
 /** 종류 칸 저장 전 검사 — 주 공급자는 (저장한 뒤의) 종류 행 → 그 종류의 집 잡 행 → 전역 순으로 푼다(resolveCallPolicy 한 벌). */

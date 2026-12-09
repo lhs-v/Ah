@@ -9,7 +9,7 @@
 import { describe, it, expect } from "vitest";
 import { isCallKindId } from "@/jobs/call-kind-ids";
 import { PROVIDER_VOCAB, type LlmProvider } from "@/jobs/llm-vocab";
-import { RECOMMENDATIONS, recommendationFor, recommendedPrimary, type ModelRecommendations } from "@/jobs/model-recommendations";
+import { RECOMMENDATIONS, recommendationFor, recommendedFallback, recommendedPrimary, type ModelRecommendations } from "@/jobs/model-recommendations";
 
 describe("모델 추천표", () => {
   it("모든 추천은 그 공급자 어휘 안이다", () => {
@@ -62,10 +62,9 @@ describe("추천 주 공급자", () => {
     }
     expect(recommendedPrimary("venue-place")).toBe("agy");
   });
-  it("추천 주 공급자인 종류는 그 공급자 칸과 폴백(codex) 칸이 모두 있다 — 주 칸이 비면 CLI 기본으로 돌고, 폴백 칸이 비면 지금 주 모델을 잃는다", () => {
+  it("추천 주 공급자인 종류는 그 공급자 칸이 있다 — 칸이 비면 CLI 기본으로 돈다", () => {
     for (const [k, p] of Object.entries(RECOMMENDATIONS.primary)) {
       expect(RECOMMENDATIONS.kinds[k as keyof typeof RECOMMENDATIONS.kinds]?.[p!], `${k} · ${p}`).toBeDefined();
-      expect(RECOMMENDATIONS.kinds[k as keyof typeof RECOMMENDATIONS.kinds]?.codex, `${k} · codex`).toBeDefined();
     }
   });
   it("설계 §13.1 표와 같다", () => {
@@ -87,6 +86,31 @@ describe("추천 주 공급자", () => {
     expect(recommendedPrimary("curate", fixture)).toBe("agy");
     expect(recommendedPrimary("note", fixture)).toBeNull();
     expect(recommendedPrimary("curate", { ...fixture, primary: {} })).toBeNull();
+  });
+});
+
+// 2026-12-09 사용자 "SW 아키텍처 혹은 시스템적으로는 동일 선상에 두는 것이 좋지 않은가?" — 폴백 짝(agy → codex)은 코드 안의 표가 아니라 추천표가 적는다.
+describe("추천 폴백 공급자", () => {
+  it("추천 주 공급자를 둔 종류는 폴백 공급자도 적혀 있다 — 지금 일곱 종류 모두 codex(지금 주 모델) · 주와 다르고 그 공급자 칸이 있다", () => {
+    const fallback = RECOMMENDATIONS.fallback ?? {};
+    expect(Object.keys(fallback).sort()).toEqual(Object.keys(RECOMMENDATIONS.primary).sort());
+    for (const [k, p] of Object.entries(fallback)) {
+      const kind = k as keyof typeof RECOMMENDATIONS.kinds;
+      expect(p, k).toBe("codex");
+      expect(p, k).not.toBe(RECOMMENDATIONS.primary[kind]);
+      expect(RECOMMENDATIONS.kinds[kind]?.[p!], `${k} · ${p}`).toBeDefined();
+      expect(recommendedFallback(kind), k).toBe("codex");
+    }
+    expect(recommendedFallback("note")).toBeNull();
+  });
+  it("recs를 넘기면 그 표를 읽는다 — fallback이 없는 표는 늘 null", () => {
+    const fixture: ModelRecommendations = {
+      comparedAt: "2026-01-01", report: "시험용", compared: { claude: [], codex: [], agy: [] }, answeredIds: { claude: {} }, kinds: {},
+      primary: { curate: "agy" }, fallback: { curate: "claude" },
+    };
+    expect(recommendedFallback("curate", fixture)).toBe("claude");
+    expect(recommendedFallback("note", fixture)).toBeNull();
+    expect(recommendedFallback("curate", { ...fixture, fallback: undefined })).toBeNull();
   });
 });
 

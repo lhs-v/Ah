@@ -32,8 +32,8 @@ describe("loadLlmPolicy", () => {
     const db = await freshDb();
     const p = await loadLlmPolicy(db);
     expect(p).toMatchObject({
-      id: "default", provider: "claude", fallback: true,
-      claudeModel: null, claudeEffort: null, codexModel: null, codexEffort: null,
+      id: "default", provider: "claude", fallbackProvider: "codex",
+      claudeModel: null, claudeEffort: null, codexModel: null, codexEffort: null, agyModel: null, agyEffort: null,
       windowStartHour: 0, windowEndHour: 0, dailyCap: null,
       pausedClaudeUntil: null, pausedCodexUntil: null,
     });
@@ -43,7 +43,7 @@ describe("loadLlmPolicy", () => {
 
   it("있는 행은 그대로 읽는다", async () => {
     const db = await freshDb();
-    await db.insert(llmPolicy).values({ id: "default", provider: "codex", dailyCap: 40 });
+    await db.insert(llmPolicy).values({ id: "default", provider: "codex", fallbackProvider: "claude", dailyCap: 40 });
     const p = await loadLlmPolicy(db);
     expect(p.provider).toBe("codex");
     expect(p.dailyCap).toBe(40);
@@ -112,7 +112,7 @@ describe("loadJobPolicies — 덮어쓰기 상속", () => {
   // 큰 모델로 다시의 칸은 호출 종류 정책(resolveCallPolicy — tests/jobs/call-policy.test.ts)만 푼다. 잡 단위 정책은 싣지 않는다(최종 검토 2026-12-06 — 읽는 곳이 없던 칸):
   // 잡이 빠른 모델로 덮어써도(예전엔 다시 물을 칸이 섰다) 유효 정책에 그 칸이 없다.
   it("잡 단위 유효 정책은 큰 모델로 다시 칸을 싣지 않는다 — 잡이 모델을 덮어써도", () => {
-    const llm = { ...LLM_POLICY, provider: "codex" as const };
+    const llm = { ...LLM_POLICY, provider: "codex" as const, fallbackProvider: "claude" as const };
     const row = { jobId: "note" as const, enabled: true, perHour: null, intervalDays: null, manualRequestedAt: null, updatedAt: new Date("2026-12-06T00:00:00Z"),
       provider: "codex" as const, model: "gpt-6.2-sol", effort: "low", fallbackProvider: null, fallbackModel: null, fallbackEffort: null };
     const p = resolveJobPolicy(JOB_META.note, row, llm);
@@ -124,7 +124,7 @@ describe("loadJobPolicies — 덮어쓰기 상속", () => {
     const db = await freshDb();
     await saveLlmPolicy(db, { claudeModel: "sonnet", codexModel: "gpt-6.2-astra", codexEffort: "max" });
     await saveJobPolicy(db, "note", { provider: "claude", model: null, effort: null });
-    await saveLlmPolicy(db, { provider: "codex" });
+    await saveLlmPolicy(db, { provider: "codex", fallbackProvider: "claude" });
     const all = await loadJobPolicies(db);
     expect(all.suggest).toMatchObject({ provider: "codex", model: "gpt-6.2-astra", effort: "max" });
     expect(all.note).toMatchObject({ provider: "claude", model: "sonnet", effort: null });
@@ -153,16 +153,16 @@ describe("loadJobPolicies — 덮어쓰기 상속", () => {
     expect(all.enrich).toMatchObject({ provider: "claude", model: "opus", effort: "max" });
   });
 
-  it("폴백 칸 — 보조 공급자 = 유효 provider의 상대, 모델·effort는 그 공급자의 전역 칸. 폴백 끔·공급자 안 쓰는 잡은 null(수정 1-3)", async () => {
+  it("폴백 칸 — 보조 공급자 = 전역 폴백(주와 같으면 전역 주), 모델·effort는 그 공급자의 전역 칸. 폴백 끔·공급자 안 쓰는 잡은 null(수정 1-3)", async () => {
     const db = await freshDb();
-    await saveLlmPolicy(db, { provider: "claude", fallback: true, claudeModel: "sonnet", claudeEffort: "high", codexModel: "gpt-6.2-astra", codexEffort: "xhigh" });
+    await saveLlmPolicy(db, { provider: "claude", fallbackProvider: "codex", claudeModel: "sonnet", claudeEffort: "high", codexModel: "gpt-6.2-astra", codexEffort: "xhigh" });
     await saveJobPolicy(db, "enrich", { provider: "codex", model: "gpt-6.2-sol", effort: "max" });
     let all = await loadJobPolicies(db);
     expect(all.note).toMatchObject({ provider: "claude", fallbackProvider: "codex", fallbackModel: "gpt-6.2-astra", fallbackEffort: "xhigh" });
     // 잡 덮어쓰기가 codex면 폴백은 claude의 **전역** 칸(덮어쓰기 값은 주 공급자에만)
     expect(all.enrich).toMatchObject({ provider: "codex", model: "gpt-6.2-sol", fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: "high" });
     expect(all.cwc).toMatchObject({ fallback: false, fallbackProvider: null, fallbackModel: null, fallbackEffort: null });
-    await saveLlmPolicy(db, { fallback: false });
+    await saveLlmPolicy(db, { fallbackProvider: null });
     all = await loadJobPolicies(db);
     expect(all.note).toMatchObject({ fallback: false, fallbackProvider: null, fallbackModel: null, fallbackEffort: null });
   });
@@ -261,10 +261,14 @@ describe("requestManual / clearManual", () => {
 describe("validateLlmPolicyPatch", () => {
   it("허용 조합은 그대로 통과", () => {
     const body = {
-      provider: "codex", fallback: false, claudeModel: null, claudeEffort: "max",
-      codexModel: "gpt-6.2-sol", codexEffort: "max", windowStartHour: 22, windowEndHour: 6, dailyCap: null,
+      provider: "codex", fallbackProvider: null, claudeModel: null, claudeEffort: "max",
+      codexModel: "gpt-6.2-sol", codexEffort: "max", agyModel: null, agyEffort: null, windowStartHour: 22, windowEndHour: 6, dailyCap: null,
     };
     expect(validateLlmPolicyPatch(body)).toEqual({ ok: true, patch: body });
+    // 사용자 2026-12-09 "시스템적으로는 동일 선상에" — 전역 주 공급자 · 폴백 공급자는 세 공급자 어느 것이든(주와 다르게), agy 칸은 claude · codex 칸과 같은 칸
+    const agy = { provider: "agy", fallbackProvider: "claude", agyModel: "gemini-4-hydrogen", agyEffort: "xhigh" };
+    expect(validateLlmPolicyPatch(agy)).toEqual({ ok: true, patch: agy });
+    expect(validateLlmPolicyPatch({ fallbackProvider: "agy" })).toEqual({ ok: true, patch: { fallbackProvider: "agy" } });
     expect(validateLlmPolicyPatch({ dailyCap: 50 })).toEqual({ ok: true, patch: { dailyCap: 50 } });
   });
 
@@ -274,9 +278,12 @@ describe("validateLlmPolicyPatch", () => {
     ["빈 본문", {}],
     ["provider 어휘 밖", { provider: "gemini" }],
     ["provider null(전역 공급자는 비울 수 없다)", { provider: null }],
-    // 설계 §13.2 — 사용자 2026-12-09 "모든 작업을 주작업자를 agy로 두자는 것이 아니라": 전역 주 공급자는 claude · codex뿐
-    ["전역 주 공급자 agy", { provider: "agy" }],
-    ["fallback 비불리언", { fallback: "yes" }],
+    ["옛 폴백 스위치(0084에서 폴백 공급자로)", { fallback: true }],
+    ["폴백 공급자 어휘 밖", { fallbackProvider: "gemini" }],
+    ["주와 같은 폴백 공급자", { provider: "agy", fallbackProvider: "agy" }],
+    ["agy 모델 어휘 밖", { agyModel: "gemini-9" }],
+    ["codex 모델을 agy 칸에", { agyModel: "gpt-6.2-sol" }],
+    ["agy effort max(agy는 xhigh까지)", { agyEffort: "max" }],
     ["claude 모델 어휘 밖", { claudeModel: "haiku" }],
     ["codex 모델을 claude 칸에", { claudeModel: "gpt-6.2-sol" }],
     ["claude 모델을 codex 칸에", { codexModel: "opus" }],
@@ -518,7 +525,7 @@ describe("saveKindPolicy", () => {
 describe("kindFallbackProviderError · jobFallbackProviderError — 저장한 폴백 공급자가 실효 주 공급자와 같으면 거부(설계 §5)", () => {
   it("종류 — 주는 종류 칸 → 집 잡 칸 → 전역 순으로 푼다(운영 모양: 전역 codex)", async () => {
     const db = await freshDb();
-    await saveLlmPolicy(db, { provider: "codex" });
+    await saveLlmPolicy(db, { provider: "codex", fallbackProvider: "claude" });
     expect(await kindFallbackProviderError(db, "note", { fallbackProvider: "codex" })).toEqual(expect.any(String));
     expect(await kindFallbackProviderError(db, "note", { fallbackProvider: "claude" })).toBeNull();
     // 집 잡 칸이 주를 정한다 — 연결 제안의 집은 연결 제안 잡이라 정리 노트 잡 칸은 닿지 않는다
@@ -536,7 +543,7 @@ describe("kindFallbackProviderError · jobFallbackProviderError — 저장한 �
 
   it("종류 — 같은 저장 안의 주 칸이 바뀐 주다 · 이미 저장된 폴백과도 견준다", async () => {
     const db = await freshDb();
-    await saveLlmPolicy(db, { provider: "codex" });
+    await saveLlmPolicy(db, { provider: "codex", fallbackProvider: "claude" });
     await saveKindPolicy(db, "note", { fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: "medium" });
     // 주를 claude로 바꾸면 저장돼 있던 claude 폴백과 같아진다
     expect(await kindFallbackProviderError(db, "note", { provider: "claude", model: null, effort: null })).toEqual(expect.any(String));
@@ -550,7 +557,7 @@ describe("kindFallbackProviderError · jobFallbackProviderError — 저장한 �
 
   it("잡 — 주는 잡 칸 → 전역 순이고 '저장한 뒤' 모양으로 푼다", async () => {
     const db = await freshDb();
-    await saveLlmPolicy(db, { provider: "codex" });
+    await saveLlmPolicy(db, { provider: "codex", fallbackProvider: "claude" });
     expect(await jobFallbackProviderError(db, "note", { fallbackProvider: "codex" })).toEqual(expect.any(String));
     expect(await jobFallbackProviderError(db, "note", { fallbackProvider: "claude" })).toBeNull();
     // 같은 저장에서 주를 잡 칸에 두면 그 주로 견준다
@@ -565,7 +572,7 @@ describe("kindFallbackProviderError · jobFallbackProviderError — 저장한 �
   // 설계 §13 — agy 종류는 잡 단위 공급자(codex)와 종류의 주 공급자(agy)가 다르다. 잡 칸의 폴백은 그 잡을 집으로 둔 종류의 폴백이므로 종류의 실효 주 공급자와 견준다.
   it("잡 — agy 종류만 집으로 둔 잡(벤치마크)에는 codex 폴백을 둘 수 있다 · agy 폴백은 주와 같아 거부", async () => {
     const db = await freshDb();
-    await saveLlmPolicy(db, { provider: "codex" });
+    await saveLlmPolicy(db, { provider: "codex", fallbackProvider: "claude" });
     expect(await jobFallbackProviderError(db, "verify.benchmark", { fallbackProvider: "codex" }, RECOMMENDATIONS)).toBeNull();
     expect(await jobFallbackProviderError(db, "verify.benchmark", { fallbackProvider: "agy" }, RECOMMENDATIONS)).toMatch(/agy/);
     // 기관 검증은 종류가 둘(표기 묶기 agy · 프로필 codex) — 어느 한 종류에라도 쓰이는 폴백이면 받는다
@@ -575,9 +582,9 @@ describe("kindFallbackProviderError · jobFallbackProviderError — 저장한 �
 
   it("공급자 칸을 건드리지 않는 저장은 묻지 않는다 — 저장 뒤 전역 주 공급자가 바뀌어 생긴 겹침이 다른 칸 저장을 막지 않는다", async () => {
     const db = await freshDb();
-    await saveLlmPolicy(db, { provider: "codex" });
+    await saveLlmPolicy(db, { provider: "codex", fallbackProvider: "claude" });
     await saveJobPolicy(db, "note", { fallbackProvider: "claude", fallbackModel: null, fallbackEffort: null });
-    await saveLlmPolicy(db, { provider: "claude" }); // 이제 폴백 공급자 = 주 공급자(해석이 그 층을 건너뛴다)
+    await saveLlmPolicy(db, { provider: "claude", fallbackProvider: "codex" }); // 이제 잡 행의 폴백 공급자 = 주 공급자(해석이 그 층을 건너뛴다) — 전역은 화면처럼 자리를 바꿔 저장한다(0086 CHECK)
     expect(await jobFallbackProviderError(db, "note", { enabled: false })).toBeNull();
     expect(await jobFallbackProviderError(db, "note", { perHour: 3 })).toBeNull();
     expect(await jobFallbackProviderError(db, "note", { fallbackProvider: "claude", fallbackModel: null, fallbackEffort: null })).toEqual(expect.any(String));
@@ -586,7 +593,7 @@ describe("kindFallbackProviderError · jobFallbackProviderError — 저장한 �
 
   it("폴백 공급자가 비어 있으면 늘 통과한다 · 거절 문장은 같은 공급자의 이름을 말한다", async () => {
     const db = await freshDb();
-    await saveLlmPolicy(db, { provider: "codex" });
+    await saveLlmPolicy(db, { provider: "codex", fallbackProvider: "claude" });
     expect(await kindFallbackProviderError(db, "note", { provider: "codex", model: null, effort: null })).toBeNull();
     expect(await jobFallbackProviderError(db, "note", { provider: "codex", model: null, effort: null })).toBeNull();
     expect(await kindFallbackProviderError(db, "note", { fallbackProvider: "codex" })).toContain("codex");

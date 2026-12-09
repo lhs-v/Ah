@@ -8,7 +8,7 @@
  * 정지 해제는 이 경로가 아니다(POST /api/jobs/resume 한 길 — 저장 폼이 정지를 조용히 풀지 않게).
  */
 import type { Db } from "@/db/client";
-import { loadLlmPolicy, saveLlmPolicy, validateLlmPolicyPatch, type LlmPolicy } from "@/jobs/policy";
+import { llmFallbackProviderError, loadLlmPolicy, saveLlmPolicy, validateLlmPolicyPatch, type LlmPolicy } from "@/jobs/policy";
 import { formatSignal } from "@/jobs/signals";
 import { notifyNoteRunner } from "@/notes/notify";
 import type { RequestJobRunDeps } from "@/jobs/manual-request";
@@ -28,6 +28,8 @@ export async function applyLlmPolicyBody(
 ): Promise<{ ok: true; policy: LlmPolicy } | ApiFail> {
   const r = validateLlmPolicyPatch(body);
   if (!r.ok) return { ok: false, status: 400, error: r.error };
+  const conflict = await llmFallbackProviderError(db, r.patch);
+  if (conflict) return { ok: false, status: 400, error: conflict };
   await saveLlmPolicy(db, r.patch);
   await wakeDaemonAfterPolicySave(db, deps, "전역 정책");
   // 저장 함수의 반환 형상에 기대지 않고 다시 읽는다 — 응답이 곧 다음 GET과 같은 행이어야 화면이 흔들리지 않는다.

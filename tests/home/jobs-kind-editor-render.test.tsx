@@ -25,7 +25,7 @@ const kindView = (id: CallKindId, over: Partial<KindRowView> = {}): KindRowView 
   id, label: CALL_KINDS[id].label, does: CALL_KINDS[id].does, webSearch: CALL_KINDS[id].webSearch,
   week: { ...emptyKindTally(), calls: 10 }, byModelShare: [],
   primaryText: "gpt-6.1-terra · low(추천 2026-12-05)", primaryChip: "terra · low", fallbackText: null, source: "recommended", why: null, alerts: [],
-  raw: NO_RAW, inheritedProvider: "codex", editable: (JOB_META[CALL_KINDS[id].home].kinds ?? []).length >= 2, homeLabel: JOB_META[CALL_KINDS[id].home].label, ...over,
+  raw: NO_RAW, fallbackProvider: null, inheritedProvider: "codex", editable: (JOB_META[CALL_KINDS[id].home].kinds ?? []).length >= 2, homeLabel: JOB_META[CALL_KINDS[id].home].label, ...over,
 });
 /** 슬롯 하나의 select 조각. */
 const select = (html: string, name: string) => {

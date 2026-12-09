@@ -79,5 +79,14 @@
     "citation-verify": "agy",
     "recommend-approach": "agy"
   },
+  "fallback": {
+    "venue-place": "codex",
+    "venue-year": "codex",
+    "institution-promote": "codex",
+    "benchmark-verify": "codex",
+    "first-page": "codex",
+    "citation-verify": "codex",
+    "recommend-approach": "codex"
+  },
   "primaryWhy": "2026-12-09 — Gemini 답이 codex와 같고 답이 바뀌지 않는 종류만 agy(Gemini 한도)에 먼저 둔다. 한도가 차면 codex가 받는다. 근거: reports/llm-policy/2026-12-09-gemini-placement/report.md"
 }

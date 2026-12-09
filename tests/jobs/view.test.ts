@@ -91,7 +91,7 @@ describe("loadJobsState — 표 데이터", () => {
   it("off · blocked · 덮어쓰기 — 정지는 그 잡의 **유효** 공급자만 막고, 공급자를 안 쓰는 잡은 안 막는다(폴백 끔)", async () => {
     const db = await createTestDb();
     await loadLlmPolicy(db);
-    await db.update(llmPolicy).set({ fallback: false }); // 폴백이 켜져 있으면 반대편이 받는다(다음 it)
+    await db.update(llmPolicy).set({ fallbackProvider: null }); // 폴백이 켜져 있으면 폴백 공급자가 받는다(다음 it)
     await db.insert(jobPolicy).values([
       { jobId: "curate", enabled: false },
       { jobId: "enrich", provider: "codex" }, // "다르게" — 이 잡만 codex
@@ -150,7 +150,7 @@ describe("loadJobsState — 표 데이터", () => {
   // 데몬 판정(scheduler blockingProvider)과 같은 규칙 — 잡이 부르는 종류 하나라도 쓸 공급자가 없으면 그 잡은 데몬이 안 고르므로 화면도 막힘이다("화면은 대기인데 데몬은 선다"가 없게).
   it("종류 하나가 막힌 잡도 막힘이다 — 폴백 끔 · 연결 제안 잡이 codex · codex 정지 → 정리 노트 잡은 claude가 살아 있어도 blocked · 폴백이 켜져 있으면 idle · 인박스의 잡 줄도 같다", async () => {
     const db = await createTestDb();
-    await saveLlmPolicy(db, { provider: "claude", fallback: false });
+    await saveLlmPolicy(db, { provider: "claude", fallbackProvider: null });
     await saveJobPolicy(db, "suggest", { provider: "codex", model: "gpt-6.2-sol", effort: "low" });
     await pauseProvider(db, "codex", min(60));
     const s = await load(db);
@@ -160,7 +160,7 @@ describe("loadJobsState — 표 데이터", () => {
     expect(job(s, "enrich").status).toBe("idle");
     expect(job(s, "cwc").status).toBe("idle");         // 수확 — 종류 없음
     expect((await loadJobTurn(db, "note", NOW)).row.status).toBe("blocked");
-    await saveLlmPolicy(db, { fallback: true });       // 폴백이 켜지면 claude가 연결 제안을 받는다
+    await saveLlmPolicy(db, { fallbackProvider: "codex" }); // 폴백이 켜지면 claude(전역 주 — 연결 제안 잡의 codex와 다른 첫 공급자)가 연결 제안을 받는다
     expect(job(await load(db), "note").status).toBe("idle");
     expect((await loadJobTurn(db, "note", NOW)).row.status).toBe("idle");
   });
@@ -349,7 +349,7 @@ describe("loadJobsState — 표 데이터", () => {
 
   it("기본 hasWork의 웹 컨텍스트 — LLM은 못 부르고, 종류 정책(callPolicies)은 열네 종류가 모두 실린다(필수 칸 · 전역 행으로 푼 값)", async () => {
     const db = await createTestDb();
-    await db.insert(llmPolicy).values({ id: "default", provider: "codex" });
+    await db.insert(llmPolicy).values({ id: "default", provider: "codex", fallbackProvider: "claude" });
     const seen: JobCtx[] = [];
     const spy = vi.spyOn(JOB_REGISTRY.note, "hasWork").mockImplementation(async (ctx) => { seen.push(ctx); return 4; });
     try {
@@ -671,7 +671,7 @@ describe("호출 종류 줄 재료 — 지난 7일 기록", () => {
 
   it("저자 검증 줄은 종류 둘 — 운영 추천값과 출처 · 추천일 때만 근거", async () => {
     const db = await createTestDb();
-    await saveLlmPolicy(db, { provider: "codex" }); // 운영의 주 공급자 — 시험 DB의 기본 전역 칸은 claude
+    await saveLlmPolicy(db, { provider: "codex", fallbackProvider: "claude" }); // 운영의 주 공급자 — 시험 DB의 기본 전역 칸은 claude
     const s = await load(db, kindDeps);
     const row = job(s, "verify.author");
     expect(row.kinds.map((k) => k.id)).toEqual(["author-identity", "author-affiliation"]);
@@ -685,7 +685,7 @@ describe("호출 종류 줄 재료 — 지난 7일 기록", () => {
     expect(s.comparedAt).toBe("2026-12-05");
     expect(s.modelListFetchedAt).toBe("2026-12-05T15:56:33Z");
     expect(s.modelListRead).toBe(true);
-    expect(s.defaults).toEqual({ codex: "gpt-6.2-astra · low", claude: "opus[1m] · high" });
+    expect(s.defaults).toEqual({ codex: "gpt-6.2-astra · low", claude: "opus[1m] · high", agy: "gemini-4-neon · medium" });
     expect(s.kindsSince).toBeNull();
   });
 
@@ -722,7 +722,7 @@ describe("호출 종류 줄 재료 — 지난 7일 기록", () => {
 
   it("종류 줄은 저장 칸을 그대로 싣는다(raw — 행이 없으면 전부 null) · 물려받는 공급자는 이 칸을 비웠을 때의 주 공급자(집 잡 칸 → 전역)", async () => {
     const db = await createTestDb();
-    await saveLlmPolicy(db, { provider: "codex" });
+    await saveLlmPolicy(db, { provider: "codex", fallbackProvider: "claude" });
     await saveJobPolicy(db, "verify.author", { provider: "claude", model: null, effort: null });
     const at = new Date("2026-12-06T01:02:03Z");
     await db.insert(llmKindPolicy).values({
@@ -746,12 +746,29 @@ describe("호출 종류 줄 재료 — 지난 7일 기록", () => {
   // 설계 §13.3 — 종류 칸을 비우면 따르는 공급자는 집 잡 칸 → 추천 주 공급자 → 전역이다. agy 종류는 잡 단위 공급자(codex)가 아니라 agy에서 출발한다(이 설치본에 agy가 있을 때만).
   it("종류 칸 편집의 출발 공급자 — agy 종류는 추천 주 공급자(agy) · agy가 없는 설치본은 전역", async () => {
     const db = await createTestDb();
-    await saveLlmPolicy(db, { provider: "codex" });
+    await saveLlmPolicy(db, { provider: "codex", fallbackProvider: "claude" });
     const withAgy = await load(db, { ...kindDeps, recommendations: RECOMMENDATIONS });
     expect(job(withAgy, "verify.venue").kinds.map((k) => k.inheritedProvider)).toEqual(["agy", "agy"]);
     expect(job(withAgy, "verify.institution").kinds.map((k) => [k.id, k.inheritedProvider])).toEqual([["institution-promote", "agy"], ["institution-profile", "codex"]]);
-    const noAgy = await load(db, { ...kindDeps, recommendations: installedRecommendations(false) });
+    const noAgy = await load(db, { ...kindDeps, recommendations: installedRecommendations(new Set(["claude", "codex"])) });
     expect(job(noAgy, "verify.venue").kinds.map((k) => k.inheritedProvider)).toEqual(["codex", "codex"]);
+  });
+
+  // 2026-12-09 독립 검토 — 종류가 그 잡에만 사는 잡(인용 쌍 · 벤치마크 · 첫 쪽 · 다른 접근 · 실린 곳/해)은 잡 줄의 "다르게"가 종류의 칸을 고친다.
+  // 그 줄의 출발값이 잡 단위 공급자(전역 codex · 폴백 claude)면 "다르게"·"따로"를 켜고 그대로 저장하는 순간 agy → codex · codex → claude로 바뀐다.
+  it("잡 줄 편집의 출발 공급자 — 그 잡을 집으로 둔 종류가 모두 같은 공급자면 그것(agy · 폴백 codex) · 갈리면 잡 단위 값", async () => {
+    const db = await createTestDb();
+    await saveLlmPolicy(db, { provider: "codex", fallbackProvider: "claude" });
+    const s = await load(db, { ...kindDeps, recommendations: RECOMMENDATIONS });
+    for (const id of ["verify.citation", "verify.benchmark", "affiliations", "recommend", "verify.venue"] as const) {
+      expect([job(s, id).inheritedProvider, job(s, id).fallbackProvider], id).toEqual(["agy", "codex"]);
+    }
+    // 집으로 둔 종류가 갈리는 잡(기관 검증 — 표기 묶기는 agy · 기관 프로필은 codex)과 agy를 안 쓰는 잡은 잡 단위 값 그대로
+    expect([job(s, "verify.institution").inheritedProvider, job(s, "verify.institution").fallbackProvider]).toEqual(["codex", "claude"]);
+    expect([job(s, "note").inheritedProvider, job(s, "note").fallbackProvider]).toEqual(["codex", "claude"]);
+    // agy가 없는 설치본은 추천을 건너뛰어 전역과 같다
+    const noAgy = await load(db, { ...kindDeps, recommendations: installedRecommendations(new Set(["claude", "codex"])) });
+    expect([job(noAgy, "verify.citation").inheritedProvider, job(noAgy, "verify.citation").fallbackProvider]).toEqual(["codex", "claude"]);
   });
 
   it("7일 동안 부르지 않은 종류는 week null — 0을 지어내지 않는다 · 부른 종류는 칸 그대로 + 답한 모델 비율(많은 순 · 동률은 이름순)", async () => {
