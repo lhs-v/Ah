@@ -213,7 +213,7 @@ export default function LlmPolicyCard(props: {
 
       <p style={{ fontSize: FS_BADGE, color: "var(--muted)", margin: 0 }}>
         창 밖이 조용한 시간입니다 — 배치·주기 LLM 잡(개념 보강·검증·큐레이션)은 쉬고, 노트·연결 제안(도착 즉시)과
-        수확은 계속 돕니다. 시작=종료면 하루 종일. 일일 총량은 claude·codex 호출 합(자정 리셋)이고 비우면
+        수확은 계속 돕니다. 시작=종료면 하루 종일. 일일 총량은 LLM 호출 합(claude·codex·agy — 자정 리셋)이고 비우면
         상한이 없습니다. 잡마다 다른 공급자·모델을 쓰려면 아래 잡 표에서 행을 펼쳐 &quot;다르게&quot;를 켜세요.
       </p>
       {msg && <div role="status" style={{ fontSize: FS[0], color: "var(--muted)" }}>{msg}</div>}

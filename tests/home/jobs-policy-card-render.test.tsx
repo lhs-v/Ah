@@ -87,6 +87,11 @@ describe("LlmPolicyCard — 공급자별 칸 접힘", () => {
     expect(html).toMatch(/<input(?=[^>]*name="daily-cap")(?=[^>]*placeholder="없음")[^>]*>/);
     expect(html).toContain(">저장<");
   });
+
+  // 일일 총량은 LLM 호출 수 전부다(run-record llmCallsOf — 2026-12-09부터 agy 호출도 센다 · 호출 종류 설계 §13.6) — 안내가 두 공급자만 말하면 틀린다.
+  it("일일 총량 안내는 agy 호출도 센다고 말한다", () => {
+    expect(render()).toContain("일일 총량은 LLM 호출 합(claude·codex·agy — 자정 리셋)");
+  });
 });
 
 describe("빈 칸의 이름 — 비우면 도는 실제 기본값", () => {
