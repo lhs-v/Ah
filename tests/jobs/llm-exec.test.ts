@@ -263,6 +263,18 @@ describe.skipIf(process.platform === "win32")("execCommand(agy) — 봉투 · �
     expect(err).not.toBeInstanceOf(LimitError);
   });
 
+  // 빈 답인데 한도인지도 모르면 실패로 던진다 — 빈 답은 회로 차단이 세지 않아, 한도 확인이 늘 실패하는 고장에서 agy가 영영 정지되지 않고 호출마다 agy · 한도 확인 · codex를 다 치른다.
+  it("SUCCESS인 빈 답이어도 한도 확인을 못 읽으면 일반 실패(한도 아님) — 회로 차단이 센다", () => {
+    const err = catchErr(() => execCommand(agyCmd({ stdout: envelope({ response: "" }), quota: null }).cmd));
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(LimitError);
+    expect((err as Error).message).toContain("한도 확인");
+  });
+
+  it("봉투 앞에 다른 줄(갱신 안내 등)이 있어도 마지막 JSON 줄을 봉투로 읽는다", () => {
+    expect(execCommand(agyCmd({ stdout: `A new version is available\n${envelope()}` }).cmd).text).toBe("답");
+  });
+
   it("대화 지우기 실패는 호출 판정을 바꾸지 않는다 · 대화 id가 없으면 지우지 않는다", () => {
     expect(execCommand(agyCmd({ stdout: envelope(), cleanFails: true }).cmd).text).toBe("답");
     const noId = agyCmd({ stdout: envelope({ conversation_id: "" }) });

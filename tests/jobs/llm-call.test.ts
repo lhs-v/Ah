@@ -251,11 +251,12 @@ describe("llm-call/createLlmCaller.call — 답의 provider·model·effort는 �
 describe("llm-call/createLlmCaller.call — 주 공급자를 조립하지 못하면 폴백만", () => {
   const AGY_SPEC = llmCallSpec(pol({ provider: "agy", model: "gemini-4-neon", effort: "medium", fallback: true, fallbackProvider: "codex", fallbackModel: "gpt-6.1-terra", fallbackEffort: "low" }));
   it("agy 실행 파일이 없으면 codex만 부른다 — 기록은 codex 칸 · fellBack · 조립 불가 알림은 사유마다 1회", () => {
-    const h = harness(() => "B"); // RUN에는 agyExecutable이 없다
+    const h = harness(() => "B", { ...RUN, isWin: false }); // agyExecutable이 없다
     expect(h.caller.call(AGY_SPEC, "P")).toEqual({ text: "B", provider: "codex", model: "gpt-6.1-terra", effort: "low", fellBack: true, usage: null, answeredId: null });
     expect(h.calls).toEqual(["codex:gpt-6.1-terra"]);
     h.caller.call(AGY_SPEC, "P2");
     expect(h.logs.filter((l) => l.includes("주 공급자 조립 불가(agy)"))).toHaveLength(1);
+    expect(h.logs[0]).toContain("agy CLI 없음");
   });
   it("agy가 있으면 agy가 주다", () => {
     const h = harness(() => "A", { ...RUN, isWin: false, agyExecutable: "/Users/u/.local/bin/agy" });
@@ -264,7 +265,7 @@ describe("llm-call/createLlmCaller.call — 주 공급자를 조립하지 못하
   });
   it("폴백이 없으면 조립 실패를 그대로 던진다(지금 규칙 — 부를 공급자가 없다)", () => {
     const noFallback = llmCallSpec(pol({ provider: "agy", model: "gemini-4-neon", effort: "medium", fallback: false }));
-    expect(() => harness(() => "B").caller.call(noFallback, "P")).toThrow(/agy CLI 없음/);
+    expect(() => harness(() => "B", { ...RUN, isWin: false }).caller.call(noFallback, "P")).toThrow(/agy CLI 없음/);
   });
 });
 

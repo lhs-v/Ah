@@ -119,7 +119,7 @@ describe("llm-provider/buildProviderCommand — agy", () => {
     expect(c.file).toBe("/Users/u/.local/bin/agy");
     expect(c.args).toEqual([
       "--print", `${CODEX_PROMPT_PREFIX}\n\n질문`, "--model", "gemini-4-hydrogen-low",
-      "--output-format", "json", "--sandbox", "--disable-slash-commands", "--print-timeout", "900s",
+      "--output-format", "json", "--sandbox", "--disable-slash-commands", "--print-timeout", "840s",
     ]);
     expect(c.prompt).toBe("");
     expect(c.provider).toBe("agy");
@@ -136,6 +136,14 @@ describe("llm-provider/buildProviderCommand — agy", () => {
     expect(c.args).toContain("gemini-4-neon-medium");
     expect(c.args).not.toContain("--search");
     expect(c.label).toBe("agy:gemini-4-neon");
+  });
+  // agy 자체 시간 제한이 Node의 실행 상한(15분)보다 먼저 끝나야 봉투(대화 id)를 받아 그 대화를 지울 수 있다.
+  it("--print-timeout은 실행 상한보다 1분 짧다(840s)", () => {
+    expect(buildProviderCommand("agy", "q", agy).args).toContain("840s");
+  });
+  // Windows는 셸 경유로 실행해 인자를 한 줄로 잇는다(llm-exec execPlan) — 인자로 넘긴 프롬프트(논문 글)의 셸 문자가 명령이 될 수 있다.
+  it("Windows에서는 조립하지 않는다(throw) — 폴백 공급자만 부른다", () => {
+    expect(() => buildProviderCommand("agy", "q", { ...base, agyExecutable: "C:\\agy.exe" })).toThrow(/Windows/);
   });
   it("실행 파일이 없으면 throw('agy CLI 없음') — 호출 조립이 폴백 공급자만 부른다", () => {
     expect(() => buildProviderCommand("agy", "q", { ...posix, agyExecutable: null })).toThrow(/agy CLI 없음/);

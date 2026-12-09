@@ -172,11 +172,16 @@ export function parseClaudeUsage(stdout: string): { usage: CallUsage | null; ans
  *  · 사용량: 출력 = output_tokens(생각을 품는다 — 2026-12-09 실측 output 34 ≥ thinking 32 · total = input + output) · 추론 = thinking_tokens.
  *    입력 = input_tokens + cache_read_tokens · 캐시 읽기 = cache_read_tokens — 시험 실행기(reports/llm-policy/2026-12-04-model-per-job-2/tools/run.cjs)와 같은 읽기다.
  *    캐시가 input_tokens에 이미 드는지는 확인하지 못했다(2026-12-09 짧은 호출 둘은 캐시 0). 웹 검색 수는 봉투에 없다 — null(모름).
- *  · 봉투가 아니면(로그인 오류 글 · 빈 출력) 빈 답 · 사용량 null · 대화 id null.
+ *  · 봉투가 아니면(로그인 오류 글 · 빈 출력) 빈 답 · 사용량 null · 대화 id null. 봉투 앞에 다른 줄이 끼면 마지막 JSON 줄을 읽는다.
  */
 export function parseAgyEnvelope(stdout: string): { text: string; status: string | null; usage: CallUsage | null; conversationId: string | null } {
   let env: unknown = null;
-  try { env = JSON.parse(stdout.trim()); } catch { /* 봉투가 아니다 */ }
+  try { env = JSON.parse(stdout.trim()); } catch { /* 봉투만 있는 출력이 아니다 — 아래에서 마지막 JSON 줄을 본다 */ }
+  if (!isObject(env)) {
+    // 봉투 앞에 다른 줄(갱신 안내 따위)이 끼면 통째로는 못 읽는다 — 봉투는 한 줄이라 마지막 `{` 줄을 읽는다(2026-12-09 검토).
+    const last = stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("{")).pop();
+    if (last != null) try { env = JSON.parse(last); } catch { /* 봉투가 아니다 */ }
+  }
   if (!isObject(env)) return { text: "", status: null, usage: null, conversationId: null };
   const status = typeof env.status === "string" ? env.status : null;
   const text = status === "SUCCESS" && typeof env.response === "string" && env.response.trim() !== "" ? env.response : "";

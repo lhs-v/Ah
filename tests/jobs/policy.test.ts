@@ -3,6 +3,7 @@
  * 입력 검증 표(순수). 한 파일인 이유: 검증이 거르는 조합(provider 없는 model 등)과 로더의 상속 규칙이 같은
  * "덮어쓰기는 공급자 단위 묶음" 규약의 앞뒤다(주 칸과 폴백 칸 · 잡과 종류가 한 검사를 지난다).
  */
+import { RECOMMENDATIONS } from "@/jobs/model-recommendations";
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
@@ -559,6 +560,17 @@ describe("kindFallbackProviderError · jobFallbackProviderError — 저장한 �
     await saveJobPolicy(db, "note", { fallbackProvider: "claude", fallbackModel: "opus", fallbackEffort: "high" });
     expect(await jobFallbackProviderError(db, "note", { provider: "claude", model: null, effort: null })).toEqual(expect.any(String));
     expect(await jobFallbackProviderError(db, "note", { provider: "codex", model: null, effort: null })).toBeNull();
+  });
+
+  // 설계 §13 — agy 종류는 잡 단위 공급자(codex)와 종류의 주 공급자(agy)가 다르다. 잡 칸의 폴백은 그 잡을 집으로 둔 종류의 폴백이므로 종류의 실효 주 공급자와 견준다.
+  it("잡 — agy 종류만 집으로 둔 잡(벤치마크)에는 codex 폴백을 둘 수 있다 · agy 폴백은 주와 같아 거부", async () => {
+    const db = await freshDb();
+    await saveLlmPolicy(db, { provider: "codex" });
+    expect(await jobFallbackProviderError(db, "verify.benchmark", { fallbackProvider: "codex" }, RECOMMENDATIONS)).toBeNull();
+    expect(await jobFallbackProviderError(db, "verify.benchmark", { fallbackProvider: "agy" }, RECOMMENDATIONS)).toMatch(/agy/);
+    // 기관 검증은 종류가 둘(표기 묶기 agy · 프로필 codex) — 어느 한 종류에라도 쓰이는 폴백이면 받는다
+    expect(await jobFallbackProviderError(db, "verify.institution", { fallbackProvider: "codex" }, RECOMMENDATIONS)).toBeNull();
+    expect(await jobFallbackProviderError(db, "verify.institution", { fallbackProvider: "agy" }, RECOMMENDATIONS)).toBeNull();
   });
 
   it("공급자 칸을 건드리지 않는 저장은 묻지 않는다 — 저장 뒤 전역 주 공급자가 바뀌어 생긴 겹침이 다른 칸 저장을 막지 않는다", async () => {

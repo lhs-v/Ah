@@ -97,6 +97,8 @@ export function buildProviderCommand(
 ): ProviderCommand {
   const label = providerLabel(provider, o);
   if (provider === "agy") {
+    // Windows는 셸 경유로 인자를 한 줄로 잇는다(llm-exec execPlan) — 인자로 넘기는 프롬프트(논문 글)의 셸 문자가 명령이 될 수 있어 부르지 않는다(2026-12-09 검토).
+    if (o.isWin) throw new Error("agy는 Windows에서 부르지 않는다(프롬프트를 셸 인자로 넘기게 된다) — 폴백 공급자만");
     if (!o.agyExecutable) throw new Error("agy CLI 없음 — PATH 또는 ~/.local/bin/agy(Antigravity CLI 설치 · 로그인 필요)");
     const body = `${CODEX_PROMPT_PREFIX}\n\n${prompt}`;
     if (Buffer.byteLength(body, "utf8") > AGY_MAX_PROMPT_BYTES) {
@@ -109,7 +111,8 @@ export function buildProviderCommand(
       // 도구를 플래그로 끌 수 없다 — 앞머리(CODEX_PROMPT_PREFIX)가 "웹 검색은 허용될 때만"이라고 말한다. --sandbox는 터미널을 제한한다.
       args: [
         "--print", body, "--model", `${o.agyModel ?? AGY_DEFAULT_MODEL}-${o.effort ?? AGY_DEFAULT_EFFORT}`,
-        "--output-format", "json", "--sandbox", "--disable-slash-commands", "--print-timeout", `${CLAUDE_CALL_TIMEOUT_MS / 1000}s`,
+        // agy 자체 시간 제한은 실행 상한(CLAUDE_CALL_TIMEOUT_MS)보다 1분 짧게 — Node가 먼저 끊으면 봉투(대화 id)를 못 받아 그 대화를 못 지운다.
+        "--output-format", "json", "--sandbox", "--disable-slash-commands", "--print-timeout", `${CLAUDE_CALL_TIMEOUT_MS / 1000 - 60}s`,
       ],
       prompt: "", // 표준 입력은 읽지 않는다(2026-12-09 확인 — `-`를 글자 그대로 받았다)
       output: { via: "agy-json", quota: { file, args: ["usage", "--json"] }, clean: { file, args: ["conversations", "clean", "-y"] } },

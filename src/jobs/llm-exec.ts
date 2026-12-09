@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { agyLimitFromUsage, limitFromExecError, readProviderOutput, LimitError } from "@/notes/llm-limit";
+import { agyLimitFromUsage, isAgyUsage, limitFromExecError, readProviderOutput, LimitError } from "@/notes/llm-limit";
 import { resolveAgyExecutable, resolveCodexExecutable, codexExecutableStale, codexPathLost, CLAUDE_CALL_TIMEOUT_MS, type ProviderCommand } from "@/notes/llm-provider";
 import { CLAUDE_JOB_SETTINGS } from "@/notes/claude-args";
 import { parseAgyEnvelope, parseClaudeUsage, parseCodexEvents, type ExecResult } from "@/jobs/call-usage";
@@ -136,10 +136,10 @@ export function execCommand(cmd: ProviderCommand): ExecResult {
   }
 }
 
-/** 보조 명령 하나(agy 한도 확인 · 대화 지우기) — 1분 상한 · stdio pipe · 실패는 null(호출 판정을 바꾸지 않는다 — 부르는 쪽이 정한다). */
+/** 보조 명령 하나(agy 한도 확인 · 대화 지우기) — 20초 상한(둘 다 1초 안팎 — 호출 하나가 실행 상한을 크게 넘지 않게) · stdio pipe · 실패는 null(호출 판정을 바꾸지 않는다 — 부르는 쪽이 정한다). */
 function sideCommand(c: { file: string; args: readonly string[] }, cwd: string): string | null {
   try {
-    return execFileSync(c.file, [...c.args], { cwd, encoding: "utf8", timeout: 60_000, maxBuffer: 4 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+    return execFileSync(c.file, [...c.args], { cwd, encoding: "utf8", timeout: 20_000, maxBuffer: 4 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
   } catch {
     return null;
   }
@@ -167,6 +167,9 @@ function execAgy(
     if (limit) throw limit;
     if (failure != null) throw failure;
     if (env.status !== "SUCCESS") throw new Error(`agy 실패(status ${env.status ?? "봉투 없음"}) ${stdout.trim().slice(-200)}`);
+    // 빈 답인데 한도인지도 모른다(한도 확인을 못 읽음) — 실패로 던진다. 빈 답은 회로 차단이 세지 않아, 그대로 두면 한도 확인이 늘 실패하는 고장에서
+    // agy가 영영 정지되지 않고 호출마다 agy · 한도 확인 · codex를 다 치른다(2026-12-09 검토). 한도를 못 읽었다고 한도로 지어내지는 않는다.
+    if (quota == null || !isAgyUsage(quota)) throw new Error("agy 빈 답 — 한도 확인을 읽지 못했다");
     return { text: "", usage: env.usage, answeredId: null };
   } finally {
     if (env.conversationId) sideCommand({ file: out.clean.file, args: [...out.clean.args, env.conversationId] }, cmd.cwd);

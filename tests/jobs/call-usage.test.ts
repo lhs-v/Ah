@@ -246,5 +246,7 @@ describe("parseAgyEnvelope", () => {
     expect(parseAgyEnvelope(env({ usage: { input_tokens: "x", output_tokens: 3 } })).usage).toBeNull();
     expect(parseAgyEnvelope(env({ usage: undefined })).usage).toBeNull();
     expect(parseAgyEnvelope(env({ conversation_id: "" })).conversationId).toBeNull();
+    // 봉투 앞에 다른 줄이 있으면 마지막 JSON 줄을 읽는다
+    expect(parseAgyEnvelope(`update available\n${env({})}\n`).text).toBe("답");
   });
 });

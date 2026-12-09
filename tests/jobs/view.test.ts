@@ -22,7 +22,8 @@ import { JOB_META, JOB_ORDER, jobLabelOf } from "@/jobs/registry-meta";
 import type { JobId } from "@/jobs/ids";
 import { CALL_KIND_IDS } from "@/jobs/call-kind-ids";
 import type { JobCtx } from "@/jobs/runners/types";
-import { loadJobPolicies, loadLlmPolicy, pauseProvider, saveJobPolicy, saveKindPolicy, saveLlmPolicy } from "@/jobs/policy";
+import { installedRecommendations, loadJobPolicies, loadLlmPolicy, pauseProvider, saveJobPolicy, saveKindPolicy, saveLlmPolicy } from "@/jobs/policy";
+import { RECOMMENDATIONS } from "@/jobs/model-recommendations";
 import { jobBackoffUntil } from "@/jobs/backoff";
 import { todayLlmCalls } from "@/jobs/run-record";
 import { JOB_REGISTRY } from "@/jobs/registry";
@@ -740,6 +741,17 @@ describe("호출 종류 줄 재료 — 지난 7일 기록", () => {
     expect(identity.inheritedProvider).toBe("claude"); // 이 종류 칸을 비우면 집 잡(저자 검증) 칸의 claude
     expect(job(s, "verify.author").inheritedProvider).toBe("codex"); // 잡 칸을 비우면 전역
     expect(job(s, "note").kinds[0].inheritedProvider).toBe("codex");
+  });
+
+  // 설계 §13.3 — 종류 칸을 비우면 따르는 공급자는 집 잡 칸 → 추천 주 공급자 → 전역이다. agy 종류는 잡 단위 공급자(codex)가 아니라 agy에서 출발한다(이 설치본에 agy가 있을 때만).
+  it("종류 칸 편집의 출발 공급자 — agy 종류는 추천 주 공급자(agy) · agy가 없는 설치본은 전역", async () => {
+    const db = await createTestDb();
+    await saveLlmPolicy(db, { provider: "codex" });
+    const withAgy = await load(db, { ...kindDeps, recommendations: RECOMMENDATIONS });
+    expect(job(withAgy, "verify.venue").kinds.map((k) => k.inheritedProvider)).toEqual(["agy", "agy"]);
+    expect(job(withAgy, "verify.institution").kinds.map((k) => [k.id, k.inheritedProvider])).toEqual([["institution-promote", "agy"], ["institution-profile", "codex"]]);
+    const noAgy = await load(db, { ...kindDeps, recommendations: installedRecommendations(false) });
+    expect(job(noAgy, "verify.venue").kinds.map((k) => k.inheritedProvider)).toEqual(["codex", "codex"]);
   });
 
   it("7일 동안 부르지 않은 종류는 week null — 0을 지어내지 않는다 · 부른 종류는 칸 그대로 + 답한 모델 비율(많은 순 · 동률은 이름순)", async () => {

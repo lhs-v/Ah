@@ -14,7 +14,7 @@ import { CODEX_DEFAULT_MODEL } from "@/db/schema";
 import { fmtYmd } from "@/app/format-time";
 import { codexHome } from "@/notes/codex-home";
 import { CALL_KIND_IDS, type CallKindId } from "./call-kind-ids";
-import { PROVIDER_VOCAB } from "./llm-vocab";
+import { AGY_DEFAULT_EFFORT, AGY_DEFAULT_MODEL, PROVIDER_VOCAB } from "./llm-vocab";
 import { recommendationFor, type ModelRecommendations } from "./model-recommendations";
 import type { CallSlotView, EffectiveCallPolicy } from "./policy";
 
@@ -92,7 +92,7 @@ export function readClaudeDefaults(env: Record<string, string | undefined> = pro
 
 /** 모델 이름의 짧은 말 — "gpt-6.1-terra" → "terra", "gpt-6-luna" → "luna". 세대 앞머리가 없는 이름(sonnet · opus[1m])은 그대로. */
 export function shortModel(model: string): string {
-  return /^gpt-[\d.]+-(.+)$/.exec(model)?.[1] ?? model;
+  return /^(?:gpt|gemini)-[\d.]+-(.+)$/.exec(model)?.[1] ?? model;
 }
 
 type SlotContext = { cache: CodexModelsCache | null; claude: { model: string | null; effort: string | null } | null; comparedAt: string };
@@ -101,6 +101,8 @@ const UNKNOWN = "기본값(알 수 없음)";
 
 /** 한 칸의 실제 모델 · effort 풀이 — slotText(글 한 줄)와 slotChip(칩)이 같은 풀이를 쓴다. effort가 null이면 알 수 없다. */
 function resolveSlot(slot: CallSlotView, ctx: SlotContext): { model: string | null; effort: string | null } {
+  // agy는 칸이 비면 CLI 기본으로 본 값(gemini-4-neon · medium)으로 돈다(호출 종류 설계 §13.2 — 호출 조립 llm-call slotFor와 같은 값). claude 개인 설정이 아니다.
+  if (slot.provider === "agy") return { model: slot.model ?? AGY_DEFAULT_MODEL, effort: slot.effort ?? AGY_DEFAULT_EFFORT };
   const codex = slot.provider === "codex";
   const model = slot.model ?? (codex ? CODEX_DEFAULT_MODEL : ctx.claude?.model ?? null);
   const effort = slot.effort ?? (codex ? (model ? defaultEffortOf(model, ctx.cache) : null) : ctx.claude?.effort ?? null);
@@ -116,7 +118,7 @@ function resolveSlot(slot: CallSlotView, ctx: SlotContext): { model: string | nu
  */
 export function slotText(slot: CallSlotView, ctx: SlotContext, homeLabel: string): string {
   const codex = slot.provider === "codex";
-  if (!codex && slot.source === "default" && ctx.claude == null) return "claude 기본값(알 수 없음)";
+  if (slot.provider === "claude" && slot.source === "default" && ctx.claude == null) return "claude 기본값(알 수 없음)";
   const { model, effort } = resolveSlot(slot, ctx);
   const modelText = model ?? `claude ${UNKNOWN}`;
   const sourceWord = {
@@ -124,11 +126,11 @@ export function slotText(slot: CallSlotView, ctx: SlotContext, homeLabel: string
     kind: "이 종류에 따로 둠",
     job: `${homeLabel} 잡에 따로 둠`,
     global: "전역 칸",
-    default: codex ? "모델 기본값" : "개인 설정",
+    default: codex ? "모델 기본값" : slot.provider === "agy" ? "CLI 기본" : "개인 설정",
   }[slot.source];
   if (effort == null) return slot.source === "default" ? `${modelText} · ${UNKNOWN}` : `${modelText} · ${UNKNOWN}(${sourceWord})`;
   // 출처가 default가 아닌데 모델 칸이나 effort 칸이 비었으면 그 값은 CLI가 채운 것이다 — 어디서 왔는지 덧붙인다(알아낸 모델만 — 못 알아낸 모델은 위에서 이미 그렇게 적었다).
-  const cliWord = codex ? "모델 기본값" : "개인 설정";
+  const cliWord = codex ? "모델 기본값" : slot.provider === "agy" ? "CLI 기본" : "개인 설정";
   const filled =
     (slot.model == null && model != null && slot.source !== "default" ? ` · ${codex ? "" : "모델 "}${cliWord}` : "") +
     (slot.effort == null && slot.source !== "default" ? ` · effort ${cliWord}` : "");
@@ -137,7 +139,7 @@ export function slotText(slot: CallSlotView, ctx: SlotContext, homeLabel: string
 
 /** 모델 칸의 칩 글 — `짧은 모델 · effort`(출처 낱말 없음 — 출처는 칩 곁의 상태 낱말이 말한다). slotText와 같은 풀이이고 알 수 없는 값도 같은 말이다. */
 export function slotChip(slot: CallSlotView, ctx: SlotContext): string {
-  if (slot.provider !== "codex" && slot.source === "default" && ctx.claude == null) return "claude 기본값(알 수 없음)";
+  if (slot.provider === "claude" && slot.source === "default" && ctx.claude == null) return "claude 기본값(알 수 없음)";
   const { model, effort } = resolveSlot(slot, ctx);
   return `${model == null ? `claude ${UNKNOWN}` : shortModel(model)} · ${effort ?? UNKNOWN}`;
 }

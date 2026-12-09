@@ -15,7 +15,7 @@ import type { LlmProvider } from "@/jobs/llm-vocab";
 import { routedCallPolicy } from "@/jobs/loop";
 import { RECOMMENDATIONS, recommendedPrimary, type ModelRecommendations } from "@/jobs/model-recommendations";
 import {
-  loadCallPolicies, loadKindPolicyRows, resolveCallPolicies, resolveCallPolicy, resolveJobPolicy,
+  installedRecommendations, loadCallPolicies, loadKindPolicyRows, resolveCallPolicies, resolveCallPolicy, resolveJobPolicy,
   type EffectiveCallPolicy, type JobPolicyRow, type LlmPolicy,
 } from "@/jobs/policy";
 import { JOB_META } from "@/jobs/registry-meta";
@@ -113,6 +113,21 @@ describe("운영 모양에서 종류마다 풀린다", () => {
       const rec = RECOMMENDATIONS.kinds[k]!.codex!;
       expect(prod[k].fallback, k).toEqual({ provider: "codex", model: rec.model, effort: rec.effort, source: "recommended" });
     }
+  });
+
+  // 저장소가 공개라 agy가 없는 설치본이 있다(설계 §13.3) — 그 설치본은 일곱 종류를 전처럼 전역 주 공급자로 돌린다(claude만 있는 설치본이 codex로 가서 통째로 실패하지 않게).
+  it("agy가 없는 설치본 — 추천 주 공급자 agy를 쓰지 않는다: 일곱 종류는 전역 주 공급자의 추천 칸 · 폴백은 반대편(전과 같다)", () => {
+    const recs = installedRecommendations(false);
+    expect(recs.primary).toEqual({});
+    expect(recs.kinds).toBe(RECOMMENDATIONS.kinds);
+    expect(installedRecommendations(true)).toBe(RECOMMENDATIONS);
+    const codexInstall = resolveCallPolicies(llmRow({ provider: "codex", fallback: true }), {}, {}, recs);
+    expect(codexInstall["venue-place"].primary).toEqual({ provider: "codex", model: "gpt-6.1-terra", effort: "low", source: "recommended" });
+    expect(codexInstall["venue-place"].fallback).toMatchObject({ provider: "claude", model: "sonnet", effort: "medium" });
+    const claudeOnly = resolveCallPolicies(llmRow({ provider: "claude", fallback: true }), {}, {}, recs);
+    for (const k of AGY_KINDS) expect(claudeOnly[k].primary.provider, k).toBe("claude");
+    // 추천표를 넘기지 않으면 저장소 표 그대로(순수 — 시험이 고정 표를 끼우는 자리)
+    expect(resolveCallPolicies(llmRow({ provider: "codex" }))["venue-place"].primary.provider).toBe("agy");
   });
 
   it("agy 종류는 전역 주 공급자를 claude로 바꿔도 agy가 주이고 폴백은 codex다(agy의 기본 폴백 상대)", () => {
@@ -620,7 +635,7 @@ describe("읽기 — loadKindPolicyRows · loadCallPolicies(PGlite)", () => {
     await db.insert(llmKindPolicy).values({
       kindId: "curate", provider: "claude", model: "sonnet", effort: "low", fallbackProvider: "codex", fallbackModel: "gpt-6.2-sol", fallbackEffort: "low",
     });
-    const all = await loadCallPolicies(db);
+    const all = await loadCallPolicies(db, undefined, RECOMMENDATIONS); // 이 기기에 agy가 있든 없든 같은 표로 견준다
     expect(all.note.primary).toEqual({ provider: "codex", model: "gpt-6.1-terra", effort: "low", source: "job" });
     expect(all.suggest.primary).toEqual({ provider: "claude", model: "opus", effort: "high", source: "job" });
     expect(all.suggest.fallback).toEqual({ provider: "codex", model: "gpt-6.1-terra", effort: "medium", source: "job" });

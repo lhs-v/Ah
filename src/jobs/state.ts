@@ -21,7 +21,7 @@ import { jobRuns, type LlmProvider } from "@/db/schema";
 import { JOB_IDS, type JobId } from "@/jobs/ids";
 import { JOB_META } from "@/jobs/registry-meta";
 import {
-  loadLlmPolicy, loadJobPolicyRows, loadKindPolicyRows, clearManual, providerPauses, resolveCallPolicies, resolveJobPolicies, type LlmPolicy,
+  loadLlmPolicy, loadJobPolicyRows, loadKindPolicyRows, clearManual, installedRecommendations, providerPauses, resolveCallPolicies, resolveJobPolicies, type LlmPolicy,
 } from "@/jobs/policy";
 import { LLM_PROVIDERS } from "@/jobs/llm-vocab";
 import { RateWindow, dailyCounter, type DailyCounter } from "@/jobs/rate-window";
@@ -211,7 +211,7 @@ export async function buildSchedulerInput(
   const llm = await loadLlmPolicy(db);
   const jobRows = await loadJobPolicyRows(db);
   const policies = resolveJobPolicies(llm, jobRows);
-  const callPolicies = resolveCallPolicies(llm, jobRows, await loadKindPolicyRows(db));
+  const callPolicies = resolveCallPolicies(llm, jobRows, await loadKindPolicyRows(db), installedRecommendations()); // agy가 없는 설치본은 추천 주 공급자 agy를 쓰지 않는다(§13.3)
   const inWin = inWindow(llm.windowStartHour, llm.windowEndHour, now.getHours());
   const ids: readonly JobId[] = opts.only ? [opts.only] : JOB_IDS;
   const jobs = await Promise.all(ids.map(async (id): Promise<JobState> => {

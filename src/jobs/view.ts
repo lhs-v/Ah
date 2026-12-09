@@ -41,11 +41,11 @@ import type { CallKindId } from "./call-kind-ids";
 import { CALL_KINDS, type CallKindMeta } from "./call-kinds";
 import { mergeKindTallies, readKindTallies, type KindTally, type KindTallies } from "./kind-tally";
 import { defaultEffortOf, modelAlerts, readClaudeDefaults as readClaudeDefaultsFile, readCodexModelsCache as readCodexModelsCacheFile, slotChip, slotText, type CodexModelsCache, type ModelAlert } from "./model-watch";
-import { RECOMMENDATIONS, recommendationFor } from "./model-recommendations";
+import { RECOMMENDATIONS, recommendationFor, type ModelRecommendations } from "./model-recommendations";
 import { isJobId, type JobId, type JobRunName, type JobRunStatus } from "./ids";
 import { isLlmProvider } from "./llm-vocab";
 import { JOB_META, JOB_ORDER, jobLabelOf, type JobGroup, type JobMeta, type JobMode } from "./registry-meta";
-import { loadCallPolicies, loadJobPolicies, loadKindPolicyRows, loadLlmPolicy, providerPauses, resolveCallPolicies, type EffectiveCallPolicy, type EffectiveJobPolicy, type LlmPolicy, type PolicySource } from "./policy";
+import { installedRecommendations, loadCallPolicies, loadJobPolicies, loadJobPolicyRows, loadKindPolicyRows, loadLlmPolicy, providerPauses, resolveCallPolicies, resolveCallPolicy, type EffectiveCallPolicy, type EffectiveJobPolicy, type LlmPolicy, type PolicySource } from "./policy";
 import { blockingProvider, isPaused } from "./scheduler";
 import { JOB_REGISTRY } from "./registry";
 import type { JobCtx } from "./runners/types";
@@ -305,6 +305,8 @@ export type LoadJobsStateDeps = {
   readClaudeDefaults?: () => { model: string | null; effort: string | null } | null;
   /** 이력 표 필터(§5 잡 필터) — 구 값도 받는다(과거 행을 거르는 필터라서). */
   job?: JobRunName;
+  /** 추천표 — 기본은 이 설치본의 것(policy.ts installedRecommendations — agy가 없으면 추천 주 공급자 agy를 뺀다). 테스트가 고정 표를 끼운다. */
+  recommendations?: ModelRecommendations;
 };
 
 /** 이력 표 길이(§5 "최근 50"). */
@@ -653,7 +655,9 @@ export async function loadJobsState(
   // 순서대로 — loadLlmPolicy는 행이 없으면 만든다(동시에 두 번 만들면 pk가 부딪힌다).
   const llm = await loadLlmPolicy(db);
   const policies = await loadJobPolicies(db, llm); // 같은 전역 스냅샷으로 해석(최종 리뷰 m4)
-  const callPolicies = await loadCallPolicies(db, llm); // 막힘 판정이 잡이 부르는 종류도 본다(데몬과 같은 규칙)
+  const recs = deps.recommendations ?? installedRecommendations();
+  const callPolicies = await loadCallPolicies(db, llm, recs); // 막힘 판정이 잡이 부르는 종류도 본다(데몬과 같은 규칙)
+  const jobRowsFull = await loadJobPolicyRows(db);
   const lockHeld = await daemonLockHeld(db);
   const policyRows = await db
     .select({
@@ -691,7 +695,8 @@ export async function loadJobsState(
       why: policy.primary.source === "recommended" ? recommendationFor(kind, policy.primary.provider)?.why ?? null : null,
       alerts: alerts.filter((a) => a.kind === kind),
       raw: kindRawOf(kindRaw[kind]),
-      inheritedProvider: policies[meta.home].provider,
+      // 이 종류 칸을 비우면 따르는 공급자 — 집 잡 칸 → 추천 주 공급자(§13.3) → 전역(resolveCallPolicy 한 벌 · 종류 행만 빼고 푼다). 잡 단위 공급자로 두면 agy 종류가 codex에서 출발한다.
+      inheritedProvider: resolveCallPolicy(kind, { job: jobRowsFull[meta.home] }, llm, recs).primary.provider,
       homeLabel,
       editable: (JOB_META[meta.home].kinds ?? []).length >= 2,
     };

@@ -145,18 +145,30 @@ export function limitFromExecError(provider: LlmProvider, e: unknown): LimitErro
  *  · 쓰지 않는 "Claude and GPT models" 묶음은 보지 않는다.
  *  · 못 읽으면 null — 한도로 지어내지 않는다(일반 실패로 폴백이 받는다). 시각이 깨져 있으면 resetAt null(데몬이 1시간 뒤 다시 본다 — R2).
  */
-export function agyLimitFromUsage(raw: string): LimitError | null {
+/** `agy usage --json`의 Gemini 묶음 칸 — 읽을 수 없으면 null(모양이 바뀐 CLI · 깨진 출력). agyLimitFromUsage · isAgyUsage가 같은 읽기를 쓴다. */
+function agyGeminiBuckets(raw: string): { id?: unknown; remaining_fraction?: unknown; reset_time?: unknown }[] | null {
   let d: unknown = null;
   try { d = JSON.parse(raw.trim()); } catch { return null; }
   const groups = (d as { command?: { data?: { groups?: unknown } } } | null)?.command?.data?.groups;
   if (!Array.isArray(groups)) return null;
-  type Bucket = { window?: unknown; remaining_fraction?: unknown; reset_time?: unknown };
-  const gemini = groups.find((g) => (g as { name?: unknown })?.name === "Gemini Models") as { buckets?: Bucket[] } | undefined;
-  const buckets = Array.isArray(gemini?.buckets) ? gemini.buckets : [];
-  const empty = (w: string) => buckets.find((b) => b?.window === w && typeof b.remaining_fraction === "number" && b.remaining_fraction <= 0);
-  const hit = empty("weekly") ?? empty("5h");
+  const gemini = groups.find((g) => (g as { name?: unknown })?.name === "Gemini Models") as { buckets?: unknown } | undefined;
+  return Array.isArray(gemini?.buckets) ? gemini.buckets : null;
+}
+
+/** 한도 확인 출력을 읽을 수 있었나(Gemini 묶음이 있다) — 빈 답이 한도가 아님을 **알았는지** 가른다(llm-exec execAgy). */
+export function isAgyUsage(raw: string): boolean {
+  return agyGeminiBuckets(raw) != null;
+}
+
+export function agyLimitFromUsage(raw: string): LimitError | null {
+  const found = agyGeminiBuckets(raw);
+  if (found == null) return null;
+  // 칸은 id로 찾는다(2026-12-09 실측 `gemini-weekly` · `gemini-5h`) — 주간 칸이 먼저다.
+  const empty = (id: string) => found.find((b) => b?.id === id && typeof b.remaining_fraction === "number" && b.remaining_fraction <= 0);
+  const WEEK = "gemini-weekly";
+  const hit = empty(WEEK) ?? empty("gemini-5h");
   if (hit == null) return null;
   const at = typeof hit.reset_time === "string" ? new Date(hit.reset_time) : null;
   const resetAt = at != null && Number.isFinite(at.getTime()) ? at : null;
-  return new LimitError("agy", resetAt, `agy Gemini 한도(${hit.window === "weekly" ? "주간" : "5시간 창"}) — 다시 차는 시각 ${resetAt?.toISOString() ?? "미상"}`);
+  return new LimitError("agy", resetAt, `agy Gemini 한도(${hit.id === WEEK ? "주간" : "5시간 창"}) — 다시 차는 시각 ${resetAt?.toISOString() ?? "미상"}`);
 }

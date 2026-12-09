@@ -135,6 +135,15 @@ describe("slotText — 실제로 도는 값과 출처", () => {
     expect(slotText({ provider: "claude", model: null, effort: "high", source: "global" }, ctx, "연결 제안")).toBe("opus[1m] · high(전역 칸 · 모델 개인 설정)");
     expect(slotText({ provider: "codex", model: null, effort: null, source: "default" }, ctx, "연결 제안")).toBe("gpt-6.2-astra · low(모델 기본값)"); // 출처가 이미 기본값
   });
+  // 설계 §13.2 — agy에는 전역 칸이 없고 칸이 비면 gemini-4-neon · medium으로 돈다. claude 개인 설정으로 설명하지 않는다.
+  it("agy 칸 — 비면 gemini-4-neon · medium(CLI 기본) · 칩은 neon · claude 개인 설정을 못 읽어도 agy 글은 그대로", () => {
+    expect(slotText({ provider: "agy", model: "gemini-4-hydrogen", effort: "low", source: "recommended" }, ctx, "출처 검증")).toBe("gemini-4-hydrogen · low(추천 2026-12-05)");
+    expect(slotText({ provider: "agy", model: null, effort: null, source: "default" }, { ...ctx, claude: null }, "출처 검증")).toBe("gemini-4-neon · medium(CLI 기본)");
+    expect(slotText({ provider: "agy", model: "gemini-4-hydrogen", effort: null, source: "kind" }, ctx, "출처 검증")).toBe("gemini-4-hydrogen · medium(이 종류에 따로 둠 · effort CLI 기본)");
+    expect(slotChip({ provider: "agy", model: "gemini-4-neon", effort: "medium", source: "recommended" }, ctx)).toBe("neon · medium");
+    expect(slotChip({ provider: "agy", model: null, effort: null, source: "default" }, { ...ctx, claude: null })).toBe("neon · medium");
+  });
+
   it("slotChip — 칩 글 `짧은 모델 · effort`는 slotText와 같은 풀이(출처 낱말 없이)", () => {
     expect(slotChip({ provider: "codex", model: "gpt-6.1-terra", effort: "low", source: "recommended" }, ctx)).toBe("terra · low");
     expect(slotChip({ provider: "codex", model: null, effort: null, source: "default" }, ctx)).toBe("astra · low");

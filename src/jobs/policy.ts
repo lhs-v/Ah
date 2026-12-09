@@ -31,7 +31,8 @@ import { CALL_KIND_IDS, isCallKindId, type CallKindId } from "./call-kind-ids";
 import { CALL_KINDS } from "./call-kinds";
 import { JOB_IDS, isJobId, type JobId } from "./ids";
 import { GLOBAL_PROVIDERS, MODELS_LARGEST_FIRST, PROVIDER_VOCAB, isGlobalProvider, isLargerModel, isLlmProvider, otherProvider } from "./llm-vocab";
-import { recommendationFor, recommendedPrimary, type ModelRecommendations } from "./model-recommendations";
+import { RECOMMENDATIONS, recommendationFor, recommendedPrimary, type ModelRecommendations } from "./model-recommendations";
+import { agyExecutableOnce } from "./llm-exec";
 import { POLICY_BOUNDS } from "./policy-bounds";
 import { JOB_META, type JobMeta } from "./registry-meta";
 
@@ -307,6 +308,17 @@ export async function loadKindPolicyRows(db: Db): Promise<Partial<Record<CallKin
   return out;
 }
 
+/**
+ * 이 설치본에서 쓸 추천표 — agy가 없으면(실행 파일을 못 찾음) 추천 주 공급자 agy를 뺀다(호출 종류 설계 §13.3). 저장소가 공개라 agy가 없는 설치본이 있고,
+ * 그 설치본에서 일곱 종류가 agy → codex로만 가면 claude만 있는 설치본은 그 종류가 통째로 실패한다(전에는 전역 주 공급자가 받았다). 그래서 agy가 없으면 그 종류는 전과 같이 전역 주 공급자로 푼다.
+ * 정책을 푸는 입구(데몬 state.ts · 읽기 loadCallPolicies · 저장 전 검사)가 이것을 부른다. 순수 해석(resolveCallPolicy)의 기본값은 저장소 표 그대로다(시험이 고정 표를 끼우는 자리).
+ */
+export function installedRecommendations(hasAgy: boolean = agyExecutableOnce() != null, recs: ModelRecommendations = RECOMMENDATIONS): ModelRecommendations {
+  if (hasAgy) return recs;
+  const primary = Object.fromEntries(Object.entries(recs.primary ?? {}).filter(([, p]) => p !== "agy")) as ModelRecommendations["primary"];
+  return { ...recs, primary };
+}
+
 /** 호출 종류 전부(`CALL_KIND_IDS`)의 유효 호출 정책(순수) — 종류마다 자기 종류 행과 **집 잡**(CALL_KINDS[kind].home)의 행으로 푼다(정리 노트 잡이 이어 붙이는 연결 제안도 연결 제안 잡의 행).
  *  행을 읽어 둔 만큼만 푼다: 행을 안 넘기면(기본 `{}`) 종류마다 추천표 → 전역 칸이다 — 호출을 안 하는 컨텍스트(데몬 입력 조립·웹 상태 표의 hasWork)가 JobCtx.callPolicies 필수 칸을
  *  행을 또 읽지 않고 채우는 값이다(그 컨텍스트는 값을 읽지 않는다). 종류 ↔ 행의 짝짓기는 여기 한 곳이다 — loadCallPolicies가 읽은 행으로 부른다. */
@@ -314,19 +326,22 @@ export function resolveCallPolicies(
   llm: LlmPolicy,
   jobRows: Partial<Record<JobId, JobPolicyRow>> = {},
   kindRows: Partial<Record<CallKindId, KindPolicyRow>> = {},
+  recs?: ModelRecommendations,
 ): Record<CallKindId, EffectiveCallPolicy> {
   return Object.fromEntries(
-    CALL_KIND_IDS.map((k) => [k, resolveCallPolicy(k, { job: jobRows[CALL_KINDS[k].home], kind: kindRows[k] }, llm)]),
+    CALL_KIND_IDS.map((k) => [k, resolveCallPolicy(k, { job: jobRows[CALL_KINDS[k].home], kind: kindRows[k] }, llm, recs)]),
   ) as Record<CallKindId, EffectiveCallPolicy>;
 }
 
 /** 호출 종류 전부의 유효 호출 정책을 읽어 푼다(resolveCallPolicies). llm을 이미 읽었으면 넘겨 한 번 덜 읽는다(데몬 단계마다 부른다).
  *  읽기는 행을 만들지 않는다 — llm을 안 넘겼을 때 loadLlmPolicy가 없는 전역 행을 만드는 것만 예외다. */
-export async function loadCallPolicies(db: Db, llm?: LlmPolicy): Promise<Record<CallKindId, EffectiveCallPolicy>> {
+export async function loadCallPolicies(
+  db: Db, llm?: LlmPolicy, recs: ModelRecommendations = installedRecommendations(),
+): Promise<Record<CallKindId, EffectiveCallPolicy>> {
   const global = llm ?? (await loadLlmPolicy(db));
   const jobRows = await loadJobPolicyRows(db);
   const kindRows = await loadKindPolicyRows(db);
-  return resolveCallPolicies(global, jobRows, kindRows);
+  return resolveCallPolicies(global, jobRows, kindRows, recs);
 }
 
 // ─── 쓰기 ────────────────────────────────────────────────────────────────────
@@ -612,7 +627,9 @@ function touchesProvider(patch: KindPolicyPatch): boolean {
 }
 
 /** 종류 칸 저장 전 검사 — 주 공급자는 (저장한 뒤의) 종류 행 → 그 종류의 집 잡 행 → 전역 순으로 푼다(resolveCallPolicy 한 벌). */
-export async function kindFallbackProviderError(db: Db, kind: CallKindId, patch: KindPolicyPatch): Promise<string | null> {
+export async function kindFallbackProviderError(
+  db: Db, kind: CallKindId, patch: KindPolicyPatch, recs: ModelRecommendations = installedRecommendations(),
+): Promise<string | null> {
   if (!touchesProvider(patch)) return null;
   const llm = await loadLlmPolicy(db);
   const job = (await loadJobPolicyRows(db))[CALL_KINDS[kind].home];
@@ -621,11 +638,16 @@ export async function kindFallbackProviderError(db: Db, kind: CallKindId, patch:
     kindId: kind, provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null,
     updatedAt: new Date(), ...existing, ...patch,
   };
-  return sameProviderError(resolveCallPolicy(kind, { job, kind: after }, llm).primary.provider, after.fallbackProvider);
+  return sameProviderError(resolveCallPolicy(kind, { job, kind: after }, llm, recs).primary.provider, after.fallbackProvider);
 }
 
-/** 잡 칸 저장 전 검사 — 주 공급자는 (저장한 뒤의) 잡 행 → 전역 순으로 푼다(resolveJobPolicy 한 벌). */
-export async function jobFallbackProviderError(db: Db, jobId: JobId, patch: JobPolicyPatch): Promise<string | null> {
+/** 잡 칸 저장 전 검사 — 잡 칸의 폴백 묶음은 그 잡을 **집으로 둔 종류**의 폴백이다(잡 단위 해석은 폴백 묶음을 읽지 않는다). 그래서 그 종류들의 실효 주 공급자
+ *  ((저장한 뒤의) 잡 행 · 그 종류의 행 · 추천 주 공급자 · 전역 — resolveCallPolicy 한 벌)와 견주고, **어느 종류에도 쓰이지 않는**(모두 주와 같은) 폴백만 거부한다.
+ *  agy 종류(§13)는 잡 단위 공급자(codex)와 종류의 주 공급자(agy)가 달라, 잡 단위 공급자와 견주면 쓸 수 있는 codex 폴백을 "주와 같다"고 거부한다(2026-12-09 검토).
+ *  집으로 둔 종류가 없는 잡은 잡 단위 공급자와 견준다(공급자를 쓰는 잡은 종류가 늘 있다 — tests/jobs/call-kinds.test.ts). */
+export async function jobFallbackProviderError(
+  db: Db, jobId: JobId, patch: JobPolicyPatch, recs: ModelRecommendations = installedRecommendations(),
+): Promise<string | null> {
   if (!touchesProvider(patch)) return null;
   const llm = await loadLlmPolicy(db);
   const existing = (await loadJobPolicyRows(db))[jobId];
@@ -634,5 +656,10 @@ export async function jobFallbackProviderError(db: Db, jobId: JobId, patch: JobP
     provider: null, model: null, effort: null, fallbackProvider: null, fallbackModel: null, fallbackEffort: null,
     manualRequestedAt: null, updatedAt: new Date(), ...existing, ...patch,
   };
-  return sameProviderError(resolveJobPolicy(JOB_META[jobId], after, llm).provider, after.fallbackProvider);
+  const kindRows = await loadKindPolicyRows(db);
+  const homed = CALL_KIND_IDS.filter((k) => CALL_KINDS[k].home === jobId);
+  const primaries = homed.length > 0
+    ? homed.map((k) => resolveCallPolicy(k, { job: after, kind: kindRows[k] }, llm, recs).primary.provider)
+    : [resolveJobPolicy(JOB_META[jobId], after, llm).provider];
+  return primaries.every((p) => p === after.fallbackProvider) ? sameProviderError(primaries[0], after.fallbackProvider) : null;
 }
