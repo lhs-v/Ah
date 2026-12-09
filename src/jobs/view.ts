@@ -45,7 +45,7 @@ import { RECOMMENDATIONS, recommendationFor } from "./model-recommendations";
 import { isJobId, type JobId, type JobRunName, type JobRunStatus } from "./ids";
 import { isLlmProvider } from "./llm-vocab";
 import { JOB_META, JOB_ORDER, jobLabelOf, type JobGroup, type JobMeta, type JobMode } from "./registry-meta";
-import { loadCallPolicies, loadJobPolicies, loadKindPolicyRows, loadLlmPolicy, resolveCallPolicies, type EffectiveCallPolicy, type EffectiveJobPolicy, type LlmPolicy, type PolicySource } from "./policy";
+import { loadCallPolicies, loadJobPolicies, loadKindPolicyRows, loadLlmPolicy, providerPauses, resolveCallPolicies, type EffectiveCallPolicy, type EffectiveJobPolicy, type LlmPolicy, type PolicySource } from "./policy";
 import { blockingProvider, isPaused } from "./scheduler";
 import { JOB_REGISTRY } from "./registry";
 import type { JobCtx } from "./runners/types";
@@ -359,7 +359,7 @@ export async function daemonLockHeld(db: Db): Promise<boolean> {
 
 /** 공급자 정지 시각 — **지난 값은 정지가 아니다**(자동 재개: 판정이 스스로 통과하는 것과 같은 술어, R2 null = 정지 아님). */
 export function pausedUntilOf(llm: LlmPolicy, provider: LlmProvider, now: Date): Date | null {
-  const until = provider === "claude" ? llm.pausedClaudeUntil : llm.pausedCodexUntil;
+  const until = providerPauses(llm)[provider];
   return isPaused(until, now) ? until : null;
 }
 
@@ -480,7 +480,7 @@ async function jobRow(
   // 미완 행은 "도는 중"이지 회차 결과가 아니다 — 마지막 회차는 종결 행만으로 고른다.
   const lastRow = runs.find((r) => r.finishedAt != null) ?? null;
   // 막힘 = 호출을 받을 공급자가 없다(R11) — 주 공급자가 정지여도 폴백 ∧ 반대편이 살아 있으면 잡은 돈다. 잡이 부르는 종류 하나라도 쓸 공급자가 없으면 데몬이 그 잡을 안 고르므로 막힘이다(blockingProvider 한 벌).
-  const blocked = blockingProvider({ policy, meta }, callPolicies, { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }, now) != null;
+  const blocked = blockingProvider({ policy, meta }, callPolicies, providerPauses(llm), now) != null;
   const status: JobRowStatus =
     running ? "running" : !policy.enabled ? "off" : blocked ? "blocked" : boMs != null ? "backoff" : "idle";
 
@@ -743,7 +743,7 @@ export async function loadJobsState(
 
   return {
     daemon,
-    providers: { claude: await providerView("claude"), codex: await providerView("codex") },
+    providers: { claude: await providerView("claude"), codex: await providerView("codex"), agy: await providerView("agy") },
     // 오늘 호출 = 데몬 기동 시드와 같은 함수(R35) — unit_count 합이 아니라 LLM 호출 수다.
     today: { calls: await todayLlmCalls(db, now), cap: llm.dailyCap ?? null },
     jobs,

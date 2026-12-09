@@ -21,10 +21,10 @@
  */
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { PROVIDER_VOCAB, otherProvider } from "@/jobs/llm-vocab";
+import { PROVIDER_VOCAB, otherProvider, type GlobalProvider } from "@/jobs/llm-vocab";
 import { POLICY_BOUNDS } from "@/jobs/policy-bounds";
 import {
-  PROVIDERS, llmPatchOf, providerField, withProviderField,
+  GLOBAL_PROVIDER_CHOICES, llmPatchOf, providerField, withProviderField,
   type LlmPolicyForm, type Provider,
 } from "./labels";
 import { apiCall, serverError } from "@/app/api-call";
@@ -89,7 +89,7 @@ export function ProviderFields(props: {
 export default function LlmPolicyCard(props: {
   initial: LlmPolicyForm;
   /** 칸을 비우면 도는 실제 기본값 한 줄(JobsStateView.defaults — 예: codex "gpt-6.2-astra · low"). 모르면 서버가 "알 수 없음"을 내린다. */
-  defaults: Record<Provider, string>;
+  defaults: Record<GlobalProvider, string>;
 }) {
   const router = useRouter();
   const [form, setForm] = useState<LlmPolicyForm>(props.initial);
@@ -116,7 +116,7 @@ export default function LlmPolicyCard(props: {
     }
   }
 
-  const fields = (p: Provider, role: "primary" | "fallback") => (
+  const fields = (p: GlobalProvider, role: "primary" | "fallback") => (
     <ProviderFields
       provider={p}
       role={role}
@@ -138,10 +138,10 @@ export default function LlmPolicyCard(props: {
           <select
             name="provider"
             value={form.provider}
-            onChange={(e) => setForm({ ...form, provider: e.target.value as Provider })}
+            onChange={(e) => setForm({ ...form, provider: e.target.value as GlobalProvider })}
             style={inputStyle}
           >
-            {PROVIDERS.map((p) => <option key={p} value={p}>{p}</option>)}
+            {GLOBAL_PROVIDER_CHOICES.map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
         </label>
         <label style={{ ...labelStyle, flexDirection: "row", alignItems: "center", gap: 6 }}>

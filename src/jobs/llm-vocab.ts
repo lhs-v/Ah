@@ -18,18 +18,29 @@
 
 /** LLM 공급자 어휘(2026-09-17 이중화 설계 §3) — 값·타입 한 줄. 러너 명령 조립·정책 API·신호·화면이 이 원천을 쓴다
  *  (schema.ts가 재수출 — job_runs·llm_policy·job_policy·llm_kind_policy의 provider enum). */
-export const LLM_PROVIDERS = ["claude", "codex"] as const;
+export const LLM_PROVIDERS = ["claude", "codex", "agy"] as const;
 export type LlmProvider = (typeof LLM_PROVIDERS)[number];
+
+/** 전역 주 공급자로 고를 수 있는 공급자 — claude · codex뿐이다(호출 종류 설계 §13.2 · 사용자 2026-12-09 "모든 작업을 주작업자를 agy로 두자는 것이 아니라").
+ *  agy(Antigravity CLI — 사용자 개인 구글 계정의 Gemini 한도)는 종류 칸 · 잡 칸 · 추천표의 주 공급자로만 온다. 그래서 llm_policy에는 agy 모델 칸이 없다. */
+export const GLOBAL_PROVIDERS = ["claude", "codex"] as const;
+export type GlobalProvider = (typeof GLOBAL_PROVIDERS)[number];
+export function isGlobalProvider(v: unknown): v is GlobalProvider {
+  return typeof v === "string" && (GLOBAL_PROVIDERS as readonly string[]).includes(v);
+}
 
 /** 공급자 가드 한 벌 — 문자열이 아니거나 어휘 밖이면 false(검증·신호 파싱·기록 정규화가 모두 이것을 부른다). */
 export function isLlmProvider(v: unknown): v is LlmProvider {
   return typeof v === "string" && (LLM_PROVIDERS as readonly string[]).includes(v);
 }
 
-/** 폴백 상대. 공급자가 둘뿐이라는 사실을 한곳에만 둔다(최종 리뷰 m8 — 종전엔 notes/llm-provider.ts와 화면 labels.ts
- *  otherOf 두 벌). 정책 해석(policy.ts resolveJobPolicy의 fallbackProvider)·화면(/status/jobs 폴백 칸)이 이것을 부른다. */
+/** 기본 폴백 상대 — 사람이 폴백 공급자를 따로 두지 않았을 때 주 공급자를 받는 쪽(최종 리뷰 m8 — 종전엔 notes/llm-provider.ts와 화면 labels.ts
+ *  otherOf 두 벌). claude ↔ codex는 서로이고, agy는 codex다(호출 종류 설계 §13.2 — 앞 시험에서 견준 짝 · 전역이 claude여도 같다).
+ *  정책 해석(policy.ts resolveJobPolicy · resolveCallPolicy의 폴백 공급자)·화면(/status/jobs 폴백 칸)이 이것을 부른다. */
+export function otherProvider(p: GlobalProvider): GlobalProvider;
+export function otherProvider(p: LlmProvider): LlmProvider;
 export function otherProvider(p: LlmProvider): LlmProvider {
-  return p === "claude" ? "codex" : "claude";
+  return p === "codex" ? "claude" : "codex";
 }
 
 /** `claude -p --model <m>` 허용값. null(미전달) = CLI 기본(Opus). */
@@ -55,12 +66,23 @@ export const CODEX_MODELS = ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "g
  */
 export const CODEX_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 /**
+ * agy `--model <모델>-<effort>` 허용값(호출 종류 설계 §13.2) — `agy models`(2026-12-09 · 1.5.27)의 `gemini-4-<모델>-<effort>` 꼴을 모델과 effort로 나눠 둔다.
+ * 모델은 **큰 것부터**다(neon > hydrogen — 2026-12-04~08 비교에서 hydrogen이 빠르고 싼 쪽). carbon은 절 보강에서만 재 보았고 맞지 않아 넣지 않는다.
+ * agy 안의 Claude · GPT 모델은 한도 묶음이 따로이고 아주 작아(21번에 5시간 창이 빈다) 넣지 않는다.
+ */
+export const AGY_MODELS = ["gemini-4-neon", "gemini-4-hydrogen"] as const;
+export const AGY_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
+/** agy 칸이 비었을 때 넘기는 값 — agy에는 전역 칸이 없다(GLOBAL_PROVIDERS). 모델 이름에 effort가 붙어야 해서 effort도 늘 채운다. 가장 큰 모델이다. */
+export const AGY_DEFAULT_MODEL = "gemini-4-neon";
+export const AGY_DEFAULT_EFFORT = "medium";
+/**
  * 공급자 → 허용 모델·effort. 정책 검증·유효 정책 해석(src/jobs/policy.ts)이 "그 공급자의 칸에 그 공급자의 값만"을
  * 이 표로 판정한다. 키는 같은 파일 LLM_PROVIDERS다(Record<LlmProvider> — 공급자가 늘면 tsc가 이 표에서 잡는다).
  */
 export const PROVIDER_VOCAB: Record<LlmProvider, { models: readonly string[]; efforts: readonly string[] }> = {
   claude: { models: CLAUDE_MODELS, efforts: CLAUDE_EFFORTS },
   codex: { models: CODEX_MODELS, efforts: CODEX_EFFORTS },
+  agy: { models: AGY_MODELS, efforts: AGY_EFFORTS },
 };
 
 /**
@@ -75,6 +97,7 @@ export const CLAUDE_MODELS_LARGEST_FIRST = ["opus", "sonnet"] as const;
 export const MODELS_LARGEST_FIRST: Record<LlmProvider, readonly string[]> = {
   claude: CLAUDE_MODELS_LARGEST_FIRST,
   codex: CODEX_MODELS,
+  agy: AGY_MODELS,
 };
 
 /**

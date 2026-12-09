@@ -14,7 +14,7 @@ import { llmKindPolicy } from "@/db/schema";
 import { CALL_KIND_IDS } from "@/jobs/call-kind-ids";
 import { CALL_KINDS } from "@/jobs/call-kinds";
 import { JOB_IDS } from "@/jobs/ids";
-import { LLM_PROVIDERS } from "@/jobs/llm-vocab";
+import { GLOBAL_PROVIDERS } from "@/jobs/llm-vocab";
 import { RECOMMENDATIONS, recommendationFor } from "@/jobs/model-recommendations";
 
 const dir = path.join(process.cwd(), "drizzle");
@@ -125,7 +125,8 @@ describe("0082 수기 백필 — 추천표와 같은 덮어쓰기만 지운다",
 
   // 목록의 모든 줄이 UPDATE에서 실제로 듣는지 본다 — 줄 하나가 주석 안에 있거나 비교에서 빠지면 그 잡의 덮어쓰기만 남는다. 줄의 내용이 추천표와 맞는지는
   // 아래 핀의 몫이다. 목록은 SQL에서 읽는다(지난 마이그레이션이라 추천표가 바뀌어도 그대로다).
-  for (const provider of LLM_PROVIDERS) {
+  // 0082는 공급자가 둘(claude · codex)이던 때의 일이다 — agy(0083 · 호출 종류 설계 §13)는 그 목록에 없다.
+  for (const provider of GLOBAL_PROVIDERS) {
     it(`${provider} — 목록의 모든 줄은 전역이 ${provider}일 때 묶음이 통째로 빈다`, async () => {
       const mine = listed().filter(([, p]) => p === provider);
       expect(mine.length).toBeGreaterThan(0);
@@ -170,7 +171,7 @@ describe("0082 백필 목록 = 추천표", () => {
     const expected: string[] = [];
     for (const job of JOB_IDS) {
       const homed = CALL_KIND_IDS.filter((k) => CALL_KINDS[k].home === job);
-      for (const provider of LLM_PROVIDERS) {
+      for (const provider of GLOBAL_PROVIDERS) { // 0082 때의 공급자 둘 — agy 칸은 2026-12-09에 더했다
         const slots = homed.map((k) => recommendationFor(k, provider));
         const first = slots[0];
         if (first && slots.every((s) => s && s.model === first.model && s.effort === first.effort)) {

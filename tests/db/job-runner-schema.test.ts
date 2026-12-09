@@ -14,12 +14,19 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import * as schema from "@/db/schema";
 import { describe, it, expect } from "vitest";
-import { eq, sql } from "drizzle-orm";
+import { eq, getTableColumns, sql } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import {
   llmPolicy, jobPolicy, jobRuns, LLM_PROVIDERS,
 } from "@/db/schema";
 import { JOB_IDS, JOB_STATUSES, JOB_RUN_NAMES } from "@/jobs/ids";
+import { GLOBAL_PROVIDERS } from "@/jobs/llm-vocab";
+
+/** 0051 시점의 llm_policy 열 — 뒤 마이그레이션이 더한 열(0083 paused_agy_until)은 0051까지만 적용한 DB에 없다. */
+const LLM_POLICY_AT_0051 = (() => {
+  const { pausedAgyUntil: _later, ...cols } = getTableColumns(llmPolicy);
+  return cols;
+})();
 
 describe("잡 러너 어휘(0051 — 전부 text enum, DDL 불변)", () => {
   it("job_runs.job = JOB_RUN_NAMES · status = JOB_STATUSES", () => {
@@ -27,9 +34,9 @@ describe("잡 러너 어휘(0051 — 전부 text enum, DDL 불변)", () => {
     expect([...jobRuns.status.enumValues]).toEqual([...JOB_STATUSES]);
   });
 
-  it("job_policy.job_id = JOB_IDS(과거 이름은 정책을 못 가진다) · provider 칸은 공급자 어휘", () => {
+  it("job_policy.job_id = JOB_IDS(과거 이름은 정책을 못 가진다) · provider 칸은 공급자 어휘(전역 칸은 claude · codex뿐 — 호출 종류 설계 §13.2)", () => {
     expect([...jobPolicy.jobId.enumValues]).toEqual([...JOB_IDS]);
-    expect([...llmPolicy.provider.enumValues]).toEqual([...LLM_PROVIDERS]);
+    expect([...llmPolicy.provider.enumValues]).toEqual([...GLOBAL_PROVIDERS]);
     expect([...jobPolicy.provider.enumValues]).toEqual([...LLM_PROVIDERS]);
   });
 });
@@ -206,7 +213,7 @@ describe("0051 백필 — note_run_policy 1행 → llm_policy 1행 + job_policy 
       VALUES ('default', false, 7, 0, 0, 1, 7, 'sonnet', 'high', 'codex', false, 'gpt-6.2-sol',
               'limit:claude', '2026-09-23 10:00:00', '2026-09-24 03:00:00')`);
     await applyFile(pg, THIS_MIGRATION);
-    const rows = await db.select().from(llmPolicy);
+    const rows = await db.select(LLM_POLICY_AT_0051).from(llmPolicy);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       id: "default", provider: "codex", fallback: false,
@@ -257,7 +264,7 @@ describe("0051 백필 — note_run_policy 1행 → llm_policy 1행 + job_policy 
     const c = await dbBefore0051();
     await seedOld(c.pg, { paused_reason: "limit:codex", reset_at: "2026-09-24 03:00:00", enrich_limit_per_run: 10, verify_limit_per_run: 10 });
     await applyFile(c.pg, THIS_MIGRATION);
-    const [cRow] = await c.db.select().from(llmPolicy);
+    const [cRow] = await c.db.select(LLM_POLICY_AT_0051).from(llmPolicy);
     expect(cRow.pausedCodexUntil?.toISOString()).toBe("2026-09-24T03:00:00.000Z");
     expect(cRow.pausedClaudeUntil).toBeNull();
     expect(await jobPolicyAt0051(c.db)).toEqual([]);
@@ -266,7 +273,7 @@ describe("0051 백필 — note_run_policy 1행 → llm_policy 1행 + job_policy 
     const d = await dbBefore0051();
     await seedOld(d.pg, { paused_reason: "limit:ollama", reset_at: "2026-09-24 03:00:00", enrich_limit_per_run: 5, verify_limit_per_run: 5 });
     await applyFile(d.pg, THIS_MIGRATION);
-    const [dRow] = await d.db.select().from(llmPolicy);
+    const [dRow] = await d.db.select(LLM_POLICY_AT_0051).from(llmPolicy);
     expect(dRow).toMatchObject({ pausedClaudeUntil: null, pausedCodexUntil: null });
     expect(await jobPolicyAt0051(d.db)).toEqual([]);
   });
@@ -274,14 +281,14 @@ describe("0051 백필 — note_run_policy 1행 → llm_policy 1행 + job_policy 
   it("구 표에 행이 없으면 llm_policy·job_policy 둘 다 비어 있다(로더가 기본 행을 만든다 — T2) · 구 기본 행은 정지 아님 + 예산 0 기본값이라 enrich·verify 3종만 끔", async () => {
     const empty = await dbBefore0051();
     await applyFile(empty.pg, THIS_MIGRATION);
-    expect(await empty.db.select().from(llmPolicy)).toEqual([]);
+    expect(await empty.db.select(LLM_POLICY_AT_0051).from(llmPolicy)).toEqual([]);
     expect(await jobPolicyAt0051(empty.db)).toEqual([]); // 구 행 자체가 없다 — 끔 이관은 "옮길 값"이 있을 때만
 
     const plain = await dbBefore0051();
     // 구 기본 행(창 0·8 · enrich/verify 예산 기본 0 = 끔) + 낡은 reset_at 잔재(사유는 null) — 사유가 없으면 정지로 읽지 않는다.
     await plain.pg.exec(`INSERT INTO "note_run_policy" ("id", "reset_at") VALUES ('default', '2026-09-01 00:00:00')`);
     await applyFile(plain.pg, THIS_MIGRATION);
-    const [row] = await plain.db.select().from(llmPolicy);
+    const [row] = await plain.db.select(LLM_POLICY_AT_0051).from(llmPolicy);
     expect(row).toMatchObject({
       provider: "claude", fallback: true, claudeModel: null, claudeEffort: null, codexModel: null,
       windowStartHour: 0, windowEndHour: 8, pausedClaudeUntil: null, pausedCodexUntil: null,

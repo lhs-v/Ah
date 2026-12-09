@@ -30,8 +30,8 @@ import {
 import { CALL_KIND_IDS, isCallKindId, type CallKindId } from "./call-kind-ids";
 import { CALL_KINDS } from "./call-kinds";
 import { JOB_IDS, isJobId, type JobId } from "./ids";
-import { MODELS_LARGEST_FIRST, PROVIDER_VOCAB, isLargerModel, isLlmProvider, otherProvider } from "./llm-vocab";
-import { recommendationFor, type ModelRecommendations } from "./model-recommendations";
+import { GLOBAL_PROVIDERS, MODELS_LARGEST_FIRST, PROVIDER_VOCAB, isGlobalProvider, isLargerModel, isLlmProvider, otherProvider } from "./llm-vocab";
+import { recommendationFor, recommendedPrimary, type ModelRecommendations } from "./model-recommendations";
 import { POLICY_BOUNDS } from "./policy-bounds";
 import { JOB_META, type JobMeta } from "./registry-meta";
 
@@ -81,11 +81,12 @@ export { POLICY_BOUNDS };
 
 // ─── 해석(순수) ──────────────────────────────────────────────────────────────
 
-/** 전역 행에서 그 공급자의 모델·effort 칸. */
-function globalSlots(llm: LlmPolicy, p: LlmProvider): { model: string | null; effort: string | null } {
-  return p === "claude"
-    ? { model: llm.claudeModel, effort: llm.claudeEffort }
-    : { model: llm.codexModel, effort: llm.codexEffort };
+/** 전역 행에서 그 공급자의 모델·effort 칸. agy는 전역 칸이 없어 늘 비어 있다(호출 종류 설계 §13.2 — 전역 주 공급자로 고를 수 없는 공급자).
+ *  잡 단위 라우팅(loop.ts routedPolicy — 정지로 폴백 공급자가 주가 될 때)도 이 한 벌을 읽는다. */
+export function globalSlots(llm: LlmPolicy, p: LlmProvider): { model: string | null; effort: string | null } {
+  if (p === "claude") return { model: llm.claudeModel, effort: llm.claudeEffort };
+  if (p === "codex") return { model: llm.codexModel, effort: llm.codexEffort };
+  return { model: null, effort: null };
 }
 
 /** 잡 밖의 호출(웹 논문 질문·구절 해설 — 2026-09-24 LLM 스택 통합)이 쓰는 호출 정책: 잡 덮어쓰기가 없으니 주 칸도 전역 칸이고,
@@ -109,13 +110,13 @@ function inVocabOr(v: string | null, vocab: readonly string[], fallbackValue: st
 }
 
 /** 어려우면 큰 모델로 다시(2026-11-26)의 칸 — 그 공급자의 **전역 모델이 주 칸의 모델보다 엄밀히 클 때만** = 그 공급자의 전역 칸(모델·effort). 크기 순서는 llm-vocab MODELS_LARGEST_FIRST 한 곳이다.
- *  전역 모델이 비면 이름은 그 CLI의 기본이다: codex는 CODEX_DEFAULT_MODEL, claude는 가장 큰 모델(opus — 칸이 비면 CLI 기본이 Opus다). 같거나 작으면 없다 — 추천표가 주 모델을 정하는 지금은
+ *  전역 모델이 비면 이름은 그 CLI의 기본이다: codex는 CODEX_DEFAULT_MODEL, claude는 가장 큰 모델(opus — 칸이 비면 CLI 기본이 Opus다), agy는 전역 칸이 늘 비어 가장 큰 모델(gemini-4-neon — §13.2). 같거나 작으면 없다 — 추천표가 주 모델을 정하는 지금은
  *  주 모델이 전역 모델보다 클 수 있어(전역을 sol로 낮춘 codex의 인용 쌍 판정 astra) "다르면"으로는 작은 모델에 다시 묻게 된다(2026-12-06 최종 검토). 크기를 모르는 이름(어휘 밖)도 없다.
  *  주 칸의 모델이 비면(CLI 기본으로 돈다) 다시 물을 큰 모델이 없다. 호출 종류 단위(resolveCallPolicy)만 이 규칙을 쓴다. */
 function escalationFor(
   provider: LlmProvider, model: string | null, global: { model: string | null; effort: string | null },
 ): { model: string | null; effort: string | null } | null {
-  const globalName = global.model ?? (provider === "codex" ? CODEX_DEFAULT_MODEL : MODELS_LARGEST_FIRST.claude[0]);
+  const globalName = global.model ?? (provider === "codex" ? CODEX_DEFAULT_MODEL : MODELS_LARGEST_FIRST[provider][0]);
   return model != null && isLargerModel(provider, globalName, model) ? { model: global.model, effort: global.effort } : null;
 }
 
@@ -222,7 +223,7 @@ function resolveSlot(
 /**
  * 호출 종류 하나의 유효 호출 정책(호출 종류 설계 §5) — 종류 행 · 그 종류의 집 잡 행(없으면 undefined) · 전역 → 주 · 폴백 · 큰 모델로 다시. `recs`는 시험이 고정 추천표를 끼우는 자리다(운영은 저장소 추천표).
  *
- * 주 공급자 = 종류 행 provider ?? 집 잡 행 provider ?? 전역 provider. 폴백은 전역 폴백 스위치가 켜져 있으면 늘 있다 — 폴백을 없애는 것은 그 스위치 하나다.
+ * 주 공급자 = 종류 행 provider ?? 집 잡 행 provider ?? 추천표 주 공급자(§13.3 — 지금은 agy 일곱 종류) ?? 전역 provider. 폴백은 전역 폴백 스위치가 켜져 있으면 늘 있다 — 폴백을 없애는 것은 그 스위치 하나다.
  * 폴백 공급자 = 종류 행 → 집 잡 행의 fallback_provider 가운데 **처음으로 주 공급자와 다른 것**, 없으면 주 공급자의 반대편이다. 주와 같아진 층은 오류도 "폴백 없음"도
  * 아니고 건너뛴다 — 저장 검증은 저장하는 그 행의 폴백 공급자가 그 순간의 실효 주 공급자와 같은 저장만 거부하므로(kindFallbackProviderError · jobFallbackProviderError — 설계 §5)
  * 다른 행의 둘(종류 행의 주 공급자 · 잡 행의 폴백 공급자), 또는 저장 뒤에 바뀐 전역 주 공급자(전역 codex일 때 잡 행에 둔 claude 폴백 묶음 → 전역을 claude로 바꿈)가
@@ -237,7 +238,8 @@ export function resolveCallPolicy(
   llm: LlmPolicy,
   recs?: ModelRecommendations,
 ): EffectiveCallPolicy {
-  const provider = bundleProvider(rows.kind) ?? bundleProvider(rows.job) ?? llm.provider;
+  const rec = recommendedPrimary(kind, recs);
+  const provider = bundleProvider(rows.kind) ?? bundleProvider(rows.job) ?? (isLlmProvider(rec) ? rec : null) ?? llm.provider;
   const primary = resolveSlot(kind, provider, { kind: rows.kind, job: rows.job }, llm, recs);
   const fallbackLayers = { kind: fallbackBundleOf(rows.kind), job: fallbackBundleOf(rows.job) };
   const fallbackProvider = [bundleProvider(fallbackLayers.kind), bundleProvider(fallbackLayers.job)]
@@ -364,6 +366,16 @@ export async function saveKindPolicy(db: Db, kind: CallKindId, patch: KindPolicy
   return row;
 }
 
+/** 공급자 → 정지 칸(llm_policy.paused_<p>_until) — 공급자와 칸을 잇는 한 자리다. 읽기(providerPauses) · 쓰기(pauseProvider · resumeProvider)가 이 표를 쓴다. */
+export const PAUSE_COLUMN = {
+  claude: "pausedClaudeUntil", codex: "pausedCodexUntil", agy: "pausedAgyUntil",
+} as const satisfies Record<LlmProvider, keyof LlmPolicy>;
+
+/** 공급자마다의 정지 시각(지난 값도 그대로 — 정지인지는 scheduler isPaused가 now로 가른다). 판정 · 라우팅 · 화면이 이 한 벌을 읽는다. */
+export function providerPauses(llm: Pick<LlmPolicy, (typeof PAUSE_COLUMN)[LlmProvider]>): Record<LlmProvider, Date | null> {
+  return Object.fromEntries(LLM_PROVIDERS.map((p) => [p, llm[PAUSE_COLUMN[p]]])) as Record<LlmProvider, Date | null>;
+}
+
 /** 한도 감지 시 그 공급자를 정지한다(스펙 §3). until = CLI가 알려준 reset_at, 모르면 now + 1시간(R2).
  *  덮어쓴다 — 가장 최근 한도 응답이 가장 정확한 재설정 시각이다. */
 export async function pauseProvider(
@@ -373,7 +385,7 @@ export async function pauseProvider(
   await loadLlmPolicy(db); // 첫 호출이 한도일 수 있다
   const [row] = await db
     .update(llmPolicy)
-    .set(provider === "claude" ? { pausedClaudeUntil: at } : { pausedCodexUntil: at })
+    .set({ [PAUSE_COLUMN[provider]]: at })
     .where(eq(llmPolicy.id, "default"))
     .returning();
   return row;
@@ -384,7 +396,7 @@ export async function resumeProvider(db: Db, provider: LlmProvider): Promise<Llm
   await loadLlmPolicy(db);
   const [row] = await db
     .update(llmPolicy)
-    .set(provider === "claude" ? { pausedClaudeUntil: null } : { pausedCodexUntil: null })
+    .set({ [PAUSE_COLUMN[provider]]: null })
     .where(eq(llmPolicy.id, "default"))
     .returning();
   return row;
@@ -483,7 +495,8 @@ export function validateLlmPolicyPatch(body: unknown): { ok: true; patch: LlmPol
   const patch: LlmPolicyPatch = {};
 
   if ("provider" in body) {
-    if (!isLlmProvider(body.provider)) return reject(`provider는 ${LLM_PROVIDERS.join("|")}만 허용됩니다`);
+    // 전역 주 공급자는 claude · codex뿐(§13.2) — agy는 종류 칸 · 잡 칸에서 고른다.
+    if (!isGlobalProvider(body.provider)) return reject(`provider는 ${GLOBAL_PROVIDERS.join("|")}만 허용됩니다(agy는 종류 · 잡 칸에서 고릅니다)`);
     patch.provider = body.provider;
   }
   if ("fallback" in body) {

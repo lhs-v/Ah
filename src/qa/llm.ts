@@ -12,7 +12,7 @@
  * 읽지 않는다(종류별 기록의 토큰 · 웹 검색 수는 잡의 호출만 센다 — 웹 질문은 종류 열네 개에 들지 않는다 · 호출 종류 설계 §8).
  */
 import type { Db } from "@/db/client";
-import { loadLlmPolicy, pauseProvider, globalCallPolicy, type EffectiveJobPolicy } from "@/jobs/policy";
+import { loadLlmPolicy, pauseProvider, globalCallPolicy, providerPauses, type EffectiveJobPolicy } from "@/jobs/policy";
 import { routeProvider } from "@/jobs/scheduler";
 import { routedPolicy } from "@/jobs/loop";
 import { createLlmCaller, type LlmCallPolicy } from "@/jobs/llm-call";
@@ -51,7 +51,7 @@ export function createQaCall(db: Db, deps: QaCallDeps = {}): QaCall {
     const llm = await loadLlmPolicy(db);
     const base = globalCallPolicy(llm);
     const at = now();
-    const routed = routeProvider(base, { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }, at);
+    const routed = routeProvider(base, providerPauses(llm), at);
     if (routed == null) {
       throw new Error(
         `LLM 공급자가 한도로 정지 중입니다(${base.provider}${base.fallback && base.fallbackProvider ? `·${base.fallbackProvider}` : ""}) — 잡 관리(/status/jobs)에서 재개하거나 재설정 시각까지 기다리세요`,

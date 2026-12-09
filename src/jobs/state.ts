@@ -21,8 +21,9 @@ import { jobRuns, type LlmProvider } from "@/db/schema";
 import { JOB_IDS, type JobId } from "@/jobs/ids";
 import { JOB_META } from "@/jobs/registry-meta";
 import {
-  loadLlmPolicy, loadJobPolicyRows, loadKindPolicyRows, clearManual, resolveCallPolicies, resolveJobPolicies, type LlmPolicy,
+  loadLlmPolicy, loadJobPolicyRows, loadKindPolicyRows, clearManual, providerPauses, resolveCallPolicies, resolveJobPolicies, type LlmPolicy,
 } from "@/jobs/policy";
+import { LLM_PROVIDERS } from "@/jobs/llm-vocab";
 import { RateWindow, dailyCounter, type DailyCounter } from "@/jobs/rate-window";
 import { jobBackoffUntil, type RunRowLite } from "@/jobs/backoff";
 import { inWindow, isPaused, periodicDue, type JobState, type SchedulerInput } from "@/jobs/scheduler";
@@ -104,12 +105,10 @@ export function rateRemainingOf(mem: DaemonMemory, jobId: JobId, perHour: number
 
 /** 지금 한도로 정지 중인 공급자(until이 미래). null = 정지 아님, 지난 until = 자동 재개(판정 R2). */
 export function pausedProviders(
-  llm: Pick<LlmPolicy, "pausedClaudeUntil" | "pausedCodexUntil">, now: Date,
+  llm: Parameters<typeof providerPauses>[0], now: Date,
 ): LlmProvider[] {
-  const out: LlmProvider[] = [];
-  if (isPaused(llm.pausedClaudeUntil, now)) out.push("claude");
-  if (isPaused(llm.pausedCodexUntil, now)) out.push("codex");
-  return out;
+  const until = providerPauses(llm);
+  return LLM_PROVIDERS.filter((p) => isPaused(until[p], now));
 }
 
 /** 회차 잡인가 — 레지스트리에서 runRound를 가진 잡(주기 잡과 batch 회차 잡 spotlight — Task 4 디스패치 규약. 구 judge도 여기 속했다). 데몬(note-run)·
@@ -245,7 +244,7 @@ export async function buildSchedulerInput(
   }));
   return {
     jobs, now, inWindow: inWin,
-    paused: { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil },
+    paused: providerPauses(llm),
     callPolicies,
     dailyRemaining: mem.daily.remaining(now, llm.dailyCap),
     signals,

@@ -80,6 +80,12 @@ describe("llm-call/llmCallSpec — 주 칸은 유효 정책, 폴백 칸은 보�
     // claude 쪽에도 minimal은 없다 — 공급자별 표가 섞이지 않는다.
     expect(slotFor("claude", "sonnet", "minimal").effort).toBeNull();
   });
+  // 설계 §13.2 — agy는 모델과 effort를 한 낱말(gemini-4-neon-medium)로 넘기므로 둘 다 늘 찬다. 기록도 실제로 넘긴 값이다.
+  it("slotFor — agy는 칸이 비거나 어휘 밖이면 neon · medium(CLI 기본으로 본 값)으로 채운다", () => {
+    expect(slotFor("agy", "gemini-4-hydrogen", "low")).toEqual({ provider: "agy", model: "gemini-4-hydrogen", effort: "low" });
+    expect(slotFor("agy", null, null)).toEqual({ provider: "agy", model: "gemini-4-neon", effort: "medium" });
+    expect(slotFor("agy", "gpt-6.1-terra", "max")).toEqual({ provider: "agy", model: "gemini-4-neon", effort: "medium" });
+  });
 });
 
 describe("llm-call/buildSlotCommand — 공급자 × 모델 × effort 인자", () => {

@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { pgTable, text, timestamp, date, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision, real, unique, index, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 // 잡 id·상태 어휘 정본(실행 구조 리뉴얼 §2·§5). 상대 경로인 이유: drizzle-kit이 이 파일을 번들할 때 `@/` 별칭을 풀지 못한다.
 import { JOB_IDS, JOB_RUN_NAMES, JOB_STATUSES } from "../jobs/ids";
-import { CODEX_MODELS, LLM_PROVIDERS } from "../jobs/llm-vocab";
+import { CODEX_MODELS, GLOBAL_PROVIDERS, LLM_PROVIDERS } from "../jobs/llm-vocab";
 // 호출 종류 id 정본(호출 종류 설계 §3). 상대 경로인 이유는 위 ../jobs/ids와 같다(drizzle-kit이 `@/`를 못 푼다).
 import { CALL_KIND_IDS } from "../jobs/call-kind-ids";
 // 앵커 종류 어휘 정본(앵커 묶음 §2). 상대 경로인 이유는 위 ../jobs/ids와 같다(drizzle-kit이 `@/`를 못 푼다).
@@ -1407,7 +1407,7 @@ export const NOTE_RUNNER_FAIL_COOLDOWN_MAX_MS = 24 * 60 * 60_000;
 /** 공급자 정책(한 행 'default'). 읽기·쓰기·검증은 src/jobs/policy.ts(T2) 한 곳 — 행이 없으면 로더가 기본 행을 만든다. */
 export const llmPolicy = pgTable("llm_policy", {
   id: text("id").primaryKey().default("default"),
-  provider: text("provider", { enum: LLM_PROVIDERS }).notNull().default("claude"), // 주 공급자
+  provider: text("provider", { enum: GLOBAL_PROVIDERS }).notNull().default("claude"), // 주 공급자 — claude|codex뿐(agy는 종류 · 잡 칸에서만 — 호출 종류 설계 §13.2)
   fallback: boolean("fallback").notNull().default(true), // 주 호출이 죽거나 한도면 보조 공급자로 1회
   // 공급자별 모델·effort 칸을 **따로** 둔다 — 구 표는 effort 한 칸을 두 공급자가 공유해 claude 어휘가 codex
   // 호출로 그대로 샜다(스펙 §1). null = 그 CLI 기본. 허용 어휘는 src/jobs/llm-vocab.ts 한 벌(llm-provider.ts는 재수출)
@@ -1422,9 +1422,12 @@ export const llmPolicy = pgTable("llm_policy", {
   windowEndHour: integer("window_end_hour").notNull().default(0),
   dailyCap: integer("daily_cap"), // usesProvider 잡 호출 합의 일일 상한(자정 리셋). null = 상한 없음
   // 공급자별 한도 정지(blocked ≠ failed). **null = 정지 아님**, 값 = 그 시각까지 정지 — 지나면 판정이 스스로
-  // 통과한다(자동 재개). 칸이 둘인 이유: claude가 막혀도 codex 잡·수확은 계속 돈다(스펙 §3).
+  // 통과한다(자동 재개). 칸이 공급자마다인 이유: claude가 막혀도 codex 잡·수확은 계속 돈다(스펙 §3).
+  // 공급자 → 칸은 src/jobs/policy.ts PAUSE_COLUMN 한 자리다(읽기 providerPauses · 쓰기 pauseProvider · resumeProvider).
   pausedClaudeUntil: timestamp("paused_claude_until"),
   pausedCodexUntil: timestamp("paused_codex_until"),
+  // agy(Gemini 한도 — 호출 종류 설계 §13.4): 한도면 Gemini 묶음의 다시 차는 시각까지. 그동안 agy 종류는 폴백(codex)이 받는다.
+  pausedAgyUntil: timestamp("paused_agy_until"),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 

@@ -20,7 +20,7 @@
 import { JOB_META, JOB_ORDER, type JobGroup, type JobMode } from "@/jobs/registry-meta";
 import { FAILING_STATUSES, IN_PROGRESS_VOCAB, STATUS_VOCAB, TONE_COLOR, stopReasonText } from "@/jobs/status-vocab";
 import { isJobId, type JobId, type JobRunStatus } from "@/jobs/ids";
-import { LLM_PROVIDERS, otherProvider, type LlmProvider } from "@/jobs/llm-vocab";
+import { GLOBAL_PROVIDERS, LLM_PROVIDERS, otherProvider, type GlobalProvider, type LlmProvider } from "@/jobs/llm-vocab";
 import { fmtAbs, fmtSpan, fmtWhen, fmtYmd } from "@/app/format-time";
 import type { CallKindId } from "@/jobs/call-kind-ids";
 import type { DaemonView, JobRowView, KindRowView } from "@/jobs/view";
@@ -49,6 +49,8 @@ export const STATUS_COL_W = 120;
 /** 화면의 공급자 어휘 — @/jobs/llm-vocab 한 벌의 별칭(사본 아님 — 최종 리뷰 m7·m8). 폴백 상대는 llm-vocab otherProvider. */
 export type Provider = LlmProvider;
 export const PROVIDERS: readonly Provider[] = LLM_PROVIDERS;
+/** 전역 카드의 공급자 고르기 — claude · codex뿐(agy는 종류 · 잡 칸에서 고른다 — 호출 종류 설계 §13.2). llm-vocab 한 벌의 별칭이다. */
+export const GLOBAL_PROVIDER_CHOICES: readonly GlobalProvider[] = GLOBAL_PROVIDERS;
 
 /** 잡 행의 현재 상태(스펙 §6-3 "대기·진행 중·막힘·꺼짐·백오프"). 회차 결과(STATUS_VOCAB)와 다른 축이다 —
  *  "지금 무엇을 하고 있나". 막힘은 한도(고장 아님)라 오류색을 쓰지 않는다(blocked ≠ failed). */
@@ -299,7 +301,7 @@ export function failingJobsView(jobs: readonly FailingInput[]): { text: string; 
 
 /** 전역 정책 카드 폼 = llm_policy의 편집 가능한 9칸(스펙 §4). paused_*·updated_at은 폼이 아니다. */
 export type LlmPolicyForm = {
-  provider: Provider;
+  provider: GlobalProvider;
   fallback: boolean;
   claudeModel: string | null;
   claudeEffort: string | null;
@@ -326,13 +328,13 @@ export function llmPatchOf(f: LlmPolicyForm): LlmPolicyForm {
 }
 
 /** 공급자별 칸 읽기 — claude_model/effort · codex_model/effort가 따로다(구 공용 effort 폐지 — §1). */
-export function providerField(f: LlmPolicyForm, p: Provider, field: "model" | "effort"): string | null {
+export function providerField(f: LlmPolicyForm, p: GlobalProvider, field: "model" | "effort"): string | null {
   if (p === "claude") return field === "model" ? f.claudeModel : f.claudeEffort;
   return field === "model" ? f.codexModel : f.codexEffort;
 }
 
 export function withProviderField(
-  f: LlmPolicyForm, p: Provider, field: "model" | "effort", v: string | null,
+  f: LlmPolicyForm, p: GlobalProvider, field: "model" | "effort", v: string | null,
 ): LlmPolicyForm {
   if (p === "claude") return field === "model" ? { ...f, claudeModel: v } : { ...f, claudeEffort: v };
   return field === "model" ? { ...f, codexModel: v } : { ...f, codexEffort: v };
@@ -466,9 +468,9 @@ export function kindCallsText(week: KindTally | null): string {
 
 const comma = (n: number): string => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
-/** 지난 7일에 두 공급자가 다 답했나 — byModelShare의 이름은 "공급자:모델"이다(replyLabel). */
+/** 지난 7일에 둘 이상의 공급자가 답했나 — byModelShare의 이름은 "공급자:모델"이다(replyLabel). agy 종류는 한도가 차면 codex가 받아 섞인다(호출 종류 설계 §13.4). */
 export function providersMixed(shares: KindRowView["byModelShare"]): boolean {
-  return LLM_PROVIDERS.every((p) => shares.some((s) => s.label.startsWith(`${p}:`)));
+  return LLM_PROVIDERS.filter((p) => shares.some((s) => s.label.startsWith(`${p}:`))).length >= 2;
 }
 
 /** 토큰 칸 — 사용량을 알려 준 호출(호출 − 사용량 모름) 한 번의 평균 `입력 N(캐시 M) · 출력 K`(캐시 읽기는 입력에 든 것을 따로 보인다 — 설계 §8 · 평균의 분모가 같다).

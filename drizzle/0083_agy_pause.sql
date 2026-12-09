@@ -1,0 +1,1 @@
+ALTER TABLE "llm_policy" ADD COLUMN "paused_agy_until" timestamp;

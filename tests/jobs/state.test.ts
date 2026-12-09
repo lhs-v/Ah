@@ -225,7 +225,7 @@ describe("buildSchedulerInput", () => {
     await pauseProvider(db, "claude", until);
     const s = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: fakeRegistry() });
     expect(s.inWindow).toBe(true);
-    expect(s.paused).toEqual({ claude: until, codex: null });
+    expect(s.paused).toEqual({ claude: until, codex: null, agy: null });
   });
 
   it("hasWork 캐시(최종 리뷰 M2 · 재리뷰 N1) — 신호 없는 두 번째 조립은 비싼 셈 잡(cheapBacklog=false)의 hasWork를 다시 부르지 않는다 · 싼 셈 잡은 상시", async () => {
@@ -405,9 +405,10 @@ describe("runFactsOf · pausedProviders (순수)", () => {
     expect(runFactsOf([row(1, "failed"), row(2, "failed")], false).backoffUntil).toBeNull();
   });
   it("pausedProviders — until이 미래인 공급자만(지난 until = 자동 재개 · null = 정지 아님)", () => {
-    expect(pausedProviders({ pausedClaudeUntil: new Date(NOW.getTime() + H), pausedCodexUntil: null }, NOW)).toEqual(["claude"]);
-    expect(pausedProviders({ pausedClaudeUntil: ago(1), pausedCodexUntil: new Date(NOW.getTime() + H) }, NOW)).toEqual(["codex"]);
-    expect(pausedProviders({ pausedClaudeUntil: null, pausedCodexUntil: null }, NOW)).toEqual([]);
+    expect(pausedProviders({ pausedClaudeUntil: new Date(NOW.getTime() + H), pausedCodexUntil: null, pausedAgyUntil: null }, NOW)).toEqual(["claude"]);
+    expect(pausedProviders({ pausedClaudeUntil: ago(1), pausedCodexUntil: new Date(NOW.getTime() + H), pausedAgyUntil: null }, NOW)).toEqual(["codex"]);
+    expect(pausedProviders({ pausedClaudeUntil: null, pausedCodexUntil: null, pausedAgyUntil: null }, NOW)).toEqual([]);
+    expect(pausedProviders({ pausedClaudeUntil: null, pausedCodexUntil: null, pausedAgyUntil: new Date(NOW.getTime() + H) }, NOW)).toEqual(["agy"]);
   });
 });
 

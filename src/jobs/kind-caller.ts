@@ -19,7 +19,7 @@ import { ProviderPausedError } from "@/notes/llm-limit";
 
 /**
  * 종류마다 그 종류의 정책으로 호출기를 잇는다. `policies` = 종류 전부의 유효 정책(loadCallPolicies — 정지를 걸기 전 값), `paused` = 데몬이 routeProvider에 넘기는 그 값
- * (`{ claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }`), `now` = 그 걸음의 시각(생략하면 만든 시각).
+ * (policy.ts providerPauses(llm)), `now` = 그 걸음의 시각(생략하면 만든 시각).
  *
  * 쓸 공급자가 없는 종류(routedCallPolicy가 null — 주 공급자가 정지인데 폴백이 없거나 폴백 공급자도 정지)는 부르지 않고 막힘으로 끝낸다: LimitError의 하위형(ProviderPausedError)이라 러너가 blocked로
  * 받지만(단위 억제 없음 — 대상 탓이 아니다) **새 한도가 아니다** — 이미 걸려 있는 정지의 사본이라 데몬이 정지를 다시 쓰지도 이력에 한도로 적지도 않는다(runners/common.ts blockedFields).

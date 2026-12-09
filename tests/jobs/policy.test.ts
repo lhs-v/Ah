@@ -13,7 +13,7 @@ import { JOB_META } from "@/jobs/registry-meta";
 import { LLM_POLICY } from "./runners/ctx-fixture";
 import {
   loadLlmPolicy, loadJobPolicies, loadJobPolicyRows, loadKindPolicyRows, loadCallPolicies, resolveCallPolicy, resolveJobPolicy,
-  saveLlmPolicy, saveJobPolicy, saveKindPolicy, pauseProvider, resumeProvider, requestManual, clearManual,
+  saveLlmPolicy, saveJobPolicy, saveKindPolicy, pauseProvider, providerPauses, resumeProvider, requestManual, clearManual,
   validateLlmPolicyPatch, validateJobPolicyPatch, validateKindPolicyPatch, kindFallbackProviderError, jobFallbackProviderError,
   PROVIDER_PAUSE_UNKNOWN_RESET_MS,
 } from "@/jobs/policy";
@@ -208,6 +208,17 @@ describe("pauseProvider / resumeProvider", () => {
     expect(r.pausedCodexUntil).not.toBeNull();
   });
 
+  // 호출 종류 설계 §13.4 — agy 한도는 paused_agy_until(0083). 다른 공급자 칸은 건드리지 않는다.
+  it("agy도 자기 칸에 정지 · 재개한다 — providerPauses가 세 공급자를 한 벌로 읽는다", async () => {
+    const db = await freshDb();
+    const reset = new Date("2026-12-15T14:34:14Z");
+    const p = await pauseProvider(db, "agy", reset);
+    expect(p.pausedAgyUntil?.toISOString()).toBe(reset.toISOString());
+    expect(providerPauses(p)).toEqual({ claude: null, codex: null, agy: reset });
+    const r = await resumeProvider(db, "agy");
+    expect(providerPauses(r)).toEqual({ claude: null, codex: null, agy: null });
+  });
+
   it("행이 없어도 정지할 수 있다(첫 호출이 한도일 수 있다)", async () => {
     const db = await freshDb();
     const p = await pauseProvider(db, "claude", new Date("2026-09-23T10:00:00Z"));
@@ -262,6 +273,8 @@ describe("validateLlmPolicyPatch", () => {
     ["빈 본문", {}],
     ["provider 어휘 밖", { provider: "gemini" }],
     ["provider null(전역 공급자는 비울 수 없다)", { provider: null }],
+    // 설계 §13.2 — 사용자 2026-12-09 "모든 작업을 주작업자를 agy로 두자는 것이 아니라": 전역 주 공급자는 claude · codex뿐
+    ["전역 주 공급자 agy", { provider: "agy" }],
     ["fallback 비불리언", { fallback: "yes" }],
     ["claude 모델 어휘 밖", { claudeModel: "haiku" }],
     ["codex 모델을 claude 칸에", { claudeModel: "gpt-6.2-sol" }],
@@ -373,6 +386,19 @@ describe("validateJobPolicyPatch", () => {
     const r = validateJobPolicyPatch(jobId, body);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error.length).toBeGreaterThan(0);
+  });
+});
+
+describe("agy는 종류 · 잡 칸에서 고른다(설계 §13.2)", () => {
+  it("종류 칸 · 잡 칸에 agy 묶음을 저장할 수 있다 — agy 어휘만", () => {
+    expect(validateKindPolicyPatch("venue-place", { provider: "agy", model: "gemini-4-hydrogen", effort: "high" }))
+      .toEqual({ ok: true, kind: "venue-place", patch: { provider: "agy", model: "gemini-4-hydrogen", effort: "high" } });
+    expect(validateJobPolicyPatch("verify.venue", { provider: "agy", model: null, effort: null }))
+      .toEqual({ ok: true, jobId: "verify.venue", patch: { provider: "agy", model: null, effort: null } });
+    expect(validateKindPolicyPatch("note", { fallbackProvider: "agy", fallbackModel: "gemini-4-neon", fallbackEffort: "low" }).ok).toBe(true);
+    expect(validateKindPolicyPatch("venue-place", { provider: "agy", model: "gpt-6.1-terra", effort: null }).ok).toBe(false);
+    expect(validateKindPolicyPatch("venue-place", { provider: "agy", model: "gemini-4-carbon", effort: null }).ok).toBe(false);
+    expect(validateKindPolicyPatch("venue-place", { provider: "agy", model: null, effort: "max" }).ok).toBe(false);
   });
 });
 

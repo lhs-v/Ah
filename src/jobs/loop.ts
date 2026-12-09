@@ -29,7 +29,7 @@ import { JOB_META } from "@/jobs/registry-meta";
 import { STATUS_VOCAB } from "@/jobs/status-vocab";
 import { isPaused, routeKindProvider, type ProviderPause, type SchedulerInput } from "@/jobs/scheduler";
 import {
-  PROVIDER_PAUSE_UNKNOWN_RESET_MS, type CallSlotView, type EffectiveCallPolicy, type EffectiveJobPolicy, type LlmPolicy,
+  PROVIDER_PAUSE_UNKNOWN_RESET_MS, globalSlots, providerPauses, type CallSlotView, type EffectiveCallPolicy, type EffectiveJobPolicy, type LlmPolicy,
 } from "@/jobs/policy";
 import type { JobCtx, JobDef, RoundResult, UnitResult } from "@/jobs/runners/types";
 import { llmCallsOf, type LimitHit, type OpenUnit, type RecordExtra } from "@/jobs/run-record";
@@ -56,22 +56,19 @@ const UNKNOWN_UNIT = "-";
  */
 export function routedPolicy<P extends Pick<EffectiveJobPolicy, "provider" | "fallback" | "model" | "effort" | "fallbackProvider" | "fallbackModel" | "fallbackEffort">>(
   policy: P,
-  llm: Pick<LlmPolicy, "claudeModel" | "claudeEffort" | "codexModel" | "codexEffort" | "pausedClaudeUntil" | "pausedCodexUntil">,
+  llm: LlmPolicy,
   routed: LlmProvider | null,
   now: Date,
 ): P {
   if (routed == null) return policy;
   if (routed === policy.provider) {
     const fb = policy.fallbackProvider;
-    const fbUntil = fb === "claude" ? llm.pausedClaudeUntil : fb === "codex" ? llm.pausedCodexUntil : null;
+    const fbUntil = fb == null ? null : providerPauses(llm)[fb];
     if (!policy.fallback || fb == null || !isPaused(fbUntil, now)) return policy;
     return { ...policy, fallback: false, fallbackProvider: null, fallbackModel: null, fallbackEffort: null };
   }
-  return {
-    ...policy, provider: routed, fallback: false,
-    model: routed === "claude" ? llm.claudeModel : llm.codexModel,
-    effort: routed === "claude" ? llm.claudeEffort : llm.codexEffort,
-  };
+  const g = globalSlots(llm, routed);
+  return { ...policy, provider: routed, fallback: false, model: g.model, effort: g.effort };
 }
 
 /** 쓸 수 없는 추천 알림은 정책에 남은 칸의 것만 따라온다 — provider가 어느 칸의 추천인지 말한다(EffectiveCallPolicy.unusableRecommendation). */
@@ -81,7 +78,7 @@ function unusableOn(u: EffectiveCallPolicy["unusableRecommendation"], ...slots: 
 
 /**
  * 호출 종류 하나의 정책에 공급자 정지를 건다(호출 종류 설계 §5 "멈춤 경로") — 위 routedPolicy의 종류판이다. 누가 답하나는 같은 판정 한 벌이 정한다
- * (scheduler routeKindProvider(= routeProvider에 그 종류의 주·폴백 공급자) · isPaused) — `paused`는 그 판정이 읽는 값 그대로다(`{ claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }`), now를 안 주면 지금.
+ * (scheduler routeKindProvider(= routeProvider에 그 종류의 주·폴백 공급자) · isPaused) — `paused`는 그 판정이 읽는 값 그대로다(policy.ts providerPauses(llm)), now를 안 주면 지금.
  * routedPolicy와 다른 점 하나: 주 공급자가 정지면 **그 종류가 가진 폴백 칸**이 주가 된다(폴백 묶음은 사람이 골랐거나 추천표가 그 공급자 칸으로 정한 값이라,
  * 잡 단위처럼 반대편의 전역 칸으로 바꾸지 않는다).
  *  · 주 정지 · 폴백 공급자 생존 → 폴백 칸이 주, 폴백 없음, 큰 모델로 다시 없음(다시 물을 칸은 정지한 원래 공급자의 전역 칸이었다).

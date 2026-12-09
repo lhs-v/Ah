@@ -63,7 +63,8 @@ export type JobState = {
 };
 
 /** llm_policy.paused_<provider>_until. null = 정지 아님 · 미래 = 정지 중 · 지금/과거 = 자동 재개. */
-export type ProviderPause = { claude: Date | null; codex: Date | null };
+/** 공급자마다의 정지 시각(policy.ts providerPauses가 llm_policy에서 만든다 — null = 정지 아님). */
+export type ProviderPause = Record<LlmProvider, Date | null>;
 
 export type SchedulerInput = {
   jobs: JobState[];

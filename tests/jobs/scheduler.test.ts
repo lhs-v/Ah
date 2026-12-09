@@ -51,13 +51,13 @@ type InputPatch = Partial<Omit<SchedulerInput, "jobs">>;
 /** 기본 = 지금·창 안·정지 없음·총량 없음·신호 없음 · 호출 종류는 전부 claude 주 + codex 폴백(잡 단위 판정이 먼저 거르는 모양과 어긋나지 않는 기본값 — 종류 단위 막힘은 아래 전용 묶음이 본다). */
 function input(jobs: JobState[], p: InputPatch = {}): SchedulerInput {
   return {
-    jobs, now: NOW, inWindow: true, paused: { claude: null, codex: null }, dailyRemaining: null, signals: [],
+    jobs, now: NOW, inWindow: true, paused: { claude: null, codex: null, agy: null }, dailyRemaining: null, signals: [],
     callPolicies: callPolicies(),
     ...p,
   };
 }
 
-const P = (claude: Date | null, codex: Date | null = null): InputPatch => ({ paused: { claude, codex } });
+const P = (claude: Date | null, codex: Date | null = null): InputPatch => ({ paused: { claude, codex, agy: null } });
 
 describe("전제 — 표가 기대는 메타 사실(T2 registry-meta)", () => {
   it("모드·공급자·창 표지가 스펙 §2 표 그대로다", () => {
@@ -149,7 +149,7 @@ describe("jobVerdict — 판정 표(처음 걸린 사유가 답)", () => {
     ["conferences: 7일 전 성공 → not_due(14일 주기)", job("conferences", { lastOkAt: ago(7 * DAY) }), {}, "not_due"],
     ["conferences: 14일 전 성공 → ready", job("conferences", { lastOkAt: ago(14 * DAY) }), {}, "ready"],
     ["cwc: 창 밖·두 공급자 정지·총량 소진이어도 ready", job("cwc"),
-      { inWindow: false, dailyRemaining: 0, paused: { claude: later(HOUR), codex: later(HOUR) } }, "ready"],
+      { inWindow: false, dailyRemaining: 0, paused: { claude: later(HOUR), codex: later(HOUR), agy: null } }, "ready"],
     ["cwc: 꺼짐", job("cwc", { policy: { enabled: false } }), {}, "off"],
     ["cwc: 백오프", job("cwc", { backoffUntil: later(HOUR) }), {}, "backoff"],
   ];
@@ -347,10 +347,10 @@ describe("isPaused · routeProvider — 정지와 폴백 경로", () => {
   });
 
   it("routeProvider: 주 공급자가 살아 있으면 주, 막히면 fallbackProvider(non-null일 때만), 둘 다 막히면 null", () => {
-    const free = { claude: null, codex: null };
-    const claudeOut = { claude: later(HOUR), codex: null };
-    const codexOut = { claude: null, codex: later(HOUR) };
-    const bothOut = { claude: later(HOUR), codex: later(HOUR) };
+    const free = { claude: null, codex: null, agy: null };
+    const claudeOut = { claude: later(HOUR), codex: null, agy: null };
+    const codexOut = { claude: null, codex: later(HOUR), agy: null };
+    const bothOut = { claude: later(HOUR), codex: later(HOUR), agy: null };
     expect(routeProvider({ provider: "claude", fallbackProvider: null }, free, NOW)).toBe("claude");
     expect(routeProvider({ provider: "claude", fallbackProvider: null }, claudeOut, NOW)).toBeNull();
     expect(routeProvider({ provider: "claude", fallbackProvider: "codex" }, claudeOut, NOW)).toBe("codex");
@@ -364,7 +364,7 @@ describe("isPaused · routeProvider — 정지와 폴백 경로", () => {
 // 안 서면 데몬이 이 잡을 되풀이해 고르고(막힌 단위는 시간당 상한도 안 태운다) 단위마다 행·로그를 쓰며 정지를 다시 쓴다 — 30초 안전망마다 한 판 50걸음이 정지가 끝날 때까지.
 // 폴백이 켜져 있으면 공급자가 둘이라 종류가 막히면 잡도 막히므로 이 갈래는 폴백이 꺼진 설치에서만 갈린다(운영 모양은 그대로).
 describe("호출 종류 단위 정지 — 종류 하나라도 쓸 공급자가 없으면 그 잡도 선다", () => {
-  const codexOut = (until: Date): ProviderPause => ({ claude: null, codex: until });
+  const codexOut = (until: Date): ProviderPause => ({ claude: null, codex: until, agy: null });
   const llm = (fallback: boolean) => ({ ...LLM_POLICY, provider: "claude" as const, fallback });
   // 정리 노트 잡이 이어 붙이는 연결 제안(집 잡 = 연결 제안 잡)이 codex로 가는 설치 — 정리 노트 잡 자체의 공급자는 claude다.
   const splitByJob = (fallback: boolean) =>
@@ -377,11 +377,11 @@ describe("호출 종류 단위 정지 — 종류 하나라도 쓸 공급자가 �
     expect(off.fallback).toBeNull();
     expect(routeKindProvider(off, codexOut(later(HOUR)), NOW)).toBeNull();
     expect(routeKindProvider(off, codexOut(NOW), NOW)).toBe("codex"); // 정확히 그 시각이면 재개
-    expect(routeKindProvider(off, { claude: later(HOUR), codex: null }, NOW)).toBe("codex");
+    expect(routeKindProvider(off, { claude: later(HOUR), codex: null, agy: null }, NOW)).toBe("codex");
     const on = splitByJob(true).suggest;
     expect(on.fallback?.provider).toBe("claude");
     expect(routeKindProvider(on, codexOut(later(HOUR)), NOW)).toBe("claude"); // 폴백이 받는다
-    expect(routeKindProvider(on, { claude: later(HOUR), codex: later(HOUR) }, NOW)).toBeNull();
+    expect(routeKindProvider(on, { claude: later(HOUR), codex: later(HOUR), agy: null }, NOW)).toBeNull();
   });
 
   it("폴백이 꺼져 있고 연결 제안이 codex면 codex 정지 중에 정리 노트 잡도 선다 — 이어 붙인 연결 제안이 막히므로(판정 paused · 막는 공급자 codex)", () => {
@@ -408,7 +408,7 @@ describe("호출 종류 단위 정지 — 종류 하나라도 쓸 공급자가 �
     expect(jobVerdict(j, s)).toBe("ready");
     expect(blockingProvider(j, s.callPolicies, s.paused, s.now)).toBeNull();
     // 둘 다 멈추면 잡 단위도 종류 단위도 막힌다 — 폴백이 켜진 설치는 종류가 막히면 잡도 막힌다
-    const both = input([j], { paused: { claude: later(HOUR), codex: later(HOUR) }, callPolicies: splitByJob(true) });
+    const both = input([j], { paused: { claude: later(HOUR), codex: later(HOUR), agy: null }, callPolicies: splitByJob(true) });
     expect(jobVerdict(j, both)).toBe("paused");
     expect(blockingProvider(j, both.callPolicies, both.paused, both.now)).toBe("claude");
   });
@@ -451,7 +451,7 @@ describe("호출 종류 단위 정지 — 종류 하나라도 쓸 공급자가 �
   it("종류가 없는 잡(수확)과 공급자를 안 쓰는 잡은 그대로다 — 두 공급자가 다 정지여도 돈다", () => {
     const j = job("cwc", { hasWork: 1 });
     expect(JOB_META.cwc.kinds).toBeUndefined();
-    const s = input([j], { paused: { claude: later(HOUR), codex: later(HOUR) }, callPolicies: splitByJob(false) });
+    const s = input([j], { paused: { claude: later(HOUR), codex: later(HOUR), agy: null }, callPolicies: splitByJob(false) });
     expect(jobVerdict(j, s)).toBe("ready");
     expect(blockingProvider(j, s.callPolicies, s.paused, s.now)).toBeNull();
   });

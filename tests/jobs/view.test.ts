@@ -63,7 +63,7 @@ describe("loadJobsState — 표 데이터", () => {
     });
     expect(s.today).toEqual({ calls: 0, cap: null });
     expect(s.providers).toEqual({
-      claude: { pausedUntil: null, estimated: false }, codex: { pausedUntil: null, estimated: false },
+      claude: { pausedUntil: null, estimated: false }, codex: { pausedUntil: null, estimated: false }, agy: { pausedUntil: null, estimated: false },
     });
     expect(s.recent).toEqual([]);
   });

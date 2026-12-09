@@ -23,7 +23,7 @@ import {
 
 const NOW = new Date("2026-09-23T03:00:00Z");
 const INPUT = {
-  jobs: [], now: NOW, inWindow: true, paused: { claude: null, codex: null }, callPolicies: callPolicies(), dailyRemaining: null, signals: [],
+  jobs: [], now: NOW, inWindow: true, paused: { claude: null, codex: null, agy: null }, callPolicies: callPolicies(), dailyRemaining: null, signals: [],
 } as SchedulerInput;
 const unit = (over: Partial<UnitResult> = {}): UnitResult => ({ status: "ok", unitId: "p1", counters: { deposited: 2 }, ...over });
 const round = (over: Partial<RoundResult> = {}): RoundResult => ({ status: "ok", unitCount: 3, counters: { merged: 1 }, ...over });

@@ -21,7 +21,7 @@ export const CODEX_PROMPT_PREFIX =
 // 이 값들은 이 모듈이 조립하는 CLI 인자의 허용 범위다. 명령 조립과 허용 범위가 한 벌이라는 사실은 유지하되,
 // "use client" 화면이 이 모듈(claude-args 동반) 없이 읽도록 값은 llm-vocab.ts에 두고 여기선 재수출만 한다
 // (실행 구조 리뉴얼 T2 수정 1 — ids.ts 관례).
-export { CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_MODELS, CODEX_EFFORTS, PROVIDER_VOCAB } from "@/jobs/llm-vocab";
+export { CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_MODELS, CODEX_EFFORTS, AGY_MODELS, AGY_EFFORTS, PROVIDER_VOCAB } from "@/jobs/llm-vocab";
 
 export type ProviderCommand = {
   file: string;

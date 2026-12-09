@@ -155,7 +155,7 @@ describe("slotText — 실제로 도는 값과 출처", () => {
 // 운영 모양 — 전역 codex · 폴백 켜짐 · 모델 칸 비움: 종류마다 주는 codex 추천 · 폴백은 claude 추천.
 const LLM: LlmPolicy = {
   id: "default", provider: "codex", fallback: true, claudeModel: null, claudeEffort: null, codexModel: null, codexEffort: null,
-  windowStartHour: 0, windowEndHour: 0, dailyCap: null, pausedClaudeUntil: null, pausedCodexUntil: null, updatedAt: new Date("2026-12-05T00:00:00Z"),
+  windowStartHour: 0, windowEndHour: 0, dailyCap: null, pausedClaudeUntil: null, pausedCodexUntil: null, pausedAgyUntil: null, updatedAt: new Date("2026-12-05T00:00:00Z"),
 };
 const policiesOf = (recs: ModelRecommendations = RECOMMENDATIONS, llm: LlmPolicy = LLM): Record<CallKindId, EffectiveCallPolicy> =>
   Object.fromEntries(CALL_KIND_IDS.map((k) => [k, resolveCallPolicy(k, {}, llm, recs)])) as Record<CallKindId, EffectiveCallPolicy>;

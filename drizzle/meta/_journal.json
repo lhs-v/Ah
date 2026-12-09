@@ -582,6 +582,13 @@
       "when": 1796533978519,
       "tag": "0082_call_kinds",
       "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1796792407505,
+      "tag": "0083_agy_pause",
+      "breakpoints": true
     }
   ]
 }

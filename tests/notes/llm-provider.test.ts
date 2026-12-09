@@ -5,7 +5,10 @@ import {
   CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_MODELS, CODEX_EFFORTS, PROVIDER_VOCAB,
 } from "@/notes/llm-provider";
 import { CODEX_DEFAULT_MODEL, CODEX_MODELS as SCHEMA_CODEX_MODELS, LLM_PROVIDERS } from "@/db/schema";
-import { LLM_PROVIDERS as VOCAB_PROVIDERS, MODELS_LARGEST_FIRST, isLargerModel, isLlmProvider, otherProvider } from "@/jobs/llm-vocab";
+import {
+  LLM_PROVIDERS as VOCAB_PROVIDERS, GLOBAL_PROVIDERS, AGY_MODELS, AGY_EFFORTS, AGY_DEFAULT_MODEL, AGY_DEFAULT_EFFORT,
+  MODELS_LARGEST_FIRST, isGlobalProvider, isLargerModel, isLlmProvider, otherProvider,
+} from "@/jobs/llm-vocab";
 
 const base = { model: null, codexModel: null, effort: null, cwd: "C:\\Claude\\Ah", outputFile: "C:\\tmp\\out.md", isWin: true, codexExecutable: "C:\\x\\codex.exe", env: { USERPROFILE: "C:\\Users\\u" } as unknown as NodeJS.ProcessEnv };
 const posix = { ...base, cwd: "/Users/u/Claude/Ah", outputFile: "/tmp/out.md", isWin: false, codexExecutable: "/opt/homebrew/bin/codex", env: { HOME: "/Users/u" } as unknown as NodeJS.ProcessEnv };
@@ -133,6 +136,8 @@ describe("llm-provider/resolveCodexExecutable", () => {
 describe("llm-provider/otherProvider·providerLabel", () => {
   it("otherProvider·providerLabel", () => {
     expect(otherProvider("claude")).toBe("codex"); expect(otherProvider("codex")).toBe("claude");
+    // agy의 기본 폴백 상대는 codex(설계 §13.2 — 앞 시험에서 견준 짝). 전역이 claude여도 같다.
+    expect(otherProvider("agy")).toBe("codex");
     expect(providerLabel("codex", { model: null, codexModel: null })).toBe("codex:gpt-6.2-astra");
   });
 });
@@ -162,7 +167,7 @@ describe("llm-provider/허용 어휘 표", () => {
   });
   it("공급자 어휘·가드 한 벌(최종 리뷰 m7) — schema LLM_PROVIDERS는 llm-vocab 재수출(참조 동일) · isLlmProvider", () => {
     expect(LLM_PROVIDERS).toBe(VOCAB_PROVIDERS);
-    expect([...LLM_PROVIDERS]).toEqual(["claude", "codex"]);
+    expect([...LLM_PROVIDERS]).toEqual(["claude", "codex", "agy"]);
     for (const p of LLM_PROVIDERS) expect(isLlmProvider(p)).toBe(true);
     for (const v of ["ollama", "Claude", "", " claude", null, undefined, 1, {}]) expect(isLlmProvider(v)).toBe(false);
   });
@@ -177,6 +182,8 @@ describe("llm-provider/허용 어휘 표", () => {
     expect([...CLAUDE_MODELS]).toEqual(["sonnet", "opus"]);
     expect(MODELS_LARGEST_FIRST.codex).toBe(CODEX_MODELS);
     expect(MODELS_LARGEST_FIRST.codex[0]).toBe(CODEX_DEFAULT_MODEL); // codex 기본은 가장 큰 모델이다 — 전역 칸이 비면 그 이름으로 견준다
+    expect([...MODELS_LARGEST_FIRST.agy]).toEqual(["gemini-4-neon", "gemini-4-hydrogen"]);
+    expect(MODELS_LARGEST_FIRST.agy[0]).toBe(AGY_DEFAULT_MODEL); // agy도 칸이 비면 가장 큰 모델(설계 §13.2)
   });
   it("isLargerModel — 엄밀히 큰 것만 참 · 같은 모델 · 어휘 밖 이름 · 다른 공급자 이름은 거짓", () => {
     expect(isLargerModel("codex", "gpt-6.2-astra", "gpt-6.2-sol")).toBe(true);
@@ -196,5 +203,25 @@ describe("llm-provider/허용 어휘 표", () => {
     expect(PROVIDER_VOCAB.claude.efforts).toBe(CLAUDE_EFFORTS);
     expect(PROVIDER_VOCAB.codex.models).toBe(CODEX_MODELS);
     expect(PROVIDER_VOCAB.codex.efforts).toBe(CODEX_EFFORTS);
+    expect(PROVIDER_VOCAB.agy.models).toBe(AGY_MODELS);
+    expect(PROVIDER_VOCAB.agy.efforts).toBe(AGY_EFFORTS);
+  });
+  // 설계 §13.2 — `agy models`(2026-12-09 1.5.27)의 gemini-4-<모델>-<effort> 꼴. carbon은 절 보강에서만 재 보았고 맞지 않아 넣지 않는다.
+  it("agy 모델 · effort · 기본값(neon · medium)", () => {
+    expect([...AGY_MODELS]).toEqual(["gemini-4-neon", "gemini-4-hydrogen"]);
+    expect([...AGY_EFFORTS]).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(AGY_DEFAULT_MODEL).toBe("gemini-4-neon");
+    expect(AGY_DEFAULT_EFFORT).toBe("medium");
+    expect(AGY_EFFORTS as readonly string[]).toContain(AGY_DEFAULT_EFFORT);
+    expect(isLargerModel("agy", "gemini-4-neon", "gemini-4-hydrogen")).toBe(true);
+    expect(isLargerModel("agy", "gemini-4-hydrogen", "gemini-4-neon")).toBe(false);
+  });
+  // "모든 작업을 주작업자를 agy로 두자는 것이 아니라"(사용자 2026-12-09) — 전역 주 공급자 칸은 claude · codex뿐이다.
+  it("전역 주 공급자로 고를 수 있는 것은 claude · codex뿐 — agy는 종류 · 잡 칸에서만", () => {
+    expect([...GLOBAL_PROVIDERS]).toEqual(["claude", "codex"]);
+    expect(isGlobalProvider("codex")).toBe(true);
+    expect(isGlobalProvider("claude")).toBe(true);
+    expect(isGlobalProvider("agy")).toBe(false);
+    expect(isGlobalProvider("ollama")).toBe(false);
   });
 });

@@ -13,7 +13,7 @@ import type { JobId } from "@/jobs/ids";
 import { llmCallSpec, toLlmCallPolicy } from "@/jobs/llm-call";
 import type { LlmProvider } from "@/jobs/llm-vocab";
 import { routedCallPolicy } from "@/jobs/loop";
-import { RECOMMENDATIONS, type ModelRecommendations } from "@/jobs/model-recommendations";
+import { RECOMMENDATIONS, recommendedPrimary, type ModelRecommendations } from "@/jobs/model-recommendations";
 import {
   loadCallPolicies, loadKindPolicyRows, resolveCallPolicies, resolveCallPolicy, resolveJobPolicy,
   type EffectiveCallPolicy, type JobPolicyRow, type LlmPolicy,
@@ -51,10 +51,14 @@ function loadFixturePolicies(input: {
   ])) as Record<CallKindId, EffectiveCallPolicy>;
 }
 
-const noPause: ProviderPause = { claude: null, codex: null };
-const pausedCodex: ProviderPause = { claude: null, codex: LATER };
-const pausedClaude: ProviderPause = { claude: LATER, codex: null };
-const pausedBoth: ProviderPause = { claude: LATER, codex: LATER };
+const noPause: ProviderPause = { claude: null, codex: null, agy: null };
+const pausedCodex: ProviderPause = { claude: null, codex: LATER, agy: null };
+const pausedClaude: ProviderPause = { claude: LATER, codex: null, agy: null };
+const pausedBoth: ProviderPause = { claude: LATER, codex: LATER, agy: null };
+const pausedAgy: ProviderPause = { claude: null, codex: null, agy: LATER };
+
+/** 추천표가 agy를 주 공급자로 둔 일곱 종류(설계 §13.1). */
+const AGY_KINDS: readonly CallKindId[] = ["venue-place", "venue-year", "institution-promote", "benchmark-verify", "first-page", "citation-verify", "recommend-approach"];
 
 // 운영 — 전역 codex · 폴백 켜짐 · 모델 칸 비움. 0082가 추천표와 같은 잡 덮어쓰기 일곱 행을 비운 뒤라 잡 행도 종류 행도 없다.
 const prod = loadFixturePolicies({ llm: { provider: "codex", fallback: true } });
@@ -67,9 +71,13 @@ describe("운영 모양에서 종류마다 풀린다", () => {
 
   it.each([
     ["note", "codex", "gpt-6.2-sol", "low", "recommended", "claude", "sonnet", "medium"],
-    ["institution-promote", "codex", "gpt-6.1-terra", "low", "recommended", "claude", "sonnet", "high"],
-    ["citation-verify", "codex", "gpt-6.2-astra", "low", "recommended", "claude", "opus", "high"],
+    ["author-identity", "codex", "gpt-6.1-terra", "low", "recommended", "claude", "opus", "high"],
+    ["curate", "codex", "gpt-6.2-astra", "low", "recommended", "claude", "sonnet", "medium"],
     ["concept-sections", "codex", "gpt-6.2-sol", "low", "recommended", "claude", "opus", "medium"],
+    // 설계 §13.1 — agy가 주, 폴백은 지금 주 모델(codex 추천 칸)
+    ["institution-promote", "agy", "gemini-4-neon", "medium", "recommended", "codex", "gpt-6.1-terra", "low"],
+    ["citation-verify", "agy", "gemini-4-neon", "low", "recommended", "codex", "gpt-6.2-astra", "low"],
+    ["first-page", "agy", "gemini-4-hydrogen", "low", "recommended", "codex", "gpt-6.1-terra", "low"],
   ])("운영 %s", (k, p, m, e, src, fp, fm, fe) => {
     const r = prod[k as CallKindId];
     expect(r.primary).toEqual({ provider: p, model: m, effort: e, source: src });
@@ -82,16 +90,63 @@ describe("운영 모양에서 종류마다 풀린다", () => {
     expect(prod["institution-profile"].escalation).toBeNull();
   });
 
-  // 운영 값 표 전부(열네 종류) — 2026-12-06 최종 검토가 크기 순서를 더하기 전과 뒤가 같은 표다: 전역(astra)보다 **작은** 모델로 도는 열 종류만 전역 칸(칸이 비어 CLI 기본)으로 다시 묻는다.
-  // 추천 sol 넷(정리 노트 · 연결 제안 · 개념 글 · 벤치마크) · terra 여섯(저자 둘 · 표기 묶기 · 실린 곳 · 실린 해 · 첫 쪽). astra(인용 쌍 · 정리 · 다른 접근)와 추천이 없는 기관 프로필은 없다.
-  it("큰 모델로 다시 — 운영 값 표(열네 종류 전부): 전역(astra)보다 작은 모델로 도는 열 종류만", () => {
+  // 운영 값 표 전부(열네 종류) — 그 공급자의 전역 모델(칸이 비면 CLI 기본)보다 **작은** 모델로 도는 종류만 전역 칸으로 다시 묻는다.
+  // codex: 추천 sol 셋(정리 노트 · 연결 제안 · 개념 글) · terra 둘(저자 둘). astra(정리)와 추천이 없는 기관 프로필은 없다.
+  // agy(설계 §13.2 — 전역 칸이 없어 가장 큰 neon과 견준다): hydrogen 둘(첫 쪽 · 다른 접근)만 있다. neon으로 도는 다섯(실린 곳 · 실린 해 · 표기 묶기 · 벤치마크 · 인용 쌍)은 없다.
+  it("큰 모델로 다시 — 운영 값 표(열네 종류 전부): 그 공급자의 가장 큰 모델보다 작은 모델로 도는 일곱 종류만", () => {
     const smaller: readonly CallKindId[] = [
-      "note", "suggest", "concept-sections", "benchmark-verify",
-      "author-identity", "author-affiliation", "institution-promote", "venue-place", "venue-year", "first-page",
+      "note", "suggest", "concept-sections", "author-identity", "author-affiliation", "first-page", "recommend-approach",
     ];
     for (const k of CALL_KIND_IDS) expect(prod[k].escalation, k).toEqual(smaller.includes(k) ? { model: null, effort: null } : null);
-    expect(prod["institution-promote"].escalation).toEqual({ model: null, effort: null });
+    expect(prod["institution-promote"].escalation).toBeNull();
     expect(prod["citation-verify"].escalation).toBeNull();
+  });
+
+  // 설계 §13 — 사용자 2026-12-09 "agy로 가능한 부분 agy로 넣고 agy가 한도 초과 일 때 codex 폴백은?" · "일단 7종류만 옮겨줘"
+  it("agy 일곱 종류 — 주는 agy(추천), 폴백은 codex의 추천 칸(지금 주 모델)", () => {
+    for (const k of CALL_KIND_IDS) {
+      expect(prod[k].primary.provider, k).toBe(AGY_KINDS.includes(k) ? "agy" : "codex");
+      expect(recommendedPrimary(k), k).toBe(AGY_KINDS.includes(k) ? "agy" : null);
+    }
+    for (const k of AGY_KINDS) {
+      expect(prod[k].primary.source, k).toBe("recommended");
+      const rec = RECOMMENDATIONS.kinds[k]!.codex!;
+      expect(prod[k].fallback, k).toEqual({ provider: "codex", model: rec.model, effort: rec.effort, source: "recommended" });
+    }
+  });
+
+  it("agy 종류는 전역 주 공급자를 claude로 바꿔도 agy가 주이고 폴백은 codex다(agy의 기본 폴백 상대)", () => {
+    const r = loadFixturePolicies({ llm: { provider: "claude", fallback: true } });
+    for (const k of AGY_KINDS) {
+      expect(r[k].primary.provider, k).toBe("agy");
+      expect(r[k].fallback?.provider, k).toBe("codex");
+    }
+    expect(r["author-identity"].primary.provider).toBe("claude");
+  });
+
+  it("사람이 둔 종류 칸 · 잡 칸의 공급자가 추천 주 공급자를 이긴다", () => {
+    const byKind = loadFixturePolicies({ kinds: { "venue-place": kindRow({ kindId: "venue-place", provider: "codex" }) } })["venue-place"];
+    expect(byKind.primary).toEqual({ provider: "codex", model: "gpt-6.1-terra", effort: "low", source: "recommended" });
+    expect(byKind.fallback?.provider).toBe("claude");
+    const byJob = loadFixturePolicies({ jobs: { "verify.venue": jobRow({ jobId: "verify.venue", provider: "claude" }) } });
+    expect(byJob["venue-place"].primary).toMatchObject({ provider: "claude", model: "sonnet", effort: "medium" });
+    expect(byJob["venue-year"].primary.provider).toBe("claude");
+  });
+
+  it("agy 정지면 그 종류는 폴백 칸(codex)이 주가 된다 — 한도가 차면 codex가 받는다(설계 §13.4)", () => {
+    for (const k of AGY_KINDS) {
+      const routed = routedCallPolicy(prod[k], pausedAgy, NOW);
+      expect(routed?.primary, k).toEqual(prod[k].fallback);
+      expect(routed?.fallback ?? null, k).toBeNull();
+    }
+    expect(routedCallPolicy(prod.note, pausedAgy, NOW)).toEqual(prod.note); // agy를 안 쓰는 종류는 그대로
+    expect(routedCallPolicy(prod["venue-place"], { ...pausedAgy, codex: LATER }, NOW)).toBeNull(); // 둘 다 정지 — 받을 공급자가 없다
+  });
+
+  it("큰 모델로 다시 — hydrogen으로 도는 첫 쪽은 neon · medium(agy 칸이 비면 CLI 기본 = 가장 큰 모델)으로 다시 묻는다", () => {
+    const spec = llmCallSpec({ ...toLlmCallPolicy(prod["first-page"]), model: prod["first-page"].escalation!.model, effort: prod["first-page"].escalation!.effort });
+    expect(spec.primary).toEqual({ provider: "agy", model: "gemini-4-neon", effort: "medium" });
+    expect(spec.secondary).toEqual({ provider: "codex", model: "gpt-6.1-terra", effort: "low" });
   });
 
   it("새 DB(전역 claude) — claude 추천이 주, codex 추천이 폴백", () => {
@@ -114,10 +169,11 @@ describe("운영 모양에서 종류마다 풀린다", () => {
     return model != null && model !== CODEX_DEFAULT_MODEL ? { model: null, effort: null } : null;
   };
 
-  it("반영 전 운영과 비교 — 실효 주 모델 · effort · 큰 모델로 다시 여부는 소속 표기 묶기만 다르다(설계 §5)", () => {
+  it("반영 전 운영과 비교 — 실효 주 모델 · effort · 큰 모델로 다시 여부는 소속 표기 묶기만 다르다(설계 §5 — agy로 옮긴 일곱 종류는 §13)", () => {
     const llm = llmRow({ provider: "codex", fallback: true });
     for (const k of CALL_KIND_IDS) {
       if (k === "institution-promote") continue; // 아래에서 따로 — 바뀌는 단 하나
+      if (AGY_KINDS.includes(k)) continue; // 2026-12-09 agy로 옮겼다(위 "agy 일곱 종류")
       const home = CALL_KINDS[k].home;
       const before = resolveJobPolicy(JOB_META[home], BEFORE_0082[home], llm);
       expect(prod[k].primary.provider, k).toBe(before.provider);
@@ -131,17 +187,18 @@ describe("운영 모양에서 종류마다 풀린다", () => {
     const before = resolveJobPolicy(JOB_META["verify.institution"], BEFORE_0082["verify.institution"], llm);
     expect(running(before)).toEqual({ model: "gpt-6.2-astra", effort: "low" });
     expect(escalationBefore("verify.institution")).toBeNull();
-    expect(running(prod["institution-promote"].primary)).toEqual({ model: "gpt-6.1-terra", effort: "low" });
-    expect(prod["institution-promote"].escalation).toEqual({ model: null, effort: null });
+    // 2026-12-09부터 주는 agy(§13) — terra low는 폴백 칸에 남는다
+    expect(prod["institution-promote"].fallback).toMatchObject({ provider: "codex", model: "gpt-6.1-terra", effort: "low" });
   });
 
-  it("폴백은 추천표의 claude 칸으로 간다 — 기관 프로필 쓰기만 지금 그대로(claude 전역 칸 = 개인 설정)", () => {
+  it("폴백은 추천표의 claude 칸으로 간다 — 기관 프로필 쓰기만 지금 그대로(claude 전역 칸 = 개인 설정) · agy 일곱 종류는 codex 칸(§13)", () => {
     const llm = llmRow({ provider: "codex", fallback: true });
     for (const k of CALL_KIND_IDS) {
       const before = resolveJobPolicy(JOB_META[CALL_KINDS[k].home], BEFORE_0082[CALL_KINDS[k].home], llm);
       const beforeFallback = { provider: before.fallbackProvider, model: before.fallbackModel, effort: before.fallbackEffort };
       const now = prod[k].fallback!;
       if (k === "institution-profile") expect(now, k).toMatchObject(beforeFallback);
+      else if (AGY_KINDS.includes(k)) expect(now, k).toMatchObject({ provider: "codex", source: "recommended" });
       else expect(now, k).toMatchObject({ provider: "claude", source: "recommended" });
     }
   });
@@ -196,7 +253,7 @@ describe("층 — 종류 칸 → 집 잡 칸 → 추천표 → 전역 칸", () =
     expect(resolveCallPolicy("note", { job: jobRow({ model: "gpt-6.2-astra", effort: "high" }) }, llm).primary)
       .toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: "low", source: "recommended" });
     expect(resolveCallPolicy("note", { kind: kindRow({ model: "opus", effort: "high" }) }, llm).primary.source).toBe("recommended");
-    const bogus = jobRow({ provider: "agy" as never, model: "gpt-6.2-astra", effort: "high" });
+    const bogus = jobRow({ provider: "gemini" as never, model: "gpt-6.2-astra", effort: "high" });
     expect(resolveCallPolicy("note", { job: bogus }, llm).primary).toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: "low", source: "recommended" });
   });
 
@@ -317,9 +374,10 @@ describe("폴백 — 종류마다 (공급자 · 모델 · effort) 묶음", () =>
 describe("스케줄러가 보는 폴백 공급자(resolveJobPolicy)와 종류의 폴백이 같다", () => {
   const pauses: [string, ProviderPause][] = [["정지 없음", noPause], ["claude 정지", pausedClaude], ["codex 정지", pausedCodex], ["둘 다 정지", pausedBoth]];
 
-  it("운영 모양 — 열네 종류 모두 집 잡이 보는 fallbackProvider = 종류의 폴백 공급자 · 정지 판정이 고르는 공급자도 같다", () => {
+  // agy 일곱 종류는 종류가 잡과 다른 공급자로 돈다 — 잡 판정은 그 종류를 blockingProvider ②(호출 종류 단위)로 본다(scheduler.test.ts).
+  it("운영 모양 — agy로 옮기지 않은 일곱 종류는 집 잡이 보는 fallbackProvider = 종류의 폴백 공급자 · 정지 판정이 고르는 공급자도 같다", () => {
     const llm = llmRow({ provider: "codex", fallback: true });
-    for (const k of CALL_KIND_IDS) {
+    for (const k of CALL_KIND_IDS.filter((x) => !AGY_KINDS.includes(x))) {
       const job = resolveJobPolicy(JOB_META[CALL_KINDS[k].home], undefined, llm);
       expect(prod[k].fallback?.provider, k).toBe(job.fallbackProvider);
       for (const [name, paused] of pauses) {
@@ -374,26 +432,26 @@ describe("큰 모델로 다시 — 주 칸의 모델이 전역 모델과 다를 
   // 최종 검토 2026-12-06 — 추천표가 주 모델을 정하므로 "빠른 모델로 도는 종류"라는 처음 전제가 없다: 주 모델이 전역 모델보다 클 수 있다. "다르면"으로는 작은 모델에 다시 묻게 되므로
   // 전역 모델이 **엄밀히 더 클 때만** 다시 묻는다(크기 순서 llm-vocab MODELS_LARGEST_FIRST — codex는 CODEX_MODELS 순서, claude는 opus > sonnet).
   describe("크기 순서 — 전역 모델이 주 모델보다 클 때만 다시 묻는다", () => {
-    it("전역 codex = sol — 인용 쌍 판정(추천 astra)은 다시 물을 큰 모델이 없고, terra로 도는 종류는 sol로 다시 묻는다(전역 effort까지 그대로)", () => {
+    it("전역 codex = sol — 개념 목록 정리(추천 astra)는 다시 물을 큰 모델이 없고, terra로 도는 종류는 sol로 다시 묻는다(전역 effort까지 그대로)", () => {
       const llm = llmRow({ provider: "codex", codexModel: "gpt-6.2-sol", codexEffort: "high" });
-      const verify = resolveCallPolicy("citation-verify", {}, llm);
+      const verify = resolveCallPolicy("curate", {}, llm);
       expect(verify.primary).toMatchObject({ model: "gpt-6.2-astra", source: "recommended" });
       expect(verify.escalation).toBeNull();
-      const promote = resolveCallPolicy("institution-promote", {}, llm);
+      const promote = resolveCallPolicy("author-identity", {}, llm);
       expect(promote.primary).toMatchObject({ model: "gpt-6.1-terra", source: "recommended" });
       expect(promote.escalation).toEqual({ model: "gpt-6.2-sol", effort: "high" });
       // 주 모델이 전역과 같은 sol이면 없다(같은 크기는 더 큰 것이 아니다)
       expect(resolveCallPolicy("note", {}, llm).escalation).toBeNull();
     });
 
-    it("전역 codex가 가장 작은 luna여도 — 어느 종류도 luna로 다시 묻지 않는다", () => {
+    it("전역 codex가 가장 작은 luna여도 — codex로 도는 어느 종류도 luna로 다시 묻지 않는다(agy 일곱 종류는 agy 크기 순서 — 위 운영 값 표)", () => {
       const llm = llmRow({ provider: "codex", codexModel: "gpt-6-luna" });
-      for (const k of CALL_KIND_IDS) expect(resolveCallPolicy(k, {}, llm).escalation, k).toBeNull();
+      for (const k of CALL_KIND_IDS.filter((x) => !AGY_KINDS.includes(x))) expect(resolveCallPolicy(k, {}, llm).escalation, k).toBeNull();
     });
 
     it("전역 claude = sonnet — opus로 도는 종류는 없고(sonnet은 더 작다) sonnet으로 도는 종류도 같은 모델이라 없다", () => {
       const llm = llmRow({ provider: "claude", claudeModel: "sonnet", claudeEffort: "high" });
-      for (const k of ["citation-verify", "concept-sections", "suggest"] as const) {
+      for (const k of ["author-identity", "concept-sections", "suggest"] as const) {
         const r = resolveCallPolicy(k, {}, llm);
         expect(r.primary, k).toMatchObject({ provider: "claude", model: "opus", source: "recommended" });
         expect(r.escalation, k).toBeNull();
@@ -406,7 +464,7 @@ describe("큰 모델로 다시 — 주 칸의 모델이 전역 모델과 다를 
     it("전역 claude = opus — sonnet으로 도는 종류는 opus로 다시 묻고, opus로 도는 종류는 없다", () => {
       const llm = llmRow({ provider: "claude", claudeModel: "opus", claudeEffort: "max" });
       expect(resolveCallPolicy("note", {}, llm).escalation).toEqual({ model: "opus", effort: "max" });
-      expect(resolveCallPolicy("citation-verify", {}, llm).escalation).toBeNull();
+      expect(resolveCallPolicy("author-identity", {}, llm).escalation).toBeNull();
     });
 
     it("전역 claude 칸이 비면 CLI 기본 = 가장 큰 claude 모델(opus) — sonnet 종류는 그 기본으로 다시 묻고 opus 종류는 알 수 없는 CLI 기본으로 묻지 않는다", () => {
@@ -414,7 +472,7 @@ describe("큰 모델로 다시 — 주 칸의 모델이 전역 모델과 다를 
       const sonnetKind = resolveCallPolicy("note", {}, llm);
       expect(sonnetKind.primary).toMatchObject({ provider: "claude", model: "sonnet" });
       expect(sonnetKind.escalation).toEqual({ model: null, effort: null });
-      const opusKind = resolveCallPolicy("citation-verify", {}, llm);
+      const opusKind = resolveCallPolicy("author-identity", {}, llm);
       expect(opusKind.primary).toMatchObject({ provider: "claude", model: "opus" });
       expect(opusKind.escalation).toBeNull();
     });
@@ -451,18 +509,18 @@ describe("멈춤 경로 — routedCallPolicy", () => {
   });
 
   it("승격한 칸은 종류가 가진 폴백 칸 그대로다 — 출처와 종류 · 집 잡도 따라온다", () => {
-    const routed = routedCallPolicy(prod["institution-promote"], pausedCodex, NOW)!;
-    expect(routed).toMatchObject({ kind: "institution-promote", home: "verify.institution" });
-    expect(routed.primary).toEqual({ provider: "claude", model: "sonnet", effort: "high", source: "recommended" });
+    const routed = routedCallPolicy(prod["author-identity"], pausedCodex, NOW)!;
+    expect(routed).toMatchObject({ kind: "author-identity", home: "verify.author" });
+    expect(routed.primary).toEqual({ provider: "claude", model: "opus", effort: "high", source: "recommended" });
   });
 
   it("아무도 멈추지 않았으면 정책 그대로(같은 객체) — 지난 정지 시각(정확히 지금 포함)은 정지가 아니다", () => {
     expect(routedCallPolicy(prod["note"], noPause, NOW)).toBe(prod["note"]);
-    expect(routedCallPolicy(prod["note"], { claude: NOW, codex: NOW }, NOW)).toBe(prod["note"]);
+    expect(routedCallPolicy(prod["note"], { claude: NOW, codex: NOW, agy: NOW }, NOW)).toBe(prod["note"]);
   });
 
   it("주는 살아 있고 폴백 공급자만 멈췄으면 폴백만 닫는다 — 주 칸과 큰 모델로 다시는 그대로", () => {
-    const p = prod["institution-promote"];
+    const p = prod["author-identity"];
     const routed = routedCallPolicy(p, pausedClaude, NOW)!;
     expect(routed).toEqual({ ...p, fallback: null });
     expect(routed.escalation).toEqual({ model: null, effort: null });
@@ -475,7 +533,7 @@ describe("멈춤 경로 — routedCallPolicy", () => {
   });
 
   it("두 번째 인자만 넘기면 지금 시각으로 본다(운영 호출은 늘 지금)", () => {
-    const forever: ProviderPause = { claude: null, codex: new Date("2999-01-01T00:00:00Z") };
+    const forever: ProviderPause = { claude: null, codex: new Date("2999-01-01T00:00:00Z"), agy: null };
     expect(routedCallPolicy(prod["note"], forever)!.primary.provider).toBe("claude");
   });
 
@@ -569,7 +627,8 @@ describe("읽기 — loadKindPolicyRows · loadCallPolicies(PGlite)", () => {
     expect(all.curate.primary).toEqual({ provider: "claude", model: "sonnet", effort: "low", source: "kind" });
     expect(all.curate.fallback).toEqual({ provider: "codex", model: "gpt-6.2-sol", effort: "low", source: "kind" });
     // 행이 없는 종류는 추천표 — 종류 행은 자기 종류에만 닿는다
-    expect(all["venue-place"].primary).toEqual({ provider: "codex", model: "gpt-6.1-terra", effort: "low", source: "recommended" });
+    expect(all["author-identity"].primary).toEqual({ provider: "codex", model: "gpt-6.1-terra", effort: "low", source: "recommended" });
+    expect(all["venue-place"].primary).toEqual({ provider: "agy", model: "gemini-4-neon", effort: "medium", source: "recommended" });
     expect(all["recommend-approach"].primary.source).toBe("recommended");
     // 같은 짝짓기로 DB 없이 푼 값과 같다
     expect(all).toEqual(loadFixturePolicies({

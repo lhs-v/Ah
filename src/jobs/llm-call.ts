@@ -27,9 +27,10 @@
 import { CODEX_DEFAULT_MODEL, type LlmProvider } from "@/db/schema";
 import { codexEventReason, reasonLine, type ExecResult } from "@/jobs/call-usage";
 import {
-  buildProviderCommand, CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_MODELS, CODEX_EFFORTS,
+  buildProviderCommand, CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_MODELS, CODEX_EFFORTS, AGY_MODELS, AGY_EFFORTS,
   type ProviderCommand,
 } from "@/notes/llm-provider";
+import { AGY_DEFAULT_EFFORT, AGY_DEFAULT_MODEL } from "@/jobs/llm-vocab";
 import { runWithFallback } from "@/notes/llm-fallback";
 import { asLimitError, type LimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
@@ -81,6 +82,14 @@ export function slotFor(
   const dropEffort = onDrop && ((v: string) => onDrop(provider, "effort", v));
   if (provider === "claude") {
     return { provider, model: inVocab(model, CLAUDE_MODELS, dropModel), effort: inVocab(effort, CLAUDE_EFFORTS, dropEffort) };
+  }
+  if (provider === "agy") {
+    // agy는 모델과 effort를 한 낱말(`gemini-4-neon-medium`)로 넘겨 둘 다 늘 찬다 — 비거나 어휘 밖이면 CLI 기본으로 본 값(호출 종류 설계 §13.2).
+    return {
+      provider,
+      model: inVocab(model, AGY_MODELS, dropModel) ?? AGY_DEFAULT_MODEL,
+      effort: inVocab(effort, AGY_EFFORTS, dropEffort) ?? AGY_DEFAULT_EFFORT,
+    };
   }
   return {
     provider,

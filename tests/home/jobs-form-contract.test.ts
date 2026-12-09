@@ -8,7 +8,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
-  PROVIDERS, jobPolicyPatchOf, kindPolicyPatchOf, llmPatchOf, withProviderField,
+  GLOBAL_PROVIDER_CHOICES, PROVIDERS, jobPolicyPatchOf, kindPolicyPatchOf, llmPatchOf, withProviderField,
   type JobPolicyDraft, type KindPolicyDraft, type LlmPolicyForm, type OverrideDraft,
 } from "@/app/status/jobs/labels";
 import {
@@ -137,7 +137,7 @@ describe("전역 정책 카드 → validateLlmPolicyPatch", () => {
       { ...base, provider: "codex", fallback: false },
       { ...base, dailyCap: POLICY_BOUNDS.dailyCap.min },
       { ...base, dailyCap: POLICY_BOUNDS.dailyCap.max },
-      ...PROVIDERS.flatMap((p) => [
+      ...GLOBAL_PROVIDER_CHOICES.flatMap((p) => [
         ...PROVIDER_VOCAB[p].models.map((m) => withProviderField(base, p, "model", m)),
         ...PROVIDER_VOCAB[p].efforts.map((e) => withProviderField(base, p, "effort", e)),
       ]),

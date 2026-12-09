@@ -60,7 +60,7 @@ import { JOB_REGISTRY } from "@/jobs/registry";
 import type { JobCtx } from "@/jobs/runners/types";
 import { createLlmCaller, type LlmCaller } from "@/jobs/llm-call";
 import { createKindCallLlm, routedCallPolicies } from "@/jobs/kind-caller";
-import { loadLlmPolicy, loadJobPolicies, loadCallPolicies, pauseProvider, requestManual } from "@/jobs/policy";
+import { loadLlmPolicy, loadJobPolicies, loadCallPolicies, pauseProvider, providerPauses, requestManual } from "@/jobs/policy";
 import { pickNextJob, routeProvider } from "@/jobs/scheduler";
 import { parseSignal, formatSignal } from "@/jobs/signals";
 import { lockHealth, makeSafetyTick, startSafetyPoll, type SafetyPoll } from "@/jobs/daemon-guards";
@@ -182,7 +182,7 @@ function loopDeps(db: Db, caller: LlmCaller, only: JobId | null): LoopDeps {
       // 주가 살아 있어도 폴백 공급자가 정지면 폴백을 닫는다(최종 리뷰 M1 — 규칙은 routedPolicy 한 벌).
       // 이 잡 단위 라우팅은 스케줄러 판정(돌 수 있나)과 ctx.policy의 몫이고, 호출은 아래 종류 단위 라우팅(createKindCallLlm)이 같은 정지(paused)·같은 시각(at)으로 따로 건다.
       const at = new Date();
-      const paused = { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil };
+      const paused = providerPauses(llm);
       const policy = JOB_META[jobId].usesProvider
         ? routedPolicy(base, llm, routeProvider(base, paused, at), at)
         : base;

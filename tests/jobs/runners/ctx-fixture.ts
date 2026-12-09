@@ -20,7 +20,7 @@ export const LLM_POLICY: LlmPolicy = {
   id: "default", provider: "claude", fallback: true,
   claudeModel: null, claudeEffort: null, codexModel: null, codexEffort: null,
   windowStartHour: 0, windowEndHour: 0, dailyCap: null,
-  pausedClaudeUntil: null, pausedCodexUntil: null, updatedAt: new Date("2026-09-23T00:00:00Z"),
+  pausedClaudeUntil: null, pausedCodexUntil: null, pausedAgyUntil: null, updatedAt: new Date("2026-09-23T00:00:00Z"),
 };
 
 export function jobPolicy(jobId: JobId, over: Partial<EffectiveJobPolicy> = {}): EffectiveJobPolicy {

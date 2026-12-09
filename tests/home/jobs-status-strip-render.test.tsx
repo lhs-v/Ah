@@ -15,7 +15,7 @@ const base: Props = {
     alive: true, lockHeld: true, tickAt: null, startedAt: null, tickStale: false,
     lastWork: { at: new Date(NOW - 5 * 60_000).toISOString(), job: "curate", label: "개념 큐레이션", status: "ok" },
   },
-  providers: { claude: { pausedUntil: null, estimated: false }, codex: { pausedUntil: null, estimated: false } },
+  providers: { claude: { pausedUntil: null, estimated: false }, codex: { pausedUntil: null, estimated: false }, agy: { pausedUntil: null, estimated: false } },
   today: { calls: 12, cap: 40 },
   jobs: [],
   now: NOW,
@@ -102,6 +102,7 @@ describe("StatusStrip", () => {
       providers: {
         claude: { pausedUntil: "2026-09-23T15:30:00Z", estimated: true },
         codex: { pausedUntil: null, estimated: false },
+        agy: { pausedUntil: null, estimated: false },
       },
     });
     const claude = segment(html, "claude");

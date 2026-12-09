@@ -454,6 +454,8 @@ describe("종류 표 칸 글", () => {
     const mixed = [{ label: "codex:gpt-6.1-terra", share: 0.5 }, { label: "claude:opus", share: 0.5 }];
     expect(kindTokensText(t, mixed)).toBe("입력 250(캐시 0) · 출력 3 · 공급자 섞임");
     expect(kindTokensText(t, [{ label: "codex:gpt-6.1-terra", share: 0.5 }, { label: "codex:gpt-6.2-sol", share: 0.5 }])).toBe("입력 250(캐시 0) · 출력 3");
+    // agy 종류는 한도가 차면 codex가 받는다(설계 §13.4) — 둘이면 섞임이다
+    expect(kindTokensText(t, [{ label: "agy:gemini-4-neon", share: 0.7 }, { label: "codex:gpt-6.1-terra", share: 0.3 }])).toBe("입력 250(캐시 0) · 출력 3 · 공급자 섞임");
     expect(kindTokensText(tally({ calls: 3, untracked: 3 }), mixed)).toBe("사용량 모름 3");
   });
   it("웹 검색 — 합계 · 종류의 설정(늘 · 안 씀 · 벤치마크만) · week가 없으면 설정만", () => {

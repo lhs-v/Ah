@@ -3,7 +3,8 @@
   "report": "reports/llm-policy/2026-12-04-model-per-job-2/report.md",
   "compared": {
     "codex": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
-    "claude": ["opus", "sonnet"]
+    "claude": ["opus", "sonnet"],
+    "agy": ["gemini-4-neon", "gemini-4-hydrogen"]
   },
   "answeredIds": {
     "claude": { "opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5" }
@@ -31,27 +32,33 @@
     },
     "institution-promote": {
       "codex": { "model": "gpt-6.1-terra", "effort": "low", "why": "116개 중 114개가 운영과 같음(다른 2개는 판단이 갈림) · 한 번 사용량 전의 약 1/15" },
-      "claude": { "model": "sonnet", "effort": "high", "why": "116/116(opus high와 같음) · 사용량 opus의 약 85%" }
+      "claude": { "model": "sonnet", "effort": "high", "why": "116/116(opus high와 같음) · 사용량 opus의 약 85%" },
+      "agy": { "model": "gemini-4-neon", "effort": "medium", "why": "1차 116개 모두 운영과 같음(terra low 114)" }
     },
     "benchmark-verify": {
       "codex": { "model": "gpt-6.2-sol", "effort": "low", "why": "24개 모두 운영과 같음 · 한 번 사용량 전의 약 40%" },
-      "claude": { "model": "sonnet", "effort": "medium", "why": "21/24(opus high 22 — 다른 1건은 정답 미정) · 사용량 opus의 약 60%" }
+      "claude": { "model": "sonnet", "effort": "medium", "why": "21/24(opus high 22 — 다른 1건은 정답 미정) · 사용량 opus의 약 60%" },
+      "agy": { "model": "gemini-4-neon", "effort": "medium", "why": "2차 12개 중 9개가 운영과 같음 — 갈린 3개는 정답 미정(잣대 탓)" }
     },
     "citation-verify": {
       "codex": { "model": "gpt-6.2-astra", "effort": "low", "why": "사람이 고친 정답 79쌍 중 78쌍(sol은 74~75)" },
-      "claude": { "model": "opus", "effort": "high", "why": "사람이 고친 정답 79/79 — sonnet은 많아야 77" }
+      "claude": { "model": "opus", "effort": "high", "why": "사람이 고친 정답 79/79 — sonnet은 많아야 77" },
+      "agy": { "model": "gemini-4-neon", "effort": "low", "why": "사람이 고친 어려운 쌍 79쌍 중 78쌍(astra low와 같음) · 2차 60/60" }
     },
     "venue-place": {
       "codex": { "model": "gpt-6.1-terra", "effort": "low", "why": "출처 24편 모두 맞힘 · 한 번 사용량 전의 약 40%" },
-      "claude": { "model": "sonnet", "effort": "medium", "why": "24/24(opus high와 같음) · 사용량 opus의 약 57%" }
+      "claude": { "model": "sonnet", "effort": "medium", "why": "24/24(opus high와 같음) · 사용량 opus의 약 57%" },
+      "agy": { "model": "gemini-4-neon", "effort": "medium", "why": "출처 2차 16/16(terra low와 같음) · hydrogen-medium은 2편 못 읽음 — Gemini 1·2차" }
     },
     "venue-year": {
       "codex": { "model": "gpt-6.1-terra", "effort": "low", "why": "출처 시험(24편)에서 함께 잼" },
-      "claude": { "model": "sonnet", "effort": "medium", "why": "출처 시험에서 함께 잼" }
+      "claude": { "model": "sonnet", "effort": "medium", "why": "출처 시험에서 함께 잼" },
+      "agy": { "model": "gemini-4-neon", "effort": "medium", "why": "출처 시험(실린 해 8/8)에서 함께 잼" }
     },
     "first-page": {
       "codex": { "model": "gpt-6.1-terra", "effort": "low", "why": "F1 0.98(1차) · 0.95(2차) · 한 번 사용량 전의 약 1/4" },
-      "claude": { "model": "sonnet", "effort": "medium", "why": "F1 0.96(opus high 0.89) · 사용량 opus의 약 40%" }
+      "claude": { "model": "sonnet", "effort": "medium", "why": "F1 0.96(opus high 0.89) · 사용량 opus의 약 40%" },
+      "agy": { "model": "gemini-4-hydrogen", "effort": "low", "why": "F1 1.00(1차) · 0.86(2차 — 차이는 잣대 탓) · 한 번 7초" }
     },
     "curate": {
       "codex": { "model": "gpt-6.2-astra", "effort": "low", "why": "sol medium도 98% 같았으나 큰 모델로 다시 조건이 없어 astra 유지" },
@@ -59,7 +66,18 @@
     },
     "recommend-approach": {
       "codex": { "model": "gpt-6.2-astra", "effort": "low", "why": "sol medium도 같았으나 큰 모델로 다시 조건이 없어 astra 유지" },
-      "claude": { "model": "sonnet", "effort": "medium", "why": "운영과 겹침 0.90(opus high 0.95 — 1차 5단위는 같음) · 사용량 opus의 약 40%" }
+      "claude": { "model": "sonnet", "effort": "medium", "why": "운영과 겹침 0.90(opus high 0.95 — 1차 5단위는 같음) · 사용량 opus의 약 40%" },
+      "agy": { "model": "gemini-4-hydrogen", "effort": "low", "why": "astra와 겹침 0.91(1차) · 1.00(2차)" }
     }
-  }
+  },
+  "primary": {
+    "venue-place": "agy",
+    "venue-year": "agy",
+    "institution-promote": "agy",
+    "benchmark-verify": "agy",
+    "first-page": "agy",
+    "citation-verify": "agy",
+    "recommend-approach": "agy"
+  },
+  "primaryWhy": "2026-12-09 — Gemini 답이 codex와 같고 답이 바뀌지 않는 종류만 agy(Gemini 한도)에 먼저 둔다. 한도가 차면 codex가 받는다. 근거: reports/llm-policy/2026-12-09-gemini-placement/report.md"
 }

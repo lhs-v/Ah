@@ -17,7 +17,7 @@ import type { Db } from "@/db/client";
 import type { LlmProvider } from "@/db/schema";
 import type { JobId } from "./ids";
 import { JOB_META } from "./registry-meta";
-import { loadCallPolicies, loadJobPolicies, loadLlmPolicy, requestManual } from "./policy";
+import { loadCallPolicies, loadJobPolicies, loadLlmPolicy, providerPauses, requestManual } from "./policy";
 import { blockingProvider } from "./scheduler";
 import { formatSignal } from "./signals";
 import { notifyNoteRunner } from "@/notes/notify";
@@ -38,7 +38,7 @@ export async function providerPausedFor(db: Db, jobId: JobId, now: Date = new Da
   const llm = await loadLlmPolicy(db);
   const policy = (await loadJobPolicies(db, llm))[jobId]; // 같은 전역 스냅샷으로 해석(최종 리뷰 m4)
   const callPolicies = await loadCallPolicies(db, llm);
-  return blockingProvider({ policy, meta: JOB_META[jobId] }, callPolicies, { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }, now);
+  return blockingProvider({ policy, meta: JOB_META[jobId] }, callPolicies, providerPauses(llm), now);
 }
 
 export async function requestJobRun(

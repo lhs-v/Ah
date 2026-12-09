@@ -9,7 +9,7 @@
 import { describe, it, expect } from "vitest";
 import { isCallKindId } from "@/jobs/call-kind-ids";
 import { PROVIDER_VOCAB, type LlmProvider } from "@/jobs/llm-vocab";
-import { RECOMMENDATIONS, recommendationFor, type ModelRecommendations } from "@/jobs/model-recommendations";
+import { RECOMMENDATIONS, recommendationFor, recommendedPrimary, type ModelRecommendations } from "@/jobs/model-recommendations";
 
 describe("모델 추천표", () => {
   it("모든 추천은 그 공급자 어휘 안이다", () => {
@@ -48,11 +48,53 @@ describe("모델 추천표", () => {
   });
 });
 
+// 설계 §13.3 — 추천표가 주 공급자를 정하는 것은 agy 하나다(사용자 2026-12-09 "일단 7종류만 옮겨줘" · 저자 신원은 codex에 둠).
+describe("추천 주 공급자", () => {
+  it("일곱 종류가 agy다 — 실린 곳 · 실린 해 · 표기 묶기 · 벤치마크 · 첫 쪽 · 인용 쌍 · 다른 접근", () => {
+    expect(Object.fromEntries(Object.entries(RECOMMENDATIONS.primary))).toEqual({
+      "venue-place": "agy", "venue-year": "agy", "institution-promote": "agy", "benchmark-verify": "agy",
+      "first-page": "agy", "citation-verify": "agy", "recommend-approach": "agy",
+    });
+  });
+  it("옮기지 않은 종류는 null — 전역 주 공급자를 따른다", () => {
+    for (const k of ["note", "suggest", "concept-sections", "author-identity", "author-affiliation", "institution-profile", "curate"] as const) {
+      expect(recommendedPrimary(k), k).toBeNull();
+    }
+    expect(recommendedPrimary("venue-place")).toBe("agy");
+  });
+  it("추천 주 공급자인 종류는 그 공급자 칸과 폴백(codex) 칸이 모두 있다 — 주 칸이 비면 CLI 기본으로 돌고, 폴백 칸이 비면 지금 주 모델을 잃는다", () => {
+    for (const [k, p] of Object.entries(RECOMMENDATIONS.primary)) {
+      expect(RECOMMENDATIONS.kinds[k as keyof typeof RECOMMENDATIONS.kinds]?.[p!], `${k} · ${p}`).toBeDefined();
+      expect(RECOMMENDATIONS.kinds[k as keyof typeof RECOMMENDATIONS.kinds]?.codex, `${k} · codex`).toBeDefined();
+    }
+  });
+  it("설계 §13.1 표와 같다", () => {
+    expect(recommendationFor("venue-place", "agy")).toMatchObject({ model: "gemini-4-neon", effort: "medium" });
+    expect(recommendationFor("venue-year", "agy")).toMatchObject({ model: "gemini-4-neon", effort: "medium" });
+    expect(recommendationFor("institution-promote", "agy")).toMatchObject({ model: "gemini-4-neon", effort: "medium" });
+    expect(recommendationFor("benchmark-verify", "agy")).toMatchObject({ model: "gemini-4-neon", effort: "medium" });
+    expect(recommendationFor("citation-verify", "agy")).toMatchObject({ model: "gemini-4-neon", effort: "low" });
+    expect(recommendationFor("first-page", "agy")).toMatchObject({ model: "gemini-4-hydrogen", effort: "low" });
+    expect(recommendationFor("recommend-approach", "agy")).toMatchObject({ model: "gemini-4-hydrogen", effort: "low" });
+    expect(recommendationFor("author-identity", "agy")).toBeNull();
+    // 폴백 칸은 지금 주 모델 그대로다
+    expect(recommendationFor("venue-place", "codex")).toMatchObject({ model: "gpt-6.1-terra", effort: "low" });
+  });
+  it("recs를 넘기면 그 표를 읽는다 — primary가 없는 표는 늘 null", () => {
+    const fixture: ModelRecommendations = {
+      comparedAt: "2026-01-01", report: "시험용", compared: { claude: [], codex: [], agy: [] }, answeredIds: { claude: {} }, kinds: {}, primary: { curate: "agy" },
+    };
+    expect(recommendedPrimary("curate", fixture)).toBe("agy");
+    expect(recommendedPrimary("note", fixture)).toBeNull();
+    expect(recommendedPrimary("curate", { ...fixture, primary: {} })).toBeNull();
+  });
+});
+
 describe("recommendationFor", () => {
   it("recs를 넘기면 그 표를 읽는다 — 종류 줄이 없거나 그 공급자 칸이 없으면 null", () => {
     const fixture: ModelRecommendations = {
-      comparedAt: "2026-01-01", report: "시험용", compared: { claude: ["opus"], codex: [] }, answeredIds: { claude: { opus: "claude-opus-x" } },
-      kinds: { note: { claude: { model: "opus", effort: "max", why: "시험용 근거" } } },
+      comparedAt: "2026-01-01", report: "시험용", compared: { claude: ["opus"], codex: [], agy: [] }, answeredIds: { claude: { opus: "claude-opus-x" } },
+      kinds: { note: { claude: { model: "opus", effort: "max", why: "시험용 근거" } } }, primary: {},
     };
     expect(recommendationFor("note", "claude", fixture)).toEqual({ model: "opus", effort: "max", why: "시험용 근거" });
     expect(recommendationFor("note", "codex", fixture)).toBeNull(); // 그 종류 줄은 있고 그 공급자 칸만 없다

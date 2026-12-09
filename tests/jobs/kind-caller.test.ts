@@ -20,9 +20,10 @@ import { LLM_POLICY, jobRow, kindRow, reply } from "./runners/ctx-fixture";
 
 const NOW = new Date("2026-12-06T00:00:00Z");
 const LATER = new Date(NOW.getTime() + 3_600_000);
-const noPause: ProviderPause = { claude: null, codex: null };
-const pausedCodex: ProviderPause = { claude: null, codex: LATER };
-const pausedBoth: ProviderPause = { claude: LATER, codex: LATER };
+const noPause: ProviderPause = { claude: null, codex: null, agy: null };
+const pausedCodex: ProviderPause = { claude: null, codex: LATER, agy: null };
+const pausedBoth: ProviderPause = { claude: LATER, codex: LATER, agy: null };
+const pausedAll: ProviderPause = { claude: LATER, codex: LATER, agy: LATER };
 
 const llmRow = (over: Partial<LlmPolicy> = {}): LlmPolicy => ({ ...LLM_POLICY, ...over });
 
@@ -104,15 +105,15 @@ describe("정지 — 종류마다 폴백 묶음으로 돈다", () => {
     const callLlm = createKindCallLlm(prod, h.caller, pausedCodex, NOW);
     await callLlm("note", "p", {});
     expect(h.lastSlot).toMatchObject({ provider: "claude", model: "sonnet", effort: "medium" });
-    await callLlm("institution-promote", "p", {});
-    expect(h.lastSlot).toMatchObject({ provider: "claude", model: "sonnet", effort: "high" }); // 같은 폴백 공급자도 종류마다 칸이 다르다
+    await callLlm("author-identity", "p", {});
+    expect(h.lastSlot).toMatchObject({ provider: "claude", model: "opus", effort: "high" }); // 같은 폴백 공급자도 종류마다 칸이 다르다
     // 바꿔 탄 호출은 폴백도 큰 모델로 다시도 없다
     expect(h.seen[0].policy).toMatchObject({ provider: "claude", fallback: false, escalation: null });
   });
 
   it("정지가 풀린 시각(지금과 같은 시각)이면 주 공급자로 간다", async () => {
     const h = fakeCaller();
-    await createKindCallLlm(prod, h.caller, { claude: null, codex: NOW }, NOW)("note", "p", {});
+    await createKindCallLlm(prod, h.caller, { claude: null, codex: NOW, agy: null }, NOW)("note", "p", {});
     expect(h.lastSlot).toMatchObject({ provider: "codex", model: "gpt-6.2-sol", effort: "low" });
   });
 
@@ -149,12 +150,12 @@ describe("큰 모델로 다시(strong)는 그 종류의 칸으로", () => {
   it("다시 물을 칸이 있는 종류는 전역 칸으로 · 없는 종류는 strong도 그 종류의 칸 그대로", async () => {
     const h = realCaller();
     const callLlm = createKindCallLlm(prod, h.caller, noPause, NOW);
-    await callLlm("institution-promote", "p", {});
-    await callLlm("institution-promote", "p", { strong: true });
+    await callLlm("author-identity", "p", {});
+    await callLlm("author-identity", "p", { strong: true });
     expect(h.labels).toEqual(["codex:gpt-6.1-terra", `codex:${CODEX_DEFAULT_MODEL}`]);
-    // 인용 판정은 이미 전역 모델(astra)이라 다시 물을 칸이 없다 — 러너는 canEscalate로 미리 거른다
-    expect(prod["citation-verify"].escalation).toBeNull();
-    await callLlm("citation-verify", "p", { strong: true });
+    // 개념 목록 정리는 이미 전역 모델(astra)이라 다시 물을 칸이 없다 — 러너는 canEscalate로 미리 거른다
+    expect(prod.curate.escalation).toBeNull();
+    await callLlm("curate", "p", { strong: true });
     expect(h.labels[2]).toBe(`codex:${CODEX_DEFAULT_MODEL}`);
   });
 });
@@ -167,15 +168,18 @@ describe("JobCtx.callPolicies — 같은 정지를 건 값(routedCallPolicies)",
   });
 
   it("주가 멈춰 폴백으로 바꿔 타면 그 종류의 큰 모델로 다시는 없다 — canEscalate가 읽는 값", () => {
-    expect(prod["institution-promote"].escalation).toEqual({ model: null, effort: null });
+    expect(prod["author-identity"].escalation).toEqual({ model: null, effort: null });
     const routed = routedCallPolicies(prod, pausedCodex, NOW);
-    expect(routed["institution-promote"]).toMatchObject({ primary: { provider: "claude" }, fallback: null, escalation: null });
+    expect(routed["author-identity"]).toMatchObject({ primary: { provider: "claude" }, fallback: null, escalation: null });
+    // agy 종류(첫 쪽)도 같다 — agy가 멈춰 codex로 바꿔 타면 hydrogen → neon 다시 묻기는 없다
+    expect(prod["first-page"].escalation).toEqual({ model: null, effort: null });
+    expect(routedCallPolicies(prod, { ...noPause, agy: LATER }, NOW)["first-page"]).toMatchObject({ primary: { provider: "codex" }, fallback: null, escalation: null });
     expect(routed.note.primary).toMatchObject({ provider: "claude", model: "sonnet", effort: "medium" });
   });
 
   it("쓸 공급자가 없는 종류도 값은 있다 — 큰 모델로 다시만 끈 원래 정책(그 종류의 호출은 막힘으로 끝난다)", () => {
-    const routed = routedCallPolicies(prod, pausedBoth, NOW);
-    expect(routed["institution-promote"]).toEqual({ ...prod["institution-promote"], escalation: null });
+    const routed = routedCallPolicies(prod, pausedAll, NOW);
+    expect(routed["author-identity"]).toEqual({ ...prod["author-identity"], escalation: null });
     for (const k of CALL_KIND_IDS) expect(routed[k].escalation, k).toBeNull();
   });
 });

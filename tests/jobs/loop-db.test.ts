@@ -11,7 +11,7 @@ import { jobRuns } from "@/db/schema";
 import { JOB_IDS, type JobId } from "@/jobs/ids";
 import { JOB_META } from "@/jobs/registry-meta";
 import {
-  loadCallPolicies, loadJobPolicies, loadLlmPolicy, pauseProvider, requestManual, resumeProvider, saveJobPolicy, saveLlmPolicy,
+  loadCallPolicies, loadJobPolicies, loadLlmPolicy, pauseProvider, providerPauses, requestManual, resumeProvider, saveJobPolicy, saveLlmPolicy,
 } from "@/jobs/policy";
 import { pickNextJob } from "@/jobs/scheduler";
 import { createKindCallLlm, routedCallPolicies } from "@/jobs/kind-caller";
@@ -144,7 +144,7 @@ describe("종류 하나가 막힌 잡 — 되풀이해 고르지 않고, 경합�
         // scripts/note-run.ts run()과 같은 순서 — 정책을 새로 읽고(전역 행 → 종류 정책) 정지를 걸어 호출기와 ctx.callPolicies를 닫는다.
         const llm = await loadLlmPolicy(db);
         const kindPolicies = await loadCallPolicies(db, llm);
-        const paused = { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil };
+        const paused = providerPauses(llm);
         const at = clock();
         const ctx = {
           policy: { provider: "claude" },
@@ -177,7 +177,7 @@ describe("종류 하나가 막힌 잡 — 되풀이해 고르지 않고, 경합�
     const h = harness(db, {
       beforeRun: async () => { await pauseProvider(db, "codex", T); }, // 판정과 실행 사이에 다른 곳(웹)이 codex를 멈췄다 → 이 걸음의 정지 스냅샷에 codex가 들어간다
       callLlmFor: (kindPolicies, llm, at) => {
-        const paused = { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil };
+        const paused = providerPauses(llm);
         // 노트 호출(claude)이 도는 동안 사람이 codex [재개]를 눌렀다 — 이 걸음의 스냅샷은 낡았다
         const caller = { forPolicy: () => async () => { await resumeProvider(db, "codex"); return reply("답"); } };
         return createKindCallLlm(kindPolicies, caller, paused, at);
