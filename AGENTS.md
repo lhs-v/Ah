@@ -75,7 +75,7 @@ npm run notes:run                   # 잡 데몬(DB 하나에 하나)
 
 ## 5. LLM
 
-- 공급자(claude·codex CLI)·모델·effort는 env가 아니라 DB 정책이 정한다. 호출 종류(무엇을 묻나)마다 종류 칸(`llm_kind_policy`) → 그 종류의 집 잡 칸(`job_policy`) → 저장소 추천표(`src/jobs/model-recommendations.json`) → 전역 칸(`llm_policy`) 순으로 풀고, 해석은 `src/jobs/policy.ts` 한 곳이다(규칙 전문: `docs/ARCHITECTURE.md` 잡과 호출 종류 · `docs/superpowers/specs/2026-12-05-llm-call-kinds-design.md` §5). 화면은 `/status/jobs`, 허용 어휘는 `src/jobs/llm-vocab.ts`(codex 모델 목록의 근거는 `~/.codex/models_cache.json`)다.
+- 공급자(claude·codex·agy CLI — agy는 Gemini, 종류 · 잡 칸과 추천표에서만 고른다)·모델·effort는 env가 아니라 DB 정책이 정한다. 호출 종류(무엇을 묻나)마다 종류 칸(`llm_kind_policy`) → 그 종류의 집 잡 칸(`job_policy`) → 저장소 추천표(`src/jobs/model-recommendations.json`) → 전역 칸(`llm_policy`) 순으로 풀고, 해석은 `src/jobs/policy.ts` 한 곳이다(규칙 전문: `docs/ARCHITECTURE.md` 잡과 호출 종류 · `docs/superpowers/specs/2026-12-05-llm-call-kinds-design.md` §5). 화면은 `/status/jobs`, 허용 어휘는 `src/jobs/llm-vocab.ts`(codex 모델 목록의 근거는 `~/.codex/models_cache.json`)다.
 - **큰 모델로 다시**: 그 공급자의 전역 모델이 호출 종류의 주 모델보다 클 때만(빠른 모델로 도는 종류 — 크기 순서는 `src/jobs/llm-vocab.ts`, 전역 칸이 비면 CLI 기본으로 견준다) 답이 애매·없음·못 읽음일 때 그 공급자의 전역 칸(큰 모델)으로 한 번 더 묻는다. 작은 모델에는 다시 묻지 않는다. 장치는 `trackLlm.callStrong` 한 자리, 조건은 종류마다 파서 옆이다(실행 구조 스펙 §4). 새 호출 종류를 빠른 모델로 둘 때도 이 조건을 먼저 정한다.
 - **프롬프트 버전 상수**(`NOTE_PROMPT_VERSION`·`SUGGEST_PROMPT_VERSION`·`ENRICH_PROMPT_VERSION`)를 올리면 그 산출물이 **전량** 다시 만들어진다(비싸다). 트립와이어 테스트 `tests/notes/prompts.test.ts`의 체크리스트를 먼저 읽는다. 문구만 고칠 때는 버전을 올리지 않는다.
 - **출력 언어**: 설명은 한국어다(연구 용어는 영어 원형). codex 출력이 일본어·중국어로 새는 일이 실측됐다(2026-11-26: 노트 359편 중 69편). 노트 저장(`ingestNote`)과 페이지 절 저장(`applySectionProposals`)이 `src/notes/language.ts` 검사로 막는다.

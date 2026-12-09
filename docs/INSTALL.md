@@ -134,6 +134,8 @@ ls drizzle/*.sql | wc -l
 
 **주 공급자만 고르면 된다.** 종류마다(정리 노트 쓰기 · 인용 쌍 판정 · 소속 표기 묶기 …) 어느 모델을 어떤 effort로 부를지는 저장소의 추천표(`src/jobs/model-recommendations.json`)가 정한다 — 주 공급자의 추천이 주 호출에, 반대편 공급자의 추천이 폴백에 붙는다. 모델 칸은 비워 두는 것이 기본이다(5.4).
 
+**agy(Antigravity CLI)는 선택이다.** 있으면(`agy` 로그인 · PATH 또는 `~/.local/bin/agy`) 추천표가 정한 일곱 종류(실린 곳 · 실린 해 · 표기 묶기 · 벤치마크 · 첫 쪽 소속 · 인용 쌍 · 다른 접근)를 Gemini에 먼저 묻고, Gemini 한도가 차면 그동안 폴백 공급자가 받는다. 없으면 그 종류는 처음부터 폴백 공급자가 받는다 — 맞출 설정은 없다. agy는 로그인한 구글 계정의 Antigravity 한도를 쓴다(직접 쓰는 몫과 같은 한도).
+
 확인(2.6에서 웹을 띄운 뒤): `/status/jobs`의 LLM 정책 카드에서 주 공급자가 고른 것이고, 위 띠에 `● claude 정상`(codex면 `● codex 정상`)이 보인다. 서비스가 쓰는 CLI는 로그인 셸의 것과 다를 수 있으니 `sh scripts/mac/run.sh claude --version`(codex면 `codex --version`)으로 본다.
 
 ### 2.6 웹 서버 — 처음 띄우기
